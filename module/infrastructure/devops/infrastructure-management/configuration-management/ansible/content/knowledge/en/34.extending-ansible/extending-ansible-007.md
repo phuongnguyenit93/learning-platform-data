@@ -1,84 +1,84 @@
-# Kiểm tra nội dung mở rộng bằng `ansible-test` theo loại kiểm thử
+# Testing Extension Content with `ansible-test` by Test Type
 
-## 1. Vì sao mã mở rộng Ansible cần một quy trình kiểm thử riêng?
+## 1. Why does Ansible extension code need a dedicated testing workflow?
 
-Ansible đã cung cấp nhiều modules, plugins và collections để quản lý hạ tầng. Tuy nhiên, khi tổ chức cần một filter Jinja2 chuyên dụng, module tương tác API nội bộ, inventory plugin cho CMDB hoặc connection plugin cho thiết bị đặc thù, đội phát triển có thể phải viết **nội dung mở rộng**. Nội dung này trở thành một phần của đường thực thi playbook: một lỗi nhỏ có thể khiến hàng chục máy được cấu hình sai hoặc làm lộ secrets.
+Ansible already ships many modules, plugins, and collections for managing infrastructure. However, when an organization needs a specialized Jinja2 filter, a module talking to an internal API, a CMDB inventory plugin, or a connection plugin for custom hardware, engineers may have to write **extension content**. That code becomes part of the playbook execution path: a minor bug can misconfigure dozens of hosts or leak secrets.
 
-Ví dụ, một nhóm phát triển filter `normalize_label` để chuyển tên dịch vụ thành nhãn hợp lệ. Filter phải xử lý đúng chuỗi bình thường, từ chối dữ liệu không hợp lệ, có tài liệu rõ ràng và hoạt động khi Ansible thực sự render template. Chỉ chạy thử một lần bằng `ansible-playbook` chưa đủ; cần kiểm thử logic, cấu trúc plugin và khả năng tích hợp.
+For example, suppose a team builds a `normalize_label` filter to convert service names into valid labels. The filter must format normal strings properly, reject invalid input, have clear documentation, and work when Ansible actually renders templates. Running `ansible-playbook` once by hand is not enough; you must test logic, plugin structure, and integration.
 
-**`ansible-test`** là công cụ kiểm thử dành cho mã nguồn `ansible-core` và Ansible Collections. Nó giúp chạy các nhóm kiểm tra khác nhau, quan trọng nhất là:
+**`ansible-test`** is the testing tool for `ansible-core` source and Ansible Collections. It runs distinct test suites, most importantly:
 
-- **Sanity tests:** phát hiện lỗi cú pháp, chuẩn mã, metadata, tài liệu module/plugin và các quy ước của Ansible.
-- **Unit tests:** kiểm tra logic Python có đầu vào/đầu ra xác định trong môi trường cô lập, thường dùng `pytest` và mocks.
-- **Integration tests:** chạy modules/plugins trong quy trình Ansible thực, xác minh cả kết quả trả về lẫn trạng thái hệ thống.
+- **Sanity tests:** catch syntax errors, coding standards, metadata issues, module/plugin docs, and Ansible conventions.
+- **Unit tests:** verify Python logic with deterministic inputs/outputs in isolation, typically using `pytest` and mocks.
+- **Integration tests:** execute modules/plugins through real Ansible runs, verifying both returned results and system state.
 
-Trong chương **Mở rộng Ansible** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, bài học liên kết kiến thức inventory, playbook, modules, roles, collections, biến Jinja2, Ansible Vault và việc kiểm tra thay đổi trước khi vận hành nhiều máy nhất quán.
+In the **Extending Ansible** chapter of `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, this lesson connects inventory, playbooks, modules, roles, collections, Jinja2 variables, Ansible Vault, and pre-change verification for consistent multi-host operations.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Chọn đúng loại kiểm thử theo rủi ro và loại nội dung mở rộng.
-2. Chuẩn bị đường dẫn collection, phiên bản `ansible-core` và môi trường kiểm thử cô lập.
-3. Dùng `ansible-test sanity` để kiểm tra chuẩn Ansible, kể cả tài liệu và metadata.
-4. Viết unit tests cho filter/plugin Python và dùng `ansible-test units`.
-5. Tạo integration target với tasks/assertions, chạy bằng `ansible-test integration`.
-6. Đánh giá idempotence, check mode, diff mode, failure paths và cleanup của custom module.
-7. Thu thập coverage, tổ chức CI gates, phân loại lỗi và giới hạn ảnh hưởng khi test trên hạ tầng.
+1. Select the right test suite based on risk and extension type.
+2. Prepare the collection path, `ansible-core` version, and isolated test environment.
+3. Run `ansible-test sanity` to check Ansible standards, including documentation and metadata.
+4. Write unit tests for Python filters/plugins and run them with `ansible-test units`.
+5. Build integration targets with tasks/assertions and execute them via `ansible-test integration`.
+6. Evaluate idempotence, check mode, diff mode, failure paths, and cleanup for custom modules.
+7. Collect coverage, structure CI gates, triage errors, and bound blast radius when testing against infrastructure.
 
-> **Phạm vi:** Bài minh họa kỹ thuật kiểm thử nội dung mở rộng trong **collection source tree**. Các ví dụ mã chỉ là bài thực hành; không chạy kiểm thử tích hợp có tác động lên production. `ansible-test` không tự thay thế kiểm duyệt mã nguồn, quét secrets hoặc kiểm thử hiệu năng và an ninh chuyên biệt.
+> **Scope:** This lesson demonstrates testing techniques for extensions inside a **collection source tree**. Code snippets are lab exercises; never run state-mutating integration tests against production. `ansible-test` does not replace code reviews, secret scanning, or dedicated performance/security testing.
 
-## 2. Chọn đúng loại test: câu hỏi nào cần trả lời?
+## 2. Picking the right test type: what questions must be answered?
 
-| Loại kiểm thử | Câu hỏi chính | Đối tượng phù hợp | Dạng lỗi phát hiện |
+| Test type | Primary question | Suitable targets | Bug classes caught |
 | --- | --- | --- | --- |
-| **Sanity** | Mã và metadata có tuân thủ quy ước Ansible không? | Modules, plugins, tài liệu, YAML, package layout | Cú pháp, import, format, argspec/docs, tên file, style |
-| **Unit** | Một hàm/nhánh logic có trả kết quả đúng trong điều kiện cô lập không? | Filters, lookups, module_utils, parser, helpers, logic modules có mock | Xử lý giá trị biên, ngoại lệ, chuyển đổi dữ liệu, branching |
-| **Integration** | Khi Ansible tải plugin hoặc chạy module thật, hành vi có đúng không? | Modules, filters, lookups, inventory, connection/action plugins | Loader, options, result schema, thay đổi trạng thái, idempotence, check mode |
-| **Manual/system validation bổ sung** | Hệ thống thực với credentials, OS, traffic và quyền có an toàn không? | Cloud/network modules, external API, rollout, performance | Tương thích môi trường, race, quota, policy, resilience |
+| **Sanity** | Do code and metadata follow Ansible conventions? | Modules, plugins, docs, YAML, package layout | Syntax, imports, formatting, argspec/docs, filenames, style |
+| **Unit** | Does a function/branch return right results in isolation? | Filters, lookups, `module_utils`, parsers, helpers, mocked module logic | Edge cases, exceptions, data conversions, branching |
+| **Integration** | When Ansible loads a plugin or runs a module for real, is behavior right? | Modules, filters, lookups, inventory, connection/action plugins | Loaders, options, result schemas, state changes, idempotence, check mode |
+| **Additional manual/system validation** | Is the real system safe with real credentials, OS, traffic, and permissions? | Cloud/network modules, external APIs, rollouts, performance | Environment compatibility, races, quotas, policies, resilience |
 
-Ba nhóm đầu **bổ sung nhau**; kết quả sanity PASS không có nghĩa module thực thi đúng. Unit PASS không chắc plugin loader tìm được tên FQCN, còn integration PASS trong một container không chứng minh module tương thích với mọi phiên bản OS/cloud API.
+The first three suites **complement one another**; passing sanity does not prove a module executes properly. Passing unit tests does not prove Ansible's loader resolves the FQCN, and passing integration inside a container does not prove compatibility across every OS or cloud API version.
 
 ```mermaid
 flowchart TD
-    A["Thay đổi mã collection"] --> B["Sanity: cú pháp, docs, metadata"]
+    A["Collection code change"] --> B["Sanity: syntax, docs, metadata"]
     B --> C{"PASS?"}
-    C -- Không --> X["Sửa cấu trúc / tài liệu / lint"]
-    C -- Có --> D["Unit: logic, boundary, exceptions"]
+    C -- No --> X["Fix structure / docs / lint"]
+    C -- Yes --> D["Unit: logic, boundaries, exceptions"]
     D --> E{"PASS?"}
-    E -- Không --> Y["Sửa logic / mocks"]
-    E -- Có --> F["Integration: Ansible loader + modules + state"]
+    E -- No --> Y["Fix logic / mocks"]
+    E -- Yes --> F["Integration: Ansible loader + modules + state"]
     F --> G{"PASS?"}
-    G -- Không --> Z["Sửa test target / API / runtime"]
-    G -- Có --> H["Kiểm tra bảo mật và môi trường hỗ trợ"]
-    H --> I["Review + CI gate + phát hành versioned collection"]
+    G -- No --> Z["Fix test target / API / runtime"]
+    G -- Yes --> H["Verify security and supported environments"]
+    H --> I["Review + CI gate + release versioned collection"]
 ```
 
-Nguyên tắc phát triển: **một lỗi được phát hiện ở lớp thấp nên sửa tại lớp đó**, không tạo integration test chậm chỉ để kiểm tra một hàm chuyển chuỗi đơn giản. Ngược lại, khi module phải quản lý tài nguyên ngoài hệ thống, cần integration test để xác minh trạng thái thực sau khi tác vụ chạy.
+Development rule: **fix bugs at the lowest layer that catches them**—do not write slow integration tests merely to check a simple string helper. Conversely, when a module manages external resources, write integration tests to verify real post-task state.
 
-## 3. Cấu trúc collection mà `ansible-test` nhận diện
+## 3. Collection directory layout recognized by `ansible-test`
 
-Trong một project phát triển collection, thư mục làm việc phải có đoạn đường dẫn:
+In a collection development workspace, the working tree must include the path segment:
 
 ```text
 .../ansible_collections/<namespace>/<collection_name>/
 ```
 
-Ví dụ giả định collection `examplecorp.ops_tools`:
+Hypothetical `examplecorp.ops_tools` collection example:
 
 ```text
 workspace/
 └── ansible_collections/
     └── examplecorp/
-        └── ops_tools/                       # Chạy ansible-test tại đây
+        └── ops_tools/                       # Run ansible-test from here
             ├── galaxy.yml
             ├── README.md
             ├── plugins/
             │   ├── filter/
             │   │   ├── slugify_label.py
-            │   │   └── normalize_label.yml     # Tài liệu sidecar của filter
+            │   │   └── normalize_label.yml     # Filter sidecar documentation
             │   ├── modules/
-            │   │   └── demo_marker.py       # Tùy chọn khi học custom module
+            │   │   └── demo_marker.py       # Optional when learning custom modules
             │   └── module_utils/
-            │       └── shared_utils.py      # Nếu module cần helper chung
+            │       └── shared_utils.py      # If modules need shared helpers
             └── tests/
                 ├── unit/
                 │   └── plugins/
@@ -89,12 +89,12 @@ workspace/
                         └── filter_slugify_label/
                             ├── tasks/
                             │   └── main.yml
-                            └── aliases       # Khi test group của collection yêu cầu
+                            └── aliases       # When required by collection test grouping
 ```
 
-Trong bài, ba file chính được trình bày cụ thể là filter plugin, unit test và integration target. `demo_marker.py` và `shared_utils.py` trong sơ đồ chỉ **minh họa những vị trí mở rộng có thể có**, không phải file bắt buộc hoặc nội dung đã được cung cấp. Không thêm chúng nếu chưa có yêu cầu phát triển module.
+In this lesson, the three concrete files covered are the filter plugin, unit test, and integration target. `demo_marker.py` and `shared_utils.py` in the tree merely **illustrate possible extension locations**, not mandatory files or provided code. Do not create them unless implementing a module.
 
-`galaxy.yml` tối thiểu để định danh collection, ví dụ:
+Minimal `galaxy.yml` identifying the collection:
 
 ```yaml
 ---
@@ -104,7 +104,7 @@ version: 0.1.0
 readme: README.md
 authors:
   - Platform Team
-description: Plugin và module thử nghiệm nội bộ cho Ansible
+description: Internal experimental Ansible plugins and modules
 license:
   - MIT
 tags:
@@ -112,25 +112,25 @@ tags:
   - testing
 ```
 
-**Lưu ý:** `examplecorp` là namespace **giả định** và `MIT` chỉ minh họa trường license; dự án thật phải dùng namespace, giấy phép và metadata đã được tổ chức phê duyệt. `README.md` cần thực sự tồn tại khi đóng gói collection.
+**Note:** `examplecorp` is a **fictional namespace** and `MIT` only illustrates the license field; real projects must use organization-approved namespaces, licenses, and metadata. `README.md` must genuinely exist when packaging the collection.
 
-### Vì sao thư mục đúng rất quan trọng?
+### Why exact directory placement matters
 
-`ansible-test` dành cho collection phải chạy tại **gốc collection** dưới đường dẫn `ansible_collections/<namespace>/<name>`. Nếu chạy ở thư mục repository cấp trên hoặc một thư mục plugin bất kỳ, công cụ có thể không tìm thấy collection, tests hoặc dependencies. Bộ kiểm thử collection có cơ chế cấu hình/đường dẫn riêng; không giả định rằng biến `ANSIBLE_COLLECTIONS_PATHS` của một lần `ansible-playbook` sẽ sửa được mọi vấn đề discovery của `ansible-test`.
+Collection `ansible-test` runs must start from the **collection root** under `ansible_collections/<namespace>/<name>`. Running from a parent repository folder or an arbitrary plugin folder prevents the tool from discovering the collection, tests, or dependencies. Collection test runners manage their own paths; do not assume `ANSIBLE_COLLECTIONS_PATHS` from an `ansible-playbook` run fixes `ansible-test` discovery.
 
-Đối với repository Git, kiểm tra `.gitignore`: các tệp test bị Git bỏ qua có thể cũng bị `ansible-test` bỏ qua, tạo ra tình trạng “PASS” vì **test chưa từng được chạy**.
+In Git repositories, inspect `.gitignore`: test files ignored by Git may also be skipped by `ansible-test`, producing a false "PASS" because **the tests never ran**.
 
-## 4. Chuẩn bị môi trường kiểm thử tái lập được
+## 4. Preparing a reproducible test environment
 
-### 4.1. Điều kiện tối thiểu
+### 4.1. Minimum prerequisites
 
-- Python và `ansible-core` phù hợp với các phiên bản collection cần hỗ trợ.
-- Binary `ansible-test` đi cùng bản `ansible-core` đang dùng.
-- Source tree đúng cấu trúc collection như mục 3.
-- Docker hoặc Podman khi muốn chạy bộ test trong containers do `ansible-test` quản lý.
-- Dependencies Python/system và các collections phụ thuộc khi bộ test cần.
+- Python and `ansible-core` matching the collection's supported versions.
+- The `ansible-test` binary bundled with your `ansible-core` version.
+- Source tree matching the collection layout from Section 3.
+- Docker or Podman when running suites in containers managed by `ansible-test`.
+- Required Python/system dependencies and dependent collections.
 
-Các lệnh kiểm tra trong **môi trường phát triển/lab**:
+Inspection commands in a **dev/lab environment**:
 
 ```bash
 ansible --version
@@ -140,88 +140,88 @@ ansible-test units --help
 ansible-test integration --help
 ```
 
-Nếu có Docker/Podman, `--docker default` là cách được khuyến nghị cho **sanity** và **unit tests** để có môi trường nhất quán. Integration tests có thể dùng `--docker default` cho target độc lập với OS, còn test cần một distro/service cụ thể nên chọn image được `ansible-test integration --help` liệt kê. Không dùng một image mặc định cho mọi test platform-dependent rồi mặc định kết quả tương đương production.
+If Docker/Podman is available, `--docker default` is recommended for **sanity** and **unit tests** to keep environments consistent. Integration tests can use `--docker default` for OS-independent targets, while tests needing specific distros/services should pick an image listed by `ansible-test integration --help`. Never run one default image for platform-dependent tests and assume parity with production.
 
-### 4.2. Môi trường thực thi của test khác EE chạy production
+### 4.2. Test execution environments differ from production EEs
 
-EE (Execution Environment) của AWX/Automation Controller thường chứa `ansible-core`, collections, Python/system dependencies phục vụ **job vận hành**. Còn `ansible-test --docker` tạo **test container** theo định nghĩa của ansible-test để thực thi test runner.
+An AWX/Automation Controller Execution Environment (EE) packages `ansible-core`, collections, and Python/system libraries for **operational jobs**. Meanwhile, `ansible-test --docker` spins up **test containers** defined by `ansible-test` to execute the test runner.
 
-Hai môi trường có thể khác phiên bản Python, OS, dependencies hoặc quyền. Vì vậy:
+The two may differ in Python versions, OS packages, dependencies, and permissions. Therefore:
 
-1. Kiểm tra logic/cú pháp trong test container trước.
-2. Kiểm tra compatibility trên các phiên bản Python/Ansible được collection công bố hỗ trợ.
-3. Nếu collection được đưa vào EE của tổ chức, bổ sung bài smoke test trong chính EE image sẽ dùng ở staging.
+1. Validate logic/syntax inside test containers first.
+2. Test compatibility across every Python/Ansible version your collection claims to support.
+3. If the collection is built into an organizational EE, run smoke tests inside the exact EE image destined for staging.
 
-**Không coi** `ansible-test units --docker` đã PASS là bằng chứng EE của AWX có đầy đủ SDK như Boto3 hoặc Kubernetes Python client, hoặc credentials production đã hoạt động.
+**Never treat** passing `ansible-test units --docker` as proof that your AWX EE has SDKs like Boto3 or the Kubernetes Python client, or that production credentials work.
 
-### 4.3. Chốt phiên bản và cấu hình test
+### 4.3. Pinning test versions and configurations
 
-Với CI, cần ghi lại bản `ansible-core`, Python, collection source revision, image và container runtime. Một số collection cần các file dependencies riêng, ví dụ `tests/unit/requirements.txt` cho unit tests và các file cấu hình integration theo framework. Chỉ cài dependencies đã phê duyệt trong môi trường cô lập.
+In CI, record the exact `ansible-core`, Python, collection source revision, image, and container runtime versions. Some collections maintain dedicated dependency files such as `tests/unit/requirements.txt` for unit tests and integration config files per framework rules. Install only approved dependencies inside isolated environments.
 
-Không mặc định một lệnh chạy tất cả các bản Python; khi cần ma trận hỗ trợ, chạy nhiều jobs với `ansible-core`/Python phù hợp. `--python <version>` chọn interpreter test khi môi trường hỗ trợ, nhưng **không biến một container chỉ có Python 3.12 thành container có mọi Python version**.
+Do not assume a single run tests all Python versions; for a support matrix, run separate jobs with the target `ansible-core`/Python combinations. `--python <version>` selects an interpreter if available in the test environment, **not magically adding every Python version to a Python-3.12-only container**.
 
-## 5. Sanity tests: kiểm tra chuẩn mã, plugin và tài liệu
+## 5. Sanity tests: checking code standards, plugins, and docs
 
-Sanity là tầng kiểm tra nhanh nhất trước khi dùng credentials hoặc tạo tài nguyên. Nó gồm nhiều kiểm tra tĩnh và kiểm tra khả năng import tùy loại nội dung, chẳng hạn:
+Sanity is the fastest gate before touching credentials or creating resources. It runs static and import checks per content type, such as:
 
-| Sanity test | Kiểm tra chủ yếu | Tình huống đáng chú ý |
+| Sanity test | Primary check | Notable catches |
 | --- | --- | --- |
-| `compile` | Cú pháp Python có thể biên dịch | Thiếu dấu hai chấm, thụt lề sai |
-| `import` | Mã có thể import trong ngữ cảnh Ansible quy định | Import-time side effect hoặc dependency không phù hợp |
-| `validate-modules` | Metadata, docs, argspec, conventions cho modules | `DOCUMENTATION`, `EXAMPLES`, `RETURN`, options sai |
-| `ansible-doc` | Khả năng đọc/tạo tài liệu plugin/module | Docs không khớp hoặc không parse được |
-| `pep8`, `pylint` | Style và các lỗi chất lượng Python được hỗ trợ | Unused imports, code patterns không phù hợp |
-| `yamllint` | Cấu trúc và style YAML trong phạm vi kiểm tra | YAML sai định dạng, indentation |
-| `shellcheck` | Mẫu shell scripts thuộc phạm vi kiểm tra | Shell script dễ lỗi quoting, escaping |
-| `shebang`, `line-endings` | Chuẩn file và dòng lệnh | CRLF/sai shebang trong file nhạy cảm |
+| `compile` | Python syntax compiles cleanly | Missing colons, bad indentation |
+| `import` | Code imports cleanly under Ansible rules | Import-time side effects or missing/bad dependencies |
+| `validate-modules` | Module metadata, docs, argspecs, conventions | Invalid `DOCUMENTATION`, `EXAMPLES`, `RETURN`, options |
+| `ansible-doc` | Plugin/module doc parsing | Broken or mismatched docs |
+| `pep8`, `pylint` | Supported Python style and quality checks | Unused imports, disallowed code patterns |
+| `yamllint` | YAML structure and style within scope | Malformed YAML, bad indentation |
+| `shellcheck` | Shell scripts within scope | Unsafe quoting or escaping |
+| `shebang`, `line-endings` | File header and line-ending standards | CRLF or wrong shebangs on executable files |
 
-Danh sách thực tế thay đổi theo phiên bản `ansible-core`. Luôn dùng:
+The exact list varies by `ansible-core` version. Always inspect locally:
 
 ```bash
-# Thực hiện trong thư mục .../ansible_collections/examplecorp/ops_tools
+# Run inside .../ansible_collections/examplecorp/ops_tools
 ansible-test sanity --list-tests
 
-# Chạy toàn bộ những sanity checks được bật cho collection.
+# Run all enabled sanity checks for the collection.
 ansible-test sanity --docker default -v
 
-# Chỉ chạy một test để tập trung chẩn đoán, không thay full suite.
+# Run a single test for focused diagnosis; does not replace the full suite.
 ansible-test sanity --docker default --test validate-modules -v
 ```
 
-`--test validate-modules` rất hữu ích khi phát triển custom module, nhưng nếu collection chỉ chứa filter plugin thì có thể không có module để validate. Muốn hiểu chính xác những files/tests đã được thu thập, kiểm tra đầu ra và danh sách tests; đừng diễn giải “không có lỗi” thành “mọi nội dung đã được kiểm thử”.
+`--test validate-modules` is crucial for custom modules, though a collection containing only filter plugins may have no modules to validate. Inspect output and test lists to see what actually ran; never interpret "zero errors" as "all content was verified."
 
-### 5.1. Sanity có bắt lỗi logic sai không?
+### 5.1. Does sanity catch wrong business logic?
 
-Không nhất thiết. Một hàm như:
+Not necessarily. A function like:
 
 ```python
 def normalize_label(value):
     return "fixed-label"
 ```
 
-có thể có cú pháp hợp lệ và style đúng, nhưng rõ ràng không thực hiện việc chuẩn hóa theo đầu vào. Sanity không phải phép thử “đúng nghiệp vụ”; cần unit test với nhiều input và integration test để xác nhận plugin được Ansible tải, gọi đúng.
+has valid syntax and clean style, yet obviously fails to normalize inputs. Sanity does not test "business correctness"; write unit tests covering diverse inputs and integration tests proving Ansible loads and invokes the plugin properly.
 
-### 5.2. Không tự ý tắt sanity test để pipeline xanh
+### 5.2. Never casually silence sanity tests to get a green pipeline
 
-Khi sanity báo lỗi, đọc tên test và message, sửa mã/docs rồi chạy lại. Việc cấu hình ignore/skip một cách vô tội vạ khiến quy trình không còn phát hiện regression. Nếu một trường hợp thật sự không áp dụng, cần mô tả lý do và giới hạn phạm vi ignore theo conventions của collection đang dùng, được review và tránh bỏ qua toàn bộ thư mục.
+When sanity fails, read the test name and message, fix the code/docs, and re-run. Indiscriminate ignore/skip entries blind the pipeline to regressions. If an exception is genuinely inapplicable, document the reason, scope the ignore narrowly per collection conventions, get it reviewed, and never ignore entire directories.
 
-`ansible-lint` có thể kiểm tra conventions của playbooks/roles, nhưng đó là **công cụ khác**; `ansible-lint`, `yamllint` và `ansible-test sanity` bổ sung nhau, không được xem các lệnh là đồng nghĩa.
+`ansible-lint` checks playbook/role conventions, which is a **separate tool**; `ansible-lint`, `yamllint`, and `ansible-test sanity` complement each other and are not interchangeable.
 
-## 6. Ví dụ filter plugin: một phần mở rộng có thể kiểm tra đủ ba tầng
+## 6. Filter plugin example: an extension testable across all three layers
 
-Ta xây dựng filter `normalize_label` giúp chuyển tên dịch vụ thành slug chứa chữ cái ASCII thường, chữ số và dấu gạch ngang. Ví dụ:
+Let's build a `normalize_label` filter converting service names into lowercase ASCII alphanumeric-and-hyphen slugs. Examples:
 
-| Input | Output mong muốn |
+| Input | Expected output |
 | --- | --- |
 | `" Catalog WEB 01 "` | `"catalog-web-01"` |
 | `"api__prod"` | `"api-prod"` |
 | `"DB-Primary"` | `"db-primary"` |
-| `"---"` | Báo lỗi vì kết quả không còn ký tự hợp lệ |
-| `None` hoặc `42` | Báo lỗi vì không phải chuỗi |
+| `"---"` | Raises error (no valid characters remain) |
+| `None` or `42` | Raises error (not a string) |
 
-Định nghĩa hành vi này trước khi viết plugin tạo ra một **hợp đồng rõ ràng** để kiểm thử.
+Defining this behavior upfront establishes a **clear contract** for testing.
 
-Tệp `plugins/filter/slugify_label.py` trong `examplecorp.ops_tools`:
+File `plugins/filter/slugify_label.py` in `examplecorp.ops_tools`:
 
 ```python
 import re
@@ -230,7 +230,7 @@ from ansible.errors import AnsibleFilterError
 
 
 def normalize_label(value):
-    """Chuyển một tên dịch vụ thành slug ASCII, từ chối giá trị rỗng."""
+    """Convert a service name into an ASCII slug, rejecting empty results."""
     if not isinstance(value, str):
         raise AnsibleFilterError("normalize_label expects a string")
 
@@ -245,13 +245,13 @@ class FilterModule:
         return {"normalize_label": normalize_label}
 ```
 
-Đây là filter **dành cho ví dụ**, chưa tối ưu cho tên quốc tế: các chữ cái ngoài ASCII sẽ bị thay bằng dấu `-`, nên đầu vào tiếng Việt có dấu có thể cho kết quả không mong muốn. Nếu yêu cầu Unicode, cần quyết định chiến lược normalization/transliteration riêng và bổ sung test.
+This filter is **for demonstration** and is not tuned for international names: non-ASCII characters turn into `-`, so accented Vietnamese input may produce unintended results. If Unicode support is needed, choose an explicit normalization/transliteration strategy and add tests for it.
 
-Filter plugin không tự yêu cầu Ansible kết nối đến managed nodes: nó được nạp và thực thi trong môi trường điều khiển khi Ansible đánh giá Jinja2. Vì vậy **unit test** có thể kiểm tra logic Python trực tiếp, còn **integration test** kiểm tra việc Ansible gọi được filter qua FQCN.
+Filter plugins do not require Ansible to connect to managed nodes: they load and execute on the controller when Ansible evaluates Jinja2. Thus, **unit tests** verify the Python logic directly, while **integration tests** verify Ansible resolves and runs the filter via FQCN.
 
-### 6.1. Cung cấp tài liệu filter để qua sanity/docs
+### 6.1. Adding filter documentation to pass sanity/docs
 
-Với `ansible-core` hỗ trợ tài liệu filter/test plugins (từ 2.14), có thể tạo **YAML sidecar** nằm cạnh file Python, đặt theo tên filter được export: `plugins/filter/normalize_label.yml`. Đây là file **trong collection thực hành của người học**, không phải một file cần tạo thêm trong nhiệm vụ viết bài.
+For `ansible-core` versions supporting filter/test plugin docs (2.14+), add a **YAML sidecar** next to the Python file named after the exported filter: `plugins/filter/normalize_label.yml`. This file belongs **in the learner's practice collection**, not as an extra artifact in this lesson's authoring task.
 
 ```yaml
 ---
@@ -277,18 +277,18 @@ RETURN:
     type: str
 ```
 
-Nếu một Python file đăng ký nhiều filters, thường cần tài liệu sidecar **riêng theo từng filter được công bố**. Với plugin hoặc phiên bản framework khác, có thể dùng định dạng tài liệu Python tương ứng theo hướng dẫn chính thức. `ansible-doc` cung cấp phép thử bổ sung:
+If one Python file exports multiple filters, each published filter normally requires its **own sidecar doc file**. For other plugin types or framework versions, use the appropriate Python docstring format per official guides. `ansible-doc` provides an extra check:
 
 ```bash
 ansible-doc -t filter examplecorp.ops_tools.normalize_label
 ansible-test sanity --docker default --test ansible-doc -v
 ```
 
-**Lưu ý:** Đoạn ví dụ tài liệu và plugin mô tả quy tắc chuyển sang ASCII, không hỗ trợ chuyển tự tiếng Việt; nếu dự án đặt yêu cầu về Unicode, phải cập nhật cả implementation, DOCUMENTATION, unit và integration tests để tránh sai lệch hợp đồng hành vi.
+**Note:** the example docs and plugin enforce ASCII conversion without Vietnamese diacritic transliteration; if a project requires Unicode handling, update implementation, `DOCUMENTATION`, unit tests, and integration tests together to avoid contract drift.
 
-## 7. Unit tests: cô lập logic, test input biên và lỗi
+## 7. Unit tests: isolating logic, boundary values, and error paths
 
-Unit test cho collection thường đặt dưới `tests/unit/plugins/` theo loại plugin. Với filter trên, dùng:
+Collection unit tests live under `tests/unit/plugins/` mirroring plugin type. For our filter, use:
 
 `tests/unit/plugins/filter/test_slugify_label.py`:
 
@@ -332,238 +332,238 @@ def test_filter_is_exported_under_expected_name():
     assert registered_filters["normalize_label"]("Web API") == "web-api"
 ```
 
-Test kiểm tra **kết quả đúng**, các input sai có chủ đích và việc plugin đăng ký tên filter mong muốn. Đây vẫn chưa phải bằng chứng rằng Ansible loader sẽ tìm plugin bằng FQCN khi render playbook; điều đó được kiểm thử ở tầng integration.
+These tests check **valid outputs**, intentional bad inputs, and plugin registration under the expected filter name. They still do not prove Ansible's loader finds the plugin by FQCN during playbook rendering; that belongs to the integration layer.
 
-### Chạy unit test
+### Running unit tests
 
-Từ **gốc collection**:
+From the **collection root**:
 
 ```bash
 ansible-test units --docker default -v
 
-# Chỉ chạy file đang phát triển:
+# Run only the file under active development:
 ansible-test units --docker default -v \
   tests/unit/plugins/filter/test_slugify_label.py
 
-# Xem options được phiên bản hiện tại hỗ trợ:
+# View options supported by your current version:
 ansible-test units --help
 ```
 
-`ansible-test units` sử dụng cơ chế Python test runner (phổ biến là `pytest`). Chạy trong container giúp giảm khác biệt dependencies giữa laptops, nhưng môi trường đóng kín vẫn có thể thiếu package đặc thù của collection; nếu test cần dependency, khai báo phù hợp thay vì dùng `pip install` thủ công vào hệ thống production.
+`ansible-test units` invokes the Python test runner (commonly `pytest`). Running inside a container minimizes dependency differences across laptops, though a closed container may still lack collection-specific packages; declare test dependencies properly rather than manually running `pip install` on production systems.
 
-### Unit test có nên gọi cloud API hoặc SSH thật?
+### Should unit tests call live cloud APIs or SSH?
 
-Thông thường **không**. Unit test nên cô lập logic bằng mocks, stubs hoặc fixtures có kiểm soát:
+Generally **no**. Unit tests should isolate logic using controlled mocks, stubs, or fixtures:
 
-- Với API client, fake responses cho thành công, timeout, rate-limit và invalid payload.
-- Với parser, dùng các dữ liệu đầu vào mẫu, kiểm tra nhiều định dạng và dữ liệu sai.
-- Với helper của module, kiểm tra diff/result transformations mà không chạm filesystem thật.
+- For API clients, fake responses for success, timeouts, rate limits, and invalid payloads.
+- For parsers, feed sample inputs covering diverse formats and malformed payloads.
+- For module helpers, test diff/result transformations without touching real filesystems.
 
-Nếu test cần credentials, một database sống hoặc router thật mới chạy được, đó có thể là **integration/system test**, không còn là unit test cô lập. Đừng nhúng cloud keys, mật khẩu SSH hoặc API tokens vào unit fixtures.
+If a test requires live credentials, a running database, or real routers, it is an **integration/system test**, no longer an isolated unit test. Never embed cloud keys, SSH passwords, or API tokens in unit fixtures.
 
-## 8. Integration tests: để Ansible thực sự tải filter và thực thi task
+## 8. Integration tests: letting Ansible load the filter and run tasks
 
-Integration test của collection thường là một **test target** tại `tests/integration/targets/<target_name>/`. Với modules, tên target có thể trùng tên module; với plugin khác, nên thêm tiền tố loại plugin, ví dụ `filter_slugify_label` hoặc `lookup_foo`.
+Collection integration tests are structured as **test targets** at `tests/integration/targets/<target_name>/`. For modules, target names often match the module name; for other plugins, prefix with the plugin type, such as `filter_slugify_label` or `lookup_foo`.
 
-Tệp `tests/integration/targets/filter_slugify_label/tasks/main.yml`:
+File `tests/integration/targets/filter_slugify_label/tasks/main.yml`:
 
 ```yaml
 ---
-- name: Kiểm tra filter khi Ansible đánh giá Jinja2
+- name: Verify filter when Ansible evaluates Jinja2
   ansible.builtin.assert:
     that:
       - "(' Catalog WEB 01 ' | examplecorp.ops_tools.normalize_label) == 'catalog-web-01'"
       - "('api__prod' | examplecorp.ops_tools.normalize_label) == 'api-prod'"
       - "('DB-Primary' | examplecorp.ops_tools.normalize_label) == 'db-primary'"
-    fail_msg: "Filter qua FQCN trả kết quả không đúng"
+    fail_msg: "Filter via FQCN returned unexpected result"
 
-- name: Xác nhận kết quả filter dùng được làm biến task
+- name: Confirm filter output works in task variables
   ansible.builtin.set_fact:
     generated_label: "{{ 'Service API 02' | examplecorp.ops_tools.normalize_label }}"
 
-- name: Xác minh kết quả trong context playbook
+- name: Verify result in playbook context
   ansible.builtin.assert:
     that:
       - generated_label == 'service-api-02'
 ```
 
-`ansible-test integration` sẽ chạy target dưới cơ chế Ansible test harness, nạp plugin qua FQCN và phát hiện những lỗi như plugin không được tìm thấy, hàm `filters()` đăng ký sai tên hoặc lỗi đánh giá Jinja2.
+`ansible-test integration` runs the target inside Ansible's test harness, loading the plugin by FQCN and catching errors such as undiscovered plugins, misnamed registrations in `filters()`, or Jinja2 evaluation bugs.
 
-Nếu conventions CI của collection yêu cầu `aliases` cho target integration, tệp `tests/integration/targets/filter_slugify_label/aliases` có thể khai báo nhóm phù hợp, ví dụ:
+If collection CI conventions require `aliases` for integration targets, `tests/integration/targets/filter_slugify_label/aliases` declares the test group, for example:
 
 ```text
 shippable/posix/group1
 ```
 
-Giá trị nhóm phải phù hợp chính sách và phiên bản test runner của dự án, không nên sao chép `group1` như mặc định cho mọi loại test. Alias test target ảnh hưởng cách chọn và chia nhóm trong CI; kiểm tra `ansible-test integration --list-targets` và quy ước hiện hành.
+Group values must match your project's test runner policy and version—never blindly copy `group1` as a universal default. Target aliases govern CI selection and sharding; check `ansible-test integration --list-targets` and current repo conventions.
 
-### Chạy integration test cô lập
+### Running an isolated integration test
 
 ```bash
 ansible-test integration --list-targets
 
-# Target chỉ dùng filter và assert: phù hợp test container mặc định.
+# Target uses only filters and assert: suitable for the default test container.
 ansible-test integration filter_slugify_label --docker default -v
 
-# Nếu cần thêm log để chẩn đoán:
+# For extra diagnostic logging:
 ansible-test integration filter_slugify_label --docker default -vvv
 ```
 
-Với integration test cần OS services hoặc package manager thực, chọn một test container có distro được hỗ trợ thay cho `default` khi cần. Lệnh ví dụ `--docker fedora` chỉ phù hợp **nếu tên image đó có trong danh sách `--help` của phiên bản bạn đang dùng**.
+For integration tests requiring real OS services or package managers, choose a supported distro container instead of `default`. For example, `--docker fedora` works only **if that image appears in `--help` for your installed version**.
 
-> **Quan trọng:** Không chạy tùy tiện `ansible-test integration` nhắm vào remote inventory production. Integration targets có thể tạo/xóa users, files, services hoặc gọi API. Hãy chọn container, VM hoặc account/cluster test được cấp quyền và có cleanup.
+> **Important:** Never casually aim `ansible-test integration` at a production remote inventory. Integration targets may create/delete users, files, services, or call APIs. Use authorized containers, VMs, or sandbox accounts/clusters with cleanup.
 
-## 9. Kiểm thử custom module: cần gì thêm ngoài filter plugin?
+## 9. Testing custom modules: what more is needed beyond filter plugins?
 
-Filter plugin chỉ biến đổi dữ liệu; **custom module** có thể tạo tệp, quản lý dịch vụ, gọi API và thay đổi trạng thái thật. Do đó integration test cần kiểm tra nhiều nhánh hơn.
+Filter plugins only transform data; **custom modules** create files, manage services, call APIs, and mutate real state. Integration tests must therefore exercise more branches.
 
-### 9.1. Vòng kiểm thử cơ bản của một module idempotent
+### 9.1. Basic test cycle for an idempotent module
 
-Giả sử module nội bộ giả định `examplecorp.ops_tools.lab_marker` quản lý một resource tên `marker` trong môi trường test. Một integration target tốt cần xác minh:
+Suppose a hypothetical internal module `examplecorp.ops_tools.lab_marker` manages a `marker` resource in a test environment. A solid integration target should verify:
 
-1. **Trạng thái ban đầu:** resource chưa tồn tại.
-2. **Check mode trước khi tạo:** module dự kiến báo `changed: true` nhưng **không tạo** resource.
-3. **Tạo thật:** module báo `changed: true` và resource thực sự xuất hiện.
-4. **Lặp lại không thay đổi:** cùng input cho `changed: false`.
-5. **Check mode sau khi đã đúng trạng thái:** báo `changed: false` và không đụng resource.
-6. **Thay đổi cấu hình:** module báo thay đổi đúng khi input khác.
-7. **Dữ liệu sai/thiếu quyền:** trả về lỗi có ý nghĩa, không để trạng thái nửa chừng khó phục hồi.
-8. **Cleanup:** xóa resource test theo quy trình được kiểm soát, kể cả khi test thất bại nếu có thể.
+1. **Initial state:** resource does not exist.
+2. **Check mode before creation:** module predicts `changed: true` yet **does not create** the resource.
+3. **Real creation:** module reports `changed: true` and the resource exists.
+4. **Idempotent repeat:** identical input yields `changed: false`.
+5. **Check mode on converged state:** reports `changed: false` and leaves resource untouched.
+6. **Configuration update:** module reports change properly when input changes.
+7. **Invalid input / missing permissions:** returns meaningful failure without leaving half-applied state.
+8. **Cleanup:** removes test resources safely, even on test failure when possible.
 
-Ví dụ **phác thảo task**, chỉ dùng nếu module `lab_marker` đã được tự phát triển và cung cấp theo contract tương ứng:
+Example **task sketch**, valid only if `lab_marker` has been implemented according to the matching contract:
 
 ```yaml
 ---
-- name: Dự đoán việc tạo marker trong check mode
+- name: Predict marker creation in check mode
   examplecorp.ops_tools.lab_marker:
     name: demo-ci
     state: present
   check_mode: true
   register: predicted
 
-- name: Kiểm tra module dự đoán sẽ thay đổi
+- name: Verify module predicts change
   ansible.builtin.assert:
     that:
       - predicted is changed
 
-- name: Tạo marker thật trong môi trường lab
+- name: Create real marker in lab environment
   examplecorp.ops_tools.lab_marker:
     name: demo-ci
     state: present
   register: created
 
-- name: Kiểm tra lần tạo thật có thay đổi
+- name: Verify real creation reports changed
   ansible.builtin.assert:
     that:
       - created is changed
 
-- name: Chạy lại cùng input
+- name: Re-run with identical input
   examplecorp.ops_tools.lab_marker:
     name: demo-ci
     state: present
   register: repeated
 
-- name: Xác nhận idempotence
+- name: Confirm idempotence
   ansible.builtin.assert:
     that:
       - repeated is not changed
 ```
 
-Đoạn này là **thiết kế test mẫu**, không phải module có sẵn trong Ansible hay file đã được tạo trong collection minh họa. Với module thật, phải thêm phép đo trạng thái độc lập, ví dụ `stat` cho tệp, truy vấn API `GET` hoặc truy vấn database để xác minh resource thực sự tồn tại. **Không chỉ tin cờ `changed` của chính module đang kiểm thử.**
+This snippet is a **test design example**, not a built-in Ansible module or an existing file in the demo collection. For real modules, add independent state verification—such as `stat` for files, an API `GET`, or a database query—to prove the resource genuinely exists. **Never trust only the `changed` flag returned by the module under test.**
 
-### 9.2. Check mode và diff mode
+### 9.2. Check mode and diff mode
 
-Nếu module tuyên bố hỗ trợ `check_mode`, integration test cần xác nhận task **không thật sự thay đổi hệ thống** khi `check_mode: true`, nhưng kết quả dự đoán phù hợp. Với `diff`, kiểm tra rằng phần before/after không chứa secret và thể hiện thay đổi có ý nghĩa khi tính năng được hỗ trợ.
+If a module claims `check_mode` support, integration tests must confirm the task **makes no system changes** under `check_mode: true` while returning accurate predictions. For `diff`, verify before/after fields omit secrets and accurately represent changes when supported.
 
-Đừng mặc định mọi loại module đều hỗ trợ check/diff. Nếu `check_mode` không được hỗ trợ, hãy kiểm thử và ghi tài liệu hành vi thực tế thay vì tự gán `changed: false` một cách đánh lừa.
+Do not assume every module supports check/diff. If `check_mode` is unsupported, test and document actual behavior instead of misleadingly hardcoding `changed: false`.
 
-### 9.3. Error paths và tính an toàn
+### 9.3. Error paths and safety
 
-Kiểm thử các trường hợp đường dẫn không hợp lệ, input mâu thuẫn, API từ chối, timeout hoặc resource không tồn tại. Thất bại có thể được thu vào `register` để assert, nhưng test phải phân biệt **thất bại mong đợi** với lỗi hạ tầng. Ví dụ:
+Test invalid paths, conflicting inputs, API rejections, timeouts, and missing resources. Capture failures via `register` to assert on them, distinguishing **expected failures** from infrastructure faults. For example:
 
 ```yaml
-- name: Thử tên marker không hợp lệ — lỗi được mong đợi
+- name: Test invalid marker name — failure expected
   examplecorp.ops_tools.lab_marker:
     name: ""
     state: present
   register: invalid_result
   ignore_errors: true
 
-- name: Xác nhận module từ chối input sai
+- name: Confirm module rejects invalid input
   ansible.builtin.assert:
     that:
       - invalid_result is failed
 ```
 
-Nếu cần chứng minh error message hoặc mã lỗi, bổ sung assertions với nội dung ổn định; đừng match toàn bộ traceback và đường dẫn tạm do Python/OS tạo ra. Không lạm dụng `ignore_errors: true` khiến test kết thúc xanh dù module hoạt động sai.
+To assert on error messages or codes, match stable substrings or error fields; avoid matching full Python/OS tracebacks or temp paths. Never overuse `ignore_errors: true` in ways that let broken modules pass silently.
 
-## 10. Chọn strategy kiểm thử theo loại nội dung mở rộng
+## 10. Choosing a test strategy by extension type
 
-| Nội dung mở rộng | Sanity | Unit | Integration |
+| Extension type | Sanity | Unit | Integration |
 | --- | --- | --- | --- |
-| Filter Jinja2 | Cú pháp/import/style | Biến đổi chuỗi, dữ liệu rỗng, ngoại lệ | `assert` qua filter FQCN khi Ansible render template |
-| Lookup plugin | Import/docs/style | Mock nguồn dữ liệu, timeout, parse | Lookup từ một task trong playbook test |
-| Inventory plugin | Metadata/options, YAML và Python | Parser, mapping hosts/groups/vars, mock API | `ansible-inventory` trên dữ liệu test, kiểm tra host/group/vars |
-| Custom module | `validate-modules`, docs, argspec | Hàm xử lý input, diff, lỗi, mock SDK | Tạo/đọc/cập nhật/xóa tài nguyên test, idempotence/check mode |
-| Module_utils | Python style/import | Helpers, serialization, validations | Kiểm tra gián tiếp qua module sử dụng helper |
-| Action plugin | Docs/argspec phù hợp loại plugin | Logic phía controller, mocks | Task Ansible sử dụng action thật |
-| Connection plugin | Plugin conventions/import | Parse/auth/packet handling ở mức cô lập | Kết nối tới thiết bị/dịch vụ test phù hợp |
-| Cloud/network plugin | Docs/import và validation | Mock API/device responses, retry và lỗi | Sandbox account/thiết bị test, quota, credential hạn chế |
+| Jinja2 filter | Syntax/import/style | String transforms, empty input, exceptions | `assert` via filter FQCN during Ansible template evaluation |
+| Lookup plugin | Import/docs/style | Mock data sources, timeouts, parsing | Lookup inside a test playbook task |
+| Inventory plugin | Metadata/options, YAML and Python | Parsers, host/group/var mapping, mock APIs | `ansible-inventory` on test data; check hosts/groups/vars |
+| Custom module | `validate-modules`, docs, argspec | Input helpers, diff, errors, mocked SDK | Create/read/update/delete test resource, idempotence/check mode |
+| `module_utils` | Python style/imports | Helpers, serialization, validations | Tested indirectly via modules importing the helper |
+| Action plugin | Docs/argspec per plugin type | Controller-side logic, mocks | Ansible task invoking the real action |
+| Connection plugin | Plugin conventions/imports | Isolated parsing/auth/packet handling | Connect to an appropriate test device/service |
+| Cloud/network plugin | Docs/imports and validation | Mocked API/device responses, retries, errors | Sandbox accounts/test gear, quotas, scoped credentials |
 
-Đối với network/cloud, có những integration targets yêu cầu credentials hoặc hạ tầng không sẵn có trong CI chung. Chúng cần được phân loại và ghi rõ yêu cầu, có thể chỉ chạy trong CI chuyên dụng; **không dùng credentials production** chỉ để đạt mức coverage mong muốn.
+For network/cloud extensions, some integration targets require credentials or hardware unavailable in general PR CI. Categorize and document their prerequisites so they run in dedicated CI lanes; **never use production credentials** just to boost coverage numbers.
 
-## 11. Coverage: biết phần nào chưa được kiểm thử
+## 11. Coverage: finding what has not been tested
 
-Code coverage giúp nhận diện mã Python được chạy trong quá trình tests, nhưng không chứng minh đầy đủ hành vi đúng. Ví dụ, một hàm có 100% line coverage vẫn có thể chưa kiểm tra lỗi timeout, data race hoặc hành vi khi API trả kết quả bất thường.
+Code coverage identifies Python lines executed by tests, though it never guarantees behavioral correctness. A function with 100% line coverage might still lack tests for timeouts, data races, or unusual API responses.
 
-Các lệnh thường dùng:
+Common commands:
 
 ```bash
-# Thu thập dữ liệu coverage trong unit tests.
+# Collect coverage data during unit tests.
 ansible-test units --docker default --coverage -v
 
-# Xem tỷ lệ phủ tại terminal.
+# View coverage summary in terminal.
 ansible-test coverage report
 
-# Sinh báo cáo HTML để xem từng đoạn mã chưa được phủ.
+# Generate HTML report to inspect uncovered lines.
 ansible-test coverage html
 
-# Xóa dữ liệu coverage cũ trước chu kỳ đo mới, khi cần.
+# Clear stale coverage data before a fresh run if needed.
 ansible-test coverage erase
 ```
 
-Theo tài liệu, báo cáo HTML được tạo trong vùng kết quả test runner (đường dẫn mặc định có thể khác giữa kiểm thử `ansible-core` và collection). **Không hardcode vị trí output khi chưa kiểm tra phiên bản `ansible-test`**. Khi CI tải coverage artifact, phải loại dữ liệu chứa secret, credential và thông tin môi trường nhạy cảm.
+Per documentation, HTML reports are written inside the test runner's output area (default paths may differ between `ansible-core` and collection runs). **Do not hardcode output paths without verifying your `ansible-test` version.** When CI uploads coverage artifacts, exclude any secrets, credentials, or sensitive environment details.
 
-**Coverage nên phục vụ quyết định**, không là chỉ số duy nhất để thưởng/phạt. Một module quan trọng cần coverage cho paths lỗi, check mode, idempotence và rollback hơn là chỉ đạt tỷ lệ dòng cao.
+**Coverage should inform decisions**, not act as a vanity metric for rewards or penalties. Critical modules need coverage across error paths, check mode, idempotence, and rollbacks far more than raw line-percentage targets.
 
-### Coverage từ integration có hữu ích không?
+### Is integration coverage useful?
 
-Có, nếu loại test và phiên bản runner hỗ trợ collection coverage. Có thể xem `ansible-test integration --help` và dùng `--coverage` khi hỗ trợ. Tuy nhiên, integration coverage có thể phức tạp khi module thực thi trên nhiều loại host/container hoặc subprocess; cần kiểm tra môi trường thu thập thay vì giả định mọi mã đều được instrument.
+Yes, if the test type and runner version support collection coverage. Check `ansible-test integration --help` and pass `--coverage` when supported. Note that integration coverage gets tricky when modules execute inside subprocesses or across remote hosts/containers; verify how instrumentation collects data rather than assuming all code is tracked.
 
-## 12. Tổ chức CI gates cho collection
+## 12. Structuring CI gates for collections
 
-Quy trình tốt thường đi từ **nhanh/ít rủi ro** tới **chậm/có tương tác**:
+Effective pipelines progress from **fast/low-risk** to **slow/interactive**:
 
 ```mermaid
 flowchart TD
-    A["Commit/PR được kiểm tra"] --> B["Sanity suite"]
+    A["Commit/PR under test"] --> B["Sanity suite"]
     B --> C{"PASS?"}
-    C -- Không --> STOP["Chặn merge, sửa mã/docs"]
-    C -- Có --> D["Unit tests + coverage"]
+    C -- No --> STOP["Block merge; fix code/docs"]
+    C -- Yes --> D["Unit tests + coverage"]
     D --> E{"PASS?"}
-    E -- Không --> STOP
-    E -- Có --> F["Integration targets không cần secrets"]
+    E -- No --> STOP
+    E -- Yes --> F["Secret-free integration targets"]
     F --> G{"PASS?"}
-    G -- Không --> STOP
-    G -- Có --> H["Integration có external services trong sandbox được cấp phép"]
-    H --> I["Review kết quả, policy/security, release collection"]
+    G -- No --> STOP
+    G -- Yes --> H["Integration against authorized external sandbox services"]
+    H --> I["Review results, policy/security, release collection"]
 ```
 
-**Vì sao không cấp credentials cloud cho job PR đầu tiên?** Sanity/unit tests nên chạy trên mã từ PR mà không được trao token có quyền hạ tầng. Integration tests thật chỉ chạy trong môi trường cô lập và sau điều kiện tin cậy/phê duyệt; mỗi secret cần phạm vi và TTL tối thiểu.
+**Why withhold cloud credentials from initial PR jobs?** Sanity/unit tests should run on untrusted PR code without infrastructure tokens. Live integration tests run only in isolated sandboxes after trust/approval checks, using minimal-scope, short-TTL secrets.
 
-### 12.1. Mẫu GitHub Actions mang tính hướng dẫn
+### 12.1. Illustrative GitHub Actions workflow
 
-Workflow minh họa dưới đây giả định repository **chỉ chứa source của collection**. Checkout vào đường dẫn `ansible_collections/examplecorp/ops_tools` để `ansible-test` nhận ra cấu trúc. Nó **không cấp secrets**, chỉ chạy sanity, unit và integration của filter:
+The sample workflow below assumes the repository **holds only the collection source**. It checks out into `ansible_collections/examplecorp/ops_tools` so `ansible-test` recognizes the layout. It **grants no secrets** and runs sanity, units, and filter integration:
 
 ```yaml
 name: Test examplecorp.ops_tools collection
@@ -581,12 +581,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Checkout collection vào đúng cây thư mục
+      - name: Check out collection into proper directory tree
         uses: actions/checkout@v4
         with:
           path: ansible_collections/examplecorp/ops_tools
 
-      - name: Cài ansible-test từ ansible-core
+      - name: Install ansible-test via ansible-core
         run: python -m pip install ansible-core
 
       - name: Sanity
@@ -597,160 +597,160 @@ jobs:
         working-directory: ansible_collections/examplecorp/ops_tools
         run: ansible-test units --docker default -v
 
-      - name: Integration cho filter độc lập
+      - name: Integration for standalone filter
         working-directory: ansible_collections/examplecorp/ops_tools
         run: ansible-test integration filter_slugify_label --docker default -v
 ```
 
-**Không dùng workflow này nguyên xi làm chuẩn production:** phiên bản `actions/checkout`, `ansible-core`, Python và test container phải được **pin** bằng commit SHA/phiên bản được tổ chức phê duyệt. Pipeline còn cần quy định về runner, container engine, network access, CPU/memory, log retention và artifact provenance. Collection có dependencies riêng cũng cần đưa những collections phụ thuộc vào cùng root hoặc cấu hình runner theo đúng hướng dẫn `ansible-test`; không mặc định chạy thành công trong repo rỗng.
+**Do not copy this workflow verbatim into production:** pin `actions/checkout`, `ansible-core`, Python, and test containers using approved commit SHAs and versions. Pipelines must also govern runners, container engines, network policies, CPU/memory limits, log retention, and artifact provenance. Collections with external collection dependencies must also stage those dependencies under the same root or configure runners per `ansible-test` docs; do not assume an isolated repo succeeds with dependencies absent.
 
-### 12.2. Ma trận Python và Ansible
+### 12.2. Python and Ansible matrix
 
-Nếu collection hỗ trợ nhiều phiên bản Python hoặc `ansible-core`, có thể tạo các jobs kiểm thử trên **ma trận tương thích đã công bố**, chẳng hạn 2 phiên bản `ansible-core` và các Python tương ứng. Không yêu cầu test trên một Python version mà bản Ansible/test container đó không còn hỗ trợ.
+If a collection supports multiple Python or `ansible-core` versions, define test jobs across your **published compatibility matrix**, such as two `ansible-core` releases and their supported Python interpreters. Do not test against Python versions unsupported by that Ansible release or test container.
 
-Lệnh minh họa chạy unit test trên Python cụ thể (chỉ khi runner hỗ trợ):
+Example running unit tests on a specific Python version (when supported by the runner):
 
 ```bash
 ansible-test units --docker default --python 3.13 \
   tests/unit/plugins/filter/test_slugify_label.py
 ```
 
-`--python` dùng để chọn runtime cho test theo khả năng hiện có, **không tự tải mọi bản Python trong môi trường tùy ý**. Đối với Windows, network devices hoặc cloud, cần cấu hình test target và môi trường chuyên biệt thay vì áp một ma trận Python duy nhất lên toàn bộ đối tượng.
+`--python` selects from available test runtimes; **it does not download arbitrary Python versions into any environment**. For Windows, network devices, or clouds, configure dedicated test targets and environments instead of applying a single Python matrix across all targets.
 
-## 13. Tách “kiểm thử collection” khỏi “kiểm thử playbook của người dùng”
+## 13. Separating "collection testing" from "consumer playbook testing"
 
-Sự khác biệt quan trọng:
+An essential distinction:
 
-| Việc cần kiểm tra | Công cụ/cách phù hợp |
+| What needs testing | Right tool / method |
 | --- | --- |
-| Module hoặc plugin bạn tự viết tuân thủ quy ước Ansible | `ansible-test sanity` |
-| Logic Python trong plugin/filter/module_utils | `ansible-test units` |
-| Module/plugin được Ansible loader gọi và xử lý đúng | `ansible-test integration` với target |
-| Playbook/YAML vận hành của đội có cú pháp hợp lệ | `ansible-playbook --syntax-check`, phù hợp với inventory/collections |
-| Playbook có đúng quy ước và các patterns an toàn | `ansible-lint` và review |
-| Task dự báo thay đổi gì trên hạ tầng | `ansible-playbook --check --diff` khi module hỗ trợ |
-| Thay đổi thực tế đúng và không ảnh hưởng dịch vụ | Staging/canary integration, health checks, monitoring |
+| Custom modules/plugins follow Ansible conventions | `ansible-test sanity` |
+| Python logic inside plugins/filters/`module_utils` | `ansible-test units` |
+| Modules/plugins load and execute properly via Ansible | `ansible-test integration` with targets |
+| Team playbooks/YAML are syntactically valid | `ansible-playbook --syntax-check` with inventory/collections |
+| Playbooks follow conventions and safe patterns | `ansible-lint` and code review |
+| What changes tasks predict against infrastructure | `ansible-playbook --check --diff` when modules support it |
+| Real changes are right and leave services healthy | Staging/canary integration, health checks, monitoring |
 
-`ansible-test` **không phải lệnh thay thế trực tiếp** cho `ansible-playbook --check` hoặc `--syntax-check`. Nó là công cụ kiểm thử **mã nguồn Ansible/collection** với conventions và test harness riêng.
+`ansible-test` **is not a direct replacement** for `ansible-playbook --check` or `--syntax-check`. It tests **Ansible/collection source code** using dedicated conventions and harnesses.
 
-Với một repository chỉ chứa playbooks/roles mà **không được tổ chức như collection**, không cần ép toàn bộ dự án thành collection chỉ để chạy `ansible-test`. Có thể kiểm tra bằng `ansible-lint`, `ansible-playbook --syntax-check` và các test jobs phù hợp. Nếu sản phẩm của bạn là collection chứa roles/plugins/modules, `ansible-test` trở nên quan trọng.
+For repositories containing only playbooks/roles **not structured as a collection**, do not force the repo into collection layout just to run `ansible-test`. Validate them with `ansible-lint`, `ansible-playbook --syntax-check`, and appropriate test jobs. When your deliverable is a collection of roles/plugins/modules, `ansible-test` becomes essential.
 
-## 14. Đọc và xử lý lỗi `ansible-test`
+## 14. Reading and troubleshooting `ansible-test` failures
 
-| Hiện tượng | Nguyên nhân thường gặp | Kiểm tra/khắc phục |
+| Symptom | Common cause | Check / fix |
 | --- | --- | --- |
-| `ansible-test` không nhận ra collection root | Chạy ở sai thư mục; đường dẫn thiếu `ansible_collections/namespace/name` | Chuyển working directory vào gốc collection |
-| `couldn't resolve module/action` trong integration | Plugin/collection không được loader tìm thấy, sai FQCN hoặc dependencies | Kiểm tra layout, tên collection, file plugin, collections phụ thuộc |
-| `sanity --test validate-modules` báo docs lỗi | DOCUMENTATION/EXAMPLES/RETURN hoặc argspec không khớp | Sửa metadata theo module docs và conventions |
-| `sanity import` lỗi | Dependency không phù hợp hoặc import-time side effects | Xem import path; trì hoãn import dependency tùy ngữ cảnh; khai báo requirements |
-| `units` báo `ModuleNotFoundError` | Thiếu dependency trong Python môi trường test | Xem `tests/unit/requirements.txt`, version và import path |
-| `units` PASS nhưng integration FAIL | Logic đúng khi gọi Python trực tiếp, loader/task behavior sai | Xác minh FQCN, context Jinja2, options và result schema |
-| Integration target không được liệt kê | Sai đường dẫn `tests/integration/targets`, naming hoặc file bị ignore | `ansible-test integration --list-targets`, kiểm tra Git ignore |
-| `--docker` không chạy | Docker/Podman daemon hoặc quyền socket/cgroup/SELinux | Kiểm tra container runtime theo hướng dẫn runner và policy |
-| Container có Python khác mong muốn | `--python` không tương thích image hoặc core | Xem `--help`, chọn test image/version Python phù hợp |
-| Integration thay đổi môi trường thật | Test dùng inventory/credentials sai hoặc chạy ngoài môi trường cô lập | Dừng test, rollback tài nguyên, hạn chế quyền và tách sandbox |
-| Test mất thời gian hoặc bị flake | Phụ thuộc mạng/API sống, timing, thứ tự chạy, cleanup chưa tốt | Cô lập fixtures, timeout rõ, retry hạn chế, phân tích race |
-| Coverage quá thấp dù tests PASS | Nhiều branches không được gọi hoặc runner không instrument mã tương ứng | Bổ sung tests cho paths quan trọng, kiểm tra cách thu thập coverage |
+| `ansible-test` fails to recognize collection root | Wrong working directory; path missing `ansible_collections/namespace/name` | Change directory to the collection root |
+| `couldn't resolve module/action` in integration | Plugin/collection undiscovered, wrong FQCN, or missing dependency | Verify layout, collection name, plugin file, dependent collections |
+| `sanity --test validate-modules` flags doc errors | `DOCUMENTATION`/`EXAMPLES`/`RETURN` or argspec mismatch | Align metadata with module docs and conventions |
+| `sanity import` fails | Invalid dependency or import-time side effect | Fix import paths; lazy-load optional deps; declare requirements |
+| `units` reports `ModuleNotFoundError` | Missing dependency in test Python environment | Check `tests/unit/requirements.txt`, versions, import paths |
+| `units` PASSES while integration FAILS | Direct Python works, loader/task behavior broken | Check FQCN, Jinja2 context, options, result schema |
+| Integration target missing from list | Wrong `tests/integration/targets` path, naming, or ignored files | Run `ansible-test integration --list-targets`; check `.gitignore` |
+| `--docker` fails to start | Docker/Podman daemon or socket/cgroup/SELinux permissions | Verify container runtime per runner instructions and policy |
+| Container has unexpected Python version | `--python` incompatible with image or core | Check `--help`; pick matching test image/Python version |
+| Integration mutates real environment | Wrong inventory/credentials or ran outside isolation | Stop test, roll back resources, restrict credentials, isolate sandbox |
+| Slow or flaky tests | Live network/API dependencies, timing, ordering, poor cleanup | Isolate fixtures, set clear timeouts, bounded retries, investigate races |
+| Low coverage despite passing tests | Unexercised branches or uninstrumented runner code | Add tests for key branches; verify coverage collection setup |
 
-### Một chuỗi chẩn đoán tiết kiệm thời gian
+### A time-saving diagnostic sequence
 
 ```text
-1. Xác nhận gốc collection, path và ansible-core version
-2. ansible-test sanity --list-tests / integration --list-targets
-3. Chạy đúng test hoặc target đang lỗi, tăng -v/-vvv có kiểm soát
-4. Đọc lỗi ở layer tương ứng: import/docs/pytest/Jinja2/API/connection
-5. Kiểm tra dependency và Python của đúng test container
-6. Tạo regression test tối thiểu nếu là lỗi mới
-7. Sửa mã hoặc fixture, chạy lại target đó
-8. Chạy lại full sanity + units + integration phù hợp
-9. Kiểm tra CI và môi trường hỗ trợ trước khi phát hành
+1. Confirm collection root, path, and ansible-core version
+2. Run ansible-test sanity --list-tests / integration --list-targets
+3. Run only the failing test or target with controlled -v/-vvv
+4. Read the failure at its layer: import/docs/pytest/Jinja2/API/connection
+5. Check dependencies and Python inside the exact test container
+6. Write a minimal regression test for new bugs
+7. Fix code or fixtures and re-run that target
+8. Re-run full sanity + units + relevant integration suites
+9. Verify CI and supported environments prior to release
 ```
 
-Không công khai toàn bộ output test nếu có inventory nội bộ hoặc credential được injection. `-vvv` có thể làm log lớn hoặc chứa dữ liệu nhạy cảm khi chạy các integration tests trên API thật.
+Never expose full test logs publicly if they contain internal inventories or injected credentials. `-vvv` can produce huge logs or leak sensitive details when running integration tests against live APIs.
 
-## 15. Thiết kế một bộ integration tests đáng tin cậy
+## 15. Designing reliable integration tests
 
-**Một test tốt không chỉ kiểm tra câu lệnh chạy mà phải chứng minh trạng thái mong muốn.** Với custom module quản lý file, tài nguyên cloud hoặc thiết bị mạng, hãy kết hợp nhiều lớp xác minh:
+**A good test does more than run a command—it proves desired state.** For custom modules managing files, cloud resources, or network devices, combine multiple verification layers:
 
-| Câu hỏi kiểm thử | Điều kiện cần chứng minh |
+| Test question | Condition to prove |
 | --- | --- |
-| Module tạo resource đúng? | Resource có thật, xác nhận bằng phương pháp độc lập |
-| Idempotence đúng? | Chạy lại input không đổi trả `changed: false` và không tạo thay đổi phụ |
-| Check mode đúng? | Dự báo thay đổi nhưng không thay đổi thực tế |
-| Diff mode đúng? | Before/after chính xác, không lộ secret |
-| Error handling đúng? | Input sai hoặc thiếu quyền tạo lỗi rõ, không làm hỏng trạng thái |
-| Cleanup đúng? | Test không để lại resource, tài khoản hoặc file không mong muốn |
-| Version compatibility đúng? | Chạy trên Python/ansible-core/API versions đã công bố |
-| Credential scope đúng? | Test dùng danh tính sandbox, không có quyền production |
+| Does the module create the resource properly? | Resource genuinely exists, confirmed by an independent check |
+| Is idempotence accurate? | Re-run with unchanged inputs returns `changed: false` and makes no side changes |
+| Is check mode accurate? | Predicts changes while mutating nothing in reality |
+| Is diff mode accurate? | Before/after output is accurate and leaks no secrets |
+| Is error handling accurate? | Bad input or missing permissions fail cleanly without corrupting state |
+| Is cleanup reliable? | Tests leave behind no stray resources, accounts, or files |
+| Is version compatibility verified? | Runs across all published Python/`ansible-core`/API versions |
+| Is credential scope restricted? | Tests use sandbox identities with zero production privileges |
 
-### Fixture và isolation
+### Fixtures and isolation
 
-Nên tạo resource bằng tên riêng theo lần test hoặc bằng `tempfile`/namespace tài nguyên thử nghiệm. Tránh dùng tên cố định dễ va chạm giữa hai CI jobs. Với các tests có side effects, tạo cleanup trong `always` khi thích hợp, hoặc trong teardown fixture, nhưng cũng phải có cơ chế dọn tài nguyên tồn dư khi runner bị hủy đột ngột.
+Name test resources uniquely per run or via `tempfile`/ephemeral test namespaces. Avoid static names that collide across concurrent CI jobs. For side-effecting tests, place cleanup inside `always` blocks or teardown fixtures, plus sweeping mechanisms for orphaned resources if runners abort mid-job.
 
-Không dựa vào việc test chạy “một mình trên laptop” để giả định chạy song song trong CI cũng an toàn. Nếu API có rate limit chung, giới hạn số jobs/targets đồng thời; không tăng `forks` đến mức làm tài nguyên test bị khóa hoặc phát sinh HTTP 429.
+Never assume a test passing "solo on a laptop" is safe for parallel CI. If an API enforces shared rate limits, cap concurrent jobs/targets; avoid cranking `forks` high enough to lock test resources or trigger HTTP 429s.
 
-### Tests có external dependency không nên trở thành unit tests giả
+### Tests with external dependencies must not masquerade as unit tests
 
-Một unit test được viết “gọi API cloud thật rồi assert JSON” dễ bị flaky do mạng/quota và cần credentials. Hãy mock lớp SDK ở unit tests, còn integration tests chạy với tài khoản thử nghiệm hoặc container service có lifecycle được kiểm soát.
+A "unit test" that calls a live cloud API and asserts JSON becomes flaky due to network/quotas and requires credentials. Mock the SDK layer in unit tests, reserving live sandbox accounts or containerized services with controlled lifecycles for integration tests.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài tập 1 — Phân loại test theo yêu cầu
+### Exercise 1 — Classify tests by failure type
 
-Cho bốn lỗi: (a) custom module thiếu `DOCUMENTATION`, (b) filter trả sai slug khi có hai dấu `-` liên tiếp, (c) plugin tải được ở Python nhưng Ansible không thấy qua FQCN, (d) module báo `changed: false` sau khi tạo resource thật. Hãy chọn sanity, unit hoặc integration làm lớp test chính và giải thích vì sao các lớp còn lại vẫn cần.
+Given four bugs: (a) a custom module missing `DOCUMENTATION`, (b) a filter returning wrong slugs on double `--` characters, (c) a plugin importing in Python yet invisible to Ansible via FQCN, and (d) a module returning `changed: false` after actually creating a resource. Pick sanity, unit, or integration as the primary suite for each and explain why the other layers still matter.
 
-### Bài tập 2 — Cài đặt filter và unit tests
+### Exercise 2 — Implement the filter and unit tests
 
-Tạo collection lab `examplecorp.ops_tools` theo cấu trúc mục 3; thêm `plugins/filter/slugify_label.py` và `tests/unit/plugins/filter/test_slugify_label.py`. Bổ sung test cho input toàn dấu cách, ký tự Unicode và các trường hợp dấu gạch ngang liên tiếp. Xác nhận hành vi mong muốn trước khi sửa plugin.
+Create the `examplecorp.ops_tools` lab collection following Section 3; add `plugins/filter/slugify_label.py` and `tests/unit/plugins/filter/test_slugify_label.py`. Add tests for whitespace-only inputs, Unicode characters, and consecutive hyphens. Define expected behavior before editing the plugin.
 
-### Bài tập 3 — Chạy sanity một cách có chọn lọc
+### Exercise 3 — Run sanity selectively
 
-Trong gốc collection, chạy `ansible-test sanity --list-tests`, toàn bộ sanity rồi riêng `--test compile` hoặc `--test import`. Thử đưa một lỗi Python syntax có chủ đích **trong lab**, xác nhận sanity phát hiện, sửa lỗi và chạy lại. Không thêm ignore để làm mất lỗi.
+From the collection root, run `ansible-test sanity --list-tests`, the full sanity suite, and then `--test compile` or `--test import` individually. Deliberately introduce a Python syntax error **in the lab**, verify sanity catches it, fix it, and re-run. Never add ignores to hide errors.
 
-### Bài tập 4 — Integration filter qua FQCN
+### Exercise 4 — Filter integration via FQCN
 
-Tạo target `filter_slugify_label` với `tasks/main.yml` ở mục 8. Chạy `ansible-test integration --list-targets` và đúng target trong Docker. Cố ý đổi tên filter được export trong `FilterModule.filters()`, quan sát lỗi loader/evaluation, khôi phục và xác nhận PASS.
+Create the `filter_slugify_label` target with `tasks/main.yml` from Section 8. Run `ansible-test integration --list-targets` and execute that target in Docker. Temporarily rename the filter exported in `FilterModule.filters()`, observe the loader/evaluation error, restore it, and confirm PASS.
 
-### Bài tập 5 — Thiết kế kiểm thử custom module
+### Exercise 5 — Design custom module tests
 
-Cho một module giả định tạo ConfigMap hoặc một file marker trong lab. Viết test plan cho tạo mới, chạy lặp idempotent, check mode không thay đổi thật, input sai, permission denied, cleanup và đối chiếu trạng thái bằng công cụ độc lập. Chỉ ra bước nào nhất thiết phải là integration test.
+For a hypothetical module creating a ConfigMap or lab marker file, write a test plan covering creation, idempotent re-runs, non-mutating check mode, invalid inputs, permission denied, cleanup, and independent state verification. Specify which steps must be integration tests.
 
-### Bài tập 6 — CI không dùng production secrets
+### Exercise 6 — Secret-free PR CI
 
-Xem workflow minh họa mục 12, đề xuất cách pin `ansible-core`, GitHub Actions SHA và collection dependencies. Tách job sanity/unit không có credentials khỏi integration job cần sandbox API; giới hạn permissions và thời hạn secret của job sandbox.
+Review the workflow in Section 12 and propose how to pin `ansible-core`, GitHub Actions SHAs, and collection dependencies. Separate credential-free sanity/unit jobs from sandbox integration jobs, scoping permissions and secret lifetimes on the sandbox lane.
 
-### Bài tập 7 — Coverage và regression
+### Exercise 7 — Coverage and regression
 
-Giả sử một lỗi mới khiến `normalize_label(None)` trả về chuỗi rỗng thay vì báo `AnsibleFilterError`. Viết test thất bại trước, sửa mã, chạy lại unit target và so sánh coverage. Giải thích vì sao việc tăng coverage chưa đủ nếu test chưa assert đúng giá trị/exception.
+Suppose a regression causes `normalize_label(None)` to return an empty string instead of raising `AnsibleFilterError`. Write a failing test first, fix the code, re-run the unit target, and compare coverage. Explain why high coverage alone is insufficient if assertions do not verify exact values/exceptions.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. `ansible-test sanity` khác `ansible-test units` và `ansible-test integration` ở mục tiêu nào?
-2. Vì sao phải chạy `ansible-test` ở thư mục `ansible_collections/<namespace>/<name>`?
-3. `ansible-test units --docker default` có tương đương chạy playbook trong EE production không?
-4. Tại sao unit test import được filter chưa chứng minh Ansible dùng được tên filter qua FQCN?
-5. Đối với custom module, vì sao cần xác minh trạng thái bằng một module/API khác?
-6. Vì sao chạy lại module và thấy `changed: false` là một đặc tính quan trọng?
-7. Khi nào integration test phải chạy trên hệ thống sandbox có credentials, và vì sao không dùng production?
-8. `ansible-lint` và `ansible-playbook --syntax-check` có thay thế hoàn toàn `ansible-test` không?
-9. Vì sao code coverage 100% vẫn có thể bỏ sót bug?
-10. Nếu integration target không xuất hiện trong `--list-targets`, bạn cần kiểm tra điều gì trước tiên?
+1. How do the goals of `ansible-test sanity`, `ansible-test units`, and `ansible-test integration` differ?
+2. Why must `ansible-test` run from `ansible_collections/<namespace>/<name>`?
+3. Is `ansible-test units --docker default` equivalent to running playbooks in a production EE?
+4. Why doesn't a passing Python import in a unit test prove Ansible can invoke a filter by FQCN?
+5. For a custom module, why verify state using an independent module/API?
+6. Why is returning `changed: false` on re-runs a critical module property?
+7. When must integration tests run in a sandbox with credentials, and why never production?
+8. Do `ansible-lint` and `ansible-playbook --syntax-check` fully replace `ansible-test`?
+9. How can 100% code coverage still miss bugs?
+10. If an integration target is missing from `--list-targets`, what should you check first?
 
-## 17. Kết luận: phối hợp các loại test theo rủi ro
+## 17. Conclusion: combining test suites by risk
 
-**Sanity** giúp đảm bảo nội dung mở rộng tuân thủ chuẩn Ansible; **unit** chứng minh từng nhánh logic Python; **integration** xác nhận modules/plugins hoạt động khi Ansible thực sự tải và thực thi chúng. Để phát triển một collection bền vững, tổ chức mã đúng đường dẫn `ansible_collections/namespace/name`, chạy `ansible-test` từ gốc collection, giữ tests gần plugin cần kiểm tra, xây dựng fixture cô lập và luôn xác minh hành vi thực tế, đặc biệt idempotence, check mode và lỗi dự kiến.
+**Sanity** ensures extensions follow Ansible conventions; **unit** tests prove individual Python branches; **integration** tests confirm modules/plugins behave properly when Ansible loads and executes them. To maintain a sustainable collection, organize code under `ansible_collections/namespace/name`, invoke `ansible-test` from the collection root, keep tests close to plugins, isolate fixtures, and verify real behavior—especially idempotency, check mode, and expected error paths.
 
-Đưa các phép kiểm tra nhanh vào mỗi pull request, chỉ chạy tests có side effects trong môi trường sandbox với quyền tối thiểu, pin versions/dependencies và ghi lại kết quả CI. Khi nội dung mở rộng được dùng trong roles, inventory, playbook hoặc Execution Environment vận hành production, tiếp tục kiểm tra compatibility, bảo mật và health thực tế. `ansible-test` là **điểm kiểm soát chất lượng cho mã mở rộng**, không phải giấy bảo đảm mọi thay đổi hạ tầng đều an toàn.
+Gate every pull request with fast checks, isolate side-effecting tests in least-privilege sandboxes, pin versions/dependencies, and retain CI evidence. When extensions run inside production roles, inventories, playbooks, or Execution Environments, continue validating compatibility, security, and live health. `ansible-test` is **a quality gate for extension code**, not a blanket guarantee that every infrastructure change is safe.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-- [Ansible: Testing collections — cấu trúc và ví dụ lệnh](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_collections_testing.html)
-- [Ansible: Testing Ansible and Collections — cấu hình runner, container, venv và coverage](https://docs.ansible.com/projects/ansible/latest/dev_guide/testing_running_locally.html)
-- [Ansible: Sanity Tests — cách chạy và lựa chọn `--test`](https://docs.ansible.com/projects/ansible/latest/dev_guide/testing_sanity.html)
-- [Ansible: Sanity Tests index — danh sách kiểm tra dành cho collections](https://docs.ansible.com/projects/ansible/latest/dev_guide/testing/sanity/index.html)
-- [Ansible: Unit Tests — pytest, fixtures và coverage](https://docs.ansible.com/projects/ansible/latest/dev_guide/testing_units.html)
-- [Ansible: Integration Tests — chạy test targets](https://docs.ansible.com/projects/ansible/latest/dev_guide/testing_integration.html)
-- [Ansible: Understanding integration tests — state, idempotence và check mode](https://docs.ansible.com/projects/ansible/latest/community/collection_contributors/collection_integration_about.html)
+- [Ansible: Testing collections — structure and command examples](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_collections_testing.html)
+- [Ansible: Testing Ansible and Collections — runner, container, venv, and coverage configuration](https://docs.ansible.com/projects/ansible/latest/dev_guide/testing_running_locally.html)
+- [Ansible: Sanity Tests — running and selecting `--test`](https://docs.ansible.com/projects/ansible/latest/dev_guide/testing_sanity.html)
+- [Ansible: Sanity Tests index — checklist for collections](https://docs.ansible.com/projects/ansible/latest/dev_guide/testing/sanity/index.html)
+- [Ansible: Unit Tests — pytest, fixtures, and coverage](https://docs.ansible.com/projects/ansible/latest/dev_guide/testing_units.html)
+- [Ansible: Integration Tests — running test targets](https://docs.ansible.com/projects/ansible/latest/dev_guide/testing_integration.html)
+- [Ansible: Understanding integration tests — state, idempotence, and check mode](https://docs.ansible.com/projects/ansible/latest/community/collection_contributors/collection_integration_about.html)
 - [Ansible: Running integration tests for collections](https://docs.ansible.com/projects/ansible/latest/community/collection_contributors/collection_integration_running.html)
 - [Ansible: Writing integration tests and target naming](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_collections_testing.html#adding-integration-tests)
 - [Ansible: Developing plugins — Filter plugins](https://docs.ansible.com/projects/ansible/latest/plugins/filter.html)

@@ -1,18 +1,18 @@
-# Xây dựng tìm kiếm động bằng JPQL và Criteria
+# Building Dynamic Search with JPQL and Criteria
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Nhóm kiến thức:** Thực hành tổng hợp
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Knowledge Group:** Integrated Practice
 
-Một trang danh sách sản phẩm thường có ô từ khóa, bộ lọc danh mục, khoảng giá, trạng thái, ngày tạo, sắp xếp và phân trang. Nếu mỗi tổ hợp điều kiện được viết thành một repository method riêng, số truy vấn sẽ tăng nhanh, logic bị lặp, khó bảo đảm tất cả truy vấn áp điều kiện bảo mật như tenant scope và khó kiểm thử.
+A product listing page typically has a keyword box, category filter, price range, status, creation date, sorting, and pagination. If every combination of conditions were written as a separate repository method, the number of queries would grow rapidly, logic would be duplicated, it would be hard to guarantee that every query applies security conditions like tenant scope, and testing would become difficult.
 
-**Tìm kiếm động** nghĩa là xây dựng tập điều kiện từ những tiêu chí người dùng thực sự cung cấp. Với JPA có hai hướng phổ biến:
+**Dynamic search** means constructing the set of conditions from the criteria the user actually provides. In JPA, there are two common approaches:
 
-- **JPQL động:** Lắp ghép các đoạn cú pháp cố định mà lập trình viên đã kiểm soát, sau đó bind **mọi giá trị từ client** qua named parameters.
-- **Criteria API:** Biểu diễn câu truy vấn bằng các đối tượng Java như CriteriaBuilder, CriteriaQuery, Root, Predicate, Join và Order. Phù hợp khi nhiều nhánh điều kiện, toán tử AND/OR, join, projection được kết hợp có hệ thống.
+- **Dynamic JPQL:** Assemble fixed syntax fragments controlled by the developer, then bind **all client-supplied values** via named parameters.
+- **Criteria API:** Represent the query using Java objects such as CriteriaBuilder, CriteriaQuery, Root, Predicate, Join, and Order. This fits cases where many conditional branches, AND/OR operators, joins, and projections are systematically composed.
 
-Bài thực hành xây dựng **hai cách tìm kiếm cho cùng một bộ lọc**, kiểm thử các trường hợp đặc biệt và so sánh ưu điểm, hạn chế về bảo mật, hiệu năng và bảo trì.
+This lab builds **both search approaches for the same filter set**, tests edge cases, and compares their strengths and trade-offs across security, performance, and maintainability.
 
-Ví dụ request:
+Example request:
 
 ~~~text
 GET /products?keyword=keyboard
@@ -25,32 +25,32 @@ GET /products?keyword=keyboard
     &size=20
 ~~~
 
-Yêu cầu kết quả:
-1. Chỉ có Product **thuộc tenant đã xác thực** và chưa bị xóa mềm.
-2. Chỉ thêm predicate cho filter có giá trị.
-3. Không nối raw input vào cú pháp JPQL hoặc ORDER BY.
-4. Tìm keyword không phân biệt hoa/thường, xử lý ký tự wildcard nếu cần tìm literal.
-5. Sắp xếp ổn định bằng tie-breaker duy nhất.
-6. Count query và data query dùng **cùng điều kiện**.
-7. Trả DTO, không tự serialize JPA entity graph.
-8. Kiểm thử NULL, biên khoảng giá, thời gian, kết hợp AND/OR, cross-tenant và pagination.
+Expected result requirements:
+1. Only Products **belonging to the authenticated tenant** and not soft-deleted.
+2. Add predicates only for filters that have values.
+3. Never concatenate raw input into JPQL syntax or ORDER BY.
+4. Search keywords case-insensitively, escaping wildcard characters when literal matching is intended.
+5. Deterministic sorting using a unique tie-breaker.
+6. The count query and data query use the **same conditions**.
+7. Return DTOs; do not automatically serialize the JPA entity graph.
+8. Test NULL handling, price boundaries, timestamps, AND/OR combinations, cross-tenant isolation, and pagination.
 
-## 1. Mục tiêu của bài thực hành
+## 1. Lab Objectives
 
-- Biết chia **điều kiện bắt buộc** (tenant, soft delete, quyền) và **điều kiện tùy chọn** (keyword, category, giá, trạng thái, ngày).
-- Thiết kế SearchFilter typed, validation và normalization ở application boundary.
-- Viết JPQL động an toàn với named parameters.
-- Dùng CriteriaBuilder.and/or/equal/like/greaterThanOrEqualTo/lessThan.
-- Tạo DTO constructor projection và LEFT JOIN cho category có thể vắng.
-- Xây count query đúng khi nhiều điều kiện, phân trang và sort allowlist.
-- Hiểu sự khác biệt giữa join một-nhiều, countDistinct, fetch join và projection.
-- Biết khi nào dùng Spring Data Specification, Criteria, JPQL hoặc giải pháp khác.
-- Đo SQL query shape, tối ưu indexes/EXPLAIN, tránh N+1 và request tốn tài nguyên.
-- Viết integration tests xác minh kết quả và authorization thực sự.
+- Know how to separate **mandatory conditions** (tenant, soft delete, permissions) from **optional conditions** (keyword, category, price, status, date).
+- Design a typed SearchFilter with validation and normalization at the application boundary.
+- Write safe dynamic JPQL using named parameters.
+- Use CriteriaBuilder.and/or/equal/like/greaterThanOrEqualTo/lessThan.
+- Create DTO constructor projections and a LEFT JOIN for an optional category.
+- Build an accurate count query across multiple conditions, pagination, and a sort allowlist.
+- Understand the differences among to-many joins, countDistinct, fetch joins, and projections.
+- Know when to use Spring Data Specification, Criteria, JPQL, or alternative solutions.
+- Measure SQL query shape, optimize indexes/EXPLAIN, and avoid N+1 and resource-heavy requests.
+- Write integration tests verifying real results and authorization.
 
-## 2. Bài toán sản phẩm đa tenant
+## 2. Multi-Tenant Product Problem
 
-Hai bảng chính:
+Two main tables:
 
 ~~~text
 categories
@@ -70,9 +70,9 @@ products
   created_at
 ~~~
 
-Dữ liệu minh họa:
+Illustrative dataset:
 
-| ID | Tenant | Tên | Category | Giá | Status | Deleted |
+| ID | Tenant | Name | Category | Price | Status | Deleted |
 |---:|---|---|---|---:|---|---|
 | 101 | tenant-a | Mechanical Keyboard | 20 | 1.500.000 | ACTIVE | false |
 | 102 | tenant-a | Office Keyboard | 20 | 400.000 | ACTIVE | false |
@@ -81,29 +81,29 @@ Dữ liệu minh họa:
 | 105 | tenant-a | Legacy Keyboard | 20 | 900.000 | ACTIVE | true |
 | 201 | tenant-b | Mechanical Keyboard Pro | 20 | 1.100.000 | ACTIVE | false |
 
-Tìm keyword=keyboard, categoryId=20, minPrice=500000, maxPrice=2000000, status=ACTIVE cho tenant-a phải trả **Product 101**. Product 105 bị soft-delete phải được loại, còn Product 201 thuộc tenant-b không được hiện dù cùng điều kiện dữ liệu.
+Searching keyword=keyboard, categoryId=20, minPrice=500000, maxPrice=2000000, status=ACTIVE for tenant-a must return **Product 101**. Soft-deleted Product 105 must be excluded, and Product 201 belonging to tenant-b must not appear even though it matches the data conditions.
 
-### 2.1. Quy tắc filter
+### 2.1. Filter Rules
 
-- **keyword:** trim; rỗng coi như không lọc; không phân biệt hoa/thường, tìm tên hoặc SKU; %, _ và ký tự escape có ý nghĩa literal.
-- **categoryId:** bằng ID chỉ định; nếu không cung cấp thì Product không có Category vẫn được phép xuất hiện.
-- **minPrice:** price lớn hơn hoặc bằng.
-- **maxPrice:** price nhỏ hơn hoặc bằng.
-- **status:** thuộc enum và trạng thái được người dùng phép xem.
-- **createdFromInclusive:** createdAt từ thời điểm đầu, gồm biên.
-- **createdToExclusive:** createdAt nhỏ hơn thời điểm cuối, không gồm biên.
-- **sort:** một trong key allowlisted, có ID tie-breaker.
-- **page/size:** page 0-based, size có giới hạn an toàn.
+- **keyword:** trim; blank is treated as no filter; case-insensitive, searches name or SKU; %, _, and the escape character are treated literally.
+- **categoryId:** matches the specified ID; if omitted, Products without a Category are still allowed to appear.
+- **minPrice:** price greater than or equal to.
+- **maxPrice:** price less than or equal to.
+- **status:** member of the enum and a status the user is permitted to view.
+- **createdFromInclusive:** createdAt starting from the lower timestamp, inclusive.
+- **createdToExclusive:** createdAt less than the upper timestamp, exclusive.
+- **sort:** one of the allowlisted keys, with an ID tie-breaker.
+- **page/size:** 0-based page, size bounded safely.
 
-### 2.2. Tenant ID không phải filter tùy ý
+### 2.2. Tenant ID Is Not an Arbitrary Filter
 
-Tenant hiệu lực phải đến từ authenticated principal hoặc trusted tenant context, không chỉ do client tự gửi query parameter. Cả data/count query đều phải có p.tenantId = :tenantId. Một query đầy đủ logic nghiệp vụ mà quên điều kiện tenant vẫn là lỗi phân quyền.
+The effective tenant must come from an authenticated principal or trusted tenant context, never merely from a client-supplied query parameter. Both data and count queries must include p.tenantId = :tenantId. A query with complete business logic that omits the tenant condition is still an authorization vulnerability.
 
-### 2.3. Entity không phải request DTO
+### 2.3. Entities Are Not Request DTOs
 
-Không tạo một Product entity trống rồi dùng các nullable fields của entity làm filter. Search DTO mô tả **điều kiện**, còn Entity mô tả persistent state và vòng đời JPA.
+Do not instantiate an empty Product entity and use its nullable fields as filters. A Search DTO describes **search criteria**, whereas an Entity represents persistent state and the JPA lifecycle.
 
-## 3. Entities và output DTO
+## 3. Entities and Output DTO
 
 ### 3.1. ProductStatus
 
@@ -244,7 +244,7 @@ public class Product {
 }
 ~~~
 
-Đây là mô hình minh họa, không phải schema production hoàn chỉnh. Constraints tenant/reference, migrations, audit, getters/setters domain, unique policy và generator strategies phải được xác định theo hệ thống thực.
+This is an illustrative model, not a complete production schema. Tenant/referential constraints, migrations, auditing, domain getters/setters, uniqueness policies, and generator strategies must be chosen according to your real system.
 
 ### 3.4. ProductListItem DTO
 
@@ -262,7 +262,7 @@ public record ProductListItem(
 ) {}
 ~~~
 
-Response chỉ chọn fields cần thiết. Không trả thẳng Product entity hoặc expose tenantId/deleted/internalCost/lazy collections.
+The response selects only the required fields. Do not return the Product entity directly or expose tenantId/deleted/internalCost/lazy collections.
 
 ### 3.5. SearchPage DTO
 
@@ -279,11 +279,11 @@ public record SearchPage<T>(
 ) {}
 ~~~
 
-Total đếm các records khớp **mọi filter trước khi phân trang**.
+Total counts the records matching **all filters prior to pagination**.
 
-## 4. Chuẩn hóa và kiểm tra bộ lọc
+## 4. Normalizing and Validating Filters
 
-### 4.1. Sort key là enum, không phải mảnh SQL do client gửi
+### 4.1. Sort Keys Are Enums, Not Client-Supplied SQL Fragments
 
 ~~~java
 package com.example.catalog.api;
@@ -297,7 +297,7 @@ public enum ProductSort {
 }
 ~~~
 
-Giả sử client gửi sort=PRICE_ASC, ứng dụng chuyển thành ProductSort.PRICE_ASC. Nếu client gửi raw text kiểu PRICE_ASC; DELETE FROM ..., nó không phải enum hợp lệ và bị từ chối, không trở thành JPQL.
+Suppose the client sends sort=PRICE_ASC; the application maps it to ProductSort.PRICE_ASC. If the client sends raw text like PRICE_ASC; DELETE FROM ..., it is not a valid enum and is rejected instead of ever becoming JPQL.
 
 ### 4.2. SearchFilter
 
@@ -378,11 +378,11 @@ public record ProductSearchFilter(
 }
 ~~~
 
-Compact record constructor có thể chuẩn hóa keyword và sort trước khi fields được gán. Không nhầm validation filter với authorization: tenant và resource visibility được kiểm tra riêng.
+A compact record constructor can normalize keyword and sort before fields are assigned. Do not confuse filter validation with authorization: tenant and resource visibility are enforced separately.
 
-### 4.3. Biên giá
+### 4.3. Price Bounds
 
-Dùng BigDecimal thay vì float/double cho giá tiền. Với min=500000, max=2000000, điều kiện sẽ là:
+Use BigDecimal instead of float/double for monetary amounts. With min=500000, max=2000000, the condition is:
 
 ~~~text
 p.price >= :minPrice
@@ -390,43 +390,43 @@ AND
 p.price <= :maxPrice
 ~~~
 
-min > max là input invalid, không nên chỉ lặng lẽ trả danh sách rỗng. Nếu business muốn min hoặc max có thể âm (ví dụ báo cáo lỗ), validation phải điều chỉnh theo domain.
+min > max is invalid input and should not silently return an empty list. If business requirements allow min or max to be negative (e.g., loss reports), adjust validation per domain rules.
 
-### 4.4. Biên thời gian nửa mở
+### 4.4. Half-Open Time Intervals
 
-Với khoảng thời gian:
+For a time interval:
 
 ~~~text
 [startInclusive, endExclusive)
 ~~~
 
-tạo predicates:
+generate the predicates:
 
 ~~~text
 p.createdAt >= :createdFromInclusive
 p.createdAt < :createdToExclusive
 ~~~
 
-Đây là cách tránh phải đoán độ chính xác timestamp khi UI chọn ngày. Nếu UI cho phép tìm theo ngày tại Asia/Ho_Chi_Minh, hãy chuyển đầu ngày và đầu ngày kế tiếp sang Instant bằng ZoneId tương ứng trước khi query.
+This avoids having to guess timestamp precision when a UI selects calendar dates. If the UI allows searching by date in Asia/Ho_Chi_Minh, convert the start of that day and the start of the next day into Instant using the corresponding ZoneId before querying.
 
-### 4.5. NULL và “không có filter” là hai yêu cầu khác nhau
+### 4.5. NULL and "No Filter" Are Two Different Requirements
 
-Trong bài:
-- categoryId=null nghĩa **không lọc category**.
-- categoryId=20 nghĩa chỉ những Product thuộc Category#20.
-- Tìm Product chưa có category là một tiêu chí khác; cần field như categoryMode=UNCATEGORIZED hoặc boolean uncategorizedOnly.
+In this problem:
+- categoryId=null means **do not filter by category**.
+- categoryId=20 means only Products belonging to Category#20.
+- Finding Products without a category is a separate criterion; it requires a field such as categoryMode=UNCATEGORIZED or boolean uncategorizedOnly.
 
-Không tự hiểu categoryId=null là SQL IS NULL, vì nó sẽ làm các Product có Category biến mất khi user không chọn filter.
+Do not assume categoryId=null means SQL IS NULL, as that would make categorized Products disappear whenever the user leaves the filter unselected.
 
-## 5. Tìm kiếm keyword và tránh wildcard ngoài ý muốn
+## 5. Keyword Search and Avoiding Unintended Wildcards
 
-### 5.1. LIKE là phép so khớp pattern
+### 5.1. LIKE Is Pattern Matching
 
-Trong SQL/JPQL, ký tự phần trăm thường khớp nhiều ký tự, gạch dưới khớp một ký tự. Nếu client tìm chuỗi literal 100% thì pattern không escape sẽ cho kết quả rộng hơn mong đợi.
+In SQL/JPQL, the percent sign normally matches zero or more characters, and underscore matches a single character. If a client searches for the literal string 100%, an unescaped pattern will return broader results than intended.
 
-### 5.2. Chọn ký tự escape tường minh
+### 5.2. Choose an Explicit Escape Character
 
-Có thể dùng dấu chấm than làm escape:
+You can use an exclamation mark as the escape character:
 
 ~~~java
 package com.example.catalog.search;
@@ -457,15 +457,15 @@ public final class LikePatterns {
 }
 ~~~
 
-Ví dụ:
+Examples:
 - keyword=Keyboard → pattern=%keyboard%
 - keyword=100% → pattern=%100!%%
 - keyword=A_B → pattern=%a!_b%
 - keyword=Wow! → pattern=%wow!!%
 
-Đây là **LIKE literal escaping**, không phải HTML escaping hoặc SQL parameter binding thay thế. Vẫn cần bind pattern qua parameter.
+This is **LIKE literal escaping**, not HTML escaping or a replacement for SQL parameter binding. You must still bind the pattern as a parameter.
 
-### 5.3. JPQL LIKE với escape character
+### 5.3. JPQL LIKE with an Escape Character
 
 ~~~java
 String jpql = """
@@ -482,7 +482,7 @@ List<Product> products =
       .getResultList();
 ~~~
 
-Nếu muốn tìm trong name **hoặc** sku:
+If you want to search in name **or** sku:
 
 ~~~text
 (
@@ -492,7 +492,7 @@ Nếu muốn tìm trong name **hoặc** sku:
 )
 ~~~
 
-Phải **đặt dấu ngoặc OR** để AND với tenant/deleted/filter khác theo đúng logic. Nếu viết thiếu ngoặc:
+You must **parenthesize the OR** so it combines properly via AND with tenant/deleted/other filters. If written without parentheses:
 
 ~~~text
 p.tenantId = :tenant
@@ -500,24 +500,24 @@ AND lower(p.name) LIKE :keyword
 OR lower(p.sku) LIKE :keyword
 ~~~
 
-thì do thứ tự ưu tiên AND cao hơn OR, nhánh SKU có thể bỏ qua tenant filter → **rò dữ liệu khác tenant**.
+because AND has higher precedence than OR, the SKU branch can bypass the tenant filter → **cross-tenant data leak**.
 
-### 5.4. LOWER không phải tìm kiếm ngôn ngữ toàn diện
+### 5.4. LOWER Is Not Full Linguistic Search
 
-LOWER giúp tìm không phân biệt hoa/thường trong nhiều trường hợp, nhưng:
-- Quy tắc Unicode case folding có thể khác giữa JVM và DB;
-- Dấu tiếng Việt, collation, accent normalization có thể tạo kết quả khác;
-- LOWER(column) có thể khiến index B-tree thường khó được sử dụng;
-- LIKE '%word%' có leading wildcard, nhiều DB không dùng B-tree hiệu quả;
-- Cần cân nhắc full-text, trigram hoặc search engine nếu dữ liệu lớn.
+LOWER enables case-insensitive search in many cases, but:
+- Unicode case-folding rules may differ between JVM and DB;
+- Vietnamese diacritics, collation, and accent normalization may produce differing results;
+- LOWER(column) can prevent ordinary B-tree indexes from being used easily;
+- LIKE '%word%' has a leading wildcard, so many DBs cannot use B-trees effectively;
+- Consider full-text, trigram, or a dedicated search engine for large datasets.
 
-Bài dùng LOWER+LIKE để minh họa JPQL portable-ish, không coi đó là bộ máy tìm kiếm ngôn ngữ toàn văn.
+This guide uses LOWER+LIKE to illustrate portable JPQL, not as a full linguistic text search engine.
 
-## 6. JPQL động: chỉ ghép các đoạn cú pháp cố định
+## 6. Dynamic JPQL: Only Assemble Fixed Syntax Fragments
 
-### 6.1. Hai cách thường gặp
+### 6.1. Two Common Approaches
 
-**Cách A — static query với null checks:**
+**Approach A — static query with null checks:**
 
 ~~~java
 @Query("""
@@ -535,13 +535,13 @@ List<Product> search(
 );
 ~~~
 
-Dễ đọc khi rất ít filters, nhưng:
-- Tất cả null guards vẫn nằm trong SQL;
-- Provider/database có thể gặp khó khăn với kiểu của null parameters;
-- Optimizer/index selectivity có thể không tối ưu;
-- Khi rất nhiều filters và OR groups, query dài và dễ khó bảo trì.
+Easy to read when there are very few filters, but:
+- All null guards remain in the SQL;
+- The provider/database may struggle to infer types for null parameters;
+- Optimizer/index selectivity may be suboptimal;
+- With many filters and OR groups, the query becomes long and hard to maintain.
 
-**Cách B — lắp WHERE từ filters có mặt:**
+**Approach B — assemble WHERE from present filters:**
 
 ~~~text
 base predicates:
@@ -561,11 +561,11 @@ if maxPrice:
   and price <= :maxPrice
 ~~~
 
-Cách B giúp database nhận những predicates thực sự cần. Phần tiếp theo triển khai hoàn chỉnh với named parameters, projection, sorting và count.
+Approach B sends the database only the predicates actually needed. The next section implements this fully with named parameters, projection, sorting, and count.
 
-### 6.2. Quy tắc an toàn tối thiểu
+### 6.2. Minimum Safety Rules
 
-**Có thể ghép cú pháp do lập trình viên định nghĩa:**
+**You may assemble developer-defined syntax:**
 
 ~~~java
 if (filter.minPrice() != null) {
@@ -573,19 +573,19 @@ if (filter.minPrice() != null) {
 }
 ~~~
 
-**Không ghép raw input như một expression:**
+**Do not concatenate raw input as an expression:**
 
 ~~~java
 conditions.add("p.price >= " + rawRequestValue);
 ~~~
 
-**Không làm:**
+**Do not do:**
 
 ~~~java
 String order = " order by " + sortFromHttp;
 ~~~
 
-**Nên dùng enum allowlist:**
+**Use an enum allowlist instead:**
 
 ~~~java
 String order = switch (filter.sort()) {
@@ -597,13 +597,13 @@ String order = switch (filter.sort()) {
 };
 ~~~
 
-Sort fragment đến từ các **string literal cố định**, không phải từ raw client-supplied property name.
+The sort fragment comes from **fixed string literals**, never from a raw client-supplied property name.
 
-## 7. Biên dịch WHERE clause và named parameters
+## 7. Compiling the WHERE Clause and Named Parameters
 
-Ta muốn dùng **cùng một bộ predicates và parameters** cho data query và count query, tránh lỗi page trả một tập rows còn total đếm tập khác.
+We want to use **the exact same set of predicates and parameters** for both the data query and the count query, avoiding bugs where a page returns rows from one dataset while total counts another.
 
-### 7.1. Record chứa phần JPQL đã tạo
+### 7.1. Record Holding Generated JPQL Parts
 
 ~~~java
 package com.example.catalog.search;
@@ -644,7 +644,7 @@ public final class ProductJpqlPredicateBuilder {
         List<String> predicates = new ArrayList<>();
         Map<String, Object> params = new LinkedHashMap<>();
 
-        // Điều kiện bắt buộc, không phụ thuộc client filters.
+        // Mandatory conditions, independent of client filters.
         predicates.add("p.tenantId = :tenantId");
         predicates.add("p.deleted = false");
         params.put("tenantId", authorizedTenantId);
@@ -708,11 +708,11 @@ public final class ProductJpqlPredicateBuilder {
 }
 ~~~
 
-Chỉ các đoạn JPQL **cố định** nằm trong builder. Giá trị từ client được lưu trong params và đi qua setParameter.
+Only **fixed** JPQL fragments live inside the builder. Client-supplied values are stored in params and passed through setParameter.
 
-### 7.3. Tại sao keyword group có ngoặc?
+### 7.3. Why Is the Keyword Group Parenthesized?
 
-WHERE cần có nghĩa:
+The WHERE clause must mean:
 
 ~~~text
 tenant = :tenant
@@ -721,20 +721,20 @@ AND (name LIKE :keyword OR sku LIKE :keyword)
 AND price >= :min
 ~~~
 
-Nếu viết không có ngoặc:
+If written without parentheses:
 
 ~~~text
 tenant = :tenant AND name LIKE :keyword
 OR sku LIKE :keyword
 ~~~
 
-thì nhánh SKU có thể không còn bị giới hạn bởi tenant. Đây vừa là lỗi logic vừa có thể thành **lỗ hổng phân quyền**.
+then the SKU branch is no longer constrained by tenant. This is both a logic bug and a potential **authorization vulnerability**.
 
 ### 7.4. Map.copyOf
 
-Builder chỉ thêm params cho filter hiện diện, nên Map không chứa null values. Map.copyOf tạo bản bất biến để caller không vô tình thay giá trị sau khi WHERE đã được biên dịch. Nếu design cho phép parameter null, cần cách khác vì Map.copyOf không nhận null.
+The builder adds params only for present filters, so the Map contains no null values. Map.copyOf creates an immutable copy so callers cannot accidentally mutate values after the WHERE clause has been compiled. If a design permits null parameter values, use a different collection since Map.copyOf rejects nulls.
 
-## 8. Sort allowlist và thứ tự ổn định
+## 8. Sort Allowlist and Deterministic Ordering
 
 ~~~java
 package com.example.catalog.search;
@@ -762,13 +762,13 @@ public final class ProductJpqlSorts {
 }
 ~~~
 
-Lưu ý:
-- Không nhận raw ORDER BY fragments từ client.
-- Named parameter không thể thay tên property hoặc SQL identifier.
-- ID là tie-breaker vì nhiều Products có thể cùng price/name/createdAt.
-- Thứ tự ổn định không tự giải quyết việc tập rows bị insert/delete giữa hai lần page requests.
+Notes:
+- Never accept raw ORDER BY fragments from the client.
+- Named parameters cannot replace property names or SQL identifiers.
+- ID serves as a tie-breaker because multiple Products can share the same price/name/createdAt.
+- Deterministic ordering alone does not prevent row shifts caused by concurrent inserts/deletes between two page requests.
 
-## 9. Repository JPQL động hoàn chỉnh
+## 9. Complete Dynamic JPQL Repository
 
 ### 9.1. Interface
 
@@ -785,7 +785,7 @@ public interface ProductSearchRepository {
 }
 ~~~
 
-### 9.2. Implementation sử dụng EntityManager
+### 9.2. Implementation Using EntityManager
 
 ~~~java
 package com.example.catalog.search;
@@ -867,21 +867,21 @@ public class ProductJpqlSearchRepository
 }
 ~~~
 
-### 9.3. Vai trò các thành phần
+### 9.3. Roles of Each Component
 
-- **ProductJpqlPredicateBuilder:** nơi tập trung điều kiện bảo mật và optional filters.
-- **ProductJpqlSorts:** nơi duy nhất chuyển enum sort thành JPQL fragment.
-- **Data query:** chọn ProductListItem DTO với LEFT JOIN to-one Category, order, offset và limit.
-- **Count query:** đếm trên cùng WHERE nhưng không áp order, offset hoặc limit.
-- **EntityManager:** bind typed parameters, thực thi query.
+- **ProductJpqlPredicateBuilder:** centralized location for mandatory security predicates and optional filters.
+- **ProductJpqlSorts:** single place translating sort enum values into JPQL fragments.
+- **Data query:** selects the ProductListItem DTO with a LEFT JOIN to to-one Category, ordering, offset, and limit.
+- **Count query:** counts over the exact same WHERE clause without ordering, offset, or limit.
+- **EntityManager:** binds typed parameters and executes queries.
 
-Category là quan hệ many-to-one, nên LEFT JOIN Category không nhân bản Product rows. Nếu query chuyển sang join collection to-many thì count/pagination cần xử lý khác.
+Category is a many-to-one relationship, so LEFT JOIN Category does not duplicate Product rows. If the query later joins a to-many collection, count and pagination must be handled differently.
 
-### 9.4. Tại sao count query không có LEFT JOIN Category?
+### 9.4. Why Doesn't the Count Query Have LEFT JOIN Category?
 
-Count không cần categoryName nên không cần join chỉ để projection. Nếu filter categoryId có mặt, expression p.category.id có thể gây implicit join theo cách provider xây SQL; kết quả chỉ gồm products thuộc Category đó. Với filter categoryId vắng mặt, products không có category vẫn được đếm.
+Count does not need categoryName, so there is no need to join solely for projection. When the categoryId filter is present, the expression p.category.id may generate an implicit join depending on how the provider builds SQL; the result includes only products belonging to that Category. When categoryId is absent, products without a category are still counted.
 
-### 9.5. Service lấy tenant từ context đáng tin
+### 9.5. Service Retrieving Tenant from a Trusted Context
 
 ~~~java
 @Service
@@ -911,67 +911,67 @@ public class ProductSearchService {
 }
 ~~~
 
-TenantAccess là abstraction application tự triển khai. Nếu có cả ProductJpqlSearchRepository và ProductCriteriaSearchRepository cùng implement interface, Spring phải chọn đúng bean qua @Qualifier hoặc cấu hình tương ứng.
+TenantAccess is an application-implemented abstraction. If both ProductJpqlSearchRepository and ProductCriteriaSearchRepository implement the interface, Spring must resolve the desired bean via @Qualifier or appropriate configuration.
 
-### 9.6. Read-only transaction không tự đảm bảo snapshot của hai câu query
+### 9.6. A Read-Only Transaction Does Not Automatically Guarantee One Snapshot Across Both Queries
 
-Ở PostgreSQL READ COMMITTED, data query và count query có thể dùng snapshots riêng. Nếu có INSERT/DELETE đồng thời giữa hai câu, total và items có thể không phản ánh cùng một thời điểm. readOnly=true là hint transaction; nếu business cần read snapshot nhất quán, phải chọn isolation/snapshot strategy với DB thực tế.
+Under PostgreSQL READ COMMITTED, the data query and count query can read separate snapshots. If concurrent INSERT/DELETE operations occur between them, total and items may reflect different points in time. readOnly=true is a transaction hint; if business requirements demand a consistent read snapshot, configure the appropriate isolation/snapshot strategy with the actual DB.
 
-## 10. JPQL động: những trường hợp kiểm tra
+## 10. Dynamic JPQL: Test Cases to Verify
 
-| Filter | Predicate | Điều cần kiểm chứng |
+| Filter | Predicate | What to Verify |
 |---|---|---|
-| keyword=null | Không LIKE | Vẫn lấy các Product hợp lệ |
-| keyword="  " | Chuẩn hóa null | Không cần LIKE '%%' |
-| keyword="mouse" | name OR sku | Có ngoặc AND/OR |
-| keyword="100%" | LIKE escaped | Ký tự % là literal |
-| categoryId=20 | category.id = 20 | Loại uncategorized |
-| Không có categoryId | Không có category predicate | Uncategorized vẫn hiện |
-| minPrice=500000 | >= minPrice | Biên 500000 được lấy |
-| maxPrice=2000000 | <= maxPrice | Biên 2000000 được lấy |
-| status=ACTIVE | enum parameter | Không raw SQL string |
+| keyword=null | No LIKE | Still retrieves valid Products |
+| keyword="  " | Normalized to null | Avoids pointless LIKE '%%' |
+| keyword="mouse" | name OR sku | Proper AND/OR parentheses |
+| keyword="100%" | Escaped LIKE | % character is treated literally |
+| categoryId=20 | category.id = 20 | Excludes uncategorized items |
+| No categoryId | No category predicate | Uncategorized items still appear |
+| minPrice=500000 | >= minPrice | Boundary 500000 is included |
+| maxPrice=2000000 | <= maxPrice | Boundary 2000000 is included |
+| status=ACTIVE | enum parameter | No raw SQL string |
 | from/to | >= from, < to | Half-open range |
-| deleted=true | Luôn loại | Mandatory filter |
-| tenant-b | Luôn loại với tenant-a | Mandatory tenant predicate |
+| deleted=true | Always excluded | Mandatory filter |
+| tenant-b | Always excluded for tenant-a | Mandatory tenant predicate |
 | sort=NAME_ASC | name asc, id asc | Tie-breaker |
-| page=1,size=20 | offset 20, limit 20 | Không trả ngoài page |
+| page=1,size=20 | offset 20, limit 20 | Never returns outside page bounds |
 
-## 11. Khi JPQL string builder trở nên khó bảo trì
+## 11. When Dynamic JPQL String Building Becomes Hard to Maintain
 
-JPQL động phù hợp khi:
-- Số nhánh lọc vừa phải;
-- Query shape tương đối ổn định;
-- Nhóm AND/OR rõ và không quá lồng nhau;
-- Projection và count không phức tạp.
+Dynamic JPQL works well when:
+- The number of filter branches is moderate;
+- The query shape is relatively stable;
+- AND/OR groups are clear and not deeply nested;
+- Projection and count are straightforward.
 
-Nhưng cần cân nhắc Criteria nếu:
-- Có nhiều nhóm AND/OR compose từ nhiều modules;
-- Join được thêm/bỏ theo một nhóm filters;
-- Có cả EXISTS, subquery, aggregate/HAVING;
-- Nhiều repository queries tái sử dụng predicate rules;
-- Refactor property names thường xuyên.
+However, consider Criteria when:
+- Many AND/OR groups are composed across multiple modules;
+- Joins are conditionally added or omitted depending on filter groups;
+- EXISTS, subqueries, or aggregates/HAVING are involved;
+- Multiple repository queries reuse predicate rules;
+- Property names are refactored frequently.
 
-Criteria xây **expression tree bằng Java API**, giảm nguy cơ sai dấu ngoặc ở JPQL string, nhưng vẫn cần kiểm soát query shape, authorization và SQL được provider tạo ra.
+Criteria constructs an **expression tree via Java API**, reducing the risk of mismatched parentheses in JPQL strings, though you still must verify query shape, authorization, and provider-generated SQL.
 
-## 12. Criteria API: biến truy vấn thành cây biểu thức
+## 12. Criteria API: Turning Queries into Expression Trees
 
-Criteria API thuộc Jakarta Persistence, cho phép dựng câu truy vấn bằng object model thay vì string JPQL hoàn chỉnh.
+Criteria API is part of Jakarta Persistence and lets you build queries through an object model instead of raw JPQL strings.
 
-### 12.1. Các thành phần chính
+### 12.1. Core Components
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| EntityManager | Cung cấp CriteriaBuilder | em.getCriteriaBuilder() |
-| CriteriaBuilder | Tạo Predicate, Order, expression | cb.equal(...), cb.like(...) |
-| CriteriaQuery<T> | Query có kiểu kết quả T | cb.createQuery(ProductListItem.class) |
-| Root<Product> | Root entity trong FROM | cq.from(Product.class) |
-| Path<X> | Truy cập property | root.get("price") |
-| Predicate | Điều kiện boolean | cb.greaterThanOrEqualTo(...) |
-| Join<X,Y> | Kết nối quan hệ | root.join("category", JoinType.LEFT) |
-| Order | Mô tả sắp xếp | cb.asc(root.get("price")) |
-| Selection | Mô tả projection | cb.construct(ProductListItem.class, ...) |
+| EntityManager | Provides CriteriaBuilder | em.getCriteriaBuilder() |
+| CriteriaBuilder | Creates Predicates, Orders, expressions | cb.equal(...), cb.like(...) |
+| CriteriaQuery<T> | Query typed to result T | cb.createQuery(ProductListItem.class) |
+| Root<Product> | Root entity in FROM | cq.from(Product.class) |
+| Path<X> | Accesses property | root.get("price") |
+| Predicate | Boolean condition | cb.greaterThanOrEqualTo(...) |
+| Join<X,Y> | Joins an association | root.join("category", JoinType.LEFT) |
+| Order | Ordering specification | cb.asc(root.get("price")) |
+| Selection | Projection specification | cb.construct(ProductListItem.class, ...) |
 
-### 12.2. Criteria đơn giản
+### 12.2. Simple Criteria Query
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1003,23 +1003,23 @@ List<Product> result =
     em.createQuery(cq).getResultList();
 ~~~
 
-Ví dụ trên trả managed Product entities, phù hợp khi business cần entities. Với trang danh sách public, phần sau chọn DTO projection để tránh nạp dư quan hệ và state.
+This example returns managed Product entities, suitable when business logic needs entities. For public listing pages, subsequent sections use DTO projections to avoid loading unnecessary associations and state.
 
-### 12.3. root.get dùng persistent attribute names
+### 12.3. root.get Uses Persistent Attribute Names
 
 ~~~java
 root.get("createdAt")
 ~~~
 
-dùng tên Java property, không dùng tên SQL column created_at. Cách string literal này vẫn dễ sai khi refactor; có thể dùng **JPA static metamodel** để tăng type safety khi project đã cấu hình annotation processor tương ứng.
+uses the Java property name, not the SQL column name created_at. This string-literal approach is still error-prone during refactoring; you can adopt the **JPA static metamodel** for stronger type safety when your project configures the corresponding annotation processor.
 
-### 12.4. Criteria không tự an toàn nếu bỏ tenant predicate
+### 12.4. Criteria Is Not Automatically Safe If the Tenant Predicate Is Omitted
 
-Query Criteria có thể tránh việc ghép raw SQL, nhưng vẫn sai authorization nếu không giới hạn tenant. Query builder nên đưa điều kiện bắt buộc vào **mọi nhánh**, và service phải cung cấp trusted tenantId.
+Criteria queries avoid raw SQL concatenation, but authorization is still broken if tenant scoping is missing. The query builder should enforce mandatory conditions on **every branch**, and the service must supply the trusted tenantId.
 
-## 13. Viết hàm dựng Predicate dùng lại
+## 13. Writing Reusable Predicate Builders
 
-Tách điều kiện WHERE thành một hàm nhận CriteriaBuilder, Root và filter. Lợi ích: data query và count query có **cùng rule** dù Root là hai instances khác nhau.
+Extract the WHERE conditions into a function accepting CriteriaBuilder, Root, and filter. Benefit: both the data query and count query share the **exact same rules** even though their Roots are two separate instances.
 
 ### 13.1. ProductCriteriaPredicates
 
@@ -1148,9 +1148,9 @@ public final class ProductCriteriaPredicates {
 }
 ~~~
 
-Trong một số JPA versions, CriteriaBuilder.like overload với escape char được hỗ trợ trực tiếp; nếu provider/database dialect xử lý LIKE escape khác, cần integration test trên target DB. Pattern vẫn được tạo từ trusted routine **LikePatterns**, không phải ghép SQL.
+In current JPA versions, the CriteriaBuilder.like overload with an escape char is supported directly; if a provider/database dialect handles LIKE escaping differently, write an integration test against the target DB. The pattern is still produced by the trusted **LikePatterns** routine rather than raw SQL concatenation.
 
-### 13.2. AND toàn bộ predicates
+### 13.2. AND All Predicates
 
 ~~~java
 List<Predicate> predicates =
@@ -1163,17 +1163,17 @@ cq.where(
 );
 ~~~
 
-Có thể truyền array trực tiếp vào cq.where. Dùng cb.and giúp code mô tả rõ tập predicates phải **cùng đúng**, trong khi keyword đã là một OR group riêng.
+You can pass an array directly to cq.where. Using cb.and makes it explicit that all predicates in the set must **simultaneously hold**, while keyword already encapsulates its own OR group.
 
-### 13.3. Predicate là object thuộc query context
+### 13.3. A Predicate Is Bound to Its Query Context
 
-Không tạo một Predicate với Root A rồi cố gắn vào CriteriaQuery B với Root B khác. Data query và count query phải gọi builder với **Root riêng**, vì các expressions/path được gắn với cây truy vấn gốc.
+Never create a Predicate with Root A and try to attach it to CriteriaQuery B with a different Root B. The data query and count query must invoke the builder with their **own separate Roots**, because expressions and paths are bound to their originating query tree.
 
-### 13.4. Điều kiện bắt buộc khác điều kiện tùy chọn
+### 13.4. Mandatory Conditions vs. Optional Conditions
 
-Việc tenant/deleted nằm ở đầu builder là một quy ước quan trọng, nhưng security review vẫn cần kiểm tra **tất cả query paths** trong project có đi qua builder hay không. Đừng xem builder này là biện pháp bảo vệ toàn DB nếu một repository khác vẫn có findAll() public hoặc native SQL thiếu tenant filter.
+Placing tenant/deleted at the top of the builder is an important convention, yet security review must still inspect **all query paths** in the project to verify they go through the builder. Do not treat this builder as database-wide protection if another repository still exposes an unscoped findAll() or native SQL missing the tenant filter.
 
-## 14. Sắp xếp bằng Criteria Order
+## 14. Sorting with Criteria Order
 
 ### 14.1. ProductCriteriaOrders
 
@@ -1220,19 +1220,19 @@ public final class ProductCriteriaOrders {
 }
 ~~~
 
-CriteriaBuilder tạo SQL ordering từ **properties đã chọn trong code**, không từ raw sort expression của client. Enum ProductSort được kiểm tra ở API boundary.
+CriteriaBuilder generates SQL ordering from **properties chosen in code**, never from raw client sort expressions. The ProductSort enum is validated at the API boundary.
 
-### 14.2. Sort key bị NULL
+### 14.2. Nullable Sort Keys
 
-Với các trường có thể null như categoryName, thứ tự NULLS FIRST/LAST có thể khác theo database/dialect. Nếu API yêu cầu quy tắc cố định, cần xử lý bằng expression/case hoặc provider/DB-specific ordering và test. Trong ví dụ price/name/createdAt là NOT NULL, nên chưa có vấn đề đó.
+For nullable fields such as categoryName, NULLS FIRST/LAST ordering can vary across databases/dialects. If the API contract requires a fixed rule, handle it via an expression/case or provider/DB-specific ordering and test it. In our example, price/name/createdAt are NOT NULL, so this issue does not arise yet.
 
-### 14.3. Sắp xếp theo tên danh mục
+### 14.3. Sorting by Category Name
 
-Nếu thêm sort CATEGORY_NAME, data query đã có LEFT JOIN Category và có thể order theo categoryJoin.get("name"), nhưng count query không cần sort. Trong một số DB, sort trên nullable Category làm các Product chưa gán Category nằm đầu/cuối khác nhau. Nên quyết định rõ null placement trong API contract.
+If you add a CATEGORY_NAME sort option, the data query already has LEFT JOIN Category and can order by categoryJoin.get("name"), while the count query needs no sorting. In some databases, sorting on a nullable Category places uncategorized Products differently (first vs. last). Specify null placement explicitly in the API contract.
 
-## 15. Criteria repository hoàn chỉnh với DTO và count
+## 15. Complete Criteria Repository with DTO and Count
 
-### 15.1. Search implementation
+### 15.1. Search Implementation
 
 ~~~java
 package com.example.catalog.search;
@@ -1305,7 +1305,7 @@ public class ProductCriteriaSearchRepository
         data.setFirstResult((int) offset);
         data.setMaxResults(filter.size());
 
-        // COUNT QUERY: ROOT MỚI, CÙNG RULES
+        // COUNT QUERY: NEW ROOT, SAME RULES
         CriteriaQuery<Long> countCq =
             cb.createQuery(Long.class);
 
@@ -1340,51 +1340,51 @@ public class ProductCriteriaSearchRepository
 }
 ~~~
 
-### 15.2. Những điểm cần chú ý
+### 15.2. Key Takeaways
 
-- Data query và count query tạo **Root khác nhau** rồi gọi chung predicate-builder.
-- Data query LEFT JOIN Category để tạo categoryName; count query không cần join chỉ để output field.
-- Quan hệ Category là many-to-one, nên không nhân duplicate Product rows.
-- Không fetch join collection trong câu query có setFirstResult/setMaxResults.
-- Không trả managed Product entity từ public list API khi chỉ cần năm fields.
-- Application service vẫn chịu trách nhiệm authorization trước khi gọi repository.
-- Nếu dùng cả hai implementations trong cùng Spring context, cần quyết định inject bean bằng @Qualifier hoặc một cấu hình lựa chọn chiến lược.
+- Data query and count query create **distinct Roots** and call the shared predicate builder.
+- Data query performs LEFT JOIN Category to populate categoryName; count query omits unnecessary projection joins.
+- Because Category is many-to-one, joining it does not duplicate Product rows.
+- Never fetch-join a collection in a query using setFirstResult/setMaxResults.
+- Do not return managed Product entities from a public list API when only five fields are needed.
+- The application service remains responsible for authorization before calling the repository.
+- If both implementations are registered in the same Spring context, choose the bean via @Qualifier or a strategy configuration.
 
-### 15.3. Hai lần truy vấn và yêu cầu consistent snapshot
+### 15.3. Two Queries and Consistent Snapshot Requirements
 
-Count và data được thực hiện riêng; ở database READ COMMITTED có concurrent writes thì chúng có thể nhìn state ở hai thời điểm khác nhau. Đó là consistency tradeoff của pagination thông thường, không phải lỗi riêng Criteria.
+Count and data execute separately; on a READ COMMITTED database with concurrent writes, they may observe database state at two different instants. That is a normal pagination consistency trade-off, not a Criteria-specific bug.
 
-Nếu cần snapshot chặt, kiểm tra database isolation/snapshot semantics và chi phí. Nếu không cần total chính xác, trả Slice/hasNext có thể giảm một count query.
+If a strict snapshot is required, evaluate database isolation/snapshot semantics and overhead. If an exact total is unnecessary, returning Slice/hasNext can eliminate the count query altogether.
 
-### 15.4. So sánh truy vấn JPQL và Criteria
+### 15.4. Comparing JPQL and Criteria Queries
 
-| Thành phần | JPQL động | Criteria API |
+| Aspect | Dynamic JPQL | Criteria API |
 |---|---|---|
-| Cấu trúc WHERE | List câu điều kiện string cố định | List Predicate |
-| Named parameters | Phải bind bằng setParameter | Expressions typed vào query tree |
-| Keyword OR | Ngoặc trong string | cb.or() |
-| Giá/Instant | JPQL comparison | cb.greaterThanOrEqualTo/lessThan |
+| WHERE structure | List of fixed string condition fragments | List of Predicate objects |
+| Named parameters | Must bind via setParameter | Typed expressions in query tree |
+| Keyword OR | Parentheses in string | cb.or() |
+| Price/Instant | JPQL comparison | cb.greaterThanOrEqualTo/lessThan |
 | Join Category | LEFT JOIN p.category c | root.join("category", LEFT) |
 | DTO | select new ... | cb.construct(...) |
 | Order | String allowlist | Criteria Order allowlist |
-| Count | JPQL thứ hai | CriteriaQuery<Long> thứ hai |
-| Refactor tên property | String literal dễ sai | String Path vẫn dễ sai; metamodel tốt hơn |
-| Query phức tạp | String khó quản lý | Biểu thức tường minh nhưng verbose |
-| SQL thực tế | Do provider/dialect sinh | Do provider/dialect sinh |
+| Count | Second JPQL string | Second CriteriaQuery<Long> |
+| Property refactoring | String literals prone to typos | String Paths still prone to typos; metamodel is safer |
+| Complex queries | Strings become unwieldy | Explicit expression tree, though verbose |
+| Actual SQL | Generated by provider/dialect | Generated by provider/dialect |
 
-Criteria API không phải công cụ tạo ra SQL tự động nhanh hơn JPQL; cả hai thường được JPA provider dịch sang SQL. Hãy đánh giá **query plan** và code clarity, không giả định một cách luôn hiệu quả hơn.
+Criteria API does not automatically generate faster SQL than JPQL; both are compiled into SQL by the JPA provider. Evaluate **query plans** and code clarity rather than assuming one is inherently faster.
 
-## 16. Toán tử AND, OR và dấu ngoặc trong bộ lọc phức tạp
+## 16. AND, OR, and Parentheses in Complex Filters
 
-### 16.1. Một tìm kiếm có hai nhánh điều kiện
+### 16.1. A Search with Two Conditional Branches
 
-Giả sử yêu cầu:
+Suppose the requirement is:
 
-- Luôn thuộc tenant-a và chưa deleted.
-- Giá nằm trong khoảng quy định.
-- Đồng thời thỏa **một trong hai nhánh**:
-  - Status ACTIVE và name chứa "keyboard"; hoặc
-  - Status DRAFT và SKU bắt đầu bằng "PRE-".
+- Always belongs to tenant-a and not deleted.
+- Price falls within the specified range.
+- Simultaneously satisfies **either of two branches**:
+  - Status ACTIVE and name contains "keyboard"; or
+  - Status DRAFT and SKU starts with "PRE-".
 
 Logical expression:
 
@@ -1398,9 +1398,9 @@ AND (
 )
 ~~~
 
-Nếu không đặt group OR đúng cách, nhánh DRAFT có thể bỏ qua giá, deleted hoặc tenant filter.
+Without grouping the OR properly, the DRAFT branch could bypass price, deleted, or tenant filters.
 
-### 16.2. Criteria dựng cấu trúc trực tiếp
+### 16.2. Building the Structure Directly with Criteria
 
 ~~~java
 Predicate activeName = cb.and(
@@ -1434,30 +1434,30 @@ Predicate finalCondition = cb.and(
 );
 ~~~
 
-Các literal "%keyboard%" và "PRE-%" trong ví dụ là **patterns được lập trình viên cố định** để minh họa; với chuỗi người dùng nhập phải normalize, escape và bind/type đúng. Không ghép raw user input thành một JPQL expression.
+The literals "%keyboard%" and "PRE-%" here are **developer-fixed patterns** for illustration; user-entered strings must be normalized, escaped, and bound/typed properly. Never concatenate raw user input into a JPQL expression.
 
-### 16.3. Phân biệt OR trong keyword và OR của filters
+### 16.3. Distinguishing OR Inside Keyword vs. OR Across Filters
 
-- Keyword name/sku: **OR nội bộ** của một filter.
-- Mỗi filter khác nhau: **AND** với tenant, deleted, price, status.
-- Nếu người dùng chọn nhiều statuses: thường là **IN** hoặc OR trên statuses, không phải AND status=ACTIVE AND status=DRAFT.
-- Nếu yêu cầu ít nhất một trong nhiều tags: thường dùng EXISTS hoặc IN/OR trên tag IDs, không phải AND tất cả tags theo một join alias.
+- Keyword matching name/sku: **internal OR** within one filter.
+- Across distinct filters: **AND** with tenant, deleted, price, status.
+- If the user selects multiple statuses: normally **IN** or OR over statuses, not AND status=ACTIVE AND status=DRAFT.
+- If requiring at least one among multiple tags: usually EXISTS or IN/OR over tag IDs, not requiring all tags simultaneously on a single join alias.
 
-### 16.4. Logic rỗng của AND/OR
+### 16.4. Empty Logic of AND/OR
 
-Về logic boolean:
-- AND của một tập điều kiện rỗng có thể coi là true.
-- OR của một tập điều kiện rỗng có thể coi là false.
+In boolean algebra:
+- AND of an empty set evaluates to true.
+- OR of an empty set evaluates to false.
 
-CriteriaBuilder có conjunction()/disjunction() cho các tình huống này. Nhưng **không bao giờ** để toàn bộ WHERE trống vì không có filters: tenant/deleted vẫn phải được thêm.
+CriteriaBuilder provides conjunction()/disjunction() for these cases. However, **never** leave the entire WHERE clause empty when optional filters are absent: tenant/deleted must still be applied.
 
-## 17. NULL, IN, EXISTS và kiểu tìm kiếm ba trạng thái
+## 17. NULL, IN, EXISTS, and Three-State Search Patterns
 
-### 17.1. Không có filter khác với tìm NULL
+### 17.1. "No Filter" Differs from "Search for NULL"
 
-Nếu categoryId không được gửi, Product chưa có Category vẫn hợp lệ. Nếu user muốn chỉ những Product chưa gán Category, cần thiết kế filter riêng.
+If categoryId is omitted, Products without a Category remain valid matches. If a user explicitly wants only uncategorized Products, design a dedicated filter.
 
-Ví dụ enum:
+Example enum:
 
 ~~~java
 public enum CategoryMode {
@@ -1467,12 +1467,12 @@ public enum CategoryMode {
 }
 ~~~
 
-Predicate Criteria:
+Criteria predicate:
 
 ~~~java
 switch (categoryMode) {
     case ANY -> {
-        // Không thêm predicate.
+        // No predicate added.
     }
     case ASSIGNED -> predicates.add(
         cb.isNotNull(root.get("category"))
@@ -1483,34 +1483,34 @@ switch (categoryMode) {
 }
 ~~~
 
-JPQL tương đương:
+Equivalent JPQL:
 
 ~~~text
 p.category is not null
 p.category is null
 ~~~
 
-Nếu có categoryId cụ thể cùng mode=UNASSIGNED, hãy **reject combination vô nghĩa** hoặc định nghĩa precedence rõ, không lặng lẽ trả dữ liệu khó hiểu.
+If a specific categoryId is provided alongside mode=UNASSIGNED, **reject the contradictory combination** or define explicit precedence instead of returning confusing empty results silently.
 
-### 17.2. Tại sao = NULL sai trong JPQL/SQL?
+### 17.2. Why Is `= NULL` Wrong in JPQL/SQL?
 
-NULL biểu diễn unknown/missing; dùng:
+NULL represents unknown/missing; writing:
 
 ~~~text
 p.category = null
 ~~~
 
-không phải cách biểu diễn an toàn/chuẩn để tìm NULL. Dùng **IS NULL**:
+is neither safe nor standard for matching NULLs. Use **IS NULL**:
 
 ~~~text
 p.category is null
 ~~~
 
-Trong Criteria API dùng cb.isNull(...) và cb.isNotNull(...).
+In Criteria API, use cb.isNull(...) and cb.isNotNull(...).
 
-### 17.3. IN cho nhiều trạng thái
+### 17.3. IN for Multiple Statuses
 
-Nếu client có thể chọn nhiều status values:
+If the client can select multiple status values:
 
 ~~~java
 List<ProductStatus> statuses =
@@ -1526,21 +1526,21 @@ JPQL:
 p.status in :statuses
 ~~~
 
-với setParameter("statuses", statuses) theo provider support. Cần validation mỗi enum status được phép hiển thị.
+with setParameter("statuses", statuses) as supported by the provider. Validate that every status in the list is allowed to be viewed.
 
-### 17.4. Empty IN list phải có semantics rõ
+### 17.4. An Empty IN List Must Have Explicit Semantics
 
-Một empty list có thể nghĩa:
-1. **Không lọc status**; hoặc
-2. **Không cho bản ghi nào khớp**.
+An empty list could mean:
+1. **Do not filter by status**; or
+2. **Match zero records**.
 
-Đừng tạo raw JPQL "IN ()" rồi giả định mọi database chấp nhận. Chọn policy rõ:
-- Nếu empty = no filter → không thêm predicate.
-- Nếu empty = match none → cb.disjunction() hoặc một predicate luôn false.
+Never emit raw JPQL "IN ()" assuming every database accepts it. Pick a clear policy:
+- If empty = no filter → add no predicate.
+- If empty = match none → cb.disjunction() or an always-false predicate.
 
-### 17.5. Filter quan hệ một-nhiều có thể dùng EXISTS
+### 17.5. Filtering a To-Many Association Can Use EXISTS
 
-Giả sử Product được mở rộng quan hệ tags:
+Suppose Product is extended with a tags association:
 
 ~~~java
 @ManyToMany(fetch = FetchType.LAZY)
@@ -1552,7 +1552,7 @@ Giả sử Product được mở rộng quan hệ tags:
 private Set<Tag> tags = new HashSet<>();
 ~~~
 
-Với yêu cầu Product có ít nhất một tag thuộc tagIds:
+To find Products having at least one tag in tagIds:
 
 ~~~text
 exists (
@@ -1564,11 +1564,11 @@ exists (
 )
 ~~~
 
-JPQL EXISTS biểu đạt **sự tồn tại**, không cần join Product với tags ở top-level để tạo rows trùng.
+JPQL EXISTS expresses **existence**, without joining Product to tags at the top level and multiplying rows.
 
-### 17.6. Criteria correlated subquery
+### 17.6. Criteria Correlated Subquery
 
-Với CriteriaQuery<?> query và Root<Product> root:
+Given CriteriaQuery<?> query and Root<Product> root:
 
 ~~~java
 Subquery<Long> tagSubquery =
@@ -1588,17 +1588,17 @@ tagSubquery.where(
 Predicate hasTag = cb.exists(tagSubquery);
 ~~~
 
-Ở đây Tag và association tags cần được khai báo thật trong entity/model; đoạn này là phần **mở rộng** bài toán. Nếu muốn dùng nó trong cả data và count query, predicate builder cần nhận query hiện tại để tạo subquery theo **từng CriteriaQuery**, không tái sử dụng Subquery/Root của query khác.
+Here Tag and the tags association must be mapped in the entity model; this snippet shows an **extension** of the problem. To use it in both data and count queries, the predicate builder must accept the current query to create the subquery per **individual CriteriaQuery**, never reusing a Subquery/Root from another query.
 
-### 17.7. EXISTS và security scope
+### 17.7. EXISTS and Security Scope
 
-Nếu tags/related entities thuộc tenant, cần kiểm tra authorization của các references. Tùy model, correlated Product đã bị tenant scope bên ngoài nhưng tags relation có thể vẫn trỏ cross-tenant nếu DB cho phép; hệ thống nên bảo vệ reference integrity qua application và DB.
+If tags/related entities are tenant-scoped, verify authorization of those references. Depending on the model, the outer correlated Product is tenant-scoped, yet the tags association could still point cross-tenant if the DB permits it; the system should enforce referential integrity across both application and DB layers.
 
-## 18. JOIN một-nhiều, DISTINCT và COUNT DISTINCT
+## 18. To-Many JOIN, DISTINCT, and COUNT DISTINCT
 
-### 18.1. Khi join làm nhân rows
+### 18.1. When a Join Multiplies Rows
 
-Một Product có 3 tags. Query:
+Suppose one Product has 3 tags. The query:
 
 ~~~text
 select p
@@ -1607,7 +1607,7 @@ join p.tags t
 where ...
 ~~~
 
-về mặt relational join có thể tạo ba rows cho cùng Product. Provider có thể xử lý entity identity/distinct theo các trường hợp khác nhau, nhưng **không được tự mặc định** result list và SQL count luôn có đúng số Product.
+relationally produces three rows for the same Product. Providers may deduplicate entity identity in certain cases, but **never assume** the result list and SQL count will automatically match the exact Product count.
 
 ### 18.2. JPQL DISTINCT
 
@@ -1622,7 +1622,7 @@ String jpql = """
     """;
 ~~~
 
-Với count:
+For count:
 
 ~~~java
 String countJpql = """
@@ -1635,9 +1635,9 @@ String countJpql = """
     """;
 ~~~
 
-JPA providers/dialects có thể phát SQL khác nhau và có chi phí DISTINCT. Với many-to-many/tags filter, **EXISTS** thường là lựa chọn đáng cân nhắc để tránh duplicate ngay ở truy vấn cha.
+JPA providers/dialects generate different SQL and incur DISTINCT overhead. For many-to-many/tag filtering, **EXISTS** is often worth considering to avoid duplicates in the outer query altogether.
 
-### 18.3. Criteria distinct
+### 18.3. Criteria Distinct
 
 ~~~java
 cq.select(root).distinct(true);
@@ -1653,33 +1653,33 @@ countCq.select(
 );
 ~~~
 
-Nếu có joins trong count query, phải tạo joins/predicates tương ứng trên countRoot. Không copy Predicate đang gắn với Root của data query.
+If joins exist in the count query, recreate the corresponding joins/predicates on countRoot. Do not copy a Predicate attached to the data query's Root.
 
-### 18.4. Phân trang với join collection
+### 18.4. Pagination with a Collection Join
 
-Nếu query SELECT Product JOIN FETCH p.tags và setFirstResult/setMaxResults, database có thể trả nhiều rows mỗi Product; provider có thể phải pagination trong memory hoặc báo lỗi tùy cấu hình. Đây là vấn đề correctness/performance.
+If a query runs SELECT Product JOIN FETCH p.tags alongside setFirstResult/setMaxResults, the database returns multiple rows per Product; the provider may paginate in memory or throw an error depending on configuration. This is both a correctness and performance problem.
 
-Giải pháp thường dùng:
-1. Page **Product IDs** với filters và stable ORDER BY.
-2. Fetch entities/related collections cho tập IDs nhỏ.
-3. Ghép DTO và **khôi phục thứ tự IDs** của trang.
-4. Count riêng theo cùng filter nếu cần.
+Common solution:
+1. Page over **Product IDs** using filters and a stable ORDER BY.
+2. Fetch entities/related collections for that small set of IDs.
+3. Assemble DTOs and **restore the page's ID order**.
+4. Run a separate count using the same filters if needed.
 
-Hoặc dùng query DTO projection/multiple queries phù hợp, không fetch collection một cách tùy tiện.
+Alternatively, use DTO projections or tailored multiple queries rather than blindly fetch-joining collections.
 
-### 18.5. Criteria LEFT JOIN và INNER JOIN
+### 18.5. Criteria LEFT JOIN vs. INNER JOIN
 
-- LEFT JOIN Category: giữ Product chưa gán Category.
-- INNER JOIN Category: loại Product không có Category.
-- JOIN tags: có thể nhân rows nếu nhiều tags.
-- LEFT JOIN tags rồi WHERE t.id=... thường khiến các rows không có tag bị loại, về mặt filter giống inner join.
-- Mọi join có thể ảnh hưởng execution plan và cardinality.
+- LEFT JOIN Category: preserves Products with no Category assigned.
+- INNER JOIN Category: excludes Products without a Category.
+- JOIN tags: can multiply rows when a product has multiple tags.
+- LEFT JOIN tags followed by WHERE t.id=... usually filters out tagless rows, making it behave like an inner join.
+- Every join impacts execution plan and cardinality.
 
-Thiết kế join theo **yêu cầu nghiệp vụ**, không chỉ thêm join để “chắc có dữ liệu”.
+Design joins according to **business requirements**, rather than adding joins "just in case".
 
-## 19. Dữ liệu nhiều giá trị và thứ tự logic filters
+## 19. Multi-Valued Data and Logical Filter Ordering
 
-### 19.1. Lọc theo nhiều category IDs
+### 19.1. Filtering by Multiple Category IDs
 
 ~~~java
 if (!categoryIds.isEmpty()) {
@@ -1691,16 +1691,16 @@ if (!categoryIds.isEmpty()) {
 }
 ~~~
 
-Chọn semantics cho empty categoryIds; validate upper bound số IDs (ví dụ tối đa 50) để tránh IN list hàng chục nghìn phần tử.
+Decide explicit semantics for an empty categoryIds list; enforce an upper bound on ID count (e.g., max 50) to avoid IN lists with tens of thousands of elements.
 
-### 19.2. Price ranges lẻ
+### 19.2. Discrete Price Ranges
 
-Nếu UI hỗ trợ các khoảng:
-- Dưới 500.000;
-- 500.000–1.500.000;
-- Trên 1.500.000;
+If the UI supports checkboxes for ranges:
+- Under 500,000;
+- 500,000–1,500,000;
+- Over 1,500,000;
 
-có thể dùng OR group:
+you can compose an OR group:
 
 ~~~java
 Predicate low = cb.lessThan(
@@ -1722,19 +1722,19 @@ Predicate high = cb.greaterThan(
 Predicate anyRange = cb.or(low, mid, high);
 ~~~
 
-cb.between bao gồm cả hai biên; nếu các khoảng liền nhau cần không chồng lấn, dùng half-open intervals hoặc xác định rõ các điểm ranh giới.
+cb.between is inclusive on both endpoints; if adjacent ranges must not overlap, use half-open intervals or define boundary ownership explicitly.
 
-### 19.3. User-facing filters cần chính sách visibility
+### 19.3. User-Facing Filters Require Visibility Policies
 
-Một user chỉ được xem ACTIVE Products có thể không được quyền chọn status=DRAFT tùy ý. Status filter do client nhập là một **đề xuất tìm kiếm**, không phải quyền truy cập; service có thể giới hạn tập statuses bằng permission predicate được thêm bắt buộc.
+A user permitted to see only ACTIVE Products must not arbitrarily request status=DRAFT. A client-supplied status filter is a **search narrowing preference**, not an access grant; the service should constrain allowed statuses via mandatory permission predicates.
 
-### 19.4. Không áp “visibility” sau pagination
+### 19.4. Never Apply "Visibility" After Pagination
 
-Nếu page lấy 20 rows rồi ứng dụng filter bỏ 15 rows không có quyền đọc, page chỉ còn 5 items, count sai và dữ liệu chưa được phép đã tải vào JVM. Đưa access control/tenant/visibility vào query trước offset, limit.
+If a page fetches 20 rows and the application then filters out 15 unauthorized rows, the page ends up with only 5 items, total count is wrong, and unauthorized data was already loaded into the JVM. Push access control/tenant/visibility predicates into the query before offset and limit.
 
 ## 20. Spring Data JPA Specification
 
-Spring Data JPA cung cấp abstraction **Specification<T>** để ghép predicates dựa trên Criteria API. Nó hữu ích với bộ lọc entity nhiều đoạn và repository đã dùng JpaSpecificationExecutor.
+Spring Data JPA provides the **Specification<T>** abstraction to compose Criteria-based predicates. It works well for multi-part entity filters when repositories already extend JpaSpecificationExecutor.
 
 ### 20.1. Repository
 
@@ -1745,7 +1745,7 @@ public interface ProductJpaRepository
 }
 ~~~
 
-### 20.2. Specifications có trách nhiệm đơn lẻ
+### 20.2. Single-Responsibility Specifications
 
 ~~~java
 public final class ProductSpecifications {
@@ -1802,9 +1802,9 @@ public final class ProductSpecifications {
 }
 ~~~
 
-Các snippets cần imports org.springframework.data.jpa.domain.Specification, Product, BigDecimal và ProductStatus; chúng mô tả một composition style phù hợp Spring Data JPA. Không gọi keyword() nếu keyword null/rỗng vì LikePatterns sẽ từ chối; caller chỉ thêm spec khi filter hiện diện.
+These snippets require imports for org.springframework.data.jpa.domain.Specification, Product, BigDecimal, and ProductStatus; they illustrate a Spring Data JPA composition style. Do not call keyword() if keyword is null/blank since LikePatterns rejects blanks; the caller appends specs only when the filter is present.
 
-### 20.3. Kết hợp với Pageable
+### 20.3. Combining with Pageable
 
 ~~~java
 Specification<Product> spec =
@@ -1847,29 +1847,29 @@ Page<Product> result =
     repository.findAll(spec, pageable);
 ~~~
 
-Lưu ý đây là ví dụ **chỉ ghép một phần filters** để minh họa Specification; production phải thêm category/maxPrice/date và sort enum allowlist cho tương đương search contract ở phần trước.
+Note that this example **composes only a subset of filters** to illustrate Specification; production code must include category/maxPrice/date and the allowlisted sort enum to match the earlier search contract.
 
-### 20.4. Khi nào Specification phù hợp?
+### 20.4. When Does Specification Fit Well?
 
-- Project dùng Spring Data JPA;
-- Muốn tái sử dụng predicates giữa repository methods;
-- Filters chủ yếu trả Entity;
-- Muốn kết hợp and/or mà không xây query class đầy đủ.
+- The project uses Spring Data JPA;
+- Predicates are reused across repository methods;
+- Filters primarily return Entities;
+- You want and/or composition without building full query classes.
 
-### 20.5. Khi nào cần custom Criteria repository thay vì Specification đơn giản?
+### 20.5. When Do You Need a Custom Criteria Repository Instead of Simple Specifications?
 
-- Output là DTO projection phức tạp;
-- Query sử dụng aggregates/grouping/HAVING;
-- Count query khác data query;
-- Joins/subqueries nhiều và chỉ thêm theo điều kiện;
-- Cần keyset/cursor protocol đặc biệt;
-- Muốn kiểm soát chặt SELECT list để tránh tải dư.
+- Output requires a complex DTO projection;
+- Queries use aggregates/grouping/HAVING;
+- The count query differs structurally from the data query;
+- Numerous joins/subqueries are added conditionally;
+- A specialized keyset/cursor protocol is needed;
+- Tight control over the SELECT list is required to avoid over-fetching.
 
-### 20.6. Không dùng fetch join collection bừa trong Specification
+### 20.6. Avoid Arbitrary Collection Fetch Joins in Specifications
 
-Một Specification có root.fetch("orders") có thể được áp vào cả count query hoặc pagination query, gây lỗi/fetch nhiều hàng. Nên tách fetch plan/query shape khỏi filter predicate, hoặc dùng custom Criteria/DTO projection.
+A Specification calling root.fetch("orders") may be applied to both the count query and pagination queries, causing errors or multi-row fetching. Separate the fetch plan/query shape from filter predicates, or use custom Criteria/DTO projections.
 
-### 20.7. Page<Product>.map() có thể gây N+1
+### 20.7. Page<Product>.map() Can Trigger N+1 Queries
 
 ~~~java
 Page<ProductListItem> dtoPage =
@@ -1884,65 +1884,65 @@ Page<ProductListItem> dtoPage =
     ));
 ~~~
 
-Nếu category lazy, mapping mỗi Product có thể phát SELECT riêng. Dùng projection JOIN hoặc EntityGraph/fetch plan có kiểm soát, và đo SQL thực tế. Không suy rằng “đã dùng Specification” thì tự tối ưu lazy relationships.
+If category is lazy, mapping each Product can fire a separate SELECT. Use a projection JOIN or a controlled EntityGraph/fetch plan, and measure actual SQL. Never assume "using Specification" automatically optimizes lazy relationships.
 
-## 21. Những cấu trúc query nào nên được tái sử dụng?
+## 21. Which Query Structures Should Be Reused?
 
-Tái sử dụng **business predicate rules**:
+Reuse **business predicate rules**:
 - Tenant visibility;
 - Deleted=false;
-- Status allowed;
+- Allowed status;
 - Category filter;
-- Keyword literal matching;
+- Literal keyword matching;
 - Price/date ranges.
 
-Không nhất thiết tái sử dụng:
-- SELECT fields (public list DTO khác admin detail);
-- Order list (mỗi endpoint có sort contract);
-- Fetch graph (mỗi use case cần dữ liệu khác nhau);
-- Count query shape (to-many join có thể cần distinct);
-- Limit/cursor mechanism.
+Do not force reuse of:
+- SELECT fields (public list DTO differs from admin detail);
+- Order lists (each endpoint defines its sort contract);
+- Fetch graphs (each use case needs different data);
+- Count query shapes (to-many joins may require distinct);
+- Limit/cursor mechanics.
 
-Nếu trộn tất cả vào một “UniversalSearchBuilder” lớn, code có thể trở nên khó hiểu hơn các repository queries riêng. Tách theo **search use case**, không cố tạo một DSL tổng quát khi không cần.
+Bundling everything into a massive "UniversalSearchBuilder" often makes code harder to understand than separate repository queries. Organize by **search use case** instead of inventing an unnecessary generic DSL.
 
-## 22. Offset pagination và giới hạn tài nguyên
+## 22. Offset Pagination and Resource Limits
 
-### 22.1. OFFSET + LIMIT trong JPA
+### 22.1. OFFSET + LIMIT in JPA
 
-Trong JPQL/Criteria, dùng:
+In JPQL/Criteria, use:
 
 ~~~java
 query.setFirstResult(page * size);
 query.setMaxResults(size);
 ~~~
 
-Không nhét raw LIMIT/OFFSET syntax vào portable JPQL. setFirstResult nhận int; với page và size từ input cần:
-1. page >= 0;
-2. size từ 1 đến giới hạn;
-3. Tính offset bằng long để không integer overflow;
-4. Từ chối offset lớn hơn Integer.MAX_VALUE;
-5. Có max page/cost policy nếu workload cần.
+Do not embed raw LIMIT/OFFSET syntax into portable JPQL. setFirstResult takes an int; for client-supplied page and size:
+1. Require page >= 0;
+2. Bound size between 1 and max;
+3. Compute offset using long to prevent integer overflow;
+4. Reject offsets larger than Integer.MAX_VALUE;
+5. Enforce a max page/cost policy if the workload requires it.
 
-### 22.2. Tại sao OFFSET lớn chậm?
+### 22.2. Why Is a Large OFFSET Slow?
 
-Với một truy vấn ORDER BY, database có thể phải xem/đi qua nhiều rows để bỏ 1.000.000 rows trước khi lấy 20 rows kế tiếp. Nó còn phải thực hiện filters và đôi khi sort dataset lớn. Chỉ số page tăng không có nghĩa truy vấn có độ phức tạp không đổi.
+For an ORDER BY query, the database may have to scan and discard 1,000,000 rows before returning the next 20 rows. It must also evaluate filters and potentially sort a large dataset. Incrementing the page number does not mean constant-time query complexity.
 
-### 22.3. Concurrent insert/delete làm page không ổn định
+### 22.3. Concurrent Inserts/Deletes Destabilize Pages
 
-Giả sử trang đầu lấy Products IDs [30,29,28] theo createdAt desc. Trong lúc user chọn trang hai, Product mới được thêm ở đầu. Offset=3 có thể khiến Product#28 xuất hiện lần nữa.
+Suppose page one fetches Product IDs [30,29,28] ordered by createdAt desc. While the user requests page two, a new Product is inserted at the top. Offset=3 may cause Product#28 to appear again.
 
-ID tie-breaker ngăn thứ tự không xác định giữa các rows có cùng timestamp, nhưng **không ngăn dịch chuyển vị trí do concurrent changes**.
+An ID tie-breaker prevents nondeterministic ordering among equal timestamps, but **cannot prevent positional shifts from concurrent writes**.
 
-### 22.4. Count query có thể rất đắt
+### 22.4. Count Queries Can Be Very Expensive
 
-Với nhiều joins, keyword '%term%', tenant lớn hoặc nhiều điều kiện, COUNT(*) chính xác có thể tốn chi phí tương đương scan lượng dữ liệu lớn. Với endless scroll, có thể trả:
+With multiple joins, '%term%' keywords, large tenants, or numerous predicates, an exact COUNT(*) may cost as much as scanning a large dataset. For infinite scroll UIs, consider returning:
 - Items;
 - hasNext;
-- Cursor sau cùng;
+- Trailing cursor;
 
-thay vì total exact ở mọi request. Nếu UI bắt buộc total, cần đo cost và chọn indexes/caching thích hợp.
+instead of an exact total on every request. If the UI requires an exact total, measure cost and select appropriate indexes/caching.
 
-### 22.5. Tạo Slice bằng cách lấy size + 1
+### 22.5. Building a Slice by Fetching size + 1
 
 ~~~java
 int fetchLimit = Math.addExact(filter.size(), 1);
@@ -1959,15 +1959,15 @@ List<ProductListItem> items = fetched.subList(
 );
 ~~~
 
-Chỉ áp dụng khi business chấp nhận không có total chính xác. Nếu dùng subList để trả ra async/lâu dài, có thể copy List.copyOf(...) để tránh giữ backing list lớn.
+Apply this only when business requirements allow omitting an exact total. If returning a subList into async/long-lived structures, copy with List.copyOf(...) to avoid retaining a large backing list.
 
-## 23. Keyset pagination: tìm trang kế tiếp bằng khóa sắp xếp
+## 23. Keyset Pagination: Fetching the Next Page by Sort Key
 
-Khi dữ liệu lớn hoặc cập nhật thường xuyên, keyset/cursor pagination thường hợp lý hơn OFFSET. Ý tưởng: trang kế tiếp bắt đầu **sau bản ghi cuối của trang trước** trong thứ tự xác định.
+When datasets are large or frequently updated, keyset/cursor pagination is often preferable to OFFSET. The idea: the next page begins **after the last record of the previous page** in a deterministic sort order.
 
-### 23.1. Ví dụ NEWEST: createdAt DESC, id DESC
+### 23.1. NEWEST Example: createdAt DESC, id DESC
 
-Trang một:
+Page one:
 
 ~~~text
 Product 105: 2026-11-15T10:00:00Z, id=105
@@ -1975,14 +1975,14 @@ Product 104: 2026-11-15T09:00:00Z, id=104
 Product 103: 2026-11-15T09:00:00Z, id=103
 ~~~
 
-Cursor lấy từ Product cuối:
+Cursor extracted from the last Product:
 
 ~~~text
 cursorCreatedAt = 2026-11-15T09:00:00Z
 cursorId        = 103
 ~~~
 
-Trang sau cần:
+The next page requires:
 
 ~~~text
 p.createdAt < :cursorCreatedAt
@@ -1993,9 +1993,9 @@ OR
 )
 ~~~
 
-Những predicates này phải được AND với tenant, deleted, status, keyword và các filters khác.
+These predicates must be ANDed with tenant, deleted, status, keyword, and all other active filters.
 
-### 23.2. JPQL keyset query
+### 23.2. JPQL Keyset Query
 
 ~~~java
 String jpql = """
@@ -2025,9 +2025,9 @@ List<ProductListItem> page =
       .getResultList();
 ~~~
 
-Ví dụ rút gọn chỉ có mandatory filters + cursor; production phải thêm **mọi filter khác** với logic chung và giữ filter state nhất quán giữa requests.
+This condensed snippet shows only mandatory filters plus the cursor; production code must include **all other active filters** consistently and maintain identical filter state across requests.
 
-### 23.3. Criteria keyset predicate
+### 23.3. Criteria Keyset Predicate
 
 ~~~java
 Predicate olderTimestamp = cb.lessThan(
@@ -2049,21 +2049,21 @@ Predicate afterCursor = cb.or(
 );
 ~~~
 
-Sau đó thêm afterCursor vào tập mandatory/optional predicates và ORDER BY createdAt DESC, ID DESC.
+Then append afterCursor to the mandatory/optional predicates alongside ORDER BY createdAt DESC, ID DESC.
 
-### 23.4. Cursor phải gắn với sort và filter contract
+### 23.4. Cursors Must Bind to the Sort and Filter Contract
 
-Một cursor tạo cho sort=NEWEST không được áp thẳng vào sort=PRICE_ASC. Cursor nên encode các key tương ứng, ví dụ price+id cho PRICE_ASC, và có thể gắn version/hash của filters.
+A cursor generated for sort=NEWEST must not be applied directly to sort=PRICE_ASC. Cursors should encode the corresponding keys (e.g., price+id for PRICE_ASC) and optionally a filter version/hash.
 
-Nếu cursor được client sửa tùy ý, cần validate/canonicalize hoặc ký token/HMAC tùy threat model, tránh để nó bypass tenant/visibility. Tenant vẫn phải lấy từ trusted context trong query, không tin metadata tenant trong cursor.
+If clients might tamper with cursors, validate/canonicalize or sign the token/HMAC according to your threat model so it cannot bypass tenant/visibility restrictions. Tenant must still come from the trusted context in the query—never trust tenant metadata embedded inside a cursor.
 
-### 23.5. Cursor không luôn cho snapshot cố định
+### 23.5. Cursors Do Not Always Provide a Frozen Snapshot
 
-Keyset tránh nhiều vấn đề OFFSET nhưng không tự “đóng băng” dataset. Một Product đổi price/status/createdAt trong quá trình user duyệt vẫn có thể thay đổi vị trí hoặc visibility. Nếu yêu cầu export đúng một snapshot, cần snapshot ID/staging/query isolation phù hợp.
+Keyset avoids many OFFSET anomalies without magically "freezing" the dataset. A Product whose price/status/createdAt changes while browsing may still shift position or visibility. If an export requires an exact point-in-time snapshot, use a snapshot ID, staging table, or appropriate query isolation.
 
-### 23.6. Composite cursor với nhiều sort fields
+### 23.6. Composite Cursors Across Multiple Sort Fields
 
-Nếu sắp xếp PRICE_ASC, ID_ASC, predicate sau cursor:
+When sorting PRICE_ASC, ID_ASC, the after-cursor predicate is:
 
 ~~~text
 price > :cursorPrice
@@ -2074,35 +2074,35 @@ OR
 )
 ~~~
 
-Nếu sort PRICE_DESC, ID_DESC thì đổi dấu comparator tương ứng. Với nullable sort fields, keyset phức tạp hơn vì cần định nghĩa NULLS FIRST/LAST và xử lý null trong cursor.
+For PRICE_DESC, ID_DESC, flip the comparator operators accordingly. With nullable sort fields, keyset grows more complex because you must define NULLS FIRST/LAST and handle nulls in the cursor predicate.
 
-### 23.7. Khi nào vẫn chọn OFFSET?
+### 23.7. When Is OFFSET Still Appropriate?
 
-- Màn hình quản trị có ít dữ liệu;
-- User muốn đi trực tiếp đến page N;
-- Dataset tương đối ổn định;
-- Count exact là một yêu cầu;
-- Complexity của cursor vượt lợi ích.
+- Admin screens with modest data volume;
+- Users need to jump directly to page N;
+- Dataset is relatively stable;
+- Exact total count is required;
+- Cursor complexity outweighs benefits.
 
-Cần chọn theo workload và API contract, không áp keyset như một quy tắc tuyệt đối.
+Choose based on workload and API contract rather than treating keyset as a universal dogma.
 
-## 24. SQL và database indexes để tìm kiếm nhanh
+## 24. SQL and Database Indexes for Fast Search
 
-### 24.1. Query plan quan trọng hơn “JPQL hay Criteria”
+### 24.1. Query Plans Matter More Than "JPQL vs. Criteria"
 
-Hai cách truy vấn có thể được JPA provider sinh SQL rất giống nhau. Nếu truy vấn chậm:
-- Xem generated SQL và parameters hợp lệ;
-- Xem EXPLAIN plan;
-- Kiểm tra index selectivity, row estimates, join strategy;
-- Kiểm tra COUNT và ORDER BY cost;
-- Đo DB CPU, I/O, wall time, lock waits;
-- Tách chi phí query khỏi JSON serialization/network.
+Both query approaches can produce virtually identical SQL from the JPA provider. When a search query is slow:
+- Inspect generated SQL and bound parameter values;
+- Inspect the EXPLAIN plan;
+- Check index selectivity, row estimates, and join strategies;
+- Measure COUNT and ORDER BY costs;
+- Measure DB CPU, I/O, wall time, and lock waits;
+- Separate DB query cost from JSON serialization and network time.
 
-Đừng kết luận Criteria nhanh hơn JPQL chỉ vì được dựng bằng Java objects.
+Never assume Criteria is faster than JPQL simply because it uses Java objects.
 
-### 24.2. Index theo tenant và visibility
+### 24.2. Indexing by Tenant and Visibility
 
-Với truy vấn thường gặp:
+For the common query pattern:
 
 ~~~sql
 WHERE tenant_id = ?
@@ -2112,7 +2112,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20
 ~~~
 
-một composite index đáng cân nhắc trên PostgreSQL:
+a candidate composite index on PostgreSQL is:
 
 ~~~sql
 CREATE INDEX idx_products_visible_status_recent
@@ -2125,24 +2125,24 @@ ON products(
 );
 ~~~
 
-Đây chỉ là **ứng viên**. Nếu filters, phân phối status, phần trăm deleted hoặc ORDER BY khác, optimizer có thể chọn index khác. Đo trên dữ liệu gần production và tránh tạo quá nhiều indexes vì chúng làm INSERT/UPDATE chậm hơn.
+This is only a **candidate**. If filters, status selectivity, deleted ratio, or ORDER BY differ, the optimizer may pick another index. Measure on production-like data and avoid excessive indexes that slow down INSERT/UPDATE operations.
 
-### 24.3. Index cho category
+### 24.3. Index for Category
 
 ~~~sql
 CREATE INDEX idx_products_tenant_category
 ON products(tenant_id, category_id);
 ~~~
 
-Có thể giúp điều kiện tenant + category, nhưng hiệu quả phụ thuộc dữ liệu và planner. Không suy có index là mọi query dùng được nó.
+This can accelerate tenant + category filters, though effectiveness depends on data distribution and the query planner. Never assume creating an index guarantees every query will use it.
 
-### 24.4. Leading wildcard với LIKE
+### 24.4. Leading Wildcards with LIKE
 
 ~~~sql
 WHERE lower(name) LIKE '%keyboard%'
 ~~~
 
-thường không dùng B-tree index thông thường hiệu quả vì pattern có wildcard ở đầu. Với PostgreSQL, có thể cân nhắc extension **pg_trgm**:
+typically cannot use a standard B-tree index efficiently because of the leading wildcard. On PostgreSQL, consider the **pg_trgm** extension:
 
 ~~~sql
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
@@ -2152,15 +2152,15 @@ ON products
 USING gin (lower(name) gin_trgm_ops);
 ~~~
 
-Đây là **PostgreSQL-specific** và cần quyền/migration/policy phù hợp. Cũng có thể thêm index cho lower(sku) hoặc lựa chọn full-text search. Kiểm tra EXPLAIN với pattern/size thực tế trước khi quyết định.
+This is **PostgreSQL-specific** and requires appropriate privileges/migrations/policies. You may also index lower(sku) or opt for full-text search. Verify with EXPLAIN on real patterns and data sizes before committing.
 
-### 24.5. Functional indexes và LOWER
+### 24.5. Functional Indexes and LOWER
 
-Một query dùng lower(name) có thể cần functional index tương ứng. Nếu search có accent-insensitive normalization, index và query expression phải thống nhất; không áp một chức năng normalization ở Java mà DB index dùng logic khác.
+A query using lower(name) may need a matching functional index. If search applies accent-insensitive normalization, the index expression and query expression must match; do not apply one normalization rule in Java while the DB index uses another.
 
-### 24.6. EXPLAIN có kiểm soát
+### 24.6. Controlled EXPLAIN
 
-Trên PostgreSQL staging/test:
+On PostgreSQL staging/test:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -2173,17 +2173,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ~~~
 
-EXPLAIN ANALYZE **thực thi query** để đo; không tùy tiện chạy những statements gây side effect hoặc truy vấn cực lớn trên production. Với dữ liệu nhạy cảm, logs/plan reports cần che parameters khi cần.
+EXPLAIN ANALYZE **executes the query** to gather timing; never run side-effecting statements or unbounded heavy queries carelessly on production. For sensitive data, mask parameter values in shared logs/plan reports as needed.
 
-### 24.7. N+1 và DTO projection
+### 24.7. N+1 Queries and DTO Projections
 
-Nếu load 100 Product entities rồi gọi product.getCategory().getName() trong mapper, có thể gây nhiều SELECT. Constructor projection với LEFT JOIN Category lấy categoryName trong câu query chính, giảm nguy cơ N+1 cho thuộc tính này.
+Loading 100 Product entities and calling product.getCategory().getName() inside a mapper can trigger up to 100 extra SELECTs. Constructor projection with LEFT JOIN Category fetches categoryName in the main query, eliminating N+1 for that attribute.
 
-DTO projection không tự chữa mọi N+1 nếu sau đó vẫn truy cập các lazy relations khác. Chỉ lấy đúng dữ liệu UI cần.
+DTO projections do not magically fix all N+1 issues if code subsequently accesses other lazy relations. Select only the data the UI actually requires.
 
-### 24.8. Không fetch tất cả rồi filter trong Java
+### 24.8. Never Fetch Everything and Filter in Java
 
-Sai:
+Wrong:
 
 ~~~java
 List<Product> all = repository.findAll();
@@ -2193,56 +2193,56 @@ return all.stream()
     .toList();
 ~~~
 
-Có thể tải hàng triệu rows, khó phân trang/đếm đúng và lộ dữ liệu ngoài tenant trước khi filter. Database nên thực hiện filters/ORDER BY/pagination trước khi chuyển rows về application.
+This can load millions of rows, breaks pagination and counts, and brings cross-tenant data into memory before filtering. Let the database execute filters, ORDER BY, and pagination before transferring rows to the application.
 
-### 24.9. Giới hạn độ phức tạp filter
+### 24.9. Limiting Filter Complexity
 
-Một API search có thể bị lạm dụng qua:
-- keyword rất dài;
-- hàng nghìn category IDs;
-- page/size cực lớn;
-- nested OR groups không giới hạn;
-- regex/full-text query tốn tài nguyên;
-- sort trên unindexed expression;
-- count trên join graph rộng.
+A search API can be abused through:
+- Very long keywords;
+- Thousands of category IDs;
+- Huge page numbers or page sizes;
+- Unbounded nested OR groups;
+- Expensive regex or full-text queries;
+- Sorting by unindexed expressions;
+- Counting across wide join graphs.
 
-Cần validation, size limits, rate limit, query timeout, circuit/backpressure và observability theo threat model; không coi “đã bind parameters” là đã chống DoS.
+Apply validation, size caps, rate limits, query timeouts, circuit breakers/backpressure, and observability per your threat model; never mistake "bound parameters" for DoS protection.
 
-## 25. Caching và tính đúng đắn của truy vấn
+## 25. Caching and Query Correctness
 
-### 25.1. Cache key phải bao gồm security scope
+### 25.1. Cache Keys Must Include Security Scope
 
-Nếu cache key chỉ là:
+If a cache key contains only:
 
 ~~~text
 search:keyword=keyboard&page=0
 ~~~
 
-thì tenant-b có thể nhận kết quả tenant-a nếu cache dùng chung. Key cần ít nhất:
+then tenant-b can receive tenant-a's cached results in a shared cache. The key must include at least:
 - Trusted tenant/resource visibility scope;
-- Filter normalized;
+- Normalized filters;
 - Sort;
 - Page/cursor;
-- Audience/permission scope nếu response khác theo quyền;
-- API version khi format thay đổi.
+- Audience/permission scope if responses vary by role;
+- API version when response shapes change.
 
-### 25.2. Kết quả tìm kiếm là dữ liệu thay đổi
+### 25.2. Search Results Reflect Mutable Data
 
-Khi Product đổi price/status/deleted hoặc Category name, cached search result có thể stale. Cần TTL/invalidation strategy và xác định eventual consistency có chấp nhận không.
+When a Product changes price/status/deleted or a Category is renamed, cached search results become stale. Define a TTL/invalidation strategy and confirm whether eventual consistency is acceptable.
 
-### 25.3. Không cache managed JPA entities cho HTTP response
+### 25.3. Never Cache Managed JPA Entities for HTTP Responses
 
-Một cached Product entity/proxy có thể detached, chứa lazy state hoặc leak fields khi serializer thay đổi. Cache DTOs/projections hoặc search IDs với contract rõ, và không tái dùng dữ liệu qua tenants/roles trái phép.
+A cached Product entity/proxy can become detached, retain uninitialized lazy state, or leak fields if serialization evolves. Cache DTOs/projections or search IDs with explicit contracts, and never reuse cached data across unauthorized tenants/roles.
 
-### 25.4. Query cache không thay authorization
+### 25.4. Query Caching Does Not Replace Authorization
 
-Bật Hibernate query cache hoặc second-level cache không tự cấp quyền và không tự giúp mọi dynamic search nhanh hơn. Cache hit rate có thể thấp khi filters đa dạng. Đo thực tế và bảo đảm visibility policy được gắn vào query/key.
+Enabling Hibernate's query cache or second-level cache neither enforces permissions nor automatically speeds up all dynamic searches. Cache hit rates can be low when filter combinations are diverse. Measure in practice and ensure visibility policies are always enforced in queries and keys.
 
-## 26. Thiết kế HTTP API nhận filter
+## 26. Designing an HTTP API Accepting Filters
 
-### 26.1. HTTP params phải được chuyển sang typed filter
+### 26.1. Mapping HTTP Params into a Typed Filter
 
-Một controller Spring Web skeleton:
+A Spring Web controller skeleton:
 
 ~~~java
 @RestController
@@ -2307,53 +2307,53 @@ public class ProductSearchController {
 }
 ~~~
 
-Các imports từ Spring Web, Spring format, BigDecimal, Instant và application classes cần bổ sung theo project package. Đoạn này cố tình không nhận raw tenantId từ HTTP. ProductSearchService lấy trusted tenant qua TenantAccess.
+Add imports for Spring Web, formatting, BigDecimal, Instant, and application types per your package structure. Notice this intentionally does not accept a raw tenantId parameter from HTTP; ProductSearchService obtains the trusted tenant from TenantAccess.
 
-### 26.2. Input validation và error mapping
+### 26.2. Input Validation and Error Mapping
 
-Nếu client gửi:
+If the client sends:
 - page=-3;
 - size=100000;
 - minPrice>maxPrice;
 - sort=someUntrustedExpression;
-- status không thuộc enum;
-- createdFrom sau createdTo;
+- status not in enum;
+- createdFrom after createdTo;
 
-thì binding/validation phải trả lỗi API có kiểm soát, không để stack trace/SQL/provider internals ra public response. Có thể dùng @ControllerAdvice và stable code như INVALID_SEARCH_FILTER.
+binding/validation must return a controlled API error without leaking stack traces, SQL, or provider internals. Use @ControllerAdvice and stable error codes such as INVALID_SEARCH_FILTER.
 
-### 26.3. Không bỏ qua validation khi API có default values
+### 26.3. Do Not Skip Validation Because Defaults Exist
 
-Default size=20, sort=NEWEST không thay việc kiểm tra upper bound và unknown enum values. Với optional filters, phân biệt query param không tồn tại, blank và invalid.
+Default values like size=20 and sort=NEWEST do not replace upper-bound checks and enum validation. For optional filters, distinguish between absent parameters, blank strings, and invalid values.
 
-### 26.4. Controller không nên tự lắp JPQL
+### 26.4. Controllers Should Not Assemble JPQL
 
-Controller chỉ chuyển HTTP params thành DTO và gọi service. Authorization ở application layer; query logic ở repository adapter. Điều này giúp:
-- Test HTTP binding độc lập;
-- Test repository JPQL/Criteria bằng dữ liệu thực;
-- Thay công nghệ query mà không đổi API contract;
-- Giảm nguy cơ controller tự bỏ tenant predicate.
+Controllers only convert HTTP params into DTOs and call services. Authorization belongs in the application layer; query logic belongs in repository adapters. This allows you to:
+- Test HTTP binding independently;
+- Test repository JPQL/Criteria against real data;
+- Swap query engines without altering the API contract;
+- Reduce the risk of controllers omitting the tenant predicate.
 
-### 26.5. Định nghĩa contract rõ cho keyword
+### 26.5. Define an Explicit Contract for Keyword Input
 
-Nếu keyword là chuỗi literal, dấu %/ _ không mang wildcard ý định của user. Nếu business muốn cho phép wildcard advanced search, phải thiết kế một chế độ riêng có parser, grammar allowlist, độ dài/chi phí giới hạn; không cho phép tùy ý raw JPQL.
+If keywords are literal strings, % and _ carry no wildcard intent from users. If business requires an advanced wildcard search mode, design a separate mode with its own parser, allowlisted grammar, and length/cost caps—never expose raw JPQL.
 
-## 27. Chuẩn bị integration test PostgreSQL
+## 27. Setting Up PostgreSQL Integration Tests
 
-Test mock EntityManager không chứng minh JPQL được provider parse, Criteria đúng join, counts chính xác hay LEFT JOIN giữ uncategorized. Với tìm kiếm động, integration test nên dùng database gần production, có dữ liệu nhiều tenants/statuses.
+Tests mocking EntityManager do not prove that JPQL parses under the provider, Criteria joins correctly, counts match, or LEFT JOIN preserves uncategorized items. For dynamic search, integration tests should run against a production-like database seeded across multiple tenants and statuses.
 
-### 27.1. Các nhóm dependencies
+### 27.1. Dependency Groups
 
-Với Spring Boot 3/Jakarta và Java 17:
+For Spring Boot 3/Jakarta and Java 17:
 - spring-boot-starter-data-jpa;
 - postgresql JDBC driver;
 - spring-boot-starter-test;
 - org.testcontainers:postgresql;
 - org.testcontainers:junit-jupiter;
-- spring-boot-starter-web nếu test HTTP layer.
+- spring-boot-starter-web if testing the HTTP layer.
 
-Dùng BOM/versions tương thích với Spring Boot project. Testcontainers cần container runtime (Docker hoặc tương đương) sẵn sàng. Không trộn javax.persistence của JPA cũ với jakarta.persistence của Boot 3.
+Use BOM/versions aligned with your Spring Boot version. Testcontainers requires a working container runtime (Docker or equivalent). Never mix legacy javax.persistence with Boot 3's jakarta.persistence.
 
-### 27.2. Testcontainers fixture
+### 27.2. Testcontainers Fixture
 
 ~~~java
 @SpringBootTest
@@ -2472,31 +2472,31 @@ class ProductSearchIntegrationTest {
 }
 ~~~
 
-**Đây là khung test:** cần imports Jakarta Persistence, Spring Test, Testcontainers, JUnit Jupiter, TransactionTemplate, UUID, BigDecimal, Instant và các entity/DTO/repository. Có thể đặt test methods tiếp theo trong cùng class.
+**This is a test skeleton:** add imports for Jakarta Persistence, Spring Test, Testcontainers, JUnit Jupiter, TransactionTemplate, UUID, BigDecimal, Instant, and your entities/DTOs/repositories. Place the test methods below inside this class.
 
-### 27.3. Ghi chú về fixture cross-tenant Category
+### 27.3. Note on Cross-Tenant Category in Fixture
 
-Để mô hình multi-tenant nghiêm ngặt, Product khác tenant không nên tham chiếu Category của tenant hiện tại. Fixture trên nhằm kiểm tra **Product tenant predicate**, nhưng nếu schema/DB đã enforce composite FK/RLS, cần tạo một Category riêng cho "another-" + tenantId và liên kết đúng tenant đó.
+In strict multi-tenant schemas, a Product in one tenant should not reference a Category from another tenant. The fixture above tests the **Product tenant predicate**, but if your schema/DB enforces composite FKs or RLS, create a separate Category for "another-" + tenantId and link it accordingly.
 
-Khi triển khai thật, hãy chủ động đảm bảo mọi references được phép; không dùng test fixture cross-tenant sai rồi hiểu đó là recommendation thiết kế schema.
+In production, actively enforce all tenant reference invariants; never mistake a relaxed test fixture for a schema design recommendation.
 
-### 27.4. Vì sao dùng transaction setup riêng?
+### 27.4. Why Use a Separate Seed Transaction?
 
-tx.executeWithoutResult hoàn tất transaction seed trước khi query tests chạy, giúp:
-- Records đã commit;
-- Queries ở context mới có thể nhìn dữ liệu;
-- Không phụ thuộc một @Transactional rollback-only test method;
-- Tách rõ fixture DB state và search read outcome.
+tx.executeWithoutResult commits the seeded transaction before query tests run, ensuring:
+- Records are committed;
+- Queries in fresh contexts see the data;
+- Tests do not rely solely on a rollback-only @Transactional test method;
+- DB fixture state is cleanly separated from read query results.
 
-Với integration test thuần read có thể dùng @DataJpaTest rollback, nhưng nếu muốn xác minh commit boundary, concurrency hoặc nhiều connections, quản lý explicit transactions sẽ rõ hơn.
+For pure read tests you can use @DataJpaTest rollback, but when verifying commit boundaries, concurrency, or multiple connections, explicit transaction boundaries are clearer.
 
-### 27.5. Fixture isolation
+### 27.5. Fixture Isolation
 
-Mỗi test dùng tenantId ngẫu nhiên để tránh xung đột dữ liệu giữa test cases. Nếu suite tạo nhiều rows với create-drop theo toàn class, cần cleanup/data retention phù hợp để test không làm tăng DB vô hạn. Không dùng database production hoặc shared public tenant.
+Each test uses a random tenantId to avoid data collisions across test cases. If a suite accumulates many rows under a class-scoped create-drop schema, add cleanup/retention policies so tests do not grow the DB indefinitely. Never run tests against production databases or shared public tenants.
 
-## 28. Integration tests: JPQL và Criteria phải tương đương
+## 28. Integration Tests: JPQL and Criteria Must Be Equivalent
 
-### 28.1. Helper tạo filter
+### 28.1. Filter Helper
 
 ~~~java
 private ProductSearchFilter filter(
@@ -2521,7 +2521,7 @@ private ProductSearchFilter filter(
 }
 ~~~
 
-### 28.2. Test kết hợp keyword + category + price + status
+### 28.2. Combined Filter Test: keyword + category + price + status
 
 ~~~java
 @Test
@@ -2561,7 +2561,7 @@ void bothEnginesFindSameMatchingProduct() {
 }
 ~~~
 
-### 28.3. Test không lọc category vẫn giữ Product chưa gán Category
+### 28.3. No Category Filter Keeps Uncategorized Products
 
 ~~~java
 @Test
@@ -2588,9 +2588,9 @@ void noCategoryFilterKeepsUncategorizedProduct() {
 }
 ~~~
 
-Nếu data query vô tình dùng INNER JOIN Category, test này sẽ thất bại.
+If the data query accidentally uses an INNER JOIN on Category, this test will fail.
 
-### 28.4. Test tenant khác không xuất hiện
+### 28.4. Other Tenant Never Appears
 
 ~~~java
 @Test
@@ -2614,9 +2614,9 @@ void otherTenantIsNeverReturned() {
 }
 ~~~
 
-Ở fixture hiện tại có bốn Products tenant hiện tại và một Product tenant khác. Trong production, đây phải là một HTTP authorization test nữa, để khẳng định caller không thể tự chọn raw tenantId.
+In the current fixture there are four Products for the active tenant and one for the other tenant. In production, pair this with an HTTP authorization test confirming callers cannot spoof raw tenantId.
 
-### 28.5. Test biên giá
+### 28.5. Price Boundary Test
 
 ~~~java
 @Test
@@ -2644,9 +2644,9 @@ void inclusivePriceBounds() {
 }
 ~~~
 
-Min và max được lấy nếu price đúng bằng biên. Use cases tiền tệ nên giữ BigDecimal/scale policy rõ.
+Min and max are both included when prices match the boundary exactly. Monetary use cases should maintain consistent BigDecimal scale policies.
 
-### 28.6. Test count và data dùng cùng filter
+### 28.6. Count and Data Use the Same Filters
 
 ~~~java
 @Test
@@ -2667,9 +2667,9 @@ void countMatchesFilteredItemsWhenPageLargeEnough() {
 }
 ~~~
 
-Với size=20 lớn hơn số kết quả, total phải bằng items.size() khi không có concurrent writes. Nếu filter status bị bỏ sót trong count query, test sẽ phát hiện.
+With size=20 exceeding the match count, total must equal items.size() absent concurrent writes. If the status filter were omitted from the count query, this test would catch it.
 
-### 28.7. Test pagination không trùng IDs
+### 28.7. Pagination Does Not Repeat IDs
 
 ~~~java
 @Test
@@ -2706,9 +2706,9 @@ void twoPagesDoNotRepeatIdsOnStaticData() {
 }
 ~~~
 
-Đây là test dataset tĩnh; nó không chứng minh OFFSET không trùng khi dữ liệu thay đổi giữa page requests. Cần test riêng cho keyset pagination với concurrent insert/delete nếu API chọn keyset.
+This tests a static dataset; it does not prove OFFSET avoids duplicates when rows change between page requests. Add dedicated keyset pagination tests with concurrent inserts/deletes if the API adopts keysets.
 
-### 28.8. Test tìm dấu phần trăm literal
+### 28.8. Literal Percent Sign Search Test
 
 ~~~java
 @Test
@@ -2749,9 +2749,9 @@ void percentSignInKeywordIsNotAnUnrestrictedWildcard() {
 }
 ~~~
 
-Nếu LikePatterns không escape %, keyword "100%" có thể khớp "1000" và trả dữ liệu sai ngữ nghĩa. Test nên chạy cho cả JPQL và Criteria implementations.
+If LikePatterns did not escape %, keyword "100%" would match "1000" and return semantically wrong results. Run this test against both JPQL and Criteria implementations.
 
-### 28.9. Test soft-delete luôn bị loại
+### 28.9. Soft-Deleted Products Are Always Excluded
 
 ~~~java
 @Test
@@ -2787,9 +2787,9 @@ void deletedProductsAreNeverReturned() {
 }
 ~~~
 
-Đây là thao tác bulk JPQL để chuẩn bị fixture, không phải gợi ý nên luôn soft-delete bằng bulk DML. Bulk DML bypass per-entity lifecycle/dirty checking của managed entities, vì vậy kiểm tra trong **transaction đọc mới** sau fixture update.
+This bulk JPQL statement is only for test fixture setup, not a recommendation to always soft-delete via bulk DML. Bulk DML bypasses per-entity lifecycle/dirty checking of managed entities, so verify inside a **fresh read transaction** after updating the fixture.
 
-### 28.10. Test khoảng ngày nửa mở
+### 28.10. Half-Open Date Range Test
 
 ~~~java
 @Test
@@ -2819,9 +2819,9 @@ void createdToIsExclusive() {
 }
 ~~~
 
-Product Office Keyboard tại đúng end bị loại. Bài học của khoảng [start,end) là không cần tạo timestamp giả kiểu 23:59:59.999.
+Office Keyboard created exactly at end is excluded. The lesson of [start,end) intervals is never having to invent synthetic timestamps like 23:59:59.999.
 
-### 28.11. Test input không hợp lệ
+### 28.11. Invalid Input Test
 
 ~~~java
 @Test
@@ -2839,16 +2839,16 @@ void invalidPriceRangeIsRejected() {
 }
 ~~~
 
-Các trường hợp tương tự:
-- page âm;
+Similar cases to cover:
+- negative page;
 - size=0;
-- size vượt giới hạn;
-- categoryId âm;
-- ngày from >= to;
-- keyword vượt max length;
-- sort unknown khi parse từ HTTP.
+- size above limit;
+- negative categoryId;
+- from >= to;
+- keyword exceeding max length;
+- unknown sort when parsed from HTTP.
 
-### 28.12. Test JPQL injection input như dữ liệu thường
+### 28.12. Testing JPQL-Injection Strings as Ordinary Data
 
 ~~~java
 @Test
@@ -2865,11 +2865,11 @@ void keywordTextDoesNotChangeJpqlStructure() {
 }
 ~~~
 
-Test này kiểm tra input cụ thể được bind như literal pattern, không trở thành OR condition của query. Không có test đơn lẻ nào chứng minh chống mọi injection; chính **design chỉ ghép fixed fragments + bind data + sort allowlist** mới là biện pháp gốc.
+This test checks that the given string is bound as a literal pattern rather than altering the query's OR structure. No single test proves immunity to all injections; the **design of assembling only fixed fragments + parameter binding + sort allowlist** is the root control.
 
-### 28.13. Test Criteria và JPQL parity qua tổ hợp filters
+### 28.13. Testing Criteria and JPQL Parity Across Filter Combinations
 
-Có thể tạo table-driven tests:
+Build table-driven tests:
 
 | Keyword | Category | Min | Max | Status | Expected |
 |---|---|---:|---:|---|---|
@@ -2880,224 +2880,224 @@ Có thể tạo table-driven tests:
 | null | category | null | null | DRAFT | 1 |
 | never-match | null | null | null | null | 0 |
 
-Với mỗi row:
-1. Tạo ProductSearchFilter;
-2. Chạy JPQL repository và Criteria repository trên cùng committed fixture;
-3. Assert totals bằng nhau;
-4. Assert ordered Product IDs bằng nhau;
-5. Assert output fields tương đương;
-6. Kiểm tra SQL count và data filters nếu instrumentation cho phép.
+For each row:
+1. Build ProductSearchFilter;
+2. Run both the JPQL repository and Criteria repository against the same committed fixture;
+3. Assert equal totals;
+4. Assert identical ordered Product IDs;
+5. Assert equivalent output fields;
+6. Inspect SQL counts and data filters if instrumentation allows.
 
-Không chỉ assert số lượng; hai truy vấn có thể cùng count=2 nhưng trả **hai Products khác nhau**.
+Never assert only counts; two queries can both return count=2 while returning **two different Products**.
 
-### 28.14. Test COUNT DISTINCT với tags
+### 28.14. COUNT DISTINCT Test with Tags
 
-Nếu mở rộng Product có tags, tạo Product có 3 tags phù hợp cùng filter. Query JOIN có thể tạo 3 rows nhưng API phải coi đó là **một Product**. Test:
-- Count=1, không phải 3;
-- Trang không bị duplicate;
-- Không bỏ sót Product khác do limit áp trên joined rows;
-- So sánh EXISTS với COUNT DISTINCT;
-- Có tenant/visibility filter trong cả two queries.
+If extending Product with tags, create a Product with 3 tags matching the same filter. A JOIN query may yield 3 rows, yet the API must treat it as **one Product**. Verify:
+- Count=1, not 3;
+- The page has no duplicate items;
+- No other Products are pushed off the page because limit was applied to joined rows;
+- Compare EXISTS vs. COUNT DISTINCT;
+- Enforce tenant/visibility filters in both queries.
 
-### 28.15. Test HTTP layer
+### 28.15. HTTP Layer Tests
 
-Dùng MockMvc hoặc WebTestClient phù hợp stack:
+Using MockMvc or WebTestClient per your stack:
 - GET /products?size=100000 → 4xx;
 - GET /products?sort=rawSqlExpression → 4xx;
 - GET /products?minPrice=200&maxPrice=100 → 4xx;
-- Authenticated tenant-a không thấy tenant-b;
-- Response không chứa deleted/tenant/internal fields;
-- Pagination metadata đúng contract;
-- Unknown status hoặc invalid date format được map thành safe ApiError.
+- Authenticated tenant-a cannot see tenant-b;
+- Response omits deleted/tenant/internal fields;
+- Pagination metadata adheres to the contract;
+- Unknown status or invalid date format maps to a safe ApiError.
 
-Đây là HTTP binding/authorization tests, không thay repository integration tests.
+These are HTTP binding/authorization tests and do not replace repository integration tests.
 
-## 29. Nhận diện và sửa lỗi query qua triệu chứng
+## 29. Diagnosing and Fixing Query Bugs by Symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Root Cause | Resolution |
 |---|---|---|
-| Keyword khớp rows của tenant khác | OR thiếu ngoặc hoặc tenant filter bị bỏ | Nhóm OR, mandatory predicates |
-| Không trả Product chưa có Category | INNER JOIN thay LEFT JOIN | LEFT JOIN for optional relation |
-| Count lớn hơn số Product thực | Join một-nhiều nhân rows | EXISTS/COUNT DISTINCT |
-| Pagination lặp IDs | Sort thiếu ID tie-breaker hoặc dataset thay đổi | Stable order, cân nhắc keyset |
-| Total khác dữ liệu filter | Data/count dùng WHERE khác | Dùng chung predicate builder |
-| Criteria query báo invalid path | Sai tên Java persistent property | Dùng property đúng/static metamodel |
-| JPQL constructor projection lỗi | Sai class/package/order/types constructor | Kiểm tra DTO constructor signature |
-| LIKE tìm "%" trả quá nhiều | Wildcards chưa escaped | Escaping + parameter binding |
-| Query không dùng index | LOWER/leading wildcard, index không phù hợp | EXPLAIN, functional/trigram index |
-| Query rất chậm ở page lớn | OFFSET lớn | Cursor/keyset hoặc limit page |
-| Trả sai dữ liệu soft-deleted | Quên mandatory deleted=false | Shared mandatory predicate |
-| User tự đổi tenant query param | Tenant lấy từ request | Trusted security context |
-| Native query bị injection | Ghép raw values/order | Bind params, allowlist identifiers |
-| Sorting theo unallowed property | Sort chưa validate | Enum allowlist |
-| Sort order thiếu ổn định | Order chỉ theo price/name | Thêm ID |
-| ClassCastException projection | Kiểu query/constructor không khớp | Typed query/projection |
-| Query COUNT bị N+1 hoặc chậm | Joins/subqueries không cần | Count query chuyên biệt |
-| @EntityGraph không giảm query | Fetch plan không khớp result shape | Đo SQL, projection |
-| @Transactional readOnly vẫn thấy total lệch | Statement snapshots khác nhau | Isolation/snapshot policy |
-| Dynamic query không trả rows | Min>max hoặc contradictory filters | Validate trước query |
-| Unbounded search gây DB quá tải | Size/filter complexity không giới hạn | Quotas, caps, timeouts |
-| Reuse Criteria Predicate gây lỗi | Root thuộc CriteriaQuery khác | Build lại predicates theo Root mới |
-| Cache tenant-a bị trả cho tenant-b | Cache key thiếu scope | Tenant/permission-aware cache |
-| Join collection + pagination warning | Fetch join to-many với offset | Two-stage IDs/fetch |
-| Product Category có tenant sai | FK/reference không scope | Validate association + DB constraints |
+| Keyword matches rows from another tenant | Unparenthesized OR or missing tenant filter | Group OR predicates, enforce mandatory predicates |
+| Uncategorized Products missing | INNER JOIN instead of LEFT JOIN | Use LEFT JOIN for optional associations |
+| Count exceeds actual Product count | To-many join multiplies rows | Use EXISTS or COUNT DISTINCT |
+| Pagination repeats IDs | Missing ID tie-breaker or mutating dataset | Stable ordering, consider keyset |
+| Total disagrees with returned data | Data/count use different WHERE clauses | Share one predicate builder |
+| Criteria throws invalid path | Wrong Java persistent property name | Use correct property / static metamodel |
+| JPQL constructor projection fails | Mismatched class/package/order/types | Verify DTO constructor signature |
+| Searching "%" returns too many rows | Unescaped wildcards | Escape wildcards + bind parameters |
+| Query skips indexes | LOWER/leading wildcard, unsuitable index | Check EXPLAIN, functional/trigram index |
+| Very slow on deep pages | Large OFFSET | Cursor/keyset or cap max page |
+| Soft-deleted rows returned | Forgot mandatory deleted=false | Shared mandatory predicate |
+| User changes tenant query param | Tenant read from request input | Use trusted security context |
+| Native query vulnerable to injection | Concatenating raw values/order | Bind parameters, allowlist identifiers |
+| Sorting by disallowed property | Unvalidated sort parameter | Enum allowlist |
+| Nondeterministic sort order | Ordering only by price/name | Append ID tie-breaker |
+| ClassCastException on projection | Query/constructor type mismatch | Typed query/projection |
+| Slow or N+1 COUNT query | Unnecessary joins/subqueries | Dedicated lean count query |
+| @EntityGraph does not cut queries | Fetch plan mismatched with result shape | Measure SQL, consider projection |
+| @Transactional readOnly sees skewed total | Different statement snapshots | Choose isolation/snapshot policy |
+| Dynamic query returns empty unexpectedly | Min>max or contradictory filters | Validate filters prior to querying |
+| Unbounded search overloads DB | Uncapped size/filter complexity | Quotas, caps, timeouts |
+| Reusing Criteria Predicate fails | Root belongs to another CriteriaQuery | Rebuild predicates per Root |
+| Tenant-a cache served to tenant-b | Cache key missing scope | Tenant/permission-aware cache keys |
+| Collection join + pagination warning | Fetch join to-many with offset | Two-stage IDs/fetch |
+| Product's Category has wrong tenant | Unscoped FK/reference | Validate association + DB constraints |
 
-## 30. Khác biệt giữa bài toán tìm kiếm và update nghiệp vụ
+## 30. Differences Between Search and Business Updates
 
-### 30.1. Search projection là read model
+### 30.1. Search Projections Are Read Models
 
-ProductListItem chỉ là **dữ liệu kết quả**. Nó không phải managed JPA entity. Không gọi em.merge(dto) hoặc cố dùng DTO chứa ID để cập nhật một Product.
+ProductListItem is purely **read output data**. It is not a managed JPA entity. Never pass it to em.merge(dto) or try to use a projection DTO carrying an ID to update a Product directly.
 
-### 30.2. Update cần managed entity và business methods
+### 30.2. Updates Require Managed Entities and Business Methods
 
-Nếu UI tìm Product rồi người dùng sửa giá:
-1. Nhận UpdateProductPriceRequest;
-2. Lấy Product theo ID + tenant scope;
-3. Kiểm tra quyền update và version;
-4. Áp business method trên managed entity;
-5. Commit transaction.
+When a user finds a Product in search results and wants to change its price:
+1. Receive UpdateProductPriceRequest;
+2. Load Product by ID + tenant scope;
+3. Verify update permissions and version;
+4. Invoke domain methods on the managed entity;
+5. Commit the transaction.
 
-Không dùng bộ lọc search để suy rằng user có quyền chỉnh mọi Product xuất hiện trong kết quả.
+Never assume that because a Product appeared in search results, the user is authorized to modify it.
 
-### 30.3. Kết quả Search không phải bản xác thực vĩnh viễn
+### 30.3. Search Results Are Not Permanent Authorization Proof
 
-User thấy Product ACTIVE hôm nay, nhưng khi nhấn Activate/Delete ngày mai, trạng thái và quyền có thể đổi. Mỗi write use case cần authorization và state revalidation tại transaction của mình.
+A user may see an ACTIVE Product today, yet by tomorrow when clicking Activate/Delete, its state or permissions may have changed. Each write use case must revalidate authorization and state inside its own transaction.
 
-### 30.4. Export/report có thể cần cơ chế riêng
+### 30.4. Exports/Reports May Require Dedicated Mechanisms
 
-Xuất 500.000 Products có thể dùng streaming/chunked read, keyset paging và asynchronous job với resource limits, thay vì GET list size=500000. Transaction/snapshot/tenant scope và dữ liệu nhạy cảm cần được thiết kế riêng.
+Exporting 500,000 Products should use streaming/chunked reads, keyset paging, and asynchronous jobs with resource limits rather than GET list with size=500000. Transaction snapshots, tenant scope, and sensitive fields require dedicated design.
 
-## 31. Bài tập thực hành
+## 31. Practice Exercises
 
-Mỗi bài tập nên có **query contract**, **code hoặc pseudocode**, **đầu vào/đầu ra dự kiến** và **cách kiểm thử**. Khi đề cập tenant, dùng authorized tenant từ server, không tin raw HTTP tenantId. Không chỉ viết câu WHERE mà bỏ qua count, sort và pagination.
+Every exercise should include a **query contract**, **code or pseudocode**, **expected input/output**, and **how to test**. Whenever tenant is involved, take the authorized tenant from the server—never trust raw HTTP tenantId. Never write only a WHERE clause while ignoring count, sort, and pagination.
 
-### Bài 1. Một bộ lọc tối thiểu
+### Exercise 1. Minimal Filter
 
-Thiết kế ProductSearchFilter chỉ có keyword, page, size. Với keyword rỗng, query phải lấy tất cả Products được phép của một tenant và deleted=false, không tạo LIKE vô nghĩa.
+Design ProductSearchFilter with only keyword, page, and size. When keyword is blank, the query must return all allowed Products for a tenant with deleted=false, without adding a pointless LIKE.
 
-### Bài 2. Price range
+### Exercise 2. Price Range
 
-Thêm minPrice/maxPrice dùng BigDecimal. Xác định bao gồm biên hay không và viết validation min <= max. Với Product giá đúng 500000, filter minPrice=500000 có trả Product đó không?
+Add minPrice/maxPrice using BigDecimal. Specify endpoint inclusivity and write min <= max validation. For a Product priced at exactly 500000, should minPrice=500000 return it?
 
-### Bài 3. Ngày tạo theo ngày địa phương
+### Exercise 3. Creation Date by Local Calendar Date
 
-UI chọn 15/11/2026 theo Asia/Ho_Chi_Minh. Chuyển sang khoảng Instant [start,end) rồi tạo predicates >=start và <end. Vì sao không dùng 23:59:59.999?
+The UI picks 2026-11-15 in Asia/Ho_Chi_Minh. Convert to an Instant interval [start,end) and build >=start and <end predicates. Why avoid 23:59:59.999?
 
-### Bài 4. Trạng thái sản phẩm
+### Exercise 4. Product Status
 
-Thêm status là ProductStatus enum. Vì sao không ghép raw status request vào JPQL? Nếu user không được xem DRAFT, nên xử lý filter DRAFT như thế nào?
+Add status as a ProductStatus enum. Why must raw status strings never be concatenated into JPQL? If a user is not permitted to view DRAFT, how should a DRAFT filter be handled?
 
-### Bài 5. Category filter
+### Exercise 5. Category Filter
 
-Nếu categoryId null nghĩa “không lọc”, hãy kiểm tra Product category=null vẫn được trả. Nếu cần “chỉ uncategorized”, thiết kế CategoryMode enum khác.
+If categoryId null means "no filter", verify Products with category=null are still returned. If "uncategorized only" is needed, design a separate CategoryMode enum.
 
-### Bài 6. Keyword trim
+### Exercise 6. Keyword Trimming
 
-Input keyword="   " nên tạo filter nào? Có nên thêm LIKE '%%' không? Nêu tác động tới query plan và kết quả.
+What filter value should keyword="   " produce? Should LIKE '%%' be added? Describe the impact on query plan and results.
 
-### Bài 7. Escaping wildcard
+### Exercise 7. Wildcard Escaping
 
-Với keyword "100%", xây LIKE pattern để tìm literal %. Viết unit test chứng minh không khớp "1000" nếu không chứa ký tự phần trăm.
+For keyword "100%", build a LIKE pattern matching literal %. Write a unit test proving it does not match "1000" when no percent sign is present.
 
-### Bài 8. Escape character
+### Exercise 8. Escape Character
 
-Với escape='!', input "Hi!_%" được chuyển thành LIKE pattern nào? Giải thích thứ tự escape ! trước % và _.
+With escape='!', what LIKE pattern does input "Hi!_%" become? Explain why ! must be escaped before % and _.
 
-### Bài 9. Case-insensitive search
+### Exercise 9. Case-Insensitive Search
 
-Viết lower(p.name) LIKE :keyword và cb.lower(root.get("name")). Nêu những khác biệt có thể xảy ra khi tìm từ tiếng Việt có dấu, Unicode case folding và DB collation.
+Write lower(p.name) LIKE :keyword and cb.lower(root.get("name")). List differences that can occur with accented Vietnamese words, Unicode case folding, and DB collations.
 
-### Bài 10. Giới hạn request
+### Exercise 10. Request Limits
 
-Đề xuất giới hạn keyword <=100, size <=100 và category IDs <=50. Điều gì xảy ra nếu endpoint cho phép size=1.000.000?
+Propose caps such as keyword <=100, size <=100, and category IDs <=50. What happens if an endpoint permits size=1,000,000?
 
-### Bài 11. Tenant predicate bắt buộc
+### Exercise 11. Mandatory Tenant Predicate
 
-Viết JPQL query luôn áp p.tenantId=:tenantId và p.deleted=false. Nếu search criteria từ client không có filter nào, hai predicates này có còn không?
+Write a JPQL query that always applies p.tenantId=:tenantId and p.deleted=false. If all client search criteria are empty, do these two predicates still remain?
 
-### Bài 12. Lỗi OR thiếu ngoặc
+### Exercise 12. Unparenthesized OR Bug
 
-So sánh:
+Compare:
 
 ~~~text
 tenant=:tenant AND name LIKE :q OR sku LIKE :q
 ~~~
 
-với:
+against:
 
 ~~~text
 tenant=:tenant AND (name LIKE :q OR sku LIKE :q)
 ~~~
 
-Trình bày ví dụ Product thuộc tenant khác chỉ khớp SKU, và viết regression test.
+Give an example of a Product from another tenant matching only SKU, and write a regression test.
 
-### Bài 13. JPQL string injection
+### Exercise 13. JPQL String Injection
 
-Một client gửi keyword="' OR 1=1 --". Viết cách bind parameter đúng, giải thích tại sao SQL/JPQL structure không được biến đổi. Không coi string replace thủ công là biện pháp thay parameter binding.
+A client sends keyword="' OR 1=1 --". Show proper parameter binding and explain why the SQL/JPQL structure remains unaltered. Never treat manual string escaping as a replacement for parameter binding.
 
-### Bài 14. Sort injection
+### Exercise 14. Sort Injection
 
-Client gửi sort="price desc; delete ...". Tạo ProductSort enum và switch trả fixed ORDER BY fragments. Named parameter có thể thay tên SQL column không?
+A client sends sort="price desc; delete ...". Create a ProductSort enum and switch returning fixed ORDER BY fragments. Can named parameters bind SQL column names?
 
-### Bài 15. Thứ tự ổn định
+### Exercise 15. Deterministic Ordering
 
-Hai Products có cùng price. Nếu sort PRICE_ASC chỉ dùng price, pagination có thể có vấn đề gì? Thêm id ASC làm tie-breaker và kiểm thử hai pages.
+Two Products share the exact same price. If PRICE_ASC sorts only by price, what pagination bug can happen? Add id ASC as a tie-breaker and test across two pages.
 
-### Bài 16. JPQL WHERE builder
+### Exercise 16. JPQL WHERE Builder
 
-Viết một builder tạo List<String> predicates và Map<String,Object> params. Tất cả optional filters chỉ thêm điều kiện khi field có giá trị.
+Write a builder producing List<String> predicates and Map<String,Object> params. Every optional filter adds a condition only when its field is present.
 
-### Bài 17. Count query chia sẻ filter
+### Exercise 17. Count Query Sharing Filters
 
-Data query có categoryId và status, count query bị thiếu status. UI có biểu hiện gì? Tái sử dụng một JpqlSearchParts cho cả data/count.
+The data query filters by categoryId and status, while the count query omits status. What symptom does the UI show? Reuse a single JpqlSearchParts across data and count.
 
-### Bài 18. JPQL DTO projection
+### Exercise 18. JPQL DTO Projection
 
-Viết select new ProductListItem(p.id,p.name,p.sku,p.price,c.name) với LEFT JOIN Category. Vì sao ProductListItem không phải managed entity?
+Write select new ProductListItem(p.id,p.name,p.sku,p.price,c.name) with LEFT JOIN Category. Why is ProductListItem not a managed entity?
 
-### Bài 19. Query thiếu Category
+### Exercise 19. Missing Category in Query
 
-Product không gán Category. Nếu thay LEFT JOIN thành INNER JOIN trong data projection, kết quả khác thế nào? Viết test có categoryName=null.
+A Product has no Category assigned. If LEFT JOIN is replaced with INNER JOIN in the data projection, how do results change? Write a test asserting categoryName=null.
 
-### Bài 20. Count và LEFT JOIN
+### Exercise 20. Count and LEFT JOIN
 
-Với Category many-to-one, count trên Product root có nhân duplicate rows không? Nếu chuyển thành collection tags, vấn đề cardinality thay đổi thế nào?
+With many-to-one Category, does counting over the Product root duplicate rows? How does cardinality change if switching to a tags collection?
 
-### Bài 21. Criteria WHERE
+### Exercise 21. Criteria WHERE
 
-Viết CriteriaBuilder.and của tenant, deleted, status và price >= min. Vì sao phải giữ mandatory predicates ngay cả khi optional filters trống?
+Write CriteriaBuilder.and combining tenant, deleted, status, and price >= min. Why must mandatory predicates stay intact even when all optional filters are empty?
 
-### Bài 22. Criteria OR keyword
+### Exercise 22. Criteria OR Keyword
 
-Dùng cb.or(nameMatches, skuMatches) rồi đặt group đó trong cb.and với tenant/deleted. So sánh với lỗi OR precedence ở JPQL string.
+Use cb.or(nameMatches, skuMatches) and place that group inside cb.and alongside tenant/deleted. Contrast with the OR precedence bug in JPQL strings.
 
-### Bài 23. Typed Path cho BigDecimal
+### Exercise 23. Typed Path for BigDecimal
 
-Viết root.<BigDecimal>get("price") và cb.lessThanOrEqualTo. Tại sao root.get("price") dùng tên property Java thay vì column price_amount của SQL?
+Write root.<BigDecimal>get("price") and cb.lessThanOrEqualTo. Why does root.get("price") use the Java property name rather than SQL column price_amount?
 
-### Bài 24. Count Root riêng
+### Exercise 24. Separate Count Root
 
-Tạo CriteriaQuery<ProductListItem> và CriteriaQuery<Long>. Có thể tái sử dụng Predicate được tạo với Root của data query cho count query không? Giải thích vì sao cần tạo lại từ shared rules.
+Create CriteriaQuery<ProductListItem> and CriteriaQuery<Long>. Can a Predicate built with the data query's Root be reused in the count query? Explain why predicates must be rebuilt from shared rules.
 
-### Bài 25. Criteria DTO constructor
+### Exercise 25. Criteria DTO Constructor
 
-Dùng cb.construct(ProductListItem.class, ...) với Category LEFT JOIN. Những lỗi nào có thể xảy ra khi constructor types/order không khớp?
+Use cb.construct(ProductListItem.class, ...) with Category LEFT JOIN. What errors occur when constructor parameter types or order mismatch?
 
-### Bài 26. Static metamodel
+### Exercise 26. Static Metamodel
 
-Khảo sát việc tạo JPA static metamodel Product_.price, Product_.createdAt. So sánh tính an toàn khi refactor với string property paths. Không cần đổi toàn project, chỉ mô tả thiết lập annotation processor.
+Explore generating the JPA static metamodel Product_.price, Product_.createdAt. Compare refactoring safety against string property paths. Describe the annotation processor setup without rewriting the whole project.
 
-### Bài 27. NULL semantics
+### Exercise 27. NULL Semantics
 
-Một filter categoryId=null được hiểu là không lọc. Viết riêng filter tìm category IS NULL. Vì sao không viết category = null?
+A filter categoryId=null means no filter. Write a separate filter finding category IS NULL. Why must you avoid writing category = null?
 
-### Bài 28. Multi-select statuses
+### Exercise 28. Multi-Select Statuses
 
-User chọn ACTIVE và DRAFT. Dùng IN/list Predicate thay vì status=ACTIVE AND status=DRAFT. Xác định empty list nghĩa no filter hay match none.
+The user picks ACTIVE and DRAFT. Use an IN/list Predicate rather than status=ACTIVE AND status=DRAFT. Define whether an empty list means no filter or match none.
 
-### Bài 29. Nested AND/OR
+### Exercise 29. Nested AND/OR
 
-Thiết kế query:
+Design the query:
 
 ~~~text
 tenant AND deleted=false AND
@@ -3108,35 +3108,35 @@ tenant AND deleted=false AND
 )
 ~~~
 
-Dựng bằng CriteriaBuilder.and/or và đảm bảo tenant nằm ngoài OR group.
+Build it with CriteriaBuilder.and/or and verify tenant sits outside the OR group.
 
-### Bài 30. Tag filter và EXISTS
+### Exercise 30. Tag Filter and EXISTS
 
-Product có nhiều tags. Viết EXISTS correlated subquery tìm Product có ít nhất một Tag ID trong list. Vì sao EXISTS tránh duplicate Product rows tốt hơn top-level JOIN trong nhiều trường hợp?
+A Product has many tags. Write an EXISTS correlated subquery finding Products with at least one Tag ID in the list. Why does EXISTS avoid duplicate Product rows better than a top-level JOIN in many scenarios?
 
-### Bài 31. CountDistinct
+### Exercise 31. CountDistinct
 
-Một Product có 3 matching tags. Count(p) trên join tạo count=3; count(distinct p.id) cần trả bao nhiêu? Viết test fixture hai Products với số tags khác nhau.
+One Product has 3 matching tags. Counting count(p) over the join yields 3; what should count(distinct p.id) return? Create a test fixture with two Products having different numbers of tags.
 
-### Bài 32. Fetch join collection và pagination
+### Exercise 32. Collection Fetch Join and Pagination
 
-Một repository có JOIN FETCH p.tags rồi setFirstResult/setMaxResults. Tại sao có thể pagination in-memory hoặc duplicate? Thiết kế chiến lược page IDs rồi fetch relations.
+A repository runs JOIN FETCH p.tags with setFirstResult/setMaxResults. Why can this trigger in-memory pagination or duplicates? Design a two-stage strategy paging IDs first, then fetching associations.
 
-### Bài 33. Spring Data Specification
+### Exercise 33. Spring Data Specification
 
-Tạo visibleTo(tenantId), hasStatus(status), minPrice(price) Specifications rồi kết hợp với and. Tại sao không thêm public fetch join collection trong specification dùng cho cả count?
+Create visibleTo(tenantId), hasStatus(status), and minPrice(price) Specifications and combine them with and. Why should you avoid adding a public collection fetch join inside a specification reused for count?
 
-### Bài 34. Specification và N+1
+### Exercise 34. Specification and N+1
 
-Page<Product> được map thành DTO bằng product.getCategory().getName(). Nếu Category lazy, có thể phát bao nhiêu SELECT? Chọn cách đo và giải pháp.
+Page<Product> is mapped to a DTO via product.getCategory().getName(). If Category is lazy, how many SELECT statements might run? Choose measurement methods and fixes.
 
-### Bài 35. Offset deep page
+### Exercise 35. Deep Offset Pages
 
-Page=50000, size=20. Tính offset và nêu chi phí database. Khi nào keyset pagination phù hợp hơn?
+Page=50000, size=20. Compute the offset and explain database cost. When is keyset pagination a better fit?
 
-### Bài 36. Keyset NEWEST
+### Exercise 36. Keyset NEWEST
 
-Với sort createdAt DESC, id DESC và cursor (T,100), viết predicate:
+Given sort createdAt DESC, id DESC and cursor (T,100), write the predicate:
 
 ~~~text
 createdAt < T
@@ -3144,279 +3144,279 @@ OR
 (createdAt = T AND id < 100)
 ~~~
 
-Nêu vì sao dùng cả createdAt và ID.
+Explain why both createdAt and ID are required.
 
-### Bài 37. Keyset PRICE_ASC
+### Exercise 37. Keyset PRICE_ASC
 
-Với sort price ASC, id ASC và cursor (500000,101), viết predicate cho trang kế tiếp. Nếu price bằng 500000 nhưng id=102, row đó có được lấy không?
+Given sort price ASC, id ASC and cursor (500000,101), write the predicate for the next page. If a row has price=500000 and id=102, will it be returned?
 
-### Bài 38. Cursor thay đổi filter
+### Exercise 38. Cursor Filter Mismatch
 
-Client lấy cursor theo status=ACTIVE, rồi dùng cursor với status=DRAFT. API nên cho phép không? Thiết kế cursor metadata/filter hash và validation.
+A client obtains a cursor under status=ACTIVE, then passes that cursor with status=DRAFT. Should the API permit this? Design cursor metadata/filter hashing and validation.
 
-### Bài 39. Count vs Slice
+### Exercise 39. Count vs. Slice
 
-Trang vô hạn chỉ cần hasNext, không cần total. Hãy lấy size+1 rows rồi trả hasNext và items đúng size. Giải thích tradeoff với total exact.
+An infinite scroll UI only needs hasNext, not total. Fetch size+1 rows and return hasNext with items trimmed to size. Explain the trade-off against exact total.
 
-### Bài 40. Index cho tenant/status/date
+### Exercise 40. Index for Tenant/Status/Date
 
-Dựng index candidate cho WHERE tenant,deleted,status và ORDER BY createdAt DESC,id DESC. Dùng EXPLAIN để quyết định có hiệu quả không, thay vì khẳng định index luôn được dùng.
+Propose a candidate index for WHERE tenant,deleted,status and ORDER BY createdAt DESC,id DESC. Use EXPLAIN to verify effectiveness rather than assuming the index is always chosen.
 
-### Bài 41. LIKE leading wildcard
+### Exercise 41. Leading-Wildcard LIKE
 
-Tìm keyword với pattern '%keyboard%'. Vì sao B-tree thường không giúp nhiều? Nêu PostgreSQL pg_trgm/full-text và sự phụ thuộc dialect.
+Search keyword with pattern '%keyboard%'. Why does a standard B-tree index help little here? Discuss PostgreSQL pg_trgm/full-text and dialect trade-offs.
 
-### Bài 42. Truy vấn chậm
+### Exercise 42. Slow Query Investigation
 
-Một API search trả 20 rows nhưng mất 5 giây. Thiết kế kế hoạch đo: SQL logs, EXPLAIN, query count, count query, joins, indexes, pool wait, serialization, cache hit rate.
+A search API returns 20 rows yet takes 5 seconds. Design a measurement plan: SQL logs, EXPLAIN, query count, count query, joins, indexes, pool wait, serialization, cache hit rate.
 
-### Bài 43. Cache cross-tenant
+### Exercise 43. Cross-Tenant Cache
 
-Cache key chỉ có keyword/page. User B có thể thấy kết quả của user A không? Thiết kế key theo tenant + normalized filters + sort + page + permission.
+A cache key contains only keyword/page. Can user B see user A's results? Design a key covering tenant + normalized filters + sort + page + permissions.
 
-### Bài 44. Testcontainers integration test
+### Exercise 44. Testcontainers Integration Test
 
-Thiết kế PostgreSQL fixture có Products thuộc tenant-a, tenant-b, deleted=true, category=null, giá biên và status khác nhau. Viết tests chạy hai repository implementations và so product IDs + totals.
+Design a PostgreSQL fixture containing Products from tenant-a, tenant-b, deleted=true, category=null, boundary prices, and varied statuses. Run both repository implementations and compare Product IDs + totals.
 
-### Bài 45. Bộ kiểm thử đầy đủ
+### Exercise 45. Comprehensive Test Matrix
 
-Viết matrix test cho:
-- Keyword blank và literal "%";
-- Min/max inclusive;
-- Created-to exclusive;
-- Category missing/null;
-- Status ACTIVE/DRAFT;
-- JOIN to-many count distinct;
-- Sort tie-breaker;
+Write a test matrix covering:
+- Blank keyword and literal "%";
+- Min/max inclusive bounds;
+- Exclusive created-to timestamp;
+- Missing/null Category;
+- ACTIVE/DRAFT statuses;
+- To-many JOIN count distinct;
+- Sort tie-breakers;
 - Page sizes;
-- Cross-tenant/deleted;
+- Cross-tenant and soft-deleted isolation;
 - Invalid parameters;
-- Injection string;
-- Keyset cursor;
+- Injection-like strings;
+- Keyset cursors;
 - DTO field exposure.
 
-### Bài 46. Kiểm tra quyền theo trạng thái
+### Exercise 46. Status-Based Visibility Control
 
-Public user chỉ được xem ACTIVE, admin được xem cả DRAFT. Nếu status filter null, hai audiences có nên trả cùng số rows không? Đưa visibility predicate ở đâu?
+Public users may view only ACTIVE items, while admins can also view DRAFT. If the status filter is null, should both audiences receive the same row count? Where should the visibility predicate live?
 
-### Bài 47. Soft delete và count
+### Exercise 47. Soft Delete and Count
 
-Một Product bị đánh dấu deleted=true. Data query loại nó nhưng count vẫn đếm. Tìm lỗi ở đâu? Tạo regression test sau khi soft delete.
+A Product is marked deleted=true. The data query excludes it, yet count still counts it. Where is the bug? Write a regression test covering soft deletion.
 
-### Bài 48. Search và business update
+### Exercise 48. Search vs. Business Updates
 
-User thấy Product trong kết quả tìm kiếm, sau đó muốn sửa giá. Có thể dùng ProductListItem DTO và merge vào EntityManager để cập nhật không? Thiết kế update use case đúng.
+A user sees a Product in search results and wants to edit its price. Can you pass the ProductListItem DTO to EntityManager.merge to update it? Design the proper update use case.
 
-### Bài 49. Refactor từ JPQL sang Criteria
+### Exercise 49. Refactoring from JPQL to Criteria
 
-Chuyển một ProductJpqlSearchRepository sang Criteria API mà không đổi HTTP API. Các integration tests nào chứng minh hai cách tương đương? Sự khác biệt SQL nào cần quan sát?
+Migrate a ProductJpqlSearchRepository to Criteria API without altering the HTTP API. Which integration tests prove equivalence? What SQL differences should you inspect?
 
-### Bài 50. Mini-project cuối bài
+### Exercise 50. Capstone Mini-Project
 
-Xây một endpoint tìm kiếm Product hoàn chỉnh:
+Build a complete Product search endpoint:
 
-1. Product/Category JPA entities với tenantId và soft delete.
-2. SearchFilter typed, price/date validation, sort enum.
-3. Keyword matching name OR SKU, lowercase và escape LIKE.
-4. Repository JPQL động với bind parameters.
-5. Repository Criteria dùng Predicate builder tương đương.
+1. Product/Category JPA entities with tenantId and soft delete.
+2. Typed SearchFilter, price/date validation, sort enum.
+3. Keyword matching name OR SKU, lowercase and LIKE-escaped.
+4. Dynamic JPQL repository with bound parameters.
+5. Equivalent Criteria repository using a Predicate builder.
 6. Data DTO projection + count query.
-7. Category LEFT JOIN và optional category filter.
-8. Page/size upper bounds, ID tie-breaker.
-9. Tenant/visibility predicates bắt buộc.
-10. Spring service lấy tenant từ authenticated context.
-11. Safe error response khi input không hợp lệ.
-12. PostgreSQL Testcontainers fixtures và parity tests.
-13. EXPLAIN/index đề xuất từ workload.
-14. Giải thích khi nào chuyển sang keyset pagination.
-15. Báo cáo đánh đổi giữa JPQL, Criteria, Specification và native search.
+7. Category LEFT JOIN and optional category filter.
+8. Page/size upper bounds and ID tie-breaker.
+9. Mandatory tenant/visibility predicates.
+10. Spring service reading tenant from authenticated context.
+11. Safe error responses on invalid input.
+12. PostgreSQL Testcontainers fixtures and parity tests.
+13. Workload-driven EXPLAIN/index proposals.
+14. Criteria for deciding when to switch to keyset pagination.
+15. Trade-off report comparing JPQL, Criteria, Specification, and native search.
 
-**Tiêu chí thành công:** JPQL và Criteria phải trả **cùng Product IDs, cùng total, cùng thứ tự cho cùng filter/sort/page trên dataset tĩnh**, không lộ tenant khác, không bị keyword/sort injection, và xử lý đúng dữ liệu NULL, wildcards, ranges và soft deletion.
+**Success criteria:** JPQL and Criteria must return **identical Product IDs, identical total, and identical ordering for the same filter/sort/page on a static dataset**, never leak cross-tenant data, resist keyword/sort injection, and handle NULLs, wildcards, ranges, and soft deletions accurately.
 
-## 32. Checklist triển khai tìm kiếm động
+## 32. Dynamic Search Implementation Checklist
 
-### 32.1. Yêu cầu nghiệp vụ và hợp đồng input
+### 32.1. Business Requirements and Input Contract
 
-1. **Đã liệt kê các điều kiện tìm kiếm bắt buộc và tùy chọn chưa?**
-2. **Tenant/permission có lấy từ trusted server context không?**
-3. **Có xác định keyword tìm trong những properties nào không?**
-4. **Có quy định keyword blank nghĩa không lọc không?**
-5. **Có quy định cách xử lý hoa/thường, Unicode/dấu tiếng Việt không?**
-6. **Có xử lý %, _, escape character trong LIKE không?**
-7. **Có giới hạn độ dài keyword không?**
-8. **CategoryId null là không lọc hay tìm uncategorized đã rõ chưa?**
-9. **Có validation category ID âm/không hợp lệ không?**
-10. **Có dùng BigDecimal và chọn min/max inclusive/exclusive rõ không?**
-11. **Có reject minPrice > maxPrice không?**
-12. **Có quy định ngày theo timezone nào không?**
-13. **Có chuyển date filter thành Instant đúng timezone không?**
-14. **Có dùng khoảng ngày [start,end) khi phù hợp không?**
-15. **Có reject thời gian start >= end không?**
-16. **Có giới hạn danh sách statuses/categories/tags không?**
-17. **Có xác định empty IN list nghĩa gì không?**
-18. **Có giới hạn page/size không?**
-19. **Có tránh integer overflow khi tính offset không?**
-20. **Có sort enum/key allowlist không?**
+1. **Have mandatory and optional search conditions been listed?**
+2. **Are tenant/permissions retrieved from a trusted server context?**
+3. **Has it been defined which properties keyword searches?**
+4. **Is blank keyword defined to mean no filter?**
+5. **Are casing, Unicode, and Vietnamese diacritics handling specified?**
+6. **Are %, _, and the escape character handled in LIKE?**
+7. **Is keyword length capped?**
+8. **Is categoryId=null clearly distinguished as no filter vs. uncategorized?**
+9. **Are negative/invalid category IDs rejected?**
+10. **Is BigDecimal used with explicit min/max inclusivity rules?**
+11. **Is minPrice > maxPrice rejected?**
+12. **Is the timezone for date filters defined?**
+13. **Are date filters converted into Instant in the proper timezone?**
+14. **Are half-open [start,end) date intervals used where appropriate?**
+15. **Is start >= end rejected?**
+16. **Are status/category/tag list sizes capped?**
+17. **Is empty IN list behavior explicitly defined?**
+18. **Are page/size bounded?**
+19. **Is integer overflow prevented when calculating offset?**
+20. **Is a sort enum/key allowlist enforced?**
 
-### 32.2. Bảo mật và query correctness
+### 32.2. Security and Query Correctness
 
-21. **Mọi query đều có tenant predicate bắt buộc không?**
-22. **Có deleted=false hoặc visibility predicate theo policy không?**
-23. **Data và count query có cùng security scope không?**
-24. **Keyword OR đã được nhóm bên trong AND bắt buộc chưa?**
-25. **Có bind mọi dữ liệu người dùng qua parameters/typed expressions không?**
-26. **Có tránh nối raw input vào JPQL/SQL không?**
-27. **Có tránh ORDER BY lấy trực tiếp từ user string không?**
-28. **Có tránh filter unauthorized rows sau khi đã paging không?**
-29. **Có check permission nếu public/admin thấy statuses khác nhau không?**
-30. **Có tránh lộ object tenant khác qua total/count không?**
-31. **Có validate nested relation IDs theo tenant khi dùng làm filter không?**
-32. **Có rate limits/query complexity limits phù hợp không?**
-33. **Có safe error response thay vì raw JPA/SQL exception không?**
-34. **Có tránh log raw credentials/PII/search content không?**
-35. **Có cache keys tách tenant/role/filter/sort/page không?**
+21. **Does every query include the mandatory tenant predicate?**
+22. **Is deleted=false or policy-based visibility enforced?**
+23. **Do data and count queries share the same security scope?**
+24. **Are keyword OR conditions parenthesized inside mandatory ANDs?**
+25. **Is all user input bound via parameters/typed expressions?**
+26. **Is raw input concatenation into JPQL/SQL avoided?**
+27. **Is ORDER BY never taken directly from raw user strings?**
+28. **Is post-pagination filtering of unauthorized rows avoided?**
+29. **Are permissions checked when public vs. admin users see different statuses?**
+30. **Is cross-tenant existence leakage via total/count prevented?**
+31. **Are nested relation IDs validated against tenant when used as filters?**
+32. **Are appropriate rate limits and query complexity caps in place?**
+33. **Are safe error responses returned instead of raw JPA/SQL exceptions?**
+34. **Are raw credentials, PII, and sensitive search terms kept out of logs?**
+35. **Do cache keys segregate by tenant/role/filter/sort/page?**
 
-### 32.3. JPQL động
+### 32.3. Dynamic JPQL
 
-36. **JPQL fragments có phải fixed literals do code kiểm soát không?**
-37. **Named parameters có cùng tên trong WHERE và params map không?**
-38. **Có chỉ thêm params cho predicates có mặt không?**
-39. **Có bind enum, BigDecimal và Instant đúng Java types không?**
-40. **Có dùng một shared builder cho data và count không?**
-41. **Có LEFT JOIN khi relation có thể NULL không?**
-42. **Có đúng tên JPA entity và Java property trong JPQL không?**
-43. **Constructor projection package/types/order có khớp không?**
-44. **Có count riêng không ORDER BY/OFFSET không?**
-45. **Có điều kiện group AND/OR đúng precedence không?**
-46. **Có tránh copy/paste filter rồi bỏ sót một nhánh trong count không?**
+36. **Are JPQL fragments fixed, code-controlled literals?**
+37. **Do named parameters match identically between WHERE and the params map?**
+38. **Are parameters bound only for active predicates?**
+39. **Are enum, BigDecimal, and Instant bound using their exact Java types?**
+40. **Do data and count share a single predicate builder?**
+41. **Is LEFT JOIN used when an association may be NULL?**
+42. **Do JPQL queries use exact JPA entity and Java property names?**
+43. **Do constructor projection packages, types, and parameter order match?**
+44. **Does the separate count query omit ORDER BY and OFFSET?**
+45. **Do AND/OR groups preserve proper operator precedence?**
+46. **Is filter copy-pasting avoided so count never misses a branch?**
 
-### 32.4. Criteria API và Specification
+### 32.4. Criteria API and Specification
 
-47. **Data CriteriaQuery và count CriteriaQuery có Root riêng không?**
-48. **Có build lại predicates cho countRoot riêng không?**
-49. **Có dùng cb.and/cb.or đúng logical grouping không?**
-50. **Có dùng cb.isNull/isNotNull thay vì equality với NULL không?**
-51. **Có dùng typed Path cho các comparisons cần Comparable không?**
-52. **Có đặt JOIN đúng hướng và JoinType không?**
-53. **Có dùng cb.construct cho DTO projection khi phù hợp không?**
-54. **Có dùng Criteria Order từ sort allowlist không?**
-55. **Có xem xét static metamodel khi refactor properties thường xuyên không?**
-56. **Có tránh đưa fetch join to-many vào count/paging query không?**
-57. **Có bảo đảm Specification tái sử dụng không âm thầm đổi query shape không?**
-58. **Có tách query predicate rules khỏi output/fetch plan khi phù hợp không?**
-59. **Có hiểu Criteria không tự authorize hoặc tự tối ưu SQL không?**
+47. **Do data and count CriteriaQueries create separate Roots?**
+48. **Are predicates built anew for countRoot?**
+49. **Are cb.and/cb.or used with proper logical grouping?**
+50. **Are cb.isNull/isNotNull used instead of equality checks against NULL?**
+51. **Are typed Paths used for Comparable comparisons?**
+52. **Are JOIN direction and JoinType specified properly?**
+53. **Is cb.construct used for DTO projections where appropriate?**
+54. **Are Criteria Orders built from the sort allowlist?**
+55. **Is static metamodel considered when entity properties change frequently?**
+56. **Are to-many fetch joins kept out of count and paginated queries?**
+57. **Are reusable Specifications guaranteed not to alter query shape unexpectedly?**
+58. **Are predicate rules decoupled from output/fetch plans where suitable?**
+59. **Is it understood that Criteria neither authorizes nor automatically optimizes SQL?**
 
-### 32.5. JOIN, count và phân trang
+### 32.5. JOIN, Count, and Pagination
 
-60. **Có nhận biết join một-nhiều có thể nhân Product rows không?**
-61. **Khi cần có DISTINCT/COUNT DISTINCT/EXISTS đúng chưa?**
-62. **Data và count có dùng cùng semantic filters không?**
-63. **Có test count=1 khi Product có nhiều matching tags không?**
-64. **Có ID tie-breaker khi sort theo field không unique không?**
-65. **Có định nghĩa NULLS FIRST/LAST nếu sort field nullable không?**
-66. **Có giới hạn OFFSET rất sâu hoặc cung cấp keyset khi phù hợp không?**
-67. **Keyset cursor có khớp sort fields và comparator không?**
-68. **Có gắn cursor với normalized filters và scope không?**
-69. **Có chấp nhận tính không ổn định do dữ liệu đổi giữa page requests không?**
-70. **Nếu cần snapshot nhất quán, có policy transaction/isolation không?**
-71. **Nếu UI không cần total, có cân nhắc Slice/size+1 không?**
-72. **Có tránh page directly over to-many JOIN FETCH không?**
+60. **Is awareness maintained that to-many joins can multiply Product rows?**
+61. **Are DISTINCT/COUNT DISTINCT/EXISTS applied properly when needed?**
+62. **Do data and count apply identical semantic filters?**
+63. **Is count=1 tested when a Product has multiple matching tags?**
+64. **Is an ID tie-breaker included when sorting on non-unique fields?**
+65. **Is NULLS FIRST/LAST defined if sort fields are nullable?**
+66. **Are very deep OFFSETs capped or replaced by keyset where appropriate?**
+67. **Does the keyset cursor align with sort fields and comparators?**
+68. **Is the cursor bound to normalized filters and security scope?**
+69. **Is page drift under concurrent writes accepted or explicitly addressed?**
+70. **If consistent snapshots are required, is a transaction/isolation policy defined?**
+71. **If the UI omits total, is Slice/size+1 considered?**
+72. **Is direct paging over a to-many JOIN FETCH avoided?**
 
-### 32.6. Hiệu năng và khả năng vận hành
+### 32.6. Performance and Operability
 
-73. **Có xem generated SQL cho JPQL và Criteria không?**
-74. **Có kiểm tra N+1 khi mapping relations không?**
-75. **Có dùng DTO projection thay vì load toàn entity graph khi chỉ đọc vài fields không?**
-76. **Có đo riêng data query và count query không?**
-77. **Có EXPLAIN với filters/sort đại diện workload không?**
-78. **Có index hỗ trợ tenant/visible/status/date khi cần không?**
-79. **Có hiểu leading-wildcard LIKE và LOWER có thể làm B-tree kém hiệu quả không?**
-80. **Có cân nhắc trigram/full-text khi search lớn không?**
-81. **Có giới hạn request/filter complexity để tránh DB overload không?**
-82. **Có query timeout/observability/metrics phù hợp không?**
-83. **Có tránh tạo quá nhiều indexes làm write chậm không?**
-84. **Có test với số rows/cardinality gần production không?**
-85. **Có phân biệt query latency với connection pool wait và response serialization không?**
+73. **Has generated SQL been inspected for both JPQL and Criteria?**
+74. **Have N+1 queries been checked when mapping relations?**
+75. **Are DTO projections used instead of loading full entity graphs for summary views?**
+76. **Are data query and count query timings measured separately?**
+77. **Has EXPLAIN been run with representative filters and sorts?**
+78. **Do indexes support tenant/visibility/status/date predicates as needed?**
+79. **Is it understood that leading-wildcard LIKE and LOWER limit B-tree efficiency?**
+80. **Are trigram/full-text solutions evaluated for large search workloads?**
+81. **Are request/filter complexity limits enforced to protect DB stability?**
+82. **Are query timeouts, observability, and metrics configured?**
+83. **Is over-indexing avoided so writes do not degrade needlessly?**
+84. **Have tests run with production-like row counts and cardinality?**
+85. **Is query latency distinguished from connection pool wait and response serialization?**
 
-### 32.7. Integration testing và regression
+### 32.7. Integration Testing and Regression
 
-86. **Có test trên database tương đương production không?**
-87. **Có fixtures thuộc nhiều tenants/statuses/categories/price ranges không?**
-88. **Có Product category=null để test LEFT JOIN không?**
-89. **Có soft-deleted Product để test mandatory filter không?**
-90. **Có test ký tự %/_/! literal trong keyword không?**
-91. **Có test invalid page/size/min>max/date range không?**
-92. **Có test sort injection và keyword injection như literal data không?**
-93. **Có đối chiếu ordered IDs của JPQL và Criteria không?**
-94. **Có đối chiếu total của JPQL và Criteria không?**
-95. **Có test price/date inclusivity/exclusivity không?**
-96. **Có test COUNT DISTINCT với nhiều tags không?**
-97. **Có test hai pages không duplicate trên dataset tĩnh không?**
-98. **Có test cross-tenant visibility và count leakage không?**
-99. **Có test response DTO không lộ internal fields không?**
-100. **Có regression tests khi đổi JPA provider, DB dialect hoặc index/query strategy không?**
+86. **Do tests run against a production-equivalent database?**
+87. **Do fixtures span multiple tenants, statuses, categories, and price ranges?**
+88. **Does a Product with category=null exist to test LEFT JOIN?**
+89. **Do soft-deleted Products exist to test the mandatory filter?**
+90. **Are literal %, _, and ! characters tested in keywords?**
+91. **Are invalid page/size/min>max/date ranges tested?**
+92. **Are sort injection and keyword injection strings tested as literal input?**
+93. **Are ordered IDs compared between JPQL and Criteria?**
+94. **Are totals compared between JPQL and Criteria?**
+95. **Are price and date inclusivity/exclusivity boundaries tested?**
+96. **Is COUNT DISTINCT tested with multi-tag Products?**
+97. **Are non-overlapping IDs across two pages verified on static data?**
+98. **Are cross-tenant visibility and count leakage tested?**
+99. **Are response DTOs checked not to expose internal fields?**
+100. **Are regression tests run whenever upgrading JPA provider, DB dialect, or index/query strategies?**
 
-## 33. Sơ đồ quyết định chọn cách viết tìm kiếm
+## 33. Decision Flow for Choosing a Search Implementation
 
 ~~~text
-                    API cần tìm kiếm có filter động
-                                  |
-                                  v
-                         Xác định contract
+                 API requires dynamic filtered search
+                                   |
+                                   v
+                         Define the contract
                  keyword, ranges, category, status,
                        tenant, sort, pagination
-                                  |
-                                  v
-                          Có nhiều filter?
-                        /                \
-                       Ít               Nhiều
-                        |                  |
-                        v                  v
-                Static JPQL hoặc      Cần nhiều nhóm
-                JPQL builder         AND/OR, joins,
-                đơn giản?            subqueries?
-                        |               /       \
-                        |             Có        Không
-                        |              |          |
-                        |              v          v
-                        |         Criteria API   JPQL builder
-                        |         hoặc Querydsl  / Specification
-                        |              |          |
-                        +--------------+----------+
-                                       |
-                                       v
+                                   |
+                                   v
+                          How many filters?
+                        /                  \
+                      Few                  Many
+                       |                    |
+                       v                    v
+               Static JPQL or         Need many AND/OR
+               simple JPQL            groups, joins, or
+               builder?                 subqueries?
+                       |                 /         \
+                       |               Yes          No
+                       |                |            |
+                       |                v            v
+                       |          Criteria API   JPQL builder
+                       |          or Querydsl    / Specification
+                       |                |            |
+                       +----------------+------------+
+                                        |
+                                        v
                          Mandatory security predicates
                          tenant + visibility + deleted
-                                       |
-                                       v
+                                        |
+                                        v
                               Bind input values
-                          và sort bằng allowlist
-                                       |
-                                       v
+                           and allowlist sorting
+                                        |
+                                        v
                          Data query + DTO projection
-                                       |
-                                       v
-                        Count query hoặc Slice/cursor
-                                       |
-                                       v
-                           Integration test fixtures
+                                        |
+                                        v
+                        Count query or Slice/cursor
+                                        |
+                                        v
+                          Integration test fixtures
                             JPQL/Criteria parity
-                                       |
-                                       v
-                             EXPLAIN, indexes,
-                           query count, timeout
-                                       |
-                                       v
-                          Monitoring + regression tests
+                                        |
+                                        v
+                              EXPLAIN, indexes,
+                            query count, timeout
+                                        |
+                                        v
+                         Monitoring + regression tests
 ~~~
 
-### 33.1. Nếu project đã dùng Spring Data Specifications
+### 33.1. If the Project Already Uses Spring Data Specifications
 
-Có thể tiếp tục dùng Specification cho các filters đơn giản trả Entity. Nếu use case cần projection/chia hai query đặc biệt, viết custom Criteria repository cũng hợp lý. Không ép một abstraction đảm nhiệm cả filtering, fetching, pagination, authorization và output format khi kiến trúc trở nên khó kiểm soát.
+Continue using Specifications for simple Entity-returning filters. When a use case requires specialized projections or separate query shapes, writing a custom Criteria repository is completely reasonable. Do not force one abstraction to own filtering, fetching, pagination, authorization, and output mapping once the architecture grows unwieldy.
 
-### 33.2. Nếu cần full-text hoặc fuzzy search nâng cao
+### 33.2. When Full-Text or Advanced Fuzzy Search Is Needed
 
-Nếu search cần ranking, stemming tiếng Việt, autocomplete, typo tolerance, faceting hoặc tìm hàng triệu văn bản dài, JPQL LIKE có thể không đủ. Cân nhắc PostgreSQL full-text/trigram hoặc hệ thống tìm kiếm chuyên dụng, nhưng vẫn phải giữ:
+If search requires relevance ranking, Vietnamese stemming, autocomplete, typo tolerance, faceting, or scanning millions of long text documents, JPQL LIKE may be insufficient. Consider PostgreSQL full-text/trigram search or a dedicated search engine while preserving:
 - Tenant/permission scope;
 - Filter correctness;
 - Pagination consistency;
@@ -3424,55 +3424,55 @@ Nếu search cần ranking, stemming tiếng Việt, autocomplete, typo toleranc
 - Data minimization;
 - Security tests.
 
-Đổi search backend không xóa các yêu cầu nền tảng này.
+Switching search backends never eliminates these core requirements.
 
-## 34. Bảng tra cứu nhanh
+## 34. Quick Reference Table
 
-| Nhu cầu | JPQL | Criteria |
+| Requirement | JPQL | Criteria |
 |---|---|---|
-| Tenant bắt buộc | p.tenantId = :tenantId | cb.equal(root.get("tenantId"), tenant) |
+| Mandatory tenant | p.tenantId = :tenantId | cb.equal(root.get("tenantId"), tenant) |
 | Soft-delete | p.deleted = false | cb.isFalse(root.get("deleted")) |
-| Keyword chứa literal | LIKE :q ESCAPE '!' | cb.like(cb.lower(path), pattern, '!') |
+| Literal keyword match | LIKE :q ESCAPE '!' | cb.like(cb.lower(path), pattern, '!') |
 | Name OR SKU | (A OR B) | cb.or(A, B) |
-| Giá tối thiểu | p.price >= :min | cb.greaterThanOrEqualTo(...) |
-| Giá tối đa | p.price <= :max | cb.lessThanOrEqualTo(...) |
-| Ngày từ | p.createdAt >= :from | cb.greaterThanOrEqualTo(...) |
-| Ngày đến exclusive | p.createdAt < :to | cb.lessThan(...) |
-| Category chưa gán | p.category is null | cb.isNull(root.get("category")) |
-| Nhiều statuses | p.status in :statuses | root.get("status").in(statuses) |
-| Tag tồn tại | EXISTS (subquery) | cb.exists(subquery) |
+| Minimum price | p.price >= :min | cb.greaterThanOrEqualTo(...) |
+| Maximum price | p.price <= :max | cb.lessThanOrEqualTo(...) |
+| Date from | p.createdAt >= :from | cb.greaterThanOrEqualTo(...) |
+| Date to exclusive | p.createdAt < :to | cb.lessThan(...) |
+| Unassigned category | p.category is null | cb.isNull(root.get("category")) |
+| Multiple statuses | p.status in :statuses | root.get("status").in(statuses) |
+| Tag existence | EXISTS (subquery) | cb.exists(subquery) |
 | Category LEFT JOIN | left join p.category c | root.join("category", LEFT) |
 | DTO projection | select new ...ProductListItem | cb.construct(ProductListItem.class, ...) |
-| Count Product | count(p) | cb.count(root) |
-| Count sau join to-many | count(distinct p.id) | cb.countDistinct(root.get("id")) |
+| Count Products | count(p) | cb.count(root) |
+| Count after to-many join | count(distinct p.id) | cb.countDistinct(root.get("id")) |
 | Sort PRICE_ASC | order by p.price asc, p.id asc | cb.asc(price), cb.asc(id) |
 | Offset pagination | setFirstResult/setMaxResults | setFirstResult/setMaxResults |
 | Cursor NEWEST | createdAt < T OR (=T AND id<cursorId) | cb.or(...) |
-| No filter | Không thêm optional WHERE | Không thêm optional Predicate |
-| Invalid filter | Reject trước query | Reject trước query |
+| No filter | Omit optional WHERE clauses | Omit optional Predicates |
+| Invalid filter | Reject before query | Reject before query |
 
-## 35. Tổng kết
+## 35. Summary
 
-**Xây dựng tìm kiếm động bằng JPQL và Criteria** là bài toán kết hợp **business filter semantics, truy vấn JPA, authorization, projection, phân trang và kiểm thử**. Không chỉ cần “ghép WHERE theo input”; truy vấn còn phải đúng về tenant, NULL, AND/OR, joins, counts, sort và giới hạn tài nguyên.
+**Building dynamic search with JPQL and Criteria** combines **business filter semantics, JPA querying, authorization, projection, pagination, and testing**. It takes more than "concatenating WHERE clauses from input"; queries must also be accurate with respect to tenant isolation, NULLs, AND/OR precedence, joins, counts, sorting, and resource caps.
 
-### 35.1. Ba nguyên tắc cốt lõi
+### 35.1. Three Core Principles
 
-**Thứ nhất: dữ liệu client luôn là dữ liệu, không phải cú pháp truy vấn.**
+**First: client data is always data, never query syntax.**
 
 ~~~java
-// Tốt: fixed query fragment + bound parameter.
+// Good: fixed query fragment + bound parameter.
 conditions.add("p.price >= :minPrice");
 params.put("minPrice", filter.minPrice());
 
-// Tránh: raw input được ghép thành JPQL.
+// Avoid: raw input concatenated into JPQL.
 conditions.add(
     "p.price >= " + untrustedInput
 );
 ~~~
 
-Với sort, chỉ dùng enum/map allowlist; không thể bind raw column name qua named parameter.
+For sorting, use only an enum/map allowlist; raw column names cannot be bound via named parameters.
 
-**Thứ hai: authorization và visibility phải nằm trong query.**
+**Second: authorization and visibility belong inside the query.**
 
 ~~~text
 tenantId = authorizedTenant
@@ -3480,22 +3480,22 @@ AND deleted = false
 AND optionalConditions...
 ~~~
 
-Nếu bỏ ngoặc OR hoặc bỏ tenant predicate khỏi count query, hệ thống có thể làm lộ dữ liệu dù JPQL/Criteria được viết đúng cú pháp.
+Omitting OR parentheses or dropping the tenant predicate from the count query can leak data even when JPQL/Criteria is syntactically valid.
 
-**Thứ ba: data query, count query và pagination phải cùng một contract.**
+**Third: data query, count query, and pagination must share a single contract.**
 
-- Query DTO projection chọn đúng fields.
-- Count tính đúng tập filtered Products.
-- JOIN to-many phải xử lý duplicate bằng EXISTS/DISTINCT khi cần.
-- ORDER BY có tie-breaker.
-- Pagination dùng size cap; keyset phù hợp hơn khi offset sâu hoặc tập kết quả liên tục thay đổi.
-- Test trên dữ liệu có tenant khác, deleted rows, category null, giá/ngày biên và multiple tags.
+- Query DTO projections selecting exact fields.
+- Count calculates accurately over the filtered Product set.
+- To-many JOINs handle row multiplication via EXISTS/DISTINCT when needed.
+- ORDER BY includes a tie-breaker.
+- Pagination enforces size caps; keyset fits better for deep offsets or rapidly changing datasets.
+- Test with fixtures covering multiple tenants, deleted rows, null categories, price/date boundaries, and multiple tags.
 
-### 35.2. JPQL động và Criteria không phải đối thủ tuyệt đối
+### 35.2. Dynamic JPQL and Criteria Are Not Mutual Adversaries
 
 ~~~text
-JPQL động:
-    WHERE fragments cố định
+Dynamic JPQL:
+    fixed WHERE fragments
     + named params
     + sort allowlist
     + DTO projection
@@ -3506,7 +3506,7 @@ Criteria:
     + joins
     + CriteriaQuery DTO/count
 
-Cả hai:
+Both:
     mandatory security scope
     + domain validation
     + stable pagination
@@ -3514,37 +3514,19 @@ Cả hai:
     + integration tests
 ~~~
 
-JPQL dễ đọc và gọn khi query đơn giản. Criteria hữu ích khi nhiều điều kiện được compose, join/subquery xuất hiện có điều kiện hoặc cần tái sử dụng expression rules. Spring Data Specification là một lựa chọn trung gian dựa trên Criteria API, phù hợp với nhiều bài toán filter entity.
+JPQL is concise and readable for simpler queries. Criteria shines when many conditions compose, joins/subqueries appear conditionally, or expression rules are reused. Spring Data Specification offers a middle ground built on Criteria API that fits many entity-filtering use cases.
 
-### 35.3. Các câu hỏi trước khi đưa lên production
+### 35.3. Pre-Production Checklist Questions
 
-1. Người dùng có thể thấy dữ liệu tenant khác qua result hoặc count không?
-2. Một keyword có chứa %/_ hoặc chuỗi giống cú pháp JPQL có thay cấu trúc query không?
-3. Khi không chọn Category, Product chưa có Category có xuất hiện đúng không?
-4. Các joins có nhân rows làm count và page sai không?
-5. Các mức giá, khoảng thời gian và NULL có semantics đúng business không?
-6. Khi filter trống, query vẫn có điều kiện bảo vệ nào?
-7. Sort có ổn định, allowlisted và có ID tie-breaker không?
-8. Query COUNT và data query cùng filters và visibility không?
-9. Query có hoạt động hiệu quả trên dữ liệu lớn, không N+1 không?
-10. Integration tests có chứng minh JPQL và Criteria trả cùng kết quả trên dữ liệu thực không?
+1. Could a user infer another tenant's data via returned items or count?
+2. Can a keyword containing %, _, or JPQL-like syntax alter query structure?
+3. When no Category is selected, do uncategorized Products still appear properly?
+4. Do joins multiply rows and distort counts or pages?
+5. Do price bounds, time intervals, and NULLs match business semantics?
+6. When all filters are empty, what protective predicates remain on the query?
+7. Is sorting deterministic, allowlisted, and backed by an ID tie-breaker?
+8. Do the COUNT query and data query apply identical filters and visibility?
+9. Does the query perform efficiently at scale without N+1 selects?
+10. Do integration tests prove JPQL and Criteria return identical results on real data?
 
-**Kết luận:** Hãy tách filter contract khỏi entity, chuẩn hóa input sớm, thêm điều kiện bảo mật bất biến, dùng JPQL parameters hoặc Criteria predicates đúng ngữ nghĩa, chọn DTO projection và pagination hợp lý, rồi chứng minh bằng integration tests. Khi làm đúng những bước đó, chức năng tìm kiếm có thể mở rộng thêm nhiều điều kiện mà vẫn rõ ràng, an toàn và dễ duy trì.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+**Conclusion:** Separate the filter contract from entities, normalize input early, enforce immutable security predicates, apply semantically accurate JPQL parameters or Criteria predicates, select appropriate DTO projections and pagination, and verify everything through integration tests. Done properly, dynamic search can grow to support many criteria while remaining clear, secure, and maintainable.

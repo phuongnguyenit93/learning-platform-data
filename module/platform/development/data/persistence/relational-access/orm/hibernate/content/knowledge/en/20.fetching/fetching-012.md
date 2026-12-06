@@ -1,20 +1,20 @@
-# Kiểm tra số truy vấn, số hàng và kích thước kết quả thay vì chỉ nhìn annotation trong Hibernate
+# Checking Query Count, Row Count, and Result Size Instead of Only Reading Annotations in Hibernate
 
-Khi tối ưu Hibernate, việc đọc mapping và thấy `FetchType.LAZY`, `FetchType.EAGER`, `@BatchSize` hoặc `JOIN FETCH` chưa đủ để kết luận một use case chạy hiệu quả. Annotation mô tả một phần cách ORM quản lý và tải dữ liệu; hiệu năng thực tế còn phụ thuộc query được thực thi, số hàng database trả về, số entity/collection được materialize, lượng dữ liệu truyền qua JDBC và phần dữ liệu ứng dụng thật sự sử dụng.
+When optimizing Hibernate, reading mappings and seeing `FetchType.LAZY`, `FetchType.EAGER`, `@BatchSize`, or `JOIN FETCH` is not enough to conclude a use case runs efficiently. Annotations describe part of how the ORM manages and loads data; real-world performance also depends on the executed queries, how many rows the database returns, how many entities/collections are materialized, how much data travels over JDBC, and how much data the application actually uses.
 
-Một endpoint có thể chỉ chạy **một câu SQL** nhưng trả hàng trăm nghìn hàng do join nhiều collection. Một endpoint khác chạy vài câu SQL nhưng mỗi câu chỉ trả một nhóm nhỏ, được phân trang và có tổng chi phí thấp hơn. Ngược lại, một danh sách 50 entity có thể phát 51 câu SELECT vì N+1, dù mỗi truy vấn riêng lẻ rất nhanh.
+An endpoint might run only **one SQL statement** yet return hundreds of thousands of rows by joining multiple collections. Another endpoint might run several SQL statements, each returning a small paginated slice with lower total cost. Conversely, a list of 50 entities might fire 51 `SELECT` statements due to N+1, even though every individual query is fast.
 
-Vì vậy, khi đánh giá fetch plan, cần quan sát ít nhất ba nhóm chỉ số:
+Therefore, when evaluating a fetch plan, observe at least three metric groups:
 
-1. **Số truy vấn/statement**: ứng dụng gửi bao nhiêu câu SQL và chúng được thực thi bao nhiêu lần?
-2. **Số hàng**: database trả bao nhiêu hàng, query đọc/quét bao nhiêu hàng, Hibernate materialize bao nhiêu entity hoặc collection element?
-3. **Kích thước kết quả**: bao nhiêu dữ liệu được truyền, giữ trong bộ nhớ và trả ra API?
+1. **Query / statement count**: how many SQL statements does the application send and how many times are they executed?
+2. **Row count**: how many rows does the database return, how many rows does the query read/scan, and how many entities or collection elements does Hibernate materialize?
+3. **Result size**: how much data is transferred, held in memory, and returned from the API?
 
-Các chỉ số này trả lời những câu hỏi khác nhau. Không thể dùng một con số thay thế cho tất cả. Bài học trình bày cách đo từ Hibernate, JDBC và database, cách đọc kết quả khi có N+1 hoặc join multiplication, cùng quy trình benchmark có thể lặp lại.
+These metrics answer different questions. No single number can replace the others. This lesson covers how to measure from Hibernate, JDBC, and the database, how to interpret numbers during N+1 or join multiplication, and a repeatable benchmarking workflow.
 
-## 1. Vì sao annotation không đủ để dự đoán hiệu năng?
+## 1. Why aren't annotations enough to predict performance?
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -25,52 +25,52 @@ private Customer customer;
 private List<PurchaseOrder> orders = new ArrayList<>();
 ```
 
-Mapping cho biết các association có thể được tải trì hoãn. Nó không trả lời:
+The mapping indicates these associations can be lazy-loaded. It does not tell you:
 
-- Một request có truy cập `customer` hay `orders` không?
-- Collection có được tải riêng cho từng customer hay được batch?
-- Entity đã nằm trong first-level cache hoặc second-level cache chưa?
-- Query có thêm fetch join hoặc entity graph không?
-- Có auto-flush chạy trước query không?
-- Mỗi customer có 2 order hay 20.000 order?
-- Join có nhân hàng vì nhiều collection cùng tham gia không?
-- Ứng dụng đọc toàn bộ kết quả hay chỉ đọc trang đầu?
+- Does a request access `customer` or `orders`?
+- Are collections loaded per customer or batched?
+- Are entities already in the first-level or second-level cache?
+- Does the query add a fetch join or entity graph?
+- Does auto-flush run before the query?
+- Does each customer have 2 orders or 20,000 orders?
+- Do joins multiply rows because multiple collections participate?
+- Does the application read all results or only the first page?
 
-Tương tự, `FetchType.EAGER` yêu cầu association sẵn sàng theo fetch plan, nhưng không cam kết một câu SQL duy nhất. Hibernate có thể dùng join hoặc select bổ sung tùy đường truy vấn. Một mapping EAGER có thể tạo N+1 nếu danh sách root được truy vấn mà association không được join phù hợp.
+Likewise, `FetchType.EAGER` requires an association to be ready per the fetch plan, yet does not guarantee a single SQL statement. Hibernate may use joins or additional selects depending on the query path. An `EAGER` mapping can produce N+1 if a root list is queried without an appropriate join.
 
-**Annotation là đầu vào của kế hoạch tải; SQL và dữ liệu thực tế mới cho thấy chi phí của kế hoạch đó.**
+**Annotations are inputs to the loading plan; actual SQL and data reveal that plan's real cost.**
 
-## 2. Ba nhóm số liệu và những gì chúng thực sự đo
+## 2. Three metric groups and what they actually measure
 
-Trước khi bật công cụ, hãy thống nhất định nghĩa. Nếu hai người cùng nói “query count” nhưng một người đếm JPQL và người kia đếm JDBC statement, số liệu sẽ không thể so sánh.
+Before enabling tools, align on definitions. If two people say "query count" while one counts JPQL queries and the other counts JDBC statements, their numbers are incomparable.
 
-| Nhóm số liệu | Ví dụ | Trả lời câu hỏi |
+| Metric group | Examples | Question answered |
 |---|---|---|
-| Query/statement count | 1 HQL execution, 8 JDBC SELECT, 2 UPDATE | Ứng dụng phát bao nhiêu lần truy vấn/ghi? |
-| Database rows | 5.000 rows returned, 80.000 rows scanned | SQL trả bao nhiêu hàng hoặc database phải xử lý bao nhiêu hàng? |
-| ORM object count | 100 entities loaded, 20 collections initialized | Hibernate materialize/quản lý bao nhiêu đối tượng? |
-| Result size | 4 MB dữ liệu JDBC, 120 KB JSON response | Bao nhiêu dữ liệu được truyền hoặc giữ lại? |
-| Latency | p50 40 ms, p95 300 ms | Người dùng phải chờ bao lâu? |
-| Resource cost | CPU, heap, GC, connection wait | Query gây tải gì cho ứng dụng và database? |
+| Query / statement count | 1 HQL execution, 8 JDBC `SELECT`s, 2 `UPDATE`s | How many times does the app query/write? |
+| Database rows | 5,000 rows returned, 80,000 rows scanned | How many rows does SQL return or the database process? |
+| ORM object count | 100 entities loaded, 20 collections initialized | How many objects does Hibernate materialize/manage? |
+| Result size | 4 MB JDBC data, 120 KB JSON response | How much data is transferred or retained? |
+| Latency | p50 40 ms, p95 300 ms | How long must the user wait? |
+| Resource cost | CPU, heap, GC, connection wait | What load does the query put on app and database? |
 
-Không phải mọi công cụ đều cung cấp tất cả các số liệu. Hibernate Statistics có thể giúp đếm entity/collection và statement preparation, nhưng không phải công cụ đo byte trên wire. SQL execution plan có thể cho biết rows scanned/returned theo DBMS, nhưng không tự cho biết JSON cuối cùng nặng bao nhiêu.
+Not every tool supplies every metric. Hibernate Statistics helps count entity/collection loads and statement preparations, yet it does not measure wire bytes. SQL execution plans show rows scanned/returned per the DBMS, yet cannot tell you how big the final JSON response is.
 
-### 2.1. Phân biệt query logic và SQL statement
+### 2.1. Distinguishing logical queries from SQL statements
 
-Một lần gọi repository hoặc JPQL query không nhất thiết tương ứng một SQL statement:
+One repository call or JPQL query does not always map 1-to-1 to one SQL statement:
 
-- Một HQL query có thể phát một câu SELECT chính và thêm nhiều SELECT cho EAGER association.
-- Lazy loading có thể phát SQL sau khi repository method đã trả về.
-- Flush có thể phát INSERT/UPDATE/DELETE trước một query.
-- Một thao tác persist dùng generator IDENTITY có thể phát INSERT sớm.
-- Native SQL và stored procedure có thể thực hiện nhiều thao tác bên trong database.
-- Một query execution có thể được gọi nhiều lần trong vòng lặp.
+- One HQL query can emit a main `SELECT` plus multiple `SELECT`s for `EAGER` associations.
+- Lazy loading can emit SQL after a repository method has returned.
+- Flushing can emit `INSERT`/`UPDATE`/`DELETE` before a query runs.
+- A persist call using `IDENTITY` generation can emit `INSERT` early.
+- Native SQL and stored procedures can execute multiple operations inside the database.
+- A single query execution may be invoked inside a loop.
 
-Do đó, nên ghi riêng **số lần query ở tầng ORM** và **số statement JDBC thực thi**.
+Thus, record **ORM-level query calls** separately from **executed JDBC statements**.
 
-### 2.2. Phân biệt rows returned và rows scanned
+### 2.2. Distinguishing rows returned from rows scanned
 
-Một câu:
+A query:
 
 ```sql
 SELECT id, full_name
@@ -78,9 +78,9 @@ FROM customer
 WHERE id = 42;
 ```
 
-có thể trả một hàng và chỉ đọc rất ít dữ liệu nhờ index.
+can return one row while reading very little data via an index.
 
-Một câu aggregate:
+An aggregate query:
 
 ```sql
 SELECT COUNT(*)
@@ -88,37 +88,37 @@ FROM purchase_order
 WHERE customer_id = 42;
 ```
 
-cũng trả một hàng, nhưng database có thể phải đọc nhiều index entry hoặc row để tính count.
+also returns one row, yet the database may have to read many index entries or rows to compute the count.
 
-Vì vậy, “một hàng kết quả” không có nghĩa database chỉ xử lý một hàng. Hãy tách:
+Therefore, "one result row" does not mean the database processed one row. Separate:
 
-- **Rows returned**: số hàng trong result set.
-- **Rows scanned/visited**: số hàng hoặc index entry database đọc trong quá trình thực thi.
-- **Rows affected**: số hàng bị INSERT/UPDATE/DELETE hoặc bị ảnh hưởng bởi DML.
-- **Entities loaded**: số entity instance Hibernate nạp vào persistence context.
+- **Rows returned**: rows in the result set.
+- **Rows scanned/visited**: rows or index entries read by the database during execution.
+- **Rows affected**: rows inserted/updated/deleted by DML.
+- **Entities loaded**: entity instances Hibernate loads into the persistence context.
 
-Đây là các đại lượng khác nhau.
+These are distinct quantities.
 
-### 2.3. Kích thước kết quả cũng có nhiều lớp
+### 2.3. Result size also has multiple layers
 
-Một query có thể trả 10.000 hàng, mỗi hàng 20 cột. Kích thước dữ liệu JDBC không giống:
+A query might return 10,000 rows of 20 columns each. JDBC data size is not the same as:
 
-- Dung lượng heap của các Java object sau khi materialize.
-- Dung lượng collection và persistence context.
-- Dung lượng DTO sau mapping.
-- Dung lượng JSON nén hoặc chưa nén trả cho client.
-- Dung lượng packet thực sự truyền qua mạng.
+- Heap size of materialized Java objects.
+- Size of collections and the persistence context.
+- Size of mapped DTOs.
+- Compressed or uncompressed JSON size returned to clients.
+- Actual bytes transmitted in network packets.
 
-Không nên lấy số ký tự JSON để khẳng định JDBC result cũng có cùng kích thước. Các lớp có thể dùng kiểu dữ liệu, encoding và overhead khác nhau.
+Do not take JSON character count as proof that the JDBC result had the same size. Each layer uses different types, encodings, and overheads.
 
-## 3. Ví dụ: một query nhưng hàng kết quả bị nhân lên
+## 3. Example: one query whose result rows multiply
 
-Giả sử một customer có:
+Suppose a customer has:
 
-- 10 order.
-- 5 địa chỉ giao hàng.
+- 10 orders.
+- 5 shipping addresses.
 
-Nếu query fetch join đồng thời hai collection:
+If a query fetch-joins both collections simultaneously:
 
 ```java
 Customer customer = entityManager.createQuery(
@@ -132,50 +132,50 @@ Customer customer = entityManager.createQuery(
 .getSingleResult();
 ```
 
-SQL join có thể tạo:
+The SQL join can generate:
 
 ```text
 1 Customer × 10 Orders × 5 Addresses
-= 50 rows trong result set
+= 50 rows in the result set
 ```
 
-Hibernate có thể hợp nhất những hàng lặp thành một root entity và các collection tương ứng. Nhưng database và JDBC vẫn phải xử lý/di chuyển các hàng join đó.
+Hibernate can merge those repeated rows into one root entity and its collections. Yet the database and JDBC still have to process and transfer those joined rows.
 
-Nếu số lượng tăng thành 500 order và 20 address:
+If counts grow to 500 orders and 20 addresses:
 
 ```text
-1 × 500 × 20 = 10.000 rows
+1 × 500 × 20 = 10,000 rows
 ```
 
-Một statement duy nhất vẫn có thể rất đắt. Đó là lý do **đếm statement mà không đo rows và result size có thể dẫn đến tối ưu sai**.
+A single statement can still be very expensive. That is why **counting statements without measuring rows and result size can lead to wrong optimizations**.
 
-### 3.1. Join multiplication khác với N+1
+### 3.1. Join multiplication vs. N+1
 
-| Tình huống | Số statement | Rows/result |
+| Situation | Statement count | Rows / results |
 |---|---:|---:|
-| N+1 | Thường nhiều | Mỗi query có thể nhỏ, tổng rows tùy dữ liệu |
-| Join nhiều collection | Có thể chỉ 1 | Có thể nhân lên rất lớn |
-| Batch fetching | Ít hơn N+1 | Vẫn có thể tải toàn bộ child của nhiều owner |
-| DTO aggregate | Thường ít | Có thể trả ít giá trị, dù DB vẫn xử lý nhiều rows |
-| Pagination child | Nhiều trang nếu cần | Giới hạn rows mỗi lần tải |
+| N+1 | Usually high | Each query may be small; total rows depend on data |
+| Joining multiple collections | Might be just 1 | Can multiply hugely |
+| Batch fetching | Fewer than N+1 | Still loads all children of multiple owners |
+| Aggregate DTO | Usually low | Returns few values, though DB still processes many rows |
+| Child pagination | Multiple pages if needed | Bounds rows per load |
 
-N+1 là vấn đề số lượt truy vấn; join multiplication là vấn đề số hàng và dữ liệu lặp. Một ứng dụng có thể gặp cả hai ở các endpoint khác nhau.
+N+1 is a round-trip count problem; join multiplication is a row count and duplicate-data problem. An application can suffer from both on different endpoints.
 
-## 4. Hibernate Statistics: điểm bắt đầu để quan sát ORM
+## 4. Hibernate Statistics: starting point for ORM observability
 
-Hibernate cung cấp API Statistics để quan sát hoạt động của `SessionFactory`. Có thể bật qua property:
+Hibernate provides the Statistics API to observe `SessionFactory` activity. Enable it via property:
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-Trong Spring Boot, có thể cấu hình:
+In Spring Boot, configure:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Lấy statistics:
+Retrieve statistics:
 
 ```java
 import org.hibernate.SessionFactory;
@@ -187,12 +187,12 @@ SessionFactory sessionFactory =
 Statistics statistics = sessionFactory.getStatistics();
 ```
 
-Trước một kịch bản kiểm thử, có thể reset counters:
+Before a test scenario, counters can be reset:
 
 ```java
 statistics.clear();
 
-// Chạy đúng một use case cần đo.
+// Execute exactly one use case to measure.
 
 long preparedStatements =
     statistics.getPrepareStatementCount();
@@ -220,71 +220,71 @@ System.out.println("Collection loads: " + collectionLoads);
 System.out.println("Collection fetches: " + collectionFetches);
 ```
 
-Tên metric/API có thể thay đổi theo Hibernate major version; hãy đối chiếu dependency của dự án.
+Metric/API names may change across Hibernate major versions; verify against your project dependencies.
 
-### 4.1. Ý nghĩa một số counter quan trọng
+### 4.1. Meaning of key counters
 
-| Statistics API | Ý nghĩa thực hành | Không nên diễn giải thành |
+| Statistics API | Practical meaning | Do not interpret as |
 |---|---|---|
-| `getPrepareStatementCount()` | Số prepared statement Hibernate đã chuẩn bị theo thống kê | Số rows hoặc bytes trả về |
-| `getQueryExecutionCount()` | Số lần thực thi query được Hibernate theo dõi | Tổng số SQL statement trong mọi trường hợp |
-| `getEntityLoadCount()` | Số entity được load từ datasource theo thống kê Hibernate | Số root trong response |
-| `getEntityFetchCount()` | Số entity được fetch qua association theo thống kê | Tổng số entity đang nằm trong context |
-| `getCollectionLoadCount()` | Số collection được load | Tổng số phần tử collection |
-| `getCollectionFetchCount()` | Số collection được fetch theo cơ chế fetch association | Số rows trong collection |
-| `getSecondLevelCacheHitCount()` | Số lần đọc cache cấp hai thành công | Database không có tải nào khác |
-| `getSecondLevelCacheMissCount()` | Số lần lookup cache không có entry phù hợp | Chắc chắn có đúng một SQL tiếp theo |
+| `getPrepareStatementCount()` | Prepared statements prepared by Hibernate per stats | Rows or bytes returned |
+| `getQueryExecutionCount()` | Query executions tracked by Hibernate | Total SQL statements in every case |
+| `getEntityLoadCount()` | Entities loaded from datasource per Hibernate stats | Root count in response |
+| `getEntityFetchCount()` | Entities fetched via associations per stats | Total entities currently in context |
+| `getCollectionLoadCount()` | Collections loaded | Total collection elements |
+| `getCollectionFetchCount()` | Collections fetched via association fetching | Rows inside collections |
+| `getSecondLevelCacheHitCount()` | Successful second-level cache reads | Zero load on database elsewhere |
+| `getSecondLevelCacheMissCount()` | Cache lookups without a matching entry | Guaranteed strictly one subsequent SQL |
 
-Statistics hữu ích để phát hiện một endpoint bỗng tải nhiều entity hoặc collection, nhưng **không trực tiếp báo chính xác số hàng result set hoặc dung lượng bytes**.
+Statistics are great for spotting an endpoint suddenly loading many entities or collections, yet **they do not directly report exact result set row counts or byte sizes**.
 
-### 4.2. Prepared statement count không đồng nghĩa query execution count
+### 4.2. Prepared statement count is not query execution count
 
-Một prepared statement có thể được chuẩn bị và thực thi theo cách phụ thuộc driver, pooling và Hibernate. Một query logic có thể tạo nhiều statement SQL phụ; một số statement có thể được tái sử dụng hoặc chuẩn bị lại.
+A prepared statement can be prepared and executed depending on driver, pooling, and Hibernate behavior. One logical query can spawn multiple secondary SQL statements; some statements can be reused or re-prepared.
 
-Nếu cần số lần JDBC execute chính xác theo request, dùng công cụ quan sát ở tầng DataSource/JDBC. Hãy xem Hibernate Statistics là tín hiệu ORM tổng quan, không phải packet-level trace.
+When you need exact JDBC execution counts per request, use instrumentation at the DataSource/JDBC layer. Treat Hibernate Statistics as a high-level ORM signal, not a packet-level trace.
 
-### 4.3. Statistics là cấp SessionFactory, không mặc nhiên theo request
+### 4.3. Statistics are SessionFactory-scoped, not per-request by default
 
-`SessionFactory` thường được chia sẻ cho nhiều request. Nếu một request gọi `statistics.clear()` trong khi request khác đang chạy, counters có thể bị reset giữa chừng và làm sai kết quả của cả hai.
+`SessionFactory` is typically shared across many requests. If one request calls `statistics.clear()` while another is running, counters get wiped mid-flight and corrupt both measurements.
 
-Không dùng reset global trong production để đo riêng từng request có traffic đồng thời. Các lựa chọn phù hợp hơn:
+Never use global resets in production to measure individual requests under concurrent traffic. Better options:
 
-- Chạy integration test cô lập.
-- Đo trên một instance/test profile không có request khác.
-- Dùng JDBC/DataSource instrumentation có correlation ID hoặc thread/request context.
-- Dùng tracing/APM gắn span SQL với HTTP request.
-- Thu thập counter theo khoảng thời gian và phân tích theo workload thay vì reset mỗi request.
+- Run isolated integration tests.
+- Measure on an instance/test profile with no competing requests.
+- Use JDBC/DataSource instrumentation carrying a correlation ID or thread/request context.
+- Use tracing/APM attaching SQL spans to HTTP requests.
+- Collect counters over time intervals and analyze by workload rather than resetting per request.
 
-### 4.4. Bật Statistics có chi phí
+### 4.4. Enabling Statistics has overhead
 
-Statistics có overhead nhất định và có thể thay đổi kết quả benchmark. Dùng chúng để quan sát trong môi trường phù hợp; nếu cần đo latency production, kết hợp APM/metrics với sampling và cấu hình logging có kiểm soát.
+Statistics incur measurable overhead and can shift benchmark numbers. Use them for observation in appropriate environments; to measure production latency, combine APM/metrics with sampling and controlled logging.
 
-## 5. Đếm SQL statement ở tầng JDBC/DataSource
+## 5. Counting SQL statements at the JDBC/DataSource layer
 
-Để biết chính xác endpoint đã gửi bao nhiêu statement JDBC, hãy quan sát nơi Hibernate gọi JDBC. Các công cụ phổ biến gồm:
+To know precisely how many JDBC statements an endpoint sent, observe where Hibernate calls JDBC. Common tools include:
 
-- DataSource proxy hoặc JDBC instrumentation.
+- DataSource proxy or JDBC instrumentation.
 - P6Spy.
 - datasource-proxy.
-- APM agent có theo dõi JDBC.
-- Instrumentation tự viết qua wrapper của DataSource/Connection/PreparedStatement.
+- APM agents with JDBC tracking.
+- Custom instrumentation wrapping `DataSource`/`Connection`/`PreparedStatement`.
 
-Công cụ ở tầng này có thể ghi nhận:
+Tools at this layer can capture:
 
-- SQL text sau khi Hibernate sinh.
-- Loại thao tác SELECT/INSERT/UPDATE/DELETE.
-- Số lần execute.
-- Thời gian thực thi.
-- Batch size và số lần executeBatch.
-- Parameters nếu được cấu hình.
-- Kết quả update count.
-- ResultSet được mở/đọc/đóng nếu công cụ hỗ trợ.
+- SQL text generated by Hibernate.
+- Operation type (`SELECT`/`INSERT`/`UPDATE`/`DELETE`).
+- Execution counts.
+- Execution durations.
+- Batch sizes and `executeBatch` counts.
+- Parameters if configured.
+- Update counts.
+- `ResultSet` open/read/close activity if supported.
 
-Không phải công cụ nào cũng đo được rows hoặc bytes; cần kiểm tra khả năng cụ thể.
+Not every tool measures rows or bytes; verify specific tool capabilities.
 
-### 5.1. Ví dụ log một endpoint
+### 5.1. Example endpoint log
 
-Một log minh họa có thể như sau:
+An illustrative log may look like:
 
 ```text
 requestId=abc-123
@@ -298,58 +298,58 @@ response.rows=20
 response.bytes=8450
 ```
 
-Chỉ từ log này đã có thể đặt câu hỏi:
+From this log alone, you can immediately ask:
 
-- Vì sao có ba query lấy order riêng?
-- Đây có phải N+1 hay các query có mục đích khác nhau?
-- Tổng số rows được trả từ database là bao nhiêu?
-- Response 8.450 bytes có nhỏ nhưng JDBC result có thể lớn hơn không?
-- Có thể dùng batch hoặc projection không?
+- Why are there three separate order queries?
+- Is this N+1 or queries with distinct purposes?
+- How many total rows were returned from the database?
+- The 8,450-byte response looks small, yet was the JDBC result much larger?
+- Could batching or a projection be used?
 
-### 5.2. Cẩn thận với log parameter
+### 5.2. Be careful logging parameters
 
-Parameter có thể chứa email, token, thông tin cá nhân hoặc dữ liệu nhạy cảm. Trên production, tránh ghi toàn bộ bind values nếu không có chính sách bảo vệ, masking, retention và quyền truy cập phù hợp.
+Parameters can contain emails, tokens, personal information, or sensitive data. In production, avoid logging full bind values unless proper protection, masking, retention, and access-control policies are in place.
 
-SQL text và số lượng statement thường đã đủ để tìm nhiều lỗi N+1. Chỉ bật bind logging khi cần và trong môi trường được kiểm soát.
+SQL text and statement counts are usually enough to find most N+1 bugs. Enable bind logging only when necessary and in controlled environments.
 
-## 6. Đếm số hàng ResultSet: cần đo đúng lớp
+## 6. Counting ResultSet rows: measure at the right layer
 
-Số rows trả về từ database không phải lúc nào cũng có sẵn trong một counter Hibernate đơn giản.
+Rows returned from the database are not always available in a simple Hibernate counter.
 
-Một cách đo ở JDBC là instrument thao tác `ResultSet.next()` và đếm mỗi lần trả về `true`. Khi cursor được đọc hết, số lần thành công là số hàng đã tiêu thụ.
+One JDBC-level measurement approach instruments `ResultSet.next()` and counts each `true` return. When the cursor is exhausted, the success count equals the consumed row count.
 
-Tuy nhiên cần phân biệt:
+However, distinguish:
 
-- **Rows returned/available**: database tạo ra cho result set.
-- **Rows consumed**: ứng dụng/ORM thực sự đọc qua cursor.
-- **Rows materialized**: số object/tuple được tạo.
-- **Rows affected**: số hàng DML cập nhật/xóa.
+- **Rows returned/available**: rows produced by the database for the result set.
+- **Rows consumed**: rows actually read by the application/ORM via the cursor.
+- **Rows materialized**: objects/tuples instantiated.
+- **Rows affected**: rows updated/deleted by DML.
 
-Nếu ứng dụng dùng streaming và dừng sớm, số rows consumed thấp hơn tổng số hàng query có thể trả. Một proxy chỉ đếm `ResultSet.next()` sẽ đo số hàng đã đọc qua cursor, không nhất thiết biết tổng số kết quả còn lại.
+If the application streams and stops early, consumed rows will be lower than total rows the query could return. A proxy counting only `ResultSet.next()` measures cursor-read rows, without necessarily knowing remaining unread rows.
 
-### 6.1. Không dựa vào `ResultSet.getRow()` cho mọi driver
+### 6.1. Do not rely on `ResultSet.getRow()` across all drivers
 
-`ResultSet.getRow()` không phải cách portable để đếm toàn bộ hàng của mọi result set, đặc biệt với cursor forward-only. Nó trả vị trí hàng hiện tại trong những trường hợp driver hỗ trợ, không phải tổng số hàng của query.
+`ResultSet.getRow()` is not a portable way to count all rows in every result set, especially with forward-only cursors. It returns the current row position where supported by the driver, not the total row count of the query.
 
-Muốn đếm rows consumed, instrument `next()`. Muốn biết rows thực tế database xử lý hoặc trả về, dùng execution plan/DBMS telemetry hoặc công cụ tracing phù hợp.
+To count consumed rows, instrument `next()`. To know how many rows the database actually processed or produced, use execution plans / DBMS telemetry or suitable tracing tools.
 
-### 6.2. Hibernate Statistics entity count không phải JDBC row count
+### 6.2. Hibernate Statistics entity count is not JDBC row count
 
-Một join query có thể trả 100 hàng SQL nhưng Hibernate chỉ tạo một root entity và một số child entity duy nhất. Ngược lại, một projection trả 100 tuple không làm 100 entity được load.
+A join query might return 100 SQL rows while Hibernate creates just one root entity and a handful of unique child entities. Conversely, a projection returning 100 tuples causes 0 entity loads.
 
-Do đó:
+Hence:
 
 ```text
 JDBC rows != Hibernate entity loads != collection elements != API response rows
 ```
 
-Khi phân tích join multiplication, phải kết hợp SQL/resultset observation với ORM entity/collection counters.
+When analyzing join multiplication, combine SQL/ResultSet observations with ORM entity/collection counters.
 
-## 7. Đo số hàng database phải quét bằng execution plan
+## 7. Measuring rows scanned by the database via execution plans
 
-Để hiểu database phải làm bao nhiêu việc, xem execution plan của SQL.
+To understand how much work the database performs, inspect the SQL execution plan.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT id, order_code, status
@@ -358,100 +358,100 @@ WHERE customer_id = 42
 ORDER BY id DESC;
 ```
 
-Execution plan có thể cho thấy:
+An execution plan can reveal:
 
-- Table scan hay index scan.
-- Index nào được dùng.
-- Estimated rows và actual rows.
-- Số loop ở nested loop join.
-- Filter loại bỏ bao nhiêu hàng.
-- Sort hoặc hash aggregate có tốn bộ nhớ không.
-- Có spill ra disk hay không.
+- Table scan vs. index scan.
+- Which index was used.
+- Estimated rows vs. actual rows.
+- Loop iterations in a nested loop join.
+- How many rows filters discarded.
+- Whether sorts or hash aggregates consume high memory.
+- Whether anything spills to disk.
 
-Các lệnh cụ thể phụ thuộc DBMS:
+Exact commands depend on the DBMS:
 
-| DBMS | Công cụ thường dùng |
+| DBMS | Common tools |
 |---|---|
 | PostgreSQL | `EXPLAIN`, `EXPLAIN (ANALYZE, BUFFERS)` |
-| MySQL | `EXPLAIN`, `EXPLAIN ANALYZE` tùy phiên bản |
+| MySQL | `EXPLAIN`, `EXPLAIN ANALYZE` depending on version |
 | SQL Server | Actual Execution Plan, Query Store, logical reads |
 | Oracle | Explain Plan, SQL Monitor, execution statistics |
 
-`EXPLAIN ANALYZE` trên một số DBMS **thực thi câu query thật**. Với SELECT thường ít rủi ro dữ liệu hơn DML, nhưng vẫn tiêu tốn tài nguyên và có thể giữ lock/tạo tải. Với UPDATE/DELETE, cần hiểu rõ semantics và dùng môi trường an toàn hoặc transaction rollback theo khả năng DBMS.
+`EXPLAIN ANALYZE` in several DBMSs **actually executes the real query**. With `SELECT` there is less data-mutation risk than DML, yet it still consumes resources and can hold locks / generate load. With `UPDATE`/`DELETE`, understand exact semantics and use safe environments or transaction rollbacks per DBMS support.
 
-### 7.1. Estimated rows và actual rows
+### 7.1. Estimated rows vs. actual rows
 
-Optimizer dự đoán số hàng để chọn plan. Nếu estimate khác xa actual rows, có thể có vấn đề thống kê, skew dữ liệu hoặc predicate khó ước lượng.
+The optimizer estimates row counts to pick a plan. If estimates diverge far from actual rows, there may be stale statistics, data skew, or hard-to-estimate predicates.
 
-Ví dụ:
+Example:
 
 ```text
 Plan estimate: 10 rows
 Actual rows:   50,000 rows
 ```
 
-Query có thể rất chậm vì optimizer chọn join order hoặc access path dựa trên estimate sai. Tăng fetch batch size ở Hibernate không giải quyết được lỗi cardinality estimate của database.
+The query can be very slow because the optimizer picked a join order or access path based on bad estimates. Increasing Hibernate's batch fetch size will not fix database cardinality estimation errors.
 
-### 7.2. Rows scanned không nhất thiết bằng rows returned
+### 7.2. Rows scanned does not equal rows returned
 
-Một index scan có thể đọc nhiều index entry rồi filter còn vài hàng. Một aggregate có thể quét hàng triệu bản ghi nhưng trả một hàng count. Đo rows returned giúp hiểu kích thước result set; execution plan giúp hiểu chi phí xử lý ở DBMS.
+An index scan might read many index entries and filter down to a few rows. An aggregate might scan millions of records yet return one count row. Measuring rows returned reveals result set size; execution plans reveal DBMS processing cost.
 
-## 8. Đo kích thước kết quả thay vì chỉ đếm hàng
+## 8. Measuring result size instead of just counting rows
 
-Hai result set cùng 1.000 hàng có thể có kích thước rất khác:
+Two result sets both having 1,000 rows can differ vastly in size:
 
-| Result | Hàng | Cột | Ví dụ nội dung |
+| Result | Rows | Columns | Example content |
 |---|---:|---:|---|
-| A | 1.000 | 3 | ID, status, timestamp |
-| B | 1.000 | 25 | nhiều text, JSON, metadata |
-| C | 1.000 | 5 | có cột LOB lớn |
-| D | 1.000 | 4 | chuỗi Unicode dài |
+| A | 1,000 | 3 | ID, status, timestamp |
+| B | 1,000 | 25 | rich text, JSON, metadata |
+| C | 1,000 | 5 | large LOB columns |
+| D | 1,000 | 4 | long Unicode strings |
 
-Chỉ đếm rows không phản ánh đầy đủ network, heap hoặc serialization cost.
+Counting rows alone fails to reflect network, heap, or serialization cost.
 
-### 8.1. Kích thước ở tầng JDBC
+### 8.1. Size at the JDBC layer
 
-JDBC API chuẩn không cung cấp một hàm portable trả về tổng số bytes đã truyền cho ResultSet. Các lựa chọn:
+The standard JDBC API provides no portable method returning total bytes transferred for a `ResultSet`. Options:
 
-- Driver/database metrics về network bytes nếu DBMS hỗ trợ.
-- APM hoặc network instrumentation ở tầng connection.
-- Ước lượng dựa trên kiểu cột, độ dài dữ liệu và số hàng.
-- Đo thời gian fetch và số hàng consumed để so sánh tương đối.
-- Tránh SELECT các cột lớn không cần thiết.
+- Driver/database network-byte metrics if supported by the DBMS.
+- APM or network instrumentation at the connection layer.
+- Estimates based on column types, data lengths, and row counts.
+- Measuring fetch time and consumed rows for relative comparison.
+- Avoiding `SELECT`ing unneeded large columns.
 
-Nếu dùng LOB streaming, không nên materialize toàn bộ nội dung chỉ để đo. Có thể đo số bytes đọc từ stream tại điểm ứng dụng tiêu thụ, nhưng đây là bytes mà ứng dụng đã đọc, không nhất thiết toàn bộ bytes database đã gửi.
+When using LOB streaming, do not materialize the whole content just to measure it. You can count bytes read from the stream at the application consumption point, noting that measures bytes read by the app, not necessarily total bytes sent by the database.
 
-### 8.2. Kích thước object trong heap
+### 8.2. Object size on the heap
 
-Một entity Java có overhead object header, field references, collection wrapper, snapshot và các object liên quan. Vì vậy, 1 MB dữ liệu SQL có thể trở thành nhiều MB heap sau materialization.
+A Java entity carries object headers, field references, collection wrappers, dirty-check snapshots, and related objects. Hence, 1 MB of SQL data can turn into many MBs of heap after materialization.
 
-Để quan sát:
+To observe:
 
-- Heap profiling và allocation profiling.
+- Heap profiling and allocation profiling.
 - Java Flight Recorder (JFR).
-- GC logs và heap usage.
+- GC logs and heap usage.
 - APM runtime metrics.
-- Kích thước collection/object graph trong một test được cô lập.
+- Collection/object graph sizes in an isolated test.
 
-Không nhân số cột với độ dài trung bình rồi coi đó là heap size chính xác. Object layout và JVM phụ thuộc phiên bản, compressed references, alignment và kiểu dữ liệu.
+Do not multiply column counts by average lengths claiming that is exact heap size. JVM object layout depends on version, compressed oops, alignment, and data types.
 
-### 8.3. Kích thước HTTP response là một chỉ số khác
+### 8.3. HTTP response size is another metric
 
-Nếu endpoint trả DTO/JSON, đo payload tại ranh giới HTTP:
+If an endpoint returns DTO/JSON, measure payloads at the HTTP boundary:
 
-- Bytes trước compression.
-- Bytes sau compression nếu muốn đo network payload.
-- Số phần tử trong response.
-- Số field trên mỗi phần tử.
-- Latency và throughput.
+- Uncompressed bytes.
+- Compressed bytes if measuring network payload.
+- Element count in response.
+- Field count per element.
+- Latency and throughput.
 
-Một endpoint có JDBC result lớn nhưng DTO lọc còn nhỏ vẫn có thể tạo response nhỏ; tuy nhiên nó đã trả chi phí truy vấn/materialization trước khi lọc. Hãy đo cả tầng DB/JDBC và tầng HTTP.
+An endpoint with a huge JDBC result yet a heavily filtered DTO can still produce a small HTTP response; however, it already paid the query/materialization cost before filtering. Measure both the DB/JDBC layer and the HTTP layer.
 
-## 9. Ví dụ so sánh ba cách lấy danh sách customer
+## 9. Example comparing three ways to list customers
 
-Giả sử có 50 customer, mỗi người trung bình 10 order. Endpoint chỉ hiển thị tên customer và mã các order.
+Suppose there are 50 customers, averaging 10 orders each. The endpoint displays only customer names and order codes.
 
-### Cách A — Lazy collection trong vòng lặp
+### Approach A — Lazy collection in a loop
 
 ```java
 List<Customer> customers = entityManager.createQuery(
@@ -468,14 +468,14 @@ for (Customer customer : customers) {
 }
 ```
 
-Nếu không có batch/cache, kết quả có thể:
+Without batching/caching, results may be:
 
-- 1 SELECT lấy customer.
-- 50 SELECT lấy orders.
-- Tổng 51 statement.
-- Khoảng 500 order rows được tải.
+- 1 `SELECT` fetching customers.
+- 50 `SELECT`s fetching orders.
+- 51 total statements.
+- Roughly 500 order rows loaded.
 
-### Cách B — Join fetch collection
+### Approach B — Collection join fetch
 
 ```java
 List<Customer> customers = entityManager.createQuery(
@@ -488,15 +488,15 @@ List<Customer> customers = entityManager.createQuery(
 .getResultList();
 ```
 
-Trong trường hợp đơn giản không pagination và một collection:
+In a simple unpaginated single-collection case:
 
-- Có thể chỉ 1 statement.
-- Khoảng 500 hàng join.
-- Cột customer được lặp lại trên các hàng order.
-- Hibernate hợp nhất entity/collection theo identity.
-- Nếu có pagination collection fetch, cần xem lại tính đúng đắn và cách Hibernate xử lý.
+- Potentially just 1 statement.
+- Roughly 500 joined rows.
+- Customer columns repeated alongside order rows.
+- Hibernate merges entities/collections by identity.
+- If collection fetch pagination is used, check correctness and how Hibernate handles it.
 
-### Cách C — DTO projection
+### Approach C — DTO projection
 
 ```java
 public record CustomerOrderRow(
@@ -522,41 +522,41 @@ List<CustomerOrderRow> rows = entityManager.createQuery(
 .getResultList();
 ```
 
-Cách này có thể chạy một SQL và chỉ chọn các cột cần hiển thị. Nó không materialize entity graph đầy đủ. Tuy nhiên, kết quả vẫn có một hàng cho mỗi customer/order pair và cần thiết kế pagination cẩn thận để không cắt giữa nhóm nếu UI yêu cầu trang theo customer.
+This can run one SQL query selecting only columns needed for display, without materializing a full entity graph. Still, the result contains one row per customer/order pair, and pagination requires care so groups are not sliced mid-customer if the UI paginates by customer.
 
-### 9.1. So sánh không thể chỉ dựa vào số statement
+### 9.1. Comparison cannot rely solely on statement count
 
-| Chỉ số | A: Lazy N+1 | B: Join fetch | C: DTO projection |
+| Metric | A: Lazy N+1 | B: Join fetch | C: DTO projection |
 |---|---|---|---|
-| Statement | Có thể 51 | Có thể 1 | Có thể 1 |
-| SQL rows | Root + child queries | Join rows | Root-child rows |
-| Cột lặp | Ít hơn trên mỗi query | Root columns lặp | Chỉ cột được chọn nhưng root values lặp theo child |
-| Entity materialization | Customer + Order | Customer + Order | DTO rows |
-| Collection initialized | Có | Có | Không cần persistent collection |
-| Dữ liệu trả về | Entity graph | Entity graph | Projection |
-| Rủi ro | Round-trip N+1 | Join multiplication/pagination | DTO mapping và pagination theo đúng đơn vị |
+| Statements | Potentially 51 | Potentially 1 | Potentially 1 |
+| SQL rows | Root + child queries | Joined rows | Root-child rows |
+| Repeated columns | Fewer per query | Root columns repeated | Only selected columns, yet root values repeat per child |
+| Entity materialization | `Customer` + `Order` | `Customer` + `Order` | DTO rows |
+| Collections initialized | Yes | Yes | No persistent collections needed |
+| Returned data | Entity graph | Entity graph | Projection |
+| Risk | N+1 round-trips | Join multiplication / pagination | DTO mapping and paginating by the right unit |
 
-Trong nhiều endpoint danh sách, DTO projection có thể là lựa chọn hợp lý vì chỉ lấy dữ liệu cần thiết. Nhưng không có cách nào luôn thắng: đo với dữ liệu và yêu cầu thật.
+On many list endpoints, DTO projections are a strong choice because they retrieve only needed data. Yet no single approach always wins: measure with real data and requirements.
 
-## 10. Một query nhanh không có nghĩa endpoint nhanh
+## 10. A fast query does not mean a fast endpoint
 
-Endpoint còn có chi phí ngoài SQL:
+Endpoints also incur non-SQL costs:
 
-- Thời gian chờ connection pool.
-- Transaction begin/commit và flush.
-- Hydration entity và dirty-check snapshot.
-- Lazy loading trong mapper/serializer.
-- Business logic xử lý collection.
+- Waiting for a connection pool connection.
+- Transaction begin/commit and flush.
+- Entity hydration and dirty-check snapshots.
+- Lazy loading inside mappers/serializers.
+- Business logic processing collections.
 - JSON serialization.
-- GC do object graph lớn.
-- Network trả response.
-- Lock wait và contention.
+- GC triggered by large object graphs.
+- Network response transmission.
+- Lock waits and contention.
 
-Ví dụ SQL chạy 5 ms nhưng tải 20.000 entity, mapping DTO mất 80 ms và serialize mất 100 ms. Chỉ xem query latency sẽ bỏ lỡ phần lớn chi phí.
+For instance, SQL may run in 5 ms while loading 20,000 entities, DTO mapping takes 80 ms, and serialization takes 100 ms. Checking only query latency misses most of the cost.
 
-Ngược lại, SQL chạy 50 ms nhưng trả một DTO aggregate nhỏ có thể rẻ hơn việc chạy 100 query 2 ms rồi materialize hàng nghìn object.
+Conversely, SQL taking 50 ms yet returning a small aggregate DTO can be cheaper than running 100 2-ms queries and materializing thousands of objects.
 
-Hãy đo latency theo request và chia span:
+Measure latency per request and break down spans:
 
 ```text
 HTTP request
@@ -569,18 +569,18 @@ HTTP request
   └── JSON serialization / response
 ```
 
-## 11. Phân biệt thời gian SQL với thời gian fetch ResultSet
+## 11. Separating SQL execution time from ResultSet fetch time
 
-Một JDBC statement có thể có hai khoảng thời gian đáng quan sát:
+A JDBC statement can involve two distinct time windows worth watching:
 
-1. Thời gian gọi execute và database bắt đầu trả kết quả.
-2. Thời gian ứng dụng tiếp tục đọc ResultSet và chuyển dữ liệu.
+1. Time spent calling execute until the database starts returning results.
+2. Time spent as the application continues reading the `ResultSet` and transferring data.
 
-Driver có thể fetch dữ liệu theo batch/cursor. Một query trả hàng lớn có thể execute nhanh nhưng đọc hết kết quả chậm.
+Drivers may fetch data in batches/cursors. A query returning massive rows may execute quickly yet take long to consume completely.
 
-Nếu instrumentation chỉ đo thời gian từ `executeQuery()` đến lúc method trả ResultSet, nó có thể bỏ sót thời gian ứng dụng tiêu thụ toàn bộ cursor. Cần xem công cụ có đo ResultSet iteration/fetch hay không.
+If instrumentation measures only from `executeQuery()` until the method returns the `ResultSet`, it misses the time spent iterating the full cursor. Check whether your tool measures `ResultSet` iteration/fetch time.
 
-Với Hibernate stream/scroll, nhớ đóng stream và resource đúng cách:
+With Hibernate streaming/scrolling, remember to close streams and resources properly:
 
 ```java
 try (var stream = entityManager.createQuery(
@@ -592,11 +592,11 @@ try (var stream = entityManager.createQuery(
 }
 ```
 
-Tên API và behavior streaming phụ thuộc provider/version; streaming không tự đảm bảo cursor server-side hoặc giới hạn heap nếu driver/provider materialize theo cách khác.
+Exact streaming APIs and behavior depend on provider/version; streaming does not automatically guarantee server-side cursors or bounded heap if the driver/provider materializes differently.
 
-## 12. Pagination là cách kiểm soát rows và result size
+## 12. Pagination as a way to control rows and result size
 
-Nếu UI chỉ hiển thị 25 order mỗi trang, hãy để database giới hạn rows thay vì tải tất cả rồi cắt trong Java.
+If the UI shows only 25 orders per page, let the database limit rows instead of loading everything and slicing in Java.
 
 ```java
 List<PurchaseOrder> page = entityManager.createQuery(
@@ -611,21 +611,21 @@ List<PurchaseOrder> page = entityManager.createQuery(
 .getResultList();
 ```
 
-Điều này giới hạn số root result cho query đơn giản. Nếu query fetch collection to-many, pagination có thể không áp dụng trực tiếp lên root như mong đợi; Hibernate có thể phải phân trang trong memory hoặc cảnh báo/lỗi tùy cấu hình.
+This limits root results for a simple query. If the query fetches a to-many collection, pagination may not apply directly to roots as expected; Hibernate may have to paginate in memory or warn/error per configuration.
 
-### 12.1. Đo cả rows của từng trang và tổng số trang
+### 12.1. Measure both per-page rows and total count cost
 
-Một page query có thể trả 25 rows, nhưng nếu UI cần tổng số bản ghi, framework có thể chạy thêm count query. Vì vậy một request phân trang thường có:
+A page query may return 25 rows, yet if the UI needs total record count, the framework may run an extra count query. Hence a paginated request often executes:
 
-- Query lấy page.
-- Query count tổng số kết quả.
-- Các query phụ do fetch association nếu mapping/query gây ra.
+- Query fetching the page.
+- Query counting total matching results.
+- Secondary queries from association fetching if caused by mapping/query.
 
-Count query có thể tốn kém dù chỉ trả một row. Đo execution plan của count riêng; không đánh giá nó bằng result row count.
+Count queries can be expensive even though they return one row. Inspect the count query's execution plan separately; do not judge it by result row count.
 
-### 12.2. Keyset pagination cho dữ liệu lớn
+### 12.2. Keyset pagination for large datasets
 
-Offset lớn có thể khiến DBMS phải bỏ qua nhiều hàng trước khi trả trang. Keyset pagination dựa trên cursor:
+Large offsets can force the DBMS to skip many rows before returning a page. Keyset pagination uses a cursor:
 
 ```java
 List<PurchaseOrder> nextPage = entityManager.createQuery(
@@ -643,11 +643,11 @@ List<PurchaseOrder> nextPage = entityManager.createQuery(
 .getResultList();
 ```
 
-Keyset pagination giúp truy vấn tiếp từ vị trí cuối, thường phù hợp feed hoặc bảng lớn có thứ tự ổn định. Nó vẫn cần index phù hợp và chính sách cho hàng mới/xóa giữa các lần lấy trang.
+Keyset pagination resumes directly from the last position, usually suiting feeds or large tables with stable sort order. It still requires matching indexes and a policy for rows inserted/deleted between page fetches.
 
-## 13. Batch fetching: đo số statement và tổng rows cùng lúc
+## 13. Batch fetching: measure statement count and total rows together
 
-Hibernate có thể batch các lazy association:
+Hibernate can batch lazy associations:
 
 ```java
 import org.hibernate.annotations.BatchSize;
@@ -657,34 +657,34 @@ import org.hibernate.annotations.BatchSize;
 private List<PurchaseOrder> orders = new ArrayList<>();
 ```
 
-Hoặc:
+Or:
 
 ```properties
 hibernate.default_batch_fetch_size=16
 ```
 
-Khi một collection được truy cập, Hibernate có thể tải collection cho một nhóm customer ID bằng SQL `IN`. Điều này giảm số statement so với N+1.
+When a collection is accessed, Hibernate can load collections for a batch of customer IDs via SQL `IN`. This cuts statement counts compared to N+1.
 
-Nhưng batch size 16 không có nghĩa chỉ tải 16 order. Nếu 16 customer có tổng 5.000 order, query vẫn có thể trả 5.000 hàng. Hãy ghi cả:
+However, batch size 16 does not mean loading only 16 orders. If 16 customers have 5,000 orders total, the query still returns 5,000 rows. Record all of:
 
-- Số statement trước/sau.
-- Số rows returned.
-- Số collection initialized.
-- Tổng entity load count.
-- Thời gian và heap.
+- Statement count before/after.
+- Rows returned.
+- Collections initialized.
+- Total entity load count.
+- Duration and heap.
 
-Một tối ưu giảm statement nhưng tăng rows quá mạnh có thể không cải thiện endpoint.
+An optimization that reduces statements while spiking row counts excessively may fail to improve the endpoint.
 
-## 14. EntityGraph và fetch join cần được đo ở query thực tế
+## 14. EntityGraph and fetch joins must be measured on real queries
 
-`@EntityGraph` mô tả association cần fetch:
+`@EntityGraph` describes associations to fetch:
 
 ```java
 @EntityGraph(attributePaths = {"customer"})
 Optional<PurchaseOrder> findWithCustomerById(Long id);
 ```
 
-`JOIN FETCH` diễn đạt rõ trong JPQL:
+`JOIN FETCH` expresses it explicitly in JPQL:
 
 ```java
 select o
@@ -693,53 +693,53 @@ join fetch o.customer
 where o.id = :id
 ```
 
-Cả hai có thể làm query count giảm hoặc entity fetch thay đổi, nhưng không đảm bảo SQL giống nhau. Provider có thể dùng join, select hoặc chiến lược khác.
+Both can alter query count or entity fetches, yet neither guarantees identical SQL. Providers may choose joins, selects, or other strategies.
 
-Khi thử fetch plan mới, so sánh:
+When testing a new fetch plan, compare:
 
 - Statement count.
-- ResultSet rows.
-- Số entity/collection load.
-- Dung lượng cột được chọn.
-- Query latency và fetch time.
-- Heap và response size.
-- Tính đúng của pagination và thứ tự kết quả.
+- `ResultSet` rows.
+- Entity/collection loads.
+- Size of selected columns.
+- Query latency and fetch time.
+- Heap and response size.
+- Correctness of pagination and ordering.
 
-Không đánh giá một EntityGraph chỉ bằng việc code có ít annotation hơn hay query log có một dòng SQL.
+Do not evaluate an `EntityGraph` merely by having fewer annotations or seeing one SQL line in logs.
 
-## 15. SQL logging: hữu ích nhưng không thay thế metrics
+## 15. SQL logging: helpful, yet no substitute for metrics
 
-Hibernate có thể hiển thị SQL:
+Hibernate can print SQL:
 
 ```properties
 hibernate.show_sql=true
 hibernate.format_sql=true
 ```
 
-Trong ứng dụng Spring Boot, thường dùng logging category của Hibernate thay vì chỉ dựa vào stdout. Cấu hình chi tiết phụ thuộc Hibernate major version và logging framework.
+In Spring Boot applications, Hibernate's logging categories are normally used instead of relying on stdout. Exact configuration depends on Hibernate major version and logging framework.
 
-SQL log giúp nhận diện:
+SQL logs help spot:
 
-- Query lặp theo từng ID.
-- Join thừa.
-- Cột không cần thiết.
-- Query count phụ.
-- Flush DML phát sinh trước SELECT.
-- Batch `IN` hoặc truy vấn phụ.
+- Repeated queries per ID.
+- Unnecessary joins.
+- Unneeded columns.
+- Extra count queries.
+- DML flushes running before `SELECT`s.
+- `IN` batches or secondary queries.
 
-Nhưng log text không tự cho biết:
+However, text logs alone do not show:
 
-- Số hàng ResultSet đã đọc.
-- Số bytes truyền qua mạng.
-- Số rows database quét.
-- Thời gian fetch đầy đủ.
-- Số entity đã materialize chính xác.
+- How many `ResultSet` rows were read.
+- How many bytes crossed the network.
+- How many rows the database scanned.
+- Full fetch duration.
+- Exact materialized entity counts.
 
-Kết hợp log với JDBC instrumentation, Hibernate Statistics và execution plan.
+Combine logs with JDBC instrumentation, Hibernate Statistics, and execution plans.
 
-### 15.1. `StatementInspector` quan sát SQL trước khi thực thi
+### 15.1. `StatementInspector` to observe SQL before execution
 
-Hibernate có interface:
+Hibernate provides the interface:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -748,28 +748,28 @@ public class SqlInspector implements StatementInspector {
 
     @Override
     public String inspect(String sql) {
-        // Ghi nhận hoặc phân loại SQL.
-        // Trả lại SQL nguyên trạng nếu không cần sửa.
+        // Record or classify SQL.
+        // Return SQL unchanged if no modification is needed.
         return sql;
     }
 }
 ```
 
-Có thể cấu hình inspector qua Hibernate properties hoặc bootstrap. `StatementInspector` nhìn thấy câu SQL trước khi thực thi; nó không nhận ResultSet và không tự đếm rows/bytes.
+You can register the inspector via Hibernate properties or bootstrap configuration. `StatementInspector` sees the SQL text prior to execution; it does not receive the `ResultSet` and does not count rows/bytes.
 
-Nếu cần gắn SQL với request, cần correlation context phù hợp. Inspector thường được cấu hình dùng chung; tránh dùng một mutable field toàn cục để lưu “request hiện tại” vì nhiều request có thể chạy đồng thời.
+To correlate SQL with requests, use an appropriate correlation context. Inspectors are normally shared instances; avoid storing "current request" in a global mutable field since concurrent requests run simultaneously.
 
-### 15.2. P6Spy và datasource-proxy
+### 15.2. P6Spy and datasource-proxy
 
-Các thư viện JDBC proxy có thể log statement, execution time và đôi khi hỗ trợ listener cho ResultSet. Chúng tiện khi cần quan sát ở tầng JDBC mà không sửa từng repository.
+JDBC proxy libraries can log statements, execution times, and sometimes support `ResultSet` listeners. They are convenient for observing at the JDBC tier without editing individual repositories.
 
-Trước khi chọn, xác định rõ công cụ có hỗ trợ phiên bản driver/JDK/framework không, cách masking parameters, overhead và cách xuất metrics. Không coi mọi thư viện có chức năng “query logging” đều đếm được rows hoặc bytes.
+Before choosing one, verify support for your driver/JDK/framework versions, parameter masking, overhead, and metric export options. Never assume every library with "query logging" counts rows or bytes.
 
-## 16. Đo query theo request thay vì toàn ứng dụng
+## 16. Measuring queries per request rather than globally
 
-Một counter global hữu ích cho xu hướng nhưng không trả lời endpoint cụ thể nào gây N+1.
+Global counters help track trends yet fail to tell which specific endpoint causes N+1.
 
-Một mô hình quan sát tốt:
+A strong observability model:
 
 ```text
 requestId=R-2026
@@ -785,45 +785,45 @@ response_items=25
 response_bytes=6200
 ```
 
-Các field ở trên là ví dụ schema metric, không phải tên metric tiêu chuẩn Hibernate. Có thể gắn chúng vào tracing span hoặc log event.
+These fields are illustrative metric schema names, not standard Hibernate metric names. You can attach them to tracing spans or log events.
 
-### 16.1. Correlation ID
+### 16.1. Correlation IDs
 
-Mỗi request có một correlation ID. SQL span được gắn vào request trace để xem:
+Each request carries a correlation ID. SQL spans attach to the request trace to reveal:
 
-- Query nào chạy trong request.
-- Query nào chiếm nhiều thời gian.
-- Có nhiều query cùng SQL pattern nhưng bind ID khác nhau không.
-- SQL xảy ra trong repository, service hay serializer.
-- Có lazy query sau khi service method đã hoàn tất không.
+- Which queries ran during the request.
+- Which queries took the most time.
+- Whether many queries share an identical SQL pattern with differing bound IDs.
+- Whether SQL occurred inside the repository, service, or serializer.
+- Whether lazy queries fired after the service method completed.
 
-Nếu dùng async processing, thread context không tự truyền qua mọi executor; cần instrumentation context propagation của framework.
+With async processing, thread context does not automatically propagate across all executors; configure framework context propagation instrumentation.
 
-### 16.2. Đừng dùng query text đầy đủ làm metric label
+### 16.2. Do not use full query text as a metric label
 
-SQL chứa literal hoặc parameter khác nhau có thể tạo cardinality rất cao trong metrics system. Nên chuẩn hóa query fingerprint/statement shape và dùng trace/log có sampling để lưu chi tiết. Metrics label chỉ nên có số chiều được kiểm soát.
+SQL containing literals or differing parameters creates extreme cardinality in metrics systems. Normalize query fingerprints / statement shapes and use sampled traces/logs for details. Metric labels should have bounded dimensionality.
 
-## 17. Thiết kế benchmark có thể lặp lại
+## 17. Designing repeatable benchmarks
 
-Một benchmark hữu ích cần kiểm soát dữ liệu và trạng thái runtime. Quy trình gợi ý:
+A useful benchmark controls data and runtime state. Suggested workflow:
 
-### Bước 1 — Chọn use case cụ thể
+### Step 1 — Pick a concrete use case
 
-Ví dụ endpoint danh sách customer, chi tiết order hoặc báo cáo tổng hợp. Định nghĩa rõ response phải có trường nào và giới hạn bao nhiêu phần tử.
+For example, a customer list endpoint, order detail, or summary report. Clearly define which response fields must appear and how many items are capped.
 
-### Bước 2 — Tạo dữ liệu đại diện
+### Step 2 — Seed representative data
 
-Không chỉ tạo 10 hàng nhỏ. Dữ liệu cần phản ánh phân bố thực tế:
+Do not create just 10 tiny rows. Data must reflect real distributions:
 
-- Customer có số order trung bình và trường hợp lớn nhất.
-- Order có số line khác nhau.
-- Một số customer không có association.
-- Dữ liệu text/LOB có độ dài thực tế.
-- Skew dữ liệu, ví dụ một tenant lớn hơn nhiều tenant khác.
+- Customers with average and worst-case order counts.
+- Orders with varying line counts.
+- Some customers with no associations.
+- Realistic text/LOB lengths.
+- Data skew, e.g., one tenant much larger than others.
 
-### Bước 3 — Cố định môi trường đo
+### Step 3 — Fix the measurement environment
 
-Ghi lại:
+Record:
 
 - Hibernate/JPA version.
 - DBMS/version/dialect.
@@ -833,53 +833,53 @@ Ghi lại:
 - Cache settings.
 - Batch sizes.
 - Heap/JVM options.
-- Số thread và concurrency.
+- Thread count and concurrency.
 - Dataset size.
 
-### Bước 4 — Đo cold và warm separately
+### Step 4 — Measure cold and warm separately
 
-Cold run và warm run có thể khác do:
+Cold runs and warm runs differ due to:
 
-- First-level cache vừa được tạo hay đã có entity.
-- Second-level cache hit/miss.
+- Fresh first-level cache vs. populated entities.
+- Second-level cache hits/misses.
 - Query cache.
-- OS/database buffer cache.
+- OS/database buffer caches.
 - JVM JIT warm-up.
-- Connection pool và prepared statement cache.
+- Connection pool and prepared statement caches.
 
-Không gộp hai trạng thái thành một con số mà không ghi chú.
+Never merge both states into one figure without noting them separately.
 
-### Bước 5 — Lặp nhiều lần và xem phân vị
+### Step 5 — Repeat multiple times and inspect percentiles
 
-Đo nhiều lượt, loại bỏ warm-up phù hợp, báo cáo p50/p95/p99 thay vì chỉ một lần trung bình. Giữ cùng workload và concurrency khi so sánh.
+Run multiple iterations, discard warm-up properly, and report p50/p95/p99 rather than a single average. Keep workload and concurrency identical when comparing.
 
-### Bước 6 — Ghi cả số liệu DB, ORM và response
+### Step 6 — Record DB, ORM, and response metrics together
 
-Một bảng benchmark tối thiểu:
+A minimal benchmark table:
 
-| Kịch bản | Statements | Rows consumed | Entity loads | Result/response size | p95 |
+| Scenario | Statements | Rows consumed | Entity loads | Result / response size | p95 |
 |---|---:|---:|---:|---:|---:|
 | Lazy N+1 | 51 | 550 | 550 | 180 KB | 420 ms |
 | Batch fetch | 5 | 550 | 550 | 180 KB | 170 ms |
 | DTO projection | 1 | 500 | 0 entity graph | 70 KB | 95 ms |
 
-Các con số chỉ minh họa cách trình bày. Không dùng chúng làm kỳ vọng hiệu năng chung; kết quả thật phụ thuộc DBMS, dữ liệu, index, driver và code.
+These figures only illustrate presentation format. Never treat them as general performance expectations; real numbers depend on DBMS, data, indexes, drivers, and code.
 
-## 18. Kiểm tra dữ liệu nhỏ và dữ liệu lớn
+## 18. Testing small and large datasets
 
-Một fetch plan có thể chạy tốt trên fixture 5 customer nhưng thất bại khi có 50.000 customer. Vì thế benchmark nên có ít nhất ba quy mô:
+A fetch plan may run fine on a 5-customer fixture yet collapse with 50,000 customers. Benchmarks should include at least three scales:
 
-- **Small**: nhanh để chạy test chức năng và xem SQL shape.
-- **Typical**: gần phân bố production.
-- **Worst-case**: root/collection lớn nhất hợp lệ, để phát hiện graph bùng nổ.
+- **Small**: fast for functional tests and checking SQL shapes.
+- **Typical**: near production distribution.
+- **Worst-case**: largest valid root/collection to catch exploding graphs.
 
-Đặc biệt kiểm tra các outlier. Một customer có 200.000 order có thể làm endpoint chậm dù 99% customer chỉ có 2 order.
+Specifically test outliers. One customer with 200,000 orders can stall an endpoint even when 99% of customers have 2 orders.
 
-Không chỉ dùng cardinality trung bình; cần percentile hoặc maximum theo nghiệp vụ.
+Never rely solely on average cardinality; test percentiles and business maximums.
 
-## 19. Index và execution plan: query count thấp vẫn có thể chậm
+## 19. Indexes and execution plans: low query counts can still be slow
 
-Ví dụ endpoint lọc order theo customer và trạng thái:
+For example, an endpoint filtering orders by customer and status:
 
 ```sql
 SELECT id, order_code, status, created_at
@@ -890,76 +890,76 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25;
 ```
 
-Nếu không có index phù hợp, database có thể quét rất nhiều hàng rồi sort mới lấy 25. Một câu SQL duy nhất vẫn chậm.
+Without a matching index, the database may scan many rows and sort before returning 25. A single SQL query is still slow.
 
-Index ứng viên có thể là:
+A candidate index might be:
 
 ```sql
 CREATE INDEX idx_order_customer_status_created
 ON purchase_order(customer_id, status, created_at, id);
 ```
 
-Thứ tự cột tối ưu phụ thuộc DBMS, predicate, sort direction, selectivity và workload. Hãy xem execution plan và logical reads trước khi quyết định.
+Optimal column ordering depends on DBMS, predicates, sort direction, selectivity, and workload. Inspect execution plans and logical reads before finalizing.
 
-Đo thêm:
+Also measure:
 
-- Index scan/seek hay table scan.
-- Actual rows và loops.
+- Index scan/seek vs. table scan.
+- Actual rows and loops.
 - Buffer/cache reads.
-- Sort/hash memory và spill.
-- Lock wait.
-- Plan changes theo parameter values.
+- Sort/hash memory and spills.
+- Lock waits.
+- Plan changes across parameter values.
 
-## 20. Những trường hợp số query bị hiểu sai
+## 20. Cases where query counts are misinterpreted
 
-### 20.1. Một lần repository call nhưng có lazy query sau đó
+### 20.1. One repository call followed by lazy queries later
 
-Repository trả entity. Mapper/serializer gọi getter association và phát SQL sau khi repository method đã kết thúc. Nếu chỉ đếm SQL trong repository span, sẽ bỏ sót query.
+The repository returns an entity. The mapper/serializer calls association getters and triggers SQL after the repository method finishes. Counting SQL only inside the repository span misses those queries.
 
-Đo toàn bộ request hoặc transaction boundary.
+Measure across the entire request or transaction boundary.
 
-### 20.2. Một lần JPQL query nhưng Hibernate phát SELECT EAGER phụ
+### 20.2. One JPQL query yet Hibernate emits secondary EAGER SELECTs
 
-Query root không fetch join association EAGER. Hibernate phát thêm select để đáp ứng fetch requirement. Đọc JPQL string không đủ; xem JDBC statement thực tế.
+The root query lacks a fetch join for an `EAGER` association. Hibernate emits extra selects to fulfill fetch requirements. Reading the JPQL string is insufficient; inspect actual JDBC statements.
 
-### 20.3. Auto-flush thêm UPDATE trước SELECT
+### 20.3. Auto-flush adds UPDATE before SELECT
 
-Nếu entity đang dirty và query có thể bị ảnh hưởng, Hibernate có thể auto-flush theo flush mode. Query log có thể có UPDATE trước SELECT dù code repository không gọi save rõ ràng tại dòng đó.
+If an entity is dirty and a query could be affected, Hibernate may auto-flush per flush mode. Query logs may show an `UPDATE` before `SELECT` even though repository code never called save on that line.
 
-Đừng phân loại mọi statement trước query thành lazy loading.
+Do not misclassify every statement preceding a query as lazy loading.
 
-### 20.4. IDENTITY phát INSERT sớm
+### 20.4. IDENTITY emits INSERT early
 
-Một số generator cần database cấp identifier, nên persist có thể phát SQL trước flush tổng quát. Khi đo query count, phân loại DML và SELECT riêng.
+Some generators require the database to assign identifiers, so `persist` may emit SQL before a general flush. When counting queries, separate DML from `SELECT`s.
 
-### 20.5. Cache làm SQL count giảm nhưng dữ liệu vẫn được xử lý
+### 20.5. Caching lowers SQL counts while data processing remains
 
-Cache hit có thể giảm DB round-trip, nhưng Hibernate vẫn cần materialize hoặc trả object, mapper vẫn cần chạy và response vẫn cần serialize. Đo cả latency/heap, không chỉ SQL.
+Cache hits cut DB round-trips, yet Hibernate still must materialize or return objects, mappers still run, and responses still serialize. Measure latency/heap too, not only SQL.
 
-### 20.6. Batch statement không giống một câu SQL đơn
+### 20.6. Batch statements are not single SQL statements
 
-JDBC batch có thể gửi nhiều lệnh trong một batch execution. Cần phân biệt số lần executeBatch, số statement trong batch và số rows affected. Một metric đếm method call có thể không bằng số lệnh DML logic.
+JDBC batching can send many commands in a single batch execution. Distinguish `executeBatch` calls, statements inside the batch, and rows affected. A metric counting method invocations may not equal logical DML command counts.
 
-## 21. Chọn chỉ số theo câu hỏi điều tra
+## 21. Choosing metrics by investigation question
 
-| Câu hỏi | Chỉ số/công cụ nên xem |
+| Question | Metrics / tools to inspect |
 |---|---|
-| Có N+1 không? | JDBC SELECT count, SQL fingerprint lặp, query trace |
-| Một join có nhân hàng không? | ResultSet row count, execution plan actual rows, entity load counters |
-| Database quét quá nhiều hàng? | EXPLAIN ANALYZE/actual plan, logical reads, buffers |
-| Entity graph quá lớn? | Hibernate entity/collection load counters, heap profiling |
-| ResultSet nặng? | Rows consumed, cột được chọn, driver/network metrics |
-| API response quá lớn? | Response item count và bytes ở HTTP boundary |
-| Query nhanh nhưng endpoint chậm? | Distributed trace, mapping/serialization time, GC/heap |
-| Query count tăng sau deploy? | Per-request SQL metrics và fingerprint comparison |
-| Cache có giúp không? | Cache hit/miss, cold/warm benchmark, DB load |
-| Pagination không hiệu quả? | Actual plan, offset cost, rows read vs rows returned |
+| Is there N+1? | JDBC `SELECT` count, repeated SQL fingerprints, query traces |
+| Does a join multiply rows? | `ResultSet` row count, execution plan actual rows, entity load counters |
+| Is the database scanning too many rows? | `EXPLAIN ANALYZE` / actual plan, logical reads, buffers |
+| Is the entity graph too big? | Hibernate entity/collection load counters, heap profiling |
+| Is the `ResultSet` heavy? | Rows consumed, selected columns, driver/network metrics |
+| Is the API response too big? | Response item count and bytes at HTTP boundary |
+| Query is fast yet endpoint is slow? | Distributed trace, mapping/serialization time, GC/heap |
+| Query count increased after deploy? | Per-request SQL metrics and fingerprint comparison |
+| Is caching helping? | Cache hits/misses, cold/warm benchmarks, DB load |
+| Is pagination inefficient? | Actual plan, offset cost, rows read vs. rows returned |
 
-Không có một dashboard duy nhất trả lời mọi câu hỏi. Chọn đúng công cụ cho lớp đang có vấn đề.
+No single dashboard answers every question. Pick the right tool for the layer showing the bottleneck.
 
-## 22. Ví dụ: điều tra endpoint có N+1
+## 22. Example: investigating an endpoint with N+1
 
-Giả sử log cho thấy:
+Suppose logs show:
 
 ```text
 GET /customers
@@ -968,22 +968,22 @@ GET /customers
   response items                       30
 ```
 
-Các bước:
+Steps:
 
-1. Xác nhận 30 query order có cùng SQL shape và khác bind parameter customer ID.
-2. Xác nhận collection `orders` được khởi tạo trong mapper/controller.
-3. Đo rows mỗi query và tổng rows.
-4. Kiểm tra endpoint thật sự cần order detail hay chỉ count.
-5. Nếu cần toàn bộ order của trang customer và cardinality vừa phải, cân nhắc batch fetching hoặc fetch theo tập ID.
-6. Nếu chỉ cần count, dùng projection/COUNT.
-7. Nếu cần một vài order gần nhất, query child có sort và limit.
-8. Chạy lại benchmark cold/warm với cùng dataset và so sánh statements, rows, bytes, p95.
+1. Confirm all 30 order queries share the same SQL shape differing only in the bound customer ID parameter.
+2. Confirm the `orders` collection is initialized inside the mapper/controller.
+3. Measure rows per query and total rows.
+4. Verify whether the endpoint genuinely needs order details or only counts.
+5. If all orders for the customer page are needed with moderate cardinality, consider batch fetching or fetching by ID set.
+6. If only counts are needed, use a projection/`COUNT`.
+7. If only a few recent orders are needed, run a sorted and limited child query.
+8. Re-run cold/warm benchmarks on the same dataset and compare statements, rows, bytes, and p95.
 
-Không chỉ đổi `LAZY` thành `EAGER`. Điều đó có thể chuyển N+1 thành select EAGER phụ hoặc join lớn mà không giải quyết đúng nhu cầu dữ liệu.
+Do not just switch `LAZY` to `EAGER`. That can convert N+1 into secondary `EAGER` selects or massive joins without matching actual data needs.
 
-## 23. Ví dụ: điều tra một câu JOIN rất lớn
+## 23. Example: investigating a massive JOIN query
 
-Log cho thấy:
+Logs show:
 
 ```text
 GET /customer/42
@@ -996,63 +996,63 @@ GET /customer/42
   response items = 1 customer
 ```
 
-Đây không phải endpoint tối ưu chỉ vì statement count bằng 1.
+This endpoint is not optimal just because statement count equals 1.
 
-Các bước điều tra:
+Investigation steps:
 
-- Tính cardinality mỗi collection.
-- Xác định tích số hàng do join.
-- Xem cột nào bị lặp qua mỗi row.
-- Kiểm tra Hibernate materialize bao nhiêu entity/collection element.
-- Xác định màn hình có thực sự cần mọi collection cùng lúc không.
-- Tách query từng nhánh hoặc dùng DTO/projection.
-- Phân trang collection lớn riêng.
-- So sánh tổng bytes và heap trước/sau.
+- Calculate cardinality for each collection.
+- Determine row multiplication from the joins.
+- See which columns repeat across every row.
+- Check how many entities/collection elements Hibernate materializes.
+- Determine whether the screen truly needs all collections simultaneously.
+- Split queries per branch or use DTOs/projections.
+- Paginate large collections independently.
+- Compare total bytes and heap before/after.
 
-Một fetch plan có 3 query nhỏ, mỗi query chỉ lấy đúng nhánh cần thiết, có thể nhanh và ổn định hơn một join duy nhất trả 24.000 rows.
+A fetch plan with 3 small queries, each pulling just the needed branch, can be faster and steadier than a single join returning 24,000 rows.
 
-## 24. Tránh các phép đo gây nhiễu
+## 24. Avoiding noisy measurements
 
-Khi đo, đừng để công cụ debug tự thay đổi hành vi đang quan sát:
+When measuring, prevent debugging tools from altering the behavior under observation:
 
-- `toString()` của entity có thể chạm association lazy.
-- IDE debugger có thể đánh giá getter.
-- Logging bind parameter có thể tạo overhead và lộ dữ liệu.
-- Test chạy song song có thể làm nhiễu Hibernate Statistics global.
-- Transaction chưa đóng có thể giữ connection/lock và persistence context.
-- Second-level cache warm giữa các lượt có thể làm query count giảm.
-- JIT warm-up khiến lượt đầu chậm hơn.
-- Dataset quá nhỏ không tạo ra N+1 hoặc join multiplication đáng kể.
-- Connection pool có thể che latency mở connection nhưng gây wait khi tải cao.
+- Entity `toString()` can touch lazy associations.
+- IDE debuggers can evaluate getters.
+- Bind parameter logging adds overhead and leaks sensitive data.
+- Parallel tests skew global Hibernate Statistics.
+- Unclosed transactions hold connections/locks and persistence contexts.
+- Warm second-level caches between runs lower query counts.
+- JIT warm-up makes early runs slower.
+- Tiny datasets hide N+1 and severe join multiplication.
+- Connection pools hide connection-open latency yet cause waits under high load.
 
-Định nghĩa trước điều kiện benchmark và ghi lại các cấu hình quan trọng.
+Define benchmark conditions upfront and record key configuration parameters.
 
-## 25. Checklist đo lường cho một thay đổi fetch plan
+## 25. Measurement checklist for a fetch plan change
 
-Với mỗi endpoint cần tối ưu, ghi một baseline trước khi thay đổi:
+For every endpoint being optimized, capture a baseline before modifying anything:
 
-| Hạng mục | Cần ghi nhận |
+| Item | What to record |
 |---|---|
-| Use case | Route/service và dữ liệu đầu ra cần có |
-| Dataset | Số root, cardinality trung bình và outlier của collection |
-| Mapping | LAZY/EAGER, association type, batch/entity graph |
-| Query plan | JPQL/HQL/native SQL và SQL thực tế |
-| Statement count | SELECT, INSERT, UPDATE, DELETE tách riêng |
-| Rows | ResultSet rows, rows consumed, rows scanned nếu có |
+| Use case | Route/service and required output data |
+| Dataset | Root count, average and outlier collection cardinalities |
+| Mapping | `LAZY`/`EAGER`, association types, batch/entity graphs |
+| Query plan | JPQL/HQL/native SQL and actual generated SQL |
+| Statement count | `SELECT`, `INSERT`, `UPDATE`, `DELETE` tracked separately |
+| Rows | `ResultSet` rows, rows consumed, rows scanned if available |
 | ORM loads | Entity load/fetch, collection load/fetch |
-| Payload | JDBC/result bytes nếu có, DTO/HTTP response bytes |
-| Time | SQL execute/fetch, service, serialization, p50/p95/p99 |
-| Runtime | Heap, GC, CPU, connection pool wait |
+| Payload | JDBC/result bytes if available, DTO/HTTP response bytes |
+| Timing | SQL execute/fetch, service, serialization, p50/p95/p99 |
+| Runtime | Heap, GC, CPU, connection pool waits |
 | Cache | First-level, second-level, query cache; cold/warm |
 | Correctness | Pagination, ordering, duplicate roots, transaction semantics |
 
-Sau khi đổi fetch plan, chạy lại cùng kịch bản và so sánh. Một cải thiện tốt nên giảm chi phí mục tiêu mà vẫn giữ đúng dữ liệu, pagination và semantics nghiệp vụ.
+After changing the fetch plan, re-run the same scenario and compare. A good improvement reduces target costs while preserving data accuracy, pagination, and business semantics.
 
-## 26. Bài thực hành A — So sánh N+1, batch fetch và projection
+## 26. Practice A — Comparing N+1, batch fetch, and projection
 
-Giả sử có 40 customer, mỗi customer có 8 order. Endpoint hiển thị mã khách hàng và số order.
+Suppose there are 40 customers, each with 8 orders. The endpoint displays customer code and order count.
 
-### Cách làm 1
+### Approach 1
 
 ```java
 List<Customer> customers = entityManager.createQuery(
@@ -1065,13 +1065,13 @@ for (Customer c : customers) {
 }
 ```
 
-Nếu collection lazy được khởi tạo riêng và không có tối ưu, có thể phát 1 query root + 40 query collection. Tổng số order rows được đọc có thể là 320.
+If lazy collections initialize individually with no optimization, this can emit 1 root query + 40 collection queries. Total order rows read may be 320.
 
-### Cách làm 2
+### Approach 2
 
-Đặt batch fetch size phù hợp cho `orders`. Số statement collection có thể giảm thành vài batch, nhưng tổng order rows vẫn có thể là 320 nếu mọi collection được tải.
+Set an appropriate batch fetch size on `orders`. Collection statement counts can drop to a few batches, yet total order rows read can remain 320 if all collections load.
 
-### Cách làm 3
+### Approach 3
 
 ```java
 public record CustomerOrderCount(
@@ -1093,20 +1093,20 @@ List<CustomerOrderCount> rows = entityManager.createQuery(
 ).getResultList();
 ```
 
-Query aggregate có thể trả 40 DTO rows và không khởi tạo collection entity. Database vẫn phải tính aggregate trên các order phù hợp.
+The aggregate query can return 40 DTO rows without initializing collection entities. The database still computes the aggregate across matching orders.
 
-### Câu hỏi
+### Questions
 
-1. Vì sao cách 2 giảm statement nhưng không nhất thiết giảm rows?
-2. Vì sao cách 3 có thể giảm entity materialization và response size?
-3. Nếu chỉ nhìn query count, có thể kết luận cách 3 luôn nhanh hơn không?
-4. Cần đo thêm chỉ số nào để hiểu database cost của COUNT/GROUP BY?
+1. Why does Approach 2 cut statement counts without necessarily cutting rows?
+2. Why can Approach 3 reduce entity materialization and response size?
+3. Looking only at query count, can you conclude Approach 3 is always faster?
+4. What additional metrics should be measured to understand the DB cost of `COUNT`/`GROUP BY`?
 
-**Gợi ý trả lời:** Đo actual rows/plan, index reads, thời gian aggregate, statement count, entity loads, heap và payload. Projection giảm dữ liệu ORM cần materialize nhưng database vẫn phải xử lý dữ liệu nguồn.
+**Suggested answers:** Measure actual rows/plan, index reads, aggregate duration, statement count, entity loads, heap, and payload. Projections cut ORM materialization yet the database still processes source data.
 
-## 27. Bài thực hành B — Một statement nhưng result set rất lớn
+## 27. Practice B — One statement yet massive result set
 
-Một query fetch join:
+A fetch join query:
 
 ```java
 select distinct c
@@ -1116,18 +1116,18 @@ left join fetch c.addresses
 where c.id = :id
 ```
 
-Giả sử customer có 120 order và 15 address.
+Suppose the customer has 120 orders and 15 addresses.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Ước tính số hàng join có thể xuất hiện.
-2. Hibernate có thể trả bao nhiêu root Customer?
-3. Vì sao số root entity không phản ánh số rows JDBC?
-4. Có thể tách query như thế nào?
+1. Estimate how many joined rows can appear.
+2. How many root `Customer`s might Hibernate return?
+3. Why does root entity count not reflect JDBC row count?
+4. How could the query be split?
 
-**Gợi ý trả lời:** Join có thể tạo đến 1.800 tổ hợp hàng trước khi xét dữ liệu null/đặc thù; Hibernate có thể hợp nhất thành một root Customer. Có thể query customer trước, query orders và addresses riêng hoặc phân trang từng collection theo nhu cầu.
+**Suggested answers:** The join can create up to 1,800 row combinations before accounting for nulls/special cases; Hibernate can merge them into one root `Customer`. You can query the customer first and query orders and addresses separately, or paginate each collection as needed.
 
-## 28. Bài thực hành C — Đọc execution plan
+## 28. Practice C — Reading an execution plan
 
 Query:
 
@@ -1140,31 +1140,31 @@ ORDER BY id DESC
 LIMIT 25;
 ```
 
-Plan cho thấy estimate 20 rows nhưng actual 80.000 rows được xét trước khi limit.
+The plan shows 20 estimated rows yet 80,000 actual rows examined before limiting.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao query chỉ trả 25 rows nhưng vẫn chậm?
-2. Cần xem index nào?
-3. Hibernate fetch mode có giải quyết sai lệch estimate của optimizer không?
-4. Sau khi thêm index, cần benchmark những gì?
+1. Why is the query slow even though it returns only 25 rows?
+2. Which index should be inspected?
+3. Does Hibernate fetch mode fix optimizer estimation errors?
+4. After adding an index, what should be benchmarked?
 
-**Gợi ý trả lời:** Database có thể scan/filter/sort nhiều rows trước limit. Xem index theo predicate và ordering, statistics, actual plan. Fetch annotation không sửa optimizer estimate. Đo logical reads, actual rows, latency, statement count, result bytes và p95.
+**Suggested answers:** The database may scan/filter/sort many rows prior to the limit. Check indexes matching predicates and ordering, table statistics, and actual plans. Fetch annotations do not fix optimizer estimates. Measure logical reads, actual rows, latency, statement count, result bytes, and p95.
 
-## 29. Nguyên tắc áp dụng vào dự án
+## 29. Project application principles
 
-- **Đừng kết luận hiệu năng từ annotation.** Xem SQL thực thi trong đúng use case.
-- **Đếm riêng query logic và JDBC statement.** Một JPQL query có thể kéo theo nhiều SQL phụ.
-- **Đo rows returned, rows scanned và rows consumed riêng biệt.** Chúng không đồng nghĩa.
-- **Đếm entity/collection được materialize.** Một join có thể trả nhiều hàng nhưng tạo ít root entity.
-- **Đo kích thước dữ liệu ở đúng lớp.** JDBC bytes, heap size và HTTP payload là các số liệu khác nhau.
-- **Dùng Hibernate Statistics để quan sát ORM**, JDBC/DataSource instrumentation để đếm statement, execution plan để hiểu database.
-- **Gắn metrics với request/trace**, tránh dùng global reset khi có traffic đồng thời.
-- **Cố định dataset, cache, transaction và concurrency khi benchmark.**
-- **Kiểm tra cả outlier cardinality**, không chỉ dữ liệu trung bình.
-- **So sánh N+1 với join multiplication.** Giảm statement có thể làm rows và bytes tăng.
-- **Dùng projection, COUNT, EXISTS và pagination** khi use case không cần toàn bộ entity graph.
-- **Xem cả latency, heap, GC và response size**, vì SQL không phải toàn bộ thời gian request.
-- **Chạy lại cùng benchmark sau thay đổi**, xác nhận hiệu năng cải thiện mà không phá correctness.
+- **Never infer performance from annotations.** Inspect actual SQL executed for the exact use case.
+- **Count logical queries and JDBC statements separately.** One JPQL query can trigger multiple secondary SQL statements.
+- **Measure rows returned, rows scanned, and rows consumed separately.** They are not synonymous.
+- **Count materialized entities/collections.** A join can return many rows while creating few root entities.
+- **Measure data size at the right layer.** JDBC bytes, heap size, and HTTP payloads are distinct metrics.
+- **Use Hibernate Statistics for ORM visibility**, JDBC/DataSource instrumentation for statement counts, and execution plans to understand the database.
+- **Attach metrics to requests/traces**, avoiding global resets under concurrent traffic.
+- **Fix dataset, caches, transactions, and concurrency when benchmarking.**
+- **Test outlier cardinality**, not only average datasets.
+- **Weigh N+1 against join multiplication.** Cutting statements can spike rows and bytes.
+- **Use projections, `COUNT`, `EXISTS`, and pagination** when the use case does not need the entire entity graph.
+- **Watch latency, heap, GC, and response size**, because SQL is not the whole request duration.
+- **Re-run the same benchmark after changes**, confirming performance improves without breaking correctness.
 
-Khi đánh giá một fetch plan, hãy đặt ba câu hỏi trước: **có bao nhiêu statement được gửi, database và JDBC phải xử lý bao nhiêu hàng, và ứng dụng thực sự nhận/giữ bao nhiêu dữ liệu?** Annotation chỉ gợi ý cách Hibernate có thể tải; số đo từ ORM, JDBC và database mới cho thấy chi phí thực tế của use case.
+When evaluating a fetch plan, ask three questions first: **how many statements are sent, how many rows must the database and JDBC process, and how much data does the application actually receive and retain?** Annotations only hint at how Hibernate may load data; measurements from the ORM, JDBC, and database reveal the true cost of the use case.

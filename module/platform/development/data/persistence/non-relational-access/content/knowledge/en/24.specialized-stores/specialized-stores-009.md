@@ -1,77 +1,77 @@
-# Chọn kho chuyên dụng khi nhu cầu truy cập được xác định và có thể đo lường
+# Choosing a Specialized Store When Access Patterns Are Well-Defined and Measurable
 
-## 1. Một hệ thống, nhiều nhu cầu đọc: có nên thêm kho dữ liệu?
+## 1. One System, Multiple Read Needs: Should You Add Another Data Store?
 
-Giả sử nền tảng Java lưu hồ sơ thiết bị và đơn bảo trì trong MongoDB, dùng Redis để cache, Cassandra cho chuỗi sự kiện quy mô lớn và Neo4j cho một số quan hệ thiết bị–địa điểm. Đội sản phẩm đưa ra bốn yêu cầu mới:
+Suppose a Java platform stores equipment profiles and maintenance orders in MongoDB, uses Redis for caching, Cassandra for large-scale event sequences, and Neo4j for certain equipment–site relationships. The product team introduces four new requirements:
 
-1. Trên màn hình vận hành, biểu đồ nhiệt độ theo từng thiết bị phải hiển thị **30 ngày dữ liệu** theo từng khoảng phút.
-2. Nhân viên hỗ trợ cần tìm ticket theo **từ khóa, lỗi chính tả, ngữ cảnh và thứ tự liên quan**.
-3. Kỹ sư cần tìm những thiết bị có quan hệ gián tiếp với bộ phận bị lỗi qua **nhiều bước liên kết**.
-4. Ban quản lý cần phân tích doanh thu, lỗi thiết bị và thời gian khắc phục theo **nhiều chiều trên dữ liệu lịch sử**.
+1. On the operations screen, per-device temperature charts must show **30 days of data** at 1-minute resolution.
+2. Support agents need to search tickets by **keywords, typos, context, and relevance ranking**.
+3. Engineers need to find equipment indirectly linked to a faulty component across **multiple relationship hops**.
+4. Management wants to analyze revenue, device failures, and resolution times across **multiple dimensions over historical data**.
 
-Các yêu cầu nghe có vẻ tương ứng với time-series, search, graph và analytical stores. Nhưng kết luận “phải triển khai bốn kho mới” là quá sớm. Có thể một aggregation có index phù hợp ở MongoDB đáp ứng biểu đồ hiện tại; Neo4j đã tồn tại có thể giải quyết traversal; một read model tổng hợp trên Cassandra có thể đủ cho một số truy vấn.
+Those requirements look like time-series, search, graph, and analytical stores respectively. Yet concluding "we must deploy four new stores" is premature. A well-indexed MongoDB aggregation might satisfy the current chart; the existing Neo4j instance might handle the traversal; an aggregated read model in Cassandra might cover several queries.
 
-**Chọn kho chuyên dụng là quyết định đầu tư có điều kiện**, không phải phản xạ khi nhìn thấy tên một tính năng. Chỉ nên chọn khi nhu cầu truy cập đã mô tả được, có số đo thực tế và lợi ích vượt chi phí duy trì thêm một hệ thống phân tán.
+**Choosing a specialized store is a conditional investment decision**, not a knee-jerk reaction to a feature label. Add one only when access patterns are defined, backed by real measurements, and expected benefits exceed the cost of operating another distributed system.
 
-Bài thuộc chương **Kho chuyên dụng** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát cách ứng dụng Java truy cập các mô hình NoSQL document, key–value, wide-column và graph, sử dụng MongoDB, Redis, Cassandra và Neo4j, đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Trọng tâm bài này là phương pháp **định nghĩa access pattern, đo bằng workload, so sánh phương án và ra quyết định có thể kiểm chứng**; ví dụ công nghệ chỉ phục vụ việc giải thích các tiêu chí đó.
+This lesson belongs to the **Specialized Stores** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module examines how Java applications access document, key–value, wide-column, and graph NoSQL models using MongoDB, Redis, Cassandra, and Neo4j, while evaluating indexing, consistency, transactions, scaling, and error handling. This lesson focuses on **defining access patterns, measuring workloads, comparing alternatives, and making verifiable decisions**; technology examples serve solely to illustrate those criteria.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Viết một **access-pattern contract** thay vì yêu cầu mơ hồ “cần truy vấn nhanh”.
-- Phân biệt tình huống cần search index, time-series, vector, graph, analytical/columnar store và khi nào kho hiện có đủ.
-- Đặt SLO về p95/p99 latency, throughput, freshness, độ chính xác truy vấn, availability, retention, phân quyền và ngân sách.
-- Thiết kế benchmark công bằng với dữ liệu, độ lệch, concurrency và loại query giống production.
-- Xây read projection có version/checkpoint từ nguồn dữ liệu mà không biến kho chuyên dụng thành hai nguồn chân lý.
-- Tính tổng chi phí vận hành, rủi ro vendor lock-in, mức độ phức tạp của Java client và các bước migration/rollback.
-- Lập một architecture decision record (ADR) có điều kiện **go/no-go**, không chỉ danh sách công nghệ yêu thích.
+- Write an **access-pattern contract** instead of a vague "needs fast queries".
+- Identify when search indexes, time-series, vector, graph, or analytical/columnar stores are warranted versus when existing stores suffice.
+- Set SLOs for p95/p99 latency, throughput, freshness, query accuracy, availability, retention, authorization, and budget.
+- Design fair benchmarks with production-like data, skew, concurrency, and query mix.
+- Build versioned/checkpointed read projections from source data without splitting into conflicting sources of truth.
+- Calculate total cost of ownership, vendor lock-in risks, Java client complexity, and migration/rollback steps.
+- Author an architecture decision record (ADR) with explicit **go/no-go** criteria rather than a wishlist of favorite technologies.
 
-> **Nguyên tắc:** Một kho chuyên dụng là lựa chọn tốt khi nó **giải quyết access pattern quan trọng đã được đo**, với **mức nhất quán và rủi ro chấp nhận được**, với **tổng chi phí thấp hơn lợi ích**. Không có kho nào tối ưu đồng thời cho mọi kiểu truy vấn.
+> **Principle:** A specialized store is a sound choice when it **solves a critical, measured access pattern** with **acceptable consistency and risk** at **total cost below its benefit**. No single store optimizes every query type simultaneously.
 
-## 2. Bắt đầu bằng access pattern, không bắt đầu bằng tên database
+## 2. Start with Access Patterns, Not Database Names
 
-### 2.1. Access pattern là gì?
+### 2.1. What Is an Access Pattern?
 
-Một access pattern mô tả **ai đọc dữ liệu gì, theo khóa/bộ lọc/sắp xếp nào, bao nhiêu dữ liệu, với SLA nào**. Ví dụ:
+An access pattern describes **who reads what data, by which keys/filters/sorts, how much data, and under what SLA**. Example:
 
 ~~~text
 Query ID: TELEMETRY-01
-Actor: kỹ sư vận hành trong một tenant
+Actor: operations engineer within one tenant
 Input: tenantId, deviceId, fromTime, toTime, resolution
-Output: các bucket 1 phút (count/min/max/avg temperature)
-Window: 30 ngày gần nhất
-Read concurrency: 300 queries đang chạy trong giờ cao điểm
-Freshness: dữ liệu mới nhất trễ không quá 15 giây
-Latency objective: p95 <= 250 ms tại service API
-Retention: raw 90 ngày, aggregate 24 tháng
-Authorization: tenant + quyền thiết bị
-Consistency: eventual hợp lệ; thiếu bucket phải được đánh dấu
+Output: 1-minute buckets (count/min/max/avg temperature)
+Window: last 30 days
+Read concurrency: 300 concurrent queries at peak hours
+Freshness: latest data lags at most 15 seconds
+Latency objective: p95 <= 250 ms at service API
+Retention: raw 90 days, aggregates 24 months
+Authorization: tenant + device access permissions
+Consistency: eventual acceptable; missing buckets must be flagged
 ~~~
 
-Tất cả giá trị số trong ví dụ là **mục tiêu giả định để hướng dẫn**, không phải kết quả benchmark hay ngưỡng chung cho mọi hệ thống. Để quyết định thực tế, đội cần lấy chúng từ product SLA, traces và ước lượng tăng trưởng.
+All numeric figures above are **illustrative targets**, not benchmark outputs or universal defaults. In real decisions, derive them from product SLAs, traces, and growth forecasts.
 
-Yêu cầu “lưu telemetry thật nhanh” không cho biết liệu cần truy xuất theo device + time, quét toàn bộ thiết bị, tính rolling average hay phát cảnh báo tức thời. Bốn mục tiêu đó có thể cần mô hình lưu trữ, aggregation và compute khác nhau.
+A vague request like "ingest telemetry very fast" fails to specify whether queries read by device + time, scan all devices, compute rolling averages, or trigger real-time alerts. Those four goals may call for different storage layouts, aggregations, and compute paths.
 
-### 2.2. Mẫu phiếu đặc tả một truy vấn
+### 2.2. Query Specification Template
 
-| Trường | Câu hỏi phải trả lời | Ví dụ |
+| Field | Questions to Answer | Example |
 |---|---|---|
-| Người sử dụng | API người dùng, batch, hệ thống cảnh báo? | Dashboard điều hành |
-| Khóa truy cập | Biết ID/tenant hay cần tìm kiếm toàn bộ? | `tenantId + deviceId` |
-| Điều kiện | Range, equality, text, vector, graph traversal? | `timestamp BETWEEN a AND b` |
-| Sắp xếp | Theo thời gian, giá trị, relevance? | `timestamp DESC` |
-| Kích thước | Bao nhiêu records scan/return? | 1.000.000 raw, 1.440 buckets |
-| Tải đọc | QPS đồng thời, burst, p95/p99? | 200 QPS, p95 250 ms |
-| Tải ghi | Events/s, trung bình/đỉnh, kích thước? | 20.000 điểm/s |
-| Độ mới | Chấp nhận lag bao nhiêu? | 15 giây |
-| Tính đúng | Exact, approximate, recall@k, snapshot? | Aggregate gần chính xác |
-| Phân quyền | Tenant, tài liệu nhạy cảm, ACL cạnh? | User chỉ thấy thiết bị được cấp |
-| Vòng đời | TTL, archive, delete, compliance? | Raw 90 ngày |
-| Tăng trưởng | 3/12/24 tháng, skew/hot key? | Tăng gấp 5 trong 1 năm |
-| Chi phí | Ngân sách tiền và on-call? | Cost/query, đội vận hành 2 người |
+| Consumer | User API, batch job, alerting system? | Operations dashboard |
+| Access key | Known ID/tenant or broad search? | `tenantId + deviceId` |
+| Predicates | Range, equality, text, vector, graph traversal? | `timestamp BETWEEN a AND b` |
+| Sorting | By time, value, or relevance? | `timestamp DESC` |
+| Size | How many records scanned vs returned? | 1,000,000 raw, 1,440 buckets |
+| Read load | Concurrent QPS, bursts, p95/p99? | 200 QPS, p95 250 ms |
+| Write load | Events/s, avg/peak, payload size? | 20,000 points/s |
+| Freshness | Maximum tolerable lag? | 15 seconds |
+| Correctness | Exact, approximate, recall@k, snapshot? | Near-exact aggregates |
+| Authorization | Tenant, sensitive fields, edge ACLs? | User sees only assigned devices |
+| Lifecycle | TTL, archive, deletion, compliance? | Raw 90 days |
+| Growth | 3/12/24 months, skew/hot keys? | 5× growth in 1 year |
+| Cost | Monetary and on-call budget? | Cost/query, 2-person ops team |
 
-**Không biết QPS hoặc dữ liệu thực** thì có thể ghi rõ giả định, rồi thiết kế bước đo để xác nhận. Không được ghi một con số đoán là “thực tế hệ thống”.
+**When QPS or real data volumes are unknown**, state explicit assumptions and add measurement steps to confirm them. Never label a guessed number as "observed production load".
 
-### 2.3. Phân biệt truy vấn theo khóa và truy vấn khám phá
+### 2.3. Distinguish Keyed Lookups from Exploratory Queries
 
 ~~~text
 Known key:
@@ -85,123 +85,123 @@ Exploration:
     Group/slice billions of events by many dimensions
 ~~~
 
-Truy vấn theo khóa có đường đọc rõ ràng thường xử lý tốt bằng bảng/index hiện có. Truy vấn khám phá có thể cần **cấu trúc chỉ mục khác**: inverted index, approximate nearest neighbor graph, adjacency/traversal index hoặc columnar vectorized scan.
+Keyed queries with clear read paths are usually served well by existing tables and indexes. Exploratory queries may require **different index structures**: inverted indexes, approximate nearest-neighbor graphs, adjacency/traversal indexes, or columnar vectorized scans.
 
-Tuy nhiên không phải mọi truy vấn khám phá cần database mới: đôi khi có thể precompute một read model trong chính kho đang có, dùng batch hoặc một thư viện chỉ mục phù hợp quy mô.
+However, not every exploratory query demands a new database: sometimes an existing store can hold a precomputed read model maintained via batch jobs or an embedded index library suited to scale.
 
-## 3. Định nghĩa thành công bằng SLO và kiểm thử, không bằng cảm giác
+## 3. Define Success with SLOs and Tests, Not Gut Feelings
 
-### 3.1. Những chỉ tiêu cốt lõi
+### 3.1. Core Dimensions
 
-| Chiều đo | Ví dụ tiêu chí | Tại sao quan trọng? |
+| Dimension | Example Target | Why It Matters |
 |---|---|---|
-| Latency | `p95 <= 250 ms`, `p99 <= 700 ms` | Mean có thể che tail latency ảnh hưởng người dùng |
-| Throughput | `200 QPS` steady, `800 QPS` burst | Hệ tốt ở 1 request chưa chắc chịu tải |
-| Freshness | P99 sự kiện phản ánh trong search ≤ 15s | Index dẫn xuất có lag |
-| Result size | 50 kết quả/trang, payload ≤ 200 KB | Network/heap có thể là nút thắt |
-| Correctness | Không mất đơn, không trả lùi revision | Độ nhanh không bù được dữ liệu sai |
-| Relevance | NDCG@10, precision/recall được đánh giá | Search/vector không chỉ có latency |
-| Availability | SLO đọc khi một node bị lỗi | Xác định failover/degraded behavior |
-| Security | 0 cross-tenant disclosure ở test | Store/index mới tạo bề mặt rủi ro |
-| Cost | Tổng tiền ở tải thực và tăng trưởng | Query nhanh hơn nhưng tiền gấp 20 lần có thể không đáng |
-| Operability | RTO/RPO, thời gian repair/reindex | Hệ mới phải có người vận hành |
+| Latency | `p95 <= 250 ms`, `p99 <= 700 ms` | Mean latency hides tail spikes hurting users |
+| Throughput | `200 QPS` steady, `800 QPS` burst | Fast single-request queries may collapse under load |
+| Freshness | P99 events searchable ≤ 15s | Derived indexes lag behind source |
+| Result size | 50 hits/page, payload ≤ 200 KB | Network/heap can become bottlenecks |
+| Correctness | Zero dropped orders, no regressed revisions | Speed cannot compensate for wrong data |
+| Relevance | Measured NDCG@10, precision/recall | Search/vector requires quality beyond latency |
+| Availability | Read SLO during single-node failure | Defines failover/degraded behavior |
+| Security | Zero cross-tenant disclosure in tests | New stores/indexes expand attack surface |
+| Cost | Total spend at real load and growth | Slightly faster queries at 20× cost may fail ROI |
+| Operability | RTO/RPO, repair/reindex duration | Someone must operate the new system |
 
-Một số số đo như `recall@k` áp dụng cho nearest-neighbor/search quality; với query theo ID thì yêu cầu thường là **exact lookup**, không đánh đổi recall.
+Metrics like `recall@k` apply to nearest-neighbor/search quality; ID lookups usually demand **exact lookup** without trading away recall.
 
-### 3.2. Đừng dùng p95 từ một phút “đẹp nhất”
+### 3.2. Never Judge by p95 from One "Sunny" Minute
 
-Một benchmark có 50 truy vấn trên dữ liệu thử không nói được p95 production nếu thực tế có:
+A 50-query test on sample fixtures cannot predict production p95 when reality includes:
 
-- Một tenant sở hữu 40% tổng documents và gây hot partition.
-- Truy vấn đường dài/ngữ nghĩa hiếm được chạy vào cao điểm.
-- Cập nhật đồng thời, compaction, refresh, GC và background reindex.
-- Mạng từ Java service tới kho nằm ở khác zone/region.
-- Cold cache, index chưa warm, dữ liệu mới/tombstone lớn.
+- One large tenant owning 40% of documents and creating hot partitions.
+- Long-tail or rare semantic queries arriving during peak hours.
+- Concurrent writes, compaction, refreshes, GC, and background reindexing.
+- Cross-zone or cross-region hops between the Java service and the store.
+- Cold caches, unwarmed indexes, and large deleted/tombstone sets.
 
-Phải đo p50/p95/p99 trên **nhiều khoảng thời gian đủ đại diện**, chia theo query class, trạng thái warm/cold, và xem error rate. SLO phải được đo từ ranh giới có ý nghĩa (ví dụ HTTP request end-to-end, không chỉ thời gian server execution).
+Measure p50/p95/p99 over **representative time spans**, segmented by query class, warm/cold state, and error rates. Measure SLOs at meaningful boundaries (e.g., end-to-end HTTP calls, not solely server execution time).
 
-### 3.3. Baseline trước khi giới thiệu kho mới
+### 3.3. Baseline First Before Introducing a New Store
 
 ~~~mermaid
 flowchart TD
-    R["Yêu cầu mới"]
-    E["Viết access pattern và SLO"]
-    B["Đo baseline trên kho hiện tại"]
-    Q{"Baseline đạt SLO\nvà cost/risk chấp nhận?"}
-    KEEP["Giữ kho hiện tại\nTối ưu query/index khi cần"]
-    CAND["Thử phương án chuyên dụng\nbằng workload tương đương"]
-    DEC{"Cải thiện có ý nghĩa?\nTCO và consistency hợp lệ?"}
+    R["New requirement"]
+    E["Write access pattern and SLO"]
+    B["Measure baseline on existing store"]
+    Q{"Does baseline meet SLO\nwith acceptable cost/risk?"}
+    KEEP["Keep existing store\nOptimize queries/indexes as needed"]
+    CAND["Evaluate specialized candidate\nwith equivalent workload"]
+    DEC{"Meaningful improvement?\nValid TCO and consistency?"}
     R --> E --> B --> Q
-    Q -->|"Có"| KEEP
-    Q -->|"Không"| CAND --> DEC
-    DEC -->|"Không"| KEEP
-    DEC -->|"Có"| GO["Chọn có điều kiện\nkèm rollback/observability"]
+    Q -->|"Yes"| KEEP
+    Q -->|"No"| CAND --> DEC
+    DEC -->|"No"| KEEP
+    DEC -->|"Yes"| GO["Select conditionally\nwith rollback/observability"]
 ~~~
 
-Đôi khi baseline không đạt SLO chỉ vì thiếu index hoặc vì API quét rồi filter ở Java. Sửa thiết kế khóa và truy vấn có thể giảm latency nhiều lần với rủi ro thấp hơn việc đưa thêm một cluster vào production.
+Sometimes a baseline misses its SLO simply due to a missing index or scanning in Java before filtering. Fixing keys and queries often cuts latency dramatically at far lower risk than deploying another production cluster.
 
-## 4. Những gì các kho hiện có đã làm tốt
+## 4. What Existing Stores Already Do Well
 
-### 4.1. Không đánh giá quá thấp MongoDB, Redis, Cassandra và Neo4j
+### 4.1. Do Not Underestimate MongoDB, Redis, Cassandra, and Neo4j
 
-| Kho / mô hình | Access pattern phù hợp để đánh giá | Khi nào bắt đầu gặp giới hạn? |
+| Store / Model | Access Patterns Worth Evaluating | Where Limits Begin to Appear |
 |---|---|---|
-| MongoDB (document) | Lookup theo field/index, document-centric CRUD, aggregation trong giới hạn workload | Full-text/relevance phức tạp, traversal sâu, analytical scan cực lớn hoặc vector quality với yêu cầu riêng có thể cần công cụ chuyên |
-| Redis (key–value/in-memory) | Session, cache, counter, data structure nhỏ, state cần độ trễ thấp | Lưu trữ lịch sử khổng lồ, full-text/vector/analytics không phù hợp cấu hình hiện có, ngân sách RAM cao |
-| Cassandra (wide-column) | Write lớn, query xác định theo partition key/time bucket, dữ liệu phân tán theo mô hình | Ad-hoc filters/joins/aggregations xuyên nhiều partitions, search relevance |
-| Neo4j (graph) | Traverse nhiều hops, tìm đường, quan hệ cạnh/nút có ý nghĩa miền nghiệp vụ | Quét số liệu raw lớn theo thời gian hoặc full-text/vector scale có nhu cầu tách workloads riêng |
-| Relational DB đã có | Transactions, joins, SQL queries, một số aggregate/index | Analytics đa chiều trên dữ liệu cực lớn hoặc yêu cầu throughput đặc biệt cần columnar read model |
+| MongoDB (document) | Field/index lookups, document-centric CRUD, workload-bounded aggregations | Complex full-text/relevance, deep traversals, huge analytical scans, or specialized vector quality needs |
+| Redis (key–value/in-memory) | Sessions, caches, counters, small data structures, low-latency state | Massive historical retention, full-text/vector/analytics beyond current setup, high RAM budget |
+| Cassandra (wide-column) | High write volume, deterministic partition-key/time-bucket queries, distributed data | Ad-hoc filters/joins/aggregations across many partitions, search relevance |
+| Neo4j (graph) | Multi-hop traversals, pathfinding, domain-meaningful edges/nodes | Huge raw time-series scans or large-scale full-text/vector workloads needing isolation |
+| Existing Relational DB | Transactions, joins, SQL queries, moderate aggregates/indexes | Massive multi-dimensional analytics or throughput requiring columnar read models |
 
-Các khả năng thật của từng sản phẩm tùy version, licensing/edition, extensions và cách vận hành. Bảng là **gợi ý về mô hình truy cập**, không phải khẳng định rằng một kho hoàn toàn không có tính năng của kho khác.
+Actual product capabilities vary by version, license/edition, extensions, and operations. This table is an **access-model guide**, not a claim that any store completely lacks another's features.
 
-### 4.2. “Có hỗ trợ tính năng” khác “đạt SLO ở tải cần thiết”
+### 4.2. "Supports Feature X" Differs from "Meets SLO at Target Load"
 
-Một document store có thể hỗ trợ text/vector search, nhưng câu hỏi kỹ thuật thực tế là:
+A document store may support text or vector search, yet the real engineering question is:
 
 ~~~text
-Với 15 triệu tickets, 300 QPS, cùng metadata filter/ACL,
-update 2.000 documents/s, topK=20,
-p95 có dưới 200ms và recall@20 có đạt ngưỡng không?
-Bao nhiêu CPU/RAM/storage, bao nhiêu công vận hành?
+With 15 million tickets, 300 QPS, metadata filters/ACLs,
+2,000 updates/s, topK=20,
+will p95 stay under 200ms and recall@20 meet target?
+How much CPU/RAM/storage and ops effort will it cost?
 ~~~
 
-Chưa có thử nghiệm phù hợp thì không thể kết luận từ tên tính năng. Ngược lại, một search engine mạnh chưa chắc cần thiết cho 30 nghìn documents và 2 QPS nếu query có thể đáp ứng bằng index sẵn có.
+Without proper testing, you cannot conclude from a feature name alone. Conversely, a dedicated search cluster may be overkill for 30,000 documents at 2 QPS if existing indexes suffice.
 
-## 5. Bản đồ các loại kho chuyên dụng
+## 5. Map of Specialized Store Categories
 
-### 5.1. So sánh theo tổ chức dữ liệu và câu hỏi
+### 5.1. Comparing by Data Organization and Query Shape
 
-| Loại | Truy vấn trung tâm | Cấu trúc/lợi thế | Đánh đổi |
+| Category | Core Query Shape | Structure / Advantage | Trade-offs |
 |---|---|---|---|
-| **Time-series** | Theo entity + time range; downsampling/retention | Time-partition, append, aggregate theo cửa sổ | Late/out-of-order points, cardinality labels, compaction |
-| **Search/inverted index** | Full-text, relevance, filters, facets | Inverted index, analyzer, scoring | NRT visibility, index lag, schema/reindex, relevance tuning |
-| **Vector/ANN** | Semantic similarity, nearest neighbors | Embedding index, ANN tìm gần đúng | Recall–latency, model drift, embedding version, filter ACL |
-| **Graph** | Multi-hop traversal, path, community/dependency | Node–edge adjacency và traversal | Supernode/fan-out, query explosion, data governance |
-| **OLAP/columnar** | Scan/filter/group by lượng dữ liệu lớn | Lưu theo cột, nén, vectorized execution | Ingest/freshness, write/row update, phân phối dữ liệu |
-| **Geospatial** | Radius, polygon, nearest locations | Spatial index/geometry operators | Hệ tọa độ, sai số, cập nhật chuyển động, quyền vị trí |
-| **Object/archive** | Lưu blob lớn, backup, scan batch | Durability/cost theo tầng storage, không cần row-level query | Không có query row trực tiếp, retrieval latency, lifecycle |
-| **Stream/log store** | Replay event theo offset/key, streaming | Append log, partitioned ordering, consumer checkpoints | Không thay point lookup/search tùy ý; retention/ordering |
+| **Time-series** | Entity + time range; downsampling/retention | Time partitioning, appends, windowed aggregations | Late/out-of-order points, label cardinality, compaction |
+| **Search / inverted index** | Full-text, relevance, filters, facets | Inverted indexes, analyzers, scoring | NRT visibility, index lag, schema/reindex, relevance tuning |
+| **Vector / ANN** | Semantic similarity, nearest neighbors | Embedding indexes, approximate ANN | Recall–latency trade-off, model drift, embedding versions, ACL filters |
+| **Graph** | Multi-hop traversals, paths, dependencies | Node–edge adjacency and traversal | Supernodes/fan-out, query explosion, data governance |
+| **OLAP / columnar** | Large-scale multi-dimensional scan/filter/group-by | Columnar layout, compression, vectorized execution | Ingest/freshness lag, row updates, data distribution |
+| **Geospatial** | Radius, polygons, nearest locations | Spatial indexes / geometry operators | Coordinate systems, precision errors, moving objects, location privacy |
+| **Object / archive** | Large blobs, backups, batch scans | Tiered durability/cost without row-level queries | No direct row queries, retrieval latency, lifecycle |
+| **Stream / log store** | Event replay by offset/key, streaming | Append logs, partitioned ordering, checkpoints | Not a replacement for arbitrary point lookups/search; retention/ordering |
 
-Một sản phẩm có thể kết hợp nhiều khả năng. “Kho chuyên dụng” là **nhóm tối ưu access pattern**, không có ranh giới thương mại tuyệt đối.
+One product can combine multiple capabilities. "Specialized store" denotes an **access-pattern optimization family**, not rigid vendor boundaries.
 
-### 5.2. Dấu hiệu nên dừng trước khi mua thêm kho
+### 5.2. Red Flags: Stop Before Buying Another Store
 
-Hãy dừng khi:
+Pause when:
 
-- Chưa có query cụ thể hoặc chỉ dựa vào một demo với ít dữ liệu.
-- Chưa xác định nguồn dữ liệu có thẩm quyền, cách đồng bộ hoặc nhu cầu đọc nhất quán.
-- Dự án không có người chịu trách nhiệm capacity, backup, security, recovery và nâng cấp phiên bản.
-- Tổng chi phí write amplification, index/embedding rebuild và egress chưa được ước lượng.
-- Kho hiện có đáp ứng SLO sau một thay đổi index/partition hợp lý.
-- “Cải thiện” duy nhất là một metric ở microbenchmark, nhưng p95 API hay chất lượng kết quả không đổi.
+- No concrete query exists beyond a tiny sample demo.
+- Authoritative sources, sync pipelines, or read consistency needs are undefined.
+- Nobody owns capacity, backups, security, recovery, and version upgrades.
+- Write amplification, index/embedding rebuilds, and egress costs remain unestimated.
+- The existing store meets SLO after a reasonable index/partition fix.
+- The sole "win" is a microbenchmark number while API p95 or result quality barely moves.
 
-**Thêm một kho không miễn phí:** mỗi projection bổ sung có một pipeline, một schema, độ trễ, điểm lỗi, credential, quy trình khôi phục và câu chuyện xóa dữ liệu riêng.
+**Adding a store is never free:** every new projection adds a pipeline, schema, lag profile, failure modes, credentials, recovery procedure, and data-deletion workflow.
 
-## 6. Time-series store: chọn khi đường đọc tập trung vào chuỗi thời gian
+## 6. Time-Series Stores: Choose When Read Paths Center on Time Series
 
-### 6.1. Access pattern thật sự của telemetry
+### 6.1. Actual Telemetry Access Patterns
 
-Ví dụ một hệ IoT nhận:
+Suppose an IoT system receives:
 
 ~~~text
 tenant: t01
@@ -212,16 +212,16 @@ value: 27.4
 quality: OK
 ~~~
 
-Hai kiểu query khác nhau:
+Two distinct query shapes:
 
-1. **Latest value:** nhiệt độ mới nhất của thiết bị d327 để hiển thị.
-2. **Historical aggregation:** min/max/avg trong mỗi phút của 30 ngày, vẽ thành biểu đồ.
+1. **Latest value:** display device `d327`'s current temperature.
+2. **Historical aggregation:** per-minute min/max/avg over 30 days rendered as a chart.
 
-Chỉ query latest theo device ID có thể được đáp ứng bằng một record cập nhật mới nhất trong Redis, MongoDB hoặc Cassandra. Query lịch sử trên hàng tỷ điểm có thể phù hợp hơn với time-series store hoặc **một bảng Cassandra theo device + time bucket** với retention/aggregation thiết kế đúng. Hai nhu cầu không bắt buộc dùng cùng một kho.
+Latest-by-device lookups may be served nicely by updating a single latest record in Redis, MongoDB, or Cassandra. Historical queries across billions of points fit a time-series store or **a Cassandra table keyed by device + time bucket** with well-designed retention and aggregation. Both needs do not have to live in the same store.
 
-### 6.2. Schema/key phải phù hợp truy vấn
+### 6.2. Schema/Keys Must Match Queries
 
-Ví dụ access pattern:
+Access pattern example:
 
 ~~~text
 Partitioning / series identity:
@@ -238,11 +238,11 @@ Retention:
     1-minute rollups: 24 months
 ~~~
 
-Một time-series store thường hữu ích khi workload cần ingestion liên tục, time-range scan, downsampling và retention/time partitioning được vận hành tốt. Nhưng **cardinality** của nhãn là yếu tố quan trọng: nếu biến `requestId` duy nhất của từng HTTP request thành tag cho series, số series có thể bùng nổ.
+Time-series stores shine when workloads require continuous ingestion, time-range scans, downsampling, and automated time-partition retention. Watch **label cardinality**: turning every HTTP `requestId` into a series tag explodes series counts.
 
-### 6.3. Baseline SQL trước khi mua TSDB
+### 6.3. SQL Baseline Before Buying a TSDB
 
-Một truy vấn minh họa trên PostgreSQL có timestamp lưu UTC hoặc timezone được chuẩn hóa:
+Illustrative PostgreSQL query with UTC/normalized timestamps:
 
 ~~~sql
 SELECT
@@ -260,146 +260,146 @@ GROUP BY date_trunc('minute', observed_at)
 ORDER BY minute_bucket;
 ~~~
 
-Đây là **SQL theo ý tưởng**, cú pháp tham số `:tenant_id` thường do framework thay bằng bind variables. Nếu dùng JDBC `PreparedStatement` thuần, dùng dấu `?`. Cần index/partition thích hợp cho `(tenant_id, device_id, observed_at)` và kiểm tra `EXPLAIN` trên dữ liệu thực.
+This is **conceptual SQL**; `:tenant_id` parameters are typically bound by frameworks, while plain JDBC `PreparedStatement` uses `?`. Add an index/partition on `(tenant_id, device_id, observed_at)` and inspect `EXPLAIN` on realistic data.
 
-Một time-series engine hoặc extension có thể có time bucketing/continuous aggregates/compression/TTL chuyên dụng. Điều cần đo là **p95 query và write cost trên lượng dữ liệu thực**, không chỉ so cú pháp query ngắn hơn.
+A time-series engine or extension may provide specialized time bucketing, continuous aggregates, compression, and TTLs. Measure **p95 query cost and write cost at real volume**, not just whether query syntax looks shorter.
 
-### 6.4. Điểm phải đo khi thử TSDB
+### 6.4. What to Measure When Evaluating a TSDB
 
-| Thử nghiệm | Lỗi dễ bỏ sót |
+| Test | Commonly Missed Bug |
 |---|---|
-| Write points/s trong giờ cao điểm | Batch overhead, hot series, network backpressure |
-| Query 1 giờ, 1 ngày, 30 ngày | Chi phí time-range scan tăng khác nhau |
-| 99% query “latest” | Có thể cache/materialize; không cần TSDB cho tất cả |
-| Late arrivals từ thiết bị offline | Rollup đã tính có được cập nhật lại đúng không? |
-| Duplicate measurement/event ID | AVG/COUNT bị đếm đôi nếu ingestion at-least-once |
-| Raw TTL và rollup retention | Xóa dữ liệu raw không được làm mất dữ liệu aggregate cần giữ |
-| High-cardinality tags | RAM, metadata, indexing và cost vượt dự kiến |
-| Tenant isolation | Query series không vô tình quét dữ liệu tenant khác |
+| Peak write points/s | Batch overhead, hot series, network backpressure |
+| 1-hour, 1-day, 30-day queries | Time-range scan costs scale differently |
+| 99% "latest" queries | Can be cached/materialized; TSDB not needed for everything |
+| Late arrivals from offline devices | Do precomputed rollups update accurately? |
+| Duplicate measurement/event IDs | AVG/COUNT double-counted under at-least-once ingest |
+| Raw TTL vs rollup retention | Expiring raw must not lose retained aggregates |
+| High-cardinality tags | RAM, metadata, indexing, and cost blow past estimates |
+| Tenant isolation | Series queries must never scan across tenants |
 
-### 6.5. Cần phân biệt event time và ingest time
+### 6.5. Separate Event Time and Ingest Time
 
 ~~~text
 Device observedAt = 09:00
 Network offline -> server ingestAt = 12:00
-Dashboard hiển thị 09:00 theo thời điểm đo,
-không lấy 12:00 làm thời điểm phát sinh giá trị.
+Dashboard plots at 09:00 (observation time),
+not 12:00 as if the value occurred then.
 ~~~
 
-Nếu aggregate 1 phút được tính một lần rồi đóng vĩnh viễn ngay tại 09:01, dữ liệu đến muộn lúc 12:00 có thể bị thiếu. Phải định nghĩa watermark, cửa sổ sửa lại, revision của aggregate hoặc trạng thái “đang tính” theo SLA. Một TSDB không tự biết nghiệp vụ có cho chấp nhận trễ 3 giờ hay không.
+If 1-minute aggregates compute once at 09:01 and close permanently, data arriving at 12:00 disappears from the chart. Define watermarks, amendment windows, aggregate revisions, or "preliminary" flags per SLA. No TSDB automatically knows whether your business accepts 3-hour delays.
 
-## 7. Search store: chọn theo chất lượng truy vấn và cập nhật index
+## 7. Search Stores: Choose for Relevance Quality and Index Freshness
 
-### 7.1. Vì sao inverted index khác B-tree lookup
+### 7.1. Why Inverted Indexes Differ from B-Tree Lookups
 
-Yêu cầu:
+Requirement:
 
 ~~~text
-Tìm ticket chứa nghĩa gần với "không nhận thông báo"
-hoặc từ khóa "mất kết nối máy chủ",
-ưu tiên ticket mới, lọc tenantId và trạng thái OPEN,
-hiển thị 20 kết quả với highlight.
+Find tickets semantically close to "not receiving notifications"
+or matching keywords "server connection lost",
+boost recent tickets, filter tenantId and status=OPEN,
+return top 20 with highlights.
 ~~~
 
-Một `LIKE '%...%'` hoặc quét từng document trên kho chính có thể không đạt yêu cầu về relevance/latency. Search engine có inverted index, analyzers/tokenization, ranking, highlighting, facet và field filtering phù hợp.
+`LIKE '%...%'` or scanning documents in the primary store will likely fail relevance or latency targets. Search engines offer inverted indexes, analyzers/tokenization, ranking, highlighting, facets, and field filters.
 
-Nhưng việc cần **exact prefix search trên một trường có index** chưa chắc biện minh cho cluster search riêng. Phải đo:
+Still, needing **exact prefix search on one indexed field** rarely justifies a separate search cluster. Measure:
 
-- Phần trăm query có fuzzy/phrase/full-text/relevance thực sự.
-- Chất lượng top-K được người dùng đánh giá; tiếng Việt có dấu, không dấu, viết tắt.
-- Search p95/p99 theo lượng document, concurrency và filter/ACL.
-- Ingest/index latency, refresh, chi phí cập nhật và reindex.
+- Share of queries truly needing fuzzy/phrase/full-text/relevance ranking.
+- Top-K quality evaluated by users (accented/unaccented Vietnamese, abbreviations).
+- Search p95/p99 across corpus size, concurrency, and ACL filters.
+- Ingest/index latency, refresh overhead, update cost, and reindexing.
 
-### 7.2. Search index thường là projection
+### 7.2. Search Indexes Are Usually Projections
 
 ~~~mermaid
 flowchart LR
     A["Java Ticket Service"]
-    M[("MongoDB\nTicket canonical")]
-    O["Outbox/CDC\nrevision và event ID"]
+    M[("MongoDB\nCanonical ticket")]
+    O["Outbox/CDC\nrevision and event ID"]
     W["Indexer\nvalidate + map + upsert"]
-    S[("Search index\nfields để tìm")]
-    R["Search API\nfilter tenant + relevance"]
+    S[("Search index\nsearchable fields")]
+    R["Search API\ntenant filter + relevance"]
     A --> M --> O --> W --> S --> R
 ~~~
 
-Khi ticket đổi trạng thái từ OPEN sang CLOSED, data source có thể commit trước khi index phản ánh thay đổi. Search result trả về cần có **freshness contract**; thao tác nghiệp vụ như “đóng ticket” phải được xác nhận ở nguồn, không dựa vào việc query search không thấy ticket.
+When a ticket transitions `OPEN` to `CLOSED`, the source commits before the search index reflects the change. Search APIs need a **freshness contract**; state-changing business actions like "close ticket" must confirm against the authoritative source, not by noticing the ticket vanished from search.
 
-### 7.3. Ranking và accessibility là yêu cầu chất lượng, không chỉ tốc độ
+### 7.3. Ranking and Access Control Are Quality Requirements, Not Just Speed
 
-Một search engine có p95 30 ms nhưng xếp tài liệu phù hợp xuống trang 5 **không đạt** mục tiêu người dùng. Nên đo:
+A search engine hitting p95 30 ms while burying relevant results on page 5 **fails** user goals. Measure:
 
 ~~~text
 Evaluation set:
-  query -> các ticket được chuyên gia đánh dấu liên quan
+  query -> tickets judged relevant by domain experts
 
 Quality:
   precision@10
   recall@20
   NDCG@10
-  tỷ lệ query không có kết quả hợp lý
+  zero-relevant-result query rate
 
 Performance:
-  p95/p99 query
+  p95/p99 query latency
   indexing freshness
   filter/ACL correctness
 ~~~
 
-Đừng cho mô hình ranking học từ dữ liệu tenant khác hoặc vô tình lộ kết quả qua snippet/highlight. Kiểm tra quyền cả ở candidate retrieval lẫn bước trả kết quả, kể cả khi dữ liệu quyền thay đổi giữa lúc indexing và search.
+Never train ranking models across tenant boundaries or leak unauthorized content via snippets/highlights. Enforce permissions at both candidate retrieval and final hydration, including when ACLs change between indexing and query time.
 
-### 7.4. Chi phí reindex thường bị đánh giá thiếu
+### 7.4. Reindexing Cost Is Frequently Underestimated
 
-Thay analyzer, tokenizer, mapping hoặc schema có thể buộc xây index mới. Phải trả lời:
+Changing an analyzer, tokenizer, mapping, or schema can force rebuilding a brand-new index. Answer:
 
-1. Copy hoặc rebuild từ source mất bao lâu?
-2. Trong lúc rebuild, những ghi/xóa mới được theo dõi bằng checkpoint nào?
-3. Search API chuyển alias sang index mới khi nào?
-4. Nếu source revision 100 đến trước backfill revision 98, ai thắng?
-5. Có rollback an toàn khi writer đã chuyển sang schema mới?
+1. How long does copying or rebuilding from source take?
+2. During rebuild, which checkpoint tracks concurrent writes/deletes?
+3. When does the search API switch aliases to the new index?
+4. If source revision 100 arrives before backfill revision 98, which wins?
+5. Is rollback safe once writers target the new schema?
 
-Một search store phù hợp không chỉ vì tốc độ truy vấn; khả năng **reindex trong SLA vận hành** cũng là tiêu chí.
+A suitable search store isn't chosen on query speed alone; **reindexing within operational SLAs** matters equally.
 
-## 8. Vector store: khi ý nghĩa gần giống nhau quan trọng hơn chuỗi ký tự
+## 8. Vector Stores: When Similarity in Meaning Matters More Than Exact Strings
 
-### 8.1. Bài toán semantic similarity
+### 8.1. Semantic Similarity Problem
 
-Người dùng nhập: “thiết bị hay rớt mạng khi trời mưa”. Ticket cũ ghi “mất kết nối Wi-Fi trong môi trường độ ẩm cao”. Hai câu có thể liên quan dù không trùng nhiều từ. Một pipeline thường gồm:
+A user types: "device disconnects frequently in rain". An old ticket says: "Wi-Fi drops under high humidity". Both relate closely without sharing many keywords. A typical pipeline:
 
 ~~~mermaid
 flowchart LR
     Q["User query"]
-    E["Embedding model\ncùng version với corpus"]
+    E["Embedding model\nsame version as corpus"]
     V["Query vector"]
     A["ANN / vector index\nmetadata filter"]
     K["Top-K candidates"]
-    R["Rerank / authorization\nvà hydrate từ source"]
-    O["Kết quả người dùng"]
+    R["Rerank / authorization\nand hydrate from source"]
+    O["User results"]
     Q --> E --> V --> A --> K --> R --> O
 ~~~
 
-**Vector store** hoặc vector index chuyên dụng có thể tối ưu nearest-neighbor search với nhiều embeddings. Nhưng embedding search không tự bảo đảm kết quả đúng; approximate nearest-neighbor (ANN) có thể bỏ sót hàng xóm thật. Điều cần đo là **recall@k so với exact nearest-neighbor baseline**, đồng thời với latency và filtering.
+**Vector stores** or specialized vector indexes optimize nearest-neighbor search across many embeddings. Yet embedding search does not guarantee correctness; approximate nearest neighbor (ANN) can miss true neighbors. Measure **recall@k against an exact nearest-neighbor baseline**, alongside latency and filtering.
 
-### 8.2. Chất lượng phải đo trên dữ liệu miền nghiệp vụ
+### 8.2. Quality Must Be Measured on Domain Data
 
-Một bộ đánh giá gồm:
+An evaluation suite includes:
 
-- Truy vấn thật đã loại bỏ thông tin cá nhân theo chính sách.
-- Tập documents có nhãn liên quan từ chuyên gia/đội hỗ trợ.
-- Những trường hợp khó: từ viết tắt, từ đồng nghĩa tiếng Việt, mã thiết bị, số lỗi, phủ định.
-- Filter bắt buộc theo tenant, loại tài liệu, quyền người dùng và thời gian.
-- So sánh keyword-only, vector-only và hybrid keyword + vector.
+- Real queries sanitized of personal data per policy.
+- Documents labeled for relevance by support experts.
+- Hard cases: abbreviations, Vietnamese synonyms, device codes, error numbers, negations.
+- Mandatory filters by tenant, document type, user permissions, and time.
+- Comparison of keyword-only, vector-only, and hybrid keyword + vector.
 
-| Chỉ số | Điều nó kiểm tra |
+| Metric | What It Checks |
 |---|---|
-| `recall@k` vs brute-force | Index ANN bỏ sót bao nhiêu nearest neighbors |
-| `precision@k`/`NDCG@k` | Ứng dụng có trả tài liệu hữu ích không |
-| p95/p99 | Tốc độ end-to-end gồm embedding, ANN, rerank |
-| Filter selectivity | Với tenant hiếm, retrieval có chậm hoặc thiếu kết quả không |
-| Re-embedding time | Đổi model cần bao lâu để vectorize corpus |
-| Storage/index memory | Vector dimension/precision, metadata và ANN structures |
-| Data governance | Tài liệu đã xóa/đổi quyền có còn bị retrieve không |
+| `recall@k` vs brute-force | How many true nearest neighbors ANN misses |
+| `precision@k` / `NDCG@k` | Whether the app returns useful documents |
+| p95/p99 | End-to-end speed including embedding, ANN, and reranking |
+| Filter selectivity | Whether small tenants suffer slow or underfilled retrieval |
+| Re-embedding time | How long changing models takes to re-vectorize the corpus |
+| Storage / index RAM | Vector dimensions/precision, metadata, and ANN structures |
+| Data governance | Whether deleted or revoked documents still get retrieved |
 
-### 8.3. Model version là một phần của schema
+### 8.3. Model Version Is Part of the Schema
 
 ~~~json
 {
@@ -412,41 +412,41 @@ Một bộ đánh giá gồm:
 }
 ~~~
 
-Số `768` và tên model chỉ minh họa. Query vector và corpus vector phải cùng một embedding space/version đã được kiểm định; không dùng vector từ model A để tìm trên index model B rồi mặc định cosine score có cùng ý nghĩa.
+`768` and model names are illustrative. Query vectors and corpus vectors must share a verified embedding space/version; never search Model B's index with Model A's vector assuming cosine scores mean the same thing.
 
-Khi đổi model, thường cần **re-embed + rebuild index + cutover + rollback** như một migration dữ liệu, không chỉ thay một cấu hình Java.
+Switching models generally requires **re-embed + index rebuild + cutover + rollback** as a full data migration, not just a Java config tweak.
 
-### 8.4. Hybrid search khi nào hơn vector-only?
+### 8.4. When Does Hybrid Search Beat Vector-Only?
 
-Tìm mã lỗi `ERR-4812`, ticket ID hoặc part number có thể cần exact keyword match; semantic similarity có thể trả câu “gần nghĩa” nhưng sai số hiệu. Nên thử kết hợp:
+Searching for error code `ERR-4812`, a ticket ID, or a part number demands exact keyword matching; semantic similarity might return a "conceptually close" guide for the wrong part number. Test combining both:
 
 ~~~text
 Candidate pools:
   top 50 lexical/BM25
   top 50 semantic/ANN
 Merge/rerank:
-  áp tenant/ACL filter và ranking thống nhất
+  enforce tenant/ACL filter and unified ranking
 Output:
-  top 10 kết quả đã xác thực quyền
+  top 10 permission-verified results
 ~~~
 
-Không chọn vector store chỉ vì tính năng AI: khi corpus nhỏ và keyword search đủ chất lượng, chi phí embedding/index/rebuild có thể không đáng.
+Never choose a vector store merely for AI hype: on small corpora where keyword search already excels, embedding/indexing/rebuild costs may not pay off.
 
-## 9. Graph store: khi truy vấn thật sự quan tâm đường đi và quan hệ
+## 9. Graph Stores: When Queries Truly Care About Paths and Relationships
 
-### 9.1. Khác biệt giữa lookup một quan hệ và traversal nhiều bước
+### 9.1. Single-Relationship Lookup vs Multi-Hop Traversal
 
-Một schema quan hệ đơn giản như `Order.customerId` có thể đọc hiệu quả qua index ở MongoDB/SQL. Nhưng:
+A simple foreign key like `Order.customerId` can be read efficiently via an index in MongoDB/SQL. By contrast:
 
 ~~~text
-Tìm tất cả thiết bị có thể bị ảnh hưởng
-nếu nguồn điện P-19 gặp sự cố, qua tối đa 4 bước
-của quan hệ DEPENDS_ON.
+Find all devices potentially impacted
+if power supply P-19 fails, across up to 4 hops
+of DEPENDS_ON relationships.
 ~~~
 
-Khi số cạnh lớn, truy vấn nhiều hops/variable paths và muốn kiểm tra quan hệ mạng lưới, graph engine có thể làm mô hình/query dễ đọc và có hiệu năng tốt hơn phương án join lặp hoặc precompute thủ công.
+When edges are dense, multi-hop/variable-length paths are traversed, and network relationships are central, graph engines keep models/queries concise and often outperform iterative app-side joins or manual precomputation.
 
-### 9.2. Cypher minh họa
+### 9.2. Illustrative Cypher
 
 ~~~cypher
 MATCH (source:Device {
@@ -459,47 +459,47 @@ RETURN DISTINCT affected.id AS affectedId
 LIMIT $limit;
 ~~~
 
-Đây là ví dụ cú pháp Cypher theo mô hình một thiết bị phụ thuộc vào thiết bị khác. Hướng cạnh **phải khớp** với ý nghĩa miền nghiệp vụ; nếu muốn “ai phụ thuộc vào nguồn P-19” thì có thể cần duyệt cạnh theo chiều ngược lại.
+This illustrates Cypher syntax where one device depends on another. Edge direction **must match** domain semantics; asking "what depends on P-19?" may require traversing incoming edges in the reverse direction.
 
-Các vấn đề phải kiểm tra:
+Things to check:
 
-- Một “supernode” có hàng triệu cạnh có thể khiến traversal bùng nổ.
-- `LIMIT` trên kết quả không luôn hạn chế được lượng expansion cần xét trước đó.
-- Graph path permission có thể bị lộ qua cả cạnh hoặc node trung gian.
-- Dữ liệu quan hệ thay đổi thường xuyên; projection lag có thể ảnh hưởng tính đúng phân tích tác động.
-- Nếu cần chỉ một hop, index lookup hoặc adjacency list trong kho hiện tại có thể đủ.
+- A "supernode" with millions of edges can cause traversal explosion.
+- `LIMIT` on returned rows does not always bound intermediate expansion work.
+- Graph path queries can leak information through intermediate edges or nodes.
+- Relationships change frequently; projection lag can skew impact analysis.
+- If only 1 hop is ever needed, an index lookup or adjacency list in the existing store may suffice.
 
-### 9.3. Đo hiệu quả graph bằng độ phức tạp truy vấn thực
+### 9.3. Measure Graph Performance on Realistic Complexity
 
-| Benchmark | Mục đích |
+| Benchmark | Purpose |
 |---|---|
-| 1, 2, 3, 4 hops | Tốc độ tăng thời gian theo độ sâu |
-| Độ bậc node p50/p95/p99 | Nhìn thấy supernode/fan-out |
-| Các loại cạnh/label thực | Tránh synthetic graph đều đẹp |
-| Có chu trình | Kiểm tra quy tắc chống trùng/path cycles |
-| Tenant boundary | Không lộ đường liên kết ngoài quyền |
-| Có nhiều writes đồng thời | Đo lock/contention/index lag |
+| 1, 2, 3, 4 hops | Execution growth with depth |
+| Node degree p50/p95/p99 | Exposes supernodes and fan-out |
+| Real edge/label distributions | Avoids artificially uniform synthetic graphs |
+| Graphs with cycles | Verifies cycle-handling / deduplication rules |
+| Tenant boundaries | Ensures no cross-tenant path leaks |
+| Concurrent writes | Measures locks, contention, and index lag |
 
-**Neo4j** đã là một kho thuộc phạm vi module. Nếu đang dùng Neo4j và traversal đạt SLO, không nên bổ sung một graph database thứ hai chỉ vì tên sản phẩm mới. Quyết định cần dựa trên một gap đo được (quy mô, thuật toán, chế độ vận hành hoặc chi phí).
+**Neo4j** is already part of this module. If Neo4j is already deployed and traversals meet SLOs, do not introduce a second graph database merely for a new vendor name. Decisions must rest on a measured gap (scale, algorithms, ops model, or cost).
 
-## 10. Analytical/columnar store: khi phải quét và tổng hợp nhiều chiều
+## 10. Analytical/Columnar Stores: When Multi-Dimensional Scans and Aggregations Dominate
 
-### 10.1. OLTP khác OLAP
+### 10.1. OLTP Differs from OLAP
 
-Truy vấn quản lý:
+Management query:
 
 ~~~text
-Tổng số đơn, doanh thu và tỷ lệ bảo hành theo:
-  tenant, vùng, tháng, danh mục, trạng thái
-trên dữ liệu 3 năm,
-được refresh mỗi 15 phút.
+Total orders, revenue, and warranty rate by:
+  tenant, region, month, category, status
+over 3 years of data,
+refreshed every 15 minutes.
 ~~~
 
-Một transactional store như MongoDB/SQL có thể tính aggregate, nhưng workload quét lượng lớn dữ liệu lịch sử, lọc theo nhiều chiều và cần chạy song song nhiều reports có thể phù hợp với **columnar analytical store** (ví dụ ClickHouse hoặc một data warehouse tương ứng).
+A transactional store like MongoDB/SQL can compute aggregates, yet workloads scanning vast historical datasets across many arbitrary dimensions and concurrent reports often fit a **columnar analytical store** (such as ClickHouse or an appropriate data warehouse).
 
-Thay vì tối ưu cập nhật một row theo khóa, columnar store thường tối ưu đọc một số cột của nhiều rows, nén và vectorized aggregate. Đánh đổi là write/update/delete/transaction semantics và freshness khác với OLTP.
+Instead of optimizing single-row keyed updates, columnar stores optimize reading a few columns across millions of rows using compression and vectorized execution. Trade-offs include different write/update/delete/transaction semantics and freshness compared to OLTP.
 
-### 10.2. Query shape minh họa
+### 10.2. Illustrative Query Shape
 
 ~~~sql
 SELECT
@@ -517,27 +517,27 @@ GROUP BY
 ORDER BY month_bucket, region;
 ~~~
 
-Đây là **SQL logic**, không bảo đảm chạy nguyên cú pháp trên mọi OLAP engine. Function date/time và partition/index strategy phải điều chỉnh theo sản phẩm. Nếu làm báo cáo theo tháng của khách hàng ở nhiều timezone, cần xác định rõ tháng theo UTC hay timezone của tenant.
+This is **logical SQL**, not guaranteed verbatim syntax across every OLAP engine. Adapt date functions and partition/index strategies to the target product. When reporting monthly figures across multi-timezone tenants, state explicitly whether months follow UTC or the tenant's local timezone.
 
-### 10.3. Dữ liệu muộn, correction và duplicate rows
+### 10.3. Late Data, Corrections, and Duplicate Rows
 
-Nếu một đơn `PAID` đã đóng góp doanh thu vào partition tháng 11 nhưng sau đó bị hoàn tiền, chiến lược cập nhật analytical fact cần nói rõ:
+If a `PAID` order contributed revenue to November's partition and was later refunded, the analytical fact strategy must clarify:
 
-- Dùng reversal event hay update fact?
-- Fact table được dedup bằng `(tenantId, orderId, revision)` như thế nào?
-- “Doanh thu theo ngày” đo thời điểm thanh toán hay thời điểm ingest?
-- Dashboard chấp nhận lag bao lâu?
-- Có đúng khi reprocess một Kafka partition hoặc replay toàn tháng không?
+- Reversal events vs updating existing fact rows?
+- How facts are deduplicated by `(tenantId, orderId, revision)`?
+- Does "daily revenue" group by payment timestamp or ingest timestamp?
+- How much dashboard lag is acceptable?
+- Does replaying a Kafka partition or reprocessing a whole month stay accurate?
 
-Không đánh giá warehouse chỉ bằng tốc độ `GROUP BY` khi correctness của aggregate chưa được xác minh. Một query nhanh trả tổng tiền sai vẫn là hệ không đạt SLO.
+Never evaluate a warehouse purely by `GROUP BY` speed without verifying aggregate correctness. A fast query returning wrong revenue still misses the SLO.
 
-## 11. Geospatial, object/archive và stream log: chọn đúng ranh giới
+## 11. Geospatial, Object/Archive, and Stream Logs: Pick the Right Boundary
 
-### 11.1. Geospatial cho truy vấn không gian
+### 11.1. Geospatial for Spatial Queries
 
-Truy vấn “thiết bị trong bán kính 3 km” khác hoàn toàn với query theo thiết bị ID. Spatial index/operator giúp tìm điểm gần, polygon containment, intersects, route hoặc đối tượng di chuyển.
+Asking for "devices within a 3 km radius" differs completely from querying by device ID. Spatial indexes and operators accelerate nearest-point, polygon containment, intersection, routing, and geofencing queries.
 
-Ví dụ **PostGIS** (SQL cụ thể của extension, không phải SQL chuẩn áp dụng mọi kho):
+**PostGIS** example (extension-specific SQL, not portable standard SQL):
 
 ~~~sql
 SELECT device_id
@@ -553,19 +553,19 @@ WHERE tenant_id = :tenant_id
 LIMIT :limit;
 ~~~
 
-Trong phép này, geography distance được đo theo mét theo semantics PostGIS; thứ tự `longitude, latitude` phải đúng. Muốn hiệu năng tốt cần index không gian phù hợp, kể cả index tương thích biểu thức/cast sử dụng. Không tự áp dụng khoảng cách Euclid của tọa độ kinh/vĩ độ như khoảng cách mét ở mọi vĩ độ.
+Here geography distance is measured in meters per PostGIS semantics; `(longitude, latitude)` argument order must be right. Performance requires matching spatial indexes, including expression/cast-compatible indexes. Never apply Euclidean distance over raw latitude/longitude degrees as if it measured meters at every latitude.
 
-**Vị trí là dữ liệu nhạy cảm:** precision, retention, cấp quyền, log và xóa dữ liệu phải có quy tắc rõ ràng. Nếu chỉ tra kho theo quận/huyện đã được chuẩn hóa, một field/index đơn giản có thể đủ; không cần GIS engine.
+**Location is sensitive data:** precision, retention, permissions, logging, and deletion need strict rules. If you only filter warehouses by normalized district/city codes, a standard field index suffices—no GIS engine needed.
 
-### 11.2. Object storage cho blob/backup không phải point query engine
+### 11.2. Object Storage for Blobs/Backups Is Not a Point-Query Engine
 
-Ảnh, file xuất báo cáo, backup, archive và data lake artifacts có thể đặt vào object storage với versioning/lifecycle policies. Nhưng `GET object by key` khác với `Query theo tenant và status`: metadata cần index/catalog trong một kho khác, hoặc batch scan/analytics được thiết kế rõ.
+Images, exported reports, backups, archives, and data-lake artifacts fit object storage with versioning and lifecycle rules. Yet `GET object by key` differs from `Query by tenant and status`: metadata needs an index/catalog in another store, or structured batch scans/analytics.
 
-Tránh lưu hàng triệu blob lớn vào document database chỉ để một API lấy theo ID nếu object storage + metadata lookup đáp ứng SLA tốt hơn. Ngược lại, không dùng object storage như kho duy nhất để sửa từng trường của một entity trong một transaction ngắn.
+Avoid storing millions of large blobs inside a document database just for ID-based downloads when object storage + metadata lookup meets SLAs better. Conversely, never treat object storage as the primary store for short transactional field updates.
 
-### 11.3. Stream/log store cho replay, không thay transactional read model
+### 11.3. Stream/Log Stores for Replay, Not Transactional Read Models
 
-Kafka hoặc một distributed event log có thể giữ event theo partition/offset và cho consumers phát lại. Nó phù hợp làm **đường thay đổi** đến search/time-series/warehouse:
+Kafka or a distributed event log preserves events by partition/offset for consumer replay. It fits well as the **change transport** feeding search, time-series, and warehouses:
 
 ~~~text
 Authoritative DB -> Outbox -> Event log
@@ -574,102 +574,102 @@ Authoritative DB -> Outbox -> Event log
                            -> Analytics facts
 ~~~
 
-Nhưng nếu API cần `GET /orders/O-108` tức thời theo ID, một event log thường không phải nơi trực tiếp thực hiện point lookup ngẫu nhiên; cần một materialized view hoặc nguồn dữ liệu hiện hành. Retention/compaction của log cũng quyết định liệu có thể rebuild toàn bộ projection sau 6 tháng hay không.
+If an API needs instant `GET /orders/O-108` by ID, an event log is rarely suitable for random point lookups; pair it with a materialized view or the authoritative store. Log retention/compaction also dictates whether projections can still be rebuilt from scratch 6 months later.
 
-## 12. Chọn ứng viên qua tiêu chí bắt buộc trước khi chấm điểm
+## 12. Filter Candidates via Hard Gates Before Weighted Scoring
 
-### 12.1. “Hard gate” khác “weighted preference”
+### 12.1. "Hard Gates" Differ from "Weighted Preferences"
 
-Một ứng viên không đạt những điều kiện bắt buộc thì **không được chọn** chỉ vì hiệu năng cao hoặc chi phí rẻ:
+A candidate failing mandatory requirements **must not be selected** merely for high speed or low price:
 
-| Hard gate | Ví dụ kiểm chứng | Nếu không đạt |
+| Hard Gate | Verification Example | If Unmet |
 |---|---|---|
-| Phân quyền | Query không bao giờ trả dữ liệu ngoài tenant/role | Loại cho đến khi sửa được |
-| Tính đúng | Ghi, xóa, replay không làm mất/cộng đôi nghiệp vụ | Loại hoặc thay semantics dữ liệu |
-| Compliance | Data residency, retention, audit, deletion phù hợp | Loại hoặc đổi triển khai |
-| SLO cốt lõi | p95/p99, error rate, freshness đạt mục tiêu | Không chọn theo kỳ vọng chưa đo |
-| Recovery | Có thể restore/rebuild trong RTO/RPO được chấp thuận | Chưa đủ điều kiện production |
-| Tính khả thi | Kỹ năng, license, quyền, budget và hạ tầng có thật | Không thể vận hành bền vững |
+| Authorization | Queries never return records outside tenant/role | Disqualify until fixed |
+| Correctness | Writes, deletes, replays never drop or double-count | Disqualify or adjust semantics |
+| Compliance | Data residency, retention, audits, deletion supported | Disqualify or change topology |
+| Core SLOs | p95/p99, error rate, freshness meet targets | Never select on unmeasured hopes |
+| Recovery | Restores/rebuilds complete within RTO/RPO | Not production-ready |
+| Feasibility | Real team skills, licenses, permissions, budget, infra | Unsustainable operationally |
 
-**Sau khi vượt hard gates**, dùng weighted score để so ưu tiên. Nếu một giải pháp không thể hỗ trợ strongly consistent read bắt buộc trong nghiệp vụ cấp quyền, điểm throughput cao không làm nó chấp nhận được.
+**Only after clearing hard gates** use weighted scoring to rank preferences. If a business authorization flow strictly requires strong reads that a candidate cannot provide, high throughput cannot make it acceptable.
 
-### 12.2. Một ma trận trọng số minh họa
+### 12.2. Illustrative Weighted Matrix
 
-Ví dụ một hệ tìm kiếm ticket chấp nhận eventual consistency:
+Example for a ticket search system permitting eventual consistency:
 
-| Tiêu chí | Trọng số | Giữ MongoDB + index | Search store chuyên dụng |
+| Criterion | Weight | Keep MongoDB + Indexes | Dedicated Search Store |
 |---|---:|---:|---:|
-| Latency dưới tải thực | 25% | 3/5 | 5/5 |
-| Chất lượng relevance | 25% | 2/5 | 5/5 |
+| Latency under real load | 25% | 3/5 | 5/5 |
+| Relevance quality | 25% | 2/5 | 5/5 |
 | Freshness, correctness | 20% | 5/5 | 3/5 |
-| TCO 12 tháng | 20% | 5/5 | 2/5 |
-| Vận hành/khôi phục | 10% | 5/5 | 2/5 |
-| **Tổng điểm giả định** | **100%** | **3,75/5** | **3,70/5** |
+| 12-month TCO | 20% | 5/5 | 2/5 |
+| Ops / recovery | 10% | 5/5 | 2/5 |
+| **Hypothetical Total** | **100%** | **3.75/5** | **3.70/5** |
 
-Đây là **điểm ví dụ do người học cho**, không phải benchmark thực tế hay nhận xét mặc định về hai sản phẩm. Dù điểm tổng xấp xỉ nhau, nếu yêu cầu relevance tối thiểu là 0,8 và baseline MongoDB chỉ đạt 0,6, baseline có thể bị loại bởi **hard gate**. Ngược lại, nếu không có bộ đánh giá relevance và người dùng chỉ tìm exact ticket ID, điểm “search 5/5” là võ đoán.
+These are **hypothetical learner-assigned scores**, not real benchmarks or blanket product ratings. Even with nearly tied totals, if minimum required relevance is 0.8 and MongoDB baseline hits 0.6, the baseline fails a **hard gate**. Conversely, without a relevance test set and if users only search exact ticket IDs, scoring "search 5/5" is arbitrary.
 
-### 12.3. Lý do ưu tiên phương án đơn giản
+### 12.3. Why Simplicity Wins by Default
 
-Một kho thứ hai thêm:
+A second store adds:
 
 ~~~text
 One source of truth
-    + một projection pipeline
-    + một read endpoint/SDK
-    + một schema và migration process
-    + thêm credentials/network/monitoring
-    + backup/rebuild/recovery process
-    + reconciliation/lag semantics
+    + a projection pipeline
+    + a read endpoint/SDK
+    + a schema and migration process
+    + extra credentials/networking/monitoring
+    + backup/rebuild/recovery processes
+    + reconciliation and lag semantics
 ~~~
 
-Nếu lợi ích chỉ là giảm p95 từ 78 ms xuống 55 ms trong khi SLO là 200 ms và workload đang ổn định, quyết định hợp lý thường là **giữ kiến trúc hiện tại** và theo dõi xu hướng tăng trưởng, trừ khi có lý do khác được đo. Không biến mọi cải thiện benchmark thành ưu tiên triển khai.
+If the only benefit is trimming p95 from 78 ms to 55 ms against a 200 ms SLO on a stable workload, the sensible choice is **keeping the existing architecture** and watching growth trends unless measured reasons say otherwise. Never turn every microbenchmark win into a rollout mandate.
 
-## 13. Thiết kế benchmark công bằng và có thể lặp lại
+## 13. Designing Fair, Reproducible Benchmarks
 
-### 13.1. Benchmark có hai mục tiêu
+### 13.1. Benchmarks Serve Two Goals
 
-**Mục tiêu A: chứng minh nhu cầu.** Kho hiện có có thật sự không đạt access pattern khi đã dùng đúng index, schema và query plan không?
+**Goal A: prove the need.** Does the current store truly fail the access pattern even with proper indexes, schema, and query plans?
 
-**Mục tiêu B: chứng minh phương án.** Kho chuyên dụng có đạt ngưỡng thành công khi gồm cả ingestion, data volume, query, security filter và replication/failure behavior không?
+**Goal B: prove the candidate.** Does the specialized store hit targets across ingestion, data volume, queries, security filters, and failure/replication modes?
 
-Để công bằng, không so “MongoDB chưa có index” với “search engine đã tối ưu index” rồi kết luận giải pháp nào tốt hơn. Cần so một baseline **đã được tối ưu hợp lý** với ứng viên dùng nguồn lực và mức correctness tương đương.
+To be fair, never pit "unindexed MongoDB" against "fully tuned search engine" to declare a winner. Compare a **reasonably optimized baseline** against a candidate given comparable resources and correctness guarantees.
 
-### 13.2. Dữ liệu thử nghiệm phải giống phân phối thật
+### 13.2. Test Data Must Match Real Distributions
 
-Yêu cầu tối thiểu:
+Minimum requirements:
 
-1. Số entities, documents, events và relationships gần mức production hiện tại **và mục tiêu 12 tháng**.
-2. Kích thước item/field/embedding đa dạng: p50, p95, p99, không chỉ bản ghi bé.
-3. Dữ liệu **skewed**: tenant lớn, hot keys, series có cardinality cao, supernode.
-4. Tỷ lệ insert/update/delete và data churn thật.
-5. Phân phối thời gian truy cập: 90% dữ liệu gần đây hay truy vấn lịch sử 3 năm?
-6. Lượng dữ liệu đã xóa/TTL, index segment/compaction và background maintenance.
-7. Nhóm truy vấn rare/expensive để tránh “average workload” che những query gây quá tải.
-8. Trường hợp Unicode, tiếng Việt, timezone, null/missing/legacy schema.
-9. Tenant authorization/metadata filters được bật, không đo query trần rồi giả định áp ACL miễn phí.
+1. Entity, document, event, and relationship counts matching current production **plus 12-month growth**.
+2. Realistic item/field/embedding size spread (p50, p95, p99), not tiny uniform rows.
+3. **Skewed** data: whale tenants, hot keys, high-cardinality series, supernodes.
+4. Realistic insert/update/delete churn.
+5. Temporal access distribution: 90% recent data vs 3-year historical scans?
+6. Deleted/TTL records, index segments/compaction, and background maintenance.
+7. Rare/expensive query cohorts so averages don't hide overload triggers.
+8. Unicode, Vietnamese diacritics, timezones, nulls, missing fields, legacy schemas.
+9. Tenant auth/metadata filters enabled—never benchmark unfiltered queries assuming ACLs are free.
 
-Nếu dữ liệu thật nhạy cảm, dùng dữ liệu tổng hợp giữ **thống kê phân phối** hoặc một tập đã được khử nhận dạng đúng policy. Không sao production PII vào sandbox thử nghiệm vì tiện.
+If real data is sensitive, synthesize datasets preserving **statistical distributions** or de-identify properly per policy. Never copy production PII into sandboxes for convenience.
 
-### 13.3. Ma trận tải nên có
+### 13.3. Load Test Matrix
 
-| Pha | Tải | Điều cần quan sát |
+| Phase | Load | What to Observe |
 |---|---|---|
-| Warm-up | Tốc độ thấp, index/cache warm | Khởi tạo connection, query compilation |
-| Steady | QPS/ingestion trung bình | p50/p95/p99, CPU, RAM, read/write costs |
-| Burst | 3–5 lần steady trong thời gian ngắn | Queue, throttle, backpressure, recovery |
-| Mixed read/write | Queries và updates cùng lúc | Write amplification, refresh lag, lock contention |
-| Cold cache | Restart hoặc cold data theo quy trình test | Tail latency khi không có cache lợi thế |
-| Large range | Time window hoặc graph depth lớn | Query explosion, memory và timeouts |
-| Partial failure | Một node/zone chậm, mất mạng có kiểm soát | Failover, availability, duplicate/replay |
-| Data aging | TTL/retention/compaction/index rebuild | Tác động lên chi phí và latency dài hạn |
+| Warm-up | Low rate, warming caches/indexes | Connection setup, query compilation |
+| Steady | Average QPS/ingestion | p50/p95/p99, CPU, RAM, read/write cost |
+| Burst | 3–5× steady for short window | Queues, throttling, backpressure, recovery |
+| Mixed read/write | Concurrent queries and updates | Write amplification, refresh lag, contention |
+| Cold cache | Restarts or cold reads per test plan | Tail latency without cache hits |
+| Large range | Wide time windows or deep graph hops | Query explosion, memory, and timeouts |
+| Partial failure | Slow node/zone, controlled network drop | Failover, availability, duplicates/replays |
+| Data aging | TTL/retention/compaction/index rebuilds | Long-term cost and latency drift |
 
-Giá trị burst 3–5 lần chỉ là **kịch bản tham khảo**; phải điều chỉnh theo traffic đo được. Không gây lỗi phá hủy trên production để làm benchmark bài học.
+A 3–5× burst is an **illustrative scenario**; calibrate to observed traffic. Never break production clusters to run lesson benchmarks.
 
-### 13.4. Tránh benchmark có “tải đóng” che hệ quá tải
+### 13.4. Avoid Closed-Loop Benchmarks That Hide Overload
 
-Nếu chỉ dùng 50 threads, mỗi thread gửi yêu cầu mới sau khi request cũ hoàn tất, khi server chậm dần, **tốc độ phát request giảm theo**; benchmark có thể bỏ qua queueing và coordinated omission. Nếu production nhận request từ người dùng với tốc độ gần độc lập response time, cần thử mô hình arrival rate/open-loop hoặc correction phù hợp, giám sát cả rejected requests và queue delay.
+Using 50 worker threads that each wait for one response before sending the next slows **request arrival rate** as the server degrades, masking queueing and coordinated omission. When real users arrive independently of response times, use open-loop arrival rates or appropriate correction, tracking rejected requests and queue wait times.
 
-Khi báo cáo, ghi:
+Reports must include:
 
 ~~~text
 Workload:
@@ -684,7 +684,7 @@ Results:
     p50/p95/p99 end-to-end latency
     throughput, error/throttle rate
     freshness (p95/p99)
-    quality metrics nếu search/vector
+    quality metrics if search/vector
     storage and cost estimates
 
 Reproducibility:
@@ -692,26 +692,26 @@ Reproducibility:
     timestamp/duration, configuration versions
 ~~~
 
-Không chỉ báo một con số “queries/second” mà không nói query mix, caching và error rate.
+Never report a bare "queries/second" number without query mix, caching state, and error rates.
 
-### 13.5. Một bảng kết quả **giả định** để luyện ra quyết định
+### 13.5. **Hypothetical** Results Table for Decision Practice
 
-Giả sử yêu cầu tìm ticket có SLO p95 ≤ 250 ms, `NDCG@10 ≥ 0,80`, freshness p99 ≤ 20 giây:
+Suppose ticket search requires `p95 ≤ 250 ms`, `NDCG@10 ≥ 0.80`, and `freshness p99 ≤ 20s`:
 
-| Phương án | Search p95 | NDCG@10 | Freshness p99 | Chi phí tương đối |
+| Option | Search p95 | NDCG@10 | Freshness p99 | Relative Cost |
 |---|---:|---:|---:|---:|
-| MongoDB + tối ưu index/aggregation | 310 ms | 0,68 | Không cần projection | 1,0× |
-| Search store riêng, pipeline v1 | 115 ms | 0,86 | 9 giây | 1,7× |
-| Vector-only ANN | 145 ms | 0,75 | 35 giây | 2,3× |
-| Hybrid lexical+vector | 190 ms | 0,89 | 12 giây | 2,8× |
+| MongoDB + tuned index/aggregation | 310 ms | 0.68 | No projection needed | 1.0× |
+| Dedicated search store, pipeline v1 | 115 ms | 0.86 | 9 seconds | 1.7× |
+| Vector-only ANN | 145 ms | 0.75 | 35 seconds | 2.3× |
+| Hybrid lexical+vector | 190 ms | 0.89 | 12 seconds | 2.8× |
 
-**Tất cả số liệu trong bảng là ví dụ giả định, không phải số đo từ hệ thống hay công bố của nhà sản xuất.** Theo các ngưỡng giả định, search store riêng đáp ứng các hard gates và có chi phí thấp hơn hybrid. Hybrid có quality cao hơn, nhưng phải kiểm tra giá trị tăng thêm `0,03 NDCG` có đáng chi phí tăng từ 1,7× lên 2,8× không.
+**All numbers in this table are hypothetical examples, not real measurements or vendor claims.** Under these hypothetical thresholds, the dedicated search store clears every hard gate at lower cost than hybrid. Hybrid scores higher quality, so ask whether an extra `0.03 NDCG` justifies jumping cost from `1.7×` to `2.8×`.
 
-Nếu SLA thay đổi thành “mỗi request sau ghi phải thấy ngay trạng thái mới”, những phương án dựa trên projection eventual có thể cần fallback/read barrier hoặc bị loại.
+If the SLA later changes to "every write must appear immediately on the next read", eventual-projection candidates may require read barriers/fallbacks or be disqualified.
 
-## 14. Tính tổng chi phí sở hữu (TCO) thay vì chỉ giá mỗi GB
+## 14. Calculate Total Cost of Ownership (TCO) Instead of $/GB Alone
 
-### 14.1. Một công thức có thể kiểm toán
+### 14.1. An Auditable Formula
 
 ~~~text
 TCO_12_months =
@@ -728,27 +728,27 @@ TCO_12_months =
   + cost of degraded operation/incident risk
 ~~~
 
-Tránh double count: một báo giá managed service có thể đã bao gồm backup/support ở một mức nào đó. Cần cùng baseline định nghĩa để so các phương án.
+Avoid double-counting: a managed service quote may bundle some backups or support. Establish one baseline definition across all candidates.
 
-### 14.2. Ví dụ cost theo truy vấn
+### 14.2. Example Cost per Query
 
-Nếu một kiến trúc tốn **1.200 USD/tháng** toàn bộ chi phí vận hành quy đổi, xử lý **12 triệu queries/tháng**:
+Suppose an architecture costs **\$1,200/month** fully loaded and handles **12 million queries/month**:
 
 ~~~text
-Cost per 1.000 queries =
-  (1.200 USD / 12.000.000) × 1.000
-  = 0,10 USD / 1.000 queries
+Cost per 1,000 queries =
+  (1,200 USD / 12,000,000) × 1,000
+  = 0.10 USD / 1,000 queries
 ~~~
 
-Đây là phép tính **minh họa**, không phải giá AWS, Azure, Elastic hay vendor nào. Một sản phẩm có ít queries/tháng nhưng vẫn phải duy trì cluster/replicas tối thiểu sẽ có cost per query rất khác.
+This is an **illustrative calculation**, not AWS, Azure, Elastic, or any vendor's pricing. Low-QPS apps maintaining minimum cluster/replica baselines see vastly different per-query unit costs.
 
-Với vector search, cần tính thêm chi phí tạo embeddings cho documents mới và khi **đổi embedding model cho cả corpus**, không chỉ phí của ANN query. Với search, chi phí reindex có thể tăng gấp đôi footprint tạm thời khi v1 và v2 cùng tồn tại. Với OLAP, cần tính cả pipeline ETL/CDC và lưu trữ raw/curated.
+For vector search, factor in embedding generation for new docs and **model-upgrade corpus re-embedding**, not just ANN query compute. For search, reindexing can temporarily double storage while v1 and v2 coexist. For OLAP, include ETL/CDC pipelines and raw/curated storage.
 
-### 14.3. Data duplication tạo amplification và nghĩa vụ xóa
+### 14.3. Data Duplication Creates Amplification and Erasure Obligations
 
 ~~~mermaid
 flowchart TD
-    SRC["Nguồn nghiệp vụ: 1 entity"]
+    SRC["Business source: 1 entity"]
     A["Search projection"]
     B["Vector projection"]
     C["Analytics facts"]
@@ -761,24 +761,24 @@ flowchart TD
     SRC --> E
 ~~~
 
-Mỗi projection có thể lưu bản sao một phần thông tin. Khi người dùng yêu cầu xóa dữ liệu theo chính sách, phải có quy trình xóa/ẩn danh/retention trên **tất cả nơi lưu liên quan**, bao gồm snapshots/archives trong phạm vi nghĩa vụ và quy định.
+Each projection holds a partial copy. When users invoke data-deletion policies, erasure/anonymization/retention must span **every copy**, including snapshots and archives within regulatory scope.
 
-Đừng tính chi phí chỉ lúc triển khai v1; chi phí tương lai của reindex, disaster recovery, data deletion và đội trực hệ thống có thể lớn hơn phần tăng tốc truy vấn.
+Never budget only for Day 1 v1 rollout; ongoing reindex, disaster recovery, data erasure, and on-call labor often outweigh query speedup savings.
 
-### 14.4. Một phương án tốt có thể được chọn theo tổng rủi ro thấp hơn
+### 14.4. Lower Total Risk Can Drive the Better Choice
 
-Nếu cả một kho chuyên dụng được self-host và một managed service đều đáp ứng SLO, hãy đánh giá:
+If both self-hosted and managed options meet SLOs, weigh:
 
-- Đội đang có năng lực vận hành cluster/shards/backup/security không?
-- Managed service có hỗ trợ data residency, encryption, IAM, audit như yêu cầu không?
-- Chi phí vendor lock-in, export formats và migration path khi tăng trưởng là gì?
-- Có cách kiểm thử failover, nâng cấp major version và khôi phục index không?
+- Does the team have skills to run clusters, shards, backups, and security?
+- Does the managed service support required data residency, encryption, IAM, and audits?
+- What are vendor lock-in costs, export formats, and growth migration paths?
+- Can failovers, major upgrades, and index restores be tested?
 
-Không kết luận “managed luôn rẻ hơn” hoặc “self-host luôn kiểm soát tốt hơn” mà không tính nguồn lực tổ chức và các nghĩa vụ vận hành thực tế.
+Never conclude "managed is always cheaper" or "self-hosted always gives more control" without accounting for real team capacity and operational duties.
 
-## 15. Architecture Decision Record (ADR): mẫu có thể review
+## 15. Architecture Decision Record (ADR): Reviewable Template
 
-### 15.1. Cấu trúc đề xuất
+### 15.1. Suggested Structure
 
 ~~~text
 ADR-026: Dedicated Search Read Model for Support Tickets
@@ -817,25 +817,25 @@ Revisit triggers:
     QPS, cost, model quality, breach of freshness SLO.
 ~~~
 
-ADR là tài liệu **quyết định theo thời điểm**, không phải tờ quảng cáo kho dữ liệu. Cần ghi cả phương án bị loại và lý do, để sau 12 tháng người khác biết điều kiện nào khiến quyết định phải xem lại.
+An ADR is a **point-in-time engineering decision**, not a database brochure. Document rejected options and rationales so future teams know when assumptions no longer hold.
 
-### 15.2. Ví dụ điều kiện go/no-go
+### 15.2. Example Go/No-Go Criteria
 
-Chỉ chấp nhận kho search mới nếu:
+Approve the new search store only if:
 
-- p95 của 95% truy vấn sản phẩm đạt ≤ 250 ms tại 200 QPS với workload đại diện.
-- Tỷ lệ lỗi dưới ngưỡng SLO và p99 freshness dưới 20 giây.
-- NDCG@10 cải thiện đủ theo bộ dữ liệu đánh giá.
-- Tenant isolation và quyền tài liệu vượt toàn bộ security tests.
-- Có thể rebuild 100% projection trong mục tiêu RTO, kể cả DELETE/revisions và CDC.
-- Monthly TCO nằm trong ngân sách đã duyệt; có owner on-call và runbook.
-- Có rollback nếu mapping/index migration làm giảm relevance.
+- 95% of product queries achieve `p95 ≤ 250 ms` at `200 QPS` on representative workloads.
+- Error rate stays within SLO and p99 freshness stays under 20 seconds.
+- NDCG@10 meets improvement target on the evaluation corpus.
+- Tenant isolation and document ACLs pass all security tests.
+- 100% of the projection can rebuild within RTO, including DELETEs, revisions, and CDC.
+- Monthly TCO fits approved budget, with assigned on-call owners and runbooks.
+- Rollback exists if mapping/index migrations regress relevance.
 
-Điều kiện phải được **đo/đánh giá**, không chỉ viết rồi coi như đã hoàn tất. Khi một hard gate thất bại, kết quả đúng là **NO-GO hoặc giảm phạm vi**, dù demo đẹp.
+Every gate must be **measured/verified**, never checked off on paper. Failing a hard gate means **NO-GO or narrower scope**, regardless of how slick a demo looked.
 
-## 16. Ranh giới kiến trúc: một nguồn dữ liệu, nhiều read models
+## 16. Architectural Boundaries: One Source of Truth, Multiple Read Models
 
-### 16.1. Không biến tất cả projections thành nguồn chân lý
+### 16.1. Never Turn Every Projection into a Source of Truth
 
 ~~~mermaid
 flowchart LR
@@ -861,11 +861,11 @@ flowchart LR
     R -.-> DB
 ~~~
 
-Ở đây `source of truth` là một **khái niệm miền nghiệp vụ**: mỗi aggregate/field có nơi quyết định cuối cùng. Nó không nhất thiết là một database duy nhất cho toàn doanh nghiệp, nhưng không được có **hai nơi cùng tự cho mình quyền quyết định cùng trạng thái** mà không có conflict protocol.
+Here `source of truth` is a **domain concept**: each aggregate or field has one authoritative owner. That does not mean one single database across an entire enterprise, yet **two stores must never independently claim write authority over the same state** without a conflict protocol.
 
-### 16.2. Dùng version và checkpoint để kiểm soát projection
+### 16.2. Control Projections with Versions and Checkpoints
 
-Một event:
+An event:
 
 ~~~json
 {
@@ -880,20 +880,20 @@ Một event:
 }
 ~~~
 
-Consumer cần bảo đảm:
+Consumers must guarantee:
 
-- **Stable document/series key** từ `tenantId+aggregateId`, không tạo ID ngẫu nhiên mỗi retry.
-- **Idempotency** khi event được giao lại.
-- Không để sự kiện `revision=50` ghi đè projection revision 51.
-- Với DELETE, retention/tombstone và rebuild không làm dữ liệu bị “hồi sinh”.
-- Checkpoint chỉ được commit sau khi projection đã xử lý thành công hoặc lỗi vĩnh viễn đã được giải quyết theo policy.
-- Lag phải đo và phản ánh vào API/read contract khi cần.
+- **Stable document/series keys** derived from `tenantId+aggregateId`, never random IDs per retry.
+- **Idempotency** on redelivered events.
+- `revision=50` never overwrites projection revision 51.
+- For DELETEs, retention/tombstones and rebuilds never resurrect purged items.
+- Checkpoints commit only after projection writes succeed or permanent errors are triaged per policy.
+- Lag is measured and exposed in read contracts when relevant.
 
-Không chỉ dựa vào thứ tự nhận message ở Java: multi-threading, retries, bulk writes và reindex có thể làm phiên bản cũ hoàn thành muộn hơn.
+Never rely solely on Java message arrival order: multithreading, retries, bulk writes, and reindexing all allow older revisions to finish later.
 
-### 16.3. At-least-once thường thực tế hơn “exactly-once mọi nơi”
+### 16.3. At-Least-Once Is Usually More Practical Than "Exactly-Once Everywhere"
 
-Trong chuỗi:
+In the chain:
 
 ~~~text
 Commit source DB
@@ -902,13 +902,13 @@ Commit source DB
   -> commit broker offset
 ~~~
 
-Nếu consumer cập nhật store rồi process chết trước khi commit offset, event có thể được phát lại. Đây là hành vi bình thường của at-least-once; bản cập nhật projection phải chịu được.
+If a consumer updates the store and crashes before committing the offset, the event redelivers. This is normal at-least-once behavior; projection updates must tolerate it.
 
-Một cách mạnh là sử dụng **full-state snapshot** có `sourceRevision` và conditional/version-aware update cho document. Với delta/counter events, phải bảo vệ duplicate bằng event ID ledger hoặc giao thức fold riêng; nếu đơn giản tăng một counter khi nhận event, replay có thể làm cộng hai lần.
+A strong pattern sends **full-state snapshots** carrying `sourceRevision` with conditional/version-aware document updates. For delta/counter events, guard duplicates using an event-ID ledger or explicit fold protocol; incrementing a counter per incoming message double-counts on replay.
 
-### 16.4. Không có transaction nguyên tử xuyên tất cả stores
+### 16.4. No Atomic Transaction Spans All Stores
 
-Một thao tác “tạo ticket” ghi thành công MongoDB không đồng nghĩa search index, vector embedding và analytics fact đều có mặt ngay:
+A successful "create ticket" write in MongoDB does not mean search indexes, vector embeddings, and analytics facts exist immediately:
 
 ~~~text
 MongoDB commit rev 51      -> succeeded
@@ -917,13 +917,13 @@ Vector projection rev 50   -> lag 40 seconds
 Analytics daily fact       -> batch next 15 minutes
 ~~~
 
-Đây có thể là kiến trúc hợp lệ nếu SLO/UX nói rõ. Nếu một hành động nghiệp vụ **không thể chấp nhận** delay này (ví dụ kiểm tra quyền truy cập), phải thực hiện ở authoritative store hoặc thiết kế cơ chế đồng bộ/transaction khác phù hợp, **không lấy search/vector projection làm trọng tài**.
+This is an acceptable architecture when SLOs and UX account for it. If an action **cannot tolerate** this lag (such as access checks), query the authoritative store or design a synchronous path—**never use search/vector projections as authorization arbiters**.
 
-## 17. Java: thiết kế cổng truy cập theo nhu cầu, không rải tên vendor trong nghiệp vụ
+## 17. Java: Design Ports Around Needs, Not Vendor Names in Business Logic
 
-### 17.1. Một service có thể dùng nhiều read ports
+### 17.1. A Service Can Depend on Multiple Read Ports
 
-Thay vì để controller gọi MongoDB, Redis, search engine và vector client tùy ý:
+Instead of controllers calling MongoDB, Redis, search engines, and vector clients directly:
 
 ~~~java
 import java.time.Instant;
@@ -966,9 +966,9 @@ public interface TicketSearchPort {
 }
 ~~~
 
-Trong dự án Java thật, mỗi `public` top-level class/record/interface nên nằm trong file riêng đúng quy tắc Java; khối trên đặt cạnh nhau **để trình bày hợp đồng**. `AuthenticatedContext` phải được tạo từ authentication/authorization layer và kiểm tra ở adapter, **không lấy tenantId do người dùng tự truyền rồi tin tưởng**.
+In a real Java project, each `public` top-level class/record/interface belongs in its own file per Java rules; they are grouped above **to present the contract**. `AuthenticatedContext` must come from authentication/authorization layers and be enforced in adapters—**never trust a user-supplied `tenantId`**.
 
-Controller hoặc application service chọn cổng theo **ý nghĩa truy vấn**:
+Controllers or application services pick ports by **query semantics**:
 
 ~~~java
 import java.util.List;
@@ -1014,16 +1014,16 @@ public final class TicketReadService {
 }
 ~~~
 
-Điểm quan trọng:
+Key takeaways:
 
-- `getCurrentTicket` gọi nguồn có thẩm quyền khi business contract cần trạng thái hiện hành; không lấy hit từ search index làm bằng chứng ticket có/không tồn tại.
-- `searchTickets` dùng read projection tối ưu relevance/filters, có giới hạn số kết quả và validated query. Adapter vẫn phải kiểm tra quyền tài liệu.
-- Thay Elasticsearch bằng công nghệ search khác chỉ ảnh hưởng adapter nếu **semantics** của `TicketSearchPort` vẫn giữ nguyên. Port không che giấu những khác biệt bắt buộc như freshness/approximation/partial results.
-- Controller không được phép “fallback qua Redis/Cassandra” một cách tùy tiện chỉ vì adapter search gặp timeout. Một lookup theo khóa không thay thế được full-text ranking; fallback phải có **nghĩa tương đương đã được kiểm thử** hoặc phải trả lỗi/degraded mode rõ ràng.
+- `getCurrentTicket` calls the authoritative source when business contracts require current state; never use a search-index miss as proof a ticket does not exist.
+- `searchTickets` targets a read projection optimized for relevance/filtering, with bounded hit counts and validated queries. Adapters still verify document permissions.
+- Swapping Elasticsearch for another search engine impacts only the adapter as long as `TicketSearchPort` **semantics** hold. Ports never disguise mandatory differences like freshness, approximation, or partial results.
+- Controllers must never arbitrarily "fall back to Redis/Cassandra" when the search adapter times out. Key lookups do not replace full-text ranking; fallbacks must carry **tested semantic equivalence** or return explicit error/degraded responses.
 
-### 17.2. Port phải bộc lộ các bảo đảm dữ liệu quan trọng
+### 17.2. Ports Must Expose Critical Data Guarantees
 
-Đừng định nghĩa mỗi port chỉ có `List<T> query(String)` rồi giấu mọi khác biệt. Một contract thực tế nên mô tả:
+Never reduce every port to `List<T> query(String)` hiding all differences. Practical contracts state:
 
 ~~~text
 TicketSearchPort:
@@ -1041,25 +1041,25 @@ TicketSourcePort:
   stronger read consistency options when required
 ~~~
 
-Nếu user vừa sửa ticket cần thấy status mới nhưng vẫn muốn full-text search, một số UI có thể **overlay state mới** từ response của write lên kết quả tạm thời hoặc hiển thị “đang cập nhật chỉ mục”. Không gọi đó là strongly consistent global search.
+If a user just edited a ticket and needs to see the updated status inside full-text search, UIs can **overlay the newly returned state** onto temporary results or indicate "updating index". Never call that strongly consistent global search.
 
-### 17.3. Lifecycle Java client phải khớp phạm vi
+### 17.3. Java Client Lifecycles Must Match Scope
 
-Các adapter có thể dùng:
+Adapters typically manage:
 
-- MongoDB `MongoClient` dùng chung trong ứng dụng và đóng khi shutdown.
-- Redis/Jedis hoặc Lettuce với quy tắc thread safety/pool đúng thư viện.
-- Cassandra `CqlSession` dùng chung theo configuration, prepared statements, timeout.
-- Neo4j `Driver` dùng chung, `Session` ngắn hạn cho mỗi operation.
-- Search/vector/TSDB clients và HTTP pools dùng chung theo SDK, không tạo mới mỗi query.
+- Shared application-wide MongoDB `MongoClient`, closed at shutdown.
+- Redis/Jedis or Lettuce following library-specific thread-safety and pooling rules.
+- Shared Cassandra `CqlSession` with configured prepared statements and timeouts.
+- Shared Neo4j `Driver`, opening short-lived `Session`s per operation.
+- Shared search/vector/TSDB clients and HTTP pools per SDK, never created per query.
 
-**Không suy rằng mọi đối tượng SDK đều thread-safe** vì driver gốc dùng chung được. Session, cursor, transaction và mutable request builder có quy tắc khác; xác minh theo library/version và giữ phạm vi ngắn.
+**Never assume every SDK object is thread-safe** merely because the top-level driver is shared. Sessions, cursors, transactions, and mutable request builders have stricter rules; check library/version docs and keep scopes short.
 
-## 18. Java: đo thời gian truy vấn và dữ liệu trả về
+## 18. Java: Measuring Query Latency and Returned Payloads
 
-### 18.1. Một bộ đo tối giản có thể cắm Metrics backend
+### 18.1. Minimal Instrumentation Pluggable into Any Metrics Backend
 
-Để tránh phụ thuộc vào thư viện monitoring cụ thể trong bài, định nghĩa một interface:
+To stay independent of specific monitoring libraries in this lesson, define an interface:
 
 ~~~java
 public interface QueryMetrics {
@@ -1071,7 +1071,7 @@ public interface QueryMetrics {
 }
 ~~~
 
-Wrapper dùng `System.nanoTime()`, đo cả đường ném exception:
+Wrapper using `System.nanoTime()`, measuring exception paths as well:
 
 ~~~java
 import java.util.Objects;
@@ -1106,7 +1106,7 @@ public final class ObservedQueryRunner {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 List<TicketHit> hits = observed.run(
@@ -1114,13 +1114,13 @@ List<TicketHit> hits = observed.run(
         () -> searchPort.search(context, query));
 ~~~
 
-**Giới hạn kỹ thuật của ví dụ:** Wrapper chỉ đo **độ trễ của supplier đồng bộ**. Nếu supplier trả `CompletableFuture`/`Publisher`, thời gian đo sẽ dừng trước khi kết quả thực sự hoàn tất. Với async/reactive, phải ghi metric ở callback completion/cancellation của pipeline, không gói mỗi lời gọi tạo future.
+**Technical caveat:** This wrapper measures only **synchronous supplier duration**. If `query` returns a `CompletableFuture` or `Publisher`, the timer stops before the work actually finishes. For async/reactive flows, record metrics on pipeline completion/cancellation callbacks rather than around future creation.
 
-Production cần histogram/summary aggregation, timeout, rate limits và tracing. Nên dùng Micrometer/OpenTelemetry hoặc hệ tương đương; không tự gom hàng triệu `elapsedNanos` vào Java `List` để tính percentile trong request thread.
+Production needs histogram/summary aggregation, timeouts, rate limits, and tracing. Use Micrometer/OpenTelemetry or equivalent—never collect millions of `elapsedNanos` in a Java `List` to compute percentiles on request threads.
 
-### 18.2. Metric labels phải hữu hạn
+### 18.2. Metric Labels Must Be Bounded
 
-Đúng:
+Right:
 
 ~~~text
 operation=ticket_search
@@ -1130,17 +1130,17 @@ query_class=keyword/hybrid/semantic
 tenant_tier=small/medium/large
 ~~~
 
-Sai:
+Wrong:
 
 ~~~text
-label=query_text="thông tin khách hàng A..."
+label=query_text="customer A info..."
 label=order_id="O-108"
 label=embedding_vector="[0.1,0.3,...]"
 ~~~
 
-Raw query, document IDs và vector có thể gây cardinality rất cao, lộ PII hoặc secrets. Giữ operation names theo allowlist, tránh để caller đưa một chuỗi tùy ý làm tag.
+Raw queries, document IDs, and vectors explode cardinality and leak PII or secrets. Keep operation names allowlisted; never let callers inject arbitrary tag strings.
 
-### 18.3. Độ trễ ở tầng nào cần đo?
+### 18.3. At Which Layer Must Latency Be Measured?
 
 ~~~text
 HTTP request
@@ -1154,11 +1154,11 @@ HTTP request
   HTTP response
 ~~~
 
-Database `took=40ms` không có nghĩa API p95=40 ms; network, connection pool wait, embeddings và rerank có thể chiếm phần lớn. Nếu API p95=300 ms với store execution p95=50 ms, đầu tư store mới có thể không giải quyết nút thắt.
+A database reporting `took=40ms` does not mean API p95 is 40 ms; network, pool wait, embedding generation, and reranking can dominate. If API p95 is 300 ms while store execution p95 is 50 ms, adding a new store won't fix the bottleneck.
 
-### 18.4. Tính tỷ lệ lỗi và freshness riêng
+### 18.4. Measure Error Rates and Freshness Separately
 
-Để đo projection lag, gắn event/revision và thời điểm commit nguồn với thời điểm áp dụng projection:
+To track projection lag, associate source commit timestamps with projection application timestamps:
 
 ~~~text
 sourceCommittedAt = 09:10:00.000
@@ -1169,13 +1169,13 @@ ingest lag ≈ 3.0 s
 visibility lag ≈ 3.4 s
 ~~~
 
-Đây là ví dụ số đo đơn giản. Nếu đồng hồ giữa máy không đồng bộ, trừ wall-clock timestamps có thể sai; nên dùng checkpoint và timestamps từ nguồn tin cậy, xác định semantics thời gian đo. Không dùng nhận xét “eventual consistency thường chỉ vài mili-giây” như một SLA chưa được kiểm chứng.
+This is an illustrative measurement. If server clocks drift, subtracting wall-clock timestamps can err; use trusted source checkpoints/timestamps with explicit time semantics. Never treat "eventual consistency is usually a few milliseconds" as an unmeasured SLA.
 
-## 19. Một trường hợp Java time-series đọc bằng SQL có giới hạn
+## 19. Bounded SQL Telemetry Reads in Java
 
-### 19.1. Khi ứng dụng đã có DataSource hỗ trợ SQL
+### 19.1. When the Application Already Has an SQL `DataSource`
 
-Một gateway JDBC có thể phục vụ telemetry nếu time-series store hoặc baseline SQL hỗ trợ query phù hợp. Ví dụ minh họa PostgreSQL/Timescale-style schema; tính đúng của `date_trunc` và timestamp phụ thuộc kiểu dữ liệu và timezone đã chuẩn hóa:
+A JDBC gateway can serve telemetry if the time-series store or SQL baseline supports appropriate queries. The example illustrates a PostgreSQL/Timescale-style schema; correctness of `date_trunc` and timestamps depends on normalized column types and timezones:
 
 ~~~java
 import javax.sql.DataSource;
@@ -1270,140 +1270,140 @@ public final class TelemetryReader {
 }
 ~~~
 
-Các lưu ý:
+Notes:
 
-- Java text block yêu cầu Java phiên bản phù hợp, ví dụ Java 17. `date_trunc(... AT TIME ZONE 'UTC')` là **SQL PostgreSQL**, không phải cú pháp chuẩn của Cassandra hoặc mọi TSDB.
-- Code giả định `observed_at` có kiểu timestamp with time zone phù hợp và JDBC driver xử lý `OffsetDateTime`. Với hệ khác, cần adapter/codec tương ứng.
-- Một kết quả `AVG` có thể NULL nếu tập/tên cột không hợp lệ trong một cách aggregate khác; code minh họa giả định bucket có ít nhất một giá trị hợp lệ. Production cần kiểm tra null/quality.
-- Tối đa 31 ngày nhưng một device có thể phát hàng triệu điểm mỗi phút. Cần **server-side aggregation, index/partition và giới hạn số buckets**; time window không tự giới hạn chi phí query.
-- `setQueryTimeout(5)` có semantics theo JDBC driver; vẫn cần HTTP request deadline, pool acquisition timeout và cơ chế cancellation.
-- `DataSource`/connection pool thuộc lifecycle của ứng dụng; `Connection`/`PreparedStatement`/`ResultSet` được đóng trong phạm vi một request.
+- Java text blocks require an appropriate Java release, e.g., Java 17. `date_trunc(... AT TIME ZONE 'UTC')` is **PostgreSQL SQL**, not standard Cassandra CQL or portable across every TSDB.
+- The code assumes `observed_at` is a timestamp-with-time-zone column and the JDBC driver handles `OffsetDateTime`. Other systems require matching adapters/codecs.
+- `AVG` can return `NULL` under other aggregation shapes; the demo assumes buckets contain at least one valid value. Production must check nulls/quality.
+- A 31-day cap still allows a device to emit millions of points per minute. **Server-side aggregation, indexes/partitions, and bucket caps** remain essential; time windows alone do not cap query cost.
+- `setQueryTimeout(5)` follows JDBC driver semantics; overall HTTP deadlines, pool acquire timeouts, and cancellation are still needed.
+- `DataSource`/pools belong to the application lifecycle; `Connection`/`PreparedStatement`/`ResultSet` close per request.
 
-Khi chuyển sang TSDB chuyên dụng, giữ hợp đồng `readMinutes` nếu semantics giống nhau và thay adapter. Một thay đổi kho **không nên làm Controller phải biết câu SQL vendor-specific hoặc cách phân mảnh series**.
+When migrating to a dedicated TSDB, keep the `readMinutes` contract intact if semantics match and swap the adapter. Switching stores **must never force controllers to know vendor-specific SQL or series sharding**.
 
-## 20. Freshness, fallback và degraded mode phải là quyết định sản phẩm
+## 20. Freshness, Fallbacks, and Degraded Mode Are Product Decisions
 
-### 20.1. Kết quả đang cũ không nhất thiết phải trả như kết quả mới
+### 20.1. Stale Results Should Not Masquerade as Fresh
 
-Giả sử:
+Suppose:
 
 ~~~text
 MongoDB: Ticket T-108 revision 52, CLOSED
 Search index: Ticket T-108 revision 51, OPEN
-Search API: lọc status=OPEN trả T-108
+Search API: status=OPEN filter returns T-108
 ~~~
 
-Nếu một worker dùng kết quả search để tự động gửi email nhắc mở ticket, nó có thể gửi sai. Với giao diện danh sách, có thể chấp nhận độ trễ vài giây; với **hành động thay đổi trạng thái**, phải kiểm tra nguồn dữ liệu theo ID/condition trước khi thực hiện.
+If an automated worker reads search results to email ticket-reminder notices, it sends wrong emails. List UIs may tolerate a few seconds of lag; **state-changing actions** must re-check the authoritative source by ID and condition beforehand.
 
-### 20.2. Khi nào được fallback?
+### 20.2. When Is a Fallback Valid?
 
-| Sự cố | Fallback hợp lệ? | Điều kiện |
+| Failure | Valid Fallback? | Condition |
 |---|---|---|
-| Search store timeout nhưng user chỉ GET ticket by ID | Có thể đọc source | Có authoritative key, quyền và SLA cho phép |
-| Keyword/fuzzy search bị lỗi | Không thể tự đổi sang source lookup tương đương | Nếu có chế độ tìm kiếm giới hạn đã thiết kế, nói rõ giảm chất lượng |
-| Vector ANN không sẵn sàng | Có thể fallback keyword search | UX chấp nhận mất semantic ranking, relevance/cursor đổi |
-| Dashboard time-series bị lag | Có thể hiển thị last updated + partial chart | Tránh bịa điểm hoặc im lặng trả dữ liệu đã cũ |
-| OLAP báo cáo chưa có dữ liệu ngày hiện tại | Có thể gắn nhãn “as of” | Không trả số cũ như số liệu realtime |
-| Graph projection cũ khi kiểm tra quyền | Không dùng để quyết định cấp quyền | Đọc authoritative ACL/source |
+| Search store times out on ID lookup | Can read source | Authoritative key, permissions, and SLA allow |
+| Keyword/fuzzy search fails | Cannot swap identically to source lookup | If a designed limited search mode exists, disclose lower quality |
+| Vector ANN unavailable | Can fall back to keyword search | UX accepts losing semantic ranking, relevance/cursors change |
+| Time-series dashboard lags | Show last-updated + partial chart | Avoid fabricating points or silently serving stale data |
+| OLAP report lacks today's data | Label `"as of"` | Never display yesterday's figures as real-time |
+| Graph projection stale during auth check | Never use for access decisions | Read authoritative ACL/source |
 
-**Không thực hiện fallback silently nếu semantics khác nhau.** Response nên mang metadata như `dataAsOf`, `projectionRevision`, `partial` hoặc một code degraded mode theo contract. Những metadata đó phải được lấy từ trạng thái thật, không tự tạo timestamp “bây giờ” rồi bảo đã đồng bộ.
+**Never execute silent fallbacks when semantics change.** Responses should carry metadata such as `dataAsOf`, `projectionRevision`, `partial`, or degraded-mode flags per contract—derived from real state, never stamped with `now()` to pretend synchronization.
 
-### 20.3. Circuit breaker và rate limiter
+### 20.3. Circuit Breakers and Rate Limiters
 
-Khi kho chuyên dụng chậm, API nên có:
+When a specialized store slows down, APIs need:
 
-1. Timeout rõ cho request và từng downstream.
-2. Giới hạn concurrency/cost của query nặng.
-3. Circuit breaker dựa trên lỗi/latency, với chính sách half-open.
-4. Bounded retries theo loại lỗi, không retry mapping/permission failures.
-5. Graceful degradation hoặc thông báo không sẵn sàng.
-6. Không làm nguồn nghiệp vụ cạn pool bằng một fallback đột ngột của toàn bộ search traffic.
+1. Explicit timeouts for requests and every downstream call.
+2. Concurrency/cost caps for expensive queries.
+3. Error/latency-driven circuit breakers with half-open probing.
+4. Bounded retries per error class; never retry mapping or permission errors.
+5. Graceful degradation or clear unavailability responses.
+6. Protection against fallback surges exhausting the authoritative source's pools.
 
-Một hành vi xấu là “search timeout thì tất cả request fallback sang MongoDB full collection scan”, gây cascading failure từ projection sang nguồn chính. Cần **admission control** và chỉ fallback khi truy vấn tương đương, có index và có capacity budget.
+A bad pattern is "on search timeout, route all requests to a MongoDB full collection scan", triggering cascading failure on the source of truth. Enforce **admission control** and allow fallbacks only when queries are semantically equivalent, indexed, and within capacity budgets.
 
-## 21. Triển khai kho mới: backfill, catch-up, cutover và rollback
+## 21. Rolling Out a New Store: Backfill, Catch-Up, Cutover, and Rollback
 
-### 21.1. Không chuyển traffic ngay sau khi tạo cluster
+### 21.1. Never Shift Traffic Immediately After Provisioning a Cluster
 
-Khi chọn một kho mới, việc tạo database/index và viết Java adapter chỉ là bước đầu. Dữ liệu nguồn đang tiếp tục thay đổi trong lúc copy, vì vậy:
+Provisioning a database/index and writing a Java adapter are only step one. Source data mutates continuously while copying, so follow:
 
 ~~~mermaid
 flowchart TD
-    ADR["ADR Accepted\nHard gates đã xác nhận"]
-    SCHEMA["Tạo schema/index + credential + alarms"]
-    W["Chọn replay watermark W0"]
+    ADR["ADR Accepted\nHard gates verified"]
+    SCHEMA["Create schema/index + credentials + alarms"]
+    W["Select replay watermark W0"]
     COPY["Backfill canonical source"]
-    REPLAY["Catch-up CDC/outbox >= W0\nxử lý cả UPDATE/DELETE"]
-    VERIFY{"Version/data diff?\nFreshness/SLO đạt?"}
+    REPLAY["Catch-up CDC/outbox >= W0\nhandling UPDATE/DELETE"]
+    VERIFY{"Version/data diff?\nFreshness/SLOs met?"}
     REPAIR["Repair gaps / mapping / retry"]
     SHADOW["Shadow reads / canary"]
     CUT["Cutover read routing"]
-    WATCH["Theo dõi + rollback window"]
-    FIN["Retire đường cũ theo policy"]
+    WATCH["Observe + rollback window"]
+    FIN["Retire old path per policy"]
     ADR --> SCHEMA --> W --> COPY --> REPLAY --> VERIFY
-    VERIFY -->|"Không"| REPAIR --> REPLAY
-    VERIFY -->|"Có"| SHADOW --> CUT --> WATCH --> FIN
+    VERIFY -->|"No"| REPAIR --> REPLAY
+    VERIFY -->|"Yes"| SHADOW --> CUT --> WATCH --> FIN
 ~~~
 
-Với dữ liệu sự kiện phân tán, watermark có thể là một **tập offsets/checkpoints theo partition**, không phải một số duy nhất. Nếu việc lấy snapshot không nguyên tử với việc chọn watermark, phải thiết kế overlap và reconciliation để không mất event ở ranh giới.
+For distributed event logs, a watermark may be a **map of per-partition offsets/checkpoints**, not one scalar. When snapshotting is not atomic with watermark selection, design overlap windows and reconciliation so boundary events aren't lost.
 
-### 21.2. Backfill và live consumer có thể tranh chấp cùng document
+### 21.2. Backfills and Live Consumers Can Race on the Same Document
 
 ~~~text
-Backfill đọc ticket T-108 revision 20
-Live CDC ghi ticket T-108 revision 21 vào search
-Backfill gửi revision 20, hoàn tất sau revision 21
+Backfill reads ticket T-108 revision 20
+Live CDC writes ticket T-108 revision 21 to search
+Backfill sends revision 20, finishing after revision 21
 ~~~
 
-Nếu cả hai ghi không điều kiện, projection lùi phiên bản. Để khắc phục:
+With unconditional writes, the projection regresses. Prevent this by:
 
-1. Có `sourceRevision` đơn điệu theo aggregate.
-2. Backfill **và** live consumer dùng cùng cơ chế source-version/OCC guard.
-3. Với delete, lưu tombstone hoặc đối chiếu nguồn cuối cùng để không hồi sinh item.
-4. Nếu index v2 thay embedding model, toàn bộ writer phải dùng model/schema version thống nhất cho v2.
-5. Khi replay, xử lý duplicate và out-of-order theo snapshot/delta semantics.
+1. Maintaining monotonic `sourceRevision` per aggregate.
+2. Enforcing the same source-version/OCC guard in **both** backfill and live consumers.
+3. Tracking tombstones or reconciling against source on deletes to stop resurrection.
+4. Keeping model/schema versions uniform across all writers when upgrading v2 embeddings.
+5. Handling duplicates and out-of-order replays per snapshot/delta rules.
 
-Không được miễn version check cho backfill với lý do “job này chỉ chạy một lần”.
+Never exempt a backfill from version checks because "this job only runs once".
 
-### 21.3. Dual-write không phải transaction nguyên tử
+### 21.3. Dual-Write Is Not an Atomic Transaction
 
 ~~~text
-Source DB write success
-Search index write success
-Vector index write timeout
+Source DB write succeeds
+Search index write succeeds
+Vector index write times out
 Analytics ingestion pending
 ~~~
 
-Gọi bốn APIs tuần tự từ Java không tạo distributed ACID transaction. Nếu nghiệp vụ cho phép eventual projections, dùng outbox/event log, idempotency và riêng checkpoint cho mỗi consumer. Nếu business rule cần cập nhật nhiều state atomically, giải quyết ở nơi có thẩm quyền phù hợp trước khi tạo projections.
+Calling four APIs sequentially in Java does not form a distributed ACID transaction. When eventual projections fit business rules, use outboxes, idempotency, and per-consumer checkpoints. If multiple state changes must be atomic, resolve them in an appropriate authoritative store before emitting projections.
 
-**Shadow reads** cũng phải có chiến lược:
+**Shadow reads** also require discipline:
 
-- Chạy query trên đường cũ và mới, chỉ trả response đường cũ.
-- So p95/p99, result quality, data freshness, tenant/ACL correctness.
-- Không “đánh đồng” các kết quả full-text khác nhau là lỗi nếu mapping/analyzer cố ý đổi; có expected relevance test corpus.
-- Giới hạn shadow traffic để không làm kho mới hoặc nguồn cũ quá tải.
-- Không ghi raw query có PII vào logs khi so sánh.
+- Query both old and new paths, returning only the old response.
+- Compare p95/p99, result quality, freshness, and tenant/ACL accuracy.
+- Do not blindly flag differing full-text results as errors if mappings/analyzers intentionally changed; evaluate against a labeled relevance corpus.
+- Throttle shadow traffic so neither the new store nor the source overloads.
+- Never log raw PII queries when comparing outputs.
 
-### 21.4. Rollback cần dữ liệu lẫn schema tương thích
+### 21.4. Rollback Requires Compatible Data and Schemas
 
-Nếu chuyển reads sang search index v2 và ngừng index v1, sau một tuần v1 có thể thiếu hàng triệu updates. Chuyển alias/feature flag về v1 **không phải rollback an toàn** nếu chưa catch-up v1 hoặc chấp nhận stale data theo phương án degraded.
+If reads switch to search index v2 and updates to index v1 stop, a week later v1 lags by millions of edits. Flipping an alias/feature flag back to v1 **is not a safe rollback** unless v1 caught up or degraded staleness is acceptable.
 
-Một kế hoạch rollback phải trả lời:
+A rollback plan must answer:
 
-| Câu hỏi | Điều kiện an toàn |
+| Question | Safety Condition |
 |---|---|
-| V1 còn được cập nhật không? | Có dual-target hoặc replay từ source |
-| App reader cũ còn hiểu schema không? | Backward compatibility đã kiểm thử |
-| Đã xóa dữ liệu nhạy cảm ở v2, v1 còn giữ không? | Data deletion policy được áp dụng cả hai |
-| Tiến trình backfill có còn chạy không? | Dừng/khóa việc ghi ngược theo version |
-| Source lag bao nhiêu? | Có mốc checkpoint và số liệu về staleness |
-| Ai được phép switch? | Deployment controller có audit/rollback guard |
+| Is v1 still kept updated? | Dual-target or source replay ready |
+| Do older app readers still understand the schema? | Backward compatibility tested |
+| Was sensitive data deleted in v2 while still lingering in v1? | Deletion policy applied to both |
+| Are backfill jobs still running? | Halted/fenced by version to prevent backward writes |
+| How large is source lag? | Checkpoints and staleness metrics tracked |
+| Who is authorized to switch? | Deployment controller enforces audit/rollback guards |
 
-Không xóa kho cũ ngay sau một canary query thành công. Giữ đúng thời hạn rollback window và retention chính sách, sau đó mới giải phóng tài nguyên.
+Never tear down the old store right after one successful canary query. Respect the rollback window and retention policies before reclaiming infrastructure.
 
-### 21.5. Zero downtime khác zero lag
+### 21.5. Zero Downtime Differs from Zero Lag
 
-Một deployment có thể không ngừng phục vụ HTTP, nhưng search/analytics projection vẫn có độ trễ. Nói rõ:
+A rollout can avoid HTTP downtime while search/analytics projections still lag. State clearly:
 
 ~~~text
 Availability goal: no HTTP downtime
@@ -1412,183 +1412,183 @@ Recovery: rebuild index under 4 hours
 Correctness: no stale revision overwrites / tenant leaks
 ~~~
 
-Các con số là ví dụ. “Chuyển không downtime” không có nghĩa mọi dữ liệu ở source và mọi projection đều được commit cùng một thời điểm.
+Figures are illustrative. "Zero-downtime migration" never means source writes and projections commit at the exact same instant.
 
-## 22. Security, privacy và compliance khi nhân bản dữ liệu
+## 22. Security, Privacy, and Compliance When Replicating Data
 
-### 22.1. Mỗi kho mới là một bề mặt truy cập mới
+### 22.1. Every New Store Is a New Access Surface
 
-Một document MongoDB có thể chứa:
+A MongoDB document might contain:
 
 ~~~json
 {
   "ticketId": "T-108",
   "tenantId": "t01",
-  "title": "Thiết bị mất kết nối",
+  "title": "Device disconnected",
   "customerEmail": "user@example.test",
-  "internalNotes": "Có dữ liệu nghiệp vụ nhạy cảm",
+  "internalNotes": "Sensitive business data",
   "accessToken": "REDACTED"
 }
 ~~~
 
-Không đưa cả document vào search/vector index chỉ vì copy toàn `_source` dễ hơn. Nên **allowlist fields**:
+Never index an entire document into search/vector stores merely because copying `_source` is convenient. **Allowlist fields**:
 
 ~~~json
 {
   "ticketId": "T-108",
   "tenantId": "t01",
-  "title": "Thiết bị mất kết nối",
+  "title": "Device disconnected",
   "status": "OPEN",
   "sourceRevision": 21
 }
 ~~~
 
-`accessToken` không được sao, `internalNotes` chỉ dùng nếu đã có quyền và chính sách phù hợp, `customerEmail` có thể được hash/tokenize hoặc không đưa vào projection nếu không phục vụ truy vấn.
+`accessToken` must never be copied; `internalNotes` only if authorized and policy-compliant; `customerEmail` hashed/tokenized or omitted if queries don't need it.
 
-### 22.2. Đặt ACL cả ở truy vấn và source hydration
+### 22.2. Enforce ACLs at Both Query Time and Source Hydration
 
-Nếu vector search trả candidates của nhiều tenant rồi Java chỉ lọc tại bước cuối:
+If vector search retrieves multi-tenant candidates and Java filters only at the end:
 
-- Có thể gây lộ thông tin qua logging/metrics, result count, latency hoặc snippets.
-- Top-K candidates bị chiếm bởi tài liệu không được xem, khiến recall của tenant thật thấp.
-- Một lỗi filter cuối có thể trả tài liệu trái quyền.
+- Logs, metrics, hit counts, latency, and snippets can leak unauthorized facts.
+- Unauthorized documents crowd out top-K, starving the caller's tenant of recall.
+- Any late-filter bug leaks cross-tenant documents.
 
-Nên dùng metadata filtering khi truy vấn và **kiểm tra quyền lại** ở nơi trả kết quả/hydration theo hợp đồng. Cách thực hiện phụ thuộc engine và khả năng filter-selective của ANN; phải benchmark correctness và recall khi filter được bật.
+Filter by metadata inside the query and **re-verify permissions** on hydration/return per contract. Execution depends on engine filtered-ANN capabilities; benchmark both accuracy and recall with filters enabled.
 
-### 22.3. Encryption, identity và vùng dữ liệu
+### 22.3. Encryption, Identity, and Data Residency
 
-Kiểm tra ở từng kho:
+Verify for every store:
 
-1. Xác thực/mã hóa đường truyền và credentials rotate.
-2. Mã hóa storage, snapshots và backups theo policy.
-3. IAM/RBAC và quyền riêng cho query, index writes, schema admin và restore.
-4. Network isolation, endpoint policy và egress control.
-5. Data residency/region và cross-region replication có được cho phép không.
-6. Quy trình kiểm tra/audit truy cập dữ liệu nhạy cảm.
-7. Vòng đời secrets trong Java client: không hardcode, không log.
+1. Mutual auth/encryption in transit and credential rotation.
+2. Encryption at rest across storage, snapshots, and backups per policy.
+3. Separate IAM/RBAC roles for querying, index writing, schema admin, and restores.
+4. Network isolation, endpoint policies, and egress controls.
+5. Data residency/regions and whether cross-region replication is permitted.
+6. Audit trails for sensitive data access.
+7. Secret lifecycles in Java clients: never hardcode or log.
 
-Một dịch vụ managed có chứng nhận chung không tự chứng minh ứng dụng đã tuân thủ mọi yêu cầu; đội vẫn phải cấu hình và kiểm thử tenant boundary/permissions.
+General managed-service compliance certifications do not prove your application obeys tenant isolation and permissions; teams must configure and test boundaries themselves.
 
-### 22.4. Xóa dữ liệu là một workflow nhiều đích
+### 22.4. Data Deletion Is a Multi-Destination Workflow
 
-Nếu người dùng yêu cầu xóa hồ sơ:
+When a user requests record erasure:
 
 ~~~text
 Canonical source deletion
-  -> event DELETE với revision mới
+  -> DELETE event with new revision
   -> search document deletion / tombstone
   -> vector embedding deletion
   -> cache invalidation
-  -> analytics anonymization/deletion nếu chính sách yêu cầu
-  -> archive/backup retention xử lý theo quy định
+  -> analytics anonymization/deletion per policy
+  -> archive/backup retention handled per regulation
 ~~~
 
-Mỗi consumer phải hỗ trợ replay và delete idempotent. Nếu một consumer offline 3 ngày rồi nhận event UPSERT cũ sau DELETE, không được hồi sinh dữ liệu đã xóa. Thiết kế retention/tombstone/checkpoint phải dựa trên thời gian replay có thể xảy ra.
+Every consumer must support idempotent replay and deletes. If a consumer is offline for 3 days and receives an older UPSERT after DELETE, it must never resurrect purged data. Design retention/tombstones/checkpoints to exceed maximum replay windows.
 
-### 22.5. Embedding không phải bằng chứng đã ẩn danh
+### 22.5. Embeddings Are Not Proof of Anonymization
 
-Một embedding không luôn loại bỏ rủi ro suy đoán dữ liệu cá nhân từ văn bản nguồn hoặc metadata. Nếu input chứa PII, phải đánh giá privacy trước khi gửi sang embedding service hoặc lưu vector ở kho khác; kiểm tra quyền khi retrieve, retention và việc xóa embedding theo document/source ID.
+Embeddings do not always eliminate the risk of inferring personal data from source texts or metadata. If inputs contain PII, evaluate privacy rules before calling external embedding services or storing vectors elsewhere; control query permissions, retention, and deletion by document/source ID.
 
-## 23. Runbook vận hành: nếu kho chuyên dụng không đáp ứng
+## 23. Operations Runbook: When a Specialized Store Misbehaves
 
-### 23.1. Phân loại sự cố trước khi thay đổi kiến trúc
+### 23.1. Triage Incidents Before Changing Architecture
 
-| Triệu chứng | Khả năng cần điều tra | Hành động |
+| Symptom | Likely Suspects to Investigate | Action |
 |---|---|---|
-| p95 search tăng | Query plan, heavy filter, shard/segment pressure | Trace query, capacity, index settings |
-| Search trả dữ liệu cũ | Consumer lag, refresh, missed events, stale revision | So source revision và projection checkpoint |
-| Vector trả tài liệu kém liên quan | Model quality, data drift, ANN recall, ACL filter | Offline evaluation, exact baseline, rerank tests |
-| Dashboard time-series thiếu bucket | Late arrivals, TTL, failed rollup, timezone | Audit raw/event time, replay/repair |
-| OLAP số liệu cộng đôi | Event replay, join fan-out, fact dedup | Reconcile facts theo business key/revision |
-| Graph traversal timeout | Supernode, quá nhiều hops, query thiếu giới hạn | Đo degree distribution, revise query/index |
-| Kho mới bị throttle | Burst, hotspot, batch, index amplification | Backoff/jitter, rate limit, capacity/key design |
-| Mất dữ liệu sau reindex | Không catch-up hoặc backfill stale overwrite | Dừng cutover, replay từ source có guard |
-| Pool Java bị cạn | Client tạo per request, resource leak, query dài | Kiểm tra lifecycle/connection metrics |
-| Khó rollback | Kho cũ dừng được cập nhật, schema không tương thích | Rebuild/catch-up kho cũ theo plan |
+| Rising search p95 | Query plan, heavy filters, shard/segment pressure | Trace query, check capacity, tune index settings |
+| Search returns stale data | Consumer lag, refresh interval, missed events, stale revisions | Compare source revision vs projection checkpoint |
+| Poor vector relevance | Model quality, data drift, ANN recall, ACL filters | Offline eval, exact baseline, rerank tests |
+| Missing time-series buckets | Late arrivals, TTL, failed rollups, timezones | Audit raw/event times, replay/repair |
+| OLAP double-counted totals | Event replays, join fan-out, missing fact dedupe | Reconcile facts by business key/revision |
+| Graph traversal timeouts | Supernodes, excessive hops, unbounded queries | Measure degree distribution, revise query/indexes |
+| New store throttled | Traffic bursts, hotspots, batch sizes, index amplification | Backoff/jitter, rate limits, capacity/key design |
+| Data lost after reindex | Incomplete catch-up or stale backfill overwrite | Halt cutover, replay from source with guards |
+| Java pools exhausted | Per-request client creation, leaks, long queries | Inspect client lifecycles and pool metrics |
+| Rollback blocked | Old store stopped updating, incompatible schemas | Rebuild/catch up old store per plan |
 
-### 23.2. Chuỗi kiểm tra khi nhận “dữ liệu trên dashboard sai”
+### 23.2. Investigation Sequence for "Dashboard Numbers Are Wrong"
 
 ~~~mermaid
 flowchart TD
-    ISSUE["Người dùng báo dữ liệu sai"]
-    AUTH["Xác nhận tenant, quyền,\nquery parameters và mốc thời gian"]
-    SOURCE["Đọc nguồn có thẩm quyền\nvà revision"]
-    PROJ["Đọc projection theo ID\nvà checkpoint"]
-    CAUSE{"Nguồn và projection khác?"}
-    QUERY["Nếu bằng nhau: xem logic query,\nfilter, timezone, aggregation"]
-    LAG["Nếu khác: xem CDC lag,\nconsumer errors, replay và deletes"]
-    FIX["Repair từ source theo version,\nkhông ghi đè mù"]
+    ISSUE["User reports wrong data"]
+    AUTH["Verify tenant, permissions,\nquery parameters, and time range"]
+    SOURCE["Read authoritative source\nand revision"]
+    PROJ["Read projection by ID\nand checkpoint"]
+    CAUSE{"Do source and projection differ?"}
+    QUERY["If equal: inspect query logic,\nfilters, timezones, aggregations"]
+    LAG["If different: inspect CDC lag,\nconsumer errors, replays, and deletes"]
+    FIX["Repair from source by version,\nnever overwrite blindly"]
     ISSUE --> AUTH --> SOURCE --> PROJ --> CAUSE
-    CAUSE -->|"Không"| QUERY
-    CAUSE -->|"Có"| LAG --> FIX
+    CAUSE -->|"No"| QUERY
+    CAUSE -->|"Yes"| LAG --> FIX
 ~~~
 
-Runbook phải có **người sở hữu** nguồn và projection. Nếu mỗi đội đổ lỗi cho đội khác, thời gian khắc phục sẽ tăng. Nên định nghĩa rõ trách nhiệm của service owner, data platform, SRE và security.
+Runbooks need **explicit owners** for both sources and projections. Finger-pointing between teams stretches MTTR. Clarify responsibilities across service owners, data platform, SRE, and security.
 
-### 23.3. Khi nào nên gỡ bỏ một kho chuyên dụng?
+### 23.3. When Should a Specialized Store Be Retired?
 
-Architecture decision là lựa chọn có thể đảo:
+Architectural choices are reversible:
 
-- Nhu cầu chỉ còn vài QPS và baseline hiện tại đã đáp ứng.
-- Tính năng chuyên dụng không còn được sản phẩm sử dụng.
-- Chi phí vận hành/migration vượt lợi ích sau khi đo.
-- Nguồn khác đã cung cấp cùng semantics với SLA tốt hơn.
-- Vấn đề bảo mật/compliance không thể khắc phục trong giới hạn tổ chức.
+- Demand drops to a few QPS well within existing-store capabilities.
+- The specialized feature is no longer used by the product.
+- Measured operational/migration costs exceed benefits.
+- Another existing store now delivers matching semantics with better SLAs.
+- Security/compliance gaps cannot be closed within organizational constraints.
 
-Nếu gỡ bỏ, phải có lộ trình chuyển readers, dừng producers, drain/replay backlog, export/xóa dữ liệu theo policy, thu hồi credentials và giải phóng billing resources. Không xóa index trước khi xác minh mọi đường đọc đã được thay.
+Retiring a store requires migrating readers, stopping producers, draining/replaying backlogs, exporting/erasing data per policy, revoking credentials, and decommissioning billing resources. Never drop indexes before verifying every read path has migrated.
 
-## 24. Các anti-pattern thường gặp
+## 24. Common Anti-Patterns
 
-| Anti-pattern | Vì sao sai | Cách sửa |
+| Anti-Pattern | Why It Is Wrong | Fix |
 |---|---|---|
-| “Chúng ta cần vector DB vì có AI” | Không có quality/test corpus hoặc access pattern | So keyword/hybrid/vector trên query có nhãn |
-| “MongoDB có Scan chậm, thay database” | Có thể chỉ thiếu index/partition/query design | Tối ưu baseline trước khi thử công nghệ mới |
-| “DB query 10ms nên API sẽ 10ms” | Network, mapping, rerank, auth, queue chưa đo | Đo p95 end-to-end và breakdown |
-| Chọn theo mean latency | Che p99, error rate và hot tenants | Đo tail latency theo workload |
-| Benchmark mỗi 100 records | Không đại diện production dataset/skew | Sinh data theo phân phối, chạy cold/warm/mixed |
-| So ứng viên ở máy mạnh gấp 10 lần | Không công bằng về chi phí/capacity | Quy đổi TCO và hạ tầng tương đương |
-| Search index làm source of truth cho thanh toán | NRT/eventual có thể stale | Quyết định ở authoritative store |
-| Dual-write mong atomic xuyên MongoDB/search | Sự cố giữa hai writes tạo lệch | Outbox/CDC, checkpoints, reconciliation |
-| Reindex chỉ copy rồi switch alias | Miss event/delete, stale overwrite | Snapshot W0, catch-up, version guard, verify |
-| Tất cả event dùng server timestamp để chọn winner | Đồng hồ lệch, retry đến muộn | Revision từ nguồn theo aggregate |
-| Dùng ANN không kiểm tra recall@k | Kết quả có thể thiếu hàng xóm tốt nhất | Đo với exact baseline và labeled corpus |
-| Chỉ test vector không bật tenant filter | Perf và recall production khác xa | Benchmark filter/ACL thật |
-| Một graph query không giới hạn độ sâu | Expansion bùng nổ | Giới hạn hops, fan-out, timeout |
-| Một time series có tag=requestId | Cardinality gần bằng số requests | Chỉ dùng labels có tập giá trị kiểm soát |
-| Dùng cache làm bằng chứng dữ liệu không tồn tại | Cache miss/stale không có tính authority | Lookup/conditional write ở nguồn |
-| Thêm OLAP nhưng không dedup events | Aggregates đếm đôi khi replay | Fact identity/version, reconciliation |
-| Silent fallback search→full scan nguồn | Cascade overload và semantics khác | Admission control + degraded mode rõ |
-| Chỉ tính tiền storage/index | Bỏ ingestion, backup, network, on-call | TCO gồm toàn bộ vòng đời |
-| Bật system mới rồi bỏ hệ cũ ngay | Không rollback khi lỗi dữ liệu | Shadow/canary, checkpoint, rollback window |
-| Không chuẩn bị data deletion cho projection | PII có thể còn trong index/vector/backup | Delete workflow và kiểm tra retention |
-| Để client tự chọn tenant hoặc index name | Rủi ro cross-tenant/data access | Mapping allowlist và authZ server-side |
+| "We need a vector DB because AI" | No quality/test corpus or defined access pattern | Benchmark keyword/hybrid/vector on labeled queries |
+| "MongoDB scans slowly, replace DB" | Might just lack an index/partition/query fix | Optimize baseline before testing new tech |
+| "DB query is 10ms so API will be 10ms" | Network, mapping, rerank, auth, queues unmeasured | Measure end-to-end p95 and layer breakdown |
+| Picking by mean latency | Masks p99, error rates, and hot tenants | Measure tail latency under realistic workloads |
+| Benchmarking 100 rows | Unrepresentative of production scale/skew | Generate realistic distributions; test cold/warm/mixed |
+| Comparing candidate on 10× stronger hardware | Unfair cost/capacity comparison | Normalize TCO and equivalent infrastructure |
+| Search index as payment source of truth | NRT/eventual reads can be stale | Decide at the authoritative store |
+| Dual-write hoping for atomic MongoDB/search | Failure between writes causes drift | Outbox/CDC, checkpoints, reconciliation |
+| Reindexing by copying then flipping alias | Misses events/deletes, stale overwrites | Snapshot W0, catch-up, version guards, verify |
+| Using server timestamp on all events to pick winner | Clock skew, late retries | Source-issued aggregate revisions |
+| Deploying ANN without checking recall@k | Misses best neighbors | Evaluate against exact baseline and labeled corpus |
+| Testing vectors without tenant filters | Prod latency and recall differ sharply | Benchmark with realistic filters and ACLs |
+| Unbounded graph query depth | Traversal explosion | Bound hops, fan-out, and timeouts |
+| Time series with `tag=requestId` | Cardinality approaches request count | Use bounded query-friendly labels only |
+| Treating cache miss as proof of absence | Cache misses/staleness lack authority | Lookup/conditional writes at source |
+| Adding OLAP without event dedupe | Replays double-count totals | Fact identities/versions, reconciliation |
+| Silent fallback search → source full scan | Cascading overload and mismatched semantics | Admission control + explicit degraded mode |
+| Counting only storage/index bills | Ignores ingest, backups, network, on-call | Full-lifecycle TCO |
+| Switching on new system and dropping old immediately | No rollback on data bugs | Shadow/canary, checkpoints, rollback window |
+| Skipping data deletion in projections | PII lingers in indexes/vectors/backups | Deletion workflows and retention checks |
+| Letting clients choose tenant or index names | Cross-tenant / arbitrary access risk | Allowlist mappings and server-side authZ |
 
-## 25. Bốn tình huống ra quyết định có thể bảo vệ bằng số liệu
+## 25. Four Decision Scenarios Grounded in Metrics
 
-### 25.1. Tình huống A — Telemetry lớn nhưng chưa cần TSDB mới
+### 25.1. Scenario A — Heavy Telemetry That Does Not Need a New TSDB Yet
 
-Một dịch vụ Java đang ghi Cassandra theo `(tenant, device, day)`, sort theo timestamp. Yêu cầu mới là biểu đồ 24 giờ, độ phân giải 5 phút, retention raw 90 ngày.
+A Java service writes to Cassandra by `(tenant, device, day)`, sorted by timestamp. New requirement: 24-hour charts at 5-minute resolution with 90-day raw retention.
 
-Giả định benchmark:
+Hypothetical benchmark:
 
-| Chỉ tiêu | Cassandra hiện có, đã tối ưu | TSDB ứng viên |
+| Metric | Existing Tuned Cassandra | Candidate TSDB |
 |---|---:|---:|
-| Query p95 ở 300 QPS | 180 ms | 125 ms |
+| Query p95 at 300 QPS | 180 ms | 125 ms |
 | SLO | ≤ 250 ms | ≤ 250 ms |
-| Freshness p99 | 8 giây | 7 giây |
-| Lỗi query | 0,05% | 0,05% |
-| Relative 12-month TCO | 1,0× | 1,8× |
-| Rebuild/operate | Đã có runbook | Cần năng lực mới |
+| Freshness p99 | 8 seconds | 7 seconds |
+| Query error rate | 0.05% | 0.05% |
+| Relative 12-month TCO | 1.0× | 1.8× |
+| Rebuild / operate | Existing runbooks | Requires new ops capability |
 
-**Mọi con số là giả định.** Cả hai đạt SLO; TSDB nhanh hơn 55 ms nhưng tốn nhiều hơn và tạo pipeline mới. Nếu nhu cầu sản phẩm hiện tại chỉ là biểu đồ theo device và bucket, một quyết định có cơ sở là **chưa thêm TSDB**, giữ Cassandra và theo dõi p99/hot partitions/tăng trưởng.
+**All numbers are hypothetical.** Both meet the SLO; the TSDB is 55 ms faster yet costs more and adds a new pipeline. While product needs remain single-device bucketed charts, a well-founded decision is **hold off on adding a TSDB**, stay on Cassandra, and monitor p99, hot partitions, and growth.
 
-**Điều kiện xét lại:** các truy vấn ad-hoc time-window trên hàng nghìn devices tăng mạnh; retention/rollup trở thành nút thắt; baseline thường xuyên vi phạm SLO hoặc chi phí Cassandra tăng bất hợp lý.
+**Revisit triggers:** ad-hoc time-window queries across thousands of devices surge; retention/rollups become bottlenecks; baseline repeatedly breaches SLO or Cassandra cost grows disproportionately.
 
-### 25.2. Tình huống B — Search ticket chất lượng không đạt
+### 25.2. Scenario B — Ticket Search Fails Quality Targets
 
-Hệ có 8 triệu tickets, khoảng 250 QPS, người dùng thường tìm theo câu tự nhiên và từ đồng nghĩa. Query exact trên MongoDB vẫn nhanh, nhưng UX cần relevance/fuzzy search.
+The system has 8 million tickets at ~250 QPS; users search via natural phrases and synonyms. Exact MongoDB queries are fast, yet UX needs relevance and fuzzy matching.
 
-Kết quả thử **giả định**:
+**Hypothetical** test results:
 
 ~~~text
 Requirement:
@@ -1607,13 +1607,13 @@ Dedicated search index:
   extra estimated TCO = +45%
 ~~~
 
-Ở đây baseline đạt latency nhưng **không đạt chất lượng kết quả**. Search store vượt hard gates và có lợi ích đo được. Có thể **GO có điều kiện** sau khi kiểm thử tenant ACL, source revision, deletion, replay và khả năng reindex.
+Here the baseline hits latency targets yet **fails result quality**. The search store clears all hard gates with measured benefit. Issue a **conditional GO** after testing tenant ACLs, source revisions, deletes, replays, and reindex capability.
 
-Điều quan trọng là không giải thích rằng MongoDB “không hỗ trợ tìm kiếm”; quyết định cụ thể chỉ nói **cấu hình/giải pháp baseline đang thử không đạt bộ tiêu chí nghiệp vụ**, còn phương án đề xuất đạt trong benchmark.
+Crucially, never explain this as "MongoDB doesn't support search"; the concrete decision states **the evaluated baseline configuration failed business relevance gates**, whereas the candidate cleared them in benchmarks.
 
-### 25.3. Tình huống C — Vector search demo đẹp nhưng chất lượng kém
+### 25.3. Scenario C — Vector Search Looks Great in Demos Yet Fails Evaluation
 
-Một nhóm thử semantic search cho 120 nghìn tài liệu tiếng Việt. Demo có vài truy vấn khớp rất tốt, nhưng trên bộ đánh giá có nhãn:
+A team pilots semantic search across 120,000 Vietnamese documents. A few hand-picked demo queries look impressive, yet on the labeled evaluation set:
 
 ~~~text
 Keyword baseline:
@@ -1624,62 +1624,62 @@ Vector-only ANN:
   NDCG@10 = 0.74
   p95 = 160ms
   recall@20 (vs exact ANN baseline) = 0.91
-  metadata filter làm giảm recall ở tenant nhỏ
+  metadata filter degrades recall on small tenants
 ~~~
 
-Tất cả con số là ví dụ giả định. Vector-only không cải thiện quality và còn tăng latency/cost; quyết định hợp lý là **NO-GO đối với vector-only**. Có thể nghiên cứu lại embedding model, hybrid retrieval hoặc query intent classification, nhưng phải có experiment kế tiếp và tiêu chí go/no-go riêng.
+All numbers are hypothetical examples. Vector-only lowered quality while increasing latency and cost; the sound decision is **NO-GO on vector-only**. Further research into better embedding models, hybrid retrieval, or query-intent classification is fine, subject to a new experiment and go/no-go gates.
 
-Không để một bản demo chọn lọc thay cho bộ đánh giá đại diện.
+Never substitute cherry-picked demos for representative evaluation sets.
 
-### 25.4. Tình huống D — Graph traversal là nhu cầu cốt lõi
+### 25.4. Scenario D — Graph Traversal Is a Core Access Pattern
 
-Hệ thiết bị có 5 triệu nodes và 40 triệu relationships. Sản phẩm cần phân tích ảnh hưởng lan truyền qua 1–5 hops, trả tập thiết bị bị tác động trong vài giây.
+An equipment graph has 5 million nodes and 40 million relationships. The product needs 1–5 hop blast-radius analysis returning affected devices within seconds.
 
-Một mô hình document thuần phải truy vấn nhiều vòng ở Java, trong khi graph engine hiện có xử lý traversal có giới hạn và index phù hợp. Benchmark nên đo theo **fan-out và loại node**, không chỉ tổng số node. Nếu kết quả theo workload thật tốt hơn đáng kể, Neo4j/graph store có thể là **kho chuyên dụng phù hợp**.
+A pure document model requires many Java round-trips, whereas a graph engine handles bounded traversals and suitable indexes cleanly. Benchmarks should measure by **fan-out and node types**, not just total node count. If real-workload benchmarks outperform substantially, Neo4j/a graph store can be the **right specialized store**.
 
-Tuy nhiên nếu tổ chức **đã sử dụng Neo4j**, quyết định đúng có thể là mở rộng read model trên Neo4j hiện tại, **không thêm graph vendor thứ hai**. Một vấn đề nghiêm trọng hơn vẫn phải giải quyết: nếu graph bị cập nhật bất đồng bộ từ nguồn thiết bị, việc phân tích ảnh hưởng cần biết “graph as of time/revision nào”.
+However, if the organization **already runs Neo4j**, the right choice is likely extending a read model in the existing Neo4j deployment—**not adding a second graph vendor**. One deeper concern still requires design: when the graph updates asynchronously from device sources, impact analysis must clarify "graph as of which time/revision".
 
-### 25.5. Cách ghi quyết định cuối cho bốn ca
+### 25.5. Recording Final Decisions for All Four Cases
 
-| Ca | Lựa chọn minh họa | Lý do chính | Revisit trigger |
+| Case | Illustrative Decision | Primary Reason | Revisit Trigger |
 |---|---|---|---|
-| A: telemetry | Giữ Cassandra hiện tại | Đã đạt SLO, TSDB chưa tạo đủ lợi ích | Vi phạm SLO/cost khi mở rộng query |
-| B: ticket full-text | Dùng search projection | Quality cải thiện có số đo | Lag/rebuild/TCO vượt budget |
-| C: vector-only | Chưa triển khai | Không đạt quality gate | Model/hybrid mới vượt benchmark |
-| D: dependency graph | Dùng graph store hiện có | Truy vấn traversal là access pattern rõ | Fan-out/consistency không đạt |
+| A: telemetry | Keep existing Cassandra | Meets SLO; TSDB adds insufficient marginal value | SLO/cost breach as query scope expands |
+| B: ticket full-text | Add search projection | Measured quality gain | Lag, rebuilds, or TCO exceeds budget |
+| C: vector-only | Do not deploy yet | Failed quality gate | New model/hybrid passes benchmarks |
+| D: dependency graph | Use existing graph store | Multi-hop traversal is a clear core pattern | Fan-out or consistency misses target |
 
-Đây là **bài tập quyết định minh họa**, không phải khuyến nghị mua một sản phẩm cụ thể. Thực tế cần kết quả benchmark, constraints và đội vận hành của dự án.
+This is an **illustrative decision exercise**, not buying advice for any specific product. Real choices depend on measured benchmarks, constraints, and ops teams.
 
-## 26. Kế hoạch kiểm thử để chứng minh quyết định
+## 26. Test Plan to Prove the Decision
 
-### 26.1. Ma trận kiểm thử tích hợp
+### 26.1. Integration Test Matrix
 
-| Kịch bản | Cách tạo | Điều phải xác minh |
+| Scenario | Setup | What to Verify |
 |---|---|---|
-| Point lookup nguồn | Đọc entity theo ID đã biết | Trả bản có quyền, revision đúng, p95 đạt |
-| Search theo từ khóa | Corpus tiếng Việt có nhãn relevance | NDCG/precision/recall đạt ngưỡng |
-| Search filter nhiều tenant | Hai tenant có tài liệu cùng từ khóa | Không có result/snippet của tenant khác |
-| Vector ANN exact baseline | Exact KNN trên tập đánh giá | Recall@k, latency và model quality phù hợp |
-| Vector filter rất chọn lọc | Tenant nhỏ với 1% documents | Không trả sai ACL, quality đạt |
-| Vector model upgrade | Tạo v2 embeddings | Không trộn embedding spaces, rollback được |
-| TSDB late events | Device offline rồi gửi dữ liệu quá khứ | Rollup sửa đúng hoặc ghi rõ dữ liệu late bị loại |
-| Duplicate telemetry | Gửi lại cùng measurement event | COUNT/AVG không tăng sai nếu dedup là yêu cầu |
-| Cassandra hot partition | Một device/tenant gửi phần lớn events | Latency/compaction không làm toàn hệ tắc |
-| Graph supernode | Node có degree rất lớn | Có limit, timeout, bounded expansion |
-| Graph cycles | Quan hệ có chu trình | Query không lặp vô hạn/đếm sai |
-| OLAP replay | Consumer replay một ngày events | Fact aggregates không cộng đôi |
-| OLAP late correction | Refund sau tháng đóng sổ | Công thức fact/reversal đúng |
-| Search index lag | Ghi nguồn và trì hoãn indexer | API thể hiện freshness đúng |
-| Reindex overlap | Backfill rev 10 đến sau CDC rev 11 | Rev 11 thắng; không data regression |
-| DELETE replay | Delete rồi nhận UPSERT cũ | Không hồi sinh dữ liệu |
-| Multi-target partial failure | Search thành công, vector timeout | Mỗi target checkpoint riêng, replay idempotent |
-| Database unavailable | Kho chuyên dụng mất kết nối | Circuit breaker/fallback không làm nguồn chính sập |
-| Request cancellation | Client bỏ HTTP request | Không giữ connection/query vô hạn |
-| Cost spike | Burst QPS và ingestion | Auto-scaling/throttle, budget alerts hoạt động |
-| Shutdown/restart | Process dừng trong lúc xử lý event | Không mất checkpoint, replay được |
-| Data deletion | Xóa entity thuộc diện cần xóa | Tất cả projections/indexes được xử lý đúng policy |
+| Source point lookup | Read entity by known ID | Authorized version, accurate revision, p95 met |
+| Keyword search | Labeled Vietnamese corpus | NDCG/precision/recall pass thresholds |
+| Multi-tenant search filter | Two tenants share matching keywords | Zero cross-tenant hits or snippets |
+| Vector ANN vs exact baseline | Exact KNN over evaluation set | Recall@k, latency, and model quality align |
+| High-selectivity vector filter | Small tenant with 1% of corpus | No ACL leaks, quality meets target |
+| Vector model upgrade | Generate v2 embeddings | No mixed embedding spaces, rollback works |
+| TSDB late events | Offline device uploads past readings | Rollups amend properly or policy flags exclusions |
+| Duplicate telemetry | Replay same measurement event | COUNT/AVG never double-counts if dedupe required |
+| Cassandra hot partition | Single device/tenant emits bulk of events | Latency/compaction doesn't stall cluster |
+| Graph supernode | High-degree node | Limits, timeouts, and bounded expansion hold |
+| Graph cycles | Cyclic relationships | Queries terminate cleanly without miscounting |
+| OLAP replay | Consumer replays a full day | Fact aggregates do not double-count |
+| OLAP late correction | Refund after month close | Fact/reversal math accurate |
+| Search index lag | Write source and delay indexer | API reflects freshness accurately |
+| Reindex overlap | Backfill rev 10 arrives after CDC rev 11 | Rev 11 wins; no regression |
+| DELETE replay | Delete then receive stale UPSERT | No data resurrection |
+| Multi-target partial failure | Search succeeds, vector times out | Independent checkpoints, idempotent replay |
+| Store unavailable | Specialized store disconnects | Circuit breaker/fallback protects primary source |
+| Request cancellation | Client aborts HTTP call | Connections/queries do not hang forever |
+| Cost spike | Burst QPS and ingestion | Auto-scaling/throttling and budget alerts fire |
+| Shutdown/restart | Process killed mid-event | No lost checkpoints, clean replay |
+| Data deletion | Erase qualifying entity | All projections/indexes obey deletion policy |
 
-### 26.2. Một test về dữ liệu nguồn và projection
+### 26.2. Source-and-Projection Consistency Test
 
 ~~~text
 Given:
@@ -1701,25 +1701,25 @@ Then:
   No duplicate side effects
 ~~~
 
-Test này kiểm tra **consistency protocol** của một kho dẫn xuất, không chỉ việc Java SDK gọi thành công. Với time-series delta events hoặc aggregate counters, cần thiết kế dedup riêng thay vì dùng last-write-wins một cách tùy tiện.
+This verifies a derived store's **consistency protocol**, not merely that the Java SDK returned without throwing. For time-series delta events or counters, design dedicated deduplication rather than naive last-write-wins.
 
-### 26.3. Test tài nguyên Java và performance
+### 26.3. Java Resource and Performance Tests
 
-Ví dụ môi trường test có 100 concurrent API requests:
+Under 100 concurrent API requests in test:
 
-- Các clients/pools được dùng chung, không tạo mỗi request.
-- Session/connection/cursor được đóng ở đường success, timeout và exception.
-- Query response có limit/page size, không materialize vô hạn.
-- Số retries/batch concurrency không vượt budgets.
-- HTTP request timeout được phản ánh xuống downstream, không giữ tài nguyên quá lâu.
-- Thống kê latency không bị skew bởi bỏ các requests lỗi hoặc coordinated omission.
-- Security filter được bật trong mọi benchmark, không chỉ production.
+- Clients/pools are shared, never created per request.
+- Sessions/connections/cursors close on success, timeout, and exception paths.
+- Query responses cap limits/page sizes, avoiding unbounded heap materialization.
+- Retries and batch concurrency stay within budgets.
+- HTTP timeouts propagate downstream without holding resources indefinitely.
+- Latency stats are never skewed by dropping failed requests or coordinated omission.
+- Security filters remain enabled in all benchmarks, not only production.
 
-Kiểm thử production-like nên chạy ở staging hoặc môi trường cô lập với quota, ngân sách và dữ liệu không nhạy cảm. Không phá tải cluster production hay xóa index thật để “thử rollback”.
+Run production-like tests in staging or isolated environments with quotas, budgets, and non-sensitive data. Never thrash production clusters or delete live indexes to "test rollback".
 
-### 26.4. Cách viết báo cáo benchmark trung thực
+### 26.4. Writing an Honest Benchmark Report
 
-Một kết quả có giá trị cần chứa:
+A useful report contains:
 
 ~~~text
 Decision candidate: search-read-model-v2
@@ -1735,159 +1735,159 @@ Limits: not tested during full AZ outage
 Decision: conditional GO, pending failure/ACL tests
 ~~~
 
-Không công bố “production-ready” nếu chưa chạy fault tests, security tests hoặc cost model. Một benchmark có giới hạn vẫn hữu ích khi những giới hạn được ghi rõ.
+Never stamp "production-ready" without fault tests, security tests, or a cost model. A benchmark with clear limits stays valuable when those limits are stated openly.
 
-## 27. Bài tập thực hành kèm đáp án định hướng
+## 27. Practice Exercises with Guided Solutions
 
-### Bài tập 1 — “Cần kho tìm kiếm vì SQL chậm”
+### Exercise 1 — "We Need a Search Engine Because SQL Is Slow"
 
-API tìm đơn theo `orderId` mất p95 1.200 ms, bảng chưa có index theo `orderId`. Có nên triển khai search engine?
+An API looking up orders by `orderId` has p95 = 1,200 ms; the table has no index on `orderId`. Should you deploy a search engine?
 
-**Đáp án:** Chưa. Query theo khóa định danh nên kiểm tra index/query plan, partitioning, mạng và N+1 trước. Chỉ cân nhắc search engine khi có nhu cầu full-text/relevance/facets hoặc một gap đo được mà baseline đúng cách vẫn không đạt.
+**Answer:** Not yet. Key lookups should examine indexes/query plans, partitioning, network, and N+1 issues first. Consider a search engine only when full-text/relevance/facets are required or a well-indexed baseline still misses measured SLOs.
 
-### Bài tập 2 — SLO đã đạt nhưng phương án mới nhanh hơn
+### Exercise 2 — Baseline Meets SLO, Candidate Is Faster
 
-Baseline MongoDB p95 90 ms, SLO 250 ms. Search store mới p95 45 ms nhưng tăng TCO 2,5 lần và cần một đội trực. Cần GO ngay không?
+MongoDB baseline hits p95 90 ms against a 250 ms SLO. A new search store hits p95 45 ms at 2.5× TCO and needs an on-call team. Go immediately?
 
-**Đáp án:** Không mặc định. Nếu không có quality/feature/scale gap khác, mức cải thiện 45 ms có thể chưa bù chi phí/độ phức tạp. Ghi no-go và revisit trigger.
+**Answer:** Not by default. Without another quality, feature, or scale gap, shaving 45 ms rarely justifies the cost and complexity. Record a no-go and revisit triggers.
 
-### Bài tập 3 — Mỗi thiết bị một series hay mỗi request một series?
+### Exercise 3 — Series per Device vs Series per Request
 
-Telemetry pipeline đưa `requestId` vào tags của mỗi point. Điều gì có thể xảy ra?
+A telemetry pipeline puts `requestId` into point tags. What happens?
 
-**Đáp án:** Cardinality số series tăng gần số request, gây áp lực metadata/index/RAM. Chỉ dùng dimension/tags có tính ổn định phù hợp query; giữ request ID ở field/event metadata nếu cần audit/dedup.
+**Answer:** Series cardinality approaches total request count, overwhelming metadata, indexes, and RAM. Use stable query-aligned dimensions in tags; keep `requestId` in fields or event metadata if needed for audit/dedupe.
 
-### Bài tập 4 — Read lag là lỗi hay đặc tính?
+### Exercise 4 — Is Read Lag a Bug or Expected Behavior?
 
-Ticket được ghi MongoDB revision 7, search query sau 100 ms vẫn trả revision 6. Đội sản phẩm chấp nhận freshness ≤ 10 giây. Có phải vi phạm SLO?
+A ticket commits to MongoDB at revision 7; a search query 100 ms later returns revision 6. Product accepts `freshness ≤ 10 seconds`. Does this breach the SLO?
 
-**Đáp án:** Chưa chắc. Đây có thể nằm trong lag budget; phải đo p99 source→search visibility theo hợp đồng. Với thao tác ảnh hưởng nghiệp vụ, dùng source revision/authoritative read chứ không dựa vào search.
+**Answer:** Not necessarily. This may sit well within the lag budget; measure p99 source→search visibility against the contract. For business-critical mutations, read authoritative state instead of relying on search.
 
-### Bài tập 5 — Bộ đánh giá vector
+### Exercise 5 — Evaluating a Vector Store
 
-Vector store có latency 30 ms, nhưng recall@20 chỉ 0,60 khi metadata filter theo tenant. Có được chọn vì nhanh?
+A vector store achieves 30 ms latency, yet `recall@20` drops to 0.60 with tenant metadata filters. Pick it for speed?
 
-**Đáp án:** Không nếu recall là hard gate cao hơn. Tối ưu filter/index, ANN parameters hoặc hybrid retrieval rồi benchmark lại. Nếu quality không đạt, NO-GO.
+**Answer:** No if the recall hard gate is higher. Tune filters/indexes, ANN parameters, or hybrid retrieval and re-benchmark. If quality still fails, NO-GO.
 
-### Bài tập 6 — Đổi embedding model
+### Exercise 6 — Switching Embedding Models
 
-Bạn đổi model từ v1 sang v2 nhưng giữ nguyên vectors cũ và dùng query embedding mới. Rủi ro?
+You upgrade the query model from v1 to v2 while leaving old v1 vectors in the index. Risk?
 
-**Đáp án:** Hai embedding spaces không nhất thiết tương thích. Cần re-embed corpus, dựng index v2, kiểm thử quality, cutover và rollback, lưu model/schema version.
+**Answer:** The two embedding spaces are unlikely to be compatible. Re-embed the corpus, build index v2, verify quality, cut over with rollback, and version schemas/models.
 
-### Bài tập 7 — Graph supernode
+### Exercise 7 — Graph Supernode
 
-Truy vấn Cypher 5 hops từ một node có 500 nghìn neighbors timeout. Có chắc phải đổi graph vendor?
+A 5-hop Cypher query from a node with 500,000 neighbors times out. Must you switch graph vendors?
 
-**Đáp án:** Không. Trước tiên xem query semantics, hướng cạnh, index, degree distribution, bound traversal, filter và fan-out. Nếu workload vẫn không đạt sau tối ưu hợp lý mới so ứng viên khác.
+**Answer:** No. First inspect query semantics, edge directions, indexes, degree distributions, traversal bounds, filters, and fan-out. Compare alternative vendors only if reasonable optimization still misses workload targets.
 
-### Bài tập 8 — OLAP cộng đôi doanh thu
+### Exercise 8 — OLAP Double-Counting Revenue
 
-Event thanh toán được gửi hai lần vì consumer chết sau commit. Warehouse có hai fact rows giống nhau. Làm sao sửa?
+A payment event delivers twice after a consumer crashes post-commit. The warehouse has two identical fact rows. Fix?
 
-**Đáp án:** Chọn identity/revision cho fact hoặc event ID dedup, thiết kế upsert/reversal theo nghiệp vụ và reconcile nguồn. Đừng chỉ trừ một bản ghi thủ công mà không sửa replay protocol.
+**Answer:** Define fact identity/revisions or event-ID deduplication, implement business-accurate upserts/reversals, and reconcile against the source. Never manually subtract one row without fixing the replay protocol.
 
-### Bài tập 9 — Backfill đến sau live update
+### Exercise 9 — Backfill Arrives After Live Update
 
-Backfill ghi revision 10 vào search sau khi CDC đã ghi revision 11. Điều kiện cần?
+Backfill writes revision 10 to search after CDC already wrote revision 11. What safeguard is missing?
 
-**Đáp án:** Source-version/OCC guard chung giữa backfill và live consumer. Nếu không, index đi lùi; không thể giải quyết chỉ bằng refresh.
+**Answer:** A shared source-version/OCC guard across both backfill and live consumers. Otherwise the index regresses; refreshing alone won't cure it.
 
-### Bài tập 10 — Fallback sang nguồn chính
+### Exercise 10 — Fallback to Primary Source
 
-Search cluster bị lỗi; toàn bộ 1.000 QPS search chuyển thành MongoDB `Scan`. Điều gì có thể xảy ra?
+The search cluster goes down; all 1,000 QPS fall back to MongoDB `Scan`. What happens?
 
-**Đáp án:** Cascading failure làm nguồn có thẩm quyền nghẽn. Fallback phải là truy vấn tương đương, được index và có capacity/rate limit; nếu không, trả degraded/unavailable có kiểm soát.
+**Answer:** Cascading failure overwhelms the authoritative source. Fallbacks must execute equivalent, indexed queries within explicit capacity/rate limits; otherwise return controlled degraded/unavailable responses.
 
-### Bài tập 11 — Data residency
+### Exercise 11 — Data Residency
 
-Một vector service được thử ở Region nước ngoài và yêu cầu nhập tài liệu khách hàng thật. Có thể GO chỉ vì chất lượng cao?
+A hosted vector service runs in a foreign region and asks to ingest real customer documents. Go ahead purely for high quality?
 
-**Đáp án:** Không. Data residency, quyền riêng tư, mã hóa, cách lưu embeddings và retention là hard gates. Phải dùng tập test phù hợp chính sách và xác minh nền tảng trước.
+**Answer:** No. Data residency, privacy, encryption, embedding storage, and retention are hard gates. Test with compliant datasets and verify regional controls first.
 
-### Bài tập 12 — Không thể rebuild projection
+### Exercise 12 — Unrebuildable Projection
 
-Search index mới truy vấn rất nhanh nhưng hệ chỉ giữ event log 7 ngày, trong khi rebuild corpus mất 12 ngày; không có snapshot nguồn đầy đủ. Hệ đã sẵn sàng production chưa?
+A new search index is super fast, yet event logs retain only 7 days while full corpus rebuilds take 12 days and no full source snapshot exists. Production-ready?
 
-**Đáp án:** Chưa nếu không có đường rebuild/reconciliation bảo đảm dữ liệu đầy đủ. Cần kéo dài retention/log, tạo snapshot/canonical rebuild hoặc rút ngắn RTO bằng kiến trúc khác.
+**Answer:** No—you lack a complete rebuild/reconciliation path. Extend log retention, add snapshots/canonical rebuilds, or redesign to cut RTO within retention.
 
-### Bài tập 13 — Đọc báo cáo “as of”
+### Exercise 13 — Reporting "As Of"
 
-Warehouse batch cập nhật mỗi 30 phút; UI hiển thị doanh thu như dữ liệu realtime. Sai ở đâu?
+A warehouse batch refreshes every 30 minutes while the UI displays revenue as real-time data. What is wrong?
 
-**Đáp án:** Consistency contract bị che giấu. Trả metadata `asOf`/refresh watermark hoặc đọc authoritative source cho tác vụ bắt buộc realtime, đồng thời có kỳ vọng UI rõ.
+**Answer:** The consistency contract is hidden. Expose `asOf`/refresh watermark metadata or read the authoritative source where real-time is mandatory, setting clear UI expectations.
 
-### Bài tập 14 — Weighted score và hard gate
+### Exercise 14 — Weighted Score vs Hard Gate
 
-Kho A đạt 4,8/5 tổng điểm nhưng không hỗ trợ yêu cầu xóa dữ liệu theo policy; kho B đạt 4,1/5 và đáp ứng tất cả hard gates. Chọn gì?
+Store A scores 4.8/5 overall yet cannot satisfy mandatory data-deletion policies; Store B scores 4.1/5 and passes all hard gates. Which wins?
 
-**Đáp án:** Loại hoặc sửa phương án A trước khi so điểm. Không để trọng số thấp của security/compliance cho phép vượt qua ràng buộc bắt buộc.
+**Answer:** Disqualify or remediate Store A before comparing scores. Never let low weights on security/compliance override mandatory requirements.
 
-### Bài tập 15 — Đánh giá chi phí reindex
+### Exercise 15 — Budgeting Reindex Costs
 
-Kho search dùng 1 TB storage; khi đổi mapping cần có cả v1 và v2 trong 3 ngày. Bảng cost chỉ tính 1 TB. Thiếu gì?
+A search cluster uses 1 TB storage; mapping upgrades require running v1 and v2 simultaneously for 3 days. Cost estimates list only 1 TB. What is missing?
 
-**Đáp án:** Footprint tạm thời của hai indexes/replicas, reindex I/O/compute, network, backup, cluster headroom, monitoring và thời gian vận hành. TCO không thể chỉ tính steady-state storage.
+**Answer:** Temporary dual-index/replica footprint, reindex I/O/compute, network, backups, cluster headroom, monitoring, and engineering time. TCO cannot measure steady-state storage alone.
 
-### Bài tập 16 — Khi nào có thể bỏ kho đã triển khai?
+### Exercise 16 — When Can a Deployed Store Be Retired?
 
-Một ứng dụng còn 1 QPS truy vấn graph, dữ liệu chỉ 20 nghìn nodes và câu hỏi luôn là adjacency 1 hop. Có nên giữ cluster riêng vô hạn?
+An app drops to 1 QPS of graph queries over 20,000 nodes doing strictly 1-hop adjacency lookups. Keep a dedicated cluster forever?
 
-**Đáp án:** Cần đánh giá lại baseline ở kho hiện có, tổng chi phí và migration risk. Nếu quyền/truy vấn vẫn đạt sau chuyển, có thể lập phương án retire kho chuyên dụng; không giữ chỉ vì chi phí sunk đã bỏ ra.
+**Answer:** Re-evaluate baselines on existing stores, total cost, and migration risk. If queries and permissions hold after migrating, plan a controlled retirement rather than keeping it out of sunk-cost bias.
 
-## 28. Checklist ra quyết định trước khi thêm kho chuyên dụng
+## 28. Decision Checklist Before Adding a Specialized Store
 
-1. **Access pattern:** Đã có ít nhất một query cụ thể gồm input, filter, sort, output, cardinality và người sử dụng?
-2. **SLO:** p95/p99, QPS, error rate, freshness, quality và retention được viết thành ngưỡng đo được?
-3. **Nguồn:** Đã xác định authoritative entity/field và consistency contract giữa source với read projection?
-4. **Baseline:** Có benchmark sau khi tối ưu hợp lý index/key/query hiện tại, không chỉ scan tệ?
-5. **Data distribution:** Dataset test có size, skew, hot keys, cardinality, late events và tenant profiles đại diện?
-6. **Benchmark fairness:** Các ứng viên dùng hạ tầng/budget và phương pháp đo có thể so sánh, có warm/cold và mixed workload?
-7. **Quality:** Search/vector có labeled corpus, recall/NDCG; graph có depth/fan-out; analytical có kiểm tra aggregate correctness?
-8. **Hard gates:** Security/ACL, correctness, data residency, availability, restore/rebuild và budget đã đạt?
-9. **Consistency:** Eventual/NRT/read-your-writes khác nhau được bộc lộ trong API và UX, không che lag?
-10. **Versions:** Event có revision, ID cố định, dedup/replay protocol; backfill không ghi ngược live updates?
-11. **Data deletion:** Có thiết kế xóa trên source, cache, search, vector, analytics và archives theo policy?
-12. **Java SDK:** Driver/client lifecycle, pooling, limits, timeouts, retries và cursor/stream management đúng?
-13. **TCO:** Đã tính compute, storage, network, ingest, write amplification, reindex, backup, license và on-call?
-14. **Capacity:** Đã thử burst, hot partitions, supernodes, high-cardinality series và hệ quá tải?
-15. **Recovery:** Có runbook DR, RTO/RPO, checkpoint, restore/reindex và fault injection?
-16. **Migration:** Có snapshot watermark, backfill, CDC catch-up, shadow/canary, cutover và rollback window?
-17. **Metrics:** Có đo ingestion lag, projection freshness, query quality/latency, error/throttle rate và cost?
-18. **Ownership:** Ai chịu trách nhiệm schema, backup, security, upgrades, trực sự cố và dọn tài nguyên?
-19. **No-go:** Có điều kiện loại phương án rõ ràng; không biến điểm weighted thành cách bỏ qua hard gates?
-20. **Revisit:** Đã ghi mốc QPS/tài liệu/chi phí/chất lượng để xem xét lại sau 3–6 tháng?
+1. **Access pattern:** Defined at least one concrete query with inputs, filters, sorts, outputs, cardinality, and actor?
+2. **SLOs:** Written measurable targets for p95/p99, QPS, error rates, freshness, quality, and retention?
+3. **Authority:** Designated authoritative entities/fields and consistency contracts between source and projections?
+4. **Baseline:** Benchmarked a reasonably tuned index/key/query design on the existing store, not a bad scan?
+5. **Data distribution:** Test dataset reflects production size, skew, hot keys, cardinality, late events, and tenant profiles?
+6. **Fair benchmarks:** Candidates compared on equivalent infra/budgets and methods, testing cold/warm and mixed loads?
+7. **Quality:** Search/vector evaluated with labeled corpora and recall/NDCG; graphs with depth/fan-out; analytics with aggregate correctness?
+8. **Hard gates:** Security/ACL, correctness, data residency, availability, restore/rebuild, and budget all satisfied?
+9. **Consistency:** Eventual/NRT/read-your-writes differences surfaced in APIs and UX without hiding lag?
+10. **Versioning:** Events carry revisions, stable IDs, and dedupe/replay protocols; backfills cannot overwrite live updates?
+11. **Data deletion:** Erasure workflows cover source, cache, search, vector, analytics, and archives per policy?
+12. **Java SDK:** Driver/client lifecycles, pooling, limits, timeouts, retries, and cursors/streams handled properly?
+13. **TCO:** Accounted for compute, storage, network, ingest, write amplification, reindexing, backups, licenses, and on-call?
+14. **Capacity:** Tested bursts, hot partitions, supernodes, high-cardinality series, and overload behavior?
+15. **Recovery:** DR runbooks, RTO/RPO, checkpoints, restore/reindex drills, and fault injection verified?
+16. **Migration:** Snapshot watermarks, backfills, CDC catch-up, shadow/canary, cutover, and rollback windows planned?
+17. **Metrics:** Instrumented ingestion lag, projection freshness, query quality/latency, error/throttle rates, and cost?
+18. **Ownership:** Clear owners for schemas, backups, security, upgrades, on-call response, and decommissioning?
+19. **No-go:** Explicit disqualification rules so weighted scores never bypass hard gates?
+20. **Revisit:** Documented QPS/volume/cost/quality triggers to re-evaluate in 3–6 months?
 
-## 29. Các nguồn tài liệu chính thức nên kiểm tra khi triển khai
+## 29. Official Documentation to Check During Implementation
 
-Tính năng, quota, SDK và khả năng của từng sản phẩm thay đổi theo phiên bản, edition, loại triển khai và vùng dịch vụ. Khi quyết định một giải pháp thật, hãy đối chiếu tài liệu của **phiên bản đang dùng**:
+Features, quotas, SDKs, and capabilities vary by version, edition, deployment type, and region. When committing to a real solution, check documentation for **your exact version**:
 
-- [MongoDB Manual — Indexes](https://www.mongodb.com/docs/manual/indexes/) — baseline index/query design và hạn chế của phương án document.
-- [Redis Documentation](https://redis.io/docs/latest/) — data structures, persistence, memory/caching trade-offs.
-- [Apache Cassandra Documentation](https://cassandra.apache.org/doc/latest/) — mô hình partition/query, consistency, retention và vận hành.
-- [Neo4j Cypher Manual](https://neo4j.com/docs/cypher-manual/current/) — traversal/query plans và mô hình graph.
-- [Elasticsearch Reference](https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html) — search relevance, mappings, refresh, reindex và aliases.
-- [OpenSearch Documentation](https://docs.opensearch.org/) — API search/vector, query DSL, indexing và vận hành theo phiên bản.
-- [PostgreSQL Documentation](https://www.postgresql.org/docs/current/) — SQL/index/`EXPLAIN` cho baseline relational.
-- [Timescale Documentation](https://docs.timescale.com/) — time-series hypertable/aggregation/retention theo sản phẩm.
-- [ClickHouse Documentation](https://clickhouse.com/docs) — mô hình analytical/columnar, ingestion và query processing.
+- [MongoDB Manual — Indexes](https://www.mongodb.com/docs/manual/indexes/) — document-store indexing/query baselines and limits.
+- [Redis Documentation](https://redis.io/docs/latest/) — data structures, persistence, and memory/caching trade-offs.
+- [Apache Cassandra Documentation](https://cassandra.apache.org/doc/latest/) — partition/query modeling, consistency, retention, and ops.
+- [Neo4j Cypher Manual](https://neo4j.com/docs/cypher-manual/current/) — traversals, query plans, and graph modeling.
+- [Elasticsearch Reference](https://www.elastic.co/guide/en/elasticsearch/reference/current/index.html) — search relevance, mappings, refresh, reindex, and aliases.
+- [OpenSearch Documentation](https://docs.opensearch.org/) — search/vector APIs, query DSL, indexing, and versioned operations.
+- [PostgreSQL Documentation](https://www.postgresql.org/docs/current/) — SQL/indexes/`EXPLAIN` for relational baselines.
+- [Timescale Documentation](https://docs.timescale.com/) — time-series hypertables/aggregations/retention per product.
+- [ClickHouse Documentation](https://clickhouse.com/docs) — analytical/columnar storage, ingestion, and query processing.
 
-**Không dùng việc một trang giới thiệu công nghệ có tính năng X làm bằng chứng đạt SLO Y.** Tài liệu chính thức dùng để biết cơ chế và giới hạn; quyết định vẫn cần benchmark, security review và workload của ứng dụng.
+**Never use a marketing feature page claiming Feature X as proof it meets SLO Y.** Official docs explain mechanisms and limits; decisions still require benchmarks, security reviews, and testing against your own application workload.
 
-## 30. Kết luận: công nghệ đúng là công nghệ giải quyết được nhu cầu đã đo
+## 30. Conclusion: The Right Technology Is the One Solving Measured Needs
 
-Chọn kho chuyên dụng không bắt đầu bằng “nên dùng công nghệ nào” mà bắt đầu bằng:
+Choosing a specialized store never starts with "which technology should we use?"—it starts with:
 
 ~~~text
-1. Người dùng cần trả lời câu hỏi nào?
-2. Hình dạng truy vấn và dữ liệu thật là gì?
-3. Kho hiện tại đã được dùng đúng cách chưa?
-4. SLO/quality nào chưa đạt, bằng số đo nào?
-5. Ứng viên có giải quyết được gap đó trong cùng ngân sách/rủi ro?
-6. Ai sở hữu dữ liệu, version, replay, deletion và khôi phục?
-7. Chúng ta có thể rollout, quan sát, rollback và retire không?
+1. Which questions do users need answered?
+2. What do actual query shapes and data look like?
+3. Is the existing store already used properly?
+4. Which SLOs or quality gates are failing, by what measurements?
+5. Does the candidate close that gap within budget and risk?
+6. Who owns data, versions, replay, deletion, and recovery?
+7. Can we roll out, observe, roll back, and retire cleanly?
 ~~~
 
-Time-series store phù hợp khi time-range/rollup/retention là đường đọc được đo và trở thành nút thắt. Search/vector stores phù hợp khi relevance/semantic retrieval vượt khả năng hoặc SLO của đường đọc hiện có. Graph store phù hợp khi multi-hop traversal, path và quan hệ thực sự là lõi truy vấn. Analytical/columnar store phù hợp với aggregate scan nhiều chiều trên dữ liệu lớn. Nhưng **không cần thêm kho** nếu MongoDB, Redis, Cassandra, Neo4j hoặc một giải pháp hiện hữu đã đáp ứng nhu cầu đủ tốt.
+Time-series stores shine when time-range/rollup/retention paths are measured bottlenecks. Search and vector stores shine when relevance or semantic retrieval exceeds what existing read paths can meet within SLOs. Graph stores fit when multi-hop traversals, paths, and relationships form the query core. Analytical/columnar stores fit large multi-dimensional aggregate scans. Yet **never add a store** when MongoDB, Redis, Cassandra, Neo4j, or an existing solution already meets requirements well.
 
-Khi lựa chọn phải thêm kho, hãy xem nó là một **read model với hợp đồng riêng**: key/schema, consistency, freshness, cost, IAM, version/replay, tests và vòng đời rebuild. Mục tiêu của thiết kế NoSQL trong Java không phải sở hữu càng nhiều cơ sở dữ liệu càng tốt, mà là cung cấp **đúng dữ liệu, đúng quyền, đúng thời điểm và đúng ngân sách** cho những truy vấn quan trọng.
+Whenever adding a store is warranted, treat it as a **read model with an explicit contract**: keys/schemas, consistency, freshness, cost, IAM, versioning/replay, tests, and rebuild lifecycles. The goal of NoSQL design in Java is not owning as many databases as possible—it is delivering the **right data, with the right permissions, at the right time, within budget** for the queries that matter.

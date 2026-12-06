@@ -1,14 +1,14 @@
-# Lựa chọn Dialect và kiểm tra hỗ trợ của hệ quản trị trong Hibernate
+# Choosing a Dialect and Verifying DBMS Support in Hibernate
 
-Khi khởi tạo một ứng dụng Java dùng Hibernate để truy cập cơ sở dữ liệu quan hệ, có hai câu hỏi cần trả lời: **Hibernate sẽ sinh SQL theo biến thể của hệ quản trị nào?** và **phiên bản cơ sở dữ liệu thực tế có được phiên bản Hibernate hiện tại hỗ trợ hay không?**
+When initializing a Java application using Hibernate to access a relational database, two questions must be answered: **which DBMS SQL variant will Hibernate generate?** and **is the actual database version supported by the current Hibernate version?**
 
-Một **Hibernate Dialect** mô tả cú pháp SQL và một số khả năng của một hệ quản trị cơ sở dữ liệu (DBMS). Ví dụ, `PostgreSQLDialect` mô tả PostgreSQL, còn `MySQLDialect` mô tả MySQL. Dialect giúp Hibernate render SQL, xử lý phân trang, lựa chọn kiểu SQL, cơ chế sinh khóa và một số cú pháp DDL, khóa hay hàm. Dialect **không thay thế JDBC driver**, không tự sửa lỗi kết nối và không biến hai database khác nhau thành tương thích hoàn toàn.
+A **Hibernate Dialect** describes the SQL syntax and certain capabilities of a database management system (DBMS). For instance, `PostgreSQLDialect` describes PostgreSQL, while `MySQLDialect` describes MySQL. A Dialect helps Hibernate render SQL, handle pagination, select SQL data types, manage key generation, and generate specific DDL, locking, or function syntax. A Dialect **does not replace a JDBC driver**, cannot fix broken connectivity, and does not make two different databases fully compatible.
 
-**Nguyên tắc hiện đại:** với Hibernate 6 trở lên, khi dùng DBMS được hỗ trợ và JDBC metadata đọc được, nên để Hibernate **tự phát hiện Dialect**. Chỉ cấu hình tường minh khi có nhu cầu đã xác định, chẳng hạn dùng custom/third-party Dialect. Sau đó vẫn cần kiểm tra database version, driver và các tính năng ứng dụng thực sự sử dụng.
+**Modern principle:** with Hibernate 6 and later, when using a supported DBMS and readable JDBC metadata, let Hibernate **auto-detect the Dialect**. Only configure one explicitly when there is a specific requirement, such as using a custom/third-party Dialect. Afterward, still verify the database version, driver, and the features your application actually uses.
 
-## 1. Vì sao Hibernate cần Dialect?
+## 1. Why Does Hibernate Need a Dialect?
 
-SQL có chuẩn chung nhưng mỗi engine triển khai các phần khác nhau và có cú pháp khác nhau cho cùng nhu cầu. Hãy xét yêu cầu lấy trang kết quả thứ ba, mỗi trang 10 bản ghi:
+SQL has common standards, yet each engine implements different subsets and uses different syntax for the same need. Consider retrieving the third page of results, 10 records per page:
 
 ```java
 List<PurchaseOrder> orders = entityManager
@@ -20,103 +20,103 @@ List<PurchaseOrder> orders = entityManager
     .getResultList();
 ```
 
-Ứng dụng sử dụng API JPA/Hibernate chung, nhưng SQL gửi đến DBMS phải thích hợp. Chẳng hạn hai kiểu cú pháp phổ biến:
+The application uses the uniform JPA/Hibernate API, but the SQL sent to the DBMS must match that engine. For example, two common syntax forms:
 
 ```sql
--- PostgreSQL: một dạng SQL có LIMIT/OFFSET
+-- PostgreSQL: a SQL form using LIMIT/OFFSET
 SELECT id, status
 FROM purchase_orders
 ORDER BY id
 LIMIT 10 OFFSET 20;
 
--- SQL Server: một dạng SQL dùng OFFSET/FETCH
+-- SQL Server: a SQL form using OFFSET/FETCH
 SELECT id, status
 FROM purchase_orders
 ORDER BY id
 OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY;
 ```
 
-Đây là ví dụ để phân biệt cú pháp; **không bảo đảm Hibernate luôn phát ra chính xác hai câu SQL này**. SQL thực tế còn phụ thuộc Dialect, phiên bản database, cấu trúc truy vấn, mapping và phiên bản Hibernate.
+These are illustrative examples showing syntax differences; **there is no guarantee Hibernate always emits these exact two SQL queries**. Actual SQL depends on the Dialect, database version, query structure, mappings, and Hibernate version.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java<br/>JPA / Hibernate"] --> B["Hibernate query và mapping"]
-    B --> C["Dialect của DBMS<br/>và phiên bản thực tế"]
-    C --> D["SQL phù hợp"]
+    A["Java application<br/>JPA / Hibernate"] --> B["Hibernate queries and mappings"]
+    B --> C["DBMS Dialect<br/>and actual version"]
+    C --> D["Appropriate SQL"]
     D --> E["JDBC driver"]
-    E --> F[("Cơ sở dữ liệu")]
-    G["JDBC DatabaseMetaData"] -. "Nhận diện hệ quản trị<br/>và phiên bản" .-> C
+    E --> F[("Database")]
+    G["JDBC DatabaseMetaData"] -. "Identifies DBMS<br/>and version" .-> C
 ```
 
-Những chức năng thường chịu ảnh hưởng của Dialect:
+Capabilities typically influenced by the Dialect:
 
-| Lĩnh vực | Dialect cung cấp thông tin gì? | Hậu quả khi không phù hợp |
+| Area | What Information Does the Dialect Provide? | Consequence of Mismatch |
 |---|---|---|
-| Phân trang | Cách biểu diễn limit/offset, top/fetch và SQL liên quan | SQL sai hoặc giới hạn kết quả không như dự kiến |
-| Kiểu dữ liệu | Cách biểu diễn các kiểu SQL hỗ trợ, như số, chuỗi, thời gian, UUID/JSON tùy DB | DDL sai, mapping không tương thích |
-| Sinh định danh | Khả năng sử dụng sequence, identity column và lấy khóa tự sinh | Insert thất bại hoặc chiến lược ID không chạy |
-| Hàm SQL | Cách render hàm chuỗi, toán học, thời gian và các biểu thức | HQL/Criteria được chuyển thành SQL DB không nhận |
-| Khóa | Cách sinh một số câu lệnh khóa và tính năng liên quan | Sai cú pháp hoặc hành vi khóa khác dự kiến |
-| DDL | Cú pháp tạo bảng, sequence, constraint và quoting identifier | Schema generation không chạy |
-| Khả năng theo phiên bản | Tính năng nào được hỗ trợ từ phiên bản DB nhất định | ORM dùng tính năng engine cũ chưa có |
+| Pagination | How to express limit/offset, top/fetch, and related SQL | Invalid SQL or unexpected result bounds |
+| Data types | How supported SQL types are represented, e.g., numeric, string, date/time, DB-specific UUID/JSON | Incorrect DDL, incompatible mappings |
+| Identifier generation | Ability to use sequences, identity columns, and retrieve generated keys | Inserts fail or ID strategy does not run |
+| SQL functions | How string, math, date/time functions, and expressions are rendered | HQL/Criteria compiles to SQL the DB rejects |
+| Locking | How certain locking clauses and related features are generated | Syntax errors or unexpected lock behavior |
+| DDL | Syntax for creating tables, sequences, constraints, and quoting identifiers | Schema generation fails |
+| Version capabilities | Which features are supported starting from a given DB version | ORM uses syntax missing from older engines |
 
-Các khả năng này giúp tăng tính di động giữa hệ quản trị, nhưng **portability không tuyệt đối**. Native SQL, full-text search, JSON, index đặc thù, locking và transaction semantics vẫn có thể phụ thuộc mạnh vào vendor.
+These capabilities improve portability across DBMSs, but **portability is never absolute**. Native SQL, full-text search, JSON, specialized indexes, locking, and transaction semantics can still depend heavily on the vendor.
 
-### 1.1. Dialect, JDBC driver và DBMS khác nhau ra sao?
+### 1.1. How Do Dialect, JDBC Driver, and DBMS Differ?
 
-| Thành phần | Vai trò chính | Ví dụ |
+| Component | Primary Role | Examples |
 |---|---|---|
-| Database engine | Lưu trữ, thực thi SQL, transaction, constraint, index | PostgreSQL, MySQL, MariaDB, Oracle, SQL Server |
-| JDBC driver | Kết nối Java với DB; cung cấp `Connection`, `PreparedStatement`, `DatabaseMetaData` | PostgreSQL JDBC driver |
-| Hibernate Dialect | Mô tả biến thể SQL để Hibernate sinh câu lệnh phù hợp | `org.hibernate.dialect.PostgreSQLDialect` |
-| Hibernate ORM | Quản lý entity, persistence context, HQL/Criteria, mapping và tạo SQL | `hibernate-core` |
-| Ứng dụng | Chọn truy vấn, nghiệp vụ, ranh giới transaction, schema và mục tiêu hiệu năng | Repository, service, migrations |
+| Database engine | Storage, SQL execution, transactions, constraints, indexes | PostgreSQL, MySQL, MariaDB, Oracle, SQL Server |
+| JDBC driver | Connects Java to the DB; provides `Connection`, `PreparedStatement`, `DatabaseMetaData` | PostgreSQL JDBC driver |
+| Hibernate Dialect | Describes SQL variant so Hibernate generates matching statements | `org.hibernate.dialect.PostgreSQLDialect` |
+| Hibernate ORM | Manages entities, persistence context, HQL/Criteria, mappings, and SQL generation | `hibernate-core` |
+| Application | Chooses queries, business logic, transaction boundaries, schema, and performance goals | Repositories, services, migrations |
 
-Đổi Dialect **không khắc phục** sai username/password, sai JDBC URL, thiếu driver, network timeout hay DB chưa chạy. Ngược lại, driver kết nối thành công chưa chứng minh SQL được tạo sẽ hợp với database.
+Changing the Dialect **does not fix** a wrong username/password, wrong JDBC URL, missing driver, network timeout, or stopped DB. Conversely, a driver connecting successfully does not prove the generated SQL will suit the database.
 
-## 2. Hibernate xác định Dialect như thế nào?
+## 2. How Does Hibernate Determine the Dialect?
 
-### 2.1. Tự phát hiện từ JDBC metadata
+### 2.1. Auto-Detection from JDBC Metadata
 
-Trong Hibernate 6 và các phiên bản tiếp theo, ứng dụng làm việc với một DBMS được hỗ trợ thường **không cần** khai `hibernate.dialect`. Hibernate có thể lấy thông tin từ JDBC `DatabaseMetaData` để nhận diện vendor và version:
+In Hibernate 6 and subsequent versions, an application targeting a supported DBMS usually **does not need** to declare `hibernate.dialect`. Hibernate can query JDBC `DatabaseMetaData` to identify vendor and version:
 
-- `getDatabaseProductName()`: tên DBMS do driver báo, như `PostgreSQL`, `MySQL`, `MariaDB` hoặc `Oracle`.
-- `getDatabaseMajorVersion()` và `getDatabaseMinorVersion()`: phiên bản DB.
-- Các metadata khác để nhận diện những đặc điểm cần thiết.
+- `getDatabaseProductName()`: DBMS name reported by the driver, such as `PostgreSQL`, `MySQL`, `MariaDB`, or `Oracle`.
+- `getDatabaseMajorVersion()` and `getDatabaseMinorVersion()`: database version.
+- Additional metadata to detect required capabilities.
 
-Quy trình khái quát:
+High-level flow:
 
 ```mermaid
 flowchart TD
-    A["Bootstrap Hibernate"] --> B{"Đọc JDBC metadata<br/>được không?"}
-    B -- "Được" --> C["Xác định DB product/version"]
-    C --> D{"Có Dialect phù hợp?"}
-    D -- "Có" --> E["Dùng Dialect nhận diện được"]
-    D -- "Không" --> F["Kiểm tra support matrix<br/>và Dialect bên ngoài"]
-    B -- "Không" --> G["Điều tra lỗi kết nối<br/>hoặc cấu hình bootstrap offline"]
-    G --> H["Cung cấp product/version<br/>nếu cần khởi tạo offline"]
+    A["Bootstrap Hibernate"] --> B{"Can JDBC metadata<br/>be read?"}
+    B -- "Yes" --> C["Determine DB product/version"]
+    C --> D{"Matching Dialect<br/>available?"}
+    D -- "Yes" --> E["Use detected Dialect"]
+    D -- "No" --> F["Check support matrix<br/>and external Dialects"]
+    B -- "No" --> G["Investigate connection error<br/>or offline bootstrap config"]
+    G --> H["Supply product/version<br/>if offline init is needed"]
     H --> D
 ```
 
-Để Hibernate tự xác định là lựa chọn tốt khi cấu hình thông thường vì giảm thông tin trùng lặp và tránh ghim tên class Dialect cũ sau khi nâng cấp Hibernate. **Dù phát hiện được Dialect, DB version vẫn có thể thấp hơn mức tối thiểu mà Hibernate release công bố.** Kiểm tra hỗ trợ phiên bản là bước riêng.
+Letting Hibernate auto-detect is preferred for standard configurations because it reduces duplicate settings and avoids pinning legacy Dialect class names after upgrading Hibernate. **Even if a Dialect is detected, the DB version may still fall below the minimum supported version published by the Hibernate release.** Version support verification is a separate step.
 
-### 2.2. Ví dụ Spring Boot dùng PostgreSQL
+### 2.2. Spring Boot Example Using PostgreSQL
 
-Trong ứng dụng dùng Spring Data JPA/Hibernate, `application.properties` có thể tối giản:
+In an application using Spring Data JPA/Hibernate, `application.properties` can be minimal:
 
 ```properties
 spring.datasource.url=jdbc:postgresql://localhost:5432/order_db
 spring.datasource.username=app_user
 spring.datasource.password=change-via-secret-manager
 
-# Chỉ kiểm tra schema, không yêu cầu Hibernate tự thay đổi bảng.
+# Only validate schema; do not ask Hibernate to alter tables.
 spring.jpa.hibernate.ddl-auto=validate
 
-# Không cần spring.jpa.database-platform
-# Không cần spring.jpa.properties.hibernate.dialect
+# No need for spring.jpa.database-platform
+# No need for spring.jpa.properties.hibernate.dialect
 ```
 
-Ví dụ về dependencies dùng Gradle Kotlin DSL trong dự án Spring Boot:
+Example dependencies using Gradle Kotlin DSL in a Spring Boot project:
 
 ```kotlin
 dependencies {
@@ -125,13 +125,13 @@ dependencies {
 }
 ```
 
-`change-via-secret-manager` là chuỗi minh họa. Trong hệ thống thật, phải lấy credential từ cơ chế bảo mật phù hợp; không commit mật khẩu. Phiên bản dependency nên được quản lý đồng bộ bởi Spring Boot BOM/Gradle dependency management của dự án. Nếu dùng `ddl-auto=validate`, schema cần được tạo trước bằng migrations hoặc cơ chế triển khai có kiểm soát.
+`change-via-secret-manager` is an illustrative placeholder. In real systems, retrieve credentials from an appropriate secret management mechanism; never commit passwords. Dependency versions should be managed consistently by the Spring Boot BOM/Gradle dependency management of your project. With `ddl-auto=validate`, the schema must already exist via migrations or a controlled deployment process.
 
-Khi PostgreSQL và driver hoạt động, Hibernate có thể đọc metadata rồi chọn Dialect phù hợp. Để xác định chính xác Dialect đã dùng, xem log hoặc kiểm tra đối tượng Dialect lúc runtime như ví dụ ở phần sau.
+When PostgreSQL and the driver are working, Hibernate reads metadata and picks the matching Dialect. To confirm the exact Dialect selected, check logs or inspect the Dialect object at runtime as shown later.
 
-### 2.3. Ví dụ tên property khi dùng Hibernate/JPA trực tiếp
+### 2.3. Property Names When Using Hibernate/JPA Directly
 
-Nếu bootstrap Hibernate bằng Jakarta Persistence hoặc mã cấu hình riêng, các property kết nối thường có dạng:
+If bootstrapping Hibernate via Jakarta Persistence or custom configuration code, connection properties typically look like:
 
 ```properties
 jakarta.persistence.jdbc.url=jdbc:postgresql://localhost:5432/order_db
@@ -139,43 +139,43 @@ jakarta.persistence.jdbc.user=app_user
 jakarta.persistence.jdbc.password=read-from-secret-store
 ```
 
-Các property có thể nằm trong `persistence.xml` hoặc được cung cấp khi khởi tạo `EntityManagerFactory`. Khi metadata có sẵn và DB được hỗ trợ, thông thường **không cần** thêm `hibernate.dialect`.
+These properties can reside in `persistence.xml` or be passed when creating `EntityManagerFactory`. When metadata is accessible and the DB is supported, **`hibernate.dialect` is normally unnecessary**.
 
-Tài liệu Hibernate 3–5 có thể đề xuất tự điền class Dialect cụ thể. Khi làm với Hibernate 6/7, không chép máy móc hướng dẫn cho phiên bản cũ: một số tên class và yêu cầu minimum database version đã thay đổi.
+Documentation for Hibernate 3–5 may suggest filling in a specific Dialect class. When working with Hibernate 6/7, do not blindly copy instructions meant for older versions: several class names and minimum database version requirements have changed.
 
-## 3. Khi nào cấu hình Dialect tường minh?
+## 3. When Should a Dialect Be Configured Explicitly?
 
-### 3.1. Custom và third-party Dialect
+### 3.1. Custom and Third-Party Dialects
 
-Nếu database chưa được Hibernate Core nhận diện hoặc ứng dụng có một Dialect do tổ chức/bên thứ ba cung cấp, có thể chọn class đó bằng `hibernate.dialect`.
+If a database is not recognized by Hibernate Core or the application uses a Dialect provided by an organization/third party, select that class via `hibernate.dialect`.
 
 ```properties
-# Class giả định, chỉ minh họa cách đặt property:
+# Hypothetical class, solely illustrating how to set the property:
 hibernate.dialect=com.example.persistence.AcmeDialect
 ```
 
-Trong Spring Boot có thể truyền qua:
+In Spring Boot, it can be passed via:
 
 ```properties
 spring.jpa.properties.hibernate.dialect=com.example.persistence.AcmeDialect
 ```
 
-`com.example.persistence.AcmeDialect` **không phải class phân phối bởi Hibernate**. Khi dùng thực tế, class phải tồn tại trên classpath, kế thừa/triển khai đúng API theo phiên bản Hibernate, và được kiểm thử với database đích.
+`com.example.persistence.AcmeDialect` **is not a class distributed by Hibernate**. In real usage, the class must exist on the classpath, extend/implement the proper API for the Hibernate version, and be tested against the target database.
 
-Spring Boot cũng có cấu hình:
+Spring Boot also offers:
 
 ```properties
-# Chỉ dùng khi có nhu cầu chỉ định tường minh:
+# Use only when explicit specification is required:
 spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect
 ```
 
-Với PostgreSQL và Hibernate mới được hỗ trợ, việc chỉ định `spring.jpa.database-platform` thường thừa. Tránh thiết lập đồng thời nhiều property chọn Dialect khác nhau; thứ tự ưu tiên có thể phụ thuộc phiên bản framework, tạo cấu hình khó hiểu.
+With PostgreSQL and modern supported Hibernate, specifying `spring.jpa.database-platform` is usually redundant. Avoid setting multiple conflicting Dialect properties at once; precedence may depend on framework versions and create confusing configurations.
 
-**Cẩn trọng:** không chọn `PostgreSQLDialect` cho một engine không phải PostgreSQL chỉ vì một số lệnh SQL căn bản tình cờ chạy được. Kiểu dữ liệu, transaction semantics, generated IDs, locking hoặc DDL vẫn có thể khác.
+**Caution:** never pick `PostgreSQLDialect` for a non-PostgreSQL engine just because a few basic SQL queries happen to work. Data types, transaction semantics, generated IDs, locking, or DDL can still diverge.
 
-### 3.2. Khởi tạo offline khi không đọc JDBC metadata
+### 3.2. Offline Bootstrap When JDBC Metadata Cannot Be Read
 
-Trong một số tình huống đặc biệt, ứng dụng/công cụ cần bootstrap Hibernate hoặc sinh schema khi chưa thể kết nối database. Hibernate hiện đại có thể được cung cấp rõ **database product và version** mà không đọc metadata lúc khởi tạo:
+In certain special situations, an application or build tool must bootstrap Hibernate or generate DDL without connecting to a database. Modern Hibernate can be supplied explicit **database product and version** values without reading metadata at startup:
 
 ```properties
 hibernate.boot.allow_jdbc_metadata_access=false
@@ -184,7 +184,7 @@ jakarta.persistence.database-major-version=15
 jakarta.persistence.database-minor-version=0
 ```
 
-Nếu dùng Spring Boot, các property Hibernate/Jakarta Persistence này có thể được truyền tiếp qua:
+When using Spring Boot, these Hibernate/Jakarta Persistence properties can be forwarded via:
 
 ```properties
 spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false
@@ -193,35 +193,35 @@ spring.jpa.properties.jakarta.persistence.database-major-version=15
 spring.jpa.properties.jakarta.persistence.database-minor-version=0
 ```
 
-Số `15.0` trong ví dụ chỉ minh họa; phải khai đúng version đích được hỗ trợ. Cấu hình này phù hợp khi **cố ý không truy cập metadata**; nó không chữa một kết nối DB bị hỏng lúc ứng dụng thực sự phải đọc/ghi. Việc cung cấp version giả để né kiểm tra tương thích không làm engine cũ hỗ trợ cú pháp mới.
+The `15.0` in the example is illustrative; supply the exact supported target version. This configuration fits scenarios where **metadata access is intentionally disabled**; it will not repair a broken DB connection when the application actually needs to read or write data. Supplying a fake version to bypass compatibility checks will not make an older engine support newer syntax.
 
-### 3.3. Hibernate cũ và tên Dialect theo phiên bản
+### 3.3. Legacy Hibernate and Versioned Dialect Names
 
-Một số class Dialect trong tài liệu Hibernate cũ có tên chứa phiên bản SQL/DB. Những class đó có thể bị đổi tên, hợp nhất, chuyển module hoặc không còn trong release mới. Khi nâng cấp Hibernate:
+Some Dialect classes in older Hibernate documentation contained SQL/DB version numbers in their names. Those classes may have been renamed, consolidated, moved to another module, or removed in newer releases. When upgrading Hibernate:
 
-1. Xác định `hibernate-core` version thực chạy.
-2. Tra Javadoc/compatibility matrix của chính phiên bản đó.
-3. Bỏ `hibernate.dialect` lỗi thời nếu Hibernate tự nhận diện được.
-4. Nếu dùng custom/community Dialect, kiểm tra module và version tương thích.
-5. Xác nhận kết quả bằng SQL chạy trên DB thực tế.
+1. Identify the actual `hibernate-core` version running at runtime.
+2. Consult the Javadoc/compatibility matrix of that exact version.
+3. Remove obsolete `hibernate.dialect` entries if Hibernate auto-detects properly.
+4. If using a custom/community Dialect, verify the matching module and version.
+5. Verify the outcome by running SQL against the real database.
 
-## 4. Kiểm tra hỗ trợ của hệ quản trị ở nhiều lớp
+## 4. Verifying DBMS Support Across Multiple Layers
 
-Không thể kết luận “được hỗ trợ” chỉ dựa trên việc service khởi động thành công. Cần phân biệt những lớp kiểm tra sau:
+You cannot conclude "it is supported" merely because the service started up. Distinguish the following verification layers:
 
-| Phạm vi | Câu hỏi | Cách xác minh |
+| Scope | Question | How to Verify |
 |---|---|---|
-| Hibernate | Ứng dụng thực sự chạy release `hibernate-core` nào? | Runtime classpath, dependency tree, startup log |
-| Database product | Đích là PostgreSQL, MySQL, MariaDB, Oracle, SQL Server hay một engine tương thích? | JDBC metadata và thông tin DB server |
-| Database version | Major/minor có đạt mức Hibernate release yêu cầu? | Bảng supported databases của đúng Hibernate release |
-| JDBC driver | Driver có tương thích DB engine/version và JDK không? | Tài liệu driver, kiểm thử kết nối |
-| Dialect | Class nằm trong `hibernate-core`, community hoặc third-party? | Javadoc, dependency, thông tin Dialect thực chạy |
-| SQL và data types | Các tính năng mà ứng dụng cần có được engine hỗ trợ? | Integration tests và quan sát SQL |
-| Schema và hiệu năng | DDL/migration, constraints, query plan có đúng không? | Test trên database đích, execution plan |
+| Hibernate | Which `hibernate-core` release is actually running? | Runtime classpath, dependency tree, startup logs |
+| Database product | Is the target PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, or a compatible engine? | JDBC metadata and DB server details |
+| Database version | Do major/minor versions meet the Hibernate release requirement? | Supported databases table for that exact Hibernate release |
+| JDBC driver | Is the driver compatible with the DB engine/version and JDK? | Driver docs, connectivity tests |
+| Dialect | Is the class in `hibernate-core`, community, or third-party? | Javadoc, dependencies, runtime Dialect inspection |
+| SQL and data types | Are the features used by the app supported by the engine? | Integration tests and SQL inspection |
+| Schema and performance | Are DDL/migrations, constraints, and query plans right? | Tests on target DB, execution plans |
 
-### 4.1. Tự đọc database product và version qua JDBC
+### 4.1. Reading Database Product and Version via JDBC
 
-Có thể dùng một `DataSource` có sẵn để xác nhận chính xác thông tin driver báo về:
+You can use an existing `DataSource` to confirm the exact identity reported by the driver:
 
 ```java
 import javax.sql.DataSource;
@@ -256,75 +256,75 @@ public final class DatabaseIdentity {
 }
 ```
 
-Đây là đoạn mã chẩn đoán, không phải cơ chế giám sát production. Không in mật khẩu, thông tin xác thực hay URL có thể chứa dữ liệu nhạy cảm vào log. Một số database proxy hoặc dịch vụ “compatible with ...” có thể trả metadata khác kỳ vọng; cần đối chiếu vendor docs và kết quả thực tế.
+This is diagnostic code, not a production monitoring mechanism. Do not log passwords, credentials, or URLs that may contain sensitive data. Certain database proxies or "compatible with ..." services may return unexpected metadata; cross-check vendor docs and actual behavior.
 
-### 4.2. So minimum supported version theo đúng release
+### 4.2. Checking Minimum Supported Version Against the Exact Release
 
-Hibernate công bố danh sách các database và phiên bản tối thiểu mà từng release hỗ trợ. Danh sách này **thay đổi theo phiên bản Hibernate**. Một DB chạy được với Hibernate cũ chưa chắc còn được dòng Hibernate mới hỗ trợ chính thức.
+Hibernate publishes the list of databases and minimum versions supported by each release. This list **changes across Hibernate versions**. A DB that worked with an older Hibernate release is not guaranteed to remain officially supported on a newer Hibernate line.
 
-Để quyết định tương thích, luôn đối chiếu đủ:
+To verify compatibility, always check all three together:
 
 ```text
-Hibernate ORM release cụ thể
+Specific Hibernate ORM release
                +
-DB product thực tế từ server/JDBC
+Actual DB product from server/JDBC
                +
-DB major/minor version thực tế
+Actual DB major/minor version
                ↓
-Bảng database compatibility của đúng Hibernate release
+Database compatibility table of that exact Hibernate release
 ```
 
-Ví dụ, không nên hỏi chung “Hibernate hỗ trợ PostgreSQL 10 không?” mà phải hỏi “release Hibernate đang chạy hỗ trợ tối thiểu PostgreSQL version nào?”. Nếu DB thấp hơn minimum, giải pháp phù hợp thường là nâng cấp DB hoặc chọn stack hỗ trợ DB đó, có đánh giá rủi ro và kế hoạch duy trì. Việc ép Dialect hay khai giả version không biến bản DB cũ thành được hỗ trợ.
+For example, do not ask broadly "Does Hibernate support PostgreSQL 10?"; ask "What is the minimum PostgreSQL version supported by the Hibernate release we are running?". If the DB falls below the minimum, the right fix is normally upgrading the DB or choosing a stack that supports it, with risk assessment and a maintenance plan. Forcing a Dialect or faking metadata versions does not make an old DB supported.
 
-### 4.3. Core Dialect và Community Dialect
+### 4.3. Core Dialects vs. Community Dialects
 
-Hibernate Core cung cấp nhiều Dialect thuộc package `org.hibernate.dialect`. Ngoài ra Hibernate có artifact `org.hibernate.orm:hibernate-community-dialects` cho một số Dialect được hỗ trợ ở mức cộng đồng.
+Hibernate Core includes many Dialects in `org.hibernate.dialect`. Hibernate also provides `org.hibernate.orm:hibernate-community-dialects` for Dialects supported at the community level.
 
-Ví dụ dependency tùy chọn:
+Optional dependency example:
 
 ```kotlin
 dependencies {
-    // Chỉ thêm nếu database mục tiêu yêu cầu module này.
+    // Add only if the target database requires this module.
     implementation("org.hibernate.orm:hibernate-community-dialects")
 }
 ```
 
-Không cần thêm community module chỉ để chạy PostgreSQL/MySQL thông thường khi Dialect đã nằm trong Core. Nếu phải dùng, cần tra đúng tên class/package, khả năng tự phát hiện, mức version hỗ trợ và giữ version community module đồng bộ với Hibernate Core. “Có Dialect cộng đồng” không có nghĩa Hibernate chính thức kiểm thử mọi chức năng hoặc mọi phiên bản database.
+Do not add the community module just for standard PostgreSQL/MySQL when their Dialects are already in Core. If you must use it, check the exact class/package name, auto-detection behavior, supported versions, and keep the community module version aligned with Hibernate Core. "Having a community Dialect" does not mean Hibernate officially tests every feature or every database version.
 
-### 4.4. JDBC driver và phiên bản engine là điều kiện độc lập
+### 4.4. JDBC Driver and Engine Version Are Independent Conditions
 
-Một driver lỗi thời có thể kết nối được nhưng không phản ánh đầy đủ các tính năng DB mới. Một DB engine mới cũng không bảo đảm tương thích với Hibernate release cũ. Sự kết hợp cần xem như ma trận:
+An outdated driver may connect yet fail to expose newer DB features. A newer DB engine also does not guarantee compatibility with an old Hibernate release. Evaluate the combination as a matrix:
 
 ```text
       Hibernate ORM version
            ↕
        JDBC driver
            ↕
-   Database engine/version
+    Database engine/version
            ↕
-  JDK / Spring / Runtime
+   JDK / Spring / Runtime
 ```
 
-Phần version được quản lý bởi BOM của Spring Boot hoặc Gradle/Maven có thể khác với dependency trực tiếp. Cần kiểm tra **runtime** thay vì chỉ đọc một dòng trong build file.
+Versions resolved via a Spring Boot BOM or Gradle/Maven can differ from direct dependency declarations. Verify the **runtime** resolution rather than reading a single line in a build script.
 
-Ví dụ lệnh tra cứu tại dự án Gradle:
+Example inspection commands in a Gradle project:
 
 ```bash
 ./gradlew dependencyInsight --dependency hibernate-core --configuration runtimeClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Dự án Maven có thể dùng:
+A Maven project can use:
 
 ```bash
 mvn dependency:tree
 ```
 
-Các lệnh chỉ minh họa cách kiểm tra; trong dự án nhiều module phải chạy tại module và configuration tương ứng.
+These commands only illustrate how to inspect dependencies; in multi-module projects, run them against the corresponding module and configuration.
 
-## 5. Xác nhận Dialect được dùng tại runtime
+## 5. Confirming the Runtime Dialect
 
-Khi có `EntityManagerFactory`, ứng dụng có thể xem Dialect qua API nội bộ Hibernate phục vụ chẩn đoán:
+Once an `EntityManagerFactory` exists, an application can inspect the Dialect via Hibernate's internal API for diagnostics:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -345,144 +345,144 @@ public final class DialectInspector {
 }
 ```
 
-`SessionFactoryImplementor` là API nội bộ, có thể thay đổi theo Hibernate major version; không nên biến nó thành dependency lõi của nghiệp vụ. Ngoài ra có thể xem thông tin bootstrap logs nếu phiên bản đang dùng cung cấp.
+`SessionFactoryImplementor` is an internal API that can change across Hibernate major versions; do not make it a core business-logic dependency. You can also inspect startup bootstrap logs if the version in use emits Dialect details.
 
-**Chỉ biết class Dialect chưa đủ**: cùng một class có thể render SQL khác nhau tùy version DB được phát hiện. Hãy so tên DB, phiên bản, Dialect đã nhận diện, SQL và các test trên database đích.
+**Knowing only the Dialect class is not enough**: the same class can render different SQL depending on the detected DB version. Compare the DB name, version, detected Dialect, generated SQL, and tests on the target database.
 
-### 5.1. Quan sát SQL thật
+### 5.1. Observing Actual SQL
 
-Trong môi trường kiểm soát có thể bật log SQL:
+In a controlled environment, you can enable SQL logging:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 
-# Khi thật sự cần chẩn đoán bind:
+# Only when bind parameter diagnostics are genuinely needed:
 # logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Tên logger cụ thể thay đổi theo dòng Hibernate. Log bind có thể chứa dữ liệu nhạy cảm; chỉ bật khi cần và tránh giữ lâu trong production. Khi kiểm tra, ưu tiên những câu SQL đại diện cho tính năng ứng dụng: pagination, bulk update, sequence, insert lấy khóa, khóa bản ghi và truy vấn chức năng.
+Exact logger names vary by Hibernate line. Bind logs can contain sensitive data; enable only when necessary and avoid leaving them on in production. When inspecting, focus on SQL representative of application features: pagination, bulk updates, sequences, key-generating inserts, row locking, and domain queries.
 
-### 5.2. Kiểm thử tính năng, không chỉ “connection successful”
+### 5.2. Testing Features, Not Just "Connection Successful"
 
-Hibernate có thể kết nối và chạy CRUD đơn giản nhưng thất bại trên truy vấn phức tạp. Các trường hợp cần cân nhắc tùy ứng dụng:
+Hibernate can connect and run simple CRUD while failing on complex queries. Test categories to consider depending on the application:
 
-| Nhóm test | Mục đích |
+| Test Group | Purpose |
 |---|---|
-| Insert và generated ID | Identity/sequence được hỗ trợ và hoạt động đúng |
-| Đọc/ghi kiểu dữ liệu quan trọng | Mapping Java–JDBC–SQL phù hợp với DB |
-| Pagination + `ORDER BY` | Không sai cú pháp hoặc phân trang thiếu ổn định |
-| Constraint/unique/FK | Bảo vệ bất biến dữ liệu ở database |
-| Optimistic/pessimistic locking | Phát hiện hoặc ngăn xung đột như thiết kế |
-| Native query, JSON/array, hàm vendor | Tính năng DB đặc thù thật sự hoạt động |
-| Schema validation và migration | Cấu trúc DB thực tế đúng theo mapping |
-| Query plan và index | Hiệu năng đạt yêu cầu dưới dữ liệu đại diện |
+| Inserts and generated IDs | Identity/sequences are supported and work properly |
+| Reading/writing key data types | Java–JDBC–SQL mapping fits the DB |
+| Pagination + `ORDER BY` | No syntax errors or unstable paging |
+| Constraints / unique / FKs | Data invariants enforced at database level |
+| Optimistic / pessimistic locking | Conflicts detected or prevented as designed |
+| Native queries, JSON/arrays, vendor functions | Database-specific features actually work |
+| Schema validation and migrations | Actual DB structure matches mappings |
+| Query plans and indexes | Performance meets requirements under representative data |
 
-Nên chạy integration tests trên cùng engine và phiên bản DB với production, chẳng hạn qua Testcontainers nếu hạ tầng dự án hỗ trợ. H2 ở compatibility mode hữu ích cho một số test nhanh, nhưng **không thay thế** PostgreSQL, MySQL hoặc Oracle thật về SQL, transaction, constraint, index và locking.
+Run integration tests against the same DB engine and version as production—for instance via Testcontainers if project infrastructure supports it. H2 in compatibility mode is useful for quick checks, but **cannot replace** real PostgreSQL, MySQL, or Oracle for SQL, transactions, constraints, indexes, and locking.
 
-## 6. Quy trình chọn Dialect và kiểm tra DB support
+## 6. Workflow for Selecting a Dialect and Checking DB Support
 
-### Bước 1. Xác định môi trường đích
+### Step 1. Identify Target Environments
 
-Ghi rõ database product/version ở local, CI, staging và production. Đừng mặc định tất cả môi trường dùng cùng engine chỉ vì cùng JDBC API. Nếu production dùng PostgreSQL và local dùng H2, đó là hai DBMS với Dialect khác nhau.
+Document the database product/version in local, CI, staging, and production. Do not assume all environments use the same engine just because they share the JDBC API. If production uses PostgreSQL and local uses H2, those are two DBMSs with different Dialects.
 
-### Bước 2. Xác định Hibernate, driver và runtime JDK
+### Step 2. Identify Hibernate, Driver, and Runtime JDK
 
-Kiểm tra dependency thực được resolve, quản lý version qua BOM, và khả năng tương thích của framework. Một project Spring Boot có thể thay đổi Hibernate khi nâng cấp Boot.
+Check the resolved runtime dependencies, BOM version management, and framework compatibility. Upgrading Spring Boot in a project can change the underlying Hibernate version.
 
-### Bước 3. Tra support matrix đúng phiên bản
+### Step 3. Check the Support Matrix for the Exact Version
 
-Đọc phần “Database/Dialect” trong tài liệu Hibernate của **release đang dùng**. Đối chiếu minimum supported DB version. Nếu engine không được Core hỗ trợ, xem community/third-party/custom Dialect và chính sách bảo trì. Không tự cho rằng engine “tương thích SQL” là được hỗ trợ.
+Read the "Database/Dialect" section in Hibernate documentation for **the release in use**. Check the minimum supported DB version. If the engine is not supported in Core, check community/third-party/custom Dialects and maintenance policies. Never assume an engine advertised as "SQL compatible" is officially supported.
 
-### Bước 4. Cấu hình DataSource và ưu tiên auto detection
+### Step 4. Configure DataSource and Prefer Auto-Detection
 
-Cấu hình JDBC URL, driver, credentials, connection pool. Với hệ DB thông dụng được hỗ trợ, **không thêm `hibernate.dialect` khi không cần**.
+Configure the JDBC URL, driver, credentials, and connection pool. For common supported databases, **do not add `hibernate.dialect` unnecessarily**.
 
-### Bước 5. Kiểm tra metadata và Dialect thực tế
+### Step 5. Verify Metadata and Effective Dialect
 
-Lấy `DatabaseMetaData`, xem tên DB/version và Dialect Hibernate chọn. Nếu metadata không truy cập được, sửa lỗi kết nối trước; chỉ dùng cấu hình offline khi có lý do rõ.
+Inspect `DatabaseMetaData`, check the DB name/version and the Dialect Hibernate selected. If metadata cannot be read, fix connectivity errors first; use offline configuration only when there is a clear reason.
 
-### Bước 6. Kiểm tra schema và migration
+### Step 6. Verify Schema and Migrations
 
-Dùng công cụ migration có kiểm soát như Flyway/Liquibase theo quy trình dự án. Hibernate có thể kiểm tra schema, nhưng không tự thiết kế việc thay đổi database an toàn trong production. Không phụ thuộc vào `ddl-auto=update` để xử lý mọi khác biệt giữa DBMS.
+Use a controlled migration tool such as Flyway or Liquibase per project process. Hibernate can validate schemas, but does not safely design production database evolutions. Do not rely on `ddl-auto=update` to smooth over DBMS differences.
 
-### Bước 7. Chạy integration tests trên DB đích
+### Step 7. Run Integration Tests on the Target DB
 
-Kiểm tra mapping, constraints, generated ID, query trọng yếu, transaction và locking. Quan sát SQL thực tế và execution plan với dữ liệu đại diện. Một Dialect đúng không tự tạo index tối ưu.
+Verify mappings, constraints, generated IDs, critical queries, transactions, and locking. Inspect actual SQL and execution plans with representative data. Even a matching Dialect does not automatically create optimal indexes.
 
-### Bước 8. Ghi lại quyết định và kiểm tra khi nâng cấp
+### Step 8. Document Decisions and Re-Verify on Upgrades
 
-Tài liệu hóa phiên bản Hibernate/driver/DB, Dialect tùy chỉnh nếu có, lý do lựa chọn, tập tính năng đặc thù và bài test đã chạy. Lặp lại kiểm tra hỗ trợ sau mỗi lần nâng cấp Hibernate, database hoặc JDBC driver.
+Document Hibernate/driver/DB versions, any custom Dialect, rationale, vendor-specific features used, and tests executed. Repeat support checks after every upgrade of Hibernate, database, or JDBC driver.
 
-## 7. Những lỗi thường gặp
+## 7. Common Errors
 
-### 7.1. “Unable to determine Dialect without JDBC metadata”
+### 7.1. "Unable to determine Dialect without JDBC metadata"
 
-Thông báo liên quan đến Dialect có thể chỉ là **hậu quả của lỗi connection**: JDBC URL sai, DB server không tới được, mật khẩu sai, TLS lỗi, thiếu driver, hoặc Hibernate bị cấu hình không đọc metadata.
+A Dialect-related error message may merely be a **symptom of a connection failure**: wrong JDBC URL, unreachable DB server, wrong password, TLS error, missing driver, or Hibernate configured to skip metadata access.
 
-Cách phân tích:
+How to investigate:
 
-1. Tìm **root cause** trong exception chain, đặc biệt `SQLException` hoặc `No suitable driver`.
-2. Kiểm tra JDBC URL và kết nối bằng công cụ phù hợp.
-3. Đọc `DatabaseMetaData` khi có connection hợp lệ.
-4. Kiểm tra Hibernate version và supported DB list.
-5. Chỉ dùng property metadata offline nếu thực sự cần bootstrap không kết nối DB.
+1. Find the **root cause** in the exception chain, especially `SQLException` or `No suitable driver`.
+2. Verify the JDBC URL and test connectivity with appropriate tools.
+3. Read `DatabaseMetaData` once a valid connection exists.
+4. Check Hibernate version and the supported DB list.
+5. Use offline metadata properties only if bootstrapping without DB access is genuinely intended.
 
-Thêm `hibernate.dialect` có thể làm mất một thông báo ở bước khởi tạo nhưng **không khôi phục** đường đọc/ghi dữ liệu bị hỏng.
+Adding `hibernate.dialect` may silence a startup error yet **will not restore** a broken data read/write path.
 
-### 7.2. “ClassNotFoundException” hoặc lỗi chọn strategy cho Dialect
+### 7.2. "ClassNotFoundException" or Dialect Strategy Resolution Errors
 
-Thường do cấu hình class không còn tồn tại trong Hibernate version mới, sai package, hoặc thiếu artifact community/custom. Phải xác định version `hibernate-core`, tra đúng Javadoc và sửa dependency/config. Không ép thêm một phiên bản Hibernate khác chỉ để lấy lại class cũ vì có thể gây xung đột trên classpath.
+Often caused by configuring a Dialect class removed in a newer Hibernate version, wrong package name, or missing community/custom artifact. Identify the actual `hibernate-core` version, check its Javadoc, and fix the dependency/config. Do not force an extra older Hibernate version onto the classpath just to recover a legacy class, as that causes classpath conflicts.
 
-### 7.3. SQL syntax error sau khi bootstrap thành công
+### 7.3. SQL Syntax Errors After Successful Bootstrap
 
-Xem SQL Hibernate thực gửi xuống DB và tính năng nào bị từ chối. Có thể do Dialect sai, metadata nhận diện sai DB/version, HQL được render vào tính năng không hỗ trợ, hoặc native SQL vendor-specific viết nhầm. Đối chiếu SQL với DB engine/version thật và test nhỏ để tái hiện.
+Inspect the actual SQL Hibernate sends to the DB and see which feature was rejected. Possible causes include wrong Dialect, misidentified DB/version metadata, HQL rendered into an unsupported feature, or invalid vendor-specific native SQL. Compare the SQL against the real DB engine/version and write a minimal test to reproduce.
 
-### 7.4. “Unsupported database version” hoặc cảnh báo tương tự
+### 7.4. "Unsupported database version" or Similar Warnings
 
-DB phiên bản hiện tại có thể thấp hơn mức Hibernate release hỗ trợ. Không sửa bằng cách nói dối version trong metadata config; hãy chọn DB/Hibernate stack phù hợp và kiểm thử tương thích.
+The current DB version may be older than what the Hibernate release supports. Do not work around this by faking versions in metadata config; choose an appropriate DB/Hibernate stack and run compatibility tests.
 
-### 7.5. Chạy trên H2 nhưng hỏng trên production
+### 7.5. Passes on H2, Fails in Production
 
-H2 có thể hỗ trợ một phần cú pháp của engine khác qua compatibility mode, nhưng không mô phỏng đầy đủ kiểu dữ liệu, locking, transaction, index, câu lệnh DDL hoặc migration. Dùng integration tests với engine production trước khi triển khai.
+H2 can emulate portions of other engines' syntax via compatibility mode, yet does not faithfully reproduce data types, locking, transactions, indexes, DDL, or migrations. Run integration tests on the production engine before deploying.
 
-### 7.6. Dùng Dialect đúng nhưng truy vấn chậm
+### 7.6. Right Dialect, Slow Queries
 
-Dialect quyết định nhiều chi tiết cú pháp; nó không tự định nghĩa fetch plan tối ưu, chỉ mục hoặc query plan. N+1 query, thiếu index, lọc tenant không tốt, phân trang với join fetch có thể gây vấn đề ngay khi Dialect hoàn toàn đúng. Đo số query, execution plan và dữ liệu truyền qua DB thay vì thay Dialect ngẫu nhiên.
+A Dialect controls syntax details; it does not automatically pick optimal fetch plans, indexes, or query plans. N+1 queries, missing indexes, poor tenant filtering, or paginated join fetches can cause severe slowdowns even when the Dialect is completely correct. Measure query counts, execution plans, and transferred data rather than randomly swapping Dialects.
 
-## 8. Một số tình huống chọn cấu hình
+## 8. Common Configuration Scenarios
 
-| Tình huống | Lựa chọn hợp lý | Xác minh bắt buộc |
+| Scenario | Reasonable Choice | Mandatory Verification |
 |---|---|---|
-| PostgreSQL version được Hibernate hiện tại hỗ trợ | JDBC DataSource + tự phát hiện Dialect | Product/version, SQL, integration tests |
-| MySQL hoặc MariaDB | Dùng đúng driver/engine thực, ưu tiên tự phát hiện | Không đánh đồng MySQL với MariaDB |
-| Database thông qua proxy hoặc cloud compatible | Kiểm tra metadata, Dialect và vendor docs | Tính năng đặc thù, lock, generated ID, DDL |
-| Cần bootstrap/sinh DDL không truy cập DB | Cung cấp database product + major/minor version | Kết quả SQL đúng với DB đích |
-| Custom/third-party Dialect | Chỉ định `hibernate.dialect` đúng tên class | Classpath, phiên bản, tính năng thực tế |
-| Dialect thuộc community module | Thêm đúng artifact cùng version với Hibernate Core | Mức hỗ trợ cộng đồng và test phù hợp |
-| Nâng cấp từ Hibernate 5 lên 6/7 | Kiểm tra lại tên class; xóa cấu hình cũ nếu không cần | Compatibility matrix và test đường đọc/ghi |
+| PostgreSQL version supported by current Hibernate | JDBC DataSource + auto-detected Dialect | Product/version, SQL, integration tests |
+| MySQL or MariaDB | Use the exact matching driver/engine, prefer auto-detection | Do not treat MySQL and MariaDB as identical |
+| Database behind proxy or cloud-compatible service | Check metadata, Dialect, and vendor docs | Specific features, locks, generated IDs, DDL |
+| Bootstrap/DDL generation without DB access | Supply database product + major/minor version | Generated SQL matches target DB |
+| Custom/third-party Dialect | Specify exact class name in `hibernate.dialect` | Classpath, version, real feature tests |
+| Dialect in community module | Add matching artifact with same version as Hibernate Core | Community support level and adequate tests |
+| Upgrading from Hibernate 5 to 6/7 | Review class names; remove old settings if unnecessary | Compatibility matrix and read/write path tests |
 
-### Ví dụ quyết định cho dự án PostgreSQL 15
+### Decision Example for a PostgreSQL 15 Project
 
-Giả sử hệ thống Spring Boot dùng Hibernate hiện đại và DB production PostgreSQL 15, còn CI đang sử dụng H2:
+Suppose a Spring Boot system uses modern Hibernate with PostgreSQL 15 in production while CI uses H2:
 
-1. Kiểm tra Hibernate release thực trong runtime classpath; đối chiếu release đó có hỗ trợ PostgreSQL 15.
-2. Production cấu hình PostgreSQL JDBC driver và DataSource; để Hibernate đọc metadata và chọn PostgreSQL Dialect.
-3. CI chạy H2 thì dùng Dialect H2 tương ứng, nhưng không coi H2 test là đủ chứng minh tương thích PostgreSQL.
-4. Thêm integration tests trên PostgreSQL 15 cho chức năng trọng yếu, nhất là kiểu dữ liệu/DDL, sequence, transaction và query phức tạp.
-5. Nếu cần DB offline ở bước bootstrap, truyền database product/version chính xác theo cơ chế Hibernate hỗ trợ; không đổi một Dialect bất kỳ để “qua lỗi”.
+1. Check the actual Hibernate release on the runtime classpath; verify that release supports PostgreSQL 15.
+2. Production configures the PostgreSQL JDBC driver and DataSource; let Hibernate read metadata and pick the PostgreSQL Dialect.
+3. CI running H2 uses the matching H2 Dialect, but H2 tests are never treated as sufficient proof of PostgreSQL compatibility.
+4. Add PostgreSQL 15 integration tests for critical paths—especially data types/DDL, sequences, transactions, and complex queries.
+5. If offline DB bootstrap is required, pass exact database product/version via Hibernate-supported properties; never pick an arbitrary Dialect just to "get past an error".
 
-Cách này tách rõ ba việc: **lựa chọn biến thể SQL**, **xác nhận engine/version được hỗ trợ**, và **kiểm chứng hành vi thực tế của ứng dụng**.
+This separates three concerns cleanly: **SQL variant selection**, **verified engine/version support**, and **verification of real application behavior**.
 
-## 9. Tổng kết
+## 9. Summary
 
-Lựa chọn Hibernate Dialect là lựa chọn kiến thức về **SQL và khả năng của DBMS**, không phải lựa chọn database thay cho ứng dụng. Với Hibernate 6/7, database thông dụng và được hỗ trợ thường nên dùng **tự nhận diện Dialect qua JDBC metadata**. Khi không thể đọc metadata vì một quy trình bootstrap offline có chủ đích, hãy cung cấp database product/version; khi dùng một Dialect custom hoặc third-party, chỉ định class một cách tường minh và kiểm chứng dependency tương thích.
+Choosing a Hibernate Dialect means knowing **your DBMS's SQL and capabilities**, not choosing a database on the application's behalf. With Hibernate 6/7 and common supported databases, prefer **automatic Dialect detection via JDBC metadata**. When metadata cannot be read due to an intentional offline bootstrap workflow, supply the database product/version; when using a custom or third-party Dialect, specify the class explicitly and verify compatible dependencies.
 
-Muốn kết luận hệ quản trị “được hỗ trợ”, phải biết chính xác **Hibernate release, database product/version, JDBC driver** và xác nhận các tính năng mà ứng dụng sử dụng trên database thật. Đúng Dialect là điều kiện cần cho SQL phù hợp, nhưng schema, constraints, giao dịch và hiệu năng vẫn cần thiết kế và kiểm thử riêng.
+To conclude that a DBMS is "supported", you must know the exact **Hibernate release, database product/version, and JDBC driver**, and verify the features your application uses against a real database. Having the right Dialect is necessary for valid SQL, while schemas, constraints, transactions, and performance still require dedicated design and testing.
 
-### Tài liệu chính thức để tra cứu
+### Official References
 
-- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — phần Database và Database Dialect, đặc biệt bảng minimum supported DB version của release.
-- [A Short Guide to Hibernate 7.1](https://docs.jboss.org/hibernate/orm/7.1/introduction/pdf/Hibernate_Introduction.pdf) — cách tự nhận diện Dialect và thuộc tính cấu hình khi không truy cập JDBC metadata.
-- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — tên class, package và contract của Dialect.
+- [Hibernate ORM User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html) — Database and Database Dialect sections, especially the release's minimum supported DB version table.
+- [A Short Guide to Hibernate 7.1](https://docs.jboss.org/hibernate/orm/7.1/introduction/pdf/Hibernate_Introduction.pdf) — Dialect auto-detection and offline configuration properties when JDBC metadata is unavailable.
+- [Hibernate ORM Javadocs](https://docs.jboss.org/hibernate/orm/current/javadocs/) — Dialect class names, packages, and contracts.
 
-Khi sử dụng tài liệu, hãy chuyển đến **đúng nhánh phiên bản Hibernate đang chạy**. Link `current` có thể trỏ đến một release khác với release thực của dự án.
+When consulting documentation, switch to **the exact branch matching the Hibernate version you run**. The `current` link may point to a different release than your project uses.

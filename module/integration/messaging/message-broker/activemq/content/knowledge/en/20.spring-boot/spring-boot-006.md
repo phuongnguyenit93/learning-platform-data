@@ -1,12 +1,12 @@
-# Phân biệt CachingConnectionFactory với JmsPoolConnectionFactory
+# Distinguishing CachingConnectionFactory from JmsPoolConnectionFactory
 
-> **Chương:** Spring Boot  
-> **Phạm vi:** Kết nối JMS từ Spring Boot tới Apache ActiveMQ Classic hoặc Artemis, tập trung vào `org.springframework.jms.connection.CachingConnectionFactory` và `org.messaginghub.pooled.jms.JmsPoolConnectionFactory` (thư viện `pooled-jms`).  
-> **Mục tiêu:** Nắm rõ Connection, Session, producer và consumer được giữ/tái sử dụng ra sao; hiểu cache khác pool ở giới hạn tài nguyên và xử lý concurrency; cấu hình đúng trong Spring Boot, tránh double caching và chọn cách quản lý phù hợp cho `JmsTemplate`, `@JmsListener` và transaction.
+> **Chapter:** Spring Boot  
+> **Scope:** JMS connectivity from Spring Boot to Apache ActiveMQ Classic or Artemis, focusing on `org.springframework.jms.connection.CachingConnectionFactory` and `org.messaginghub.pooled.jms.JmsPoolConnectionFactory` (the `pooled-jms` library).  
+> **Objective:** Understand how Connections, Sessions, producers, and consumers are retained and reused; see how caching differs from pooling in resource caps and concurrency handling; configure them properly in Spring Boot without double caching; and pick the right management strategy for `JmsTemplate`, `@JmsListener`, and transactions.
 
-## 1. Một lỗi capacity planning thường gặp
+## 1. A common capacity planning mistake
 
-Dịch vụ thanh toán có 50 HTTP threads gọi `JmsTemplate.convertAndSend(...)` đồng thời. Team đã đặt:
+A payment service has 50 HTTP threads calling `JmsTemplate.convertAndSend(...)` concurrently. The team sets:
 
 ```yaml
 spring:
@@ -16,11 +16,11 @@ spring:
       session-cache-size: 5
 ```
 
-Họ nghĩ rằng cấu hình trên nghĩa là **“tối đa năm JMS Session đang hoạt động”**. Đây là kết luận **sai**.
+They believe this setting means **"at most five active JMS Sessions."** That conclusion is **wrong**.
 
-Với `CachingConnectionFactory`, `sessionCacheSize=5` là **sức chứa cache các Session có thể tái sử dụng** cho từng loại Session/acknowledgment mode, **không phải semaphore giới hạn số Session đồng thời**. Khi cache hết Session rảnh, Spring vẫn có thể tạo Session mới từ Connection dùng chung; nếu cache đã đầy khi Session được trả về thì Session dư sẽ được đóng. Số Session được tạo trong đợt spike có thể lớn hơn năm.
+With `CachingConnectionFactory`, `sessionCacheSize=5` is the **cache capacity of reusable Sessions** per Session/acknowledgment mode, **not a semaphore capping concurrent Sessions**. When the cache runs out of idle Sessions, Spring can still create new Sessions from the shared Connection; if the cache is already full when a Session is returned, the excess Session is closed. The number of Sessions created during a traffic spike can exceed five.
 
-Với `JmsPoolConnectionFactory`, cấu hình khác hẳn:
+With `JmsPoolConnectionFactory`, behavior is completely different:
 
 ```yaml
 spring:
@@ -31,137 +31,137 @@ spring:
       max-sessions-per-connection: 8
 ```
 
-Trong mô hình pool này, ta có **giới hạn Connections vật lý** và **giới hạn Sessions cho mỗi Connection**. Khi số Session đồng thời chạm mức pool hỗ trợ, borrower mới phải **chờ hoặc nhận lỗi** theo cấu hình pool; nó không âm thầm mở vô hạn Session như một cache tái sử dụng đơn thuần.
+In this pool model, you have **a cap on physical Connections** and **a cap on Sessions per Connection**. When concurrent Sessions reach the pool's supported limit, new borrowers must **wait or fail** per pool configuration; it does not silently open unlimited Sessions like a simple reuse cache.
 
-**Kết luận mở đầu:** `CachingConnectionFactory` tối ưu **tái sử dụng** một Connection và các resource JMS; `JmsPoolConnectionFactory` vừa tái sử dụng vừa áp **capacity bound/backpressure** cho nhiều Connection/Session.
+**Opening takeaway:** `CachingConnectionFactory` optimizes **reuse** of one Connection and JMS resources; `JmsPoolConnectionFactory` combines reuse with **capacity bounds/backpressure** across multiple Connections and Sessions.
 
-## 2. Hai sơ đồ tài nguyên
+## 2. Two resource diagrams
 
 ### 2.1. Spring `CachingConnectionFactory`
 
 ```mermaid
 flowchart TB
-    R["Nhiều request threads"] --> T["JmsTemplate"]
+    R["Multiple request threads"] --> T["JmsTemplate"]
     T --> CCF["CachingConnectionFactory"]
-    CCF --> CO["Một shared physical Connection"]
-    CO --> SC["Cache Session<br/>theo mode"]
-    CO --> E["Có thể tạo Session mới khi cache hết"]
-    SC --> P["Producer cache trên Session"]
-    SC --> U["Consumer cache nếu bật"]
-    E --> X["Session dư đóng khi trả về<br/>nếu cache đã đầy"]
+    CCF --> CO["One shared physical Connection"]
+    CO --> SC["Session cache<br/>by mode"]
+    CO --> E["Can create new Session when cache exhausted"]
+    SC --> P["Producer cache on Session"]
+    SC --> U["Consumer cache if enabled"]
+    E --> X["Excess Session closed on return<br/>if cache is full"]
 ```
 
-- Spring `CachingConnectionFactory` mở rộng mô hình `SingleConnectionFactory`: nhiều lời gọi logic chia sẻ **một underlying Connection**.
-- Nó cache `Session` và, khi cấu hình cho phép, cache `MessageProducer`/`MessageConsumer` gắn với Session.
-- `Session.close()` được intercept trên wrapper: nếu còn chỗ, Session được trả lại cache; nếu không, underlying Session được đóng.
-- Nếu không có Session rảnh, nó có thể **tạo mới**. `sessionCacheSize` **không phải maxConcurrency**.
-- Một broker connection lỗi sẽ ảnh hưởng tới toàn bộ Session dùng Connection đó; wrapper có thể reset/reconnect theo cấu hình, nhưng không làm transport tự miễn lỗi.
+- Spring's `CachingConnectionFactory` extends `SingleConnectionFactory`: multiple logical callers share **one underlying Connection**.
+- It caches `Session` and, when enabled, `MessageProducer`/`MessageConsumer` attached to the Session.
+- `Session.close()` is intercepted on the wrapper: if room remains, the Session returns to the cache; otherwise, the underlying Session closes.
+- If no idle Session is available, it can **create a new one**. `sessionCacheSize` is **not `maxConcurrency`**.
+- A broken broker connection affects all Sessions on that Connection; the wrapper can reset/reconnect per policy, though it does not make transport failure-proof.
 
-### 2.2. `JmsPoolConnectionFactory` từ pooled-jms
+### 2.2. `JmsPoolConnectionFactory` from pooled-jms
 
 ```mermaid
 flowchart TB
-    R["Nhiều request threads"] --> T["JmsTemplate"]
+    R["Multiple request threads"] --> T["JmsTemplate"]
     T --> POOL["JmsPoolConnectionFactory"]
     POOL --> C1["Physical Connection 1"]
     POOL --> C2["Physical Connection 2"]
-    C1 --> S11["Session pool<br/>bounded"]
-    C2 --> S21["Session pool<br/>bounded"]
+    C1 --> S11["Bounded<br/>Session pool"]
+    C2 --> S21["Bounded<br/>Session pool"]
     S11 --> L["Borrow / return Sessions"]
     S21 --> L
-    L --> W["Khi full: block hoặc fail<br/>theo chính sách pool"]
+    L --> W["When full: block or fail<br/>per pool policy"]
 ```
 
-- Pooled-jms tạo/quản lý một tập Connection vật lý thay vì cố định một Connection dùng chung.
-- Mỗi Connection có số Session tối đa do `maxSessionsPerConnection` kiểm soát.
-- `maxConnections` đặt giới hạn số Connection vật lý trong pool; giới hạn số Session lý thuyết thường liên quan tới tích của hai tham số, nhưng số Session thật sự có thể thấp hơn do phân phối tài nguyên và hành vi pool.
-- `close()` trên logical pooled Connection/Session thường **trả resource về pool**, không đồng nghĩa đóng socket vật lý ngay.
-- Pool tái sử dụng producer theo cơ chế thư viện, nhưng **không coi consumer là tài nguyên có thể reuse an toàn như producer trong mọi trường hợp**; các consumer/subscription có vòng đời và trạng thái nhận riêng.
+- `pooled-jms` creates/manages a set of physical Connections rather than fixing one shared Connection.
+- Each Connection has a maximum number of Sessions controlled by `maxSessionsPerConnection`.
+- `maxConnections` caps physical Connections in the pool; theoretical max Sessions relates to the product of both parameters, though real concurrency can be lower due to resource distribution and pool behavior.
+- Calling `close()` on a logical pooled Connection/Session usually **returns the resource to the pool** rather than immediately closing the physical socket.
+- The pool reuses producers per library mechanics, yet **does not treat consumers as safely reusable in all scenarios the way producers are**; consumers/subscriptions carry their own lifecycle and receive state.
 
-## 3. So sánh theo hành vi, không chỉ tên class
+## 3. Behavioral comparison, not just class names
 
-| Khía cạnh | `CachingConnectionFactory` | `JmsPoolConnectionFactory` |
+| Dimension | `CachingConnectionFactory` | `JmsPoolConnectionFactory` |
 |---|---|---|
-| Thư viện | Spring Framework JMS | MessagingHub `pooled-jms` |
-| Mục tiêu chính | Cache resource JMS trên shared Connection | Pool Connections/Sessions để kiểm soát reuse và concurrency |
-| Connection vật lý | Thông thường một shared Connection | Tối đa theo `maxConnections` |
-| Session | Cache theo ack mode; có thể tạo thêm ngoài cache | Borrow/return trong giới hạn mỗi pooled Connection |
-| Cache size có phải hard limit? | **Không** | Giới hạn Session/Connection **có tính ràng buộc** |
-| Khi hết Session rảnh | Có thể tạo Session mới | Block hoặc fail theo pool policy |
-| Producer | Có thể cache theo Session/destination, mặc định thường bật | Có cơ chế pooled producer phù hợp thư viện |
-| Consumer | Có thể cache nếu bật; lưu ý selector, durable subscription, lifecycle | Consumer không được pooling theo cùng cách cache consumer của Spring |
-| Connection failover | Single shared Connection phải được reset/recover | Pool phải loại bỏ/recreate tài nguyên lỗi |
-| Shutdown | `resetConnection()`/destroy wrapper theo Spring | Gọi `stop()` hoặc lifecycle close tương ứng của pool |
-| Sizing | `sessionCacheSize` là số Session **giữ lại** | `maxConnections` và `maxSessionsPerConnection` là capacity bounds |
-| Điển hình phù hợp | `JmsTemplate` send volume vừa/ổn định, single broker Connection | Nhiều send threads, muốn giới hạn socket/Session rõ |
-| Không phù hợp nếu | Cần hard cap resource nhưng chỉ đặt sessionCacheSize | Pool cấu hình quá nhỏ cho listener concurrency hoặc blocking không giới hạn |
+| Library | Spring Framework JMS | MessagingHub `pooled-jms` |
+| Primary goal | Cache JMS resources over a shared Connection | Pool Connections/Sessions to control reuse and concurrency |
+| Physical Connections | Normally one shared Connection | Up to `maxConnections` |
+| Sessions | Cached by ack mode; can create extra beyond cache | Borrowed/returned within per-Connection bounds |
+| Is cache size a hard limit? | **No** | Connection/Session limits **are enforced bounds** |
+| When idle Sessions run out | Can create a new Session | Blocks or fails per pool policy |
+| Producers | Cached per Session/destination, typically enabled by default | Pooled producer mechanism per library |
+| Consumers | Can be cached if enabled; watch selectors, durable subscriptions, lifecycle | Consumers are not pooled in the same way as Spring consumer caching |
+| Connection failover | Single shared Connection must be reset/recovered | Pool must invalidate/recreate failed resources |
+| Shutdown | `resetConnection()`/wrapper destroy via Spring | Call `stop()` or corresponding pool lifecycle close |
+| Sizing | `sessionCacheSize` is **retained** Session count | `maxConnections` and `maxSessionsPerConnection` are capacity bounds |
+| Typically fits | Moderate/steady `JmsTemplate` send volume, single broker Connection | Many concurrent send threads wanting explicit socket/Session bounds |
+| Poor fit when | Hard resource cap needed yet only `sessionCacheSize` set | Pool sized too small for listener concurrency or unbounded blocking |
 
-**Cả hai đều không làm một JMS `Session` thành thread-safe.** Session được mượn/tái sử dụng **tuần tự** giữa các thread; không lưu Session thành singleton rồi gọi đồng thời. Wrapper chỉ giúp cấp phát và trả lại theo lifecycle đúng khi dùng qua Spring/JMS API.
+**Neither makes a JMS `Session` thread-safe.** Sessions are borrowed/reused **sequentially** across threads; never store a Session in a singleton and call it concurrently. Wrappers simply manage allocation and return lifecycles when used via Spring/JMS APIs.
 
-## 4. Điều gì được cache trong `CachingConnectionFactory`?
+## 4. What does `CachingConnectionFactory` cache?
 
-Đối tượng này là một tiện ích của Spring Framework. Các tính năng đáng chú ý:
+This class is a Spring Framework utility. Notable features:
 
-- **Shared Connection:** kết nối thật được tái sử dụng giữa các lời gọi.
-- **Session cache:** Session được tái sử dụng khi caller đóng logical Session.
-- **Producer cache:** khi `cacheProducers=true`, producer trong một cached Session có thể được reuse theo destination và cách cấu hình.
-- **Consumer cache:** khi `cacheConsumers=true`, consumer trong cached Session có thể được giữ, với cảnh báo cho subscription và selector.
-- **Connection recovery:** Spring `SingleConnectionFactory`/`CachingConnectionFactory` có thể reset Connection khi gặp JMS exception theo policy; ứng dụng vẫn phải xử lý send/commit outcome không xác định.
+- **Shared Connection:** the underlying connection is reused across calls.
+- **Session cache:** Sessions are reused when the caller closes the logical Session.
+- **Producer cache:** when `cacheProducers=true`, producers in a cached Session can be reused per destination and configuration.
+- **Consumer cache:** when `cacheConsumers=true`, consumers in a cached Session can be retained, with caveats around subscriptions and selectors.
+- **Connection recovery:** Spring's `SingleConnectionFactory`/`CachingConnectionFactory` can reset the Connection on JMS exceptions per policy; applications still must handle uncertain send/commit outcomes.
 
-### 4.1. `sessionCacheSize` được tính theo mode
+### 4.1. `sessionCacheSize` is tracked per mode
 
-Session cache không phải một bucket duy nhất hoàn toàn đồng nhất. Các Session có thể khác nhau theo:
+The Session cache is not one flat uniform bucket. Sessions can differ by:
 
 - `AUTO_ACKNOWLEDGE`;
 - `CLIENT_ACKNOWLEDGE`;
 - `DUPS_OK_ACKNOWLEDGE`;
 - transacted Session.
 
-`CachingConnectionFactory` duy trì cache theo Session creation mode/acknowledgment configuration. Vì vậy số Session **giữ lại** có thể lớn hơn một `sessionCacheSize` duy nhất khi ứng dụng sử dụng nhiều mode. Đừng đo tổng Session ở broker rồi suy ngay “cache sai”.
+`CachingConnectionFactory` maintains caches per Session creation mode/acknowledgment configuration. Therefore, the total **retained** Sessions can exceed a single `sessionCacheSize` when the app uses multiple modes. Do not count total Sessions on the broker and immediately conclude "caching is broken."
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 sessionCacheSize = 4
 
-Có thể có cache cho:
-  AUTO_ACKNOWLEDGE   -> giữ tới 4 Session
-  SESSION_TRANSACTED -> giữ tới 4 Session
+Caches can exist for:
+  AUTO_ACKNOWLEDGE   -> retains up to 4 Sessions
+  SESSION_TRANSACTED -> retains up to 4 Sessions
 
-Và các Session tạm được tạo khi concurrent demand vượt cache.
+Plus temporary Sessions created when concurrent demand exceeds cache.
 ```
 
-Đây là mô hình để tính capacity, **không** phải cam kết broker luôn có đúng tám Sessions. Tài nguyên thực phụ thuộc nhu cầu, đối tượng đã được tạo và cách wrapper được dùng.
+This is a capacity model, **not** a guarantee that the broker always holds eight Sessions. Actual resources depend on demand, created objects, and how the wrapper is invoked.
 
-### 4.2. `close()` trên Session không nhất thiết đóng tài nguyên thật
+### 4.2. `close()` on a Session does not necessarily close the underlying resource
 
-Với raw ConnectionFactory:
+With a raw ConnectionFactory:
 
 ```java
 Session s = connection.createSession(false, Session.AUTO_ACKNOWLEDGE);
 try {
     // send / receive
 } finally {
-    s.close(); // Thường đóng underlying Session.
+    s.close(); // Typically closes the underlying Session.
 }
 ```
 
-Với `CachingConnectionFactory`, cùng một `close()` trên Session proxy có thể trả Session đó vào cache để lời gọi sau dùng lại.
+With `CachingConnectionFactory`, the same `close()` on the Session proxy returns that Session to the cache for future callers.
 
-Đây là lý do `JmsTemplate` phối hợp tốt với cache: mỗi operation lấy và trả resource theo lifecycle Spring, không cần application giữ một raw Session trong field. Nhưng cache chỉ hoạt động đúng khi code **đóng/trả Session** theo hợp đồng.
+This is why `JmsTemplate` pairs well with caching: each operation acquires and returns resources via Spring's lifecycle, without application fields holding raw Sessions. However, caching only works when code **closes/returns Sessions** per contract.
 
-### 4.3. Khi nào không nên cache consumer?
+### 4.3. When should consumers not be cached?
 
-Consumer không giống producer: nó có **trạng thái nhận**, selector, subscription identity, durable/non-durable lifecycle và quyền sở hữu Session. Cache consumer có thể giữ subscription sống giữa những lời gọi ngắn của `JmsTemplate.receive()`.
+A consumer is unlike a producer: it holds **receive state**, selectors, subscription identity, durable/non-durable lifecycle, and Session ownership. Caching consumers can keep subscriptions alive between brief `JmsTemplate.receive()` calls.
 
-Hệ quả có thể gồm:
+Potential consequences include:
 
-- Một non-durable Topic subscription được giữ sống lâu hơn người viết code dự định.
-- Thay selector hoặc destination liên tục sẽ tạo/giữ nhiều consumer resource.
-- Consumer được giữ có thể tiếp tục nằm trong mô hình dispatch/prefetch, làm khó quan sát message đang giữ.
-- Khi dùng durable subscription, giữ consumer đang hoạt động có thể cản trở lifecycle unsubscribe/reconnect từ client khác.
+- A non-durable Topic subscription stays alive longer than the author intended.
+- Changing selectors or destinations frequently creates/retains many consumer resources.
+- Retained consumers remain active in broker dispatch/prefetch models, obscuring which messages are buffered.
+- With durable subscriptions, retaining an active consumer can block unsubscribe/reconnect lifecycles from another client.
 
-Nếu ứng dụng chủ yếu **gửi**, thường có thể dùng:
+If the application mainly **sends**, you can often configure:
 
 ```java
 CachingConnectionFactory cache =
@@ -171,76 +171,76 @@ cache.setCacheProducers(true);
 cache.setCacheConsumers(false);
 ```
 
-Không có nghĩa `cacheConsumers=false` luôn tốt cho mọi workload; nếu nhận ngắn hạn thường xuyên, cần đo chi phí tạo consumer và semantics Topic/durable subscription trước khi quyết định.
+This does not mean `cacheConsumers=false` is always optimal for every workload; if short-lived receives happen frequently, measure consumer creation cost and Topic/durable subscription semantics before deciding.
 
-### 4.4. Spring listener container thường tự có cơ chế caching
+### 4.4. Spring listener containers maintain their own caching
 
-`DefaultMessageListenerContainer` có cấu hình caching của chính nó (`CACHE_NONE`, `CACHE_CONNECTION`, `CACHE_SESSION`, `CACHE_CONSUMER`, `CACHE_AUTO`). Nó có thể duy trì consumer/Session suốt vòng đời worker nhận message.
+`DefaultMessageListenerContainer` has its own caching levels (`CACHE_NONE`, `CACHE_CONNECTION`, `CACHE_SESSION`, `CACHE_CONSUMER`, `CACHE_AUTO`). It can retain consumers/Sessions for the lifetime of message-receiving workers.
 
-Đây là **một lớp khác** với `CachingConnectionFactory` bên ngoài. Không chồng nhiều cache chỉ vì “càng nhiều cache càng nhanh”; phải hiểu resource nào do container giữ, resource nào do ConnectionFactory proxy giữ, và khi lỗi/restart có reset đúng hay không.
+This is **a separate layer** from an outer `CachingConnectionFactory`. Never stack caches simply thinking "more caching means faster"; understand which resources the container holds, which the ConnectionFactory proxy holds, and whether errors/restarts reset them cleanly.
 
-## 5. `JmsPoolConnectionFactory`: capacity, borrow/return và backpressure
+## 5. `JmsPoolConnectionFactory`: capacity, borrow/return, and backpressure
 
-Pool là công cụ quản lý **số lượng tài nguyên được mở**. Hai tham số chính:
+A pool is a tool for governing **the number of open resources**. Two primary parameters:
 
 ```text
 maxConnections = 3
 maxSessionsPerConnection = 16
 
-Trong điều kiện phân phối lý tưởng:
-  tối đa khoảng 3 physical Connections
-  và 16 Sessions trên mỗi physical Connection
+Under ideal distribution:
+  at most ~3 physical Connections
+  and 16 Sessions per physical Connection
 
-Không suy ra mọi ứng dụng sẽ luôn mở 48 Sessions:
-  mở theo nhu cầu, policies của pool và trạng thái broker.
+Do not assume every app always opens 48 Sessions:
+  opened on demand, per pool policies and broker state.
 ```
 
-### 5.1. Khi tất cả Session đang được mượn
+### 5.1. When all Sessions are currently borrowed
 
-Giả sử có tổng capacity đủ cho 12 Session đồng thời; 12 worker giữ Session vì đang đợi broker hoặc DB, worker thứ 13 muốn gửi:
+Suppose total capacity supports 12 concurrent Sessions; 12 workers hold Sessions waiting on the broker or DB, and a 13th worker wants to send:
 
-- Nếu `blockIfSessionPoolIsFull=true`, pool có thể **chờ** tới khi borrower trả Session.
-- Nếu cấu hình cho phép giới hạn thời gian chờ, borrower có thể nhận **lỗi khi quá timeout**.
-- Nếu `blockIfSessionPoolIsFull=false`, có thể lỗi ngay khi capacity đầy.
-- Nếu borrower leak Session hoặc tác vụ bị mắc vô hạn, pool có thể **cạn dù broker vẫn khỏe**.
+- If `blockIfSessionPoolIsFull=true`, the pool can **wait** until a borrower returns a Session.
+- If configured with a wait timeout, the borrower can receive a **timeout error**.
+- If `blockIfSessionPoolIsFull=false`, it can fail immediately when capacity is full.
+- If borrowers leak Sessions or tasks hang indefinitely, the pool can **exhaust even while the broker is healthy**.
 
-Điểm này là khác biệt quan trọng với cache Spring: cache hết chỗ **không mặc nhiên** làm caller phải đợi vì hết slot.
+This is a key difference from Spring caching: an exhausted cache **does not by default** make callers block waiting for a slot.
 
-**Hệ quả thực tế:** Bounded pool tạo backpressure, nhưng nếu cấu hình blocking vô hạn thì một sự cố khiến nhiều request HTTP treo chờ Session. Pool size và timeout phải phù hợp timeout từ API gateway, thời gian gửi JMS, số worker listener và khả năng DB.
+**Practical impact:** A bounded pool creates backpressure, yet infinite blocking causes a downstream stall to hang many HTTP threads waiting on Sessions. Pool size and borrow timeout must align with API gateway timeouts, JMS send latency, listener worker counts, and DB capacity.
 
-### 5.2. Session pool không có nghĩa dùng chung một Session đồng thời
+### 5.2. A Session pool does not mean sharing one Session concurrently
 
-Pooled Session được một caller **mượn độc quyền trong thời gian lease** rồi trả về. Không đưa một pooled Session vào singleton:
+A pooled Session is **exclusively leased** by one caller and then returned. Never place a pooled Session into a singleton:
 
 ```java
-// SAI: lưu raw Session lấy từ pool ở singleton rồi cho nhiều thread dùng.
+// WRONG: storing a raw Session from the pool in a singleton shared across threads.
 private Session sharedSession;
 ```
 
-Điều này phá mô hình lease, có thể làm trộn transaction state và gây race. Hãy dùng `JmsTemplate`, listener container hoặc giữ Session trong phạm vi một task rồi đóng trong `finally`.
+That violates the lease model, mixes transaction states, and causes races. Use `JmsTemplate`, a listener container, or keep the Session scoped to one task and close it in `finally`.
 
-### 5.3. Producer và consumer trong pool không đối xứng
+### 5.3. Producer and consumer asymmetry inside pools
 
-Producer có thể tái sử dụng thuận tiện vì nó chủ yếu gửi, với các thuộc tính phải được reset theo hợp đồng thư viện. Consumer có selector, listener callback, prefetch, durable subscription và mối liên hệ với một Session cụ thể; pooling consumer xuyên các lượt mượn dễ làm sai trạng thái.
+Producers can be reused conveniently because they mainly send, with attributes reset per library contract. Consumers carry selectors, listener callbacks, prefetch, durable subscriptions, and ties to a specific Session; pooling consumers across borrows easily corrupts state.
 
-Vì vậy đừng mặc định `JmsPoolConnectionFactory` sẽ cache consumer giống `CachingConnectionFactory` với `cacheConsumers=true`. Với `@JmsListener`, **listener container** mới là nơi quản lý vòng đời MessageConsumer liên tục.
+Therefore, do not assume `JmsPoolConnectionFactory` caches consumers like `CachingConnectionFactory` with `cacheConsumers=true`. For `@JmsListener`, the **listener container** manages long-lived `MessageConsumer` lifecycles.
 
-### 5.4. Idle Connections và recovery
+### 5.4. Idle Connections and recovery
 
-Pool có thể có idle timeout và kiểm tra kết nối theo tính năng/phiên bản của `pooled-jms`. Nhưng:
+Pools can offer idle timeouts and connection validation depending on `pooled-jms` features/versions. Still:
 
-- Connection đang active có thể hỏng do network/broker failover.
-- Những Session được trả về pool sau lỗi phải bị invalidate/recreate đúng.
-- Broker failover không bảo đảm một transaction đang chạy sẽ tiếp tục như chưa có lỗi.
-- Send/commit exception có thể có **unknown outcome** từ phía producer; pool không giải quyết idempotency.
+- An active Connection can break due to network/broker failover.
+- Sessions returned to the pool after errors must be properly invalidated/recreated.
+- Broker failover does not guarantee an in-flight transaction continues as if nothing failed.
+- Send/commit exceptions can leave an **unknown outcome** on the producer side; the pool does not solve idempotency.
 
-**Pool tốt giúp giảm chi phí tạo kết nối và giữ capacity; pool không thay transaction/retry policy.**
+**A good pool reduces connection setup overhead and enforces capacity; it does not replace transaction or retry policies.**
 
-## 6. Cấu hình Spring Boot với `CachingConnectionFactory`
+## 6. Configuring Spring Boot with `CachingConnectionFactory`
 
-Ví dụ dành cho **Spring Boot 3.x**, dùng đúng một JMS broker/provider và các thuộc tính cấu hình hiện hành của nhánh đó. Với bản khác, kiểm tra configuration metadata/tài liệu Boot tương ứng.
+Examples target **Spring Boot 3.x**, using a single JMS broker/provider and current configuration keys for that line. On other versions, check the matching Boot configuration metadata/docs.
 
-Giả sử chọn Artemis native client:
+Assuming the Artemis native client:
 
 ```yaml
 spring:
@@ -256,19 +256,19 @@ spring:
       consumers: false
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-1. `spring.artemis.mode=native` cho client Artemis kết nối tới broker ngoài bằng cấu hình broker URL.
-2. `spring.jms.cache.enabled=true` yêu cầu Boot sử dụng caching wrapper trong đường auto-configuration phù hợp.
-3. `session-cache-size=8` là cache capacity, **không phải max Session active**.
-4. `producers=true` cho phép cache producer khi resource phù hợp.
-5. `consumers=false` chủ ý không giữ consumer trong cache của `CachingConnectionFactory`. Với listener container, kiểm tra caching level của chính container.
+1. `spring.artemis.mode=native` directs the Artemis client to an external broker via `broker-url`.
+2. `spring.jms.cache.enabled=true` instructs Boot to apply the caching wrapper in the matching auto-configuration path.
+3. `session-cache-size=8` is cache capacity, **not max active Sessions**.
+4. `producers=true` permits producer caching where appropriate.
+5. `consumers=false` intentionally avoids keeping consumers in `CachingConnectionFactory`'s cache. For listener containers, inspect the container's own caching level.
 
-Khi ứng dụng tự khai báo `ConnectionFactory` bean hoặc cùng lúc bật pool, đường auto-config có thể thay đổi: **đừng chỉ đọc YAML mà không kiểm tra kiểu bean thực tế được inject** vào `JmsTemplate` và listener container.
+When the app declares a custom `ConnectionFactory` bean or also enables pooling, auto-config behavior can change: **never just read YAML without checking the actual bean type injected** into `JmsTemplate` and listener containers.
 
-### 6.1. Cấu hình trên ActiveMQ Classic
+### 6.1. Configuration on ActiveMQ Classic
 
-Nếu dùng **ActiveMQ Classic**, thay nhóm broker:
+If using **ActiveMQ Classic**, swap the broker block:
 
 ```yaml
 spring:
@@ -282,17 +282,17 @@ spring:
       consumers: false
 ```
 
-Giữ đúng starter/client version hỗ trợ namespace Spring Boot đang dùng. Spring Boot 3/Jakarta Messaging dùng `jakarta.jms`; client Classic 5.x cũ dựa trên `javax.jms` có thể không tương thích với các API Jakarta được framework mong đợi. Không chỉ đổi broker URL mà quên dependency.
+Keep the starter/client version compatible with your Spring Boot namespace. Spring Boot 3/Jakarta Messaging uses `jakarta.jms`; older Classic 5.x `javax.jms` clients are incompatible with the Jakarta APIs expected by the framework. Do not swap only the broker URL and forget dependencies.
 
-### 6.2. Khai báo thủ công khi cần kiểm soát
+### 6.2. Manual declaration when explicit control is needed
 
-Với một raw `jakarta.jms.ConnectionFactory` tương thích Spring Boot 3, Spring có thể tạo wrapper:
+Given a raw Spring Boot 3–compatible `jakarta.jms.ConnectionFactory`, Spring can construct the wrapper:
 
 ```java
 import jakarta.jms.ConnectionFactory;
 import org.springframework.jms.connection.CachingConnectionFactory;
 
-// rawFactory là provider ConnectionFactory đã cấu hình sẵn.
+// rawFactory is a pre-configured provider ConnectionFactory.
 CachingConnectionFactory caching =
     new CachingConnectionFactory(rawFactory);
 caching.setSessionCacheSize(8);
@@ -300,11 +300,11 @@ caching.setCacheProducers(true);
 caching.setCacheConsumers(false);
 ```
 
-Nếu cấu hình bean thủ công, chỉ có **một owner** quản lý wrapper và underlying factory/connection lifecycle. Đừng khai báo bean wrapper rồi lại để một auto-config khác bọc wrapper lần thứ hai. Cách ít cấu hình trùng nhất là chọn **Boot properties hoặc Java config thủ công**, không đồng thời áp hai nguồn một cách vô ý.
+When configuring beans manually, ensure **a single owner** manages the wrapper and underlying factory/connection lifecycle. Never declare a wrapper bean while letting another auto-config wrap it a second time. The cleanest approach is choosing **either Boot properties or manual Java config**, not accidentally applying both sources.
 
-## 7. Cấu hình Spring Boot với `JmsPoolConnectionFactory`
+## 7. Configuring Spring Boot with `JmsPoolConnectionFactory`
 
-Pooled-jms là một dependency riêng, thường được cung cấp qua artifact:
+`pooled-jms` is a separate dependency, typically supplied via artifact:
 
 ```xml
 <dependency>
@@ -313,9 +313,9 @@ Pooled-jms là một dependency riêng, thường được cung cấp qua artifa
 </dependency>
 ```
 
-Khi dùng Spring Boot dependency management/BOM tương thích, version có thể được quản lý; nếu không, phải chọn phiên bản `pooled-jms` tương ứng với `jakarta.jms` hoặc `javax.jms` và Java/Spring hiện tại. **Không dùng Maven dependency thiếu version nếu project không có BOM quản lý nó.**
+With compatible Spring Boot dependency management/BOM, the version can be managed; otherwise, select a `pooled-jms` version matching `jakarta.jms` or `javax.jms` and your Java/Spring versions. **Do not omit the version on a Maven dependency if the project has no BOM managing it.**
 
-### 7.1. Với Artemis ở Spring Boot 3.x
+### 7.1. With Artemis in Spring Boot 3.x
 
 ```yaml
 spring:
@@ -332,9 +332,9 @@ spring:
       enabled: false
 ```
 
-Mục tiêu của cấu hình này là dùng pooled-jms để cấp resource, **không chồng thêm Spring ConnectionFactory cache** lên pool khi chưa có lý do cụ thể. Trong Boot khi pooled-jms có trên classpath và pool được bật, phải kiểm tra Boot đã chọn đúng pooled factory và không bị custom `ConnectionFactory` bean can thiệp.
+This configuration uses `pooled-jms` to supply resources, **avoiding stacking Spring ConnectionFactory caching** on top of the pool without a specific reason. In Boot, when `pooled-jms` is on the classpath and pooling is enabled, verify Boot selected the pooled factory and no custom `ConnectionFactory` bean intervened.
 
-### 7.2. Với ActiveMQ Classic
+### 7.2. With ActiveMQ Classic
 
 ```yaml
 spring:
@@ -350,11 +350,11 @@ spring:
       enabled: false
 ```
 
-**Chỉ chọn một provider cho ứng dụng minh họa.** Nếu dùng cả Classic và Artemis, hãy cấu hình rõ hai named ConnectionFactory và `JmsTemplate`/listener factory tương ứng; đừng kỳ vọng auto-config tự quyết đúng khi có nhiều factories.
+**Pick only one provider for the example app.** If using both Classic and Artemis, explicitly configure two named ConnectionFactories and matching `JmsTemplate`/listener factories; do not expect auto-config to resolve multiple factories automatically.
 
-### 7.3. Wiring pool thủ công
+### 7.3. Manual pool wiring
 
-Với Artemis client phù hợp Jakarta Messaging và bản pooled-jms tương ứng:
+With a Jakarta Messaging–compatible Artemis client and matching `pooled-jms` release:
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -369,16 +369,16 @@ pool.setMaxConnections(4);
 pool.setMaxSessionsPerConnection(16);
 pool.setBlockIfSessionPoolIsFull(true);
 
-// Trong Spring, đặt bean pool có destroyMethod="stop"
-// và quản lý lifecycle raw Artemis factory theo owner tương ứng.
+// In Spring, configure the pool bean with destroyMethod="stop"
+// and manage the raw Artemis factory lifecycle via its owner.
 ```
 
-Code này minh họa **factory setup**, chưa là một Spring `@Configuration` hoàn chỉnh. Trong ứng dụng thật, dùng managed bean và constructor/dependency injection; không tạo một pool mới cho **mỗi HTTP request**. Một pool chỉ có ích khi resource được reuse đủ lâu, và phải gọi shutdown đúng lúc ứng dụng dừng.
+This code shows **factory setup**, not a complete Spring `@Configuration`. In real applications, use managed beans and constructor/dependency injection; never instantiate a new pool **per HTTP request**. A pool helps only when resources are reused long enough and must be shut down properly when the application stops.
 
-### 7.4. Không đặt hai wrapper nối tiếp tùy tiện
+### 7.4. Do not arbitrarily chain the two wrappers
 
 ```text
-Không khuyến nghị mặc định:
+Not recommended by default:
 
 Raw provider factory
    -> JmsPoolConnectionFactory
@@ -386,13 +386,13 @@ Raw provider factory
          -> JmsTemplate
 ```
 
-Việc chồng wrapper có thể làm một lớp giữ Session/Connection logic trong thời gian dài, khiến capacity và thời điểm trả resource cho pool khó đoán. Ví dụ outer cache giữ Session nên inner pool có thể thấy nó vẫn đang leased; nhìn vào `maxSessionsPerConnection` và `sessionCacheSize` riêng lẻ sẽ khó giải thích connection usage.
+Stacking wrappers can make one layer retain logical Sessions/Connections for extended periods, obscuring capacity and when resources return to the pool. For instance, an outer cache holding a Session makes the inner pool see it as still leased; inspecting `maxSessionsPerConnection` and `sessionCacheSize` individually makes connection usage hard to explain.
 
-**Khuyến nghị cơ bản:** một primary connection management strategy cho producer path. Nếu cần cả caching và pooling vì yêu cầu đặc biệt, phải test broker connection/session counts và thực sự hiểu mỗi lớp đóng/trả resource ra sao.
+**Baseline recommendation:** one primary connection management strategy on the producer path. If a special requirement demands both caching and pooling, test broker connection/session counts and understand how each layer closes/returns resources.
 
-## 8. `JmsTemplate`: đường gửi synchronous và concurrency
+## 8. `JmsTemplate`: synchronous send path and concurrency
 
-`JmsTemplate` là một component của Spring được thiết kế để tái sử dụng giữa thread sau khi cấu hình xong. Ví dụ:
+`JmsTemplate` is a Spring component designed for reuse across threads once configured. Example:
 
 ```java
 import org.springframework.jms.core.JmsTemplate;
@@ -412,44 +412,44 @@ public class OrderEventPublisher {
 }
 ```
 
-Một bean singleton `OrderEventPublisher` có thể được gọi đồng thời từ nhiều HTTP requests mà không lưu một JMS Session singleton. `JmsTemplate` mượn resource, thao tác, rồi cleanup/trả resource theo ConnectionFactory/framework transaction context.
+A singleton `OrderEventPublisher` bean can be called concurrently by many HTTP requests without storing a singleton JMS Session. `JmsTemplate` borrows a resource, performs the operation, and cleans up/returns the resource per ConnectionFactory/framework transaction context.
 
-### 8.1. Khi `CachingConnectionFactory` gặp đột biến 100 requests
+### 8.1. When `CachingConnectionFactory` hits a 100-request spike
 
-Giả sử `sessionCacheSize=8`, 100 requests đồng thời đều gọi `convertAndSend`:
+Suppose `sessionCacheSize=8` and 100 concurrent requests invoke `convertAndSend`:
 
-- Tám Session trong cache không phải một giới hạn tuyệt đối.
-- Nếu toàn bộ Session rảnh đã được mượn, Spring có thể tạo Session mới từ shared Connection.
-- Sau khi requests kết thúc, chỉ số Session được giữ trong cache bị giới hạn theo mode/cache; Session dư được đóng.
-- Spike có thể tạo ra nhiều Session/producer ngắn hạn, tăng overhead broker/client.
+- Eight cached Sessions are not a hard cap.
+- Once all idle Sessions are borrowed, Spring can create additional Sessions from the shared Connection.
+- After the requests finish, only up to the cache limit per mode is retained; excess Sessions are closed.
+- The spike can create many short-lived Sessions/producers, increasing broker/client overhead.
 
-Nếu mục tiêu là **không bao giờ vượt một capacity được định trước**, chỉ chọn `sessionCacheSize=8` không đáp ứng yêu cầu. Cần pool có bound, application semaphore hoặc queue nội bộ có backpressure.
+If the goal is **never exceeding a predefined capacity**, setting `sessionCacheSize=8` alone will not satisfy it. You need a bounded pool, an application semaphore, or an internal queue with backpressure.
 
-### 8.2. Khi `JmsPoolConnectionFactory` gặp cùng spike
+### 8.2. When `JmsPoolConnectionFactory` hits the same spike
 
-Giả sử pool `maxConnections=2`, `maxSessionsPerConnection=8`:
+Suppose the pool has `maxConnections=2`, `maxSessionsPerConnection=8`:
 
-- Số Sessions đồng thời được cho mượn bị ràng buộc bởi capacity của pool.
-- Caller vượt capacity chờ hoặc lỗi, tùy `blockIfSessionPoolIsFull` và timeout.
-- Latency p99 có thể tăng ở **thời gian chờ mượn Session**, trước cả thời gian network/broker send.
-- Tuning nên kết hợp max HTTP concurrency, broker capacity, producer send timeout và bounded business SLA.
+- Concurrent leased Sessions are constrained by pool capacity.
+- Callers exceeding capacity wait or error, depending on `blockIfSessionPoolIsFull` and timeout.
+- p99 latency may climb due to **Session borrow wait time**, before network/broker send time even starts.
+- Tuning should balance max HTTP concurrency, broker capacity, producer send timeout, and bounded business SLAs.
 
-Nếu người vận hành chỉ đo `JmsTemplate.convertAndSend` tổng thời gian mà không quan sát pool borrow wait, họ dễ đổ nhầm lỗi cho broker.
+If operators measure only total `JmsTemplate.convertAndSend` duration without tracking pool borrow wait, they easily misattribute the delay to the broker.
 
-### 8.3. Transaction của `JmsTemplate` là một chủ đề riêng
+### 8.3. `JmsTemplate` transactions are a separate topic
 
-`JmsTemplate` có thể chạy trong JMS transaction do Spring quản lý hoặc sử dụng Session transacted theo cấu hình. Nhưng:
+`JmsTemplate` can participate in a Spring-managed JMS transaction or use a transacted Session per configuration. Still:
 
-- `convertAndSend()` chạy bên trong transaction có thể chưa đồng nghĩa JMS commit hoàn tất ngay tại cuối method.
-- `@Transactional` do JDBC/JPA transaction manager quản lý **không tự** tạo transaction nguyên tử giữa database và broker.
-- Pooled/cached ConnectionFactory không thay đổi phạm vi transaction; chúng chỉ quản lý resource.
-- Nếu producer cần DB update + JMS event bền vững, xét transactional outbox hoặc JTA/XA thực sự; đừng giả định pool/caching cung cấp exactly-once.
+- `convertAndSend()` completing inside a transaction may not mean the JMS commit finished at method exit.
+- `@Transactional` managed by a JDBC/JPA transaction manager **does not automatically** create an atomic transaction between database and broker.
+- Pooled/cached ConnectionFactories do not alter transaction boundaries; they strictly manage resources.
+- If a producer needs durable DB updates + JMS events, evaluate transactional outbox or true JTA/XA; never assume pooling/caching gives exactly-once.
 
-Đây là lý do test end-to-end phải bao gồm **send success, transaction commit, broker persistence và idempotent consumer** theo yêu cầu nghiệp vụ.
+That is why end-to-end tests must cover **send success, transaction commit, broker persistence, and idempotent consumers** per business requirements.
 
-## 9. `@JmsListener`: listener container có lifecycle riêng
+## 9. `@JmsListener`: listener containers have their own lifecycle
 
-Một ví dụ listener:
+Example listener:
 
 ```java
 import org.springframework.jms.annotation.JmsListener;
@@ -463,18 +463,18 @@ public class OrderWorker {
     }
 
     private void processIdempotently(String orderId) {
-        // Ghi side effect trong DB với khóa idempotency thích hợp.
+        // Persist DB side effect with an appropriate idempotency key.
     }
 }
 ```
 
-Các consumer/listener đồng thời phải có **Session riêng**; JMS Session không thread-safe. `DefaultMessageListenerContainer` có cơ chế khởi tạo và quản lý Session/Consumer cho mỗi lane, cũng như recovery khi connection lỗi.
+Concurrent consumers/listeners must each hold **their own Session**; a JMS Session is not thread-safe. `DefaultMessageListenerContainer` creates and manages Sessions/Consumers per lane, as well as recovery on connection errors.
 
-### 9.1. Vì sao pool có thể bị “khóa” bởi listener?
+### 9.1. Why can listeners "starve" a pool?
 
-Listener hoạt động lâu dài thường giữ một Session/Consumer trong nhiều lần xử lý; nó không mượn Session vài mili giây rồi trả lại như một `JmsTemplate` send ngắn.
+Long-lived listeners typically hold a Session/Consumer across many messages; they do not borrow a Session for a few milliseconds and return it like a quick `JmsTemplate` send.
 
-Ví dụ:
+Example:
 
 ```text
 Pool configured:
@@ -483,32 +483,32 @@ Pool configured:
 
 Listener:
   concurrency=4
-  -> có thể giữ đủ 4 Session dài hạn.
+  -> can hold all 4 Sessions long-term.
 
 JmsTemplate producer:
-  cần Session thứ 5
-  -> có thể block/fail vì pool đầy.
+  needs a 5th Session
+  -> can block or fail because the pool is full.
 ```
 
-Đây không phải broker từ chối nhận send; **application đã hết capacity pool**. Để tránh producer bị starvation:
+This is not the broker rejecting sends; **the application exhausted its own pool capacity**. To prevent producer starvation:
 
-- Tăng capacity có đo đạc, hoặc
-- Dùng ConnectionFactory/pool riêng cho **producer** và **listener** nếu thực sự cần cô lập quota, hoặc
-- Để listener container quản lý resource phù hợp không gây giữ hết Session pool.
+- Measure and increase capacity, or
+- Use separate ConnectionFactories/pools for **producers** and **listeners** when quota isolation is needed, or
+- Ensure listener container resource management does not monopolize the Session pool.
 
-Phải tính số listeners, max concurrency, số destinations và số active producer tasks cùng lúc. Đừng chỉ nhân concurrency của một annotation.
+Account for all listeners, max concurrency, destination counts, and active concurrent producer tasks together—never just multiply one annotation's concurrency.
 
-### 9.2. DMLC caching so với ConnectionFactory caching
+### 9.2. DMLC caching vs. ConnectionFactory caching
 
-`DefaultMessageListenerContainer` hỗ trợ cache level, ví dụ `CACHE_CONSUMER` sẽ giữ Session và consumer theo lifecycle của invoker/container; `CACHE_NONE` yêu cầu lấy lại resources thường xuyên hơn.
+`DefaultMessageListenerContainer` supports cache levels—for example, `CACHE_CONSUMER` keeps the Session and consumer across the invoker/container lifecycle, while `CACHE_NONE` reacquires resources more often.
 
-Nếu đã có một pooled factory, thêm caching ở listener container có thể vẫn có lý do hiệu năng, nhưng phải hiểu session lease được giữ trong bao lâu. Với JTA/external transaction manager, kiểu resource enlistment/recovery và cache level cần theo hợp đồng container; không sử dụng cache cố định mà không kiểm chứng enlistment.
+When paired with a pooled factory, container-level caching may still make performance sense, yet you must understand how long session leases are held. With JTA/external transaction managers, resource enlistment/recovery and cache levels must match the container contract; never fix a cache level without verifying enlistment.
 
-**Mục tiêu vận hành:** một listener lane sở hữu một Session tại một thời điểm; broker connection/session counts phù hợp concurrency; khi stop/restart, consumer thực sự được đóng và durable subscriptions không bị duplicate ngoài ý muốn.
+**Operational target:** one listener lane owns one Session at a time; broker connection/session counts match concurrency; on stop/restart, consumers close cleanly and durable subscriptions do not duplicate unexpectedly.
 
-### 9.3. Session transacted và rollback qua listener container
+### 9.3. Transacted Sessions and rollback in listener containers
 
-Nếu nghiệp vụ không được phép auto-ack trước khi handler hoàn thành, có thể cấu hình Spring listener container dùng JMS transaction cục bộ:
+If business rules forbid auto-ack before handler completion, configure the Spring listener container for local JMS transactions:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -535,61 +535,61 @@ public class ListenerConfiguration {
 }
 ```
 
-Với local JMS transaction, container thường commit khi listener hoàn thành bình thường và rollback khi handler ném exception. Điều này **không** gộp database transaction vào JMS transaction. Nếu DB commit thành công nhưng JMS commit lỗi, message có thể redeliver: xử lý idempotent theo event ID.
+With local JMS transactions, the container commits when the listener returns normally and rolls back when the handler throws an exception. This **does not** combine the database transaction with the JMS transaction. If the DB commits successfully yet the JMS commit fails, the message can redeliver: handle idempotently by event ID.
 
-Nếu dự án đã dùng JTA/XA transaction manager, không thêm local transaction config mà chưa đánh giá sự tương tác với global transaction.
+If the project already uses a JTA/XA transaction manager, do not add local transaction config without assessing its interaction with global transactions.
 
-## 10. Các loại tài nguyên cần sizing: không chỉ Connections
+## 10. Resource types to size: not just Connections
 
-| Tài nguyên | Có thể tăng bởi | Dấu hiệu nghẽn |
+| Resource | Increased by | Bottleneck symptoms |
 |---|---|---|
-| Connection vật lý | `maxConnections`, số application instances, nhiều factories | Socket/FD/TLS session, reconnect storm |
-| Session active | HTTP concurrent sends, listener concurrency, request/reply, transactions dài | Pool borrow wait/timeout, broker session count |
-| Producer | Số Session và destination gửi, cache/pool policy | Producer create/close overhead, broker routing pressure |
-| Consumer | Listener concurrency, nhiều queues/topics, caching selector | Consumer count, prefetched/in-flight messages, subscription ownership |
-| JVM heap | Producer buffers, consumer prefetch/window, cached Sessions | GC, OOM, latency |
+| Physical Connections | `maxConnections`, number of application instances, multiple factories | Sockets/FDs/TLS sessions, reconnect storms |
+| Active Sessions | Concurrent HTTP sends, listener concurrency, request/reply, long transactions | Pool borrow waits/timeouts, broker session count |
+| Producers | Session count and target destinations, cache/pool policy | Producer create/close overhead, broker routing pressure |
+| Consumers | Listener concurrency, multiple queues/topics, selector caching | Consumer count, prefetched/in-flight messages, subscription ownership |
+| JVM heap | Producer buffers, consumer prefetch/window, cached Sessions | GC pauses, OOM, latency |
 | Broker memory/storage | Backlog, persistence, paging, unacked messages | Broker flow control, queue age |
-| Database | Handler concurrency từ listeners, transaction duration | Connection pool exhaustion, lock contention |
+| Database | Listener handler concurrency, transaction duration | Connection pool exhaustion, lock contention |
 
-### 10.1. Phân biệt cap connection, cap Session và cap message rate
+### 10.1. Distinguishing connection cap, Session cap, and message rate cap
 
-Một pool giới hạn Session không trực tiếp giới hạn **messages/second**. Một Session có thể gửi rất nhiều message tuần tự; một transaction có thể giữ Session lâu nếu chờ DB hoặc external API. Muốn bảo vệ broker khỏi đột biến publish, cần thêm:
+A pool capping Sessions does not directly cap **messages/second**. One Session can send many messages sequentially; one transaction can hold a Session for a long time waiting on DB or external APIs. To protect the broker from publish bursts, add:
 
-- Rate limiter/bounded work queue trước JMS send.
-- Timeout của request và pool borrow.
+- Rate limiters/bounded work queues ahead of JMS sends.
+- Request and pool borrow timeouts.
 - Producer flow control/broker resource limits.
-- Circuit breaker có chú ý kết quả gửi/commit chưa rõ.
-- Metrics cho success/unknown outcome và retries có idempotency.
+- Circuit breakers mindful of unknown send/commit outcomes.
+- Metrics for success/unknown outcomes and idempotent retries.
 
-### 10.2. Gợi ý sizing theo concurrency thật
+### 10.2. Sizing guidance from real concurrency
 
-Giả sử một instance có tối đa:
+Suppose a single instance peaks at:
 
-- 12 gửi đồng thời ở peak HTTP;
-- 6 consumer sessions của listener;
-- 2 sessions dành cho tác vụ retry/admin.
+- 12 concurrent HTTP sends;
+- 6 listener consumer sessions;
+- 2 sessions for retry/admin tasks.
 
-Nếu **dùng chung một pool**, cần cân nhắc ít nhất khoảng 20 Session slots đồng thời, cộng biên độ đo thực tế. Ví dụ `maxConnections=2` và `maxSessionsPerConnection=12` cho capacity lý thuyết 24 Sessions, nhưng thực tế còn phân phối giữa Connections, listener lease và idle behavior.
+If **sharing one pool**, plan for at least ~20 concurrent Session slots plus measured headroom. For instance, `maxConnections=2` and `maxSessionsPerConnection=12` yield a theoretical capacity of 24 Sessions, though real utilization depends on distribution across Connections, listener leases, and idle behavior.
 
-**Không đưa số 24 thành cấu hình “chuẩn”.** Kích thước pool tối ưu còn phụ thuộc broker socket limits, disk latency, DB pool, message size và transaction duration. Nếu dùng hai factory/pool riêng, tính capacity cho producer và consumer riêng và theo dõi tổng socket budget của application.
+**Do not treat 24 as a universal "standard."** Optimal pool size also depends on broker socket limits, disk latency, DB pools, message size, and transaction duration. If using separate producer and consumer factories/pools, size each independently and track the application's total socket budget.
 
-### 10.3. Timeout tầng nào có thể gây treo?
+### 10.3. Which layer's timeout can cause hangs?
 
-Một request gửi JMS có thể chờ tại:
+A JMS send request can block at:
 
 1. Application semaphore/rate limiter.
-2. Pool `borrowSession` khi capacity đầy.
+2. Pool `borrowSession` when capacity is full.
 3. Broker connection/transport.
-4. Producer flow control (broker đợi memory/storage).
-5. JMS transaction commit và persistent journal sync.
+4. Producer flow control (broker waiting on memory/storage).
+5. JMS transaction commit and persistent journal sync.
 
-Vì vậy phải đo latency theo pha và đặt timeout/phương án hủy phù hợp. Giảm `maxSessionsPerConnection` tạo backpressure nhưng không tự đảm bảo API HTTP hoàn tất trước deadline.
+Measure per-phase latency and set appropriate timeouts/cancellation. Lowering `maxSessionsPerConnection` applies backpressure yet does not automatically ensure HTTP requests finish before their deadlines.
 
-## 11. Kiểm chứng class thực tế mà Spring Boot đang inject
+## 11. Verifying the actual class Spring Boot injects
 
-Một trong những lỗi phổ biến nhất là **YAML có `pool.enabled=true` nhưng application vẫn dùng một factory khác** do custom bean hoặc dependency/auto-config path.
+One of the most frequent mistakes is **setting `pool.enabled=true` in YAML while the app uses a different factory** due to a custom bean or dependency/auto-config path.
 
-Một phép kiểm tra đơn giản khi khởi động:
+A simple startup check:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -615,93 +615,93 @@ class JmsFactoryInspection {
 }
 ```
 
-Khi factory được proxy/transaction-wrap, class bên ngoài có thể là wrapper khác. Nếu cần biết raw provider, kiểm tra chuỗi wrapper theo API Spring/documentation, không cast mù sang `JmsPoolConnectionFactory` hay `CachingConnectionFactory`.
+When a factory is proxied or transaction-wrapped, the outer class may be another wrapper. To inspect the underlying provider, inspect the wrapper chain via Spring APIs/documentation rather than blindly casting to `JmsPoolConnectionFactory` or `CachingConnectionFactory`.
 
-Ngoài log class, quan sát ở broker sau load test:
+Beyond logging class names, observe the broker after load tests:
 
-- Physical Connection count có đúng kỳ vọng không?
-- Session count tăng vượt `sessionCacheSize` có phải cache behavior hợp lệ?
-- Pool có block/fail khi hết capacity không?
-- Consumer count có khớp listener concurrency không?
-- Connection/Session count có trở về trạng thái ổn định sau spike/shutdown không?
+- Does physical Connection count match expectations?
+- Is Session count rising past `sessionCacheSize` valid caching behavior?
+- Does the pool block/fail when capacity is exhausted?
+- Does consumer count match listener concurrency?
+- Do Connection/Session counts return to baseline after spikes/shutdown?
 
-**Không dùng mỗi class name để kết luận pool hoạt động đúng.** Load test và metrics mới xác minh được runtime behavior.
+**Never conclude pooling works correctly from a class name alone.** Load tests and metrics validate runtime behavior.
 
-## 12. Bộ bài tập thực hành có đối chứng
+## 12. Controlled hands-on lab suite
 
-Dùng broker ActiveMQ Classic hoặc Artemis test, mỗi lần chỉ một provider phù hợp với Spring Boot version. Tạo queue `orders.process`, bật monitoring Connections/Sessions/Consumers và dùng payload nhỏ, có `eventId` để chống side effect trùng. Không chạy concurrency stress trên broker production.
+Use a test ActiveMQ Classic or Artemis broker, one provider at a time matching your Spring Boot version. Create queue `orders.process`, enable Connection/Session/Consumer monitoring, and use small payloads with `eventId` to guard against duplicate side effects. Never run concurrency stress tests against production brokers.
 
-### Bài A — Chứng minh `sessionCacheSize` không phải max Session
+### Exercise A — Prove `sessionCacheSize` is not max Sessions
 
-1. Dùng `CachingConnectionFactory` với `sessionCacheSize=2`.
-2. Tạo 20 tác vụ `JmsTemplate.send` đồng thời; cho tác vụ giữ Session đủ lâu trong một bài test kiểm soát (ví dụ dùng `execute(SessionCallback)` có latch để giữ lease tạm).
-3. Theo dõi số Session active trên broker trong lúc 20 tác vụ chờ cùng barrier.
-4. Thả barrier; cho mọi task kết thúc và trả Session.
-5. Đo số Session giữ lại ở trạng thái idle sau khi tác vụ kết thúc.
+1. Configure `CachingConnectionFactory` with `sessionCacheSize=2`.
+2. Launch 20 concurrent `JmsTemplate.send` tasks; hold Sessions briefly in a controlled test (e.g., via `execute(SessionCallback)` using a latch to hold leases temporarily).
+3. Observe active Session count on the broker while all 20 tasks pause at the barrier.
+4. Release the barrier; allow all tasks to complete and return Sessions.
+5. Measure idle retained Sessions after tasks finish.
 
-**PASS:** có thể thấy Session active vượt hai trong spike, trong khi cache không giữ vô hạn Sessions sau khi tasks trả resource. Điều này chứng minh cache size không phải giới hạn concurrency.
+**PASS:** active Sessions exceed two during the spike, while the cache does not keep unbounded Sessions after tasks return them. This proves cache size is not a concurrency limit.
 
-**An toàn test:** mọi latch phải có timeout để tránh deadlock. Nếu dùng `SessionCallback`, không chia sẻ một Session object đồng thời giữa tasks.
+**Test safety:** every latch must have a timeout to avoid deadlocks. When using `SessionCallback`, never share one Session object concurrently across tasks.
 
-### Bài B — Chứng minh pool thực sự giới hạn Session
+### Exercise B — Prove the pool enforces Session limits
 
-1. Dùng `JmsPoolConnectionFactory`: `maxConnections=1`, `maxSessionsPerConnection=2`.
-2. Bật `blockIfSessionPoolIsFull=true` cùng borrow timeout hữu hạn phù hợp phiên bản pooled-jms.
-3. Cho hai worker mượn Session rồi giữ tại barrier test.
-4. Worker thứ ba cố mượn Session.
-5. Quan sát worker thứ ba chờ hoặc timeout; trả một Session rồi thử lại.
+1. Configure `JmsPoolConnectionFactory`: `maxConnections=1`, `maxSessionsPerConnection=2`.
+2. Enable `blockIfSessionPoolIsFull=true` with a finite borrow timeout per your `pooled-jms` version.
+3. Have two workers borrow Sessions and hold them at a test barrier.
+4. Have a third worker attempt to borrow a Session.
+5. Observe the third worker waiting or timing out; release one Session and retry.
 
-**PASS:** capacity bị ràng buộc; không mở thêm Sessions ngoài giới hạn khi full. Đo cả borrow wait duration và số Connection vật lý.
+**PASS:** capacity is enforced; no extra Sessions open beyond the limit when full. Measure both borrow wait duration and physical Connection count.
 
-### Bài C — `@JmsListener` chiếm hết Session slots
+### Exercise C — `@JmsListener` exhausting Session slots
 
-1. Dùng chung pool với cap nhỏ, ví dụ một Connection/hai Session.
-2. Tạo listener `concurrency=2` nhận message liên tục hoặc chờ lâu.
-3. Gửi một `JmsTemplate.convertAndSend` trong cùng ứng dụng.
-4. Quan sát send có chờ Session vì listener đang giữ hai lease không.
-5. Tách pool producer/listener hoặc tăng capacity có kiểm soát, thử lại.
+1. Share a small pool, e.g., one Connection/two Sessions.
+2. Create a listener with `concurrency=2` consuming continuously or pausing long.
+3. Call `JmsTemplate.convertAndSend` in the same application.
+4. Observe whether the send blocks waiting for a Session because listeners hold both leases.
+5. Split producer/listener pools or increase capacity intentionally, then retest.
 
-**PASS:** phân biệt pool starvation với broker routing/memory issue; cấu hình mới không gây treo vô hạn.
+**PASS:** distinguish pool starvation from broker routing/memory issues; the updated config prevents indefinite hangs.
 
-### Bài D — Producer cache và consumer cache
+### Exercise D — Producer cache vs. consumer cache
 
-1. Với Spring cache, chạy benchmark `cacheProducers=true` và `false` cùng số messages/Session mode.
-2. Kiểm tra producer creation overhead và latency; giữ các biến khác không đổi.
-3. Bật/tắt `cacheConsumers` trong môi trường topic test có non-durable subscription.
-4. Quan sát consumer/subscription count và resource lifetime sau mỗi lượt `receive`.
-5. Kiểm tra không có subscriber giữ sống ngoài ý muốn khi dùng consumer cache.
+1. With Spring caching, benchmark `cacheProducers=true` vs. `false` under identical message counts and Session modes.
+2. Compare producer creation overhead and latency while holding other variables constant.
+3. Toggle `cacheConsumers` in a test topic setup with non-durable subscriptions.
+4. Observe consumer/subscription counts and resource lifetimes after each `receive`.
+5. Verify no subscriber remains alive unintentionally when consumer caching is enabled.
 
-**PASS:** giải thích được khác biệt cache producer với cache consumer; không dùng cache consumer vô điều kiện.
+**PASS:** explain the difference between producer caching and consumer caching; do not enable consumer caching unconditionally.
 
-### Bài E — Spring transactions và redelivery
+### Exercise E — Spring transactions and redelivery
 
-1. Dùng listener container local JMS transaction `sessionTransacted=true`.
-2. Consumer ghi DB idempotent rồi ném exception ở một lần thử để buộc JMS rollback.
-3. Quan sát redelivery theo policy broker/client và số business effects.
-4. Chạy lại với `CachingConnectionFactory` và `JmsPoolConnectionFactory` theo cùng cấu hình transaction.
-5. So sánh kết quả chức năng; đo resource usage riêng.
+1. Configure a listener container with local JMS transactions `sessionTransacted=true`.
+2. Have the consumer perform an idempotent DB write and throw an exception on one attempt to force JMS rollback.
+3. Observe redelivery per broker/client policy and verify business side-effect count.
+4. Repeat with both `CachingConnectionFactory` and `JmsPoolConnectionFactory` under identical transaction settings.
+5. Compare functional outcomes; measure resource usage separately.
 
-**PASS:** cả hai connection management strategy vẫn phải tôn trọng transaction/ack; không có double business effect.
+**PASS:** both connection management strategies honor transactions/ACK; no double business effects occur.
 
-### Bài F — Shutdown và broker failover
+### Exercise F — Shutdown and broker failover
 
-1. Đang có 10 sends và các listener hoạt động, dừng ứng dụng có kiểm soát.
-2. Đối chiếu số Connection/Session/Consumer giảm về mức không còn client trên broker.
-3. Trong test riêng, restart broker giữa send/commit để tạo unknown outcome.
-4. Quan sát cách cache reset hoặc pool tái tạo resource khi broker phục hồi.
-5. Retry theo `eventId` ổn định, kiểm tra không nhân đôi side effect.
+1. With 10 sends and active listeners running, shut down the application cleanly.
+2. Verify Connection/Session/Consumer counts drop to zero clients on the broker.
+3. In a separate test, restart the broker mid-send/commit to trigger an unknown outcome.
+4. Observe how the cache resets or the pool recreates resources once the broker recovers.
+5. Retry with the stable `eventId` and verify side effects are not duplicated.
 
-**PASS:** không leak; lỗi transport không bị âm thầm coi là gửi thất bại chắc chắn; có retry/idempotency.
+**PASS:** no leaks; transport errors are not silently assumed to be guaranteed send failures; retries/idempotency hold.
 
-### Bài G — So sánh workload thực
+### Exercise G — Real workload comparison
 
-Chạy benchmark với ba kịch bản:
+Benchmark three configurations:
 
 - **Cache:** `sessionCacheSize=8`.
-- **Pool nhỏ:** `maxConnections=1`, `maxSessionsPerConnection=8`.
-- **Pool lớn hơn:** `maxConnections=2`, `maxSessionsPerConnection=16`.
+- **Small pool:** `maxConnections=1`, `maxSessionsPerConnection=8`.
+- **Larger pool:** `maxConnections=2`, `maxSessionsPerConnection=16`.
 
-Tại mỗi mốc 1, 8, 16, 32, 64 concurrent requests, đo:
+At 1, 8, 16, 32, and 64 concurrent requests, measure:
 
 | Variant | Concurrent requests | Physical connections | Peak active Sessions | Borrow wait p95 | Send p95 | Errors / timeouts |
 |---|---:|---:|---:|---:|---:|---|
@@ -711,74 +711,74 @@ Tại mỗi mốc 1, 8, 16, 32, 64 concurrent requests, đo:
 | Pool 2×16 | 32 | | | | | |
 | Pool 2×16 | 64 | | | | | |
 
-**PASS:** lựa chọn được cấu hình dựa trên latency, resource count, broker health và giới hạn concurrency, không chỉ theo throughput cao nhất. Đối với cache, mục “Borrow wait” không tương đương pool borrow; cần đo overhead tạo Session nếu có.
+**PASS:** choose configuration based on latency, resource counts, broker health, and concurrency bounds—not peak throughput alone. For caching, "Borrow wait" is not equivalent to pool borrowing; measure Session creation overhead if relevant.
 
-## 13. Troubleshooting theo triệu chứng
+## 13. Symptom-based troubleshooting
 
-| Triệu chứng | Khả năng nguyên nhân | Bước kiểm tra |
+| Symptom | Possible cause | Verification step |
 |---|---|---|
-| `sessionCacheSize=5` mà broker thấy 30 Sessions | Cache size là số giữ lại, không phải giới hạn Session active | Stress test và đếm Sessions sau khi load giảm |
-| `JmsTemplate` đột nhiên chậm dù broker ổn | Pool chạm Session cap, caller đang chờ borrow | Pool metrics, stack traces và borrow timeout |
-| Listener hoạt động nhưng producer bị block | Long-lived listener Sessions chiếm pool | Concurrency listener so với maxSessionsPerConnection |
-| Topic subscriber vẫn active sau lời gọi receive | Cache consumer giữ Session/Consumer | Kiểm tra `cacheConsumers` và listener container |
-| Nhiều Connections dù dùng cache | Có nhiều cache wrappers/app instances/factories | Kiểm kê bean topology và physical connections |
-| Pool không giới hạn theo YAML | Boot chưa dùng pooled factory; bean override hoặc thiếu dependency | In factory bean class, kiểm tra auto-config và BOM |
-| Pool đầy dù ít HTTP traffic | Session leak, listener Sessions giữ lâu, transaction treo | Thread dumps, active/idle Sessions, lease lifecycle |
-| Sau failover send exception nhưng message vẫn có | Broker commit thành công trước khi reply mất | Unknown outcome, idempotent retry theo eventId |
-| Gửi message bị lặp sau restart | Retry không bảo toàn eventId hoặc consumer không idempotent | DB unique eventId, outbox/reconciliation |
-| `@JmsListener` không tăng throughput dù pool lớn | Cấu hình concurrency/DB bottleneck/consumer prefetch | Đo callback concurrency và DB connection pool |
-| Đã tắt `spring.jms.cache` nhưng Sessions còn được reuse | Pooled-jms hoặc container cache riêng | Kiểm tra lớp factory/container thực tế |
-| Bean `ConnectionFactory` bị tạo hai lần | Tự cấu hình wrapper cộng Boot auto-config | Chọn một strategy, xác định primary factory |
+| `sessionCacheSize=5` yet broker shows 30 Sessions | Cache size is retained count, not active Session cap | Stress test and count Sessions after load subsides |
+| `JmsTemplate` suddenly slows despite healthy broker | Pool hit Session cap, callers waiting to borrow | Pool metrics, thread dumps, and borrow timeout |
+| Listener works yet producer blocks | Long-lived listener Sessions monopolize the pool | Listener concurrency vs. `maxSessionsPerConnection` |
+| Topic subscriber remains active after `receive` | Consumer cache retains Session/Consumer | Check `cacheConsumers` and listener container |
+| Many Connections despite caching | Multiple cache wrappers/app instances/factories | Inventory bean topology and physical connections |
+| Pool unbounded despite YAML | Boot not using pooled factory; bean override or missing dependency | Print factory bean class, check auto-config and BOM |
+| Pool full despite low HTTP traffic | Session leaks, long-held listener Sessions, hung transactions | Thread dumps, active/idle Sessions, lease lifecycle |
+| Send exception on failover yet message arrived | Broker committed before reply was lost | Unknown outcome, idempotent retry by `eventId` |
+| Duplicate messages sent after restart | Retry didn't preserve `eventId` or consumer isn't idempotent | DB unique `eventId`, outbox/reconciliation |
+| `@JmsListener` throughput flat despite large pool | Concurrency setting/DB bottleneck/consumer prefetch | Measure callback concurrency and DB connection pool |
+| Disabled `spring.jms.cache` yet Sessions still reused | `pooled-jms` or separate container caching | Inspect actual factory/container classes |
+| `ConnectionFactory` bean created twice | Manual wrapper combined with Boot auto-config | Pick one strategy, identify primary factory |
 
-## 14. Quy tắc chọn và checklist production
+## 14. Selection rules and production checklist
 
-### 14.1. Chọn theo yêu cầu thực tế
+### 14.1. Choose by actual requirements
 
-| Yêu cầu | Lựa chọn ban đầu | Lý do |
+| Requirement | Initial choice | Rationale |
 |---|---|---|
-| Ứng dụng Spring Boot nhỏ, chủ yếu gửi với tải vừa | `CachingConnectionFactory` | Cấu hình ít, reuse tốt qua shared Connection |
-| HTTP publisher tải cao và cần chặn concurrency JMS | `JmsPoolConnectionFactory` | Có cap Connections/Sessions, tạo backpressure |
-| Có nhiều long-lived listeners | Listener container quản lý consumer, sizing factory phù hợp | Không để listener chiếm hết Sessions dành cho producer |
-| Cần cô lập ngân sách cho publisher và listener | Hai factory/pool có owner và metrics riêng | Ngăn resource starvation chéo |
-| Nhiều destination/subscription/selector ngắn hạn | Tránh consumer cache vô điều kiện | Giảm giữ consumer và subscription ngoài ý muốn |
-| HA/failover yêu cầu cao | Cấu hình client reconnect + kiểm thử cả cache/pool | Không wrapper nào thay được recovery/idempotency |
-| DB + JMS cần tính nguyên tử nghiệp vụ | Outbox/idempotency hoặc XA/JTA khi có lý do | Cache/pool không gộp hai transactions |
+| Small Spring Boot app, mostly moderate-load sending | `CachingConnectionFactory` | Minimal config, effective reuse over shared Connection |
+| High-load HTTP publisher needing bounded JMS concurrency | `JmsPoolConnectionFactory` | Caps Connections/Sessions, creates backpressure |
+| Many long-lived listeners | Listener container manages consumers; size factory accordingly | Prevent listeners from exhausting producer Sessions |
+| Need budget isolation for publishers vs. listeners | Two separate factories/pools with distinct owners and metrics | Prevents cross-path resource starvation |
+| Many short-lived destinations/subscriptions/selectors | Avoid unconditional consumer caching | Prevents retaining unintended consumers and subscriptions |
+| Strict HA/failover requirements | Configure client reconnect + test cache/pool under failure | No wrapper substitutes for recovery/idempotency |
+| DB + JMS need business atomicity | Outbox/idempotency or XA/JTA when justified | Cache/pool does not merge two transactions |
 
 ### 14.2. Checklist
 
-- [ ] Đã phân biệt **cache capacity** và **pool concurrency cap**.
-- [ ] Đã biết Spring Boot thực sự inject `CachingConnectionFactory` hay `JmsPoolConnectionFactory`.
-- [ ] Chỉ một broker/client namespace phù hợp trên đường auto-config; dùng `jakarta.jms` cho Spring Boot 3.
-- [ ] Không chồng hai wrappers mà chưa kiểm thử resource lifecycle.
-- [ ] `sessionCacheSize` được hiểu là số Session giữ lại theo creation mode, không phải max active.
-- [ ] Pool có `maxConnections`, `maxSessionsPerConnection` và cơ chế block/fail/timeout khi full.
-- [ ] Không chia sẻ raw `Session`/`MessageProducer`/`MessageConsumer` đồng thời giữa thread.
-- [ ] `cacheConsumers` được quyết định theo vòng đời subscription, không chỉ theo benchmark send.
-- [ ] Listener concurrency và DMLC cache được tính vào pool Session capacity.
-- [ ] Producer và listener có đủ headroom, tránh pool starvation.
-- [ ] `JmsTemplate` không bị tùy biến mutable configuration trong lúc đa luồng.
-- [ ] Transaction owner rõ ràng; local JMS transaction không tự bao DB transaction.
-- [ ] Broker failover, unknown send outcome, retry, idempotency và DLQ đã được diễn tập.
-- [ ] Có metrics Connections, active/idle Sessions, borrow wait, send latency, listener concurrency, backlog.
-- [ ] Có graceful shutdown đóng pool/cache/underlying factory theo đúng thứ tự.
+- [ ] Distinguished **cache capacity** from **pool concurrency cap**.
+- [ ] Verified whether Spring Boot actually injects `CachingConnectionFactory` or `JmsPoolConnectionFactory`.
+- [ ] Only one matching broker/client namespace on the auto-config path; `jakarta.jms` used for Spring Boot 3.
+- [ ] Never stacked two wrappers without testing resource lifecycles.
+- [ ] Understood `sessionCacheSize` as retained Sessions per creation mode, not max active.
+- [ ] Pool configures `maxConnections`, `maxSessionsPerConnection`, and block/fail/timeout behavior when full.
+- [ ] Raw `Session`/`MessageProducer`/`MessageConsumer` are never shared concurrently across threads.
+- [ ] `cacheConsumers` chosen based on subscription lifecycle, not send benchmarks alone.
+- [ ] Listener concurrency and DMLC caching factored into pool Session capacity.
+- [ ] Producers and listeners have sufficient headroom to avoid pool starvation.
+- [ ] `JmsTemplate` mutable configuration is never mutated concurrently at runtime.
+- [ ] Transaction owners are clear; local JMS transactions do not automatically enclose DB transactions.
+- [ ] Broker failover, unknown send outcomes, retries, idempotency, and DLQ rehearsed.
+- [ ] Metrics track Connections, active/idle Sessions, borrow wait, send latency, listener concurrency, and backlog.
+- [ ] Graceful shutdown closes pools/caches/underlying factories in proper order.
 
-## 15. Nguồn tham khảo và câu hỏi ôn tập
+## 15. References and review questions
 
-### Nguồn chính thức
+### Official sources
 
-1. [Spring Framework — CachingConnectionFactory Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/connection/CachingConnectionFactory.html): Session cache, producer/consumer caching và connection lifecycle.
-2. [Spring Framework — SingleConnectionFactory Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/connection/SingleConnectionFactory.html): shared Connection và quản lý recovery.
-3. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, `DefaultMessageListenerContainer`, transaction và cache level.
-4. [Spring Boot — JMS](https://docs.spring.io/spring-boot/reference/messaging/jms.html): auto-configuration cho ActiveMQ Classic/Artemis, cache và pooled connection.
-5. [MessagingHub pooled-jms](https://github.com/messaginghub/pooled-jms): `JmsPoolConnectionFactory` và các tham số pool.
-6. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): Connection/Session/threading và transaction semantics.
+1. [Spring Framework — CachingConnectionFactory Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/connection/CachingConnectionFactory.html): Session cache, producer/consumer caching, and connection lifecycle.
+2. [Spring Framework — SingleConnectionFactory Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/connection/SingleConnectionFactory.html): shared Connection and recovery management.
+3. [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, `DefaultMessageListenerContainer`, transactions, and cache levels.
+4. [Spring Boot — JMS](https://docs.spring.io/spring-boot/reference/messaging/jms.html): auto-configuration for ActiveMQ Classic/Artemis, caching, and pooled connections.
+5. [MessagingHub pooled-jms](https://github.com/messaginghub/pooled-jms): `JmsPoolConnectionFactory` and pool parameters.
+6. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/3.1/): Connection/Session/threading and transaction semantics.
 
-### Tự kiểm tra
+### Self-check
 
-1. Tại sao `sessionCacheSize=5` không ngăn được 50 tasks tạo tới 50 Session đồng thời?
-2. Nếu listener giữ 8 Session, pool chỉ cho tối đa 8, chuyện gì xảy ra khi publisher muốn mượn Session?
-3. Vì sao `CachingConnectionFactory` có thể giữ non-durable subscriber lâu hơn dự kiến?
-4. Khi `session.commit()` trả exception sau broker failover, pool có giúp xác nhận message chắc chắn chưa được gửi không?
-5. Tại sao tăng `maxConnections` không đảm bảo listener throughput tăng nếu DB pool đang cạn?
+1. Why doesn't `sessionCacheSize=5` stop 50 tasks from creating up to 50 concurrent Sessions?
+2. If listeners hold 8 Sessions and the pool allows at most 8, what happens when a publisher tries to borrow a Session?
+3. Why might `CachingConnectionFactory` keep a non-durable subscriber alive longer than expected?
+4. When `session.commit()` throws an exception after broker failover, does a pool prove the message was never delivered?
+5. Why doesn't raising `maxConnections` guarantee higher listener throughput if the DB pool is exhausted?
 
-> **Kết luận:** `CachingConnectionFactory` là chiến lược **tái sử dụng bằng cache** trên shared Connection, còn `JmsPoolConnectionFactory` là chiến lược **pool có giới hạn** cho Connection/Session. Cả hai đều cần quản lý lifecycle, concurrency, transaction và failover; lựa chọn phải dựa trên **số resource đang giữ, thời gian mượn, áp lực tải và yêu cầu backpressure**, không phải vì tên “cache” hay “pool” nghe tối ưu hơn.
+> **Conclusion:** `CachingConnectionFactory` is a **cache-based reuse** strategy over a shared Connection, whereas `JmsPoolConnectionFactory` is a **bounded pool** strategy for Connections and Sessions. Both require proper management of lifecycle, concurrency, transactions, and failover; base your choice on **retained resources, lease durations, load pressure, and backpressure needs**, not because "cache" or "pool" sounds faster.

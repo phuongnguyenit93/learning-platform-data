@@ -1,65 +1,65 @@
-# Giữ phiên bản image cũ cùng cấu hình tương thích để quay lui
+# Retaining Prior Image Versions Alongside Compatible Configurations for Rollback
 
-Trong chương **Triển khai trên một host**, Docker Compose có thể đưa một ứng dụng nhiều container từ cấu hình cũ sang cấu hình mới bằng `docker compose up -d`. Khi phiên bản mới có lỗi, ta thường muốn **quay lui (rollback)** để phục hồi dịch vụ nhanh chóng. Tuy nhiên, Docker Compose không có một “nút undo” tự động khôi phục mọi thứ như một transaction: nếu chỉ sửa `image: app:latest` về `app:old` hoặc restart container, kết quả có thể vẫn lỗi vì **biến môi trường, file cấu hình, secret, network, data schema hoặc hành vi ghi dữ liệu đã thay đổi**.
+In the **Single-Host Deployment** chapter, Docker Compose can move a multi-container application from an old configuration to a new one via `docker compose up -d`. When the new version fails, we usually want to **roll back** to restore the service quickly. However, Docker Compose does not offer an automatic "undo button" that reverts everything atomically like a database transaction: merely changing `image: app:latest` back to `app:old` or restarting containers can still fail because **environment variables, config files, secrets, networks, data schemas, or write behaviors have changed**.
 
-Bài học này giải quyết yêu cầu thực tiễn: **giữ được phiên bản image trước đó cùng bộ cấu hình phù hợp để có thể quay lui chủ động trên một Docker host**. Đó là trách nhiệm của quy trình phát hành, không phải tính năng được Compose tự bảo đảm.
+This lesson addresses a practical requirement: **retaining the prior image version alongside its compatible configuration set so you can proactively roll back on a single Docker host**. That is a responsibility of the release process, not a feature automatically guaranteed by Compose.
 
-Trong phạm vi **DEVOPS_DOCKER_COMPOSE**, ta xem ứng dụng là một stack gồm API, PostgreSQL, network, volume, environment, secret và healthcheck. Một bản phát hành muốn quay lui được cần có đồng thời:
+Within **DEVOPS_DOCKER_COMPOSE**, we treat the application as a stack of API, PostgreSQL, network, volume, environment, secret, and healthcheck. A rollback-capable release requires all of the following simultaneously:
 
-- **Image đúng phiên bản, còn kéo/tải được:** tốt nhất có tham chiếu bất biến theo digest, hoặc ít nhất tag đã được quản lý không ghi đè và lưu image ID/digest.
-- **Manifest cấu hình đúng cặp:** các giá trị như feature flag, protocol, endpoint, command, mount, port, healthcheck và danh tính secret phải phù hợp với image đó.
-- **Dữ liệu và schema còn tương thích:** rollback image **không đưa named volume/database quay về trạng thái cũ**. Migration cần chiến lược hỗ trợ phiên bản cũ hoặc một phương án phục hồi dữ liệu riêng được kiểm soát.
-- **Quy trình xác minh và quyết định rõ ràng:** trước khi upgrade, biết phiên bản đang chạy; sau khi upgrade, theo dõi tín hiệu; nếu thất bại, chọn bản release cũ đã được kiểm chứng và kiểm tra lại.
-- **Khả năng triển khai trên cùng host:** đủ disk để giữ artifacts, đủ dung lượng cho image, backup và các container khác; không vô ý prune image cũ.
+- **Right image version still pullable/readable:** ideally an immutable digest reference, or at least a managed non-overwritable tag with saved image ID/digest.
+- **Matching configuration manifest:** values such as feature flags, protocols, endpoints, commands, mounts, ports, healthchecks, and secret identities must match that image.
+- **Still-compatible data and schema:** rolling back an image **does not revert a named volume/database to an old state**. Migrations need strategies supporting the old version or a separate controlled data recovery plan.
+- **Clear verification and decision workflow:** before upgrading, know what is running; after upgrading, watch signals; if it fails, select the verified old release and re-verify.
+- **Feasibility on the same host:** enough disk to hold artifacts, capacity for images, backups, and other containers; never accidentally pruning prior images.
 
-Phần thực hành dùng **hai image Python API** (`1.0` và `2.0`) có hành vi phản hồi khác nhau, ghép với **hai file cấu hình phát hành**; PostgreSQL giữ dữ liệu trong named volume và password qua Compose secret. Người học sẽ triển khai v1, nâng cấp v2 rồi quay lại v1 **mà không xóa volume database**, đồng thời quan sát vì sao sức khỏe container chưa đủ chứng minh tương thích nghiệp vụ.
+The hands-on lab uses **two Python API images** (`1.0` and `2.0`) with distinct response shapes, paired with **two release config files**; PostgreSQL stores data in a named volume with its password via a Compose secret. You will deploy v1, upgrade to v2, then roll back to v1 **without deleting the database volume**, while observing why container health alone does not prove business compatibility.
 
-> **Nguyên tắc trung tâm:** rollback đáng tin cậy là **khôi phục một release tuple đã được kiểm chứng**, không chỉ đổi một chuỗi tag image.
+> **Core principle:** Reliable rollback means **restoring a verified release tuple**, not merely swapping an image tag string.
 
-## 1. Định nghĩa “bản phát hành có thể quay lui”
+## 1. Defining a "Rollback-Capable Release"
 
-Một release trong Docker Compose nên được hiểu là tập những phần cùng tạo nên hành vi ứng dụng:
+A release in Docker Compose should be understood as the full set of elements shaping application behavior:
 
 ~~~text
 Release R =
   image reference / digest
-+ Docker Compose config (đúng tập -f, profile, project)
-+ environment và file config tương ứng
-+ secret references / quyền truy cập / version
-+ database schema và dữ liệu tương thích
++ Docker Compose config (exact -f list, profiles, project)
++ matching environment and config files
++ secret references / access rights / version
++ compatible database schema and data
 + dependencies / runtime constraints
-+ healthcheck, smoke test và cách kiểm tra thành công
++ healthcheck, smoke tests, and success criteria
 ~~~
 
-Không phải tất cả các thành phần đều nằm trong một file. Ví dụ:
+Not every component lives in one file. For example:
 
-- `image: registry.example.com/team/api@sha256:...` chỉ định một artifact container cụ thể (theo registry/platform tương ứng).
-- `compose.yaml` và các override có thể quyết định command, env, ports, networks, mounts và healthcheck.
-- `--env-file releases/v1.env` cung cấp biến **nội suy Compose** cho release v1.
-- File secret hoặc secret manager cung cấp credential; bản ghi release thường chỉ giữ **tham chiếu**, không giữ plaintext secret trong Git.
-- Database schema/data sống trong PostgreSQL volume, có vòng đời **khác với image API**.
+- `image: registry.example.com/team/api@sha256:...` specifies a concrete container artifact (for its registry/platform).
+- `compose.yaml` and overrides determine commands, env, ports, networks, mounts, and healthchecks.
+- `--env-file releases/v1.env` supplies **Compose interpolation** variables for release v1.
+- Secret files or a secret manager supply credentials; release records typically store only **references**, never plaintext secrets in Git.
+- Database schema/data lives in the PostgreSQL volume, having a **lifecycle separate from the API image**.
 
-### Điều có thể và không thể đảo ngược bằng Compose
+### What Compose Can and Cannot Reverse
 
-| Hạng mục | Quay lui bằng cách chọn release cũ? | Ghi chú |
+| Item | Roll Back by Selecting Old Release? | Notes |
 | --- | --- | --- |
-| Image của API | **Có, nếu image cũ còn truy cập được** | Dùng tag bất biến/digest hoặc image ID có chứng cứ. |
-| Environment được khai báo trong Compose | **Có, nếu giữ snapshot cấu hình cũ** | Cần `up`/recreate để cấp lại cho container. |
-| Command, entrypoint, mounts, network membership | **Có điều kiện** | Phải giữ đúng file và bảo đảm tài nguyên đích còn tồn tại. |
-| Secret reference/credential | **Có điều kiện** | Secret cũ có thể đã bị thu hồi; không lưu plaintext để phục hồi tùy tiện. |
-| Database schema | **Không tự động** | Cần migration backward-compatible hoặc rollback schema đã được thiết kế riêng. |
-| Dữ liệu đã ghi bởi bản mới | **Không tự động** | Vẫn tồn tại trong volume/DB; có thể không đọc được bởi code cũ. |
-| Các request đã xử lý và side effects | **Không** | Email, thanh toán, message, cache, webhooks không tự “undo”. |
-| Container logs cũ | **Không bảo đảm** | Log local có thể mất khi container bị xóa; thu trước recreate. |
-| Phục hồi không gián đoạn | **Không bảo đảm** | Compose trên single host có thể recreate và có khoảng ngắt dịch vụ. |
+| API image | **Yes, if old image remains accessible** | Use immutable tags/digests or evidenced image IDs. |
+| Environment declared in Compose | **Yes, if old config snapshot is kept** | Requires `up`/recreation to inject into containers. |
+| Command, entrypoint, mounts, network membership | **Conditionally** | Must keep matching files and ensure target resources still exist. |
+| Secret references/credentials | **Conditionally** | Old secrets may have been revoked; never store plaintext for ad-hoc recovery. |
+| Database schema | **Not automatically** | Requires backward-compatible migrations or dedicated schema rollback. |
+| Data written by the new release | **Not automatically** | Remains in the volume/DB; old code may fail to read it. |
+| Processed requests and side effects | **No** | Emails, payments, messages, caches, webhooks cannot be "undone." |
+| Old container logs | **Not guaranteed** | Local logs can vanish when containers are deleted; collect before recreating. |
+| Zero-downtime recovery | **Not guaranteed** | Single-host Compose may recreate and cause a service gap. |
 
-**Không đánh đồng rollback ứng dụng với khôi phục dữ liệu từ backup.** Restore database là một hoạt động riêng, có thể mất dữ liệu phát sinh sau thời điểm backup. Nó cần quyết định về RPO/RTO, consistency, quyền và phối hợp với các service ghi dữ liệu.
+**Do not equate application rollback with restoring data from backup.** Restoring a database is a separate operation that can lose data written after the backup timestamp. It requires decisions on RPO/RTO, consistency, permissions, and coordination across write-heavy services.
 
-## 2. Vì sao tag image cũ có thể không thực sự cũ?
+## 2. Why Can an Old Image Tag Not Truly Be Old?
 
-Docker image có nhiều cách định danh, với mức ổn định khác nhau.
+Docker images have multiple identifiers with varying stability levels.
 
-### 2.1. Tag là tên có thể bị gán lại
+### 2.1. A Tag Is a Reassignable Label
 
 ~~~yaml
 services:
@@ -67,13 +67,13 @@ services:
     image: registry.example.com/team/api:stable
 ~~~
 
-Tag `stable`, `latest` hoặc kể cả `1.0` **không tự bất biến**: người có quyền push có thể gán tag ấy sang image khác. Nếu hôm qua `:stable` trỏ image A và hôm nay trỏ image B, việc gọi lại `:stable` không bảo đảm quay lại byte code hôm qua.
+Tags like `stable`, `latest`, or even `1.0` are **not inherently immutable**: anyone with push rights can point that tag at another image. If `:stable` pointed to image A yesterday and image B today, deploying `:stable` again does not guarantee reverting to yesterday's bytes.
 
-Một tag theo release như `:2026.11.30-1` dễ đọc hơn `:latest`, nhưng vẫn nên có chính sách registry **cấm ghi đè tag** và kiểm tra digest. Không dựa vào tên tag để chứng minh nội dung image.
+Release-based tags like `:2026.11.30-1` are easier to read than `:latest`, yet still need registry **tag immutability policies** and digest checks. Never rely solely on a tag name to prove image contents.
 
-### 2.2. Digest định danh nội dung artifact trong registry
+### 2.2. Digests Identify Artifact Content in the Registry
 
-Ví dụ minh họa (digest không phải giá trị thực để chạy):
+Illustrative example (digest is not a real runnable value):
 
 ~~~yaml
 services:
@@ -81,11 +81,11 @@ services:
     image: registry.example.com/team/api@sha256:REPLACE_WITH_REAL_DIGEST
 ~~~
 
-Trong triển khai thật, phải thay bằng digest có thật từ image đã push/kiểm chứng. Với image đa kiến trúc, cần hiểu manifest/index digest, architecture và image tương ứng của host. Digest giúp chọn một tham chiếu ổn định hơn tag, nhưng **vẫn cần registry giữ artifact và host có quyền pull**. Nếu registry đã xóa manifest/layer, một digest được ghi trong file cũng không làm artifact xuất hiện lại.
+In real deployments, replace this with the actual digest of a pushed/verified image. For multi-architecture images, understand manifest/index digests, architectures, and the host's matching image. Digests provide a stabler reference than tags, yet **still require the registry to retain the artifact and the host to hold pull rights**. If the registry deleted the manifest/layers, a digest recorded in a file cannot make the artifact reappear.
 
-### 2.3. Image ID trên host và registry digest không phải một thứ
+### 2.3. Host Image IDs and Registry Digests Are Not the Same Thing
 
-Trên host, có thể kiểm tra:
+On a host, inspect:
 
 ~~~bash
 docker image inspect rollback-demo-api:1.0 --format '{{.Id}}'
@@ -93,33 +93,33 @@ docker image inspect rollback-demo-api:2.0 --format '{{.Id}}'
 docker image ls --digests
 ~~~
 
-`.Id` thường là ID image nội bộ Docker Engine. `RepoDigests` (nếu có) liên quan tham chiếu registry; image build hoàn toàn cục bộ có thể **không có registry digest**. Vì vậy không yêu cầu lab local bắt buộc in `RepoDigests`.
+`.Id` is usually the Docker Engine's internal image ID. `RepoDigests` (when present) reflects registry references; images built purely locally may **lack a registry digest**. Therefore, the local lab does not require printing `RepoDigests`.
 
-| Giá trị | Công dụng | Hạn chế |
+| Identifier | Purpose | Limitations |
 | --- | --- | --- |
-| Tag `api:1.0` | Dễ nhận diện và chọn phiên bản | Có thể bị ghi đè. |
-| Registry digest `@sha256:...` | Pin nội dung artifact từ registry | Artifact phải còn được lưu, quyền pull và platform phù hợp. |
-| Local image ID | Xác định image đã có trên Engine | Không thay một chính sách lưu trữ/phân phối nhiều host. |
-| Source Git commit | Truy vết source/build instructions | Cùng source không bảo đảm build ra cùng image khi dependencies/base image thay đổi. |
-| Release manifest/config snapshot | Biết image được kết hợp với cấu hình nào | Không tự khôi phục DB và external side effects. |
+| Tag `api:1.0` | Easy to recognize and select | Can be overwritten. |
+| Registry digest `@sha256:...` | Pins exact registry artifact content | Artifact must be retained, pullable, and match host platform. |
+| Local image ID | Identifies an image already on the Engine | Does not replace a multi-host storage/distribution policy. |
+| Source Git commit | Traces source/build instructions | Same source does not guarantee identical image builds if dependencies/base images shift. |
+| Release manifest/config snapshot | Records which image paired with which config | Does not revert DB or external side effects. |
 
-### 2.4. Phải giữ image cũ trước khi triển khai mới
+### 2.4. Preserve the Old Image Before Deploying the New One
 
-Một quy trình trước khi thay v1 bằng v2:
+Pre-upgrade workflow before replacing v1 with v2:
 
 ~~~text
-Xác nhận v1 đang chạy → lưu image reference + digest/ID
-→ xác nhận registry/local có v1 → lưu release config v1
-→ giữ quyền pull / retention v1 → mới triển khai v2
+Confirm v1 running → record image ref + digest/ID
+→ confirm v1 exists in registry/local → save v1 release config
+→ keep pull rights / v1 retention → then deploy v2
 ~~~
 
-Chỉ nhớ `docker compose images` hoặc một screenshot sau upgrade là không đủ; cần release record có thể dùng lại, tốt nhất nằm trong Git hoặc hệ thống release artifact có audit trail.
+Remembering `docker compose images` or a post-upgrade screenshot is insufficient; you need a reusable release record, ideally in Git or an audited release artifact store.
 
-**Tránh chạy `docker image prune -a` hoặc dọn registry theo tuổi tag mà không xét rollback window.** Container v1 đã bị xóa sau upgrade có thể khiến image cũ trở thành unreferenced và bị xóa bởi cleanup policy. Nếu chỉ giữ tag nhưng không có image/layers, rollback sẽ bị chặn khi không pull được.
+**Avoid running `docker image prune -a` or age-based registry cleanup without respecting the rollback window.** Removing the v1 container after an upgrade can leave the old image unreferenced and vulnerable to cleanup policies. Keeping the tag without retaining image/layers blocks rollback when pulls fail.
 
-## 3. Giữ cặp image và cấu hình tương thích
+## 3. Keeping Image and Compatible Configuration Paired
 
-Một cách đơn giản là lưu những file nhỏ, mỗi file mô tả một release:
+A straightforward pattern uses small files, each describing one release:
 
 ~~~text
 releases/
@@ -128,7 +128,7 @@ releases/
 compose.yaml
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~dotenv
 # releases/v1.env
@@ -146,118 +146,118 @@ RESPONSE_FORMAT=structured
 HOST_PORT=18080
 ~~~
 
-**Hai digest trong ví dụ trên là placeholders**, chưa phải file chạy được. Ở lab phía sau, thay bằng image tag local `rollback-demo-api:1.0` và `rollback-demo-api:2.0` đã build thật. Ở production, các file phát hành nên giữ **image digest thật**, tránh trông cậy vào mutable tags.
+**The two digests above are placeholders**, not directly runnable. In the lab below, replace them with the real locally built tags `rollback-demo-api:1.0` and `rollback-demo-api:2.0`. In production, release files should hold **real image digests** rather than relying on mutable tags.
 
-Compose nhận biến thông qua `--env-file`:
+Compose reads variables via `--env-file`:
 
 ~~~bash
 docker compose --env-file releases/v1.env config
 docker compose --env-file releases/v2.env config
 ~~~
 
-Nếu `compose.yaml` dùng `APP_IMAGE` và `RESPONSE_FORMAT`, hai lệnh xuất ra **hai mô hình khác nhau**. Đó là điều cần có: image v1 phải đi với config v1, image v2 đi với config v2.
+When `compose.yaml` references `APP_IMAGE` and `RESPONSE_FORMAT`, the two commands render **two distinct models**. That is intentional: image v1 pairs with config v1, and image v2 pairs with config v2.
 
-### Phân biệt `--env-file` với `services.env_file`
+### Distinguishing `--env-file` from `services.env_file`
 
-- `docker compose --env-file releases/v1.env` là **nguồn nội suy Compose CLI** cho những biểu thức như `${APP_IMAGE}`.
-- `services.api.environment` quyết định key nào được đưa vào container API.
-- `services.api.env_file` (nếu khai báo) là một nguồn **runtime environment riêng của service**.
-- Biến chỉ có trong file `--env-file` mà không được tham chiếu hoặc cấp qua service environment **không tự động có mặt trong container**.
+- `docker compose --env-file releases/v1.env` is the **Compose CLI interpolation source** for expressions like `${APP_IMAGE}`.
+- `services.api.environment` determines which keys enter the API container.
+- `services.api.env_file` (when declared) is a separate **service runtime environment source**.
+- Variables present only in `--env-file` that are never referenced or mapped into service `environment` **do not automatically appear inside containers**.
 
-Do đó, file release có thể chứa `APP_IMAGE` chỉ cho Compose nhưng API không cần biết tên image tham chiếu; những key như `EXPECTED_RELEASE`/`RESPONSE_FORMAT` được Compose đưa vào container qua `environment`.
+Thus a release file can carry `APP_IMAGE` solely for Compose while the API remains unaware of the image name; keys like `EXPECTED_RELEASE`/`RESPONSE_FORMAT` enter the container via `environment`.
 
-### Shell environment có thể ghi đè release file
+### Shell Environment Can Override the Release File
 
-Ví dụ shell POSIX:
+POSIX shell example:
 
 ~~~bash
 EXPECTED_RELEASE=2.0 docker compose --env-file releases/v1.env config
 ~~~
 
-Lúc này, `EXPECTED_RELEASE` từ shell có thể thắng giá trị trong release file, tạo mô hình **image v1 + cấu hình mong đợi của v2**. Vì vậy, automation cần kiểm soát nguồn biến, không chạy release command trong shell mang những override không mong muốn.
+Here, `EXPECTED_RELEASE` from the shell can take precedence over the release file, yielding a model combining **image v1 + expected config v2**. Automation must therefore sanitize variable sources and avoid running release commands inside shells carrying stray overrides.
 
-**Quy tắc review:** không chỉ kiểm tra một file `releases/v1.env` bằng mắt; hãy render **mô hình hiệu lực trong đúng môi trường lệnh triển khai** rồi đối chiếu image, env, ports, mounts, networks và dependencies.
+**Review rule:** do not just eyeball `releases/v1.env`; render the **effective model inside the exact deploy command environment** and verify image, env, ports, mounts, networks, and dependencies.
 
-## 4. Chọn phạm vi quay lui trên một host
+## 4. Choosing Rollback Scope on a Single Host
 
-Docker Compose local quản lý **một project** với nhiều container và những tài nguyên dùng chung. Khi đổi image API, thường không có lý do rollback cùng lúc PostgreSQL data hoặc recreate toàn bộ DB chỉ vì API mới lỗi.
+Local Docker Compose manages **one project** containing multiple containers and shared resources. When reverting the API image, there is usually no reason to roll back PostgreSQL data or recreate the entire DB simply because the new API failed.
 
-### Phân nhóm tài nguyên theo vòng đời
+### Grouping Resources by Lifecycle
 
-| Nhóm | Ví dụ | Chính sách khi quay lui API |
+| Group | Example | Policy During API Rollback |
 | --- | --- | --- |
-| Stateless service | API, frontend, worker | Có thể recreate từ image+config cũ đã xác minh. |
-| Stateful service | PostgreSQL, Redis có persistence | Giữ trạng thái; chỉ thay nếu có kế hoạch riêng. |
-| Named volumes | `db_data` | **Không xóa**, không tự khôi phục về thời điểm cũ. |
-| Docker networks | `backend` | Giữ nếu contract kết nối không đổi. |
-| Secret file / secret manager | `db_password`, API token | Giữ/rotate theo tương thích và chính sách bảo mật. |
-| External resources | Broker, object storage, SMTP, payment API | Có thể vẫn chứa dữ liệu/sự kiện do v2 tạo ra. |
-| Release artifacts | Registry image + release config | Giữ đủ lâu để thực sự triển khai lại v1. |
+| Stateless services | API, frontend, workers | Can recreate from verified prior image + config. |
+| Stateful services | PostgreSQL, persistent Redis | Preserve state; change only with a separate plan. |
+| Named volumes | `db_data` | **Do not delete**; does not rewind to prior point in time. |
+| Docker networks | `backend` | Keep if connectivity contracts remain intact. |
+| Secret files / secret manager | `db_password`, API tokens | Keep/rotate per compatibility and security policy. |
+| External resources | Brokers, object storage, SMTP, payment APIs | May still hold data/events emitted by v2. |
+| Release artifacts | Registry images + release configs | Retain long enough to actually redeploy v1. |
 
-Với một project đơn giản, lệnh `docker compose --env-file releases/v1.env up -d api` sẽ yêu cầu Compose điều chỉnh service API theo mô hình v1, nhưng tác động tới dependencies phụ thuộc cấu hình/service selection và thay đổi đã có. **Không cam kết mọi lệnh `up` chỉ đụng một container**; luôn xem config, kế hoạch thay đổi và trạng thái runtime trước/sau.
+In a simple project, `docker compose --env-file releases/v1.env up -d api` tells Compose to reconcile the API service to the v1 model, though dependency impacts depend on config/service selection and changes made. **Never guarantee that every `up` touches only one container**; inspect effective config, change plan, and runtime state before/after.
 
-### Rollback ứng dụng không đồng nghĩa rollback database
+### Application Rollback Does Not Equal Database Rollback
 
 ~~~mermaid
 sequenceDiagram
-    participant O as Người triển khai
+    participant O as Deployer
     participant C as Docker Compose
     participant API as API container
     participant DB as PostgreSQL volume
     O->>C: Deploy v1 (image + config v1)
     C->>API: Run v1
-    API->>DB: Đọc / ghi dữ liệu
+    API->>DB: Read / write data
     O->>C: Deploy v2 (image + config v2)
     C->>API: Recreate v2
-    API->>DB: Dữ liệu tiếp tục được ghi
+    API->>DB: Data keeps being written
     O->>C: Rollback v1 (image + config v1)
     C->>API: Recreate v1
-    API->>DB: Đọc trạng thái DB hiện tại
-    Note over DB: DB không trở về snapshot cũ
+    API->>DB: Read current DB state
+    Note over DB: DB does not revert to old snapshot
 ~~~
 
-Để v1 chạy an toàn sau v2, code cũ **phải hiểu được dữ liệu và schema hiện tại**, hoặc đội vận hành cần một cơ chế chuyển đổi/khôi phục dữ liệu đã được thiết kế và kiểm thử riêng. `docker compose down --volumes` không phải rollback.
+For v1 to run safely after v2, the old code **must understand the current data and schema**, or operations needs a separately designed and tested data conversion/recovery plan. `docker compose down --volumes` is not a rollback.
 
-## 5. Điều kiện dữ liệu: tương thích tiến/lùi của migration
+## 5. Data Conditions: Forward/Backward Compatibility of Migrations
 
-Nút thắt lớn nhất của rollback thường không phải câu lệnh Docker mà là **schema/data compatibility**.
+The biggest bottleneck in rollbacks is usually not Docker commands, but **schema/data compatibility**.
 
-### 5.1. Ba tình huống cơ bản
+### 5.1. Three Basic Scenarios
 
-| Thay đổi khi lên v2 | V1 quay lại có an toàn? | Lý do |
+| Change Introduced in v2 | Is Returning to v1 Safe? | Why |
 | --- | --- | --- |
-| Thêm cột nullable, v1 không phụ thuộc và vẫn hoạt động | **Có thể** | Schema mở rộng không phá query cũ, nhưng còn phải kiểm tra dữ liệu mới. |
-| Đổi tên/xóa cột mà v1 vẫn truy cập | **Không** nếu chưa có compatibility layer | V1 gặp SQL error vì cột cũ không còn. |
-| V2 ghi định dạng giá trị mới mà v1 không biết xử lý | **Không chắc**, ngay cả khi schema không đổi | Dữ liệu ghi bởi v2 có thể không đọc được bởi v1. |
-| V2 chỉ thêm index | **Thường ít rủi ro hơn** | Nhưng vẫn cần kiểm tra hành vi, lock/load và compatibility cụ thể. |
-| Đổi encoding/encryption/compression của dữ liệu | **Rủi ro cao** | V1 có thể không giải mã được. |
-| Đổi PostgreSQL major version/data directory format | **Không thể chỉ đổi image DB xuống cũ** | Nâng/hạ major DB cần quy trình chuyên biệt, không được coi là rollback app. |
+| Added a nullable column; v1 ignores it and still works | **Potentially** | Additive schema does not break old queries, though new data still needs checking. |
+| Renamed/dropped a column v1 still queries | **No**, unless a compatibility layer exists | V1 hits SQL errors because the old column is gone. |
+| V2 writes a new value format v1 cannot parse | **Uncertain**, even if schema didn't change | Data written by v2 may be unreadable by v1. |
+| V2 only adds an index | **Usually lower risk** | Still requires checking behavior, locks/load, and exact compatibility. |
+| Changed data encoding/encryption/compression | **High risk** | V1 may fail to decrypt/decode. |
+| Upgraded PostgreSQL major version / data directory format | **Cannot simply revert DB image** | Major DB upgrades/downgrades need specialized procedures, not app rollback. |
 
-### 5.2. Chiến lược expand → migrate → contract
+### 5.2. Expand → Migrate → Contract Strategy
 
-Một quy trình an toàn hơn với những thay đổi DB tương thích:
+A safer workflow for compatible DB changes:
 
-1. **Expand:** thêm thành phần mới theo cách code cũ vẫn chạy (ví dụ cột nullable, bảng mới, API bổ sung nhưng chưa xóa đường cũ).
-2. **Chạy phiên bản cũ và mới tương thích trong giai đoạn chuyển tiếp** nếu kiến trúc cần.
-3. **Triển khai v2:** dùng và ghi dữ liệu theo hợp đồng còn được v1 hiểu, hoặc viết song song/đảm bảo reader compatibility khi phù hợp.
-4. **Quan sát và giữ cửa sổ rollback:** chưa xóa trường/cột cũ khi vẫn có khả năng quay lại v1.
-5. **Contract:** xóa legacy schema/behavior **sau khi cửa sổ rollback đóng** và đã kiểm tra không còn consumer cũ.
+1. **Expand:** add new structures in ways old code continues working (e.g., nullable columns, new tables, additive APIs without dropping old paths).
+2. **Run old and new versions compatibly during transition** if architecture requires overlap.
+3. **Deploy v2:** use and write data using contracts v1 still understands, or dual-write/maintain reader compatibility where appropriate.
+4. **Observe and preserve the rollback window:** do not drop old fields/columns while rolling back to v1 remains an option.
+5. **Contract:** remove legacy schema/behavior **after the rollback window closes** and no old consumers remain.
 
-**Thêm cột nullable chưa chắc đủ.** Nếu v2 bắt đầu ghi một enum state mới như `PAYMENT_PENDING_REVIEW` mà v1 có `switch` chỉ xử lý ba state cũ, rollback vẫn có thể lỗi dù schema hoàn toàn không đổi.
+**Adding a nullable column is not always enough.** If v2 starts writing a new enum state like `PAYMENT_PENDING_REVIEW` while v1's `switch` only handles three older states, rollback can still break even with zero schema changes.
 
-### 5.3. Backup không đồng nghĩa rollback không mất dữ liệu
+### 5.3. Backups Do Not Mean Zero-Data-Loss Rollback
 
-Trước migration có rủi ro, cần backup có kiểm chứng và kế hoạch phục hồi. Tuy nhiên, restore snapshot trước khi upgrade sẽ **xóa hoặc thay đổi trạng thái phát sinh sau thời điểm đó** trừ khi có cơ chế replay/merge chuyên biệt. Đây là quyết định nghiệp vụ và vận hành riêng, không được tự động làm chỉ vì v2 lỗi.
+Before risky migrations, take verified backups and plan recovery. However, restoring a pre-upgrade snapshot will **discard or alter state written after that point** unless specialized replay/merge mechanisms exist. That is a separate business and operational decision—never automated blindly just because v2 errored.
 
-Với hệ thống có thanh toán, đặt hàng, queue hoặc external side effects, cần tính toán reconciliation, idempotency, event replay và sự khác biệt giữa **RTO** (thời gian phục hồi) và **RPO** (mức mất dữ liệu cho phép). Một hệ thống không có khả năng đọc lại dữ liệu v2 bằng v1 có thể cần **roll-forward/hotfix v2**, thay vì rollback.
+For systems handling payments, orders, queues, or external side effects, account for reconciliation, idempotency, event replay, and the difference between **RTO** (recovery time) and **RPO** (acceptable data loss). A system unable to read v2 data using v1 may require **roll-forward/hotfix on v2** instead of rolling back.
 
-## 6. Lab có thể tái tạo: build hai image và giữ hai release config
+## 6. Reproducible Lab: Build Two Images and Keep Two Release Configs
 
-Lab này có hai image API được build từ cùng source demo nhưng với **metadata phiên bản nằm trong image**. Ứng dụng kiểm tra image release có phù hợp với cấu hình runtime hay không, đồng thời trả hai dạng HTTP payload khác nhau để mô phỏng nguy cơ thay đổi contract.
+This lab builds two API images from the same demo source with **version metadata baked into the image**. The app verifies whether the image release matches runtime configuration, and returns two distinct HTTP payload shapes to simulate contract-breaking changes.
 
-Cần phân biệt: vì code Python demo chung cho cả hai build, sự khác nhau chủ yếu nằm ở `IMAGE_RELEASE` được bake vào image và cấu hình tương ứng; đây là **mô phỏng cơ chế rollback**, không phải hai codebase sản phẩm độc lập. Trong production, image v1 và v2 sẽ chứa build artifacts thực sự khác nhau và cần được kiểm thử độc lập.
+Keep this distinction clear: because both builds share demo Python code, the difference lies in `IMAGE_RELEASE` baked at build time and its paired configuration; this **simulates the rollback mechanism**, not two full independent product codebases. In production, v1 and v2 images hold genuinely different build artifacts and require independent testing.
 
-### 6.1. Cấu trúc thư mục trên host
+### 6.1. Host Directory Structure
 
 ~~~text
 compose-rollback-lab/
@@ -272,11 +272,11 @@ compose-rollback-lab/
     └── db_password.txt
 ~~~
 
-Cần Docker Engine (hoặc Docker Desktop chạy Linux containers), Docker Compose CLI v2, khả năng dùng image `python:3.12-alpine` và `postgres:16-alpine`. Lưu ý các tên image local trong lab **không tự đẩy lên registry**. Nếu dọn máy hoặc chuyển host, cần lưu/push artifact có kiểm soát.
+Requires Docker Engine (or Docker Desktop with Linux containers), Docker Compose CLI v2, and ability to use `python:3.12-alpine` and `postgres:16-alpine`. Note local lab image names are **not pushed to a registry**. When cleaning machines or moving hosts, save/push artifacts deliberately.
 
-Tạo `secrets/db_password.txt` chứa **mật khẩu riêng của lab, không rỗng, một dòng**. Không dùng password sản xuất và không commit file này vào Git. Đảm bảo file tồn tại trước khi Compose tạo PostgreSQL.
+Create `secrets/db_password.txt` containing a **lab-only, non-empty, single-line password**. Never use a production password and never commit this file to Git. Ensure it exists before Compose creates PostgreSQL.
 
-### 6.2. `app/Dockerfile`: bake release ID vào image
+### 6.2. `app/Dockerfile`: Bake Release ID into the Image
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -293,13 +293,13 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/server.py"]
 ~~~
 
-- `ARG RELEASE_VERSION` là đầu vào **khi build**; `ENV IMAGE_RELEASE` cố định giá trị đó vào image.
-- `RUN test -n` chặn build thiếu version; ví dụ đây là kiểm tra đơn giản, không kiểm chứng artifact provenance.
-- `USER 10001:10001` làm process chạy non-root trong container; source Python không cần ghi file.
-- `EXPOSE 8000` là metadata image; **không publish cổng host**. Publish được thực hiện trong Compose.
-- Trong lab, image khác nhau vì `IMAGE_RELEASE` khác nhau. Không dùng `latest` hoặc tự ghi đè tag `1.0` bằng build v2.
+- `ARG RELEASE_VERSION` is a **build-time** input; `ENV IMAGE_RELEASE` freezes that value into the image.
+- `RUN test -n` blocks builds missing a version; this is a simple check, not artifact provenance verification.
+- `USER 10001:10001` runs the process as non-root; the Python source needs no file writes.
+- `EXPOSE 8000` is image metadata; **it does not publish a host port**. Publishing happens in Compose.
+- In the lab, images differ via `IMAGE_RELEASE`. Never use `latest` or overwrite tag `1.0` with a v2 build.
 
-Build hai image có tag riêng từ thư mục gốc lab:
+Build both separately tagged images from the lab root:
 
 ~~~bash
 docker build -f app/Dockerfile \
@@ -311,7 +311,7 @@ docker build -f app/Dockerfile \
   -t rollback-demo-api:2.0 app
 ~~~
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 docker image inspect rollback-demo-api:1.0 --format '{{.Id}}'
@@ -319,9 +319,9 @@ docker image inspect rollback-demo-api:2.0 --format '{{.Id}}'
 docker image ls rollback-demo-api
 ~~~
 
-Dự kiến hai image ID khác nhau. **Nếu tag v1 bị build lại với nội dung khác, không còn là bản v1 đã kiểm chứng**. Trong môi trường thật, pin bằng registry digest và đặt chính sách retention cho đúng artifact, không coi local tag là bằng chứng bất biến.
+Expect two distinct image IDs. **If tag v1 is rebuilt with different contents, it is no longer the verified v1 release.** In real environments, pin by registry digest and enforce retention on exact artifacts rather than trusting local tags as immutable.
 
-### 6.3. `app/server.py`: kiểm tra release/config pair và API contract
+### 6.3. `app/server.py`: Verify Release/Config Pairing and API Contract
 
 ~~~python
 import json
@@ -337,7 +337,7 @@ RESPONSE_FORMAT = os.environ.get("RESPONSE_FORMAT", "")
 DB_HOST = os.environ.get("DB_HOST", "db")
 DB_PORT = int(os.environ.get("DB_PORT", "5432"))
 
-# Tập tương thích cố ý đơn giản để minh họa.
+# Intentionally simple compatibility map for illustration.
 COMPATIBLE_FORMATS = {
     "1.0": "classic",
     "2.0": "structured",
@@ -369,7 +369,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def log_message(self, fmt, *args):
-        # Không in query, headers, token trong lab.
+        # Do not print queries, headers, or tokens in the lab.
         pass
 
     def do_GET(self):
@@ -421,17 +421,17 @@ if __name__ == "__main__":
     server.serve_forever()
 ~~~
 
-API chạy ở port `8000` trong container. Endpoint:
+API listens on container port `8000`. Endpoints:
 
-- `/health` chỉ healthy nếu **image release trùng giá trị dự kiến**, response format khớp và PostgreSQL nhận kết nối TCP.
-- `/info` hiển thị **allowlist thông tin demo không nhạy cảm** để quan sát.
-- `/payload` trả `{"value":"ready"}` ở v1 và `{"data":{"value":"ready"}}` ở v2. Đây là thay đổi cố ý để thấy **HTTP health thành công không chứng minh client v1 tương thích v2**.
-- `db_tcp_ready` kiểm tra TCP, **không** xác minh PostgreSQL username/password, schema hoặc query thật.
-- Ứng dụng không dùng Docker socket, không dump environment/secret và không cần chạy root.
+- `/health` reports healthy only if the **image release matches the expected value**, the response format matches, and PostgreSQL accepts TCP connections.
+- `/info` exposes a **non-sensitive allowlist of demo fields** for inspection.
+- `/payload` returns `{"value":"ready"}` in v1 and `{"data":{"value":"ready"}}` in v2. This deliberate break shows **HTTP health passing does not prove v1 clients are compatible with v2**.
+- `db_tcp_ready` checks TCP reachability, **not** PostgreSQL username/password, schema, or real queries.
+- The app touches no Docker socket, dumps no environment/secrets, and needs no root privileges.
 
-**Giới hạn của lab:** Python server demo chưa cài đặt graceful drain/cancellation hoặc reverse proxy HA. Khi Compose recreate single replica, có thể có khoảng downtime. Production cần thiết kế riêng shutdown, readiness, proxy/load balancer và test các đường đi nghiệp vụ.
+**Lab limitation:** The demo Python server implements neither graceful connection draining nor an HA reverse proxy. Recreating the single replica may briefly drop traffic. Production needs proper shutdown, readiness, proxies/load balancers, and business-path testing.
 
-### 6.4. Hai file release khớp với hai image
+### 6.4. Two Release Files Matched to Two Images
 
 `releases/v1.env`:
 
@@ -451,11 +451,11 @@ RESPONSE_FORMAT=structured
 HOST_PORT=18080
 ~~~
 
-Hai file này mô tả **cặp phát hành**. `HOST_PORT` giữ nguyên để client tiếp tục gọi cùng địa chỉ sau upgrade/rollback. Không đưa database password vào đây; Compose secret xử lý riêng.
+These files define **release pairs**. `HOST_PORT` stays constant so clients call the same address across upgrades and rollbacks. Never put database passwords here; Compose secrets handle credentials separately.
 
-**Chú ý về độ bất biến:** file v1 cũng phải được lưu theo release commit/tag/artifact không bị ghi đè ngoài quy trình. Nếu ai đó sửa `v1.env` sau sự cố, có thể không còn mô hình tương ứng với v1 đã chạy trước đó. Production nên có release manifest ghi digest, commit và checksum cấu hình.
+**Immutability note:** `v1.env` must also be preserved via an immutable release commit/tag/artifact outside ad-hoc edits. If someone edits `v1.env` after an incident, you may no longer have the exact model v1 originally ran. Production should use release manifests capturing digests, commits, and config checksums.
 
-### 6.5. `compose.yaml` dùng image và config từ release file
+### 6.5. `compose.yaml` Consuming Image and Config from Release Files
 
 ~~~yaml
 name: rollback-single-host-lab
@@ -521,17 +521,17 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-**Vì sao không có `build:` trong service `api`?** Ta muốn `up` chọn **artifact image đã build và giữ lại**, không vô tình build image mới từ source hiện tại khi rollback. Việc build là bước trước release, được tách khỏi rollout. Một quy trình production nên pull artifact đã được xác minh bằng digest trước khi thay container.
+**Why omit `build:` from `api`?** We want `up` to select **the pre-built and retained image artifact**, rather than accidentally building a fresh image from current source during rollback. Building is a pre-release step separated from rollout. Production workflows should pull digest-verified artifacts before replacing containers.
 
-**Vì sao DB không được rollback cùng API?** Trong lab PostgreSQL dùng một image base ổn định, named volume giữ PGDATA qua các lần chuyển API v1/v2. Bài học tập trung vào rollback API+config; DB major version/dữ liệu cần chính sách nâng cấp/khôi phục riêng. Ở production cũng nên pin digest/version của PostgreSQL và kiểm soát việc nâng cấp DB, không dùng tag nổi lâu dài.
+**Why isn't the DB rolled back with the API?** In this lab, PostgreSQL uses one stable base image while the named volume preserves PGDATA across API v1/v2 switches. This lesson focuses on API+config rollback; DB major versions/data require separate upgrade/recovery policies. Production should also pin PostgreSQL digests/versions and control upgrades rather than using floating tags long term.
 
-**Vì sao `depends_on.condition: service_healthy`?** Compose chờ DB healthy khi khởi động API theo khả năng CLI. Điều này giảm startup race, nhưng không thay thử nghiệm database authentication, không tự rollback khi API có lỗi nghiệp vụ và không đảm bảo DB sẽ tiếp tục khỏe suốt thời gian chạy.
+**Why `depends_on.condition: service_healthy`?** Compose waits for DB health when starting the API per CLI capabilities. That reduces startup races, yet does not replace database authentication testing, auto-roll back failing business logic, or guarantee DB health forever.
 
-**Vì sao `127.0.0.1:18080`?** Lab chỉ cho công cụ trên cùng host truy cập API; không vô ý publish endpoint ra mọi interface. Khi triển khai thực, cần TLS/reverse proxy/firewall/identity riêng. Nếu host port đã có process khác chiếm, chọn một host port khác **nhất quán trong cả hai release**.
+**Why `127.0.0.1:18080`?** The lab allows access only from tools on the same host, avoiding publishing the endpoint on all interfaces. Real deployments need TLS, reverse proxies, firewalls, and identity controls. If that host port is already taken, pick another free port **consistently across both releases**.
 
-## 7. Preflight: chứng minh cả release và artifacts đều sẵn sàng
+## 7. Preflight: Proving Both Releases and Artifacts Are Ready
 
-Từ thư mục gốc `compose-rollback-lab`:
+From `compose-rollback-lab`:
 
 ~~~bash
 test -f ./app/Dockerfile
@@ -549,39 +549,39 @@ docker compose --env-file releases/v1.env config -q
 docker compose --env-file releases/v2.env config -q
 ~~~
 
-Trong shell tương tác, các lệnh `test` chỉ trả exit code, không tự dừng terminal. Trong script CI cần dùng `set -e` hoặc kiểm tra từng bước để không tiếp tục khi thiếu image/secret.
+In an interactive shell, `test` commands return exit codes without automatically halting the terminal. In CI scripts, enable `set -e` or explicit checks so execution stops if an image or secret is missing.
 
-### So sánh hai mô hình đã render
+### Compare Both Rendered Models
 
 ~~~bash
 docker compose --env-file releases/v1.env config
 docker compose --env-file releases/v2.env config
 ~~~
 
-Tìm trong phần `services.api`:
+Inspect `services.api`:
 
-| Trường | V1 | V2 |
+| Field | V1 | V2 |
 | --- | --- | --- |
 | `image` | `rollback-demo-api:1.0` | `rollback-demo-api:2.0` |
 | `EXPECTED_RELEASE` | `1.0` | `2.0` |
 | `RESPONSE_FORMAT` | `classic` | `structured` |
-| `ports` | Host loopback `18080` → 8000 | Giữ nguyên |
+| `ports` | Host loopback `18080` → 8000 | Unchanged |
 | `DB_HOST` | `db` | `db` |
-| `db`, network, secret, volume | Giữ nguyên | Giữ nguyên |
+| `db`, network, secret, volume | Unchanged | Unchanged |
 
-**Đây là hợp đồng compatibility của lab**. Nếu mô hình v1 tình cờ có image v2 nhưng `EXPECTED_RELEASE=1.0`, hãy dừng trước khi deploy; `docker compose config -q` chỉ xác minh cấu trúc, không hiểu rằng hai giá trị về nghiệp vụ phải đi cùng nhau.
+**This is the lab's compatibility contract.** If model v1 accidentally carried image v2 alongside `EXPECTED_RELEASE=1.0`, stop before deploying; `docker compose config -q` checks syntax only and does not know those two values must align semantically.
 
-### Check image local không chứng minh tag không bị ghi đè
+### Local Image Check Does Not Prove the Tag Was Never Overwritten
 
-`docker image inspect rollback-demo-api:1.0` xác nhận image tồn tại trên Engine hiện tại. Nó **không** chứng minh image đó chính là image đã chạy trước khi upgrade nếu tag vừa bị gán lại. Với hệ thống thật, cần so digest/ID trong release record đã lưu tại thời điểm phê duyệt với giá trị đang chuẩn bị triển khai.
+`docker image inspect rollback-demo-api:1.0` confirms an image exists on the current Engine. It does **not** prove that image is the exact one that ran before upgrading if the tag was reassigned. In real systems, compare the digest/ID saved in the approved release record against what is about to deploy.
 
-### Không xuất secret ra log khi kiểm tra
+### Do Not Print Secrets to Logs During Checks
 
-File `secrets/db_password.txt` chỉ cần được xác nhận tồn tại/không rỗng; **không chạy `cat` để đưa nội dung vào CI log**. `docker compose config` có thể in đường dẫn secret và những environment khác, nên output trong production cần được xử lý như dữ liệu có thể nhạy cảm.
+Verify `secrets/db_password.txt` exists and is non-empty; **never run `cat` to dump its contents into CI logs**. `docker compose config` can print secret paths and environment values, so treat production output as potentially sensitive.
 
-## 8. Triển khai v1 và ghi nhận baseline
+## 8. Deploy v1 and Record the Baseline
 
-### 8.1. Dựng stack bằng bộ release v1
+### 8.1. Stand Up Stack with Release v1
 
 ~~~bash
 docker compose --env-file releases/v1.env up -d --wait db api
@@ -590,11 +590,11 @@ docker compose --env-file releases/v1.env logs --tail=50 api
 docker compose --env-file releases/v1.env logs --tail=50 db
 ~~~
 
-Ở Compose CLI hỗ trợ `--wait`, lệnh đợi service ở trạng thái running/healthy; nếu CLI cũ không hỗ trợ, dùng `up -d db api` và kiểm tra `ps`/`logs`/`curl` thủ công. PostgreSQL có thể khởi tạo lần đầu, cần một khoảng thời gian trước healthcheck PASS.
+On Compose CLIs supporting `--wait`, the command waits for services to reach running/healthy; on older CLIs, run `up -d db api` and inspect `ps`/`logs`/`curl` manually. PostgreSQL may initialize on first boot and take a moment before passing its healthcheck.
 
-Không xem `--wait` là một canary test toàn diện: nó dựa trên running/healthy, còn các request nghiệp vụ chưa được kiểm thử.
+Do not treat `--wait` as a complete canary test: it relies on running/healthy status, leaving business requests unverified.
 
-### 8.2. Smoke test từ host
+### 8.2. Smoke Test from Host
 
 ~~~bash
 curl -fsS http://127.0.0.1:18080/health
@@ -602,7 +602,7 @@ curl -fsS http://127.0.0.1:18080/info
 curl -fsS http://127.0.0.1:18080/payload
 ~~~
 
-Kỳ vọng `/info` trả ý nghĩa tương đương:
+Expect `/info` to return values equivalent to:
 
 ~~~json
 {
@@ -614,15 +614,15 @@ Kỳ vọng `/info` trả ý nghĩa tương đương:
 }
 ~~~
 
-Và `/payload`:
+And `/payload`:
 
 ~~~json
 {"value": "ready"}
 ~~~
 
-Đây là **contract v1** của lab. Một client cũ kiểm tra key `value` trực tiếp sẽ đọc được.
+This is the lab's **v1 contract**. An older client reading the top-level `value` key parses it cleanly.
 
-### 8.3. Ghi lại hiện trạng trước khi nâng cấp
+### 8.3. Record Current State Before Upgrading
 
 ~~~bash
 docker compose --env-file releases/v1.env ps -q api
@@ -631,25 +631,25 @@ docker image inspect rollback-demo-api:1.0 --format '{{.Id}}'
 docker compose --env-file releases/v1.env ps -a
 ~~~
 
-Ghi lại trong release record có kiểm soát: image ID/digest, phiên bản file cấu hình/commit, project name, Docker context/host, thời điểm, kết quả smoke test, các secret reference cần thiết và trạng thái schema tương thích. Không dán nguyên `docker inspect` vào ticket nếu nó có thể chứa environment nhạy cảm.
+Record in a controlled release record: image ID/digest, config revision/commit, project name, Docker context/host, timestamp, smoke results, required secret references, and schema compatibility status. Never paste raw `docker inspect` into tickets if it may expose sensitive environment variables.
 
-**Thực hành release tốt:** đánh dấu v1 là **last known good** chỉ sau khi các bài smoke/integration tests cần thiết đã PASS. “Image trước đó” chưa chắc là “bản cuối tốt”; nếu v1 đã lỗi, rollback về v1 có thể không giúp phục hồi.
+**Good release practice:** mark v1 as **last known good** only after required smoke/integration tests pass. "Previous image" does not automatically mean "last good version"; if v1 was already broken, rolling back to v1 will not recover service.
 
-## 9. Nâng cấp v2 trên cùng một Compose project
+## 9. Upgrade to v2 on the Same Compose Project
 
-### 9.1. Kiểm tra trước thay đổi
+### 9.1. Pre-Change Checks
 
-Trước khi dùng v2, xác nhận:
+Before applying v2, confirm:
 
-- Image v1 **vẫn còn** local hoặc truy cập được từ registry; không prune nó.
-- File `releases/v1.env` được giữ nguyên và có thể render lại.
-- Image v2 và `releases/v2.env` là một cặp được kiểm thử.
-- Migration/schema/database contract vẫn cho phép v1 hoạt động nếu cần quay lại.
-- Secret vẫn hợp lệ với cả hai image, hoặc có cách chuyển tiếp credential an toàn.
-- Có kế hoạch về ngắt dịch vụ khi API single replica bị recreate.
-- Có người/quy tắc quyết định rollback và các chỉ số phải quan sát.
+- Image v1 **still exists** locally or in the registry; do not prune it.
+- `releases/v1.env` stays intact and can be re-rendered.
+- Image v2 and `releases/v2.env` are a tested pair.
+- Migrations/schemas/database contracts still let v1 run if rollback is needed.
+- Secrets remain valid for both images, or a safe credential transition exists.
+- A plan covers service interruption while the single API replica recreates.
+- Rollback decision owners/rules and watched metrics are defined.
 
-### 9.2. Triển khai v2
+### 9.2. Deploy v2
 
 ~~~bash
 docker compose --env-file releases/v2.env config -q
@@ -658,11 +658,11 @@ docker compose --env-file releases/v2.env ps -a
 docker compose --env-file releases/v2.env logs --tail=50 api
 ~~~
 
-Vì `image` và `environment` của API thay đổi, Compose sẽ yêu cầu điều chỉnh service container cho mô hình v2; thông thường API bị **recreate**. DB/config của `db` trong lab không thay đổi, volume database vẫn được giữ.
+Because the API `image` and `environment` changed, Compose reconciles the service container for the v2 model; the API is normally **recreated**. `db` config in the lab did not change, and the database volume remains preserved.
 
-Lưu ý: lệnh `up -d --wait api` vẫn có thể xử lý dependency theo `depends_on`/chọn service và chính sách Compose. **Không hứa mọi triển khai luôn chỉ thao tác API** nếu mô hình chung hoặc dependency cũng đã thay đổi. Đọc trạng thái/ID trước và sau để biết điều gì thực sự xảy ra.
+Note: `up -d --wait api` can still interact with dependencies per `depends_on`/service selection and Compose rules. **Never promise a deployment touches only the API** if the overall model or dependencies also changed. Compare states/IDs before and after to see what actually happened.
 
-### 9.3. Kiểm tra v2
+### 9.3. Verify v2
 
 ~~~bash
 curl -fsS http://127.0.0.1:18080/health
@@ -670,7 +670,7 @@ curl -fsS http://127.0.0.1:18080/info
 curl -fsS http://127.0.0.1:18080/payload
 ~~~
 
-`/info` kỳ vọng:
+Expected `/info`:
 
 ~~~json
 {
@@ -688,26 +688,26 @@ curl -fsS http://127.0.0.1:18080/payload
 {"data": {"value": "ready"}}
 ~~~
 
-**Điểm phải nhận ra:** cả hai release có thể **healthy**, nhưng shape JSON khác nhau. Nếu client ngoài Docker vẫn dùng `response["value"]` và chưa hỗ trợ `response["data"]["value"]`, deploy v2 có thể làm client lỗi **trong khi `docker compose up --wait` vẫn thành công**. Đây là lý do rollout cần smoke test/contract test từ phía consumer, không chỉ HTTP 200 trên health endpoint.
+**Crucial insight:** both releases can be **healthy**, yet their JSON shapes differ. If an external client still reads `response["value"]` without supporting `response["data"]["value"]`, deploying v2 breaks clients **even though `docker compose up --wait` succeeded**. That is why rollouts need consumer-level smoke/contract tests, not just HTTP 200 on health endpoints.
 
-### 9.4. Khi nào chọn rollback?
+### 9.4. When to Choose Rollback?
 
-Các tín hiệu có thể đặt làm rollback trigger:
+Signals usable as rollback triggers:
 
-| Tín hiệu | Nguồn kiểm tra | Quyết định |
+| Signal | Source | Decision |
 | --- | --- | --- |
-| API healthcheck unhealthy | `ps`, inspect health, logs | Xem setup/dependency; rollback nếu v2 không phục hồi theo ngưỡng. |
-| Lỗi HTTP/5xx tăng sau release | Proxy/monitoring | So baseline, xác định phạm vi, cân nhắc rollback. |
-| Client cũ không đọc được JSON mới | Consumer contract/integration test | V2 có regression về giao thức; rollback khi dữ liệu vẫn tương thích. |
-| Latency p95/p99 tăng mạnh | Metrics/traces | Kiểm tra CPU/memory/DB/load trước khi quyết định. |
-| PostgreSQL data/schema đã có thay đổi phá v1 | Migration report/compatibility tests | **Không rollback mù quáng**; cân nhắc roll-forward/hotfix hoặc recovery được duyệt. |
-| Security defect ở v1 | Security review | Không quay lại image lỗi bảo mật nghiêm trọng nếu có giải pháp an toàn hơn. |
+| API healthcheck unhealthy | `ps`, health inspect, logs | Check setup/dependencies; roll back if v2 fails to recover within threshold. |
+| HTTP/5xx errors rise post-release | Proxy/monitoring | Compare to baseline, determine blast radius, consider rollback. |
+| Legacy clients fail parsing new JSON | Consumer contract/integration tests | V2 introduced a protocol regression; roll back while data stays compatible. |
+| p95/p99 latency spikes sharply | Metrics/traces | Check CPU/memory/DB/load before deciding. |
+| PostgreSQL data/schema changed breaking v1 | Migration report/compatibility tests | **Never roll back blindly**; evaluate roll-forward/hotfix or approved recovery. |
+| Critical security defect in v1 | Security review | Do not revert to a severely vulnerable image if a safer fix exists. |
 
-## 10. Quay lui: chọn lại **cả image v1 lẫn config v1**
+## 10. Roll Back: Select **Both Image v1 and Config v1**
 
-Giả sử v2 không tương thích client cũ trong lab. Vì lab không có migration SQL phá v1, có thể quay lại cặp v1.
+Suppose v2 breaks existing clients in the lab. Since the lab performed no v1-breaking SQL migration, we can revert to the v1 pair.
 
-### 10.1. Xác nhận artifact và render trước rollback
+### 10.1. Verify Artifacts and Render Before Rolling Back
 
 ~~~bash
 docker image inspect rollback-demo-api:1.0 --format '{{.Id}}'
@@ -715,11 +715,11 @@ docker compose --env-file releases/v1.env config -q
 docker compose --env-file releases/v1.env config
 ~~~
 
-Đối chiếu những trường release-critical: image đúng `1.0`, `EXPECTED_RELEASE=1.0`, `RESPONSE_FORMAT=classic`, host port vẫn 18080, network/secret/volume không bị thay đổi ngoài ý muốn.
+Check release-critical fields: image is `1.0`, `EXPECTED_RELEASE=1.0`, `RESPONSE_FORMAT=classic`, host port stays `18080`, and network/secret/volume did not shift unexpectedly.
 
-**Không chỉ đổi một lệnh shell thành `APP_IMAGE=rollback-demo-api:1.0` trong khi vẫn dùng release v2.** Khi đó, `EXPECTED_RELEASE` và `RESPONSE_FORMAT` có thể còn theo v2: v1 image sẽ bị ghép với config sai.
+**Never pass just a shell override like `APP_IMAGE=rollback-demo-api:1.0` against the v2 release file.** That leaves `EXPECTED_RELEASE` and `RESPONSE_FORMAT` on v2 values: pairing the v1 image with the wrong config.
 
-### 10.2. Recreate API với bản v1
+### 10.2. Recreate API with v1
 
 ~~~bash
 docker compose --env-file releases/v1.env up -d --wait api
@@ -727,11 +727,11 @@ docker compose --env-file releases/v1.env ps -a
 docker compose --env-file releases/v1.env logs --tail=50 api
 ~~~
 
-Compose đối chiếu mô hình hiện tại với release v1 và khởi động lại service API theo image/config v1 khi thay đổi đòi recreate.
+Compose reconciles the current state against release v1 and restarts the API service with v1 image/config once recreation runs.
 
-**Không dùng `docker compose restart api` như một cách rollback image:** restart giữ container đã tạo, không tự đọc image khác/áp environment mới từ release file. Cần `up`/recreate theo cấu hình release cũ.
+**Never use `docker compose restart api` to roll back an image:** restart keeps the already-created container and neither loads a different image nor applies updated environment variables from a release file. You need `up`/recreation against the old release config.
 
-### 10.3. Xác minh sau rollback
+### 10.3. Post-Rollback Verification
 
 ~~~bash
 curl -fsS http://127.0.0.1:18080/health
@@ -740,91 +740,91 @@ curl -fsS http://127.0.0.1:18080/payload
 docker compose --env-file releases/v1.env ps -a
 ~~~
 
-Kỳ vọng `/info` trở lại `image_release=1.0`, `response_format=classic`, `release_compatible=true`, DB TCP còn reachable. `/payload` trở lại:
+Expect `/info` to return `image_release=1.0`, `response_format=classic`, `release_compatible=true`, and DB TCP still reachable. `/payload` returns to:
 
 ~~~json
 {"value": "ready"}
 ~~~
 
-Chỉ kết luận rollback hoàn tất sau khi **image/config đúng, health PASS, API contract v1 PASS và luồng nghiệp vụ quan trọng được xác minh**. Một câu lệnh `up` exit 0 chưa đủ để nói tất cả client đã hồi phục.
+Declare rollback complete only after **image/config match, health passes, v1 API contract passes, and critical business flows are verified**. A single `up` exiting 0 does not prove all clients have recovered.
 
-### 10.4. Không xóa PostgreSQL volume
+### 10.4. Preserve the PostgreSQL Volume
 
 ~~~bash
 docker compose --env-file releases/v1.env ps -a
 docker volume ls --filter "label=com.docker.compose.project=rollback-single-host-lab"
 ~~~
 
-Dữ liệu PostgreSQL lưu trong `db_data` vẫn thuộc cùng Compose project. Quay lui API không restore DB snapshot, không xóa volume và không đảo các side effects do v2 tạo. Nếu v2 đã ghi dữ liệu không tương thích v1, **lệnh rollback ở trên có thể thất bại dù mọi container đều chạy được**.
+PostgreSQL data in `db_data` stays attached to the same Compose project. Rolling back the API does not restore a DB snapshot, delete the volume, or undo side effects emitted by v2. If v2 wrote data incompatible with v1, **the rollback commands above can still fail even though every container starts**.
 
-**Không chạy `docker compose down --volumes` để “reset cho v1 sạch”.** Trên hệ thống có dữ liệu thật, thao tác đó có thể làm mất dữ liệu không thể tự phục hồi.
+**Never run `docker compose down --volumes` to "reset cleanly for v1."** On systems with real data, that causes unrecoverable data loss.
 
-## 11. Thử nghiệm không phá hủy: image v1 ghép nhầm config v2
+## 11. Non-Destructive Experiment: Pairing Image v1 with Config v2
 
-Mục tiêu là nhận ra **mô hình Compose hợp lệ về cú pháp vẫn có thể sai hợp đồng phiên bản**. Trong shell POSIX, chỉ render cấu hình sau, **không triển khai**:
+The goal is seeing that a **syntactically valid Compose model can still violate version compatibility**. In a POSIX shell, render only—**do not deploy**:
 
 ~~~bash
 EXPECTED_RELEASE=2.0 \
   docker compose --env-file releases/v1.env config
 ~~~
 
-Biến `EXPECTED_RELEASE` trong shell có thể được Compose ưu tiên hơn giá trị trong file `--env-file`. Mô hình hiệu lực trở thành:
+Shell variable `EXPECTED_RELEASE` takes precedence over `--env-file`. The effective model becomes:
 
 ~~~text
 Image:            rollback-demo-api:1.0
-IMAGE_RELEASE:    1.0 (được bake vào image)
-EXPECTED_RELEASE: 2.0 (được cấp từ shell)
-RESPONSE_FORMAT:  classic (từ v1.env)
+IMAGE_RELEASE:    1.0 (baked into image)
+EXPECTED_RELEASE: 2.0 (supplied by shell)
+RESPONSE_FORMAT:  classic (from v1.env)
 ~~~
 
-Nếu tạo container với cặp này, hàm `config_compatible()` trong API sẽ trả `False`, `/health` trả 503 mặc dù PostgreSQL có thể healthy. Cấu hình hợp lệ nhưng **release pair không tương thích**.
+If deployed, `config_compatible()` returns `False`, and `/health` returns 503 even though PostgreSQL is healthy. Valid syntax, yet an **incompatible release pair**.
 
-Cần nhớ:
+Key takeaways:
 
-- `docker compose config -q` xác minh cấu trúc, không chứng minh image và các cờ nghiệp vụ phải khớp nhau.
-- Có thể xảy ra override shell ngoài ý muốn do terminal hoặc biến của runner CI.
-- Không cần thực sự triển khai một cặp lỗi để thấy vấn đề; so model là bước chặn rủi ro sớm.
-- Với PowerShell, nếu muốn tái hiện, phải lưu/khôi phục environment của phiên shell theo quy trình và không để override tồn tại khi triển khai production.
-- Ở hệ thống thật, phải có **compatibility tests** giữa image, config, secret references, DB schema và consumer contract, không chỉ một check về số version.
+- `docker compose config -q` verifies structure, not that an image and business flags match.
+- Accidental shell overrides can happen in local terminals or CI runner environments.
+- You do not need to deploy a broken pair to catch the mismatch; inspecting the rendered model stops the risk early.
+- In PowerShell, if testing this, restore session environment state cleanly afterward and never leave stray overrides active during production deploys.
+- Real systems need **compatibility tests** spanning images, configs, secret references, DB schemas, and consumer contracts—not just version string checks.
 
-### Bài học từ `/payload`
+### Lesson from `/payload`
 
-Ở lab v2, `/health` có thể trả 200 nhưng `/payload` chuyển từ `{"value":"ready"}` sang `{"data":{"value":"ready"}}`. Một client cũ chỉ hiểu key `value` vẫn có thể lỗi. Đó là **regression về hợp đồng HTTP**, không nhất thiết do network, DB hoặc Docker.
+In lab v2, `/health` returns 200 while `/payload` changes from `{"value":"ready"}` to `{"data":{"value":"ready"}}`. Older clients expecting the `value` key still break. That is an **HTTP contract regression**, not a network, DB, or Docker failure.
 
-Không nên thiết kế production để cố ý phá backward compatibility như lab. Giải pháp thực tế là version API, duy trì adapter, additive changes hoặc phối hợp consumer rollout; **rollback chỉ là đường phục hồi** khi thay đổi chưa tương thích được phát hiện.
+Do not design production releases to break backward compatibility abruptly like the lab. Real practices use API versioning, adapters, additive changes, or coordinated consumer rollouts; **rollback is only the recovery path** when an incompatible change slips through.
 
-## 12. Cấu hình release thực tế lớn hơn một file env
+## 12. Real Release Configurations Are Larger Than One Env File
 
-Hai file `releases/v1.env` và `releases/v2.env` đủ cho lab vì `compose.yaml` không đổi. Trong ứng dụng thật, giữa hai release còn có thể thay:
+`releases/v1.env` and `releases/v2.env` suffice for the lab because `compose.yaml` stays constant. In real applications, changes between two releases can also include:
 
-- `command`, `entrypoint` hoặc startup arguments.
-- Host port, Nginx/reverse-proxy upstream, public routing.
-- File được mount vào container, target path, quyền đọc/ghi.
-- Network membership, aliases, DNS/service names.
-- Healthcheck, stop grace period và restart policy.
-- Redis/broker endpoint, TLS trust bundle, certificate references.
+- `command`, `entrypoint`, or startup arguments.
+- Host ports, Nginx/reverse-proxy upstreams, public routing.
+- Files mounted into containers, target paths, read/write permissions.
+- Network memberships, aliases, DNS/service names.
+- Healthchecks, stop grace periods, and restart policies.
+- Redis/broker endpoints, TLS trust bundles, certificate references.
 - Resource limits, user/UID/GID, capabilities.
-- Tên/version secret hoặc cách ứng dụng tiêu thụ secret.
-- Các dependent service có image riêng.
+- Secret names/versions or how the app consumes secrets.
+- Dependent services carrying their own images.
 
-Vì vậy, **không được chỉ giữ image tag và vài biến environment** khi những thành phần trên cũng đã thay đổi.
+Therefore, **never save only the image tag and a few env vars** when those components also changed.
 
-### Ghi release record có thể tái hiện
+### Recording Reproducible Release Manifests
 
-| Thành phần | Dữ liệu nên lưu | Lý do |
+| Component | Data to Save | Why |
 | --- | --- | --- |
-| Release ID | ID bất biến, thời điểm, người phê duyệt | Phân biệt bản vừa deploy với last-known-good. |
-| Artifact | Digest thực cho từng image thay đổi | Tránh mutable tag và rebuild ngẫu nhiên. |
-| Compose source | Git commit + danh sách và thứ tự `-f` | Phục dựng chính xác mô hình đã deploy. |
-| Configuration | Version/hash của file cấu hình không nhạy cảm | Đưa app về đúng hành vi cũ. |
-| Secrets | Reference/version/permission, **không plaintext** | Có lại quyền truy cập cần thiết khi rollback. |
-| Database | Migration/schema compatibility window | Kiểm tra code cũ còn đọc được DB sau v2. |
-| Runtime | Host/context/platform, Compose/Engine capability | Tránh thiếu driver, image platform hoặc option. |
-| Verification | Health, contract, integration tests đã PASS | Xác định bản last-known-good có bằng chứng. |
-| Retention | Registry/image cache và ngày hết hạn | Không để cleanup xóa bản cần quay lui. |
-| Rollback plan | Lệnh, phạm vi, trigger, approver | Tránh thao tác phá dữ liệu trong incident. |
+| Release ID | Immutable ID, timestamp, approver | Distinguish current deploy from last-known-good. |
+| Artifacts | Real digests for every changed image | Avoid mutable tags and accidental rebuilds. |
+| Compose source | Git commit + list and exact order of `-f` | Reconstruct the exact deployed model. |
+| Configuration | Version/hash of non-sensitive config files | Restore exact previous app behavior. |
+| Secrets | Reference/version/permissions, **never plaintext** | Re-establish required access on rollback. |
+| Database | Migration/schema compatibility window | Verify old code can still read DB after v2. |
+| Runtime | Host/context/platform, Compose/Engine capabilities | Avoid missing drivers, platform mismatches, or unsupported flags. |
+| Verification | Health, contract, integration tests passed | Confirm last-known-good with evidence. |
+| Retention | Registry/image cache and expiration dates | Keep cleanup from deleting rollback targets. |
+| Rollback plan | Commands, scope, triggers, approver | Prevent data-destroying improvisation during incidents. |
 
-Ví dụ một bản ghi release **minh họa**, không phải file Compose chạy trực tiếp:
+**Illustrative** release record example—not a runnable Compose file:
 
 ~~~yaml
 release_id: prod-2026-11-30.1
@@ -847,11 +847,11 @@ verification:
   consumer_contract: pass
 ~~~
 
-Digest/commit trong ví dụ là placeholders. Production phải dùng giá trị thật từ quá trình build/registry đã được kiểm chứng, đồng thời quản trị version của file Compose và release record bằng quyền phù hợp.
+Digest/commit above are placeholders. Production must record verified values from build/registry pipelines and govern Compose files and release records with proper access control.
 
-### Với nhiều file Compose, thứ tự và revision đều quan trọng
+### With Multiple Compose Files, Both Order and Revision Matter
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose \
@@ -861,25 +861,25 @@ docker compose \
   config
 ~~~
 
-Nếu v1 từng dùng một revision của `compose.prod.yaml` khác v2, việc chỉ thay `APP_IMAGE` không khôi phục các mounts, networks hoặc commands cũ. Phải lấy **đúng snapshot Compose config từng release**.
+If v1 used a different revision of `compose.prod.yaml` than v2, changing only `APP_IMAGE` will not restore old mounts, networks, or commands. Fetch the **exact Compose config snapshot for each release**.
 
-Compose merge theo luật của từng loại trường, không “file sau thay nguyên service trước”. Một mapping `environment` có thể giữ key cũ; một danh sách `ports` có thể tích lũy thêm binding khác. Do đó khi quay lui, đọc **`docker compose config` của toàn bộ bộ file cuối**, không kiểm tra riêng một override.
+Compose merges field-by-field according to type rules—a later file does not wholesale overwrite an earlier service. An `environment` mapping can retain older keys; a `ports` list can accumulate extra bindings. Always inspect **`docker compose config` across the full final file set** during rollback, never just one override file in isolation.
 
-**Bảo mật:** `config` có thể hiển thị environment values nhạy cảm. Dùng nó trong phạm vi quyền phù hợp; khi lưu artifact/báo cáo, phải redact. Không commit secrets vào Git chỉ vì muốn giữ release record đầy đủ.
+**Security:** `config` can display sensitive interpolated environment values. Run it with appropriate access controls and redact before archiving reports/artifacts. Never commit secrets to Git just to make release records "complete."
 
-## 13. Rollback trên một host không tự là zero-downtime
+## 13. Single-Host Rollback Is Not Automatically Zero-Downtime
 
-Với một API replica, `docker compose up -d api` có thể dừng và recreate container để đổi image/config. Trong thời gian đó:
+With a single API replica, `docker compose up -d api` stops and recreates the container to swap image/config. During that window:
 
-- Có thể chưa có process nào nhận kết nối ở cổng đích.
-- HTTP request hoặc job đang chạy có thể bị gián đoạn.
-- Một reverse proxy có thể còn giữ upstream IP của container đã bị recreate nếu không có cơ chế refresh phù hợp.
-- Nếu image cũ không healthy, Compose không tự động “hoàn nguyên bản vừa chạy” như database transaction.
-- Named volume vẫn tồn tại nhưng dữ liệu trong memory, transaction chưa commit hoặc job đang xử lý cần cơ chế retry/recovery riêng.
+- No process may be listening on the target port.
+- In-flight HTTP requests or jobs may be interrupted.
+- A reverse proxy may hold onto the old container's upstream IP if dynamic refresh is missing.
+- If the old image fails healthchecks, Compose does not automatically "revert the rollback" like a transaction.
+- Named volumes persist, yet in-memory state, uncommitted transactions, or in-progress jobs need their own retry/recovery logic.
 
-**`docker compose up -d --wait` không cam kết zero downtime.** `--wait` chờ running/healthy theo healthcheck; nó không tự triển khai canary, chuyển traffic atomic hoặc drain request.
+**`docker compose up -d --wait` does not promise zero downtime.** `--wait` waits for running/healthy per healthcheck; it does not provide canarying, atomic traffic shifting, or request draining.
 
-### Giảm downtime bằng blue/green có thiết kế riêng
+### Reducing Downtime with Intentional Blue/Green Design
 
 ~~~mermaid
 flowchart LR
@@ -895,131 +895,131 @@ flowchart LR
     Green --> DB
 ~~~
 
-Một quy trình blue/green có thể:
+A blue/green workflow can:
 
-1. Giữ API v1 phục vụ request qua reverse proxy.
-2. Dựng API v2 trên một project/service/port nội bộ khác, tránh tranh cùng host port.
-3. Kiểm tra health, contract, DB authentication/schema và workflow nghiệp vụ của v2.
-4. Chuyển upstream của reverse proxy sau khi v2 đạt tiêu chí, đồng thời xử lý in-flight requests.
-5. Nếu phát hiện lỗi, chuyển traffic về v1 khi dữ liệu vẫn tương thích.
-6. Giữ v1 tới hết rollback window, rồi mới dọn theo chính sách.
+1. Keep API v1 serving requests behind the reverse proxy.
+2. Stand up API v2 under a separate project/service/internal port without colliding on the host port.
+3. Validate v2 health, contracts, DB authentication/schema, and business workflows.
+4. Switch the reverse proxy upstream after v2 passes gates while draining in-flight requests.
+5. If errors appear, shift traffic back to v1 while data remains compatible.
+6. Retain v1 until the rollback window closes, then clean up per policy.
 
-**Điều kiện bắt buộc:** v1 và v2 có thể cần truy cập **cùng DB**, do đó schema/data phải tương thích với cả hai trong giai đoạn chạy song song. Cũng phải có đủ CPU/RAM/disk cho hai releases, cấu hình external/shared network đúng và tránh hai container cùng publish một host port cố định.
+**Mandatory prerequisites:** v1 and v2 may share the **same DB**, so schemas/data must remain compatible with both while running in parallel. There must also be enough CPU/RAM/disk for both releases, proper external/shared networking, and no duplicate fixed host-port bindings.
 
-Không thể biến lab một-replica thành blue/green bằng cách chỉ thêm `--scale api=2`: các replicas của cùng service thường dùng **cùng image/config**, trong khi blue và green là hai revisions khác nhau.
+You cannot turn a single-replica lab into blue/green merely by passing `--scale api=2`: replicas of one service share the **same image/config**, whereas blue and green are two distinct revisions.
 
-### Single host vẫn là một điểm lỗi chung
+### Single Host Remains a Shared Failure Domain
 
-Nếu host mất disk, Docker daemon hỏng hoặc máy bị mất nguồn, cả hai bản cùng host đều có thể ngừng hoạt động. Rollback version không khắc phục host failure. Khả năng phục hồi host/data phải được thiết kế riêng với backup, recovery testing và nếu cần nhiều host/zone.
+If the host loses disk, the Docker daemon crashes, or power fails, both releases on that host stop together. Version rollback cannot fix host failures. Host/data resilience must be designed separately with backups, recovery testing, and—where required—multiple hosts/zones.
 
-## 14. Vì sao giữ image cũ vẫn có thể không quay lui được?
+## 14. Why Keeping the Old Image Still Might Not Allow Rollback
 
-| Tình huống | Rủi ro với v1 | Cách chủ động giảm rủi ro |
+| Scenario | Risk to v1 | Proactive Mitigation |
 | --- | --- | --- |
-| DB v2 xóa/đổi cột v1 sử dụng | V1 SQL lỗi | Expand–migrate–contract; không contract trước khi hết rollback window. |
-| V2 ghi enum/payload mới | V1 không hiểu dữ liệu dù schema không đổi | Versioned data/event formats, dual reader/writer hoặc compatible writes. |
-| Registry xóa digest v1 | Host khác hoặc host đã prune không pull được | Artifact retention theo release window, kiểm tra quyền pull. |
-| Tag v1 bị ghi đè | Image được gọi “v1” đã khác nội dung | Pin digest, immutability policy, so release record. |
-| Secret/token cũ đã bị thu hồi | V1 không xác thực được dependency | Rotation có overlap, versioned secret refs và test. |
-| V2 đổi UID/GID hoặc mount path | V1 không đọc/ghi volume | Giữ metadata/mounts tương thích; migration quyền có kiểm soát. |
-| V2 đổi DNS/service network | V1 không resolve `db` | Snapshot topology hoặc compatibility alias phù hợp. |
-| V2 publish schema message mới | Worker v1 không xử lý được event | Compatibility matrix producer/consumer, replay/reconciliation. |
-| V2 tạo external side effects | V1 không thể “undo” email/payment | Idempotency, transaction/outbox, reconciliation. |
-| V1 có CVE nghiêm trọng | Quay lại có rủi ro bảo mật | Đánh giá hotfix/roll-forward thay vì tự động rollback. |
-| Host disk gần đầy | Không đủ chỗ tải/chạy image cũ | Dự trù disk, đo và dọn đúng phạm vi, không xóa DB volume. |
-| Project name thay | Compose gắn vào volume/network khác | Giữ `name`/`-p` chính xác khi triển khai và quay lui. |
+| DB v2 drops/renames a column v1 queries | V1 SQL errors | Expand–migrate–contract; never contract before rollback window closes. |
+| V2 writes a new enum/payload | V1 fails parsing data even without schema changes | Versioned data/event formats, dual readers/writers, or compatible writes. |
+| Registry deletes v1 digest | Other hosts or pruned host cannot pull | Artifact retention aligned with release window; verify pull rights. |
+| Tag v1 gets overwritten | Image named "v1" changed bytes | Pin digests, immutability policies, compare against release record. |
+| Old secret/token was revoked | V1 fails dependency authentication | Overlapping rotation windows, versioned secret refs, and testing. |
+| V2 changes UID/GID or mount paths | V1 loses volume read/write access | Keep metadata/mounts compatible; controlled permission migrations. |
+| V2 changes DNS/service network | V1 cannot resolve `db` | Snapshot topology or maintain compatible aliases. |
+| V2 publishes a new message schema | V1 workers cannot process events | Producer/consumer compatibility matrix, replay/reconciliation. |
+| V2 emits external side effects | V1 cannot "undo" emails/payments | Idempotency, transactional outbox, reconciliation. |
+| V1 has a critical CVE | Reverting increases security exposure | Evaluate hotfix/roll-forward instead of automatic rollback. |
+| Host disk nearly full | Insufficient room to pull/run old image | Budget disk, measure, clean safely—never delete DB volumes. |
+| Project name changed | Compose attaches to different volumes/networks | Keep `name`/`-p` exact across deploys and rollbacks. |
 
-### Secret và password database không đơn giản là một file env
+### Database Secrets and Passwords Are Not Just an Env File
 
-Nếu PostgreSQL đã khởi tạo trong `db_data`, thay `POSTGRES_PASSWORD_FILE` không tự đổi password role SQL đã tồn tại. Khi cần rotation, dùng quy trình database/secret manager phù hợp. Không xóa volume để “đổi lại mật khẩu” vì đây là dữ liệu bền vững và có thể chứa giao dịch thật.
+Once PostgreSQL initializes inside `db_data`, changing `POSTGRES_PASSWORD_FILE` does not update the existing SQL role password. For rotations, use proper database/secret-manager procedures. Never delete the volume to "reset the password," as it holds persistent data and potentially real transactions.
 
-Không lưu plaintext password, access token hoặc private key vào release env files được commit. Release record chỉ nên lưu **tham chiếu/phiên bản secret** và chính sách quyền cần thiết, còn giá trị được cấp từ kênh an toàn.
+Never store plaintext passwords, access tokens, or private keys in committed release env files. Release records should hold only **secret references/versions** and permission policies, while actual values come from a secure channel.
 
-### Khác biệt image cũ và bản thực sự tốt
+### "Oldest Image" Differs from "Actually Known-Good"
 
-Image cũ nhất còn trên host chưa chắc là phiên bản tốt. Nên ghi **last-known-good** dựa trên smoke/contract tests và dữ liệu hoạt động, không tự động chọn tag có số nhỏ nhất. Khi v1 có bug bảo mật hoặc schema đã bị phá, rollback về nó có thể làm sự cố nghiêm trọng hơn.
+The oldest image remaining on a host is not necessarily a good one. Record **last-known-good** based on smoke/contract tests and live telemetry rather than blindly picking the lowest tag number. When v1 contains a security flaw or schemas were broken, reverting to it can worsen the incident.
 
-## 15. Runbook: quyết định quay lui hay sửa tiến
+## 15. Runbook: Deciding Between Rollback and Roll-Forward
 
-Một incident runbook nên có **cửa chặn** về tương thích, không tự chạy rollback khi thiếu bằng chứng.
+An incident runbook should enforce **compatibility gates** instead of blindly running rollback without evidence.
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện regression sau v2"]
-    B["Thu metrics, logs, config<br/>redact secrets"]
-    C{"V1 image và config<br/>còn truy cập được?"}
-    D["Khôi phục artifact<br/>hoặc chuẩn bị roll-forward"]
-    E{"DB/data/secret/client<br/>còn tương thích V1?"}
-    F["Không rollback mù:<br/>hotfix / roll-forward / recovery được duyệt"]
-    G["Render và kiểm tra release V1<br/>đúng -f / --env-file / project"]
-    H["up -d --wait với V1<br/>theo kế hoạch downtime"]
-    I["Health + contract + DB + metrics<br/>và logs"]
-    J{"Phục hồi?"}
-    K["Ghi release record<br/>và postmortem"]
-    L["Escalate, chẩn đoán khác biệt"]
+    A["Regression detected after v2"]
+    B["Collect metrics, logs, config<br/>redact secrets"]
+    C{"Are v1 image and config<br/>still accessible?"}
+    D["Recover artifact<br/>or prepare roll-forward"]
+    E{"Are DB/data/secrets/clients<br/>still compatible with v1?"}
+    F["Do not roll back blindly:<br/>hotfix / roll-forward / approved recovery"]
+    G["Render and inspect v1 release<br/>exact -f / --env-file / project"]
+    H["up -d --wait with v1<br/>per downtime plan"]
+    I["Health + contract + DB + metrics<br/>and logs"]
+    J{"Recovered?"}
+    K["Record release manifest<br/>and postmortem"]
+    L["Escalate, diagnose delta"]
     A --> B --> C
-    C -->|"Không"| D --> L
-    C -->|"Có"| E
-    E -->|"Không / không chắc"| F --> L
-    E -->|"Có"| G --> H --> I --> J
-    J -->|"Có"| K
-    J -->|"Không"| L
+    C -->|"No"| D --> L
+    C -->|"Yes"| E
+    E -->|"No / unsure"| F --> L
+    E -->|"Yes"| G --> H --> I --> J
+    J -->|"Yes"| K
+    J -->|"No"| L
 ~~~
 
-### Trước khi triển khai v2
+### Before Deploying v2
 
-- Ghi rõ v1 đang chạy image digest/ID nào, cấu hình nào và container thuộc project/context nào.
-- Xác minh registry/local còn v1 và có quyền pull; không để cleanup xóa v1 trước khi hết rollback window.
-- Lưu snapshot của Compose file, release env, cấu hình ứng dụng và secret references **không chứa plaintext**.
-- Xác nhận DB migrations v2 vẫn cho phép v1 đọc/ghi dữ liệu nếu cần.
-- Chụp backup có kiểm chứng theo policy khi migration có rủi ro; xác định rõ restore có thể gây mất dữ liệu mới.
-- Chạy test v2 có cả health, contract/consumer, database compatibility và đường đi nghiệp vụ.
-- Đặt metric/error threshold và người có quyền quyết định rollback.
-- Lập kế hoạch graceful shutdown, traffic switchover hoặc downtime cho một host.
+- Record exact running v1 image digest/ID, configuration, and project/context.
+- Verify v1 remains in registry/local with pull access; ensure cleanup cannot delete v1 before the rollback window closes.
+- Save snapshots of Compose files, release env, app configs, and **non-plaintext** secret references.
+- Confirm v2 DB migrations still let v1 read/write if needed.
+- Take verified backups per policy before risky migrations; clarify that restoring can lose newer writes.
+- Test v2 across health, consumer contracts, DB compatibility, and business paths.
+- Define metric/error thresholds and who owns the rollback decision.
+- Plan graceful shutdown, traffic cutover, or single-host downtime.
 
-### Khi v2 lỗi
+### When v2 Fails
 
-1. Ghi thời điểm, triệu chứng, tỷ lệ lỗi, ảnh hưởng khách hàng và kết quả health/contract tests.
-2. Thu log/metrics/container status của v2 trước khi recreate; không in secrets.
-3. Phân biệt lỗi do v2 với host/DB/network/secret dùng chung.
-4. Xác định image/config **last-known-good thực sự**, không chọn ngẫu nhiên một tag cũ.
-5. Kiểm tra khả năng v1 chạy trên **DB hiện tại**, không phải DB trước upgrade.
-6. Nếu tương thích, render v1 và thực hiện rollback có kế hoạch.
-7. Nếu không tương thích, dừng việc rollback mù quáng; chọn roll-forward/hotfix hoặc recovery đã được duyệt.
-8. Sau thay đổi, kiểm tra health, SQL/auth, contract, metrics, logs và business workflows.
-9. Ghi release record, tác động, kết quả và bước ngăn tái diễn.
+1. Record timestamp, symptoms, error rate, customer impact, and health/contract test results.
+2. Collect v2 logs, metrics, and container status before recreating; never print secrets.
+3. Distinguish v2 regressions from shared host/DB/network/secret issues.
+4. Identify the **true last-known-good** image/config rather than picking an arbitrary old tag.
+5. Check whether v1 can operate on the **current DB**, not the pre-upgrade DB.
+6. If compatible, render v1 and execute a planned rollback.
+7. If incompatible, stop blind rollback; choose roll-forward/hotfix or approved data recovery.
+8. After switching, verify health, SQL/auth, contracts, metrics, logs, and business workflows.
+9. Document the release record, impact, outcome, and preventive follow-ups.
 
-### Một lời cảnh báo về tự động hóa
+### A Warning About Automation
 
-Không xây một vòng lặp tự động kiểu v2 unhealthy → rollback v1 → v1 unhealthy → redeploy v2 vô hạn. Nếu nguyên nhân là schema DB hoặc credentials chung, vòng lặp chỉ làm thêm downtime. Automation cần điều kiện compatibility, giới hạn retry, backoff và điểm escalation.
+Never build an infinite loop of v2 unhealthy → rollback v1 → v1 unhealthy → redeploy v2. If the root cause is the DB schema or shared credentials, looping only increases downtime. Automation requires compatibility checks, retry caps, backoff, and escalation stops.
 
-## 16. Kiểm tra release bằng CI/CD trước khi cho phép rollback
+## 16. Verifying Releases in CI/CD Before Allowing Rollback
 
-CI/CD nên biến điều kiện “quay lui được” thành **các phép kiểm tra có bằng chứng**, thay vì một lời hứa trong hướng dẫn deploy.
+CI/CD should turn "rollback-capable" into **evidenced checks**, rather than a promise in a deployment doc.
 
-### Các gate trước khi promote release
+### Gates Before Promoting a Release
 
 ~~~text
-Build image từ source và dependencies đã kiểm soát
+Build image from controlled source and dependencies
   ↓
-Unit tests, integration tests, security/provenance scan
+Unit tests, integration tests, security/provenance scans
   ↓
-Push image, ghi digest thật và khóa retention
+Push image, record real digest, lock retention
   ↓
-Tạo release manifest image + config version + secret refs
+Generate release manifest: image + config version + secret refs
   ↓
-Kiểm tra DB/schema và consumer backward compatibility
+Verify DB/schema and consumer backward compatibility
   ↓
-Triển khai canary/staging hoặc kiểm thử có kiểm soát
+Deploy canary/staging or controlled verification
   ↓
-Promote release trên host, verify và quan sát
+Promote release on host, verify and monitor
   ↓
-Ghi last-known-good và giữ bản cũ trong rollback window
+Record last-known-good and retain old release through rollback window
 ~~~
 
-**Giữ bản cũ** là một hành động có quyền sở hữu rõ ràng. Nếu pipeline tự dọn image cũ sau khi deploy, một file release v1 còn trong Git vẫn có thể không giúp bạn chạy v1.
+**Retaining the old release** requires explicit ownership. If a pipeline prunes older images right after deploy, having `v1.env` in Git still won't let you run v1.
 
-### Kiểm tra mẫu trong lab
+### Sample Checks in the Lab
 
 ~~~bash
 docker compose --env-file releases/v1.env config -q
@@ -1028,17 +1028,17 @@ docker image inspect rollback-demo-api:1.0 --format '{{.Id}}'
 docker image inspect rollback-demo-api:2.0 --format '{{.Id}}'
 ~~~
 
-Tất cả chỉ mới là kiểm tra **cấu hình và sự tồn tại image**. Với production, phải so digest thực với release record, kiểm tra registry retention, bảo đảm credential pull có hiệu lực và chạy integration/contract tests.
+These only check **config syntax and local image presence**. Production must match real digests against release records, verify registry retention, confirm pull credentials remain valid, and run integration/contract tests.
 
-Nếu dùng registry:
+When using a registry:
 
-- Có thể pull image theo digest đã phê duyệt trước khi thay container, giúp phát hiện lỗi quyền/registry sớm.
-- Không dùng một mutable tag làm nguồn “version cũ chắc chắn” khi cleanup/push có thể gán lại.
-- Đừng chạy `docker compose up --build` để tái tạo image cũ từ source trong incident mà chưa kiểm chứng build reproducibility.
-- Giữ SBOM/provenance/chữ ký image theo chính sách; image cũ không tự đồng nghĩa image an toàn.
-- Nếu host có khả năng offline, lưu một phương án artifact cache/archive được kiểm chứng và bảo vệ phù hợp; bản sao file cấu hình không thay image bytes.
+- Pre-pull the approved image digest before replacing containers to catch registry/permission errors early.
+- Never trust a mutable tag as "guaranteed old version" when cleanup/pushes can reassign it.
+- Never run `docker compose up --build` from an old commit during an incident expecting reproducible builds without prior verification.
+- Keep SBOM/provenance/signatures per policy; an older image is not automatically a secure image.
+- For potentially offline hosts, keep a verified and properly protected artifact cache/archive plan; a copy of config files does not replace image bytes.
 
-### Ví dụ pipeline shell tối giản, không tự rollback dữ liệu
+### Minimal Shell Pipeline Example Without Auto-Rolling Back Data
 
 ~~~sh
 #!/bin/sh
@@ -1046,50 +1046,50 @@ set -eu
 
 RELEASE_ENV="releases/v2.env"
 
-# Nên chạy trong release job riêng cho một Compose project đã được khóa.
+# Should run in an exclusive release job holding a lock on the Compose project.
 docker compose --env-file "$RELEASE_ENV" config -q
 
-# Thao tác này có thể recreate API; cần kế hoạch downtime.
+# This may recreate the API; plan for downtime.
 docker compose --env-file "$RELEASE_ENV" up -d --wait api
 
-# Kiểm tra health chỉ là một gate, không thay integration contract tests.
+# Healthchecks are only one gate, not a substitute for contract integration tests.
 curl -fsS http://127.0.0.1:18080/health
 curl -fsS http://127.0.0.1:18080/info
 curl -fsS http://127.0.0.1:18080/payload
 ~~~
 
-**Đây là skeleton để giải thích thứ tự**, không phải script deploy production hoàn chỉnh: thiếu cơ chế lock, timeout, rollback decision, semantic assertion cho payload, thu log và xử lý lỗi khi script bị hủy. Khi `set -e` gặp thất bại, script dừng, **không tự khôi phục v1**. Đó là lựa chọn cố ý: khi chưa kiểm tra data compatibility, tự động rollback có thể làm sự cố nặng hơn.
+**This is a skeleton illustrating order**, not a production-complete deploy script: it lacks locking, timeouts, rollback decisions, semantic payload assertions, log capture, and cancellation handling. When `set -e` triggers on failure, the script stops **without auto-reverting to v1**. That is intentional: without checking data compatibility, automatic rollback can worsen incidents.
 
-Ở môi trường thật, phải bổ sung test xác minh shape/content của `/payload` theo client contract, chứ không chỉ kiểm tra HTTP status với `curl -f`.
+In real environments, add assertions verifying `/payload` shape/content against client contracts rather than relying solely on HTTP status via `curl -f`.
 
-### Không để hai pipeline cùng thay một Compose project
+### Never Let Two Pipelines Mutate the Same Compose Project Concurrently
 
-Nếu hai CI jobs đồng thời deploy v1 và v2 vào cùng `name`/`-p`, chúng có thể recreate cùng service lẫn nhau. Cần serializing lock, deployment environment protection hoặc cơ chế orchestration của hệ thống CI. Cũng không dùng chung project name cho integration tests tạm và production; một lệnh `down` từ test có thể tác động nhầm production nếu trỏ vào cùng Engine/project.
+If two CI jobs simultaneously deploy v1 and v2 into the same `name`/`-p`, they will overwrite and recreate each other's containers. Enforce serialization locks, deployment environment protections, or CI concurrency controls. Also never share a project name between temporary integration tests and production; a test `down` targeting the same Engine/project could take down production.
 
-## 17. Điều tra theo triệu chứng sau deploy hoặc rollback
+## 17. Investigating Post-Deploy or Post-Rollback Symptoms
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm chứng và xử lý |
+| Symptom | Possible Cause | Verification and Action |
 | --- | --- | --- |
-| Rollback `up` báo image không tồn tại | Registry xóa, host prune, sai tên hoặc auth | So release digest, quyền pull/cache, retention policy. |
-| Image tag là v1 nhưng code hành xử như v2 | Tag đã bị ghi đè hoặc source build không đúng | So image ID/digest với record last-known-good. |
-| `docker compose restart api` vẫn dùng v2 | Restart container cũ; không thay image/config | Chạy `up -d` với đúng release pair và inspect. |
-| `config -q` PASS nhưng `/health` 503 | Cặp image/config sai hoặc DB không tới được | `config`, `/info`, `ps`, logs, DB health. |
-| `/health` 200 nhưng client cũ lỗi | V2 phá API contract, case giống `/payload` | Chạy consumer contract tests và so response shape. |
-| V1 đọc DB lỗi sau rollback | Migration v2 phá schema hoặc dữ liệu | Dừng rollback nếu không an toàn; hotfix/roll-forward/recovery. |
-| DB từ chối password sau đổi release | Secret/role không đồng bộ | Kiểm tra secret references và DB credential rotation. |
-| API không thấy `db` | Network, DNS/service alias hoặc config sai | So runtime networks, `DB_HOST`, inspect, `config`. |
-| Volume dường như mất sau rollback | Đổi project name hoặc volume mapping | Kiểm tra `name`, `-p`, mounted volume thật; đừng tạo DB mới vội. |
-| Port 18080 báo already allocated | Host process/project khác dùng port | `ps`/port mapping, giữ ingress endpoint nhất quán. |
-| V1 container chạy nhưng lỗi quyền ghi | UID/GID/mount target thay giữa releases | Inspect mounts, ownership, data compatibility. |
-| V1 không xử lý message v2 | Broker/event schema không backward-compatible | Kiểm tra producers/consumers, schema version, queue backlog. |
-| API bị ngắt trong recreate | Single replica không có rolling transition | Dùng proxy/drain/blue-green nếu yêu cầu availability. |
-| Cấu hình release đúng nhưng container cũ vẫn chạy | `up` chọn project/Engine khác hoặc chưa recreate | `docker context show`, `ps -q`, image ID, labels. |
-| Container cũ biến mất cùng logs | Recreate/cleanup đã xóa container | Thu logs trước rollout; log shipping theo policy. |
-| Rollback không cải thiện lỗi | Lỗi chung ở DB, host disk, secret, network | Phân biệt ứng dụng với dependency; giữ bằng chứng. |
-| DB khỏe nhưng record của v2 không đọc được | Dữ liệu/encoding/enum mới vượt khả năng v1 | Data compatibility tests, roll-forward hoặc reconciliation. |
-| Rollback tag v1 làm tăng security risk | Bản cũ chứa CVE nghiêm trọng | Đánh giá nguy cơ, hotfix hoặc mitigation thay vì mặc định rollback. |
+| Rollback `up` reports missing image | Registry deleted it, host pruned it, wrong name or auth | Check release digest, pull rights/cache, retention policy. |
+| Tag says v1 yet code acts like v2 | Tag was overwritten or wrong source built | Compare image ID/digest against last-known-good record. |
+| `docker compose restart api` still runs v2 | Restarted existing container; didn't change image/config | Run `up -d` with exact release pair and inspect. |
+| `config -q` passes yet `/health` returns 503 | Mismatched image/config pair or DB unreachable | Inspect `config`, `/info`, `ps`, logs, DB health. |
+| `/health` 200 yet legacy clients fail | V2 broke API contract, as in `/payload` | Run consumer contract tests and compare response shapes. |
+| V1 fails reading DB after rollback | V2 migration broke schema or data format | Halt unsafe rollback; hotfix/roll-forward/recovery. |
+| DB rejects password after release switch | Secret/role out of sync | Inspect secret references and DB credential rotation. |
+| API cannot see `db` | Wrong network, DNS/service alias, or config | Check runtime networks, `DB_HOST`, inspect, `config`. |
+| Volume seems empty after rollback | Project name or volume mapping changed | Check `name`, `-p`, actual mounted volume; do not create new DB rashly. |
+| Port 18080 reports already allocated | Another host process/project uses port | `ps`/port mappings, keep ingress endpoint consistent. |
+| V1 container runs yet fails file writes | UID/GID/mount target changed between releases | Inspect mounts, ownership, data compatibility. |
+| V1 fails processing v2 messages | Broker/event schema not backward-compatible | Check producers/consumers, schema versions, queue backlog. |
+| API drops requests during recreation | Single replica lacks rolling transition | Use proxy/draining/blue-green if availability requires it. |
+| Release config right yet old container keeps running | `up` hit wrong project/Engine or skipped recreation | Check `docker context show`, `ps -q`, image ID, labels. |
+| Old container vanished along with logs | Recreate/cleanup removed container | Capture logs before rollout; configure log shipping per policy. |
+| Rollback did not fix the error | Shared failure in DB, host disk, secrets, or network | Separate app bugs from dependencies; preserve evidence. |
+| DB healthy yet v2 records unreadable | New encoding/enum/data exceeds v1 capability | Data compatibility tests, roll-forward, or reconciliation. |
+| Rolling back to v1 increases security risk | Old build carries a critical CVE | Assess risk, hotfix, or mitigate instead of blindly rolling back. |
 
-### Chuỗi đọc trạng thái trước khi thay container
+### Command Sequence to Inspect State Before Replacing Containers
 
 ~~~bash
 docker context show
@@ -1102,7 +1102,7 @@ docker compose --env-file releases/v2.env logs --tail=100 db
 docker compose --env-file releases/v2.env ps -q api
 ~~~
 
-Chỉ khi đã có đủ thông tin mới quyết định chuyển về v1:
+Only once sufficient information is collected should you decide to revert to v1:
 
 ~~~bash
 docker image inspect rollback-demo-api:1.0 --format '{{.Id}}'
@@ -1114,11 +1114,11 @@ curl -fsS http://127.0.0.1:18080/info
 curl -fsS http://127.0.0.1:18080/payload
 ~~~
 
-Các lệnh này dùng **đúng lab**. Nếu production sử dụng nhiều file `-f`, `-p`, profiles hoặc Docker context khác, phải nhất quán trong tất cả các lệnh. Không đăng raw `docker compose config`/`docker inspect` lên kênh công khai khi có thể chứa cấu hình hoặc credential nhạy cảm.
+These commands belong to **this exact lab**. If production uses multiple `-f` files, `-p`, profiles, or another Docker context, stay consistent across every command. Never post raw `docker compose config`/`docker inspect` outputs in public channels if they can contain sensitive configs or credentials.
 
-## 18. Dọn lab sau khi đã giữ đủ bằng chứng
+## 18. Cleaning Up the Lab After Capturing Evidence
 
-Kết thúc bài, nếu muốn gỡ container và network thuộc đúng project:
+When finished, to remove containers and networks belonging to this project:
 
 ~~~bash
 docker compose --env-file releases/v1.env down
@@ -1126,115 +1126,111 @@ docker volume ls --filter "label=com.docker.compose.project=rollback-single-host
 docker image ls rollback-demo-api
 ~~~
 
-Theo mặc định, `down` không tự xóa named volume `db_data`; image local cũng có thể còn để tái triển khai. Nếu chạy:
+By default, `down` leaves named volume `db_data` intact; local images also remain available for redeployment. If you run:
 
 ~~~bash
 docker compose --env-file releases/v1.env down --volumes
 ~~~
 
-named volume có thể bị xóa cùng dữ liệu PostgreSQL. **Không thực hiện điều đó với dữ liệu quan trọng** và không dùng nó để “giải quyết lỗi rollback”. Nếu thật sự muốn reset một lab hoàn toàn tạm, phải xác nhận đúng tên project/volume, có quyền xóa và chấp nhận mất dữ liệu.
+the named volume and PostgreSQL data are deleted. **Never do that on important data** and never use it to "fix rollback failures." If you truly want to reset a completely temporary lab, confirm exact project/volume names, authorization, and willingness to lose the data.
 
-### Project identity là một phần của tính tương thích
+### Project Identity Is Part of Compatibility
 
-V1 và v2 trong lab cố ý giữ:
+Both v1 and v2 in the lab intentionally preserve:
 
 ~~~yaml
 name: rollback-single-host-lab
 ~~~
 
-Nếu vô tình dùng `docker compose -p rollback-v1 up ...` trong khi v2 thuộc project `rollback-single-host-lab`, Compose có thể tạo một **project khác** với container/network/volume khác. Một database xuất hiện trống có thể là do bạn đang nhìn vào **named volume mới** chứ không phải dữ liệu cũ bị xóa. Trước khi restore hay sửa DB, luôn xác minh project và mount thật.
+If someone accidentally runs `docker compose -p rollback-v1 up ...` while v2 belongs to `rollback-single-host-lab`, Compose creates a **different project** with separate containers, networks, and volumes. An apparently empty database may simply mean you are looking at a **new named volume**, not deleted old data. Before restoring or modifying a DB, always verify the project and actual mounts.
 
-### Release đã hoàn tất không có nghĩa được xóa artifact cũ ngay
+### Completed Rollout Does Not Mean Immediate Artifact Deletion
 
-Sau khi v2 chạy ổn, chỉ xóa image/config v1 khi **rollback window đã đóng theo chính sách** và đã kiểm tra không có consumer/migration chưa tương thích. Một số hệ thống cần giữ nhiều release gần đây để xử lý regression phát hiện muộn; thời gian retention phải dựa trên rủi ro, disk budget và yêu cầu audit.
+Once v2 stabilizes, delete v1 images/configs only after the **rollback window closes per policy** and no incompatible consumers or migrations remain. Some systems retain several recent releases to handle late-detected regressions; retention durations should balance risk, disk budget, and audit rules.
 
-## 19. Checklist thực hành trước mỗi deployment
+## 19. Pre-Deployment Operational Checklist
 
 ~~~text
-[ ] Release trước đã được xác nhận là last-known-good, không chỉ là tag cũ.
-[ ] Có digest/image ID của phiên bản cũ và đủ quyền pull hoặc cache.
-[ ] Registry/host retention chưa xóa artifact trong rollback window.
-[ ] Đã giữ đúng Compose revision, thứ tự -f, profile, project và Docker context.
-[ ] Đã lưu snapshot cấu hình, release env và config file mounts không nhạy cảm.
-[ ] Secret references/versions còn hợp lệ; không lưu plaintext trong manifest.
-[ ] DB schema và dữ liệu có thể đọc bởi bản cũ trong cửa sổ rollback.
-[ ] Migration phá schema được hoãn đến khi đóng cửa sổ rollback.
-[ ] Đã xem rủi ro message format, object storage và external side effects.
-[ ] Dữ liệu có backup/recovery plan, không đánh đồng backup với rollback app.
-[ ] Đã render docker compose config cho cả release trước và release mới.
-[ ] Đã kiểm tra image digest, security và platform compatibility.
-[ ] Có smoke/consumer contract tests, không chỉ healthcheck.
-[ ] Có ngưỡng metrics và người chịu trách nhiệm quyết định rollback.
-[ ] Single-host downtime hoặc blue/green được nêu rõ và thử nghiệm.
-[ ] Có đủ CPU/RAM/disk để giữ các release cần thiết.
-[ ] Biết cách thu logs trước khi recreate và redact secrets.
-[ ] Không dùng docker compose restart để đổi image.
-[ ] Không dùng down --volumes để phục hồi release hay sửa lỗi config.
-[ ] Có runbook roll-forward/hotfix nếu DB/data không thể rollback.
-[ ] Deploy jobs được serialize; không có CI job khác dùng cùng project.
-[ ] Sau rollback phải kiểm tra runtime image/config, DB, contract, metrics.
+[ ] Previous release verified as last-known-good, not merely an old tag.
+[ ] Old version's digest/image ID exists with valid pull access or cache.
+[ ] Registry/host retention has not deleted artifacts inside the rollback window.
+[ ] Exact Compose revision, -f order, profiles, project, and Docker context preserved.
+[ ] Snapshots saved for configs, release env, and non-sensitive mounted config files.
+[ ] Secret references/versions remain valid; no plaintext stored in manifests.
+[ ] DB schema and data readable by prior release during the rollback window.
+[ ] Schema-breaking migrations deferred until rollback window closes.
+[ ] Risks across message formats, object storage, and external side effects reviewed.
+[ ] Data has a backup/recovery plan; backups not confused with app rollback.
+[ ] docker compose config rendered for both prior and new releases.
+[ ] Image digest, security scans, and platform compatibility verified.
+[ ] Smoke/consumer contract tests present, not just healthchecks.
+[ ] Metric thresholds and rollback decision owner designated.
+[ ] Single-host downtime or blue/green strategy documented and tested.
+[ ] Sufficient CPU/RAM/disk headroom to retain required releases.
+[ ] Procedures exist to capture logs before recreate and redact secrets.
+[ ] docker compose restart never used to swap images.
+[ ] down --volumes never used for release recovery or config fixes.
+[ ] Roll-forward/hotfix runbook ready if DB/data cannot roll back.
+[ ] Deploy jobs serialized; no other CI job mutates the same project concurrently.
+[ ] Post-rollback verification covers runtime image/config, DB, contract, and metrics.
 ~~~
 
-Checklist này dùng làm khung review. Với hệ thống nhiều người dùng thật, cần có thêm security/compliance, privacy, backup restore drills và quy trình approval cụ thể của tổ chức.
+This checklist serves as a review framework. Multi-user production systems additionally require security/compliance checks, privacy controls, backup restore drills, and formal organizational approvals.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-**Bài 1 — Release tuple.** Nêu ít nhất sáu thành phần cần giữ để quay lui một Compose stack API + DB. Vì sao chỉ nhớ `app:1.0` chưa đủ?
+**Exercise 1 — Release tuple.** Name at least six components that must be retained to roll back an API + DB Compose stack. Why is remembering `app:1.0` insufficient?
 
-**Bài 2 — Tag và digest.** Vì sao `app:latest` và cả `app:1.0` không tự bất biến? Phân biệt registry digest, local image ID và Git commit.
+**Exercise 2 — Tag and digest.** Why are `app:latest` and even `app:1.0` not inherently immutable? Distinguish registry digests, local image IDs, and Git commits.
 
-**Bài 3 — Dựng lab.** Tạo `app/Dockerfile`, `app/server.py`, `compose.yaml`, `releases/v1.env`, `releases/v2.env` và file secret. Build hai image theo `RELEASE_VERSION` và ghi image IDs.
+**Exercise 3 — Build the lab.** Create `app/Dockerfile`, `app/server.py`, `compose.yaml`, `releases/v1.env`, `releases/v2.env`, and the secret file. Build both images with `RELEASE_VERSION` and record image IDs.
 
-**Bài 4 — Render hai release.** Dùng `docker compose --env-file ... config` cho v1/v2. So image, `EXPECTED_RELEASE`, `RESPONSE_FORMAT`, ports, network và DB volume.
+**Exercise 4 — Render both releases.** Run `docker compose --env-file ... config` for v1 and v2. Compare image, `EXPECTED_RELEASE`, `RESPONSE_FORMAT`, ports, network, and DB volume.
 
-**Bài 5 — Triển khai v1.** Chạy v1 bằng `up -d --wait db api`. Gọi `/health`, `/info`, `/payload` và ghi nhận last-known-good.
+**Exercise 5 — Deploy v1.** Start v1 with `up -d --wait db api`. Query `/health`, `/info`, `/payload`, and record last-known-good.
 
-**Bài 6 — Triển khai v2.** Dùng v2 release file và `up -d --wait api`. Vì sao `/health` PASS nhưng JSON contract thay đổi có thể làm client v1 thất bại?
+**Exercise 6 — Deploy v2.** Use the v2 release file and `up -d --wait api`. Why can `/health` pass while a JSON contract change breaks v1 clients?
 
-**Bài 7 — Quay lui v1.** Dùng v1 release file và `up -d --wait api`. Xác minh `image_release=1.0`, `expected_release=1.0`, `response_format=classic` cùng payload cũ.
+**Exercise 7 — Roll back to v1.** Use the v1 release file and `up -d --wait api`. Verify `image_release=1.0`, `expected_release=1.0`, `response_format=classic`, and the old payload.
 
-**Bài 8 — Ghép nhầm cấu hình.** Render v1 image với shell `EXPECTED_RELEASE=2.0`. Vì sao `config -q` vẫn có thể PASS? API demo sẽ trả mã gì ở `/health` nếu triển khai cấu hình này?
+**Exercise 8 — Mismatched config.** Render v1 image with shell `EXPECTED_RELEASE=2.0`. Why does `config -q` still pass? What HTTP status will the demo API return at `/health` if deployed?
 
-**Bài 9 — Restart.** Một đồng đội thay `APP_IMAGE` từ v2 về v1 rồi chạy `docker compose restart api`. Giải thích tại sao image/container chưa đổi và cách áp dụng đúng.
+**Exercise 9 — Restart.** A teammate changes `APP_IMAGE` from v2 back to v1 and runs `docker compose restart api`. Explain why neither image nor container changed and how to apply it properly.
 
-**Bài 10 — Registry retention.** Registry xóa artifact không còn active sau 24 giờ nhưng rollback window yêu cầu 7 ngày. Đề xuất policy artifact retention và phương án bảo vệ image digest.
+**Exercise 10 — Registry retention.** A registry purges inactive artifacts after 24 hours while the rollback window requires 7 days. Propose an artifact retention policy and digest protection plan.
 
-**Bài 11 — Migration mở rộng.** V2 thêm cột nullable không bắt buộc cho v1. Cần kiểm tra gì để v1 vẫn chạy? Nếu v2 ghi một enum state mới mà v1 không biết thì sao?
+**Exercise 11 — Additive migration.** V2 adds an optional nullable column unused by v1. What checks ensure v1 keeps working? What if v2 writes a new enum state unknown to v1?
 
-**Bài 12 — Migration phá schema.** V2 drop một cột v1 truy vấn. Vì sao rollback code thất bại? Hãy viết các giai đoạn expand–migrate–contract với cửa sổ rollback cụ thể.
+**Exercise 12 — Breaking migration.** V2 drops a column queried by v1. Why does code rollback fail? Outline expand–migrate–contract phases with explicit rollback windows.
 
-**Bài 13 — Database backup.** DB v2 đã ghi 100 giao dịch mới sau backup. Restore snapshot cũ có thể làm mất gì? Vì sao rollback app và restore DB là hai quyết định khác?
+**Exercise 13 — Database backups.** V2 DB recorded 100 new transactions since the last backup. What does restoring the old snapshot lose? Why are app rollback and DB restore separate decisions?
 
-**Bài 14 — Secret rotation.** Token cũ của v1 đã bị thu hồi khi deploy v2. Hãy thiết kế thời gian overlap, reference và kiểm tra permission để có thể rollback mà không commit plaintext secrets.
+**Exercise 14 — Secret rotation.** V1's old token was revoked during v2 deployment. Design overlap periods, secret references, and permission checks enabling rollback without committing plaintext secrets.
 
-**Bài 15 — Named volume.** `up` v1 có đưa `db_data` về snapshot v1 không? So `down` với `down --volumes` và giải thích hậu quả.
+**Exercise 15 — Named volume.** Does `up` with v1 revert `db_data` to a v1 snapshot? Compare `down` and `down --volumes` and explain consequences.
 
-**Bài 16 — Project name.** Nếu v2 chạy với project `rollback-single-host-lab` nhưng v1 được gọi bằng `-p rollback-v1`, tại sao DB có thể trông như trống? Cách tìm đúng volume là gì?
+**Exercise 16 — Project name.** V2 ran under project `rollback-single-host-lab`, while v1 is invoked with `-p rollback-v1`. Why can the DB appear empty? How do you locate the true volume?
 
-**Bài 17 — Cấu hình nhiều file.** V2 đổi `command` và network, còn file env v1 chỉ đổi image. Vì sao v1 vẫn có thể lỗi? Hãy thiết kế một release record giữ cả thứ tự `-f` và Git commit.
+**Exercise 17 — Multi-file configs.** V2 changed `command` and networks, whereas `v1.env` only changed the image. Why can v1 still break? Design a release record preserving both `-f` order and Git commits.
 
-**Bài 18 — Rebuild không bảo đảm.** Khi không còn v1 image, một người muốn chạy `docker build` lại từ commit cũ. Kể các lý do base image/dependency/toolchain có thể khiến image mới khác artifact v1.
+**Exercise 18 — Unreliable rebuilds.** When the v1 image is gone, someone tries running `docker build` again from the old commit. List reasons base images/dependencies/toolchains can produce a different artifact from v1.
 
-**Bài 19 — Single host downtime.** Hãy mô tả khoảng ngắt khi Compose recreate một API replica và các bước reverse proxy/graceful shutdown có thể giảm tác động.
+**Exercise 19 — Single-host downtime.** Describe the interruption window when Compose recreates a single API replica and steps with reverse proxies/graceful shutdown to reduce impact.
 
-**Bài 20 — Blue/green.** Thiết kế hai phiên bản API song song trên một host với reverse proxy ổn định. Tại sao hai phiên bản phải cùng tương thích DB schema và tránh publish trùng host port?
+**Exercise 20 — Blue/green.** Design two parallel API versions on one host behind a stable reverse proxy. Why must both share DB schema compatibility and avoid duplicate host port bindings?
 
-**Bài 21 — Message compatibility.** V2 đã ghi event format mới vào broker; v1 consumer không hiểu. Rollback image sẽ xảy ra gì? Đề xuất event versioning hoặc dual-reader strategy.
+**Exercise 21 — Message compatibility.** V2 published a new event format to a broker that v1 consumers cannot parse. What happens on image rollback? Propose event versioning or dual-reader strategies.
 
-**Bài 22 — Bảo mật.** V1 chứa CVE nghiêm trọng, v2 có bug nghiệp vụ. Bạn quyết định giữa rollback và roll-forward/hotfix dựa trên những dữ kiện nào?
+**Exercise 22 — Security.** V1 carries a critical CVE while v2 has a business bug. What evidence guides choosing between rollback and roll-forward/hotfix?
 
-**Bài 23 — Incident evidence.** Trước khi recreate v2, bạn sẽ thu log, health, metrics, digest, config và DB status ra sao để vẫn bảo vệ credentials?
+**Exercise 23 — Incident evidence.** Before recreating v2, how do you collect logs, health, metrics, digests, configs, and DB status while protecting credentials?
 
-**Bài 24 — CI gate.** Viết checklist kiểm tra image digest, config version, schema compatibility, registry retention, last-known-good và smoke/consumer tests. Vì sao `config -q` chưa đủ?
+**Exercise 24 — CI gates.** Write a checklist validating image digests, config versions, schema compatibility, registry retention, last-known-good, and smoke/consumer tests. Why is `config -q` not enough?
 
-**Bài 25 — Runbook.** Viết kế hoạch thực thi rollback có: xác nhận old image/config, dữ liệu và secret tương thích, thao tác `up`, kiểm tra sau rollout, quyết định nếu rollback không an toàn, và nguyên tắc không xóa DB volume.
+**Exercise 25 — Runbook.** Write a rollback execution plan covering old image/config verification, data and secret compatibility, `up` execution, post-rollout checks, actions when rollback is unsafe, and never deleting the DB volume.
 
-**Tiêu chí đạt:** bạn giữ được **image cũ có chứng cứ về nội dung** cùng **cấu hình tương thích**, hiểu Docker Compose không tự rollback DB hay external side effects; dùng đúng `--env-file`, `config` và `up` thay vì `restart` để lựa chọn release; phân biệt health với consumer contract; ngăn mutable tag/prune/sai project/xóa volume, và biết khi nào nên roll-forward thay vì rollback.
+**Passing criterion:** You preserve **content-evidenced old images** alongside **compatible configurations**, understand Docker Compose does not automatically roll back DBs or external side effects, use `--env-file`, `config`, and `up` instead of `restart` to switch releases, separate health from consumer contracts, prevent mutable tag/prune/wrong-project/volume-deletion errors, and know when to roll forward instead of rolling back.
 
-## Ghi nhớ
+## Takeaways
 
-**Rollback trên một Docker host không chỉ là đổi tag về phiên bản trước.** Phải giữ một **release đã xác minh**: image digest/ID, Compose revision, bộ cấu hình phù hợp, tham chiếu secrets và bằng chứng dữ liệu/database còn tương thích. Khi nâng cấp, kiểm tra health lẫn hợp đồng nghiệp vụ; khi v2 lỗi, chỉ dùng `docker compose --env-file releases/v1.env up -d --wait api` để phục hồi v1 **sau khi** kiểm tra image/config cũ vẫn sẵn có và schema/data hiện tại còn an toàn cho v1. `restart` không cấp image/config mới; named volume PostgreSQL không quay ngược khi rollback app; các message/payment/external writes cũng không tự undo. Trên một host, recreate có thể gián đoạn dịch vụ và blue/green cần thiết kế riêng. **Không xóa DB volume, không prune mất image cũ, không tin mutable tag hoặc rebuild không kiểm chứng.** Khi rollback không còn an toàn vì data/schema/security, chọn roll-forward/hotfix hoặc recovery có phê duyệt, thay vì ép chạy code cũ trên trạng thái không tương thích.
-
-
-
-
+**Rolling back on a single Docker host is more than switching a tag back.** You must preserve a **verified release**: image digest/ID, Compose revision, matching configuration set, secret references, and proof that database data/schema remain compatible. On upgrade, test both health and business contracts; when v2 fails, run `docker compose --env-file releases/v1.env up -d --wait api` to restore v1 **only after** verifying old image/config availability and confirming current schema/data are safe for v1. `restart` does not apply new images/configs; PostgreSQL named volumes do not rewind on app rollback; and emitted messages/payments/external writes never undo themselves. On a single host, recreation can cause service gaps, and blue/green requires explicit design. **Never delete the DB volume, never prune away prior images, and never trust mutable tags or unverified rebuilds.** When rollback becomes unsafe due to data, schema, or security constraints, choose roll-forward/hotfix or approved recovery instead of forcing old code against an incompatible state.

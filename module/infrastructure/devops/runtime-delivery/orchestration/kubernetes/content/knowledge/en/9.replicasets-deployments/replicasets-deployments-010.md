@@ -1,85 +1,85 @@
-# Mở rộng thủ công và tránh xung đột với bộ điều khiển autoscaling
+# Manual Scaling and Avoiding Conflicts with Autoscaling Controllers
 
-## 1. Bài toán: ai thực sự quyết định số replica?
+## 1. The Problem: Who Actually Decides the Replica Count?
 
-Một Deployment triển khai API có hai replica. Khi hệ thống nhận nhiều yêu cầu, người vận hành chạy `kubectl scale deployment/api --replicas=5`. Vài chục giây sau, số replica lại giảm còn hai. Có thể Kubernetes đang hoạt động **đúng theo thiết kế**: một HorizontalPodAutoscaler (HPA) liên tục tính toán số replica dựa trên metrics và ghi kết quả về workload. Nếu GitOps cũng thường xuyên áp dụng manifest có `spec.replicas: 2`, các tác nhân này càng dễ tạo vòng ghi đè.
+A Deployment runs an API with two replicas. When traffic spikes, an operator runs `kubectl scale deployment/api --replicas=5`. Tens of seconds later, the replica count drops back to two. Kubernetes may actually be working **exactly as designed**: a HorizontalPodAutoscaler (HPA) continuously computes desired replicas from metrics and writes the result back to the workload. If GitOps also periodically applies a manifest with `spec.replicas: 2`, these actors overwrite each other even more easily.
 
-Trong chương **ReplicaSet và Deployment**, cần hiểu ba khía cạnh độc lập:
+In the **ReplicaSets and Deployments** chapter, three independent dimensions must be understood:
 
-- **Trạng thái mong muốn:** Deployment/ReplicaSet phải duy trì số Pod phù hợp với cấu hình đã được API server ghi nhận.
-- **Nguồn quyết định số lượng:** một người vận hành, GitOps hoặc bộ điều khiển autoscaling có thể cùng muốn thay đổi số replica; nếu không phân chia trách nhiệm, giá trị có thể dao động.
-- **Năng lực phục vụ thực tế:** yêu cầu năm replica không bảo đảm có năm Pod `Ready`; scheduler, tài nguyên node, image, readiness probe và network còn quyết định thời điểm workload thực sự phục vụ được.
+- **Desired state:** Deployment/ReplicaSet must maintain the Pod count matching what the API server has recorded.
+- **Decision source for replica count:** an operator, GitOps, or an autoscaling controller may all try to modify replicas; without clear ownership, the value can oscillate.
+- **Actual serving capacity:** requesting five replicas does not guarantee five `Ready` Pods; the scheduler, node resources, images, readiness probes, and networking determine when the workload actually serves.
 
-Bài thuộc module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, tập trung vào triển khai, cập nhật, giám sát và khắc phục sự cố workload theo nguyên tắc trạng thái mong muốn, nối tiếp kiến thức Pod, Deployment, Service, networking, scheduling, lưu trữ, RBAC và autoscaling.
+This lesson belongs to **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, focusing on deploying, updating, monitoring, and troubleshooting workloads under the desired-state model, building upon Pods, Deployments, Services, networking, scheduling, storage, RBAC, and autoscaling.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thực hiện `kubectl scale` trên Deployment, dùng điều kiện `--current-replicas` để giảm rủi ro ghi đè nhầm và xác minh số replica thật sự sẵn sàng.
-2. Phân biệt `Deployment.spec.replicas`, `ReplicaSet.spec.replicas`, `status.replicas`, `readyReplicas` và `availableReplicas`.
-3. Giải thích HPA theo dõi metrics, tính desired replicas, sử dụng subresource `/scale` và cách min/max/behavior ảnh hưởng tốc độ scale.
-4. Nhận biết xung đột do người dùng, HPA, GitOps hoặc một autoscaler khác cùng kiểm soát `replicas`.
-5. Lập quy trình chuyển giao quyền điều khiển giữa manual scaling và HPA có quan sát, rollback và phối hợp với hệ thống quản lý manifest.
-6. Thực hành scaling không cần HPA và kiểm tra HPA khi cụm có Metrics API; giải thích vì sao CPU target không hoạt động nếu thiếu CPU requests.
+1. Run `kubectl scale` on a Deployment, use `--current-replicas` preconditions to reduce accidental overwrites, and verify truly ready replicas.
+2. Distinguish `Deployment.spec.replicas`, `ReplicaSet.spec.replicas`, `status.replicas`, `readyReplicas`, and `availableReplicas`.
+3. Explain how HPA reads metrics, computes desired replicas, updates the `/scale` subresource, and how min/max/behavior affect scaling speed.
+4. Identify conflicts caused when users, HPA, GitOps, or another autoscaler simultaneously control `replicas`.
+5. Establish a controlled handover process between manual scaling and HPA with observability, rollback, and manifest alignment.
+6. Practice scaling without HPA and inspect HPA when a cluster has the Metrics API; explain why CPU targets fail without CPU requests.
 
-> **Lưu ý thực hành:** Những lệnh có tác dụng ghi chỉ dùng trong cluster lab/dev đã được cho phép. Trước mọi thao tác, xác minh context, namespace và nguồn quản lý manifest. Không dùng `kubectl scale` trên workload production để “thử xem autoscaler có hoạt động không”.
+> **Practice note:** Commands with write effects should only be run in authorized lab/dev clusters. Before any action, verify context, namespace, and manifest ownership. Never run `kubectl scale` on production workloads just to "see if the autoscaler reacts."
 
-## 2. Deployment, ReplicaSet và Pod phản ứng ra sao khi scale?
+## 2. How Do Deployment, ReplicaSet, and Pods React to Scaling?
 
-Trong triển khai thông thường, **Deployment** quản lý một hoặc nhiều **ReplicaSet**. ReplicaSet tạo/xóa Pod để tiến về số replica mong muốn; scheduler gán Pod mới vào node phù hợp và kubelet tạo container trên node.
+In standard deployments, a **Deployment** manages one or more **ReplicaSets**. Each ReplicaSet creates/deletes Pods toward its target replica count; the scheduler assigns new Pods to suitable nodes and kubelet starts containers on nodes.
 
 ```mermaid
 flowchart TB
-    M["Người vận hành / GitOps"] -->|"Ghi spec.replicas"| D["Deployment: số replica mong muốn"]
-    H["HPA: metrics -> desired replicas"] -->|"/scale của Deployment"| D
+    M["Operator / GitOps"] -->|"Writes spec.replicas"| D["Deployment: desired replica count"]
+    H["HPA: metrics -> desired replicas"] -->|"Deployment /scale"| D
     D --> C["Deployment controller"]
-    C --> RS["ReplicaSet: số Pod mục tiêu"]
-    RS --> Pods["Pod mới/Pod kết thúc"]
-    Pods --> Sch["Scheduler và kubelet"]
-    Sch --> Ready["Pod Ready, Service EndpointSlice cập nhật"]
+    C --> RS["ReplicaSet: target Pod count"]
+    RS --> Pods["New Pods / Terminating Pods"]
+    Pods --> Sch["Scheduler and kubelet"]
+    Sch --> Ready["Pods Ready, Service EndpointSlice updates"]
     Metrics["Metrics API: CPU/memory/custom/external"] --> H
     Nodes["Node capacity / node autoscaler"] --> Sch
 ```
 
-Khi **không có rollout đang diễn ra**, Deployment thường chỉ có một ReplicaSet đang hoạt động và tổng Pod ổn định xấp xỉ `spec.replicas` sau khi mọi thứ hội tụ. Khi đang rolling update, có thể có nhiều ReplicaSet và số Pod thực tế tạm thời **cao hơn hoặc thấp hơn số mong muốn** tùy `maxSurge`, `maxUnavailable`, readiness và thời gian chấm dứt.
+When **no rollout is in progress**, a Deployment normally has one active ReplicaSet and total Pods stabilize around `spec.replicas` once converged. During a rolling update, multiple ReplicaSets may exist and actual Pod counts can temporarily sit **higher or lower than desired** depending on `maxSurge`, `maxUnavailable`, readiness, and termination times.
 
-Các trường dễ nhầm:
+Easily confused fields:
 
-| Trường | Câu hỏi được trả lời |
+| Field | Question answered |
 | --- | --- |
-| `Deployment.spec.replicas` | Người dùng/controller **đang yêu cầu** bao nhiêu Pod? |
-| `Deployment.status.replicas` | Controller hiện ghi nhận tổng số Pod không ở trạng thái kết thúc theo cách tổng hợp của Deployment là bao nhiêu? |
-| `Deployment.status.updatedReplicas` | Bao nhiêu Pod đã dùng template mới nhất? |
-| `Deployment.status.readyReplicas` | Bao nhiêu Pod hiện Ready? |
-| `Deployment.status.availableReplicas` | Bao nhiêu Pod đạt điều kiện available, bao gồm `minReadySeconds` nếu có? |
-| `ReplicaSet.spec.replicas` | ReplicaSet cụ thể đang cần duy trì bao nhiêu Pod? |
-| `HPA.status.currentReplicas` / `desiredReplicas` | Autoscaler đang quan sát bao nhiêu replica và đề xuất/đã đặt mục tiêu bao nhiêu? |
+| `Deployment.spec.replicas` | How many Pods are users/controllers **requesting**? |
+| `Deployment.status.replicas` | How many non-terminating Pods does the controller currently observe in aggregate for the Deployment? |
+| `Deployment.status.updatedReplicas` | How many Pods run the latest template? |
+| `Deployment.status.readyReplicas` | How many Pods are currently Ready? |
+| `Deployment.status.availableReplicas` | How many Pods satisfy available criteria, including `minReadySeconds` if set? |
+| `ReplicaSet.spec.replicas` | How many Pods is that specific ReplicaSet tasked with maintaining? |
+| `HPA.status.currentReplicas` / `desiredReplicas` | How many replicas does the autoscaler observe and propose/set as target? |
 
-Không dùng `spec.replicas` làm chỉ số “đã mở rộng thành công”. Ví dụ `spec.replicas=6` nhưng `readyReplicas=2` có thể do bốn Pod khác bị `Pending`, `ImagePullBackOff` hoặc readiness probe thất bại.
+Never use `spec.replicas` as proof of "successful scaling." For instance, `spec.replicas=6` with `readyReplicas=2` could mean four Pods are stuck in `Pending`, `ImagePullBackOff`, or failing readiness probes.
 
-### 2.1. Vì sao cần scale Deployment thay vì ReplicaSet?
+### 2.1. Why Scale the Deployment Instead of the ReplicaSet?
 
-Khi Deployment là chủ sở hữu ReplicaSet, **Deployment controller quyết định số replica phân bổ cho các ReplicaSet**. Bạn có thể gọi API sửa `ReplicaSet.spec.replicas`, nhưng controller có thể nhanh chóng điều chỉnh lại để khớp Deployment; thao tác đó còn gây khó hiểu trong rollout đang tiến hành.
+When a Deployment owns a ReplicaSet, the **Deployment controller decides how replicas are allocated across ReplicaSets**. You can call the API to edit `ReplicaSet.spec.replicas`, yet the controller will quickly reset it to match the Deployment—and doing so creates confusion during an active rollout.
 
-Với ứng dụng do Deployment quản lý, thao tác thường phải nhắm **Deployment**:
+For Deployment-managed applications, target the **Deployment**:
 
 ```bash
 kubectl -n scale-lab scale deployment/web --replicas=3
 ```
 
-Tránh scale trực tiếp một ReplicaSet con rồi giả định sẽ có tác dụng lâu dài. Nếu chỉ có ReplicaSet độc lập, không có Deployment sở hữu, thì mô hình điều khiển khác và có thể scale ReplicaSet đó. Dù vậy, khi triển khai ứng dụng lâu dài nên cân nhắc dùng Deployment để nhận lợi ích rolling update/rollback.
+Avoid scaling a child ReplicaSet directly and expecting it to persist. With a standalone ReplicaSet unowned by a Deployment, the control model differs and you scale that ReplicaSet directly. Still, for long-lived applications, prefer Deployment to get rolling updates and rollback support.
 
-### 2.2. Việc tăng/giảm replica tác động gì?
+### 2.2. Impacts of Scaling Up and Down
 
-- **Scale up:** ReplicaSet tạo thêm Pod; chúng phải được schedule, pull image, mount volume và vượt readiness probe. Việc API chấp nhận lệnh scale **không cấp thêm CPU/RAM cho cluster**.
-- **Scale down:** controller chọn Pod để chấm dứt theo cơ chế của mình; ứng dụng cần graceful shutdown và Service/EndpointSlice sẽ cập nhật bất đồng bộ.
-- **Persistent storage:** Pod mới cần volume và access mode phù hợp; một PVC `ReadWriteOnce` dùng chung không mặc nhiên thích hợp cho nhiều Pod trên nhiều node.
-- **Disruption control:** PodDisruptionBudget chủ yếu điều chỉnh các voluntary eviction qua Eviction API; **không được xem PDB là bảo đảm ngăn controller scale down** Deployment khi số replica mong muốn giảm.
+- **Scale up:** ReplicaSet creates additional Pods, which still must schedule, pull images, mount volumes, and pass readiness probes. API acceptance of `scale` **does not add CPU/RAM to the cluster**.
+- **Scale down:** the controller picks Pods to terminate according to its selection logic; apps need graceful shutdown, and Service/EndpointSlices update asynchronously.
+- **Persistent storage:** new Pods need compatible volumes and access modes; a shared `ReadWriteOnce` PVC generally cannot attach to multiple Pods across nodes.
+- **Disruption control:** PodDisruptionBudgets primarily govern voluntary evictions via the Eviction API; **never treat a PDB as preventing the controller from scaling down** a Deployment when desired replicas decrease.
 
-## 3. Manual scaling: thao tác có điều kiện và kiểm chứng kết quả
+## 3. Manual Scaling: Preconditions and Verifying Results
 
-### 3.1. `kubectl scale` thay điều gì?
+### 3.1. What Does `kubectl scale` Modify?
 
-Lệnh `kubectl scale` cập nhật số replica mong muốn qua giao diện scale của workload, thay vì trực tiếp tạo Pod. Ví dụ:
+`kubectl scale` updates the desired replica count via the workload's scale interface rather than directly creating Pods. Example:
 
 ```bash
 kubectl -n scale-lab get deployment web
@@ -88,23 +88,23 @@ kubectl -n scale-lab get deployment web
 kubectl -n scale-lab get pods -l app=web -o wide
 ```
 
-Một lệnh scale thành công chứng minh API đã chấp nhận cập nhật **desired replicas**. Để đánh giá ứng dụng sẵn sàng, kiểm tra thêm `READY`, `AVAILABLE`, rollout status, Events và metrics, đồng thời quan sát độ trễ scale.
+A successful `scale` command proves the API accepted the new **desired replicas**. To evaluate app readiness, also check `READY`, `AVAILABLE`, rollout status, Events, and metrics while watching scaling latency.
 
-Nếu Deployment có HPA, GitOps hoặc controller khác đang điều khiển replicas, giá trị bạn vừa đặt **có thể bị thay lại**. Lệnh scale không tự tạo “khóa” ngăn autoscaler.
+If an HPA, GitOps, or another controller manages replicas on that Deployment, the value you set **may be overwritten**. `scale` does not create a "lock" blocking autoscalers.
 
-### 3.2. Đặt precondition để tránh ghi đè theo giả định cũ
+### 3.2. Using Preconditions to Avoid Stale Overwrites
 
-Giả sử trước khi thay đổi, Deployment đang có hai replica và runbook yêu cầu tăng lên ba **chỉ khi** trạng thái mong muốn vẫn là hai. Dùng:
+Suppose before editing, the Deployment has two replicas and the runbook authorizes scaling to three **only if** desired replicas is still two. Use:
 
 ```bash
 kubectl -n scale-lab scale deployment/web --current-replicas=2 --replicas=3
 ```
 
-`--current-replicas=2` kiểm tra số replica hiện tại trước khi cập nhật; nếu giá trị đã thay đổi, lệnh bị từ chối. Như vậy, người vận hành có cơ hội đọc lại nguyên nhân trước khi ghi tiếp.
+`--current-replicas=2` verifies the current replica count before applying the update; if it has already changed, the command is rejected. This gives the operator a chance to investigate before writing.
 
-**Giới hạn:** Điều kiện này không trao quyền sở hữu độc quyền trường `replicas`. Sau một lần scale thành công, HPA vẫn có thể tính lại và ghi giá trị khác vào lần reconcile tiếp theo. Trong hệ thống có nhiều writer, cần phân công **nguồn quyết định** thay vì chỉ dựa vào precondition.
+**Limitation:** this precondition does not grant exclusive ownership of `replicas`. After a successful scale, an HPA can still recompute and write a different value on its next reconciliation cycle. In multi-writer systems, assign a clear **decision source** rather than relying solely on preconditions.
 
-### 3.3. Cách quan sát sau khi scale
+### 3.3. Inspecting State After Scaling
 
 ```bash
 kubectl -n scale-lab get deployment web -o wide
@@ -115,13 +115,13 @@ kubectl -n scale-lab rollout status deployment/web --timeout=180s
 kubectl -n scale-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-Bước đọc `-o yaml` nên chú ý `spec.replicas`, `status.readyReplicas`, `status.availableReplicas` và `status.conditions`. Nếu workload vừa đổi template và scale cùng lúc, cần phân biệt Pod mới của ReplicaSet mới với Pod cũ để không đọc sai tiến độ rollout.
+When reading `-o yaml`, inspect `spec.replicas`, `status.readyReplicas`, `status.availableReplicas`, and `status.conditions`. If the workload changed templates and scaled simultaneously, distinguish new-ReplicaSet Pods from old Pods so you do not misread rollout progress.
 
-`kubectl rollout status` hữu ích nhưng **không thay thế kiểm thử dịch vụ thực tế**: HPA và readiness có thể biến động tiếp sau khi lệnh trả về.
+`kubectl rollout status` is helpful yet **does not replace real service verification**: HPA and readiness can still fluctuate after the command returns.
 
-## 4. HPA hoạt động như một vòng điều khiển
+## 4. HPA Works as a Control Loop
 
-**HorizontalPodAutoscaler** là controller điều chỉnh **số replica của workload có hỗ trợ scale subresource** như Deployment hoặc StatefulSet. HPA không tự chọn node hay tạo container; sau khi HPA thay desired replicas, Deployment/ReplicaSet và scheduler/kubelet thực hiện các bước tiếp theo.
+**HorizontalPodAutoscaler** is a controller that adjusts the **replica count of workloads supporting the scale subresource**, such as Deployments or StatefulSets. HPA does not select nodes or launch containers itself; once HPA updates desired replicas, the Deployment/ReplicaSet and scheduler/kubelet handle subsequent steps.
 
 ```mermaid
 sequenceDiagram
@@ -130,65 +130,65 @@ sequenceDiagram
     participant A as Kubernetes API
     participant D as Deployment controller
     participant K as Scheduler/kubelet
-    M-->>H: Metric usage hiện tại
-    H->>A: Đọc Scale hiện tại và target
-    H->>H: Tính desired replicas, áp dụng min/max và behavior
-    H->>A: Ghi /scale (desired replicas)
-    A-->>D: Deployment replicas thay đổi
-    D->>K: Tạo/xóa Pod qua ReplicaSet
+    M-->>H: Current usage metrics
+    H->>A: Read current Scale and targets
+    H->>H: Compute desired replicas, apply min/max and behavior
+    H->>A: Write /scale (desired replicas)
+    A-->>D: Deployment replicas change
+    D->>K: Create/delete Pods via ReplicaSet
     K-->>A: Pod readiness/status
-    A-->>H: Quan sát vòng reconcile tiếp theo
+    A-->>H: Observe on next reconcile cycle
 ```
 
-Thông thường HPA có một chu kỳ reconcile định kỳ do cluster cấu hình. Nó không phản ứng tức thời như một trigger đồng bộ; độ trễ metrics, lịch reconcile, readiness, scheduler và ứng dụng đều ảnh hưởng thời gian scale.
+HPA normally runs on a cluster-configured periodic reconciliation interval. It does not react instantaneously like a synchronous trigger; metric lag, reconcile intervals, readiness, scheduling, and app startup all affect scaling speed.
 
-### 4.1. Các thành phần cần có để dùng CPU/memory HPA
+### 4.1. Prerequisites for CPU/Memory HPA
 
-Với HPA dựa trên CPU/memory usage, cluster cần Metrics API cung cấp số liệu Pod, thường do **Metrics Server** triển khai. Một cluster cục bộ như kind **không mặc nhiên** có Metrics Server. Vì vậy:
+For CPU/memory usage HPA, the cluster needs a Metrics API providing Pod metrics, commonly implemented by **Metrics Server**. Local clusters like kind **do not include Metrics Server by default**. Therefore:
 
-- `kubectl top pods` hoặc `kubectl top nodes` báo metrics API không có thì **chưa thể kết luận Deployment bị hỏng**.
-- HPA có thể tồn tại ở API nhưng không tính được replica vì chưa có metrics phù hợp.
-- Với CPU utilization theo phần trăm, các container liên quan phải có `resources.requests.cpu`; request là mẫu số để quy đổi usage thành utilization.
-- Với memory utilization, nguyên tắc tương tự áp dụng cho `resources.requests.memory`.
-- HPA dùng custom/external metrics còn cần API adapter/provider tương ứng; không thể tự suy ra metrics từ nhãn của Kubernetes.
+- `kubectl top pods` or `kubectl top nodes` reporting the metrics API is unavailable **does not mean the Deployment is broken**.
+- An HPA object can exist in the API without being able to compute replicas if metrics are missing.
+- For percentage-based CPU utilization, relevant containers must declare `resources.requests.cpu`; the request acts as the denominator converting usage into utilization.
+- For memory utilization, the same rule applies to `resources.requests.memory`.
+- Custom/external metric HPAs require corresponding API adapters/providers; metrics cannot be derived purely from Kubernetes labels.
 
-Đừng cài Metrics Server bằng nguồn YAML không kiểm chứng hoặc vô hiệu hóa xác thực TLS chỉ để đạt một demo. Phần lab manual scaling bên dưới chạy được **không cần HPA**; lab HPA là phần mở rộng có điều kiện.
+Never install Metrics Server from unvetted YAML or disable TLS verification just for a demo. The manual scaling lab below runs **without needing HPA**; the HPA lab is a conditional extension.
 
-### 4.2. Tính số replica mong muốn thế nào?
+### 4.2. How Are Desired Replicas Calculated?
 
-Với một metric thích hợp, mô hình đơn giản thường là:
+For a suitable metric, the simplified model is:
 
 \[
 \text{desiredReplicas} = \left\lceil \text{currentReplicas} \times
 \frac{\text{currentMetricValue}}{\text{desiredMetricValue}} \right\rceil
 \]
 
-Ví dụ: hiện có **3 replica**, average CPU utilization là **90%** của request, target của HPA là **60%**. Giá trị sơ bộ:
+Example: currently **3 replicas**, average CPU utilization is **90%** of request, and HPA target is **60%**. Initial estimate:
 
 \[
 \left\lceil 3 \times \frac{90}{60} \right\rceil = 5
 \]
 
-Nếu cấu hình `maxReplicas=4`, HPA phải giới hạn mục tiêu **không vượt quá 4** theo cấu hình. Dù tính ra 4, scheduler vẫn có thể không tìm được node để chạy đủ bốn Pod.
+If `maxReplicas=4` is set, HPA caps the target **at no more than 4** per configuration. Even at 4, the scheduler still might lack nodes to run all four Pods.
 
-Đây là công thức khái quát để hiểu cơ chế. HPA thực tế còn xét tolerance, Pod mới/chưa Ready, metrics bị thiếu, giới hạn thay đổi, stabilization window và những quy tắc khác của controller. Với **nhiều metric**, HPA tính mục tiêu từ từng metric rồi thường chọn kết quả lớn nhất có thể dùng theo quy tắc của thuật toán. Không dựa vào phép chia đơn giản để cam kết số replica tại một thời điểm.
+This simplified formula explains the core idea. Real HPA logic also considers tolerance, new/unready Pods, missing metrics, rate limits, stabilization windows, and other controller rules. With **multiple metrics**, HPA computes a target per metric and generally selects the largest usable result per its algorithm. Never use simple division alone to assert an exact replica count at a given instant.
 
-### 4.3. `minReplicas`, `maxReplicas` và behavior
+### 4.3. `minReplicas`, `maxReplicas`, and `behavior`
 
-| Trường | Vai trò | Sai lầm thường gặp |
+| Field | Role | Common mistakes |
 | --- | --- | --- |
-| `spec.minReplicas` | Giới hạn số replica tối thiểu của HPA | Đặt quá thấp làm giảm headroom khi có spike |
-| `spec.maxReplicas` | Giới hạn số replica tối đa mà HPA có thể yêu cầu | Đặt quá cao khi cluster không có capacity hoặc quota |
-| `spec.metrics` | Chỉ số mục tiêu, loại resource/pod/object/external | Dùng CPU utilization nhưng thiếu CPU requests |
-| `spec.behavior.scaleUp` | Chính sách và cửa sổ ổn định khi tăng replica | Scale quá nhanh gây pull image/connection storm |
-| `spec.behavior.scaleDown` | Chính sách và cửa sổ ổn định khi giảm replica | Giảm quá nhanh làm mất capacity khi tải dao động |
-| `status.conditions` | HPA có thể đọc metrics và scale, hoặc đang bị giới hạn? | Chỉ nhìn `TARGETS` mà không đọc reason/events |
+| `spec.minReplicas` | Minimum replica floor for HPA | Setting too low reduces headroom for spikes |
+| `spec.maxReplicas` | Maximum replica ceiling HPA may request | Setting too high when cluster lacks capacity or quota |
+| `spec.metrics` | Target metrics (resource/pod/object/external) | Using CPU utilization without CPU requests |
+| `spec.behavior.scaleUp` | Policies and stabilization window for scaling up | Scaling too aggressively causes image-pull/connection storms |
+| `spec.behavior.scaleDown` | Policies and stabilization window for scaling down | Scaling down too quickly drops capacity during bursty load |
+| `status.conditions` | Can HPA read metrics and scale, or is it capped? | Looking only at `TARGETS` without reading reasons/events |
 
-Không mặc định HPA scale ngay khi người dùng thay `minReplicas`: có độ trễ controller, metrics và tình trạng workload. Hãy kiểm tra kết quả thực tế qua `kubectl describe hpa`, Deployment/Pod status và hệ thống metrics.
+Do not assume HPA scales immediately upon changing `minReplicas`: controller intervals, metric lag, and workload state introduce delay. Verify actual outcomes with `kubectl describe hpa`, Deployment/Pod status, and metrics systems.
 
-### 4.4. Một HPA có thể điều khiển workload qua `/scale`
+### 4.4. Controlling a Workload via `/scale` with an HPA
 
-Ví dụ HPA v2:
+Example HPA v2:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -217,110 +217,110 @@ spec:
       stabilizationWindowSeconds: 120
 ```
 
-Cấu hình này khai báo HPA cho Deployment `web`, tối thiểu hai và tối đa năm replica, dựa trên average CPU utilization target 60%. Cửa sổ ổn định scale down 120 giây nhằm giảm dao động trong demo; thời gian thực tế còn phụ thuộc chính sách controller/cluster.
+This declares an HPA targeting Deployment `web`, between two and five replicas, aiming for 60% average CPU utilization. The 120-second scale-down stabilization window dampens flapping in the demo; real timings depend on controller/cluster settings.
 
-**Chỉ có một nguồn autoscale replicas theo chủ đích:** Đừng tạo hai HPA cùng nhắm đến một Deployment rồi mong HPA “tự phối hợp” với nhau. Nếu dùng KEDA hoặc công cụ tạo/quản lý HPA khác, cần xác định controller nào sở hữu đối tượng HPA và cơ chế metric để tránh tạo cấu hình tranh chấp.
+**Have only one intentional autoscaler for replicas:** never point two HPAs at the same Deployment expecting them to "coordinate." When using KEDA or another HPA-generating tool, clarify which controller owns the HPA object and metric pipeline to avoid competing configs.
 
-## 5. Các kiểu xung đột khi có nhiều tác nhân cùng sửa replicas
+## 5. Types of Conflicts When Multiple Actors Edit Replicas
 
-### 5.1. Manual `kubectl scale` và HPA
+### 5.1. Manual `kubectl scale` vs. HPA
 
-Tình huống thường gặp:
+Common scenario:
 
-1. HPA đọc metrics và tính số replica nên là **2**.
-2. Người vận hành tăng thủ công `Deployment.spec.replicas` lên **5** để xử lý sự cố.
-3. HPA reconcile tiếp theo và có thể đặt lại replicas về **2** dựa trên target/metrics/behavior.
-4. Người vận hành tiếp tục scale thủ công lên 5, tạo vòng thay đổi ngược chiều.
+1. HPA reads metrics and calculates replicas should be **2**.
+2. An operator manually scales `Deployment.spec.replicas` to **5** during an incident.
+3. HPA reconciles on its next tick and resets replicas to **2** based on target/metrics/behavior.
+4. The operator runs manual scale to 5 again, causing oscillation.
 
-Hai thao tác có thể đều hợp lệ về mặt API. Đây là **xung đột ý định điều khiển**, không nhất thiết có HTTP `409 Conflict`. Giá trị replicas dao động dù không xuất hiện lỗi API.
+Both operations are API-valid. This is **control-intent contention**, not necessarily an HTTP `409 Conflict`. Replicas oscillate without any API error.
 
-Cách phù hợp là sửa **chính sách HPA** đã được phê duyệt, ví dụ điều chỉnh `minReplicas` cho giai đoạn chịu tải; hoặc thực hiện quy trình **chuyển giao từ auto sang manual** có thời hạn, thay vì liên tục chạy scale.
+The clean fix is updating the approved **HPA policy**—for example raising `minReplicas` during the load event—or following a time-bounded **auto-to-manual handover** procedure instead of repeatedly running `scale`.
 
-### 5.2. GitOps/Helm và HPA cùng ghi `spec.replicas`
+### 5.2. GitOps/Helm and HPA Both Writing `spec.replicas`
 
-Một manifest khai báo:
+A manifest declares:
 
 ```yaml
 spec:
   replicas: 2
 ```
 
-Nếu một công cụ GitOps liên tục đưa giá trị này về cluster, trong khi HPA đang điều khiển `/scale`, hai bên có thể “giằng co” số replica. Những hệ thống áp dụng thay đổi bằng các chiến lược khác nhau (client-side apply, server-side apply, patch, Helm upgrade) sẽ có chi tiết ownership/merge khác nhau, nhưng vấn đề cốt lõi vẫn là **hai writer với hai nguồn sự thật**.
+If a GitOps tool continuously enforces that value on the cluster while HPA drives `/scale`, the two systems fight over the replica count. Different apply modes (client-side apply, server-side apply, patch, Helm upgrade) differ in field ownership/merge details, yet the core issue remains **two writers with two sources of truth**.
 
-Khuyến nghị cho workload được HPA quản lý:
+Recommendations for HPA-managed workloads:
 
-- Xác định **HPA là nguồn điều khiển số replica động** và quản lý `minReplicas`/`maxReplicas`/metrics/behavior ở repository chính thức.
-- Cấu hình Helm/GitOps không liên tục ép `spec.replicas` về một con số tĩnh. Với manifest declarative, thường **bỏ `spec.replicas` khi HPA sở hữu số lượng**, theo cách phù hợp công cụ quản lý field.
-- Lên kế hoạch chuyển đổi: **xóa field `replicas` khỏi manifest của Deployment đã có thể gây thay đổi số replica một lần** tùy phương thức apply/ownership/defaulting. Kiểm tra diff và áp dụng trong quy trình kiểm soát trước khi gỡ field.
-- Dùng `managedFields`, audit log và lịch sử sync để xác định writer thực tế, không chỉ tin vào tên annotation `managed-by`.
+- Designate **HPA as the dynamic replica controller** and manage `minReplicas`/`maxReplicas`/metrics/behavior in your authoritative repo.
+- Configure Helm/GitOps not to force `spec.replicas` to a static number. In declarative manifests, typically **omit `spec.replicas` when HPA owns replica counts**, matching your field-management workflow.
+- Plan transitions carefully: **removing `replicas` from an existing Deployment manifest can trigger a one-time replica change** depending on apply mode, field ownership, and defaulting. Review diffs and apply in a controlled window before dropping the field.
+- Use `managedFields`, audit logs, and sync history to identify actual writers rather than trusting `managed-by` labels alone.
 
-Không dùng thay đổi trực tiếp trên cluster để “thắng” GitOps nếu GitOps là source of truth, vì hệ thống sẽ đồng bộ lại.
+Never try to "beat" GitOps with direct cluster edits when GitOps is the source of truth, because the controller will resync.
 
-### 5.3. Scale trực tiếp ReplicaSet con
+### 5.3. Directly Scaling a Child ReplicaSet
 
-Khi người dùng tăng `ReplicaSet.spec.replicas` từ 2 lên 6 nhưng Deployment vẫn mong 2, Deployment controller có thể trả ReplicaSet về 2. Điều này không giống HPA: **Deployment vốn đã là chủ sở hữu vòng đời ReplicaSet**.
+If someone scales `ReplicaSet.spec.replicas` from 2 to 6 while the Deployment wants 2, the Deployment controller returns the ReplicaSet to 2. Unlike HPA, **the Deployment already owns the ReplicaSet lifecycle**.
 
-### 5.4. HPA, VPA và autoscaling node
+### 5.4. HPA, VPA, and Node Autoscaling
 
-| Bộ điều khiển | Điều chỉnh gì? | Có xung đột với manual replicas không? |
+| Controller | What does it adjust? | Conflicts with manual replicas? |
 | --- | --- | --- |
-| **HPA** | Số replica của workload qua `/scale` | Có thể tranh với `kubectl scale` hoặc GitOps ghi replicas |
-| **VPA** (nếu được cài đặt) | Đề xuất/điều chỉnh CPU/RAM requests/limits tùy mode và cấu hình | Không trực tiếp quyết định replicas, nhưng nếu cùng dùng CPU/memory metrics có thể tạo tương tác/feedback với HPA |
-| **Cluster Autoscaler / node autoscaler** | Số node hoặc capacity của node pool theo logic riêng | Không trực tiếp ghi Deployment replicas; bổ sung capacity khi Pod không schedule được |
-| **KEDA/external autoscaler** | Tạo/quản lý HPA hoặc cơ chế scale dựa vào event/external metrics tùy thiết lập | Cần tránh nhiều controller độc lập cùng sở hữu cùng target/field |
-| **Deployment controller** | Số Pod theo spec qua ReplicaSet, rolling update | Luôn reconcile ReplicaSet; không phải thuật toán tính tải kiểu HPA |
+| **HPA** | Workload replica count via `/scale` | Can contend with `kubectl scale` or GitOps writing `replicas` |
+| **VPA** (if installed) | Recommends/updates CPU/RAM requests/limits per mode and config | Does not directly set replicas, yet sharing CPU/memory metrics can create feedback loops with HPA |
+| **Cluster Autoscaler / node autoscaler** | Node count or node pool capacity per its logic | Does not directly write Deployment replicas; adds capacity when Pods are unschedulable |
+| **KEDA / external autoscaler** | Creates/manages HPAs or event-driven scaling per config | Avoid multiple independent controllers targeting the same workload/field |
+| **Deployment controller** | Pods per spec via ReplicaSets and rolling updates | Continuously reconciles ReplicaSets; not a load-based autoscaler |
 
-HPA tăng replicas không đảm bảo node mới xuất hiện. Node autoscaler cũng không đảm bảo có thêm Pod nếu HPA/Deployment chưa tăng desired replicas. Về memory/cpu, VPA thay requests có thể làm thay đổi mẫu số CPU utilization HPA — cần kiểm tra tương tác thực tế khi bật cả hai.
+HPA increasing replicas does not guarantee new nodes appear. Node autoscalers likewise do not create Pods unless HPA/Deployment raised desired replicas. For CPU/memory, VPA modifying requests alters the denominator of HPA CPU utilization—check interactions carefully if enabling both.
 
-### 5.5. Xung đột field ownership khác xung đột phiên bản
+### 5.5. Field Ownership Conflicts vs. Version Conflicts
 
-- **Stale resourceVersion/`409 Conflict`:** client ghi bản cũ so với bản đã được cập nhật; cần GET lại và tính lại thay đổi.
-- **Server-Side Apply field ownership conflict:** một manager muốn chiếm trường thuộc quyền quản lý của manager khác; cần làm rõ quyền sở hữu, không dùng `--force-conflicts` như lối tắt.
-- **Xung đột logic không có lỗi API:** HPA và GitOps liên tục ghi lần lượt 2 và 5; cả hai thao tác có thể thành công và vẫn gây nhiễu.
+- **Stale `resourceVersion` / `409 Conflict`:** client tried writing an outdated object version; GET fresh state and recompute changes.
+- **Server-Side Apply field ownership conflict:** a manager tries taking over a field owned by another manager; clarify ownership rather than blindly passing `--force-conflicts`.
+- **Logic contention with zero API errors:** HPA and GitOps alternately write 2 and 5; every request succeeds while causing churn.
 
-Dù thuộc loại nào, giải pháp bền vững là xác định **nguồn quyết định replicas** và thống nhất cơ chế áp dụng, chứ không retry vô hạn.
+In all cases, the durable fix is designating a single **replica decision source** and standardizing apply mechanics rather than retrying blindly.
 
-## 6. Quy trình lựa chọn manual scaling hay autoscaling
+## 6. Workflow for Choosing Manual Scaling vs. Autoscaling
 
-### 6.1. Khi nào manual scaling hợp lý?
+### 6.1. When Does Manual Scaling Make Sense?
 
-Manual scaling phù hợp khi:
+Manual scaling fits when:
 
-- Cluster lab hoặc workload chưa có Metrics API/autoscaler.
-- Đã biết trước nhu cầu có thời điểm: kiểm thử tải, chuẩn bị sự kiện, diễn tập capacity.
-- Cần một biện pháp khẩn cấp **đã được phê duyệt** trong quy trình incident, với thời hạn và người chịu trách nhiệm đưa hệ thống về điều khiển chuẩn.
-- Cần tách tác động của probe/scheduling/Pod creation trong một bài kiểm thử kỹ thuật.
+- Running a lab cluster or workload without Metrics API/autoscalers.
+- Handling predictable, scheduled demand: load tests, planned events, capacity drills.
+- Applying an **approved emergency measure** during an incident, with a defined expiry and owner to restore standard control.
+- Isolating probe/scheduling/Pod-creation behavior during a technical test.
 
-Trong production có HPA, cân nhắc điều chỉnh HPA policy trước khi scale thủ công. Một cú scale không đổi ngay điều kiện readiness, không khắc phục lỗi image và không giải quyết thiếu capacity node.
+In production with HPA, consider adjusting the HPA policy before manual scaling. A manual scale does not fix readiness conditions, broken images, or missing node capacity.
 
-### 6.2. Chuyển từ manual sang HPA
+### 6.2. Transitioning from Manual to HPA
 
-Quy trình khuyến nghị:
+Recommended procedure:
 
-1. **Xác nhận nguồn sự thật:** ai đang cập nhật `spec.replicas`, công cụ GitOps nào quản lý Deployment, có HPA/KEDA nào cùng target không?
-2. **Chuẩn hóa đo lường:** Metrics API hoạt động; workloads có CPU/memory requests phù hợp; target phản ánh SLO và dữ liệu tải thực.
-3. **Thiết kế giới hạn:** `minReplicas` đủ cho tính sẵn sàng, `maxReplicas` phù hợp quota/capacity, behavior và stabilization window tránh dao động.
-4. **Thống nhất field ownership:** cập nhật manifest GitOps/Helm không ép replicas tĩnh, kiểm tra diff của việc gỡ field trước khi apply.
-5. **Bật HPA có kiểm soát:** tạo HPA duy nhất cho target, theo dõi `AbleToScale`, `ScalingActive`, `ScalingLimited` và Deployment/Pod readiness.
-6. **Quan sát và hiệu chỉnh:** đo response time, CPU, Pending, thời gian scale, lỗi 5xx và tổng chi phí; điều chỉnh policy qua source of truth.
+1. **Identify the source of truth:** who updates `spec.replicas`, which GitOps tool manages the Deployment, and whether any HPA/KEDA already targets it.
+2. **Standardize telemetry:** verify Metrics API works, workloads define proper CPU/memory requests, and targets match SLOs and real load data.
+3. **Design bounds:** `minReplicas` high enough for availability, `maxReplicas` within quotas/capacity, plus behavior and stabilization windows to curb oscillation.
+4. **Align field ownership:** update GitOps/Helm manifests to stop forcing static replicas, inspecting diffs before applying field removal.
+5. **Enable HPA cleanly:** create a single HPA for the target and monitor `AbleToScale`, `ScalingActive`, `ScalingLimited`, and Deployment/Pod readiness.
+6. **Observe and tune:** track response times, CPU, Pending Pods, scale lag, 5xx errors, and total cost; adjust policies via the source of truth.
 
-Không diễn giải `HPA TARGETS=unknown` là yêu cầu tiếp tục scale thủ công; cần điều tra metrics/requests/adapter.
+Never interpret `HPA TARGETS=unknown` as a reason to keep manually scaling indefinitely; investigate metrics, requests, and adapters.
 
-### 6.3. Tạm chuyển từ HPA sang manual trong incident
+### 6.3. Temporary Handover from HPA to Manual During an Incident
 
-Một runbook có kiểm soát nên nêu rõ:
+A controlled runbook should specify:
 
-- Tình huống kích hoạt, người phê duyệt, thời gian hiệu lực và ngưỡng kết thúc.
-- Giá trị replica mong muốn và dữ liệu chứng minh cluster có đủ CPU/RAM, quota, storage và network.
-- Cách **đưa việc điều khiển replicas về một nguồn duy nhất**: ví dụ cập nhật tạm `minReplicas` và `maxReplicas` của HPA về cùng một giá trị nếu chính sách cho phép; hoặc tạm dừng/gỡ HPA theo quy trình được quản lý tập trung.
-- Cách ngăn GitOps tiếp tục ghi đè: thay đổi source of truth hoặc cơ chế tạm dừng có giám sát được hỗ trợ, không sửa live mà bỏ qua repository.
-- Kiểm tra Pod readiness/latency/errors sau thay đổi và kế hoạch khôi phục HPA policy ban đầu.
+- Trigger conditions, approver, expiry window, and exit criteria.
+- Target replica count and proof the cluster has sufficient CPU/RAM, quotas, storage, and network headroom.
+- How to **consolidate replica control to one source**: e.g., temporarily setting HPA `minReplicas` and `maxReplicas` to the same value if policy allows, or pausing/removing HPA through centrally managed tooling.
+- How to prevent GitOps from overwriting the change: update the source of truth or use a supervised pause feature instead of live edits ignored by Git.
+- Post-change verification of Pod readiness/latency/errors and a plan to restore normal HPA policy.
 
-**Thận trọng:** Xóa HPA khỏi production có thể làm mất tự động điều chỉnh khi lưu lượng thay đổi; việc bật lại HPA với mục tiêu cũ có thể gây scale nhanh. Không coi xóa HPA là bước xử lý mặc định. Khi cần “khóa” số replica tạm thời, điều chỉnh `minReplicas=maxReplicas` qua quy trình/phê duyệt phù hợp có thể dễ kiểm soát hơn, nhưng vẫn phải giám sát năng lực phục vụ và rollback.
+**Caution:** deleting an HPA in production removes automated load response when traffic shifts, and recreating it later with old targets may cause sudden scaling swings. Do not treat deleting HPA as the default move. When temporarily "pinning" replicas, setting `minReplicas=maxReplicas` via approved process is often safer to control, while still monitoring capacity and rollback readiness.
 
-### 6.4. Quyền RBAC với scaling
+### 6.4. RBAC Permissions for Scaling
 
-Người vận hành có quyền xem Deployment chưa chắc có quyền scale. Với workloads namespaced, truy vấn:
+An operator allowed to view Deployments may not have permission to scale them. For namespaced workloads, query:
 
 ```bash
 kubectl -n scale-lab auth can-i get deployments
@@ -330,13 +330,13 @@ kubectl -n scale-lab auth can-i get horizontalpodautoscalers
 kubectl -n scale-lab auth can-i update horizontalpodautoscalers
 ```
 
-`deployments/scale` là subresource có thể cấp quyền riêng. Một role chỉ được cập nhật `deployments/scale` không nhất thiết được sửa image hoặc tạo RoleBinding; ngược lại, quyền rộng trên Deployment có thể tác động nhiều trường hơn việc chỉ scale. Việc vận hành HPA yêu cầu cả quyền và năng lực của các controller hệ thống; đừng tự cấp quyền cluster-admin cho tài khoản người dùng chỉ để chạy thử scaling.
+`deployments/scale` is a subresource that can be granted separately. A role permitted only to update `deployments/scale` cannot necessarily modify images or create RoleBindings; conversely, broad Deployment permissions affect far more than replica counts. Operating HPA also requires system controller permissions and capacity; never grant `cluster-admin` to user accounts just to test scaling.
 
-## 7. Lab A: mở rộng thủ công trên Deployment thử nghiệm
+## 7. Lab A: Manual Scaling on a Test Deployment
 
-Bài thực hành hoạt động **không cần Metrics Server**. Giả định có cluster lab với context `kind-lab-k8s`, Docker/kind hoặc cluster tương đương, quyền tạo Namespace/Deployment và tải được image Nginx. **Thay context bằng tên cluster lab thực tế**, không sao chép lệnh vào production.
+This exercise works **without Metrics Server**. Assume a lab cluster with context `kind-lab-k8s`, Docker/kind or equivalent, permissions to create Namespaces/Deployments, and ability to pull Nginx images. **Replace the context with your actual lab cluster context**; never copy commands to production.
 
-### 7.1. Xác minh context và tạo namespace
+### 7.1. Verify context and create namespace
 
 ```bash
 kubectl config current-context
@@ -345,11 +345,11 @@ kubectl --context=kind-lab-k8s cluster-info
 kubectl --context=kind-lab-k8s create namespace scale-lab
 ```
 
-Nếu namespace `scale-lab` đã tồn tại, kiểm tra nguồn sở hữu và tài nguyên bên trong; không ghi đè namespace đang được dùng cho mục đích khác.
+If `scale-lab` already exists, verify ownership and contents; never overwrite a namespace used for other purposes.
 
-### 7.2. Tạo Deployment có requests và readiness
+### 7.2. Create a Deployment with requests and readiness
 
-Lưu tệp `manual-scale-lab.yaml`:
+Save `manual-scale-lab.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -391,9 +391,9 @@ spec:
             failureThreshold: 3
 ```
 
-Ở đây CPU request 100m tương đương 0,1 vCPU và giúp scheduler xét tài nguyên, đồng thời làm mẫu số khi sử dụng HPA CPU utilization. Memory request 64Mi tương đương 64 mebibytes. Một node phải còn đủ allocatable cho các Pod mới; nếu không, Pod sẽ `Pending` dù Deployment đã có desired replicas mới.
+Here, a `100m` CPU request equals 0.1 vCPU and guides scheduler placement while serving as the denominator for HPA CPU utilization. A `64Mi` memory request equals 64 mebibytes. Nodes must have sufficient allocatable capacity for new Pods; otherwise Pods stay `Pending` even though the Deployment has higher desired replicas.
 
-Xác minh rồi tạo tài nguyên:
+Validate and create resources:
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server -f manual-scale-lab.yaml
@@ -403,17 +403,17 @@ kubectl --context=kind-lab-k8s -n scale-lab get deployment web -o wide
 kubectl --context=kind-lab-k8s -n scale-lab get pods -l app=web -o wide
 ```
 
-Lệnh server-side dry-run chỉ kiểm tra bằng API server và admission, không xác minh image có thể pull hoặc Pod Ready. Namespace `scale-lab` phải được tạo trước; nếu chưa có, dry-run Deployment sẽ thất bại vì namespace chưa tồn tại.
+Server-side dry-run validates via API server and admission without verifying image pulls or Pod readiness. Namespace `scale-lab` must exist first; otherwise Deployment dry-run fails because the namespace is missing.
 
-### 7.3. Scale từ 2 lên 3 với điều kiện
+### 7.3. Conditional scale from 2 to 3
 
-Trước khi thao tác, đọc số replica hiện tại:
+Before changing, read current replicas:
 
 ```bash
 kubectl --context=kind-lab-k8s -n scale-lab get deployment web -o yaml
 ```
 
-Nếu `spec.replicas` đang là 2, chạy:
+If `spec.replicas` is 2, run:
 
 ```bash
 kubectl --context=kind-lab-k8s -n scale-lab \
@@ -424,13 +424,13 @@ kubectl --context=kind-lab-k8s -n scale-lab \
   get deployment,replicasets,pods -l app=web -o wide
 ```
 
-Mong đợi Deployment `DESIRED` là 3, ba Pod `Ready` khi cluster có đủ capacity. Nếu Pod thứ ba không Ready, dùng `describe pod`, Events và resource requests để xác định vấn đề. Đừng chỉ tăng replicas liên tục nếu Pod bị Pending vì thiếu CPU.
+Expect Deployment `DESIRED` at 3 and three `Ready` Pods if the cluster has capacity. If the third Pod is not Ready, use `describe pod`, Events, and resource requests to diagnose. Never keep scaling higher if Pods are Pending due to missing CPU.
 
-Quan sát `Deployment.metadata.generation` có thể tăng khi `spec.replicas` thay đổi; `observedGeneration` có thể theo sau bất đồng bộ. `resourceVersion` có thể tăng thêm khi controller ghi status mà không làm generation tăng.
+Notice `Deployment.metadata.generation` increments when `spec.replicas` changes; `observedGeneration` follows asynchronously. `resourceVersion` increments whenever the controller updates status without incrementing `generation`.
 
-### 7.4. Scale xuống có kế hoạch
+### 7.4. Planned scale-down
 
-Nếu cluster lab ổn định và không có HPA điều khiển target, giảm từ 3 về 2:
+Assuming a stable lab cluster with no HPA controlling the target, scale back from 3 to 2:
 
 ```bash
 kubectl --context=kind-lab-k8s -n scale-lab \
@@ -441,20 +441,20 @@ kubectl --context=kind-lab-k8s -n scale-lab \
   get pods -l app=web -o wide
 ```
 
-Quan sát một Pod được chọn chấm dứt và cuối cùng Deployment hội tụ về hai replica. Với ứng dụng nhận traffic thật, cần readiness/termination thích hợp và theo dõi lỗi; scale xuống không có nghĩa request đang xử lý luôn được hoàn tất.
+Watch one Pod get selected for termination and the Deployment converge back to two replicas. For apps receiving real traffic, configure readiness/termination properly and monitor errors; scaling down does not guarantee in-flight requests always complete.
 
-### 7.5. Nếu thao tác bị từ chối
+### 7.5. If the operation is rejected
 
-- `Forbidden`: dùng `kubectl auth can-i update deployments/scale -n scale-lab`, kiểm tra RBAC.
-- `--current-replicas` không khớp: GET lại Deployment, xác định người/controller vừa sửa replicas.
-- `resourceVersion` conflict: đọc lại đối tượng, tính lại ý định thay đổi; không retry mù quáng.
-- Desired đã thành 3 nhưng Ready vẫn 2: kiểm tra Pod Pending, node pressure, image pull và probe; đây là **vấn đề hội tụ**, không nhất thiết là xung đột HPA.
+- `Forbidden`: check `kubectl auth can-i update deployments/scale -n scale-lab` and review RBAC.
+- `--current-replicas` mismatch: GET the Deployment again to identify who/which controller changed replicas.
+- `resourceVersion` conflict: re-read the object and recompute intent; never retry blindly.
+- Desired reached 3 yet Ready stays 2: inspect Pod Pending, node pressure, image pulls, and probes; this is a **convergence issue**, not necessarily an HPA conflict.
 
-## 8. Lab B (tùy chọn): quan sát HPA điều khiển số replica
+## 8. Lab B (Optional): Observing HPA Control Replicas
 
-Chỉ thực hiện phần này nếu cluster hỗ trợ `autoscaling/v2` và có Metrics API CPU hoạt động. Việc **tạo HPA** có thể làm số replica thay đổi; thực hiện trên namespace lab đã kiểm tra. Nếu cluster kind không cài Metrics Server, có thể **đọc cấu hình để học** và bỏ qua thao tác apply HPA; không cần cài thêm addon để hoàn thành mục tiêu chính.
+Run this section only if your cluster supports `autoscaling/v2` and has a working CPU Metrics API. **Creating an HPA** changes replica counts; execute only in a verified lab namespace. If your kind cluster lacks Metrics Server, **read the configuration to learn** and skip applying the HPA; you do not need extra addons to meet the core lesson objectives.
 
-### 8.1. Kiểm tra điều kiện tiền đề
+### 8.1. Check prerequisites
 
 ```bash
 kubectl --context=kind-lab-k8s get apiservice v1beta1.metrics.k8s.io
@@ -462,11 +462,11 @@ kubectl --context=kind-lab-k8s -n scale-lab top pods
 kubectl --context=kind-lab-k8s -n scale-lab get deployment web -o yaml
 ```
 
-Nếu `kubectl top` không trả dữ liệu hoặc APIService không tồn tại/không sẵn sàng, hãy dừng lab HPA CPU ở đây. Chỉ vì Metrics API chưa sẵn sàng **không có nghĩa** Deployment lab không hoạt động.
+If `kubectl top` returns no data or the APIService is missing/unavailable, stop the CPU HPA lab here. Missing Metrics API **does not mean** the Deployment lab failed.
 
-### 8.2. Lưu HPA manifest
+### 8.2. Save the HPA manifest
 
-Lưu tệp `web-hpa-lab.yaml` với nội dung HPA v2 ở mục 4.4. Trong ví dụ cụ thể này, Deployment `web` đã có `resources.requests.cpu` nên HPA có cơ sở tính CPU utilization khi metrics có sẵn.
+Save `web-hpa-lab.yaml` using the HPA v2 manifest from Section 4.4. In this example, Deployment `web` already declares `resources.requests.cpu`, giving HPA a denominator to compute CPU utilization when metrics arrive.
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server -f web-hpa-lab.yaml
@@ -475,13 +475,13 @@ kubectl --context=kind-lab-k8s -n scale-lab get hpa web-hpa
 kubectl --context=kind-lab-k8s -n scale-lab describe hpa web-hpa
 ```
 
-Hãy chú ý `TARGETS`, `MINPODS`, `MAXPODS`, `REPLICAS`, `Conditions` và Events. HPA có thể đợi đủ metrics trong vài chu kỳ trước khi điều chỉnh; không đặt kỳ vọng “sau đúng 15 giây sẽ scale lên”.
+Inspect `TARGETS`, `MINPODS`, `MAXPODS`, `REPLICAS`, `Conditions`, and Events. HPA may wait for metrics across several cycles before scaling; never expect "it will scale up after exactly 15 seconds."
 
-Nếu HPA có `TARGETS: <unknown>/60%`, kiểm tra Metrics API, CPU requests, lỗi adapter và thông báo tại `describe hpa` trước khi kết luận HPA bị lỗi logic.
+If HPA displays `TARGETS: <unknown>/60%`, check the Metrics API, CPU requests, adapter errors, and messages in `describe hpa` before blaming HPA logic.
 
-### 8.3. Quan sát tương tác khi sửa replicas thủ công
+### 8.3. Observe interaction when manually editing replicas
 
-Chỉ khi HPA đã có metrics và active, trong cluster lab:
+Only once HPA has metrics and is active in the lab cluster:
 
 ```bash
 kubectl --context=kind-lab-k8s -n scale-lab scale deployment/web --replicas=4
@@ -490,19 +490,19 @@ kubectl --context=kind-lab-k8s -n scale-lab get deployment web -o wide
 kubectl --context=kind-lab-k8s -n scale-lab describe hpa web-hpa
 ```
 
-Đợi qua một số chu kỳ reconcile rồi kiểm tra lại. Nếu HPA tính mục tiêu khác 4, nó **có thể thay đổi replicas** theo metrics và chính sách stabilization/behavior; không có bảo đảm kết quả cuối cùng là 2 hay một số cố định, bởi nó phụ thuộc CPU tải thực, min/max và thuật toán.
+Wait across several reconciliation cycles and recheck. If HPA calculates a target different from 4, it **may adjust replicas** based on metrics and stabilization/behavior policies; there is no guarantee the final count is 2 or any fixed number, since it depends on actual CPU load, min/max, and the algorithm.
 
-**Phân biệt điều đang quan sát:** scale thủ công là một sự kiện ghi `/scale`; HPA reconcile là một sự kiện ghi khác. Không có HTTP conflict vẫn có thể tồn tại tranh chấp về **ý định điều khiển**. Để khắc phục trong hệ thống thực, quản lý HPA và Deployment manifest tại source of truth như mục 6.
+**Distinguish what you observe:** manual scaling is one write event to `/scale`; HPA reconciliation is another write event. Without an HTTP conflict, **control-intent contention** still exists. In real systems, manage HPA and Deployment manifests cleanly at the source of truth as outlined in Section 6.
 
-### 8.4. Tệp Deployment có `replicas: 2` được áp dụng lại sẽ ra sao?
+### 8.4. What happens if a Deployment file with `replicas: 2` is reapplied?
 
-Tệp `manual-scale-lab.yaml` cố tình có `spec.replicas: 2` để minh họa manual scaling. Khi HPA đã active, **không tiếp tục apply tệp này theo chu kỳ** rồi kỳ vọng HPA sở hữu replicas ổn định. Tùy phương thức apply và managedFields, có thể phát sinh thay đổi mong muốn về 2 hoặc xung đột quyền quản lý trường.
+`manual-scale-lab.yaml` intentionally sets `spec.replicas: 2` to demonstrate manual scaling. Once HPA is active, **do not keep reapplying this file periodically** expecting HPA to cleanly own replicas. Depending on apply mode and `managedFields`, you may force desired replicas back to 2 or trigger field-ownership conflicts.
 
-Trong GitOps thực tế, chuẩn hóa manifest theo một chủ sở hữu cho `replicas`, đánh giá tác động của việc bỏ field và giám sát lần chuyển đổi đầu tiên. Bài lab không triển khai pipeline GitOps nên chỉ giải thích cơ chế, không giả lập một controller GitOps bằng vòng lặp lệnh.
+In real GitOps, standardize manifests on a single owner for `replicas`, assess the impact of omitting the field, and monitor the initial transition. Because this lab does not deploy a GitOps pipeline, it explains the mechanism rather than simulating a GitOps controller with a command loop.
 
-### 8.5. Dọn dẹp an toàn
+### 8.5. Safe cleanup
 
-Khi đã xong các lab, kiểm tra context và namespace `scale-lab` **chỉ chứa dữ liệu thử nghiệm do bạn tạo**:
+Once finished, confirm your context and that `scale-lab` **holds only test resources you created**:
 
 ```bash
 kubectl config current-context
@@ -510,29 +510,29 @@ kubectl --context=kind-lab-k8s -n scale-lab get deployment,hpa,pods
 kubectl --context=kind-lab-k8s delete namespace scale-lab
 ```
 
-Xóa namespace sẽ xóa **tất cả resource namespaced** bên trong. Nếu namespace dùng chung, đừng xóa cả namespace; chỉ xóa Deployment/HPA thử nghiệm sau khi xác minh đúng owner và yêu cầu dọn dẹp. Không xóa cluster kind của người khác chỉ vì cần kết thúc lab.
+Deleting the namespace deletes **all namespaced resources** inside it. In shared namespaces, never delete the whole namespace; delete only your test Deployment/HPA after confirming ownership and cleanup rules. Never delete someone else's kind cluster just to wrap up a lab.
 
-## 9. Chẩn đoán autoscaling không hoạt động hoặc “giành” replicas
+## 9. Diagnosing Autoscalers Not Working or "Fighting" Over Replicas
 
-| Triệu chứng | Bằng chứng kiểm tra | Giả thuyết và hành động |
+| Symptom | Verification evidence | Hypothesis and action |
 | --- | --- | --- |
-| `kubectl scale` thành công nhưng replicas quay về số cũ | `kubectl get hpa`, `describe hpa`, GitOps history, audit log | HPA/GitOps đang điều khiển replicas; thống nhất nguồn sự thật |
-| Deployment không giữ số của ReplicaSet vừa scale trực tiếp | `get deploy,rs -o yaml`, ownerReferences | Deployment controller reconcile; scale Deployment thay vì RS con |
-| HPA hiển thị `<unknown>` ở CPU TARGETS | `kubectl top pods`, `get apiservice`, `describe hpa` | Thiếu Metrics API, requests CPU hoặc lỗi thu metrics |
-| HPA `ScalingActive=False` | `status.conditions` và Events | Không tính được metric phù hợp; xem lý do cụ thể và metric adapter |
-| HPA `ScalingLimited=True` | `minReplicas`, `maxReplicas` và conditions | Thuật toán đang muốn vượt min/max hoặc bị giới hạn; cân nhắc capacity và policy |
-| HPA không scale xuống ngay dù CPU đã giảm | `behavior.scaleDown`, Events, metric history | Stabilization window/metrics và tolerance chống dao động; tránh vội cho là lỗi |
-| Desired replicas tăng nhưng Pod vẫn `Pending` | `describe pod`, node allocatable/taints/quota | Scheduler thiếu capacity, node autoscaler hoặc quota chưa đáp ứng |
-| HPA tăng replica nhưng latency vẫn cao | Request rate, concurrency, saturation, readiness, downstream | Bottleneck không nằm ở số Pod hoặc Pod mới chưa Ready |
-| Có nhiều HPA/KEDA cùng nhắm một Deployment | `get hpa -o yaml`, targetRef, ownerReferences và manager | Loại bỏ nguồn điều khiển trùng theo runbook |
-| HPA tính CPU “bất thường” sau đổi requests | `resources.requests.cpu`, VPA và CPU usage | Mẫu số CPU utilization thay đổi; phối hợp policy VPA/HPA |
-| Replica dao động mạnh sau mỗi lần sync | Audit log, GitOps sync, `managedFields` | Có nhiều writer trên `spec.replicas`; phân định ownership |
-| HPA hoặc người vận hành bị `403 Forbidden` | `kubectl auth can-i` đúng resource/subresource | Kiểm tra quyền RBAC hợp lệ, không cấp cluster-admin tùy tiện |
-| Scale down tạo 5xx trong lúc Pod kết thúc | Readiness, EndpointSlice, preStop, grace period, load balancer | Điều chỉnh graceful shutdown, readiness và strategy theo quan sát |
+| `kubectl scale` succeeds yet replicas snap back | `kubectl get hpa`, `describe hpa`, GitOps history, audit logs | HPA/GitOps drives replicas; unify source of truth |
+| Deployment ignores direct scale on child ReplicaSet | `get deploy,rs -o yaml`, `ownerReferences` | Deployment controller reconciles; scale Deployment rather than child RS |
+| HPA shows `<unknown>` in CPU TARGETS | `kubectl top pods`, `get apiservice`, `describe hpa` | Missing Metrics API, CPU requests, or metric collection errors |
+| HPA `ScalingActive=False` | `status.conditions` and Events | Unable to compute valid metric; check specific reason and metric adapter |
+| HPA `ScalingLimited=True` | `minReplicas`, `maxReplicas`, and conditions | Algorithm wants beyond min/max or is constrained; review capacity and policy |
+| HPA does not scale down right after CPU drops | `behavior.scaleDown`, Events, metric history | Stabilization window and tolerance prevent flapping; don't prematurely call it a bug |
+| Desired replicas rise yet Pods stay `Pending` | `describe pod`, node allocatable/taints/quota | Scheduler lacks capacity, node autoscaler or quota not met |
+| HPA adds replicas yet latency stays high | Request rate, concurrency, saturation, readiness, downstream | Bottleneck isn't Pod count or new Pods aren't Ready |
+| Multiple HPAs/KEDAs target one Deployment | `get hpa -o yaml`, `targetRef`, `ownerReferences`, managers | Remove duplicate control source per runbook |
+| HPA CPU math shifts sharply after request edits | `resources.requests.cpu`, VPA, and CPU usage | CPU utilization denominator changed; coordinate VPA/HPA policies |
+| Replicas oscillate sharply after every sync | Audit logs, GitOps sync, `managedFields` | Multiple writers on `spec.replicas`; enforce clear ownership |
+| HPA or operator gets `403 Forbidden` | `kubectl auth can-i` on exact resource/subresource | Verify legitimate RBAC permissions; avoid granting cluster-admin |
+| Scale-down causes 5xx while Pods terminate | Readiness, EndpointSlices, `preStop`, grace period, LB | Tune graceful shutdown, readiness, and strategy from observations |
 
-### 9.1. Chuỗi kiểm tra khi HPA không điều chỉnh replicas
+### 9.1. Inspection Sequence When HPA Does Not Adjust Replicas
 
-Dùng đúng context/namespace, thay tên theo workload thực tế:
+Use the right context/namespace and substitute actual workload names:
 
 ```bash
 kubectl -n scale-lab get hpa
@@ -543,94 +543,94 @@ kubectl -n scale-lab top pods
 kubectl -n scale-lab get events --sort-by=.metadata.creationTimestamp
 ```
 
-Sau đó đặt câu hỏi theo thứ tự:
+Then ask in order:
 
-1. Có HPA nào tham chiếu đúng `scaleTargetRef` tới Deployment đang xét không?
-2. HPA có lấy được metrics hay bị `unknown` / `ScalingActive=False`?
-3. CPU/memory requests và cấu hình metric target có hợp lệ không?
-4. HPA đang bị min/max hoặc behavior giữ lại không?
-5. Replica đã được HPA tăng nhưng scheduler/kubelet chưa tạo đủ Pod Ready không?
-6. Audit log/GitOps sync có cho thấy tác nhân khác ghi lại `replicas` sau HPA không?
+1. Does an HPA reference the exact `scaleTargetRef` for this Deployment?
+2. Is the HPA fetching metrics, or showing `unknown` / `ScalingActive=False`?
+3. Are CPU/memory requests and metric target definitions valid?
+4. Is the HPA capped by `minReplicas`/`maxReplicas` or `behavior`?
+5. Did HPA raise replicas while scheduler/kubelet failed to bring Pods Ready?
+6. Do audit logs/GitOps syncs show another actor overwriting `replicas` after HPA?
 
-Đừng khắc phục bằng cách xóa Pod ngẫu nhiên. Nếu nguồn vấn đề là metrics hoặc field ownership, ReplicaSet sẽ tiếp tục reconcile theo giá trị sai và vấn đề vẫn lặp lại.
+Never respond by randomly deleting Pods. If the issue is missing metrics or field ownership, the ReplicaSet will keep reconciling to the wrong target and the problem will recur.
 
-## 10. Thiết kế autoscaling phù hợp với vận hành an toàn
+## 10. Designing Autoscaling for Safe Operations
 
 ### 10.1. Capacity planning
 
-HPA scale **số Pod**, không trực tiếp làm node có thêm CPU/RAM. Trước khi chọn `maxReplicas`, tính xấp xỉ nhu cầu:
+HPA scales **Pod counts**, not node CPU/RAM directly. Before choosing `maxReplicas`, estimate demand:
 
 ```text
-CPU requested at max = maxReplicas × CPU request mỗi Pod
-Memory requested at max = maxReplicas × Memory request mỗi Pod
+CPU requested at max    = maxReplicas × CPU request per Pod
+Memory requested at max = maxReplicas × Memory request per Pod
 ```
 
-Nếu Deployment có mỗi Pod request `100m CPU` và `64Mi memory`, `maxReplicas=5` tương ứng ít nhất **500m CPU** và **320Mi memory** requests riêng cho năm Pod ứng dụng (chưa tính kube-system, overhead, daemonset, surge của rolling update và Pod sidecar nếu có). Để hạ tầng chịu được sự cố node hoặc rolling update, thường phải dự trữ thêm capacity ngoài con số tối thiểu này.
+If each Pod in a Deployment requests `100m CPU` and `64Mi memory`, `maxReplicas=5` needs at least **500m CPU** and **320Mi memory** in requests for the five app Pods alone (excluding `kube-system`, overhead, DaemonSets, rolling update surge, and sidecars). To survive node failures or rolling updates, reserve capacity beyond this baseline.
 
-### 10.2. Readiness, rollout và thời gian hội tụ
+### 10.2. Readiness, rollouts, and convergence lag
 
-HPA có thể tăng desired từ 2 lên 5 nhanh hơn khả năng Pod mới Ready. Deployment rollout và Service EndpointSlice còn có độ trễ điều khiển. Theo dõi đồng thời:
+HPA can raise desired replicas from 2 to 5 faster than new Pods become Ready. Deployment rollouts and Service EndpointSlices also introduce control latency. Monitor simultaneously:
 
 - `spec.replicas`, `readyReplicas`, `availableReplicas`, `updatedReplicas`.
-- Pod `Pending`, image pull, readiness probe, node pressure và request/limit.
-- Ứng dụng: request rate, latency, 5xx, queue length, CPU/memory saturation.
-- HPA conditions và lần scale gần nhất; tránh nhầm thời gian stabilization với lỗi.
-- Chi phí: replica tăng kéo theo yêu cầu compute và có thể node autoscaler tăng chi phí hạ tầng.
+- Pod `Pending`, image pulls, readiness probes, node pressure, and requests/limits.
+- Application health: request rate, latency, 5xx errors, queue depth, CPU/memory saturation.
+- HPA conditions and last scale timestamps; avoid mistaking stabilization windows for failures.
+- Cost: higher replicas increase compute demand and may trigger node autoscalers.
 
-**PodDisruptionBudget không biến scale down thành giao dịch không gián đoạn**; cần kết hợp readiness, graceful shutdown, routing và chiến lược capacity.
+**PodDisruptionBudget does not make scale-down zero-disruption**; combine readiness, graceful shutdown, routing, and capacity planning.
 
-### 10.3. HPA và GitOps cần quyền sở hữu rõ ràng
+### 10.3. HPA and GitOps Need Clear Ownership Contracts
 
-Thiết kế nên ghi thành hợp đồng vận hành:
+Document ownership as an operational contract:
 
-| Nội dung | Chủ thể đề xuất |
+| Area | Proposed owner |
 | --- | --- |
-| Image, environment, Pod template, probes, resources | GitOps/Deployment manifest |
-| `minReplicas`, `maxReplicas`, metrics và behavior | HPA manifest do đội vận hành quản lý |
-| Số replica động khi HPA hoạt động | HPA/controller phụ trách |
-| Quyền can thiệp khẩn cấp | Runbook được duyệt, có thời gian kết thúc và audit |
-| Node capacity | Hạ tầng/node autoscaler và đội nền tảng |
-| Theo dõi trạng thái | Metrics/alerts/dashboard kết hợp status Kubernetes |
+| Image, env, Pod template, probes, resources | GitOps / Deployment manifest |
+| `minReplicas`, `maxReplicas`, metrics, and behavior | Operations-managed HPA manifest |
+| Dynamic replica count while HPA runs | HPA / autoscaling controller |
+| Emergency override authority | Approved runbook with expiry and audit |
+| Node capacity | Infrastructure / node autoscaler and platform team |
+| State monitoring | Metrics/alerts/dashboards paired with Kubernetes status |
 
-Một thiết kế như vậy giúp xác định đúng nơi sửa khi gặp thay đổi: muốn dự phòng nhiều replica hơn, cập nhật `minReplicas` qua nguồn sự thật; muốn giảm lỗi do cold start, sửa readiness/startup và performance; muốn giải quyết Pending vì thiếu node, kiểm tra node autoscaler và quota.
+Such separation pinpoints where to make changes: to keep more spare replicas, raise `minReplicas` at the source of truth; to reduce cold-start errors, fix readiness/startup and performance; to fix Pending from missing nodes, check node autoscalers and quotas.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-### Bài 1 — Phân biệt desired và available
+### Exercise 1 — Distinguishing desired and available
 
-Deployment có `spec.replicas=5`, `status.replicas=5` nhưng `readyReplicas=2` và `availableReplicas=2`. Có thể khẳng định autoscaling đã giúp dịch vụ tăng năng lực lên gấp 2,5 lần không? Hãy nêu tối thiểu bốn bằng chứng cần kiểm tra trước khi quyết định tăng `maxReplicas`.
+A Deployment has `spec.replicas=5`, `status.replicas=5`, yet `readyReplicas=2` and `availableReplicas=2`. Can you claim autoscaling increased serving capacity 2.5x? Name at least four pieces of evidence to check before raising `maxReplicas`.
 
-### Bài 2 — Tranh chấp ý định không có lỗi 409
+### Exercise 2 — Intent contention without 409 errors
 
-Một GitOps pipeline cứ vài phút áp dụng `replicas: 2`, trong khi HPA với CPU target khuyến nghị năm replica. Hệ thống không có `409`, nhưng liên tục dao động 2 ↔ 5. Hãy chỉ ra hai nguồn sự thật, phân tích hậu quả tới readiness và đề xuất kế hoạch chuyển đổi manifest mà không làm mất capacity bất ngờ.
+A GitOps pipeline applies `replicas: 2` every few minutes while an HPA targeting CPU recommends five replicas. No `409` errors appear, yet replicas oscillate `2 ↔ 5`. Identify the two sources of truth, analyze the impact on readiness, and propose a manifest transition plan that avoids sudden capacity drops.
 
-### Bài 3 — Tính scale theo CPU
+### Exercise 3 — Calculating CPU-based scale
 
-HPA có `currentReplicas=4`, CPU utilization hiện tại 75%, target 50%, `minReplicas=2` và `maxReplicas=5`. Theo công thức đơn giản, desired replicas sơ bộ là bao nhiêu và sau giới hạn còn tối đa bao nhiêu? Vì sao kết quả thực có thể khác phép tính tức thời?
+An HPA has `currentReplicas=4`, current CPU utilization 75%, target 50%, `minReplicas=2`, and `maxReplicas=5`. Using the simplified formula, what is the raw desired replica count, and what is the capped result? Why might actual results differ from the instantaneous calculation?
 
-### Bài 4 — Đánh giá các loại autoscaler
+### Exercise 4 — Evaluating autoscaler layers
 
-Một nhóm tăng `maxReplicas` lên 20, nhưng node pool chỉ đủ tài nguyên cho sáu Pod. Nên xem HPA, scheduler, node autoscaler, resource quota hay VPA trước? Hãy mô tả vai trò của mỗi thành phần và chứng minh vì sao một lệnh scale thành công không bảo đảm traffic được phục vụ.
+A team raises `maxReplicas` to 20 while the node pool only holds resources for six Pods. Should you inspect HPA, scheduler, node autoscaler, resource quotas, or VPA first? Describe each component's role and show why a successful scale command does not guarantee served traffic.
 
-### Bài 5 — Can thiệp khẩn cấp
+### Exercise 5 — Emergency intervention
 
-Workload production đang bị quá tải, HPA ở `maxReplicas=6` và tất cả sáu Pod đều Ready. Người trực đề nghị chạy `kubectl scale --replicas=12`. Lập runbook ngắn: phải xác minh những gì, thay đổi nguồn cấu hình nào, xử lý HPA thế nào, giám sát điều kiện gì và khi nào hoàn nguyên?
+A production workload is overloaded, HPA sits at `maxReplicas=6`, and all six Pods are Ready. An on-call engineer proposes `kubectl scale --replicas=12`. Draft a short runbook: what to verify, which config source to edit, how to handle HPA, what conditions to monitor, and when to revert.
 
-### Bài 6 — RBAC và field ownership
+### Exercise 6 — RBAC and field ownership
 
-Một tài khoản được phép `get deployments` nhưng không được `update deployments/scale`. Tài khoản có thể xem số replica không? Có scale được không? Khi thêm quyền `update deployments/scale`, tài khoản đó có tự động được quyền sửa image hoặc Secret không? Nếu Server-Side Apply báo ownership conflict, tại sao tăng quyền RBAC chưa chắc giải quyết được?
+An account can `get deployments` but cannot `update deployments/scale`. Can it view replica counts? Can it scale? If granted `update deployments/scale`, does it automatically gain permission to edit images or Secrets? If Server-Side Apply reports an ownership conflict, why won't adding RBAC permissions necessarily resolve it?
 
-## 12. Ghi nhớ trọng tâm
+## 12. Key Takeaways
 
-- **Scale Deployment**, không scale ReplicaSet con của Deployment để giữ một số replica lâu dài.
-- **`spec.replicas` là mục tiêu, `readyReplicas`/`availableReplicas` là trạng thái đạt được.** Scheduler, node, probes và application health quyết định năng lực thực.
-- **`kubectl scale` có thể bị HPA/GitOps thay lại**; đây thường là tranh chấp ý định điều khiển, không nhất thiết HTTP conflict.
-- **HPA điều chỉnh số replica qua `/scale` theo metrics.** CPU target cần requests phù hợp và Metrics API hoạt động.
-- **Chỉ một nguồn điều khiển số replica động.** Quản lý HPA policy tại source of truth và tránh manifest GitOps ép `spec.replicas` tĩnh.
-- **Chuyển đổi manual↔auto cần runbook.** Xác minh ownership, metrics, min/max, capacity, RBAC, readiness, audit và rollback.
-- **Autoscaling không tự sửa tất cả bottleneck.** Pod Pending, image pull, storage, networking, downstream và lỗi readiness cần chẩn đoán theo nguyên nhân.
+- **Scale the Deployment**, not a child ReplicaSet, for persistent replica changes.
+- **`spec.replicas` is a target; `readyReplicas`/`availableReplicas` are achieved states.** Scheduler, nodes, probes, and app health determine real capacity.
+- **`kubectl scale` can be reverted by HPA/GitOps**; this is usually control-intent contention rather than an HTTP conflict.
+- **HPA adjusts replicas via `/scale` from metrics.** CPU targets require valid requests and a working Metrics API.
+- **Keep a single controller owning dynamic replica counts.** Manage HPA policy at the source of truth and keep GitOps manifests from pinning static `spec.replicas`.
+- **Manual ↔ auto transitions require a runbook.** Verify ownership, metrics, min/max, capacity, RBAC, readiness, audit trail, and rollback.
+- **Autoscaling does not fix every bottleneck.** Pending Pods, image pulls, storage, networking, downstreams, and readiness bugs must be diagnosed at their root cause.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 - [Kubernetes — ReplicaSet](https://kubernetes.io/docs/concepts/workloads/controllers/replicaset/)

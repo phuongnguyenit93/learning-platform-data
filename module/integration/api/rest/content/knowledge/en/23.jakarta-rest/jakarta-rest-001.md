@@ -1,54 +1,54 @@
-# Jakarta RESTful Web Services và tên gọi JAX-RS
+# Jakarta RESTful Web Services and the Name JAX-RS
 
-## 1. Một công nghệ, hai cách gọi thường gặp
+## 1. One Technology, Two Common Names
 
-Khi đọc một dự án Java làm REST API, bạn có thể bắt gặp **JAX-RS**, **Jakarta REST** và tên đầy đủ **Jakarta RESTful Web Services**. Chúng liên quan trực tiếp đến nhau, nhưng **không phải ba framework riêng**:
+When reading a Java project that builds a REST API, you may come across **JAX-RS**, **Jakarta REST**, and the full name **Jakarta RESTful Web Services**. They are directly related to one another, but they are **not three separate frameworks**:
 
-- **JAX-RS** là tên lịch sử **Java API for RESTful Web Services** trong Java EE; vẫn thường gặp trong tên công cụ/tài liệu.
-- **Jakarta RESTful Web Services** là tên đặc tả Jakarta EE hiện nay; gọi ngắn là **Jakarta REST**.
-- **Jersey, RESTEasy, Apache CXF** là các runtime/implementation, **không phải** đặc tả.
+- **JAX-RS** is the historical name **Java API for RESTful Web Services** in Java EE; it is still commonly found in tool names and documentation.
+- **Jakarta RESTful Web Services** is the current Jakarta EE specification name; shortened to **Jakarta REST**.
+- **Jersey, RESTEasy, Apache CXF** are runtimes/implementations, **not** the specification.
 
-Ví dụ cùng một ý tưởng xử lý request `GET /api/orders/o-42`:
+For example, the same idea for handling a `GET /api/orders/o-42` request:
 
 ~~~java
-// Java EE / JAX-RS cũ
+// Legacy Java EE / JAX-RS
 import javax.ws.rs.GET;
 import javax.ws.rs.Path;
 
-// Jakarta REST hiện đại
+// Modern Jakarta REST
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 ~~~
 
-Đây là **thay đổi nhị phân/mã nguồn**, không chỉ đổi tên. Jakarta EE 9+ dùng `jakarta.ws.rs.*`; code JAX-RS 2.x cũ thường dùng `javax.ws.rs.*`. Hai namespace không tự tương thích.
+This is a **binary/source breaking change**, not merely a rename. Jakarta EE 9+ uses `jakarta.ws.rs.*`; legacy JAX-RS 2.x code typically uses `javax.ws.rs.*`. The two namespaces are not automatically compatible.
 
-Bài thuộc chương **Jakarta REST**, module **INTEGRATION_API_REST**: thiết kế resource/URI, HTTP methods/status, hợp đồng dữ liệu, cache, idempotency, OpenAPI, bảo mật và kiểm thử Java/Spring.
+This lesson belongs to the **Jakarta REST** chapter of the **INTEGRATION_API_REST** module: resource/URI design, HTTP methods/status codes, data contracts, caching, idempotency, OpenAPI, security, and Java/Spring testing.
 
-**Mục tiêu:** nhận diện tên/phiên bản, viết resource, phân biệt đặc tả/runtime/Spring MVC và kiểm thử bảo mật qua HTTP thật.
+**Objectives:** identify names and versions, write a resource, distinguish between the specification, runtime, and Spring MVC, and test security over real HTTP.
 
-## 2. Dòng thời gian: JAX-RS → Jakarta REST
+## 2. Timeline: JAX-RS → Jakarta REST
 
-| Thời kỳ/phiên bản | Hệ sinh thái | Namespace API | Điều cần nhớ |
+| Era / Version | Ecosystem | API Namespace | Key Takeaway |
 |---|---|---|---|
-| **JAX-RS 1.x/2.x** | Java EE, JCP | `javax.ws.rs.*` | Tên JAX-RS xuất phát từ **Java API for RESTful Web Services** |
-| **Jakarta REST 2.1** | Jakarta EE 8 | `javax.ws.rs.*` | Tên đặc tả chuyển sang Jakarta EE, **namespace chưa đổi** |
-| **Jakarta REST 3.0** | Jakarta EE 9 | `jakarta.ws.rs.*` | **Đổi namespace**; mốc quan trọng khi nâng dự án |
-| **Jakarta REST 3.1** | Jakarta EE 10 | `jakarta.ws.rs.*` | Bổ sung Java SE bootstrap, hỗ trợ multipart và cải tiến tích hợp |
-| **Jakarta REST 4.0** | Jakarta EE 11 | `jakarta.ws.rs.*` | Điều chỉnh tích hợp, loại bỏ yêu cầu JAXB/Managed Beans; Java SE 17+ |
+| **JAX-RS 1.x/2.x** | Java EE, JCP | `javax.ws.rs.*` | The name JAX-RS comes from **Java API for RESTful Web Services** |
+| **Jakarta REST 2.1** | Jakarta EE 8 | `javax.ws.rs.*` | Specification name moved to Jakarta EE, **namespace unchanged** |
+| **Jakarta REST 3.0** | Jakarta EE 9 | `jakarta.ws.rs.*` | **Namespace changed**; major milestone when upgrading projects |
+| **Jakarta REST 3.1** | Jakarta EE 10 | `jakarta.ws.rs.*` | Added Java SE bootstrap, multipart support, and integration improvements |
+| **Jakarta REST 4.0** | Jakarta EE 11 | `jakarta.ws.rs.*` | Integration adjustments, removed JAXB/Managed Beans requirements; Java SE 17+ |
 
-Tính đến thời điểm biên soạn, trang đặc tả chính thức còn liệt kê công việc **Jakarta REST 5.0 cho Jakarta EE 12**; trước khi chọn version cho sản phẩm cần kiểm tra tình trạng phát hành và implementation hỗ trợ **đúng phiên bản mong muốn**, thay vì tự đoán từ số mới nhất. Nguồn: [Danh mục Jakarta REST](https://jakarta.ee/specifications/restful-ws/), [Jakarta REST 3.0](https://jakarta.ee/specifications/restful-ws/3.0/), [3.1](https://jakarta.ee/specifications/restful-ws/3.1/) và [4.0](https://jakarta.ee/specifications/restful-ws/4.0/).
+At the time of writing, the official specification page also lists work on **Jakarta REST 5.0 for Jakarta EE 12**; before choosing a version for production, check the release status and verify that the implementation supports the **exact desired version**, rather than guessing from the latest number. Sources: [Jakarta REST Catalog](https://jakarta.ee/specifications/restful-ws/), [Jakarta REST 3.0](https://jakarta.ee/specifications/restful-ws/3.0/), [3.1](https://jakarta.ee/specifications/restful-ws/3.1/), and [4.0](https://jakarta.ee/specifications/restful-ws/4.0/).
 
-### 2.1. Ba phép nhầm cần tránh
+### 2.1. Three Misconceptions to Avoid
 
-1. **“JAX-RS là Jersey” — sai.** Jersey là một implementation; bạn cũng có thể dùng RESTEasy hoặc CXF tùy server và tổ chức.
-2. **“Chuyển Jakarta chỉ cần đổi tên Maven artifact” — sai.** Package Java, server runtime, provider/extension và thư viện tích hợp phải dùng các thế hệ tương thích.
-3. **“JAX-RS và JAX-WS giống nhau” — sai.** JAX-WS (nay thuộc Jakarta XML Web Services) thường liên quan SOAP/XML; JAX-RS/Jakarta REST tập trung Web resources và HTTP.
+1. **"JAX-RS is Jersey" — false.** Jersey is one implementation; you can also use RESTEasy or CXF depending on the server and organization.
+2. **"Migrating to Jakarta only requires changing the Maven artifact name" — false.** Java packages, server runtime, providers/extensions, and integration libraries must all use compatible generations.
+3. **"JAX-RS and JAX-WS are the same" — false.** JAX-WS (now under Jakarta XML Web Services) is typically associated with SOAP/XML; JAX-RS/Jakarta REST focuses on Web resources and HTTP.
 
-Tài liệu vẫn dùng “JAX-RS resource” ngay cả với `jakarta.ws.rs.Path`; hãy nêu rõ **Jakarta REST version, Jakarta EE version và implementation** khi phối hợp.
+Documentation still uses "JAX-RS resource" even with `jakarta.ws.rs.Path`; explicitly state the **Jakarta REST version, Jakarta EE version, and implementation** when coordinating.
 
-## 3. Đặc tả API khác runtime như thế nào?
+## 3. How Does the API Specification Differ from a Runtime?
 
-Jakarta REST định nghĩa annotation, request mapping, content negotiation, providers, lỗi và client API, **không tạo server chỉ bằng JAR API**.
+Jakarta REST defines annotations, request mapping, content negotiation, providers, errors, and the client API; it **does not create a server from the API JAR alone**.
 
 ~~~mermaid
 flowchart TD
@@ -60,18 +60,18 @@ flowchart TD
     B --> DB[("Database / downstream")]
 ~~~
 
-| Thành phần | Đảm nhiệm | Không tự đảm nhiệm |
+| Component | Responsibilities | Not Handled Automatically |
 |---|---|---|
-| **Jakarta REST API/spec** | `@Path`, `@GET`, `Response`, `Client`, quy tắc request/response | Server chạy, database, auth provider |
-| **Runtime implementation** | Match URI, deserialize/serialize bằng provider, dispatch resource, map exception | Quy tắc nghiệp vụ đặc thù |
-| **HTTP container/server** | Kết nối, network, TLS/Servlet integration theo deployment | Domain authorization từng order |
-| **Ứng dụng** | Resource model, status, validation, tenant/ACL, idempotency, transaction | Không nên tự viết lại mọi việc của HTTP stack |
+| **Jakarta REST API/spec** | `@Path`, `@GET`, `Response`, `Client`, request/response rules | Running server, database, auth provider |
+| **Runtime implementation** | Match URIs, deserialize/serialize via providers, dispatch resources, map exceptions | Domain-specific business rules |
+| **HTTP container/server** | Connections, networking, TLS/Servlet integration per deployment | Per-order domain authorization |
+| **Application** | Resource model, status codes, validation, tenant/ACL, idempotency, transactions | Should not rewrite every part of the HTTP stack |
 
-Jakarta EE server cung cấp runtime theo profile/cấu hình. Với Spring Boot, dùng Jersey starter; **`jakarta.ws.rs-api` đơn độc không khiến Spring MVC hiểu `@Path`**.
+A Jakarta EE server provides the runtime according to its profile/configuration. With Spring Boot, use the Jersey starter; **`jakarta.ws.rs-api` alone does not make Spring MVC understand `@Path`**.
 
-### 3.1. Maven API: compile-time không phải server
+### 3.1. Maven API: Compile-Time Is Not a Server
 
-Với một Jakarta EE 10 application server cung cấp API/runtime, ví dụ:
+With a Jakarta EE 10 application server providing the API/runtime, for example:
 
 ~~~xml
 <dependency>
@@ -82,11 +82,11 @@ Với một Jakarta EE 10 application server cung cấp API/runtime, ví dụ:
 </dependency>
 ~~~
 
-`provided` áp dụng khi container cung cấp đúng REST 3.1. Ứng dụng standalone còn cần runtime/server/JSON provider; tránh trộn thế hệ API/runtime.
+`provided` applies when the container supplies REST 3.1. A standalone application also needs a runtime/server/JSON provider; avoid mixing API and runtime generations.
 
-## 4. Jakarta REST ánh xạ HTTP vào Java resource
+## 4. How Jakarta REST Maps HTTP to a Java Resource
 
-Một URI `/api/orders/o-42` được định nghĩa bởi **đường cơ sở của ứng dụng** (ví dụ `/api`) và **resource path** (ví dụ `/orders/{id}`). Đoạn resource sau dùng import `jakarta.ws.rs.*`:
+A URI `/api/orders/o-42` is defined by the **application base path** (for example `/api`) and the **resource path** (for example `/orders/{id}`). The following resource snippet uses `jakarta.ws.rs.*` imports:
 
 ~~~java
 import jakarta.ws.rs.*;
@@ -124,25 +124,25 @@ public class OrderResource {
 }
 ~~~
 
-`OrderService` là lớp giả định; `@Inject` cần CDI/DI integration phù hợp. Mã chỉ minh họa **mapping**, chưa đủ bảo mật: phải kiểm tra principal/tenant và không coi ID trong path là quyền sở hữu.
+`OrderService` is a hypothetical class; `@Inject` requires appropriate CDI/DI integration. The code only illustrates **mapping** and is not yet secure enough: you must check the principal/tenant and never treat an ID in the path as proof of ownership.
 
-### 4.1. Các annotation cốt lõi
+### 4.1. Core Annotations
 
-| Jakarta REST | Ý nghĩa HTTP | Spring MVC tương ứng gần đúng |
+| Jakarta REST | HTTP Meaning | Approximate Spring MVC Equivalent |
 |---|---|---|
-| `@Path("/orders")` | Định tuyến resource/URI | `@RequestMapping("/orders")` |
+| `@Path("/orders")` | Resource/URI routing | `@RequestMapping("/orders")` |
 | `@GET`, `@POST`, `@PUT`, `@PATCH`, `@DELETE` | HTTP method | `@GetMapping`, `@PostMapping`, `@PutMapping`, `@PatchMapping`, `@DeleteMapping` |
-| `@PathParam("id")` | Biến URI path | `@PathVariable("id")` |
+| `@PathParam("id")` | URI path variable | `@PathVariable("id")` |
 | `@QueryParam("limit")` | Query parameter | `@RequestParam("limit")` |
 | `@HeaderParam("If-Match")` | HTTP request header | `@RequestHeader("If-Match")` |
 | `@CookieParam("theme")` | Cookie value | `@CookieValue("theme")` |
-| `@DefaultValue("20")` | Giá trị mặc định | `defaultValue = "20"` |
-| `@Consumes` / `@Produces` | Media type request / response | `consumes` / `produces` trong mapping |
-| `Response` | Status, header, entity | `ResponseEntity<?>` |
+| `@DefaultValue("20")` | Default value | `defaultValue = "20"` |
+| `@Consumes` / `@Produces` | Request / response media type | `consumes` / `produces` in mapping |
+| `Response` | Status, headers, entity | `ResponseEntity<?>` |
 
-Đây là bảng **so sánh mục đích**, không phải mapping một-một: dispatch, exception, injection và validation khác nhau.
+This is a **purpose comparison table**, not a one-to-one mapping: dispatch, exceptions, injection, and validation differ.
 
-### 4.2. HTTP method và representation
+### 4.2. HTTP Method and Representation
 
 ~~~http
 GET /api/orders/o-42 HTTP/1.1
@@ -154,11 +154,11 @@ Content-Type: application/json
 {"id":"o-42","status":"CREATED","quantity":2}
 ~~~
 
-`@Produces(APPLICATION_JSON)` khai báo representation, JSON provider phải mã hóa được DTO. `@Consumes` chọn reader; request media type sai có thể dẫn đến **415**, `Accept` không phù hợp có thể dẫn đến **406**.
+`@Produces(APPLICATION_JSON)` declares the representation; the JSON provider must be able to encode the DTO. `@Consumes` selects the reader; an incompatible request media type can lead to **415**, and an incompatible `Accept` can lead to **406**.
 
-## 5. Ví dụ POST: DTO, Location và status đúng ngữ nghĩa
+## 5. POST Example: DTO, Location, and Semantic Status Codes
 
-Giả sử client tạo một đơn mới với `POST /api/orders`. Thành công nên trả **201 Created** và `Location` trỏ tới resource được tạo. Bản ghi cần được tạo **một lần về mặt nghiệp vụ**, đặc biệt khi client retry do mất response.
+Suppose a client creates a new order with `POST /api/orders`. Success should return **201 Created** and `Location` pointing to the created resource. The record should be created **once in business terms**, especially when the client retries due to a lost response.
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -175,7 +175,7 @@ Content-Type: application/json
 {"id":"o-100","productId":"sku-18","quantity":2,"status":"CREATED"}
 ~~~
 
-Một resource method Jakarta REST có thể viết:
+A Jakarta REST resource method can be written as:
 
 ~~~java
 @POST
@@ -183,7 +183,7 @@ Một resource method Jakarta REST có thể viết:
 public Response create(CreateOrderRequest body,
                        @HeaderParam("Idempotency-Key") String key,
                        @Context UriInfo uriInfo) {
-    // Service kiểm quyền, validate, khóa idempotency, tạo bản ghi trong transaction.
+    // Service checks permissions, validates, locks idempotency, creates record in transaction.
     OrderView created = orders.createAuthorized(body, key);
 
     URI location = uriInfo.getAbsolutePathBuilder()
@@ -195,34 +195,34 @@ public Response create(CreateOrderRequest body,
 }
 ~~~
 
-`CreateOrderRequest`/`OrderView` là DTO. Entity parameter `body` không cần `@RequestBody`: `MessageBodyReader` đọc body. `UriInfo` tạo Location; `@Context` có lộ trình giảm dùng theo hướng CDI, cần kiểm tra khi nâng cấp.
+`CreateOrderRequest`/`OrderView` are DTOs. The entity parameter `body` does not need `@RequestBody`: `MessageBodyReader` reads the body. `UriInfo` builds the Location; `@Context` has a deprecation roadmap in favor of CDI, so check when upgrading.
 
-`@HeaderParam` chỉ đọc chuỗi; lũy đẳng cần **scope/key, fingerprint, unique constraint, transaction và kết quả bền vững** để retry không tạo trùng.
+`@HeaderParam` only reads a string; idempotency requires **scope/key, fingerprint, unique constraint, transaction, and durable outcome** so retries do not create duplicates.
 
-### 5.1. Kiểm tra và mã hóa JSON
+### 5.1. JSON Validation and Serialization
 
-Jakarta EE theo profile có thể cung cấp JSON-B; Jersey standalone có thể cần provider Jackson/JSON-B. `jakarta.ws.rs-api` **không tự mã hóa DTO**. Xác định required/null/default qua DTO, validation và contract.
+Depending on the profile, Jakarta EE may provide JSON-B; standalone Jersey may require a Jackson/JSON-B provider. `jakarta.ws.rs-api` **does not serialize DTOs by itself**. Define required/null/default rules via DTOs, validation, and contracts.
 
-### 5.2. Các response cốt lõi trong REST API
+### 5.2. Core Responses in a REST API
 
-| Tình huống | Status thường dùng | Jakarta REST |
+| Scenario | Common Status | Jakarta REST |
 |---|---|---|
-| GET một resource thành công | **200 OK** | `Response.ok(entity).build()` |
-| Tạo resource mới | **201 Created** | `Response.created(location).entity(entity).build()` |
-| Đã nhận job bất đồng bộ | **202 Accepted** | `Response.accepted(receipt).build()` |
-| Cập nhật/xóa thành công không body | **204 No Content** | `Response.noContent().build()` |
-| Không thấy resource trong scope truy cập | **404 Not Found** | `throw new NotFoundException()` hoặc `Response.status(404)` |
-| Conflict với trạng thái nghiệp vụ | **409 Conflict** | `Response.status(409)` / `ExceptionMapper` |
-| Sai `If-Match` theo HTTP precondition | **412 Precondition Failed** | Xử lý điều kiện + transaction tại điểm ghi |
-| Body không đúng media type | **415 Unsupported Media Type** | `@Consumes` và provider |
+| Successful GET of a resource | **200 OK** | `Response.ok(entity).build()` |
+| New resource created | **201 Created** | `Response.created(location).entity(entity).build()` |
+| Asynchronous job accepted | **202 Accepted** | `Response.accepted(receipt).build()` |
+| Successful update/delete with no body | **204 No Content** | `Response.noContent().build()` |
+| Resource not found in access scope | **404 Not Found** | `throw new NotFoundException()` or `Response.status(404)` |
+| Business state conflict | **409 Conflict** | `Response.status(409)` / `ExceptionMapper` |
+| Mismatched `If-Match` HTTP precondition | **412 Precondition Failed** | Condition check + transaction at write point |
+| Body has unsupported media type | **415 Unsupported Media Type** | `@Consumes` and provider |
 
-Status **không được quyết định chỉ bằng annotation framework**. HTTP 201/202/204/409 có ý nghĩa khác nhau; API cần nêu rõ khi nào có Location, body, contract retry và error payload. Đặc tả Jakarta REST cung cấp công cụ trả HTTP, nhưng không thiết kế resource lifecycle thay ứng dụng.
+Status codes **are not determined solely by framework annotations**. HTTP 201/202/204/409 have distinct meanings; the API must specify when Location, body, retry contract, and error payload are present. The Jakarta REST specification provides tools for returning HTTP responses, but it does not design the resource lifecycle for the application.
 
-## 6. Xử lý lỗi, filter và kiểm tra dữ liệu
+## 6. Error Handling, Filters, and Input Validation
 
-### 6.1. ExceptionMapper là gì?
+### 6.1. What Is ExceptionMapper?
 
-Jakarta REST cung cấp `ExceptionMapper<E>` để chuyển exception sang HTTP response. Đây là cơ chế gần vai trò của `@RestControllerAdvice` trong Spring MVC, nhưng thuộc **runtime Jakarta REST**:
+Jakarta REST provides `ExceptionMapper<E>` to convert an exception into an HTTP response. This mechanism is similar in role to `@RestControllerAdvice` in Spring MVC, but belongs to the **Jakarta REST runtime**:
 
 ~~~java
 import jakarta.ws.rs.core.MediaType;
@@ -250,19 +250,19 @@ public class OrderConflictMapper
 }
 ~~~
 
-`OrderAlreadySubmittedException` là class domain do ứng dụng định nghĩa. Mapper phải được runtime phát hiện/đăng ký; trong Jersey `ResourceConfig` có thể `register(OrderConflictMapper.class)`. `Map.of` chỉ là representation ví dụ, cần JSON provider; production nên có DTO lỗi rõ schema. Nếu exception chứa dữ liệu DB/tenant nhạy cảm, **không trả `exception.getMessage()` nguyên văn**.
+`OrderAlreadySubmittedException` is an application-defined domain class. The mapper must be discovered/registered by the runtime; in Jersey `ResourceConfig` you can call `register(OrderConflictMapper.class)`. `Map.of` is only an example representation and requires a JSON provider; production should use an error DTO with an explicit schema. If the exception contains sensitive DB/tenant data, **do not return `exception.getMessage()` verbatim**.
 
-### 6.2. Binding/conversion/validation không hoàn toàn giống Spring MVC
+### 6.2. Binding/Conversion/Validation Are Not Identical to Spring MVC
 
-Ví dụ `@PathParam("id") UUID id`, `@QueryParam("limit") int limit` và body JSON được runtime/reader xử lý theo quy tắc Jakarta REST. Các trạng thái lỗi do parameter conversion có thể **khác Spring MVC** và khác giữa kiểu tham số/điểm injection; một số lỗi đường dẫn/query có thể trở thành **404** theo đặc tả thay vì 400 thường gặp trong Spring MVC.
+For example, `@PathParam("id") UUID id`, `@QueryParam("limit") int limit`, and the JSON body are processed by the runtime/reader according to Jakarta REST rules. Error status codes caused by parameter conversion can **differ from Spring MVC** and vary across parameter types/injection points; some path/query errors may become **404** per the specification rather than the 400 commonly seen in Spring MVC.
 
-Vì vậy cần **test HTTP thực** trên implementation đang chạy; nếu API hợp đồng công bố `400 INVALID_PARAMETER` cho giới hạn sai, hãy chuẩn hóa bằng `ExceptionMapper`/validator phù hợp, nhưng tránh map toàn bộ `NotFoundException` về 400 vì sẽ biến 404 của resource không tồn tại thành sai.
+Therefore, run **real HTTP tests** against the active implementation; if the API contract publishes `400 INVALID_PARAMETER` for invalid bounds, standardize it with an appropriate `ExceptionMapper`/validator, but avoid mapping all `NotFoundException` instances to 400 because that would turn 404 for nonexistent resources into the wrong status.
 
-**Validation có nhiều lớp:** parse JSON → convert DTO → Bean Validation như `@NotNull`/`@Min` khi runtime tích hợp Jakarta Validation → domain service kiểm điều kiện phụ thuộc trạng thái database. Không gộp “thiếu quantity”, “quantity không phải số” và “đơn đã thanh toán” thành một exception. Với content type không tương thích, server có thể trả **415** trước khi đến body validation.
+**Validation has multiple layers:** parse JSON → convert DTO → Bean Validation such as `@NotNull`/`@Min` when the runtime integrates Jakarta Validation → domain service checks database-state-dependent conditions. Do not collapse "missing quantity", "non-numeric quantity", and "order already paid" into one exception. With an incompatible content type, the server may return **415** before reaching body validation.
 
-### 6.3. ContainerRequestFilter và ContainerResponseFilter
+### 6.3. ContainerRequestFilter and ContainerResponseFilter
 
-Jakarta REST hỗ trợ **provider/filter** ở ranh giới request/response, ví dụ ghi correlation ID, policy metadata, chuẩn hóa header hoặc audit:
+Jakarta REST supports **providers/filters** at the request/response boundary, for example recording a correlation ID, policy metadata, normalizing headers, or auditing:
 
 ~~~java
 @Provider
@@ -288,17 +288,17 @@ public class RequestIdFilter
 }
 ~~~
 
-`isSafeRequestId` là validator do ứng dụng định nghĩa: giới hạn độ dài/ký tự, không đưa input có CRLF hoặc secrets vào log/header. Code cần import `jakarta.ws.rs.container.*`, `@Provider` và `UUID`. **Không coi request ID từ client là danh tính được xác thực.** Provider/filter chỉ giải quyết vấn đề xuyên request; domain authorization nên ở service/gateway/tenant-scoped repository.
+`isSafeRequestId` is an application-defined validator: restrict length/characters, and do not put input containing CRLF or secrets into logs/headers. The code needs `jakarta.ws.rs.container.*`, `@Provider`, and `UUID` imports. **Do not treat a client-supplied request ID as an authenticated identity.** Providers/filters only handle cross-cutting request concerns; domain authorization belongs in the service/gateway/tenant-scoped repository.
 
-### 6.4. Tương tác với OpenAPI và Problem Details
+### 6.4. Interaction with OpenAPI and Problem Details
 
-Jakarta REST **không tự cung cấp đặc tả OpenAPI** chỉ nhờ `@Path`. Có thể dùng các giải pháp tích hợp phù hợp (ví dụ Jakarta/MicroProfile OpenAPI hoặc thư viện runtime), nhưng cần **kiểm tra schema được sinh** và thêm mô tả auth/status/lỗi. Body `application/problem+json` theo **RFC 9457** là hợp đồng HTTP độc lập framework: nó dùng được với Jakarta REST lẫn Spring.
+Jakarta REST **does not automatically produce an OpenAPI specification** just from `@Path`. Appropriate integrations can be used (such as Jakarta/MicroProfile OpenAPI or runtime libraries), but you must **inspect the generated schema** and add auth/status/error descriptions. An `application/problem+json` body per **RFC 9457** is a framework-independent HTTP contract: it works with both Jakarta REST and Spring.
 
-## 7. Xác thực, phân quyền và tài nguyên đa tenant
+## 7. Authentication, Authorization, and Multi-Tenant Resources
 
-### 7.1. @RolesAllowed chưa phải toàn bộ hệ thống bảo mật
+### 7.1. @RolesAllowed Is Not the Entire Security System
 
-Trong môi trường có Jakarta Security và role mapping được cấu hình, Jakarta REST resource có thể sử dụng `jakarta.annotation.security.RolesAllowed`:
+In an environment with Jakarta Security and configured role mapping, a Jakarta REST resource can use `jakarta.annotation.security.RolesAllowed`:
 
 ~~~java
 @Path("/admin/reports")
@@ -312,11 +312,11 @@ public class ReportAdminResource {
 }
 ~~~
 
-`@RolesAllowed` cần **container/security integration có thực thi annotation**, người gọi được xác thực và role được ánh xạ đúng. Nó **không tự định nghĩa** JWT signature verification, issuer/audience, session security, CSRF hoặc cách nạp role. Với Jersey nhúng Spring Boot, thường dùng **Spring Security và servlet filter chain** cùng cấu hình bổ sung; không được giả định mọi annotation Jakarta Security sẽ tự có tác dụng nếu chưa test.
+`@RolesAllowed` requires a **container/security integration that enforces the annotation**, an authenticated caller, and properly mapped roles. It **does not by itself define** JWT signature verification, issuer/audience checks, session security, CSRF, or how roles are loaded. With Jersey embedded in Spring Boot, **Spring Security and the servlet filter chain** are typically used alongside additional configuration; never assume every Jakarta Security annotation takes effect automatically without testing.
 
-### 7.2. SecurityContext và scope resource
+### 7.2. SecurityContext and Resource Scope
 
-Trong nhiều ứng dụng Jakarta REST 3.x/4.x có thể dùng `@Context SecurityContext` để biết caller đã xác thực, hoặc dùng CDI/security principal theo môi trường:
+In many Jakarta REST 3.x/4.x applications you can use `@Context SecurityContext` to determine whether the caller is authenticated, or use CDI/security principal depending on the environment:
 
 ~~~java
 @GET
@@ -334,22 +334,22 @@ public Response getOrder(
 }
 ~~~
 
-Đoạn mã là minh họa **resource-level ownership**; ở production cần quy định tenant và role trong principal đáng tin, kiểm tra quyền đọc mỗi order, lọc dữ liệu ở service/repository. `NotAuthorizedException("Bearer")` mô tả một challenge thích hợp cho kiểu auth đã chọn; không sử dụng mù nếu ứng dụng dùng session hoặc loại credential khác. Không dùng `@PathParam("tenantId")` làm bằng chứng caller sở hữu tenant.
+This snippet illustrates **resource-level ownership**; in production, derive the tenant and roles from a trusted principal, check read permission for each order, and filter data in the service/repository. `NotAuthorizedException("Bearer")` describes an appropriate challenge for the chosen auth scheme; do not use it blindly if the application uses sessions or another credential type. Do not use `@PathParam("tenantId")` as proof that the caller owns the tenant.
 
-### 7.3. Vì sao 404 đôi khi tốt hơn 403?
+### 7.3. Why Is 404 Sometimes Better Than 403?
 
-Nếu một order không thuộc tenant đang xác thực, `403` có thể tiết lộ resource tồn tại. Nhiều API chọn **404 trung tính** khi resource nằm ngoài phạm vi được phép xem; nếu user biết resource nhưng thiếu quyền thao tác cụ thể, `403` có thể phù hợp. Cần chọn chính sách và **test cross-tenant**, không trả thông tin trạng thái khác nhau dựa trên sự tồn tại bí mật của ID.
+If an order does not belong to the authenticated tenant, `403` may disclose that the resource exists. Many APIs choose a **neutral 404** when a resource is outside the permitted viewing scope; if the user knows the resource exists but lacks permission for a specific operation, `403` may be appropriate. Choose a policy and **write cross-tenant tests**, without returning different status details based on the secret existence of an ID.
 
-## 8. Dùng Jakarta REST trong Spring Boot: Jersey thay vì @RestController
+## 8. Using Jakarta REST in Spring Boot: Jersey Instead of @RestController
 
-Spring Boot sử dụng **Spring MVC** với `spring-boot-starter-web` hoặc **Spring WebFlux** với `spring-boot-starter-webflux` theo mặc định của stack. Controller `@RestController` và mapping `@GetMapping` là API của **Spring**, không phải annotation JAX-RS. Muốn viết `@Path`/`@GET` bên trong một ứng dụng Boot, hãy chọn implementation và tích hợp nó rõ ràng.
+Spring Boot uses **Spring MVC** with `spring-boot-starter-web` or **Spring WebFlux** with `spring-boot-starter-webflux` by default in its stack. `@RestController` controllers and `@GetMapping` mappings are **Spring** APIs, not JAX-RS annotations. To write `@Path`/`@GET` inside a Boot application, choose an implementation and integrate it explicitly.
 
-Tài liệu Spring Boot có hướng dẫn chính thức sử dụng **Jersey** qua starter; ví dụ dưới đây tập trung **Spring Boot 3.x với Servlet stack**. Không tự lấy một version Jersey thuộc nhánh Jakarta khác rồi ép vào BOM Boot nếu chưa kiểm chứng.
+Spring Boot's official documentation includes guidance on using **Jersey** via its starter; the examples below focus on **Spring Boot 3.x with the Servlet stack**. Do not pull in a Jersey version from a different Jakarta branch and force it into Boot's BOM without verification.
 
-### 8.1. Maven và application path
+### 8.1. Maven and Application Path
 
 ~~~xml
-<!-- pom.xml: project đã dùng Spring Boot 3.x parent/BOM -->
+<!-- pom.xml: project already uses Spring Boot 3.x parent/BOM -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-jersey</artifactId>
@@ -363,9 +363,9 @@ spring:
     application-path: /api
 ~~~
 
-Spring Boot giúp tạo phần Jersey server runtime và integration tương thích qua starter. Để viết JSON, phải xác nhận **message body provider** có sẵn đúng theo dependency tree/stack đã chọn (thêm JSON-B/Jackson Jersey module nếu runtime yêu cầu). Tùy setup, bạn có thể dùng Jersey ở dạng Servlet hoặc Filter; tránh lắp trùng servlet mapping với Spring MVC endpoint cùng URI.
+Spring Boot creates the compatible Jersey server runtime and integration via the starter. To write JSON, verify that a **message body provider** is available for your chosen dependency tree/stack (add the JSON-B/Jackson Jersey module if required by the runtime). Depending on setup, Jersey can run as a Servlet or Filter; avoid overlapping servlet mappings with Spring MVC endpoints at the same URI.
 
-### 8.2. ResourceConfig đăng ký endpoint/mapper/filter
+### 8.2. ResourceConfig Registers Endpoints/Mappers/Filters
 
 ~~~java
 import org.glassfish.jersey.server.ResourceConfig;
@@ -381,11 +381,11 @@ public class JerseyConfiguration extends ResourceConfig {
 }
 ~~~
 
-Khi dùng Spring injection cho resource, có thể đặt `@Component` trên `OrderResource` và constructor injection cho `OrderService`; bảo đảm resource được Spring/Jersey quản lý thống nhất theo cấu hình. Trên Jakarta EE runtime độc lập, dùng CDI `@Inject`/cấu hình thích hợp thay vì phụ thuộc vào Spring `@Component`. **Constructor injection của service không xuất hiện tự động chỉ vì resource có `@Path`**.
+When using Spring injection for resources, you can annotate `OrderResource` with `@Component` and use constructor injection for `OrderService`; ensure the resource is managed consistently by Spring/Jersey according to configuration. On standalone Jakarta EE runtimes, use CDI `@Inject`/appropriate configuration instead of relying on Spring `@Component`. **Service constructor injection does not appear automatically just because a resource has `@Path`.**
 
-Nếu một resource không được đăng ký, HTTP 404 có thể đến từ **Jersey không biết resource**, không phải đơn hàng không tồn tại. Vì vậy test phải chứng minh routing và startup thành công, ngoài logic của service.
+If a resource is not registered, an HTTP 404 may come from **Jersey not knowing the resource**, not from the order not existing. Therefore tests must prove routing and startup succeed in addition to service logic.
 
-### 8.3. So sánh hai cách triển khai cùng endpoint
+### 8.3. Comparing Two Implementations of the Same Endpoint
 
 ~~~java
 // Jakarta REST / Jersey
@@ -408,13 +408,13 @@ public class SpringOrderController {
 }
 ~~~
 
-Hai ví dụ thể hiện **mục tiêu tương đương**, không phải hướng dẫn đăng ký cả hai controller cùng lúc. `@Path("/orders")` của Jersey nằm dưới `/api` do application path đã cấu hình; `@RequestMapping("/api/orders")` thuộc Spring MVC. Nếu chúng cùng chiếm `GET /api/orders/{id}` trong một deployment, việc chọn servlet/filter/handler có thể khác kỳ vọng. Chỉ chạy một route chính hoặc tách prefix.
+The two examples express **equivalent intent**, not an instruction to register both controllers at once. Jersey's `@Path("/orders")` lives under `/api` due to the configured application path; `@RequestMapping("/api/orders")` belongs to Spring MVC. If both claim `GET /api/orders/{id}` in one deployment, servlet/filter/handler selection may behave unexpectedly. Run only one primary route or separate prefixes.
 
-**Khi nào dùng cách nào?** Với dự án **Jakarta EE/Jersey/RESTEasy** đã triển khai và được đội ngũ vận hành tốt, tiếp tục Jakarta REST là hợp lý. Với dự án **Spring Boot thuần** không có nhu cầu giữ JAX-RS annotation, Spring MVC/WebFlux thường giảm nhu cầu thêm runtime thứ hai. Chọn theo integration, khả năng kiểm thử, vận hành và hệ sinh thái, **không theo định kiến bên nào “REST hơn”**.
+**When to use which?** For **Jakarta EE/Jersey/RESTEasy** projects already deployed and well operated by the team, continuing with Jakarta REST makes sense. For **pure Spring Boot** projects with no need to retain JAX-RS annotations, Spring MVC/WebFlux typically avoids adding a second runtime. Choose based on integration, testability, operations, and ecosystem—**not based on bias over which is "more REST"**.
 
-## 9. Jakarta REST Client API: gọi REST service khác
+## 9. Jakarta REST Client API: Calling Other REST Services
 
-Từ JAX-RS 2.0, hệ API đã có **Client API**. Nó **khác phía server `@Path`**, nhưng dùng cùng mô hình Jakarta REST. Ví dụ GET từ dịch vụ đối tác:
+Since JAX-RS 2.0, the API family includes a **Client API**. It is **separate from server-side `@Path`**, though it uses the same Jakarta REST model. Example GET from a partner service:
 
 ~~~java
 import jakarta.ws.rs.client.Client;
@@ -431,20 +431,20 @@ try (Client client = ClientBuilder.newClient()) {
             throw new PartnerApiException(response.getStatus());
         }
         String json = response.readEntity(String.class);
-        // Parse thành DTO bằng JSON provider/mapper đã được kiểm chứng.
+        // Parse into DTO using a verified JSON provider/mapper.
     }
 }
 ~~~
 
-`token` và `PartnerApiException` là giá trị/class giả định. Với runtime tương thích, `Client`, `WebTarget` và `Invocation.Builder` giúp xây request; đối với API production phải cấu hình **connect/read timeout**, connection pooling, TLS, retry có giới hạn và policy idempotency. Không truyền token thật vào log hoặc URL. Dùng `ClientBuilder.newClient()` mỗi request là lãng phí: ở production nên có client có vòng đời quản lý và đóng khi ứng dụng dừng.
+`token` and `PartnerApiException` are hypothetical values/classes. With a compatible runtime, `Client`, `WebTarget`, and `Invocation.Builder` help construct requests; for production APIs, configure **connect/read timeouts**, connection pooling, TLS, bounded retries, and idempotency policies. Never pass real tokens into logs or URLs. Calling `ClientBuilder.newClient()` per request is wasteful: in production, maintain a managed-lifecycle client and close it on application shutdown.
 
-**Không nhầm client với server:** `ClientBuilder` gọi một dịch vụ HTTP; nó không làm các resource `@Path` của ứng dụng tự được publish. Nếu một thư viện không có client provider/runtime tương ứng, chỉ thêm `jakarta.ws.rs-api` có thể không đủ để xây client chạy được.
+**Do not confuse client with server:** `ClientBuilder` calls an HTTP service; it does not publish the application's `@Path` resources. If a library lacks a matching client provider/runtime, adding `jakarta.ws.rs-api` alone may not be enough to build a working client.
 
-## 10. Kiểm thử Jakarta REST theo hợp đồng HTTP
+## 10. Testing Jakarta REST Against the HTTP Contract
 
-Không dùng `MockMvc` mặc định để khẳng định đã kiểm tra endpoint Jersey: `MockMvc` kiểm tra pipeline của **Spring MVC**, trong khi `@Path` của Jersey đi qua **Servlet/Filter và runtime khác**. Có thể dùng `JerseyTest` khi kiểm thử resource độc lập, hoặc chạy server thật với Java `HttpClient`, REST Assured hay một HTTP client test phù hợp. Điều quan trọng là **test đường request mà production thực sự sử dụng**.
+Do not rely on `MockMvc` by default to claim a Jersey endpoint is tested: `MockMvc` tests the **Spring MVC** pipeline, whereas Jersey `@Path` goes through a **different Servlet/Filter and runtime**. You can use `JerseyTest` for standalone resource tests, or run a real server with Java `HttpClient`, REST Assured, or an appropriate HTTP test client. What matters is **testing the request path actually used in production**.
 
-### 10.1. Integration test Spring Boot + Jersey qua HTTP thật
+### 10.1. Spring Boot + Jersey Integration Test over Real HTTP
 
 ~~~java
 @SpringBootTest(
@@ -454,7 +454,7 @@ class JerseyHttpContractIT {
 
     @Test
     void getVisibleOrderReturnsJson() throws Exception {
-        // Fixture phải tạo order o-42 cho principal có quyền đọc.
+        // Fixture must create order o-42 for a principal with read access.
         String url = "http://localhost:" + port + "/api/orders/o-42";
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
             .header("Accept", "application/json")
@@ -474,58 +474,58 @@ class JerseyHttpContractIT {
 }
 ~~~
 
-Đây là **khung tích hợp**: cần JUnit 5 imports, `@LocalServerPort`, entity/JSON provider, fixture và auth hợp lệ cho môi trường test. Nếu API bắt buộc bearer token, thêm **test token do test issuer phát hành** hoặc cấu hình auth backend sandbox; không vô hiệu hóa phân quyền để cho test “xanh”. Với body JSON có cấu trúc, nên parse bằng Jackson/JSON-B rồi assert field thay vì chỉ `contains`; đoạn trên minh họa việc client gọi đúng URI/network.
+This is an **integration skeleton**: it needs JUnit 5 imports, `@LocalServerPort`, entity/JSON provider, fixtures, and valid test-environment auth. If the API requires a bearer token, add a **test token issued by a test issuer** or configure a sandbox auth backend; never disable authorization just to make tests pass. For structured JSON bodies, parse with Jackson/JSON-B and assert fields instead of only `contains`; the snippet above illustrates calling the right URI/network path.
 
-### 10.2. Ma trận nên có
+### 10.2. Recommended Test Matrix
 
-| Ca | Yêu cầu/tình huống | Kỳ vọng |
+| Case | Request / Scenario | Expectation |
 |---|---|---|
-| J01 | GET order đã tạo, caller hợp lệ | **200**, JSON, đúng ID |
-| J02 | GET order không có hoặc ngoài tenant | **404**, không tiết lộ trạng thái |
-| J03 | POST JSON tạo order | **201**, `Location` hợp lệ |
-| J04 | POST thiếu field, JSON hỏng | Lỗi hợp đồng, không tạo order |
-| J05 | POST Content-Type khác `@Consumes` | **415** nếu không có reader/route phù hợp |
-| J06 | GET `Accept` không tương thích `@Produces` | **406** khi không có representation phù hợp |
-| J07 | GET collection với query invalid | Lỗi chuẩn hóa theo API, không thành 500 |
-| J08 | Domain conflict | **409** Problem Details từ `ExceptionMapper` |
-| J09 | Thiếu token hoặc thiếu quyền | **401/403** qua runtime/security thật |
-| J10 | POST retry cùng idempotency key | Không tạo hai side effect |
-| J11 | PATCH stale `If-Match` | **412**, DB không thay đổi |
-| J12 | Header `X-Request-Id` độc hại | Không phản chiếu CRLF, không log bí mật |
+| J01 | GET existing order, valid caller | **200**, JSON, matching ID |
+| J02 | GET missing order or outside tenant | **404**, no state leakage |
+| J03 | POST JSON to create order | **201**, valid `Location` |
+| J04 | POST missing field, malformed JSON | Contract error, no order created |
+| J05 | POST Content-Type differing from `@Consumes` | **415** if no matching reader/route |
+| J06 | GET `Accept` incompatible with `@Produces` | **406** when no matching representation |
+| J07 | GET collection with invalid query | Standardized API error, not 500 |
+| J08 | Domain conflict | **409** Problem Details from `ExceptionMapper` |
+| J09 | Missing token or insufficient permissions | **401/403** via real runtime/security |
+| J10 | POST retry with same idempotency key | Does not create two side effects |
+| J11 | PATCH stale `If-Match` | **412**, DB unchanged |
+| J12 | Malicious `X-Request-Id` header | No CRLF reflection, no secrets logged |
 
-Kiểm thử code phía resource và tầng thực thi **khác với test domain service**. Với transaction và concurrency, chạy hai request đồng thời trên database tương tự production; assert bản ghi, version và side effect. Với security, test cả route mà **người gọi không biết** và route mà **người gọi biết nhưng không được sửa**.
+Testing resource-layer code and execution layers **differs from testing the domain service**. For transactions and concurrency, run two concurrent requests against a production-like database; assert records, version, and side effects. For security, test both routes the **caller does not know** and routes the **caller knows but may not modify**.
 
-## 11. Bài tập: nhận diện, chọn API và nâng cấp
+## 11. Exercises: Identification, API Selection, and Upgrades
 
-**Bài tập A — Nhận diện tên.** Một service đang có `import javax.ws.rs.Path;`, chạy trên Java EE server; tài liệu hướng dẫn cài Jersey. Người mới gọi tất cả là “Jersey API”. Hãy phân biệt công nghệ và lựa chọn nâng sang Jakarta EE 10.
+**Exercise A — Name Identification.** A service currently has `import javax.ws.rs.Path;` and runs on a Java EE server; docs instruct installing Jersey. A newcomer calls all of it "Jersey API". Distinguish the technologies and outline the choice to upgrade to Jakarta EE 10.
 
-**Đáp án:** `javax.ws.rs` là namespace JAX-RS cũ; **Jersey** là implementation. Khi nâng Jakarta EE 10, chọn Jakarta REST **3.1** với `jakarta.ws.rs.*` và implementation tương thích; cập nhật các module/providers, dependencies, server và test. Không thay `javax.` bằng `jakarta.` ở một class rồi giữ runtime cũ.
+**Answer:** `javax.ws.rs` is the legacy JAX-RS namespace; **Jersey** is the implementation. When upgrading to Jakarta EE 10, choose Jakarta REST **3.1** with `jakarta.ws.rs.*` and a compatible implementation; update modules/providers, dependencies, server, and tests. Do not replace `javax.` with `jakarta.` in one class while keeping the old runtime.
 
-**Bài tập B — Mapping HTTP.** Viết resource xử lý `GET /api/products/p-17?includeStock=true` và `POST /api/products` với JSON. Chọn annotation và status.
+**Exercise B — HTTP Mapping.** Write a resource handling `GET /api/products/p-17?includeStock=true` and `POST /api/products` with JSON. Choose annotations and status codes.
 
-**Đáp án:** resource có `@Path("/products")` dưới base path `/api`; GET item dùng `@GET @Path("/{id}")`, `@PathParam("id")` và `@QueryParam("includeStock")`; POST dùng `@POST @Consumes(APPLICATION_JSON)`, body DTO, trả **201 + Location** nếu tạo resource. `@Produces(APPLICATION_JSON)` mô tả representation JSON trả ra. Phải check quyền, giới hạn stock visibility và validation.
+**Answer:** the resource has `@Path("/products")` under base path `/api`; item GET uses `@GET @Path("/{id}")`, `@PathParam("id")`, and `@QueryParam("includeStock")`; POST uses `@POST @Consumes(APPLICATION_JSON)`, a DTO body, returning **201 + Location** if creating a resource. `@Produces(APPLICATION_JSON)` describes the returned JSON representation. Authorization, stock visibility limits, and validation must be enforced.
 
-**Bài tập C — Migration framework.** Một dự án Spring Boot chỉ có `spring-boot-starter-web`, lập trình viên thêm `jakarta.ws.rs-api` rồi viết `@Path("/orders")`, nhưng URL vẫn 404. Vì sao?
+**Exercise C — Framework Migration.** A Spring Boot project only has `spring-boot-starter-web`; a developer adds `jakarta.ws.rs-api` and writes `@Path("/orders")`, yet the URL still returns 404. Why?
 
-**Đáp án:** chỉ có **API interfaces/annotations** không đủ; Spring MVC không tự nhận JAX-RS resource. Chọn **Spring MVC `@RestController`** hoặc thêm **Jersey runtime/starter + `ResourceConfig`** phù hợp, đăng ký resource và cấu hình URL.
+**Answer:** having **API interfaces/annotations** alone is insufficient; Spring MVC does not automatically detect JAX-RS resources. Either use **Spring MVC `@RestController`** or add the appropriate **Jersey runtime/starter + `ResourceConfig`**, register the resource, and configure the URL.
 
-**Bài tập D — Bảo mật.** Resource nhận `@PathParam("tenantId") String tenantId` và `@RolesAllowed("user")`. Như vậy đã ngăn user tenant A đọc order tenant B chưa?
+**Exercise D — Security.** A resource takes `@PathParam("tenantId") String tenantId` and `@RolesAllowed("user")`. Does this already prevent a user in tenant A from reading tenant B's orders?
 
-**Đáp án:** **chưa**. Role `user` chỉ mô tả quyền rộng và phải được security runtime thực thi. Service cần lấy tenant thực từ principal đáng tin và truy vấn **trong scope đã xác thực**, kết hợp owner/ACL; test hai tenant và chính sách 404/403.
+**Answer:** **no**. The `user` role only describes broad permission and must be enforced by the security runtime. The service must obtain the actual tenant from the trusted principal and query **within the authenticated scope**, combined with owner/ACL checks; test with two tenants and verify the 404/403 policy.
 
-## 12. Checklist và nguồn chuẩn
+## 12. Checklist and Official References
 
-- [ ] Biết **Jakarta REST là tên đặc tả hiện nay**, JAX-RS là tên lịch sử vẫn còn dùng.
-- [ ] Phân biệt **spec API** với **implementation Jersey/RESTEasy/CXF** và **server/container**.
-- [ ] Chọn đúng namespace `javax.ws.rs` hay `jakarta.ws.rs` theo phiên bản deployment.
-- [ ] Có runtime/JSON provider tương thích; không chỉ thêm API JAR.
-- [ ] Resource có URI/method, `@Consumes`/`@Produces` và response status/Location đúng.
-- [ ] Dùng `ExceptionMapper`, filter và validation cho đúng mục đích; không lộ nội bộ.
-- [ ] Authorization thực thi ở runtime **và** service/resource scope; có test cross-tenant.
-- [ ] Đã chọn rõ **Spring MVC hay Jersey** trong Spring Boot; không đăng ký trùng route.
-- [ ] Test qua HTTP thật, bao gồm 201/404/409/415/406, auth, idempotency và concurrency.
-- [ ] Hợp đồng OpenAPI mô tả request/response/error/security; không mặc định JAX-RS sinh sẵn.
+- [ ] Understand that **Jakarta REST is the current specification name** and JAX-RS is the historical name still in use.
+- [ ] Distinguish the **API spec** from **implementations (Jersey/RESTEasy/CXF)** and the **server/container**.
+- [ ] Choose the right namespace (`javax.ws.rs` vs `jakarta.ws.rs`) for the deployment version.
+- [ ] Have a compatible runtime and JSON provider; do not add only the API JAR.
+- [ ] Resources have proper URIs/methods, `@Consumes`/`@Produces`, and response status/Location.
+- [ ] Use `ExceptionMapper`, filters, and validation for their proper roles; do not leak internals.
+- [ ] Enforce authorization in the runtime **and** service/resource scope; include cross-tenant tests.
+- [ ] Choose explicitly between **Spring MVC and Jersey** in Spring Boot; do not register duplicate routes.
+- [ ] Test over real HTTP, including 201/404/409/415/406, auth, idempotency, and concurrency.
+- [ ] OpenAPI contract documents requests/responses/errors/security; do not assume JAX-RS generates it automatically.
 
-**Nguồn chính thức:** [Danh mục Jakarta REST](https://jakarta.ee/specifications/restful-ws/), [Jakarta REST 3.0 specification](https://jakarta.ee/specifications/restful-ws/3.0/jakarta-restful-ws-spec-3.0.html), [Jakarta REST 3.1](https://jakarta.ee/specifications/restful-ws/3.1/), [Jakarta REST 4.0 API](https://jakarta.ee/specifications/restful-ws/4.0/apidocs/), [Spring Boot 3.5 — JAX-RS and Jersey](https://docs.spring.io/spring-boot/3.5/reference/web/servlet.html), [RFC 9110 HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457).
+**Official sources:** [Jakarta REST Catalog](https://jakarta.ee/specifications/restful-ws/), [Jakarta REST 3.0 specification](https://jakarta.ee/specifications/restful-ws/3.0/jakarta-restful-ws-spec-3.0.html), [Jakarta REST 3.1](https://jakarta.ee/specifications/restful-ws/3.1/), [Jakarta REST 4.0 API](https://jakarta.ee/specifications/restful-ws/4.0/apidocs/), [Spring Boot 3.5 — JAX-RS and Jersey](https://docs.spring.io/spring-boot/3.5/reference/web/servlet.html), [RFC 9110 HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457).
 
-**Kết luận:** **JAX-RS** và **Jakarta RESTful Web Services** là tên lịch sử/hiện đại của cùng dòng **đặc tả REST API cho Java**. Namespace chuyển từ `javax.ws.rs` sang `jakarta.ws.rs` là ranh giới nâng cấp quan trọng; còn Jersey, RESTEasy và CXF là các implementation thực thi đặc tả. Chọn runtime đúng, mô hình hóa HTTP rõ ràng, kiểm quyền theo resource và test **trên đường HTTP thực** để xây REST API đáng tin cậy.
+**Conclusion:** **JAX-RS** and **Jakarta RESTful Web Services** are the historical and modern names of the same **Java REST API specification** family. The namespace shift from `javax.ws.rs` to `jakarta.ws.rs` is a critical upgrade boundary; Jersey, RESTEasy, and CXF are implementations executing the specification. Choose the right runtime, model HTTP clearly, enforce per-resource authorization, and test **on the real HTTP path** to build reliable REST APIs.

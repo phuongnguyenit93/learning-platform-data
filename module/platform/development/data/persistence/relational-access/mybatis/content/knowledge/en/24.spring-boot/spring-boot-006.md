@@ -1,19 +1,19 @@
-# Dùng cấu hình mybatis.configuration hoặc tệp config-location
+# Using mybatis.configuration or config-location
 
-MyBatis Spring Boot starter cho phép khai báo thiết lập MyBatis trực tiếp trong `application.yml` qua `mybatis.configuration`, hoặc nạp một tệp cấu hình MyBatis XML qua `mybatis.config-location`. Hai cách cùng nhằm tạo cấu hình cho `SqlSessionFactory`, nhưng là hai nguồn thay thế nhau cho phần cấu hình lõi.
+The MyBatis Spring Boot starter allows declaring MyBatis settings directly in `application.yml` via `mybatis.configuration`, or loading a MyBatis XML configuration file via `mybatis.config-location`. Both aim to configure `SqlSessionFactory`, but they are mutually exclusive alternatives for the core configuration.
 
-Chọn rõ một nguồn giúp tránh lỗi khởi động và tình trạng cùng một thiết lập nằm rải rác ở YAML, XML, profile và code Java. Bài này giải thích cách dùng từng lựa chọn, những thuộc tính vẫn cần đặt riêng và cách kiểm tra cấu hình cuối cùng mà ứng dụng thực sự đang sử dụng.
+Choosing one source clearly helps avoid startup errors and prevents the same settings from being scattered across YAML, XML, profiles, and Java code. This lesson explains how to use each option, which properties must still be set separately, and how to inspect the final configuration actually used by the application.
 
-## 1. Bốn phần cấu hình thường bị nhầm
+## 1. Four Configuration Parts Often Confused
 
-| Phần | Mục đích |
+| Part | Purpose |
 |---|---|
-| `spring.datasource` | Cấu hình kết nối cơ sở dữ liệu theo hạ tầng Spring Boot |
-| `mybatis.configuration` | Bind các thiết lập lõi MyBatis từ thuộc tính Spring Boot |
-| `mybatis.config-location` | Trỏ tới tệp cấu hình MyBatis XML |
-| `mybatis.mapper-locations` | Chỉ ra các tài nguyên mapper XML chứa SQL và result mapping |
+| `spring.datasource` | Database connection configuration via Spring Boot infrastructure |
+| `mybatis.configuration` | Binds core MyBatis settings from Spring Boot properties |
+| `mybatis.config-location` | Points to the MyBatis XML configuration file |
+| `mybatis.mapper-locations` | Points to mapper XML resources containing SQL and result mappings |
 
-Một ví dụ có thể dùng đồng thời datasource, mapper locations và một trong hai nguồn thiết lập lõi:
+An example may use datasource, mapper locations, and one of the two core settings sources simultaneously:
 
 ```text
 application.yml
@@ -24,24 +24,24 @@ application.yml
   |
   +-- mybatis.configuration ----------------+
   |                                         |
-  |       hoặc                              v
+  |       or                                v
   |                                  SqlSessionFactory
   +-- mybatis.config-location -> XML --------+
 ```
 
-`config-location` không phải đường dẫn tới `application.yml` và cũng không phải một mapper XML. Tệp cấu hình MyBatis có phần tử gốc `<configuration>`; mapper XML có phần tử gốc `<mapper>`.
+`config-location` is not the path to `application.yml` and is not a mapper XML. A MyBatis configuration file has `<configuration>` as its root element; a mapper XML has `<mapper>` as its root element.
 
-## 2. Điều kiện áp dụng
+## 2. Prerequisites
 
-Các ví dụ giả định ứng dụng dùng MyBatis Spring Boot starter tương thích với bộ phiên bản Java và Spring Boot của dự án, có JDBC driver phù hợp và có datasource hoạt động.
+Examples assume the application uses a MyBatis Spring Boot starter compatible with the project's Java and Spring Boot versions, has an appropriate JDBC driver, and has a working datasource.
 
-Nếu ứng dụng tự tạo `SqlSessionFactory` bằng Java configuration, không mặc định mọi thuộc tính `mybatis.*` vẫn được tự áp dụng vào factory đó. Khi auto-configuration nhường cho bean thủ công, code tạo bean phải chịu trách nhiệm nạp cấu hình cần thiết.
+If the application creates `SqlSessionFactory` manually via Java configuration, do not assume every `mybatis.*` property will still be applied automatically to that factory. Once auto-configuration yields to a manual bean, the bean creation code is responsible for loading necessary settings.
 
-Bài tập trung vào nhánh thông thường nơi starter tạo factory. Với nhiều datasource/factory, cần xác định nguồn cấu hình cho từng factory thay vì giả định một nhóm thuộc tính toàn cục đã mô tả được mọi nguồn.
+This lesson focuses on the standard path where the starter creates the factory. With multiple datasources/factories, determine the configuration source for each factory rather than assuming one global property group describes all of them.
 
-## 3. Cách một: khai báo mybatis.configuration trong YAML
+## 3. Option One: Declaring mybatis.configuration in YAML
 
-Ví dụ `src/main/resources/application.yml`:
+Example `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -57,26 +57,26 @@ mybatis:
     default-statement-timeout: 30
 ```
 
-Hai thiết lập lõi ở đây:
+Two core settings here:
 
-- `map-underscore-to-camel-case=true`: cho phép ánh xạ tên cột dạng `display_name` sang thuộc tính `displayName` trong các trường hợp ánh xạ tự động phù hợp.
-- `default-statement-timeout=30`: timeout statement mặc định tính bằng giây, theo cách hạ tầng JDBC và driver áp dụng.
+- `map-underscore-to-camel-case=true`: allows mapping column names such as `display_name` to property `displayName` in eligible auto-mapping cases.
+- `default-statement-timeout=30`: default statement timeout in seconds, applied as supported by JDBC infrastructure and the driver.
 
-Không tạo thêm một lớp `settings` dưới `configuration`:
+Do not nest an extra `settings` layer under `configuration`:
 
 ```yaml
-# Không phải cấu trúc thuộc tính cần dùng.
+# Not the property structure to use.
 mybatis:
   configuration:
     settings:
       map-underscore-to-camel-case: true
 ```
 
-Trong YAML, các thuộc tính lõi được đặt trực tiếp dưới `configuration`. Cấu trúc `<settings>` là cách tổ chức của tệp XML MyBatis, không phải cấu trúc YAML tương ứng.
+In YAML, core settings sit directly under `configuration`. The `<settings>` structure belongs to the MyBatis XML file, not the corresponding YAML structure.
 
-### 3.1. Cách viết trong application.properties
+### 3.1. Writing in application.properties
 
-Nếu dự án dùng properties:
+If the project uses properties:
 
 ```properties
 mybatis.mapper-locations=classpath*:mybatis/mapper/**/*.xml
@@ -84,23 +84,23 @@ mybatis.configuration.map-underscore-to-camel-case=true
 mybatis.configuration.default-statement-timeout=30
 ```
 
-Chọn định dạng đang dùng của dự án. Không cần tạo thêm cả YAML lẫn properties chỉ để khai báo cùng một thiết lập.
+Stick to the format your project uses. Do not create both YAML and properties files just to declare the same settings.
 
-### 3.2. Ưu điểm
+### 3.2. Advantages
 
-Cách này thuận tiện khi số thiết lập không nhiều và ứng dụng muốn quản lý chúng bằng cơ chế cấu hình, profile và nguồn thuộc tính của Spring Boot.
+This approach is convenient when there are not many settings and the application wants to manage them using Spring Boot's configuration, profiles, and property sources.
 
-Tên thuộc tính trong YAML thường dùng dạng kebab case. Đó là cách bind thuộc tính của Spring Boot, trong khi tên thiết lập trong XML MyBatis dùng dạng camel case.
+Property names in YAML typically use kebab case. That follows Spring Boot's property binding conventions, whereas setting names in MyBatis XML use camel case.
 
-### 3.3. Những điều cấu hình này không tự làm
+### 3.3. What This Configuration Does Not Do Automatically
 
-Bật ánh xạ dấu gạch dưới không tự giải quyết mọi quan hệ giữa cột và thuộc tính. Nếu cột mang tên hoàn toàn khác, kết quả có đồ thị lồng hoặc cần constructor mapping đặc biệt, vẫn phải dùng alias cột hoặc `resultMap` phù hợp.
+Enabling underscore-to-camel-case mapping does not resolve every column-to-property relationship. If columns have completely different names, results have nested object graphs, or special constructor mapping is required, column aliases or an appropriate `resultMap` are still needed.
 
-Timeout statement cũng không phải timeout cho toàn bộ request HTTP, toàn bộ giao dịch hoặc mọi đoạn code Java. Cần phân biệt các giới hạn thời gian theo tầng.
+Statement timeout is also not a timeout for the entire HTTP request, the entire transaction, or arbitrary Java code. Time limits must be distinguished by layer.
 
-## 4. Cách hai: dùng mybatis.config-location
+## 4. Option Two: Using mybatis.config-location
 
-Ví dụ bố trí tài nguyên:
+Example resource layout:
 
 ```text
 src/main/resources/
@@ -140,31 +140,31 @@ mybatis:
 </configuration>
 ```
 
-Cấu hình này tương ứng về hai thiết lập lõi với ví dụ YAML trước. `mapper-locations` vẫn được đặt riêng để nạp mapper XML theo cấu trúc thư mục của ứng dụng.
+This matches the previous YAML example for the two core settings. `mapper-locations` is still set separately to load mapper XMLs according to the application's directory structure.
 
-### 4.1. Vì sao vẫn dùng mapper-locations?
+### 4.1. Why Still Use mapper-locations?
 
-Tệp `mybatis-config.xml` có thể có phần `<mappers>`, nhưng không bắt buộc phải chứa nó khi starter đã nhận tài nguyên mapper qua `mapper-locations`.
+`mybatis-config.xml` can contain a `<mappers>` section, but it does not have to when the starter already receives mapper resources via `mapper-locations`.
 
-Nên chọn một cách nạp mapper rõ ràng, tránh đăng ký cùng tài nguyên qua nhiều đường khó theo dõi. Ví dụ trong bài giữ settings ở cấu hình XML và giữ danh sách tài nguyên mapper ở thuộc tính Spring Boot.
+Choose one clear way to load mappers, avoiding registering the same resources through multiple paths that are hard to trace. The example keeps settings in the XML config and keeps the mapper resource list in Spring Boot properties.
 
-### 4.2. Không dùng environments để thay thế datasource Spring
+### 4.2. Do Not Use environments to Replace Spring DataSource
 
-Trong tích hợp Spring, datasource được đưa vào factory bởi hạ tầng Spring. Không nên sao chép nguyên cấu hình MyBatis thuần có `<environments>` và một datasource riêng rồi kỳ vọng nó tự thay thế `spring.datasource`.
+In Spring integration, the datasource is passed into the factory by Spring infrastructure. Do not copy a standalone MyBatis configuration containing `<environments>` and a separate datasource expecting it to replace `spring.datasource`.
 
-Hãy để Spring quản lý datasource và transaction manager, còn XML MyBatis tập trung vào các thiết lập, alias, handler hoặc cấu trúc cấu hình phù hợp với ứng dụng.
+Let Spring manage the datasource and transaction manager, while MyBatis XML focuses on settings, aliases, handlers, or configuration structures suited to the application.
 
-### 4.3. Khi nào XML hữu ích?
+### 4.3. When Is XML Useful?
 
-- Dự án đã có một tệp MyBatis được duy trì từ trước.
-- Cấu hình có nhiều thành phần và nhóm muốn quản lý chúng trong cấu trúc XML MyBatis.
-- Nhiều môi trường cần dùng một tài nguyên cấu hình đã được kiểm soát phiên bản.
+- The project already maintains an existing MyBatis config file.
+- The configuration has many sections and the team prefers managing them in MyBatis XML structure.
+- Multiple environments need to share a version-controlled configuration resource.
 
-Không bắt buộc chuyển sang XML chỉ vì ứng dụng bắt đầu có nhiều mapper. Số mapper và lựa chọn nguồn settings là hai quyết định liên quan nhưng không đồng nhất.
+Switching to XML is not mandatory simply because the application starts having many mappers. Mapper count and choice of settings source are related but distinct decisions.
 
-## 5. Không cấu hình đồng thời hai nguồn lõi
+## 5. Do Not Configure Both Core Sources Simultaneously
 
-Cấu hình sau gây xung đột:
+The following configuration causes a conflict:
 
 ```yaml
 mybatis:
@@ -173,13 +173,13 @@ mybatis:
     map-underscore-to-camel-case: true
 ```
 
-Trong đường tích hợp thông thường, `SqlSessionFactoryBean` không nhận đồng thời một đối tượng `Configuration` đã được cung cấp và một tài nguyên `configLocation` làm hai nguồn cạnh tranh. Starter có thể bind phần `configuration` rồi truyền nó xuống factory, khiến cấu hình trên bị từ chối khi khởi tạo.
+In standard integration, `SqlSessionFactoryBean` does not accept both a pre-supplied `Configuration` object and a `configLocation` resource as two competing sources. The starter may bind `configuration` and pass it to the factory, causing the setup above to be rejected at initialization.
 
-Không coi đây là quan hệ “XML làm nền, YAML ghi đè một vài settings”. Nếu muốn YAML là nguồn chính, bỏ `config-location`; nếu muốn XML là nguồn chính, chuyển các thiết lập lõi sang XML và bỏ nhóm `mybatis.configuration` tương ứng.
+Do not treat this as an "XML as base, YAML overrides a few settings" relationship. If YAML should be the primary source, remove `config-location`; if XML should be primary, move core settings into XML and remove the corresponding `mybatis.configuration` block.
 
-### 5.1. Khác với các thuộc tính cùng tồn tại hợp lệ
+### 5.1. Unlike Valid Coexisting Properties
 
-Cấu hình sau không có mâu thuẫn chỉ vì có nhiều thuộc tính `mybatis`:
+The following configuration does not conflict merely because multiple `mybatis` properties appear:
 
 ```yaml
 mybatis:
@@ -188,34 +188,34 @@ mybatis:
   type-aliases-package: com.example.shop.persistence.model
 ```
 
-`mapper-locations` và `type-aliases-package` là các đầu vào tích hợp riêng. Chúng không phải một đối tượng cấu hình lõi thay thế cạnh tranh với XML theo cách `mybatis.configuration` làm.
+`mapper-locations` and `type-aliases-package` are separate integration inputs. They are not a competing core configuration object replacing XML the way `mybatis.configuration` does.
 
-Tuy vậy, tránh khai báo lặp cùng alias hoặc cùng mapper cả trong XML lẫn các thuộc tính riêng nếu điều đó tạo ghi đè hoặc nạp trùng. Cấu hình hợp lệ về loại đầu vào vẫn có thể khó bảo trì nếu nhiều nơi cùng sở hữu một định nghĩa.
+Still, avoid declaring the same aliases or mappers in both XML and separate properties if doing so causes overrides or duplicate loading. A configuration that is valid in input types can still be hard to maintain if multiple places own the same definition.
 
-## 6. Phân biệt các thuộc tính thường dùng
+## 6. Distinguishing Commonly Used Properties
 
-| Thuộc tính | Nằm ở đâu? | Vai trò |
+| Property | Where it sits | Role |
 |---|---|---|
-| `map-underscore-to-camel-case` | `mybatis.configuration` | Thiết lập ánh xạ tự động của MyBatis |
-| `default-statement-timeout` | `mybatis.configuration` | Timeout mặc định cho statement, đơn vị giây |
-| `default-fetch-size` | `mybatis.configuration` | Gợi ý kích thước fetch theo hỗ trợ của driver |
-| `local-cache-scope` | `mybatis.configuration` | Phạm vi cache cục bộ, ví dụ `SESSION` hoặc `STATEMENT` |
-| `cache-enabled` | `mybatis.configuration` | Cho phép hạ tầng cache cấp hai |
-| `mapper-locations` | Trực tiếp dưới `mybatis` | Tìm tài nguyên mapper XML |
-| `type-aliases-package` | Trực tiếp dưới `mybatis` | Quét model để đăng ký alias |
-| `type-handlers-package` | Trực tiếp dưới `mybatis` | Quét TypeHandler |
-| `config-location` | Trực tiếp dưới `mybatis` | Tài nguyên cấu hình MyBatis XML |
-| `executor-type` | Trực tiếp dưới `mybatis` | Lựa chọn executor type cho template do starter tạo |
+| `map-underscore-to-camel-case` | `mybatis.configuration` | MyBatis auto-mapping setting |
+| `default-statement-timeout` | `mybatis.configuration` | Default statement timeout, in seconds |
+| `default-fetch-size` | `mybatis.configuration` | Fetch size hint as supported by driver |
+| `local-cache-scope` | `mybatis.configuration` | Local cache scope, e.g. `SESSION` or `STATEMENT` |
+| `cache-enabled` | `mybatis.configuration` | Enables second-level cache infrastructure |
+| `mapper-locations` | Directly under `mybatis` | Locates mapper XML resources |
+| `type-aliases-package` | Directly under `mybatis` | Scans models to register aliases |
+| `type-handlers-package` | Directly under `mybatis` | Scans TypeHandlers |
+| `config-location` | Directly under `mybatis` | MyBatis XML configuration resource |
+| `executor-type` | Directly under `mybatis` | Selects executor type for starter-created template |
 
-Một số thiết lập có liên hệ nhưng không cùng tầng. Ví dụ `defaultExecutorType` của cấu hình lõi và lựa chọn executor type của `SqlSessionTemplate` đều liên quan tới cách thực thi, nhưng không nên khai báo mâu thuẫn rồi dựa vào phỏng đoán về thứ tự áp dụng.
+Some settings are related but live at different layers. For example, `defaultExecutorType` in core configuration and the executor type selection for `SqlSessionTemplate` both relate to execution mode, yet you should not declare conflicting values and rely on guesses about precedence.
 
-Fetch size không giới hạn số hàng SQL trả về và không thay thế phân trang. `cache-enabled=true` cũng không tự tạo cache cấp hai cho mọi namespace; mapper vẫn cần khai báo cache phù hợp.
+Fetch size does not cap the number of SQL rows returned and does not replace pagination. `cache-enabled=true` also does not create second-level caches for every namespace automatically; mappers still need appropriate cache declarations.
 
-## 7. Tên XML khác tên YAML
+## 7. XML Names Differ from YAML Names
 
-Ví dụ chuyển đổi:
+Conversion examples:
 
-| YAML dưới mybatis.configuration | Tên setting trong XML |
+| YAML under mybatis.configuration | Setting name in XML |
 |---|---|
 | `map-underscore-to-camel-case` | `mapUnderscoreToCamelCase` |
 | `default-statement-timeout` | `defaultStatementTimeout` |
@@ -223,7 +223,7 @@ Ví dụ chuyển đổi:
 | `local-cache-scope` | `localCacheScope` |
 | `cache-enabled` | `cacheEnabled` |
 
-Ví dụ phạm vi cục bộ:
+Local cache scope example:
 
 ```yaml
 mybatis:
@@ -231,7 +231,7 @@ mybatis:
     local-cache-scope: STATEMENT
 ```
 
-XML tương ứng, dùng trong phương án `config-location`:
+Corresponding XML, used in the `config-location` approach:
 
 ```xml
 <settings>
@@ -239,11 +239,11 @@ XML tương ứng, dùng trong phương án `config-location`:
 </settings>
 ```
 
-Đây là hai phương án thay thế. Không đặt cả hai vào ứng dụng chỉ để thể hiện rằng chúng cùng giá trị.
+These are two mutually exclusive alternatives. Do not put both in the application just to show they hold the same value.
 
-## 8. configuration-properties là biến đầu vào, không phải settings
+## 8. configuration-properties Are Input Variables, Not settings
 
-Một thuộc tính khác dễ nhầm là `mybatis.configuration-properties`:
+Another easily confused property is `mybatis.configuration-properties`:
 
 ```yaml
 mybatis:
@@ -252,9 +252,9 @@ mybatis:
     schemaName: app_catalog
 ```
 
-Đây là các thuộc tính biến có thể được dùng trong quá trình xử lý cấu hình MyBatis, không phải cấu trúc tương đương `mybatis.configuration`.
+These are variable properties usable during MyBatis configuration processing, not an equivalent structure to `mybatis.configuration`.
 
-Ví dụ một mapper được cấu hình dùng tên schema đã kiểm soát:
+Example of a mapper configured to use a controlled schema name:
 
 ```xml
 <select id="countCustomers" resultType="long">
@@ -263,15 +263,15 @@ Ví dụ một mapper được cấu hình dùng tên schema đã kiểm soát:
 </select>
 ```
 
-`${schemaName}` là thay thế văn bản từ cấu hình, không phải tham số JDBC dạng `#{...}`. Chỉ dùng giá trị cấu hình được kiểm soát và có tập giá trị hợp lệ. Không đưa dữ liệu tùy ý từ request vào vị trí tên schema này.
+`${schemaName}` is text substitution from configuration, not a JDBC parameter like `#{...}`. Only use controlled configuration values from an allowed set. Never place arbitrary request data into this schema name position.
 
-Vì `configuration-properties` đóng vai trò biến, việc nó xuất hiện cùng `config-location` không có cùng ý nghĩa với xung đột giữa `configuration` và `config-location`.
+Because `configuration-properties` acts as variables, appearing alongside `config-location` does not carry the same conflict meaning as `configuration` paired with `config-location`.
 
-Cũng cần phân biệt nơi một placeholder được xử lý: Spring Boot có cơ chế thay thế thuộc tính trong `application.yml`, còn MyBatis xử lý biến của cấu hình/XML theo ngữ cảnh của nó. Không mặc định mọi placeholder ở mọi file đều được hai hệ thống hiểu giống nhau.
+Also distinguish where a placeholder is resolved: Spring Boot has property substitution inside `application.yml`, while MyBatis processes configuration/XML variables in its own context. Do not assume every placeholder in every file is interpreted identically by both systems.
 
-## 9. Ví dụ kiểm chứng ánh xạ display_name
+## 9. Example Verifying display_name Mapping
 
-Giả sử model `Customer` có thuộc tính `id`, `displayName`, constructor mặc định và getter/setter phù hợp.
+Suppose model `Customer` has properties `id`, `displayName`, a default constructor, and appropriate getters/setters.
 
 Mapper:
 
@@ -288,7 +288,7 @@ public interface CustomerMapper {
 }
 ```
 
-Mapper XML được nạp bởi `mapper-locations`:
+Mapper XML loaded by `mapper-locations`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -305,20 +305,20 @@ Mapper XML được nạp bởi `mapper-locations`:
 </mapper>
 ```
 
-Với `mapUnderscoreToCamelCase=true` thực sự được áp dụng, `display_name` có thể được ánh xạ vào `displayName` theo quy tắc tự động. Có thể kiểm tra bằng một hàng dữ liệu đã biết.
+With `mapUnderscoreToCamelCase=true` genuinely applied, `display_name` can be mapped to `displayName` under auto-mapping rules. You can verify this with a known row of data.
 
-Nếu `displayName` vẫn là `null`, cần xem:
+If `displayName` is still `null`, check:
 
-1. Factory đang dùng có thiết lập đó không?
-2. Mapper đã nạp vào đúng factory chưa?
-3. Tên cột, dữ liệu và property có đúng không?
-4. Có `resultMap`, alias hoặc plugin nào làm thay đổi đường ánh xạ không?
+1. Does the active factory have that setting?
+2. Is the mapper loaded into the right factory?
+3. Are the column name, data, and property name accurate?
+4. Does any `resultMap`, alias, or plugin alter the mapping path?
 
-Đừng chỉ nhìn thấy dòng YAML rồi kết luận thiết lập đã đi tới factory, nhất là khi ứng dụng có cấu hình Java thủ công.
+Do not look at a YAML line and assume the setting reached the factory, especially when the application has manual Java configuration.
 
-## 10. Profile có thể vô tình ghép cả hai cách
+## 10. Profiles Can Accidentally Combine Both Approaches
 
-Một lỗi thường gặp:
+A common mistake:
 
 `application.yml`:
 
@@ -335,13 +335,13 @@ mybatis:
   config-location: classpath:mybatis/mybatis-config.xml
 ```
 
-Khi profile `prod` hoạt động, thuộc tính được ghép từ nhiều nguồn. Việc thêm `config-location` không mặc định xóa toàn bộ nhánh `configuration` từ file chung. Kết quả có thể là cả hai cùng tồn tại và factory không khởi tạo được.
+When profile `prod` is active, properties are merged from multiple sources. Adding `config-location` does not automatically erase the `configuration` branch from the shared file. The result can be both coexisting and the factory failing to initialize.
 
-### 10.1. Tách phần chung khỏi nguồn lõi
+### 10.1. Separating Shared Settings from the Core Source
 
-Một cách tổ chức rõ hơn:
+A clearer organization:
 
-`application.yml` chỉ chứa phần chung:
+`application.yml` contains only shared settings:
 
 ```yaml
 mybatis:
@@ -364,57 +364,57 @@ mybatis:
   config-location: classpath:mybatis/mybatis-config.xml
 ```
 
-Cách này chỉ phù hợp nếu hai profile không cùng được kích hoạt và dự án thực sự muốn dùng hai nguồn khác nhau. Thường dễ bảo trì hơn khi giữ cùng một cách cấu hình giữa các môi trường, chỉ thay giá trị cần thay.
+This only works if the two profiles are never active simultaneously and the project genuinely wants two different sources. It is usually easier to maintain the same configuration style across environments, changing only values that must differ.
 
-Nguồn dòng lệnh hoặc cấu hình ngoài ứng dụng cũng có thể thêm `config-location` trong khi YAML vẫn có `configuration`. Khi gặp xung đột, hãy xét các nguồn thuộc tính đang có hiệu lực, không chỉ một file đang mở trong IDE.
+Command-line arguments or external configuration sources can also supply `config-location` while YAML still holds `configuration`. On conflict, inspect all effective property sources, not just one file open in the IDE.
 
-## 11. Đường dẫn classpath và tệp bên ngoài
+## 11. Classpath Paths and External Files
 
-Ví dụ tài nguyên đóng gói cùng ứng dụng:
+Example of a resource packaged with the application:
 
 ```yaml
 mybatis:
   config-location: classpath:mybatis/mybatis-config.xml
 ```
 
-Tệp phải thực sự nằm trong artifact tại vị trí classpath tương ứng. Đường dẫn tới thư mục `src/main/resources` trên máy phát triển không phải đường dẫn runtime phù hợp khi ứng dụng chạy từ JAR.
+The file must actually reside inside the artifact at the corresponding classpath location. A path pointing to `src/main/resources` on a developer machine is not a valid runtime path when running from a JAR.
 
-Nếu cần dùng tệp ngoài theo cơ chế resource của Spring, có thể cấu hình một tài nguyên file, chẳng hạn trên Windows:
+If an external file is needed via Spring's resource mechanism, you can configure a file resource, for example on Windows:
 
 ```yaml
 mybatis:
   config-location: file:C:/app/config/mybatis-config.xml
 ```
 
-Đường dẫn thực tế phải phù hợp máy chạy và được cung cấp theo quy trình triển khai của dự án. Với tệp ngoài, cần kiểm soát phiên bản và khả năng truy cập để tránh môi trường chạy dùng một cấu hình khác mà đội phát triển không biết.
+The actual path must suit the target host and be provisioned according to the project's deployment process. With external files, version control and access permissions must be managed so the runtime does not silently use a config unknown to the development team.
 
-`config-location` dùng cho một cấu hình MyBatis chính, không phải một glob gom nhiều file cấu hình độc lập. Nếu cần nhiều nhóm với cấu hình khác nhau, hãy thiết kế các factory tương ứng thay vì đưa nhiều XML cấu hình vào một pattern như mapper locations.
+`config-location` targets one primary MyBatis configuration, not a glob gathering multiple independent configuration files. If multiple groups need different settings, design separate factories rather than passing multiple config XMLs in a pattern like mapper locations.
 
-## 12. Cấu hình Java và customizer
+## 12. Java Configuration and Customizers
 
-Ứng dụng có thể có bean tùy chỉnh cấu hình MyBatis, ví dụ `ConfigurationCustomizer` của starter. Khi đó phải biết customizer thuộc đường tạo factory nào và được áp dụng ở nhánh nào.
+An application may have beans customizing MyBatis configuration, such as the starter's `ConfigurationCustomizer`. In that case, you must know which factory creation path the customizer belongs to and in which branch it is applied.
 
-Không nên dựa vào giả định một `ConfigurationCustomizer` cho cấu hình được tạo bằng Java sẽ luôn sửa được cấu hình nạp từ `config-location`. Trong nhánh dùng XML, cách tạo và nạp cấu hình khác; hãy dùng cơ chế tùy chỉnh phù hợp với starter đang dùng và kiểm tra giá trị cuối cùng.
+Do not assume a `ConfigurationCustomizer` meant for Java-constructed configuration will always modify a configuration loaded from `config-location`. In the XML branch, creation and loading differ; use customization mechanisms supported by your starter and check the final values.
 
-Nếu tự khai báo factory hoàn toàn:
+If declaring the factory completely manually:
 
 ```java
 @Bean
 public SqlSessionFactoryBean sqlSessionFactory(DataSource dataSource) {
     SqlSessionFactoryBean factoryBean = new SqlSessionFactoryBean();
     factoryBean.setDataSource(dataSource);
-    // Ứng dụng phải truyền các thiết lập và mapper cần dùng.
+    // The application must pass required settings and mappers.
     return factoryBean;
 }
 ```
 
-Đoạn này không tự có mọi thiết lập từ `mybatis.configuration` chỉ vì các thuộc tính vẫn còn trong YAML. Có thể giữ starter quản lý factory và dùng điểm tùy chỉnh phù hợp, hoặc chủ động truyền cấu hình trong code; tránh một trạng thái nửa thủ công, nửa tự động mà không rõ nơi sở hữu.
+This snippet does not automatically inherit all settings from `mybatis.configuration` merely because those properties remain in YAML. Either let the starter manage the factory and use the right customization hook, or pass settings explicitly in code; avoid a half-manual, half-automatic state with unclear ownership.
 
-Với nhiều factory, từng factory có thể có cách cấu hình riêng, nhưng nên giữ quy tắc nhất quán và tên nguồn cấu hình dễ theo dõi.
+With multiple factories, each factory can have its own configuration style, though keeping consistent conventions and clear configuration source names helps readability.
 
-## 13. Kiểm tra cấu hình cuối cùng
+## 13. Inspecting the Final Configuration
 
-Một kiểm tra trực tiếp trên factory hữu ích hơn việc chỉ đọc file cấu hình:
+A direct check on the factory is more useful than only reading configuration files:
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
@@ -426,9 +426,9 @@ assertTrue(configuration.hasStatement(
         "com.example.shop.persistence.mapper.CustomerMapper.findById"));
 ```
 
-Các assertion là của JUnit Jupiter và kỳ vọng phù hợp ví dụ trong bài. Với nhiều factory, phải tiêm hoặc chọn đúng factory bằng qualifier.
+Assertions are from JUnit Jupiter and expectations match the examples in this lesson. With multiple factories, inject or select the right factory via qualifier.
 
-Một kiểm thử Spring Boot có thể kích hoạt profile cần xác nhận:
+A Spring Boot test can activate the profile to verify:
 
 ```java
 @SpringBootTest
@@ -450,40 +450,40 @@ class MyBatisSettingsTest {
 }
 ```
 
-Cần các import Spring Boot Test, Spring Test, Spring injection, MyBatis và JUnit tương ứng. Test cũng cần datasource thử nghiệm được cấu hình đúng.
+Corresponding imports for Spring Boot Test, Spring Test, Spring injection, MyBatis, and JUnit are needed. The test also needs a properly configured test datasource.
 
-Kiểm tra tiếp bằng truy vấn có dữ liệu cố định để xác nhận ánh xạ. Nếu kiểm tra timeout, cần một kiểm thử tích hợp phù hợp với driver/cơ sở dữ liệu, không chỉ assertion trên metadata. Giá trị cấu hình đúng chưa chứng minh mọi driver thực thi giới hạn thời gian giống nhau.
+Follow up with a query on fixed data to confirm mapping. When verifying timeout, an integration test tailored to the driver/database is needed, not just metadata assertions. Having the right configuration value does not prove every driver enforces timeouts identically.
 
-## 14. Chuyển từ YAML sang XML hoặc ngược lại
+## 14. Migrating from YAML to XML or Vice Versa
 
-Một trình tự chuyển đổi dễ kiểm soát:
+A controllable migration sequence:
 
-1. Liệt kê các thiết lập lõi hiện có và giá trị đang có hiệu lực.
-2. Chuyển chúng sang cú pháp của nguồn mới.
-3. Giữ rõ nơi nạp mapper, alias và handler; tránh đăng ký trùng.
-4. Bỏ nguồn lõi cũ khỏi mọi profile và nguồn cấu hình liên quan.
-5. Khởi động ứng dụng với các profile cần hỗ trợ.
-6. Kiểm tra giá trị trên factory và chạy truy vấn/kiểm thử đại diện.
+1. List current core settings and their effective values.
+2. Translate them to the new source's syntax.
+3. Keep mapper, alias, and handler loading clear; avoid duplicate registration.
+4. Remove the old core source from all relevant profiles and property sources.
+5. Start the application under all supported profiles.
+6. Verify values on the factory and run representative queries/tests.
 
-Khi chuyển YAML sang XML, đừng chỉ thêm `config-location` rồi để nguyên `configuration`. Khi chuyển XML sang YAML, đừng bỏ cả `mapper-locations` nếu mapper vẫn nằm trong thư mục riêng cần nạp.
+When moving from YAML to XML, do not just add `config-location` and leave `configuration` behind. When moving from XML to YAML, do not drop `mapper-locations` if mappers still reside in a separate folder that needs loading.
 
-## 15. Các lỗi thường gặp
+## 15. Common Errors
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Lỗi không cho dùng `configuration` cùng `configLocation` | Hai nguồn đang cùng có hiệu lực, có thể do ghép profile hoặc cấu hình ngoài |
-| Không tìm thấy tài nguyên cấu hình | Sai `config-location`, tệp chưa vào artifact hoặc file ngoài không tồn tại |
-| XML báo sai phần tử gốc | Đã trỏ nhầm mapper XML vào `config-location` |
-| Mapper bean có nhưng thiếu statement | `mapper-locations`, namespace/ID hoặc factory đang dùng không đúng |
-| Setting trong XML không được nhận | Sai tên camel case hoặc setting không thuộc cấu hình của phiên bản đang dùng |
-| YAML không tạo hành vi mong đợi | Sai vị trí thuộc tính, dùng cấu trúc `settings` hoặc factory được tạo thủ công |
-| Có giá trị khác giữa môi trường | Profile, dòng lệnh hoặc nguồn thuộc tính khác đang ghi đè/ghép cấu hình |
-| Alias hoặc statement bị định nghĩa trùng | Nhiều nguồn cùng đăng ký một định nghĩa |
+| Error disallowing `configuration` with `configLocation` | Both sources are active together, possibly via profile merge or external config |
+| Configuration resource not found | Wrong `config-location`, file missing from artifact, or external file does not exist |
+| XML reports wrong root element | Mapper XML mistakenly pointed to by `config-location` |
+| Mapper bean exists but statement is missing | `mapper-locations`, namespace/ID, or active factory is wrong |
+| Setting in XML not picked up | Wrong camel case name or setting unsupported in current version |
+| YAML does not produce expected behavior | Wrong property placement, extra `settings` structure, or manual factory |
+| Values differ across environments | Profile, CLI args, or external property source overriding/merging config |
+| Alias or statement defined twice | Multiple sources registering the same definition |
 
-Khi lỗi xảy ra ở lúc tạo `sqlSessionFactory`, đọc nguyên nhân sâu nhất trong chuỗi ngoại lệ. Phần lỗi bên ngoài có thể chỉ nói không tạo được bean, trong khi lỗi thật là XML, resource hoặc hai nguồn cấu hình cạnh tranh.
+When an error occurs creating `sqlSessionFactory`, read the deepest root cause in the exception chain. The outer message may only state that the bean could not be created, while the actual cause is invalid XML, a missing resource, or competing configuration sources.
 
-## 16. Quy tắc áp dụng
+## 16. Rules to Apply
 
-Dùng `mybatis.configuration` khi muốn khai báo settings bằng cơ chế thuộc tính Spring Boot; dùng `mybatis.config-location` khi muốn XML là nguồn cấu hình lõi. Giữ mapper locations, datasource và các thành phần tích hợp đúng vai trò của chúng.
+Use `mybatis.configuration` when declaring settings through Spring Boot properties; use `mybatis.config-location` when XML should be the core configuration source. Keep mapper locations, datasource, and integration components in their proper roles.
 
-Điều quan trọng là có một nơi sở hữu rõ ràng cho mỗi thiết lập và xác minh trên factory đang chạy. Khi profile, cấu hình Java và tài nguyên đóng gói cùng tuân theo quy tắc đó, việc thay đổi cấu hình MyBatis sẽ dễ dự đoán và ít gây lỗi lúc triển khai hơn.
+What matters is clear single ownership for each setting and verification on the running factory. When profiles, Java configuration, and packaged resources follow that rule together, changing MyBatis configuration becomes predictable and far less prone to deployment surprises.

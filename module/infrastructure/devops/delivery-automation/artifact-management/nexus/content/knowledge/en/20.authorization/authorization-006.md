@@ -1,76 +1,76 @@
-# Kiểm tra phạm vi content selector theo giao thức sử dụng
+# Verifying Content Selector Scope by Protocol
 
-## 1. Vì sao phải kiểm tra selector theo từng giao thức?
+## 1. Why Check Selectors per Protocol?
 
-Content Selector trong Sonatype Nexus Repository giúp giới hạn quyền truy cập vào một phần nội dung trong repository, thường theo path hoặc namespace. Quản trị viên có thể cấp quyền cho team chỉ trên namespace của họ, ví dụ nhóm Payments chỉ publish artifact dưới Maven groupId riêng hoặc chỉ push image vào Docker namespace của team.
+Content Selectors in Sonatype Nexus Repository restrict access to a portion of content inside a repository, typically by path or namespace. Administrators can grant a team permissions strictly on their namespace—for example, the Payments team publishing artifacts only under their own Maven `groupId` or pushing images only to the team's Docker namespace.
 
-Tuy nhiên, selector không hoạt động giống nhau với mọi format. Một số format có thuộc tính chuyên biệt như Maven groupId/artifactId/version; nhiều format chỉ hỗ trợ lọc cơ bản theo format và path; một số giao thức gửi request upload đến repository root nên path selector không thể giới hạn thao tác ghi. Docker còn có API path đặc biệt và khác biệt giữa Docker CLI với Nexus REST API.
+However, selectors do not work identically across all formats. Some formats provide specialized attributes such as Maven `groupId`/`artifactId`/`version`; many formats only support basic filtering by format and path; some protocols send upload requests to the repository root, preventing path selectors from scoping write operations. Docker also has special API paths and differs between the Docker CLI and Nexus REST API.
 
-Bài học thuộc chương **Phân quyền** trong module vận hành Sonatype Nexus Repository. Mục tiêu là đọc đúng khả năng selector theo format/giao thức, thiết kế privilege phù hợp và kiểm thử bằng chính client sẽ sử dụng.
+This lesson belongs to the **Authorization** chapter of the Sonatype Nexus Repository operations module. Its goal is to read selector capabilities accurately by format/protocol, design appropriate privileges, and test with the exact client that will be used.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu chuỗi Content Selector → Repository Content Selector privilege → Role → Group/User.
-2. Phân biệt enhanced support với basic path/format support.
-3. Viết selector theo path/namespace và thuộc tính format.
-4. Xử lý các trường hợp riêng của Docker, PyPI và APT.
-5. Kiểm tra quyền read, browse, add, edit và delete.
-6. Hiểu tác động của group, privilege khác và quyền kế thừa.
-7. Preview selector, kiểm thử positive/negative cases và xử lý lỗi.
+1. Understand the chain Content Selector → Repository Content Selector privilege → Role → Group/User.
+2. Distinguish enhanced support from basic path/format support.
+3. Write selectors by path/namespace and format attributes.
+4. Handle special cases for Docker, PyPI, and APT.
+5. Check read, browse, add, edit, and delete permissions.
+6. Understand the impact of groups, other privileges, and inherited permissions.
+7. Preview selectors, run positive/negative tests, and troubleshoot errors.
 
-> **Nguyên tắc:** Content Selector chỉ là điều kiện chọn nội dung cho một privilege. Nó không phải deny rule và không tự thu hồi quyền đã được cấp từ privilege khác. Hãy kiểm tra toàn bộ role/privilege hiệu lực trước khi kết luận một artifact đã được cô lập.
+> **Principle:** A Content Selector is only a content-matching condition for a privilege. It is not a deny rule and does not automatically revoke permissions granted by other privileges. Always check all effective roles/privileges before concluding an artifact is isolated.
 
-## 2. Mô hình áp dụng selector
+## 2. Selector Application Model
 
-Một selector xác định nội dung khớp biểu thức tìm kiếm. Quản trị viên tạo **Repository Content Selector privilege**, chọn selector, phạm vi repository và action. Privilege được gán vào role; role được gán cho user hoặc group.
+A selector defines content matching a search expression. Administrators create a **Repository Content Selector privilege**, choosing the selector, repository scope, and actions. The privilege is assigned to a role; the role is assigned to a user or group.
 
 ~~~mermaid
 flowchart TD
   S["Content Selector<br/>Search Expression"] --> P["Repository Content Selector privilege<br/>Repository + Actions"]
   P --> R["Role"]
   R --> G["User group / User"]
-  G --> Q["Request tới repository"]
-  Q --> M{"Selector khớp và action được cấp?"}
-  M -->|Có| A["Cho phép theo privilege"]
-  M -->|Không| D["Privilege này không cấp quyền"]
-  X["Các privilege khác của user"] --> Q
+  G --> Q["Request to repository"]
+  Q --> M{"Selector matches and action granted?"}
+  M -->|Yes| A["Allow per privilege"]
+  M -->|No| D["This privilege grants no access"]
+  X["User's other privileges"] --> Q
 ~~~
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Content Selector | Chọn nội dung theo điều kiện | Path bắt đầu bằng /com/acme/payments/ |
-| Repository Content Selector privilege | Gắn selector với repository và action | Read hoặc add/edit cho Maven hosted |
-| Role | Gom privilege theo nhiệm vụ | payments-publisher |
-| Group/User | Nhận role | Nhóm LDAP hoặc CI service account |
-| Repository View privilege | Quyền trên toàn repository/format | Read toàn bộ maven-releases |
+| Content Selector | Selects content by condition | Path starts with `/com/acme/payments/` |
+| Repository Content Selector privilege | Binds selector to repository and actions | Read or add/edit for Maven hosted |
+| Role | Groups privileges by responsibility | payments-publisher |
+| Group/User | Receives role | LDAP group or CI service account |
+| Repository View privilege | Permissions across entire repository/format | Read all of maven-releases |
 
-Selector chỉ tác động tới privilege được cấu hình với selector. Nếu user có privilege rộng hơn như read toàn repository hoặc wildcard, quyền rộng vẫn có hiệu lực.
+A selector affects only the privilege configured with it. If a user holds broader privileges such as repository-wide read or wildcards, those broad permissions remain in effect.
 
-## 3. Kiểm tra mức hỗ trợ của format
+## 3. Checking Format Support Levels
 
-Tài liệu Sonatype phân Content Selector support thành hai loại:
+Sonatype documentation divides Content Selector support into two categories:
 
-- **Enhanced support:** ngoài format và path, selector có thể dùng thuộc tính chuyên biệt của format.
-- **Basic support:** chỉ lọc theo format và path.
+- **Enhanced support:** beyond `format` and `path`, selectors can use format-specific attributes.
+- **Basic support:** filters only by `format` and `path`.
 
-### 3.1. Enhanced support
+### 3.1. Enhanced Support
 
-Các format có enhanced support theo tài liệu hiện hành:
+Formats with enhanced support per current documentation:
 
-| Format | Thuộc tính ví dụ |
+| Format | Example Attributes |
 |---|---|
 | Terraform | terraform.namespace, terraform.name, terraform.provider |
 | Maven | maven.groupId, maven.artifactId, maven.version |
 | NuGet | nuget.id, nuget.version |
 | Swift | swift.scope, swift.name, swift.version |
 
-Ví dụ Maven theo groupId:
+Maven example by `groupId`:
 
 ~~~text
 format == "maven2" and maven.groupId == "com.acme.payments"
 ~~~
 
-Giới hạn sâu hơn theo artifactId:
+Narrowing further by `artifactId`:
 
 ~~~text
 format == "maven2"
@@ -78,79 +78,79 @@ format == "maven2"
   and maven.artifactId == "invoice-service"
 ~~~
 
-Tên thuộc tính và kiểu so khớp phải theo tài liệu selector trên version đang chạy. Không tự bịa thuộc tính semantic cho format chỉ có basic support.
+Attribute names and matching semantics must follow selector documentation for the running version. Do not invent semantic attributes for formats that only have basic support.
 
-### 3.2. Basic support
+### 3.2. Basic Support
 
-Các format được tài liệu liệt kê ở nhóm basic gồm Cargo, Helm, Docker, npm, Raw, Go, Composer, RubyGems, Conan, Conda, CocoaPods, R/CRAN, Hugging Face, Git LFS, p2, Pub và Yum.
+Formats documented in the basic group include Cargo, Helm, Docker, npm, Raw, Go, Composer, RubyGems, Conan, Conda, CocoaPods, R/CRAN, Hugging Face, Git LFS, p2, Pub, and Yum.
 
-Với các format này, thiết kế selector dựa vào format và path. Ví dụ Raw:
+For these formats, design selectors around `format` and `path`. Raw example:
 
 ~~~text
 format == "raw" and path =^ "/teams/payments/"
 ~~~
 
-Ví dụ npm:
+npm example:
 
 ~~~text
 format == "npm" and path =^ "/@acme/payments/"
 ~~~
 
-Path phải bắt đầu bằng dấu slash. Cấu trúc path thực tế do format/client tạo ra; preview trong Nexus trước khi gán privilege.
+Paths must begin with a leading slash. Actual path structures are generated by the format/client; preview them in Nexus before assigning privileges.
 
-### 3.3. Giới hạn upload đặc biệt
+### 3.3. Special Upload Limitations
 
-| Format | Cách client upload | Tác động |
+| Format | How Client Uploads | Impact |
 |---|---|---|
-| PyPI | POST tới repository root | Path selector không thể giới hạn upload theo package path |
-| APT | POST tới path / | Selector path khác không áp dụng cho upload; chỉ có thể cấp quyền ghi toàn repo hoặc không cấp |
-| Docker | Registry API có nhiều path và manifest/blob routes | Cần selector riêng cho login, pull, push; REST API khác CLI |
-| Format khác | Theo protocol cụ thể | Kiểm tra request thực tế và tài liệu format |
+| PyPI | POST to repository root | Path selectors cannot restrict uploads by package path |
+| APT | POST to path / | Other path selectors do not apply to uploads; write permission can only be repository-wide or omitted |
+| Docker | Registry API uses multiple paths and manifest/blob routes | Separate selectors needed for login, pull, push; REST API differs from CLI |
+| Other formats | Per specific protocol | Inspect actual requests and format documentation |
 
-Đây là giới hạn giao thức, không phải lỗi cú pháp selector. Nếu cần cô lập publisher PyPI hoặc APT theo project, hãy dùng repository riêng cho từng phạm vi hoặc cơ chế publish tách biệt được hỗ trợ; không dựa vào path selector mà protocol không gửi.
+These are protocol limitations, not selector syntax errors. If you need to isolate PyPI or APT publishers by project, use separate repositories per scope or a supported separated publishing mechanism; do not rely on a path selector that the protocol does not send.
 
-## 4. Thuộc tính và cú pháp CSEL
+## 4. CSEL Attributes and Syntax
 
-Content Selector dùng biểu thức CSEL. Những thuộc tính cơ bản thường dùng:
+Content Selectors use CSEL expressions. Common basic attributes:
 
-| Attribute | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| format | Format của nội dung, ví dụ maven2, npm, raw, docker |
-| path | Repository content path, phải có leading slash |
+| format | Content format, e.g., maven2, npm, raw, docker |
+| path | Repository content path, must include leading slash |
 
-Enhanced formats có thể cung cấp thuộc tính chuyên biệt như Maven, Terraform, NuGet và Swift.
+Enhanced formats may provide specialized attributes such as Maven, Terraform, NuGet, and Swift.
 
-### 4.1. Các toán tử
+### 4.1. Operators
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 |---|---|---|
-| == | Bằng chính xác | format == "raw" |
-| != | Khác | path != "/test.jar" |
-| =^ | Bắt đầu bằng | path =^ "/com/acme/" |
-| and | Tất cả điều kiện đúng | format == "maven2" and path =^ "/com/acme/" |
-| or | Một trong các điều kiện đúng | format == "npm" or format == "raw" |
-| ( ... ) | Gom nhóm biểu thức | format == "raw" and (path =^ "/a/" or path =^ "/b/") |
-| =~ | So khớp Java regular expression | path =~ "^/com/acme/.*" |
+| == | Exact equality | format == "raw" |
+| != | Inequality | path != "/test.jar" |
+| =^ | Starts with | path =^ "/com/acme/" |
+| and | All conditions true | format == "maven2" and path =^ "/com/acme/" |
+| or | One of the conditions true | format == "npm" or format == "raw" |
+| ( ... ) | Group expressions | format == "raw" and (path =^ "/a/" or path =^ "/b/") |
+| =~ | Java regular expression match | path =~ "^/com/acme/.*" |
 
-Với triển khai HA, tài liệu hiện liệt kê các toán tử hỗ trợ gồm ==, !=, =^, and, or, dấu ngoặc và =~; một số cú pháp escape dashes không được hỗ trợ. Dùng cú pháp đơn giản, có thể kiểm thử và phù hợp version/architecture đang chạy.
+For HA deployments, current documentation lists supported operators as `==`, `!=`, `=^`, `and`, `or`, parentheses, and `=~`; certain escaped-dash syntax is unsupported. Use simple, testable syntax suited to your running version/architecture.
 
-### 4.2. Ưu tiên prefix thay regex
+### 4.2. Prefer Prefix over Regex
 
-Nếu yêu cầu chỉ là “path bắt đầu bằng”, hãy dùng =^:
+If the requirement is simply "path starts with," use `=^`:
 
 ~~~text
 format == "maven2" and path =^ "/com/acme/payments/"
 ~~~
 
-Không cần regex tương đương:
+No need for the regex equivalent:
 
 ~~~text
 format == "maven2" and path =~ "^/com/acme/payments/.*"
 ~~~
 
-Sonatype khuyến nghị tránh =~ khi có thể dùng == hoặc =^; regex có thể chậm hơn, đặc biệt khi pattern phức tạp. Tránh nested quantifiers, lookahead/lookbehind nhiều lớp, unbounded repetition và alternation khó kiểm soát. Nếu bắt buộc dùng regex, giữ biểu thức ngắn, anchored và test bằng preview.
+Sonatype recommends avoiding `=~` whenever `==` or `=^` works; regex can be slower, especially with complex patterns. Avoid nested quantifiers, multi-layered lookahead/lookbehind, unbounded repetition, and hard-to-control alternations. If regex is strictly necessary, keep it short, anchored, and tested with preview.
 
-### 4.3. Ranh giới path phải rõ
+### 4.3. Keep Path Boundaries Explicit
 
 Selector:
 
@@ -158,46 +158,46 @@ Selector:
 path =^ "/team-a/"
 ~~~
 
-khớp path nằm dưới namespace /team-a/. Dùng dấu slash cuối để tránh vô tình khớp namespace gần giống như /team-alpha/ nếu chỉ kiểm tra /team-a. Cần xem path do format tạo ra; không lấy browser URL tùy ý rồi giả định đó chính là selector path.
+matches paths under the `/team-a/` namespace. Include the trailing slash to avoid accidentally matching similar namespaces such as `/team-alpha/` if checking only `/team-a`. Inspect paths generated by the format; do not take an arbitrary browser URL and assume it is the selector path.
 
-## 5. Tạo selector và privilege
+## 5. Creating Selectors and Privileges
 
-Tên menu tùy UI:
+Menu names vary by UI:
 
 - **Nexus One UI:** Settings → Content Selectors.
 - **Classic UI:** Settings → Repository → Content Selectors.
 
-Quy trình:
+Workflow:
 
-1. Mở Content Selectors và chọn Create selector.
-2. Đặt tên theo team/format/scope.
-3. Viết Search Expression.
-4. Chọn Preview Repository phù hợp.
-5. Preview và filter artifact cụ thể; kết quả preview chỉ hiển thị tối đa 10 mục.
-6. Kiểm tra cả asset được phép và asset ngoài scope.
-7. Save selector.
-8. Vào Settings → Security → Privileges, chọn Create Privilege.
-9. Chọn **Repository Content Selector**.
-10. Chọn selector, repository scope và Actions.
-11. Save privilege.
-12. Gán privilege vào role, sau đó gán role cho user/group.
+1. Open Content Selectors and choose Create selector.
+2. Name it by team/format/scope.
+3. Write the Search Expression.
+4. Select an appropriate Preview Repository.
+5. Preview and filter specific artifacts; preview results show up to 10 items.
+6. Check both allowed assets and out-of-scope assets.
+7. Save the selector.
+8. Go to Settings → Security → Privileges and choose Create Privilege.
+9. Choose **Repository Content Selector**.
+10. Choose the selector, repository scope, and Actions.
+11. Save the privilege.
+12. Assign the privilege to a role, then assign the role to users/groups.
 
-### 5.1. Chọn action đúng mục tiêu
+### 5.1. Choosing Actions Aligned with the Goal
 
-| Action | Ý nghĩa sử dụng |
+| Action | Intended Usage |
 |---|---|
-| browse | Xem cấu trúc/thông tin trong Browse UI; không đồng nghĩa download |
-| read | Truy cập/đọc và download content |
-| add | Thêm nội dung mới, thường phục vụ publish |
-| edit | Sửa/cập nhật nội dung đã có theo format |
-| delete | Xóa nội dung |
-| create / update | Có mặt trong các loại privilege/API phù hợp; kiểm tra action hỗ trợ trên loại privilege cụ thể |
+| browse | View structure/info in Browse UI; does not equal download |
+| read | Access/read and download content |
+| add | Add new content, typically for publishing |
+| edit | Modify/update existing content per format |
+| delete | Delete content |
+| create / update | Present in applicable privilege/API types; check supported actions on the specific privilege type |
 
-Không cấp delete hoặc wildcard chỉ để pipeline upload được file. Với publisher, thường bắt đầu bằng add,edit trên namespace team; chỉ bổ sung action sau khi xác định client thực sự cần.
+Do not grant delete or wildcards just so a pipeline can upload a file. For publishers, typically start with `add,edit` on the team namespace; add actions only after verifying the client genuinely needs them.
 
-### 5.2. Ví dụ: Maven publisher cho Payments
+### 5.2. Example: Maven Publisher for Payments
 
-Yêu cầu: Team Payments được publish artifact dưới com.acme.payments, không publish namespace khác và cần đọc artifact để kiểm tra release.
+Requirement: Team Payments can publish artifacts under `com.acme.payments`, cannot publish to other namespaces, and needs to read artifacts to verify releases.
 
 Selector:
 
@@ -214,11 +214,11 @@ Repository: maven-releases
 Actions: add,edit,read
 ~~~
 
-Gán privilege vào role payments-publisher; gán role cho CI service account và developer được phép. Nếu team cần Browse UI, cân nhắc browse và quyền parent directory phù hợp.
+Assign the privilege to role `payments-publisher`; assign the role to the CI service account and authorized developers. If the team needs Browse UI, consider `browse` and appropriate parent directory permissions.
 
-Đây là ví dụ cấu hình; preview GAV thực tế và kiểm thử Maven deploy/download trên Nexus instance.
+This is an example configuration; preview actual GAVs and test Maven deploy/download on your Nexus instance.
 
-### 5.3. Ví dụ: Raw download cho team
+### 5.3. Example: Raw Download for a Team
 
 Selector:
 
@@ -226,7 +226,7 @@ Selector:
 format == "raw" and path =^ "/teams/payments/"
 ~~~
 
-Privilege đọc:
+Read privilege:
 
 ~~~text
 Type: Repository Content Selector
@@ -235,80 +235,80 @@ Repository: raw-releases
 Actions: read
 ~~~
 
-Nếu cần Browse UI, bổ sung browse khi phù hợp và kiểm tra thư mục cha. Nếu cần publish, tạo privilege ghi riêng với add,edit; không cấp write từ privilege read.
+If Browse UI is needed, add `browse` as appropriate and check parent directories. If publishing is needed, create a separate write privilege with `add,edit`; do not grant write from the read privilege.
 
-## 6. Docker: xét các path của Registry API
+## 6. Docker: Accounting for Registry API Paths
 
-Docker có cấu trúc khác nhiều format. Content Selector khớp repository content path. Với Docker CLI, path thực tế thường gồm /v2/, namespace/image, manifest/tag hoặc blob route. Qua Nexus REST API, matching có thể dựa vào component name. Vì vậy selector Docker cần thiết kế và kiểm thử riêng cho CLI lẫn REST API.
+Docker is structured differently from many formats. Content Selectors match repository content paths. With the Docker CLI, actual paths usually include `/v2/`, `namespace/image`, and manifest/tag or blob routes. Through the Nexus REST API, matching may rely on component name. Therefore, Docker selectors must be designed and tested separately for both CLI and REST API.
 
-### 6.1. Docker login
+### 6.1. Docker Login
 
-Docker login cần truy cập path /v2/. Selector:
+Docker login requires access to the `/v2/` path. Selector:
 
 ~~~text
 format == "docker" and path == "/v2/"
 ~~~
 
-Tạo Repository Content Selector privilege với action read, gán vào role Docker client. Login có thể cần kết hợp privilege khác theo cách triển khai và realm.
+Create a Repository Content Selector privilege with action `read`, and assign it to the Docker client role. Login may need to be combined with other privileges depending on deployment and realm.
 
-### 6.2. Docker pull theo team
+### 6.2. Docker Pull by Team
 
-Giả sử image namespace là team-a. Selector pull:
+Suppose the image namespace is `team-a`. Pull selector:
 
 ~~~text
 format == "docker" and path =^ "/v2/team-a/"
 ~~~
 
-Tạo privilege với action read. Quyền này cho phép pull nội dung trong namespace được chọn. Nếu namespace thực tế khác, thay prefix theo path thật.
+Create a privilege with action `read`. This permission allows pulling content inside the selected namespace. If the actual namespace differs, adjust the prefix to the real path.
 
-Với một số image đơn giản thuộc library, selector có thể cần dạng:
+For some simple `library` images, the selector may need the form:
 
 ~~~text
 format == "docker" and path =^ "/v2/library/hello-world/"
 ~~~
 
-Kiểm tra bằng Docker pull thực tế. Pull theo digest có thể không khớp pattern path đã chọn và trả unauthorized; test tag và digest nếu pipeline sử dụng cả hai.
+Verify with an actual `docker pull`. Pulling by digest may not match the chosen path pattern and return unauthorized; test both tags and digests if your pipelines use both.
 
-### 6.3. Docker push theo team
+### 6.3. Docker Push by Team
 
-Push dùng path namespace nhưng cần action ghi. Ví dụ:
+Push uses the namespace path but requires write actions. Example:
 
 ~~~text
 format == "docker" and path =^ "/v2/team-a/"
 ~~~
 
-Tạo Repository Content Selector privilege với actions add,edit. Nếu kết hợp cùng selector pull, có thể cấu hình actions read,add,edit; nếu tách vai trò, tạo privilege riêng cho publisher.
+Create a Repository Content Selector privilege with actions `add,edit`. If combined with the pull selector, you can configure actions `read,add,edit`; if separating roles, create a separate privilege for publishers.
 
-Không dùng selector library đơn giản cho push như ví dụ pull; Sonatype lưu ý pattern này không phù hợp Docker push. Kiểm tra cả manifest và blob upload.
+Do not use a simple `library` selector for push like the pull example; Sonatype notes that pattern is unsuitable for Docker push. Test both manifest and blob uploads.
 
-### 6.4. Docker search và Search UI
+### 6.4. Docker Search and Search UI
 
-Docker CLI search sử dụng /v1/search. Selector:
+Docker CLI search uses `/v1/search`. Selector:
 
 ~~~text
 format == "docker" and path == "/v1/search"
 ~~~
 
-Action read trên selector này cho phép tìm kiếm qua CLI và có thể mở rộng kết quả trên toàn repository. Sonatype cảnh báo quyền search này có thể tiết lộ nhiều thông tin hơn phạm vi image mà user được pull/push.
+The `read` action on this selector allows searching via CLI and can broaden results across the whole repository. Sonatype warns that this search permission may disclose more information than the image scope a user is allowed to pull/push.
 
-Search UI lại cần privilege nx-search-read; để hiện item thuộc namespace giới hạn, cần browse cho selector path tương ứng. Không suy rằng có thể chạy docker search thì user được quyền Search UI, hoặc ngược lại.
+Search UI instead requires the `nx-search-read` privilege; displaying items in a restricted namespace requires `browse` on the corresponding selector path. Do not assume that being able to run `docker search` grants Search UI access, or vice versa.
 
-### 6.5. Docker checklist
+### 6.5. Docker Checklist
 
-- Có selector /v2/ với read để login.
-- Có selector namespace cho pull với read.
-- Có selector namespace cho push với add,edit.
-- Chỉ cấp CLI search khi chấp nhận phạm vi dữ liệu có thể lộ.
-- Search UI có nx-search-read và browse phù hợp.
-- Thử Docker CLI theo tag và digest nếu được dùng.
-- Thử qua group và hosted endpoint theo workflow.
-- Kiểm tra REST API riêng vì component-name matching khác CLI path matching.
+- `/v2/` selector with `read` for login.
+- Namespace selector for pull with `read`.
+- Namespace selector for push with `add,edit`.
+- Grant CLI search only if the potential data exposure is acceptable.
+- Search UI has `nx-search-read` and appropriate `browse`.
+- Test Docker CLI by tag and digest if used.
+- Test through group and hosted endpoints per workflow.
+- Test REST API separately because component-name matching differs from CLI path matching.
 
-## 7. Group repository và quyền truy cập
+## 7. Group Repositories and Access Permissions
 
-Group gom nhiều hosted/proxy member dưới một endpoint. Khi user có privilege trên group, request đi qua group endpoint có thể truy cập content của các member chuyển tiếp như thể một repository. Nhưng quyền trên group **không cấp truy cập trực tiếp** tới từng member URL.
+A group consolidates multiple hosted/proxy members under a single endpoint. When a user has privileges on a group, requests passing through the group endpoint can access content of transitive members as if it were one repository. However, permissions on a group **do not grant direct access** to individual member URLs.
 
-Ví dụ:
+Example:
 
 ~~~text
 maven-public (group)
@@ -317,53 +317,53 @@ maven-public (group)
   3. maven-central (proxy)
 ~~~
 
-User có read trên maven-public có thể tải artifact nội bộ qua group URL dù không có read trực tiếp trên maven-releases. Nếu user gọi thẳng URL maven-releases, họ vẫn cần privilege trên member.
+A user with `read` on `maven-public` can download internal artifacts via the group URL even without direct `read` on `maven-releases`. If the user calls the `maven-releases` URL directly, they still need privileges on the member.
 
-Kiểm tra riêng request qua group endpoint và request trực tiếp từng member endpoint. Selector/privilege ở group có thể cấp phạm vi khác với privilege member. Không đưa repository bí mật vào group mà user không đáng tin cậy có quyền read.
+Test requests via the group endpoint and requests directly to each member endpoint separately. Selectors/privileges on a group can grant a different scope than member privileges. Do not put confidential repositories into a group that untrusted users have read access to.
 
-## 8. Selector không phải deny rule
+## 8. Selectors Are Not Deny Rules
 
-Giả sử user có:
+Suppose a user has:
 
 ~~~text
-Privilege A: read trên Maven releases
-Privilege B: selector chỉ path /com/acme/payments/
+Privilege A: read on Maven releases
+Privilege B: selector only on path /com/acme/payments/
 ~~~
 
-Privilege B không giới hạn hay thu hồi quyền từ A. User vẫn có thể đọc toàn bộ Maven releases nhờ A. Nexus privileges được cộng lại; một privilege hẹp không phủ định privilege rộng hơn.
+Privilege B does not restrict or revoke permissions from A. The user can still read all of Maven releases via A. Nexus privileges are additive; a narrow privilege does not negate a broader privilege.
 
-### 8.1. Kiểm tra quyền hiệu lực
+### 8.1. Checking Effective Permissions
 
-Với một user/group, kiểm kê role trực tiếp, role từ group/IdP, Repository View privileges, Repository Content Selector privileges, wildcard privileges, application/search/browse privileges, anonymous role và quyền qua group endpoint.
+For a user/group, inventory direct roles, roles from groups/IdP, Repository View privileges, Repository Content Selector privileges, wildcard privileges, application/search/browse privileges, the anonymous role, and permissions via group endpoints.
 
-Đừng chỉ mở role mới tạo. Một role khác hoặc wildcard có thể cấp thêm quyền.
+Do not inspect only the newly created role. Another role or wildcard may grant extra permissions.
 
-### 8.2. Best practice cho read isolation
+### 8.2. Best Practice for Read Isolation
 
-Sonatype khuyến nghị nếu cần hạn chế read access theo team, cách tốt nhất là chuyển nội dung sang hosted repository riêng tư và giới hạn quyền ở repository đó. Content Selector phù hợp hơn để cấp write access theo namespace của team.
+Sonatype recommends that if read access must be restricted by team, the best approach is moving content into a private hosted repository and restricting permissions on that repository. Content Selectors are better suited to granting write access by team namespace.
 
-Nếu team Payments không được đọc package Payroll:
+If Team Payments must not read Payroll packages:
 
-- Đặt package nhạy cảm vào hosted repository riêng.
-- Chỉ cấp read cho role Payroll.
-- Không đưa repository đó vào group chung mà mọi developer có quyền đọc.
-- Kiểm tra direct URL lẫn group URL.
-- Dùng Content Selector để giới hạn publisher namespace khi phù hợp.
+- Put sensitive packages in a separate hosted repository.
+- Grant `read` only to the Payroll role.
+- Do not add that repository to a shared group that every developer can read.
+- Test both direct URLs and group URLs.
+- Use Content Selectors to scope publisher namespaces where appropriate.
 
-### 8.3. Không thể thu hồi quyền qua selector
+### 8.3. Permissions Cannot Be Revoked via Selectors
 
-- Không tạo selector rỗng để chặn user có quyền rộng.
-- Không coi read ở selector A là deny đối với path ngoài A.
-- Không gán wildcard rồi cố giới hạn bằng selector.
-- Không trông chờ thứ tự role/privilege tạo deny precedence.
+- Do not create an empty selector to block users who hold broad permissions.
+- Do not treat `read` on selector A as a deny for paths outside A.
+- Do not assign wildcards and then try to restrict them with selectors.
+- Do not expect role/privilege order to create deny precedence.
 
-Giải pháp là gỡ privilege rộng, tách repository/group hoặc điều chỉnh role membership.
+The solution is removing broad privileges, separating repositories/groups, or adjusting role memberships.
 
-## 9. Browse, Search và parent directory
+## 9. Browse, Search, and Parent Directories
 
-Có quyền đọc file qua client không đồng nghĩa Browse UI hiển thị cây thư mục như mong muốn. Để tree browsing hoạt động, selector thường cần bao gồm parent directories của artifact.
+Having permission to read files via a client does not mean the Browse UI displays the directory tree as expected. For tree browsing to work, selectors typically need to include the artifact's parent directories.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~text
 format == "maven2" and (
@@ -374,29 +374,29 @@ format == "maven2" and (
 )
 ~~~
 
-Ví dụ này cho phép UI nhìn thấy directory path cần thiết trong namespace mục tiêu. Kiểm tra xem tên thư mục ngoài scope có bị lộ không; đừng cấp browse quá rộng nếu cấu trúc package nhạy cảm.
+This example allows the UI to see the directory paths leading to the target namespace. Check whether out-of-scope directory names are exposed; avoid granting overly broad browse if package structure is sensitive.
 
-Search UI cần privilege nx-search-read; quyền browse cho namespace cũng cần cấu hình. Search CLI/REST API và Search UI là các bề mặt khác nhau, không tự suy quyền từ một bề mặt sang bề mặt còn lại.
+Search UI requires `nx-search-read`; `browse` permissions for the namespace must also be configured. Search CLI/REST API and Search UI are distinct surfaces—do not infer permissions from one surface to another.
 
-## 10. Giới hạn theo format ngoài Docker
+## 10. Format Limitations Beyond Docker
 
-### 10.1. PyPI upload
+### 10.1. PyPI Upload
 
-PyPI upload sử dụng POST tới repository root, không chứa package path trong URI. Do đó path-based Content Selector không thể giới hạn upload theo project/package name.
+PyPI uploads use POST to the repository root, without carrying the package path in the URI. Consequently, path-based Content Selectors cannot restrict uploads by project/package name.
 
-Nếu cần publisher riêng theo project, thiết kế hosted repository riêng theo team/project hoặc cách cô lập khác được hỗ trợ. Không dùng path selector rồi kết luận PyPI publish đã bị giới hạn theo path đó.
+If separate publishers per project are needed, design separate hosted repositories per team/project or use another supported isolation mechanism. Do not apply a path selector and conclude PyPI publishing is restricted to that path.
 
-### 10.2. APT upload
+### 10.2. APT Upload
 
-APT upload có thể dùng POST tới /. Các path selector khác không áp dụng cho upload. Quyền write vì vậy có thể chỉ chia ở mức toàn repository hoặc không cấp.
+APT uploads may use POST to `/`. Other path selectors do not apply to uploads. Write permissions may therefore only be divided at the whole-repository level or not granted.
 
-Nếu nhiều team cần publish package APT riêng, xem xét hosted repository riêng cho từng nhóm.
+If multiple teams need to publish their own APT packages, consider separate hosted repositories per group.
 
-### 10.3. Basic và enhanced formats
+### 10.3. Basic and Enhanced Formats
 
-Với format basic như npm, Raw, Cargo, Helm và Docker, selector dựa trên format/path. Với Maven, Terraform, NuGet và Swift, enhanced attributes cho phép phạm vi semantic hơn.
+For basic formats like npm, Raw, Cargo, Helm, and Docker, selectors rely on `format`/`path`. For Maven, Terraform, NuGet, and Swift, enhanced attributes allow more semantic scoping.
 
-Ví dụ Terraform:
+Terraform example:
 
 ~~~text
 format == "terraform"
@@ -404,192 +404,192 @@ format == "terraform"
   and terraform.name == "network"
 ~~~
 
-Ví dụ NuGet:
+NuGet example:
 
 ~~~text
 format == "nuget"
   and nuget.id == "Acme.Payments.Client"
 ~~~
 
-Chỉ dùng field được tài liệu format hiện hành xác nhận. Kiểm tra preview và publish/resolve bằng client thật.
+Only use fields confirmed in current format documentation. Test preview and publish/resolve with real clients.
 
-## 11. Quy trình kiểm thử selector
+## 11. Selector Testing Workflow
 
-Mỗi selector cần cả **positive test**, **negative test** và test quyền qua mọi URL.
+Every selector needs **positive tests**, **negative tests**, and permission checks across all URLs.
 
-| Test | Ví dụ | Kết quả mong đợi |
+| Test | Example | Expected Result |
 |---|---|---|
-| Positive read | User Payments GET /com/acme/payments/... | 200 |
-| Negative read | User Payments GET /com/acme/payroll/... | Bị từ chối hoặc không thấy content |
-| Positive write | CI Payments publish trong namespace được cấp | Thành công |
-| Negative write | CI Payments publish sang namespace Payroll | Bị từ chối |
-| Browse | Mở parent path và artifact được cấp | Chỉ hiển thị phạm vi dự kiến |
-| Search UI | Tìm artifact theo namespace | Đúng scope và privileges |
-| Direct member | Gọi hosted member URL | Theo quyền member riêng |
-| Group URL | Gọi cùng artifact qua group | Theo quyền group |
-| Other privilege | Thử user có nhiều role | Phạm vi hiệu lực không vượt mong muốn |
-| Format edge case | Docker digest, PyPI POST root, APT POST root | Hành vi đúng giới hạn giao thức |
+| Positive read | Payments user GET `/com/acme/payments/...` | 200 |
+| Negative read | Payments user GET `/com/acme/payroll/...` | Denied or content not visible |
+| Positive write | Payments CI publishes in granted namespace | Succeeds |
+| Negative write | Payments CI publishes to Payroll namespace | Denied |
+| Browse | Open granted parent paths and artifacts | Shows only expected scope |
+| Search UI | Search artifacts by namespace | Matches scope and privileges |
+| Direct member | Call hosted member URL | Per separate member permissions |
+| Group URL | Call same artifact via group | Per group permissions |
+| Other privileges | Test user with multiple roles | Effective scope does not exceed intent |
+| Format edge cases | Docker digest, PyPI POST root, APT POST root | Behavior matches protocol limits |
 
-### 11.1. Preview selector
+### 11.1. Previewing Selectors
 
-1. Chọn Preview Repository phù hợp.
-2. Preview expression.
-3. Filter tên package/component cụ thể.
-4. Xác nhận artifact được phép xuất hiện.
-5. Xác nhận artifact ngoài scope không xuất hiện.
-6. Kiểm tra parent directory nếu cần browse.
-7. Save sau khi reviewer xác nhận.
+1. Choose an appropriate Preview Repository.
+2. Preview the expression.
+3. Filter specific package/component names.
+4. Confirm allowed artifacts appear.
+5. Confirm out-of-scope artifacts do not appear.
+6. Check parent directories if browse is needed.
+7. Save after reviewer confirmation.
 
-Preview chỉ hiển thị tối đa 10 kết quả để giảm ảnh hưởng hiệu năng; dùng Filter kiểm tra case quan trọng, không coi danh sách preview là toàn bộ dữ liệu khớp.
+Preview shows at most 10 results to reduce performance impact; use Filter to test critical cases rather than treating the preview list as the entire matching dataset.
 
-### 11.2. Test bằng client thực tế
+### 11.2. Testing with Real Clients
 
-- Maven: deploy artifact với groupId đúng và ngoài phạm vi.
-- npm: publish package scope được cấp; kiểm tra path thật.
-- Docker: login, pull, push, tag và digest; kiểm tra /v2/ và namespace path.
-- Raw: PUT/GET trong và ngoài thư mục được cấp.
-- Terraform/NuGet/Swift: thử thuộc tính enhanced support.
-- PyPI/APT: chứng minh path selector không phân tách được upload root.
+- Maven: deploy artifacts with in-scope and out-of-scope `groupId`s.
+- npm: publish a package in the granted scope; check actual paths.
+- Docker: login, pull, push, tag, and digest; check `/v2/` and namespace paths.
+- Raw: PUT/GET inside and outside the granted folder.
+- Terraform/NuGet/Swift: test enhanced-support attributes.
+- PyPI/APT: demonstrate that path selectors cannot partition root uploads.
 
-Không dùng account admin để test permission. Admin có thể có wildcard privilege nên kết quả không đại diện user thường.
+Do not use an admin account to test permissions. Admins may have wildcard privileges, making results unrepresentative of regular users.
 
-## 12. Hiệu năng và an toàn biểu thức
+## 12. Performance and Expression Safety
 
-Selector được đánh giá khi Nexus xử lý nội dung; regex kém hiệu quả có thể làm query chậm hoặc timeout.
+Selectors are evaluated when Nexus processes content; inefficient regexes can cause slow queries or timeouts.
 
-- Ưu tiên == cho exact match.
-- Ưu tiên =^ cho namespace prefix.
-- Dùng and, or và ngoặc để kết hợp rõ.
-- Dùng =~ chỉ khi không có cách đơn giản hơn.
-- Tránh nested quantifiers và lookahead phức tạp.
-- Anchored regex ngắn, ít wildcard.
-- Với HA, chỉ dùng operator/pattern tài liệu xác nhận.
-- Preview selector trên repository đại diện trước khi lưu và kiểm thử khi data tăng.
+- Prefer `==` for exact matches.
+- Prefer `=^` for namespace prefixes.
+- Use `and`, `or`, and parentheses to combine clearly.
+- Use `=~` only when no simpler approach exists.
+- Avoid nested quantifiers and complex lookahead.
+- Keep anchored regexes short with minimal wildcards.
+- For HA, use only documented/verified operators and patterns.
+- Preview selectors on a representative repository before saving and test as data grows.
 
-Ví dụ tốt:
+Good example:
 
 ~~~text
 format == "raw" and path =^ "/teams/payments/"
 ~~~
 
-Ví dụ không cần thiết:
+Unnecessary example:
 
 ~~~text
 format == "raw" and path =~ "^/teams/payments/.*"
 ~~~
 
-Nếu path prefix đủ dùng, =^ ngắn và hiệu quả hơn regex.
+When a path prefix suffices, `=^` is shorter and more efficient than regex.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| User thấy artifact ngoài namespace | Privilege rộng hơn hoặc selector khác | Kiểm kê role, wildcard, anonymous |
-| Preview không có artifact | Path sai, thiếu leading slash, format sai hoặc field không hỗ trợ | Path thực, format, supported attributes |
-| Preview đúng nhưng download bị từ chối | Thiếu read hoặc privilege áp repository khác | Selector privilege, repository scope, role |
-| Download được nhưng Browse trống | Thiếu browse hoặc parent-directory selector | Parent directories và UI privilege |
-| Search UI không hoạt động | Thiếu nx-search-read hoặc browse | Search privilege và selector |
-| Docker login 401/403 | Thiếu selector /v2/ hoặc realm/role | Docker Bearer Token Realm và /v2/ read |
-| Docker pull được nhưng push thất bại | Thiếu add,edit hoặc selector push sai | Team path và write actions |
-| Docker REST API khác kết quả CLI | REST API match component name; CLI match content path | Selector cho cả hai bề mặt |
-| Docker digest pull unauthorized | Digest route không khớp selector path | Test path/digest |
-| Docker search tiết lộ quá nhiều | /v1/search read cấp phạm vi rộng | Gỡ privilege search hoặc giới hạn account |
-| PyPI upload ngoài scope thành công | POST tới repository root không mang path | Tách hosted repository |
-| APT upload không bị selector path chặn | POST tới / | Tách hosted repository |
-| User đọc qua group nhưng không vào member URL | Group privilege không cấp direct member access | Cấu hình quyền member riêng |
-| Selector không chặn quyền khác | Selector không phải deny rule | Gỡ broad privilege hoặc tách repository |
-| Query chậm/timeout | Regex phức tạp | Thay prefix regex bằng =^ |
+| User sees artifacts outside namespace | Broader privilege or another selector | Inventory roles, wildcards, anonymous |
+| Preview returns no artifacts | Wrong path, missing leading slash, wrong format, or unsupported field | Actual path, format, supported attributes |
+| Preview right but download denied | Missing read or privilege applies to another repo | Selector privilege, repository scope, role |
+| Download works but Browse empty | Missing browse or parent-directory selector | Parent directories and UI privileges |
+| Search UI does not work | Missing `nx-search-read` or `browse` | Search privilege and selector |
+| Docker login 401/403 | Missing `/v2/` selector or realm/role | Docker Bearer Token Realm and `/v2/` read |
+| Docker pull works but push fails | Missing `add,edit` or wrong push selector | Team path and write actions |
+| Docker REST API differs from CLI results | REST API matches component name; CLI matches content path | Selectors for both surfaces |
+| Docker digest pull unauthorized | Digest route does not match selector path | Test path/digest |
+| Docker search exposes too much | `/v1/search` read grants broad scope | Remove search privilege or restrict account |
+| Out-of-scope PyPI upload succeeds | POST to repository root carries no path | Separate hosted repositories |
+| APT upload not blocked by path selector | POST to `/` | Separate hosted repositories |
+| User reads via group but cannot hit member URL | Group privilege grants no direct member access | Configure separate member permissions |
+| Selector fails to block other permissions | Selector is not a deny rule | Remove broad privileges or separate repositories |
+| Slow query/timeout | Complex regex | Replace prefix regex with `=^` |
 
-### 13.1. Quy trình điều tra
+### 13.1. Investigation Workflow
 
-1. Ghi danh tính user/service account, endpoint, format, repository và HTTP method.
-2. Xác định request path thật từ client hoặc request log.
-3. Kiểm tra selector expression có leading slash và đúng format.
-4. Kiểm tra format hỗ trợ basic hay enhanced support.
-5. Kiểm tra giới hạn protocol như Docker, PyPI và APT.
-6. Kiểm tra privilege: selector, repository scope và actions.
-7. Kiểm tra toàn bộ role/wildcard/anonymous privileges.
-8. Thử direct member và group endpoint riêng.
-9. Preview selector và kiểm thử bằng account không có quyền admin.
-10. Chỉ đổi privilege sau khi lưu positive/negative test.
+1. Record user/service account identity, endpoint, format, repository, and HTTP method.
+2. Identify the actual request path from the client or request log.
+3. Check that the selector expression has a leading slash and right format.
+4. Check whether the format uses basic or enhanced support.
+5. Check protocol limits such as Docker, PyPI, and APT.
+6. Check privilege: selector, repository scope, and actions.
+7. Check all roles/wildcards/anonymous privileges.
+8. Test direct member and group endpoints separately.
+9. Preview selector and test with a non-admin account.
+10. Change privileges only after recording positive/negative tests.
 
-## 14. Bài thực hành: giới hạn quyền theo namespace
+## 14. Hands-On Exercise: Scoping Permissions by Namespace
 
-### Bài A — Maven Payments
+### Exercise A — Maven Payments
 
-1. Tạo selector Maven theo groupId com.acme.payments.
-2. Preview artifact Payments và Payroll.
-3. Tạo privilege add,edit,read trên Maven hosted releases.
-4. Gán privilege vào role payments-publisher.
-5. Dùng account lab publish artifact Payments thành công.
-6. Thử publish Payroll và xác nhận bị từ chối.
-7. Kiểm tra Browse UI và parent directories.
+1. Create a Maven selector by `groupId` `com.acme.payments`.
+2. Preview Payments and Payroll artifacts.
+3. Create an `add,edit,read` privilege on Maven hosted releases.
+4. Assign the privilege to role `payments-publisher`.
+5. Use a lab account to successfully publish a Payments artifact.
+6. Attempt to publish Payroll and confirm it is denied.
+7. Verify Browse UI and parent directories.
 
-### Bài B — Raw team namespace
+### Exercise B — Raw Team Namespace
 
-1. Tạo selector Raw path prefix /teams/payments/.
-2. Tạo read privilege và write privilege riêng.
-3. Gán consumer role chỉ có read.
-4. Gán publisher role có add,edit.
-5. Thử GET/PUT trong và ngoài namespace.
-6. Kiểm tra direct URL và group URL nếu Raw được expose qua group.
+1. Create a Raw path prefix selector `/teams/payments/`.
+2. Create separate read and write privileges.
+3. Assign the consumer role only read.
+4. Assign the publisher role `add,edit`.
+5. Test GET/PUT inside and outside the namespace.
+6. Test direct URLs and group URLs if Raw is exposed through a group.
 
-### Bài C — Docker team scope
+### Exercise C — Docker Team Scope
 
-1. Tạo selector /v2/ cho Docker login.
-2. Tạo selector /v2/team-a/ cho pull.
-3. Tạo write privilege add,edit cho push.
-4. Cấp role cho consumer và publisher riêng.
-5. Test docker login, pull, push, digest và REST API.
-6. Thử docker search trong lab và ghi nhận phạm vi dữ liệu có thể lộ.
+1. Create selector `/v2/` for Docker login.
+2. Create selector `/v2/team-a/` for pull.
+3. Create write privilege `add,edit` for push.
+4. Grant roles to separate consumers and publishers.
+5. Test `docker login`, pull, push, digest, and REST API.
+6. Try `docker search` in the lab and note the potential data exposure scope.
 
-### Bài D — PyPI/APT limitation
+### Exercise D — PyPI/APT Limitation
 
-1. Tạo thử path selector cho PyPI và APT.
-2. Upload lab qua client tương ứng.
-3. Quan sát request POST tới root.
-4. Chứng minh path selector không giới hạn được upload theo package path.
-5. Thiết kế repository riêng cho hai team và kiểm thử lại.
+1. Create test path selectors for PyPI and APT.
+2. Perform lab uploads via the corresponding clients.
+3. Observe POST requests going to root.
+4. Demonstrate that path selectors cannot restrict uploads by package path.
+5. Design separate repositories for the two teams and retest.
 
-### Tiêu chí PASS
+### PASS Criteria
 
-| Tiêu chí | PASS khi... |
+| Criterion | PASS When... |
 |---|---|
-| CSEL | Biểu thức hợp lệ và preview đúng |
-| Format support | Biết format basic/enhanced |
-| Privilege | Repository và actions chính xác |
-| Role | Gán đúng user/group |
-| Positive test | Hoạt động trong scope |
-| Negative test | Bị từ chối ngoài scope |
-| Docker | Login/pull/push/search được test riêng |
-| Protocol limits | PyPI/APT không bị hiểu sai path upload |
-| Group | Direct member và group URL được test riêng |
-| Least privilege | Không còn broad privilege phủ định mục tiêu selector |
+| CSEL | Expression valid and preview accurate |
+| Format support | Basic vs. enhanced format known |
+| Privilege | Repository and actions accurate |
+| Role | Assigned to right user/group |
+| Positive test | Succeeds within scope |
+| Negative test | Denied outside scope |
+| Docker | Login/pull/push/search tested separately |
+| Protocol limits | PyPI/APT path uploads not misunderstood |
+| Group | Direct member and group URLs tested separately |
+| Least privilege | No remaining broad privileges negate selector goals |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. **Content Selector cấp quyền trực tiếp cho user không?** Không; selector gắn vào Repository Content Selector privilege, sau đó qua role.
-2. **Path trong selector cần định dạng thế nào?** Bắt đầu bằng dấu slash.
-3. **Enhanced khác basic support thế nào?** Enhanced có thuộc tính semantic; basic chỉ format/path.
-4. **Maven có thể giới hạn theo field nào?** groupId, artifactId và version.
-5. **Toán tử nào phù hợp cho prefix?** =^.
-6. **Vì sao hạn chế regex?** Có thể làm chậm query; regex phức tạp gây timeout.
-7. **Docker login cần path nào?** /v2/ với quyền read.
-8. **Docker push thường cần action nào?** add,edit theo team path.
-9. **Docker CLI và REST API có cùng cách match không?** Không; CLI dùng path thực, REST API có thể match component name.
-10. **PyPI upload có bị path selector giới hạn không?** Không; POST tới repository root.
-11. **APT upload có thể bị selector path chia namespace không?** Không theo cơ chế POST root.
-12. **Group privilege cấp direct member access không?** Không; chỉ request qua group hưởng group privilege.
-13. **Selector có phủ định privilege rộng không?** Không; Nexus cộng privilege cho phép.
-14. **Best practice khi cần cách ly read theo team?** Hosted repository riêng và giới hạn quyền ở repository đó.
-15. **Vì sao cần browse parent directories?** Để cây UI hiển thị đường dẫn đến artifact đúng phạm vi.
+1. **Does a Content Selector grant permissions directly to a user?** No; the selector is attached to a Repository Content Selector privilege, then via a role.
+2. **How should paths in a selector be formatted?** Starting with a leading slash.
+3. **How does enhanced support differ from basic support?** Enhanced has semantic attributes; basic only has format/path.
+4. **Which fields can Maven restrict by?** `groupId`, `artifactId`, and `version`.
+5. **Which operator is suitable for prefixes?** `=^`.
+6. **Why limit regex usage?** It can slow down queries; complex regexes cause timeouts.
+7. **Which path does Docker login require?** `/v2/` with `read` permission.
+8. **Which actions does Docker push usually need?** `add,edit` on the team path.
+9. **Do Docker CLI and REST API match the same way?** No; CLI uses actual paths, while REST API may match component names.
+10. **Are PyPI uploads restricted by path selectors?** No; POST goes to repository root.
+11. **Can APT uploads be partitioned by namespace with path selectors?** No, due to POST root mechanics.
+12. **Do group privileges grant direct member access?** No; only requests through the group benefit from group privileges.
+13. **Does a selector negate broad privileges?** No; Nexus aggregates allowed privileges.
+14. **What is best practice when team-based read isolation is required?** Dedicated hosted repositories with permissions restricted on each repository.
+15. **Why is browsing parent directories necessary?** So the UI tree displays the path leading to the properly scoped artifact.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype – Content Selectors](https://help.sonatype.com/en/content-selectors.html): CSEL, enhanced/basic support, operators, preview, best practices và giới hạn PyPI/APT.
-- [Sonatype – Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html): selector cho Docker login, search, pull, push và khác biệt REST API/CLI.
-- [Sonatype – Privileges](https://help.sonatype.com/en/privileges.html): privilege types, Repository Content Selector, group repository và wildcard.
-- [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html): RBAC, selector, privilege và role.
-- [Sonatype – Repository Types](https://help.sonatype.com/en/repository-types.html): quyền group và transitive members.
+- [Sonatype – Content Selectors](https://help.sonatype.com/en/content-selectors.html): CSEL, enhanced/basic support, operators, preview, best practices, and PyPI/APT limits.
+- [Sonatype – Content Selectors and Docker](https://help.sonatype.com/en/content-selectors-and-docker.html): selectors for Docker login, search, pull, push, and REST API/CLI differences.
+- [Sonatype – Privileges](https://help.sonatype.com/en/privileges.html): privilege types, Repository Content Selectors, group repositories, and wildcards.
+- [Sonatype – Access Control](https://help.sonatype.com/en/access-control.html): RBAC, selectors, privileges, and roles.
+- [Sonatype – Repository Types](https://help.sonatype.com/en/repository-types.html): group permissions and transitive members.
 
-*Ví dụ path, namespace, repository, role và package trong bài là minh họa. Format support, CSEL attributes, UI và behavior có thể thay đổi theo Nexus version/edition. Trước production, xác minh trên instance, preview selector và thử positive lẫn negative cases bằng client thực tế.*
+*Example paths, namespaces, repositories, roles, and packages in this lesson are illustrative. Format support, CSEL attributes, UI, and behavior may change across Nexus versions/editions. Before production, verify on your instance, preview selectors, and test both positive and negative cases with real clients.*

@@ -1,10 +1,10 @@
-# Kiểm tra YAML, schema và chính sách trước khi áp dụng
+# Validating YAML, Schemas, and Policies Before Applying
 
-## 1. Vì sao một manifest "đúng YAML" vẫn có thể làm hỏng workload?
+## 1. Why Can a "Valid YAML" Manifest Still Break a Workload?
 
-Trong Kubernetes, manifest khai báo **trạng thái mong muốn (desired state)** của các đối tượng như Pod, Deployment, Service, PersistentVolumeClaim (PVC), Role và HorizontalPodAutoscaler (HPA). Sau khi API Server chấp nhận manifest, các controller cố gắng điều hòa cluster để đạt trạng thái đó. Nếu manifest sai, hậu quả có thể là Pod không được schedule, ứng dụng không Ready, Service mất endpoint, container chạy quá quyền hoặc dữ liệu được gắn nhầm volume.
+In Kubernetes, manifests declare the **desired state** of objects such as Pods, Deployments, Services, PersistentVolumeClaims (PVCs), Roles, and HorizontalPodAutoscalers (HPAs). Once the API Server accepts a manifest, controllers attempt to reconcile the cluster toward that state. If a manifest is flawed, the outcome may be unschedulable Pods, non-Ready applications, Services without endpoints, overly privileged containers, or data mounted to the wrong volume.
 
-Xét một tệp YAML viết đúng thụt lề và không có lỗi cú pháp:
+Consider a YAML file with proper indentation and no syntax errors:
 
 ```yaml
 apiVersion: apps/v1
@@ -26,57 +26,57 @@ spec:
           image: registry.example.test/checkout:1.2.3
 ```
 
-YAML này có thể được parser đọc, nhưng **`spec.selector.matchLabels.app` khác `spec.template.metadata.labels.app`**. Kubernetes yêu cầu selector của Deployment phải khớp Pod template labels; API Server sẽ từ chối cấu hình như vậy. Đây là lỗi **ràng buộc ngữ nghĩa của resource**, không phải lỗi YAML thuần túy.
+A parser can read this YAML, yet **`spec.selector.matchLabels.app` differs from `spec.template.metadata.labels.app`**. Kubernetes requires a Deployment's selector to match its Pod template labels; the API Server will reject such a configuration. This is a **resource semantic constraint error**, not a pure YAML syntax error.
 
-Một ví dụ khác là Deployment được API Server chấp nhận nhưng Pod có `readinessProbe` sai đường dẫn. Khi đó việc `apply` có thể thành công, song Pod sẽ không được đưa vào các endpoint sẵn sàng của Service. Vì vậy, kiểm tra manifest cần đi qua nhiều tầng, không chỉ một lệnh linter.
+Another example is a Deployment accepted by the API Server where the Pod has a `readinessProbe` pointing to the wrong path. In that case, `apply` may succeed, yet Pods will never be added to the Service's ready endpoints. Therefore, manifest validation must pass through multiple layers, not a single linter command.
 
-Trong chương **Quản lý manifest** thuộc mô-đun điều phối Kubernetes, mục tiêu bài này là thiết kế **cổng kiểm tra trước khi áp dụng**: cú pháp YAML, cấu trúc/schema Kubernetes, tính tương thích với cluster đích, chính sách bảo mật/vận hành, diff và chấp thuận thay đổi. Đây là bước thiết yếu để triển khai Pod, Deployment, Service, storage, RBAC và autoscaling an toàn.
+In the **Manifest Management** chapter of the Kubernetes orchestration module, this lesson aims to design **pre-apply validation gates**: YAML syntax, Kubernetes structure/schema, compatibility with the target cluster, security/operational policies, diffs, and change approval. This is an essential step for safely deploying Pods, Deployments, Services, storage, RBAC, and autoscaling.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt lint YAML, xác thực Kubernetes schema, admission policy và kiểm chứng hoạt động.
-2. Kiểm tra manifest được render từ Helm/Kustomize trước khi đưa tới API Server.
-3. Sử dụng `kubectl explain`, `--validate=strict`, `--dry-run=client`, `--dry-run=server` và `kubectl diff` đúng giới hạn.
-4. Thiết kế policy-as-code cho quyền tối thiểu, bảo mật Pod, image, tài nguyên, networking và thay đổi nhạy cảm.
-5. Thiết lập luồng CI/GitOps có chặn lỗi, review diff, tách quyền và kiểm chứng sau triển khai.
+1. Distinguish YAML linting, Kubernetes schema validation, admission policies, and operational verification.
+2. Validate manifests rendered from Helm/Kustomize before sending them to the API Server.
+3. Use `kubectl explain`, `--validate=strict`, `--dry-run=client`, `--dry-run=server`, and `kubectl diff` within their proper boundaries.
+4. Design policy-as-code for least privilege, Pod security, images, resources, networking, and sensitive changes.
+5. Establish CI/GitOps pipelines with error gating, diff reviews, privilege separation, and post-deployment verification.
 
-## 2. Bốn cấp độ kiểm tra manifest
+## 2. Four Levels of Manifest Validation
 
 ```mermaid
 flowchart TD
-    SRC["Git / Helm / Kustomize<br/>Nguồn cấu hình"] --> RENDER["Render manifest cuối cùng"]
+    SRC["Git / Helm / Kustomize<br/>Configuration source"] --> RENDER["Render final manifests"]
     RENDER --> YAML["1. YAML syntax + lint"]
     YAML --> SCHEMA["2. Kubernetes schema / API version"]
-    SCHEMA --> POLICY["3. Policy / security / vận hành"]
-    POLICY --> SERVER["4. Server-side dry-run<br/>vào cluster đích"]
-    SERVER --> DIFF["Review diff + phê duyệt"]
-    DIFF --> APPLY["Áp dụng theo quy trình"]
-    APPLY --> VERIFY["Đọc status, Event, rollout<br/>và SLI ứng dụng"]
+    SCHEMA --> POLICY["3. Policy / security / operations"]
+    POLICY --> SERVER["4. Server-side dry-run<br/>against target cluster"]
+    SERVER --> DIFF["Review diff + approval"]
+    DIFF --> APPLY["Apply per workflow"]
+    APPLY --> VERIFY["Inspect status, Events, rollout,<br/>and application SLIs"]
 ```
 
-| Tầng | Câu hỏi chính | Điều chưa được bảo đảm |
+| Layer | Core Question | What Is Not Yet Guaranteed |
 | --- | --- | --- |
-| **1. YAML syntax/lint** | Tệp có parse được không? Có lỗi thụt lề, trùng khóa, cách viết gây hiểu lầm không? | `kind` hoặc field có thuộc Kubernetes API không |
-| **2. Schema/API** | `apiVersion`, `kind`, field và kiểu dữ liệu có hợp lệ với version đích không? | Hành vi của controller, quyền, policy và sức khỏe hạ tầng |
-| **3. Policy** | Có đáp ứng yêu cầu bảo mật/vận hành của tổ chức không? | Pod thật sự chạy và ứng dụng phục vụ đúng |
-| **4. Server-side dry-run** | API Server của cluster đích có thể nhận request mà không lưu object không? | Scheduler, kubelet, CSI, CNI và ứng dụng thực hiện thành công |
+| **1. YAML syntax/lint** | Can the file be parsed? Are there indentation errors, duplicate keys, or misleading constructs? | Whether `kind` or fields belong to the Kubernetes API |
+| **2. Schema/API** | Are `apiVersion`, `kind`, fields, and data types valid for the target version? | Controller behavior, permissions, policies, and infrastructure health |
+| **3. Policy** | Does it meet the organization's security/operational requirements? | Whether Pods actually run and the application serves traffic properly |
+| **4. Server-side dry-run** | Can the target cluster's API Server accept the request without persisting the object? | Whether the scheduler, kubelet, CSI, CNI, and application succeed |
 
-Sau bốn tầng vẫn cần **`kubectl diff` + phê duyệt** và **xác minh sau apply**. Không có công cụ đơn lẻ nào chứng minh toàn bộ chuỗi từ manifest tới tác động người dùng.
+After these four layers, **`kubectl diff` + approval** and **post-apply verification** are still required. No single tool proves the entire chain from manifest to end-user impact.
 
-### 2.1. Phân biệt "hợp lệ" và "an toàn"
+### 2.1. Distinguishing "Valid" from "Safe"
 
-Một Pod dùng image tag `latest` có thể vượt schema. Một Deployment không có `resources.requests` đôi khi vẫn được admission cho phép. Một Service kiểu `LoadBalancer` hợp lệ về API có thể tạo endpoint mạng công khai không mong muốn, tùy nền tảng. **Policy nội bộ** cần bổ sung quy định an toàn mà schema chung không thể quyết định.
+A Pod using the `latest` image tag can pass schema validation. A Deployment lacking `resources.requests` is sometimes still allowed by admission. A `LoadBalancer` Service is API-valid yet may expose an unintended public endpoint depending on the platform. **Internal policies** must enforce safety rules that a generic schema cannot decide.
 
-Ngược lại, policy không thay thế validation: quy tắc cấm chạy root không sửa được field sai tên hoặc `apiVersion` đã bị loại bỏ.
+Conversely, policy does not replace validation: a rule forbidding running as root will not catch a misspelled field name or a removed `apiVersion`.
 
-## 3. Kiểm tra YAML ở cấp cú pháp và cách biểu diễn dữ liệu
+## 3. Validating YAML at Syntax and Data Representation Levels
 
-### 3.1. Thụt lề, dấu cách và cấu trúc
+### 3.1. Indentation, Whitespace, and Structure
 
-YAML biểu diễn cấu trúc bằng khoảng trắng; thụt lề sai có thể làm field rơi sang cấp khác hoặc khiến parser thất bại:
+YAML expresses hierarchy through whitespace; wrong indentation can shift a field to a different level or cause the parser to fail:
 
 ```yaml
-# Sai ý định: ports nằm ngang cấp với spec thay vì trong container.
+# Unintended: ports sits at the same level as spec instead of inside the container.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -89,9 +89,9 @@ spec:
     - containerPort: 8080
 ```
 
-Phần `spec.ports` không phải field hợp lệ của Pod spec. YAML parser có thể vẫn đọc được cấu trúc, nhưng Kubernetes schema sẽ phát hiện field lạ khi strict validation được thực thi.
+`spec.ports` is not a valid field on Pod spec. A YAML parser can still parse the structure, but the Kubernetes schema will flag the unknown field when strict validation is enforced.
 
-Cấu trúc đúng:
+Correct structure:
 
 ```yaml
 apiVersion: v1
@@ -106,47 +106,47 @@ spec:
         - containerPort: 8080
 ```
 
-Nên dùng **spaces**, không dùng tab để thụt lề; nhất quán thường là hai spaces mỗi cấp. Với danh sách, dấu `-` là phần của cấu trúc, không thể tự động căn theo cảm quan mà bỏ qua cấp cha.
+Use **spaces**, never tabs, for indentation; consistent spacing is typically two spaces per level. For lists, the `-` hyphen is part of the structure—do not align visually while skipping the parent level.
 
-### 3.2. Những bẫy YAML phổ biến
+### 3.2. Common YAML Pitfalls
 
-| Bẫy | Ví dụ | Hướng xử lý |
+| Pitfall | Example | Mitigation |
 | --- | --- | --- |
-| **Trùng khóa mapping** | Hai `image:` hoặc hai `spec:` cùng cấp | Bật rule phát hiện duplicate keys; không tin parser sẽ báo |
-| **Kiểu scalar không như mong đợi** | `replicas: "3"` là string thay vì số | Dùng kiểu theo schema, ví dụ `replicas: 3` |
-| **Boolean và số mơ hồ** | `on`/`yes`/`012` được các parser YAML version diễn giải khác nhau | Chủ động quote khi cần string, tránh các dạng số nhập nhằng |
-| **Dấu hai chấm hoặc `#`** | Một chuỗi không quote bị hiểu thành mapping/comment | Quote chuỗi có ký tự đặc biệt khi cần |
-| **Sai block scalar** | Dùng `|` cho script nhưng thụt lề không đúng | Lint và kiểm tra nội dung sau render |
-| **Multi-document** | Quên `---` khi ghép hai resource | Tách document chính xác và validate từng object |
-| **Template chưa render** | `{{ .Values.image }}` còn trong file | Render Helm/Kustomize trước khi gửi tới API |
+| **Duplicate mapping keys** | Two `image:` or two `spec:` keys at the same level | Enable duplicate-key detection rules; do not assume every parser will fail |
+| **Unexpected scalar types** | `replicas: "3"` is a string instead of an integer | Use types matching the schema, e.g., `replicas: 3` |
+| **Ambiguous booleans and numbers** | `on`/`yes`/`012` interpreted differently across YAML parser versions | Quote explicitly when a string is intended; avoid ambiguous numeric forms |
+| **Colons or `#` characters** | An unquoted string parsed as a mapping or comment | Quote strings containing special characters when needed |
+| **Malformed block scalars** | Using `|` for scripts with incorrect indentation | Lint and inspect rendered output |
+| **Multi-document** | Missing `---` when combining two resources | Separate documents cleanly and validate each object |
+| **Unrendered templates** | `{{ .Values.image }}` left in the file | Render Helm/Kustomize before sending to the API |
 
-YAML 1.1 và YAML 1.2 có cách hiểu một số scalar khác nhau. Vì các thư viện parser và Kubernetes có lịch sử tương thích riêng, lựa chọn an toàn là **viết giá trị rõ kiểu** và xác minh kết quả cuối. Không dựa vào việc `on`/`yes` chắc chắn được đọc là string hoặc boolean ở mọi công cụ.
+YAML 1.1 and YAML 1.2 interpret some scalars differently. Because parser libraries and Kubernetes carry historical compatibility behaviors, the safe choice is to **write explicitly typed values** and verify the final output. Never rely on `on`/`yes` definitely being parsed as a string or boolean across all tools.
 
-### 3.3. Linter không biết đầy đủ semantics Kubernetes
+### 3.3. Linters Do Not Fully Understand Kubernetes Semantics
 
-Có thể dùng `yamllint` trong CI, với rule về indentation, trailing spaces, document start và duplicate keys:
+You can run `yamllint` in CI with rules for indentation, trailing spaces, document start, and duplicate keys:
 
 ```bash
-# yamllint là công cụ ngoài Kubernetes, cần cài và cấu hình trước.
+# yamllint is an external tool outside Kubernetes; install and configure it first.
 yamllint manifests/
 ```
 
-Kết quả lint thành công chỉ cho thấy tài liệu phù hợp **các rule đã bật**, không đảm bảo resource tồn tại trong Kubernetes API hoặc an toàn theo policy. Một số Helm template chứa cú pháp chưa phải YAML trước khi render; cần lint template bằng công cụ riêng và lint **output YAML cuối cùng**.
+A passing lint check only indicates the document conforms to **enabled rules**, not that the resource exists in the Kubernetes API or satisfies policy. Some Helm templates contain non-YAML syntax prior to rendering; lint templates with chart-specific tools and lint the **final YAML output**.
 
-## 4. Kiểm tra `apiVersion`, `kind` và Kubernetes schema
+## 4. Validating `apiVersion`, `kind`, and Kubernetes Schemas
 
-### 4.1. GVK và schema của resource
+### 4.1. Resource GVK and Schema
 
-Kubernetes định danh loại resource bằng **Group, Version, Kind (GVK)**. Ví dụ:
+Kubernetes identifies resource types by **Group, Version, Kind (GVK)**. For example:
 
 ```yaml
 apiVersion: apps/v1
 kind: Deployment
 ```
 
-Deployment dùng API group `apps` và version `v1`. Còn Service core API có `apiVersion: v1`. Một Kind có thể có nhiều phiên bản từng được phục vụ trong quá khứ; version bị loại bỏ ở cluster đích sẽ làm apply thất bại dù YAML syntactically hợp lệ.
+Deployment uses API group `apps` and version `v1`. The core Service API uses `apiVersion: v1`. A Kind may have had multiple served versions in the past; a removed version in the target cluster will cause apply to fail even though the YAML is syntactically valid.
 
-**Không tự đoán API version từ tên resource hoặc từ bản YAML cũ.** Truy vấn discovery của cluster đích:
+**Do not guess an API version from a resource name or old YAML snippets.** Query discovery on the target cluster:
 
 ```bash
 kubectl --context staging api-versions
@@ -156,87 +156,87 @@ kubectl --context staging explain deployment.spec.template.spec \
   --api-version=apps/v1
 ```
 
-`kubectl explain` sử dụng schema được API Server công bố; tùy cluster, tài liệu/schema của CRD có thể khác builtin resource. Với resource kiểu mới hoặc policy extension, cần bảo đảm CRD/operator đã được cài và hỗ trợ đúng version ở đích.
+`kubectl explain` uses the schema published by the API Server; depending on the cluster, CRD schemas and documentation may differ from built-in resources. For newer resource types or policy extensions, verify that the CRD/operator is installed and supports the right version on the target.
 
-### 4.2. Schema kiểm tra được những gì?
+### 4.2. What Can Schemas Validate?
 
-Schema có thể mô tả:
+Schemas can describe:
 
-- Tên field, loại dữ liệu, tính bắt buộc và cấu trúc object/list.
-- Một số giá trị enum, kiểu số, kiểu chuỗi, pattern hoặc ràng buộc định nghĩa bởi OpenAPI/CEL khi được hỗ trợ.
-- Cấu trúc của built-in resource hoặc CRD với `openAPIV3Schema`.
+- Field names, data types, required fields, and object/list structures.
+- Certain enum values, numeric/string types, patterns, or OpenAPI/CEL constraints when supported.
+- Structure of built-in resources or CRDs with `openAPIV3Schema`.
 
-Một số quy tắc ngữ nghĩa khác được kiểm tra ở logic validation/admission của API Server hoặc controller, không chỉ trong JSON Schema đơn giản. Ví dụ Deployment selector/template label mismatch sẽ bị validation của resource kiểm tra. Một số manifest đã qua schema nhưng vẫn không thể schedule do thiếu CPU hay PVC.
+Other semantic rules are checked in API Server or controller validation/admission logic rather than simple JSON Schema alone. For example, a Deployment selector/template label mismatch is caught by resource validation. Some manifests pass schema checks yet remain unschedulable due to insufficient CPU or missing PVCs.
 
-**Cẩn trọng với strict validation:** Khi phía client và server hỗ trợ field validation, `--validate=strict` có thể từ chối field lạ/duplicate fields thay vì im lặng bỏ qua. Khả năng phát hiện và cách hoạt động phụ thuộc phiên bản `kubectl`/API Server và CRD schema. Lệnh linter thứ ba cũng có thể dùng schema khác phiên bản cluster đích.
+**Caution with strict validation:** When client and server support field validation, `--validate=strict` can reject unknown or duplicate fields instead of silently dropping them. Detection capability and exact behavior depend on the `kubectl`/API Server version and CRD schemas. Third-party linters may also use schemas for a different version than the target cluster.
 
-### 4.3. Thử validate bằng `kubectl`
+### 4.3. Testing Validation with `kubectl`
 
 ```bash
-# Không ghi object; kiểm tra manifest bằng kubectl và schema.
+# Does not persist objects; validates manifests using kubectl and schemas.
 kubectl --context staging -n shop-test \
   apply --dry-run=client --validate=strict -f rendered.yaml
 
-# Đưa request tới API Server; không persist object.
+# Sends the request to the API Server; does not persist objects.
 kubectl --context staging -n shop-test \
   apply --dry-run=server --validate=strict -f rendered.yaml
 ```
 
-Yêu cầu thực tế: `rendered.yaml` đã tồn tại; namespace `shop-test` và những dependency đã cần cho test phải được chuẩn bị theo quy trình. Quyền RBAC của người dùng CI cần đủ để thực hiện loại request được kiểm tra; `Forbidden` từ RBAC của tài khoản kiểm thử không đồng nghĩa manifest sai syntax.
+Practical requirements: `rendered.yaml` already exists; namespace `shop-test` and required test dependencies have been prepared per workflow. The CI user's RBAC permissions must suffice for the request being tested; a `Forbidden` error from the test account's RBAC does not mean the manifest has invalid syntax.
 
-**Giới hạn:** `--dry-run=client` chủ yếu xử lý manifest phía client và có thể phụ thuộc schema/discovery từ server; không mô phỏng mọi admission/controller. `--dry-run=server` chạy nhiều bước API validation/admission gần với apply thật hơn, nhưng **không lưu thay đổi** và không kích hoạt đầy đủ vòng đời Controller → Scheduler → Kubelet → CSI/CNI → Application.
+**Limitations:** `--dry-run=client` primarily processes manifests client-side and may depend on server schema/discovery; it does not simulate all admission or controller logic. `--dry-run=server` runs more API validation/admission steps closer to an actual apply, yet **does not persist changes** and does not trigger the full Controller → Scheduler → Kubelet → CSI/CNI → Application lifecycle.
 
-## 5. Server-side dry-run và giới hạn quan trọng
+## 5. Server-Side Dry-Run and Important Limitations
 
-### 5.1. Điều gì diễn ra?
+### 5.1. What Happens?
 
-`--dry-run=server` gửi một request thử tới API Server, với cơ chế dry-run cho thao tác ghi. Kubernetes có thể thực hiện defaulting, validation, admission và trả về đối tượng kết quả **mà không lưu object vào etcd**.
+`--dry-run=server` sends a test request to the API Server with dry-run enabled for the write operation. Kubernetes can perform defaulting, validation, and admission, returning the resulting object **without persisting it to etcd**.
 
-Điều này giúp phát hiện:
+This helps catch:
 
-- API version/Kind không được server hỗ trợ.
-- Field và kiểu dữ liệu không hợp lệ.
-- Ràng buộc ở lớp API resource validation.
-- Từ chối do RBAC hoặc admission policy phù hợp.
-- Một số thay đổi do mutating admission trước khi object được trả về.
+- API versions/Kinds unsupported by the server.
+- Invalid fields and data types.
+- Constraints enforced by API resource validation.
+- Rejections by RBAC or applicable admission policies.
+- Certain mutations applied by mutating admission before the object is returned.
 
-Nhưng không đảm bảo:
+However, it does not guarantee:
 
-- Image tồn tại, pull được hoặc container khởi động.
-- Node có đủ `allocatable` để Pod được schedule.
-- PVC sẽ `Bound`, CSI attach/mount thành công và dữ liệu không hỏng.
-- Service/Ingress hoạt động, DNS và NetworkPolicy có kết quả như mong đợi.
-- Probe, HPA, CronJob, operator hoặc ứng dụng hội tụ sau khi apply thật.
+- That the image exists, can be pulled, or that the container starts.
+- That nodes have sufficient `allocatable` capacity to schedule Pods.
+- That PVCs will become `Bound`, CSI attach/mount will succeed, or data will stay intact.
+- That Services/Ingresses work, or that DNS and NetworkPolicies behave as expected.
+- That probes, HPAs, CronJobs, operators, or the application will converge after an actual apply.
 
-### 5.2. Admission webhook và side effects
+### 5.2. Admission Webhooks and Side Effects
 
-Một validating/mutating webhook được gọi trong dry-run phải khai báo thuộc tính side effects tương thích với dry-run, ví dụ `None` hoặc `NoneOnDryRun` theo API admissionregistration. Nếu webhook có side effects không thể bảo đảm an toàn, API Server có thể từ chối dry-run cho request đó.
+A validating/mutating webhook invoked during dry-run must declare side-effect compatibility with dry-run, such as `None` or `NoneOnDryRun` per the `admissionregistration` API. If a webhook has side effects that cannot be guaranteed safe, the API Server may reject dry-run for that request.
 
-**Không "sửa" lỗi dry-run bằng cách đổi bừa `sideEffects` của webhook.** Field đó phải phản ánh đúng hành vi thực của webhook; khai báo sai có thể gây side effects ngoài ý muốn trong các request thử.
+**Do not "fix" dry-run errors by arbitrarily changing a webhook's `sideEffects`.** That field must accurately reflect the webhook's real behavior; misdeclaring it can trigger unintended side effects during test requests.
 
-Ngoài ra, dry-run có thể vẫn tạo tải cho API Server và gọi admission webhook; vì vậy chỉ chạy với scope phù hợp, không bắn hàng nghìn request lớn trong cluster production để thử một ý tưởng chưa được phê duyệt.
+Additionally, dry-runs still generate load on the API Server and invoke admission webhooks; therefore, run them with appropriate scope rather than firing thousands of large requests at a production cluster to test an unapproved idea.
 
-### 5.3. Khác biệt giữa staging và production
+### 5.3. Differences Between Staging and Production
 
-`--dry-run=server` trên staging chứng minh **cluster staging với admission/CRD/schema tại thời điểm đó** chấp nhận manifest. Nó không thể chứng minh production có cùng version, policy, quota, webhook hoặc cấu hình feature gate.
+`--dry-run=server` on staging proves that **the staging cluster with its admission/CRDs/schemas at that point in time** accepts the manifest. It cannot prove that production shares the same version, policies, quotas, webhooks, or feature gates.
 
-Để giảm sai lệch:
+To reduce divergence:
 
-1. Đồng bộ version và những admission/CRD/policy quan trọng giữa môi trường.
-2. Ghi thông tin context/namespace/API version trong pipeline.
-3. Với production, cân nhắc cổng kiểm tra riêng trên endpoint production bằng danh tính CI giới hạn **theo quy trình được phép**, chỉ khi không lộ dữ liệu và không gây tải/side effects ngoài dự kiến.
-4. Đánh dấu `NOT_VERIFIED` nếu một kiểm tra không thể chạy vì khác biệt môi trường; không tự chuyển sang `PASS`.
+1. Align versions and critical admission/CRDs/policies across environments.
+2. Record context/namespace/API version details in the pipeline.
+3. For production, consider a dedicated validation gate against the production endpoint using a restricted CI identity **per approved workflow**, only when no sensitive data is exposed and no unintended load or side effects occur.
+4. Mark checks as `NOT_VERIFIED` if a check cannot run due to environment differences; never automatically flip it to `PASS`.
 
-## 6. Render Helm và Kustomize trước khi kiểm tra
+## 6. Rendering Helm and Kustomize Before Validation
 
-### 6.1. Vì sao phải kiểm tra bản cuối?
+### 6.1. Why Must the Final Output Be Validated?
 
-Một repo có thể chứa `values.yaml`, chart templates, base/overlay Kustomize và patches. Tệp nguồn chưa phải manifest mà API Server nhìn thấy. **Đối tượng sau render** mới là thứ phải được lint, kiểm tra schema và policy.
+A repository may contain `values.yaml`, chart templates, Kustomize bases/overlays, and patches. Source files are not the manifests the API Server sees. **The rendered objects** are what must be linted, schema-validated, and policy-checked.
 
-Ví dụ quy trình với Helm:
+Example workflow with Helm:
 
 ```bash
-# Các lệnh sau chỉ kiểm tra/chart render, không install release.
+# These commands only lint/render the chart; they do not install a release.
 helm lint charts/checkout \
   --values environments/staging/values.yaml
 
@@ -250,9 +250,9 @@ kubectl --context staging -n shop-test \
   apply --dry-run=server --validate=strict -f rendered.yaml
 ```
 
-**Chú ý:** `helm template` chỉ render cục bộ các template và giá trị; một số chart dùng `lookup` hoặc phụ thuộc khả năng API của cluster nên hành vi khi render offline có thể khác khi install/upgrade thật. Ngoài ra, Helm hooks và lifecycle không nhất thiết được tái hiện bằng `kubectl apply` từng tài liệu render. Hãy bổ sung bài test Helm release trong staging nếu quy trình deploy dùng Helm.
+**Note:** `helm template` only renders templates and values locally; charts using `lookup` or relying on cluster API capabilities may behave differently offline than during a real install/upgrade. Furthermore, Helm hooks and lifecycles are not necessarily reproduced by applying rendered documents with `kubectl apply`. Supplement this with Helm release tests in staging if your deployment workflow uses Helm.
 
-Ví dụ Kustomize:
+Example with Kustomize:
 
 ```bash
 kubectl kustomize environments/staging > rendered.yaml
@@ -261,50 +261,50 @@ kubectl --context staging -n shop-test \
   apply --dry-run=server --validate=strict -f rendered.yaml
 ```
 
-`kubectl kustomize` dựng kết quả từ overlay; nếu namespace được chỉ định trong YAML hoặc overlay, option `-n shop-test` ở lệnh apply không ghi đè namespace đã có sẵn trong object. Kiểm tra namespace thực tế trên từng tài nguyên.
+`kubectl kustomize` builds the output from the overlay; if a namespace is specified in the YAML or overlay, the `-n shop-test` flag on `apply` does not override an existing namespace on an object. Inspect the actual namespace on every resource.
 
-### 6.2. Kiểm tra đa môi trường
+### 6.2. Multi-Environment Validation
 
-Một chart có thể hợp lệ ở staging nhưng ở production sinh ra:
+A chart may be valid in staging yet generate issues in production:
 
-- `replicas: 0` do values sai.
-- Image tag bị thay bằng giá trị không tồn tại.
-- Service `type: LoadBalancer` thay cho `ClusterIP` ngoài ý muốn.
-- PVC `storageClassName` hoặc `volumeMounts` khác với môi trường kiểm chứng.
-- Ingress host/TLS Secret nhầm namespace.
-- Namespace hoặc RoleBinding trỏ nhầm service account.
+- `replicas: 0` due to wrong values.
+- Image tag overridden with a nonexistent value.
+- Service `type: LoadBalancer` instead of `ClusterIP` unintentionally.
+- PVC `storageClassName` or `volumeMounts` differing from the verified environment.
+- Ingress host/TLS Secret in the wrong namespace.
+- Namespace or RoleBinding pointing to the wrong service account.
 
-Nên render và validate **mỗi overlay/value set được triển khai**, lưu checksum hoặc artifact của bản render để review chính xác thứ sẽ apply.
+Render and validate **every overlay or value set being deployed**, storing checksums or rendered artifacts so reviewers examine the exact manifests that will be applied.
 
-## 7. Policy-as-code: kiểm tra yêu cầu vượt ngoài schema
+## 7. Policy-as-Code: Checking Requirements Beyond the Schema
 
-### 7.1. Những chính sách nên có
+### 7.1. Essential Policies to Enforce
 
-| Nhóm policy | Quy tắc ví dụ | Tác động nếu bỏ qua |
+| Policy Group | Example Rules | Impact if Omitted |
 | --- | --- | --- |
-| **Image provenance** | Chỉ registry được duyệt; sử dụng digest/immutable tag và chữ ký khi tổ chức yêu cầu | Supply-chain risk, image thay đổi không kiểm soát |
-| **Pod privilege** | Không privileged, hạn chế root/hostNetwork/hostPath, drop capabilities | Pod có thể tác động host/cluster |
-| **ServiceAccount/RBAC** | Quyền tối thiểu, tránh `cluster-admin` và wildcard permissions | Bề mặt tấn công rộng |
-| **Resource governance** | Requests/limits phù hợp, quota, PDB với workload cần HA | Pending Pod, eviction, tranh chấp tài nguyên |
-| **Network exposure** | Không public LoadBalancer/Ingress khi chưa được duyệt; NetworkPolicy | Dịch vụ bị phơi ngoài ý muốn |
-| **Storage** | PVC có storage class, access mode và backup policy phù hợp | Mất dữ liệu hoặc dùng sai backend |
-| **Metadata/ownership** | Labels owner/team/environment, version và đường liên hệ | Khó truy vết/khắc phục sự cố |
-| **Immutable deployment** | Manifest/image commit có thể truy nguyên; thay đổi qua PR | Drift, thay đổi không có lịch sử |
-| **Secret hygiene** | Không hardcode credential vào YAML/ConfigMap, dùng Secret/external manager | Lộ thông tin bí mật vào Git/CI logs |
+| **Image provenance** | Approved registries only; immutable digest/tag and signatures when required by org | Supply-chain risk, uncontrolled image changes |
+| **Pod privilege** | No privileged mode, restrict root/hostNetwork/hostPath, drop capabilities | Pods could impact host or cluster |
+| **ServiceAccount/RBAC** | Least privilege, avoid `cluster-admin` and wildcard permissions | Broad attack surface |
+| **Resource governance** | Appropriate requests/limits, quotas, PDBs for HA workloads | Pending Pods, evictions, resource contention |
+| **Network exposure** | No unapproved public LoadBalancer/Ingress; NetworkPolicies | Unintended service exposure |
+| **Storage** | PVCs with appropriate storage class, access mode, and backup policy | Data loss or wrong storage backend |
+| **Metadata/ownership** | Owner/team/environment labels, version, and contact info | Difficult incident tracing and resolution |
+| **Immutable deployment** | Manifest/image commit traceable; changes via PR | Drift, untracked changes |
+| **Secret hygiene** | No hardcoded credentials in YAML/ConfigMaps; use Secrets/external manager | Secrets leaked into Git or CI logs |
 
-**Policy phải theo ngữ cảnh.** Ví dụ không phải mọi workload đều cần PDB, không phải mọi Pod đều có thể chạy `readOnlyRootFilesystem: true` nếu không cấp volume ghi phù hợp; ép một giá trị duy nhất lên mọi hệ thống có thể gây lỗi không cần thiết.
+**Policies must be contextual.** For instance, not every workload needs a PDB, and not every Pod can run with `readOnlyRootFilesystem: true` without an appropriate writable volume; forcing one rigid value onto every system causes unnecessary failures.
 
-### 7.2. Các nơi thực thi policy
+### 7.2. Where Policies Are Enforced
 
-1. **CI trước khi gửi API:** công cụ policy-as-code như Conftest/OPA, Kyverno CLI hoặc công cụ tương đương có thể kiểm tra các tệp manifest đã render.
-2. **Admission tại cluster:** Pod Security Admission, validating/mutating webhook, Kyverno, Gatekeeper hoặc ValidatingAdmissionPolicy khi được hỗ trợ.
-3. **Audit/giám sát sau triển khai:** tìm drift, tài nguyên không phù hợp, đối tượng được tạo ngoài pipeline.
+1. **CI before calling the API:** policy-as-code tools like Conftest/OPA, Kyverno CLI, or equivalents can check rendered manifests.
+2. **Cluster admission:** Pod Security Admission, validating/mutating webhooks, Kyverno, Gatekeeper, or ValidatingAdmissionPolicy where supported.
+3. **Post-deployment audit/monitoring:** detect drift, non-compliant resources, or objects created outside the pipeline.
 
-Kiểm tra ở CI giúp phát hiện lỗi sớm, nhưng không thay thế admission vì người dùng/automation khác có thể ghi trực tiếp vào API. Admission giúp cưỡng chế với request mới/cập nhật, nhưng không tự sửa mọi tài nguyên đã tồn tại hoặc ngăn mọi tác động runtime.
+CI checks catch mistakes early, but do not replace admission because other users or automations may write directly to the API. Admission enforces controls on new/updated requests, yet does not automatically fix existing resources or prevent all runtime effects.
 
-## 8. Ví dụ chính sách Pod Security Admission
+## 8. Pod Security Admission Policy Example
 
-Kubernetes có cơ chế **Pod Security Admission (PSA)** để áp mức bảo mật Pod theo nhãn của namespace. Ví dụ namespace kiểm chứng áp profile Restricted:
+Kubernetes provides **Pod Security Admission (PSA)** to enforce Pod security levels via namespace labels. Example of a test namespace enforcing the Restricted profile:
 
 ```yaml
 apiVersion: v1
@@ -317,19 +317,19 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
 ```
 
-**Lưu ý:** Đây là cấu hình chính sách có tác dụng khi được áp dụng lên namespace; không chạy trên namespace đang dùng bởi workload cũ khi chưa đánh giá compatibility. PSA thường chỉ kiểm tra những trường trong Pod/Pod template theo Pod Security Standards; nó không xác minh image provenance, NetworkPolicy hoặc RBAC.
+**Note:** This policy configuration takes effect when applied to a namespace; do not apply it to namespaces running legacy workloads before assessing compatibility. PSA generally evaluates Pod/Pod-template fields against the Pod Security Standards; it does not verify image provenance, NetworkPolicies, or RBAC.
 
-Ba chế độ có ý nghĩa khác nhau:
+The three modes have distinct behaviors:
 
-- **`enforce`:** từ chối Pod vi phạm theo chính sách tương ứng.
-- **`warn`:** cảnh báo client khi thao tác tạo/cập nhật vi phạm.
-- **`audit`:** ghi annotation/metadata kiểm toán cho sự kiện liên quan theo cơ chế hệ thống.
+- **`enforce`:** rejects Pods violating the corresponding policy.
+- **`warn`:** warns the client on violating create/update operations.
+- **`audit`:** records audit annotations/metadata on relevant events per system mechanism.
 
-Có thể dùng nhãn `pod-security.kubernetes.io/enforce-version` (và version cho warn/audit) để ghim phiên bản policy tương thích với cluster. Không tự giả định profile Restricted của mọi phiên bản Kubernetes là giống nhau; xem Pod Security Standards của version đích.
+You can use `pod-security.kubernetes.io/enforce-version` (and version labels for warn/audit) to pin a policy version compatible with the cluster. Do not assume the Restricted profile is identical across all Kubernetes versions; consult the Pod Security Standards for your target version.
 
-### 8.1. Một Pod template hướng đến profile Restricted
+### 8.1. A Pod Template Targeting the Restricted Profile
 
-Ví dụ Deployment trong namespace `shop-test`:
+Example Deployment in the `shop-test` namespace:
 
 ```yaml
 apiVersion: apps/v1
@@ -405,70 +405,70 @@ spec:
             sizeLimit: 128Mi
 ```
 
-**Đây là manifest minh họa**, không tự chạy được nếu image thử nghiệm không tồn tại hoặc không hỗ trợ chạy UID 10001, cổng 8080, endpoint `/healthz` và `/readyz`. Cần dùng image đã kiểm thử và có thể ghim bằng digest. Pod chỉ được xem là sẵn sàng sau kiểm chứng thật về startup, readiness, logs và Service traffic.
+**This is an illustrative manifest**—it will not run if the test image does not exist or does not support UID 10001, port 8080, `/healthz`, and `/readyz`. Use a tested image, ideally pinned by digest. A Pod is considered ready only after real verification of startup, readiness, logs, and Service traffic.
 
-Những điều ví dụ này thể hiện:
+What this example demonstrates:
 
-- `runAsNonRoot`, `seccompProfile`, drop capabilities và `allowPrivilegeEscalation: false` giảm quyền container.
-- `readOnlyRootFilesystem` bảo vệ root filesystem; `emptyDir` ở `/tmp` cho phép ghi file tạm **trong vòng đời Pod**.
-- `automountServiceAccountToken: false` thích hợp nếu ứng dụng không cần gọi Kubernetes API; ứng dụng cần API token phải sử dụng cơ chế cấp quyền phù hợp.
-- Requests/limits và probes giúp scheduler/kubelet vận hành, nhưng không là chứng cứ bảo mật duy nhất.
-- Các volume `emptyDir` và image vẫn phải tuân theo chính sách của tổ chức; PSA Restricted không đồng nghĩa không còn rủi ro truy cập network hoặc data.
+- `runAsNonRoot`, `seccompProfile`, dropping capabilities, and `allowPrivilegeEscalation: false` reduce container privileges.
+- `readOnlyRootFilesystem` protects the root filesystem; `emptyDir` at `/tmp` allows writing temporary files **for the Pod's lifecycle**.
+- `automountServiceAccountToken: false` is appropriate if the app does not need to call the Kubernetes API; apps needing API tokens must use proper authorization mechanisms.
+- Requests/limits and probes help the scheduler/kubelet operate, though they are not standalone proof of security.
+- `emptyDir` volumes and images must still comply with organizational policy; PSA Restricted does not eliminate network or data access risks.
 
-### 8.2. Phân biệt profile và policy bổ sung
+### 8.2. Distinguishing Profiles and Supplementary Policies
 
-Pod Security Standards có các mức `Privileged`, `Baseline` và `Restricted`. `Restricted` có nhiều ràng buộc hơn `Baseline`. Có những workload hạ tầng như CNI, CSI hoặc node agents cần quyền đặc biệt; không ép chúng vào namespace Restricted nếu chưa có thiết kế ngoại lệ rõ ràng.
+Pod Security Standards define `Privileged`, `Baseline`, and `Restricted` levels. `Restricted` imposes stricter constraints than `Baseline`. Infrastructure workloads such as CNI, CSI, or node agents require elevated privileges; do not force them into Restricted namespaces without an explicit exception design.
 
-Việc áp dụng PSA cần kế hoạch migration và thử `warn`/`audit` trước khi chuyển `enforce` ở namespace hiện hữu, để không làm gián đoạn Deployment khi Pod mới bị từ chối.
+Rolling out PSA requires a migration plan and testing `warn`/`audit` before switching to `enforce` on existing namespaces, avoiding Deployment disruptions caused by rejected new Pods.
 
-## 9. Kyverno, Gatekeeper, OPA và ValidatingAdmissionPolicy
+## 9. Kyverno, Gatekeeper, OPA, and ValidatingAdmissionPolicy
 
-PSA kiểm tra nhóm quy tắc Pod Security Standards. Các chính sách nội bộ như "không dùng image `latest`", "phải có label owner" hoặc "cấm Service public nếu không có annotation được duyệt" thường cần cơ chế mở rộng.
+PSA checks the Pod Security Standards ruleset. Custom internal policies—such as "disallow `latest` image tag," "require owner label," or "block public Services without an approved annotation"—typically require extensible policy engines.
 
-| Cơ chế | Môi trường thực thi | Điểm cần lưu ý |
+| Mechanism | Execution Environment | Key Considerations |
 | --- | --- | --- |
-| **OPA/Conftest** | CLI/CI kiểm tra input YAML/JSON | Chỉ kiểm tra những rule đã định nghĩa và dữ liệu đầu vào được cấp |
-| **Kyverno CLI + Kyverno admission** | CI và cluster theo phiên bản hỗ trợ | Policy format và behavior phụ thuộc version; dùng test chính sách |
-| **OPA Gatekeeper** | Admission/audit với ConstraintTemplate/Constraint | Cần CRD/controller và policy được quản trị |
-| **ValidatingAdmissionPolicy** | Kubernetes API với biểu thức CEL khi cluster hỗ trợ | Chỉ đáp ứng khả năng validation được API hỗ trợ; cần binding/params phù hợp |
-| **Custom admission webhook** | Dịch vụ được API Server gọi | Phải vận hành TLS, timeout, availability, `failurePolicy` |
+| **OPA/Conftest** | CLI/CI checking YAML/JSON input | Only evaluates defined rules against provided input data |
+| **Kyverno CLI + Kyverno admission** | CI and cluster depending on supported version | Policy format and behavior depend on version; write policy tests |
+| **OPA Gatekeeper** | Admission/audit via ConstraintTemplate/Constraint | Requires CRDs/controllers and governed policies |
+| **ValidatingAdmissionPolicy** | Kubernetes API with CEL expressions when supported by cluster | Limited to API-supported validation capabilities; needs proper bindings/params |
+| **Custom admission webhook** | Service called by the API Server | Must operate TLS, timeouts, availability, and `failurePolicy` |
 
-**Không có mặc định rằng cluster đã cài Kyverno/Gatekeeper.** Kiểm tra addon/operator thực tế trước khi áp chính sách kiểu đó. Với webhook, `failurePolicy: Fail` giúp chặn request khi webhook không thể kiểm tra nhưng có thể ảnh hưởng availability; `Ignore` tăng khả năng qua lỗi nhưng có nguy cơ bỏ kiểm soát. Quyết định này cần được đánh giá theo mức độ rủi ro và SLO.
+**Do not assume Kyverno or Gatekeeper is pre-installed in a cluster.** Inspect actual addons/operators before applying such policies. For webhooks, `failurePolicy: Fail` blocks requests when the webhook cannot evaluate them, which may impact availability; `Ignore` improves availability on errors at the risk of bypassing controls. Weigh this trade-off against risk level and SLOs.
 
-### 9.1. Ví dụ một quy tắc kiểm tra ở mức khái niệm
+### 9.1. Conceptual Example of a Validation Rule
 
-Chính sách "Deployment phải có requests/limits" có thể được mô tả:
+A policy requiring "Deployments must define requests/limits" can be described as:
 
 ```text
 INPUT: resource (Deployment, StatefulSet, DaemonSet, Job ...)
 FOR EACH app container:
   REQUIRE resources.requests.cpu, resources.requests.memory
   REQUIRE resources.limits.cpu, resources.limits.memory
-  CHECK requests <= limits khi cùng tài nguyên có thể so sánh
-  REPORT path tới container vi phạm
+  CHECK requests <= limits when the same resource is comparable
+  REPORT path to violating container
 EXEMPTIONS:
-  chỉ workload được phê duyệt, có lý do và thời hạn
+  approved workloads only, with justification and expiration
 ```
 
-Đây là **pseudocode policy**, không phải Rego/CEL/YAML có thể áp trực tiếp. Khi triển khai thật, phải xét init containers, pod overhead, sidecar, LimitRange defaults, ephemeral storage, extended resources và policy đặc thù theo workload.
+This is **policy pseudocode**, not Rego/CEL/YAML ready for direct deployment. Real implementations must account for init containers, pod overhead, sidecars, LimitRange defaults, ephemeral storage, extended resources, and workload-specific policies.
 
-**Mục tiêu:** rule phải có **test cases** ít nhất: đối tượng hợp lệ, thiếu request, sai kiểu, ngoại lệ hợp lệ và resource không thuộc scope. Một policy viết sai có thể từ chối toàn bộ deployment hoặc cho qua mọi vi phạm.
+**Goal:** rules must have **test cases** covering at least: valid objects, missing requests, wrong types, valid exceptions, and out-of-scope resources. A buggy policy can reject all deployments or let every violation pass.
 
-## 10. Kiểm tra bảo mật Secret và RBAC trước khi apply
+## 10. Validating Secret and RBAC Security Before Apply
 
-### 10.1. Secret trong manifest
+### 10.1. Secrets in Manifests
 
-Không đưa literal password, access token, private key hoặc credential vào repository như text thuần. **Kubernetes Secret không tự mã hóa chỉ vì field `data` dùng Base64**; dữ liệu được mã hóa ở nơi lưu trữ hay không còn phụ thuộc cấu hình cluster và hạ tầng.
+Never store literal passwords, access tokens, private keys, or credentials as plaintext in a repository. **Kubernetes Secrets are not automatically encrypted just because `data` uses Base64**; whether data is encrypted at rest depends on cluster and infrastructure configuration.
 
-Trong CI cần kiểm tra:
+In CI, inspect:
 
-- Các trường dễ lộ: `env.value`, command arguments, ConfigMap, annotation, Helm values, manifest render, log pipeline.
-- Secret chỉ được tham chiếu bằng tên/key khi phù hợp, hoặc dùng cơ chế external secret manager/sealed/encrypted secrets do tổ chức phê duyệt.
-- Quyền ServiceAccount đọc Secret có bị cấp quá rộng không?
-- Namespace và tên Secret có đúng môi trường không?
-- Không lưu artifact `rendered.yaml` chứa dữ liệu nhạy cảm ở kho lưu trữ không được phân quyền.
+- Common leak vectors: `env.value`, command arguments, ConfigMaps, annotations, Helm values, rendered manifests, pipeline logs.
+- Secrets referenced only by name/key where appropriate, or handled via an organization-approved external secret manager or sealed/encrypted secret workflow.
+- Whether ServiceAccount permissions to read Secrets are overly broad.
+- Whether Secret namespaces and names match the target environment.
+- Never store `rendered.yaml` artifacts containing sensitive data in unrestricted storage.
 
-Ví dụ tham chiếu Secret theo tên/key, **không có giá trị**:
+Example referencing a Secret by name/key, **without embedding values**:
 
 ```yaml
 env:
@@ -479,11 +479,11 @@ env:
         key: password
 ```
 
-Đoạn này là một phần của `containers[].env`, không phải manifest hoàn chỉnh. `dry-run=server` không đảm bảo Secret được cấp đúng key hoặc credential sẽ hợp lệ khi ứng dụng thực chạy; cần kiểm chứng trong staging có Secret test.
+This snippet belongs inside `containers[].env` and is not a complete manifest. `dry-run=server` does not ensure the Secret has the right key or that the credential will be valid at runtime; verify in staging with a test Secret.
 
-### 10.2. Kiểm tra Role/RoleBinding trước khi cấp quyền
+### 10.2. Validating Role/RoleBinding Before Granting Permissions
 
-Ví dụ một Role đọc Pod trong namespace:
+Example of a Pod-reading Role in a namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -511,9 +511,9 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Đây là ví dụ quyền tương đối hẹp nhưng yêu cầu ServiceAccount `checkout-reader` tồn tại. Nếu ứng dụng chỉ cần `get` một Pod cụ thể, có thể cần rule hẹp hơn và cân nhắc `resourceNames` trong ngữ cảnh thích hợp. `list/watch` có thể cho phép đọc thông tin nhiều Pod trong namespace; không cấp vì tiện khi ứng dụng không cần.
+This is a relatively narrow permission example, though it requires the `checkout-reader` ServiceAccount to exist. If the app only needs to `get` one specific Pod, a narrower rule using `resourceNames` may be appropriate. `list/watch` exposes metadata across many Pods in the namespace; do not grant it out of convenience when not needed.
 
-Kiểm tra authorization bằng quyền impersonation phù hợp:
+Check authorization using appropriate impersonation permissions:
 
 ```bash
 kubectl --context staging auth can-i list pods \
@@ -525,28 +525,28 @@ kubectl --context staging auth can-i delete secrets \
   -n shop-test
 ```
 
-Lệnh `auth can-i` với `--as` yêu cầu danh tính người chạy được phép impersonate; lỗi thiếu quyền impersonate **khác** câu trả lời `no` của ServiceAccount đích. Nó chỉ kiểm tra quyết định authorization, không chứng minh container thực tế đã sử dụng đúng ServiceAccount.
+`auth can-i` with `--as` requires the caller to be allowed to impersonate; an impersonation permission error **is different from** a `no` answer for the target ServiceAccount. It only evaluates authorization decisions and does not prove the running container actually uses that ServiceAccount.
 
-## 11. Kiểm tra phụ thuộc giữa các manifest
+## 11. Validating Cross-Manifest Dependencies
 
-Nhiều tài nguyên hợp lệ riêng lẻ nhưng kết hợp với nhau vẫn lỗi:
+Many resources are individually valid yet fail when combined:
 
-| Mối quan hệ | Kiểm tra cần làm | Dấu hiệu hậu apply nếu sai |
+| Relationship | Check Required | Post-Apply Symptom if Wrong |
 | --- | --- | --- |
-| Service selector ↔ Pod labels | `spec.selector` khớp labels của Pod template | Service không có endpoint Ready |
-| Deployment selector ↔ template labels | Selector là tập nhãn có thể chọn Pod template | API từ chối Deployment hoặc controller không quản lý đúng |
-| HPA ↔ scale target | `scaleTargetRef` đúng tên, kind, namespace | HPA không lấy được scale target |
-| Ingress/Gateway ↔ Service | Backend service/port tồn tại, TLS host/secret đúng | 404/503, TLS error |
-| Pod ↔ ConfigMap/Secret | Namespace, key, required/optional đúng | `CreateContainerConfigError` hoặc startup lỗi |
-| Pod ↔ PVC/StorageClass | claimName, accessMode, topology, storageClass phù hợp | `Pending`, `FailedMount` |
-| ServiceAccount ↔ RoleBinding | Subject và roleRef đúng namespace/loại | `Forbidden` khi gọi API |
-| NetworkPolicy ↔ labels | PodSelector/namespaceSelector đúng đích, ingress/egress | Timeout hoặc kết nối ngoài ý muốn |
-| CR ↔ CRD/operator | CRD version được served, controller đã cài | Resource không tạo/reconcile |
-| PDB ↔ workload selector | Chọn đúng Pod, đủ replica để evict | Drain bị chặn hoặc bảo vệ sai đối tượng |
+| Service selector ↔ Pod labels | `spec.selector` matches Pod template labels | Service has no Ready endpoints |
+| Deployment selector ↔ template labels | Selector matches Pod template labels | API rejects Deployment or controller fails to manage Pods properly |
+| HPA ↔ scale target | `scaleTargetRef` matches name, kind, namespace | HPA fails to find scale target |
+| Ingress/Gateway ↔ Service | Backend service/port exists, TLS host/secret matches | 404/503, TLS errors |
+| Pod ↔ ConfigMap/Secret | Namespace, key, required/optional settings are correct | `CreateContainerConfigError` or startup failure |
+| Pod ↔ PVC/StorageClass | claimName, accessMode, topology, storageClass match | `Pending`, `FailedMount` |
+| ServiceAccount ↔ RoleBinding | Subject and roleRef have right namespace/kind | `Forbidden` on API calls |
+| NetworkPolicy ↔ labels | podSelector/namespaceSelector targets right peers, ingress/egress | Timeouts or unintended connectivity |
+| CR ↔ CRD/operator | CRD version is served, controller is installed | Resource not created/reconciled |
+| PDB ↔ workload selector | Selects right Pods, enough replicas for eviction | Node drains blocked or wrong workload protected |
 
-Schema thường chỉ nhìn **một resource** trong bối cảnh request; nó không luôn kiểm tra đầy đủ các quan hệ chéo. Server dry-run cũng không thực hiện toàn bộ controller reconciliation, nên cần test kết hợp trên staging.
+Schemas typically inspect **a single resource** per request; they do not always validate cross-resource relationships. Server dry-run also does not execute full controller reconciliation, making integration testing in staging essential.
 
-### 11.1. Ví dụ Service selector sai vẫn hợp lệ API
+### 11.1. Example of an Invalid Service Selector Passing API Validation
 
 ```yaml
 apiVersion: v1
@@ -563,7 +563,7 @@ spec:
       targetPort: 8080
 ```
 
-Service này có thể vượt schema/admission dù Deployment thực mang label `app: checkout` hoặc `app.kubernetes.io/name: checkout`. Sau apply, Service có thể không chọn endpoint mong muốn. Cần kiểm tra:
+This Service can pass schema/admission even when the real Deployment uses `app: checkout` or `app.kubernetes.io/name: checkout`. After apply, the Service will not select the intended endpoints. Verify with:
 
 ```bash
 kubectl --context staging -n shop-test get service checkout -o yaml
@@ -572,43 +572,43 @@ kubectl --context staging -n shop-test get endpointslices \
   -l kubernetes.io/service-name=checkout -o wide
 ```
 
-Đây là ví dụ cho thấy cần bài test tích hợp **sau apply**. Không nên sửa Service selector trực tiếp ở production khi chưa xác nhận traffic và kế hoạch rollout.
+This illustrates why **post-apply** integration tests are necessary. Never edit a Service selector directly in production without verifying traffic and rollout plans.
 
-## 12. `kubectl diff`: nhìn trước thay đổi đối với live state
+## 12. `kubectl diff`: Previewing Changes Against Live State
 
-### 12.1. Vì sao cần diff?
+### 12.1. Why Is Diff Needed?
 
-Manifest mới hợp lệ nhưng có thể tạo thay đổi nguy hiểm như:
+A new manifest may be valid while introducing dangerous changes such as:
 
-- Giảm replicas từ 4 xuống 0 hoặc bỏ readiness probe.
-- Thay Service type từ `ClusterIP` sang `LoadBalancer`.
-- Đổi ServiceAccount hoặc cấp thêm quyền qua RoleBinding.
-- Thay image digest, PVC reference hoặc storage class.
-- Bỏ NetworkPolicy làm mở rộng khả năng kết nối.
-- Thay labels khiến Service selector không còn chọn Pod.
+- Scaling replicas down from 4 to 0 or removing a readiness probe.
+- Changing Service type from `ClusterIP` to `LoadBalancer`.
+- Changing ServiceAccount or granting additional permissions via RoleBinding.
+- Changing image digests, PVC references, or storage classes.
+- Removing a NetworkPolicy and widening network reachability.
+- Modifying labels so a Service selector stops matching Pods.
 
-Lệnh:
+Command:
 
 ```bash
 kubectl --context staging -n shop-test \
   diff -f rendered.yaml
 ```
 
-`kubectl diff` so sánh trạng thái hiện tại với kết quả mà apply dự kiến tạo ra bằng cơ chế dry-run/server-side logic tùy phiên bản. Output có thể bao gồm defaulted/mutated fields; cần phân biệt biến động thực với nhiễu do format/defaulting.
+`kubectl diff` compares live cluster state against the projected result of applying the manifest via dry-run/server-side logic depending on the version. Output may include defaulted/mutated fields; distinguish real changes from formatting or defaulting noise.
 
-### 12.2. Mã thoát và ý nghĩa với CI
+### 12.2. Exit Codes and Meaning for CI
 
-Thông thường:
+Typically:
 
-| Exit code | Ý nghĩa |
+| Exit Code | Meaning |
 | --- | --- |
-| `0` | Không có khác biệt |
-| `1` | Có khác biệt |
-| `>1` | Lỗi khi tính diff |
+| `0` | No differences |
+| `1` | Differences found |
+| `>1` | Error computing diff |
 
-**Có khác biệt không phải lệnh lỗi theo nghĩa pipeline phải từ chối**, vì mục đích của pull request chính là thay đổi cấu hình. CI nên lưu diff, yêu cầu review và chỉ chặn khi diff không thể tính hoặc chứa thay đổi bị policy từ chối.
+**Finding differences is not a pipeline failure**, since the very purpose of a pull request is to change configuration. CI should save the diff, require review, and only fail when diff cannot be computed or contains policy-rejected changes.
 
-Ví dụ shell minh họa:
+Illustrative shell snippet:
 
 ```bash
 set +e
@@ -626,20 +626,20 @@ else
 fi
 ```
 
-Đây là phần của script Bash, không phải cú pháp PowerShell. Output diff có thể chứa ConfigMap, Secret reference hoặc dữ liệu có tính nhạy cảm; kiểm soát nơi lưu CI artifacts và người xem. Không in trực tiếp Secret value để review.
+This is a Bash script snippet, not PowerShell syntax. Diff output may expose ConfigMaps, Secret references, or sensitive data; control where CI artifacts are stored and who can view them. Never print raw Secret values for review.
 
-### 12.3. Drift và field ownership
+### 12.3. Drift and Field Ownership
 
-Live state có thể khác Git do:
+Live state can diverge from Git because:
 
-- Controller thêm labels/annotations/status hoặc defaulting.
-- HPA chỉnh `spec.replicas` của Deployment.
-- Operator/MutatingWebhook thay field do hệ thống sở hữu.
-- Người vận hành chỉnh trực tiếp bằng `kubectl edit`, `patch` hoặc công cụ khác.
+- Controllers add labels/annotations/status or default fields.
+- HPA modifies `spec.replicas` on a Deployment.
+- Operators/MutatingWebhooks modify system-owned fields.
+- Operators make direct manual changes via `kubectl edit`, `patch`, or other tools.
 
-Với **client-side apply**, annotation `kubectl.kubernetes.io/last-applied-configuration` thường được dùng để tính bản vá ba chiều. Với **server-side apply (SSA)**, API Server theo dõi field ownership qua `metadata.managedFields`; hai manager cùng ghi một field có thể phát sinh conflict.
+With **client-side apply**, the `kubectl.kubernetes.io/last-applied-configuration` annotation is typically used to compute a three-way merge patch. With **server-side apply (SSA)**, the API Server tracks field ownership via `metadata.managedFields`; two managers writing the same field can trigger a conflict.
 
-Một lệnh tham khảo:
+Reference command:
 
 ```bash
 kubectl --context staging -n shop-test \
@@ -649,57 +649,57 @@ kubectl --context staging -n shop-test \
   -f rendered.yaml
 ```
 
-**Không tự thêm `--force-conflicts`** để ép quyền quản lý field khi chưa xem nguyên nhân và tác động. Có thể làm mất ý định của HPA hoặc controller khác. Trước thay đổi, xác định **ai là chủ sở hữu của từng trường** và cơ chế áp dụng chính thức của tổ chức.
+**Do not blindly add `--force-conflicts`** to override field ownership without investigating the cause and impact. Doing so can overwrite HPA or another controller's intent. Before changing anything, clarify **who owns each field** and your organization's official apply mechanism.
 
-## 13. Kiểm tra theo vòng đời môi trường và GitOps
+## 13. Validation Across Environment Lifecycles and GitOps
 
-### 13.1. Luồng chuẩn cho một thay đổi
+### 13.1. Standard Flow for a Change
 
 ```mermaid
 flowchart TD
-  PR["Pull request / change request"] --> SRC["Review nguồn + threat model"]
-  SRC --> RENDER["Render mỗi environment"]
+  PR["Pull request / change request"] --> SRC["Source review + threat model"]
+  SRC --> RENDER["Render per environment"]
   RENDER --> LINT["YAML lint + schema + policy"]
-  LINT --> DRY["Dry-run server tại cluster kiểm chứng"]
+  LINT --> DRY["Server dry-run in verification cluster"]
   DRY --> DIFF["Diff live state + review"]
-  DIFF --> TEST["Tích hợp trong staging<br/>rollout, Service, PVC, HPA"]
-  TEST --> APPROVE{"Quality & security gates đạt?"}
-  APPROVE -->|Không| FIX["Sửa manifest và chạy lại"]
+  DIFF --> TEST["Staging integration<br/>rollout, Service, PVC, HPA"]
+  TEST --> APPROVE{"Quality & security gates passed?"}
+  APPROVE -->|No| FIX["Fix manifest and rerun"]
   FIX --> RENDER
-  APPROVE -->|Có| PROD["Phê duyệt và triển khai có kiểm soát"]
-  PROD --> OBS["Verify trạng thái, Event, metrics, SLI"]
+  APPROVE -->|Yes| PROD["Approve and deploy with controls"]
+  PROD --> OBS["Verify status, Events, metrics, SLIs"]
 ```
 
-Với GitOps, controller có thể tự apply khi commit được merge. Bởi vậy **pre-merge gate** phải đủ mạnh để tránh đưa manifest sai vào nhánh mà GitOps đang theo dõi. Một số tổ chức dùng promotion theo branch/tag, môi trường staging trước production, manual approval hoặc progressive delivery; lựa chọn phụ thuộc rủi ro.
+With GitOps, controllers may apply automatically once commits merge. Therefore, **pre-merge gates** must be strong enough to keep invalid manifests out of branches watched by GitOps. Some organizations use branch/tag promotion, staging before production, manual approvals, or progressive delivery; the choice depends on risk.
 
-### 13.2. Tách quyền CI và triển khai
+### 13.2. Separating CI and Deployment Permissions
 
-Nên có vai trò khác nhau:
+Roles should be separated:
 
-| Vai trò | Quyền lý tưởng |
+| Role | Ideal Permissions |
 | --- | --- |
-| Lint/Schema CI | Chỉ đọc repo, schema hoặc discovery cần thiết |
-| Server dry-run CI | Quyền request/admission đủ để kiểm chứng trên môi trường kiểm thử, không sở hữu secret production |
-| Diff/Reviewer | Quyền đọc những resource trong phạm vi review, không có quyền sửa bừa |
-| Deployment controller | Quyền thay đúng resources/namespace được quản lý |
-| Security approver | Quyền phê duyệt policy exception, không nhất thiết là người deploy |
+| Lint/Schema CI | Read-only access to repo, schemas, or required discovery |
+| Server dry-run CI | Request/admission permissions sufficient for verification in test environments, no production secret access |
+| Diff/Reviewer | Read access to resources within review scope, no arbitrary write access |
+| Deployment controller | Write access scoped strictly to managed resources/namespaces |
+| Security approver | Authority to approve policy exceptions, not necessarily the deployer |
 
-Lưu ý Kubernetes RBAC không có một quyền "dry-run-only" phổ quát cho mọi resource/verb như một bảo đảm tự động. Request dry-run có thể cần quyền `create`/`patch`/`update` tương ứng; vì vậy không cấp quyền write vào production chỉ để chạy dry-run nếu không có lớp kiểm soát bổ sung. Ưu tiên staging/cluster kiểm chứng và cơ chế môi trường riêng.
+Note that Kubernetes RBAC has no universal "dry-run-only" permission across all resources/verbs as an automatic guarantee. Dry-run requests can require the corresponding `create`/`patch`/`update` permissions; therefore, do not grant write access to production solely to run dry-run without additional safeguards. Prefer staging/verification clusters and isolated environment mechanisms.
 
-### 13.3. Tránh thay đổi ngoài quy trình
+### 13.3. Avoiding Out-of-Band Changes
 
-Không đặt lệnh `kubectl apply` thật trong job chỉ có nhiệm vụ lint/dry-run. Không cho pipeline nhận cluster context từ biến tùy ý chưa kiểm soát; kiểm tra explicit context, namespace, commit và artifact. Giới hạn quyền GitHub/GitLab runner, CI secrets và log retention theo chính sách an ninh.
+Never put an actual `kubectl apply` inside a job intended only for lint/dry-run. Do not let pipelines accept arbitrary unchecked cluster contexts from variables; verify explicit context, namespace, commit, and artifacts. Restrict GitHub/GitLab runner permissions, CI secrets, and log retention per security policy.
 
-Nếu có thao tác khẩn cấp ngoài GitOps, cần ghi nhận quyết định, đưa thay đổi trở lại Git và xử lý drift để controller không tự đảo ngược thao tác vào thời điểm không mong muốn.
+If an emergency change occurs outside GitOps, record the decision, bring the change back into Git, and resolve drift so the controller does not revert the fix at an unexpected moment.
 
-## 14. Ví dụ bộ lệnh preflight có kiểm soát
+## 14. Controlled Preflight Command Set Example
 
-Ví dụ giả định:
+Assumed setup:
 
-- Source là Kustomize overlay `environments/staging`.
-- Namespace `shop-test` đã tồn tại trong cluster staging.
-- Máy chạy có `kubectl`, `yamllint` và kubeconfig đúng quyền.
-- File đầu ra `rendered.yaml` chỉ chứa manifest kiểm thử, không chứa Secret value.
+- Source is Kustomize overlay `environments/staging`.
+- Namespace `shop-test` already exists in the staging cluster.
+- The runner has `kubectl`, `yamllint`, and properly scoped kubeconfig.
+- Output file `rendered.yaml` contains only test manifests, no Secret values.
 
 ```bash
 #!/usr/bin/env bash
@@ -709,20 +709,20 @@ CONTEXT="staging"
 NAMESPACE="shop-test"
 OUTPUT="rendered.yaml"
 
-# 1. Render đúng overlay.
+# 1. Render the target overlay.
 kubectl kustomize environments/staging > "$OUTPUT"
 
-# 2. YAML lint; công cụ cần được cài từ trước.
+# 2. YAML lint; the tool must be pre-installed.
 yamllint "$OUTPUT"
 
-# 3. Chỉ ra server đang được dùng.
+# 3. Display the API server being targeted.
 kubectl --context "$CONTEXT" get --raw='/version'
 
-# 4. Kiểm tra với API Server, không lưu object.
+# 4. Validate against the API Server without persisting objects.
 kubectl --context "$CONTEXT" -n "$NAMESPACE" \
   apply --dry-run=server --validate=strict -f "$OUTPUT"
 
-# 5. Đọc thay đổi dự kiến. Diff có thể trả 1 nếu có thay đổi.
+# 5. Inspect projected changes. Diff returns 1 when differences exist.
 set +e
 kubectl --context "$CONTEXT" -n "$NAMESPACE" diff -f "$OUTPUT"
 DIFF_RC=$?
@@ -732,33 +732,33 @@ if [ "$DIFF_RC" -gt 1 ]; then
   exit "$DIFF_RC"
 fi
 
-# 6. Không thực hiện apply trong job preflight.
+# 6. Do not perform apply inside the preflight job.
 echo "Preflight checks completed; manual/policy review still required."
 ```
 
-**Điểm quan trọng khi dùng mẫu:**
+**Key points when using this pattern:**
 
-- `yamllint` và các công cụ ngoài Kubernetes cần có version/config được ghim, tránh kết quả khác nhau giữa runner.
-- `kubectl kustomize` trên đúng overlay nhưng nếu nguồn có Secret thuần, file `rendered.yaml` cũng chứa nó; artifact này phải được quản lý an toàn hoặc dùng công cụ không lộ giá trị.
-- `--dry-run=server` **không** chứng minh policy offline đã chạy; nếu tổ chức có OPA/Kyverno policy CLI, phải chèn bước kiểm tra policy tương ứng trước server request.
-- Sự thay đổi của namespace trong YAML có thể vượt namespace mặc định trên lệnh CLI; nên quét tất cả object đã render và từ chối tài nguyên nằm ngoài allowlist.
-- Lệnh `diff` exit 1 khi có thay đổi là điều bình thường; kết quả phải được review thay vì tự động coi luôn đạt.
-- CI có thể tạo nhiều tài liệu CRD+CR cùng lúc; API Server dry-run một CR sẽ thất bại nếu CRD của nó chưa được cài ở cluster kiểm chứng. Cần chuẩn bị dependency/đổi thứ tự test ở môi trường test.
+- Pin versions and configs of `yamllint` and external tools to avoid inconsistent results across runners.
+- `kubectl kustomize` targets the overlay, yet if the source contains plaintext Secrets, `rendered.yaml` will also contain them; manage artifacts securely or use tools that avoid exposing values.
+- `--dry-run=server` **does not** prove offline policies ran; if your organization uses OPA/Kyverno policy CLIs, insert those policy checks before server requests.
+- Namespace overrides in YAML can bypass the CLI default namespace flag; scan all rendered objects and reject resources outside an allowlist.
+- `diff` exiting 1 when changes exist is normal; results must be reviewed rather than automatically treated as passed.
+- CI may bundle CRD+CR documents together; API Server dry-run of a CR will fail if its CRD is not yet installed in the verification cluster. Prepare dependencies or order tests appropriately in test environments.
 
-### 14.1. Thêm schema kiểm tra offline nếu cần
+### 14.1. Adding Offline Schema Validation if Needed
 
-Công cụ ngoài Kubernetes như `kubeconform` có thể kiểm tra YAML theo JSON Schema trong CI mà không cần quyền truy cập cluster:
+External tools like `kubeconform` can validate YAML against JSON Schemas in CI without cluster access:
 
 ```bash
-# Công cụ tùy chọn, cần cài và ghim version/schema nguồn đúng đích.
+# Optional tool; install and pin version/schema source matching the target.
 kubeconform -strict -summary rendered.yaml
 ```
 
-**Giới hạn:** Kubeconform cần schema phù hợp Kubernetes version. CRD tùy biến có thể cần schema bổ sung; resource chưa có schema không nên tự động coi là đạt. Offline schema validation không thay thế API Server admission, webhook, RBAC hoặc trạng thái các resource phụ thuộc.
+**Limitations:** Kubeconform needs schemas matching your Kubernetes version. Custom CRDs may require additional schemas; resources lacking schemas should not automatically pass. Offline schema validation does not replace API Server admission, webhooks, RBAC, or dependent resource states.
 
-## 15. Phân tích các lỗi thường gặp qua từng tầng
+## 15. Analyzing Common Errors Across Layers
 
-### 15.1. Tình huống A — YAML có duplicate key
+### 15.1. Scenario A — YAML with Duplicate Keys
 
 ```yaml
 apiVersion: v1
@@ -770,9 +770,9 @@ data:
   MODE: debug
 ```
 
-Hai `MODE` cùng cấp là mơ hồ; một số parser có thể giữ một giá trị, parser khác báo lỗi. **Cần rule duplicate keys** và tránh đưa tệp này tới API dù có parser đọc được. Đây là lỗi cấp YAML/lint trước khi xét Kubernetes.
+Two `MODE` keys at the same level are ambiguous; some parsers keep one value while others fail. **Enforce a duplicate-keys rule** and prevent such files from reaching the API even if a parser accepts them. This is a YAML/lint-level error before Kubernetes is even involved.
 
-### 15.2. Tình huống B — Field không có trong schema
+### 15.2. Scenario B — Field Not in Schema
 
 ```yaml
 apiVersion: v1
@@ -786,11 +786,11 @@ spec:
       port: 8080
 ```
 
-Field `containers[].port` không đúng API schema; phải dùng `ports: [{containerPort: 8080}]` nếu cần khai báo container port. Lint YAML có thể PASS; strict schema/server validation nên báo field không hợp lệ.
+`containers[].port` is not valid in the API schema; use `ports: [{containerPort: 8080}]` when declaring container ports. YAML lint can PASS; strict schema/server validation will report the invalid field.
 
-**Lưu ý:** Kubernetes Service có thể nhắm tới numeric `targetPort` dù container không khai báo `containerPort`; khai báo port không tự mở socket. App phải thật sự listen đúng port.
+**Note:** A Kubernetes Service can target a numeric `targetPort` even if the container does not declare `containerPort`; declaring a port does not open a socket. The app must actually listen on that port.
 
-### 15.3. Tình huống C — Schema hợp lệ nhưng policy từ chối
+### 15.3. Scenario C — Valid Schema Rejected by Policy
 
 ```yaml
 apiVersion: v1
@@ -806,60 +806,60 @@ spec:
         privileged: true
 ```
 
-Trong namespace bật PSA Restricted, request Pod này không đạt chính sách. Điều đó không phải lỗi syntax; nó là **vi phạm policy**, và việc tắt enforce để chạy Pod cần quy trình đánh giá ngoại lệ cụ thể.
+In a namespace with PSA Restricted enabled, this Pod request fails policy. That is not a syntax error; it is a **policy violation**, and disabling enforcement to run the Pod requires a formal exception review process.
 
-### 15.4. Tình huống D — Server dry-run PASS nhưng Service không có endpoint
+### 15.4. Scenario D — Server Dry-Run Passes, Yet Service Has No Endpoints
 
-Deployment/Pod template dùng label `app: checkout`, Service selector lại là `app: orders`. Cả hai resource đều có thể được API chấp nhận nhưng Service không chọn Pod. Sau apply trong staging cần kiểm tra EndpointSlice và thử HTTP request.
+Deployment/Pod template uses `app: checkout`, while Service selector uses `app: orders`. Both resources can be accepted by the API, yet the Service selects no Pods. After applying in staging, inspect EndpointSlice and run an HTTP test.
 
-### 15.5. Tình huống E — Diff hiển thị HPA-owned replicas
+### 15.5. Scenario E — Diff Shows HPA-Owned Replicas
 
-Git muốn set `replicas: 3`, trong khi HPA đã scale live lên 7. Nếu GitOps apply liên tục và cùng quản lý field `replicas`, có thể xảy ra fight hoặc drift. Cần thống nhất ai quản lý `spec.replicas`, xem SSA `managedFields` và chiến lược áp dụng tương thích HPA, không ép `--force-conflicts` để vượt qua conflict không rõ nguyên nhân.
+Git sets `replicas: 3`, while HPA has scaled live replicas to 7. If GitOps continuously applies and also owns the `replicas` field, fighting or drift can occur. Agree on who manages `spec.replicas`, inspect SSA `managedFields`, and adopt an HPA-compatible apply strategy rather than forcing `--force-conflicts` without understanding the root cause.
 
-### 15.6. Tình huống F — HPA hợp lệ nhưng metric không sẵn sàng
+### 15.6. Scenario F — Valid HPA Without Ready Metrics
 
-HPA v2 có `scaleTargetRef` đúng và vượt schema, nhưng metrics adapter không cung cấp dữ liệu. Sau apply HPA có thể không đạt điều kiện scaling. Cần kiểm tra `kubectl describe hpa`, Metrics API, RBAC và metric target thay vì kết luận validator đã bảo đảm autoscaling.
+An HPA v2 has a valid `scaleTargetRef` and passes schema checks, yet the metrics adapter provides no data. Post-apply, the HPA may fail to reach scaling conditions. Check `kubectl describe hpa`, Metrics API, RBAC, and metric targets instead of assuming the validator proved autoscaling works.
 
-## 16. Checklist review trước khi áp dụng production
+## 16. Pre-Production Review Checklist
 
-| Câu hỏi | Kết quả mong đợi |
+| Question | Expected Outcome |
 | --- | --- |
-| Đã render đúng overlay/chart và commit? | Artifact render có thể truy nguyên, không còn placeholder |
-| YAML lint và duplicate keys đã kiểm tra? | Không có lỗi cấu trúc/kiểu mơ hồ |
-| `apiVersion`/`kind` có được cluster đích hỗ trợ? | Discovery/schema/version check |
-| Schema strict và server-side dry-run đã qua? | Kết quả thực tế theo cluster test, lỗi được giải quyết |
-| Dependency CRD/webhook đã sẵn sàng? | Operator và policy versions tương thích |
-| Admission/PSA/policy-as-code đã xét? | Không vi phạm hoặc có ngoại lệ được phê duyệt |
-| Image có nguồn tin cậy và version truy nguyên? | Registry/digest/scan/signature theo chính sách |
-| Pod có quyền tối thiểu? | SecurityContext, RBAC, ServiceAccount được review |
-| Secret có bị đưa vào Git hoặc CI artifacts? | Không lộ credential; tham chiếu/secret manager phù hợp |
-| Requests/limits, probes và PDB hợp lý? | Phù hợp profile workload và SLO |
-| Service/Ingress/NetworkPolicy đúng scope? | Không mở public ngoài ý muốn; selector/port hợp lệ |
-| Storage/PVC/backup được kiểm soát? | Không thay volume, quyền hoặc storage class gây mất dữ liệu |
-| HPA, operator và field ownership tương thích? | Không tranh chấp với controller đang điều hòa |
-| Diff live state đã được review? | Thay đổi về image/replicas/RBAC/Service/volume được hiểu rõ |
-| Người review và controller có quyền phù hợp? | Không mặc định `cluster-admin`; approval recorded |
-| Có staging integration test và kế hoạch rollback? | Workload Ready, request và dữ liệu kiểm chứng được |
-| Có kế hoạch giám sát sau apply? | SLI, Events, rollout, logs, metrics và alert |
+| Rendered the right overlay/chart and commit? | Traceable render artifact, no leftover placeholders |
+| YAML lint and duplicate keys checked? | No structural errors or ambiguous types |
+| Are `apiVersion`/`kind` supported by target cluster? | Verified via discovery/schema/version checks |
+| Did strict schema and server-side dry-run pass? | Actual test-cluster pass with errors resolved |
+| Are CRD/webhook dependencies ready? | Operator and policy versions compatible |
+| Admission/PSA/policy-as-code evaluated? | No violations or approved exceptions documented |
+| Is image from a trusted source with traceable version? | Registry/digest/scan/signature compliant with policy |
+| Does the Pod run with least privilege? | SecurityContext, RBAC, ServiceAccount reviewed |
+| Are Secrets kept out of Git and CI artifacts? | No leaked credentials; proper references/secret manager |
+| Are requests/limits, probes, and PDBs sensible? | Match workload profile and SLO |
+| Are Service/Ingress/NetworkPolicy properly scoped? | No unintended public exposure; valid selectors/ports |
+| Are Storage/PVC/backups controlled? | No volume, permission, or storage class changes causing data loss |
+| Are HPA, operators, and field ownership compatible? | No conflicts with reconciling controllers |
+| Has live state diff been reviewed? | Changes to image/replicas/RBAC/Service/volumes clearly understood |
+| Do reviewers and controllers have proper permissions? | No default `cluster-admin`; approvals recorded |
+| Are staging integration tests and rollback plans ready? | Workload Ready, requests and data verified |
+| Is post-apply monitoring planned? | SLIs, Events, rollout, logs, metrics, and alerts |
 
-## 17. Thực hành trong môi trường kiểm chứng
+## 17. Practice in a Verification Environment
 
-**Mục tiêu:** Nhận ra từng cấp lỗi mà không làm thay đổi production. Dùng namespace lab có PSA phù hợp, công cụ đã cài và quyền chỉ đọc/kiểm chứng; chỉ `apply` thật với resource giả trong staging sau khi được phép.
+**Goal:** Identify each error layer without affecting production. Use a lab namespace with suitable PSA, installed tools, and read-only/verification permissions; only run actual `apply` with dummy resources in staging once permitted.
 
-**Bài 1 — YAML:** Tạo file thử với duplicate key như `MODE` hoặc sai indentation. Chạy linter, ghi lỗi và sửa. Không dùng file chứa credential thật.
+**Exercise 1 — YAML:** Create a test file with a duplicate key like `MODE` or broken indentation. Run the linter, record the error, and fix it. Do not use files with real credentials.
 
-**Bài 2 — Schema:** Đổi `containerPort` thành `port` trong Pod test, chạy `--dry-run=server --validate=strict` và so sánh với lint YAML. Sửa field đúng rồi chạy lại.
+**Exercise 2 — Schema:** Change `containerPort` to `port` in a test Pod, run `--dry-run=server --validate=strict`, and compare with YAML lint. Fix the field and rerun.
 
-**Bài 3 — Policy:** Trong namespace staging bật PSA Restricted, dùng Pod test có `privileged: true`. Quan sát sự khác biệt giữa lỗi schema và admission policy. Sửa Pod theo Restricted (hoặc xử lý ngoại lệ chính thức) thay vì tắt policy tùy tiện.
+**Exercise 3 — Policy:** In a staging namespace with PSA Restricted enabled, test a Pod with `privileged: true`. Observe the difference between schema errors and admission policy rejections. Fix the Pod for Restricted (or process a formal exception) instead of arbitrarily disabling the policy.
 
-**Bài 4 — Diff:** Thay image tag test hoặc replicas trong Deployment mẫu và chạy `kubectl diff`. Đọc chính xác trường bị thay, phân biệt thay đổi mong muốn và defaulting/managed fields.
+**Exercise 4 — Diff:** Change a test image tag or replicas in a sample Deployment and run `kubectl diff`. Read the exact modified fields, distinguishing intended changes from defaulting and managed fields.
 
-**Bài 5 — Chạy thật trong staging:** Với manifest đã PASS, áp dụng ở namespace lab được cấp phép, theo dõi rollout, Events, readiness, Service EndpointSlice và HTTP test. Sau đó cleanup theo runbook; không xóa PVC hoặc dữ liệu dùng chung.
+**Exercise 5 — Real run in staging:** With a PASSing manifest, apply in an authorized lab namespace, monitor rollout, Events, readiness, Service EndpointSlice, and HTTP tests. Clean up afterward per runbook; never delete shared PVCs or data.
 
-**Tiêu chí đạt:** Phân loại đúng một lỗi cú pháp, một lỗi schema, một lỗi policy và một lỗi tích hợp chỉ xuất hiện sau apply. Ghi được evidence, cách sửa, giới hạn từng phương pháp kiểm tra và lý do không thể chỉ dựa vào `kubectl apply` trả mã 0.
+**Success criteria:** Correctly classify one syntax error, one schema error, one policy violation, and one integration error that appears only after apply. Document evidence, fixes, limits of each validation method, and why `kubectl apply` returning exit code 0 cannot be relied upon alone.
 
-## 18. Tổng kết
+## 18. Summary
 
-Quản lý manifest Kubernetes an toàn đòi hỏi kiểm tra **từ nguồn khai báo đến trạng thái chạy thực tế**. YAML lint ngăn lỗi cấu trúc; schema và API discovery kiểm tra cấu trúc đối tượng theo version; policy bảo đảm các yêu cầu bảo mật/vận hành; server-side dry-run kiểm tra với API Server và admission của môi trường đích; diff, review và kiểm chứng sau apply bảo vệ khỏi thay đổi ngoài dự kiến và lỗi vận hành không thể phát hiện ở bước tĩnh.
+Safe Kubernetes manifest management requires validation **from declarative source to live runtime state**. YAML lint catches structural issues; schema and API discovery verify object structure against the target version; policies enforce security and operational requirements; server-side dry-run tests against the target API Server and admission; diff, review, and post-apply verification protect against unintended changes and runtime failures invisible to static checks.
 
-Quy trình lý tưởng là **render → lint → schema → policy → server dry-run → diff/review → apply có kiểm soát → verify**. Mỗi bước có phạm vi và giới hạn riêng. Khi hiểu rõ những ranh giới đó, đội DevOps có thể triển khai và cập nhật Pod, Deployment, Service, PVC, RBAC và HPA theo desired state với khả năng truy vết, hạn chế rủi ro và xử lý sự cố nhanh hơn.
+The ideal pipeline is **render → lint → schema → policy → server dry-run → diff/review → controlled apply → verify**. Each step has its own scope and limitations. By understanding those boundaries, DevOps teams can deploy and update Pods, Deployments, Services, PVCs, RBAC, and HPAs toward desired state with traceability, reduced risk, and faster incident recovery.

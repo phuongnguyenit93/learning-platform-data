@@ -1,58 +1,58 @@
-# Tách cấu hình dùng chung khỏi khác biệt theo môi trường
+# Separating Shared Configuration from Environment-Specific Differences
 
-Trong quản trị hạ tầng bằng Ansible, cùng một playbook có thể được dùng để cấu hình máy chủ ở **development**, **staging** và **production**. Những môi trường này thường cần cùng một quy trình triển khai: tạo thư mục cấu hình, render template Jinja2, bảo đảm quyền truy cập và quản lý dịch vụ. Tuy nhiên, địa chỉ máy chủ, cổng, endpoint, mức log, số lượng instance và bí mật của từng môi trường lại khác nhau.
+In infrastructure management with Ansible, the same playbook can be used to configure servers in **development**, **staging**, and **production**. These environments typically require the same deployment workflow: creating configuration directories, rendering Jinja2 templates, ensuring access permissions, and managing services. However, host addresses, ports, endpoints, log levels, instance counts, and secrets differ per environment.
 
-Nếu sao chép cả playbook cho từng môi trường, mỗi bản sửa lỗi phải được áp dụng ở nhiều nơi. Nếu hardcode cấu hình production vào role, bản thử nghiệm có thể vô tình chạm tới tài nguyên thật. Cách tổ chức bền vững hơn là **giữ logic tự động hóa và giá trị mặc định dùng chung ở một nơi, đặt dữ liệu đặc thù trong inventory và các tệp biến tương ứng với từng môi trường**.
+If you duplicate the entire playbook for each environment, every bug fix must be applied in multiple places. If you hardcode production configuration into a role, test runs might accidentally touch real resources. A more sustainable organization is to **keep shared automation logic and defaults in one place, and place environment-specific data in the inventory and variable files corresponding to each environment**.
 
-Bài học thuộc chương **Quản lý môi trường** của module Ansible, gắn với inventory, playbook, roles, biến Jinja2, Vault và quy trình kiểm tra thay đổi trước khi áp dụng trên nhiều máy.
+This lesson belongs to the **Environment Management** chapter of the Ansible module, connecting inventories, playbooks, roles, Jinja2 variables, Vault, and pre-deployment change verification before applying changes across multiple hosts.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **logic dùng chung**, **giá trị mặc định** và **giá trị đặc thù** của môi trường.
-- Thiết kế inventory riêng cho development, staging và production mà vẫn dùng chung một playbook/role.
-- Đặt biến ở `defaults/main.yml`, `group_vars`, `host_vars` hoặc file biến dùng chung đúng mục đích.
-- Hiểu mức ưu tiên biến và tránh cấu hình bị ghi đè ngoài ý muốn.
-- Bảo vệ bí mật theo môi trường bằng Ansible Vault và triển khai an toàn với `--check`, `--diff`, `--limit`.
+- Distinguish **shared logic**, **default values**, and **environment-specific values**.
+- Design separate inventories for development, staging, and production while still sharing a single playbook/role.
+- Place variables in `defaults/main.yml`, `group_vars`, `host_vars`, or shared variable files according to their purpose.
+- Understand variable precedence and prevent unintended configuration overrides.
+- Protect environment-specific secrets with Ansible Vault and deploy safely using `--check`, `--diff`, and `--limit`.
 
-## 1. Ba lớp cần tách biệt
+## 1. Three Layers to Separate
 
-Mô hình đơn giản nhất có ba lớp:
+The simplest model has three layers:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ | Vị trí nên đặt |
+| Layer | Question to Answer | Examples | Where to Place |
 | --- | --- | --- | --- |
-| **Logic dùng chung** | Cần thực hiện những bước gì? | Tạo thư mục, render cấu hình, kiểm tra đầu vào, quản lý service | `roles/`, `playbooks/`, `templates/` |
-| **Giá trị mặc định** | Nếu môi trường không quy định khác, chọn gì? | Cổng `8080`, bật metrics, mức log `info` | `roles/<role>/defaults/main.yml` |
-| **Khác biệt theo môi trường** | Dev, staging, prod khác nhau ở đâu? | Endpoint, mức log, cổng, tính năng thử nghiệm | `inventories/<env>/group_vars/`, `host_vars/` |
+| **Shared logic** | What steps need to be performed? | Create directories, render configs, validate inputs, manage services | `roles/`, `playbooks/`, `templates/` |
+| **Default values** | If an environment does not specify otherwise, what should be chosen? | Port `8080`, enable metrics, log level `info` | `roles/<role>/defaults/main.yml` |
+| **Environment differences** | How do dev, staging, and prod differ? | Endpoints, log levels, ports, experimental features | `inventories/<env>/group_vars/`, `host_vars/` |
 
-Với dữ liệu bí mật, bổ sung một lớp **bí mật được quản lý riêng** như file được mã hóa bằng Ansible Vault hoặc hệ thống quản lý secret được cho phép. Không đưa mật khẩu và token dạng rõ vào các tệp biến thông thường.
+For secret data, add a **separately managed secrets** layer such as files encrypted with Ansible Vault or an authorized secret management system. Never place plaintext passwords and tokens in regular variable files.
 
 ```mermaid
 flowchart TD
-    P["Một playbook triển khai"] --> R["Role dùng chung"]
-    R --> D["defaults: giá trị chuẩn"]
-    E{"Chọn inventory"} --> V["development: biến dev"]
-    E --> S["staging: biến staging"]
-    E --> X["production: biến prod"]
-    D --> T["Cấu hình hiệu lực trên từng host"]
+    P["One deployment playbook"] --> R["Shared role"]
+    R --> D["defaults: standard values"]
+    E{"Select inventory"} --> V["development: dev variables"]
+    E --> S["staging: staging variables"]
+    E --> X["production: prod variables"]
+    D --> T["Effective configuration per host"]
     V --> T
     S --> T
     X --> T
-    T --> F["Tác vụ Ansible + template Jinja2"]
+    T --> F["Ansible tasks + Jinja2 templates"]
 ```
 
-Sơ đồ nói về **nguồn dữ liệu hợp thành cấu hình**, không có nghĩa Ansible tự động cộng mọi dictionary thành một: việc thay thế hay hợp nhất phụ thuộc cách khai báo biến và bộ lọc được sử dụng.
+This diagram illustrates **data sources composing configuration**; it does not mean Ansible automatically deep-merges every dictionary: whether values replace or merge depends on how variables are declared and which filters are used.
 
-### Nguyên tắc thiết kế
+### Design Principles
 
-1. Giữ **một định nghĩa duy nhất** cho cùng một thao tác cấu hình.
-2. Chỉ khai báo **phần thay đổi thực sự** trong inventory của môi trường.
-3. Giá trị bắt buộc của môi trường phải được kiểm tra sớm, không ngầm mặc định sang production.
-4. Tên biến nên có phạm vi rõ ràng, ví dụ `webapp_port`, `webapp_public_url` thay vì `port` hoặc `url`.
-5. Có lệnh kiểm chứng inventory và bản thay đổi dự kiến trước mỗi lần chạy thật.
+1. Keep a **single source of truth** for the same configuration operation.
+2. Declare only **what actually changes** inside an environment's inventory.
+3. Required environment-specific values must be validated early, never silently defaulting to production.
+4. Variable names should be clearly scoped, e.g., `webapp_port` and `webapp_public_url` instead of `port` or `url`.
+5. Run commands that verify the inventory and preview expected changes before every live execution.
 
-## 2. Cấu trúc dự án minh họa
+## 2. Illustrative Project Structure
 
-Giả sử tổ chức vận hành ứng dụng `example-webapp` trên ba nhóm máy riêng biệt. Ta sử dụng cùng role `webapp` và cùng playbook `deploy.yml`. Chỉ inventory và nhóm biến của môi trường thay đổi.
+Suppose an organization operates the `example-webapp` application across three separate machine groups. We use the same `webapp` role and the same `deploy.yml` playbook. Only the inventory and environment variable groups change.
 
 ```text
 ansible-project/
@@ -85,7 +85,7 @@ ansible-project/
                 └── vars.yml
 ```
 
-Tại gốc dự án, `ansible.cfg` chỉ cấu hình đường dẫn role. Chúng ta **không đặt inventory production làm mặc định**; mỗi lệnh chạy phải nêu rõ inventory đích.
+At the project root, `ansible.cfg` only configures the roles path. We **do not set the production inventory as default**; every command execution must explicitly specify its target inventory.
 
 **`ansible.cfg`**
 
@@ -94,13 +94,13 @@ Tại gốc dự án, `ansible.cfg` chỉ cấu hình đường dẫn role. Chú
 roles_path = ./roles
 ```
 
-Chạy lệnh Ansible từ thư mục `ansible-project/` để công cụ tìm đúng `ansible.cfg` và đường dẫn liên quan. Với cấu hình Ansible ở nơi khác hoặc biến môi trường `ANSIBLE_CONFIG`, cần xác nhận tệp cấu hình thực tế đang được dùng.
+Run Ansible commands from the `ansible-project/` directory so the tool finds the right `ansible.cfg` and relative paths. If Ansible configuration exists elsewhere or via the `ANSIBLE_CONFIG` environment variable, verify which configuration file is actually in use.
 
-> Địa chỉ IP và hostname bên dưới là **dữ liệu minh họa** thuộc dải dành cho tài liệu. Bạn phải thay bằng inventory của môi trường lab hoặc hạ tầng được phép quản lý trước khi kết nối.
+> The IP addresses and hostnames below are **illustrative data** from documentation ranges. You must replace them with an inventory for your lab or authorized infrastructure before connecting.
 
-## 3. Tổ chức inventory riêng cho từng môi trường
+## 3. Organizing Separate Inventories per Environment
 
-Inventory cho biết **Ansible sẽ tác động lên máy nào**. Tách inventory giúp một playbook giống nhau có thể chọn đúng tập máy và biến theo từng môi trường.
+The inventory tells Ansible **which machines to act upon**. Separating inventories enables the same playbook to select the right set of hosts and variables for each environment.
 
 **`inventories/development/hosts.yml`**
 
@@ -141,21 +141,21 @@ all:
           ansible_user: automation
 ```
 
-Cả ba inventory đều có nhóm `web`, nên cùng một playbook có `hosts: web` hoạt động trên đúng các host thuộc inventory được chỉ định qua `-i`.
+All three inventories have the `web` group, so the same playbook targeting `hosts: web` operates on the exact hosts in the inventory specified via `-i`.
 
-Bảng minh họa:
+Illustrative table:
 
-| Lệnh chọn inventory | Host được chọn | Mục tiêu |
+| Inventory Selection Flag | Selected Host | Target |
 | --- | --- | --- |
-| `-i inventories/development/hosts.yml` | `dev-web-01` | Phát triển |
-| `-i inventories/staging/hosts.yml` | `stg-web-01` | Kiểm thử tích hợp |
-| `-i inventories/production/hosts.yml` | `prod-web-01` | Vận hành thực tế |
+| `-i inventories/development/hosts.yml` | `dev-web-01` | Development |
+| `-i inventories/staging/hosts.yml` | `stg-web-01` | Integration testing |
+| `-i inventories/production/hosts.yml` | `prod-web-01` | Live operations |
 
-Không dùng tên nhóm `production` chung cho cả ba nếu playbook vẫn dự kiến chạy với `hosts: web`. Group nên thể hiện **vai trò máy** (web, database, worker); inventory path thể hiện **môi trường**. Nếu cần nhóm theo cả vai trò và vùng, hãy mô hình hóa rõ trong inventory.
+Do not use a `production` group name across all three if the playbook is expected to run with `hosts: web`. Groups should represent **machine roles** (web, database, worker); the inventory path represents the **environment**. If grouping by both role and region is needed, model that explicitly in the inventory.
 
-## 4. Đặt cấu hình chung tại role defaults
+## 4. Placing Shared Configuration in Role Defaults
 
-Role `webapp` chứa các giá trị mặc định phù hợp cho mọi môi trường. Chúng có độ ưu tiên thấp, nhờ vậy biến từ inventory có thể ghi đè khi cần.
+The `webapp` role contains default values suitable for all environments. They have low precedence, allowing variables from the inventory to override them when needed.
 
 **`roles/webapp/defaults/main.yml`**
 
@@ -168,21 +168,21 @@ webapp_metrics_enabled: true
 webapp_config_dir: /etc/example-webapp
 ```
 
-Trong đó:
+Where:
 
-- `webapp_name` xác định tên ứng dụng trong file cấu hình.
-- `webapp_port` là cổng mặc định, có thể được đổi trên development.
-- `webapp_log_level` là mức log chuẩn; development có thể cần `debug`.
-- `webapp_metrics_enabled` là chính sách chung đã thống nhất.
-- `webapp_config_dir` mô tả nơi lưu cấu hình trên host đích.
+- `webapp_name` defines the application name in the configuration file.
+- `webapp_port` is the default port, which can be changed in development.
+- `webapp_log_level` is the standard log level; development might need `debug`.
+- `webapp_metrics_enabled` is the agreed-upon common policy.
+- `webapp_config_dir` describes where configuration is stored on the target host.
 
-Đặc biệt, ta **không đặt `webapp_public_url` ở defaults** vì endpoint phải được cung cấp cho từng môi trường. Nếu thiếu, role sẽ báo lỗi ngay từ bước kiểm tra đầu vào.
+In particular, we **do not put `webapp_public_url` in defaults** because the endpoint must be explicitly provided for each environment. If missing, the role will fail immediately during input validation.
 
-Đặt giá trị dùng chung trong role defaults phù hợp với các biến thuộc **hợp đồng của role**. Một số giá trị dùng chung cho nhiều role có thể được đặt trong `group_vars/all` hoặc file biến chung riêng; xem mục 9 để tránh nhầm lẫn về mức ưu tiên.
+Putting shared values in role defaults works well for variables belonging to the **role's contract**. Certain values shared across multiple roles can be placed in `group_vars/all` or a dedicated shared variable file; see Section 9 to avoid precedence confusion.
 
-## 5. Chỉ ghi phần khác biệt trong `group_vars`
+## 5. Recording Only Differences in `group_vars`
 
-Ansible tự động tìm các biến liên quan tới một group trong `group_vars` nằm cạnh inventory hoặc trong đường dẫn playbook thích hợp, tùy cơ chế vars plugin đang bật. Khi đặt ở thư mục inventory riêng, mỗi môi trường có cùng tên group `web` nhưng nguồn biến độc lập.
+Ansible automatically looks up variables for a group inside `group_vars` located next to the inventory or in an appropriate playbook path, depending on active vars plugins. When placed in a separate inventory directory, each environment shares the group name `web` while keeping independent variable sources.
 
 **`inventories/development/group_vars/web/vars.yml`**
 
@@ -209,40 +209,40 @@ webapp_public_url: https://www.example.invalid
 webapp_log_level: warning
 ```
 
-Các URL `example.invalid` là placeholder, không đại diện cho endpoint thực tế.
+The `example.invalid` URLs are placeholders and do not represent real endpoints.
 
-Quan sát cách Ansible tạo cấu hình hiệu lực:
+Observe how Ansible produces the effective configuration:
 
-| Biến | Giá trị chung | Development | Staging | Production |
+| Variable | Shared Value | Development | Staging | Production |
 | --- | --- | --- | --- | --- |
-| `webapp_name` | `example-webapp` | Giữ mặc định | Giữ mặc định | Giữ mặc định |
+| `webapp_name` | `example-webapp` | Keeps default | Keeps default | Keeps default |
 | `webapp_port` | `8080` | **8081** | 8080 | 8080 |
 | `webapp_log_level` | `info` | **debug** | info | **warning** |
 | `webapp_metrics_enabled` | `true` | true | true | true |
-| `webapp_public_url` | Không có mặc định | `dev.example.invalid` | `staging.example.invalid` | `www.example.invalid` |
+| `webapp_public_url` | No default | `dev.example.invalid` | `staging.example.invalid` | `www.example.invalid` |
 
-Mức độ lặp đã giảm: mỗi inventory chỉ khai báo URL riêng và những giá trị thật sự thay đổi. Khi cập nhật tên ứng dụng hoặc chính sách metrics, đội vận hành sửa một chỗ trong role defaults.
+Duplication is reduced: each inventory only declares its specific URL and the values that truly change. When updating the application name or metrics policy, the operations team edits a single place in role defaults.
 
-**Cần nhớ:** Bảng trên mô tả kết quả khi không có nguồn biến nào có mức ưu tiên cao hơn ghi đè. Nếu playbook truyền `vars` khác hoặc dòng lệnh dùng `-e`, giá trị hiệu lực có thể thay đổi; xem mục 8.
+**Keep in mind:** The table above describes the result when no higher-precedence variable source overrides it. If the playbook passes different `vars` or the command line uses `-e`, the effective value can change; see Section 8.
 
-## 6. Dùng một role và một playbook cho mọi môi trường
+## 6. Using One Role and One Playbook for Every Environment
 
-Các tác vụ của role không chứa nhánh `if dev` / `if prod` chỉ để thay các giá trị vốn có thể truyền qua biến.
+Role tasks contain no `if dev` / `if prod` branches just to swap values that can already be passed through variables.
 
 **`roles/webapp/tasks/main.yml`**
 
 ```yaml
 ---
-- name: Xác minh dữ liệu cấu hình bắt buộc
+- name: Validate required configuration data
   ansible.builtin.assert:
     that:
       - webapp_public_url is defined
       - webapp_public_url | default('') | length > 0
       - webapp_port | int >= 1
       - webapp_port | int <= 65535
-    fail_msg: "Thiếu URL môi trường hoặc cổng ứng dụng không hợp lệ"
+    fail_msg: "Missing environment URL or invalid application port"
 
-- name: Bảo đảm thư mục cấu hình tồn tại
+- name: Ensure configuration directory exists
   ansible.builtin.file:
     path: "{{ webapp_config_dir }}"
     state: directory
@@ -250,7 +250,7 @@ Các tác vụ của role không chứa nhánh `if dev` / `if prod` chỉ để 
     group: root
     mode: "0755"
 
-- name: Tạo cấu hình ứng dụng từ template dùng chung
+- name: Generate application configuration from shared template
   ansible.builtin.template:
     src: app.conf.j2
     dest: "{{ webapp_config_dir }}/app.conf"
@@ -273,7 +273,7 @@ metrics_enabled = {{ webapp_metrics_enabled | bool | ternary('true', 'false') }}
 
 ```yaml
 ---
-- name: Tạo cấu hình cho nhóm web
+- name: Generate configuration for the web group
   hosts: web
   become: true
   gather_facts: false
@@ -282,9 +282,9 @@ metrics_enabled = {{ webapp_metrics_enabled | bool | ternary('true', 'false') }}
     - role: webapp
 ```
 
-Playbook được giữ nguyên dù triển khai ở development, staging hay production. Mỗi host được chọn nhận bộ biến tương ứng với inventory; Jinja2 sẽ render nội dung khác nhau, trong khi logic tạo thư mục và template giống nhau.
+The playbook stays unchanged whether deploying to development, staging, or production. Each targeted host receives the variable set from its corresponding inventory; Jinja2 renders different content while directory creation and templating logic remain identical.
 
-Ví dụ phần cấu hình dự kiến cho development:
+Example expected configuration for development:
 
 ```ini
 app_name = example-webapp
@@ -294,7 +294,7 @@ log_level = debug
 metrics_enabled = true
 ```
 
-Với production, các dòng khác biệt sẽ là:
+For production, the differing lines will be:
 
 ```ini
 listen_port = 8080
@@ -302,33 +302,33 @@ public_url = https://www.example.invalid
 log_level = warning
 ```
 
-Ví dụ chỉ minh họa việc **tạo file cấu hình**. Chưa có tác vụ cài ứng dụng hoặc bật dịch vụ thực, vì tên service và cú pháp file cấu hình thực tế phụ thuộc phần mềm đang quản lý. Khi thêm dịch vụ thật, nên dùng handler để reload/restart có điều kiện sau khi template thay đổi.
+This example only demonstrates **generating a configuration file**. There are no tasks for installing an application or enabling an actual service, because real service names and configuration file formats depend on the software being managed. When adding a real service, use handlers to conditionally reload/restart after template changes.
 
-### Vì sao cần kiểm tra dữ liệu ở đầu role?
+### Why Validate Data at the Beginning of the Role?
 
-Một lỗi phổ biến là thiếu `webapp_public_url` trong production. Nếu sử dụng `default('https://dev.example.invalid')` cho biến này, cấu hình production có thể âm thầm trỏ sang dev. `assert` buộc pipeline dừng và thông báo lỗi rõ ràng.
+A common mistake is omitting `webapp_public_url` in production. If `default('https://dev.example.invalid')` were used for this variable, production configuration could silently point to dev. `assert` forces the pipeline to stop with a clear error message.
 
-Với biến an toàn để mặc định như `webapp_port`, dùng defaults là hợp lý. Với **endpoint bắt buộc, secret, tên cluster hoặc thông tin định tuyến**, thường nên yêu cầu khai báo tường minh.
+For variables that are safe to default, such as `webapp_port`, using defaults makes sense. For **required endpoints, secrets, cluster names, or routing information**, explicit declaration should generally be enforced.
 
-## 7. Một playbook, ba cách chạy có kiểm soát
+## 7. One Playbook, Three Controlled Executions
 
-Từ thư mục gốc dự án, bạn có thể kiểm tra inventory mà chưa kết nối đến host:
+From the project root directory, you can inspect the inventory without connecting to hosts:
 
 ```bash
-# Kiểm tra host mục tiêu trong development
+# Inspect target hosts in development
 ansible-inventory -i inventories/development/hosts.yml --graph
 
-# Xem biến inventory đã tổng hợp cho host development
+# View aggregated inventory variables for a development host
 ansible-inventory -i inventories/development/hosts.yml --host dev-web-01
 
-# Xem phạm vi production trước khi chạy playbook
+# Preview production scope before running the playbook
 ansible-playbook -i inventories/production/hosts.yml \
   playbooks/deploy.yml --list-hosts
 ```
 
-Lệnh `ansible-inventory --host` cung cấp biến inventory đã được phân giải cho host. Nó **không phải danh sách đầy đủ mọi biến có thể xuất hiện khi playbook chạy**: các biến ở role defaults, một số play vars hoặc giá trị phát sinh khi thực thi chưa chắc xuất hiện ở đây.
+`ansible-inventory --host` displays resolved inventory variables for a host. It is **not a complete list of every variable that may appear during playbook execution**: variables in role defaults, certain play vars, or values computed at runtime may not appear here.
 
-Tiếp theo là các bước kiểm tra cú pháp và mô phỏng:
+Next are syntax checking and dry-run simulation steps:
 
 ```bash
 # Development
@@ -338,24 +338,24 @@ ansible-playbook -i inventories/development/hosts.yml \
 ansible-playbook -i inventories/development/hosts.yml \
   playbooks/deploy.yml --check --diff
 
-# Production: chỉ mô phỏng trên host đã lựa chọn
+# Production: simulate only on a selected host
 ansible-playbook -i inventories/production/hosts.yml \
   playbooks/deploy.yml --check --diff --limit prod-web-01
 ```
 
-`--syntax-check` kiểm tra khả năng phân tích playbook, không chứng minh máy đích có thể kết nối hoặc tác vụ sẽ thành công. `--check` cố gắng mô phỏng thay đổi; `--diff` cho biết khác biệt đối với module hỗ trợ. Những kiểm tra này vẫn có thể cần kết nối và quyền trên host thật; các IP minh họa ở mục 3 sẽ không kết nối được.
+`--syntax-check` verifies that the playbook can be parsed; it does not prove target hosts are reachable or that tasks will succeed. `--check` attempts to simulate changes; `--diff` shows differences for supported modules. These checks may still require connectivity and privileges on real hosts; the illustrative IPs in Section 3 will not be reachable.
 
-Sau khi thay inventory bằng các host thử nghiệm thật, được cấp quyền và kiểm tra kết quả, lệnh chạy thật trên **development** có thể là:
+After replacing the inventory with real authorized test hosts, obtaining permissions, and reviewing the checks, a live run on **development** could be:
 
 ```bash
 ansible-playbook -i inventories/development/hosts.yml \
   playbooks/deploy.yml --limit dev-web-01
 ```
 
-Khi áp dụng nhiều host, có thể thêm `serial` vào play để triển khai từng đợt thay vì tác động lên toàn bộ đội máy cùng lúc:
+When applying across multiple hosts, you can add `serial` to the play to roll out in batches instead of affecting the entire fleet at once:
 
 ```yaml
-- name: Cấu hình nhóm web theo từng đợt
+- name: Configure web group in batches
   hosts: web
   become: true
   gather_facts: false
@@ -365,14 +365,14 @@ Khi áp dụng nhiều host, có thể thêm `serial` vào play để triển kh
     - role: webapp
 ```
 
-`serial: 1` giới hạn số host trong mỗi batch của play, nhưng không thay thế kiểm tra dependency hoặc khả năng sẵn sàng của dịch vụ.
+`serial: 1` limits the number of hosts per play batch, but does not replace dependency checks or service readiness checks.
 
-## 8. Hiểu thứ tự ưu tiên biến để tránh ghi đè bất ngờ
+## 8. Understanding Variable Precedence to Avoid Unexpected Overrides
 
-Ansible có hệ thống **variable precedence** với nhiều cấp. Đối với bài toán tách môi trường, những quan hệ phổ biến cần nhớ là:
+Ansible has a multi-level **variable precedence** system. For environment separation, the common relationships to remember are:
 
 ```text
-Role defaults (thấp)
+Role defaults (low)
     ↓
 Inventory group_vars/all
     ↓
@@ -380,25 +380,25 @@ Inventory group_vars/<group>
     ↓
 Inventory host_vars/<host>
     ↓
-Play vars / vars_files và một số loại role vars
+Play vars / vars_files and certain role vars
     ↓
-Extra vars qua -e (rất cao)
+Extra vars via -e (very high)
 ```
 
-Đây là **sơ đồ rút gọn**, không phải toàn bộ thứ tự chính thức của Ansible. Một số cấp khác gồm facts, play/block/task vars, include vars, role params và các dạng biến đã đăng ký; quan hệ giữa chúng cần tra bảng ưu tiên đầy đủ khi xử lý tình huống phức tạp.
+This is a **simplified diagram**, not Ansible's complete official precedence list. Other levels include facts, play/block/task vars, include vars, role parameters, and registered variables; consult the full precedence table when handling complex scenarios.
 
-Trong ví dụ:
+In our example:
 
-- `roles/webapp/defaults/main.yml` cung cấp `webapp_port: 8080`.
-- `inventories/development/group_vars/web/vars.yml` khai báo `webapp_port: 8081` nên **development lấy 8081**.
-- Nếu `inventories/development/host_vars/dev-web-01.yml` khai báo `webapp_port: 8090`, host đó sẽ nhận **8090**.
-- Nếu người chạy truyền `-e webapp_port=9000`, extra var có mức ưu tiên rất cao và có thể thắng các giá trị trước.
+- `roles/webapp/defaults/main.yml` provides `webapp_port: 8080`.
+- `inventories/development/group_vars/web/vars.yml` declares `webapp_port: 8081`, so **development gets 8081**.
+- If `inventories/development/host_vars/dev-web-01.yml` declares `webapp_port: 8090`, that host receives **8090**.
+- If the operator passes `-e webapp_port=9000`, the extra var has very high precedence and can win over the earlier values.
 
-Để kiểm tra hệ thống đang dùng giá trị nào, hãy xác định **nguồn khai báo và cấp ưu tiên** thay vì chỉ tìm tên biến trong một tệp.
+To check which value the system uses, identify the **declaration source and precedence level** rather than searching for a variable name in a single file.
 
-### Khi nào nên dùng `host_vars`?
+### When Should `host_vars` Be Used?
 
-Khi một host thật sự đặc biệt, ví dụ chỉ `dev-web-01` cần cổng khác để chạy song song hai phiên bản, có thể đặt:
+When one host is genuinely special—for example, only `dev-web-01` needs a different port to run two versions side by side—you can define:
 
 **`inventories/development/host_vars/dev-web-01.yml`**
 
@@ -407,15 +407,15 @@ Khi một host thật sự đặc biệt, ví dụ chỉ `dev-web-01` cần cổ
 webapp_port: 8090
 ```
 
-Không dùng `host_vars` cho những khác biệt áp dụng tới toàn bộ nhóm hoặc môi trường: khi đó `group_vars` dễ kiểm tra và bảo trì hơn. Cũng không nên tạo một host override để “chữa cháy” khi nguyên nhân thực là sai cấu hình chung.
+Do not use `host_vars` for differences that apply to an entire group or environment: in those cases `group_vars` is easier to inspect and maintain. Also avoid creating a host override as a quick patch when the real cause is an incorrect shared configuration.
 
-### Cẩn thận với `group_vars` ở hai vị trí
+### Be Careful with `group_vars` in Two Locations
 
-Ansible có thể tìm `group_vars` ở gần inventory và gần thư mục playbook. Nếu cùng một biến được khai báo trong cả hai, một nguồn có thể ghi đè nguồn còn lại theo quy tắc nạp và ưu tiên. Để tránh sự khó hiểu, ví dụ trong bài đặt **biến theo môi trường ngay dưới thư mục inventory**, còn giá trị mặc định của role nằm trong `defaults/main.yml`. Nếu dự án dùng thêm `group_vars` cạnh playbook, cần quy định rõ biến nào được phép khai báo ở đó.
+Ansible can search for `group_vars` next to the inventory and next to the playbook directory. If the same variable is declared in both, one source may override the other according to loading and precedence rules. To avoid confusion, the example in this lesson places **environment variables directly under the inventory directory**, while role defaults live in `defaults/main.yml`. If a project also uses `group_vars` next to the playbook, clearly define which variables are allowed there.
 
-## 9. Khi cấu hình chung là một dictionary: ghi đè và hợp nhất
+## 9. When Shared Configuration Is a Dictionary: Overriding vs. Merging
 
-Một số hệ thống có nhiều lựa chọn lồng nhau:
+Some systems have many nested options:
 
 ```yaml
 webapp_config:
@@ -429,7 +429,7 @@ webapp_config:
     preview: false
 ```
 
-Nếu đặt cả dictionary `webapp_config` trong role defaults rồi chỉ khai báo:
+If you put the entire `webapp_config` dictionary in role defaults and then declare only:
 
 ```yaml
 webapp_config:
@@ -437,17 +437,17 @@ webapp_config:
     level: debug
 ```
 
-ở `group_vars` của development, mặc định Ansible thường **thay giá trị dictionary ở cấp biến**, vì vậy các nhánh `server` và `features` có thể biến mất. Đừng giả định nó tự hợp nhất sâu.
+in development's `group_vars`, Ansible's default behavior **replaces the dictionary at the variable level**, causing the `server` and `features` branches to disappear. Never assume it deep-merges automatically.
 
-### Cách 1 — Dùng các biến phẳng, có tiền tố
+### Approach 1 — Use Flat, Prefixed Variables
 
-Đây là cách đang dùng trong ví dụ chính: `webapp_port`, `webapp_log_level` và `webapp_metrics_enabled`. Mỗi biến có thể được ghi đè độc lập, rất phù hợp với role nhỏ hoặc vừa.
+This is the approach used in the main example: `webapp_port`, `webapp_log_level`, and `webapp_metrics_enabled`. Each variable can be overridden independently, making it well suited for small or medium roles.
 
-### Cách 2 — Dùng hai dictionary riêng rồi `combine`
+### Approach 2 — Use Two Separate Dictionaries and `combine`
 
-Khi cấu hình có cấu trúc phức tạp, giữ hai biến tên khác nhau:
+When configuration has a complex structure, keep two differently named variables:
 
-**`vars/webapp-common.yml`** (tệp chung, đặt cạnh thư mục `playbooks/` ở gốc dự án)
+**`vars/webapp-common.yml`** (shared file placed alongside the `playbooks/` directory at the project root)
 
 ```yaml
 ---
@@ -462,7 +462,7 @@ webapp_base_config:
     preview: false
 ```
 
-**`inventories/development/group_vars/web/vars.yml`** (phần trích dẫn cho mô hình thay thế này)
+**`inventories/development/group_vars/web/vars.yml`** (excerpt for this alternative model)
 
 ```yaml
 ---
@@ -473,11 +473,11 @@ webapp_environment_overrides:
     preview: true
 ```
 
-Trong playbook dùng `combine` một cách tường minh:
+In the playbook, call `combine` explicitly:
 
 ```yaml
 ---
-- name: Tính cấu hình hiệu lực từ base và override
+- name: Compute effective configuration from base and overrides
   hosts: web
   gather_facts: false
 
@@ -492,12 +492,12 @@ Trong playbook dùng `combine` một cách tường minh:
       }}
 
   tasks:
-    - name: Quan sát cấu hình sau khi hợp nhất
+    - name: Observe configuration after merging
       ansible.builtin.debug:
         var: webapp_effective_config
 ```
 
-Kết quả logic cho development:
+Expected logical result for development:
 
 ```yaml
 webapp_effective_config:
@@ -511,17 +511,17 @@ webapp_effective_config:
     preview: true
 ```
 
-**Lưu ý:** đoạn `vars/webapp-common.yml` và `webapp_environment_overrides` là một **phương án cấu trúc khác** với role defaults của ví dụ chính. Nếu triển khai thực tế, hãy chọn một hợp đồng biến và dùng nó nhất quán trong role/template, thay vì vô tình giữ hai cơ chế cấu hình cạnh tranh.
+**Note:** `vars/webapp-common.yml` and `webapp_environment_overrides` represent an **alternative structural pattern** compared to the role defaults in the main example. In real implementations, pick one variable contract and use it consistently in your roles/templates rather than accidentally maintaining two competing configuration mechanisms.
 
-`combine(recursive=True)` hợp nhất dictionary lồng nhau. Với **list**, chính sách mặc định là thay thế danh sách; nếu muốn append hoặc xử lý đặc biệt, cần quyết định rõ `list_merge` và kiểm tra kết quả. Tránh bật cấu hình hợp nhất toàn cục với kỳ vọng mọi biến đều tự giải quyết đúng ý định.
+`combine(recursive=True)` merges nested dictionaries. For **lists**, the default policy is list replacement; if you want to append or handle lists specially, explicitly decide on `list_merge` and verify the output. Avoid enabling global merge settings expecting every variable to resolve as intended.
 
-**Điểm về ưu tiên:** `vars_files` là nguồn biến ở cấp play và có thể thắng inventory đối với tên biến trùng. Trong mô hình trên, `webapp_base_config` và `webapp_environment_overrides` là **hai tên khác nhau**, vì vậy ta kiểm soát thứ tự hợp nhất bằng biểu thức `combine` thay vì phụ thuộc va chạm tên biến giữa hai nguồn.
+**Precedence note:** `vars_files` is a play-level variable source and can override inventory variables for colliding names. In the pattern above, `webapp_base_config` and `webapp_environment_overrides` have **two different names**, so we control merge order through the `combine` expression rather than relying on variable name collisions between two sources.
 
-## 10. Tách secret theo môi trường bằng Ansible Vault
+## 10. Separating Secrets by Environment with Ansible Vault
 
-Một thiết kế tách môi trường chưa đầy đủ nếu file `group_vars` chứa token, mật khẩu hoặc private key dạng rõ. Bí mật của development phải khác production, và người có quyền đọc cấu hình dev không mặc nhiên được đọc secret prod.
+An environment-separation design is incomplete if `group_vars` files contain plaintext tokens, passwords, or private keys. Development secrets must differ from production secrets, and someone authorized to read dev configuration must not implicitly be allowed to read prod secrets.
 
-Có thể tổ chức thêm file được mã hóa vào thư mục group vars của từng môi trường:
+You can add an encrypted file inside each environment's group vars directory:
 
 ```text
 inventories/
@@ -529,126 +529,126 @@ inventories/
 │   └── group_vars/
 │       └── web/
 │           ├── vars.yml
-│           └── vault.yml       # Nội dung đã được mã hóa
+│           └── vault.yml       # Encrypted content
 └── production/
     └── group_vars/
         └── web/
             ├── vars.yml
-            └── vault.yml       # Nội dung đã được mã hóa
+            └── vault.yml       # Encrypted content
 ```
 
-`group_vars/web/` là thư mục hợp lệ cho các file biến của nhóm `web`; Ansible có thể đọc các file YAML trong đó và giải mã file Vault khi được cung cấp bí mật mở khóa phù hợp. Tách biến thường và biến nhạy cảm thành file riêng, tránh định nghĩa trùng tên giữa chúng.
+`group_vars/web/` is a valid directory for variable files of the `web` group; Ansible reads YAML files inside it and decrypts the Vault file when supplied with the appropriate unlocking secret. Keep regular variables and sensitive variables in separate files, and avoid defining duplicate variable names across them.
 
-Ví dụ tạo file secret của development:
+Example of creating the development secret file:
 
 ```bash
 ansible-vault create inventories/development/group_vars/web/vault.yml
 ```
 
-Trong trình soạn thảo do Vault mở, bạn sẽ nhập nội dung như:
+In the editor opened by Vault, enter content such as:
 
 ```yaml
 ---
-webapp_api_token: <token-do-ban-cung-cap>
+webapp_api_token: <token-provided-by-you>
 ```
 
-Đoạn trên là **minh họa cấu trúc biến trước khi mã hóa**. Không ghi token thật vào tài liệu, lệnh shell, log hoặc tin nhắn. Khi lưu đúng quy trình, file trên đĩa phải ở dạng Vault đã mã hóa.
+The snippet above **illustrates the variable structure prior to encryption**. Never write real tokens into documentation, shell commands, logs, or messages. When saved properly, the file on disk must be in encrypted Vault format.
 
-Bạn có thể dùng `--vault-id` để tách khóa giải mã theo môi trường và truyền khóa từ secret store của CI. Ví dụ tên định danh:
+You can use `--vault-id` to separate decryption keys per environment and pass keys from a CI secret store. Example identifier:
 
 ```bash
 ansible-playbook -i inventories/development/hosts.yml \
   playbooks/deploy.yml --check --vault-id dev@prompt
 ```
 
-Trong automation, cách cung cấp mật khẩu Vault phụ thuộc hệ thống quản lý bí mật và chính sách vận hành. Không commit file chứa mật khẩu Vault vào Git và không đưa mật khẩu vào tham số dòng lệnh dưới dạng rõ.
+In automation, how Vault passwords are supplied depends on your secret management system and operational policy. Never commit Vault password files to Git and never pass passwords in plaintext command-line arguments.
 
-Nếu template cấu hình có chứa secret, cân nhắc `no_log: true` cho tác vụ liên quan, phân quyền đích nghiêm ngặt, và **không xuất diff chứa secret ra log CI**. `no_log` giúp hạn chế tiết lộ qua output của Ansible, nhưng không thể thay thế quản lý quyền file, kiểm soát artifacts và bảo vệ secret ngoài runtime.
+If a configuration template contains secrets, consider setting `no_log: true` on the relevant task, applying strict target file permissions, and **never outputting diffs containing secrets to CI logs**. `no_log` helps limit disclosure in Ansible output, but cannot replace file permission management, artifact controls, or out-of-band runtime secret protection.
 
-### Tại sao không dùng chung một secret giữa các môi trường?
+### Why Not Share One Secret Across Environments?
 
-Một token được dùng đồng thời cho dev và prod tạo ra sự phụ thuộc bảo mật không cần thiết. Khi môi trường dev bị lộ hoặc cần xoay vòng token, production cũng bị ảnh hưởng. Dùng secret riêng và tài khoản có quyền tối thiểu giúp giới hạn phạm vi sự cố.
+A token shared across both dev and prod creates an unnecessary security dependency. If the dev environment is compromised or a token needs rotation, production is affected as well. Using dedicated secrets and least-privilege accounts limits the blast radius of incidents.
 
-## 11. Phân biệt biến môi trường của Ansible và biến môi trường của ứng dụng
+## 11. Distinguishing Ansible Environment Concepts from OS Environment Variables
 
-Thuật ngữ “môi trường” có thể chỉ ba thứ khác nhau:
+The term "environment" can refer to three different things:
 
-| Khái niệm | Ví dụ | Mục đích |
+| Concept | Examples | Purpose |
 | --- | --- | --- |
-| **Môi trường triển khai** | Development / staging / production | Chọn inventory, host và bộ giá trị |
-| **Biến Ansible** | `webapp_port`, `webapp_public_url` | Điều khiển task, template và role |
-| **Biến môi trường hệ điều hành** | `HTTP_PROXY`, `PATH`, `APP_MODE` | Cung cấp môi trường cho một tiến trình hoặc module |
+| **Deployment environment** | Development / staging / production | Selects inventory, hosts, and value sets |
+| **Ansible variable** | `webapp_port`, `webapp_public_url` | Drives tasks, templates, and roles |
+| **OS environment variable** | `HTTP_PROXY`, `PATH`, `APP_MODE` | Supplies process or module environment |
 
-Trong task Ansible, thuộc tính `environment` có thể truyền biến hệ điều hành cho quá trình chạy module hoặc lệnh:
+In an Ansible task, the `environment` keyword passes operating system environment variables to the process executing a module or command:
 
 ```yaml
-- name: Chạy lệnh kiểm tra với môi trường tiến trình riêng
+- name: Run check command with dedicated process environment
   ansible.builtin.command: /usr/bin/env
   environment:
     APP_MODE: staging
 ```
 
-Ví dụ này minh họa khái niệm; `APP_MODE: staging` không tự chọn inventory staging và không biến thành một biến Ansible có tên `APP_MODE` trong mọi ngữ cảnh. Không nhầm thuộc tính `environment` với hệ thống `group_vars`.
+This example illustrates the concept; `APP_MODE: staging` does not select the staging inventory and does not turn into an Ansible variable named `APP_MODE` in every context. Do not confuse the `environment` keyword with the `group_vars` system.
 
-Trong thực tế, hãy chọn inventory bằng `-i`, truyền cấu hình ứng dụng bằng biến Ansible/Jinja2, và dùng `environment` chỉ khi module hoặc tiến trình cần biến hệ điều hành.
+In practice, select the inventory with `-i`, pass application configuration via Ansible/Jinja2 variables, and use `environment` only when a module or process requires OS environment variables.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Hiện tượng | Nguyên nhân điển hình | Cách khắc phục |
+| Symptom | Typical Cause | Remediation |
 | --- | --- | --- |
-| Phải sửa cùng một tác vụ trong ba playbook | Copy playbook theo từng môi trường | Đưa logic chung về role; để khác biệt trong inventory |
-| Production kết nối sang endpoint development | Dùng giá trị dev làm mặc định cho endpoint bắt buộc | Bỏ mặc định sai; khai báo bắt buộc ở từng môi trường và kiểm tra bằng `assert` |
-| Giá trị inventory không có hiệu lực | Biến cùng tên ở play vars, role vars hoặc `-e` có mức ưu tiên cao hơn | Truy nguồn biến, kiểm tra cấp ưu tiên và loại bỏ override không cần thiết |
-| Một host có giá trị khác các host cùng nhóm | Có `host_vars` hoặc host nằm trong nhiều group có biến cạnh tranh | Kiểm tra `ansible-inventory --host` và cấu trúc nhóm |
-| Ghi đè một trường làm mất các trường khác | Định nghĩa lại toàn bộ dictionary trong `group_vars` | Dùng biến phẳng hoặc hai dictionary và `combine(recursive=True)` |
-| Chạy playbook đúng nhưng tác động sai host | Dùng nhầm inventory hoặc phạm vi `hosts` quá rộng | Bắt buộc khai báo `-i`, kiểm tra `--list-hosts` và dùng `--limit` |
-| File bí mật xuất hiện trong log hoặc diff | Secret dạng rõ hoặc template nhạy cảm bị in ra | Dùng Vault/secret store, `no_log` và quy trình log an toàn |
-| Staging chạy được nhưng production lỗi | Khác hệ điều hành, quyền, package, endpoint hoặc phiên bản | So sánh inventory và ma trận môi trường, kiểm tra trên nhóm nhỏ |
-| Tưởng `--check` luôn chính xác | Module có hỗ trợ check mode khác nhau; có điều kiện runtime | Kết hợp syntax check, diff, thử trên staging và kiểm soát triển khai thực |
+| Having to fix the same task in three playbooks | Copying playbooks per environment | Move shared logic into a role; keep differences in inventory |
+| Production connects to a development endpoint | Using dev value as default for a required endpoint | Remove bad default; require explicit declaration per environment and validate with `assert` |
+| Inventory variable value does not take effect | Same-named variable in play vars, role vars, or `-e` has higher precedence | Trace variable source, inspect precedence levels, and remove unnecessary overrides |
+| One host has a different value from peers in the same group | `host_vars` exists or host belongs to multiple competing groups | Inspect `ansible-inventory --host` and group hierarchy |
+| Overriding one field wipes out other fields | Redefining the entire dictionary in `group_vars` | Use flat variables or two dictionaries with `combine(recursive=True)` |
+| Playbook runs fine but affects the wrong hosts | Wrong inventory used or `hosts` pattern too broad | Require explicit `-i`, check `--list-hosts`, and use `--limit` |
+| Secret file contents appear in logs or diffs | Plaintext secrets or sensitive templates printed | Use Vault/secret store, `no_log`, and safe logging practices |
+| Staging passes but production fails | Different OS, permissions, packages, endpoints, or versions | Compare inventories and environment matrices; test on a small batch |
+| Assuming `--check` is always exact | Modules vary in check mode support; runtime conditions exist | Combine syntax check, diff, staging runs, and controlled live rollout |
 
-### Checklist trước khi áp dụng production
+### Checklist Before Applying to Production
 
-1. Xác nhận file inventory đúng môi trường và danh sách host dự kiến bằng `--list-hosts`.
-2. Xác nhận endpoint và cấu hình yêu cầu không lấy mặc định từ dev.
-3. Kiểm tra đường dẫn role, quyền `become`, collection/module và version Ansible Core.
-4. Xác nhận secret được cấp đúng môi trường; log và diff không lộ dữ liệu nhạy cảm.
-5. Chạy `--syntax-check`, `--check --diff` trong phạm vi phù hợp; xem xét giới hạn của check mode.
-6. Thử trên staging và chọn nhóm host nhỏ trước khi triển khai rộng.
-7. Có phương án khôi phục file cấu hình/dịch vụ và kiểm tra kết quả sau chạy.
+1. Verify the correct environment inventory file and expected host list with `--list-hosts`.
+2. Verify required endpoints and settings do not default to dev values.
+3. Check role paths, `become` permissions, collections/modules, and Ansible Core version.
+4. Confirm secrets are supplied for the right environment; logs and diffs do not expose sensitive data.
+5. Run `--syntax-check` and `--check --diff` within appropriate scope; account for check mode limitations.
+6. Test in staging and target a small host group before rolling out broadly.
+7. Have a plan to restore configuration files/services and verify post-run results.
 
-Tại các hệ thống quan trọng, cách kiểm soát này giúp những thay đổi từ cấu hình dùng chung vẫn được áp dụng nhất quán, trong khi dữ liệu riêng của mỗi môi trường luôn có nguồn gốc rõ ràng.
+On critical systems, these controls ensure that updates to shared configuration apply consistently while environment-specific data always has a clear origin.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Tách ba môi trường.** Dùng cấu trúc mục 2, tạo ba inventory development, staging và production, mỗi inventory có một host thử nghiệm riêng. Chạy `ansible-inventory --graph` để xác nhận đúng nhóm `web`.
+**Exercise 1 — Separate Three Environments.** Using the structure in Section 2, create three inventories—development, staging, and production—each with a dedicated test host. Run `ansible-inventory --graph` to confirm the `web` group.
 
-**Bài 2 — Kế thừa mặc định.** Đặt `webapp_port: 8080` trong role defaults. Override chỉ ở development thành `8081`. Giải thích vì sao staging và production giữ `8080`.
+**Exercise 2 — Inherit Defaults.** Set `webapp_port: 8080` in role defaults. Override it to `8081` only in development. Explain why staging and production keep `8080`.
 
-**Bài 3 — Bắt buộc khai báo endpoint.** Xóa `webapp_public_url` khỏi `group_vars` của staging và chạy kiểm tra trên host lab. Đọc thông báo `assert`, rồi khôi phục giá trị hợp lệ.
+**Exercise 3 — Require Endpoint Declaration.** Remove `webapp_public_url` from staging `group_vars` and run validation against a lab host. Read the `assert` failure message, then restore a valid value.
 
-**Bài 4 — Kiểm chứng mức ưu tiên.** Tạo `host_vars/dev-web-01.yml` với `webapp_port: 8090`; kiểm tra cấu hình hiệu lực. Sau đó loại bỏ host override để quay về `8081` do group vars cung cấp.
+**Exercise 4 — Verify Precedence.** Create `host_vars/dev-web-01.yml` with `webapp_port: 8090`; check the effective configuration. Then remove the host override so it falls back to `8081` from group vars.
 
-**Bài 5 — Hợp nhất dictionary.** Tạo `webapp_base_config` và `webapp_environment_overrides` như mục 9. Thay đổi duy nhất `logging.level` và `features.preview`. Kiểm tra `server.port` và `features.metrics` vẫn tồn tại trong kết quả `combine`.
+**Exercise 5 — Merge Dictionaries.** Create `webapp_base_config` and `webapp_environment_overrides` as in Section 9. Change only `logging.level` and `features.preview`. Verify that `server.port` and `features.metrics` remain in the `combine` output.
 
-**Bài 6 — Secret theo môi trường.** Tạo hai file Vault riêng cho development và staging bằng secret giả lập, dùng định danh Vault thích hợp và kiểm tra có thể tải đúng file mà không đưa giá trị ra log.
+**Exercise 6 — Environment-Specific Secrets.** Create two separate Vault files for development and staging using dummy secrets, use appropriate Vault IDs, and verify each file can be loaded without printing values to logs.
 
-**Bài 7 — Triển khai có kiểm soát.** Thay địa chỉ minh họa bằng host lab được cấp quyền. Chạy `--syntax-check`, `--list-hosts` và `--check --diff` trước khi áp dụng vào một host. Giải thích những trường hợp có thể khiến check mode chưa phản ánh hoàn toàn tác động thật.
+**Exercise 7 — Controlled Deployment.** Replace illustrative addresses with authorized lab hosts. Run `--syntax-check`, `--list-hosts`, and `--check --diff` before applying to a single host. Explain cases where check mode may not fully reflect live behavior.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `role defaults` thường là chỗ phù hợp để đặt các giá trị mặc định của role?
-2. Khi cùng một group `web` tồn tại trong ba inventory riêng, Ansible chọn máy nào?
-3. `group_vars` và `host_vars` nên được dùng cho những khác biệt nào?
-4. Tại sao không nên cung cấp endpoint development làm mặc định cho production?
-5. Khi override một dictionary lồng nhau, vì sao có thể mất các trường không khai báo lại?
-6. `ansible-inventory --host` cho thấy những biến gì và không bảo đảm hiển thị những biến gì?
-7. Vault giải quyết vấn đề nào, và còn cần biện pháp gì để tránh lộ secret qua log hoặc artifact?
+1. Why is `role defaults` usually the right place for a role's default values?
+2. When the same `web` group exists across three separate inventories, which machines does Ansible select?
+3. What kinds of differences belong in `group_vars` vs. `host_vars`?
+4. Why should you avoid supplying a development endpoint as a default for production?
+5. When overriding a nested dictionary, why can un-redeclared fields disappear?
+6. What variables does `ansible-inventory --host` show, and what is it not guaranteed to display?
+7. What problem does Vault solve, and what additional measures are needed to prevent secret leaks through logs or artifacts?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Một role và một playbook dùng chung** giúp logic cấu hình được duy trì ở một nơi cho nhiều môi trường.
-- **Inventory chọn host; `group_vars`/`host_vars` xác định khác biệt**; role defaults cung cấp giá trị mặc định có mức ưu tiên thấp.
-- **Biến bắt buộc theo môi trường** như URL, cluster hoặc secret nên được xác thực tường minh trước khi chạy.
-- **Mức ưu tiên biến** quyết định giá trị cuối cùng; các dictionary lồng nhau cần cơ chế `combine` rõ ràng nếu muốn hợp nhất.
-- **Ansible Vault** bảo vệ dữ liệu bí mật lưu trên đĩa, nhưng quyền truy cập, log, diff và secret runtime vẫn cần được kiểm soát.
-- **`--list-hosts`, `--syntax-check`, `--check --diff`, `--limit` và kiểm thử staging** giúp giảm rủi ro khi cùng mã tự động hóa được đưa vào production.
+- **One shared role and one shared playbook** keep configuration logic maintained in a single place for multiple environments.
+- **Inventory selects hosts; `group_vars`/`host_vars` define differences**; role defaults provide low-precedence baseline values.
+- **Required environment-specific variables** such as URLs, clusters, or secrets should be validated explicitly before execution.
+- **Variable precedence** determines the final value; nested dictionaries require an explicit `combine` mechanism if merging is desired.
+- **Ansible Vault** protects secret data at rest on disk, but access control, logs, diffs, and runtime secrets still require protection.
+- **`--list-hosts`, `--syntax-check`, `--check --diff`, `--limit`, and staging tests** reduce risk when the same automation code is promoted to production.

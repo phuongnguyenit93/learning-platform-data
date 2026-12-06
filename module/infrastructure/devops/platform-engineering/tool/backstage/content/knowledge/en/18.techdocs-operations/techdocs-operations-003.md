@@ -1,19 +1,19 @@
-# Cấp quyền ghi cho CI và quyền đọc cho TechDocs backend
+# Granting Write Permissions to CI and Read Permissions to TechDocs Backend
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Vận hành TechDocs  
-> **Mục tiêu:** Thiết lập quyền truy cập storage cho TechDocs theo nguyên tắc đặc quyền tối thiểu. CI/CD được cấp quyền publish tài liệu đã build; TechDocs backend chỉ đọc các file tĩnh để phục vụ giao diện Backstage. Bài học minh họa với AWS S3, Google Cloud Storage và Azure Blob Storage, đồng thời hướng dẫn workload identity, kiểm thử quyền và xử lý lỗi 403.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** TechDocs Operations  
+> **Objective:** Set up storage access permissions for TechDocs following the principle of least privilege. CI/CD is granted permissions to publish built documentation; TechDocs backend only reads static files to serve the Backstage UI. This lesson illustrates with AWS S3, Google Cloud Storage, and Azure Blob Storage, and covers workload identity, permission testing, and troubleshooting 403 errors.
 
-## 1. Vì sao cần tách quyền ghi và quyền đọc?
+## 1. Why Separate Write and Read Permissions?
 
-Trong mô hình TechDocs khuyến nghị, tài liệu được build ở CI/CD của repository chứa Markdown. CI tạo website tĩnh rồi publish lên object storage. TechDocs backend đọc website đã tạo từ storage và cung cấp nội dung cho frontend Backstage.
+In the recommended TechDocs model, documentation is built in the CI/CD of the repository containing Markdown. CI produces a static website and publishes it to object storage. TechDocs backend reads the generated website from storage and delivers content to the Backstage frontend.
 
-Hai thành phần có trách nhiệm khác nhau:
+The two components have distinct responsibilities:
 
-- **CI publisher:** ghi các file HTML, CSS, JavaScript, hình ảnh và metadata đã build; có thể cần xóa object cũ khi publish phiên bản mới.
-- **TechDocs backend:** liệt kê và đọc các object để phục vụ trang tài liệu; với builder external, backend không build và không publish tài liệu.
+- **CI publisher:** writes built HTML, CSS, JavaScript, images, and metadata files; may need to delete old objects when publishing a new version.
+- **TechDocs backend:** lists and reads objects to serve documentation pages; with `builder: external`, the backend neither builds nor publishes documentation.
 
-Nếu dùng chung một credential có quyền đọc, ghi và xóa cho cả hai, một lỗi cấu hình hoặc sự cố ở backend có thể làm thay đổi hoặc xóa nội dung tài liệu. Tách identity giúp giới hạn tác động và làm rõ thành phần nào được phép thay đổi dữ liệu.
+If both share a single credential with read, write, and delete permissions, a misconfiguration or compromise in the backend could modify or delete documentation content. Separating identities limits blast radius and clarifies which component is allowed to mutate data.
 
 ~~~mermaid
 flowchart LR
@@ -29,51 +29,51 @@ flowchart LR
   Backend --> Frontend
 ~~~
 
-Mô hình này phù hợp với cấu hình techdocs.builder là external và cloud publisher. Backstage mô tả đây là Recommended setup: CI tạo tài liệu, storage giữ file tĩnh và backend fetch để phục vụ. Xem [TechDocs Configuration](https://backstage.io/docs/features/techdocs/configuration/) và [CI/CD setup](https://backstage.io/docs/features/techdocs/configuring-ci-cd/).
+This model aligns with `techdocs.builder` set to `external` and a cloud publisher. Backstage describes this as the Recommended setup: CI builds the documentation, storage holds static files, and the backend fetches them to serve. See [TechDocs Configuration](https://backstage.io/docs/features/techdocs/configuration/) and [CI/CD setup](https://backstage.io/docs/features/techdocs/configuring-ci-cd/).
 
-## 2. Chọn đúng TechDocs builder và publisher
+## 2. Selecting the Right TechDocs Builder and Publisher
 
-Hai cấu hình builder có hành vi khác nhau:
+The two builder configurations behave differently:
 
-| Cấu hình | Nơi tạo tài liệu | Quyền của TechDocs backend |
+| Configuration | Where documentation is built | TechDocs backend permissions |
 | --- | --- | --- |
-| builder: local | TechDocs backend tạo tài liệu khi được yêu cầu | Cần quyền đọc và ghi storage |
-| builder: external | CI/CD hoặc quy trình build bên ngoài | Chỉ cần quyền đọc storage để phục vụ tài liệu |
+| `builder: local` | TechDocs backend builds documentation on demand | Needs read and write storage permissions |
+| `builder: external` | CI/CD or an external build process | Needs only read storage permissions to serve documentation |
 
-Với yêu cầu CI ghi và backend đọc, cấu hình builder phải là external. Nếu vẫn để local, backend sẽ cần ghi kết quả build vào storage và policy read-only sẽ làm quá trình đó thất bại.
+For the requirement where CI writes and the backend reads, `builder` must be `external`. If left as `local`, the backend will try to write build results to storage, and a read-only policy will cause that process to fail.
 
-Publisher xác định vị trí lưu file đã build:
+The publisher specifies where built files are stored:
 
-- awsS3: Amazon S3.
-- googleGcs: Google Cloud Storage.
-- azureBlobStorage: Azure Blob Storage.
-- local: filesystem của TechDocs backend, phù hợp thử nghiệm hoặc một triển khai đơn giản.
+- `awsS3`: Amazon S3.
+- `googleGcs`: Google Cloud Storage.
+- `azureBlobStorage`: Azure Blob Storage.
+- `local`: TechDocs backend filesystem, suitable for experimentation or a simple single-instance deployment.
 
-Cloud storage là lựa chọn phù hợp khi CI và Backstage backend chạy ở các môi trường khác nhau hoặc cần chia sẻ tài liệu giữa nhiều replica. Backstage hỗ trợ S3, GCS và Azure Blob Storage. Xem [Using Cloud Storage for TechDocs](https://backstage.io/docs/features/techdocs/using-cloud-storage/).
+Cloud storage is the right choice when CI and Backstage backend run in different environments or need to share documentation across multiple replicas. Backstage supports S3, GCS, and Azure Blob Storage. See [Using Cloud Storage for TechDocs](https://backstage.io/docs/features/techdocs/using-cloud-storage/).
 
-## 3. Ma trận identity và quyền cần cấp
+## 3. Identity and Permission Matrix
 
-Tạo hai identity riêng, có tên thể hiện rõ trách nhiệm:
+Create two distinct identities with names clearly reflecting their responsibilities:
 
-| Identity | Thành phần sử dụng | Quyền tối thiểu theo chức năng |
+| Identity | Component using it | Minimum functional permissions |
 | --- | --- | --- |
-| techdocs-ci-publisher | CI runner | List bucket/container, ghi object và xóa object cũ khi publish lại |
-| backstage-techdocs-reader | TechDocs backend | List bucket/container và đọc object |
-| storage-admin | Nhóm vận hành storage | Quản lý bucket, policy, lifecycle và cấu hình storage |
+| `techdocs-ci-publisher` | CI runner | List bucket/container, write objects, and delete old objects on republish |
+| `backstage-techdocs-reader` | TechDocs backend | List bucket/container and read objects |
+| `storage-admin` | Storage operations team | Manage buckets, policies, lifecycle, and storage configuration |
 
-Không gắn role quản trị bucket cho CI hoặc TechDocs backend. Các thao tác tạo bucket, thay bucket policy, bật public access, cấu hình versioning và retention thuộc quy trình quản trị hạ tầng.
+Do not attach bucket administration roles to CI or TechDocs backend. Creating buckets, changing bucket policies, enabling public access, and configuring versioning or retention belong to infrastructure administration workflows.
 
-Với một entity Payments API, có thể giới hạn CI vào prefix của entity đó. Backend thường cần đọc nhiều entity nên được cấp quyền đọc trên toàn bộ vùng tài liệu của portal. Nếu triển khai tách nhiều tenant hoặc portal, có thể tách bucket hoặc prefix theo ranh giới quản trị.
+For an entity like Payments API, CI can be scoped to that entity's prefix. The backend typically needs to read many entities, so it is granted read access across the portal's documentation area. For multi-tenant or multi-portal deployments, buckets or prefixes can be separated by administrative boundary.
 
-## 4. Hiểu đường dẫn object TechDocs trước khi tạo IAM policy
+## 4. Understanding TechDocs Object Paths Before Writing IAM Policies
 
-TechDocs CLI lưu site theo entity triplet:
+TechDocs CLI stores sites using the entity triplet:
 
 ~~~text
 <namespace>/<kind>/<name>/
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 default/Component/payments-api/index.html
@@ -83,27 +83,27 @@ default/Component/inventory-api/index.html
 platform/Component/internal-gateway/index.html
 ~~~
 
-Entity triplet truyền cho CLI có thứ tự namespace/kind/name. Phải dùng đúng giá trị từ catalog-info.yaml và đúng quy tắc chữ hoa/thường của phiên bản TechDocs đang triển khai. CLI ghi nhận các giá trị entity có phân biệt chữ hoa/thường trong tài liệu tham chiếu. Xem [TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/).
+The entity triplet passed to the CLI follows the order `namespace/kind/name`. Use exact values from `catalog-info.yaml` and follow the case rules of the deployed TechDocs version. The CLI reference documentation notes that entity values are case-sensitive. See [TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/).
 
-Khi giới hạn quyền ghi cho CI của Payments API, policy chỉ nên áp dụng vào prefix:
+When scoping write permissions for Payments API's CI, the policy should apply only to the prefix:
 
 ~~~text
 default/Component/payments-api/*
 ~~~
 
-Không cấp quyền ghi vào toàn bucket nếu pipeline chỉ publish một component. Khi nhiều repository cùng dùng một role CI, hãy cân nhắc role riêng theo entity hoặc giới hạn bằng prefix tương ứng.
+Do not grant write permissions to the entire bucket if the pipeline only publishes a single component. When multiple repositories share one CI role, consider per-entity roles or scoping by the corresponding prefix.
 
-## 5. Cấp quyền AWS S3 cho CI publisher
+## 5. Granting AWS S3 Permissions to the CI Publisher
 
-Backstage nêu các quyền S3 tối thiểu để ghi TechDocs:
+Backstage specifies the minimum S3 permissions to write TechDocs:
 
-- s3:ListBucket: đọc metadata/list object của bucket.
-- s3:PutObject: upload file.
-- s3:DeleteObject và s3:DeleteObjectVersion: xóa nội dung cũ khi publish lại.
+- `s3:ListBucket`: read bucket object listings/metadata.
+- `s3:PutObject`: upload files.
+- `s3:DeleteObject` and `s3:DeleteObjectVersion`: delete old content when republishing.
 
-Nếu pipeline cần kiểm tra object hiện có hoặc dùng tùy chọn --skip-if-unchanged, có thể cần thêm s3:GetObject cho bước đọc metadata/object theo cách CLI và AWS SDK đang triển khai. Không cấp quyền này cho backend chỉ vì CI cần nó. Xem [Backstage cloud storage permissions](https://backstage.io/docs/features/techdocs/using-cloud-storage/).
+If the pipeline needs to check existing objects or use `--skip-if-unchanged`, `s3:GetObject` may also be required for reading metadata/objects depending on how the CLI and AWS SDK are implemented. Do not grant this permission to the backend solely because CI needs it. See [Backstage cloud storage permissions](https://backstage.io/docs/features/techdocs/using-cloud-storage/).
 
-Ví dụ policy cho CI chỉ publish Payments API:
+Example policy for CI publishing only Payments API:
 
 ~~~json
 {
@@ -137,25 +137,25 @@ Ví dụ policy cho CI chỉ publish Payments API:
 }
 ~~~
 
-Nếu dùng --skip-if-unchanged hoặc có bước đọc object để so sánh, bổ sung s3:GetObject vào statement object của CI sau khi xác nhận nhu cầu trong phiên bản CLI đang pin.
+If using `--skip-if-unchanged` or reading objects for comparison, add `s3:GetObject` to the CI's object statement after confirming the requirement in the pinned CLI version.
 
-### 5.1. Phân biệt bucket ARN và object ARN
+### 5.1. Distinguishing Bucket ARN and Object ARN
 
-S3 yêu cầu resource ARN phù hợp với loại thao tác:
+S3 requires resource ARNs matching the operation type:
 
 | Action | Resource |
 | --- | --- |
-| s3:ListBucket | arn:aws:s3:::company-techdocs |
-| s3:GetObject | arn:aws:s3:::company-techdocs/* |
-| s3:PutObject | arn:aws:s3:::company-techdocs/* |
-| s3:DeleteObject | arn:aws:s3:::company-techdocs/* |
-| s3:DeleteObjectVersion | arn:aws:s3:::company-techdocs/* |
+| `s3:ListBucket` | `arn:aws:s3:::company-techdocs` |
+| `s3:GetObject` | `arn:aws:s3:::company-techdocs/*` |
+| `s3:PutObject` | `arn:aws:s3:::company-techdocs/*` |
+| `s3:DeleteObject` | `arn:aws:s3:::company-techdocs/*` |
+| `s3:DeleteObjectVersion` | `arn:aws:s3:::company-techdocs/*` |
 
-Không gắn wildcard object ARN cho s3:ListBucket. Nếu policy dùng s3:prefix, hãy bảo đảm prefix trùng với đường dẫn object mà TechDocs CLI thực sự publish.
+Do not attach a wildcard object ARN to `s3:ListBucket`. If the policy uses `s3:prefix`, ensure the prefix matches the object paths actually published by TechDocs CLI.
 
-### 5.2. Cấp quyền đọc riêng cho TechDocs backend
+### 5.2. Granting Read-Only Permissions to TechDocs Backend
 
-Backend external chỉ cần list và get:
+The external backend only needs list and get:
 
 ~~~json
 {
@@ -177,25 +177,25 @@ Backend external chỉ cần list và get:
 }
 ~~~
 
-Role này không có PutObject, DeleteObject, DeleteObjectVersion, PutBucketPolicy hoặc DeleteBucket. Nếu backend chỉ phục vụ một tập entity, có thể giới hạn GetObject vào prefix của tập đó. Nếu backend phục vụ toàn bộ Catalog, cần cho phép đọc toàn bộ prefix TechDocs tương ứng.
+This role lacks `PutObject`, `DeleteObject`, `DeleteObjectVersion`, `PutBucketPolicy`, or `DeleteBucket`. If the backend only serves a subset of entities, `GetObject` can be restricted to those prefixes. If it serves the entire Catalog, it must be allowed to read the entire corresponding TechDocs prefix.
 
-AWS IAM tách ListBucket ở bucket ARN và thao tác object ở object ARN. Xem hướng dẫn S3 permission trong tài liệu TechDocs để kiểm tra quyền theo bucket và object.
+AWS IAM separates `ListBucket` on the bucket ARN from object operations on object ARNs. Check the S3 permissions guide in the TechDocs documentation to verify bucket and object permissions.
 
-## 6. Cấp quyền Google Cloud Storage
+## 6. Granting Google Cloud Storage Permissions
 
-Với GCS, có thể tách role theo object:
+With GCS, roles can be separated at the object level:
 
-| Principal | Role gợi ý | Chức năng |
+| Principal | Suggested role | Function |
 | --- | --- | --- |
-| TechDocs backend external | roles/storage.objectViewer | Đọc và list object |
-| CI publisher | roles/storage.objectAdmin | List, tạo, xem và xóa object |
-| Hạ tầng storage admin | Role quản trị bucket phù hợp | Quản lý bucket và IAM |
+| TechDocs external backend | `roles/storage.objectViewer` | Read and list objects |
+| CI publisher | `roles/storage.objectAdmin` | List, create, view, and delete objects |
+| Storage infrastructure admin | Appropriate bucket administration role | Manage bucket and IAM |
 
-Backstage hướng dẫn dùng Storage Object Admin cho service account cần ghi TechDocs. Google Cloud định nghĩa Storage Object Viewer để đọc và list object; Storage Object Admin cho quyền quản lý object. Xem [Backstage cloud storage](https://backstage.io/docs/features/techdocs/using-cloud-storage/) và [Google Cloud Storage IAM roles](https://cloud.google.com/storage/docs/access-control/iam-roles).
+Backstage instructs using Storage Object Admin for service accounts needing to write TechDocs. Google Cloud defines Storage Object Viewer to read and list objects, and Storage Object Admin for object management permissions. See [Backstage cloud storage](https://backstage.io/docs/features/techdocs/using-cloud-storage/) and [Google Cloud Storage IAM roles](https://cloud.google.com/storage/docs/access-control/iam-roles).
 
-Gán role ở phạm vi bucket TechDocs, không gán ở toàn project nếu không cần. Nếu cần quyền hẹp hơn roles/storage.objectAdmin, tạo custom role gồm đúng các quyền object mà publisher cần, kiểm tra cả thao tác list, get, create và delete trong lần publish lại.
+Assign roles at the TechDocs bucket scope rather than the entire project unless needed. If narrower permissions than `roles/storage.objectAdmin` are required, create a custom role containing the exact object permissions the publisher needs, testing list, get, create, and delete operations during republishing.
 
-Ví dụ cấu hình backend:
+Backend configuration example:
 
 ~~~yaml
 techdocs:
@@ -207,23 +207,23 @@ techdocs:
       projectId: platform-docs
 ~~~
 
-Backend dùng Workload Identity hoặc Application Default Credentials của runtime để lấy identity read-only. CI sử dụng identity khác được liên kết với roles/storage.objectAdmin trên bucket.
+The backend uses Workload Identity or the runtime's Application Default Credentials to obtain the read-only identity. CI uses a different identity bound to `roles/storage.objectAdmin` on the bucket.
 
-Tránh đưa JSON service-account key vào repository. Với CI chạy ngoài Google Cloud, ưu tiên Workload Identity Federation để đổi identity của CI lấy credential ngắn hạn; với backend chạy trên GKE, gắn Kubernetes service account với Google service account theo cơ chế Workload Identity.
+Avoid placing JSON service-account keys in repositories. For CI running outside Google Cloud, prefer Workload Identity Federation to exchange CI identities for short-lived credentials; for backends running on GKE, bind the Kubernetes service account to a Google service account via Workload Identity.
 
-## 7. Cấp quyền Azure Blob Storage
+## 7. Granting Azure Blob Storage Permissions
 
-Azure cung cấp role data-plane có thể gán tại storage account hoặc container:
+Azure provides data-plane roles assignable at the storage account or container level:
 
-| Principal | Role gợi ý | Chức năng |
+| Principal | Suggested role | Function |
 | --- | --- | --- |
-| TechDocs backend external | Storage Blob Data Reader | Đọc và list container/blob |
-| CI publisher | Storage Blob Data Contributor | Đọc, ghi và xóa container/blob |
-| Hạ tầng storage admin | Role quản trị storage phù hợp | Quản lý account và RBAC |
+| TechDocs external backend | `Storage Blob Data Reader` | Read and list containers/blobs |
+| CI publisher | `Storage Blob Data Contributor` | Read, write, and delete containers/blobs |
+| Storage infrastructure admin | Appropriate storage administration role | Manage account and RBAC |
 
-Microsoft mô tả Storage Blob Data Reader có quyền đọc/list và Storage Blob Data Contributor có quyền đọc, ghi, xóa blob. Backstage cloud-storage guide cũng ghi nhận Storage Blob Data Reader là đủ cho external publisher; với cấu hình đọc/ghi do backend thực hiện, tài liệu nêu Storage Blob Data Owner. Hãy kiểm tra các thao tác thực tế của phiên bản publisher đang dùng trước khi chọn role. Xem [Azure built-in storage roles](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/storage) và [Backstage cloud storage](https://backstage.io/docs/features/techdocs/using-cloud-storage/).
+Microsoft defines `Storage Blob Data Reader` with read/list permissions and `Storage Blob Data Contributor` with read, write, and delete blob permissions. The Backstage cloud-storage guide also notes that `Storage Blob Data Reader` is sufficient for the external publisher; when the backend performs both reads and writes, the documentation specifies `Storage Blob Data Owner`. Verify the exact operations required by your publisher version before choosing a role. See [Azure built-in storage roles](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/storage) and [Backstage cloud storage](https://backstage.io/docs/features/techdocs/using-cloud-storage/).
 
-Ví dụ cấu hình backend:
+Backend configuration example:
 
 ~~~yaml
 techdocs:
@@ -235,31 +235,31 @@ techdocs:
       containerName: techdocs
 ~~~
 
-Khi chạy trên Azure, ưu tiên Managed Identity hoặc Workload Identity Federation với DefaultAzureCredential. Backend dùng identity reader; CI dùng identity contributor được giới hạn ở container TechDocs.
+When running on Azure, prefer Managed Identity or Workload Identity Federation with `DefaultAzureCredential`. The backend uses the reader identity; CI uses a contributor identity scoped to the TechDocs container.
 
-Không dùng Storage Account access key chung cho CI và backend nếu có thể dùng Entra ID/RBAC. Access key có phạm vi rộng và khó tách quyền đọc/ghi theo principal.
+Do not share a Storage Account access key between CI and the backend when Entra ID/RBAC can be used. Access keys have broad scope and make separating read/write permissions by principal difficult.
 
-## 8. Dùng workload identity thay cho access key dài hạn
+## 8. Using Workload Identity Instead of Long-Lived Access Keys
 
-Mục tiêu là để từng runtime nhận credential theo danh tính của chính nó:
+The goal is for each runtime to receive credentials based on its own identity:
 
-- **AWS:** IAM role cho EKS/EC2/ECS; CI có thể dùng GitHub Actions OIDC để assume role publish.
-- **GCP:** Workload Identity cho workload trên GKE; Workload Identity Federation cho CI ngoài Google Cloud.
-- **Azure:** Managed Identity cho workload Azure; Workload Identity Federation cho CI hỗ trợ Entra ID.
+- **AWS:** IAM roles for EKS/EC2/ECS; CI can use GitHub Actions OIDC to assume the publish role.
+- **GCP:** Workload Identity for workloads on GKE; Workload Identity Federation for CI outside Google Cloud.
+- **Azure:** Managed Identity for Azure workloads; Workload Identity Federation for CI supporting Entra ID.
 
-Lợi ích:
+Benefits:
 
-- Không cần lưu access key dài hạn trong source repository.
-- Credential được cấp theo thời hạn của session.
-- Có thể giới hạn trust policy theo repository, branch hoặc environment.
-- Có thể thu hồi role assignment mà không cần thay secret trong nhiều repository.
-- Audit log thể hiện principal đã thực hiện thao tác storage.
+- No need to store long-lived access keys in source repositories.
+- Credentials are issued for the duration of the session.
+- Trust policies can be restricted by repository, branch, or environment.
+- Role assignments can be revoked without rotating secrets across multiple repositories.
+- Audit logs record which principal performed storage operations.
 
-Nếu bắt buộc dùng key, lưu trong secret manager hoặc CI secret store, giới hạn người có thể đọc, đặt lịch rotation và không in biến môi trường ra log.
+If static keys are unavoidable, store them in a secret manager or CI secret store, restrict read access, schedule rotation, and avoid printing environment variables to logs.
 
-## 9. Cấu hình TechDocs backend với builder external
+## 9. Configuring TechDocs Backend with External Builder
 
-Ví dụ AWS S3:
+AWS S3 example:
 
 ~~~yaml
 techdocs:
@@ -271,22 +271,22 @@ techdocs:
       region: ap-southeast-1
 ~~~
 
-Không khai báo access key tĩnh trong app-config.yaml nếu runtime đã được gắn IAM role phù hợp. AWS SDK có thể lấy credential từ role của môi trường chạy Backstage. Backstage hỗ trợ IAM role cho EC2, ECS và EKS; GCS/Azure cũng có cơ chế identity tương ứng. Xem [Using Cloud Storage for TechDocs](https://backstage.io/docs/features/techdocs/using-cloud-storage/).
+Do not declare static access keys in `app-config.yaml` when the runtime already has an appropriate IAM role attached. The AWS SDK can obtain credentials from the Backstage runtime environment's role. Backstage supports IAM roles for EC2, ECS, and EKS; GCS/Azure provide corresponding identity mechanisms. See [Using Cloud Storage for TechDocs](https://backstage.io/docs/features/techdocs/using-cloud-storage/).
 
-Kiểm tra các điểm sau:
+Verify the following points:
 
-- builder là external.
-- publisher.type trùng với loại storage mà CI publish.
-- Bucket/container name và region/project đúng.
-- Backend process nhận được role reader.
-- Backend không nhận credential CI writer.
-- Bucket không bật public read chỉ để frontend xem được tài liệu.
+- `builder` is `external`.
+- `publisher.type` matches the storage type CI publishes to.
+- Bucket/container name and region/project are accurate.
+- The backend process receives the reader role.
+- The backend does not receive CI writer credentials.
+- The bucket does not enable public read just for the frontend to view documentation.
 
-Frontend gọi TechDocs backend để lấy nội dung; không cần phát credential storage cho trình duyệt. Giữ bucket/container private và để backend thực hiện truy cập storage.
+The frontend calls the TechDocs backend to fetch content; there is no need to issue storage credentials to browsers. Keep buckets/containers private and let the backend perform storage access.
 
-## 10. Cấu hình CI publish bằng GitHub Actions và AWS OIDC
+## 10. Configuring CI Publish with GitHub Actions and AWS OIDC
 
-Ví dụ workflow minh họa:
+Illustrative workflow example:
 
 ~~~yaml
 name: Publish TechDocs
@@ -354,27 +354,27 @@ jobs:
             --skip-if-unchanged
 ~~~
 
-Ví dụ sử dụng OIDC để CI nhận role tạm thời, không khai báo AWS_ACCESS_KEY_ID hoặc AWS_SECRET_ACCESS_KEY dài hạn trong repository. Trong production, pin version hoặc commit SHA của GitHub Actions và pin version CLI/build dependencies để các lần build có thể tái lập.
+This example uses OIDC so CI receives a temporary role without declaring long-lived `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` in the repository. In production, pin versions or commit SHAs of GitHub Actions and pin CLI/build dependency versions for reproducible builds.
 
-Tên entity truyền cho --entity phải khớp metadata.namespace, kind và metadata.name trong catalog-info.yaml. Khi namespace không khai báo, dùng default. techdocs-cli generate tạo site; techdocs-cli publish upload nội dung tới bucket/container. Xem [CI/CD configuration](https://backstage.io/docs/features/techdocs/configuring-ci-cd/) và [TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/).
+The entity name passed to `--entity` must match `metadata.namespace`, `kind`, and `metadata.name` in `catalog-info.yaml`. When namespace is omitted, use `default`. `techdocs-cli generate` builds the site; `techdocs-cli publish` uploads content to the bucket/container. See [CI/CD configuration](https://backstage.io/docs/features/techdocs/configuring-ci-cd/) and [TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/).
 
-## 11. Giới hạn trust của CI và bảo vệ nhánh publish
+## 11. Restricting CI Trust and Protecting Publish Branches
 
-Quyền ghi storage là quyền thay đổi tài liệu mà toàn bộ developer có thể xem. Hãy giới hạn workflow có thể nhận role writer:
+Storage write permissions grant the ability to alter documentation viewed by all developers. Restrict which workflows can assume the writer role:
 
-- Chỉ publish từ branch được bảo vệ, ví dụ main.
-- Yêu cầu pull request review trước khi merge nội dung docs.
-- Không cấp OIDC writer role cho workflow chạy từ fork pull request.
-- Giới hạn trust policy theo repository, branch hoặc GitHub environment.
-- Dùng approval/environment protection nếu publish tài liệu production cần phê duyệt.
-- Chỉ trigger publish khi file tài liệu, mkdocs.yml hoặc descriptor liên quan thay đổi.
-- Pin action và dependency, kiểm tra plugin MkDocs và script trong repository trước khi chạy.
+- Publish only from protected branches, such as `main`.
+- Require pull request reviews before merging docs changes.
+- Do not grant OIDC writer roles to workflows triggered from fork pull requests.
+- Restrict trust policies by repository, branch, or GitHub environment.
+- Use approvals/environment protection if production docs publishing requires sign-off.
+- Trigger publishes only when documentation files, `mkdocs.yml`, or related descriptors change.
+- Pin actions and dependencies; review MkDocs plugins and repository scripts before executing them.
 
-Một pull request có thể thay workflow file. Không để workflow chưa được review tự cấp role production chỉ vì job có id-token: write. Trust policy phía cloud phải giới hạn subject/claims tương ứng; chỉ khai báo permission trong YAML là chưa đủ.
+A pull request can modify workflow files. Never let an unreviewed workflow obtain production roles solely because a job sets `id-token: write`. Cloud-side trust policies must restrict matching subjects/claims; declaring permissions in YAML alone is insufficient.
 
-## 12. Tách quyền theo entity và theo môi trường
+## 12. Separating Permissions by Entity and Environment
 
-Nếu nhiều component dùng chung bucket, có thể cấp quyền writer theo prefix:
+If multiple components share a bucket, writer permissions can be granted per prefix:
 
 ~~~text
 default/Component/payments-api/*
@@ -382,91 +382,91 @@ default/Component/inventory-api/*
 platform/Component/internal-gateway/*
 ~~~
 
-Một CI role cho Payments API chỉ có thể publish vào prefix Payments API. CI của Inventory API có role khác. Backend reader có thể đọc các prefix mà portal cần phục vụ.
+A CI role for Payments API can only publish to the Payments API prefix. Inventory API's CI uses a different role. The backend reader can read the prefixes the portal needs to serve.
 
-Có thể tách storage theo môi trường:
+Storage can also be separated by environment:
 
-| Storage | Mục đích | Writer |
+| Storage | Purpose | Writer |
 | --- | --- | --- |
-| techdocs-dev | Preview hoặc thử nghiệm | CI development |
-| techdocs-staging | Kiểm tra trước production | CI staging |
-| techdocs-prod | Tài liệu chính thức | CI production sau khi merge/approval |
+| `techdocs-dev` | Preview or experimentation | Development CI |
+| `techdocs-staging` | Pre-production verification | Staging CI |
+| `techdocs-prod` | Official documentation | Production CI after merge/approval |
 
-Cách này giúp tránh workflow thử nghiệm ghi đè tài liệu chính thức. Không để bucket development chứa credential hoặc policy có thể truy cập ngược sang production.
+This prevents experimental workflows from overwriting official documentation. Do not allow development buckets to hold credentials or policies capable of reaching back into production.
 
-Khi dùng S3 prefix condition, kiểm tra cả s3:ListBucket và resource ARN object. Với GCS, xem xét managed folder hoặc IAM Conditions phù hợp; với Azure, gán role ở container scope nếu hạ tầng cho phép.
+When using S3 prefix conditions, check both `s3:ListBucket` and object resource ARNs. For GCS, consider managed folders or appropriate IAM Conditions; for Azure, assign roles at container scope where infrastructure allows.
 
-## 13. Kiểm tra quyền thực tế và audit
+## 13. Testing Actual Permissions and Auditing
 
-Sau khi gán role, kiểm thử từ chính runtime của từng principal:
+After assigning roles, test from each principal's actual runtime:
 
-| Kiểm thử | CI publisher | TechDocs backend |
+| Test | CI publisher | TechDocs backend |
 | --- | --- | --- |
-| List đúng bucket/prefix | Cho phép | Cho phép |
-| Đọc object TechDocs | Chỉ khi pipeline cần | Cho phép |
-| Put object vào prefix entity | Cho phép | Bị từ chối |
-| Delete object trong prefix entity | Cho phép khi republish cần | Bị từ chối |
-| Ghi vào prefix entity khác | Bị từ chối nếu đã scope | Bị từ chối |
-| Thay bucket/container policy | Bị từ chối | Bị từ chối |
-| Xóa bucket/container | Bị từ chối | Bị từ chối |
-| Public object hoặc thay ACL | Bị từ chối | Bị từ chối |
+| List target bucket/prefix | Allowed | Allowed |
+| Read TechDocs objects | Only if pipeline requires it | Allowed |
+| Put object into entity prefix | Allowed | Denied |
+| Delete object within entity prefix | Allowed when republish requires it | Denied |
+| Write to another entity's prefix | Denied if scoped | Denied |
+| Modify bucket/container policy | Denied | Denied |
+| Delete bucket/container | Denied | Denied |
+| Make object public or change ACL | Denied | Denied |
 
-Kiểm tra log của cloud provider để xác nhận principal thực sự được sử dụng. Không chỉ dựa vào việc techdocs-cli publish thành công: hãy thử một thao tác ghi từ backend và xác nhận bị từ chối.
+Inspect cloud provider logs to verify which principal was actually used. Do not rely solely on `techdocs-cli publish` succeeding: attempt a write operation from the backend and confirm it is denied.
 
-Nên bật audit log cho thao tác ghi/xóa object, thay policy và thay đổi IAM. Ghi nhận repository, branch, entity triplet, workflow run ID, principal và thời điểm publish. Không ghi credential hoặc access token.
+Enable audit logs for object write/delete operations, policy changes, and IAM changes. Record repository, branch, entity triplet, workflow run ID, principal, and publish timestamp. Never log credentials or access tokens.
 
-## 14. Xử lý lỗi 401/403 và lỗi publisher
+## 14. Troubleshooting 401/403 and Publisher Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| CI báo AccessDenied khi ListBucket | Thiếu quyền list hoặc prefix condition sai | Kiểm tra bucket ARN và s3:prefix |
-| CI báo AccessDenied khi PutObject | Role không có quyền ghi object hoặc object ARN sai | Kiểm tra s3:PutObject và entity prefix |
-| Publish thất bại khi dọn file cũ | Thiếu s3:DeleteObject/s3:DeleteObjectVersion | Bổ sung quyền xóa cần thiết cho CI |
-| --skip-if-unchanged lỗi khi đọc metadata | CI thiếu quyền đọc object/metadata cần cho kiểm tra | Xem log SDK và bổ sung s3:GetObject nếu cần |
-| Backend trả 403 khi xem TechDocs | Backend thiếu GetObject hoặc ListBucket | Kiểm tra role reader của runtime backend |
-| Backend chỉ đọc được một entity | IAM prefix hoặc bucket root path giới hạn quá hẹp | Kiểm tra entity path và publisher config |
-| CI publish sai vị trí | --entity sai namespace/kind/name | So khớp với catalog-info.yaml |
-| GCS trả 403 | Service account hoặc Workload Identity thiếu role ở bucket | Kiểm tra principal, bucket scope và object permissions |
-| Azure trả AuthorizationPermissionMismatch | Identity thiếu data-plane role hoặc role assignment chưa lan truyền | Kiểm tra Storage Blob Data Reader/Contributor và container scope |
-| CI dùng nhầm credential | Static key hoặc environment variable ghi đè role mong muốn | Kiểm tra credential chain và bỏ key dùng chung |
-| Backend vô tình cần quyền ghi | techdocs.builder vẫn là local | Chuyển sang external nếu CI là builder |
-| Publish thành công nhưng Backstage chưa cập nhật | Cache hoặc đường dẫn entity/storage không khớp | Kiểm tra backend log, entity triplet và refresh/cache |
+| CI reports `AccessDenied` on `ListBucket` | Missing list permission or wrong prefix condition | Check bucket ARN and `s3:prefix` |
+| CI reports `AccessDenied` on `PutObject` | Role lacks object write permission or wrong object ARN | Check `s3:PutObject` and entity prefix |
+| Publish fails cleaning up old files | Missing `s3:DeleteObject`/`s3:DeleteObjectVersion` | Add required delete permissions for CI |
+| `--skip-if-unchanged` fails reading metadata | CI lacks object/metadata read permissions needed for check | Inspect SDK logs and add `s3:GetObject` if required |
+| Backend returns 403 viewing TechDocs | Backend missing `GetObject` or `ListBucket` | Check backend runtime reader role |
+| Backend reads only one entity | IAM prefix or bucket root path scoped too narrowly | Check entity path and publisher config |
+| CI publishes to wrong location | `--entity` has wrong `namespace/kind/name` | Cross-check with `catalog-info.yaml` |
+| GCS returns 403 | Service account or Workload Identity lacks bucket role | Check principal, bucket scope, and object permissions |
+| Azure returns `AuthorizationPermissionMismatch` | Identity lacks data-plane role or assignment has not propagated | Check `Storage Blob Data Reader/Contributor` and container scope |
+| CI uses wrong credential | Static key or environment variable overrides intended role | Inspect credential chain and remove shared keys |
+| Backend unexpectedly needs write access | `techdocs.builder` is still `local` | Switch to `external` if CI is the builder |
+| Publish succeeds but Backstage has not updated | Cache or mismatched entity/storage path | Check backend logs, entity triplet, and refresh/cache |
 
-Phân biệt lỗi xác thực với lỗi phân quyền: 401 thường chỉ ra credential thiếu hoặc không hợp lệ; 403 thường cho thấy principal đã được nhận diện nhưng không có quyền hoặc bị policy từ chối. Cloud SDK có thể ánh xạ mã lỗi khác nhau, vì vậy hãy kiểm tra response và audit log gốc.
+Distinguish authentication errors from authorization errors: 401 typically indicates missing or invalid credentials; 403 typically indicates the principal was recognized but lacks permission or was denied by policy. Cloud SDKs may map error codes differently, so inspect the original response and audit logs.
 
-## 15. Bài thực hành: tách role CI writer và Backstage reader trên S3
+## 15. Lab Exercise: Separating CI Writer and Backstage Reader Roles on S3
 
-### Mục tiêu
+### Objective
 
-Thiết lập bucket company-techdocs cho Payments API với hai role độc lập:
+Set up the `company-techdocs` bucket for Payments API with two independent roles:
 
-- techdocs-ci-payments-api: publish site vào prefix của Payments API.
-- backstage-techdocs-reader: đọc các site để phục vụ portal.
+- `techdocs-ci-payments-api`: publishes sites to Payments API's prefix.
+- `backstage-techdocs-reader`: reads sites to serve the portal.
 
-### Bước 1 — Tạo bucket private
+### Step 1 — Create a Private Bucket
 
-- Tạo bucket dedicated cho TechDocs.
-- Bật Block Public Access.
-- Bật versioning nếu tổ chức cần khả năng khôi phục object.
-- Chọn region phù hợp với backend và CI.
-- Không cấp public read hoặc ACL cho object.
+- Create a dedicated bucket for TechDocs.
+- Enable Block Public Access.
+- Enable versioning if the organization requires object recovery capability.
+- Select a region suitable for both backend and CI.
+- Do not grant public read or object ACLs.
 
-### Bước 2 — Tạo CI role
+### Step 2 — Create the CI Role
 
-- Thiết lập trust OIDC chỉ cho repository và branch được bảo vệ.
-- Gắn policy ListBucket giới hạn prefix Payments API.
-- Gắn policy PutObject/DeleteObject/DeleteObjectVersion cho object prefix tương ứng.
-- Bổ sung GetObject chỉ khi pipeline cần đọc metadata hoặc dùng tính năng skip-if-unchanged theo yêu cầu của publisher.
-- Không cấp PutBucketPolicy, DeleteBucket hoặc quyền IAM administration.
+- Configure OIDC trust only for the protected repository and branch.
+- Attach a `ListBucket` policy restricted to the Payments API prefix.
+- Attach `PutObject`/`DeleteObject`/`DeleteObjectVersion` policies for the corresponding object prefix.
+- Add `GetObject` only if the pipeline needs to read metadata or use `skip-if-unchanged` as required by the publisher.
+- Do not grant `PutBucketPolicy`, `DeleteBucket`, or IAM administration permissions.
 
-### Bước 3 — Tạo backend role
+### Step 3 — Create the Backend Role
 
-- Gắn role vào service account/workload chạy Backstage.
-- Cho phép ListBucket và GetObject trên prefix tài liệu cần phục vụ.
-- Không cấp quyền ghi/xóa object.
-- Không dùng chung role CI.
+- Attach the role to the service account/workload running Backstage.
+- Allow `ListBucket` and `GetObject` on the documentation prefix to be served.
+- Do not grant object write/delete permissions.
+- Do not share the CI role.
 
-### Bước 4 — Cấu hình Backstage
+### Step 4 — Configure Backstage
 
 ~~~yaml
 techdocs:
@@ -478,77 +478,77 @@ techdocs:
       region: ap-southeast-1
 ~~~
 
-Đảm bảo runtime backend nhận role reader thông qua cơ chế IAM role của nền tảng.
+Ensure the backend runtime receives the reader role through the platform's IAM role mechanism.
 
-### Bước 5 — Chạy CI publish
+### Step 5 — Run CI Publish
 
-- Merge thay đổi docs vào branch được bảo vệ.
-- CI assume role qua OIDC.
-- Generate site.
-- Publish đúng entity triplet.
-- Xác minh object xuất hiện trong prefix Payments API.
+- Merge a docs change into the protected branch.
+- CI assumes the role via OIDC.
+- Generate the site.
+- Publish using the exact entity triplet.
+- Verify objects appear in the Payments API prefix.
 
-### Bước 6 — Kiểm tra quyền
+### Step 6 — Verify Permissions
 
-1. Mở TechDocs từ entity Payments API trong Backstage.
-2. Xác nhận backend đọc được index.html và asset.
-3. Thử upload object bằng identity backend; thao tác phải bị từ chối.
-4. Thử xóa object bằng identity backend; thao tác phải bị từ chối.
-5. Thử CI ghi vào prefix Inventory API; thao tác phải bị từ chối.
-6. Thử CI publish lại Payments API; thao tác phải thành công.
+1. Open TechDocs from the Payments API entity in Backstage.
+2. Confirm the backend reads `index.html` and assets.
+3. Attempt to upload an object using the backend identity; the operation must be denied.
+4. Attempt to delete an object using the backend identity; the operation must be denied.
+5. Attempt CI write to the Inventory API prefix; the operation must be denied.
+6. Attempt CI republish for Payments API; the operation must succeed.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- CI và backend dùng hai identity khác nhau.
-- CI chỉ ghi/xóa trong prefix được giao.
-- Backend chỉ list/get tài liệu.
-- Bucket không public.
-- Workflow production chỉ nhận role từ branch/environment được tin cậy.
-- Backstage xem được tài liệu sau publish.
-- Audit log thể hiện đúng principal và thao tác.
+- CI and backend use two separate identities.
+- CI writes/deletes only within its assigned prefix.
+- Backend only lists/gets documentation.
+- Bucket is not public.
+- Production workflows obtain roles only from trusted branches/environments.
+- Backstage views documentation after publishing.
+- Audit logs show the expected principals and operations.
 
-## 16. Những sai lầm cần tránh
+## 16. Mistakes to Avoid
 
-- **Dùng một access key cho cả CI và backend:** credential bị chia sẻ và không thể giới hạn theo trách nhiệm.
-- **Cho backend quyền writer khi dùng external builder:** mở rộng quyền không cần thiết.
-- **Quên quyền delete khi republish:** object cũ có thể còn lại hoặc publisher thất bại khi dọn nội dung.
-- **Cấp Object Creator cho GCS mà không kiểm tra overwrite/delete:** role này không cho phép xem, xóa hoặc ghi đè object.
-- **Cấp quyền ở toàn project/account:** phạm vi rộng hơn bucket/container cần thiết.
-- **Để bucket public để frontend truy cập:** làm mất ranh giới kiểm soát ở TechDocs backend.
-- **Cho fork pull request dùng OIDC writer role:** code không tin cậy có thể publish nội dung vào storage production.
-- **Nhầm entity name với URL repository:** --entity phải là namespace/kind/name.
-- **Không kiểm tra prefix chữ hoa/thường:** policy có thể không khớp object path.
-- **Dùng role CI để xử lý thao tác quản trị bucket:** tách quyền vận hành hạ tầng khỏi quyền publish nội dung.
+- **Using one access key for both CI and backend:** credentials are shared and cannot be scoped by responsibility.
+- **Giving the backend writer permissions with external builder:** unnecessarily expands privileges.
+- **Forgetting delete permissions for republishes:** stale objects may remain or the publisher fails cleaning up content.
+- **Granting Object Creator on GCS without checking overwrite/delete:** this role does not allow viewing, deleting, or overwriting objects.
+- **Granting project/account-wide permissions:** broader than the required bucket/container.
+- **Making the bucket public for frontend access:** bypasses the control boundary at TechDocs backend.
+- **Letting fork pull requests assume the OIDC writer role:** untrusted code could publish content to production storage.
+- **Confusing entity name with repository URL:** `--entity` must be `namespace/kind/name`.
+- **Failing to check prefix casing:** policies may fail to match object paths.
+- **Using the CI role for bucket administration tasks:** separate infrastructure operations from content publishing permissions.
 
-## 17. Checklist trước khi đưa TechDocs storage vào production
+## 17. Pre-Production Checklist for TechDocs Storage
 
-- [ ] Chọn builder external khi CI là thành phần generate/publish.
-- [ ] Dùng object storage private và publisher thống nhất giữa CI/backend.
-- [ ] Tạo identity riêng cho CI publisher và TechDocs backend.
-- [ ] CI có quyền list, put và delete đúng phạm vi publish.
-- [ ] Backend chỉ có quyền list/get trong external builder.
-- [ ] Giới hạn object permission theo bucket/container và entity prefix khi có thể.
-- [ ] Không cấp quyền quản trị bucket cho CI hoặc backend.
-- [ ] Ưu tiên OIDC, workload identity hoặc managed identity.
-- [ ] Không lưu access key trong Git hoặc log.
-- [ ] Trust policy của CI chỉ chấp nhận repository/branch/environment được bảo vệ.
-- [ ] Không cấp writer credential cho fork pull request.
-- [ ] --entity khớp namespace/kind/name của Catalog entity.
-- [ ] Kiểm tra quyền delete khi publish lại và hành vi versioning/retention.
-- [ ] Kiểm thử backend đọc được nhưng không ghi/xóa được.
-- [ ] Kiểm thử CI không thể ghi vào entity prefix khác.
-- [ ] Bật audit log cho object write/delete và thay đổi IAM.
-- [ ] Có quy trình rotation/thu hồi credential và xử lý sự cố publish.
-- [ ] Kiểm tra log TechDocs backend và cloud provider sau triển khai.
+- [ ] `builder: external` selected when CI handles generate/publish.
+- [ ] Private object storage used with matching publisher across CI/backend.
+- [ ] Separate identities created for CI publisher and TechDocs backend.
+- [ ] CI has list, put, and delete permissions scoped to its publish target.
+- [ ] Backend has read-only list/get permissions under external builder.
+- [ ] Object permissions scoped by bucket/container and entity prefix where possible.
+- [ ] Neither CI nor backend has bucket administration permissions.
+- [ ] OIDC, workload identity, or managed identity preferred.
+- [ ] No access keys stored in Git or logs.
+- [ ] CI trust policy accepts only protected repositories/branches/environments.
+- [ ] Fork pull requests cannot obtain writer credentials.
+- [ ] `--entity` matches the Catalog entity's `namespace/kind/name`.
+- [ ] Delete permissions verified during republish alongside versioning/retention behavior.
+- [ ] Tested that backend can read but cannot write/delete.
+- [ ] Tested that CI cannot write to another entity's prefix.
+- [ ] Audit logging enabled for object writes/deletes and IAM changes.
+- [ ] Procedures exist for credential rotation/revocation and publish incident response.
+- [ ] TechDocs backend and cloud provider logs inspected after deployment.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Configuring CI/CD to Generate and Publish TechDocs](https://backstage.io/docs/features/techdocs/configuring-ci-cd/): workflow checkout, generate và publish từ CI.
-- [Backstage — Using Cloud Storage for TechDocs](https://backstage.io/docs/features/techdocs/using-cloud-storage/): cấu hình GCS, S3, Azure và quyền storage.
-- [Backstage — TechDocs Configuration Options](https://backstage.io/docs/features/techdocs/configuration/): builder local/external và publisher.
-- [Backstage — TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/): lệnh generate/publish và entity triplet.
-- [Backstage — Threat Model](https://backstage.io/docs/next/overview/threat-model/): trách nhiệm operator với quyền truy cập external storage.
-- [Google Cloud — Cloud Storage IAM Roles](https://cloud.google.com/storage/docs/access-control/iam-roles): Storage Object Viewer và Storage Object Admin.
-- [Microsoft — Azure Built-in Storage Roles](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/storage): Storage Blob Data Reader và Storage Blob Data Contributor.
+- [Backstage — Configuring CI/CD to Generate and Publish TechDocs](https://backstage.io/docs/features/techdocs/configuring-ci-cd/): workflow checkout, generate, and publish from CI.
+- [Backstage — Using Cloud Storage for TechDocs](https://backstage.io/docs/features/techdocs/using-cloud-storage/): GCS, S3, Azure configuration and storage permissions.
+- [Backstage — TechDocs Configuration Options](https://backstage.io/docs/features/techdocs/configuration/): local/external builders and publishers.
+- [Backstage — TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/): generate/publish commands and entity triplets.
+- [Backstage — Threat Model](https://backstage.io/docs/next/overview/threat-model/): operator responsibilities regarding external storage access.
+- [Google Cloud — Cloud Storage IAM Roles](https://cloud.google.com/storage/docs/access-control/iam-roles): Storage Object Viewer and Storage Object Admin.
+- [Microsoft — Azure Built-in Storage Roles](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/storage): Storage Blob Data Reader and Storage Blob Data Contributor.
 
-> **Lưu ý phiên bản:** Quyền cần thiết có thể thay đổi theo phiên bản TechDocs publisher, CLI và cloud SDK. Bài dùng quyền tối thiểu được tài liệu Backstage công bố cho S3 và các role data-plane tương ứng của GCS/Azure. Trước production, chạy thử publish/re-publish trên bucket thử nghiệm, xác minh audit log và thu hẹp policy theo đúng prefix/entity của portal.
+> **Version note:** Required permissions may vary depending on the TechDocs publisher, CLI, and cloud SDK versions. This lesson uses the minimum permissions published in Backstage documentation for S3 and corresponding data-plane roles for GCS/Azure. Before production, test publish/republish on a staging bucket, verify audit logs, and narrow policies to the exact prefixes/entities of your portal.

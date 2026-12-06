@@ -1,26 +1,26 @@
-# Xác định thay đổi cần tái tạo container hoặc nạp lại cấu hình
+# Determining Which Changes Require Container Recreation or Configuration Reloading
 
-## 1. Bài toán: đã sửa config hoặc secret, tại sao ứng dụng vẫn dùng giá trị cũ?
+## 1. The Problem: After Editing a Config or Secret, Why Does the App Still Use the Old Value?
 
-Một stack Docker Compose có Nginx, API và PostgreSQL đang chạy ổn định. Người vận hành chỉnh sửa cấu hình Nginx, thay token của API hoặc luân chuyển mật khẩu database. Tệp trên máy phát triển đã đổi, nhưng kết quả lại rất khác nhau:
+A Docker Compose stack with Nginx, an API, and PostgreSQL is running steadily. The operator updates the Nginx config, replaces the API token, or rotates the database password. The files on the development host have changed, yet the outcomes vary widely:
 
-- Nginx **vẫn trả nội dung theo cấu hình cũ** dù tệp mới đã xuất hiện trong container.
-- Container **vẫn nhìn thấy tệp config/secret cũ** vì cách triển khai mount hoặc cách editor thay thế file.
-- API **đọc secret một lần khi khởi động**, nên dù file đã thay đổi, bộ nhớ của tiến trình vẫn giữ giá trị trước đó.
-- `docker compose restart` chạy thành công nhưng **biến môi trường, quyền mount hoặc đường dẫn secret mới khai báo trong Compose không được áp dụng**.
-- PostgreSQL đọc `POSTGRES_PASSWORD_FILE` khi **khởi tạo data directory lần đầu**, nên thay file rồi recreate container vẫn **không tự đổi mật khẩu tài khoản đã tồn tại**.
+- Nginx **keeps serving responses from the old config** even though the new file already appears inside the container.
+- The container **still sees the old config/secret file** due to mount behavior or how the editor replaced the file.
+- The API **reads its secret once at startup**, so even after the file changes, process memory retains the earlier value.
+- `docker compose restart` succeeds yet **newly declared environment variables, mount permissions, or secret paths in Compose do not take effect**.
+- PostgreSQL reads `POSTGRES_PASSWORD_FILE` only when **initializing the data directory for the first time**, so editing the file and recreating the container **does not automatically change an existing account's password**.
 
-Các hiện tượng này không mâu thuẫn nhau. Chúng nằm ở **ba lớp cập nhật khác nhau**: nguồn dữ liệu bên ngoài container, cấu hình Docker container, và trạng thái mà **tiến trình ứng dụng** đã nạp.
+These behaviors do not contradict each other. They happen across **three distinct update layers**: the data source outside the container, the Docker container configuration, and the state loaded by the **application process**.
 
-Trong chương **Configs và secrets** của module **DEVOPS_DOCKER_COMPOSE**, bài học tập trung vào **xác định thay đổi nào cần reload ứng dụng, restart tiến trình hay tái tạo container (recreate)**. Mục tiêu là vận hành stack phát triển hoặc kiểm thử tích hợp có service, network, volume, biến môi trường, healthcheck, phụ thuộc và dữ liệu bền vững theo cách có thể kiểm chứng, tránh gián đoạn hoặc làm mất dữ liệu.
+In the **Configs and secrets** chapter of the **DEVOPS_DOCKER_COMPOSE** module, this lesson focuses on **determining which changes require an application reload, process restart, or container recreation**. The goal is to operate development or integration testing stacks with services, networks, volumes, environment variables, healthchecks, dependencies, and persistent data in a verifiable way without disruption or data loss.
 
-> **Quy tắc nền tảng:** **file nguồn đổi** không đồng nghĩa **file mà container thấy đã đổi**; **file trong container đổi** không đồng nghĩa **ứng dụng đã áp dụng giá trị mới**; **restart container** không đồng nghĩa **tạo container mới với cấu hình Compose mới**.
+> **Foundational rule:** **source file changed** does not mean **file seen by container changed**; **file in container changed** does not mean **application adopted the new value**; **restarting a container** does not mean **creating a new container with updated Compose configuration**.
 
-## 2. Ba lớp trạng thái cần phân biệt
+## 2. Three State Layers to Distinguish
 
-### 2.1. Lớp 1 — Nguồn config/secret
+### 2.1. Layer 1 — Config/Secret Source
 
-Ví dụ các file nằm cạnh `compose.yaml`:
+For example, files sitting next to `compose.yaml`:
 
 ```text
 project/
@@ -31,68 +31,68 @@ project/
     └── api_token.txt
 ```
 
-File `config/nginx.conf` và `secrets/api_token.txt` là **nguồn** để Compose cấp dữ liệu cho container. Một người sửa file trong repository, pipeline cập nhật file trên host, hay secret manager đồng bộ nội dung đều đang tác động ở lớp nguồn.
+`config/nginx.conf` and `secrets/api_token.txt` are the **sources** Compose uses to supply data to containers. Editing a file in the repo, a pipeline updating a file on the host, or a secret manager syncing contents all act at the source layer.
 
-**Điểm cần kiểm tra:** file nguồn thực sự đã đổi trên **máy/đường dẫn mà Compose và Docker Engine đang sử dụng** chưa? Với Docker context/builder từ xa, đừng mặc định file ở laptop tương đương file trên host đang chạy container.
+**Check:** has the source file actually changed on the **machine and path used by Compose and the Docker Engine**? With remote Docker contexts/builders, do not assume files on your laptop match files on the host running containers.
 
-### 2.2. Lớp 2 — Container đang được tạo với mô hình nào?
+### 2.2. Layer 2 — Which Model Was Used to Create the Container?
 
-Docker Compose đọc:
+Docker Compose reads:
 
-- `services.<name>.configs` và `configs` ở cấp cao nhất;
-- `services.<name>.secrets` và `secrets` ở cấp cao nhất;
-- `environment`, `env_file`, `volumes`, `command`, `user`, `healthcheck`, `image` và các trường khác.
+- `services.<name>.configs` and top-level `configs`;
+- `services.<name>.secrets` and top-level `secrets`;
+- `environment`, `env_file`, `volumes`, `command`, `user`, `healthcheck`, `image`, and other fields.
 
-Khi container đã được **tạo**, những thành phần như image, environment của tiến trình ban đầu, tập mount và cấu hình Engine không tự thay đổi chỉ vì tệp `compose.yaml` được sửa. Compose cần **đánh giá và tái tạo container** nếu cấu hình tạo container phải khác đi.
+Once a container is **created**, properties such as image, initial process environment, mount list, and Engine configuration do not change automatically just because `compose.yaml` was edited. Compose must **evaluate and recreate the container** when container creation specs change.
 
-### 2.3. Lớp 3 — Tiến trình ứng dụng đã đọc giá trị mới hay chưa?
+### 2.3. Layer 3 — Has the Application Process Read the New Value?
 
-Ngay cả khi `/etc/nginx/conf.d/default.conf` trong container chứa nội dung mới, Nginx có thể vẫn hoạt động theo cấu hình đã nạp vào bộ nhớ. Tùy ứng dụng, cần:
+Even when `/etc/nginx/conf.d/default.conf` inside the container holds new contents, Nginx may continue operating with the configuration loaded into memory. Depending on the app, you need:
 
-- **Reload**: yêu cầu tiến trình đang chạy đọc lại cấu hình mà không tạo container mới; chẳng hạn Nginx hỗ trợ reload qua `nginx -s reload`.
-- **Restart tiến trình/container**: thoát rồi khởi động lại chương trình để đọc file và environment runtime đang hiện diện.
-- **Recreate container**: bỏ container cũ, tạo container mới theo Compose model/image/mount mới, rồi chạy ứng dụng.
+- **Reload**: tell the running process to re-read config without creating a new container; for example, Nginx supports reload via `nginx -s reload`.
+- **Process/container restart**: exit and restart the program so it reads the file and runtime environment currently present.
+- **Container recreation**: discard the old container, create a new one from the updated Compose model/image/mounts, and start the app.
 
-Sơ đồ quyết định:
+Decision flow:
 
 ```mermaid
 flowchart TD
-    A["Nguồn config hoặc secret đã thay đổi"]
-    B{"Container đang thấy<br/>đúng dữ liệu mới chưa?"}
-    C["Kiểm tra mount, source path,<br/>cách ghi file và Docker Engine"]
-    D{"Compose model/image/mount/<br/>environment có đổi không?"}
-    E["docker compose up -d<br/>hoặc --force-recreate có kiểm soát"]
-    F{"Ứng dụng có hỗ trợ<br/>nạp lại an toàn không?"}
-    G["Validate + reload ứng dụng"]
-    H["Restart tiến trình/container<br/>nếu không hỗ trợ reload"]
-    I["Kiểm tra phiên bản hiệu lực,<br/>healthcheck, log và rollback"]
+    A["Config or secret source changed"]
+    B{"Does container already see<br/>the new data?"}
+    C["Inspect mount, source path,<br/>file write method, and Docker Engine"]
+    D{"Did Compose model/image/<br/>mount/environment change?"}
+    E["docker compose up -d<br/>or controlled --force-recreate"]
+    F{"Does the app support<br/>safe reloading?"}
+    G["Validate + reload application"]
+    H["Restart process/container<br/>if reload is unsupported"]
+    I["Verify effective version,<br/>healthcheck, logs, and rollback"]
     A --> B
-    B -->|"Chưa hoặc không rõ"| C --> D
-    B -->|"Đã thấy"| D
-    D -->|"Có / cần mount mới"| E --> I
-    D -->|"Không"| F
-    F -->|"Có"| G --> I
-    F -->|"Không"| H --> I
+    B -->|"Not yet or unclear"| C --> D
+    B -->|"Already visible"| D
+    D -->|"Yes / needs fresh mount"| E --> I
+    D -->|"No"| F
+    F -->|"Yes"| G --> I
+    F -->|"No"| H --> I
 ```
 
-**Không có một lệnh duy nhất đúng cho mọi ứng dụng.** Ta phải biết dữ liệu mới đã tới container chưa và ứng dụng đọc dữ liệu đó vào thời điểm nào.
+**There is no single command that fits every application.** You must know whether the new data has reached the container and when the application reads that data.
 
-## 3. Configs và secrets trong Compose là gì?
+## 3. What Are Configs and Secrets in Compose?
 
-Cả hai đều có thể cấp dữ liệu **dưới dạng file** bên trong container nhưng có mục đích khác nhau.
+Both can deliver data **as files** inside containers, yet they serve different purposes.
 
-| Thuộc tính | `configs` | `secrets` |
+| Property | `configs` | `secrets` |
 |---|---|---|
-| Mục đích | Cấu hình **không nhạy cảm**: web config, feature setting, template | Dữ liệu **nhạy cảm**: password, token, certificate private key |
-| Khai báo cấp cao nhất | `configs:` | `secrets:` |
-| Cấp quyền cho service | `services.<name>.configs` | `services.<name>.secrets` |
-| Đường dẫn mặc định trên Linux | `/<config-name>` | `/run/secrets/<secret-name>` |
-| Nguồn thông thường trong Docker Compose | `file`; một số bản hỗ trợ `environment`, `content` | `file` hoặc `environment` |
-| Thời điểm ứng dụng dùng nội dung | Phụ thuộc ứng dụng: lúc startup, lúc reload, mỗi request... | Phụ thuộc ứng dụng: lúc startup, khi token cache hết hạn, khi được báo reload... |
-| Có tự reload ứng dụng sau khi file đổi? | **Không mặc định** | **Không mặc định** |
-| Có thay cho quản trị quyền truy cập? | Không | Không; cần bảo vệ file nguồn, Engine, logs, quyền trong container |
+| Purpose | **Non-sensitive** config: web configs, feature settings, templates | **Sensitive** data: passwords, tokens, certificate private keys |
+| Top-level declaration | `configs:` | `secrets:` |
+| Service grant | `services.<name>.configs` | `services.<name>.secrets` |
+| Default Linux path | `/<config-name>` | `/run/secrets/<secret-name>` |
+| Typical sources in Docker Compose | `file`; some versions support `environment`, `content` | `file` or `environment` |
+| When app uses content | App-dependent: startup, reload, per request, etc. | App-dependent: startup, cached token expiry, reload signal, etc. |
+| Auto-reloads app when file changes? | **Not by default** | **Not by default** |
+| Replaces access governance? | No | No; still protect source files, Engine, logs, and in-container permissions |
 
-Ví dụ một service web được cấp config và secret:
+Example web service granted a config and a secret:
 
 ```yaml
 services:
@@ -112,160 +112,160 @@ secrets:
     file: ./secrets/api_key.txt
 ```
 
-Ở Linux container, mặc định `web_conf` thường xuất hiện ở `/web_conf` và `api_key` ở `/run/secrets/api_key`. Ứng dụng chỉ đọc được nếu file tồn tại, user chạy ứng dụng có quyền và ứng dụng được cấu hình đọc đúng đường dẫn.
+In a Linux container, `web_conf` defaults to `/web_conf` and `api_key` to `/run/secrets/api_key`. The app can read them only if the files exist, the app user has read permissions, and the app is configured to read those paths.
 
-Ví dụ trên là **mẫu khai báo**, không phải ứng dụng chạy ngay: image `your-web-image:approved` phải tồn tại và có chương trình đọc hai file tương ứng.
+This example is a **declaration pattern**, not a runnable app: `your-web-image:approved` must exist and contain a program reading both files.
 
-### 3.1. Configs/secret khác environment
+### 3.1. Configs/Secrets Differ from `environment`
 
-Biến trong `environment` được cấp như giá trị môi trường lúc tạo container; thay nội dung file `.env` hoặc `compose.yaml` không cập nhật môi trường của container đã tạo. Vì vậy, với thay đổi `environment.API_URL`, cần **recreate container**, không chỉ restart.
+Variables in `environment` are passed as process environment values when the container is created; editing `.env` or `compose.yaml` does not update the environment of an already created container. Therefore, changing `environment.API_URL` requires **container recreation**, not just a restart.
 
-Secret/config kiểu file cho phép ứng dụng tự mở file, nhưng không có gì đảm bảo ứng dụng sẽ đọc lại tự động. **File mount được cập nhật** và **runtime đã đọc lại nội dung** là hai việc độc lập.
+File-based secrets/configs let the app open files on its own, yet nothing guarantees the app re-reads them automatically. **Mounted file updated** and **runtime re-read contents** are two independent events.
 
-### 3.2. Configs và secrets trong local Compose khác Docker Swarm
+### 3.2. Local Compose Configs and Secrets Differ from Docker Swarm
 
-Trong **Docker Compose thông thường** chạy ứng dụng trên Engine, file-backed configs/secrets thường được thực hiện bằng **file mount/bind mount**. Vì vậy kết quả khi cập nhật nguồn có thể phụ thuộc đường dẫn, inode, cách editor ghi file và Docker Desktop/Engine.
+In **standard Docker Compose** running on a Docker Engine, file-backed configs/secrets are commonly implemented via **file mounts / bind mounts**. Consequently, outcomes when updating sources can depend on paths, inodes, how editors write files, and Docker Desktop/Engine behavior.
 
-Trong **Docker Swarm** với `docker stack deploy`, config/secret là những object được quản lý theo cơ chế khác, về nguyên tắc là **bất biến**; muốn đổi giá trị thường cần tạo object **tên phiên bản mới** rồi cập nhật service để rollout.
+In **Docker Swarm** with `docker stack deploy`, configs/secrets are objects managed differently and are **immutable** by principle; changing values typically requires creating an object with a **new version name** and updating the service to roll out.
 
-**Không nên áp dụng máy móc** một kết luận từ Swarm sang `docker compose up`, hoặc ngược lại. Bài thực hành bên dưới dùng **Docker Compose V2 local với Linux containers** và tệp nguồn `file:`.
+**Do not blindly carry over** conclusions from Swarm to `docker compose up` or vice versa. The lab below uses **local Docker Compose V2 with Linux containers** and `file:` sources.
 
-## 4. Các thay đổi nào cần reload, restart hay recreate?
+## 4. Which Changes Need Reload, Restart, or Recreate?
 
-Bảng này là công cụ quyết định chính của bài. Trong thực tế cần kiểm tra cả cách triển khai Compose và cơ chế đọc config của ứng dụng.
+This table is the primary decision tool of the lesson. In practice, check both your Compose implementation and your app's config-reading logic.
 
-| Thay đổi | Container có tự nhận thay đổi? | Hành động thường cần | Lý do |
+| Change | Does Container Auto-Receive Change? | Action Usually Needed | Reason |
 |---|---|---|---|
-| Sửa **nội dung** file config đang được mount và container đã thấy nội dung mới | **File có thể đổi; tiến trình chưa chắc đổi** | Validate rồi **reload** nếu app hỗ trợ; nếu không, **restart** | Config thường được app đọc vào bộ nhớ. |
-| Sửa file config bằng editor có thao tác **thay tệp/đổi inode**, container vẫn thấy file cũ | **Không bảo đảm** | Kiểm tra mount và **recreate** nếu cần gắn lại source | Bind mount file có thể vẫn trỏ inode cũ. |
-| Đổi `source` hoặc `target` của `configs`/`secrets` | **Không** | **Recreate** service | Thay đổi bố cục mount của container. |
-| Thêm/xóa quyền cấp `configs`/`secrets` cho service | **Không** | **Recreate** service | Container phải nhận tập file được cấp mới. |
-| Đổi `environment` hoặc `env_file` dùng khi tạo container | **Không** | **Recreate** | Restart không tái tạo environment/container specification. |
-| Đổi image, `command`, `user`, bind mount hoặc khai báo healthcheck | **Không** | **Recreate** (và build/pull image nếu cần) | Thuộc cấu hình tạo container. |
-| Sửa file secret nguồn, container **đã thấy nội dung mới**, app đọc lại mỗi lần sử dụng | Có thể | **Không cần restart** nếu app thực sự đọc động; kiểm chứng | Đọc lại file có thể lấy giá trị mới. |
-| Sửa file secret, container thấy mới nhưng app **cache secret lúc startup** | File có thể mới, app còn cũ | Reload nếu app hỗ trợ an toàn; nếu không **restart** | Tiến trình phải nạp lại thông tin xác thực. |
-| Sửa secret nhưng file mount bên trong container **chưa thấy mới** | Không | **Recreate** để gắn nguồn mới, sau đó kiểm tra | Restart không nhất thiết gắn lại file đã bị thay thế. |
-| Đổi mật khẩu **khởi tạo** PostgreSQL trong file `POSTGRES_PASSWORD_FILE` khi DB đã có data volume | Container có thể nhận file mới, nhưng DB **không tự đổi** | **Thực hiện lệnh đổi password trong DB**, phối hợp update client | Biến khởi tạo thường chỉ dùng khi tạo cluster lần đầu. |
-| Sửa cấu hình đã **COPY vào image** lúc build | Không | **Build lại image + recreate** | Không có file mount để đọc từ host. |
-| Chỉ sửa file dùng cho CI/test chưa được mount hoặc sử dụng | Không | Chưa cần reload/recreate runtime | Không ảnh hưởng service đang chạy. |
+| Edit **contents** of mounted config file and container sees new content | **File may update; process not guaranteed** | Validate then **reload** if app supports it; else **restart** | Configs are usually loaded into app memory. |
+| Edit config file via editor doing **replace/inode change**; container sees old file | **Not guaranteed** | Check mount and **recreate** if source needs reattaching | Single-file bind mount may still point to old inode. |
+| Change `source` or `target` of `configs`/`secrets` | **No** | **Recreate** service | Changes the container's mount layout. |
+| Add/remove `configs`/`secrets` grants on a service | **No** | **Recreate** service | Container must receive updated granted file set. |
+| Change `environment` or `env_file` used at container creation | **No** | **Recreate** | Restart does not rebuild container env/specification. |
+| Change image, `command`, `user`, bind mounts, or healthcheck | **No** | **Recreate** (and build/pull image if needed) | Part of container creation config. |
+| Edit secret source file; container **sees new content**; app reads on every use | Possibly | **No restart needed** if app truly reads dynamically; verify | Re-reading the file fetches the new value. |
+| Edit secret file; container sees new content; app **caches secret at startup** | File updated, app stale | Reload if safely supported; else **restart** | Process must re-load credentials. |
+| Edit secret yet mounted file in container **does not show update** | No | **Recreate** to attach fresh source, then verify | Restart does not necessarily rebind a replaced file. |
+| Change PostgreSQL **init** password in `POSTGRES_PASSWORD_FILE` when DB volume exists | Container sees new file, DB **does not auto-change** | **Run password-change command inside DB**, coordinate client updates | Init variables normally apply only on first cluster initialization. |
+| Edit config that was **COPY'd into image** at build time | No | **Rebuild image + recreate** | No host mount exists to read from. |
+| Edit only CI/test files not mounted or used by runtime | No | No runtime reload/recreate needed | Does not affect running services. |
 
-**Phân biệt câu hỏi “cần restart không?” và “cần recreate không?”** Nếu Compose model đã thay đổi, ngay cả restart thành công vẫn có thể tiếp tục chạy container cũ với mount/environment cũ.
+**Separate "needs restart?" from "needs recreate?"** When the Compose model changes, even a successful restart keeps running the old container with old mounts and environment.
 
-### Quy tắc ngắn gọn
+### Concise Rule of Thumb
 
-- **Đổi thứ gì thuộc cách tạo container?** → cần `up` tạo lại container khi cấu hình đã thay đổi; cân nhắc `--force-recreate` nếu cần chắc chắn.
-- **Chỉ đổi nội dung file, container đã thấy file mới và app hỗ trợ reload?** → validate + reload, không nhất thiết recreate.
-- **File trong container không thấy mới, hoặc app chỉ đọc lúc startup?** → giải quyết đường đi của file, rồi restart/recreate tùy trường hợp.
-- **Đổi bí mật trong dịch vụ stateful?** → cần cả thao tác thay credential trong **hệ thống đích**, không chỉ thay file.
+- **Changed something in how the container is created?** → run `up` to recreate when config changed; consider `--force-recreate` if you need certainty.
+- **Changed only file content, container already sees the new file, and app supports reload?** → validate + reload, no recreation needed.
+- **Container does not see the new file, or app reads only at startup?** → fix file propagation, then restart/recreate as appropriate.
+- **Changed a secret for a stateful service?** → update the credential in the **target system** too, not just the file.
 
-## 5. Phân biệt bốn lệnh vận hành thường bị nhầm
+## 5. Distinguishing Four Frequently Confused Operational Commands
 
-### 5.1. docker compose config --quiet
+### 5.1. `docker compose config --quiet`
 
 ```bash
 docker compose config --quiet
 ```
 
-Lệnh kiểm tra Compose model theo cú pháp và nhiều ràng buộc cấu hình; **không tạo lại container** và **không yêu cầu ứng dụng reload**. Nó không chứng minh nội dung file mount đang thấy đã mới, hay secret đã được ứng dụng sử dụng.
+Validates Compose model syntax and constraints; it **does not recreate containers** and **does not tell apps to reload**. It proves neither that mounted files show updated content nor that apps are using a new secret.
 
-Không tùy tiện in đầy đủ `docker compose config` trên môi trường có secrets; một số nguồn config và nội suy có thể làm lộ dữ liệu nhạy cảm trong output hoặc log.
+Never blindly print full `docker compose config` in environments with secrets; some config sources and interpolations can expose sensitive data in output or logs.
 
-### 5.2. docker compose restart SERVICE
+### 5.2. `docker compose restart SERVICE`
 
 ```bash
 docker compose restart web
 ```
 
-Lệnh **dừng rồi chạy lại container service hiện tại**; tiến trình bên trong được khởi động lại theo cấu hình container đã được tạo. Đây có thể là cách khiến app đọc lại **file hiện đang được mount**, nếu tiến trình đọc file lúc startup.
+**Stops and starts the existing service container**; internal processes restart using the container spec already created. This can make an app re-read **currently mounted files** if the process reads files at startup.
 
-Nhưng theo tài liệu Docker, **thay đổi `compose.yaml` không được áp dụng chỉ bằng `restart`**. Ví dụ sửa `environment`, nguồn mount, user hoặc image rồi restart **không thể coi là triển khai cấu hình mới**.
+However, per Docker documentation, **changes to `compose.yaml` are not applied merely by `restart`**. Editing `environment`, mount sources, users, or images and running restart **cannot be treated as deploying the new configuration**.
 
-### 5.3. docker compose up -d SERVICE
+### 5.3. `docker compose up -d SERVICE`
 
 ```bash
 docker compose up -d web
 ```
 
-`up` đối chiếu cấu hình và image với container hiện tại. Nếu cấu hình hoặc image thay đổi, Compose có thể **stop và recreate** container service đó; các named volume vẫn được giữ theo quy tắc thông thường.
+`up` compares configuration and images against the existing container. When config or image changed, Compose **stops and recreates** that service's container; named volumes are preserved under standard rules.
 
-**Điểm cần thận trọng:** chỉnh sửa **chỉ byte của file-backed config/secret** có thể không làm Compose xác định rằng service model đã đổi. Vì vậy, **đừng dựa duy nhất vào `up -d` không kèm tùy chọn** để bảo đảm một container được remount sau khi đổi tệp nguồn.
+**Caution:** editing **only bytes inside a file-backed config/secret** may not make Compose detect a service model change. Therefore, **do not rely solely on plain `up -d`** to guarantee a container remounts after editing a source file.
 
-### 5.4. docker compose up -d --force-recreate --no-deps SERVICE
+### 5.4. `docker compose up -d --force-recreate --no-deps SERVICE`
 
 ```bash
 docker compose up -d --force-recreate --no-deps web
 ```
 
-- `--force-recreate`: yêu cầu tạo lại container ngay cả khi Compose không phát hiện khác biệt về cấu hình/image.
-- `--no-deps`: không khởi động hoặc tác động tới các service phụ thuộc chỉ để triển khai riêng `web`.
-- Đây là biện pháp thích hợp khi muốn bảo đảm container mới nhận mount hoặc cấu hình theo Compose model hiện hành.
+- `--force-recreate`: forces container recreation even if Compose detects no config/image diff.
+- `--no-deps`: avoids starting or touching dependent services just to deploy `web`.
+- This is the right option when you want to guarantee a fresh container picks up mounts or specs from the current Compose model.
 
-**Không dùng `--force-recreate` như một phản xạ bất kể gián đoạn.** Tạo lại container có thể gây gián đoạn kết nối, tác động trạng thái trong writable layer và buộc app khởi động lại. Với database, cần backup/điều phối và kiểm tra healthcheck/dữ liệu trước khi thao tác.
+**Do not reach for `--force-recreate` reflexively regardless of disruption.** Recreating containers drops connections, discards writable-layer state, and restarts apps. For databases, verify backups, coordination, healthchecks, and data first.
 
-### So sánh trực tiếp
+### Direct Comparison
 
-| Lệnh | File trong container sẽ đổi? | Tiến trình đọc lại? | Có áp dụng Compose model mới? |
+| Command | Will File in Container Change? | Will Process Re-read? | Applies Updated Compose Model? |
 |---|---|---|---|
-| `docker compose config --quiet` | **Không tác động** | Không | Chỉ kiểm tra. |
-| `docker compose exec web nginx -s reload` | Không thay đổi mount | **Có**, nếu reload thành công và app hỗ trợ | Không. |
-| `docker compose restart web` | Không remount theo model mới; file đang mount có thể đã đổi sẵn | **Có**, vì process khởi động lại | **Không**. |
-| `docker compose up -d web` | Tùy Compose có recreate hay không | Có nếu container được recreate | **Có khi Compose phát hiện cấu hình/image đổi**. |
-| `docker compose up -d --force-recreate --no-deps web` | Container mới nhận mount theo model hiện tại | Có, app chạy lại từ đầu | **Có**, chủ động recreate. |
+| `docker compose config --quiet` | **No effect** | No | Validation only. |
+| `docker compose exec web nginx -s reload` | Mount unchanged | **Yes**, if reload succeeds and app supports it | No. |
+| `docker compose restart web` | Does not remount per new model; mounted file may already reflect edits | **Yes**, since process restarts | **No**. |
+| `docker compose up -d web` | Depends on whether Compose recreates | Yes if container is recreated | **Yes when Compose detects config/image change**. |
+| `docker compose up -d --force-recreate --no-deps web` | Fresh container gets mounts per current model | Yes, app starts fresh | **Yes**, explicit recreate. |
 
-## 6. Vì sao thay file trên host có thể không cập nhật file mount?
+## 6. Why Can Editing a Host File Fail to Update the Mount?
 
-Với local Docker Compose, file-backed config/secret có thể được Engine gắn vào container bằng **single-file bind mount**. Hai cách sửa file có hệ quả khác nhau.
+In local Docker Compose, file-backed configs/secrets may be attached to containers via **single-file bind mounts**. Two ways of editing files produce different outcomes.
 
-### 6.1. Ghi đè nội dung trên cùng file (in-place write)
+### 6.1. Overwriting Content In Place (In-Place Write)
 
-Một chương trình mở **cùng file inode**, ghi nội dung mới rồi đóng. Với một file bind mount, container **có thể** đọc được nội dung mới qua đường dẫn đã mount mà không recreate.
+A program opens **the same file inode**, writes new bytes, and closes it. With a file bind mount, the container **can** read the updated content through the mount without recreation.
 
-Nhưng điều này **không làm ứng dụng tự reload**. Nếu Nginx đã nạp file khi khởi động, bạn vẫn phải validate và ra lệnh reload/restart phù hợp.
+Yet this **does not auto-reload the application**. If Nginx loaded the file at startup, you must still validate and issue a reload or restart.
 
-### 6.2. Thay thế file bằng file mới (atomic replace/rename)
+### 6.2. Replacing with a New File (Atomic Replace/Rename)
 
-Nhiều editor, pipeline và công cụ quản lý secret không ghi trực tiếp vào inode cũ: chúng tạo file tạm rồi **rename** để thay file nguồn. Đường dẫn host nhìn như không đổi, nhưng file có thể là inode mới. Single-file bind mount đang hoạt động **có thể tiếp tục trỏ tới inode cũ**.
+Many editors, pipelines, and secret tools do not overwrite the old inode directly: they write a temporary file and **rename** it over the source path. The host path looks unchanged, yet the file now has a new inode. An active single-file bind mount **may keep pointing to the old inode**.
 
-Kết quả:
+Result:
 
 ```text
 Host:      ./config/nginx.conf  → VERSION_2
 Container: /etc/nginx/conf.d/default.conf → VERSION_1
 ```
 
-Trong tình huống này, chỉ chạy `nginx -s reload` không giúp Nginx đọc VERSION_2 nếu container vẫn thấy VERSION_1. **Cần xử lý mount trước**, thường bằng recreate service, rồi mới xác minh ứng dụng.
+In this situation, running `nginx -s reload` cannot make Nginx read VERSION_2 if the container only sees VERSION_1. **Fix the mount first**, usually by recreating the service, then verify the application.
 
-**Không có bảo đảm phổ quát** rằng mọi Docker Desktop, Linux Engine, filesystem và phiên bản Compose đều phản ứng giống nhau với một thao tác chỉnh sửa file. Cần **quan sát trong container** để quyết định.
+**There is no universal guarantee** that every Docker Desktop, Linux Engine, filesystem, and Compose version reacts identically to a given file edit. **Observe inside the container** to decide.
 
-### 6.3. Cách phát hiện mà không in secrets
+### 6.3. How to Detect Changes Without Printing Secrets
 
-Với config **không nhạy cảm**, có thể so sánh marker/phiên bản tệp:
+For **non-sensitive** configs, compare a marker or file version:
 
 ```bash
 docker compose exec web grep CONFIG_VERSION /etc/nginx/conf.d/default.conf
 ```
 
-Với secret thật, **không in nội dung secret ra terminal hoặc log**. Có thể kiểm tra:
+For real secrets, **never print secret contents to terminals or logs**. You can check:
 
 ```bash
 docker compose exec reader sh -c 'test -r /run/secrets/demo_token && echo secret_file_readable'
 ```
 
-Với hệ thống thật, nếu cần biết secret đã được xoay đúng, dùng một **version ID không nhạy cảm**, trạng thái từ secret manager hoặc phép thử xác thực có kiểm soát. Hash của secret ít entropy cũng có thể hỗ trợ dò đoán; không xuất hash/độ dài secret thật một cách tùy tiện.
+In real systems, to confirm a secret rotated properly, rely on a **non-sensitive version ID**, status from the secret manager, or a controlled authentication check. Hashing low-entropy secrets can enable guessing attacks; do not output hashes or lengths of real secrets casually.
 
-## 7. Bài thực hành: Nginx config và một secret file
+## 7. Hands-On Lab: Nginx Config and a Secret File
 
-Lab này **không có Dockerfile**. Nó dùng Nginx để thấy rõ ba trạng thái:
+This lab has **no Dockerfile**. It uses Nginx to clearly observe three states:
 
-1. Nội dung file cấu hình ở host.
-2. Nội dung file cấu hình đang được mount trong container.
-3. Hành vi HTTP của tiến trình Nginx sau khi nạp cấu hình.
+1. Config file contents on the host.
+2. Config file contents mounted inside the container.
+3. HTTP behavior of the Nginx process after loading configuration.
 
-Service Alpine thứ hai giúp kiểm tra secret đã được cấp cho đúng service. Lab chỉ dùng dữ liệu demo, **không dùng credential thật**.
+A second Alpine service verifies that the secret is granted only to the right service. The lab uses dummy data only, **never real credentials**.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
-Tạo một thư mục thực hành riêng:
+Create a dedicated lab directory:
 
 ```text
 compose-config-refresh-lab/
@@ -276,11 +276,11 @@ compose-config-refresh-lab/
     └── demo_token.txt
 ```
 
-Khi chạy lab, cần Docker Engine hỗ trợ Linux containers, Docker Compose V2, image Nginx/Alpine có thể pull, cổng `18080` host đang trống. Đặt file secret demo ngoài Git hoặc cấu hình `.gitignore` phù hợp; lab không tự tạo file nhạy cảm trên máy khác.
+To run the lab, you need Docker Engine supporting Linux containers, Docker Compose V2, ability to pull Nginx/Alpine images, and host port `18080` free. Keep demo secret files out of Git or set `.gitignore` accordingly; the lab does not create sensitive files on other machines.
 
-### 7.2. Tạo config Nginx V1
+### 7.2. Create Nginx Config V1
 
-Nội dung `config/nginx.conf`:
+Contents of `config/nginx.conf`:
 
 ```nginx
 server {
@@ -293,15 +293,15 @@ server {
 }
 ```
 
-Nội dung `secrets/demo_token.txt` chứa đúng một dòng **giả**:
+`secrets/demo_token.txt` contains a single **dummy** line:
 
 ```text
 lab-token-one
 ```
 
-Nếu công cụ ghi file thêm newline, đó cũng là một byte của secret; với credential thật cần kiểm tra định dạng đầu vào mà ứng dụng mong đợi.
+If an editor adds a trailing newline, that becomes a byte of the secret too; with real credentials, verify the exact input format your app expects.
 
-### 7.3. Tạo compose.yaml
+### 7.3. Create `compose.yaml`
 
 ```yaml
 name: config-refresh-lab
@@ -330,17 +330,17 @@ secrets:
     file: ./secrets/demo_token.txt
 ```
 
-Giải thích:
+Explanation:
 
-- `web_conf` là config được khai báo cấp cao nhất rồi **cấp riêng cho service web**. Chúng ta đặt target là `/etc/nginx/conf.d/default.conf` để Nginx nạp file đó theo cấu hình image.
-- `demo_token` được **chỉ cấp cho reader**, mặc định có đường dẫn `/run/secrets/demo_token`. Service `web` không được cấp secret này.
-- `reader` giữ tiến trình sống để bạn có thể kiểm tra mount bằng `docker compose exec`. Nó không publish port.
-- Không cần khai báo network riêng: Compose sẽ tạo default network của project nếu cần. Tác vụ này không cần kết nối giữa hai service.
-- Lab không dùng named volume vì mục đích là reload/recreate config. Trong stack thực tế, database/upload phải có chính sách lưu dữ liệu riêng.
+- `web_conf` is declared at the top level and **granted solely to `web`**. We set target `/etc/nginx/conf.d/default.conf` so Nginx loads it per the image's configuration.
+- `demo_token` is **granted only to `reader`**, defaulting to `/run/secrets/demo_token`. Service `web` is not granted this secret.
+- `reader` stays alive so you can inspect mounts with `docker compose exec`. It publishes no ports.
+- No custom network is needed: Compose creates the project's default network if required. This exercise requires no traffic between the two services.
+- The lab uses no named volumes since the goal is config reload/recreate. In real stacks, databases/uploads require dedicated data persistence policies.
 
-### 7.4. Xác minh Engine và khởi động
+### 7.4. Verify Engine and Start Up
 
-Tại thư mục `compose-config-refresh-lab`:
+Inside `compose-config-refresh-lab`:
 
 ```bash
 docker compose version
@@ -351,125 +351,125 @@ docker compose up -d
 docker compose ps
 ```
 
-Các lệnh đầu cho biết **Docker context/Engine** đang nhận yêu cầu. Với Engine từ xa, `127.0.0.1:18080` trong port mapping là loopback của **host Engine**, không nhất thiết là loopback laptop.
+The first commands show which **Docker context/Engine** receives requests. With a remote Engine, `127.0.0.1:18080` in the port mapping binds to the **Engine host's** loopback, not necessarily your laptop's loopback.
 
-Từ host có Engine local:
+From the host running the local Engine:
 
 ```bash
 curl http://127.0.0.1:18080/
 ```
 
-Đầu ra HTTP dự kiến:
+Expected HTTP output:
 
 ```text
 CONFIG_VERSION=V1
 ```
 
-Trên Windows PowerShell có thể dùng:
+On Windows PowerShell you can run:
 
 ```powershell
 (Invoke-WebRequest -Uri 'http://127.0.0.1:18080/').Content
 ```
 
-Kiểm tra cấu hình Nginx đang thấy trong container:
+Check the config Nginx sees inside the container:
 
 ```bash
 docker compose exec web nginx -t
 docker compose exec web grep CONFIG_VERSION /etc/nginx/conf.d/default.conf
 ```
 
-Vì đó là config demo không nhạy cảm, việc in marker `CONFIG_VERSION` là phù hợp. Không thực hiện tương tự đối với secret thật.
+Since this is a non-sensitive demo config, printing the `CONFIG_VERSION` marker is safe. Do not do this with real secrets.
 
-### 7.5. Quan sát secret cấp cho đúng service
+### 7.5. Observe the Secret Granted to the Right Service
 
-Kiểm tra file được cấp cho `reader`:
+Check the file granted to `reader`:
 
 ```bash
 docker compose exec reader sh -c 'test -r /run/secrets/demo_token && echo secret_file_readable'
 ```
 
-Kết quả dự kiến:
+Expected result:
 
 ```text
 secret_file_readable
 ```
 
-Không cần và không nên in nội dung secret. Một service không được liệt kê trong `services.<name>.secrets` **không tự nhận** secret chỉ vì nó được khai báo cấp cao nhất. Nếu cần kiểm tra có mặt/không có mặt trong lab, có thể chạy:
+Do not print secret contents. A service not listed under `services.<name>.secrets` **does not automatically receive** a secret just because it was declared at the top level. To verify absence in the lab, run:
 
 ```bash
 docker compose exec web sh -c 'if test -e /run/secrets/demo_token; then echo unexpectedly_present; else echo not_granted; fi'
 ```
 
-Kết quả dự kiến là `not_granted`. Đây là kiểm chứng cấp quyền theo service trong cấu hình lab, **không phải bằng chứng về toàn bộ cơ chế an toàn của host**.
+Expected result: `not_granted`. This verifies per-service grants within the lab config, **not full host-level security guarantees**.
 
-### 7.6. Sửa config sang V2 nhưng chưa reload
+### 7.6. Edit Config to V2 Without Reloading Yet
 
-Trong `config/nginx.conf` trên máy thực hành, **chỉ thay**:
+In `config/nginx.conf` on your lab machine, **change only**:
 
 ```nginx
 return 200 "CONFIG_VERSION=V1\n";
 ```
 
-thành:
+to:
 
 ```nginx
 return 200 "CONFIG_VERSION=V2\n";
 ```
 
-Không sửa `compose.yaml`. Trước khi tác động runtime, quan sát **hai thứ riêng biệt**.
+Do not edit `compose.yaml`. Before touching the runtime, observe **two separate things**.
 
-**A — Container có thấy file V2 hay chưa?**
+**A — Does the container see V2 yet?**
 
 ```bash
 docker compose exec web grep CONFIG_VERSION /etc/nginx/conf.d/default.conf
 ```
 
-Kết quả có thể là `CONFIG_VERSION=V2` **hoặc** vẫn `V1`, tùy việc file được cập nhật tại chỗ hay bị thay thế, đặc tính mount và phiên bản Engine/Compose.
+The result may be `CONFIG_VERSION=V2` **or** still `V1`, depending on whether the file was updated in place or replaced, mount behavior, and Engine/Compose versions.
 
-**B — Ứng dụng HTTP đã đổi hành vi chưa?**
+**B — Has the HTTP application changed behavior yet?**
 
 ```bash
 curl http://127.0.0.1:18080/
 ```
 
-Nếu container đã nhìn thấy V2 nhưng Nginx chưa reload, HTTP vẫn có thể trả V1, bởi tiến trình đang dùng cấu hình đã nạp vào bộ nhớ lúc startup.
+If the container sees V2 yet Nginx has not reloaded, HTTP can still return V1 because the process uses the configuration loaded into memory at startup.
 
-### 7.7. Nhánh 1: file trong container đã là V2 → validate và reload
+### 7.7. Branch 1: File in Container Is Already V2 → Validate and Reload
 
-Nếu lệnh `grep` cho thấy **V2**, kiểm tra cú pháp Nginx trước:
+If `grep` shows **V2**, validate Nginx syntax first:
 
 ```bash
 docker compose exec web nginx -t
 ```
 
-Chỉ khi validation thành công mới yêu cầu tiến trình đọc lại:
+Only after validation succeeds, tell the process to reload:
 
 ```bash
 docker compose exec web nginx -s reload
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 curl http://127.0.0.1:18080/
 docker compose logs --tail=50 web
 ```
 
-Kết quả HTTP mong đợi là `CONFIG_VERSION=V2`. Container service **không nhất thiết bị tái tạo**; Nginx hỗ trợ reload theo cơ chế riêng của nó. Nếu reload thất bại, xem lỗi Nginx và giữ phương án rollback config hợp lệ.
+Expected HTTP output is `CONFIG_VERSION=V2`. The service container **did not need to be recreated**; Nginx supports reloading via its own mechanism. If reload fails, inspect Nginx errors and keep a valid config ready to roll back.
 
-**Không dùng lệnh reload của Nginx cho app khác**. PostgreSQL, API framework, reverse proxy, Java server... có giao diện và phạm vi reload khác nhau. Đọc tài liệu của từng ứng dụng và xác định thứ gì được nạp lại.
+**Do not reuse Nginx's reload command for other apps.** PostgreSQL, API frameworks, reverse proxies, and Java servers all have different reload interfaces and scopes. Read each application's documentation to see what actually reloads.
 
-### 7.8. Nhánh 2: container vẫn thấy V1 → recreate để gắn lại nguồn
+### 7.8. Branch 2: Container Still Sees V1 → Recreate to Reattach Source
 
-Nếu file host đã là V2 nhưng file bên trong container vẫn là V1, `nginx -s reload` **không thể khiến ứng dụng đọc được V2 chưa hiện diện**.
+If the host file is V2 yet the file inside the container remains V1, `nginx -s reload` **cannot make the app read a V2 file that is not present yet**.
 
-Chạy có kiểm soát:
+Run in a controlled manner:
 
 ```bash
 docker compose up -d --force-recreate --no-deps web
 ```
 
-Rồi kiểm tra:
+Then verify:
 
 ```bash
 docker compose exec web grep CONFIG_VERSION /etc/nginx/conf.d/default.conf
@@ -477,83 +477,83 @@ docker compose exec web nginx -t
 curl http://127.0.0.1:18080/
 ```
 
-Container mới sẽ được tạo theo model hiện tại và gắn lại nguồn config. Nếu nguồn đúng và hợp lệ, kết quả dự kiến là V2.
+A fresh container is created from the current model and reattaches the config source. Provided the source is right and valid, the expected output is V2.
 
-**Vì sao không dùng mỗi `restart`?** Restart chạy lại cùng container, không tạo lại tập mount theo tệp Compose mới và không phải biện pháp chắc chắn để gắn file khác inode.
+**Why not just `restart`?** Restart re-runs the same container without recreating mounts from the Compose file and cannot reliably rebind a file with a new inode.
 
-**Vì sao không chỉ dùng `up -d web`?** Khi chỉ nội dung file host đổi, Compose không bảo đảm phát hiện thay đổi đó như một khác biệt container spec. `--force-recreate` là cách chủ động yêu cầu tạo lại khi cần remount.
+**Why not just `up -d web`?** When only host file contents changed, Compose is not guaranteed to detect that as a container-spec diff. `--force-recreate` explicitly forces recreation when a remount is needed.
 
-### 7.9. Kiểm tra metadata Mounts khi cần
+### 7.9. Inspect Mounts Metadata When Needed
 
-Trong lúc `web` đang chạy, trên Bash/Zsh:
+While `web` is running, on Bash/Zsh:
 
 ```bash
 docker inspect "$(docker compose ps -q web)" \
   --format '{{range .Mounts}}{{println .Type .Source .Destination}}{{end}}'
 ```
 
-Kết quả tùy Engine; với file-backed config trong local Compose có thể thấy mount kiểu `bind` trỏ tới nguồn config và target Nginx. Điều cần đọc là **kiểu mount, đường dẫn nguồn và đích**.
+Output varies by Engine; for file-backed configs in local Compose you may see a `bind` mount pointing to the config source and Nginx target. Look at **mount type, source path, and destination**.
 
-Với PowerShell, có thể lấy container ID từ:
+On PowerShell, fetch the container ID with:
 
 ```powershell
 $id = docker compose ps -q web
 docker inspect $id --format '{{json .Mounts}}'
 ```
 
-**Không chia sẻ toàn bộ metadata/đường dẫn host nhạy cảm** nếu môi trường thật chứa thông tin nội bộ hoặc secret source.
+**Do not share full metadata/host paths** if a real environment includes internal info or secret sources.
 
-### 7.10. Thử xoay secret demo và chọn cách cập nhật
+### 7.10. Try Rotating the Demo Secret and Choosing the Update Method
 
-Thay nội dung `secrets/demo_token.txt` bằng một **chuỗi demo khác**, không dùng token production. Sau đó:
+Replace `secrets/demo_token.txt` with a **different dummy string**, never a production token. Then:
 
-1. Kiểm tra file nguồn trên host đã thay đổi nhưng **không hiển thị giá trị nếu đó là secret thật**.
-2. Kiểm tra reader vẫn đọc được file bằng `test -r`. Trong lab, có thể quan sát version/marker **không nhạy cảm** do bạn tự định nghĩa cho việc kiểm thử, thay vì in token.
-3. Nếu reader hoặc ứng dụng thật **đã đọc lại file mới**, có thể không cần recreate; nếu ứng dụng cache token khi startup, thực hiện reload/restart theo tài liệu ứng dụng.
-4. Nếu không bảo đảm file mount đã theo thay đổi hoặc có cơ chế atomic replace, recreate `reader`:
+1. Confirm the host source file changed **without displaying the value if it were a real secret**.
+2. Confirm `reader` can still read the file via `test -r`. In a lab, you could observe a **non-sensitive** version/marker you defined for testing instead of printing the token.
+3. If `reader` or a real app **re-reads the new file**, no recreation may be needed; if the app caches tokens at startup, reload/restart per app documentation.
+4. If mount propagation is uncertain or atomic replace was used, recreate `reader`:
 
 ```bash
 docker compose up -d --force-recreate --no-deps reader
 ```
 
-5. Xác minh lại mount/readability và **kiểm thử xác thực nghiệp vụ** nếu đó là token thật, theo quy trình không để lộ credential.
+5. Re-verify mount/readability and **test real business authentication** if it were a real token, following non-disclosing procedures.
 
-Trong lab, `reader` chỉ chạy `sleep`, không tiêu thụ token trong mã ứng dụng. Vì vậy lab này minh họa **file delivery**, chứ không khẳng định token đã được một ứng dụng nào đó chấp nhận sau rotation.
+In the lab, `reader` only runs `sleep` and does not consume the token in application code. Thus this lab illustrates **file delivery**, not confirming whether a real app accepts a rotated token.
 
-### 7.11. Dọn lab an toàn
+### 7.11. Clean Up the Lab Safely
 
 ```bash
 docker compose down
 ```
 
-Lab không tạo named volume. Với hệ thống có PostgreSQL hoặc volume dữ liệu, `down` thông thường giữ named volume; `down -v` có thể xóa dữ liệu. **Không dùng `down -v` để khắc phục lỗi config hoặc secret chưa reload.**
+This lab creates no named volumes. In systems with PostgreSQL or data volumes, regular `down` preserves named volumes; `down -v` can wipe data. **Never use `down -v` to fix configs or secrets that failed to reload.**
 
-## 8. Quyết định rollout khi thay đổi cấu hình của nhiều service
+## 8. Rollout Decisions When Changing Multi-Service Configurations
 
-Một thay đổi có thể ảnh hưởng nhiều service nhưng không phải service nào cũng cần recreate.
+A single change can affect multiple services, yet not every service needs recreation.
 
-### 8.1. Cấu hình Nginx không nhạy cảm
+### 8.1. Non-Sensitive Nginx Configuration
 
-Giả sử nhiều reverse proxy dùng cùng cấu hình:
+Suppose multiple reverse proxies share a config:
 
-- Nếu file mới **đã xuất hiện** ở từng container và Nginx hỗ trợ reload: validate và reload từng instance có kiểm soát.
-- Nếu file chưa hiện diện, đường dẫn mount đổi, hoặc cần đổi image: recreate từng instance.
-- Kiểm tra trạng thái kết nối/healthcheck sau từng lượt; tránh reload toàn bộ khi chưa xác minh cấu hình.
-- Với config triển khai dưới dạng object immutable (ví dụ Swarm), phát hành config version mới và cập nhật service thay vì sửa object cũ.
+- If the new file **already appears** in each container and Nginx supports reload: validate and reload each instance in a controlled sequence.
+- If the file is absent, mount paths changed, or the image needs updating: recreate each instance.
+- Check connections/healthchecks after each step; avoid reloading all instances before verifying configuration.
+- With configs deployed as immutable objects (such as Swarm), publish a new config version and update the service instead of editing the old object.
 
-### 8.2. API dùng token/certificate
+### 8.2. APIs Using Tokens or Certificates
 
-Ứng dụng có thể có một trong ba kiểu:
+Applications generally fall into three patterns:
 
-1. **Đọc secret theo từng yêu cầu**: nếu file được cập nhật đúng và app mở lại file, lần yêu cầu sau có thể dùng secret mới. Vẫn cần test đầu-cuối.
-2. **Giữ token trong bộ nhớ**: reload cơ chế auth/certificate của app nếu được hỗ trợ; nếu không, restart process.
-3. **Đọc secret từ environment lúc container tạo**: cập nhật secret file **không thay environment**; thay môi trường qua Compose rồi recreate.
+1. **Read secret on every request**: if the file updates cleanly and the app reopens it, subsequent requests can use the new secret. End-to-end testing is still required.
+2. **Hold token in memory**: reload the app's auth/certificate loader if supported; otherwise restart the process.
+3. **Read secret from environment at container creation**: updating a secret file **does not change environment**; update env via Compose and recreate.
 
-Đối với TLS certificate, nhiều reverse proxy có cơ chế reload certificate mà không cần dừng container; số khác cần restart. Đừng giả định chỉ vì chứng chỉ nằm ở file, mọi phiên TLS đang mở sẽ tự chuyển sang chứng chỉ mới.
+For TLS certificates, many reverse proxies support reloading certificates without stopping the container; others require restarts. Never assume that merely putting a certificate in a file switches existing open TLS sessions automatically.
 
-### 8.3. Database dùng mật khẩu khởi tạo
+### 8.3. Databases Using Initialization Passwords
 
-PostgreSQL image có thể dùng:
+A PostgreSQL image might use:
 
 ```yaml
 services:
@@ -581,23 +581,23 @@ volumes:
   db_data: {}
 ```
 
-Khi volume `db_data` đã chứa cluster PostgreSQL được khởi tạo, việc thay file `secrets/db_password.txt` rồi recreate container **không tự chạy lại quá trình đặt mật khẩu khởi tạo**. Nếu client dùng mật khẩu mới nhưng database vẫn giữ mật khẩu cũ, kết nối sẽ lỗi.
+Once `db_data` holds an initialized PostgreSQL cluster, editing `secrets/db_password.txt` and recreating the container **does not re-run initial password setup**. If clients use the new password while the DB still holds the old password, connections will fail.
 
-Quy trình luân chuyển mật khẩu cần kế hoạch riêng:
+Password rotation needs its own plan:
 
-1. Xác nhận backup/khả năng khôi phục và quyền quản trị database.
-2. Đổi mật khẩu vai trò trong PostgreSQL bằng **cơ chế DB chính thức** và quyền phù hợp.
-3. Cập nhật secret của các **client/service tiêu thụ**; chọn reload/restart/recreate theo cách từng client đọc secret.
-4. Kiểm thử xác thực mới, loại bỏ credential cũ theo chính sách, quan sát logs và healthcheck.
-5. Không xóa `db_data` hoặc chạy `down -v` chỉ để “khởi tạo lại mật khẩu”.
+1. Confirm backups/recovery capability and database admin privileges.
+2. Change the role's password inside PostgreSQL via the **official DB mechanism** and proper privileges.
+3. Update secrets on **client/consumer services**; choose reload, restart, or recreate depending on how each client reads secrets.
+4. Test new authentication, remove old credentials per policy, and monitor logs and healthchecks.
+5. Never delete `db_data` or run `down -v` just to "re-initialize the password."
 
-**Healthcheck `pg_isready` chỉ đánh giá trạng thái sẵn sàng kết nối ở mức cơ bản**, không chứng minh token/mật khẩu ứng dụng đã luân chuyển đúng.
+**Healthcheck `pg_isready` measures basic connection readiness**, not whether application tokens or passwords rotated properly.
 
-## 9. Khi cần version hóa config/secret
+## 9. When Should Configs/Secrets Be Versioned?
 
-Với hệ thống yêu cầu rollout có thể kiểm toán hoặc backend cấp config/secret bất biến, nên sử dụng **định danh phiên bản**.
+For systems needing auditable rollouts or backends providing immutable configs/secrets, use **version identifiers**.
 
-Ví dụ mô hình ý tưởng:
+Conceptual model example:
 
 ```yaml
 services:
@@ -612,38 +612,38 @@ configs:
     file: ./config/gateway-v2.yaml
 ```
 
-Thay khóa config được cấp cho service hoặc thay `source`/`target` trong model là một **thay đổi cấu hình container**, nên cần triển khai container mới. Trong Docker Compose local, cách này giúp rõ nguồn và rollback; trong Swarm, versioning cũng là cách phổ biến để thay object immutable.
+Changing which config key is granted to a service or changing `source`/`target` in the model is a **container configuration change**, requiring a fresh container deployment. In local Docker Compose, this clarifies sources and rollbacks; in Swarm, versioning is also the standard way to swap immutable objects.
 
-Ưu điểm:
+Advantages:
 
-- Biết container dùng version cấu hình nào.
-- Có thể giữ version cũ để rollback có kiểm soát.
-- Tránh đặt cược vào cách editor ghi đè file và hành vi bind mount.
-- Làm rõ kế hoạch rollout theo service hoặc nhóm service.
+- You know which config version a container runs.
+- You can retain old versions for controlled rollback.
+- Avoids gambling on editor overwrite behavior and bind-mount quirks.
+- Clarifies rollout plans per service or service group.
 
-Nhược điểm: cần quản lý vòng đời file/object cũ, quyền truy cập, version của ứng dụng và quy trình cleanup. **Không đưa nội dung secret vào tên version** hoặc log; tên `secret_v2` không bảo đảm giá trị phía sau đã an toàn.
+Trade-offs: you must manage lifecycles of old files/objects, permissions, app versions, and cleanup. **Never embed secret contents in version names** or logs; naming something `secret_v2` does not mean the underlying value is safe.
 
-### Một mẫu “triển khai không đoán mò”
+### A "Zero-Guesswork Deployment" Pattern
 
 ```text
-Chuẩn bị file/config mới và backup
+Prepare new file/config and backups
       ↓
-Validate cú pháp + quyền truy cập
+Validate syntax + access permissions
       ↓
-Chọn reload nếu app hỗ trợ VÀ container thấy file mới
+Reload if app supports it AND container sees new file
       ↓
-Nếu nguồn mount/model đổi: recreate container có kiểm soát
+If mount/model source changed: controlled container recreation
       ↓
-Kiểm tra service healthy và nghiệp vụ thật
+Verify healthy service and real business behavior
       ↓
-Theo dõi, rollback nếu cần
+Monitor, roll back if needed
 ```
 
-## 10. Giới hạn về uid, gid, mode và an toàn secrets
+## 10. Limits of `uid`, `gid`, `mode`, and Secret Security
 
-### 10.1. Cú pháp cấp quyền tệp
+### 10.1. File Permission Grant Syntax
 
-Compose có long syntax, ví dụ:
+Compose offers long syntax, for example:
 
 ```yaml
 services:
@@ -661,44 +661,44 @@ secrets:
     file: ./secrets/api_token.txt
 ```
 
-Về mô hình, các trường `uid`, `gid`, `mode` mô tả owner/permission của file secret. Nhưng với Docker Compose local, **file-backed secret thường là bind mount**; tài liệu Docker nêu rằng một số thuộc tính `uid`, `gid`, `mode` **không được áp dụng** cho nguồn `file:` theo cách người dùng có thể kỳ vọng. Đây là trường hợp quan trọng khi app chạy `user: "10001:10001"`.
+In the model, `uid`, `gid`, and `mode` describe the secret file's owner and permissions. Yet in local Docker Compose, **file-backed secrets are typically bind mounts**; Docker documentation notes that `uid`, `gid`, and `mode` **are not applied** to `file:` sources the way users might expect. This matters especially when an app runs `user: "10001:10001"`.
 
-Do đó:
+Therefore:
 
-- Không coi `mode: 0400` là bằng chứng đủ rằng file thật đã có permission đúng.
-- Kiểm tra **user runtime và quyền đọc thực tế trong container**.
-- Kiểm tra owner/mode/ACL của file nguồn trên host hoặc quy trình cấp secret.
-- Với `secrets.environment`, khả năng hỗ trợ đặt quyền khác file-backed secrets; hãy dựa vào phiên bản Compose/Engine và kiểm chứng.
-- Không nới quyền file thành `0777` hoặc cấp root vô điều kiện chỉ để khắc phục lỗi đọc token.
+- Never treat `mode: 0400` as sufficient proof that the actual file has those permissions.
+- Check **runtime user and actual read permissions inside the container**.
+- Check owner/mode/ACLs of the host source file or secret provisioning process.
+- For `secrets.environment`, permission-setting behavior differs from file-backed secrets; verify against your Compose/Engine version.
+- Never relax file permissions to `0777` or run as root unconditionally just to fix token read errors.
 
-### 10.2. Không coi secret là “biến môi trường được che giấu”
+### 10.2. Do Not Treat Secrets as "Hidden Environment Variables"
 
-`secrets` giúp giới hạn service được cấp file, nhưng không tự biến file nguồn thành hệ thống mã hóa/rotation/kiểm toán hoàn chỉnh. Một file plaintext lưu trên host vẫn cần chính sách file permission, backup, quyền truy cập và secret manager phù hợp.
+`secrets` restricts which services receive a file, yet does not turn source files into a complete encryption/rotation/auditing system. Plaintext files on the host still need file permission policies, backups, access controls, and an appropriate secret manager.
 
-Tránh:
+Avoid:
 
-- Đặt mật khẩu thật trong `Dockerfile ARG/ENV` hoặc commit tệp `secrets/*.txt` lên Git.
-- Đưa password vào `echo`, `docker compose config` output hay log debug.
-- Dùng `cat /run/secrets/...` trên production để “kiểm tra”.
-- Giả định `docker compose restart` tự thay đổi quyền file, mount target hoặc rotate credential.
-- Giả định `external: true` nghĩa là secret có thể được tạo tự động; phải biết backend/đối tượng bên ngoài do ai quản lý.
+- Putting real passwords in `Dockerfile ARG/ENV` or committing `secrets/*.txt` to Git.
+- Exposing passwords via `echo`, `docker compose config` output, or debug logs.
+- Running `cat /run/secrets/...` in production to "check."
+- Assuming `docker compose restart` alters file permissions, mount targets, or rotates credentials.
+- Assuming `external: true` creates a secret automatically; know which backend and owner manages the external object.
 
-### 10.3. Trình tự xử lý khi secret không đọc được
+### 10.3. Triage Sequence When a Secret Cannot Be Read
 
-| Triệu chứng | Giả thuyết | Bước xác minh |
+| Symptom | Hypothesis | Verification Step |
 |---|---|---|
-| `/run/secrets/api_token` không tồn tại | Service chưa được cấp secret; sai target; container chưa recreate | Đối chiếu `services.app.secrets`, model hiện tại, container mounts. |
-| File tồn tại nhưng `Permission denied` | User runtime không có quyền; file-backed bind mount giữ ownership/mode của nguồn | Kiểm tra `id`, quyền tệp và chính sách cấp secret, không in nội dung. |
-| File mount vẫn có version cũ | Nguồn bị thay inode; container còn mount file cũ | Recreate và xác minh nguồn/target. |
-| File mới nhưng auth vẫn lỗi | App cache token; server chưa chấp nhận credential mới | Reload/restart app, kiểm tra quy trình rotate server-side. |
-| Container recreate nhưng DB password cũ vẫn hiệu lực | Password khởi tạo không được thay bởi file mới | Đổi credential trong DB chính thức; cập nhật client. |
-| Log chứa secret | App hoặc công cụ debug in nội dung | Ngừng chia sẻ, xử lý lộ lọt và rotate theo quy trình bảo mật. |
+| `/run/secrets/api_token` does not exist | Service not granted secret; wrong target; container not recreated | Check `services.app.secrets`, current model, and container mounts. |
+| File exists yet `Permission denied` | Runtime user lacks access; file-backed bind mount keeps source ownership/mode | Check `id`, file permissions, and secret provisioning policy without printing contents. |
+| Mount still has old version | Source changed inode; container still mounts old file | Recreate and verify source/target. |
+| File is new yet auth still fails | App caches token; server does not accept new credential yet | Reload/restart app, check server-side rotation workflow. |
+| Container recreated yet old DB password still applies | Init password is not overwritten by new file | Change credential officially inside DB; update clients. |
+| Logs contain secret | App or debug tool printed contents | Stop sharing, respond to leak, and rotate per security workflow. |
 
-## 11. Kiểm chứng phiên bản hiệu lực sau thay đổi
+## 11. Verifying Effective Versions After Changes
 
-**Một kiểm tra chỉ nói “container đang chạy” là chưa đủ.** Sau khi reload/recreate, cần đánh giá từ thấp lên cao:
+**A check saying only "container is running" is not enough.** After reload or recreation, verify from bottom to top:
 
-### 11.1. Container/mount layer
+### 11.1. Container/Mount Layer
 
 ```bash
 docker compose config --quiet
@@ -706,125 +706,125 @@ docker compose ps
 docker compose logs --tail=50 web
 ```
 
-Xác minh đúng Docker Engine/context và project; khi tạo lại container, container ID có thể đổi, trong khi named volume dùng để giữ dữ liệu vẫn tiếp tục tồn tại.
+Confirm the right Docker Engine/context and project; when recreating containers, container IDs change while named volumes holding persistent data stay intact.
 
-### 11.2. Application layer
+### 11.2. Application Layer
 
-Với Nginx lab:
+With the Nginx lab:
 
 ```bash
 docker compose exec web nginx -t
 curl http://127.0.0.1:18080/
 ```
 
-Đầu ra HTTP có `CONFIG_VERSION=V2` mới cho thấy **ứng dụng đã áp dụng** version theo ví dụ. Việc file trong container đã V2 nhưng HTTP còn V1 nghĩa là có thể cần reload.
+HTTP output showing `CONFIG_VERSION=V2` demonstrates **the application has applied** the example version. Seeing V2 inside the container while HTTP still serves V1 indicates a reload is needed.
 
-### 11.3. Dependency/healthcheck layer
+### 11.3. Dependency/Healthcheck Layer
 
-Với API và database:
+With API and database:
 
-- Kiểm tra `healthcheck` đã healthy nhưng đừng đồng nhất healthy với đã đọc secret mới.
-- Chạy request nghiệp vụ hoặc kết nối thử **bằng credential mới qua kênh an toàn**.
-- Theo dõi lỗi xác thực giữa các service trong network Compose.
-- Nếu app có nhiều replica, đảm bảo **mọi replica** đã nhận version đúng.
-- Có phương án rollback với file/config version trước, nhưng không rollback mù quáng một thay đổi mật khẩu đã được server-side áp dụng.
+- Check `healthcheck` is healthy without equating healthy with having loaded the new secret.
+- Run a business request or test connection **using the new credential through a safe channel**.
+- Monitor authentication errors between services on the Compose network.
+- If an app runs multiple replicas, ensure **every replica** received the right version.
+- Have a rollback plan with the previous file/config version, without blindly rolling back a password change already applied server-side.
 
-### 11.4. Không xóa volume để triển khai config
+### 11.4. Do Not Delete Volumes to Deploy Configs
 
-`docker compose down -v` có thể xóa named volume của PostgreSQL/cache. Việc thay config/secret **không yêu cầu xóa database**. Với container bị recreate, named volumes thường được giữ và gắn lại theo project. Chỉ xóa volume khi người chịu trách nhiệm dữ liệu xác nhận có chủ đích và backup hợp lệ.
+`docker compose down -v` can delete PostgreSQL/cache named volumes. Changing configs/secrets **does not require deleting databases**. When containers are recreated, named volumes remain attached to the project. Delete volumes only when data owners deliberately confirm and valid backups exist.
 
-## 12. Bảng chẩn đoán nhanh
+## 12. Quick Diagnostic Table
 
-| Hiện tượng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 |---|---|---|
-| Host file V2, container file V1 | Single-file mount giữ file cũ sau atomic replace, hoặc sai source/context | Kiểm tra mount; chủ động recreate service. |
-| Container file V2, Nginx vẫn V1 | Tiến trình chưa reload | `nginx -t` rồi `nginx -s reload`, kiểm tra HTTP/log. |
-| Đổi `configs.target` nhưng restart không có hiệu lực | Restart không cập nhật container spec | `docker compose up -d --force-recreate --no-deps SERVICE`. |
-| Đổi `environment` trong Compose, container vẫn giá trị cũ | Container chưa recreate | `docker compose up -d SERVICE`; force recreate nếu cần. |
-| `docker compose up -d` chạy không báo đổi container sau khi sửa byte file | File content không nhất thiết làm model thay đổi | Kiểm tra file/mount rồi chọn reload hoặc force recreate. |
-| App có config mới nhưng trả lỗi cú pháp | Config invalid hoặc lỗi parse nghiệp vụ | Validate, rollback file hợp lệ, reload/recreate theo quy trình. |
-| Secret file readable nhưng app vẫn auth với token cũ | App cache token hoặc backend chưa đổi | Xác minh app và server-side rotation; reload/restart đúng lúc. |
-| Secret không hiện ở service | Thiếu `services.<name>.secrets` hoặc target sai | Cấp quyền trong model, recreate service. |
-| Secret mode/uid không như YAML kỳ vọng | File-backed local Compose không remap như backend khác | Kiểm tra permissions/ownership thực tế. |
-| PostgreSQL vẫn mật khẩu cũ sau recreate | DB đã khởi tạo từ named volume | Đổi password trong DB, cập nhật clients. |
-| API đổi image nhưng vẫn thực thi code cũ | Chưa build/pull image hoặc chưa recreate | Build/pull rồi `up -d` để áp dụng. |
-| Reload thành công nhưng healthcheck fail | Config runtime/port/network/backend sai | Kiểm tra logs, endpoint, config validation và rollback. |
+| Host file V2, container file V1 | Single-file mount holding old file after atomic replace, or wrong source/context | Check mount; explicitly recreate service. |
+| Container file V2, Nginx still V1 | Process has not reloaded | `nginx -t` then `nginx -s reload`; check HTTP/logs. |
+| Changed `configs.target` yet restart has no effect | Restart does not update container spec | `docker compose up -d --force-recreate --no-deps SERVICE`. |
+| Changed `environment` in Compose, container holds old value | Container not recreated | `docker compose up -d SERVICE`; force recreate if needed. |
+| `docker compose up -d` reports no container change after editing file bytes | File content edits do not necessarily alter Compose model | Check file/mount, then pick reload or force recreate. |
+| App loads new config yet throws syntax error | Invalid config or business parse error | Validate, roll back valid file, reload/recreate per workflow. |
+| Secret file readable yet app authenticates with old token | App caches token or backend not updated | Verify app and server-side rotation; reload/restart at right time. |
+| Secret absent in service | Missing `services.<name>.secrets` or wrong target | Grant in model, recreate service. |
+| Secret mode/uid differs from YAML expectation | Local file-backed Compose does not remap like other backends | Verify actual permissions/ownership. |
+| PostgreSQL keeps old password after recreation | DB already initialized from named volume | Change password in DB, update clients. |
+| API image changed yet runs old code | Image not rebuilt/pulled or container not recreated | Build/pull then `up -d` to apply. |
+| Reload succeeded yet healthcheck fails | Wrong runtime config/port/network/backend | Inspect logs, endpoints, config validation, and roll back. |
 
-## 13. Checklist ra quyết định trước mỗi lần thay config/secret
+## 13. Pre-Change Decision Checklist for Config/Secret Updates
 
-1. **Thay đổi gì?** Byte trong file, tên nguồn, target, quyền cấp service, image, environment hay DB credential thực tế?
-2. **Nguồn mới đã tới Docker Engine đích chưa?** Kiểm tra context/host và file nguồn.
-3. **Container có nhìn thấy file mới không?** Với config public dùng marker/version; với secret chỉ kiểm tra an toàn, không in dữ liệu.
-4. **App dùng file thế nào?** Đọc mỗi request, cache lúc startup hay có API reload?
-5. **Có thay đổi Compose model không?** Nếu có, chọn **recreate** thay vì chỉ restart.
-6. **Có sẵn lệnh validate/reload an toàn không?** Ví dụ `nginx -t` và `nginx -s reload`.
-7. **Nếu bắt buộc recreate, mức gián đoạn và dữ liệu nào bị ảnh hưởng?** Kiểm tra replicas, connection draining, backup và named volumes.
-8. **Thay secret server-side chưa?** Với DB, API keys và certificate, cần thiết kế thứ tự xoay credential, có thể có thời gian chuyển tiếp.
-9. **Xác minh bằng hiệu ứng nghiệp vụ** thay vì chỉ nhìn file hoặc `ps`.
-10. **Giữ rollback và bảo vệ secrets**; không dùng `down -v` hoặc in token để debug.
+1. **What changed?** Bytes in a file, source name, target, service grants, image, environment, or actual DB credentials?
+2. **Has the new source reached the target Docker Engine?** Check context/host and source file.
+3. **Does the container see the new file?** For public configs use markers/versions; for secrets run safe non-disclosing checks only.
+4. **How does the app use the file?** Read per request, cache at startup, or reload via API/signal?
+5. **Did the Compose model change?** If yes, choose **recreate** over restart.
+6. **Is there a safe validate/reload command?** E.g., `nginx -t` and `nginx -s reload`.
+7. **If recreation is required, what downtime and data are affected?** Check replicas, connection draining, backups, and named volumes.
+8. **Have server-side secrets been rotated?** For DBs, API keys, and certificates, plan the credential rotation order and any transition window.
+9. **Verify via business behavior** rather than just checking file presence or `ps`.
+10. **Preserve rollback and protect secrets**; never run `down -v` or print tokens to debug.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Test Exercises
 
-### Câu 1 — Sửa file trong container nhưng HTTP chưa đổi
+### Question 1 — Container File Updated Yet HTTP Unchanged
 
-Một file Nginx `default.conf` đã hiển thị marker V2 khi đọc từ container, nhưng HTTP vẫn trả V1. Compose model không đổi. Cách xử lý trước tiên là gì?
+An Nginx `default.conf` already shows the V2 marker when read inside the container, yet HTTP still returns V1. The Compose model did not change. What is the first action?
 
-**Đáp án:** Chạy `nginx -t` để xác thực cấu hình, sau đó `nginx -s reload` nếu app hỗ trợ, rồi kiểm tra response/log. Không cần xóa volume hoặc recreate nếu reload đủ và không có vấn đề khác.
+**Answer:** Run `nginx -t` to validate the configuration, then `nginx -s reload` if supported, and inspect HTTP responses and logs. No need to delete volumes or recreate if reload succeeds without other issues.
 
-### Câu 2 — Vì sao reload không có tác dụng?
+### Question 2 — Why Doesn't Reload Work?
 
-Bạn sửa file trên host thành V2, nhưng `docker compose exec web grep ...` vẫn thấy V1. Chạy `nginx -s reload` có giúp đọc V2 không?
+You updated the host file to V2, yet `docker compose exec web grep ...` still sees V1. Will running `nginx -s reload` make it read V2?
 
-**Đáp án:** Không, vì Nginx chỉ đọc file **mà container đang nhìn thấy**. Cần kiểm tra mount source/target, atomic replacement, Engine/context; khi phù hợp dùng `docker compose up -d --force-recreate --no-deps web` để gắn lại nguồn file.
+**Answer:** No, because Nginx reads only the file **visible inside the container**. Check mount source/target, atomic replacement, and Engine/context; when appropriate, run `docker compose up -d --force-recreate --no-deps web` to reattach the source file.
 
-### Câu 3 — Restart có áp dụng cấu hình YAML mới không?
+### Question 3 — Does Restart Apply New YAML Configuration?
 
-Bạn thay `services.api.environment.API_MODE` trong `compose.yaml` từ `development` thành `production` rồi chạy `docker compose restart api`. Có thể kết luận app nhận giá trị mới không?
+You change `services.api.environment.API_MODE` in `compose.yaml` from `development` to `production` and run `docker compose restart api`. Can you conclude the app receives the new value?
 
-**Đáp án:** Không. `restart` không tái tạo container với environment mới. Cần `docker compose up -d api` để Compose đánh giá thay đổi và recreate, hoặc force recreate khi cần chắc chắn.
+**Answer:** No. `restart` does not recreate the container with the updated environment. Run `docker compose up -d api` so Compose evaluates the change and recreates, or force recreate to be certain.
 
-### Câu 4 — Cập nhật quyền cấp secret
+### Question 4 — Updating Secret Grants
 
-Ban đầu service `worker` không có `secrets`. Bạn thêm `secrets: [api_token]` vào service rồi chỉ gọi `docker compose exec worker ...`. Vì sao file có thể vẫn không tồn tại?
+Initially the `worker` service has no `secrets`. You add `secrets: [api_token]` to the service and only run `docker compose exec worker ...`. Why might the file still not exist?
 
-**Đáp án:** File secret được cấp khi **container được tạo** theo model. Container cũ chưa có mount đó. Cần recreate service, sau đó kiểm tra file/readability.
+**Answer:** Secret files are mounted when **the container is created** from the model. The existing container lacks that mount. Recreate the service, then check file presence and readability.
 
-### Câu 5 — Thay password PostgreSQL
+### Question 5 — Changing PostgreSQL Password
 
-`POSTGRES_PASSWORD_FILE` trỏ đến file mới, container database cũng đã được recreate, nhưng user `app` vẫn có password cũ trong DB. Bước còn thiếu?
+`POSTGRES_PASSWORD_FILE` points to a new file and the database container was recreated, yet user `app` still has the old password inside the DB. What step is missing?
 
-**Đáp án:** Thay credential **bên trong PostgreSQL** theo quy trình DB. Với data volume đã khởi tạo, biến password initialization không tự sửa password cũ. Sau đó phối hợp cập nhật các client và kiểm tra auth.
+**Answer:** Change the credential **inside PostgreSQL** per DB administration procedures. With an already initialized data volume, password initialization variables do not overwrite existing passwords. Then coordinate client updates and test authentication.
 
-### Câu 6 — Nginx reload khác recreate thế nào?
+### Question 6 — How Does Nginx Reload Differ from Recreate?
 
-Nêu một trường hợp dùng reload và một trường hợp nên recreate.
+Give one case for using reload and one case for recreating.
 
-**Đáp án:** Khi file config mới đã hiện trong container và Nginx hỗ trợ reload, validate + reload là đủ. Khi đổi config source/target trong Compose hoặc file mount còn trỏ tới nội dung cũ, cần recreate để container nhận mount mới.
+**Answer:** When the updated config file is already visible inside the container and Nginx supports reload, validate + reload is enough. When changing config source/target in Compose or when the mount still points to stale content, recreate so the container gets a fresh mount.
 
-### Câu 7 — Vì sao up -d chưa đủ đảm bảo?
+### Question 7 — Why Is `up -d` Not Enough Guarantee?
 
-Bạn chỉ sửa **nội dung** của file config được khai báo bằng `file:`, không sửa YAML. Vì sao `docker compose up -d` không phải bảo đảm chắc chắn file đã được remount?
+You edited only the **contents** of a config file declared via `file:`, without editing YAML. Why doesn't `docker compose up -d` guarantee the file was remounted?
 
-**Đáp án:** Việc nội dung file nguồn đổi không nhất thiết được Compose xem là thay đổi container specification; nếu chưa recreate, single-file bind mount có thể còn trỏ file cũ. Phải kiểm tra file trong container rồi quyết định reload/recreate; dùng `--force-recreate` nếu cần đảm bảo mount mới.
+**Answer:** Editing source file contents does not necessarily register as a container specification change in Compose; without recreation, single-file bind mounts may keep pointing to the old file. Check the file inside the container and then choose reload or recreate; use `--force-recreate` when you must guarantee a fresh mount.
 
-### Câu 8 — Quyền tệp secret
+### Question 8 — Secret File Permissions
 
-Một service chạy UID 10001, YAML dùng `mode: 0400` cho file-backed secret, nhưng tiến trình báo permission denied. Có nên cho rằng Compose chắc chắn đã áp dụng quyền đúng không?
+A service runs as UID 10001 and YAML specifies `mode: 0400` for a file-backed secret, yet the process reports permission denied. Should you assume Compose definitely applied the requested permissions?
 
-**Đáp án:** Không. Với source `file:`, local Compose có thể dùng bind mount và không áp dụng `uid/gid/mode` như mong đợi. Kiểm tra user runtime, quyền nguồn, cách mount và tài liệu phiên bản; không mở quyền rộng bừa bãi.
+**Answer:** No. With `file:` sources, local Compose may use bind mounts and not enforce `uid/gid/mode` as expected. Inspect runtime user, source permissions, mount method, and version documentation; never open permissions broadly without controls.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
 - [Docker Docs — Compose configs](https://docs.docker.com/reference/compose-file/configs/)
 - [Docker Docs — Compose secrets](https://docs.docker.com/reference/compose-file/secrets/)
 - [Docker Docs — Secrets in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/)
-- [Docker Docs — Compose service configs, secrets và uid/gid/mode](https://docs.docker.com/reference/compose-file/services/)
-- [Docker Docs — docker compose up và --force-recreate](https://docs.docker.com/reference/cli/docker/compose/up/)
-- [Docker Docs — docker compose restart và giới hạn cấu hình](https://docs.docker.com/reference/cli/docker/compose/restart/)
-- [Docker Docs — Compose Watch với sync+restart](https://docs.docker.com/compose/how-tos/file-watch/)
-- [Docker Docs — Swarm configs và versioning](https://docs.docker.com/engine/swarm/configs/)
+- [Docker Docs — Compose service configs, secrets, and uid/gid/mode](https://docs.docker.com/reference/compose-file/services/)
+- [Docker Docs — docker compose up and --force-recreate](https://docs.docker.com/reference/cli/docker/compose/up/)
+- [Docker Docs — docker compose restart and configuration limits](https://docs.docker.com/reference/cli/docker/compose/restart/)
+- [Docker Docs — Compose Watch with sync+restart](https://docs.docker.com/compose/how-tos/file-watch/)
+- [Docker Docs — Swarm configs and versioning](https://docs.docker.com/engine/swarm/configs/)
 - [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/)
 
-**Ghi nhớ:** để biết một thay đổi config/secret cần **reload, restart hay recreate**, hãy trả lời ba câu hỏi theo đúng thứ tự: **file nguồn mới đã có ở nơi triển khai chưa; container có nhìn thấy nội dung mới không; ứng dụng đã nạp lại giá trị đó chưa?** Chỉ sửa nội dung file và app hỗ trợ reload có thể chỉ cần validate + reload; đổi mount/environment/image cần recreate; secret rotation có thể còn đòi hỏi thay credential ở server-side. Luôn xác minh hiệu lực thực tế và giữ named volumes an toàn, không dùng `down -v` để xử lý lỗi nạp cấu hình.
+**Key takeaway:** To know whether a config/secret change requires **reload, restart, or recreate**, answer three questions in exact order: **has the updated source file reached the deployment host; does the container see the new content; and has the application re-loaded that value?** Content-only edits on reload-capable apps may need only validate + reload; mount/environment/image changes need recreation; secret rotation may also require server-side credential updates. Always verify effective behavior and keep named volumes safe—never run `down -v` to fix configuration reload issues.

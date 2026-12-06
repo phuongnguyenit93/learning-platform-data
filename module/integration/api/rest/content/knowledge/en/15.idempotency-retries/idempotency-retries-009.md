@@ -1,12 +1,12 @@
-# Lưu bền kết quả, trạng thái đang xử lý và thời hạn giữ khóa
+# Persisting Outcomes, In-Progress State, and Key Retention
 
-> **Module:** INTEGRATION_API_REST — thiết kế REST API theo resource, URI, phương thức và mã trạng thái HTTP; thực hành idempotency, thử lại, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring.  
-> **Chương:** Lũy đẳng và thử lại.  
-> **Trọng tâm:** Thiết kế kho **idempotency key** để lưu bền kết quả, phân biệt request đã hoàn tất với request đang xử lý, và quản lý **lease** cùng **thời hạn lưu khóa** mà không tạo tác động nghiệp vụ lặp lại.
+> **Module:** INTEGRATION_API_REST — designing REST APIs around resources, URIs, HTTP methods, and status codes; practicing idempotency, retries, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring.  
+> **Chapter:** Idempotency and Retries.  
+> **Focus:** Designing an **idempotency key** store to durably persist outcomes, distinguish completed requests from in-progress ones, and manage **leases** alongside **key retention** without duplicating business effects.
 
-## 1. Bài toán: server đã tạo đơn, nhưng client không nhận được phản hồi
+## 1. The Problem: Server Created the Order, Client Never Received the Response
 
-Client tạo đơn hàng bằng `POST`:
+A client creates an order with `POST`:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -18,46 +18,46 @@ Content-Type: application/json
 {"customerId":"cus-17","items":[{"sku":"KB-01","quantity":1}]}
 ```
 
-Server đã lưu đơn `ord-501`, nhưng kết nối bị đứt trước khi client nhận được `201 Created`. Client không thể biết:
+The server saves order `ord-501`, yet the connection drops before the client receives `201 Created`. The client cannot tell whether:
 
-- Request chưa đến server;
-- Server đang xử lý;
-- Đơn đã tạo thành công nhưng response bị mất;
-- Giao dịch thất bại trước khi commit;
-- Một hệ thống bên ngoài đã nhận lệnh nhưng kết quả chưa được xác nhận.
+- The request never reached the server;
+- The server is currently processing it;
+- The order was created successfully and the response was lost;
+- The transaction failed before commit;
+- An external system received a command whose outcome is not yet confirmed.
 
-Nếu client gửi lại `POST` như một request mới, hệ thống có thể tạo **hai đơn** cho cùng một ý định mua hàng. Trái lại, nếu server chỉ ghi “đã thấy key này” mà **không lưu kết quả**, client vẫn không biết đơn nào được tạo.
+If the client resends `POST` as a fresh request, the system may create **two orders** for one purchase intent. Conversely, if the server records only "seen this key" without **persisting the outcome**, the client still has no idea which order was created.
 
-**Mục tiêu của idempotency key là nhận diện một ý định nghiệp vụ được thử lại**, trả lại kết quả đã xác định, hoặc báo rõ nó còn đang xử lý — trong phạm vi và thời gian được API cam kết.
+**The goal of an idempotency key is to recognize a retried business intent**, return its determined outcome, or report clearly that it is still in progress—within the API's documented scope and retention window.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế khóa lũy đẳng gắn với tenant, operation và fingerprint request.
-2. Phân biệt trạng thái `IN_PROGRESS`, `COMPLETED`, lỗi cuối cùng và kết quả chưa xác định.
-3. Lưu bền status/body/header cần thiết để **replay response**, không thực thi lại nghiệp vụ.
-4. Ngăn hai request cùng key chạy đồng thời bằng unique constraint, transaction và lease có fencing.
-5. Phân biệt **thời hạn lease** với **thời hạn giữ bản ghi kết quả**; xử lý crash và key hết hạn.
-6. Thiết kế API Java/Spring, SQL, OpenAPI và kiểm thử race, retry, crash recovery.
+1. Design idempotency keys bound to tenant, operation, and request fingerprint.
+2. Distinguish `IN_PROGRESS`, `COMPLETED`, terminal failures, and undetermined outcomes.
+3. Durably persist status/body/headers needed to **replay responses** without re-executing business logic.
+4. Prevent concurrent requests sharing a key from running together via unique constraints, transactions, and fenced leases.
+5. Distinguish **lease duration** from **outcome record retention**; handle crashes and expired keys.
+6. Design Java/Spring APIs, SQL, OpenAPI, and test races, retries, and crash recovery.
 
-## 2. Khóa lũy đẳng giải quyết điều gì — và không giải quyết điều gì?
+## 2. What an Idempotency Key Solves—and What It Does Not
 
-`POST` không mặc nhiên idempotent như `PUT` theo ngữ nghĩa HTTP. Với một endpoint tạo resource do server cấp ID, client có thể gửi cùng header `Idempotency-Key` cho **những lần thử lại của cùng một ý định**.
+`POST` is not idempotent by default like `PUT` under HTTP semantics. On an endpoint creating resources with server-assigned IDs, clients can send the same `Idempotency-Key` header for **retries of the same intent**.
 
-Ví dụ sau là **một chính sách API được định nghĩa rõ**, không phải lời khẳng định mọi REST API đều tự hiểu header đó:
+The following is **an explicit API policy**, not an assertion that every REST API understands that header automatically:
 
 ```http
 Idempotency-Key: 018fd6e7-4cd8-7a10-a2de-912d8221e4ae
 ```
 
-- **Lần đầu:** server tạo đơn, lưu kết quả và trả `201`.
-- **Gửi lại cùng key, cùng nội dung, cùng phạm vi sau khi hoàn tất:** trả **kết quả đã lưu**, không tạo đơn thứ hai.
-- **Gửi lại khi lần đầu còn chạy:** trả phản hồi **đang xử lý** theo hợp đồng, không chạy tác vụ song song thứ hai.
-- **Cùng key nhưng payload khác:** báo **xung đột sử dụng key**, không coi đó là một ý định mới.
-- **Sau khi hết thời hạn lưu:** key có thể không còn được nhận diện; API **không được hứa chống tạo trùng vô thời hạn** nếu không có cơ chế nghiệp vụ khác.
+- **First call:** server creates the order, saves the outcome, and returns `201`.
+- **Retry with same key, content, and scope after completion:** returns the **stored outcome** without creating a second order.
+- **Retry while the first is still running:** returns an **in-progress** response per contract without launching a parallel execution.
+- **Same key, different payload:** returns a **key-conflict error** rather than treating it as a new intent.
+- **After retention expires:** the key may no longer be recognized; the API **must not promise indefinite deduplication** without another business mechanism.
 
-Idempotency key **không phải khóa bảo mật**, không thay authentication/authorization, không chứng minh client có quyền truy cập đơn, và không bảo đảm “exactly-once execution” xuyên database, queue và nhà cung cấp bên ngoài.
+An idempotency key **is not a security token**, does not replace authentication/authorization, does not prove a client is permitted to access an order, and does not guarantee "exactly-once execution" across databases, queues, and external providers.
 
-### 2.1. Chuỗi thử lại cần hỗ trợ
+### 2.1. The Retry Sequence to Support
 
 ```mermaid
 sequenceDiagram
@@ -68,40 +68,40 @@ sequenceDiagram
     A->>D: Reserve K (IN_PROGRESS)
     A->>D: Create order + store response (atomic)
     D-->>A: Commit: ord-501, COMPLETED
-    A--xC: 201 Created bị mất trên mạng
-    Note over C: Timeout; không biết đã commit chưa
-    C->>A: POST /orders + cùng K, cùng payload
+    A--xC: 201 Created lost on network
+    Note over C: Timeout; unsure if committed
+    C->>A: POST /orders + same K, same payload
     A->>D: Lookup K + verify fingerprint
     D-->>A: COMPLETED + stored response
     A-->>C: Replay 201 Created, ord-501
 ```
 
-Thứ tự **commit nghiệp vụ và lưu kết quả vào cùng ranh giới nguyên tử** là điểm quan trọng. Nếu đơn đã được lưu nhưng bản ghi kết quả chưa có, lần thử lại phải có cơ chế đối soát/khóa duy nhất nghiệp vụ để không tạo đơn mới.
+Keeping **business commit and outcome persistence inside the same atomic boundary** is critical. If the order was saved without the outcome record, retries need a reconciliation mechanism or unique business key so they do not create a duplicate order.
 
-## 3. Định nghĩa phạm vi khóa và fingerprint
+## 3. Defining Key Scope and Fingerprints
 
-Một key như `abc-123` không nên có nghĩa toàn cục cho mọi người và mọi endpoint. Cần định nghĩa phạm vi server tin cậy:
+A key like `abc-123` should never be global across all users and endpoints. Define a server-trusted scope:
 
 ```text
 identity = (authenticatedTenantId, operationId, idempotencyKey)
 fingerprint = SHA-256(canonicalBusinessRequest)
 ```
 
-Ví dụ `operationId = "POST:/api/orders:v1"`. Không dùng chuỗi path bất kỳ của người gửi làm nguồn scope duy nhất; route/operation nên được server xác định sau khi routing và authentication.
+For example, `operationId = "POST:/api/orders:v1"`. Never rely on an arbitrary caller-supplied path string as the sole scope; derive route/operation on the server after routing and authentication.
 
-| Thành phần | Cách xác định | Mục đích |
+| Component | How Determined | Purpose |
 |---|---|---|
-| Tenant/account | Từ principal đã xác thực | Cách ly request của các tenant |
-| Operation | ID cố định do server định nghĩa | Không nhầm khóa của tạo đơn với hoàn tiền |
-| Idempotency key | Do client cấp, đủ ngẫu nhiên, giới hạn độ dài | Phân biệt những ý định trong cùng phạm vi |
-| Request fingerprint | Băm request đã chuẩn hóa theo hợp đồng | Phát hiện tái dùng key cho nội dung khác |
-| User/permission scope nếu cần | Theo threat model của API | Không để một user khác trong tenant dùng bản ghi ngoài quyền |
+| Tenant/account | From verified principal | Isolates requests across tenants |
+| Operation | Fixed server-defined ID | Prevents colliding order-creation keys with refunds |
+| Idempotency key | Client-provided, high entropy, bounded length | Separates distinct intents within the same scope |
+| Request fingerprint | Hash of canonicalized request per contract | Detects reusing a key for different content |
+| User/permission scope if needed | Per API threat model | Prevents another user in the same tenant from reading unauthorized records |
 
-**Fingerprint không phải authorization.** Khi replay, server vẫn kiểm tra người gọi hiện tại có quyền sử dụng/thấy kết quả không. Nếu quyền đã thay đổi, không được trả thông tin đơn hàng chỉ vì key giống nhau.
+**Fingerprints are not authorization.** On replay, the server still checks whether the current caller has permission to use/view the outcome. If permissions were revoked, never return order details merely because the key matched.
 
-### 3.1. Canonical request phải ổn định
+### 3.1. Canonical Requests Must Be Deterministic
 
-Hai JSON này có thể tương đương về ý nghĩa:
+These two JSON payloads can carry identical meaning:
 
 ```json
 {"customerId":"cus-17","items":[{"sku":"KB-01","quantity":1}]}
@@ -111,13 +111,13 @@ Hai JSON này có thể tương đương về ý nghĩa:
 {"items":[{"quantity":1,"sku":"KB-01"}],"customerId":"cus-17"}
 ```
 
-Nếu băm raw bytes, chúng có hash khác nhau dù cùng ý định. API phải **công bố tiêu chí “cùng request”** và dùng một cách chuẩn hóa ổn định: schema/DTO hợp lệ, tên field, giá trị mặc định, cách biểu diễn số, đơn vị tiền tệ, danh sách có thứ tự hay không, API version và những header ảnh hưởng kết quả.
+Hashing raw bytes yields different digests for the same intent. APIs must **publish criteria for "same request"** and canonicalize consistently: valid schema/DTO, field names, defaults, numeric representation, currency units, whether lists are ordered, API version, and outcome-affecting headers.
 
-Có thể chọn so khớp raw request nếu hợp đồng nói rõ “payload phải giống hệt” và client tái gửi nguyên bytes; nhưng đừng ngầm coi đó là tương đương ngữ nghĩa. Không đưa token Bearer hoặc header không liên quan vào fingerprint. Khi canonicalization thay đổi giữa các phiên bản, phải giữ khả năng diễn giải các key còn hạn hoặc version hóa fingerprint.
+You may choose raw-byte matching if the contract explicitly says "payload must be byte-identical" and clients resend exact bytes—never silently treat that as semantic equivalence. Exclude Bearer tokens and unrelated headers from fingerprints. When canonicalization evolves across versions, preserve compatibility for active keys or version the fingerprint.
 
-### 3.2. Quy tắc khi cùng key nhưng nội dung khác
+### 3.2. Rule for Same Key with Different Content
 
-Lần đầu:
+First call:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -127,7 +127,7 @@ Content-Type: application/json
 {"customerId":"cus-17","items":[{"sku":"KB-01","quantity":1}]}
 ```
 
-Lần sau, cùng phạm vi và key nhưng thay quantity thành 2:
+Next call, same scope and key, changing quantity to 2:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -137,59 +137,59 @@ Content-Type: application/json
 {"customerId":"cus-17","items":[{"sku":"KB-01","quantity":2}]}
 ```
 
-Server phải **từ chối**, chẳng hạn `409 Conflict` với Problem Details mang `type=idempotency-key-reused`. Không tạo đơn thứ hai và không trả bản kết quả cũ như thể request mới có quantity 2 đã được chấp nhận.
+The server must **reject**, e.g., `409 Conflict` with Problem Details `type=idempotency-key-reused`. Neither create a second order nor return the old outcome as if quantity 2 had been accepted.
 
-## 4. Mô hình trạng thái tối thiểu nhưng đủ để vận hành
+## 4. A Minimal Yet Production-Capable State Model
 
-Một bản ghi idempotency có thể đi qua các trạng thái:
+An idempotency record can transition through these states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> IN_PROGRESS: Reserve key
     IN_PROGRESS --> COMPLETED: Commit effect + stored response
-    IN_PROGRESS --> FAILED_FINAL: Kết quả thất bại xác định
-    IN_PROGRESS --> RECONCILE_REQUIRED: Nghi ngờ side effect ngoài hệ thống
-    IN_PROGRESS --> IN_PROGRESS: Gia hạn lease / owner takeover có fencing
-    RECONCILE_REQUIRED --> COMPLETED: Đã xác minh effect thành công
-    RECONCILE_REQUIRED --> FAILED_FINAL: Đã xác minh không có effect cuối cùng
-    COMPLETED --> [*]: Hết retention và cleanup
-    FAILED_FINAL --> [*]: Hết retention và cleanup
+    IN_PROGRESS --> FAILED_FINAL: Confirmed terminal failure
+    IN_PROGRESS --> RECONCILE_REQUIRED: Suspected external side effect
+    IN_PROGRESS --> IN_PROGRESS: Lease renewal / fenced owner takeover
+    RECONCILE_REQUIRED --> COMPLETED: Verified effect succeeded
+    RECONCILE_REQUIRED --> FAILED_FINAL: Verified no final effect occurred
+    COMPLETED --> [*]: Retention expired and cleaned up
+    FAILED_FINAL --> [*]: Retention expired and cleaned up
 ```
 
-| Trạng thái | Ý nghĩa | Khi client gửi lại cùng key/payload |
+| State | Meaning | When Client Resends Same Key/Payload |
 |---|---|---|
-| `IN_PROGRESS` | Một worker đang xử lý hoặc giữ quyền xử lý theo lease | Không chạy song song; trả “đang xử lý” theo hợp đồng |
-| `COMPLETED` | Tác động nghiệp vụ đã có kết quả cuối được lưu bền | Replay status/body/header đã lưu |
-| `FAILED_FINAL` | Thất bại **đã xác định, không có tác động cần tiếp tục** | Replay lỗi được chọn là kết quả cuối |
-| `RECONCILE_REQUIRED` | Không chắc side effect bên ngoài đã xảy ra hay chưa | Không tái thực thi mù quáng; đối soát hoặc trả trạng thái chờ |
+| `IN_PROGRESS` | A worker is executing or holds an active lease | Do not run in parallel; return "in progress" per contract |
+| `COMPLETED` | Business effect reached a durable final outcome | Replay stored status/body/headers |
+| `FAILED_FINAL` | Failure **confirmed, no ongoing effect to continue** | Replay chosen terminal error |
+| `RECONCILE_REQUIRED` | Uncertain whether external side effect executed | Never re-execute blindly; reconcile or return waiting status |
 
-Không cần lưu mọi lỗi tạm thời vào `FAILED_FINAL`. Một lỗi kết nối database trước khi commit khác với từ chối nghiệp vụ cuối cùng. Với kết quả `500` mơ hồ, không thể chỉ “xóa key rồi cho retry” nếu có khả năng hệ thống bên ngoài đã thực thi lệnh.
+Do not persist every transient error into `FAILED_FINAL`. A pre-commit database connection error differs from a final business rejection. For an ambiguous `500`, never simply "delete the key and allow retries" if an external system might have executed the command.
 
-### 4.1. Phải chọn chính sách lưu các lỗi nào
+### 4.1. Deciding Which Errors to Persist
 
-| Kết quả của lần đầu | Có lưu để replay không? | Lý do |
+| Initial Outcome | Store for Replay? | Rationale |
 |---|---|---|
-| `201 Created` sau commit đơn | **Có**, bắt buộc nếu cam kết replay | Tránh tạo đơn thứ hai sau timeout |
-| `200/204` của thao tác thành công | **Có**, lưu đúng kết quả đã công bố | Client thấy cùng kết quả cuối |
-| `409` do trạng thái nghiệp vụ đã được kiểm tra chắc chắn | Có thể lưu là `FAILED_FINAL` theo hợp đồng | Thất bại xác định tại thời điểm xử lý |
-| `400` malformed JSON trước khi nhận diện intent hợp lệ | Có thể từ chối **trước khi reserve** | Không cần chiếm key của request chưa hợp lệ |
-| `401/403` | Thường xử lý **trước** lookup/replay | Không replay nội dung cho người đã mất quyền |
-| `500/503` trước commit, chắc chắn không có side effect | Cho retry an toàn sau khi giải phóng/recover theo chính sách | Chưa có kết quả nghiệp vụ cuối |
-| Timeout tới payment provider, không rõ đã charge chưa | Đánh dấu cần đối soát | Không được tạo charge lần hai chỉ vì chưa có response |
+| `201 Created` after order commit | **Yes**, mandatory if promising replay | Prevents creating a second order after timeout |
+| `200/204` of completed operation | **Yes**, store exact published outcome | Client observes consistent final state |
+| `409` from definitively checked business state | May store as `FAILED_FINAL` per contract | Deterministic failure at processing time |
+| `400` malformed JSON before recognizing valid intent | May reject **before reserving** | Avoids consuming keys on invalid syntax |
+| `401/403` | Usually handled **before** lookup/replay | Never replay data to unauthorized callers |
+| `500/503` pre-commit, guaranteed zero side effects | Safe to allow retry after cleanup/recovery per policy | No final business outcome exists yet |
+| Timeout to payment provider, charge uncertain | Mark for reconciliation | Never risk double-charging for lack of a response |
 
-Điều quan trọng là định nghĩa **điểm mà một ý định bắt đầu được thực thi** và **kết quả cuối được cam kết lưu**. Chính sách lưu lỗi phải ổn định theo API, không tùy hứng theo exception message.
+What matters is defining **the point where an intent begins executing** and **where final outcomes commit**. Error-storage policy must stay deterministic per API rather than depending ad hoc on exception messages.
 
-## 5. Lưu kết quả gì để replay?
+## 5. What Outcome Data to Store for Replay?
 
-Đừng chỉ lưu `key → orderId` nếu hợp đồng nói **replay phản hồi đầu tiên**. Cần tối thiểu:
+Do not store only `key → orderId` if your contract promises **replaying the original response**. Persist at least:
 
-- **HTTP status** như `201` hoặc một `4xx` cuối đã chọn.
-- **Response body** (hoặc tham chiếu bền vững có thể tái tạo cùng hợp đồng).
-- **Một số response headers** cần giữ nhất quán, chẳng hạn `Location` của tài nguyên đã tạo và media type.
-- **Fingerprint**, tenant, operation, trạng thái, thời điểm tạo/hoàn thành/hết hạn.
-- **Business reference** như `orderId` để đối soát và vận hành.
+- **HTTP status** such as `201` or a chosen terminal `4xx`.
+- **Response body** (or a durable reference able to reconstruct it per contract).
+- **Selected response headers** that must stay consistent, such as `Location` of the created resource and media type.
+- **Fingerprint**, tenant, operation, state, and created/completed/expiry timestamps.
+- **Business reference** such as `orderId` for reconciliation and operations.
 
-Ví dụ lần đầu:
+First call example:
 
 ```http
 HTTP/1.1 201 Created
@@ -199,47 +199,47 @@ Content-Type: application/json
 {"id":"ord-501","status":"PENDING_PAYMENT"}
 ```
 
-Lần retry trong thời hạn giữ key có thể nhận **cùng `201`, `Location` và body**, vì đó là **replay kết quả tạo mới trước đó**, không phải một lần tạo mới nữa. API cũng có thể thêm header mô tả replay (ví dụ `Idempotency-Replayed: true`), nhưng phải xem nó là extension của chính API.
+A retry within the retention window can receive **the exact same `201`, `Location`, and body**, since this is a **replay of the prior creation result**, not a second creation. APIs may optionally add a replay header (e.g., `Idempotency-Replayed: true`), treating it as an API-specific extension.
 
-### 5.1. Không lưu bừa toàn bộ headers
+### 5.1. Never Blindly Store All Headers
 
-Không lưu/replay:
+Never store/replay:
 
-- `Set-Cookie`, `Authorization` hoặc header có dữ liệu phiên nhạy cảm.
-- Hop-by-hop headers như `Connection`, `Transfer-Encoding`.
-- `Date` từ response cũ nếu nó cần do HTTP stack phát theo thời gian hiện tại.
-- Header có nội dung phụ thuộc principal hiện tại mà chưa xác minh quyền.
+- `Set-Cookie`, `Authorization`, or headers containing sensitive session data.
+- Hop-by-hop headers like `Connection` or `Transfer-Encoding`.
+- Stale `Date` headers if the HTTP stack should emit current time.
+- Principal-dependent headers without verifying current permissions.
 
-Lưu **allowlist** metadata phản hồi cần thiết; khi replay, framework nên sinh các header giao thức động phù hợp. Nếu body chứa dữ liệu cá nhân, đặt chính sách retention, mã hóa at rest, phân quyền truy cập và xóa dữ liệu đúng yêu cầu.
+Keep an **allowlist** of response metadata to replay; let the framework generate fresh dynamic protocol headers. If bodies contain PII, apply retention policies, encryption at rest, access controls, and data-deletion rules.
 
-### 5.2. Lưu bytes hay tái tạo từ orderId?
+### 5.2. Store Bytes or Reconstruct from `orderId`?
 
-Hai cách khả thi:
+Two viable approaches:
 
-1. **Snapshot response**: lưu status, JSON body và các header chọn lọc. Replay chính xác hơn, nhưng tốn dung lượng và có rủi ro dữ liệu nhạy cảm/định dạng cũ.
-2. **Business reference**: lưu order ID rồi tái tạo response. Tiết kiệm storage, nhưng nếu order đổi trạng thái hoặc schema API đổi, response retry có thể **khác lần đầu**.
+1. **Response snapshot**: store status, JSON body, and allowlisted headers. Replays are more faithful, yet consume more storage and risk retaining stale schemas or sensitive data.
+2. **Business reference**: store `orderId` and reconstruct the response. Saves space, yet if the order's state or API schema changed, the retry response may **differ from the initial call**.
 
-Nếu contract hứa “trả lại phản hồi gốc”, dùng snapshot hoặc một representation đã version hóa, không giả định GET hiện tại tương đương response POST tại thời điểm tạo. Có thể chọn “trả tham chiếu tài nguyên hiện tại” nhưng phải nói rõ đó là **một hợp đồng khác**.
+If the contract promises "returning the original response", use snapshots or versioned representations rather than assuming current GET output matches the creation POST. Returning "the current resource reference" is also valid if documented explicitly as **a different contract**.
 
-## 6. Hai khoảng thời gian không được đánh đồng
+## 6. Two Time Intervals That Must Never Be Conflated
 
-**Lease** và **retention TTL** đều dùng thời gian, nhưng mục tiêu hoàn toàn khác nhau.
+**Leases** and **retention TTLs** both measure time, yet serve completely different purposes.
 
-| Thuộc tính | Processing lease | Retention TTL của idempotency record |
+| Property | Processing Lease | Idempotency Record Retention TTL |
 |---|---|---|
-| Mục đích | Cho biết worker nào đang có quyền thực thi | Nhớ ý định/kết quả trong bao lâu |
-| Ví dụ minh họa | 30 giây, gia hạn khi cần | 48 giờ tính từ lúc hoàn tất |
-| Hết hạn nghĩa là | Worker có thể đã chết/kẹt; cần kiểm tra và có thể takeover | Bản ghi cuối có thể được cleanup theo chính sách |
-| Có nên xóa ngay khi hết? | **Không**; cần fencing/recovery | Chỉ cleanup record đủ điều kiện, sau thời hạn |
-| Hậu quả nếu dùng sai | Hai worker cùng thực thi | Client retry sau TTL có thể tạo nghiệp vụ lặp |
+| Purpose | Indicates which worker currently owns execution | How long to remember an intent/outcome |
+| Illustrative example | 30 seconds, renewed if needed | 48 hours from completion |
+| Expiration means | Worker may have died/stalled; inspect and potentially take over | Terminal record may be purged per policy |
+| Delete immediately on expiry? | **No**; requires fencing/recovery | Purge only eligible terminal records after deadline |
+| Consequence of misuse | Two workers execute concurrently | Retries past TTL may duplicate business effects |
 
-### 6.1. Lease hết hạn không chứng minh worker cũ đã dừng
+### 6.1. Lease Expiry Does Not Prove the Old Worker Stopped
 
-Worker A giữ lease tới 10:00:30. Nó bị pause vì GC 40 giây, sau đó tiếp tục. Worker B thấy lease quá hạn và giành quyền xử lý.
+Worker A holds a lease until 10:00:30. It hits a 40-second GC pause and then resumes. Worker B sees the expired lease and claims execution.
 
-Nếu không có **fencing**, A và B đều có thể tiếp tục ghi. Lease chỉ là **quy tắc quyền sở hữu tạm thời**, không phải khóa vật lý giết được worker cũ.
+Without **fencing**, both A and B can write concurrently. A lease is only a **temporary ownership convention**, not a kill switch stopping the old worker.
 
-Giải pháp: mỗi lần reserve/reclaim có một **attempt token** hoặc **fencing version tăng đơn điệu**. Trước khi commit nghiệp vụ, worker phải kiểm tra nó vẫn là owner hiện tại trong một transaction/compare-and-swap. Worker cũ không được commit chỉ vì nó từng giữ lease.
+Solution: every reserve/reclaim assigns a **monotonically increasing attempt token** or **fencing version**. Before committing business changes, a worker must verify it is still the current owner inside a transaction/compare-and-swap. Stale workers cannot commit merely because they once held a lease.
 
 ```mermaid
 sequenceDiagram
@@ -247,41 +247,41 @@ sequenceDiagram
     participant DB as DB/idempotency store
     participant B as Worker B
     A->>DB: Reserve K, attempt=17, lease=30s
-    Note over A: Bị pause > 30s
-    B->>DB: Reclaim K sau kiểm tra, attempt=18
-    DB-->>B: B là owner hiện tại
-    A->>DB: Commit với attempt=17
-    DB-->>A: Fencing reject; không commit effect
-    B->>DB: Commit với attempt=18
+    Note over A: Paused > 30s
+    B->>DB: Reclaim K after check, attempt=18
+    DB-->>B: B is current owner
+    A->>DB: Commit with attempt=17
+    DB-->>A: Fencing reject; effect not committed
+    B->>DB: Commit with attempt=18
     DB-->>B: Commit effect + response
 ```
 
-Fencing phải được **enforce ở nơi ghi tác động**. Kiểm tra token tại application rồi gọi một API ngoài không hỗ trợ fencing/idempotency vẫn có thể tạo side effect trùng.
+Fencing must be **enforced where the effect is written**. Checking a token in application code and then calling an external API that lacks fencing/idempotency can still duplicate side effects.
 
-### 6.2. Retention TTL hết hạn khác gì?
+### 6.2. How Retention TTL Expiration Differs
 
-Giả sử giữ kết quả trong 48 giờ sau khi hoàn tất. Trong khoảng đó client dùng lại key và payload tương ứng sẽ nhận kết quả lưu. Sau 48 giờ, record có thể bị xóa, nên cùng key có thể được xem như ý định mới **nếu API không có cơ chế khác**.
+Suppose completed outcomes are retained for 48 hours. Within that window, clients resending the same key and payload receive the stored outcome. After 48 hours, the record may be purged, so the same key can be treated as a new intent **unless another safeguard exists**.
 
-Với tác động quan trọng như thanh toán, cần cơ chế business uniqueness hoặc khóa tham chiếu nghiệp vụ lâu hơn retention cache để tránh tạo double charge/order ngoài cửa sổ retry.
+For high-stakes effects like payments, enforce business uniqueness or retain business references longer than the idempotency cache to prevent late double charges/orders outside the retry window.
 
-**Không xóa `IN_PROGRESS` chỉ vì `lease_until` đã qua.** Nếu chưa biết trạng thái side effect, xóa record có thể mở đường cho tác động lặp.
+**Never delete `IN_PROGRESS` records merely because `lease_until` passed.** If side-effect state is unknown, deleting the record opens the door to duplicates.
 
-### 6.3. Chọn retention bằng yêu cầu nghiệp vụ
+### 6.3. Choosing Retention From Business Requirements
 
-Phải tính tới:
+Account for:
 
-- Cửa sổ retry thực tế của web/mobile/SDK và backoff.
-- Offline client đồng bộ lại sau nhiều giờ.
-- Timeout qua proxy, queue, webhook hoặc client có thể retry muộn.
-- Thời gian tối đa xử lý và recovery/outage.
-- Quy định dữ liệu, chi phí lưu trữ và xóa dữ liệu cá nhân.
-- Rủi ro nghiệp vụ khi thực thi lại sau retention.
+- Real retry/backoff windows across web, mobile, and SDKs.
+- Offline clients syncing hours later.
+- Proxy, queue, webhook, or delayed-retry latencies.
+- Maximum processing duration and outage recovery times.
+- Privacy regulations, storage cost, and personal-data erasure.
+- Business impact of re-execution post-retention.
 
-Một API có thể công bố **key được nhớ tối thiểu 48 giờ sau khi kết thúc**. Đây chỉ là ví dụ; không có TTL chung bắt buộc cho REST API. Đừng gia hạn TTL vô hạn mỗi khi client replay nếu làm record không bao giờ bị cleanup.
+An API might publish **keys retained for at least 48 hours after completion**. That is illustrative; REST APIs have no single mandatory TTL. Never extend TTL infinitely on every replay if that prevents records from ever cleaning up.
 
-## 7. Thiết kế schema và ràng buộc ở database
+## 7. Schema Design and Database Constraints
 
-Với đơn hàng lưu trong PostgreSQL, một schema minh họa:
+For orders stored in PostgreSQL, an illustrative schema:
 
 ```sql
 CREATE TABLE idempotency_records (
@@ -311,13 +311,13 @@ CREATE INDEX idx_idempotency_expiry
     ON idempotency_records (expires_at)
     WHERE state IN ('COMPLETED', 'FAILED_FINAL');
 
--- Ánh xạ effect với bản ghi idempotency trong retention.
--- Không đặt FK ngăn xóa record khi hết thời hạn:
+-- Links effect to idempotency record during retention.
+-- Avoid a blocking FK that prevents purging expired records:
 ALTER TABLE orders
     ADD COLUMN idempotency_record_id BIGINT UNIQUE;
 
--- Nếu cần chống trùng dài hơn retention, duy trì thêm một mã
--- nghiệp vụ ổn định, độc lập với record ID có thể bị cleanup:
+-- To deduplicate beyond retention, retain an independent stable
+-- business reference unaffected by idempotency record cleanup:
 ALTER TABLE orders
     ADD COLUMN client_order_ref VARCHAR(128);
 CREATE UNIQUE INDEX idx_orders_tenant_client_order_ref
@@ -325,11 +325,11 @@ CREATE UNIQUE INDEX idx_orders_tenant_client_order_ref
     WHERE client_order_ref IS NOT NULL;
 ```
 
-Schema này là **mẫu thiết kế**, không phải migration áp dụng ngay. Bảng `orders` có `tenant_id` đã được giả định tồn tại. `idempotency_record_id` giúp ngăn tạo nhiều order từ cùng record trong thời gian record còn tồn tại; nó **không** thay một khóa nghiệp vụ sau khi record bị xóa. Để chống trùng vượt retention, hợp đồng tạo đơn cần có `clientOrderRef` ổn định (hoặc định danh nghiệp vụ tương đương), lưu vào `client_order_ref` và áp unique constraint riêng. Nếu không có định danh đó, API không thể cam kết ngăn tạo trùng sau khi đã quên key. Chọn FK/cleanup, index và chính sách retention phù hợp dữ liệu thật.
+This schema is a **design template**, not an immediately deployable migration. An existing `orders` table with `tenant_id` is assumed. `idempotency_record_id` prevents creating multiple orders from one record while it exists; it **does not** substitute for a business key once the record is purged. To deduplicate past retention, the creation contract needs a stable `clientOrderRef` (or equivalent business ID), stored in `client_order_ref` under its own unique constraint. Without such an ID, the API cannot promise duplicate prevention after forgetting the key. Choose FK/cleanup strategies, indexes, and retention rules tailored to your real data.
 
-### 7.1. Vì sao unique constraint ở database là bắt buộc?
+### 7.1. Why Database Unique Constraints Are Mandatory
 
-Không được chỉ làm:
+Never do only:
 
 ```text
 if cache.get(key) == null:
@@ -337,9 +337,9 @@ if cache.get(key) == null:
     createOrder()
 ```
 
-Hai node có thể đồng thời thấy key chưa tồn tại và cùng tạo đơn. Cần một thao tác **atomic create-if-absent** ở kho được coi là nguồn chân lý, ví dụ unique constraint + transaction của DB.
+Two nodes can both see the key absent and both create an order. You need an **atomic create-if-absent** operation at the authoritative store, such as a DB unique constraint + transaction.
 
-Trong PostgreSQL:
+In PostgreSQL:
 
 ```sql
 INSERT INTO idempotency_records (
@@ -355,23 +355,23 @@ DO NOTHING
 RETURNING id;
 ```
 
-Nếu không insert được vì key đã tồn tại, đọc record hiện có và quyết định theo **fingerprint/state**. Hai request cùng key được database serialize ở unique constraint để không cùng tạo reservation mới. Không phụ thuộc vào một `synchronized` trong JVM, vì hệ thống có thể có nhiều instance.
+If nothing is inserted because the key exists, read the existing record and branch on **fingerprint/state**. Concurrent requests sharing a key are serialized by the database's unique constraint so both cannot reserve simultaneously. Never rely on JVM `synchronized`, since systems run multiple instances.
 
-### 7.2. Trạng thái IN_PROGRESS phải được commit riêng
+### 7.2. `IN_PROGRESS` Must Commit Separately When Observable
 
-Nếu vừa insert `IN_PROGRESS`, vừa tạo đơn và chuyển `COMPLETED` trong **cùng một transaction chưa commit**, request khác không nhìn thấy trạng thái đang xử lý. Nó thường chờ unique lock rồi chỉ thấy kết quả cuối sau commit.
+If you insert `IN_PROGRESS`, create the order, and switch to `COMPLETED` inside **one single uncommitted transaction**, competing requests never see an in-progress row; they block on the unique lock and then see only the committed final result.
 
-Điều này có thể chấp nhận với transaction rất ngắn, nhưng **không thể dùng nó để hứa client luôn quan sát được IN_PROGRESS**. Khi cần trả “đang xử lý” và quản lý lease, một thiết kế là:
+That is acceptable for very short transactions, yet **cannot support promising clients they will observe `IN_PROGRESS`**. When you need to return "in progress" and manage leases, a two-step pattern is:
 
-1. **Transaction A:** reserve key, lưu `IN_PROGRESS` và commit nhanh.
-2. **Xử lý:** tính toán/chuẩn bị nghiệp vụ, kiểm soát lease và tác động bên ngoài.
-3. **Transaction B:** kiểm tra owner/fencing, ghi business effect **và** kết quả cuối idempotency **trong cùng transaction**, rồi commit.
+1. **Transaction A:** reserve key, persist `IN_PROGRESS`, and commit quickly.
+2. **Processing:** run business logic/preparation, managing leases and external calls.
+3. **Transaction B:** verify owner/fencing, write business effect **and** terminal idempotency outcome **in the same transaction**, then commit.
 
-Nếu transaction B rollback, không được xuất hiện đơn đã commit mà record vẫn đang ở `IN_PROGRESS`. Với side effect không nằm trong cùng database, phải thiết kế outbox/reconciliation riêng.
+If Transaction B rolls back, you must never leave a committed order while the record stays `IN_PROGRESS`. Side effects outside the same database require separate outbox/reconciliation designs.
 
-### 7.3. Điều kiện commit có fencing
+### 7.3. Fenced Conditional Commit
 
-Pseudocode SQL trong transaction B:
+SQL pseudocode for Transaction B:
 
 ```sql
 BEGIN;
@@ -381,12 +381,12 @@ FROM idempotency_records
 WHERE id = :recordId
 FOR UPDATE;
 
--- Application kiểm tra:
+-- Application verifies:
 -- state = IN_PROGRESS
 -- attempt_version = :ownedAttempt
--- lease_until vẫn hợp lệ
--- request_hash đúng, quyền/ngữ cảnh vẫn phù hợp
--- Nếu sai: ROLLBACK, không tạo order.
+-- lease_until is still valid
+-- request_hash matches, authorization/context remain valid
+-- If any fail: ROLLBACK, create no order.
 
 INSERT INTO orders (tenant_id, idempotency_record_id, ...)
 VALUES (:tenantId, :recordId, ...)
@@ -407,36 +407,36 @@ WHERE id = :recordId
   AND state = 'IN_PROGRESS'
   AND attempt_version = :ownedAttempt;
 
--- Bắt buộc kiểm tra update đúng 1 dòng;
--- nếu không: ROLLBACK toàn bộ.
+-- Mandatory check that exactly 1 row updated;
+-- otherwise ROLLBACK everything.
 COMMIT;
 ```
 
-Trong ứng dụng thật, mọi bước phải nằm dưới cùng transaction DB. Điều kiện thời gian/fencing phải được kiểm tra **khi row lock đang giữ**; trong code không được bỏ qua kết quả `UPDATE`. Nếu lease hết hạn trong lúc transaction quá dài, cần quy tắc rõ ràng: từ chối commit quá hạn, gia hạn an toàn trước xử lý dài, hoặc khóa tới điểm commit mà không cho takeover trái phép. Đừng đặt network call lâu trong transaction giữ row lock.
+In production code, all steps run within one DB transaction. Check lease expiry and fencing **while holding the row lock**, and never ignore the `UPDATE` affected-row count. If a lease expires during an overly long transaction, enforce explicit rules: reject expired commits, safely renew leases ahead of long work, or hold locks appropriately without permitting unauthorized takeovers. Never make long network calls inside a transaction holding row locks.
 
-### 7.4. Redis SET NX EX có đủ không?
+### 7.4. Is Redis `SET NX EX` Enough?
 
-`SET key IN_PROGRESS NX EX 30` có thể hữu ích để hạn chế contention, nhưng **một khóa Redis TTL ngắn không tự bảo đảm lưu bền kết quả và không tạo side effect trùng**:
+`SET key IN_PROGRESS NX EX 30` can help throttle contention, yet **a short-TTL Redis lock alone neither persists outcomes durably nor prevents duplicate side effects**:
 
-- TTL có thể hết khi worker vẫn chạy.
-- Redis restart/failover có thể làm mất dữ liệu tùy cấu hình durability.
-- Không có giao dịch nguyên tử giữa Redis lock và database tạo đơn.
-- Một request mới có thể chiếm key trong khi tác động cũ đã xảy ra.
+- TTL can expire while a worker is still running.
+- Redis restarts/failovers can drop keys depending on durability settings.
+- There is no atomic transaction spanning Redis locks and order DB writes.
+- A fresh request can claim the expired key even though the prior effect already ran.
 
-Có thể kết hợp Redis làm cache/lock phụ, nhưng hệ thống cần một **nguồn chân lý bền vững**, business uniqueness và cơ chế recovery phù hợp. Với workload vừa phải, database có unique constraint và transaction thường dễ chứng minh tính đúng hơn.
+Redis works well as an auxiliary cache/lock, yet systems still need a **durable source of truth**, business uniqueness, and recovery paths. For moderate workloads, relational databases with unique constraints and transactions are far easier to prove correct.
 
-## 8. API phản hồi thế nào khi cùng key đang xử lý?
+## 8. How Should the API Respond While the Same Key Is In Progress?
 
-Một request trùng key/payload đến khi record vẫn `IN_PROGRESS`, lease chưa hết và owner đang làm việc. Có một số hợp đồng hợp lệ:
+A duplicate request with matching key/payload arrives while the record is `IN_PROGRESS`, the lease is active, and the owner is working. Several valid contracts exist:
 
-| Cách xử lý | Khi nào phù hợp | Lưu ý |
+| Handling | When Suitable | Caveats |
 |---|---|---|
-| `409 Conflict` + Problem Details | API đồng bộ, yêu cầu client retry sau | Không thực thi lần thứ hai; có thể gửi `Retry-After` nếu có thời gian gợi ý hợp lý |
-| Chờ có giới hạn rồi replay kết quả | Tác vụ rất ngắn, latency budget cho phép | Phải timeout có kiểm soát; tránh giữ quá nhiều connection |
-| `202 Accepted` + URI trạng thái | API **chủ động thiết kế bất đồng bộ** | Có resource/job để theo dõi; không dùng 202 chỉ như “đang bận” nếu không có contract |
-| `503` khi hạ tầng không xử lý được | Sự cố tài nguyên thật sự | Khác với conflict key đang chạy; đừng đánh đồng |
+| `409 Conflict` + Problem Details | Synchronous API asking client to retry shortly | Never execute twice; optionally include `Retry-After` if a sensible estimate exists |
+| Bounded wait then replay outcome | Very short tasks within latency budget | Must enforce strict wait timeouts; avoid exhausting connection pools |
+| `202 Accepted` + status URI | API **intentionally designed asynchronously** | Exposes job/operation tracking resource; never return 202 as "busy" without a contract |
+| `503` on infrastructure overload | Genuine resource exhaustion | Distinct from in-progress key conflict; do not conflate |
 
-Một chính sách minh họa cho endpoint đồng bộ:
+Illustrative synchronous conflict response:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -446,17 +446,17 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/idempotency-in-progress",
-  "title": "Yêu cầu đang được xử lý",
+  "title": "Request in progress",
   "status": 409,
-  "detail": "Yêu cầu với khóa này đang chạy. Hãy thử lại sau."
+  "detail": "A request with this key is currently running. Please retry shortly."
 }
 ```
 
-`Retry-After: 2` là gợi ý hai giây, **không** là cam kết request sẽ hoàn tất đúng sau hai giây. Client cần retry giới hạn, backoff/jitter và tôn trọng deadline tổng thể. Không trả một `201` giả khi chưa commit, hoặc chấp nhận một worker thứ hai tạo đơn song song.
+`Retry-After: 2` is a two-second hint, **not** a guarantee the request finishes in two seconds. Clients need bounded retries, backoff/jitter, and overall deadlines. Never return a fake `201` pre-commit or let a second worker create a parallel order.
 
-### 8.1. Cùng key khác fingerprint
+### 8.1. Same Key, Different Fingerprint
 
-Nên trả lỗi riêng, ví dụ:
+Return a distinct error, e.g.:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -464,60 +464,60 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/idempotency-key-reused",
-  "title": "Khóa đã dùng cho nội dung khác",
+  "title": "Key reused for different content",
   "status": 409,
-  "detail": "Hãy dùng khóa mới cho một yêu cầu nghiệp vụ mới."
+  "detail": "Use a new key for a new business request."
 }
 ```
 
-Client **không** nên sửa payload rồi tiếp tục retry với cùng key. Với ý định khác, tạo key mới. Nếu request ban đầu đã tạo đơn, thay payload và tạo key mới có thể là một nghiệp vụ mới thực sự; UI nên yêu cầu người dùng xác nhận thay vì âm thầm nhân đôi đơn.
+Clients **must not** edit the payload and keep retrying with the same key. For a changed intent, mint a new key. If the original request already created an order, altering the payload with a new key initiates a genuinely new transaction; the UI should ask the user to confirm rather than silently duplicating orders.
 
-## 9. Crash recovery, kết quả chưa chắc chắn và hệ thống ngoài
+## 9. Crash Recovery, Uncertain Outcomes, and External Systems
 
-### 9.1. Các điểm crash cần có lời giải
+### 9.1. Crash Points Requiring Explicit Solutions
 
-| Điểm crash | Trạng thái có thể thấy | Xử lý đúng |
+| Crash Point | Observable State | Correct Handling |
 |---|---|---|
-| Trước khi reserve được commit | Không có record | Retry có thể reserve như lần đầu |
-| Sau reserve, trước business transaction | `IN_PROGRESS` | Lease/recovery xác minh chưa có effect rồi takeover |
-| Trong transaction tạo order + lưu response | Transaction rollback hoặc commit nguyên tử | Retry nhìn thấy chưa có effect hoặc `COMPLETED` |
-| Sau commit, trước khi gửi HTTP response | `COMPLETED` và order đã có | Replay response lưu bền |
-| Sau khi provider ngoài đã nhận lệnh, trước khi lưu kết quả | Có thể `RECONCILE_REQUIRED` | Tra cứu provider theo operation ID, không tự gọi lại mù quáng |
+| Before reserve commits | No record | Retry can reserve fresh |
+| After reserve, before business transaction | `IN_PROGRESS` | Lease/recovery verifies no effect exists, then takes over |
+| Inside order + response commit transaction | Atomically rolled back or committed | Retry sees either absent effect or `COMPLETED` |
+| After commit, before sending HTTP response | `COMPLETED` and order exists | Replay durably stored response |
+| After external provider accepted command, before saving result | Likely `RECONCILE_REQUIRED` | Query provider by operation ID; never blindly re-call |
 
-Với **một database hỗ trợ transaction**, cập nhật order, outbox và idempotency terminal state có thể commit cùng nhau. Với payment gateway hoặc dịch vụ ngoài, không có transaction chung; cần **provider idempotency key, tra cứu trạng thái, webhook/đối soát** và xử lý “unknown outcome”.
+Within **a single transactional database**, order updates, outbox rows, and terminal idempotency states commit together. With external payment gateways or services, no shared transaction exists; rely on **provider idempotency keys, status lookups, webhooks/reconciliation**, and explicit unknown-outcome handling.
 
-### 9.2. Không nên tự reclaim chỉ vì lease hết
+### 9.2. Never Blindly Reclaim Merely Because a Lease Expired
 
-Khi lease quá hạn:
+When a lease expires:
 
-1. Lock record và kiểm tra `state`, `attempt_version`, `lease_until`.
-2. Kiểm tra business reference hoặc side effect đã commit chưa.
-3. Nếu kết quả có thể xác định, chuyển tới terminal state và lưu replay response.
-4. Nếu chưa có effect và có thể retry an toàn, tăng fencing version, cấp lease mới.
-5. Nếu kết quả ngoài hệ thống chưa chắc chắn, chuyển `RECONCILE_REQUIRED` và không chạy trùng.
+1. Lock the record and inspect `state`, `attempt_version`, and `lease_until`.
+2. Check whether the business reference or side effect already committed.
+3. If the outcome can be verified, transition to terminal state and store the replayable response.
+4. If no effect ran and retrying is safe, increment the fencing version and grant a new lease.
+5. If external state remains uncertain, move to `RECONCILE_REQUIRED` without duplicating execution.
 
-Một scheduled recovery worker có thể xử lý các record quá hạn. Recovery nên idempotent, có metrics và cảnh báo các record không thể kết thúc, thay vì xóa key quá hạn rồi để client tạo nghiệp vụ mới.
+A scheduled recovery worker can sweep expired records. Recovery itself must be idempotent, exposing metrics and alerts for stalled records—never delete expired records and let clients recreate operations.
 
-### 9.3. Thanh toán cần phòng thủ sâu hơn tạo đơn
+### 9.3. Payments Demand Deeper Defense Than Order Creation
 
-Ví dụ lệnh charge có `Idempotency-Key: K`. Worker đã gửi yêu cầu tới payment provider rồi mất kết nối. Nếu không có provider-side idempotency hoặc khả năng tra cứu, server **không thể biết** charge đã xảy ra. Không nên suy ra “chưa lưu DB = chưa thanh toán”.
+Suppose a charge command carries `Idempotency-Key: K`. A worker sends the request to the payment provider and loses connectivity. Without provider-side idempotency or lookup capabilities, the server **cannot know** whether the charge executed. Never infer "not saved in DB = unpaid".
 
-Thiết kế tốt có thể:
+Sound designs:
 
-- Sinh một **merchant operation ID** bền vững từ ý định thanh toán.
-- Truyền cùng provider idempotency key cho các lần retry được provider hỗ trợ.
-- Lưu trạng thái `PENDING/UNKNOWN`, nhận webhook và đối soát.
-- Đặt unique constraint để không tạo thêm payment intent cho cùng nghiệp vụ.
-- Không đánh dấu hoàn tất chỉ vì network call trả timeout.
-- Dừng auto-retry và chuyển xử lý thủ công khi không còn cách xác minh an toàn.
+- Generate a durable **merchant operation ID** per payment intent.
+- Reuse the same provider idempotency key on retries where supported by the provider.
+- Persist `PENDING/UNKNOWN` states, ingest webhooks, and run reconciliation.
+- Enforce unique constraints preventing duplicate payment intents for the same obligation.
+- Never mark completed merely because a network call timed out.
+- Halt auto-retries and escalate to manual review when no safe verification path remains.
 
-Không có một “exactly once” toàn cục chỉ nhờ header HTTP. Bảo đảm thực tế là **at-most-one business effect theo các ràng buộc và cửa sổ đã định**, cộng với recovery khi kết quả không rõ.
+No global "exactly once" comes from an HTTP header alone. Real guarantees provide **at-most-one business effect within defined constraints and windows**, paired with recovery when outcomes are unclear.
 
-## 10. Java/Spring: tách reservation và commit ra hai transaction
+## 10. Java/Spring: Separating Reservation and Commit Into Two Transactions
 
-Ví dụ dưới đây là **bản thiết kế lớp phục vụ triển khai**, không phải ứng dụng có thể biên dịch độc lập. Các kiểu repository, fingerprint service, principal và error handler cần được hiện thực theo stack thực tế.
+The snippets below are **implementation design blueprints**, not a standalone compilable app. Repositories, fingerprint services, principals, and error handlers must be implemented for your stack.
 
-### 10.1. Controller và header
+### 10.1. Controller and Header
 
 ```java
 import jakarta.validation.Valid;
@@ -541,10 +541,10 @@ public class OrderController {
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody CreateOrderRequest request) {
 
-        // Tenant và quyền lấy từ SecurityContext bên trong service.
+        // Tenant and permissions are resolved from SecurityContext inside service.
         StoredResult result = creation.create(key, request);
 
-        // result chứa snapshot response đã commit (cả khi replay).
+        // result holds committed response snapshot (including on replay).
         return ResponseEntity.status(result.statusCode())
                 .location(URI.create(result.location()))
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
@@ -553,9 +553,9 @@ public class OrderController {
 }
 ```
 
-Đây là contract cho **kết quả thành công có `Location`**. Các kết quả lỗi/in-progress được ánh xạ bằng exception handler thành Problem Details. Không dùng cùng nhánh dựng `Location` cho lỗi không có location.
+This contract covers **success responses carrying `Location`**. Errors and in-progress responses are mapped via exception handlers into Problem Details. Never run the `Location` builder branch on error paths lacking a resource URI.
 
-### 10.2. Orchestrator không giữ một transaction bao trùm network call
+### 10.2. Orchestrator Never Spans a Transaction Over Network Calls
 
 ```java
 public final class OrderCreationService {
@@ -590,9 +590,9 @@ public final class OrderCreationService {
 }
 ```
 
-Các kiểu trong ví dụ là do dự án định nghĩa. `ReservationService.acquire` phải nằm trong **transaction độc lập, commit reservation trước khi trả về OWNED**. `OrderCommitService.createAndFinalize` là bean khác, đặt `@Transactional` để ghi order/outbox và chuyển record sang terminal cùng một commit. Việc tách bean tránh lỗi thường gặp khi gọi phương thức `@Transactional` nội bộ cùng instance khiến Spring proxy không được áp dụng.
+Types here are project-defined. `ReservationService.acquire` must execute in a **separate transaction that commits the reservation before returning `OWNED`**. `OrderCommitService.createAndFinalize` lives in a separate Spring bean annotated with `@Transactional` to atomically persist order/outbox and terminal state. Separating beans avoids the classic self-invocation pitfall where calling an internal `@Transactional` method bypasses Spring AOP proxies.
 
-### 10.3. Transaction B: một ranh giới commit nghiệp vụ và replay record
+### 10.3. Transaction B: One Atomic Boundary for Business State and Replay Record
 
 ```java
 import org.springframework.stereotype.Service;
@@ -638,63 +638,63 @@ public class OrderCommitService {
         idempotency.markCompleted(recordId, expectedAttempt,
                 response, order.id());
 
-        return response; // Transaction commit xảy ra trước khi HTTP hoàn tất.
+        return response; // Transaction commits before HTTP completes.
     }
 }
 ```
 
-Đây là **mẫu thể hiện giao dịch**, không phải implementation đủ chạy. `lockForUpdate` cần thật sự dùng `SELECT ... FOR UPDATE`; `markCompleted` phải kiểm tra owner/fencing và số dòng cập nhật. `orders.insertForIntent` cần ràng buộc unique để ngăn nhân đôi khi recovery. Các side effect qua network không được thực hiện trực tiếp trong transaction này; outbox event có thể được publish sau commit và consumer phải idempotent.
+This is a **transactional pattern**, not a complete runnable implementation. `lockForUpdate` must genuinely issue `SELECT ... FOR UPDATE`; `markCompleted` must verify owner/fencing and affected-row count. `orders.insertForIntent` needs a unique constraint preventing duplicates during recovery. Never execute direct network side effects inside this transaction; publish outbox events post-commit to idempotent consumers.
 
-**Điểm dễ sai:** nếu `markCompleted` lỗi nhưng service nuốt exception rồi commit order, hệ thống sẽ có business effect mà không có replay record. Phải để toàn bộ transaction rollback.
+**Common pitfall:** if `markCompleted` fails and the service swallows the exception and commits the order anyway, the system ends up with a committed business effect and no replay record. Always let the entire transaction roll back.
 
-### 10.4. Reservation khi nhiều request chạy đồng thời
+### 10.4. Reserving Under Concurrent Requests
 
-`ReservationService.acquire` có thể thực thi:
+`ReservationService.acquire` can execute:
 
 ```text
 transaction A:
     INSERT reservation ON CONFLICT DO NOTHING
     SELECT record FOR UPDATE
 
-    nếu request_hash không khớp -> KEY_REUSED
-    nếu COMPLETED -> REPLAY
-    nếu FAILED_FINAL -> REPLAY_FINAL_ERROR
-    nếu RECONCILE_REQUIRED -> RECONCILE
-    nếu IN_PROGRESS và lease còn hiệu lực:
-        nếu record do request hiện tại vừa insert -> OWNED
-        ngược lại -> IN_PROGRESS
-    nếu IN_PROGRESS nhưng lease đã hết:
-        kiểm tra business effect / unknown outcome
-        nếu an toàn reclaim:
+    if request_hash mismatches -> KEY_REUSED
+    if COMPLETED -> REPLAY
+    if FAILED_FINAL -> REPLAY_FINAL_ERROR
+    if RECONCILE_REQUIRED -> RECONCILE
+    if IN_PROGRESS and lease still active:
+        if inserted by current request -> OWNED
+        else -> IN_PROGRESS
+    if IN_PROGRESS and lease expired:
+        check business effect / unknown outcome
+        if safe to reclaim:
             attempt_version += 1, lease_until = now + leaseDuration
             -> OWNED
-        nếu chưa xác định:
+        if undetermined:
             -> RECONCILE
 commit transaction A
 ```
 
-Việc phân biệt **“vừa insert” với “đã tồn tại”** là cần thiết: request đầu được sở hữu xử lý, request trùng không được tự coi mình là owner chỉ vì thấy `IN_PROGRESS`.
+Distinguishing **"just inserted by this call"** from **"already existed"** is crucial: the initial caller owns execution, while duplicate requests must never claim ownership merely by observing `IN_PROGRESS`.
 
-Trong ứng dụng production, cần thiết kế xử lý collision và chờ unique lock khi hai transaction reserve cùng lúc, quyết định timeout, cách ưu tiên recovery và quyền truy cập hiện tại. Không tải result từ tenant khác khi scope/hash không hợp lệ.
+In production, handle collisions and lock waits when two transactions reserve concurrently, define lock timeouts, recovery precedence, and current access authorization. Never return outcomes across tenants when scope/hash fails validation.
 
-## 11. HTTP contract và OpenAPI
+## 11. HTTP Contract and OpenAPI
 
-Một hợp đồng có thể chọn:
+A contract may define:
 
-| Tình huống | Response mẫu | Ý nghĩa |
+| Scenario | Sample Response | Meaning |
 |---|---|---|
-| Key hợp lệ, lần đầu tạo đơn thành công | `201 Created`, `Location`, body | Đã commit và lưu kết quả |
-| Cùng key/scope/fingerprint, đã hoàn tất | Replay **`201`**, `Location`, body | Không tạo đơn thứ hai |
-| Cùng key, đang xử lý | `409 Conflict`, `Retry-After`, Problem Details | Client thử lại có giới hạn |
-| Cùng key nhưng payload khác | `409 Conflict`, Problem Type khác | Client phải dùng key mới cho ý định mới |
-| Thiếu key khi API bắt buộc | `400 Bad Request` theo hợp đồng | Không thực thi |
-| Key sai định dạng/quá dài | `400 Bad Request` | Không lưu record |
-| Kết quả provider ngoài chưa xác định | `409/202/503` tùy hợp đồng trạng thái | Không thực thi lại mù quáng |
-| Request thiếu quyền | `401/403` hoặc `404` theo chính sách | Không được replay dữ liệu ngoài quyền |
+| Valid key, first creation succeeds | `201 Created`, `Location`, body | Committed and outcome persisted |
+| Same key/scope/fingerprint, completed | Replay **`201`**, `Location`, body | No second order created |
+| Same key, in progress | `409 Conflict`, `Retry-After`, Problem Details | Client retries with bounds |
+| Same key, different payload | `409 Conflict`, distinct Problem Type | Client must mint a new key for a new intent |
+| Missing required key | `400 Bad Request` per contract | Not executed |
+| Malformed/oversized key | `400 Bad Request` | No record persisted |
+| External provider outcome unknown | `409/202/503` per status contract | Never re-execute blindly |
+| Unauthorized request | `401/403` or `404` per policy | Never replay unauthorized data |
 
-Không mặc định `202` có nghĩa “đang xử lý” nếu API chưa cung cấp resource/job để theo dõi. Nếu chọn bất đồng bộ, trả `202 Accepted` và `Location`/status link rõ ràng để client hỏi tiến độ.
+Never treat `202` as "in progress" unless the API exposes a trackable resource/job. If choosing asynchronous execution, return `202 Accepted` with an explicit `Location`/status link for progress polling.
 
-OpenAPI rút gọn:
+Condensed OpenAPI:
 
 ```yaml
 openapi: 3.0.3
@@ -704,19 +704,19 @@ info:
 paths:
   /api/orders:
     post:
-      summary: Tạo đơn hàng với idempotency key
+      summary: Create an order with an idempotency key
       description: >
-        Cùng một Idempotency-Key trong phạm vi tenant và operation,
-        với cùng nội dung hợp lệ, sẽ replay kết quả cuối trong
-        thời hạn lưu tối thiểu 48 giờ sau hoàn tất.
-        Khóa cũ sau thời hạn này có thể được xử lý như ý định mới.
+        Same Idempotency-Key within tenant and operation scope,
+        with matching valid content, replays the final result for at
+        least 48 hours after completion.
+        Keys sent after this retention window may be treated as new intents.
       parameters:
         - name: Idempotency-Key
           in: header
           required: true
           description: >
-            Khóa cho một ý định tạo đơn; giữ nguyên khi retry.
-            Không dùng lại cho nội dung khác.
+            Key for one order-creation intent; keep constant across retries.
+            Never reuse with different content.
           schema:
             type: string
             minLength: 16
@@ -743,8 +743,8 @@ paths:
       responses:
         '201':
           description: >
-            Đơn được tạo; retry hoàn tất có thể replay cùng
-            status, Location và body đã lưu.
+            Order created; completed retries replay the stored
+            status, Location, and body.
           headers:
             Location:
               schema: {type: string}
@@ -756,17 +756,17 @@ paths:
                   id: {type: string}
                   status: {type: string}
         '400':
-          description: Key hoặc request không hợp lệ
+          description: Invalid key or request
         '401':
-          description: Chưa xác thực
+          description: Unauthenticated
         '403':
-          description: Không đủ quyền
+          description: Insufficient permissions
         '409':
           description: >
-            Key đang được xử lý hoặc bị tái dùng với nội dung khác.
+            Key is currently processing or reused with different content.
           headers:
             Retry-After:
-              description: Gợi ý thời gian thử lại, khi phù hợp
+              description: Suggested retry wait time, when applicable
               schema: {type: string}
           content:
             application/problem+json:
@@ -778,37 +778,37 @@ paths:
                   status: {type: integer}
                   detail: {type: string}
         '500':
-          description: Lỗi không mong đợi; không suy ra effect chưa xảy ra
+          description: Unexpected error; do not assume effect did not occur
 ```
 
-Các số 48 giờ và độ dài key là **chính sách minh họa**. OpenAPI thực cần schema đầy đủ, security scheme, mô tả retention/cleanup, cách xử lý request khác nội dung và lỗi hạ tầng; đặc biệt phải nói khi nào client **được phép** retry an toàn.
+Values like 48 hours and key lengths are **illustrative policies**. Real OpenAPI specs need complete schemas, security schemes, retention/cleanup notes, mismatched-request handling, and infrastructure errors—explicitly stating when clients **are permitted** to retry safely.
 
-## 12. Kiểm thử đúng trọng tâm: retry, trạng thái và thời gian
+## 12. Focused Testing: Retries, States, and Time
 
-### 12.1. Ma trận test tối thiểu
+### 12.1. Minimum Test Matrix
 
-| Test | Tình huống | Bằng chứng cần assert |
+| Test | Scenario | Assertion Evidence |
 |---|---|---|
-| IDEM-01 | Request đầu thành công | 201, một order, record COMPLETED và response đã lưu |
-| IDEM-02 | Retry cùng key/payload sau commit | Replay cùng result; vẫn **một order và một outbox event** |
-| IDEM-03 | Mất HTTP response sau commit | Retry đọc bản ghi COMPLETED, không gọi nghiệp vụ thêm lần nào |
-| IDEM-04 | Hai request cùng key đến đồng thời | Chỉ một worker có quyền xử lý; request còn lại chờ/409/replay |
-| IDEM-05 | Cùng key nhưng payload khác | 409 riêng, không tạo effect |
-| IDEM-06 | Khác tenant nhưng cùng key | Không đọc response tenant khác; xử lý trong scope riêng |
-| IDEM-07 | Client mất quyền sau lần đầu | Replay vẫn phải tuân quyền hiện tại |
-| IDEM-08 | Lease hết khi worker cũ còn chạy | Fencing ngăn worker cũ commit |
-| IDEM-09 | Crash trước business transaction | Reservation recover được, không tạo trùng |
-| IDEM-10 | Crash sau commit trước HTTP response | Kết quả replay nguyên vẹn |
-| IDEM-11 | DB commit fail giữa order và record | Transaction rollback **cả hai** |
-| IDEM-12 | Provider timeout sau khi nhận effect | RECONCILE_REQUIRED, không retry mù quáng |
-| IDEM-13 | Retention hết hạn | Cleanup đúng terminal record; hành vi key cũ được tài liệu hóa |
-| IDEM-14 | Processing lease hết nhưng outcome chưa rõ | Không xóa record để tạo tác động thứ hai |
-| IDEM-15 | Hai instance dùng chung DB | Unique constraint hoạt động, không phụ thuộc JVM lock |
-| IDEM-16 | Một lỗi cuối được lưu | Replay lỗi đúng chính sách, không chạy lại nghiệp vụ |
+| IDEM-01 | Initial request succeeds | 201, one order, `COMPLETED` record with stored response |
+| IDEM-02 | Post-commit retry, same key/payload | Replays identical result; still **one order and one outbox event** |
+| IDEM-03 | HTTP response lost after commit | Retry reads `COMPLETED` record; business logic never runs again |
+| IDEM-04 | Two concurrent requests sharing key | Only one worker executes; other waits / gets 409 / replays |
+| IDEM-05 | Same key, different payload | Distinct 409 error; zero side effects |
+| IDEM-06 | Different tenant, same key | Never reads other tenant's response; executes in isolated scope |
+| IDEM-07 | Client loses permissions after first call | Replay enforces current authorization |
+| IDEM-08 | Lease expires while old worker still runs | Fencing blocks old worker from committing |
+| IDEM-09 | Crash before business transaction | Reservation recovers cleanly; no duplicates |
+| IDEM-10 | Crash after commit before HTTP response | Stored outcome replays intact |
+| IDEM-11 | DB commit fails between order and record | Transaction rolls back **both** |
+| IDEM-12 | Provider times out after receiving effect | `RECONCILE_REQUIRED`; no blind retry |
+| IDEM-13 | Retention expires | Terminal records cleaned up; old-key behavior documented |
+| IDEM-14 | Processing lease expires with unknown outcome | Never deletes record to allow a second effect |
+| IDEM-15 | Two instances share one DB | Unique constraint works without JVM locks |
+| IDEM-16 | Stored terminal error | Replays error per policy without re-executing business logic |
 
-### 12.2. MockMvc: response replay
+### 12.2. MockMvc: Response Replay
 
-Test minh họa giả định service, security fixture và DB đã cấu hình. **Không phải bằng chứng test đã chạy.**
+This illustrative test assumes configured services, security fixtures, and DB. **It is not proof of executed test runs.**
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -864,115 +864,115 @@ class OrderIdempotencyTest {
 }
 ```
 
-Fixture phải cô lập key và tenant giữa test, đồng thời kiểm tra outbox/side effect thực tế. Nếu API có authentication, cung cấp principal hợp lệ qua Spring Security test; test này giả định tenant cố định đã được setup.
+Fixtures must isolate keys and tenants across tests while asserting actual outbox/side effects. If the API uses authentication, supply a valid principal via Spring Security test utilities; this sample assumes a preconfigured fixed tenant.
 
-### 12.3. Concurrency test cần DB thật và fault injection
+### 12.3. Concurrency Tests Require a Real DB and Fault Injection
 
-MockMvc tuần tự chưa chứng minh hệ thống chịu race. Nên tạo integration test với hai thread/barrier hoặc Testcontainers/PostgreSQL:
+Sequential MockMvc tests do not prove race safety. Write integration tests with two threads/barriers or Testcontainers/PostgreSQL:
 
-1. Cùng tenant, operation, key, fingerprint; hai request cùng đến.
-2. Giữ worker đầu trong `IN_PROGRESS` có kiểm soát.
-3. Request thứ hai phải nhận in-progress hoặc chờ rồi replay, **không khởi tạo worker thứ hai**.
-4. Cho worker đầu commit; retry kế tiếp replay response đã lưu.
-5. Giả lập worker A bị pause quá lease rồi worker B được reclaim; A cố commit với attempt cũ → bị từ chối và không có order/outbox bổ sung.
-6. Giả lập crash sau commit nhưng trước khi gửi response → retry vẫn nhận kết quả đã lưu.
-7. Giả lập provider trả timeout sau khi có side effect → hệ thống vào reconciliation, không tự charge lần hai.
+1. Same tenant, operation, key, and fingerprint; two requests arrive concurrently.
+2. Hold the first worker deterministically in `IN_PROGRESS`.
+3. Assert the second request receives in-progress or waits and replays—**never launching a second worker**.
+4. Let the first worker commit; subsequent retries replay the stored response.
+5. Simulate Worker A pausing past its lease while Worker B reclaims; A attempts to commit with its old attempt token → rejected, zero extra orders/outbox rows.
+6. Simulate crash after commit before sending response → retry receives the saved result.
+7. Simulate provider timeout after applying side effect → system enters reconciliation without double-charging.
 
-Để test expiry, dùng **clock có thể điều khiển** và transaction state rõ ràng. Không dùng `Thread.sleep` rồi mong timing rơi đúng lease để chứng minh concurrency. Assertion phải kiểm tra **số business effect và số outbox event**, không chỉ HTTP status.
+To test expiry, use a **controllable clock** and explicit transaction state—never rely on `Thread.sleep` hoping timing lands inside a lease window. Assert **business-effect counts and outbox event counts**, not merely HTTP status codes.
 
-## 13. Các phản mẫu dễ gây nhân đôi tác động
+## 13. Anti-Patterns That Cause Duplicate Effects
 
-### 13.1. Chỉ nhớ key, không nhớ kết quả
+### 13.1. Remembering the Key Without Remembering the Outcome
 
-Server lưu `K = seen` nhưng không lưu order ID/status/body. Khi response đầu mất, retry không có cách trả kết quả nhất quán. Lưu terminal response hoặc business reference đủ để xây đúng hợp đồng replay.
+Server stores `K = seen` without saving order ID/status/body. When the initial response is lost, retries cannot return a consistent result. Always persist the terminal response or sufficient business references to reconstruct the replay contract.
 
-### 13.2. Dùng TTL khóa Redis làm retention
+### 13.2. Using a Redis Lock TTL as Retention
 
-Lease 30 giây hết hạn, Redis xóa key, client retry sau 31 giây và tạo đơn thứ hai dù lần đầu đã commit. **Lease ≠ retention**; phải nhớ kết quả trong thời hạn nghiệp vụ.
+A 30-second lease expires, Redis evicts the key, and the client retries at 31 seconds creating a second order despite the first having committed. **Lease ≠ retention**; retain outcomes for the full business retry window.
 
-### 13.3. Tạo order rồi mới lưu key trong transaction khác
+### 13.3. Creating the Order First and Saving the Key in Another Transaction
 
-Crash ở giữa hai bước khiến order có nhưng record idempotency chưa hoàn tất. Với cùng database, đưa effect và terminal result vào **một transaction**; với hệ ngoài, cần đối soát.
+A crash between steps leaves an order with no completed idempotency record. Within one database, commit effect and terminal outcome in **one transaction**; across external systems, use reconciliation.
 
-### 13.4. Không so fingerprint
+### 13.4. Skipping Fingerprint Comparison
 
-Client vô tình dùng cùng key cho payload khác, server replay đơn cũ. Cần so request hash trong cùng scope trước khi trả kết quả hoặc bắt đầu xử lý.
+Client accidentally reuses a key for a different payload, and the server replays the old order. Always compare request hashes within the scope before replaying outcomes or starting execution.
 
-### 13.5. Cho hai worker chạy sau khi lease hết
+### 13.5. Letting Two Workers Run Past Lease Expiry
 
-Lease không dừng worker bị pause. Thiếu fencing sẽ có hai commit. Cần attempt version và kiểm tra tại nơi ghi business effect.
+Leases do not halt paused workers. Without fencing, both commit. Use attempt versions and verify ownership at the exact point of writing business effects.
 
-### 13.6. Tự động retry side effect chưa rõ kết quả
+### 13.6. Auto-Retrying Side Effects With Unknown Outcomes
 
-Payment provider timeout không có nghĩa chưa charge. Cần provider key hoặc query đối soát, không tạo charge mới chỉ vì local record chưa hoàn tất.
+Payment-provider timeouts do not mean unpaid. Use provider keys or reconciliation queries—never mint a new charge solely because local state has not finished.
 
-### 13.7. Replay dữ liệu sau khi quyền bị thu hồi
+### 13.7. Replaying Data After Permissions Are Revoked
 
-Key đúng nhưng người dùng không còn quyền. Không dùng stored response để vượt authorization. Kiểm tra scope/quyền hiện tại và không lộ dữ liệu giữa tenant.
+The key matches, yet the user lost access. Never let stored responses bypass authorization. Verify current scope/permissions and prevent cross-tenant leaks.
 
-### 13.8. Cache kết quả lỗi 500 vô thời hạn
+### 13.8. Caching Transient 500 Errors Indefinitely
 
-Một sự cố database tạm thời bị giữ như kết quả vĩnh viễn; client không thể hoàn tất ý định dù chưa có effect. Phân biệt lỗi cuối đã xác định, lỗi transient và outcome không chắc chắn.
+A brief DB outage gets frozen as a permanent failure, blocking retries even though zero side effects ran. Separate verified terminal errors, transient failures, and uncertain outcomes.
 
-### 13.9. Cleanup record đang xử lý
+### 13.9. Purging In-Progress Records
 
-Một job xóa mọi record có `lease_until < now()`, kể cả `RECONCILE_REQUIRED`, khiến retry mất dấu side effect. Cleanup chỉ terminal record đúng retention, còn in-progress phải qua recovery.
+A cleanup job deletes every row with `lease_until < now()`, including `RECONCILE_REQUIRED`, wiping out tracking for uncertain side effects. Clean up only terminal records past retention; route in-progress records through recovery.
 
-## 14. Bài thực hành và checklist
+## 14. Practice Exercises and Checklist
 
-### Bài A — Chọn trạng thái đúng
+### Exercise A — Picking the Right State
 
-Một client tạo đơn, server reserve key `K`. Với mỗi tình huống, chọn xử lý và giải thích lý do:
+A client creates an order and the server reserves key `K`. For each scenario, select the handling and justify why:
 
-1. Hai request cùng key/payload đến khi worker đầu chưa commit.
-2. Server đã commit order nhưng mất HTTP response.
-3. Key giống nhau nhưng quantity thay đổi.
-4. Worker đã hết lease nhưng vẫn đang chạy.
-5. Payment provider timeout, không biết đã charge chưa.
-6. Client retry cùng key sau khi retention đã hết.
+1. Two requests sharing key/payload arrive before the first worker commits.
+2. The server committed the order, yet the HTTP response was lost.
+3. Same key arrives with altered quantity.
+4. Worker lease expired while the worker is still running.
+5. Payment provider timed out; unknown whether charged.
+6. Client retries the same key after retention expired.
 
-### Bài B — Thiết kế giao dịch và ranh giới durability
+### Exercise B — Designing Transactions and Durability Boundaries
 
-Viết schema/transaction cho `POST /api/orders` với unique `(tenant, operation, key)`. Bảo đảm:
+Write a schema/transaction design for `POST /api/orders` with unique `(tenant, operation, key)`. Ensure:
 
-- Reservation `IN_PROGRESS` được commit trước khi xử lý dài.
-- Khi tạo order, terminal response record và outbox cùng commit.
-- Worker cũ không thể ghi sau khi bị reclaim.
-- Cùng key/payload sau commit được replay.
-- Không có tác động nghiệp vụ khi key trùng nhưng request hash khác.
+- `IN_PROGRESS` reservation commits before long processing.
+- When creating the order, terminal response record and outbox commit together.
+- Old workers cannot write after being reclaimed.
+- Same key/payload post-commit replays cleanly.
+- Zero business effects happen when key matches yet request hash differs.
 
-Hãy đánh dấu **điểm crash** ở mỗi bước và mô tả recovery.
+Mark **crash points** at every step and describe recovery.
 
-### Bài C — Chọn retention và lease
+### Exercise C — Selecting Retention and Leases
 
-Giả sử người dùng di động có thể retry sau 24 giờ offline, tác vụ tạo đơn thường dưới 5 giây nhưng đôi khi mất 45 giây khi hệ thống quá tải. Hãy đề xuất:
+Suppose mobile users may retry after 24 hours offline, and order creation usually takes under 5 seconds yet spikes to 45 seconds under heavy load. Propose:
 
-- Lease ban đầu và cơ chế gia hạn;
-- Retention cho terminal result;
-- Quy tắc takeover/recovery;
-- Cách tránh duplicate sau retention bằng business key;
-- Các metric để đánh giá TTL thực tế.
+- Initial lease and renewal mechanism;
+- Terminal result retention;
+- Takeover/recovery rules;
+- Business keys preventing duplicates past retention;
+- Metrics evaluating real-world TTLs.
 
-Không có một số giây “đúng cho mọi hệ thống”; cần nêu rõ giả định và đánh đổi.
+No single second count fits every system—explicitly state your assumptions and trade-offs.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] API công bố scope, fingerprint, thời hạn giữ key và trạng thái khi retry.
-- [ ] Key được kiểm tra định dạng/độ dài, không dùng làm credential hay lộ trong log.
-- [ ] Có unique constraint hoặc reservation atomic qua mọi instance.
-- [ ] `IN_PROGRESS` không bị xử lý song song khi cùng key; in-progress response có contract rõ.
-- [ ] Terminal status/body/Location được lưu bền và replay đúng khi đủ quyền.
-- [ ] Request khác payload với cùng key bị từ chối, không bị replay nhầm.
-- [ ] Order/business effect và terminal result được commit nguyên tử khi cùng DB.
-- [ ] Side effect ngoài DB có provider key/outbox/reconciliation phù hợp.
-- [ ] Lease có owner/fencing; expiry không đồng nghĩa được xóa record.
-- [ ] Retention TTL độc lập với lease, đủ cho retry window đã cam kết.
-- [ ] Cleanup chỉ xóa record terminal đủ điều kiện, có monitoring.
-- [ ] Có test race, mất response, crash trước/sau commit, expired lease, key reused và tenant isolation.
-- [ ] Không tuyên bố exactly-once toàn cục nếu hệ thống không có bằng chứng.
+- [ ] API documents scope, fingerprint, key retention, and retry states.
+- [ ] Keys validate format/length, never act as credentials, and do not leak in logs.
+- [ ] Unique constraint or atomic reservation spans all instances.
+- [ ] `IN_PROGRESS` blocks parallel execution for the same key; in-progress responses follow a clear contract.
+- [ ] Terminal status/body/`Location` persist durably and replay only when authorized.
+- [ ] Same-key different-payload requests are rejected rather than falsely replayed.
+- [ ] Order/business effects and terminal outcomes commit atomically within the same DB.
+- [ ] Non-DB side effects use provider keys/outboxes/reconciliation as appropriate.
+- [ ] Leases include owner/fencing; expiration never authorizes deleting records.
+- [ ] Retention TTL is separate from leases and spans the promised retry window.
+- [ ] Cleanup removes only eligible terminal records and is monitored.
+- [ ] Tests cover races, lost responses, pre/post-commit crashes, expired leases, reused keys, and tenant isolation.
+- [ ] Never advertise global exactly-once guarantees without proof.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Lưu bền kết quả** giúp client nhận lại một phản hồi đã xác định khi thử lại, kể cả khi response đầu bị mất. **Trạng thái đang xử lý** ngăn nhiều request cùng key cùng thực thi, nhưng phải có reservation nguyên tử và quy tắc recovery. **Lease** chỉ xác định quyền xử lý tạm thời và cần fencing; **retention TTL** xác định hệ thống nhớ key/kết quả bao lâu và không được dùng thay lease.
+**Persisting outcomes** ensures clients receive a deterministic response on retry, even when the initial response drops. **In-progress state** stops duplicate concurrent execution for the same key, provided reservations are atomic and recovery rules exist. **Leases** govern temporary processing ownership and require fencing; **retention TTLs** govern how long keys/outcomes are remembered and must never substitute for leases.
 
-Thiết kế đáng tin cậy thường kết hợp **scope + fingerprint**, unique constraint, transaction lưu **business effect + terminal result**, kiểm soát replay theo quyền hiện tại và cơ chế đối soát cho side effect ngoài hệ thống. Mục tiêu là không tạo lặp **một ý định nghiệp vụ trong phạm vi và thời hạn đã công bố**, chứ không chỉ “thêm một header” hay khóa Redis ngắn hạn.
+Reliable designs combine **scope + fingerprint**, unique constraints, transactions saving **business effect + terminal outcome**, current-permission replay checks, and reconciliation for external side effects. The objective is preventing duplication of **one business intent within the published scope and retention window**—not merely "adding a header" or a short-lived Redis lock.

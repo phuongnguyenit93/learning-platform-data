@@ -1,50 +1,50 @@
-# Chuẩn bị output trước khi mất dữ liệu theo scope
+# Preparing Outputs Before Scope Data Is Lost
 
-Trong chương **Rẽ nhánh và kết thúc**, bài này tập trung vào một thời điểm dễ gây lỗi trong Spring Web Flow: dữ liệu đang nằm trong một scope sắp hết vòng đời, nhưng state tiếp theo, flow cha hoặc bên gọi vẫn cần dùng dữ liệu đó. Ta sẽ xác định lúc nào từng scope bị giải phóng, chuyển dữ liệu sang nơi có vòng đời phù hợp, rồi khai báo output tại điểm kết thúc để kết quả không biến mất cùng flow.
+In the **Branching and Termination** chapter, this lesson focuses on an error-prone moment in Spring Web Flow: data resides in a scope whose lifecycle is about to end, yet the next state, parent flow, or caller still needs to use that data. We will determine when each scope is released, move data to a place with an appropriate lifecycle, and declare outputs at the termination point so results do not vanish along with the flow.
 
-Spring Web Flow điều phối hành trình qua state, event và transition. Mỗi lần thực thi flow có dữ liệu riêng; subflow có vòng đời riêng nhưng có thể chia sẻ conversation với flow cha. Vì vậy, khi thiết kế nhánh và điểm kết thúc, cần trả lời hai câu hỏi: dữ liệu còn sống đến lúc nào, và ai cần nhận dữ liệu sau khi bước hiện tại kết thúc?
+Spring Web Flow orchestrates journeys through states, events, and transitions. Each flow execution has its own data; a subflow has its own lifecycle but can share a conversation with its parent flow. Therefore, when designing branches and termination points, answer two questions: how long does the data live, and who needs to receive it after the current step finishes?
 
-## 1. Vì sao cần chuẩn bị output trước khi rời scope?
+## 1. Why Prepare Outputs Before Leaving a Scope?
 
-Scope quyết định thời gian một giá trị còn có thể được truy cập. Khi scope kết thúc, dữ liệu trong đó không còn là nguồn đáng tin cậy cho bước tiếp theo. Ví dụ:
+A scope determines how long a value remains accessible. Once a scope ends, data inside it is no longer a reliable source for the next step. For example:
 
-- Người dùng chọn khung giờ trong `viewScope`. Khi flow rời view state, view scope kết thúc; state review sau đó không nên phụ thuộc trực tiếp vào lựa chọn nằm trong scope đã đóng.
-- Flow thanh toán giữ biên nhận trong `flowScope`. Khi subflow thanh toán kết thúc, flow scope của subflow bị giải phóng; flow cha cần nhận biên nhận qua output.
-- Flow đặt lịch giữ bản ghi trong `flowScope`. Khi flow gốc kết thúc, flow scope bị giải phóng; bên gọi cần nhận mã đặt lịch hoặc kết quả cuối qua flow output.
+- A user picks a time slot in `viewScope`. When the flow leaves the view state, view scope ends; the subsequent review state should not depend directly on a selection sitting inside the closed scope.
+- A payment flow keeps a receipt in `flowScope`. When the payment subflow ends, the subflow's flow scope is released; the parent flow needs to receive the receipt via an output.
+- A booking flow holds a record in `flowScope`. When the root flow ends, flow scope is released; callers need to receive the booking ID or final result via flow outputs.
 
-Điều cần làm là **chuyển hoặc xuất giá trị khi nguồn vẫn còn tồn tại**. Có thể sao chép dữ liệu sang scope rộng hơn, khai báo output trên end state, hoặc lưu dữ liệu bền vững qua service trước khi flow kết thúc. Không nên chờ đến request sau rồi mới đọc lại một scope đã hết vòng đời.
+What you must do is **transfer or export the value while the source still exists**. You can copy data to a broader scope, declare outputs on an end state, or persist data durably via a service before the flow ends. Never wait until the next request and try to read from an expired scope.
 
-## 2. Nắm vòng đời của từng scope
+## 2. Understanding the Lifecycle of Each Scope
 
-Spring Web Flow có các scope phổ biến sau:
+Spring Web Flow provides these common scopes:
 
-| Scope | Thời gian tồn tại | Dùng khi |
+| Scope | Lifetime | When to Use |
 | --- | --- | --- |
-| `requestScope` | Trong request HTTP hiện tại. | Giá trị tạm chỉ cần trong lúc xử lý request. |
-| `flashScope` | Ngắn hạn qua ranh giới request, thường để hiển thị thông báo ở lần render tiếp theo. | Thông báo sau redirect hoặc kết quả tạm cần xuất hiện ở request kế tiếp. |
-| `viewScope` | Trong thời gian view state hiện tại đang hoạt động. | Dữ liệu riêng của một màn hình, như lựa chọn tạm hoặc trạng thái hiển thị. |
-| `flowScope` | Trong suốt một lần thực thi flow. | Model và dữ liệu nghiệp vụ cần qua nhiều state của cùng flow. |
-| `conversationScope` | Trong conversation của flow gốc và các subflow liên quan; kết thúc khi conversation gốc kết thúc. | Dữ liệu cần chia sẻ giữa flow cha và flow con. |
+| `requestScope` | Within the current HTTP request. | Temporary values needed only while handling a single request. |
+| `flashScope` | Short-lived across a request boundary, typically to show messages on the next render. | Post-redirect notices or temporary results needed on the immediate next request. |
+| `viewScope` | While the current view state remains active. | Screen-specific data, such as temporary selections or display state. |
+| `flowScope` | Throughout a single flow execution. | Models and business data needed across multiple states of the same flow. |
+| `conversationScope` | Across the root flow and related subflows in the conversation; ends when the root conversation ends. | Data that needs to be shared between parent and child flows. |
 
-Có thể hình dung thứ tự vòng đời từ ngắn đến dài như sau:
+You can visualize the lifecycles from shortest to longest as follows:
 
 ```mermaid
 flowchart TD
-    A[HTTP request bắt đầu] --> B[requestScope]
-    B --> C[flashScope: chuyển ngắn hạn qua request]
-    C --> D[viewScope: trong một view state]
-    D --> E[flowScope: trong một flow execution]
-    E --> F[conversationScope: flow gốc và subflow]
-    F --> G[Conversation kết thúc]
+    A[HTTP request begins] --> B[requestScope]
+    B --> C[flashScope: short-lived transfer across requests]
+    C --> D[viewScope: within one view state]
+    D --> E[flowScope: within one flow execution]
+    E --> F[conversationScope: root flow and subflows]
+    F --> G[Conversation ends]
 ```
 
-Sơ đồ nhấn mạnh độ dài tương đối; `flashScope` là cơ chế chuyển tiếp ngắn hạn qua request chứ không phải một tầng cha chứa các scope còn lại. Mỗi scope có mục đích riêng, không nên chọn scope chỉ vì nó tồn tại lâu hơn.
+The diagram emphasizes relative longevity; `flashScope` is a short-lived transfer mechanism across requests rather than a parent layer enclosing the other scopes. Each scope serves a specific purpose—never pick a scope merely because it lives longer.
 
-`viewScope` là trường hợp cần chú ý khi rời một màn hình. `flowScope` là trường hợp cần chú ý khi flow kết thúc. Với subflow, phải phân biệt flow scope của subflow với conversation scope được chia sẻ. Một giá trị trong flow scope của subflow không tự động trở thành giá trị trong flow scope của cha.
+`viewScope` requires attention when leaving a screen. `flowScope` requires attention when a flow ends. For subflows, distinguish the subflow's flow scope from shared conversation scope. A value in a subflow's flow scope does not automatically appear in the parent's flow scope.
 
-## 3. Sao chép dữ liệu trước khi view state kết thúc
+## 3. Copying Data Before a View State Ends
 
-Giả sử người dùng chọn một khung giờ. Dữ liệu lựa chọn chỉ phục vụ màn hình chọn lịch nên được đặt trong `viewScope`. Khi người dùng nhấn tiếp tục, flow cần đưa lựa chọn sang `flowScope` để state review sử dụng.
+Suppose a user picks a time slot. The selection data serves only the slot-picking screen, so it is placed in `viewScope`. When the user clicks continue, the flow must move the selection into `flowScope` for the review state to use.
 
 ```xml
 <view-state id="chooseSlot" view="booking/choose-slot">
@@ -62,19 +62,19 @@ Giả sử người dùng chọn một khung giờ. Dữ liệu lựa chọn ch�
 </view-state>
 
 <view-state id="review" view="booking/review">
-    <!-- Dùng flowScope.selectedSlotId để tải hoặc hiển thị lựa chọn. -->
+    <!-- Use flowScope.selectedSlotId to load or display the selection. -->
 </view-state>
 ```
 
-`on-entry` khởi tạo dữ liệu riêng cho view. `on-exit` chạy khi state rời đi, trong lúc dữ liệu của view state vẫn có thể được truy cập. Action sao chép `slotId` sang `flowScope` để state `review` tiếp tục sử dụng sau khi `viewScope` kết thúc.
+`on-entry` initializes view-specific data. `on-exit` runs when leaving the state, while the view state's data is still accessible. The action copies `slotId` to `flowScope` so the `review` state can continue using it after `viewScope` ends.
 
-Nên chuyển những trường thực sự cần thiết, chẳng hạn ID hoặc một DTO nhỏ, thay vì sao chép toàn bộ object giao diện nếu object đó chứa nhiều trạng thái tạm. Nếu dữ liệu đến từ request, hãy kiểm tra và chuyển giá trị sang scope phù hợp trong cùng request trước khi request kết thúc. Không dùng `requestScope` để giữ dữ liệu cho nhiều bước.
+Copy only the fields actually needed, such as an ID or a small DTO, rather than copying an entire UI object loaded with transient display state. If data arrives from a request, validate and move the value into an appropriate scope during that same request before the request ends. Never use `requestScope` to hold data across multiple steps.
 
-Nếu cần giữ lại toàn bộ lựa chọn sau khi flow kết thúc, hãy gọi service lưu dữ liệu vào kho lưu trữ nghiệp vụ trước khi kết thúc và chỉ xuất mã tham chiếu. Scope của Web Flow quản lý trạng thái điều hướng; nó không thay thế database.
+If the entire selection must survive after the flow ends, call a service to persist it to business storage before termination and export only a reference code. Web Flow scopes manage navigation state; they do not replace a database.
 
-## 4. Khai báo output trên end state
+## 4. Declaring Outputs on an End State
 
-Khi flow sắp kết thúc, `flowScope` vẫn còn dữ liệu để biểu thức output đọc. Hãy khai báo những giá trị cần trả ra ngay trên `end-state`:
+When a flow is about to end, `flowScope` still holds data for output expressions to read. Declare the values to return right on the `end-state`:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -97,17 +97,17 @@ Khi flow sắp kết thúc, `flowScope` vẫn còn dữ liệu để biểu th�
 </flow>
 ```
 
-Mỗi phần tử `output` đặt tên cho một giá trị được xuất khỏi flow. `name` là khóa output mà bên nhận sử dụng; `value` là biểu thức lấy dữ liệu từ flow context. Biểu thức được đánh giá tại điểm flow đi vào end state, trước khi trạng thái của flow bị giải phóng. Vì thế, hãy lấy output trực tiếp từ scope còn tồn tại ở thời điểm đó.
+Each `output` element names a value exported from the flow. `name` is the output key used by the receiver; `value` is the expression reading data from the flow context. The expression is evaluated when the flow enters the end state, before the flow's state is released. Therefore, read outputs directly from scopes that are still alive at that moment.
 
-Chỉ xuất dữ liệu cần cho bên gọi. Với ví dụ đặt lịch, `bookingId` và `confirmationCode` thường hữu ích hơn toàn bộ object `Booking`. Bên nhận có thể dùng ID để truy vấn bản ghi mới nhất qua service. Cách này giảm lượng dữ liệu đi qua ranh giới flow và tránh làm lộ thuộc tính nội bộ.
+Export only data needed by the caller. For the booking example, `bookingId` and `confirmationCode` are usually more useful than the entire `Booking` object. The receiver can use the ID to fetch the latest record through a service. This reduces data crossing flow boundaries and avoids leaking internal properties.
 
-Kết thúc một flow gốc trong Spring MVC thường đồng thời hiển thị view hoặc điều hướng theo cấu hình flow handler. Khai báo output không có nghĩa Spring MVC tự động biến các thuộc tính đó thành JSON hay thêm chúng vào response body. Nếu khởi chạy flow bằng API lập trình, bên gọi có thể đọc output từ kết quả thực thi flow; nếu dùng MVC, hãy xác định rõ view hoặc handler nào cần nhận kết quả.
+Terminating a root flow in Spring MVC usually renders a view or redirects according to the flow handler configuration at the same time. Declaring outputs does not mean Spring MVC automatically turns those attributes into JSON or appends them to the response body. If launching the flow via programmatic APIs, the caller can read outputs from the flow execution outcome; if using MVC, explicitly decide which view or handler receives the result.
 
-## 5. Trả output từ subflow về flow cha
+## 5. Returning Outputs from a Subflow to a Parent Flow
 
-Subflow là một flow độc lập được gọi từ `subflow-state`. Flow con có `flowScope` riêng. Khi flow con kết thúc, dữ liệu trong scope riêng đó sẽ mất cùng lần thực thi. Muốn flow cha nhận kết quả, khai báo output ở end state của flow con rồi đọc thuộc tính event trong transition của subflow state.
+A subflow is an independent flow invoked from a `subflow-state`. The child flow has its own `flowScope`. When the child flow ends, data in its private scope is lost along with that execution. For the parent flow to receive results, declare outputs on the child flow's end state and read event attributes in the `subflow-state` transition.
 
-Ví dụ flow con `payment` xuất mã biên nhận:
+Example child flow `payment` exporting a receipt number:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -128,7 +128,7 @@ Ví dụ flow con `payment` xuất mã biên nhận:
 </flow>
 ```
 
-Flow cha truyền mã đặt lịch vào flow con và nhận biên nhận khi flow con phát event kết thúc `paid`:
+The parent flow passes the booking ID into the child flow and receives the receipt when the child flow emits termination event `paid`:
 
 ```xml
 <subflow-state id="payment" subflow="payment">
@@ -143,27 +143,27 @@ Flow cha truyền mã đặt lịch vào flow con và nhận biên nhận khi fl
 </subflow-state>
 ```
 
-Tên `paid` và `cancelled` tương ứng với ID của các end state trong flow con. Các thuộc tính output của end state được đưa vào attributes của event kết thúc subflow. Transition `paid` đọc `receiptNumber` từ `currentEvent.attributes` rồi lưu vào `flowScope` của flow cha. Sau khi transition hoàn tất, flow cha có thể hiển thị biên nhận hoặc xuất nó ở end state của chính mình.
+The names `paid` and `cancelled` correspond to the IDs of the end states in the child flow. The end state's output attributes are placed into the attributes of the subflow termination event. The `paid` transition reads `receiptNumber` from `currentEvent.attributes` and saves it into the parent's `flowScope`. Once the transition finishes, the parent flow can display the receipt or export it on its own end state.
 
-Hai luồng kết quả có thể được xử lý khác nhau: `paid` tiếp tục đến bước hoàn tất; `cancelled` quay về bước review. Nếu flow con kết thúc bằng một end state khác mà flow cha không có transition tương ứng, cần bổ sung nhánh hoặc quy tắc xử lý phù hợp để kết quả không rơi vào tình huống ngoài dự kiến.
+Both outcome streams can be handled differently: `paid` continues to completion; `cancelled` goes back to review. If the child flow ends at another end state for which the parent lacks a matching transition, add an appropriate branch or handling rule so the result does not fall into an unexpected state.
 
-## 6. Phân biệt output với scope chia sẻ
+## 6. Distinguishing Outputs from Shared Scopes
 
-`conversationScope` cho phép flow cha và subflow truy cập dữ liệu chung trong cùng conversation. Điều đó hữu ích khi hai flow cần cùng làm việc trên một ngữ cảnh, nhưng không thay thế output mapping.
+`conversationScope` allows parent and subflows to access shared data within the same conversation. That is useful when two flows need to collaborate on a shared context, but it does not replace output mapping.
 
-| Nhu cầu | Cách phù hợp |
+| Need | Appropriate Approach |
 | --- | --- |
-| Flow cha cần một kết quả rõ ràng sau khi subflow kết thúc. | Khai báo `<output>` ở end state của subflow và đọc `currentEvent.attributes` trong transition của cha. |
-| Flow cha và subflow cần cùng truy cập một dữ liệu trong lúc cả hai còn chạy. | Dùng `conversationScope` nếu dữ liệu thực sự thuộc về toàn conversation. |
-| State kế tiếp cần dữ liệu của view state vừa rời. | Sao chép từ `viewScope` sang `flowScope` trong action trước khi view scope bị giải phóng. |
-| Bên gọi cần kết quả sau khi flow gốc kết thúc. | Khai báo output trên end state của flow gốc và đọc từ kết quả thực thi nếu khởi chạy theo cách lập trình. |
-| Dữ liệu cần tồn tại sau session hoặc được dùng ở request/thiết bị khác. | Lưu qua service vào kho dữ liệu bền vững; xuất ID hoặc mã tham chiếu. |
+| Parent flow needs an explicit result after a subflow ends. | Declare `<output>` on the subflow's end state and read `currentEvent.attributes` in the parent's transition. |
+| Parent and subflow need shared access to data while both are running. | Use `conversationScope` if the data genuinely belongs to the entire conversation. |
+| Next state needs data from the view state just exited. | Copy from `viewScope` to `flowScope` in an action before view scope is released. |
+| Caller needs results after the root flow ends. | Declare outputs on the root flow's end state and read from the execution outcome if launched programmatically. |
+| Data must outlive the session or be used in another request/device. | Persist via a service into durable storage; export an ID or reference code. |
 
-Chia sẻ scope và xuất output phục vụ hai mục tiêu khác nhau. Scope chia sẻ cho phép truy cập dữ liệu trong lúc các flow liên quan còn hoạt động. Output xác định dữ liệu nào vượt qua ranh giới kết thúc và được chuyển cho bên gọi. Nếu chỉ cần trả một vài kết quả từ subflow, output mapping làm rõ hợp đồng giữa flow cha và flow con hơn việc để cha đọc tùy ý nhiều biến trong conversation scope.
+Sharing scopes and exporting outputs serve two different goals. Shared scopes allow accessing data while related flows are still active. Outputs define what data crosses the termination boundary and gets handed to the caller. If you only need to return a few results from a subflow, output mapping clarifies the parent/child contract far better than letting the parent arbitrarily read numerous variables from conversation scope.
 
-## 7. Kết hợp nhánh kết thúc và output
+## 7. Combining Termination Branches and Outputs
 
-Một flow có thể có nhiều end state cho các kết quả nghiệp vụ khác nhau. Mỗi end state nên xuất những giá trị phù hợp với kết quả đó.
+A flow can have multiple end states for different business outcomes. Each end state should export values fitting that outcome.
 
 ```xml
 <decision-state id="checkAvailability">
@@ -187,65 +187,65 @@ Một flow có thể có nhiều end state cho các kết quả nghiệp vụ kh
 </end-state>
 ```
 
-Flow kết thúc bằng `completed` khi còn chỗ và người dùng xác nhận; kết thúc bằng `unavailable` khi không còn khả năng đặt. Bên gọi có thể phân biệt kết quả bằng end state hoặc output `result`. Mỗi end state chỉ nên xuất dữ liệu mà kết quả đó có ý nghĩa. Nếu nhánh hủy không có booking ID hợp lệ, không nên cố xuất một giá trị giả để làm cho mọi output trông giống nhau.
+The flow terminates with `completed` when capacity is available and the user confirms; it terminates with `unavailable` when booking is no longer possible. Callers can distinguish the result by end state or the `result` output. Each end state should export only data meaningful to that outcome. If a cancel branch has no valid booking ID, do not try to export a dummy value just to make every output look identical.
 
-Với các nhánh kết thúc, hãy kiểm tra:
+For termination branches, check:
 
-1. Mọi nhánh nghiệp vụ đều đi đến một state hoặc end state đã khai báo.
-2. Output expression chỉ tham chiếu dữ liệu chắc chắn tồn tại ở nhánh đó.
-3. Giá trị trả về có tên và kiểu dữ liệu nhất quán giữa các nhánh khi bên nhận mong đợi cùng một hợp đồng.
-4. Dữ liệu cần lưu lâu dài đã được ghi bền vững trước khi kết thúc flow.
+1. Every business branch reaches a declared state or end state.
+2. Output expressions reference only data guaranteed to exist on that branch.
+3. Return values have consistent names and data types across branches when receivers expect a uniform contract.
+4. Data needing long-term persistence has been durably saved before ending the flow.
 
-## 8. Xử lý trường hợp dữ liệu không còn hoặc không hợp lệ
+## 8. Handling Missing or Invalid Data Cases
 
-Không phải lần kết thúc nào cũng có đủ dữ liệu để xuất. Ví dụ người dùng hủy trước khi hoàn tất form, session hết hạn, hoặc service không tạo được bản ghi. Thiết kế output cần phản ánh các trường hợp này.
+Not every termination has complete data to export. For instance, the user cancels before finishing the form, the session expires, or a service fails to create the record. Output design must reflect these cases.
 
-- **Hủy trước khi có dữ liệu nghiệp vụ:** dùng end state hủy riêng; chỉ xuất mã tham chiếu nếu mã đó đã được tạo hợp lệ.
-- **Validation thất bại:** giữ flow ở view state hoặc quay về state nhập liệu. Không kết thúc flow thành công chỉ để chuyển thông báo lỗi.
-- **Service lỗi trước khi lưu:** trả nhánh lỗi có thể thử lại hoặc kết thúc bằng kết quả lỗi đã định nghĩa. Không xuất ID của bản ghi chưa tồn tại.
-- **Service lưu thành công nhưng response bị gián đoạn:** dùng mã yêu cầu/idempotency key để truy vấn lại kết quả, tránh tạo bản ghi hoặc thanh toán lần thứ hai.
-- **Execution hết hạn:** coi flow cũ đã không còn khả dụng; hướng dẫn người dùng khởi chạy lại và tra cứu dữ liệu bền vững bằng mã tham chiếu nếu nghiệp vụ cho phép.
+- **Cancellation before business data exists:** use a dedicated cancel end state; export a reference code only if one was validly created.
+- **Validation failure:** keep the flow on the view state or return to an input state. Do not terminate the flow successfully just to carry an error message.
+- **Service failure before saving:** route to a retryable error branch or terminate with a defined error outcome. Never export the ID of a record that does not exist.
+- **Service saves successfully but response is interrupted:** use a request/idempotency key to query back the result, avoiding creating a second record or payment.
+- **Expired execution:** treat the old flow as no longer usable; guide the user to restart and look up durable data by reference code if business rules allow.
 
-Output expression nên an toàn với nhánh mà nó thuộc về. Nếu thuộc tính có thể `null`, hãy quyết định rõ output có được phép null hay cần một giá trị mặc định. Không để biểu thức truy cập thuộc tính sâu trên một object chưa được tạo, vì lỗi đánh giá output có thể khiến flow không kết thúc như dự kiến.
+Output expressions should be safe for the branch they belong to. If a property can be `null`, explicitly decide whether the output may be null or needs a default value. Never let an expression traverse deep properties on an uninitialized object, because an output evaluation error can prevent the flow from ending as expected.
 
-## 9. Kiểm thử việc chuyển dữ liệu qua ranh giới scope
+## 9. Testing Data Transfer Across Scope Boundaries
 
-Một bài kiểm thử chỉ xác nhận state cuối cùng là chưa đủ. Cần xác nhận giá trị được chuyển đúng thời điểm và bên nhận thực sự đọc được nó.
+A test that only asserts the final state is not enough. You must verify that values are transferred at the right moment and the receiver actually reads them.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Rời view state chọn lịch | Giá trị được sao chép từ `viewScope` sang `flowScope`; state review đọc đúng ID. |
-| Kết thúc subflow thành công | End state xuất biên nhận; event của subflow mang thuộc tính đó; flow cha lưu được giá trị. |
-| Subflow bị hủy | Flow cha đi đúng nhánh `cancelled`; không giữ lại biên nhận cũ từ lần chạy khác. |
-| Flow gốc hoàn tất | Output của end state chứa đúng mã đặt lịch và mã xác nhận. |
-| Flow kết thúc bằng lỗi hoặc hủy | Output không chứa dữ liệu giả hoặc ID chưa được lưu. |
-| Execution hết hạn | Ứng dụng xử lý trạng thái hết hạn và không cố đọc lại scope cũ. |
+| Leaving slot-selection view state | Value is copied from `viewScope` to `flowScope`; review state reads the exact ID. |
+| Subflow ends successfully | End state exports receipt; subflow event carries the attribute; parent flow stores the value. |
+| Subflow is cancelled | Parent flow takes the `cancelled` branch; does not retain stale receipts from another run. |
+| Root flow completes | End state output contains the exact booking ID and confirmation code. |
+| Flow ends with error or cancellation | Output contains no dummy data or unsaved IDs. |
+| Execution expires | Application handles expired state and does not attempt to read old scopes. |
 
-Ví dụ test cho subflow nên dùng dữ liệu giả có thể nhận diện, chẳng hạn `receiptNumber = "R-1008"`. Sau khi flow con kết thúc bằng `paid`, kiểm tra `flowScope.receiptNumber` của flow cha bằng đúng giá trị đó. Một test riêng cho `cancelled` phải xác nhận transition về review và không có receipt được gán.
+Test examples for subflows should use recognizable dummy data, such as `receiptNumber = "R-1008"`. After the child flow ends with `paid`, assert that the parent flow's `flowScope.receiptNumber` equals that exact value. A separate test for `cancelled` must verify the transition back to review and that no receipt is assigned.
 
-Đối với flow gốc được khởi chạy bằng `FlowExecutor`, kiểm tra output map của kết quả thực thi. Với MVC integration test, gửi các request liên tiếp kèm execution key do Web Flow quản lý, xác nhận view cuối hiển thị dữ liệu cần thiết và không giả định output map tự động xuất hiện trong HTTP response. Test thêm request lặp để xác nhận thao tác ghi dữ liệu không bị thực hiện hai lần.
+For root flows launched via `FlowExecutor`, inspect the output map of the execution outcome. With MVC integration tests, send consecutive requests carrying the Web Flow-managed execution key, verify the final view displays the required data, and do not assume the output map automatically appears in the HTTP response. Also test repeated requests to verify data writes are not executed twice.
 
-## 10. Lỗi thường gặp khi chuẩn bị output
+## 10. Common Mistakes When Preparing Outputs
 
-- Đọc `viewScope` ở state kế tiếp sau khi view state đã kết thúc. Hãy sao chép giá trị trong `on-exit` hoặc action trước khi rời state.
-- Đọc biến thuộc `flowScope` của subflow từ flow cha như thể hai flow có cùng flow scope. Hãy xuất giá trị ở end state và đọc event attributes.
-- Kết thúc flow rồi mới gọi service để tìm lại dữ liệu chỉ tồn tại trong scope. Hãy lưu bền vững trước khi kết thúc hoặc xuất ID khi scope còn sống.
-- Dùng `conversationScope` cho mọi dữ liệu chỉ để tránh mất giá trị. Điều này kéo dài vòng đời dữ liệu và làm mờ hợp đồng output giữa các flow.
-- Xuất toàn bộ entity dù bên nhận chỉ cần một ID. Hãy chọn các trường output tối thiểu.
-- Khai báo output ở một end state nhưng quên nhánh kết thúc khác. Hãy rà soát từng đường đi, bao gồm hủy và lỗi.
-- Dùng flash scope như kho dữ liệu nhiều bước. Flash scope chỉ phù hợp chuyển tiếp ngắn hạn qua request.
-- Không kiểm tra null hoặc trạng thái nghiệp vụ trước khi đánh giá output expression. Hãy bảo đảm dữ liệu nguồn tồn tại ở từng nhánh.
+- Reading `viewScope` in the next state after the view state has ended. Copy the value in `on-exit` or an action before leaving the state.
+- Reading variables from a subflow's `flowScope` inside the parent flow as if both flows shared the same flow scope. Export values in the end state and read event attributes.
+- Ending the flow and only then calling a service to look up data that existed solely in a scope. Persist durably before ending or export an ID while the scope is alive.
+- Putting everything in `conversationScope` just to avoid losing values. This extends data lifetimes unnecessarily and blurs the output contract between flows.
+- Exporting an entire entity even though the receiver only needs an ID. Pick minimal output fields.
+- Declaring outputs on one end state while forgetting another termination branch. Audit every path, including cancellations and errors.
+- Using flash scope as a multi-step data store. Flash scope is only suitable for short-lived transfers across a request.
+- Failing to check for null or business state before evaluating output expressions. Ensure source data exists on each branch.
 
-## 11. Quy trình thực hành
+## 11. Hands-on Workflow
 
-Với flow đặt lịch, có thể triển khai theo thứ tự sau:
+For a booking flow, you can implement in this order:
 
-1. Tạo lựa chọn khung giờ trong `viewScope` và chuyển `slotId` sang `flowScope` khi rời view state.
-2. Dùng `flowScope` để hiển thị review và xác nhận nghiệp vụ.
-3. Tách thanh toán thành subflow, truyền `bookingId` vào flow con.
-4. Ở end state thành công của subflow, xuất `receiptNumber`; ở end state hủy, không xuất biên nhận.
-5. Trong flow cha, đọc output từ `currentEvent.attributes` và lưu kết quả vào `flowScope` của cha.
-6. Trước khi flow gốc kết thúc, bảo đảm dữ liệu nghiệp vụ đã được lưu bền vững và xuất `bookingId`, `confirmationCode` cần thiết.
-7. Kiểm thử nhánh thành công, hết chỗ, hủy, lỗi service, request lặp và execution hết hạn.
+1. Create the time-slot selection in `viewScope` and transfer `slotId` to `flowScope` upon leaving the view state.
+2. Use `flowScope` to display the review screen and confirm business rules.
+3. Extract payment into a subflow, passing `bookingId` into the child flow.
+4. On the subflow's success end state, export `receiptNumber`; on the cancel end state, export no receipt.
+5. In the parent flow, read the output from `currentEvent.attributes` and save the result in the parent's `flowScope`.
+6. Before the root flow terminates, ensure business data is durably persisted and export the necessary `bookingId` and `confirmationCode`.
+7. Test success, out-of-capacity, cancellation, service failure, repeated requests, and expired execution branches.
 
-Khi hoàn thành, mỗi ranh giới vòng đời đều có cách chuyển dữ liệu rõ ràng: dữ liệu của màn hình được đưa sang flow scope trước khi view đóng; dữ liệu của subflow được trả qua output; dữ liệu của flow gốc được xuất tại end state; dữ liệu cần tồn tại lâu dài được lưu qua service. Nhờ vậy, các transition và nhánh kết thúc có thể thay đổi mà không làm mất kết quả nghiệp vụ cần bàn giao.
+Once finished, every lifecycle boundary has a clear data-transfer strategy: screen data moves into flow scope before the view closes; subflow data returns via outputs; root flow data exports at the end state; long-lived data is saved via services. That way, transitions and termination branches can evolve without losing the business results that need to be handed off.

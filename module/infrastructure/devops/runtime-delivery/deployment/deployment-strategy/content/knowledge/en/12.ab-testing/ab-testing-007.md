@@ -1,222 +1,222 @@
-# Thiết lập điều kiện dừng vì an toàn trước khi kết luận hiệu quả nghiệp vụ
+# Setting Safety Stop Conditions Before Concluding Business Impact
 
-Một thử nghiệm A/B có thể cho thấy biến thể mới làm tăng tỷ lệ chuyển đổi, doanh thu hoặc mức sử dụng tính năng. Tuy nhiên, kết quả nghiệp vụ tích cực không có nghĩa thử nghiệm an toàn. Biến thể có thể đồng thời làm tăng lỗi thanh toán, kéo dài thời gian phản hồi, gây mất dữ liệu, tạo giao dịch trùng hoặc ảnh hưởng một nhóm khách hàng cụ thể. Nếu chỉ chờ đủ mẫu và kết luận chỉ số chính, tổ chức có thể tiếp tục gây tác động trong lúc thử nghiệm vẫn đang chạy.
+An A/B test may show that a new variant increases conversion rate, revenue, or feature usage. However, positive business metrics do not mean the experiment is safe. The variant might simultaneously increase payment failures, prolong response times, cause data loss, create duplicate transactions, or harm a specific customer segment. Waiting solely for full sample size to evaluate the primary metric allows ongoing harm while the experiment continues running.
 
-Vì vậy, trước khi mở thử nghiệm, cần xác định **điều kiện dừng vì an toàn (safety stop conditions)** độc lập với tiêu chí kết luận hiệu quả nghiệp vụ. Các điều kiện này xác định khi nào phải tạm dừng nhận người tham gia, tắt biến thể, rollback hành vi hoặc kích hoạt quy trình incident. Mục tiêu là giới hạn tác động trước khi phân tích xem biến thể có tốt hơn hay không.
+Therefore, before launching an experiment, define **safety stop conditions** independent of business efficacy criteria. These conditions determine when to pause participant enrollment, disable the variant, roll back behavior, or trigger an incident process. The goal is to limit impact before analyzing whether the variant performs better.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt chỉ số hiệu quả nghiệp vụ với chỉ số an toàn/guardrail.
-2. Thiết lập ngưỡng dừng tuyệt đối, ngưỡng suy giảm tương đối và điều kiện theo thời gian/số mẫu.
-3. Xác định các sự kiện nghiêm trọng cần dừng ngay, kể cả khi chưa đủ mẫu thống kê.
-4. Phát hiện sample ratio mismatch, lỗi telemetry, sai phân nhóm và rò rỉ dữ liệu giữa các cohort.
-5. Chọn hành động phù hợp: pause enrollment, tắt treatment, rollback feature flag hoặc triển khai, và mở incident.
-6. Theo dõi an toàn liên tục mà không kết luận sai hiệu quả A/B do kiểm tra thống kê lặp lại.
-7. Viết runbook có owner, ngưỡng, thời gian phản ứng và bằng chứng cần lưu.
+1. Distinguish business efficacy metrics from safety/guardrail metrics.
+2. Set absolute thresholds, relative degradation thresholds, and time/sample conditions.
+3. Identify critical events requiring an immediate stop even before reaching statistical sample size.
+4. Detect sample ratio mismatch, telemetry failures, misgrouping, and cross-cohort data leakage.
+5. Choose the right action: pause enrollment, disable treatment, roll back feature flag or deployment, and open an incident.
+6. Monitor safety continuously without drawing false A/B efficacy conclusions from repeated statistical checks.
+7. Write a runbook with owner, thresholds, response times, and required evidence.
 
-## 1. Vì sao phải có điều kiện dừng an toàn?
+## 1. Why Are Safety Stop Conditions Needed?
 
-### 1.1. Chỉ số hiệu quả không đại diện cho toàn bộ rủi ro
+### 1.1. Efficacy Metrics Do Not Represent All Risk
 
-Giả sử thử nghiệm checkout mới có hai nhóm:
+Suppose a new checkout test has two groups:
 
-- **Control:** luồng checkout hiện tại.
-- **Treatment:** luồng checkout mới.
+- **Control:** current checkout flow.
+- **Treatment:** new checkout flow.
 
-Primary metric có thể là tỷ lệ hoàn tất đơn hàng. Guardrail có thể là tỷ lệ thanh toán thất bại, tỷ lệ tạo đơn trùng, p95 latency, lỗi HTTP 5xx và tỷ lệ khiếu nại. Treatment có thể làm nhiều người bắt đầu thanh toán hơn nhưng cũng làm tăng giao dịch thất bại. Nếu chỉ nhìn primary metric, nhóm phát hành có thể mở rộng một biến thể đang gây hại.
+The primary metric may be order completion rate. Guardrails may include payment failure rate, duplicate order rate, p95 latency, HTTP 5xx errors, and complaint rate. Treatment might encourage more users to start checkout while also increasing failed transactions. Looking only at the primary metric could lead a release team to expand a harmful variant.
 
-| Loại chỉ số | Câu hỏi | Ví dụ |
+| Metric type | Question | Example |
 | --- | --- | --- |
-| **Primary metric** | Thử nghiệm có đạt mục tiêu nghiệp vụ chính không? | Tỷ lệ hoàn tất checkout, doanh thu trên user, tỷ lệ đăng ký |
-| **Secondary metric** | Biến thể ảnh hưởng thêm điều gì? | Giá trị đơn trung bình, số trang xem, thời gian hoàn tất |
-| **Safety guardrail** | Có dấu hiệu gây hại hoặc làm hệ thống mất an toàn không? | Payment failure, giao dịch trùng, 5xx, crash, p95 latency, mất dữ liệu |
-| **Operational guardrail** | Hạ tầng có còn đủ khả năng phục vụ không? | CPU, memory, queue lag, DB connection, error budget |
-| **Data-quality guardrail** | Dữ liệu thử nghiệm có còn đáng tin không? | Sample ratio mismatch, thiếu exposure event, assignment leakage |
+| **Primary metric** | Did the experiment achieve the main business goal? | Checkout completion rate, revenue per user, sign-up rate |
+| **Secondary metric** | What else did the variant affect? | Average order value, page views, completion time |
+| **Safety guardrail** | Is there evidence of harm or system unsafety? | Payment failures, duplicate transactions, 5xx, crashes, p95 latency, data loss |
+| **Operational guardrail** | Does infrastructure still have serving capacity? | CPU, memory, queue lag, DB connections, error budget |
+| **Data-quality guardrail** | Is experiment data still trustworthy? | Sample ratio mismatch, missing exposure events, assignment leakage |
 
-Primary metric trả lời liệu mục tiêu có được cải thiện; safety guardrail trả lời liệu có thể tiếp tục thử nghiệm mà không vượt mức rủi ro chấp nhận được. Hai nhóm chỉ số phải được thiết kế trước và đánh giá độc lập.
+The primary metric answers whether the goal improved; safety guardrails answer whether the experiment can continue without exceeding acceptable risk. Both metric sets must be designed upfront and evaluated independently.
 
-### 1.2. Không đợi đủ mẫu mới xử lý sự cố nghiêm trọng
+### 1.2. Do Not Wait for Full Sample Size to Handle Critical Incidents
 
-Phân tích hiệu quả thường cần đủ số người tham gia, thời gian quan sát và phương pháp thống kê đã định trước. Điều kiện dừng an toàn có thể kích hoạt sớm hơn nhiều. Ví dụ:
+Efficacy analysis typically requires sufficient participants, observation time, and pre-defined statistical methods. Safety stop conditions can trigger much sooner. For example:
 
-- Một giao dịch bị ghi nhận sai số tiền hoặc lộ dữ liệu giữa hai tenant có thể đủ để dừng ngay.
-- Tỷ lệ lỗi thanh toán tăng mạnh trong treatment có thể yêu cầu pause trước khi đạt cỡ mẫu của primary metric.
-- Nếu telemetry bị mất, không thể kết luận hệ thống an toàn chỉ vì dashboard không hiển thị lỗi.
+- A single transaction recorded with the wrong amount or data leaked across two tenants can justify stopping immediately.
+- A spike in payment error rates in treatment may require pausing before the primary metric reaches target sample size.
+- If telemetry is lost, never assume the system is safe just because dashboards show no errors.
 
-Không nên chờ p-value của primary metric hoặc báo cáo cuối kỳ mới phản ứng với rủi ro vận hành. An toàn là một cổng cho phép tiếp tục, không phải phần phụ của kết luận hiệu quả.
+Never wait for the primary metric's p-value or an end-of-test report to react to operational risk. Safety is a gate permitting continuation, not an appendix to efficacy conclusions.
 
-### 1.3. Dừng thử nghiệm không đồng nghĩa kết luận treatment kém hiệu quả
+### 1.3. Stopping an Experiment Does Not Mean Treatment Is Less Effective
 
-Khi một guardrail vi phạm, quyết định đầu tiên là bảo vệ người dùng và hệ thống. Kết quả thống kê về hiệu quả nghiệp vụ có thể chưa đủ mẫu hoặc không còn hợp lệ sau khi dừng sớm. Ghi nhận rõ trạng thái như `STOPPED_FOR_SAFETY`, không gắn nhãn `TREATMENT_LOSES` nếu chưa có phân tích hỗ trợ.
+When a guardrail is breached, the first priority is protecting users and the system. Statistical efficacy results may lack sufficient sample size or become invalid after an early stop. Clearly record a status like `STOPPED_FOR_SAFETY`; do not label it `TREATMENT_LOSES` without supporting analysis.
 
-## 2. Thiết kế guardrail trước khi bắt đầu
+## 2. Designing Guardrails Before Launch
 
-### 2.1. Xác định rủi ro theo luồng nghiệp vụ
+### 2.1. Identify Risks Along the Business Flow
 
-Bắt đầu từ hành trình người dùng và các dependency bị thay đổi. Với checkout, hãy lần theo:
+Start from the user journey and modified dependencies. For checkout, trace through:
 
-1. Tải trang và lấy giỏ hàng.
-2. Tính giá, thuế, khuyến mãi và phí vận chuyển.
-3. Xác thực người dùng và kiểm tra quyền truy cập.
-4. Tạo đơn hàng và giữ tồn kho.
-5. Gọi payment provider.
-6. Ghi trạng thái, phát message và gửi thông báo.
+1. Page load and cart retrieval.
+2. Price, tax, promotion, and shipping calculation.
+3. User authentication and permission checks.
+4. Order creation and inventory reservation.
+5. Calling the payment provider.
+6. Persisting state, publishing messages, and sending notifications.
 
-Mỗi bước có thể tạo ra một loại tác động khác nhau. Guardrail cần đo đúng chỗ: payment failure không nên chỉ dựa vào HTTP 200 của API; tạo đơn trùng cần kiểm tra idempotency hoặc đối soát order ID; tồn kho cần kiểm tra sai lệch số lượng; quyền truy cập cần kiểm tra sự kiện cross-tenant.
+Each step can produce a distinct failure mode. Guardrails must measure in the right place: payment failures should not rely solely on API HTTP 200 status; duplicate order creation requires checking idempotency or reconciling order IDs; inventory requires checking quantity discrepancies; permissions require checking cross-tenant access events.
 
-### 2.2. Chọn đơn vị phân tích và mẫu số
+### 2.2. Choose Analysis Unit and Denominator
 
-Mỗi guardrail phải có định nghĩa rõ:
+Every guardrail must have a clear definition:
 
-- **Đơn vị:** user, tenant, session, request, order, payment attempt hay transaction.
-- **Tử số:** số lỗi hoặc số sự kiện vi phạm.
-- **Mẫu số:** số request đủ điều kiện, số đơn đã gửi thanh toán, số user đã exposure hoặc số giao dịch hoàn tất.
-- **Cửa sổ thời gian:** 1 phút, 5 phút, 1 giờ, 1 ngày hoặc theo chu kỳ nghiệp vụ.
-- **Phân đoạn:** treatment/control, region, client version, tenant tier, route hoặc payment provider.
+- **Unit:** user, tenant, session, request, order, payment attempt, or transaction.
+- **Numerator:** number of errors or violation events.
+- **Denominator:** eligible requests, submitted payment orders, exposed users, or completed transactions.
+- **Time window:** 1 minute, 5 minutes, 1 hour, 1 day, or business cycle.
+- **Segmentation:** treatment/control, region, client version, tenant tier, route, or payment provider.
 
-Ví dụ, tỷ lệ thanh toán thất bại nên tính trên số payment attempt hợp lệ, không phải tổng số page view. Nếu treatment nhận traffic có đặc điểm khác control, so sánh tỷ lệ không cùng mẫu số có thể dẫn tới kết luận sai.
+For instance, payment failure rate should be divided by valid payment attempts, not total page views. If treatment receives traffic with different characteristics than control, comparing rates with mismatched denominators can mislead decisions.
 
-### 2.3. Đặt guardrail có thể hành động
+### 2.3. Make Guardrails Actionable
 
-Một guardrail hữu ích phải trả lời được ba câu hỏi:
+A useful guardrail answers three questions:
 
-1. **Khi nào vi phạm?** Có ngưỡng định lượng hoặc sự kiện cụ thể.
-2. **Ai phải hành động?** Có owner và người trực.
-3. **Làm gì khi vi phạm?** Pause enrollment, tắt treatment, rollback, mở incident hoặc điều tra trước khi tiếp tục.
+1. **When is it breached?** Explicit quantitative threshold or specific event.
+2. **Who must act?** Designated owner and on-call responder.
+3. **What to do on breach?** Pause enrollment, disable treatment, roll back, open an incident, or investigate before proceeding.
 
-Chỉ số “theo dõi trải nghiệm người dùng” quá chung chung. Có thể chuyển thành “p95 latency của `POST /checkout` ở treatment không tăng quá 15% so với control trong cửa sổ 10 phút, với ít nhất 500 request mỗi nhóm”; con số cần lấy từ SLO, baseline và mức rủi ro thực tế của dịch vụ.
+A metric like "monitor user experience" is too vague. Turn it into "p95 latency of `POST /checkout` in treatment must not exceed control by more than 15% over a 10-minute window with at least 500 requests per group"; actual values must come from the service's SLO, baseline, and real risk profile.
 
-### 2.4. Phân loại mức độ nghiêm trọng
+### 2.4. Classify Severity Levels
 
-| Mức | Ý nghĩa | Hành động điển hình |
+| Level | Meaning | Typical action |
 | --- | --- | --- |
-| **Critical** | Có thể gây mất dữ liệu, truy cập trái phép, sai giao dịch nghiêm trọng hoặc vi phạm bảo mật | Dừng ngay treatment/luồng liên quan, kích hoạt incident và điều tra |
-| **High** | Guardrail vượt ngưỡng có tác động rõ tới người dùng hoặc SLO | Pause enrollment/promote, giảm exposure hoặc tắt treatment theo runbook |
-| **Warning** | Có xu hướng xấu nhưng chưa vượt giới hạn dừng | Giữ nguyên tỷ lệ, tăng quan sát, điều tra và không mở rộng |
-| **Data integrity** | Dữ liệu phân nhóm/đo lường không đáng tin | Tạm dừng kết luận; có thể pause thử nghiệm cho tới khi dữ liệu được xác minh |
+| **Critical** | May cause data loss, unauthorized access, severe transaction errors, or security breaches | Immediately stop treatment/affected flow, open incident, and investigate |
+| **High** | Guardrail breaches threshold with clear user or SLO impact | Pause enrollment/promotion, reduce exposure, or disable treatment per runbook |
+| **Warning** | Negative trend not yet crossing stop threshold | Hold current ratio, increase monitoring, investigate, and do not expand |
+| **Data integrity** | Grouping or measurement data is unreliable | Pause conclusions; optionally pause experiment until data is verified |
 
-Mức độ phải phản ánh tác động, khả năng đảo ngược và phạm vi. Một lỗi bảo mật nghiêm trọng không cần chờ xuất hiện nhiều lần; một biến động latency nhỏ có thể cần đủ mẫu và thời gian để tránh phản ứng với nhiễu ngẫu nhiên.
+Severity should reflect impact, reversibility, and blast radius. A severe security flaw does not need multiple occurrences; a minor latency fluctuation may require minimum sample count and time to avoid reacting to random noise.
 
-## 3. Các nhóm điều kiện dừng an toàn
+## 3. Categories of Safety Stop Conditions
 
-### 3.1. Tính đúng đắn của giao dịch và dữ liệu
+### 3.1. Transaction and Data Correctness
 
-Đây thường là nhóm có mức nghiêm trọng cao:
+This category usually carries high severity:
 
-- Giao dịch bị ghi sai số tiền, đơn vị tiền tệ hoặc trạng thái.
-- Tạo đơn, thanh toán, hoàn tiền hoặc phát message trùng.
-- Mất, ghi đè hoặc làm sai lệch dữ liệu.
-- Dữ liệu giữa các tenant/user bị lẫn hoặc đọc chéo.
-- Migration làm phiên bản cũ không thể đọc dữ liệu đã ghi.
-- Số dư, tồn kho hoặc ledger không cân bằng.
+- Transactions recorded with incorrect amounts, currencies, or statuses.
+- Duplicate orders, payments, refunds, or published messages.
+- Lost, overwritten, or corrupted data.
+- Cross-tenant or cross-user data mixing or unauthorized reads.
+- Migrations preventing the old version from reading written data.
+- Out-of-balance accounts, inventory, or ledgers.
 
-Với các sự kiện có hậu quả nghiêm trọng, có thể đặt điều kiện dừng ngay khi xác minh được một trường hợp. Cần phân biệt sự kiện thật với test data, retry hợp lệ hoặc lỗi từ hệ thống ngoài; nhưng việc xác minh không được kéo dài khiến tác động tiếp tục lan rộng.
+For high-consequence events, stop conditions can trigger on a single verified case. Distinguish real events from test data, valid retries, or external system errors, but do not let verification drag on while impact spreads.
 
-### 3.2. Bảo mật và quyền riêng tư
+### 3.2. Security and Privacy
 
-Điều kiện dừng có thể gồm:
+Stop conditions may include:
 
-- User truy cập được tài nguyên của tenant khác.
-- Response chứa dữ liệu nhạy cảm không thuộc người nhận.
-- Token, session hoặc thông tin xác thực bị lộ.
-- Authorization bị bypass do treatment.
-- Log/trace thu thập dữ liệu vượt chính sách.
-- Canary/A/B cohort làm lộ tính năng nội bộ hoặc preview endpoint cho người không có quyền.
+- A user accesses resources belonging to another tenant.
+- Responses contain sensitive data not belonging to the recipient.
+- Tokens, sessions, or credentials are exposed.
+- Authorization is bypassed by treatment.
+- Logs/traces capture data beyond policy limits.
+- Canary/A/B cohorts expose internal features or preview endpoints to unauthorized users.
 
-Không chờ số lượng sự kiện lớn với lỗi phân quyền hoặc rò rỉ dữ liệu nghiêm trọng. Dừng phạm vi bị ảnh hưởng, bảo toàn bằng chứng và xử lý theo incident/security response process.
+Never wait for high event counts on authorization bugs or serious data leaks. Halt the affected scope, preserve evidence, and follow the incident/security response process.
 
-### 3.3. Độ tin cậy và trải nghiệm kỹ thuật
+### 3.3. Reliability and Technical Experience
 
-Các guardrail thường dùng:
+Common guardrails:
 
-- HTTP 5xx, timeout và tỷ lệ request thất bại.
-- Crash, restart, OOMKill hoặc lỗi client.
-- p95/p99 latency và thời gian hoàn tất workflow.
-- Tỷ lệ retry, circuit breaker mở hoặc connection reset.
-- Tỷ lệ request bị từ chối bất thường.
-- Error budget burn rate của dịch vụ.
+- HTTP 5xx, timeouts, and failed request rate.
+- Crashes, restarts, OOMKills, or client errors.
+- p95/p99 latency and workflow completion time.
+- Retry rate, open circuit breakers, or connection resets.
+- Abnormal request rejection rates.
+- Service error budget burn rate.
 
-Nên phân biệt tác động chung với tác động riêng treatment. Nếu cả control và treatment cùng tăng lỗi do sự cố hạ tầng, không thể quy toàn bộ nguyên nhân cho biến thể. Tuy vậy, nếu dịch vụ vượt SLO hoặc có nguy cơ ảnh hưởng rộng, vẫn có thể cần dừng thử nghiệm để giảm tải và xử lý incident.
+Distinguish shared impact from treatment-specific impact. If both control and treatment spike in errors due to an infrastructure outage, the variant is not solely to blame. However, if the service breaches SLOs or faces widespread impact, stopping the experiment may still be warranted to shed load and handle the incident.
 
-### 3.4. Capacity và dependency
+### 3.4. Capacity and Dependencies
 
-Một biến thể có thể tăng số truy vấn, kích thước response hoặc số lần gọi downstream. Theo dõi:
+A variant may increase query volume, response payload size, or downstream call counts. Monitor:
 
-- CPU throttling, memory pressure và OOM.
-- Database connection, query latency, lock wait và replication lag.
-- Queue backlog, consumer lag và retry/dead-letter rate.
-- Cache miss, cache stampede và object storage throughput.
-- API quota/rate limit của provider bên ngoài.
-- Network egress, bandwidth và số kết nối.
+- CPU throttling, memory pressure, and OOMs.
+- Database connections, query latency, lock waits, and replication lag.
+- Queue backlog, consumer lag, and retry/dead-letter rates.
+- Cache misses, cache stampedes, and object storage throughput.
+- External provider API quotas/rate limits.
+- Network egress, bandwidth, and connection counts.
 
-Điều kiện dừng nên gắn với budget và khả năng chịu tải đã được xác định, không chỉ dựa trên phần trăm CPU đơn lẻ. Ví dụ database connection đạt 90% pool trong nhiều cửa sổ liên tiếp có thể là dấu hiệu phải ngừng tăng treatment trước khi hết connection.
+Stop conditions should tie to defined capacity budgets rather than standalone CPU percentage. For example, database connections reaching 90% of pool capacity across consecutive windows may signal stopping treatment expansion before pool exhaustion.
 
-### 3.5. Chất lượng dữ liệu thử nghiệm
+### 3.5. Experiment Data Quality
 
-Một thử nghiệm không còn đáng tin nếu:
+An experiment is no longer trustworthy if:
 
-- Sample ratio giữa control và treatment lệch bất thường so với phân bổ dự kiến.
-- Exposure event bị thiếu hoặc ghi lặp.
-- User/tenant được gán vào cả hai nhóm trong cùng một experiment khi thiết kế yêu cầu loại trừ.
-- Assignment thay đổi giữa phiên hoặc giữa các request ngoài kế hoạch.
-- Tracking/analytics pipeline bị trễ hoặc mất dữ liệu.
-- Treatment/control dùng phiên bản đo lường khác nhau.
+- Sample ratio between control and treatment deviates abnormally from expected allocation.
+- Exposure events are missing or logged multiple times.
+- Users/tenants are assigned to both groups in the same experiment when mutual exclusion is required.
+- Assignments flip unexpectedly across sessions or requests.
+- Tracking/analytics pipelines lag or drop data.
+- Treatment and control use different measurement versions.
 
-Đây không phải lúc nào cũng là sự cố gây hại trực tiếp cho người dùng, nhưng là điều kiện dừng **kết luận hiệu quả**. Tùy rủi ro, có thể tiếp tục phục vụ người dùng nhưng pause enrollment/analysis cho tới khi assignment và telemetry được khôi phục.
+These are not always direct user-harm incidents, yet they are stop conditions for **efficacy conclusions**. Depending on risk, serving may continue while enrollment/analysis pauses until assignment and telemetry recover.
 
-### 3.6. Tác động tới nhóm nhỏ bị che bởi trung bình
+### 3.6. Subgroup Harm Masked by Averages
 
-Một biến thể có thể an toàn với phần lớn người dùng nhưng gây lỗi nghiêm trọng cho một nhóm cụ thể, ví dụ:
+A variant can be safe for most users while causing severe errors for a specific subgroup, such as:
 
-- Một region hoặc phiên bản ứng dụng cũ.
-- Tenant có dữ liệu lớn hoặc cấu hình đặc biệt.
-- Người dùng dùng phương thức thanh toán nhất định.
-- Nhóm có nhu cầu hỗ trợ tiếp cận hoặc ngôn ngữ riêng.
+- A region or older app version.
+- Tenants with large data volumes or custom configurations.
+- Users paying via a specific payment method.
+- Groups with specific accessibility or language needs.
 
-Phân đoạn guardrail theo các chiều rủi ro quan trọng. Không chỉ nhìn tỷ lệ tổng toàn hệ thống vì số lượng lớn ở nhóm bình thường có thể che khuất sự cố trong nhóm nhỏ.
+Segment guardrails across key risk dimensions. Never look only at system-wide totals because high volume in normal segments can mask failures in smaller groups.
 
-## 4. Xây dựng ngưỡng dừng
+## 4. Building Stop Thresholds
 
-### 4.1. Ngưỡng tuyệt đối
+### 4.1. Absolute Thresholds
 
-Ngưỡng tuyệt đối đặt giới hạn không được vượt, bất kể control có thay đổi hay không. Ví dụ:
+Absolute thresholds set limits that must never be crossed regardless of control performance. Examples:
 
-- Không chấp nhận giao dịch sai số tiền.
-- Không chấp nhận truy cập dữ liệu chéo tenant.
-- Tỷ lệ 5xx của endpoint không vượt SLO đã công bố.
-- Queue lag không vượt mức có thể phục hồi trước deadline nghiệp vụ.
+- Zero tolerance for miscalculated transaction amounts.
+- Zero tolerance for cross-tenant data access.
+- Endpoint 5xx rate must not exceed published SLOs.
+- Queue lag must not exceed what can recover before business deadlines.
 
-Ngưỡng tuyệt đối phù hợp với yêu cầu an toàn hoặc SLO bắt buộc. Cần xác định cách đo và nguồn dữ liệu có thẩm quyền.
+Absolute thresholds suit mandatory safety or SLO requirements. Define measurement methods and authoritative data sources clearly.
 
-### 4.2. Ngưỡng suy giảm tương đối
+### 4.2. Relative Degradation Thresholds
 
-Ngưỡng tương đối so sánh treatment với control hoặc baseline:
+Relative thresholds compare treatment against control or baseline:
 
-\[
+$$
 \text{Relative change} = \frac{M_T - M_C}{M_C} \times 100\%
-\]
+$$
 
-Trong đó (M_T) là giá trị metric của treatment, (M_C) là control. Với metric càng thấp càng tốt như latency hoặc error rate, giá trị dương thể hiện suy giảm nếu treatment cao hơn control.
+Where $M_T$ is treatment's metric value and $M_C$ is control's. For "lower is better" metrics like latency or error rate, positive values indicate degradation when treatment is higher than control.
 
-Ví dụ p95 latency của control là 200 ms và treatment là 240 ms:
+Example: control p95 latency is 200 ms and treatment is 240 ms:
 
-\[
+$$
 \frac{240 - 200}{200} \times 100\% = 20\%
-\]
+$$
 
-Nếu policy đã duyệt giới hạn regression tối đa 10%, mức tăng 20% là tín hiệu vượt ngưỡng. Tuy nhiên, phải xem số mẫu, khoảng thời gian, phân bố request và sự khác biệt tải giữa hai nhóm.
+If approved policy caps maximum regression at 10%, a 20% increase breaches the threshold. Still inspect sample count, time window, request distribution, and load differences between the two groups.
 
-### 4.3. Kết hợp ngưỡng, thời gian và số mẫu
+### 4.3. Combining Threshold, Duration, and Sample Size
 
-Một điều kiện dừng vận hành có thể yêu cầu cả ba yếu tố:
+An operational stop condition may require all three conditions:
 
-1. Metric vượt ngưỡng.
-2. Duy trì qua một số cửa sổ liên tiếp hoặc trong khoảng thời gian tối thiểu.
-3. Có đủ mẫu để tránh phản ứng với một vài request bất thường.
+1. Metric breaches the threshold.
+2. Condition persists across consecutive windows or a minimum duration.
+3. Minimum sample count is reached to avoid reacting to a handful of anomalous requests.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 IF treatment_5xx_rate > control_5xx_rate + 1 percentage point
@@ -225,128 +225,128 @@ AND condition persists for 2 consecutive 5-minute windows
 THEN pause treatment enrollment and alert on-call
 ```
 
-Các con số trên chỉ để minh họa cách diễn đạt. Không dùng trực tiếp cho production nếu chưa đối chiếu SLO, baseline, lưu lượng, severity và khả năng phát hiện lỗi. Với sự kiện critical như lộ dữ liệu hoặc ghi sai giao dịch, không chờ đủ mẫu hay hai cửa sổ liên tiếp.
+These numbers only illustrate syntax. Never copy them directly to production without checking SLOs, baselines, traffic volume, severity, and error-detection capability. For critical events like data leaks or corrupted transactions, do not wait for sample minimums or two consecutive windows.
 
-### 4.4. Ngưỡng theo sự kiện nghiêm trọng
+### 4.4. Thresholds for Critical Events
 
-Một số điều kiện nên kích hoạt ngay:
+Some conditions should trigger immediately:
 
-| Sự kiện | Điều kiện dừng |
+| Event | Stop condition |
 | --- | --- |
-| Cross-tenant data exposure | Một trường hợp đã xác minh |
-| Giao dịch sai số tiền hoặc ghi trùng gây thiệt hại | Một trường hợp đã xác minh hoặc ngưỡng incident theo policy |
-| Lộ secret/token do treatment | Một trường hợp đã xác minh |
-| Mất dữ liệu không thể khôi phục | Một trường hợp đã xác minh |
-| Vi phạm compliance bắt buộc | Theo trigger và quy trình của tổ chức |
+| Cross-tenant data exposure | One verified case |
+| Incorrect transaction amount or damaging duplicate write | One verified case or incident threshold per policy |
+| Secret/token leak caused by treatment | One verified case |
+| Irrecoverable data loss | One verified case |
+| Mandatory compliance breach | Per organizational triggers and process |
 
-Với sự kiện nghiêm trọng, ưu tiên containment và bảo toàn bằng chứng. Điều tra nguyên nhân có thể tiếp tục sau khi đã dừng nguồn gây tác động.
+For critical events, prioritize containment and evidence preservation. Root cause analysis can proceed after stopping the source of impact.
 
-## 5. Theo dõi thống kê mà không dừng sai vì nhiễu
+## 5. Statistical Monitoring Without False Stops from Noise
 
-### 5.1. Phân biệt safety monitoring với efficacy testing
+### 5.1. Separating Safety Monitoring from Efficacy Testing
 
-Primary metric thường được dùng để kết luận treatment có cải thiện kết quả hay không. Nếu liên tục nhìn p-value và dừng ngay khi thấy có ý nghĩa thống kê mà không dùng phương pháp sequential phù hợp, xác suất kết luận dương tính giả có thể tăng.
+The primary metric determines whether treatment improves outcomes. Repeatedly peeking at p-values and stopping as soon as statistical significance appears without proper sequential methods increases false-positive probability.
 
-Safety monitoring có mục tiêu khác: phát hiện nhanh tác động không chấp nhận được. Có thể dùng ngưỡng vận hành, kiểm tra theo cửa sổ, alert và quy trình incident; nhưng nếu dùng kiểm định thống kê lặp lại để kết luận guardrail, cần chọn phương pháp phù hợp với sequential monitoring như alpha-spending, confidence sequence hoặc thiết kế kiểm định tuần tự đã định trước.
+Safety monitoring has a different goal: quickly detecting unacceptable harm. You can use operational thresholds, windowed checks, alerts, and incident workflows; if using repeated statistical tests on guardrails, choose methods built for sequential monitoring such as alpha-spending, confidence sequences, or pre-defined sequential testing designs.
 
-Không nên dùng cùng một quy tắc “p-value nhỏ hơn 0,05 thì dừng” cho mọi safety metric. Với metric hiếm, tỷ lệ có thể dao động lớn; với sự kiện nghiêm trọng, một trường hợp đã xác minh có thể đủ để dừng mà không cần kiểm định thống kê.
+Never apply one blanket "stop if p-value < 0.05" rule to all safety metrics. Rare metrics fluctuate heavily; critical events require stopping after a single verified case without statistical tests.
 
-### 5.2. Tránh peeking và thay đổi ngưỡng sau khi xem kết quả
+### 5.2. Avoiding Peeking and Post-Hoc Threshold Changes
 
-Trước khi bắt đầu, ghi rõ:
+Before launch, document:
 
-- Metric và công thức tính.
-- Baseline hoặc control group.
-- Ngưỡng warning và stop.
-- Số mẫu tối thiểu, cửa sổ quan sát và tần suất đánh giá.
-- Phương pháp thống kê nếu có kiểm định tuần tự.
-- Người có quyền dừng và hành động sau khi dừng.
+- Metric and calculation formula.
+- Baseline or control group.
+- Warning and stop thresholds.
+- Minimum samples, observation windows, and evaluation cadence.
+- Statistical method if sequential testing is used.
+- Who holds stop authority and post-stop actions.
 
-Không hạ ngưỡng sau khi thấy kết quả không thuận lợi chỉ để giữ thử nghiệm chạy; cũng không nới ngưỡng để tránh dừng một release đang được kỳ vọng. Nếu cần thay đổi, ghi lý do, thời điểm, người duyệt và đánh giá lại tính hợp lệ của kết quả.
+Never lower thresholds after seeing unfavorable results just to keep a test running, and never loosen thresholds to avoid halting an eagerly awaited release. If changes are needed, document rationale, timestamp, approver, and re-evaluate result validity.
 
-### 5.3. Sample ratio mismatch (SRM)
+### 5.3. Sample Ratio Mismatch (SRM)
 
-Nếu phân bổ dự kiến 50/50 nhưng số exposure thực tế là 65/35, cần điều tra trước khi diễn giải kết quả. Nguyên nhân có thể gồm:
+If planned allocation is 50/50 but actual exposures are 65/35, investigate before interpreting results. Causes may include:
 
-- Assignment không ổn định hoặc randomization sai.
-- Một nhóm bị loại khỏi tracking nhiều hơn.
-- Bot/filter hoặc client version ảnh hưởng khác nhau.
-- Một biến thể lỗi sớm khiến exposure event không được ghi.
-- User/tenant bị gán lại giữa các nhóm.
+- Unstable assignment or flawed randomization.
+- One group dropped disproportionately from tracking.
+- Uneven impact of bot filters or client versions.
+- One variant failing early before logging exposure events.
+- Users/tenants shifting between groups.
 
-SRM không tự chứng minh treatment gây hại, nhưng là dấu hiệu dữ liệu thử nghiệm có thể bị lệch. Pause kết luận hiệu quả, kiểm tra assignment và logging; nếu ảnh hưởng đang xảy ra với người dùng, đánh giá thêm việc dừng treatment.
+SRM does not prove treatment is harmful on its own, but warns that experiment data may be biased. Pause efficacy conclusions and check assignment and logging; if users are experiencing impact, also evaluate halting treatment.
 
-### 5.4. Telemetry mất hoặc chậm
+### 5.4. Missing or Delayed Telemetry
 
-Dashboard không có lỗi có thể vì không có lỗi, nhưng cũng có thể vì event pipeline bị hỏng. Đặt guardrail cho chính hệ thống đo lường:
+A dashboard showing zero errors could mean zero errors—or a broken event pipeline. Set guardrails on the measurement system itself:
 
-- Tỷ lệ exposure event nhận được so với request đủ điều kiện.
-- Độ trễ ingest và freshness của dashboard.
-- Tính đầy đủ của version/cohort tag.
-- Số lượng event trùng hoặc không có assignment ID.
-- Trạng thái pipeline metrics/logs/traces.
+- Exposure events received relative to eligible requests.
+- Ingestion lag and dashboard freshness.
+- Completeness of version/cohort tags.
+- Count of duplicate events or events missing assignment IDs.
+- Health of metrics/logs/traces pipelines.
 
-Khi mất telemetry quan trọng, không tiếp tục mở rộng treatment dựa trên giả định mọi thứ vẫn an toàn. Có thể pause enrollment hoặc quay về Stable cho tới khi quan sát được khôi phục.
+When critical telemetry goes dark, never keep expanding treatment on the assumption that everything is fine. Pause enrollment or return to Stable until observability is restored.
 
-## 6. Xác định hành động khi điều kiện dừng bị kích hoạt
+## 6. Defining Actions When Stop Conditions Trigger
 
-### 6.1. Các cấp độ hành động
+### 6.1. Action Tiers
 
-Không phải mọi cảnh báo đều cần rollback toàn bộ dịch vụ. Chọn hành động tương ứng với loại rủi ro:
+Not every alert warrants rolling back an entire service. Match actions to risk type:
 
-| Hành động | Khi dùng | Tác động |
+| Action | When to use | Impact |
 | --- | --- | --- |
-| **Hold / freeze ramp-up** | Warning, thiếu dữ liệu hoặc cần quan sát thêm | Giữ nguyên tỷ lệ hiện tại, không mở rộng exposure |
-| **Pause enrollment** | Cần ngăn thêm người tham gia trong khi điều tra | Không gán user/tenant mới vào experiment; người đã tham gia có thể vẫn ở treatment tùy thiết kế |
-| **Disable treatment** | Biến thể có regression hoặc lỗi an toàn | Request mới quay về control/Stable theo routing/flag policy |
-| **Rollback application release** | Lỗi nằm trong code/deployment hoặc treatment không thể tắt an toàn bằng flag | Quay workload về revision/artifact trước theo runbook |
-| **Emergency containment** | Lộ dữ liệu, sai giao dịch, bảo mật hoặc sự cố diện rộng | Chặn luồng, giới hạn truy cập, kích hoạt incident và bảo toàn bằng chứng |
+| **Hold / freeze ramp-up** | Warnings, insufficient data, or extra observation needed | Keeps current percentage; halts further exposure expansion |
+| **Pause enrollment** | Need to stop admitting new participants during investigation | Stops assigning new users/tenants; existing participants may stay in treatment depending on design |
+| **Disable treatment** | Variant shows regression or safety bugs | New requests fall back to control/Stable per routing/flag policy |
+| **Rollback application release** | Bug is in code/deployment or treatment cannot be safely disabled via flag | Reverts workload to previous revision/artifact per runbook |
+| **Emergency containment** | Data leak, transaction corruption, security breach, or widespread outage | Blocks flow, restricts access, opens incident, preserves evidence |
 
-Pause enrollment không tự đưa user đang ở treatment về control. Nếu muốn dừng hoàn toàn exposure, cần tắt treatment hoặc thay routing/flag. Phải xác định hành vi này trước khi chạy thử nghiệm.
+Pausing enrollment does not automatically move existing treatment users back to control. To halt exposure completely, disable treatment or change routing/flags. Specify this behavior before running the experiment.
 
-### 6.2. Chọn scope dừng
+### 6.2. Choosing Stop Scope
 
-Phạm vi dừng có thể là:
+Stop scope may be:
 
-- Một flag/variant.
-- Một route hoặc loại request.
-- Một tenant, region hoặc client version.
-- Toàn bộ experiment.
-- Toàn bộ release/service nếu sự cố vượt khỏi phạm vi thử nghiệm.
+- One flag/variant.
+- One route or request type.
+- One tenant, region, or client version.
+- The entire experiment.
+- The entire release/service if impact extends beyond the experiment.
 
-Không thu hẹp scope chỉ để giữ chỉ số tổng đẹp nếu có nguy cơ an toàn lan rộng. Ngược lại, không cần rollback toàn bộ service nếu lỗi đã được cô lập rõ ở một biến thể và biện pháp giới hạn phạm vi đủ an toàn.
+Never narrow scope merely to keep aggregate metrics looking good when safety risk threatens to spread. Conversely, do not roll back an entire service if the bug is cleanly isolated to one variant and scoping down safely contains it.
 
-### 6.3. Ai có quyền dừng?
+### 6.3. Who Has Authority to Stop?
 
-Người trực SRE/Operations hoặc incident commander cần có quyền thực hiện hành động containment theo runbook. Không nên yêu cầu chờ product owner phê duyệt mới được tắt treatment đang gây hại nghiêm trọng. Product/service owner tham gia đánh giá tiếp tục, sửa lỗi và mở lại thử nghiệm sau khi điều kiện an toàn được xác nhận.
+On-call SRE/Operations engineers or incident commanders must be authorized to execute containment per runbook. Never require waiting for product owner sign-off to shut down a treatment causing severe harm. Product/service owners participate in evaluating next steps, fixing bugs, and reopening experiments once safety is verified.
 
-Quyền dừng khẩn cấp nên tách khỏi quyền mở rộng rollout. Người có quyền tắt không mặc nhiên có quyền mở treatment cho toàn bộ khách hàng.
+Emergency stop authority should be separated from rollout expansion authority. Having permission to shut off a feature does not grant permission to ship treatment to 100% of customers.
 
-## 7. Tích hợp điều kiện dừng với feature flag và deployment
+## 7. Integrating Stop Conditions with Feature Flags and Deployments
 
-### 7.1. Feature flag là công tắc hành vi
+### 7.1. Feature Flags as Behavior Switches
 
-Nếu treatment được điều khiển bằng feature flag, runbook có thể đặt cờ về OFF hoặc giới hạn cohort về 0 khi guardrail vi phạm. Cần xác minh:
+If treatment is controlled by a feature flag, runbooks can toggle the flag OFF or set cohort percentage to 0 when guardrails breach. Verify:
 
-- Flag có được đọc nhất quán ở tất cả replica không?
-- Cache TTL và thời gian propagation là bao lâu?
-- Giá trị mặc định khi flag provider mất kết nối là gì?
-- Có nhánh code OFF thực sự an toàn không?
-- Các request đang xử lý và background worker có dừng theo cờ không?
-- Flag có vô tình ảnh hưởng control group hoặc dịch vụ khác không?
+- Is the flag read consistently across all replicas?
+- What are the cache TTL and propagation delay?
+- What is the fallback value if the flag provider loses connectivity?
+- Is the OFF code branch genuinely safe?
+- Do in-flight requests and background workers stop following the flag?
+- Could the flag inadvertently affect the control group or other services?
 
-Tắt flag không hoàn tác database migration, message đã phát, giao dịch đã ghi hoặc side effect ngoài hệ thống. Nếu lỗi nằm trong code hoặc hạ tầng, cần rollback deployment hoặc biện pháp containment khác.
+Disabling a flag does not undo database migrations, emitted messages, committed transactions, or external side effects. If the bug lives in code or infrastructure, roll back the deployment or execute other containment steps.
 
-### 7.2. Phân biệt A/B assignment và Canary routing
+### 7.2. Distinguishing A/B Assignment from Canary Routing
 
-A/B testing phân nhóm đối tượng để đo tác động của các biến thể; Canary deployment giới hạn phần traffic hoặc instance nhận phiên bản phần mềm mới nhằm giảm rủi ro phát hành. Hai cơ chế có thể phối hợp nhưng không đồng nghĩa:
+A/B testing groups subjects to measure variant impact; Canary deployment limits the traffic share or instances receiving a new software version to reduce release risk. Both can work together without being synonymous:
 
-- A/B có thể chạy hai biến thể trong cùng một version ứng dụng qua feature flag.
-- Canary có thể route một tỷ lệ request tới image mới mà không phải thử nghiệm hiệu quả nghiệp vụ.
-- Một A/B experiment có thể chỉ chạy trên nhóm user đã được Canary release cho phép.
-- Nếu cả router và feature flag cùng chia tỷ lệ, cần tính scope hợp thành để biết thực tế bao nhiêu người nhận treatment.
+- A/B can run two variants within the same application version via feature flags.
+- Canary can route a fraction of requests to a new image without testing business efficacy.
+- An A/B experiment may run solely on users already permitted by the Canary release.
+- If both router and feature flag split percentages, compute the combined scope to know how many users actually receive treatment.
 
-### 7.3. Ví dụ pseudocode cho safety controller
+### 7.3. Safety Controller Pseudocode Example
 
 ```text
 on_safety_evaluation(experiment):
@@ -370,106 +370,106 @@ on_safety_evaluation(experiment):
     return CONTINUE_WITH_CURRENT_ALLOCATION
 ```
 
-Đây là pseudocode mô tả quy trình, không phải code chạy trực tiếp. Điều kiện critical có thể dừng ngay; các ngưỡng định lượng cần cửa sổ và mẫu tối thiểu theo policy. Bộ điều khiển phải có quyền tối thiểu, audit log và hành vi an toàn khi chính nó hoặc telemetry gặp lỗi.
+This pseudocode illustrates the workflow, not runnable production code. Critical conditions can halt immediately; quantitative thresholds require policy-defined windows and minimum samples. The controller itself needs least-privilege permissions, audit logs, and fail-safe defaults if it or telemetry fails.
 
-### 7.4. Ví dụ bảng guardrail cho checkout
+### 7.4. Example Guardrail Table for Checkout
 
-| Guardrail | Ngưỡng minh họa | Hành động |
+| Guardrail | Illustrative threshold | Action |
 | --- | --- | --- |
-| Giao dịch sai số tiền | Một trường hợp đã xác minh | Tắt treatment ngay, mở incident và đối soát |
-| Cross-tenant exposure | Một trường hợp đã xác minh | Dừng ngay phạm vi liên quan, kích hoạt security incident |
-| Payment failure rate | Cao hơn control 1 điểm phần trăm trong 2 cửa sổ 5 phút, đủ mẫu | Pause/tắt treatment theo runbook |
-| p95 checkout latency | Cao hơn control 15% liên tục 10 phút, đủ mẫu | Freeze ramp-up; tắt treatment nếu vượt ngưỡng stop |
-| Database connection | Vượt 90% pool trong nhiều cửa sổ hoặc đạt ngưỡng hard limit | Dừng tăng traffic, giảm/tắt treatment và bảo vệ dependency |
-| Exposure event completeness | Thấp hơn mức tối thiểu đã duyệt hoặc ingest stale | Pause kết luận và không promote |
-| Sample ratio mismatch | Sai lệch vượt ngưỡng kiểm tra SRM đã định trước | Pause phân tích, điều tra assignment/logging |
+| Incorrect transaction amount | One verified case | Disable treatment immediately, open incident, and reconcile |
+| Cross-tenant exposure | One verified case | Halt affected scope immediately, trigger security incident |
+| Payment failure rate | 1 percentage point above control across two 5-minute windows with enough samples | Pause/disable treatment per runbook |
+| p95 checkout latency | 15% above control continuously for 10 minutes with enough samples | Freeze ramp-up; disable treatment if stop threshold breached |
+| Database connections | Exceeds 90% pool across multiple windows or hits hard limit | Stop increasing traffic, reduce/disable treatment, protect dependency |
+| Exposure event completeness | Below approved minimum or stale ingestion | Pause conclusions and do not promote |
+| Sample ratio mismatch | Deviation exceeds pre-defined SRM test threshold | Pause analysis, investigate assignment/logging |
 
-Các ngưỡng chỉ để minh họa cách viết policy. Hãy lấy ngưỡng từ SLO, baseline, khả năng chịu lỗi, mức độ nghiêm trọng và yêu cầu nghiệp vụ của dịch vụ.
+Thresholds merely illustrate policy structure. Derive actual values from service SLOs, baselines, fault tolerance, severity, and business requirements.
 
-## 8. Quy trình giám sát trong suốt thử nghiệm
+## 8. Monitoring Workflow Throughout an Experiment
 
-### 8.1. Trước khi mở traffic
+### 8.1. Before Opening Traffic
 
-1. Xác định giả thuyết, primary metric và secondary metrics.
-2. Liệt kê safety/operational/data-quality guardrails.
-3. Xác định đơn vị randomization, exposure event và mẫu số.
-4. Định nghĩa ngưỡng warning, stop, thời gian và sample minimum.
-5. Chỉ định owner, on-call, người có quyền dừng và người duyệt mở lại.
-6. Kiểm thử thao tác pause, disable treatment và rollback ở staging.
-7. Kiểm tra dashboard, alert, telemetry freshness và audit.
-8. Xác nhận rollback không làm hỏng dữ liệu hoặc các workflow đang chạy.
+1. Define hypothesis, primary metric, and secondary metrics.
+2. List safety/operational/data-quality guardrails.
+3. Define randomization unit, exposure event, and denominator.
+4. Set warning/stop thresholds, duration, and sample minimums.
+5. Assign owner, on-call, stop authority, and reopen approver.
+6. Test pause, disable treatment, and rollback actions in staging.
+7. Verify dashboards, alerts, telemetry freshness, and audit logs.
+8. Confirm rollback does not corrupt data or active workflows.
 
-### 8.2. Trong thử nghiệm
+### 8.2. During the Experiment
 
-- Theo dõi guardrail theo treatment/control và phân đoạn quan trọng.
-- Kiểm tra lỗi critical theo thời gian thực, không đợi báo cáo efficacy.
-- Theo dõi sample ratio, exposure completeness và assignment consistency.
-- Giữ nguyên tỷ lệ nếu chưa đủ mẫu hoặc có warning.
-- Không mở rộng khi telemetry stale hoặc dependency gần giới hạn.
-- Khi stop, ghi lại thời điểm, scope, trigger, actor và cấu hình trước/sau.
+- Monitor guardrails split by treatment/control and key segments.
+- Watch critical errors in real time rather than waiting for efficacy reports.
+- Track sample ratio, exposure completeness, and assignment consistency.
+- Hold current allocation when samples are insufficient or warnings appear.
+- Never expand when telemetry is stale or dependencies near limits.
+- On stop, record timestamp, scope, trigger, actor, and before/after config.
 
-### 8.3. Sau khi dừng
+### 8.3. After Stopping
 
-- Xác nhận treatment không còn nhận request mới theo phạm vi đã dừng.
-- Kiểm tra user/session đang hoạt động và background job.
-- Đối soát dữ liệu, giao dịch, queue và side effect phát sinh.
-- Bảo toàn log, trace, metrics, assignment và audit event.
-- Thông báo chủ dịch vụ, sản phẩm, SRE và các nhóm liên quan theo incident policy.
-- Đánh giá liệu dữ liệu thử nghiệm còn hợp lệ để phân tích hay phải loại bỏ.
-- Chỉ mở lại sau khi nguyên nhân được khắc phục, guardrail được kiểm tra và có quyết định mới.
+- Confirm treatment no longer receives new requests in the stopped scope.
+- Check in-flight users/sessions and background jobs.
+- Reconcile data, transactions, queues, and generated side effects.
+- Preserve logs, traces, metrics, assignments, and audit events.
+- Notify service owner, product, SRE, and stakeholders per incident policy.
+- Assess whether remaining experiment data is valid for analysis or must be discarded.
+- Reopen only after root cause is fixed, guardrails are re-verified, and a new decision is approved.
 
-## 9. Tình huống thực tế
+## 9. Real-World Scenarios
 
-### Tình huống A — Primary metric tăng nhưng payment failure cũng tăng
+### Scenario A — Primary Metric Rises While Payment Failures Also Rise
 
-Treatment làm tỷ lệ bắt đầu checkout tăng 8%, nhưng payment failure rate cao hơn control 2 điểm phần trăm trong ba cửa sổ liên tiếp và đã đủ mẫu tối thiểu.
+Treatment increases checkout starts by 8%, but payment failure rate exceeds control by 2 percentage points across three consecutive windows with minimum samples met.
 
-**Hành động:** không tăng treatment. Nếu ngưỡng stop đã được định trước bị vượt, tắt treatment hoặc đưa traffic về control theo runbook. Lưu số liệu và điều tra payment provider, request payload, retry và idempotency. Không tuyên bố treatment thắng chỉ vì primary metric tăng.
+**Action:** do not expand treatment. If the pre-defined stop threshold is breached, disable treatment or route traffic back to control per runbook. Save metrics and inspect payment providers, request payloads, retries, and idempotency. Never declare treatment a winner simply because the primary metric rose.
 
-### Tình huống B — Một trường hợp lộ dữ liệu tenant
+### Scenario B — One Case of Tenant Data Exposure
 
-Trong treatment, một user nhìn thấy thông tin của tenant khác. Tỷ lệ chuyển đổi vẫn tốt và chỉ có một báo cáo.
+In treatment, a user views another tenant's data. Conversion rate remains strong and only one report exists.
 
-**Hành động:** dừng ngay treatment ở phạm vi liên quan, kích hoạt security incident, bảo toàn request/trace và xác định phạm vi dữ liệu bị ảnh hưởng. Không chờ thêm mẫu hoặc kiểm định thống kê. Sau khi containment, đánh giá nghĩa vụ thông báo và xử lý theo chính sách tổ chức.
+**Action:** immediately stop treatment in the affected scope, trigger a security incident, preserve requests/traces, and determine the impacted data scope. Do not wait for more samples or statistical tests. After containment, evaluate notification duties and follow organizational policy.
 
-### Tình huống C — p95 tăng nhẹ nhưng sample còn ít
+### Scenario C — Slight p95 Increase with Low Sample Count
 
-Treatment có p95 cao hơn control 12%, nhưng mỗi nhóm mới có 40 request và không có lỗi nghiêm trọng.
+Treatment shows 12% higher p95 than control, but each group has only 40 requests and no severe errors.
 
-**Hành động:** giữ tỷ lệ hiện tại hoặc pause ramp-up theo policy; kiểm tra tải, route mix và telemetry. Chưa kết luận regression chắc chắn nếu ngưỡng yêu cầu số mẫu tối thiểu chưa đạt. Nếu có SLO hard limit bị vi phạm thì xử lý theo ngưỡng tuyệt đối bất kể sample nhỏ.
+**Action:** hold current share or pause ramp-up per policy; check load, route mix, and telemetry. Do not conclude a definitive regression before meeting minimum sample requirements. If an absolute SLO hard limit is breached, follow absolute rules regardless of small sample size.
 
-### Tình huống D — Dashboard không có lỗi vì event pipeline bị ngắt
+### Scenario D — Dashboard Shows Zero Errors Because Event Pipeline Stalled
 
-Exposure event và error event không được ingest trong 15 phút. Dashboard vẫn hiển thị đường lỗi phẳng.
+Exposure and error events fail to ingest for 15 minutes. The dashboard still displays a flat error line.
 
-**Hành động:** coi đây là mất khả năng quan sát, không phải bằng chứng an toàn. Pause enrollment hoặc đưa treatment về trạng thái an toàn theo policy; khôi phục pipeline, xác minh khoảng dữ liệu bị thiếu và không dùng dữ liệu không đầy đủ để kết luận efficacy.
+**Action:** treat this as loss of observability, not proof of safety. Pause enrollment or return treatment to a safe state per policy; restore the pipeline, verify the missing data gap, and exclude incomplete data from efficacy conclusions.
 
-### Tình huống E — Sample ratio mismatch
+### Scenario E — Sample Ratio Mismatch
 
-Experiment dự kiến 50/50 nhưng exposure log là 72/28. Treatment vẫn có conversion cao hơn.
+Experiment expects 50/50 but exposure logs show 72/28. Treatment still shows higher conversion.
 
-**Hành động:** pause kết luận hiệu quả, kiểm tra randomization, identity, deduplication, event loss và client version. Nếu assignment sai làm người dùng nhận biến thể ngoài scope, dừng treatment và sửa routing trước khi khởi động lại.
+**Action:** pause efficacy conclusions; inspect randomization, identity, deduplication, event loss, and client versions. If assignment bugs cause out-of-scope users to receive variants, stop treatment and fix routing before restarting.
 
-### Tình huống F — Kill switch không đồng bộ giữa replica
+### Scenario F — Kill Switch Fails to Sync Across Replicas
 
-Flag đã chuyển OFF nhưng một số Pod vẫn xử lý treatment do cache chưa hết hạn.
+The flag was flipped OFF, yet some Pods continue serving treatment because local caches have not expired.
 
-**Hành động:** kiểm tra propagation, cache TTL và kết nối flag provider. Nếu cần containment tức thì, dùng cơ chế routing hoặc chặn ở tầng có hiệu lực nhanh hơn; xác minh toàn bộ replica và background worker đã ngừng nhánh treatment. Không coi API update flag thành công là bằng chứng mọi process đã nhận giá trị mới.
+**Action:** check propagation, cache TTL, and flag provider connectivity. If immediate containment is required, use routing or block at a faster layer; verify every replica and background worker has stopped executing the treatment branch. Never treat a successful flag API update as proof every process received the new value.
 
-## 10. Runbook dừng thử nghiệm vì an toàn
+## 10. Safety Stop Runbook
 
-| Bước | Việc cần làm | Bằng chứng/đầu ra |
+| Step | Action | Evidence/Output |
 | --- | --- | --- |
-| 1. Nhận diện trigger | Alert, report, metric hoặc sự kiện critical | Trigger, thời điểm và nguồn dữ liệu |
-| 2. Đánh giá scope | Variant, route, tenant, region hay toàn experiment | Phạm vi bị ảnh hưởng và mức độ nghiêm trọng |
-| 3. Containment | Pause enrollment, disable treatment, route về control hoặc rollback | Trạng thái flag/router/deployment sau thao tác |
-| 4. Xác minh | Gửi request kiểm thử, kiểm tra replica, traffic và background job | Bằng chứng treatment đã ngừng nhận traffic mới |
-| 5. Bảo toàn bằng chứng | Lưu metrics, logs, traces, assignment và audit | Incident/change record có liên kết |
-| 6. Đánh giá tác động | Đối soát dữ liệu, giao dịch, tenant và side effect | Danh sách ảnh hưởng và hành động khắc phục |
-| 7. Quyết định tiếp theo | Sửa lỗi, rollback code, forward-fix hoặc kết thúc experiment | Owner và quyết định được ghi nhận |
-| 8. Mở lại có kiểm soát | Chỉ sau khi test guardrail và approval mới đạt | Change ID mới hoặc revision policy mới |
+| 1. Identify trigger | Alert, report, metric, or critical event | Trigger, timestamp, and data source |
+| 2. Assess scope | Variant, route, tenant, region, or whole experiment | Affected scope and severity |
+| 3. Containment | Pause enrollment, disable treatment, route to control, or roll back | Post-action flag/router/deployment state |
+| 4. Verify | Send test requests, check replicas, traffic, and background jobs | Proof treatment stopped serving new traffic |
+| 5. Preserve evidence | Save metrics, logs, traces, assignments, and audit logs | Linked incident/change record |
+| 6. Assess impact | Reconcile data, transactions, tenants, and side effects | Impact list and remediation actions |
+| 7. Next decision | Fix bug, roll back code, forward-fix, or end experiment | Owner and recorded decision |
+| 8. Controlled reopen | Only after guardrail tests and new approval pass | New Change ID or policy revision |
 
-Mẫu ghi nhận sự kiện:
+Incident log template:
 
 ```text
 Experiment ID:
@@ -488,75 +488,75 @@ Evidence links:
 Reopen criteria:
 ```
 
-## 11. Checklist thiết kế safety stop
+## 11. Safety Stop Design Checklist
 
-### Trước thử nghiệm
+### Before Experiment
 
-- [ ] Primary metric và mục tiêu nghiệp vụ được định nghĩa riêng với safety guardrails.
-- [ ] Mỗi guardrail có đơn vị, tử số, mẫu số, cửa sổ và phân đoạn rõ.
-- [ ] Sự kiện critical có trigger dừng ngay, không chờ đủ mẫu.
-- [ ] Ngưỡng warning/stop dựa trên SLO, baseline và mức rủi ro.
-- [ ] Có sample minimum, observation window và phương pháp sequential nếu cần.
-- [ ] Có kiểm tra SRM, exposure completeness, assignment và telemetry freshness.
-- [ ] Có owner, on-call, người có quyền dừng và hành động cụ thể.
-- [ ] Đã thử pause, disable, rollback và xác minh propagation.
-- [ ] Đã đánh giá dữ liệu, migration, queue và side effect khi dừng treatment.
+- [ ] Primary metric and business goals are defined separately from safety guardrails.
+- [ ] Every guardrail specifies unit, numerator, denominator, window, and segments.
+- [ ] Critical events have immediate stop triggers without waiting for sample size.
+- [ ] Warning/stop thresholds derive from SLOs, baselines, and risk levels.
+- [ ] Sample minimums, observation windows, and sequential methods (if needed) are set.
+- [ ] Checks exist for SRM, exposure completeness, assignment, and telemetry freshness.
+- [ ] Owner, on-call, stop authority, and concrete actions are assigned.
+- [ ] Pause, disable, rollback, and propagation have been tested.
+- [ ] Data, migrations, queues, and side effects upon stopping treatment are assessed.
 
-### Trong thử nghiệm
+### During Experiment
 
-- [ ] Theo dõi treatment và control riêng biệt.
-- [ ] Phân đoạn theo region, tenant tier, client version và luồng quan trọng.
-- [ ] Không tăng exposure khi warning, thiếu mẫu hoặc telemetry stale.
-- [ ] Dừng ngay khi sự kiện critical đã xác minh.
-- [ ] Ghi nhận actor, trigger, scope, timestamp và trạng thái trước/sau.
+- [ ] Monitor treatment and control separately.
+- [ ] Segment by region, tenant tier, client version, and critical flows.
+- [ ] Never increase exposure during warnings, low samples, or stale telemetry.
+- [ ] Stop immediately upon verified critical events.
+- [ ] Log actor, trigger, scope, timestamp, and before/after state.
 
-### Sau khi dừng
+### After Stopping
 
-- [ ] Treatment không còn nhận traffic mới ngoài scope được phép.
-- [ ] Dữ liệu và side effect được đối soát.
-- [ ] Bằng chứng được bảo toàn theo retention policy.
-- [ ] Kết quả efficacy được đánh dấu chưa kết luận nếu dữ liệu không hợp lệ.
-- [ ] Có tiêu chí, người duyệt và kế hoạch rõ ràng trước khi mở lại.
+- [ ] Treatment receives no new traffic outside permitted scope.
+- [ ] Data and side effects are reconciled.
+- [ ] Evidence is preserved per retention policy.
+- [ ] Efficacy results are marked inconclusive if data is invalid.
+- [ ] Clear criteria, approver, and plan exist before reopening.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài tập 1 — Tách primary metric và guardrail
+### Exercise 1 — Separating Primary Metric and Guardrails
 
-Một experiment thay đổi quy trình đăng ký. Primary metric là tỷ lệ hoàn tất đăng ký. Hãy đề xuất ít nhất năm guardrail thuộc kỹ thuật, dữ liệu, bảo mật và trải nghiệm.
+An experiment modifies the sign-up flow. The primary metric is sign-up completion rate. Propose at least five guardrails across technical, data, security, and experience dimensions.
 
-**Gợi ý:** HTTP 5xx, p95 latency, tỷ lệ xác minh email thất bại, tạo tài khoản trùng, cross-tenant exposure, crash rate và exposure event completeness. Chọn metric có thể đo và có owner hành động.
+**Hint:** HTTP 5xx, p95 latency, email verification failure rate, duplicate account creation, cross-tenant exposure, crash rate, and exposure event completeness. Pick measurable metrics with actionable owners.
 
-### Bài tập 2 — Viết điều kiện dừng định lượng
+### Exercise 2 — Writing a Quantitative Stop Condition
 
-Control có payment failure rate 2%. Policy cho phép treatment cao hơn tối đa 0,5 điểm phần trăm trong điều kiện đủ mẫu. Hãy viết một điều kiện stop có cửa sổ thời gian và số mẫu tối thiểu; giải thích vì sao đây là ví dụ cần hiệu chỉnh theo dịch vụ.
+Control has a 2% payment failure rate. Policy allows treatment at most 0.5 percentage points higher given sufficient samples. Write a stop condition with a time window and minimum sample count; explain why this example requires tuning per service.
 
-**Gợi ý:** có thể mô tả treatment vượt 2,5% trong hai cửa sổ liên tiếp, mỗi nhóm đủ số payment attempt tối thiểu đã định. Cần kiểm tra baseline, độ biến động, SLO và mức thiệt hại thực tế trước khi áp dụng.
+**Hint:** specify treatment exceeding 2.5% across two consecutive windows with a defined minimum number of payment attempts per group. Check baseline, volatility, SLO, and real-world harm before applying.
 
-### Bài tập 3 — Xử lý sự kiện critical
+### Exercise 3 — Handling a Critical Event
 
-Một request treatment trả dữ liệu của tenant khác cho người dùng. Experiment mới có 30 exposure và primary metric chưa có ý nghĩa thống kê. Hãy nêu hành động ngay và bằng chứng cần lưu.
+A treatment request returns another tenant's data to a user. The experiment only has 30 exposures and the primary metric is not statistically significant. State the immediate action and evidence to preserve.
 
-**Gợi ý:** dừng ngay treatment trong scope liên quan, kích hoạt security incident, bảo toàn request/trace, xác định dữ liệu và tenant bị ảnh hưởng. Không chờ đủ mẫu.
+**Hint:** stop treatment immediately in the affected scope, trigger a security incident, preserve requests/traces, and identify affected data and tenants. Do not wait for sample size.
 
-### Bài tập 4 — Phân biệt SRM với hiệu quả
+### Exercise 4 — Distinguishing SRM from Efficacy
 
-Experiment phân bổ dự kiến 50/50 nhưng log exposure là 60/40. Treatment có conversion cao hơn 5%. Có thể kết luận treatment thắng không? Hãy nêu thứ tự điều tra.
+Planned allocation is 50/50, yet exposure logs show 60/40. Treatment shows 5% higher conversion. Can treatment be declared the winner? List the investigation sequence.
 
-**Gợi ý:** chưa kết luận. Kiểm tra randomization, assignment stability, exposure logging, client/version filtering, bot traffic và event loss. Xác minh tỷ lệ trước khi phân tích lại.
+**Hint:** do not conclude yet. Check randomization, assignment stability, exposure logging, client/version filtering, bot traffic, and event loss. Verify ratios before re-analyzing.
 
-### Bài tập 5 — Chọn hành động khi telemetry stale
+### Exercise 5 — Acting on Stale Telemetry
 
-Flag provider vẫn báo treatment ON, nhưng dashboard guardrail đã ngừng cập nhật 20 phút. Hãy quyết định giữ, tăng hay dừng exposure và giải thích.
+The flag provider still reports treatment ON, but the guardrail dashboard stopped updating 20 minutes ago. Decide whether to hold, increase, or stop exposure and explain why.
 
-**Gợi ý:** không tăng exposure khi không thể quan sát an toàn. Pause enrollment/ramp-up hoặc đưa treatment về trạng thái an toàn theo policy; xác minh trạng thái flag trên replica và khôi phục telemetry trước khi tiếp tục.
+**Hint:** never increase exposure when safety cannot be observed. Pause enrollment/ramp-up or revert treatment to a safe state per policy; verify flag state on replicas and restore telemetry before continuing.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Hiệu quả nghiệp vụ và an toàn là hai câu hỏi độc lập; primary metric tốt không bù được guardrail vi phạm.
-- Thiết lập safety stop trước khi mở thử nghiệm, gồm ngưỡng, cửa sổ, số mẫu, owner và hành động.
-- Sự kiện critical như lộ dữ liệu, sai giao dịch hoặc mất dữ liệu có thể yêu cầu dừng ngay, không chờ ý nghĩa thống kê.
-- Theo dõi cả lỗi kỹ thuật, capacity, dependency, quyền riêng tư, dữ liệu và chất lượng assignment/telemetry.
-- SRM hoặc telemetry stale làm kết quả không đáng tin; không kết luận efficacy từ dữ liệu thiếu hoặc lệch.
-- Pause enrollment, disable treatment, rollback deployment và incident containment là các hành động khác nhau; chọn đúng scope.
-- Tắt flag không tự hoàn tác migration, giao dịch, message hoặc side effect đã phát sinh.
-- Chỉ mở lại thử nghiệm sau khi nguyên nhân được xử lý, guardrail được kiểm chứng và có quyết định được ghi nhận.
+- Business efficacy and safety are two independent questions; a strong primary metric never offsets a breached guardrail.
+- Define safety stop conditions before launch, including thresholds, windows, sample minimums, owners, and actions.
+- Critical events such as data leaks, corrupted transactions, or data loss can require immediate stops without waiting for statistical significance.
+- Monitor technical errors, capacity, dependencies, privacy, data integrity, and assignment/telemetry quality.
+- SRM or stale telemetry invalidates conclusions; never infer efficacy from missing or skewed data.
+- Pausing enrollment, disabling treatment, rolling back deployments, and incident containment are distinct actions; choose the right scope.
+- Disabling a flag does not undo migrations, transactions, messages, or side effects already emitted.
+- Reopen an experiment only after the root cause is resolved, guardrails are verified, and a decision is recorded.

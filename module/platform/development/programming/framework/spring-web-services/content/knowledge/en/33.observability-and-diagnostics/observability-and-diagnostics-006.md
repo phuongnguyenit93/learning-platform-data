@@ -1,8 +1,8 @@
-# Lỗi JAXB: phần tử không mong đợi, thiếu context và khác namespace
+# JAXB Errors: Unexpected Elements, Missing Context, and Namespace Mismatches
 
-## 1. Tình huống: XML hợp lệ nhưng JAXB vẫn không đọc được
+## 1. Scenario: Valid XML That JAXB Still Cannot Read
 
-Một Spring-WS client gọi SOAP operation GetOrder. SOAP response là XML well-formed, Envelope/Body parse thành công, nhưng request kết thúc với exception:
+A Spring-WS client calls the `GetOrder` SOAP operation. The SOAP response is well-formed XML, Envelope/Body parse cleanly, yet the request fails with an exception:
 
 ```text
 jakarta.xml.bind.UnmarshalException:
@@ -12,7 +12,7 @@ jakarta.xml.bind.UnmarshalException:
   <{urn:example:orders:v1}GetOrderResponse>
 ```
 
-Hoặc log có dạng:
+Or the log looks like:
 
 ```text
 unexpected element (uri:"urn:example:documents:v1",
@@ -20,49 +20,49 @@ local:"UploadDocumentResponse").
 Expected elements are (none)
 ```
 
-Hai lỗi có thể trông giống nhau nhưng nguyên nhân khác nhau. Trường hợp đầu thường là QName trong XML không khớp QName JAXB đang mong đợi. Trường hợp thứ hai thường cho thấy JAXB context chưa biết root element/class phù hợp, model không khai báo root element hoặc cần được xử lý qua JAXBElement từ ObjectFactory.
+These two errors may look similar, but their root causes differ. The first case usually means the QName in the XML does not match the QName JAXB expects. The second case usually indicates that the JAXB context does not know about a matching root element/class, the model does not declare a root element, or it must be handled via `JAXBElement` from `ObjectFactory`.
 
-Trong tích hợp SOAP contract-first với Spring Web Services, chẩn đoán JAXB phải đi xuyên suốt các lớp: SOAP Body, root QName, XSD, generated model, JAXBContext, marshaller/unmarshaller, schema validation và phiên bản contract của provider.
+In contract-first SOAP integrations with Spring Web Services, JAXB diagnostics must span all layers: SOAP Body, root QName, XSD, generated models, `JAXBContext`, marshaller/unmarshaller, schema validation, and the provider's contract version.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc UnmarshalException và phân biệt lỗi XML, QName, JAXB binding và schema validation.
-2. Giải thích QName gồm namespace URI và local name; hiểu prefix không phải danh tính của element.
-3. Chẩn đoán root element không được biết, class thiếu trong JAXBContext và package namespace sai.
-4. Phân biệt @XmlRootElement, @XmlElementDecl, JAXBElement<T> và ObjectFactory.
-5. Sửa mapping elementFormDefault, @XmlSchema và package-level namespace.
-6. Kiểm tra generated JAXB classes được sinh từ đúng XSD/WSDL và đúng toolchain.
-7. Cấu hình Jaxb2Marshaller của Spring-WS nhất quán ở client/server.
-8. Tạo test tái hiện và ngăn lỗi namespace/context quay lại.
+1. Read `UnmarshalException` and distinguish XML, QName, JAXB binding, and schema validation errors.
+2. Explain how QName consists of namespace URI and local name; understand that a prefix is not an element's identity.
+3. Diagnose unknown root elements, classes missing from `JAXBContext`, and wrong package namespaces.
+4. Distinguish `@XmlRootElement`, `@XmlElementDecl`, `JAXBElement<T>`, and `ObjectFactory`.
+5. Fix `elementFormDefault`, `@XmlSchema`, and package-level namespace mappings.
+6. Verify generated JAXB classes were produced from the right XSD/WSDL and toolchain.
+7. Configure Spring-WS `Jaxb2Marshaller` consistently across client and server.
+8. Write tests to reproduce and prevent namespace/context regressions.
 
-## 2. Đọc exception trước khi sửa code
+## 2. Read the Exception Before Editing Code
 
-### 2.1. Những dạng lỗi thường gặp
+### 2.1. Common Error Patterns
 
-| Triệu chứng | Tầng có thể gây lỗi | Câu hỏi đầu tiên |
+| Symptom | Likely Failing Layer | First Question |
 | --- | --- | --- |
-| unexpected element (uri, local) | JAXB root/child element mapping | XML QName nào đến? JAXB mong QName nào? |
-| Expected elements are (none) | JAXB context/root registration | Context có root element declaration không? |
-| class is not known to this context | JAXBContext | Class/package chứa type đã được thêm vào context chưa? |
-| unable to marshal type as an element | Marshal root mapping | Object có @XmlRootElement hoặc được wrap bằng JAXBElement không? |
-| class nor any superclass is known | JAXBContext | Generated class có nằm trong context path/packages/classes? |
-| unexpected child element | Nested field mapping | Child namespace, element order, type và cardinality có khớp XSD không? |
-| cvc-... schema validation error | XSD validator | Payload có vi phạm schema đang được nạp không? |
-| SAXParseException | XML parser | XML malformed, encoding hoặc parser configuration có vấn đề? |
+| unexpected element (uri, local) | JAXB root/child element mapping | Which XML QName arrived? Which QName did JAXB expect? |
+| Expected elements are (none) | JAXB context/root registration | Does the context have a root element declaration? |
+| class is not known to this context | JAXBContext | Was the class/package containing the type added to the context? |
+| unable to marshal type as an element | Marshal root mapping | Does the object have `@XmlRootElement` or is it wrapped in `JAXBElement`? |
+| class nor any superclass is known | JAXBContext | Are generated classes included in context path/packages/classes? |
+| unexpected child element | Nested field mapping | Do child namespace, element order, type, and cardinality match XSD? |
+| cvc-... schema validation error | XSD validator | Does the payload violate the loaded schema? |
+| SAXParseException | XML parser | Is the XML malformed, or is there an encoding/parser configuration issue? |
 
-Không sửa namespace ngay khi thấy chữ unexpected. Đọc đầy đủ exception, nested cause và vị trí xảy ra: khi parse SOAP, validate payload, unmarshal JAXB hay ở application mapper.
+Do not change namespaces immediately upon seeing the word `unexpected`. Read the full exception, nested causes, and failure point: during SOAP parsing, payload validation, JAXB unmarshalling, or the application mapper.
 
-### 2.2. unexpected element nói gì?
+### 2.2. What Does `unexpected element` Tell You?
 
-Thông báo thường cho biết:
+The message usually reports:
 
-- uri: namespace URI của element nhận được.
-- local: local name của element nhận được.
-- Expected elements: root/element declarations JAXB có thể nhận ở vị trí đó.
+- `uri`: the namespace URI of the received element.
+- `local`: the local name of the received element.
+- `Expected elements`: root/element declarations JAXB can accept at that position.
 
-Ví dụ:
+Example:
 
 ```text
 Received:
@@ -72,22 +72,22 @@ Expected:
   {urn:example:orders:v1}GetOrderResponse
 ```
 
-Local name giống nhau không có nghĩa là cùng element. Namespace URI khác nhau thì QName khác nhau, nên JAXB coi đó là hai element khác nhau.
+Identical local names do not mean the same element. Different namespace URIs yield different QNames, so JAXB treats them as two different elements.
 
-### 2.3. Expected elements are (none) thường không phải “XML không có namespace”
+### 2.3. `Expected elements are (none)` Is Usually Not "XML Has No Namespace"
 
-Thông báo (none) có thể xuất hiện khi context không có element declaration hợp lệ ở root. Một generated class có thể tồn tại nhưng không mang @XmlRootElement; nó được sử dụng qua JAXBElement<T> từ ObjectFactory.
+The `(none)` message can appear when the context has no valid element declaration at the root. A generated class may exist without `@XmlRootElement`; it is used via `JAXBElement<T>` from `ObjectFactory`.
 
-Vì vậy, kiểm tra đồng thời:
+Therefore, check all of these together:
 
-1. Class có được compile và runtime load không?
-2. JAXBContext có biết class/type đó không?
-3. Context có biết global root element QName không?
-4. Caller đang unmarshal vào JAXBElement<T>, class cụ thể hay Object?
+1. Was the class compiled and loaded at runtime?
+2. Does `JAXBContext` know about that class/type?
+3. Does the context know the global root element QName?
+4. Is the caller unmarshalling into `JAXBElement<T>`, a concrete class, or `Object`?
 
-## 3. QName và namespace: nguyên nhân số một
+## 3. QName and Namespace: Root Cause Number One
 
-### 3.1. QName là namespace URI + local name
+### 3.1. QName Is Namespace URI + Local Name
 
 XML:
 
@@ -98,13 +98,13 @@ XML:
 </ord:GetOrderResponse>
 ```
 
-Root QName là:
+The root QName is:
 
 ```text
 {urn:example:orders:v1}GetOrderResponse
 ```
 
-Prefix ord chỉ là alias trong document. Những XML sau có cùng QName:
+The prefix `ord` is only an alias within the document. These XML snippets have the exact same QName:
 
 ```xml
 <a:GetOrderResponse xmlns:a="urn:example:orders:v1"/>
@@ -114,20 +114,20 @@ Prefix ord chỉ là alias trong document. Những XML sau có cùng QName:
 <x:GetOrderResponse xmlns:x="urn:example:orders:v1"/>
 ```
 
-Không nên sửa code vì prefix trong XML khác prefix trong ví dụ. Điều phải so là URI và local name.
+Do not change code simply because the XML prefix differs from an example. Compare the URI and local name.
 
-### 3.2. Namespace khác nhau là contract khác nhau
+### 3.2. Different Namespaces Mean Different Contracts
 
 ```xml
 <ord:GetOrderResponse
     xmlns:ord="urn:example:orders:v2"/>
 ```
 
-Element này có QName {urn:example:orders:v2}GetOrderResponse, khác v1. Nếu generated model được tạo từ XSD v1, unmarshaller không tự hiểu v2 dù tên class và local name giống nhau.
+This element has QName `{urn:example:orders:v2}GetOrderResponse`, distinct from v1. If the generated model came from XSD v1, the unmarshaller will not automatically accept v2 even though the class name and local name match.
 
-Không đổi package/class name bằng tay để “sửa” namespace. Cần xác định provider đã nâng contract, client đang dùng sai schema hay endpoint được route sang service/version khác.
+Do not manually rename packages/classes to "fix" a namespace. Determine whether the provider upgraded the contract, the client is using the wrong schema, or the endpoint routed to another service/version.
 
-### 3.3. Default namespace ảnh hưởng element không prefix
+### 3.3. Default Namespaces Affect Unprefixed Elements
 
 ```xml
 <GetOrderResponse
@@ -136,7 +136,7 @@ Không đổi package/class name bằng tay để “sửa” namespace. Cần x
 </GetOrderResponse>
 ```
 
-Root và child không prefix vẫn thuộc default namespace. Ngược lại:
+The unprefixed root and child still belong to the default namespace. Conversely:
 
 ```xml
 <GetOrderResponse>
@@ -144,11 +144,11 @@ Root và child không prefix vẫn thuộc default namespace. Ngược lại:
 </GetOrderResponse>
 ```
 
-Không có default namespace nghĩa là hai element thuộc namespace rỗng. XML vẫn well-formed nhưng có thể không khớp contract qualified elements.
+Having no default namespace places both elements in the empty namespace. The XML remains well-formed, yet may fail to match a contract expecting qualified elements.
 
-### 3.4. Namespace của parent không tự áp dụng cho mọi attribute
+### 3.4. A Parent's Namespace Does Not Automatically Apply to All Attributes
 
-Trong XML Namespaces, unprefixed attributes không thừa hưởng default namespace của element. Ví dụ:
+In XML Namespaces, unprefixed attributes do not inherit an element's default namespace. For example:
 
 ```xml
 <ord:Document
@@ -156,11 +156,11 @@ Trong XML Namespaces, unprefixed attributes không thừa hưởng default names
     id="DOC-100"/>
 ```
 
-Element có namespace urn:example:documents:v1, nhưng attribute id không có namespace. Điều này quan trọng khi XSD quy định attributeFormDefault hoặc attribute reference có namespace.
+The element is in namespace `urn:example:documents:v1`, while the `id` attribute has no namespace. This matters when XSD specifies `attributeFormDefault` or a namespaced attribute reference.
 
-### 3.5. Cách kiểm tra QName mà không đoán prefix
+### 3.5. Inspecting QName Without Guessing Prefixes
 
-Một helper DOM/StAX có thể log root QName:
+A DOM/StAX helper can log the root QName:
 
 ```java
 import javax.xml.namespace.QName;
@@ -178,13 +178,13 @@ public final class XmlNames {
 }
 ```
 
-Với DOM Element, dùng getNamespaceURI() và getLocalName(). Tránh log XML body thật nếu chứa PII/token; chỉ log QName đã lọc, operation và correlation ID.
+With a DOM `Element`, use `getNamespaceURI()` and `getLocalName()`. Avoid logging real XML bodies if they contain PII/tokens; log only the filtered QName, operation, and correlation ID.
 
-## 4. JAXB root mapping: @XmlRootElement và JAXBElement
+## 4. JAXB Root Mapping: @XmlRootElement and JAXBElement
 
-### 4.1. Class có @XmlRootElement
+### 4.1. Classes with @XmlRootElement
 
-Một JAXB class có thể khai báo trực tiếp root element:
+A JAXB class can declare a root element directly:
 
 ```java
 import jakarta.xml.bind.annotation.XmlAccessType;
@@ -212,11 +212,11 @@ public class GetOrderResponse {
 }
 ```
 
-Với model này, JAXB có thể dùng class làm root element khi marshal/unmarshal nếu class thuộc JAXBContext.
+With this model, JAXB can use the class directly as a root element when marshalling/unmarshalling, provided the class belongs to `JAXBContext`.
 
-### 4.2. Class không có @XmlRootElement
+### 4.2. Classes Without @XmlRootElement
 
-XJC thường sinh type class và tạo global element factory method trong ObjectFactory. Khi class không có @XmlRootElement, wrap bằng JAXBElement<T>:
+XJC often generates a type class and places a global element factory method in `ObjectFactory`. When a class lacks `@XmlRootElement`, wrap it with `JAXBElement<T>`:
 
 ```java
 import jakarta.xml.bind.JAXBElement;
@@ -231,11 +231,11 @@ JAXBElement<GetOrderResponse> root =
 marshaller.marshal(root, result);
 ```
 
-Tên method thực tế phụ thuộc schema và package generated; kiểm tra ObjectFactory được XJC sinh ra. Không tự tạo QName tùy tiện nếu XSD đã định nghĩa global element.
+Actual method names depend on the schema and generated package; inspect the `ObjectFactory` generated by XJC. Do not invent arbitrary QNames when XSD already defines a global element.
 
-### 4.3. @XmlElementDecl mô tả global element
+### 4.3. @XmlElementDecl Describes a Global Element
 
-Generated ObjectFactory thường có method tương đương:
+A generated `ObjectFactory` typically has a method like:
 
 ```java
 @XmlElementDecl(
@@ -253,11 +253,11 @@ public JAXBElement<GetOrderResponse> createGetOrderResponse(
 }
 ```
 
-Đây là dạng minh họa. @XmlElementDecl đăng ký global element mapping và factory tạo JAXBElement. Nếu code chỉ add GetOrderResponse.class vào context mà không có root declaration phù hợp, việc unmarshal root có thể vẫn thất bại.
+This is an illustrative pattern. `@XmlElementDecl` registers the global element mapping and the factory creates `JAXBElement`. If code only adds `GetOrderResponse.class` to the context without a corresponding root declaration, unmarshalling the root can still fail.
 
-### 4.4. Unmarshal vào JAXBElement
+### 4.4. Unmarshalling into JAXBElement
 
-Khi root model được mô tả bằng element declaration:
+When the root model is described by an element declaration:
 
 ```java
 JAXBElement<GetOrderResponse> root =
@@ -270,25 +270,25 @@ GetOrderResponse response = root.getValue();
 QName actualRootName = root.getName();
 ```
 
-Overload typed này trả JAXBElement<T> và cho phép kiểm tra QName root thực tế. Nó không bỏ qua namespace validation; XML root vẫn phải phù hợp declaration/model và schema configuration.
+This typed overload returns `JAXBElement<T>` and lets you inspect the actual root QName. It does not bypass namespace validation; the XML root must still match the declaration/model and schema configuration.
 
-### 4.5. Không dùng @XmlRootElement để che sai contract
+### 4.5. Do Not Use @XmlRootElement to Mask Contract Errors
 
-Thêm annotation vào generated class bằng tay có thể làm local test pass nhưng gây drift với XSD, và lần generate kế tiếp có thể ghi đè. Nếu global element thực sự thuộc XSD, sửa schema/binding và regenerate; nếu muốn dùng type không có root, sử dụng ObjectFactory/JAXBElement đúng cách.
+Manually adding annotations to generated classes may make local tests pass, but causes drift from the XSD and will be overwritten on the next code generation run. If the global element truly belongs in the XSD, fix the schema/binding and regenerate; if using a rootless type is intended, use `ObjectFactory`/`JAXBElement` properly.
 
-## 5. JAXBContext thiếu class hoặc package
+## 5. JAXBContext Missing Classes or Packages
 
-### 5.1. JAXBContext là tập model được biết
+### 5.1. JAXBContext Is the Set of Known Models
 
-JAXBContext không tự quét mọi class trong classpath. Nó được tạo từ:
+`JAXBContext` does not automatically scan every class on the classpath. It is created from:
 
-- Danh sách class cụ thể.
-- Package context path với ObjectFactory hoặc jaxb.index phù hợp.
-- Cơ chế discovery được provider hỗ trợ.
+- An explicit list of classes.
+- A package context path with `ObjectFactory` or `jaxb.index`.
+- A discovery mechanism supported by the provider.
 
-Nếu response type hoặc type được tham chiếu không nằm trong context, JAXB có thể báo class/type không biết.
+If the response type or a referenced type is not in the context, JAXB can report an unknown class/type.
 
-### 5.2. Tạo context từ class cụ thể
+### 5.2. Creating Context from Specific Classes
 
 ```java
 JAXBContext context = JAXBContext.newInstance(
@@ -298,9 +298,9 @@ JAXBContext context = JAXBContext.newInstance(
 );
 ```
 
-Ưu điểm: thấy rõ class nào được register. Nhược điểm: dễ quên type mới khi schema thêm element/reference. ObjectFactory có thể giúp đăng ký các global element/type trong package.
+Advantage: it is explicit which classes are registered. Disadvantage: it is easy to forget new types when the schema adds elements/references. `ObjectFactory` helps register global elements/types in a package.
 
-### 5.3. Tạo context theo package
+### 5.3. Creating Context by Package
 
 ```java
 JAXBContext context = JAXBContext.newInstance(
@@ -308,11 +308,11 @@ JAXBContext context = JAXBContext.newInstance(
 );
 ```
 
-Context path phải trỏ tới package có JAXB metadata discovery phù hợp. Với generated JAXB packages, ObjectFactory thường được XJC tạo ra; jaxb.index có thể được dùng trong một số cách cấu hình. Kiểm tra generated package thực tế thay vì giả định package name theo folder source.
+The context path must point to a package with proper JAXB metadata discovery. For generated JAXB packages, `ObjectFactory` is normally generated by XJC; `jaxb.index` can be used in certain setups. Inspect the actual generated package rather than assuming the package name from a source folder.
 
 ### 5.4. Spring Jaxb2Marshaller
 
-Spring Jaxb2Marshaller có thể cấu hình context bằng packages hoặc classes. Ví dụ theo package:
+Spring `Jaxb2Marshaller` can configure its context using packages or classes. Example by package:
 
 ```java
 import org.springframework.oxm.jaxb.Jaxb2Marshaller;
@@ -322,7 +322,7 @@ marshaller.setContextPath("com.example.orders.v1");
 marshaller.afterPropertiesSet();
 ```
 
-Hoặc dùng class list:
+Or using a class list:
 
 ```java
 Jaxb2Marshaller marshaller = new Jaxb2Marshaller();
@@ -334,11 +334,11 @@ marshaller.setClassesToBeBound(
 marshaller.afterPropertiesSet();
 ```
 
-Ví dụ cho thấy hai cách xác định model. Thông thường chọn một chiến lược nhất quán; không copy cả contextPath, packagesToScan và classesToBeBound vào mọi marshaller. ObjectFactory trong classesToBeBound hữu ích khi element declarations được đặt trong factory.
+The examples show two ways to specify models. Typically choose one consistent strategy; avoid copying `contextPath`, `packagesToScan`, and `classesToBeBound` into every marshaller. Including `ObjectFactory` in `classesToBeBound` is helpful when element declarations live in the factory.
 
-### 5.5. Nhiều JAXBContext cho nhiều contract version
+### 5.5. Multiple JAXBContexts for Multiple Contract Versions
 
-Nếu service hỗ trợ orders.v1 và orders.v2, không nên trộn generated packages một cách vô thức. Có thể dùng context riêng:
+If a service supports `orders.v1` and `orders.v2`, do not carelessly mix generated packages. Use separate contexts:
 
 ```java
 Jaxb2Marshaller v1 = new Jaxb2Marshaller();
@@ -348,22 +348,22 @@ Jaxb2Marshaller v2 = new Jaxb2Marshaller();
 v2.setContextPath("com.example.orders.v2");
 ```
 
-Route operation/endpoint tới đúng marshaller theo contract version. QName giống local name nhưng namespace khác phải được xử lý như contract khác nhau.
+Route operations/endpoints to the right marshaller by contract version. QNames with the same local name but different namespaces must be treated as distinct contracts.
 
-### 5.6. Class loader và duplicate generated classes
+### 5.6. ClassLoaders and Duplicate Generated Classes
 
-Trong Spring Boot app, plugin container, application server hoặc test runtime, class có thể được load từ classloader khác. Các tình huống:
+In Spring Boot apps, plugin containers, application servers, or test runtimes, classes may be loaded from different classloaders. Situations include:
 
-- Hai module cùng chứa generated class trùng FQCN nhưng version khác.
-- Dependency cũ kéo XSD-generated artifact cũ.
-- JAXBContext được tạo trước khi classloader/plugin module sẵn sàng.
-- Package scan không tìm thấy class vì package được relocate/shade.
+- Two modules contain generated classes with the same FQCN but different versions.
+- An older dependency pulls in an outdated XSD-generated artifact.
+- `JAXBContext` is created before a classloader/plugin module is ready.
+- Package scanning misses classes because packages were relocated/shaded.
 
-Khi nghi ngờ, log class name và code source location (không log dữ liệu nhạy cảm), kiểm tra dependency tree/build artifact và classloader identity.
+When in doubt, log the class name and code source location (never sensitive data), and inspect the dependency tree/build artifacts and classloader identity.
 
-## 6. XSD element qualification và generated namespace
+## 6. XSD Element Qualification and Generated Namespaces
 
-### 6.1. elementFormDefault quyết định namespace của local elements
+### 6.1. `elementFormDefault` Determines Local Element Namespaces
 
 XSD:
 
@@ -382,11 +382,11 @@ XSD:
 </xs:schema>
 ```
 
-Với elementFormDefault qualified, local element orderId cũng thuộc target namespace. Nếu schema dùng unqualified, local elements có thể thuộc namespace rỗng, dù global root thuộc targetNamespace. Đọc XSD trước khi thêm/bỏ namespace trên child.
+With `elementFormDefault="qualified"`, the local element `orderId` also belongs to the target namespace. If the schema uses `unqualified`, local elements belong to the empty namespace even though the global root belongs to `targetNamespace`. Read the XSD before adding/removing namespaces on child elements.
 
-### 6.2. @XmlSchema ở package-info.java
+### 6.2. `@XmlSchema` in `package-info.java`
 
-XJC thường tạo package-level annotation:
+XJC usually generates a package-level annotation:
 
 ```java
 @jakarta.xml.bind.annotation.XmlSchema(
@@ -397,62 +397,62 @@ XJC thường tạo package-level annotation:
 package com.example.orders.v1;
 ```
 
-Annotation này định nghĩa namespace mặc định cho mapping trong package. XML source namespace v2 không tự động được coi là cùng model v1.
+This annotation defines the default namespace for mappings in the package. XML from a v2 namespace will not automatically be treated as the v1 model.
 
-### 6.3. Namespace của type khác namespace của element
+### 6.3. A Type's Namespace Differs from an Element's Namespace
 
-XSD có thể import type từ namespace khác. Không suy namespace của child chỉ từ namespace parent; hãy kiểm tra XSD import/include và QName của từng element/type.
+An XSD can import types from another namespace. Do not infer a child's namespace solely from its parent's namespace; inspect XSD `import`/`include` directives and each element/type's QName.
 
-### 6.4. Schema catalog và import/include
+### 6.4. Schema Catalogs and `import`/`include`
 
-Generated class hoặc runtime validation có thể lệch nếu XSD import/include resolve sang file cũ, local schema khác remote schema hoặc XML catalog map namespace sai. Pin schema artifact/checksum, dùng catalog/resource resolver rõ ràng và test schema đã đóng gói trong application artifact.
+Generated classes or runtime validation can drift if XSD `import`/`include` resolves to an older file, local schemas differ from remote schemas, or an XML catalog maps namespaces incorrectly. Pin schema artifacts/checksums, use explicit catalog/resource resolvers, and test schemas packaged inside the application artifact.
 
-## 7. Generated JAXB model bị lệch contract
+## 7. Generated JAXB Models Drifting from Contract
 
-### 7.1. Nguyên nhân phổ biến
+### 7.1. Common Causes
 
-1. Code chưa regenerate sau khi XSD đổi.
-2. Generated sources được commit nhưng build không cập nhật.
-3. Dependency chứa generated artifact cũ đang thắng classpath.
-4. Hai WSDL cùng local operation nhưng targetNamespace khác nhau.
-5. XJC episode/binding file hoặc catalog trỏ sai schema.
-6. Runtime classloader nạp class từ JAR khác dự kiến.
+1. Code was not regenerated after the XSD changed.
+2. Generated sources were committed, yet the build did not update them.
+3. A dependency containing an older generated artifact wins on the classpath.
+4. Two WSDLs share local operation names while having different `targetNamespace` values.
+5. An XJC episode/binding file or catalog points to the wrong schema.
+6. The runtime classloader loads classes from an unexpected JAR.
 
-### 7.2. Checklist so sánh contract và generated model
+### 7.2. Checklist Comparing Contract and Generated Model
 
-| Thành phần | Cần xác minh |
+| Component | What to Verify |
 | --- | --- |
-| WSDL service/port/binding | Endpoint, SOAP version, operation và imported schema |
-| XSD global element | QName root request/response |
-| XSD complexType/simpleType | Field names, QName, occurrence và facets |
-| package-info.java | Namespace và elementFormDefault |
-| ObjectFactory.java | QName constants và @XmlElementDecl |
-| Generated classes | Annotation, field type, @XmlRootElement có hay không |
-| JAXB plugin/toolchain | XJC/JAXB version và binding files |
-| Runtime dependencies | JAXB API/runtime version đồng bộ |
-| Resource resolution | XSD/WSDL thực tế nạp tại runtime |
+| WSDL service/port/binding | Endpoint, SOAP version, operations, and imported schemas |
+| XSD global element | Request/response root QNames |
+| XSD complexType/simpleType | Field names, QNames, occurrences, and facets |
+| package-info.java | Namespace and `elementFormDefault` |
+| ObjectFactory.java | QName constants and `@XmlElementDecl` |
+| Generated classes | Annotations, field types, presence of `@XmlRootElement` |
+| JAXB plugin/toolchain | XJC/JAXB version and binding files |
+| Runtime dependencies | Aligned JAXB API/runtime versions |
+| Resource resolution | Actual XSD/WSDL loaded at runtime |
 
-### 7.3. Regenerate có kiểm soát
+### 7.3. Controlled Regeneration
 
-1. Chốt WSDL/XSD version và checksum.
-2. Review diff schema trước khi code generation.
-3. Chạy XJC/codegen bằng toolchain đã pin.
-4. Review package-info.java, ObjectFactory.java, annotations và package changes.
-5. Compile consumer/producer dùng model mới.
-6. Chạy contract fixtures cho version cũ và mới.
-7. Loại dependency generated cũ chỉ sau khi xác nhận callers đã chuyển.
+1. Lock WSDL/XSD versions and checksums.
+2. Review schema diffs before code generation.
+3. Run XJC/codegen with a pinned toolchain.
+4. Review `package-info.java`, `ObjectFactory.java`, annotations, and package changes.
+5. Compile consumers/producers using the updated model.
+6. Run contract fixtures for both old and new versions.
+7. Remove old generated dependencies only after confirming callers have migrated.
 
-Không sửa trực tiếp generated code nếu có thể sửa XSD hoặc external binding customization. Đặt custom behavior ở adapter/extension point và có regenerate test.
+Do not edit generated code directly if you can fix the XSD or external binding customization. Place custom behavior in adapters/extension points and maintain regeneration tests.
 
-### 7.4. Không trộn javax và jakarta JAXB
+### 7.4. Never Mix `javax` and `jakarta` JAXB
 
-JAXB 2.x thường sử dụng javax.xml.bind; Jakarta XML Binding 3.x/4.x sử dụng jakarta.xml.bind. Nếu generated classes dùng API khác với runtime, có thể gặp ClassNotFoundException, NoSuchMethodError, annotation không được nhận diện hoặc context creation failure. Giữ API/runtime/codegen cùng thế hệ; migrate đồng bộ và regenerate model.
+JAXB 2.x uses `javax.xml.bind`; Jakarta XML Binding 3.x/4.x uses `jakarta.xml.bind`. If generated classes use a different API from the runtime, you may encounter `ClassNotFoundException`, `NoSuchMethodError`, ignored annotations, or context creation failures. Keep API/runtime/codegen on the same generation; migrate synchronously and regenerate models.
 
-## 8. Chẩn đoán trong Spring-WS client/server
+## 8. Diagnostics in Spring-WS Client/Server
 
-### 8.1. Phân biệt payload mapping và schema validation
+### 8.1. Distinguish Payload Mapping from Schema Validation
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ```text
 HTTP request/response
@@ -476,9 +476,9 @@ JAXB marshaller/unmarshaller
 Endpoint method / client application
 ```
 
-Thứ tự và các layer chính xác phụ thuộc client/server configuration. Schema validator có thể reject payload trước JAXB. Nếu chỉ xem exception cuối, có thể nhầm XSD validation failure thành JAXB mapping error.
+The exact order and layers depend on client/server configuration. A schema validator can reject a payload before JAXB runs. If you only look at the final exception, you might mistake an XSD validation failure for a JAXB mapping error.
 
-### 8.2. Kiểm tra Jaxb2Marshaller context ở client
+### 8.2. Checking `Jaxb2Marshaller` Context on the Client
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -510,9 +510,9 @@ public class OrdersSoapClientConfiguration {
 }
 ```
 
-Context path phải trỏ đến package generated đúng version. Nếu context thiếu root element declaration, kiểm tra package có ObjectFactory/jaxb.index phù hợp hoặc cấu hình classesToBeBound có factory.
+The context path must point to the generated package for the right version. If the context lacks root element declarations, verify the package contains `ObjectFactory`/`jaxb.index` or configure `classesToBeBound` with the factory.
 
-### 8.3. Server endpoint parameter type phải khớp generated model
+### 8.3. Server Endpoint Parameter Types Must Match the Generated Model
 
 ```java
 @Endpoint
@@ -530,25 +530,25 @@ public class OrdersEndpoint {
 }
 ```
 
-@PayloadRoot định tuyến theo QName của payload root. Nó không sửa namespace cho JAXB và không thay schema validation. Nếu payload root thuộc v2 nhưng endpoint mapping khai v1, endpoint có thể không được chọn hoặc dispatch khác dự kiến.
+`@PayloadRoot` routes based on the payload root QName. It does not fix namespaces for JAXB and does not replace schema validation. If a payload root belongs to v2 while the endpoint mapping declares v1, the endpoint may not be selected or may dispatch unexpectedly.
 
-### 8.4. Kiểm tra operation và marshaller cùng version
+### 8.4. Verify Operation and Marshaller Share the Same Version
 
-Một lỗi thường gặp là endpoint mapping chọn operation v1 nhưng marshaller sử dụng JAXB package v2 (hoặc ngược lại). Xác minh bộ ba:
+A common mistake is endpoint mapping selecting a v1 operation while the marshaller uses a v2 JAXB package (or vice versa). Verify the triad:
 
 - Request/response QName.
 - Endpoint mapping/WSDL operation.
 - JAXBContext/package version.
 
-Ba thứ này phải thuộc cùng contract boundary, hoặc có adapter conversion rõ ràng giữa versions.
+All three must belong to the same contract boundary, or have explicit adapter conversions between versions.
 
-### 8.5. Không tắt schema validation để chữa lỗi JAXB
+### 8.5. Do Not Disable Schema Validation to Fix JAXB Errors
 
-Nếu payload fail XSD, tắt validator có thể khiến malformed/contract-incompatible XML đi sâu hơn vào application. Nếu validator đã pass nhưng JAXB vẫn fail, kiểm tra model binding/root context. Tách đúng tầng lỗi trước khi thay configuration.
+If a payload fails XSD validation, disabling the validator can let malformed/contract-incompatible XML penetrate deeper into the application. If the validator passes yet JAXB still fails, inspect model binding/root context. Isolate the failing layer before changing configuration.
 
-### 8.6. Log có kiểm soát
+### 8.6. Controlled Logging
 
-Trong môi trường chẩn đoán, có thể log:
+In a diagnostic environment, you can log:
 
 ```text
 operation=GetOrder
@@ -561,11 +561,11 @@ correlationId=req-100
 failureLayer=JAXB_UNMARSHAL
 ```
 
-Không log toàn bộ SOAP Body nếu có dữ liệu cá nhân, tài khoản, token, chứng thư hoặc binary. Dùng fixture đã mask trong môi trường test có kiểm soát.
+Do not log the full SOAP Body if it contains personal data, account details, tokens, certificates, or binary data. Use masked fixtures in controlled test environments.
 
-## 9. Viết test tái hiện lỗi JAXB
+## 9. Writing Tests to Reproduce JAXB Errors
 
-### 9.1. Test root QName đúng
+### 9.1. Test Correct Root QName
 
 ```java
 @Test
@@ -589,9 +589,9 @@ void unmarshalsResponseWithExpectedNamespace() throws Exception {
 }
 ```
 
-Ví dụ giả định class có @XmlRootElement với đúng namespace. Nếu generated type chỉ được khai báo bằng ObjectFactory, dùng typed unmarshal hoặc JAXBElement thay vì ép kiểu Object trực tiếp.
+This example assumes the class carries `@XmlRootElement` with the right namespace. If the generated type is only declared via `ObjectFactory`, use typed unmarshal or `JAXBElement` rather than casting `Object` directly.
 
-### 9.2. Test namespace sai phải fail
+### 9.2. Test That Wrong Namespace Must Fail
 
 ```java
 @Test
@@ -614,9 +614,9 @@ void rejectsResponseFromDifferentContractNamespace() {
 }
 ```
 
-Test này giả định JAXB model là strict root mapping v1. Nếu context có wildcard/lax mapping hoặc event handler permissive, kiểm tra expected behavior của model cụ thể.
+This test assumes the JAXB model uses strict v1 root mapping. If the context has wildcard/lax mapping or a permissive event handler, verify the expected behavior of your specific model.
 
-### 9.3. Test root element declaration bằng JAXBElement
+### 9.3. Test Root Element Declaration via `JAXBElement`
 
 ```java
 @Test
@@ -640,13 +640,13 @@ void unmarshalsGlobalElementThroughObjectFactoryContext()
 }
 ```
 
-Fixture xml phải chứa đúng root QName đã được ObjectFactory khai báo. Test đồng thời bảo đảm context biết factory/global element và trả đúng QName thực tế.
+The XML fixture must contain the exact root QName declared by `ObjectFactory`. The test verifies both that the context knows the factory/global element and returns the actual root QName.
 
-### 9.4. Test Spring Jaxb2Marshaller khởi tạo đúng context
+### 9.4. Test Spring `Jaxb2Marshaller` Context Initialization
 
-Khởi tạo marshaller trong test và gọi afterPropertiesSet. Điều này giúp phát hiện lỗi context path, package hoặc JAXB provider trước integration suite. Sau đó marshal/unmarshal fixture contract đã pin.
+Initialize the marshaller in a test and invoke `afterPropertiesSet`. This catches context path, package, or JAXB provider issues before the integration suite runs. Then marshal/unmarshal pinned contract fixtures.
 
-### 9.5. Contract fixture regression
+### 9.5. Contract Fixture Regression
 
 ```text
 src/test/resources/contracts/orders/
@@ -658,209 +658,209 @@ src/test/resources/contracts/orders/
     orders.xsd
 ```
 
-Đính kèm version/checksum/nguồn fixture trong test metadata. Không tự tải WSDL/XSD mới nhất từ provider mỗi lần build vì generated model có thể lệch mà không ai review.
+Include fixture version/checksum/source in test metadata. Do not automatically download the latest WSDL/XSD from the provider on every build, as generated models could drift without review.
 
-### 9.6. Test phân biệt validator với unmarshaller
+### 9.6. Tests Separating Validator from Unmarshaller
 
-Viết test riêng cho:
+Write separate tests for:
 
 1. XML well-formedness/parser.
-2. XSD validation với schema version đã pin.
-3. JAXB root/context unmarshalling không bật validator.
-4. Spring-WS end-to-end với cấu hình production-like.
+2. XSD validation against the pinned schema version.
+3. JAXB root/context unmarshalling without the validator enabled.
+4. Spring-WS end-to-end with production-like configuration.
 
-Khi test nào fail đầu tiên, đã biết tầng chịu trách nhiệm. Tránh gom tất cả vào một integration test duy nhất rồi chỉ nhận một exception wrapper sâu.
+Whichever test fails first identifies the responsible layer. Avoid bundling everything into a single integration test that yields only a deeply wrapped exception.
 
-## 10. Bảng chẩn đoán nhanh
+## 10. Quick Diagnostic Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động xác minh |
+| Symptom | Likely Cause | Verification Action |
 | --- | --- | --- |
-| URI nhận được là v2, expected là v1 | Provider/client contract version lệch | Kiểm tra WSDL/XSD endpoint và release provider |
-| URI nhận được rỗng | XML element không namespace hoặc default namespace thiếu | Đọc xmlns trên root/child, đối chiếu elementFormDefault |
-| Prefix khác nhưng URI giống | Prefix alias khác nhau | Không sửa; so QName |
-| Root là đúng QName nhưng Expected elements none | Root declaration không được register hoặc context sai | Kiểm tra @XmlRootElement, ObjectFactory, jaxb.index và context path |
-| Class tồn tại nhưng không known to context | Class không được đưa vào JAXBContext | Kiểm tra newInstance classes/package và classloader |
-| Marshal báo unable to marshal type as element | Object không có root mapping | Dùng ObjectFactory/JAXBElement hoặc model có global root |
-| Child element unexpected | Local element qualification/order/cardinality lệch | Đọc XSD sequence, choice, minOccurs và elementFormDefault |
-| Root pass nhưng field null | Field annotation/namespace/access strategy mismatch | Kiểm tra @XmlElement, @XmlAccessorType, propOrder và child QName |
-| Một operation fail, operation khác pass | Dùng sai package/context version cho một operation | Kiểm tra operation mapping và marshaller tương ứng |
-| Test pass, production fail | Runtime schema/classpath khác test | Inspect packaged resources, dependency/classloader, config profile |
-| Sau regenerate lỗi xuất hiện | Generated model đã đổi namespace/root API | Review package-info, ObjectFactory, generated diff |
-| Context startup failure sau upgrade | javax/jakarta API hoặc runtime không cùng thế hệ | Dependency convergence, generated annotation package |
-| Schema validation báo cvc-* trước JAXB | Payload vi phạm XSD | Chạy riêng validator, đọc line/column và schema version |
-| SAXParseException | XML malformed/encoding/parser issue | Raw fixture đã mask, encoding declaration, parser cause |
-| Wrong operation được chọn | @PayloadRoot QName không khớp payload root | Kiểm tra namespace + localPart và endpoint mapping |
-| SOAP Body đúng nhưng response JAXB fail | Client unmarshaller khác contract/version | Kiểm tra response root QName và client context |
-| Class từ JAR cũ được load | Dependency conflict/shading/application classloader | Code source location, dependency tree, classloader |
-| Một child có namespace, child khác không | elementFormDefault hoặc local form khác | XSD declaration và package-level XmlSchema |
-| Attribute không match namespace | Unprefixed attribute không thừa hưởng default namespace | attributeFormDefault, ref/name và QName |
-| Không resolve XSD import/include | Catalog/resource path hoặc schema version sai | Resource URL, checksum, resolver mappings |
+| Received URI is v2, expected v1 | Provider/client contract version mismatch | Check endpoint WSDL/XSD and provider release |
+| Received URI is empty | XML element lacks namespace or missing default namespace | Inspect `xmlns` on root/child, check `elementFormDefault` |
+| Different prefix, same URI | Different prefix alias | Do not change; compare QName |
+| Root QName correct but Expected elements none | Root declaration unregistered or wrong context | Check `@XmlRootElement`, `ObjectFactory`, `jaxb.index`, and context path |
+| Class exists yet not known to context | Class omitted from `JAXBContext` | Check `newInstance` classes/packages and classloader |
+| Marshal fails with unable to marshal type as element | Object lacks root mapping | Use `ObjectFactory`/`JAXBElement` or model with global root |
+| Child element unexpected | Local element qualification/order/cardinality mismatch | Check XSD sequence, choice, `minOccurs`, and `elementFormDefault` |
+| Root passes yet fields are null | Field annotation/namespace/access strategy mismatch | Check `@XmlElement`, `@XmlAccessorType`, `propOrder`, and child QName |
+| One operation fails, another passes | Wrong package/context version for one operation | Check operation mapping and corresponding marshaller |
+| Tests pass, production fails | Runtime schema/classpath differs from tests | Inspect packaged resources, dependencies/classloaders, config profiles |
+| Errors appear after regeneration | Generated model changed namespace/root API | Review `package-info`, `ObjectFactory`, generated diff |
+| Context startup failure after upgrade | `javax`/`jakarta` API or runtime generation mismatch | Check dependency convergence, generated annotation packages |
+| Schema validation reports `cvc-*` before JAXB | Payload violates XSD | Run validator standalone, check line/column and schema version |
+| `SAXParseException` | Malformed XML/encoding/parser issue | Masked raw fixture, encoding declaration, parser cause |
+| Wrong operation selected | `@PayloadRoot` QName does not match payload root | Check namespace + `localPart` and endpoint mapping |
+| SOAP Body right yet response JAXB fails | Client unmarshaller uses different contract/version | Check response root QName and client context |
+| Class loaded from old JAR | Dependency conflict/shading/application classloader | Check class code source location, dependency tree, classloader |
+| One child has namespace, another does not | Different `elementFormDefault` or local form | Check XSD declarations and package-level `XmlSchema` |
+| Attribute fails namespace match | Unprefixed attribute does not inherit default namespace | Check `attributeFormDefault`, `ref`/`name`, and QName |
+| Cannot resolve XSD `import`/`include` | Wrong catalog/resource path or schema version | Check resource URLs, checksums, resolver mappings |
 
-### 10.1. Trình tự điều tra theo tầng
+### 10.1. Layer-by-Layer Investigation Order
 
 ```text
-1. SOAP Envelope parse thành công không?
-   -> kiểm tra SOAP version, XML parser và transport.
+1. Did the SOAP Envelope parse successfully?
+   -> check SOAP version, XML parser, and transport.
 
-2. Endpoint mapping nhận đúng operation?
-   -> kiểm tra payload root QName.
+2. Did endpoint mapping select the right operation?
+   -> check payload root QName.
 
-3. Schema validator có chạy và pass?
-   -> kiểm tra schema URL/version và cvc error.
+3. Did the schema validator run and pass?
+   -> check schema URL/version and cvc errors.
 
-4. XML root QName thực tế là gì?
-   -> log namespace URI + local name đã lọc.
+4. What is the actual XML root QName?
+   -> log filtered namespace URI + local name.
 
-5. JAXBContext có type và global element declaration?
-   -> kiểm tra classes, context path, ObjectFactory.
+5. Does JAXBContext know the type and global element declaration?
+   -> check classes, context path, ObjectFactory.
 
-6. Generated mapping có cùng namespace với schema?
-   -> kiểm tra package-info, annotations, XJC output.
+6. Do generated mappings share the schema's namespace?
+   -> check package-info, annotations, XJC output.
 
-7. Runtime đang load model/schema từ đâu?
-   -> kiểm tra class code source và packaged resources.
+7. Where is runtime loading models/schemas from?
+   -> check class code sources and packaged resources.
 
-8. Business layer nhận object đúng và đủ?
-   -> kiểm tra field mapping; không sửa XML ngoài hợp đồng.
+8. Did the business layer receive the right complete object?
+   -> check field mappings; never alter XML outside the contract.
 ```
 
-## 11. Quy tắc sửa lỗi an toàn
+## 11. Safe Fixing Rules
 
-### 11.1. Sửa source of truth
+### 11.1. Fix the Source of Truth
 
-Nếu XML provider thực sự đã đổi contract, cập nhật XSD/WSDL artifact và regenerate model. Nếu XML chỉ sai so với contract đã thỏa thuận, yêu cầu provider sửa payload hoặc route tới đúng version endpoint.
+If the XML provider genuinely changed the contract, update the XSD/WSDL artifacts and regenerate the model. If the XML simply violates the agreed contract, ask the provider to fix the payload or route to the right versioned endpoint.
 
-### 11.2. Không xóa namespace để “cho JAXB nhận”
+### 11.2. Do Not Strip Namespaces "So JAXB Accepts It"
 
-Xóa default namespace/prefix có thể làm QName thành namespace rỗng, tạo payload khác contract. Không dùng XSLT rewrite namespace trong production nếu không có một adapter contract-versioned và test rõ ràng.
+Stripping default namespaces/prefixes turns QNames into the empty namespace, creating payloads outside the contract. Do not use XSLT to rewrite namespaces in production unless there is a clearly contract-versioned adapter with thorough tests.
 
-### 11.3. Không bật lax/skip validation như bản sửa mặc định
+### 11.3. Do Not Enable Lax/Skip Validation as a Default Fix
 
-Wildcard/lax processing có thể hữu ích cho extensibility khi được thiết kế trong XSD/JAXB model. Nó không phải biện pháp chữa lỗi cho namespace sai, schema version cũ hoặc context thiếu. Tách unknown extension khỏi required business payload.
+Wildcard/lax processing can help extensibility when explicitly designed into the XSD/JAXB model. It is not a remedy for wrong namespaces, outdated schema versions, or missing context. Separate unknown extensions from required business payloads.
 
-### 11.4. Không chỉnh generated classes bằng tay
+### 11.4. Do Not Manually Edit Generated Classes
 
-Thay namespace constant, thêm @XmlRootElement hoặc chỉnh @XmlElement trong source generated có thể bị ghi đè khi codegen. Sửa XSD/binding customization hoặc viết adapter/mapping ngoài generated package.
+Changing namespace constants, adding `@XmlRootElement`, or editing `@XmlElement` inside generated sources will be overwritten during codegen. Update XSD/binding customizations or write adapters/mappings outside the generated package.
 
-### 11.5. Tách contract versions
+### 11.5. Separate Contract Versions
 
-Nếu v1 và v2 cùng tồn tại, dùng packages/context riêng hoặc adapter conversion ở boundary. Không chọn marshaller dựa trên local element name vì tên giống nhau không chứng minh contract giống nhau.
+If v1 and v2 coexist, use separate packages/contexts or boundary adapter conversions. Never select a marshaller based solely on local element names, as identical names do not prove identical contracts.
 
-### 11.6. Tránh catch-all và trả object rỗng
+### 11.6. Avoid Catch-All Handlers Returning Empty Objects
 
-Không catch JAXBException rồi trả DTO mặc định/null để “không làm hỏng flow”. Điều đó có thể biến contract failure thành dữ liệu nghiệp vụ sai. Phân loại lỗi, tạo Fault/application error phù hợp và chặn side effects.
+Never catch `JAXBException` and return a default/null DTO "to keep the flow going." That can turn contract failures into corrupted business data. Classify the error, produce an appropriate Fault/application error, and block side effects.
 
-## 12. Bài thực hành có đáp án
+## 12. Practice Exercises with Answers
 
-### Bài 1. Prefix khác, namespace giống
+### Exercise 1. Different Prefix, Same Namespace
 
-Provider gửi prefix ns2 thay cho ord, nhưng URI vẫn là urn:example:orders:v1.
+The provider sends prefix `ns2` instead of `ord`, while the URI remains `urn:example:orders:v1`.
 
-**Đáp án:** QName giống nhau. JAXB không nên fail chỉ vì prefix thay đổi.
+**Answer:** The QName is identical. JAXB should not fail merely because the prefix changed.
 
-### Bài 2. Local name giống, namespace khác
+### Exercise 2. Same Local Name, Different Namespace
 
-Provider trả GetOrderResponse ở namespace v2, client context là v1.
+The provider returns `GetOrderResponse` in namespace v2, while the client context is v1.
 
-**Đáp án:** Đây là QName khác và có thể là contract version mismatch. Xác minh WSDL/XSD/endpoint version rồi chọn nâng consumer hoặc adapter/version riêng.
+**Answer:** These are different QNames and likely a contract version mismatch. Verify WSDL/XSD/endpoint version, then choose to upgrade the consumer or introduce a versioned adapter.
 
-### Bài 3. Expected elements are none
+### Exercise 3. Expected Elements Are None
 
-Generated class GetOrderResponse tồn tại nhưng không có @XmlRootElement.
+The generated class `GetOrderResponse` exists but has no `@XmlRootElement`.
 
-**Đáp án:** Kiểm tra ObjectFactory/@XmlElementDecl; unmarshal typed hoặc dùng JAXBElement thay vì giả định class tự là global root.
+**Answer:** Check `ObjectFactory`/`@XmlElementDecl`; use typed unmarshalling or `JAXBElement` rather than assuming the class itself is a global root.
 
-### Bài 4. Class không known to this context
+### Exercise 4. Class Not Known to This Context
 
-Type OrderLine được generated nhưng context chỉ chứa GetOrderResponse.
+Type `OrderLine` was generated, yet the context only includes `GetOrderResponse`.
 
-**Đáp án:** Register type qua class list hoặc package context path phù hợp; kiểm tra ObjectFactory và model dependencies.
+**Answer:** Register the type via the class list or appropriate package context path; inspect `ObjectFactory` and model dependencies.
 
-### Bài 5. Root pass, child unexpected
+### Exercise 5. Root Passes, Child Unexpected
 
-Root QName đúng nhưng orderId child không namespace trong khi XSD local elements qualified.
+The root QName is correct, yet the `orderId` child has no namespace while XSD local elements are qualified.
 
-**Đáp án:** Kiểm tra elementFormDefault và XML default namespace/prefix ở child. Sửa theo XSD chứ không chỉ đổi root.
+**Answer:** Check `elementFormDefault` and the XML default namespace/prefix on children. Fix according to the XSD rather than changing only the root.
 
-### Bài 6. Default namespace thiếu
+### Exercise 6. Missing Default Namespace
 
-Response bỏ xmlns trên root và child nhưng document vẫn well-formed.
+The response omits `xmlns` on root and child while remaining well-formed.
 
-**Đáp án:** QName thành namespace rỗng. XML well-formed không đồng nghĩa XSD/JAXB compatible.
+**Answer:** The QName moves to the empty namespace. Well-formed XML does not imply XSD/JAXB compatibility.
 
-### Bài 7. Attribute id không có namespace
+### Exercise 7. `id` Attribute Has No Namespace
 
-Element có namespace nhưng attribute id không prefix.
+The element has a namespace, yet the `id` attribute is unprefixed.
 
-**Đáp án:** Đây là hành vi XML Namespaces bình thường; unprefixed attribute không thừa hưởng default namespace. Kiểm tra attributeFormDefault/ref.
+**Answer:** This is normal XML Namespaces behavior; unprefixed attributes do not inherit the default namespace. Check `attributeFormDefault`/`ref`.
 
-### Bài 8. @PayloadRoot đúng nhưng JAXB fail
+### Exercise 8. `@PayloadRoot` Matches Yet JAXB Fails
 
-Endpoint được route đúng theo payload root nhưng unmarshaller báo unexpected element.
+The endpoint routes properly by payload root, yet the unmarshaller reports an unexpected element.
 
-**Đáp án:** @PayloadRoot chỉ chọn endpoint; JAXB mapping/context là bước khác. Kiểm tra generated model/context và child/root annotations.
+**Answer:** `@PayloadRoot` only selects the endpoint; JAXB mapping/context is a separate step. Check the generated model/context and child/root annotations.
 
-### Bài 9. XSD validation fail trước JAXB
+### Exercise 9. XSD Validation Fails Before JAXB
 
-Log có cvc-complex-type.2.4.a.
+The log shows `cvc-complex-type.2.4.a`.
 
-**Đáp án:** Đây là schema validation failure; dùng schema version đúng, đọc expected child/order/occurrence. Không gọi đây là JAXB root mapping failure.
+**Answer:** This is a schema validation failure; verify the schema version and check expected child/order/occurrence. Do not misclassify this as a JAXB root mapping failure.
 
-### Bài 10. Validator pass nhưng JAXB fail
+### Exercise 10. Validator Passes Yet JAXB Fails
 
-Payload pass XSD nhưng context không nhận root.
+The payload passes XSD validation, yet the context does not recognize the root.
 
-**Đáp án:** Validator và JAXB context là hai cơ chế khác nhau. Kiểm tra @XmlRootElement, ObjectFactory, context path/classes.
+**Answer:** The validator and JAXB context are separate mechanisms. Check `@XmlRootElement`, `ObjectFactory`, and context path/classes.
 
-### Bài 11. Chỉ một endpoint bị lỗi sau codegen
+### Exercise 11. Only One Endpoint Fails After Codegen
 
-Các operation dùng hai package v1/v2 nhưng cùng local name.
+Operations use two packages v1/v2 with identical local names.
 
-**Đáp án:** Kiểm tra endpoint mapping, QName và marshaller selection; giữ context riêng cho từng contract version.
+**Answer:** Inspect endpoint mappings, QNames, and marshaller selection; keep separate contexts for each contract version.
 
-### Bài 12. Source XSD đúng nhưng runtime dùng namespace cũ
+### Exercise 12. Source XSD Is Right Yet Runtime Uses Old Namespace
 
-**Đáp án:** Có thể generated artifact/dependency/resource cũ đang được load. Xác minh class code source, schema resource URL/checksum và dependency tree.
+**Answer:** An old generated artifact/dependency/resource may be loaded. Verify class code source, schema resource URL/checksum, and the dependency tree.
 
-### Bài 13. ObjectFactory thiếu trong context
+### Exercise 13. `ObjectFactory` Missing from Context
 
-Type class được add nhưng global element declaration không biết.
+The type class was added, yet the global element declaration is unknown.
 
-**Đáp án:** Thêm ObjectFactory hoặc dùng package context path phù hợp. Với typed unmarshal, kiểm tra QName root.
+**Answer:** Add `ObjectFactory` or use the appropriate package context path. With typed unmarshalling, verify the root QName.
 
-### Bài 14. Nên thêm @XmlRootElement vào generated class?
+### Exercise 14. Should `@XmlRootElement` Be Added to Generated Classes?
 
-**Đáp án:** Không chỉnh generated code bằng tay như bản sửa mặc định. Sửa XSD/binding và regenerate hoặc sử dụng JAXBElement theo global declaration.
+**Answer:** Never edit generated code manually as a default fix. Fix the XSD/binding and regenerate, or use `JAXBElement` per the global declaration.
 
-### Bài 15. Vì sao không đổi prefix trong XML để sửa lỗi?
+### Exercise 15. Why Not Change the XML Prefix to Fix the Error?
 
-**Đáp án:** Prefix không phải danh tính QName. Chỉ đổi prefix mà giữ URI không thay contract; đổi URI mới làm QName khác.
+**Answer:** Prefix is not QName identity. Changing only the prefix while keeping the URI does not change the contract; changing the URI changes the QName.
 
-### Bài 16. JAXB 2.x model chạy với Jakarta JAXB 4.x?
+### Exercise 16. Running JAXB 2.x Models with Jakarta JAXB 4.x?
 
-**Đáp án:** Không coi là tương thích trực tiếp. Namespace API/annotations khác nhau. Chuyển đồng bộ codegen, generated sources và runtime dependencies.
+**Answer:** Do not treat them as directly compatible. API/annotation namespaces differ. Migrate codegen, generated sources, and runtime dependencies together.
 
-### Bài 17. Có nên tắt PayloadValidatingInterceptor?
+### Exercise 17. Should `PayloadValidatingInterceptor` Be Disabled?
 
-**Đáp án:** Không chỉ để chữa lỗi JAXB. Trước hết xác định validator có phải tầng fail không; giữ schema validation trừ khi có thay đổi contract/policy được review.
+**Answer:** Never just to work around a JAXB error. First determine whether the validator is the failing layer; keep schema validation enabled unless a reviewed contract/policy change requires otherwise.
 
-### Bài 18. Context path dùng sai package
+### Exercise 18. Context Path Points to Wrong Package
 
-**Đáp án:** Kiểm tra package generated, ObjectFactory/jaxb.index, classpath và context creation lúc startup. Dùng test gọi afterPropertiesSet.
+**Answer:** Check the generated package, `ObjectFactory`/`jaxb.index`, classpath, and context creation at startup. Use a test calling `afterPropertiesSet`.
 
-### Bài 19. Hai XSD cùng namespace nhưng khác version
+### Exercise 19. Two XSDs Share a Namespace Yet Differ in Version
 
-**Đáp án:** Namespace một mình không đủ version hóa schema artifact. Pin checksum/version, tránh hai resource cùng targetNamespace nhưng structure khác nhau không có rollout plan.
+**Answer:** Namespace alone is insufficient to version a schema artifact. Pin checksums/versions and avoid having two resources with the same `targetNamespace` but different structures without a rollout plan.
 
-### Bài 20. Làm sao ngăn lỗi tái diễn?
+### Exercise 20. How to Prevent Recurrence?
 
-**Đáp án:** Lưu provider fixtures, test QName/XSD/JAXB riêng từng tầng, pin schema/generated toolchain, kiểm tra resource/class origin và chạy end-to-end contract test trong CI.
+**Answer:** Pin provider fixtures, test QName/XSD/JAXB at each layer separately, pin schema/generated toolchains, verify resource/class origins, and run end-to-end contract tests in CI.
 
-## 13. Observability khi JAXB thất bại
+## 13. Observability When JAXB Fails
 
-### 13.1. Structured diagnostic event
+### 13.1. Structured Diagnostic Event
 
-Một diagnostic event hữu ích có thể gồm:
+A useful diagnostic event may include:
 
 ```text
 event=SOAP_JAXB_UNMARSHAL_FAILED
@@ -877,11 +877,11 @@ exceptionType=UnmarshalException
 correlationId=req-100
 ```
 
-Chỉ ghi các metadata đã lọc. Không log full SOAP payload, username/password, WS-Security token, certificate private material, PII hoặc binary.
+Record only filtered metadata. Never log full SOAP payloads, usernames/passwords, WS-Security tokens, certificate private material, PII, or binary data.
 
-### 13.2. Metrics có cardinality thấp
+### 13.2. Low-Cardinality Metrics
 
-Có thể theo dõi:
+You can track:
 
 ```text
 soap_jaxb_failures_total{operation,failure_layer}
@@ -891,48 +891,48 @@ soap_unmarshal_duration_seconds{operation}
 soap_client_faults_total{operation,fault_category}
 ```
 
-Không dùng raw QName tùy ý, exception message, document ID hoặc namespace do bên ngoài tùy ý gửi làm metric label; cardinality có thể tăng không giới hạn.
+Do not use arbitrary raw QNames, exception messages, document IDs, or externally supplied namespaces as metric labels; cardinality can grow unbounded.
 
-### 13.3. Alert và dashboard
+### 13.3. Alerts and Dashboards
 
-Nên theo dõi:
+Monitor:
 
-- Tỷ lệ JAXB unmarshal failure tăng đột biến sau provider release.
-- Schema validation failures theo operation.
-- Số lỗi QName namespace v1/v2 không khớp.
+- Spikes in JAXB unmarshal failure rates after a provider release.
+- Schema validation failures by operation.
+- Count of v1/v2 QName namespace mismatches.
 - Client/server SOAP Fault categories.
-- JAXB context startup failure sau deploy.
-- Generated artifact/schema checksum của phiên bản đang chạy.
-- Tần suất lỗi chỉ xảy ra ở một partner hoặc một endpoint.
+- JAXB context startup failures after deployment.
+- Running generated artifact/schema checksums.
+- Failures isolated to a single partner or endpoint.
 
-Alert cần gắn deployment/provider version và correlation ID để điều tra nhanh; không đưa payload nhạy cảm vào alert.
+Alerts should include deployment/provider versions and correlation IDs for rapid investigation; never put sensitive payloads into alerts.
 
-## 14. Checklist nghiệm thu production
+## 14. Production Acceptance Checklist
 
-| Nhóm | Câu hỏi kiểm tra |
+| Group | Verification Question |
 | --- | --- |
-| XML | Payload có well-formed và encoding đúng? |
-| QName | Root/child namespace URI + local name có khớp contract? |
-| Prefix | Test có độc lập với prefix alias không? |
-| Default namespace | Root/child qualified/unqualified đúng XSD? |
-| Attributes | attributeFormDefault và unprefixed attributes được hiểu đúng? |
-| XSD | Target namespace, imports/includes, sequence, choice và occurrence đúng version? |
-| Root mapping | Class có @XmlRootElement hay cần JAXBElement/ObjectFactory? |
-| JAXBContext | Context chứa tất cả type và global element declarations cần thiết? |
-| Package | package-info.java/@XmlSchema và ObjectFactory được generate đúng? |
-| Code generation | XJC/JAXB plugin, binding files và schema inputs được pin? |
-| Dependencies | JAXB API/runtime và generated annotations cùng javax hoặc jakarta thế hệ? |
-| Runtime classpath | Class/schema đang load từ artifact/resource nào? |
-| Client | Jaxb2Marshaller context version khớp response contract? |
-| Server | @PayloadRoot namespace/localPart khớp payload root? |
-| Validation | Đã phân biệt XSD validator failure với JAXB unmarshalling failure? |
-| Fixtures | Có response fixtures v1/v2 đã pin và được review? |
-| Regression | Test đúng/sai namespace, root mapping, context và child qualification? |
-| Diagnostics | Log QName, operation, context/schema version và correlation ID? |
-| Privacy | Không log SOAP body, credentials, token hoặc PII? |
-| Rollout | Provider/client contract version đã được rollout đồng bộ hoặc adapter rõ? |
+| XML | Is the payload well-formed with the right encoding? |
+| QName | Do root/child namespace URI + local name match the contract? |
+| Prefix | Are tests independent of prefix aliases? |
+| Default namespace | Are root/child qualified/unqualified per XSD? |
+| Attributes | Are `attributeFormDefault` and unprefixed attributes handled properly? |
+| XSD | Are target namespace, imports/includes, sequence, choice, and occurrences on the right version? |
+| Root mapping | Does the class have `@XmlRootElement`, or is `JAXBElement`/`ObjectFactory` needed? |
+| JAXBContext | Does the context contain all required types and global element declarations? |
+| Package | Are `package-info.java`/`@XmlSchema` and `ObjectFactory` generated properly? |
+| Code generation | Are XJC/JAXB plugin, binding files, and schema inputs pinned? |
+| Dependencies | Are JAXB API/runtime and generated annotations on the same `javax` or `jakarta` generation? |
+| Runtime classpath | Which artifact/resource are classes/schemas loading from? |
+| Client | Does `Jaxb2Marshaller` context version match the response contract? |
+| Server | Does `@PayloadRoot` namespace/localPart match the payload root? |
+| Validation | Are XSD validator failures distinguished from JAXB unmarshalling failures? |
+| Fixtures | Are v1/v2 response fixtures pinned and reviewed? |
+| Regression | Do tests cover valid/invalid namespaces, root mappings, context, and child qualification? |
+| Diagnostics | Are QName, operation, context/schema version, and correlation ID logged? |
+| Privacy | Are SOAP bodies, credentials, tokens, and PII excluded from logs? |
+| Rollout | Were provider/client contract versions rolled out synchronously or bridged by an explicit adapter? |
 
-### 14.1. Release gate tối thiểu
+### 14.1. Minimum Release Gate
 
 ```text
 Before release:
@@ -948,22 +948,22 @@ Before release:
   [ ] logs contain correlation metadata and no raw secrets
 ```
 
-## 15. Tổng kết
+## 15. Summary
 
-Lỗi JAXB không chỉ là lỗi đọc XML. Nó thường nằm ở ranh giới giữa contract, QName, generated model và runtime context:
+JAXB errors are not merely XML reading errors. They typically sit at the boundary between contract, QName, generated models, and runtime context:
 
-- XML well-formed không đảm bảo QName phù hợp XSD/JAXB.
-- QName là namespace URI + local name; prefix chỉ là alias.
-- Root element không được biết thường liên quan @XmlRootElement hoặc global element declaration trong ObjectFactory/@XmlElementDecl.
-- Class tồn tại không có nghĩa JAXBContext đã biết class/type/root element.
-- elementFormDefault, @XmlSchema và field annotations quyết định namespace qualification của child elements.
-- Spring-WS endpoint mapping theo QName khác với XSD validation và JAXB unmarshalling; cần test từng tầng.
-- Generated sources, schema imports/resources, context path và classpath phải cùng contract version.
-- javax JAXB và jakarta JAXB là hai thế hệ API; không trộn generated model/runtime không tương thích.
-- Sửa ở source of truth: XSD/WSDL/binding, regenerate model hoặc route tới context đúng version; không vá generated code và không tắt validation tùy tiện.
-- Observability cần QName/version/correlation ID đã lọc, không cần ghi raw SOAP body.
+- Well-formed XML does not guarantee XSD/JAXB QName compatibility.
+- QName is namespace URI + local name; a prefix is only an alias.
+- Unknown root elements usually relate to `@XmlRootElement` or global element declarations in `ObjectFactory`/`@XmlElementDecl`.
+- A class existing on disk does not mean `JAXBContext` knows the class/type/root element.
+- `elementFormDefault`, `@XmlSchema`, and field annotations control namespace qualification of child elements.
+- Spring-WS endpoint mapping by QName differs from XSD validation and JAXB unmarshalling; test each layer independently.
+- Generated sources, schema imports/resources, context paths, and the classpath must share the same contract version.
+- `javax` JAXB and `jakarta` JAXB are two distinct API generations; never mix incompatible generated models and runtimes.
+- Fix the source of truth: XSD/WSDL/bindings, regenerate models, or route to the right versioned context; never patch generated code or disable validation arbitrarily.
+- Observability needs filtered QName/version/correlation IDs, not raw SOAP bodies.
 
-### Mô hình chẩn đoán
+### Diagnostic Model
 
 ```text
 SOAP Body XML
@@ -998,9 +998,9 @@ Child elements match namespace/form/order?
 Business mapping and validation
 ```
 
-**Nguyên tắc thực hành:** không đoán namespace từ prefix hoặc tên class. Đặt cạnh nhau QName XML nhận được, QName XSD, annotations generated và JAXBContext đang chạy; tìm tầng đầu tiên không khớp rồi sửa đúng source of truth.
+**Practical rule:** never guess namespaces from prefixes or class names. Place the received XML QName, XSD QName, generated annotations, and active `JAXBContext` side by side; find the first mismatched layer and fix the right source of truth.
 
-### Tài liệu tham khảo
+### References
 
 - [Jakarta XML Binding 4.0 Specification](https://jakarta.ee/specifications/xml-binding/4.0/).
 - [Jakarta XML Binding API — JAXBContext](https://jakarta.ee/specifications/xml-binding/4.0/apidocs/jakarta.xml.bind/jakarta/xml/bind/jaxbcontext).

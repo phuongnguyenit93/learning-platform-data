@@ -1,54 +1,54 @@
-# Điều chỉnh ánh xạ bằng adapter mà không sửa trực tiếp mã được sinh
+# Customizing Mappings with Adapters Without Directly Editing Generated Code
 
-## 1. Bài toán: XSD đúng nhưng kiểu Java được sinh chưa phù hợp
+## 1. The Problem: The XSD Is Right, Yet the Generated Java Types Do Not Fit
 
-Trong một dự án **Spring Web Services (Spring-WS)** theo hướng **contract-first**, nhóm tích hợp chốt cấu trúc XML bằng XSD/WSDL trước. Công cụ JAXB/XJC sinh các lớp Java từ hợp đồng đó. Cách làm này giúp client và server tuân cùng kiểu dữ liệu, namespace và thứ tự phần tử; tuy nhiên **kiểu Java do công cụ sinh ra chưa chắc là kiểu phù hợp nhất với ứng dụng**.
+In a **contract-first** **Spring Web Services (Spring-WS)** project, the integration team locks down the XML structure using XSD/WSDL first. JAXB/XJC then generates Java classes from that contract. This keeps client and server aligned on data types, namespaces, and element ordering; however, **the Java types emitted by the generator are not always the best fit for application code**.
 
-Ví dụ dịch vụ SOAP trả lịch sử giao dịch:
+For example, a SOAP service returning transaction history might involve:
 
-- Hợp đồng công bố `businessDate` kiểu `xs:date`, nhưng ứng dụng muốn dùng `java.time.LocalDate`.
-- Hợp đồng công bố `processedAt` kiểu `xs:dateTime`, nhưng domain cần `Instant` để so sánh thời điểm.
-- Hợp đồng công bố `amount` kiểu `xs:decimal`, nhưng domain muốn một value object `Money` mang cả số tiền và đơn vị tiền tệ.
-- Một đối tác yêu cầu mã được chuẩn hóa hoặc trường tùy chọn phải được phân biệt rõ với giá trị rỗng.
+- The contract publishes `businessDate` as `xs:date`, yet the application wants `java.time.LocalDate`.
+- The contract publishes `processedAt` as `xs:dateTime`, yet the domain needs `Instant` for chronological comparison.
+- The contract publishes `amount` as `xs:decimal`, yet the domain prefers a `Money` value object pairing amount and currency.
+- A partner requires normalized codes, or an optional field must be clearly distinguished from an empty value.
 
-XJC thường ánh xạ `xs:date` và `xs:dateTime` thành `XMLGregorianCalendar`, `xs:decimal` thành `BigDecimal`. Giải pháp dễ nghĩ tới là mở file `GetPaymentResponse.java` trong thư mục `target/generated-sources/jaxb` và thay field hoặc thêm annotation `@XmlJavaTypeAdapter`. Cách đó gây hỏng quy trình: mỗi lần build sạch hoặc regenerate JAXB, những thay đổi thủ công có thể biến mất.
+XJC typically maps `xs:date` and `xs:dateTime` to `XMLGregorianCalendar`, and `xs:decimal` to `BigDecimal`. The tempting shortcut is to open `GetPaymentResponse.java` under `target/generated-sources/jaxb`, change the field type, or add `@XmlJavaTypeAdapter`. That breaks the workflow: every clean build or JAXB regeneration wipes out manual edits.
 
-**Mục tiêu của bài học:** sử dụng **JAXB `XmlAdapter`**, **binding customization đặt ngoài file sinh**, hoặc **mapper/adapter ở biên SOAP** để điều chỉnh cách ứng dụng dùng dữ liệu, đồng thời giữ XSD/WSDL là nguồn sự thật. Đây là một kỹ năng thiết yếu của module **SPRING_WEB_SERVICES**, từ endpoint và SOAP client đến xử lý SOAP Fault, XML security, WS-Security và kiểm thử tương thích.
+**Lesson objective:** use **JAXB `XmlAdapter`**, **external binding customizations outside generated files**, or a **mapper/adapter at the SOAP boundary** to adapt how the application consumes data while keeping XSD/WSDL as the source of truth. This is an essential skill in the **SPRING_WEB_SERVICES** module, spanning endpoints and SOAP clients through SOAP Fault handling, XML security, WS-Security, and compatibility testing.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chiều chuyển đổi của `XmlAdapter<ValueType, BoundType>` và phạm vi tác dụng của `@XmlJavaTypeAdapter`.
-2. Chọn giữa mapper tách biệt và JAXB adapter, theo yêu cầu ảnh hưởng tới DTO được sinh.
-3. Dùng file binding `.xjb` ở ngoài XSD để yêu cầu XJC sinh ánh xạ tùy chỉnh, không sửa generated Java.
-4. Triển khai và kiểm thử cách chuyển `XMLGregorianCalendar` ↔ `LocalDate`/`Instant` mà không áp dụng timezone ngầm định.
-5. Cấu hình Spring-WS sử dụng mã JAXB được sinh và kiểm tra sự tương thích khi XSD hoặc toolchain thay đổi.
+1. Explain the conversion directions of `XmlAdapter<ValueType, BoundType>` and the scope of `@XmlJavaTypeAdapter`.
+2. Choose between a separate mapper and a JAXB adapter based on whether generated DTOs themselves must change.
+3. Use an external `.xjb` binding file outside the XSD to instruct XJC to generate custom mappings without editing generated Java.
+4. Implement and test conversions between `XMLGregorianCalendar` ↔ `LocalDate`/`Instant` without implicit timezone assumptions.
+5. Configure Spring-WS to use generated JAXB code and verify compatibility across XSD or toolchain updates.
 
-## 2. Phân biệt bốn nơi có thể thay đổi ánh xạ
+## 2. Distinguishing Four Places Where Mappings Can Change
 
 ```mermaid
 flowchart LR
-    X["XSD/WSDL<br/>hợp đồng XML"] --> G["XJC/JAXB generator"]
-    B["External binding .xjb<br/>tùy chỉnh cách sinh"] --> G
-    G --> J["Generated JAXB classes<br/>không sửa tay"]
-    J --> M["Mapper / adapter<br/>do ứng dụng viết"]
+    X["XSD/WSDL<br/>XML contract"] --> G["XJC/JAXB generator"]
+    B["External .xjb binding<br/>customizes generation"] --> G
+    G --> J["Generated JAXB classes<br/>never hand-edited"]
+    J --> M["Mapper / adapter<br/>application-authored"]
     M --> D["Application / domain<br/>LocalDate, Instant, Money"]
     J --> S["Spring-WS endpoint / client"]
 ```
 
-| Vị trí | Thay đổi điều gì? | Ưu điểm | Giới hạn |
+| Location | What Does It Change? | Pros | Limits |
 |---|---|---|---|
-| **XSD/WSDL** | Kiểu và cấu trúc **trên dây**: QName, thứ tự, miền giá trị | Nguồn hợp đồng rõ ràng, client đa ngôn ngữ cùng hiểu | Sửa có thể là breaking change; phải thỏa thuận với đối tác |
-| **External JAXB binding (`.xjb`)** | Kiểu và adapter **Java mà XJC sinh ra** | Không sửa XSD hay generated Java; có thể tái tạo trong build | Phụ thuộc JAXB/XJC provider, phiên bản và scope customization |
-| **`XmlAdapter` trên class do mình duy trì** | Cách JAXB marshal/unmarshal một property hoặc type đã được gắn adapter | Đổi representation Java mà giữ XML tương ứng | Annotation trên class tự viết không tự áp dụng cho property của class generated |
-| **Mapper/adapter tại SOAP boundary** | Chuyển generated DTO sang input/output domain | Cách ly logic nghiệp vụ khỏi JAXB; ít phụ thuộc compiler | Cần viết mã chuyển đổi và test rõ ràng |
+| **XSD/WSDL** | **Wire** types and structure: QNames, order, value domains | Clear contract source understood by multi-language clients | Edits can be breaking changes; requires partner agreement |
+| **External JAXB binding (`.xjb`)** | **Java** types and adapters generated by XJC | Leaves XSD and generated Java untouched; reproducible in build | Depends on JAXB/XJC provider, version, and customization scope |
+| **`XmlAdapter` on self-maintained classes** | How JAXB marshals/unmarshals an annotated property or type | Changes Java representation while keeping matching XML | Annotations on hand-written classes do not apply to generated class properties |
+| **Mapper/adapter at the SOAP boundary** | Converts generated DTOs to/from domain input/output | Decouples business logic from JAXB; minimal compiler coupling | Requires explicit mapping code and tests |
 
-Hai tầng thường phối hợp hiệu quả: **XJC sinh DTO theo hợp đồng**, sau đó **mapper chuyển DTO sang model nghiệp vụ**. Khi cần ngay trong generated DTO có type đặc biệt, nhóm có thể bổ sung **external binding** để XJC sinh mã tương ứng.
+Two layers work well together: **XJC generates contract DTOs**, and a **mapper converts DTOs to/from the business model**. When generated DTOs themselves need specialized types, teams can add **external bindings** so XJC generates the corresponding code.
 
-**Nguyên tắc sở hữu:** XSD/WSDL có quy trình review hợp đồng; `.xjb`, `XmlAdapter` và mapper là code cấu hình chuyển đổi do ứng dụng sở hữu; `target/generated-sources` chỉ là sản phẩm của build.
+**Ownership principle:** XSD/WSDL follows contract review governance; `.xjb`, `XmlAdapter`, and mappers are transformation code owned by the application; `target/generated-sources` is purely a build artifact.
 
-## 3. Ví dụ XSD xuyên suốt
+## 3. Running Sample XSD
 
-Giả sử một service SOAP tên `PaymentService` có request và response:
+Suppose a SOAP service named `PaymentService` defines a request and response:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -80,7 +80,7 @@ Giả sử một service SOAP tên `PaymentService` có request và response:
 </xs:schema>
 ```
 
-Response SOAP 1.1 ví dụ:
+Sample SOAP 1.1 response:
 
 ```xml
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
@@ -97,10 +97,10 @@ Response SOAP 1.1 ví dụ:
 </soap:Envelope>
 ```
 
-Giả sử XJC được cấu hình sinh classes tại `target/generated-sources/jaxb`, package `com.example.payment.soap.generated.v1`. Một dạng API thường gặp của response là:
+Assume XJC is configured to generate classes under `target/generated-sources/jaxb`, in package `com.example.payment.soap.generated.v1`. A typical response API looks like:
 
 ```java
-// MINH HỌA chữ ký getter thường gặp, KHÔNG PHẢI FILE ĐỂ CHỈNH SỬA.
+// ILLUSTRATION of typical getter signatures, NOT A FILE TO EDIT.
 public class GetPaymentResponse {
     public String getPaymentId() { /* generated */ return null; }
     public javax.xml.datatype.XMLGregorianCalendar getBusinessDate() {
@@ -116,11 +116,11 @@ public class GetPaymentResponse {
 }
 ```
 
-Tên method, cách dùng `JAXBElement`, primitive/wrapper và annotation thực tế phụ thuộc công cụ sinh, XML element/root và cấu hình binding. Đây là sơ đồ API để nhận diện vấn đề; **không copy đoạn minh họa trên làm generated source**.
+Exact method names, `JAXBElement` usage, primitive/wrapper choices, and annotations depend on the code generator, XML elements/roots, and binding config. This is an API sketch to frame the problem; **do not copy this illustration as generated source**.
 
-## 4. JAXB `XmlAdapter` hoạt động như thế nào?
+## 4. How Does JAXB `XmlAdapter` Work?
 
-JAXB cung cấp lớp trừu tượng:
+JAXB provides the abstract class:
 
 ```java
 package jakarta.xml.bind.annotation.adapters;
@@ -131,32 +131,32 @@ public abstract class XmlAdapter<ValueType, BoundType> {
 }
 ```
 
-Trong đó:
+Where:
 
-- **`ValueType`:** dạng trung gian JAXB biết cách đưa vào/đọc từ XML, chẳng hạn `String`, `BigDecimal` hoặc một bean JAXB.
-- **`BoundType`:** kiểu Java mà code muốn sử dụng, chẳng hạn `LocalDate`, `Instant`, `Money`.
-- **`unmarshal(ValueType)`:** đi từ giá trị XML/JAXB sang kiểu Java mong muốn.
-- **`marshal(BoundType)`:** đi từ kiểu Java mong muốn sang giá trị JAXB có thể xuất ra XML.
+- **`ValueType`:** the intermediate form JAXB knows how to write to/read from XML, such as `String`, `BigDecimal`, or a JAXB bean.
+- **`BoundType`:** the Java type application code wants to use, such as `LocalDate`, `Instant`, or `Money`.
+- **`unmarshal(ValueType)`:** converts from XML/JAXB value to the desired Java type.
+- **`marshal(BoundType)`:** converts from the desired Java type to a JAXB value serializable to XML.
 
 ```mermaid
 flowchart LR
-    X["XML lexical value"] --> U["JAXB đọc ValueType"]
+    X["XML lexical value"] --> U["JAXB reads ValueType"]
     U --> A["XmlAdapter.unmarshal()"]
-    A --> B["BoundType trong Java"]
+    A --> B["BoundType in Java"]
     B --> C["XmlAdapter.marshal()"]
     C --> V["JAXB ValueType"]
     V --> Y["XML output"]
 ```
 
-Một lỗi phổ biến là đảo vai trò hai tham số generic. Với `XmlAdapter<String, LocalDate>`, `String` là dạng JAXB thấy trên XML; `LocalDate` là kiểu Java. Phương thức `unmarshal(String)` trả `LocalDate`, còn `marshal(LocalDate)` trả `String`.
+A common mistake is swapping the two generic type parameters. With `XmlAdapter<String, LocalDate>`, `String` is what JAXB sees in XML; `LocalDate` is the Java type. `unmarshal(String)` returns `LocalDate`, while `marshal(LocalDate)` returns `String`.
 
-**Điều kiện áp dụng:** chỉ định nghĩa class kế thừa `XmlAdapter` **chưa đủ** để JAXB tự dùng nó. Adapter cần được gắn vào kiểu/property phù hợp qua annotation, binding customization, hoặc cơ chế cấu hình được JAXB runtime/provider hỗ trợ. Điều này đặc biệt quan trọng khi các class đích được XJC sinh lại ở mỗi build.
+**Condition for activation:** merely defining a subclass of `XmlAdapter` is **not enough** for JAXB to invoke it automatically. The adapter must be attached to the target type or property via annotations, binding customizations, or a configuration mechanism supported by the JAXB runtime/provider. This matters especially when target classes are regenerated by XJC on every build.
 
-## 5. Ví dụ 1: adapter cho `LocalDate` trên lớp JAXB do mình viết
+## 5. Example 1: Adapter for `LocalDate` on a Hand-Written JAXB Class
 
-Nếu một model JAXB **do ứng dụng tự duy trì** (không phải class generated), ta có thể gắn `@XmlJavaTypeAdapter` trực tiếp vào field.
+When a JAXB model is **maintained by the application itself** (not a generated class), you can attach `@XmlJavaTypeAdapter` directly to the field.
 
-### 5.1. Adapter xử lý ngày lịch
+### 5.1. Calendar Date Adapter
 
 ```java
 package com.example.payment.soap.binding;
@@ -186,9 +186,9 @@ public final class LocalDateXmlAdapter
 }
 ```
 
-Ở ví dụ này, ngày hợp đồng được quy ước ở dạng `yyyy-MM-dd` **không mang offset**. Kiểu nền `xs:date` theo XML Schema còn có thể chấp nhận một số lexical form mang offset. Nếu hợp đồng thật sự cho phép các dạng đó, adapter phải xử lý toàn bộ dạng được phép hoặc schema/validation phải giới hạn dữ liệu cho đúng quy ước; đừng cho phép XSD nhận một giá trị mà parser Java lại âm thầm diễn giải sai.
+In this example, the contract date is specified as `yyyy-MM-dd` **without an offset**. Underlying `xs:date` in XML Schema can also permit offset lexical forms. If the contract truly allows those forms, the adapter must handle every permitted form, or the schema/validation must restrict values to match the convention; never let the XSD accept a value that the Java parser silently misinterprets.
 
-### 5.2. Annotation trên kiểu do ứng dụng kiểm soát
+### 5.2. Annotation on an Application-Controlled Type
 
 ```java
 package com.example.payment.soap.custom;
@@ -218,13 +218,13 @@ public class PaymentDateInfo {
 }
 ```
 
-Đây là một **bean minh họa viết tay**, phù hợp khi ta kiểm soát model JAXB. Class này chưa phải root element độc lập; nó chỉ có thể được JAXB marshal trong context/quan hệ kiểu phù hợp. Không thay một cách tùy tiện `GetPaymentResponse` do XJC sinh bằng class này trong SOAP endpoint: SOAP payload QName và XSD/WSDL vẫn phải nhất quán.
+This is an **illustrative hand-written bean**, appropriate when you own the JAXB model. It is not yet a standalone root element; JAXB can only marshal it within a matching context/type relationship. Do not arbitrarily replace XJC-generated `GetPaymentResponse` with this class in a SOAP endpoint: SOAP payload QNames and XSD/WSDL must remain consistent.
 
-Đặc biệt, nếu thêm annotation trên `PaymentDateInfo` **nhưng `GetPaymentResponse` generated vẫn có field kiểu `XMLGregorianCalendar`**, JAXB sẽ không tự đổi cách xử lý field generated. Phải chọn rõ **mapper tại boundary** hoặc **customization trong lúc generate** ở các phần tiếp theo.
+Specifically, adding an annotation on `PaymentDateInfo` **while generated `GetPaymentResponse` still holds an `XMLGregorianCalendar` field** will not make JAXB alter how the generated field is handled. Explicitly choose either a **boundary mapper** or a **generation-time customization** as covered next.
 
-## 6. Ví dụ 2: adapter cho `Instant` và quy tắc timezone
+## 6. Example 2: Adapter for `Instant` and Timezone Rules
 
-Một thời điểm giao dịch phải được xác định duy nhất trên timeline. `xs:dateTime` tự nó có thể thiếu offset theo XSD 1.0, vì vậy hợp đồng nghiệp vụ cần quy định **timestamp bắt buộc có offset hoặc `Z`**. Có thể kiểm tra thêm bằng XSD restriction và validation, không chỉ phụ thuộc vào Java parse.
+A transaction timestamp must identify a unique point on the timeline. Because `xs:dateTime` in XSD 1.0 can omit an offset, business contracts should mandate that **timestamps include an offset or `Z`**. Enforce that further with XSD restrictions and validation rather than relying solely on Java parsing.
 
 ```java
 package com.example.payment.soap.binding;
@@ -242,7 +242,7 @@ public final class InstantXmlAdapter
         if (value == null) {
             return null;
         }
-        // Thiếu offset sẽ bị từ chối, không lấy timezone mặc định của JVM.
+        // Missing offset is rejected rather than assuming the JVM default timezone.
         return OffsetDateTime.parse(
                 value, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant();
     }
@@ -256,23 +256,23 @@ public final class InstantXmlAdapter
 }
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 2026-11-27T09:30:00+07:00 -> 2026-11-27T02:30:00Z
 2026-11-27T02:30:00Z      -> 2026-11-27T02:30:00Z
-2026-11-27T09:30:00       -> lỗi: thiếu offset
+2026-11-27T09:30:00       -> error: missing offset
 ```
 
-Adapter cố ý **chuẩn hóa về UTC khi marshal**. Hai biểu diễn đầu cùng một `Instant`, nhưng XML đầu ra không giữ offset `+07:00` ban đầu. Nếu hợp đồng bắt buộc giữ offset mà client gửi, hãy chọn kiểu Java có thông tin đó như `OffsetDateTime` hoặc lưu metadata riêng.
+The adapter deliberately **normalizes to UTC when marshalling**. The first two strings denote the exact same `Instant`, yet the marshalled XML does not retain the original `+07:00` offset. If the contract requires preserving the client's original offset, choose a Java type that retains it such as `OffsetDateTime`, or store separate metadata.
 
-**Các giới hạn cần ghi rõ:** XML Schema hỗ trợ một số trường hợp năm và thời gian mà `java.time` hoặc formatter thông dụng có thể xử lý khác (chẳng hạn lịch sử năm, leap second, phân số giây cực dài). Hợp đồng doanh nghiệp nên xác định miền năm/precision/timezone được hỗ trợ và kiểm thử những trường hợp biên. Đừng biến parse exception thành giá trị ngày “hôm nay”.
+**Explicit boundaries:** XML Schema supports certain year and time edge cases that `java.time` or common formatters may handle differently (e.g., historical years, leap seconds, arbitrarily long fractional seconds). Enterprise contracts should state supported year/precision/timezone ranges and test boundary inputs. Never turn a parse exception into "today's date."
 
-## 7. Khi không được sửa generated Java: dùng mapper ở SOAP boundary
+## 7. When Generated Java Cannot Be Edited: Using a Mapper at the SOAP Boundary
 
-Đây thường là **phương án đơn giản và ổn định nhất** cho các dịch vụ contract-first: để XJC tạo `XMLGregorianCalendar`/`BigDecimal` đúng như schema, rồi ánh xạ chúng sang Java domain trong một class ứng dụng tự viết.
+This is usually the **simplest and most resilient approach** for contract-first services: let XJC emit `XMLGregorianCalendar`/`BigDecimal` per the schema, then map them to Java domain types in an application-authored class.
 
-### 7.1. Domain model độc lập JAXB
+### 7.1. JAXB-Independent Domain Model
 
 ```java
 package com.example.payment.domain;
@@ -290,9 +290,9 @@ public record PaymentSnapshot(
 }
 ```
 
-`PaymentSnapshot` không import package JAXB, Spring-WS hoặc `XMLGregorianCalendar`. Domain có thể dùng nó qua REST, queue hoặc business service khác mà không buộc biết hợp đồng SOAP.
+`PaymentSnapshot` imports no JAXB, Spring-WS, or `XMLGregorianCalendar` types. The domain can expose it across REST, messaging queues, or internal business services without coupling to the SOAP contract.
 
-### 7.2. Mapper xử lý `XMLGregorianCalendar` tường minh
+### 7.2. Mapper Handling `XMLGregorianCalendar` Explicitly
 
 ```java
 package com.example.payment.soap.mapper;
@@ -312,7 +312,7 @@ public final class PaymentXmlValues {
         if (xml == null) {
             throw new IllegalArgumentException("businessDate is required");
         }
-        // Giữ nguyên ngày lịch trong XML; không chuyển qua timezone JVM.
+        // Preserve the XML calendar date; do not convert through the JVM timezone.
         return LocalDate.of(xml.getYear(), xml.getMonth(), xml.getDay());
     }
 
@@ -342,11 +342,11 @@ public final class PaymentXmlValues {
 }
 ```
 
-Trong stack Jakarta JAXB mới, `XMLGregorianCalendar` và `DatatypeFactory` **vẫn thuộc package `javax.xml.datatype` của Java**, trong khi annotation và JAXB runtime dùng `jakarta.xml.bind.*`. Không kết luận rằng import `javax.xml.datatype` là lỗi trộn JAXB cũ/mới.
+Even in modern Jakarta JAXB stacks, `XMLGregorianCalendar` and `DatatypeFactory` **remain in Java's `javax.xml.datatype` package**, while annotations and the JAXB runtime use `jakarta.xml.bind.*`. Do not mistake a `javax.xml.datatype` import for mixing legacy and modern JAXB APIs.
 
-Ví dụ giả định timestamp thuộc miền `OffsetDateTime` của ứng dụng. Khi nhận năm hoặc lexical form quá đặc biệt, phép parse có thể ném exception; server phải chuyển thành lỗi hợp đồng phù hợp và không làm rò stack trace.
+The example assumes timestamps fall within the application's `OffsetDateTime` range. Unusual years or lexical forms can throw parse exceptions; the server must translate these into appropriate contract errors without leaking stack traces.
 
-### 7.3. Mapper từ domain sang response JAXB
+### 7.3. Mapper from Domain to JAXB Response
 
 ```java
 package com.example.payment.soap.mapper;
@@ -379,27 +379,27 @@ public class PaymentContractMapper {
 }
 ```
 
-Ở ví dụ này, JAXB generated response vẫn giữ field `XMLGregorianCalendar`. **Không cần annotation `@XmlJavaTypeAdapter` trên generated file**. Khi schema v2 ra đời, ứng dụng có thể tạo `PaymentContractMapperV2` mà giữ `PaymentSnapshot` và logic nghiệp vụ nếu semantics tương thích.
+In this example, the JAXB-generated response keeps its `XMLGregorianCalendar` fields. **No `@XmlJavaTypeAdapter` annotation is needed on generated files.** When schema v2 arrives, the application can introduce `PaymentContractMapperV2` while keeping `PaymentSnapshot` and business logic intact if semantics remain compatible.
 
-Đối với phía nhận response từ đối tác, mapper ngược lại gọi `toLocalDate`/`toInstant` và chuyển `GetPaymentResponse` thành `PaymentSnapshot`. Nên áp dụng các ràng buộc về `amount`, `currency` và quyền truy cập tại tầng thích hợp; mapper không thay thế schema validation.
+When receiving a partner response, the reverse mapper calls `toLocalDate`/`toInstant` and converts `GetPaymentResponse` into `PaymentSnapshot`. Enforce constraints on `amount`, `currency`, and authorization at the appropriate layers; a mapper does not replace schema validation.
 
-### 7.4. Khi nào chọn mapper thay vì JAXB adapter?
+### 7.4. When to Choose a Mapper Over a JAXB Adapter?
 
-Chọn mapper khi:
+Choose a mapper when:
 
-- Đội dự án muốn domain độc lập hoàn toàn khỏi schema/namespace/annotation.
-- Có nhiều version XSD/WSDL cần ánh xạ vào một model nghiệp vụ chung.
-- Chuyển đổi có quy tắc nghiệp vụ, ví dụ ghép `amount` + `currency` thành `Money` và kiểm tra chính sách tiền tệ.
-- Chỉ vài field cần điều chỉnh; lợi ích đổi tất cả generated types không bù chi phí cấu hình XJC.
-- Cần kiểm thử logic chuyển đổi riêng, kể cả khi JAXB plugin/vendor thay đổi.
+- The team wants the domain completely isolated from schemas, namespaces, and annotations.
+- Multiple XSD/WSDL versions must map into one unified business model.
+- Conversion involves business rules, such as combining `amount` + `currency` into `Money` and checking currency policies.
+- Only a few fields need adaptation, so changing all generated types is not worth the XJC configuration overhead.
+- Conversion logic needs standalone unit testing independent of JAXB plugin/vendor changes.
 
-Mapper cũng là một loại **adapter kiến trúc**, nhưng **khác** class `XmlAdapter` của JAXB. Dùng đúng thuật ngữ sẽ giúp đọc code và debug thuận lợi.
+A mapper is also an **architectural adapter**, though **distinct** from JAXB's `XmlAdapter` class. Using precise terminology makes code reading and debugging easier.
 
-## 8. Khi cần generated property có kiểu khác: external binding `.xjb`
+## 8. When Generated Properties Must Have Different Types: External `.xjb` Bindings
 
-Nếu một dự án Java có nhiều điểm đọc `xs:dateTime` và muốn **ngay trong generated DTO đã là `Instant`**, có thể yêu cầu XJC tùy chỉnh ánh xạ bằng **binding file** nằm ngoài XSD. Điều này khác với sửa file JAXB Java sau khi sinh.
+If a Java project reads `xs:dateTime` in many places and wants **`Instant` directly inside generated DTOs**, you can instruct XJC to customize mappings via an **external binding file** outside the XSD. This is completely different from editing generated JAXB Java files afterward.
 
-Ví dụ bố trí:
+Example layout:
 
 ```text
 src/main/resources/contracts/payments/v1/payments.xsd
@@ -407,12 +407,12 @@ src/main/jaxb/payments-bindings.xjb
 src/main/java/com/example/payment/soap/binding/
   InstantLexical.java
 target/generated-sources/jaxb/
-  .../GetPaymentResponse.java       (do XJC tạo)
+  .../GetPaymentResponse.java       (generated by XJC)
 ```
 
-### 8.1. Tạo hàm parse/print để XJC sử dụng
+### 8.1. Creating Parse/Print Methods for XJC to Use
 
-Hàm parse nhận chuỗi lexical và trả kiểu Java; hàm print làm ngược lại:
+The parse method takes a lexical string and returns the Java type; the print method performs the inverse:
 
 ```java
 package com.example.payment.soap.binding;
@@ -435,11 +435,11 @@ public final class InstantLexical {
 }
 ```
 
-Đây là một cặp hàm thuần, có thể kiểm thử độc lập. Chúng yêu cầu offset trong input và xuất UTC ở output. `xs:dateTime` không bắt buộc có timezone theo XSD 1.0, nên nếu muốn đây là luật chung, cần đảm bảo schema/validation và tài liệu hợp đồng cũng thống nhất.
+This is a pure pair of methods that can be unit-tested independently. They require an offset on input and emit UTC on output. Because `xs:dateTime` does not require a timezone in XSD 1.0, if you want this rule enforced globally, ensure the schema/validation and contract docs agree.
 
-### 8.2. Tạo binding file bên ngoài
+### 8.2. Creating an External Binding File
 
-Một ví dụ **global binding theo namespace Jakarta JAXB 3.x/4.x**:
+Example **global binding using the Jakarta JAXB 3.x/4.x namespace**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -458,57 +458,57 @@ Một ví dụ **global binding theo namespace Jakarta JAXB 3.x/4.x**:
 </jaxb:bindings>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `name` là kiểu Java mong muốn trong mã được sinh.
-- `xmlType` chọn loại XML Schema cần tùy chỉnh.
-- `parseMethod` và `printMethod` là các phương thức static do ứng dụng duy trì.
-- `globalBindings` có **phạm vi rộng** đối với các schema trong lần XJC invocation; tất cả `xs:dateTime` liên quan có thể bị ảnh hưởng. Chỉ dùng khi ý nghĩa mọi field áp dụng đều tương thích với `Instant`.
+- `name` is the desired Java type in generated code.
+- `xmlType` selects the XML Schema type to customize.
+- `parseMethod` and `printMethod` are application-maintained static methods.
+- `globalBindings` has **broad scope** across schemas in that XJC invocation; all matching `xs:dateTime` fields may be affected. Use it only when every targeted field shares `Instant` semantics.
 
-**Lưu ý tương thích:** cú pháp binding, namespace, phiên bản và cách generator hỗ trợ `javaType` chịu ảnh hưởng của XJC/JAXB đang dùng. JAXB 2.x cũ sử dụng namespace binding khác. Hãy dùng tài liệu của XJC/provider cụ thể, khóa version toolchain, kiểm tra generated result trong build sạch và xác minh runtime có converter/adapter thực sự được gọi. Không trộn tùy tiện file `.xjb` Jakarta với XJC JAXB 2.x cũ.
+**Compatibility note:** binding syntax, namespaces, versions, and `javaType` support depend on the XJC/JAXB version in use. Legacy JAXB 2.x uses a different binding namespace. Consult your specific XJC/provider docs, pin toolchain versions, verify generated output in a clean build, and confirm at runtime that the converter/adapter is actually invoked. Never mix a Jakarta `.xjb` file with legacy JAXB 2.x XJC.
 
-Trong một số XJC provider, kết quả sử dụng một adapter trung gian được **sinh tự động** để gọi `InstantLexical.parse/print`. Tên và hình dạng lớp bridge không phải phần hợp đồng SOAP; đừng phụ thuộc vào tên `Adapter1` hay import trực tiếp những lớp bridge đó vào domain.
+With some XJC providers, generation produces an **auto-generated intermediate adapter** calling `InstantLexical.parse/print`. The name and shape of that bridge class are not part of the SOAP contract; never depend on names like `Adapter1` or import those bridge classes into domain code.
 
-### 8.3. Không mở rộng global binding hơn phạm vi nghiệp vụ
+### 8.3. Do Not Stretch Global Bindings Beyond Business Scope
 
-Nếu schema có hai field:
+Suppose a schema has two fields:
 
-- `processedAt`: thời điểm sự kiện, phải có offset; muốn `Instant`.
-- `localAppointmentTime`: giờ địa phương tương lai, chưa có offset; chưa thể suy ra một `Instant`.
+- `processedAt`: event timestamp, requires an offset; `Instant` fits.
+- `localAppointmentTime`: future local appointment time without an offset; cannot determine an `Instant`.
 
-Áp dụng global `xs:dateTime -> Instant` cho cả hai là **sai về semantics**. Khi đó nên:
+Applying a global `xs:dateTime -> Instant` binding to both is **semantically wrong**. Instead:
 
-1. Dùng **mapper ở boundary** để chỉ chuyển `processedAt`.
-2. Hoặc dùng **binding customization ở phạm vi schema node/type cụ thể**, nếu XJC/provider và schema cho phép.
-3. Hoặc tách rõ hai kiểu XSD và quy tắc timezone nếu thực sự thuộc hai khái niệm hợp đồng khác nhau.
+1. Use a **boundary mapper** to convert only `processedAt`.
+2. Or use a **node/type-scoped binding customization**, if supported by your XJC/provider and schema.
+3. Or define two distinct XSD types and timezone rules when they represent genuinely distinct contract concepts.
 
-Một rule parse/print áp dụng được cho *mọi* field cùng kiểu XSD về mặt kỹ thuật **không có nghĩa** mọi field có cùng ý nghĩa nghiệp vụ.
+Just because one parse/print rule technically applies to *every* field of the same XSD type **does not mean** every field shares the same business meaning.
 
-### 8.4. Kết nối `.xjb` với pha generate của build
+### 8.4. Wiring `.xjb` into the Build's Generate Phase
 
-Tùy Maven/Gradle plugin, cần cấu hình ba đầu vào:
+Depending on the Maven/Gradle plugin, configure three inputs:
 
-| Đầu vào | Ví dụ |
+| Input | Example |
 |---|---|
 | Schema source | `src/main/resources/contracts/payments/v1/payments.xsd` |
 | External binding | `src/main/jaxb/payments-bindings.xjb` |
-| Generated output | `target/generated-sources/jaxb` hoặc `build/generated/sources/jaxb` |
+| Generated output | `target/generated-sources/jaxb` or `build/generated/sources/jaxb` |
 
-Một số Maven plugin dùng các property tương tự `schemaDirectory`, `schemaIncludes`, `bindingDirectory`, `bindingIncludes` và `generateDirectory`. Tên property và quy tắc cấu hình **không thống nhất giữa mọi XJC plugin**, vì vậy không copy cấu hình của plugin khác mà chưa đối chiếu tài liệu phiên bản đang chọn.
+Some Maven plugins use properties like `schemaDirectory`, `schemaIncludes`, `bindingDirectory`, `bindingIncludes`, and `generateDirectory`. Property names and configuration rules are **not uniform across all XJC plugins**, so never copy another plugin's config without checking your chosen version's documentation.
 
-Quy trình kiểm tra sau khi cấu hình:
+Verification steps after configuration:
 
-1. Chạy pha generate-sources trên build sạch.
-2. Xác minh class generated có property type như mong muốn và không gây lỗi compile.
-3. Xác minh generated code có kết nối với parse/print converter ở cả chiều marshal/unmarshal.
-4. Kiểm tra XSD/WSDL đã công bố **không bị thay đổi** chỉ vì đổi binding Java.
-5. Chạy round-trip và interoperability test với client SOAP khác công nghệ.
+1. Run the `generate-sources` phase on a clean build.
+2. Verify generated classes have the expected property types and compile cleanly.
+3. Verify generated code invokes the parse/print converters in both marshal and unmarshal directions.
+4. Confirm published XSD/WSDL files **did not change** merely from customizing Java bindings.
+5. Run round-trip and interoperability tests against SOAP clients built with different technologies.
 
-Nếu nhiều schema cần các rule khác nhau, tách execution/package hoặc build module cho mỗi hợp đồng. Tránh một global binding tình cờ làm đổi field của WSDL đối tác khác.
+If multiple schemas need different rules, isolate executions, packages, or build modules per contract. Avoid letting a global binding accidentally alter fields in another partner's WSDL.
 
-## 9. `Jaxb2Marshaller#setAdapters` có tác dụng đến đâu?
+## 9. How Far Does `Jaxb2Marshaller#setAdapters` Go?
 
-Spring-WS thường sử dụng `Jaxb2Marshaller` để chuyển request/response giữa XML và JAXB object.
+Spring-WS typically uses `Jaxb2Marshaller` to translate requests and responses between XML and JAXB objects.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -532,24 +532,24 @@ public class PaymentJaxbConfiguration {
 }
 ```
 
-Ví dụ trên sử dụng `Jaxb2Marshaller` để marshal/unmarshal generated classes và yêu cầu validation theo schema tương ứng trong quá trình xử lý qua marshaller. Tùy luồng Spring-WS, có thể dùng thêm `PayloadValidatingInterceptor` để kiểm tra payload ngay ở server boundary.
+This example uses `Jaxb2Marshaller` to marshal/unmarshal generated classes and enforces schema validation during marshaller processing. Depending on your Spring-WS pipeline, you can also add `PayloadValidatingInterceptor` to validate payloads right at the server boundary.
 
-Một số phiên bản `Jaxb2Marshaller` cung cấp `setAdapters(...)` để đăng ký các **adapter instance** cho JAXB marshaller/unmarshaller. Tuy nhiên:
+Some versions of `Jaxb2Marshaller` provide `setAdapters(...)` to register **adapter instances** with the JAXB marshaller/unmarshaller. However:
 
-**Đăng ký instance không đồng nghĩa tự động gắn adapter vào mọi property generated.** JAXB cần metadata/binding xác định property nào sử dụng adapter. Nếu XJC sinh property `XMLGregorianCalendar` và không hề có metadata yêu cầu `InstantXmlAdapter`, chỉ gọi `setAdapters(new InstantXmlAdapter())` thường **không biến getter thành `Instant`**.
+**Registering an adapter instance does not automatically attach it to every generated property.** JAXB requires binding metadata specifying which properties use an adapter. If XJC generated an `XMLGregorianCalendar` property with no metadata referencing `InstantXmlAdapter`, calling `setAdapters(new InstantXmlAdapter())` alone **will not change the getter to `Instant`**.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **Binding metadata:** khai báo *chỗ nào* dùng adapter, qua annotation trong class do mình kiểm soát hoặc metadata do XJC tạo từ customization.
-- **Adapter instance configuration:** tùy chọn cung cấp *đối tượng adapter* cho runtime khi binding đó đã có hiệu lực.
+- **Binding metadata:** declares *where* an adapter applies, via annotations on classes you own or metadata generated by XJC from customizations.
+- **Adapter instance configuration:** optionally supplies *configured adapter instances* to the runtime once that binding is already in place.
 
-Điều này giải thích vì sao thêm bean `XmlAdapter` trong Spring context không làm tất cả generated JAXB DTO tự chuyển sang `java.time`.
+This explains why merely registering an `XmlAdapter` Spring bean does not convert all generated JAXB DTOs to `java.time`.
 
-## 10. Kết hợp JAXB với Spring-WS endpoint và SOAP client
+## 10. Combining JAXB with Spring-WS Endpoints and SOAP Clients
 
-### 10.1. Endpoint nên dùng mapper hay generated type?
+### 10.1. Should an Endpoint Use a Mapper or Generated Types?
 
-Ví dụ một endpoint nhận request JAXB và trả response JAXB, còn business service làm việc với `PaymentSnapshot`:
+Example of an endpoint accepting a JAXB request and returning a JAXB response, while the business service operates on `PaymentSnapshot`:
 
 ```java
 package com.example.payment.soap.endpoint;
@@ -587,13 +587,13 @@ public class PaymentEndpoint {
 }
 ```
 
-`PaymentQueryService` là application service do dự án triển khai; code trên minh họa ranh giới, không phải chương trình độc lập đầy đủ. Khi XJC tạo `JAXBElement<T>` thay vì phần tử root có `@XmlRootElement`, cần điều chỉnh chữ ký/`ObjectFactory` và cấu hình adapter/endpoint cho phù hợp với **mã thực tế được sinh ra**.
+`PaymentQueryService` is a project-implemented application service; the code illustrates the boundary rather than a complete standalone program. When XJC emits `JAXBElement<T>` instead of `@XmlRootElement` classes, adjust method signatures, `ObjectFactory` calls, and adapter/endpoint config to match the **actual generated code**.
 
-Một lợi ích quan trọng: endpoint giữ đúng `@PayloadRoot` của hợp đồng XML, trong khi mapper điều chỉnh các kiểu Java bên trong. Đổi tên class adapter hoặc logic parse `LocalDate` không được làm thay đổi QName của payload.
+A major benefit: the endpoint keeps the exact XML contract `@PayloadRoot`, while the mapper handles Java types internally. Renaming an adapter class or `LocalDate` parsing logic must never change the payload QName.
 
-### 10.2. Phía client dùng cùng nguyên tắc
+### 10.2. Client Side Follows the Same Principle
 
-Giả sử một SOAP client gửi `GetPaymentRequest` đến hệ thống ERP:
+Suppose a SOAP client sends `GetPaymentRequest` to an ERP system:
 
 ```java
 import com.example.payment.soap.generated.v1.GetPaymentRequest;
@@ -622,20 +622,20 @@ public final class PaymentSoapClient {
 }
 ```
 
-Đoạn code giả định có `PaymentContractMapper#toDomain` và generated root classes phù hợp. Với các XJC binding khác, code có thể cần tạo `JAXBElement` và unwrap response. SOAP client phải cấu hình đúng endpoint, SOAPAction (khi binding yêu cầu), timeout, truststore và WS-Security; những việc này thuộc client adapter/config, không thuộc `XmlAdapter` xử lý ngày giờ.
+This snippet assumes `PaymentContractMapper#toDomain` and matching generated root classes exist. Under other XJC bindings, code may need to build a `JAXBElement` and unwrap the response. The SOAP client must configure the right endpoint URL, `SOAPAction` (when required by the binding), timeouts, truststore, and WS-Security; those belong to client/transport configuration, not to a date/time `XmlAdapter`.
 
-**Lựa chọn chung:** với endpoint và client cùng dựa trên một XSD/WSDL, hãy giữ rule chuyển đổi tại một nơi có thể kiểm thử. Nếu có hai hệ thống đối tác với yêu cầu timestamp khác nhau, không nên dùng một global adapter cố gắng đoán timezone theo địa chỉ service.
+**Shared rule:** when both endpoint and client share an XSD/WSDL, keep conversion rules in one testable place. If two partner systems have different timestamp rules, never build one global adapter that tries to guess timezones from service URLs.
 
-## 11. Khi nào adapter cần một bean XML phức hợp?
+## 11. When Does an Adapter Need a Complex XML Bean?
 
-`XmlAdapter` không chỉ giới hạn `String ↔ LocalDate`. `ValueType` có thể là một class JAXB có `@XmlValue`, `@XmlAttribute` và các phần tử con. Ví dụ miền nghiệp vụ có value object `Money(amount, currency)`, còn XML biểu diễn:
+`XmlAdapter` is not limited to `String ↔ LocalDate`. `ValueType` can be a JAXB bean with `@XmlValue`, `@XmlAttribute`, and child elements. For instance, if the domain has a `Money(amount, currency)` value object and XML represents it as:
 
 ```xml
 <p:total currency="USD"
          xmlns:p="urn:example:payments:v1">149.50</p:total>
 ```
 
-Ta có thể thiết kế:
+You could design:
 
 ```java
 import java.math.BigDecimal;
@@ -651,7 +651,7 @@ public class XmlMoneyValue {
 }
 ```
 
-Và adapter:
+And the adapter:
 
 ```java
 import java.math.BigDecimal;
@@ -680,7 +680,7 @@ public final class MoneyXmlAdapter
     }
 }
 
-// Domain value object do ứng dụng sở hữu.
+// Domain value object owned by the application.
 record Money(BigDecimal amount, String currency) {
     Money {
         if (amount == null || currency == null) {
@@ -690,30 +690,30 @@ record Money(BigDecimal amount, String currency) {
 }
 ```
 
-Đây là **minh họa cho một kiểu XML phức hợp khác** so với `GetPaymentResponse` ở phần 3 (phần đó có `amount` và `currency` là hai phần tử riêng). Muốn dùng cấu trúc `<total currency="...">` phải có XSD tương ứng và binding thật; không thể chỉ viết adapter rồi mong XML đã công bố tự đổi hình dạng.
+This illustrates a **different complex XML structure** from Section 3's `GetPaymentResponse` (which had `amount` and `currency` as two separate elements). Using `<total currency="...">` requires a matching XSD and real bindings; writing an adapter alone will not reshape a published XML contract.
 
-Trong thực tế, nếu hợp đồng đã tách `amount` và `currency` thành hai sibling elements, một **mapper sang `Money`** thường tự nhiên hơn adapter cho từng field vì adapter property riêng lẻ không tự động nhận được context của field bên cạnh.
+In practice, when a contract separates `amount` and `currency` into two sibling elements, a **mapper producing `Money`** is much more natural than field-level adapters, since an adapter on one property does not automatically see its sibling field.
 
-## 12. Thiết kế null, default, validation và lỗi chuyển đổi
+## 12. Designing for Null, Defaults, Validation, and Conversion Errors
 
-Adapter tốt cần quy định rõ những tình huống đặc biệt:
+A solid adapter explicitly defines edge cases:
 
-| Tình huống | Câu hỏi cần xử lý |
+| Scenario | Questions to Resolve |
 |---|---|
-| XML không có phần tử (`minOccurs=0`) | Domain dùng `null`, `Optional` hay mô hình trạng thái khác? |
-| XML có `xsi:nil="true"` | JAXB generated property là `null` hay `JAXBElement`? Có phân biệt vắng mặt/nil không? |
-| Chuỗi rỗng hoặc khoảng trắng | Hợp đồng có chấp nhận không? Có nên trim hay từ chối? |
-| Decimal `149.50` và `149.5` | Domain so giá trị hay bảo toàn cách format? |
-| Timestamp không offset | Có được suy từ timezone nghiệp vụ hay phải Fault? |
-| Giá trị vượt phạm vi Java | Có dùng `intValueExact()` và giới hạn trong XSD không? |
-| Adapter throw exception | Lỗi được map thành SOAP Fault nào? Có lộ stack trace không? |
+| Element absent in XML (`minOccurs=0`) | Does the domain use `null`, `Optional`, or another state model? |
+| `xsi:nil="true"` in XML | Is the generated JAXB property `null` or `JAXBElement`? Are absent and nil distinguished? |
+| Empty or whitespace-only string | Does the contract allow it? Trim or reject? |
+| Decimal `149.50` vs. `149.5` | Does the domain compare numeric value or preserve formatting? |
+| Timestamp without offset | Infer from a business timezone or return a Fault? |
+| Value exceeds Java range | Enforce `intValueExact()` and XSD bounds? |
+| Adapter throws an exception | Which SOAP Fault maps to it? Are stack traces hidden? |
 
-### 12.1. Không tự tạo giá trị thay thế cho dữ liệu sai
+### 12.1. Never Invent Fallback Values for Bad Input
 
-Ví dụ sau là một anti-pattern:
+The following is an anti-pattern:
 
 ```java
-// KHÔNG NÊN: dữ liệu sai lại biến thành thời điểm hiện tại.
+// DO NOT DO THIS: bad input silently becomes the current timestamp.
 public Instant unmarshal(String text) {
     try {
         return OffsetDateTime.parse(text).toInstant();
@@ -723,46 +723,46 @@ public Instant unmarshal(String text) {
 }
 ```
 
-Nó che mất lỗi tương thích và làm dữ liệu thanh toán/kiểm toán sai âm thầm. Một timestamp sai phải được xử lý như **lỗi đầu vào**; việc chuyển exception thành SOAP Fault do tầng biên phù hợp chịu trách nhiệm.
+This hides compatibility bugs and silently corrupts payment/audit data. Invalid timestamps must be treated as **input errors**; translating exceptions into SOAP Faults is the responsibility of the boundary layer.
 
-### 12.2. Tách ba loại kiểm tra
+### 12.2. Separating Three Kinds of Validation
 
-| Kiểm tra | Ví dụ | Nơi thường thực hiện |
+| Validation | Example | Typical Enforcement Point |
 |---|---|---|
-| **XSD validation** | `amount` hợp lệ với `xs:decimal`; `processedAt` đúng pattern có offset | `PayloadValidatingInterceptor` hoặc JAXB/Schema validator được cấu hình |
-| **Conversion validation** | Chuỗi dateTime chuyển được thành `Instant`; ngày không vượt Java range | `XmlAdapter` hoặc mapper |
-| **Business/authorization validation** | Đối tác có quyền tra cứu `paymentId`; tiền tệ nằm trong chính sách; request ID không trùng | Application service và security layer |
+| **XSD validation** | `amount` matches `xs:decimal`; `processedAt` matches an offset pattern | `PayloadValidatingInterceptor` or configured JAXB/Schema validator |
+| **Conversion validation** | `dateTime` string converts to `Instant`; date fits Java range | `XmlAdapter` or mapper |
+| **Business/authorization validation** | Partner is authorized for `paymentId`; currency is allowed; request ID is unique | Application service and security layer |
 
-JAXB code generation không tự bảo đảm XSD validation được bật ở runtime. Một số JAXB unmarshaller có thể nhận giá trị XML mà không kiểm mọi facet nếu không gắn `Schema`. Vì vậy không dùng việc “unmarshal thành công” để kết luận request đúng hợp đồng.
+JAXB code generation does not automatically enable XSD validation at runtime. Without a `Schema` attached, JAXB unmarshallers can accept XML values without checking every facet. Therefore, never treat "unmarshalling succeeded" as proof that a request satisfies the contract.
 
-### 12.3. SOAP Fault phải ổn định
+### 12.3. SOAP Faults Must Be Stable
 
-Khi một adapter ném `DateTimeParseException`, không nên đưa nguyên tên exception/stack trace vào SOAP Fault. Spring-WS có thể sử dụng exception resolver như `SoapFaultMappingExceptionResolver` để chuyển lỗi thành mã và reason phù hợp. Nếu hợp đồng yêu cầu detail có type, hãy thiết kế XSD/WSDL cho fault detail và kiểm thử bằng client thực.
+When an adapter throws `DateTimeParseException`, never expose raw exception class names or stack traces inside a SOAP Fault. Spring-WS can use an exception resolver such as `SoapFaultMappingExceptionResolver` to map errors into stable codes and reasons. If the contract requires a typed fault detail, model it in XSD/WSDL and test with real clients.
 
-SOAP 1.1 và SOAP 1.2 có cấu trúc Fault khác nhau. Mapping lỗi ở endpoint phải dựa trên phiên bản và policy đã thống nhất, không tự ghép XML Fault bằng chuỗi trong adapter.
+SOAP 1.1 and SOAP 1.2 have different Fault structures. Endpoint error mapping must follow the agreed version and policy—never concatenate Fault XML strings inside an adapter.
 
-## 13. Bảo mật XML và WS-Security không thuộc trách nhiệm của adapter
+## 13. XML Security and WS-Security Are Not Adapter Responsibilities
 
-`XmlAdapter` chuyển đổi **giá trị**. Nó không thay thế:
+`XmlAdapter` converts **values**. It does not replace:
 
-- Chặn DTD, XXE và external entities từ XML parser.
-- Giới hạn kích thước message, độ sâu XML, timeout và tài nguyên xử lý.
-- XSD validation trên dữ liệu không tin cậy.
-- TLS/mTLS, kiểm tra chứng chỉ server/client và quản lý truststore.
-- WS-Security signature, timestamp, UsernameToken và chống replay theo policy.
-- Kiểm tra người gọi được phép truy cập giao dịch hoặc tài khoản nào.
+- Blocking DTDs, XXE, and external entities in the XML parser.
+- Enforcing message size limits, XML depth limits, timeouts, and resource budgets.
+- XSD validation on untrusted input.
+- TLS/mTLS, server/client certificate checks, and truststore management.
+- WS-Security signatures, timestamps, UsernameTokens, and replay protection per policy.
+- Authorizing which caller may access which transaction or account.
 
-Trong Spring-WS, các trách nhiệm này phân bổ cho message factory/parser configuration, `EndpointInterceptor`, `PayloadValidatingInterceptor`, `Wss4jSecurityInterceptor`, transport security và application service.
+In Spring-WS, those responsibilities live in message factory/parser settings, `EndpointInterceptor`, `PayloadValidatingInterceptor`, `Wss4jSecurityInterceptor`, transport security, and application services.
 
-**Phân biệt timestamp:** `processedAt` của nghiệp vụ không đồng nghĩa `wsu:Timestamp` trong SOAP Header phục vụ chính sách WS-Security. Adapter dùng `Instant` không tự xác minh chữ ký XML hay thời hạn của security token. Cũng không nên đọc dữ liệu bí mật từ SOAP Header trong một adapter chỉ để parse ngày, vì làm mờ boundary và khó kiểm thử.
+**Distinguish timestamps:** business `processedAt` is unrelated to `wsu:Timestamp` in a WS-Security SOAP Header. An `Instant` adapter does not verify XML signatures or security token lifetimes. Likewise, never read secrets from SOAP Headers inside a date-parsing adapter, as doing so blurs boundaries and hampers testing.
 
-Nếu phía client dùng `WebServiceTemplate` để gửi SOAP có chữ ký, việc thay đổi lexical representation trong quá trình marshal phải được thực hiện **trước** khi ký thông điệp và tuân theo pipeline WS-Security đã cấu hình. Không chỉnh sửa body sau khi ký vì có thể làm chữ ký không còn hợp lệ.
+When a client uses `WebServiceTemplate` to send signed SOAP messages, any lexical representation adjustment during marshalling must occur **before** message signing and conform to the configured WS-Security pipeline. Never mutate the body after signing, or signatures will break.
 
-## 14. Kiểm thử adapter và khả năng tương thích
+## 14. Testing Adapters and Compatibility
 
-Adapter có vẻ nhỏ nhưng lỗi thường xuất hiện ở các ca biên: null, offset, precision, timezone, phiên bản JAXB hoặc schema.
+Adapters look small, yet bugs commonly hide in edge cases: `null`, offsets, precision, timezones, JAXB versions, or schemas.
 
-### 14.1. Unit test round-trip cho adapter ngày giờ
+### 14.1. Round-Trip Unit Tests for Date/Time Adapters
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -811,140 +811,140 @@ class XmlAdaptersTest {
 }
 ```
 
-Đây là test cho **class adapter tự viết**. Chúng không chứng minh rằng JAXB đã được cấu hình dùng adapter trên generated property; phải thêm test ở mức JAXB/marshaller và SOAP.
+These test the **hand-written adapter class**. They do not prove JAXB is configured to invoke the adapter on a generated property; add JAXB/marshaller-level and SOAP-level tests as well.
 
-### 14.2. Test đúng binding sau khi XJC sinh mã
+### 14.2. Testing Bindings After XJC Code Generation
 
-Khi dùng `.xjb`:
+When using `.xjb`:
 
-1. Build sạch từ XSD + binding, không copy generated files cũ.
-2. Kiểm tra property type thực tế trong generated Java (`Instant` hay `XMLGregorianCalendar`).
-3. Dùng JAXB marshal/unmarshal từ một XML mẫu đúng namespace và XSD.
-4. Khẳng định parse/print được gọi và giá trị round-trip giữ đúng **nghĩa**; không đòi XML output giữ nguyên prefix hay offset nếu contract cho phép biểu diễn tương đương.
-5. Chạy lại test khi tăng version XJC/JAXB, Spring Boot hoặc XSD.
+1. Clean-build from XSD + bindings without copying old generated files.
+2. Inspect actual property types in generated Java (`Instant` vs. `XMLGregorianCalendar`).
+3. Marshal/unmarshal via JAXB using a sample XML matching the namespace and XSD.
+4. Verify parse/print methods are called and round-tripped values preserve **semantics**; do not require identical prefixes or offsets if the contract permits equivalent forms.
+5. Re-run tests whenever upgrading XJC/JAXB, Spring Boot, or XSDs.
 
-Một test chỉ kiểm tra `InstantLexical.parse` pass **không đủ**: nếu `.xjb` không được build plugin nhận, generated class vẫn giữ type mặc định và converter sẽ không bao giờ được gọi.
+A unit test checking only `InstantLexical.parse` is **insufficient**: if the build plugin ignores `.xjb`, generated classes keep default types and the converter is never called.
 
-### 14.3. Test Spring-WS và client đối tác
+### 14.3. Spring-WS and Partner Client Tests
 
-| Test | Điều cần xác minh |
+| Test | What to Verify |
 |---|---|
-| JAXB marshalling/unmarshalling | XML được sinh đúng QName, order theo schema, lexical value hợp lệ |
-| `MockWebServiceClient` | `@PayloadRoot` nhận đúng SOAP payload; response và Fault đúng hợp đồng |
-| `MockWebServiceServer` | Outbound client gửi đúng request, SOAPAction và xử lý response/Fault |
-| XML schema validation | Sai date, thiếu offset theo custom rule, decimal sai range bị từ chối |
-| Không hợp lệ về bảo mật | Payload có XXE/external entity hoặc WS-Security signature sai không được xử lý nghiệp vụ |
-| Đối tác Java/.NET | Client sinh từ WSDL đọc được XML và không phụ thuộc package Java nội bộ |
-| Phiên bản JAXB | Build sạch sau đổi provider/plugin vẫn sinh được DTO và round-trip đúng |
+| JAXB marshalling/unmarshalling | Emitted XML has right QNames, schema order, and valid lexical values |
+| `MockWebServiceClient` | `@PayloadRoot` receives SOAP payload; response and Fault match contract |
+| `MockWebServiceServer` | Outbound client sends right request, `SOAPAction`, and handles response/Fault |
+| XML schema validation | Invalid dates, missing offsets per custom rules, and out-of-range decimals are rejected |
+| Security negatives | Payloads with XXE/external entities or invalid WS-Security signatures never reach business logic |
+| Java/.NET partners | Clients generated from WSDL read XML cleanly with zero dependency on internal Java packages |
+| JAXB versions | Clean build after changing provider/plugin generates DTOs and round-trips cleanly |
 
-### 14.4. Golden XML nên bao gồm những giá trị nào?
+### 14.4. What Values Should Golden XML Fixtures Include?
 
-- `2026-11-27`: ngày lịch tiêu chuẩn.
-- `2026-11-27T09:30:00+07:00` và `2026-11-27T02:30:00Z`: cùng instant với offset khác nhau.
-- `2026-11-27T09:30:00`: thiếu offset, phải bị từ chối nếu contract yêu cầu.
-- `149.50` và `149.5`: cùng giá trị decimal nhưng khác scale/format.
-- `149.501`: vượt precision minh họa khi contract quy định tối đa hai chữ số phần thập phân.
-- Missing/nil optional field: xác minh không bị ngầm biến thành `0` hoặc ngày hiện tại.
-- Namespace khác hoặc field sai thứ tự: xác minh JAXB/schema/endpoint không chấp nhận nhầm.
+- `2026-11-27`: standard calendar date.
+- `2026-11-27T09:30:00+07:00` and `2026-11-27T02:30:00Z`: identical instant with different offsets.
+- `2026-11-27T09:30:00`: missing offset, rejected if mandated by the contract.
+- `149.50` and `149.5`: equal decimal value with different scale/formatting.
+- `149.501`: exceeds illustrative precision when the contract permits at most two fractional digits.
+- Missing/nil optional fields: confirm they do not silently default to `0` or today's date.
+- Different namespace or out-of-order fields: confirm JAXB/schema/endpoint rejects mismatches.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Annotation adapter biến mất sau build | Đã sửa class ở `target/generated-sources` | Chuyển logic sang mapper hoặc external `.xjb` rồi regenerate |
-| Tạo bean `InstantXmlAdapter` nhưng getter vẫn là `XMLGregorianCalendar` | Chưa có binding metadata gắn adapter | Gắn trên class mình sở hữu hoặc cấu hình XJC binding đúng phạm vi |
-| `unmarshal` nhận nhầm kiểu/`marshal` trả nhầm kiểu | Đảo thứ tự `ValueType`/`BoundType` | Với `XmlAdapter<String, Instant>`, unmarshalling đi `String -> Instant` |
-| Thời điểm bị lệch khi chạy ở server khác timezone | Dùng `ZoneId.systemDefault()` cho XML thiếu offset | Yêu cầu offset/`Z` trong hợp đồng, parse có kiểm soát |
-| Business date đổi ngày sau khi chuyển UTC | Dùng `Instant` cho `xs:date` | Dùng `LocalDate` giữ nghĩa ngày lịch |
-| JAXB class không đổi dù đã thêm `.xjb` | Build plugin không nạp binding hoặc dùng sai namespace/version | Kiểm tra config XJC, output clean build và generated property |
-| Global binding làm hỏng field giờ hẹn | Map mọi `xs:dateTime` sang `Instant` dù semantics khác | Thu hẹp binding scope hoặc dùng domain mapper |
-| Có XSD nhưng dữ liệu sai vẫn được unmarshal | Schema validation chưa bật | Cấu hình `Schema` hoặc validation interceptor và test negative |
-| Phần tử optional bị biến thành “giá trị mặc định” | Adapter tự điền khi `null` | Thiết kế rõ absent/nil/default trong XSD và application |
-| XmlAdapter gộp `amount` và `currency` không được | Hai field là sibling, adapter của một property không nhận field kia | Dùng mapper ở mức response/domain hoặc thay schema theo version |
-| Client cũ đọc sai XML sau đổi binding | Adapter đổi lexical format hoặc ngữ nghĩa | Contract test với golden XML và consumer thực tế |
-| Exception của parser lộ ra SOAP Fault | Thiếu fault resolver/sanitization | Ánh xạ thành mã lỗi ổn định, che chi tiết nội bộ |
+| Adapter annotation vanishes after build | Edited files under `target/generated-sources` | Move logic to a mapper or external `.xjb` and regenerate |
+| Registered `InstantXmlAdapter` bean, yet getter stays `XMLGregorianCalendar` | No binding metadata attaching the adapter | Annotate self-owned classes or configure scoped XJC binding |
+| `unmarshal` gets wrong type / `marshal` returns wrong type | Swapped `ValueType`/`BoundType` order | For `XmlAdapter<String, Instant>`, unmarshalling goes `String -> Instant` |
+| Timestamps shift on servers in different timezones | Used `ZoneId.systemDefault()` for offset-less XML | Require offset/`Z` in contract and parse strictly |
+| Business date shifts by one day after UTC conversion | Used `Instant` for `xs:date` | Use `LocalDate` to preserve calendar-date semantics |
+| JAXB classes unchanged after adding `.xjb` | Build plugin did not load binding or wrong namespace/version | Check XJC config, clean-build output, and generated properties |
+| Global binding breaks an appointment time field | Mapped every `xs:dateTime` to `Instant` despite differing semantics | Narrow binding scope or use a domain mapper |
+| Invalid data still unmarshals despite XSD | Schema validation not enabled | Attach `Schema` or validation interceptor and add negative tests |
+| Optional element turns into a "default value" | Adapter filled in a fallback on `null` | Model absent/nil/default explicitly in XSD and application |
+| `XmlAdapter` cannot merge `amount` and `currency` | Sibling fields; single-property adapter lacks neighbor context | Use a response/domain-level mapper or version the schema |
+| Legacy clients misread XML after binding change | Adapter changed lexical format or semantics | Contract-test against golden XML and real consumers |
+| Parser exception leaks in SOAP Fault | Missing fault resolver/sanitization | Map to stable error codes and hide internal details |
 
-## 16. Quy trình áp dụng vào một dự án thật
+## 16. Workflow for Applying This in a Real Project
 
 ```mermaid
 flowchart TD
-    A["Gặp kiểu JAXB generated chưa phù hợp"] --> B{"Có cần đổi XML contract không?"}
-    B -->|Có| C["Review/version XSD-WSDL với đối tác"]
-    B -->|Không| D{"Chỉ domain cần kiểu khác?"}
-    D -->|Có| E["Tạo mapper boundary: generated DTO -> domain"]
-    D -->|Không, generated field phải khác| F["Dùng external XJC .xjb hoặc metadata được hỗ trợ"]
-    E --> T["Unit test mapping + SOAP contract test"]
-    F --> G["Regenerate trên clean build"]
+    A["Encounter poorly fitting generated JAXB type"] --> B{"Must the XML contract change?"}
+    B -->|Yes| C["Review/version XSD-WSDL with partners"]
+    B -->|No| D{"Does only the domain need a different type?"}
+    D -->|Yes| E["Build boundary mapper: generated DTO -> domain"]
+    D -->|No, generated field itself must differ| F["Use external XJC .xjb or supported metadata"]
+    E --> T["Unit-test mapping + SOAP contract tests"]
+    F --> G["Regenerate on clean build"]
     G --> T
     C --> T
-    T --> R["Kiểm tra QName, schema, semantics, security và interop"]
+    T --> R["Verify QNames, schema, semantics, security, and interop"]
 ```
 
-Thực hiện theo thứ tự:
+Follow these steps in order:
 
-1. **Giữ XSD/WSDL làm chuẩn.** Xác nhận field đó là ngày lịch, instant, amount hay mã định danh. Kiểm tra requirement của consumer.
-2. **Xem generated output thực tế.** Xác định type, `JAXBElement`, namespace và chỗ annotation đang nằm; không sửa file sinh.
-3. **Ưu tiên mapper nếu chỉ domain cần kiểu khác.** Tách contract DTO khỏi business rules và dễ version hóa.
-4. **Dùng `XmlAdapter` khi JAXB model do mình kiểm soát.** Viết cả `marshal` và `unmarshal`, định nghĩa null và lexical format.
-5. **Dùng external `.xjb` khi muốn đổi type ngay lúc XJC generate.** Pin toolchain, kiểm soát global/local scope, đảm bảo converter nằm trên classpath phù hợp.
-6. **Cấu hình JAXB/ Spring-WS và validation.** Không nhầm registered adapter instance với metadata gắn adapter; không bỏ schema validation.
-7. **Chạy kiểm thử round-trip, negative, SOAP và interop.** Bao gồm offset, kiểu tiền, thiếu field, SOAP Fault và XSD/WSDL version.
-8. **Quản lý thay đổi.** Nếu phải sửa QName/kiểu XML công khai, coi đó là thay đổi hợp đồng cần đánh giá tương thích với client cũ.
+1. **Keep XSD/WSDL as the baseline.** Confirm whether a field is a calendar date, instant, amount, or identifier, and verify consumer expectations.
+2. **Inspect actual generated output.** Identify types, `JAXBElement`, namespaces, and annotation locations; never edit generated files.
+3. **Prefer a mapper when only the domain needs different types.** Keep contract DTOs decoupled from business rules and easy to version.
+4. **Use `XmlAdapter` when you own the JAXB model.** Implement both `marshal` and `unmarshal`, and define null handling and lexical formats explicitly.
+5. **Use external `.xjb` when generated DTOs themselves must change types at XJC time.** Pin toolchains, limit global/local scope, and ensure converters are on the right classpath.
+6. **Configure JAXB/Spring-WS and validation.** Do not confuse registered adapter instances with binding metadata, and never skip schema validation.
+7. **Run round-trip, negative, SOAP, and interop tests.** Cover offsets, money precision, missing fields, SOAP Faults, and XSD/WSDL versions.
+8. **Govern changes.** Any change to public QNames or XML types is a contract change requiring compatibility assessment with legacy clients.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài tập 1 — Viết và kiểm thử `LocalDateXmlAdapter`
+### Exercise 1 — Implement and Test `LocalDateXmlAdapter`
 
-Với field `businessDate` kiểu `xs:date`:
+For the `businessDate` field of type `xs:date`:
 
-1. Viết adapter `XmlAdapter<String, LocalDate>`.
-2. Quy định input chỉ dùng `yyyy-MM-dd`; từ chối chuỗi không đúng định dạng.
-3. Test các ngày hợp lệ, ngày không tồn tại, null và năm nhuận.
-4. Giải thích vì sao không nên gọi `atStartOfDay(ZoneId.systemDefault())` chỉ để đổi `xs:date` thành `Instant`.
+1. Write `XmlAdapter<String, LocalDate>`.
+2. Accept only `yyyy-MM-dd`; reject malformed strings.
+3. Test valid dates, nonexistent dates, `null`, and leap years.
+4. Explain why calling `atStartOfDay(ZoneId.systemDefault())` merely to convert `xs:date` into `Instant` is unsafe.
 
-### Bài tập 2 — Refactor không sửa generated code
+### Exercise 2 — Refactor Without Editing Generated Code
 
-Giả sử XJC sinh `GetPaymentResponse#getProcessedAt()` trả `XMLGregorianCalendar`. Hãy tạo `PaymentSnapshot` có field `Instant` và một mapper, dùng `PaymentXmlValues.toInstant`. Kiểm thử:
+Assume XJC generates `GetPaymentResponse#getProcessedAt()` returning `XMLGregorianCalendar`. Create `PaymentSnapshot` with an `Instant` field and a mapper using `PaymentXmlValues.toInstant`. Test:
 
-- Response `2026-11-27T09:30:00+07:00` chuyển thành `2026-11-27T02:30:00Z`.
-- Response thiếu timezone bị từ chối theo quy tắc nghiệp vụ.
-- Sau khi xóa toàn bộ `target/generated-sources` và regenerate, mapper vẫn compile mà không cần vá generated Java.
+- Response `2026-11-27T09:30:00+07:00` converts to `2026-11-27T02:30:00Z`.
+- Response lacking a timezone is rejected per business rules.
+- After deleting `target/generated-sources` completely and regenerating, the mapper still compiles with zero patches to generated Java.
 
-### Bài tập 3 — Binding ngoài file nguồn
+### Exercise 3 — External Binding File
 
-Tạo `payments-bindings.xjb` để map `xs:dateTime` thành `Instant`, nối parse/print methods và cấu hình XJC nạp binding. Sau khi generate:
+Create `payments-bindings.xjb` mapping `xs:dateTime` to `Instant`, wire parse/print methods, and configure XJC to load the binding. After generation:
 
-1. Kiểm tra type generated đã đổi đúng chưa.
-2. Test marshal/unmarshal ở cả hai chiều.
-3. Thêm một field `xs:dateTime` diễn tả lịch tương lai không offset, rồi phân tích vì sao global binding không còn phù hợp.
-4. Đề xuất cách dùng mapper hoặc customization hẹp hơn để giải quyết.
+1. Verify the generated property type changed properly.
+2. Test marshalling and unmarshalling in both directions.
+3. Add an `xs:dateTime` field representing a future appointment without an offset, and analyze why the global binding is no longer suitable.
+4. Propose how to solve it using a mapper or narrower customization.
 
-### Bài tập 4 — Tích hợp Spring-WS
+### Exercise 4 — Spring-WS Integration
 
-Triển khai operation `GetPayment` theo XSD ở phần 3. Viết:
+Implement the `GetPayment` operation from Section 3's XSD. Build:
 
-- `@Endpoint` nhận `GetPaymentRequest` và trả `GetPaymentResponse`.
-- Application service trả `PaymentSnapshot`.
-- Mapper sinh JAXB response mà không sửa generated classes.
-- `MockWebServiceClient` kiểm tra response XML đúng namespace, `processedAt` UTC và số tiền không sai precision.
-- Test SOAP Fault khi timestamp sai hoặc request thiếu quyền; kiểm tra XML security/WS-Security theo policy giả định.
+- An `@Endpoint` accepting `GetPaymentRequest` and returning `GetPaymentResponse`.
+- An application service returning `PaymentSnapshot`.
+- A mapper producing the JAXB response without modifying generated classes.
+- `MockWebServiceClient` tests verifying response XML namespace, UTC `processedAt`, and exact money precision.
+- SOAP Fault tests for invalid timestamps or unauthorized requests, verifying XML security/WS-Security against an assumed policy.
 
-### Bài tập 5 — Nâng phiên bản hợp đồng
+### Exercise 5 — Contract Versioning
 
-Đối tác đổi field `processedAt` thành hai field `processedAt` và `sourceTimeZone`. Hãy trả lời:
+A partner splits `processedAt` into `processedAt` and `sourceTimeZone`. Answer:
 
-1. Chỉ sửa `XmlAdapter` có đủ để triển khai thay đổi hợp đồng không?
-2. Việc thêm field mới vào XSD có thể ảnh hưởng client sinh mã cũ thế nào?
-3. Cách tổ chức generated packages v1/v2 và mapper riêng để giữ business model ổn định?
-4. Những golden XML nào cần bổ sung để kiểm tra JAXB, SOAP Fault và khả năng tương thích?
+1. Is updating `XmlAdapter` alone enough to implement this contract change?
+2. How can adding a new field to the XSD affect clients built from the older codegen?
+3. How should v1/v2 generated packages and dedicated mappers be organized to keep the business model stable?
+4. Which golden XML fixtures should be added to verify JAXB, SOAP Faults, and compatibility?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Không sửa trực tiếp mã được XJC/JAXB sinh.** Mọi thay đổi thủ công trong `target/generated-sources` có thể mất ở build tiếp theo.
-- **`XmlAdapter<ValueType, BoundType>` là quy tắc chuyển đổi hai chiều**; nó cần metadata/binding chỉ rõ chỗ áp dụng, không tự chạy chỉ vì class tồn tại.
-- **Mapper ở SOAP boundary** thường là cách dễ kiểm soát nhất để chuyển `XMLGregorianCalendar`, `BigDecimal` và DTO JAXB sang `LocalDate`, `Instant`, `Money` của ứng dụng.
-- **External `.xjb`** là cách tùy chỉnh quá trình XJC sinh mã khi thật sự cần thay kiểu property trong generated DTO; luôn kiểm tra phạm vi và kết quả sinh mã.
-- **XSD/WSDL là hợp đồng dữ liệu trên dây.** Adapter và mapper chỉ điều chỉnh Java representation trong phạm vi ngữ nghĩa đã thống nhất.
-- **Round-trip, schema validation, SOAP Fault, XML security, WS-Security và interoperability test** phải được kiểm tra riêng; convert Java thành công chưa đủ chứng minh tích hợp an toàn và tương thích.
+- **Never edit XJC/JAXB-generated code directly.** Any manual change under `target/generated-sources` risks being lost on the next build.
+- **`XmlAdapter<ValueType, BoundType>` is a bidirectional conversion rule**; it requires binding metadata telling JAXB where to apply it and does not activate automatically just because the class exists.
+- **A mapper at the SOAP boundary** is usually the cleanest way to convert `XMLGregorianCalendar`, `BigDecimal`, and JAXB DTOs into domain `LocalDate`, `Instant`, and `Money`.
+- **External `.xjb` files** customize XJC generation when generated DTO property types genuinely must change; always verify scope and generated output.
+- **XSD/WSDL is the wire data contract.** Adapters and mappers only adjust the Java representation within agreed semantics.
+- **Round-trip, schema validation, SOAP Fault, XML security, WS-Security, and interoperability tests** must be verified explicitly; successful Java type conversion does not prove safe, compatible integration.
 
-Khi có ranh giới rõ giữa hợp đồng, mã sinh và mô hình ứng dụng, Spring Web Services có thể nâng cấp JAXB hoặc thay đổi logic nội bộ mà vẫn duy trì một SOAP interface ổn định với hệ thống doanh nghiệp khác.
+With clear boundaries separating contracts, generated code, and application models, Spring Web Services can upgrade JAXB or evolve internal business logic while maintaining a stable SOAP interface for partner enterprise systems.

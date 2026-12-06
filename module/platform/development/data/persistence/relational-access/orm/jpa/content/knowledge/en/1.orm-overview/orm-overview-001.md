@@ -1,14 +1,14 @@
-# Ánh xạ đối tượng – quan hệ (ORM) là gì và giải quyết vấn đề nào?
+# What Is Object–Relational Mapping (ORM) and What Problems Does It Solve?
 
-Trong ứng dụng Java, lập trình viên thường làm việc với **đối tượng**: `Customer` có tên, `PurchaseOrder` có tổng tiền và tham chiếu đến khách hàng đã đặt hàng. Nhưng cơ sở dữ liệu quan hệ lại lưu dữ liệu dưới dạng **bảng, hàng, cột, khóa chính và khóa ngoại**. Hai cách biểu diễn này phục vụ những mục đích khác nhau, nên cần một cơ chế chuyển đổi giữa chúng.
+In a Java application, developers typically work with **objects**: a `Customer` has a name, a `PurchaseOrder` has a total amount and a reference to the customer who placed the order. However, a relational database stores data in the form of **tables, rows, columns, primary keys, and foreign keys**. These two representations serve different purposes, so a conversion mechanism between them is needed.
 
-**Object–Relational Mapping (ORM)**, hay **ánh xạ đối tượng – quan hệ**, là kỹ thuật gắn các lớp và đối tượng trong chương trình với cấu trúc dữ liệu quan hệ, từ đó hỗ trợ đọc, ghi, cập nhật và xóa dữ liệu thông qua các đối tượng. Trong hệ sinh thái Java, **JPA (Jakarta Persistence)** là một đặc tả phổ biến về cách quản lý thực thể và ánh xạ; **Hibernate ORM** là một trong những công cụ triển khai đặc tả đó.
+**Object–Relational Mapping (ORM)** is a technique that binds classes and objects in a program to relational data structures, thereby supporting reading, writing, updating, and deleting data through objects. In the Java ecosystem, **JPA (Jakarta Persistence)** is a widely used specification for managing entities and mappings; **Hibernate ORM** is one of the tools that implement that specification.
 
-Mục tiêu quan trọng nhất của ORM là giảm phần việc chuyển đổi lặp đi lặp lại giữa mô hình đối tượng và mô hình quan hệ, đồng thời cung cấp một cách nhất quán để quản lý dữ liệu có vòng đời dài hơn một lần chạy chương trình. ORM vẫn làm việc với cơ sở dữ liệu quan hệ và SQL; nó không khiến cấu trúc bảng, truy vấn hay giao dịch trở nên không cần thiết.
+The most important goal of ORM is to reduce repetitive conversion work between the object model and the relational model, while providing a consistent way to manage data whose lifecycle spans beyond a single program execution. ORM still works with relational databases and SQL; it does not make table structures, queries, or transactions unnecessary.
 
-## 1. Vì sao đối tượng và bảng không khớp nhau hoàn toàn?
+## 1. Why Do Objects and Tables Not Match Completely?
 
-Giả sử một hệ thống bán hàng cần lưu khách hàng và đơn hàng. Trong mã Java, ta tự nhiên nghĩ đến hai đối tượng có quan hệ tham chiếu:
+Suppose a sales system needs to store customers and orders. In Java code, we naturally think of two objects with a reference relationship:
 
 ```text
 Customer
@@ -21,76 +21,76 @@ PurchaseOrder
   customer ──────────────> Customer(id = 10, name = "Lan")
 ```
 
-Trong cơ sở dữ liệu quan hệ, cùng thông tin đó có thể được lưu như sau:
+In a relational database, the same information can be stored as follows:
 
-**Bảng `customers`**
+**Table `customers`**
 
 | id (PK) | name |
 | --- | --- |
 | 10 | Lan |
 
-**Bảng `purchase_orders`**
+**Table `purchase_orders`**
 
 | id (PK) | customer_id (FK) | total_amount |
 | --- | --- | --- |
 | 105 | 10 | 199000.00 |
 
-Đối tượng `PurchaseOrder` giữ một **tham chiếu** đến `Customer`; hàng trong `purchase_orders` chỉ giữ giá trị **khóa ngoại** `customer_id = 10`. Khi đọc đơn hàng, chương trình phải quyết định có tải thêm khách hàng hay không, khi nào tải, và làm sao để hai đối tượng cùng tham chiếu đến một khách hàng nhất quán trong phạm vi làm việc hiện tại.
+The `PurchaseOrder` object holds a **reference** to `Customer`; the row in `purchase_orders` only holds the **foreign key** value `customer_id = 10`. When reading an order, the program must decide whether to load the customer as well, when to load it, and how to ensure two objects referencing the same customer remain consistent within the current working scope.
 
-Đây là một ví dụ của **sự khác biệt giữa mô hình đối tượng và mô hình quan hệ** (*object–relational impedance mismatch*).
+This is an example of the **object–relational impedance mismatch**.
 
-| Góc nhìn | Mô hình đối tượng Java | Mô hình quan hệ |
+| Perspective | Java Object Model | Relational Model |
 | --- | --- | --- |
-| Đơn vị cấu trúc | Lớp, thuộc tính, đối tượng | Bảng, cột, hàng |
-| Định danh | Tham chiếu đối tượng; có thể có trường `id` | Khóa chính (`PRIMARY KEY`) |
-| Liên kết | Tham chiếu, tập hợp đối tượng | Khóa ngoại (`FOREIGN KEY`), bảng nối, `JOIN` |
-| Kiểu dữ liệu | `String`, `BigDecimal`, `LocalDate`, enum... | `VARCHAR`, `NUMERIC`, `DATE`, các kiểu SQL... |
-| Kế thừa | `extends`, interface, đa hình | Không có mô hình kế thừa tương ứng trực tiếp giữa các bảng |
-| Truy cập dữ liệu | Đi qua trường và phương thức | Chọn hàng, lọc, nhóm, nối bảng bằng truy vấn |
-| Vòng đời | Được tạo, thay đổi, giải phóng trong bộ nhớ | Được lưu bền vững qua các phiên chạy ứng dụng |
+| Structural unit | Class, attribute, object | Table, column, row |
+| Identity | Object reference; may have an `id` field | Primary key (`PRIMARY KEY`) |
+| Association | References, collections of objects | Foreign key (`FOREIGN KEY`), join tables, `JOIN` |
+| Data types | `String`, `BigDecimal`, `LocalDate`, enum... | `VARCHAR`, `NUMERIC`, `DATE`, SQL types... |
+| Inheritance | `extends`, interface, polymorphism | No direct equivalent inheritance model between tables |
+| Data access | Navigating through fields and methods | Selecting rows, filtering, grouping, joining tables via queries |
+| Lifecycle | Created, modified, and garbage-collected in memory | Persisted across application runs |
 
-ORM cung cấp các quy tắc để thu hẹp khoảng cách này. Chẳng hạn, một đối tượng có thể được ánh xạ vào một hàng; thuộc tính `customer` được ánh xạ thành khóa ngoại `customer_id`; thuộc tính `totalAmount` được chuyển thành cột `total_amount` với kiểu số thích hợp.
+ORM provides rules to bridge this gap. For example, an object can be mapped to a row; the `customer` attribute is mapped to the `customer_id` foreign key; the `totalAmount` attribute is converted to the `total_amount` column with an appropriate numeric type.
 
-## 2. ORM thực hiện công việc gì?
+## 2. What Work Does an ORM Perform?
 
-Một ORM điển hình sử dụng **metadata ánh xạ** (thường qua annotation hoặc cấu hình) để biết:
+A typical ORM uses **mapping metadata** (often via annotations or configuration) to know:
 
-1. Lớp nào biểu diễn dữ liệu cần lưu trữ, và nó tương ứng với bảng nào.
-2. Thuộc tính nào tương ứng với cột nào, kiểu dữ liệu và ràng buộc cần thiết là gì.
-3. Thuộc tính nào là khóa chính, khóa chính được cấp phát ra sao.
-4. Quan hệ giữa các đối tượng tương ứng với khóa ngoại hay bảng nối nào.
-5. Những thay đổi nào cần được đồng bộ xuống cơ sở dữ liệu trong một giao dịch.
+1. Which class represents the data to be persisted, and which table it corresponds to.
+2. Which attribute corresponds to which column, and what data types and constraints are required.
+3. Which attribute is the primary key, and how the primary key is generated.
+4. Which foreign key or join table corresponds to relationships between objects.
+5. Which changes need to be synchronized to the database within a transaction.
 
-Luồng hoạt động khái quát:
+High-level execution flow:
 
 ```text
-Mã Java làm việc với đối tượng
+Java code working with objects
         |
         v
-API ORM / JPA (EntityManager hoặc lớp truy cập dữ liệu)
+ORM / JPA API (EntityManager or data access layer)
         |
         v
-ORM đọc metadata, quản lý thực thể, tạo / thực thi SQL
+ORM reads metadata, manages entities, generates / executes SQL
         |
         v
 JDBC driver
         |
         v
-Cơ sở dữ liệu quan hệ (bảng, khóa, chỉ mục, giao dịch)
+Relational database (tables, keys, indexes, transactions)
 ```
 
-Ví dụ, lời gọi `entityManager.find(Customer.class, 10L)` yêu cầu tìm một thực thể `Customer` theo khóa chính. ORM có thể sử dụng dữ liệu đã được quản lý trong *persistence context* hoặc thực hiện truy vấn SQL tương đương `SELECT ... FROM customers WHERE id = ?`, sau đó chuyển hàng kết quả thành một đối tượng Java. Việc truy vấn SQL thực sự xảy ra khi nào phụ thuộc vào trạng thái của thực thể, bộ nhớ đệm, cấu hình và nhà cung cấp ORM.
+For example, the call `entityManager.find(Customer.class, 10L)` requests finding a `Customer` entity by primary key. The ORM may use data already managed in the *persistence context* or execute an SQL query equivalent to `SELECT ... FROM customers WHERE id = ?`, then convert the result row into a Java object. When the SQL query actually executes depends on the entity's state, cache, configuration, and the ORM provider.
 
-Khi ghi dữ liệu, ORM có thể tạo các câu lệnh `INSERT`, `UPDATE`, `DELETE` dựa trên trạng thái thực thể. Câu lệnh cụ thể và thời điểm thực thi có thể khác nhau giữa các công cụ hoặc chiến lược cấp phát khóa chính.
+When writing data, the ORM can generate `INSERT`, `UPDATE`, and `DELETE` statements based on entity state. The exact statements and execution timing may vary between tools or primary key generation strategies.
 
-## 3. Những vấn đề ORM giúp giải quyết
+## 3. Problems That ORM Helps Solve
 
-### 3.1. Giảm mã chuyển đổi hàng dữ liệu thành đối tượng
+### 3.1. Reducing Boilerplate Code That Converts Data Rows into Objects
 
-Với JDBC thuần, ngay cả thao tác lấy một khách hàng cũng thường đòi hỏi mở câu lệnh, gán tham số, chạy truy vấn, đọc từng cột và tạo đối tượng:
+With plain JDBC, even fetching a single customer typically requires opening a statement, binding parameters, running the query, reading each column, and constructing an object:
 
 ```java
-// connection là JDBC Connection đang được quản lý ở bên ngoài.
+// connection is a JDBC Connection managed externally.
 CustomerView customer = null;
 
 try (PreparedStatement statement = connection.prepareStatement(
@@ -107,30 +107,30 @@ try (PreparedStatement statement = connection.prepareStatement(
     }
 }
 
-// Ví dụ kiểu nhận dữ liệu: record CustomerView(Long id, String name) {}
+// Example target data type: record CustomerView(Long id, String name) {}
 ```
 
-Khi bảng có nhiều cột hoặc truy vấn nối nhiều bảng, phần mã đọc `ResultSet`, chuyển kiểu, xây dựng đối tượng và xử lý quan hệ sẽ dài thêm. Với một lớp đã được ánh xạ bằng JPA, thao tác tương ứng có thể được diễn đạt ngắn gọn:
+When a table has many columns or a query joins multiple tables, the code for reading `ResultSet`, converting types, building objects, and handling relationships grows longer. With a class mapped using JPA, the corresponding operation can be expressed concisely:
 
 ```java
 Customer customer = entityManager.find(Customer.class, customerId);
 ```
 
-ORM đảm nhận phần ánh xạ đã khai báo. Điều này đặc biệt hữu ích khi ứng dụng có nhiều thực thể và các thao tác CRUD thông thường. JDBC vẫn là lựa chọn hợp lý nếu cần kiểm soát trực tiếp từng câu SQL hoặc chỉ đọc dữ liệu đơn giản.
+The ORM takes care of the declared mapping. This is especially useful when an application has many entities and standard CRUD operations. JDBC remains a reasonable choice if direct control over every SQL statement is needed or when only simple data reads are performed.
 
-### 3.2. Biểu diễn và quản lý quan hệ giữa các thực thể
+### 3.2. Representing and Managing Relationships Between Entities
 
-Trong Java, việc đi từ đơn hàng sang khách hàng thường là `order.getCustomer()`. Trong cơ sở dữ liệu, thao tác này phải dựa trên `customer_id` và có thể cần `JOIN` hoặc một truy vấn riêng.
+In Java, navigating from an order to a customer is usually `order.getCustomer()`. In the database, this operation must rely on `customer_id` and may require a `JOIN` or a separate query.
 
-ORM cho phép khai báo các kiểu quan hệ như `@ManyToOne`, `@OneToMany`, `@OneToOne` và `@ManyToMany`. Từ metadata đó, ORM biết cách liên kết khóa ngoại với tham chiếu hoặc tập hợp đối tượng. Nó cũng hỗ trợ cấu hình **tải ngay/tải trì hoãn** (*eager/lazy loading*) và quy tắc **lan truyền thao tác** (*cascade*) khi phù hợp.
+ORM lets you declare relationship types such as `@ManyToOne`, `@OneToMany`, `@OneToOne`, and `@ManyToMany`. From that metadata, the ORM knows how to link foreign keys to object references or collections. It also supports configuring **eager/lazy loading** and **cascade** rules when appropriate.
 
-Tuy vậy, quan hệ trong mã không đồng nghĩa ORM sẽ truy vấn hiệu quả trong mọi trường hợp. Truy cập một quan hệ tải trì hoãn có thể phát sinh thêm SQL; tải hàng loạt mà không cân nhắc có thể gây hiện tượng **N+1 query**.
+However, having relationships in code does not mean the ORM will query efficiently in every case. Accessing a lazy-loaded relationship can trigger extra SQL; loading in bulk without careful design can cause the **N+1 query** problem.
 
-### 3.3. Theo dõi thay đổi và đồng bộ dữ liệu
+### 3.3. Tracking Changes and Synchronizing Data
 
-Một ORM như Hibernate thường quản lý các thực thể bên trong *persistence context* (ngữ cảnh lưu trữ). Trong phạm vi ngữ cảnh đó, thực thể được quản lý có **định danh nhất quán**: đối với cùng loại thực thể và cùng khóa chính, các lần tìm kiếm thường trả về cùng một phiên bản đối tượng được quản lý.
+An ORM like Hibernate typically manages entities inside a *persistence context*. Within that context, a managed entity has **consistent identity**: for the same entity type and the same primary key, repeated lookups usually return the same managed object instance.
 
-Khi thuộc tính của thực thể được quản lý thay đổi, ORM có thể nhận biết sự thay đổi (*dirty checking*) và đồng bộ xuống database trong quá trình *flush*. Ví dụ:
+When an attribute of a managed entity changes, the ORM can detect the modification (*dirty checking*) and synchronize it to the database during *flush*. For example:
 
 ```java
 EntityTransaction transaction = entityManager.getTransaction();
@@ -139,20 +139,20 @@ transaction.begin();
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, 105L);
 if (order == null) {
     transaction.rollback();
-    throw new IllegalArgumentException("Không tìm thấy đơn hàng");
+    throw new IllegalArgumentException("Order not found");
 }
 
 order.changeTotalAmount(new BigDecimal("250000.00"));
-transaction.commit(); // ORM đồng bộ thay đổi theo vòng đời giao dịch.
+transaction.commit(); // ORM synchronizes changes according to the transaction lifecycle.
 ```
 
-Đoạn này minh họa `EntityManager` quản lý giao dịch trực tiếp trong môi trường Java SE. Ở ứng dụng có giao dịch do framework hoặc container quản lý, cách bắt đầu/kết thúc giao dịch sẽ khác. Ví dụ cũng giả định không có lỗi trong khi thao tác; mã ứng dụng thực tế cần rollback và giải phóng tài nguyên theo môi trường chạy.
+This snippet illustrates `EntityManager` managing transactions directly in a Java SE environment. In applications with framework- or container-managed transactions, the way transactions are started and ended differs. The example also assumes no errors occur during the operation; real application code must handle rollback and resource cleanup according to the runtime environment.
 
-Tính năng theo dõi thay đổi giúp bớt các lệnh cập nhật thủ công. Nó chỉ áp dụng đúng theo trạng thái của thực thể và ngữ cảnh quản lý; sửa một đối tượng **detached** không tự động làm database thay đổi.
+Change tracking reduces manual update statements. It applies strictly according to entity state and the persistence context; modifying a **detached** object does not automatically update the database.
 
-### 3.4. Nhất quán cách làm việc với truy vấn và giao dịch
+### 3.4. Consistent Approach to Queries and Transactions
 
-ORM thường đi kèm một API nhất quán cho việc tìm, lưu, xóa và truy vấn dữ liệu. Trong JPA, ngoài truy vấn theo khóa chính, ta có thể dùng **JPQL** để viết truy vấn theo tên thực thể và thuộc tính Java:
+ORM usually comes with a consistent API for finding, saving, deleting, and querying data. In JPA, besides querying by primary key, you can use **JPQL** to write queries in terms of Java entity names and attributes:
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -163,19 +163,19 @@ List<PurchaseOrder> orders = entityManager.createQuery(
     .getResultList();
 ```
 
-JPQL thao tác với `PurchaseOrder` và `totalAmount`, trong khi SQL làm việc với `purchase_orders` và `total_amount`. ORM chuyển truy vấn sang SQL theo hệ quản trị và cách ánh xạ tương ứng. Tham số `:minimum` được truyền theo cơ chế tham số hóa, thay vì nối trực tiếp chuỗi đầu vào thành câu truy vấn.
+JPQL operates on `PurchaseOrder` and `totalAmount`, whereas SQL operates on `purchase_orders` and `total_amount`. The ORM translates the query into SQL according to the database engine and mapping. The `:minimum` parameter is passed using parameterized binding instead of directly concatenating input strings into the query.
 
-ORM cũng phối hợp với giao dịch để bảo đảm một nhóm thao tác thành công hoặc thất bại theo cam kết của database. **ACID, khóa, mức cô lập và ràng buộc toàn vẹn vẫn do hệ quản trị cơ sở dữ liệu thực thi**; ORM không tự thay thế chúng.
+ORM also coordinates with transactions to ensure a group of operations succeeds or fails according to database guarantees. **ACID, locks, isolation levels, and integrity constraints are still enforced by the database management system**; ORM does not replace them.
 
-### 3.5. Hỗ trợ tính di động và bảo trì
+### 3.5. Supporting Portability and Maintainability
 
-Việc định nghĩa ánh xạ tập trung giúp đổi tên thuộc tính, chỉnh quan hệ hoặc thay cấu trúc mã dễ kiểm soát hơn so với đặt mã đọc cột thủ công ở nhiều nơi. JPA đưa ra API chung, còn nhà cung cấp ORM có thể xử lý khác biệt SQL giữa các hệ quản trị (*SQL dialect*).
+Centralizing mapping definitions makes renaming attributes, adjusting relationships, or refactoring code structure easier to control than scattering manual column-reading code across many places. JPA provides a common API, while ORM providers handle SQL differences across database systems (*SQL dialect*).
 
-**Tính di động chỉ mang tính tương đối**: kiểu dữ liệu đặc thù, câu SQL native, cú pháp phân trang, khóa, hàm database và hiệu năng truy vấn vẫn có thể phụ thuộc hệ quản trị. Tương tự, ORM không thay công cụ quản lý thay đổi schema như Flyway hoặc Liquibase.
+**Portability is only relative**: vendor-specific data types, native SQL statements, pagination syntax, locking, database functions, and query performance can still depend on the database management system. Likewise, ORM does not replace schema migration tools such as Flyway or Liquibase.
 
-## 4. Ví dụ ánh xạ bằng JPA: từ bảng sang thực thể Java
+## 4. JPA Mapping Example: From Tables to Java Entities
 
-Tiếp tục ví dụ `Customer` và `PurchaseOrder`. Giả sử database PostgreSQL có schema tối giản sau:
+Continuing the `Customer` and `PurchaseOrder` example. Suppose a PostgreSQL database has the following minimal schema:
 
 ```sql
 CREATE TABLE customers (
@@ -190,7 +190,7 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Ta có thể ánh xạ bằng Jakarta Persistence như sau. Lớp thứ nhất biểu diễn bảng `customers`:
+We can map this using Jakarta Persistence as follows. The first class represents the `customers` table:
 
 ```java
 import jakarta.persistence.Column;
@@ -211,7 +211,7 @@ public class Customer {
     private String name;
 
     protected Customer() {
-        // Constructor không tham số để JPA khởi tạo thực thể.
+        // No-arg constructor for JPA to instantiate entities.
     }
 
     public Customer(String name) {
@@ -228,7 +228,7 @@ public class Customer {
 }
 ```
 
-Lớp thứ hai biểu diễn bảng `purchase_orders` và quan hệ nhiều đơn hàng thuộc về một khách hàng:
+The second class represents the `purchase_orders` table and the relationship where many orders belong to one customer:
 
 ```java
 import java.math.BigDecimal;
@@ -258,7 +258,7 @@ public class PurchaseOrder {
     private BigDecimal totalAmount;
 
     protected PurchaseOrder() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public PurchaseOrder(Customer customer, BigDecimal totalAmount) {
@@ -284,19 +284,19 @@ public class PurchaseOrder {
 }
 ```
 
-Ý nghĩa những annotation quan trọng:
+Meaning of key annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| `@Entity` | Khai báo lớp là thực thể có thể được JPA quản lý. |
-| `@Table(name = ...)` | Chỉ rõ bảng tương ứng. |
-| `@Id` | Xác định thuộc tính định danh thực thể. |
-| `@GeneratedValue` | Khai báo chiến lược tạo giá trị khóa chính. |
-| `@Column` | Cấu hình cột, tên cột, khả năng `NULL`, độ dài hoặc độ chính xác. |
-| `@ManyToOne` | Biểu diễn nhiều đơn hàng có thể tham chiếu cùng một khách hàng. |
-| `@JoinColumn` | Xác định cột khóa ngoại `customer_id` dùng cho quan hệ. |
+| `@Entity` | Declares the class as an entity that can be managed by JPA. |
+| `@Table(name = ...)` | Explicitly specifies the corresponding table. |
+| `@Id` | Identifies the entity identifier attribute. |
+| `@GeneratedValue` | Declares the primary key generation strategy. |
+| `@Column` | Configures the column, column name, nullability, length, or precision. |
+| `@ManyToOne` | Represents that multiple orders can reference the same customer. |
+| `@JoinColumn` | Specifies the foreign key column `customer_id` used for the relationship. |
 
-Khi đã có một khách hàng mang khóa chính `10`, việc tạo đơn hàng có thể viết ở mức đối tượng:
+Once a customer with primary key `10` exists, creating an order can be written at the object level:
 
 ```java
 EntityTransaction transaction = entityManager.getTransaction();
@@ -305,7 +305,7 @@ try {
 
     Customer customer = entityManager.find(Customer.class, 10L);
     if (customer == null) {
-        throw new IllegalArgumentException("Không tìm thấy khách hàng");
+        throw new IllegalArgumentException("Customer not found");
     }
 
     PurchaseOrder order = new PurchaseOrder(
@@ -323,68 +323,68 @@ try {
 }
 ```
 
-Đây là đoạn mã dùng trong môi trường **giao dịch do ứng dụng quản lý**, với `entityManager` đã được tạo trước đó và sẽ được đóng ở phạm vi thích hợp. Nó minh họa cách gọi API, không phải một chương trình hoàn chỉnh về cấu hình kết nối.
+This snippet is used in an **application-managed transaction** environment, where `entityManager` has been created beforehand and will be closed in an appropriate scope. It illustrates API usage, not a complete program with connection configuration.
 
-ORM sẽ biết rằng `order.customer` liên quan đến cột `purchase_orders.customer_id` và có thể tạo câu lệnh SQL có ý nghĩa tương tự:
+The ORM knows that `order.customer` maps to the `purchase_orders.customer_id` column and can generate an SQL statement with equivalent semantics:
 
 ```sql
 INSERT INTO purchase_orders (customer_id, total_amount)
 VALUES (10, 199000.00);
 ```
 
-SQL trên chỉ mô tả **ý nghĩa thao tác**; SQL thực tế do provider sinh ra có thể dùng tham số `?`, câu lệnh nhận khóa tự sinh, hoặc thứ tự cột khác. Với chiến lược `IDENTITY`, việc chèn bản ghi có thể diễn ra sớm để lấy khóa chính, không nhất thiết đợi tới `commit`.
+The SQL above only illustrates the **semantic intent of the operation**; the actual SQL generated by the provider may use `?` parameters, statements to retrieve auto-generated keys, or a different column order. With the `IDENTITY` strategy, record insertion may occur early to obtain the primary key, rather than necessarily waiting until `commit`.
 
-## 5. Phân biệt ORM, JPA, Hibernate, JDBC và Spring Data JPA
+## 5. Distinguishing ORM, JPA, Hibernate, JDBC, and Spring Data JPA
 
-Các thuật ngữ này cùng xuất hiện trong ứng dụng Java nhưng nằm ở các tầng khác nhau:
+These terms appear together in Java applications, yet they sit at different layers:
 
-| Thành phần | Bản chất | Ví dụ trách nhiệm |
+| Component | Nature | Example Responsibilities |
 | --- | --- | --- |
-| **ORM** | Kỹ thuật/nhóm công cụ ánh xạ đối tượng với dữ liệu quan hệ | Ánh xạ lớp–bảng, thuộc tính–cột, quản lý vòng đời thực thể |
-| **JPA / Jakarta Persistence** | Đặc tả và API chuẩn về persistence trong Java | `@Entity`, `EntityManager`, JPQL |
-| **Hibernate ORM** | Công cụ ORM, đồng thời là một provider triển khai Jakarta Persistence | Thực thi ánh xạ, quản lý persistence context, sinh SQL |
-| **JDBC** | API Java mức thấp để làm việc với database quan hệ | `Connection`, `PreparedStatement`, `ResultSet` |
-| **Spring Data JPA** | Lớp trừu tượng repository xây dựng trên JPA | `JpaRepository`, suy diễn truy vấn từ tên phương thức |
+| **ORM** | Technique/category of tools for mapping objects to relational data | Class–table and attribute–column mapping, entity lifecycle management |
+| **JPA / Jakarta Persistence** | Standard specification and API for persistence in Java | `@Entity`, `EntityManager`, JPQL |
+| **Hibernate ORM** | An ORM tool, and also a provider implementing Jakarta Persistence | Executing mappings, managing persistence context, generating SQL |
+| **JDBC** | Low-level Java API for working with relational databases | `Connection`, `PreparedStatement`, `ResultSet` |
+| **Spring Data JPA** | Repository abstraction layer built on top of JPA | `JpaRepository`, deriving queries from method names |
 
-Ví dụ, khi dùng `JpaRepository<Customer, Long>`, lập trình viên đang sử dụng Spring Data JPA; bên dưới có thể là API Jakarta Persistence, một provider như Hibernate, rồi JDBC driver để giao tiếp database. **Spring Data JPA không phải tên khác của Hibernate**, và **JPA không phải một database**.
+For example, when using `JpaRepository<Customer, Long>`, the developer is using Spring Data JPA; underneath may sit the Jakarta Persistence API, a provider such as Hibernate, and then the JDBC driver to communicate with the database. **Spring Data JPA is not another name for Hibernate**, and **JPA is not a database**.
 
-## 6. ORM không giải quyết được điều gì?
+## 6. What Does ORM Not Solve?
 
-ORM hữu ích nhưng việc che đi một phần SQL có thể khiến ta bỏ sót chi phí thực tế. Những giới hạn đáng lưu ý gồm:
+ORM is useful, but hiding part of the SQL can cause you to overlook actual costs. Notable limitations include:
 
-- **Hiệu năng truy vấn vẫn cần thiết kế:** Lấy danh sách 100 đơn hàng rồi lần lượt truy cập `getCustomer()` có thể tạo một truy vấn lấy đơn hàng và nhiều truy vấn bổ sung. Tùy trường hợp cần `JOIN FETCH`, entity graph, truy vấn projection hoặc truy vấn riêng phù hợp.
-- **Lazy loading phụ thuộc ngữ cảnh:** Truy cập một quan hệ chưa tải sau khi ngữ cảnh persistence đóng có thể không thực hiện được. Cần quyết định dữ liệu sẽ được tải ở ranh giới giao dịch nào.
-- **Thiết kế bảng vẫn quan trọng:** Chỉ mục, khóa ngoại, `NOT NULL`, chuẩn hóa dữ liệu và chiến lược migration phải được thiết kế và quản lý. Annotation không bảo đảm schema tối ưu hay dữ liệu hợp lệ trong mọi tình huống.
-- **Giao dịch và đồng thời không biến mất:** Phải hiểu commit, rollback, mức cô lập và khi cần khóa lạc quan/bi quan. Việc hai người cùng sửa một bản ghi có thể cần `@Version` hoặc cơ chế kiểm soát đồng thời thích hợp.
-- **ORM không thay toàn bộ SQL:** Báo cáo tổng hợp, xử lý dữ liệu hàng loạt, câu truy vấn đặc thù database hoặc thao tác cần tối ưu sâu đôi khi phù hợp hơn với SQL trực tiếp, JDBC hoặc công cụ truy vấn chuyên dụng.
-- **Không phải mọi đối tượng đều là entity:** DTO dùng cho API, dữ liệu hiển thị hoặc kết quả báo cáo thường không cần và không nên được quản lý như thực thể ORM.
+- **Query performance still requires design:** Fetching a list of 100 orders and then accessing `getCustomer()` one by one can produce one query for orders plus many additional queries. Depending on the case, you may need `JOIN FETCH`, an entity graph, a projection query, or an appropriate separate query.
+- **Lazy loading depends on context:** Accessing an unloaded relationship after the persistence context closes may fail. You must decide which data needs to be loaded within a transaction boundary.
+- **Table design still matters:** Indexes, foreign keys, `NOT NULL`, data normalization, and migration strategies must be designed and managed. Annotations do not guarantee an optimal schema or valid data in every situation.
+- **Transactions and concurrency do not disappear:** You must understand commit, rollback, isolation levels, and when optimistic/pessimistic locking is needed. Two users editing the same record concurrently may require `@Version` or an appropriate concurrency control mechanism.
+- **ORM does not replace all SQL:** Aggregate reports, bulk data processing, database-specific queries, or operations requiring deep optimization are sometimes better suited to direct SQL, JDBC, or specialized query tools.
+- **Not every object is an entity:** DTOs for APIs, display data, or report results usually do not need to—and should not—be managed as ORM entities.
 
-Vì vậy, sử dụng ORM tốt đòi hỏi hiểu cả **mô hình Java** lẫn **mô hình quan hệ**. Nên kiểm tra SQL được sinh ra và kế hoạch thực thi khi xuất hiện vấn đề hiệu năng, thay vì suy luận chỉ từ số dòng mã Java.
+Therefore, using ORM well requires understanding both the **Java model** and the **relational model**. You should inspect the generated SQL and execution plans when performance issues arise, rather than reasoning solely from the number of lines of Java code.
 
-## 7. Khi nào nên dùng ORM, khi nào nên cân nhắc cách khác?
+## 7. When Should You Use ORM, and When Should You Consider Alternatives?
 
-| Nhu cầu | Hướng tiếp cận thường phù hợp | Lý do |
+| Need | Typically Suitable Approach | Reason |
 | --- | --- | --- |
-| Ứng dụng nghiệp vụ nhiều thực thể, quan hệ và CRUD | ORM/JPA | Tận dụng ánh xạ và quản lý trạng thái thực thể; giảm mã lặp |
-| Phát triển theo mô hình domain với quy tắc nghiệp vụ gắn với thực thể | ORM/JPA | Dễ biểu diễn và thao tác trên quan hệ đối tượng |
-| Báo cáo đọc nhiều, chọn ít cột, phép tổng hợp phức tạp | SQL, projection hoặc công cụ truy vấn chuyên dụng | Kiểm soát dữ liệu truy xuất và kế hoạch thực thi rõ hơn |
-| Import/export hoặc cập nhật hàng loạt dữ liệu rất lớn | JDBC batch, bulk SQL hay phương án chuyên biệt | Tránh tạo và theo dõi quá nhiều entity không cần thiết |
-| Dịch vụ nhỏ chỉ có vài truy vấn cố định | JDBC hoặc ORM tùy bối cảnh | Cân nhắc độ phức tạp, nhu cầu ánh xạ và khả năng bảo trì |
+| Business application with many entities, relationships, and CRUD | ORM/JPA | Leverage mapping and entity state management; reduce boilerplate |
+| Domain-model development with business rules tied to entities | ORM/JPA | Easy to express and operate on object relationships |
+| Read-heavy reporting, selecting few columns, complex aggregations | SQL, projections, or specialized query tools | Clearer control over retrieved data and execution plans |
+| Importing/exporting or bulk-updating very large datasets | JDBC batch, bulk SQL, or specialized approaches | Avoid creating and tracking too many unnecessary entities |
+| Small service with only a few fixed queries | JDBC or ORM depending on context | Weigh complexity, mapping needs, and maintainability |
 
-Đây không phải lựa chọn loại trừ tuyệt đối. Một ứng dụng có thể dùng JPA cho nghiệp vụ thông thường và dùng native SQL hoặc JDBC cho các tác vụ được xác định rõ là cần tối ưu riêng.
+This is not an all-or-nothing choice. An application can use JPA for standard business workflows while using native SQL or JDBC for tasks clearly identified as needing specialized optimization.
 
-## 8. Những hiểu lầm thường gặp
+## 8. Common Misconceptions
 
-**“ORM giúp không cần học SQL?”** Không. ORM sinh và thực thi SQL; muốn thiết kế quan hệ, chẩn đoán lỗi khóa ngoại, tránh N+1 và tối ưu ứng dụng vẫn cần hiểu SQL cùng database.
+**"Does ORM mean you don't need to learn SQL?"** No. ORM generates and executes SQL; designing relationships, diagnosing foreign key errors, avoiding N+1, and tuning the application still require understanding SQL and the database.
 
-**“Một đối tượng Java luôn tương ứng đúng một hàng trong một bảng?”** Đây là trường hợp phổ biến, nhưng ánh xạ thực tế còn có quan hệ nhiều bảng, kế thừa, kiểu nhúng (*embeddable*) và các cách ánh xạ khác. Không nên coi quy tắc một lớp–một bảng là định nghĩa đầy đủ của ORM.
+**"Does one Java object always correspond to exactly one row in one table?"** That is a common case, but real mappings also include multi-table relationships, inheritance, embeddable types, and other mapping strategies. You should not treat the one-class–one-table rule as the complete definition of ORM.
 
-**“Gọi `persist()` luôn phát ngay `INSERT`?”** Không nhất thiết. JPA có cơ chế *flush*, và thời điểm chạy SQL tùy provider, chiến lược định danh và bối cảnh giao dịch.
+**"Does calling `persist()` always issue an `INSERT` immediately?"** Not necessarily. JPA has a *flush* mechanism, and SQL execution timing depends on the provider, identifier strategy, and transaction context.
 
-**“Có ORM là database sẽ tự bảo đảm mọi cập nhật đúng?”** Không. Ràng buộc dữ liệu, thiết kế giao dịch, xử lý xung đột cập nhật và kiểm soát quyền truy cập vẫn là trách nhiệm thiết kế của ứng dụng và database.
+**"With ORM, will the database automatically ensure every update is correct?"** No. Data constraints, transaction design, update conflict handling, and access control remain the design responsibility of the application and database.
 
-## 9. Ghi nhớ cốt lõi
+## 9. Core Takeaways
 
-ORM là **cầu nối giữa đối tượng trong chương trình và dữ liệu trong cơ sở dữ liệu quan hệ**. Nó giải quyết việc ánh xạ lớp–bảng, thuộc tính–cột, tham chiếu–khóa ngoại và giảm mã CRUD/chuyển đổi thủ công. Một ORM có khả năng quản lý thực thể như Hibernate còn giúp theo dõi thay đổi, quản lý quan hệ và phối hợp đồng bộ dữ liệu với giao dịch.
+ORM is a **bridge between objects in a program and data in a relational database**. It solves class–table, attribute–column, and reference–foreign key mapping and reduces manual CRUD/conversion code. An ORM with entity management capabilities like Hibernate also helps track changes, manage relationships, and coordinate data synchronization with transactions.
 
-Đổi lại, lập trình viên phải nhận thức rõ SQL phía dưới, phạm vi quản lý thực thể, ranh giới giao dịch và chi phí tải dữ liệu. Nắm được điều này là nền tảng để học các khái niệm tiếp theo của JPA: `@Entity`, trạng thái thực thể, `EntityManager`, quan hệ, truy vấn JPQL và tối ưu hiệu năng.
+In return, developers must be aware of the underlying SQL, entity management scope, transaction boundaries, and data-loading costs. Grasping this forms the foundation for learning subsequent JPA concepts: `@Entity`, entity states, `EntityManager`, relationships, JPQL queries, and performance optimization.

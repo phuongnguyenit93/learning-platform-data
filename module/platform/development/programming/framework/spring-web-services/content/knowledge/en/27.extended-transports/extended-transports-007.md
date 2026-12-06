@@ -1,46 +1,46 @@
-# Tổng quan transport email, XMPP và nhu cầu tích hợp chuyên biệt
+# Overview of Email and XMPP Transports and Specialized Integration Needs
 
-## 1. Vì sao SOAP cần transport ngoài HTTP?
+## 1. Why Does SOAP Need Transports Beyond HTTP?
 
-Trong module **SPRING_WEB_SERVICES**, dịch vụ SOAP được phát triển theo hướng **contract-first**: XSD định nghĩa cấu trúc dữ liệu, WSDL mô tả operation và binding, JAXB/OXM ánh xạ XML, còn Spring-WS điều phối thông điệp tới @Endpoint. Tuy nhiên, không phải đối tác nào cũng có thể gọi một HTTP endpoint trực tiếp. Một tổ chức có thể chỉ cho phép trao đổi qua mailbox email; một hệ thống nội bộ có thể đã có mạng XMPP và định danh JID để gửi thông điệp giữa các actor.
+In the **SPRING_WEB_SERVICES** module, SOAP services are developed **contract-first**: XSD defines data structures, WSDL describes operations and bindings, JAXB/OXM maps XML, and Spring-WS dispatches messages to `@Endpoint`. However, not every partner can call an HTTP endpoint directly. An organization may only permit exchanges via email mailboxes; an internal system may already operate an XMPP network with JID identities to pass messages between actors.
 
-Spring-WS tách **SOAP message** khỏi **transport**. Cùng một WebServiceMessage có thể được gửi qua nhiều sender, được receiver chuyển tới MessageDispatcher, rồi xử lý bởi endpoint mapping, interceptor và @Endpoint. Vì vậy, XSD/WSDL và business endpoint có thể giữ ổn định khi thay đổi kênh truyền tải, miễn payload/Envelope và quy ước tích hợp tương thích.
+Spring-WS decouples the **SOAP message** from the **transport**. The same `WebServiceMessage` can be sent via multiple senders, handed by a receiver to `MessageDispatcher`, and processed by endpoint mappings, interceptors, and `@Endpoint`. Thus, XSD/WSDL and business endpoints can stay stable when swapping delivery channels, provided payloads/Envelopes and integration conventions are compatible.
 
-Ở Spring-WS **4.1.4**, các transport đang được tài liệu và API công bố gồm:
+In Spring-WS **4.1.4**, documented and API-published transports include:
 
-- **Email:** MailMessageSender phía client, MailMessageReceiver phía server. Request được gửi qua SMTP; response được lấy qua POP3 hoặc IMAP.
-- **XMPP:** XmppMessageSender phía client, XmppMessageReceiver phía server. Triển khai dựa trên thư viện Smack và địa chỉ JID.
-- **Các thành phần dùng chung:** WebServiceMessageFactory, WebServiceTemplate, MessageDispatcher, endpoint mappings, EndpointInterceptor và JAXB/OXM.
+- **Email:** `MailMessageSender` on the client, `MailMessageReceiver` on the server. Requests are sent via SMTP; responses are retrieved via POP3 or IMAP.
+- **XMPP:** `XmppMessageSender` on the client, `XmppMessageReceiver` on the server. Implemented using the Smack library and JID addresses.
+- **Shared components:** `WebServiceMessageFactory`, `WebServiceTemplate`, `MessageDispatcher`, endpoint mappings, `EndpointInterceptor`, and JAXB/OXM.
 
-Đây là các transport thực sự trong Spring-WS, không phải chỉ ví dụ cũ. Tuy nhiên, chúng không phải HTTP với tên khác: cách nhận phản hồi, timeout, routing, bảo mật, độ tin cậy và vận hành đều khác.
+These are real transports in Spring-WS, not merely legacy examples. However, they are not HTTP under another name: response retrieval, timeouts, routing, security, reliability, and operations all differ.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài thuộc chương **Truyền tải mở rộng**, bạn có thể:
+After this lesson in the **Extended Transports** chapter, you will be able to:
 
-1. Phân biệt SOAP message, SOAP binding và transport.
-2. Mô tả vai trò WebServiceMessageSender, WebServiceMessageReceiver, MessageDispatcher và WebServiceMessageFactory.
-3. Hiểu luồng email SOAP qua SMTP, POP3/IMAP, MailMessageSender, MailMessageReceiver và MonitoringStrategy.
-4. Hiểu luồng XMPP SOAP qua XmppMessageSender, XmppMessageReceiver, Smack và JID.
-5. Chọn polling, IMAP IDLE, receive timeout, correlation và reply routing phù hợp.
-6. Phân biệt Spring-WS transports với channel adapters của Spring Integration.
-7. Thiết kế bảo mật transport/message, allowlist destination, giới hạn payload và xử lý lỗi.
-8. Lập kế hoạch kiểm thử và vận hành cho các tích hợp email/XMPP.
+1. Distinguish SOAP messages, SOAP bindings, and transports.
+2. Describe the roles of `WebServiceMessageSender`, `WebServiceMessageReceiver`, `MessageDispatcher`, and `WebServiceMessageFactory`.
+3. Understand email SOAP flows across SMTP, POP3/IMAP, `MailMessageSender`, `MailMessageReceiver`, and `MonitoringStrategy`.
+4. Understand XMPP SOAP flows across `XmppMessageSender`, `XmppMessageReceiver`, Smack, and JIDs.
+5. Choose appropriate polling, IMAP IDLE, receive timeouts, correlation, and reply routing.
+6. Distinguish Spring-WS transports from Spring Integration channel adapters.
+7. Design transport/message security, destination allowlists, payload limits, and error handling.
+8. Plan testing and operations for email/XMPP integrations.
 
-**Nguyên tắc trung tâm:** XSD/WSDL mô tả dữ liệu và ý nghĩa operation. Transport quyết định message được chuyển đi và phản hồi đến theo cách nào. Đổi transport không tự giải quyết retry, duplicate, identity, authorization hoặc transaction.
+**Core principle:** XSD/WSDL describes data and operation semantics. Transport decides how messages move and how responses return. Changing transports does not automatically solve retries, duplicates, identity, authorization, or transactions.
 
-## 2. Mô hình chung: message không đồng nhất với đường truyền
+## 2. General Model: The Message Is Not the Delivery Channel
 
-### 2.1. Các lớp cần phân biệt
+### 2.1. Layers to Distinguish
 
-| Lớp | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 | --- | --- | --- |
-| Business contract | Định nghĩa request, response, Fault và quy tắc dữ liệu. | XSD SubmitInvoiceRequest, WSDL SubmitInvoice. |
-| SOAP message | Envelope, Header, Body, Fault và MIME parts nếu có. | SOAP 1.1 Envelope chứa XML payload. |
-| Message factory | Tạo/đọc WebServiceMessage từ representation của transport. | SaajSoapMessageFactory. |
-| Spring-WS dispatcher | Mapping message tới endpoint, gọi interceptor và adapter. | MessageDispatcher, PayloadRootAnnotationMethodEndpointMapping. |
-| Transport | Gửi/nhận message qua kênh bên ngoài. | HTTP, email, XMPP, JMS. |
-| Application service | Thực hiện nghiệp vụ và quản lý trạng thái. | Kiểm tra hóa đơn, cấp receipt, cập nhật trạng thái. |
+| Business contract | Defines requests, responses, Faults, and data rules. | XSD `SubmitInvoiceRequest`, WSDL `SubmitInvoice`. |
+| SOAP message | Envelope, Header, Body, Fault, and MIME parts if present. | SOAP 1.1 Envelope carrying XML payload. |
+| Message factory | Creates/reads `WebServiceMessage` from transport representations. | `SaajSoapMessageFactory`. |
+| Spring-WS dispatcher | Maps messages to endpoints, invokes interceptors and adapters. | `MessageDispatcher`, `PayloadRootAnnotationMethodEndpointMapping`. |
+| Transport | Sends/receives messages over external channels. | HTTP, email, XMPP, JMS. |
+| Application service | Executes business logic and manages state. | Validates invoice, issues receipt, updates status. |
 
 ~~~mermaid
 flowchart TD
@@ -61,11 +61,11 @@ flowchart TD
     M --> N["SOAP response / Fault"]
 ~~~
 
-Sơ đồ là mô hình khái niệm. Với email, server thường có receiver độc lập theo dõi mailbox; với XMPP, receiver đăng ký xử lý message trên một XMPP connection. Không phải mọi transport đều đi qua MessageDispatcherServlet hoặc HTTP servlet.
+This diagram is conceptual. With email, the server usually runs an independent receiver monitoring a mailbox; with XMPP, the receiver registers message handling on an XMPP connection. Not every transport passes through `MessageDispatcherServlet` or an HTTP servlet.
 
-### 2.2. WebServiceTemplate chọn sender bằng URI
+### 2.2. `WebServiceTemplate` Selects a Sender by URI
 
-Phía client, WebServiceTemplate marshal/unmarshal object và chọn WebServiceMessageSender phù hợp với URI đích. Có thể đặt defaultUri trên template hoặc truyền URI lúc gọi. Template cũng cho phép cấu hình một hay nhiều message senders.
+On the client side, `WebServiceTemplate` marshals/unmarshals objects and picks the `WebServiceMessageSender` matching the target URI. You can set a `defaultUri` on the template or pass the URI at call time. The template can also be configured with one or multiple message senders.
 
 ~~~java
 Object response = webServiceTemplate.marshalSendAndReceive(
@@ -73,18 +73,18 @@ Object response = webServiceTemplate.marshalSendAndReceive(
     request);
 ~~~
 
-hoặc dùng defaultUri đã cấu hình:
+or use a configured `defaultUri`:
 
 ~~~java
 Object response =
     webServiceTemplate.marshalSendAndReceive(request);
 ~~~
 
-Scheme của URI là tín hiệu để sender hỗ trợ transport tương ứng. Sender còn có thể kiểm tra destination bằng DestinationPolicy. Không ghép URI nhận từ người dùng vào lời gọi mà không xác thực/allowlist.
+The URI scheme signals which sender handles the transport. Senders can also check destinations using `DestinationPolicy`. Never interpolate user-supplied URIs into calls without validation/allowlisting.
 
-### 2.3. Endpoint nên độc lập SMTP và XMPP
+### 2.3. Endpoints Should Be Independent of SMTP and XMPP
 
-Một endpoint tốt xử lý ý nghĩa XML nghiệp vụ, không tự mở mailbox hoặc đăng nhập XMPP server.
+A well-designed endpoint processes business XML semantics without opening mailboxes or logging into XMPP servers itself.
 
 ~~~java
 @Endpoint
@@ -107,39 +107,39 @@ public class InvoiceEndpoint {
 }
 ~~~
 
-Các lớp request/response được sinh từ XSD; service là thành phần ứng dụng. Endpoint có thể xử lý cùng QName và payload khi receiver chuyển message tương thích tới dispatcher.
+Request/response classes are generated from XSD; the service is an application component. The endpoint handles the same QName and payload whenever a receiver forwards compatible messages to the dispatcher.
 
-**Giới hạn:** cùng XSD/WSDL không có nghĩa hành vi transport giống nhau. HTTP thường trả response trên cùng exchange; email trả thư riêng; XMPP gửi stanza reply. Timeout, reply address, lỗi delivery và retry semantics vẫn khác nhau.
+**Limitation:** sharing XSD/WSDL does not mean transport behaviors match. HTTP typically returns a response on the same exchange; email sends a separate message; XMPP sends a reply stanza. Timeouts, reply addresses, delivery errors, and retry semantics still differ.
 
-## 3. So sánh HTTP, email và XMPP
+## 3. Comparing HTTP, Email, and XMPP
 
-| Tiêu chí | HTTP/HTTPS | Email transport | XMPP transport |
+| Criterion | HTTP/HTTPS | Email transport | XMPP transport |
 | --- | --- | --- | --- |
-| Địa chỉ | URL/URI dịch vụ. | Mailbox qua mailto URI. | JID qua xmpp URI. |
-| Kênh chính | Request/response trên kết nối HTTP. | SMTP gửi; POP3/IMAP nhận. | Kết nối XMPP, message stanza qua Smack. |
-| Client | HTTP message sender. | MailMessageSender. | XmppMessageSender. |
-| Server | HTTP receiver/Servlet. | MailMessageReceiver theo dõi mailbox. | XmppMessageReceiver dùng connection. |
-| Response | Thường trong cùng HTTP exchange. | Email riêng được gửi về mailbox. | Message XMPP khác, cần correlation. |
-| Nhịp nhận | Khi HTTP request tới. | Polling hoặc IMAP IDLE. | Theo sự kiện message trên connection. |
-| Độ trễ | Thường thấp và tương tác ngay. | Có thể cao, phụ thuộc queue/polling/mail server. | Thường gần thời gian thực, phụ thuộc kết nối/server. |
-| Presence | Không phải chức năng lõi. | Không có presence như mạng actor. | Hỗ trợ presence. |
-| Rủi ro | TLS/proxy/rate limits/HTTP retries. | Spam, mailbox quota, MIME parsing, duplicate/late mail. | JID routing, connection state, stanza limits, domain policy. |
+| Address | Service URL/URI. | Mailbox via `mailto` URI. | JID via `xmpp` URI. |
+| Primary channel | Request/response over HTTP connection. | SMTP send; POP3/IMAP receive. | XMPP connection, message stanzas via Smack. |
+| Client | HTTP message sender. | `MailMessageSender`. | `XmppMessageSender`. |
+| Server | HTTP receiver/Servlet. | `MailMessageReceiver` polling mailbox. | `XmppMessageReceiver` using connection. |
+| Response | Usually within same HTTP exchange. | Separate email sent back to mailbox. | Separate XMPP message, needs correlation. |
+| Receive trigger | When HTTP request arrives. | Polling or IMAP IDLE. | Message events on connection. |
+| Latency | Usually low and interactive. | Can be high, depending on queues/polling/mail servers. | Usually near real-time, depending on connection/server. |
+| Presence | Not a core feature. | No actor-network presence. | Supports presence. |
+| Risks | TLS/proxies/rate limits/HTTP retries. | Spam, mailbox quotas, MIME parsing, duplicate/late mail. | JID routing, connection state, stanza limits, domain policies. |
 
-**Không chọn transport theo sở thích công nghệ.** Hãy bắt đầu từ khả năng của đối tác, độ trễ chấp nhận được, mô hình response, mức tải, payload size, security boundary và chi phí vận hành.
+**Do not choose a transport based on technical preference.** Start from partner capabilities, acceptable latency, response model, load, payload size, security boundaries, and operational costs.
 
-## 4. Email transport trong Spring-WS
+## 4. Email Transport in Spring-WS
 
-### 4.1. Luồng xử lý email SOAP
+### 4.1. SOAP Email Flow
 
-Email transport dùng ba thành phần:
+Email transport relies on three components:
 
-- **SMTP:** gửi request hoặc response.
-- **POP3 hoặc IMAP:** truy xuất mailbox chứa request/response.
-- **Mailbox:** nơi lưu message, thường là folder như INBOX.
+- **SMTP:** sends requests or responses.
+- **POP3 or IMAP:** accesses mailboxes containing requests/responses.
+- **Mailbox:** stores messages, typically in folders like `INBOX`.
 
-Server-side MailMessageReceiver theo dõi folder POP3/IMAP, chuyển email thành WebServiceMessage, đưa vào MessageDispatcher, sau đó gửi response qua SMTP.
+Server-side `MailMessageReceiver` monitors a POP3/IMAP folder, converts emails into `WebServiceMessage`, hands them to `MessageDispatcher`, and sends responses via SMTP.
 
-Client-side MailMessageSender tạo email từ WebServiceMessage, gửi SMTP rồi chờ email phản hồi ở POP3/IMAP. Vì vậy client có thể bị block trong giai đoạn đợi response.
+Client-side `MailMessageSender` builds an email from `WebServiceMessage`, sends it via SMTP, and waits for a reply email via POP3/IMAP. Thus the client may block while awaiting the response.
 
 ~~~mermaid
 sequenceDiagram
@@ -150,41 +150,41 @@ sequenceDiagram
     participant D as MessageDispatcher
     participant E as @Endpoint
     participant MBR as Client reply mailbox
-    C->>SMTP: Gửi email chứa SOAP request
-    SMTP->>MB: Phân phối vào mailbox server
-    R->>MB: Poll hoặc IMAP IDLE
-    MB-->>R: Email mới
-    R->>D: Chuyển WebServiceMessage
-    D->>E: Dispatch theo SOAP payload
-    E-->>D: SOAP response hoặc Fault
-    D->>SMTP: Gửi response qua SMTP
-    SMTP->>MBR: Phân phối mail phản hồi
-    C->>MBR: Poll POP3/IMAP và nhận response
+    C->>SMTP: Send email containing SOAP request
+    SMTP->>MB: Deliver to server mailbox
+    R->>MB: Poll or IMAP IDLE
+    MB-->>R: New email
+    R->>D: Pass WebServiceMessage
+    D->>E: Dispatch by SOAP payload
+    E-->>D: SOAP response or Fault
+    D->>SMTP: Send response via SMTP
+    SMTP->>MBR: Deliver reply email
+    C->>MBR: Poll POP3/IMAP and receive response
 ~~~
 
-Sơ đồ minh họa một luồng request/response. Thư có thể đến trễ, trùng, bị lọc spam, nằm trong folder khác hoặc bị mail server từ chối. Email delivery không đồng nghĩa business operation đã được xử lý thành công.
+This diagram illustrates a request/response flow. Emails can arrive late, be duplicated, hit spam filters, land in other folders, or be rejected by mail servers. Email delivery does not equate to successful business execution.
 
-### 4.2. MailMessageReceiver và MonitoringStrategy
+### 4.2. `MailMessageReceiver` and `MonitoringStrategy`
 
-MailMessageReceiver là server-side component chạy độc lập, cần:
+`MailMessageReceiver` is a standalone server-side component requiring:
 
-1. WebServiceMessageFactory để dựng SOAP message;
-2. MessageDispatcher để chuyển request tới endpoint;
-3. storeUri để truy cập mailbox nhận request, thường là POP3/IMAP;
-4. transportUri để gửi response, thường là SMTP;
-5. MonitoringStrategy để phát hiện thư mới.
+1. `WebServiceMessageFactory` to build SOAP messages;
+2. `MessageDispatcher` to route requests to endpoints;
+3. `storeUri` to access the inbound request mailbox, usually POP3/IMAP;
+4. `transportUri` to send responses, usually SMTP;
+5. `MonitoringStrategy` to detect new mail.
 
-| Strategy | Cách hoạt động | Khi phù hợp |
+| Strategy | How it works | When suitable |
 | --- | --- | --- |
-| PollingMonitoringStrategy | Poll folder theo chu kỳ. | IMAP server không hỗ trợ IDLE hoặc muốn cơ chế đơn giản. |
-| Pop3PollingMonitoringStrategy | Strategy dành cho POP3. | Mailbox POP3; không dùng PollingMonitoringStrategy chung cho POP3. |
-| ImapIdleMonitoringStrategy | Dựa trên IMAP IDLE để được thông báo khi mailbox thay đổi. | IMAP server hỗ trợ IDLE và cần giảm polling định kỳ. |
+| `PollingMonitoringStrategy` | Polls folder periodically. | IMAP server lacks IDLE or simple mechanism desired. |
+| `Pop3PollingMonitoringStrategy` | Dedicated strategy for POP3. | POP3 mailboxes; do not use generic `PollingMonitoringStrategy` for POP3. |
+| `ImapIdleMonitoringStrategy` | Relies on IMAP IDLE notifications on mailbox changes. | IMAP server supports IDLE and periodic polling should be minimized. |
 
-Spring-WS cho phép thay đổi pollingInterval và deleteMessages. Javadoc Spring-WS 4.1.4 nêu polling interval mặc định của PollingMonitoringStrategy là 60 giây; hãy cấu hình rõ interval theo yêu cầu triển khai thay vì phụ thuộc mặc định. Các monitoring strategies mặc định xóa email đã xử lý; có thể thay đổi deleteMessages nếu cần policy lưu trữ riêng.
+Spring-WS allows configuring `pollingInterval` and `deleteMessages`. Spring-WS 4.1.4 Javadoc documents `PollingMonitoringStrategy`'s default polling interval as 60 seconds; set the interval explicitly per deployment needs rather than relying on defaults. Monitoring strategies delete processed emails by default; adjust `deleteMessages` if retention policies require otherwise.
 
-**Cần phân biệt:** xóa mail sau khi handler chạy không phải transaction chung với database nghiệp vụ. Nếu process chết sau khi lưu hóa đơn nhưng trước khi hoàn tất xử lý mailbox, message có thể được gửi lại hoặc trạng thái mailbox không phản ánh business commit. Phải có idempotency/dedup ở tầng nghiệp vụ.
+**Important distinction:** deleting mail after the handler runs is not in the same transaction as the business database. If the process dies after saving an invoice but before finishing mailbox cleanup, the message may be reprocessed or mailbox state may fail to reflect the business commit. Business-layer idempotency/deduplication is mandatory.
 
-### 4.3. Ví dụ cấu hình server-side email transport
+### 4.3. Server-Side Email Transport Configuration Example
 
 ~~~xml
 <beans>
@@ -209,28 +209,28 @@ Spring-WS cho phép thay đổi pollingInterval và deleteMessages. Javadoc Spri
 </beans>
 ~~~
 
-Đây là **khung cấu hình minh họa**, giả định dependency Jakarta Mail và các bean endpoint mapping được cấu hình phù hợp. messageDispatcher trong dự án thực phải được nối với endpoint mappings và exception resolvers; ví dụ không phải một ứng dụng hoàn chỉnh.
+This is an **illustrative configuration skeleton**, assuming Jakarta Mail dependencies and endpoint mapping beans are configured appropriately. In a real project, `messageDispatcher` must be wired with endpoint mappings and exception resolvers; this snippet is not a complete application.
 
-Các URI mail phải đến từ secret/configuration system có kiểm soát. Không ghi username/password thật của mailbox vào XML trong Git hoặc log.
+Mail URIs must come from a controlled secret/configuration system. Never put real mailbox usernames/passwords into XML checked into Git or logs.
 
-### 4.4. URI và cấu hình MailMessageSender
+### 4.4. URIs and `MailMessageSender` Configuration
 
-Client MailMessageSender dùng URI đích dạng:
+Client `MailMessageSender` uses target URIs such as:
 
 ~~~text
 mailto:partner@example.com
 mailto:partner@example.com?subject=SOAP%20Request
 ~~~
 
-Các URI chỉ định mailbox nhận request; sender cần thêm:
+The URI identifies the receiving mailbox; the sender also needs:
 
-- transportUri: mail transport dùng để gửi (thường SMTP);
-- storeUri: mail store dùng để nhận response (POP3/IMAP);
-- from: địa chỉ gửi được quản trị;
-- receive timeout: thời gian client chờ thư phản hồi;
-- subject/metadata theo convention đã thống nhất với đối tác.
+- `transportUri`: mail transport for sending (usually SMTP);
+- `storeUri`: mail store for receiving responses (POP3/IMAP);
+- `from`: managed sender address;
+- receive timeout: how long the client waits for reply mail;
+- subject/metadata conventions agreed upon with the partner.
 
-Ví dụ client:
+Client example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -272,78 +272,78 @@ public class EmailSoapClientConfiguration {
 }
 ~~~
 
-Đây là ví dụ Spring-WS 4.1.x với Jakarta Mail. Package MailMessageSender vẫn nằm trong org.springframework.ws.transport.mail. Giá trị 120_000 chỉ minh họa; client cần cấu hình timeout theo polling interval, độ trễ mail server và SLA. Javadoc yêu cầu receive sleep time không nhỏ hơn polling interval của receiver trong request/response conversation.
+This is a Spring-WS 4.1.x example with Jakarta Mail. `MailMessageSender` remains in package `org.springframework.ws.transport.mail`. The value `120_000` is illustrative; configure timeouts based on polling intervals, mail server latency, and SLAs. Javadoc requires receive sleep time to be no smaller than the receiver's polling interval in request/response conversations.
 
-Một số trường hợp nên truyền URI lúc gọi thay cho defaultUri, nhất là khi một client gửi nhiều đối tác. Không ghép địa chỉ email tùy ý vào URI mà không xác thực/allowlist.
+In some cases, pass the URI per call rather than using `defaultUri`, especially when one client targets multiple partners. Never interpolate arbitrary email addresses into URIs without validation/allowlisting.
 
-### 4.5. Email request/response không tương đương một HTTP round trip
+### 4.5. Email Request/Response Is Not Equivalent to an HTTP Round Trip
 
-MailMessageSender có thể đợi response mail, nhưng điều đó không biến SMTP thành transport đồng bộ có latency thấp. Client đang thực hiện một request/response API ở tầng Java trong khi bên dưới là quá trình lưu trữ, chuyển phát và truy xuất mail riêng biệt.
+`MailMessageSender` can wait for a reply email, but that does not turn SMTP into a low-latency synchronous transport. The client invokes a request/response API in Java while underneath separate mail storage, relay, and retrieval processes execute.
 
-Các hệ quả:
+Consequences:
 
-- Timeout dài không chứng minh server đã thất bại; email request có thể còn trong queue.
-- Retry có thể tạo hai email và hai lần thực hiện nghiệp vụ.
-- Subject không đủ làm correlation key duy nhất.
-- Một mailbox có thể nhận email từ nguồn ngoài danh sách đối tác.
-- Server có thể nhận email đã bị sửa, forward hoặc chuyển qua gateway khác.
-- SMTP accepted không đồng nghĩa người nhận đã nhận hoặc xử lý; cần receipt/acknowledgement ở tầng ứng dụng nếu quan trọng.
+- A long timeout does not prove the server failed; the request email may still sit in a queue.
+- Retries can send two emails and execute business logic twice.
+- Subject lines alone are not sufficient as unique correlation keys.
+- A mailbox can receive emails from sources outside the partner list.
+- The server may receive emails altered, forwarded, or routed through other gateways.
+- SMTP acceptance does not mean the recipient received or processed the message; use application-level receipts/acknowledgements when important.
 
-Nếu use case cần xử lý chậm, nên thiết kế **acknowledgement + correlation ID + operation status** thay vì giữ thread chờ mail vô thời hạn.
+If the use case tolerates slow processing, design **acknowledgement + correlation ID + operation status** rather than blocking threads waiting for mail indefinitely.
 
-### 4.6. Out-of-band reply và an toàn destination
+### 4.6. Out-of-Band Replies and Destination Safety
 
-Với WS-Addressing ReplyTo/FaultTo, server có thể phải gửi response tới địa chỉ ngoài luồng request. Với mail sender, Spring-WS kiểm tra mailbox có hợp lệ và mặc định từ chối một số local-only mailbox host. Có thể gắn DestinationPolicy nếu cần allowlist domain hoặc quy tắc nghiêm ngặt hơn.
+With WS-Addressing `ReplyTo`/`FaultTo`, the server may need to send responses to an address outside the request stream. For mail senders, Spring-WS validates mailboxes and rejects certain local-only mailbox hosts by default. Attach a `DestinationPolicy` if domain allowlists or stricter rules are needed.
 
-Đây là một ranh giới an ninh quan trọng: **không cho requester tùy ý điều khiển server gửi SOAP Fault tới mailbox nội bộ hay địa chỉ ngoài tenant**. Cần:
+This is a critical security boundary: **never let a requester steer the server into sending SOAP Faults to internal mailboxes or cross-tenant addresses**. Enforce:
 
-- Allowlist domain/email recipient theo đối tác đã xác thực;
-- Kiểm tra mailbox syntax, header injection, recipient count và độ dài;
-- Không tin ReplyTo chỉ vì nó có QName hợp lệ;
-- Chặn địa chỉ localhost/internal-only và destination không được phép;
-- Ghi audit destination ở mức metadata đã chuẩn hóa;
-- Giới hạn SMTP relay, outbound rate và kích thước attachment.
+- Domain/email recipient allowlists tied to authenticated partners;
+- Mailbox syntax checks, header injection protection, recipient counts, and length limits;
+- Never trusting `ReplyTo` merely because it carries a valid QName;
+- Blocking localhost/internal-only addresses and unauthorized destinations;
+- Auditing destinations at normalized metadata levels;
+- Limiting SMTP relay access, outbound rates, and attachment sizes.
 
-Nếu không cần out-of-band reply, nên giữ response trong convention mailbox đã định trước.
+If out-of-band replies are unnecessary, keep responses within pre-agreed mailbox conventions.
 
-## 5. XMPP transport trong Spring-WS
+## 5. XMPP Transport in Spring-WS
 
-### 5.1. XMPP là mạng messaging có định danh, không phải email realtime
+### 5.1. XMPP Is an Identity-Based Messaging Network, Not Real-Time Email
 
-**XMPP (Extensible Messaging and Presence Protocol)**, trước đây thường được gọi là Jabber, là giao thức nhắn tin dựa trên XML. Trong hệ thống XMPP, các actor có địa chỉ **Jabber ID/JID**, có thể gửi message trực tiếp và phát trạng thái presence.
+**XMPP (Extensible Messaging and Presence Protocol)**, formerly commonly called Jabber, is an XML-based messaging protocol. In XMPP, actors have **Jabber ID/JID** addresses, can exchange direct messages, and broadcast presence states.
 
-Spring-WS sử dụng thư viện **Smack** để tích hợp XMPP. Hai thành phần chính:
+Spring-WS uses the **Smack** library for XMPP integration. Two main components:
 
-- XmppMessageSender: triển khai WebServiceMessageSender, dùng cho WebServiceTemplate;
-- XmppMessageReceiver: nhận XMPP message trên server và chuyển tới MessageDispatcher.
+- `XmppMessageSender`: implements `WebServiceMessageSender`, used by `WebServiceTemplate`;
+- `XmppMessageReceiver`: receives XMPP messages on the server and forwards them to `MessageDispatcher`.
 
-Spring-WS 4.1.4 vẫn công bố các sender/receiver này trong package org.springframework.ws.transport.xmpp; đây là support transport cụ thể của Spring-WS.
+Spring-WS 4.1.4 still publishes these sender/receiver classes in `org.springframework.ws.transport.xmpp`; this is an explicit Spring-WS transport implementation.
 
-### 5.2. JID và xmpp URI
+### 5.2. JIDs and `xmpp` URIs
 
-JID thường có cấu trúc:
+A JID typically follows the structure:
 
 ~~~text
 localpart@domainpart/resource
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 invoice-bot@example.org/soap-gateway
 ~~~
 
-xmpp URI dùng destination JID:
+An `xmpp` URI specifies the destination JID:
 
 ~~~text
 xmpp:invoice-bot@example.org
 ~~~
 
-Resource có thể mô tả một kết nối/client cụ thể. Khi thiết kế routing, phải thống nhất destination JID, account đăng nhập, domain của XMPP service và cách xử lý message reply.
+The resource can identify a specific connection/client. When designing routing, align on destination JIDs, login accounts, XMPP service domains, and reply handling.
 
-Không dùng JID như một chuỗi email. JID có quy tắc chuẩn hóa/định danh riêng; domain của JID còn liên hệ với service domain của connection.
+Do not treat a JID as an email string. JIDs have their own normalization/identity rules; a JID's domain also relates to the connection's service domain.
 
-### 5.3. Luồng XMPP SOAP
+### 5.3. XMPP SOAP Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -353,28 +353,28 @@ sequenceDiagram
     participant R as XmppMessageReceiver
     participant D as MessageDispatcher
     participant E as @Endpoint
-    C->>S: Tạo SOAP WebServiceMessage
-    S->>X: Gửi XMPP message tới JID server
-    X->>R: Message stanza đến receiver
-    R->>D: Chuyển thành WebServiceMessage
-    D->>E: Dispatch theo payload QName
+    C->>S: Create SOAP WebServiceMessage
+    S->>X: Send XMPP message to server JID
+    X->>R: Message stanza arrives at receiver
+    R->>D: Convert to WebServiceMessage
+    D->>E: Dispatch by payload QName
     E-->>D: SOAP response / Fault
     D-->>R: Response message
-    R->>X: Gửi reply stanza
-    X-->>S: Reply đến client
+    R->>X: Send reply stanza
+    X-->>S: Reply reaches client
 ~~~
 
-Sơ đồ mô tả request-response thông thường. XMPP còn có presence, stanza extensions và khả năng nhiều actor tương tác; tuy nhiên XmppMessageSender vẫn thực hiện một WebServiceConnection có receive call. Không nên suy rằng marshalSendAndReceive qua XMPP đồng nghĩa ứng dụng đã được thiết kế thành workflow bất đồng bộ hoàn chỉnh.
+This diagram shows a standard request-response flow. XMPP also has presence, stanza extensions, and multi-actor interactions; however, `XmppMessageSender` still executes a `WebServiceConnection` with a receive call. Do not assume `marshalSendAndReceive` over XMPP means the application is designed as a full asynchronous workflow.
 
-### 5.4. XMPP connection và receiver
+### 5.4. XMPP Connection and Receiver
 
-Server-side XmppMessageReceiver cần:
+Server-side `XmppMessageReceiver` requires:
 
-- XMPPConnection/XMPPTCPConnection đã kết nối và xác thực;
-- WebServiceMessageFactory;
-- MessageReceiver, thường là MessageDispatcher.
+- A connected and authenticated `XMPPConnection`/`XMPPTCPConnection`;
+- A `WebServiceMessageFactory`;
+- A `MessageReceiver`, usually `MessageDispatcher`.
 
-Cấu hình XML minh họa:
+Illustrative XML configuration:
 
 ~~~xml
 <beans>
@@ -394,16 +394,16 @@ Cấu hình XML minh họa:
     </bean>
     <bean id="messageDispatcher"
           class="org.springframework.ws.soap.server.SoapMessageDispatcher">
-        <!-- Cấu hình endpointMappings và exceptionResolvers trong ứng dụng thực. -->
+        <!-- Configure endpointMappings and exceptionResolvers in a real application. -->
     </bean>
 </beans>
 ~~~
 
-Đây là cấu hình khung. Dependency Smack và các thành phần transport phải tương thích Spring-WS version đang dùng; thông tin đăng nhập lấy từ secret store. Production còn cần quản lý lifecycle/reconnect, TLS, certificate verification, giới hạn stanza và chính sách account/domain.
+This is a skeleton configuration. Smack dependencies and transport components must match your Spring-WS version; credentials must come from a secret store. Production also requires lifecycle/reconnect management, TLS, certificate verification, stanza limits, and account/domain policies.
 
-### 5.5. Client-side XmppMessageSender
+### 5.5. Client-Side `XmppMessageSender`
 
-Client XmppMessageSender yêu cầu XMPPConnection và URI dạng xmpp:<JID>. Nó tạo XMPP message từ WebServiceMessage, gửi đi rồi chờ phản hồi.
+Client `XmppMessageSender` requires an `XMPPConnection` and a URI formatted as `xmpp:<JID>`. It converts `WebServiceMessage` into an XMPP message, sends it, and waits for a reply.
 
 ~~~java
 import org.jivesoftware.smack.XMPPConnection;
@@ -439,49 +439,49 @@ public class XmppSoapClientConfiguration {
 }
 ~~~
 
-Đoạn code minh họa giả định bean XMPPConnection đã được tạo, đăng nhập và lifecycle được quản lý. receiveTimeout ở đây là ví dụ 30 giây; API XmppMessageSender có mặc định -1, có nghĩa receive blocking không có timeout. **Không giữ mặc định đó trong request thread cần giới hạn SLA** nếu không có kiểm soát khác.
+This snippet assumes the `XMPPConnection` bean is already created, logged in, and lifecycle-managed. `receiveTimeout` here is an illustrative 30 seconds; `XmppMessageSender` defaults to `-1`, meaning blocking receive with no timeout. **Never leave that default active on SLA-bound request threads** without other controls.
 
-### 5.6. Domain của JID và DestinationPolicy
+### 5.6. JID Domains and `DestinationPolicy`
 
-Khi dùng sender cho destination do peer cung cấp (ví dụ WS-Addressing ReplyTo), Spring-WS kiểm tra JID domain có khớp service domain của connection đã cấu hình hay không. Có thể thêm DestinationPolicy để:
+When using the sender for peer-supplied destinations (such as WS-Addressing `ReplyTo`), Spring-WS checks whether the JID domain matches the configured connection's service domain. You can add a `DestinationPolicy` to:
 
-- Chỉ cho phép các domain/tenant nằm trong allowlist;
-- Kiểm tra JID format và resource;
-- Ngăn routing sang account hoặc domain nội bộ ngoài ý muốn;
-- Áp chính sách routing riêng với destination nhận từ message đối tác.
+- Permit only allowlisted domains/tenants;
+- Validate JID formats and resources;
+- Prevent unintended routing to internal accounts or domains;
+- Apply stricter routing policies to destinations received from partner messages.
 
-Mặc định checks khác nhau theo WebServiceMessageSender.UriSource: URI do application cấu hình và URI từ remote message không có cùng trust level. Không biến JID từ SOAP Header thành destination outbound mà không validate.
+Default checks differ by `WebServiceMessageSender.UriSource`: application-configured URIs and remote-message URIs do not share the same trust level. Never turn a JID from a SOAP Header into an outbound destination without validation.
 
-### 5.7. Presence không phải SOAP acknowledgement
+### 5.7. Presence Is Not a SOAP Acknowledgment
 
-XMPP hỗ trợ presence để cho biết account/resource có thể online, unavailable hoặc trạng thái khác. Nhưng:
+XMPP supports presence to advertise whether an account/resource is online, unavailable, or in another state. However:
 
-- Presence không chứng minh một SOAP operation đã được xử lý;
-- Message stanza đã gửi không chứng minh endpoint nghiệp vụ đã commit;
-- Reply message cần correlation/định danh riêng;
-- Account có thể online nhưng service handler bị lỗi;
-- Một kết nối XMPP có thể reconnect trong khi request đang chờ response.
+- Presence does not prove a SOAP operation was processed;
+- Sending a message stanza does not prove the business endpoint committed;
+- Reply messages still need their own correlation/identifiers;
+- An account can be online while its service handler is failing;
+- An XMPP connection can reconnect while a request is awaiting a response.
 
-Vì vậy cần SOAP/application acknowledgement, receipt ID, operation status và dedup theo business contract. Không dùng presence để suy ra trạng thái xử lý hóa đơn.
+Therefore, enforce SOAP/application acknowledgements, receipt IDs, operation status, and deduplication per business contract. Never infer invoice processing status from presence.
 
-## 6. Email và XMPP trong kiến trúc tích hợp doanh nghiệp
+## 6. Email and XMPP in Enterprise Integration Architecture
 
-### 6.1. Lựa chọn theo nhu cầu
+### 6.1. Choosing by Need
 
-| Nhu cầu | Email phù hợp khi | XMPP phù hợp khi |
+| Need | When Email fits | When XMPP fits |
 | --- | --- | --- |
-| Đối tác chỉ có hộp thư tích hợp | Có mailbox vận hành, chính sách mail và thời gian xử lý chậm. | Không phù hợp nếu đối tác không có XMPP infrastructure. |
-| Nhận message đến theo sự kiện | IMAP IDLE khả dụng; polling không đáp ứng độ trễ. | XMPP connection ổn định, nhận stanza gần thời gian thực. |
-| Batch và chứng từ | Có thể gửi email kèm message/attachment theo policy. | Có thể gửi metadata; file transfer/extension cần tiêu chuẩn và triển khai rõ. |
-| Trạng thái actor | Không có presence như mạng realtime. | Presence là khả năng tự nhiên của XMPP. |
-| Vận hành | Quản lý mailbox, quota, retention, spam, SMTP/IMAP credentials. | Quản lý XMPP server, JID, connection/reconnect, stanza policy. |
-| Response | Thư phản hồi độc lập, có delay. | XMPP message reply, cần correlation. |
+| Partner has only an integration mailbox | Operational mailbox, mail policies, and slower turnaround acceptable. | Unsuitable if partner lacks XMPP infrastructure. |
+| Event-driven inbound messages | IMAP IDLE available; polling cannot meet latency. | Stable XMPP connection receiving stanzas near real-time. |
+| Batches and documents | Can send emails with messages/attachments per policy. | Can carry metadata; file transfers/extensions need explicit standards and implementation. |
+| Actor state | Lacks real-time network presence. | Presence is native to XMPP. |
+| Operations | Managing mailboxes, quotas, retention, spam, SMTP/IMAP credentials. | Managing XMPP servers, JIDs, connections/reconnects, stanza policies. |
+| Responses | Independent reply email with delay. | XMPP reply message requiring correlation. |
 
-### 6.2. Email hay XMPP không phải message broker thay thế trong mọi trường hợp
+### 6.2. Email and XMPP Do Not Replace Message Brokers Everywhere
 
-Nếu yêu cầu gồm persistence/replay có bảo đảm, consumer groups, dead-letter queues, delivery guarantees, transaction integration và throughput lớn, cần đánh giá messaging transports chuyên dụng như JMS hoặc broker khác. Email và XMPP có thể phù hợp với hệ sinh thái đối tác cụ thể, nhưng không được mặc định có cùng delivery semantics với JMS/broker.
+When requirements include guaranteed persistence/replay, consumer groups, dead-letter queues, delivery guarantees, transaction integration, and high throughput, evaluate dedicated messaging transports like JMS or another broker. Email and XMPP can suit specific partner ecosystems, but never assume they share the delivery semantics of JMS/brokers.
 
-**Spring-WS transport** là cách đưa WebServiceMessage vào/ra SOAP dispatcher. **Spring Integration** lại cung cấp channel adapters, message channels, routers, transformers và flow orchestration. Spring Integration có các adapter riêng cho Mail và XMPP; chúng là abstraction khác với MailMessageSender/XmppMessageSender của Spring-WS.
+**Spring-WS transports** move `WebServiceMessage` instances into and out of a SOAP dispatcher. **Spring Integration** provides channel adapters, message channels, routers, transformers, and flow orchestration. Spring Integration has its own Mail and XMPP adapters; they are different abstractions from Spring-WS's `MailMessageSender`/`XmppMessageSender`.
 
 ~~~mermaid
 flowchart LR
@@ -493,49 +493,49 @@ flowchart LR
     F --> G["Email/XMPP outbound adapter"]
 ~~~
 
-Nếu dùng Spring Integration, message có thể được chuyển qua nhiều channel/queue; nên có error channel và persistence/correlation rõ ràng. Đây không còn là chỉ một WebServiceTemplate request-response call.
+With Spring Integration, messages can traverse multiple channels/queues; explicit error channels and durable persistence/correlation are required. It is no longer a simple `WebServiceTemplate` request-response call.
 
-### 6.3. Khi nào nên giữ HTTP làm transport chính?
+### 6.3. When Should HTTP Remain the Primary Transport?
 
-HTTP/HTTPS thường là lựa chọn hợp lý khi:
+HTTP/HTTPS is usually the right choice when:
 
-- Client cần request/response trực tiếp và SLA thời gian thấp;
-- Đối tác có thể gọi endpoint URL qua TLS;
-- Cần gateway, observability, rate limits, OAuth2/mTLS và API management;
-- Có yêu cầu tải file lớn hoặc MTOM theo hạ tầng đã kiểm thử;
-- WSDL/public endpoint cần được công bố ổn định.
+- Clients need direct request/response and low latency SLAs;
+- Partners can call an endpoint URL over TLS;
+- Gateways, observability, rate limits, OAuth2/mTLS, and API management are needed;
+- Large file transfers or MTOM over tested infrastructure are required;
+- A WSDL/public endpoint needs stable publication.
 
-Email/XMPP là lựa chọn mở rộng khi một ràng buộc tích hợp cụ thể khiến HTTP không phù hợp, hoặc khi hệ thống đã có mạng/infra tương ứng.
+Email/XMPP are extended options when specific integration constraints make HTTP unworkable, or when the organization already runs that messaging infrastructure.
 
-## 7. Contract-first qua email/XMPP: dữ liệu nào phải có?
+## 7. Contract-First over Email/XMPP: What Data Must Exist?
 
-### 7.1. XSD/WSDL vẫn mô tả SOAP Body, không mô tả mọi thuộc tính transport
+### 7.1. XSD/WSDL Still Describes the SOAP Body, Not Every Transport Attribute
 
-XSD có thể mô tả requestId, correlationId, partnerId/tenant, documentId, business timestamp, receipt/status và typed Faults. Nhưng XSD/WSDL SOAP binding không tự định nghĩa đầy đủ:
+XSD can define `requestId`, `correlationId`, `partnerId`/tenant, `documentId`, business timestamps, receipts/status, and typed Faults. Yet XSD/WSDL SOAP bindings do not fully specify:
 
-- SMTP From, To, IMAP folder, mail retention;
-- email Message-ID, threading hoặc subject conventions;
-- XMPP connection account, JID, resource, stanza routing và presence;
-- receive timeout, polling interval hoặc reconnect behavior;
-- duplicate delivery, quarantine và mailbox cleanup.
+- SMTP From/To, IMAP folders, mail retention;
+- Email `Message-ID`, threading, or subject conventions;
+- XMPP connection accounts, JIDs, resources, stanza routing, and presence;
+- Receive timeouts, polling intervals, or reconnect behavior;
+- Duplicate delivery, quarantine, and mailbox cleanup.
 
-Đây là các **transport/integration configuration** và **operational contracts** cần được thống nhất riêng.
+These are **transport/integration configurations** and **operational contracts** that must be agreed upon separately.
 
-### 7.2. Correlation ID và idempotency
+### 7.2. Correlation IDs and Idempotency
 
-Một request email có thể tới mailbox hai lần; client có thể timeout rồi gửi lại. XMPP sender có thể không nhận response dù server đã xử lý. Với operation có side effect, ứng dụng cần:
+An email request can land in a mailbox twice; a client can time out and resend. An XMPP sender might miss a response even though the server processed it. For side-effecting operations, applications need:
 
-1. requestId hoặc idempotency key duy nhất theo partner;
-2. uniqueness constraint lưu bền vững ở database;
-3. Trạng thái RECEIVED, PROCESSING, SUCCEEDED, REJECTED;
-4. Receipt ID và operation status để client tra cứu;
-5. Cơ chế duplicate trả cùng kết quả hoặc quy tắc từ chối rõ;
-6. Retention/dedup window đã thỏa thuận;
-7. Correlation ID xuyên logs/metrics mà không chứa secret.
+1. A unique `requestId` or idempotency key per partner;
+2. A durable uniqueness constraint in the database;
+3. States `RECEIVED`, `PROCESSING`, `SUCCEEDED`, `REJECTED`;
+4. A receipt ID and operation status for client lookup;
+5. Duplicate handling returning the same result or clear rejection rules;
+6. Agreed retention/dedup windows;
+7. Correlation IDs across logs/metrics containing no secrets.
 
-**Không dùng email subject hoặc JID thread đơn độc làm idempotency key** nếu không có bảo đảm uniqueness và persistence theo contract.
+**Never use email subjects or JID threads alone as idempotency keys** without contract-backed uniqueness and persistence guarantees.
 
-### 7.3. Chuyển thành workflow bất đồng bộ
+### 7.3. Turning It into an Asynchronous Workflow
 
 ~~~mermaid
 sequenceDiagram
@@ -558,124 +558,124 @@ sequenceDiagram
     T-->>P: Deliver status
 ~~~
 
-Đây là **mô hình ứng dụng gợi ý**, không phải behavior mặc định của MailMessageReceiver hoặc XmppMessageReceiver. Muốn xử lý bất đồng bộ thật, application phải có persistent state, scheduler/worker/queue và operation status contract.
+This is a **recommended application pattern**, not the default behavior of `MailMessageReceiver` or `XmppMessageReceiver`. True asynchronous processing requires persistent state, schedulers/workers/queues, and an operation status contract.
 
-## 8. Bảo mật transport và message
+## 8. Transport and Message Security
 
-### 8.1. Email không phải kênh tin cậy mặc định
+### 8.1. Email Is Not a Trusted Channel by Default
 
-SMTP/IMAP/POP3 có thể được cấu hình TLS, nhưng điều đó không bảo đảm mọi hop email được mã hóa hoặc thư không bị forward/log/archive ở nơi khác.
+SMTP/IMAP/POP3 can be configured with TLS, yet that does not guarantee every email hop is encrypted or that emails are not forwarded, logged, or archived elsewhere.
 
-Cần TLS cho SMTP submission, IMAP/POP3 và certificate verification; credential riêng cho service account; quyền mailbox tối thiểu; mailbox allowlist; giới hạn sender/recipient, số thư, message size và MIME parts; kiểm tra MIME Content-Type, attachment và malware; quarantine mail không hợp lệ; retention/deletion/backup policy; không ghi raw email body/SOAP Security Header vào logs công khai.
+Enforce TLS for SMTP submission and IMAP/POP3 with certificate verification; dedicated service account credentials; least-privilege mailbox permissions; mailbox allowlists; limits on senders/recipients, message counts, message sizes, and MIME parts; MIME `Content-Type`, attachment, and malware checks; quarantining invalid mail; retention/deletion/backup policies; and never logging raw email bodies or SOAP Security Headers to general logs.
 
-TLS ở chặng SMTP không tự tạo end-to-end SOAP confidentiality/integrity. Với dữ liệu nhạy cảm, xem xét WS-Security Signature/Encryption hoặc cơ chế mã hóa đầu cuối đã thỏa thuận.
+TLS on the SMTP hop does not automatically provide end-to-end SOAP confidentiality/integrity. For sensitive data, consider WS-Security Signature/Encryption or an agreed end-to-end encryption scheme.
 
-### 8.2. XMPP security và trust
+### 8.2. XMPP Security and Trust
 
-Một triển khai XMPP cần TLS/STARTTLS và xác minh certificate/domain của server; credentials riêng cho account/service; kiểm soát ai được gửi stanza vào JID; quản trị roster/subscription/presence; giới hạn stanza/body/extension size, message rate và connection count; validate sender JID/domain/tenant; quản lý reconnect, health checks và alert.
+An XMPP deployment needs TLS/STARTTLS with server certificate/domain verification; dedicated account/service credentials; controls over who can send stanzas to a JID; roster/subscription/presence governance; limits on stanza/body/extension sizes, message rates, and connection counts; validation of sender JID/domain/tenant; and management of reconnects, health checks, and alerts.
 
-**XMPP account đã xác thực không tự chứng minh sender của từng SOAP business request có quyền.** Service phải ánh xạ sender JID sang principal/partner identity đáng tin và kiểm tra authorization theo operation/tài nguyên.
+**An authenticated XMPP account does not prove the sender of each SOAP business request is authorized.** The service must map the sender JID to a trusted principal/partner identity and authorize per operation/resource.
 
-### 8.3. WS-Security dùng được ở nhiều transport
+### 8.3. WS-Security Works Across Multiple Transports
 
-WS-Security nằm trong SOAP Header, nên có thể được giữ khi SOAP message gửi qua email hoặc XMPP, miễn message factory/receiver và client/server xử lý đúng. Cơ chế có thể gồm UsernameToken, Timestamp, XML Signature, XML Encryption và attachment protection.
+WS-Security lives inside the SOAP Header, so it can be preserved when SOAP messages travel over email or XMPP, provided message factories/receivers and clients/servers handle it properly. Mechanisms include `UsernameToken`, `Timestamp`, XML Signature, XML Encryption, and attachment protection.
 
-Không được mặc định security behavior của HTTP tự áp dụng cho SMTP/XMPP. Interceptor Spring-WS có thể validate SOAP message, còn TLS/account authentication của email/XMPP là tầng khác. Cần kiểm tra cùng một policy qua từng transport, bao gồm Faults và reply routing.
+Never assume HTTP security behaviors automatically apply to SMTP/XMPP. Spring-WS interceptors validate SOAP messages, while email/XMPP TLS and account authentication live at another layer. Test the same security policy across every transport, including Faults and reply routing.
 
-### 8.4. Destination policy và SSRF
+### 8.4. Destination Policies and SSRF
 
-Khi SOAP Header có WS-Addressing ReplyTo/FaultTo, server có thể mở kết nối outbound tới destination mà requester cung cấp. Đây là nguy cơ SSRF/routing abuse nếu không kiểm tra:
+When a SOAP Header includes WS-Addressing `ReplyTo`/`FaultTo`, the server might open an outbound connection to a requester-supplied destination. This creates SSRF/routing abuse risks unless checked:
 
-- Email: chỉ chấp nhận mailbox/domain được phép; từ chối local-only destination và header injection.
-- XMPP: kiểm tra JID/domain; domain cần khớp service domain của connection hoặc allowlist.
-- HTTP out-of-band reply: kiểm tra URL, DNS, IP private/loopback/link-local và redirects.
-- Không chấp nhận destination từ request chưa xác thực.
-- Đặt quota response outbound, timeout và audit.
+- Email: permit only allowed mailboxes/domains; reject local-only destinations and header injections.
+- XMPP: validate JID/domain; the domain should match the connection's service domain or an allowlist.
+- HTTP out-of-band replies: validate URLs, DNS, private/loopback/link-local IPs, and redirects.
+- Never accept destinations from unauthenticated requests.
+- Enforce outbound response quotas, timeouts, and auditing.
 
-Spring-WS có DestinationPolicy để bổ sung allowlist và rules cho sender. Mặc định checks hữu ích nhưng **không thay thế allowlist theo tổ chức** hoặc đánh giá DNS/rebinding theo threat model.
+Spring-WS provides `DestinationPolicy` to add allowlists and sender rules. Default checks help, but **do not replace organizational allowlists** or DNS/rebinding threat-model evaluations.
 
-## 9. Attachments và giới hạn payload
+## 9. Attachments and Payload Limits
 
-### 9.1. SOAP MIME attachments qua email
+### 9.1. SOAP MIME Attachments over Email
 
-Email là MIME message nên có thể chứa MIME parts. Nhưng việc transport dùng MIME không có nghĩa mọi MIME part tự động trở thành SOAP attachment theo đúng contract:
+Email is a MIME message and can hold MIME parts. However, a transport using MIME does not mean every MIME part automatically becomes a contract-compliant SOAP attachment:
 
-- Root SOAP content phải được tạo/nhận bằng message factory phù hợp;
-- Content-ID, Content-Type, multipart boundary và encoding phải hợp lệ;
-- XSD/JAXB/MTOM hoặc SwA policy phải được client/server hỗ trợ đồng nhất;
-- Mail gateway có thể quét, biến đổi, giới hạn hoặc chặn file;
-- Kích thước email phải tính cả MIME headers, base64 expansion, body và attachment.
+- The root SOAP content must be created/parsed by an appropriate message factory;
+- `Content-ID`, `Content-Type`, multipart boundaries, and encodings must be valid;
+- XSD/JAXB/MTOM or SwA policies must be uniformly supported by client and server;
+- Mail gateways may scan, alter, limit, or block files;
+- Email size must account for MIME headers, base64 expansion, body, and attachments.
 
-Không dùng email như file-transfer không giới hạn. Nên có maxMessageBytes, maxAttachmentBytes, số part tối đa, allowlist file type, malware scan và storage staging.
+Never use email as unbounded file transfer. Enforce `maxMessageBytes`, `maxAttachmentBytes`, max part counts, file type allowlists, malware scanning, and storage staging.
 
-### 9.2. XMPP payload không nên chứa tệp rất lớn tùy tiện
+### 9.2. XMPP Payloads Should Not Carry Arbitrarily Huge Files
 
-XMPP message stanza chủ yếu là XML message content. Có thể dùng XMPP extensions (XEP) cho file transfer, nhưng client và server phải cùng hỗ trợ extension tương ứng. Không tự nhúng binary lớn dạng Base64 vào stanza và giả định Smack/XMPP server chịu được XML size, memory pressure, packet limits, timeout và security scanning.
+XMPP message stanzas are primarily XML message content. XMPP extensions (XEPs) exist for file transfer, but client and server must both support the exact extension. Never embed huge Base64 binaries into stanzas assuming Smack/XMPP servers tolerate arbitrary XML sizes, memory pressure, packet limits, timeouts, and security scans.
 
-Với tệp lớn, có thể dùng file/object storage endpoint có token/URL bảo vệ rồi gửi metadata/checksum qua SOAP/XMPP; đây là kiến trúc bổ sung phải được thỏa thuận, không phải chức năng mặc định của XmppMessageSender.
+For large files, use a token/URL-protected file or object storage endpoint and send metadata/checksums via SOAP/XMPP; this is an agreed supplemental architecture, not a built-in feature of `XmppMessageSender`.
 
-### 9.3. MTOM là cơ chế SOAP
+### 9.3. MTOM Is a SOAP Mechanism
 
-MTOM/XOP tối ưu binary data trong SOAP message; nó không thay SMTP/IMAP/XMPP transport. Khi dùng MTOM, message factory cần hỗ trợ MIME packaging, JAXB marshaller cần cấu hình MTOM nếu cần, đối tác phải hiểu XOP/MTOM và gateway/transport không được làm hỏng package. Kiểm thử file bytes/checksum qua đúng transport, không chỉ kiểm tra SOAP Body marshal thành công.
+MTOM/XOP optimizes binary data inside SOAP messages; it does not replace SMTP/IMAP/XMPP transports. When using MTOM, the message factory must support MIME packaging, JAXB marshallers must enable MTOM if needed, partners must understand XOP/MTOM, and gateways/transports must not corrupt packages. Test actual file bytes/checksums over the real transport, not just successful SOAP Body marshalling.
 
-## 10. SOAP Fault và lỗi transport
+## 10. SOAP Faults and Transport Errors
 
-### 10.1. Không phải mọi lỗi đều có SOAP Fault
+### 10.1. Not Every Failure Produces a SOAP Fault
 
-| Tình huống | Tầng lỗi | Kết quả client có thể thấy |
+| Scenario | Failure layer | What the client may observe |
 | --- | --- | --- |
-| Mailbox/password sai | SMTP/POP3/IMAP auth | Mail transport exception hoặc không truy cập được mailbox. |
-| SMTP relay từ chối recipient | SMTP | Lỗi gửi trước khi server SOAP xử lý request. |
-| Thư vào spam/quarantine | Mail server/gateway | Client không nhận response, request có thể đã được gửi. |
-| Mailbox đầy/quota | Mail store/SMTP | Delivery failure hoặc thư bị trì hoãn. |
-| Mail polling chậm | Monitoring strategy | Response đến muộn hoặc client timeout. |
-| XMPP account không đăng nhập | Smack/XMPP connection | Connection/authentication error. |
-| JID không hợp lệ/domain mismatch | Destination validation | Destination reject hoặc transport error. |
-| XMPP connection mất | Network/server | Send/receive exception, response có thể đã bị mất. |
-| SOAP XML không hợp lệ | Message factory/parser | SOAP parsing/protocol error nếu có thể tạo Fault. |
-| QName không map được endpoint | MessageDispatcher | Endpoint mapping exception/protocol error. |
-| UsernameToken/Signature sai | WS-Security interceptor | SOAP Security Fault nếu SOAP message được xử lý đủ. |
-| Lỗi validation/business | Endpoint/application | SOAP Fault theo exception resolver/contract. |
+| Wrong mailbox/password | SMTP/POP3/IMAP auth | Mail transport exception or inaccessible mailbox. |
+| SMTP relay rejects recipient | SMTP | Send error before the SOAP server ever sees the request. |
+| Mail lands in spam/quarantine | Mail server/gateway | Client receives no response; request may already have been sent. |
+| Full mailbox/quota | Mail store/SMTP | Delivery failure or delayed messages. |
+| Slow mail polling | Monitoring strategy | Late response or client timeout. |
+| XMPP account fails login | Smack/XMPP connection | Connection/authentication error. |
+| Invalid JID/domain mismatch | Destination validation | Destination rejection or transport error. |
+| XMPP connection drops | Network/server | Send/receive exception; response may be lost. |
+| Invalid SOAP XML | Message factory/parser | SOAP parsing/protocol error if a Fault can be constructed. |
+| QName fails endpoint mapping | `MessageDispatcher` | Endpoint mapping exception/protocol error. |
+| Bad `UsernameToken`/Signature | WS-Security interceptor | SOAP Security Fault if SOAP processing proceeds far enough. |
+| Validation/business error | Endpoint/application | SOAP Fault per exception resolver/contract. |
 
-**Timeout không chứng minh operation chưa chạy.** Email request có thể tới server nhưng response chưa về. XMPP server có thể đã xử lý rồi connection bị reset trước khi client nhận reply.
+**A timeout does not prove the operation never ran.** An email request may have reached the server while the reply never returned. An XMPP server may have processed the request before the connection reset prior to reply delivery.
 
-### 10.2. Idempotency trước retry
+### 10.2. Idempotency Before Retries
 
 ~~~text
 requestId = partnerId + operationId (unique)
 payloadHash = hash(canonical business payload)
 
-Nếu requestId mới:
+If requestId is new:
     register and execute
-Nếu requestId đã tồn tại + payloadHash giống:
+If requestId exists + same payloadHash:
     return previously stored receipt/result
-Nếu requestId đã tồn tại + payloadHash khác:
+If requestId exists + different payloadHash:
     reject as idempotency conflict
 ~~~
 
-Đây là logic ứng dụng minh họa. Trong triển khai thực cần unique constraint/transaction, retention và trạng thái durable. Không đặt idempotency chỉ ở một in-memory map hoặc transport thread.
+This is illustrative application logic. Real implementations need unique constraints/transactions, retention, and durable state. Never store idempotency only in an in-memory map or transport thread.
 
-### 10.3. Fault contract độc lập transport
+### 10.3. Fault Contracts Are Transport-Independent
 
-WSDL/XSD có thể mô tả typed SOAP Fault và business error codes. Cùng một lỗi nghiệp vụ nên có **ý nghĩa Fault ổn định** dù message đi qua HTTP, email hoặc XMPP. Nhưng HTTP thường trả Fault qua response của kết nối; email gửi mail phản hồi; XMPP gửi stanza/message response. Nếu transport thất bại trước khi SOAP Fault được tạo hoặc phân phối, client chỉ thấy transport error. Không đưa mật khẩu mail/XMPP, stack trace hay nội dung tài liệu nhạy cảm vào Fault detail.
+WSDL/XSD can define typed SOAP Faults and business error codes. The same business error should carry a **consistent Fault meaning** whether messages travel over HTTP, email, or XMPP. However, HTTP returns Faults on the connection response; email sends a reply email; XMPP sends a stanza/message response. If transport fails before a SOAP Fault is generated or delivered, the client sees only a transport error. Never include mail/XMPP passwords, stack traces, or sensitive document contents in Fault details.
 
-## 11. Khác nhau giữa Spring-WS và Spring Integration
+## 11. Differences Between Spring-WS and Spring Integration
 
-### 11.1. Spring-WS transport
+### 11.1. Spring-WS Transport
 
-Trong Spring-WS:
+In Spring-WS:
 
-- WebServiceMessageSender gửi SOAP WebServiceMessage;
-- WebServiceMessageReceiver hoặc receiver chuyên biệt đưa SOAP message vào dispatcher;
-- WebServiceTemplate cung cấp client API request/response;
-- MessageDispatcher định tuyến SOAP message tới endpoint;
-- EndpointInterceptor và WS-Security xử lý SOAP-level concerns.
+- `WebServiceMessageSender` sends SOAP `WebServiceMessage`;
+- `WebServiceMessageReceiver` or specialized receivers feed SOAP messages to the dispatcher;
+- `WebServiceTemplate` provides the client request/response API;
+- `MessageDispatcher` routes SOAP messages to endpoints;
+- `EndpointInterceptor` and WS-Security handle SOAP-level concerns.
 
-Đây là lựa chọn khi mục tiêu chính là **gọi hoặc cung cấp SOAP service qua transport được Spring-WS hỗ trợ**.
+Choose this when the primary goal is **calling or exposing a SOAP service over a Spring-WS-supported transport**.
 
-### 11.2. Spring Integration adapters
+### 11.2. Spring Integration Adapters
 
-Spring Integration cũng có Mail inbound/outbound channel adapters, XMPP inbound/outbound channel adapters, message channels, routers, filters, transformers, service activators và error channels. Đây là lựa chọn khi mục tiêu là xây **integration flow** giữa nhiều hệ thống/protocols. Cần kiểm tra artifact/version Spring Integration riêng; không suy các adapter này nằm trong spring-ws-core.
+Spring Integration also provides Mail inbound/outbound channel adapters, XMPP inbound/outbound channel adapters, message channels, routers, filters, transformers, service activators, and error channels. Choose it when building **integration flows** across multiple systems and protocols. Check Spring Integration artifacts/versions separately; do not assume these adapters live in `spring-ws-core`.
 
 ~~~mermaid
 flowchart LR
@@ -687,65 +687,65 @@ flowchart LR
     F --> G["Email/XMPP outbound adapter"]
 ~~~
 
-Nếu dùng Spring Integration, message có thể đi qua nhiều channel/queue; cần error channel và persistence/correlation rõ. Đây không còn là chỉ một WebServiceTemplate request-response call.
+With Spring Integration, messages can cross many channels/queues; explicit error channels and durable persistence/correlation are required. It is no longer a simple `WebServiceTemplate` request-response call.
 
-### 11.3. Khi nào nên giữ HTTP làm transport chính?
+### 11.3. When Should HTTP Remain the Primary Transport?
 
-HTTP/HTTPS thường hợp lý khi client cần request/response trực tiếp và SLA thấp; đối tác có thể gọi endpoint URL qua TLS; cần gateway, observability, rate limits, OAuth2/mTLS và API management; cần MTOM qua hạ tầng đã kiểm thử; hoặc WSDL/public endpoint cần công bố ổn định.
+HTTP/HTTPS usually makes sense when clients need direct request/response and low SLAs; partners can call endpoint URLs over TLS; gateways, observability, rate limits, OAuth2/mTLS, and API management are needed; MTOM over tested infrastructure is required; or WSDL/public endpoints need stable publication.
 
-Email/XMPP là lựa chọn mở rộng khi một ràng buộc tích hợp cụ thể khiến HTTP không phù hợp, hoặc khi hệ thống đã có mạng/infra tương ứng.
+Email/XMPP are extended options when specific integration constraints make HTTP unsuitable, or when the organization already runs those messaging infrastructures.
 
-## 12. Các API Spring-WS liên quan
+## 12. Related Spring-WS APIs
 
-| Transport | API | Trách nhiệm |
+| Transport | API | Responsibility |
 | --- | --- | --- |
-| Email | org.springframework.ws.transport.mail.MailMessageSender | Gửi request email, đợi response từ POP3/IMAP. |
-| Email | org.springframework.ws.transport.mail.MailMessageReceiver | Nhận mail request, dispatch và gửi response. |
-| Email | org.springframework.ws.transport.mail.monitor.PollingMonitoringStrategy | Poll IMAP folder. |
-| Email | org.springframework.ws.transport.mail.monitor.Pop3PollingMonitoringStrategy | Poll POP3 folder. |
-| Email | org.springframework.ws.transport.mail.monitor.ImapIdleMonitoringStrategy | Nhận thông báo IMAP IDLE nếu server hỗ trợ. |
-| XMPP | org.springframework.ws.transport.xmpp.XmppMessageSender | Gửi message và nhận response. |
-| XMPP | org.springframework.ws.transport.xmpp.XmppMessageReceiver | Nhận XMPP message và dispatch. |
-| XMPP | org.springframework.ws.transport.xmpp.support.XmppConnectionFactoryBean | Tạo connection từ cấu hình. |
+| Email | `org.springframework.ws.transport.mail.MailMessageSender` | Sends request emails, awaits responses from POP3/IMAP. |
+| Email | `org.springframework.ws.transport.mail.MailMessageReceiver` | Receives mail requests, dispatches, and sends responses. |
+| Email | `org.springframework.ws.transport.mail.monitor.PollingMonitoringStrategy` | Polls IMAP folders. |
+| Email | `org.springframework.ws.transport.mail.monitor.Pop3PollingMonitoringStrategy` | Polls POP3 folders. |
+| Email | `org.springframework.ws.transport.mail.monitor.ImapIdleMonitoringStrategy` | Receives IMAP IDLE notifications when server supports it. |
+| XMPP | `org.springframework.ws.transport.xmpp.XmppMessageSender` | Sends messages and receives responses. |
+| XMPP | `org.springframework.ws.transport.xmpp.XmppMessageReceiver` | Receives XMPP messages and dispatches. |
+| XMPP | `org.springframework.ws.transport.xmpp.support.XmppConnectionFactoryBean` | Creates connections from configuration. |
 
-Spring-WS 4.x dùng Jakarta generation cho mail APIs; class Spring-WS vẫn mang package org.springframework.ws. Dependency mail provider và Smack cần tương thích đúng BOM/version. Không trộn ví dụ cũ dùng javax.mail hoặc Smack API generation khác vào project Jakarta mà không kiểm tra.
+Spring-WS 4.x uses the Jakarta generation of mail APIs; Spring-WS classes remain under `org.springframework.ws`. Mail provider and Smack dependencies must match the BOM/version. Never mix old examples using `javax.mail` or another Smack API generation into a Jakarta project without checking.
 
-Email/XMPP sender/receiver vẫn cần WebServiceMessageFactory để tạo và đọc SOAP message. Factory chịu trách nhiệm SOAP representation; sender/receiver chịu trách nhiệm transport.
+Email/XMPP senders and receivers still require a `WebServiceMessageFactory` to create and read SOAP messages. The factory handles SOAP representation; the sender/receiver handles transport.
 
-WebServiceTemplate có thể dùng nhiều sender, nhưng nên cân nhắc tách template theo transport nếu mỗi transport có credential, timeout, DestinationPolicy, observability, retry policy và message size limit khác nhau.
+`WebServiceTemplate` can hold multiple senders, though consider separating templates per transport if each has distinct credentials, timeouts, `DestinationPolicy`, observability, retry policies, and message size limits.
 
-## 13. Kiểm thử và vận hành
+## 13. Testing and Operations
 
-### 13.1. Test layers
+### 13.1. Test Layers
 
-| Kiểu test | Kiểm tra |
+| Test type | Verifies |
 | --- | --- |
-| XSD/JAXB unit | Payload marshal/unmarshal, QName, constraints. |
-| MockWebServiceServer | Client WebServiceTemplate, callback, SOAP message/response logic. |
-| MockWebServiceClient | Dispatcher, endpoint mapping, interceptor và SOAP Fault. |
-| Email integration test | SMTP/IMAP hoặc POP3 sandbox, folder, polling/IDLE, response mailbox. |
-| XMPP integration test | Smack connection, JID, stanza delivery, reply, reconnect và domain policy. |
-| End-to-end | Hệ thống test mail/XMPP server với client partner fixture. |
-| Failure/load tests | Duplicate/late delivery, mailbox quota, offline XMPP, timeout, concurrency và recovery. |
+| XSD/JAXB unit | Payload marshal/unmarshal, QNames, constraints. |
+| `MockWebServiceServer` | Client `WebServiceTemplate`, callbacks, SOAP message/response logic. |
+| `MockWebServiceClient` | Dispatcher, endpoint mappings, interceptors, and SOAP Faults. |
+| Email integration test | SMTP/IMAP or POP3 sandbox, folders, polling/IDLE, response mailbox. |
+| XMPP integration test | Smack connections, JIDs, stanza delivery, replies, reconnects, and domain policies. |
+| End-to-end | Test mail/XMPP servers with partner client fixtures. |
+| Failure/load tests | Duplicate/late delivery, mailbox quotas, offline XMPP, timeouts, concurrency, and recovery. |
 
-Mock SOAP tests không kiểm tra SMTP/IMAP/XMPP routing. Ngược lại, test SMTP acceptance không chứng minh SOAP Body đúng XSD hoặc WS-Security được validate.
+Mock SOAP tests do not verify SMTP/IMAP/XMPP routing. Conversely, SMTP acceptance tests do not prove the SOAP Body satisfies XSD or WS-Security validation.
 
-### 13.2. Ma trận lỗi
+### 13.2. Failure Matrix
 
-| Ca thử | Email | XMPP |
+| Test case | Email | XMPP |
 | --- | --- | --- |
-| Credential sai | SMTP/IMAP authentication failure. | XMPP authentication failure. |
-| Destination không hợp lệ | Mailbox syntax/domain allowlist. | JID parsing/service-domain policy. |
-| Message bị gửi trùng | Cùng request ID hai email. | Cùng request ID trong message/stanza. |
-| Response đến trễ | IMAP mail đến sau receive timeout. | Stanza reply tới sau receive timeout. |
-| Server restart | Mail còn trong mailbox được phát hiện lại theo strategy. | Connection reconnect và recovery theo server semantics. |
-| Response bị mất | Mail gửi thành công nhưng client không lấy được. | Server gửi reply nhưng client mất connection. |
-| Payload quá lớn | Mail size/attachment quotas. | Stanza/server packet limits. |
-| WS-Security sai | SOAP Fault hoặc processing error trong mail message. | SOAP Fault hoặc processing error trong XMPP message. |
-| Destination reply độc hại | ReplyTo mailbox nội bộ/không allowlist. | JID domain ngoài service domain. |
-| Duplicate business effect | Idempotency theo request ID. | Idempotency theo request ID. |
+| Wrong credentials | SMTP/IMAP authentication failure. | XMPP authentication failure. |
+| Invalid destination | Mailbox syntax/domain allowlist. | JID parsing/service-domain policy. |
+| Duplicate message sent | Two emails with same request ID. | Same request ID across messages/stanzas. |
+| Late response | IMAP mail arrives after receive timeout. | Reply stanza arrives after receive timeout. |
+| Server restart | Remaining mail in mailbox rediscovered per strategy. | Connection reconnects and recovers per server semantics. |
+| Lost response | Mail sent successfully, client fails to retrieve. | Server sends reply, client drops connection. |
+| Oversized payload | Mail size/attachment quotas. | Stanza/server packet limits. |
+| Invalid WS-Security | SOAP Fault or processing error inside mail message. | SOAP Fault or processing error inside XMPP message. |
+| Malicious reply destination | Internal/non-allowlisted `ReplyTo` mailbox. | JID domain outside service domain. |
+| Duplicate business effect | Idempotency keyed by request ID. | Idempotency keyed by request ID. |
 
-### 13.3. Metrics và logs
+### 13.3. Metrics and Logs
 
 ~~~text
 soap_transport_requests_total{transport, operation, outcome}
@@ -759,23 +759,23 @@ soap_business_duplicate_requests_total{operation}
 soap_transport_payload_bytes{transport, direction}
 ~~~
 
-Đây là metric đề xuất. Tránh đưa email address, JID đầy đủ, username, Message-ID, requestId hoặc payload field tùy ý làm label vì dễ gây cardinality cao và rò dữ liệu. Logs nên có correlation ID, transport type, operation QName, outcome và error category; không log passwords, WS-Security token, raw SOAP Envelope hoặc attachment.
+These are suggested metrics. Avoid putting email addresses, full JIDs, usernames, `Message-ID`, `requestId`, or arbitrary payload fields into labels, as they cause high cardinality and data leakage. Logs should capture correlation IDs, transport types, operation QNames, outcomes, and error categories; never log passwords, WS-Security tokens, raw SOAP Envelopes, or attachments.
 
-### 13.4. Runbook tối thiểu
+### 13.4. Minimum Runbook
 
-**Email:** kiểm tra SMTP relay/auth/TLS; kiểm tra mailbox URI/folder và IMAP/POP3 login; kiểm tra MonitoringStrategy, polling interval/IMAP IDLE và deleteMessages; đối chiếu Message-ID/correlation ID, thư pending/quarantine và duplicate; kiểm tra receive timeout; xác minh receiver còn chạy và mailbox response đúng.
+**Email:** verify SMTP relay/auth/TLS; verify mailbox URI/folder and IMAP/POP3 login; check `MonitoringStrategy`, polling interval/IMAP IDLE, and `deleteMessages`; cross-check `Message-ID`/correlation ID, pending/quarantined mail, and duplicates; check receive timeouts; verify the receiver is running and targeting the right response mailbox.
 
-**XMPP:** kiểm tra server availability, TLS/certificate và authentication; kiểm tra connection lifecycle, service domain, account/JID/resource; kiểm tra XmppMessageReceiver active và sender có connection; kiểm tra JID destination/reply policy, stanza delivery và response timeout; kiểm tra reconnect/offline behavior; đối chiếu request ID và business dedup.
+**XMPP:** verify server availability, TLS/certificates, and authentication; check connection lifecycle, service domain, account/JID/resource; verify `XmppMessageReceiver` is active and the sender holds a connection; inspect JID destination/reply policies, stanza delivery, and response timeouts; verify reconnect/offline behavior; cross-check request IDs and business deduplication.
 
-## 14. Case study: đối tác gửi hóa đơn qua mailbox, hệ thống nội bộ dùng XMPP
+## 14. Case Study: Partner Sends Invoices via Mailbox, Internal System Uses XMPP
 
-### 14.1. Bối cảnh
+### 14.1. Context
 
-Đối tác kế toán không thể gọi endpoint HTTP trực tiếp do chính sách mạng. Họ chỉ được phép gửi email đến mailbox tích hợp. Trong nội bộ, hệ thống xử lý hóa đơn phát thông báo qua XMPP đến các actor dịch vụ khác.
+An accounting partner cannot call an HTTP endpoint directly due to network policies. They are permitted only to email an integration mailbox. Internally, the invoice processor broadcasts notifications over XMPP to other service actors.
 
 ~~~text
 Partner mail client
-    → SMTP email chứa SOAP SubmitInvoiceRequest
+    → SMTP email containing SOAP SubmitInvoiceRequest
     → MailMessageReceiver / IMAP mailbox
     → Spring-WS MessageDispatcher / InvoiceEndpoint
     → InvoiceApplicationService + database
@@ -784,172 +784,172 @@ Partner mail client
     → Downstream actor
 ~~~
 
-### 14.2. Các quyết định
+### 14.2. Decisions
 
-1. XSD định nghĩa SubmitInvoiceRequest với requestId, partnerId, invoice data và attachment policy.
-2. WSDL định nghĩa operation và typed Faults; transport email conventions được ghi riêng.
-3. Mail receiver poll mailbox hoặc dùng IMAP IDLE nếu môi trường hỗ trợ.
-4. Request phải đi qua allowlist sender/domain và WS-Security/authentication policy; email From không phải bằng chứng danh tính duy nhất.
-5. Endpoint ghi request ID vào database với unique constraint trước khi thực hiện side effect.
-6. Application phát event qua outbox sau khi commit business transaction.
-7. XMPP consumer nhận event và dedup theo event ID; không tin presence thay acknowledgement.
-8. Client đối tác dùng receipt/status operation để kiểm tra kết quả nếu email response đến trễ.
+1. XSD defines `SubmitInvoiceRequest` with `requestId`, `partnerId`, invoice data, and attachment rules.
+2. WSDL defines operations and typed Faults; email transport conventions are documented separately.
+3. The mail receiver polls the mailbox or uses IMAP IDLE if supported by the environment.
+4. Requests must pass sender/domain allowlists and WS-Security/authentication policies; email `From` is not sole proof of identity.
+5. The endpoint writes `requestId` to the database with a unique constraint before executing side effects.
+6. The application emits events via an outbox after committing the business transaction.
+7. XMPP consumers receive events and deduplicate by event ID; never rely on presence as an acknowledgement.
+8. Partner clients use a receipt/status operation to check outcomes if reply emails arrive late.
 
-### 14.3. Lỗi và recovery
+### 14.3. Failures and Recovery
 
-| Sự cố | Hành vi cần có |
+| Incident | Required behavior |
 | --- | --- |
-| Đối tác gửi cùng email hai lần | Cùng request ID chỉ tạo một invoice. |
-| Mail được nhận nhưng process chết trước database commit | Message được phục hồi/re-delivery theo mailbox strategy; không có kết quả nửa vời. |
-| Database commit thành công nhưng email response gửi lỗi | Retry response/tra cứu receipt, không tạo invoice lần nữa. |
-| XMPP server offline sau business commit | Outbox giữ event pending, retry chuyển phát. |
-| Downstream XMPP consumer nhận trùng | Consumer dedup event ID. |
-| Email có attachment độc hại/oversize | Quarantine/reject trước khi ghi vào vùng business storage. |
-| Fault response bị gửi tới mailbox không được phép | DestinationPolicy/allowlist từ chối routing. |
+| Partner sends the same email twice | Same `requestId` creates only one invoice. |
+| Mail received, process dies before DB commit | Message recovers/redelivers per mailbox strategy; no partial state. |
+| DB commits successfully, reply email send fails | Retry response or look up receipt; never recreate invoice. |
+| XMPP server offline after business commit | Outbox keeps event pending and retries delivery. |
+| Downstream XMPP consumer receives duplicate | Consumer deduplicates by event ID. |
+| Email contains malicious/oversized attachment | Quarantined/rejected before touching business storage. |
+| Fault response targeted at disallowed mailbox | `DestinationPolicy`/allowlist rejects routing. |
 
-**Bài học:** transport delivery, business commit và downstream event delivery là ba trạng thái riêng. Phải kết nối chúng bằng transaction/outbox, idempotency, receipt và monitoring; không giả định một lần gửi email hoặc XMPP stanza tạo thành giao dịch phân tán nguyên tử.
+**Lesson:** transport delivery, business commit, and downstream event delivery are three separate states. Connect them via transactions/outbox, idempotency, receipts, and monitoring; never assume sending one email or XMPP stanza forms an atomic distributed transaction.
 
-## 15. Những ngộ nhận phổ biến
+## 15. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate view |
 | --- | --- |
-| “Spring-WS chỉ hỗ trợ HTTP.” | Spring-WS 4.1.4 còn có email, XMPP và JMS transports trong support module. |
-| “Email/XMPP bắt buộc viết lại @Endpoint.” | Endpoint có thể giữ nguyên nếu receiver chuyển message tương thích tới dispatcher. |
-| “Email transport chỉ gửi mail, không nhận response.” | MailMessageSender có thể chờ POP3/IMAP response; server có MailMessageReceiver. |
-| “SMTP gửi thành công nghĩa SOAP operation hoàn tất.” | SMTP acceptance chỉ là transport delivery step. |
-| “Mailbox polling mặc định chính xác một phút ở mọi version.” | Phải đối chiếu version/strategy và cấu hình rõ interval. |
-| “IMAP IDLE và polling là cùng một cơ chế.” | Polling kiểm tra định kỳ; IMAP IDLE là cơ chế server thông báo thay đổi mailbox. |
-| “POP3 có thể dùng mọi IMAP polling strategy.” | Spring-WS có Pop3PollingMonitoringStrategy riêng. |
-| “XMPP chỉ là email realtime.” | XMPP có connection, JID, stanza, roster/presence và extension protocol riêng. |
-| “JID tương đương email address.” | JID là định danh XMPP với local/domain/resource semantics. |
-| “Presence online nghĩa server SOAP xử lý được request.” | Presence không phải business acknowledgement. |
-| “XMPP sender không có timeout.” | XmppMessageSender có setReceiveTimeout; mặc định -1 là blocking không timeout. |
-| “Cùng có MIME nên email và MTOM là một.” | MIME email và SOAP MTOM/XOP là hai lớp/cấu trúc khác nhau. |
-| “Spring Integration XMPP adapter chính là Spring-WS XmppMessageSender.” | Một bên là channel adapter, bên kia là SOAP WebServiceMessageSender. |
-| “Retry transport là an toàn cho mọi operation.” | Cần idempotency/receipt khi request có side effect. |
-| “WS-Addressing ReplyTo luôn đáng tin.” | Phải validate destination và allowlist; có nguy cơ SSRF/routing abuse. |
-| “Không có HTTP nên không cần WS-Security/TLS.” | Email/XMPP transport có security riêng và SOAP message có thể cần WS-Security. |
-| “Một SOAP Fault luôn đến được client.” | SMTP/IMAP/XMPP có thể lỗi trước/sau khi Fault được tạo hoặc gửi. |
+| “Spring-WS only supports HTTP.” | Spring-WS 4.1.4 also includes email, XMPP, and JMS transports in the support module. |
+| “Email/XMPP requires rewriting `@Endpoint`.” | Endpoints can stay unchanged if receivers forward compatible messages to the dispatcher. |
+| “Email transport only sends mail, never receives responses.” | `MailMessageSender` can wait for POP3/IMAP responses; servers have `MailMessageReceiver`. |
+| “SMTP send success means SOAP operation completed.” | SMTP acceptance is only a transport delivery step. |
+| “Mailbox polling defaults to exactly one minute in every version.” | Check the version/strategy and configure the interval explicitly. |
+| “IMAP IDLE and polling are the same mechanism.” | Polling checks periodically; IMAP IDLE has the server push mailbox change notices. |
+| “POP3 can use any IMAP polling strategy.” | Spring-WS provides a dedicated `Pop3PollingMonitoringStrategy`. |
+| “XMPP is just real-time email.” | XMPP has connections, JIDs, stanzas, rosters/presence, and its own extension protocols. |
+| “A JID is equivalent to an email address.” | A JID is an XMPP identifier with local/domain/resource semantics. |
+| “Online presence means the SOAP server can process requests.” | Presence is not a business acknowledgement. |
+| “XMPP sender has no timeout.” | `XmppMessageSender` has `setReceiveTimeout`; default `-1` is blocking without timeout. |
+| “Both use MIME, so email and MTOM are the same.” | Email MIME and SOAP MTOM/XOP are different layers/structures. |
+| “Spring Integration's XMPP adapter is Spring-WS's `XmppMessageSender`.” | One is a channel adapter; the other is a SOAP `WebServiceMessageSender`. |
+| “Transport retries are safe for every operation.” | Side-effecting requests require idempotency/receipts. |
+| “WS-Addressing `ReplyTo` is always trustworthy.” | Validate destinations and allowlists; beware SSRF/routing abuse. |
+| “No HTTP means no need for WS-Security/TLS.” | Email/XMPP transports need their own security, and SOAP messages may need WS-Security. |
+| “A SOAP Fault always reaches the client.” | SMTP/IMAP/XMPP can fail before or after a Fault is created or sent. |
 
-## 16. Checklist chọn và triển khai extended transport
+## 16. Checklist for Selecting and Deploying Extended Transports
 
-### Contract và use case
+### Contract and Use Case
 
-- [ ] Đã xác định lý do cần email/XMPP thay HTTP/HTTPS.
-- [ ] XSD/WSDL giữ business payload, operation và Fault ổn định.
-- [ ] Đã định nghĩa request ID, correlation, receipt, status và idempotency.
-- [ ] Đã thống nhất response mode, timeout, retry và SLA với đối tác.
-- [ ] Đã ghi riêng transport conventions: mailbox/JID, subject, folder, destination và metadata.
+- [ ] Documented why email/XMPP is needed over HTTP/HTTPS.
+- [ ] XSD/WSDL keeps business payloads, operations, and Faults stable.
+- [ ] Defined `requestId`, correlation, receipts, status, and idempotency.
+- [ ] Agreed on response modes, timeouts, retries, and SLAs with partners.
+- [ ] Documented transport conventions separately: mailboxes/JIDs, subjects, folders, destinations, and metadata.
 
 ### Email
 
-- [ ] SMTP, POP3/IMAP host, TLS, certificates và credentials được quản trị an toàn.
-- [ ] MailMessageSender có transportUri, storeUri, from và receive timeout đúng.
-- [ ] MailMessageReceiver có messageFactory, dispatcher, store/transport URI và monitoring strategy.
-- [ ] POP3 dùng strategy phù hợp; IMAP polling/IDLE được đánh giá theo server support.
-- [ ] Polling interval, deleteMessages, mailbox retention và duplicate handling được cấu hình rõ.
-- [ ] Domain/mailbox allowlist, spam/quarantine, header injection và outbound SMTP quota được quản lý.
-- [ ] Giới hạn message/attachment size, MIME parts và malware scan đã được kiểm thử.
+- [ ] SMTP, POP3/IMAP hosts, TLS, certificates, and credentials securely managed.
+- [ ] `MailMessageSender` configured with valid `transportUri`, `storeUri`, `from`, and receive timeout.
+- [ ] `MailMessageReceiver` configured with `messageFactory`, dispatcher, store/transport URIs, and monitoring strategy.
+- [ ] POP3 uses the dedicated strategy; IMAP polling/IDLE evaluated against server support.
+- [ ] Polling intervals, `deleteMessages`, mailbox retention, and duplicate handling explicitly configured.
+- [ ] Domain/mailbox allowlists, spam/quarantine, header injection, and outbound SMTP quotas managed.
+- [ ] Message/attachment size limits, MIME parts, and malware scanning tested.
 
 ### XMPP
 
-- [ ] Smack/XMPP dependencies tương thích version.
-- [ ] Connection được tạo, authenticate, TLS/certificate verification và lifecycle/reconnect được quản lý.
-- [ ] XmppMessageSender có connection và receive timeout hữu hạn khi cần.
-- [ ] XmppMessageReceiver có connection, message factory và dispatcher.
-- [ ] JID/domain/resource policy rõ, DestinationPolicy có allowlist cho remote destination.
-- [ ] Presence không được dùng thay acknowledgement/business status.
-- [ ] Stanza size, rate limits, connection count, offline behavior và server limits được kiểm thử.
+- [ ] Smack/XMPP dependencies match versions.
+- [ ] Connections established, authenticated, TLS/certificate-verified, and lifecycle/reconnect managed.
+- [ ] `XmppMessageSender` configured with a connection and finite receive timeout where needed.
+- [ ] `XmppMessageReceiver` configured with connection, message factory, and dispatcher.
+- [ ] Clear JID/domain/resource policies, with `DestinationPolicy` allowlisting remote destinations.
+- [ ] Presence never substituted for acknowledgements/business status.
+- [ ] Stanza sizes, rate limits, connection counts, offline behavior, and server limits tested.
 
-### Security, reliability và operations
+### Security, Reliability, and Operations
 
-- [ ] TLS và identity của transport server được xác minh.
-- [ ] WS-Security/Signature/Encryption áp dụng theo threat model và được test trên đúng transport.
-- [ ] ReplyTo/FaultTo không thể hướng outbound message tới địa chỉ/domain không được phép.
-- [ ] Business dedup/idempotency, transaction/outbox và recovery không phụ thuộc một transport thread.
-- [ ] Có tests cho duplicate, late reply, timeout, mailbox/XMPP server outage, reconnect và restart.
-- [ ] Metrics/logs có correlation nhưng không chứa passwords, token, raw SOAP payload hay attachment.
-- [ ] Có runbook/mailbox monitoring/XMPP connection alerts và kế hoạch xoay credential.
+- [ ] Transport server TLS and identities verified.
+- [ ] WS-Security/Signature/Encryption applied per threat model and tested on the actual transport.
+- [ ] `ReplyTo`/`FaultTo` cannot steer outbound messages to unauthorized addresses/domains.
+- [ ] Business deduplication/idempotency, transactions/outbox, and recovery do not depend on a single transport thread.
+- [ ] Tests cover duplicates, late replies, timeouts, mailbox/XMPP server outages, reconnects, and restarts.
+- [ ] Metrics/logs include correlation without passwords, tokens, raw SOAP payloads, or attachments.
+- [ ] Runbooks, mailbox monitoring, XMPP connection alerts, and credential rotation plans exist.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao Spring-WS tách WebServiceMessageFactory, MessageDispatcher và WebServiceMessageSender?
-2. Những lớp nào của SOAP contract có thể được tái sử dụng khi đổi HTTP sang email/XMPP?
-3. MailMessageSender sử dụng SMTP và POP3/IMAP theo vai trò nào?
-4. MailMessageReceiver biến email thành WebServiceMessage và dispatch ra sao?
-5. Khác biệt giữa PollingMonitoringStrategy và ImapIdleMonitoringStrategy là gì?
-6. Vì sao POP3 có strategy polling riêng?
-7. Ý nghĩa của deleteMessages và rủi ro khi xóa thư không đồng bộ business transaction là gì?
-8. Tại sao receiveSleepTime của client mail cần tương thích với polling interval server?
-9. mailto URI khác storeUri và transportUri thế nào?
-10. Vì sao SMTP accepted không có nghĩa endpoint đã xử lý nghiệp vụ?
-11. JID gồm những thành phần nào và vì sao không đồng nhất với email address?
-12. Vai trò của XmppMessageSender và XmppMessageReceiver khác nhau thế nào?
-13. Vì sao XmppMessageSender mặc định không có receive timeout hữu hạn có thể gây giữ thread?
-14. Điều kiện domain của JID khi dùng out-of-band XMPP replies là gì?
-15. Presence khác application acknowledgement ở điểm nào?
-16. Vì sao sender và receiver có thể dùng cùng MessageDispatcher nhưng transport security vẫn khác?
-17. Spring Integration XMPP channel adapter khác Spring-WS XMPP message sender thế nào?
-18. Tại sao email attachment không tự động đồng nghĩa với SOAP MTOM/XOP?
-19. Làm thế nào tránh SSRF/routing abuse qua WS-Addressing ReplyTo/FaultTo?
-20. Vì sao timeout email/XMPP không chứng minh server chưa commit nghiệp vụ?
-21. Cần idempotency và receipt như thế nào để retry an toàn?
-22. Khi nào nên dùng HTTP/JMS/broker thay email hoặc XMPP?
+1. Why does Spring-WS separate `WebServiceMessageFactory`, `MessageDispatcher`, and `WebServiceMessageSender`?
+2. Which layers of a SOAP contract can be reused when switching from HTTP to email/XMPP?
+3. What roles do SMTP and POP3/IMAP play in `MailMessageSender`?
+4. How does `MailMessageReceiver` convert an email into a `WebServiceMessage` and dispatch it?
+5. What is the difference between `PollingMonitoringStrategy` and `ImapIdleMonitoringStrategy`?
+6. Why does POP3 have its own polling strategy?
+7. What is the purpose of `deleteMessages`, and what risk arises when deleting mail asynchronously from business transactions?
+8. Why should the mail client's `receiveSleepTime` align with the server's polling interval?
+9. How does a `mailto` URI differ from `storeUri` and `transportUri`?
+10. Why does SMTP acceptance not mean the endpoint processed the business operation?
+11. What components make up a JID, and why is it not identical to an email address?
+12. How do the roles of `XmppMessageSender` and `XmppMessageReceiver` differ?
+13. Why can `XmppMessageSender`'s default infinite receive timeout cause thread exhaustion?
+14. What JID domain condition applies when using out-of-band XMPP replies?
+15. How does presence differ from an application acknowledgement?
+16. Why can sender and receiver share the same `MessageDispatcher` while transport security still differs?
+17. How does a Spring Integration XMPP channel adapter differ from Spring-WS's XMPP message sender?
+18. Why does an email attachment not automatically equal SOAP MTOM/XOP?
+19. How do you prevent SSRF/routing abuse via WS-Addressing `ReplyTo`/`FaultTo`?
+20. Why does an email/XMPP timeout not prove the server has not committed business logic?
+21. How should idempotency and receipts be designed for safe retries?
+22. When should HTTP/JMS or a broker be preferred over email or XMPP?
 
-## 18. Bài tập thực hành
+## 18. Practice Lab
 
-**Bối cảnh:** Một đối tác gửi lệnh xuất hóa đơn qua email SOAP. Hệ thống nội bộ cần phát thông báo trạng thái qua XMPP. Cả hai transport sử dụng cùng business XSD/WSDL và phải phục hồi khi server offline hoặc message bị gửi trùng.
+**Context:** A partner sends invoice issuance commands via SOAP over email. The internal system must broadcast status updates via XMPP. Both transports use the same business XSD/WSDL and must recover from server downtime or duplicate messages.
 
-### Phần A — Hợp đồng
+### Part A — Contract
 
-1. Thiết kế XSD cho SubmitInvoiceRequest gồm requestId, partnerId, invoice data và SubmitInvoiceResponse gồm receiptId, status.
-2. Công bố WSDL operation và các business Fault; xác định message correlation metadata.
-3. Xác định mailbox request/response, XMPP JID, timeout, retry window và destination allowlist.
+1. Design XSD for `SubmitInvoiceRequest` containing `requestId`, `partnerId`, invoice data, and `SubmitInvoiceResponse` containing `receiptId`, `status`.
+2. Publish the WSDL operation and business Faults; define message correlation metadata.
+3. Define request/response mailboxes, XMPP JIDs, timeouts, retry windows, and destination allowlists.
 
-### Phần B — Email transport
+### Part B — Email Transport
 
-4. Cấu hình SaajSoapMessageFactory, MailMessageSender và WebServiceTemplate.
-5. Cấu hình server MailMessageReceiver với IMAP mailbox, SMTP response và PollingMonitoringStrategy.
-6. Thử đổi sang ImapIdleMonitoringStrategy nếu server hỗ trợ, đo độ trễ và tài nguyên.
-7. Gửi email chứa SOAP request, kiểm tra response mail và đối chiếu requestId.
-8. Thử duplicate email, delayed response, mailbox quota, sai credential, MIME malformed và attachment quá lớn.
+4. Configure `SaajSoapMessageFactory`, `MailMessageSender`, and `WebServiceTemplate`.
+5. Configure server `MailMessageReceiver` with an IMAP mailbox, SMTP replies, and `PollingMonitoringStrategy`.
+6. Try switching to `ImapIdleMonitoringStrategy` if supported by the server; measure latency and resource usage.
+7. Send an email containing a SOAP request, inspect the response email, and cross-check `requestId`.
+8. Test duplicate emails, delayed responses, mailbox quotas, invalid credentials, malformed MIME, and oversized attachments.
 
-### Phần C — XMPP transport
+### Part C — XMPP Transport
 
-9. Tạo Smack connection bằng XmppConnectionFactoryBean, bảo đảm TLS và credentials từ secret store.
-10. Cấu hình XmppMessageReceiver với message factory/dispatcher.
-11. Cấu hình client XmppMessageSender với JID destination và timeout hữu hạn.
-12. Kiểm tra request/response, JID domain mismatch, XMPP server offline, reconnect và reply tới destination ngoài allowlist.
-13. Chứng minh presence online không thay thế receipt/business acknowledgement.
+9. Create a Smack connection with `XmppConnectionFactoryBean`, ensuring TLS and credentials from a secret store.
+10. Configure `XmppMessageReceiver` with message factory/dispatcher.
+11. Configure client `XmppMessageSender` with a target JID and finite timeout.
+12. Test request/response, JID domain mismatches, offline XMPP server, reconnects, and replies targeting disallowed destinations.
+13. Demonstrate that online presence does not replace receipts/business acknowledgements.
 
-### Phần D — Reliability, security và quan sát
+### Part D — Reliability, Security, and Observability
 
-14. Dùng database unique constraint để dedup theo partner + requestId.
-15. Dùng outbox để phát trạng thái hóa đơn qua XMPP sau khi invoice transaction commit.
-16. Test WS-Security invalid token, bad signature, timestamp/replay, TLS certificate failure.
-17. Test Fault khi lỗi schema/business và phân biệt với transport errors.
-18. Ghi metrics cho mailbox pending/poll latency, XMPP reconnect, transport receive timeout, business duplicate và operation outcomes.
-19. Viết runbook khi SMTP fail, IMAP folder không hoạt động, XMPP connection mất hoặc response đến muộn.
+14. Use a database unique constraint to deduplicate by `partner + requestId`.
+15. Use an outbox to emit invoice status over XMPP after the invoice transaction commits.
+16. Test WS-Security invalid tokens, bad signatures, timestamp/replay failures, and TLS certificate failures.
+17. Test Faults on schema/business errors and distinguish them from transport errors.
+18. Emit metrics for mailbox pending/poll latency, XMPP reconnects, transport receive timeouts, business duplicates, and operation outcomes.
+19. Write runbooks for SMTP failures, broken IMAP folders, lost XMPP connections, and late responses.
 
-**Tiêu chí đạt:** cùng contract SOAP hoạt động qua email và XMPP; endpoint không phụ thuộc transport; response có thể đến trễ nhưng request không gây side effect trùng; reply destination an toàn; dữ liệu/credentials được bảo vệ; monitoring phân biệt transport delivery với business completion.
+**Acceptance criteria:** the same SOAP contract works over email and XMPP; endpoints remain transport-independent; late responses cause no duplicate side effects on retry; reply destinations are secured; data/credentials stay protected; monitoring separates transport delivery from business completion.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-- [Spring Web Services Reference 4.1.4 — Transports](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): email transport, XMPP transport, out-of-band replies và WebServiceTemplate.
-- [MailMessageSender API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/mail/MailMessageSender.html): mailto URI, SMTP/POP3/IMAP, receive sleep time.
-- [MailMessageReceiver API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/transport/mail/MailMessageReceiver.html): receiver lifecycle, Jakarta Mail session, monitoring strategy và transport/store URI.
-- [PollingMonitoringStrategy API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/mail/monitor/PollingMonitoringStrategy.html): polling interval và behavior.
-- [XmppMessageSender API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/xmpp/XmppMessageSender.html): XMPP connection, JID URI, encoding và receive timeout.
-- [XmppMessageReceiver API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/xmpp/XmppMessageReceiver.html): server-side receiver và lifecycle.
-- [Spring Integration XMPP Support](https://docs.spring.io/spring-integration/reference/xmpp.html): inbound/outbound channel adapters, presence, message headers và XMPP extensions.
-- [Spring Integration Mail Support](https://docs.spring.io/spring-integration/reference/mail.html): mail inbound/outbound channel adapters và message-driven integration flows.
+- [Spring Web Services Reference 4.1.4 — Transports](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): email transport, XMPP transport, out-of-band replies, and `WebServiceTemplate`.
+- [MailMessageSender API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/mail/MailMessageSender.html): `mailto` URI, SMTP/POP3/IMAP, receive sleep time.
+- [MailMessageReceiver API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/transport/mail/MailMessageReceiver.html): receiver lifecycle, Jakarta Mail session, monitoring strategy, and transport/store URI.
+- [PollingMonitoringStrategy API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/mail/monitor/PollingMonitoringStrategy.html): polling interval and behavior.
+- [XmppMessageSender API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/xmpp/XmppMessageSender.html): XMPP connection, JID URI, encoding, and receive timeout.
+- [XmppMessageReceiver API 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/xmpp/XmppMessageReceiver.html): server-side receiver and lifecycle.
+- [Spring Integration XMPP Support](https://docs.spring.io/spring-integration/reference/xmpp.html): inbound/outbound channel adapters, presence, message headers, and XMPP extensions.
+- [Spring Integration Mail Support](https://docs.spring.io/spring-integration/reference/mail.html): mail inbound/outbound channel adapters and message-driven integration flows.
 
-Các API Spring-WS trên là tham chiếu cho **release 4.1.4**; project dùng version khác cần đọc đúng Javadoc, dependency management, Jakarta Mail/Smack generation và test trên runtime thật.
+The Spring-WS APIs above reference **release 4.1.4**; projects using other versions must consult the matching Javadoc, dependency management, Jakarta Mail/Smack generations, and test on real runtimes.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Email và XMPP là các transport mở rộng có triển khai trực tiếp trong Spring Web Services.** Email dùng MailMessageSender/MailMessageReceiver với SMTP và POP3/IMAP; XMPP dùng XmppMessageSender/XmppMessageReceiver dựa trên Smack và địa chỉ JID. Hai transport cùng có thể đưa SOAP WebServiceMessage tới MessageDispatcher và xử lý endpoint contract-first, nhưng khác nhau về địa chỉ, kết nối, receive behavior, reply routing, timeout và vận hành.
+**Email and XMPP are extended transports implemented directly in Spring Web Services.** Email uses `MailMessageSender`/`MailMessageReceiver` with SMTP and POP3/IMAP; XMPP uses `XmppMessageSender`/`XmppMessageReceiver` built on Smack and JID addresses. Both can pass SOAP `WebServiceMessage` instances to `MessageDispatcher` for contract-first endpoint processing, but differ in addressing, connections, receive behavior, reply routing, timeouts, and operations.
 
-Trong tích hợp doanh nghiệp, hãy giữ **XSD/WSDL và business endpoint ổn định**, đồng thời xác định rõ transport conventions, request correlation, receipt, idempotency, security, destination allowlist, attachment limits, error handling và recovery. Email delivery, XMPP stanza delivery và business transaction commit là những trạng thái riêng; không thể coi chúng là một giao dịch nguyên tử.
+In enterprise integrations, keep **XSD/WSDL and business endpoints stable**, while explicitly defining transport conventions, request correlation, receipts, idempotency, security, destination allowlists, attachment limits, error handling, and recovery. Email delivery, XMPP stanza delivery, and business transaction commits are separate states; never treat them as one atomic transaction.
 
-**Ghi nhớ:** chọn email khi hệ sinh thái mailbox và quy trình trao đổi chậm phù hợp; chọn XMPP khi tổ chức đã có hạ tầng actor/JID và cần message/presence; chọn HTTP/JMS hoặc broker khi semantics của chúng phù hợp hơn. Transport chỉ là đường chuyển message. Một SOAP integration đáng tin cậy vẫn cần hợp đồng ổn định, xác thực đúng, kiểm thử tương thích và cơ chế phục hồi ở tầng nghiệp vụ.
+**Takeaway:** choose email when mailbox ecosystems and slower exchanges fit; choose XMPP when the organization already operates actor/JID infrastructure needing messaging/presence; choose HTTP/JMS or brokers when their semantics fit better. Transport is only the delivery path. A reliable SOAP integration still requires stable contracts, proper authentication, compatibility testing, and business-layer recovery mechanisms.

@@ -1,76 +1,76 @@
-# Phản hồi rỗng, dữ liệu không tồn tại và trường bắt buộc trong Spring Vault
+# Empty Responses, Non-Existent Data, and Required Fields in Spring Vault
 
-Khi ứng dụng Java gọi `VaultTemplate.read()`, không phải lúc nào Vault cũng trả về một secret đầy đủ. Key có thể chưa được tạo, phiên bản KV v2 có thể đã bị xóa mềm, token có thể không có quyền đọc, hoặc secret vẫn tồn tại nhưng thiếu trường bắt buộc. **Các tình huống này cần được phân biệt**: nếu biến mọi lỗi thành `null` hoặc dùng giá trị mặc định tùy tiện, ứng dụng dễ chạy sai cấu hình hoặc che giấu sự cố bảo mật.
+When a Java application calls `VaultTemplate.read()`, Vault does not always return a complete secret. The key may not exist yet, a KV v2 version may have been soft-deleted, the token may lack read permission, or the secret may exist while missing a required field. **These situations must be distinguished**: turning every error into `null` or falling back to arbitrary defaults can easily cause the application to run with misconfigured settings or mask security incidents.
 
-Bài thuộc chương **VaultTemplate** của module **SPRING_VAULT**, hướng dẫn Java truy cập HashiCorp Vault qua `VaultTemplate`, xác thực theo workload và policy phân quyền, thực hành KV secrets, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Trọng tâm tại đây là **phản hồi rỗng, dữ liệu không tồn tại và trường bắt buộc** khi đọc KV secrets; các endpoint khác có thể có cấu trúc và quy ước phản hồi riêng.
+This lesson belongs to the **VaultTemplate** chapter of the **SPRING_VAULT** module, covering Java access to HashiCorp Vault via `VaultTemplate`, workload authentication and authorization policies, KV secrets, token/lease lifecycles, Transit encryption, PKI, error handling, monitoring, and integration testing. The focus here is on **empty responses, non-existent data, and required fields** when reading KV secrets; other endpoints may have their own response structures and conventions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `VaultResponse == null`, `getData() == null`, map rỗng và map thiếu key bắt buộc.
-2. Xác định đúng lớp `data` của KV v1 và KV v2 trước khi kiểm tra schema.
-3. Xử lý trường vắng mặt, `null`, chuỗi rỗng, sai kiểu hoặc giá trị không hợp lệ bằng thông báo an toàn.
-4. Phân biệt secret không tìm thấy với lỗi xác thực, thiếu quyền, mất kết nối và lỗi chuyển đổi dữ liệu.
-5. Thiết kế service Java và kiểm thử tích hợp để **fail closed** đối với secret bắt buộc, nhưng cho phép giá trị tùy chọn theo quy tắc rõ ràng.
+1. Distinguish `VaultResponse == null`, `getData() == null`, an empty map, and a map missing required keys.
+2. Identify the correct `data` layer for KV v1 and KV v2 before validating schemas.
+3. Handle absent fields, `null`, blank strings, wrong types, or invalid values with safe error messages.
+4. Distinguish a missing secret from authentication errors, insufficient permissions, connection losses, and data conversion errors.
+5. Design a Java service and integration tests to **fail closed** on required secrets while allowing optional values under explicit rules.
 
-## 1. Một thao tác đọc có thể cho những kết quả nào?
+## 1. What Outcomes Can a Read Operation Produce?
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 VaultResponse response = vaultTemplate.read("legacy/app/db");
 ```
 
-`VaultTemplate.read(path)` truy vấn đường dẫn API tương đối trên Vault, không bao gồm prefix `/v1/`. Khi dùng KV v1 tại mount `legacy`, `legacy/app/db` là đường dẫn đọc trực tiếp. Sau khi gọi, có nhiều trạng thái cần phân biệt:
+`VaultTemplate.read(path)` queries a relative API path on Vault, excluding the `/v1/` prefix. With KV v1 on mount `legacy`, `legacy/app/db` is the direct read path. After calling it, several states must be distinguished:
 
-| Trạng thái | Ví dụ quan sát | Ý nghĩa đối với ứng dụng |
+| State | Example Observation | Meaning for the Application |
 |---|---|---|
-| Có response và đủ dữ liệu | `response.getData()` chứa `username`, `password` | Có thể tiếp tục **sau khi kiểm tra schema** |
-| Response là `null` | Endpoint không có dữ liệu khả dụng; một số luồng HTTP 404 được chuyển thành `null` | Có thể coi là **không tìm thấy** theo contract của thao tác đang dùng |
-| Có response, `getData() == null` | JSON không có `data` hoặc endpoint trả dữ liệu khác kỳ vọng | **Không kết luận** key không tồn tại nếu chưa xem contract |
-| Có response, `getData().isEmpty()` | `"data": {}` | Secret có thể tồn tại nhưng **thiếu field bắt buộc** |
-| Map có field bằng `null` hoặc chuỗi trống | `"password": null` hoặc `"password": ""` | Field **không hợp lệ**, dù key có mặt |
-| Map có giá trị sai kiểu | `"password": 123` | Sai schema; không ép thành chuỗi một cách âm thầm |
-| API ném exception | HTTP 403, lỗi token, timeout, TLS, mapper | Phân loại lỗi và xử lý ở tầng tương ứng |
+| Response present with complete data | `response.getData()` contains `username`, `password` | Can proceed **after validating schema** |
+| Response is `null` | Endpoint has no available data; some HTTP 404 flows convert to `null` | Can be treated as **not found** per the operation's contract |
+| Response present, `getData() == null` | JSON lacks `data` or endpoint returned an unexpected structure | **Do not conclude** the key does not exist without checking the contract |
+| Response present, `getData().isEmpty()` | `"data": {}` | Secret may exist, yet **missing required fields** |
+| Map has field equal to `null` or blank string | `"password": null` or `"password": ""` | Field is **invalid**, even though the key is present |
+| Map has wrong value type | `"password": 123` | Schema mismatch; do not silently coerce to a string |
+| API throws exception | HTTP 403, token error, timeout, TLS, mapper | Classify the error and handle it at the appropriate layer |
 
-**Cẩn trọng về HTTP 404:** Với một số thao tác `read`, Spring Vault diễn giải “không tìm thấy” thành giá trị `null`; với endpoint, phiên bản thư viện hoặc cấu hình xử lý lỗi khác, ứng dụng có thể gặp exception. Không thể suy ra mọi HTTP 404 của Vault đều dẫn đến `null` trên tất cả API.
+**Caution regarding HTTP 404:** For certain `read` operations, Spring Vault interprets "not found" as a `null` return value; for other endpoints, library versions, or error-handler configurations, the application may receive an exception. Do not assume every Vault HTTP 404 results in `null` across all APIs.
 
 ```mermaid
 flowchart TD
-    A["VaultTemplate.read(path)"] --> B{"Gọi API thành công?"}
-    B -->|"Exception"| C["Phân loại auth / policy / network / server"]
-    B -->|"Có"| D{"response == null?"}
-    D -->|"Có"| E["Không tìm thấy theo contract endpoint"]
-    D -->|"Không"| F{"response.getData() có hợp lệ?"}
-    F -->|"Không"| G["Phản hồi thiếu dữ liệu / sai contract"]
-    F -->|"Có"| H{"Đủ field bắt buộc, đúng kiểu?"}
-    H -->|"Không"| I["Secret sai schema"]
-    H -->|"Có"| J["Trả cấu hình hợp lệ cho nghiệp vụ"]
+    A["VaultTemplate.read(path)"] --> B{"API call succeeded?"}
+    B -->|"Exception"| C["Classify auth / policy / network / server"]
+    B -->|"Yes"| D{"response == null?"}
+    D -->|"Yes"| E["Not found per endpoint contract"]
+    D -->|"No"| F{"Is response.getData() valid?"}
+    F -->|"No"| G["Response missing data / contract mismatch"]
+    F -->|"Yes"| H{"Required fields present and properly typed?"}
+    H -->|"No"| I["Invalid secret schema"]
+    H -->|"Yes"| J["Return valid config to business logic"]
 ```
 
-Một service quan trọng, chẳng hạn service kết nối cơ sở dữ liệu, thường phải **dừng hoặc báo lỗi rõ ràng** khi thiếu secret hoặc sai schema. Cung cấp username/password mặc định để “chạy tạm” có thể tạo kết nối nhầm môi trường hoặc gây lỗi bảo mật khó phát hiện.
+A critical service, such as a database connectivity service, must generally **halt or report an explicit error** when secrets are missing or malformed. Supplying a default username/password to "keep running temporarily" can connect to the wrong environment or introduce hard-to-spot security flaws.
 
-## 2. Phân biệt `null`, map rỗng và field không hợp lệ
+## 2. Distinguishing `null`, Empty Maps, and Invalid Fields
 
-Ba trạng thái dưới đây rất dễ bị gộp làm một:
+The three states below are very easy to conflate:
 
-### Secret không tồn tại hoặc không có phiên bản khả dụng
+### Secret Does Not Exist or No Version Is Available
 
-Giả sử ứng dụng tìm key `app/db` nhưng key chưa được tạo:
+Suppose the application looks up key `app/db`, which has not been created yet:
 
 ```java
 VaultResponse response = vaultTemplate.read("legacy/app/db");
 if (response == null) {
-    // Trường hợp không có resource theo hành vi đọc của client/endpoint.
+    // Resource-absent case according to client/endpoint read behavior.
 }
 ```
 
-Trong luồng này, `response == null` có thể được diễn giải là **không tìm thấy** nếu đã xác nhận contract API và hành vi error handler của phiên bản Spring Vault đang dùng.
+In this flow, `response == null` can be interpreted as **not found** once you have verified the API contract and error handler behavior of the Spring Vault version in use.
 
-### Secret tồn tại nhưng không có dữ liệu đúng cấu trúc
+### Secret Exists Without Properly Structured Data
 
-Ví dụ phản hồi JSON rút gọn:
+Simplified JSON response example:
 
 ```json
 {
@@ -78,11 +78,11 @@ Ví dụ phản hồi JSON rút gọn:
 }
 ```
 
-Ứng dụng nhận `VaultResponse` khác `null` nhưng `response.getData().isEmpty()` là `true`. Nếu `username` và `password` là bắt buộc, đây là **secret sai schema**; không nên báo giống trường hợp “key không tồn tại”.
+The application receives a non-null `VaultResponse`, yet `response.getData().isEmpty()` is `true`. If `username` and `password` are required, this is an **invalid secret schema**; do not report it the same way as "key does not exist".
 
-Một tình huống khác là endpoint trả `"data": null` hoặc không có trường `data`. Với API đọc KV đã xác định contract, điều đó cần được xử lý có chủ đích: có thể là phiên bản dữ liệu không khả dụng, phản hồi bất thường hoặc cách endpoint biểu diễn trạng thái đặc biệt. Kiểm tra API và metadata nếu nghiệp vụ đòi hỏi xác định chính xác nguyên nhân.
+Another case is an endpoint returning `"data": null` or omitting the `data` field. With a KV read API whose contract is known, handle this deliberately: it may indicate an unavailable data version, an anomalous response, or how the endpoint represents a special state. Inspect the API and metadata if business logic requires pinpointing the exact cause.
 
-### Map có key nhưng giá trị không dùng được
+### Map Has Key, Unusable Value
 
 ```json
 {
@@ -93,30 +93,30 @@ Một tình huống khác là endpoint trả `"data": null` hoặc không có tr
 }
 ```
 
-`containsKey("password")` trả `true`, nhưng mật khẩu rỗng vẫn không thỏa điều kiện bắt buộc. Tương tự, giá trị `null`, số nguyên hoặc chuỗi chỉ chứa khoảng trắng cũng không nên được chấp nhận cho mật khẩu nếu contract quy định phải là chuỗi không rỗng.
+`containsKey("password")` returns `true`, yet an empty password still violates required constraints. Likewise, `null`, integers, or whitespace-only strings must not be accepted for a password when the contract requires a non-blank string.
 
-| Kiểm tra | Phát hiện được | Không đủ để khẳng định |
+| Check | Detects | Insufficient to Confirm |
 |---|---|---|
-| `response != null` | Có đối tượng phản hồi | Phần `data` tồn tại và đúng kiểu |
-| `response.getData() != null` | Có map dữ liệu | Map có đủ field hoặc giá trị hợp lệ |
-| `!data.isEmpty()` | Map có ít nhất một entry | Đã có **tất cả** field bắt buộc |
-| `data.containsKey("password")` | Map có key `password` | Giá trị khác `null`, không rỗng, đúng kiểu |
-| `value instanceof String text && !text.isBlank()` | Giá trị là chuỗi không trắng | Đáp ứng mọi quy tắc nghiệp vụ bổ sung |
+| `response != null` | Response object exists | `data` exists and has valid type |
+| `response.getData() != null` | Data map exists | Map has all fields or valid values |
+| `!data.isEmpty()` | Map has at least one entry | **All** required fields are present |
+| `data.containsKey("password")` | Map has key `password` | Value is non-null, non-empty, right type |
+| `value instanceof String text && !text.isBlank()` | Value is a non-blank string | Satisfies all additional business rules |
 
-**Nguyên tắc:** Kiểm tra từ bên ngoài vào: phản hồi → lớp dữ liệu → từng field → ràng buộc nghiệp vụ. Không gọi chuỗi `response.getData().get(...).toString()` khi chưa kiểm tra các điều kiện trước.
+**Principle:** Validate from the outside in: response → data layer → individual fields → business constraints. Never chain `response.getData().get(...).toString()` without checking prior conditions first.
 
-## 3. KV v1 và KV v2 đặt dữ liệu ở các cấp khác nhau
+## 3. KV v1 and KV v2 Place Data at Different Levels
 
-Giả sử hai mount thử nghiệm độc lập: `legacy` là KV v1, `secret` là KV v2. Key logic ở cả hai đều là `app/db`.
+Suppose there are two independent test mounts: `legacy` is KV v1, `secret` is KV v2. The logical key in both is `app/db`.
 
-| Thuộc tính | KV v1 | KV v2 |
+| Property | KV v1 | KV v2 |
 |---|---|---|
-| Đường dẫn đọc với `VaultTemplate.read()` | `legacy/app/db` | `secret/data/app/db` |
-| Nội dung `response.getData()` | Map secret trực tiếp | Map chứa `data` và `metadata` |
-| Cách lấy `username` | `response.getData().get("username")` | `((Map<?, ?>) response.getData().get("data")).get("username")`, sau kiểm tra kiểu |
-| Trạng thái xóa phiên bản | Không có versioning KV v2 | Có thể xóa mềm/destroy version, metadata tồn tại riêng |
+| Read path with `VaultTemplate.read()` | `legacy/app/db` | `secret/data/app/db` |
+| Contents of `response.getData()` | Direct secret map | Map containing `data` and `metadata` |
+| How to retrieve `username` | `response.getData().get("username")` | `((Map<?, ?>) response.getData().get("data")).get("username")`, after type check |
+| Version deletion state | No KV v2 versioning | Versions can be soft-deleted/destroyed; metadata remains separately |
 
-### KV v1: `data` trực tiếp là secret
+### KV v1: `data` Is Directly the Secret
 
 ```json
 {
@@ -127,9 +127,9 @@ Giả sử hai mount thử nghiệm độc lập: `legacy` là KV v1, `secret` l
 }
 ```
 
-Với KV v1, sau khi xác nhận response và map hợp lệ, lấy `username` và `password` ngay từ `getData()`.
+With KV v1, after confirming response and map validity, read `username` and `password` directly from `getData()`.
 
-### KV v2: `data.data` mới là secret
+### KV v2: `data.data` Is the Actual Secret
 
 ```json
 {
@@ -147,20 +147,20 @@ Với KV v1, sau khi xác nhận response và map hợp lệ, lấy `username` v
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 VaultResponse response =
         vaultTemplate.read("secret/data/app/db");
 ```
 
-thì `response.getData()` là **map bao ngoài**. Để lấy `username` cần xác minh `response.getData().get("data")` là một `Map`, sau đó mới đọc các field nghiệp vụ. Không lấy `username` trực tiếp từ map bao ngoài và kết luận trường bị thiếu.
+`response.getData()` is the **outer wrapper map**. To get `username`, verify `response.getData().get("data")` is a `Map`, then read the business fields. Do not read `username` directly from the outer map and conclude the field is missing.
 
-KV v2 còn cho phép phiên bản mới nhất bị xóa mềm. Khi đó thao tác đọc có thể không trả phiên bản khả dụng dù metadata và các phiên bản trước còn được lưu. **Không suy diễn “key bị xóa vĩnh viễn” từ việc `read()` không có dữ liệu.** Nếu cần kiểm tra lịch sử, dùng endpoint metadata và quyền tương ứng; nhiệm vụ đọc giá trị thường ngày không cần cấp thêm quyền metadata chỉ để đoán trạng thái.
+KV v2 also allows the latest version to be soft-deleted. In that state, a read operation may return no usable version even though metadata and earlier versions remain stored. **Do not infer "key was permanently deleted" from `read()` returning no data.** If you need to inspect history, use the metadata endpoint with appropriate permissions; routine value-reading workloads do not need metadata permissions just to guess state.
 
-### API KV có kiểu giúp tránh nhầm lớp dữ liệu
+### Typed KV API Helps Avoid Unwrapping Mistakes
 
-Đối với KV v2, thay vì tự bóc map, có thể dùng:
+For KV v2, instead of unwrapping maps manually, you can use:
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -176,11 +176,11 @@ VaultResponseSupport<DbSecret> typed =
 DbSecret secret = typed == null ? null : typed.getData();
 ```
 
-Ở đây `"secret"` là **mount**, `"app/db"` là **key logic**. API KV hiểu cách bọc dữ liệu và versioning của KV v2. Tuy nhiên nó vẫn có thể trả `null` khi không có secret khả dụng, hoặc ánh xạ được object có trường thiếu. Vì vậy, **DTO có kiểu không thay thế bước kiểm tra bắt buộc**.
+Here `"secret"` is the **mount** and `"app/db"` is the **logical key**. The KV API understands KV v2 data wrapping and versioning. However, it can still return `null` when no secret is available, or map an object with missing fields. Therefore, **typed DTOs do not replace required-field validation**.
 
-## 4. Thiết kế field bắt buộc và field tùy chọn
+## 4. Designing Required and Optional Fields
 
-Giả sử ứng dụng cần secret kết nối:
+Suppose the application needs a connection secret:
 
 ```json
 {
@@ -192,23 +192,23 @@ Giả sử ứng dụng cần secret kết nối:
 }
 ```
 
-Quy ước schema minh họa:
+Illustrative schema specification:
 
-| Trường | Bắt buộc? | Kiểu mong đợi | Validation |
+| Field | Required? | Expected Type | Validation |
 |---|---|---|---|
-| `username` | Có | `String` | Khác `null`, không trống hoặc toàn khoảng trắng |
-| `password` | Có | `String` | Khác `null`, không trống hoặc toàn khoảng trắng |
-| `host` | Có | `String` | Khác `null`, không trống; không chứa chuỗi tùy ý nếu hệ thống yêu cầu danh sách host cho phép |
-| `port` | Có | Số nguyên | Trong khoảng 1–65535 |
-| `connection_label` | Không | `String` | Nếu có thì không được rỗng; không chứa secret |
+| `username` | Yes | `String` | Non-null, non-empty, not all whitespace |
+| `password` | Yes | `String` | Non-null, non-empty, not all whitespace |
+| `host` | Yes | `String` | Non-null, non-empty; disallow arbitrary strings if an allowlist is required |
+| `port` | Yes | Integer | Within range 1–65535 |
+| `connection_label` | No | `String` | If present, must be non-blank; must not hold secrets |
 
-Field **tùy chọn** không đồng nghĩa được phép có mọi kiểu. Có thể chọn chính sách rõ ràng: **vắng mặt** thì dùng default không nhạy cảm; **có mặt nhưng sai kiểu** thì báo lỗi schema. Chẳng hạn, mặc định `connection_label="unnamed"` là phù hợp nếu chỉ phục vụ hiển thị, nhưng mặc định `password="admin"` không an toàn.
+An **optional** field does not mean any type is allowed. Adopt an explicit policy: **absent** uses a non-sensitive default; **present with the wrong type** raises a schema error. For example, defaulting `connection_label="unnamed"` is safe if used only for display, whereas defaulting `password="admin"` is unsafe.
 
-Không nên ép các loại dữ liệu tùy tiện bằng `String.valueOf(...)`. Nếu `password` là số `123`, ép thành `"123"` sẽ che giấu sai contract. Với `port`, JSON number có thể được mapper biểu diễn thành `Integer`, `Long` hoặc các kiểu `Number` khác; code cần kiểm tra nằm trong phạm vi và là **số nguyên**, không tự cắt phần thập phân.
+Never coerce arbitrary types using `String.valueOf(...)`. If `password` is the number `123`, coercing it to `"123"` hides a broken contract. For `port`, a JSON number may be represented by the mapper as `Integer`, `Long`, or another `Number` subtype; code should verify it is within range and an **exact integer**, without silently truncating decimals.
 
-## 5. Ví dụ Java: kiểm tra phản hồi và fail closed
+## 5. Java Example: Validating Responses and Failing Closed
 
-Ví dụ sau dùng Java 17+, Spring Vault và một bean `VaultTemplate` đã được cấu hình sẵn. Để minh họa chính xác các tầng dữ liệu, code đọc **raw `VaultResponse`**, phân biệt key vắng mặt với map sai schema và không log giá trị secret. `Optional.empty()` chỉ dành cho trường hợp `read()` trả `null` theo contract đã xác định; trường hợp phản hồi tồn tại nhưng không đúng cấu trúc sẽ ném exception riêng.
+The example below uses Java 17+, Spring Vault, and a preconfigured `VaultTemplate` bean. To illustrate each data layer clearly, the code reads **raw `VaultResponse`**, distinguishes missing keys from malformed maps, and never logs secret values. `Optional.empty()` is reserved strictly for when `read()` returns `null` under the defined contract; cases where a response exists with an invalid structure throw a dedicated exception.
 
 ```java
 import java.math.BigDecimal;
@@ -232,12 +232,12 @@ public class DatabaseSecretReader {
         VaultResponse response = vaultTemplate.read("legacy/app/db");
 
         if (response == null) {
-            return Optional.empty(); // Không tìm thấy theo API đang dùng
+            return Optional.empty(); // Not found per API in use
         }
 
         Map<String, Object> data = response.getData();
         if (data == null) {
-            throw new InvalidSecretException("KV v1 thiếu data");
+            throw new InvalidSecretException("KV v1 missing data");
         }
 
         return Optional.of(toSecret(data));
@@ -248,18 +248,18 @@ public class DatabaseSecretReader {
                 vaultTemplate.read("secret/data/app/db");
 
         if (response == null) {
-            return Optional.empty(); // Không có version khả dụng
+            return Optional.empty(); // No available version
         }
 
         Map<String, Object> envelope = response.getData();
         if (envelope == null) {
-            throw new InvalidSecretException("KV v2 thiếu envelope");
+            throw new InvalidSecretException("KV v2 missing envelope");
         }
 
         Object rawData = envelope.get("data");
         if (!(rawData instanceof Map<?, ?> values)) {
             throw new InvalidSecretException(
-                    "KV v2 thiếu data hoặc sai cấu trúc");
+                    "KV v2 missing data or invalid structure");
         }
 
         return Optional.of(toSecret(values));
@@ -278,13 +278,13 @@ public class DatabaseSecretReader {
     private static String requiredString(Map<?, ?> data, String field) {
         if (!data.containsKey(field)) {
             throw new InvalidSecretException(
-                    "Thiếu trường bắt buộc: " + field);
+                    "Missing required field: " + field);
         }
 
         Object value = data.get(field);
         if (!(value instanceof String s) || s.isBlank()) {
             throw new InvalidSecretException(
-                    "Trường bắt buộc sai kiểu hoặc rỗng: " + field);
+                    "Required field has invalid type or is blank: " + field);
         }
         return s;
     }
@@ -293,34 +293,34 @@ public class DatabaseSecretReader {
         Object value = data.get(field);
         if (!(value instanceof Number number)) {
             throw new InvalidSecretException(
-                    "Trường số bắt buộc không hợp lệ: " + field);
+                    "Invalid required numeric field: " + field);
         }
 
-        // Chấp nhận các dạng JSON number nhưng không làm tròn phần lẻ.
+        // Accept JSON number representations without truncating fractional parts.
         final int port;
         try {
             port = new BigDecimal(number.toString()).intValueExact();
         } catch (ArithmeticException | NumberFormatException ex) {
             throw new InvalidSecretException(
-                    "Trường số không nguyên: " + field);
+                    "Non-integer numeric field: " + field);
         }
 
         if (port < 1 || port > 65535) {
             throw new InvalidSecretException(
-                    "Trường số vượt phạm vi: " + field);
+                    "Numeric field out of range: " + field);
         }
         return port;
     }
 
     private static String optionalLabel(Map<?, ?> data, String field) {
         if (!data.containsKey(field)) {
-            return "unnamed"; // Default phi nhạy cảm, có chủ đích
+            return "unnamed"; // Intentional non-sensitive default
         }
 
         Object value = data.get(field);
         if (!(value instanceof String s) || s.isBlank()) {
             throw new InvalidSecretException(
-                    "Trường tùy chọn không hợp lệ: " + field);
+                    "Invalid optional field: " + field);
         }
         return s;
     }
@@ -347,148 +347,148 @@ public class DatabaseSecretReader {
 }
 ```
 
-Điểm quan trọng của triển khai:
+Key highlights of the implementation:
 
-1. **Không giải thích mọi `null` như nhau.** `response == null` là trường hợp không có tài nguyên theo contract đọc; `response != null` nhưng cấu trúc `data` bất thường được báo lỗi schema. Nếu Vault/client trả `null data` để biểu diễn một trạng thái KV v2 đặc biệt, phải cập nhật nhánh xử lý dựa trên contract cụ thể đã kiểm chứng.
-2. **Kiểm tra field trước khi chuyển kiểu.** `containsKey` giúp nêu đúng trường vắng mặt; `instanceof String`, `isBlank()` giúp từ chối giá trị null, trống hoặc sai kiểu.
-3. **Không làm tròn số.** `BigDecimal(...).intValueExact()` từ chối giá trị `5432.5` hoặc số vượt phạm vi Java `int`; tiếp tục kiểm tra cổng hợp lệ.
-4. **Default có chủ đích.** Chỉ `connection_label` là tùy chọn và không nhạy cảm. Các field kết nối đều bắt buộc và không có fallback ngầm.
-5. **Không làm lộ secret.** Exception chỉ chứa tên trường và loại lỗi; `DbSecret.toString()` đã được che. Không log `response`, map hoặc mật khẩu ở nơi khác.
+1. **Do not interpret every `null` identically.** `response == null` means the resource is absent per the read contract; `response != null` with an unexpected `data` structure raises a schema error. If Vault/the client returns `null data` to represent a specific KV v2 state, update that branch based on the verified contract.
+2. **Check field presence before casting.** `containsKey` pinpoints missing fields; `instanceof String` and `isBlank()` reject null, blank, or mistyped values.
+3. **Do not round or truncate numbers.** `BigDecimal(...).intValueExact()` rejects `5432.5` or values outside Java `int` range; valid port bounds are checked afterward.
+4. **Intentional defaults only.** Only `connection_label` is optional and non-sensitive. All connection fields are mandatory with no silent fallback.
+5. **No secret leaks.** Exceptions include only the field name and error type; `DbSecret.toString()` is redacted. Never log `response`, maps, or passwords elsewhere.
 
-### Lớp gọi quyết định secret có bắt buộc hay không
+### Callers Decide Whether a Secret Is Mandatory
 
-Với secret **bắt buộc** để khởi động service:
+For a secret **required** to start a service:
 
 ```java
 DatabaseSecretReader.DbSecret dbSecret = reader.readKv2()
         .orElseThrow(() -> new IllegalStateException(
-                "Thiếu secret cấu hình database bắt buộc"));
+                "Missing required database configuration secret"));
 ```
 
-Với một tính năng **tùy chọn** có thể tắt khi không có secret, tầng nghiệp vụ có thể sử dụng `Optional.empty()` để quyết định không kích hoạt tính năng. Tuy nhiên nếu secret **có tồn tại nhưng sai schema**, luồng vẫn cần báo lỗi; đừng bắt `InvalidSecretException` rồi trả `Optional.empty()`. Quyết định fallback phải thuộc về yêu cầu nghiệp vụ cụ thể.
+For an **optional** feature that can be disabled when no secret exists, business logic may use `Optional.empty()` to skip enabling the feature. However, if the secret **exists with an invalid schema**, the flow should still fail loudly; never catch `InvalidSecretException` and convert it to `Optional.empty()`. Fallback decisions must reflect explicit business requirements.
 
-## 6. Bảng quyết định: thiếu secret, sai schema hay lỗi hệ thống?
+## 6. Decision Table: Missing Secret, Schema Error, or System Error?
 
-Đọc secret có thể bị gián đoạn bởi vấn đề ngoài schema. Bảng sau giúp phân loại trước khi trả lỗi lên ứng dụng:
+Reading a secret can fail for reasons outside the schema. The following table helps classify issues before propagating errors to the application:
 
-| Tình huống | Dấu hiệu | Cách xử lý |
+| Situation | Symptom | How to Handle |
 |---|---|---|
-| Key không tồn tại | `read()` có thể trả `null` hoặc endpoint báo 404 | Phân loại **not found** sau khi xác nhận contract; không tự tạo credential giả |
-| KV v2 latest version đã xóa mềm | Không có nội dung phiên bản mới nhất khả dụng; metadata có thể còn | Phân biệt thiếu dữ liệu khả dụng với **xóa vĩnh viễn**; kiểm tra metadata khi được phép và cần thiết |
-| `data` rỗng, thiếu `password` | Response có nhưng map không đủ schema | **Invalid secret**, sửa dữ liệu nguồn |
-| `password: null` hoặc `password: 123` | Field hiện diện nhưng sai kiểu | **Invalid secret**, không ép chuỗi âm thầm |
-| `port: 5432.5` hoặc `port: 70000` | Số không nguyên/ngoài phạm vi | **Invalid secret**, từ chối trước khi kết nối |
-| Sai mount hoặc sai KV v2 path | Có thể 404, sai cấu trúc hoặc lỗi endpoint | Kiểm tra mount, `/data/` và phiên bản KV |
-| Thiếu policy `read` | Thường HTTP 403 | **Permission denied**, sửa ACL/danh tính, không trả empty |
-| Token hết hạn hoặc chưa xác thực | Lỗi auth/session/token | Kiểm tra workload auth và vòng đời session; không coi là not found |
-| TLS, network, timeout, Vault 5xx | Exception từ HTTP hoặc kết nối | **Unavailable**, timeout và retry có giới hạn nếu phù hợp |
-| Mapper/DTO không khớp JSON | Exception chuyển đổi hoặc object có field `null` | **Invalid schema**, kiểm tra cấu trúc và validation |
+| Key does not exist | `read()` may return `null` or endpoint reports 404 | Classify as **not found** after confirming contract; never fabricate dummy credentials |
+| KV v2 latest version was soft-deleted | No usable latest version content; metadata may remain | Distinguish unavailable data from **permanent deletion**; inspect metadata when permitted and needed |
+| `data` empty, missing `password` | Response exists, but map fails schema | **Invalid secret**, fix source data |
+| `password: null` or `password: 123` | Field present with wrong type | **Invalid secret**, do not coerce to string silently |
+| `port: 5432.5` or `port: 70000` | Non-integer / out-of-range number | **Invalid secret**, reject before connecting |
+| Wrong mount or wrong KV v2 path | May get 404, wrong structure, or endpoint error | Check mount, `/data/`, and KV version |
+| Missing `read` policy | Typically HTTP 403 | **Permission denied**, fix ACL/identity; do not return empty |
+| Expired or unauthenticated token | Auth/session/token error | Check workload auth and session lifecycle; do not treat as not found |
+| TLS, network, timeout, Vault 5xx | HTTP or connection exception | **Unavailable**, enforce timeouts and bounded retries if appropriate |
+| Mapper/DTO mismatches JSON | Conversion exception or object with `null` fields | **Invalid schema**, verify structure and validation |
 
-**Không dùng `catch (Exception e) { return Optional.empty(); }`.** Cách đó biến cả 403, lỗi kết nối và dữ liệu hỏng thành “không có secret”, gây khó chẩn đoán và có thể kích hoạt fallback sai. Nếu muốn chuyển exception Spring Vault sang mã lỗi nghiệp vụ, hãy giữ nguyên phân biệt nguyên nhân và tránh ghi payload nhạy cảm vào response gửi ra ngoài.
+**Never use `catch (Exception e) { return Optional.empty(); }`.** Doing so turns 403s, connection failures, and corrupted data into "no secret", making diagnosis difficult and potentially triggering unsafe fallbacks. If translating Spring Vault exceptions into business error codes, preserve cause distinction and avoid putting sensitive payloads into external error responses.
 
-### Chính sách retry
+### Retry Policy
 
-Lỗi dữ liệu thiếu trường, field sai kiểu và thiếu policy là lỗi cần điều chỉnh cấu hình hoặc dữ liệu; retry liên tục không giúp ích. Với timeout hoặc Vault tạm thời trả 5xx, có thể retry **có giới hạn**, backoff và circuit breaker tùy yêu cầu vận hành. Cần đo tác động đến thời gian khởi động, độ trễ request và trạng thái cache; không cho phép retry vô hạn khiến ứng dụng treo.
+Missing fields, wrong field types, and missing policies require fixing configuration or data; continuous retries will not help. For timeouts or transient Vault 5xx responses, apply **bounded** retries, backoff, and circuit breakers per operational requirements. Measure the impact on startup time, request latency, and cache state; never allow infinite retries that hang the application.
 
-## 7. Policy tối thiểu, token và bảo vệ thông tin nhạy cảm
+## 7. Minimal Policies, Tokens, and Protecting Sensitive Data
 
-Để ứng dụng đọc đúng hai path minh họa:
+To let the application read just the two illustrative paths:
 
 ```hcl
-# Đọc KV v1 tại legacy/app/db.
+# Read KV v1 at legacy/app/db.
 path "legacy/app/db" {
   capabilities = ["read"]
 }
 
-# Đọc KV v2 tại secret/data/app/db.
+# Read KV v2 at secret/data/app/db.
 path "secret/data/app/db" {
   capabilities = ["read"]
 }
 ```
 
-Một workload chỉ cần đọc `secret/data/app/db` không mặc nhiên cần quyền `list` trên `secret/metadata/...`. Kiểm tra trạng thái version bằng metadata là thao tác khác, có thể cấp cho identity kiểm thử/giám sát riêng thay vì mở quyền ở service production.
+A workload that only reads `secret/data/app/db` does not inherently need `list` permission on `secret/metadata/...`. Checking version state via metadata is a separate concern that can be assigned to a dedicated testing/monitoring identity rather than widening production service permissions.
 
-Ứng dụng nên xác thực bằng identity của workload, chẳng hạn Kubernetes Auth hoặc AppRole, để Vault kiểm tra policy tại thời điểm yêu cầu. **Token hết hạn hoặc bị thu hồi không làm biến mất dữ liệu KV**, nhưng khiến những yêu cầu đọc tiếp theo thất bại. Secret KV thường không có lease động như database credentials phát sinh từ secrets engine; đừng đánh đồng trạng thái thiếu KV với việc lease của dynamic secret hết hạn.
+The application should authenticate with a workload identity, such as Kubernetes Auth or AppRole, so Vault checks policies at request time. **An expired or revoked token does not make KV data disappear**, though it causes subsequent read requests to fail. Standard KV secrets typically do not have dynamic leases like database credentials generated by secrets engines; do not equate missing KV data with dynamic secret lease expiration.
 
-Khi ghi log/metric:
+When logging or recording metrics:
 
-- Chỉ ghi tên thao tác như `vault.kv.read`, trạng thái thành công/thất bại, thời gian và nhóm lỗi (`not_found`, `invalid_schema`, `permission_denied`, `unavailable`).
-- Tránh log raw `VaultResponse`, toàn bộ map, token, mật khẩu hoặc DTO chứa secret. Cân nhắc che cả API path nếu chứa tên tenant hay thông tin nhạy cảm.
-- Tránh để exception parser chứa chính giá trị đầu vào được đẩy nguyên văn ra log hoặc API response. Các exception tự định nghĩa trong ví dụ chỉ chứa tên field, không chứa value.
-- Không đưa secret thật vào ví dụ, test fixture, source control hoặc lệnh shell có thể được lưu history.
+- Log only the operation name such as `vault.kv.read`, success/failure status, duration, and error category (`not_found`, `invalid_schema`, `permission_denied`, `unavailable`).
+- Avoid logging raw `VaultResponse`, entire maps, tokens, passwords, or DTOs containing secrets. Consider masking API paths too if they include tenant names or sensitive identifiers.
+- Prevent parser exceptions from echoing raw input values into logs or API responses. The custom exceptions in the example include only field names, never values.
+- Never place real secrets in examples, test fixtures, source control, or shell commands stored in history.
 
-## 8. Thực hành và kiểm thử tích hợp
+## 8. Hands-On Practice and Integration Testing
 
-Dùng Vault thử nghiệm hoặc Vault container cô lập. Các lệnh dưới đây mang tính minh họa và sử dụng giá trị giả; bỏ lệnh tạo mount nếu mount đã tồn tại:
+Use a dedicated test Vault or isolated Vault container. The commands below are illustrative and use dummy values; skip mount creation if the mounts already exist:
 
 ```bash
-# KV v1 và KV v2 là hai mount riêng.
+# KV v1 and KV v2 are two separate mounts.
 vault secrets enable -path=legacy -version=1 kv
 vault secrets enable -path=secret -version=2 kv
 
-# Key hợp lệ ở KV v1.
+# Valid key in KV v1.
 vault kv put -mount=legacy app/db \
   username=demo_user password=demo-only host=db.internal port=5432
 
-# Key hợp lệ ở KV v2.
+# Valid key in KV v2.
 vault kv put -mount=secret app/db \
   username=demo_user password=demo-only host=db.internal port=5432
 
-# Xem dữ liệu để kiểm tra môi trường thử nghiệm.
+# Inspect data to verify test environment.
 vault kv get -mount=legacy app/db
 vault kv get -mount=secret app/db
 ```
 
-Lưu ý: CLI `vault kv put` có thể lưu `port=5432` dưới dạng **chuỗi**, tùy cách nhập dữ liệu và phiên bản/đường gọi. Ví dụ Java ở mục 5 yêu cầu `Number` thực sự; hãy chuẩn bị JSON typed qua API phù hợp hoặc thay schema/mapper có chủ đích để đọc kiểu chuỗi. Không nên âm thầm chuyển chuỗi thành số nếu contract đã quy định phải là JSON number.
+Note: `vault kv put` CLI may store `port=5432` as a **string**, depending on how data is supplied and the version/invocation path. The Java example in section 5 requires an actual `Number`; prepare typed JSON via an appropriate API or deliberately adjust the schema/mapper to parse string types. Do not silently convert strings to numbers if the contract specifies a JSON number.
 
-### Ma trận tình huống cần kiểm tra
+### Matrix of Scenarios to Test
 
-| Kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 |---|---|
-| KV v1 có đủ field đúng kiểu | `readKv1()` trả `Optional.of(DbSecret)` |
-| KV v2 có đủ field đúng kiểu | `readKv2()` bóc `data.data` và trả DTO |
-| Path không có key | Có thể trả `Optional.empty()` theo contract đọc; không phát sinh `NullPointerException` |
-| Response có `data: {}` | `InvalidSecretException` vì thiếu field bắt buộc |
-| Có `username` nhưng thiếu `password` | Thông báo tên field thiếu, không lộ giá trị khác |
-| `password` là `null`, `""`, `"   "` hoặc số | Từ chối kiểu/giá trị không hợp lệ |
-| `port` âm, 0, 70000 hoặc 5432.5 | Từ chối giá trị ngoài phạm vi/không nguyên |
-| `connection_label` vắng mặt | Dùng default `"unnamed"` đã định nghĩa |
-| `connection_label` có mặt nhưng là số | Từ chối như sai schema |
-| KV v2 version mới nhất bị xóa mềm | Xác minh quy ước “không có version khả dụng” và metadata bằng identity test được cấp quyền |
-| Token thiếu quyền `read` | Lỗi 403 được phân loại, không biến thành `Optional.empty()` |
-| Vault timeout hoặc mất kết nối | Phân loại lỗi hạ tầng, có giới hạn retry |
-| Log/metric của mọi tình huống | Không xuất hiện username/password/token/response thô |
+| KV v1 has all fields with valid types | `readKv1()` returns `Optional.of(DbSecret)` |
+| KV v2 has all fields with valid types | `readKv2()` unwraps `data.data` and returns DTO |
+| Path has no key | May return `Optional.empty()` per read contract; no `NullPointerException` |
+| Response has `data: {}` | `InvalidSecretException` due to missing required fields |
+| Has `username` but missing `password` | Reports missing field name without leaking other values |
+| `password` is `null`, `""`, `"   "`, or a number | Rejects invalid type/value |
+| `port` is negative, 0, 70000, or 5432.5 | Rejects out-of-range / non-integer value |
+| `connection_label` is absent | Uses defined default `"unnamed"` |
+| `connection_label` is present as a number | Rejects as schema error |
+| KV v2 latest version soft-deleted | Verify "no available version" convention and metadata via authorized test identity |
+| Token lacks `read` permission | 403 error is classified rather than turned into `Optional.empty()` |
+| Vault timeout or connection loss | Classified as infrastructure error with bounded retries |
+| Logs/metrics across all scenarios | No usernames/passwords/tokens/raw responses appear |
 
-**Unit test** có thể mock `VaultTemplate.read(...)` với response `null`, `data` rỗng và map sai kiểu để kiểm tra logic validation. **Integration test** với Vault thật/container xác nhận API path KV v1/v2, phản hồi sau khi xóa mềm, cơ chế auth/policy và cách thư viện xử lý HTTP 404/403. Unit test không thay thế được phần này.
+**Unit tests** can mock `VaultTemplate.read(...)` with `null` responses, empty `data`, and mistyped maps to verify validation logic. **Integration tests** with a real Vault/container confirm KV v1/v2 API paths, post-soft-delete responses, auth/policy enforcement, and how the library handles HTTP 404/403. Unit tests cannot replace this.
 
-Trong Windows PowerShell, dấu `\` ở cuối dòng của ví dụ Bash không phải ký tự nối dòng; dùng lệnh một dòng hoặc cú pháp PowerShell tương ứng.
+In Windows PowerShell, trailing `\` in Bash examples is not a line continuation character; use single-line commands or valid PowerShell syntax.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Pitfalls
 
-**Coi `null` và `data: {}` là một.** Không tìm thấy key khác với secret tồn tại nhưng thiếu schema. Phân loại giúp hướng sửa đúng: tạo key hoặc cập nhật dữ liệu.
+**Treating `null` and `data: {}` as identical.** A missing key differs from an existing secret with an incomplete schema. Proper classification points to the right fix: create the key or update its data.
 
-**Đọc KV v2 mà quên lớp `data` thứ hai.** Truy cập `response.getData().get("password")` có thể trả `null` dù secret hợp lệ; cần bóc `response.getData().get("data")` hoặc dùng `VaultKeyValueOperations`.
+**Reading KV v2 while forgetting the second `data` layer.** Accessing `response.getData().get("password")` may return `null` even for a valid secret; unwrap `response.getData().get("data")` or use `VaultKeyValueOperations`.
 
-**Chỉ kiểm tra `containsKey`.** Field có thể chứa `null`, chuỗi trắng hoặc sai kiểu; phải xác minh cả giá trị và quy tắc nghiệp vụ.
+**Checking only `containsKey`.** A field can be `null`, blank whitespace, or the wrong type; verify both value and business constraints.
 
-**Dùng default cho credential bắt buộc.** Mật khẩu, username và host cần fail closed nếu cấu hình thiếu; default không an toàn làm mờ lỗi và có thể mở ra kết nối ngoài ý muốn.
+**Using defaults for required credentials.** Password, username, and host should fail closed if missing; unsafe defaults obscure errors and can open unintended connections.
 
-**Nuốt tất cả exception thành secret thiếu.** HTTP 403, sai token hay lỗi mạng đều cần phân loại riêng và phát tín hiệu giám sát phù hợp.
+**Swallowing all exceptions as missing secrets.** HTTP 403, invalid tokens, and network errors all need distinct classification and appropriate monitoring signals.
 
-**Lấy metadata KV v2 làm bằng chứng dữ liệu còn đọc được.** Metadata có thể còn sau khi version bị xóa mềm hoặc destroy; khả năng đọc phụ thuộc trạng thái version.
+**Treating KV v2 metadata as proof data is still readable.** Metadata can persist after versions are soft-deleted or destroyed; readability depends on version state.
 
-**Log thẳng DTO có mật khẩu.** Nhiều record/POJO có `toString()` sinh giá trị field; cần tránh ghi log và debug HTTP chứa secret ngay cả khi có xử lý lỗi.
+**Directly logging a DTO containing a password.** Many records/POJOs generate `toString()` with field values; keep secrets out of logs and HTTP debug traces even in error paths.
 
-**Cho rằng dữ liệu đọc một lần sẽ tự cập nhật.** Khi secret bị rotate, object Java cũ và cache cũ không tự đổi. Cần chiến lược refresh phù hợp với thời gian chấp nhận cấu hình cũ.
+**Assuming once-read data updates itself.** When a secret rotates, existing Java objects and stale caches do not update automatically. Design a refresh strategy aligned with acceptable staleness.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. `response == null` khác `response.getData().isEmpty()` về ý nghĩa và hướng xử lý như thế nào?
-2. Nếu `password` hiện diện nhưng là chuỗi `"  "`, tại sao `containsKey("password")` không đủ?
-3. KV v2 có hai lớp `data` nào? Vì sao thiếu bước bóc lớp dẫn đến kết luận sai về field bắt buộc?
-4. Khi token bị từ chối HTTP 403, tại sao không được chuyển thành `Optional.empty()`?
-5. Khi nào field tùy chọn nên dùng default, và vì sao không nên dùng default cho credential nhạy cảm?
-6. Một key KV v2 có metadata nhưng latest version đã xóa mềm có nghĩa key chắc chắn đọc được không?
-7. Nên kiểm thử những lớp nào để xác minh cả logic validation lẫn hành vi lỗi của Vault thực tế?
+1. How do `response == null` and `response.getData().isEmpty()` differ in meaning and handling?
+2. If `password` is present as the string `"  "`, why is `containsKey("password")` insufficient?
+3. What are the two `data` layers in KV v2? Why does skipping the unwrap step cause false missing-field conclusions?
+4. When a token is rejected with HTTP 403, why must it not be converted to `Optional.empty()`?
+5. When should optional fields use defaults, and why should sensitive credentials not have defaults?
+6. If a KV v2 key has metadata while its latest version is soft-deleted, does that mean the key is guaranteed readable?
+7. Which layers should be tested to verify both validation logic and real Vault error behavior?
 
-**Gợi ý đối chiếu:** `read()` có thể trả `null` theo contract endpoint hoặc ném exception; response tồn tại chưa đảm bảo `data` hợp lệ. KV v1 chứa secret trực tiếp trong `data`, KV v2 chứa trong `data.data`. Field bắt buộc phải có mặt, đúng kiểu và giá trị; lỗi 403, auth hoặc mạng không phải trường hợp thiếu key. Kết hợp kiểm tra response, schema, policy và integration test giúp ứng dụng Spring Vault xử lý cấu hình bí mật đáng tin cậy hơn.
+**Reference Hints:** `read()` can return `null` per endpoint contract or throw an exception; an existing response does not guarantee valid `data`. KV v1 puts the secret directly in `data`, while KV v2 puts it in `data.data`. Required fields must be present, properly typed, and valid; 403, auth, or network failures are not missing-key cases. Combining response checks, schema validation, policies, and integration tests helps Spring Vault applications handle secret configuration reliably.

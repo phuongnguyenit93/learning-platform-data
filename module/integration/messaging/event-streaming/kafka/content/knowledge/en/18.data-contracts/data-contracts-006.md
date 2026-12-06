@@ -1,12 +1,12 @@
-# Thêm, đổi, xóa trường và giá trị mặc định
+# Adding, Changing, Removing Fields, and Default Values
 
-Kafka lưu event trong topic theo dạng record bất biến: một khi record đã được ghi, việc thay đổi hợp đồng dữ liệu không tự sửa các record cũ. Trong khi producer và consumer được triển khai ở những thời điểm khác nhau, một topic còn có thể chứa dữ liệu từ nhiều phiên bản ứng dụng. Consumer mới phải đọc được event cũ; consumer cũ có thể phải đọc event mới trong lúc rolling deployment; một consumer replay có thể đọc dữ liệu đã tồn tại nhiều ngày hoặc nhiều tháng.
+Kafka stores events in topics as immutable records: once a record is written, changing the data contract does not automatically modify old records. Since producers and consumers are deployed at different times, a single topic can also contain data from multiple application versions. New consumers must read old events; old consumers may have to read new events during rolling deployments; a replaying consumer may read data that has existed for days or months.
 
-Vì vậy, thêm, đổi, xóa field và đặt giá trị mặc định là các quyết định về **schema evolution**. Cần xem xét cả định dạng dữ liệu (JSON, Avro, Protobuf), chiều tương thích, thời gian lưu dữ liệu Kafka, thứ tự triển khai producer/consumer và ý nghĩa nghiệp vụ của field. Một thay đổi vẫn có thể phá vỡ hệ thống dù JSON còn parse được, nếu consumer hiểu sai ý nghĩa của giá trị.
+Therefore, adding, changing, and removing fields and setting default values are decisions about **schema evolution**. You must consider the data format (JSON, Avro, Protobuf), compatibility direction, Kafka data retention, producer/consumer deployment order, and business semantics of fields. A change can still break the system even if JSON parses cleanly, if consumers misinterpret the meaning of values.
 
-## 1. Hợp đồng dữ liệu của một event
+## 1. An Event's Data Contract
 
-Một event contract mô tả cấu trúc và ý nghĩa dữ liệu mà producer phát ra và consumer dựa vào. Ví dụ event `OrderCreated`:
+An event contract describes the structure and meaning of data emitted by producers and relied upon by consumers. Example `OrderCreated` event:
 
 ```json
 {
@@ -21,40 +21,40 @@ Một event contract mô tả cấu trúc và ý nghĩa dữ liệu mà producer
 }
 ```
 
-Các trường có vai trò khác nhau:
+Fields play different roles:
 
-| Field | Vai trò | Có thể thay đổi tùy tiện? |
+| Field | Role | Can It Be Changed Arbitrarily? |
 |---|---|---|
-| `eventId` | Định danh duy nhất của lần phát sinh event | Không; phải ổn định khi retry/replay cùng event |
-| `eventType` | Loại sự kiện và ý nghĩa nghiệp vụ | Không nên đổi ý nghĩa dưới cùng tên |
-| `schemaVersion` | Phiên bản contract do ứng dụng quản lý nếu có dùng | Cần có quy tắc tăng và tương thích rõ ràng |
-| `occurredAt` | Thời điểm nghiệp vụ xảy ra | Không đổi thành thời điểm publish mà không đổi contract |
-| `orderId` | Định danh aggregate, thường dùng làm Kafka key | Thay đổi có thể ảnh hưởng partitioning và ordering |
-| `totalAmount` | Số tiền theo đơn vị được quy định | Không đổi đơn vị hoặc kiểu mà không migration |
-| `currency` | Đơn vị tiền tệ | Không được mặc định suy ra nếu thiếu mà không có quy tắc |
+| `eventId` | Unique identifier of the event occurrence | No; must stay stable across retries/replays of the same event |
+| `eventType` | Event type and business meaning | Should not change meaning under the same name |
+| `schemaVersion` | Application-managed contract version, if used | Needs clear increment and compatibility rules |
+| `occurredAt` | Timestamp when the business event occurred | Do not switch to publish time without changing the contract |
+| `orderId` | Aggregate identifier, often used as the Kafka key | Changes can affect partitioning and ordering |
+| `totalAmount` | Monetary amount in the specified unit | Do not change unit or type without a migration |
+| `currency` | Currency unit | Must not be inferred implicitly when missing without a rule |
 
-Schema mô tả hình dạng dữ liệu; contract còn bao gồm ý nghĩa field, đơn vị, timezone, quy tắc null, phạm vi giá trị, ordering và cách xử lý khi field vắng mặt. Hai payload cùng kiểu `number` nhưng một bên là VND, bên kia là USD vẫn là thay đổi breaking ở mức nghiệp vụ.
+Schemas describe data shape; contracts also cover field meaning, units, timezones, null rules, value ranges, ordering, and handling of absent fields. Two payloads both using type `number` where one is VND and the other is USD still constitute a business-level breaking change.
 
-## 2. Backward, forward và full compatibility
+## 2. Backward, Forward, and Full Compatibility
 
-Trước khi thêm hoặc xóa field, cần xác định consumer và producer nào phải tương thích trong giai đoạn rollout.
+Before adding or removing a field, determine which consumers and producers must remain compatible during the rollout.
 
-| Chế độ | Câu hỏi | Cách diễn giải |
+| Mode | Question | Interpretation |
 |---|---|---|
-| Backward compatibility | Consumer dùng schema mới có đọc được dữ liệu được ghi bằng schema cũ không? | New reader đọc old writer data |
-| Forward compatibility | Consumer dùng schema cũ có đọc được dữ liệu được ghi bằng schema mới không? | Old reader đọc new writer data |
-| Full compatibility | Cả hai chiều có hoạt động không? | New reader đọc old data và old reader đọc new data |
-| Không tương thích | Có chiều đọc nào thất bại hoặc thay đổi ý nghĩa không? | Cần version/topic/migration strategy riêng |
+| Backward compatibility | Can consumers using the new schema read data written with the old schema? | New reader reads old writer data |
+| Forward compatibility | Can consumers using the old schema read data written with the new schema? | Old reader reads new writer data |
+| Full compatibility | Do both directions work? | New reader reads old data and old reader reads new data |
+| Incompatible | Does either reading direction fail or alter meaning? | Requires a separate version/topic/migration strategy |
 
-Với Schema Registry, compatibility thường được kiểm tra theo subject. Chế độ non-transitive so sánh schema mới với phiên bản trước gần nhất; chế độ transitive kiểm tra với các phiên bản trước trong phạm vi subject. Transitive quan trọng khi consumer có thể replay dữ liệu rất cũ, không chỉ dữ liệu của phiên bản ngay trước đó.
+With Schema Registry, compatibility is usually checked per subject. Non-transitive modes compare the new schema against the most recent previous version; transitive modes check against prior versions within the subject scope. Transitive matters when consumers can replay very old data, not merely data from the immediately preceding version.
 
-Tên gọi backward/forward mô tả chiều đọc giữa writer schema và reader schema. Không nên nhầm chúng với thứ tự deploy. Nếu hệ thống cần consumer cũ đọc được event mới trong rolling deployment, cần forward compatibility; nếu consumer mới phải replay event cũ, cần backward compatibility.
+The terms backward/forward describe the reading direction between writer schema and reader schema. Do not confuse them with deployment order. If the system requires old consumers to read new events during a rolling deployment, forward compatibility is needed; if new consumers must replay old events, backward compatibility is needed.
 
-## 3. Thêm field mới
+## 3. Adding a New Field
 
-Thêm field thường là thay đổi dễ quản lý nhất, nhưng vẫn cần biết consumer cũ xử lý field không nhận diện ra sao và consumer mới xử lý record cũ thiếu field như thế nào.
+Adding a field is usually the easiest change to manage, yet you still need to know how old consumers handle unrecognized fields and how new consumers handle old records missing the field.
 
-Ví dụ thêm `sourceChannel` để biết đơn hàng đến từ web, mobile hay cửa hàng:
+For example, adding `sourceChannel` to indicate whether an order came from web, mobile, or store:
 
 ```json
 {
@@ -67,17 +67,17 @@ Ví dụ thêm `sourceChannel` để biết đơn hàng đến từ web, mobile 
 }
 ```
 
-### Điều kiện để thêm field an toàn
+### Conditions for Safely Adding a Field
 
-- Field mới nên optional hoặc có default đọc phù hợp với dữ liệu cũ.
-- Consumer cũ cần bỏ qua field chưa biết hoặc có cơ chế tương thích tương ứng.
-- Consumer mới phải xác định hành vi khi record cũ không có field.
-- Không được gán một giá trị giả nếu giá trị đó làm sai nghiệp vụ.
-- Field mới không nên trở thành bắt buộc trước khi mọi producer đã phát nó và mọi dữ liệu cũ đã được xử lý theo kế hoạch.
+- The new field should be optional or have a read default suitable for old data.
+- Old consumers must ignore unknown fields or have a matching compatibility mechanism.
+- New consumers must define behavior when old records lack the field.
+- Never assign a fabricated value if that value falsifies business logic.
+- The new field should not become required until all producers emit it and all old data has been handled per plan.
 
-### Avro: field mới cần default để reader mới đọc dữ liệu cũ
+### Avro: New Fields Need Defaults for New Readers to Read Old Data
 
-Trong Avro, khi reader schema có field mà writer schema cũ không có, reader cần default cho field đó để schema resolution có thể cung cấp giá trị khi đọc record cũ.
+In Avro, when the reader schema has a field absent from the old writer schema, the reader needs a default for that field so schema resolution can supply a value when reading old records.
 
 ```json
 {
@@ -96,11 +96,11 @@ Trong Avro, khi reader schema có field mà writer schema cũ không có, reader
 }
 ```
 
-Khi reader dùng schema mới đọc record được ghi bằng schema cũ, `sourceChannel` được đọc là `null`. Default của Avro là quy tắc schema resolution khi field vắng mặt trong dữ liệu được ghi; nó không sửa payload cũ trên topic và cũng không có nghĩa producer cũ bắt đầu phát field đó.
+When a reader using the new schema reads a record written with the old schema, `sourceChannel` is read as `null`. Avro's default is a schema resolution rule when a field is absent in the written data; it does not modify old payloads in the topic and does not mean old producers start emitting that field.
 
-Default chỉ được dùng khi field không có trong writer schema. Nếu writer schema có field và record thực tế ghi giá trị `null`, reader nhận `null`; Avro không thay giá trị null đó bằng default. Default trong schema Avro cũng không tự làm producer ghi field mới khi serialize.
+Defaults only apply when the field is absent from the writer schema. If the writer schema includes the field and a record explicitly writes `null`, the reader receives `null`; Avro does not replace that explicit null with the default. A default in an Avro schema also does not cause producers to populate the new field during serialization.
 
-### Protobuf: thêm field với số field mới
+### Protobuf: Adding a Field with a New Field Number
 
 ```protobuf
 message OrderCreated {
@@ -110,11 +110,11 @@ message OrderCreated {
 }
 ```
 
-Field number là định danh trên wire format. Khi thêm field, phải chọn số chưa từng dùng trong message đó. Không tái sử dụng số field đã xóa. Với proto3, `optional` giúp phân biệt field không được set với field được set bằng giá trị mặc định trong các trường hợp cần presence.
+Field numbers are wire format identifiers. When adding a field, pick a number never previously used in that message. Never reuse deleted field numbers. In proto3, `optional` distinguishes an unset field from a field explicitly set to its default value when presence matters.
 
-Với scalar proto3 không khai báo `optional`, field không được set thường được đọc như giá trị mặc định của kiểu (ví dụ `0`, `false` hoặc chuỗi rỗng), và ứng dụng không phân biệt được nó với trường hợp producer chủ động set đúng giá trị đó. Dùng `optional` khi contract cần biết field có hiện diện hay không.
+For proto3 scalar fields not declared `optional`, an unset field is read as the type's default value (e.g., `0`, `false`, or empty string), and applications cannot distinguish it from a producer explicitly setting that exact value. Use `optional` when the contract needs to know whether a field is present.
 
-### JSON/JSON Schema: thêm property optional
+### JSON / JSON Schema: Adding an Optional Property
 
 ```json
 {
@@ -131,17 +131,17 @@ Với scalar proto3 không khai báo `optional`, field không được set thư�
 }
 ```
 
-Property không nằm trong `required`, nên record cũ có thể thiếu field. Trong JSON Schema, keyword `default` chủ yếu là annotation mô tả giá trị mặc định; validator thông thường không tự chèn giá trị vào payload. Ứng dụng cần tự áp dụng default nếu muốn object sau deserialize có giá trị cụ thể.
+Because the property is not in `required`, old records may omit the field. In JSON Schema, the `default` keyword is primarily an annotation describing a default value; standard validators do not automatically inject values into payloads. Applications must apply defaults explicitly if deserialized objects need specific values.
 
-### Consumer cũ có đọc được field mới không?
+### Can Old Consumers Read the New Field?
 
-Nhiều JSON mapper bỏ qua unknown property theo cấu hình mặc định, nhưng không phải mọi consumer đều làm vậy. Consumer bật strict unknown-property validation, DTO bất tương thích hoặc schema validator nghiêm ngặt có thể từ chối payload có field mới. Với Avro, reader thường bỏ qua field có trong writer schema nhưng không có trong reader schema. Với Protobuf, field chưa biết thường được giữ dưới dạng unknown field ở wire processing tùy runtime.
+Many JSON mappers ignore unknown properties by default, though not every consumer does. Consumers with strict unknown-property validation enabled, incompatible DTOs, or strict schema validators may reject payloads containing new fields. In Avro, readers typically ignore fields present in the writer schema but absent from the reader schema. In Protobuf, unknown fields are usually preserved as unknown fields in wire processing depending on the runtime.
 
-Không dựa vào giả định “format này tolerant” mà không kiểm thử consumer thực tế. Cần kiểm tra tất cả consumer đang đọc topic, kể cả connector, job replay và ứng dụng bên thứ ba.
+Do not rely on an assumption that "this format is tolerant" without testing real consumers. Check all consumers reading the topic, including connectors, replay jobs, and third-party applications.
 
-## 4. Giá trị mặc định: field vắng mặt khác field null
+## 4. Default Values: Absent Field vs. Null Field
 
-Ba trạng thái sau có thể mang ý nghĩa khác nhau:
+The following three states can carry different meanings:
 
 ```json
 {}
@@ -155,88 +155,88 @@ Ba trạng thái sau có thể mang ý nghĩa khác nhau:
 { "sourceChannel": "mobile" }
 ```
 
-| Trạng thái | Ý nghĩa có thể có |
+| State | Possible Meaning |
 |---|---|
-| Field không xuất hiện | Producer chưa biết field, hoặc không có thông tin |
-| Field xuất hiện với `null` | Producer biết field nhưng giá trị không có/được xóa, nếu contract định nghĩa như vậy |
-| Field có giá trị | Producer cung cấp thông tin cụ thể |
+| Field absent | Producer does not know the field yet, or lacks the information |
+| Field present with `null` | Producer knows the field, and the value is absent/cleared, if defined by the contract |
+| Field has a value | Producer supplied specific information |
 
-Không được tự động coi missing và null là một. Ví dụ với `middleName`, missing có thể nghĩa là producer phiên bản cũ chưa gửi field; null có thể nghĩa là người dùng chủ động xóa tên đệm. Với `discountAmount`, missing có thể cần default 0, trong khi null có thể biểu thị chưa tính được.
+Do not automatically treat missing and null as identical. For example, for `middleName`, missing may mean an older producer version did not send the field, while null may mean the user deliberately cleared their middle name. For `discountAmount`, missing may need a default of 0, whereas null may indicate it has not been calculated yet.
 
-### Default không tự backfill dữ liệu cũ
+### Defaults Do Not Backfill Old Data
 
-Nếu schema mới khai báo default `sourceChannel="unknown"`, record cũ trên Kafka vẫn giữ nguyên bytes và vẫn không có field. Reader schema hoặc ứng dụng có thể trình bày giá trị mặc định khi đọc; broker không viết lại record cũ. Nếu cần báo cáo lịch sử với giá trị đã chuẩn hóa, phải áp dụng logic ở consumer/projection hoặc chạy một job migration riêng.
+If the new schema declares default `sourceChannel="unknown"`, old records in Kafka keep their exact bytes and still lack the field. Reader schemas or applications can present the default value upon reading; brokers do not rewrite old records. If historical reporting requires normalized values, apply the logic in consumers/projections or run a separate migration job.
 
-### Chọn default có ý nghĩa đúng
+### Choosing Semantically Valid Defaults
 
-| Field | Default có thể dùng | Khi nào không nên dùng |
+| Field | Possible Valid Default | When Not to Use |
 |---|---|---|
-| `sourceChannel` | `"unknown"` nếu contract cho phép phân loại không rõ nguồn | Không dùng `"web"` chỉ vì web là kênh phổ biến |
-| `retryCount` | `0` nếu thiếu thực sự nghĩa là chưa retry | Không dùng nếu field biểu diễn số lần retry ở hệ thống khác mà không rõ lịch sử |
-| `currency` | Chỉ dùng `"VND"` nếu contract/topic bảo đảm tất cả record đều là VND | Không suy ra từ locale hoặc quốc gia chạy service |
-| `isGift` | `false` nếu thiếu được định nghĩa tương đương không phải quà tặng | Không dùng nếu missing có nghĩa là chưa hỏi người mua |
-| `occurredAt` | Thường không có default nghiệp vụ an toàn | Không thay bằng thời điểm consumer đọc hoặc thời điểm deploy |
+| `sourceChannel` | `"unknown"` if the contract allows classifying unknown sources | Do not use `"web"` merely because web is the most common channel |
+| `retryCount` | `0` if absence truly means zero retries | Do not use if the field represents retries in another system with unknown history |
+| `currency` | `"VND"` only if the contract/topic guarantees all records are VND | Do not infer from the service's locale or host country |
+| `isGift` | `false` if absence is defined as equivalent to not a gift | Do not use if missing means the buyer was never asked |
+| `occurredAt` | Usually has no safe business default | Never substitute consumer read time or deployment time |
 
-Default nên được định nghĩa trong contract và được mọi consumer áp dụng nhất quán. Tránh để mỗi service tự chọn một default khác nhau.
+Defaults should be defined in the contract and applied consistently by all consumers. Avoid letting each service pick a different default.
 
-## 5. Thay đổi kiểu dữ liệu hoặc ý nghĩa field
+## 5. Changing Data Types or Field Meanings
 
-Thay đổi field hiện có thường rủi ro hơn thêm field. Consumer cũ có thể không parse được kiểu mới hoặc vẫn parse được nhưng hiểu sai giá trị.
+Changing an existing field is usually riskier than adding a field. Old consumers may fail to parse the new type or parse it yet misinterpret the value.
 
-| Thay đổi | Rủi ro | Hướng xử lý |
+| Change | Risk | Guidance |
 |---|---|---|
-| `int` sang `long` | Có thể an toàn trong một số schema như Avro theo promotion, nhưng DTO/JSON consumer có thể giới hạn kiểu | Kiểm tra schema format và tất cả consumer; test giá trị biên |
-| `number` sang `string` | Consumer đang tính toán số có thể lỗi | Thêm field mới, dual-write và migration |
-| `amount` từ đơn vị đồng sang đơn vị xu | Payload vẫn là số nhưng ý nghĩa thay đổi 100 lần | Không đổi nghĩa field cũ; tạo field/version mới và công bố đơn vị |
-| `timestamp` từ local time sang UTC | Consumer có thể diễn giải sai thời điểm | Chuẩn hóa format/timezone và migration có version |
-| `customerId` từ string sang object | Key/lookup logic của consumer bị phá vỡ | Tạo field mới hoặc event version mới |
-| Scalar thành nullable | Consumer cũ có thể không xử lý null | Kiểm tra presence/null semantics và rollout tương thích |
-| Đổi tên field | Với wire schema có thể tương đương remove + add; generated code/JSON mapping bị ảnh hưởng | Dual-read/dual-write trong giai đoạn chuyển tiếp |
+| `int` to `long` | May be safe in some schemas like Avro via promotion, but DTO/JSON consumers might restrict types | Check schema format and all consumers; test boundary values |
+| `number` to `string` | Consumers doing numeric calculations may fail | Add a new field, dual-write, and migrate |
+| `amount` from VND to cents | Payload stays numeric yet meaning shifts 100x | Do not change the old field's meaning; create a new field/version and publish units |
+| `timestamp` from local time to UTC | Consumers may misinterpret instants | Standardize format/timezone and perform a versioned migration |
+| `customerId` from string to object | Consumer key/lookup logic breaks | Create a new field or new event version |
+| Scalar to nullable | Old consumers may not handle null | Check presence/null semantics and compatible rollout |
+| Rename field | In wire schemas, can equate to remove + add; affects generated code/JSON mappings | Dual-read/dual-write during the transition period |
 
-Một số format hỗ trợ promotion có kiểm soát. Ví dụ Avro cho phép một số chuyển đổi numeric như `int` sang `long`, `float` sang `double` theo quy tắc schema resolution. Điều này không có nghĩa mọi client JSON/Java hoặc mọi giá trị đều an toàn. Hãy xem compatibility checker và kiểm thử dữ liệu thật trước khi dựa vào promotion.
+Some formats support controlled type promotions. For instance, Avro allows certain numeric conversions like `int` to `long` and `float` to `double` per schema resolution rules. This does not mean every JSON/Java client or every value is safe. Check the compatibility checker and test with real data before relying on promotions.
 
-### Không đổi ý nghĩa dưới cùng tên field
+### Do Not Change Meaning Under the Same Field Name
 
-Ví dụ `totalAmount` trước đây là tổng tiền trước thuế, nay đổi thành tổng tiền sau thuế. Schema vẫn là `long`, JSON vẫn parse thành công, nhưng consumer báo cáo và đối soát có thể sai. Đây là breaking change về semantic contract.
+For example, `totalAmount` used to represent pre-tax total and is changed to post-tax total. The schema remains `long` and JSON parses successfully, yet reporting and reconciliation consumers can produce wrong numbers. This is a breaking change to the semantic contract.
 
-Nếu ý nghĩa thay đổi, hãy tạo field mới như `grossAmount`/`netAmount`, thêm currency/unit rõ ràng hoặc tạo event type/version mới. Duy trì field cũ trong giai đoạn chuyển tiếp và ghi rõ thời điểm ngừng phát.
+If the meaning changes, create new fields like `grossAmount`/`netAmount`, add explicit currency/units, or create a new event type/version. Maintain the old field during the transition period and document its deprecation date.
 
-## 6. Đổi tên field: xem như thêm và xóa
+## 6. Renaming a Field: Treat as Add and Remove
 
-Đổi tên `customerId` thành `buyerId` không chỉ là refactor code. Consumer cũ đang đọc `customerId`; consumer mới có thể chỉ đọc `buyerId`; event lịch sử vẫn mang tên cũ.
+Renaming `customerId` to `buyerId` is not just a code refactor. Old consumers read `customerId`; new consumers may read only `buyerId`; historical events still carry the old name.
 
-Một chiến lược tương thích là:
+A compatible strategy is:
 
-1. Thêm `buyerId` optional, giữ `customerId`.
-2. Producer mới phát cả hai field với cùng một giá trị trong giai đoạn chuyển tiếp.
-3. Consumer mới ưu tiên `buyerId`, nhưng fallback sang `customerId` khi đọc event cũ.
-4. Cập nhật toàn bộ consumer và job replay.
-5. Sau khi hết thời gian hỗ trợ producer/consumer cũ và dữ liệu cũ được xử lý theo kế hoạch, ngừng phát `customerId`.
-6. Chỉ loại bỏ field cũ khỏi schema khi không còn consumer cần nó và compatibility policy cho phép.
+1. Add optional `buyerId`, keeping `customerId`.
+2. New producers emit both fields with the same value during the transition period.
+3. New consumers prefer `buyerId`, falling back to `customerId` when reading old events.
+4. Update all consumers and replay jobs.
+5. Once the support window for old producers/consumers expires and old data is handled per plan, stop emitting `customerId`.
+6. Remove the old field from the schema only when no consumers need it and compatibility policies permit.
 
-Không dual-write hai field nếu chúng có thể khác nhau. Nếu cả hai tồn tại nhưng giá trị xung đột, contract phải định nghĩa field nào là nguồn sự thật và cách xử lý conflict.
+Do not dual-write two fields if they can diverge. If both exist and values conflict, the contract must define which field is the source of truth and how conflicts are resolved.
 
-## 7. Xóa field
+## 7. Removing a Field
 
-Xóa field cần hai câu hỏi:
+Removing a field raises two questions:
 
-- Consumer cũ có còn cần field này để đọc event mới không?
-- Consumer mới có còn cần field này khi replay event cũ không?
+- Do old consumers still need this field to read new events?
+- Do new consumers still need this field when replaying old events?
 
-Trong một hệ thống có rolling deployment, xóa field khỏi producer trước khi consumer cũ được nâng cấp có thể làm consumer cũ thất bại. Xóa field khỏi schema reader quá sớm cũng có thể làm mất thông tin mà ứng dụng vẫn cần khi replay.
+In a system with rolling deployments, removing a field from producers before old consumers are upgraded can break old consumers. Removing a field from reader schemas too early can also lose information applications still need during replays.
 
-### Quy trình xóa an toàn
+### Safe Removal Workflow
 
-1. Đánh dấu field deprecated trong tài liệu contract và thông báo consumer owners.
-2. Triển khai consumer không còn phụ thuộc field cũ; vẫn đọc được event có hoặc không có field.
-3. Đợi toàn bộ consumer production, batch job, connector và replay tool chuyển đổi.
-4. Ngừng producer phát field cũ; tiếp tục đọc event lịch sử nếu cần.
-5. Theo dõi thời gian lưu topic, archive, DLT và khoảng thời gian replay tối đa.
-6. Chỉ loại field khỏi schema sau khi compatibility và yêu cầu replay đã được đánh giá.
+1. Mark the field deprecated in contract documentation and notify consumer owners.
+2. Deploy consumers that no longer depend on the old field, while still reading events with or without it.
+3. Wait for all production consumers, batch jobs, connectors, and replay tools to transition.
+4. Stop producers from emitting the old field; keep reading historical events if needed.
+5. Monitor topic retention, archives, DLTs, and maximum replay windows.
+6. Remove the field from the schema only after compatibility and replay requirements have been evaluated.
 
-Với Avro, xóa field khỏi writer schema mới có thể khiến reader cũ thất bại nếu reader schema cũ yêu cầu field đó mà không có default. Reader schema cũ cần default phù hợp để đọc record mới thiếu field. Với JSON, consumer cũ có thể từ chối khi field required bị thiếu. Với Protobuf, field number và name đã xóa cần được `reserved` để tránh tái sử dụng.
+In Avro, removing a field from a new writer schema can break old readers if the old reader schema requires that field without a default. Old reader schemas need an appropriate default to read new records missing the field. In JSON, old consumers may reject messages when a required field is missing. In Protobuf, deleted field numbers and names must be marked `reserved` to prevent reuse.
 
-### Protobuf: reserve field đã xóa
+### Protobuf: Reserving Deleted Fields
 
 ```protobuf
 message OrderCreated {
@@ -248,116 +248,116 @@ message OrderCreated {
 }
 ```
 
-Không tái sử dụng field number đã xóa cho field khác. Nếu tái sử dụng, bytes của record cũ có thể bị diễn giải thành một field mới với ý nghĩa hoàn toàn khác. Reserve cả tên giúp tránh tái sử dụng tên trong JSON/text representation và generated API.
+Never reuse a deleted field number for another field. If reused, bytes from old records could be misinterpreted as a new field with an entirely different meaning. Reserving the name as well prevents name reuse in JSON/text representations and generated APIs.
 
-### Retention làm thay đổi phạm vi tương thích
+### Retention Changes Compatibility Scope
 
-Nếu topic giữ dữ liệu 30 ngày nhưng một consumer chỉ replay tối đa 7 ngày, hợp đồng cần tương thích ít nhất với dữ liệu có thể được đọc trong 7 ngày và mọi archive/DLT có liên quan. Nếu dữ liệu được lưu vô thời hạn hoặc có thể replay từ object storage, phải tính cả schema rất cũ.
+If a topic retains data for 30 days yet a consumer only replays up to 7 days, the contract must stay compatible at least with data readable within 7 days plus any relevant archives/DLTs. If data is stored indefinitely or replayed from object storage, very old schemas must be accounted for.
 
-Retention không tự đảm bảo field cũ đã biến mất: record có thể còn trong backup, compacted topic, DLT hoặc hệ thống lưu trữ ngoài Kafka. Chỉ dựa vào `retention.ms` của topic chính để xóa field là chưa đủ.
+Retention does not automatically guarantee old fields have vanished: records may still reside in backups, compacted topics, DLTs, or external storage outside Kafka. Relying solely on the main topic's `retention.ms` to remove a field is insufficient.
 
-## 8. Enum, union và các giá trị mới
+## 8. Enums, Unions, and New Values
 
-Thêm một giá trị enum có thể phá vỡ consumer cũ dù cấu trúc field không đổi. Ví dụ producer phát `status="REFUNDED"`, nhưng consumer cũ chỉ biết `CREATED`, `PAID`, `CANCELLED` và dùng switch không có nhánh mặc định.
+Adding an enum value can break old consumers even when field structure is unchanged. For instance, a producer emits `status="REFUNDED"`, while an old consumer only knows `CREATED`, `PAID`, and `CANCELLED` and uses a switch without a default branch.
 
-Các nguyên tắc:
+Principles:
 
-- Consumer nên có nhánh xử lý unknown enum rõ ràng: lưu lại, cảnh báo, bỏ qua theo contract hoặc đưa DLT.
-- Không ánh xạ unknown status thành một trạng thái nghiệp vụ có tác động khác như `CANCELLED`.
-- Với Avro enum, reader schema có thể cần enum default để đọc symbol chưa biết theo quy tắc resolution.
-- Với Protobuf, giữ số enum ổn định; reserve số và tên khi xóa giá trị, không tái sử dụng.
-- Với JSON Schema, kiểm tra `enum`/`const` vì consumer validator có thể từ chối giá trị mới.
+- Consumers should have explicit handling for unknown enums: log, alert, ignore per contract, or route to DLT.
+- Never map an unknown status to a business status with different side effects, such as `CANCELLED`.
+- With Avro enums, reader schemas may need an enum default to read unknown symbols per resolution rules.
+- With Protobuf, keep enum numbers stable; reserve numbers and names when removing values, and never reuse them.
+- With JSON Schema, check `enum`/`const` because consumer validators may reject new values.
 
-Nếu thêm một trạng thái mới, triển khai consumer hiểu trạng thái đó trước khi producer bắt đầu phát nó, trừ khi contract và consumer đã có cơ chế unknown-value an toàn.
+When adding a new status, deploy consumers that understand that status before producers start emitting it, unless contracts and consumers already handle unknown values safely.
 
-## 9. Kafka key là một phần của contract
+## 9. Kafka Keys Are Part of the Contract
 
-Schema evolution không chỉ là thay đổi value. Key thường quyết định partition, do đó ảnh hưởng ordering và phân phối tải.
+Schema evolution is not limited to values. Keys typically determine partitions, thereby affecting ordering and load distribution.
 
-Nếu `orderId` đang là key và producer chuyển sang dùng `customerId`, các event của cùng đơn hàng có thể đi vào partition khác. Kafka chỉ bảo đảm ordering trong một partition; thay đổi key có thể làm consumer thấy event của cùng aggregate ở nhiều partition và không còn thứ tự như trước.
+If `orderId` is currently the key and the producer switches to `customerId`, events for the same order may land in different partitions. Kafka only guarantees ordering within a single partition; changing keys can cause consumers to see events for the same aggregate across multiple partitions out of order.
 
-Trước khi đổi key, cần đánh giá:
+Before changing a key, evaluate:
 
-- Ordering được bảo đảm theo entity nào: order, customer hay account?
-- Consumer có dựa vào key để deduplicate, partition state hoặc join không?
-- Có cần migration topic hoặc dual-publish trong thời gian chuyển đổi không?
-- Partition count có thay đổi đồng thời không? Tăng partition cũng có thể làm key ánh xạ sang partition khác với default partitioner.
-- Có thể dùng `aggregateId` ổn định làm key và đưa các định danh khác vào value không?
+- Which entity requires ordering guarantees: order, customer, or account?
+- Do consumers rely on the key for deduplication, state partitioning, or joins?
+- Is topic migration or dual-publishing needed during the transition?
+- Is the partition count changing simultaneously? Increasing partitions can also map keys to different partitions with the default partitioner.
+- Can a stable `aggregateId` serve as the key while placing other identifiers in the value?
 
-Thay key nên được xem là thay đổi contract có ảnh hưởng hành vi, ngay cả khi JSON schema không đổi.
+Changing keys should be treated as a behavioral contract change, even if the JSON schema does not change.
 
-## 10. Expand-contract: chiến lược rollout producer và consumer
+## 10. Expand-Contract: Producer and Consumer Rollout Strategy
 
-Với event contract đang chạy production, cách an toàn thường là mở rộng trước, chuyển consumer, rồi mới thu hẹp. Mẫu này thường được gọi là **expand-contract**.
+For production event contracts, the safe approach is usually to expand first, transition consumers, and only then contract. This pattern is commonly called **expand-contract**.
 
 ```mermaid
 flowchart TD
-    A[Schema v1 đang chạy] --> B[Expand: thêm field optional/default]
-    B --> C[Deploy consumer đọc cả v1 và v2]
-    C --> D[Deploy producer phát field mới]
-    D --> E[Quan sát consumer và dữ liệu]
-    E --> F[Ngừng phụ thuộc field cũ]
-    F --> G[Contract: ngừng phát rồi xóa field cũ]
+    A[Schema v1 running] --> B[Expand: add optional/default field]
+    B --> C[Deploy consumers reading both v1 and v2]
+    C --> D[Deploy producers emitting new field]
+    D --> E[Monitor consumers and data]
+    E --> F[Remove dependency on old field]
+    F --> G[Contract: stop emitting then remove old field]
 ```
 
-Trình tự khuyến nghị khi thêm field:
+Recommended sequence when adding a field:
 
-1. Định nghĩa schema mới với field optional/default phù hợp.
-2. Kiểm tra compatibility trong CI/Schema Registry.
-3. Deploy consumer mới trước; consumer phải đọc được cả record cũ thiếu field và record mới có field.
-4. Deploy producer mới để bắt đầu phát field.
-5. Theo dõi tỷ lệ record có field, lỗi deserialize/validation và consumer lag.
-6. Chỉ sau khi các consumer cần field đã sẵn sàng mới xem field là bắt buộc trong logic nghiệp vụ.
+1. Define the new schema with appropriate optional/default fields.
+2. Check compatibility in CI/Schema Registry.
+3. Deploy new consumers first; consumers must read both old records missing the field and new records containing it.
+4. Deploy new producers to begin emitting the field.
+5. Monitor the proportion of records containing the field, deserialization/validation errors, and consumer lag.
+6. Only after all consumers needing the field are ready should business logic treat the field as required.
 
-Trình tự khuyến nghị khi xóa field:
+Recommended sequence when removing a field:
 
-1. Deploy consumer không còn dùng field cũ nhưng vẫn chấp nhận record lịch sử có field.
-2. Ngừng producer phát field cũ.
-3. Chờ các producer cũ dừng, dữ liệu mới không còn field và các yêu cầu replay đã được đáp ứng.
-4. Loại field khỏi schema theo compatibility policy và giữ schema history.
+1. Deploy consumers that no longer use the old field yet still accept historical records containing it.
+2. Stop producers from emitting the old field.
+3. Wait for old producers to stop, new data to lack the field, and replay requirements to be satisfied.
+4. Remove the field from the schema per compatibility policy while retaining schema history.
 
-Không thực hiện add và remove trong một lần deploy nếu producer và consumer không thể được nâng cấp đồng thời.
+Do not perform an add and remove in a single deployment if producers and consumers cannot be upgraded simultaneously.
 
-## 11. Versioning event và schema
+## 11. Versioning Events and Schemas
 
-Có thể quản lý version theo schema registry ID, schema version của subject hoặc field `schemaVersion` trong event envelope. Cần tránh hai nguồn version mâu thuẫn.
+Versions can be managed via Schema Registry IDs, subject schema versions, or a `schemaVersion` field in an event envelope. Avoid two conflicting sources of version truth.
 
-| Cách quản lý | Ưu điểm | Lưu ý |
+| Management Approach | Pros | Considerations |
 |---|---|---|
-| Schema Registry version/ID | Gắn với schema cụ thể và compatibility check | Phụ thuộc format/serializer và subject strategy |
-| `schemaVersion` trong payload | Dễ quan sát, hỗ trợ JSON thuần và routing logic | Ứng dụng phải duy trì version nhất quán với schema thực tế |
-| Event type version (`OrderCreatedV2`) | Ranh giới contract rõ khi thay đổi breaking | Tăng số event type và yêu cầu consumer hỗ trợ song song |
-| Topic version (`orders.v2`) | Cô lập luồng mới và có thể thay partition/retention policy | Tăng vận hành, cần migration/bridge và tránh phân mảnh không cần thiết |
+| Schema Registry version/ID | Tied to concrete schemas and compatibility checks | Depends on format/serializer and subject strategy |
+| `schemaVersion` in payload | Easy to observe; supports plain JSON and routing logic | Applications must keep version aligned with the actual schema |
+| Event type version (`OrderCreatedV2`) | Clear contract boundary on breaking changes | Increases event types and requires parallel consumer support |
+| Topic version (`orders.v2`) | Isolates new streams and allows changing partitions/retention policies | Increases operational overhead; requires migration/bridges; avoid unnecessary fragmentation |
 
-Không tăng version chỉ vì thêm một field tương thích nếu schema registry đã quản lý schema evolution. Ngược lại, thay đổi semantic hoặc wire format breaking có thể cần event type/topic version mới, dù chỉ một field thay đổi.
+Do not bump a version just for adding a compatible field if Schema Registry already manages schema evolution. Conversely, breaking semantic or wire-format changes may warrant a new event type/topic version even if only a single field changes.
 
-## 12. Kiểm thử compatibility trước khi phát hành
+## 12. Testing Compatibility Before Release
 
-Một bài test chỉ serialize và deserialize bằng cùng một schema mới không chứng minh khả năng tương thích. Cần kiểm tra chéo phiên bản:
+A test that only serializes and deserializes with the same new schema does not prove compatibility. Cross-version testing is required:
 
-| Writer | Reader | Mục tiêu |
+| Writer | Reader | Objective |
 |---|---|---|
-| Producer/schema cũ | Consumer/schema mới | Kiểm tra backward compatibility và default cho field mới |
-| Producer/schema mới | Consumer/schema cũ | Kiểm tra forward compatibility trong rolling deployment |
-| Producer/schema cũ | Consumer/schema cũ | Giữ hành vi hiện tại |
-| Producer/schema mới | Consumer/schema mới | Kiểm tra contract đích |
-| Event lịch sử rất cũ | Consumer hiện tại | Kiểm tra transitive/replay horizon |
+| Old producer/schema | New consumer/schema | Verify backward compatibility and defaults for new fields |
+| New producer/schema | Old consumer/schema | Verify forward compatibility during rolling deployments |
+| Old producer/schema | Old consumer/schema | Preserve existing behavior |
+| New producer/schema | New consumer/schema | Verify target contract |
+| Very old historical event | Current consumer | Verify transitive/replay horizon |
 
-Test nên dùng sample payload thực tế, gồm:
+Tests should use realistic sample payloads, including:
 
-- Field mới bị thiếu.
-- Field mới có `null`.
-- Field mới có default và giá trị khác default.
-- Enum mới hoặc unknown value.
-- Giá trị số ở biên min/max và trường hợp vượt kiểu cũ.
-- Payload có field lạ, field deprecated và field bị xóa.
-- Event có key cũ và key mới nếu key migration xảy ra.
+- New field missing.
+- New field set to `null`.
+- New field with default and non-default values.
+- New enum or unknown values.
+- Numeric boundary values (min/max) and values exceeding old types.
+- Payloads with unknown fields, deprecated fields, and removed fields.
+- Events with old keys and new keys if key migration occurs.
 
-Với Schema Registry, kiểm tra compatibility trên đúng subject và đúng chế độ transitive/non-transitive. Với JSON không có registry, cần contract test giữa producer và consumer, không chỉ unit test DTO riêng lẻ.
+With Schema Registry, check compatibility against the right subject and right transitive/non-transitive mode. For JSON without a registry, use contract tests between producers and consumers rather than isolated DTO unit tests alone.
 
-## 13. Ví dụ Java: consumer đọc field mới có fallback
+## 13. Java Example: Consumer Reading a New Field with Fallback
 
-Với JSON, có thể dùng wrapper để phân biệt field chưa có thông tin và field có giá trị. Ví dụ dưới đây minh họa cách áp dụng default ở tầng ứng dụng:
+For JSON, wrappers can distinguish absent information from populated values. The example below illustrates applying a default at the application layer:
 
 ```java
 public record OrderCreated(
@@ -373,9 +373,9 @@ public record OrderCreated(
 }
 ```
 
-Phương thức `effectiveSourceChannel()` là quy tắc của ứng dụng; Jackson không tự áp dụng keyword `default` từ JSON Schema. Nếu cần phân biệt missing với explicit `null`, DTO đơn giản có thể chưa đủ vì cả hai có thể được ánh xạ thành `null`; hãy dùng custom deserializer, `JsonNode.has()`/`hasNonNull()` hoặc wrapper biểu diễn presence.
+The `effectiveSourceChannel()` method is an application rule; Jackson does not automatically apply JSON Schema `default` keywords. If you need to distinguish missing from explicit `null`, a simple DTO may fall short because both can map to `null`; use a custom deserializer, `JsonNode.has()`/`hasNonNull()`, or a wrapper representing presence.
 
-Ví dụ parse thủ công để phân biệt:
+Example parsing manually to distinguish them:
 
 ```java
 JsonNode root = objectMapper.readTree(payload);
@@ -388,83 +388,83 @@ String sourceChannel = fieldHasValue
     : "unknown";
 ```
 
-Ở đây `fieldPresent=false` nghĩa là field bị thiếu; `fieldPresent=true` và `fieldHasValue=false` nghĩa là field xuất hiện với `null`. Nếu hai trường hợp có ý nghĩa nghiệp vụ khác nhau, cần giữ cả hai cờ trong model thay vì gộp thành một string.
+Here `fieldPresent=false` means the field is missing; `fieldPresent=true` and `fieldHasValue=false` means the field is present with `null`. If the two cases carry distinct business meanings, preserve both flags in the model instead of collapsing them into one string.
 
-## 14. Những thay đổi thường gây breaking change
+## 14. Changes That Commonly Cause Breaking Changes
 
-| Thay đổi | Vì sao nguy hiểm |
+| Change | Why Dangerous |
 |---|---|
-| Thêm field required không có default | Consumer mới không đọc được event cũ thiếu field; producer cũ không gửi được field bắt buộc |
-| Đổi kiểu field | Consumer cũ có thể parse thất bại hoặc cast sai |
-| Đổi đơn vị/ý nghĩa nhưng giữ tên | Payload parse được nhưng nghiệp vụ tính sai |
-| Đổi tên mà không dual-read/dual-write | Consumer cũ hoặc replay tool không tìm thấy field |
-| Xóa field ngay khi producer ngừng phát | Consumer cũ và dữ liệu lịch sử có thể vẫn cần field |
-| Thêm enum nhưng consumer không có unknown handling | Switch/validator cũ có thể ném lỗi |
-| Thay key/partitioning | Ordering theo aggregate và phân phối tải thay đổi |
-| Đổi null thành missing hoặc ngược lại | Consumer có thể hiểu khác về “chưa biết”, “đã xóa” và “mặc định” |
-| Đổi timestamp format/timezone | Event có thể bị xếp sai thứ tự hoặc sai thời điểm nghiệp vụ |
+| Adding a required field without a default | New consumers cannot read old events missing the field; old producers cannot send the required field |
+| Changing a field's type | Old consumers may fail to parse or cast incorrectly |
+| Changing unit/meaning while keeping name | Payload parses yet business logic computes wrong results |
+| Renaming without dual-read/dual-write | Old consumers or replay tools cannot find the field |
+| Removing a field as soon as producers stop emitting it | Old consumers and historical data may still need the field |
+| Adding an enum without unknown handling in consumers | Old switches/validators may throw exceptions |
+| Changing key/partitioning | Per-aggregate ordering and load distribution change |
+| Switching null to missing or vice versa | Consumers may interpret "unknown", "deleted", and "default" differently |
+| Changing timestamp format/timezone | Events may be ordered wrongly or assigned wrong business times |
 
-## 15. Giám sát sau khi thay đổi contract
+## 15. Monitoring After a Contract Change
 
-Sau rollout, cần theo dõi cả schema và hành vi consumer:
+After rollout, monitor both schemas and consumer behavior:
 
-| Tín hiệu | Cần kiểm tra |
+| Signal | What to Check |
 |---|---|
-| Schema compatibility check | Schema mới có được registry chấp nhận đúng policy không? |
-| Serialization/deserialization error | Producer/consumer có đọc được schema mới không? |
-| Tỷ lệ field mới có mặt | Producer nào chưa phát field hoặc rollout chưa hoàn tất? |
-| Tỷ lệ missing/null/default | Consumer đang áp dụng default nhiều bất thường không? |
-| Unknown enum/value count | Producer đã phát giá trị mà consumer chưa hiểu chưa? |
-| Consumer lag và DLT rate | Thay đổi schema có làm partition bị kẹt hoặc tăng poison record không? |
-| Event version theo producer | Có producer cũ vẫn phát schema cũ sau thời hạn migration không? |
-| Ordering/version gap | Thay key hoặc version có làm sai thứ tự aggregate không? |
+| Schema compatibility check | Was the new schema accepted by the registry under the right policy? |
+| Serialization/deserialization errors | Can producers/consumers read the new schema? |
+| Presence rate of new field | Which producers have not emitted the field or are still mid-rollout? |
+| Rate of missing/null/default | Are consumers applying defaults unusually often? |
+| Unknown enum/value count | Are producers emitting values consumers do not yet understand? |
+| Consumer lag and DLT rate | Did the schema change stall partitions or increase poison records? |
+| Event version by producer | Are old producers still emitting old schemas past the migration deadline? |
+| Ordering/version gaps | Did changing keys or versions disrupt aggregate ordering? |
 
-Không chỉ dựa vào tỷ lệ deserialize thành công. Một event có thể deserialize hoàn toàn nhưng vẫn sai đơn vị tiền, timezone hoặc semantic. Cần metric nghiệp vụ như số đơn có amount âm, số event thiếu currency hoặc số trạng thái không được consumer nhận diện.
+Do not rely solely on deserialization success rates. An event can deserialize cleanly yet still carry the wrong currency unit, timezone, or semantics. Track business metrics such as orders with negative amounts, events missing currency, or unrecognized statuses.
 
-## 16. Bài thực hành: thêm, đổi và xóa field an toàn
+## 16. Lab Exercise: Safely Adding, Changing, and Removing Fields
 
-Dùng topic thử nghiệm `orders.events` với event `OrderCreated` phiên bản 1.
+Use a test topic `orders.events` with `OrderCreated` version 1.
 
-1. Tạo schema v1 gồm `orderId`, `totalAmount`, `currency` và phát một số record.
-2. Thêm `sourceChannel` optional với default phù hợp; đăng ký schema mới và kiểm tra backward compatibility.
-3. Dùng consumer mới đọc record v1 thiếu `sourceChannel`; xác minh default được áp dụng đúng ở reader/application.
-4. Dùng consumer cũ đọc record mới có `sourceChannel`; xác minh unknown field được xử lý theo cấu hình thực tế.
-5. Thử gửi `sourceChannel=null`, field bị thiếu và field có giá trị; xác minh ba trạng thái không bị gộp sai.
-6. Thử đổi `totalAmount` từ integer sang string hoặc đổi đơn vị; xác minh compatibility checker/test phát hiện thay đổi breaking.
-7. Thử rename `customerId` thành `buyerId` bằng dual-write/dual-read và kiểm tra cả producer/consumer cũ.
-8. Đánh dấu một field deprecated, ngừng producer phát field rồi kiểm tra consumer mới vẫn replay được event lịch sử.
-9. Với Protobuf, xóa field thử nghiệm và reserve số/name; xác minh không tái sử dụng field number.
-10. Chạy contract test ma trận old/new producer và consumer, gồm cả event lịch sử.
+1. Create schema v1 with `orderId`, `totalAmount`, and `currency` and publish some records.
+2. Add optional `sourceChannel` with an appropriate default; register the new schema and verify backward compatibility.
+3. Have a new consumer read v1 records lacking `sourceChannel`; verify the default is applied properly at the reader/application layer.
+4. Have an old consumer read new records containing `sourceChannel`; verify unknown fields are handled per actual configuration.
+5. Try sending `sourceChannel=null`, an omitted field, and a populated field; verify the three states are not conflated wrongly.
+6. Try changing `totalAmount` from integer to string or changing units; verify compatibility checkers/tests catch the breaking change.
+7. Try renaming `customerId` to `buyerId` using dual-write/dual-read and test both old producers and old consumers.
+8. Mark a field deprecated, stop producers from emitting it, and verify new consumers can still replay historical events.
+9. With Protobuf, remove a test field and reserve its number/name; verify the field number is never reused.
+10. Run the old/new producer and consumer contract test matrix, including historical events.
 
-Thực hiện trên registry/topic lab. Không thay đổi schema subject production hoặc xóa field đang được consumer sử dụng khi chưa có migration plan.
+Run this in a lab registry/topic. Never modify production schema subjects or delete fields used by consumers without a migration plan.
 
-## 17. Checklist trước khi merge schema mới
+## 17. Pre-Merge Checklist for New Schemas
 
-- Xác định field mới là optional hay required và ý nghĩa khi missing/null.
-- Chọn default có căn cứ nghiệp vụ; không dùng giá trị tiện tay để che dữ liệu thiếu.
-- Kiểm tra backward/forward/full compatibility đúng với rollout.
-- Bật transitive compatibility nếu dữ liệu rất cũ vẫn có thể được replay.
-- Kiểm tra behavior của consumer khi gặp unknown field và unknown enum.
-- Không đổi kiểu, đơn vị, timezone hoặc semantic dưới cùng field name mà không migration.
-- Khi rename, có giai đoạn dual-read/dual-write và quy tắc xử lý conflict.
-- Khi xóa Protobuf field, reserve field number và name; không tái sử dụng số.
-- Kiểm tra key và ordering nếu thay đổi aggregate identifier hoặc partitioning.
-- Deploy consumer tương thích trước producer khi cần hỗ trợ rolling deployment.
-- Chờ hết retention/replay horizon trước khi loại bỏ khả năng đọc field cũ.
-- Kiểm thử old writer/new reader, new writer/old reader và event lịch sử.
-- Theo dõi missing/null/default, schema errors, DLT và metric nghiệp vụ sau rollout.
+- Determine whether new fields are optional or required, plus the meaning of missing/null.
+- Choose defaults grounded in business logic; never use convenient placeholders to mask missing data.
+- Verify backward/forward/full compatibility aligned with the rollout.
+- Enable transitive compatibility if very old data can still be replayed.
+- Check consumer behavior on unknown fields and unknown enums.
+- Never change type, unit, timezone, or semantics under the same field name without migration.
+- When renaming, include a dual-read/dual-write phase and conflict-resolution rules.
+- When removing Protobuf fields, reserve field numbers and names; never reuse numbers.
+- Review keys and ordering if changing aggregate identifiers or partitioning.
+- Deploy compatible consumers before producers when rolling deployments require it.
+- Wait for the retention/replay horizon to pass before dropping support for reading old fields.
+- Test old writer/new reader, new writer/old reader, and historical events.
+- Monitor missing/null/default rates, schema errors, DLT, and business metrics post-rollout.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-- **Cho rằng thêm field luôn backward compatible:** reader mới cần xử lý record cũ thiếu field; với Avro, field mới thường cần default trong reader schema.
-- **Cho rằng JSON Schema `default` tự chèn giá trị:** default thường là annotation; ứng dụng/validator phải chủ động áp dụng.
-- **Cho rằng missing và null giống nhau:** chúng có thể biểu đạt hai trạng thái nghiệp vụ khác nhau.
-- **Cho rằng default sẽ sửa record lịch sử trên Kafka:** record cũ vẫn giữ nguyên bytes; default chỉ ảnh hưởng cách đọc/diễn giải.
-- **Cho rằng đổi kiểu số luôn an toàn:** promotion phụ thuộc format, client và giới hạn giá trị.
-- **Cho rằng rename chỉ là đổi tên biến Java:** event cũ vẫn chứa tên field cũ và consumer cũ có thể cần nó.
-- **Xóa field ngay sau khi producer ngừng phát:** consumer replay vẫn có thể cần đọc dữ liệu cũ.
-- **Tái sử dụng Protobuf field number:** bytes lịch sử có thể bị diễn giải sai theo field mới.
-- **Chỉ kiểm tra schema mà không kiểm tra semantic:** cùng kiểu dữ liệu vẫn có thể đổi đơn vị hoặc ý nghĩa.
-- **Cho rằng tăng version giải quyết mọi breaking change:** version chỉ hữu ích khi có quy tắc migration và consumer thực sự hỗ trợ nhiều phiên bản.
+- **Assuming adding a field is always backward compatible:** new readers must handle old records missing the field; in Avro, new fields typically need a default in the reader schema.
+- **Assuming JSON Schema `default` automatically injects values:** `default` is typically an annotation; applications/validators must apply it explicitly.
+- **Assuming missing and null mean the same thing:** they can represent two distinct business states.
+- **Assuming a default updates historical records in Kafka:** old records keep their exact bytes; defaults only affect how they are read/interpreted.
+- **Assuming numeric type changes are always safe:** promotions depend on format, clients, and value bounds.
+- **Assuming a rename is just renaming a Java variable:** old events still carry the old field name and old consumers may need it.
+- **Deleting a field right after producers stop emitting it:** replaying consumers may still need to read old data.
+- **Reusing Protobuf field numbers:** historical bytes may be misinterpreted as the new field.
+- **Checking schemas without checking semantics:** identical data types can still change units or meaning.
+- **Assuming bumping a version solves every breaking change:** versions only help when paired with migration rules and consumers actually supporting multiple versions.
 
-Tiến hóa contract an toàn cần phối hợp schema compatibility, ý nghĩa nghiệp vụ, rollout producer/consumer và thời gian lưu/replay của Kafka. Thêm field theo hướng optional/default, thay đổi bằng dual-read/dual-write, xóa sau khi consumer và dữ liệu lịch sử không còn phụ thuộc, đồng thời kiểm thử cả hai chiều tương thích sẽ giảm nguy cơ một lần deploy làm hỏng toàn bộ luồng event.
+Safe contract evolution requires coordinating schema compatibility, business semantics, producer/consumer rollouts, and Kafka retention/replay windows. Adding fields as optional/default, transitioning changes via dual-read/dual-write, removing fields only after consumers and historical data no longer depend on them, and testing both compatibility directions reduces the risk of a single deployment breaking an entire event stream.

@@ -1,67 +1,67 @@
-# Thiết kế lỗi ánh xạ có đủ thông tin mà không lộ dữ liệu nhạy cảm
+# Designing Informative Mapping Errors Without Leaking Sensitive Data
 
-Trong JDBC, ánh xạ bản ghi là quá trình chuyển một dòng `ResultSet` thành đối tượng Java, chẳng hạn một DTO, domain object hoặc Java `record`. Quá trình này có thể thất bại vì dữ liệu `NULL`, cột bị đổi tên, kiểu SQL không tương thích, giá trị vượt phạm vi hoặc mã trạng thái không còn nằm trong tập giá trị ứng dụng hiểu được.
+In JDBC, record mapping is the process of converting a `ResultSet` row into a Java object, such as a DTO, domain object, or Java `record`. This process can fail due to `NULL` data, renamed columns, incompatible SQL types, out-of-range values, or status codes no longer present in the set of values the application understands.
 
-Một thông báo như `Mapping failed` giúp tránh lộ dữ liệu nhưng khó truy tìm nguyên nhân. Ngược lại, ghi toàn bộ dòng dữ liệu, tham số SQL hoặc thông điệp của driver vào log có thể làm lộ thông tin khách hàng, mã truy cập và dữ liệu nghiệp vụ. Thiết kế tốt cần đáp ứng **cả hai yêu cầu**: chỉ rõ *bước ánh xạ nào thất bại* và *không đưa giá trị dữ liệu nguồn vào kênh chẩn đoán*.
+A message like `Mapping failed` avoids leaking data yet makes root causes hard to trace. Conversely, logging the entire data row, SQL parameters, or raw driver messages can expose customer details, access tokens, and business data. Good design must satisfy **both requirements**: identify *which mapping step failed* and *keep source data values out of diagnostic channels*.
 
-Trong module **JDBC**, chủ đề này liên quan trực tiếp đến `PreparedStatement`, `ResultSet`, `DataSource`, SQL tham số hóa, CRUD và cách tổ chức lỗi ở tầng truy cập dữ liệu. Mục tiêu bài học:
+Within the **JDBC** module, this topic connects directly to `PreparedStatement`, `ResultSet`, `DataSource`, parameterized SQL, CRUD, and error organization at the data access layer. Lesson objectives:
 
-- Nhận diện các lỗi ánh xạ thường gặp và phân biệt chúng với lỗi thực thi SQL.
-- Thiết kế một cấu trúc lỗi có mã ổn định, định danh truy vấn, vị trí dòng và tên trường cho phép ghi log.
-- Xây dựng mapper sử dụng `ResultSet` với chính sách xử lý `NULL`, giá trị không hợp lệ và `SQLException`.
-- Ghi log và trả lỗi qua API mà không đưa dữ liệu cá nhân, nội dung SQL hay thông điệp ngoại lệ chưa được kiểm soát ra ngoài.
-- Kiểm thử tính hữu ích của lỗi và việc không rò rỉ dữ liệu nhạy cảm.
+- Identify common mapping errors and distinguish them from SQL execution errors.
+- Design an error structure with stable error codes, query identifiers, row positions, and log-safe field names.
+- Build a mapper using `ResultSet` with clear policies for `NULL`, invalid values, and `SQLException`.
+- Log and return errors through APIs without exposing personal data, SQL content, or unsanitized exception messages.
+- Test both error usefulness and non-leakage of sensitive data.
 
-## 1. Vì sao ánh xạ bản ghi cần mô hình lỗi riêng?
+## 1. Why does record mapping need its own error model?
 
-Một phép đọc JDBC thường có các bước:
+A JDBC read typically follows these steps:
 
 ~~~mermaid
 flowchart LR
     A["DataSource / Connection"] --> B["PreparedStatement"]
     B --> C["ResultSet"]
     C --> D["Row mapper"]
-    D -->|Thành công| E["Java record / DTO"]
-    D -->|Thất bại| F["MappingFailure an toàn"]
-    F --> G["Log nội bộ"]
-    F --> H["Mã lỗi chung + trace ID cho client"]
+    D -->|Success| E["Java record / DTO"]
+    D -->|Failure| F["Safe MappingFailure"]
+    F --> G["Internal log"]
+    F --> H["Generic error code + trace ID for client"]
 ~~~
 
-Không phải ngoại lệ nào xuất hiện khi đọc dữ liệu cũng có cùng nguyên nhân.
+Not every exception occurring while reading data shares the same cause.
 
-| Trường hợp | Nguồn lỗi | Thông tin chẩn đoán có ích |
+| Scenario | Error source | Useful diagnostic info |
 | --- | --- | --- |
-| `getLong` trả `0` cho cột `NULL` | Thiếu giá trị bắt buộc | Trường `ID`, lỗi `REQUIRED_NULL` |
-| `getBigDecimal` không đọc được giá trị cột | Đọc/chuyển kiểu JDBC thất bại | Trường `AMOUNT`, lỗi `JDBC_READ_FAILED`, SQLState đã kiểm tra |
-| `status` chứa một mã ngoài enum Java | Dữ liệu không phù hợp miền nghiệp vụ | Trường `STATUS`, lỗi `INVALID_ENUM` |
-| SQL đổi tên bí danh `amount` nhưng mapper vẫn đọc bí danh cũ | Sai lệch hợp đồng truy vấn–mapper | Trường `AMOUNT`, lỗi `JDBC_READ_FAILED` |
-| `BigDecimal` có scale không được phép | Sai hợp đồng dữ liệu | Trường `AMOUNT`, lỗi `INVALID_SCALE` |
-| `executeQuery` không chạy được vì kết nối mất | Lỗi truy cập DB, xảy ra trước mapper | Mã lỗi thao tác đọc DB, mã truy vấn cố định, SQLState |
-| `ResultSet.next()` thất bại do kết nối/driver | Lỗi duyệt kết quả JDBC | Lỗi đọc DB hoặc duyệt kết quả, khác với lỗi chuyển một trường |
+| `getLong` returns `0` for a `NULL` column | Missing required value | Field `ID`, error `REQUIRED_NULL` |
+| `getBigDecimal` cannot read column value | JDBC read/type conversion failure | Field `AMOUNT`, error `JDBC_READ_FAILED`, validated SQLState |
+| `status` contains a code outside the Java enum | Data incompatible with domain | Field `STATUS`, error `INVALID_ENUM` |
+| SQL renames alias `amount` while mapper still reads old alias | Query–mapper contract drift | Field `AMOUNT`, error `JDBC_READ_FAILED` |
+| `BigDecimal` has a disallowed scale | Data contract violation | Field `AMOUNT`, error `INVALID_SCALE` |
+| `executeQuery` fails due to lost connection | DB access failure before mapper | DB read error code, fixed query ID, SQLState |
+| `ResultSet.next()` fails due to connection/driver | JDBC result iteration error | DB read or result iteration error, distinct from single-field conversion |
 
-Đặc điểm cần lưu ý: lỗi ánh xạ **không nhất thiết là lỗi của người gửi request**. Một enum trong cơ sở dữ liệu chưa được cập nhật vào code hoặc một migration đổi tên cột có thể khiến tất cả request cùng thất bại. Với API, đây thường là lỗi nội bộ, không nên tự động trả mã HTTP `400` và không nên đưa nội dung hàng dữ liệu ra phản hồi.
+Important nuance: a mapping error is **not necessarily the caller's fault**. A database enum value not yet added to code or a migration renaming a column can cause every request to fail together. For an API, this is typically an internal error—do not automatically return HTTP `400`, and do not include row data in the response.
 
-## 2. Tách dữ liệu chẩn đoán khỏi dữ liệu nguồn
+## 2. Separating diagnostic metadata from source data
 
-Một cấu trúc lỗi hữu ích chỉ nên chứa những trường đã được **chọn và kiểm soát trước**.
+A useful error structure should contain only **pre-selected, allowlisted** fields.
 
-| Trường trong lỗi/log nội bộ | Có nên ghi? | Lưu ý |
+| Field in internal error/log | Should it be logged? | Notes |
 | --- | --- | --- |
-| `event` / `errorCode` | Có | Mã cố định như `ROW_MAPPING_FAILED` |
-| `queryId` | Có | Tên logic cố định khai báo trong code, ví dụ `invoice.findFromId.v1` |
-| `rowIndex` | Có | Vị trí 1-based trong tập kết quả đang duyệt; **không phải ID bản ghi** |
-| `field` | Có, nếu được cho phép | Chọn từ enum trường đã khai báo; tránh dùng nhãn cột động chưa kiểm soát |
-| `reason` | Có | Enum như `REQUIRED_NULL` hoặc `INVALID_ENUM` |
-| `expectedType` | Có, nếu an toàn | Mô tả đã khai báo, ví dụ `DECIMAL(19,2)` hoặc `InvoiceStatus` |
-| `sqlState` | Có điều kiện | Chỉ ghi mã SQLState năm ký tự hợp lệ từ JDBC; không ghi message của driver |
-| `vendorCode` | Có điều kiện | Mã số nguyên của driver; thường hữu ích để điều tra |
-| `traceId` | Có | UUID/correlation ID do hệ thống tạo hoặc đã xác thực |
-| Tham số SQL, giá trị cột, nội dung `ResultSet` | **Không** | Có thể chứa email, số tài khoản, token, dữ liệu y tế, nội dung người dùng |
-| `record.toString()` hoặc `domainObject.toString()` | **Không** | Java `record` tự sinh `toString()` có thể in ra toàn bộ các trường |
-| `SQLException.getMessage()`, `cause.toString()` chưa kiểm soát | **Không** | Driver có thể đưa SQL, giá trị nhập, tên đối tượng hoặc dữ liệu khác vào message |
-| SQL đầy đủ, `PreparedStatement.toString()` | **Không** | Một số driver mở rộng câu SQL và hiển thị cả tham số |
+| `event` / `errorCode` | Yes | Fixed code like `ROW_MAPPING_FAILED` |
+| `queryId` | Yes | Fixed logical name declared in code, e.g., `invoice.findFromId.v1` |
+| `rowIndex` | Yes | 1-based position in the result set being iterated; **not the record ID** |
+| `field` | Yes, if allowlisted | Chosen from a declared field enum; avoid arbitrary unvalidated column labels |
+| `reason` | Yes | Enum such as `REQUIRED_NULL` or `INVALID_ENUM` |
+| `expectedType` | Yes, if safe | Declared description, e.g., `DECIMAL(19,2)` or `InvoiceStatus` |
+| `sqlState` | Conditionally | Log only valid five-character JDBC SQLState codes; do not log driver messages |
+| `vendorCode` | Conditionally | Driver integer error code; often useful for investigation |
+| `traceId` | Yes | System-generated or validated UUID/correlation ID |
+| SQL parameters, column values, `ResultSet` content | **No** | May contain emails, account numbers, tokens, health data, user content |
+| `record.toString()` or `domainObject.toString()` | **No** | Auto-generated Java `record` `toString()` can print all fields |
+| Unsanitized `SQLException.getMessage()`, `cause.toString()` | **No** | Drivers may embed SQL, input values, object names, or other data in messages |
+| Full SQL, `PreparedStatement.toString()` | **No** | Some drivers expand SQL and include bound parameters |
 
-Ví dụ, nếu cột `status` chứa chuỗi bất thường `alice@example.com`, lỗi nên thể hiện:
+For example, if the `status` column contains the unexpected string `alice@example.com`, the error should read:
 
 ~~~text
 event=jdbc_row_mapping_failed
@@ -75,7 +75,7 @@ expected=InvoiceStatus
 sqlstate=NA
 ~~~
 
-**Không nên** ghi:
+**Do not** log:
 
 ~~~text
 Failed to map invoice_id=83745:
@@ -83,19 +83,19 @@ status='alice@example.com', email='alice@example.com',
 amount=123.45, sql=SELECT ...
 ~~~
 
-Ngay cả mã khóa chính, mã khách hàng hay mã tenant cũng có thể là thông tin định danh. Chỉ cần biết lỗi tại **dòng thứ ba trong kết quả**, ở **trường STATUS**, của **truy vấn logic đã biết** là đủ để mở đầu điều tra. Khi cần xác định bản ghi chính xác, dùng công cụ truy vấn có phân quyền trên dữ liệu gốc; đừng lén biến log ứng dụng thành bản sao của bảng dữ liệu.
+Even primary keys, customer IDs, or tenant IDs can be identifying information. Knowing the failure occurred at **the third row in the result**, on **field STATUS**, for a **known logical query** is enough to begin investigation. When you need to pinpoint the exact record, use authorized query tools on the source database; do not quietly turn application logs into a replica of database tables.
 
-### Ba mức thông tin khác nhau
+### Three distinct levels of detail
 
-1. **Trong mapper:** lỗi có `reason`, `field`, `rowIndex`, `queryId`; tất cả là metadata được giới hạn giá trị.
-2. **Trong log/telemetry nội bộ:** bổ sung `traceId`, SQLState hoặc vendor code đã chuẩn hóa nếu có; áp dụng quyền truy cập, thời gian lưu và chính sách che giấu theo hệ thống.
-3. **Trong API/UI:** chỉ đưa mã lỗi chung, thông báo dễ hiểu và `traceId` để hỗ trợ điều tra; không đưa schema, tên cột, SQL, giá trị nguồn hoặc stack trace ra client.
+1. **Inside the mapper:** errors carry `reason`, `field`, `rowIndex`, and `queryId`; all are bounded metadata.
+2. **In internal logs/telemetry:** enrich with `traceId`, normalized SQLState, or vendor code if available; enforce access control, retention limits, and masking per system policy.
+3. **In API/UI responses:** return only a generic error code, a user-friendly message, and `traceId` for support lookup; never expose schemas, column names, SQL, source values, or stack traces to clients.
 
-Một thông báo an toàn là **hợp đồng**: nó chỉ chứa các trường và giá trị được cho phép. Đừng trông cậy hoàn toàn vào regex xóa email hay số thẻ khỏi chuỗi lỗi tự do; dữ liệu nhạy cảm có thể nằm trong nhiều định dạng khác mà bộ lọc bỏ sót.
+A safe message is a **contract**: it contains only permitted fields and values. Do not rely solely on regexes stripping emails or card numbers from free-form error strings; sensitive data can take many formats that filters miss.
 
-## 3. Xác định hợp đồng ánh xạ trước khi viết code
+## 3. Defining the mapping contract before writing code
 
-Giả sử bảng hóa đơn có trường email nhạy cảm nhưng màn hình báo cáo chỉ cần mã hóa đơn, số tiền và trạng thái:
+Suppose the invoices table holds a sensitive email column, yet the reporting view only needs invoice ID, amount, and status:
 
 ~~~sql
 CREATE TABLE invoices (
@@ -106,7 +106,7 @@ CREATE TABLE invoices (
 );
 ~~~
 
-Truy vấn chỉ lấy các cột cần dùng:
+The query selects only the columns needed:
 
 ~~~sql
 SELECT invoice_id, amount, status
@@ -115,7 +115,7 @@ WHERE invoice_id >= ?
 ORDER BY invoice_id
 ~~~
 
-Ở phía Java, bản ghi đầu ra và quy ước ánh xạ:
+On the Java side, the output record and mapping conventions:
 
 ~~~java
 public record InvoiceSummary(
@@ -128,21 +128,21 @@ public enum InvoiceStatus {
 }
 ~~~
 
-Đoạn `record` sử dụng Java 16 trở lên. Trên Java 8–15, có thể thay bằng lớp DTO bất biến; nguyên tắc xử lý lỗi JDBC không thay đổi.
+The `record` snippet uses Java 16 or newer. On Java 8–15, substitute an immutable DTO class; the JDBC error-handling principles remain identical.
 
-Hợp đồng cụ thể:
+Explicit contract:
 
-| Trường Java | Cột SQL | Kiểu mong đợi | Quy tắc |
+| Java field | SQL column | Expected type | Rule |
 | --- | --- | --- | --- |
-| `id` | `invoice_id` | `BIGINT` → `long` | Bắt buộc có giá trị |
-| `amount` | `amount` | `DECIMAL(19,2)` → `BigDecimal` | Không `NULL`, không âm, scale 2, tối đa 19 chữ số |
-| `status` | `status` | `VARCHAR` → `InvoiceStatus` | Không `NULL`, đúng một trong `DRAFT`, `ISSUED`, `PAID` |
+| `id` | `invoice_id` | `BIGINT` → `long` | Required |
+| `amount` | `amount` | `DECIMAL(19,2)` → `BigDecimal` | Non-`NULL`, non-negative, scale 2, at most 19 digits |
+| `status` | `status` | `VARCHAR` → `InvoiceStatus` | Non-`NULL`, strictly one of `DRAFT`, `ISSUED`, `PAID` |
 
-Không truy vấn `customer_email` vì mapper không sử dụng. Đây là cách giảm dữ liệu nhạy cảm xuất hiện trong bộ nhớ và tránh bị đưa vào log do vô tình in cả dòng.
+Do not query `customer_email` because the mapper does not use it. This minimizes sensitive data in memory and prevents accidental logging of whole rows.
 
-## 4. Mẫu Java đầy đủ: mapper với ngoại lệ an toàn
+## 4. Complete Java pattern: mapper with safe exceptions
 
-Ví dụ dưới đây sử dụng JDBC chuẩn, `DataSource`, `PreparedStatement` và `ResultSet`. Phần ghi log minh họa với `java.util.logging` để không yêu cầu framework bên ngoài.
+The example below uses standard JDBC, `DataSource`, `PreparedStatement`, and `ResultSet`. Logging is illustrated with `java.util.logging` so no external framework is required.
 
 ~~~java
 import java.math.BigDecimal;
@@ -162,7 +162,7 @@ public final class InvoiceRepository {
     private static final Logger LOG =
             Logger.getLogger(InvoiceRepository.class.getName());
 
-    // ID truy vấn được định nghĩa trước, không chứa tham số SQL.
+    // Predefined query ID containing no SQL parameters.
     private static final String QUERY_ID = "invoice.findFromId.v1";
 
     private final DataSource dataSource;
@@ -178,7 +178,7 @@ public final class InvoiceRepository {
     public record InvoiceSummary(
             long id, BigDecimal amount, InvoiceStatus status) {}
 
-    // Chỉ liệt kê những trường được phép xuất hiện trong log.
+    // Lists only fields permitted to appear in logs.
     public enum Field {
         ID("invoice_id", "BIGINT"),
         AMOUNT("amount", "DECIMAL(19,2)"),
@@ -201,7 +201,7 @@ public final class InvoiceRepository {
         INVALID_ENUM
     }
 
-    // Ngoại lệ chỉ chứa metadata được kiểm soát.
+    // Exception containing only controlled metadata.
     public static final class MappingFailure
             extends RuntimeException {
 
@@ -281,7 +281,7 @@ public final class InvoiceRepository {
         String statusText =
                 readRequiredText(rs, Field.STATUS, rowIndex);
 
-        // Chỉ chuẩn hóa nếu không cần bỏ chữ số có nghĩa.
+        // Normalize only if no significant digits need to be dropped.
         try {
             amount = amount.setScale(2, RoundingMode.UNNECESSARY);
         } catch (ArithmeticException ignored) {
@@ -296,7 +296,7 @@ public final class InvoiceRepository {
         try {
             status = InvoiceStatus.valueOf(statusText);
         } catch (IllegalArgumentException ignored) {
-            // Không đưa statusText hoặc exception gốc vào lỗi.
+            // Do not include statusText or the original exception in the error.
             throw fail(rowIndex, Field.STATUS, Reason.INVALID_ENUM);
         }
 
@@ -307,7 +307,7 @@ public final class InvoiceRepository {
             ResultSet rs, Field field, int rowIndex) {
         try {
             long value = rs.getLong(field.columnLabel);
-            // Kiểm tra ngay sau getter tương ứng.
+            // Check immediately after the corresponding getter.
             if (rs.wasNull()) {
                 throw fail(rowIndex, field, Reason.REQUIRED_NULL);
             }
@@ -350,8 +350,8 @@ public final class InvoiceRepository {
 
     private static MappingFailure jdbcFail(
             int rowIndex, Field field, SQLException ex) {
-        // Chỉ giữ SQLState hợp lệ và mã số nguyên; không giữ
-        // message, SQL hoặc cause của driver trong exception này.
+        // Keep only a valid SQLState and integer error code; do not keep
+        // driver message, SQL, or cause in this exception.
         String state = ex.getSQLState();
         if (state == null || !state.matches("[0-9A-Z]{5}")) {
             state = "UNKNOWN";
@@ -367,21 +367,21 @@ public final class InvoiceRepository {
 }
 ~~~
 
-### Giải thích các điểm quan trọng
+### Explanation of key points
 
-- **`Field` là enum tĩnh.** Mapper chọn trường từ tập giá trị được cho phép, không lấy tên cột bất kỳ hay giá trị người dùng đưa vào trường `field` của log. `columnLabel` chỉ dùng cho các hàm đọc `ResultSet`.
-- **`Reason` là enum tĩnh.** Không ghép dữ liệu gốc vào message lỗi kiểu `"invalid enum: " + statusText`.
-- **`getLong` cần `wasNull()`.** JDBC trả `0` khi đọc `NULL` bằng `getLong`; chỉ `wasNull()` mới phân biệt được số 0 thật và `NULL`.
-- **`getBigDecimal` / `getString` có thể trả `null`.** Kiểm tra điều kiện bắt buộc ở mapper trước khi dựng bản ghi.
-- **Không sửa dữ liệu âm thầm.** Với amount, `setScale(2, UNNECESSARY)` chỉ chấp nhận bỏ số 0 thừa, không cho phép cắt số có nghĩa. Scale, precision và miền giá trị được kiểm tra theo hợp đồng.
-- **`SQLException` tại bước đọc trường được chuyển thành mã an toàn.** Chỉ SQLState đúng định dạng năm ký tự và mã lỗi số nguyên được giữ lại. Không chuyển `ex.getMessage()` vào `MappingFailure`.
-- **Ngoại lệ gốc không được gắn làm `cause` vào lỗi này.** Trong nhiều hệ thống, logger tự in `cause` và stack trace; thông điệp driver có thể chứa nội dung nhạy cảm. Đây là lựa chọn bảo vệ log mặc định của ví dụ.
-- **`traceId` nhận dưới dạng `UUID`.** Tầng gọi phải tạo hoặc xác thực ID; không nhận trực tiếp chuỗi tùy ý của người dùng rồi chèn vào log. Dùng cùng một ID cho toàn bộ thao tác để đối chiếu sự kiện.
-- **Query có `WHERE invoice_id >= ?` và `setLong(1, minId)`.** Tham số được ràng buộc qua `PreparedStatement`; giá trị `minId` không xuất hiện trong log.
+- **`Field` is a static enum.** The mapper selects the field from an allowed set rather than putting arbitrary column names or user-supplied values into the log's `field` property. `columnLabel` is used only for `ResultSet` read calls.
+- **`Reason` is a static enum.** Never interpolate source data into error messages like `"invalid enum: " + statusText`.
+- **`getLong` needs `wasNull()`.** JDBC returns `0` when reading `NULL` via `getLong`; only `wasNull()` distinguishes an actual 0 from `NULL`.
+- **`getBigDecimal` / `getString` may return `null`.** Enforce required constraints in the mapper before constructing the record.
+- **No silent data alteration.** For `amount`, `setScale(2, UNNECESSARY)` only permits dropping trailing zeros without discarding significant digits. Scale, precision, and range are verified against the contract.
+- **`SQLException` at field-read time is converted into a safe code.** Only a valid five-character SQLState and integer error code are retained. Never pass `ex.getMessage()` into `MappingFailure`.
+- **The original exception is not attached as `cause` on this error.** In many systems, loggers automatically print `cause` and stack traces; driver messages can contain sensitive content. This is the example's default log-protection choice.
+- **`traceId` is accepted as a `UUID`.** The caller must generate or validate the ID; never accept arbitrary user strings and insert them into logs. Use the same ID across the operation to correlate events.
+- **The query uses `WHERE invoice_id >= ?` and `setLong(1, minId)`.** Parameters are bound via `PreparedStatement`; the `minId` value does not appear in logs.
 
-Đoạn mã được viết cho Java 16 trở lên (vì dùng `record`). Các phiên bản Java cũ hơn có thể dùng một DTO bình thường. Đây là ví dụ về chính sách lỗi ở tầng ánh xạ; phương thức `findFromId` vẫn khai báo `throws SQLException` cho các lỗi kết nối, chuẩn bị/truy vấn hoặc duyệt `ResultSet` bên ngoài getter trong mapper. **Các lỗi SQL ở tầng repository cũng cần bộ xử lý an toàn riêng** nếu được ghi log hoặc đưa qua API.
+The code is written for Java 16 or newer (since it uses `record`). Older Java versions can use a standard DTO. This illustrates an error policy at the mapping layer; `findFromId` still declares `throws SQLException` for connection, statement preparation/query execution, or `ResultSet` iteration failures outside the mapper's getters. **SQL errors at the repository layer also need their own safe handler** if logged or surfaced through an API.
 
-### Sử dụng ở tầng ứng dụng
+### Usage at the application layer
 
 ~~~java
 import java.util.List;
@@ -393,59 +393,59 @@ try {
     List<InvoiceRepository.InvoiceSummary> invoices =
             repository.findFromId(100L, traceId);
 
-    // Xử lý dữ liệu hợp lệ.
+    // Process valid data.
 } catch (InvoiceRepository.MappingFailure failure) {
-    // Repository đã ghi một sự kiện nội bộ an toàn.
-    // Tầng API trả mã chung và traceId; không trả field/row/query.
-    // Ví dụ phản hồi HTTP 500 được minh họa bên dưới.
+    // The repository already logged a safe internal event.
+    // The API layer returns a generic code and traceId; never field/row/query.
+    // An HTTP 500 response example is shown below.
 }
 ~~~
 
-Một phản hồi API có thể có dạng:
+An API response might look like:
 
 ~~~json
 {
   "code": "INTERNAL_DATA_MAPPING_ERROR",
-  "message": "Không thể xử lý dữ liệu vào lúc này.",
+  "message": "Unable to process data at this time.",
   "traceId": "9e0c8b46-7195-4d4c-a938-e2658254fb76"
 }
 ~~~
 
-`traceId` trong ví dụ chỉ là giá trị minh họa. Hệ thống thực tế phải trả về đúng ID của thao tác đang xảy ra. Không cung cấp trường `statusText`, `minId`, `customer_email`, giá trị `amount`, SQL statement hay thông điệp driver cho client.
+`traceId` here is merely illustrative. A real system must return the actual ID of the in-flight operation. Never expose `statusText`, `minId`, `customer_email`, `amount` values, SQL statements, or driver messages to clients.
 
-## 5. Đặt ranh giới xử lý lỗi ở đâu?
+## 5. Where to place error-handling boundaries?
 
-Tầng mapper nên xử lý các lỗi phát sinh khi **dịch một dòng dữ liệu sang mô hình Java**. Tầng repository chịu trách nhiệm kết nối và truy vấn. Tầng API/service quyết định cách báo kết quả và mã lỗi cho người dùng.
+The mapper layer should handle errors arising when **translating a data row into the Java model**. The repository layer handles connections and queries. The API/service layer decides how to report outcomes and error codes to users.
 
 ~~~mermaid
 flowchart TB
-    R["Repository: thực thi câu SQL"] --> Q{"Thực thi/duyệt thành công?"}
-    Q -->|Không| S["Lỗi truy cập DB: xử lý an toàn riêng"]
-    Q -->|Có| M["Mapper: đọc trường và kiểm tra hợp đồng"]
-    M --> P{"Dữ liệu hợp lệ?"}
-    P -->|Có| O["Trả DTO / record"]
-    P -->|Không| F["MappingFailure với metadata cho phép"]
-    F --> L["Một sự kiện log nội bộ"]
-    F --> A["API: mã lỗi chung + traceId"]
+    R["Repository: execute SQL"] --> Q{"Execution/iteration succeeded?"}
+    Q -->|No| S["DB access error: separate safe handler"]
+    Q -->|Yes| M["Mapper: read fields and check contract"]
+    M --> P{"Data valid?"}
+    P -->|Yes| O["Return DTO / record"]
+    P -->|No| F["MappingFailure with allowed metadata"]
+    F --> L["One internal log event"]
+    F --> A["API: generic error code + traceId"]
 ~~~
 
-Nếu gọi `executeQuery` thất bại, một `SQLException` ở bước đó **không có** thông tin cột hoặc dòng ánh xạ; gán bừa `rowIndex=1` hay `field=AMOUNT` sẽ khiến người điều tra hiểu sai. Hãy ghi nhận `DB_QUERY_FAILED` hoặc mã lỗi truy vấn khác ở tầng phù hợp, gắn `queryId`/`traceId` an toàn và SQLState đã chuẩn hóa nếu hữu ích.
+If `executeQuery` fails, a `SQLException` at that point **has no** mapping column or row context; arbitrarily assigning `rowIndex=1` or `field=AMOUNT` will mislead investigators. Record `DB_QUERY_FAILED` or another query-level error code at the appropriate layer, attaching a safe `queryId`/`traceId` and normalized SQLState if helpful.
 
-Ngược lại, khi mapper phát hiện trạng thái enum không hợp lệ, không cần sao chép lỗi gốc của `Enum.valueOf`. Thông điệp mặc định của `IllegalArgumentException` khi enum sai có thể **chứa nguyên chuỗi đầu vào**; giữ `cause` rồi tự động log cả exception vẫn có nguy cơ lộ dữ liệu.
+Conversely, when the mapper encounters an invalid enum value, do not copy the original exception from `Enum.valueOf`. The default `IllegalArgumentException` message for a bad enum can **embed the raw input string**; keeping `cause` and letting loggers dump the full exception still risks leaking data.
 
-### Chính sách xử lý từng dòng
+### Row-level processing policies
 
-- **Giao dịch, hóa đơn, số dư và nghiệp vụ quan trọng:** thường dừng ánh xạ khi gặp dòng sai, tránh vô tình trả tập kết quả thiếu dữ liệu như thể thành công.
-- **Import theo lô, báo cáo có cho phép bỏ qua:** chỉ bỏ qua dòng khi hợp đồng sản phẩm quy định rõ, có số lượng lỗi, cơ chế thông báo tập kết quả không đầy đủ và quy trình xử lý dữ liệu hỏng. Không ghi giá trị của từng dòng bị loại vào log.
-- **Thao tác ghi dùng transaction:** quyết định `rollback` hay lưu các dòng hợp lệ phải xuất phát từ tính nhất quán nghiệp vụ; không để mapper tùy tiện gọi `commit()` hoặc `rollback()`.
+- **Transactions, invoices, balances, and critical business flows:** usually abort mapping on the first bad row to avoid returning an incomplete result set as though it succeeded.
+- **Batch imports, reports that permit skipping:** skip rows only when the product contract explicitly specifies it, with error counts, partial-result signaling, and a workflow for handling bad records. Never log the values of skipped rows.
+- **Transactional writes:** deciding whether to `rollback` or commit valid rows must follow business consistency rules; never let a mapper arbitrarily call `commit()` or `rollback()`.
 
-Không tự động retry lỗi ánh xạ dữ liệu cố định như `INVALID_ENUM`. Nếu dữ liệu trong DB không thay đổi, retry nhiều lần chỉ làm tăng tải và tạo log lặp. Retry chỉ phù hợp với các lỗi tạm thời đã được phân loại riêng, chẳng hạn mất kết nối.
+Do not automatically retry deterministic data-mapping failures like `INVALID_ENUM`. If database data has not changed, retrying repeatedly only wastes load and produces duplicate logs. Retries belong exclusively to separately classified transient errors, such as lost connections.
 
-## 6. Thiết kế quan sát và chẩn đoán ở môi trường thật
+## 6. Designing observability and diagnostics for production
 
-### Thông tin theo dõi đáng tin cậy
+### Reliable tracking information
 
-Một sự kiện ánh xạ nên có tối thiểu:
+A mapping event should carry at minimum:
 
 ~~~text
 event        = jdbc_row_mapping_failed
@@ -454,91 +454,91 @@ query_id     = invoice.findFromId.v1
 row_index    = 3
 field        = STATUS
 reason       = INVALID_ENUM
-trace_id     = <UUID do server tạo>
+trace_id     = <server-generated UUID>
 ~~~
 
-Nếu hệ thống dùng structured logging, mỗi thuộc tính có thể là một trường riêng thay vì ghép thành một chuỗi. Giá trị của `query_id`, `field` và `reason` nên đến từ tập định nghĩa hữu hạn. Với hệ thống nhiều phiên bản, thêm `mapper_version` hoặc tên release **cố định** có thể giúp phát hiện khác biệt giữa deployment; không cần ghi toàn bộ SQL hay payload.
+If the system uses structured logging, each property can be a separate field rather than concatenated into a string. Values of `query_id`, `field`, and `reason` should come from a finite defined set. In multi-version deployments, adding a **fixed** `mapper_version` or release name can help spot version differences; there is no need to log full SQL or payloads.
 
-Dữ liệu phục vụ điều tra có thể chia thành:
+Diagnostic data can be partitioned across channels:
 
-| Kênh | Thông tin nên giữ | Thông tin nên loại bỏ |
+| Channel | Data to keep | Data to exclude |
 | --- | --- | --- |
-| Log ứng dụng | Mã lỗi, query ID, field enum, reason, row index, trace ID, SQLState chuẩn hóa | Giá trị cột, tham số, `toString()` của record, SQL, raw exception message |
-| Metric | Tổng số lỗi theo query ID/field/reason | Trace ID, ID hóa đơn, email, giá trị từng bản ghi dưới dạng nhãn |
-| Distributed tracing | Trace ID, loại thao tác JDBC logic, mã lỗi an toàn | SQL đã chèn tham số, bản ghi/result, payload cá nhân |
-| API/UI | Mã lỗi chung, thông báo phù hợp, trace ID | Tên bảng/cột, SQLState, chi tiết mapper và stack trace |
-| Công cụ điều tra có phân quyền | Truy vấn dữ liệu gốc khi có mục đích hợp lệ và dấu vết truy cập | Không đẩy toàn bộ kết quả điều tra ngược vào log chung |
+| Application logs | Error code, query ID, field enum, reason, row index, trace ID, normalized SQLState | Column values, parameters, record `toString()`, SQL, raw exception messages |
+| Metrics | Error counts by query ID/field/reason | Trace ID, invoice ID, email, per-record values as labels |
+| Distributed tracing | Trace ID, logical JDBC operation type, safe error code | Parameterized SQL, records/results, personal payloads |
+| API/UI | Generic error code, suitable message, trace ID | Table/column names, SQLState, mapper details, and stack traces |
+| Authorized diagnostic tools | Query source data for legitimate purposes with audit trail | Never push raw investigation results back into general logs |
 
-**Không dùng `traceId` làm metric label.** Mỗi request có thể tạo một trace ID khác nhau, khiến số lượng nhãn metric tăng không giới hạn. Trường hợp nhiều dòng cùng thất bại, cân nhắc giới hạn/tổng hợp log theo query ID + reason để tránh quá nhiều thông báo; giữ số lượng lỗi và tín hiệu cảnh báo.
+**Do not use `traceId` as a metric label.** Every request can generate a different trace ID, causing unbounded metric label cardinality. When many rows fail together, consider throttling or aggregating logs by query ID + reason to avoid log storms while preserving error counts and alert signals.
 
-### Quyền truy cập và thời gian lưu
+### Access control and retention
 
-Việc không đưa PII vào log làm giảm đáng kể rủi ro, nhưng log chẩn đoán vẫn cần phân quyền, giới hạn thời gian lưu và kiểm soát việc chuyển tiếp sang hệ thống ngoài. Tên truy vấn hoặc mã lỗi cũng có thể tiết lộ cấu trúc hệ thống nếu gửi ra công khai. Khi cần chẩn đoán sâu hơn, nên dùng truy cập DB đã phân quyền, có giám sát/audit, thay vì thêm log dữ liệu nguồn vào mọi request.
+Excluding PII from logs substantially lowers risk, yet diagnostic logs still require access control, retention limits, and controls over forwarding to external systems. Query names or error codes can also reveal internal system structure if exposed publicly. When deeper investigation is needed, use authorized, audited DB access instead of adding source-data logging to every request.
 
-### Những bẫy dễ bỏ sót
+### Easy-to-miss traps
 
-- `logger.warning("row=" + row)`: với Java `record`, `toString()` thường in giá trị của mọi component, kể cả trường nhạy cảm.
-- `logger.log(Level.SEVERE, "Failed", ex)`: stack trace có thể kèm `SQLException.getMessage()`, `getNextException()` hoặc các ngoại lệ lồng chứa SQL/giá trị.
-- `throw new MappingException("Invalid status: " + text, ex)`: cả message lẫn cause có thể chứa giá trị lỗi.
-- `logger.debug("SQL=" + preparedStatement)`: driver có thể đưa tham số đã gán vào `toString()`.
-- `log("field=" + rs.getMetaData().getColumnLabel(i))`: nhãn động chưa kiểm soát có thể tiết lộ tên trường hoặc nội dung bất ngờ; ưu tiên enum field.
-- `hash(email)` để ghi log “ẩn danh”: hash trực tiếp một giá trị có miền đoán được có thể bị dò ngược; chỉ dùng mã định danh giả danh theo chính sách được duyệt khi thực sự cần, không xem hash đơn giản là đã loại bỏ dữ liệu nhạy cảm.
+- `logger.warning("row=" + row)`: for a Java `record`, `toString()` typically prints every component value, including sensitive fields.
+- `logger.log(Level.SEVERE, "Failed", ex)`: stack traces can include `SQLException.getMessage()`, `getNextException()`, or nested exceptions containing SQL/values.
+- `throw new MappingException("Invalid status: " + text, ex)`: both the message and the cause can contain offending values.
+- `logger.debug("SQL=" + preparedStatement)`: drivers may include bound parameters in `toString()`.
+- `log("field=" + rs.getMetaData().getColumnLabel(i))`: uncontrolled dynamic labels can leak field names or unexpected content; prefer a field enum.
+- `hash(email)` for "anonymized" logging: hashing values from a predictable domain directly can be reversed by brute force; use approved pseudonymous identifiers only when truly needed, and never assume simple hashing removes sensitivity.
 
-## 7. Kiểm thử không rò rỉ dữ liệu
+## 7. Testing against data leakage
 
-Viết kiểm thử để xác minh **nội dung an toàn được giữ lại** và **dữ liệu nhạy cảm không xuất hiện**. Có thể dùng dữ liệu giả có chủ đích, ví dụ một giá trị email mẫu đặc biệt, rồi kiểm tra cả message lỗi, cause, log được thu thập và phản hồi API.
+Write tests to verify that **safe metadata is retained** and **sensitive data never appears**. Use deliberate sentinel data—such as a distinctive sample email—and inspect error messages, causes, captured logs, and API responses.
 
-| Kịch bản | Lỗi dự kiến | Kiểm tra bảo mật |
+| Scenario | Expected error | Security check |
 | --- | --- | --- |
-| `invoice_id` là `NULL` trong nguồn/mock | `REQUIRED_NULL`, field `ID` | Không log giá trị các cột khác |
-| `amount` là `NULL` | `REQUIRED_NULL`, field `AMOUNT` | Không log toàn bộ dòng hoặc đối tượng |
-| `status` = `private.person@example.test` | `INVALID_ENUM`, field `STATUS` | Chuỗi email giả **không** xuất hiện trong log, exception hoặc API |
-| `status` = `PAID` | Ánh xạ thành công | Log không tự in DTO khi thành công |
-| Cột `amount` bị thiếu hoặc getter ném `SQLException` | `JDBC_READ_FAILED`, field `AMOUNT` | Không đưa message/cause chưa kiểm soát vào log |
-| `amount` có ba chữ số thập phân có nghĩa | `INVALID_SCALE` | Không ghi số tiền cụ thể |
-| `amount` âm hoặc vượt giới hạn | `OUT_OF_RANGE` | Không ghi số tiền cụ thể |
-| `getLong` trả `0` và `wasNull()` là `true` | `REQUIRED_NULL` | Không nhầm `NULL` thành ID bằng 0 |
-| Một lỗi mapping lặp lại trong batch lớn | Báo lỗi/bỏ dòng theo chính sách đã chọn | Không phát tán hàng nghìn dòng dữ liệu hoặc làm tăng metric cardinality |
+| `invoice_id` is `NULL` in source/mock | `REQUIRED_NULL`, field `ID` | Do not log values of other columns |
+| `amount` is `NULL` | `REQUIRED_NULL`, field `AMOUNT` | Do not log entire row or object |
+| `status` = `private.person@example.test` | `INVALID_ENUM`, field `STATUS` | Sentinel email string does **not** appear in logs, exceptions, or API |
+| `status` = `PAID` | Maps successfully | Logs do not print DTO on success |
+| `amount` column missing or getter throws `SQLException` | `JDBC_READ_FAILED`, field `AMOUNT` | Do not log unsanitized driver message/cause |
+| `amount` has three significant decimal digits | `INVALID_SCALE` | Do not log specific monetary figure |
+| `amount` negative or out of bounds | `OUT_OF_RANGE` | Do not log specific monetary figure |
+| `getLong` returns `0` and `wasNull()` is `true` | `REQUIRED_NULL` | Do not confuse `NULL` with ID 0 |
+| Repeated mapping error in large batch | Fail/skip per chosen policy | Do not flood thousands of data rows or explode metric cardinality |
 
-Ví dụ kiểm tra nguyên tắc với một log đã thu thập trong test:
+Example assertion checking a log captured in a test:
 
 ~~~java
 String sensitive = "private.person@example.test";
 
-// safeLog là nội dung sự kiện đã được ghi bởi test logger.
+// safeLog is the event content recorded by the test logger.
 if (safeLog.contains(sensitive)) {
-    throw new AssertionError("Log đã làm lộ dữ liệu nguồn");
+    throw new AssertionError("Log leaked source data");
 }
 if (!safeLog.contains("reason=INVALID_ENUM")
         || !safeLog.contains("field=STATUS")) {
-    throw new AssertionError("Log thiếu ngữ cảnh chẩn đoán");
+    throw new AssertionError("Log missing diagnostic context");
 }
 ~~~
 
-Đây chỉ là minh họa assertion. Kiểm thử thực tế nên thu thập log qua handler/test appender, bao gồm kiểm tra ngoại lệ đã được serialize hoặc log bởi global handler. Đồng thời xác minh thông điệp trả về từ HTTP không chứa SQL, tên bảng/cột nội bộ hay giá trị lỗi. **Không chạy kiểm thử với dữ liệu cá nhân thật** khi không cần thiết.
+This only illustrates the assertion. Real tests should capture logs through a test handler/appender, including checking exceptions serialized or logged by global handlers. Also verify HTTP error responses contain no SQL, internal table/column names, or bad values. **Never run tests with real personal data** when unnecessary.
 
-### Checklist cho code review
+### Code review checklist
 
-1. Mapper có nêu rõ cột nào là bắt buộc, cách xử lý `NULL` và giới hạn giá trị không?
-2. Có dùng `rs.wasNull()` ngay sau getter trả primitive khi cần không?
-3. Mọi `field`/`reason`/`queryId` đưa vào log có được khai báo trước và giới hạn giá trị không?
-4. Có đoạn nào log `ResultSet`, tham số SQL, domain object, `record.toString()` hoặc ngoại lệ driver chưa kiểm soát không?
-5. Có vô tình nối giá trị sai vào `IllegalArgumentException`, `NumberFormatException`, `DateTimeParseException` hoặc message lỗi chuyển đổi khác không?
-6. `traceId` có được phát sinh hoặc kiểm tra bởi hệ thống và dùng xuyên suốt các tầng không?
-7. Lỗi mapper có được phân biệt với lỗi kết nối, lỗi SQL, lỗi transaction và lỗi nghiệp vụ do request không?
-8. API có trả thông tin vừa đủ để hỗ trợ tra cứu mà không phơi lộ nội bộ không?
-9. Có kiểm thử trường hợp dữ liệu giả nhạy cảm xuất hiện trong đầu vào lỗi không?
-10. Có bảo đảm chính sách fail-fast/skip-row và metric/log không tạo thêm rủi ro khi số lượng lỗi tăng mạnh không?
+1. Does the mapper clearly document required columns, `NULL` handling, and value bounds?
+2. Is `rs.wasNull()` called immediately after primitive getters where needed?
+3. Are all `field`/`reason`/`queryId` values written to logs pre-declared and bounded?
+4. Does any code log `ResultSet`, SQL parameters, domain objects, `record.toString()`, or unsanitized driver exceptions?
+5. Could bad values accidentally be concatenated into `IllegalArgumentException`, `NumberFormatException`, `DateTimeParseException`, or other conversion messages?
+6. Is `traceId` generated or validated by the system and propagated across layers?
+7. Are mapper errors distinguished from connection, SQL, transaction, and caller-driven business errors?
+8. Does the API return just enough info to support lookup without exposing internals?
+9. Are there tests with sensitive sentinel data in failing inputs?
+10. Are fail-fast/skip-row policies and metrics/logs safe when error volume spikes?
 
-## 8. Bài tập thực hành
+## 8. Practice exercises
 
-**Bài 1 — Phân loại lỗi.** Bảng `products` có cột `price DECIMAL(19,2) NOT NULL` và `availability VARCHAR(12) NOT NULL`. Khi ánh xạ một hàng sang DTO, `availability` là chuỗi `"IN_STOCK_NEW"` nhưng ứng dụng chỉ có enum `IN_STOCK` và `OUT_OF_STOCK`. Hãy đề xuất `reason`, `field` và nội dung log an toàn. Giải thích vì sao không nên đưa chuỗi gốc vào message.
+**Exercise 1 — Error classification.** A `products` table has `price DECIMAL(19,2) NOT NULL` and `availability VARCHAR(12) NOT NULL`. When mapping a row to a DTO, `availability` has `"IN_STOCK_NEW"`, while the application only defines enum values `IN_STOCK` and `OUT_OF_STOCK`. Propose `reason`, `field`, and safe log content. Explain why the raw string should not be placed in the message.
 
-**Bài 2 — Kiểm tra `NULL`.** Một mapper dùng `rs.getInt("quantity")` rồi tạo DTO luôn. Hãy bổ sung kiểm tra để phân biệt số lượng `0` hợp lệ với `NULL` không hợp lệ và tạo lỗi chứa mã/trường/vị trí dòng.
+**Exercise 2 — `NULL` check.** A mapper calls `rs.getInt("quantity")` and immediately constructs a DTO. Add a check distinguishing valid quantity `0` from invalid `NULL`, and produce an error containing code/field/row position.
 
-**Bài 3 — Ranh giới lỗi.** Phân biệt `SQLException` xảy ra trong `executeQuery` với `SQLException` xảy ra trong `rs.getBigDecimal("amount")`. Trường hợp nào được gắn `field=AMOUNT`? Trường hợp nào không biết vị trí cột?
+**Exercise 3 — Error boundaries.** Distinguish a `SQLException` thrown inside `executeQuery` from a `SQLException` thrown inside `rs.getBigDecimal("amount")`. Which one can attach `field=AMOUNT`? Which one does not know a column position?
 
-**Bài 4 — Đánh giá bảo mật.** Hãy rà soát đoạn code:
+**Exercise 4 — Security review.** Review this snippet:
 
 ~~~java
 try {
@@ -549,8 +549,8 @@ try {
 }
 ~~~
 
-Chỉ ra ít nhất ba nguy cơ và thay bằng thông báo dùng `queryId`, `rowIndex`, `field`, `reason`, `traceId` đã kiểm soát. Chú ý rằng ví dụ này cũng bắt quá rộng `Exception` và không phân biệt lỗi JDBC với lỗi enum.
+Identify at least three risks and replace it with a message using controlled `queryId`, `rowIndex`, `field`, `reason`, and `traceId`. Note that this snippet also catches `Exception` too broadly and fails to distinguish JDBC errors from enum errors.
 
-**Gợi ý đáp án:** (1) `INVALID_ENUM`/`AVAILABILITY`, log chỉ chứa metadata an toàn; (2) gọi `wasNull()` ngay sau `getInt`; (3) lỗi `executeQuery` thuộc tầng thực thi truy vấn, còn lỗi `getBigDecimal` đã biết field đang đọc; (4) tránh `ResultSet.toString()`, ngoại lệ có message chứa giá trị, bắt lỗi quá rộng và chuyển exception chưa kiểm soát ra tầng trên.
+**Answer hints:** (1) `INVALID_ENUM`/`AVAILABILITY`, log contains only safe metadata; (2) call `wasNull()` right after `getInt`; (3) an `executeQuery` error belongs to query execution, whereas a `getBigDecimal` error knows the field being read; (4) avoid `ResultSet.toString()`, exceptions whose messages embed values, overly broad catches, and propagating unsanitized exceptions upward.
 
-Một thiết kế lỗi ánh xạ JDBC tốt phải giúp người vận hành xác định được **truy vấn nào, dòng thứ mấy trong kết quả, trường nào và quy tắc nào thất bại**, đồng thời giữ **giá trị nguồn, SQL và thông điệp driver chưa được kiểm soát** ngoài các kênh log, telemetry và phản hồi công khai.
+A well-designed JDBC mapping error lets operators identify **which query, which row in the result, which field, and which rule failed**, while keeping **source values, SQL, and unsanitized driver messages** out of logs, telemetry, and public responses.

@@ -1,10 +1,10 @@
-# Chi phí tuần tự hóa, sao chép bộ nhớ và kích thước bản ghi
+# Serialization Costs, Memory Copying, and Record Size
 
-## 1. Vì sao truy vấn database nhanh nhưng API Java vẫn chậm?
+## 1. Why Can a Java API Still Be Slow When Database Queries Are Fast?
 
-Một ứng dụng Java đọc 500 hồ sơ sản phẩm từ MongoDB để trả JSON qua REST. Trong dashboard, thời gian thực thi truy vấn server chỉ khoảng 18 ms. Tuy nhiên thời gian toàn API có thể cao hơn đáng kể, đặc biệt khi kết quả có trường mô tả dài, mảng thuộc tính, ảnh nhúng hoặc nhiều document lồng nhau.
+A Java application reads 500 product records from MongoDB to return JSON over REST. On the dashboard, server-side query execution takes only around 18 ms. Yet overall API response time can be considerably higher, especially when results contain long descriptions, attribute arrays, embedded images, or deeply nested documents.
 
-Đường đi có thể là:
+The execution path may look like this:
 
 ~~~text
 MongoDB BSON bytes
@@ -17,28 +17,28 @@ MongoDB BSON bytes
    -> socket/TLS/network
 ~~~
 
-Ở mỗi giai đoạn có thể có **sao chép bytes**, **tạo object mới**, **chuyển kiểu dữ liệu**, **nén/giải nén** hoặc **chờ bộ nhớ/băng thông**. Giảm thời gian database query từ 18 xuống 12 ms có thể không làm API nhanh đáng kể nếu 150 ms còn lại nằm ở decode, mapping, GC, serialization hoặc truyền payload.
+At each stage there can be **byte copying**, **new object allocations**, **type conversions**, **compression/decompression**, or **waiting on memory/bandwidth**. Cutting the database query from 18 ms to 12 ms may barely speed up the API if the remaining 150 ms is spent in decoding, mapping, GC, serialization, or payload transfer.
 
-Bài học thuộc chương **Hiệu năng** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Phạm vi module là thiết kế ứng dụng Java truy cập các mô hình NoSQL document, key–value, wide-column và graph, từ MongoDB, Redis, Cassandra đến Neo4j, đồng thời cân nhắc index, nhất quán, giao dịch, mở rộng và xử lý lỗi. Mục tiêu bài này là nhận diện, **đo và tối ưu một cách có bằng chứng** ba yếu tố: **chi phí tuần tự hóa**, **sao chép bộ nhớ**, **kích thước bản ghi**. Không giả định một driver hoặc format luôn nhanh nhất trong mọi workload.
+This lesson belongs to the **Performance** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module covers designing Java applications accessing document, key–value, wide-column, and graph NoSQL models—across MongoDB, Redis, Cassandra, and Neo4j—while weighing indexes, consistency, transactions, scaling, and error handling. The goal here is to identify, **measure, and optimize with evidence** three factors: **serialization cost**, **memory copying**, and **record size**. Never assume a single driver or format is always fastest across every workload.
 
-### 1.1. Bạn sẽ làm được gì sau bài này?
+### 1.1. What You Will Be Able to Do After This Lesson
 
-- Phân biệt **kích thước dữ liệu logic**, **kích thước serialized trên wire**, **heap footprint** và **dung lượng storage/index**.
-- Lập sơ đồ đường đi bytes/object từ client tới kho NoSQL và trở lại HTTP API.
-- Hiểu ảnh hưởng của BSON, JSON/UTF-8, Redis value codecs, Cassandra CQL codecs và Neo4j graph result mapping.
-- Nhận diện allocation, copying, boxing, object graphs, heap/direct memory, GC và chi phí mapping lặp.
-- Dùng projection, paging/streaming, batching, giới hạn payload, schema/read-model phù hợp để giảm áp lực.
-- Đo latency p50/p95/p99, allocation rate, bytes/request, GC, CPU và network với workload thực.
-- Thiết kế benchmark công bằng cho read/write, cold/warm, mixed workload và dữ liệu không đồng đều.
-- Giữ tính đúng về schema, số tiền, thời gian, bảo mật và nhất quán khi tối ưu.
+- Distinguish **logical data size**, **wire serialized size**, **heap footprint**, and **storage/index footprint**.
+- Map the path of bytes and objects from the client to the NoSQL store and back to the HTTP API.
+- Understand the impact of BSON, JSON/UTF-8, Redis value codecs, Cassandra CQL codecs, and Neo4j graph result mapping.
+- Spot allocations, copying, boxing, object graphs, heap/direct memory, GC, and redundant mapping costs.
+- Use projections, paging/streaming, batching, payload limits, and fitting schemas/read models to relieve pressure.
+- Measure p50/p95/p99 latency, allocation rate, bytes/request, GC, CPU, and network under realistic workloads.
+- Design fair benchmarks for reads/writes, cold/warm caches, mixed workloads, and skewed data.
+- Preserve schema correctness, monetary precision, timestamps, security, and consistency while optimizing.
 
-**Nguyên tắc:** Tối ưu đúng là giảm công việc không cần thiết mà vẫn giữ business contract. Một payload nhỏ nhưng thiếu trường cần thiết, một buffer “zero-copy” đã bị giải phóng, hoặc một serializer làm mất precision **không phải cải thiện hiệu năng hợp lệ**.
+**Principle:** true optimization eliminates unnecessary work while preserving the business contract. A smaller payload missing required fields, a "zero-copy" buffer that has already been released, or a serializer that loses numeric precision **is not a valid performance improvement**.
 
-## 2. Ba loại chi phí khác nhau nhưng thường bị gộp chung
+## 2. Three Distinct Costs Often Lumped Together
 
-### 2.1. Tuần tự hóa (serialization/deserialization)
+### 2.1. Serialization / Deserialization
 
-Serialization biến object/giá trị từ biểu diễn trong bộ nhớ thành biểu diễn trao đổi/lưu trữ:
+Serialization converts objects/values between in-memory representations and wire/storage representations:
 
 ~~~text
 Java Order POJO
@@ -50,64 +50,64 @@ bytes
   -> Java Order POJO / Document / Map
 ~~~
 
-Chi phí có thể gồm duyệt object graph, kiểm tra kiểu, lookup codec, encode string UTF-8, cấp phát buffer, chuẩn hóa số/thời gian, xử lý null/missing và validate schema. Các driver có codec được tối ưu, nhưng vẫn phải trả chi phí biểu diễn dữ liệu. Một custom codec không tự nhanh hơn codec mặc định nếu chưa đo.
+Costs can include traversing object graphs, type checks, codec lookups, UTF-8 string encoding, buffer allocations, numeric/temporal normalization, null/missing handling, and schema validation. Drivers ship tuned codecs, yet data representation always carries cost. A custom codec is not automatically faster than the default without measurement.
 
-### 2.2. Sao chép bộ nhớ (memory copying)
+### 2.2. Memory Copying
 
-Một payload có thể được copy khi:
+A payload can be copied when:
 
-- Network stack chuyển bytes vào bộ đệm của client hoặc khi TLS decrypt.
-- Driver tập hợp frames/messages từ socket sang buffer đọc BSON/RESP/CQL/Bolt.
-- Decoder tạo `byte[]`/`String`/collection mới.
-- Application clone `Document`, map sang DTO rồi sang Map khác.
-- Serializer tạo `String` JSON lớn trước khi chuyển sang `byte[]` UTF-8.
-- Compression/TLS/output framework tạo hoặc tập hợp buffers trước khi gửi.
+- The network stack moves bytes into client buffers or during TLS decryption.
+- The driver assembles frames/messages from sockets into BSON/RESP/CQL/Bolt read buffers.
+- The decoder allocates new `byte[]`/`String`/collection instances.
+- Application code clones a `Document`, maps to a DTO, and then into another `Map`.
+- The serializer builds a large JSON `String` before converting to UTF-8 `byte[]`.
+- Compression/TLS/output frameworks allocate or coalesce buffers before sending.
 
-**Đếm các bản sao phải dựa trên profile của phiên bản driver/JDK/framework thực tế.** Không được mặc định mỗi đoạn trong sơ đồ luôn copy một lần; có đường đi sử dụng view, pooled buffer hoặc streaming. Ngược lại, “API dùng ByteBuffer” cũng không chứng minh đường đi zero-copy end-to-end.
+**Counting copies must be based on profiling the actual driver/JDK/framework versions.** Do not assume every arrow in a diagram always copies once; some paths use views, pooled buffers, or streaming. Conversely, "an API uses `ByteBuffer`" does not prove end-to-end zero-copy.
 
-### 2.3. Kích thước bản ghi (record/document/value size)
+### 2.3. Record / Document / Value Size
 
-Kích thước càng lớn có thể làm tăng:
+Larger sizes can increase:
 
-- Bytes qua mạng; độ trễ khi truyền và TLS/compression.
-- Chi phí encode/decode, object allocation, memory retention.
-- Số documents trên một batch hoặc trang đọc.
-- Write amplification khi update nguyên document hoặc index nhiều fields.
-- Khả năng tạo hot key, large partition, supernode, index bloat.
-- Tail latency, retry payload và blast radius của một request lỗi.
+- Bytes over the network; transfer latency and TLS/compression cost.
+- Encode/decode work, object allocations, and memory retention.
+- Document/row count limits per read batch or page.
+- Write amplification when updating whole documents or indexing many fields.
+- Risk of hot keys, large partitions, supernodes, and index bloat.
+- Tail latency, retry payload size, and the blast radius of failed requests.
 
-Không chỉ tối ưu “kích thước trung bình”. Những bản ghi p99 rất lớn có thể quyết định p99 response latency và gây lỗi heap khi nhiều requests đồng thời.
+Do not optimize only "average size." Large p99 records can dominate p99 response latency and trigger heap failures under concurrent load.
 
-## 3. Bốn phép đo kích thước tuyệt đối không được nhầm
+## 3. Four Size Measurements Never to Confuse
 
-| Phép đo | Nó mô tả | Ví dụ cách đo |
+| Measurement | What it describes | Example measurement method |
 |---|---|---|
-| **Logical content** | Dữ liệu nghiệp vụ cần biểu diễn | Các trường order, items, giá trị |
-| **Serialized bytes** | Kích thước bytes BSON/JSON/RESP/driver protocol | Encode thực bằng codec, đo `byte[].length` |
-| **Java heap retained** | Object graph giữ lại trên heap sau deserialize | Heap dump/JFR/Java object layout profiler |
-| **Storage/index footprint** | Bytes trên disk/replicas/indexes/compression | DB storage/index metrics theo sản phẩm |
+| **Logical content** | Business data that must be represented | Order fields, items, amounts |
+| **Serialized bytes** | BSON/JSON/RESP/driver protocol byte size | Encode via actual codec, measure `byte[].length` |
+| **Java heap retained** | Object graph retained on heap after deserialization | Heap dump / JFR / Java object layout profiler |
+| **Storage/index footprint** | Bytes on disk, replicas, indexes, compression | Product-specific DB storage/index metrics |
 
-Hai document có cùng 1 KB BSON **không nhất thiết dùng 1 KB heap**. Nếu decode thành Map, HashMap entries, Strings và nested Lists, heap retained size có thể lớn hơn nhiều. Ngược lại, một định dạng nén trên disk có thể nhỏ hơn wire payload đáng kể. Storage index của một field nhiều chiều cũng có thể làm tổng chi phí cao hơn source document.
+Two documents with the same 1 KB of BSON **do not necessarily consume 1 KB of heap**. Decoded into a `Map`, `HashMap` entries, `String`s, and nested `List`s, retained heap can be much larger. Conversely, a compressed on-disk format can be substantially smaller than the wire payload. Multi-field indexes can also make total storage exceed the source document.
 
-### 3.1. Ví dụ ước lượng chi phí theo tập kết quả
+### 3.1. Example Result-Set Cost Estimate
 
-Giả sử một request trả **400 documents**, mỗi document có BSON trung bình **12 KiB**:
+Suppose a request returns **400 documents**, each averaging **12 KiB** of BSON:
 
 ~~~text
 Raw BSON across response:
     400 × 12 KiB = 4,800 KiB ≈ 4.69 MiB
 
-Nếu mỗi document sau decode giữ khoảng 30 KiB heap:
+If each decoded document retains roughly 30 KiB on heap:
     400 × 30 KiB = 12,000 KiB ≈ 11.72 MiB
 
-Nếu mapping tạo DTO và JSON buffers bổ sung:
-    peak live/allocated bytes có thể tăng thêm
-    (phụ thuộc escape, reuse và lifetime).
+If mapping creates DTOs and additional JSON buffers:
+    peak live/allocated bytes can rise further
+    (depending on escaping, reuse, and lifetimes).
 ~~~
 
-**12 KiB và 30 KiB là số giả định để minh họa cách tính**, không phải tỷ lệ BSON→heap mặc định của MongoDB. Heap footprint thực cần đo bằng profiler với JDK, class layout, driver, collection sizes và chu kỳ sống object của ứng dụng.
+**12 KiB and 30 KiB are hypothetical numbers illustrating the math**, not a fixed MongoDB BSON-to-heap ratio. Actual heap footprint must be profiled for your JDK, class layout, driver, collection sizes, and object lifetimes.
 
-### 3.2. Units: KB khác KiB, ký tự khác byte
+### 3.2. Units: KB Differs from KiB, Characters Differ from Bytes
 
 ~~~text
 1 KB  = 1,000 bytes
@@ -115,29 +115,29 @@ Nếu mapping tạo DTO và JSON buffers bổ sung:
 1 MiB = 1,048,576 bytes
 ~~~
 
-Một ký tự ASCII trong UTF-8 thường dùng 1 byte; một chữ tiếng Việt có dấu **có thể dùng nhiều bytes**, và Java `String.length()` đếm UTF-16 code units, không phải số byte UTF-8 hay số grapheme người dùng nhìn thấy.
+An ASCII character in UTF-8 normally takes 1 byte; a Vietnamese character with diacritics **can take multiple bytes**, and Java's `String.length()` counts UTF-16 code units, not UTF-8 bytes or user-perceived graphemes.
 
-Đừng giới hạn payload bằng `text.length() <= 1024` rồi quảng cáo “tối đa 1 KiB JSON”. JSON escaping, quotes, names và nested objects còn làm serialized bytes thay đổi.
+Do not enforce payload caps via `text.length() <= 1024` and advertise "max 1 KiB JSON." JSON escaping, quotes, field names, and nested objects also alter serialized byte counts.
 
-### 3.3. Ba khoảng bộ nhớ khi truyền một payload
+### 3.3. Three Memory Regions During Payload Transfer
 
 ~~~mermaid
 flowchart LR
     SRC["Source bytes / wire"]
-    BUF["Driver buffer\nheap hoặc direct"]
+    BUF["Driver buffer\nheap or direct"]
     OBJ["Java objects\nheap"]
     DTO["DTO / app state\nheap"]
     OUT["Serialized API bytes\nbuffers"]
     SRC --> BUF --> OBJ --> DTO --> OUT
 ~~~
 
-Một số bước có thể nối trực tiếp hoặc dùng streaming, nhưng khả năng tận dụng lại không giống nhau ở mỗi driver. Câu hỏi thực tế là: **dữ liệu nào phải tồn tại đồng thời tại thời điểm peak?** Đây mới là cơ sở để ước tính nguy cơ `OutOfMemoryError` và GC pressure.
+Some steps can be chained directly or streamed, though reuse capabilities vary across drivers. The practical question is: **what data must coexist simultaneously at peak?** That is the real basis for estimating `OutOfMemoryError` risk and GC pressure.
 
-## 4. Bản ghi lớn và đường đọc làm phóng đại chi phí
+## 4. Large Records and Read Paths Amplify Costs
 
-### 4.1. Khi chỉ cần ba trường mà đọc cả document
+### 4.1. Fetching an Entire Document When Only Three Fields Are Needed
 
-Một order document gồm:
+An order document contains:
 
 ~~~json
 {
@@ -146,21 +146,21 @@ Một order document gồm:
   "status": "PAID",
   "createdAt": "2026-11-29T09:10:00Z",
   "customer": {
-    "name": "Khách hàng ví dụ",
-    "address": {"street": "Minh họa"}
+    "name": "Sample Customer",
+    "address": {"street": "Example"}
   },
   "items": [
-    {"sku": "A1", "qty": 1, "note": "Ghi chú"}
+    {"sku": "A1", "qty": 1, "note": "Note"}
   ],
   "audit": {
-    "history": ["nhiều sự kiện lịch sử"]
+    "history": ["many historical events"]
   }
 }
 ~~~
 
-Màn hình danh sách chỉ cần `_id`, `status` và `createdAt`. Nếu mỗi `audit.history` rất dài, việc đọc toàn document rồi xóa field `audit` ở Java **không tiết kiệm** network decode/memory cho những bytes đã đi qua.
+The list screen only needs `_id`, `status`, and `createdAt`. If `audit.history` is very long, reading the full document and removing `audit` in Java **does not save** network transfer, decoding, or memory for the bytes already fetched.
 
-Thường phải làm **projection phía server**:
+You should usually apply **server-side projection**:
 
 ~~~javascript
 db.orders.find(
@@ -169,62 +169,62 @@ db.orders.find(
 ).limit(50)
 ~~~
 
-Với MongoDB, projection có thể giảm bytes chuyển về và object allocations; một **covered query** còn phụ thuộc index phù hợp và query plan thực, không được suy rằng chỉ cần projection là sẽ không fetch documents.
+In MongoDB, projections can reduce wire bytes and object allocations; achieving a **covered query** still depends on having a matching index and execution plan—do not assume projection alone avoids fetching documents.
 
-### 4.2. N+1 queries cũng là phóng đại chi phí
+### 4.2. N+1 Queries Also Amplify Cost
 
 ~~~text
 GET 50 orders
-  -> 50 lần GET customer
-  -> 50 lần GET shipping status
-  -> 50 lần map DTO riêng
+  -> 50 GET customer calls
+  -> 50 GET shipping status calls
+  -> 50 separate DTO mappings
 ~~~
 
-Ngay cả khi mỗi record rất nhỏ, network round trips và repeated codec work có thể chiếm phần lớn latency. Batch lookups theo khóa với giới hạn, read model hợp lý hoặc cache có semantics đúng có thể giảm chi phí hơn một custom serializer.
+Even when each record is tiny, network round trips and repeated codec work can dominate latency. Bounded batch lookups by key, suitable read models, or caches with proper semantics often save more than a custom serializer.
 
-### 4.3. Read amplification và write amplification
+### 4.3. Read Amplification and Write Amplification
 
-**Read amplification:** để trả 2 KB thông tin hữu ích, backend phải đọc/deserialize 200 KB vì document chứa fields không liên quan hoặc query scan quá nhiều rows.
+**Read amplification:** to return 2 KB of useful data, the backend reads/deserializes 200 KB because documents hold unrelated fields or the query scans too many rows.
 
-**Write amplification:** thay một trường status vài bytes nhưng phải cập nhật data structure/index/replicas, encode whole-document payload ở client hoặc sinh nhiều read projections. Write path của từng kho khác nhau: không thể mặc định MongoDB luôn rewrite nguyên document vật lý cho mọi `$set`, hoặc Cassandra chỉ ghi vài bytes trên disk khi có compaction/replication.
+**Write amplification:** updating a few-byte status field triggers index/data-structure/replica updates, client-side whole-document encoding, or multiple read projections. Write paths differ by store: do not assume MongoDB always rewrites the entire physical document for every `$set`, or that Cassandra writes only a few bytes on disk once compaction and replication are included.
 
-Đo từ query plan và storage/driver metrics, không diễn dịch trực tiếp từ số dòng Java code.
+Measure from query plans and storage/driver metrics rather than guessing from lines of Java code.
 
-## 5. BSON, JSON và biên giới giữa wire protocol với API
+## 5. BSON, JSON, and the Boundary Between Wire Protocol and API
 
-### 5.1. BSON và JSON không tương đương về loại dữ liệu
+### 5.1. BSON and JSON Are Not Equivalent in Data Types
 
-| Kiểu | MongoDB BSON | JSON truyền thống | Nguy cơ khi chuyển |
+| Type | MongoDB BSON | Traditional JSON | Conversion risks |
 |---|---|---|---|
-| `ObjectId` | Kiểu 12-byte riêng | Chuỗi hoặc Extended JSON | Mất kiểu khi decode tùy ý |
-| `Date` | Datetime milliseconds | String ISO-8601 / numeric | Timezone/precision |
-| `Decimal128` | Decimal128 | Number hoặc string | JavaScript Number/Double mất precision |
-| `Int32/Int64` | Phân biệt số nguyên | JSON number | Client có thể làm tròn 64-bit |
-| Binary | BSON binary subtype | Base64 string/array | Tăng payload khi encode text |
-| Missing/null | Hai trạng thái khác nhau | Null hoặc field vắng | Logic filter/update thay đổi |
-| Arrays/documents | BSON length/type metadata | JSON syntax | Chi phí representation khác |
+| `ObjectId` | Dedicated 12-byte type | String or Extended JSON | Type loss on arbitrary decoding |
+| `Date` | Datetime in milliseconds | ISO-8601 string / numeric | Timezone/precision loss |
+| `Decimal128` | Decimal128 | Number or string | JavaScript Number/Double precision loss |
+| `Int32/Int64` | Distinct integer widths | JSON number | Clients may round 64-bit integers |
+| Binary | BSON binary subtype | Base64 string/array | Payload expansion on text encoding |
+| Missing/null | Two distinct states | Null or absent field | Altered filter/update semantics |
+| Arrays/documents | BSON length/type metadata | JSON syntax | Different representation overhead |
 
-MongoDB lưu các documents bằng BSON; HTTP response của Java thường là JSON UTF-8. Việc gọi `document.toJson()` rồi đưa vào một JSON serializer lần nữa dễ tạo **hai lần encode, escape và cấp phát chuỗi**, thậm chí trả Extended JSON không đúng hợp đồng API.
+MongoDB stores documents as BSON; Java HTTP responses are typically UTF-8 JSON. Calling `document.toJson()` and passing that string into another JSON serializer easily causes **double encoding, escaping, and string allocation**, or leaks Extended JSON violating the API contract.
 
-### 5.2. Extended JSON không phải “BSON bytes trên mạng”
+### 5.2. Extended JSON Is Not "BSON Bytes on the Wire"
 
-MongoDB Extended JSON thể hiện một số BSON types bằng đối tượng marker như `$date`, `$oid` hoặc `$numberDecimal`. Đây là cách biểu diễn **text**, có thể dài hơn và khác schema API mong đợi. Không đo `document.toJson().length()` rồi kết luận đó là số bytes BSON do driver gửi.
+MongoDB Extended JSON represents certain BSON types with marker objects such as `$date`, `$oid`, or `$numberDecimal`. That is a **text** representation, often longer and structured differently from the expected API schema. Never measure `document.toJson().length()` and treat it as the BSON byte count sent by the driver.
 
-Khi đo:
+When measuring:
 
-1. Bên Java: đo kích thước **BSON encoded bằng đúng codec** khi cần dữ liệu BSON.
-2. Bên HTTP: đo **JSON bytes thực** sau serializer, trước/sau compression tùy mục tiêu.
-3. Bên DB/server: đo dữ liệu truy vấn và storage/index riêng, không dùng một số thay thế tất cả.
+1. On the Java side: measure **BSON encoded with the actual codec** when BSON size is needed.
+2. On the HTTP side: measure **actual JSON bytes** out of the serializer, before/after compression as appropriate.
+3. On the DB/server side: measure query and storage/index data separately rather than using one number for all layers.
 
-### 5.3. Bản ghi chứa rất nhiều field names
+### 5.3. Records with Very Many Field Names
 
-BSON lưu tên field trong mỗi document; với mảng lớn các embedded documents lặp lại nhiều field names, wire size có thể tăng. JSON cũng lặp field names. Một schema với hàng nghìn cặp key/value động có thể tốn đáng kể cho tên keys và object allocations.
+BSON stores field names inside every document; with large arrays of embedded documents repeating many field names, wire size can grow. JSON also repeats field names. A schema with thousands of dynamic key/value pairs can spend significant space and allocations on key names.
 
-Tối ưu không có nghĩa đổi field names thành `a`, `b` khắp hệ thống bằng mọi giá: khả năng đọc, schema compatibility, debugging và migration cũng có chi phí. Nếu cần schema compact cho stream lớn, so codecs/binary formats theo workload và khả năng versioning; không tối ưu vi mô trước khi đo.
+Optimization does not mean blindly renaming every field to `a`, `b` across the system: readability, schema compatibility, debugging, and migrations also carry cost. When a compact schema is genuinely needed for high-volume streams, evaluate codecs/binary formats against the workload and versioning requirements instead of micro-optimizing prematurely.
 
-## 6. Java: đo số byte UTF-8 thay vì đo độ dài String
+## 6. Java: Measure UTF-8 Bytes Instead of String Length
 
-### 6.1. Ví dụ đơn giản và có tính xác định
+### 6.1. Simple Deterministic Example
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -244,29 +244,29 @@ public final class Utf8LengthExample {
 }
 ~~~
 
-`getBytes` **cấp phát một `byte[]` mới**, vì vậy không nên gọi nó chỉ để kiểm tra size của mỗi field trên đường request nóng nếu đã có buffer serialized sẵn. Đo thực tế ở **ranh giới serializer/output** sẽ có giá trị hơn việc mỗi request encode payload lần hai để lấy metric.
+`getBytes` **allocates a new `byte[]`**, so avoid calling it just to check field sizes on hot request paths if an already-serialized buffer exists. Measuring at the **serializer/output boundary** is more accurate than encoding payloads a second time per request just for metrics.
 
-### 6.2. Kích thước JSON phụ thuộc escaping
+### 6.2. JSON Size Depends on Escaping
 
 ~~~java
-String raw = "Dòng 1\nDòng 2";
+String raw = "Line 1\nLine 2";
 
-// Không phải JSON hợp lệ nếu chỉ ghép quotes quanh raw.
-// Serializer phải escape newline thành \\n, dấu quotes, ...
+// Not valid JSON if you merely wrap quotes around raw.
+// The serializer must escape newlines as \\n, quotes, etc.
 ~~~
 
-Chuỗi có dấu xuống dòng/quotes/backslash có thể tạo JSON dài hơn raw UTF-8. Với dữ liệu khách hàng, serializer còn có chính sách null, field naming, date format, escaping và các module kiểu dữ liệu. Đừng ước tính HTTP payload bằng cách cộng `String.length()` của các trường.
+Strings containing newlines, quotes, or backslashes can produce JSON larger than raw UTF-8. For customer data, the serializer also applies null policies, field naming, date formatting, escaping, and type modules. Never estimate HTTP payload size by summing `String.length()` across fields.
 
-### 6.3. Đo JSON bytes bằng Jackson có kiểm soát
+### 6.3. Controlled JSON Byte Measurement with Jackson
 
-Ví dụ Jackson 2.x với Java 17:
+Jackson 2.x example with Java 17:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 
 public final class JsonPayloadSizer {
-    // ObjectMapper được cấu hình xong trước khi chia sẻ.
+    // ObjectMapper is configured before sharing.
     private final ObjectMapper mapper = JsonMapper.builder().build();
 
     public int measureBytes(Object response) throws Exception {
@@ -276,13 +276,13 @@ public final class JsonPayloadSizer {
 }
 ~~~
 
-`writeValueAsBytes` tạo buffer bytes mới. Ví dụ phù hợp cho **benchmark hoặc sampling**, không nên encode toàn response hai lần ở production chỉ để đo byte count. Trong web framework, có thể đo output stream/buffer bytes sau serializer ở mức instrumentation, phân biệt **uncompressed application bytes** và **compressed wire bytes**.
+`writeValueAsBytes` allocates a new byte buffer. This is suitable for **benchmarks or sampling**, not for double-encoding every production response just to log byte counts. In web frameworks, measure output stream/buffer bytes after serialization via instrumentation, distinguishing **uncompressed application bytes** from **compressed wire bytes**.
 
-Nếu DTO có Java `Instant` hoặc `Optional`, cấu hình Jackson modules/serializer tương ứng theo project. Không giả định một `ObjectMapper` mặc định hỗ trợ mọi Java Time type theo mong muốn.
+If DTOs use Java `Instant` or `Optional`, configure the appropriate Jackson modules/serializers for your project. Never assume a default `ObjectMapper` handles all Java Time types as desired.
 
-## 7. Java: đo BSON bằng driver codec thay vì `toJson()`
+## 7. Java: Measure BSON with Driver Codecs Instead of `toJson()`
 
-### 7.1. Encode BSON với MongoDB Java Driver
+### 7.1. Encoding BSON with the MongoDB Java Driver
 
 ~~~java
 import org.bson.Document;
@@ -306,34 +306,34 @@ public final class BsonPayloadSizer {
 }
 ~~~
 
-Đoạn này **mã hóa BSON để ước lượng kích thước document**. Trong production, collection có thể sử dụng `CodecRegistry` với custom codecs/POJO, nên phải đo **đúng codec được cấu hình** nếu muốn kết quả phản ánh wire record. Kích thước message thực còn có command envelope, protocol headers, batching, compression và TLS overhead.
+This **encodes BSON to estimate document size**. In production, a collection may use a `CodecRegistry` with custom codecs or POJOs, so measure with the **exact configured codec** if results must reflect wire records. Actual wire messages also include command envelopes, protocol headers, batching, compression, and TLS overhead.
 
-Không dùng cách đo này trên mọi response để logging: việc encode lần hai chỉ để đo có thể **gây đúng vấn đề allocation/CPU đang muốn tối ưu**. Hãy sampling trong benchmark hoặc đo tại lớp transport nếu công cụ/driver hỗ trợ.
+Do not run this on every response for logging: double-encoding just to measure can **trigger the exact allocation/CPU issue you are trying to fix**. Use sampling in benchmarks or measure at the transport layer if tooling/drivers support it.
 
-### 7.2. MongoDB giới hạn BSON document
+### 7.2. MongoDB BSON Document Limits
 
-Giới hạn kích thước document BSON của MongoDB thường là **16 MiB**. Đó là giới hạn của một document, **không phải ngưỡng được khuyến khích để tạo documents gần 16 MiB**. Một document vài MiB có thể đủ gây latency/GC/throughput xấu khi nhiều requests cùng đọc.
+MongoDB's BSON document size limit is normally **16 MiB**. That is a per-document limit, **not a recommended target for building multi-megabyte documents near 16 MiB**. A few-megabyte document can easily degrade latency, GC, and throughput under concurrency.
 
-Đừng nhầm:
+Do not confuse:
 
-- `maxBsonObjectSize`: giới hạn document.
-- `maxMessageSizeBytes` và giới hạn batch/commands: giới hạn truyền.
-- Collection index bounds, grid/file storage: quy tắc khác.
+- `maxBsonObjectSize`: single-document limit.
+- `maxMessageSizeBytes` and batch/command limits: wire transmission limits.
+- Collection index key bounds, GridFS/file storage: separate rules.
 
-Driver thường tự split large batches theo giới hạn server; nhưng một **document quá lớn không thể được sửa bằng việc giảm batch size**. Cần thay data model hoặc lưu blob ngoài document.
+Drivers typically split large batches automatically per server limits; however, **an oversized individual document cannot be fixed by lowering batch size**. You must change the data model or store blobs outside the document.
 
-### 7.3. Hai rủi ro khi serialize document nhiều lần
+### 7.3. Two Risks of Multi-Pass Document Serialization
 
 ~~~text
 Mongo BSON -> Document -> Jackson converts to JSON
 Mongo BSON -> Document -> toJson String -> Jackson String JSON
 ~~~
 
-Đường thứ hai có thể biến một JSON string thành JSON string literal được escape lần nữa, tạo data contract sai. Nó cũng tạo String trung gian có thể giữ một bản sao payload lớn trong heap. Nên dùng DTO và **một serializer đúng** cho API, hoặc viết streaming serializer khi có nhu cầu/benchmark rõ.
+The second path can turn a JSON string into a doubly-escaped JSON string literal, breaking the data contract. It also allocates an intermediate `String` holding another large copy on the heap. Use DTOs with **one proper API serializer**, or write a streaming serializer when justified by clear benchmarks.
 
-## 8. MongoDB: server-side projection và mapping có kiểu
+## 8. MongoDB: Server-Side Projection and Typed Mapping
 
-### 8.1. Đưa projection vào `find`
+### 8.1. Putting Projection Inside `find`
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -374,29 +374,29 @@ public final class MongoOrderSummaryReader {
 }
 ~~~
 
-Đây là read page đầu tiên. Production cần cursor/keyset pagination ổn định, tenant authorization từ authenticated context, timeouts và index phù hợp. `_id` mặc định có trong MongoDB projection nếu không loại rõ; ở đây chủ động include.
+This reads only the first page. Production requires stable cursor/keyset pagination, tenant authorization from an authenticated context, timeouts, and supporting indexes. `_id` is included by default in MongoDB projections unless explicitly excluded; here it is explicitly included.
 
-So với việc tải full document rồi `document.remove("audit")`, server projection có thể giảm **bytes trên mạng + decode allocations + heap lifetime**.
+Compared to fetching the full document and calling `document.remove("audit")`, server projection reduces **wire bytes + decode allocations + heap lifetime**.
 
-### 8.2. Typed POJO/record có phải luôn nhanh hơn Document?
+### 8.2. Are Typed POJOs/Records Always Faster Than `Document`?
 
-Không có quy tắc “POJO luôn nhanh hơn Map” cho mọi driver:
+There is no universal rule that "POJOs always beat `Map`s" across every driver:
 
-- `Document` thường biểu diễn field map động, lồng nhiều `List`/`Document`.
-- Typed DTO/record giúp chỉ mang dữ liệu cần thiết, tránh mapping lặp và lỗi ép kiểu.
-- POJO codec có metadata/reflection/cache/constructor costs; record/immutable mapping có các yêu cầu riêng.
-- Nếu API chỉ cần binary pass-through, decode thành nhiều Java objects có thể không cần thiết.
-- Nếu nghiệp vụ cần validate/transform fields, việc bỏ decode có thể không đúng.
+- `Document` typically uses dynamic field maps with nested `List`/`Document` instances.
+- Typed DTOs/records carry only needed fields, avoiding repeated mapping and casting errors.
+- POJO codecs carry metadata, reflection, caching, and constructor costs; record/immutable mapping has its own requirements.
+- If an API merely passes binary payloads through, decoding into many Java objects may be unnecessary.
+- If business logic validates/transforms fields, skipping decoding may be incorrect.
 
-Hãy profile **toàn đường xử lý**, không chỉ encode benchmark của một object. Một POJO giảm heap retained size nhưng tạo thêm DTO bản sao có thể làm peak allocation tăng khi application vừa giữ Document vừa giữ DTO.
+Profile the **entire processing pipeline**, not just single-object encode benchmarks. A POJO that shrinks retained heap yet still involves copying into a separate DTO can raise peak allocation if the app temporarily holds both `Document` and DTO.
 
-### 8.3. Tắt field không cần không có nghĩa có covered query
+### 8.3. Dropping Unused Fields Does Not Guarantee a Covered Query
 
-Giả sử query filter trên `tenantId` và sort `createdAt`, projection `status`. MongoDB có thể phải fetch document nếu index không chứa đủ trường, dù response nhỏ. Cần `explain("executionStats")` để xem index scan/docs examined, sort và fetch. Projection tối ưu **payload**, index tối ưu **lookup**, hai quyết định liên quan nhưng khác.
+Suppose a query filters on `tenantId`, sorts by `createdAt`, and projects `status`. MongoDB may still fetch full documents if the index lacks those fields, even though the response is small. Inspect `explain("executionStats")` for index scans, `docsExamined`, sorts, and fetches. Projection optimizes **payload**, while indexing optimizes **lookup**—two related but distinct decisions.
 
-### 8.4. Mảng embedded lớn và tách read model
+### 8.4. Large Embedded Arrays and Splitting Read Models
 
-Một Order chứa 100.000 audit events trong `history[]` sẽ bị lặp lại chi phí khi phần lớn request chỉ cần status/total. Thay vì nhúng lịch sử tăng vô hạn vào document, cân nhắc:
+An Order holding 100,000 audit events in `history[]` pays a recurring penalty when most requests only need status and total. Instead of embedding unbounded history in the document, consider:
 
 ~~~text
 orders:
@@ -404,25 +404,25 @@ orders:
 
 order_audit:
     orderId, eventId, occurredAt, eventType
-    partition/index phù hợp query theo order/time
+    partition/index suited for order/time queries
 ~~~
 
-Đánh đổi là thêm truy vấn và consistency giữa các collections; cần cân nhắc transaction/outbox khi hai records có invariant chung. Không tách mọi mảng nhỏ chỉ vì sợ document lớn; lợi ích phụ thuộc access pattern và growth.
+The trade-off is extra queries and cross-collection consistency; consider transactions or outbox patterns when two records share invariants. Do not split every small array just out of fear of large documents; the benefit depends on access patterns and growth.
 
-## 9. Kích thước một response ảnh hưởng memory trước khi HTTP ghi ra
+## 9. Response Size Affects Memory Before HTTP Output
 
-### 9.1. `into(List)` khác đọc cursor từng phần
+### 9.1. `into(List)` vs Incremental Cursor Reading
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Document> all = collection.find(filter)
         .into(new ArrayList<>());
 ~~~
 
-Nếu không có `limit` và query trả hàng triệu documents, Java có thể giữ **toàn bộ decoded objects** trong heap. Với một job export/report lớn, lựa chọn này dễ gây GC pressure/OOM.
+Without a `limit`, if the query matches millions of documents, Java can retain **every decoded object** on the heap. For large export or reporting jobs, this easily causes GC pressure and OOM.
 
-Đường đọc incremental:
+Incremental reading path:
 
 ~~~java
 import com.mongodb.client.MongoCursor;
@@ -439,25 +439,25 @@ try (MongoCursor<Document> cursor =
 }
 ~~~
 
-`batchSize` điều chỉnh số documents mỗi server batch/cursor network round trip tùy server/driver; nó **không tự giới hạn tổng số documents** trong query. `processOne` phải xử lý xong/ghi ra downstream có backpressure, không tích lũy lại mọi document vào một `List` khác.
+`batchSize` tunes how many documents the driver fetches per server cursor round trip depending on server/driver; it **does not cap total documents** returned by the query. `processOne` must process/stream downstream with backpressure rather than accumulating every document into another `List`.
 
-### 9.2. Cursor streaming không bảo đảm zero allocations
+### 9.2. Cursor Streaming Does Not Guarantee Zero Allocations
 
-Mỗi document vẫn có thể được decode thành `Document`/POJO, strings và nested objects. Tuy nhiên streaming có thể giảm **số objects đang sống đồng thời**, khiến GC dễ xử lý hơn và giảm peak heap. Nó đổi giữa throughput, network round trips, thời gian giữ cursor và khả năng retry/resume.
+Each document can still decode into `Document`/POJOs, strings, and nested objects. However, streaming reduces **concurrently live objects**, easing GC work and lowering peak heap. It trades off throughput, network round trips, cursor hold times, and retry/resume complexity.
 
-Với HTTP streaming, cần tính việc client disconnect/cancel, timeout, partial response, sorting stable và việc đọc source kéo dài. Một API cần snapshot nhất quán không thể tự chuyển sang streaming không ràng buộc và gọi đó là cùng semantics.
+For HTTP streaming, account for client disconnects/cancellations, timeouts, partial responses, stable sorting, and long-running source reads. An API needing a consistent snapshot cannot switch to unbounded streaming and claim identical semantics.
 
-### 9.3. Keyset pagination và kích thước page
+### 9.3. Keyset Pagination and Page Size
 
-Nếu API chỉ trả 50 orders, query nên đặt `limit(50)` tại source và dùng một cursor/keyset theo index. Dùng `skip(500000)` có thể khiến DB phải duyệt nhiều rows trước khi trả kết quả; không liên quan trực tiếp serialization nhưng làm tổng latency cao.
+If an API returns only 50 orders, the query should apply `limit(50)` at the source using an indexed cursor/keyset. Using `skip(500000)` can force the DB to scan many rows before returning results; while unrelated to serialization directly, it drives high end-to-end latency.
 
-Một page 10.000 documents lớn có thể quá tải network/heap dù database index hiệu quả. Chọn page size dựa trên **byte budget, record-size distribution và SLA**, không chỉ số rows.
+A page of 10,000 large documents can still overload network/heap even with an efficient index. Choose page size from **byte budget, record-size distribution, and SLA**, not row count alone.
 
-## 10. Redis: key/value serialization và áp lực bản sao
+## 10. Redis: Key/Value Serialization and Copy Pressure
 
-### 10.1. Redis nhỏ và nhanh không miễn phí encode/decode
+### 10.1. Small and Fast Redis Still Pays Encode/Decode Costs
 
-Một Java service dùng Redis để cache Order:
+A Java service caching Orders in Redis:
 
 ~~~text
 Order POJO
@@ -471,24 +471,24 @@ Redis GET bytes
   -> Order POJO
 ~~~
 
-Nếu Redis hit latency là 1 ms nhưng mỗi GET trả JSON 500 KB, chi phí JSON parsing + heap allocation có thể lớn hơn thời gian server xử lý. Đo response size và parse time. Redis giữ giá trị trên memory, nhưng key/value large còn ảnh hưởng network, persistence/replication, eviction và memory fragmentation.
+If Redis hit latency is 1 ms yet each `GET` returns 500 KB of JSON, JSON parsing plus heap allocation can outweigh server execution time. Measure response sizes and parse durations. Redis holds values in memory, so large keys/values also affect network, persistence/replication, eviction, and memory fragmentation.
 
-### 10.2. Dùng một codec xuyên các đường ghi/đọc
+### 10.2. Use One Consistent Codec Across Read/Write Paths
 
-Khi viết một Java Redis adapter, cần xác định:
+When building a Java Redis adapter, define:
 
-- Key encoding: UTF-8 và namespace/tenant-safe stable key.
-- Value format: JSON, MessagePack, CBOR, protobuf hay raw bytes theo use case.
-- Schema version, compatibility khi rolling deploy.
-- TTL, maximum value size và cache invalidation.
-- Mã hóa/giảm field nhạy cảm trước khi cache.
-- Serialization errors và chính sách xóa/quarantine keys không decode được.
+- Key encoding: UTF-8 with namespace/tenant-safe stable keys.
+- Value format: JSON, MessagePack, CBOR, protobuf, or raw bytes per use case.
+- Schema version and rolling-deploy compatibility.
+- TTL, maximum value size, and cache invalidation.
+- Encryption/minimization of sensitive fields before caching.
+- Serialization errors and quarantine/delete policies for undecodable keys.
 
-Không tự chọn “binary luôn nhanh hơn JSON”; varint length, dictionary, reflection/mapping và compression có thể làm kết quả khác ở dữ liệu nhỏ.
+Do not blindly assume "binary is always faster than JSON"; varint lengths, dictionaries, reflection/mapping, and compression can flip results on small payloads.
 
-### 10.3. Ví dụ Redis serializer cho String và byte[]
+### 10.3. Example Redis Serializer for `String` and `byte[]`
 
-Ví dụ với Lettuce dùng `RedisCodec<String, byte[]>` để ứng dụng đưa bytes đã encode sẵn:
+Lettuce example using `RedisCodec<String, byte[]>` so the application supplies pre-encoded bytes:
 
 ~~~java
 import io.lettuce.core.codec.RedisCodec;
@@ -522,35 +522,35 @@ public final class Utf8KeyBinaryValueCodec
 }
 ~~~
 
-Ở đây `decodeValue` **cấp phát và copy một `byte[]`**, còn `ByteBuffer.wrap` tạo một view object quanh bytes nhưng **không tự copy mảng** tại bước đó. Driver/network có thể copy sau. Với production, đánh giá buffer lifetime, thread-safety, byte-array ownership và version library; không đưa một mutable array vào pipeline bất đồng bộ rồi sửa nó trước khi driver gửi xong.
+Here `decodeValue` **allocates and copies a `byte[]`**, while `ByteBuffer.wrap` creates a view around the bytes **without copying the array** at that step. The driver/network may still copy afterward. In production, evaluate buffer lifetimes, thread-safety, byte-array ownership, and library version; never pass a mutable array into an async pipeline and mutate it before the driver finishes sending.
 
-### 10.4. Pipeline giảm round-trip, không giảm tổng payload
+### 10.4. Pipelining Cuts Round Trips, Not Total Payload
 
-Nếu gửi 100 `SET` chứa 500 KiB mỗi value, pipelining có thể giảm chờ mạng nhưng vẫn truyền khoảng **50 MiB payload thô**, cộng overhead. Nén/giảm value fields có thể tác động đáng kể hơn việc tăng pipeline size.
+Sending 100 `SET` commands carrying 500 KiB each reduces network waits, yet still transmits roughly **50 MiB of raw payload** plus overhead. Compressing or trimming value fields can matter much more than enlarging the pipeline.
 
-Redis pipeline có thể tích lũy commands/responses trong buffers, cần giới hạn pending bytes, không chỉ số operations. Pipeline không atomic; mỗi operation có thể thành công/thất bại riêng và retries cần idempotency.
+Redis pipelines can accumulate commands/responses in buffers, so cap pending bytes, not just operation counts. Pipelining is not atomic; each command can succeed or fail independently, and retries require idempotency.
 
-### 10.5. Cache object lớn làm cache hit đắt
+### 10.5. Caching Large Objects Makes Cache Hits Expensive
 
-Nếu UI chỉ cần `status` mà cache value chứa cả lịch sử 5 MB, mỗi hit vẫn decode toàn value (trừ khi có thiết kế field access phù hợp). Có thể cache read-optimized summary tách biệt, giữ TTL/invalidations và phân quyền đúng. Không nhân mọi document sang Redis vô hạn vì “RAM nhanh” — memory capacity, eviction, replication và high-cardinality keys có giá.
+If the UI needs only `status` while the cached value holds a 5 MB history, every hit decodes the full value (unless field-level access is designed). Cache a lean read-optimized summary separately while keeping TTL/invalidation and authorization intact. Do not mirror every document into Redis unboundedly just because "RAM is fast"—memory capacity, eviction, replication, and high-cardinality keys all carry cost.
 
-## 11. Cassandra: CQL rows, codec và phân trang
+## 11. Cassandra: CQL Rows, Codecs, and Paging
 
-### 11.1. CQL row representation khác MongoDB document
+### 11.1. CQL Row Representation Differs from MongoDB Documents
 
-Với Cassandra, Java Driver nhận các rows có typed CQL columns. Driver dùng codecs để chuyển `text/varchar, int, bigint, timestamp, uuid, decimal, list/map/set, blob`... sang Java values. Chi phí không chỉ do kích thước value:
+With Cassandra, the Java Driver receives rows with typed CQL columns. The driver uses codecs to convert `text/varchar, int, bigint, timestamp, uuid, decimal, list/map/set, blob`, etc. into Java values. Cost is not solely value size:
 
-- Mỗi CQL value được decode theo kiểu và protocol.
-- Collection columns lớn (`list<text>`, `map<...>`) có thể tạo nhiều Java objects.
-- Nullable fields và columns có dynamic lengths ảnh hưởng decode path.
-- Rows trải nhiều partitions có read amplification/network latency khác so với query đúng partition.
-- Java mapping sang `Map<String,Object>` rồi sang DTO có thể nhân allocations.
+- Every CQL value is decoded per type and protocol.
+- Large collection columns (`list<text>`, `map<...>`) can allocate many Java objects.
+- Nullable fields and dynamic-length columns affect decode paths.
+- Rows spanning multiple partitions incur different read amplification/network latency than single-partition queries.
+- Mapping in Java to `Map<String,Object>` and then to DTOs can multiply allocations.
 
-Chọn đúng partition/key/query thường hiệu quả hơn việc tự thay codecs trên một truy vấn sai mô hình.
+Choosing the right partition/key/query usually saves more than swapping codecs on a poorly modeled query.
 
-### 11.2. Chỉ SELECT các columns cần thiết
+### 11.2. `SELECT` Only Needed Columns
 
-Một bảng phù hợp đường đọc:
+A read-aligned table:
 
 ~~~sql
 CREATE TABLE orders_by_tenant (
@@ -563,15 +563,15 @@ CREATE TABLE orders_by_tenant (
 );
 ~~~
 
-Đây chỉ là schema ví dụ; partition `tenant_id` có thể bị **quá lớn/hot** khi tenant có hàng triệu orders. Với dữ liệu thực, cần partitioning/bucketing theo access pattern để tránh unbounded partitions.
+This is only an example schema; partitioning by `tenant_id` alone can become **oversized/hot** when a tenant has millions of orders. With real data, apply partitioning/bucketing per access pattern to avoid unbounded partitions.
 
-Nếu API chỉ cần status, tránh:
+If the API only needs `status`, avoid:
 
 ~~~sql
 SELECT * FROM orders_by_tenant WHERE tenant_id = ?;
 ~~~
 
-Thay vào đó chọn các columns cần:
+Instead select the needed columns:
 
 ~~~sql
 SELECT order_id, status, created_at
@@ -579,9 +579,9 @@ FROM orders_by_tenant
 WHERE tenant_id = ?;
 ~~~
 
-Thêm paging/limit và phạm vi partition có kiểm soát. Cassandra không hỗ trợ lọc/sort tùy ý như SQL OLTP thông thường; thiết kế bảng theo query path là điều kiện tiên quyết.
+Add paging/limits and bounded partition scopes. Cassandra does not support arbitrary filtering/sorting like traditional OLTP SQL; designing tables around query paths is a prerequisite.
 
-### 11.3. Java Driver 4.x: cỡ trang không phải tổng giới hạn
+### 11.3. Java Driver 4.x: Page Size Is Not a Total Limit
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -640,27 +640,27 @@ public final class CassandraOrderSummaries {
 }
 ~~~
 
-**Cảnh báo:** `setPageSize(100)` điều khiển fetch/page size (lý tưởng là number of rows/page), **không giới hạn tổng kết quả**. Java loop dừng ở `maxRows` sau khi nhận rows, nhưng server có thể đã trả một page lớn; nên thiết kế API pagination với paging state đúng contract. Driver có thể tự tải page tiếp theo khi iteration vượt page hiện tại; behavior theo driver/settings.
+**Warning:** `setPageSize(100)` controls fetch/page size (nominally rows per page), **not the total result limit**. The Java loop stops at `maxRows` after receiving rows, yet the server may have returned a full page; design API pagination with paging state per contract. The driver may automatically fetch the next page when iteration crosses the current page boundary; exact behavior depends on driver/settings.
 
-Đừng expose raw paging state cho người dùng không tin cậy mà không bảo vệ scope/tenant, expiry và query parameters. Với query order/filter khác nhau, state cũ không nhất thiết hợp lệ.
+Never expose raw paging state to untrusted users without protecting tenant scope, expiry, and query parameters. Across differing query orders/filters, an old state is not necessarily valid.
 
-### 11.4. Large partitions, collections và tombstones
+### 11.4. Large Partitions, Collections, and Tombstones
 
-Một partition chứa hàng triệu rows gây rủi ro cho storage read/compaction, đặc biệt nếu query liên tục quét cùng partition. Một collection column chứa hàng chục nghìn values có thể decode thành nhiều Java objects ngay khi chỉ cần vài phần tử. Với Cassandra:
+A partition containing millions of rows creates risks for storage reads and compaction, especially if queries repeatedly scan that partition. A collection column holding tens of thousands of values can decode into many Java objects even when only a few elements are needed. For Cassandra:
 
-- Dùng partition key/time buckets phù hợp truy vấn.
-- Tránh collection values tăng vô hạn.
-- Dùng row-per-event với clustering key khi cần đọc từng khoảng.
-- Quản lý TTL/tombstones và đo `tombstones scanned`/read latency.
-- Đừng tăng fetch size để che query plan sai: sẽ tăng bytes/heap pressure.
+- Use partition keys/time buckets matching queries.
+- Avoid unbounded collection values.
+- Use row-per-event with clustering keys when reading ranges.
+- Manage TTL/tombstones and measure `tombstones scanned`/read latency.
+- Do not increase fetch size to mask a bad query plan: it raises bytes and heap pressure.
 
-Không cố đưa Cassandra thành một document store với blob JSON khổng lồ ở mỗi row nếu ứng dụng chủ yếu query theo một số fields. Nếu cố tình lưu JSON blob, hãy đo chi phí parse ở Java và xem có cần read model theo fields không.
+Do not turn Cassandra into a document store with a giant JSON blob per row if the app mainly queries a few fields. If storing a JSON blob intentionally, measure Java parse cost and evaluate whether a field-projected read model is warranted.
 
-## 12. Neo4j: số rows, properties và số path có thể phình to rất nhanh
+## 12. Neo4j: Row Counts, Properties, and Paths Can Explode Quickly
 
-### 12.1. Trả cả path khác trả vài property
+### 12.1. Returning Entire Paths vs Returning a Few Properties
 
-Ví dụ Cypher:
+Cypher example:
 
 ~~~cypher
 MATCH (customer:Customer {
@@ -671,7 +671,7 @@ RETURN order.id AS id, order.status AS status
 LIMIT $limit;
 ~~~
 
-Nó trả scalar fields nhỏ. Nếu thay bằng:
+This returns small scalar fields. Replacing it with:
 
 ~~~cypher
 MATCH p = (customer:Customer)-[*1..4]->(related)
@@ -680,9 +680,9 @@ RETURN p
 LIMIT $limit;
 ~~~
 
-thì có thể trả nhiều nodes, relationships, paths và properties. Lượng dữ liệu trả từ Neo4j Bolt driver và số Java objects được materialize có thể tăng nhiều. **LIMIT trên kết quả cuối không luôn giới hạn được lượng path expansions trung gian**, do đó cần kiểm soát fan-out, direction, labels, depth và query plan.
+can return many nodes, relationships, paths, and properties. Data transferred by the Neo4j Bolt driver and materialized Java objects can grow dramatically. **`LIMIT` on the final output does not always bound intermediate path expansions**, so constrain fan-out, direction, labels, depth, and the query plan.
 
-### 12.2. Java Neo4j Driver: map scalar thay vì giữ toàn result graph
+### 12.2. Java Neo4j Driver: Map Scalars Instead of Holding the Whole Result Graph
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -752,29 +752,29 @@ public final class Neo4jOrdersReader {
 }
 ~~~
 
-Truy vấn chỉ trả hai fields; Java tạo DTO nhỏ, không giữ cả graph/path. Nhưng đây là ví dụ thiết kế; sản phẩm thật cần index/constraint phù hợp, authorization ở source (kể cả quan hệ), cursor paging ổn định và timeout. Driver `Driver` quản lý dùng chung, `Session` đóng sau operation; đừng chia sẻ `Session` giữa threads như một object an toàn mặc định.
+The query returns only two fields; Java builds small DTOs without retaining the whole graph/path. Note that this is a design example; production requires proper indexes/constraints, source-level authorization (including relationships), stable cursor paging, and timeouts. `Driver` is shared, and `Session` is closed after the operation; never share a `Session` across threads as if it were thread-safe by default.
 
-### 12.3. `UNWIND` batch params cũng phải đo payload
+### 12.3. `UNWIND` Batch Parameters Must Also Have Payload Measured
 
-Gửi 20.000 maps Java chứa dozens fields trong một parameter `$rows` có thể làm ứng dụng và Bolt client giữ một object graph lớn, serialize payload lớn và giữ transaction lâu. Chia chunks phù hợp, chỉ truyền properties cần thay, xác minh data types và dùng managed transaction đúng semantics. Nếu chia thành nhiều transactions, các chunks đã commit không tự rollback khi chunk sau lỗi; cần idempotency/recovery.
+Sending 20,000 Java maps with dozens of fields in one `$rows` parameter forces the application and Bolt client to hold a large object graph, serialize a huge payload, and hold locks/transactions open longer. Split into appropriate chunks, pass only properties that need updating, validate data types, and use managed transactions matching your semantics. When splitting into multiple transactions, committed chunks do not roll back automatically if a later chunk fails; use idempotency/recovery.
 
-### 12.4. Graph projection có thể thay đổi độ lớn do fan-out
+### 12.4. Graph Projection Size Can Shift Due to Fan-Out
 
-Một node có degree 10 so với node degree 500.000 sẽ làm query expansion khác hẳn. Đo degree distribution (p50/p95/p99), relationship types, max depth và query plan. Không chỉ xem average node size. Một “supernode” cũng có thể gây response cực lớn khi client trả toàn bộ relationships; **hạn chế query theo ý nghĩa**, không chỉ tăng heap.
+A node with degree 10 versus degree 500,000 produces vastly different query expansions. Measure degree distributions (p50/p95/p99), relationship types, max depth, and query plans, rather than looking only at average node size. A single "supernode" can generate huge responses if the client returns all relationships; **bound queries semantically**, not merely by adding heap.
 
-## 13. Heap, off-heap và direct buffers trong Java
+## 13. Heap, Off-Heap, and Direct Buffers in Java
 
-### 13.1. Ba vùng thường được nhìn thấy
+### 13.1. Three Commonly Observed Regions
 
-| Vùng | Ai quản lý chính | Cần theo dõi |
+| Region | Primary manager | What to monitor |
 |---|---|---|
-| Java heap | GC và object allocation | Live/retained heap, allocation rate, GC pauses |
-| Direct/native memory | JVM/native libs/network framework | Direct buffer pools, native memory pressure, cleanup |
-| OS page cache/kernel socket buffers | OS và network/storage stack | I/O, page cache, network throughput/queue |
+| Java heap | GC and object allocation | Live/retained heap, allocation rate, GC pauses |
+| Direct/native memory | JVM/native libs/network frameworks | Direct buffer pools, native memory pressure, cleanup |
+| OS page cache/kernel socket buffers | OS and network/storage stack | I/O, page cache, network throughput/queues |
 
-Một ứng dụng có `-Xmx2g` không có nghĩa container chỉ dùng tối đa 2 GB. JVM còn có metaspace, thread stacks, code cache, direct buffers, JNI/native allocations và các bộ phận runtime khác. Trong container, đặt memory limit cần tính **tổng RSS/native pressure**, không chỉ heap.
+An application with `-Xmx2g` does not limit container memory usage to 2 GB. The JVM also allocates metaspace, thread stacks, code cache, direct buffers, JNI/native allocations, and runtime structures. In containers, size memory limits for **total RSS/native pressure**, not heap alone.
 
-### 13.2. `ByteBuffer.wrap` không phải file/network zero-copy
+### 13.2. `ByteBuffer.wrap` Is Not File/Network Zero-Copy
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -782,13 +782,13 @@ import java.nio.ByteBuffer;
 byte[] bytes = new byte[1024];
 ByteBuffer view = ByteBuffer.wrap(bytes);
 
-// view chia sẻ nội dung array bytes.
+// view shares the backing bytes array.
 ByteBuffer readOnly = view.asReadOnlyBuffer();
 ~~~
 
-`wrap` và `asReadOnlyBuffer` tạo object view/buffer metadata, **không copy toàn byte array tại bước tạo view**, nhưng dữ liệu vẫn thuộc `byte[]` trên heap. Khi driver encode, TLS encrypt hoặc socket write, có thể phát sinh copies; cần profile đúng pipeline.
+`wrap` and `asReadOnlyBuffer` allocate view/buffer metadata **without copying the byte array at view creation**, yet the data still resides in a heap `byte[]`. During driver encoding, TLS encryption, or socket writes, copies may still occur; profile the actual pipeline.
 
-### 13.3. `slice()` chia sẻ storage, có nguy cơ lifetime
+### 13.3. `slice()` Shares Storage and Carries Lifetime Risks
 
 ~~~java
 ByteBuffer original = ByteBuffer.allocate(1024);
@@ -797,26 +797,26 @@ original.limit(200);
 ByteBuffer slice = original.slice();
 
 slice.put(0, (byte) 42);
-// Byte ở vị trí 100 của original cũng đổi.
+// Byte at index 100 of original changes too.
 ~~~
 
-Buffer view không có quyền sở hữu độc lập. Nếu ứng dụng trả lại buffer vào pool rồi vẫn giữ `slice`, downstream có thể đọc dữ liệu bị ghi đè. Đây là **memory correctness bug**, không chỉ performance issue.
+A buffer view has no independent ownership. If the application returns a buffer to a pool while holding a `slice`, downstream code can read overwritten data. This is a **memory correctness bug**, not merely a performance issue.
 
-### 13.4. Direct buffer: lợi ích và rủi ro
+### 13.4. Direct Buffers: Benefits and Risks
 
 ~~~java
 ByteBuffer direct = ByteBuffer.allocateDirect(64 * 1024);
 ~~~
 
-Direct buffers có thể giúp một số I/O paths giảm copying qua heap, nhưng cấp phát/thu hồi có chi phí và vẫn cần quản lý. Không tạo một direct buffer mới cho mỗi record nhỏ rồi cho rằng nhanh hơn. Trong framework dùng pooled, reference-counted buffers (ví dụ Netty `ByteBuf`), phải tuân thủ **retain/release và ownership** đúng API. Sử dụng sau release hoặc double release có thể gây lỗi khó tìm.
+Direct buffers can help certain I/O paths avoid extra heap copies, yet allocation/reclamation carries overhead and requires management. Do not allocate a fresh direct buffer for every tiny record assuming it is faster. In frameworks using pooled, reference-counted buffers (such as Netty `ByteBuf`), strictly follow **retain/release and ownership** rules. Use-after-release or double-release causes hard-to-diagnose bugs.
 
-**Không có một lời gọi “zeroCopy()” bảo đảm end-to-end zero-copy** từ document MongoDB đến TLS-encrypted HTTP response: decoding, business mapping và encryption có thể yêu cầu transformations/copies.
+**There is no single `zeroCopy()` call that guarantees end-to-end zero-copy** from a MongoDB document to a TLS-encrypted HTTP response: decoding, business mapping, and encryption may all require transformations or copies.
 
-## 14. Object graphs, boxing và GC allocation pressure
+## 14. Object Graphs, Boxing, and GC Allocation Pressure
 
-### 14.1. Vì sao Map-heavy DTO có thể dùng nhiều heap?
+### 14.1. Why Can Map-Heavy DTOs Consume So Much Heap?
 
-Một document có 50 fields khi decode thành:
+A 50-field document decoded into:
 
 ~~~text
 Document/HashMap object
@@ -827,11 +827,11 @@ Document/HashMap object
   -> nested Lists/Maps
 ~~~
 
-Mỗi object có header, alignment và references tùy JVM, compressed oops, array layout và collection implementation. Không đo bằng cách cộng kích thước JSON text; dữ liệu đã được parse thành object graph có chi phí quản lý riêng.
+Every object carries headers, alignment, and references depending on the JVM, compressed OOPs, array layouts, and collection implementations. Never estimate memory by summing JSON text sizes; a parsed object graph carries its own structural overhead.
 
-Ví dụ 100.000 small items với mỗi item có 10 fields có thể tạo hàng triệu objects nếu representation dùng nested maps. Một DTO có trường primitive/specified types có thể giảm allocation, nhưng điều đó phải được đo và không đánh đổi schema flexibility cần thiết.
+For example, 100,000 small items with 10 fields each can allocate millions of objects if represented as nested maps. A DTO with primitive/typed fields can reduce allocations, though it must be measured and must not sacrifice necessary schema flexibility.
 
-### 14.2. Boxing/unboxing trong vòng lặp
+### 14.2. Boxing/Unboxing in Loops
 
 ~~~java
 long sum = 0;
@@ -840,49 +840,49 @@ for (long value : primitiveValues) {
 }
 ~~~
 
-Nếu values là `List<Long>`, có các boxed objects/references hoặc overhead từ source representation; nếu chuyển từ List sang primitive array có thể cải thiện footprint cho workload số lớn. Nhưng các query results từ driver có thể có null, schema evolution và loại dữ liệu khác; tránh “tối ưu” làm mất null semantics hoặc precision.
+If values are stored as `List<Long>`, boxed objects/references add overhead on top of source representation; switching from `List` to primitive arrays can shrink footprint for numeric-heavy workloads. However, driver query results can contain nulls, schema evolution, and differing types; avoid "optimizations" that break null semantics or precision.
 
-### 14.3. Giữ objects lâu làm GC khó hơn
+### 14.3. Holding Objects Longer Makes GC Harder
 
-Hai implementation:
+Two implementations:
 
 ~~~text
-A. Decode page 200 docs, transform, send, release references.
-B. Decode 200,000 docs into one List, then start transform.
+A. Decode page of 200 docs, transform, send, release references.
+B. Decode 200,000 docs into one List, then start transforming.
 ~~~
 
-B có live set lớn, có thể thúc đẩy promotion/old-gen pressure và pause tăng. A thường giảm peak memory nếu downstream thực sự xử lý từng page và không gom lại trong một buffer khác. Với data streaming, vẫn cần giới hạn in-flight pages, không chỉ đặt batchSize.
+Option B keeps a huge live set, increasing promotion/old-gen pressure and GC pauses. Option A typically lowers peak memory if downstream truly processes page by page without accumulating everything into another buffer. Even with streaming, bound in-flight pages rather than setting `batchSize` alone.
 
-### 14.4. GC metrics cần nhìn cùng với allocation rate
+### 14.4. Look at GC Metrics Alongside Allocation Rate
 
-Theo dõi:
+Monitor:
 
-- Allocation bytes/s hoặc bytes/request theo query class.
-- Young/old GC frequency, pause durations và heap occupancy sau GC.
-- p95/p99 response latency tương quan với GC, CPU/memory throttling.
-- Concurrent connections/requests, page size và pending futures.
-- Direct/native buffers nếu framework sử dụng.
+- Allocation bytes/s or bytes/request per query class.
+- Young/old GC frequency, pause durations, and post-GC heap occupancy.
+- p95/p99 response latency correlated with GC and CPU/memory throttling.
+- Concurrent connections/requests, page sizes, and pending futures.
+- Direct/native buffers if used by the framework.
 
-Không kết luận “GC là vấn đề” chỉ vì thấy một log `GC pause 20ms`: phải so với end-to-end latency và tail events. Ngược lại, average throughput ổn có thể che p99 bị spikes vì allocation bursts.
+Do not declare "GC is the problem" just because you see a `GC pause 20ms` log: compare against end-to-end latency and tail events. Conversely, steady average throughput can mask p99 spikes caused by allocation bursts.
 
-### 14.5. Không giữ raw data trong log hoặc trace
+### 14.5. Never Keep Raw Data in Logs or Traces
 
-Một profiler/trace wrapper vô tình log JSON response 5 MB mỗi request có thể tạo thêm serialization/copy và I/O, đồng thời lộ thông tin khách hàng. Logging chỉ record-size histogram hoặc sampled redacted metadata, không giữ raw payload/credentials. Một tác vụ “debug performance” không được làm production chậm hơn nhiều và vi phạm bảo mật.
+A profiler/trace wrapper that accidentally logs a 5 MB JSON response per request adds extra serialization/copying and I/O while leaking customer data. Log only record-size histograms or sampled redacted metadata—never raw payloads or credentials. A "performance debugging" task must neither slow down production severely nor violate security.
 
-## 15. Compression: giảm bytes nhưng thêm CPU và buffers
+## 15. Compression: Fewer Bytes at the Cost of CPU and Buffers
 
-### 15.1. Bốn điều kiện để compression có lợi
+### 15.1. Four Conditions for Compression to Pay Off
 
-Compression hiệu quả khi:
+Compression helps when:
 
-1. Payload có tính lặp/entropy phù hợp.
-2. Network bandwidth hoặc transfer latency là nút thắt đáng kể.
-3. CPU encode/decode còn budget.
-4. Chi phí buffer/copy và latency thêm không vượt lợi ích.
+1. Payloads have suitable repetition/entropy.
+2. Network bandwidth or transfer latency is a significant bottleneck.
+3. Encode/decode CPU has spare budget.
+4. Extra buffer/copy overhead and latency do not outweigh the savings.
 
-Ví dụ JSON logs lặp field names có thể nén tốt; ảnh JPEG/PNG và một số vector/binary payload đã nén có thể giảm rất ít, thêm CPU.
+For instance, JSON logs with repeated field names compress well; JPEG/PNG images and already-compressed vectors/binary payloads shrink very little while burning CPU.
 
-### 15.2. Compression ở các lớp khác nhau
+### 15.2. Compression Exists at Distinct Layers
 
 ~~~text
 Source DB storage compression
@@ -892,26 +892,26 @@ Source DB storage compression
     != TLS record overhead
 ~~~
 
-Một document nén trên disk vẫn có thể được driver decode thành objects với footprint lớn. Nén HTTP giúp giảm bytes xuống client nhưng Java có thể vẫn phải tạo một large JSON representation trước khi nén, tùy framework.
+A document compressed on disk can still decode into objects with a large heap footprint. HTTP compression cuts bytes sent to clients, yet Java may still build a large JSON representation before compressing, depending on the framework.
 
-### 15.3. Benchmark phải có hai phía
+### 15.3. Benchmarks Must Check Both Sides
 
-| Metric | Không nén | Có nén |
+| Metric | Uncompressed | Compressed |
 |---|---|---|
-| Uncompressed payload bytes | Giữ nguyên | Giữ nguyên |
-| Compressed network bytes | Cao hơn nếu compress tốt | Có thể thấp hơn |
-| Encode/decode CPU | Thấp hơn ở bước compression | Cao hơn |
-| Buffer/heap peak | Tùy pipeline | Có thể tăng |
-| p95/p99 latency | Phụ thuộc network/CPU | Có thể tốt hơn hoặc xấu hơn |
-| Cost | Network và CPU | Cân bằng lại |
+| Uncompressed payload bytes | Unchanged | Unchanged |
+| Compressed network bytes | Higher if compressible | Potentially lower |
+| Encode/decode CPU | Lower at compression step | Higher |
+| Buffer/heap peak | Pipeline-dependent | Can increase |
+| p95/p99 latency | Network/CPU-dependent | Can improve or worsen |
+| Cost | Network and CPU | Rebalanced |
 
-Không bật nén toàn bộ traffic chỉ từ một microbenchmark string. Thử trên query mix, record-size distribution và concurrency thật; tránh nén các dữ liệu chứa secrets cùng attacker-controlled input trong ngữ cảnh rủi ro side-channel nếu có.
+Never enable compression across all traffic based on a single string microbenchmark. Test across real query mixes, record-size distributions, and concurrency; avoid compressing secrets alongside attacker-controlled input where side-channel risks apply.
 
-## 16. Kích thước bản ghi và băng thông: chi phí có thể tính được
+## 16. Record Size and Bandwidth: Calculable Costs
 
-### 16.1. Ước lượng throughput bytes thô
+### 16.1. Estimating Raw Byte Throughput
 
-Giả sử read API đạt 1.000 requests/s, mỗi response trước nén trung bình 32 KiB:
+Suppose a read API serves 1,000 requests/s, each response averaging 32 KiB uncompressed:
 
 ~~~text
 Application response bytes per second:
@@ -920,32 +920,32 @@ Application response bytes per second:
                     ≈ 262 Mb/s (theoretical bits)
 ~~~
 
-Đây chỉ là **application payload**, không tính TLS/HTTP headers, retries, DB read payload, replicas hay connection overhead. Với traffic hai chiều và source/target ở nhiều zones, network egress có thể lớn hơn nhiều.
+This covers **application payload only**, excluding TLS/HTTP headers, retries, DB read payloads, replicas, and connection overhead. With bidirectional traffic and multi-zone sources/targets, total network egress can be much higher.
 
-### 16.2. p99 size quan trọng hơn average
+### 16.2. p99 Size Matters More Than Average
 
-Nếu 99% documents là 2 KiB, 1% documents là 2 MiB, trung bình chưa nói đủ về peak: một request lấy 50 documents lớn có thể giữ khoảng 100 MiB raw bytes **trước** khi decode/mapping/JSON. Một đội nên đo histogram bytes per record và bytes per response, không chỉ average `BSONObjectSize` hoặc row count.
+If 99% of documents are 2 KiB and 1% are 2 MiB, the average hides peak risk: one request fetching 50 large documents can hold ~100 MiB of raw bytes **before** decoding, mapping, and JSON encoding. Teams should measure histograms of bytes per record and bytes per response, not just average `BSONObjectSize` or row count.
 
-### 16.3. Ước lượng số requests đồng thời
+### 16.3. Estimating Concurrent Requests
 
-Nếu service có 200 in-flight requests, mỗi request tạm giữ 2 MiB encoded bytes + 5 MiB object/DTO data:
+If a service has 200 in-flight requests, each temporarily holding 2 MiB encoded bytes + 5 MiB object/DTO data:
 
 ~~~text
 Estimated concurrent live payload:
   200 × (2 + 5) MiB = 1,400 MiB
 ~~~
 
-Đây là mô hình thô; objects/buffers có lifetime khác nhau và không nhất thiết peak cùng lúc. Dùng nó để tìm **giới hạn nguy hiểm** và thiết kế max bytes/in-flight requests; đo thực bằng heap allocation sampling và JFR.
+This is a rough model; objects and buffers have varying lifetimes and do not necessarily peak together. Use it to identify **danger limits** and set max bytes/in-flight requests, then measure in practice via heap allocation sampling and JFR.
 
-### 16.4. Retry amplification và duplicate payload
+### 16.4. Retry Amplification and Duplicate Payloads
 
-Một 5 MiB request timeout rồi retry 3 lần có thể truyền 15 MiB application bytes cho cùng logical operation, cộng backend I/O. Nếu có network congestion, retries vô điều kiện làm overload nặng hơn. Giới hạn batch bytes, retry budget và idempotency để tránh vừa tăng bandwidth vừa nhân đôi writes.
+A 5 MiB request timing out and retrying 3 times can transmit 15 MiB of application bytes for one logical operation, plus backend I/O. Under network congestion, unconditional retries worsen overload. Bound batch bytes, retry budgets, and idempotency to avoid multiplying both bandwidth and writes.
 
-## 17. Chọn kích thước bản ghi theo truy vấn, không theo sự tiện lợi khi lưu
+## 17. Size Records for Queries, Not Storage Convenience
 
-### 17.1. Embedded hay referenced?
+### 17.1. Embedded or Referenced?
 
-Ví dụ một đơn hàng:
+Example of an order:
 
 ~~~text
 Order:
@@ -958,22 +958,22 @@ Order:
     comments[...]
 ~~~
 
-Thiết kế embedded phù hợp khi một nhóm fields thường được đọc/sửa cùng nhau, bounded và consistency có lợi khi cùng một document. Thiết kế referenced/child collection phù hợp khi dữ liệu phát triển lâu dài, có vòng đời/retention khác nhau và query thường chỉ cần tập con.
+Embedding fits when a group of fields is read/updated together, bounded in size, and benefits from single-document consistency. Referencing/child collections fit when data grows over time, has different lifecycles/retention, and queries usually need only a subset.
 
-| Câu hỏi | Embedded có thể thuận lợi | Referenced/read model riêng có thể thuận lợi |
+| Question | Embedded may be favorable | Separate referenced/read model may be favorable |
 |---|---|---|
-| Mỗi lần đọc đều cần toàn bộ? | Có | Ít hơn |
-| Một mảng tăng vô hạn? | Rủi ro document bloat | Chia rows/events |
-| Cần transaction trong cùng document? | Có thể đơn giản hơn | Cần cân nhắc consistency |
-| Trường lớn thay đổi rất thường xuyên? | Có thể gây nhiều work | Tách hot/cold fields |
-| Đọc danh sách chỉ cần summary? | Projection hỗ trợ | Summary collection/read model |
-| Thông tin có TTL/retention riêng? | Phức tạp hơn | Tách vòng đời |
+| Is everything needed on every read? | Yes | Less often |
+| Does an array grow unboundedly? | Risk of document bloat | Split into rows/events |
+| Need transactions within one document? | Can be simpler | Requires consistency handling |
+| Do large fields change very frequently? | Can create heavy work | Separate hot/cold fields |
+| List reads need only summaries? | Projection helps | Summary collection/read model |
+| Different TTL/retention per section? | More complex | Separate lifecycles |
 
-Không phải cứ record lớn là tách: thêm query, joins ở Java và distributed consistency cũng tạo chi phí. Phải benchmark **các access pattern thật** và tính write amplification.
+Do not split just because a record is large: extra queries, Java joins, and distributed consistency also cost resources. Benchmark **real access patterns** and account for write amplification.
 
-### 17.2. Hot/cold field split
+### 17.2. Hot/Cold Field Split
 
-Ví dụ:
+Example:
 
 ~~~text
 order_summary:
@@ -986,83 +986,83 @@ order_audit:
     orderId, eventId, occurredAt, actor, action
 ~~~
 
-UI danh sách đọc `order_summary`; UI detail đọc thêm `order_details`; trang history đọc `order_audit` theo trang. Giá của mô hình là nhiều indexes, cập nhật projection và logic source revision/caching. Nếu status và total phải luôn nhất quán, cần nêu rõ nguồn có thẩm quyền và cách projection cập nhật sau commit.
+List UIs read `order_summary`; detail UIs also read `order_details`; history pages paginate `order_audit`. The cost is more indexes, projection updates, and source-revision/caching logic. If `status` and `total` must always stay consistent, specify the authoritative source and how projections update after commit.
 
-### 17.3. Tránh blob nhị phân lớn trong mỗi row nếu không cần truy vấn
+### 17.3. Avoid Large Binary Blobs in Every Row Unless Queried
 
-Ảnh, PDF, tài liệu scan hoặc payload bất biến nhiều MB thường thích hợp với object/blob storage và metadata theo business key trong DB, nếu access pattern/chi phí/khả năng sẵn sàng phù hợp. Nếu cần atomic business transaction giữa metadata và blob, phải có workflow upload-state/compensation, không giả định DB và object storage commit cùng lúc.
+Images, PDFs, scanned documents, or multi-MB immutable payloads often belong in object/blob storage with metadata keyed by business ID in the DB, when access patterns, cost, and availability fit. If an atomic business workflow is needed between metadata and blobs, implement an upload-state/compensation workflow rather than assuming DB and object storage commit together.
 
-Thêm blob ngoài DB còn có nghĩa vụ bảo mật: signed URLs, virus scanning nếu nhận upload, encryption, retention, data deletion và quyền theo tenant.
+Storing blobs outside the DB also carries security obligations: signed URLs, virus scanning on uploads, encryption, retention, deletion, and per-tenant authorization.
 
-### 17.4. Tách nhưng không nhân bản field nhạy cảm
+### 17.4. Split Without Duplicating Sensitive Fields
 
-Một read model nhẹ thường chỉ cần fields được phép dùng, không phải toàn bộ source record. Sao chép toàn bộ địa chỉ, token, notes nhạy cảm sang Redis/search để tránh thêm một query có thể vi phạm data minimization. Đặt allowlist, authorization và retention trước khi quyết định cấu trúc DTO/index.
+A lightweight read model needs only permitted fields, not the full source record. Copying full addresses, tokens, or sensitive notes to Redis or search just to save a query can violate data minimization. Define allowlists, authorization, and retention before finalizing DTO/index structures.
 
-## 18. Kích thước bản ghi theo từng kho NoSQL
+## 18. Record Size Considerations per NoSQL Store
 
-### 18.1. MongoDB document
+### 18.1. MongoDB Documents
 
-Rủi ro tăng theo size: BSON document limit, large array/embedding, đọc/ghi index fields và độ phình khi schema thay đổi. Cần:
+Risks that grow with size: the BSON document limit, large arrays/embeddings, reading/writing indexed fields, and bloat across schema changes. You should:
 
-- Giới hạn `items[]`/`audit[]` theo nhu cầu; dữ liệu lịch sử tách theo page/time.
-- Server projection và index keys phù hợp.
-- Kiểm tra `$bsonSize` trên sample/aggregate có bảo vệ nguồn tài nguyên.
-- Đo number of keys, embedded depth, large field percentiles.
-- Tính retry payload khi update/upsert, đặc biệt khi application gửi replacement document.
+- Bound `items[]`/`audit[]` per requirements; split historical data by page/time.
+- Apply server projections and matching index keys.
+- Inspect `$bsonSize` via resource-bounded samples/aggregations.
+- Track key counts, embedded depth, and large-field percentiles.
+- Account for retry payloads on updates/upserts, especially when sending replacement documents.
 
-### 18.2. Redis value và key
+### 18.2. Redis Values and Keys
 
-Một key rất lớn có thể làm blocking/lifecycle issues khi serialization, replication hoặc eviction, tùy operation/Redis version. Key name cũng chiếm memory; namespace quá dài nhân với hàng triệu keys làm tăng footprint. Chọn short stable keys nhưng vẫn rõ tenant/domain, tránh collisions và nguy cơ cross-tenant.
+A very large key can cause blocking/lifecycle issues during serialization, replication, or eviction depending on the operation and Redis version. Key names also consume memory; overly verbose namespaces across millions of keys bloat footprint. Pick short, stable keys that remain clear on tenant/domain boundaries, preventing collisions and cross-tenant exposure.
 
-Không gộp một object hash khổng lồ cho mọi tenant chỉ để tiết kiệm key count: hot key và inability to expire parts separately có thể nghiêm trọng hơn.
+Do not cram all tenants into one massive hash just to save key count: hot keys and inability to expire portions independently can be far worse.
 
-### 18.3. Cassandra row/partition
+### 18.3. Cassandra Rows/Partitions
 
-Một CQL row không nhất thiết có tất cả fields populated, nhưng **partition** có thể chứa rất nhiều rows/tombstones. Một partition quá lớn gây latency, repairs và compaction pressure, kể cả khi từng row rất nhỏ. Đo partition sizes, row sizes, tombstone scans và latency theo partition key.
+A CQL row need not populate every field, yet a **partition** can accumulate many rows or tombstones. An oversized partition strains reads, repairs, and compaction even when individual rows are tiny. Measure partition sizes, row sizes, tombstone scans, and per-partition-key latency.
 
-Điều cần tối ưu có thể là **khóa phân vùng và time bucketing**, không phải binary codec.
+What needs tuning may be **partition keys and time bucketing**, not the binary codec.
 
-### 18.4. Neo4j node/relationship/path
+### 18.4. Neo4j Nodes/Relationships/Paths
 
-Một node chứa nhiều properties hoặc quan hệ cardinality lớn có thể tạo response nặng nếu `RETURN n`/`RETURN p`. Với graph, fan-out và số paths là “payload size multiplier” đặc trưng; giới hạn độ sâu, relationship type, projections và bounds theo nghiệp vụ.
+A node with many properties or high-cardinality relationships can inflate responses on `RETURN n` or `RETURN p`. In graphs, fan-out and path counts act as a "payload size multiplier"; bound depth, relationship types, projections, and business limits.
 
-Không gắn một JSON blob cực lớn vào property rồi tiếp tục query mọi node chỉ để lấy hai scalar fields.
+Do not attach a giant JSON blob to a property and query every node just to extract two scalar fields.
 
-### 18.5. Bảng hướng chọn công cụ đo
+### 18.5. Measurement Guide by Store
 
-| Kho | Một đơn vị nên đo | Phần thường gây amplification |
+| Store | Unit to measure | Common amplification drivers |
 |---|---|---|
 | MongoDB | BSON bytes/document, docs examined/returned | Embedded arrays, fetched fields |
-| Redis | Key/value bytes, commands/pipeline bytes | Huge values, keys, replication, JSON decode |
-| Cassandra | Bytes/row và partition, page/fetch bytes | Large partitions, collections, tombstones |
+| Redis | Key/value bytes, command/pipeline bytes | Huge values, key lengths, replication, JSON decoding |
+| Cassandra | Bytes/row and partition, page/fetch bytes | Large partitions, collections, tombstones |
 | Neo4j | Nodes/relationships/path results, Bolt bytes | Path fan-out, `RETURN p`, large row sets |
 | Search store | Index doc bytes, source fields, shard results | Nested docs, highlighting, large aggregations |
 
-Các metrics cụ thể phụ thuộc phiên bản/đường quan sát; không tự đặt tên counter rồi cho rằng database cung cấp sẵn.
+Exact metrics depend on version and observability setup; do not invent metric names assuming the database exports them out of the box.
 
-## 19. Batch size: giảm round trip nhưng có thể tăng peak heap
+## 19. Batch Size: Fewer Round Trips vs Higher Peak Heap
 
-### 19.1. Batch là tối ưu nhiều chiều
+### 19.1. Batching Is a Multi-Dimensional Trade-Off
 
-Giả sử nạp 10.000 records:
+Suppose you ingest 10,000 records:
 
 ~~~text
 Batch size 1:
-    10,000 requests, overhead nhiều, memory thấp mỗi request.
+    10,000 requests, high overhead, low per-request memory.
 
 Batch size 100:
-    ~100 requests, balance overhead/memory.
+    ~100 requests, balanced overhead/memory.
 
 Batch size 10,000:
-    Một logical batch lớn, có thể bị split bởi driver,
-    peak buffers, retries và latency cao hơn.
+    One large logical batch, may be split by driver,
+    higher peak buffers, retries, and latency.
 ~~~
 
-Không có kích thước chuẩn cho mọi kho. MongoDB driver có server limits và split mechanics, Cassandra batch có semantics/overhead riêng, Redis pipeline khác transaction, Neo4j `UNWIND` trong một transaction có memory/lock time riêng. Chọn size theo **operations + total bytes + latency + error granularity**.
+No single batch size fits every store. MongoDB drivers have server limits and splitting mechanics, Cassandra batches have distinct semantics/overhead, Redis pipelines differ from transactions, and Neo4j `UNWIND` in one transaction has its own memory/lock window. Size batches by **operations + total bytes + latency + error granularity**.
 
-### 19.2. Giới hạn theo bytes thay vì chỉ số rows
+### 19.2. Bound by Bytes Instead of Row Count Alone
 
-Ví dụ một chunk builder ở tầng ứng dụng:
+Example application-layer chunk builder:
 
 ~~~java
 import java.util.ArrayList;
@@ -1108,47 +1108,47 @@ public final class ByteBudgetChunker<T> {
 }
 ~~~
 
-**Đây là planner theo kích thước ước lượng**, không thay driver/server limits. `estimatedBytes` phải đến từ codec/schema có margin cho wire framing/index metadata; nếu estimate quá thấp, adapter phải vẫn xử lý oversized request. Code nhận toàn bộ `input` và giữ output chunks trong memory—production streaming importer lớn nên dùng **incremental bounded chunk writer**, không tạo danh sách chunks khổng lồ.
+**This is an estimator-based planner**, not a replacement for driver/server limits. `estimatedBytes` must come from codecs/schemas with margin for wire framing and index metadata; if estimates run too low, the adapter must still handle oversized requests. This code accepts the entire `input` and retains output chunks in memory—large production streaming importers should use an **incremental bounded chunk writer** rather than materializing a giant list of chunks.
 
-### 19.3. Kiểm soát in-flight bytes
+### 19.3. Controlling In-Flight Bytes
 
-Nếu mỗi batch trung bình 4 MiB và có 100 requests đang chạy:
+If each batch averages 4 MiB and 100 requests are running concurrently:
 
 ~~~text
 Raw outstanding payloads ≈ 400 MiB
 ~~~
 
-Đó chưa tính driver copies, decoded objects, network buffers, retries và downstream response. Hệ cần các giới hạn:
+That excludes driver copies, decoded objects, network buffers, retries, and downstream responses. The system needs bounds:
 
-- Max concurrent batches và max bytes in flight.
-- Per-key/tenant fair queues để ngăn hot key.
-- Backpressure khi DB trả overload/throttle.
-- Bounded retry attempts, deadline tổng và cancellation.
-- Chỉ checkpoint những operations đã có outcome rõ, không coi send success là commit.
+- Max concurrent batches and max in-flight bytes.
+- Per-key/tenant fair queues to prevent hot-key domination.
+- Backpressure when the DB reports overload/throttling.
+- Bounded retry attempts, total deadlines, and cancellation.
+- Checkpoint only operations with confirmed outcomes; never treat send success as commit.
 
-### 19.4. Retry cả chunk làm network amplification
+### 19.4. Retrying Entire Chunks Amplifies Network Load
 
-Nếu một chunk 1.000 docs chỉ có 1 lỗi schema, retry cả 1.000 không cải thiện; có thể nhân công việc, duplicate errors và GC pressure. MongoDB unordered bulk, DynamoDB `UnprocessedItems`, Elasticsearch Bulk per-item errors có cách phân loại khác nhau; dùng adapter theo đúng sản phẩm để retry phần cần thiết, nhất là với non-idempotent writes.
+If a 1,000-doc chunk has 1 schema error, retrying all 1,000 solves nothing; it multiplies work, duplicate errors, and GC pressure. MongoDB unordered bulk writes, DynamoDB `UnprocessedItems`, and Elasticsearch Bulk per-item errors classify failures differently; use a product-specific adapter to retry only what is needed, especially for non-idempotent writes.
 
-## 20. Index và replication làm mỗi byte dữ liệu có giá cao hơn
+## 20. Indexes and Replication Raise the Cost of Every Byte
 
-### 20.1. Index không miễn phí
+### 20.1. Indexes Are Not Free
 
-Thêm index có thể làm query nhanh hơn, nhưng mỗi write còn cập nhật index structures và phát sinh storage/cache pressure. Một field string dài dùng làm index key thường tốn nhiều bytes và comparison work hơn một mã định danh có kiểu chuẩn phù hợp, nhưng “hash mọi field” gây collision handling và làm mất range/ranking semantics.
+Adding an index speeds up queries, yet every write updates index structures and adds storage/cache pressure. A long string field used as an index key typically costs more bytes and comparisons than a compact typed identifier, though "hashing every field" introduces collision handling and loses range/ranking semantics.
 
-Tối ưu phải cân bằng:
+Optimization must balance:
 
 ~~~text
-read saved latency
+read latency saved
   vs index storage
   vs write/update amplification
   vs compaction/maintenance
   vs operational complexity
 ~~~
 
-### 20.2. Replica và CDC projection nhân network/storage
+### 20.2. Replicas and CDC Projections Multiply Network and Storage
 
-Nếu một object 100 KiB được ghi vào source, có thể tiếp tục được:
+Writing a 100 KiB object to the source can propagate to:
 
 ~~~text
 source replicas
@@ -1160,28 +1160,28 @@ source replicas
   + backups/snapshots
 ~~~
 
-Không tính tất cả những nơi trên giống một bản copy byte-for-byte: các kho có compression/indexing/delta semantics riêng. Nhưng về TCO, mỗi projection bổ sung có serialization, network, storage, retry và deletion obligations. Giảm số fields sao chép có thể cải thiện nhiều hệ cùng lúc.
+Do not treat all of those as identical byte-for-byte copies: stores apply their own compression, indexing, and delta semantics. Still, in TCO terms, every additional projection adds serialization, network, storage, retry, and deletion work. Trimming copied fields improves multiple systems at once.
 
-### 20.3. Một thay đổi nhỏ có thể kích hoạt công việc lớn
+### 20.3. A Small Change Can Trigger Major Downstream Work
 
-Ví dụ sửa `status` của Order có thể khiến:
+For example, updating an Order's `status` can trigger:
 
-1. MongoDB source update và index maintenance.
-2. Outbox/CDC serialize event.
-3. Kafka write, broker replication và consumer decode.
-4. Search projector reindex document.
-5. Cache invalidation hoặc replacement.
-6. API service nhận giá trị và JSON encode response.
+1. MongoDB source update and index maintenance.
+2. Outbox/CDC event serialization.
+3. Kafka write, broker replication, and consumer decoding.
+4. Search projector reindexing the document.
+5. Cache invalidation or replacement.
+6. API service receiving the value and JSON-encoding responses.
 
-Tổng payload amplification phụ thuộc cách events được thiết kế. Một **full snapshot event** giúp version-aware rebuilding nhưng có thể truyền nhiều bytes hơn một **delta event**; delta tiết kiệm network nhưng khó đảm bảo replay completeness/ordering. Chọn theo correctness trước, rồi đo cost.
+Total payload amplification depends on event design. A **full snapshot event** aids version-aware rebuilding yet transfers more bytes than a **delta event**; deltas save bandwidth but make replay completeness and ordering harder to guarantee. Choose for correctness first, then measure cost.
 
-### 20.4. TTL/compaction cũng là chi phí nền
+### 20.4. TTL/Compaction Are Also Background Costs
 
-Cassandra tombstones/compaction, Redis eviction/persistence, MongoDB indexes/replication và Neo4j index maintenance có thể tạo latency spikes ngay cả lúc request payload không lớn. Không kết luận “serialization là bottleneck” khi thực tế query chậm bởi storage compaction hoặc thiếu index.
+Cassandra tombstones/compaction, Redis eviction/persistence, MongoDB indexes/replication, and Neo4j index maintenance can cause latency spikes even when request payloads are small. Do not conclude "serialization is the bottleneck" when queries are actually slowed by storage compaction or missing indexes.
 
-## 21. Phép đo end-to-end: tách nơi tiêu tốn thời gian
+## 21. End-to-End Measurement: Isolating Where Time Goes
 
-### 21.1. Cây thời gian một API đọc
+### 21.1. Latency Breakdown of a Read API
 
 ~~~mermaid
 flowchart TD
@@ -1197,27 +1197,27 @@ flowchart TD
     HTTP --> AUTH --> POOL --> DB --> NET --> DECODE --> MAP --> JSON --> SEND
 ~~~
 
-Không phải mọi driver cho phép tách chính xác `DB execution` và `network decode` bằng một timer ứng dụng. Dùng telemetry của server/driver cùng application spans và profiling để ước lượng, và ghi rõ những phần là **observed** hay **inferred**.
+Not every driver lets an application timer cleanly separate `DB execution` from `network decode`. Combine server/driver telemetry with application spans and profiling to estimate them, and state clearly which portions are **observed** versus **inferred**.
 
-### 21.2. Tối thiểu phải có các metric
+### 21.2. Minimum Required Metrics
 
-| Metric | Ý nghĩa | Cảnh báo thường gặp |
+| Metric | Meaning | Common pitfall |
 |---|---|---|
-| HTTP p50/p95/p99 | Latency người dùng cảm nhận | Tail latency bị che bởi average |
-| DB server execution | Query/index work | DB nhanh nhưng API chậm |
-| Pool acquire wait | Chờ connection | Tăng pool có thể không giải quyết server overload |
-| Bytes/request (request & response) | Kích thước thật trên wire/app | Large tail items |
-| Allocated bytes/request | Áp lực GC | Mapping lặp/temporary arrays |
-| CPU profile | Cộng dồn thời gian encode/decode/CRC/TLS | Suy luận sai từ 1 stack |
-| GC pause/allocation | Tác động heap | Large short-lived bursts |
-| Direct/native memory | Off-heap pressure | RSS tăng dù heap ổn |
-| Retry/throttle | Work amplification | Thất bại giả định request nhỏ |
-| DB fetched/returned rows | Read amplification | Đọc 10.000 trả 20 |
-| Serializer error rate | Schema/codec bugs | Performance tối ưu nhưng dữ liệu mất |
+| HTTP p50/p95/p99 | User-perceived latency | Tail latency masked by averages |
+| DB server execution | Query/index work | DB fast while API is slow |
+| Pool acquire wait | Waiting for connections | Enlarging pool may not fix server overload |
+| Bytes/request (request & response) | Actual wire/app payload sizes | Large tail items |
+| Allocated bytes/request | GC pressure | Repeated mapping / temporary arrays |
+| CPU profile | Cumulative time in encode/decode/CRC/TLS | Jumping to conclusions from one stack |
+| GC pause/allocation | Heap impact | Large short-lived bursts |
+| Direct/native memory | Off-heap pressure | RSS growing despite steady heap |
+| Retry/throttle | Work amplification | Failures masquerading as small requests |
+| DB fetched/returned rows | Read amplification | Reading 10,000 to return 20 |
+| Serializer error rate | Schema/codec bugs | Fast performance while losing data |
 
-Không ghi raw query/PII/keys vào metric labels; phân loại theo operation class và bucket kích thước. Có thể ghi histogram bytes/request, không gắn unique ID cho từng document.
+Never put raw queries, PII, or keys into metric labels; group by operation class and size buckets. Record byte/request histograms without attaching unique document IDs.
 
-### 21.3. Java: đo một khối công việc đồng bộ
+### 21.3. Java: Timing a Synchronous Unit of Work
 
 ~~~java
 import java.util.Objects;
@@ -1256,23 +1256,23 @@ public final class TimedOperation {
 }
 ~~~
 
-Ví dụ này đo một **supplier đồng bộ**. Nếu `work` chỉ tạo `CompletableFuture` hoặc `Publisher` rồi trả ngay, timer sẽ không bao gồm xử lý bất đồng bộ; phải đo ở completion/cancellation của pipeline. `operation` cần allowlist để tránh metric cardinality không kiểm soát; tốt hơn dùng Micrometer/OpenTelemetry metrics/tracing đã cấu hình đúng.
+This example times a **synchronous supplier**. If `work` merely creates a `CompletableFuture` or `Publisher` and returns immediately, the timer excludes asynchronous execution; measure at pipeline completion/cancellation instead. Allowlist `operation` values to prevent unbounded metric cardinality; prefer properly configured Micrometer/OpenTelemetry metrics and tracing.
 
-### 21.4. JFR và async profiling
+### 21.4. JFR and Async Profiling
 
-Trong môi trường Java 17+, Java Flight Recorder (JFR) giúp khảo sát allocation sampling, object allocation, GC events, socket/file I/O và CPU trên JVM phù hợp. Async-profiler hoặc profiler khác có thể cung cấp CPU/allocation flame graphs. Dùng môi trường và quyền phù hợp, lưu trace an toàn vì stack/attributes có thể mang thông tin hệ thống nhạy cảm.
+In Java 17+, Java Flight Recorder (JFR) inspects allocation sampling, object allocations, GC events, socket/file I/O, and CPU on suitable JVMs. Async-profiler or similar tools provide CPU/allocation flame graphs. Use appropriate environments and permissions, and store traces securely because stacks/attributes can contain sensitive system information.
 
-Khi thấy Jackson string serializer ở top CPU stack, cần kiểm tra nó là hotspot thực trong workload nào; nếu còn bottleneck mạng/cơ sở dữ liệu, tối ưu Jackson có thể không thay p95 nhiều. Đo trước–sau cùng workload.
+When Jackson string serialization sits at the top of a CPU flame graph, verify which workload makes it a hotspot; if network or database bottlenecks still dominate, tuning Jackson may barely shift p95. Measure before and after on the same workload.
 
-### 21.5. JMH không thay load test
+### 21.5. JMH Does Not Replace Load Testing
 
-JMH thích hợp đo microbenchmark encode/decode trong JVM có warm-up, forks, tránh dead-code elimination; nó **không đo** database query, network, pool contention hoặc end-to-end API SLO. Cần cả JMH cho codec và integration/load tests cho tổng hệ.
+JMH is built for JVM encode/decode microbenchmarks with warm-up, forks, and dead-code-elimination guards; it **does not measure** database queries, networks, pool contention, or end-to-end API SLOs. You need both JMH for codecs and integration/load tests for the full system.
 
-## 22. JMH: đo tuần tự hóa một cách có kiểm soát
+## 22. JMH: Controlled Serialization Benchmarking
 
-### 22.1. Vì sao một vòng `System.nanoTime()` có thể sai?
+### 22.1. Why a `System.nanoTime()` Loop Can Mislead
 
-Đo kiểu:
+Measuring like this:
 
 ~~~java
 long start = System.nanoTime();
@@ -1282,11 +1282,11 @@ for (int i = 0; i < 1_000_000; i++) {
 System.out.println(System.nanoTime() - start);
 ~~~
 
-có thể bị ảnh hưởng bởi JIT warm-up, constant folding, dead code elimination, GC, allocation state và nhiệt độ CPU. Nếu serializer output không được dùng, JVM có thể tối ưu một phần benchmark. Nếu chỉ dùng một small object lặp đi lặp lại, cache/branch predictor không giống payload distribution production.
+can be skewed by JIT warm-up, constant folding, dead-code elimination, GC, allocation state, and CPU thermal throttling. If the serializer output goes unused, the JVM may optimize away part of the benchmark. Repeating one tiny object makes cache/branch prediction unlike production payload distributions.
 
-### 22.2. JMH fixture minh họa
+### 22.2. Illustrative JMH Fixture
 
-Đoạn mã cần dependency `org.openjdk.jmh` và Jackson; không phải class chạy trực tiếp bằng `main`:
+This snippet requires `org.openjdk.jmh` and Jackson dependencies; it is not a standalone class run via `main`:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1341,51 +1341,51 @@ public class JsonCodecBenchmark {
 }
 ~~~
 
-Các method trả output để harness sử dụng và tránh bỏ kết quả; JMH xử lý warm-up/fork. Dù vậy fixture này chỉ đo **một shape nhỏ**: để đánh giá production cần parameterized record sizes, nested arrays, Unicode, null/missing, cold caches và output allocation. Đo Jackson codec và BSON codec với **cùng kiểu dữ liệu về mặt nghĩa**, cùng mức schema validation.
+Benchmark methods return their outputs so the harness consumes them and avoids dead-code elimination; JMH manages warm-up and forks. Even so, this fixture measures only **one small shape**: production evaluation needs parameterized record sizes, nested arrays, Unicode, null/missing fields, cold caches, and output allocation tracking. Compare Jackson and BSON codecs on **semantically identical data** with equivalent schema validation.
 
-### 22.3. Những gì JMH không đo
+### 22.3. What JMH Does Not Measure
 
-| Có thể đo bằng JMH | Cần load/integration test |
+| Measurable with JMH | Requires load/integration tests |
 |---|---|
-Encode/decode một object | Socket/TLS/connection pool latency |
-Allocations của serializer trong JVM | DB execution/index/query plan |
-So JSON/BSON codecs theo payload cố định | End-to-end p95/p99 trên nhiều tenants |
-Ảnh hưởng object shape, field count | Server compaction, replica writes, NRT refresh |
-Small vs large payload CPU | Backpressure, retry, timeouts, failover |
+| Single-object encode/decode | Socket/TLS/connection pool latency |
+| JVM serializer allocations | DB execution/indexes/query plans |
+| Comparing JSON/BSON codecs on fixed payloads | End-to-end p95/p99 across tenants |
+| Object shape and field count effects | Server compaction, replica writes, NRT refresh |
+| Small vs large payload CPU | Backpressure, retries, timeouts, failover |
 
-Không dùng một benchmark nhỏ để tuyên bố “Codec A nhanh gấp 3 trên mọi request”. Báo JVM/version/GC, sample sizes, hardware, payload corpus, throughput, allocation rate, lỗi và giới hạn ngoại suy.
+Never use a tiny benchmark to claim "Codec A is 3× faster on every request." Report JVM/version/GC, sample sizes, hardware, payload corpus, throughput, allocation rate, errors, and extrapolation limits.
 
-## 23. Thiết kế benchmark production-like cho NoSQL payload
+## 23. Designing Production-Like Benchmarks for NoSQL Payloads
 
-### 23.1. Dữ liệu mô phỏng phải có phân phối đúng
+### 23.1. Synthetic Data Must Match Real Distributions
 
-Đừng dùng 100.000 documents giống hệt nhau nếu production có skew:
+Do not use 100,000 identical documents if production has skew:
 
-- Record size p50/p95/p99, nested object depth, number of fields.
-- UTF-8 tiếng Việt, emoji, quotes, escapes, binary attachments.
-- Một số documents có arrays lớn, các fields missing/null, legacy schemas.
+- Record size p50/p95/p99, nested object depth, field counts.
+- Vietnamese UTF-8, emojis, quotes, escapes, binary attachments.
+- Some documents with huge arrays, missing/null fields, and legacy schemas.
 - Tenant/key hot spots, index selectivity, query mix.
-- Update/insert/delete rate, TTL/tombstones và background compaction.
+- Update/insert/delete rates, TTL/tombstones, and background compaction.
 - Cold vs warm cache, connection pool state, replication.
 
-Khi dùng dữ liệu thật, phải bảo vệ PII. Synthetic data cần giữ phân phối phù hợp nhưng không sao raw secrets.
+When sampling real data, protect PII. Synthetic data should mirror realistic distributions without copying raw secrets.
 
-### 23.2. Ma trận phương án
+### 23.2. Variant Matrix
 
-| Phương án | Điều cần giữ tương đương |
+| Variant | What must remain equivalent |
 |---|---|
-| Full document MongoDB read | Cùng query/filter/index/write load |
-| MongoDB projected summary | Cùng business output (không thiếu field cần thiết) |
-| Document→DTO→JSON | Cùng HTTP response schema |
-| Typed POJO codec | Cùng null/types và codec registry |
-| Redis JSON cached value | Cùng freshness/TTL và cache hit rate |
-| Redis compact binary cached value | Cùng schema/version/error behavior |
-| Cassandra selected columns | Cùng partition/range, returned business fields |
-| Neo4j scalar projection | Cùng graph traversal semantics/ACL |
+| Full MongoDB document read | Same query/filter/index/write load |
+| MongoDB projected summary | Same business output (no missing required fields) |
+| Document→DTO→JSON | Same HTTP response schema |
+| Typed POJO codec | Same null/type semantics and codec registry |
+| Redis JSON cached value | Same freshness/TTL and cache hit rate |
+| Redis compact binary cached value | Same schema/version/error behavior |
+| Cassandra selected columns | Same partition/range and returned business fields |
+| Neo4j scalar projection | Same graph traversal semantics/ACL |
 
-Nếu projected summary thiếu trường sản phẩm thực sự cần, nó **không được tính là phương án tương đương**. Nếu cache cải thiện p95 nhưng trả stale data quá SLO, đó không phải chiến thắng hiệu năng hợp lệ.
+If a projected summary omits a field the product actually requires, it **does not qualify as an equivalent variant**. If a cache improves p95 while serving stale data past the SLO, it is not a valid performance win.
 
-### 23.3. Tải đo phải gồm reads và writes
+### 23.3. Test Loads Must Include Reads and Writes
 
 ~~~text
 Phase 1: warm-up
@@ -1396,46 +1396,46 @@ Phase 5: cold cache / larger records
 Phase 6: recovery while backlogs exist
 ~~~
 
-Open-loop/arrival-rate testing hữu ích khi requests đến độc lập thời gian xử lý, tránh coordinated omission. Với các công cụ closed-loop, phải biết khi server chậm, số requests phát có thể giảm—p99 trông đẹp nhưng không phản ánh queueing thực.
+Open-loop/arrival-rate testing helps when requests arrive independently of completion time, avoiding coordinated omission. With closed-loop tools, note that when the server slows down, sent request rates can drop—making p99 look artificially clean while masking real queuing.
 
-### 23.4. Báo cả cải thiện lẫn chi phí
+### 23.4. Report Both Improvements and Costs
 
-Một bảng kết quả **giả định**:
+A **hypothetical** results table:
 
-| Phương án | p95 API | p99 API | Allocated bytes/request | Response bytes |
+| Variant | p95 API | p99 API | Allocated bytes/request | Response bytes |
 |---|---:|---:|---:|---:|
 | Full Mongo document | 240 ms | 720 ms | 2.1 MiB | 420 KiB |
 | Mongo projection + DTO | 105 ms | 280 ms | 270 KiB | 48 KiB |
 | Mongo projection + extra JSON String stage | 132 ms | 400 ms | 490 KiB | 51 KiB |
 
-**Tất cả con số là minh họa, không phải kết quả đo MongoDB hay Java.** Phương án projection tốt hơn về bytes và allocations trong ví dụ, nhưng cần kiểm tra workload, query plan và output correctness. Nếu thay đổi đẩy thêm một query khác ở mỗi request, tổng cải thiện có thể biến mất.
+**All numbers are illustrative, not measurements of MongoDB or Java.** Projection improves bytes and allocations in the example, yet you must still verify workload, query plans, and output correctness. If a change introduces an extra query per request elsewhere, net savings can vanish.
 
-### 23.5. Đo thay đổi cùng confidence/variation
+### 23.5. Measure Changes with Confidence and Variance
 
-Một lần chạy có CPU thấp bất thường không đủ. Thử nhiều runs/forks, kiểm soát background noise và công bố median/percentiles, variation, cỡ mẫu, tốc độ lỗi; so sánh ý nghĩa với SLO. Đừng công bố “giảm 0,8 ms” nếu biến thiên giữa runs là vài ms.
+A single run with unusually low CPU is insufficient. Run multiple iterations/forks, control background noise, and report medians/percentiles, variance, sample sizes, and error rates; evaluate significance against SLOs. Never advertise "0.8 ms reduction" when run-to-run variance is several milliseconds.
 
-## 24. Kiểm thử correctness trước khi ghi nhận lợi ích hiệu năng
+## 24. Test Correctness Before Claiming Performance Gains
 
-### 24.1. Các giá trị dễ bị biến dạng khi encode/decode
+### 24.1. Values Easily Distorted During Encode/Decode
 
-| Trường hợp | Rủi ro | Điều cần khẳng định |
+| Case | Risk | What to assert |
 |---|---|---|
-| `long` lớn hơn giới hạn số nguyên an toàn JS | JSON client làm tròn | API schema định nghĩa string/number chính xác |
-| MongoDB `Decimal128` | Convert sang `double` mất số lẻ | Giá trị tiền không bị thay đổi |
-| `Instant`, BSON Date, CQL timestamp | Mất timezone/precision | Round-trip đúng độ chính xác hợp đồng |
-| UUID/`ObjectId` | ID codec không ổn định | Không collision, round-trip đúng |
-| Unicode tiếng Việt | Wrong charset, escaped size | Text đúng chuẩn UTF-8 |
-| Null vs missing | Serializer mặc định bỏ fields | Ý nghĩa nghiệp vụ không bị đổi |
-| Binary data | Base64 overhead, subtype mất | Codec giữ đúng byte/subtype |
-| Mảng rỗng vs null | Lỗi mapping collection | DTO đúng invariant |
-| Nested/recursive object | Stack depth/cycles lớn | Serializer giới hạn hoặc xử lý theo policy |
-| Schema cũ/mới | Unknown fields/enum values | Backward/forward compatibility đã định nghĩa |
+| `long` exceeding JS safe integer limit | JSON client rounds value | API schema defines exact string/number contract |
+| MongoDB `Decimal128` | Converting to `double` loses fractional precision | Monetary values are unaltered |
+| `Instant`, BSON Date, CQL timestamp | Loss of timezone/precision | Round-trip preserves contracted precision |
+| UUID/`ObjectId` | Unstable ID codec | No collisions, exact round-trip |
+| Vietnamese Unicode | Wrong charset, escaped bloat | Text strictly valid UTF-8 |
+| Null vs missing | Default serializer drops fields | Business semantics preserved |
+| Binary data | Base64 expansion, lost subtype | Codec preserves bytes and subtype |
+| Empty array vs null | Collection mapping bugs | DTO preserves invariants |
+| Nested/recursive objects | Deep stack/cycles | Serializer enforces limits or policy |
+| Old/new schemas | Unknown fields/enum values | Backward/forward compatibility defined |
 
-Một serializer mới có thể nhanh hơn nhưng làm `12.30` thành `12.3` nếu contract yêu cầu scale, hoặc biến missing thành null làm sai truy vấn. Không chấp nhận cải thiện hiệu năng khi không còn dữ liệu tương đương.
+A new serializer might run faster by turning `12.30` into `12.3` when the contract requires scale, or turning missing into null and breaking queries. Never accept a performance gain when data equivalence breaks.
 
-### 24.2. Unit test round-trip
+### 24.2. Round-Trip Unit Test
 
-Ví dụ Java 17/JUnit 5 kiểm tra UTF-8 không đổi:
+Java 17/JUnit 5 example verifying UTF-8 preservation:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1457,9 +1457,9 @@ public class Utf8RoundTripTest {
 }
 ~~~
 
-Test này không đo tốc độ, mà bảo vệ correctness. Trong dự án thật, thêm round-trip cho Document/POJO/BSON/JSON/Redis codec, dữ liệu tiền tệ và versions của schema.
+This test does not measure speed; it protects correctness. In real projects, add round-trip tests for Document/POJO/BSON/JSON/Redis codecs, monetary types, and schema versions.
 
-### 24.3. Kiểm tra size budget bằng dữ liệu thật/fixture
+### 24.3. Enforcing Size Budgets Using Realistic Data/Fixtures
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -1480,79 +1480,79 @@ public final class MaxPayloadPolicy {
 }
 ~~~
 
-Đo **`serialized.length` sau đúng codec** đáng tin cậy hơn đo ký tự. Nhưng code chỉ hữu ích sau khi serializer đã cấp phát bytes; để chặn sớm một input cực lớn, cần thêm ingress size limit, streaming parser with limits, độ sâu nesting/field count cap và server request limits.
+Checking **`serialized.length` from the actual codec** is far more reliable than counting characters. However, this runs only after the serializer allocates the bytes; to block huge inputs early, combine ingress size limits, bounded streaming parsers, nesting-depth/field-count caps, and server request limits.
 
-### 24.4. Fuzz/edge-case tests
+### 24.4. Fuzz and Edge-Case Tests
 
-Thử ít nhất:
+Test at least:
 
-1. String rỗng, cực dài, Unicode combining marks, emojis.
-2. 10.000 fields ngắn vs 10 fields dài.
-3. Nested depth lớn, mảng rất dài, map keys khác type nếu framework cho phép.
-4. Negative/overflow values, NaN/Infinity nếu kiểu liên quan; JSON không có representation portable cho mọi giá trị đó.
-5. Date trước/sau epoch, timezone boundary và milliseconds/nanoseconds.
-6. Binary blob 0 bytes, 1 byte, vài MiB.
-7. Missing optional fields khi đọc dữ liệu schema cũ.
-8. Decoder gặp bytes lỗi/truncated frame hoặc invalid UTF-8 (theo policy: reject, replace hoặc quarantine).
+1. Empty strings, huge strings, Unicode combining marks, emojis.
+2. 10,000 short fields vs 10 long fields.
+3. Deep nesting, huge arrays, heterogeneous map keys if permitted.
+4. Negative/overflow values, `NaN`/`Infinity` where applicable; JSON has no portable representation for many of these.
+5. Pre/post-epoch dates, timezone boundaries, and millisecond/nanosecond precision.
+6. Binary blobs of 0 bytes, 1 byte, and several MiB.
+7. Missing optional fields when reading legacy schemas.
+8. Decoders encountering corrupt bytes, truncated frames, or invalid UTF-8 (per policy: reject, replace, or quarantine).
 
-Kiểm tra **thời gian và memory** khi parse input không tin cậy, tránh tổn thương từ payload có nesting cực sâu hoặc số fields cực lớn.
+Measure **time and memory** when parsing untrusted input to avoid vulnerabilities from deeply nested or wide payloads.
 
-## 25. Ma trận tích hợp để chứng minh giảm bytes và allocations
+## 25. Integration Matrix to Prove Byte and Allocation Reductions
 
-| Tình huống | Cách kiểm tra | Expected result |
+| Scenario | How to verify | Expected result |
 |---|---|---|
-| Mongo server projection | Full vs selected fields cùng filter | Giảm returned bytes/allocations mà vẫn đúng DTO |
-| Mongo cursor streaming | 1M records, xử lý từng page | Peak heap bounded, không tích lũy list |
-| Mongo large document | Document gần size limit | Reject/tách data model, không OOM bất ngờ |
-| Mongo BSON vs Extended JSON | Encode cùng fields/types | Không nhầm byte count với length của text |
-| Redis large value | 5 MB cached object, GET burst | Pool/network/JSON parse được đo và giới hạn |
-| Redis async mutable bytes | Sửa array trước send completion | Có ownership policy, không gửi bytes bị đổi |
-| Redis compressed value | Có/không nén cùng workload | Đo CPU, wire bytes, latency, correctness |
-| Cassandra wide partition | Một partition có skew | Phát hiện read/tombstone/compaction bottleneck |
-| Cassandra fetch size | 100 vs 1.000 rows/page | Đo peak heap, server/network round-trips |
-| Neo4j RETURN scalar vs path | Cùng business query | Không bỏ mất dữ liệu cần, giảm payload |
-| Neo4j supernode | Traversal qua node degree lớn | Giới hạn fan-out/timeout, không overload |
-| Java DTO vs Document mapping | Payload histogram thật | Đo allocations và GC, không thay semantics |
-| Buffer slice lifetime | Pooled buffer trả lại sớm | Không use-after-release/ghi đè dữ liệu |
-| HTTP gzip | Small vs large responses | Có lợi khi network-bound, không xấu khi CPU-bound |
-| Batch bytes limit | Mixed small/huge items | Không vượt server wire/request limits |
-| Retry under failure | Lost ACK hoặc throttling | Không nhân đôi tác động/bytes vô hạn |
-| Concurrent burst | 200 requests cùng trả nhiều MiB | Max heap/RSS và p99 trong budget |
-| Cancelled streaming | Client đóng connection | Cursors/transactions/buffers đóng đúng |
-| Multi-tenant ACL | Filter và projection thật | Không lộ fields ngoài quyền |
+| Mongo server projection | Full vs selected fields with same filter | Lower returned bytes/allocations with accurate DTO |
+| Mongo cursor streaming | 1M records processed per page | Bounded peak heap, no list accumulation |
+| Mongo large document | Document near size limit | Rejected/split in data model, no surprise OOM |
+| Mongo BSON vs Extended JSON | Encode identical fields/types | Never confuse text length with BSON wire bytes |
+| Redis large value | 5 MB cached object, GET burst | Pool/network/JSON parsing measured and bounded |
+| Redis async mutable bytes | Mutate array before send completion | Ownership policy prevents sending mutated bytes |
+| Redis compressed value | With/without compression on same workload | Measure CPU, wire bytes, latency, correctness |
+| Cassandra wide partition | Skewed partition | Identifies read/tombstone/compaction bottleneck |
+| Cassandra fetch size | 100 vs 1,000 rows/page | Measure peak heap and server/network round trips |
+| Neo4j RETURN scalar vs path | Same business query | Preserves needed data while shrinking payload |
+| Neo4j supernode | Traversal through high-degree node | Bounds fan-out/timeouts without overload |
+| Java DTO vs Document mapping | Real payload histogram | Measure allocations and GC without changing semantics |
+| Buffer slice lifetime | Pooled buffer returned early | No use-after-release or overwritten data |
+| HTTP gzip | Small vs large responses | Helps when network-bound, does not hurt when CPU-bound |
+| Batch bytes limit | Mixed small/huge items | Never exceeds server wire/request limits |
+| Retry under failure | Lost ACK or throttling | Does not amplify effects/bytes unboundedly |
+| Concurrent burst | 200 requests each returning multi-MiB | Max heap/RSS and p99 stay within budget |
+| Canceled streaming | Client closes connection | Cursors/transactions/buffers close cleanly |
+| Multi-tenant ACL | Real filters and projections | Never leaks unauthorized fields |
 
-Các ngưỡng dùng trong test phải lấy từ SLO/production capacity, không được coi những số trong ví dụ là mặc định của mọi hệ.
+Thresholds in tests must come from SLOs/production capacity; never treat illustrative example numbers as defaults for every system.
 
-### 25.1. Không tối ưu serialization trong khi query scan sai
+### 25.1. Do Not Tune Serialization While Queries Scan Badly
 
-Khi p95 tăng, dùng logic:
+When p95 rises, follow this decision flow:
 
 ~~~mermaid
 flowchart TD
-    P["API p95/p99 vượt SLO"]
-    M["Đo query, bytes, allocations, GC, network"]
-    Q{"DB query có scan/sort\nhoặc trả nhiều rows?"}
-    IDX["Tối ưu access pattern/index/filter"]
-    BY{"Returned bytes/payload\nhoặc heap lớn?"}
+    P["API p95/p99 exceeds SLO"]
+    M["Measure queries, bytes, allocations, GC, network"]
+    Q{"Does DB query scan/sort\nor return too many rows?"}
+    IDX["Optimize access pattern/index/filter"]
+    BY{"Are returned bytes/payload\nor heap large?"}
     PROJ["Projection/page size/read model"]
-    CPU{"Serialization CPU\nchiếm phần lớn?"}
+    CPU{"Does serialization CPU\ndominate?"}
     CODEC["Benchmark codec/DTO/buffer changes"]
     OTHER["Pool/network/GC/compaction/retries"]
-    VERIFY["Regression tests + benchmark lại"]
+    VERIFY["Regression tests + re-benchmark"]
     P --> M --> Q
-    Q -->|"Có"| IDX --> VERIFY
-    Q -->|"Không"| BY
-    BY -->|"Có"| PROJ --> VERIFY
-    BY -->|"Không"| CPU
-    CPU -->|"Có"| CODEC --> VERIFY
-    CPU -->|"Không"| OTHER --> VERIFY
+    Q -->|"Yes"| IDX --> VERIFY
+    Q -->|"No"| BY
+    BY -->|"Yes"| PROJ --> VERIFY
+    BY -->|"No"| CPU
+    CPU -->|"Yes"| CODEC --> VERIFY
+    CPU -->|"No"| OTHER --> VERIFY
 ~~~
 
-Sơ đồ đơn giản hóa thực tế có **nhiều bottlenecks đồng thời**. Sau một cải thiện, bottleneck khác có thể nổi lên; phải đo lại end-to-end.
+This simplified diagram omits that **multiple bottlenecks often coexist**. After fixing one, another may surface; re-measure end-to-end.
 
-### 25.2. Performance regression gate
+### 25.2. Performance Regression Gate
 
-Ví dụ CI/staging gate:
+Example CI/staging gate:
 
 ~~~text
 SLO:
@@ -1571,292 +1571,292 @@ Correctness:
   no lost/duplicated writes
 ~~~
 
-**Tất cả ngưỡng là giả định minh họa.** CI microbenchmark có noise nên cần phân biệt biến động bình thường và regression có ý nghĩa, dùng performance test environment ổn định/nhật ký kết quả nhiều lần.
+**All thresholds are illustrative hypotheses.** CI microbenchmarks are noisy, so distinguish normal variance from meaningful regressions using stable performance environments and multi-run logs.
 
-## 26. Năm tình huống thực tế và cách ra quyết định
+## 26. Five Practical Cases and How to Decide
 
-### 26.1. Case A — API danh sách order chậm dù Mongo query nhanh
+### 26.1. Case A — Order List API Slow Despite Fast Mongo Query
 
-**Dữ liệu:** mỗi Order chứa nhiều `items` và `audit`. API list cần 4 fields, nhưng driver đang fetch full documents.
+**Data:** each Order embeds many `items` and `audit` entries. The list API needs 4 fields, yet the driver fetches full documents.
 
-**Phát hiện:** server query p95 nhỏ; response bytes lớn, Java allocation rate cao, serializer nhiều CPU.
+**Finding:** server query p95 is low; response bytes are huge, Java allocation rate is high, and serializer CPU is heavy.
 
-**Thay đổi ưu tiên:** server projection, `limit/page`, typed summary DTO và một lần serialize JSON. Đo lại p95 API, bytes/request, GC. Chỉ tiếp tục custom BSON codec nếu profiling còn chứng minh nhu cầu.
+**Priority changes:** server projection, `limit/page`, typed summary DTO, and single-pass JSON serialization. Re-measure API p95, bytes/request, and GC. Pursue custom BSON codecs only if profiling still proves a need.
 
-**Vì sao:** Giảm số dữ liệu không cần thiết **trước khi đến Java** thường có lợi hơn làm Map→DTO nhanh thêm vài phần trăm.
+**Why:** dropping unneeded data **before it reaches Java** usually beats shaving a few percent off `Map→DTO` mapping.
 
-### 26.2. Case B — Redis cache hit nhưng ứng dụng vẫn quá tải
+### 26.2. Case B — Redis Cache Hit Yet Application Still Overloaded
 
-**Dữ liệu:** cache giữ full product JSON 700 KiB; UI cần tên và giá 100 bytes.
+**Data:** cache holds 700 KiB full product JSON; UI needs only name and price (100 bytes).
 
-**Phát hiện:** GET latency thấp, nhưng JSON parse/UTF-8 decode và HTTP serialization cao. Redis memory và network cũng lớn.
+**Finding:** `GET` latency is low, yet JSON parsing/UTF-8 decoding and HTTP serialization are high. Redis memory and network traffic are also large.
 
-**Thay đổi ưu tiên:** cache summary view hoặc tối ưu stored fields/format. Dùng TTL + invalidation đúng semantics; không làm cached price stale quá hợp đồng.
+**Priority changes:** cache a summary view or optimize stored fields/format. Use TTL + invalidation with proper semantics; never let cached prices go stale past contract limits.
 
-**Vì sao:** Tối ưu network payload và decode có thể tốt hơn tăng Redis pool; nhưng tạo thêm cache schema mang nghĩa vụ versioning/deletion.
+**Why:** shrinking network payloads and decoding can help more than enlarging the Redis pool, though extra cache schemas add versioning/deletion duties.
 
-### 26.3. Case C — Cassandra query đọc nhiều partitions, tăng fetch size không giải quyết
+### 26.3. Case C — Cassandra Query Reading Many Partitions; Raising Fetch Size Does Not Fix It
 
-**Dữ liệu:** telemetry từ 100.000 devices; API muốn lấy 30 ngày theo device, partition key không đủ chọn lọc.
+**Data:** telemetry from 100,000 devices; API fetches 30 days per device with an insufficiently selective partition key.
 
-**Phát hiện:** DB scanned rows và partition hot/tombstones cao, query p99 xấu; Java heap không phải nút chính.
+**Finding:** DB scanned rows, hot partitions, and tombstones are high, making query p99 poor; Java heap is not the main bottleneck.
 
-**Thay đổi ưu tiên:** thiết kế partition/time bucket và read path theo access pattern, chọn columns, giới hạn time window/response buckets; đo lại server execution và bytes.
+**Priority changes:** redesign partitions/time buckets and read paths around access patterns, select needed columns, and bound time windows/buckets; re-measure server execution and bytes.
 
-**Vì sao:** Đổi serializer JSON không thể sửa một CQL query phải quét quá nhiều dữ liệu.
+**Why:** swapping a JSON serializer cannot fix a CQL query that scans too much data.
 
-### 26.4. Case D — Neo4j trả cả graph path cho UI một danh sách tên
+### 26.4. Case D — Neo4j Returning Full Graph Paths for a Simple Name List
 
-**Dữ liệu:** UI chỉ cần 20 IDs và statuses, query trả `RETURN p` với path 4 hops có properties lớn.
+**Data:** UI needs only 20 IDs and statuses, yet the query uses `RETURN p` across 4-hop paths with large properties.
 
-**Phát hiện:** Bolt response bytes, Java object graphs và GC tăng theo degree/fan-out.
+**Finding:** Bolt response bytes, Java object graphs, and GC scale with degree/fan-out.
 
-**Thay đổi ưu tiên:** giới hạn relationship types/depth/fan-out, trả scalar projections, phân trang theo query semantics và index phù hợp.
+**Priority changes:** restrict relationship types/depth/fan-out, return scalar projections, paginate per query semantics, and add suitable indexes.
 
-**Vì sao:** Response nhỏ và đúng mục đích giảm network/allocations, đồng thời có thể giảm traversal work; không cần đổi graph driver khi query shape sai.
+**Why:** lean, purpose-built responses cut network/allocations and often traversal work; no driver swap fixes an over-broad query shape.
 
-### 26.5. Case E — Tối ưu sai: nén mọi payload
+### 26.5. Case E — Wrong Optimization: Compressing Every Payload
 
-**Dữ liệu:** phần lớn values 100–300 bytes, tỷ lệ cache/CPU-bound cao.
+**Data:** most values are 100–300 bytes with high cache/CPU utilization.
 
-**Phát hiện:** gzip giảm rất ít bytes nhưng p95 tăng do encode/decode; thêm temporary buffers.
+**Finding:** gzip saves negligible bytes while raising p95 due to encode/decode work and temporary buffers.
 
-**Quyết định:** tắt nén với small payload classes hoặc áp threshold có benchmark; nén ở nơi network-bound và data compressible. Không đánh đổi correctness hoặc privacy/security.
+**Decision:** disable compression for small payload classes or apply a benchmarked threshold; compress where network-bound and data is compressible. Never trade away correctness or privacy/security.
 
-## 27. Anti-pattern: tối ưu byte nhưng làm hệ thống tệ hơn
+## 27. Anti-Patterns: Saving Bytes While Making the System Worse
 
-| Anti-pattern | Vì sao sai | Phương án tốt hơn |
+| Anti-pattern | Why it is wrong | Better approach |
 |---|---|---|
-| Đo `String.length()` như số byte UTF-8 | UTF-16 units khác bytes | Đo encoded bytes/transport |
-| Dùng `Document.toJson()` để đo BSON size | Extended JSON không bằng BSON wire | Đúng BSON codec/metrics |
-| Encode JSON hai lần để lấy metric | Tăng CPU/allocations chính mình | Sampling hoặc transport instrumentation |
-| Fetch full Mongo doc rồi xóa field ở Java | Bytes đã đi qua mạng và decode | Server-side projection |
-| Đọc toàn collection vào `List` | Peak live heap/OOM | Bounded cursor/page processing |
-| Coi `batchSize` là tổng limit | Cursor vẫn có thể đọc mọi rows | Limit/page contract riêng |
-| Tăng Cassandra fetch size vô hạn | Large partitions/tombstones không biến mất | Key modeling/time buckets |
-| Neo4j `RETURN p` khi chỉ cần ID | Path results phình to | Scalar projection/bounded traversal |
-| Redis cache value quá lớn | Mỗi hit decode/copy lớn | Cache summary/typed fields |
-| Tự tuyên bố zero-copy từ `ByteBuffer.wrap` | Driver/TLS vẫn có thể copy | Profile thực, ownership đúng |
-| Giữ `slice` sau khi pool release | Dữ liệu bị ghi đè/use-after-release | Manage buffer lifetime |
-| Allocate direct buffer mỗi record | Allocation/native pressure | Pooled/bounded theo SDK |
-| Ép mọi số tiền sang double | Precision lỗi | Decimal/currency contract |
-| Đổi JSON codec nhưng bỏ null/missing | Business logic thay đổi | Schema/round-trip tests |
-| Rút ngắn tenant keys không có codec | Collision/cross-tenant | Stable namespacing/codec |
-| Nén tất cả dù payload nhỏ | CPU thêm, p95 xấu | Threshold/benchmark |
-| Benchmark chỉ một tiny object | Không đại diện size/skew | Corpus p50/p95/p99 và workloads |
-| Dùng JMH thay production load test | Không đo network/driver/pool | Micro + integration/perf tests |
-| Chỉ đo mean latency | Che p99/GC spikes | Histogram và error rate |
-| Giảm write concern để làm đẹp benchmark | Đổi durability contract | Giữ consistency tương đương |
-| Tăng pool khi server đang overload | Nhiều in-flight bytes hơn | Backpressure và capacity |
-| Retry full chunk khi một row lỗi | Retry amplification/duplicates | Per-item result và idempotency |
-| Log raw responses để debug | Copies, I/O và lộ PII | Size histogram/redacted samples |
-| Tách mọi field thành nhiều collections | N+1 queries/consistency overhead | Tách theo access pattern đã đo |
-| Tối ưu mà không đo lại end-to-end | Có thể không cải thiện SLO | Before/after cùng workload |
+| Measuring `String.length()` as UTF-8 bytes | UTF-16 units differ from bytes | Measure encoded/transport bytes |
+| Using `Document.toJson()` to measure BSON size | Extended JSON differs from BSON wire | Use actual BSON codec/metrics |
+| Encoding JSON twice just for metrics | Adds CPU/allocations you want to avoid | Sampling or transport instrumentation |
+| Fetching full Mongo docs then stripping fields in Java | Bytes already crossed network and decoded | Server-side projection |
+| Loading an entire collection into a `List` | Peak live heap / OOM | Bounded cursor/page processing |
+| Treating `batchSize` as total limit | Cursor can still read all rows | Separate limit/page contract |
+| Raising Cassandra fetch size indefinitely | Large partitions/tombstones remain | Key modeling / time buckets |
+| Neo4j `RETURN p` when only IDs are needed | Path results bloat | Scalar projections / bounded traversals |
+| Oversized Redis cached values | Heavy decode/copy on every hit | Cache summaries / typed fields |
+| Claiming zero-copy from `ByteBuffer.wrap` | Driver/TLS may still copy | Profile end-to-end, manage ownership |
+| Keeping `slice` after returning buffer to pool | Data overwritten / use-after-release | Manage buffer lifetimes |
+| Allocating a direct buffer per record | Allocation/native pressure | Pooled/bounded per SDK |
+| Converting all currency to `double` | Precision loss | Decimal/currency contract |
+| Swapping JSON codecs while dropping null/missing | Changes business logic | Schema/round-trip tests |
+| Shortening tenant keys without a codec | Collisions / cross-tenant leaks | Stable namespacing/codecs |
+| Compressing everything regardless of size | Extra CPU, worse p95 | Thresholds/benchmarks |
+| Benchmarking a single tiny object | Misses size distribution and skew | p50/p95/p99 corpus and mixed workloads |
+| Using JMH instead of production load tests | Misses network/driver/pool | Micro + integration/perf tests |
+| Measuring only mean latency | Hides p99/GC spikes | Histograms and error rates |
+| Lowering write concern to pretty up benchmarks | Alters durability contract | Keep equivalent consistency |
+| Growing pools while the server is overloaded | More in-flight bytes | Backpressure and capacity caps |
+| Retrying full chunk on a single row error | Retry amplification / duplicates | Per-item outcomes and idempotency |
+| Logging raw responses for debugging | Copies, I/O, and PII leaks | Size histograms / redacted samples |
+| Splitting every field across many collections | N+1 queries / consistency overhead | Split per measured access patterns |
+| Optimizing without re-measuring end-to-end | May not improve SLOs | Before/after on identical workloads |
 
-## 28. Bài tập thực hành và đáp án định hướng
+## 28. Practice Exercises and Guided Answers
 
-### Bài tập 1 — Kích thước String
+### Exercise 1 — String Size
 
-Một chương trình kiểm tra `text.length() <= 1000` rồi ghi “payload dưới 1 KB”. Vì sao sai?
+A program checks `text.length() <= 1000` and logs "payload under 1 KB." Why is this wrong?
 
-**Đáp án:** Java `String.length()` đếm UTF-16 code units, không phải UTF-8 bytes hay JSON-encoded bytes. UTF-8 với chữ có dấu/emoji và JSON escaping có thể lớn hơn nhiều. Đo đúng encoded bytes hoặc instrumentation serializer, đồng thời chặn input ở ingress.
+**Answer:** Java `String.length()` counts UTF-16 code units, not UTF-8 bytes or JSON-encoded bytes. UTF-8 with accented characters/emojis and JSON escaping can be much larger. Measure actual encoded bytes or serializer instrumentation, and enforce ingress limits.
 
-### Bài tập 2 — Đo BSON bằng JSON
+### Exercise 2 — Measuring BSON via JSON
 
-Đội phát triển dùng `document.toJson().getBytes(UTF_8).length` làm “số byte BSON”. Có đúng không?
+A team uses `document.toJson().getBytes(UTF_8).length` as "BSON byte count." Is that accurate?
 
-**Đáp án:** Không. `toJson()` là biểu diễn text/Extended JSON và có thể dài/khác loại BSON. Dùng codec encode BSON hoặc metrics thực của transport. Cần phân biệt BSON document bytes với message framing/compression.
+**Answer:** No. `toJson()` produces text/Extended JSON and differs in length and types from BSON. Encode with a BSON codec or inspect transport metrics. Also distinguish BSON document bytes from message framing and compression.
 
-### Bài tập 3 — BSON nhỏ hơn heap bao nhiêu?
+### Exercise 3 — How Much Heap Does BSON Use?
 
-Một document chiếm 20 KiB BSON. Có thể kết luận nó dùng đúng 20 KiB Java heap sau decode không?
+A document occupies 20 KiB of BSON. Can you conclude it uses exactly 20 KiB of Java heap after decoding?
 
-**Đáp án:** Không. Java Document/Map, array, String, boxed values và object headers có footprint khác. Đo retained size/allocations bằng profiler trên JDK/driver/schema cụ thể; không gán một hệ số cố định.
+**Answer:** No. Java `Document`/maps, arrays, `String`s, boxed values, and object headers have a different footprint. Profile retained size/allocations on your exact JDK, driver, and schema rather than assuming a fixed ratio.
 
-### Bài tập 4 — Query nhanh nhưng REST chậm
+### Exercise 4 — Fast Query, Slow REST API
 
-MongoDB execution 12 ms, API p95 270 ms. CPU profile cho thấy JSON serializer và GC chiếm phần lớn, response thường 1 MiB. Nên làm gì đầu tiên?
+MongoDB execution is 12 ms, API p95 is 270 ms. CPU profiling shows JSON serialization and GC dominate, with typical 1 MiB responses. What should you do first?
 
-**Đáp án:** Xác định fields thật sự cần; server-side projection/page size, tránh mapping/JSON encode lặp; đo allocated bytes và HTTP response size trước–sau. Chưa nên đổi index chỉ vì API chậm.
+**Answer:** Identify truly needed fields; apply server-side projection/page sizing and eliminate redundant mapping/JSON passes; measure allocated bytes and HTTP response size before/after. Do not change indexes merely because the API is slow.
 
-### Bài tập 5 — Full document vs projection
+### Exercise 5 — Full Document vs Projection
 
-Một document chứa `audit.history` 2 MiB, danh sách chỉ cần status và id. Java tải cả document rồi gọi `remove("audit")` trước serialize. Có giảm network/driver parse không?
+A document holds a 2 MiB `audit.history` while the list needs only `status` and `id`. Java fetches the full document and calls `remove("audit")` before serializing. Does that reduce network/driver parsing?
 
-**Đáp án:** Không, data đã được đọc và decode. Projection tại DB giảm chi phí trước Java; dùng query/index thích hợp và regression test đảm bảo DTO vẫn đúng.
+**Answer:** No, the data has already been read and decoded. Project at the DB to cut cost before Java; pair with proper queries/indexes and regression tests ensuring DTO correctness.
 
-### Bài tập 6 — Cursor streaming
+### Exercise 6 — Cursor Streaming
 
-Ứng dụng thay `into(new ArrayList<>())` bằng cursor nhưng vẫn thêm mọi Document vào một List lớn trước khi xuất file. Có giảm peak heap đáng kể không?
+An app replaces `into(new ArrayList<>())` with a cursor, yet still appends every `Document` to a giant `List` before exporting to a file. Does peak heap drop significantly?
 
-**Đáp án:** Không nhất thiết, vì vẫn giữ toàn objects trong List. Phải xử lý/ghi ra downstream theo chunks bounded và release references, có backpressure và close cursor.
+**Answer:** Not necessarily, because all objects remain referenced in the `List`. Process/write downstream in bounded chunks and release references, using backpressure and closing the cursor.
 
-### Bài tập 7 — `batchSize` của Cassandra
+### Exercise 7 — Cassandra `batchSize`
 
-Java Driver CQL `setPageSize(100)` có bảo đảm query chỉ trả tối đa 100 rows không?
+Does Cassandra Java Driver CQL `setPageSize(100)` guarantee a query returns at most 100 rows?
 
-**Đáp án:** Không. Đây là fetch/page size, không phải tổng giới hạn. Query/result iteration có thể lấy nhiều pages; dùng bounded API/query design và paging state phù hợp.
+**Answer:** No. That is the fetch/page size, not a total limit. Iteration/queries can fetch multiple pages; use bounded API/query designs and proper paging state.
 
-### Bài tập 8 — Thay ByteBuffer và gọi zero-copy
+### Exercise 8 — Swapping in `ByteBuffer` and Calling It Zero-Copy
 
-Codec thay `byte[]` bằng `ByteBuffer.wrap(byteArray)` rồi tuyên bố zero-copy từ application đến Redis qua TLS. Hợp lý không?
+A codec replaces `byte[]` with `ByteBuffer.wrap(byteArray)` and claims zero-copy from the application to Redis over TLS. Is that valid?
 
-**Đáp án:** Không. `wrap` chia sẻ mảng bytes ở một bước; driver/network/TLS còn có thể copy. Phải profile end-to-end và bảo vệ ownership của mutable byte array.
+**Answer:** No. `wrap` shares the byte array at one step; the driver, network, and TLS may still copy. Profile end-to-end and protect ownership of mutable byte arrays.
 
-### Bài tập 9 — Buffer được trả về pool quá sớm
+### Exercise 9 — Buffer Returned to Pool Too Early
 
-Một async Redis write giữ `ByteBuffer.slice()`, producer trả buffer gốc vào pool và ghi payload khác. Điều gì có thể xảy ra?
+An async Redis write holds `ByteBuffer.slice()`, while the producer returns the original buffer to a pool and writes another payload. What can happen?
 
-**Đáp án:** Slice cùng storage có thể nhìn dữ liệu bị ghi đè, dẫn đến corruption. Cần giữ buffer sống tới khi async send hoàn tất hoặc copy an toàn; tuân thủ API ownership/release.
+**Answer:** Because the slice shares storage, it can see overwritten data, causing corruption. Keep the buffer alive until async send completion or copy safely; follow API ownership/release rules.
 
-### Bài tập 10 — Redis pipeline với huge values
+### Exercise 10 — Redis Pipeline with Huge Values
 
-Pipeline 500 SET values, mỗi value 256 KiB, giảm round trips. Có làm tổng bytes truyền đi ít hơn tương ứng không?
+Pipelining 500 `SET`s of 256 KiB values cuts round trips. Does it reduce total transferred bytes proportionally?
 
-**Đáp án:** Không. Vẫn có khoảng 125 MiB payload thô cộng overhead; pipeline chủ yếu giảm RTT. Nên đo bytes in flight, memory và concurrency; cân nhắc giảm fields/size, compression khi có lợi.
+**Answer:** No. Roughly 125 MiB of raw payload plus overhead still crosses the wire; pipelining mainly cuts RTT. Measure in-flight bytes, memory, and concurrency; consider trimming fields/sizes or compressing when beneficial.
 
-### Bài tập 11 — Graph query trả path
+### Exercise 11 — Graph Query Returning Paths
 
-Neo4j query `RETURN p` qua 5 hops gây memory spikes. UI chỉ cần 50 node IDs. Chọn thay đổi nào trước?
+A Neo4j `RETURN p` query over 5 hops causes memory spikes. The UI needs only 50 node IDs. What change comes first?
 
-**Đáp án:** Giới hạn traversal hợp nghiệp vụ, trả scalar properties/IDs, giảm path materialization và test fan-out/supernodes. Đo Bolt response bytes, query plan và Java heap sau đó.
+**Answer:** Bound the traversal per business logic, return scalar properties/IDs, reduce path materialization, and test fan-out/supernodes. Measure Bolt response bytes, query plans, and Java heap afterward.
 
-### Bài tập 12 — Cassandra partition nóng
+### Exercise 12 — Hot Cassandra Partition
 
-Một partition chứa 50 triệu rows; chuyển codec sang binary giảm 10% decode CPU nhưng p99 vẫn 2 giây. Tại sao?
+A partition holds 50 million rows; switching to a binary codec cuts decode CPU by 10%, yet p99 stays at 2 seconds. Why?
 
-**Đáp án:** Bottleneck có thể nằm ở partition size, tombstones, compaction và scanned rows; codec không sửa access model sai. Thiết kế time bucket/query path và đo lại.
+**Answer:** The bottleneck likely lies in partition size, tombstones, compaction, and scanned rows; codecs do not fix a flawed access model. Redesign time buckets/query paths and re-measure.
 
-### Bài tập 13 — Nén dữ liệu
+### Exercise 13 — Compression
 
-Gzip giảm JSON 200 KiB xuống 40 KiB nhưng tăng CPU encode 5 ms. Nên bật không?
+Gzip shrinks 200 KiB JSON to 40 KiB while adding 5 ms of encode CPU. Should it be enabled?
 
-**Đáp án:** Cần đo p95/p99 dưới concurrency/network thực và CPU budget. Với network-bound có thể lợi, CPU-bound có thể xấu. Không kết luận từ tỷ lệ nén một payload.
+**Answer:** Measure p95/p99 under real concurrency, network conditions, and CPU budgets. It can help when network-bound and hurt when CPU-bound. Never decide from a single payload's compression ratio.
 
-### Bài tập 14 — Tiền tệ và serialization
+### Exercise 14 — Currency and Serialization
 
-Một serializer nhanh chuyển MongoDB Decimal128 thành Java Double rồi JSON number. Có an toàn không?
+A fast serializer converts MongoDB `Decimal128` to Java `Double` and then a JSON number. Is this safe?
 
-**Đáp án:** Không mặc định. Double có thể mất precision; dùng Decimal128/BigDecimal và representation JSON được API contract quy định. Kiểm tra round-trip và boundaries, không đánh đổi số tiền để nhanh hơn.
+**Answer:** Not by default. `Double` can lose precision; use `Decimal128`/`BigDecimal` and the JSON representation specified by the API contract. Test round-trips and boundaries rather than trading monetary accuracy for speed.
 
-### Bài tập 15 — Heap và RSS
+### Exercise 15 — Heap vs RSS
 
-Java heap `-Xmx=2 GiB`, container memory limit 2.2 GiB. Tại sao vẫn có thể bị OOM-killed?
+Java heap is `-Xmx=2 GiB`, container memory limit is 2.2 GiB. Why can it still be OOM-killed?
 
-**Đáp án:** Ngoài heap còn native/direct buffers, metaspace, stacks, code cache, JVM overhead và OS resources. Đo RSS/native memory và đặt budget phù hợp, không chỉ dựa `-Xmx`.
+**Answer:** Beyond heap, the process uses native/direct buffers, metaspace, thread stacks, code cache, JVM overhead, and OS resources. Measure RSS/native memory and budget accordingly rather than relying on `-Xmx` alone.
 
-### Bài tập 16 — Batch sizing
+### Exercise 16 — Batch Sizing
 
-Hai batches đều 100 records: batch A 50 KiB, batch B 25 MiB. Có thể đặt limit chỉ bằng record count không?
+Two batches both have 100 records: batch A is 50 KiB, batch B is 25 MiB. Can limits be set by record count alone?
 
-**Đáp án:** Không. Cần cả byte size, item limits, network buffers, server request caps và retry semantics. Một item quá lớn phải thay schema/chia payload; giảm số rows không giải quyết.
+**Answer:** No. Enforce both byte caps and item limits, accounting for network buffers, server request caps, and retry semantics. Oversized individual items require schema/payload splitting; lowering row count alone will not solve them.
 
-### Bài tập 17 — Benchmark có fairness không?
+### Exercise 17 — Is the Benchmark Fair?
 
-Đội thử codec A trên Java 21 với server 16 cores và codec B trên Java 17, máy 4 cores, dữ liệu khác nhau. Kết luận A nhanh hơn B có đáng tin?
+A team tests Codec A on Java 21 with a 16-core server and Codec B on Java 17 with 4 cores and different data. Is concluding A is faster than B trustworthy?
 
-**Đáp án:** Không. Cần cùng JDK/hardware/config/data/load và thống kê nhiều runs, hoặc kiểm soát/sửa đổi thử nghiệm sao cho cô lập được biến muốn đo.
+**Answer:** No. Keep JDK, hardware, configuration, data, and load identical across multiple statistical runs, or design the experiment to isolate the measured variable cleanly.
 
-### Bài tập 18 — JMH kết quả tốt, production không cải thiện
+### Exercise 18 — Great JMH Results, No Production Gain
 
-JMH cho thấy encoder mới nhanh gấp đôi, nhưng HTTP p95 giảm 1%. Giải thích?
+JMH shows a new encoder is 2× faster, yet HTTP p95 drops by only 1%. Why?
 
-**Đáp án:** Serialization có thể chỉ chiếm phần nhỏ end-to-end; network/DB/pool/GC/locking khác thống trị. Thử payload, allocation rate và query mix thật, không đánh đồng microbenchmark với SLO.
+**Answer:** Serialization may account for a small fraction of end-to-end time; network, DB, pools, GC, or locking dominate. Test with realistic payloads, allocation rates, and query mixes instead of equating microbenchmarks with SLOs.
 
-### Bài tập 19 — Retry và idempotency
+### Exercise 19 — Retries and Idempotency
 
-Batch trả timeout sau khi một số writes có thể đã commit; ứng dụng retry toàn bộ với random IDs. Vấn đề hiệu năng và tính đúng?
+A batch times out after some writes may have committed; the app retries the entire batch with random IDs. What are the performance and correctness issues?
 
-**Đáp án:** Network/retry amplification tăng, có nguy cơ duplicate/mất dữ liệu. Cần stable IDs, version/conditional writes, partial/unknown reconciliation và bounded retry. Một tối ưu batch không được làm mất idempotency.
+**Answer:** Network/retry amplification increases alongside duplicate/lost-data risks. Use stable IDs, versioned/conditional writes, partial/unknown reconciliation, and bounded retries. Batch optimizations must never break idempotency.
 
-### Bài tập 20 — Chọn kho khác hay sửa payload?
+### Exercise 20 — Add Another Store or Fix Payload?
 
-API MongoDB trả 500 KB per request trong khi người dùng chỉ cần 15 KB; truy vấn có index phù hợp. Redis cache hit chưa cải thiện p95 đáng kể. Nên ưu tiên gì?
+A MongoDB API returns 500 KB per request while users need 15 KB; the query already uses a proper index. Redis cache hits did not improve p95 much. What should come first?
 
-**Đáp án:** Kiểm tra server projection, read model/summary, mapping/serialization path và response budget. Thêm một kho khác có thể chỉ nhân dữ liệu và chi phí codec nếu không sửa query shape.
+**Answer:** Inspect server projections, summary/read models, mapping/serialization paths, and response budgets. Adding another store may just duplicate data and codec costs if query shapes stay unfixed.
 
-## 29. Checklist thiết kế và đánh giá trước khi tối ưu
+## 29. Design and Pre-Optimization Evaluation Checklist
 
-### 29.1. Access pattern và payload
+### 29.1. Access Patterns and Payloads
 
-1. **Fields:** Response thực sự cần những fields nào? Có server projection/selected columns/scalar returns không?
-2. **Keys:** Query/filter có index/partition key đúng không? Hay server phải scan quá nhiều rows?
-3. **Size distribution:** Đã đo p50/p95/p99 record size và response bytes, không chỉ average?
-4. **Units:** Đã phân biệt KB/KiB, Java String code units, UTF-8 bytes và BSON bytes?
-5. **Schema:** Có nested arrays/maps quá lớn hoặc columns phát triển vô hạn?
-6. **Pagination:** API có limit và cursor/keyset/paging state hợp lệ; không tích lũy toàn result?
-7. **Blob:** Trường binary lớn có cần nằm trong DB record hay nên tách với ownership rõ?
-8. **Consistency:** Tách summary/detail có thay freshness/transaction semantics không?
+1. **Fields:** Which fields does the response actually need? Are server projections/selected columns/scalar returns applied?
+2. **Keys:** Do queries/filters use proper indexes/partition keys, or is the server scanning too many rows?
+3. **Size distribution:** Have p50/p95/p99 record sizes and response bytes been measured, not just averages?
+4. **Units:** Have KB/KiB, Java String code units, UTF-8 bytes, and BSON bytes been distinguished?
+5. **Schema:** Are there overly large nested arrays/maps or unboundedly growing columns?
+6. **Pagination:** Does the API enforce limits and valid cursor/keyset/paging state without accumulating full results?
+7. **Blobs:** Do large binary fields belong in DB records, or should they be separated with clear ownership?
+8. **Consistency:** Does splitting summary/detail change freshness or transaction semantics?
 
-### 29.2. Java heap, buffers và codecs
+### 29.2. Java Heap, Buffers, and Codecs
 
-9. **Serialization:** Encode/decode có đang bị lặp qua nhiều intermediate formats/objects?
-10. **Codec:** Codec registry và các versions có giữ ObjectId/Decimal128/Instant/null đúng không?
-11. **Mapping:** Có tạo `Document→Map→DTO→Map→String→byte[]` không cần thiết không?
-12. **Allocation:** Có đo allocated bytes/request và live heap, GC pauses không?
-13. **Ownership:** ByteBuffer slices, pooled/Netty buffers có lifetime và release đúng không?
-14. **Off-heap:** Đã tính direct/native memory và RSS ngoài `-Xmx`?
-15. **Streaming:** Java có thực sự xử lý incremental với backpressure, hay chỉ đổi API rồi giữ mọi object?
-16. **Threading:** Client dùng chung đúng lifecycle; session/cursor/transaction không bị chia sẻ sai?
-17. **Error path:** Cancellation, timeout, retry có đóng streams/connections và không giữ buffers vô hạn?
+9. **Serialization:** Are encode/decode steps repeating across intermediate formats/objects?
+10. **Codecs:** Do codec registries and versions preserve `ObjectId`/`Decimal128`/`Instant`/null accurately?
+11. **Mapping:** Is code unnecessarily building `Document→Map→DTO→Map→String→byte[]`?
+12. **Allocation:** Are allocated bytes/request, live heap, and GC pauses measured?
+13. **Ownership:** Are `ByteBuffer` slices and pooled/Netty buffer lifetimes and releases managed properly?
+14. **Off-heap:** Have direct/native memory and RSS been budgeted beyond `-Xmx`?
+15. **Streaming:** Does Java actually process incrementally with backpressure, or merely swap APIs while buffering everything?
+16. **Threading:** Are shared clients scoped to proper lifecycles, and are sessions/cursors/transactions not improperly shared?
+17. **Error paths:** Do cancellations, timeouts, and retries close streams/connections without retaining unbounded buffers?
 
-### 29.3. Tính đúng và vận hành
+### 29.3. Correctness and Operations
 
-18. **Authorization:** Projection/read model vẫn kiểm tra tenant/field ACL, không đưa PII vào cache/index tùy tiện?
-19. **Precision:** Numeric/date/string representations có qua round-trip tests?
-20. **Write semantics:** Retry/idempotency và consistency không bị giảm để đạt throughput?
-21. **Cache:** TTL, invalidation, stale reads và schema version được định nghĩa?
-22. **Compression:** Có đo CPU, wire bytes và p99 trước khi bật đại trà?
-23. **Index/write amplification:** Giảm payload read có khiến writes, projections hoặc TCO tăng quá mức?
-24. **Capacity:** Có byte budgets trên request/response/batch và in-flight concurrency?
-25. **Bottleneck:** Đã chứng minh bottleneck là serialization/copy/size chứ không phải DB scan/compaction?
+18. **Authorization:** Do projections/read models still enforce tenant/field ACLs without caching PII indiscriminately?
+19. **Precision:** Do numeric/date/string representations pass round-trip tests?
+20. **Write semantics:** Are retry/idempotency and consistency preserved rather than traded away for throughput?
+21. **Caching:** Are TTL, invalidation, stale reads, and schema versions defined?
+22. **Compression:** Were CPU, wire bytes, and p99 measured before broad rollout?
+23. **Index/write amplification:** Does shrinking read payloads excessively inflate writes, projections, or TCO?
+24. **Capacity:** Are byte budgets enforced across requests/responses/batches and in-flight concurrency?
+25. **Bottleneck:** Is serialization/copying/size proven to be the bottleneck rather than DB scans/compaction?
 
-### 29.4. Benchmark và giao hàng
+### 29.4. Benchmarking and Delivery
 
-26. **Dataset:** Corpus đủ Unicode, nested structures, large tail values và hot tenants?
-27. **Benchmark:** Có JMH cho codec và load test cho end-to-end, dùng cùng hardware/JVM/settings?
-28. **SLO:** p95/p99, error rate, bytes/request, GC/native memory và throughput đều nằm trong budget?
-29. **Regression:** Có tests ngăn mất fields, null semantics, numeric precision hoặc buffer corruption?
-30. **Revisit:** Có dashboard và trigger khi record sizes/growth/QPS vượt mức thiết kế?
+26. **Dataset:** Does the corpus include Unicode, nested structures, large tail values, and hot tenants?
+27. **Benchmarks:** Are JMH for codecs and end-to-end load tests run on identical hardware/JVM/settings?
+28. **SLOs:** Are p95/p99, error rates, bytes/request, GC/native memory, and throughput within budget?
+29. **Regressions:** Do tests guard against dropped fields, altered null semantics, numeric precision loss, or buffer corruption?
+30. **Revisiting:** Are dashboards and triggers in place when record sizes, growth, or QPS exceed design bounds?
 
-## 30. Tài liệu kỹ thuật tham khảo và kết luận
+## 30. Technical References and Conclusion
 
-### 30.1. Các tài liệu nên đối chiếu khi triển khai
+### 30.1. References to Consult During Implementation
 
-Các khả năng/giới hạn của driver và API thay đổi theo phiên bản. Khi thiết kế thật, tra đúng bản tài liệu và test với dependency đang dùng:
+Driver and API capabilities/limits evolve by version. In real designs, consult the matching documentation and test against your pinned dependencies:
 
-- [MongoDB BSON Specification](https://bsonspec.org/) — cấu trúc BSON types, length và binary representation.
-- [MongoDB Manual — BSON Types](https://www.mongodb.com/docs/manual/reference/bson-types/) — types và semantics.
-- [MongoDB Manual — BSON Document Size](https://www.mongodb.com/docs/manual/reference/limits/) — limits và yêu cầu server.
-- [MongoDB Java Sync Driver](https://www.mongodb.com/docs/drivers/java/sync/current/) — codecs, projections, cursor/batch size và client.
-- [Redis Documentation](https://redis.io/docs/latest/) — Strings, memory, pipelining, persistence và data types.
+- [MongoDB BSON Specification](https://bsonspec.org/) — BSON types, lengths, and binary representation.
+- [MongoDB Manual — BSON Types](https://www.mongodb.com/docs/manual/reference/bson-types/) — types and semantics.
+- [MongoDB Manual — BSON Document Size](https://www.mongodb.com/docs/manual/reference/limits/) — limits and server constraints.
+- [MongoDB Java Sync Driver](https://www.mongodb.com/docs/drivers/java/sync/current/) — codecs, projections, cursors/batch sizes, and clients.
+- [Redis Documentation](https://redis.io/docs/latest/) — Strings, memory, pipelining, persistence, and data types.
 - [Apache Cassandra Documentation](https://cassandra.apache.org/doc/latest/) — partitions, CQL types, reads, tombstones.
-- [Apache Cassandra Java Driver Reference](https://docs.datastax.com/en/developer/java-driver/4.17/) — CQL codecs, paging và sessions (lưu ý version/vendor).
-- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/) — records/values, transactions và driver lifetime.
-- [Neo4j Cypher Query Tuning](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/) — query plans/record projections.
+- [Apache Cassandra Java Driver Reference](https://docs.datastax.com/en/developer/java-driver/4.17/) — CQL codecs, paging, and sessions (note version/vendor).
+- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/) — records/values, transactions, and driver lifetimes.
+- [Neo4j Cypher Query Tuning](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/) — query plans and record projections.
 - [OpenJDK JMH](https://openjdk.org/projects/code-tools/jmh/) — JVM microbenchmark harness.
-- [Java Flight Recorder](https://docs.oracle.com/en/java/javase/17/jfapi/) — JFR API/runtime observability trên JDK 17.
-- [Jackson Documentation](https://github.com/FasterXML/jackson-docs) — JSON serializer, modules và data binding.
+- [Java Flight Recorder](https://docs.oracle.com/en/java/javase/17/jfapi/) — JFR API/runtime observability on JDK 17.
+- [Jackson Documentation](https://github.com/FasterXML/jackson-docs) — JSON serializer, modules, and data binding.
 
-Tài liệu giúp xác định codec/API/limits, không phải bằng chứng giải pháp đạt p95 hay memory budget. Hiệu quả phụ thuộc JVM/driver versions, query schema, workload, cluster topology và cách triển khai.
+Documentation establishes codec/API limits; it does not prove a design meets p95 or memory budgets. Outcomes depend on JVM/driver versions, query schemas, workloads, cluster topologies, and implementation details.
 
-### 30.2. Kết luận
+### 30.2. Conclusion
 
-Chi phí của một truy vấn NoSQL không dừng ở thời gian engine tìm thấy records. **Serialization** dùng CPU để biến dữ liệu thành bytes/objects, **memory copying** có thể làm tăng allocation và peak memory khi đi qua driver, DTO, JSON và network, còn **record size** ảnh hưởng số bytes cần đọc/ghi, số objects sinh ra, GC, khả năng batch và chi phí storage/replication.
+The cost of a NoSQL query does not stop once the engine locates records. **Serialization** spends CPU turning data into bytes/objects, **memory copying** can inflate allocations and peak memory across drivers, DTOs, JSON, and the network, and **record size** drives read/write bytes, object counts, GC, batchability, and storage/replication costs.
 
-Một lộ trình tối ưu có kiểm chứng:
+A verifiable optimization roadmap:
 
 ~~~text
-1. Định nghĩa SLO và business output phải giữ đúng.
-2. Đo query plan, bytes/record và bytes/response p50/p95/p99.
-3. Đo allocation rate, CPU hotspots, GC và network.
-4. Giảm dữ liệu ngay tại nguồn:
-   projection, selected columns, scalar graph returns.
-5. Giới hạn số records/bytes và peak in-flight memory:
+1. Define SLOs and business outputs that must stay intact.
+2. Measure query plans, bytes/record, and bytes/response p50/p95/p99.
+3. Measure allocation rates, CPU hotspots, GC, and network traffic.
+4. Shrink data at the source:
+   projections, selected columns, scalar graph returns.
+5. Cap record/byte counts and peak in-flight memory:
    pages, streams, bounded batches, backpressure.
-6. Chỉ khi profile chứng minh mới tối ưu codecs/buffers/compression.
-7. Giữ types/precision, security, consistency và idempotency.
-8. Benchmark lại end-to-end, kiểm tra regression và tài nguyên.
+6. Optimize codecs/buffers/compression only when profiling proves it.
+7. Preserve types/precision, security, consistency, and idempotency.
+8. Re-benchmark end-to-end, checking regressions and resource usage.
 ~~~
 
-**Thứ tự ưu tiên thường có lý:** tránh đọc dữ liệu không cần thiết **trước**, giảm số objects/bản sao không cần thiết **sau**, rồi mới đầu tư vào codec/zero-copy optimizations phức tạp. Nhưng quyết định cuối phải do **số đo của ứng dụng Java và kho NoSQL cụ thể** dẫn dắt, chứ không phải khẩu hiệu “binary luôn nhanh”, “cache luôn rẻ” hoặc “ít dòng code nghĩa là ít allocations”.
+**A sensible priority order:** avoid reading unneeded data **first**, eliminate redundant objects/copies **second**, and invest in complex codec/zero-copy optimizations **last**. Ultimately, let **measurements from your specific Java application and NoSQL store** drive decisions—not slogans like "binary is always faster," "cache is always cheap," or "fewer lines of code means fewer allocations."

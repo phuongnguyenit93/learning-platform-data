@@ -1,62 +1,62 @@
-# Xử lý dữ liệu thay đổi đến trễ hoặc sai thứ tự
+# Handling Late-Arriving or Out-of-Order Change Data
 
-Khi xử lý tăng dần (*incremental processing*), pipeline không đọc và tính lại toàn bộ dữ liệu sau mỗi lần thay đổi, mà chỉ tiếp nhận những phần dữ liệu mới hoặc những thay đổi kể từ lần xử lý trước. Điều này tiết kiệm I/O, CPU và độ trễ nhưng đặt ra một vấn đề quan trọng: **thứ tự bản ghi đến bộ xử lý không nhất thiết là thứ tự thay đổi nghiệp vụ hoặc thứ tự commit ở nguồn**.
+In *incremental processing*, instead of re-reading and recomputing all data after every mutation, pipelines ingest only new records or changes since the previous run. This saves I/O, CPU, and latency, but introduces a major problem: **the order records arrive at the processor is not necessarily the business modification order or source commit order**.
 
-Ví dụ một đơn hàng được sửa giá ba lần, nhưng do mạng, phân vùng, retry hoặc khôi phục từ checkpoint, bản sửa mới nhất lại đến **trước** bản sửa cũ. Nếu mỗi lần nhận đều ghi đè trạng thái hiện tại, đơn có thể bị “quay về quá khứ”. Nếu một sự kiện đến trễ thuộc cửa sổ đã báo cáo, việc bỏ qua nó có thể khiến doanh thu và số lượng sai. Ngược lại, nếu một bản gửi lại bị cộng vào tổng lần nữa, số liệu sẽ bị nhân đôi.
+For example, an order's price is edited three times, yet due to networks, partitioning, retries, or checkpoint recovery, the newest edit arrives **before** an older edit. Overwriting current state upon every arrival sends the order "back in time." If a late event lands in an already-reported window, ignoring it corrupts revenue and counts. Conversely, re-adding a redelivered event inflates metrics twice.
 
-Trong chương **Xử lý tăng dần** của module **DATA_PROCESSING**, bài học này hướng dẫn phân biệt các dạng đến trễ và sai thứ tự, chọn **khóa/phiên bản** đủ tin cậy, thiết kế cập nhật **UPSERT/DELETE**, xử lý sự kiện theo **event time**, quản lý trạng thái, watermark, checkpoint và backpressure. Ví dụ sử dụng Java 17, Java Collections và Stream API; các bảo đảm khi chạy batch, streaming hoặc phân tán được nêu riêng để tránh nhầm logic xử lý bản ghi với khả năng của hệ thống vận hành.
+Within the **Incremental Processing** chapter of **DATA_PROCESSING**, this lesson teaches you to distinguish types of lateness and misordering, select reliable **keys/versions**, design **UPSERT/DELETE** updates, process events by **event time**, and manage state, watermarks, checkpoints, and backpressure. Examples use Java 17, Java Collections, and the Stream API; guarantees specific to batch, streaming, or distributed execution are called out separately so record-level logic is never confused with operational system guarantees.
 
-## 1. Một thay đổi có nhiều trục thời gian và thứ tự
+## 1. A Change Has Multiple Time and Ordering Axes
 
-Một bản ghi thay đổi thường liên quan đến các mốc **khác nhau**:
+A change record typically involves **distinct** markers:
 
-| Khái niệm | Ý nghĩa | Có dùng để xác định phiên bản mới nhất không? |
+| Concept | Meaning | Usable to determine latest version? |
 |---|---|---|
-| **Event time** | Thời điểm nghiệp vụ xảy ra theo nguồn | Dùng cho cửa sổ/báo cáo; **không mặc định** là thứ tự cập nhật DB |
-| **Commit/log position** | Thứ tự được xác nhận trong log của hệ nguồn, ví dụ vị trí CDC | Có thể dùng cho thứ tự thay đổi nếu nguồn bảo đảm và biết phạm vi |
-| **Entity revision / sequence** | Phiên bản tăng theo từng thực thể, ví dụ `orderId` | Thích hợp chọn phiên bản sau cùng nếu đơn điệu và không tái sử dụng |
-| **Ingestion time** | Thời điểm hệ nhận hoặc broker ghi nhận bản ghi | Hữu ích đo trễ; không luôn phản ánh thứ tự nguồn |
-| **Processing time** | Thời điểm worker thực thi logic | Dùng timer/TTL vận hành; không phải bằng chứng nghiệp vụ |
-| **Effective time** | Thời điểm một thay đổi có hiệu lực theo nghiệp vụ | Cần cho báo cáo lịch sử/temporal join; có thể bị sửa hồi tố |
+| **Event time** | When the business event occurred per source | Used for windows/reports; **not automatically** DB update order |
+| **Commit/log position** | Confirmed order in source log, e.g., CDC position | Usable for change order when guaranteed and scoped by source |
+| **Entity revision / sequence** | Monotonic version per entity, e.g., `orderId` | Ideal for picking final state if monotonic and non-reused |
+| **Ingestion time** | When ingestion or broker recorded the record | Useful for lag tracking; does not always mirror source order |
+| **Processing time** | When a worker executes logic | Used for operational timers/TTLs; not business evidence |
+| **Effective time** | When a change takes effect in business terms | Needed for historical reports/temporal joins; may be backdated |
 
-Giả sử cùng một đơn hàng `O-17` có các phiên bản đầy đủ (*after-image*) sau:
+Suppose order `O-17` has these full post-change versions (*after-images*):
 
-| Revision | Giá trị hiện tại của đơn | Event time | Thời điểm worker nhận |
+| Revision | Current order amount | Event time | Worker arrival time |
 |---:|---:|---|---|
-| 1 | 1.000 cent | 10:00 | 10:01 |
-| 2 | 1.800 cent | 10:02 | **10:08** |
-| 3 | 2.500 cent | 10:04 | **10:06** |
+| 1 | 1,000 cents | 10:00 | 10:01 |
+| 2 | 1,800 cents | 10:02 | **10:08** |
+| 3 | 2,500 cents | 10:04 | **10:06** |
 
-Nếu chỉ làm `state.put(orderId, incomingAmount)` theo thứ tự **nhận**, pipeline ghi 1.000 → 2.500 → **1.800**, dù revision 3 mới hơn. Kết quả cuối bị sai.
+Blindly running `state.put(orderId, incomingAmount)` in **arrival** order writes 1,000 → 2,500 → **1,800**, even though revision 3 is newer. The final result is wrong.
 
-Với bản ghi là **trạng thái đầy đủ sau thay đổi**, có thể chọn revision cao nhất (và xử lý xung đột rõ ràng) để trạng thái cuối là **2.500 cent**. Nhưng với bản ghi chỉ mang **phép cộng/trừ delta**, không thể dùng chiến lược ấy mà vẫn mong bảo toàn mọi tác động trung gian.
+When records carry **full post-change state**, selecting the highest revision (with explicit conflict handling) yields the right final state **2,500 cents**. When records carry only **additive/subtractive deltas**, you cannot skip intermediate revisions using that rule and still preserve all effects.
 
-**Nguyên tắc đầu tiên:** phải phân biệt *thứ tự vận chuyển*, *thứ tự sửa đổi dữ liệu* và *thứ tự thời gian nghiệp vụ* trước khi chọn cách xử lý.
+**First principle:** distinguish *transport order*, *data mutation order*, and *business event time* before selecting a processing strategy.
 
-## 2. Đến trễ, sai thứ tự, gửi lại và chỉnh sửa hồi tố không phải một hiện tượng
+## 2. Lateness, Out-of-Order, Redelivery, and Retroactive Edits Are Distinct Phenomena
 
-| Hiện tượng | Ví dụ | Nguy cơ | Hành động điển hình |
+| Phenomenon | Example | Risk | Typical action |
 |---|---|---|---|
-| **Out-of-order change** | Revision 3 đến trước revision 2 | Ghi đè phiên bản mới bằng phiên bản cũ | So revision/log position; buffer nếu cần mọi thay đổi |
-| **Late event** | Sự kiện lúc 10:03 đến sau lúc phát báo cáo 10:00–10:05 | Thiếu đóng góp hoặc phải sửa kết quả đã phát | Watermark, allowed lateness, upsert/retraction |
-| **Redelivery/replay** | Cùng `changeId` được nhận sau timeout | Cộng tác động hai lần | Dedup theo identity/idempotent sink |
-| **Correction hồi tố** | Ngày hôm nay sửa khoản tiền của giao dịch tuần trước | Báo cáo lịch sử không còn đúng | Bù trừ đóng góp cũ, tái tính cửa sổ/nhóm |
-| **Duplicate từ producer** | Một thao tác có ID mới nhưng thực ra là retry cùng ý định | Hai sự kiện có thể được coi hợp lệ | Cần khóa thao tác nghiệp vụ ổn định |
-| **DELETE đến muộn** | Xóa revision 4 tới sau revision 5 đã khôi phục đối tượng | Có thể xóa nhầm phiên bản mới | Giữ revision/tombstone và từ chối stale delete |
-| **Missing change** | Nhận v1 rồi v3, không thấy v2 | Mất tác động nếu là delta | Phát hiện gap, replay/backfill hoặc đối soát snapshot |
-| **Conflict cùng version** | Hai payload khác nhau cùng revision 7 | Không rõ cái nào đúng | Quarantine, lỗi contract hoặc dùng thứ tự phụ được nguồn bảo đảm |
+| **Out-of-order change** | Revision 3 arrives before revision 2 | Overwriting newer version with older one | Compare revision/log position; buffer if every transition is needed |
+| **Late event** | 10:03 event arrives after 10:00–10:05 report published | Missing contribution or needing report update | Watermark, allowed lateness, upsert/retraction |
+| **Redelivery/replay** | Same `changeId` received after timeout | Double-applying impact | Dedup by identity / idempotent sink |
+| **Retroactive correction** | Today edits amount of last week's transaction | Historical report becomes inaccurate | Compensate old contribution, recompute window/group |
+| **Producer duplicate** | Retry emits new ID with identical intent | Two events look distinct and valid | Needs stable business idempotency key |
+| **Late DELETE** | Revision 4 delete arrives after revision 5 recreation | Accidentally deleting newer state | Keep revision/tombstone and reject stale deletes |
+| **Missing change** | Receive v1 then v3, v2 absent | Lost effect if records are deltas | Detect gap, replay/backfill, or reconcile snapshot |
+| **Same-version conflict** | Two differing payloads share revision 7 | Unclear which is valid | Quarantine, contract error, or source-backed tie-breaker |
 
-Đừng dùng các từ “late” và “duplicate” như một loại lỗi duy nhất. Một event nghiệp vụ đến trễ nhưng có ID mới và hợp lệ **không phải duplicate**. Một bản gửi lại có thể được nhận rất sớm; nó vẫn là duplicate về **danh tính thay đổi**. Cùng `entityId` cũng không phải cùng event: một đơn hàng có thể được tạo, sửa, thanh toán và hủy qua nhiều thay đổi hợp lệ.
+Never lump "late" and "duplicate" into one bucket. A delayed valid business event carrying a fresh ID is **not a duplicate**. A redelivery can arrive milliseconds after the first message and is still a duplicate in **change identity**. Sharing an `entityId` does not make events duplicates either: an order undergoes creation, edits, payment, and cancellation across valid changes.
 
-## 3. Hợp đồng dữ liệu thay đổi: cần biết điều gì trước khi áp dụng?
+## 3. Change Data Contract: What Must Be Known Before Applying?
 
-Một bản ghi thay đổi điển hình có thể chứa:
+A typical change record may carry:
 
 ```text
 sourceId       = "order-service"
 entityId       = "O-17"
-changeId       = "chg-03"             # ổn định qua các lần gửi lại
-revision       = 3                    # tăng theo entity
+changeId       = "chg-03"             # stable across redeliveries
+revision       = 3                    # increments per entity
 operation      = UPSERT              # UPSERT | DELETE
 after          = {amountCents: 2500, orderTime: "..."}  # full image
 eventTime      = "2026-11-29T10:04:00Z"
@@ -64,75 +64,75 @@ receivedAt     = "2026-11-29T10:06:00Z"
 schemaVersion  = 1
 ```
 
-Hợp đồng tối thiểu phải trả lời:
+A minimum contract must specify:
 
-1. **Danh tính đối tượng:** khóa `(sourceId, entityId)` hay cần thêm `tenantId`/namespace? Một entity có thể tái sử dụng ID sau khi xóa không?
-2. **Danh tính thay đổi:** `changeId` có giữ nguyên khi producer retry không? Có trường hợp một thay đổi xuất hiện trên nhiều topic không?
-3. **Thứ tự đáng tin:** `revision` tăng theo từng entity, `sourceSequence` hay vị trí commit trong log? Nó có duy nhất, đơn điệu và có phạm vi nào?
-4. **Dạng payload:** mỗi UPSERT là **trạng thái đầy đủ** sau thay đổi, **patch**, hay **delta**? Có cả before-image không?
-5. **DELETE:** tombstone có phiên bản không? Khi xóa, còn phải giữ dấu vết phiên bản đến bao lâu?
-6. **Thời gian:** `eventTime`, `effectiveTime`, `receivedAt` được khai báo rõ về múi giờ, độ phân giải và khả năng thay đổi không?
-7. **Missing/replay/conflict:** làm sao biết thiếu phiên bản? Nếu cùng revision nhưng khác payload thì fail hay chọn theo thứ tự nguồn nào?
-8. **Phạm vi đầu ra:** cần trạng thái mới nhất, cần phát **từng thay đổi**, hay cần báo cáo lịch sử theo event-time?
-9. **Bảo đảm vận hành:** offset/checkpoint, transaction ở sink, khả năng replay và thời hạn state retention ra sao?
+1. **Entity identity:** key `(sourceId, entityId)` or also `tenantId`/namespace? Can IDs be reused after deletion?
+2. **Change identity:** does `changeId` remain stable on producer retries? Can one change appear across multiple topics?
+3. **Trustworthy order:** per-entity `revision`, `sourceSequence`, or log commit position? Is it unique, monotonic, and what is its scope?
+4. **Payload shape:** is each UPSERT a **full state**, **patch**, or **delta**? Are before-images included?
+5. **DELETE:** do tombstones carry versions? How long must version markers survive after deletion?
+6. **Time:** are `eventTime`, `effectiveTime`, and `receivedAt` explicitly defined for timezone, precision, and mutability?
+7. **Missing/replay/conflict:** how are gaps detected? On same-revision payload mismatches, fail or pick by which source order?
+8. **Output scope:** do you need latest state, **every individual change**, or historical event-time reports?
+9. **Operational guarantees:** offsets/checkpoints, sink transactions, replayability, and state retention limits.
 
-**Không lấy `receivedAt` hay `System.currentTimeMillis()` làm revision thay thế** khi nguồn có cơ chế thứ tự đáng tin. Đồng hồ giữa các node có thể lệch; hai commit có thể cùng timestamp; retry làm thay đổi thời điểm nhận nhưng không tạo thay đổi mới.
+**Never substitute `receivedAt` or `System.currentTimeMillis()` for revisions** when the source provides ordering. Node clocks skew; two commits share timestamps; retries alter arrival time without creating new business changes.
 
-### Thứ tự toàn cục và thứ tự theo khóa
+### Global Order vs. Per-Key Order
 
-`revision` có thể chỉ tăng trong từng `entityId`: revision 7 của đơn A **không so được** với revision 9 của đơn B về “cái nào được commit trước”. Nhiều partition Kafka có offset độc lập, không mặc nhiên tạo một thứ tự toàn cục. Một hệ CDC có log position/transaction metadata có thể cung cấp thứ tự commit trong một phạm vi xác định, nhưng phải kiểm hợp đồng cụ thể và cách xử lý transaction đa bảng/đa shard.
+A `revision` may increment solely per `entityId`: revision 7 of order A **cannot compare** against revision 9 of order B for "which committed first." Multiple Kafka partitions hold independent offsets without global order. A CDC system's log position/transaction metadata may provide commit order within a defined boundary, yet check your exact contract and multi-table/multi-shard handling.
 
-## 4. Hai chiến lược xử lý phụ thuộc dạng thay đổi
+## 4. Two Processing Strategies Depending on Change Shape
 
-### 4.1. UPSERT chứa trạng thái đầy đủ: giữ revision mới nhất
+### 4.1. Full-State UPSERT: Keep the Latest Revision
 
-Với một entity, nếu mỗi thay đổi mang **toàn bộ trạng thái sau khi commit**, ta có thể duy trì:
+If every change for an entity carries **complete post-commit state**, maintain:
 
 ```text
 state[entityKey] = (maxAppliedRevision, latestAfterImageOrTombstone)
 ```
 
-Quy tắc:
+Rules:
 
-- `incoming.revision > stored.revision`: áp dụng trạng thái mới.
-- `incoming.revision < stored.revision`: **STALE**, không ghi đè; vẫn có thể ghi metric.
-- `incoming.revision == stored.revision` và payload/change identity giống: **REPLAY**.
-- `incoming.revision == stored.revision` nhưng payload khác: **CONFLICT**, không chọn tùy ý.
-- UPSERT sau DELETE chỉ được phép khi revision cao hơn và **hợp đồng cho phép tái tạo** đối tượng.
+- `incoming.revision > stored.revision`: apply new state.
+- `incoming.revision < stored.revision`: **STALE**, do not overwrite; optionally record metrics.
+- `incoming.revision == stored.revision` with identical payload/change identity: **REPLAY**.
+- `incoming.revision == stored.revision` with differing payload: **CONFLICT**, never pick arbitrarily.
+- UPSERT after DELETE allowed only with a higher revision and **contract permission to recreate** entities.
 
-Cách này cho **trạng thái cuối cùng đúng theo revision lớn nhất đã quan sát** mà không buộc nhận đủ mọi revision trước đó, *nếu* payload là full after-image và không cần thực thi side effect bắt buộc cho mỗi thay đổi. Nếu revision 3 đến trước revision 2, có thể nhận revision 3 ngay; revision 2 sau đó bị bỏ vì cũ.
+This yields **accurate final state for the highest observed revision** without requiring every prior revision, *provided* payloads are full after-images and intermediate changes have no mandatory side effects. If revision 3 arrives before revision 2, apply revision 3 right away and discard revision 2 later as stale.
 
-**Giới hạn:** giữ snapshot mới nhất không chứng minh đã xử lý đầy đủ các sự kiện trung gian. Nếu nghiệp vụ cần phát hóa đơn cho mỗi lần thay đổi, ghi audit đầy đủ, trừ tồn kho bằng mỗi delta, hoặc xử lý transition có side effect, không được âm thầm bỏ revision bị trễ.
+**Limitation:** keeping only the latest snapshot does not prove all intermediate transitions were processed. If business logic must emit invoices per edit, record full audits, adjust inventory per delta, or trigger transition side effects, silently dropping delayed revisions is invalid.
 
-### 4.2. Delta/patch: phải bảo đảm đúng chuỗi thao tác
+### 4.2. Delta/Patch: Must Preserve Operation Sequence
 
-Giả sử nguồn phát các thao tác trên số dư:
+Suppose a source emits balance operations:
 
 ```text
-v1: đặt số dư ban đầu = 100
-v2: trừ 20
-v3: nhân đôi
+v1: initialize balance = 100
+v2: subtract 20
+v3: multiply by 2
 
-Thứ tự đúng: (100 - 20) × 2 = 160
-Đảo v2 và v3: (100 × 2) - 20 = 180   # sai
+Correct order: (100 - 20) × 2 = 160
+Swapped v2 & v3: (100 × 2) - 20 = 180   # wrong
 ```
 
-Với delta/patch không giao hoán, cần **áp dụng đủ những thay đổi theo thứ tự nguồn** hoặc dùng một cơ chế tái dựng snapshot đáng tin. Các lựa chọn:
+With non-commutative deltas/patches, you must **apply changes in strict source order** or reload a valid snapshot. Options:
 
-- Buffer theo `entityKey` và revision, chỉ áp dụng revision kế tiếp khi đã đủ tiền đề.
-- Phát hiện gap, retry lấy thay đổi thiếu, hồi phục từ log/checkpoint hoặc nạp lại after-image.
-- Đặt giới hạn số bản ghi chờ, thời hạn chờ và xử lý overflow/quarantine.
-- Nếu thiết kế hỗ trợ toán tử giao hoán/CRDT, có thể giảm phụ thuộc thứ tự **trong những điều kiện toán học và nghiệp vụ đã chứng minh**, không mặc định mọi phép cộng có thể replay vô hạn.
+- Buffer by `entityKey` and revision, applying the next revision only when predecessors are complete.
+- Detect gaps, request missing segments, recover from logs/checkpoints, or reload full after-images.
+- Bound pending buffer counts, wait times, and overflow/quarantine handling.
+- If the design uses commutative/CRDT operators, ordering dependency lessens **only under mathematically and business-proven conditions**; never assume blind addition tolerates infinite replays.
 
-Ngay cả với phép cộng giao hoán, **gửi lại cùng delta sẽ cộng hai lần** nếu không dedup theo `changeId`. Tính giao hoán **không đồng nghĩa idempotent**. Một nguồn CDC có before/after-image giúp tính delta bù trừ mà không cần replay thao tác cũ, nhưng vẫn phải xử lý version và lỗi trùng.
+Even with commutative addition, **redelivering the same delta adds twice** without `changeId` deduplication. Commutativity is **not idempotency**. CDC with before/after images computes compensating deltas without replaying old operations, yet still requires versioning and duplicate guards.
 
-## 5. Java 17: áp dụng after-image có bảo vệ phiên bản
+## 5. Java 17: Applying After-Images with Version Protection
 
-Ví dụ sau mô phỏng bảng materialized **đơn hàng hiện hành**, mỗi UPSERT mô tả **đầy đủ** giá trị sau sửa: `amountCents` là số cent USD dương và `orderTime` là thời điểm nghiệp vụ cần giữ. `DELETE` xóa trạng thái hoạt động nhưng vẫn giữ **tombstone có revision** để ngăn bản sửa cũ hồi sinh bản ghi.
+The example below models a materialized **current orders** table where each UPSERT holds **full** post-edit values: `amountCents` is positive USD cents and `orderTime` is the business timestamp. `DELETE` removes active status while keeping a **versioned tombstone** to prevent stale updates from resurrecting the record.
 
-Mục tiêu là phân biệt **APPLIED**, **STALE**, **REPLAY** và **CONFLICT**; trường `receivedAt` chỉ phục vụ quan sát và **không** tham gia đánh giá đồng nhất của thay đổi.
+The goal is distinguishing **APPLIED**, **STALE**, **REPLAY**, and **CONFLICT**; `receivedAt` is purely observational and **excluded** from change equality checks.
 
-### 5.1. Mô hình thay đổi và state
+### 5.1. Change and State Model
 
 ```java
 import java.time.Instant;
@@ -151,7 +151,7 @@ record OrderChange(
     Instant receivedAt
 ) {}
 
-// Nội dung nghiệp vụ của một revision; không chứa metadata nhận.
+// Business content of a revision; excludes transport arrival metadata.
 record AfterImage(
     ChangeKind kind, Long amountCents, Instant orderTime
 ) {}
@@ -165,9 +165,9 @@ enum ApplyDecision { APPLIED, STALE, REPLAY, CONFLICT }
 record ActiveOrder(OrderKey key, long amountCents, Instant orderTime) {}
 ```
 
-Với kiểu trên, `AfterImage(DELETE, null, null)` biểu diễn tombstone. `VersionedState` giữ revision của cả bản ghi đã xóa, còn `ActiveOrder` chỉ đại diện cho UPSERT đang hiệu lực.
+Here, `AfterImage(DELETE, null, null)` represents a tombstone. `VersionedState` preserves revisions for deleted records too, while `ActiveOrder` represents active UPSERTs only.
 
-### 5.2. Bộ cập nhật in-memory có kiểm tra revision
+### 5.2. In-Memory Applier with Revision Guard
 
 ```java
 import java.util.HashMap;
@@ -209,7 +209,7 @@ final class LatestOrderStore {
         );
     }
 
-    // Đồng bộ hóa đơn giản cho ví dụ trong một JVM.
+    // Simple synchronization for a single-JVM demo.
     synchronized ApplyDecision apply(OrderChange change) {
         AfterImage incoming = validate(change);
         VersionedState previous = state.get(change.key());
@@ -254,17 +254,17 @@ final class LatestOrderStore {
 }
 ```
 
-**Giải thích cơ chế:**
+**How it works:**
 
-1. `validate` xác nhận khóa, revision, loại thay đổi và after-image; dữ liệu sai bị từ chối **trước** khi cập nhật.
-2. Chỉ revision lớn hơn mới có quyền thay state. Revision nhỏ hơn không được làm lùi trạng thái.
-3. Cùng revision cần so cả `changeId` và `AfterImage`; việc metadata vận chuyển `receivedAt` khác nhau **không** tạo bản sửa nghiệp vụ mới.
-4. DELETE **không** xóa entry khỏi `Map` ngay; entry tombstone giữ `revision` để bản UPSERT cũ không được áp dụng sau DELETE.
-5. Tổng tiền được **tính lại từ materialized state hiện hành**, nên không tăng do replay/stale change. Cách này dễ kiểm chứng nhưng có chi phí `O(numberOfActiveOrders)` cho mỗi lần đọc tổng.
+1. `validate` verifies keys, revisions, operation types, and after-images; bad inputs fail **before** touching state.
+2. Only strictly greater revisions can mutate state. Lower revisions never regress state.
+3. Equal revisions check both `changeId` and `AfterImage`; differing transport timestamps `receivedAt` do **not** signal a new business edit.
+4. DELETE **does not** remove the `Map` entry immediately; the tombstone preserves `revision` so older UPSERTs cannot resurrect the order.
+5. Total cents are **recomputed from current materialized state**, preventing inflation from replays/stale events. This is easy to verify, costing `O(numberOfActiveOrders)` per total read.
 
-**Giới hạn của ví dụ:** `synchronized` chỉ bảo vệ các thao tác trong **một JVM**, không thay thế transaction giữa state/sink hay keyed state phân tán. `HashMap` không bền qua restart. Nếu khởi động lại với state rỗng, một revision cũ có thể được nhận như mới. Việc lưu checkpoint/restore và phiên bản cấu trúc state là trách nhiệm của runtime hoặc kho bền. Trong ví dụ, revision có thể **nhảy số** vì mỗi UPSERT là full after-image; nếu nguồn phát patch/delta hoặc yêu cầu side effect trên mọi revision, **không dùng** quy tắc này để bỏ qua gap.
+**Example limitations:** `synchronized` guards operations within **one JVM** only; it replaces neither state/sink transactions nor distributed keyed state. `HashMap` is not crash-durable. Restarting with empty state allows an old revision to be accepted as new. Persisting checkpoints/restores and state schema versioning belong to the runtime or durable store. Here revisions may **skip numbers** because every UPSERT carries a full after-image; if your source emits patches/deltas or mandates side effects per revision, **do not** skip gaps with this rule.
 
-### 5.3. Minh họa revision sai thứ tự, replay và DELETE muộn
+### 5.3. Demonstrating Out-of-Order Revisions, Replays, and Late DELETE
 
 ```java
 import java.time.Instant;
@@ -298,17 +298,17 @@ ApplyDecision d4 = store.apply(v4Delete);  // APPLIED
 long afterDelete = store.currentTotalCents();  // 0
 ApplyDecision d5 = store.apply(v3);        // STALE
 
-// Revision 3 đã quan sát, revision 2 đến sau không ghi đè.
-// DELETE revision 4 có hiệu lực; UPSERT revision 3 không hồi sinh order.
+// Revision 3 was already seen; arriving later, revision 2 does not overwrite.
+// DELETE revision 4 takes effect; UPSERT revision 3 does not resurrect order.
 ```
 
-Nếu hai bản cùng revision 3 mang hai amount khác nhau, hàm trả `CONFLICT` để caller đưa vào nhánh điều tra, **không** chọn bản đến sau. Các biến `d1`–`d5` và hai tổng tạo cơ sở cho bài kiểm thử ở phần sau.
+If two revision-3 records carry different amounts, `apply` returns `CONFLICT` so callers route to investigation rather than picking last-arrived. Variables `d1`–`d5` and the two totals form the basis for the tests later on.
 
-## 6. Tổng hợp tăng dần: phải bù trừ đóng góp cũ
+## 6. Incremental Aggregation: Must Compensate Old Contributions
 
-Mô hình `LatestOrderStore` tính lại tổng tiền bằng cách quét state hiện hành. Khi cần xử lý rất nhiều đơn liên tục, một hệ thống có thể giữ **aggregate tăng dần** theo khách hoặc ngày. Lúc ấy update không chỉ “cộng amount mới”; phải **rút đóng góp cũ** và thêm đóng góp mới.
+`LatestOrderStore` recomputes totals by scanning current state. Under continuous high volume, systems maintain **incremental aggregates** by customer or day. There, updates cannot just "add new amount"; they must **retract the old contribution** and add the new one.
 
-Gọi `contribution(old)` là giá trị mà phiên bản đang lưu đưa vào nhóm, `contribution(new)` là giá trị của phiên bản mới hợp lệ:
+Let `contribution(old)` be the value the stored version contributed to its group, and `contribution(new)` be that of the valid new version:
 
 \[
  A_{\text{new}} =
@@ -317,56 +317,56 @@ Gọi `contribution(old)` là giá trị mà phiên bản đang lưu đưa vào 
  + \operatorname{contribution}(\text{new}).
 \]
 
-Với một order:
+For a single order:
 
-| Thay đổi hợp lệ | Trạng thái trước | Trạng thái sau | Delta của tổng hiện hành |
+| Valid change | Old state | New state | Delta on current total |
 |---|---:|---:|---:|
-| `INSERT v1` | Không có | 1.000 | +1.000 |
-| `UPDATE v2` | 1.000 | 1.800 | **+800**, không phải +1.800 |
-| `UPDATE v3` | 1.800 | 2.500 | **+700**, không phải +2.500 |
-| `DELETE v4` | 2.500 | Không còn | **-2.500** |
-| Replay `v3` sau `v4` | Không còn, tombstone v4 | Không đổi | **0** |
+| `INSERT v1` | Absent | 1,000 | +1,000 |
+| `UPDATE v2` | 1,000 | 1,800 | **+800**, not +1,800 |
+| `UPDATE v3` | 1,800 | 2,500 | **+700**, not +2,500 |
+| `DELETE v4` | 2,500 | Removed | **-2,500** |
+| Replay `v3` after `v4` | Absent, tombstone v4 | Unchanged | **0** |
 
-Nếu v3 đến **trước** v2 và chứa **full after-image**, phép chuyển từ trạng thái v1 sang v3 cần áp dụng `+1500`; khi v2 đến sau, coi là stale và không áp dụng. Kết quả hiện hành vẫn là 2.500. Nhưng nếu v3 chỉ là `+700` chứ **không** mang trạng thái mới, không thể bỏ qua delta v2 `+800` trừ khi đã có snapshot đủ mới hoặc chiến lược tổng hợp khác được chứng minh.
+If v3 arrives **before** v2 carrying a **full after-image**, moving from v1 to v3 applies `+1500`; when v2 arrives later, it is stale and ignored, still yielding 2,500. Yet if v3 carried only `+700` **without** full new state, you cannot skip v2's `+800` delta unless a fresh snapshot or verified aggregation strategy covers it.
 
-### Khi thay đổi khóa nhóm hoặc thời gian nghiệp vụ
+### When Group Keys or Business Time Change
 
-Giả sử đơn `O-17` ở revision 2 được ghi cho **ngày 29/11** với 1.800 cent. Revision 3 sửa cả thời gian nghiệp vụ sang **ngày 30/11**, số tiền 2.500 cent:
+Suppose order `O-17` at revision 2 posted to **Nov 29** with 1,800 cents. Revision 3 shifts its business time to **Nov 30** with 2,500 cents:
 
 ```text
 Before:  (day=2026-11-29, amount=1800)
 After:   (day=2026-11-30, amount=2500)
 
-date[2026-11-29] -= 1800   // rút khỏi nhóm cũ
-date[2026-11-30] += 2500   // thêm vào nhóm mới
+date[2026-11-29] -= 1800   // retract from old group
+date[2026-11-30] += 2500   // add to new group
 ```
 
-Chỉ cập nhật nhóm ngày mới sẽ làm ngày cũ vẫn chứa đóng góp đã lỗi thời. Khi nhóm theo `customerId`, currency, partition hay cửa sổ event-time, áp dụng nguyên tắc tương tự: **remove old contribution, add new contribution**.
+Updating only the new day leaves stale contributions stranded in the old day. For `customerId`, currency, partitions, or event-time windows, follow the same rule: **remove old contribution, add new contribution**.
 
-**Điều kiện để cập nhật đúng:** state phải còn giữ **old value** và **old group key** hoặc có cách dựng lại giá trị cũ. Phép cập nhật state revision, tổng nhóm và ghi sink cần được phối hợp nguyên tử hoặc bằng giao thức idempotent/changelog, nếu không crash giữa hai bước có thể làm lệch số liệu. `Math.subtractExact` và `Math.addExact` giúp phát hiện overflow/underflow số nguyên ở cấp JVM; không tự cung cấp giao dịch phân tán.
+**Precondition for accurate updates:** state must retain the **old value** and **old group key** or have a way to reconstruct them. Updating revision state, group totals, and sink writes must coordinate atomically or via idempotent/changelog protocols, otherwise mid-step crashes drift figures. `Math.subtractExact` and `Math.addExact` catch JVM integer overflow/underflow; they do not provide distributed transactions.
 
-### Tránh cách sửa sai bằng `SUM(DISTINCT amount)`
+### Avoid the Broken `SUM(DISTINCT amount)` Workaround
 
-Hai đơn hàng khác ID cùng 1.800 cent vẫn là hai đơn hợp lệ. `SUM(DISTINCT amount)` có thể xóa mất một khoản tiền thật, còn `COUNT(*)` trên changelog có thể đếm nhiều revision của cùng đơn. Phải chọn đúng **grain** (một dòng hiện hành cho một entity hay một sự kiện thay đổi) và đúng khóa theo hợp đồng.
+Two distinct orders sharing 1,800 cents are both valid orders. `SUM(DISTINCT amount)` drops real revenue, while `COUNT(*)` over a changelog counts multiple revisions of one order. Pick the proper **grain** (one current row per entity vs. one change event) and keys per contract.
 
-## 7. Khi nào phải chờ các revision còn thiếu?
+## 7. When Must You Wait for Missing Revisions?
 
-**Revision tăng** chỉ cho biết thứ tự, không tự đảm bảo mọi revision đã đến. Có hai trường hợp:
+**Increasing revisions** indicate order, not that every revision arrived. Two scenarios exist:
 
-**Trường hợp A — full after-image, chỉ cần trạng thái hiện tại:** đang giữ v1, nhận v3 trước v2. Có thể áp dụng v3 ngay, bỏ v2 khi nó đến. Hệ thống cần công bố rằng những trạng thái trung gian không được phát thành tác động nghiệp vụ độc lập; lịch sử đầy đủ cần lưu ở changelog/audit riêng.
+**Case A — full after-images, only current state needed:** holding v1, receive v3 before v2. Apply v3 immediately and discard v2 when it arrives. The system must disclose that intermediate states do not trigger standalone business side effects; full audit trails belong in a separate changelog.
 
-**Trường hợp B — patch/delta hoặc cần xử lý mọi transition:** đang giữ v1, nhận v3 nhưng thiếu v2. Phải chờ hoặc truy xuất v2 trước, vì:
+**Case B — patches/deltas or every transition must run:** holding v1, receive v3 while v2 is missing. You must wait for or fetch v2 first, because:
 
 ```text
-State ban đầu = 100
+Initial state = 100
 v2: SUBTRACT 20
 v3: MULTIPLY 2
 
-Đúng: 160
-Sai khi áp v3 rồi v2: 180
+Right: 160
+Wrong if applying v3 then v2: 180
 ```
 
-Hướng xử lý delta theo revision **liên tiếp trong từng key**:
+Delta handling under **contiguous per-key** revisions:
 
 ```text
 expectedRevision = lastAppliedRevision + 1
@@ -379,19 +379,19 @@ else:
     recognize replay/stale; verify change identity if possible
 ```
 
-Đây là pseudocode, **không phải** một thuật toán có thể sao chép nguyên xi cho mọi nguồn: một số producer có sequence toàn cục với các số bị bỏ qua trên từng entity; ở đó `lastRevision + 1` **không** phải revision kế tiếp hợp lệ cho entity. Cần contract xác nhận sequence **liên tiếp theo khóa**, hoặc phải dùng cơ chế offset/log/query thích hợp để biết có thực sự thiếu thay đổi.
+This is pseudocode, **not** copy-paste logic for every source: some producers use global sequences with gaps per entity, where `lastRevision + 1` is **not** the next valid entity revision. Verify a **per-key contiguous sequence** contract, or use log offsets/queries to know whether changes are genuinely missing.
 
-**Giới hạn buffer là bắt buộc.** Nếu v2 không bao giờ đến, v3 không được treo vô hạn. Đặt ngưỡng số key chờ, độ dài hàng đợi, thời hạn chờ; khi quá hạn có thể lấy snapshot mới, yêu cầu replay, chuyển key sang quarantine hoặc fail công đoạn theo yêu cầu độ đúng. Không tự bỏ gap rồi tiếp tục áp patch không có căn cứ.
+**Bounded buffering is mandatory.** If v2 never arrives, v3 must not hang forever. Set caps on pending keys, queue depth, and wait time; on timeout, fetch a fresh snapshot, request replay, quarantine the key, or fail per accuracy requirements. Never silently skip gaps and keep applying patches blindly.
 
-### “Cập nhật mới nhất thắng” có thực sự nghĩa là last-write-wins?
+### Does "Latest Update Wins" Truly Mean Last-Write-Wins?
 
-“Last” phải chỉ rõ là **lần commit cuối ở nguồn** hay **lần đến consumer cuối**. Quy tắc “last received wins” trên dữ liệu đến sai thứ tự gần như chắc chắn làm lùi phiên bản. Nếu nhiều producer được phép ghi đồng thời và không có thứ tự total được nguồn bảo đảm, việc chọn theo timestamp cần một chính sách conflict resolution/chủ sở hữu rõ ràng; không ngầm coi timestamp hệ thống là một clock toàn cục hoàn hảo.
+"Last" must specify **last committed at source** vs. **last received by consumer**. "Last received wins" on out-of-order streams almost certainly regresses versions. When multiple producers write concurrently without source-guaranteed total order, timestamp-based resolution requires explicit ownership/conflict policies; never treat system clocks as an ideal global clock.
 
-## 8. Event-time, watermark và dữ liệu đến muộn
+## 8. Event-Time, Watermarks, and Late Data
 
-Vấn đề **sai thứ tự revision** khác vấn đề **sự kiện đến muộn so với cửa sổ event-time**. Một UPSERT có revision cao nhất vẫn có thể sửa lại giao dịch thuộc **cửa sổ quá khứ**.
+**Out-of-order revisions** differ from **events arriving late relative to event-time windows**. Even a highest-revision UPSERT can modify a transaction in a **past window**.
 
-Giả sử cửa sổ tổng tiền `[10:00, 10:05)` đã phát giá trị lúc hệ thống nhận watermark tới 10:05. Sau đó, một sự kiện với `eventTime=10:03` tới. Việc nó được xử lý hay không phụ thuộc hợp đồng **allowed lateness** và trạng thái cửa sổ còn được giữ.
+Suppose total-revenue window `[10:00, 10:05)` emitted when the watermark reached 10:05. Afterward, an event with `eventTime=10:03` arrives. Whether it is processed depends on the **allowed lateness** contract and whether window state is still retained.
 
 ```text
 Event time:  10:00 -------- 10:03 -------- 10:05 -------- 10:07
@@ -399,93 +399,93 @@ Event time:  10:00 -------- 10:03 -------- 10:05 -------- 10:07
                                 |
 Processing time:        ... later arrival ...
                                 |
-Watermark:  tiến độ event-time do runtime xác định
+Watermark:  event-time progress determined by runtime
 ```
 
-Một thiết kế có thể:
+A design may:
 
-1. Phát kết quả **tạm** khi watermark đạt mốc kết thúc cửa sổ.
-2. Tiếp nhận và bù trừ các bản ghi muộn còn trong allowed lateness.
-3. Phát **UPDATE/retraction/upsert** với cùng khóa cửa sổ thay vì append một tổng mới không có liên hệ.
-4. Sau khi vượt mốc hoàn tất theo hợp đồng, dừng cập nhật thông thường; dữ liệu quá muộn chuyển sang nhánh đối soát/backfill hoặc chính sách loại có ghi nhận.
+1. Emit **provisional** results when the watermark passes window end.
+2. Accept and adjust late arrivals still within allowed lateness.
+3. Emit **UPDATE/retraction/upsert** keyed by the same window rather than appending an unlinked total.
+4. After passing finality per contract, stop routine updates; route overdue records to reconciliation/backfill or logged rejection policies.
 
-**Watermark là tín hiệu tiến độ event-time, không chứng minh tuyệt đối rằng mọi event cũ đều đã tới.** Hơn nữa, watermark **không xếp thứ tự revision trong CDC** và không thay thế kiểm tra `changeId` hoặc version. Một sự kiện đến muộn hợp lệ có thể có revision mới nhất; một bản sửa revision cũ có thể đến ngay trong cửa sổ hiện tại nhưng vẫn phải bị coi là stale.
+**Watermarks are an event-time progress signal, not absolute proof that all old events have arrived.** Moreover, watermarks **do not order CDC revisions** and never replace `changeId` or version checks. A valid late event may carry the latest revision, while an old-revision edit arriving within the active window is still stale.
 
-### Correction hồi tố vượt cửa sổ
+### Retroactive Corrections Beyond Windows
 
-Nếu hôm nay nhận revision mới sửa `orderTime` hoặc amount của đơn tuần trước, việc sửa doanh thu ngày cũ có thể nằm **ngoài allowed lateness thông thường**. Khi đó cần một đường **historical correction/backfill**:
+If a new revision today edits `orderTime` or amount for last week's order, correcting old daily revenue falls **outside normal allowed lateness**. That requires a **historical correction/backfill** path:
 
-- Xác định cửa sổ/nhóm cũ và mới bị ảnh hưởng.
-- Tìm trạng thái trước/sau đúng phiên bản.
-- Phát điều chỉnh hoặc tái tính báo cáo lịch sử từ snapshot/changelog đáng tin.
-- Gắn `revision/runId` và bảo đảm sink có thể thay thế giá trị cũ.
+- Identify affected old and new windows/groups.
+- Resolve properly versioned before/after states.
+- Emit adjustments or recompute historical reports from reliable snapshots/changelogs.
+- Attach `revision/runId` and ensure sinks replace prior values cleanly.
 
-Đây là quyết định nghiệp vụ về **khả năng sửa lịch sử**, không chỉ là “đợi watermark lâu hơn”. Để báo cáo đã chốt vĩnh viễn, có thể dùng bút toán điều chỉnh ở kỳ sau thay vì viết lại kỳ trước; hai cách có ngữ nghĩa khác nhau và phải được công bố.
+This is a business decision on **historical mutability**, not simply "waiting longer on watermarks." For permanently closed books, you can post adjusting entries to a subsequent period instead of rewriting past periods; the two semantics differ and must be documented.
 
-## 9. CDC, backfill và việc chuyển từ snapshot sang thay đổi tăng dần
+## 9. CDC and Backfills: Transitioning from Snapshots to Incremental Changes
 
-Trong pipeline từ cơ sở dữ liệu, *change data capture* (CDC) đọc các thay đổi từ log/luồng sự kiện. Khi khởi động lần đầu, hệ thống thường cần **snapshot ban đầu** rồi mới xử lý CDC tiếp theo. Nếu phối hợp sai ranh giới, có thể **bỏ sót** một update phát sinh giữa lúc chụp và lúc bắt đầu theo dõi, hoặc **áp dụng hai lần** cùng một thay đổi.
+In database pipelines, *change data capture* (CDC) reads changes from logs/event streams. On initial startup, systems usually need an **initial snapshot** before streaming subsequent CDC. Misaligning the boundary either **drops** updates made between capture and stream start or **applies the same change twice**.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
-T0: bắt đầu snapshot nhất quán / xác định mốc log
+T0: start consistent snapshot / record log cut
   |
-  +---- đọc trạng thái bảng tại mốc snapshot
+  +---- read table state at snapshot boundary
   |
-  +---- ghi lại hoặc buffer changes theo commit/log position
+  +---- record or buffer changes by commit/log position
   |
-T1: snapshot hoàn tất
+T1: snapshot completes
   |
-  +---- chuyển tiếp sang CDC không có gap / xử lý overlap idempotent
+  +---- transition to CDC without gaps / handle overlap idempotently
   |
-  +---- duy trì checkpoint vị trí log cùng state
+  +---- maintain log position checkpoint alongside state
 ```
 
-Những câu hỏi bắt buộc:
+Mandatory questions:
 
-- Snapshot có nhất quán giữa các bảng/trang đọc không? Nó tương ứng với **log position/transaction boundary** nào?
-- Các thay đổi phát sinh trong lúc snapshot có được buffer/replay từ đúng ranh giới không?
-- Nếu một change hiện ở cả snapshot và CDC, cách nhận diện overlap nào bảo đảm không áp tác động hai lần?
-- Có metadata transaction order/commit marker để giữ tính nguyên tử của những cập nhật nhiều bảng không?
-- CDC log có retention đủ để bắt kịp khi snapshot/backfill dài không?
-- Sau fail/restart, checkpoint nguồn và state materialized có được khôi phục cùng logic không?
+- Is the snapshot consistent across tables/pages read? Which **log position/transaction boundary** does it match?
+- Are changes occurring mid-snapshot buffered/replayed from the exact cut?
+- If a change appears in both snapshot and CDC, how does overlap detection prevent double effects?
+- Does transaction order/commit-marker metadata preserve multi-table update atomicity?
+- Does the CDC log retain enough history to catch up after long snapshots/backfills?
+- After failures/restarts, do source checkpoints and materialized state recover consistently?
 
-Không thể lấy `MAX(updated_at)` làm một cursor **luôn an toàn** cho mọi DB: nhiều dòng có thể cùng timestamp, đồng hồ có thể không đơn điệu theo commit, một update có thể sửa timestamp cũ và DELETE thường không xuất hiện trong query trên bảng đang còn dòng. Nếu chỉ có `updated_at`, cần hiểu giới hạn, thêm khóa phá hòa, overlap có chủ đích, reconciliation và cơ chế đọc tombstone riêng theo khả năng nguồn.
+You cannot treat `MAX(updated_at)` as a **universally safe** cursor for any DB: rows tie on timestamps, clocks do not guarantee commit order, updates can backdate timestamps, and DELETEs vanish from live-table queries. When stuck with `updated_at`, recognize limits, add tie-breakers, intentional overlaps, reconciliation, and dedicated tombstone capture per source capabilities.
 
-### Backfill lịch sử khi pipeline đã chạy
+### Historical Backfills While Live Pipelines Run
 
-Một batch backfill có thể mang revision **cũ** đến sau CDC mới. Nếu sink là materialized latest-state, version guard ngăn backfill làm lùi state. Nhưng nếu backfill nhằm **tái tính một báo cáo lịch sử**, không được loại mọi dữ liệu cũ chỉ vì revision nhỏ hơn state hiện tại; phải chạy trong **phạm vi snapshot/as-of và output version riêng**, hoặc tái xây dựng kết quả lịch sử bằng changelog.
+A backfill batch can deliver **older** revisions after newer CDC. For a latest-state materialized sink, version guards prevent backfills from regressing state. Yet when backfilling to **recompute a historical report**, you must not drop historical rows just because newer revisions exist in current state; run under **isolated snapshot/as-of scope and output versions**, or rebuild historical outputs from the changelog.
 
-**Lựa chọn cập nhật hiện tại** và **tính toán lại lịch sử** là hai công việc khác nhau; dùng một policy “stale → drop” cho cả hai dễ tạo dữ liệu lịch sử không đầy đủ.
+**Updating current state** and **recomputing history** are distinct tasks; applying a blanket "stale → drop" policy to both yields incomplete historical data.
 
-## 10. DELETE, tombstone và thời hạn lưu phiên bản
+## 10. DELETE, Tombstones, and Version Retention Limits
 
-Một DELETE có thể đến muộn hoặc được phát lại. Nếu sau DELETE ta xóa hẳn mọi dấu vết của entity, bản UPSERT cũ đến sau có thể “hồi sinh” đối tượng:
+A DELETE can arrive late or replay. Erasing all entity traces on DELETE allows a late older UPSERT to "resurrect" the entity:
 
 ```text
 v3 UPSERT: amount=2500
-v4 DELETE: entity không còn
-    (nếu xóa luôn stored revision)
-v2 UPSERT đến muộn: amount=1800
-    -> sai: tạo lại entity đã bị xóa
+v4 DELETE: entity gone
+    (if stored revision is also wiped)
+v2 UPSERT arrives late: amount=1800
+    -> bug: recreates deleted entity
 ```
 
-Giữ `tombstone = (entityKey, deleted=true, revision=4)` giúp v2 bị từ chối là stale. Nếu nghiệp vụ cho phép tạo lại cùng entityId, lần tái tạo phải mang **revision/epoch lớn hơn**, hoặc khóa định danh mới rõ ràng.
+Keeping `tombstone = (entityKey, deleted=true, revision=4)` rejects v2 as stale. If business rules allow recreating the same `entityId`, the recreation must carry a **higher revision/epoch**, or a distinct new identity key.
 
-**Tombstone retention** cần được chọn dựa trên:
+Choose **tombstone retention** based on:
 
-- Thời hạn replay và outage cần bảo vệ.
-- Retention của log CDC và khả năng backfill lịch sử.
-- Cam kết không tái sử dụng ID hoặc quy tắc namespace/epoch.
-- Có kho version-high-watermark bền vững khác hay không.
-- Chính sách xóa dữ liệu/riêng tư áp dụng với bản sao và log.
+- Replay windows and outage durations needing protection.
+- CDC log retention and historical backfill capability.
+- Non-reuse ID guarantees or namespace/epoch rules.
+- Whether another durable version-high-watermark store exists.
+- Data deletion/privacy mandates on replicas and logs.
 
-Nếu tombstone bị TTL sau 24 giờ nhưng nguồn có thể replay bản cũ sau 30 ngày, không được tuyên bố việc xóa sẽ luôn đúng. Có thể cần lưu **minimum version/fence** hoặc kho đánh dấu đã xóa bền vững với miền lưu trữ phù hợp, không chỉ dựa vào một `HashMap` có TTL ngắn.
+If tombstones expire after a 24-hour TTL while sources can replay 30-day-old records, deletion correctness cannot be guaranteed. Persist **minimum version/fence** records or durable deletion markers scoped properly rather than relying on a short-TTL in-memory `HashMap`.
 
-## 11. Dedup, checkpoint, idempotency và ranh giới commit
+## 11. Deduplication, Checkpoints, Idempotency, and Commit Boundaries
 
-Giữ revision mới nhất giúp chống stale, nhưng **chưa tự giải quyết** việc áp side effect ở các bước khác. Hãy xét lỗi:
+Keeping the latest revision stops stale overwrites, yet **does not automatically protect** side effects in downstream steps. Consider this failure:
 
 ```text
 Receive change v5
@@ -493,102 +493,102 @@ Receive change v5
    -> write aggregate to sink
    -> commit source offset
         |
-        +-- crash sau ghi sink nhưng trước commit offset
+        +-- crash after sink write, before offset commit
         |
 Restart -> replay v5
 ```
 
-Nếu state và offset được restore ở một phiên bản **trước v5**, v5 có thể lại được coi mới. Nếu sink chỉ `INSERT` thêm số tiền hoặc phát message không có khóa idempotency, tác động bị nhân đôi. Vì vậy cần chọn cơ chế phù hợp:
+If state and offset restore to **pre-v5**, v5 looks fresh again. If the sink only `INSERT`s amounts or publishes unkeyed messages, impact doubles. Pick appropriate safeguards:
 
-- Ghi **state + tiến độ nguồn** vào checkpoint nhất quán theo runtime.
-- Ghi kết quả bằng **upsert theo khóa kết quả ổn định** và version guard (ví dụ `(sourceId,orderId)` hoặc `(customerId,windowId)`).
-- Dùng **transaction/outbox** khi phải phối hợp marker đã xử lý với thay đổi DB hoặc phát message.
-- Với các side effect không thể rollback, dùng **idempotency key ở hệ nhận** hoặc quy trình bù trừ rõ ràng.
-- Giữ khả năng replay và đối soát khi crash xảy ra ở mọi ranh giới ghi.
+- Persist **state + source progress** into a runtime-consistent checkpoint.
+- Write results via **upsert on stable output keys** with version guards (e.g., `(sourceId,orderId)` or `(customerId,windowId)`).
+- Use **transactions/outbox** when coordinating processed markers with DB writes or broker publishes.
+- For non-rollbackable side effects, use **receiver idempotency keys** or explicit compensating workflows.
+- Support replay and reconciliation across crashes at every write boundary.
 
-Tránh gọi một pipeline “exactly once end-to-end” chỉ vì `state.put` trong Java chạy đồng bộ hoặc vì đã lưu Kafka offset. Bảo đảm còn phụ thuộc sink, transactional boundary, versioning và cách nhận lại dữ liệu.
+Never label a pipeline "end-to-end exactly-once" just because Java `state.put` runs synchronously or Kafka offsets commit. Guarantees depend on sinks, transactional boundaries, versioning, and redelivery handling.
 
-### Khử giao lại và sai thứ tự là hai phép kiểm riêng
+### Separating Redelivery Checks from Out-of-Order Checks
 
-Giả sử nhận:
+Suppose we receive:
 
 ```text
 v2 changeId=c2
 v3 changeId=c3
-v2 changeId=c2 (gửi lại)
-v3 changeId=c3 nhưng payload khác (xung đột)
+v2 changeId=c2 (redelivered)
+v3 changeId=c3 with different payload (conflict)
 ```
 
-Policy của `LatestOrderStore` trả `STALE` cho v2 sau khi v3 đã được áp dụng; nó **không phân biệt** v2 đến trễ lần đầu và v2 replay lần thứ hai nếu chỉ giữ state mới nhất. Nếu cần thống kê **replay chính xác cho mọi change cũ**, phải giữ dấu `changeId`/log hoặc sử dụng một kho dedup riêng đủ thời hạn. Với v3 cùng revision nhưng payload khác, trả `CONFLICT` ngay vì bản đã lưu vẫn là v3.
+`LatestOrderStore` returns `STALE` for v2 once v3 is applied; storing only latest state **cannot distinguish** first-time late v2 from replayed v2. If operational stats need exact **replay tracking for older changes**, retain `changeId` sets/logs in a separate dedup store sized for retention. For v3 with matching revision and differing payload, `CONFLICT` triggers immediately because stored state is still v3.
 
-**Thứ tự ưu tiên kiểm tra** phụ thuộc yêu cầu: valid schema, identity, revision, content conflict và retention. Không nên biến toàn bộ sự kiện cũ thành “duplicate” trong báo cáo vận hành khi thực tế đó là late arrival chưa từng được xử lý.
+**Check ordering** depends on requirements: schema validity, identity, revision, content conflict, and retention. Do not misclassify all old events as "duplicates" in ops metrics when they are genuinely unprocessed late arrivals.
 
-## 12. Xử lý phân tán và điều tiết tải
+## 12. Distributed Processing and Backpressure
 
-Trong hệ phân tán, những cập nhật của **cùng entity** phải gặp cùng state/version owner hoặc một kho có **compare-and-set/conditional write** nguyên tử. Nếu hai worker áp `v2` và `v3` đồng thời mà chỉ kiểm trong `HashMap` riêng:
+In distributed systems, updates to the **same entity** must hit the same state/version owner or an atomic **compare-and-set/conditional write** store. If two workers concurrently process `v2` and `v3` using isolated `HashMap`s:
 
 ```text
-Worker A: thấy revision=1, chuẩn bị ghi v2
-Worker B: thấy revision=1, chuẩn bị ghi v3
-Worker B: ghi v3
-Worker A: ghi v2  -> trạng thái bị lùi
+Worker A: reads revision=1, prepares write v2
+Worker B: reads revision=1, prepares write v3
+Worker B: writes v3
+Worker A: writes v2  -> state regresses
 ```
 
-Một check-then-write không nguyên tử không đủ. Các cách bảo vệ:
+Non-atomic check-then-write fails. Safeguards include:
 
-- Partition/route theo khóa entity và bảo đảm ownership của keyed state, kèm checkpoint/rescale.
-- Conditional update trong DB theo version, ví dụ `UPDATE ... WHERE current_revision < incoming_revision`, đi cùng xử lý trường hợp INSERT/DELETE và conflict.
-- Compare-and-set hoặc transaction phù hợp với backend, kiểm kết quả ghi và retry có giới hạn.
+- Partition/route by entity key with keyed state ownership, checkpointing, and rescale support.
+- Versioned conditional DB updates, e.g., `UPDATE ... WHERE current_revision < incoming_revision`, paired with INSERT/DELETE and conflict handling.
+- Backend-appropriate compare-and-set or transactions checking write counts and using bounded retries.
 
-**Không có thứ tự toàn cục mặc định** giữa nhiều partition. Khi một thay đổi cần cập nhật nhiều entity/bảng như một transaction, phải dùng cơ chế transaction metadata, commit boundary hoặc reconciliation; việc xếp theo `receivedAt` ở một worker không khôi phục được thứ tự commit liên partition.
+**No default global order exists** across partitions. When a single change mutates multiple entities/tables as one transaction, use transaction metadata, commit boundaries, or reconciliation; sorting by `receivedAt` on one worker does not reconstruct cross-partition commit order.
 
-### Backpressure và buffer out-of-order
+### Backpressure and Out-of-Order Buffers
 
-Nếu phải giữ các revision chờ gap, mỗi key có thể tích lũy buffer. Khi nguồn nhanh hơn tốc độ xử lý hoặc upstream thiếu một revision lâu ngày:
+When buffering revisions awaiting gaps, each key accumulates state. If the source outpaces processing or an upstream gap lingers:
 
-| Dấu hiệu | Nguyên nhân có thể | Phản ứng cần thiết |
+| Symptom | Possible cause | Required response |
 |---|---|---|
-| `pending_versions` tăng liên tục | Gap kéo dài, mất CDC, sink chậm | Re-fetch/replay, timeout và giới hạn state |
-| `max_pending_age` lớn | Không thể xác nhận thứ tự | Cảnh báo thiếu tiến độ; đưa key sang reconciliation |
-| `hot_key_rate` cao | Một entity có nhiều cập nhật | Phân phối/batch đúng contract, tối ưu state |
-| `late_event_rate` tăng | Mạng trễ hoặc watermark không phù hợp | Phân tích độ trễ nguồn/partition, xem late policy |
-| `checkpoint_duration` lớn | State/buffer phình | Điều tiết tải, tối ưu backend, không cắt TTL bừa |
-| `conflict_count` tăng | Producer cấp lại revision hoặc schema lệch | Cách ly nguồn, đối soát payload và contract |
-| `sink_retry_rate` tăng | Ghi kết quả không theo kịp | Idempotent retry, backpressure, giới hạn đồng thời |
+| `pending_versions` grows steadily | Persistent gaps, dropped CDC, slow sink | Re-fetch/replay, timeouts, state caps |
+| High `max_pending_age` | Ordering blocked | Alert on stalled progress; route key to reconciliation |
+| High `hot_key_rate` | One entity receives heavy churn | Contract-compliant batching/routing, optimize state |
+| Rising `late_event_rate` | Network lag or misaligned watermarks | Inspect source/partition lag, review late policy |
+| Large `checkpoint_duration` | Bloated state/buffers | Apply backpressure, tune backend, never slash TTLs blindly |
+| Rising `conflict_count` | Producer reuses revisions or schema drift | Quarantine source, reconcile payloads and contract |
+| Rising `sink_retry_rate` | Sink cannot keep up | Idempotent retries, backpressure, concurrency limits |
 
-Không để `List` chờ vô hạn trong RAM. Cần quota số key, số change và bytes, thời hạn chờ, cách spill/restore nếu cần. Giảm retention hoặc bỏ bản ghi đến trễ để tiết kiệm tài nguyên **là thay đổi ngữ nghĩa**, phải được xác nhận cùng yêu cầu độ đúng.
+Never grow unbounded `List` buffers in RAM. Enforce quotas on pending keys, change counts, bytes, wait durations, and spill/restore policies. Shrinking retention or dropping late records to save memory **changes semantics** and must be approved alongside correctness requirements.
 
-## 13. Kiểm thử theo thứ tự đến thay vì chỉ kiểm dữ liệu đầu vào
+## 13. Testing Across Arrival Orders, Not Just Static Inputs
 
-Một bài kiểm thử incremental đúng nên chạy **cùng một tập change qua nhiều thứ tự nhận**, rồi so materialized state và output thuộc cùng hợp đồng. Với full after-image và revision đơn điệu, trạng thái cuối theo mỗi entity phải bằng trạng thái của **revision lớn nhất hợp lệ đã quan sát**, bất kể arrival order.
+A proper incremental test runs **the same change set under multiple arrival orders**, verifying materialized state and outputs against contract. With full after-images and monotonic revisions, each entity's final state must match its **highest valid observed revision**, regardless of arrival order.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Kịch bản | Thứ tự/điều kiện | Kết quả cần chứng minh |
+| Scenario | Ordering/condition | Property to prove |
 |---|---|---|
-| Đúng thứ tự | v1 → v2 → v3 | Trạng thái hiện hành là v3 |
-| Sai thứ tự | v3 → v1 → v2 | Vẫn là v3 nếu payload full after-image |
-| Replay đúng payload | v3 → v3 với `receivedAt` mới | `REPLAY`, state/tổng không đổi |
-| Conflict cùng revision | v3 amount 2500 → v3 amount 2600 | `CONFLICT`, không ghi đè im lặng |
-| DELETE mới hơn | v3 UPSERT → v4 DELETE | Không còn order active, vẫn giữ revision 4 |
-| UPSERT cũ sau DELETE | v4 DELETE → v2 UPSERT | `STALE`, không hồi sinh entity |
-| UPSERT mới sau DELETE | v4 DELETE → v5 UPSERT | Chỉ áp dụng nếu contract cho phép tái tạo |
-| Thiếu revision ở full image | v1 → v3 | Latest state có thể là v3; audit/gap policy rõ |
-| Thiếu revision ở delta | v1 → v3, thiếu v2 | Chờ/reconcile, không tùy ý áp patch |
-| Đổi group/date | v2 ngày A → v3 ngày B | Trừ old ở A, cộng new ở B |
-| Sự kiện đến muộn | Event time trong window cũ, arrival muộn | Theo watermark/allowed lateness, cập nhật hoặc đối soát |
-| Sửa hồi tố sau khi chốt | Revision mới sửa báo cáo tháng trước | Đường historical correction hoặc kỳ bù trừ đúng |
-| Snapshot/CDC overlap | Change có mặt ở snapshot và log | Không áp tác động nghiệp vụ hai lần |
-| Snapshot/CDC gap | Thay đổi giữa snapshot và catch-up | Không bỏ thay đổi đã commit |
-| Crash trước/ sau sink | Replay khi restore | Kết quả cuối không nhân tác động do idempotency |
-| Multi-worker race | v2 và v3 cùng key xử lý đồng thời | Version guard nguyên tử, không lùi state |
-| TTL của tombstone | Replay sau khi marker bị dọn | Không cam kết vượt retention; có fence nếu cần |
-| Event ID trùng nguồn | Hai source có cùng entityId/changeId | Namespace khóa đúng, không gộp nhầm |
-| Overflow khi bù trừ | Tổng cents quá giới hạn `long` | Bắt lỗi, không cập nhật nửa chừng |
+| In-order | v1 → v2 → v3 | Current state is v3 |
+| Out-of-order | v3 → v1 → v2 | Still v3 under full after-image |
+| Exact replay | v3 → v3 with newer `receivedAt` | `REPLAY`, state/totals unchanged |
+| Same-revision conflict | v3 amount 2500 → v3 amount 2600 | `CONFLICT`, never silently overwrite |
+| Newer DELETE | v3 UPSERT → v4 DELETE | No active order, revision 4 retained |
+| Stale UPSERT after DELETE | v4 DELETE → v2 UPSERT | `STALE`, entity never resurrects |
+| Newer UPSERT after DELETE | v4 DELETE → v5 UPSERT | Applied only if contract allows recreation |
+| Missing revision in full image | v1 → v3 | Latest state can be v3; explicit audit/gap policy |
+| Missing revision in delta | v1 → v3, missing v2 | Buffer/reconcile, never apply patch blindly |
+| Group/date move | v2 day A → v3 day B | Subtract old from A, add new to B |
+| Late event | Old event-time window, late arrival | Follows watermark/allowed lateness to update or reconcile |
+| Post-close retroactive fix | New revision edits last month's report | Routes to historical correction or adjusting period |
+| Snapshot/CDC overlap | Change present in both snapshot and log | Business impact applied only once |
+| Snapshot/CDC gap | Change between snapshot and catch-up | No committed change dropped |
+| Crash before/after sink | Replay on restore | Final result uninflated thanks to idempotency |
+| Multi-worker race | v2 and v3 on same key concurrently | Atomic version guard prevents regression |
+| Tombstone TTL | Replay after marker purged | Never guarantee beyond retention; add fence if needed |
+| Cross-source ID collision | Two sources share `entityId`/`changeId` | Proper key namespacing avoids conflation |
+| Arithmetic overflow | Cents total exceeds `long` | Throws cleanly, never half-updates |
 
-### Kiểm thử trực tiếp với Java 17
+### Direct Java 17 Verification
 
-Tiếp nối `LatestOrderStore` và các biến ở mục 5.3:
+Continuing `LatestOrderStore` and the variables from Section 5.3:
 
 ```java
 if (d1 != ApplyDecision.APPLIED
@@ -602,7 +602,7 @@ if (d1 != ApplyDecision.APPLIED
 }
 
 LatestOrderStore another = new LatestOrderStore();
-// Thứ tự khác nhưng cùng các phiên bản đầy đủ.
+// Different arrival order over the same full versions.
 another.apply(v2); // APPLIED: 1800
 another.apply(v3); // APPLIED: 2500
 if (another.currentTotalCents() != 2500L) {
@@ -619,57 +619,57 @@ if (another.apply(conflict) != ApplyDecision.CONFLICT
 }
 ```
 
-**Giới hạn kiểm thử:** ví dụ state trong RAM chưa mô phỏng crash, checkpoint, database transaction, buffered delta, stream window hoặc CDC log. Các tình huống đó cần test tích hợp có thể **đổi thứ tự phát, tạm ngắt mạng, replay từ offset cũ, thay đổi cách chia partition, thay snapshot** và so kết quả với một bản tính lại từ nguồn đã chốt.
+**Test limitation:** in-RAM state does not simulate crashes, checkpoints, database transactions, buffered deltas, stream windows, or CDC logs. Those require integration tests that **permute emission order, drop network links, replay from old offsets, repartition, and swap snapshots**, comparing against recomputation from a pinned source.
 
-## 14. Đối soát, metrics và khả năng tái lập
+## 14. Reconciliation, Metrics, and Reproducibility
 
-Không nên chỉ giám sát “đã xử lý N change”. Cần ghi cả số change **có tác động** và số change không làm thay state:
+Do not monitor only "processed N changes." Track both changes **that mutated state** and those that did not:
 
-| Metric/trường | Ý nghĩa |
+| Metric/field | Meaning |
 |---|---|
-| `incoming_change_attempts` | Tổng lượt nhận, bao gồm gửi lại |
-| `applied_revision_count` | Số thay đổi có revision mới thực sự cập nhật state |
-| `stale_revision_count` | Revision nhỏ hơn latest state của entity |
-| `replay_count` | Cùng change identity/payload được phát lại trong phạm vi được theo dõi |
-| `same_revision_conflict_count` | Cùng revision nhưng payload/ID không nhất quán |
-| `missing_revision_gaps` | Khoảng trống có ý nghĩa theo contract sequence |
-| `max_pending_age` / `pending_bytes` | Mức độ buffer do out-of-order/gap |
-| `late_event_count` / `late_rejected_count` | Sự kiện muộn được nhận hoặc từ chối theo cửa sổ |
-| `historical_corrections` | Số thay đổi sửa báo cáo/cửa sổ đã phát |
-| `tombstone_count` / `tombstone_evictions` | Quy mô và việc thu hồi dấu xóa |
-| `cdc_offset_lag` / `snapshot_catchup_lag` | Tiến độ so với nguồn |
-| `state_restore_failures` / `sink_retry_count` | Rủi ro khôi phục/replay |
-| `reconciliation_mismatch_count` | Sai lệch giữa trạng thái tính tăng dần và bản tính lại |
+| `incoming_change_attempts` | Total deliveries including retries |
+| `applied_revision_count` | Changes with newer revisions updating state |
+| `stale_revision_count` | Revisions lower than entity's latest state |
+| `replay_count` | Same change identity/payload replayed within tracking scope |
+| `same_revision_conflict_count` | Same revision with inconsistent payload/ID |
+| `missing_revision_gaps` | Meaningful gaps per sequence contract |
+| `max_pending_age` / `pending_bytes` | Buffer pressure from out-of-order/gaps |
+| `late_event_count` / `late_rejected_count` | Late events accepted or rejected by window policy |
+| `historical_corrections` | Changes modifying previously emitted reports/windows |
+| `tombstone_count` / `tombstone_evictions` | Tombstone footprint and eviction rate |
+| `cdc_offset_lag` / `snapshot_catchup_lag` | Progress relative to source |
+| `state_restore_failures` / `sink_retry_count` | Recovery/replay risk |
+| `reconciliation_mismatch_count` | Drift between incremental state and recomputation |
 
-Một số giá trị nên lưu vào metadata kết quả hoặc run: `sourceSnapshotId`, `sourceLogPosition` (hoặc per-partition offsets), `schemaVersion`, `transformVersion`, `watermark/allowedLatenessPolicy`, timezone và version của state. Không đưa `entityId` hay `changeId` riêng lẻ vào nhãn metric cardinality rất cao; dùng log/tracing theo quyền truy cập thích hợp để điều tra.
+Record run/output metadata such as `sourceSnapshotId`, `sourceLogPosition` (or per-partition offsets), `schemaVersion`, `transformVersion`, `watermark/allowedLatenessPolicy`, timezone, and state version. Avoid putting high-cardinality `entityId` or `changeId` values in metric labels; use access-controlled logs/traces for investigation.
 
-### Đối soát với bản tính lại
+### Reconciling Against Recomputation
 
-Một pipeline tăng dần tốt cần có **nguồn sự thật hoặc lịch sử đủ để kiểm chứng**:
+A good incremental pipeline retains **an authoritative source or history sufficient for verification**:
 
-1. Chọn một snapshot hoặc mốc log đã chốt.
-2. Xây materialized state từ full snapshot và toàn bộ change hợp lệ đến mốc ấy.
-3. Tính lại tổng theo grain và hợp đồng thời gian.
-4. So với state/aggregate incremental **ở cùng cutoff, filter, schema, đơn vị và phiên bản**.
-5. Nếu lệch, phân loại nguyên nhân: missed change, replay, stale overwrite, thiếu tombstone, late correction, join fan-out, timezone hoặc lỗi số học.
+1. Pick a pinned snapshot or log cut.
+2. Reconstruct materialized state from the full snapshot plus all valid changes through that cut.
+3. Recompute totals per grain and time contract.
+4. Compare with incremental state/aggregates **at the identical cutoff, filters, schema, units, and versions**.
+5. On mismatch, classify the cause: missed change, replay, stale overwrite, missing tombstone, late correction, join fan-out, timezone, or arithmetic bug.
 
-Đừng so một báo cáo tính theo thời điểm xử lý hiện tại với bản tính lại ở snapshot cũ rồi kết luận sai. Cả hai phía phải dùng cùng **ranh giới dữ liệu** và cùng chính sách cập nhật lịch sử.
+Never compare a report computed at current processing time against a recomputation over an older snapshot and call it a bug. Both sides must share **data boundaries** and historical-update policies.
 
-## 15. Checklist trước khi triển khai xử lý thay đổi đến trễ
+## 15. Pre-Deployment Checklist for Late-Arriving Changes
 
-1. **Thay đổi mang after-image, patch hay delta?** Có thể bỏ revision trung gian mà vẫn có state đúng không?
-2. **Khóa entity và khóa change là gì?** Namespace, tenant, nguồn và chính sách tái sử dụng ID đã rõ chưa?
-3. **Trường nào biểu diễn thứ tự sửa đổi đáng tin?** Per-key revision, log position hay transaction sequence? Có cam kết đơn điệu/liên tiếp không?
-4. **Khi revision nhỏ hơn state hiện tại**, bỏ, ghi metric, audit hay phải tái dựng một kết quả lịch sử?
-5. **Khi revision bằng nhau nhưng payload khác**, chính sách conflict đã xác định hay vẫn âm thầm lấy bản cuối?
-6. **DELETE có tombstone/version không?** Có thể bị hồi sinh bởi UPSERT cũ sau khi cleanup?
-7. **Nếu mất revision trong delta**, buffer và reconciliation giới hạn thế nào? Có thể lấy snapshot mới đáng tin không?
-8. **Aggregate có rút đóng góp cũ?** Nếu sửa amount, customerId, eventTime hoặc cửa sổ, các nhóm cũ/mới được cập nhật chính xác chưa?
-9. **Event-time window xử lý late arrival thế nào?** Watermark, allowed lateness, update/retraction và báo cáo đã chốt có khớp yêu cầu không?
-10. **Snapshot-to-CDC handoff** có bảo đảm không gap và overlap được xử lý idempotent không?
-11. **Checkpoint, offset, state và sink** phối hợp ra sao khi crash ở từng bước? Có khóa đầu ra ổn định không?
-12. **Trong phân tán**, các change cùng entity có owner state hoặc conditional write nguyên tử không?
-13. **Buffer/backpressure** có giới hạn về số change, thời gian chờ, bộ nhớ và thời gian phục hồi không?
-14. **Đối soát** có thể tái tính từ một snapshot/changelog theo cùng cutoff và version không?
+1. **Do changes carry after-images, patches, or deltas?** Can intermediate revisions be skipped without corrupting state?
+2. **What are the entity key and change key?** Are namespaces, tenants, sources, and ID-reuse policies defined?
+3. **Which field represents trustworthy edit order?** Per-key revision, log position, or transaction sequence? Is monotonicity/contiguity guaranteed?
+4. **When revision < current state**, do you drop, record metrics, audit, or reconstruct historical outputs?
+5. **When revision == current state but payloads differ**, is conflict handling defined rather than silently taking last-arrived?
+6. **Do DELETEs carry tombstones/versions?** Could a stale UPSERT resurrect them after cleanup?
+7. **If deltas miss a revision**, how are buffers and reconciliation bounded? Can a reliable fresh snapshot be fetched?
+8. **Do aggregates retract old contributions?** When amount, `customerId`, `eventTime`, or window changes, do both old and new groups update?
+9. **How do event-time windows handle late arrivals?** Do watermarks, allowed lateness, updates/retractions, and finalized reports align?
+10. **Is the snapshot-to-CDC handoff** guaranteed gap-free with idempotent overlap handling?
+11. **How do checkpoints, offsets, state, and sinks** coordinate across crashes at each step? Are output keys stable?
+12. **In distributed mode**, do changes for the same entity share a state owner or atomic conditional writes?
+13. **Are buffers/backpressure** bounded in change count, wait time, memory, and recovery time?
+14. **Can reconciliation** recompute from a snapshot/changelog at the exact same cutoff and versions?
 
-**Kết luận:** xử lý dữ liệu thay đổi đến trễ hoặc sai thứ tự không đơn thuần là “sắp xếp lại danh sách”. Cần xác định **định danh thay đổi, thứ tự nguồn, dạng payload và ngữ nghĩa của đầu ra**. Với full after-image, revision guard và tombstone giúp trạng thái mới nhất không bị ghi lùi; với delta/patch, phải bảo toàn thứ tự và phát hiện thay đổi thiếu; với báo cáo theo event-time, cần cập nhật/bù trừ cửa sổ quá khứ theo watermark và chính sách late data. Khi kết hợp versioning, idempotency, checkpoint, bounded state và đối soát cùng snapshot, pipeline DATA_PROCESSING mới có thể tăng dần hiệu quả mà không đánh đổi tính đúng đắn.
+**Conclusion:** handling late-arriving or out-of-order change data is not merely "sorting a list." It requires defining **change identity, source ordering, payload shape, and output semantics**. With full after-images, revision guards and tombstones prevent latest state from regressing; with deltas/patches, you must preserve order and detect missing changes; for event-time reports, past windows must update or compensate per watermarks and late-data policies. Combining versioning, idempotency, checkpoints, bounded state, and snapshot reconciliation enables **DATA_PROCESSING** pipelines to run incrementally without trading away correctness.

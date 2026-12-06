@@ -1,40 +1,40 @@
-# SOAP 1.1 và SOAP 1.2: namespace, kiểu nội dung và cách biểu diễn lỗi
+# SOAP 1.1 and SOAP 1.2: Namespaces, Content Types, and Error Representation
 
-## Mục tiêu bài học
+## Learning Objectives
 
-SOAP (Simple Object Access Protocol) là giao thức nhắn tin dựa trên XML, thường dùng trong tích hợp hệ thống doanh nghiệp. Với Spring Web Services (Spring-WS), lựa chọn **SOAP 1.1** hay **SOAP 1.2** ảnh hưởng trực tiếp đến cách xây dựng HTTP request/response, namespace của Envelope, kiểu nội dung HTTP và cấu trúc SOAP Fault. Một XML payload nghiệp vụ có thể giống nhau ở cả hai phiên bản nhưng thông điệp SOAP bao ngoài lại khác, khiến client và server không tương thích nếu cấu hình sai.
+SOAP (Simple Object Access Protocol) is an XML-based messaging protocol commonly used in enterprise system integration. With Spring Web Services (Spring-WS), choosing **SOAP 1.1** or **SOAP 1.2** directly affects how HTTP requests/responses are constructed, the Envelope namespace, the HTTP content type, and the SOAP Fault structure. A business XML payload can be identical in both versions while the wrapping SOAP message differs, causing client and server incompatibility if misconfigured.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết phiên bản SOAP qua **namespace của Envelope**, không dựa vào prefix tùy ý.
-- Phân biệt `text/xml`, `application/soap+xml`, `SOAPAction` header và tham số `action`.
-- Đọc, xây dựng và phân loại SOAP Fault của hai phiên bản.
-- Hiểu vai trò của `actor`/`role`, `mustUnderstand`, WSDL/XSD và cách cấu hình phiên bản trong Spring-WS.
-- Thiết kế kiểm thử tương thích SOAP client/server theo hướng **contract-first**.
+- Identify the SOAP version via the **Envelope namespace**, rather than relying on arbitrary prefixes.
+- Distinguish between `text/xml`, `application/soap+xml`, the `SOAPAction` header, and the `action` parameter.
+- Read, construct, and classify SOAP Faults across both versions.
+- Understand the role of `actor`/`role`, `mustUnderstand`, WSDL/XSD, and how to configure the version in Spring-WS.
+- Design **contract-first** SOAP client/server interoperability tests.
 
-## 1. Hai phiên bản SOAP khác nhau ở đâu?
+## 1. Where Do the Two SOAP Versions Differ?
 
-SOAP 1.1 và SOAP 1.2 cùng có ba thành phần quen thuộc: `Envelope` bao bọc thông điệp, `Header` tùy chọn cho metadata điều khiển, và `Body` chứa payload hoặc SOAP Fault. Tuy nhiên, **SOAP 1.2 là một phiên bản giao thức riêng**, có namespace và các quy tắc binding/processing được chuẩn hóa lại.
+SOAP 1.1 and SOAP 1.2 share the same three familiar components: `Envelope` wrapping the message, optional `Header` for control metadata, and `Body` containing the payload or SOAP Fault. However, **SOAP 1.2 is a distinct protocol version** with standardized namespaces and updated binding/processing rules.
 
-| Đặc điểm | SOAP 1.1 | SOAP 1.2 |
+| Feature | SOAP 1.1 | SOAP 1.2 |
 |---|---|---|
 | Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| HTTP `Content-Type` thường dùng | `text/xml; charset=utf-8` | `application/soap+xml; charset=utf-8` |
-| Thông tin hành động qua HTTP | Header `SOAPAction` trong SOAP 1.1 HTTP binding | Tham số `action` tùy chọn của `application/soap+xml`; không dùng quy tắc `SOAPAction` của SOAP 1.1 |
-| Element biểu diễn lỗi | `env:Fault` chứa `faultcode`, `faultstring`, `faultactor`, `detail` | `env:Fault` chứa `env:Code`, `env:Reason`, tùy chọn `env:Node`, `env:Role`, `env:Detail` |
-| Nhóm mã lỗi phía gửi/nhận | `Client`, `Server` | `Sender`, `Receiver` |
-| Mã lỗi bổ sung | `VersionMismatch`, `MustUnderstand` | `VersionMismatch`, `MustUnderstand`, `DataEncodingUnknown` |
-| Địa chỉ xử lý header | `actor` | `role`, bổ sung cơ chế `relay` |
-| Chuỗi đa ngôn ngữ cho Fault | `faultstring`, có thể kèm `xml:lang` | `Reason` chứa một hoặc nhiều `Text xml:lang="..."` |
-| HTTP status khi có lỗi SOAP | SOAP 1.1 HTTP binding quy định dùng HTTP 500 cho lỗi xử lý SOAP | HTTP binding của SOAP 1.2 phân biệt trường hợp tương ứng, thường HTTP 400 cho lỗi phía gửi và HTTP 500 cho lỗi phía nhận |
+| Commonly used HTTP `Content-Type` | `text/xml; charset=utf-8` | `application/soap+xml; charset=utf-8` |
+| Action information over HTTP | `SOAPAction` header in the SOAP 1.1 HTTP binding | Optional `action` parameter of `application/soap+xml`; does not use the SOAP 1.1 `SOAPAction` rule |
+| Error representation element | `env:Fault` containing `faultcode`, `faultstring`, `faultactor`, `detail` | `env:Fault` containing `env:Code`, `env:Reason`, optional `env:Node`, `env:Role`, `env:Detail` |
+| Sender/receiver fault code groups | `Client`, `Server` | `Sender`, `Receiver` |
+| Additional fault codes | `VersionMismatch`, `MustUnderstand` | `VersionMismatch`, `MustUnderstand`, `DataEncodingUnknown` |
+| Header target addressing | `actor` | `role`, plus the `relay` mechanism |
+| Multilingual Fault strings | `faultstring`, optionally with `xml:lang` | `Reason` containing one or more `Text xml:lang="..."` |
+| HTTP status on SOAP error | SOAP 1.1 HTTP binding mandates HTTP 500 for SOAP processing errors | SOAP 1.2 HTTP binding differentiates cases, typically HTTP 400 for sender faults and HTTP 500 for receiver faults |
 
-**Lưu ý:** Đây là những khác biệt tiêu biểu khi SOAP được truyền qua HTTP. SOAP là mô hình thông điệp; mỗi transport binding có những quy tắc riêng. Không được lấy một header HTTP cụ thể làm đặc điểm cố hữu cho mọi cách truyền SOAP.
+**Note:** These are typical differences when SOAP is transported over HTTP. SOAP is a message model; each transport binding has its own rules. Do not treat a specific HTTP header as an inherent property of all SOAP transports.
 
-## 2. Namespace của SOAP Envelope xác định phiên bản
+## 2. The SOAP Envelope Namespace Determines the Version
 
-Một XML namespace được nhận diện bằng **URI namespace**, còn tiền tố `soap`, `soapenv`, `s` hay `env` chỉ là tên viết tắt do tài liệu chọn. Ví dụ, `env:Envelope` và `s:Envelope` biểu diễn cùng một element nếu cả hai prefix đều trỏ đến cùng namespace URI.
+An XML namespace is identified by its **namespace URI**, while prefixes like `soap`, `soapenv`, `s`, or `env` are merely shorthand names chosen by the document author. For example, `env:Envelope` and `s:Envelope` represent the exact same element if both prefixes point to the same namespace URI.
 
-### SOAP 1.1: Envelope namespace
+### SOAP 1.1: Envelope Namespace
 
 ~~~xml
 <soap:Envelope
@@ -49,7 +49,7 @@ Một XML namespace được nhận diện bằng **URI namespace**, còn tiền
 </soap:Envelope>
 ~~~
 
-### SOAP 1.2: Envelope namespace
+### SOAP 1.2: Envelope Namespace
 
 ~~~xml
 <env:Envelope
@@ -64,40 +64,40 @@ Một XML namespace được nhận diện bằng **URI namespace**, còn tiền
 </env:Envelope>
 ~~~
 
-Cùng một payload nghiệp vụ `ord:GetOrderRequest` được giữ nguyên; thứ thay đổi là **namespace của các element SOAP** (`Envelope`, `Header`, `Body`). Đây là ví dụ rõ ràng cho việc cần tách **hợp đồng nghiệp vụ** (XSD) khỏi **giao thức bao bọc** (SOAP version/binding).
+The same business payload `ord:GetOrderRequest` is preserved; what changes is the **namespace of the SOAP elements** (`Envelope`, `Header`, `Body`). This is a clear example of why the **business contract** (XSD) must be separated from the **wrapping protocol** (SOAP version/binding).
 
-Trong hai ví dụ:
+In the two examples:
 
-- `{http://schemas.xmlsoap.org/soap/envelope/}Envelope` là QName của Envelope SOAP 1.1.
-- `{http://www.w3.org/2003/05/soap-envelope}Envelope` là QName của Envelope SOAP 1.2.
-- `{urn:example:orders:v1}GetOrderRequest` là QName của payload nghiệp vụ, độc lập với namespace Envelope.
+- `{http://schemas.xmlsoap.org/soap/envelope/}Envelope` is the QName of the SOAP 1.1 Envelope.
+- `{http://www.w3.org/2003/05/soap-envelope}Envelope` is the QName of the SOAP 1.2 Envelope.
+- `{urn:example:orders:v1}GetOrderRequest` is the QName of the business payload, independent of the Envelope namespace.
 
-**Sai lầm thường gặp:** Chỉ thay tiền tố `soapenv:` thành `env:` rồi cho rằng đã chuyển SOAP 1.1 thành SOAP 1.2. Cách đó không thay đổi phiên bản. Phải thay **URI namespace Envelope** và các quy tắc truyền thông điệp đi kèm.
+**Common mistake:** Simply changing the prefix `soapenv:` to `env:` and assuming SOAP 1.1 has been converted to SOAP 1.2. That does not change the version. You must change the **Envelope namespace URI** and the accompanying message transport rules.
 
-### Namespace của SOAP khác namespace của XSD/WSDL
+### SOAP Namespaces Differ from XSD/WSDL Namespaces
 
-Trong kiến trúc contract-first, XSD định nghĩa root element `GetOrderRequest`, kiểu dữ liệu và các ràng buộc của nó; WSDL mô tả operation, message, port và binding. Namespace `urn:example:orders:v1` của XSD không bắt buộc phải thay khi đổi phiên bản SOAP.
+In a contract-first architecture, XSD defines the `GetOrderRequest` root element, its data types, and its constraints; WSDL describes operations, messages, ports, and bindings. The XSD namespace `urn:example:orders:v1` does not have to change when changing the SOAP version.
 
-Đừng nhầm lẫn:
+Do not confuse them:
 
-| Namespace | Mục đích |
+| Namespace | Purpose |
 |---|---|
-| SOAP 1.1 Envelope: `http://schemas.xmlsoap.org/soap/envelope/` | Các element cấu trúc của thông điệp SOAP 1.1 |
-| SOAP 1.2 Envelope: `http://www.w3.org/2003/05/soap-envelope` | Các element cấu trúc của thông điệp SOAP 1.2 |
-| Ví dụ nghiệp vụ: `urn:example:orders:v1` | Request/response và kiểu dữ liệu do XSD của hệ thống định nghĩa |
-| WSDL 1.1: `http://schemas.xmlsoap.org/wsdl/` | Ngôn ngữ mô tả dịch vụ; **số phiên bản WSDL không phải phiên bản SOAP** |
-| WSDL 1.1 SOAP binding extension: `http://schemas.xmlsoap.org/wsdl/soap/` | Khai báo binding SOAP 1.1 trong WSDL 1.1 |
-| WSDL 1.1 SOAP 1.2 binding extension thường dùng: `http://schemas.xmlsoap.org/wsdl/soap12/` | Khai báo binding SOAP 1.2 trong WSDL 1.1; khả năng hỗ trợ phụ thuộc công cụ |
+| SOAP 1.1 Envelope: `http://schemas.xmlsoap.org/soap/envelope/` | Structural elements of a SOAP 1.1 message |
+| SOAP 1.2 Envelope: `http://www.w3.org/2003/05/soap-envelope` | Structural elements of a SOAP 1.2 message |
+| Business example: `urn:example:orders:v1` | Request/response and data types defined by the system's XSD |
+| WSDL 1.1: `http://schemas.xmlsoap.org/wsdl/` | Service description language; **the WSDL version number is not the SOAP version** |
+| WSDL 1.1 SOAP binding extension: `http://schemas.xmlsoap.org/wsdl/soap/` | Declares a SOAP 1.1 binding in WSDL 1.1 |
+| Common WSDL 1.1 SOAP 1.2 binding extension: `http://schemas.xmlsoap.org/wsdl/soap12/` | Declares a SOAP 1.2 binding in WSDL 1.1; support depends on tooling |
 
-WSDL 1.1 có thể được sử dụng với SOAP 1.2 thông qua extension tương ứng nếu công cụ và đối tác tích hợp hỗ trợ. Không được suy ra “WSDL 1.1 nghĩa là SOAP 1.1”.
+WSDL 1.1 can be used with SOAP 1.2 via the corresponding extension if tooling and integration partners support it. Never infer that "WSDL 1.1 means SOAP 1.1."
 
-## 3. HTTP Content-Type và cách chỉ định hành động
+## 3. HTTP Content-Type and How the Action Is Specified
 
-Bản thân SOAP thông báo cấu trúc XML, còn HTTP binding quyết định cách mang thông điệp qua HTTP. Đây là điểm dễ gây lỗi **HTTP 415 Unsupported Media Type**, lỗi không định tuyến được operation, hoặc lỗi phiên bản dù Body hoàn toàn đúng XSD.
+SOAP itself defines the XML structure, while the HTTP binding determines how the message is carried over HTTP. This is a common source of **HTTP 415 Unsupported Media Type** errors, operation routing failures, or version errors even when the Body fully conforms to the XSD.
 
-### 3.1. SOAP 1.1: `text/xml` và HTTP `SOAPAction`
+### 3.1. SOAP 1.1: `text/xml` and HTTP `SOAPAction`
 
-Ví dụ HTTP request SOAP 1.1:
+Example SOAP 1.1 HTTP request:
 
 ~~~http
 POST /services/orders HTTP/1.1
@@ -117,14 +117,14 @@ SOAPAction: "urn:example:orders:v1/GetOrder"
 </soap:Envelope>
 ~~~
 
-Trong SOAP 1.1 HTTP binding:
+In the SOAP 1.1 HTTP binding:
 
-- Body được truyền đi dưới dạng XML và thường mang media type `text/xml`.
-- Header HTTP `SOAPAction` cung cấp ý định của request và có thể được một số gateway/server dùng khi định tuyến.
-- Theo SOAP 1.1 HTTP binding, client phải gửi header `SOAPAction` (giá trị có thể là URI được đặt trong dấu nháy kép, chuỗi rỗng `""`, hoặc trường hợp không có giá trị theo quy định binding). Hành vi kiểm tra thực tế của các server có thể khác nhau.
-- **`SOAPAction` là HTTP header, không phải một element thuộc SOAP Body hay một namespace XML.**
+- The Body is transmitted as XML and typically carries the media type `text/xml`.
+- The HTTP `SOAPAction` header provides the intent of the request and may be used by some gateways/servers for routing.
+- Under the SOAP 1.1 HTTP binding, the client must send the `SOAPAction` header (its value can be a quoted URI, an empty string `""`, or no value depending on the binding specification). Actual validation behavior across servers may vary.
+- **`SOAPAction` is an HTTP header, not an element inside the SOAP Body or an XML namespace.**
 
-Các trường hợp sau có thể có ý nghĩa khác nhau trong SOAP 1.1:
+The following cases can have different meanings in SOAP 1.1:
 
 ~~~http
 SOAPAction: "urn:example:orders:v1/GetOrder"
@@ -132,11 +132,11 @@ SOAPAction: ""
 SOAPAction:
 ~~~
 
-Giá trị `""` cho biết ý định được chỉ ra bởi chính HTTP Request-URI; header không có giá trị chỉ ra không có dấu hiệu cho biết ý định. Trong thực tế, không nên tự thay đổi giá trị action nếu WSDL hoặc nhà cung cấp dịch vụ đã yêu cầu giá trị cụ thể.
+A value of `""` indicates that the intent is indicated by the HTTP Request-URI itself; a header with no value indicates no indication of intent. In practice, do not arbitrarily alter the action value if the WSDL or service provider requires a specific one.
 
-### 3.2. SOAP 1.2: `application/soap+xml` và tham số `action`
+### 3.2. SOAP 1.2: `application/soap+xml` and the `action` Parameter
 
-Ví dụ SOAP 1.2 qua HTTP:
+Example of SOAP 1.2 over HTTP:
 
 ~~~http
 POST /services/orders HTTP/1.1
@@ -155,9 +155,9 @@ Content-Type: application/soap+xml; charset=utf-8; action="urn:example:orders:v1
 </env:Envelope>
 ~~~
 
-Media type `application/soap+xml` được định nghĩa cho SOAP 1.2. Tham số `action` trong `Content-Type` là **tùy chọn theo định nghĩa media type** và không phải cơ chế đồng nghĩa hoàn toàn với header `SOAPAction` của SOAP 1.1.
+The `application/soap+xml` media type is defined for SOAP 1.2. The `action` parameter in `Content-Type` is **optional per the media type definition** and is not an exact equivalent to SOAP 1.1's `SOAPAction` header.
 
-Điều cần phân biệt:
+Key distinction:
 
 ~~~http
 # SOAP 1.1
@@ -168,27 +168,27 @@ SOAPAction: "urn:example:orders:v1/GetOrder"
 Content-Type: application/soap+xml; charset=utf-8; action="urn:example:orders:v1/GetOrder"
 ~~~
 
-Với SOAP 1.2, đừng mặc định thêm header `SOAPAction` kiểu SOAP 1.1. Hãy làm theo HTTP binding/WSDL và yêu cầu cụ thể của đối tác; nếu action được dùng, cần kiểm tra client có đặt đúng tham số media type hay không. **Giá trị `action` không quyết định phiên bản SOAP**: phiên bản vẫn được biểu diễn bằng namespace Envelope và quy tắc binding tương ứng.
+With SOAP 1.2, do not add a SOAP 1.1-style `SOAPAction` header by default. Follow the HTTP binding/WSDL and the partner's specific requirements; if `action` is used, verify that the client sets the media type parameter properly. **The `action` value does not determine the SOAP version**: the version is still represented by the Envelope namespace and the corresponding binding rules.
 
-### 3.3. Vì sao Content-Type quan trọng nếu XML giống nhau?
+### 3.3. Why Does Content-Type Matter If the XML Is Identical?
 
-Một server được cấu hình nhận SOAP 1.2 có thể từ chối:
+A server configured to accept SOAP 1.2 can reject:
 
 ~~~http
 Content-Type: text/xml; charset=utf-8
 ~~~
 
-kể cả khi Body chứa `GetOrderRequest` hợp lệ theo XSD. Ngược lại, SOAP 1.1 endpoint có thể không chấp nhận `application/soap+xml`.
+even when the Body contains a `GetOrderRequest` that is valid against the XSD. Conversely, a SOAP 1.1 endpoint may reject `application/soap+xml`.
 
-Một số lỗi có thể xuất hiện ở lớp HTTP/dispatcher **trước khi Spring-WS đến được `@Endpoint`**. Vì vậy, khi chẩn đoán, phải kiểm tra đủ ba lớp:
+Several errors can occur at the HTTP/dispatcher layer **before Spring-WS reaches `@Endpoint`**. Therefore, when diagnosing issues, inspect all three layers:
 
-1. **HTTP:** `Content-Type`, `SOAPAction`/action, URL, mã trạng thái phản hồi.
-2. **SOAP:** QName của `Envelope`, `Header`, `Body`, `Fault`.
-3. **Nghiệp vụ:** QName và XSD của phần tử con đầu tiên trong `Body` (ví dụ `GetOrderRequest`).
+1. **HTTP:** `Content-Type`, `SOAPAction`/action, URL, response status code.
+2. **SOAP:** QNames of `Envelope`, `Header`, `Body`, `Fault`.
+3. **Business:** QName and XSD of the first child element inside `Body` (e.g., `GetOrderRequest`).
 
-## 4. SOAP Fault 1.1: các trường đơn giản
+## 4. SOAP Fault 1.1: Simple Fields
 
-SOAP Fault là cách biểu diễn lỗi của giao thức SOAP. Trong SOAP 1.1, `Fault` là element đặc biệt nằm bên trong `Body`. Một ví dụ lỗi xác thực dữ liệu:
+A SOAP Fault is the SOAP protocol's way of representing errors. In SOAP 1.1, `Fault` is a special element located inside `Body`. An example data validation error:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -200,11 +200,11 @@ Content-Type: text/xml; charset=utf-8
     <soap:Body>
         <soap:Fault>
             <faultcode>soap:Client</faultcode>
-            <faultstring xml:lang="vi">Mã đơn hàng không hợp lệ</faultstring>
+            <faultstring xml:lang="en">Invalid order ID</faultstring>
             <detail>
                 <ord:ValidationError>
                     <ord:field>orderId</ord:field>
-                    <ord:message>Không tìm thấy đơn hàng</ord:message>
+                    <ord:message>Order not found</ord:message>
                 </ord:ValidationError>
             </detail>
         </soap:Fault>
@@ -212,29 +212,29 @@ Content-Type: text/xml; charset=utf-8
 </soap:Envelope>
 ~~~
 
-Bốn trường chính:
+The four main fields:
 
-| Trường | Bắt buộc? | Ý nghĩa |
+| Field | Required? | Meaning |
 |---|---|---|
-| `faultcode` | Có | QName mô tả loại lỗi, chẳng hạn `soap:Client` hoặc `soap:Server` |
-| `faultstring` | Có | Mô tả lỗi để con người đọc; có thể dùng `xml:lang` |
-| `faultactor` | Không | URI xác định nút SOAP gây lỗi trong một đường xử lý có nhiều nút |
-| `detail` | Có điều kiện | Chi tiết lỗi liên quan đến xử lý `Body`; khi nội dung Body không được xử lý thành công, `detail` phải hiện diện theo quy định SOAP 1.1 |
+| `faultcode` | Yes | QName describing the error category, such as `soap:Client` or `soap:Server` |
+| `faultstring` | Yes | Human-readable error description; may use `xml:lang` |
+| `faultactor` | No | URI identifying the SOAP node that caused the fault along a multi-node processing path |
+| `detail` | Conditional | Detailed error information related to `Body` processing; when the Body content could not be processed successfully, `detail` must be present per SOAP 1.1 rules |
 
-Các mã lỗi chuẩn của SOAP 1.1:
+Standard SOAP 1.1 fault codes:
 
-- `VersionMismatch`: namespace Envelope không phù hợp phiên bản SOAP mà nút xử lý nhận.
-- `MustUnderstand`: một header được đánh dấu bắt buộc hiểu nhưng nút nhận không xử lý được.
-- `Client`: thông điệp có vấn đề thuộc về phía gửi; ví dụ cấu trúc hoặc thông tin không đáp ứng yêu cầu.
-- `Server`: lỗi do phía xử lý; ví dụ phụ thuộc hệ thống không sẵn sàng.
+- `VersionMismatch`: The Envelope namespace does not match the SOAP version expected by the receiving node.
+- `MustUnderstand`: A header marked as mandatory to understand could not be processed by the receiving node.
+- `Client`: The message has a problem originating from the sender; for example, its structure or information does not meet requirements.
+- `Server`: An error on the processing side; for example, an unavailable system dependency.
 
-Chú ý `soap:Client` là một **QName**, vì prefix `soap` được liên kết với namespace SOAP 1.1. Kết hợp `faultcode` với chi tiết nghiệp vụ giúp phía gọi phân biệt lỗi dữ liệu có thể sửa với lỗi hệ thống cần xử lý lại.
+Note that `soap:Client` is a **QName**, because the `soap` prefix is bound to the SOAP 1.1 namespace. Combining `faultcode` with business details helps the caller distinguish fixable data errors from system errors that require retrying.
 
-Trong SOAP 1.1 qua HTTP, khi có lỗi xử lý SOAP, HTTP binding yêu cầu trả HTTP 500 cùng SOAP Fault. Tuy nhiên, với hệ thống tích hợp thực tế, cần đọc **cả HTTP status lẫn nội dung Fault** vì gateway, proxy hoặc implementation có thể có hành vi riêng; HTTP 500 cũng có thể là một lỗi HTML không phải SOAP Fault.
+In SOAP 1.1 over HTTP, when a SOAP processing error occurs, the HTTP binding requires returning HTTP 500 along with the SOAP Fault. However, in real-world integrations, you must read **both the HTTP status and the Fault content**, as gateways, proxies, or implementations may have custom behaviors; an HTTP 500 could also be an HTML error page rather than a SOAP Fault.
 
-## 5. SOAP Fault 1.2: cấu trúc tường minh và có thể mở rộng
+## 5. SOAP Fault 1.2: Explicit and Extensible Structure
 
-SOAP 1.2 thay đổi tên và cấu trúc các trường lỗi, dùng element nằm trong namespace SOAP 1.2. Cùng một lỗi dữ liệu có thể được biểu diễn như sau:
+SOAP 1.2 changes the names and structure of error fields, using elements in the SOAP 1.2 namespace. The same data error can be represented as follows:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -252,12 +252,12 @@ Content-Type: application/soap+xml; charset=utf-8
                 </env:Subcode>
             </env:Code>
             <env:Reason>
-                <env:Text xml:lang="vi">Mã đơn hàng không hợp lệ</env:Text>
+                <env:Text xml:lang="en">Invalid order ID</env:Text>
             </env:Reason>
             <env:Detail>
                 <ord:ValidationError>
                     <ord:field>orderId</ord:field>
-                    <ord:message>Không tìm thấy đơn hàng</ord:message>
+                    <ord:message>Order not found</ord:message>
                 </ord:ValidationError>
             </env:Detail>
         </env:Fault>
@@ -265,26 +265,26 @@ Content-Type: application/soap+xml; charset=utf-8
 </env:Envelope>
 ~~~
 
-Trong SOAP 1.2, `Code` và `Reason` là hai thành phần **bắt buộc** của Fault. Những thành phần sau có cấu trúc rõ ràng hơn:
+In SOAP 1.2, `Code` and `Reason` are the two **required** components of a Fault. The following components have a clearer structure:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `env:Code/env:Value` | Mã lỗi chính dạng QName; thường là `env:Sender` hoặc `env:Receiver` |
-| `env:Code/env:Subcode` | Mã lỗi chi tiết hơn, có thể lồng nhiều cấp theo định nghĩa SOAP 1.2 |
-| `env:Reason/env:Text` | Mô tả dễ đọc; mỗi `Text` phải có `xml:lang`, có thể có nhiều ngôn ngữ |
-| `env:Node` | URI nhận dạng nút SOAP nơi lỗi xuất hiện |
-| `env:Role` | Vai trò của nút SOAP trong lúc xảy ra lỗi |
-| `env:Detail` | Nội dung chi tiết dạng XML ứng dụng |
+| `env:Code/env:Value` | Primary error code as a QName; typically `env:Sender` or `env:Receiver` |
+| `env:Code/env:Subcode` | More granular error code, which can be nested across multiple levels per the SOAP 1.2 definition |
+| `env:Reason/env:Text` | Human-readable description; each `Text` must have `xml:lang`, and multiple languages may be included |
+| `env:Node` | URI identifying the SOAP node where the error occurred |
+| `env:Role` | The role of the SOAP node at the time the error occurred |
+| `env:Detail` | Detailed application-specific XML content |
 
-SOAP 1.2 quy định các mã Fault chính sau:
+SOAP 1.2 defines the following primary Fault codes:
 
-- `env:VersionMismatch`: không nhận được phiên bản Envelope phù hợp.
-- `env:MustUnderstand`: không xử lý được một header bắt buộc mà nút hiện tại phải hiểu.
-- `env:DataEncodingUnknown`: gặp giá trị `encodingStyle` bắt buộc hiểu nhưng không hỗ trợ.
-- `env:Sender`: thông điệp sai hoặc thiếu thông tin cần thiết; phía gửi thường phải sửa request.
-- `env:Receiver`: lỗi ở phía nhận hoặc quá trình xử lý, không nhất thiết cần sửa nội dung request.
+- `env:VersionMismatch`: An unrecognized or unsupported Envelope version was received.
+- `env:MustUnderstand`: A mandatory header targeting the current node could not be processed.
+- `env:DataEncodingUnknown`: Encountered an `encodingStyle` value that must be understood but is not supported.
+- `env:Sender`: The message is malformed or missing required information; the sender typically needs to fix the request.
+- `env:Receiver`: An error occurred on the receiving side or during processing, not necessarily requiring changes to the request content.
 
-Ví dụ SOAP 1.2 cho một sự cố backend:
+Example SOAP 1.2 Fault for a backend failure:
 
 ~~~xml
 <env:Fault xmlns:env="http://www.w3.org/2003/05/soap-envelope">
@@ -298,41 +298,41 @@ Ví dụ SOAP 1.2 cho một sự cố backend:
 </env:Fault>
 ~~~
 
-Với một endpoint SOAP 1.2 qua HTTP, lỗi `Sender` thường gắn với HTTP 400; lỗi `Receiver` thường gắn với HTTP 500 theo binding. Các lỗi tầng HTTP như sai media type, xác thực, proxy hoặc kết nối có thể tạo phản hồi không phải SOAP Fault, nên không được giả định mọi HTTP 4xx/5xx đều có `env:Fault`.
+For a SOAP 1.2 endpoint over HTTP, a `Sender` fault typically maps to HTTP 400; a `Receiver` fault typically maps to HTTP 500 per the binding. HTTP-layer errors such as wrong media type, authentication failures, proxy issues, or connection errors may produce non-SOAP responses, so do not assume every HTTP 4xx/5xx contains an `env:Fault`.
 
-### 5.1. Đối chiếu Fault 1.1 và 1.2
+### 5.1. Comparing Fault 1.1 and 1.2
 
-| Nhu cầu | SOAP 1.1 | SOAP 1.2 |
+| Requirement | SOAP 1.1 | SOAP 1.2 |
 |---|---|---|
-| Lỗi do request không hợp lệ | `soap:Client` | `env:Sender` |
-| Lỗi phía xử lý | `soap:Server` | `env:Receiver` |
-| Mô tả dễ đọc | `faultstring` | `env:Reason/env:Text` |
-| Lỗi chi tiết cho client | `detail` | `env:Detail` |
-| Lỗi phân cấp/mã nghiệp vụ | Có thể tạo QName mã riêng hoặc khai thác `detail` | `env:Subcode` lồng nhau và `env:Detail` |
-| Nút gây lỗi | `faultactor` | `env:Node` và `env:Role` |
-| Khả năng đa ngôn ngữ | `faultstring` với `xml:lang` | Nhiều `env:Text` với `xml:lang` tương ứng |
+| Error due to invalid request | `soap:Client` | `env:Sender` |
+| Server-side processing error | `soap:Server` | `env:Receiver` |
+| Human-readable description | `faultstring` | `env:Reason/env:Text` |
+| Detailed error for client | `detail` | `env:Detail` |
+| Hierarchical / business error codes | Can create custom QName codes or leverage `detail` | Nested `env:Subcode` and `env:Detail` |
+| Faulting node | `faultactor` | `env:Node` and `env:Role` |
+| Multilingual support | `faultstring` with `xml:lang` | Multiple `env:Text` elements with respective `xml:lang` |
 
-SOAP 1.2 Fault **không chỉ đổi tên** `faultcode` thành `Code`: nó tạo cấu trúc lồng nhau và ràng buộc khác. Một client chỉ biết tìm `faultstring` hoặc `detail` theo cấu trúc SOAP 1.1 có thể không đọc được Fault SOAP 1.2.
+SOAP 1.2 Fault **does not merely rename** `faultcode` to `Code`: it introduces nested structures and different constraints. A client that only knows how to look up `faultstring` or `detail` in SOAP 1.1 format may fail to parse a SOAP 1.2 Fault.
 
-### 5.2. Chi tiết lỗi nên là hợp đồng ổn định
+### 5.2. Error Details Should Be a Stable Contract
 
-Với service contract-first, hãy thiết kế payload lỗi nghiệp vụ `ord:ValidationError` trong XSD, gồm mã lỗi, trường vi phạm và thông điệp phù hợp. Phần này có thể được giữ nhất quán qua các phiên bản SOAP, dù **wrapper Fault** khác nhau.
+For contract-first services, design the business error payload `ord:ValidationError` in XSD, including the error code, violating field, and an appropriate message. This part can remain consistent across SOAP versions, even though the **Fault wrapper** differs.
 
-Chẳng hạn:
+For example:
 
 ~~~xml
 <ord:ValidationError xmlns:ord="urn:example:orders:v1">
     <ord:code>ORDER_NOT_FOUND</ord:code>
     <ord:field>orderId</ord:field>
-    <ord:message>Không tìm thấy đơn hàng</ord:message>
+    <ord:message>Order not found</ord:message>
 </ord:ValidationError>
 ~~~
 
-Không gửi stack trace, đường dẫn nội bộ, access token, thông tin chứng chỉ hay chi tiết hệ thống nhạy cảm trong Fault trả cho client. Với lỗi bảo mật như chữ ký không hợp lệ hoặc thiếu WS-Security token, mã lỗi và nội dung phản hồi còn cần tuân theo đặc tả WS-Security và chính sách tích hợp tương ứng.
+Never send stack traces, internal file paths, access tokens, certificate details, or sensitive system internals in Faults returned to clients. For security errors such as invalid signatures or missing WS-Security tokens, the error codes and response content must also comply with the WS-Security specification and the corresponding integration policy.
 
-## 6. Header xử lý bắt buộc: `actor`, `role`, `mustUnderstand`
+## 6. Mandatory Processing Headers: `actor`, `role`, `mustUnderstand`
 
-SOAP không chỉ bao bọc Body. Trong tích hợp doanh nghiệp, Header thường mang correlation ID, thông tin định tuyến hoặc WS-Security. SOAP có quy tắc chỉ rõ **nút nào phải xử lý header** và xử lý ra sao nếu không hiểu.
+SOAP does more than wrap a Body. In enterprise integration, the Header often carries a correlation ID, routing information, or WS-Security. SOAP defines rules specifying **which node must process a header** and how to behave if it does not understand it.
 
 ### SOAP 1.1
 
@@ -345,7 +345,7 @@ SOAP không chỉ bao bọc Body. Trong tích hợp doanh nghiệp, Header thư�
 </soap:Header>
 ~~~
 
-Trong SOAP 1.1, `actor` có thể được dùng để xác định nút SOAP mục tiêu. Nếu không có `actor`, header hướng tới điểm nhận cuối cùng theo mô hình xử lý của SOAP 1.1. `mustUnderstand="1"` có nghĩa nút nhận được nhắm tới phải hiểu và xử lý header theo quy tắc; nếu không, phải phát sinh Fault `MustUnderstand`.
+In SOAP 1.1, `actor` can be used to identify the target SOAP node. If `actor` is absent, the header is aimed at the ultimate receiver under the SOAP 1.1 processing model. `mustUnderstand="1"` means the targeted receiving node must understand and process the header according to its rules; otherwise, it must generate a `MustUnderstand` Fault.
 
 ### SOAP 1.2
 
@@ -361,32 +361,32 @@ Trong SOAP 1.1, `actor` có thể được dùng để xác định nút SOAP m�
 </env:Header>
 ~~~
 
-SOAP 1.2 dùng `role` thay cho `actor`, có thêm `relay` để quy định cách chuyển tiếp header chưa được xử lý trong một số tình huống. Giá trị boolean cho `mustUnderstand` có thể dùng `true`/`false` hoặc `1`/`0` theo kiểu XML Schema boolean của SOAP 1.2.
+SOAP 1.2 uses `role` instead of `actor`, and adds `relay` to govern how unprocessed headers are forwarded in certain situations. The boolean value for `mustUnderstand` can use `true`/`false` or `1`/`0` per SOAP 1.2's XML Schema boolean type.
 
-**Đừng sao chép nguyên header 1.1 sang 1.2.** Nếu Header được ký số theo WS-Security/XML Signature, thay namespace, vị trí node hoặc nội dung cũng có thể ảnh hưởng chữ ký. Cần cấu hình và kiểm thử lại cả SOAP processing lẫn XML security khi đổi version.
+**Do not copy a 1.1 header verbatim to 1.2.** If the Header is digitally signed via WS-Security/XML Signature, changing the namespace, node position, or content can also affect the signature. Both SOAP processing and XML security must be reconfigured and retested when switching versions.
 
-## 7. SOAP version, WSDL và Spring Web Services
+## 7. SOAP Version, WSDL, and Spring Web Services
 
-Spring-WS là framework xây SOAP service tập trung vào XML payload và hợp đồng XSD/WSDL. Một endpoint thông thường định tuyến dựa trên **QName của payload đầu tiên trong Body**, trong khi việc chấp nhận SOAP 1.1 hay SOAP 1.2 phụ thuộc vào SOAP message factory, cấu hình transport và binding được công bố.
+Spring-WS is a framework for building SOAP services centered on XML payloads and XSD/WSDL contracts. A typical endpoint routes based on the **QName of the first payload element in the Body**, whereas accepting SOAP 1.1 or SOAP 1.2 depends on the SOAP message factory, transport configuration, and published binding.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request"] --> B{"Content-Type phù hợp?"}
-    B -- "Không" --> X["Lỗi tầng HTTP / media type"]
-    B -- "Có" --> C{"Envelope namespace / SOAP version đúng?"}
-    C -- "Không" --> Y["Lỗi version hoặc bị từ chối khi parse"]
-    C -- "Có" --> D["Xử lý Header và mustUnderstand"]
-    D --> E["Đọc Body, xác định QName payload"]
-    E --> F["XSD validation nếu bật"]
+    A["HTTP request"] --> B{"Matching Content-Type?"}
+    B -- "No" --> X["HTTP layer / media type error"]
+    B -- "Yes" --> C{"Correct Envelope namespace / SOAP version?"}
+    C -- "No" --> Y["Version error or rejected during parsing"]
+    C -- "Yes" --> D["Process Header and mustUnderstand"]
+    D --> E["Read Body, determine payload QName"]
+    E --> F["XSD validation if enabled"]
     F --> G["Spring-WS @Endpoint"]
-    G --> H["Response hoặc SOAP Fault đúng version"]
+    G --> H["Version-matched Response or SOAP Fault"]
 ~~~
 
-Sơ đồ thể hiện các điểm quyết định quan trọng; thứ tự kiểm tra chi tiết tùy stack và cấu hình triển khai. Ví dụ, implementation có thể từ chối Content-Type trước khi đọc XML.
+The diagram illustrates key decision points; the exact validation order depends on the stack and deployment configuration. For instance, an implementation may reject `Content-Type` before reading the XML.
 
-### 7.1. Chọn SOAP version cho SAAJ message factory
+### 7.1. Choosing the SOAP Version for the SAAJ Message Factory
 
-Với ứng dụng Spring-WS dùng `SaajSoapMessageFactory`, có thể cấu hình phiên bản SOAP được tạo/đọc:
+In a Spring-WS application using `SaajSoapMessageFactory`, you can configure the SOAP version to create/read:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -408,50 +408,50 @@ public class SoapWebServiceConfig {
 }
 ~~~
 
-Ví dụ trên minh họa cấu hình **SOAP 1.2** trong một ứng dụng Spring-WS tương thích. Nếu cần SOAP 1.1, dùng `SoapVersion.SOAP_11` và công bố binding 1.1 phù hợp. Ở các dự án khác phiên bản thư viện/SAAJ, cách khởi tạo message factory và cấu hình servlet có thể cần điều chỉnh; nên xác nhận qua integration test.
+The example above illustrates configuring **SOAP 1.2** in a compatible Spring-WS application. If SOAP 1.1 is needed, use `SoapVersion.SOAP_11` and publish an appropriate 1.1 binding. In projects with different library/SAAJ versions, message factory initialization and servlet configuration may require adjustments; verify via integration tests.
 
-Không có nghĩa chỉ đổi một dòng cấu hình là đã hoàn thành chuyển đổi giao thức. Client, server, WSDL và thành phần trung gian phải cùng thống nhất phiên bản.
+Changing a single configuration line does not mean a protocol migration is complete. The client, server, WSDL, and intermediary components must all agree on the version.
 
-### 7.2. WSDL binding phải phù hợp phiên bản
+### 7.2. WSDL Binding Must Match the Version
 
-Trong WSDL 1.1, `soap:binding` thường chỉ binding SOAP 1.1, còn `soap12:binding` trong extension tương ứng có thể chỉ SOAP 1.2:
+In WSDL 1.1, `soap:binding` typically indicates a SOAP 1.1 binding, while `soap12:binding` in the corresponding extension can indicate SOAP 1.2:
 
 ~~~xml
-<!-- Trích đoạn WSDL 1.1: minh họa SOAP 1.1 binding -->
+<!-- WSDL 1.1 excerpt: illustrating a SOAP 1.1 binding -->
 <wsdl:binding name="OrderSoap11Binding" type="tns:OrderPortType"
               xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
               xmlns:tns="urn:example:orders:v1"
               xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/">
     <soap:binding style="document"
                   transport="http://schemas.xmlsoap.org/soap/http"/>
-    <!-- wsdl:operation và soap:operation/soap:body tương ứng -->
+    <!-- corresponding wsdl:operation and soap:operation/soap:body -->
 </wsdl:binding>
 
-<!-- Trích đoạn WSDL 1.1: minh họa SOAP 1.2 binding extension -->
+<!-- WSDL 1.1 excerpt: illustrating a SOAP 1.2 binding extension -->
 <wsdl:binding name="OrderSoap12Binding" type="tns:OrderPortType"
               xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
               xmlns:tns="urn:example:orders:v1"
               xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/">
     <soap12:binding style="document"
                     transport="http://schemas.xmlsoap.org/soap/http"/>
-    <!-- wsdl:operation và soap12:operation/soap12:body tương ứng -->
+    <!-- corresponding wsdl:operation and soap12:operation/soap12:body -->
 </wsdl:binding>
 ~~~
 
-Hai đoạn chỉ minh họa điểm phân biệt namespace binding; **chưa phải WSDL hoàn chỉnh**. Trong một WSDL thực tế cần đầy đủ `types`, `message`, `portType`, `binding`, `service` và operation/input/output phù hợp.
+These two snippets only illustrate how binding namespaces differ; they are **not complete WSDLs**. A real WSDL needs complete `types`, `message`, `portType`, `binding`, `service`, and matching operation/input/output definitions.
 
-Khi tạo WSDL từ XSD bằng Spring-WS hoặc công bố WSDL viết sẵn, cần kiểm tra:
+When generating WSDL from XSD with Spring-WS or publishing a hand-written WSDL, verify:
 
-- SOAP version được khai báo ở **binding/port** có trùng cấu hình runtime không.
-- Namespace và tên phần tử request/response có khớp XSD không.
-- Action URI, endpoint address và document/literal style có phù hợp với client được yêu cầu hỗ trợ không.
-- Công cụ sinh client (JAX-WS, .NET/WCF hoặc sản phẩm tích hợp khác) có thực sự hỗ trợ SOAP 1.2 binding extension đang dùng không.
+- Whether the SOAP version declared in the **binding/port** matches the runtime configuration.
+- Whether request/response element namespaces and names match the XSD.
+- Whether the Action URI, endpoint address, and document/literal style fit the clients that must be supported.
+- Whether client-generation tools (JAX-WS, .NET/WCF, or other integration products) actually support the SOAP 1.2 binding extension being used.
 
-**Document/literal** là lựa chọn phổ biến với contract-first, giúp payload mô tả rõ bằng XSD. Nó là một kiểu cách biểu diễn và binding, **không phải tên gọi khác của SOAP 1.1 hay SOAP 1.2**.
+**Document/literal** is the common choice for contract-first services, enabling payloads to be cleanly described with XSD. It is a representation and binding style, **not another name for SOAP 1.1 or SOAP 1.2**.
 
-### 7.3. Endpoint định tuyến theo QName payload
+### 7.3. Endpoint Routing by Payload QName
 
-Ví dụ endpoint xử lý `GetOrderRequest`:
+Example endpoint handling `GetOrderRequest`:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -477,11 +477,11 @@ public class GetOrderEndpoint {
 }
 ~~~
 
-Đây là mã minh họa giả định `GetOrderRequest` và `GetOrderResponse` đã được tạo/ánh xạ bởi JAXB và cấu hình marshalling phù hợp. Việc định tuyến bằng `@PayloadRoot` chỉ xét QName payload, vì vậy **không tự phát hiện hoặc sửa lỗi SOAP version**. Sai Content-Type hay Envelope namespace có thể khiến request bị từ chối trước khi endpoint nhận được.
+This illustrative code assumes `GetOrderRequest` and `GetOrderResponse` have been generated/mapped by JAXB with appropriate marshalling configured. Routing via `@PayloadRoot` only inspects the payload QName, so it **does not automatically detect or fix SOAP version mismatches**. An incorrect `Content-Type` or Envelope namespace can cause the request to be rejected before reaching the endpoint.
 
-### 7.4. Ánh xạ exception sang SOAP Fault
+### 7.4. Mapping Exceptions to SOAP Faults
 
-Spring-WS cung cấp cơ chế exception resolver để đổi exception thành SOAP Fault. Chẳng hạn, một exception nghiệp vụ được đánh dấu:
+Spring-WS provides exception resolvers to convert exceptions into SOAP Faults. For example, an annotated business exception:
 
 ~~~java
 import org.springframework.ws.soap.server.endpoint.annotation.FaultCode;
@@ -489,7 +489,7 @@ import org.springframework.ws.soap.server.endpoint.annotation.SoapFault;
 
 @SoapFault(
     faultCode = FaultCode.CLIENT,
-    faultStringOrReason = "Yêu cầu đơn hàng không hợp lệ"
+    faultStringOrReason = "Invalid order request"
 )
 public class InvalidOrderException extends RuntimeException {
 
@@ -499,13 +499,13 @@ public class InvalidOrderException extends RuntimeException {
 }
 ~~~
 
-Khi `SoapFaultAnnotationExceptionResolver` được đăng ký và xử lý exception này, framework có thể tạo mã lỗi phía gửi tương ứng với phiên bản SOAP của message, chẳng hạn `Client` (SOAP 1.1) hoặc `Sender` (SOAP 1.2). Cần cấu hình riêng nếu muốn payload `detail`/`Detail` có cấu trúc lỗi nghiệp vụ; annotation chỉ minh họa cách chọn mã và thông điệp Fault cơ bản.
+When `SoapFaultAnnotationExceptionResolver` is registered and handles this exception, the framework can generate the sender-side fault code corresponding to the message's SOAP version, such as `Client` (SOAP 1.1) or `Sender` (SOAP 1.2). Separate configuration is required if you want a `detail`/`Detail` payload with structured business errors; the annotation only illustrates selecting the basic Fault code and message.
 
-Đối với lỗi hạ tầng, nên chọn lỗi phía nhận (`Server`/`Receiver`) và thông điệp an toàn cho client. Không nên trả lỗi nghiệp vụ dạng HTTP 200 cộng một payload thành công giả, vì như vậy làm client khó phân biệt kết quả thật và lỗi.
+For infrastructure errors, choose a receiver-side fault (`Server`/`Receiver`) and a client-safe message. Do not return business errors as HTTP 200 with a pseudo-success payload, as doing so makes it difficult for clients to distinguish real results from errors.
 
-### 7.5. SOAP client phải dùng factory và headers phù hợp
+### 7.5. SOAP Clients Must Use Matching Factories and Headers
 
-Một client Spring-WS dùng `WebServiceTemplate` cần marshal/unmarshal XML theo JAXB binding, đồng thời gửi SOAP version đúng:
+A Spring-WS client using `WebServiceTemplate` must marshal/unmarshal XML according to the JAXB binding while sending the correct SOAP version:
 
 ~~~java
 SaajSoapMessageFactory factory = new SaajSoapMessageFactory();
@@ -522,7 +522,7 @@ Object response = template.marshalSendAndReceive(
 );
 ~~~
 
-Ví dụ giả định `jaxbMarshaller` đã được cấu hình và `getOrderRequest` là object/JAXB element có thể marshal. Đối với SOAP 1.1, một service có yêu cầu `SOAPAction` cụ thể có thể dùng callback:
+The example assumes `jaxbMarshaller` is already configured and `getOrderRequest` is a marshalable object/JAXB element. For SOAP 1.1, a service requiring a specific `SOAPAction` can use a callback:
 
 ~~~java
 Object response = template.marshalSendAndReceive(
@@ -532,66 +532,66 @@ Object response = template.marshalSendAndReceive(
 );
 ~~~
 
-Đoạn thứ hai áp dụng trong ngữ cảnh client đã cấu hình SOAP 1.1 message factory và import callback Spring-WS tương ứng. Với SOAP 1.2, phải đối chiếu cách SOAP library/transport tạo tham số `action` trong media type theo WSDL và yêu cầu đối tác, không sao chép máy móc quy tắc header `SOAPAction` của SOAP 1.1.
+The second snippet applies when the client is configured with a SOAP 1.1 message factory and imports the corresponding Spring-WS callback. For SOAP 1.2, check how your SOAP library/transport sets the `action` parameter in the media type per the WSDL and partner requirements, rather than blindly copying SOAP 1.1 `SOAPAction` header rules.
 
-## 8. Tình huống chẩn đoán lỗi tích hợp
+## 8. Integration Troubleshooting Scenarios
 
-### Tình huống A: SOAP Body hợp XSD nhưng server trả HTTP 415
+### Scenario A: SOAP Body Matches XSD, but Server Returns HTTP 415
 
-**Hiện tượng:** Request gửi `GetOrderRequest` đúng cấu trúc nghiệp vụ nhưng server báo unsupported media type.
+**Symptom:** The request sends a `GetOrderRequest` with valid business structure, but the server reports unsupported media type.
 
-**Kiểm tra:** So sánh phiên bản contract mà endpoint công bố với `Content-Type` thực tế. Nếu server chỉ nhận SOAP 1.2 nhưng client đang gửi `text/xml`, cần chuyển sang `application/soap+xml` và dùng Envelope SOAP 1.2 tương ứng.
+**Check:** Compare the contract version published by the endpoint against the actual `Content-Type`. If the server only accepts SOAP 1.2 while the client is sending `text/xml`, switch to `application/soap+xml` and use the corresponding SOAP 1.2 Envelope.
 
-**Điểm học:** XSD validation thành công (nếu thử riêng payload) chưa chứng minh được SOAP/HTTP request hợp lệ.
+**Takeaway:** Passing XSD validation (if testing the payload in isolation) does not prove that the SOAP/HTTP request is valid.
 
-### Tình huống B: Client đã đổi `Content-Type` nhưng vẫn bị VersionMismatch
+### Scenario B: Client Changed `Content-Type`, Yet Still Gets VersionMismatch
 
-**Hiện tượng:** HTTP header ghi `application/soap+xml`, nhưng XML vẫn chứa:
+**Symptom:** The HTTP header specifies `application/soap+xml`, but the XML still contains:
 
 ~~~xml
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
 ~~~
 
-**Nguyên nhân:** Envelope namespace vẫn thuộc SOAP 1.1. Cần tạo lại SOAP message đúng phiên bản, bao gồm `Envelope`, `Header`, `Body` và cơ chế Fault.
+**Cause:** The Envelope namespace still belongs to SOAP 1.1. You must reconstruct the SOAP message for the right version, including `Envelope`, `Header`, `Body`, and Fault mechanisms.
 
-### Tình huống C: SOAP 1.2 server trả lỗi nhưng client tìm `faultstring`
+### Scenario C: SOAP 1.2 Server Returns an Error, but Client Looks for `faultstring`
 
-**Hiện tượng:** Client không đọc được nội dung lỗi vì chỉ trích xuất `/Envelope/Body/Fault/faultstring`.
+**Symptom:** The client fails to read the error content because it only extracts `/Envelope/Body/Fault/faultstring`.
 
-**Nguyên nhân:** SOAP 1.2 dùng `env:Reason/env:Text`, không có `faultstring` kiểu SOAP 1.1. Cần dùng SOAP library hiểu version hoặc parser chọn biểu thức XPath/QName theo namespace phù hợp.
+**Cause:** SOAP 1.2 uses `env:Reason/env:Text` and has no SOAP 1.1-style `faultstring`. Use a version-aware SOAP library or a parser that selects XPath/QName expressions based on the appropriate namespace.
 
-### Tình huống D: Request có WS-Security Header và xuất hiện MustUnderstand
+### Scenario D: Request Includes a WS-Security Header and Fails with MustUnderstand
 
-**Hiện tượng:** Server trả Fault `MustUnderstand`.
+**Symptom:** The server returns a `MustUnderstand` Fault.
 
-**Kiểm tra:** Header nào được gắn `mustUnderstand`, role/actor nhắm đến nút nào, interceptor WS-Security đã được bật chưa và phiên bản Envelope có khớp pipeline bảo mật không. Nếu ký số, cần kiểm tra việc canonicalize và validate XML Signature cùng với chứng chỉ/trust configuration của đối tác.
+**Check:** Which header has `mustUnderstand`, which role/actor it targets, whether the WS-Security interceptor is enabled, and whether the Envelope version matches the security pipeline. If digitally signed, verify canonicalization and XML Signature validation along with the partner's certificate/trust configuration.
 
-**Điểm học:** Một SOAP endpoint có thể parse Body hoàn toàn đúng mà vẫn phải từ chối thông điệp vì header bắt buộc không được xử lý.
+**Takeaway:** A SOAP endpoint can parse the Body cleanly and still have to reject the message because a mandatory header was not processed.
 
-### Tình huống E: SOAP Fault bị proxy thay bằng trang HTML
+### Scenario E: SOAP Fault Is Replaced by an HTML Page from a Proxy
 
-**Hiện tượng:** Client nhận HTTP 500 và HTML body thay vì một `soap:Fault`/`env:Fault`.
+**Symptom:** The client receives HTTP 500 with an HTML body instead of a `soap:Fault`/`env:Fault`.
 
-**Nguyên nhân có thể:** Reverse proxy, load balancer, web server hoặc servlet container trả lỗi trước khi SOAP stack xây Fault. Cần kiểm tra status, `Content-Type`, mã phản hồi thực tế và log phía hạ tầng. Không thể ép parser SOAP đọc HTML như SOAP Fault.
+**Possible Cause:** A reverse proxy, load balancer, web server, or servlet container returned an error before the SOAP stack could construct a Fault. Inspect the status, `Content-Type`, actual response code, and infrastructure logs. You cannot force a SOAP parser to read HTML as a SOAP Fault.
 
-## 9. Kiểm thử tương thích SOAP 1.1/1.2
+## 9. SOAP 1.1/1.2 Interoperability Testing
 
-Một bộ kiểm thử hữu ích nên gồm cả **success path**, **fault path** và **lỗi kết hợp version/header**. Đừng chỉ kiểm tra Java endpoint bằng unit test; cần gửi và nhận HTTP message như một hệ thống ngoài.
+A useful test suite should cover the **success path**, **fault path**, and **combined version/header errors**. Do not test Java endpoints with unit tests alone; send and receive HTTP messages like an external system.
 
-| Ca kiểm thử | Request | Kỳ vọng |
+| Test Case | Request | Expected Result |
 |---|---|---|
-| Thành công SOAP 1.1 | Envelope 1.1, `text/xml`, SOAPAction phù hợp | SOAP response 1.1 và payload đúng XSD nếu dịch vụ hỗ trợ 1.1 |
-| Thành công SOAP 1.2 | Envelope 1.2, `application/soap+xml` | SOAP response 1.2 và payload đúng XSD nếu dịch vụ hỗ trợ 1.2 |
-| Sai media type | Envelope 1.2 nhưng `text/xml` | Bị từ chối hoặc báo lỗi tương ứng; không coi là success |
-| Sai namespace Envelope | SOAP 1.1 namespace trên endpoint chỉ nhận 1.2 | Bị từ chối/VersionMismatch theo cách xử lý của stack |
-| Lỗi dữ liệu | Gửi orderId không hợp lệ | SOAP Fault tương ứng, có code, reason và detail nhất quán |
-| Lỗi backend | Giả lập dependency không sẵn sàng | SOAP Fault phía nhận; không lộ stack trace/credential |
-| Header không được hiểu | Header nhắm tới endpoint, `mustUnderstand` bật nhưng không có handler | Fault `MustUnderstand` |
-| Kiểm tra QName | Đổi prefix nhưng giữ namespace | Hành vi không đổi khi QName không đổi |
-| Client độc lập | Client .NET hoặc client SOAP khác Java | Gửi/nhận được thông điệp và giải mã Fault đúng |
-| WSDL compatibility | Sinh client từ WSDL công bố | Binding và operation thực sự khớp runtime |
+| SOAP 1.1 success | Envelope 1.1, `text/xml`, appropriate SOAPAction | SOAP 1.1 response and XSD-valid payload if service supports 1.1 |
+| SOAP 1.2 success | Envelope 1.2, `application/soap+xml` | SOAP 1.2 response and XSD-valid payload if service supports 1.2 |
+| Wrong media type | Envelope 1.2 with `text/xml` | Rejected or corresponding error returned; must not be treated as success |
+| Wrong Envelope namespace | SOAP 1.1 namespace sent to a 1.2-only endpoint | Rejected / VersionMismatch per stack behavior |
+| Data error | Send invalid orderId | Corresponding SOAP Fault with consistent code, reason, and detail |
+| Backend error | Simulate unavailable dependency | Receiver-side SOAP Fault; no stack trace or credentials exposed |
+| Unrecognized header | Header targeting endpoint with `mustUnderstand` enabled and no handler | `MustUnderstand` Fault |
+| QName check | Change prefix while keeping namespace | Behavior unchanged when QName is unchanged |
+| Independent client | .NET client or non-Java SOAP client | Successfully exchanges messages and decodes Faults properly |
+| WSDL compatibility | Generate client from published WSDL | Bindings and operations actually match runtime behavior |
 
-Có thể dùng `curl` để kiểm tra thô HTTP headers và SOAP response (ví dụ các file `request-soap11.xml`/`request-soap12.xml` là fixture của bài kiểm thử, không phải file được tạo bởi đoạn lệnh):
+`curl` can be used to inspect raw HTTP headers and SOAP responses (for example, `request-soap11.xml`/`request-soap12.xml` are test fixtures, not files created by the command snippet):
 
 ~~~bash
 # SOAP 1.1
@@ -606,26 +606,25 @@ curl -i -X POST "https://api.example.test/services/orders" \
   --data-binary @request-soap12.xml
 ~~~
 
-Đối với kiểm thử tự động trong Spring-WS, có thể dùng các thư viện kiểm thử request/response SOAP mà dự án hỗ trợ, đồng thời khẳng định **namespace Envelope, SOAP version, HTTP Content-Type, fault code, payload XSD và nội dung Fault**. Lựa chọn HTTP status phải dựa trên binding và điều kiện kiểm thử thực tế, đặc biệt với lỗi do infrastructure trả về trước SOAP stack.
+For automated testing in Spring-WS, use the SOAP request/response testing utilities supported by your project while asserting **Envelope namespace, SOAP version, HTTP Content-Type, fault code, XSD payload, and Fault content**. Expectations for HTTP status must reflect the actual binding and test conditions, especially for errors returned by infrastructure before the SOAP stack.
 
-## 10. Checklist thiết kế khi triển khai contract-first
+## 10. Design Checklist for Contract-First Implementation
 
-Khi xây dựng service SOAP doanh nghiệp với Spring-WS, mỗi quyết định ở lớp giao thức nên được ghi rõ trong hợp đồng triển khai:
+When building enterprise SOAP services with Spring-WS, every protocol-layer decision should be documented clearly in the implementation contract:
 
-1. Chọn SOAP 1.1 hoặc SOAP 1.2 dựa trên yêu cầu đối tác và khả năng client/server; nếu cần hỗ trợ cả hai, thiết kế rõ binding/port và cách triển khai cho từng phiên bản.
-2. Công bố WSDL/XSD thống nhất: payload QName, action, endpoint URI, XML Schema, document/literal binding và lỗi nghiệp vụ.
-3. Cấu hình message factory phù hợp với SOAP version, không phó mặc cho giá trị mặc định.
-4. Xử lý SOAP Fault qua exception resolver, phân biệt lỗi phía gửi với lỗi phía nhận; mô tả chi tiết nghiệp vụ bằng cấu trúc XML ổn định.
-5. Kiểm tra schema và namespace ở ranh giới SOAP; xử lý header `mustUnderstand` bằng interceptor thích hợp.
-6. Với WS-Security, chứng chỉ, chữ ký và mã hóa XML, kiểm tra chính xác XML namespace/element mà pipeline bảo mật thực sự xử lý.
-7. Chạy interoperability test với client đại diện của đối tác, gồm cả tình huống lỗi và các response HTTP không phải SOAP.
+1. Choose SOAP 1.1 or SOAP 1.2 based on partner requirements and client/server capabilities; if both must be supported, clearly design the bindings/ports and implementation for each version.
+2. Publish unified WSDL/XSD artifacts: payload QName, action, endpoint URI, XML Schema, document/literal binding, and business errors.
+3. Configure the message factory to match the SOAP version rather than leaving it to defaults.
+4. Handle SOAP Faults via exception resolvers, distinguishing sender errors from receiver errors; describe business details using a stable XML structure.
+5. Validate schemas and namespaces at the SOAP boundary; handle `mustUnderstand` headers with appropriate interceptors.
+6. For WS-Security, certificates, XML signing, and encryption, verify the exact XML namespaces/elements processed by the security pipeline.
+7. Run interoperability tests with representative partner clients, including error scenarios and non-SOAP HTTP responses.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Namespace của SOAP Envelope** mới xác định phiên bản: `http://schemas.xmlsoap.org/soap/envelope/` cho SOAP 1.1 và `http://www.w3.org/2003/05/soap-envelope` cho SOAP 1.2.
-- SOAP 1.1 qua HTTP thường dùng **`text/xml` + `SOAPAction` header**; SOAP 1.2 dùng **`application/soap+xml`**, với tham số `action` tùy chọn.
-- SOAP 1.1 Fault dùng `faultcode`/`faultstring`/`detail`; SOAP 1.2 Fault dùng `Code`/`Reason`/`Detail` và có thể thêm `Subcode`.
-- WSDL/XSD mô tả hợp đồng, JAXB ánh xạ payload, Spring-WS xử lý SOAP message; **cả ba phải khớp phiên bản và binding** để tích hợp ổn định.
+- **The SOAP Envelope namespace** determines the version: `http://schemas.xmlsoap.org/soap/envelope/` for SOAP 1.1 and `http://www.w3.org/2003/05/soap-envelope` for SOAP 1.2.
+- SOAP 1.1 over HTTP commonly uses **`text/xml` + `SOAPAction` header**; SOAP 1.2 uses **`application/soap+xml`** with an optional `action` parameter.
+- SOAP 1.1 Faults use `faultcode`/`faultstring`/`detail`; SOAP 1.2 Faults use `Code`/`Reason`/`Detail` and optionally `Subcode`.
+- WSDL/XSD defines the contract, JAXB maps the payload, and Spring-WS processes the SOAP message; **all three must align in version and binding** for reliable integration.
 
-**Câu hỏi tự kiểm tra:** Một đối tác gửi `Content-Type: application/soap+xml`, SOAP Envelope thuộc namespace SOAP 1.1 và payload nghiệp vụ đúng XSD. Bạn sẽ kiểm tra và sửa những gì trước tiên? Nếu xử lý thất bại do lỗi dữ liệu, SOAP Fault trả lại sẽ khác nhau thế nào giữa SOAP 1.1 và SOAP 1.2?
-
+**Self-check question:** A partner sends `Content-Type: application/soap+xml`, a SOAP Envelope in the SOAP 1.1 namespace, and an XSD-valid business payload. What will you inspect and fix first? If processing fails due to a data error, how will the returned SOAP Fault differ between SOAP 1.1 and SOAP 1.2?

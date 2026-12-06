@@ -1,32 +1,32 @@
-# Dùng tham chiếu tới tệp lớn thay vì nhúng toàn bộ nội dung
+# Using References to Large Files Instead of Embedding Full Content
 
-Trong hệ thống nhắn tin bất đồng bộ với RabbitMQ, một message thường đại diện cho **một yêu cầu xử lý** hoặc **một sự kiện nghiệp vụ**: đơn hàng đã tạo, ảnh cần tạo thumbnail, báo cáo đã sẵn sàng hay tài liệu cần quét virus. Khi công việc liên quan tới tệp PDF, ảnh, video hoặc tập dữ liệu lớn, cách triển khai trực giác là đưa toàn bộ byte của tệp vào body của message. Tuy nhiên, việc này có thể làm tăng đáng kể RAM, dung lượng đĩa, lưu lượng mạng, độ trễ xác nhận và thời gian hồi phục của broker.
+In asynchronous messaging systems using RabbitMQ, a message typically represents a **processing request** or a **business event**: an order created, an image needing thumbnailing, a report ready, or a document awaiting virus scanning. When work involves PDFs, images, videos, or large datasets, the intuitive approach is putting the entire file's bytes into the message body. However, doing so can sharply increase RAM usage, disk usage, network traffic, confirm latency, and broker recovery time.
 
-Một thiết kế thường phù hợp hơn là **lưu tệp vào nơi chuyên lưu trữ dữ liệu lớn**, sau đó publish một **message nhỏ chứa tham chiếu và metadata** để consumer tự lấy nội dung khi cần. Cách này thường được gọi là *claim-check pattern*: một bên cất giữ dữ liệu lớn và trao cho bên nhận một “phiếu nhận” để truy xuất.
+A generally better design is **storing the file in dedicated large-object storage**, then publishing a **small message containing a reference and metadata** so consumers fetch the content when needed. This is commonly known as the *claim-check pattern*: one party checks large data into storage and hands the receiver a "claim ticket" to retrieve it.
 
-Bài học thuộc chương **Cấu trúc thông điệp** của module RabbitMQ: ngoài body và headers, người học cần phân biệt vai trò của exchange, queue, binding, routing, publisher confirms, consumer acknowledgements, retry/dead-letter, quorum queue và các giới hạn tải khi xử lý tệp.
+This lesson belongs to the **Message Structure** chapter of the RabbitMQ module: beyond body and headers, learners must distinguish the roles of exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries/dead-lettering, quorum queues, and load limits when handling files.
 
-## 1. Vì sao không nên nhúng tệp lớn vào RabbitMQ message?
+## 1. Why Should Large Files Not Be Embedded in RabbitMQ Messages?
 
-Giả sử người dùng tải lên một tệp PDF dung lượng **20 MiB** để hệ thống xử lý. Nếu publisher đưa toàn bộ tệp vào mỗi message và gửi 1.000 công việc, riêng payload thô đã khoảng **20.000 MiB**, chưa tính metadata, lưu trữ trên đĩa, bản sao của queue hoặc việc gửi lại.
+Suppose a user uploads a **20 MiB** PDF for processing. If the publisher embeds the full file in each message and dispatches 1,000 jobs, raw payloads alone amount to roughly **20,000 MiB**, before accounting for metadata, disk storage, queue replicas, or redeliveries.
 
-Trong khi đó, nếu message chỉ chứa `objectKey`, `sizeBytes`, `sha256`, `eventId` và thông tin nghiệp vụ, kích thước có thể chỉ vài trăm byte đến vài KiB. Nội dung 20 MiB nằm ở hệ thống lưu trữ tệp và được truyền tới consumer đúng lúc cần xử lý.
+By contrast, if the message holds only `objectKey`, `sizeBytes`, `sha256`, `eventId`, and business metadata, its size is merely a few hundred bytes to a few KiB. The 20 MiB content stays in file/object storage and streams to the consumer only when processing runs.
 
-| Tiêu chí | Nhúng byte tệp vào message | Gửi tham chiếu tới tệp |
+| Criterion | Embedding File Bytes in Message | Sending a Reference to the File |
 | --- | --- | --- |
-| Kích thước RabbitMQ message | Tăng theo toàn bộ kích thước tệp | Chủ yếu gồm metadata, thường nhỏ |
-| Tải mạng và đĩa trên broker | Có thể lớn, nhất là khi định tuyến nhiều queue/replication | Giảm dữ liệu lớn đi qua broker |
-| Tài nguyên publisher/consumer | Dễ tạo buffer lớn, sao chép byte và tăng áp lực heap | Có thể upload/download theo luồng (*streaming*) |
-| Định tuyến fanout | Mỗi queue đích có thể cần nhận payload lớn | Mỗi queue nhận một tham chiếu ngắn |
-| Retry | Có thể phải giao lại toàn bộ payload qua broker | Retry trao tham chiếu, consumer tải lại nếu cần |
-| Vòng đời dữ liệu | Buộc dữ liệu đi theo cơ chế lưu message | Có chính sách retention, versioning và kiểm soát truy cập riêng |
-| Độ phức tạp | Không cần kho tệp riêng, nhưng broker chịu tải lớn | Phải quản lý hai hệ thống, quyền truy cập, dọn dẹp và nhất quán |
+| RabbitMQ message size | Scales with full file size | Mostly metadata, typically small |
+| Broker network and disk load | Can be heavy, especially across multi-queue routing/replication | Keeps large data off the broker |
+| Publisher/consumer resources | Prone to large buffers, byte copies, and heap pressure | Supports streaming uploads/downloads |
+| Fanout routing | Each target queue may receive the full payload | Each queue receives a compact reference |
+| Retries | May have to redeliver the entire payload via broker | Retries pass the reference; consumer re-fetches if needed |
+| Data lifecycle | Ties data lifetime to message storage mechanics | Independent retention, versioning, and access-control policies |
+| Complexity | No separate file store, though broker bears heavy load | Must manage two systems, permissions, cleanup, and consistency |
 
-RabbitMQ có giới hạn kích thước message; giá trị và cơ chế cấu hình phụ thuộc phiên bản broker. **Không nên thiết kế bằng cách tăng giới hạn message tối đa** để chứa tệp tùy ý. Kể cả một message không vượt giới hạn, hàng nghìn message lớn đồng thời vẫn có thể gây áp lực RAM, đĩa, mạng và ảnh hưởng độ trễ cho những hàng đợi khác.
+RabbitMQ enforces a message size limit whose value and configuration depend on broker version. **Do not design by bumping the maximum message limit** to carry arbitrary files. Even if a single message fits under the cap, thousands of concurrent large messages still strain RAM, disk, and network and degrade latency for unrelated queues.
 
-### Cẩn thận với Base64 trong JSON
+### Watch Out for Base64 in JSON
 
-Nếu chuyển tệp nhị phân thành Base64 rồi nhét vào JSON:
+If you encode binary files as Base64 inside JSON:
 
 ```json
 {
@@ -36,38 +36,38 @@ Nếu chuyển tệp nhị phân thành Base64 rồi nhét vào JSON:
 }
 ```
 
-Base64 thông thường làm kích thước phần dữ liệu nhị phân tăng khoảng **một phần ba**, chưa kể độ dài tên trường và JSON. Cách này tiện cho một số API nhỏ nhưng thường không hợp lý với tệp lớn hoặc lưu lượng cao qua message broker.
+Base64 normally expands binary payloads by roughly **one-third**, excluding field names and JSON syntax. That works for small APIs, yet rarely makes sense for large files or high-throughput message brokers.
 
-> **Nguyên tắc:** RabbitMQ phù hợp để chuyển **thông tin cần làm gì** và **tham chiếu tới dữ liệu**; object storage hoặc kho tệp được quản lý phù hợp hơn để chứa **nội dung lớn**.
+> **Principle:** RabbitMQ excels at carrying **what needs to be done** and **references to data**; object storage or managed file repositories excel at holding **large content**.
 
-## 2. Mô hình kiến trúc: object storage + RabbitMQ
+## 2. Architecture Pattern: Object Storage + RabbitMQ
 
-Một giải pháp phổ biến sử dụng S3-compatible storage, Amazon S3, Azure Blob Storage, Google Cloud Storage hoặc hệ thống quản lý tài liệu của tổ chức. RabbitMQ vẫn phụ trách chuyển sự kiện và phân phối công việc.
+A common setup uses S3-compatible storage, Amazon S3, Azure Blob Storage, Google Cloud Storage, or an enterprise document store. RabbitMQ still handles event delivery and work distribution.
 
 ```mermaid
 flowchart LR
-    U[Người dùng / hệ thống nguồn] --> API[Upload API]
-    API -->|Upload, hoàn tất và xác minh| OS[(Object Storage)]
+    U[User / source system] --> API[Upload API]
+    API -->|Upload, complete, and verify| OS[(Object Storage)]
     API -->|Publish metadata| EX[Exchange: artifacts.events]
     EX -->|Binding: artifact.ready| Q[Queue: artifacts.process]
     Q -->|Deliver message| W[Consumer / worker]
-    W -->|GET theo objectKey| OS
-    W -->|Ghi kết quả xử lý| DB[(Database / kết quả)]
-    W -->|ACK sau khi xử lý| Q
+    W -->|GET by objectKey| OS
+    W -->|Write processing result| DB[(Database / results)]
+    W -->|ACK after processing| Q
 ```
 
-Vòng đời thông thường:
+Typical lifecycle:
 
-1. Publisher nhận hoặc tạo tệp, kiểm tra dữ liệu đầu vào và upload **hoàn chỉnh** tới kho tệp.
-2. Kho tệp trả về thông tin đối tượng; hệ thống lưu **định danh đối tượng ổn định**, độ dài, checksum và phiên bản nếu có.
-3. Publisher gửi message nhỏ đến exchange của RabbitMQ. Exchange dùng binding/routing key để chọn queue.
-4. Consumer nhận message, kiểm tra schema và quyền truy cập, lấy tệp từ kho lưu trữ qua kết nối riêng.
-5. Consumer xác minh tệp, thực hiện nghiệp vụ và ghi nhận trạng thái/idempotency.
-6. Consumer **ack** delivery theo chính sách sau khi xử lý thành công. Tệp vẫn được lưu hoặc xóa sau đó theo **retention policy**, không phụ thuộc duy nhất vào việc queue được ack.
+1. Publisher receives or generates the file, validates input, and **completes** uploading to storage.
+2. Storage returns object details; the system records a **stable object identifier**, byte length, checksum, and version if enabled.
+3. Publisher emits a small message to a RabbitMQ exchange. The exchange selects queues via bindings/routing keys.
+4. Consumer receives the message, validates schema and access permissions, and fetches the file from storage over a separate connection.
+5. Consumer verifies the file, runs business logic, and persists status/idempotency.
+6. Consumer **acks** the delivery per policy after processing succeeds. The file remains stored or is deleted later per **retention policy**, independent of queue ack alone.
 
-Ở mô hình này, dữ liệu lớn đi **qua storage**, còn RabbitMQ vận chuyển **yêu cầu xử lý**. Nếu sự kiện cần fanout đến ba dịch vụ, mỗi dịch vụ có thể có queue riêng và dùng cùng một object reference nhưng truy xuất theo quyền của mình.
+Here, large bytes travel **through storage**, while RabbitMQ transports **work requests**. If an event fans out to three services, each service maintains its own queue and reads the shared reference under its own permissions.
 
-### Một message nhỏ trông như thế nào?
+### What Does a Small Reference Message Look Like?
 
 ```json
 {
@@ -85,47 +85,47 @@ Vòng đời thông thường:
 }
 ```
 
-Payload trên **chỉ mang tính minh họa**; checksum phải được tính từ byte thực của tệp, còn `objectVersionId` chỉ có khi storage bật versioning và thực sự cung cấp phiên bản. `storageArea` là mã logical area mà consumer được cấp quyền, không nhất thiết là tên bucket vật lý. Không nên gửi long-lived access key, mật khẩu hoặc secret trong message.
+The payload above is **illustrative only**; checksums must be computed from actual file bytes, and `objectVersionId` applies only when storage enables versioning and returns a version ID. `storageArea` is a logical area code the consumer is authorized for, not necessarily a physical bucket name. Never include long-lived access keys, passwords, or secrets in messages.
 
-## 3. Thiết kế một tham chiếu tệp an toàn và đủ thông tin
+## 3. Designing Safe and Informative File References
 
-Một tham chiếu tốt phải cho consumer biết **tệp nào**, **phiên bản nào**, **đọc bằng cách nào theo quyền của mình**, **kích thước/kiểu nội dung mong đợi** và **sự kiện nào để chống xử lý trùng**.
+A good reference tells the consumer **which file**, **which version**, **how to read it within its permissions**, **expected size/content type**, and **which event ID prevents duplicate work**.
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 | --- | --- | --- |
-| `eventId` / `messageId` | Định danh lần phát sự kiện, hỗ trợ idempotency và tracing | Giữ ổn định khi retry cùng sự kiện |
-| `jobId` / `aggregateId` | Định danh công việc hoặc thực thể nghiệp vụ | Không dùng thay cho `eventId` nếu một job có nhiều sự kiện |
-| `schemaVersion` | Giúp consumer xử lý thay đổi schema tương thích | Có chính sách tiến hóa schema |
-| `storageArea` | Chỉ định vùng lưu trữ logic được phép truy cập | Ánh xạ sang bucket/container qua cấu hình đáng tin cậy |
-| `objectKey` | Định danh đối tượng trong storage | Khó đoán nếu cần, kiểm tra prefix/quyền, tránh đường dẫn tùy ý |
-| `objectVersionId` | Gắn đúng phiên bản của object | Hữu ích khi storage hỗ trợ versioning |
-| `sizeBytes` | Kiểm tra kích thước, hạn chế xử lý payload bất thường | Không tin tuyệt đối giá trị do publisher khai báo |
-| `sha256` | Xác minh tính toàn vẹn nội dung | Tính trên byte gốc, không phải Base64/string URL |
-| `contentType` | Gợi ý cách xử lý/kiểu tệp | Chỉ là metadata, cần kiểm chứng file signature khi quan trọng |
-| `createdAt` / `retentionUntil` | Theo dõi tuổi tệp và khoảng lưu trữ | Phối hợp retention với thời gian retry/DLQ |
-| `traceId` / `correlationId` | Theo dõi công việc xuyên dịch vụ | Không dùng làm chứng cứ dữ liệu đã xử lý xong |
+| `eventId` / `messageId` | Identifies event emission; supports idempotency and tracing | Keep constant across retries of the same event |
+| `jobId` / `aggregateId` | Identifies the job or business entity | Do not substitute for `eventId` if one job emits multiple events |
+| `schemaVersion` | Helps consumers handle compatible schema changes | Maintain a schema evolution policy |
+| `storageArea` | Designates the permitted logical storage area | Map to actual bucket/container via trusted config |
+| `objectKey` | Object identifier in storage | Make unpredictable if needed; validate prefix/permissions, avoid arbitrary paths |
+| `objectVersionId` | Pins exact object version | Useful when storage supports versioning |
+| `sizeBytes` | Verifies size and bounds unexpected payloads | Never trust publisher-declared sizes blindly |
+| `sha256` | Verifies content integrity | Computed over raw bytes, not Base64 or URL strings |
+| `contentType` | Hints how to handle/file type | Metadata only; verify file signatures when critical |
+| `createdAt` / `retentionUntil` | Tracks file age and retention window | Align retention with retry/DLQ lifetimes |
+| `traceId` / `correlationId` | Traces work across services | Not proof that processing completed |
 
-### Tham chiếu bất biến tốt hơn tham chiếu có thể ghi đè
+### Immutable References Beat Overwritable References
 
-Giả sử message tham chiếu `uploads/latest.csv`. Nếu publisher ghi đè tệp đó trước khi consumer tải xuống, consumer có thể xử lý **phiên bản mới khác với nội dung đã phát sự kiện**. Với hệ thống bất đồng bộ, thời điểm publish và thời điểm consume có thể cách nhau vài phút hoặc vài ngày.
+Suppose a message points to `uploads/latest.csv`. If the publisher overwrites that file before the consumer downloads it, the consumer may process **a newer version different from the event emitted**. In asynchronous systems, publish and consume may be separated by minutes or days.
 
-Chọn một trong các chiến lược:
+Pick one of these strategies:
 
-1. **Immutable object key** theo `jobId`/UUID/content hash; không ghi đè đối tượng đã được publish.
-2. **Object versioning** và lưu `versionId` trong message để tải chính xác phiên bản.
-3. **Content-addressed storage** nếu phù hợp: khóa đối tượng dựa trên checksum nội dung; phải tính cả yêu cầu phân quyền và retention.
+1. **Immutable object keys** keyed by `jobId`/UUID/content hash; never overwrite published objects.
+2. **Object versioning** storing `versionId` in the message to fetch the exact version.
+3. **Content-addressed storage** where appropriate: keying objects by content checksum, accounting for permissions and retention needs.
 
-Tên tệp người dùng cung cấp như `report.pdf` nên được xem là **metadata hiển thị**, không nhất thiết là object key. Việc sinh object key an toàn tránh trùng tên, ký tự không hợp lệ và các vấn đề đường dẫn.
+User-supplied filenames like `report.pdf` should be treated as **display metadata**, not necessarily the object key. Generating safe object keys prevents name collisions, invalid characters, and path traversal issues.
 
-### Tham chiếu không đồng nghĩa URL công khai
+### A Reference Is Not a Public URL
 
-`objectKey` là định danh; consumer sử dụng **SDK hoặc API có xác thực** để tải. URL được ký (*presigned URL*) có thể dùng khi cần cấp quyền truy cập có hạn, nhưng URL ký chính là một **bearer capability**: người có URL trong thời hạn hiệu lực có thể truy cập theo quyền đã ký.
+`objectKey` is an identifier; consumers use **authenticated SDKs or APIs** to fetch it. Signed URLs (*presigned URLs*) can grant bounded access, yet a signed URL is a **bearer capability**: anyone holding the URL before expiry gets the signed access.
 
-Không nên nhúng URL ký sống quá ngắn vào message có thể nằm trong queue lâu hoặc vào DLQ: khi consumer nhận lại, URL có thể đã hết hạn. Đáng tin cậy hơn là publish **tham chiếu ổn định** và để consumer xin quyền truy cập ngắn hạn **khi cần tải**.
+Avoid embedding short-lived signed URLs into messages that might sit in queues or DLQs for a long time: by the time a consumer retries, the URL may have expired. It is more reliable to publish a **stable reference** and let consumers obtain short-lived credentials **when downloading**.
 
-## 4. Đường đi của dữ liệu và độ tin cậy: hai hệ thống riêng
+## 4. Data Path and Reliability: Two Separate Systems
 
-Lưu tệp và publish RabbitMQ là **hai thao tác trên hai hệ thống**. Một xác nhận upload thành công không có nghĩa sự kiện đã đến queue; ngược lại, publisher confirm từ RabbitMQ không chứng minh consumer đã tải được tệp.
+Storing a file and publishing to RabbitMQ are **two operations on two separate systems**. A successful upload confirmation does not mean the event reached a queue; conversely, a RabbitMQ publisher confirm does not prove the consumer downloaded the file.
 
 ```mermaid
 sequenceDiagram
@@ -133,48 +133,48 @@ sequenceDiagram
     participant S as Object Storage
     participant R as RabbitMQ
     participant C as Consumer
-    P->>S: Upload object (hoàn tất)
-    S-->>P: Upload thành công + objectKey/version
+    P->>S: Upload object (complete)
+    S-->>P: Upload succeeded + objectKey/version
     P->>R: Publish metadata(eventId, objectKey)
     R-->>P: Publisher confirm
     R->>C: Deliver metadata
-    C->>S: Download đúng object/version
-    S-->>C: Byte tệp
-    C->>C: Verify size/hash, xử lý idempotent
+    C->>S: Download exact object/version
+    S-->>C: File bytes
+    C->>C: Verify size/hash, process idempotently
     C-->>R: Consumer acknowledgement
 ```
 
-**Publisher confirm** trả lời câu hỏi broker đã chấp nhận publish theo bảo đảm của queue đến mức nào; **consumer acknowledgement** là xác nhận xử lý delivery. Không cơ chế nào tạo transaction nguyên tử giữa object storage, RabbitMQ và database nghiệp vụ.
+**Publisher confirm** answers how far the broker accepted the publish per queue guarantees; **consumer acknowledgement** confirms delivery processing. Neither creates an atomic transaction spanning object storage, RabbitMQ, and a business database.
 
-### Những cửa sổ lỗi phải dự liệu
+### Failure Windows to Anticipate
 
-| Vị trí lỗi | Hậu quả có thể xảy ra | Hướng xử lý |
+| Failure Point | Possible Consequence | Mitigation |
 | --- | --- | --- |
-| Upload lỗi giữa chừng | Tệp chưa hoàn chỉnh/không tồn tại | Không publish sự kiện thành công; retry upload an toàn, xử lý multipart upload còn dang dở |
-| Upload xong nhưng publish chưa diễn ra | Có object **mồ côi**, không có message để xử lý | Lưu ý định phát sự kiện ở nguồn bền vững, có job reconciliation/cleanup |
-| RabbitMQ chấp nhận message nhưng confirm bị mất | Publisher không biết publish đã thành công chưa | Retry có idempotency; tránh suy luận timeout là chưa ghi |
-| Message được consume trước khi tệp có thể đọc được | Consumer gặp lỗi “not found”/tạm thời chưa sẵn sàng | Chỉ publish sau khi upload hoàn tất; retry giới hạn nếu là lỗi tạm thời |
-| Consumer tải đúng tệp nhưng crash trước khi ack | Có thể download và xử lý lại | Dùng `eventId` và transaction/idempotency theo hiệu ứng nghiệp vụ |
-| Object bị xóa trước khi retry hoặc DLQ replay | Message còn nhưng không lấy được nội dung | Retention phải phủ toàn bộ vòng đời xử lý/replay |
-| Cùng `objectKey` bị ghi đè | Consumer có thể lấy sai dữ liệu | Dùng immutable key hoặc versionId + checksum |
-| Storage lỗi kéo dài | Queue tồn đọng và retry tăng | Backoff, circuit breaker/rate limiting, DLQ và cảnh báo |
+| Upload fails partway | Incomplete or missing file | Do not emit success event; retry upload safely, clean up aborted multipart uploads |
+| Upload finishes but publish never happens | **Orphaned** object with no event to process it | Record publish intent durably; run reconciliation/cleanup jobs |
+| RabbitMQ accepts message but confirm is lost | Publisher does not know whether publish succeeded | Retry with idempotency; never equate timeout with unrecorded |
+| Message consumed before file becomes readable | Consumer sees "not found"/transient unavailability | Publish only after upload completes; bounded retry if transient |
+| Consumer downloads file yet crashes before ack | May download and process again | Use `eventId` and transactions/idempotency for business effects |
+| Object deleted before retry or DLQ replay | Message remains while content is gone | Retention must cover full processing and replay windows |
+| Same `objectKey` overwritten | Consumer reads wrong data | Use immutable keys or `versionId` + checksum |
+| Prolonged storage outage | Queue backlogs and retries climb | Backoff, circuit breakers/rate limiting, DLQ, and alerting |
 
-### Thứ tự đúng và giới hạn của transactional outbox
+### Correct Ordering and Limits of the Transactional Outbox
 
-Tối thiểu, **upload phải hoàn tất trước khi publish sự kiện `artifact.ready`**. Tuy vậy vẫn còn khoảng trống “upload đã thành công nhưng tiến trình chết trước khi publish”. Với nghiệp vụ quan trọng, có thể sử dụng một bảng trạng thái/job hoặc **transactional outbox**:
+At minimum, **upload must finish before emitting `artifact.ready`**. Even then, a gap remains where "upload succeeded, then process crashed before publishing." For critical workloads, combine a job/status table or **transactional outbox**:
 
-1. Upload tệp thành công và lấy `objectKey`, checksum, version.
-2. Trong **một transaction ở database ứng dụng**, ghi trạng thái công việc cùng một dòng outbox mô tả `artifact.ready`.
-3. Outbox relay publish message đến RabbitMQ, chờ confirm và đánh dấu dòng outbox đã phát; có thể gửi lặp khi kết quả không rõ.
-4. Consumer xử lý idempotent. Tiến trình reconciliation phát hiện object/job không có trạng thái hoàn tất; cleanup xử lý object mồ côi.
+1. Complete the file upload and obtain `objectKey`, checksum, and version.
+2. Within **one application database transaction**, record job status alongside an outbox row describing `artifact.ready`.
+3. An outbox relay publishes the message to RabbitMQ, awaits confirm, and marks the outbox row sent; duplicates may occur under indeterminate outcomes.
+4. Consumer processes idempotently. A reconciliation job detects jobs/objects lacking completion state and cleans up orphans.
 
-Outbox giúp gắn **database state** và **ý định phát message**, nhưng **không tự biến thao tác upload object storage thành một phần của transaction DB**. Cần thiết kế dọn object mồ côi nếu DB transaction thất bại sau upload và bù trừ nếu quá trình công việc bị hủy.
+An outbox binds **database state** and **publish intent**, yet **does not automatically fold object storage uploads into the DB transaction**. Design orphan cleanup if the DB transaction fails post-upload and compensation if the job is cancelled.
 
-## 5. Ví dụ publisher Java/Spring AMQP: upload trước, publish tham chiếu sau
+## 5. Java/Spring AMQP Publisher Example: Upload First, Publish Reference After
 
-Giả sử dịch vụ báo cáo tạo một PDF và muốn giao việc kiểm tra nội dung cho consumer. Object storage sử dụng API tương thích Amazon S3; Spring AMQP dùng `RabbitTemplate` để publish metadata.
+Suppose a reporting service generates a PDF and hands content inspection off to a consumer. Object storage uses an Amazon S3-compatible API; Spring AMQP uses `RabbitTemplate` to publish metadata.
 
-### 5.1. Khai báo message schema
+### 5.1. Declaring the Message Schema
 
 ```java
 import java.io.Serializable;
@@ -190,9 +190,9 @@ public record ArtifactReady(
 }
 ```
 
-Body này **không chứa byte của PDF**. `objectKey` trỏ đến tệp trong vùng lưu trữ mà service đã được cấp quyền đọc. Với hệ thống có nhiều loại tệp, `schemaVersion` và mã logical `storageArea` cũng nên có trong hợp đồng JSON; ví dụ Java rút gọn để tập trung vào upload/publish.
+This body **contains no PDF bytes**. `objectKey` points to the file inside a storage area the service is authorized to read. In systems with multiple file categories, `schemaVersion` and logical `storageArea` should also appear in the JSON contract; the Java snippet omits them to focus on upload/publish.
 
-### 5.2. Upload tệp rồi gửi message
+### 5.2. Upload File Then Send Message
 
 ```java
 import java.io.IOException;
@@ -231,7 +231,7 @@ public class ArtifactPublicationService {
         String key = "reports/" + UUID.randomUUID() + "/report.pdf";
         String eventId = UUID.randomUUID().toString();
 
-        // Hoàn tất upload trước khi sự kiện artifact.ready được publish.
+        // Complete upload before publishing the artifact.ready event.
         var uploaded = storage.putObject(
                 PutObjectRequest.builder()
                         .bucket(artifactBucket)
@@ -244,7 +244,7 @@ public class ArtifactPublicationService {
                 eventId, jobId, key, uploaded.versionId(),
                 "application/pdf", size, sha256);
 
-        // Chỉ đưa tham chiếu và metadata lên RabbitMQ.
+        // Put only reference and metadata onto RabbitMQ.
         rabbitTemplate.convertAndSend(
                 "artifacts.events",
                 "artifact.ready",
@@ -255,17 +255,17 @@ public class ArtifactPublicationService {
 }
 ```
 
-Giả định các bean `S3Client`, `RabbitTemplate`, `FileHashService` đã được cấu hình; `FileHashService.sha256(path)` phải tính **SHA-256 của byte tệp theo luồng**. `RabbitTemplate` và `@RabbitListener` cần **message converter JSON** tương thích với schema, không dựa vào việc Java record mặc nhiên luôn được chuyển thành JSON trong mọi phiên bản/cấu hình.
+Assume `S3Client`, `RabbitTemplate`, and `FileHashService` beans are configured; `FileHashService.sha256(path)` must compute **streaming SHA-256 over file bytes**. `RabbitTemplate` and `@RabbitListener` require a **JSON message converter** aligned with the schema rather than assuming Java records always serialize to JSON automatically across every version/configuration.
 
-**Các giới hạn quan trọng của đoạn mã:**
+**Key limitations of this snippet:**
 
-- `storage.putObject` đồng bộ chỉ minh họa upload tệp có kích thước vừa và nằm trong giới hạn API của nhà cung cấp. Với tệp rất lớn, dùng **multipart upload/transfer manager** thích hợp và chỉ publish khi toàn bộ phiên upload đã hoàn tất. Cần dọn các multipart upload bị bỏ dở.
-- Gọi `convertAndSend` **không có nghĩa đã nhận publisher confirm**. Production cần bật publisher confirms, theo dõi kết quả xác nhận và returned-message callback nếu dùng `mandatory`, đồng thời có cơ chế outbox/reconciliation khi message không được xác nhận.
-- Kết quả `uploaded.versionId()` có thể `null` nếu storage không bật versioning; khi đó object key phải được coi là **bất biến**.
-- Nếu upload thành công nhưng việc publish thất bại, code đơn giản này có thể để lại object mồ côi; một hệ thống quan trọng cần workflow bền vững và cleanup có kiểm soát.
-- Không dùng object key hoặc file path do client cung cấp trực tiếp mà không kiểm tra quyền, định dạng và giới hạn tải.
+- Synchronous `storage.putObject` illustrates medium-sized files within provider single-PUT limits. For very large files, use a **multipart upload/transfer manager** and publish only once upload completion finishes. Clean up aborted multipart uploads.
+- Calling `convertAndSend` **does not mean a publisher confirm arrived**. Production code must enable publisher confirms, track confirmation results and returned-message callbacks when using `mandatory`, and use outbox/reconciliation for unconfirmed messages.
+- `uploaded.versionId()` may be `null` if bucket versioning is off; in that case, object keys must be treated as **immutable**.
+- If upload succeeds yet publish fails, this simplified code can leave an orphaned object; critical systems need durable workflows and controlled cleanup.
+- Never use client-supplied object keys or file paths directly without validating permissions, format, and size bounds.
 
-### 5.3. Topology RabbitMQ tương ứng
+### 5.3. Matching RabbitMQ Topology
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -298,11 +298,11 @@ class ArtifactMessagingTopology {
 }
 ```
 
-Đây là topology **quorum queue** minh họa cho công việc cần độ bền; lựa chọn loại queue và số replica phải cân nhắc khả năng tài nguyên của cluster. Sử dụng `direct exchange` với routing key `artifact.ready` là đủ cho ví dụ; không nên hiểu rằng tham chiếu tệp tác động tới cơ chế routing. Nếu cần thông báo nhiều dịch vụ, dùng queue riêng cho từng nhóm consumer phù hợp.
+This illustrates a **quorum queue** topology for durable workloads; queue type and replica count must match cluster capacity. A `direct exchange` with routing key `artifact.ready` suffices here; file references do not alter routing mechanics. When notifying multiple services, declare separate queues per consumer group.
 
-## 6. Ví dụ consumer Java/Spring AMQP: tải theo luồng và xác minh
+## 6. Java/Spring AMQP Consumer Example: Stream and Verify
 
-Consumer nhận message nhỏ, xác minh tham chiếu thuộc vùng được phép, tải file bằng SDK có xác thực, kiểm tra kích thước/checksum rồi mới xử lý nghiệp vụ.
+The consumer receives the small message, verifies the reference falls within permitted scope, downloads the file using an authenticated SDK, verifies size/checksum, and then runs business processing.
 
 ```java
 import java.io.IOException;
@@ -353,7 +353,7 @@ public class ArtifactConsumer {
             request.versionId(event.objectVersionId());
         }
 
-        // Tên tệp tạm do ứng dụng tạo, không lấy trực tiếp từ objectKey.
+        // Application-generated temp filename, never taken directly from objectKey.
         Path temp = Files.createTempFile("rabbit-artifact-", ".bin");
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -378,7 +378,7 @@ public class ArtifactConsumer {
                 throw new IllegalArgumentException("Artifact integrity mismatch");
             }
 
-            // Phải tự cài đặt idempotency / transaction nghiệp vụ tại đây.
+            // Must implement idempotency / business transaction here.
             processor.processOnce(event.eventId(), event.jobId(), temp);
         } finally {
             Files.deleteIfExists(temp);
@@ -387,35 +387,35 @@ public class ArtifactConsumer {
 }
 ```
 
-Đoạn mã sử dụng `ArtifactProcessor` là thành phần nghiệp vụ **cần tự cài đặt**. Một triển khai thật còn phải kiểm tra schema, quyền sở hữu tài nguyên/tenant, content type thực, định dạng file và chống malware theo mức độ rủi ro. Kiểm tra prefix bằng chuỗi chỉ là ví dụ tối thiểu; **không đủ làm cơ chế ủy quyền đa tenant**. Nên ánh xạ quyền truy cập bằng cấu hình và thông tin danh tính đáng tin cậy, chẳng hạn namespace/bucket được cấp cho đúng consumer và quan hệ `jobId` với chủ sở hữu trong DB.
+This snippet relies on an application-implemented `ArtifactProcessor`. Real implementations must also validate schema, resource/tenant ownership, actual content type, file format, and malware scanning according to risk profile. Checking a string prefix is only a minimal example—**insufficient for multi-tenant authorization**. Map permissions via trusted configuration and identity, such as per-consumer namespaces/buckets and DB `jobId` ownership checks.
 
-Ở phương thức trên, data được **stream từ storage xuống tệp tạm**, không tải toàn bộ nội dung vào heap. Giới hạn `MAX_BYTES` chặn việc ghi tệp lớn ngoài dự kiến; giá trị 100 MiB chỉ để minh họa và phải được thiết kế theo tải/đĩa thực tế. Nếu không cần lưu file tạm, consumer có thể xử lý dữ liệu trực tiếp bằng streaming API, nhưng vẫn phải kiểm tra byte count, checksum và không rò rỉ tài nguyên khi lỗi.
+In the method above, data **streams from storage to a temporary file** rather than loading entirely into heap. `MAX_BYTES` prevents unexpectedly huge writes; 100 MiB is illustrative and must match real load and disk limits. If no temp file is needed, consumers can stream directly through processing APIs while still enforcing byte limits, checksums, and cleanup on failure.
 
-Khi `@RabbitListener` dùng chế độ acknowledgement tự động của Spring AMQP (`AcknowledgeMode.AUTO`), container thường ack khi phương thức hoàn tất bình thường; nếu phương thức ném ngoại lệ, việc reject/requeue/retry phụ thuộc cấu hình listener và error handler. **Không để mọi lỗi đều requeue tức thì vô hạn**: lỗi tạm thời của storage khác lỗi schema sai, checksum không khớp hoặc object bị thu hồi vĩnh viễn.
+When `@RabbitListener` uses Spring AMQP's automatic acknowledgement mode (`AcknowledgeMode.AUTO`), the container normally acks on clean return; on exception, reject/requeue/retry behavior depends on listener and error handler config. **Never immediately requeue every error forever**: transient storage errors differ from schema violations, checksum mismatches, or permanently deleted objects.
 
-### Phân loại lỗi tải tệp
+### Classifying File Download Errors
 
-| Lỗi | Ví dụ | Cách phản ứng gợi ý |
+| Error | Example | Suggested Response |
 | --- | --- | --- |
-| Lỗi mạng/storage tạm thời | Timeout, `503`, throttling | Retry với backoff, jitter, giới hạn số lần và concurrency |
-| Tệp chưa sẵn sàng | Upload chưa complete hoặc metadata chưa được đồng bộ theo cơ chế storage | Kiểm tra thứ tự upload/publish; retry ngắn hạn nếu kỳ vọng trạng thái tạm thời |
-| Không tồn tại lâu dài | Key sai, file bị xóa, version không còn | Cách ly/DLQ và cảnh báo; đối soát với nguồn sở hữu tệp |
-| Không có quyền đọc | `403`, credential sai, IAM policy thiếu | Sửa cấu hình/quyền; không retry vô hạn bằng cùng credential lỗi |
-| Size/hash không khớp | Dữ liệu hỏng hoặc object bị ghi đè | Không xử lý tiếp; điều tra/quarantine và cảnh báo an toàn dữ liệu |
-| Tệp quá lớn hoặc sai định dạng | Vượt giới hạn, file signature không hợp lệ | Từ chối theo chính sách nghiệp vụ, DLQ hoặc trả lỗi hữu ích |
-| Consumer chết sau khi xử lý | DB đã cập nhật nhưng chưa ack RabbitMQ | Nhận lại message rồi bỏ qua hiệu ứng trùng bằng idempotency |
+| Transient network/storage error | Timeout, `503`, throttling | Retry with backoff, jitter, bounded attempts, and capped concurrency |
+| File not yet ready | Upload incomplete or storage metadata propagation delay | Verify upload-before-publish ordering; short bounded retry if transient |
+| Permanently missing | Bad key, deleted file, purged version | Quarantine/DLQ and alert; reconcile with file owner |
+| Access denied | `403`, bad credentials, missing IAM policy | Fix config/permissions; do not infinitely retry with broken credentials |
+| Size/hash mismatch | Corrupted data or overwritten object | Halt processing; investigate/quarantine and trigger data-integrity alert |
+| Oversized or invalid format | Exceeds cap, invalid file signature | Reject per business policy, DLQ, or emit helpful failure outcome |
+| Consumer crashes post-processing | DB updated before RabbitMQ ack | Redelivered message skips duplicate side effects via idempotency |
 
-Không xóa object ngay khi một consumer ack. Khi exchange route tới nhiều queue, các nhóm consumer có tiến độ độc lập; một nhóm có thể cần retry sau khi nhóm khác đã hoàn tất.
+Never delete the object immediately upon a single consumer ack. When an exchange routes to multiple queues, consumer groups progress independently; one group might retry hours after another finished.
 
-## 7. Vòng đời tệp: retention, cleanup, retry và dead-letter
+## 7. File Lifecycle: Retention, Cleanup, Retries, and Dead-Lettering
 
-Điểm khó của claim-check không nằm ở cú pháp `objectKey`, mà ở câu hỏi: **tệp phải tồn tại đến khi nào?** RabbitMQ có thể giữ message đang chờ, giao lại sau lỗi, đưa vào retry queue hoặc dead-letter queue (DLQ), trong khi object storage có lifecycle policy và thời hạn truy cập riêng.
+The hard part of claim-check is not the syntax of `objectKey`, but asking: **how long must the file stay alive?** RabbitMQ can hold queued messages, redeliver after errors, route to retry queues, or keep messages in dead-letter queues (DLQs), while object storage enforces its own lifecycle policies and access expirations.
 
-Giả sử xử lý bình thường mất vài phút, nhưng người vận hành có thể khôi phục message trong DLQ sau **ba ngày**. Nếu object storage tự xóa file sau **24 giờ**, một message còn nguyên trong DLQ vẫn trở thành vô dụng vì nội dung được tham chiếu đã biến mất.
+Suppose normal processing takes minutes, yet operators replay DLQ messages **three days** later. If object storage auto-deletes files after **24 hours**, a message sitting intact in the DLQ becomes useless because its referenced content vanished.
 
-### Thiết kế trạng thái tham chiếu
+### Designing Reference State
 
-Có thể quản lý vòng đời bằng trạng thái công việc trong database:
+Lifecycles can be managed via job state in a database:
 
 ```text
 CREATED
@@ -440,178 +440,178 @@ UPLOADED ---> EVENT_PENDING ---> PUBLISHED
                     DELETE_ELIGIBLE
 ```
 
-Đây là **workflow minh họa**, không phải state machine do RabbitMQ tự tạo. Trạng thái `PUBLISHED` cũng không đồng nghĩa tác vụ đã xử lý xong; consumer phải có trạng thái hoàn tất riêng.
+This is an **illustrative workflow**, not a state machine built into RabbitMQ. `PUBLISHED` likewise does not mean the task finished; consumers need independent completion tracking.
 
-### Quy tắc retention
+### Retention Rules
 
-1. **Xác định thời gian tối đa message có thể được xử lý lại:** queue backlog, retry backoff, DLQ, re-drive thủ công, sự cố storage và yêu cầu kiểm toán.
-2. **Đặt thời gian giữ object dài hơn cửa sổ cần truy xuất**, có khoảng an toàn và chính sách pháp lý/nghiệp vụ phù hợp.
-3. **Không ràng buộc việc xóa object với ack của một consumer đơn lẻ** khi có nhiều queue/nhóm đăng ký. Cần cơ chế theo dõi đủ điều kiện hoàn tất hoặc retention theo thời gian.
-4. **Dọn object mồ côi** khi upload thành công nhưng không tạo được job/outbox/event, dựa trên trạng thái bền vững và khoảng grace period; không suy đoán chỉ bằng độ tuổi ngắn của file.
-5. **Dọn multipart upload chưa hoàn tất** và tệp tạm phía consumer để tránh rò rỉ dung lượng.
-6. Với object versioning, phải hiểu rằng xóa khóa logic có thể tạo delete marker còn các **phiên bản cũ vẫn chiếm dung lượng**; chính sách xóa phiên bản cần cấu hình riêng.
+1. **Determine the longest window a message may be reprocessed:** queue backlogs, retry backoffs, DLQs, manual re-drives, storage outages, and audit requirements.
+2. **Set object retention longer than the retrieval window**, adding safety margin plus legal/business policies.
+3. **Never tie object deletion to a single consumer's ack** when multiple queues/groups subscribe. Track completion across all required consumers or retain by time window.
+4. **Clean up orphaned objects** when uploads succeed without creating a job/outbox/event, using durable state plus a grace period rather than guessing from short file age alone.
+5. **Clean up aborted multipart uploads** and consumer temp files to avoid storage leaks.
+6. With object versioning, remember deleting a logical key can create a delete marker while **older versions still consume space**; configure non-current version expiration separately.
 
-TTL của RabbitMQ message và lifecycle của object storage là **hai bộ đếm thời gian độc lập**. Việc message hết hạn/chuyển DLQ không tự xóa tệp, và việc tệp bị lifecycle xóa không tự làm RabbitMQ loại message.
+RabbitMQ message TTL and object storage lifecycles are **two independent timers**. Message expiry/dead-lettering does not delete storage objects, and object lifecycle deletion does not automatically purge RabbitMQ messages.
 
-### Nếu nhiều consumer cần chung một tệp
+### When Multiple Consumers Share One File
 
-Ví dụ một sự kiện `artifact.ready` được định tuyến tới queue quét virus, queue tạo thumbnail và queue lưu trữ hồ sơ. Cả ba queue dùng chung object key nhưng **mỗi consumer có acknowledgement, retry và tiến độ riêng**. Không dùng “consumer đầu tiên ack thì xóa file”. Có thể giữ object theo retention cố định, hoặc quản lý số nhóm xử lý cần hoàn tất bằng cơ sở dữ liệu/workflow với cơ chế khôi phục khi có nhóm thất bại.
+Suppose `artifact.ready` routes to virus-scanning, thumbnail-generation, and archival queues. All three share one object key, yet **each consumer has independent acknowledgements, retries, and progress**. Never follow "first consumer acks → delete file." Retain objects on a fixed retention window, or track required consumer-group completions in a database/workflow with recovery for failed groups.
 
-## 8. Bảo mật khi message chứa tham chiếu tệp
+## 8. Security When Messages Contain File References
 
-Message nhỏ **không tự động an toàn**. Tham chiếu có thể tiết lộ cấu trúc hệ thống hoặc dẫn tới truy cập nội dung nhạy cảm nếu được dùng như một URL công khai.
+Small messages **are not automatically secure**. References can expose internal structure or grant access to sensitive files if treated like public URLs.
 
-| Rủi ro | Thiết kế phòng ngừa |
+| Risk | Preventive Design |
 | --- | --- |
-| Consumer đọc đối tượng ngoài phạm vi | Tài khoản/IAM riêng theo service, hạn chế bucket/prefix, kiểm tra quyền sở hữu job hoặc tenant từ DB |
-| Message chứa presigned URL bị lộ qua log/DLQ | Ưu tiên object key; tạo URL ký ngắn hạn khi tải, hạn chế ghi URL/token vào log |
-| Tên objectKey bị sửa để đọc file người khác | Không tin payload; ánh xạ logical storage area, validate prefix và ủy quyền dựa trên nguồn đáng tin cậy |
-| Metadata bị sửa hoặc tệp bị ghi đè | SHA-256, size, immutable key/version ID, kiểm tra định dạng; xác thực nguồn message khi cần |
-| Nội dung bị nghe lén khi truyền | TLS tới RabbitMQ và storage; mã hóa dữ liệu khi lưu theo chính sách |
-| Dữ liệu nhạy cảm nằm trong file | Kiểm soát truy cập, encryption at rest/KMS, retention và audit phù hợp |
-| Tệp nén giải nén quá lớn hoặc tệp độc hại | Giới hạn byte tải/giải nén, giới hạn CPU/thời gian, sandbox/scan theo nghiệp vụ |
-| Tệp bị giữ lâu hơn cần thiết | Lifecycle policy, theo dõi object chưa tham chiếu, quy trình xóa hợp lệ |
+| Consumer reads out-of-scope objects | Dedicated per-service accounts/IAM, bucket/prefix restrictions, DB checks for job/tenant ownership |
+| Message with presigned URL leaks in logs/DLQ | Prefer object keys; mint short-lived signed URLs at fetch time, avoid logging URLs/tokens |
+| Tampered `objectKey` to read another user's file | Never trust payload; map logical storage area, validate prefix, authorize from trusted records |
+| Tampered metadata or overwritten file | SHA-256, size, immutable keys/version IDs, format checks; authenticate message sources as needed |
+| Eavesdropping in transit | TLS to both RabbitMQ and storage; encrypt at rest per policy |
+| Sensitive content inside files | Access control, encryption at rest/KMS, compliant retention and auditing |
+| Zip bombs or malicious files | Bound downloaded/decompressed bytes, CPU/time caps, sandboxing/scanning per domain |
+| Files kept longer than permitted | Lifecycle policies, tracking unreferenced objects, compliant deletion workflows |
 
-**Định danh tệp không phải quyền truy cập.** Consumer phải dùng credential của riêng mình và được cấp quyền tối thiểu. Một `objectKey` có cú pháp hợp lệ chưa chứng minh người yêu cầu được phép đọc đối tượng đó.
+**A file identifier is not an access grant.** Consumers must authenticate with their own credentials under least privilege. A syntactically valid `objectKey` never proves the caller is authorized to read that object.
 
-### Tại sao không đặt presigned URL dài hạn trong message?
+### Why Avoid Long-Lived Presigned URLs in Messages?
 
-Một presigned URL có thể cấp quyền GET cho bất kỳ ai nắm được URL trong thời gian hiệu lực. Vì RabbitMQ có thể giữ và chuyển message qua retry/DLQ, URL có thể bị lộ trong log hoặc hết hạn trước khi consumer xử lý.
+A presigned URL grants GET permission to anyone holding it while valid. Because RabbitMQ can retain and route messages across retries/DLQs, URLs can leak in logs or expire before a consumer processes them.
 
-Nếu kiến trúc bắt buộc dùng presigned URL, nên thiết kế dịch vụ **cấp lại URL có xác thực khi tiêu thụ**, dùng TTL đủ ngắn, tránh in URL nguyên vẹn và luôn kiểm tra chủ thể yêu cầu. Đối với consumer backend có IAM/credential riêng, đọc trực tiếp bằng SDK thường dễ quản lý quyền và vòng đời hơn.
+If an architecture must use presigned URLs, have an authenticated service **issue short-lived URLs at consumption time**, never log full URLs, and always verify caller identity. For backend consumers with IAM/credentials, reading directly via SDK makes access control and lifecycles much cleaner to govern.
 
-## 9. Hiệu năng, giới hạn tải và chi phí cần đánh đổi
+## 9. Performance, Load Limits, and Trade-Offs
 
-Claim-check chuyển phần lớn traffic từ RabbitMQ sang storage. Vì thế cần đánh giá **cả hai hệ thống**, thay vì chỉ thấy queue message nhỏ hơn rồi kết luận thiết kế nhanh hơn trong mọi trường hợp.
+Claim-check shifts bulk traffic from RabbitMQ onto storage. Therefore, evaluate **both systems** rather than assuming smaller queue messages always mean faster end-to-end execution.
 
-### Ước lượng lưu lượng
+### Traffic Estimation
 
-Giả sử một tệp **15 MiB**, có 1.000 event cùng kích thước, chưa tính các bản sao retry hay fanout:
+Suppose a **15 MiB** file across 1,000 events of that size, excluding retries or fanout copies:
 
-- **Nhúng binary:** khoảng **15.000 MiB** payload đi qua broker.
-- **Nhúng Base64:** xấp xỉ **20.000 MiB** chỉ riêng phần dữ liệu mã hóa Base64.
-- **Tham chiếu 1 KiB/message:** khoảng **1.000 KiB**, tức gần **1 MiB** payload tham chiếu qua broker; nội dung lớn nằm trong storage.
+- **Embedded binary:** roughly **15,000 MiB** of payload passing through the broker.
+- **Embedded Base64:** roughly **20,000 MiB** for the Base64-encoded payload alone.
+- **1 KiB reference message:** roughly **1,000 KiB**, or nearly **1 MiB** of reference payloads passing through the broker; large bytes stay in storage.
 
-Phép tính chỉ là **ước lượng bậc độ lớn**. Byte thực tế trên RabbitMQ còn phụ thuộc headers, persistence, replication, cách lưu trữ của queue, delivery lại và chi phí giao thức. Với quorum queue, replication làm tăng network/disk theo cơ chế riêng; không nên nhân thô một con số rồi coi đó là đo lường hệ thống.
+These numbers are **order-of-magnitude estimates**. Actual RabbitMQ byte footprint also depends on headers, persistence, replication, queue storage mechanics, redeliveries, and protocol overhead. For quorum queues, replication adds network/disk overhead per its own protocol; never multiply a single raw figure linearly and mistake it for benchmark measurements.
 
-### Những nút thắt mới
+### New Bottlenecks to Watch
 
-- **Storage request rate và băng thông:** nhiều consumer GET đồng thời có thể bị throttling hoặc gây egress cost; cần giới hạn concurrency và đặt hạ tầng gần nhau khi có thể.
-- **Độ trễ hai chặng:** consumer phải đọc RabbitMQ message **và** tải tệp. Với file nhỏ, một GET bổ sung có thể làm tăng latency không đáng.
-- **Dung lượng tệp tạm:** tải song song 20 tệp × 1 GiB cần tài nguyên đĩa đáng kể; nên đặt quota, streaming hoặc worker concurrency hợp lý.
-- **Retry tải tệp:** repeated GET có thể làm tăng chi phí lưu lượng; backoff, caching hợp lệ và idempotency giúp hạn chế tải lại không cần thiết.
-- **Storage outage:** RabbitMQ có thể vẫn hoạt động nhưng công việc không hoàn tất vì không tải được tệp; phải giám sát cả storage và end-to-end task latency.
+- **Storage request rates and bandwidth:** many concurrent consumer GETs can hit throttling or egress costs; bound concurrency and colocate infrastructure where feasible.
+- **Two-hop latency:** consumers read a RabbitMQ message **and** fetch the file. For tiny files, the extra GET can add needless latency.
+- **Temporary disk space:** downloading 20 concurrent 1 GiB files consumes substantial local disk; set quotas, prefer streaming, or cap worker concurrency.
+- **Download retries:** repeated GETs raise traffic costs; backoff, valid caching, and idempotency cut redundant fetches.
+- **Storage outages:** RabbitMQ may remain up while jobs stall unable to fetch files; monitor both storage and end-to-end task latency.
 
-**Không nhất thiết mọi byte đều phải trở thành object.** Một event vài trăm byte hoặc tài liệu JSON nhỏ, có kích thước được kiểm soát và cần xử lý ngay có thể được đưa trực tiếp vào message. Quyết định dựa trên kích thước thực tế, lưu lượng, fanout, retention, chi phí và yêu cầu vận hành.
+**Not every byte belongs in object storage.** A few-hundred-byte event or small bounded JSON document needed immediately fits cleanly inside the message itself. Base the boundary on actual sizes, throughput, fanout, retention, cost, and operational complexity.
 
-## 10. Giám sát và vận hành end-to-end
+## 10. End-to-End Monitoring and Operations
 
-| Vị trí | Chỉ số/kiểm tra hữu ích | Câu hỏi cần trả lời |
+| Location | Useful Metrics / Checks | Questions to Answer |
 | --- | --- | --- |
-| Publisher | Upload success/failure, upload latency, số object chưa publish, outbox lag | Có tệp nào đã lưu nhưng chưa phát sự kiện? |
-| RabbitMQ | Publish/confirm latency, nacks/returns, `ready`, `unacked`, consumer throughput | Metadata đã đến queue và được tiêu thụ chưa? |
-| Object storage | GET latency, `404`/`403`/`5xx`, bytes download, throttling, dung lượng | Consumer có đọc được tệp đúng phiên bản? |
-| Consumer | Processing time, retry counts, checksum mismatch, idempotency hits | Tệp có đúng, xử lý đã hoàn tất hay chỉ mới tải xong? |
-| DLQ | Số message và tuổi message, lý do thất bại | Tệp được tham chiếu còn tồn tại khi re-drive? |
-| Lifecycle | Object orphan count, multipart upload bỏ dở, object quá retention | Dữ liệu lớn có bị lưu lâu hoặc xóa sớm? |
-| Bảo mật | Storage access denied, truy cập ngoài prefix, truy vết key/tenant | Có vi phạm ranh giới quyền truy cập? |
+| Publisher | Upload success/failure, upload latency, unpublished objects, outbox lag | Are uploaded files missing emitted events? |
+| RabbitMQ | Publish/confirm latency, nacks/returns, `ready`, `unacked`, consumer throughput | Did metadata reach queues and get consumed? |
+| Object storage | GET latency, `404`/`403`/`5xx`, downloaded bytes, throttling, capacity | Can consumers read the exact expected version? |
+| Consumer | Processing duration, retry counts, checksum mismatches, idempotency hits | Was the file valid, and did processing finish rather than merely download? |
+| DLQ | Message count and age, failure reasons | Do referenced files still exist when re-driving? |
+| Lifecycle | Orphaned object count, aborted multipart uploads, objects past retention | Is large data lingering too long or expiring too soon? |
+| Security | Storage access denied, out-of-prefix attempts, key/tenant audit trails | Are access boundaries being violated? |
 
-Tạo `eventId`, `jobId` và `traceId` nhất quán xuyên publisher, broker, consumer và log storage. **Không log toàn bộ nội dung tệp**, không log secret/URL ký. Đối với nhiều tenant, không đưa dữ liệu nhạy cảm vào tên metric có cardinality rất cao.
+Emit consistent `eventId`, `jobId`, and `traceId` across publisher, broker, consumer, and storage logs. **Never log entire file contents**, secrets, or signed URLs. In multi-tenant setups, avoid high-cardinality sensitive fields in metric names/labels.
 
-### Đánh giá giới hạn tải
+### Evaluating Load Limits
 
-Thiết lập giới hạn theo năng lực của **consumer và storage**, không chỉ theo số message trong RabbitMQ:
+Set limits according to **consumer and storage capacity**, not solely RabbitMQ message counts:
 
-1. Giới hạn số message chưa ack ở consumer bằng `prefetch` và concurrency phù hợp.
-2. Giới hạn số GET đồng thời và tổng byte đang tải; nếu cần, dùng semaphore theo service hoặc storage client.
-3. Khi storage chậm, tránh retry tức thì làm nghẽn thêm; dùng backoff có jitter và giới hạn tổng thời gian retry.
-4. Giới hạn dung lượng object/temporary disk, timeout kết nối và thời gian xử lý.
-5. Dùng retry/DLQ cho message metadata lỗi; đừng republish byte của file vào queue để “sửa nhanh”.
-6. Quan sát memory/disk alarms, queue length/byte limits và quorum availability nếu RabbitMQ cluster đang chịu tải cao.
+1. Cap consumer unacked messages using appropriate `prefetch` and concurrency.
+2. Cap concurrent GETs and total in-flight download bytes; use per-service or per-storage-client semaphores if needed.
+3. When storage slows down, avoid immediate retries that worsen congestion; use backoff with jitter and total retry bounds.
+4. Bound object sizes, temporary disk space, connection timeouts, and processing timeouts.
+5. Use retries/DLQs for metadata errors; never republish file bytes into queues as a "quick fix."
+6. Watch memory/disk alarms, queue length/byte caps, and quorum health when the RabbitMQ cluster is under heavy load.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-**1. Publish trước khi multipart upload hoàn tất.** Consumer nhận được event nhưng đối tượng chưa tồn tại hoặc chưa sẵn sàng. Cần publish **sau** bước complete upload thành công và trạng thái đã được xác minh theo hợp đồng storage.
+**1. Publishing before multipart upload finishes.** Consumers receive the event before the object exists or becomes readable. Publish **after** upload completion succeeds and is verified per storage semantics.
 
-**2. Lưu URL ký với thời hạn 10 phút vào message có thể retry sau vài ngày.** URL hết hạn và consumer không thể tải. Dùng object key/phiên bản ổn định, tạo quyền truy cập ngắn hạn lúc cần.
+**2. Putting a 10-minute signed URL into a message that may retry days later.** The URL expires and consumers fail to download. Use stable object keys/versions and mint short-lived credentials at fetch time.
 
-**3. Dùng key `latest.zip` và ghi đè liên tục.** Consumer có thể xử lý sai phiên bản. Dùng immutable key hoặc version ID, kèm checksum.
+**3. Overwriting a mutable key like `latest.zip`.** Consumers may read the wrong version. Use immutable keys or version IDs plus checksums.
 
-**4. Xóa object ngay khi RabbitMQ ack.** Consumer ack chỉ đại diện cho một delivery; các queue khác, retry/DLQ hoặc quy trình kiểm toán có thể còn cần file. Dùng retention và trạng thái xử lý tổng thể.
+**4. Deleting objects as soon as RabbitMQ acks.** One consumer ack represents a single delivery; other queues, retries/DLQs, or audits may still need the file. Rely on retention windows and overall completion tracking.
 
-**5. Tin `contentType` và `sizeBytes` từ message mà không kiểm tra.** Metadata có thể sai hoặc bị sửa; phải kiểm chứng byte thực, giới hạn tải và file signature theo loại nghiệp vụ.
+**5. Trusting `contentType` and `sizeBytes` in the message without checking.** Metadata can be wrong or tampered with; verify actual downloaded bytes, size caps, and file signatures per domain rules.
 
-**6. Download toàn bộ file vào `byte[]`.** Với nhiều worker song song, heap có thể tăng đột biến và tạo lỗi OOM. Dùng streaming, tệp tạm có quota và giới hạn concurrency.
+**6. Downloading entire files into `byte[]`.** Across concurrent workers, heap spikes and OOMs follow. Stream to disk with quotas or stream directly, and cap concurrency.
 
-**7. Coi publisher confirm là transaction giữa storage và RabbitMQ.** Confirm chỉ liên quan tới publish tại broker; cần outbox, reconciliation và cleanup nếu yêu cầu độ tin cậy cao.
+**7. Treating publisher confirm as a transaction across storage and RabbitMQ.** Confirms cover broker publish only; use outbox, reconciliation, and cleanup for high reliability.
 
-**8. Xử lý lại mà không idempotent.** Ack có thể mất sau khi nghiệp vụ đã hoàn tất; event có thể được giao lại. Dùng định danh ổn định và cơ chế chống lặp tại nơi tạo hiệu ứng.
+**8. Reprocessing without idempotency.** Acks can be lost after business completion; events can redeliver. Use stable IDs and deduplication at side-effect boundaries.
 
-**9. Cho mọi consumer quyền đọc toàn bucket.** Một object key bị đoán hoặc message bị sửa có thể dẫn tới lộ dữ liệu. Dùng quyền tối thiểu, phân vùng/tenant isolation và validation phía consumer.
+**9. Granting consumers read access to the entire bucket.** A guessed or tampered object key could leak data. Enforce least privilege, tenant isolation, and consumer-side validation.
 
-**10. Dùng RabbitMQ làm nơi lưu tệp lâu dài.** Queue truyền thống được thiết kế để giao công việc và quản lý message, không phải repository chính cho object lớn, versioning và tải về nhiều lần.
+**10. Using RabbitMQ as long-term file storage.** Traditional queues are built to route work and buffer messages, not serve as primary repositories for large objects, versions, and repeated downloads.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1: Chuyển message nhúng Base64 thành tham chiếu
+### Exercise 1: Convert a Base64-Embedded Message to a Reference
 
-Một dịch vụ gửi message:
+A service emits:
 
 ```json
 {
   "eventType": "invoice.generated",
   "invoiceId": "inv-500",
-  "fileContentBase64": "... vài chục MB ..."
+  "fileContentBase64": "... tens of MB ..."
 }
 ```
 
-Hãy thiết kế payload mới gồm `eventId`, `invoiceId`, `storageArea`, `objectKey`, `objectVersionId`, `sizeBytes`, `sha256`, `contentType`. Xác định thứ tự upload/publish, cấu hình exchange/queue và yêu cầu quyền truy cập storage của consumer.
+Design the new payload with `eventId`, `invoiceId`, `storageArea`, `objectKey`, `objectVersionId`, `sizeBytes`, `sha256`, and `contentType`. Define upload/publish order, exchange/queue setup, and consumer storage permission requirements.
 
-### Bài 2: Lỗi “object không tồn tại”
+### Exercise 2: "Object Not Found" Errors
 
-Consumer nhận message nhưng storage trả `404`. Hãy nêu ít nhất bốn khả năng: publish quá sớm, key sai, version bị xóa, object hết retention. Đề xuất cách phân biệt lỗi tạm thời với lỗi vĩnh viễn và khi nào chuyển DLQ.
+A consumer receives a message and storage returns `404`. List at least four possibilities: published too early, wrong key, deleted version, expired retention. Propose how to distinguish transient errors from permanent errors and when to route to the DLQ.
 
-### Bài 3: Hai consumer độc lập
+### Exercise 3: Two Independent Consumers
 
-Một event có hai queue: `virus.scan` và `thumbnail.generate`. Consumer quét virus đã ack, consumer thumbnail đang retry sau 12 giờ. Nếu publisher xóa file sau ack đầu tiên, chuyện gì xảy ra? Hãy thiết kế retention hoặc trạng thái hoàn tất đáp ứng cả hai nhóm.
+One event feeds two queues: `virus.scan` and `thumbnail.generate`. The virus-scan consumer has acked, while the thumbnail consumer is retrying after 12 hours. If the publisher deletes the file on the first ack, what happens? Design retention or completion tracking covering both groups.
 
-### Bài 4: Tính dung lượng
+### Exercise 4: Capacity Math
 
-Một ngày có 2.000 tài liệu, trung bình 12 MiB/tài liệu. Ước lượng payload thô nếu nhúng vào RabbitMQ, so sánh với message tham chiếu 1 KiB. Sau đó xác định các khoản chi phí mới ở storage: dung lượng lưu, GET/PUT, truyền dữ liệu, versioning và vòng đời dọn dẹp.
+At 2,000 documents/day averaging 12 MiB each, estimate raw payload volume if embedded in RabbitMQ versus 1 KiB reference messages. Then identify the new storage cost drivers: capacity, GET/PUT requests, data transfer, versioning, and cleanup lifecycles.
 
-### Bài 5: Sự cố giữa upload và publish
+### Exercise 5: Failure Between Upload and Publish
 
-Publisher upload tệp thành công nhưng chết ngay trước khi phát event. Bạn sẽ dùng trạng thái công việc, outbox và reconciliation ra sao để không bỏ sót sự kiện? Nếu DB ghi outbox thất bại, object mồ côi sẽ được phát hiện và dọn bằng tiêu chí nào?
+The publisher finishes uploading a file and crashes right before emitting the event. How will you use job state, an outbox, and reconciliation to avoid losing events? If the DB outbox insert fails, by what criteria will orphaned objects be detected and cleaned up?
 
-### Bài 6: Kiểm tra idempotency
+### Exercise 6: Verifying Idempotency
 
-Consumer đã ghi kết quả tạo thumbnail vào DB và object storage nhưng mất connection trước khi ack. Khi RabbitMQ redeliver event, làm cách nào để không tạo thumbnail hoặc trừ quota lần thứ hai? Giải thích vai trò của `eventId`, ràng buộc unique, transaction và object key đầu ra ổn định.
+A consumer writes a generated thumbnail to DB and object storage, then loses connection before acking. When RabbitMQ redelivers the event, how do you prevent generating a second thumbnail or deducting quota twice? Explain the role of `eventId`, unique constraints, transactions, and deterministic output object keys.
 
-## 13. Checklist trước khi đưa vào production
+## 13. Pre-Production Checklist
 
-| Câu hỏi | Kỳ vọng |
+| Question | Expected Answer |
 | --- | --- |
-| Payload RabbitMQ có chỉ chứa tham chiếu và metadata cần thiết? | Có; không gửi nội dung tệp lớn/Base64 |
-| Upload đã complete trước khi publish event? | Có; kiểm tra kết quả storage và version |
-| Object reference có bất biến hoặc ràng buộc đúng version? | Có; checksum và size được xác minh |
-| Publisher có giải pháp cho khoảng trống upload–publish? | Có outbox/workflow/reconciliation phù hợp mức độ quan trọng |
-| Consumer download theo luồng, có limit và timeout? | Có; tránh tải cả tệp vào RAM |
-| Consumer xác thực quyền truy cập và chống xử lý trùng? | Có; chính sách IAM/tenant và idempotency |
-| Retry phân biệt lỗi tạm thời và vĩnh viễn? | Có; backoff, giới hạn và DLQ/alert |
-| Retention đủ dài cho backlog/retry/DLQ/re-drive? | Có; cleanup không xóa sớm các object cần xử lý |
-| Có theo dõi cả RabbitMQ, storage và tiến độ nghiệp vụ? | Có; dùng `eventId`/`jobId` để liên kết |
-| Có thử các lỗi upload, publish, consumer crash, xóa object sớm? | Có bằng môi trường kiểm thử |
+| Do RabbitMQ payloads hold only references and necessary metadata? | Yes; never embed large files or Base64 |
+| Does upload complete before publishing the event? | Yes; verify storage outcome and version |
+| Is the object reference immutable or pinned to an exact version? | Yes; checksum and size are verified |
+| Does the publisher close the upload–publish failure gap? | Uses outbox/workflow/reconciliation matched to criticality |
+| Do consumers stream downloads with size caps and timeouts? | Yes; avoid loading full files into RAM |
+| Do consumers enforce access control and deduplication? | Yes; IAM/tenant isolation and idempotency |
+| Do retries separate transient from permanent errors? | Yes; backoff, limits, and DLQ/alerts |
+| Is retention long enough for backlogs/retries/DLQs/re-drives? | Yes; cleanup never prematurely deletes active objects |
+| Are RabbitMQ, storage, and business progress monitored together? | Yes; correlated via `eventId`/`jobId` |
+| Have upload failures, publish failures, consumer crashes, and premature deletes been tested? | Yes, in test environments |
 
-## 14. Tổng kết
+## 14. Summary
 
-Khi công việc cần xử lý **tệp lớn**, hãy cân nhắc mô hình **object storage + message chứa tham chiếu**: publisher upload hoàn tất, RabbitMQ định tuyến metadata nhỏ qua exchange/binding/queue, rồi consumer tải đúng object/phiên bản để xử lý. Thiết kế này giảm tải dữ liệu lớn qua broker và hỗ trợ streaming, retry cũng như chia sẻ tham chiếu giữa nhiều dịch vụ.
+When workloads process **large files**, consider **object storage + reference messages**: publishers finish uploading, RabbitMQ routes compact metadata across exchanges/bindings/queues, and consumers fetch the exact object/version for processing. This keeps large data off the broker while enabling streaming, clean retries, and multi-service sharing.
 
-Đổi lại, hệ thống phải giải quyết **tính nhất quán giữa storage và RabbitMQ, quyền truy cập, checksum, versioning, retention, idempotency và dọn dẹp**. Publisher confirm không bảo đảm tệp có thể đọc, consumer ack không phải lệnh xóa tệp. Một tham chiếu đáng tin cậy cần chỉ đúng **đối tượng bất biến**, tồn tại đủ lâu và có khả năng kiểm chứng độc lập.
+In exchange, the system must manage **consistency between storage and RabbitMQ, access control, checksums, versioning, retention, idempotency, and cleanup**. Publisher confirms do not guarantee files are readable, and consumer acks are not delete commands. Reliable references must point to **immutable objects** retained long enough and verifiable independently.
 
-### Tài liệu tham khảo để học thêm
+### Further Reading
 
-- [RabbitMQ – Publishers](https://www.rabbitmq.com/docs/publishers): nguyên tắc gửi message, xác nhận publisher và định tuyến.
-- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): bảo đảm tại hai chặng publish và consume.
-- [RabbitMQ – Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): độ bền và replication của queue.
-- [RabbitMQ – Queues](https://www.rabbitmq.com/docs/queues): cấu trúc, giới hạn và vòng đời queue.
-- [AWS S3 – Object Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html): cách quản lý nhiều phiên bản object.
+- [RabbitMQ – Publishers](https://www.rabbitmq.com/docs/publishers): publishing principles, publisher confirms, and routing.
+- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): guarantees at publish and consume boundaries.
+- [RabbitMQ – Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): queue durability and replication.
+- [RabbitMQ – Queues](https://www.rabbitmq.com/docs/queues): queue structure, limits, and lifecycle.
+- [AWS S3 – Object Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html): managing multiple object versions.

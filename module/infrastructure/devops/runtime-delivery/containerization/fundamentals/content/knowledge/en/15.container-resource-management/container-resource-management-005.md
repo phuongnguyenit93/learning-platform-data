@@ -1,56 +1,56 @@
-# Giới hạn bộ nhớ cứng, giới hạn mềm và vùng nhớ của ứng dụng
+# Hard Memory Limits, Soft Limits, and Application Memory Regions
 
-Trong chương **Giới hạn tài nguyên và đọc hành vi của cgroups**, bài học này giải thích cách Linux kiểm soát bộ nhớ của container bằng cgroups, cách phân biệt giới hạn bộ nhớ cứng với ngưỡng mềm và cách các vùng nhớ của ứng dụng được tính vào ngân sách. Người vận hành cần hiểu cả giới hạn ở cấp container lẫn nhu cầu bên trong tiến trình để tránh OOM, giảm hiệu năng hoặc đặt ngưỡng quá thấp khiến ứng dụng liên tục chịu áp lực thu hồi bộ nhớ.
+In the chapter **Resource Limits and Reading cgroups Behavior**, this lesson explains how Linux controls container memory using cgroups, how to distinguish hard memory limits from soft thresholds, and how application memory regions are accounted toward the budget. Operators need to understand both container-level limits and internal process demands to avoid OOM, performance degradation, or setting thresholds so low that the application faces constant memory reclaim pressure.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Giới hạn bộ nhớ là một phần của quản lý tài nguyên: cgroups áp dụng ngân sách cho nhóm tiến trình container, còn runtime và ứng dụng phải được cấu hình để hoạt động an toàn bên trong ngân sách đó.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. Memory limits are part of resource management: cgroups enforce a budget on the container's process group, while runtimes and applications must be configured to operate safely within that budget.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của memory controller trong cgroups.
-- Phân biệt hard limit, soft limit, memory reservation và memory pressure.
-- Hiểu các khác biệt chính giữa cgroups v1 và cgroups v2.
-- Nhận diện heap, stack, native memory, direct buffer, memory-mapped file và page cache.
-- Giải thích vì sao bộ nhớ của tiến trình/container lớn hơn heap của ứng dụng.
-- Cấu hình giới hạn bộ nhớ và swap cho container bằng Docker.
-- Khai báo giới hạn và reservation trong Docker Compose.
-- Quan sát mức sử dụng, ngưỡng và sự kiện OOM từ Docker và cgroup filesystem.
-- Phân tích nguyên nhân OOM và điều chỉnh ngân sách theo tải thực tế.
-- Thiết kế kiểm thử tải và cảnh báo để phát hiện memory pressure trước khi container bị kill.
+- Explain the role of the cgroups memory controller.
+- Distinguish hard limits, soft limits, memory reservations, and memory pressure.
+- Understand key differences between cgroups v1 and cgroups v2.
+- Identify heap, stack, native memory, direct buffers, memory-mapped files, and page cache.
+- Explain why process/container memory exceeds application heap.
+- Configure memory and swap limits for containers with Docker.
+- Declare limits and reservations in Docker Compose.
+- Observe usage, thresholds, and OOM events from Docker and the cgroup filesystem.
+- Analyze OOM causes and adjust budgets based on real load.
+- Design load tests and alerts to detect memory pressure before a container is killed.
 
-## 1. Vì sao container cần giới hạn bộ nhớ?
+## 1. Why Do Containers Need Memory Limits?
 
-Container dùng chung Linux kernel với host. Nếu một tiến trình tăng bộ nhớ không kiểm soát, nó có thể tiêu thụ phần lớn RAM vật lý và ảnh hưởng đến các workload khác. Cgroups cho phép kernel nhóm tiến trình và áp dụng chính sách tài nguyên cho nhóm đó, trong đó có giới hạn bộ nhớ.
+Containers share the Linux kernel with the host. If a process grows its memory unchecked, it can consume most of physical RAM and affect other workloads. Cgroups allow the kernel to group processes and enforce resource policies for that group, including memory limits.
 
-Ví dụ một host chạy nhiều thành phần:
+Example of a host running multiple components:
 
 ~~~text
-Linux host: RAM 16 GiB
+Linux host: 16 GiB RAM
     |
     +-- container api       memory budget 2 GiB
     +-- container worker    memory budget 4 GiB
     +-- container database  memory budget 6 GiB
-    +-- hệ điều hành/daemon  phần còn lại
+    +-- OS/daemons          remaining capacity
 ~~~
 
-Các con số trên chỉ minh họa cách phân bổ ngân sách. Không nên cộng giới hạn container đúng bằng toàn bộ RAM host mà không dành chỗ cho kernel, daemon, page cache và tiến trình quản trị. Nếu tất cả container đồng thời chạm giới hạn, host vẫn có thể chịu áp lực bộ nhớ tổng thể.
+The numbers above only illustrate budget allocation. You should not sum container limits to equal all host RAM without leaving headroom for the kernel, daemons, page cache, and administrative processes. If all containers reach their limits simultaneously, the host can still suffer overall memory pressure.
 
-Giới hạn bộ nhớ giúp:
+Memory limits help:
 
-- Ngăn một workload đơn lẻ chiếm hết RAM của host.
-- Tạo ngân sách có thể dự đoán cho từng service.
-- Giảm tác động lan truyền khi một ứng dụng rò rỉ bộ nhớ.
-- Hỗ trợ lập kế hoạch capacity và autoscaling.
-- Phát hiện sớm ứng dụng vượt nhu cầu thiết kế.
+- Prevent a single workload from exhausting host RAM.
+- Create predictable budgets for each service.
+- Reduce blast radius when an application leaks memory.
+- Support capacity planning and autoscaling.
+- Detect early when an application exceeds its design demand.
 
-Giới hạn không làm ứng dụng tự dùng ít bộ nhớ hơn. Nếu cấu hình thấp hơn nhu cầu thực, ứng dụng có thể bị reclaim mạnh, chậm, thất bại cấp phát hoặc bị kernel kết thúc do OOM.
+Limits do not automatically make an application use less memory. If configured below actual demand, the application may face heavy reclaim, slowdowns, allocation failures, or termination by the kernel due to OOM.
 
-## 2. Memory controller của cgroups hoạt động ở đâu?
+## 2. Where Does the Cgroups Memory Controller Operate?
 
-Cgroups (control groups) là cơ chế Linux kernel để tổ chức tiến trình thành các nhóm và kiểm soát tài nguyên như CPU, memory và I/O. Runtime container tạo hoặc sử dụng cgroup cho container, sau đó ghi cấu hình tài nguyên vào cgroup tương ứng.
+Cgroups (control groups) are a Linux kernel mechanism for organizing processes into groups and controlling resources such as CPU, memory, and I/O. The container runtime creates or uses a cgroup for the container and writes resource configurations into that cgroup.
 
-Một mô hình đơn giản:
+A simplified model:
 
 ~~~text
 Host cgroup hierarchy
@@ -70,15 +70,15 @@ Host cgroup hierarchy
                  +-- OOM events
 ~~~
 
-Memory controller theo dõi lượng bộ nhớ được tính cho cgroup và áp dụng các giới hạn. Tùy phiên bản kernel và cgroup mode, số liệu có thể bao gồm anonymous memory, file-backed memory, page cache, shared memory và một số loại bộ nhớ kernel được tính theo chính sách của controller.
+The memory controller tracks memory charged to the cgroup and enforces limits. Depending on kernel version and cgroup mode, metrics can include anonymous memory, file-backed memory, page cache, shared memory, and certain kernel memory types accounted under the controller's policy.
 
-Container không có RAM vật lý riêng. Kernel quản lý bộ nhớ chung của host nhưng tính toán và áp dụng giới hạn theo cgroup. Một container có thể nhìn thấy tổng RAM của host trong một số công cụ nếu môi trường không cung cấp thông tin giới hạn phù hợp; vì vậy cần kiểm tra cgroup limit thay vì chỉ tin vào kết quả lệnh free bên trong container.
+A container does not have dedicated physical RAM. The kernel manages shared host memory while accounting and enforcing limits per cgroup. A container may see the host's total RAM in some tools if the environment does not provide appropriate limit visibility; therefore, check cgroup limits instead of trusting the output of the free command inside the container alone.
 
-## 3. Giới hạn cứng (hard limit)
+## 3. Hard Limit
 
-Hard limit là ngưỡng tối đa mà cgroup được phép sử dụng theo memory controller. Trong cgroups v2, file quan trọng là memory.max. Khi cgroup chạm ngưỡng, kernel cố gắng thu hồi bộ nhớ có thể reclaim. Nếu không thể giải phóng đủ để đáp ứng yêu cầu cấp phát, một OOM condition có thể xảy ra và tiến trình trong cgroup có thể bị kill.
+A hard limit is the maximum threshold a cgroup is allowed to use under the memory controller. In cgroups v2, the key file is memory.max. When the cgroup hits the threshold, the kernel attempts to reclaim reclaimable memory. If enough memory cannot be freed to satisfy an allocation request, an OOM condition can occur and processes in the cgroup may be killed.
 
-Docker cung cấp tùy chọn --memory, thường được gọi là memory limit:
+Docker provides the --memory option, commonly referred to as the memory limit:
 
 ~~~bash
 docker run -d \
@@ -87,23 +87,23 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Lệnh trên đặt giới hạn bộ nhớ 512 MiB cho container. Nếu workload cần nhiều hơn, kernel có thể reclaim cache hoặc kích hoạt xử lý OOM tùy trạng thái hệ thống và cấu hình swap.
+This command sets a 512 MiB memory limit on the container. If the workload needs more, the kernel may reclaim cache or trigger OOM handling depending on system state and swap configuration.
 
-Một hard limit quá thấp có thể dẫn đến:
+A hard limit set too low can cause:
 
-- Container bị OOMKilled.
-- Tiến trình con bị kết thúc trong khi container chính vẫn còn trạng thái running.
-- Request lỗi do cấp phát bộ nhớ thất bại.
-- Garbage collection chạy dày hơn và tăng độ trễ.
-- Database hoặc runtime bị crash nếu không xử lý được áp lực bộ nhớ.
+- The container to be OOMKilled.
+- Child processes to be terminated while the main container still shows a running state.
+- Request failures due to failed memory allocations.
+- More frequent garbage collection and increased latency.
+- Databases or runtimes to crash if they cannot handle memory pressure.
 
-Hard limit là rào chắn bảo vệ host, không phải mục tiêu sử dụng. Nếu ứng dụng thường xuyên chạm ngưỡng, cần xem lại heap, concurrency, cache, batch size, memory leak và kích thước workload.
+A hard limit is a guardrail protecting the host, not a utilization target. If an application frequently hits the threshold, review heap, concurrency, caches, batch sizes, memory leaks, and workload sizing.
 
-## 4. Giới hạn mềm, reservation và memory pressure
+## 4. Soft Limits, Reservations, and Memory Pressure
 
-Thuật ngữ “soft limit” thường được dùng để mô tả mức bộ nhớ mong muốn hoặc ngưỡng ưu tiên thấp hơn hard limit. Cách triển khai cụ thể khác nhau giữa cgroups v1, cgroups v2 và runtime.
+The term "soft limit" is often used to describe a desired memory level or priority threshold below the hard limit. Exact implementation differs across cgroups v1, cgroups v2, and runtimes.
 
-Docker cung cấp tùy chọn:
+Docker provides the option:
 
 ~~~bash
 docker run -d \
@@ -113,95 +113,95 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Trong Docker CLI, --memory-reservation đặt memory reservation (mức mềm). Đây không phải giới hạn cứng tương đương --memory. Reservation được dùng khi host chịu áp lực bộ nhớ để kernel/runtime có thể ưu tiên reclaim từ container vượt mức reservation. Nó không bảo đảm container luôn được cấp đúng lượng RAM đó và không ngăn container tăng đến hard limit nếu tài nguyên còn sẵn.
+In the Docker CLI, --memory-reservation sets a memory reservation (soft threshold). This is not a hard limit like --memory. Reservation is used when the host experiences memory pressure so the kernel/runtime can prioritize reclaiming from containers exceeding their reservation. It does not guarantee the container is always allocated that amount of RAM and does not prevent the container from growing up to its hard limit when resources are available.
 
-Một số điểm cần phân biệt:
+Key distinctions:
 
-- **Reservation/soft limit:** mức mong muốn hoặc ngưỡng ưu tiên khi tranh chấp bộ nhớ.
-- **Hard limit:** mức tối đa cgroup được phép sử dụng.
-- **Memory pressure:** tình trạng hệ thống phải thu hồi trang bộ nhớ hoặc gặp khó khăn khi đáp ứng yêu cầu cấp phát.
-- **OOM:** tình huống không thể đáp ứng yêu cầu bộ nhớ và kernel phải chọn tiến trình để kết thúc theo chính sách OOM.
+- **Reservation/soft limit:** desired level or priority threshold under memory contention.
+- **Hard limit:** maximum amount the cgroup is permitted to use.
+- **Memory pressure:** a condition where the system must reclaim memory pages or struggles to satisfy allocation requests.
+- **OOM:** a situation where memory requests cannot be satisfied and the kernel must select a process to terminate per OOM policy.
 
-Reservation nên nhỏ hơn hoặc bằng hard limit. Đặt reservation quá gần hard limit có thể làm giảm tính linh hoạt khi host cần phân phối RAM cho workload khác. Đặt reservation quá thấp cũng có thể khiến container bị reclaim sớm hơn mức ứng dụng chịu được.
+Reservation should be less than or equal to the hard limit. Setting reservation too close to the hard limit can reduce flexibility when the host needs to redistribute RAM to other workloads. Setting reservation too low can also cause the container to undergo reclaim earlier than the application can tolerate.
 
-### Cgroups v1 và v2 không biểu diễn soft limit giống nhau
+### Cgroups v1 and v2 Represent Soft Limits Differently
 
-Trong cgroups v1, memory controller có các file như:
+In cgroups v1, the memory controller has files such as:
 
-- memory.limit_in_bytes: giới hạn bộ nhớ cứng.
-- memory.soft_limit_in_bytes: ngưỡng mềm.
-- memory.usage_in_bytes: mức sử dụng được tính.
-- memory.failcnt: số lần giới hạn gây thất bại cấp phát theo cách controller ghi nhận.
-- memory.stat: thống kê các loại bộ nhớ.
+- memory.limit_in_bytes: hard memory limit.
+- memory.soft_limit_in_bytes: soft threshold.
+- memory.usage_in_bytes: accounted usage.
+- memory.failcnt: number of times limits caused allocation failures as recorded by the controller.
+- memory.stat: statistics by memory type.
 
-Soft limit v1 có ngữ nghĩa ưu tiên reclaim tương đối; nó không phải một reservation được bảo đảm và cũng không phải ngưỡng kill tức thời.
+The v1 soft limit has relative reclaim-priority semantics; it is neither a guaranteed reservation nor an immediate kill threshold.
 
-Trong cgroups v2, mô hình chính sử dụng:
+In cgroups v2, the primary model uses:
 
-- memory.max: giới hạn cứng.
-- memory.high: ngưỡng áp lực/reclaim; vượt ngưỡng này sẽ khiến tiến trình bị throttle hoặc chịu reclaim mạnh hơn.
-- memory.current: mức sử dụng hiện tại.
-- memory.events: các bộ đếm sự kiện memory pressure/OOM.
-- memory.stat: thống kê chi tiết.
+- memory.max: hard limit.
+- memory.high: pressure/reclaim threshold; exceeding this causes processes to be throttled or undergo heavier reclaim.
+- memory.current: current usage.
+- memory.events: counters for memory pressure/OOM events.
+- memory.stat: detailed breakdown.
 
-memory.high không giống hoàn toàn memory.soft_limit_in_bytes của v1. Đây là ngưỡng điều tiết áp lực: khi vượt qua, kernel cố gắng reclaim và làm chậm workload để giữ mức sử dụng trong phạm vi kiểm soát. memory.max vẫn là hard limit.
+memory.high is not identical to v1's memory.soft_limit_in_bytes. It is a pressure-throttling threshold: when exceeded, the kernel attempts to reclaim and slow down the workload to keep usage under control. memory.max remains the hard limit.
 
-Docker CLI và runtime có thể ánh xạ các tùy chọn API sang cgroup files khác nhau tùy kernel, cgroup version và phiên bản Docker. Khi cần chẩn đoán chính xác, hãy đọc cgroup files thực tế của container thay vì suy luận từ tên tùy chọn.
+Docker CLI and runtimes may map API options to different cgroup files depending on kernel, cgroup version, and Docker version. When precise diagnosis is needed, read the container's actual cgroup files rather than inferring from option names.
 
-## 5. Cgroups v2: memory.high, memory.max và sự kiện
+## 5. Cgroups v2: memory.high, memory.max, and Events
 
-Trên hệ thống dùng cgroups v2, các file memory controller thường nằm trong cgroup directory của container.
+On systems using cgroups v2, memory controller files are typically in the container's cgroup directory.
 
-| File | Vai trò |
+| File | Role |
 |---|---|
-| memory.current | Bộ nhớ hiện được tính cho cgroup và các descendant theo phạm vi file |
-| memory.max | Giới hạn cứng; giá trị max biểu thị không đặt giới hạn tại cấp này |
-| memory.high | Ngưỡng áp lực; vượt ngưỡng khiến kernel reclaim/throttle |
-| memory.low | Mức bảo vệ tương đối cho bộ nhớ của cgroup khi reclaim |
-| memory.min | Mức bảo vệ mạnh hơn, có thể làm giảm bộ nhớ reclaim được từ cgroup |
-| memory.events | Bộ đếm sự kiện như high, max, oom và oom_kill |
-| memory.stat | Phân rã bộ nhớ theo loại |
-| memory.swap.current | Swap đang được tính cho cgroup |
-| memory.swap.max | Giới hạn swap riêng của cgroup |
+| memory.current | Memory currently charged to the cgroup and descendants per file scope |
+| memory.max | Hard limit; the value max indicates no limit is set at this level |
+| memory.high | Pressure threshold; exceeding it triggers kernel reclaim/throttling |
+| memory.low | Relative protection for cgroup memory during reclaim |
+| memory.min | Stronger protection that can reduce memory reclaimable from the cgroup |
+| memory.events | Event counters such as high, max, oom, and oom_kill |
+| memory.stat | Memory breakdown by type |
+| memory.swap.current | Swap currently charged to the cgroup |
+| memory.swap.max | Cgroup's own swap limit |
 
-Không phải mọi file đều có mặt hoặc có thể ghi trong mọi môi trường. Quyền truy cập phụ thuộc host, cgroup namespace, quyền root và cấu hình runtime.
+Not every file is present or writable in every environment. Access permissions depend on the host, cgroup namespace, root privileges, and runtime configuration.
 
-Ví dụ đọc số liệu từ cgroup mà tiến trình container đang thuộc về trên Linux host:
+Example of reading metrics from the cgroup to which a container process belongs on a Linux host:
 
 ~~~bash
 PID=$(docker inspect --format '{{.State.Pid}}' api)
 cat /proc/"$PID"/cgroup
 ~~~
 
-Trên cgroups v2, dòng cgroup thường có dạng 0::/some/path. Có thể tìm cgroup directory tương ứng bên dưới /sys/fs/cgroup, nhưng đường dẫn cụ thể phụ thuộc cgroup namespace và cách runtime tổ chức hierarchy.
+On cgroups v2, the cgroup line typically looks like 0::/some/path. You can find the corresponding cgroup directory under /sys/fs/cgroup, though the exact path depends on cgroup namespaces and how the runtime organizes the hierarchy.
 
-Nếu đang ở trong container, có thể xem mount cgroup:
+If inside a container, you can inspect cgroup mounts:
 
 ~~~bash
 mount | grep cgroup
 cat /proc/self/cgroup
 ~~~
 
-Tránh ghi trực tiếp vào cgroup files của container do runtime quản lý nếu không có quy trình vận hành rõ ràng. Ưu tiên cấu hình bằng Docker/Compose/orchestrator để trạng thái mong muốn được quản lý nhất quán.
+Avoid writing directly to cgroup files of runtime-managed containers without a clear operational procedure. Prefer configuring via Docker/Compose/orchestrator so desired state is managed consistently.
 
-## 6. Vùng nhớ của một ứng dụng
+## 6. Application Memory Regions
 
-Ứng dụng không chỉ dùng heap. Một tiến trình có nhiều vùng nhớ và nhiều loại allocation khác nhau. Tổng bộ nhớ được tính cho container có thể lớn hơn đáng kể so với heap mà developer quan sát trong runtime.
+An application does not use only heap. A process has multiple memory regions and different allocation types. Total memory charged to a container can be significantly larger than the heap developers observe inside the runtime.
 
-Các vùng phổ biến:
+Common regions:
 
 ~~~text
 Process memory
     |
     +-- Code / executable mappings
     +-- Heap
-    |     +-- object, allocation động
+    |     +-- objects, dynamic allocations
     |
     +-- Thread stacks
-    |     +-- stack riêng cho từng thread
+    |     +-- per-thread stack
     |
     +-- Native allocations
-    |     +-- thư viện C/C++, runtime, allocator
+    |     +-- C/C++ libraries, runtime, allocator
     |
     +-- Direct buffers / off-heap
     |
@@ -214,48 +214,48 @@ Process memory
 
 ### Heap
 
-Heap là vùng cấp phát động cho object hoặc cấu trúc dữ liệu trong nhiều runtime. Ví dụ Java heap chứa object do garbage collector quản lý. Ở ứng dụng C/C++, heap thường được dùng qua malloc/new hoặc allocator tương ứng.
+Heap is the dynamic allocation area for objects or data structures in many runtimes. For instance, the Java heap holds objects managed by the garbage collector. In C/C++ applications, heap is typically used through malloc/new or the corresponding allocator.
 
-Heap có thể tăng theo số request đồng thời, kích thước cache, batch và số object sống lâu. Giới hạn heap không đồng nghĩa giới hạn toàn bộ process memory.
+Heap can grow with concurrent requests, cache sizes, batches, and long-lived objects. Limiting heap does not mean limiting total process memory.
 
 ### Stack
 
-Mỗi thread thường có stack riêng để lưu frame gọi hàm, biến cục bộ và trạng thái thực thi. Số lượng thread lớn hoặc stack size cao làm tăng không gian địa chỉ và có thể làm tăng bộ nhớ resident. Với Java, thread stack thường được cấu hình qua tùy chọn runtime như -Xss.
+Each thread typically has its own stack for call frames, local variables, and execution state. A large number of threads or a large stack size expands address space and can increase resident memory. In Java, thread stacks are commonly configured via runtime options such as -Xss.
 
-### Native memory và off-heap
+### Native Memory and Off-Heap
 
-Native memory đến từ runtime, thư viện hệ thống, allocator, JNI, compression, TLS, networking hoặc cấu trúc dữ liệu ngoài heap. Java có thể dùng direct byte buffer, metaspace, code cache và native library. Các thành phần này không nhất thiết xuất hiện trong số liệu heap của garbage collector nhưng vẫn tiêu thụ ngân sách container.
+Native memory comes from the runtime, system libraries, allocators, JNI, compression, TLS, networking, or off-heap data structures. Java can use direct byte buffers, metaspace, code cache, and native libraries. These components do not necessarily appear in garbage collector heap metrics, yet they still consume the container's budget.
 
-### Memory-mapped files
+### Memory-Mapped Files
 
-Ứng dụng có thể ánh xạ file vào address space bằng mmap hoặc cơ chế tương đương. Các trang được truy cập có thể trở thành resident và được tính vào memory accounting theo loại page. Database engine và runtime có thể dùng mmap để đọc file hoặc quản lý dữ liệu.
+Applications can map files into address space via mmap or equivalent mechanisms. Accessed pages can become resident and be charged in memory accounting according to page type. Database engines and runtimes often use mmap to read files or manage data.
 
-### Shared memory và tmpfs
+### Shared Memory and tmpfs
 
-Shared memory cho phép nhiều tiến trình cùng truy cập vùng dữ liệu. Docker thường cung cấp /dev/shm trong container; kích thước mặc định và giới hạn có thể ảnh hưởng ứng dụng dùng shared memory. tmpfs cũng tiêu thụ RAM và được tính vào ngân sách bộ nhớ liên quan; dữ liệu tmpfs không phải “miễn phí” vì nằm trong filesystem ảo.
+Shared memory allows multiple processes to access a shared region of data. Docker typically provides /dev/shm inside containers; its default size and limits can affect applications using shared memory. tmpfs also consumes RAM and is charged to the relevant memory budget; tmpfs data is not "free" just because it lives in a virtual filesystem.
 
-### Page cache và file-backed memory
+### Page Cache and File-Backed Memory
 
-Kernel dùng page cache để lưu trang file đã đọc hoặc ghi nhằm tăng hiệu năng I/O. File-backed pages có thể được reclaim trong một số điều kiện, nhưng vẫn có thể được tính trong memory accounting của cgroup. Do đó, một workload đọc nhiều file có thể dùng bộ nhớ đáng kể dù heap không tăng.
+The kernel uses page cache to store file pages read or written to improve I/O performance. File-backed pages can be reclaimed under certain conditions, yet they can still be counted in cgroup memory accounting. Thus, a workload reading many files can use substantial memory even when heap does not grow.
 
-## 7. RSS, virtual memory và memory usage không phải một khái niệm
+## 7. RSS, Virtual Memory, and Memory Usage Are Not One Concept
 
-Khi quan sát bộ nhớ, cần hiểu chỉ số đang xem:
+When observing memory, understand which metric you are viewing:
 
-- **Virtual memory / VSZ:** không gian địa chỉ ảo mà process đã ánh xạ hoặc dành chỗ; không đồng nghĩa toàn bộ lượng RAM vật lý đang dùng.
-- **RSS (resident set size):** số trang hiện đang resident trong RAM của process, nhưng cách cộng các trang shared có thể làm số liệu tổng theo process bị đếm lặp.
-- **PSS (proportional set size):** phân bổ tỷ lệ trang shared cho các process cùng dùng, hữu ích hơn khi phân tích chia sẻ.
-- **Heap used:** phần heap runtime đang sử dụng theo bộ quản lý heap; không bao gồm mọi vùng native hoặc cache.
-- **Cgroup memory usage:** số liệu kernel tính cho nhóm tiến trình theo memory controller; có thể bao gồm nhiều loại page và bộ nhớ liên quan ngoài heap.
-- **Swap usage:** phần bộ nhớ được đưa ra swap theo chính sách và cấu hình.
+- **Virtual memory / VSZ:** virtual address space mapped or reserved by a process; does not equal actual physical RAM in use.
+- **RSS (resident set size):** pages currently resident in RAM for a process, though summing shared pages across processes can double-count totals.
+- **PSS (proportional set size):** proportionally divides shared pages across the processes using them, making it more useful when analyzing shared memory.
+- **Heap used:** portion of heap currently used according to the runtime's heap manager; excludes native regions or caches.
+- **Cgroup memory usage:** kernel metric accounted to the process group under the memory controller; can include multiple page types and related memory beyond heap.
+- **Swap usage:** memory pushed to swap according to policy and configuration.
 
-Không so sánh trực tiếp heap used với cgroup memory.current như thể chúng phải bằng nhau. Hai số liệu đo các phạm vi khác nhau.
+Do not compare heap used directly with cgroup memory.current as if they must match. Both metrics measure different scopes.
 
-Ví dụ, Java heap đang dùng 300 MiB nhưng container dùng 620 MiB có thể là bình thường nếu còn metaspace, code cache, thread stacks, direct buffers, native allocations và page cache. Ngược lại, heap tăng nhanh trong khi RSS/cgroup memory ổn định có thể liên quan đến garbage collection, committed heap chưa resident hoặc cách runtime báo số liệu.
+For example, a Java heap using 300 MiB while the container uses 620 MiB can be normal due to metaspace, code cache, thread stacks, direct buffers, native allocations, and page cache. Conversely, a fast-growing heap while RSS/cgroup memory stays steady can relate to garbage collection, committed heap not yet resident, or how the runtime reports metrics.
 
-## 8. Ngân sách bộ nhớ cho ứng dụng Java
+## 8. Memory Budget for a Java Application
 
-Với Java, heap thường là thành phần lớn nhưng không phải toàn bộ bộ nhớ container. Một mô hình ngân sách:
+For Java, heap is usually the largest component but not the entire container memory. A sample budget model:
 
 ~~~text
 Container memory limit: 1 GiB
@@ -268,12 +268,12 @@ Container memory limit: 1 GiB
     +-- JVM / native overhead      50 MiB
     +-- Page cache / other         50 MiB
                                ----------
-                                  1000 MiB
+                                 1000 MiB
 ~~~
 
-Các con số chỉ minh họa, không phải cấu hình khuyến nghị chung. Phải đo ứng dụng thực tế, tải đỉnh và overhead của runtime.
+These numbers are illustrative only, not a universal recommendation. Measure the actual application, peak load, and runtime overhead.
 
-Ví dụ cấu hình Java:
+Example Java configuration:
 
 ~~~bash
 java \
@@ -284,38 +284,38 @@ java \
   -jar app.jar
 ~~~
 
-Ý nghĩa khái quát:
+General meaning:
 
-- MaxRAMPercentage điều khiển tỷ lệ RAM tối đa runtime dùng để tính heap tối đa trong môi trường hỗ trợ container awareness.
-- InitialRAMPercentage ảnh hưởng heap ban đầu.
-- MaxDirectMemorySize giới hạn direct memory theo cơ chế JVM.
-- Xss đặt kích thước stack cho mỗi thread.
+- MaxRAMPercentage controls the maximum percentage of RAM the runtime uses to compute max heap in container-aware environments.
+- InitialRAMPercentage influences initial heap.
+- MaxDirectMemorySize limits direct memory under the JVM mechanism.
+- Xss sets the stack size per thread.
 
-Không nên đặt MaxRAMPercentage quá cao vì heap sẽ chiếm phần lớn cgroup budget và để lại ít chỗ cho metaspace, thread stacks, direct buffer, JNI và native libraries. Hãy xác minh phiên bản JDK có container awareness và nhận diện đúng cgroup limit. Các phiên bản JDK cũ hoặc cấu hình đặc biệt có thể tính heap dựa trên host memory thay vì giới hạn container.
+Do not set MaxRAMPercentage too high because heap will consume most of the cgroup budget and leave too little room for metaspace, thread stacks, direct buffers, JNI, and native libraries. Verify that the JDK version is container-aware and reads the cgroup limit properly. Older JDK versions or special configurations may compute heap from host memory rather than container limits.
 
-Có thể dùng Native Memory Tracking nếu cần điều tra JVM native memory, nhưng NMT có overhead và cần bật lúc khởi chạy. Các lệnh như jcmd VM.native_memory summary và công cụ metrics của JVM giúp phân tích, nhưng không thay thế số liệu cgroup.
+You can use Native Memory Tracking when investigating JVM native memory, though NMT adds overhead and must be enabled at startup. Commands like jcmd VM.native_memory summary and JVM metrics tools aid analysis, but do not replace cgroup metrics.
 
-## 9. Ví dụ ngân sách cho ứng dụng khác
+## 9. Budget Examples for Other Applications
 
 ### Node.js
 
-Node.js có heap V8, external memory, ArrayBuffer/Buffer, native addon, thread pool và bộ nhớ của thư viện hệ thống. Tùy phiên bản, V8 có thể tự nhận diện giới hạn container hoặc cần cấu hình heap rõ ràng.
+Node.js has V8 heap, external memory, ArrayBuffer/Buffer, native addons, thread pools, and system library memory. Depending on version, V8 may detect container limits automatically or require explicit heap configuration.
 
-Tùy chọn --max-old-space-size giới hạn một phần heap V8, không phải tổng memory container. Nếu đặt heap tối đa gần bằng cgroup hard limit, process vẫn có thể bị OOM vì còn Buffer, native addon, stack và page cache.
+The --max-old-space-size option limits part of the V8 heap, not total container memory. Setting max heap close to the cgroup hard limit still leaves the process vulnerable to OOM due to Buffers, native addons, stacks, and page cache.
 
 ### Python
 
-Python process dùng heap của interpreter và allocator, native extension như NumPy có thể cấp phát ngoài heap Python, đồng thời có thread stack, mmap và page cache. Một tiến trình worker có thể tăng bộ nhớ theo số worker/process và dữ liệu được nhân bản.
+A Python process uses interpreter and allocator heap, native extensions such as NumPy can allocate outside Python heap, plus thread stacks, mmap, and page cache. A worker process can grow memory with worker/process count and duplicated data.
 
-Khi dùng multiprocessing, cần phân biệt copy-on-write với bản sao vật lý thực sự. Các trang shared có thể được tính khác nhau trong RSS/PSS và cgroup accounting. Đừng cộng RSS của mọi worker một cách máy móc để suy ra mức sử dụng thực của container.
+When using multiprocessing, distinguish copy-on-write from actual physical copies. Shared pages may be accounted differently in RSS/PSS versus cgroup accounting. Do not mechanically sum RSS across all workers to deduce actual container usage.
 
-### Database
+### Databases
 
-Database có buffer pool, shared memory, connection state, sort/hash memory, cache và page cache. Cấu hình cache nội bộ quá lớn có thể cộng dồn với memory overhead khác rồi vượt container limit. Database nên được cấu hình theo tổng cgroup budget và concurrency, không chỉ theo RAM host.
+Databases have buffer pools, shared memory, connection states, sort/hash memory, caches, and page cache. Configuring internal caches too large can stack with other memory overhead and exceed the container limit. Databases should be configured against total cgroup budget and concurrency, not solely against host RAM.
 
-## 10. Cấu hình memory hard limit và reservation bằng Docker
+## 10. Configuring Memory Hard Limits and Reservations with Docker
 
-Ví dụ đặt hard limit 1 GiB và reservation 700 MiB:
+Example setting a 1 GiB hard limit and 700 MiB reservation:
 
 ~~~bash
 docker run -d \
@@ -326,15 +326,15 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- --memory 1g: hard limit RAM cho container.
-- --memory-reservation 700m: mức mềm/reservation, có tác dụng khi host chịu áp lực.
-- --memory-swap 2g: tổng memory + swap mà container được phép dùng theo ngữ nghĩa Docker CLI, không phải 2 GiB swap riêng.
+- --memory 1g: hard RAM limit for the container.
+- --memory-reservation 700m: soft threshold/reservation, effective when the host is under pressure.
+- --memory-swap 2g: combined memory + swap the container is allowed to use per Docker CLI semantics, not 2 GiB of swap alone.
 
-Nếu --memory-swap bằng --memory, container không được dùng swap theo cấu hình Docker. Nếu không đặt, giá trị mặc định phụ thuộc host swap và cấu hình daemon; trên Linux, Docker có thể cho phép tổng memory+swap lớn hơn memory limit. Hãy kiểm tra tài liệu đúng phiên bản và trạng thái swap của host.
+If --memory-swap equals --memory, the container is not allowed swap under Docker's configuration. If omitted, the default depends on host swap and daemon configuration; on Linux, Docker may allow combined memory+swap higher than the memory limit. Check documentation for your exact version and host swap status.
 
-Ví dụ không cho phép swap:
+Example disallowing swap:
 
 ~~~bash
 docker run -d \
@@ -344,9 +344,9 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Không phải host nào cũng có swap hoặc cho phép container dùng swap. Một số nền tảng managed và Docker Desktop có hành vi khác với Linux Engine trực tiếp.
+Not every host has swap or allows containers to use swap. Some managed platforms and Docker Desktop behave differently from direct Linux Engine hosts.
 
-### Kiểm tra cấu hình sau khi tạo container
+### Checking Configuration After Container Creation
 
 ~~~bash
 docker inspect --format '{{.HostConfig.Memory}}' api
@@ -354,11 +354,11 @@ docker inspect --format '{{.HostConfig.MemoryReservation}}' api
 docker inspect --format '{{.HostConfig.MemorySwap}}' api
 ~~~
 
-Các giá trị inspect thường được biểu diễn bằng byte. Kết quả cho biết cấu hình daemon nhận, nhưng để hiểu hành vi kernel cần đối chiếu cgroup files và số liệu thực tế.
+Inspect values are typically expressed in bytes. The output shows what the daemon received, but to understand kernel behavior, cross-check cgroup files and runtime metrics.
 
-## 11. Khai báo giới hạn bộ nhớ trong Docker Compose
+## 11. Declaring Memory Limits in Docker Compose
 
-Compose có thể khai báo giới hạn ở cấp service. Ví dụ dùng các trường tương thích Compose:
+Compose can declare limits at the service level. Example using Compose-compatible fields:
 
 ~~~yaml
 services:
@@ -368,7 +368,7 @@ services:
     mem_reservation: 700m
 ~~~
 
-Một cách khai báo tài nguyên theo cấu trúc deploy:
+Another way to declare resources using the deploy structure:
 
 ~~~yaml
 services:
@@ -382,17 +382,17 @@ services:
           memory: 700M
 ~~~
 
-Khả năng áp dụng các trường deploy phụ thuộc phiên bản Docker Compose và môi trường triển khai. Với Compose standalone hiện đại, nhiều trường deploy được hỗ trợ, nhưng cần kiểm tra bằng lệnh config và inspect container sau khi up.
+Enforcement of deploy fields depends on the Docker Compose version and deployment environment. With modern standalone Compose, many deploy fields are supported, though you should verify with config and inspect the container after starting.
 
-Không khai báo đồng thời mem_limit và deploy.resources.limits.memory với giá trị mâu thuẫn. Tùy phiên bản, Compose có thể từ chối cấu hình hoặc tạo kết quả không như mong muốn.
+Do not declare both mem_limit and deploy.resources.limits.memory with conflicting values. Depending on the version, Compose may reject the config or produce unexpected results.
 
-Kiểm tra cấu hình đã được Compose phân tích:
+Check the parsed Compose configuration:
 
 ~~~bash
 docker compose config
 ~~~
 
-Sau đó tạo container và xác nhận runtime:
+Then create the container and confirm at runtime:
 
 ~~~bash
 docker compose up -d
@@ -400,51 +400,51 @@ docker compose ps
 docker inspect <container-name>
 ~~~
 
-Compose file mô tả trạng thái mong muốn; inspect phản ánh cấu hình mà Docker daemon đã nhận. Luôn xác minh cả hai khi triển khai tài nguyên quan trọng.
+The Compose file describes desired state; inspect reflects the configuration received by the Docker daemon. Always verify both when deploying critical resources.
 
-## 12. Quan sát mức sử dụng bằng docker stats
+## 12. Observing Usage with docker stats
 
-Lệnh nhanh:
+Quick command:
 
 ~~~bash
 docker stats
 ~~~
 
-Hoặc chọn container:
+Or target a container:
 
 ~~~bash
 docker stats api
 ~~~
 
-Các cột thường có:
+Common columns:
 
-- **MEM USAGE / LIMIT:** bộ nhớ đang sử dụng so với giới hạn.
-- **MEM %:** tỷ lệ sử dụng so với giới hạn.
-- **CPU %:** mức sử dụng CPU.
-- **NET I/O:** lưu lượng mạng.
-- **BLOCK I/O:** lưu lượng block I/O.
-- **PIDS:** số tiến trình.
+- **MEM USAGE / LIMIT:** memory currently in use compared to the limit.
+- **MEM %:** usage percentage relative to the limit.
+- **CPU %:** CPU utilization.
+- **NET I/O:** network traffic.
+- **BLOCK I/O:** block I/O traffic.
+- **PIDS:** process count.
 
-docker stats phù hợp quan sát nhanh nhưng không giải thích chi tiết heap, page cache hoặc loại memory. Số liệu được trình bày có thể được điều chỉnh theo cgroup version và cách Docker tổng hợp cache.
+docker stats is convenient for quick observation but does not explain heap, page cache, or memory types in detail. Displayed numbers may be adjusted depending on cgroup version and how Docker aggregates cache.
 
-Dùng chế độ không stream để lấy một mẫu:
+Use non-streaming mode to take a single sample:
 
 ~~~bash
 docker stats --no-stream api
 ~~~
 
-Nếu MEM USAGE tăng dần qua thời gian, cần phân tích xem đó là cache có thể reclaim, heap tăng, native memory leak hay workload tăng. Một ảnh chụp duy nhất không đủ kết luận memory leak.
+If MEM USAGE rises steadily over time, analyze whether it is reclaimable cache, growing heap, a native memory leak, or increasing workload. A single snapshot is insufficient to conclude a memory leak.
 
-## 13. Đọc cgroup memory files trên Linux
+## 13. Reading Cgroup Memory Files on Linux
 
-Trên cgroups v2, sau khi xác định cgroup path từ PID:
+On cgroups v2, after finding the cgroup path from the PID:
 
 ~~~bash
 PID=$(docker inspect --format '{{.State.Pid}}' api)
 cat /proc/"$PID"/cgroup
 ~~~
 
-Tìm thư mục cgroup tương ứng dưới /sys/fs/cgroup, sau đó đọc:
+Locate the corresponding cgroup directory under /sys/fs/cgroup, then read:
 
 ~~~bash
 cat /sys/fs/cgroup/<container-cgroup>/memory.current
@@ -454,48 +454,48 @@ cat /sys/fs/cgroup/<container-cgroup>/memory.events
 cat /sys/fs/cgroup/<container-cgroup>/memory.stat
 ~~~
 
-Đường dẫn trên chỉ là placeholder. Cgroup path thực tế phụ thuộc systemd, Docker driver, cgroup namespace và cấu trúc hierarchy. Nếu container nằm trong cgroup con, số liệu ở thư mục cha có thể bao gồm các descendant.
+The path above is only a placeholder. Actual cgroup paths depend on systemd, Docker driver, cgroup namespace, and hierarchy structure. If the container resides in a child cgroup, metrics in parent directories may include descendants.
 
-Có thể kiểm tra cgroup mode của host:
+You can check the host's cgroup mode:
 
 ~~~bash
 stat -fc %T /sys/fs/cgroup
 ~~~
 
-Kết quả cgroup2fs thường cho biết cgroups v2. Trên cgroups v1, controller memory có mount riêng và tên file khác.
+Output of cgroup2fs generally indicates cgroups v2. On cgroups v1, the memory controller has its own mount and different file names.
 
-Nếu đang ở trong container, có thể xem mount cgroup:
+If inside a container, you can inspect cgroup mounts:
 
 ~~~bash
 mount | grep cgroup
 cat /proc/self/cgroup
 ~~~
 
-Tránh ghi trực tiếp vào cgroup files của container do runtime quản lý nếu không có quy trình vận hành rõ ràng. Ưu tiên cấu hình bằng Docker/Compose/orchestrator để trạng thái mong muốn được quản lý nhất quán.
+Avoid writing directly to cgroup files of runtime-managed containers without a clear operational procedure. Prefer configuring via Docker/Compose/orchestrator so desired state is managed consistently.
 
-## 14. Hiểu memory.stat: anonymous, file và cache
+## 14. Understanding memory.stat: Anonymous, File, and Cache
 
-memory.stat cung cấp phân rã bộ nhớ theo nhóm. Trên cgroups v2, các trường phổ biến gồm:
+memory.stat provides a breakdown of memory by category. On cgroups v2, common fields include:
 
-- anon: anonymous memory, thường bao gồm heap, stack và các allocation không gắn trực tiếp với file.
-- file: file-backed memory, bao gồm page cache và một số trang ánh xạ file.
-- kernel: bộ nhớ kernel được tính cho cgroup.
-- kernel_stack: kernel stack của task.
+- anon: anonymous memory, typically covering heap, stacks, and allocations not backed directly by files.
+- file: file-backed memory, covering page cache and certain file mappings.
+- kernel: kernel memory charged to the cgroup.
+- kernel_stack: task kernel stacks.
 - pagetables: page table memory.
-- sock: bộ nhớ socket được tính theo controller.
-- shmem: shared memory và tmpfs.
-- file_mapped: file-backed pages được map vào address space.
-- inactive_file, active_file, inactive_anon, active_anon: các nhóm trang theo trạng thái reclaim.
+- sock: socket memory accounted by the controller.
+- shmem: shared memory and tmpfs.
+- file_mapped: file-backed pages mapped into address space.
+- inactive_file, active_file, inactive_anon, active_anon: page groups categorized by reclaim state.
 
-Tên trường và cách accounting phụ thuộc kernel. Không phải mọi loại memory đều có thể cộng đơn giản để khớp memory.current do có trường thống kê con, vùng chồng lấp hoặc metadata khác.
+Field names and accounting details depend on the kernel. You cannot simply add all memory types to match memory.current because of subcategories, overlapping regions, or other metadata.
 
-Nếu file cache lớn, kernel có thể reclaim một phần khi cần. Nếu anonymous memory tăng liên tục, cần xem heap, native allocation, stack và số lượng process. Nếu shmem tăng, kiểm tra tmpfs, /dev/shm và ứng dụng dùng shared memory.
+If file cache is large, the kernel can reclaim part of it when needed. If anonymous memory rises continuously, examine heap, native allocations, stacks, and process count. If shmem rises, inspect tmpfs, /dev/shm, and applications using shared memory.
 
-## 15. OOM killer và trạng thái OOMKilled
+## 15. OOM Killer and OOMKilled Status
 
-Khi cgroup vượt hard limit và không thể reclaim đủ bộ nhớ, kernel có thể kích hoạt OOM handling. Kernel chọn tiến trình để kết thúc theo chính sách OOM, có xét điểm OOM score và các ràng buộc cgroup.
+When a cgroup exceeds its hard limit and cannot reclaim enough memory, the kernel can trigger OOM handling. The kernel selects a process to terminate according to OOM policy, considering OOM score and cgroup constraints.
 
-Trong Docker, container có thể hiển thị trạng thái OOMKilled:
+In Docker, a container may show the OOMKilled state:
 
 ~~~bash
 docker inspect --format '{{.State.OOMKilled}}' api
@@ -503,137 +503,137 @@ docker inspect --format '{{.State.ExitCode}}' api
 docker inspect --format '{{.State.Status}}' api
 ~~~
 
-Exit code 137 thường liên quan đến tiến trình nhận SIGKILL, nhưng không phải bằng chứng duy nhất cho OOM. Tiến trình cũng có thể bị kill bởi người quản trị hoặc hệ thống giám sát. Kết hợp OOMKilled, memory.events, kernel log và thời điểm sự cố để xác định nguyên nhân.
+Exit code 137 commonly indicates a process received SIGKILL, yet it is not sole proof of OOM. A process could also be killed by an operator or monitoring system. Combine OOMKilled, memory.events, kernel logs, and incident timing to determine root cause.
 
-Xem kernel log trên Linux host:
+Inspect kernel logs on a Linux host:
 
 ~~~bash
 sudo journalctl -k --since "15 minutes ago"
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 dmesg -T | grep -i -E 'oom|killed process|memory cgroup'
 ~~~
 
-Quyền truy cập kernel log có thể bị giới hạn. Docker Desktop và môi trường managed có thể không cung cấp trực tiếp log kernel của Linux VM.
+Access to kernel logs may be restricted. Docker Desktop and managed environments may not directly expose kernel logs of the Linux VM.
 
-Không tắt OOM killer như cách xử lý mặc định. Nếu container được miễn OOM kill hoặc host thiếu RAM, toàn host có thể trở nên mất ổn định. Tốt hơn là đặt budget đúng, giảm peak memory, giới hạn concurrency hoặc tăng tài nguyên phù hợp.
+Do not disable the OOM killer as a default workaround. If a container is exempt from OOM kill or the host runs out of RAM, the entire host can become unstable. It is better to set proper budgets, reduce peak memory, limit concurrency, or add appropriate capacity.
 
-## 16. Swap và tác động đến hiệu năng
+## 16. Swap and Performance Impact
 
-Swap là vùng lưu trữ phụ được kernel dùng để đưa một số trang bộ nhớ ra khỏi RAM. Swap có thể giúp hệ thống chịu được đỉnh bộ nhớ ngắn hạn, nhưng truy cập swap chậm hơn RAM nhiều lần và có thể làm độ trễ tăng mạnh.
+Swap is secondary storage used by the kernel to move certain memory pages out of RAM. Swap can help a system survive brief memory spikes, yet swap access is many times slower than RAM and can sharply increase latency.
 
-Các lựa chọn Docker thường gặp:
+Common Docker options:
 
-- --memory: giới hạn RAM cgroup.
-- --memory-swap: tổng RAM + swap mà container được phép sử dụng.
-- --memory-swappiness: mức xu hướng kernel swap anonymous pages, nếu host hỗ trợ.
+- --memory: cgroup RAM limit.
+- --memory-swap: combined RAM + swap the container is allowed to use.
+- --memory-swappiness: kernel tendency to swap anonymous pages, if supported by the host.
 
-Swap không thay thế việc sizing đúng. Workload latency-sensitive như database hoặc API realtime có thể bị ảnh hưởng nghiêm trọng khi swap nhiều. Ngược lại, workload batch có thể chấp nhận swap như vùng đệm nếu policy và storage phù hợp.
+Swap does not replace proper sizing. Latency-sensitive workloads such as databases or real-time APIs can degrade severely under heavy swapping. Conversely, batch workloads may tolerate swap as a buffer if policy and storage are suitable.
 
-Kiểm tra swap host:
+Check host swap:
 
 ~~~bash
 free -h
 swapon --show
 ~~~
 
-Không giả định container có thể dùng swap chỉ vì host có swap. Cần xác minh cấu hình cgroup, Docker daemon và chính sách nền tảng.
+Do not assume a container can use swap just because the host has swap. Verify cgroup configuration, Docker daemon settings, and platform policies.
 
-## 17. Quy trình đặt ngân sách bộ nhớ
+## 17. Procedure for Setting a Memory Budget
 
-Một cách tiếp cận có thể lặp lại:
+A repeatable approach:
 
-1. Đo baseline khi ứng dụng khởi động nhàn rỗi.
-2. Đo memory usage dưới tải thông thường.
-3. Tạo tải đỉnh đại diện cho traffic hoặc batch thực tế.
-4. Ghi nhận heap, RSS/PSS, cgroup current, file cache và native memory.
-5. Xác định peak và mức tăng trưởng theo thời gian.
-6. Dành headroom cho thread, request burst, cache, runtime và thao tác deploy.
-7. Đặt hard limit đủ cao để workload hợp lệ hoạt động, nhưng vẫn bảo vệ host.
-8. Đặt reservation/high threshold theo policy và khả năng chịu reclaim.
-9. Kiểm thử OOM behavior, readiness/liveness và khả năng phục hồi.
-10. Theo dõi xu hướng sau khi phát hành.
+1. Measure baseline when the application starts idle.
+2. Measure memory usage under normal load.
+3. Generate peak load representative of real traffic or batch runs.
+4. Record heap, RSS/PSS, cgroup current, file cache, and native memory.
+5. Identify peak and growth rate over time.
+6. Reserve headroom for threads, request bursts, caches, runtime, and deploy operations.
+7. Set the hard limit high enough for valid workloads to operate while still protecting the host.
+8. Set reservation/high thresholds according to policy and reclaim tolerance.
+9. Test OOM behavior, readiness/liveness, and recovery capability.
+10. Track trends after release.
 
-Không chọn giới hạn bằng cách lấy mức sử dụng trung bình cộng một tỷ lệ tùy ý. Cần xem peak, độ biến động, số replica, khả năng scale và RAM thực tế của node.
+Do not pick a limit by taking average usage plus an arbitrary percentage. Account for peaks, variance, replica count, scaling behavior, and actual node RAM.
 
-### Ví dụ ngân sách API
+### API Budget Example
 
-Giả sử một API có peak cgroup memory 620 MiB dưới tải mục tiêu. Thành phần đo được:
+Suppose an API has a peak cgroup memory of 620 MiB under target load. Measured components:
 
-| Thành phần | Peak quan sát |
+| Component | Observed Peak |
 |---|---:|
 | Heap | 300 MiB |
 | Native/direct | 90 MiB |
 | Thread stacks | 70 MiB |
-| File cache và phần khác | 160 MiB |
-| Tổng cgroup | 620 MiB |
+| File cache and other | 160 MiB |
+| Total cgroup | 620 MiB |
 
-Một cấu hình 768 MiB có thể là điểm bắt đầu để kiểm thử, với reservation thấp hơn tùy policy. Đây chỉ là ví dụ: cần chạy thử peak, burst và nhiều vòng GC; nếu headroom không đủ, tăng giới hạn hoặc giảm footprint.
+A 768 MiB setting can be a starting point for testing, with a lower reservation depending on policy. This is only an example: test peak, bursts, and multiple GC cycles; if headroom is insufficient, increase the limit or reduce footprint.
 
-## 18. Những dấu hiệu cần theo dõi
+## 18. Signals to Monitor
 
-Nên thu thập các metric theo thời gian thay vì chỉ kiểm tra khi container đã chết:
+Collect metrics over time instead of inspecting only after a container dies:
 
-- Cgroup memory current và memory limit.
-- Tỷ lệ memory current / hard limit.
+- Cgroup memory current and memory limit.
+- Ratio of memory current / hard limit.
 - Memory high/max/oom/oom_kill events.
-- Swap current và swap limit.
-- Process RSS/PSS và số lượng process/thread.
-- Heap used, committed, max và GC pause của runtime.
-- Native/off-heap/direct buffer usage nếu runtime cung cấp.
-- Restart count và trạng thái OOMKilled.
-- Latency, throughput và error rate của ứng dụng.
+- Swap current and swap limit.
+- Process RSS/PSS and process/thread count.
+- Runtime heap used, committed, max, and GC pauses.
+- Native/off-heap/direct buffer usage if exposed by the runtime.
+- Restart count and OOMKilled status.
+- Application latency, throughput, and error rate.
 
-Một số ngưỡng cảnh báo có thể là:
+Starting alert thresholds might be:
 
-- Warning khi memory usage duy trì trên 75–85% hard limit.
-- Critical khi vượt 90% hoặc memory.events ghi nhận max/high tăng nhanh.
-- Alert ngay khi oom_kill tăng hoặc container bị OOMKilled.
+- Warning when memory usage stays above 75–85% of the hard limit.
+- Critical when exceeding 90% or memory.events shows rapidly rising max/high counters.
+- Immediate alert when oom_kill increases or a container is OOMKilled.
 
-Các tỷ lệ này chỉ là điểm khởi đầu. Ứng dụng có cache có thể chủ động dùng gần hết ngân sách; workload khác cần headroom lớn hơn. Cần kết hợp memory pressure với latency, GC và lỗi ứng dụng.
+These ratios are starting points only. Cache-heavy applications may intentionally use nearly their full budget; other workloads need larger headroom. Correlate memory pressure with latency, GC, and application errors.
 
-## 19. Những lỗi cấu hình thường gặp
+## 19. Common Configuration Mistakes
 
-### Heap chiếm gần hết hard limit
+### Heap Consumes Nearly the Entire Hard Limit
 
-Runtime còn cần native memory, stack, code cache, metaspace và buffer. Giảm heap maximum hoặc tăng container limit sau khi đo.
+The runtime still needs native memory, stacks, code cache, metaspace, and buffers. Lower max heap or raise the container limit after measuring.
 
-### Đọc RAM host và nghĩ container có cùng ngân sách
+### Reading Host RAM and Assuming the Container Has the Same Budget
 
-free trong container có thể hiển thị tổng RAM host hoặc thông tin đã được runtime điều chỉnh. Đọc cgroup limit để xác định hard cap thực tế.
+free inside a container may display total host RAM or runtime-adjusted information. Read the cgroup limit to determine the actual hard cap.
 
-### Reservation bị xem như hard limit
+### Treating Reservation as a Hard Limit
 
-Memory reservation không phải rào chắn tối đa. Dùng --memory để đặt hard limit; reservation phục vụ quản lý áp lực theo semantics của runtime/kernel.
+Memory reservation is not an upper ceiling. Use --memory to set the hard limit; reservation manages pressure according to runtime/kernel semantics.
 
-### Chỉ theo dõi heap
+### Monitoring Only Heap
 
-Heap không bao gồm toàn bộ process/container memory. Theo dõi cả cgroup, RSS/PSS và native memory.
+Heap does not cover all process/container memory. Monitor cgroups, RSS/PSS, and native memory together.
 
-### Tăng memory-swap để chữa memory leak
+### Increasing memory-swap to Fix a Memory Leak
 
-Swap có thể trì hoãn OOM nhưng không giải quyết leak. Theo dõi xu hướng và tìm allocation không được giải phóng.
+Swap may delay OOM but will not fix a leak. Track trends and find allocations that are not freed.
 
-### Tắt OOM killer
+### Disabling the OOM Killer
 
-Điều này có thể chuyển rủi ro từ container sang toàn host. Giữ cơ chế bảo vệ và sửa nguyên nhân vượt ngân sách.
+This can shift risk from the container to the entire host. Keep the protection mechanism and fix the cause of budget overruns.
 
-### Đặt hard limit bằng đúng mức trung bình
+### Setting the Hard Limit Equal to Average Usage
 
-Peak tải, thread burst, cache warm-up và rolling update có thể vượt trung bình. Dùng tải đại diện và headroom đã đo.
+Load spikes, thread bursts, cache warm-up, and rolling updates can exceed the average. Use representative load and measured headroom.
 
-### Cộng RSS của nhiều process mà bỏ qua shared pages
+### Summing RSS Across Multiple Processes While Ignoring Shared Pages
 
-Các trang shared có thể bị tính lặp trong RSS từng process. Dùng PSS hoặc cgroup accounting để đánh giá tổng ngân sách.
+Shared pages can be counted multiple times in per-process RSS. Use PSS or cgroup accounting to evaluate total budget.
 
-## 20. Thực hành: quan sát memory limit và OOM
+## 20. Lab: Observing Memory Limit and OOM
 
-Bài lab sau chạy một container thử nghiệm với hard limit nhỏ. Chỉ thực hiện trên môi trường lab; không dùng workload cố tình tiêu thụ bộ nhớ trên host production.
+The following lab runs a test container with a small hard limit. Perform this only in a lab environment; do not run workloads that intentionally consume memory on production hosts.
 
-Tạo container:
+Create the container:
 
 ~~~bash
 docker run -d \
@@ -644,22 +644,22 @@ docker run -d \
   sh -c 'sleep 3600'
 ~~~
 
-Xem giới hạn và mức dùng:
+Check limits and usage:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.Memory}}' memory-lab
 docker stats --no-stream memory-lab
 ~~~
 
-Có thể chạy một tiến trình thử nghiệm cấp phát bộ nhớ trong container nếu image có công cụ phù hợp. Ví dụ dùng stress-ng sau khi chuẩn bị image lab riêng:
+You can run a test process that allocates memory inside the container if the image has suitable tools. For example, using stress-ng in a prepared lab image:
 
 ~~~bash
 stress-ng --vm 1 --vm-bytes 180m --vm-keep --timeout 30s
 ~~~
 
-Lệnh stress-ng cần chạy trong container đã cài công cụ và có giới hạn 128 MiB. Mức cấp phát vượt limit có thể kích hoạt OOM; kết quả phụ thuộc kernel, allocator và memory accounting. Không chạy lệnh này trên container ứng dụng đang phục vụ traffic.
+The stress-ng command must run inside a container with the tool installed and a 128 MiB limit. Allocating beyond the limit can trigger OOM; results depend on the kernel, allocator, and memory accounting. Do not run this command on application containers serving traffic.
 
-Sau phép thử, kiểm tra:
+After the test, inspect:
 
 ~~~bash
 docker inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}} {{.State.Status}}' memory-lab
@@ -667,77 +667,76 @@ docker stats --no-stream memory-lab
 docker logs memory-lab
 ~~~
 
-Nếu container đã bị OOM kill, trạng thái có thể khác tùy tiến trình chính và cách lệnh stress được chạy. Xóa lab sau khi thu thập dữ liệu:
+If the container was OOM killed, status may vary depending on the main process and how the stress command ran. Clean up the lab after collecting data:
 
 ~~~bash
 docker rm -f memory-lab
 ~~~
 
-Mục tiêu của lab là quan sát giới hạn và sự kiện, không phải tạo OOM bằng mọi giá. Có thể bắt đầu với mức cấp phát thấp hơn, tăng dần và theo dõi memory current để tránh gây áp lực không cần thiết lên host.
+The lab's goal is observing limits and events, not forcing OOM at all costs. You can start with smaller allocations, increase gradually, and watch memory current to avoid unnecessary pressure on the host.
 
-## 21. Checklist trước khi phát hành container có memory limit
+## 21. Pre-Release Checklist for Containers with Memory Limits
 
-- [ ] Xác định memory controller và cgroup version của host.
-- [ ] Đặt hard limit phù hợp với RAM node và số replica.
-- [ ] Đặt reservation/high threshold theo policy và khả năng chịu reclaim.
-- [ ] Xác minh memory-swap semantics và trạng thái swap của host.
-- [ ] Đo heap, stack, native, direct buffer, mmap và page cache.
-- [ ] Kiểm tra runtime có nhận đúng container limit hay không.
-- [ ] Chạy load test ở mức thông thường và peak.
-- [ ] Kiểm tra OOMKilled, exit code, memory.events và kernel log.
-- [ ] Thiết lập cảnh báo trước khi chạm hard limit.
-- [ ] Có quy trình rollback hoặc scale khi memory pressure tăng.
-- [ ] Kiểm tra rolling update để các replica mới không làm host vượt ngân sách.
-- [ ] Ghi lại cấu hình và kết quả đo để so sánh sau mỗi phiên bản.
+- [ ] Identified host memory controller and cgroup version.
+- [ ] Set hard limits suited to node RAM and replica count.
+- [ ] Set reservation/high thresholds according to policy and reclaim tolerance.
+- [ ] Verified memory-swap semantics and host swap status.
+- [ ] Measured heap, stack, native, direct buffers, mmap, and page cache.
+- [ ] Verified whether the runtime detects the container limit properly.
+- [ ] Ran load tests at normal and peak levels.
+- [ ] Checked OOMKilled, exit codes, memory.events, and kernel logs.
+- [ ] Configured alerts before reaching the hard limit.
+- [ ] Have rollback or scaling procedures when memory pressure rises.
+- [ ] Checked rolling updates so new replicas do not push the host over budget.
+- [ ] Recorded configurations and measurement results for comparison across releases.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### Hard limit là lượng RAM được cấp sẵn cho container
+### Hard Limit Is RAM Pre-Allocated to the Container
 
-Hard limit chỉ là mức tối đa cgroup có thể dùng, không phải RAM được dành riêng. Host vẫn phân phối RAM động cho các workload.
+A hard limit is only the maximum a cgroup may use, not dedicated RAM. The host still allocates RAM dynamically across workloads.
 
-### Soft limit đảm bảo container luôn có đủ RAM
+### Soft Limit Guarantees the Container Always Has Enough RAM
 
-Reservation hoặc soft threshold không phải cam kết cấp phát. Khi host thiếu RAM, kernel vẫn có thể reclaim hoặc workload có thể bị ảnh hưởng.
+Reservations or soft thresholds are not allocation guarantees. When host RAM is scarce, the kernel can still reclaim or the workload can be impacted.
 
-### Heap chính là toàn bộ memory của ứng dụng
+### Heap Is the Entire Memory of the Application
 
-Ứng dụng còn stack, native allocations, direct buffer, mapped file, shared memory và page cache. Cgroup accounting có phạm vi rộng hơn heap.
+Applications also have stacks, native allocations, direct buffers, mapped files, shared memory, and page cache. Cgroup accounting has a broader scope than heap.
 
-### RSS của từng process cộng lại luôn bằng memory.current
+### Summing Per-Process RSS Always Equals memory.current
 
-Shared pages, cache và accounting theo cgroup khiến hai cách đo khác nhau. Dùng đúng metric cho đúng câu hỏi.
+Shared pages, caches, and cgroup accounting cause the two measurements to differ. Use the right metric for the right question.
 
-### memory.high và memory.max giống nhau
+### memory.high and memory.max Are the Same
 
-Trong cgroups v2, memory.high là ngưỡng điều tiết/reclaim; memory.max là hard limit. Vượt high không đồng nghĩa lập tức OOM kill.
+In cgroups v2, memory.high is a throttling/reclaim threshold; memory.max is the hard limit. Exceeding high does not mean immediate OOM kill.
 
-### Container bị exit 137 chắc chắn là OOM
+### A Container Exiting with 137 Is Definitely OOM
 
-137 thường tương ứng SIGKILL nhưng có thể do tác nhân khác. Đối chiếu OOMKilled, cgroup events và kernel log.
+137 typically corresponds to SIGKILL, which can come from other sources. Cross-check OOMKilled, cgroup events, and kernel logs.
 
-### Swap giải quyết được memory leak
+### Swap Solves Memory Leaks
 
-Swap chỉ cung cấp vùng lưu trữ phụ và có thể làm chậm hệ thống. Cần tìm nguyên nhân bộ nhớ tăng bất thường.
+Swap only provides secondary storage and can slow down the system. Find the root cause of abnormal memory growth.
 
-### Docker stats đủ để chẩn đoán mọi vấn đề bộ nhớ
+### docker stats Is Enough to Diagnose Every Memory Issue
 
-docker stats hữu ích để quan sát nhanh nhưng không phân rã heap, native memory và page cache. Kết hợp cgroup files, runtime metrics và process tools.
+docker stats is useful for quick observation but does not break down heap, native memory, and page cache. Combine cgroup files, runtime metrics, and process tools.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Cgroups memory controller giúp cô lập và kiểm soát bộ nhớ container như thế nào?
-2. Hard limit khác reservation/soft limit ở điểm nào?
-3. Trong cgroups v2, memory.high và memory.max có ý nghĩa gì?
-4. Vì sao soft limit của cgroups v1 không hoàn toàn giống memory.high của v2?
-5. Những vùng nhớ nào tạo nên footprint của một tiến trình?
-6. RSS, PSS, VSZ, heap used và cgroup memory.current khác nhau ra sao?
-7. Vì sao Java heap maximum không nên đặt bằng toàn bộ container memory limit?
-8. Docker --memory-swap biểu thị tổng memory+swap hay chỉ swap?
-9. memory.events có thể giúp xác định OOM và memory pressure như thế nào?
-10. Vì sao exit code 137 chưa đủ để kết luận container bị OOM?
-11. Làm thế nào thiết lập hard limit và reservation cho một service trong Compose?
-12. Hãy đề xuất cách đặt ngân sách bộ nhớ cho API Java có heap, direct buffer, thread stacks và page cache; nêu metric cần theo dõi.
+1. How does the cgroups memory controller help isolate and control container memory?
+2. How does a hard limit differ from a reservation/soft limit?
+3. In cgroups v2, what do memory.high and memory.max mean?
+4. Why is the soft limit of cgroups v1 not completely identical to memory.high in v2?
+5. Which memory regions make up a process's footprint?
+6. How do RSS, PSS, VSZ, heap used, and cgroup memory.current differ?
+7. Why should Java max heap not be set equal to the entire container memory limit?
+8. Does Docker's --memory-swap represent total memory+swap or swap alone?
+9. How can memory.events help identify OOM and memory pressure?
+10. Why is exit code 137 insufficient to conclude a container suffered OOM?
+11. How do you configure hard limits and reservations for a service in Compose?
+12. Propose how to set a memory budget for a Java API with heap, direct buffers, thread stacks, and page cache; list the metrics to monitor.
 
-Khi phân biệt đúng hard limit, soft threshold và các vùng nhớ của ứng dụng, người học có thể đặt ngân sách container theo số liệu thực tế, phát hiện memory pressure sớm và giảm nguy cơ một workload làm ảnh hưởng toàn host.
-
+By properly distinguishing hard limits, soft thresholds, and application memory regions, learners can set container budgets from actual measurements, detect memory pressure early, and reduce the risk of one workload impacting the entire host.

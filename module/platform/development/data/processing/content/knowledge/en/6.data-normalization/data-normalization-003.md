@@ -1,94 +1,94 @@
-# Đổi kiểu với quy tắc định dạng tường minh
+# Type Conversion with Explicit Format Rules
 
-> **Chương:** Chuẩn hóa dữ liệu  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, sử dụng Java Collections và Stream API; hiểu batch, streaming, xử lý phân tán, trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Data Normalization  
+> **Module:** `DATA_PROCESSING` — Designing pipelines for normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; understanding batch, streaming, distributed processing, state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **kiểu dữ liệu** (type), **cách biểu diễn** (format) và **ý nghĩa nghiệp vụ** (semantics) của một giá trị.
-2. Xây dựng hợp đồng chuyển kiểu trước khi viết `parse`: định dạng đầu vào, locale, timezone, độ chính xác, phạm vi hợp lệ, chính sách thiếu dữ liệu và lỗi.
-3. Chuyển chuỗi sang số nguyên, số thập phân, ngày giờ, boolean và enum trong Java bằng quy tắc tường minh.
-4. Tránh lỗi âm thầm khi gặp dấu phân cách hàng nghìn, dấu thập phân, năm không hợp lệ, thời gian không có múi giờ hoặc cách viết boolean không được hỗ trợ.
-5. Thiết kế công đoạn chuẩn hóa có đầu ra kiểu mạnh và đường xử lý bản ghi lỗi; kiểm chứng bằng tập ca hợp lệ, biên và sai định dạng.
-6. Nối bước chuẩn hóa với `filter`, `map`, `groupingBy`, join, tổng hợp và việc chạy batch/streaming/phân tán.
+1. Distinguish **data type**, **format**, and **business semantics** of a value.
+2. Build a type conversion contract before writing `parse`: input format, locale, timezone, precision, valid range, missing-data policy, and error handling.
+3. Convert strings to integers, decimals, dates/times, booleans, and enums in Java using explicit rules.
+4. Avoid silent errors when encountering thousands separators, decimal separators, invalid years, timestamps without timezones, or unsupported boolean spellings.
+5. Design a normalization stage with strongly typed outputs and an error-handling path; verify it with valid, boundary, and malformed test cases.
+6. Connect the normalization step to `filter`, `map`, `groupingBy`, joins, aggregations, and batch/streaming/distributed execution.
 
-## 2. Vì sao phải khai báo định dạng khi đổi kiểu?
+## 2. Why Must Format Be Declared During Type Conversion?
 
-Dữ liệu nhập từ CSV, API, biểu mẫu hoặc message broker thường xuất hiện ở dạng chuỗi. Một giá trị như `"1.234"` có thể mang nhiều ý nghĩa:
+Data imported from CSV, APIs, forms, or message brokers often arrives as strings. A value such as `"1.234"` can carry multiple meanings:
 
-- Trong một quy ước, dấu chấm phân cách **phần thập phân**: một phẩy hai ba bốn.
-- Trong quy ước khác, dấu chấm phân cách **hàng nghìn**: một nghìn hai trăm ba mươi tư.
-- Nếu trường thực ra là mã sản phẩm, `"1.234"` có thể là **định danh văn bản**, hoàn toàn không được đổi thành số.
+- In one convention, the dot separates the **fractional part**: one point two three four.
+- In another convention, the dot separates **thousands**: one thousand two hundred thirty-four.
+- If the field is actually a product code, `"1.234"` may be a **text identifier** that must never be converted to a number.
 
-Ngày `"01/02/2026"` cũng có thể là ngày 1 tháng 2 hoặc ngày 2 tháng 1. Ngay cả khi chuỗi parse thành công, chọn sai quy tắc sẽ làm sai dữ liệu mà không báo lỗi.
+A date `"01/02/2026"` could likewise be February 1 or January 2. Even when parsing succeeds, picking the wrong rule silently corrupts data.
 
-**Chuyển kiểu tường minh** là quy trình giải mã một biểu diễn đầu vào theo một hợp đồng đã được xác định, kiểm tra ý nghĩa và tạo giá trị có kiểu phù hợp. Nó khác với việc gọi `Integer.parseInt`, `Double.parseDouble` hoặc `LocalDate.parse` theo cảm tính.
+**Explicit type conversion** is the process of decoding an input representation under a defined contract, validating its semantics, and producing a value of the appropriate type. It differs from calling `Integer.parseInt`, `Double.parseDouble`, or `LocalDate.parse` by guesswork.
 
 ```mermaid
 flowchart LR
-    S[(CSV / API / sự kiện)] --> D["Giải mã: chuỗi + metadata nguồn"]
-    D --> C{"Hợp đồng định dạng"}
-    C -->|Đạt| P["Parse đúng kiểu"]
-    P --> V{"Kiểm tra phạm vi / nghiệp vụ"}
-    V -->|Đạt| T["Bản ghi chuẩn hóa có kiểu"]
-    T --> F["Lọc, join, gom nhóm, tổng hợp"]
-    V -->|Sai| E[(Quarantine + mã lỗi)]
-    C -->|Sai| E
-    P -->|Không parse được| E
+    S[(CSV / API / events)] --> D["Decode: string + source metadata"]
+    D --> C{"Format contract"}
+    C -->|Pass| P["Parse to target type"]
+    P --> V{"Range / business check"}
+    V -->|Pass| T["Typed normalized record"]
+    T --> F["Filter, join, group, aggregate"]
+    V -->|Fail| E[(Quarantine + error code)]
+    C -->|Fail| E
+    P -->|Unparseable| E
 ```
 
-Ví dụ: một cột `amountText` trong dữ liệu đầu vào có thể thành `BigDecimal amount`, còn chuỗi ngày `28/11/2026` thành `LocalDate businessDate`. Các công đoạn tiếp theo chỉ làm việc với kiểu dữ liệu đã được kiểm chứng.
+For example, an input column `amountText` can become `BigDecimal amount`, and date string `28/11/2026` becomes `LocalDate businessDate`. Subsequent stages operate only on verified data types.
 
-## 3. Tách ba lớp: kiểu, định dạng và ngữ nghĩa
+## 3. Separating Three Layers: Type, Format, and Semantics
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Type** | Dùng cấu trúc dữ liệu nào trong chương trình? | `BigDecimal`, `LocalDate`, `Instant`, `boolean`, `enum` |
-| **Format** | Chuỗi được viết và đọc như thế nào? | `1.234,50` theo quy ước dấu tách; `28/11/2026` theo `dd/MM/uuuu` |
-| **Semantics** | Giá trị có ý nghĩa gì trong nghiệp vụ? | Số tiền EUR, ngày chốt báo cáo theo Việt Nam, trạng thái thanh toán |
+| **Type** | Which data structure is used in code? | `BigDecimal`, `LocalDate`, `Instant`, `boolean`, `enum` |
+| **Format** | How is the string written and read? | `1.234,50` under separator convention; `28/11/2026` under `dd/MM/uuuu` |
+| **Semantics** | What does the value mean in the business domain? | EUR amount, reporting date in Vietnam, payment status |
 
-Từ đó, một **hợp đồng chuyển kiểu** tối thiểu cần trả lời:
+Accordingly, a minimal **type conversion contract** should answer:
 
-| Thành phần | Điều phải ghi rõ | Ví dụ minh họa |
+| Component | What must be specified | Illustrative example |
 |---|---|---|
-| Trường và nguồn | Trường nào, từ phiên bản schema nào | `payment.amountText`, schema v1 |
-| Kiểu đích | Kiểu Java và kiểu lưu trữ | `BigDecimal`, `DECIMAL(18,2)` |
-| Định dạng nguồn | Mẫu ký tự; phân cách thập phân/hàng nghìn | `1.234,50` hoặc `1234,50` |
-| Locale | Nếu định dạng phụ thuộc ngôn ngữ/vùng | Quy ước `vi-VN` |
-| Timezone | Nếu biến đổi giữa local time và thời điểm tuyệt đối | `Asia/Ho_Chi_Minh` hoặc offset trong chuỗi |
-| Làm sạch trước parse | Có `trim`, chuyển hoa, đổi ký tự hay không | Từ chối khoảng trắng đầu/cuối trong ví dụ này |
-| Giới hạn | Range, precision, scale, enum được phép | Không âm; tối đa 18 chữ số, 2 chữ số thập phân |
-| Giá trị thiếu | `null`, chuỗi rỗng, dấu `-` xử lý thế nào | Trường bắt buộc thiếu → lỗi `REQUIRED` |
-| Khi sai | Dừng job, cách ly bản ghi hay dùng default? | Quarantine cùng mã lỗi |
-| Kiểm chứng | Ca biên, phản ví dụ, chuẩn xuất | `1.234,50` → `1234.50` |
+| Field and source | Which field, from which schema version | `payment.amountText`, schema v1 |
+| Target type | Java type and storage type | `BigDecimal`, `DECIMAL(18,2)` |
+| Source format | Character pattern; decimal/thousands separators | `1.234,50` or `1234,50` |
+| Locale | When format depends on language/region | `vi-VN` convention |
+| Timezone | When converting between local time and an absolute instant | `Asia/Ho_Chi_Minh` or offset in string |
+| Pre-parse cleaning | Whether to `trim`, uppercase, or replace characters | Reject leading/trailing whitespace in this example |
+| Constraints | Range, precision, scale, allowed enum values | Non-negative; max 18 digits, 2 decimal places |
+| Missing values | How `null`, empty string, or `-` are handled | Required field missing → error `REQUIRED` |
+| On failure | Fail job, quarantine record, or use default? | Quarantine with error code |
+| Verification | Boundary cases, counterexamples, output format | `1.234,50` → `1234.50` |
 
-Hợp đồng nên được xem như một phần **schema giữa các stage**. Khi nguồn thay đổi cách xuất số hoặc ngày, không được âm thầm sửa parser cho “linh hoạt hơn” nếu việc đó khiến cùng một chuỗi có hai cách hiểu.
+The contract should be treated as part of the **schema between stages**. When a source changes how it formats numbers or dates, never silently relax the parser to be "more flexible" if doing so gives the same string two interpretations.
 
-## 4. Số nguyên: kiểm tra trước khi chuyển
+## 4. Integers: Validate Before Converting
 
-Java cung cấp `Integer.parseInt`, `Long.parseLong`, nhưng thao tác này chỉ giải quyết chuyển từ một chuỗi số ở cơ số đã chọn sang kiểu số nguyên có giới hạn:
+Java provides `Integer.parseInt` and `Long.parseLong`, which only convert a numeric string in a chosen radix into a bounded integer type:
 
 ```java
 int quantity = Integer.parseInt("125");
 long orderCount = Long.parseLong("9000000000");
 
-// Không chấp nhận định dạng này nếu không có quy tắc xử lý riêng:
-// Integer.parseInt("1.000");   // NumberFormatException
-// Integer.parseInt("125.0");   // NumberFormatException
-// Integer.parseInt("12 chiếc"); // NumberFormatException
+// Not accepted without dedicated handling rules:
+// Integer.parseInt("1.000");    // NumberFormatException
+// Integer.parseInt("125.0");    // NumberFormatException
+// Integer.parseInt("12 items"); // NumberFormatException
 ```
 
-Cần quyết định rõ:
+Explicitly decide:
 
-- Có cho phép dấu `+`/`-` hay không? Số lượng hàng thường không âm, nhưng số điều chỉnh tồn kho có thể âm.
-- Có cho phép số `00125` hay không? Nếu đây là **mã định danh**, giữ thành `String` để không làm mất số 0 đầu.
-- Có chấp nhận dấu tách nghìn không? `1.000` theo một locale khác `1,000` theo locale kia.
-- Giá trị có vượt miền biểu diễn của `int` hoặc `long` không? `Integer.parseInt("2147483648")` sẽ ném `NumberFormatException`.
-- `null` và chuỗi trắng phải được phân loại riêng, thay vì để lỗi parse vô danh.
+- Are `+`/`-` signs allowed? Item quantities are usually non-negative, whereas inventory adjustments may be negative.
+- Is `00125` allowed? If it is an **identifier**, keep it as a `String` so leading zeros are not lost.
+- Are thousands separators accepted? `1.000` in one locale differs from `1,000` in another.
+- Can values overflow `int` or `long`? `Integer.parseInt("2147483648")` throws `NumberFormatException`.
+- `null` and blank strings must be classified separately rather than producing anonymous parse failures.
 
-Ví dụ hợp đồng đơn giản: một trường `quantity` bắt buộc chứa **chữ số ASCII, không dấu, không khoảng trắng, không 0 ở đầu trừ chính số 0**, và phải thuộc `[0, 1_000_000]`:
+Simple contract example: a required `quantity` field containing **ASCII digits only, no signs, no whitespace, no leading zeros except `0` itself**, within `[0, 1_000_000]`:
 
 ```java
 static int parseQuantity(String raw) {
@@ -107,41 +107,41 @@ static int parseQuantity(String raw) {
 }
 ```
 
-Giới hạn giá trị và cú pháp là hai phép kiểm tra khác nhau. `"1000001"` đúng cú pháp nhưng vượt phạm vi; `"1.000"` sai định dạng theo hợp đồng này.
+Value bounds and syntax are two distinct checks. `"1000001"` is syntactically valid yet out of range; `"1.000"` violates format under this contract.
 
-## 5. Số thập phân: dùng `BigDecimal` với quy ước cụ thể
+## 5. Decimals: Use `BigDecimal` with Explicit Conventions
 
-Tỷ lệ, giá tiền và các giá trị cần độ chính xác thập phân thường phù hợp với `BigDecimal` hơn `double`. Biểu diễn nhị phân của số thực dấu phẩy động không thể biểu diễn chính xác mọi phân số thập phân, chẳng hạn `0.1`; điều này nguy hiểm nếu liên tục cộng và so khớp số tiền.
+Rates, monetary amounts, and values requiring exact decimal arithmetic suit `BigDecimal` better than `double`. Binary floating-point representation cannot exactly represent every decimal fraction such as `0.1`, which is dangerous when repeatedly summing and reconciling monetary values.
 
 ```java
-// Ưu tiên tạo BigDecimal từ chuỗi thập phân đã chuẩn hóa.
+// Prefer constructing BigDecimal from a normalized decimal string.
 BigDecimal amount = new BigDecimal("1234.50");
 
-// Không suy diễn chuỗi có dấu tách:
+// Do not guess strings with separators:
 // new BigDecimal("1.234,50") -> NumberFormatException
 
-// Tránh tạo trực tiếp từ double:
-// new BigDecimal(0.1) mang sai số biểu diễn nhị phân.
+// Avoid constructing directly from double:
+// new BigDecimal(0.1) carries binary representation error.
 ```
 
-Giả sử nguồn ghi số theo quy ước dấu thường gặp tại Việt Nam: **dấu chấm nhóm hàng nghìn, dấu phẩy phân cách phần thập phân, tối đa hai chữ số thập phân và không âm**. Để minh họa, ta chọn chặt hơn: nếu có phần thập phân thì phải có **đúng hai chữ số**. Vì vậy `1.234,50` và `1234,50` đều hợp lệ; `1,2` không hợp lệ.
+Suppose the source writes numbers using the common Vietnamese convention: **dot for thousands grouping, comma for decimal separator, at most two decimal places, and non-negative**. For illustration, let us enforce a stricter rule: if a fractional part is present, it must have **exactly two digits**. Thus `1.234,50` and `1234,50` are valid; `1,2` is invalid.
 
-Với hợp đồng minh họa:
+Under this illustrative contract:
 
-| Chuỗi nguồn | Kết quả | Giải thích |
+| Source string | Result | Explanation |
 |---|---|---|
-| `"1.234,50"` | `BigDecimal("1234.50")` | Nhóm nghìn và phần thập phân đúng |
-| `"1234,50"` | `BigDecimal("1234.50")` | Cho phép bỏ dấu nhóm |
-| `"0,00"` | `BigDecimal("0.00")` | Giá trị 0 hợp lệ |
-| `"2000"` | `BigDecimal("2000.00")` | Cho phép không ghi phần thập phân |
-| `"1,234.50"` | **Từ chối** | Đảo quy tắc dấu tách |
-| `"1.23,45"` | **Từ chối** | Nhóm nghìn sai kích thước |
-| `"001,00"` | **Từ chối** | Số 0 đầu không được cho phép |
-| `"1,2"` | **Từ chối** | Phần thập phân thiếu một chữ số |
-| `"-1,00"` | **Từ chối** | Hợp đồng không cho phép số âm |
-| `" 123,00"` | **Từ chối** | Khoảng trắng không nằm trong định dạng |
+| `"1.234,50"` | `BigDecimal("1234.50")` | Valid thousands grouping and fractional part |
+| `"1234,50"` | `BigDecimal("1234.50")` | Omitting grouping separators is permitted |
+| `"0,00"` | `BigDecimal("0.00")` | Valid zero value |
+| `"2000"` | `BigDecimal("2000.00")` | Omitting fractional part is permitted |
+| `"1,234.50"` | **Rejected** | Reversed separator convention |
+| `"1.23,45"` | **Rejected** | Wrong thousands group size |
+| `"001,00"` | **Rejected** | Leading zero not permitted |
+| `"1,2"` | **Rejected** | Missing one fractional digit |
+| `"-1,00"` | **Rejected** | Contract disallows negative numbers |
+| `" 123,00"` | **Rejected** | Whitespace not part of format |
 
-Cách cài đặt có thể dùng regex **khớp toàn bộ** để kiểm tra hình thức trước khi thay dấu:
+Implementation can use a **full-string** regex check to verify shape before replacing separators:
 
 ```java
 private static final Pattern VI_DECIMAL =
@@ -155,12 +155,12 @@ static BigDecimal parseAmount(String raw) {
         throw new IllegalArgumentException("INVALID_AMOUNT_FORMAT");
     }
 
-    // Đã kiểm tra định dạng, giờ mới bỏ dấu nhóm và đổi dấu thập phân.
+    // Format is validated; now strip grouping dots and switch decimal separator.
     String canonical = raw.replace(".", "").replace(',', '.');
     BigDecimal amount = new BigDecimal(canonical)
         .setScale(2, RoundingMode.UNNECESSARY);
 
-    // Ví dụ đích DECIMAL(18,2): tổng số chữ số hiệu dụng <= 18.
+    // Example target DECIMAL(18,2): total significant digits <= 18.
     if (amount.precision() > 18) {
         throw new IllegalArgumentException("AMOUNT_PRECISION");
     }
@@ -168,21 +168,21 @@ static BigDecimal parseAmount(String raw) {
 }
 ```
 
-Đoạn trên cần `import java.math.BigDecimal;`, `import java.math.RoundingMode;` và `import java.util.regex.Pattern;`. Các giới hạn 32 ký tự và `DECIMAL(18,2)` là **quy tắc ví dụ**, không phải mặc định của mọi dự án.
+The snippet above requires `import java.math.BigDecimal;`, `import java.math.RoundingMode;`, and `import java.util.regex.Pattern;`. The 32-character limit and `DECIMAL(18,2)` are **example rules**, not defaults for every project.
 
-**Tại sao không chỉ gọi `replace(",", ".")`?** Với `"1.234,50"`, thay duy nhất dấu phẩy tạo `"1.234.50"` không parse được. Xóa tùy tiện mọi dấu `,` hoặc `.` có thể làm `"1,234.50"` bị diễn giải thành `123450` mà không báo lỗi. Luôn **kiểm tra chuỗi theo định dạng gốc trước, rồi mới chuyển sang dạng chuẩn**.
+**Why not just call `replace(",", ".")`?** For `"1.234,50"`, replacing only the comma produces `"1.234.50"`, which fails to parse. Arbitrarily deleting all `,` or `.` characters can turn `"1,234.50"` into `123450` without raising an error. Always **validate the string in its original format first, then convert to canonical form**.
 
-**Tại sao không luôn làm tròn?** `setScale(2, RoundingMode.HALF_UP)` là một quyết định nghiệp vụ có thể làm thay đổi giá trị. Khi đầu vào yêu cầu chính xác hai chữ số, dùng `UNNECESSARY` để lộ việc phải làm tròn; chỉ áp dụng quy tắc làm tròn khi hợp đồng cho phép và nêu rõ chế độ.
+**Why not always round?** `setScale(2, RoundingMode.HALF_UP)` is a business decision that can alter values. When input requires exactly two digits, using `UNNECESSARY` exposes unexpected rounding needs; apply rounding only when permitted by the contract with an explicitly stated mode.
 
-Các lớp như `NumberFormat`/`DecimalFormat` hỗ trợ locale, nhưng khi dùng với dữ liệu cần kiểm soát chặt phải kiểm tra rằng parser **đã tiêu thụ toàn bộ chuỗi**, xử lý giới hạn, cấu hình `parseBigDecimal` nếu cần và không chia sẻ đối tượng `DecimalFormat` có thể thay đổi trạng thái giữa nhiều luồng. Locale là một phần của hợp đồng, không phải lý do để parser đoán nhiều định dạng.
+Classes such as `NumberFormat`/`DecimalFormat` support locales, but in tightly controlled pipelines you must ensure the parser **consumed the entire string**, enforce bounds, configure `parseBigDecimal` if needed, and avoid sharing stateful `DecimalFormat` instances across threads. Locale is part of the contract, not a license for the parser to guess multiple formats.
 
-## 6. Ngày, giờ và timezone: hai quyết định riêng
+## 6. Dates, Times, and Timezones: Two Separate Decisions
 
-**Ngày lịch (`LocalDate`)** và **thời điểm tuyệt đối (`Instant`)** là hai kiểu khác nhau. Ngày `28/11/2026` tự nó không chứa giờ hay timezone; chuỗi `2026-11-28T09:15:00+07:00` lại chứa cả offset, nên có thể xác định một `Instant`.
+**Calendar date (`LocalDate`)** and **absolute instant (`Instant`)** are two distinct types. The date `28/11/2026` itself carries no time of day or timezone; the string `2026-11-28T09:15:00+07:00` includes an offset, so it uniquely determines an `Instant`.
 
-### Chuyển ngày theo mẫu rõ ràng và kiểm tra lịch
+### Parsing Dates with Explicit Patterns and Calendar Checks
 
-Với nguồn dùng `dd/MM/uuuu`, cấu hình formatter bất biến và `ResolverStyle.STRICT`:
+For a source using `dd/MM/uuuu`, configure an immutable formatter with `ResolverStyle.STRICT`:
 
 ```java
 import java.time.LocalDate;
@@ -196,13 +196,13 @@ private static final DateTimeFormatter VI_DATE =
     ).withResolverStyle(ResolverStyle.STRICT);
 
 LocalDate date = LocalDate.parse("28/11/2026", VI_DATE);
-// 29/02/2024 hợp lệ vì năm nhuận.
-// 29/02/2025 sẽ ném DateTimeParseException.
+// 29/02/2024 is valid because it is a leap year.
+// 29/02/2025 will throw DateTimeParseException.
 ```
 
-Trong `DateTimeFormatter`, `uuuu` là năm lịch theo dạng *proleptic year*. Nó kết hợp tự nhiên với `ResolverStyle.STRICT` khi parse ngày tháng không có kỷ nguyên. Chuỗi `"02/03/2026"` sẽ luôn là ngày 2 tháng 3 theo hợp đồng `dd/MM/uuuu`, không bị diễn giải thành `MM/dd`.
+In `DateTimeFormatter`, `uuuu` is the *proleptic year*. It pairs naturally with `ResolverStyle.STRICT` when parsing dates without an era field. The string `"02/03/2026"` will always mean March 2 under the `dd/MM/uuuu` contract, never `MM/dd`.
 
-### Chuyển timestamp có offset sang `Instant`
+### Converting Timestamps with Offsets to `Instant`
 
 ```java
 import java.time.Instant;
@@ -218,7 +218,7 @@ System.out.println(eventTime);
 // 2026-11-28T02:15:00Z
 ```
 
-Nếu chuỗi chỉ là `2026-11-28T09:15:00`, không được tự nhận đó là UTC. Cần hợp đồng xác định `ZoneId`, ví dụ `Asia/Ho_Chi_Minh`, và chính sách xử lý giờ trùng/không tồn tại ở các timezone có DST.
+If a string is only `2026-11-28T09:15:00`, do not assume UTC. The contract must specify a `ZoneId`, such as `Asia/Ho_Chi_Minh`, along with a policy for overlapping or non-existent times in timezones with DST.
 
 ```java
 import java.time.LocalDateTime;
@@ -230,21 +230,21 @@ Instant instant = local.atZone(
 ).toInstant();
 ```
 
-`atZone` áp dụng quy tắc giải quyết giờ trùng hoặc không tồn tại của Java. Nếu pipeline yêu cầu **từ chối** giờ mơ hồ do DST, cần kiểm tra `ZoneRules.getValidOffsets(local)` và quyết định rõ khi số offset khác 1.
+`atZone` applies Java's default resolution rules for gaps and overlaps. If the pipeline must **reject** DST-ambiguous times, inspect `ZoneRules.getValidOffsets(local)` and explicitly handle cases where the offset count is not 1.
 
-Cuối cùng, nếu nguồn là epoch `1700000000`, cần khai báo **giây** hay **mili giây**:
+Finally, if the source is an epoch value `1700000000`, declare whether it is **seconds** or **milliseconds**:
 
 ```java
 Instant seconds = Instant.ofEpochSecond(1_700_000_000L);
 Instant millis  = Instant.ofEpochMilli(1_700_000_000L);
-// Đây là hai thời điểm rất khác nhau.
+// These are two vastly different instants.
 ```
 
-Khi tổng hợp theo ngày, chọn `ZoneId` **nghiệp vụ**: một `Instant` có thể thuộc hai ngày khác nhau nếu đổi từ UTC sang `Asia/Ho_Chi_Minh`. Tính theo sai timezone làm kết quả `groupingBy(day)` lệch dù parse hợp lệ.
+When aggregating by day, choose the **business** `ZoneId`: a single `Instant` can fall on two different calendar days when switching from UTC to `Asia/Ho_Chi_Minh`. Using the wrong timezone skews `groupingBy(day)` results even when parsing succeeded.
 
-## 7. Boolean, enum và mã định danh: tránh ép kiểu dễ dãi
+## 7. Booleans, Enums, and Identifiers: Avoid Permissive Casting
 
-Một số API cho trạng thái giao hàng dưới dạng `"Y"`/`"N"`, một số cho `"true"`/`"false"`, một số dùng `1`/`0`. **Không** mặc định ba chuẩn này tương đương: cần một bảng ánh xạ được phê duyệt.
+Some APIs send delivery flags as `"Y"`/`"N"`, others as `"true"`/`"false"`, and others as `1`/`0`. Do **not** assume all three representations are interchangeable by default: use an approved mapping table.
 
 ```java
 static boolean parseActive(String raw) {
@@ -256,9 +256,9 @@ static boolean parseActive(String raw) {
 }
 ```
 
-`Boolean.parseBoolean("anything")` trả về `false` với hầu hết chuỗi không phải `"true"`, khiến lỗi dữ liệu bị che khuất. Đối với dữ liệu nghiệp vụ, trạng thái không nhận diện được nên tạo lỗi cụ thể.
+`Boolean.parseBoolean("anything")` returns `false` for almost any string other than `"true"`, masking data errors. For business data, unrecognized values should raise a specific error.
 
-Enum cũng nên có tập giá trị xác định:
+Enums should also have a defined value set:
 
 ```java
 enum PaymentStatus { PAID, PENDING, FAILED }
@@ -276,15 +276,15 @@ static PaymentStatus parseStatus(String raw) {
 }
 ```
 
-Nếu nghiệp vụ cho phép các dạng viết `" paid "`, `"Paid"` hoặc `"paid"`, có thể thống nhất áp dụng `strip()` và `toUpperCase(Locale.ROOT)` **trước** khi ánh xạ. Nhưng đó là quy tắc làm sạch được ghi trong hợp đồng, không phải hành vi tùy tiện của từng stage.
+If business rules permit forms such as `" paid "`, `"Paid"`, or `"paid"`, you can consistently apply `strip()` and `toUpperCase(Locale.ROOT)` **before** mapping. That must be a cleaning rule written into the contract, not arbitrary behavior in individual stages.
 
-Đặc biệt, số điện thoại, mã bưu chính, mã đơn hàng, số tài khoản hoặc mã khách hàng có thể **chỉ gồm chữ số** nhưng vẫn nên lưu dạng `String`: chuyển sang `long` có thể làm mất số 0 đầu, gặp tràn số hoặc xóa định dạng có ý nghĩa.
+In particular, phone numbers, postal codes, order IDs, account numbers, or customer IDs may **consist only of digits** yet should still be stored as `String`: converting them to `long` risks losing leading zeros, overflowing, or stripping meaningful formatting.
 
-## 8. Ví dụ hoàn chỉnh bằng Java 17: từ chuỗi sang bản ghi có kiểu
+## 8. Complete Java 17 Example: From Strings to Typed Records
 
-Nguồn ví dụ chứa:
+The example source contains:
 
-| paymentId | amountText (EUR, cách viết `vi-VN`) | businessDateText | statusText |
+| paymentId | amountText (EUR, `vi-VN` style) | businessDateText | statusText |
 |---|---|---|---|
 | `p-001` | `1.234,50` | `28/11/2026` | `PAID` |
 | `p-002` | `75,00` | `28/11/2026` | `PENDING` |
@@ -292,9 +292,9 @@ Nguồn ví dụ chứa:
 | `p-004` | `1,234.50` | `28/11/2026` | `PAID` |
 | `p-005` | `10,00` | `29/02/2025` | `PAID` |
 
-Trường `amountText` ở đây được quy ước là **số tiền EUR viết bằng cách tách số `vi-VN`**. Chuyển biểu diễn số **không phải** chuyển đổi tỷ giá. Dự án thực tế phải gắn `currency` với dữ liệu nếu có nhiều đồng tiền.
+Here `amountText` is defined by contract as an **EUR amount written with `vi-VN` number separators**. Converting number representation is **not** currency conversion. Real projects must attach `currency` to records when multiple currencies exist.
 
-Đích là `Payment` có `BigDecimal amount`, `LocalDate businessDate` và `PaymentStatus status`. Hai dòng sai phải vào danh sách lỗi, không đi vào phép tổng hợp. Mã đầy đủ dưới đây có thể đặt trong một tệp `NormalizationExample.java` và chạy với Java 17:
+The target is `Payment` with `BigDecimal amount`, `LocalDate businessDate`, and `PaymentStatus status`. The two invalid rows must go to the error list and not enter aggregation. The full code below can be placed in a file `NormalizationExample.java` and run with Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -326,7 +326,7 @@ public class NormalizationExample {
     ) {}
 
     record Rejection(String paymentId, String reasonCode) {}
-    // Chính xác một trong hai trường mang giá trị khi chuẩn hóa xong.
+    // Exactly one of the two fields is populated once normalized.
     record Outcome(Payment value, Rejection rejection) {}
 
     static final class RuleViolation extends RuntimeException {
@@ -438,7 +438,7 @@ public class NormalizationExample {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Accepted=3
@@ -448,65 +448,65 @@ p-004 => INVALID_AMOUNT_FORMAT
 p-005 => INVALID_DATE
 ```
 
-Ở đây, parser thực thi một **hợp đồng định dạng duy nhất**. Một chuỗi như `1,234.50` bị từ chối trước khi chuyển số, còn ngày không tồn tại `29/02/2025` không được tự “điều chỉnh” sang một ngày khác.
+Here, the parser enforces a **single format contract**. A string like `1,234.50` is rejected prior to numeric conversion, and non-existent date `29/02/2025` is not silently "adjusted" to another day.
 
-Ví dụ tạo danh sách `accepted` và `rejected` để quan sát kết quả trên dữ liệu nhỏ. Với file lớn hoặc stream vô hạn, các danh sách này cần được thay bằng xử lý tuần tự/sink có giới hạn, kèm checkpoint và backpressure; không giữ tất cả bản ghi trong RAM.
+The example collects `accepted` and `rejected` lists to inspect small data. For large files or unbounded streams, replace those lists with sequential processing/bounded sinks, checkpoints, and backpressure; never hold all records in RAM.
 
-## 9. Chuẩn hóa là một stage có hợp đồng, không phải một loạt phép ép kiểu
+## 9. Normalization Is a Contracted Stage, Not a String of Casts
 
-Từ góc nhìn thiết kế pipeline:
+From a pipeline design perspective:
 
 ```mermaid
 flowchart TD
-    A["RawPayment (chuỗi)"] --> B["Kiểm tra schema và trường bắt buộc"]
-    B --> C["Parse theo format đã khai báo"]
-    C --> D["Kiểm tra miền giá trị / quy tắc nghiệp vụ"]
+    A["RawPayment (strings)"] --> B["Validate schema and required fields"]
+    B --> C["Parse per declared format"]
+    C --> D["Validate value domain / business rules"]
     D --> E["Payment (BigDecimal, LocalDate, enum)"]
-    E --> F["filter(PAID) / groupingBy(date) / tổng hợp"]
-    B -->|Không hợp lệ| Q[(Quarantine)]
-    C -->|Không parse được| Q
-    D -->|Vi phạm quy tắc| Q
+    E --> F["filter(PAID) / groupingBy(date) / aggregate"]
+    B -->|Invalid| Q[(Quarantine)]
+    C -->|Unparseable| Q
+    D -->|Rule violation| Q
 ```
 
-Phân biệt hai nhóm lỗi:
+Distinguish two error groups:
 
-- **Lỗi định dạng/kiểu**: `"1,234.50"` không đúng mẫu, `"abc"` không phải số, `"29/02/2025"` không phải ngày hợp lệ, `"UNKNOWN"` không nằm trong tập enum.
-- **Lỗi nghiệp vụ**: một số tiền parse được nhưng âm trong nghiệp vụ chỉ cho phép không âm; ngày thanh toán nằm ngoài khoảng cho phép; mã khách hàng không tồn tại khi join.
+- **Format/type errors**: `"1,234.50"` does not match the pattern, `"abc"` is not a number, `"29/02/2025"` is not a valid date, `"UNKNOWN"` is not in the enum.
+- **Business errors**: a parseable amount that is negative where business rules allow only non-negative values; a payment date outside the allowed window; a customer ID missing during join.
 
-Việc *parse* thành công không chứng minh giá trị hợp lệ cho nghiệp vụ. Ngược lại, `"PENDING"` là trạng thái có kiểu và hợp lệ; nếu bài toán chỉ tính doanh thu đã thanh toán, nó được **lọc** sau bước chuẩn hóa, không phải bản ghi lỗi.
+Successful *parsing* does not prove the value is valid for the business. Conversely, `"PENDING"` is typed and valid; if the task computes only settled revenue, it is **filtered** after normalization, not treated as an error record.
 
-### Bảo đảm phép chuyển là có thể dự đoán
+### Ensuring Conversions Are Predictable
 
-Các hàm chuẩn hóa lý tưởng là hàm xác định: cùng chuỗi đầu vào và cùng phiên bản hợp đồng tạo cùng kết quả hoặc cùng mã lỗi. Tránh:
+Ideally, normalization functions are deterministic: the same input string and contract version produce the same result or the same error code. Avoid:
 
-- Suy đoán locale hoặc timezone từ cấu hình máy chạy.
-- Tự chọn ngày hiện tại nếu parse thất bại.
-- Tự thay `null` bằng 0 nếu 0 có ý nghĩa nghiệp vụ thật.
-- Dùng `double` cho tổng tiền cần độ chính xác thập phân.
-- Dùng `Boolean.parseBoolean` hoặc enum mặc định làm sai dữ liệu mà không nhận diện được.
-- Chấp nhận nhiều cách viết mâu thuẫn mà không ghi nguồn/phiên bản schema.
+- Inferring locale or timezone from the host machine's configuration.
+- Substituting the current date when parsing fails.
+- Replacing `null` with `0` unless `0` reflects actual business meaning.
+- Using `double` for monetary sums requiring decimal precision.
+- Using `Boolean.parseBoolean` or a fallback enum that corrupts data undetected.
+- Accepting conflicting formats without recording source/schema version.
 
-Khi cần bổ sung định dạng mới, cách an toàn là **version hóa hợp đồng nguồn**, kiểm chứng từng phiên bản hoặc xác định quy tắc nhận dạng không nhập nhằng có căn cứ.
+When a new format must be supported, the safe approach is **versioning the source contract**, validating each version, or defining unambiguous recognition rules with clear justification.
 
-## 10. Lỗi, chất lượng dữ liệu và truy vết
+## 10. Errors, Data Quality, and Traceability
 
-Với batch, có thể chọn fail-fast khi bất kỳ bản ghi nào sai hoặc tiếp tục xử lý các bản ghi hợp lệ trong khi đưa bản ghi lỗi sang quarantine. Với streaming, lỗi lặp lại không nên gây một vòng retry vô hạn chặn cả partition.
+In batch, you can choose fail-fast if any record is invalid, or continue processing valid records while routing bad records to quarantine. In streaming, recurring errors must not trigger an infinite retry loop that blocks an entire partition.
 
-Một bản ghi lỗi có cấu trúc có thể gồm:
+A structured error record can include:
 
-| Trường lỗi | Mục đích |
+| Error field | Purpose |
 |---|---|
-| `sourceId`, `fileName` hoặc `partition/offset` | Xác định nguồn để đọc lại |
-| `recordId` hoặc vị trí dòng | Liên kết với bản ghi nguồn |
-| `fieldName` | Trường nào sai |
+| `sourceId`, `fileName`, or `partition/offset` | Identifies the source for re-reading |
+| `recordId` or line position | Links to the source record |
+| `fieldName` | Which field failed |
 | `errorCode` | `INVALID_AMOUNT_FORMAT`, `INVALID_DATE`, `AMOUNT_PRECISION`… |
-| `schemaVersion`, `ruleVersion` | Biết parser nào đã áp dụng |
-| `observedAt` | Thời điểm phát hiện |
-| Payload gốc hoặc tham chiếu an toàn | Phân tích và xử lý lại có kiểm soát |
+| `schemaVersion`, `ruleVersion` | Identifies which parser was applied |
+| `observedAt` | Time of detection |
+| Raw payload or safe reference | Controlled analysis and reprocessing |
 
-Không nhất thiết phải ghi nguyên thông tin nhạy cảm vào log. Nên tách mã lỗi ổn định khỏi thông điệp dành cho người vận hành.
+You do not need to log sensitive data verbatim. Separate stable machine-readable error codes from human-oriented operator messages.
 
-Để đối soát một công đoạn chuẩn hóa, trong cùng một phạm vi đọc cần có thể giải thích:
+To reconcile a normalization stage within a single read scope, you should be able to account for:
 
 \[
 \text{recordsRead}
@@ -514,37 +514,37 @@ Không nhất thiết phải ghi nguyên thông tin nhạy cảm vào log. Nên 
 + \text{recordsRejected}
 \]
 
-Giả định mỗi bản ghi nguồn được xử lý đúng một lần về mặt đếm tại ranh giới này. Phía sau `filter`, `flatMap`, join một-nhiều hoặc `groupingBy`, số bản ghi có thể thay đổi và cần một phép đối soát khác phù hợp từng stage.
+This assumes each source record is counted exactly once at this boundary. Downstream of `filter`, `flatMap`, one-to-many joins, or `groupingBy`, record counts may change and require a reconciliation check suited to each stage.
 
-Ví dụ nguồn có 5 dòng như trên: `recordsRead = 5`, `recordsAccepted = 3`, `recordsRejected = 2`; sau khi lọc `PAID` còn 2 giao dịch được tính vào tổng. Có thể mở rộng metric theo mã lỗi, phiên bản schema, source và tỷ lệ lỗi để cảnh báo khi nguồn bất ngờ thay đổi định dạng.
+In the 5-row example above: `recordsRead = 5`, `recordsAccepted = 3`, `recordsRejected = 2`; after filtering `PAID`, 2 transactions enter the sum. You can expand metrics by error code, schema version, source, and error rate to alert when a source unexpectedly changes format.
 
-## 11. Batch, streaming và phân tán: giữ quy tắc nhất quán
+## 11. Batch, Streaming, and Distributed: Keeping Rules Consistent
 
-Quy tắc chuyển kiểu phải **giống nhau** dù hệ thống chạy batch mỗi đêm hay xử lý sự kiện liên tục. Khác biệt nằm ở cách tổ chức đọc, lưu trạng thái và khôi phục:
+Type conversion rules must be **identical** whether the system runs nightly batches or processes continuous events. Differences lie in how reading, state, and recovery are organized:
 
-| Khía cạnh | Batch | Streaming | Phân tán |
+| Aspect | Batch | Streaming | Distributed |
 |---|---|---|---|
-| Đơn vị áp dụng parse | Dòng hoặc lô dữ liệu hữu hạn | Từng event hoặc micro-batch | Từng partition/task |
-| Thay đổi schema | Có thể chạy lại một partition | Có thể đồng thời nhận nhiều schema version | Mọi worker cần cùng rule version |
-| Dữ liệu lỗi | File quarantine/report lỗi theo job | DLQ hoặc sink lỗi kèm offset | Tập hợp lỗi và metrics từ nhiều worker |
-| Khôi phục | Chạy lại file/partition hoặc kỳ báo cáo | Replay offset cùng state/checkpoint | Retry task, tránh xử lý hai lần ở sink |
-| Vấn đề thời gian | Chốt ngày theo kỳ | Event time khác ingestion time | Phải cùng timezone và quy tắc window ở các nút |
+| Unit of parsing | Row or bounded batch | Per event or micro-batch | Per partition/task |
+| Schema evolution | Can re-run a partition | May concurrently receive multiple schema versions | All workers need the same rule version |
+| Bad data | Job-level quarantine file/error report | DLQ or error sink with offsets | Aggregated errors and metrics across workers |
+| Recovery | Re-run file/partition or reporting period | Offset replay with state/checkpoint | Task retries; prevent duplicate writes at sink |
+| Time concerns | Period cutoffs | Event time vs. ingestion time | Nodes must share timezone and window rules |
 
-Nếu nhóm dữ liệu theo ngày sau khi parse timestamp, **đổi timezone có thể đổi khóa nhóm**. Trong streaming, cửa sổ thời gian và watermark còn quyết định mức chấp nhận dữ liệu đến trễ. Cần cố định quy tắc parse và chuyển timezone trước khi tính khóa nhóm, đồng thời ghi nhận phiên bản chuẩn hóa khi replay.
+If data is grouped by date after parsing timestamps, **changing timezone can change grouping keys**. In streaming, time windows and watermarks also govern late-data acceptance. Fix parsing and timezone conversion rules before computing grouping keys, and record the normalization version for replays.
 
-**Backpressure:** parse bản ghi thường khá nhẹ nhưng không miễn phí; định dạng sai hàng loạt có thể làm sink lỗi quá tải. Giới hạn tốc độ đọc, số bản ghi trong batch/queue và tốc độ ghi lỗi; theo dõi CPU, GC, queue length và error rate. Với dữ liệu có khả năng lớn bất thường, nên giới hạn độ dài chuỗi hoặc độ lớn payload trước khi chạy regex/parse.
+**Backpressure:** parsing records is relatively lightweight yet not free; widespread format errors can overwhelm the error sink. Limit read rates, batch/queue sizes, and error-write throughput; monitor CPU, GC, queue length, and error rates. For abnormally large inputs, cap string length or payload size before running regex/parsing.
 
-**Phân tán:** `DateTimeFormatter` và `Pattern` bất biến có thể dùng lại, nhưng quy tắc chuẩn hóa phải nhất quán giữa worker. Không chia sẻ `DecimalFormat` có thể thay đổi trạng thái giữa nhiều luồng mà không có bảo vệ phù hợp. Đừng phụ thuộc default locale/timezone mỗi máy vì chúng có thể khác nhau.
+**Distributed:** immutable `DateTimeFormatter` and `Pattern` instances can be reused, and normalization rules must match across workers. Do not share mutable `DecimalFormat` instances across threads without proper synchronization. Never rely on per-machine default locales or timezones, which may differ.
 
-## 12. Chuẩn xuất dữ liệu: tách định dạng bên ngoài và kiểu bên trong
+## 12. Output Serialization: Separating External Formats from Internal Types
 
-Sau khi parse, dữ liệu nên mang kiểu phù hợp để tính toán. Khi ghi sang sink, cần một **hợp đồng serialize**:
+After parsing, data should carry typed structures for computation. When writing to a sink, define a **serialization contract**:
 
-- `BigDecimal("1234.50")` có thể xuất thành `"1234.50"` theo dạng thập phân chuẩn, độc lập locale; giữ precision/scale phù hợp với schema đích.
-- `LocalDate` có thể xuất theo ISO `"2026-11-28"` hoặc trường DATE thực của database.
-- `Instant` có thể xuất theo ISO 8601 với `Z` hoặc trường timestamp có ngữ nghĩa timezone được công bố.
-- Enum được xuất theo mã chuẩn như `"PAID"`, không phụ thuộc tên hiển thị dịch sang ngôn ngữ tự nhiên.
-- Mã định danh phải giữ nguyên ý nghĩa và không qua `NumberFormat`.
+- `BigDecimal("1234.50")` can serialize as `"1234.50"` in canonical locale-independent decimal form; retain precision/scale matching the target schema.
+- `LocalDate` can serialize as ISO `"2026-11-28"` or a native database `DATE` column.
+- `Instant` can serialize as ISO 8601 with `Z` or a timestamp column with documented timezone semantics.
+- Enums serialize using canonical codes such as `"PAID"`, independent of translated display labels.
+- Identifiers must preserve their exact semantics and never pass through `NumberFormat`.
 
 ```java
 BigDecimal normalizedAmount = new BigDecimal("1234.50");
@@ -554,41 +554,41 @@ String dayForWire = LocalDate.of(2026, 11, 28).toString();
 // dayForWire = "2026-11-28"
 ```
 
-Không nên dùng `String.format("%f", value)` với locale mặc định của máy để phát dữ liệu JSON hoặc khóa phân vùng, vì cách hiển thị có thể đổi theo môi trường. Định dạng **hiển thị cho người dùng** nên được xử lý riêng bằng locale theo giao diện; định dạng **trao đổi giữa hệ thống** cần ổn định theo hợp đồng.
+Avoid `String.format("%f", value)` using the machine's default locale when emitting JSON or partition keys, because output formatting can vary by environment. **User-facing display** formatting should be handled separately using UI locales; **inter-system exchange** formats must remain stable under the contract.
 
-## 13. Bảng kiểm thử theo ranh giới và các lỗi thường gặp
+## 13. Boundary Test Matrix and Common Pitfalls
 
-| Trường hợp | Đầu vào | Kết quả mong đợi |
+| Case | Input | Expected result |
 |---|---|---|
-| Số đúng có phân nhóm | `1.234,50` | `BigDecimal("1234.50")` |
-| Số đúng không phân nhóm | `1234,50` | `BigDecimal("1234.50")` |
-| Thiếu số lẻ | `1,2` | `INVALID_AMOUNT_FORMAT` |
-| Định dạng số trái quy ước | `1,234.50` | `INVALID_AMOUNT_FORMAT` |
-| Giá trị âm | `-1,00` | `INVALID_AMOUNT_FORMAT` theo hợp đồng mẫu |
-| Chuỗi quá dài | Hơn 32 ký tự | `INVALID_AMOUNT_FORMAT` |
-| Số vượt precision | Quá 18 chữ số có nghĩa ở scale 2 | `AMOUNT_PRECISION` |
-| Ngày nhuận đúng | `29/02/2024` | `LocalDate(2024,2,29)` |
-| Ngày sai lịch | `29/02/2025` | `INVALID_DATE` |
-| Đảo ngày và tháng | `11/28/2026` | `INVALID_DATE` |
-| Trạng thái đúng | `PAID` | `PaymentStatus.PAID` |
-| Trạng thái chữ thường | `paid` | `UNKNOWN_STATUS` theo hợp đồng mẫu |
-| Trường bắt buộc thiếu | `null` | Mã lỗi phù hợp trường |
-| Timestamp có offset | `2026-11-28T09:15:00+07:00` | `2026-11-28T02:15:00Z` |
+| Valid number with grouping | `1.234,50` | `BigDecimal("1234.50")` |
+| Valid number without grouping | `1234,50` | `BigDecimal("1234.50")` |
+| Missing fractional digit | `1,2` | `INVALID_AMOUNT_FORMAT` |
+| Number violating separator convention | `1,234.50` | `INVALID_AMOUNT_FORMAT` |
+| Negative value | `-1,00` | `INVALID_AMOUNT_FORMAT` per sample contract |
+| Oversized string | Over 32 characters | `INVALID_AMOUNT_FORMAT` |
+| Precision exceeded | Over 18 significant digits at scale 2 | `AMOUNT_PRECISION` |
+| Valid leap day | `29/02/2024` | `LocalDate(2024,2,29)` |
+| Invalid calendar day | `29/02/2025` | `INVALID_DATE` |
+| Swapped day and month | `11/28/2026` | `INVALID_DATE` |
+| Valid status | `PAID` | `PaymentStatus.PAID` |
+| Lowercase status | `paid` | `UNKNOWN_STATUS` per sample contract |
+| Missing required field | `null` | Appropriate field error code |
+| Timestamp with offset | `2026-11-28T09:15:00+07:00` | `2026-11-28T02:15:00Z` |
 
-Các phép kiểm chứng tiếp theo của pipeline nên gồm tổng doanh thu sau chuẩn hóa, số bản ghi lọc, xử lý lại cùng dữ liệu, nguồn rỗng, thứ tự bản ghi thay đổi, dữ liệu đến trễ và thay đổi phiên bản schema.
+Further pipeline verification should cover total revenue after normalization, filtered record counts, re-running identical data, empty sources, reordered records, late data, and schema version changes.
 
-Đối với một quy tắc có thể liên quan đến số tiền, cần kiểm chứng thêm **biên tối đa trong cơ sở dữ liệu đích**, các phép cộng nhiều giá trị và chính sách làm tròn cuối cùng nếu có.
+For rules involving monetary amounts, also verify **maximum bounds in the target database**, multi-value summations, and any final rounding policy.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài 1 — Viết hợp đồng.** Một CSV do đối tác gửi có các trường `orderId`, `quantity`, `unitPrice`, `paidAt` và `status`. `unitPrice` có định dạng `1.234,50`; `paidAt` có dạng `28/11/2026 09:15` nhưng không kèm timezone. Hãy lập bảng hợp đồng cho từng trường: kiểu Java, format, locale, timezone, chính sách `null`, giới hạn và mã lỗi. Phân biệt trường nào cần được xác nhận lại với đối tác trước khi parse.
+**Exercise 1 — Write a contract.** A partner CSV has fields `orderId`, `quantity`, `unitPrice`, `paidAt`, and `status`. `unitPrice` has format `1.234,50`; `paidAt` has format `28/11/2026 09:15` without a timezone. Build a contract table for each field: Java type, format, locale, timezone, `null` policy, bounds, and error codes. Identify which fields must be clarified with the partner before parsing.
 
-**Bài 2 — Giải thích lỗi ngầm.** Với các chuỗi `"1.234"`, `"00123"`, `"false"`, `"no"` và `"01/02/2026"`, hãy chỉ ra ít nhất hai cách hiểu khả dĩ và thiết kế quy tắc chấp nhận/từ chối nhằm loại bỏ nhập nhằng.
+**Exercise 2 — Explain silent bugs.** For strings `"1.234"`, `"00123"`, `"false"`, `"no"`, and `"01/02/2026"`, give at least two possible interpretations and design accept/reject rules that eliminate ambiguity.
 
-**Bài 3 — Mở rộng code Java.** Mở rộng `NormalizationExample` thêm `currency` chỉ cho phép `EUR` và `VND`, với scale được thiết kế theo từng currency. Không cộng trực tiếp hai currency. Hãy viết kiểm thử chứng minh đầu vào sai format không thể âm thầm tạo giá trị đúng kiểu nhưng sai nghĩa.
+**Exercise 3 — Extend the Java code.** Extend `NormalizationExample` with `currency` allowing only `EUR` and `VND`, with scale designed per currency. Never sum two currencies directly. Write tests proving malformed inputs cannot silently produce a properly typed value with wrong meaning.
 
-**Bài 4 — Dữ liệu đến trễ.** Một hệ thống tạo báo cáo doanh thu theo ngày giờ Việt Nam, nhưng sự kiện chứa `Instant` UTC. Hãy chỉ ra pipeline cần thực hiện chuyển kiểu và chuyển timezone ở công đoạn nào, cách xác định khóa ngày, và điều gì xảy ra nếu một event gần nửa đêm đến sau khi cửa sổ đã chốt.
+**Exercise 4 — Late data.** A system produces revenue reports by Vietnam calendar day, while events carry UTC `Instant`s. Show at which stage the pipeline should convert types and timezones, how the day key is derived, and what happens if an event near midnight arrives after the window has closed.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Mỗi phép chuyển kiểu cần một hợp đồng định dạng xác định.** Kiểm tra chuỗi gốc, parse sang kiểu thích hợp, kiểm chứng phạm vi và nghiệp vụ, rồi xuất dữ liệu theo chuẩn ổn định. Làm rõ locale, timezone, precision, scale và chính sách lỗi từ đầu giúp các phép lọc, join, gom nhóm và tổng hợp giữ cùng một ý nghĩa khi chạy trong batch, streaming hoặc hệ phân tán.
+**Every type conversion requires a well-defined format contract.** Validate the raw string, parse to the appropriate type, verify range and business rules, and serialize output under a stable standard. Making locale, timezone, precision, scale, and error policies explicit from the start keeps filtering, joins, grouping, and aggregations semantically consistent across batch, streaming, and distributed execution.

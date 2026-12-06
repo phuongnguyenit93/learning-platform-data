@@ -1,12 +1,12 @@
-# Thiết kế chiến lược riêng cho hệ thống nhiều dịch vụ có phụ thuộc
+# Designing Service-Specific Strategies for Dependent Multi-Service Systems
 
-Trong hệ thống nhiều dịch vụ, một lần phát hành có thể ảnh hưởng tới API, database, event, queue, cache và các workflow dùng chung. Nếu tất cả dịch vụ cùng chuyển phiên bản theo một lịch duy nhất, một thay đổi không tương thích ở một service có thể làm hỏng nhiều luồng nghiệp vụ. Ngược lại, nếu mỗi đội triển khai hoàn toàn độc lập mà không quản lý hợp đồng và thứ tự phụ thuộc, phiên bản mới của service này có thể không tương thích với phiên bản cũ của service khác.
+In a multi-service system, a single release can affect APIs, databases, events, queues, caches, and shared workflows. If every service changes versions on a single rigid schedule, one incompatible change in a service can break multiple business flows. Conversely, if each team deploys completely independently without managing contracts and dependency order, a new version of one service may be incompatible with an older version of another.
 
-Bài học này thuộc chương **Phối hợp chiến lược** của DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Người học sẽ thiết kế chiến lược triển khai riêng cho hệ thống nhiều dịch vụ có phụ thuộc, lập dependency graph, xác định thứ tự rollout provider/consumer, quản lý compatibility window cho API/event/schema, điều phối release theo từng service, đặt gate xuyên suốt workflow và lập kế hoạch rollback/roll-forward liên dịch vụ trên Kubernetes hoặc cloud.
+This lesson belongs to the **Strategy Coordination** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, a module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. Learners will design tailored deployment strategies for dependent multi-service systems, build dependency graphs, determine provider/consumer rollout order, manage compatibility windows for APIs/events/schemas, orchestrate releases per service, establish workflow-wide gates, and plan cross-service rollback/roll-forward on Kubernetes or cloud.
 
-## 1. Vì sao hệ thống nhiều dịch vụ cần phối hợp deployment?
+## 1. Why do multi-service systems require deployment coordination?
 
-Một nghiệp vụ người dùng thường đi qua nhiều service:
+A user workflow typically traverses multiple services:
 
 ~~~text
 Web / Mobile
@@ -35,44 +35,44 @@ Pricing Service   Inventory Service
  Service       Service
 ~~~
 
-Một thay đổi tại Checkout có thể cần API mới từ Pricing, field mới trong Order DB và event mới cho Notification. Mỗi service có thể có đội sở hữu, lịch release và cách triển khai khác nhau. Không thể giả định toàn bộ thành phần được nâng cấp đồng thời.
+A change in Checkout may require a new API from Pricing, a new field in Order DB, and a new event for Notification. Each service may have its own owning team, release schedule, and deployment approach. You cannot assume all components upgrade simultaneously.
 
-Các nguyên nhân phổ biến gây lỗi liên dịch vụ:
+Common causes of cross-service failures:
 
-- Consumer mới gọi API mà provider chưa hỗ trợ.
-- Producer phát event schema mới nhưng consumer cũ không parse được.
-- Service mới ghi database field mà service cũ không hiểu.
-- Một migration xóa field trong khi một service vẫn đọc field đó.
-- Feature flag bật ở service A nhưng service B chưa được triển khai tương thích.
-- Một region đã chuyển version mới, region khác vẫn dùng version cũ.
-- Autoscaling một service làm shared dependency quá tải.
-- Rollback một service đơn lẻ khiến workflow quay lại trạng thái version skew không tương thích.
+- A new consumer calls an API not yet supported by the provider.
+- A producer emits a new event schema that old consumers cannot parse.
+- A new service writes a database field that old services do not understand.
+- A migration drops a field while another service still reads it.
+- A feature flag is enabled on service A before service B is deployed compatibly.
+- One region has moved to the new version while another region remains on the old version.
+- Autoscaling one service overloads a shared dependency.
+- Rolling back a single service returns a workflow to an incompatible version skew state.
 
-Vì vậy, cần phối hợp theo dependency và compatibility, không chỉ theo danh sách service.
+Therefore, coordinate by dependencies and compatibility, not merely by a list of services.
 
-## 2. Xây dependency graph trước khi lập release plan
+## 2. Build a dependency graph before creating a release plan
 
-Dependency graph mô tả service nào gọi, đọc, ghi hoặc phát dữ liệu cho service nào. Cần phân biệt các loại phụ thuộc vì chúng tạo ra thứ tự triển khai khác nhau.
+A dependency graph describes which service calls, reads, writes, or emits data to which other service. Distinguish dependency types because they dictate different deployment orders.
 
-### Các loại dependency
+### Dependency types
 
-| Loại | Ví dụ | Điều cần kiểm tra khi deploy |
+| Type | Example | What to verify when deploying |
 | --- | --- | --- |
-| Synchronous API | Checkout gọi Pricing | API contract, timeout, retry, auth và version compatibility |
-| Database/shared schema | Order và Reporting đọc cùng schema | Migration order, read/write compatibility và rollback |
-| Event producer/consumer | Order phát OrderCreated | Schema evolution, ordering, replay và consumer support |
-| Queue/job | Checkout enqueue fulfillment job | Payload compatibility, idempotency và retry |
-| Cache/shared state | Nhiều service dùng Redis | Key format, TTL, invalidation và namespace |
-| Identity/security | Nhiều service xác minh token | Issuer, audience, signing key và claim compatibility |
-| Infrastructure | Nhiều service dùng gateway/mesh | Route, certificate, quota, policy và capacity |
+| Synchronous API | Checkout calls Pricing | API contracts, timeouts, retries, auth, and version compatibility |
+| Database/shared schema | Order and Reporting read the same schema | Migration order, read/write compatibility, and rollback |
+| Event producer/consumer | Order emits `OrderCreated` | Schema evolution, ordering, replay, and consumer support |
+| Queue/job | Checkout enqueues fulfillment jobs | Payload compatibility, idempotency, and retries |
+| Cache/shared state | Multiple services use Redis | Key format, TTL, invalidation, and namespaces |
+| Identity/security | Multiple services verify tokens | Issuer, audience, signing keys, and claim compatibility |
+| Infrastructure | Multiple services share gateway/mesh | Routes, certificates, quotas, policies, and capacity |
 
-### Ví dụ dependency graph
+### Example dependency graph
 
 ~~~text
                   API Gateway
                        |
                        v
-                 Checkout API
+                  Checkout API
                   /        \
                  v          v
              Pricing     Inventory
@@ -88,72 +88,72 @@ Dependency graph mô tả service nào gọi, đọc, ghi hoặc phát dữ li�
              Payment      Notification
 ~~~
 
-Nếu một service vừa là provider vừa là consumer, cần xác định cả chiều vào và chiều ra. Ví dụ Checkout gọi Pricing nhưng cũng phát OrderSubmitted cho Payment. Thay đổi contract của Checkout có thể yêu cầu phối hợp với cả Pricing và Payment.
+If a service is both a provider and a consumer, identify both inbound and outbound edges. For instance, Checkout calls Pricing while also emitting `OrderSubmitted` to Payment. Changing Checkout's contract may require coordinating with both Pricing and Payment.
 
-### Dependency graph cần lưu những gì?
+### What should a dependency graph record?
 
-Mỗi edge nên ghi:
+Each edge should record:
 
-- Provider và consumer.
-- Giao thức: HTTP/gRPC, SQL, event, queue hoặc cache.
-- Contract/schema version hiện tại.
-- Tương thích backward/forward đã được kiểm chứng tới đâu.
-- Criticality và business flow liên quan.
-- Owner của hai đầu.
-- Timeout, retry và failure behavior.
-- Region, shard hoặc tenant scope.
+- Provider and consumer.
+- Protocol: HTTP/gRPC, SQL, event, queue, or cache.
+- Current contract/schema version.
+- Verified backward/forward compatibility bounds.
+- Criticality and affected business flows.
+- Owners on both ends.
+- Timeouts, retries, and failure behavior.
+- Region, shard, or tenant scope.
 - Test/monitoring evidence.
 
-Không chỉ dựa vào sơ đồ kiến trúc tĩnh. Dùng service catalog, tracing, API gateway logs, event registry và repository references để xác minh dependency thực tế. Dynamic dependency có thể thay đổi theo feature flag hoặc tenant routing.
+Do not rely solely on static architecture diagrams. Use service catalogs, tracing, API gateway logs, event registries, and repository references to verify actual dependencies. Dynamic dependencies may shift by feature flag or tenant routing.
 
-## 3. Phân biệt provider-first và consumer-first
+## 3. Distinguish provider-first and consumer-first
 
-Thứ tự triển khai phụ thuộc vào thay đổi nằm ở provider hay consumer.
+Deployment order depends on whether the change resides in the provider or the consumer.
 
-### Khi provider mở rộng API
+### When the provider expands an API
 
-Nếu provider thêm endpoint/field mà không phá contract cũ:
+If a provider adds an endpoint/field without breaking the old contract:
 
-1. Deploy provider hỗ trợ cả contract cũ và mới.
-2. Xác minh provider mới vẫn phục vụ consumer cũ.
-3. Deploy consumer bắt đầu sử dụng capability mới.
-4. Quan sát consumer/provider metrics.
-5. Chỉ loại bỏ contract cũ khi không còn consumer sử dụng và hết compatibility window.
+1. Deploy the provider supporting both old and new contracts.
+2. Verify the new provider still serves old consumers.
+3. Deploy consumers to start using the new capability.
+4. Observe consumer/provider metrics.
+5. Remove the old contract only after zero consumers use it and the compatibility window closes.
 
-Đây thường là cách an toàn cho thay đổi additive.
+This is typically safe for additive changes.
 
-### Khi consumer cần capability mới
+### When a consumer needs a new capability
 
-Consumer không nên được deploy để gọi một capability chưa tồn tại ở provider. Provider cần hỗ trợ capability trước, hoặc consumer phải có feature flag để chỉ bật sau khi provider sẵn sàng.
+A consumer must not be deployed calling a capability that does not yet exist on the provider. Either the provider supports the capability first, or the consumer uses a feature flag enabled only after the provider is ready.
 
-### Khi thay đổi breaking
+### When a change is breaking
 
-Không thể chỉ đổi thứ tự deploy để giải quyết breaking change. Cần một giai đoạn tương thích:
+Changing deployment order alone cannot solve a breaking change. A compatibility phase is required:
 
-- Provider hỗ trợ cả v1 và v2.
-- Consumer chuyển dần từ v1 sang v2.
-- Telemetry xác nhận không còn traffic v1.
-- Sau compatibility window mới loại v1.
+- The provider supports both v1 and v2.
+- Consumers gradually migrate from v1 to v2.
+- Telemetry confirms zero remaining v1 traffic.
+- Only after the compatibility window closes is v1 retired.
 
-Nếu không thể duy trì hai contract cùng lúc, cần một migration/cutover có downtime hoặc maintenance window được phê duyệt.
+If two contracts cannot be maintained simultaneously, an approved downtime migration/cutover or maintenance window is required.
 
-### Ma trận thứ tự triển khai
+### Deployment order matrix
 
-| Thay đổi | Thứ tự khuyến nghị | Điều kiện trước khi bước tiếp |
+| Change | Recommended order | Condition before next step |
 | --- | --- | --- |
-| Provider thêm field tùy chọn | Provider → Consumer | Consumer cũ vẫn hoạt động |
-| Provider thêm endpoint mới | Provider → Consumer bật feature | Endpoint health/auth/quota đạt |
-| Consumer đổi sang API mới | Provider hỗ trợ API mới → Consumer | Contract test và fallback sẵn sàng |
-| Producer phát event schema mới | Consumer đọc được schema mới → Producer đổi format | Consumer cũ và mới đều được hỗ trợ trong overlap |
-| Database thêm cột | Expand schema → App mới → Backfill → Contract sau cùng | App cũ/mới đọc ghi tương thích |
-| Xóa API/field cũ | Chuyển hết consumer → xác minh usage zero → remove | Không còn caller trong window đã định nghĩa |
-| Thay token claim/key | Verifier hỗ trợ key/claim mới → issuer chuyển → retire key cũ | Rotation window và token lifetime đã tính |
+| Provider adds optional field | Provider → Consumer | Old consumers continue working |
+| Provider adds new endpoint | Provider → Consumer enables feature | Endpoint health/auth/quotas pass |
+| Consumer switches to new API | Provider supports new API → Consumer | Contract tests and fallbacks ready |
+| Producer emits new event schema | Consumers read new schema → Producer switches format | Both old and new consumers supported during overlap |
+| Database adds column | Expand schema → New app → Backfill → Contract last | Old/new apps read and write compatibly |
+| Remove old API/field | Migrate all consumers → confirm zero usage → remove | Zero callers within defined window |
+| Change token claims/keys | Verifier supports new keys/claims → issuer switches → retire old keys | Rotation window and token lifetimes accounted for |
 
-## 4. Thiết kế compatibility window
+## 4. Designing compatibility windows
 
-Compatibility window là khoảng thời gian các phiên bản hoặc contract khác nhau cùng tồn tại. Nó có thể dài hơn thời gian deploy vì queue, cache, session và client cũ còn tồn tại.
+A compatibility window is the period during which different versions or contracts coexist. It can outlast the deployment itself because queues, caches, sessions, and older clients persist.
 
-Ví dụ một API:
+Example for an API:
 
 ~~~text
 Time -------------------------------------------------------->
@@ -165,233 +165,233 @@ Mobile:     old clients -------------------------- expire
 Queue:      old events ---------------------------- drain
 ~~~
 
-Trong window, provider cần tiếp tục hỗ trợ những consumer chưa nâng cấp. Không retire API v1 chỉ vì service nội bộ đã chạy v2 nếu mobile client hoặc đối tác vẫn gọi v1.
+During the window, the provider must continue supporting un-upgraded consumers. Never retire API v1 simply because internal services are on v2 if mobile clients or partners still call v1.
 
-### Xác định độ dài window
+### Determining window length
 
-Tính tới:
+Account for:
 
-- Thời gian rollout toàn bộ service và region.
-- Thời gian rollback window.
-- TTL cache/session/token.
-- Queue retention và oldest message age.
-- Consumer offline hoặc chạy theo lịch.
+- Rollout duration across all services and regions.
+- Rollback window duration.
+- Cache/session/token TTLs.
+- Queue retention and oldest message age.
+- Offline or scheduled consumers.
 - Mobile/web client update cadence.
-- Partner integration release cycle.
-- Data backfill và reconciliation.
-- Contract deprecation notice nếu có.
+- Partner integration release cycles.
+- Data backfill and reconciliation.
+- Contract deprecation notices if applicable.
 
-Compatibility window nên có owner, ngày bắt đầu, điều kiện kết thúc và metric chứng minh có thể retire contract cũ.
+Compatibility windows should have an owner, start date, exit criteria, and metrics proving the old contract can be retired.
 
-## 5. Expand–migrate–contract cho database dùng chung
+## 5. Expand–migrate–contract for shared databases
 
-Database migration là điểm dễ gây lỗi khi nhiều service cùng đọc/ghi schema. Không nên triển khai thay đổi phá hủy trong cùng bước với code mới nếu service cũ còn hoạt động.
+Database migrations are common failure points when multiple services read/write the same schema. Never deploy destructive changes in the same step as new code while old services remain active.
 
-### Quy trình
+### Process
 
-1. **Expand:** thêm cột/bảng/index mới theo cách không làm code cũ lỗi.
-2. **Deploy compatible code:** code mới có thể đọc/ghi schema cũ và mới theo kế hoạch.
-3. **Migrate/backfill:** chuyển dữ liệu có checkpoint, rate limit và reconciliation.
-4. **Switch reads/writes:** chuyển service sang field/format mới.
-5. **Observe:** xác minh không còn read/write vào cấu trúc cũ.
-6. **Contract:** chỉ xóa field/bảng cũ khi hết compatibility và rollback window.
+1. **Expand:** add new columns/tables/indexes without breaking old code.
+2. **Deploy compatible code:** new code reads/writes old and new schemas per plan.
+3. **Migrate/backfill:** migrate data with checkpoints, rate limits, and reconciliation.
+4. **Switch reads/writes:** transition services to the new fields/formats.
+5. **Observe:** confirm zero reads/writes against legacy structures.
+6. **Contract:** drop legacy fields/tables only after compatibility and rollback windows close.
 
-### Ví dụ đổi customer_name sang display_name
+### Example renaming `customer_name` to `display_name`
 
 ~~~sql
 ALTER TABLE customers
 ADD COLUMN display_name VARCHAR(200);
 ~~~
 
-Sau khi expand:
+After expansion:
 
-- Code cũ tiếp tục đọc/ghi customer_name.
-- Code tương thích mới có thể đọc cả hai, ưu tiên display_name nếu có.
-- Backfill display_name từ customer_name theo batch.
-- Chuyển writer sang field mới và quan sát.
-- Sau khi mọi consumer cũ đã dừng, mới cân nhắc xóa customer_name.
+- Old code continues reading/writing `customer_name`.
+- New compatible code can read both, preferring `display_name` when present.
+- Batch-backfill `display_name` from `customer_name`.
+- Switch writers to the new field and observe.
+- Only after all old consumers stop, consider dropping `customer_name`.
 
-Không xóa field cũ ngay sau khi deploy một service mới. Một reporting job chạy hàng đêm có thể vẫn đọc field cũ sau vài giờ.
+Never drop old fields right after deploying one new service. A nightly reporting job might still read the old field hours later.
 
-### Dual-write cần thận trọng
+### Caution with dual-write
 
-Ghi cả hai field giúp giữ tương thích nhưng có thể tạo inconsistency nếu một write thành công và write còn lại thất bại. Ưu tiên transaction trong cùng database, trigger/CDC có kiểm soát hoặc migration state machine. Định nghĩa nguồn dữ liệu chuẩn và reconciliation.
+Writing both fields preserves compatibility, yet risks inconsistency if one write succeeds and the other fails. Prefer single-database transactions, controlled triggers/CDC, or a migration state machine. Define the authoritative data source and reconciliation.
 
-## 6. Event và queue compatibility giữa producer/consumer
+## 6. Event and queue compatibility between producers and consumers
 
-Producer và consumer thường deploy độc lập. Message có thể tồn tại lâu hơn release, được retry hoặc replay từ DLQ. Vì vậy, consumer mới phải đọc được event cũ trong thời gian cần thiết; producer mới phải phát event mà consumer đang chạy có thể hiểu.
+Producers and consumers typically deploy independently. Messages can outlive releases, be retried, or be replayed from a DLQ. Hence, new consumers must read old events as long as needed, and new producers must emit events active consumers can understand.
 
-### Thứ tự an toàn
+### Safe sequence
 
-1. Mở rộng consumer để đọc schema cũ và mới.
-2. Deploy consumer mới và xác minh event cũ vẫn xử lý được.
-3. Chuyển producer phát schema mới.
-4. Theo dõi parse error, retry, lag và DLQ.
-5. Chờ message cũ được xử lý hoặc có replay plan.
-6. Chỉ retire schema cũ khi queue/stream/DLQ không còn event cần hỗ trợ.
+1. Extend consumers to read both old and new schemas.
+2. Deploy new consumers and verify old events still process cleanly.
+3. Switch producers to emit the new schema.
+4. Monitor parse errors, retries, lag, and DLQ.
+5. Wait for old messages to finish processing or prepare a replay plan.
+6. Retire the old schema only when queues/streams/DLQs hold no remaining events requiring support.
 
 ### Schema evolution
 
-- Thêm field tùy chọn trước khi yêu cầu field đó.
-- Dùng default hợp lý cho consumer cũ.
-- Không đổi nghĩa field hiện hữu mà không version hóa.
-- Consumer bỏ qua field chưa biết nếu contract cho phép.
-- Giữ event ID ổn định để idempotency.
-- Duy trì ordering và partition key.
-- Ghi producer/schema version vào metadata.
+- Add optional fields before making them required.
+- Provide sensible defaults for old consumers.
+- Never alter the meaning of existing fields without versioning.
+- Consumers ignore unknown fields when contracts permit.
+- Keep event IDs stable for idempotency.
+- Preserve ordering and partition keys.
+- Include producer/schema versions in metadata.
 
-### Poison message và replay
+### Poison messages and replay
 
-Nếu event mới không tương thích với consumer cũ, message có thể retry rồi vào DLQ. Trước khi replay, kiểm tra side effect đã xảy ra chưa. Replay bằng consumer version có schema support và idempotency; không gửi lại toàn bộ event mù quáng.
+If a new event breaks old consumers, messages may retry and land in a DLQ. Before replaying, verify whether side effects already occurred. Replay using a consumer version with schema support and idempotency; never blindly resend all events.
 
-## 7. API compatibility giữa service và client
+## 7. API compatibility between services and clients
 
-API contract cần quản lý cả provider, consumer nội bộ và client bên ngoài.
+API contracts must be managed across providers, internal consumers, and external clients.
 
-Các thay đổi thường an toàn hơn:
+Typically safer changes:
 
-- Thêm endpoint mới.
-- Thêm field response tùy chọn.
-- Thêm query parameter có default tương thích.
-- Mở rộng enum nếu consumer xử lý unknown value.
+- Adding a new endpoint.
+- Adding an optional response field.
+- Adding a query parameter with a compatible default.
+- Extending an enum if consumers handle unknown values.
 
-Các thay đổi rủi ro:
+Riskier changes:
 
-- Xóa/đổi tên field.
-- Đổi kiểu dữ liệu.
-- Thay semantics hoặc đơn vị của field.
-- Đổi auth scope hoặc token claim.
-- Thay status code/error behavior.
-- Giảm timeout hoặc giới hạn payload.
+- Removing/renaming fields.
+- Changing data types.
+- Altering field semantics or units.
+- Changing auth scopes or token claims.
+- Changing status codes/error behaviors.
+- Reducing timeouts or payload limits.
 
-### Contract test
+### Contract testing
 
-Consumer-driven contract test xác minh provider đáp ứng các kỳ vọng của consumer. Provider contract test giúp phát hiện breaking change trước promotion.
+Consumer-driven contract tests verify the provider meets consumer expectations. Provider contract tests catch breaking changes before promotion.
 
-Một release gate có thể yêu cầu:
+A release gate may require:
 
-- Contract test của tất cả consumer đã đăng ký.
-- Test backward compatibility với version trước.
-- Test unknown/optional fields.
-- Test error semantics và timeout.
-- Test auth/scope/tenant context.
-- Test payload size và rate limit.
+- Contract tests for all registered consumers.
+- Backward-compatibility tests against prior versions.
+- Unknown/optional field tests.
+- Error semantics and timeout tests.
+- Auth/scope/tenant context tests.
+- Payload size and rate limit tests.
 
-Không chỉ kiểm tra schema syntactically; cần kiểm tra behavior và semantics. Ví dụ field amount vẫn là number nhưng đổi từ đơn vị đồng sang đơn vị xu vẫn là breaking change.
+Do not check syntax alone; check behavior and semantics. For example, keeping `amount` as a number while changing units from dollars/dong to cents is still a breaking change.
 
-## 8. Chọn chiến lược triển khai riêng cho từng service
+## 8. Choosing a tailored deployment strategy per service
 
-Không nhất thiết mọi service trong một business flow phải dùng cùng deployment strategy. Chọn theo criticality, statefulness, traffic, dependency và khả năng rollback.
+Not every service in a business flow must use the same deployment strategy. Choose based on criticality, statefulness, traffic, dependencies, and rollback capability.
 
-| Loại service | Strategy có thể phù hợp | Lý do và điều kiện |
+| Service type | Potentially suitable strategy | Rationale and conditions |
 | --- | --- | --- |
-| Stateless API gateway | Rolling Update hoặc Blue-Green | Cần availability cao và route có thể chuyển có kiểm soát |
-| Pricing API | Canary | Dễ đo latency/price correctness theo route và cohort |
-| Inventory writer | Rolling Update có compatibility gate | Cần tránh ghi trùng và giữ consistency |
-| Payment service | Canary/Blue-Green với gate nghiêm ngặt | Side effect tài chính, cần idempotency và reconciliation |
-| Notification worker | Rolling Update hoặc consumer cohort | Cần schema compatibility, retry và tránh gửi trùng |
-| Batch job | Recreate có maintenance hoặc versioned job | Có thể cần một writer duy nhất và checkpoint |
-| Stateful service | Rolling/Blue-Green theo state migration plan | Cần session/data compatibility và drain |
-| Internal low-risk tool | Recreate | Có thể chấp nhận maintenance window |
+| Stateless API gateway | Rolling Update or Blue-Green | Needs high availability and controlled route switching |
+| Pricing API | Canary | Easy to measure latency/price correctness by route and cohort |
+| Inventory writer | Rolling Update with compatibility gate | Must prevent duplicate writes and preserve consistency |
+| Payment service | Canary/Blue-Green with strict gates | Financial side effects; needs idempotency and reconciliation |
+| Notification worker | Rolling Update or consumer cohort | Needs schema compatibility, retries, and duplicate prevention |
+| Batch job | Recreate with maintenance or versioned job | May need a single active writer and checkpointing |
+| Stateful service | Rolling/Blue-Green per state migration plan | Requires session/data compatibility and draining |
+| Low-risk internal tool | Recreate | Can accept a maintenance window |
 
-Đây là gợi ý, không phải quy tắc cứng. Một service stateless nhưng có side effect không idempotent vẫn có rủi ro cao; một stateful service có externalized state tốt có thể hỗ trợ Rolling Update.
+These are guidelines, not rigid rules. A stateless service with non-idempotent side effects still carries high risk; a stateful service with well-externalized state can support Rolling Updates.
 
-### Phân bổ strategy theo service
+### Assigning strategies per service
 
-Ví dụ:
+Example:
 
-- API Gateway dùng Rolling Update với maxUnavailable thấp.
-- Pricing dùng Canary theo region và route.
-- Inventory dùng Rolling Update sau khi contract/schema tương thích.
-- Payment dùng Blue-Green với smoke test sandbox và business gate.
-- Notification worker dùng consumer rollout có kiểm soát concurrency và DLQ.
+- API Gateway uses Rolling Update with low `maxUnavailable`.
+- Pricing uses Canary by region and route.
+- Inventory uses Rolling Update after contracts/schemas are compatible.
+- Payment uses Blue-Green with sandbox smoke tests and business gates.
+- Notification worker uses consumer rollout with controlled concurrency and DLQ monitoring.
 
-Release coordinator theo dõi các gate liên dịch vụ nhưng không buộc mọi service chuyển version cùng lúc.
+The release coordinator tracks cross-service gates without forcing every service to swap versions simultaneously.
 
-## 9. Phối hợp release theo dependency graph
+## 9. Coordinating releases along the dependency graph
 
-Một release nhiều service nên có các phase:
+A multi-service release should follow structured phases:
 
 ### Phase 1 — Prepare
 
-- Freeze dependency graph và contract changes.
-- Xác định owner, release ID và risk tier.
-- Chạy contract test, integration test và data migration review.
-- Kiểm tra capacity của shared dependencies.
-- Chuẩn bị dashboard, rollback và feature flag.
+- Freeze dependency graph and contract changes.
+- Assign owners, release ID, and risk tiers.
+- Run contract tests, integration tests, and data migration reviews.
+- Verify capacity of shared dependencies.
+- Prepare dashboards, rollbacks, and feature flags.
 
 ### Phase 2 — Expand compatibility
 
-- Mở rộng API provider.
-- Mở rộng consumer để đọc event/schema mới.
-- Expand database schema.
-- Deploy compatible versions mà chưa bật behavior mới.
+- Expand provider APIs.
+- Expand consumers to read new events/schemas.
+- Expand database schemas.
+- Deploy compatible versions without turning on new behavior yet.
 
 ### Phase 3 — Enable capability
 
-- Bật feature flag theo cohort.
-- Chuyển producer phát event mới.
-- Chuyển consumer gọi API mới.
-- Tăng traffic theo từng bước và gate.
+- Turn on feature flags by cohort.
+- Switch producers to emit new events.
+- Switch consumers to call new APIs.
+- Ramp traffic in increments behind gates.
 
 ### Phase 4 — Observe and promote
 
-- Đánh giá end-to-end business flow.
-- Kiểm tra error/latency theo từng service/version/region.
-- Kiểm tra queue lag, retry, data correctness và dependency capacity.
-- Promote hoặc pause/rollback theo evidence.
+- Evaluate end-to-end business flows.
+- Check errors/latency per service/version/region.
+- Check queue lag, retries, data correctness, and dependency capacity.
+- Promote or pause/roll back on evidence.
 
 ### Phase 5 — Contract and cleanup
 
-- Xác nhận không còn consumer cũ.
-- Drain queue/session/cache compatibility window.
-- Xóa API/schema cũ trong release riêng.
-- Thu hồi feature flag/temporary adapter.
-- Đóng rollback window và lưu evidence.
+- Confirm zero old consumers remain.
+- Drain queue/session/cache compatibility windows.
+- Remove legacy APIs/schemas in a separate release.
+- Retire feature flags/temporary adapters.
+- Close rollback windows and archive evidence.
 
-Không gộp contract cleanup vào cùng release với bước chuyển traffic nếu vẫn còn khả năng cần rollback về version cũ.
+Never fold contract cleanup into the same release that shifts traffic if rollback to old versions remains possible.
 
-## 10. Orchestration và choreography
+## 10. Orchestration and choreography
 
-Có hai cách tổ chức phối hợp:
+There are two ways to organize coordination:
 
 ### Orchestration
 
-Một release coordinator hoặc pipeline điều phối các bước theo dependency graph:
+A release coordinator or pipeline drives steps along the dependency graph:
 
-- Kiểm tra precondition.
-- Gọi pipeline của từng service.
-- Chờ health/contract gate.
-- Mở bước tiếp theo.
-- Pause hoặc chạy recovery khi gate fail.
+- Checks preconditions.
+- Invokes each service's pipeline.
+- Waits for health/contract gates.
+- Opens the next step.
+- Pauses or runs recovery when a gate fails.
 
-Ưu điểm là nhìn được toàn bộ workflow và trạng thái. Nhược điểm là coordinator có thể trở thành điểm phức tạp hoặc bottleneck nếu ôm quá nhiều logic.
+The advantage is full workflow and state visibility. The downside is the coordinator can become complex or a bottleneck if overloaded with logic.
 
 ### Choreography
 
-Các service/pipeline phát event trạng thái và service khác phản ứng theo contract:
+Services/pipelines emit state events and other services react per contract:
 
-- Provider publish CapabilityReady.
-- Consumer deploy khi điều kiện đạt.
-- Release controller quan sát các event và tổng hợp trạng thái.
+- Provider publishes `CapabilityReady`.
+- Consumers deploy when conditions are met.
+- A release controller observes events and aggregates state.
 
-Ưu điểm là các team tự chủ hơn. Nhược điểm là khó tái dựng thứ tự và trạng thái toàn cục nếu event thiếu correlation ID, schema hoặc owner.
+The advantage is higher team autonomy. The downside is difficulty reconstructing global ordering and state if events lack correlation IDs, schemas, or owners.
 
-### Kết hợp
+### Hybrid
 
-Có thể dùng orchestrator cho các gate quan trọng và choreography cho thông báo/trạng thái giữa team. Dù chọn cách nào, cần:
+Use an orchestrator for critical gates and choreography for inter-team status/notifications. Regardless of approach, you need:
 
-- Release ID chung.
-- Dependency graph có version.
-- State machine và timeout.
-- Retry/idempotency cho pipeline action.
-- Audit trail.
+- A shared Release ID.
+- A versioned dependency graph.
+- A state machine and timeouts.
+- Retries/idempotency for pipeline actions.
+- An audit trail.
 - Pause/cancel semantics.
-- Manual intervention path.
+- A manual intervention path.
 
-## 11. State machine cho một release nhiều service
+## 11. State machine for a multi-service release
 
-Một release coordinator có thể quản lý trạng thái:
+A release coordinator can manage states:
 
 ~~~text
 PLANNED
@@ -426,9 +426,9 @@ CONTRACT_CLEANUP
 CLOSED
 ~~~
 
-Mỗi transition cần:
+Each transition requires:
 
-- Precondition.
+- Preconditions.
 - Actor/automation identity.
 - Timeout/deadline.
 - Evidence.
@@ -437,125 +437,125 @@ Mỗi transition cần:
 - Recovery action.
 - Owner.
 
-Nếu một service không đạt gate, coordinator cần biết các service nào đã được deploy và những contract nào đã được mở rộng. Không thể giả định rollback toàn bộ theo thứ tự ngược sẽ luôn an toàn vì database/event side effect có thể không đảo được.
+If a service fails a gate, the coordinator must know which services have deployed and which contracts have expanded. Never assume reversing everything in strict backward order is safe, because database/event side effects may be irreversible.
 
-## 12. Release train và deploy độc lập
+## 12. Release trains vs. independent deployments
 
-Release train nhóm nhiều thay đổi theo một lịch phát hành định kỳ. Nó hữu ích khi cần phối hợp các thay đổi phụ thuộc chặt hoặc có cửa sổ kiểm thử tích hợp. Tuy nhiên, release train không nên biến mọi service thành một monolith deploy.
+A release train groups changes onto a periodic release schedule. It helps when coordinating tightly coupled changes or integration test windows. However, release trains should not turn independent services back into a deployment monolith.
 
-Deploy độc lập phù hợp khi:
+Independent deployment fits when:
 
-- Contract tương thích ngược/tiến.
-- Feature mới có thể bật bằng flag sau khi các dependency sẵn sàng.
-- Mỗi service có test và telemetry đủ độc lập.
-- Rollback/roll-forward của từng service có thể quản lý.
+- Contracts are backward/forward compatible.
+- New features can be gated behind flags until dependencies are ready.
+- Each service has sufficiently independent tests and telemetry.
+- Per-service rollback/roll-forward is manageable.
 
-Release train phù hợp khi:
+Release trains fit when:
 
-- Thay đổi breaking cần coordinated cutover.
-- Có data migration liên quan nhiều service.
-- Thay đổi protocol/identity cần đồng bộ.
-- Tích hợp cần một cửa sổ end-to-end.
+- Breaking changes require a coordinated cutover.
+- Data migrations span multiple services.
+- Protocol/identity changes require synchronization.
+- Integration requires an end-to-end window.
 
-Có thể phát hành artifact độc lập nhưng dùng một release campaign chung để điều phối compatibility. Đây thường là cân bằng giữa tự chủ team và an toàn liên dịch vụ.
+You can release artifacts independently while using a shared release campaign to coordinate compatibility—often the right balance between team autonomy and cross-service safety.
 
-## 13. Traffic management ở cấp hệ thống
+## 13. System-wide traffic management
 
-Canary của một service không nhất thiết là Canary của toàn bộ workflow. Nếu Checkout v2 gọi Pricing v1 và Inventory v2, một request có thể đi qua nhiều tổ hợp version.
+A Canary for one service is not necessarily a Canary for the entire workflow. If Checkout v2 calls Pricing v1 and Inventory v2, requests may traverse multiple version combinations.
 
 ### Version matrix
 
-| Checkout | Pricing | Inventory | Kết quả cần xác minh |
+| Checkout | Pricing | Inventory | Outcome to verify |
 | --- | --- | --- | --- |
-| v1 | v1 | v1 | Baseline hiện tại |
-| v2 | v1 | v1 | Consumer mới có tương thích provider cũ? |
-| v2 | v2 | v1 | Pricing contract mới có tương thích Inventory/Checkout? |
-| v2 | v2 | v2 | Workflow đầy đủ sau promotion |
-| v1 | v2 | v1 | Provider mới có backward compatible với consumer cũ? |
+| v1 | v1 | v1 | Current baseline |
+| v2 | v1 | v1 | Is the new consumer compatible with old providers? |
+| v2 | v2 | v1 | Is the new Pricing contract compatible with Inventory/Checkout? |
+| v2 | v2 | v2 | Full workflow post-promotion |
+| v1 | v2 | v1 | Is the new provider backward compatible with old consumers? |
 
-Không phải lúc nào cũng cần test mọi tổ hợp. Dùng dependency graph và compatibility contract để chọn các tổ hợp có thể tồn tại trong rollout/rollback window.
+Testing every permutation is not always necessary. Use the dependency graph and compatibility contracts to select combinations that can exist during rollout/rollback windows.
 
-### Canary cohort theo business flow
+### Canary cohorts by business flow
 
-Nếu có thể, chọn cohort theo end-to-end request hoặc tenant segment để các bước của một workflow đi qua phiên bản tương thích. Tuy nhiên, tránh ép tất cả service vào cùng version nếu chúng không có shared release lifecycle.
+When feasible, select cohorts by end-to-end request or tenant segment so steps of a workflow traverse compatible versions. However, avoid forcing all services onto the same version if they lack a shared release lifecycle.
 
-Gắn trace với release IDs của các service tham gia để xác định tổ hợp version thực tế. Theo dõi business success rate theo workflow, không chỉ health từng service.
+Attach participating service release IDs to traces to identify actual version combinations. Monitor business success rates per workflow, not solely individual service health.
 
-## 14. Capacity và shared dependency khi nhiều service cùng rollout
+## 14. Capacity and shared dependencies during concurrent rollouts
 
-Nhiều service scale-up cùng lúc có thể gây thundering herd lên:
+Multiple services scaling up simultaneously can trigger a thundering herd against:
 
-- Cluster/node pool.
-- Container registry.
-- Database.
-- Redis/cache.
-- Message broker.
-- External API quota.
-- Network/NAT/load balancer.
+- Clusters/node pools.
+- Container registries.
+- Databases.
+- Redis/caches.
+- Message brokers.
+- External API quotas.
+- Network/NAT/load balancers.
 
-### Lập capacity budget tổng
+### Build a total capacity budget
 
-Với mỗi service, tính:
+For each service, calculate:
 
 - Desired replicas.
 - Surge/overlap replicas.
 - Startup/warm-up concurrency.
 - Connection pool per instance.
-- Request/queue rate.
+- Request/queue rates.
 - Shared dependency consumption.
 
-Tổng connection database:
+Total database connections:
 
 \[
 C_{db,total} = \sum_{s=1}^{n} (N_s \times P_s) + C_{other}
 \]
 
-Trong đó \(N_s\) là số instance có thể chạy đồng thời của service s và \(P_s\) là pool size tối đa mỗi instance.
+Where \(N_s\) is the maximum concurrent instances of service \(s\) and \(P_s\) is the maximum pool size per instance.
 
-### Tránh rollout đồng loạt
+### Avoid simultaneous mass rollouts
 
-- Stagger rollout theo dependency layer.
-- Giới hạn concurrent deployment campaigns.
-- Giới hạn image pulls và warm-up.
-- Pre-scale node pool trước release.
-- Tính tổng connection/queue/API budget.
-- Đặt autoscaling cap và quota theo môi trường.
-- Không tăng traffic đồng thời ở nhiều service nếu chưa biết tác động tổng.
+- Stagger rollouts by dependency layer.
+- Cap concurrent deployment campaigns.
+- Rate-limit image pulls and warm-ups.
+- Pre-scale node pools ahead of releases.
+- Budget aggregate connections/queues/API quotas.
+- Set autoscaling caps and environment quotas.
+- Do not ramp traffic on multiple services simultaneously without knowing aggregate impact.
 
-Một service candidate có thể hoạt động tốt riêng lẻ nhưng làm shared database quá tải khi nhiều candidate khác cũng warm-up cùng lúc.
+A candidate service may perform fine in isolation yet overload a shared database when other candidates warm up at the same time.
 
-## 15. Observability xuyên suốt nhiều dịch vụ
+## 15. Cross-service observability
 
-Dashboard theo service là cần thiết nhưng chưa đủ. Cần có view end-to-end theo business workflow và release campaign.
+Per-service dashboards are necessary but insufficient. You need end-to-end views by business workflow and release campaign.
 
-### Các chiều telemetry
+### Telemetry dimensions
 
 - Release campaign ID.
-- Service name và service version.
+- Service name and service version.
 - Config/feature flag revision.
 - Region/zone.
 - Route/operation.
 - Dependency name/version.
-- Tenant cohort đã được phê duyệt.
+- Approved tenant cohort.
 - Trace/correlation ID.
 - Business operation ID.
 
-### Tín hiệu cần theo dõi
+### Signals to monitor
 
-| Nhóm | Metric/tín hiệu |
+| Group | Metrics/signals |
 | --- | --- |
 | Service health | Error rate, p95/p99, saturation, readiness |
-| Dependency | Call latency, timeout, retry, circuit breaker |
-| Workflow | End-to-end completion, state transition và business failure |
-| Messaging | Queue lag, oldest age, retry, DLQ và schema errors |
-| Data | Migration progress, replication lag, reconciliation mismatch |
-| Routing | Version mix, traffic share, region/tenant cohort |
-| Capacity | Desired/Ready replicas, connection pool, quota |
-| Security | Auth failure, permission drift, certificate/key status |
+| Dependencies | Call latency, timeouts, retries, circuit breakers |
+| Workflows | End-to-end completion, state transitions, and business failures |
+| Messaging | Queue lag, oldest age, retries, DLQ, and schema errors |
+| Data | Migration progress, replication lag, reconciliation mismatches |
+| Routing | Version mix, traffic share, region/tenant cohorts |
+| Capacity | Desired/Ready replicas, connection pools, quotas |
+| Security | Auth failures, permission drift, certificate/key status |
 
-### Trace theo release campaign
+### Tracing by release campaign
 
-Một trace có thể ghi service versions khác nhau:
+A trace can capture different service versions:
 
 ~~~text
 Trace: checkout-flow-901
@@ -569,277 +569,277 @@ Trace: checkout-flow-901
           Notification Consumer v7
 ~~~
 
-Khi business flow lỗi, biết chính xác tổ hợp version giúp khoanh vùng nhanh hơn so với xem riêng từng deployment dashboard.
+When a business flow breaks, knowing the exact version combination isolates the fault much faster than inspecting individual deployment dashboards.
 
-Không đưa raw customer data hoặc secret vào trace attributes. Dùng correlation reference và access control phù hợp.
+Never put raw customer data or secrets into trace attributes. Use correlation references and proper access controls.
 
-## 16. Quality gate ở cấp service và cấp workflow
+## 16. Quality gates at service and workflow levels
 
-Hai lớp gate cần cùng tồn tại:
+Both gate layers must coexist:
 
-### Service-level gate
+### Service-level gates
 
-- Unit/integration/contract test pass.
-- Readiness và health đạt.
-- Error/latency/capacity trong ngưỡng.
-- Security/policy gate pass.
-- Artifact/config đúng release.
+- Unit/integration/contract tests pass.
+- Readiness and health pass.
+- Errors/latency/capacity within thresholds.
+- Security/policy gates pass.
+- Artifact/config match the release.
 
-### Workflow-level gate
+### Workflow-level gates
 
-- End-to-end business journey hoàn tất.
-- Cross-service state nhất quán.
-- Event/queue không backlog bất thường.
-- Không duplicate side effect.
-- Data reconciliation đạt.
-- Region/tenant cohort trọng yếu không bị regression.
+- End-to-end business journeys complete.
+- Cross-service state is consistent.
+- Events/queues show no abnormal backlogs.
+- Zero duplicate side effects.
+- Data reconciliation passes.
+- Critical region/tenant cohorts show no regressions.
 
-Một service có thể pass health check nhưng workflow vẫn lỗi vì contract hoặc business state. Không promote toàn bộ campaign chỉ dựa vào HTTP 200 của từng service.
+A service can pass health checks while the workflow still fails due to contracts or business state. Never promote an entire campaign based solely on individual services returning HTTP 200.
 
-### Promotion decision
+### Promotion decisions
 
-| Kết quả | Hành động |
+| Outcome | Action |
 | --- | --- |
-| Tất cả service và workflow gate pass | Cho phép bước tiếp theo |
-| Một service thiếu capacity, code vẫn khỏe | Pause traffic và scale/pre-warm |
-| Contract test fail | Dừng rollout dependency liên quan, sửa contract |
-| Workflow business failure | Giữ traffic, khoanh vùng service/state |
-| Data mismatch | Ngừng promotion, bảo vệ write path và reconciliation |
-| Security gate fail | Chặn promotion theo policy |
-| Shared dependency saturation | Giãn rollout, giới hạn concurrency hoặc giảm tải |
+| All service and workflow gates pass | Proceed to next step |
+| One service lacks capacity, code is healthy | Pause traffic and scale/pre-warm |
+| Contract test fails | Halt dependent rollouts and fix contract |
+| Workflow business failure | Hold traffic, isolate failing service/state |
+| Data mismatch | Halt promotion, protect write paths, and reconcile |
+| Security gate fails | Block promotion per policy |
+| Shared dependency saturation | Stagger rollouts, cap concurrency, or shed load |
 
-## 17. Rollback liên dịch vụ: không phải lúc nào cũng đảo ngược theo thứ tự
+## 17. Cross-service rollback: not always reverse order
 
-Rollback một service có thể làm service khác lỗi nếu contract hoặc state đã thay đổi.
+Rolling back one service can break another if contracts or state have already shifted.
 
-Ví dụ:
+Example:
 
-1. Payment v2 phát event PaymentAuthorizedV2.
-2. Order v2 đã lưu field mới.
-3. Notification v2 đọc event mới.
-4. Rollback Order về v1 nhưng v1 không hiểu field/event mới.
+1. Payment v2 emits event `PaymentAuthorizedV2`.
+2. Order v2 stores new fields.
+3. Notification v2 consumes the new event.
+4. Rolling back Order to v1 fails because v1 cannot understand the new fields/events.
 
-Chuyển image về version cũ không tự đảo dữ liệu, event hoặc side effect. Cần đánh giá compatibility và state trước khi rollback.
+Reverting an image to an old version does not automatically revert data, events, or side effects. Assess compatibility and state prior to rolling back.
 
 ### Recovery options
 
-- **Traffic rollback:** route request về version cũ nếu state tương thích.
-- **Config rollback:** khôi phục config/feature flag revision.
-- **Roll-forward:** phát bản sửa tương thích khi schema/state không thể đảo.
-- **Adapter:** chuyển đổi contract/event cho version cũ.
-- **Compensation:** xử lý side effect nghiệp vụ đã xảy ra.
-- **Data repair:** sửa dữ liệu theo runbook có checkpoint và audit.
-- **Pause/containment:** dừng consumer/traffic để tránh tạo thêm sai lệch.
+- **Traffic rollback:** route requests back to the old version if state is compatible.
+- **Config rollback:** restore config/feature flag revisions.
+- **Roll-forward:** release a compatible fix when schemas/state cannot be reverted.
+- **Adapters:** translate contracts/events for old versions.
+- **Compensation:** handle business side effects that already executed.
+- **Data repair:** repair data via checkpointed, audited runbooks.
+- **Pause/containment:** stop consumers/traffic to avoid creating further drift.
 
-### Thứ tự rollback cần xét
+### Rollback order considerations
 
-- Service nào đang gọi service nào?
-- Consumer nào đã nhận event schema mới?
-- Database field nào đã được ghi?
-- Queue nào còn message mới?
-- Cache/session nào đã thay format?
-- Side effect nào không thể đảo?
-- Có thể giữ provider mới chạy backward-compatible trong khi rollback consumer không?
+- Which service is calling which service?
+- Which consumers already received the new event schema?
+- Which database fields were written?
+- Which queues still contain new messages?
+- Which caches/sessions changed formats?
+- Which side effects are irreversible?
+- Can the new provider remain backward-compatible while rolling back consumers?
 
-Đôi khi phương án an toàn là giữ provider mới hỗ trợ cả hai contract, rollback consumer về behavior cũ, sau đó sửa provider trong release tiếp theo. Không nhất thiết rollback mọi service cùng lúc.
+Sometimes the safest path is keeping the new provider supporting both contracts, rolling back consumers to old behavior, and fixing the provider in a subsequent release. Rolling back every service at once is not always required.
 
-## 18. Feature flag để tách deploy khỏi release behavior
+## 18. Feature flags to separate deployment from releasing behavior
 
-Feature flag cho phép deploy code trước rồi bật behavior sau khi dependency sẵn sàng.
+Feature flags enable deploying code first and activating behavior once dependencies are ready.
 
-Ví dụ:
+Example:
 
-1. Deploy Pricing API hỗ trợ endpoint v2 nhưng chưa có consumer gọi.
-2. Deploy Checkout có code gọi endpoint v2 nhưng flag đang off.
-3. Xác minh cả hai version hoạt động.
-4. Bật flag cho internal tenant.
-5. Mở dần cohort và theo dõi.
-6. Khi ổn định, bật rộng hơn.
-7. Sau compatibility window, retire endpoint cũ và xóa flag.
+1. Deploy Pricing API supporting endpoint v2 before any consumer calls it.
+2. Deploy Checkout with code calling endpoint v2 behind an off flag.
+3. Verify both versions function.
+4. Enable the flag for internal tenants.
+5. Gradually expand cohorts and monitor.
+6. Once stable, enable more broadly.
+7. After the compatibility window, retire the old endpoint and remove the flag.
 
-### Quản lý flag
+### Flag governance
 
-- Có owner.
-- Có purpose và release reference.
-- Có cohort/region scope.
-- Có default safe value.
-- Có audit event khi thay đổi.
-- Có expiry/removal date.
-- Không dùng flag để thay thế authorization.
-- Không để flag tạo quá nhiều tổ hợp version chưa được kiểm thử.
+- Assigned owner.
+- Defined purpose and release reference.
+- Cohort/region scope.
+- Safe default value.
+- Audit events on changes.
+- Expiry/removal date.
+- Never use flags to replace authorization.
+- Avoid letting flags create an untested combinatorial explosion of versions.
 
-Feature flag có thể trở thành technical debt. Đưa việc xóa flag vào release cleanup và lưu evidence.
+Feature flags can become technical debt. Put flag removal in release cleanup and archive evidence.
 
-## 19. Rollout theo region và tenant
+## 19. Rollouts by region and tenant
 
-Hệ thống phân vùng có thể triển khai theo region hoặc tenant cohort để giới hạn blast radius. Nhưng phải hiểu data residency, replication và routing semantics.
+Partitioned systems can roll out by region or tenant cohort to bound blast radius, provided data residency, replication, and routing semantics are understood.
 
 ### Region-by-region
 
-1. Chọn region ít rủi ro hoặc staging-like nhưng có traffic đại diện.
-2. Xác minh capacity và dependency local.
-3. Deploy provider/consumer compatible.
-4. Chạy business journey và kiểm tra replication.
-5. Promote region tiếp theo.
-6. Giữ region ổn định làm đối chứng nếu kiến trúc cho phép.
+1. Pick a lower-risk or staging-like region with representative traffic.
+2. Verify local capacity and dependencies.
+3. Deploy compatible providers/consumers.
+4. Execute business journeys and check replication.
+5. Promote to the next region.
+6. Keep a stable region as a control if architecture allows.
 
-Không dùng region ít traffic để kết luận hiệu năng cho region peak load nếu traffic mix khác nhau.
+Never extrapolate peak-load performance from a low-traffic region if traffic mixes differ.
 
-### Tenant cohort
+### Tenant cohorts
 
-- Chọn tenant nội bộ hoặc test tenant trước.
-- Sau đó chọn cohort nhỏ có dữ liệu và traffic đại diện.
-- Đảm bảo routing giữ workflow nhất quán.
-- Theo dõi tenant-specific business SLI.
-- Có phương án chuyển tenant về behavior cũ.
+- Start with internal or test tenants.
+- Then choose a small cohort with representative data and traffic.
+- Ensure routing keeps workflows consistent.
+- Monitor tenant-specific business SLIs.
+- Have a way to revert tenants to old behavior.
 
-Không để một tenant có data schema hoặc feature flag khác biệt mà không ghi nhận; đó có thể là nguồn lỗi chỉ xuất hiện ở một cohort.
+Never leave a tenant on a different data schema or feature flag undocumented; that can cause bugs confined to a single cohort.
 
-## 20. Ví dụ phối hợp release cho Checkout workflow
+## 20. Release coordination example for a Checkout workflow
 
-**Bối cảnh:** Hệ thống gồm Checkout, Pricing, Inventory, Order, Payment và Notification. Release mới bổ sung trường delivery_window, cập nhật cách tính giá và phát event OrderSubmitted v2.
+**Context:** The system includes Checkout, Pricing, Inventory, Order, Payment, and Notification. The new release adds `delivery_window`, updates pricing calculations, and emits `OrderSubmitted` v2.
 
-### Dependency và thay đổi
+### Dependencies and changes
 
-| Service | Thay đổi | Dependency cần phối hợp |
+| Service | Change | Dependencies to coordinate |
 | --- | --- | --- |
-| Pricing | Thêm endpoint quote v2 | Checkout |
-| Inventory | Trả reservation token | Checkout, Order |
-| Order | Thêm delivery_window và event v2 | Checkout, Payment, Notification |
-| Payment | Đọc OrderSubmitted v2 | Order |
-| Notification | Hiển thị delivery window | Order |
-| Checkout | Gọi Pricing v2, Inventory reservation v2 | Pricing, Inventory, Order |
+| Pricing | Add `quote` v2 endpoint | Checkout |
+| Inventory | Return reservation token | Checkout, Order |
+| Order | Add `delivery_window` and event v2 | Checkout, Payment, Notification |
+| Payment | Read `OrderSubmitted` v2 | Order |
+| Notification | Display delivery window | Order |
+| Checkout | Call Pricing v2, Inventory reservation v2 | Pricing, Inventory, Order |
 
-### Kế hoạch theo phase
+### Phased plan
 
 **Phase A — Contract expansion**
 
-1. Expand Order DB bằng field delivery_window nullable.
-2. Deploy Order consumer/provider có thể đọc schema cũ và mới.
-3. Deploy Payment và Notification đọc được OrderSubmitted v1/v2.
-4. Deploy Pricing hỗ trợ quote v1/v2.
-5. Deploy Inventory hỗ trợ reservation token nhưng chưa bắt buộc consumer dùng.
+1. Expand Order DB with nullable `delivery_window`.
+2. Deploy Order consumer/provider able to read old and new schemas.
+3. Deploy Payment and Notification able to read `OrderSubmitted` v1/v2.
+4. Deploy Pricing supporting `quote` v1/v2.
+5. Deploy Inventory supporting reservation tokens without requiring consumers to use them yet.
 
-**Phase B — Compatible application**
+**Phase B — Compatible applications**
 
-1. Deploy Checkout code có thể gọi Pricing/Inventory v2 nhưng feature flag off.
-2. Deploy Order code có thể ghi delivery_window khi được cung cấp.
-3. Chạy contract và end-to-end test trên tổ hợp version đang tồn tại.
-4. Kiểm tra queue consumer, retry, idempotency và DLQ.
+1. Deploy Checkout code capable of calling Pricing/Inventory v2 with the feature flag off.
+2. Deploy Order code capable of writing `delivery_window` when provided.
+3. Run contract and end-to-end tests across existing version combinations.
+4. Check queue consumers, retries, idempotency, and DLQs.
 
 **Phase C — Enable behavior**
 
-1. Bật feature flag cho internal tenant.
-2. Xác minh quote, reservation, order, payment và notification.
-3. Mở 5% tenant cohort.
-4. Theo dõi business completion, duplicate payment, reservation expiry và queue lag.
-5. Tăng cohort theo gate.
+1. Enable feature flag for internal tenants.
+2. Verify quote, reservation, order, payment, and notification.
+3. Open 5% tenant cohort.
+4. Monitor business completion, duplicate payments, reservation expiry, and queue lag.
+5. Expand cohorts by gates.
 
-**Phase D — Promote và cleanup**
+**Phase D — Promote and clean up**
 
-1. Mở rộng feature cho các tenant/region còn lại.
-2. Backfill delivery_window và đối soát.
-3. Xác minh không còn consumer/producer v1 trong compatibility window.
-4. Retire API/event v1 trong release riêng.
-5. Contract database field cũ nếu có.
-6. Xóa feature flag và đóng campaign.
+1. Expand feature to remaining tenants/regions.
+2. Backfill `delivery_window` and reconcile.
+3. Confirm zero v1 consumers/producers remain in the compatibility window.
+4. Retire API/event v1 in a separate release.
+5. Contract obsolete database fields if any.
+6. Remove feature flag and close the campaign.
 
-### Điều kiện rollback
+### Rollback conditions
 
-- Nếu Pricing v2 lỗi, tắt flag để Checkout quay về quote v1.
-- Nếu Payment consumer v2 lỗi nhưng event v2 đã phát, giữ adapter/consumer tương thích và xử lý queue trước khi rollback Order.
-- Nếu Order DB đã có dữ liệu mới, bảo đảm code cũ bỏ qua field mới hoặc đọc được default.
-- Nếu payment side effect không rõ kết quả, reconciliation trước replay.
-- Nếu một region lỗi, pause region promotion và xác minh replication/routing trước failover.
+- If Pricing v2 fails, turn off the flag so Checkout reverts to `quote` v1.
+- If Payment consumer v2 fails after event v2 was emitted, retain a compatible adapter/consumer and drain queues before rolling back Order.
+- If Order DB contains new data, ensure old code ignores new fields or reads defaults.
+- If payment side effects are uncertain, reconcile before replaying.
+- If a region fails, pause regional promotion and verify replication/routing before failing over.
 
-## 21. Thực hành: lập deployment campaign nhiều dịch vụ
+## 21. Practice: building a multi-service deployment campaign
 
-### Phần A — Vẽ dependency graph
+### Part A — Draw the dependency graph
 
-1. Liệt kê service, database, queue, event và external API.
-2. Ghi provider/consumer và owner.
-3. Gắn contract/schema version.
-4. Xác định synchronous và asynchronous dependency.
-5. Đánh dấu critical business flow và data boundary.
+1. List services, databases, queues, events, and external APIs.
+2. Record providers/consumers and owners.
+3. Tag contract/schema versions.
+4. Identify synchronous and asynchronous dependencies.
+5. Mark critical business flows and data boundaries.
 
-### Phần B — Xác định compatibility
+### Part B — Define compatibility
 
-1. Liệt kê breaking/additive changes.
-2. Tạo version compatibility matrix.
-3. Chọn thứ tự provider/consumer.
-4. Xây expand–migrate–contract cho database.
-5. Xác định event retention/DLQ replay support.
-6. Xác định feature flag và compatibility window.
+1. List breaking/additive changes.
+2. Create a version compatibility matrix.
+3. Choose provider/consumer order.
+4. Build expand–migrate–contract for databases.
+5. Define event retention/DLQ replay support.
+6. Define feature flags and compatibility windows.
 
-### Phần C — Chọn strategy theo service
+### Part C — Choose strategies per service
 
-1. Chọn Recreate/Rolling/Blue-Green/Canary theo state, risk và SLO.
-2. Đặt capacity, traffic và health gate riêng.
-3. Xác định service nào cần canary cohort.
-4. Kiểm tra shared dependency khi nhiều service rollout.
-5. Lập release coordinator state machine.
+1. Select Recreate/Rolling/Blue-Green/Canary by state, risk, and SLO.
+2. Set dedicated capacity, traffic, and health gates.
+3. Identify which services need canary cohorts.
+4. Check shared dependencies when multiple services roll out.
+5. Build the release coordinator state machine.
 
-### Phần D — Thực hiện và recovery
+### Part D — Execution and recovery
 
-1. Deploy compatible provider/consumer.
-2. Chạy end-to-end test trên tổ hợp version.
-3. Bật feature theo cohort.
-4. Theo dõi service-level và workflow-level metrics.
-5. Mô phỏng một dependency fail.
-6. Pause/rollback/roll-forward theo compatibility và data state.
-7. Đối soát dữ liệu và đóng compatibility window.
+1. Deploy compatible providers/consumers.
+2. Run end-to-end tests across version combinations.
+3. Enable features by cohort.
+4. Monitor service-level and workflow-level metrics.
+5. Simulate a dependency failure.
+6. Pause/roll back/roll forward based on compatibility and data state.
+7. Reconcile data and close the compatibility window.
 
-### Phiếu ghi kết quả
+### Result log sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to retain |
 | --- | --- |
-| Dependency graph | Service, provider/consumer, protocol và owner |
-| Contract | API/event/schema versions và compatibility matrix |
-| Release campaign | Campaign ID, phase, dependency order và timeline |
-| Strategy | Strategy theo service và lý do lựa chọn |
-| Capacity | Replicas/instances, surge, shared dependency budget |
-| Gates | Contract, health, SLO, business và data gate |
-| Traffic | Region/tenant cohort, weight và observed share |
-| Compatibility | API/schema/event/session window và deprecation |
-| Recovery | Rollback/roll-forward/adapter/compensation plan |
-| Data | Migration, backfill, reconciliation và side effects |
-| Observability | Trace version matrix, queue lag, business SLI |
-| Closure | Cleanup, flag removal, contract retirement và owner |
+| Dependency graph | Services, providers/consumers, protocols, and owners |
+| Contracts | API/event/schema versions and compatibility matrix |
+| Release campaign | Campaign ID, phases, dependency order, and timeline |
+| Strategy | Strategy per service and selection rationale |
+| Capacity | Replicas/instances, surge, shared dependency budgets |
+| Gates | Contract, health, SLO, business, and data gates |
+| Traffic | Region/tenant cohorts, weights, and observed shares |
+| Compatibility | API/schema/event/session windows and deprecations |
+| Recovery | Rollback/roll-forward/adapter/compensation plans |
+| Data | Migrations, backfills, reconciliation, and side effects |
+| Observability | Trace version matrix, queue lag, business SLIs |
+| Closure | Cleanup, flag removal, contract retirement, and owner |
 
-## 22. Những lỗi phối hợp thường gặp
+## 22. Common coordination mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Deploy consumer trước provider | Consumer gọi API chưa tồn tại | Provider mở rộng capability trước |
-| Producer phát event mới trước consumer | Message parse fail và vào DLQ | Consumer hỗ trợ schema mới trước producer |
-| Xóa database field ngay sau deploy | Service/job cũ lỗi | Expand–migrate–contract |
-| Giả định mọi service cùng version | Version skew gây lỗi workflow | Compatibility matrix và trace version |
-| Rollback toàn bộ theo thứ tự ngược | State/event không thể đảo | Kiểm tra state và chọn recovery theo service |
-| Chỉ test từng service riêng | End-to-end contract lỗi | Workflow-level integration gate |
-| Canary chỉ đo service metric | Business flow lỗi không được phát hiện | Business SLI và data reconciliation |
-| Nhiều service warm-up đồng thời | Shared DB/cache/broker quá tải | Stagger rollout và capacity budget |
-| Feature flag không có owner/expiry | Tích lũy behavior path chưa kiểm thử | Flag lifecycle và cleanup |
-| Retire API theo lịch deploy nội bộ | Mobile/partner/queue còn consumer cũ | Usage telemetry và compatibility window |
-| Release coordinator thiếu timeout/state | Pipeline treo hoặc chạy bước sai | State machine, deadline và recovery action |
-| Không gắn release campaign ID | Khó nối event giữa nhiều pipeline | Correlation ID chung và audit trail |
+| Deploying consumer before provider | Consumer calls nonexistent API | Provider expands capability first |
+| Producer emits new event before consumer | Message parsing fails and hits DLQ | Consumers support new schema before producer |
+| Dropping DB fields right after deploy | Older services/jobs break | Expand–migrate–contract |
+| Assuming all services run the same version | Version skew breaks workflows | Compatibility matrix and versioned traces |
+| Rolling back everything in reverse order | State/events cannot revert | Inspect state and pick per-service recovery |
+| Testing each service only in isolation | End-to-end contracts fail | Workflow-level integration gates |
+| Canary measuring only service metrics | Broken business flows go unseen | Business SLIs and data reconciliation |
+| Multiple services warming up simultaneously | Shared DB/cache/broker overloaded | Stagger rollouts and capacity budgets |
+| Feature flags lacking owners/expiry | Untested behavior combinations accumulate | Flag lifecycle and cleanup |
+| Retiring APIs on internal deploy schedules | Mobile/partners/queues still have old callers | Usage telemetry and compatibility windows |
+| Release coordinator missing timeouts/state | Pipelines hang or execute wrong steps | State machines, deadlines, and recovery actions |
+| Missing release campaign ID | Hard to correlate events across pipelines | Shared correlation ID and audit trail |
 
-## 23. Tiêu chí hoàn thành bài thực hành
+## 23. Practice completion criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete this lesson when they can:
 
-1. Xây dependency graph cho hệ thống nhiều service.
-2. Phân biệt synchronous, database, event, queue, cache và infrastructure dependency.
-3. Xác định provider/consumer và thứ tự rollout phù hợp.
-4. Thiết kế compatibility window cho API, event, schema, token và client.
-5. Áp dụng expand–migrate–contract cho database.
-6. Duy trì producer/consumer compatibility khi event được retry hoặc replay.
-7. Chọn deployment strategy riêng cho từng service theo risk/state/SLO.
-8. Điều phối release bằng orchestrator, choreography hoặc mô hình kết hợp.
-9. Đặt service-level và workflow-level quality gate.
-10. Phối hợp traffic ramp, capacity và shared dependency.
-11. Quan sát version matrix, business flow và data correctness.
-12. Chọn rollback, roll-forward, adapter, compensation hoặc containment theo state.
-13. Quản lý feature flag, region/tenant cohort và deprecation.
-14. Lập deployment campaign có evidence và cleanup criteria.
+1. Build a dependency graph for a multi-service system.
+2. Distinguish synchronous, database, event, queue, cache, and infrastructure dependencies.
+3. Identify providers/consumers and determine proper rollout order.
+4. Design compatibility windows for APIs, events, schemas, tokens, and clients.
+5. Apply expand–migrate–contract to databases.
+6. Maintain producer/consumer compatibility when events retry or replay.
+7. Select tailored deployment strategies per service by risk/state/SLO.
+8. Coordinate releases via orchestrator, choreography, or hybrid models.
+9. Establish service-level and workflow-level quality gates.
+10. Coordinate traffic ramping, capacity, and shared dependencies.
+11. Observe version matrices, business flows, and data correctness.
+12. Choose rollback, roll-forward, adapters, compensation, or containment based on state.
+13. Manage feature flags, region/tenant cohorts, and deprecations.
+14. Build a deployment campaign with evidence and cleanup criteria.
 
-Trong hệ thống nhiều dịch vụ, an toàn triển khai đến từ hợp đồng tương thích và thứ tự chuyển đổi có chủ đích. Mỗi service có thể dùng strategy khác nhau, miễn là các phiên bản có thể cùng tồn tại trong compatibility window và workflow end-to-end được kiểm tra. Khi dependency graph, release campaign, capacity, health/business gate và recovery plan được liên kết bằng một release ID, nhóm có thể triển khai độc lập mà vẫn kiểm soát được tác động liên dịch vụ.
+In a multi-service system, deployment safety comes from compatible contracts and intentional transition ordering. Each service can use a different strategy, provided versions can coexist during the compatibility window and end-to-end workflows are verified. When the dependency graph, release campaign, capacity, health/business gates, and recovery plan are linked by a single release ID, teams can deploy independently while still controlling cross-service impact.

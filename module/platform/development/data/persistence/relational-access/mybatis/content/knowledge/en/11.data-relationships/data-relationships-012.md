@@ -1,30 +1,30 @@
-# Cắt quan hệ vòng và giới hạn độ sâu của mô hình đọc
+# Breaking Circular Relationships and Limiting Read Model Depth
 
-Một khách hàng có danh sách đơn hàng; mỗi đơn lại tham chiếu khách hàng. Nếu mô hình đọc mở rộng đầy đủ cả hai chiều, ứng dụng có thể đi từ khách hàng sang đơn, quay về khách hàng, rồi tiếp tục đọc đơn. Tình huống tương tự xuất hiện ở phòng ban cha–con, bình luận trả lời lẫn nhau hoặc danh mục nhiều tầng.
+A customer has a list of orders; each order in turn references a customer. If a read model expands both directions fully, the application can traverse from customer to order, back to customer, and continue reading orders. Similar situations appear in parent–child departments, nested comment replies, or multi-level categories.
 
-Trong chương **Quan hệ dữ liệu** của MYBATIS, cần thiết kế điểm dừng của mô hình đọc thay vì để mọi quan hệ trong cơ sở dữ liệu trở thành đường mở rộng đối tượng. MyBatis giúp ứng dụng Java chủ động viết SQL và ánh xạ tham số, kết quả về đối tượng; phạm vi dữ liệu được đọc vẫn là quyết định của SQL, Mapper, resultMap và tầng dịch vụ.
+In the **Data Relationships** chapter of MYBATIS, you must design stopping points in your read models rather than letting every database relationship become an object-expansion path. MyBatis lets Java applications take control of writing SQL and mapping parameters and results to objects; the scope of data read remains a decision for SQL, Mappers, `resultMap`, and the service layer.
 
-Bài học trình bày hai hướng bổ sung cho nhau: cắt vòng bằng DTO và tham chiếu định danh, đồng thời giới hạn độ sâu khi thực sự cần đọc dữ liệu phân cấp. Ví dụ SQL sử dụng PostgreSQL; phần cây dùng recursive CTE với đường đi để tránh lặp nút trên cùng một nhánh.
+This lesson presents two complementary approaches: breaking cycles using DTOs and identifier references, and limiting depth when hierarchical data genuinely needs to be read. SQL examples use PostgreSQL; the tree section uses a recursive CTE with a path array to prevent revisiting nodes on the same branch.
 
-## 1. Vòng trong dữ liệu, vòng trong mapping và vòng trong đối tượng
+## 1. Cycles in Data, Cycles in Mapping, and Cycles in Objects
 
-Ba dạng vòng cần được phân biệt:
+Three forms of cycles should be distinguished:
 
-| Dạng | Ví dụ | Điều cần kiểm soát |
+| Form | Example | What to control |
 |---|---|---|
-| Quan hệ có thể đi hai chiều | Customer có Orders, Order có Customer | Hình dạng mô hình đọc của từng trường hợp sử dụng |
-| Đường gọi mapping quay lại | findCustomer → findOrders → findCustomer | Số truy vấn, tham số và điểm dừng tải quan hệ |
-| Tham chiếu đối tượng thành chu trình | order.customer.orders chứa lại order | Duyệt đối tượng, serialize, equals, hashCode, toString |
+| Bidirectional traversable relationship | Customer has Orders, Order has Customer | Read model shape for each use case |
+| Mapping call path looping back | findCustomer → findOrders → findCustomer | Query count, parameters, and relationship stopping points |
+| Object references forming a cycle | order.customer.orders contains order again | Object traversal, serialization, equals, hashCode, toString |
 
-Một quan hệ hai chiều hợp lệ trong nghiệp vụ không nhất thiết là dữ liệu lỗi. Nhưng không vì thế mọi phản hồi API đều phải chứa đầy đủ cả hai chiều.
+A valid bidirectional relationship in the business domain is not necessarily bad data. Still, not every API response needs to embed both directions in full.
 
-Ngược lại, một bảng phòng ban chỉ có một cột `parent_id` vẫn có thể chứa chu trình dữ liệu nếu các bản ghi trỏ cha theo vòng. Ràng buộc khóa ngoại chỉ bảo đảm bản ghi cha được tham chiếu tồn tại; nó không tự chứng minh cấu trúc là một cây không có chu trình.
+Conversely, a department table with a single `parent_id` column can still contain data cycles if records point to parents in a loop. A foreign-key constraint only guarantees the referenced parent record exists; it does not prove the structure is an acyclic tree.
 
-Một mô hình không có vòng cũng có thể quá sâu. Chuỗi 10.000 nút khác nhau không lặp ID nhưng vẫn có thể gây quá nhiều truy vấn, bộ nhớ hoặc độ sâu khi xử lý.
+A cycle-free model can also be too deep. A chain of 10,000 distinct nodes has no repeated IDs yet can still cause excessive queries, memory usage, or processing depth.
 
-## 2. Vì sao mở rộng mọi quan hệ là một hợp đồng khó kiểm soát?
+## 2. Why Expanding Every Relationship Is a Hard-to-Control Contract
 
-Xét cấu trúc:
+Consider the structure:
 
 ```text
 Customer
@@ -35,37 +35,37 @@ Customer
                     ...
 ```
 
-Nếu mapper tiếp tục gọi truy vấn cho từng quan hệ, số câu SQL có thể tăng mạnh. Nếu một cơ chế tái sử dụng đối tượng giữ được cùng thực thể trong bộ nhớ, đồ thị vẫn có thể chứa vòng tham chiếu.
+If mappers keep issuing queries for each relationship, SQL counts can surge. Even if an object-reuse mechanism preserves the same entity in memory, the graph still contains reference cycles.
 
-Những lỗi có thể xuất hiện ở nhiều nơi:
+Bugs can appear in multiple places:
 
-- Nested select tạo truy vấn lặp hoặc N+1 qua nhiều tầng.
-- Serialize theo các getter tiếp tục mở rộng quan hệ lazy.
-- `toString()` đệ quy qua hai phía làm log rất lớn hoặc tràn ngăn xếp.
-- `equals()` và `hashCode()` đi qua đồ thị quan hệ có vòng.
-- Phản hồi trả dữ liệu vượt nhu cầu màn hình hoặc quyền đọc của trường hợp sử dụng.
+- Nested selects produce repeated queries or multi-level N+1.
+- Serialization walking getters continues expanding lazy relationships.
+- Recursive `toString()` across both sides creates huge logs or stack overflows.
+- `equals()` and `hashCode()` traverse cyclic relationship graphs.
+- Responses return data beyond screen requirements or the use case's read permissions.
 
-MyBatis có những cơ chế nhận diện và xử lý tham chiếu trong một số luồng mapping. Không nên xem chúng là một chính sách giới hạn độ sâu cho nghiệp vụ. Một cấu hình không phát sinh đệ quy vô hạn vẫn có thể trả một đồ thị quá lớn hoặc không thể serialize theo hợp đồng mong muốn.
+MyBatis has mechanisms to recognize and handle references in certain mapping flows. Do not treat them as a business depth-limiting policy. A configuration that avoids infinite recursion can still return an oversized graph or fail to serialize per the desired contract.
 
-## 3. Xác định mô hình đọc theo từng yêu cầu
+## 3. Define Read Models per Requirement
 
-Một thiết kế hữu ích bắt đầu bằng câu hỏi: người gọi cần biết gì trong phản hồi này?
+A useful design starts with the question: what does the caller need to know in this response?
 
-| Trường hợp sử dụng | Cấu trúc đọc phù hợp để xem xét |
+| Use case | Suitable read structure to consider |
 |---|---|
-| Chi tiết một đơn | Đơn, khách hàng tóm tắt, các dòng đơn cần dùng |
-| Danh sách đơn của khách hàng | Một trang đơn tóm tắt, mỗi đơn giữ customerId nếu cần |
-| Chi tiết khách hàng | Thông tin khách hàng và thống kê hoặc liên kết đến trang đơn |
-| Cây phòng ban | Một gốc và các mức con trong giới hạn đã quy định |
-| Điều hướng từ con về cha | parentId hoặc một đối tượng cha tóm tắt có điểm dừng |
+| Single order details | Order, summary customer, needed order lines |
+| Customer's order list | A page of summary orders, each keeping `customerId` if needed |
+| Customer details | Customer info and statistics or a link to the orders page |
+| Department tree | One root and child levels within defined bounds |
+| Navigating from child to parent | `parentId` or a summary parent object with a stopping point |
 
-Không có yêu cầu rằng một bảng chỉ được ánh xạ vào đúng một lớp Java trong mọi truy vấn. Có thể có `OrderSummary`, `OrderDetailView`, `CustomerSummary` và các projection riêng cho báo cáo.
+There is no rule that one table can map to only one Java class across all queries. You can have `OrderSummary`, `OrderDetailView`, `CustomerSummary`, and dedicated reporting projections.
 
-Một mô hình đọc là cấu trúc phục vụ lấy dữ liệu, không nhất thiết là bản sao toàn bộ quan hệ của schema hoặc mọi hành vi của domain model.
+A read model is a structure serving data retrieval, not necessarily a mirror of every schema relationship or every domain model behavior.
 
-## 4. Cắt vòng bằng đối tượng tóm tắt và ID tham chiếu
+## 4. Breaking Cycles with Summary Objects and ID References
 
-Với màn hình chi tiết đơn hàng, chọn cấu trúc:
+For an order details screen, choose the structure:
 
 ```text
 OrderDetailView
@@ -81,19 +81,19 @@ OrderDetailView
         quantity
 ```
 
-Điểm dừng được thể hiện ngay trong kiểu:
+Stopping points are expressed directly in the types:
 
-- `CustomerSummary` không có collection `orders`.
-- `OrderItemView` giữ `orderId`, không có trường `order` quay về toàn bộ cha.
-- Không tiếp tục mở rộng lịch sử, địa chỉ hoặc những quan hệ chưa thuộc phản hồi.
+- `CustomerSummary` has no `orders` collection.
+- `OrderItemView` holds `orderId`, without an `order` field pointing back to the full parent.
+- History, addresses, or relationships outside the response are not expanded further.
 
-Một tham chiếu ID không làm mất quan hệ trong cơ sở dữ liệu. Nó giữ khả năng định danh và điều hướng có chủ đích mà không nhúng lại toàn bộ đồ thị.
+An ID reference does not erase the relationship in the database. It preserves identity and intentional navigation without re-embedding the entire graph.
 
-Nếu một màn hình cần thông tin cha, có thể dùng một `ParentSummary` chỉ chứa ID và tên, thay vì cho chính kiểu cha đầy đủ lồng vào con rồi quay lại danh sách con.
+If a screen needs parent info, use a `ParentSummary` containing only ID and name, rather than nesting the full parent type inside children and looping back to the child list.
 
-## 5. Ví dụ hoàn chỉnh: mô hình đọc đơn hàng không quay ngược
+## 5. Complete Example: Non-Circular Order Read Model
 
-### 5.1. Schema thực hành
+### 5.1. Practice Schema
 
 ```sql
 CREATE TABLE customer (
@@ -250,11 +250,11 @@ public class OrderDetailView {
 }
 ```
 
-Các bean này không chứa thuộc tính quay lại cha đầy đủ. `autoMapping` cũng sẽ được tắt trong ví dụ để phạm vi thuộc tính nhận dữ liệu được khai báo rõ.
+These beans contain no property pointing back to the full parent. `autoMapping` is also turned off in the example so the scope of mapped properties is explicitly declared.
 
-Việc bỏ một quan hệ khỏi DTO đọc không xóa khóa ngoại, không thay đổi schema và không khiến MyBatis tự thực hiện thao tác ghi. Nếu ứng dụng cần cập nhật dữ liệu, mapper ghi vẫn là hợp đồng riêng.
+Omitting a relationship from a read DTO does not delete foreign keys, alter the schema, or cause MyBatis to execute write operations automatically. If the application needs to update data, write mappers remain a separate contract.
 
-## 6. resultMap có điểm dừng rõ ràng
+## 6. resultMap with Explicit Stopping Points
 
 Interface:
 
@@ -324,15 +324,15 @@ XML:
 </mapper>
 ```
 
-`customerSummaryMap` không tham chiếu mapping đơn. `itemViewMap` cũng không tham chiếu `orderDetailMap`. Đường mở rộng kết thúc sau các nhóm thuộc tính đã chỉ định.
+`customerSummaryMap` does not reference any order mapping. `itemViewMap` does not reference `orderDetailMap` either. The expansion path stops after the specified property groups.
 
-Mapping vẫn giữ ID cha và ID con để nhận diện các đối tượng từ các hàng join lặp. `notNullColumn` giúp không tạo phần tử con giả khi phía con không có hàng; nó không phải thuộc tính giới hạn độ sâu.
+The mapping still retains parent and child IDs to identify objects across repeated join rows. `notNullColumn` prevents creating phantom child elements when the child side has no rows; it is not a depth-limiting attribute.
 
-SQL này đọc một đơn. Độ rộng collection vẫn phụ thuộc số dòng hàng của đơn đó. Với đơn rất lớn, có thể cần một endpoint hoặc truy vấn phân trang dòng hàng riêng; mô hình hữu hạn về độ sâu chưa tự bảo đảm nhỏ về kích thước.
+This SQL reads a single order. Collection breadth still depends on that order's line-item count. For very large orders, a separate paginated line-item endpoint or query may be needed; a depth-bounded model does not automatically guarantee small size.
 
-## 7. Sử dụng mô hình mà không mở thêm quan hệ
+## 7. Using the Model Without Opening Extra Relationships
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã cấu hình và đăng ký mapper:
+The following snippet assumes `SqlSessionFactory sqlSessionFactory` is configured and the mapper is registered:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -341,7 +341,7 @@ try (org.apache.ibatis.session.SqlSession session =
     OrderDetailView order = mapper.findDetailById(1001L);
 
     if (order == null) {
-        throw new IllegalStateException("Không tìm thấy đơn mẫu");
+        throw new IllegalStateException("Sample order not found");
     }
 
     System.out.println(order.getCustomer().getName());
@@ -351,11 +351,11 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Với dữ liệu và khóa ngoại của ví dụ, khách hàng tồn tại. Một ứng dụng có thêm bộ lọc quyền hoặc quan hệ tùy chọn cần xử lý trạng thái quan hệ phù hợp với hợp đồng riêng.
+With the example's data and foreign keys, the customer exists. An application adding authorization filters or optional relationships must handle relationship absence per its own contract.
 
-Điểm dừng không phụ thuộc vào việc caller “nhớ đừng gọi thêm getter”. `CustomerSummary` không cung cấp `getOrders()`, và dòng hàng không cung cấp `getOrder()` để quay lại một đồ thị cha đầy đủ.
+The stopping point does not rely on callers "remembering not to call another getter". `CustomerSummary` provides no `getOrders()`, and order lines provide no `getOrder()` returning to a full parent graph.
 
-Một phản hồi tương ứng có hình dạng hữu hạn:
+A corresponding response has a finite shape:
 
 ```json
 {
@@ -372,51 +372,51 @@ Một phản hồi tương ứng có hình dạng hữu hạn:
 }
 ```
 
-Người gọi có thể dùng `customer.id` hoặc `orderId` để yêu cầu một tài nguyên khác khi thật sự cần, thay vì nhận toàn bộ những tài nguyên liên quan trong một lần đọc.
+Callers can use `customer.id` or `orderId` to request another resource when genuinely needed, instead of receiving every related resource in a single read.
 
-## 8. Lazy loading và cache không phải giới hạn độ sâu
+## 8. Lazy Loading and Caching Are Not Depth Limits
 
-### Lazy chỉ đổi thời điểm lấy quan hệ
+### Lazy Only Changes When Relationships Are Fetched
 
-Nếu mapping vẫn là:
+If the mapping remains:
 
 ```text
 Customer → orders → customer → orders → ...
 ```
 
-đặt các nhánh thành lazy không tự định nghĩa nơi kết thúc. Một serializer duyệt getter có thể lần lượt kích hoạt các quan hệ đó.
+making branches lazy does not define where it ends. A serializer walking getters can trigger those relationships one after another.
 
-Lazy có thể tránh đọc dữ liệu không được truy cập, nhưng không thay thế một mô hình phản hồi có phạm vi rõ ràng.
+Lazy loading can avoid reading unaccessed data, but it does not replace a clearly scoped response model.
 
-### Cache chỉ dùng lại kết quả phù hợp
+### Caching Only Reuses Matching Results
 
-Cache có thể tránh một số truy vấn lặp cho cùng khóa và statement. Nó không quyết định một phản hồi chỉ được sâu hai mức và không bảo đảm một đồ thị có vòng sẽ được serialize theo ý muốn.
+Caching can avoid repeated queries for the same key and statement. It does not dictate that a response is only two levels deep and does not guarantee a cyclic graph serializes as intended.
 
-### autoMapping=false chỉ kiểm soát phần tự tìm thuộc tính
+### autoMapping=false Only Controls Automatic Property Matching
 
-Thiết lập này không vô hiệu hóa các association hoặc collection đã được khai báo rõ. Một đường nested select có vòng vẫn cần được thiết kế lại; tắt tự động ánh xạ không tự cắt đường đó.
+This setting does not disable explicitly declared associations or collections. A cyclic nested select path still needs redesigning; disabling auto-mapping does not break that path by itself.
 
-MyBatis không cung cấp một thuộc tính tổng quát `maxDepth` trên mọi resultMap để tự giới hạn tất cả quan hệ trong mô hình. Nếu ứng dụng đưa ra tham số độ sâu, SQL hoặc tầng tải dữ liệu phải thực sự thực thi chính sách đó.
+MyBatis does not offer a universal `maxDepth` attribute across all `resultMap`s to automatically cap every relationship in a model. If an application exposes a depth parameter, SQL or the data-loading layer must actually enforce that policy.
 
-## 9. Khi cần đọc cây, hãy định nghĩa độ sâu trước
+## 9. When Reading Trees, Define Depth First
 
-Với cây phòng ban, có thể quy ước:
+For a department tree, you can define:
 
 ```text
-Nút gốc:          depth = 0
-Con trực tiếp:    depth = 1
-Cháu trực tiếp:   depth = 2
+Root node:        depth = 0
+Direct children:  depth = 1
+Grandchildren:    depth = 2
 ```
 
-Khi `maxDepth = 2`, chỉ mở rộng đến các nút sâu hai cạnh so với gốc. Đây là định nghĩa cần có trong hợp đồng; nói “hai cấp” mà không xác định có tính gốc hay không dễ gây lệch cách hiểu.
+When `maxDepth = 2`, expand only up to nodes two edges away from the root. This definition must be part of the contract; saying "two levels" without specifying whether the root counts easily causes misunderstandings.
 
-Giới hạn độ sâu cần được áp dụng lúc lấy dữ liệu hoặc trong một thuật toán tải có giới hạn. Tải toàn bộ cây bằng nhiều nested select rồi mới cắt DTO cuối cùng không tránh chi phí SQL đã phát sinh.
+The depth limit must be enforced during data fetching or in a bounded loading algorithm. Loading the entire tree via many nested selects and only trimming the final DTO afterward does not avoid the SQL cost already incurred.
 
-Một cấu trúc phân cấp có thể được đọc thành các hàng phẳng gồm ID, parentId và depth, sau đó dựng DTO trong tầng dịch vụ. Không bắt buộc resultMap phải tự đệ quy qua mọi cấp.
+A hierarchy can be read as flat rows containing ID, `parentId`, and `depth`, then assembled into DTOs in the service layer. A `resultMap` does not have to recurse across every level on its own.
 
-## 10. Ví dụ recursive CTE có giới hạn và chặn vòng trên đường đi
+## 10. Recursive CTE Example with Depth Limit and Path Cycle Guard
 
-### 10.1. Bảng phòng ban
+### 10.1. Department Table
 
 ```sql
 CREATE TABLE department (
@@ -432,16 +432,16 @@ INSERT INTO department (
     department_id, parent_id, department_name
 )
 VALUES
-    (1, NULL, 'Công ty'),
-    (2, 1, 'Khối kỹ thuật'),
-    (3, 2, 'Nhóm nền tảng'),
-    (4, 3, 'Tổ dữ liệu'),
-    (5, 1, 'Khối vận hành');
+    (1, NULL, 'Company'),
+    (2, 1, 'Engineering'),
+    (3, 2, 'Platform Group'),
+    (4, 3, 'Data Team'),
+    (5, 1, 'Operations');
 ```
 
-### 10.2. Hàng kết quả làm DTO phẳng
+### 10.2. Result Row as a Flat DTO
 
-Với Java 17, có thể dùng record và mapping constructor tường minh:
+With Java 17, you can use a record and explicit constructor mapping:
 
 ```java
 package example.departments;
@@ -471,7 +471,7 @@ public interface DepartmentReadMapper {
 }
 ```
 
-### 10.3. Mapper đọc một phần cây
+### 10.3. Mapper Reading a Bounded Subtree
 
 ```xml
 <mapper namespace="example.departments.DepartmentReadMapper">
@@ -522,139 +522,139 @@ public interface DepartmentReadMapper {
 </mapper>
 ```
 
-`&lt;` là cách biểu diễn ký tự `<` trong XML. Bốn tham số constructor được khai báo theo thứ tự tương ứng bốn thành phần record; ví dụ không phụ thuộc vào việc tự suy tên thuộc tính cho constructor.
+`&lt;` represents `<` in XML. The four constructor arguments are declared in the order matching the four record components; the example does not rely on inferring property names for the constructor.
 
-Câu truy vấn có hai điểm dừng độc lập:
+The query has two independent stopping conditions:
 
-| Điều kiện | Mục đích |
+| Condition | Purpose |
 |---|---|
-| `tree.depth < maxDepth` | Chỉ sinh mức con khi cha chưa ở mức giới hạn |
-| Nút con chưa thuộc `tree.path` | Không quay lại một ID đã có trên cùng đường đi |
+| `tree.depth < maxDepth` | Generate child level only when parent is not yet at the depth limit |
+| Child node not yet in `tree.path` | Do not revisit an ID already present on the same path |
 
-Với gốc `1`, `maxDepth = 2`, kết quả gồm các nút ở mức 0, 1 và 2; nút `4` ở mức 3 không được mở rộng tới.
+With root `1` and `maxDepth = 2`, the result includes nodes at levels 0, 1, and 2; node `4` at level 3 is not expanded.
 
-`path` là thông tin phục vụ truy vấn, không được ánh xạ vào một quan hệ cha–con Java có vòng. `ORDER BY path` tạo thứ tự dựa trên các ID dọc đường đi trong ví dụ; nếu nghiệp vụ có thứ tự hiển thị riêng, cần bổ sung quy tắc tương ứng.
+`path` is query-supporting data and is not mapped into a cyclic Java parent–child relationship. `ORDER BY path` orders by IDs along the path in this example; if business logic requires a specific display order, add corresponding rules.
 
-## 11. Giới hạn phải có hiệu lực trong quá trình mở rộng
+## 11. Limits Must Take Effect During Expansion
 
-Ở ví dụ CTE, điều kiện độ sâu nằm trong phần đệ quy. Nếu chỉ thêm một điều kiện lọc depth ở SELECT cuối mà vẫn để phần đệ quy tiếp tục, ứng dụng chưa bảo đảm tránh được chi phí mở rộng những mức sâu hơn.
+In the CTE example, the depth predicate sits inside the recursive member. Adding a depth filter only in the outer SELECT while letting recursion continue does not guarantee avoiding the cost of expanding deeper levels.
 
-Trước khi gọi mapper, dịch vụ có thể chấp nhận một phạm vi nhỏ có chủ đích:
+Before calling the mapper, the service can enforce an intentionally small range:
 
 ```java
 if (maxDepth < 0 || maxDepth > 3) {
-    throw new IllegalArgumentException("Độ sâu phải nằm trong khoảng 0 đến 3");
+    throw new IllegalArgumentException("Depth must be between 0 and 3");
 }
 ```
 
-Giới hạn `3` ở đây là lựa chọn minh họa của hợp đồng, không phải giá trị mặc định MyBatis. Khi `maxDepth = 0`, chỉ đọc gốc. Khi gốc không tồn tại, kết quả là danh sách rỗng.
+The limit `3` here is an illustrative contract choice, not a MyBatis default. When `maxDepth = 0`, only the root is read. When the root does not exist, the result is an empty list.
 
-Trong hệ thống nhiều tenant hoặc có quyền xem từng nhánh, điều kiện phạm vi phải được giữ ở cả phần gốc và phần mở rộng thích hợp. Không lọc quyền ở một nơi rồi để truy vấn đệ quy tự đi sang dữ liệu ngoài phạm vi được phép.
+In multi-tenant systems or with per-branch view permissions, scope predicates must be maintained in both the anchor and recursive steps as appropriate. Do not filter permissions in one place and let recursive expansion wander into unauthorized data.
 
-Nếu không dùng recursive CTE, có thể tải từng mức bằng truy vấn theo tập `parentId`, kiểm soát frontier và độ sâu trong dịch vụ. Cách đó cần một thuật toán tải riêng; một nested select gọi lại chính nó không tự trở thành thuật toán có giới hạn.
+If not using a recursive CTE, you can load level by level using queries over sets of `parentId`, controlling the frontier and depth in the service. That approach requires a dedicated loading algorithm; a nested select calling itself does not automatically become a bounded algorithm.
 
-## 12. Chặn chu trình theo đường đi khác với loại mọi lần lặp ID
+## 12. Blocking Path Cycles Differs from Dropping Every Repeated ID
 
-Ở ví dụ phòng ban một cha, kiểm tra ID trong path giúp ngăn quay lại một tổ tiên trong cùng nhánh.
+In the single-parent department example, checking IDs in `path` prevents revisiting an ancestor on the same branch.
 
-Với một đồ thị tổng quát, một nút có thể được đi tới qua nhiều đường hợp lệ. Hai chính sách có ý nghĩa khác nhau:
+In a general graph, a node can be reached via multiple valid paths. Two policies have different semantics:
 
-- **Tập ID của đường hiện tại:** chặn việc quay về nút đã có trên nhánh đó.
-- **Tập ID đã gặp trong toàn lượt duyệt:** mỗi nút chỉ được xử lý một lần trong toàn kết quả.
+- **Current path's ID set:** blocks returning to a node already on that branch.
+- **Globally visited ID set across the traversal:** each node is processed only once in the entire result.
 
-Chính sách thứ hai có thể làm mất một đường đi mà người dùng cần nhìn thấy. Chính sách thứ nhất có thể giữ nhiều đường tới cùng ID và tăng kích thước kết quả.
+The second policy can lose a path the user needs to see. The first policy can retain multiple paths to the same ID and enlarge the result.
 
-Cần chọn theo hợp đồng: trả một cây hiển thị, một danh sách nút duy nhất hay một tập đường đi. Không dùng một tập `visited` toàn cục mà không xác định việc bỏ một lần xuất hiện khác có hợp lệ hay không.
+Choose according to contract: return a display tree, a list of distinct nodes, or a set of paths. Do not use a global `visited` set without confirming whether dropping another occurrence is valid.
 
-Giới hạn độ sâu vẫn cần thiết ngay cả khi đã có cơ chế chặn vòng, vì một chuỗi dài không lặp nút vẫn có thể vượt ngân sách đọc.
+A depth limit remains necessary even with cycle blocking, because a long chain with no repeated nodes can still exceed the read budget.
 
-## 13. Phân biệt nút lá với nút chưa được mở rộng
+## 13. Distinguishing Leaf Nodes from Unexpanded Nodes
 
-Nếu một nút ở ranh giới độ sâu có `children = []`, người gọi có thể hiểu nhầm rằng nút đó không có con thật trong dữ liệu.
+If a node at the depth boundary has `children = []`, callers may mistakenly think that node genuinely has no children in the data.
 
-Có thể dùng trạng thái rõ ràng trong DTO phản hồi:
+You can use an explicit status in the response DTO:
 
 ```json
 {
   "id": 3,
-  "name": "Nhóm nền tảng",
+  "name": "Platform Group",
   "children": [],
   "childrenState": "NOT_EXPANDED"
 }
 ```
 
-Một hợp đồng minh họa:
+An illustrative contract:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `LOADED` | Tập con thuộc phạm vi yêu cầu đã được đọc đầy đủ |
-| `NOT_EXPANDED` | Chưa yêu cầu hoặc chưa cho phép mở rộng con ở mức này |
-| `TRUNCATED` | Đã đọc một phần nhưng dừng theo giới hạn có khai báo |
+| `LOADED` | Child set within the requested scope has been fully read |
+| `NOT_EXPANDED` | Child expansion at this level was not requested or not permitted |
+| `TRUNCATED` | Partially read, stopped due to a declared limit |
 
-Các tên trên là thiết kế DTO của ứng dụng, không phải thuộc tính sẵn có của MyBatis.
+The names above are an application DTO design, not built-in MyBatis attributes.
 
-Nếu một nút thực sự đã được đọc đủ con và không có con, nó có thể mang `childrenState = LOADED` cùng collection rỗng. Không tự đặt `hasChildren=false` cho nút bị dừng vì độ sâu khi chưa có dữ liệu chứng minh.
+If a node genuinely had its children read and has none, it can carry `childrenState = LOADED` with an empty collection. Do not set `hasChildren=false` on a node stopped by depth without data proving it.
 
-Muốn trả `hasChildren` chính xác tại ranh giới, cần một cách kiểm tra tồn tại phù hợp, có thể theo tập thay vì một nested select cho từng nút. Việc bổ sung metadata cũng cần được tính vào chi phí truy vấn.
+To return an accurate `hasChildren` flag at the boundary, use an appropriate existence check, ideally batched rather than a nested select per node. This extra metadata must also be factored into query cost.
 
-## 14. Độ sâu không giới hạn độ rộng và kích thước
+## 14. Depth Does Not Limit Breadth or Size
 
-Một cây chỉ sâu một mức vẫn có thể có 100.000 con. Vì vậy một hợp đồng đọc lớn có thể cần nhiều ngân sách:
+A tree only one level deep can still have 100,000 children. Therefore a large read contract may require multiple budgets:
 
-- Độ sâu mở rộng tối đa.
-- Số nút hoặc số phần tử con tối đa.
-- Kích thước trang tại từng tài nguyên phù hợp.
-- Kích thước phản hồi và thời gian xử lý chấp nhận được.
+- Maximum expansion depth.
+- Maximum node count or child element count.
+- Page size at appropriate resources.
+- Acceptable response size and processing time.
 
-Ví dụ CTE ở trên giới hạn độ sâu và chặn chu trình trên nhánh; nó chưa thực hiện một ngân sách tổng số nút. Không nên dùng nó như một bảo đảm rằng cây có độ rộng bất kỳ sẽ được xử lý với cùng chi phí nhỏ.
+The CTE example above bounds depth and guards against branch cycles; it does not yet enforce a total node budget. Do not treat it as a guarantee that a tree of arbitrary breadth will process at low cost.
 
-Thêm LIMIT ở SELECT cuối có thể giới hạn số hàng được trả cho ứng dụng, nhưng không phải bảo đảm chung rằng cơ sở dữ liệu chỉ thực hiện đúng lượng công việc đó, đặc biệt khi còn cần đệ quy và sắp xếp. Cũng không nên cắt hàng âm thầm rồi biểu diễn kết quả như cây đầy đủ.
+Adding `LIMIT` in the final SELECT can cap rows returned to the application, but it is not a general guarantee that the database only performs that amount of work, especially with recursion and sorting involved. Nor should you silently truncate rows and present the result as a complete tree.
 
-Nếu cần kiểm soát chặt cây lớn, có thể chọn đọc con trực tiếp theo trang hoặc tải từng mức theo ngân sách, kèm metadata về phần bị cắt. Quy tắc thứ tự và phần tiếp theo phải được xác định để người gọi có thể mở rộng dữ liệu một cách ổn định.
+If strict control over large trees is needed, fetch direct children by page or load level by level within budget, accompanied by metadata about truncated portions. Ordering and continuation rules must be defined so callers can expand data reliably.
 
-## 15. Cắt ở tầng serialize và cắt ở tầng đọc có mục đích khác nhau
+## 15. Cutting at Serialization vs. Cutting at Read Layer Have Different Goals
 
-Thư viện JSON có thể có annotation để bỏ thuộc tính hoặc xử lý tham chiếu. Những cơ chế này có thể giúp biểu diễn một đồ thị đã có trong bộ nhớ, nhưng không tự chứng minh truy vấn SQL đã được giới hạn.
+JSON libraries can offer annotations to ignore properties or handle references. Those mechanisms help format a graph already in memory, but they do not prove the SQL query was bounded.
 
-| Cách kiểm soát | Điều nó có thể giải quyết | Điều vẫn cần thiết kế |
+| Control | What it can solve | What still needs design |
 |---|---|---|
-| Bỏ một trường khi serialize | Tránh xuất một nhánh trong phản hồi | Nhánh có được tải trước đó hay không |
-| Dùng DTO không có đường quay lại | Hình dạng phản hồi có điểm dừng | SQL cung cấp đúng dữ liệu, độ rộng collection |
-| Giới hạn trong truy vấn hoặc thuật toán tải | Phạm vi dữ liệu được mở rộng | Metadata về phần chưa đọc và hợp đồng API |
-| Chặn chu trình khi duyệt | Không quay lại nút theo chính sách | Độ sâu, số nút và ý nghĩa lần xuất hiện lặp |
+| Ignoring a field at serialization | Avoids emitting a branch in the response | Whether that branch was loaded beforehand |
+| Using DTOs with no back-references | Response shape has stopping points | SQL supplying right data, collection breadth |
+| Bounding inside query or loading algorithm | Scope of expanded data | Metadata on unread parts and API contract |
+| Blocking cycles during traversal | Not revisiting nodes per policy | Depth, node count, and meaning of repeated occurrences |
 
-Một DTO được tạo bằng cách duyệt toàn bộ đồ thị lazy trước rồi mới bỏ bớt trường có thể vẫn chịu chi phí tải rất lớn. Nên xác định projection hoặc quá trình ghép DTO chỉ truy cập những dữ liệu cần dùng.
+A DTO built by first traversing an entire lazy graph and only dropping fields afterward can still pay a huge loading cost. Design projections or DTO assembly to touch only needed data.
 
-Trong Spring Boot, có thể hoàn thiện DTO trong dịch vụ với ranh giới giao dịch được quản lý, rồi trả một cấu trúc thuần không còn phụ thuộc các lazy loader. Không để quá trình serialize quyết định ngẫu nhiên phần nào của mô hình persistence sẽ được tải tiếp.
+In Spring Boot, you can finalize DTOs inside the service under managed transaction boundaries, then return a plain structure free of lazy loaders. Do not let serialization decide accidentally which parts of the persistence model get loaded next.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 |---|---|
-| Phản hồi tiếp tục lồng customer và orders | Hai chiều quan hệ đều dùng kiểu đầy đủ, không có điểm dừng |
-| Không có vòng nhưng vẫn chạy quá nhiều SQL | Cây sâu hoặc nhiều nhánh nested select tạo N+1 |
-| JSON không còn vòng nhưng thời gian đọc không giảm | Chỉ cắt ở serializer sau khi dữ liệu đã được tải |
-| Đặt lazy mà serialize vẫn phát sinh truy vấn | Getter quan hệ vẫn bị duyệt và kích hoạt loader |
-| Có visited nhưng mất đường đi hợp lệ | Dùng tập toàn cục trong khi hợp đồng cần nhiều đường tới cùng nút |
-| Giới hạn độ sâu nhưng bỏ sót công việc sâu | Chỉ lọc ở bước cuối thay vì chặn phần mở rộng |
-| Nút ở ranh giới bị báo là không có con | Không phân biệt chưa mở rộng với đã tải đủ và rỗng |
-| Độ sâu nhỏ nhưng phản hồi rất lớn | Chưa giới hạn số con hoặc tổng số nút |
-| SQL hữu hạn nhưng log tràn ngăn xếp | equals, hashCode hoặc toString của đối tượng vẫn duyệt tham chiếu vòng |
-| Mô hình đọc mới vô tình kéo thêm quan hệ | Tái sử dụng một resultMap đầy đủ hoặc projection không phù hợp |
+| Response keeps nesting customer and orders | Both relationship directions use full types without stopping points |
+| No cycles yet still runs too many SQL queries | Deep tree or multiple nested select branches causing N+1 |
+| JSON has no cycles yet read time does not drop | Cutting only at serializer after data was already loaded |
+| Marked lazy yet serialization still emits queries | Relationship getters still traversed and trigger loaders |
+| Has `visited` set yet valid paths disappear | Global set used where contract needs multiple paths to same node |
+| Depth limited yet deep work still happens | Filtering only at the final step instead of bounding expansion |
+| Boundary node reported as childless | Not distinguishing unexpanded from fully loaded and empty |
+| Small depth yet huge response | Unbounded child count or total node count |
+| Bounded SQL yet logs overflow stack | Object `equals`, `hashCode`, or `toString` still walks cyclic references |
+| New read model accidentally pulls extra relationships | Reusing a full `resultMap` or unsuitable projection |
 
-Khi dùng lại resultMap bằng định danh hoặc `extends`, cần xem cả association và collection nhận lại từ cấu hình nền. Một resultMap tên có vẻ là summary nhưng kế thừa các quan hệ sâu vẫn có thể mở rộng ngoài phạm vi mong muốn.
+When reusing a `resultMap` by ID or `extends`, inspect inherited associations and collections from the base configuration. A `resultMap` named like a summary that inherits deep relationships can still expand outside intended bounds.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-Với các ví dụ của bài:
+Using the lesson's examples:
 
-1. Vẽ vòng Customer–Order nếu cả hai cùng dùng kiểu đầy đủ, rồi chỉ ra cạnh đã được cắt bằng `CustomerSummary` và `orderId`.
-2. Đọc đơn `1001`, đối chiếu đầy đủ ID cha, ID khách hàng và ID dòng hàng trong mô hình hữu hạn.
-3. Thiết kế một phản hồi danh sách đơn của khách hàng mà không nhúng lại toàn bộ khách hàng cùng danh sách đơn lần nữa.
-4. Đọc cây phòng ban từ gốc `1` với maxDepth bằng `0`, `1`, `2`; xác định chính xác tập nút ở từng lượt.
-5. Phân tích một chu trình giả định trong dữ liệu phòng ban và chỉ ra điều kiện path nào ngăn quay lại nút cũ trên nhánh.
-6. Thiết kế metadata cho nút `3` khi dừng ở độ sâu `2`, tránh khẳng định sai rằng nó không có con.
-7. Phân tích trường hợp gốc có số con rất lớn và bổ sung chính sách số nút, phân trang hoặc mở rộng từng nhánh.
-8. Kiểm tra trong thiết kế đâu là giới hạn SQL, đâu là giới hạn DTO, đâu là chính sách serialize; không dùng một lớp để mặc định thay thế cả ba.
+1. Sketch the Customer–Order cycle if both sides use full types, then point out the edge cut by `CustomerSummary` and `orderId`.
+2. Read order `1001`, verifying parent ID, customer ID, and line IDs in the bounded model.
+3. Design a customer order-list response without re-embedding the full customer and another order list.
+4. Read the department tree from root `1` with `maxDepth` equal to `0`, `1`, and `2`; determine the exact node set on each run.
+5. Analyze a hypothetical cycle in department data and point out which path condition prevents revisiting an earlier node on the branch.
+6. Design metadata for node `3` when stopped at depth `2`, avoiding falsely asserting it has no children.
+7. Analyze the case where the root has a very large number of children and add policies for node counts, pagination, or per-branch expansion.
+8. Identify in your design which parts are SQL limits, DTO limits, and serialization policies; do not let one layer substitute for all three by default.
 
-Một mô hình đọc có phạm vi rõ cần có hướng mở rộng, kiểu tóm tắt hoặc ID ở điểm dừng, và giới hạn thực thi khi dữ liệu phân cấp được duyệt động. Khi có phần chưa đọc, phản hồi cần biểu diễn đúng trạng thái đó để cấu trúc Java nhỏ gọn vẫn giữ được ý nghĩa của dữ liệu.
+A well-scoped read model needs clear expansion directions, summary types or IDs at stopping points, and execution limits when hierarchies are traversed dynamically. When unread portions exist, the response must represent that state accurately so compact Java structures preserve data meaning.

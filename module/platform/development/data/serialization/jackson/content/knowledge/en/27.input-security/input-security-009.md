@@ -1,8 +1,8 @@
-# Thiết kế chính sách xử lý tên thuộc tính trùng
+# Designing a Policy for Handling Duplicate Property Names
 
-## 1. Tên thuộc tính trùng trong JSON là gì?
+## 1. What Are Duplicate Property Names in JSON?
 
-Một JSON object là tập các cặp tên và giá trị. Ví dụ:
+A JSON object is a collection of name-value pairs. Example:
 
 ~~~json
 {
@@ -11,9 +11,9 @@ Một JSON object là tập các cặp tên và giá trị. Ví dụ:
 }
 ~~~
 
-Tên thuộc tính (member name) nên duy nhất trong cùng một object. RFC 8259 khuyến nghị tên trong object là duy nhất; nếu một object chứa cùng tên nhiều lần, hành vi của các parser khác nhau có thể không thống nhất. Có parser giữ giá trị đầu, parser giữ giá trị cuối, parser báo lỗi hoặc xử lý theo cách riêng.
+Property names (member names) should be unique within the same object. RFC 8259 recommends that names within an object be unique; if an object contains the same name multiple times, different parsers can behave inconsistently. Some parsers keep the first value, some keep the last value, some throw an error, or handle it in a custom way.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -22,23 +22,23 @@ Ví dụ:
 }
 ~~~
 
-Payload này có hai giá trị cho cùng tên role. Nếu một lớp Java chỉ có một property role, ứng dụng không thể biểu diễn đồng thời cả hai giá trị theo cách binding thông thường. Kết quả có thể phụ thuộc parser và thứ tự xử lý.
+This payload supplies two values for the same name role. If a Java class has only one role property, the application cannot represent both values simultaneously under standard binding. The outcome can depend on the parser and processing order.
 
-Đây không chỉ là vấn đề định dạng. Nếu một lớp bảo vệ kiểm tra giá trị đầu tiên nhưng backend dùng giá trị cuối cùng, hai thành phần có thể hiểu cùng một request theo hai cách khác nhau. Với field điều khiển quyền, giá tiền, trạng thái hoặc chữ ký, sự khác biệt này có thể trở thành lỗ hổng bảo mật.
+This is not just a formatting issue. If one defense layer inspects the first value while the backend uses the last value, two components can interpret the same request differently. For fields controlling permissions, prices, statuses, or signatures, this discrepancy can become a security vulnerability.
 
-**Chính sách an toàn thường là từ chối object có tên thuộc tính trùng ngay tại ranh giới tiếp nhận dữ liệu.**
+**The safe policy is usually to reject objects with duplicate property names right at the data-ingestion boundary.**
 
-## 2. Jackson có bật phát hiện tên trùng mặc định không?
+## 2. Does Jackson Enable Duplicate Name Detection by Default?
 
-Jackson Core có tính năng phát hiện tên field trùng ở tầng parser:
+Jackson Core provides parser-level duplicate field name detection:
 
 ~~~java
 StreamReadFeature.STRICT_DUPLICATE_DETECTION
 ~~~
 
-Tính năng này không được bật mặc định trong cấu hình thông thường vì nó cần lưu các tên đã gặp trong từng object để so sánh. Khi bật, parser ném lỗi ngay khi gặp tên thứ hai trùng với một tên đã xuất hiện trong cùng object.
+This feature is disabled by default in standard configurations because it needs to record previously seen names inside each object for comparison. When enabled, the parser throws an error as soon as it encounters a second name matching one already seen in the same object.
 
-Có thể bật khi tạo JsonFactory:
+It can be enabled when constructing a JsonFactory:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -52,9 +52,9 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-ObjectMapper sử dụng factory này cho các thao tác đọc JSON. Vì phát hiện diễn ra ở tầng parser, chính sách áp dụng trước khi dữ liệu được ánh xạ thành POJO, Map hoặc JsonNode.
+ObjectMapper uses this factory for JSON reading operations. Because detection occurs at the parser layer, the policy applies before data is mapped into POJOs, Maps, or JsonNodes.
 
-Ví dụ:
+Example:
 
 ~~~java
 String json = """
@@ -67,11 +67,11 @@ String json = """
 JsonNode result = mapper.readTree(json);
 ~~~
 
-Lần đọc sẽ thất bại khi parser gặp lần xuất hiện thứ hai của role. Jackson không tiếp tục để một giá trị âm thầm ghi đè giá trị còn lại.
+The read fails when the parser encounters the second occurrence of role. Jackson does not proceed and let one value silently overwrite the other.
 
-## 3. Bật strict duplicate detection cho toàn bộ mapper
+## 3. Enable Strict Duplicate Detection Across the Mapper
 
-Nếu ứng dụng dùng nhiều kiểu đích, hãy cấu hình JsonFactory trước khi tạo ObjectMapper dùng chung:
+If the application uses multiple target types, configure JsonFactory before building a shared ObjectMapper:
 
 ~~~java
 public final class JsonConfiguration {
@@ -88,27 +88,27 @@ public final class JsonConfiguration {
 }
 ~~~
 
-Mapper này áp dụng phát hiện trùng cho:
+This mapper enforces duplicate detection for:
 
-- Đọc trực tiếp vào POJO bằng readValue().
-- Đọc thành cây JSON bằng readTree().
-- Đọc thành Map hoặc collection.
-- Đọc các object lồng nhau.
-- Đọc dữ liệu qua JsonParser được tạo từ cùng JsonFactory.
+- Reading directly into POJOs via readValue().
+- Reading into a JSON tree via readTree().
+- Reading into Maps or collections.
+- Reading nested objects.
+- Reading data through JsonParser instances created from the same JsonFactory.
 
-Tính năng nằm ở parser nên không phụ thuộc việc property có được khai báo trong lớp Java hay không. Một tên lặp lại vẫn bị phát hiện dù đó là unknown property.
+Because the feature lives in the parser, it does not depend on whether the property is declared in the Java class. A repeated name is still caught even if it is an unknown property.
 
-Hãy cấu hình factory trước khi mapper được sử dụng và chia sẻ mapper đã cấu hình xong. Không nên bật/tắt parser feature tùy tiện trong lúc xử lý request đồng thời.
+Configure the factory before the mapper is used and share the finished mapper. Do not toggle parser features arbitrarily while handling concurrent requests.
 
-## 4. Phân biệt parser-level detection và tree-only detection
+## 4. Distinguish Parser-Level Detection from Tree-Only Detection
 
-Jackson Databind còn có feature:
+Jackson Databind also has the feature:
 
 ~~~java
 DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY
 ~~~
 
-Feature này yêu cầu JsonNode deserializer báo lỗi khi đọc duplicate key vào Tree Model. Ví dụ:
+This feature instructs the JsonNode deserializer to fail when reading duplicate keys into the Tree Model. Example:
 
 ~~~java
 ObjectMapper treeStrictMapper = JsonMapper.builder()
@@ -116,20 +116,20 @@ ObjectMapper treeStrictMapper = JsonMapper.builder()
         .build();
 ~~~
 
-Hai cơ chế khác nhau về phạm vi:
+The two mechanisms differ in scope:
 
-| Cơ chế | Phạm vi |
+| Mechanism | Scope |
 |---|---|
-| StreamReadFeature.STRICT_DUPLICATE_DETECTION | Phát hiện ở tầng parser, áp dụng cho các kiểu dữ liệu được đọc qua parser đó |
-| FAIL_ON_READING_DUP_TREE_KEY | Kiểm tra duplicate key khi Jackson tạo JsonNode |
+| StreamReadFeature.STRICT_DUPLICATE_DETECTION | Detects at the parser layer; applies to all data types read via that parser |
+| FAIL_ON_READING_DUP_TREE_KEY | Checks for duplicate keys when Jackson constructs JsonNode |
 
-Nếu ứng dụng chỉ đọc JSON thành JsonNode, feature tree-specific có thể hữu ích. Nếu cùng một đầu vào có thể được đọc thành POJO, Map hoặc Tree Model ở nhiều nơi, parser-level strict detection tạo chính sách nhất quán hơn.
+If an application reads JSON solely into JsonNode, the tree-specific feature can be helpful. If the same input can be read into POJOs, Maps, or the Tree Model across different places, parser-level strict detection yields a more consistent policy.
 
-Có thể bật cả hai nếu muốn phòng vệ rõ ràng cho cả parser và Tree Model, nhưng không cần bật tree-only feature để thay thế parser-level detection trong một mapper đã dùng strict parser.
+Both can be enabled for explicit defense across both parser and Tree Model, though there is no need to enable the tree-only feature as a substitute for parser-level detection on a mapper already using a strict parser.
 
-## 5. Duplicate detection áp dụng trong từng object
+## 5. Duplicate Detection Applies Within Each Object
 
-Tên giống nhau ở hai object khác nhau không phải duplicate:
+Identical names across two separate objects are not duplicates:
 
 ~~~json
 {
@@ -144,9 +144,9 @@ Tên giống nhau ở hai object khác nhau không phải duplicate:
 }
 ~~~
 
-Các object primary và secondary đều có field id và name. Đây là cấu trúc hợp lệ vì tên chỉ cần duy nhất trong từng object.
+The primary and secondary objects both contain id and name fields. This structure is valid because names only need to be unique within each object.
 
-Tương tự, các phần tử của array có thể dùng cùng tên field:
+Likewise, array elements may share the same field names:
 
 ~~~json
 [
@@ -155,11 +155,11 @@ Tương tự, các phần tử của array có thể dùng cùng tên field:
 ]
 ~~~
 
-Parser duy trì trạng thái duplicate detection riêng cho mỗi object đang mở. Khi object kết thúc, phạm vi tên của object đó kết thúc. Vì vậy, strict mode không cấm các DTO trong cùng một danh sách dùng chung tên property.
+The parser maintains separate duplicate-detection state for each open object. When an object closes, that object's name scope ends. Therefore, strict mode does not forbid DTOs in the same list from sharing property names.
 
-## 6. Object lồng nhau cũng cần được kiểm tra
+## 6. Nested Objects Must Also Be Checked
 
-Duplicate có thể nằm sâu trong cấu trúc:
+Duplicates can reside deep inside the structure:
 
 ~~~json
 {
@@ -173,13 +173,13 @@ Duplicate có thể nằm sâu trong cấu trúc:
 }
 ~~~
 
-Tên read bị lặp trong object permissions. Nếu chỉ kiểm tra các field cấp cao bằng code ứng dụng, lỗi ở object con có thể bị bỏ sót. Strict duplicate detection ở tầng parser theo dõi mọi object trong luồng, nên có thể phát hiện duplicate ở bất kỳ độ sâu nào.
+The name read repeats inside the permissions object. If application code only inspects top-level fields, errors in child objects can slip past. Parser-level strict duplicate detection tracks every object in the stream, catching duplicates at any nesting depth.
 
-Hãy kiểm thử cả duplicate ở root và duplicate trong object lồng nhau. Một chính sách bảo mật nên áp dụng nhất quán cho toàn bộ tài liệu.
+Test both root-level duplicates and duplicates inside nested objects. A security policy should apply uniformly across the whole document.
 
-## 7. Tên escape trong JSON
+## 7. Escaped Names in JSON
 
-JSON cho phép biểu diễn ký tự trong tên property bằng escape sequence Unicode. Hai cách viết văn bản khác nhau có thể tạo ra cùng một tên sau khi parser giải mã:
+JSON allows representing characters in property names via Unicode escape sequences. Two distinct textual spellings can produce the same name after the parser decodes them:
 
 ~~~json
 {
@@ -188,17 +188,17 @@ JSON cho phép biểu diễn ký tự trong tên property bằng escape sequence
 }
 ~~~
 
-Trong JSON trên, chuỗi escape \u006c biểu diễn chữ l. Sau khi giải mã, cả hai tên đều là role.
+In the JSON above, the escape sequence \u006c represents the letter l. After decoding, both names resolve to role.
 
-Jackson parser xử lý escape trong tên field trước khi ứng dụng binding property. Strict duplicate detection có thể nhận ra hai tên sau giải mã là trùng nhau. Nên có test trên đúng phiên bản Jackson đang dùng để khóa hành vi này trong hợp đồng bảo mật.
+The Jackson parser decodes escapes in field names before property binding. Strict duplicate detection recognizes the two decoded names as identical. Add a test on your exact Jackson version to lock this behavior into your security contract.
 
-Không nên chỉ tìm chuỗi tên lặp trong raw text bằng regex. Cách viết escape, khoảng trắng, string và nesting khiến việc so khớp văn bản thô không đủ để hiểu cấu trúc JSON.
+Do not scan raw text for duplicate name strings using regex. Escaping, whitespace, string literals, and nesting make raw text matching insufficient to understand JSON structure.
 
-## 8. Tree Model có thể che giấu duplicate nếu không kiểm tra trước
+## 8. The Tree Model Can Hide Duplicates If Not Checked Earlier
 
-Nếu duplicate detection không được bật, Tree Model lưu object trong một cấu trúc key-value. Một key không thể giữ hai value độc lập theo cách ObjectNode thông thường. Khi parse JSON có duplicate key, giá trị sau có thể ghi đè giá trị trước trong cây.
+When duplicate detection is off, the Tree Model stores objects in a key-value map. One key cannot hold two separate values in a standard ObjectNode. When parsing JSON with duplicate keys, the later value can overwrite the earlier value in the tree.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -213,15 +213,15 @@ JsonNode root = mapper.readTree("""
 System.out.println(root.path("role").asText());
 ~~~
 
-Sau khi cây đã được tạo, ứng dụng có thể chỉ còn nhìn thấy một giá trị role. Thông tin rằng tên này từng xuất hiện hai lần không còn được biểu diễn trong JsonNode thông thường.
+Once the tree is built, the application may see only a single role value. The fact that the name appeared twice is no longer represented in a standard JsonNode.
 
-Vì vậy, không nên parse bằng mapper permissive rồi mới tìm duplicate trong JsonNode. Lúc đó dữ liệu cần phát hiện có thể đã bị mất. Hãy bật strict detection trên parser trước khi tạo cây hoặc bind POJO.
+Therefore, do not parse with a permissive mapper first and search for duplicates inside JsonNode afterward. By then, the evidence to detect may already be lost. Enable strict detection on the parser before creating the tree or binding POJOs.
 
-## 9. POJO và Map cũng không phải nơi phù hợp để quyết định duplicate
+## 9. POJOs and Maps Are Also Not the Place to Resolve Duplicates
 
-Khi duplicate detection tắt, Jackson có thể gán cùng một property nhiều lần theo thứ tự token. Với bean mutable, setter có thể được gọi nhiều lần; với Map, một key có thể bị ghi đè. Kết quả thường mang semantics “giá trị sau thắng”, nhưng không nên dựa vào hành vi này như một hợp đồng an toàn.
+When duplicate detection is disabled, Jackson can assign the same property multiple times in token order. On mutable beans, setters can run multiple times; on Maps, a key can be overwritten. The outcome typically follows "last value wins" semantics, yet this must not be relied upon as a safe contract.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -230,15 +230,15 @@ Ví dụ:
 }
 ~~~
 
-Một lớp Java có field limit có thể kết thúc với giá trị 1000000 nếu lần gán sau ghi đè. Một gateway, validator hoặc thư viện khác có thể chọn giá trị đầu. Nếu các tầng không thống nhất, request có thể vượt qua kiểm tra ở tầng này nhưng được thực thi với giá trị khác ở tầng sau.
+A Java class with a limit field may end up holding 1000000 if the later assignment overwrites the earlier one. A gateway, validator, or another library might pick the first value. If layers disagree, a request can pass checks in one layer yet execute with a different value downstream.
 
-Chính sách duplicate nên được áp dụng trước khi dữ liệu đi vào các object có side effect hoặc logic phân quyền.
+The duplicate policy must be enforced before data reaches objects with side effects or authorization logic.
 
-## 10. Strict parser detection không phát hiện mọi xung đột property
+## 10. Strict Parser Detection Does Not Catch Every Property Collision
 
-Có một trường hợp tinh vi: hai tên JSON khác nhau có thể ánh xạ vào cùng một property Java.
+There is a subtle case: two distinct JSON names can map to the same Java property.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class AccessRequest {
@@ -265,21 +265,21 @@ Payload:
 }
 ~~~
 
-Tên accessRole và role khác nhau ở cấp JSON. Vì vậy, parser-level duplicate detection không xem đây là duplicate key. Tuy nhiên, cả hai đều ánh xạ vào một property Java.
+The names accessRole and role differ at the JSON syntax level. Therefore, parser-level duplicate detection does not treat them as duplicate keys. Yet both map to the same Java property.
 
-Đây là **xung đột property sau chuẩn hóa (semantic property collision)**. Nó có thể xảy ra do:
+This is a **post-normalization property collision (semantic property collision)**. It can arise from:
 
 - @JsonAlias.
 - MapperFeature.ACCEPT_CASE_INSENSITIVE_PROPERTIES.
-- PropertyNamingStrategy hoặc PropertyNamingStrategies.
-- Custom deserializer tự chuẩn hóa tên.
-- Quy tắc chuyển đổi Unicode hoặc tên field của một tầng trung gian.
+- PropertyNamingStrategy or PropertyNamingStrategies.
+- Custom deserializers that normalize names on their own.
+- Unicode transformation or field-renaming rules in an intermediary layer.
 
-Nếu hai tên có thể cùng ánh xạ vào một giá trị nghiệp vụ nhạy cảm, cần kiểm tra xung đột ở tầng binding/schema chứ không chỉ dựa vào strict duplicate detection.
+If two names can map to the same sensitive business value, detect collisions at the binding/schema layer rather than relying solely on strict duplicate detection.
 
-## 11. Phát hiện xung đột giữa tên chính và alias
+## 11. Detecting Collisions Between Canonical Names and Aliases
 
-Với một số DTO đã biết, có thể kiểm tra cả hai key trước khi bind:
+For known DTOs, you can check for both keys prior to binding:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -294,19 +294,19 @@ AccessRequest request =
         mapper.treeToValue(root, AccessRequest.class);
 ~~~
 
-Cách này đơn giản khi số alias ít và schema rõ ràng. Nếu payload có nhiều alias hoặc object lồng nhau, hãy tạo một bước validation theo schema để ánh xạ từng tên JSON về tên property canonical rồi phát hiện nhiều nguồn cùng ghi vào một property.
+This approach is straightforward when there are few aliases and a clear schema. If payloads have many aliases or nested objects, build a schema validation step mapping each JSON name to its canonical property name and detecting multiple sources targeting the same property.
 
-Một quy tắc tốt:
+A good rule:
 
-- Chấp nhận một tên canonical hoặc một alias cho mỗi logical property.
-- Từ chối nếu có nhiều tên cùng xuất hiện trong một object.
-- Nếu cần hỗ trợ payload gửi cả hai tên, quy định rõ chúng phải có giá trị giống nhau và kiểm tra điều đó trước khi binding.
+- Accept either the canonical name or one alias per logical property.
+- Reject if multiple names appear together in the same object.
+- If payloads containing both names must be supported, require their values to match and verify that before binding.
 
-Không nên để thứ tự field quyết định alias nào thắng. Cũng không nên tự động chọn tên canonical mà không báo lỗi nếu alias còn lại mang giá trị mâu thuẫn.
+Never let field order dictate which alias wins. Also never silently pick the canonical name without error if the alias carries a conflicting value.
 
-## 12. Case-insensitive matching tạo thêm va chạm
+## 12. Case-Insensitive Matching Creates Additional Collisions
 
-Jackson có thể bật nhận diện tên property không phân biệt chữ hoa/chữ thường:
+Jackson can enable case-insensitive property name matching:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -314,108 +314,108 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Khi đó, các tên JSON như role, Role và ROLE có thể cùng ánh xạ đến property role của bean.
+In that mode, JSON names such as role, Role, and ROLE can all map to the bean's role property.
 
-Strict duplicate detection ở tầng parser so sánh tên field trong object theo tên đã được parser giải mã; nó không đồng nghĩa với việc áp dụng toàn bộ quy tắc case-insensitive của Databind. Vì vậy, role và ROLE có thể không phải duplicate ở parser nhưng vẫn là hai input cùng nhắm đến một property Java.
+Parser-level strict duplicate detection compares field names in an object using decoded JSON names; it does not apply Databind's full case-insensitive rules. Thus, role and ROLE may not trigger parser duplicates yet still represent two inputs targeting the same Java property.
 
-Nếu bật case-insensitive matching:
+If case-insensitive matching is enabled:
 
-- Cân nhắc có thật sự cần thiết cho hợp đồng hay không.
-- Kiểm tra các tên khác nhau chỉ khác chữ hoa/chữ thường.
-- Không dùng nó như cách sửa lỗi client gửi sai casing mà không có kế hoạch.
-- Bổ sung semantic collision detection cho các property nhạy cảm.
+- Evaluate whether the contract genuinely requires it.
+- Check for names differing only in letter case.
+- Do not enable it as an unplanned workaround for clients sending inconsistent casing.
+- Add semantic collision detection for sensitive properties.
 
-## 13. Chọn chính sách: reject, first-wins hay last-wins?
+## 13. Choosing a Policy: Reject, First-Wins, or Last-Wins?
 
-Có ba cách xử lý phổ biến:
+Three handling policies are common:
 
-| Chính sách | Hành vi | Đánh giá |
+| Policy | Behavior | Assessment |
 |---|---|---|
-| Reject | Từ chối object khi phát hiện tên trùng | Khuyến nghị cho API và dữ liệu không đáng tin cậy |
-| First-wins | Giữ giá trị xuất hiện đầu tiên | Có thể gây khác biệt với parser khác |
-| Last-wins | Giữ giá trị xuất hiện cuối cùng | Dễ xảy ra ghi đè ngoài ý muốn và parser differential |
+| Reject | Reject the object when duplicate names are detected | Recommended for APIs and untrusted data |
+| First-wins | Keep the first value encountered | May diverge from other parsers |
+| Last-wins | Keep the last value encountered | Prone to unintended overwrites and parser differentials |
 
 ### Reject
 
-Reject làm hợp đồng rõ ràng: một property chỉ được xuất hiện một lần trong cùng object. Client gửi payload mơ hồ nhận lỗi ngay tại ranh giới đầu vào.
+Rejecting makes the contract explicit: a property may appear at most once in the same object. Clients sending ambiguous payloads fail immediately at the input boundary.
 
-Đây thường là lựa chọn phù hợp cho:
+This is usually the right choice for:
 
-- Field phân quyền hoặc danh tính.
-- Giá trị tiền, số lượng, trạng thái giao dịch.
-- Request có chữ ký hoặc được xác thực qua nhiều tầng.
-- Message đi qua gateway, proxy và backend khác nhau.
-- Dữ liệu lưu trữ cần replay nhất quán.
+- Authorization or identity fields.
+- Monetary values, quantities, and transaction states.
+- Signed requests or requests validated across multiple layers.
+- Messages passing through different gateways, proxies, and backends.
+- Stored data requiring deterministic replay.
 
-### First-wins và last-wins
+### First-Wins and Last-Wins
 
-Hai chính sách này chỉ nên dùng khi một giao thức legacy đã quy định rõ và tất cả thành phần tham gia đều thực hiện cùng một quy tắc. Jackson strict duplicate detection không cung cấp lựa chọn first-wins hoặc last-wins; nó là cơ chế reject.
+These two policies should only be used when a legacy protocol explicitly defines them and every participating component implements the exact same rule. Jackson's strict duplicate detection does not provide a first-wins or last-wins mode; it is a rejection mechanism.
 
-Nếu buộc phải hỗ trợ semantics cũ, hãy triển khai một parser/adapter có chủ đích, ghi lại hành vi bằng test và không để các thành phần khác tự chọn cách diễn giải. Không nên dùng Tree Model mặc định rồi giả định đó là một hợp đồng portable.
+If legacy semantics must be preserved, implement a dedicated parser/adapter deliberately, document its behavior with tests, and never leave other components to pick their own interpretation. Do not rely on the default Tree Model and assume it forms a portable contract.
 
-## 14. Vì sao duplicate names là vấn đề bảo mật?
+## 14. Why Are Duplicate Names a Security Issue?
 
-Duplicate property names có thể tạo ra cách hiểu khác nhau giữa các tầng:
+Duplicate property names can produce divergent interpretations across layers:
 
 ~~~text
-Client gửi JSON có hai field role
+Client sends JSON with two role fields
              |
              v
-Gateway / WAF đọc theo quy tắc A
+Gateway / WAF reads per rule A
              |
              v
-Backend Jackson đọc theo quy tắc B
+Backend Jackson reads per rule B
              |
              v
-Logic phân quyền dùng một giá trị khác
+Authorization logic uses a different value
 ~~~
 
-Một số tình huống cần chú ý:
+Situations to watch closely:
 
-- **Authorization:** một tầng thấy role = reader, tầng khác thấy role = administrator.
-- **Giá trị giới hạn:** validator kiểm tra limit nhỏ nhưng service thực thi limit lớn.
-- **Định tuyến:** proxy chọn tenant hoặc endpoint theo một field, backend chọn theo field còn lại.
-- **Chữ ký số:** bước canonicalization và bước xử lý nghiệp vụ có thể hiểu payload khác nhau nếu duplicate không được quy định.
-- **Audit:** log lưu một giá trị nhưng logic thực thi dùng giá trị khác.
+- **Authorization:** one layer sees role = reader, another sees role = administrator.
+- **Limit values:** a validator checks the small limit while the service enforces the large limit.
+- **Routing:** a proxy picks tenant or endpoint from one field while the backend uses the other.
+- **Digital signatures:** canonicalization and business processing can interpret the payload differently if duplicates are unspecified.
+- **Audit:** logs record one value while execution logic uses another.
 
-Đây là nhóm rủi ro parser differential hoặc request interpretation mismatch. Không cần một parser cụ thể bị lỗi; chỉ cần các thành phần hợp lệ nhưng có quy tắc duplicate khác nhau.
+This falls under parser differential or request interpretation mismatch risks. No single parser needs a bug; it suffices for valid components to follow differing duplicate rules.
 
-Với request được ký, bên xác minh chữ ký và bên thực thi phải dùng cùng một quy tắc canonicalization. Cách đơn giản và an toàn là từ chối duplicate trước khi chuyển payload sang các tầng diễn giải khác nhau, đồng thời xác định rõ thứ tự xác minh chữ ký theo giao thức.
+For signed requests, signature verification and execution must follow identical canonicalization rules. The simplest and safest policy is rejecting duplicates before passing payloads to downstream interpreters, while also defining signature verification order clearly per the protocol.
 
-## 15. Chính sách cho dữ liệu đầu vào không đáng tin cậy
+## 15. Policy for Untrusted Input Data
 
-Một chính sách đầu vào nghiêm ngặt thường gồm:
+A strict input policy typically includes:
 
-1. Giới hạn kích thước body và độ sâu JSON.
-2. Bật strict duplicate detection ở JsonFactory.
-3. Kiểm tra schema, kiểu dữ liệu và property bắt buộc.
-4. Phát hiện semantic collision do alias, case-insensitive matching hoặc naming strategy.
-5. Chỉ sau đó mới chuyển thành domain object và thực hiện side effect.
-6. Ghi nhận lỗi bằng error code và vị trí, không ghi raw payload nhạy cảm vào log.
+1. Limit body size and JSON depth.
+2. Enable strict duplicate detection on JsonFactory.
+3. Validate schema, data types, and required properties.
+4. Detect semantic collisions from aliases, case-insensitive matching, or naming strategies.
+5. Only afterward construct domain objects and execute side effects.
+6. Log errors using error codes and locations without logging raw sensitive payloads.
 
-Không nên để dữ liệu có tên trùng đi sâu vào hệ thống rồi mới kiểm tra ở tầng nghiệp vụ. Lúc đó một số thành phần có thể đã đọc và sử dụng giá trị khác nhau.
+Do not allow duplicate-name payloads deep into the system before checking at the business layer. By then, multiple components may already have read and acted on differing values.
 
-## 16. Chi phí của strict duplicate detection
+## 16. Cost of Strict Duplicate Detection
 
-Strict duplicate detection cần lưu tên field đã gặp trong mỗi object đang mở. Điều này tạo thêm chi phí bộ nhớ và CPU so với parser không kiểm tra duplicate.
+Strict duplicate detection must track field names seen in each open object. This adds memory and CPU overhead compared to a parser that skips duplicate checks.
 
-Chi phí phụ thuộc:
+Cost depends on:
 
-- Số lượng field trong mỗi object.
-- Độ sâu lồng nhau.
-- Số object được parse.
-- Độ dài và số lượng tên property khác nhau.
-- Kích thước tài liệu và tốc độ xử lý.
+- Number of fields per object.
+- Nesting depth.
+- Number of parsed objects.
+- Length and distinct count of property names.
+- Document size and throughput.
 
-Với object rất lớn có hàng chục nghìn field, tập tên đã gặp có thể chiếm bộ nhớ đáng kể. Tuy nhiên, với request JSON thông thường, chi phí thường là một đánh đổi hợp lý để có semantics rõ ràng.
+For massive objects with tens of thousands of fields, the set of seen names can occupy substantial memory. For normal JSON requests, however, the cost is typically a worthwhile trade-off for unambiguous semantics.
 
-Không nên tắt strict detection trên toàn hệ thống chỉ vì một benchmark nhỏ cho thấy overhead. Hãy đo trên payload thực tế, đặt giới hạn kích thước/độ sâu và chỉ dùng chính sách permissive ở ranh giới đã có hợp đồng legacy cụ thể.
+Do not disable strict detection system-wide just because a microbenchmark shows overhead. Benchmark realistic payloads, enforce size/depth bounds, and allow permissive policies only at boundaries with explicit legacy contracts.
 
-## 17. Kiểm thử duplicate detection
+## 17. Testing Duplicate Detection
 
-Một bộ test nên bao gồm duplicate ở nhiều cấp, tên escape và trường hợp hợp lệ có cùng tên ở các object khác nhau.
+A test suite should cover duplicates at multiple levels, escaped names, and valid cases sharing names across distinct objects.
 
-Ví dụ JUnit:
+JUnit example:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -495,11 +495,11 @@ class DuplicatePropertyTest {
 }
 ~~~
 
-Test cuối dùng escape trong JSON text block. Khi parser giải mã tên field, hai tên trở thành cùng một chuỗi. Chạy test với đúng phiên bản Jackson của ứng dụng để bảo đảm cấu hình và hành vi parser được khóa bằng kiểm thử.
+The final test uses an escape inside a JSON text block. Once the parser decodes field names, both names evaluate to the same string. Run tests against your application's exact Jackson version to lock parser configuration and behavior under test.
 
-### Kiểm thử semantic collision do alias
+### Testing Semantic Collisions from Aliases
 
-Strict parser không phát hiện hai tên khác nhau cùng ánh xạ vào một property:
+The strict parser does not detect two distinct names mapping to one property:
 
 ~~~java
 String json = """
@@ -521,53 +521,53 @@ if (root.has("accessRole") && root.has("role")) {
 }
 ~~~
 
-Đây là test cho bước schema validation bổ sung. Nó minh họa rằng parser-level duplicate detection và logical-property collision detection giải quyết hai lớp vấn đề khác nhau.
+This tests the supplementary schema validation step. It illustrates that parser-level duplicate detection and logical-property collision detection solve two distinct layers of issues.
 
-## 18. Xử lý lỗi và trả phản hồi cho client
+## 18. Handling Errors and Returning Client Responses
 
-Duplicate property là lỗi cú pháp/hợp đồng đầu vào. API nên trả lỗi 4xx phù hợp, thường là 400 Bad Request, thay vì tiếp tục xử lý với một giá trị tùy ý.
+Duplicate properties are input syntax/contract errors. APIs should return an appropriate 4xx error, typically 400 Bad Request, instead of proceeding with an arbitrary value.
 
-Thông tin lỗi có thể gồm:
+Error details can include:
 
-- Error code ổn định, ví dụ DUPLICATE_JSON_PROPERTY.
-- Tên property nếu an toàn để hiển thị.
-- Vị trí dòng/cột hoặc byte offset nếu parser cung cấp.
-- Correlation ID để tra cứu log.
+- A stable error code, such as DUPLICATE_JSON_PROPERTY.
+- The property name if safe to display.
+- Line/column position or byte offset if provided by the parser.
+- A correlation ID for log lookup.
 
-Không nên phản hồi toàn bộ payload trong error message. Request có thể chứa mật khẩu, token, thông tin cá nhân hoặc dữ liệu bí mật. Log cũng cần tránh ghi raw payload nếu không có chính sách bảo vệ.
+Never echo the entire payload in error messages. Requests can hold passwords, tokens, personal data, or secrets. Logs should also avoid storing raw payloads without protective policies.
 
-Ở tầng ứng dụng, có thể bắt JsonProcessingException hoặc JsonParseException tại boundary và chuyển thành lỗi request không hợp lệ. Không nên catch rồi bỏ qua lỗi duplicate để tiếp tục gọi service.
+At the application layer, catch JsonProcessingException or JsonParseException at the boundary and translate it into an invalid-request error. Never catch and swallow duplicate errors to proceed calling the service.
 
-## 19. Chính sách khi phải hỗ trợ hệ thống legacy
+## 19. Policy When Legacy Systems Must Be Supported
 
-Nếu một producer cũ thực sự gửi duplicate property và không thể nâng cấp ngay, hãy xử lý như một migration có thời hạn:
+If a legacy producer genuinely emits duplicate properties and cannot be upgraded immediately, treat it as a time-bounded migration:
 
-1. Xác định producer nào phát duplicate và field nào bị lặp.
-2. Kiểm tra hai giá trị có luôn giống nhau hay có trường hợp mâu thuẫn.
-3. Chọn quy tắc tạm thời theo hợp đồng legacy và thực hiện tại một adapter cô lập.
-4. Ghi metric số payload duplicate, không ghi giá trị nhạy cảm.
-5. Yêu cầu producer sửa payload.
-6. Sau thời hạn chuyển tiếp, bật strict rejection ở ranh giới chính.
-7. Xóa adapter permissive khi không còn nguồn gửi cũ.
+1. Identify which producer emits duplicates and which fields repeat.
+2. Check whether the two values are always identical or can conflict.
+3. Choose a temporary rule matching the legacy contract and isolate it inside a dedicated adapter.
+4. Emit metrics counting duplicate payloads without logging sensitive values.
+5. Request that the producer fix its payload.
+6. After the transition deadline, enable strict rejection on the main boundary.
+7. Remove the permissive adapter once legacy senders are retired.
 
-Nếu buộc phải dùng first-wins hoặc last-wins, mọi tầng trung gian, validator, signature verifier và backend phải tuân theo đúng một quy tắc. Đây vẫn là giải pháp tạm thời có rủi ro; không nên mở rộng nó thành chuẩn chung cho API mới.
+If first-wins or last-wins is forced temporarily, every intermediary, validator, signature verifier, and backend must obey the exact same rule. Treat this as a risky temporary workaround; never adopt it as a standard for new APIs.
 
-## 20. Checklist thiết kế chính sách
+## 20. Policy Design Checklist
 
-Trước khi đưa một endpoint hoặc consumer vào production, hãy xác nhận:
+Before shipping an endpoint or consumer to production, confirm:
 
-- [ ] JsonFactory bật STRICT_DUPLICATE_DETECTION ở ranh giới nhận dữ liệu.
-- [ ] Các test xác nhận duplicate ở root và object lồng nhau bị từ chối.
-- [ ] Tên field có escape được kiểm thử.
-- [ ] Cùng tên ở hai object khác nhau vẫn được chấp nhận.
-- [ ] Alias và tên canonical không thể cùng ghi một logical property mà không bị phát hiện.
-- [ ] Case-insensitive matching và naming strategy đã được xem xét.
-- [ ] Parser, gateway, signature verifier và backend dùng semantics tương thích.
-- [ ] Duplicate tạo lỗi request rõ ràng và không thực hiện side effect.
-- [ ] Log không làm lộ raw payload nhạy cảm.
-- [ ] Kích thước body và độ sâu JSON có giới hạn.
-- [ ] Ngoại lệ legacy, nếu có, có chủ sở hữu và thời điểm loại bỏ.
+- [ ] JsonFactory enables STRICT_DUPLICATE_DETECTION at the ingestion boundary.
+- [ ] Tests verify duplicates at root and inside nested objects are rejected.
+- [ ] Escaped field names are tested.
+- [ ] Same names across distinct objects remain accepted.
+- [ ] Aliases and canonical names cannot target the same logical property undetected.
+- [ ] Case-insensitive matching and naming strategies have been evaluated.
+- [ ] Parsers, gateways, signature verifiers, and backends apply compatible semantics.
+- [ ] Duplicates produce a clear request error with no side effects.
+- [ ] Logs do not expose sensitive raw payloads.
+- [ ] Body size and JSON depth are bounded.
+- [ ] Any legacy exception has an owner and a sunset date.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Tên thuộc tính trùng khiến một JSON object có nhiều cách diễn giải và có thể tạo khác biệt giữa gateway, validator, signature verifier và backend. Jackson cung cấp StreamReadFeature.STRICT_DUPLICATE_DETECTION để từ chối tên lặp ở tầng parser; đây là chính sách phù hợp cho phần lớn dữ liệu đầu vào không đáng tin cậy. FAIL_ON_READING_DUP_TREE_KEY chỉ bổ sung kiểm tra cho Tree Model. Cần nhớ parser-level detection không phát hiện hai tên khác nhau cùng ánh xạ vào một property do @JsonAlias, case-insensitive matching hoặc naming strategy; những va chạm này cần validation theo schema. Không nên dựa vào first-wins hoặc last-wins ngầm định. Hãy từ chối payload mơ hồ, kiểm thử các trường hợp escape và lồng nhau, giới hạn tài nguyên và áp dụng cùng một quy tắc ở mọi tầng xử lý dữ liệu.
+Duplicate property names give a single JSON object multiple interpretations and can create discrepancies between gateways, validators, signature verifiers, and backends. Jackson provides StreamReadFeature.STRICT_DUPLICATE_DETECTION to reject repeated names at the parser layer; this is the right default policy for most untrusted input. FAIL_ON_READING_DUP_TREE_KEY only adds checks for the Tree Model. Keep in mind that parser-level detection does not catch two distinct names mapping to the same property via @JsonAlias, case-insensitive matching, or naming strategies; those collisions require schema-level validation. Never rely on implicit first-wins or last-wins behavior. Reject ambiguous payloads, test escaped and nested cases, bound resources, and enforce one consistent rule across every data-processing layer.

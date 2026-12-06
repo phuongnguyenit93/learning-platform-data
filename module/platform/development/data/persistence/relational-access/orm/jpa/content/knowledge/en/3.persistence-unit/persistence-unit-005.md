@@ -1,107 +1,107 @@
-# Tạo và đóng EntityManager do ứng dụng quản lý
+# Creating and Closing Application-Managed EntityManager
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Persistence Unit
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Persistence Unit
 
-Một `EntityManager` là điểm truy cập chính của ứng dụng vào cơ chế persistence của JPA: tìm, thêm, cập nhật, xóa và truy vấn entity. Khi **ứng dụng tự tạo `EntityManager` từ `EntityManagerFactory`**, ứng dụng cũng phải **quyết định phạm vi sử dụng và tự đóng nó đúng lúc**. Đây được gọi là *application-managed EntityManager*.
+An `EntityManager` is an application's primary entry point into JPA's persistence mechanism: finding, adding, updating, deleting, and querying entities. When **the application creates an `EntityManager` itself from an `EntityManagerFactory`**, the application must also **determine its usage scope and close it at the right time**. This is called an *application-managed EntityManager*.
 
-Bài học tập trung vào ba việc liên kết chặt chẽ với nhau: tạo `EntityManagerFactory` từ một persistence unit, lấy và sử dụng `EntityManager` trong một đơn vị công việc, rồi đóng tài nguyên và xử lý transaction ngay cả khi xảy ra ngoại lệ.
+This lesson focuses on three tightly linked tasks: creating an `EntityManagerFactory` from a persistence unit, obtaining and using an `EntityManager` within a unit of work, and closing resources while handling transactions properly even when exceptions occur.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `EntityManagerFactory`, `EntityManager`, persistence unit, persistence context và transaction.
-- Tạo một application-managed `EntityManager` bằng `EntityManagerFactory#createEntityManager()`.
-- Chọn thời điểm mở/đóng `EntityManager` thích hợp cho một tác vụ, request hoặc unit of work.
-- Dùng `EntityTransaction` trong persistence unit kiểu `RESOURCE_LOCAL`; đảm bảo commit hoặc rollback trước khi đóng `EntityManager`.
-- Phân biệt `em.close()` và `emf.close()`, cũng như tác động của chúng lên entity đã tải.
-- Tránh dùng chung `EntityManager` giữa nhiều thread, giữ entity manager quá lâu hoặc tự đóng container-managed `EntityManager`.
-- Nhận biết trường hợp JTA/container quản lý transaction để không áp dụng nhầm mã resource-local.
+- Distinguish `EntityManagerFactory`, `EntityManager`, persistence unit, persistence context, and transaction.
+- Create an application-managed `EntityManager` using `EntityManagerFactory#createEntityManager()`.
+- Choose appropriate open/close timing for an `EntityManager` within a task, request, or unit of work.
+- Use `EntityTransaction` in a `RESOURCE_LOCAL` persistence unit, ensuring commit or rollback before closing `EntityManager`.
+- Distinguish `em.close()` from `emf.close()`, as well as their effects on loaded entities.
+- Avoid sharing an `EntityManager` across threads, holding an entity manager open too long, or manually closing a container-managed `EntityManager`.
+- Recognize JTA/container-managed transaction cases so you do not mistakenly apply resource-local code.
 
-## 2. Cần phân biệt những đối tượng nào?
+## 2. Which Objects Must Be Distinguished?
 
 ```text
-persistence.xml / cấu hình persistence unit
+persistence.xml / persistence unit configuration
                     |
                     | Persistence.createEntityManagerFactory("demoPU")
                     v
          EntityManagerFactory (EMF)
-         sống lâu, chia sẻ được
+         long-lived, shareable
                     |
                     | emf.createEntityManager()
                     v
               EntityManager (EM)
-              sống ngắn, theo một luồng thực thi
+              short-lived, scoped to an execution flow
                     |
                     v
              Persistence Context
-       quản lý các entity đang ở trạng thái managed
+       manages entities currently in managed state
                     |
-                    | flush khi cần / khi commit
+                    | flush when needed / on commit
                     v
-           Provider JPA -> JDBC -> Database
+           JPA Provider -> JDBC -> Database
 ```
 
-| Khái niệm | Vai trò | Ai chịu trách nhiệm vòng đời trong ví dụ application-managed? |
+| Concept | Role | Who Is Responsible for Lifecycle in Application-Managed Examples? |
 |---|---|---|
-| **Persistence unit** | Đơn vị cấu hình JPA: tên, danh sách entity, provider, kiểu transaction và thuộc tính kết nối | Ứng dụng/đơn vị triển khai khai báo cấu hình |
-| **EntityManagerFactory (EMF)** | Tạo các `EntityManager` theo cấu hình persistence unit | Ứng dụng tạo một lần hoặc số ít lần, đóng khi kết thúc vòng đời ứng dụng |
-| **EntityManager (EM)** | Giao diện làm việc với entity, query và persistence context | Ứng dụng tạo khi cần và **phải đóng** khi hoàn thành |
-| **Persistence context (PC)** | Tập hợp managed entity cùng cơ chế định danh và theo dõi thay đổi | Gắn với EM application-managed; được giải phóng khi EM đóng theo quy tắc lifecycle |
-| **Transaction** | Ranh giới các thay đổi được commit hoặc rollback | Với `RESOURCE_LOCAL`, ứng dụng điều khiển qua `EntityTransaction`; với JTA, transaction manager điều khiển |
-| **Database connection** | Kết nối vật lý/logic để provider gửi SQL | Provider và connection pool điều phối; không đồng nhất một-một với EM |
+| **Persistence unit** | JPA configuration unit: name, entity list, provider, transaction type, and connection properties | Application/deployment unit declares configuration |
+| **EntityManagerFactory (EMF)** | Creates `EntityManager` instances per the persistence unit configuration | Application creates once or a few times, closes when application lifecycle ends |
+| **EntityManager (EM)** | Interface for working with entities, queries, and the persistence context | Application creates when needed and **must close** when finished |
+| **Persistence context (PC)** | Set of managed entities with identity tracking and change tracking | Bound to the application-managed EM; released when EM closes per lifecycle rules |
+| **Transaction** | Boundary within which changes are committed or rolled back | With `RESOURCE_LOCAL`, controlled by application via `EntityTransaction`; with JTA, controlled by transaction manager |
+| **Database connection** | Physical/logical connection for the provider to send SQL | Provider and connection pool coordinate; not one-to-one with EM |
 
-**Hai nguyên tắc quan trọng:**
+**Two core principles:**
 
-1. `EntityManagerFactory` được thiết kế để dùng đồng thời và thường được tái sử dụng; khởi tạo EMF có thể tốn công cấu hình provider, metadata và nguồn kết nối.
-2. `EntityManager` **không thread-safe**. Mỗi luồng tác vụ cần phạm vi EM riêng; không đặt một EM dùng chung trong biến `static`, singleton service hay servlet field.
+1. `EntityManagerFactory` is designed for concurrent use and is normally reused; initializing an EMF can involve costly provider, metadata, and connection source setup.
+2. `EntityManager` is **not thread-safe**. Each task flow needs its own EM scope; never place a shared EM in a `static` field, singleton service, or servlet field.
 
-Đóng EM có nghĩa **kết thúc việc sử dụng persistence context đó**, không có nghĩa tắt cơ sở dữ liệu hay đóng toàn bộ EMF. Nhà cung cấp JPA có thể thuê/trả kết nối qua pool vào những thời điểm khác nhau.
+Closing an EM means **ending use of that persistence context**—it does not shut down the database or close the entire EMF. The JPA provider may acquire and release pooled connections at different times.
 
-## 3. Application-managed khác container-managed ở đâu?
+## 3. How Does Application-Managed Differ from Container-Managed?
 
-Có hai cách thường gặp để có một `EntityManager`:
+There are two common ways to obtain an `EntityManager`:
 
-### 3.1. Ứng dụng tự quản lý
+### 3.1. Application-Managed
 
 ```java
 EntityManager em = emf.createEntityManager();
 try {
-    // Làm việc với entity và query.
+    // Work with entities and queries.
 } finally {
-    em.close(); // Bên tạo EM chịu trách nhiệm đóng.
+    em.close(); // Whoever creates the EM is responsible for closing it.
 }
 ```
 
-Áp dụng phổ biến trong Java SE, công cụ chạy dòng lệnh, tác vụ độc lập, hoặc trường hợp ứng dụng chủ động dùng `EntityManagerFactory` dù đang chạy trong môi trường Jakarta EE.
+Commonly used in Java SE, CLI tools, standalone tasks, or cases where the application deliberately uses `EntityManagerFactory` even inside a Jakarta EE environment.
 
-### 3.2. Container/framework quản lý
+### 3.2. Container/Framework-Managed
 
 ```java
 @PersistenceContext
 private EntityManager em;
 ```
 
-Với kiểu injection này, container quản lý lifecycle của entity manager được cung cấp. Mã nghiệp vụ **không gọi `em.close()`**. Trong ứng dụng Spring, `@PersistenceContext` thường đưa vào một proxy EntityManager do framework quản lý; transaction và tài nguyên thực tế được điều phối theo cơ chế Spring.
+With this injection style, the container manages the lifecycle of the supplied entity manager. Business code **does not call `em.close()`**. In Spring applications, `@PersistenceContext` typically injects a framework-managed EntityManager proxy; actual transactions and resources are coordinated by Spring's mechanisms.
 
-| Câu hỏi | Application-managed EM | Container-managed EM |
+| Question | Application-Managed EM | Container-Managed EM |
 |---|---|---|
-| Tạo EM ở đâu? | Gọi `emf.createEntityManager()` | Container/framework cấp qua injection/proxy |
-| Ai đóng EM? | **Ứng dụng tự đóng** | Container/framework quản lý |
-| Ai quản lý transaction? | Tùy cấu hình `RESOURCE_LOCAL` hay `JTA` | Thường transaction manager của container/framework |
-| EM có thể dùng chung giữa thread không? | Không | Không suy ra underlying EM dùng chung; proxy/container áp dụng cơ chế riêng |
-| Nên dùng khi nào? | Muốn tự xác định lifecycle, tác vụ Java SE, batch độc lập | Ứng dụng dùng quản lý transaction/injection của framework |
+| Where is EM created? | Calling `emf.createEntityManager()` | Container/framework provides via injection/proxy |
+| Who closes EM? | **Application closes it** | Container/framework manages it |
+| Who manages transactions? | Depends on `RESOURCE_LOCAL` or `JTA` configuration | Usually container/framework transaction manager |
+| Can EM be shared across threads? | No | Do not assume the underlying EM is shared; proxy/container applies its own rules |
+| When to use? | When you want explicit lifecycle control, Java SE tasks, standalone batches | Applications using framework transaction management/injection |
 
-**Lưu ý:** “Application-managed EntityManager” mô tả **ai tạo và đóng EntityManager**, trong khi “resource-local/JTA” mô tả **ai quản lý transaction**. Hai trục này liên quan nhưng **không phải hai cặp đồng nghĩa**. Một application-managed EM cũng có thể tham gia transaction JTA.
+**Note:** "Application-managed EntityManager" describes **who creates and closes the EntityManager**, whereas "resource-local/JTA" describes **who manages transactions**. These two axes are related but **not synonymous pairs**. An application-managed EM can also participate in a JTA transaction.
 
-## 4. Cấu hình một persistence unit để tự tạo EntityManager
+## 4. Configuring a Persistence Unit for Creating EntityManagers Manually
 
-Để ví dụ có ngữ cảnh cụ thể, ta xây ứng dụng Java SE lưu một ghi chú đơn giản. Mã dùng API `jakarta.persistence` tương ứng dòng Jakarta Persistence hiện đại và một JPA provider như Hibernate ORM. Cần có thư viện API Jakarta Persistence, provider tương thích và JDBC driver trên classpath; chỉ chép mã Java mà thiếu các dependency này thì ứng dụng chưa chạy được.
+To give the example concrete context, we will build a Java SE app saving a simple note. The code uses the `jakarta.persistence` API from modern Jakarta Persistence and a JPA provider like Hibernate ORM. You need the Jakarta Persistence API library, a compatible provider, and a JDBC driver on the classpath; simply copying the Java code without these dependencies will not run.
 
-### 4.1. Khai báo `META-INF/persistence.xml`
+### 4.1. Declaring `META-INF/persistence.xml`
 
-Đặt file dưới `src/main/resources/META-INF/persistence.xml` nếu dự án dùng bố cục Maven/Gradle thông dụng.
+Place the file under `src/main/resources/META-INF/persistence.xml` if the project uses standard Maven/Gradle layout.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -122,7 +122,7 @@ Với kiểu injection này, container quản lý lifecycle của entity manager
             <property name="jakarta.persistence.jdbc.user" value="sa"/>
             <property name="jakarta.persistence.jdbc.password" value=""/>
 
-            <!-- Chỉ dành cho môi trường học tập với database tạm. -->
+            <!-- Only for learning environments with a temporary database. -->
             <property name="hibernate.hbm2ddl.auto" value="create-drop"/>
             <property name="hibernate.show_sql" value="true"/>
             <property name="hibernate.format_sql" value="true"/>
@@ -131,17 +131,17 @@ Với kiểu injection này, container quản lý lifecycle của entity manager
 </persistence>
 ```
 
-Giải thích:
+Explanation:
 
-- `name="demoPU"`: định danh persistence unit, phải trùng tên truyền cho `Persistence.createEntityManagerFactory("demoPU")`.
-- `transaction-type="RESOURCE_LOCAL"`: transaction được quản lý cục bộ qua `em.getTransaction()`.
-- `provider`: chỉ định Hibernate làm implementation JPA; các thuộc tính có tiền tố `hibernate.` là tính năng provider, không phải API chung.
-- `jakarta.persistence.jdbc.*`: cấu hình JDBC trong mô hình Java SE mẫu.
-- `create-drop`: chỉ tiện cho database H2 tạm dùng khi học; **không dùng cho môi trường có dữ liệu cần giữ**. Hệ thống thật nên có migration và chiến lược quản lý schema rõ ràng.
+- `name="demoPU"`: persistence unit identifier; must match the name passed to `Persistence.createEntityManagerFactory("demoPU")`.
+- `transaction-type="RESOURCE_LOCAL"`: transactions are managed locally via `em.getTransaction()`.
+- `provider`: specifies Hibernate as the JPA implementation; properties prefixed with `hibernate.` are provider features, not part of the standard API.
+- `jakarta.persistence.jdbc.*`: JDBC configuration in the sample Java SE setup.
+- `create-drop`: convenient only for a temporary H2 database while learning; **do not use in environments with data to keep**. Real systems should have explicit migrations and schema management strategies.
 
-Ví dụ sử dụng H2 in-memory. Với PostgreSQL, MySQL hoặc Oracle, cần đổi driver, URL, thông tin đăng nhập và bảo đảm schema tương thích. Các thông số kết nối thực tế không nên hard-code bí mật vào mã nguồn chia sẻ.
+The example uses in-memory H2. For PostgreSQL, MySQL, or Oracle, change the driver, URL, credentials, and ensure schema compatibility. Real connection details should not have secrets hard-coded in shared source code.
 
-### 4.2. Entity tối giản
+### 4.2. Minimal Entity
 
 ```java
 package demo;
@@ -165,7 +165,7 @@ public class Note {
     private String content;
 
     protected Note() {
-        // Constructor không tham số để provider khởi tạo entity.
+        // No-arg constructor for the provider to instantiate the entity.
     }
 
     public Note(String content) {
@@ -186,11 +186,11 @@ public class Note {
 }
 ```
 
-Khi viết `new Note("...")`, đối tượng chỉ là entity mới (transient), chưa được đăng ký với persistence context. Gọi `em.persist(note)` trong một transaction phù hợp sẽ khiến entity được quản lý và được lên lịch lưu vào database.
+When writing `new Note("...")`, the object is only a new (transient) entity, not yet registered with a persistence context. Calling `em.persist(note)` inside an appropriate transaction causes the entity to become managed and scheduled to be saved to the database.
 
-## 5. Tạo EntityManagerFactory rồi tạo EntityManager
+## 5. Creating EntityManagerFactory, Then Creating EntityManager
 
-### 5.1. Đoạn mã khởi tạo
+### 5.1. Initialization Snippet
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -205,7 +205,7 @@ try {
 
     try {
         System.out.println("EM open = " + em.isOpen());
-        // Tác vụ sử dụng em ở đây.
+        // Operations using em go here.
     } finally {
         em.close();
     }
@@ -214,39 +214,39 @@ try {
 }
 ```
 
-Cách đọc đoạn mã:
+How to read the snippet:
 
-1. `Persistence.createEntityManagerFactory("demoPU")` tìm persistence unit theo tên, tải provider và tạo EMF. Đây thường là hoạt động khởi động ứng dụng, không phải thao tác chạy lại cho mỗi query.
-2. `emf.createEntityManager()` tạo **một EM mới** với persistence context gắn với nó.
-3. Thực hiện các thao tác JPA trong phạm vi `try`.
-4. Khối `finally` bảo đảm ứng dụng có cơ hội đóng EM kể cả khi thao tác phát sinh ngoại lệ.
-5. EMF chỉ được đóng khi ứng dụng hoàn tất việc sử dụng tất cả EM do nó tạo ra.
+1. `Persistence.createEntityManagerFactory("demoPU")` looks up the persistence unit by name, loads the provider, and creates the EMF. This is usually an application startup operation, not something repeated per query.
+2. `emf.createEntityManager()` creates **a new EM** with a persistence context attached to it.
+3. Perform JPA operations within the `try` scope.
+4. The `finally` block ensures the application gets to close the EM even if operations throw an exception.
+5. EMF is closed only when the application finishes using all EMs created from it.
 
-Mô hình vòng đời phổ biến:
+Common lifecycle pattern:
 
 ```text
-Ứng dụng bắt đầu
+Application starts
   |
-  +-- tạo EMF -----------------------+
-  |                                 |
-  |   Tác vụ A: tạo EM A            |
-  |      tìm / ghi / truy vấn       |
-  |      commit hoặc rollback       |
-  |      close EM A                 |
-  |                                 |
-  |   Tác vụ B: tạo EM B            |
-  |      tìm / ghi / truy vấn       |
-  |      commit hoặc rollback       |
-  |      close EM B                 |
-  |                                 |
-  +-- ứng dụng dừng: close EMF -----+
+  +-- create EMF ----------------------+
+  |                                    |
+  |   Task A: create EM A              |
+  |      find / write / query          |
+  |      commit or rollback            |
+  |      close EM A                    |
+  |                                    |
+  |   Task B: create EM B              |
+  |      find / write / query          |
+  |      commit or rollback            |
+  |      close EM B                    |
+  |                                    |
+  +-- application stops: close EMF ----+
 ```
 
-**Không mở một EM mới cho từng entity hoặc từng lệnh `find` trong cùng đơn vị nghiệp vụ cần transaction thống nhất.** Thay vào đó, xác định ranh giới unit of work rồi sử dụng một EM/transaction trong phạm vi đó. Ngược lại, không giữ EM sống suốt toàn bộ vòng đời ứng dụng chỉ vì EMF cũng sống lâu.
+**Do not open a new EM for every entity or every `find` call within the same business unit needing a single transaction.** Instead, define the unit-of-work boundary and use one EM/transaction within that scope. Conversely, do not keep an EM alive for the entire application lifetime merely because the EMF lives that long.
 
-### 5.2. EMF thường được tạo một lần
+### 5.2. EMF Is Usually Created Once
 
-Trong một service tự quản lý, có thể nhận EMF qua constructor và mở một EM trong từng public operation:
+In a self-managed service, you can accept an EMF via constructor and open an EM per public operation:
 
 ```java
 public final class NoteService {
@@ -267,15 +267,15 @@ public final class NoteService {
 }
 ```
 
-Đây là minh họa lifecycle. Entity trả về đã ra khỏi persistence context khi method kết thúc và sẽ ở trạng thái detached theo trường hợp thông thường; nó không thích hợp để dựa vào lazy loading ngoài phương thức. Với API/service thực tế, trả một DTO chỉ chứa dữ liệu cần dùng thường rõ ràng hơn.
+This illustrates lifecycle management. The returned entity has left the persistence context when the method ends and is typically detached; it is unsuitable to rely on lazy loading outside the method. In real APIs/services, returning a DTO containing only needed data is usually clearer.
 
-Service ở trên **không tự đóng EMF** vì EMF được truyền vào và thuộc quyền sở hữu của phần khởi tạo ứng dụng. Quy tắc sở hữu tài nguyên nên rõ ràng: **bên tạo EMF ở bootstrap quản lý `emf.close()`; bên tạo EM quản lý `em.close()`**.
+The service above **does not close the EMF itself** because the EMF is passed in and owned by the application initialization layer. Resource ownership rules should be clear: **the bootstrap creator manages `emf.close()`; the EM creator manages `em.close()`**.
 
-## 6. Ví dụ hoàn chỉnh: ghi dữ liệu và đóng tài nguyên an toàn
+## 6. Complete Example: Writing Data and Safely Closing Resources
 
-Với `RESOURCE_LOCAL`, ứng dụng dùng `EntityTransaction` lấy từ chính EM. Cần kết thúc transaction bằng commit hoặc rollback **trước khi đóng EM**.
+With `RESOURCE_LOCAL`, the application uses `EntityTransaction` obtained from the EM itself. You must finish the transaction with commit or rollback **before closing the EM**.
 
-Tạo class `demo.App`:
+Create class `demo.App`:
 
 ```java
 package demo;
@@ -292,9 +292,9 @@ public class App {
                 Persistence.createEntityManagerFactory("demoPU");
 
         try {
-            Long noteId = createNote(emf, "Hoc EntityManager");
+            Long noteId = createNote(emf, "Learn EntityManager");
             readNote(emf, noteId);
-            updateNote(emf, noteId, "Da hieu lifecycle");
+            updateNote(emf, noteId, "Understood lifecycle");
             readNote(emf, noteId);
         } finally {
             if (emf.isOpen()) {
@@ -347,7 +347,7 @@ public class App {
                 }
 
                 note.changeContent(content);
-                // Managed entity: JPA theo dõi thay đổi.
+                // Managed entity: JPA tracks changes.
                 tx.commit();
             } catch (RuntimeException failure) {
                 rollbackIfActive(tx, failure);
@@ -389,29 +389,29 @@ public class App {
 }
 ```
 
-Điểm đáng chú ý trong ví dụ:
+Notable points in the example:
 
-- **Một EMF** phục vụ toàn bộ chương trình; ba method sử dụng EM riêng cho các unit of work.
-- `createNote` có transaction để lưu entity mới; `updateNote` có transaction để áp dụng dirty checking.
-- `readNote` sử dụng `find` cho tác vụ đọc đơn giản ngoài transaction tường minh. JPA cho phép nhiều thao tác đọc kiểu này, nhưng nếu cần ảnh chụp dữ liệu nhất quán qua nhiều truy vấn, khóa hoặc chính sách truy cập cụ thể, nên định nghĩa transaction đọc phù hợp.
-- Nếu bất kỳ thao tác trong transaction thất bại, chương trình kiểm tra transaction có còn active không trước khi rollback, rồi ném tiếp lỗi ban đầu. Ngoại lệ khi rollback được thêm dưới dạng suppressed exception.
-- Mỗi `EntityManager` được đóng trong `finally`, kể cả khi có lỗi ở khối xử lý; EMF được đóng ở cuối `main`.
-- Trong `updateNote`, entity lấy qua `em.find` đang managed nên thay đổi `content` được provider theo dõi; không cần gọi một API `update()` riêng.
-- Mã dùng `getTransaction()` vì persistence unit là `RESOURCE_LOCAL`; **không sao chép cách quản lý này nguyên xi sang application-managed EM tham gia JTA**.
+- **One EMF** serves the entire program; three methods use separate EMs for their units of work.
+- `createNote` uses a transaction to save the new entity; `updateNote` uses a transaction so dirty checking applies.
+- `readNote` uses `find` for a simple read outside an explicit transaction. JPA permits many read operations like this, though if you need a consistent snapshot across multiple queries, locking, or specific access policies, define an appropriate read transaction.
+- If any operation inside a transaction fails, the program checks whether the transaction is still active before rolling back, then rethrows the original error. Any exception during rollback is added as a suppressed exception.
+- Every `EntityManager` is closed in `finally`, even when errors occur in the processing block; EMF is closed at the end of `main`.
+- In `updateNote`, the entity fetched via `em.find` is managed, so changing `content` is tracked by the provider; there is no need to call a separate `update()` API.
+- The code uses `getTransaction()` because the persistence unit is `RESOURCE_LOCAL`; **do not copy this management pattern verbatim to an application-managed EM participating in JTA**.
 
-SQL sinh ra, thời điểm `INSERT` thực hiện và chiến lược lấy khóa phụ thuộc provider, database, mapping và flush. Với `GenerationType.IDENTITY`, provider có thể phải chèn hàng sớm để lấy ID, trước khi ứng dụng gọi `commit()`. Dù SQL đã chạy thì transaction vẫn có thể rollback.
+Generated SQL, when `INSERT` executes, and key retrieval strategy depend on the provider, database, mapping, and flush behavior. With `GenerationType.IDENTITY`, the provider may need to insert the row early to obtain the ID before the application calls `commit()`. Even if SQL has already run, the transaction can still roll back.
 
-## 7. `close()` thực sự làm gì?
+## 7. What Does `close()` Actually Do?
 
-Khi gọi:
+When calling:
 
 ```java
 em.close();
 ```
 
-JPA kết thúc quyền sử dụng EM đó và giải phóng các tài nguyên liên quan theo cơ chế provider. Đối với một application-managed persistence context thông thường, các entity đã được quản lý không còn tiếp tục được EM cũ theo dõi sau khi context kết thúc.
+JPA ends permission to use that EM and releases associated resources according to the provider's mechanism. For a typical application-managed persistence context, already managed entities are no longer tracked by the old EM after the context ends.
 
-### 7.1. Trước và sau `close()`
+### 7.1. Before and After `close()`
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -420,7 +420,7 @@ Note detachedNote;
 try {
     detachedNote = em.find(Note.class, existingId);
 
-    System.out.println(em.contains(detachedNote)); // true nếu tìm thấy
+    System.out.println(em.contains(detachedNote)); // true if found
     System.out.println(em.isOpen());                 // true
 } finally {
     em.close();
@@ -428,45 +428,45 @@ try {
 
 System.out.println(em.isOpen()); // false
 
-// Nếu detachedNote khác null, object Java vẫn tồn tại,
-// nhưng thay đổi tiếp theo không được EM cũ theo dõi.
+// If detachedNote is non-null, the Java object still exists,
+// but subsequent changes are not tracked by the old EM.
 ```
 
-`existingId` trong ví dụ là ID một `Note` đã tồn tại. Phép `contains` cần object hợp lệ; nếu `find` trả `null`, phải kiểm tra trước khi gọi.
+`existingId` in the example is the ID of an existing `Note`. `contains` requires a valid object; if `find` returns `null`, check before calling.
 
-**Sau khi đóng EM:**
+**After closing the EM:**
 
-- `em.isOpen()` trả về `false`.
-- Không dùng tiếp EM đã đóng để `find`, `persist`, query hoặc thao tác persistence khác; các thao tác không hợp lệ có thể ném `IllegalStateException`.
-- Object Java đã tải vẫn có thể được giữ và đọc **những thuộc tính đã sẵn có trong bộ nhớ**.
-- Nếu object có association lazy chưa được nạp, truy cập sau khi context đóng có thể gây ngoại lệ do provider không thể tải tiếp.
-- Thay đổi trên object detached không tự được EM cũ flush. Muốn cập nhật trong unit of work mới phải dùng cơ chế phù hợp như tìm lại entity theo ID rồi sửa, hoặc `merge` và thao tác trên giá trị trả về.
+- `em.isOpen()` returns `false`.
+- Do not continue using a closed EM to `find`, `persist`, query, or perform other persistence operations; invalid calls can throw `IllegalStateException`.
+- Loaded Java objects can still be held and have **properties already loaded in memory** read.
+- If an object has unloaded lazy associations, accessing them after the context closes can throw an exception because the provider cannot load further data.
+- Changes on a detached object are not automatically flushed by the old EM. To update in a new unit of work, use a proper mechanism such as finding the entity again by ID and editing it, or calling `merge` and working with the returned value.
 
-`em.close()` **không** tự đồng nghĩa với `tx.commit()` hoặc `tx.rollback()`. Luồng xử lý phải tự kết thúc transaction trước khi close, không dựa vào hành vi dọn dẹp bất định khi vẫn còn transaction đang hoạt động.
+`em.close()` does **not** automatically mean `tx.commit()` or `tx.rollback()`. Processing code must terminate transactions explicitly before closing, rather than relying on indeterminate cleanup behavior while a transaction is still active.
 
-### 7.2. `em.close()` và `emf.close()` không thay thế nhau
+### 7.2. `em.close()` and `emf.close()` Do Not Replace Each Other
 
-| Lệnh | Phạm vi kết thúc | Thời điểm thường dùng |
+| Call | Scope Ended | Typical Timing |
 |---|---|---|
-| `em.close()` | Một EntityManager và persistence context do ứng dụng quản lý | Sau khi unit of work kết thúc |
-| `emf.close()` | EntityManagerFactory, metadata và tài nguyên thuộc factory theo cơ chế provider | Khi ứng dụng/module ngừng sử dụng persistence unit |
-| `tx.commit()` | Xác nhận transaction | Khi toàn bộ thay đổi thành công |
-| `tx.rollback()` | Hủy transaction chưa commit | Khi unit of work thất bại |
-| `em.clear()` | Gỡ các managed entity khỏi persistence context nhưng EM vẫn mở | Khi chủ động giải phóng theo dõi entity, ví dụ batch có kiểm soát |
-| `em.detach(entity)` | Gỡ một entity khỏi persistence context | Khi không muốn tiếp tục theo dõi một object cụ thể |
+| `em.close()` | One application-managed EntityManager and its persistence context | After the unit of work finishes |
+| `emf.close()` | EntityManagerFactory, metadata, and factory-owned resources per provider | When the application/module stops using the persistence unit |
+| `tx.commit()` | Confirms the transaction | When all changes succeed |
+| `tx.rollback()` | Discards uncommitted transaction | When the unit of work fails |
+| `em.clear()` | Detaches managed entities from the persistence context while EM remains open | When intentionally releasing entity tracking, e.g., controlled batching |
+| `em.detach(entity)` | Detaches a single entity from the persistence context | When you no longer want a specific object tracked |
 
-`clear()` và `detach()` **không đóng EM**. `flush()` gửi các thay đổi đang chờ xuống database nhưng **không cam kết transaction**; nó cũng không thay thế `close()`.
+`clear()` and `detach()` **do not close the EM**. `flush()` sends pending changes to the database, **does not commit the transaction**, and does not replace `close()`.
 
-## 8. Chọn phạm vi sống của EntityManager
+## 8. Choosing the Lifespan of EntityManager
 
-`EntityManager` nên có **phạm vi được định nghĩa và ngắn nhất đủ cho một đơn vị nghiệp vụ**.
+An `EntityManager` should have **the shortest well-defined scope sufficient for one business unit of work**.
 
-### 8.1. Mỗi unit of work một EntityManager
+### 8.1. One EntityManager per Unit of Work
 
-Ví dụ tác vụ “tạo đơn hàng và ghi chi tiết đơn” gồm nhiều lệnh `persist`. Nếu các lệnh phải thành công hoặc thất bại cùng nhau, nên dùng **cùng EM và transaction**:
+For example, the task "create an order and save order line items" involves multiple `persist` calls. If the calls must succeed or fail together, use **the same EM and transaction**:
 
 ```text
-Bắt đầu xử lý use case
+Start use case processing
   |
   +-- createEntityManager()
   |
@@ -474,41 +474,41 @@ Bắt đầu xử lý use case
   |       +-- persist(Order)
   |       +-- persist(OrderLine 1)
   |       +-- persist(OrderLine 2)
-  |       +-- kiểm tra dữ liệu / flush nếu cần
+  |       +-- validate data / flush if needed
   |
-  +-- tx.commit() hoặc tx.rollback()
+  +-- tx.commit() or tx.rollback()
   |
   +-- em.close()
   |
-Kết thúc use case
+End use case
 ```
 
-Mở nhiều EM độc lập cho từng thao tác của cùng use case sẽ làm khó việc giữ một ranh giới transaction thống nhất và khiến entity ở các context khác nhau không còn cùng trạng thái quản lý.
+Opening separate EMs for each operation of the same use case makes maintaining a unified transaction boundary difficult and causes entities in different contexts to lose shared management state.
 
-### 8.2. Trong ứng dụng web
+### 8.2. In Web Applications
 
-Nếu tự quản lý EM, có thể mở lúc bắt đầu một yêu cầu nghiệp vụ và đóng trong `finally` sau khi công việc kết thúc. Tuy nhiên, transaction chỉ nên bao quanh phần cần bảo đảm nhất quán; không nên để transaction mở trong lúc chờ người dùng, gọi mạng chậm hoặc xử lý ngoài phạm vi database.
+If managing EMs manually, you can open one at the start of a business request and close it in `finally` after work completes. However, transactions should wrap only the part requiring consistency; do not keep transactions open while waiting on user input, slow network calls, or non-database work.
 
-Không đặt EM trong singleton controller/service như một field dùng chung cho tất cả HTTP request. Mỗi request/luồng độc lập cần EM scope phù hợp.
+Do not place an EM in a singleton controller/service as a shared field across all HTTP requests. Each independent request/thread needs its own EM scope.
 
-### 8.3. Trong batch
+### 8.3. In Batch Jobs
 
-Khi xử lý hàng chục nghìn bản ghi, một EM có thể tích lũy quá nhiều managed entity trong first-level cache. Tùy yêu cầu transaction, thường cần xử lý theo lô nhỏ, `flush()` và `clear()` có kiểm soát hoặc tạo EM mới cho mỗi chunk. Nhưng `clear()` sẽ detach các entity hiện tại; nếu còn thao tác tiếp trên chúng, cần hiểu trạng thái trước khi làm.
+When processing tens of thousands of records, a single EM can accumulate too many managed entities in the first-level cache. Depending on transaction requirements, you often need to process in small batches, `flush()` and `clear()` in a controlled way, or create a new EM per chunk. Note that `clear()` detaches current entities; if you still need to operate on them, understand their state before proceeding.
 
-**Không có một kích thước scope mặc định tốt cho mọi hệ thống.** Ranh giới transaction, số entity, concurrency và lượng dữ liệu thực tế sẽ quyết định cách chia.
+**There is no one-size-fits-all default scope size.** Transaction boundaries, entity counts, concurrency, and actual data volume dictate how work is divided.
 
-## 9. Các lỗi và tình huống dễ gặp
+## 9. Common Mistakes and Edge Cases
 
-### 9.1. Quên đóng EM
+### 9.1. Forgetting to Close EM
 
 ```java
 public Note find(Long id) {
     EntityManager em = emf.createEntityManager();
-    return em.find(Note.class, id); // Không có em.close().
+    return em.find(Note.class, id); // Missing em.close().
 }
 ```
 
-Code trên tạo EM mới mỗi lần gọi nhưng bỏ quên đóng. Về lâu dài có thể tích lũy persistence context và tài nguyên provider, làm tăng bộ nhớ hoặc gây cạn kết nối tùy cách quản lý kết nối. Sửa bằng `try/finally`:
+The code above creates a new EM on each call but forgets to close it. Over time, this can accumulate persistence contexts and provider resources, increasing memory usage or exhausting connections depending on connection management. Fix with `try/finally`:
 
 ```java
 public Note find(Long id) {
@@ -521,27 +521,27 @@ public Note find(Long id) {
 }
 ```
 
-### 9.2. Đóng EM trước khi transaction kết thúc
+### 9.2. Closing EM Before Transaction Ends
 
 ```java
 EntityManager em = emf.createEntityManager();
 EntityTransaction tx = em.getTransaction();
 
 tx.begin();
-em.persist(new Note("Chua commit"));
-em.close(); // Sai thiết kế: chưa commit hoặc rollback.
+em.persist(new Note("Not committed"));
+em.close(); // Design flaw: neither committed nor rolled back.
 ```
 
-Lệnh `close` không phải công cụ hoàn thành giao dịch. Cần xử lý commit/rollback rõ ràng, rồi đóng EM trong `finally`. Với transaction JTA, thời điểm đóng khi giao dịch còn active có quy định riêng về kết thúc context, nhưng không nên dựa vào nó để thay thế quản lý transaction.
+`close` is not a transaction-completion tool. Handle commit/rollback explicitly, then close EM in `finally`. With JTA transactions, closing while a transaction is active follows specific context-termination rules, but should not be relied on to replace transaction management.
 
-### 9.3. Dùng lại EM sau khi đã đóng
+### 9.3. Reusing EM After Closing
 
 ```java
 em.close();
-// em.find(Note.class, 10L); // Không dùng EM đã đóng.
+// em.find(Note.class, 10L); // Do not use a closed EM.
 ```
 
-Muốn thực hiện tác vụ mới, tạo EM mới từ EMF vẫn còn mở:
+To perform a new task, create a new EM from the still-open EMF:
 
 ```java
 EntityManager another = emf.createEntityManager();
@@ -552,7 +552,7 @@ try {
 }
 ```
 
-### 9.4. Đóng EMF mỗi lần gọi repository
+### 9.4. Closing EMF on Every Repository Call
 
 ```java
 EntityManagerFactory emf =
@@ -561,15 +561,15 @@ EntityManagerFactory emf =
 EntityManager em = emf.createEntityManager();
 // ...
 em.close();
-emf.close(); // Hợp lý nếu ứng dụng thực sự kết thúc ở đây.
+emf.close(); // Reasonable only if the application truly ends here.
 ```
 
-Nếu đoạn mã nằm trong một method được gọi liên tục, tạo và đóng EMF ở mỗi lần gọi sẽ gây khởi tạo lặp không cần thiết. Đặt vòng đời EMF tại bootstrap/shutdown hoặc cấu hình dependency injection phù hợp; EM mới là thứ thường xuyên được tạo và đóng theo unit of work.
+If this snippet sits inside a frequently called method, creating and closing EMF on every call causes unnecessary repeated initialization. Place EMF's lifecycle at bootstrap/shutdown or in appropriate dependency injection config; EM is what should frequently be created and closed per unit of work.
 
-### 9.5. Dùng cùng EM trong nhiều thread
+### 9.5. Using the Same EM Across Multiple Threads
 
 ```java
-// Tránh: singleton giữ một EntityManager dùng chung.
+// Avoid: singleton holding a shared EntityManager.
 class UnsafeNoteService {
     private final EntityManager em;
 
@@ -579,9 +579,9 @@ class UnsafeNoteService {
 }
 ```
 
-EM gắn với persistence context có trạng thái thay đổi và không an toàn cho truy cập đồng thời. Dùng chung EM giữa các request có thể gây dữ liệu stale, va chạm transaction hoặc lỗi khó tái hiện. EMF mới là tài nguyên được phép chia sẻ; từng thread/tác vụ tạo EM riêng và tự đóng.
+EM is tied to a mutable persistence context and is not safe for concurrent access. Sharing an EM across requests can cause stale data, transaction collisions, or hard-to-reproduce bugs. EMF is the shareable resource; each thread/task creates and closes its own EM.
 
-### 9.6. Truy cập lazy attribute sau khi đóng EM
+### 9.6. Accessing Lazy Attributes After Closing EM
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -592,13 +592,13 @@ try {
     em.close();
 }
 
-// Nếu order.customer là lazy và chưa được nạp,
-// order.getCustomer().getName() có thể thất bại.
+// If order.customer is lazy and not loaded yet,
+// order.getCustomer().getName() may fail.
 ```
 
-`Order` và `orderId` ở đây tượng trưng cho entity quan hệ trong dự án có mapping sẵn. Cách giải quyết thường là tải đúng association trong use case còn mở context (fetch join, entity graph, projection/DTO) rồi trả dữ liệu cần dùng; không kéo dài EM chỉ để tránh lỗi lazy loading.
+`Order` and `orderId` here represent relational entities in a project with existing mappings. The usual solution is to load the needed association within the use case while the context is still open (fetch join, entity graph, projection/DTO) and return the required data; do not stretch EM lifetime merely to avoid lazy loading errors.
 
-### 9.7. Hiểu nhầm `merge` là “mở lại” entity đã detached
+### 9.7. Mistaking `merge` for "Reopening" a Detached Entity
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -607,7 +607,7 @@ try {
     tx.begin();
 
     Note managed = em.merge(detachedNote);
-    managed.changeContent("Noi dung moi");
+    managed.changeContent("New content");
 
     tx.commit();
 } finally {
@@ -615,92 +615,92 @@ try {
 }
 ```
 
-Ví dụ giả sử `detachedNote` hợp lệ và được cung cấp từ trước. `merge` sao chép trạng thái vào **managed instance được trả về**; không khiến tham chiếu `detachedNote` ban đầu tự trở thành managed. Trong mã thật, cần rollback khi có lỗi theo mẫu tại phần 6. Với quy trình cập nhật bình thường, tìm entity theo ID rồi thay đổi các field cho phép là phương án rõ quyền sửa hơn.
+The example assumes `detachedNote` is valid and already provided. `merge` copies state into **the returned managed instance**; it does not make the original `detachedNote` reference itself become managed. In production code, roll back on errors following the pattern in section 6. For normal update workflows, finding the entity by ID and modifying allowed fields makes edit permissions clearer.
 
-## 10. Một số điểm nâng cao cần đặt đúng ngữ cảnh
+## 10. Advanced Points to Place in Context
 
-### 10.1. Application-managed EM với JTA
+### 10.1. Application-Managed EM with JTA
 
-Nếu persistence unit khai báo `transaction-type="JTA"` hoặc EMF được cấu hình theo JTA, ứng dụng **không quản lý transaction qua `em.getTransaction()` như ví dụ `RESOURCE_LOCAL`**. Giao dịch được điều phối bởi JTA transaction manager. EM do ứng dụng tạo vẫn phải được ứng dụng đóng; tùy cách tạo, trạng thái đồng bộ và thời điểm transaction bắt đầu, có thể cần `em.joinTransaction()` để EM tham gia giao dịch hiện tại.
+If the persistence unit declares `transaction-type="JTA"` or EMF is configured for JTA, the application **must not manage transactions via `em.getTransaction()` as in the `RESOURCE_LOCAL` example**. Transactions are coordinated by the JTA transaction manager. An application-created EM still must be closed by the application; depending on creation mode, synchronization state, and when the transaction began, `em.joinTransaction()` may be needed for the EM to join the active transaction.
 
-Như vậy:
+Thus:
 
 ```text
-Ai quản lý EntityManager?          Ứng dụng / Container
-Ai quản lý transaction?            RESOURCE_LOCAL / JTA
+Who manages EntityManager?          Application / Container
+Who manages transactions?           RESOURCE_LOCAL / JTA
 ```
 
-Hai quyết định phải được xem độc lập. Không sao chép transaction code của Java SE resource-local vào một Jakarta EE/Spring JTA transaction nếu chưa hiểu transaction manager hiện tại.
+These two decisions must be considered independently. Do not copy Java SE resource-local transaction code into a Jakarta EE/Spring JTA transaction without understanding the active transaction manager.
 
-### 10.2. Application-managed không mặc nhiên có transaction dài
+### 10.2. Application-Managed Does Not Automatically Imply Long Transactions
 
-Persistence context của một application-managed EM có thể tồn tại qua nhiều transaction nếu ứng dụng giữ EM mở. Điều này **không có nghĩa nên giữ một EM qua nhiều request**, cũng không có nghĩa những thay đổi ở transaction trước mặc nhiên được commit. Giữ context lâu làm tăng nguy cơ entity stale và tài nguyên khó quản lý. Khi muốn tạo unit of work mới, tạo EM mới thường đơn giản và dễ dự đoán hơn.
+An application-managed EM's persistence context can span multiple transactions if the application keeps the EM open. That **does not mean you should keep one EM across multiple requests**, nor does it mean changes from a prior transaction are automatically committed. Keeping contexts open long increases the risk of stale entities and hard-to-manage resources. When starting a new unit of work, creating a new EM is usually simpler and more predictable.
 
-### 10.3. `EntityManager` không nhất thiết giữ một JDBC connection liên tục
+### 10.3. `EntityManager` Does Not Necessarily Hold a JDBC Connection Continuously
 
-Tạo EM không nhất thiết ngay lập tức lấy một kết nối vật lý từ pool; provider có thể chỉ cần connection lúc phát SQL và có thể trả connection theo chiến lược quản lý của provider. Ngược lại, quên đóng EM vẫn là lỗi quản lý tài nguyên dù tại thời điểm đó chưa quan sát được một connection đang bị giữ. Vì vậy **không dùng số connection nhìn thấy làm thước đo duy nhất** cho việc EM đã được đóng đúng hay chưa.
+Creating an EM does not necessarily grab a physical connection from the pool immediately; the provider may only acquire a connection when issuing SQL and return it per the provider's management strategy. Conversely, forgetting to close an EM is still a resource management bug even if no held connection is observed at that moment. Therefore, **do not use visible connection count as the sole metric** of whether EMs are closed properly.
 
-### 10.4. `try-with-resources` có dùng được không?
+### 10.4. Can `try-with-resources` Be Used?
 
-Không nên mặc định giả định mọi phiên bản `EntityManager` đang dùng đều thực thi `AutoCloseable` theo cùng API. Mẫu `try/finally` là cách minh họa tương thích và rõ ràng về quyền sở hữu tài nguyên. Nếu ứng dụng tự tạo một wrapper triển khai `AutoCloseable`, có thể dùng `try-with-resources` cho wrapper đó, nhưng wrapper vẫn phải gọi `em.close()` và xử lý transaction đúng.
+Do not assume every `EntityManager` version in use implements `AutoCloseable` under the exact same API. The `try/finally` pattern is compatible and explicit about resource ownership. If an application writes its own wrapper implementing `AutoCloseable`, `try-with-resources` can be used on that wrapper, though the wrapper still must call `em.close()` and handle transactions properly.
 
-### 10.5. Tránh nhầm connection pool với EMF
+### 10.5. Do Not Confuse Connection Pools with EMF
 
-Ứng dụng có thể dùng `DataSource`/connection pool được container quản lý hoặc do provider tích hợp. `emf.close()` dọn tài nguyên **thuộc quyền sở hữu của EMF/provider**; không thể suy ra nó sẽ đóng mọi `DataSource` bên ngoài được cấp cho provider. Vòng đời của EM, EMF, pool và database là bốn vấn đề riêng.
+Applications can use a container-managed `DataSource`/connection pool or one integrated by the provider. `emf.close()` cleans up resources **owned by the EMF/provider**; you cannot assume it shuts down every external `DataSource` supplied to the provider. The lifecycles of EM, EMF, pool, and database are four separate concerns.
 
-## 11. Bài thực hành: quan sát lifecycle từng bước
+## 11. Practice Exercise: Observing the Lifecycle Step by Step
 
-Sử dụng cấu hình và `Note` ở phần 4–6. Trong môi trường học tập, bật SQL logging của provider và thực hiện các thao tác sau:
+Use the configuration and `Note` from sections 4–6. In a learning environment, enable the provider's SQL logging and perform these steps:
 
-1. Khởi động `EntityManagerFactory` một lần; tạo EM A, quan sát `emA.isOpen()`.
-2. Mở transaction A, `persist(new Note("Ban dau"))`, commit, ghi nhận ID.
-3. Trong EM A, gọi `find` hai lần cùng ID và quan sát hai tham chiếu object có giống nhau không.
-4. Đóng EM A; kiểm tra `emA.isOpen()`; giữ một tham chiếu tới entity đã được tìm.
-5. Đổi nội dung trên object sau khi EM A đóng, nhưng **không gọi `merge`**.
-6. Tạo EM B, `find` theo cùng ID; quan sát giá trị trong database có đổi theo bước 5 không.
-7. Trong EM B, mở transaction, đổi nội dung managed entity rồi rollback; mở EM C để kiểm tra dữ liệu.
-8. Thực hiện lại cập nhật trong transaction mới và commit; mở EM D để xác nhận dữ liệu.
-9. Đóng từng EM bằng `finally`; chỉ đóng EMF sau khi tất cả thao tác hoàn thành.
+1. Start `EntityManagerFactory` once; create EM A and inspect `emA.isOpen()`.
+2. Open transaction A, `persist(new Note("Initial"))`, commit, and note the ID.
+3. In EM A, call `find` twice with the same ID and observe whether the two object references are identical.
+4. Close EM A; check `emA.isOpen()`; keep a reference to the fetched entity.
+5. Change `content` on the object after EM A closes, **without calling `merge`**.
+6. Create EM B, `find` by the same ID; observe whether the value in the database changed from step 5.
+7. In EM B, open a transaction, change the managed entity's content, then roll back; open EM C to check the data.
+8. Perform the update again in a new transaction and commit; open EM D to confirm the data.
+9. Close each EM via `finally`; close EMF only after all operations complete.
 
-Ghi lại bảng quan sát:
+Record an observation table:
 
-| Thời điểm | EM đang mở? | Entity đang managed trong EM đó? | Transaction đã commit? | Dữ liệu sau khi mở EM mới |
+| Moment | Is EM Open? | Is Entity Managed in That EM? | Is Transaction Committed? | Data Seen When Opening a New EM |
 |---|---|---|---|---|
-| Mới `persist` trong transaction | Có | Có | Chưa | Chưa kết luận từ transaction khác |
-| Sau commit, trước `close` | Có | Thường vẫn managed | Có | Thấy dữ liệu đã commit theo isolation |
-| Sau `em.close()` | Không | Không còn managed trong EM đó | Không thay đổi bởi close | Theo dữ liệu đã commit |
-| Đổi object detached | EM cũ đã đóng | Không | Không có commit mới | Không tự cập nhật |
-| Sửa managed entity rồi rollback | Có trong transaction | Có tại thời điểm sửa | Không | Thay đổi bị rollback |
-| Sửa managed entity rồi commit | Có trong transaction | Có tại thời điểm sửa | Có | Giá trị mới được lưu |
+| Just called `persist` in transaction | Yes | Yes | Not yet | Cannot conclude from another transaction |
+| After commit, before `close` | Yes | Usually still managed | Yes | Shows committed data per isolation |
+| After `em.close()` | No | No longer managed in that EM | Unchanged by close | Reflects committed data |
+| Modifying detached object | Old EM already closed | No | No new commit | Does not update automatically |
+| Editing managed entity then rolling back | Yes during transaction | Yes when edited | No | Change is rolled back |
+| Editing managed entity then committing | Yes during transaction | Yes when edited | Yes | New value is saved |
 
-Mục đích của thí nghiệm là **phân biệt object Java còn tồn tại, entity còn được quản lý và dữ liệu đã commit**. Chúng là ba trạng thái khác nhau.
+The goal of the experiment is to **distinguish a Java object still existing, an entity still being managed, and data being committed**. Those are three distinct states.
 
-## 12. Khi nào chọn cách ứng dụng tự quản lý EM?
+## 12. When Should You Choose Application-Managed EM?
 
-**Phù hợp** khi bạn cần kiểm soát trực tiếp vòng đời của persistence context, ví dụ một chương trình Java SE nhỏ, một công cụ import dữ liệu hoặc một batch job chủ động chia transaction và chunk. Cách này giúp quan sát rõ create → transaction → commit/rollback → close.
+**Suitable** when you need direct control over the persistence context lifecycle—for example, a small Java SE program, a data import tool, or a batch job deliberately dividing transactions and chunks. This makes create → transaction → commit/rollback → close clearly visible.
 
-**Nên cân nhắc framework/container quản lý** khi ứng dụng đã có Spring/Jakarta EE transaction manager và dependency injection: framework có thể điều phối persistence context theo request/transaction nhất quán hơn. Việc tự mở EM trong service đã dùng `@Transactional` có thể tạo ra một context khác với context framework đang điều phối, làm hành vi khó hiểu nếu thiếu chủ đích thiết kế.
+**Consider framework/container management** when the application already has a Spring/Jakarta EE transaction manager and dependency injection: the framework can coordinate persistence contexts across requests/transactions more consistently. Manually opening an EM inside a service already using `@Transactional` can create a context separate from the one the framework coordinates, causing confusing behavior without deliberate design.
 
-Để quyết định, hãy trả lời trước ba câu hỏi:
+To decide, answer three questions first:
 
-- Ai tạo `EntityManagerFactory`, và ai đóng nó khi ứng dụng dừng?
-- Transaction hiện tại do `EntityTransaction`, JTA hay Spring transaction manager kiểm soát?
-- Mỗi `EntityManager` sẽ phục vụ đúng unit of work nào, và đường xử lý lỗi nào đảm bảo nó được đóng?
+- Who creates `EntityManagerFactory`, and who closes it when the application stops?
+- Are current transactions controlled by `EntityTransaction`, JTA, or Spring's transaction manager?
+- Which exact unit of work does each `EntityManager` serve, and which error path guarantees it gets closed?
 
-Nếu ba câu hỏi này có câu trả lời rõ ràng, cách thiết kế vòng đời sẽ dễ kiểm soát hơn.
+When these three questions have clear answers, lifecycle design becomes much easier to control.
 
-## 13. Ghi nhớ nhanh
+## 13. Quick Reference
 
-| Việc cần làm | Nguyên tắc |
+| Task | Rule |
 |---|---|
-| Khởi động JPA | Tạo `EntityManagerFactory` theo tên persistence unit |
-| Bắt đầu một unit of work tự quản lý | Tạo `EntityManager` qua `emf.createEntityManager()` |
-| Ghi dữ liệu với `RESOURCE_LOCAL` | `tx.begin()` → thao tác → `tx.commit()`, hoặc `tx.rollback()` nếu lỗi |
-| Kết thúc unit of work | Đóng EM trong `finally`, sau khi transaction hoàn tất |
-| Mở unit of work mới | Tạo EM mới; không tái sử dụng EM đã đóng |
-| Chạy nhiều request/luồng | Chia sẻ EMF, **không chia sẻ cùng một EM** |
-| Dừng ứng dụng | Đóng EMF sau khi các EM và công việc liên quan đã kết thúc |
-| Sử dụng `@PersistenceContext` | Để container/framework quản lý EM; không tự gọi `close()` |
-| Dùng JTA | Quản lý transaction qua JTA/container; không áp dụng `getTransaction()` resource-local |
+| Start JPA | Create `EntityManagerFactory` by persistence unit name |
+| Start an application-managed unit of work | Create `EntityManager` via `emf.createEntityManager()` |
+| Write data with `RESOURCE_LOCAL` | `tx.begin()` → operations → `tx.commit()`, or `tx.rollback()` on error |
+| End unit of work | Close EM in `finally`, after transaction completes |
+| Start a new unit of work | Create a new EM; never reuse a closed EM |
+| Handle multiple requests/threads | Share EMF, **never share the same EM** |
+| Stop application | Close EMF after related EMs and tasks have finished |
+| Use `@PersistenceContext` | Let container/framework manage EM; do not call `close()` yourself |
+| Use JTA | Manage transactions via JTA/container; do not use resource-local `getTransaction()` |
 
-**Quy tắc nền tảng:** *Tạo `EntityManagerFactory` theo vòng đời ứng dụng; tạo `EntityManager` theo đơn vị công việc; kết thúc transaction trước; sau đó luôn đóng `EntityManager` do chính ứng dụng tạo.*
+**Foundational rule:** *Create `EntityManagerFactory` for the application lifecycle; create `EntityManager` per unit of work; finish transactions first; then always close any `EntityManager` created by the application itself.*

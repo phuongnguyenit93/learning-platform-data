@@ -1,27 +1,27 @@
-# Lựa chọn một hay nhiều container trong cùng Pod
+# Choosing One or Multiple Containers in the Same Pod
 
-> **Chương:** Pod và container  
-> **Bối cảnh:** Kubernetes điều phối workload theo **trạng thái mong muốn**. Pod là đơn vị được scheduler đặt lên node và kubelet quản lý; mỗi Pod có thể chứa **một** hoặc **nhiều** container. Chọn số container phù hợp không chỉ là cách sắp xếp image: quyết định này ảnh hưởng trực tiếp đến vòng đời triển khai, mạng, lưu trữ, scheduling, autoscaling, bảo mật, giám sát và khắc phục sự cố trên cluster.
+> **Chapter:** Pods and Containers  
+> **Context:** Kubernetes orchestrates workloads according to **desired state**. A Pod is the unit placed onto a node by the scheduler and managed by kubelet; each Pod can contain **one** or **multiple** containers. Choosing the right number of containers is not just about organizing images: this decision directly affects deployment lifecycle, networking, storage, scheduling, autoscaling, security, monitoring, and troubleshooting on the cluster.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Pod khác container như thế nào và những tài nguyên nào các container trong cùng Pod **chia sẻ**, những gì vẫn **tách biệt**.
-2. Xác định trường hợp chỉ cần một container ứng dụng; trường hợp đáng dùng nhiều container vì có quan hệ phụ thuộc chặt chẽ.
-3. Phân biệt **app container**, **init container**, **sidecar thông thường**, **sidecar theo cơ chế restartable init container** và **ephemeral container** dành cho debug.
-4. Thiết kế manifest với nhiều container, volume chia sẻ, probe và resource requests/limits phù hợp.
-5. Hiểu tác động của nhiều container tới Pod readiness, thất bại từng container, rolling update, scheduling và HPA.
-6. Sử dụng `kubectl get`, `describe`, `logs -c`, `exec -c`, `rollout status` để quan sát và khoanh vùng lỗi đúng container.
-7. Đưa ra quyết định dựa trên vòng đời, khả năng scale độc lập, mức cô lập, chi phí tài nguyên và mức độ gắn kết của các tiến trình.
+1. Explain how a Pod differs from a container, and which resources containers in the same Pod **share** versus what remains **isolated**.
+2. Identify when a single application container suffices, and when multiple containers are justified by tight coupling.
+3. Distinguish **app containers**, **init containers**, **regular sidecars**, **sidecars using the restartable init container mechanism**, and **ephemeral containers** for debugging.
+4. Design manifests with multiple containers, shared volumes, probes, and appropriate resource requests/limits.
+5. Understand the impact of multiple containers on Pod readiness, per-container failures, rolling updates, scheduling, and HPA.
+6. Use `kubectl get`, `describe`, `logs -c`, `exec -c`, and `rollout status` to observe and isolate faults to the right container.
+7. Make decisions based on lifecycle, independent scaling, isolation level, resource overhead, and process coupling.
 
 ---
 
-## 1. Pod mới là đơn vị điều phối, container là tiến trình thực thi
+## 1. The Pod Is the Orchestration Unit; the Container Is the Execution Process
 
-Trong Kubernetes, **container** đóng gói tiến trình, môi trường chạy và dependencies của một thành phần phần mềm. **Pod** là một nhóm gồm một hoặc nhiều container được quản lý như **một đơn vị triển khai và scheduling**. Thông thường, một Pod có một container chính; nhưng Kubernetes cho phép bổ sung các container phối hợp chặt chẽ.
+In Kubernetes, a **container** packages the process, runtime environment, and dependencies of a software component. A **Pod** is a group of one or more containers managed as **a single deployment and scheduling unit**. Typically, a Pod has one main container; however, Kubernetes allows adding tightly cooperating containers.
 
-Ví dụ:
+Example:
 
 ```text
 Deployment/web
@@ -32,7 +32,7 @@ Deployment/web
             └── Container: nginx
 ```
 
-Hoặc:
+Or:
 
 ```text
 Deployment/web
@@ -45,46 +45,46 @@ Deployment/web
             └── Container: local-proxy
 ```
 
-Trong ví dụ thứ hai, **hai container của mỗi Pod phải chạy cùng node**. Scheduler không chọn Node A cho `application` rồi Node B cho `local-proxy` của **cùng một Pod**. Khi Deployment scale từ hai lên ba replica, một Pod mới được tạo và bản sao đó thường chứa **đầy đủ các container** theo Pod template.
+In the second example, **the two containers of each Pod must run on the same node**. The scheduler does not pick Node A for `application` and Node B for `local-proxy` within the **same Pod**. When the Deployment scales from two to three replicas, a new Pod is created, and that replica normally contains the **full list of containers** from the Pod template.
 
-### 1.1. Ai chịu trách nhiệm về điều gì?
+### 1.1. Who Is Responsible for What?
 
-| Lớp | Trách nhiệm chính | Liên hệ với nhiều container |
+| Layer | Primary Responsibility | Relation to Multiple Containers |
 | --- | --- | --- |
-| **Deployment / ReplicaSet controller** | Duy trì số Pod và Pod template mong muốn | Tạo Pod chứa toàn bộ danh sách container đã khai báo |
-| **Scheduler** | Chọn node cho **Pod** dựa trên requests, ràng buộc, volume và chính sách | Tính tài nguyên Pod, không đặt từng app container lên các node khác nhau |
-| **Kubelet** | Quản lý các container của Pod đã được gán cho node | Chuẩn bị volume, chạy init, quản lý container chính, probe và restart |
-| **Container runtime (CRI)** | Tạo sandbox và thực thi container | Chạy từng container trong môi trường Pod |
-| **CNI/network plugin** | Thiết lập mạng cho Pod | Các container dùng chung network namespace theo mô hình Pod thông thường |
-| **CSI/volume layer** | Chuẩn bị và gắn/mount volume | Container chỉ thấy volume khi được khai báo `volumeMounts` phù hợp |
-| **Ứng dụng** | Cung cấp logic nghiệp vụ, health endpoint, dữ liệu và giao thức | Các container phối hợp phải có hợp đồng giao tiếp, lỗi và shutdown rõ ràng |
+| **Deployment / ReplicaSet controller** | Maintains desired Pod count and Pod template | Creates Pods containing the entire declared list of containers |
+| **Scheduler** | Selects a node for the **Pod** based on requests, constraints, volumes, and policies | Accounts for Pod resources; does not place individual app containers on different nodes |
+| **Kubelet** | Manages containers of a Pod assigned to its node | Prepares volumes, runs init containers, manages main containers, probes, and restarts |
+| **Container runtime (CRI)** | Creates sandboxes and executes containers | Runs each container inside the Pod environment |
+| **CNI / network plugin** | Configures networking for the Pod | Containers share the network namespace in the standard Pod model |
+| **CSI / volume layer** | Provisions and attaches/mounts volumes | A container sees a volume only when an appropriate `volumeMounts` entry is declared |
+| **Application** | Provides business logic, health endpoints, data, and protocols | Cooperating containers must have clear communication, error, and shutdown contracts |
 
-Pod chạy được **không có nghĩa** nghiệp vụ hoạt động đúng. Một container proxy khỏe không đảm bảo container ứng dụng khỏe; một container chạy nền lỗi có thể làm hệ thống sai dù HTTP endpoint vẫn trả 200. Phải quan sát trạng thái **từng container** và các kết quả end-to-end.
+A running Pod **does not mean** the business functionality is working properly. A healthy proxy container does not guarantee a healthy application container; a failing background container can break system correctness even if an HTTP endpoint still returns 200. You must inspect **per-container** status and end-to-end results.
 
-### 1.2. Tài nguyên thường được chia sẻ và tách biệt
+### 1.2. Commonly Shared vs. Isolated Resources
 
-| Thuộc tính | Container trong cùng Pod |
+| Attribute | Containers in the Same Pod |
 | --- | --- |
-| **Node / scheduling** | Cùng node; Pod được đặt như một đơn vị |
-| **Pod IP và network namespace** | Thường dùng chung một Pod IP, không gian cổng và `localhost` |
-| **Volume** | Có thể dùng chung **nếu** container khai báo mount volume phù hợp |
-| **Root filesystem của image** | Mỗi container có filesystem riêng; không tự động nhìn thấy file trong image của container khác |
-| **Process/PID namespace** | Mặc định không chia sẻ toàn bộ PID namespace; có thể cấu hình `shareProcessNamespace: true` nếu cần và được hỗ trợ |
-| **CPU và memory** | Cùng sử dụng tài nguyên node, nhưng có requests/limits và accounting ở cấp container; Pod có tổng nhu cầu tài nguyên |
-| **Image, command, env, probes** | Cấu hình riêng cho từng container |
-| **ServiceAccount** | Pod sử dụng một danh tính ServiceAccount; việc mount token/credential vào container có thể cấu hình thêm |
-| **Lifecycle do controller quản lý** | Pod được tạo/thay thế như một đơn vị, dù kubelet có thể restart từng container |
-| **NetworkPolicy** | Chính sách mạng thường chọn **Pod**, không phân biệt hai container cùng chia sẻ Pod IP |
+| **Node / scheduling** | Same node; the Pod is placed as a single unit |
+| **Pod IP and network namespace** | Typically share one Pod IP, port space, and `localhost` |
+| **Volumes** | Can be shared **if** containers declare matching volume mounts |
+| **Image root filesystem** | Each container has its own filesystem; does not automatically see files in another container's image |
+| **Process/PID namespace** | Not fully shared by default; can configure `shareProcessNamespace: true` if needed and supported |
+| **CPU and memory** | Share node capacity, but have container-level requests/limits and accounting; Pod has a combined resource demand |
+| **Image, command, env, probes** | Configured separately per container |
+| **ServiceAccount** | The Pod uses one ServiceAccount identity; token/credential mounting into containers can be configured further |
+| **Controller-managed lifecycle** | The Pod is created/replaced as one unit, although kubelet can restart individual containers |
+| **NetworkPolicy** | Network policies typically select **Pods**, not distinguishing two containers sharing the same Pod IP |
 
-Do đó, Kubernetes không yêu cầu mô hình **“mỗi Pod đúng một container”**. Hướng thiết kế thực tế là: **chỉ ghép những tiến trình cần chung vị trí và vòng đời, còn lại ưu tiên tách để dễ mở rộng, nâng cấp và cô lập lỗi.**
+Therefore, Kubernetes does not mandate a **"strictly one container per Pod"** model. A practical design guideline is: **only co-locate processes that truly need shared placement and lifecycle; otherwise prefer separation for easier scaling, upgrades, and fault isolation.**
 
 ---
 
-## 2. Khi nào một container trong một Pod là đủ?
+## 2. When Is One Container in a Pod Enough?
 
-Một Pod có **một container ứng dụng** là lựa chọn khởi đầu phù hợp cho phần lớn dịch vụ web, REST API, frontend, consumer, worker hoặc tác vụ theo lô đã được đóng gói tốt.
+A Pod with **one application container** is the right starting choice for most well-packaged web services, REST APIs, frontends, consumers, workers, or batch tasks.
 
-Ví dụ: API `orders` gồm một tiến trình HTTP. API này gọi Redis, PostgreSQL và các service khác qua mạng. Không cần đặt Redis hay PostgreSQL vào cùng Pod chỉ vì API phụ thuộc vào chúng.
+Example: an `orders` API consists of one HTTP process. This API calls Redis, PostgreSQL, and other services over the network. You do not need to put Redis or PostgreSQL into the same Pod just because the API depends on them.
 
 ```mermaid
 flowchart LR
@@ -97,80 +97,80 @@ flowchart LR
     B --> Q
 ```
 
-Với mô hình này:
+With this model:
 
-- Deployment `orders` scale độc lập theo traffic API.
-- Database và message broker có khả năng cấp tài nguyên, sao lưu và tính sẵn sàng theo vòng đời riêng.
-- Triển khai phiên bản API mới không buộc thay thế Pod database.
-- Chỉ cần xem log/trạng thái của một container cho phần lớn lỗi nội bộ API.
-- Mỗi bản sao Pod mang ít container hơn, tiết kiệm overhead nếu không cần agent đi kèm.
+- Deployment `orders` scales independently according to API traffic.
+- The database and message broker have their own resource provisioning, backups, and availability lifecycle.
+- Deploying a new API version does not force replacing database Pods.
+- You only need to inspect logs/status of a single container for most internal API errors.
+- Each Pod replica carries fewer containers, saving overhead when no companion agent is required.
 
-### 2.1. Ưu điểm của thiết kế một container
+### 2.1. Advantages of a Single-Container Design
 
-**Đơn giản hơn khi vận hành.** Một image, một entrypoint và tập probe rõ ràng giúp chẩn đoán nhanh các trạng thái `ImagePullBackOff`, `CrashLoopBackOff`, `OOMKilled` hoặc readiness fail.
+**Simpler operations.** One image, one entrypoint, and a clear set of probes make diagnosing `ImagePullBackOff`, `CrashLoopBackOff`, `OOMKilled`, or readiness failures much faster.
 
-**Scale rõ ràng.** Khi HPA đổi số replica, mỗi Pod mới bổ sung một bản sao ứng dụng. Không tự nhân số lượng sidecar/agent không cần thiết theo số Pod.
+**Clear scaling.** When HPA changes the replica count, each new Pod adds one application instance without unnecessarily multiplying sidecar/agent counts per Pod.
 
-**Ít phụ thuộc startup.** Container không cần chờ một companion chạy cùng Pod, trừ những dependency bên ngoài vốn cần được xử lý bằng timeout/retry/readiness.
+**Fewer startup dependencies.** The container does not need to wait on a companion running in the same Pod, aside from external dependencies that should be handled with timeouts/retries/readiness anyway.
 
-**Giảm bề mặt rủi ro.** Ít image, tiến trình, cổng và volume chung hơn; giảm việc một companion đọc dữ liệu của ứng dụng hoặc chiếm tài nguyên.
+**Reduced risk surface.** Fewer images, processes, ports, and shared volumes; reduces the risk of a companion reading application data or consuming excess resources.
 
-### 2.2. Một container không có nghĩa chỉ được chạy một thread
+### 2.2. One Container Does Not Mean Only One Thread
 
-Một tiến trình web có thể dùng nhiều thread, worker pool hoặc process con trong **cùng container**, tùy phần mềm. Mục đích của Kubernetes không phải ép mỗi thread/process thành một container.
+A web process can use multiple threads, worker pools, or child processes within the **same container**, depending on the software. Kubernetes's goal is not to force every thread or subprocess into its own container.
 
-Tuy nhiên, nếu image cố nhồi nhiều dịch vụ **độc lập** vào một container bằng script `start-everything.sh`, bạn sẽ khó áp dụng probe, giới hạn tài nguyên, logging và vòng đời riêng. Khi các phần mềm thật sự cần quản lý độc lập, nên tách thành **container hoặc Pod phù hợp**, chứ không mặc định đặt mọi thứ vào một image.
+However, if an image tries to stuff multiple **independent** services into one container via a `start-everything.sh` script, it becomes difficult to apply separate probes, resource limits, logging, and lifecycles. When software components genuinely need independent management, separate them into **appropriate containers or Pods**, rather than putting everything into one image by default.
 
-### 2.3. Quy tắc ưu tiên
+### 2.3. Rule of Thumb
 
-Bắt đầu bằng một container. Chỉ bổ sung container khác khi bạn mô tả rõ:
+Start with one container. Only add another container when you can clearly explain:
 
-1. Nó thực hiện **chức năng hỗ trợ** nào mà ứng dụng chính không cần nhúng trực tiếp?
-2. Vì sao chức năng đó cần **cùng Pod**, thay vì Service riêng, DaemonSet, Job hoặc dịch vụ managed?
-3. Nếu container hỗ trợ lỗi, ứng dụng còn nên được xem là `Ready` không?
-4. Nó có cần **scale theo số Pod ứng dụng** không?
-5. Nó phải chia sẻ **`localhost`, volume hay thứ tự startup** cụ thể nào?
+1. What **supporting function** does it perform that the main application should not embed directly?
+2. Why does that function need to be in the **same Pod**, instead of a separate Service, DaemonSet, Job, or managed service?
+3. If the supporting container fails, should the application still be considered `Ready`?
+4. Does it need to **scale 1:1 with the number of application Pods**?
+5. What specific **`localhost` communication, volume, or startup ordering** must it share?
 
-Không trả lời được các câu trên thường là dấu hiệu chưa cần kiến trúc nhiều container.
+Being unable to answer these questions is usually a sign that a multi-container architecture is not yet needed.
 
 ---
 
-## 3. Cùng Pod thật sự chia sẻ những gì?
+## 3. What Does Sharing the Same Pod Actually Mean?
 
-### 3.1. Mạng: chung IP, chung cổng, dùng `localhost`
+### 3.1. Networking: Shared IP, Shared Ports, Using `localhost`
 
-Các app container trong cùng Pod chia sẻ network namespace theo mô hình Pod thông thường. Giả sử ứng dụng lắng nghe `127.0.0.1:8080` và một proxy cùng Pod lắng nghe `0.0.0.0:15000`.
+App containers in the same Pod share the network namespace in the standard Pod model. Suppose the application listens on `127.0.0.1:8080` and a proxy in the same Pod listens on `0.0.0.0:15000`.
 
-Proxy có thể gọi:
+The proxy can call:
 
 ```text
 http://127.0.0.1:8080
 ```
 
-mà **không cần Kubernetes Service** riêng cho ứng dụng bên trong cùng Pod.
+**without needing a separate Kubernetes Service** for the application inside the same Pod.
 
 ```mermaid
 flowchart TB
-    EXT["Client / Service bên ngoài"] --> P
-    subgraph POD["Một Pod, một Pod IP"]
+    EXT["External Client / Service"] --> P
+    subgraph POD["One Pod, one Pod IP"]
         P["Container proxy :15000"]
         A["Container application :8080"]
         P -->|"localhost:8080"| A
     end
 ```
 
-Các hệ quả:
+Consequences:
 
-- **Không thể có hai tiến trình cùng bind một tổ hợp địa chỉ/giao thức/cổng** trong cùng network namespace. Hai container cùng cố lắng nghe `0.0.0.0:8080/TCP` sẽ xung đột cổng.
-- `containerPort` trong manifest chủ yếu là mô tả metadata và giúp tham chiếu cổng; khai báo nó **không tự khiến ứng dụng mở cổng**, cũng không cô lập không gian cổng giữa các container.
-- Một Service chọn **Pod** làm backend. `targetPort` cần trỏ đến cổng mà một tiến trình trong Pod thực sự lắng nghe; Service không tạo mạng riêng cho từng container.
-- NetworkPolicy thường áp dụng theo Pod IP. Nếu cần chính sách ingress/egress khác biệt mạnh giữa hai phần mềm, chúng có thể phù hợp hơn khi nằm ở **hai Pod**.
+- **Two processes cannot bind the same address/protocol/port combination** inside the same network namespace. Two containers both attempting to listen on `0.0.0.0:8080/TCP` will hit a port conflict.
+- `containerPort` in a manifest is primarily a metadata description and helps reference ports; declaring it **does not automatically open a port in the application**, nor does it isolate port space between containers.
+- A Service selects **Pods** as backends. `targetPort` must point to a port that a process in the Pod is actually listening on; Services do not create separate networks for individual containers.
+- NetworkPolicy generally applies by Pod IP. If two software components need sharply different ingress/egress policies, they may fit better in **two separate Pods**.
 
-### 3.2. Volume: chia sẻ có chủ đích, không tự chia sẻ mọi file
+### 3.2. Volumes: Intentional Sharing, Not Automatic File Sharing
 
-Các container có root filesystem khác nhau. File `/app/config.json` có trong image A **không tự động xuất hiện** ở đường dẫn tương tự của container B.
+Containers have different root filesystems. A file `/app/config.json` present in image A **does not automatically appear** at the same path in container B.
 
-Muốn trao đổi file, khai báo volume cấp Pod và mount vào các container cần dùng:
+To exchange files, declare a Pod-level volume and mount it into the containers that need it:
 
 ```yaml
 spec:
@@ -192,108 +192,108 @@ spec:
       emptyDir: {}
 ```
 
-Ở đây `writer` ghi file `/site/index.html`, `app` thấy cùng dữ liệu qua `/usr/share/nginx/html/index.html`, dù đường dẫn mount khác.
+Here `writer` writes `/site/index.html`, and `app` sees the same data through `/usr/share/nginx/html/index.html`, even though the mount paths differ.
 
-**Vòng đời `emptyDir`:** được tạo khi Pod được gán vào node, còn tồn tại trong vòng đời Pod, có thể sống qua restart **một container**; dữ liệu không được bảo đảm tồn tại khi **Pod bị xóa/thay thế** hoặc node gặp sự cố mất dữ liệu. Nếu cần dữ liệu bền vững, hãy thiết kế PersistentVolumeClaim/CSI hoặc kho dữ liệu ngoài cluster.
+**`emptyDir` lifecycle:** created when the Pod is assigned to a node, persists across the Pod's lifetime, and can survive **a single container** restarting; data is not guaranteed to survive when the **Pod is deleted/replaced** or the node suffers data loss. If you need persistent data, design with a PersistentVolumeClaim/CSI or external storage.
 
-Ngay cả volume chung cũng không tự giải quyết đồng bộ dữ liệu: hai tiến trình cùng ghi một file có thể gây race condition. Cần quy ước owner, atomic write/rename, file locking hoặc protocol phù hợp.
+Even a shared volume does not automatically solve data synchronization: two processes writing to the same file can cause a race condition. You need ownership conventions, atomic write/rename, file locking, or an appropriate protocol.
 
-### 3.3. Process namespace và IPC không tự đồng nhất
+### 3.3. Process Namespace and IPC Are Not Automatically Unified
 
-Mặc định, mỗi container thường có PID namespace riêng dù chia sẻ Pod network namespace. Điều này có nghĩa `ps` ở container A không nhất thiết hiển thị process của container B.
+By default, each container typically has its own PID namespace even though it shares the Pod network namespace. This means `ps` in container A will not necessarily display processes of container B.
 
-Bạn có thể bật:
+You can enable:
 
 ```yaml
 spec:
   shareProcessNamespace: true
 ```
 
-khi cần hai container quan sát process nhau và môi trường/runtime hỗ trợ. Tuy nhiên, điều này tăng bề mặt tương tác và rủi ro bảo mật; không nên bật chỉ vì hai container cùng Pod.
+when two containers need to see each other's processes and the environment/runtime supports it. However, this increases the interaction surface and security risk; do not enable it merely because two containers share a Pod.
 
-Các cơ chế IPC/shared memory cũng phụ thuộc cấu hình namespace, volume và runtime. **Không suy ra “cùng Pod” nghĩa là tự động chia sẻ mọi PID, IPC và filesystem.**
+IPC/shared memory mechanisms also depend on namespace, volume, and runtime configuration. **Do not infer that "same Pod" means automatically sharing all PIDs, IPC, and filesystems.**
 
-### 3.4. Một Pod, một ServiceAccount
+### 3.4. One Pod, One ServiceAccount
 
-`spec.serviceAccountName` được chọn ở **cấp Pod**, không có một ServiceAccount Kubernetes độc lập cho từng app container trong cùng Pod. Việc container nào được mount projected token/secret có thể cấu hình riêng, nhưng danh tính ServiceAccount của workload vẫn thuộc Pod.
+`spec.serviceAccountName` is chosen at the **Pod level**; there is no independent Kubernetes ServiceAccount per app container in the same Pod. Which container receives mounted projected tokens/secrets can be configured individually, but the workload's ServiceAccount identity still belongs to the Pod.
 
-Nếu hai tiến trình yêu cầu mức quyền Kubernetes API rất khác nhau, hoặc một tiến trình không đáng tin bằng tiến trình còn lại, cần cân nhắc **tách Pod** để có danh tính và ranh giới bảo mật rõ hơn.
+If two processes require very different Kubernetes API permission levels, or one process is less trusted than the other, consider **splitting Pods** for clearer identities and security boundaries.
 
 ---
 
-## 4. Khi nào nhiều container trong cùng Pod có giá trị?
+## 4. When Are Multiple Containers in the Same Pod Valuable?
 
-Nhiều container phát huy tác dụng khi các tiến trình tạo thành **một đơn vị chức năng khó tách rời**, cần chung node/Pod IP/volume và thường nên triển khai, thay thế hoặc scale cùng nhau.
+Multiple containers shine when processes form **a tightly coupled functional unit** that needs to share a node/Pod IP/volume and should usually be deployed, replaced, or scaled together.
 
-| Tình huống | Một hay nhiều container? | Lý do |
+| Scenario | One or Multiple Containers? | Reason |
 | --- | --- | --- |
-| HTTP API độc lập, gọi database qua Service | **Một container API** | DB có vòng đời và scale riêng |
-| API cần proxy cục bộ trên `localhost` cho mọi request | **Có thể dùng sidecar** | Proxy và app cần cùng Pod IP/vòng đời |
-| Ứng dụng cần init file cấu hình trước khi chạy | **Init container + app** | Bước chuẩn bị chạy trước app; không cần tiến trình thường trực |
-| Web server đọc file do helper cập nhật liên tục trong cùng volume | **Hai container trong Pod** nếu coupling thật sự cần | Chung volume, cùng nơi phục vụ file |
-| Agent thu log dùng chung cho mọi Pod trên node | **Ưu tiên xem DaemonSet/stack quan sát** | Không nhất thiết nhân agent cho từng Pod |
-| Frontend và backend có traffic/scale khác nhau | **Hai Deployment/Pod độc lập** | Scale, release, bảo mật, failure độc lập |
-| Worker queue và API HTTP | **Thường là hai Deployment** | Workload, tài nguyên và chính sách autoscaling khác |
-| Database và API cùng ứng dụng | **Thường tách** | Storage, HA, backup, lifecycle khác nhau |
-| Debug tạm thời image thiếu shell | **Ephemeral container** nếu hỗ trợ | Phục vụ chẩn đoán, không phải thành phần production |
-| Job cần helper log/proxy trong suốt tác vụ | **Cân nhắc native sidecar** | Lifecycle Job cần helper dừng đúng khi main hoàn thành |
+| Standalone HTTP API calling a database via Service | **Single API container** | DB has its own lifecycle and scaling |
+| API needing a local proxy on `localhost` for every request | **Sidecar may be appropriate** | Proxy and app need the same Pod IP/lifecycle |
+| Application needing config files initialized before startup | **Init container + app** | Setup runs before the app; no persistent helper process needed |
+| Web server reading files continuously updated by a helper in the same volume | **Two containers in a Pod** if coupling is truly needed | Shared volume, co-located file serving |
+| Log collection agent shared across all Pods on a node | **Prefer DaemonSet / observability stack** | No need to multiply the agent inside every Pod |
+| Frontend and backend with different traffic/scaling | **Two independent Deployments/Pods** | Independent scaling, releases, security, and failure domains |
+| Queue worker and HTTP API | **Usually two Deployments** | Different workloads, resources, and autoscaling policies |
+| Database and application API | **Usually separated** | Different storage, HA, backup, and lifecycle needs |
+| Temporary debugging of an image without a shell | **Ephemeral container** if supported | Diagnostic tool, not a production component |
+| Job needing a log/proxy helper during task execution | **Consider native sidecar** | Job lifecycle needs the helper to shut down cleanly when main finishes |
 
-### 4.1. Bốn tiêu chí quyết định
+### 4.1. Four Decision Criteria
 
-**Gắn kết vòng đời:** Hai tiến trình có cần được tạo, thay thế và nâng cấp như một đơn vị không? Nếu chúng có lịch phát hành khác nhau, tách Pod thường hợp lý hơn.
+**Lifecycle coupling:** Do the two processes need to be created, replaced, and upgraded as a single unit? If they have different release schedules, separate Pods usually make more sense.
 
-**Gắn kết vị trí và dữ liệu:** Có thật sự cần `localhost` hoặc file dùng chung trên node không? Nếu chỉ gọi API qua mạng, Service riêng thường đủ.
+**Location and data coupling:** Is `localhost` or a node-local shared file truly needed? If they only call APIs over the network, a separate Service is usually enough.
 
-**Gắn kết khả năng mở rộng:** Nếu API cần 10 replica nhưng worker chỉ cần 2, đặt chúng cùng Pod khiến mỗi lần scale API cũng nhân worker theo; thường lãng phí hoặc gây tác dụng phụ.
+**Scaling coupling:** If the API needs 10 replicas while the worker only needs 2, putting them in the same Pod forces scaling the worker along with the API, which is usually wasteful or causes side effects.
 
-**Gắn kết rủi ro:** Nếu helper hỏng, bạn có muốn coi toàn bộ Pod không sẵn sàng không? Nếu một container không đáng tin có thể truy cập cùng Pod IP/volume/credential, rủi ro có chấp nhận được không?
+**Risk coupling:** If the helper fails, do you want the entire Pod marked not ready? If an untrusted container can access the same Pod IP/volumes/credentials, is that risk acceptable?
 
-### 4.2. Sơ đồ lựa chọn
+### 4.2. Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A["Có thành phần hỗ trợ ngoài ứng dụng chính?"] -->|Không| ONE["Một container trong Pod"]
-    A -->|Có| B{"Chỉ chạy để chuẩn bị rồi kết thúc?"}
-    B -->|Có| INIT["Init container"]
-    B -->|Không| C{"Cần chung Pod IP, volume hoặc lifecycle?"}
-    C -->|Không| SEP["Deployment/Job/Service/DaemonSet riêng"]
-    C -->|Có| D{"Cần scale hoặc quản lý bảo mật độc lập?"}
-    D -->|Có| SEP
-    D -->|Không| SIDE["Container phụ trợ trong cùng Pod"]
-    SIDE --> E{"Cần chạy trước main hoặc kết thúc đúng với Job?"}
-    E -->|Có| NATIVE["Xem native sidecar nếu cluster hỗ trợ"]
-    E -->|Không| REG["Sidecar thông thường"]
+    A["Is there a supporting component besides the main app?"] -->|No| ONE["One container in the Pod"]
+    A -->|Yes| B{"Runs only to prepare and then exit?"}
+    B -->|Yes| INIT["Init container"]
+    B -->|No| C{"Needs shared Pod IP, volume, or lifecycle?"}
+    C -->|No| SEP["Separate Deployment/Job/Service/DaemonSet"]
+    C -->|Yes| D{"Needs independent scaling or security management?"}
+    D -->|Yes| SEP
+    D -->|No| SIDE["Supporting container in the same Pod"]
+    SIDE --> E{"Needs to start before main or exit cleanly with a Job?"}
+    E -->|Yes| NATIVE["Check native sidecar if cluster supports it"]
+    E -->|No| REG["Regular sidecar"]
 ```
 
-Đây là hướng phân tích, không phải luật bắt buộc. Mỗi ứng dụng cần đánh đổi giữa chi phí, thời gian khởi động, rủi ro và công cụ đã có trong cluster.
+This is an analytical guide, not a rigid rule. Every application must balance overhead, startup time, risk, and existing cluster tooling.
 
 ---
 
-## 5. Các kiểu container thường gặp trong Pod
+## 5. Common Container Types Inside a Pod
 
-### 5.1. App container: làm công việc chính
+### 5.1. App Container: Doing the Main Work
 
-Khai báo trong `spec.containers[]`. Container chính có thể là HTTP server, message consumer, compiler, batch processor hoặc database process. Mỗi container có cấu hình riêng:
+Declared in `spec.containers[]`. Main containers can be HTTP servers, message consumers, compilers, batch processors, or database processes. Each container has its own configuration:
 
 - `image`, `command`, `args`, `env`, `ports`.
 - `resources.requests`, `resources.limits`.
 - `volumeMounts`, `securityContext`.
-- `startupProbe`, `readinessProbe`, `livenessProbe` khi thích hợp.
-- `lifecycle`, log và trạng thái chạy.
+- `startupProbe`, `readinessProbe`, `livenessProbe` where appropriate.
+- `lifecycle`, logs, and runtime state.
 
-Một Pod có nhiều app container trong `spec.containers` **không mặc nhiên có khái niệm một container “quan trọng nhất”** trong Kubernetes API. “Main” và “helper” là vai trò do kiến trúc phần mềm quyết định; nếu muốn Kubernetes phản ánh sự phụ thuộc, bạn phải thiết kế probe và vòng đời phù hợp.
+A Pod with multiple app containers in `spec.containers` **does not inherently designate one "most important" container** in the Kubernetes API. "Main" and "helper" are roles defined by software architecture; if you want Kubernetes to reflect dependencies, you must design probes and lifecycles accordingly.
 
-### 5.2. Init container: hoàn tất chuẩn bị trước khi app chạy
+### 5.2. Init Container: Completing Preparation Before the App Runs
 
-**Init container thông thường** nằm trong `spec.initContainers[]`, chạy **tuần tự**; từng init phải hoàn thành thành công rồi kubelet mới chuyển sang init tiếp theo và cuối cùng là app containers.
+**Regular init containers** reside in `spec.initContainers[]` and run **sequentially**; each init container must complete successfully before kubelet moves to the next init container and finally to the app containers.
 
-Ứng dụng phù hợp:
+Appropriate uses:
 
-- Tạo file cấu hình ban đầu hoặc nạp template vào volume chung.
-- Kiểm tra điều kiện môi trường cục bộ, chuẩn bị dữ liệu tạm.
-- Thực hiện tác vụ setup riêng để image app gọn và hạn chế tool không cần thiết.
+- Creating initial configuration files or rendering templates into a shared volume.
+- Checking local environment preconditions or preparing temporary data.
+- Running separate setup tasks so the app image stays lean and free of unnecessary tools.
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -318,13 +318,13 @@ spec:
       emptyDir: {}
 ```
 
-**Lưu ý:** “Init chạy một lần” nên hiểu là **mỗi lần một Pod được khởi tạo thành công**, không phải chỉ chạy một lần cho toàn hệ thống. Pod bị thay thế hoặc init container retry có thể khiến thao tác lặp lại. Vì thế **không dùng init container trong mỗi replica để thực hiện database migration không idempotent**. Với migration một lần mỗi phiên bản, nên dùng Job hoặc quy trình release có lock và quản lý trạng thái tương ứng.
+**Note:** "Init runs once" should be understood as **once per successful Pod initialization**, not once across the entire system. Pod replacement or init container retries can cause the operation to repeat. Therefore, **do not use an init container in every replica to perform non-idempotent database migrations**. For once-per-release migrations, use a Job or release workflow with appropriate locking and state management.
 
-### 5.3. Sidecar thông thường: hỗ trợ liên tục trong Pod
+### 5.3. Regular Sidecar: Continuous Support Inside the Pod
 
-Sidecar thông thường là một **container chạy cùng app** trong `spec.containers[]`. Hai container khởi động theo tiến trình được kubelet quản lý; không có đảm bảo thứ tự chặt chẽ kiểu “app chỉ start khi sidecar xong” nếu không bổ sung cơ chế phối hợp.
+A regular sidecar is a **container running alongside the app** in `spec.containers[]`. Both containers start according to kubelet's management; there is no strict ordering guarantee like "app starts only after sidecar finishes" unless additional coordination mechanisms are added.
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -335,34 +335,34 @@ spec:
       image: example.invalid/local-proxy:1.0
 ```
 
-Đây chỉ là **đoạn minh họa cấu trúc**, sử dụng image giả `example.invalid` không dành để chạy. Trong production, cần image có nguồn kiểm soát, khai báo cổng, probes, tài nguyên và cấu hình proxy thích hợp.
+This is solely a **structural snippet**, using a fake `example.invalid` image not intended to run. In production, you need images from trusted sources, declared ports, probes, resources, and proper proxy configuration.
 
-Các use case:
+Use cases:
 
-- Proxy cạnh app để xử lý một luồng giao tiếp cục bộ.
-- Adapter chuyển đổi định dạng log/metric theo yêu cầu đặc thù.
-- Helper cập nhật file hoặc dữ liệu cục bộ cần thiết xuyên suốt vòng đời Pod.
-- Một số giải pháp service mesh tự động thêm proxy sidecar bằng admission/injection.
+- Proxy beside an app to handle a local communication stream.
+- Adapter transforming log/metric formats for specific requirements.
+- Helper updating files or local data needed throughout the Pod's lifecycle.
+- Some service mesh solutions automatically inject proxy sidecars via admission/injection.
 
-**Không phải mọi Pod đều cần sidecar log.** Nếu ứng dụng đã ghi log ra `stdout`/`stderr`, hệ thống logging cấp node có thể thu thập mà không cần thêm một container sidecar cho từng Pod.
+**Not every Pod needs a logging sidecar.** If the application already writes logs to `stdout`/`stderr`, node-level logging systems can collect them without adding a sidecar container to every Pod.
 
-### 5.4. Native sidecar: restartable init container
+### 5.4. Native Sidecar: Restartable Init Container
 
-Kubernetes hỗ trợ cơ chế **sidecar containers** với một container trong `initContainers` có:
+Kubernetes supports **sidecar containers** via a container in `initContainers` with:
 
 ```yaml
 restartPolicy: Always
 ```
 
-Điểm khác với init container thông thường:
+Differences from a regular init container:
 
-- Đây là **restartable init container**, được kubelet khởi động theo thứ tự init.
-- Nó **tiếp tục chạy** trong khi app container thực hiện công việc chính.
-- Có thể dùng `startupProbe` để điều khiển khi nào sidecar được xem là đã khởi động và những bước khởi động tiếp theo được phép tiếp diễn.
-- Có thể dùng `readinessProbe`; trạng thái readiness của sidecar được tính đến khi xác định readiness của Pod.
-- Khi app container hoàn tất, sidecar kiểu này có ngữ nghĩa kết thúc khác container thông thường, đặc biệt hữu ích với **Job** cần hoàn thành sau khi công việc chính xong.
+- It is a **restartable init container**, started by kubelet in the init order.
+- It **continues running** while app containers perform the main work.
+- It can use a `startupProbe` to control when the sidecar is considered started and subsequent startup steps may proceed.
+- It can use a `readinessProbe`; the sidecar's readiness status is factored into determining Pod readiness.
+- When app containers finish, this kind of sidecar has different termination semantics than regular containers, which is especially useful for **Jobs** that need to complete after the main work finishes.
 
-Ví dụ sau **chỉ minh họa cấu hình sidecar**; cần cluster hỗ trợ tính năng theo phiên bản và kiểm tra schema trước khi áp dụng:
+The following example **only illustrates sidecar configuration**; verify cluster version support and schema before applying:
 
 ```yaml
 apiVersion: v1
@@ -406,49 +406,49 @@ spec:
       emptyDir: {}
 ```
 
-Bản demo này cho thấy helper chạy trước, tạo tín hiệu startup và tiếp tục hoạt động khi `report` chạy. Container `report` hoàn thành là kết quả chính của Pod; cơ chế native sidecar được thiết kế để helper không ngăn Job hoàn thành khi app chính đã xong, trong các phiên bản hỗ trợ.
+This demo shows `helper` running first, producing a startup signal, and continuing to run while `report` executes. Container `report` completing is the main outcome of the Pod; the native sidecar mechanism is designed so that `helper` does not prevent a Job from completing once the main app finishes, in supported versions.
 
-**Không nhầm ba thứ:**
+**Do not confuse the three:**
 
-| Loại | Nơi khai báo | Khi nào kết thúc? |
+| Type | Where Declared | When Does It Exit? |
 | --- | --- | --- |
-| Init container thông thường | `initContainers[]`, không đặt `restartPolicy: Always` | Phải kết thúc thành công trước khi chuyển bước |
-| Sidecar thông thường | `containers[]` | Có vòng đời như app container; có thể giữ Pod/Job hoạt động |
-| Native sidecar | `initContainers[]`, `restartPolicy: Always` | Tiếp tục chạy cùng app, có ngữ nghĩa shutdown theo lifecycle Pod/Job |
+| Regular init container | `initContainers[]`, without `restartPolicy: Always` | Must terminate successfully before proceeding to the next step |
+| Regular sidecar | `containers[]` | Has the same lifecycle as an app container; can keep a Pod/Job running |
+| Native sidecar | `initContainers[]`, `restartPolicy: Always` | Continues running with the app, with shutdown semantics aligned with Pod/Job lifecycle |
 
-Khi dùng Job với sidecar thông thường chạy `while true`, Job có thể **không bao giờ đạt hoàn thành** vì container helper không kết thúc. Native sidecar giải quyết một phần ràng buộc lifecycle này; vẫn cần kiểm tra cluster hỗ trợ và hệ thống log/proxy có flush dữ liệu lúc shutdown hay không.
+When using a Job with a regular sidecar running `while true`, the Job may **never reach completion** because the helper container never exits. Native sidecars address part of this lifecycle constraint; still verify cluster support and whether log/proxy systems flush data during shutdown.
 
-### 5.5. Ephemeral container: hỗ trợ debug, không phải kiến trúc runtime
+### 5.5. Ephemeral Container: Debugging Aid, Not Runtime Architecture
 
-Ephemeral container được thêm vào Pod đang tồn tại thông qua API đặc biệt, thường bằng `kubectl debug`. Mục tiêu là chẩn đoán khi image ứng dụng nhỏ, không có shell, `curl`, `ps` hoặc công cụ mạng.
+An ephemeral container is added to an existing Pod through a special API, usually via `kubectl debug`. The goal is diagnostics when an application image is minimal and lacks a shell, `curl`, `ps`, or network tools.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```bash
-kubectl -n pod-layout-lab debug -it pod/TEN_POD \
+kubectl -n pod-layout-lab debug -it pod/POD_NAME \
   --image=busybox:1.36 --target=nginx -- sh
 ```
 
-Thay `TEN_POD` bằng tên Pod thật. Khả năng chia sẻ process để xem tiến trình đích phụ thuộc runtime, namespace và cách debug được cấu hình.
+Replace `POD_NAME` with the actual Pod name. Whether process sharing allows viewing the target process depends on the runtime, namespaces, and how debugging is configured.
 
-Ephemeral container **không phải** cách chạy agent production dài hạn; nó có hạn chế khác app container như không hỗ trợ một số trường cấu hình và không dùng probes để tham gia trạng thái readiness. Không chèn debug container tùy tiện vào workload chứa dữ liệu nhạy cảm.
+An ephemeral container is **not** a way to run long-term production agents; it has limitations compared to app containers, such as not supporting certain configuration fields and not using probes to participate in readiness status. Do not arbitrarily inject debug containers into workloads containing sensitive data.
 
 ---
 
-## 6. Bài thực hành: so sánh Pod một container và Pod nhiều container
+## 6. Hands-On Lab: Comparing a Single-Container Pod and a Multi-Container Pod
 
-Thí nghiệm gồm hai Deployment:
+The experiment consists of two Deployments:
 
-- `web-single`: mỗi Pod có đúng một container NGINX phục vụ trang mặc định.
-- `web-multi`: mỗi Pod có **hai app container** là `nginx` và `updater`, cộng một init container `seed-page`. `nginx` đọc file từ volume chung, `updater` liên tục cập nhật file.
+- `web-single`: each Pod has exactly one NGINX container serving the default page.
+- `web-multi`: each Pod has **two app containers**, `nginx` and `updater`, plus an init container `seed-page`. `nginx` reads files from a shared volume, and `updater` continuously updates the file.
 
-Cả hai đều có Service riêng để người học nhìn thấy **Service chọn Pod**, không chọn “một container” bằng tên.
+Both have their own Services so learners can see that a **Service selects Pods**, not "a container" by name.
 
-> Chỉ thực hiện trên **cluster thử nghiệm**. Ví dụ sử dụng namespace riêng `pod-layout-lab`; cần quyền tạo Namespace, Deployment và Service. Kiểm tra `kubectl config current-context` trước khi chạy. Không dùng dữ liệu quan trọng.
+> Run only on a **test cluster**. The example uses a dedicated namespace `pod-layout-lab`; permissions to create Namespaces, Deployments, and Services are required. Check `kubectl config current-context` before running. Do not use important data.
 
-### 6.1. Manifest đầy đủ
+### 6.1. Complete Manifest
 
-Lưu thành `pod-layout-demo.yaml`:
+Save as `pod-layout-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -606,20 +606,20 @@ spec:
       targetPort: http
 ```
 
-**Giải thích chi tiết:**
+**Detailed explanation:**
 
-1. `web-single` có một app container trong `spec.containers`.
-2. `web-multi` có hai app containers trong `spec.containers` **và** một init container trong `spec.initContainers`.
-3. `seed-page` ghi trang ban đầu để NGINX có nội dung trước khi `updater` bắt đầu vòng lặp.
-4. `updater` ghi file tạm rồi đổi tên trong cùng volume. Việc `mv` trên cùng filesystem giúp giảm khả năng NGINX đọc file đang viết dở trong ví dụ này.
-5. `nginx` mount volume ở chế độ `readOnly: true`, `updater` mount để ghi. Hai container không phải dùng chung đường dẫn mount.
-6. `nginx` có HTTP readiness; `updater` có readiness đơn giản kiểm tra file không rỗng. **Probe này không phát hiện file đã quá cũ** nếu updater bị treo mà không thoát; production cần tín hiệu kiểm tra freshness thật sự.
-7. Hai Service chọn các Pod bằng selector khác nhau. Không có dịch vụ `updater` riêng vì nó không phục vụ kết nối ngoài qua network.
-8. Mọi volume `emptyDir` là riêng theo **từng Pod**; không có shared filesystem giữa các replica.
+1. `web-single` has one app container in `spec.containers`.
+2. `web-multi` has two app containers in `spec.containers` **and** one init container in `spec.initContainers`.
+3. `seed-page` writes an initial page so NGINX has content before `updater` starts its loop.
+4. `updater` writes a temporary file and renames it within the same volume. Using `mv` on the same filesystem reduces the chance of NGINX reading a half-written file in this example.
+5. `nginx` mounts the volume with `readOnly: true`, while `updater` mounts it for writing. The two containers do not have to use the same mount path.
+6. `nginx` has HTTP readiness; `updater` has a simple readiness check verifying that the file is non-empty. **This probe does not detect stale files** if `updater` hangs without exiting; production needs an actual freshness check signal.
+7. The two Services select Pods using different selectors. There is no separate `updater` service because it does not serve external network connections.
+8. Every `emptyDir` volume is isolated **per Pod**; there is no shared filesystem across replicas.
 
-Các image và tag trong ví dụ phục vụ học tập. Production nên dùng image đã kiểm thử, nguồn tin cậy, kiểm soát phiên bản và cân nhắc pin bằng digest.
+The images and tags in the example are for learning purposes. Production should use tested images from trusted sources with version control and consider pinning by digest.
 
-### 6.2. Kiểm tra context, áp dụng manifest và quan sát Pod
+### 6.2. Verify Context, Apply Manifest, and Observe Pods
 
 ```bash
 kubectl config current-context
@@ -633,24 +633,24 @@ kubectl -n pod-layout-lab get pods -l app=web-single
 kubectl -n pod-layout-lab get pods -l app=web-multi
 ```
 
-Kết quả dự kiến khi cluster đủ tài nguyên và tải image thành công:
+Expected results when the cluster has sufficient resources and pulls images successfully:
 
-- Pod của `web-single` có **một app container** đang chạy.
-- Pod của `web-multi` có **hai app container** đang chạy, Pod ở trạng thái `Ready` khi điều kiện của cả hai đáp ứng.
-- `seed-page` đã hoàn thành nhưng không phải container chạy liên tục.
-- Pod nhận một địa chỉ IP; cả hai app container của `web-multi` chia sẻ địa chỉ đó.
-- Deployment/ReplicaSet theo dõi Pod template, không tạo hai Pod riêng cho `nginx` và `updater`.
+- The `web-single` Pod has **one app container** running.
+- The `web-multi` Pod has **two app containers** running, and the Pod is `Ready` when both containers' conditions are met.
+- `seed-page` completed and is not a continuously running container.
+- The Pod receives a single IP address; both app containers of `web-multi` share that address.
+- The Deployment/ReplicaSet tracks the Pod template; it does not create two separate Pods for `nginx` and `updater`.
 
-Để kiểm tra toàn bộ trạng thái từng container, xem `kubectl describe` hoặc JSON/YAML của Pod thay vì suy từ cột `STATUS` chung:
+To inspect the full status of each container, view `kubectl describe` or Pod JSON/YAML rather than guessing from the summary `STATUS` column:
 
 ```bash
 kubectl -n pod-layout-lab get pods -l app=web-multi -o wide
 kubectl -n pod-layout-lab get pods -l app=web-multi -o yaml
 ```
 
-### 6.3. Đọc log đúng container
+### 6.3. Reading Logs of the Right Container
 
-Một Pod nhiều container cần chỉ rõ container muốn xem:
+A multi-container Pod requires specifying which container to inspect:
 
 ```bash
 kubectl -n pod-layout-lab logs deployment/web-multi -c updater --tail=20
@@ -658,17 +658,17 @@ kubectl -n pod-layout-lab logs deployment/web-multi -c nginx --tail=20
 kubectl -n pod-layout-lab logs deployment/web-multi -c seed-page
 ```
 
-`updater` sẽ in các dòng tương tự `updated at ...`. NGINX ghi access/error logs theo cấu hình image. `seed-page` là init container nên thường chỉ có log khởi tạo, và trong ví dụ này có thể không in gì.
+`updater` will print lines like `updated at ...`. NGINX writes access/error logs according to the image configuration. `seed-page` is an init container so it only has initialization logs, and in this example it may print nothing.
 
-Lệnh:
+The command:
 
 ```bash
 kubectl -n pod-layout-lab logs deployment/web-multi --all-containers=true --prefix=true --tail=20
 ```
 
-có thể gom log các container của Pod được chọn theo khả năng của phiên bản `kubectl`; khi cần chẩn đoán chính xác, **chỉ rõ `-c`** để không nhầm nguồn log. Nếu Deployment có nhiều replica, lấy **tên Pod cụ thể** để bảo đảm đang xem đúng replica.
+can aggregate logs from containers in a selected Pod depending on the `kubectl` version; when accurate diagnosis is required, **specify `-c` explicitly** so you do not confuse log sources. If the Deployment has multiple replicas, pick a **specific Pod name** to ensure you are looking at the right replica.
 
-### 6.4. Chứng minh hai container thấy cùng dữ liệu
+### 6.4. Proving Both Containers See the Same Data
 
 ```bash
 kubectl -n pod-layout-lab exec deployment/web-multi \
@@ -678,13 +678,13 @@ kubectl -n pod-layout-lab exec deployment/web-multi \
   -c nginx -- cat /usr/share/nginx/html/index.html
 ```
 
-Hai đường dẫn khác nhau nhưng đọc cùng file từ `site-content`. Đợi một vài giây rồi thử lại; thời gian trong trang có thể thay đổi do `updater` ghi mỗi 10 giây.
+Different paths, yet both read the same file from `site-content`. Wait a few seconds and try again; the timestamp in the page may change because `updater` writes every 10 seconds.
 
-Không có lệnh tương đương để đọc filesystem của `updater` từ `web-single`, vì chúng thuộc **hai Pod độc lập** và không chia sẻ `emptyDir`.
+There is no equivalent command to read `updater`'s filesystem from `web-single`, because they belong to **two independent Pods** and do not share an `emptyDir`.
 
-### 6.5. Truy cập từng Service
+### 6.5. Accessing Each Service
 
-Mở **hai terminal riêng** và giữ mỗi lệnh chạy trong một terminal:
+Open **two separate terminals** and keep each command running in one terminal:
 
 ```bash
 kubectl -n pod-layout-lab port-forward service/web-single 8080:80
@@ -694,18 +694,18 @@ kubectl -n pod-layout-lab port-forward service/web-single 8080:80
 kubectl -n pod-layout-lab port-forward service/web-multi 8081:80
 ```
 
-Tại terminal khác trên cùng máy:
+In another terminal on the same machine:
 
 ```bash
 curl -fsS http://127.0.0.1:8080/
 curl -fsS http://127.0.0.1:8081/
 ```
 
-Trang thứ nhất là nội dung mặc định NGINX; trang thứ hai do `updater` ghi vào volume. `kubectl port-forward` chọn backend để thiết lập đường kết nối thử từ máy thao tác; ví dụ **không chứng minh** Ingress, external LoadBalancer hoặc DNS public đã hoạt động. Dừng từng port-forward bằng `Ctrl+C`.
+The first page is NGINX's default content; the second is written by `updater` into the volume. `kubectl port-forward` selects a backend to establish a test tunnel from the operator's machine; the example **does not prove** that Ingress, an external LoadBalancer, or public DNS works. Stop each port-forward with `Ctrl+C`.
 
-### 6.6. Scale để thấy cả nhóm container cùng nhân bản
+### 6.6. Scaling to See the Entire Container Group Replicated Together
 
-Trong phòng lab:
+In the lab:
 
 ```bash
 kubectl -n pod-layout-lab scale deployment/web-multi --replicas=3
@@ -713,93 +713,93 @@ kubectl -n pod-layout-lab rollout status deployment/web-multi
 kubectl -n pod-layout-lab get pods -l app=web-multi -o wide
 ```
 
-Bây giờ Deployment cố duy trì **ba Pod**, mỗi Pod có `nginx`, `updater`, init container đã chạy và **một `emptyDir` riêng**. Điều đó tương đương ba tiến trình NGINX và ba tiến trình updater ở trạng thái hoạt động bình thường, không phải một updater chung.
+Now the Deployment works to maintain **three Pods**, each having `nginx`, `updater`, a completed init container, and **its own `emptyDir`**. That equals three NGINX processes and three updater processes in normal operation, not one shared updater.
 
-Nếu mỗi Pod cần một writer, mô hình này hợp lý. Nếu updater thực hiện một tác vụ toàn cluster như gửi email định kỳ, ba updater có thể tạo **công việc trùng**. Khi đó nên thiết kế một Job/CronJob/controller hoặc cơ chế leader/lock phù hợp, thay vì chạy sidecar theo mỗi replica.
+If every Pod needs a writer, this model makes sense. If `updater` performs a cluster-wide task such as sending periodic emails, three updaters can produce **duplicate work**. In that case, design a Job/CronJob/controller or an appropriate leader/lock mechanism instead of running a sidecar per replica.
 
-Kết thúc thử nghiệm scale, đưa về một replica để dễ quan sát:
+After finishing the scaling test, return to one replica for easier observation:
 
 ```bash
 kubectl -n pod-layout-lab scale deployment/web-multi --replicas=1
 ```
 
-Lưu ý thay replica bằng lệnh trực tiếp sẽ tạo khác biệt so với manifest trong thời gian thử nghiệm. Với quy trình production/GitOps, cập nhật nguồn khai báo phù hợp và xác định ai sở hữu trường replica.
+Note that changing replicas via a direct command creates drift from the manifest during testing. In production/GitOps workflows, update the declarative source accordingly and clarify who owns the replica field.
 
 ---
 
-## 7. Scheduling, tài nguyên và HPA khi có nhiều container
+## 7. Scheduling, Resources, and HPA With Multiple Containers
 
-### 7.1. Scheduler phải đặt toàn bộ Pod
+### 7.1. The Scheduler Must Place the Whole Pod
 
-Giả sử một Pod có hai app container:
+Suppose a Pod has two app containers:
 
-| Container | CPU request | Memory request |
+| Container | CPU Request | Memory Request |
 | --- | ---: | ---: |
 | `api` | `300m` | `256Mi` |
 | `proxy` | `100m` | `64Mi` |
-| **Tổng các app container** | **`400m`** | **`320Mi`** |
+| **Total of app containers** | **`400m`** | **`320Mi`** |
 
-Khi xét scheduling, Kubernetes tính toán nhu cầu hiệu dụng của Pod từ requests của container, các yêu cầu init và overhead nếu áp dụng. Trong ví dụ **chỉ xét hai app container**, Pod cần khoảng `400m` CPU và `320Mi` memory requests; các quy tắc tính thực tế có thể thêm init container, native sidecar và pod overhead.
+During scheduling, Kubernetes calculates the Pod's effective demand from container requests, init requirements, and overhead if applicable. In an example **considering only the two app containers**, the Pod needs around `400m` CPU and `320Mi` memory requests; actual calculation rules may also account for init containers, native sidecars, and Pod overhead.
 
-Nếu Deployment có 5 Pod giống nhau, chỉ riêng **requests của app containers** đã là:
+If the Deployment has 5 identical Pods, **app container requests alone** are:
 
 ```text
 CPU    = 5 × 400m  = 2000m = 2 CPU
 Memory = 5 × 320Mi = 1600Mi
 ```
 
-Điều này cho thấy sidecar có overhead **nhân theo số replica**. Nếu cần 20 Pod mà mỗi proxy tiêu thụ 100m CPU request, bạn đã yêu cầu thêm khoảng 2 CPU riêng cho proxy, chưa tính những thành phần khác.
+This shows that sidecar overhead **multiplies with replica count**. If you need 20 Pods and each proxy consumes 100m CPU request, you have requested roughly 2 additional CPUs for proxies alone, before counting anything else.
 
-### 7.2. Init container cũng ảnh hưởng capacity
+### 7.2. Init Containers Also Affect Capacity
 
-Init container thông thường không chạy đồng thời với app containers trong suốt vòng đời, nhưng yêu cầu tài nguyên trong giai đoạn init vẫn ảnh hưởng scheduling. Cách Kubernetes tính **effective Pod requests/limits** phụ thuộc tổng requests app container, yêu cầu init lớn nhất theo quy tắc tương ứng, và đặc tính của restartable init/native sidecar.
+Regular init containers do not run concurrently with app containers throughout the lifecycle, yet resource requests during the init phase still affect scheduling. How Kubernetes computes **effective Pod requests/limits** depends on the sum of app container requests, the largest init requirement per applicable rules, and characteristics of restartable init/native sidecars.
 
-Không tính tài nguyên Pod bằng cách **chỉ nhìn container `app`**, cũng không luôn cộng mọi init container như thể chúng cùng chạy với app. Dùng manifest thật, thông tin Pod và tài liệu tương ứng với version cluster để tính capacity.
+Do not calculate Pod resources by **looking only at the `app` container**, nor blindly sum every init container as if all run alongside the app. Use actual manifests, Pod info, and documentation matching your cluster version to plan capacity.
 
-Ví dụ: một init cần `2Gi` memory để giải nén dữ liệu, còn app chỉ cần `128Mi`. Scheduler vẫn phải tìm node đáp ứng giai đoạn init. Nếu capacity không đủ, Pod `Pending` dù app container rất nhẹ.
+For example: an init container needs `2Gi` memory to decompress data, while the app only needs `128Mi`. The scheduler must still find a node satisfying the init phase. If capacity is insufficient, the Pod stays `Pending` even though the app container is very lightweight.
 
-### 7.3. Limits và cạnh tranh tài nguyên
+### 7.3. Limits and Resource Contention
 
-`resources.requests` chủ yếu hỗ trợ scheduling và phân phối tài nguyên; `resources.limits` giới hạn hành vi tại runtime theo khả năng kernel/cgroup.
+`resources.requests` primarily drives scheduling and resource allocation; `resources.limits` enforces runtime bounds via kernel/cgroup capabilities.
 
-- Sidecar ăn CPU có thể làm chậm app, đặc biệt khi node quá tải.
-- CPU limit có thể gây throttling; memory vượt giới hạn có thể khiến container bị `OOMKilled`.
-- Một container lỗi memory không nhất thiết làm mọi container restart ngay, nhưng có thể làm readiness Pod giảm hoặc tạo áp lực node.
-- Giới hạn `ephemeral-storage`, filesystem tạm và dữ liệu `emptyDir` có thể trở thành nút thắt cần quan sát.
+- A CPU-hungry sidecar can slow down the app, especially when a node is overloaded.
+- CPU limits can cause throttling; exceeding memory limits can cause a container to be `OOMKilled`.
+- One container hitting a memory error does not necessarily restart every other container immediately, but it can degrade Pod readiness or create node pressure.
+- `ephemeral-storage` limits, temporary filesystems, and `emptyDir` data can become bottlenecks that need monitoring.
 
-**Đừng đặt requests cho sidecar bằng 0 theo thói quen** nếu nó thật sự tiêu thụ tài nguyên đáng kể. Requests quá thấp khiến nhiều Pod được đặt lên node hơn mức tải thực tế có thể chịu được.
+**Do not routinely set sidecar requests to 0** if it actually consumes meaningful resources. Requests that are too low allow more Pods onto a node than the real load can sustain.
 
-### 7.4. HPA scale Pod, không scale riêng một container
+### 7.4. HPA Scales Pods, Not Individual Containers
 
-Horizontal Pod Autoscaler (HPA) điều chỉnh số **replica của workload** phù hợp dựa trên metrics. Nếu Deployment có hai container, tăng từ 3 lên 6 replica nghĩa là tạo thêm ba Pod, mỗi Pod gồm cả hai container.
+The Horizontal Pod Autoscaler (HPA) adjusts the **workload's replica count** based on metrics. If a Deployment has two containers, scaling from 3 to 6 replicas means creating three more Pods, each containing both containers.
 
-Những hệ quả:
+Implications:
 
-1. Không thể nói “chỉ scale container `updater` từ 3 lên 6 nhưng giữ `nginx` là 3” trong **cùng một Deployment/Pod template**.
-2. Với CPU utilization, HPA dựa trên metrics và requests theo quy tắc cấu hình; sidecar có thể ảnh hưởng tổng metrics hoặc chính sách scaling. Các metric theo container (nếu được hỗ trợ) cần cấu hình đúng container được theo dõi.
-3. HPA quyết định replicas; scheduler vẫn cần node đủ capacity; node autoscaler, nếu có, là cơ chế khác.
-4. Ngay cả khi thêm Pod thành công, ứng dụng còn phụ thuộc database/queue và các giới hạn nghiệp vụ.
+1. You cannot say "scale only container `updater` from 3 to 6 while keeping `nginx` at 3" inside **the same Deployment/Pod template**.
+2. With CPU utilization, HPA relies on metrics and requests per configured rules; a sidecar can affect aggregate metrics or scaling behavior. Per-container metrics (if supported) must be configured for the exact container being tracked.
+3. HPA decides replicas; the scheduler still needs nodes with enough capacity; a node autoscaler, if present, is a separate mechanism.
+4. Even when new Pods are added successfully, the application still depends on databases/queues and business limits.
 
-Nếu hai thành phần cần **số bản sao khác nhau**, thường nên tách thành hai Deployment và kết nối qua Service hoặc broker.
+If two components require **different replica counts**, usually split them into two Deployments connected via a Service or broker.
 
-### 7.5. Cập nhật image và rollout
+### 7.5. Image Updates and Rollouts
 
-Trong Deployment nhiều container, một thay đổi ở `spec.template` của **bất kỳ container nào** cũng có thể tạo revision mới và rollout các **Pod** mới. Ví dụ nâng image của sidecar sẽ khiến Pod template thay đổi, kéo theo thay Pod đang chạy ứng dụng chính.
+In a multi-container Deployment, a change in `spec.template` for **any container** can create a new revision and roll out new **Pods**. For example, upgrading a sidecar image changes the Pod template, triggering replacement of Pods running the main application.
 
-Vì vậy:
+Therefore:
 
-- Không nên ghép phần mềm có chu kỳ phát hành hoàn toàn độc lập nếu việc restart toàn Pod không chấp nhận được.
-- Cần phối hợp version giữa app và sidecar; kiểm thử trong rolling update khi Pod cũ và mới cùng hoạt động.
-- `readinessProbe`, `terminationGracePeriodSeconds` và xử lý SIGTERM của ứng dụng phải phù hợp với lưu lượng đang xử lý.
-- `kubectl rollout undo` xử lý revision Deployment theo lịch sử còn có, không tự khôi phục database schema hay tài nguyên khác.
+- Do not bundle software with completely independent release cycles if restarting the entire Pod is unacceptable.
+- Coordinate versions between the app and sidecar; test during rolling updates when old and new Pods run concurrently.
+- `readinessProbe`, `terminationGracePeriodSeconds`, and application SIGTERM handling must fit the active traffic.
+- `kubectl rollout undo` reverts Deployment revisions according to retained history; it does not automatically restore database schemas or other external resources.
 
 ---
 
-## 8. Readiness, liveness, khởi động và thất bại từng container
+## 8. Readiness, Liveness, Startup, and Per-Container Failures
 
-### 8.1. Trạng thái Pod khác trạng thái container
+### 8.1. Pod Status Differs From Container Status
 
-Một Pod có thể có các container ở trạng thái khác nhau:
+A Pod can have containers in different states:
 
 ```text
 Pod web-multi-abc:
@@ -807,185 +807,185 @@ Pod web-multi-abc:
   updater: Waiting, reason=CrashLoopBackOff
 ```
 
-Với sidecar thông thường trong `spec.containers`, Pod thường không được coi là `Ready` khi một app container chưa ở trạng thái ready. Nhưng cần phân biệt:
+With a regular sidecar in `spec.containers`, a Pod is generally not considered `Ready` when an app container is not ready. However, distinguish:
 
-- **Pod phase `Running`** cho biết Pod đã được gán node và các container có thể đang chạy/đang khởi tạo/khởi động lại theo ngữ nghĩa phase; không đồng nghĩa tất cả container `Ready`.
-- **Readiness** dựa vào trạng thái container, readiness probes (nếu có) và các điều kiện/gates liên quan.
-- Nếu không khai báo readiness probe, một container đang chạy có thể được coi là ready dù chức năng nghiệp vụ bên trong đang hỏng.
-- **`CrashLoopBackOff`** là lý do trạng thái chờ của container, không phải một `Pod.phase` độc lập.
+- **Pod phase `Running`** indicates the Pod has been bound to a node and containers may be running/initializing/restarting per phase semantics; it does not mean all containers are `Ready`.
+- **Readiness** is based on container status, readiness probes (if configured), and related conditions/gates.
+- If no readiness probe is declared, a running container may be treated as ready even if its internal business function is broken.
+- **`CrashLoopBackOff`** is a container waiting state reason, not a standalone `Pod.phase`.
 
-Điều đó có nghĩa **đặt nhiều container cùng Pod không tự bảo đảm các container có health semantics đúng**. Cần định nghĩa rõ điều kiện nào khiến Pod có thể nhận traffic.
+That means **putting multiple containers in the same Pod does not automatically guarantee correct health semantics**. You must clearly define what conditions allow a Pod to receive traffic.
 
-### 8.2. Liveness và readiness có mục đích khác nhau
+### 8.2. Liveness and Readiness Serve Different Purposes
 
-| Cơ chế | Câu hỏi | Hành động liên quan |
+| Mechanism | Question | Related Action |
 | --- | --- | --- |
-| `startupProbe` | Container đã khởi động xong chưa? | Trì hoãn liveness/readiness theo cơ chế của probe; thất bại quá ngưỡng có thể dẫn tới restart |
-| `livenessProbe` | Container có cần được restart để phục hồi không? | Kubelet restart container khi vượt ngưỡng thất bại |
-| `readinessProbe` | Container đủ khả năng nhận công việc/traffic chưa? | Ảnh hưởng readiness của Pod và khả năng được sử dụng làm endpoint |
-| App-level synthetic test | Người dùng có thực hiện nghiệp vụ thành công không? | Cần monitoring và hành động ngoài probe của kubelet |
+| `startupProbe` | Has the container finished starting up? | Delays liveness/readiness per probe rules; exceeding failure threshold can lead to restart |
+| `livenessProbe` | Does the container need to be restarted to recover? | Kubelet restarts the container when the failure threshold is exceeded |
+| `readinessProbe` | Is the container capable of receiving work/traffic yet? | Affects Pod readiness and eligibility to serve as an endpoint |
+| App-level synthetic test | Can users successfully complete business operations? | Requires monitoring and actions beyond kubelet probes |
 
-Ví dụ `updater` trong lab có readiness `test -s /site/index.html`. Nếu updater dừng cập nhật mà file cũ vẫn còn, phép thử này có thể tiếp tục báo đúng. Trong hệ thống thật, hãy bổ sung **heartbeat/freshness timestamp** hoặc một endpoint health có ý nghĩa, tránh dùng sự tồn tại của file như bằng chứng cho năng lực làm việc hiện tại.
+In the lab, `updater` had readiness `test -s /site/index.html`. If `updater` stops updating while the old file remains, this check can keep passing. In real systems, add a **heartbeat/freshness timestamp** or a meaningful health endpoint instead of treating file existence as proof of current working capability.
 
-### 8.3. Container hỏng thì điều gì bị restart?
+### 8.3. When a Container Fails, What Gets Restarts?
 
-Với Pod do Deployment quản lý, `restartPolicy` của Pod là `Always`. Khi một container thường thoát hoặc liveness fail, kubelet có thể restart **container đó** theo restart/backoff policy; không nhất thiết lập tức tạo Pod mới hay restart toàn bộ container khác.
+For Pods managed by a Deployment, the Pod's `restartPolicy` is `Always`. When a regular container exits or fails its liveness probe, kubelet can restart **that container** per restart/backoff policy; it does not necessarily create a new Pod immediately or restart all other containers.
 
-Tuy nhiên:
+However:
 
-- Pod bị xóa, bị evict, mất node hoặc Pod template thay đổi → controller có thể tạo **Pod thay thế**, gồm **toàn bộ container**.
-- Container hỗ trợ đang `CrashLoopBackOff` → có thể khiến Pod chưa `Ready`, và Service không gửi traffic như kỳ vọng.
-- Một helper không có health check phù hợp vẫn có thể tạo lỗi nghiệp vụ dù Pod xuất hiện bình thường.
-- Init container không hoàn thành → app containers thông thường chưa được khởi chạy.
-- Nếu Pod dùng volume tạm, **restart container** và **thay thế Pod** có tác động dữ liệu khác nhau.
+- Pod deleted, evicted, node lost, or Pod template changed → controller can create a **replacement Pod**, including **all containers**.
+- A supporting container in `CrashLoopBackOff` → can keep the Pod not `Ready`, preventing Services from routing traffic as expected.
+- A helper without proper health checks can still cause business errors even when the Pod looks healthy.
+- An incomplete init container → regular app containers have not started yet.
+- If the Pod uses ephemeral volumes, a **container restart** and a **Pod replacement** have different impacts on data.
 
-### 8.4. Thứ tự startup cần được thiết kế, không dựa vào may mắn
+### 8.4. Startup Order Must Be Designed, Not Left to Luck
 
-Hai container trong `spec.containers[]` có thể khởi động gần như đồng thời. Nếu app cần proxy sẵn sàng trước khi mở cổng, có thể:
+Two containers in `spec.containers[]` can start almost simultaneously. If the app needs a proxy ready before opening traffic, you can:
 
-- Thiết kế app retry kết nối với backoff và timeout.
-- Cấu hình readiness của app chỉ thành công khi luồng nội bộ thật sự sẵn sàng.
-- Dùng native sidecar/`startupProbe` nếu cần thứ tự khởi động cấp Pod và cluster hỗ trợ.
-- Với bước setup kết thúc rồi app mới chạy, dùng init container thông thường.
+- Design the app to retry connections with backoff and timeouts.
+- Configure app readiness to pass only once internal paths are truly ready.
+- Use a native sidecar/`startupProbe` if Pod-level startup ordering is needed and the cluster supports it.
+- For setup tasks that finish before the app runs, use a regular init container.
 
-Tránh pattern “sleep 30” cố định để chờ dependency: trên node nhanh sẽ lãng phí; node chậm vẫn có thể chưa đủ. **Probe và retry theo điều kiện** phản ánh trạng thái thực tốt hơn.
+Avoid fixed `"sleep 30"` patterns to wait for dependencies: on fast nodes it wastes time; on slow nodes it may still not be enough. **Condition-based probes and retries** reflect actual state much better.
 
-### 8.5. Graceful shutdown và Job
+### 8.5. Graceful Shutdown and Jobs
 
-Khi Pod bị terminate, Kubernetes có quy trình yêu cầu các container dừng trong khoảng `terminationGracePeriodSeconds`; ứng dụng cần xử lý `SIGTERM`, dừng nhận request mới, hoàn thành/ghi nhận công việc dang dở và giải phóng tài nguyên.
+When a Pod is terminated, Kubernetes follows a process asking containers to stop within `terminationGracePeriodSeconds`; applications should handle `SIGTERM`, stop accepting new requests, finish/checkpoint in-flight work, and release resources.
 
-Với nhiều container, nên xác định thứ tự phụ thuộc: ví dụ app cần proxy còn sống để flush dữ liệu trước khi kết thúc. Sidecar dạng restartable init container có ngữ nghĩa shutdown đặc biệt; sidecar thông thường có thể bị dừng gần cùng giai đoạn với app tùy trường hợp. **Không phụ thuộc vào thứ tự tùy ý** nếu có nguy cơ mất dữ liệu; kiểm thử trên cluster đích.
+With multiple containers, define dependency ordering: for instance, the app may need a proxy alive to flush data before exiting. Sidecars using restartable init containers have special shutdown semantics; regular sidecars may be stopped around the same phase as the app depending on circumstances. **Do not rely on arbitrary ordering** if data loss is a risk; test on the target cluster.
 
-Đặc biệt với Job: helper chạy vô hạn như app container thông thường có thể khiến Pod không hoàn thành dù công việc chính đã xong. Hãy cân nhắc native sidecar hoặc cơ chế helper có điều kiện kết thúc rõ ràng.
-
----
-
-## 9. Bảo mật và cô lập khi ghép nhiều container
-
-Một Pod nhiều container thuận tiện chia sẻ, nhưng cũng làm tăng **phạm vi tương tác** giữa các tiến trình.
-
-### 9.1. Danh tính và quyền API
-
-Pod có ServiceAccount chung. Một container không đáng tin có thể gây nguy cơ nếu được truy cập token, volume bí mật hoặc socket có quyền cao. Nên:
-
-- Áp dụng **đặc quyền tối thiểu** cho ServiceAccount.
-- Tắt tự mount ServiceAccount token khi workload không cần gọi Kubernetes API, hoặc kiểm soát mount theo nhu cầu.
-- Chỉ mount Secret vào container thực sự cần sử dụng.
-- Tránh gắn hostPath/socket runtime của node vào sidecar nếu không có lý do được kiểm soát.
-
-Các container có thể có `securityContext` riêng, nhưng chúng vẫn chia sẻ Pod IP và có thể chung volume/danh tính. Nếu hai thành phần phải có ranh giới tin cậy mạnh, **tách Pod** thường hợp lý hơn.
-
-### 9.2. Quyền filesystem và shared volume
-
-Nếu container A chạy non-root UID 1000 và B ghi file dưới UID khác, volume chung có thể phát sinh lỗi `Permission denied`.
-
-Những hướng cần xem:
-
-- `runAsUser`, `runAsGroup`, `fsGroup` khi phù hợp.
-- Permission và ownership của thư mục volume; có thể cần init container chuẩn bị.
-- `readOnly` trên volumeMount của consumer.
-- Cấu hình `readOnlyRootFilesystem` và thư mục ghi tạm của từng container.
-- Policy/SELinux/AppArmor/seccomp của môi trường nếu có.
-
-**Đừng sửa mọi lỗi permission bằng `chmod 777` hoặc chạy root lâu dài.** Cần điều chỉnh owner/group và quyền tối thiểu để cả producer/consumer hoạt động an toàn.
-
-### 9.3. Giới hạn mạng
-
-Các container cùng Pod IP có thể giao tiếp qua `localhost`. NetworkPolicy thường lọc ở cấp Pod; không thể dùng selector NetworkPolicy thông thường để chặn container A gọi container B qua loopback như khi chúng nằm ở hai Pod.
-
-Nếu cần chính sách egress khác nhau hoặc service identity độc lập, đặt chúng trong Pod riêng cho phép kiểm soát và quan sát chi tiết hơn. Có thể cân nhắc cơ chế proxy/mesh hoặc network isolation nâng cao nếu nền tảng cung cấp, nhưng không giả định tất cả cluster giống nhau.
-
-### 9.4. Chuỗi cung ứng và số lượng image
-
-Mỗi container thêm một image, dependencies, phiên bản, lỗ hổng tiềm ẩn và chi phí pull/cache. Đối với platform, sidecar injection tự động có thể làm thay đổi resource requests và container count dù manifest ứng dụng ban đầu chỉ định một container.
-
-Cần có inventory image, policy provenance/signature nếu tổ chức áp dụng, quy trình cập nhật phiên bản và giám sát lỗ hổng cho **toàn bộ container**, không chỉ image chính.
+Especially for Jobs: an infinitely running helper as a regular app container can keep the Pod from completing even after the main work is done. Consider native sidecars or helpers with clear exit conditions.
 
 ---
 
-## 10. Quan sát và troubleshooting nhiều container
+## 9. Security and Isolation When Combining Multiple Containers
 
-### 10.1. Đọc đúng tầng trạng thái
+A multi-container Pod makes sharing convenient, but it also widens the **interaction surface** between processes.
 
-Khi Pod nhiều container bị lỗi, bắt đầu theo thứ tự sau:
+### 9.1. Identity and API Permissions
 
-1. **Pod có được schedule chưa?** Xem `NODE`, `Pending` và Events `FailedScheduling`.
-2. **Init đã chạy xong chưa?** Xem `Init:...`, `initContainerStatuses`, log init.
-3. **Container nào lỗi?** Xem `containerStatuses`, `lastState`, restartCount, `Waiting.reason`.
-4. **Probe nào thất bại?** Xem `kubectl describe pod` và Events của container cụ thể.
-5. **Giao tiếp nội Pod có đúng không?** Kiểm tra port `localhost`, file mount/permission, config.
-6. **Service có backend `Ready` không?** Kiểm tra selector, EndpointSlice và network.
-7. **Người dùng gặp lỗi nghiệp vụ gì?** Xem metrics, traces, log app và dependency.
+A Pod has a shared ServiceAccount. An untrusted container can pose a risk if it can access tokens, secret volumes, or privileged sockets. You should:
 
-### 10.2. Các lệnh hữu ích
+- Apply **least privilege** to the ServiceAccount.
+- Disable automounting of the ServiceAccount token when the workload does not need to call the Kubernetes API, or restrict mounting as needed.
+- Mount Secrets only into containers that actually need them.
+- Avoid mounting `hostPath` or node runtime sockets into a sidecar without a controlled justification.
+
+Containers can have separate `securityContext` settings, yet they still share the Pod IP and may share volumes/identity. If two components require strong trust boundaries, **splitting Pods** is usually better.
+
+### 9.2. Filesystem Permissions and Shared Volumes
+
+If container A runs as non-root UID 1000 and B writes files under a different UID, a shared volume can trigger `Permission denied` errors.
+
+Areas to examine:
+
+- `runAsUser`, `runAsGroup`, `fsGroup` where applicable.
+- Permissions and ownership of volume directories; an init container may be needed to prepare them.
+- `readOnly` on the consumer's `volumeMount`.
+- `readOnlyRootFilesystem` and writable scratch directories per container.
+- Environment policies / SELinux / AppArmor / seccomp if present.
+
+**Do not fix every permission error with `chmod 777` or by running as root permanently.** Adjust owner/group and minimal permissions so both producer and consumer operate safely.
+
+### 9.3. Network Limitations
+
+Containers sharing a Pod IP can communicate over `localhost`. NetworkPolicy generally filters at the Pod level; you cannot use standard NetworkPolicy selectors to block container A from calling container B over loopback the way you can across two Pods.
+
+If different egress policies or independent service identities are required, placing them in separate Pods allows finer control and observability. Advanced proxy/mesh or network isolation mechanisms may exist depending on the platform, but do not assume all clusters behave identically.
+
+### 9.4. Supply Chain and Image Count
+
+Every container adds an image, dependencies, versions, potential vulnerabilities, and pull/cache costs. On platforms with automatic sidecar injection, resource requests and container counts can change even though the original app manifest specified only one container.
+
+Maintain an image inventory, provenance/signature policies if adopted by the organization, version update processes, and vulnerability monitoring for **all containers**, not only the main image.
+
+---
+
+## 10. Observing and Troubleshooting Multi-Container Pods
+
+### 10.1. Reading the Right Status Layer
+
+When a multi-container Pod fails, work in this order:
+
+1. **Has the Pod been scheduled?** Check `NODE`, `Pending`, and `FailedScheduling` Events.
+2. **Have init containers finished?** Check `Init:...`, `initContainerStatuses`, and init logs.
+3. **Which container failed?** Check `containerStatuses`, `lastState`, `restartCount`, and `Waiting.reason`.
+4. **Which probe failed?** Check `kubectl describe pod` and container-specific Events.
+5. **Is intra-Pod communication working?** Verify `localhost` ports, file mounts/permissions, and configs.
+6. **Does the Service have `Ready` backends?** Check selectors, EndpointSlices, and networking.
+7. **What business error are users seeing?** Inspect metrics, traces, app logs, and dependencies.
+
+### 10.2. Useful Commands
 
 ```bash
 kubectl -n pod-layout-lab get pods -o wide
 kubectl -n pod-layout-lab get pods -l app=web-multi -o yaml
 
-# Lấy tên Pod thật trước khi dùng tên cụ thể
+# Get the actual Pod name before using a specific name
 kubectl -n pod-layout-lab get pods -l app=web-multi
 
-kubectl -n pod-layout-lab describe pod TEN_POD_THUC_TE
-kubectl -n pod-layout-lab logs TEN_POD_THUC_TE -c nginx --tail=100
-kubectl -n pod-layout-lab logs TEN_POD_THUC_TE -c updater --tail=100
-kubectl -n pod-layout-lab logs TEN_POD_THUC_TE -c seed-page
+kubectl -n pod-layout-lab describe pod ACTUAL_POD_NAME
+kubectl -n pod-layout-lab logs ACTUAL_POD_NAME -c nginx --tail=100
+kubectl -n pod-layout-lab logs ACTUAL_POD_NAME -c updater --tail=100
+kubectl -n pod-layout-lab logs ACTUAL_POD_NAME -c seed-page
 kubectl -n pod-layout-lab get events --sort-by=.lastTimestamp
 ```
 
-Nếu container từng restart, thử log lần chạy trước:
+If a container has restarted, check logs from the previous run:
 
 ```bash
-kubectl -n pod-layout-lab logs TEN_POD_THUC_TE \
+kubectl -n pod-layout-lab logs ACTUAL_POD_NAME \
   -c updater --previous --tail=100
 ```
 
-`--previous` chỉ trả dữ liệu khi có phiên container trước còn log để lấy. Pod bị xóa/thay thế hoặc node mất log có thể khiến dữ liệu không còn; hệ thống production nên có thu thập log tập trung theo yêu cầu vận hành.
+`--previous` only returns data if logs from a prior container instance remain available. Deleted/replaced Pods or log rotation on a node can erase earlier logs; production systems should use centralized log collection as required by operations.
 
-### 10.3. Bảng triệu chứng và hướng suy luận
+### 10.3. Symptom and Reasoning Table
 
-| Triệu chứng | Lớp cần xem trước | Nguyên nhân gợi ý |
+| Symptom | Layer to Check First | Suggested Causes |
 | --- | --- | --- |
-| `Pending` với `Insufficient memory` | Scheduler, tổng resource requests | App + sidecar + init quá lớn hoặc node thiếu capacity |
-| `Init:CrashLoopBackOff` | Init container | Script setup lỗi, thiếu credential, volume permission, dependency |
-| `ImagePullBackOff` ở helper | Runtime/registry/image của helper | Sai image/tag, registry không truy cập được, pull secret |
-| `nginx` chạy, `updater` `CrashLoopBackOff` | Container updater, shared volume | Script thoát, quyền ghi, file path, OOM |
-| Pod `Running` nhưng `READY` chưa đủ | Readiness của từng container | Health check, dependency, container chưa chạy |
-| Hai container đều chạy nhưng HTTP 404 | Ứng dụng/config và file trong volume | Sai mountPath, file thiếu, NGINX document root không khớp |
-| Port bind lỗi dù mỗi image chạy độc lập được | Network namespace chung | Hai container cùng lắng nghe một địa chỉ/cổng |
-| File cập nhật không thấy ở container khác | Volume mount | Không cùng volume, sai đường dẫn, mount readOnly, permission |
-| Dữ liệu mất khi Deployment tạo Pod mới | Vòng đời `emptyDir` | Volume tạm thuộc Pod cũ; cần PVC/kho dữ liệu bền vững |
-| Scale lên 10 làm CPU tăng mạnh | Sidecar nhân theo Pod | Requests/limits và overhead trên mỗi replica |
-| Job mãi không `Complete` | Container chạy nền | Sidecar thông thường không kết thúc; xem native sidecar |
-| Service có Pod nhưng trả 503/no endpoints | Pod readiness / Service selector | Một container chưa Ready hoặc selector sai |
-| `kubectl logs` cho nhầm thành phần | Chọn container | Thêm `-c <container>` hoặc dùng đúng Pod |
+| `Pending` with `Insufficient memory` | Scheduler, combined resource requests | App + sidecar + init too large, or node lacks capacity |
+| `Init:CrashLoopBackOff` | Init container | Setup script failed, missing credentials, volume permissions, dependency |
+| `ImagePullBackOff` on helper | Helper runtime/registry/image | Wrong image/tag, unreachable registry, pull secret |
+| `nginx` running, `updater` `CrashLoopBackOff` | `updater` container, shared volume | Script exited, write permission, file path, OOM |
+| Pod `Running` but `READY` incomplete | Per-container readiness | Health check, dependency, container not running yet |
+| Both containers running, yet HTTP 404 | App/config and files in volume | Wrong `mountPath`, missing file, NGINX document root mismatch |
+| Port bind failure even though each image works standalone | Shared network namespace | Two containers listening on the same address/port |
+| Updated file not visible in other container | Volume mount | Not the same volume, wrong path, `readOnly` mount, permissions |
+| Data lost when Deployment creates a new Pod | `emptyDir` lifecycle | Temporary volume belonged to old Pod; need PVC/persistent store |
+| Scaling to 10 spikes CPU sharply | Sidecar multiplies with Pod count | Per-replica requests/limits and overhead |
+| Job never reaches `Complete` | Background container | Regular sidecar not exiting; check native sidecar |
+| Service has Pods but returns 503 / no endpoints | Pod readiness / Service selector | One container not Ready or mismatched selector |
+| `kubectl logs` shows the wrong component | Container selection | Add `-c <container>` or target the right Pod |
 
-### 10.4. Ví dụ: app phục vụ HTTP nhưng proxy local lỗi
+### 10.4. Example: App Serves HTTP, Local Proxy Fails
 
-Giả sử request từ client đi qua Service vào proxy container, proxy chuyển tới app qua `127.0.0.1:8080`.
+Suppose client requests pass through a Service to a proxy container, which forwards to the app over `127.0.0.1:8080`.
 
-- Nếu proxy chưa lắng nghe cổng đích, Service có thể timeout dù app process vẫn chạy.
-- Nếu app chưa lắng nghe `8080`, proxy có thể trả 502/503; cần kiểm tra kết nối nội Pod từ proxy tới app.
-- Nếu readiness chỉ kiểm tra app trực tiếp mà không kiểm tra đường proxy thực tế, Pod có thể `Ready` trong khi đường request người dùng bị lỗi.
-- Cần thiết kế readiness phản ánh khả năng phục vụ **đường request thực**, và theo dõi metric của cả proxy lẫn app.
+- If the proxy is not listening on the target port yet, the Service may time out even while the app process is running.
+- If the app is not listening on `8080`, the proxy may return 502/503; check intra-Pod connectivity from proxy to app.
+- If readiness checks only the app directly instead of the actual proxy path, the Pod can be `Ready` while user requests fail.
+- Design readiness to reflect serving health along the **real request path**, and track metrics for both the proxy and the app.
 
-Chẩn đoán đúng bắt đầu từ **path của request**, không chỉ tên container nào đang `Running`.
+Accurate diagnosis starts from the **request path**, not merely which container name says `Running`.
 
-### 10.5. Ví dụ: sidecar làm cả Pod chưa Ready
+### 10.5. Example: Sidecar Causes Whole Pod to Be Not Ready
 
-Giả sử Pod có app và log forwarder. Nếu log forwarder readiness fail, Pod có thể mất readiness dù HTTP app vẫn có khả năng trả request.
+Suppose a Pod has an app and a log forwarder. If the log forwarder's readiness fails, the Pod can lose readiness even though the HTTP app can still serve requests.
 
-Hãy đặt câu hỏi: **Log forwarder có thật sự là điều kiện bắt buộc để phục vụ người dùng?** Nếu là yêu cầu compliance hoặc protocol, Pod chưa Ready có thể là quyết định có chủ đích. Nếu không, bạn có thể cần thay đổi probe, tách agent ra DaemonSet hoặc thiết kế cơ chế buffer log cục bộ.
+Ask: **Is the log forwarder strictly required in order to serve users?** If it is a compliance or protocol requirement, marking the Pod Not Ready may be intentional. If not, you may want to adjust the probe, move the agent to a DaemonSet, or design local log buffering.
 
-Không phải mọi helper nên có quyền khiến app rút khỏi traffic, và cũng không phải helper nào nên bị bỏ qua khi lỗi. **Điều kiện readiness là quyết định sản phẩm/vận hành.**
+Not every helper should have the authority to pull the app out of traffic, nor should every helper failure be ignored. **Readiness criteria are a product and operational decision.**
 
 ---
 
-## 11. Các anti-pattern phổ biến
+## 11. Common Anti-Patterns
 
-### 11.1. Đặt hai microservice độc lập trong một Pod
+### 11.1. Putting Two Independent Microservices in One Pod
 
-Ví dụ ghép `catalog-api` và `checkout-api` chỉ vì chúng hay gọi nhau:
+For example, combining `catalog-api` and `checkout-api` merely because they frequently call each other:
 
 ```text
 Pod
@@ -993,146 +993,146 @@ Pod
   └── checkout-api
 ```
 
-Nếu `catalog-api` cần 10 replica và `checkout-api` cần 3, cấu trúc trên ép số lượng của hai thành phần đi cùng nhau. Một bản release checkout cũng thay Pod catalog; quyền/mạng/container failure khó cô lập.
+If `catalog-api` needs 10 replicas and `checkout-api` needs 3, this layout forces both counts together. A checkout release also replaces catalog Pods; permissions/networking/container failures are hard to isolate.
 
-Giải pháp phổ biến là **hai Deployment**, mỗi bên có Service và cấu hình autoscaling/probe độc lập.
+The standard solution is **two Deployments**, each with its own Service and independent autoscaling/probe configuration.
 
-### 11.2. Dùng init container làm migration một lần cho toàn hệ thống
+### 11.2. Using an Init Container for a Once-Per-System Migration
 
-Nếu Deployment có 10 Pod, mỗi Pod có init chạy `ALTER TABLE` không kiểm soát concurrency, bạn có thể tạo 10 lần thực thi, tranh lock hoặc lỗi dữ liệu. Pod bị thay thế có thể chạy init lại.
+If a Deployment has 10 Pods and each Pod runs an init container executing `ALTER TABLE` without concurrency control, you can trigger 10 executions, lock contention, or data corruption. Replaced Pods may re-run the init step.
 
-Migration nên thuộc quy trình triển khai hoặc Job được kiểm soát, có idempotency/lock và rollback plan phù hợp.
+Migrations belong in a controlled deployment workflow or Job with proper idempotency/locking and a rollback plan.
 
-### 11.3. Sidecar chỉ để chuyển log `stdout` thành file rồi đẩy đi
+### 11.3. Sidecar Just to Turn `stdout` Logs Into Files and Ship Them
 
-Trong nhiều cluster, agent log cấp node đã thu được `stdout`/`stderr` của container. Sidecar đọc file chỉ để forward có thể làm tăng container count, lưu trữ tạm và CPU mà không tăng giá trị.
+In many clusters, a node-level logging agent already collects container `stdout`/`stderr`. Adding a sidecar that reads files only to forward them increases container count, temporary storage, and CPU without adding value.
 
-Tuy nhiên, nếu ứng dụng legacy chỉ ghi file hoặc có yêu cầu định dạng đặc thù, sidecar có thể cần thiết. Quyết định dựa trên **luồng log hiện có**, không theo một mẫu mặc định.
+However, if a legacy app only writes to files or requires specialized formatting, a sidecar can be necessary. Decide based on the **existing logging pipeline**, not a default habit.
 
-### 11.4. Dùng `localhost` khi hai container ở hai Pod
+### 11.4. Using `localhost` When Two Containers Are in Two Pods
 
-`localhost` luôn trỏ tới **network namespace hiện tại**. Nếu `api` và `cache` nằm ở hai Pod khác nhau, gọi `http://localhost:6379` từ API sẽ không tự đến cache. Khi tách Pod, dùng Service DNS/address phù hợp.
+`localhost` always points to the **current network namespace**. If `api` and `cache` are in different Pods, calling `http://localhost:6379` from the API will not reach the cache. When split across Pods, use the appropriate Service DNS/address.
 
-Ngược lại, nếu hai container thật sự cùng Pod, tạo Service riêng chỉ để proxy gọi app trong chính Pod thường không cần thiết; `localhost` có thể đơn giản và giảm phụ thuộc discovery.
+Conversely, if two containers genuinely live in the same Pod, creating a separate Service just for the proxy to call the app inside its own Pod is usually unnecessary; `localhost` is simpler and avoids discovery overhead.
 
-### 11.5. Tưởng container được schedule riêng
+### 11.5. Assuming Containers Are Scheduled Separately
 
-Khi một sidecar cần rất nhiều RAM, cả Pod có thể `Pending` dù app chính nhẹ. Không thể yêu cầu scheduler đặt sidecar ở node khác mà vẫn giữ chúng trong cùng Pod. Nếu cần phần cứng/scale khác nhau, hãy tách workload.
+When a sidecar needs large amounts of RAM, the whole Pod can stay `Pending` even if the main app is lightweight. You cannot ask the scheduler to put the sidecar on another node while keeping them in the same Pod. If hardware or scaling needs differ, separate the workloads.
 
-### 11.6. Dựa vào `emptyDir` cho dữ liệu nghiệp vụ bền vững
+### 11.6. Relying on `emptyDir` for Durable Business Data
 
-Volume chung trong Pod là phương tiện giao tiếp tiện lợi, nhưng `emptyDir` không phải backup. Mất Pod có thể mất dữ liệu. Nếu file cần sống qua rollout/node failure, chọn PVC, object storage hoặc database với đặc tính durability và consistency phù hợp.
+A shared volume inside a Pod is a convenient communication medium, but `emptyDir` is not a backup. Losing the Pod can lose the data. If files must survive rollouts/node failures, choose a PVC, object storage, or a database with matching durability and consistency guarantees.
 
-### 11.7. Bỏ qua điều kiện dừng của sidecar trong Job
+### 11.7. Ignoring Sidecar Exit Conditions in Jobs
 
-Với Job, sidecar thông thường chạy mãi có thể khiến Pod không hoàn tất. Native sidecar theo cơ chế restartable init container hoặc helper có cơ chế thoát hợp lệ có thể giải quyết đúng lifecycle. Đừng thiết kế Job với `while true` trong một app container bổ trợ mà không có kế hoạch kết thúc.
+With a Job, a regular sidecar running forever can prevent the Pod from completing. A native sidecar using the restartable init container mechanism or a helper with a valid exit condition handles the lifecycle cleanly. Do not design a Job with `while true` inside a supporting app container without a termination plan.
 
 ---
 
-## 12. Checklist quyết định trước khi dùng multi-container Pod
+## 12. Decision Checklist Before Using a Multi-Container Pod
 
-Trước khi thêm một container, trả lời các câu sau:
+Before adding a container, answer these questions:
 
-| Câu hỏi | Nếu “Có” | Nếu “Không” |
+| Question | If "Yes" | If "No" |
 | --- | --- | --- |
-| Hai thành phần phải ở **cùng node**? | Multi-container có thể phù hợp | Xem Deployment/Job riêng |
-| Cần giao tiếp **qua localhost**? | Một lý do mạnh để cùng Pod | Service độc lập có thể đủ |
-| Cần chia sẻ volume cục bộ chặt chẽ? | Cùng Pod có lợi; chú ý dữ liệu/permission | Giao tiếp API/broker/storage ngoài có thể phù hợp |
-| Cùng số replica và cùng nhu cầu autoscaling? | Multi-container dễ quản lý hơn | Tách workload để scale độc lập |
-| Cùng nhịp release, rollback và downtime? | Có thể chia Pod lifecycle | Tách để giảm coupling |
-| Cùng trust boundary và ServiceAccount? | Chia sẻ Pod chấp nhận được hơn | Tách Pod/identity |
-| Helper chỉ chạy trước khi app khởi động? | Dùng init container | Xem sidecar/Service |
-| Helper cần duy trì suốt vòng đời app? | Sidecar có thể phù hợp | Init/Job riêng |
-| Helper cần dừng không chặn Job hoàn thành? | Xem native sidecar và hỗ trợ version | Sidecar thường có thể dùng nếu thoát hợp lệ |
-| Có health/probe phản ánh lỗi của cả hệ thống? | Kiểm thử cách Pod Ready/Service endpoint hoạt động | Thiết kế lại readiness trước release |
-| Tổng requests/limits phù hợp node và chi phí? | Có thể triển khai | Tối ưu tài nguyên hoặc tách |
+| Must the two components stay on the **same node**? | Multi-container may fit | Consider separate Deployment/Job |
+| Do they need to communicate **over localhost**? | Strong reason to share a Pod | An independent Service may suffice |
+| Do they need tight local volume sharing? | Same Pod helps; watch data/permissions | External API/broker/storage may fit |
+| Same replica count and same autoscaling needs? | Multi-container is easier to manage | Split workloads to scale independently |
+| Same release, rollback, and downtime cadence? | Can share Pod lifecycle | Split to reduce coupling |
+| Same trust boundary and ServiceAccount? | Sharing a Pod is more acceptable | Split Pods/identities |
+| Helper runs only before app startup? | Use an init container | Consider sidecar/Service |
+| Helper must stay alive throughout app lifecycle? | Sidecar may fit | Separate init/Job |
+| Helper must stop without blocking Job completion? | Check native sidecar and version support | Regular sidecar works if it exits cleanly |
+| Are probes/health checks reflecting system-wide failures? | Test how Pod Ready / Service endpoints behave | Redesign readiness before release |
+| Do total requests/limits fit nodes and budget? | Ready to deploy | Optimize resources or split |
 
-### 12.1. Một quy trình ra quyết định ngắn
+### 12.1. A Short Decision Workflow
 
-1. **Bắt đầu từ chức năng:** xác định container phụ trợ có cần thiết không và nó làm gì.
-2. **Kiểm tra contract:** cần mạng `localhost`, volume hay startup/shutdown ordering?
-3. **Kiểm tra độc lập:** cần số replica, phiên bản, danh tính bảo mật và lịch vận hành khác nhau không?
-4. **Chọn kiểu container:** app duy nhất, init, sidecar thường, native sidecar, hay workload riêng.
-5. **Thiết kế probes và tài nguyên:** readiness của cả Pod phải phản ánh tính sẵn sàng nhận request; đo requests/limits từng container.
-6. **Thử lỗi có chủ đích:** container phụ chết, init lỗi, node bị thay, rollout, scale, data loss, policy.
-7. **Vận hành theo desired state:** lưu Pod template trong Deployment/StatefulSet/Job tương ứng; dùng `kubectl` kiểm tra trạng thái từng container và rollback có kiểm soát.
-
----
-
-## 13. Câu hỏi tự đánh giá
-
-**Câu 1.** Một Pod có hai app container. Scheduler có thể đặt mỗi container lên một node khác nhau không?
-
-**Gợi ý:** Không. Scheduler đặt Pod trên một node; các container thuộc Pod chạy ở node đó. Nếu cần phân bố, phải tách Pod.
-
-**Câu 2.** Hai container trong cùng Pod có thể cùng bind cổng `8080/TCP` trên `0.0.0.0` không?
-
-**Gợi ý:** Không, vì chia sẻ network namespace. Cần dùng cổng khác nhau hoặc thay đổi cách kiến trúc giao tiếp.
-
-**Câu 3.** Vì sao container A không thấy `/config/settings.yaml` của container B dù chúng cùng Pod?
-
-**Gợi ý:** Root filesystem riêng; phải khai báo volume và mount phù hợp, hoặc dùng giao tiếp API.
-
-**Câu 4.** Một Pod có app và updater dùng `emptyDir`. Sau khi app container restart, file có thể còn không? Sau khi Deployment tạo Pod thay thế thì sao?
-
-**Gợi ý:** `emptyDir` thường sống qua restart container trong cùng Pod; không được bảo đảm qua Pod thay thế hoặc sự cố node.
-
-**Câu 5.** API cần 10 replica, worker queue cần 2 replica. Có nên đặt chúng cùng Pod không?
-
-**Gợi ý:** Thường không. Scale Deployment sẽ nhân cả hai container cùng số Pod; tốt hơn tách workload để autoscale độc lập.
-
-**Câu 6.** Init container chạy database migration có bảo đảm migration chỉ thực hiện một lần cho toàn hệ thống không?
-
-**Gợi ý:** Không. Init chạy theo từng Pod, có thể retry hoặc chạy lại khi Pod được thay thế. Cần quy trình migration riêng có concurrency control.
-
-**Câu 7.** Sidecar thường và native sidecar khác gì với Job?
-
-**Gợi ý:** Sidecar thường là app container và có thể giữ Job chưa complete nếu không thoát. Native sidecar là restartable init container có ngữ nghĩa lifecycle đặc thù.
-
-**Câu 8.** Nếu app container chạy ổn nhưng helper `CrashLoopBackOff`, vì sao Service có thể ngừng gửi traffic đến Pod?
-
-**Gợi ý:** Readiness của Pod phụ thuộc trạng thái container/probe và các điều kiện liên quan. Cần kiểm tra readiness cụ thể và thiết kế xem helper có phải điều kiện phục vụ hay không.
-
-**Câu 9.** Khi scale Deployment multi-container từ 2 lên 6, HPA có chỉ nhân một container không?
-
-**Gợi ý:** Không. HPA thay replica của workload; mỗi Pod mới vẫn có danh sách container theo template.
-
-**Câu 10.** Một nhóm cần quyền Kubernetes API khác nhau và chính sách mạng khác nhau cho API và processor. Có lý do tách Pod không?
-
-**Gợi ý:** Có. Pod chia sẻ ServiceAccount và network namespace; hai Pod giúp áp dụng identity/policy và lifecycle khác nhau.
-
-**Câu 11.** Đọc log của container thứ hai trong Pod bằng lệnh nào?
-
-**Gợi ý:** `kubectl logs POD_NAME -c CONTAINER_NAME -n NAMESPACE`. Với init container cũng có thể chỉ định tên qua `-c`.
-
-**Câu 12.** Nếu không dùng được shell trong image distroless, nên thêm helper production vào Pod chỉ để debug không?
-
-**Gợi ý:** Có thể dùng ephemeral container/`kubectl debug` khi cluster hỗ trợ và có quyền; không cần thay đổi kiến trúc production vì một đợt điều tra.
+1. **Start from function:** determine whether the supporting container is needed and what it does.
+2. **Check contracts:** does it need `localhost` networking, volumes, or startup/shutdown ordering?
+3. **Check independence:** does it need a different replica count, version, security identity, or operational schedule?
+4. **Pick the container type:** single app, init, regular sidecar, native sidecar, or separate workload.
+5. **Design probes and resources:** overall Pod readiness must reflect serving readiness; size per-container requests/limits.
+6. **Test failures intentionally:** helper crash, init failure, node replacement, rollout, scaling, data loss, policy enforcement.
+7. **Operate by desired state:** keep the Pod template in the corresponding Deployment/StatefulSet/Job; use `kubectl` to inspect per-container status and perform controlled rollbacks.
 
 ---
 
-## 14. Kết luận và tài liệu đọc thêm
+## 13. Self-Assessment Questions
 
-| Lựa chọn | Nên dùng khi | Rủi ro cần kiểm tra |
+**Question 1.** A Pod has two app containers. Can the scheduler place each container on a different node?
+
+**Hint:** No. The scheduler places a Pod on one node; containers in the Pod run on that node. If distribution is needed, split the Pods.
+
+**Question 2.** Can two containers in the same Pod both bind port `8080/TCP` on `0.0.0.0`?
+
+**Hint:** No, because they share a network namespace. They must use different ports or change the communication architecture.
+
+**Question 3.** Why doesn't container A see `/config/settings.yaml` from container B even though they share a Pod?
+
+**Hint:** Root filesystems are separate; a volume must be declared and mounted appropriately, or API communication must be used.
+
+**Question 4.** A Pod has an app and an `updater` using `emptyDir`. After the app container restarts, will files still exist? What about after the Deployment creates a replacement Pod?
+
+**Hint:** `emptyDir` typically survives container restarts within the same Pod; it is not preserved across Pod replacement or node failure.
+
+**Question 5.** The API needs 10 replicas, and the queue worker needs 2 replicas. Should they be placed in the same Pod?
+
+**Hint:** Usually no. Scaling the Deployment multiplies both containers with every Pod; it is better to separate workloads to autoscale independently.
+
+**Question 6.** Does an init container running a database migration guarantee the migration runs only once across the entire system?
+
+**Hint:** No. Init runs per Pod and can retry or re-run when Pods are replaced. Use a dedicated migration process with concurrency control.
+
+**Question 7.** How do regular sidecars and native sidecars differ for Jobs?
+
+**Hint:** A regular sidecar is an app container and can keep a Job from completing if it does not exit. A native sidecar is a restartable init container with specific lifecycle semantics.
+
+**Question 8.** If the app container is healthy while the helper is in `CrashLoopBackOff`, why might the Service stop sending traffic to the Pod?
+
+**Hint:** Pod readiness depends on container statuses/probes and related conditions. Inspect readiness specifically and decide whether the helper should gate serving traffic.
+
+**Question 9.** When scaling a multi-container Deployment from 2 to 6, does HPA multiply only one container?
+
+**Hint:** No. HPA changes the workload's replica count; each new Pod carries the full container list from the template.
+
+**Question 10.** A team needs different Kubernetes API permissions and different network policies for the API and the processor. Is there a reason to split Pods?
+
+**Hint:** Yes. A Pod shares one ServiceAccount and network namespace; two Pods allow separate identities/policies and lifecycles.
+
+**Question 11.** Which command reads the logs of the second container in a Pod?
+
+**Hint:** `kubectl logs POD_NAME -c CONTAINER_NAME -n NAMESPACE`. You can also specify init container names with `-c`.
+
+**Question 12.** If a distroless image has no shell, should you add a production helper container to the Pod just for debugging?
+
+**Hint:** You can use an ephemeral container / `kubectl debug` when the cluster supports it and permissions allow; there is no need to alter production architecture for an investigation.
+
+---
+
+## 14. Conclusion and Further Reading
+
+| Choice | When to Use | Risks to Check |
 | --- | --- | --- |
-| **Pod một container** | Một ứng dụng hoặc một tác vụ có vòng đời độc lập | App cần tự xử lý dependency, retries, dữ liệu |
-| **Pod nhiều app container** | Các tiến trình hỗ trợ phải chung IP/volume và scale/lifecycle | Coupling khi rollout, resource overhead, readiness, bảo mật |
-| **Init container** | Setup phải hoàn thành trước app | Init lặp trên Pod mới, có thể chặn startup |
-| **Native sidecar** | Helper cần chạy trước/cùng app và có lifecycle đặc thù | Version hỗ trợ, shutdown, probe, tính nhất quán dữ liệu |
-| **Ephemeral container** | Debug tạm một Pod đang chạy | Quyền truy cập, giới hạn runtime, bảo mật |
-| **Nhiều Pod/Deployment/Job riêng** | Cần độc lập scale, release, identity, failure domain | Phải quản lý giao tiếp qua mạng/broker/storage |
+| **Single-container Pod** | One application or task with an independent lifecycle | App must handle dependencies, retries, and data on its own |
+| **Multi-app-container Pod** | Supporting processes must share IP/volume and scale/lifecycle | Rollout coupling, resource overhead, readiness, security |
+| **Init container** | Setup must finish before the app starts | Init repeats on new Pods; can block startup |
+| **Native sidecar** | Helper must start before/alongside app and has special lifecycle | Version support, shutdown, probes, data consistency |
+| **Ephemeral container** | Temporary debugging of a running Pod | Access permissions, runtime limits, security |
+| **Separate Pods / Deployments / Jobs** | Need independent scaling, releases, identities, failure domains | Must manage communication over network/broker/storage |
 
-**Ghi nhớ:** Chọn số container theo **mức gắn kết của chức năng**, không theo số image có sẵn. Pod là đơn vị được schedule và thay thế; container là phần mềm chạy bên trong. Multi-container Pod mạnh khi các thành phần cần chung địa chỉ, dữ liệu cục bộ và vòng đời; nó tạo coupling về resource, release và security. Trên Kubernetes, thiết kế tốt phải mô tả chính xác trạng thái mong muốn, định nghĩa probe có ý nghĩa, kiểm tra resource requests và theo dõi từng container để xử lý lỗi an toàn.
+**Takeaway:** Choose the number of containers based on **functional coupling**, not how many images happen to exist. A Pod is the unit that gets scheduled and replaced; a container is the software running inside. Multi-container Pods are powerful when components must share an address, local data, and lifecycle; they introduce coupling across resources, releases, and security. In Kubernetes, good design accurately describes desired state, defines meaningful probes, verifies resource requests, and tracks individual containers to handle failures safely.
 
-### Tài liệu tham khảo
+### References
 
-- [Pods](https://kubernetes.io/docs/concepts/workloads/pods/) — Pod, phạm vi chia sẻ và vòng đời.
-- [Sidecar Containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) — Native sidecar/restartable init container.
-- [Init Containers](https://kubernetes.io/docs/concepts/workloads/pods/init-containers/) — Init trước app containers.
-- [Ephemeral Containers](https://kubernetes.io/docs/concepts/workloads/pods/ephemeral-containers/) — Debug container tạm thời.
-- [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — State, restart policy và conditions.
+- [Pods](https://kubernetes.io/docs/concepts/workloads/pods/) — Pods, sharing scope, and lifecycle.
+- [Sidecar Containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) — Native sidecars / restartable init containers.
+- [Init Containers](https://kubernetes.io/docs/concepts/workloads/pods/init-containers/) — Running initialization before app containers.
+- [Ephemeral Containers](https://kubernetes.io/docs/concepts/workloads/pods/ephemeral-containers/) — Temporary debugging containers.
+- [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — States, restart policies, and conditions.
 - [Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — Health checks.
-- [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — Requests, limits và scheduling.
-- [Volumes](https://kubernetes.io/docs/concepts/storage/volumes/) — Chia sẻ dữ liệu giữa container trong Pod.
-- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Replica, rollout và Pod template.
-- [Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Troubleshooting và `kubectl debug`.
+- [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — Requests, limits, and scheduling.
+- [Volumes](https://kubernetes.io/docs/concepts/storage/volumes/) — Sharing data between containers in a Pod.
+- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Replicas, rollouts, and Pod templates.
+- [Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Troubleshooting and `kubectl debug`.

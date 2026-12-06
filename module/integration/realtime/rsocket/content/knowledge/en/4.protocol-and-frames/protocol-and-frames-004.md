@@ -1,41 +1,41 @@
-# Nhóm frame khởi tạo bốn mô hình tương tác
+# Control Frames Across the Four Interaction Models
 
-RSocket dùng các frame để thiết lập kết nối, mở stream, truyền payload và điều khiển luồng dữ liệu. Trong một kết nối TCP hoặc WebSocket, nhiều stream có thể cùng tồn tại; mỗi stream có vòng đời và nhu cầu dữ liệu riêng. Bên cạnh frame mở request như `REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM` và `REQUEST_CHANNEL`, giao thức còn có các frame điều khiển giúp hai peer thống nhất cách làm việc và vận hành kết nối.
+RSocket uses frames to establish connections, open streams, transfer payloads, and control data flow. Within a single TCP or WebSocket connection, multiple streams can coexist; each stream has its own lifecycle and data demand. Alongside request-opening frames such as `REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM`, and `REQUEST_CHANNEL`, the protocol provides control frames that help both peers agree on how to work together and operate the connection.
 
-Bài này tập trung vào bốn frame có vai trò nền tảng: `SETUP`, `LEASE`, `KEEPALIVE` và `REQUEST_N`. Chúng giải quyết bốn câu hỏi khác nhau: kết nối được khởi tạo với tham số nào, peer được phép mở bao nhiêu request, kết nối còn hoạt động hay không, và một stream đang chạy được phép phát thêm bao nhiêu payload. Hiểu ranh giới giữa các nhiệm vụ này giúp triển khai client/server Java và Spring Boot đúng với mô hình reactive, đặc biệt khi hệ thống có stream dài hạn hoặc nhiều client đồng thời.
+This lesson focuses on four foundational frames: `SETUP`, `LEASE`, `KEEPALIVE`, and `REQUEST_N`. They answer four distinct questions: which parameters initialize the connection, how many requests a peer is allowed to open, whether the connection is still active, and how many additional payloads a running stream is permitted to emit. Understanding the boundary between these responsibilities helps you implement Java and Spring Boot clients/servers that align with the reactive model, especially when systems run long-lived streams or many concurrent clients.
 
-## 1. Nhìn frame theo phạm vi kết nối và stream
+## 1. Viewing Frames by Connection Scope and Stream Scope
 
-Một RSocket frame có header chung chứa stream ID, loại frame và các flag. Payload của frame phụ thuộc vào loại frame. Trên transport dạng luồng byte như TCP, transport còn cung cấp thông tin độ dài để bên nhận tách được ranh giới frame. Khi dùng WebSocket, RSocket frame được vận chuyển bên trong kết nối WebSocket theo quy tắc của transport tương ứng.
+An RSocket frame has a common header containing stream ID, frame type, and flags. The frame payload depends on the frame type. On byte-stream transports like TCP, the transport also provides length information so the receiver can delimit frame boundaries. When using WebSocket, RSocket frames are carried inside the WebSocket connection according to that transport's rules.
 
-Stream ID cho biết frame tác động đến phạm vi nào:
+Stream ID indicates which scope a frame affects:
 
-| Phạm vi | Stream ID | Ví dụ |
+| Scope | Stream ID | Examples |
 |---|---:|---|
-| Toàn bộ kết nối | `0` | `SETUP`, `LEASE`, `KEEPALIVE`, `ERROR` cấp kết nối |
-| Một tương tác đang chạy | Số dương | `REQUEST_N`, `PAYLOAD`, `CANCEL`, `ERROR` của stream |
+| Entire connection | `0` | `SETUP`, `LEASE`, `KEEPALIVE`, connection-level `ERROR` |
+| An active interaction | Positive integer | `REQUEST_N`, `PAYLOAD`, `CANCEL`, stream `ERROR` |
 
-Vì vậy, `SETUP`, `LEASE` và `KEEPALIVE` là frame điều khiển ở cấp kết nối. `REQUEST_N` là frame điều khiển ở cấp stream. Cả bốn đều ảnh hưởng đến cách các tương tác hoạt động, nhưng không có nghĩa chúng đều mở một tương tác mới.
+Thus, `SETUP`, `LEASE`, and `KEEPALIVE` are connection-level control frames. `REQUEST_N` is a stream-level control frame. All four influence how interactions operate, but that does not mean all of them open a new interaction.
 
-Trong kết nối thông thường, peer khởi tạo kết nối gửi `SETUP` trước khi bắt đầu các tương tác. Sau khi kết nối được chấp nhận, các request frame mở stream độc lập. Theo quy ước cấp stream, ID do client khởi tạo thường là số lẻ và ID do server khởi tạo là số chẵn; stream ID `0` luôn dành cho frame cấp kết nối.
+In a typical connection, the initiating peer sends `SETUP` before starting interactions. Once the connection is accepted, request frames open independent streams. By stream allocation convention, client-initiated IDs are usually odd and server-initiated IDs are even; stream ID `0` is always reserved for connection-level frames.
 
-## 2. SETUP — thiết lập phiên RSocket
+## 2. SETUP — Establishing an RSocket Session
 
-`SETUP` là frame đầu tiên mà peer khởi tạo gửi để bắt đầu một phiên RSocket mới. Frame này dùng stream ID `0` và mang các tham số mà hai bên cần biết trước khi trao đổi request.
+`SETUP` is the first frame sent by the initiating peer to begin a new RSocket session. This frame uses stream ID `0` and carries parameters both sides need to know before exchanging requests.
 
-Các thông tin quan trọng trong `SETUP` gồm:
+Key information in `SETUP` includes:
 
-- **Phiên bản giao thức:** major và minor version để peer biết phiên bản RSocket mà bên gửi sử dụng.
-- **Keepalive interval:** khoảng thời gian dự kiến giữa các lần gửi keepalive.
-- **Max lifetime:** giới hạn thời gian một peer chờ frame keepalive từ phía bên kia trước khi coi kết nối đã mất.
-- **Data MIME type:** kiểu dữ liệu ứng dụng, ví dụ JSON hoặc định dạng nhị phân riêng.
-- **Metadata MIME type:** kiểu mã hóa metadata, nếu ứng dụng có dùng metadata.
-- **Setup payload:** payload khởi tạo tùy chọn, có thể mang thông tin cần thiết trước khi xử lý request đầu tiên.
-- **Các flag:** cho biết có sử dụng lease, resume hoặc metadata trong setup hay không.
+- **Protocol version:** major and minor version so the peer knows which RSocket version the sender uses.
+- **Keepalive interval:** expected interval between keepalive transmissions.
+- **Max lifetime:** maximum duration a peer waits for keepalive activity from the other side before considering the connection lost.
+- **Data MIME type:** application data format, such as JSON or a custom binary format.
+- **Metadata MIME type:** metadata encoding format, if the application uses metadata.
+- **Setup payload:** optional initial payload that may carry information needed before handling the first request.
+- **Flags:** indicate whether lease, resume, or setup metadata are used.
 
-`SETUP` chỉ thiết lập ngữ cảnh của kết nối. Nó không tự mở một stream nghiệp vụ và cũng không tương đương với `REQUEST_RESPONSE`. Sau khi server chấp nhận setup, hai bên mới trao đổi các request frame trên cùng kết nối. Nếu setup không hợp lệ hoặc không được hỗ trợ, peer nhận có thể gửi `ERROR` ở cấp kết nối với mã lỗi phù hợp, chẳng hạn lỗi setup bị từ chối.
+`SETUP` only establishes connection context. It does not itself open a business stream and is not equivalent to `REQUEST_RESPONSE`. After the server accepts setup, both sides exchange request frames over the same connection. If setup is invalid or unsupported, the receiving peer can send a connection-level `ERROR` with an appropriate error code, such as setup rejected.
 
-Một luồng khởi tạo đơn giản:
+A simple initialization flow:
 
 ```mermaid
 sequenceDiagram
@@ -44,30 +44,30 @@ sequenceDiagram
     C->>S: TCP / WebSocket connection
     C->>S: SETUP (streamId=0)
     Note over C,S: Version, keepalive, lifetime, MIME types, flags
-    alt Setup hợp lệ
-        Note over C,S: Phiên RSocket sẵn sàng
+    alt Valid setup
+        Note over C,S: RSocket session ready
         C->>S: REQUEST_* (streamId > 0)
-    else Setup bị từ chối
+    else Setup rejected
         S-->>C: ERROR (connection-level)
     end
 ```
 
-Ví dụ, client và server thống nhất JSON làm data MIME type, một định dạng metadata cụ thể và keepalive interval 20 giây. Từ thời điểm setup được chấp nhận, các request frame trên kết nối có thể được giải mã theo những tham số đó. Giá trị cụ thể phải được chọn theo ứng dụng và cấu hình hai phía; ví dụ 20 giây chỉ nhằm minh họa.
+For instance, client and server agree on JSON as the data MIME type, a specific metadata format, and a 20-second keepalive interval. Once setup is accepted, request frames on the connection can be decoded according to those parameters. Concrete values must be chosen per application and configuration on both sides; 20 seconds is purely illustrative.
 
-Nếu bật resume, setup/resume còn liên quan đến token và vị trí đã nhận của phiên có thể tiếp tục. Resume là cơ chế phục hồi phiên riêng, không nên nhầm với keepalive: keepalive phát hiện kết nối còn hoạt động, còn resume hỗ trợ tiếp tục một phiên khi transport bị gián đoạn nếu cả hai phía và transport hỗ trợ đầy đủ.
+If resume is enabled, setup/resume also involves the resume token and received positions of a resumable session. Resume is a separate session-recovery mechanism and should not be confused with keepalive: keepalive detects whether the connection is still active, whereas resume supports continuing a session when the transport is interrupted if both sides and the transport fully support it.
 
-## 3. LEASE — cấp quyền mở request
+## 3. LEASE — Granting Request Initiation Rights
 
-`LEASE` là frame điều khiển cấp kết nối dùng khi cơ chế leasing được bật trong quá trình setup. Peer cấp lease thông báo cho peer còn lại rằng trong một khoảng thời gian nhất định, peer đó được phép khởi tạo một số lượng request mới.
+`LEASE` is a connection-level control frame used when leasing was enabled during setup. The lease-granting peer informs the other peer that within a given period, it is permitted to initiate a certain number of new requests.
 
-Một `LEASE` mang hai giới hạn chính:
+A `LEASE` carries two main limits:
 
-- **TTL (time to live):** thời gian hiệu lực của lease.
-- **Number of requests:** số request mới tối đa được phép khởi tạo trong thời gian hiệu lực.
+- **TTL (time to live):** validity duration of the lease.
+- **Number of requests:** maximum number of new requests permitted to be initiated during the validity window.
 
-Frame có thể mang thêm metadata để truyền thông tin liên quan đến chính sách cấp quyền. Lease thường được gửi từ phía responder đến requester trong mô hình client/server cơ bản. Client chỉ được mở request mới trong phạm vi số lượng và thời gian đã cấp. Khi số request được dùng hết hoặc TTL hết hạn, client cần đợi lease tiếp theo trước khi mở thêm request.
+The frame may also carry metadata to convey grant-policy context. In basic client/server setups, leases are typically sent from responder to requester. The client may only open new requests within the granted count and time limits. Once the request count is exhausted or TTL expires, the client must wait for the next lease before opening more requests.
 
-Ví dụ server cấp lease với TTL 10 giây và quota 50 request. Trong thời gian đó client có thể khởi tạo tối đa 50 request mới. Nếu client đã dùng hết quota sau 3 giây, client phải chờ grant tiếp theo dù TTL chưa hết. Nếu 10 giây trôi qua mà client mới dùng 20 request, phần quota còn lại cũng hết hiệu lực.
+For example, the server grants a lease with a 10-second TTL and a quota of 50 requests. During that time the client can initiate up to 50 new requests. If the client uses up the quota in 3 seconds, it must wait for the next grant even though TTL has not expired. If 10 seconds pass and the client only used 20 requests, the remaining quota expires as well.
 
 ```mermaid
 sequenceDiagram
@@ -76,59 +76,59 @@ sequenceDiagram
     S-->>C: LEASE (TTL=10s, requests=50)
     C->>S: REQUEST_RESPONSE (stream 1)
     C->>S: REQUEST_FNF (stream 3)
-    Note over C,S: Mỗi request mới tiêu thụ quota
-    C->>S: ... các request mới trong giới hạn
-    Note over C: Hết quota hoặc TTL
-    Note over C: Chờ LEASE tiếp theo trước request mới
+    Note over C,S: Each new request consumes quota
+    C->>S: ... new requests within limit
+    Note over C: Quota or TTL exhausted
+    Note over C: Wait for next LEASE before new requests
 ```
 
-Lease kiểm soát khả năng mở **request mới trên kết nối**. Nó không giới hạn số payload của một stream đã mở. Nếu server muốn giới hạn tốc độ payload trong một `REQUEST_STREAM`, cơ chế phù hợp là flow control bằng `REQUEST_N`, không phải cấp lease mới cho từng payload.
+Lease controls the ability to open **new requests on the connection**. It does not limit the number of payloads on an already-open stream. If the server wants to rate-limit payloads within a `REQUEST_STREAM`, the appropriate mechanism is flow control via `REQUEST_N`, not issuing new leases per payload.
 
-Leasing là cơ chế tùy chọn. Nếu client yêu cầu server honor lease trong `SETUP`, hai bên phải triển khai chính sách này nhất quán. Ứng dụng cần xác định hành vi khi chưa có lease, khi lease hết quota hoặc hết hạn: xếp hàng có giới hạn, từ chối sớm hay áp dụng chính sách tải ngược. Không nên âm thầm tích lũy request không giới hạn trong bộ nhớ để chờ lease.
+Leasing is optional. If the client requests that the server honor leases in `SETUP`, both sides must implement this policy consistently. The application needs to define behavior when no lease is available, when quota is exhausted, or when a lease expires: bounded queuing, early rejection, or backpressure policies. Do not silently accumulate unbounded requests in memory while waiting for a lease.
 
-## 4. KEEPALIVE — theo dõi tình trạng kết nối
+## 4. KEEPALIVE — Monitoring Connection Health
 
-`KEEPALIVE` là frame điều khiển cấp kết nối, dùng để phát hiện peer hoặc đường truyền đã ngừng phản hồi. Nó có stream ID `0` và có thể được gửi định kỳ trong suốt thời gian kết nối còn hoạt động.
+`KEEPALIVE` is a connection-level control frame used to detect when a peer or link has stopped responding. It has stream ID `0` and can be sent periodically while the connection remains active.
 
-Hai tham số được khai báo trong `SETUP` có ý nghĩa khác nhau:
+The two parameters declared in `SETUP` have distinct meanings:
 
-- **Keepalive interval** cho biết nhịp gửi keepalive mà peer dự kiến duy trì.
-- **Max lifetime** xác định khoảng thời gian tối đa chờ frame từ peer trước khi xem kết nối là không còn hoạt động.
+- **Keepalive interval** indicates the cadence at which a peer expects to send keepalives.
+- **Max lifetime** defines the maximum wait time for a frame from the peer before considering the connection lost.
 
-Frame `KEEPALIVE` có flag `RESPOND`, trường vị trí đã nhận (last received position) và phần dữ liệu tùy chọn. Khi `RESPOND` được bật, peer nhận phải gửi lại một `KEEPALIVE` phản hồi. Trường vị trí có ý nghĩa đặc biệt trong ngữ cảnh resume; với kết nối không dùng resume, ứng dụng thường không sử dụng nó để khôi phục stream.
+The `KEEPALIVE` frame includes the `RESPOND` flag, a last received position field, and optional data. When `RESPOND` is set, the receiving peer must send back a `KEEPALIVE` reply. The position field has special significance in resume contexts; on non-resume connections, applications usually do not use it for stream recovery.
 
-Ví dụ: client gửi keepalive định kỳ. Nếu frame có flag yêu cầu phản hồi, server trả một keepalive tương ứng. Nếu một phía không nhận được frame từ peer trong thời gian max lifetime, kết nối được coi là đã mất và tầng transport/session cần thực hiện đóng hoặc phục hồi theo chính sách của ứng dụng.
+For example, the client sends periodic keepalives. If the frame has the respond flag set, the server returns a corresponding keepalive. If either side receives no frames from the peer within max lifetime, the connection is considered lost and the transport/session layer must close or recover according to application policy.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
-    loop Trong thời gian kết nối hoạt động
+    loop While connection is active
         C->>S: KEEPALIVE (RESPOND)
         S-->>C: KEEPALIVE response
-        S-->>C: KEEPALIVE (nếu server chủ động gửi)
+        S-->>C: KEEPALIVE (if server sends proactively)
         C->>S: KEEPALIVE response
     end
-    Note over C,S: Không nhận frame trong max lifetime
-    C--xS: Đóng hoặc đánh dấu kết nối mất
+    Note over C,S: No frame received within max lifetime
+    C--xS: Close or mark connection lost
 ```
 
-Keepalive không phải heartbeat nghiệp vụ và không chứng minh rằng database, service downstream hay logic xử lý request đang khỏe. Nó chỉ giúp kiểm tra khả năng trao đổi frame giữa hai peer qua kết nối RSocket. Nếu cần health check nghiệp vụ, ứng dụng nên thiết kế request riêng với timeout và kết quả có ý nghĩa.
+Keepalive is not a business heartbeat and does not prove that databases, downstream services, or request-handling logic are healthy. It only checks frame-exchange liveness between the two peers over the RSocket connection. If business health checks are needed, design a dedicated request with meaningful timeouts and results.
 
-Một số lỗi triển khai thường gặp:
+Common implementation mistakes:
 
-- Chọn max lifetime quá ngắn khiến kết nối bị đóng khi mạng có jitter hoặc thiết bị tạm ngừng hoạt động.
-- Cấu hình interval quá dài làm phát hiện kết nối chết chậm.
-- Dùng keepalive thay cho timeout của từng request, trong khi hai cơ chế đo hai loại thời gian khác nhau.
-- Cho rằng có keepalive nghĩa là mọi stream trên kết nối vẫn xử lý tốt.
+- Choosing max lifetime too short, causing connections to close on network jitter or temporary device pauses.
+- Configuring interval too long, delaying dead-connection detection.
+- Using keepalive in place of per-request timeouts, when the two mechanisms measure different durations.
+- Assuming keepalive presence means all streams on the connection are processing smoothly.
 
-## 5. REQUEST_N — điều tiết payload trên một stream
+## 5. REQUEST_N — Throttling Payloads on a Stream
 
-`REQUEST_N` là frame điều khiển flow control ở cấp stream. Subscriber gửi frame này để yêu cầu publisher ở phía bên kia phát thêm tối đa `N` payload cho stream tương ứng. Frame có stream ID khác `0`, trường `N` phải là số dương và frame không mang payload nghiệp vụ.
+`REQUEST_N` is a stream-level flow-control frame. The subscriber sends this frame to ask the remote publisher to emit up to `N` additional payloads for the corresponding stream. The frame has a non-zero stream ID, `N` must be positive, and the frame carries no business payload.
 
-Trong Reactive Streams, subscriber dùng `Subscription.request(n)` để biểu đạt demand. Ở tầng giao thức RSocket, demand đó được truyền qua `REQUEST_N`. Publisher không được gửi nhiều payload hơn lượng demand còn lại mà peer đã cấp. Khi consumer xử lý thêm dữ liệu, nó có thể yêu cầu thêm bằng một `REQUEST_N` khác.
+In Reactive Streams, a subscriber calls `Subscription.request(n)` to express demand. At the RSocket protocol layer, that demand is transmitted via `REQUEST_N`. The publisher must not send more payloads than the remaining demand granted by the peer. As the consumer processes more data, it can request more using another `REQUEST_N`.
 
-Ví dụ, client mở một request-stream với initial request-N bằng 2. Server chỉ được gửi tối đa hai payload khi chưa có demand bổ sung. Sau khi client xử lý xong và muốn nhận tiếp 5 payload, client gửi `REQUEST_N(N=5)` trên đúng stream ID đó. Server có thể gửi thêm tối đa năm payload theo demand mới.
+For example, a client opens a request-stream with an initial request-N of 2. The server may send at most two payloads without additional demand. After the client finishes processing and wants 5 more payloads, the client sends `REQUEST_N(N=5)` on that same stream ID. The server can then send up to five more payloads per the new demand.
 
 ```mermaid
 sequenceDiagram
@@ -137,7 +137,7 @@ sequenceDiagram
     C->>S: REQUEST_STREAM (stream 1, initial N=2)
     S-->>C: PAYLOAD (stream 1, item 1)
     S-->>C: PAYLOAD (stream 1, item 2)
-    Note over S: Demand ban đầu đã dùng hết
+    Note over S: Initial demand exhausted
     C->>S: REQUEST_N (stream 1, N=5)
     S-->>C: PAYLOAD (stream 1, item 3)
     S-->>C: PAYLOAD (stream 1, item 4)
@@ -146,129 +146,129 @@ sequenceDiagram
     S-->>C: PAYLOAD (stream 1, item 7)
 ```
 
-`REQUEST_N` là demand tăng thêm, không phải thiết lập lại tổng quota từ đầu. Nhiều lần yêu cầu được cộng dồn theo quy tắc demand của giao thức. Nó cũng không có nghĩa server phải gửi ngay đủ N payload; publisher có thể phát ít hơn nếu nguồn chưa có dữ liệu hoặc stream hoàn tất sớm.
+`REQUEST_N` is additive demand, not resetting total quota from scratch. Multiple requests accumulate according to protocol demand rules. Nor does it mean the server must immediately send all N payloads; the publisher can emit fewer if the source lacks data or the stream completes early.
 
-### REQUEST_N trong bốn mô hình tương tác
+### REQUEST_N Across the Four Interaction Models
 
-| Mô hình | Frame mở stream | Vai trò của demand |
+| Model | Stream-opening frame | Role of demand |
 |---|---|---|
-| Request-response | `REQUEST_RESPONSE` | Chỉ có tối đa một response nên không cần chuỗi `REQUEST_N` để lấy thêm payload. |
-| Fire-and-forget | `REQUEST_FNF` | Không có response stream nên không có demand response để điều tiết. |
-| Request-stream | `REQUEST_STREAM` | Frame mở stream mang initial request-N; các `REQUEST_N` tiếp theo yêu cầu thêm response payload. |
-| Request-channel | `REQUEST_CHANNEL` | Frame mở channel mang initial request-N cho chiều response. Hai peer có thể gửi payload; demand được cấp từ phía tiêu thụ cho phía phát ở từng chiều dữ liệu. |
+| Request-response | `REQUEST_RESPONSE` | At most one response, so no `REQUEST_N` sequence is needed for extra payloads. |
+| Fire-and-forget | `REQUEST_FNF` | No response stream, so there is no response demand to regulate. |
+| Request-stream | `REQUEST_STREAM` | Opening frame carries initial request-N; subsequent `REQUEST_N` frames request more response payloads. |
+| Request-channel | `REQUEST_CHANNEL` | Channel-opening frame carries initial request-N for the response direction. Both peers can send payloads; demand is granted by the consumer to the producer in each direction. |
 
-Với request-channel, cần xem mỗi chiều dữ liệu như một luồng producer/consumer riêng. Peer muốn nhận thêm payload từ phía bên kia gửi `REQUEST_N` trên stream tương ứng để cấp demand cho chiều đó. Nhờ vậy, một peer có thể đang gửi dữ liệu trong khi vẫn điều tiết lượng dữ liệu nhận từ peer còn lại.
+With request-channel, treat each data direction as a separate producer/consumer flow. A peer wanting more payloads from the other side sends `REQUEST_N` on the corresponding stream to grant demand for that direction. Consequently, a peer can send data while simultaneously throttling how much data it receives from the other peer.
 
-## 6. Phân biệt LEASE và REQUEST_N
+## 6. Distinguishing LEASE and REQUEST_N
 
-Hai frame thường bị nhầm lẫn vì đều chứa một con số giới hạn, nhưng chúng kiểm soát hai cấp độ khác nhau.
+These two frames are often confused because both contain a limit number, yet they control two different levels.
 
-| Tiêu chí | `LEASE` | `REQUEST_N` |
+| Criterion | `LEASE` | `REQUEST_N` |
 |---|---|---|
-| Phạm vi | Toàn bộ kết nối | Một stream |
-| Mục tiêu | Cho phép mở request mới | Cho phép phát thêm payload trong stream đang chạy |
-| Giới hạn chính | Số request mới và TTL | Số payload bổ sung |
-| Thời điểm dùng | Trước hoặc trong quá trình mở request mới | Sau khi stream được tạo, khi consumer cần thêm dữ liệu |
-| Stream ID | `0` | Stream ID dương |
+| Scope | Entire connection | One stream |
+| Goal | Permit opening new requests | Permit emitting more payloads in a running stream |
+| Primary limits | Number of new requests and TTL | Number of additional payloads |
+| When used | Before or when opening new requests | After the stream is created, when the consumer needs more data |
+| Stream ID | `0` | Positive stream ID |
 
-Ví dụ, server cấp lease 20 request trong 30 giây. Client dùng một request-stream, và server gửi dữ liệu theo demand của stream. Lease chỉ tiêu thụ một đơn vị khi client mở request-stream đó. Khi stream đang hoạt động, client dùng `REQUEST_N` để yêu cầu thêm payload; những payload này không tiêu thụ thêm quota lease.
+For example, the server grants a lease of 20 requests in 30 seconds. The client opens one request-stream, and the server sends data according to stream demand. The lease only consumes one unit when the client opens that request-stream. While the stream is active, the client uses `REQUEST_N` to request more payloads; those payloads do not consume additional lease quota.
 
-Ngược lại, nếu client đã hết lease thì client không thể mở một request-stream mới chỉ vì stream cũ đã gửi hết payload. Nó cần grant mới để bắt đầu request mới. Phân biệt hai lớp này giúp thiết kế hệ thống chịu tải tốt: lease điều tiết admission của request, còn request-N điều tiết tốc độ phát dữ liệu trong từng tương tác.
+Conversely, if the client has exhausted its lease, it cannot open a new request-stream merely because an old stream finished sending payloads. It needs a new grant to start a new request. Separating these two layers helps design resilient systems: lease regulates request admission, while request-N regulates data emission rate within each interaction.
 
-## 7. Một phiên làm việc kết hợp các frame
+## 7. A Session Combining These Frames
 
-Một kết nối realtime có thể dùng các frame trên theo trình tự tổng quát sau:
+A realtime connection can use the frames above in the following general sequence:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: SETUP (stream 0)
-    S-->>C: LEASE (nếu leasing được bật)
-    loop Theo keepalive interval
+    S-->>C: LEASE (if leasing enabled)
+    loop Per keepalive interval
         C->>S: KEEPALIVE
-        S-->>C: KEEPALIVE response (khi được yêu cầu)
+        S-->>C: KEEPALIVE response (when requested)
     end
     C->>S: REQUEST_STREAM (stream 1, initial N)
     S-->>C: PAYLOAD (stream 1)
-    C->>S: REQUEST_N (stream 1, N bổ sung)
+    C->>S: REQUEST_N (stream 1, additional N)
     S-->>C: PAYLOAD (stream 1)
     S-->>C: PAYLOAD (stream 1)
-    C->>S: CANCEL (stream 1, nếu không cần nữa)
+    C->>S: CANCEL (stream 1, if no longer needed)
 ```
 
-Đây là ví dụ khái niệm: `LEASE` chỉ xuất hiện khi leasing đã được thương lượng; keepalive được gửi theo cấu hình và có thể theo cả hai hướng; `REQUEST_N` chỉ xuất hiện khi một stream cần thêm demand. Trong hệ thống thực tế, nhiều stream có thể đan xen frame trên cùng kết nối. Header stream ID giúp bên nhận phân phối frame đến đúng stream hoặc xử lý như frame cấp kết nối.
+This is a conceptual example: `LEASE` only appears when leasing was negotiated; keepalives are sent per configuration and can go in either direction; `REQUEST_N` only appears when a stream needs more demand. In real systems, multiple streams interleave frames on the same connection. The stream ID header lets the receiver dispatch frames to the proper stream or handle them as connection-level frames.
 
-## 8. Ánh xạ frame với API Java và Spring
+## 8. Mapping Frames to Java and Spring APIs
 
-Khi dùng RSocket Java hoặc Spring Boot, lập trình viên thường thao tác với `Mono`, `Flux` và các API request thay vì tự tạo byte frame. Thư viện chuyển API tương tác thành frame giao thức, quản lý stream ID, demand, payload và cancellation.
+When using RSocket Java or Spring Boot, developers typically work with `Mono`, `Flux`, and request APIs rather than constructing frame bytes manually. The library translates interaction APIs into protocol frames and manages stream IDs, demand, payloads, and cancellation.
 
-Ví dụ với Spring `RSocketRequester`:
+Example with Spring `RSocketRequester`:
 
 ```java
-// Request-response: một kết quả
+// Request-response: single result
 Mono<Quote> quote = requester
     .route("quote.latest")
     .data(new QuoteQuery("ACME"))
     .retrieveMono(Quote.class);
 
-// Fire-and-forget: gửi một sự kiện, không chờ response payload
+// Fire-and-forget: send an event, do not wait for a response payload
 Mono<Void> sent = requester
     .route("audit.record")
     .data(new AuditEvent("USER_LOGIN"))
     .send();
 
-// Request-stream: nhận nhiều kết quả
+// Request-stream: receive multiple results
 Flux<Quote> quotes = requester
     .route("quote.stream")
     .data(new QuoteQuery("ACME"))
     .retrieveFlux(Quote.class);
 
-// Request-channel: gửi một luồng và nhận một luồng phản hồi
+// Request-channel: send a stream and receive a response stream
 Flux<ChatReply> replies = requester
     .route("chat.channel")
     .data(outgoingMessages)
     .retrieveFlux(ChatReply.class);
 ```
 
-Các lời gọi trên minh họa cách chọn interaction model ở tầng ứng dụng. `retrieveMono`, `send`, `retrieveFlux` và luồng hai chiều cho biết kiểu kết quả mong muốn; thư viện chịu trách nhiệm tạo frame tương ứng. Với streaming, demand từ subscriber được chuyển thành flow control ở tầng giao thức. Khi subscriber hủy, thư viện có thể gửi `CANCEL` cho stream đang chạy.
+These calls illustrate choosing the interaction model at the application layer. `retrieveMono`, `send`, `retrieveFlux`, and bidirectional streams indicate the desired result shape; the library creates the corresponding frames. For streaming, subscriber demand is translated into protocol-layer flow control. When a subscriber cancels, the library can send `CANCEL` for the active stream.
 
-Các tham số `SETUP` như MIME type, keepalive và leasing thường được cấu hình ở lúc tạo client/server hoặc transport. Ứng dụng nên dùng cấu hình của phiên bản Spring Boot/RSocket đang triển khai, thay vì tự đóng gói `SETUP` trong từng lời gọi route. Một kết nối có thể phục vụ nhiều route và nhiều stream sau khi setup thành công.
+`SETUP` parameters such as MIME types, keepalive, and leasing are typically configured when creating the client/server or transport. Applications should use the configuration provided by their Spring Boot/RSocket version rather than manually crafting `SETUP` per route call. One connection can serve multiple routes and multiple streams after setup succeeds.
 
-## 9. Lỗi và tình huống cần kiểm soát
+## 9. Errors and Situations to Control
 
-Các frame điều khiển có thể bộc lộ những vấn đề khác nhau:
+Control frames can expose different issues:
 
-- **SETUP bị từ chối:** kiểm tra phiên bản giao thức, MIME type, flag leasing/resume và cấu hình transport ở hai phía. Không gửi request nghiệp vụ trước khi setup thành công.
-- **Không còn lease:** dừng việc mở request mới hoặc áp dụng hàng đợi có giới hạn; theo dõi TTL và quota còn lại.
-- **Keepalive timeout:** xác định kết nối đã mất, giải phóng stream liên quan và áp dụng chính sách reconnect/resume phù hợp.
-- **Thiếu demand:** publisher không được gửi thêm payload cho đến khi có `REQUEST_N` bổ sung. Kiểm tra subscriber có tiêu thụ hoặc yêu cầu dữ liệu tiếp hay đã bị treo.
-- **Hủy stream:** khi không cần dữ liệu nữa, hủy subscription để thư viện gửi `CANCEL` và giải phóng công việc upstream nếu có thể.
-- **Lỗi theo stream:** xử lý lỗi của một stream theo đúng phạm vi; không mặc định mọi lỗi payload đều buộc đóng toàn bộ connection.
+- **SETUP rejected:** check protocol version, MIME types, leasing/resume flags, and transport configuration on both sides. Do not send business requests before setup succeeds.
+- **No remaining lease:** pause opening new requests or apply a bounded queue; track remaining TTL and quota.
+- **Keepalive timeout:** treat the connection as lost, release affected streams, and apply an appropriate reconnect/resume policy.
+- **Insufficient demand:** the publisher must not emit more payloads until additional `REQUEST_N` arrives. Check whether the subscriber is consuming/requesting more data or has stalled.
+- **Stream cancellation:** when data is no longer needed, cancel the subscription so the library sends `CANCEL` and releases upstream work if possible.
+- **Stream-level errors:** handle an individual stream's error within its proper scope; do not assume every payload error requires closing the entire connection.
 
-Keepalive timeout và request timeout là hai khái niệm riêng. Một kết nối có thể vẫn trao đổi keepalive bình thường trong khi một request cụ thể bị treo vì service downstream. Ngược lại, request có thể đã hoàn tất nhưng kết nối transport sau đó bị mất. Hệ thống cần metric và timeout riêng cho từng tầng.
+Keepalive timeout and request timeout are separate concepts. A connection can continue exchanging keepalives normally while a specific request hangs because of a downstream service. Conversely, a request may already complete while the transport connection drops later. Systems need separate metrics and timeouts for each layer.
 
-## 10. Kiểm thử và quan sát
+## 10. Testing and Observability
 
-Để kiểm thử đúng hành vi của nhóm frame này, nên xác minh cả logic ứng dụng lẫn hành vi giao thức:
+To properly test this group of frames, verify both application logic and protocol behavior:
 
-1. **Setup:** kết nối thành công với MIME type mong đợi; setup không hợp lệ phải trả lỗi phù hợp và không cho mở request nghiệp vụ.
-2. **Lease:** khi leasing bật, client không mở request mới vượt quota hoặc sau TTL; lease tiếp theo cho phép tiếp tục theo grant mới.
-3. **Keepalive:** frame được gửi theo interval; phản hồi được gửi khi có flag yêu cầu; mất peer vượt max lifetime phải kích hoạt xử lý kết nối mất.
-4. **Request-N:** publisher không phát vượt demand; demand bổ sung cho phép nhận tiếp; demand của stream này không ảnh hưởng stream khác.
-5. **Cancellation:** hủy subscriber dừng việc phát dữ liệu không còn cần thiết và giải phóng tài nguyên upstream.
-6. **Request-channel:** kiểm tra demand ở cả chiều gửi và chiều nhận khi hai peer đồng thời phát payload.
+1. **Setup:** connection succeeds with expected MIME types; invalid setup returns an appropriate error and prevents opening business requests.
+2. **Lease:** when leasing is enabled, client does not open new requests beyond quota or past TTL; subsequent leases allow continuing under the new grant.
+3. **Keepalive:** frames are sent at the configured interval; replies are sent when the flag requires them; peer loss exceeding max lifetime triggers lost-connection handling.
+4. **Request-N:** publisher does not emit beyond demand; additional demand allows further items; demand on one stream does not affect another stream.
+5. **Cancellation:** canceling the subscriber stops unnecessary data emission and releases upstream resources.
+6. **Request-channel:** verify demand in both send and receive directions when both peers emit payloads simultaneously.
 
-Ở tầng Reactor, `StepVerifier` hữu ích để xác minh số phần tử, thứ tự, hoàn tất, lỗi và cancellation. Kiểm thử tích hợp nên mô phỏng client đọc chậm, lease hết hạn, mạng gián đoạn, keepalive timeout và nhiều stream chạy đồng thời. Khi quan sát production, nên theo dõi số kết nối, số stream đang hoạt động, request bị từ chối do lease, keepalive timeout, demand/prefetch, buffer, cancellation và thời gian xử lý từng route.
+At the Reactor layer, `StepVerifier` is useful for verifying item counts, order, completion, errors, and cancellation. Integration tests should simulate slow-reading clients, expired leases, network interruptions, keepalive timeouts, and multiple concurrent streams. In production observability, monitor connection count, active stream count, lease-rejected requests, keepalive timeouts, demand/prefetch, buffers, cancellations, and per-route latency.
 
-## 11. Nguyên tắc thiết kế
+## 11. Design Principles
 
-- Gửi `SETUP` đúng một lần cho phiên mới và thống nhất MIME type cùng tham số keepalive giữa hai phía.
-- Bật leasing khi cần kiểm soát số request mới mà peer có thể mở; đặt quota và TTL phù hợp với năng lực xử lý.
-- Dùng keepalive để phát hiện kết nối mất, đồng thời dùng timeout riêng cho request và xử lý nghiệp vụ.
-- Dùng `REQUEST_N` để điều tiết payload theo từng stream; giới hạn buffer và concurrency trong pipeline ứng dụng.
-- Phân biệt frame cấp kết nối (`streamId=0`) với frame cấp stream (`streamId>0`) khi đọc log hoặc packet capture.
-- Với request-channel, xem demand của hai chiều dữ liệu độc lập và kiểm thử cả hai chiều khi client/server cùng phát.
-- Khi hủy hoặc mất kết nối, giải phóng subscription, stream và tài nguyên liên quan; chỉ dùng resume khi transport và cấu hình hỗ trợ đúng yêu cầu.
+- Send `SETUP` exactly once per new session and align MIME types and keepalive parameters on both sides.
+- Enable leasing when you need to control how many new requests a peer can open; set quota and TTL to match processing capacity.
+- Use keepalive to detect connection loss, alongside separate timeouts for requests and business processing.
+- Use `REQUEST_N` to throttle payloads per stream; bound buffers and concurrency in application pipelines.
+- Distinguish connection-level frames (`streamId=0`) from stream-level frames (`streamId>0`) when reading logs or packet captures.
+- For request-channel, treat demand in both data directions independently and test both directions when client and server emit concurrently.
+- On cancellation or disconnect, release subscriptions, streams, and related resources; only enable resume when transport and configuration properly support the requirements.
 
-`SETUP`, `LEASE`, `KEEPALIVE` và `REQUEST_N` tạo thành những lớp điều khiển bổ sung cho bốn mô hình tương tác của RSocket. Setup xác lập phiên, lease kiểm soát quyền mở request, keepalive theo dõi kết nối và request-N điều tiết payload của stream. Khi mỗi frame được dùng đúng phạm vi, hệ thống realtime có thể duy trì nhiều stream trên một kết nối, kiểm soát tải và phản ứng rõ ràng khi peer hoặc mạng gặp sự cố.
+`SETUP`, `LEASE`, `KEEPALIVE`, and `REQUEST_N` form complementary control layers for RSocket's four interaction models. Setup establishes the session, lease governs request-opening rights, keepalive monitors the connection, and request-N throttles stream payloads. When each frame is used within its proper scope, realtime systems can sustain many streams over one connection, control load, and react cleanly when a peer or network fails.

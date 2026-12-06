@@ -1,8 +1,8 @@
-# Quản lý secret, tránh log token và xoay thông tin xác thực
+# Secret Management, Avoiding Token Logging, and Credential Rotation
 
-## 1. Bí mật bị lộ thường nguy hiểm hơn một lần đăng nhập thất bại
+## 1. Exposed Secrets Are Often More Dangerous Than a Failed Login
 
-`Authorization: Bearer ...` là **credential**, không chỉ metadata. Access token trong log/APM có thể bị replay; private key ký JWT bị lộ có thể tạo token giả; database password bị lộ có thể mở quyền dữ liệu. Phải bảo vệ **toàn bộ vòng đời**, không chỉ code kiểm tra token.
+`Authorization: Bearer ...` is a **credential**, not mere metadata. An access token in logs/APM can be replayed; an exposed JWT signing private key can forge arbitrary tokens; a leaked database password can open direct data access. Protect the **entire lifecycle**, not just token-validation code.
 
 ~~~http
 GET /v1/orders/o-42 HTTP/1.1
@@ -17,70 +17,70 @@ Cache-Control: no-store
 {"id":"o-42","status":"PAID"}
 ~~~
 
-Server phải kiểm tra chữ ký, issuer, audience, expiry và quyền, **không ghi Bearer token vào log, trace, metric hay response lỗi**. Placeholder trên không phải token thật.
+The server must validate signature, issuer, audience, expiry, and permissions, **and never write Bearer tokens into logs, traces, metrics, or error responses**. The placeholder above is not a real token.
 
-Bài thuộc chương **Xác thực**, module **INTEGRATION_API_REST**, trong chương trình resource/URI/status, hợp đồng REST, cache, idempotency, OpenAPI và bảo mật Java/Spring. Mục tiêu:
+This lesson belongs to the **Authentication** chapter of module **INTEGRATION_API_REST**, within the curriculum covering resources/URIs/statuses, REST contracts, caching, idempotency, OpenAPI, and Java/Spring security. Objectives:
 
-1. Phân biệt các secret/token, xác định **ai sở hữu, ai cần đọc, dùng để làm gì và sống bao lâu**.
-2. Thiết kế lưu trữ/phân phối từ secret manager/KMS, không hard-code hoặc đưa secret vào artifact.
-3. Ngăn lộ token qua HTTP URL, logs, traces, exceptions, telemetry và môi trường CI/CD.
-4. Xoay **client secret, API key, khóa ký JWT và refresh token** có kiểm chứng, rollback và phản ứng sự cố.
-5. Áp dụng kiểm thử Java/Spring, bài tập và checklist vận hành.
+1. Classify secrets/tokens, defining **who owns them, who needs to read them, what they are used for, and how long they live**.
+2. Design storage/distribution from a secret manager/KMS, never hardcoding or baking secrets into artifacts.
+3. Prevent token leakage via HTTP URLs, logs, traces, exceptions, telemetry, and CI/CD pipelines.
+4. Rotate **client secrets, API keys, JWT signing keys, and refresh tokens** with verification, rollback, and incident response.
+5. Apply Java/Spring tests, exercises, and operational checklists.
 
-Quản lý secret không thay OAuth/OIDC, TLS, CSRF hoặc tenant authorization; credential vẫn cần **quyền tối thiểu và TTL hợp lý**.
+Secret management does not replace OAuth/OIDC, TLS, CSRF, or tenant authorization; credentials still need **least privilege and reasonable TTLs**.
 
-## 2. Phân loại đúng secret trước khi bảo vệ
+## 2. Classify Secrets Correctly Before Protecting Them
 
-| Loại | Ai sở hữu / cách sử dụng | Nguy cơ lộ | Chính sách điển hình |
+| Type | Owner / Usage | Exposure Risk | Typical Policy |
 |---|---|---|---|
-| **API key** | Client gọi API đối tác hoặc server-to-server | Gọi API thay ứng dụng, tiêu quota | Scope hẹp, key ID, rotation, revoke, monitoring |
-| **OAuth client secret** | Confidential client xác thực với token endpoint | Lấy token dưới danh tính client nếu điều kiện khác thỏa | Giữ server-side, vault/secret manager, rotate; không dùng cho SPA/native public client |
-| **Access token** | Client gửi `Authorization: Bearer` | Replay trong phạm vi scope/audience đến khi hết hạn | TTL ngắn, TLS, audience/scope, không log |
-| **Refresh token** | Đổi lấy access token mới | Duy trì quyền truy cập lâu dài | Lưu an toàn, rotation hoặc sender-constraining tùy policy, phát hiện reuse |
-| **JWT signing private key / HMAC secret** | Authorization server ký JWT; resource server xác minh | Có thể giả mạo token nếu lộ key ký | KMS/HSM, key version, JWKS với khóa công khai, rollover có overlap |
-| **Database password / cloud credential** | Ứng dụng kết nối hạ tầng | Truy cập dữ liệu/hạ tầng trực tiếp | Workload identity/dynamic credentials nếu có, quyền tối thiểu, xoay có health check |
-| **Webhook signing secret** | Xác minh request từ đối tác | Giả webhook; hoặc bỏ lọt request giả | HMAC trên raw bytes, timestamp/replay defense, dual-secret window |
-| **mTLS private key** | Chứng minh danh tính client/server trong TLS | Giả danh endpoint nếu kẻ xấu có key/chứng chỉ hợp lệ | Keystore/HSM, tự động cấp/thu hồi, overlap trust, theo dõi expiry |
+| **API key** | Client calling partner APIs or server-to-server | Calls APIs as the app, consumes quotas | Narrow scope, key ID, rotation, revocation, monitoring |
+| **OAuth client secret** | Confidential client authenticating to token endpoint | Mints tokens as the client if other checks pass | Keep server-side, vault/secret manager, rotate; never use in SPA/native public clients |
+| **Access token** | Client sending `Authorization: Bearer` | Replayed within scope/audience until expiry | Short TTL, TLS, audience/scope, no logging |
+| **Refresh token** | Exchanged for fresh access tokens | Sustains long-term access | Secure storage, rotation or sender-constraining per policy, reuse detection |
+| **JWT signing private key / HMAC secret** | Authorization server signs JWTs; resource server verifies | Allows token forgery if signing key leaks | KMS/HSM, key versions, JWKS with public keys, overlapping rollover |
+| **Database password / cloud credential** | Application connecting to infrastructure | Direct access to data/infrastructure | Workload identity/dynamic credentials where available, least privilege, health-checked rotation |
+| **Webhook signing secret** | Verifies partner requests | Spoofs webhooks; or silently drops forged requests | HMAC over raw bytes, timestamp/replay defense, dual-secret window |
+| **mTLS private key** | Proves client/server identity in TLS | Impersonates endpoint if attacker holds key + valid cert | Keystore/HSM, automated issuance/revocation, overlap trust, expiry monitoring |
 
-**Đừng nhầm identifier với secret:** `kid`, `client_id`, `jti`/`sub` thường là ID/claim, `client_secret` là bí mật. Public verification key được công bố qua JWKS; private key không.
+**Do not confuse identifiers with secrets:** `kid`, `client_id`, `jti`/`sub` are typically IDs/claims, whereas `client_secret` is a secret. Public verification keys are published via JWKS; private keys are not.
 
-Bearer token có nguy cơ replay; DPoP/mTLS sender-constraining giảm rủi ro nhưng **không cho phép log credential**.
+Bearer tokens carry replay risk; DPoP/mTLS sender-constraining reduces that risk, yet **never permits logging credentials**.
 
-### 2.1. Một secret cần bản mô tả sở hữu tối thiểu
+### 2.1. Every Secret Needs Minimal Ownership Metadata
 
-Mỗi secret cần metadata: **owner, consumer, scope, TTL, issuer, version, rotation/revoke plan và audit** — không lưu giá trị trong ticket/wiki/dashboard.
+Each secret needs metadata: **owner, consumer, scope, TTL, issuer, version, rotation/revocation plan, and audit**—never store the secret value in tickets, wikis, or dashboards.
 
-`payment-partner-key` và `v12` là alias/version, **không phải giá trị secret**; tránh đưa credential vào message queue/correlation ID.
+`payment-partner-key` and `v12` are aliases/versions, **not secret values**; avoid putting credentials into message queues or correlation IDs.
 
-## 3. Vòng đời bảo vệ secret: phát hành → dùng → xoay → thu hồi
+## 3. Secret Protection Lifecycle: Issue → Use → Rotate → Revoke
 
 ~~~mermaid
 flowchart LR
-    A["Phát hành ngẫu nhiên / từ identity provider"] --> B["Lưu secret manager / KMS / HSM"]
-    B --> C["Cấp quyền cho workload identity"]
-    C --> D["Nạp vào ứng dụng có kiểm soát"]
-    D --> E["Sử dụng TLS + scope tối thiểu"]
-    E --> F["Quan sát metadata, không log giá trị"]
-    F --> G["Xoay có chồng lấn phiên bản"]
-    G --> H["Thu hồi khóa cũ / giám sát"]
+    A["Generate randomly / via identity provider"] --> B["Store in secret manager / KMS / HSM"]
+    B --> C["Grant access to workload identity"]
+    C --> D["Load into application under controls"]
+    D --> E["Use over TLS + least-privilege scope"]
+    E --> F["Monitor metadata, never log values"]
+    F --> G["Rotate with overlapping versions"]
+    G --> H["Revoke old key / audit"]
     H --> B
 ~~~
 
-### 3.1. Phát hành và lưu trữ
+### 3.1. Generation and Storage
 
-- Tạo secret bằng **CSPRNG**/provider; không dùng `UUID` làm mặc định cho mọi yêu cầu entropy hay tự đặt password dễ đoán.
-- Ưu tiên **managed identity/workload identity**, short-lived credentials hoặc secret manager có audit/IAM/versioning thay vì static key. Private signing key có thể nằm trong KMS/HSM không cho ứng dụng đọc raw private key; ứng dụng gọi **signing operation** theo quyền.
-- Mã hóa at rest/in transit; tách quyền **đọc**, **ghi version**, **đổi alias**, **thu hồi**. Người đọc log không được mặc nhiên đọc secret.
-- Không commit vào Git, Dockerfile/image, `application.yml`, `.env` chia sẻ hay CI artifact. `gitignore` không gỡ credential đã commit; phải **xoay/thu hồi**.
+- Generate secrets using a **CSPRNG**/provider; never default to `UUID` for all entropy needs or invent predictable passwords.
+- Prefer **managed identities/workload identities**, short-lived credentials, or secret managers with auditing/IAM/versioning over static keys. Private signing keys can live in KMS/HSM so apps cannot read raw private keys and instead call **signing operations** under IAM policy.
+- Encrypt at rest and in transit; separate permissions to **read**, **write versions**, **switch aliases**, and **revoke**. Log readers must not automatically have secret-read permissions.
+- Never commit secrets to Git, Dockerfiles/images, `application.yml`, shared `.env` files, or CI artifacts. `.gitignore` does not remove already-committed credentials; they must be **rotated/revoked**.
 
-**Kubernetes Secret dùng base64, không tự mã hóa dữ liệu.** Bật etcd encryption, RBAC, audit, hạn chế `kubectl get` và cân nhắc CSI/external secret manager. Environment variables có thể lộ qua dump/process/diagnostics: giới hạn quyền và không in config.
+**Kubernetes Secrets use base64, not automatic encryption.** Enable etcd encryption, RBAC, and auditing, restrict `kubectl get`, and consider CSI/external secret managers. Environment variables can leak via dumps/process listings/diagnostics: restrict access and never print full configs.
 
-### 3.2. Phân phối secret cho Spring Boot
+### 3.2. Delivering Secrets to Spring Boot
 
-Một triển khai thường có Spring Boot đọc credential qua **config data** hoặc đường dẫn file do secret manager/CSI mount cung cấp. Ví dụ **chỉ chứa địa chỉ và tên property**, không chứa giá trị:
+A common setup has Spring Boot read credentials via **config data** or a file path mounted by a secret manager/CSI driver. Example **containing only paths and property names**, no values:
 
 ~~~yaml
-# application.yml - không lưu credential thật trong repository
+# application.yml - never store real credentials in the repository
 app:
   partner:
     base-url: https://partner.example.com
@@ -89,49 +89,49 @@ app:
     rotation-grace: PT5M
 ~~~
 
-Code đọc file phải kiểm tra quyền/size/encoding và xử lý thiếu secret. Không in `@ConfigurationProperties.toString()` có credential, không lộ qua Actuator/heap dump; **masking mặc định có thể bỏ sót custom property**.
+File-reading code must check permissions/size/encoding and handle missing secrets. Never print `@ConfigurationProperties.toString()` containing credentials, and never expose them via Actuator or heap dumps; **default masking can miss custom properties**.
 
-Mount cập nhật **không bảo đảm client pool/TLS context/JWT decoder tự reload**. Cần refresh theo version, health check và rollback.
+Updating a secret mount **does not guarantee client pools/TLS contexts/JWT decoders reload automatically**. Implement version-aware refreshes, health checks, and rollback.
 
-### 3.3. Giữ secret sống ngắn trong bộ nhớ, nhưng không hứa “xóa sạch RAM”
+### 3.3. Keep Secrets Short-Lived in Memory, Without Promising "Zeroed RAM"
 
-Hạn chế bản sao và serialization. Java `String` immutable nên **không thể bảo đảm zeroize**; `char[]`/`byte[]` chỉ xóa được buffer mình sở hữu. Vẫn phải bảo vệ process, heap dump và debug access.
+Minimize copies and serialization. Java `String` is immutable and **cannot be reliably zeroized**; `char[]`/`byte[]` only clears buffers you own. You must still protect process access, heap dumps, and debuggers.
 
-## 4. Tránh log token từ đầu vào đến đầu ra
+## 4. Preventing Token Logging End-to-End
 
-### 4.1. Những bề mặt thường vô tình làm rò credential
+### 4.1. Surfaces That Accidentally Leak Credentials
 
-| Bề mặt | Phản mẫu | Thay thế an toàn |
+| Surface | Anti-Pattern | Safe Alternative |
 |---|---|---|
-| HTTP access log của gateway/proxy | Ghi toàn bộ `Authorization`/`Cookie`/URL query | Ghi method, route template, status, latency, request ID và metadata allowlist |
-| Java controller/filter | `log.info("headers={}", request.getHeaderNames())` hoặc dump toàn bộ request | Chỉ lấy những field đã duyệt; không log body/header nhạy cảm |
-| WebClient/RestClient | Wiretap hoặc interceptor ghi raw request/response | Tắt body/header debug ở production, chỉ log đích đã chuẩn hóa, status và thời gian |
-| Exception / `toString()` | `throw new RuntimeException("token=" + token)` | Lỗi có mã trung tính, context không nhạy cảm; không đưa credential vào `toString()` |
-| Traces/APM | Attribute `http.request.header.authorization`, raw query URL | Cấu hình capture allowlist/redaction ở **mọi exporter và collector** |
-| Metrics | Token làm label trong time series | Label cardinality thấp như route/status/service; không chứa identity/token |
-| CI/CD | `set -x`, in environment, echo secrets trong pipeline | Dùng masking + không echo giá trị, quyền runner/artifact tối thiểu |
-| Browser/mobile | Token trong URL, analytics, error reporting | Authorization header qua TLS, storage phù hợp ứng dụng, bỏ token khỏi telemetry |
+| Gateway/proxy HTTP access logs | Logging full `Authorization`/`Cookie`/URL queries | Log method, route template, status, latency, request ID, and allowlisted metadata |
+| Java controller/filter | `log.info("headers={}", request.getHeaderNames())` or dumping full requests | Extract only approved fields; never log sensitive bodies/headers |
+| WebClient/RestClient | Wiretap or interceptors logging raw requests/responses | Disable body/header debug logging in production; log normalized target, status, and duration |
+| Exceptions / `toString()` | `throw new RuntimeException("token=" + token)` | Neutral error codes and non-sensitive context; never put credentials in `toString()` |
+| Traces/APM | Capturing `http.request.header.authorization` or raw query URLs | Configure capture allowlists/redaction across **every exporter and collector** |
+| Metrics | Using tokens as time-series labels | Low-cardinality labels like route/status/service; never identities/tokens |
+| CI/CD | `set -x`, printing env, echoing secrets in pipelines | Use masking + suppress echoing; minimize runner/artifact permissions |
+| Browser/mobile | Tokens in URLs, analytics, crash/error reporting | Authorization header over TLS, app-appropriate storage, strip tokens from telemetry |
 
-Redact app log **chưa đủ**: proxy, mesh, APM, CI test dump và dead-letter queue cũng có thể lưu credential. Kiểm tra dev/staging và retention/backups.
+Redacting app logs **is not enough**: proxies, meshes, APMs, CI test dumps, and dead-letter queues can also record credentials. Inspect dev/staging and retention/backups too.
 
-**Không truyền token trong URL query** vì history, `Referer`, analytics và proxy log. Dùng `Authorization` và cấu hình tầng hạ tầng không ghi header này.
+**Never pass tokens in URL query parameters** due to browser history, `Referer`, analytics, and proxy logs. Use `Authorization` and configure infrastructure layers not to log that header.
 
-### 4.2. Logging theo allowlist thay vì blacklist
+### 4.2. Allowlist Logging Instead of Blacklists
 
-Một blacklist tìm chuỗi `password`/`token` có thể bỏ sót `apiKey`, `client_secret`, custom header, cookie hoặc secret ở JSON nested field. **Allowlist** cho biết chính xác metadata nào được phép xuất:
+A blacklist matching `password`/`token` easily misses `apiKey`, `client_secret`, custom headers, cookies, or secrets nested inside JSON fields. An **allowlist** states explicitly which metadata may be emitted:
 
 ~~~text
-Cho phép: timestamp, service, operation/route template, HTTP method,
+Allowed: timestamp, service, operation/route template, HTTP method,
          HTTP status, duration, server-generated requestId, errorCode
 
-Không ghi: Authorization, Cookie, Set-Cookie, API key, raw JWT,
-           URL query nhạy cảm, request/response body, signing key,
-           OTP, password, refresh token, full user claims
+Never log: Authorization, Cookie, Set-Cookie, API keys, raw JWTs,
+           sensitive URL queries, request/response bodies, signing keys,
+           OTPs, passwords, refresh tokens, full user claims
 ~~~
 
-Nếu cần điều tra request, dùng **route template** như `/v1/orders/{id}` thay vì raw URI chứa ID ngoài scope; dùng error code thay vì exception message có thể mang input chưa kiểm soát. Nếu bắt buộc lấy một trường nhạy cảm để xử lý sự cố, cần quy trình phê duyệt, giới hạn thời gian/scope và masking được kiểm thử, không bật payload logging toàn cục.
+For request investigations, log **route templates** such as `/v1/orders/{id}` instead of raw URIs containing out-of-scope IDs; log error codes rather than exception messages that may echo unvalidated input. If capturing a sensitive field is ever strictly required during an incident, use an approved, time-bounded, scoped workflow with tested masking—never enable global payload logging.
 
-### 4.3. Servlet filter Spring Boot chỉ log metadata an toàn
+### 4.3. Spring Boot Servlet Filter Logging Only Safe Metadata
 
 ~~~java
 @Component
@@ -164,29 +164,29 @@ class SafeRequestLogFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Ví dụ **Spring MVC/Servlet** dùng `OncePerRequestFilter`, Servlet, SLF4J/`MDC`, `UUID`, `TimeUnit`. UUID chỉ là **correlation ID**, không phải signing key. Filter **không log raw URI/header/body/claims**.
+Example for **Spring MVC/Servlet** using `OncePerRequestFilter`, Servlet APIs, SLF4J/`MDC`, `UUID`, and `TimeUnit`. The UUID is only a **correlation ID**, not a signing key. The filter **never logs raw URIs, headers, bodies, or claims**.
 
-Filter ordering có thể bỏ sót `401`; cần quan sát ở gateway/ingress an toàn. Log cần retention và access control; WebFlux dùng `WebFilter`/Reactor Context, không phụ thuộc MDC truyền thread.
+Filter ordering can miss security `401`s; also observe safely at the gateway/ingress. Logs need retention and access controls; WebFlux uses `WebFilter`/Reactor Context rather than thread-bound MDC.
 
-### 4.4. Body/error log và trường hợp exception
+### 4.4. Body/Error Logging and Exceptions
 
 ~~~java
-// Sai: ném credential vào exception/log, kể cả khi HTTP call thất bại.
+// Bad: dumps credentials into logs/exceptions even when the HTTP call fails.
 log.error("Partner call failed headers={} body={}",
           outboundHeaders, rawResponseBody);
 
-// Tốt: log metadata có whitelist, response lỗi tách thành mã ổn định.
+// Good: logs allowlisted metadata; error responses use stable codes.
 log.warn("partner_call_failed operation={} status={} requestId={}",
          "get-order", status, requestId);
 ~~~
 
-Đừng trả nguyên `exception.getMessage()`, stack trace, `Authorization` hay JWT claims trong `ProblemDetail.detail`. Response `401 Unauthorized` nên mang thông tin an toàn theo hợp đồng và challenge `WWW-Authenticate` khi thích hợp; thông điệp “token validation failed because user email is ...” vừa lộ dữ liệu vừa khiến client phụ thuộc chi tiết nội bộ.
+Never return raw `exception.getMessage()`, stack traces, `Authorization`, or JWT claims inside `ProblemDetail.detail`. `401 Unauthorized` responses should carry safe contracted info and `WWW-Authenticate` challenges when appropriate; messages like "token validation failed because user email is ..." both leak data and couple clients to internals.
 
-## 5. Chọn nơi giữ token theo loại ứng dụng
+## 5. Choosing Where to Store Tokens by Application Type
 
-### 5.1. Server-to-server / OAuth client credentials
+### 5.1. Server-to-Server / OAuth Client Credentials
 
-Confidential client có thể giữ client secret, private key hoặc workload identity để lấy access token. Token nên được cache theo **audience/scope và expiry**, có thời gian dự phòng trước khi hết hạn, không dùng token cùng audience cho API khác. Không log body token endpoint vì có `access_token`/`refresh_token`.
+Confidential clients can hold client secrets, private keys, or workload identities to obtain access tokens. Cache tokens by **audience/scope and expiry** with a pre-expiry safety buffer, and never reuse a token with one audience for another API. Never log token-endpoint bodies because they contain `access_token`/`refresh_token`.
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -202,11 +202,11 @@ Cache-Control: no-store
 {"access_token":"<redacted>","token_type":"Bearer","expires_in":300}
 ~~~
 
-Đây là ví dụ định dạng HTTP, **không chứa credential sử dụng được**. Nếu đối tác hỗ trợ `private_key_jwt`/mTLS hoặc workload identity, cân nhắc để giảm vòng đời long-lived client secret; vẫn phải quản lý và xoay signing key/chứng chỉ tương ứng.
+This is an HTTP format example **containing no usable credentials**. If the partner supports `private_key_jwt`/mTLS or workload identity, consider it to reduce long-lived client secrets; signing keys/certificates must still be managed and rotated.
 
-### 5.2. Browser có cookie phiên
+### 5.2. Browsers with Session Cookies
 
-Với session cookie, đặt `Secure`, `HttpOnly`, `SameSite`, Path/Domain thích hợp và TTL giới hạn; ví dụ:
+For session cookies, set `Secure`, `HttpOnly`, `SameSite`, proper Path/Domain, and bounded TTLs, for example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -214,41 +214,41 @@ Set-Cookie: __Host-session=<opaque>; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ~~~
 
-Tiền tố `__Host-` còn yêu cầu cookie không có `Domain` và `Path=/`; nó giúp giảm rủi ro cookie bị ghi đè qua subdomain, **không phải cơ chế xác thực độc lập**. Trình duyệt vẫn gửi cookie tự động theo quy tắc, vì thế API dùng cookie/session cần **CSRF protection** cho thao tác thay đổi trạng thái, kiểm tra Origin khi phù hợp. `HttpOnly` giảm nguy cơ JavaScript đọc cookie, không ngăn mọi hành vi XSS/CSRF.
+The `__Host-` prefix also requires no `Domain` and `Path=/`; it helps mitigate cookie-overwriting from subdomains, though it is **not an independent authentication mechanism**. Browsers still attach cookies automatically per rules, so cookie/session APIs need **CSRF protection** on state-changing operations and Origin checks where appropriate. `HttpOnly` prevents JS cookie reads but does not stop all XSS/CSRF attacks.
 
-**SPA/mobile public client không được cài client secret như một bí mật có thể giữ kín trong binary hoặc JavaScript.** Với OIDC/OAuth, dùng flow phù hợp như Authorization Code + PKCE; chỉ giữ token ở vị trí phù hợp threat model, hạn chế storage lâu dài và bảo vệ telemetry. Không chuyển access/refresh token vào URL redirect query, local logs hoặc analytics.
+**SPA/mobile public clients must never embed a client secret expecting it to stay confidential inside binaries or JavaScript.** With OIDC/OAuth, use appropriate flows like Authorization Code + PKCE; store tokens only where allowed by your threat model, minimize long-lived storage, and sanitize telemetry. Never put access/refresh tokens in redirect query URLs, local logs, or analytics.
 
-### 5.3. Refresh-token rotation
+### 5.3. Refresh-Token Rotation
 
-Một số authorization server phát **refresh token mới mỗi lần refresh**, vô hiệu hóa token trước và theo dõi **token family**. Nếu refresh token cũ bị tái dùng sau khi đã xoay, đây có thể là dấu hiệu bị đánh cắp: revoke family, yêu cầu đăng nhập lại và điều tra. Vì có thể tồn tại **race giữa hai tab/request hợp lệ**, cần đồng bộ refresh phía client hoặc thiết kế xử lý grace/reuse detection theo policy của IdP; đừng tắt replay detection chỉ để tránh race.
+Some authorization servers issue a **new refresh token on each refresh**, invalidating the prior one and tracking a **token family**. If an old refresh token is reused after rotation, it signals possible theft: revoke the family, force re-authentication, and investigate. Because **races can occur between two legitimate tabs/requests**, synchronize refreshes client-side or design grace/reuse handling per IdP policy—never disable replay detection just to avoid races.
 
-Không tự cài đặt refresh-token rotation trong REST resource server chỉ có nhiệm vụ xác minh access token nếu hệ thống đã có **OAuth Authorization Server/IdP**. Token có thể là opaque hoặc JWT; cách thu hồi nhanh phụ thuộc introspection, token store, denylist hoặc TTL, không chỉ giá trị `exp`.
+Do not implement refresh-token rotation inside a REST resource server whose only job is verifying access tokens when an **OAuth Authorization Server/IdP** already exists. Tokens may be opaque or JWT; rapid revocation depends on introspection, token stores, denylists, or TTLs—not merely `exp`.
 
-## 6. Xoay API key và client secret mà không làm gián đoạn dịch vụ
+## 6. Rotating API Keys and Client Secrets Without Downtime
 
-**Rotation** thay credential đang dùng bằng credential mới. **Revocation** là làm credential hết hiệu lực. Hai hành động này khác nhau: trong xoay thường lệ, ta cần **khoảng chồng lấn cũ/mới** để các consumer chuyển dần; khi credential bị đánh cắp, phải ưu tiên thu hồi sớm hơn tính liên tục và kích hoạt quy trình ứng cứu.
+**Rotation** replaces an active credential with a new one. **Revocation** invalidates a credential. These differ: routine rotation needs an **old/new overlap window** so consumers migrate smoothly; when a credential is stolen, prioritize early revocation over continuity and trigger incident response.
 
-### 6.1. Runbook xoay thường lệ
+### 6.1. Routine Rotation Runbook
 
-| Bước | Bên phát hành / bên sử dụng | Điều kiện hoàn thành |
+| Step | Issuer / Consumer | Exit Criterion |
 |---|---|---|
-| **1. Kiểm kê** | Xác định owner, consumer, scope, TTL, version, dependency | Biết ai sẽ bị ảnh hưởng và cách rollback |
-| **2. Phát hành** | Tạo **v2** trong secret manager/IdP, vẫn giữ **v1** hợp lệ | v2 dùng được ở môi trường thử nghiệm |
-| **3. Chấp nhận song song** | Provider hỗ trợ v1/v2 trong grace window nếu protocol cho phép | Không gián đoạn traffic hiện tại |
-| **4. Phân phối** | Cập nhật secret reference/mount; refresh provider/client pool | Các workload nạp v2, không lộ giá trị |
-| **5. Chuyển gửi** | Chỉ dùng v2 để tạo request/ký mới; v1 chỉ xác minh request cũ | Quan sát error rate, success rate theo **key version ID** |
-| **6. Xác nhận** | Kiểm tra mọi consumer, job chậm, batch, queue, DR site | Không còn traffic hợp lệ dùng v1 |
-| **7. Thu hồi** | Disable/revoke v1, xóa bản sao không cần thiết | Test request v1 bị từ chối; cập nhật audit |
+| **1. Inventory** | Identify owner, consumers, scope, TTL, version, dependencies | Know who is affected and how to roll back |
+| **2. Provision** | Create **v2** in secret manager/IdP while keeping **v1** valid | v2 works in test environments |
+| **3. Dual acceptance** | Provider accepts v1/v2 during grace window if protocol permits | Zero disruption to live traffic |
+| **4. Distribute** | Update secret references/mounts; refresh provider/client pools | Workloads load v2 without exposing values |
+| **5. Cut over** | Use v2 exclusively for new requests/signing; v1 verifies in-flight only | Track error/success rates by **key version ID** |
+| **6. Verify** | Audit all consumers, slow jobs, batches, queues, DR sites | Zero legitimate traffic still using v1 |
+| **7. Revoke** | Disable/revoke v1, purge unnecessary copies | Test confirms v1 rejected; update audit log |
 
-**Grace window** phụ thuộc TTL, refresh, cache và consumer ngoại tuyến. Nếu nhà cung cấp chỉ cho **một key hoạt động**, cần cutover theo lịch; không giả định luôn hỗ trợ dual-key.
+The **grace window** depends on TTLs, refreshes, caches, and offline consumers. If a provider allows only **one active key**, schedule a hard cutover rather than assuming dual-key support.
 
-**Rollback có giới hạn:** nếu v2 gây lỗi *và v1 chưa bị lộ*, có thể tạm quay lại trong cửa sổ đã lên kế hoạch. Nếu v1 bị compromise, **không rollback sang credential đã lộ** chỉ để phục hồi availability.
+**Bounded rollback:** if v2 breaks *and v1 was not compromised*, you may temporarily fall back during the planned window. If v1 was compromised, **never roll back to a compromised credential** just to restore availability.
 
-### 6.2. Java/Spring đọc credential mới cho mỗi lần gọi
+### 6.2. Java/Spring Reading Fresh Credentials per Call
 
 ~~~java
 interface CredentialProvider {
-    // Lấy từ cache được refresh bởi secret manager, không từ Git.
+    // Loaded from a cache refreshed by the secret manager, never from Git.
     String currentApiKey();
 }
 
@@ -274,13 +274,13 @@ class PartnerOrderClient {
 }
 ~~~
 
-`Mono.defer` giúp lấy credential vào **lúc subscribe**, tránh chốt key ngay khi lắp pipeline. `CredentialProvider` phải được hiện thực có **atomic snapshot/version**, đồng bộ refresh, TTL có giới hạn, xử lý secret manager outage và không log key. Không tự retry `401` vô hạn: cần phân biệt key hết hạn với thiếu quyền, rate limit hoặc policy của provider. Với API dùng OAuth bearer token, gửi `Authorization` và xử lý cache token qua OAuth client; không tự đổi nó thành custom API key header.
+`Mono.defer` resolves the credential at **subscription time**, avoiding capturing a stale key when assembling the pipeline. `CredentialProvider` must use **atomic snapshots/versions**, synchronized refreshes, bounded TTLs, secret-manager outage handling, and zero key logging. Never retry `401` indefinitely: distinguish an expired key from insufficient permissions, rate limits, or provider policy. For OAuth bearer APIs, send `Authorization` and manage token caching through the OAuth client—never convert it into a custom API-key header.
 
-**Về verifier:** khi API key là chuỗi ngẫu nhiên có entropy cao, có thể lưu **digest/HMAC có pepper được bảo vệ** và `keyId` để tra cứu, so sánh giá trị xác minh theo cách không rò timing, không lưu plaintext nếu nghiệp vụ không yêu cầu khôi phục. Không tự tạo giao thức xác thực từ mật khẩu người dùng bằng cách SHA-256 một lần; password cần KDF chuyên dụng như Argon2id/bcrypt/scrypt.
+**On the verifier side:** when an API key is a high-entropy random string, store a **protected peppered digest/HMAC** and `keyId` for lookup, compare verification digests in constant time, and avoid plaintext storage unless recovery is required by business rules. Never build user password authentication out of a single SHA-256 hash; passwords require dedicated KDFs like Argon2id/bcrypt/scrypt.
 
-## 7. Xoay khóa ký JWT và JWKS: khác xoay access token
+## 7. Rotating JWT Signing Keys and JWKS: Distinct from Rotating Access Tokens
 
-Trong hệ JWT bất đối xứng, **Authorization Server/IdP** giữ private key để ký; **resource server** tải các **public verification keys** từ endpoint JWKS đáng tin. `kid` trong JWT header chỉ định phiên bản khóa, **không phải bí mật và không phải URL mà client được tùy ý yêu cầu server truy cập**.
+In asymmetric JWT systems, the **Authorization Server/IdP** holds private signing keys while **resource servers** fetch **public verification keys** from a trusted JWKS endpoint. `kid` in the JWT header identifies the key version—**it is neither a secret nor a URL that clients may tell the server to fetch**.
 
 ~~~json
 {
@@ -293,30 +293,30 @@ Trong hệ JWT bất đối xứng, **Authorization Server/IdP** giữ private k
 }
 ~~~
 
-Đây là **JWKS mô phỏng, không phải khóa hợp lệ**. **Không đưa private key, HMAC signing secret hay token vào JWKS**. Với HMAC `HS256`, các bên xác minh dùng cùng secret nên phải phân phối qua secret manager theo trust boundary; không công bố nó trong JWKS công khai.
+This is a **mock JWKS, not valid keys**. **Never put private keys, HMAC signing secrets, or tokens in JWKS**. For HMAC `HS256`, verifiers share the same secret, which must be distributed via a secret manager across the trust boundary—never published in a public JWKS.
 
-### 7.1. Rollover khóa ký không downtime
+### 7.1. Zero-Downtime Signing Key Rollover
 
 ~~~text
-T0: JWKS có public key K1, IdP ký token bằng private K1
-T1: Công bố public K2 vào JWKS, tiếp tục ký K1
-T2: Đợi resource servers/cache nhận K2; thử xác minh K2
-T3: IdP bắt đầu ký token mới với K2, JWKS còn K1 + K2
-T4: Đợi token K1 còn hiệu lực hết hạn + clock skew/cache budget
-T5: Gỡ K1 khỏi JWKS, revoke/archive private K1 theo policy
+T0: JWKS has public key K1; IdP signs tokens with private K1
+T1: Publish public K2 in JWKS, continue signing with K1
+T2: Wait for resource servers/caches to receive K2; test K2 verification
+T3: IdP starts signing new tokens with K2; JWKS still holds K1 + K2
+T4: Wait for unexpired K1 tokens to expire + clock skew/cache budget
+T5: Remove K1 from JWKS; revoke/archive private K1 per policy
 ~~~
 
-T3–T4 phải xác minh token K1 còn hạn; JWKS cache có thể chỉ refresh định kỳ. Không gỡ K1 ngay sau khi publish K2. Opaque token/introspection có cơ chế thu hồi khác JWT.
+During T3–T4, unexpired K1 tokens must still verify; JWKS caches may refresh only periodically. Never remove K1 immediately after publishing K2. Opaque tokens/introspection have different revocation mechanics than JWTs.
 
-### 7.2. Verifier phải chặn JWT giả dù JWKS hợp lệ
+### 7.2. Verifiers Must Block Forged JWTs Even When JWKS Is Valid
 
-Resource server cần xác minh **chữ ký với thuật toán cho phép**, `iss`, `aud`, `exp`, `nbf` khi áp dụng, clock skew hợp lý, và scope/role tại endpoint. Không chấp nhận `alg=none`, không tự đổi thuật toán theo header không tin cậy, không dùng `kid` làm file path/SQL/URL; chỉ lookup trong **JWKS origin đã cấu hình tin cậy**. Một JWT có chữ ký đúng nhưng audience thuộc API khác **vẫn phải bị từ chối**.
+Resource servers must validate **signatures with allowed algorithms**, `iss`, `aud`, `exp`, `nbf` where present, reasonable clock skew, and endpoint scopes/roles. Never accept `alg=none`, never switch algorithms based on untrusted headers, and never use `kid` as a file path, SQL input, or URL; look up keys only in the **configured trusted JWKS origin**. A JWT with a valid signature for another API's audience **must still be rejected**.
 
-**Khóa ký bị lộ là tình huống khác rollover định kỳ:** không giữ K1 xác minh để “chờ hết TTL” nếu attacker có thể ký token giả. Phải xoay sang K2, **loại K1 khỏi trust**, cân nhắc invalidate phiên/refresh token, dùng denylist/introspection/re-auth khi cần và thông báo sự cố theo quy trình. Với token đã phát bằng K1, có thể xảy ra logout diện rộng; đó là đánh đổi an toàn cần dự liệu.
+**A compromised signing key is not routine rollover:** do not keep K1 active "until TTL expires" if an attacker can forge new tokens. Rotate to K2, **remove K1 from trust**, consider invalidating sessions/refresh tokens, apply denylists/introspection/re-auth as needed, and follow incident communication procedures. For K1-issued tokens, broad logouts may occur; that is a necessary security trade-off to anticipate.
 
-## 8. Spring Security: xác minh bearer token, không tự parse JWT
+## 8. Spring Security: Verify Bearer Tokens, Never Hand-Parse JWTs
 
-Resource server Spring Boot nên dùng **Spring Security OAuth2 Resource Server**, không tự lấy `Authorization` rồi giải mã Base64 JWT và tin các claim. Ví dụ cấu hình cho bearer JWT:
+A Spring Boot resource server should use **Spring Security OAuth2 Resource Server**, never extract `Authorization`, Base64-decode the JWT, and trust its claims directly. Example configuration for Bearer JWTs:
 
 ~~~yaml
 spring:
@@ -325,8 +325,8 @@ spring:
       resourceserver:
         jwt:
           issuer-uri: https://idp.example.com/issuer
-# Bổ sung audience validation theo contract: orders-api.
-# JWKS URI/TTL được kiểm soát bởi cấu hình trusted issuer/runtime.
+# Add audience validation per contract: orders-api.
+# JWKS URI/TTL are governed by trusted issuer/runtime config.
 ~~~
 
 ~~~java
@@ -347,43 +347,43 @@ class ApiSecurityConfig {
 }
 ~~~
 
-Đây là ví dụ **Spring MVC/Servlet, Boot 3.x**: cần dependency Spring Security/resource-server, cấu hình issuer/JWKS tin cậy và **audience validator `orders-api`** trước khi production. `issuer-uri` hỗ trợ discovery/validate issuer theo cấu hình; **không suy rằng audience đã được kiểm tra đúng chỉ vì JWT có chữ ký hợp lệ**. Role/scope chỉ có ý nghĩa sau khi token được xác minh; service vẫn cần BOLA/tenant check cho từng order.
+This example is for **Spring MVC/Servlet, Boot 3.x**: it needs Spring Security/resource-server dependencies, trusted issuer/JWKS settings, and an **`orders-api` audience validator** before production. `issuer-uri` supports discovery/issuer validation as configured; **never assume audience is verified solely because a JWT signature is valid**. Roles/scopes matter only after token verification; the service still needs BOLA/tenant checks per order.
 
-**CSRF:** ví dụ là API bearer stateless, không cung cấp cấu hình cookie/session. Chỉ tùy chỉnh CSRF sau khi xác định client authentication và phương thức thay đổi trạng thái; nếu trình duyệt gửi cookie session tự động, phải bảo vệ CSRF. JWT dùng Authorization header **không được ghi log** dù `401`/`403`/`500`.
+**CSRF:** the example is a stateless bearer API with no cookie/session setup. Adjust CSRF only after identifying client authentication and state-changing methods; if browsers auto-send session cookies, enforce CSRF protection. Bearer JWTs in `Authorization` headers **must never be logged** even on `401`/`403`/`500`.
 
-Để log lỗi xác thực, chỉ lưu **error category**, status, request ID và endpoint/route an toàn. Không log raw token, `Jwt.getTokenValue()`, toàn bộ `Authentication`/principal claims, hoặc body token endpoint. Trong `@RestControllerAdvice`/`AuthenticationEntryPoint` có thể trả Problem Details trung tính, không tiết lộ giá trị token hay cấu hình khóa.
+To log authentication failures, record only **error category**, status, request ID, and safe endpoint/route. Never log raw tokens, `Jwt.getTokenValue()`, full `Authentication`/principal claims, or token-endpoint bodies. In `@RestControllerAdvice`/`AuthenticationEntryPoint`, return neutral Problem Details without exposing token values or key configurations.
 
-## 9. Khi phát hiện secret bị lộ: quy trình khẩn cấp
+## 9. When a Secret Leak Is Detected: Emergency Procedure
 
-Giả sử phát hiện `client_secret` trong CI output hoặc private signing key trong image layer. **Không chỉ xóa dòng log hoặc commit mới**: nội dung đã có thể bị tải xuống, đồng bộ, backup hoặc truy cập bởi bên thứ ba.
+Suppose a `client_secret` appears in CI output or a private signing key lands in an image layer. **Do not merely delete the log line or push a new commit**: contents may already be downloaded, synced, backed up, or accessed by third parties.
 
-1. **Xác định phạm vi:** loại secret, credential ID/version, hệ thống phát hành, quyền, thời điểm khả năng lộ, vị trí artifact/log và consumer ảnh hưởng. Không copy secret nguyên văn sang ticket ứng cứu.
-2. **Khoanh vùng:** chặn quyền đọc thêm, khóa publication/artifact nếu cần; bảo tồn chứng cứ theo quy trình nhưng giới hạn truy cập.
-3. **Xoay/thu hồi:** phát hành credential mới và **disable credential lộ càng sớm càng an toàn**. Với signing key có thể cần vô hiệu token cũ, buộc đăng nhập lại; với database key kiểm soát connection pool và session đang tồn tại.
-4. **Đánh giá hậu quả:** truy vấn audit, requests bất thường, phạm vi dữ liệu, log truy cập; không giả định “chưa thấy abuse” là “không có abuse”.
-5. **Phục hồi:** xác nhận consumer mới chạy, kiểm tra 401/403, latency, downstream failures; loại credential cũ khỏi trust và artifacts.
-6. **Ngăn tái diễn:** sửa log pipeline, secret scanning, IAM/RBAC, TTL/rotation policy; rà bản sao trong Git history, backups và export theo chính sách lưu giữ/tuân thủ.
+1. **Scope the leak:** secret type, credential ID/version, issuing system, permissions, exposure window, affected artifacts/logs, and impacted consumers. Never paste the raw secret into an incident ticket.
+2. **Contain:** revoke read access and lock publications/artifacts if needed; preserve evidence per procedure while restricting access.
+3. **Rotate/revoke:** issue new credentials and **disable the leaked credential as early as safely possible**. For signing keys, you may need to invalidate old tokens and force re-authentication; for DB keys, manage connection pools and active sessions.
+4. **Assess impact:** query audit logs, anomalous requests, data scope, and access logs; never assume "no observed abuse" means "no abuse occurred."
+5. **Recover:** verify consumers run on new credentials; watch 401/403s, latency, and downstream errors; remove old credentials from trust stores and artifacts.
+6. **Prevent recurrence:** fix log pipelines, secret scanning, IAM/RBAC, and TTL/rotation policies; purge copies from Git history, backups, and exports per retention/compliance policy.
 
-**Rotation khẩn cấp và rotation thường lệ có SLO khác nhau**: thường lệ ưu tiên không downtime qua overlap; khẩn cấp ưu tiên **giảm cửa sổ attacker có thể dùng credential**, chấp nhận gián đoạn có kiểm soát. Ghi nhận thời điểm *phát hiện → thu hồi → khôi phục* và kiểm tra lại khóa đã bị vô hiệu thực sự.
+**Emergency rotation and routine rotation have different SLOs**: routine favors zero downtime via overlap; emergency favors **shrinking the attacker's usability window**, accepting controlled disruption. Record *detection → revocation → recovery* timestamps and verify the old key is genuinely rejected.
 
-## 10. Kiểm thử bảo mật: credential không lọt qua log và rotation thật sự hiệu lực
+## 10. Security Testing: Zero Token Logging and Effective Rotation
 
-| Ca | Đầu vào / sự kiện | Kết quả bắt buộc |
+| Case | Input / Event | Mandatory Outcome |
 |---|---|---|
-| S01 | Gửi `Authorization: Bearer SECRET_SENTINEL` | Không có sentinel trong app/access/error log, trace, response |
-| S02 | `401` do token sai/hết hạn | Có status/challenge đúng, không phản chiếu token hoặc JWT claims |
-| S03 | Caller hợp lệ nhưng scope/tenant sai | `403`/`404` đúng policy, không lộ resource |
-| S04 | API key v1/v2 trong cửa sổ overlap | Hai credential hợp lệ **chỉ trong khoảng cho phép** |
-| S05 | Sau revoke v1 | v1 bị từ chối, v2 vẫn hoạt động |
-| S06 | JWT ký K2 khi JWKS đã publish K1+K2 | Resource server xác minh được với `kid` K2 |
-| S07 | Token ký K1 sau khi revoke khẩn cấp | Bị từ chối; không tin cache cũ quá policy |
-| S08 | JWT đúng signature nhưng `aud`/`iss` sai | `401`, không trở thành principal |
-| S09 | JWT có `alg=none` hoặc `kid` bất thường | Bị từ chối, không tải JWKS từ URL do token đề xuất |
-| S10 | Secret manager refresh thất bại | Không log secret/cấu hình; fallback/fail-closed theo policy |
-| S11 | Job batch dùng credential cũ sau cutover | Cảnh báo bằng version ID, không log key |
-| S12 | Token xuất hiện trong CI fixture/dump giả lập | Secret scanning/DLP phát hiện và chặn artifact |
+| S01 | Send `Authorization: Bearer SECRET_SENTINEL` | Sentinel absent from app/access/error logs, traces, and responses |
+| S02 | `401` from bad/expired token | Proper status/challenge, never echoes token or JWT claims |
+| S03 | Valid caller with wrong scope/tenant | `403`/`404` per policy, no resource leak |
+| S04 | API keys v1/v2 during overlap window | Both credentials valid **only within the permitted window** |
+| S05 | After revoking v1 | v1 rejected, v2 keeps working |
+| S06 | JWT signed with K2 once JWKS publishes K1+K2 | Resource server verifies `kid` K2 |
+| S07 | Token signed with K1 after emergency revocation | Rejected; stale cache never trusted past policy |
+| S08 | JWT with valid signature but wrong `aud`/`iss` | `401`, never becomes principal |
+| S09 | JWT with `alg=none` or anomalous `kid` | Rejected, never fetches JWKS from token-suggested URL |
+| S10 | Secret manager refresh failure | No secret/config logged; fallback/fail-closed per policy |
+| S11 | Batch job using old credential post-cutover | Alerted via version ID, never logs key |
+| S12 | Token appears in simulated CI fixture/dump | Secret scanning/DLP detects and blocks artifact |
 
-### 10.1. Java test ghi nhận output của filter
+### 10.1. Java Test Asserting Filter Output
 
 ~~~java
 @Test
@@ -411,33 +411,33 @@ void requestLoggingNeverPrintsBearerToken() throws Exception {
 }
 ~~~
 
-Ví dụ dùng JUnit 5, Spring MockHttpServletRequest/Response, SLF4J và Logback Test `ListAppender`. Nó kiểm tra **logger của filter**, chưa chứng minh gateway, APM, HTTP wiretap hay exception handler khác không log token; cần **integration test có capture toàn đường xử lý** và test cấu hình telemetry ở môi trường gần production.
+Uses JUnit 5, Spring `MockHttpServletRequest`/`Response`, SLF4J, and Logback Test `ListAppender`. It tests the **filter's logger**, which does not prove gateways, APMs, HTTP wiretaps, or other exception handlers avoid logging tokens; add **integration tests capturing the entire pipeline** and verify telemetry configs in production-like environments.
 
-### 10.2. Test rotation theo pha, không chỉ “key mới hoạt động”
+### 10.2. Test Rotation in Phases, Not Just "New Key Works"
 
-Tạo môi trường giả lập secret provider có **key ID v1/v2**. Test: phát hành v2 → request dùng v1 và v2 thành công trong overlap → tất cả consumer đổi sang v2 → revoke v1 → request v1 thất bại, v2 vẫn thành công. Với JWT, phát K2 public trước khi ký K2, xác minh `iss/aud/exp/kid`, mô phỏng JWKS cache và thời điểm gỡ K1. Test cả **rotation không đồng bộ, network timeout và rollback chưa bị compromise**.
+Build a mock secret provider with **key IDs v1/v2**. Test: provision v2 → requests using v1 and v2 succeed during overlap → all consumers migrate to v2 → revoke v1 → v1 requests fail while v2 continues working. For JWTs, publish public K2 before signing with K2, verify `iss/aud/exp/kid`, and simulate JWKS caches and K1 removal timing. Also test **asynchronous rotation, network timeouts, and non-compromise rollbacks**.
 
-Đừng dùng real production secret trong test; dùng sentinel/khóa thử nghiệm được quản lý riêng. Test âm tính cho `Authorization` trong response, log/trace và issue metadata quan trọng không kém test status 200.
+Never use real production secrets in tests; use sentinels or isolated test keys. Negative tests checking `Authorization` leakage in responses, logs/traces, and issue metadata are just as important as 200 status tests.
 
-## 11. Bài tập và đáp án
+## 11. Exercise and Solution
 
-**Tình huống:** một Spring Boot worker gọi API đối tác bằng `X-Api-Key` đọc từ environment variable. Hôm nay key xuất hiện trong debug log; đối tác cho phép tối đa hai key hoạt động đồng thời. Hãy đề xuất xử lý và chứng minh sự cố đã được khắc phục.
+**Scenario:** a Spring Boot worker calls a partner API using `X-Api-Key` read from an environment variable. Today the key appeared in debug logs; the partner permits at most two active keys concurrently. Propose remediation and prove the incident is resolved.
 
-**Gợi ý:** (1) coi key đã lộ; kiểm tra logs/artifacts và giới hạn truy cập, không paste giá trị vào ticket; (2) phát hành v2 trong secret manager, phân phối tới worker; (3) xác minh v2 thành công, chuyển mọi consumer và batch job sang v2; (4) **revoke v1 sớm**, kiểm tra v1 bị từ chối và audit các request nghi ngờ; (5) bỏ debug/wiretap, cấu hình logging allowlist và secret scanning; (6) test không có marker trong app/gateway/APM logs và deployment restart/reload vẫn dùng v2.
+**Solution hints:** (1) treat the key as compromised; audit logs/artifacts and restrict access without pasting the secret into tickets; (2) issue v2 in the secret manager and deliver it to workers; (3) verify v2 works and migrate all consumers and batch jobs to v2; (4) **revoke v1 early**, verify v1 is rejected, and audit suspicious requests; (5) disable debug/wiretap logging, enforce logging allowlists and secret scanning; (6) test that sentinel values never appear in app/gateway/APM logs and that restarts/reloads keep using v2.
 
-**Câu hỏi mở:** nếu chính **private key ký JWT** bị lộ, có nên đợi access token cũ hết hạn mới gỡ K1 khỏi JWKS không? **Không**: đó là hướng cho *rotation thường lệ*, không phải *compromise*. Phải loại khóa lộ khỏi trust sớm, xử lý token/session đã ký bằng khóa ấy và đánh giá tác động reauthentication.
+**Open question:** if the **JWT signing private key** itself is compromised, should you wait for old access tokens to expire before removing K1 from JWKS? **No**: that applies to *routine rotation*, not *compromise*. Remove the compromised key from trust early, handle tokens/sessions signed by it, and assess re-authentication impact.
 
-## 12. Checklist production và tài liệu tham khảo
+## 12. Production Checklist and References
 
-- [ ] Không có secret/token trong Git, image, CI output, URL, logs/traces/metrics và response lỗi.
-- [ ] Secret được phát hành an toàn, có owner/TTL/scope, lưu secret manager/KMS/HSM và IAM tối thiểu.
-- [ ] Consumer reload theo version; đã test startup, refresh failure, rotation overlap và revoke.
-- [ ] JWT verifier xác minh signature/algorithm, `iss`, `aud`, `exp`; JWKS chỉ công bố public key.
-- [ ] Access/refresh token có TTL và replay/rotation policy phù hợp; cookie/session có CSRF control.
-- [ ] Log/telemetry **allowlist**, có retention/access audit, không chỉ regex redact tên `password`.
-- [ ] Runbook khẩn cấp có owner, cách revoke, kiểm chứng cũ bị từ chối và quan sát sự cố.
-- [ ] Có test bảo mật ở mức unit, HTTP integration, gateway, CI và secret scanning.
+- [ ] No secrets/tokens in Git, images, CI output, URLs, logs/traces/metrics, or error responses.
+- [ ] Secrets generated securely, with owner/TTL/scope, stored in secret manager/KMS/HSM under least-privilege IAM.
+- [ ] Consumers reload by version; tested startup, refresh failures, rotation overlap, and revocation.
+- [ ] JWT verifiers check signature/algorithm, `iss`, `aud`, `exp`; JWKS publishes only public keys.
+- [ ] Access/refresh tokens have appropriate TTLs and replay/rotation policies; cookies/sessions have CSRF controls.
+- [ ] Logs/telemetry use **allowlists** with retention/access audits, not merely regexes matching `password`.
+- [ ] Emergency runbooks specify owners, revocation steps, verification that old keys fail, and incident observability.
+- [ ] Security tests cover unit, HTTP integration, gateway, CI, and secret scanning.
 
-**Nguồn:** [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html), [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html), [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750), [RFC 9700 — OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700), [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), [Spring Security OAuth2 Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html), [Kubernetes Secrets good practices](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+**References:** [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html), [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html), [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750), [RFC 9700 — OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700), [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), [Spring Security OAuth2 Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html), [Kubernetes Secrets good practices](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-**Kết luận:** bảo vệ credential là quản lý **vòng đời**, không chỉ mã hóa ở một vị trí. Secret phải được phân phối qua ranh giới tin cậy, **không xuất hiện trong log/trace**, được xoay theo version và **thu hồi thực sự** khi bị lộ. HTTP/Java/Spring đúng hợp đồng chỉ an toàn khi các bước phát hành, sử dụng, quan sát, kiểm thử và ứng cứu đều được kiểm soát.
+**Conclusion:** protecting credentials is **lifecycle management**, not encryption at a single point. Secrets must be delivered across trust boundaries, **kept out of logs and traces**, rotated by version, and **genuinely revoked** when exposed. Contract-compliant HTTP/Java/Spring is only secure when issuance, usage, observability, testing, and incident response are all controlled.

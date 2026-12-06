@@ -1,486 +1,486 @@
-# Xác định điều kiện mở lại hoặc tạo sự cố liên quan
+# Determining Conditions to Reopen or Create a Related Incident
 
-Một incident đã được đánh dấu đóng không có nghĩa hệ thống sẽ không bao giờ gặp lại triệu chứng tương tự. Có thể sau vài giờ, một nhóm khách hàng tiếp tục thấy checkout timeout; một callback thanh toán đến muộn cho thấy giao dịch tưởng đã thất bại thực ra đã được ghi nhận; một worker bị pause từ incident trước vẫn chưa được mở lại; hoặc một dịch vụ phụ thuộc gặp lỗi mới và làm ảnh hưởng lan sang cùng hành trình người dùng. Lúc này, đội cần quyết định **mở lại incident cũ, tạo incident mới hay tạo incident liên quan**.
+Marking an incident closed does not guarantee the system will never see similar symptoms again. Hours later, a cohort of customers may still experience checkout timeouts; a late payment callback may reveal that transactions presumed failed were actually captured; a paused worker from the prior incident may still be disabled; or a dependent service may hit a new fault impacting the same user journey. At that moment, the team must decide whether to **reopen the old incident, create a new incident, or create a related incident**.
 
-Quyết định này ảnh hưởng đến nhiều thứ: ai giữ vai trò Incident Commander, mức SEV nào đang áp dụng, mốc tác động và thời gian phục hồi được tính ra sao, các nhóm nào phải được thông báo, postmortem cũ có cần sửa, và liệu hai sự kiện có bị gộp khiến số liệu vận hành sai lệch hay không. Nếu mở lại tùy tiện, hồ sơ lịch sử mất ý nghĩa; nếu tạo incident mới cho một tác động chưa hề kết thúc, đội có thể vô tình chia đôi trách nhiệm và che khuất thời lượng gián đoạn.
+This decision affects many things: who holds the Incident Commander role, which SEV level applies, how impact windows and recovery durations are calculated, which audiences must be notified, whether the old postmortem needs updates, and whether merging two events distorts operational metrics. Reopening casually corrupts historical records; filing a brand-new incident for an impact that never stopped can split accountability and mask true outage duration.
 
-**Xác định điều kiện mở lại hoặc tạo sự cố liên quan** là năng lực đánh giá tính liên tục của tác động, mối quan hệ nhân quả và nhu cầu ứng cứu hiện tại dựa trên bằng chứng. Mục tiêu là giữ được **một lịch sử trung thực**, một đầu mối điều phối rõ ràng và các liên kết đủ để học tập từ cả sự cố ban đầu lẫn những diễn biến tiếp theo.
+**Determining conditions to reopen or create a related incident** is the capability to evaluate impact continuity, causal relationships, and current response needs based on evidence. The goal is preserving **one honest history**, one clear coordination point, and links sufficient to learn from both the initial incident and subsequent developments.
 
-Bài học thuộc chương **Đóng sự cố** của module `DEVOPS_INCIDENT_MANAGEMENT`. Năng lực của module bao gồm phát hiện, phân cấp mức ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Nội dung này tập trung vào **quyết định vòng đời incident sau closure**, không thay thế quy trình xử lý kỹ thuật khi sự cố đang gây hại.
+This lesson belongs to the **Incident Closure** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module. Module capabilities include detection, impact classification, Incident Command organization, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvements, and response drills. This material focuses on **post-closure lifecycle decisions**, rather than replacing technical troubleshooting during active harm.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **reopen incident**, **new incident**, **related incident**, **amendment** và **follow-up action**.
-2. Dùng tác động người dùng, tính liên tục của sự kiện, bằng chứng nguyên nhân, phạm vi và nhu cầu điều phối để chọn cách ghi nhận phù hợp.
-3. Xác định ai có quyền mở lại hoặc tạo incident, cách phân cấp SEV mới và cách chuyển giao vai trò IC/on-call.
-4. Bảo toàn timeline, snapshot closure, metric và postmortem cũ trong khi ghi nhận thông tin mới có kiểm soát.
-5. Liên kết các incident theo quan hệ như tái diễn, phụ thuộc, cùng change, cùng nguyên nhân hoặc tác động lan truyền mà không gộp nhầm các sự kiện độc lập.
-6. Cập nhật thông báo, residual risk, action tracker và kế hoạch review khi có tác động mới hoặc bằng chứng muộn.
-7. Dùng decision tree, runbook và checklist để xử lý tình huống sau closure nhất quán theo policy.
+1. Distinguish **reopen incident**, **new incident**, **related incident**, **amendment**, and **follow-up action**.
+2. Use user impact, event continuity, causal evidence, scope, and coordination needs to pick the right recording path.
+3. Identify who has authority to reopen or create incidents, how to re-evaluate SEV, and how to hand off IC/on-call roles.
+4. Preserve old timelines, closure snapshots, metrics, and postmortems while logging new developments in a controlled manner.
+5. Link incidents by meaningful relationships—recurrence, dependency, same change, same pattern, or cascading impact—without wrongly merging independent events.
+6. Update notifications, residual risks, action trackers, and review plans upon new impact or late evidence.
+7. Use decision trees, runbooks, and checklists to handle post-closure events consistently per policy.
 
-## 1. Ba quyết định khác nhau thường bị nhầm
+## 1. Three Distinct Decisions Often Confused
 
-### 1.1. Mở lại incident cũ (reopen)
+### 1.1. Reopen the Old Incident
 
-**Reopen** phù hợp khi có bằng chứng cho thấy incident trước **chưa thực sự kết thúc theo điều kiện closure**, hoặc một phần tác động được cho là đã giải quyết vẫn đang tiếp diễn trong cùng một episode. Ví dụ:
+**Reopening** fits when evidence shows the prior incident **did not genuinely meet closure conditions**, or a portion of impact thought resolved is still ongoing within the same episode. Examples:
 
-- Luồng checkout chỉ ổn định trong một cửa sổ ngắn; sau đó cùng nhóm request tiếp tục timeout vì mitigation chưa có hiệu lực đầy đủ.
-- Một vùng/tenant bị bỏ sót trong phạm vi đo, và hóa ra tác động từ episode ban đầu chưa chấm dứt.
-- Job đã nhận trong incident trước vẫn đang bị kẹt, nguy cơ mất dữ liệu/vi phạm retention chưa được giải quyết và closure gate đã bị đánh giá sai.
-- Bằng chứng mới cho thấy biện pháp được ghi là đã khôi phục thực tế chưa hoạt động hoặc chưa được xác minh.
+- Checkout only stabilized for a brief window; afterward the same request cohort resumed timing out because the mitigation never took full effect.
+- A region/tenant was omitted from measurement scope, and impact from the initial episode never actually stopped.
+- Jobs accepted during the prior incident remain stuck, risk of data loss/retention breach persists, and the closure gate was misjudged.
+- New evidence shows a measure marked as having restored service never actually worked or was never verified.
 
-Reopen có nghĩa **tiếp tục quản lý episode ban đầu**, với lịch sử closure trước đó được giữ lại và một sự kiện reopen được ghi rõ. Nó không có nghĩa sửa/xóa dấu vết cũ.
+Reopening means **resuming management of the original episode**, preserving the earlier closure record while clearly logging a reopen event. It never means editing away or deleting historical trails.
 
-### 1.2. Tạo incident mới (new incident)
+### 1.2. Create a New Incident
 
-**New incident** phù hợp khi có một episode tác động mới, có thời điểm bắt đầu và nhu cầu ứng cứu độc lập, dù cùng service, cùng triệu chứng hoặc có thể cùng một nguyên nhân kỹ thuật. Ví dụ:
+**A new incident** fits when there is a new impact episode with an independent onset and response need, even on the same service, with the same symptoms, or potentially the same technical bug. Examples:
 
-- Checkout đã phục hồi ổn định, mitigation được gỡ theo đúng điều kiện, rồi một release khác gây timeout vào ngày hôm sau.
-- Database đã khỏe, một lỗi mạng độc lập làm kết nối mất trong một vùng khác.
-- Một dịch vụ khác phát sinh sự cố mới, làm ảnh hưởng cùng hành trình nhưng cần IC, SEV và timeline riêng.
+- Checkout recovered stably, mitigations were removed per preconditions, then a different release triggers timeouts the next day.
+- Database is healthy, and an independent network fault drops connectivity in another region.
+- Another service suffers a new outage impacting the same journey yet needing its own IC, SEV, and timeline.
 
-Tạo incident mới giúp đo **sự kiện mới** chính xác, phân công IC và action riêng, nhưng có thể liên kết với incident trước nếu có quan hệ kỹ thuật hoặc vận hành.
+Creating a new incident measures the **new event** accurately and assigns distinct IC and actions, while still allowing links to the prior incident when technically or operationally related.
 
-### 1.3. Tạo incident liên quan (related incident)
+### 1.3. Create a Related Incident
 
-“Related” mô tả **quan hệ giữa các hồ sơ**, không phải một trạng thái thay thế cho reopen/new. Thường sẽ có một incident mới hoặc một incident đang mở, sau đó liên kết với incident cũ bằng quan hệ có ý nghĩa:
+"Related" describes **a relationship between records**, not an alternative status replacing reopen/new. Usually a new or open incident exists and links to an older incident via meaningful relations:
 
-- **recurrence-of:** tái diễn cùng kiểu tác động sau khi episode trước đã kết thúc.
-- **reopened-from:** record được mở lại vì episode cũ chưa thực sự kết thúc.
-- **caused-by / triggered-by:** có bằng chứng sự kiện này phát sinh do thay đổi hoặc điều kiện được ghi ở incident kia.
-- **dependency-impact:** lỗi của một dịch vụ phụ thuộc gây tác động cho dịch vụ khác.
-- **follow-on:** tác động/hệ quả tiếp theo cần được quản lý riêng.
-- **same-change / same-pattern:** cùng change hoặc pattern, nhưng quan hệ nhân quả còn là giả thuyết.
-- **duplicate-of:** hai record mô tả cùng một episode do mở trùng; cần hợp nhất theo policy và giữ audit.
-- **supersedes:** record mới thay thế record sai/không phù hợp theo quy trình.
+- **recurrence-of:** same impact pattern recurs after the previous episode ended.
+- **reopened-from:** record reopened because the old episode had not genuinely ended.
+- **caused-by / triggered-by:** evidence shows this event stemmed from a change or condition logged in the other incident.
+- **dependency-impact:** a fault in a dependent service impacts another service.
+- **follow-on:** downstream/subsequent consequence needing separate management.
+- **same-change / same-pattern:** shared change or pattern, while causality remains a hypothesis.
+- **duplicate-of:** two records describe the exact same episode due to duplicate filing; merge per policy while keeping audit trails.
+- **supersedes:** new record replaces an inaccurate/improper record per procedure.
 
-### 1.4. Amendment và follow-up không phải reopen
+### 1.4. Amendments and Follow-Ups Are Not Reopens
 
-- **Amendment:** bổ sung hoặc đính chính hồ sơ đã đóng khi phát hiện dữ kiện lịch sử mới, nhưng không nhất thiết có tác động đang cần ứng cứu. Ví dụ cập nhật số lượng giao dịch sau khi đối soát hoàn tất.
-- **Follow-up action:** công việc khắc phục/phòng ngừa sau sự cố, có DRI, hạn và nghiệm thu. Một bản sửa chưa xong không tự động khiến incident phải mở lại.
+- **Amendment:** adding to or correcting a closed record when late historical facts surface, without active impact needing emergency response. E.g., updating transaction counts once reconciliation completes.
+- **Follow-up action:** post-incident remediation/prevention work with DRI, deadline, and acceptance. An unfinished fix ticket does not automatically require reopening an incident.
 
-Nếu phát hiện hại đang tiếp diễn, hãy **kích hoạt ứng cứu trước**, rồi phân loại hồ sơ. Không trì hoãn containment để tranh luận tên loại ticket.
+If active harm is detected, **activate response first**, then classify the record. Never delay containment to debate ticket labels.
 
-## 2. Câu hỏi đầu tiên: có tác động đang diễn ra hoặc nguy cơ cần ứng cứu không?
+## 2. First Question: Is There Ongoing Impact or Risk Needing Response?
 
-Trước khi quyết định reopen hay new, hãy xác định tình trạng thực tế:
+Before choosing reopen vs. new, establish actual reality:
 
-1. Người dùng hiện có còn bị ảnh hưởng không?
-2. Có dữ liệu sai, giao dịch không rõ, truy cập trái quyền hoặc công việc nền có nguy cơ mất không?
-3. Mitigation nào còn hoạt động? Có bị gỡ, hết hạn hoặc mất hiệu lực không?
-4. Hệ thống đã thực sự ổn định qua cửa sổ phù hợp hay chỉ vừa có vài phút xanh?
-5. Có một episode mới độc lập hay tác động cũ chưa từng chấm dứt?
-6. Cần IC, phân cấp SEV, on-call, bridge và truyền thông ngay không?
+1. Are users still impacted right now?
+2. Is there corrupted data, uncertain transactions, unauthorized access, or background work at risk of loss?
+3. Which mitigations remain active? Were any removed, expired, or ineffective?
+4. Did the system truly stabilize over a representative window, or merely show a few green minutes?
+5. Is this a fresh independent episode, or did the old impact never stop?
+6. Are IC, SEV assignment, on-call, a bridge, and notices needed immediately?
 
-**Không chờ phân loại hồ sơ mới hành động.** Nếu có dấu hiệu mất dữ liệu, thu tiền trùng, lộ thông tin hoặc luồng cốt lõi đang lỗi, gọi on-call/IC theo quy trình hiện hành và bắt đầu containment.
+**Never wait for record classification before acting.** If signs show data loss, duplicate charges, data leaks, or failing core flows, page on-call/IC per active process and begin containment.
 
-### Ma trận quyết định nhanh
+### Quick Decision Matrix
 
-| Tình trạng quan sát | Cách ghi nhận thường phù hợp | Điều kiện cần kiểm tra |
+| Observed Situation | Usually Appropriate Recording | Conditions to Verify |
 |---|---|---|
-| Tác động ban đầu chưa bao giờ chấm dứt; chỉ số xanh giả do traffic bị chặn | Reopen incident cũ | Tính liên tục của episode và closure gate trước |
-| Tác động cũ đã hết; một đợt lỗi mới bắt đầu sau khoảng ổn định | New incident, liên kết recurrence nếu phù hợp | Onset mới, phạm vi, change và IC/SEV riêng |
-| Incident khác ở dependency đang làm service cũ bị ảnh hưởng | New incident cho episode mới, link dependency-impact | Service nào chịu trách nhiệm ứng cứu và impact từng bên |
-| Chỉ phát hiện thêm hậu quả lịch sử, hiện không có tác động đang diễn ra | Amendment và follow-up; cân nhắc review chuyên môn | Có cần thông báo/đối soát/authority mới không |
-| Hai người mở hai record cho cùng một sự kiện | Chọn canonical incident, link duplicate-of theo policy | Giữ timeline, người tạo, quyết định và lịch sử của cả hai |
-| Fix dài hạn chưa xong nhưng workaround an toàn, được theo dõi | Giữ incident đóng, tiếp tục follow-up | Residual risk có owner, guardrail, hạn và phê duyệt |
-| Mitigation bị gỡ, cùng tác động tái xuất hiện ngay trong cùng episode | Reopen hoặc kích hoạt incident mới theo continuity policy | Episode có thực sự đã kết thúc chưa, có khoảng ổn định được xác minh không |
-| Chỉ có một cảnh báo lặp nhưng chưa có user impact hay rủi ro cần ứng cứu | Alert/event/ticket theo policy; chưa tự tạo SEV incident | Ngưỡng alert, trend và trigger near miss |
+| Initial impact never ceased; false green metrics due to blocked traffic | Reopen old incident | Episode continuity and prior closure gates |
+| Old impact ended; a new wave of errors begins after stability window | New incident, link `recurrence` if appropriate | New onset, scope, change, and distinct IC/SEV |
+| Another incident in a dependency impacts your service | New incident for your episode, link `dependency-impact` | Which service owns response and each side's impact |
+| Only historical consequences discovered, zero ongoing impact | Amendment and follow-up; consider specialist review | Whether new notices/reconciliation/authority are needed |
+| Two people opened two records for the same event | Pick canonical incident, link `duplicate-of` per policy | Preserve timelines, creators, decisions, and history of both |
+| Long-term fix unfinished, workaround safe and monitored | Keep incident closed, continue follow-up | Residual risk has owner, guardrails, deadline, approval |
+| Mitigation lifted, same impact immediately returns in same episode | Reopen or declare new per continuity policy | Did episode truly end with verified stability? |
+| Only a recurring alert without user impact or response risk | Alert/event/ticket per policy; don't auto-create SEV incident | Alert thresholds, trends, and near-miss triggers |
 
-Đây là khung tư duy, không phải quy định áp dụng giống nhau cho mọi tổ chức. **Incident policy cần định nghĩa trạng thái, quyền mở lại, quan hệ hồ sơ và cách xử lý duplicate.**
+This is a thinking framework, not one rigid rule for every organization. **Incident policy must define states, reopen authority, record links, and duplicate handling.**
 
-## 3. Xác định tính liên tục của một episode
+## 3. Determining Continuity of an Episode
 
-Một câu hỏi quan trọng là: **sự cố cũ đã thực sự kết thúc chưa, hay đội chỉ ngừng điều phối khi tác động tạm thời giảm?**
+A critical question is: **did the old incident truly end, or did the team merely stop coordinating when impact temporarily dipped?**
 
-### 3.1. Các yếu tố đánh giá
+### 3.1. Evaluation Factors
 
-| Yếu tố | Gợi ý nghiêng về reopen | Gợi ý nghiêng về new incident |
+| Factor | Points Toward Reopen | Points Toward New Incident |
 |---|---|---|
-| **Tính liên tục tác động** | Cùng cohort/request/job vẫn chịu ảnh hưởng, chưa từng đạt recovery gate | Tác động cũ chấm dứt và một onset mới được quan sát |
-| **Khoảng ổn định** | Cửa sổ ổn định trước quá ngắn hoặc không đại diện tải | Có cửa sổ ổn định đủ theo policy/SLI rồi mới phát sinh episode mới |
-| **Mitigation** | Mitigation ban đầu không hiệu lực, chưa gỡ hoặc vẫn giữ cùng điều kiện | Mitigation đã được gỡ an toàn, trạng thái baseline đã được xác minh |
-| **Nguyên nhân** | Cùng điều kiện gây lỗi chưa được xử lý, lỗi chỉ tạm ẩn | Trigger/change/dependency mới, có thể cùng pattern nhưng episode khác |
-| **Phạm vi** | Nhóm người dùng/region bị bỏ sót từ đầu | Nhóm hoặc vùng mới bị ảnh hưởng ở thời điểm mới |
-| **Nhu cầu điều phối** | Cần tiếp tục cùng mục tiêu, cùng incident context và IC handoff | Cần IC, SEV, timeline, bridge và quyết định riêng |
-| **Dữ liệu** | Hậu quả từ episode cũ vẫn chưa được containment/đối soát theo closure gate | Một tập giao dịch hoặc dataset mới bị ảnh hưởng bởi episode mới |
+| **Impact continuity** | Same cohort/requests/jobs still affected, never passed recovery gate | Old impact ended and a fresh onset is observed |
+| **Stability gap** | Prior stability window too short or unrepresentative of load | Sufficient stability window per policy/SLIs before new episode |
+| **Mitigation** | Initial mitigation ineffective, unremoved, or holding same condition | Mitigation safely removed and baseline state verified |
+| **Cause** | Same unaddressed fault condition merely hidden temporarily | New trigger/change/dependency, maybe same pattern but distinct episode |
+| **Scope** | User cohort/region missed from the start | New cohort or region impacted at a new timestamp |
+| **Coordination need** | Needs same goals, incident context, and IC handoff | Needs distinct IC, SEV, timeline, bridge, and decisions |
+| **Data** | Consequences from old episode uncontained/unreconciled per closure gate | Fresh batch of transactions or dataset impacted by new episode |
 
-Không có một “cửa sổ 30 phút” hay “24 giờ” phổ quát để xác định tính liên tục. Một dịch vụ batch chạy theo ngày có thể cần cửa sổ dài hơn dịch vụ API có lưu lượng liên tục. Policy nên chọn **stability window theo loại SLI, chu kỳ workload và mức rủi ro**, đồng thời cho phép IC đánh giá ngoại lệ có ghi lý do.
+There is no universal "30-minute" or "24-hour" continuity window. A daily batch service needs a longer window than a continuous-traffic API. Policy should select **stability windows by SLI type, workload cycle, and risk level**, allowing the IC to document justified exceptions.
 
-### 3.2. Dấu hiệu “xanh giả”
+### 3.2. Signs of "False Green"
 
-Một dashboard có thể xanh dù tác động vẫn còn:
+A dashboard can appear green while impact persists:
 
-- Load shedding từ chối request trước khi vào application nên lỗi backend giảm nhưng người dùng không được phục vụ.
-- Traffic shift bỏ hẳn một region/tenant khỏi mẫu đo.
-- Circuit breaker OPEN khiến downstream không còn timeout, nhưng chức năng vẫn bị vô hiệu.
-- Worker bị pause làm queue không tăng thêm trong một số metric, trong khi oldest age và TTL tiếp tục xấu.
-- Client request không tới edge nên không xuất hiện trong dashboard.
-- Chỉ đo request thành công, bỏ pending/unknown hoặc giao dịch đã commit nhưng response thất lạc.
+- Load shedding rejects requests pre-app so backend errors drop while users go unserved.
+- Traffic shifting drops an entire region/tenant from measurement.
+- Circuit breaker OPEN stops downstream timeouts while the feature remains disabled.
+- Paused workers freeze queue growth in some metrics while oldest age and TTL worsen.
+- Client requests fail to reach the edge and vanish from dashboards.
+- Measuring only successful requests while ignoring pending/unknown or committed-yet-lost-response transactions.
 
-Vì vậy, trước khi reopen hoặc kết luận recurrence, hãy xem **business outcome, mẫu số nhu cầu gốc, phạm vi bị loại trừ, dữ liệu và trạng thái workaround**. Đừng chỉ nhìn một đường latency.
+Therefore, before deciding reopen vs. recurrence, inspect **business outcomes, original-demand denominators, excluded scopes, data, and workaround states**—not just one latency line.
 
-### 3.3. Khoảng ổn định phải có bằng chứng
+### 3.3. Stability Windows Must Have Evidence
 
-Một recovery gate có thể yêu cầu:
+A recovery gate may require:
 
-- SLI hành trình người dùng đạt ngưỡng qua số chu kỳ tải đại diện.
-- Error/retry/timeout không tăng bất thường.
-- Downstream có headroom và không bị quá tải do traffic chuyển vùng.
-- Queue age, DLQ, retention và dữ liệu được đối soát trong phạm vi cần thiết.
-- Các chức năng bị tắt/giảm tải được mô tả rõ; không gọi là fully restored nếu vẫn suy giảm.
-- Monitoring và on-call route hoạt động, không bị silence ngoài dự kiến.
+- User-journey SLIs meeting thresholds across representative load cycles.
+- No anomalous spikes in errors/retries/timeouts.
+- Downstream having headroom without overloading from shifted traffic.
+- Queue age, DLQ, retention, and data reconciled within required scope.
+- Disabled/throttled features clearly described; never called fully restored while degraded.
+- Monitoring and on-call routing active without unintended silences.
 
-**Khoảng ổn định chỉ có giá trị với phạm vi đã đo.** Nếu peak traffic chưa xuất hiện, ghi rõ điều kiện chưa thử và residual risk.
+**A stability window holds only within measured scope.** If peak traffic has not occurred yet, record untested conditions and residual risk.
 
-## 4. Khi nào nên reopen incident cũ?
+## 4. When Should You Reopen an Old Incident?
 
-### 4.1. Các điều kiện thường ủng hộ reopen
+### 4.1. Conditions Generally Supporting Reopen
 
-1. **Closure gate bị chứng minh là chưa đạt:** user outcome chưa phục hồi, dữ liệu chưa an toàn hoặc rủi ro nghiêm trọng đã bị bỏ sót.
-2. **Episode chưa chấm dứt:** tác động tiếp diễn hoặc giảm tạm thời do một biện pháp đang giữ, nhưng vẫn là cùng episode theo định nghĩa của tổ chức.
-3. **Mitigation thất bại:** biện pháp được ghi nhận là hiệu quả thực tế không có tác dụng hoặc tạo ra một phần tác động cũ.
-4. **Phạm vi ảnh hưởng ban đầu bị đánh giá thiếu:** cohort/region/client đã chịu tác động từ cùng onset nhưng chỉ được phát hiện sau closure.
-5. **Một hành động được cho là hoàn tất nhưng thực tế chưa hoàn tất**, khiến mục tiêu phục hồi ban đầu không đạt.
-6. **Người có thẩm quyền yêu cầu tiếp tục cùng incident** theo policy, chẳng hạn phát hiện mới cho thấy cùng một rủi ro đang diễn tiến.
+1. **Closure gate proven unmet:** user outcome unrecovered, data unsafe, or severe risk missed.
+2. **Episode never ended:** impact persisted or dropped temporarily under an active guard, yet remains the same episode per organizational definition.
+3. **Mitigation failed:** an action logged as effective actually failed or regenerated part of the old impact.
+4. **Initial scope underestimated:** cohorts/regions/clients suffered from the same onset yet were discovered post-closure.
+5. **Action presumed complete was actually incomplete**, leaving original recovery targets unmet.
+6. **Authorized role mandates continuing the same incident** per policy, e.g., new findings show the same risk unfolding.
 
-### 4.2. Ví dụ
+### 4.2. Examples
 
-Incident checkout được đóng lúc 10:20 sau khi rollback về v1. Lúc 10:45, một số session dài vẫn gửi request tới v2 và tiếp tục gây lỗi; nhóm người dùng này thuộc cùng cohort bị ảnh hưởng từ 09:02. Nếu recovery gate ban đầu không bao phủ session dài và tác động chưa từng kết thúc đối với cohort đó, **reopen incident cũ** có thể phù hợp. Timeline cần ghi phát hiện muộn và điều chỉnh impact; không thay mốc onset để làm cho thời lượng ngắn đi.
+A checkout incident closed at 10:20 after rolling back to v1. At 10:45, long-lived sessions keep hitting v2 and timing out; those users belong to the same cohort impacted since 09:02. Because the initial recovery gate missed long-lived sessions and impact never stopped for them, **reopening the old incident** may fit. The timeline logs late detection and adjusts impact—never alter onset to shorten duration.
 
-Một ví dụ khác: worker báo cáo bị pause, dashboard queue depth ổn định nên IC tưởng đã phục hồi. Sau closure phát hiện oldest message age vượt retention, một phần job đã hết hạn. Nếu đây là hậu quả của cùng episode và closure gate data safety chưa đạt, phải đánh giá reopen/incident response chuyên biệt ngay, đồng thời giữ snapshot closure cũ.
+Another example: report workers were paused, queue depth stabilized, so the IC assumed recovery. Post-closure, oldest message age exceeded retention and jobs expired. Because this stems from the same episode and the data-safety closure gate failed, immediately evaluate reopening/dedicated incident response while preserving the old closure snapshot.
 
-### 4.3. Reopen không phải xóa dấu vết closure
+### 4.3. Reopening Never Erases Closure Trails
 
-Record nên giữ:
+The record should preserve:
 
-- Thời điểm và người phê duyệt closure lần đầu.
-- Trạng thái, evidence và residual risk tại thời điểm closure.
-- Thời điểm phát hiện điều kiện reopen, nguồn và người báo.
-- Lý do: tác động liên tục, recovery gate không đạt, impact bị bỏ sót hay mitigation thất bại.
-- Người có thẩm quyền quyết định reopen và IC mới/được tái chỉ định.
-- SEV hiện tại, scope mới, action log và communication updates.
-- Thời điểm đóng lần tiếp theo và snapshot mới, nếu sau đó đủ điều kiện.
+- Timestamp and approver of the initial closure.
+- Status, evidence, and residual risks at closure time.
+- Timestamp when reopen criteria surfaced, source, and reporter.
+- Rationale: ongoing impact, unmet recovery gate, missed scope, or failed mitigation.
+- Authorized role approving reopen and the new/reassigned IC.
+- Current SEV, expanded scope, action log, and communication updates.
+- Subsequent closure timestamp and new snapshot, once criteria pass.
 
-**Không ghi đè `closed_at` cũ bằng thời gian mới.** Lưu lịch sử closure/reopen như các sự kiện riêng để báo cáo và postmortem có thể tái dựng.
+**Never overwrite the old `closed_at` with a new time.** Keep closure/reopen history as separate events so reporting and postmortems can reconstruct truth.
 
-## 5. Khi nào nên tạo incident mới?
+## 5. When Should You Create a New Incident?
 
-Tạo record mới khi có **một episode tác động mới cần điều phối độc lập**. Những chỉ dấu thường gặp:
+Create a new record when **a fresh impact episode needs independent coordination**. Common indicators:
 
-- Tác động cũ đã kết thúc theo recovery criteria và có khoảng ổn định phù hợp.
-- Có onset mới được xác định bằng metric, audit, phản ánh khách hàng hoặc dữ liệu nghiệp vụ.
-- Có change, dependency failure, điều kiện tải hoặc trigger mới.
-- Phạm vi/SEV/đội phụ trách khác đủ để cần IC, timeline và quyết định riêng.
-- Việc gộp với incident cũ sẽ làm sai thời lượng, số lượng người dùng hoặc ownership.
+- Previous impact ended per recovery criteria with a sufficient stability window.
+- A distinct new onset is verified via metrics, audits, customer reports, or business data.
+- A new change, dependency failure, load condition, or trigger occurred.
+- Scope/SEV/owning teams differ enough to need a distinct IC, timeline, and decisions.
+- Merging with the old incident would distort duration, impacted user counts, or ownership.
 
-### Ví dụ
+### Example
 
-Checkout v2 đã được cô lập; v1 phục vụ ổn định qua các chu kỳ tải đại diện, payment reconciliation hoàn tất trong phạm vi và các mitigation được gỡ an toàn. Ngày hôm sau, một certificate rotation mới làm Inventory không thể kết nối, khiến Checkout timeout. Đây là **episode mới**. Có thể liên kết `recurrence-of` hoặc `same-service-pattern` với incident trước nếu có giá trị học tập, nhưng không kéo `closed_at` của incident cũ sang ngày hôm sau.
+Checkout v2 was isolated; v1 served stably across representative load cycles, payment reconciliation finished within scope, and mitigations lifted safely. Next day, a new certificate rotation breaks Inventory connectivity, causing Checkout timeouts. This is a **new episode**. Link `recurrence-of` or `same-service-pattern` to the prior incident if helpful for learning, without stretching the old incident's `closed_at` into the next day.
 
-### Cùng nguyên nhân không nhất thiết là cùng incident
+### Same Root Cause Does Not Automatically Mean Same Incident
 
-Một lỗi thiết kế retry có thể tái phát ở hai thời điểm cách nhau nhiều ngày. Nếu lần đầu đã kết thúc, lần hai có onset, impact và IC response riêng, hãy tạo incident mới, link tới finding/fix chưa hoàn thành. Điều này giúp:
+A retry design flaw can trigger incidents days apart. If the first ended and the second has its own onset, impact, and IC response, create a new incident linked to the unfinished finding/fix. This helps:
 
-- Đo số lần tái diễn và mức độ nghiêm trọng của từng episode.
-- Thấy rõ action item trước chưa được thực thi/kiểm chứng.
-- Tách timeline và truyền thông của lần mới.
-- Phân tích vì sao kiểm soát trước đó không ngăn được lần tái phát.
+- Measure recurrence frequency and severity per episode.
+- Expose that earlier actions remained unimplemented/unverified.
+- Separate timelines and notices for the new event.
+- Analyze why prior controls failed to prevent recurrence.
 
-Không gộp hai incident chỉ để giảm số record hoặc che một fix quá hạn.
+Never merge two incidents simply to shrink ticket volume or hide an overdue fix.
 
-## 6. Incident liên quan: thiết kế quan hệ thay vì gộp mọi thứ
+## 6. Related Incidents: Design Relationships Instead of Merging Everything
 
-### 6.1. Các quan hệ hữu ích
+### 6.1. Useful Relationship Types
 
-| Relationship | Ý nghĩa | Ví dụ |
+| Relationship | Meaning | Example |
 |---|---|---|
-| `recurrence-of` | Episode mới có pattern giống hoặc tái diễn từ incident trước | Retry storm lặp lại sau một tuần |
-| `reopened-from` | Record được mở lại vì episode cũ chưa thực sự kết thúc | Session cũ tiếp tục lỗi sau closure |
-| `caused-by` | Có bằng chứng sự kiện này do sự kiện/điều kiện kia gây ra | Một thay đổi cụ thể gây lỗi dependency |
-| `triggered-by` | Có bằng chứng trigger từ thay đổi/sự kiện khác | Certificate rotation kích hoạt lỗi kết nối |
-| `dependency-impact` | Một incident ở dependency gây tác động cho service khác | Inventory outage làm Checkout chậm |
-| `follow-on` | Tác động tiếp nối cần quản lý riêng | Backlog mất dữ liệu phát hiện sau incident API |
-| `same-change` | Hai incident liên quan cùng deployment/change nhưng chưa kết luận nhân quả | Cùng release window ở hai service |
-| `same-pattern` | Có triệu chứng/điều kiện tương tự, nguyên nhân chưa rõ | Nhiều timeout khi connection pool cao |
-| `duplicate-of` | Record khác mô tả cùng episode và cần canonical record | Hai đội cùng mở incident cho một outage |
-| `supersedes` | Record mới thay thế record sai/không phù hợp theo quy trình | Duplicate được xử lý bằng record canonical |
+| `recurrence-of` | New episode shares pattern or recurs from prior incident | Retry storm repeats a week later |
+| `reopened-from` | Record reopened because old episode hadn't genuinely ended | Old sessions keep failing post-closure |
+| `caused-by` | Evidence proves this event was caused by the other event/condition | Specific change broke dependency |
+| `triggered-by` | Evidence of trigger from another change/event | Certificate rotation triggered connection loss |
+| `dependency-impact` | Dependency incident impacts downstream service | Inventory outage slows Checkout |
+| `follow-on` | Subsequent impact needing separate tracking | Backlog data loss discovered after API incident |
+| `same-change` | Two incidents share a deploy/change without causal proof yet | Shared release window across two services |
+| `same-pattern` | Similar symptoms/conditions, cause unclear | Multiple timeouts under high connection pools |
+| `duplicate-of` | Another record describes the same episode needing a canonical record | Two teams file incidents for one outage |
+| `supersedes` | New record replaces an erroneous/improper record per process | Duplicate resolved via canonical record |
 
-Các tên quan hệ chỉ là **mô hình gợi ý**. Công cụ thật có thể dùng loại link khác; điều quan trọng là không gán `caused-by` khi mới có tương quan thời gian.
+Relationship names are an **illustrative model**. Real tools may use other link types; crucially, never attach `caused-by` solely from time correlation.
 
-### 6.2. Parent/child hay peer link?
+### 6.2. Parent/Child or Peer Links?
 
-Không phải incident liên quan nào cũng cần parent/child:
+Not every related incident needs parent/child:
 
-- **Parent/child** hữu ích khi một sự kiện lớn được tách thành các luồng ứng cứu/impact có owner khác nhau, nhưng cần một incident tổng hợp để điều phối và truyền thông.
-- **Peer/related** hữu ích khi hai episode độc lập cần IC và timeline riêng nhưng có chung change, dependency hoặc pattern.
-- **Duplicate/canonical** hữu ích khi nhiều record trùng cùng một episode; một record được chỉ định canonical, các record khác giữ liên kết và lịch sử.
+- **Parent/child** fits when one large event splits into parallel response/impact tracks with distinct owners, yet needs one umbrella incident for coordination and messaging.
+- **Peer/related** fits when two independent episodes need separate ICs and timelines while sharing a change, dependency, or pattern.
+- **Duplicate/canonical** fits when multiple records cover one episode; designate one canonical record and link the others preserving history.
 
-Tránh tạo một “parent incident” làm nơi chứa tất cả mà không có owner, severity và tiêu chí riêng. Parent cần có mục tiêu tổng hợp và người điều phối rõ; child vẫn cần timeline, impact, IC và quyết định theo phạm vi của nó.
+Avoid creating a catch-all "parent incident" lacking clear owner, severity, and criteria. Parents need clear rollup goals and coordinators; children still need scoped timelines, impact, ICs, and decisions.
 
-### 6.3. Sơ đồ liên kết ví dụ
+### 6.3. Example Link Graph
 
 ```mermaid
 flowchart TD
     P["INC-100: Checkout outage, 20/11"] -->|follow-up| A["FIX-RETRY-01: Retry budget"]
-    P -->|reopened-from nếu cùng episode| R["INC-100 reopened: session cũ tiếp tục lỗi"]
-    P -->|recurrence-of nếu episode đã kết thúc| N["INC-117: Checkout timeout ngày sau"]
+    P -->|reopened-from if same episode| R["INC-100 reopened: old sessions keep failing"]
+    P -->|recurrence-of if episode ended| N["INC-117: Checkout timeout next day"]
     D["INC-116: Inventory dependency outage"] -->|dependency-impact| N
-    N -->|same-pattern, chưa kết luận cause| A
+    N -->|same-pattern, cause unproven| A
     X["INC-118: duplicate record"] -->|duplicate-of| N
 ```
 
-Trong ví dụ, chỉ **một nhánh thực tế** được chọn sau khi phân tích: `R` hoặc `N`, không mặc định tạo cả hai. `INC-116` có thể là incident của dependency, còn `INC-117` là incident ảnh hưởng Checkout; mối quan hệ được ghi rõ để hai IC phối hợp.
+In this example, only **one actual branch** applies after analysis: `R` or `N`, never both by default. `INC-116` can be the dependency incident while `INC-117` is Checkout's incident; explicit linking helps both ICs coordinate.
 
-## 7. Cây quyết định: reopen, new hay related?
+## 7. Decision Tree: Reopen, New, or Related?
 
 ```mermaid
 flowchart TD
-    A["Có tín hiệu hoặc bằng chứng mới sau closure"] --> B["Đánh giá an toàn và tác động ngay"]
-    B --> C{"Có hại đang diễn ra / cần ứng cứu?"}
-    C -->|Có| D["Kích hoạt on-call/IC, containment và phân cấp hiện tại"]
-    C -->|Chưa rõ| E["Xác minh khẩn cấp; giữ guardrail phù hợp"]
-    C -->|Không| F["Xác định loại thông tin mới"]
-    D --> G{"Episode cũ có thực sự đã kết thúc?"}
+    A["New signal or evidence arrives post-closure"] --> B["Assess safety and immediate impact"]
+    B --> C{"Ongoing harm / response needed?"}
+    C -->|Yes| D["Activate on-call/IC, containment, and current escalation"]
+    C -->|Unclear| E["Verify urgently; maintain protective guardrails"]
+    C -->|No| F["Classify type of new info"]
+    D --> G{"Did old episode genuinely end?"}
     E --> G
-    F --> H{"Chỉ là thông tin lịch sử/đính chính?"}
-    H -->|Có| I["Amendment + follow-up; review nghĩa vụ thông báo"]
-    H -->|Không| G
-    G -->|Không, tác động liên tục/closure gate sai| J["Reopen incident cũ theo authority"]
-    G -->|Có, episode mới có onset riêng| K["Tạo incident mới với ID/SEV/IC riêng"]
-    G -->|Không có incident mới, chỉ action chưa xong| L["Giữ follow-up/risk tracker; không reopen tự động"]
-    K --> M{"Có quan hệ với incident cũ?"}
-    M -->|Có| N["Liên kết recurrence/caused-by/dependency/follow-on"]
-    M -->|Không| O["Quản lý incident độc lập"]
-    J --> P["Giữ snapshot cũ, ghi reopen event và thông báo"]
-    N --> Q["Đồng bộ owner, timeline và communications"]
+    F --> H{"Historical fact / correction only?"}
+    H -->|Yes| I["Amendment + follow-up; review notice obligations"]
+    H -->|No| G
+    G -->|No, ongoing impact / flawed closure gate| J["Reopen old incident per authority"]
+    G -->|Yes, new episode with distinct onset| K["Create new incident with own ID/SEV/IC"]
+    G -->|No new incident, only open action| L["Keep follow-up/risk tracker; do not auto-reopen"]
+    K --> M{"Related to old incident?"}
+    M -->|Yes| N["Link recurrence/caused-by/dependency/follow-on"]
+    M -->|No| O["Manage as independent incident"]
+    J --> P["Preserve old snapshot, log reopen event and notify"]
+    N --> Q["Sync owners, timeline, and communications"]
     O --> Q
     I --> Q
     L --> Q
     P --> Q
 ```
 
-### Cách dùng cây quyết định
+### How to Apply the Decision Tree
 
-1. **An toàn trước:** nếu đang có hại, mở đường ứng cứu theo quy trình trước khi phân loại hồ sơ.
-2. **Tính liên tục:** kiểm tra impact có từng đạt recovery criteria và có khoảng ổn định đủ đại diện không.
-3. **Mục đích của thông tin mới:** dữ kiện lịch sử, tác động chưa kết thúc, hay episode mới?
-4. **Mối liên hệ:** chỉ gắn quan hệ nhân quả khi có bằng chứng; nếu chưa, dùng `same-pattern`/`suspected-related` hoặc ghi giả thuyết.
-5. **Lịch sử:** không xóa snapshot, ID hoặc thời điểm closure ban đầu.
+1. **Safety first:** if harm is active, open response per workflow before classifying records.
+2. **Continuity:** check whether impact ever passed recovery criteria and a representative stability window.
+3. **Purpose of new info:** historical data, unended impact, or fresh episode?
+4. **Relationships:** attach causal links only with evidence; otherwise use `same-pattern`/`suspected-related` or log a hypothesis.
+5. **History:** never erase snapshots, IDs, or initial closure timestamps.
 
-## 8. Phân cấp SEV và vai trò IC khi reopen hoặc tạo mới
+## 8. SEV Classification and IC Roles When Reopening or Creating New
 
-### 8.1. Không tự kế thừa SEV cũ
+### 8.1. Do Not Automatically Inherit Old SEV
 
-Khi mở lại hoặc tạo incident mới, **đánh giá mức nghiêm trọng theo impact hiện tại và policy**. Không mặc định:
+When reopening or opening a new incident, **evaluate severity against current impact and policy**. Never assume:
 
-- Reopen thì giữ nguyên SEV cũ.
-- New incident cùng service thì phải cùng SEV.
-- Một incident có parent SEV cao thì mọi child tự động cùng mức.
-- Severity thấp nghĩa là không cần incident record.
+- Reopen keeps the exact old SEV.
+- A new incident on the same service must share the old SEV.
+- A high-SEV parent automatically forces every child to the same tier.
+- Low severity means no incident record is needed.
 
-Impact có thể đã tăng hoặc giảm: số tenant, region, user journey, tính đúng đắn dữ liệu, khả năng phục hồi, nghĩa vụ và độ kéo dài đều cần xem xét. Nếu policy quy định **mức tối thiểu theo loại rủi ro** (security/data/payment), tuân thủ điều đó kể cả số request nhỏ.
+Impact may have grown or shrunk: tenants, regions, user journeys, data correctness, recoverability, obligations, and duration all weigh in. If policy mandates **minimum tiers by risk type** (security/data/payment), comply regardless of small request counts.
 
-### 8.2. Ai được mở lại?
+### 8.2. Who Can Reopen?
 
-Policy có thể cho phép on-call/IC reopen trực tiếp, hoặc yêu cầu người giữ vai trò incident manager. Cần xác định:
+Policy may allow on-call/IC to reopen directly, or require an incident manager role. Clarify:
 
-- Ai được **declare/reopen** khẩn cấp?
-- Ai được thay đổi SEV?
-- Ai chỉ có quyền tạo ticket nhưng phải gọi IC?
-- Ai được đóng lần nữa?
-- Khi IC cũ vắng, ai là IC mới/acting IC?
-- Ai được phép xác nhận risk acceptance và closure?
+- Who can **declare/reopen** urgently?
+- Who can change SEV?
+- Who can only file tickets and must page an IC?
+- Who can approve subsequent closure?
+- If the old IC is unavailable, who serves as new/acting IC?
+- Who authorizes risk acceptance and closure?
 
-Không chờ người IC cũ quay lại nếu đang có tác động nguy hiểm. Ghi rõ **IC được chỉ định hiện tại**, thời điểm nhận vai trò và handoff từ record cũ.
+Never wait for the previous IC to return during hazardous ongoing impact. Record **the active assigned IC**, handoff timestamp, and transfer from the old record.
 
-### 8.3. IC cũ không mặc nhiên sở hữu incident mới
+### 8.3. The Old IC Does Not Automatically Own New Incidents
 
-Một incident mới cần người chỉ huy theo quy trình trực hiện tại. IC cũ có thể cung cấp bối cảnh hoặc tham gia với vai trò technical advisor, nhưng không nên tự tiếp tục điều phối một episode mới khi đã kết thúc nhiệm vụ. Ngược lại, khi reopen cùng episode, policy có thể chỉ định IC mới để duy trì continuity mà không phụ thuộc người cũ có mặt.
+A new incident needs command under the live on-call rotation. The previous IC may supply context or advise technically, yet should not stay locked into coordinating new episodes after finishing duty. Conversely, on reopen of the same episode, policy can assign a fresh IC to keep continuity without depending on the previous person's availability.
 
-### 8.4. Nhiều incident đồng thời
+### 8.4. Concurrent Incidents
 
-Nếu một dependency incident và một service incident cùng hoạt động:
+If a dependency incident and a service incident run simultaneously:
 
-- Mỗi record có IC/SEV/impact và mục tiêu riêng.
-- Chỉ định **liaison/integration owner** nếu cần phối hợp.
-- Đồng bộ các thay đổi chung, traffic shifts, data consistency và thông báo.
-- Ghi rõ service nào đang làm nguồn lỗi, service nào đang chịu tác động; tránh đổ lỗi.
-- Một incident không được tự đóng chỉ vì incident dependency đã được đóng; cần xác minh outcome ở phía người dùng của nó.
+- Each record has its own IC/SEV/impact and goals.
+- Designate a **liaison/integration owner** if coordination is needed.
+- Sync shared changes, traffic shifts, data consistency, and notices.
+- State clearly which service is the fault source and which suffers downstream impact; avoid blame.
+- Downstream incidents must not auto-close just because the dependency closed; verify outcomes for downstream users.
 
-## 9. Xử lý bằng chứng mới sau closure
+## 9. Handling Late Evidence Post-Closure
 
-Không phải mọi bằng chứng mới đều yêu cầu reopen. Hãy phân loại:
+Not all post-closure evidence demands reopening. Classify carefully:
 
-| Bằng chứng mới | Hiện trạng tác động | Xử lý hồ sơ thường phù hợp |
+| New Evidence | Current Impact State | Typical Record Handling |
 |---|---|---|
-| Callback thanh toán xác nhận giao dịch đã thành công muộn; không còn nguy cơ đang diễn ra | Tác động lịch sử đã được xử lý | Amendment/snapshot đối soát; follow-up nếu có ngoại lệ |
-| Callback cho thấy có giao dịch trùng và việc thu tiền tiếp tục xảy ra | Hại dữ liệu/tài chính đang diễn ra | Kích hoạt ứng cứu; reopen/new theo continuity, data/payment escalation |
-| Client log cho thấy cohort đã bị bỏ sót từ onset ban đầu | Tác động episode cũ bị đánh giá thiếu | Amendment impact và cân nhắc reopen/review theo closure policy |
-| Một release mới gây lỗi cùng triệu chứng sau thời gian ổn định | Episode mới | New incident; link recurrence/same-pattern |
-| Fix ticket chưa xong nhưng workaround vẫn an toàn, monitoring tốt | Chưa có impact mới | Tiếp tục follow-up, không reopen chỉ vì ticket mở |
-| Một alert lặp nhưng không có user impact và không vượt near-miss trigger | Chưa đủ điều kiện incident | Event/alert/trend record theo policy |
-| Postmortem phát hiện giả thuyết nguyên nhân cũ sai, nhưng hệ thống ổn định | Không có tác động đang diễn ra | Amendment postmortem, mở technical investigation/action |
-| Alert/monitor bị silence ngoài ý muốn, chưa có outage | Rủi ro phát hiện tăng | Khôi phục monitor, risk/action; incident nếu trigger policy yêu cầu |
+| Payment callback confirms late success; zero ongoing risk | Historical impact already settled | Reconciliation amendment/snapshot; follow-up on exceptions |
+| Callback reveals duplicate charges and retries continue running | Ongoing financial/data harm | Activate response; reopen/new per continuity, data/payment escalation |
+| Client logs show an affected cohort missed from initial onset | Prior episode impact underestimated | Impact amendment and evaluate reopen/review per closure policy |
+| New release triggers same symptoms after stability period | New episode | New incident; link `recurrence`/`same-pattern` |
+| Fix ticket still open while workaround safe and well-monitored | No new impact | Continue follow-up; do not reopen merely for open ticket |
+| Repeated alert with zero user impact and below near-miss trigger | Below incident criteria | Event/alert/trend record per policy |
+| Postmortem disproves old cause hypothesis while system stable | No ongoing impact | Amend postmortem, open technical investigation/action |
+| Alert/monitor accidentally silenced, no outage yet | Elevated detection risk | Restore monitor, risk/action; incident if policy triggers require |
 
-### 9.1. Hậu quả lịch sử so với tác động đang tiếp diễn
+### 9.1. Historical Consequence vs. Ongoing Impact
 
-Ví dụ 100 report jobs đã hết TTL hôm qua, hiện không còn job nào có thể phục hồi. Đây là hậu quả nghiêm trọng cần điều tra, thông báo và hành động khắc phục; **không nhất thiết phải reopen chỉ vì phát hiện muộn** nếu episode đã kết thúc và không còn ứng cứu đang diễn ra. Nhưng nếu queue hiện vẫn đang mất job hoặc các giao dịch mới tiếp tục bị sai, cần ứng cứu ngay.
+For example, 100 report jobs expired by TTL yesterday and can no longer be recovered. That is a serious consequence requiring investigation, notices, and corrective action; **reopening is not strictly required merely due to late discovery** if the episode ended and no active response is needed. However, if the queue is still dropping jobs or new transactions remain wrong, respond immediately.
 
-Phân biệt **tình trạng hiện tại** và **mức nghiêm trọng lịch sử**. Đừng hạ nhẹ hậu quả đã xảy ra chỉ vì hiện hệ thống xanh.
+Distinguish **current system state** from **historical severity**. Never downplay past harm merely because dashboards are green today.
 
-### 9.2. Cập nhật impact count có phiên bản
+### 9.2. Versioned Impact Counts
 
-Giữ snapshot cũ và bổ sung snapshot mới:
+Keep old snapshots and append new snapshots:
 
-| Snapshot | As-of | Completed | Failed | Pending/unknown | Ý nghĩa |
+| Snapshot | As-of | Completed | Failed | Pending/Unknown | Meaning |
 |---|---|---:|---:|---:|---|
-| Impact v1 | 09:24 UTC | 1.590 | 510 | 300 | Kết quả tại lúc core recovery |
-| Reconciliation v2 | 10:05 UTC | 1.870 | 530 | 0 | Kết quả sau khi xử lý 300 pending |
-| Late evidence v3 | Ngày sau | Theo kết quả xác minh mới | Theo kết quả xác minh mới | Theo kết quả xác minh mới | Không ghi đè v1/v2 |
+| Impact v1 | 09:24 UTC | 1,590 | 510 | 300 | Outcome at core recovery |
+| Reconciliation v2 | 10:05 UTC | 1,870 | 530 | 0 | Outcome after settling 300 pending |
+| Late evidence v3 | Next day | Per new verification | Per new verification | Per new verification | Never overwrite v1/v2 |
 
-Các số trên chỉ minh họa. Mỗi snapshot cần cùng **định nghĩa logical operation**, nguồn, query/ledger, phạm vi cohort, timezone và người xác nhận. Nếu đổi phương pháp tính, nêu rõ vì sao các phiên bản không so sánh trực tiếp.
+Numbers are illustrative. Every snapshot must preserve the same **logical operation definition**, sources, queries/ledgers, cohort scope, timezone, and verifier. If calculation methods change, explain why versions cannot be compared directly.
 
-## 10. Tránh tạo incident trùng lặp
+## 10. Avoiding Duplicate Incidents
 
-Hai đội có thể đồng thời nhận alert và mở hai incident cho cùng một outage. Không nên xóa một record mà không lưu lịch sử.
+Two teams may receive alerts simultaneously and open two incidents for the same outage. Never delete a record without preserving history.
 
-### 10.1. Quy trình canonical record
+### 10.1. Canonical Record Workflow
 
-1. Xác minh hai record có cùng onset/impact/episode hay không.
-2. Chọn một record làm **canonical** theo policy — thường là record được IC/incident program chỉ định.
-3. Record còn lại chuyển sang trạng thái duplicate/superseded theo khả năng công cụ.
-4. Gắn `duplicate-of` với canonical ID; giữ creator, timestamps, notes, links và hành động đã ghi.
-5. Di chuyển/liên kết evidence và decisions còn giá trị, tránh mất các thông tin chỉ có ở record duplicate.
-6. Thông báo hai nhóm, on-call và các kênh đã được cập nhật để tránh status khác nhau.
-7. Nếu một record đã có IC/SEV riêng hoặc impact riêng, xác minh kỹ trước khi gộp; có thể đó là incident liên quan chứ không phải duplicate.
+1. Verify whether both records share the same onset/impact/episode.
+2. Designate one record **canonical** per policy—usually the one held by IC/incident program.
+3. Transition the other to duplicate/superseded status per tooling.
+4. Link `duplicate-of` to the canonical ID; preserve creators, timestamps, notes, links, and logged actions.
+5. Migrate/link valuable evidence and decisions so nothing unique to the duplicate disappears.
+6. Notify both teams, on-call, and updated channels so statuses stay aligned.
+7. If one record already carried its own IC/SEV or distinct impact, verify carefully before merging; it may be a related service incident rather than a duplicate.
 
-### 10.2. Dấu hiệu hai record thực sự trùng
+### 10.2. Signs Two Records Are Truly Duplicates
 
-- Cùng sự kiện gây tác động, cùng khoảng onset và phạm vi.
-- Một record chỉ lặp lại nội dung/alert của record kia, không có episode mới.
-- Hai nhóm đang xử lý cùng một mục tiêu phục hồi và cùng tập user impact.
-- Không có bằng chứng cho thấy một service/region có incident độc lập.
+- Identical triggering event, onset window, and scope.
+- One record merely echoes the other's alerts/notes without a separate episode.
+- Both groups pursue identical recovery goals for the same user impact set.
+- No evidence that one service/region faces an independent incident.
 
-**Cùng symptom không đủ để kết luận duplicate.** Một outage chung có thể tạo nhiều incident service riêng nếu từng bên có ownership, impact và quy trình ứng cứu khác nhau. Trong trường hợp ấy, dùng parent/related links thay vì gộp.
+**Identical symptoms do not prove duplication.** One shared outage can warrant separate service incidents if each team owns distinct impacts and response paths. In that case, use parent/related links instead of merging.
 
-## 11. Trạng thái sau closure và điều kiện monitoring
+## 11. Post-Closure States and Monitoring Conditions
 
-Incident đóng có thể còn **follow-up, workaround hoặc residual risk**. Cần xác định một trong các trạng thái quản lý:
+A closed incident may still carry **follow-ups, workarounds, or residual risks**. Assign a clear management state:
 
-- **Closed with monitored residual risk:** incident đã đóng theo policy, risk có owner/monitor/expiration.
-- **Closed with follow-up actions:** công việc phòng ngừa tiếp tục ở tracker, không có hại đang diễn ra.
-- **Reopened:** episode cũ tiếp tục hoặc closure gate bị chứng minh sai.
-- **New incident linked:** episode mới cần response riêng.
-- **Amended record:** cập nhật lịch sử hoặc impact mà không cần mở lại ứng cứu.
+- **Closed with monitored residual risk:** closed per policy, risk has owner/monitor/expiry.
+- **Closed with follow-up actions:** preventive work tracked in issue tracker, zero active harm.
+- **Reopened:** old episode continues or closure gate proven invalid.
+- **New incident linked:** fresh episode needing independent response.
+- **Amended record:** historical or impact update without re-activating response.
 
-Không sử dụng nhãn `Closed` để che một workaround không có owner, monitor bị tắt hoặc rủi ro dữ liệu chưa được containment. Nếu residual risk vượt giới hạn chấp nhận hoặc bắt đầu gây hại, escalate/reopen/new theo policy.
+Never use `Closed` to hide an unowned workaround, disabled monitor, or uncontained data risk. If a residual risk breaches limits or begins harming users, escalate/reopen/declare per policy.
 
-### Monitoring cần trả lời
+### What Monitoring Must Answer
 
-| Loại residual | Tín hiệu theo dõi | Trigger xem xét mở incident |
+| Residual Type | Watch Signal | Trigger to Consider Incident |
 |---|---|---|
-| Feature flag OFF | User journey bị suy giảm, dependency health, staged enable result | Bật lại gây lỗi cốt lõi hoặc tác động vượt giới hạn |
-| Worker concurrency thấp | Oldest age, DLQ, retention, accepted/completed | Nguy cơ mất job/vi phạm SLA đang diễn ra |
-| Traffic ở region dự phòng | Writer ownership, replication lag, capacity, error theo vùng | Mất data safety, split-brain hoặc vùng đích mất khả năng phục vụ |
-| Retry fix chưa production | Retry ratio, downstream saturation, canary | Tác động tái diễn vượt trigger incident |
-| Payment reconciliation | Unknown transactions, duplicate detector, vendor callbacks | Giao dịch sai hoặc thu tiền trùng đang tiếp tục |
-| Alert bị thay đổi | Rule health, notification route, synthetic/business SLI | Mất khả năng phát hiện rủi ro quan trọng theo policy |
+| Feature flag OFF | Degraded user journey, dependency health, staged enable outcome | Re-enabling breaks core flow or exceeds impact limits |
+| Throttled worker concurrency | Oldest age, DLQ, retention, accepted/completed | Imminent job loss or ongoing SLA breach |
+| Traffic on standby region | Writer ownership, replication lag, capacity, regional errors | Data safety loss, split-brain, or target region fails |
+| Retry fix not in prod | Retry ratio, downstream saturation, canary | Recurrence crosses incident triggers |
+| Payment reconciliation | Unknown transactions, duplicate detectors, vendor callbacks | Wrong transactions or duplicate charges persist |
+| Modified alerts | Rule health, notification routing, synthetic/business SLIs | Loss of critical risk detection per policy |
 
-### Watch period không phải một con số chung
+### Watch Periods Are Not One Fixed Number
 
-Chọn thời gian theo **chu kỳ tải, batch schedule, độ trễ callback, retention, rủi ro và SLO**. Một API có thể quan sát qua nhiều chu kỳ traffic trong ngày; một báo cáo chạy ban đêm cần đợi batch kế tiếp; payment callback có thể đến chậm theo hợp đồng. Ghi:
+Pick durations by **load cycles, batch schedules, callback lags, retention, risk, and SLOs**. An API can be observed across intraday traffic cycles; a nightly report must wait for the next batch run; payment callbacks may lag per contract terms. Record:
 
-- Bắt đầu/kết thúc cửa sổ theo timezone.
-- Điều kiện đại diện đã quan sát và điều kiện chưa xuất hiện.
-- Ai theo dõi và ai thay thế khi đổi ca.
-- Dashboard/alert và ngưỡng escalation.
-- Khi nào kết thúc monitoring hoặc chuyển sang BAU.
+- Window start/end with timezone.
+- Representative conditions observed vs. unseen conditions.
+- Watcher and shift-rotation backup.
+- Dashboards/alerts and escalation thresholds.
+- When enhanced watching ends or hands off to BAU.
 
-Không tự kết luận “đã watch 30 phút nên an toàn” nếu tải cao điểm hoặc batch chưa chạy.
+Never declare "watched 30 minutes so we're safe" before peak load or batch execution occurs.
 
-## 12. Tình huống xuyên suốt: checkout phục hồi rồi lỗi tái xuất hiện
+## 12. End-to-End Scenario: Checkout Recovers Then Errors Reappear
 
-**Bối cảnh giả định:** Incident `INC-100` xảy ra ngày 20/11. Checkout v2 retry quá mức khi Inventory chậm. IC rollback về v1, giảm worker concurrency; checkout phục hồi, status page cập nhật và incident được đóng sau khi closure gates đạt theo policy. Fix retry dài hạn vẫn nằm trong follow-up `FIX-RETRY-01`.
+**Hypothetical scenario:** Incident `INC-100` occurred on 11/20. Checkout v2 retried excessively when Inventory slowed. IC rolled back to v1, throttled worker concurrency; checkout recovered, status page updated, and the incident closed after closure gates passed per policy. The long-term retry fix remains in follow-up `FIX-RETRY-01`.
 
-### Trường hợp A — Cùng episode, chưa thực sự kết thúc
+### Case A — Same Episode, Never Truly Ended
 
-Sau 20 phút, request từ session cũ vẫn đi vào v2 do connection lâu dài chưa drain; cùng nhóm người dùng tiếp tục timeout. Dashboard tổng hợp traffic mới chỉ thấy v1 nên hiển thị xanh.
+Twenty minutes later, old-session requests keep hitting v2 because long-lived connections did not drain; the same user cohort keeps timing out. The aggregate new-traffic dashboard sees only v1 and looks green.
 
-**Phân loại:** Reopen `INC-100` có thể phù hợp vì recovery gate đã bỏ sót session cũ và tác động của episode ban đầu chưa chấm dứt.
+**Classification:** Reopening `INC-100` likely fits because the recovery gate missed old sessions and initial episode impact never ended.
 
-Việc cần làm:
+Actions needed:
 
-1. Kích hoạt IC/on-call theo policy, giữ/khôi phục biện pháp an toàn.
-2. Ghi `reopened_at`, nguồn bằng chứng session và phạm vi bị bỏ sót.
-3. Giữ `closed_at` ban đầu và snapshot closure v1.
-4. Đánh giá SEV theo impact hiện tại; không tự kế thừa SEV cũ.
-5. Cập nhật communications/status page nếu người dùng tiếp tục bị ảnh hưởng.
-6. Kiểm tra vì sao monitor không bao phủ session dài và tạo action riêng.
+1. Activate IC/on-call per policy; maintain/restore safety measures.
+2. Log `reopened_at`, session evidence source, and missed scope.
+3. Preserve original `closed_at` and closure snapshot v1.
+4. Assess SEV on current impact; do not blindly inherit old SEV.
+5. Update communications/status page if users remain impacted.
+6. Investigate why monitoring missed long-lived connections and file a dedicated action.
 
-### Trường hợp B — Episode mới sau khi đã ổn định
+### Case B — Fresh Episode After Verified Stability
 
-Checkout đã chạy v1 qua các chu kỳ tải, session v2 đã drain, payment reconciliation hoàn tất trong phạm vi, report backlog đã an toàn. Ngày 22/11, certificate rotation mới làm Inventory mất kết nối và checkout timeout.
+Checkout ran v1 stably across load cycles, v2 sessions drained, payment reconciliation settled within scope, and report backlog became safe. On 11/22, a new certificate rotation breaks Inventory connectivity and checkout times out.
 
-**Phân loại:** Tạo `INC-117` mới, liên kết `recurrence-of` hoặc `same-service-pattern` với `INC-100` nếu có cơ sở. Không thay `closed_at` của `INC-100`.
+**Classification:** File a new `INC-117`, linking `recurrence-of` or `same-service-pattern` to `INC-100` where justified. Never alter `INC-100`'s `closed_at`.
 
-Việc cần làm:
+Actions needed:
 
-1. Tạo incident ID mới, timeline, scope và SEV riêng.
-2. Chỉ định IC/on-call hiện tại; ghi service dependency và change liên quan.
-3. Liên kết `INC-100` và `FIX-RETRY-01` để xem fix cũ có liên quan hay không.
-4. Không kết luận retry fix gây lỗi mới khi trigger quan sát ban đầu là certificate rotation.
-5. Cập nhật status/communications cho episode mới.
-6. Postmortem có thể review cả hai episode theo quan hệ pattern, nhưng giữ dữ liệu và quyết định riêng.
+1. Create new incident ID, timeline, scope, and independent SEV.
+2. Assign live IC/on-call; record service dependency and relevant change.
+3. Link `INC-100` and `FIX-RETRY-01` to inspect whether the old fix relates.
+4. Do not claim the retry issue caused this outage when the observed trigger is certificate rotation.
+5. Update status/communications for the new episode.
+6. Postmortem may review both episodes together for pattern analysis, keeping data and decisions separate.
 
-### Trường hợp C — Chỉ có dữ kiện muộn
+### Case C — Late Historical Facts Only
 
-Ngày 23/11, vendor xác nhận 12 giao dịch pending từ `INC-100` thực ra đã thất bại; không còn thao tác mới và tất cả trường hợp đã được xử lý theo quy trình.
+On 11/23, the vendor confirms 12 pending transactions from `INC-100` actually failed; zero new retries occurred and all cases settled per workflow.
 
-**Phân loại:** Amendment snapshot và cập nhật reconciliation/follow-up. Không cần reopen chỉ vì con số lịch sử thay đổi, nếu không có tác động cần ứng cứu và policy không yêu cầu.
+**Classification:** Amend snapshot and update reconciliation/follow-up. No need to reopen solely for historical count changes if no active response is needed and policy allows.
 
-Nếu vendor đồng thời phát hiện 3 giao dịch bị thu trùng và việc retry tiếp tục xảy ra, phải đánh giá hại hiện tại và kích hoạt incident response ngay.
+If instead the vendor discovers 3 duplicate charges with retries still running, assess current harm and activate incident response immediately.
 
-## 13. Tình huống: một dependency incident và một service incident
+## 13. Scenario: One Dependency Incident and One Service Incident
 
-Inventory gặp outage độc lập. Checkout timeout theo, nhưng payment và order service vẫn hoạt động. Hai đội cùng điều phối:
+Inventory suffers an independent outage. Checkout times out in cascade, while payment and order services stay healthy. Both teams coordinate:
 
-- `INC-INV-20`: incident của Inventory, owner và IC ở đội Inventory.
-- `INC-CHK-31`: incident của Checkout, owner và IC ở đội Checkout, link `dependency-impact` tới `INC-INV-20`.
+- `INC-INV-20`: Inventory incident, owned and commanded by Inventory team.
+- `INC-CHK-31`: Checkout incident, owned and commanded by Checkout team, linked `dependency-impact` to `INC-INV-20`.
 
-**Không nhất thiết chỉ một record cho toàn bộ hệ thống.** Mỗi bên có thể cần:
+**One record across the whole platform is not mandatory.** Each side may need:
 
-| Nội dung | Inventory incident | Checkout incident |
+| Item | Inventory Incident | Checkout Incident |
 |---|---|---|
-| User/system impact | API Inventory không sẵn sàng | Người dùng không hoàn tất checkout |
+| User/system impact | Inventory API unavailable | Users unable to complete checkout |
 | IC | Inventory IC | Checkout IC |
-| SEV | Theo impact và policy của Inventory | Theo impact người dùng Checkout |
-| Mitigation | Failover/cache/quota ở Inventory | Fallback/disable optional path/load shedding |
-| Recovery gate | Inventory correctness/latency/capacity | Valid checkout completions và payment correctness |
-| Communication | Dependency/service status liên quan | Trạng thái hành trình checkout |
-| Closure | Theo điều kiện Inventory | Chỉ khi Checkout tự xác minh phục hồi |
+| SEV | Per Inventory impact and policy | Per Checkout user impact |
+| Mitigation | Failover/cache/quota at Inventory | Fallback/disable optional path/load shedding |
+| Recovery gate | Inventory correctness/latency/capacity | Valid checkout completions and payment correctness |
+| Communication | Relevant dependency/service status | Checkout journey status |
+| Closure | Per Inventory criteria | Only once Checkout independently verifies recovery |
 
-Khi Inventory đóng, Checkout không tự động đóng. Cần đo **kết quả ở phía người dùng cuối** và đảm bảo mitigation ở Checkout được gỡ/giữ có kiểm soát.
+When Inventory closes, Checkout does not auto-close. Measure **end-user outcomes** and ensure Checkout mitigations are lifted/held under control.
 
-## 14. Tình huống: dữ liệu thanh toán phát hiện sau closure
+## 14. Scenario: Payment Data Issues Discovered Post-Closure
 
-Một payment timeout đã được coi là resolved vì không thấy lỗi ứng dụng. Hai ngày sau, ledger và provider báo có giao dịch trùng. Đội cần:
+A payment timeout was marked resolved because application errors disappeared. Two days later, ledgers and provider reports show duplicate transactions. The team must:
 
-1. **Xác định nguy cơ hiện tại:** có giao dịch mới bị thu trùng, retry chưa dừng hay chỉ phát hiện hậu quả cũ?
-2. **Bảo vệ người dùng:** chặn cơ chế gây trùng nếu đang hoạt động, kiểm soát retries và action bù theo domain authority.
-3. **Kích hoạt quy trình chuyên môn:** Payment/Data/Security/Finance/Support theo policy, không đưa chi tiết giao dịch ra kênh rộng.
-4. **Chọn reopen hay new:** cùng episode bị bỏ sót hoặc closure gate sai thì reopen; episode mới có onset riêng thì new; hậu quả lịch sử đã dừng thì amendment/follow-up có thể phù hợp.
-5. **Giữ evidence:** snapshot ledger/vendor, as-of, query, idempotency keys, audit và người xác minh.
-6. **Đánh giá SEV/communications:** không kế thừa mức cũ nếu impact hiện tại khác; thông báo theo nghĩa vụ và hướng dẫn khách hàng chính xác.
-7. **Cập nhật postmortem/action:** vì sao closure trước đó tin rằng không có duplicate, nguồn nào chưa được quan sát, và guardrail nào cần bổ sung.
+1. **Assess current hazard:** are new duplicates still charging, are retries still running, or is this purely past fallout?
+2. **Protect users:** stop active duplication mechanisms, control retries, and execute authorized compensating actions.
+3. **Engage specialist workflows:** Payment/Data/Security/Finance/Support per policy, keeping transaction details out of wide channels.
+4. **Choose reopen vs. new:** missed same episode or flawed closure gate → reopen; fresh episode with own onset → new; ceased historical fallout → amendment/follow-up may fit.
+5. **Preserve evidence:** ledger/vendor snapshots, `as_of`, queries, idempotency keys, audits, and verifiers.
+6. **Re-evaluate SEV/communications:** do not inherit old tier if current impact differs; notify per obligations and provide accurate user guidance.
+7. **Update postmortem/actions:** why earlier closure believed zero duplicates existed, which sources were unobserved, and which guardrails to add.
 
-Không ghi “đã reopen” chỉ để ticket được chú ý nếu sự kiện thực tế là một episode mới. **Tên hồ sơ không thay thế quy trình bảo vệ dữ liệu và quyền lợi khách hàng.**
+Never mark "reopened" merely to get attention on a ticket if the event is genuinely a new episode. **Record labels never replace protecting data and customer entitlements.**
 
-## 15. Mẫu runbook YAML: quyết định reopen/new/related
+## 15. YAML Runbook Template: Reopen / New / Related Decision
 
-Mẫu sau là **khung ghi quyết định minh họa**, không phải schema bắt buộc hoặc công cụ tự mở incident. Cần ánh xạ trạng thái, quyền và relationship sang hệ thống được tổ chức phê duyệt. Các trường `PENDING` phải được xác nhận bằng dữ liệu thực.
+This template is an **illustrative decision-logging framework**, not a rigid schema or auto-incident creator. Map statuses, authorities, and relationships to your approved platform. `PENDING` fields must be replaced with verified real data.
 
 ```yaml
 assessment:
@@ -490,16 +490,16 @@ assessment:
     id: "INC-100"
     original_closed_at: "2026-11-20T10:20:00Z"
     closure_snapshot: "INC-100-closure-v1"
-    original_severity: "Theo policy tại thời điểm đó"
+    original_severity: "Per policy at that time"
   signal:
-    summary: "Checkout timeout xuất hiện lại sau closure"
+    summary: "Checkout timeouts reappeared post-closure"
     source_links:
-      - "Link SLI có absolute time range"
-      - "Link alert/event"
-      - "Link support report nếu có"
+      - "SLI link with absolute time range"
+      - "Alert/event link"
+      - "Support report link if applicable"
     current_user_impact: "PENDING_VALIDATION"
     data_safety: "PENDING_DOMAIN_CHECK"
-    active_mitigation: "Kiểm tra flag, route, worker và retry policy"
+    active_mitigation: "Inspect flags, routes, workers, and retry policy"
 
 decision:
   classification: "PENDING"
@@ -510,8 +510,8 @@ decision:
     - "FOLLOW_UP_ONLY"
     - "EVENT_OR_ALERT_ONLY"
     - "DUPLICATE_LINK"
-  rationale: "Ghi bằng chứng về continuity, onset và scope"
-  approved_by: "IC/Incident Manager theo policy"
+  rationale: "Record evidence on continuity, onset, and scope"
+  approved_by: "IC/Incident Manager per policy"
   approved_at: "PENDING"
   policy_reference: "Incident lifecycle policy/version"
 
@@ -520,9 +520,9 @@ reopen:
   reopened_at: "PENDING"
   reason: "PENDING"
   evidence:
-    - "Bằng chứng tác động chưa từng kết thúc hoặc closure gate sai"
-  current_severity: "Đánh giá lại theo impact hiện tại"
-  incident_commander: "IC mới/được tái chỉ định"
+    - "Evidence of ongoing impact or flawed closure gate"
+  current_severity: "Re-evaluate per current impact"
+  incident_commander: "New/reassigned IC"
   original_closed_at_preserved: true
   closure_snapshot_preserved: true
 
@@ -530,8 +530,8 @@ new_incident:
   id: "INC-117"
   declared_at: "PENDING"
   impact_onset: "PENDING"
-  current_severity: "Theo policy và impact episode mới"
-  incident_commander: "IC hiện tại"
+  current_severity: "Per policy and new episode impact"
+  incident_commander: "Current IC"
   parent_or_peer_relation: "PEER_OR_CHILD_AS_JUSTIFIED"
   related_to:
     - id: "INC-100"
@@ -548,40 +548,40 @@ amendment:
   reason: "PENDING"
   changed_fields: []
   evidence_links: []
-  approver: "Theo policy"
+  approver: "Per policy"
 
 coordination:
-  incident_owner: "IC được chỉ định"
+  incident_owner: "Designated IC"
   technical_owner: "Service owner"
-  data_owner: "Khi có ảnh hưởng dữ liệu"
-  communications_owner: "Theo ma trận incident"
+  data_owner: "When data impacted"
+  communications_owner: "Per incident matrix"
   current_watch:
-    - "Business SLI theo cohort/region"
-    - "Retry/error và downstream saturation"
-    - "Queue age/DLQ/retention nếu có"
-    - "Payment reconciliation nếu có"
-  escalation_trigger: "Ngưỡng đã được policy/owner xác nhận"
+    - "Business SLI by cohort/region"
+    - "Retries/errors and downstream saturation"
+    - "Queue age/DLQ/retention if applicable"
+    - "Payment reconciliation if applicable"
+  escalation_trigger: "Thresholds confirmed by policy/owners"
 
 links:
   previous_incident: "INC-100"
-  evidence_manifest: "Link có phân quyền"
-  mitigation_register: "Link FIX/MIT/RISK tracker"
-  postmortem: "Link review liên quan"
-  communications: "Link message version theo audience"
+  evidence_manifest: "Access-controlled link"
+  mitigation_register: "FIX/MIT/RISK tracker link"
+  postmortem: "Related review link"
+  communications: "Versioned message links per audience"
 
 audit:
-  decision_recorded_by: "Người ghi nhận"
+  decision_recorded_by: "Recorder"
   decision_timestamp: "PENDING"
   previous_state_preserved: true
-  next_review_at: "Theo risk/policy"
+  next_review_at: "Per risk/policy"
   handoff_acknowledged: false
 ```
 
-**Lưu ý:** không điền đồng thời cả `reopen` và `new_incident` như hai quyết định đã thực hiện. Mẫu chứa nhiều nhánh để minh họa lựa chọn; bản ghi thực phải ghi rõ nhánh được phê duyệt, giữ các nhánh khác ở trạng thái không áp dụng.
+**Note:** never populate both `reopen` and `new_incident` simultaneously as executed decisions. The template shows branches for illustration; real records must commit to the approved branch and mark unused branches inapplicable.
 
-## 16. Mã giả hỗ trợ phân loại
+## 16. Classification Helper Pseudocode
 
-Đoạn Python dưới đây chỉ giúp chuẩn hóa các câu hỏi cần đánh giá. Nó **không tự động quyết định SEV, mở incident hoặc thay quyền IC**.
+The Python snippet below standardizes assessment questions. It **never auto-decides SEV, opens incidents, or replaces IC authority**.
 
 ```python
 def classify_post_closure_signal(signal):
@@ -628,254 +628,254 @@ example = {
 print(classify_post_closure_signal(example))
 ```
 
-### Những điều không nên tự động hóa chỉ bằng logic trên
+### What Must Never Be Automated by Such Logic Alone
 
-- Xác định nguyên nhân nhân quả từ hai alert cùng thời điểm.
-- Quyết định risk acceptance, severity hoặc quyền phê duyệt.
-- Đánh dấu data safety khi ledger chưa được domain owner xác minh.
-- Gộp incident có nhiều service/IC chỉ vì tên symptom giống nhau.
-- Tự đóng incident khi metric xanh trong một cửa sổ ngắn.
+- Asserting causality from two simultaneous alerts.
+- Deciding risk acceptance, severity, or approval authority.
+- Marking data safety before domain-owner ledger verification.
+- Merging multi-service/multi-IC incidents solely on matching symptom names.
+- Auto-closing incidents on a brief green metric window.
 
-Máy có thể nhắc **cần xem xét**, nhưng IC và owner chuyên môn phải đánh giá bằng chứng, policy và tác động.
+Code can flag **items needing review**, while the IC and domain owners weigh evidence, policy, and impact.
 
-## 17. Truyền thông khi mở lại hoặc tạo incident mới
+## 17. Communicating When Reopening or Filing a New Incident
 
-Khi trạng thái sau closure thay đổi, những người từng nhận thông báo có thể tiếp tục tin rằng sự cố đã kết thúc. Cần **cập nhật đúng audience, đúng nội dung và đúng mốc**, không chỉ tạo record nội bộ.
+When post-closure status shifts, past notice recipients may still assume the incident is over. **Update the right audiences with accurate content and timing**, not just internal records.
 
-### 17.1. Khi reopen
+### 17.1. When Reopening
 
-Thông điệp nội bộ có thể nói:
+Internal notices can read:
 
-> “INC-100 được mở lại lúc [timestamp + timezone] sau khi phát hiện [tác động/closure gate chưa đạt] trong phạm vi [cohort/region]. Snapshot closure ban đầu vẫn được giữ; đội đang xác minh tính liên tục của episode và cập nhật SEV theo impact hiện tại. On-call/IC đã nhận điều phối; các biện pháp bảo vệ [đã xác minh] được giữ cho đến khi có quyết định mới.”
+> "INC-100 reopened at [timestamp + timezone] after detecting [impact/unmet closure gate] in [cohort/region]. Original closure snapshot remains preserved; team is verifying episode continuity and updating SEV per current impact. On-call/IC assumed coordination; [verified] protective measures remain active pending new decisions."
 
-Thông báo khách hàng nên nói **tác động hiện tại và hành động họ cần thực hiện**, không buộc người dùng hiểu thuật ngữ “reopen”.
+Customer notices should describe **current impact and required customer actions**, without forcing users to parse internal "reopen" jargon.
 
-### 17.2. Khi tạo incident mới
+### 17.2. When Creating a New Incident
 
-Thông điệp nên có ID mới và nêu nếu cần rằng đây là một sự kiện mới:
+Include the new ID and clarify if helpful that this is a distinct event:
 
-> “Chúng tôi đang xử lý một sự cố mới ảnh hưởng đến [hành trình/phạm vi] từ khoảng [mốc]. Sự kiện này được theo dõi riêng với incident trước để cập nhật phạm vi và tiến độ chính xác. [Chức năng] hiện [trạng thái], và chúng tôi sẽ cung cấp thông tin tiếp theo qua [kênh].”
+> "We are investigating a new incident affecting [journey/scope] beginning around [time]. This event is tracked separately from the earlier incident for accurate scope and progress updates. [Feature] is currently [status], and updates will continue via [channel]."
 
-Không nói “cùng nguyên nhân” cho tới khi có bằng chứng. Có thể nói “có triệu chứng tương tự và đang được điều tra mối liên hệ” nếu đúng.
+Never say "same root cause" before proof exists. "Exhibiting similar symptoms while relationship is under investigation" is safe when accurate.
 
-### 17.3. Khi chỉ amendment
+### 17.3. When Issuing Only an Amendment
 
-Thông điệp đính chính nên nêu **điều chỉnh nào, vì sao và có thay đổi hướng dẫn người dùng hay không**. Nếu chỉ cập nhật một con số lịch sử không tác động khách hàng, có thể chỉ sửa hồ sơ nội bộ theo policy. Không gửi thông báo rộng gây hoang mang nếu không cần, nhưng cũng không giữ thông tin sai ở nơi người dùng vẫn dựa vào.
+Corrigenda should specify **what changed, why, and whether user guidance shifted**. If only internal historical numbers changed with zero customer impact, internal record updates may suffice per policy. Avoid alarmist broad blasts when unneeded, yet never leave misleading info where users still rely on it.
 
-### 17.4. Đồng bộ các kênh
+### 17.4. Synchronizing Channels
 
-Kiểm tra:
+Verify:
 
-- Incident channel và on-call handoff có IC/SEV/ID mới hoặc trạng thái reopen chính xác.
-- Status page giữ lịch sử incident cũ và đăng update/incident mới theo policy.
-- Support macro/FAQ phân biệt giao dịch cũ đang đối soát với yêu cầu mới.
-- Leadership/Product/Business nhận được quan hệ giữa incident và rủi ro follow-up.
-- Vendor case được mở lại hoặc tạo case mới với internal owner nếu cần.
-- Postmortem/tracker có link hai chiều và không xóa snapshot cũ.
+- Incident channel and on-call handoff carry accurate new IC/SEV/ID or reopen status.
+- Status page preserves old incident history and posts an update or new incident per policy.
+- Support macros/FAQs distinguish old transactions under reconciliation from new requests.
+- Leadership/Product/Business receive incident links and follow-up risk updates.
+- Vendor cases reopen or spawn linked cases with internal owners if needed.
+- Postmortem/tracker maintain bidirectional links without erasing old snapshots.
 
-**Không sửa status page của incident cũ thành “ongoing” chỉ để dùng lại URL** nếu sự kiện mới cần record/status entry riêng theo policy. Ngược lại, nếu incident cũ được reopen, giữ lịch sử các lần update và ghi rõ thời điểm mở lại.
+**Never flip an old incident's status page entry back to "ongoing" solely to reuse a URL** when policy dictates a separate status entry for a new event. Conversely, if the old incident reopened, preserve update history and mark the reopen timestamp.
 
-## 18. Bảo toàn chỉ số vận hành khi reopen/new
+## 18. Preserving Operational Metrics on Reopen/New
 
-### 18.1. MTTR và thời lượng tác động
+### 18.1. MTTR and Impact Duration
 
-Nếu reopen cùng episode, có thể cần tính thời gian tác động **liên tục hoặc tổng thời gian** theo định nghĩa nội bộ. Nếu tạo incident mới, đo thời lượng episode mới riêng và liên kết pattern. Không có một cách tính MTTR phổ quát:
+Reopening the same episode may require measuring **continuous or cumulative duration** per internal rules. Creating a new incident measures the new episode separately while linking patterns. No single MTTR definition is universal:
 
-- Một tổ chức tính từ impact onset đến recovery.
-- Một tổ chức tính từ declared đến resolved.
-- Có tổ chức tách time-to-detect, time-to-mitigate và time-to-restore.
+- Some organizations count from impact onset to recovery.
+- Some count from declared to resolved.
+- Others separate time-to-detect, time-to-mitigate, and time-to-restore.
 
-Phải ghi rõ metric definition và các lần reopen/recovery; không đổi timestamp để làm chỉ số đẹp.
+Explicitly state metric definitions alongside reopen/recovery timestamps; never tweak timestamps to flatter metrics.
 
-### 18.2. Reopen có thể làm thay đổi snapshot báo cáo
+### 18.2. Reopening Can Shift Reporting Snapshots
 
-Incident ban đầu đóng ngày 20/11 rồi mở lại ngày 20/11 lúc 11:00 vì session cũ còn lỗi. Báo cáo có thể:
+An incident closed on 11/20 then reopened 11/20 at 11:00 due to lingering old sessions can be reported as:
 
-- Ghi **một episode liên tục** với hai mốc closure/reopen, nếu policy định nghĩa như vậy.
-- Ghi **hai khoảng impact** trong cùng incident nếu tác động đã gián đoạn nhưng chưa hoàn tất closure.
+- **One continuous episode** with two closure/reopen markers, if policy defines it so.
+- **Two impact intervals** inside one incident if impact dipped yet closure hadn't genuinely finalized.
 
-Điều quan trọng là policy và hồ sơ phải cho thấy cách tính. Không chỉ lấy `closed_at` cuối rồi xóa mốc đóng đầu; nếu cần một metric “thời gian đến lần phục hồi đầu tiên” và một metric “thời gian tới closure cuối”, phải tách.
+What matters is clarity in policy and records. Never take only the final `closed_at` and delete the first closure timestamp; separate "time to first recovery" from "time to final closure" if both are tracked.
 
-### 18.3. New incident liên quan không được gộp mẫu số
+### 18.3. Related New Incidents Must Not Pool Denominators
 
-Nếu incident mới có 500 logical operations bị ảnh hưởng, đừng cộng vào incident trước rồi báo cáo như một episode duy nhất khi hai onset khác nhau. Có thể có một trend dashboard tổng hợp pattern, nhưng **dữ liệu gốc từng incident vẫn độc lập**.
+If a new incident impacts 500 logical operations, do not add them to the prior incident as one episode when onsets differ. Trend dashboards can aggregate patterns, while **raw per-incident data stays independent**.
 
-### 18.4. Severity thay đổi
+### 18.4. Severity Changes
 
-Lưu:
+Preserve:
 
-- Severity lúc declare.
-- Mỗi lần nâng/hạ, timestamp và người phê duyệt.
-- Evidence và lý do thay đổi.
-- Severity tại closure.
-- Severity/review requirement mới nếu reopen hoặc new.
+- Severity at declaration.
+- Every upgrade/downgrade, timestamp, and approver.
+- Evidence and reason for change.
+- Severity at closure.
+- New severity/review requirement upon reopen or new incident.
 
-Không sửa nhãn cũ để phản ánh mức cuối cùng mà mất lịch sử quyết định ban đầu.
+Never overwrite old labels to match final severity and lose early decision context.
 
-## 19. Cập nhật postmortem và action items khi incident tái diễn
+## 19. Updating Postmortems and Action Items on Recurrence
 
-### 19.1. Khi reopen cùng incident
+### 19.1. On Reopening the Same Incident
 
-Postmortem chưa được phê duyệt có thể cần bổ sung timeline, scope và decision mới trước khi hoàn tất. Nếu postmortem đã được phê duyệt:
+Draft postmortems can absorb the new timeline, scope, and decisions before approval. If already approved:
 
-- Giữ version cũ và ghi amendment.
-- Xem xét findings/actions nào bị chứng minh chưa đủ hoặc chưa hiệu quả.
-- Không quy kết người viết postmortem trước; phân tích bằng chứng có ở thời điểm đó.
-- Tạo follow-up/action mới hoặc mở lại action nếu acceptance không đạt.
+- Preserve the old version and record an amendment.
+- Review which findings/actions proved insufficient or ineffective.
+- Never blame the earlier postmortem writer; examine evidence available then.
+- Create new follow-ups/actions or reopen actions failing acceptance.
 
-### 19.2. Khi tạo incident mới có cùng pattern
+### 19.2. On Creating a New Same-Pattern Incident
 
-Liên kết incident mới với:
+Link the new incident to:
 
-- Postmortem cũ và finding liên quan.
-- Fix ticket cũ, trạng thái triển khai và acceptance evidence.
-- MIT/risk còn tồn.
-- Các lần diễn tập/runbook có kết quả.
+- Prior postmortem and relevant findings.
+- Old fix tickets, rollout state, and acceptance evidence.
+- Active MITs/residual risks.
+- Drill/runbook results.
 
-Review cần hỏi **vì sao kiểm soát được thiết kế sau lần trước không ngăn được lần mới**:
+Review should ask **why controls designed after the prior incident failed to stop the new one**:
 
-1. Fix chưa triển khai, triển khai chưa đủ scope hay đã được kiểm chứng sai?
-2. Mitigation đã bị gỡ trước điều kiện hay có tác dụng phụ?
-3. Test/alert không bao phủ tải, tenant, region, client hay dependency mới?
-4. Owner/hạn/authority có bị mơ hồ hoặc thiếu nguồn lực?
-5. Có một failure mode mới cùng biểu hiện bề ngoài nhưng khác nguyên nhân?
+1. Was the fix undeployed, scoped too narrowly, or tested improperly?
+2. Was a mitigation lifted prematurely or did it cause side effects?
+3. Did tests/alerts miss new load, tenants, regions, clients, or dependencies?
+4. Were owners/deadlines/authority ambiguous or under-resourced?
+5. Is this a distinct failure mode sharing surface symptoms?
 
-### 19.3. Không chỉ tạo lại cùng action
+### 19.3. Do Not Just Duplicate the Same Action
 
-Nếu action `FIX-RETRY-01` vẫn mở, incident mới phải liên kết tới action đó, đánh giá lý do chưa xong và risk của việc chậm. Đừng tạo `FIX-RETRY-02` giống hệt rồi để cả hai cùng mở mà không ai chốt. Nếu phạm vi mới khác, tạo item riêng có relationship rõ.
+If `FIX-RETRY-01` is still open, link the new incident to it, assess why it remains unfinished, and evaluate delay risk. Avoid filing an identical `FIX-RETRY-02` leaving both open with nobody driving. If scope genuinely differs, create a distinct item with clear relationships.
 
-## 20. Mẫu ghi nhận reopen/new trong incident log
+## 20. Sample Incident Log Entries for Reopen / New / Amendment
 
-### Mẫu sự kiện reopen
+### Reopen Entry Template
 
-> **Incident:** INC-100. **Event:** Reopened. **At:** [timestamp có timezone]. **Authorized by:** [IC/role theo policy]. **Reason:** [bằng chứng tác động cùng episode chưa kết thúc hoặc closure gate chưa đạt]. **New evidence:** [EVD IDs, scope, source, confidence]. **Impact now:** [cohort, operation, region, data safety]. **SEV now:** [đánh giá theo policy]. **IC:** [người nhận điều phối]. **Original closure snapshot:** [ID/version, giữ nguyên]. **Communications:** [kênh cần cập nhật và owner]. **Next review:** [mốc, DRI].
+> **Incident:** INC-100. **Event:** Reopened. **At:** [timestamp with timezone]. **Authorized by:** [IC/role per policy]. **Reason:** [evidence of unended episode impact or unmet closure gate]. **New evidence:** [EVD IDs, scope, source, confidence]. **Impact now:** [cohort, operations, region, data safety]. **SEV now:** [assessed per policy]. **IC:** [assigned coordinator]. **Original closure snapshot:** [ID/version, preserved]. **Communications:** [channels needing updates and owners]. **Next review:** [milestone, DRI].
 
-### Mẫu incident mới liên quan
+### Related New Incident Template
 
-> **New incident:** INC-117. **Declared at:** [timestamp]. **Impact onset:** [mốc/khoảng ước tính]. **SEV:** [theo policy]. **IC:** [người được chỉ định]. **Related to:** INC-100 (`recurrence-of`/`same-pattern`/`dependency-impact` — chọn quan hệ có evidence). **Reason for separate record:** [episode mới, onset riêng, owner/impact/response riêng]. **Shared evidence/change:** [IDs]. **Independent recovery criteria:** [SLI/data/guardrails]. **Communication:** [kênh và owner].
+> **New incident:** INC-117. **Declared at:** [timestamp]. **Impact onset:** [estimated time/interval]. **SEV:** [per policy]. **IC:** [designated role]. **Related to:** INC-100 (`recurrence-of`/`same-pattern`/`dependency-impact` — pick evidenced link). **Reason for separate record:** [new episode, separate onset, distinct owner/impact/response]. **Shared evidence/change:** [IDs]. **Independent recovery criteria:** [SLIs/data/guardrails]. **Communication:** [channels and owners].
 
-### Mẫu amendment
+### Amendment Template
 
-> **Record:** INC-100. **Version:** v2. **Amended at:** [timestamp]. **New evidence:** [source/EVD ID]. **Fields changed:** [impact count, scope, timeline, confidence]. **Previous snapshot:** [v1]. **Reason:** [đối soát muộn/phát hiện cohort bị bỏ sót]. **Does this require active response?** [yes/no + rationale]. **Approved by:** [role]. **Communication/action:** [nếu cần].
+> **Record:** INC-100. **Version:** v2. **Amended at:** [timestamp]. **New evidence:** [source/EVD ID]. **Fields changed:** [impact counts, scope, timeline, confidence]. **Previous snapshot:** [v1]. **Reason:** [late reconciliation/missed cohort discovered]. **Does this require active response?** [yes/no + rationale]. **Approved by:** [role]. **Communication/action:** [if needed].
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Reopen mọi lần alert lặp | Lịch sử episode và MTTR bị méo | Xác minh continuity, recovery window và impact |
-| Tạo incident mới cho tác động chưa hề kết thúc | Chia đôi một episode, không rõ ai giữ IC | Reopen theo policy và giữ snapshot closure |
-| Reopen để xử lý một fix còn mở | Incident response bị dùng như backlog | Giữ follow-up có DRI/DoD, chỉ reopen khi có trigger/impact |
-| Cùng symptom thì gộp duplicate | Mất incident độc lập hoặc impact riêng | So sánh onset, scope, change và ownership |
-| Cùng root cause thì bắt buộc reopen | Mất khả năng đo recurrence | Tạo incident mới nếu episode trước đã kết thúc |
-| Gộp nhiều service vào một record không owner | Không rõ IC, SEV và recovery criteria từng bên | Dùng parent/child hoặc peer links có mục tiêu |
-| Sửa `closed_at` cũ khi reopen | Mất lịch sử closure và thời lượng đầu tiên | Ghi `reopened_at`, giữ snapshot và event log |
-| Kế thừa SEV cũ tự động | Không phản ánh impact hiện tại | Đánh giá lại theo policy và bằng chứng |
-| Gọi metric xanh là recovery | Load shedding/flag OFF che lỗi người dùng | Đo logical operations, data, downstream và scope |
-| Đánh dấu `caused-by` chỉ vì cùng release window | Kết luận nhân quả sai | Dùng same-change/suspected-related đến khi kiểm chứng |
-| Bỏ qua incident dependency khi service đã xanh | Tác động người dùng có thể còn ở service downstream | Xác minh outcome riêng của từng service |
-| Coi hậu quả lịch sử là incident đang hoạt động | Gây nhiễu response và số liệu | Amendment/follow-up khi không còn hại cần ứng cứu |
-| Không tạo incident khi dữ liệu đang sai vì API 200 | Bỏ sót sự cố correctness nghiêm trọng | Dựa vào data invariants và risk triggers |
-| Xóa record duplicate | Mất audit, notes và evidence duy nhất | Canonical + duplicate-of, giữ lịch sử |
-| Không cập nhật Support/status page khi reopen | Người dùng tiếp tục dựa vào thông tin cũ | Communications owner và message version |
-| Reopen mà không chỉ định IC hiện tại | Trách nhiệm điều phối trôi | Handoff/acting IC theo roster |
-| Đóng incident mới khi dependency đóng | Không xác minh user journey đầu cuối | Recovery gate của service bị ảnh hưởng |
-| Postmortem không xem fix cũ | Cùng lỗi tái diễn mà không học được gì | Liên kết action và đánh giá effectiveness |
+| Reopening on every repeated alert | Distorts episode history and MTTR | Verify continuity, stability window, and impact |
+| Opening new incident for unended impact | Splits one episode, blurs IC ownership | Reopen per policy while preserving closure snapshot |
+| Reopening just to track an open fix | Misuses incident response as backlog | Track follow-ups with DRI/DoD; reopen only on trigger/impact |
+| Merging on matching symptoms as duplicates | Loses independent incidents or per-service impact | Compare onset, scope, change, and ownership |
+| Forcing reopen on shared root cause | Cannot measure recurrence rate | Open new incident if prior episode ended |
+| Dumping multiple services into one ownerless record | Blurs IC, SEV, and per-service recovery criteria | Use purposeful parent/child or peer links |
+| Overwriting old `closed_at` on reopen | Erases initial closure and duration | Log `reopened_at`, keep snapshot and event log |
+| Auto-inheriting old SEV | Fails to reflect current impact | Reassess per policy and evidence |
+| Calling green metrics recovery | Load shedding/OFF flags mask user failures | Measure logical operations, data, downstream, and scope |
+| Tagging `caused-by` just for shared release window | False causal conclusions | Use `same-change`/`suspected-related` until verified |
+| Ignoring dependency incident when service turns green | Downstream user impact may persist | Verify each service's own user outcomes |
+| Treating past fallout as active incident | Noises response and skews metrics | Amendment/follow-up when no active harm needs response |
+| Skipping incident despite corrupt data due to API 200 | Misses severe correctness failures | Rely on data invariants and risk triggers |
+| Deleting duplicate records | Destroys audits, notes, and unique evidence | Canonical + `duplicate-of`, preserve history |
+| Not updating Support/status page on reopen | Users rely on stale notices | Communications owner and versioned messaging |
+| Reopening without assigning live IC | Coordination accountability drifts | Roster-based handoff/acting IC |
+| Closing downstream incident when dependency closes | Skips end-to-end journey verification | Affected service's own recovery gate |
+| Postmortem ignoring prior fixes | Same bug recurs without systemic learning | Link actions and verify effectiveness |
 
-## 22. Bài tập tình huống
+## 22. Scenario Exercises
 
-**Tình huống A — Dashboard xanh do circuit breaker OPEN.** Checkout 5xx giảm gần về 0 sau khi breaker mở. Người dùng vẫn không thể dùng chức năng gợi ý và một số luồng đặt hàng bị fallback. Incident đã được đóng.
+**Scenario A — Green dashboard due to OPEN circuit breaker.** Checkout 5xx dropped near zero once the breaker opened. Users still lose recommendations and some checkout paths hit fallback. The incident was closed.
 
-*Gợi ý:* Xác minh user journey và scope. Nếu closure gate đã coi đây là fully restored trong khi chức năng thuộc phạm vi vẫn suy giảm, xem xét reopen/đính chính theo policy. Nếu trạng thái suy giảm đã được chấp thuận và theo dõi, chưa cần reopen chỉ vì breaker vẫn OPEN.
+*Hint:* Verify user journeys and scope. If closure gates marked this fully restored while scoped features remain degraded, evaluate reopen/correction per policy. If degraded mode was approved and monitored, do not reopen merely because the breaker stays OPEN.
 
-**Tình huống B — Lỗi tái xuất hiện sau một ngày ổn định.** Checkout v1 chạy tốt qua peak, mitigation được gỡ an toàn. Một certificate rotation mới làm Inventory timeout.
+**Scenario B — Errors return after a day of stability.** Checkout v1 ran well through peak, mitigations removed safely. A new certificate rotation times out Inventory.
 
-*Gợi ý:* New incident với onset/SEV/IC riêng; link same-pattern hoặc caused-by khi evidence đủ. Không sửa closure timestamp của incident trước.
+*Hint:* New incident with separate onset/SEV/IC; link `same-pattern` or `caused-by` once evidenced. Never alter the old incident's closure timestamp.
 
-**Tình huống C — Session cũ tiếp tục gửi request lỗi.** Traffic mới đã về v1, nhưng một nhóm session chưa drain tiếp tục gọi v2 ngay sau closure.
+**Scenario C — Old sessions keep sending failing requests.** New traffic shifted to v1, yet undrained sessions keep calling v2 right after closure.
 
-*Gợi ý:* Có thể reopen cùng episode vì impact ban đầu chưa chấm dứt; giữ snapshot closure và ghi scope bị bỏ sót.
+*Hint:* Reopen same episode since initial impact never ended; keep closure snapshot and record missed scope.
 
-**Tình huống D — Fix ticket vẫn mở nhưng hệ thống an toàn.** Retry fix chưa rollout, rollback đang được giữ, alert/monitor và owner hoạt động, residual risk đã được chấp thuận theo authority.
+**Scenario D — Fix ticket open while system stays safe.** Retry fix unrolled, rollback held, alerts/monitors and owners active, residual risk approved per authority.
 
-*Gợi ý:* Tiếp tục follow-up; không reopen chỉ vì bản sửa dài hạn chưa xong. Theo dõi điều kiện gỡ workaround và trigger tái phát.
+*Hint:* Continue follow-up; do not reopen just because the long-term fix isn't done. Watch workaround removal preconditions and recurrence triggers.
 
-**Tình huống E — Payment callback phát hiện giao dịch cũ thành công.** Một callback đến sau closure xác nhận một operation pending đã được capture; không có retry mới.
+**Scenario E — Payment callback confirms old transaction succeeded.** Post-closure callback settles a pending operation; no fresh retries.
 
-*Gợi ý:* Amendment/reconciliation snapshot và xử lý thông báo/ledger nếu cần. Không nhất thiết reopen nếu không có hại đang tiếp diễn và closure gate không bị vi phạm theo policy.
+*Hint:* Reconciliation amendment/snapshot and update notices/ledgers if needed. No need to reopen if zero ongoing harm exists and closure gates weren't violated per policy.
 
-**Tình huống F — Payment callback phát hiện thu trùng.** Provider xác nhận một transaction bị capture hai lần và các retry khác vẫn đang chạy.
+**Scenario F — Payment callback reveals duplicate charge.** Provider confirms double capture while retries continue firing.
 
-*Gợi ý:* Containment và domain escalation ngay; xác định cùng episode hay episode mới, reopen/new theo evidence. Không chỉ tạo action item thông thường.
+*Hint:* Immediate containment and domain escalation; determine same vs. new episode, reopen/new per evidence. Never file just a routine action item.
 
-**Tình huống G — Hai team tạo record cùng outage.** Edge team và Checkout team cùng mở incident trong một phút, cùng onset và cùng cohort.
+**Scenario G — Two teams file records for one outage.** Edge team and Checkout team open incidents within one minute, sharing onset and cohort.
 
-*Gợi ý:* Xác minh duplicate hay service-level incident riêng. Nếu cùng episode, chỉ định canonical và liên kết duplicate-of; nếu mỗi service có response/impact độc lập, giữ hai record và link.
+*Hint:* Check duplicate vs. independent service incidents. If identical episode, pick canonical and link `duplicate-of`; if each owns distinct impact/response, keep both and link.
 
-**Tình huống H — Dependency đã đóng nhưng downstream còn lỗi.** Inventory đã phục hồi, nhưng Checkout worker giữ connection pool cũ và chưa thể xử lý request.
+**Scenario H — Dependency closed while downstream still failing.** Inventory recovered, yet Checkout workers hold stale connection pools unable to process requests.
 
-*Gợi ý:* Checkout incident tiếp tục cho tới khi user journey của Checkout đạt recovery gate. Dependency closed không tự đóng incident downstream; có thể giữ relation dependency-impact.
+*Hint:* Checkout incident continues until Checkout user journeys pass recovery gates. Dependency closed never auto-closes downstream; keep `dependency-impact` link.
 
-**Tình huống I — Near miss không có 5xx.** Fencing chặn được hai database writer cùng hoạt động, nhưng chỉ sau một thao tác manual ngoài runbook.
+**Scenario I — Near miss with zero 5xx.** Fencing stopped dual database writers, but only after a manual off-runbook step.
 
-*Gợi ý:* Đánh giá trigger near miss và data integrity theo policy. Có thể cần incident/review mới dù không có user-facing error; lưu audit và phân công action an toàn.
+*Hint:* Evaluate near-miss and data-integrity triggers per policy. May warrant an incident/review despite zero user-facing errors; save audits and assign safety actions.
 
-**Tình huống J — Phát hiện cohort bị bỏ sót.** Sau closure, client telemetry cho thấy 5% tenant ở region B đã bị ảnh hưởng từ onset cũ, không phải một đợt mới.
+**Scenario J — Missed cohort discovered.** Post-closure client telemetry reveals 5% of tenants in region B suffered from the old onset, not a fresh wave.
 
-*Gợi ý:* Amendment impact và cân nhắc reopen nếu closure gate/scope ban đầu không đạt hoặc response vẫn cần tiếp tục. Giữ mốc onset cũ, không ghi thành onset mới.
+*Hint:* Amend impact and consider reopening if initial closure gates/scope failed or response is still needed. Preserve old onset rather than logging a new onset.
 
-**Tình huống K — Severity mới cao hơn.** Incident ban đầu SEV thấp; hai ngày sau phát hiện dữ liệu cá nhân đã bị truy cập trái quyền trong cùng episode.
+**Scenario K — Higher new severity.** Initially low-SEV incident; two days later unauthorized personal-data access is uncovered in the same episode.
 
-*Gợi ý:* Kích hoạt Security/Privacy/Legal process và đánh giá severity/incident record theo policy. Không để nhãn cũ giới hạn phản ứng; giữ kênh evidence có phân quyền.
+*Hint:* Activate Security/Privacy/Legal processes and re-evaluate severity/incident record per policy. Never let the old label constrain response; keep access-controlled evidence channels.
 
-**Tình huống L — Alert lặp nhưng không có impact.** Một cảnh báo CPU cao xuất hiện ba lần, mỗi lần tự hồi phục, không có SLO breach hay trigger near miss.
+**Scenario L — Repeated alerts without impact.** High CPU alert fires three times, auto-recovering each time with zero SLO breach or near-miss trigger.
 
-*Gợi ý:* Có thể theo dõi event/trend và tạo action capacity, không tự tạo incident SEV chỉ để gom alert. Nếu recurrence chạm trigger policy thì mở review/incident phù hợp.
+*Hint:* Track as event/trend and file capacity action; do not auto-create SEV incidents just to group alerts. If recurrence trips policy triggers, open appropriate review/incident.
 
-**Tình huống M — Incident duplicate đã có quyết định riêng.** Một record được tạo bởi đội khác, có một mitigation độc lập và phát thông báo riêng, sau đó xác định cùng outage.
+**Scenario M — Duplicate incident made independent decisions.** Another team's record executed a separate mitigation and sent separate notices before being recognized as the same outage.
 
-*Gợi ý:* Không xóa record hoặc mất quyết định đã thực hiện. Chọn canonical theo policy, link duplicate-of, chuyển evidence/action còn giá trị, thông báo và giữ audit trail.
+*Hint:* Never delete records or lose executed decisions. Pick canonical per policy, link `duplicate-of`, migrate valuable evidence/actions, communicate, and retain audit trail.
 
-**Tình huống N — Postmortem đã phát hành rồi có bằng chứng mới.** Bằng chứng audit chứng minh một giả thuyết nguyên nhân cũ không đúng; dịch vụ hiện không bị ảnh hưởng.
+**Scenario N — Postmortem published, then new evidence arrives.** Audit proves an earlier causal hypothesis wrong; service currently unaffected.
 
-*Gợi ý:* Amendment/version mới cho postmortem, cập nhật finding và action nếu cần. Không nhất thiết reopen incident nếu không có tác động cần ứng cứu.
+*Hint:* Issue new postmortem version/amendment, updating findings and actions as needed. No need to reopen incident if zero active response is required.
 
-## 23. Checklist quyết định và cập nhật sau closure
+## 23. Post-Closure Decision and Update Checklist
 
-**An toàn và impact**
+**Safety and Impact**
 
-- [ ] Đã kiểm tra có hại đang diễn ra, data/security issue, giao dịch unknown hoặc risk trigger chưa.
-- [ ] Đã xác minh user/business outcome, mẫu số, cohort, region và các đường bị loại khỏi metric.
-- [ ] Đã xem trạng thái mitigation, workaround, alert silence, queue/DLQ và điều kiện gỡ.
-- [ ] Nếu có hại đang diễn ra, on-call/IC/containment đã được kích hoạt ngay, không chờ phân loại hồ sơ.
+- [ ] Checked for ongoing harm, data/security issues, unknown transactions, or risk triggers.
+- [ ] Verified user/business outcomes, denominators, cohorts, regions, and metric-excluded paths.
+- [ ] Checked mitigations, workarounds, alert silences, queues/DLQ, and removal preconditions.
+- [ ] If ongoing harm exists, on-call/IC/containment activated immediately without waiting on record classification.
 
-**Chọn loại hồ sơ**
+**Choosing Record Type**
 
-- [ ] Episode cũ đã thực sự kết thúc theo recovery gate và stability window phù hợp chưa?
-- [ ] Có onset mới và nhu cầu điều phối độc lập không?
-- [ ] Thông tin mới chỉ là hậu quả lịch sử/amendment hay cần ứng cứu?
-- [ ] Đã chọn rõ reopen, new, related, amendment, follow-up hoặc event?
-- [ ] Nếu có nhiều record, đã kiểm tra duplicate/canonical hay các service incident riêng?
+- [ ] Did the old episode genuinely end per recovery gates and appropriate stability window?
+- [ ] Is there a fresh onset and independent coordination need?
+- [ ] Is new info solely historical amendment or needing active response?
+- [ ] Explicitly chosen reopen, new, related, amendment, follow-up, or event?
+- [ ] If multiple records exist, checked duplicate/canonical vs. independent service incidents?
 
-**Authority, SEV và lịch sử**
+**Authority, SEV, and History**
 
-- [ ] Người có quyền declare/reopen/create/close được xác định theo policy.
-- [ ] IC hiện tại, SEV hiện tại và service owners đã được chỉ định/acknowledge.
-- [ ] Không kế thừa severity cũ tự động; mọi thay đổi có timestamp, evidence và approver.
-- [ ] Giữ original `closed_at`, closure snapshot, incident ID và audit trail.
-- [ ] Relationship giữa incident có ý nghĩa, không gán nhân quả khi chỉ có tương quan.
+- [ ] Role authorized to declare/reopen/create/close identified per policy.
+- [ ] Active IC, current SEV, and service owners assigned/acknowledged.
+- [ ] Never auto-inherited old severity; changes carry timestamps, evidence, and approvers.
+- [ ] Preserved original `closed_at`, closure snapshot, incident ID, and audit trail.
+- [ ] Meaningful relationships between incidents without claiming causality from mere correlation.
 
-**Bằng chứng, communications và follow-up**
+**Evidence, Communications, and Follow-Up**
 
-- [ ] Timeline và impact snapshots mới có as-of, source, timezone và confidence.
-- [ ] Evidence manifest/links, quyền truy cập và dữ liệu nhạy cảm được kiểm soát.
-- [ ] Status page, Support, on-call, leadership và vendor được cập nhật theo scope.
-- [ ] FIX/MIT/RISK/Postmortem/action items được liên kết hai chiều và có DRI/DoD.
-- [ ] Incident liên quan có recovery criteria và closure riêng; dependency closed không tự đóng downstream.
-- [ ] Có monitoring/watch window, trigger và owner sau closure theo policy.
-- [ ] Amendment và postmortem version được lưu nếu dữ kiện lịch sử thay đổi.
+- [ ] New timelines and impact snapshots carry `as_of`, sources, timezone, and confidence.
+- [ ] Evidence manifests/links, permissions, and sensitive data properly controlled.
+- [ ] Status page, Support, on-call, leadership, and vendors updated per scope.
+- [ ] FIX/MIT/RISK/Postmortem/action items bidirectionally linked with DRI/DoD.
+- [ ] Related incidents carry independent recovery criteria and closure; closed dependency never auto-closes downstream.
+- [ ] Post-closure monitoring/watch windows, triggers, and owners assigned per policy.
+- [ ] Amendments and postmortem versions saved if historical facts changed.
 
-## Ghi nhớ
+## Takeaways
 
-**Mở lại incident cũ khi episode ban đầu chưa thực sự kết thúc hoặc closure gate bị chứng minh sai; tạo incident mới khi có một episode mới cần điều phối và đo lường độc lập; liên kết các hồ sơ khi chúng có quan hệ kỹ thuật/vận hành đáng ghi nhận.** Chỉ phát hiện thêm dữ kiện lịch sử có thể cần amendment, còn một bản sửa chưa hoàn thành thường chỉ cần follow-up — miễn là không có hại đang tiếp diễn và rủi ro được kiểm soát.
+**Reopen the old incident when the initial episode never truly ended or closure gates proved invalid; create a new incident when a fresh episode requires independent coordination and measurement; link records when they share meaningful technical or operational relationships.** Late historical discoveries may require only an amendment, while an unfinished fix usually needs only follow-up—provided no ongoing harm exists and risks stay controlled.
 
-Trong mọi trường hợp, **bảo vệ người dùng trước, phân loại hồ sơ sau**. Giữ mốc closure ban đầu, đánh giá lại impact/SEV theo bằng chứng, chỉ định IC và owner hiện tại, liên kết quan hệ đúng ý nghĩa, cập nhật thông báo và tiếp tục postmortem không đổ lỗi. Cách làm này giúp tổ chức vừa phản ứng nhanh khi sự cố quay lại, vừa giữ được dữ liệu vận hành trung thực để cải tiến runbook, bản sửa và diễn tập cho những lần tiếp theo.
+In all cases, **protect users first, classify records second**. Preserve initial closure milestones, re-evaluate impact/SEV from evidence, assign active IC and owners, link meaningful relationships, update notices, and continue blameless postmortems. This discipline lets organizations react fast when trouble returns while keeping honest operational data to improve runbooks, fixes, and drills next time.

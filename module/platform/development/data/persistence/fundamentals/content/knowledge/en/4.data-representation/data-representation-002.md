@@ -1,118 +1,118 @@
-# Mã hóa ký tự, Unicode và lựa chọn charset
+# Character Encoding, Unicode, and Charset Selection
 
-> **Chương:** Biểu diễn dữ liệu  
+> **Chapter:** Data Representation  
 > **Module:** DATA_PERSISTENCE_FUNDAMENTALS  
-> **Phạm vi:** Biểu diễn, lưu trữ và truy xuất văn bản trong ứng dụng Java, từ Unicode và mã hóa byte đến thiết kế schema, truy vấn, chỉ mục, bảo mật, khôi phục và tiến hóa dữ liệu.
+> **Scope:** Representing, storing, and retrieving text in Java applications, from Unicode and byte encoding to schema design, querying, indexing, security, recovery, and data evolution.
 
-## 1. Vấn đề thực tế: dữ liệu vẫn còn nhưng chữ đã hỏng
+## 1. Real-World Problem: Data Still Exists, but Text Is Corrupted
 
-Một ứng dụng Java nhận tên khách hàng **“Nguyễn Thị Ánh”**, ghi xuống tệp rồi nhập vào cơ sở dữ liệu. Ở giao diện nhập, tên hiển thị đúng; sau khi xuất báo cáo CSV, một số ký tự trở thành dấu hỏi hoặc chuỗi vô nghĩa. Cùng lúc, một khách hàng khác nhập tên có emoji và gặp lỗi lưu dữ liệu.
+A Java application receives the customer name **"Nguyễn Thị Ánh"**, writes it to a file, and imports it into a database. In the input UI, the name displays properly; after exporting a CSV report, some characters turn into question marks or gibberish. At the same time, another customer enters a name containing an emoji and encounters a data-saving error.
 
-Những sự cố đó có thể xảy ra dù ứng dụng đã chọn một hệ quản trị cơ sở dữ liệu có khả năng lưu bền vững. Persistence giải quyết việc **giữ lại dữ liệu qua thời gian**; còn biểu diễn dữ liệu quyết định **các byte được hiểu thành ký tự nào** khi ghi và đọc lại.
+Such incidents can occur even when the application uses a database management system capable of durable storage. Persistence solves **retaining data over time**; data representation determines **which characters the bytes are interpreted as** when written and read back.
 
-Ví dụ, ký tự `é` được biểu diễn trong UTF-8 bằng hai byte `C3 A9`. Nếu những byte này bị đọc nhầm là Windows-1252, chúng có thể xuất hiện thành `Ã©`. Dữ liệu nguyên gốc vẫn có thể nằm trong tệp, nhưng quá trình giải mã đã dùng sai charset.
+For instance, the character `é` is represented in UTF-8 by the two bytes `C3 A9`. If these bytes are misread as Windows-1252, they may appear as `Ã©`. The original data may still reside in the file, but the decoding step used the wrong charset.
 
-Hệ thống lưu trữ đáng tin cậy phải thỏa cả hai mục tiêu:
+A reliable storage system must satisfy both goals:
 
-1. **Độ bền (durability):** dữ liệu đã được xác nhận ghi thành công có thể được phục hồi theo cam kết của hệ thống.
-2. **Tính toàn vẹn biểu diễn:** văn bản được mã hóa, truyền, lưu và giải mã nhất quán, giữ đúng nội dung mà nghiệp vụ muốn bảo toàn.
+1. **Durability:** data acknowledged as successfully written can be recovered according to the system's guarantees.
+2. **Representational integrity:** text is encoded, transmitted, stored, and decoded consistently, preserving the exact content the business intends to retain.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích sự khác nhau giữa **ký tự**, **Unicode code point**, **UTF-16 code unit**, **grapheme cluster**, **charset** và **encoding**.
-- Phân biệt UTF-8, UTF-16, UTF-32 và các charset cũ; chọn charset phù hợp cho tệp, API và cơ sở dữ liệu.
-- Dùng API Java chỉ định charset rõ ràng khi đọc/ghi byte, phát hiện dữ liệu mã hóa không hợp lệ và chuẩn hóa Unicode khi cần.
-- Hiểu ảnh hưởng của Unicode tới so sánh chuỗi, ràng buộc duy nhất, độ dài trường, chỉ mục và tìm kiếm.
-- Xác định điểm phát sinh mojibake, lập kế hoạch chuyển đổi dữ liệu và kiểm thử xuyên toàn bộ đường đi của persistence.
+- Explain the difference between **character**, **Unicode code point**, **UTF-16 code unit**, **grapheme cluster**, **charset**, and **encoding**.
+- Distinguish UTF-8, UTF-16, UTF-32, and legacy charsets; choose an appropriate charset for files, APIs, and databases.
+- Use Java APIs that specify charsets explicitly when reading/writing bytes, detect invalid encoded data, and normalize Unicode when needed.
+- Understand how Unicode affects string comparison, uniqueness constraints, field lengths, indexes, and search.
+- Pinpoint where mojibake originates, plan data migrations, and test across the full persistence path.
 
-## 2. Unicode là tập mã ký tự; UTF-8 là cách mã hóa thành byte
+## 2. Unicode Is a Character Set; UTF-8 Is an Encoding to Bytes
 
-**Unicode** là tiêu chuẩn gán định danh số cho các ký tự và ký hiệu văn bản. Những định danh đó gọi là **code point**, thường viết dạng `U+XXXX` hoặc `U+XXXXX`.
+**Unicode** is a standard that assigns numeric identifiers to text characters and symbols. Those identifiers are called **code points**, usually written as `U+XXXX` or `U+XXXXX`.
 
-Ví dụ:
+Examples:
 
-| Văn bản | Unicode code point | Ghi chú |
+| Text | Unicode Code Point | Notes |
 | --- | --- | --- |
-| `A` | `U+0041` | Chữ Latin A |
-| `á` | `U+00E1` | Chữ a có dấu sắc dạng dựng sẵn |
-| `ắ` | `U+1EAF` | Chữ a có dấu breve và sắc dạng dựng sẵn |
-| `€` | `U+20AC` | Ký hiệu euro |
-| `😀` | `U+1F600` | Emoji ngoài Basic Multilingual Plane |
+| `A` | `U+0041` | Latin letter A |
+| `á` | `U+00E1` | Precomposed lowercase a with acute |
+| `ắ` | `U+1EAF` | Precomposed lowercase a with breve and acute |
+| `€` | `U+20AC` | Euro sign |
+| `😀` | `U+1F600` | Emoji outside the Basic Multilingual Plane |
 
-Unicode không quy định rằng mọi code point phải chiếm đúng một byte, hai byte hay bốn byte trong mọi hệ thống. Để lưu hoặc truyền văn bản, ta chọn một **Unicode Transformation Format** như UTF-8 hoặc UTF-16 nhằm chuyển chuỗi code point thành các đơn vị mã hóa rồi thành byte.
+Unicode does not mandate that every code point occupy exactly one, two, or four bytes across all systems. To store or transmit text, we pick a **Unicode Transformation Format** such as UTF-8 or UTF-16 to convert a sequence of code points into code units and then into bytes.
 
-> **Điểm cốt lõi:** `U+1F600` là định danh Unicode của emoji. Dãy byte `F0 9F 98 80` là cách UTF-8 mã hóa emoji đó. Hai thứ thuộc hai tầng khái niệm khác nhau.
+> **Key takeaway:** `U+1F600` is the Unicode identifier of the emoji. The byte sequence `F0 9F 98 80` is how UTF-8 encodes that emoji. These belong to two distinct conceptual layers.
 
-### 2.1. Ký tự nhìn thấy không luôn là một code point
+### 2.1. A Visible Character Is Not Always One Code Point
 
-Người dùng nhìn thấy một **ký tự hiển thị** (*grapheme cluster*), nhưng nó có thể gồm nhiều code point. Ví dụ, chữ `ắ` có thể được lưu dưới hai dạng tương đương theo chuẩn hóa Unicode:
+A user sees a **display character** (*grapheme cluster*), yet it may consist of multiple code points. For example, the letter `ắ` can be stored in two canonically equivalent Unicode forms:
 
 ~~~text
-Dạng dựng sẵn:
+Precomposed form:
     U+1EAF  LATIN SMALL LETTER A WITH BREVE AND ACUTE
 
-Dạng phân rã:
+Decomposed form:
     U+0061  LATIN SMALL LETTER A
     U+0306  COMBINING BREVE
     U+0301  COMBINING ACUTE ACCENT
 ~~~
 
-Cả hai cách có thể hiển thị như cùng một chữ “ắ”, nhưng **dãy code point và dãy byte khác nhau**. Một emoji gia đình hoặc cờ có thể còn gồm nhiều code point ghép với nhau.
+Both forms can render as the same letter "ắ", yet **their code point sequences and byte sequences differ**. A family or flag emoji can consist of even more combined code points.
 
-Vì vậy, cần phân biệt:
+Therefore, we must distinguish:
 
-| Đơn vị | Dùng để làm gì? | Có phải “số ký tự người dùng nhìn thấy” không? |
+| Unit | What Is It Used For? | Is It "User-Perceived Characters"? |
 | --- | --- | --- |
-| **Byte** | Lưu, truyền, tính kích thước dữ liệu | Không |
-| **Code unit** | Đơn vị của UTF-8/UTF-16/UTF-32 | Không |
-| **Code point** | Định danh Unicode | Không nhất thiết |
-| **Grapheme cluster** | Nhóm code point tạo một ký tự hiển thị | Gần với điều người dùng nhận biết hơn |
+| **Byte** | Storing, transmitting, calculating data size | No |
+| **Code unit** | Encoding unit of UTF-8/UTF-16/UTF-32 | No |
+| **Code point** | Unicode identifier | Not necessarily |
+| **Grapheme cluster** | Group of code points forming one visible character | Closer to what users perceive |
 
-Trong Java, `String.length()` trả về **số UTF-16 code unit**, không phải số ký tự người dùng nhìn thấy.
+In Java, `String.length()` returns the **number of UTF-16 code units**, not the number of visible characters.
 
-## 3. Charset và các cách mã hóa thường gặp
+## 3. Charsets and Common Encodings
 
-**Charset** là tập ký tự cùng ánh xạ giữa ký tự và dạng mã hóa. Khi nói “đọc văn bản bằng UTF-8”, ta yêu cầu bộ giải mã dùng quy tắc UTF-8 để diễn giải chuỗi byte thành văn bản.
+A **charset** is a character set together with a mapping between characters and their encoded representation. When we say "read text as UTF-8," we instruct the decoder to apply UTF-8 rules to interpret a byte sequence as text.
 
-| Charset/encoding | Cách biểu diễn | Ưu điểm, phạm vi và lưu ý |
+| Charset/Encoding | Representation | Strengths, Scope, and Notes |
 | --- | --- | --- |
-| **UTF-8** | 1–4 byte cho mỗi Unicode scalar value | Tương thích ASCII ở các ký tự ASCII; phù hợp hầu hết API, JSON, tệp và hệ thống hiện đại |
-| **UTF-16LE / UTF-16BE** | 1 hoặc 2 code unit 16-bit cho code point hợp lệ | Có thứ tự byte little/big endian; code point ngoài BMP cần cặp surrogate |
-| **UTF-32LE / UTF-32BE** | Mỗi code point được mã hóa trong một đơn vị 32-bit | Dễ định vị code point nhưng thường tốn chỗ cho văn bản thông dụng |
-| **US-ASCII** | 1 byte, tập ký tự giới hạn | Không mã hóa đầy đủ tiếng Việt hay emoji |
-| **ISO-8859-1 / Windows-1252 và bộ mã cũ** | Thường 1 byte với bộ ký tự hạn chế | Cần biết chính xác bảng mã khi nhập dữ liệu lịch sử; không phù hợp làm mặc định cho dữ liệu Unicode mới |
+| **UTF-8** | 1–4 bytes per Unicode scalar value | ASCII-compatible for ASCII characters; suitable for most APIs, JSON, files, and modern systems |
+| **UTF-16LE / UTF-16BE** | 1 or 2 16-bit code units for valid code points | Has little/big endian byte order; non-BMP code points require surrogate pairs |
+| **UTF-32LE / UTF-32BE** | Each code point encoded in one 32-bit unit | Easy code point indexing, but typically space-heavy for common text |
+| **US-ASCII** | 1 byte, limited character set | Cannot encode full Vietnamese or emoji |
+| **ISO-8859-1 / Windows-1252 and legacy encodings** | Typically 1 byte with restricted character repertoires | Requires knowing exact code page when importing legacy data; unsuitable as default for new Unicode data |
 
-**UTF-8 thường là lựa chọn mặc định cho dữ liệu văn bản cần lưu và trao đổi giữa nhiều hệ thống.** Nó mã hóa đủ mọi Unicode scalar value hợp lệ, không phụ thuộc endian và giữ nguyên byte cho vùng ASCII.
+**UTF-8 is usually the default choice for text data stored and exchanged across systems.** It encodes every valid Unicode scalar value, has no endianness dependency, and preserves identical bytes for the ASCII range.
 
-UTF-8 không đồng nghĩa với ASCII: một file chứa toàn ASCII có cùng byte khi mã hóa bằng UTF-8, nhưng một file tiếng Việt hoặc emoji cần các byte bổ sung.
+UTF-8 is not synonymous with ASCII: an ASCII-only file produces identical bytes under UTF-8, whereas a file containing Vietnamese or emoji requires additional bytes.
 
-### 3.1. Ví dụ kích thước byte
+### 3.1. Byte Size Examples
 
-| Văn bản | UTF-8 (hex) | Số byte UTF-8 | Số UTF-16 code unit |
+| Text | UTF-8 (hex) | UTF-8 Byte Count | UTF-16 Code Unit Count |
 | --- | --- | ---: | ---: |
 | `A` | `41` | 1 | 1 |
 | `á` | `C3 A1` | 2 | 1 |
-| `ắ` (dạng NFC) | `E1 BA AF` | 3 | 1 |
+| `ắ` (NFC form) | `E1 BA AF` | 3 | 1 |
 | `😀` | `F0 9F 98 80` | 4 | 2 |
-| `a + ◌̆ + ◌́` (dạng phân rã của “ắ”) | `61 CC 86 CC 81` | 5 | 3 |
+| `a + ◌̆ + ◌́` (decomposed form of "ắ") | `61 CC 86 CC 81` | 5 | 3 |
 
-Lưu ý: ký tự hiển thị “ắ” ở hai hàng cuối liên quan có thể trông giống nhau, nhưng độ dài và dãy byte khác nhau. Các số trong bảng áp dụng đúng dãy code point được mô tả.
+Note: the visible character "ắ" in the last two related rows may look identical, yet their lengths and byte sequences differ. The numbers in the table apply specifically to the described code point sequences.
 
 ### 3.2. Byte Order Mark (BOM)
 
-**BOM** là dấu ở đầu một số luồng văn bản giúp báo thứ tự byte hoặc nhận diện định dạng. UTF-16 thường cần xác định **LE/BE** nếu nguồn không có hợp đồng rõ. UTF-8 không cần BOM để xác định thứ tự byte; nếu có, BOM UTF-8 là dãy `EF BB BF`.
+A **BOM** is a marker at the beginning of some text streams that indicates byte order or helps identify the format. UTF-16 generally needs **LE/BE** specified unless the source has an explicit contract. UTF-8 does not need a BOM to determine byte order; when present, a UTF-8 BOM is the sequence `EF BB BF`.
 
-Khi nhập CSV hoặc tệp văn bản:
+When importing CSV or text files:
 
-- Một tệp UTF-8 **có BOM** có thể khiến bộ đọc coi ký tự `U+FEFF` là một phần của tên cột đầu tiên nếu không xử lý.
-- Một tệp UTF-8 **không BOM** vẫn là tệp UTF-8 hợp lệ.
-- Không nên tự thêm/xóa BOM ngẫu nhiên; hãy định nghĩa định dạng đầu vào, bộ đọc và quy tắc kiểm tra nhất quán.
+- A UTF-8 file **with a BOM** may cause a reader to treat `U+FEFF` as part of the first column header if unhandled.
+- A UTF-8 file **without a BOM** is still a valid UTF-8 file.
+- Do not add or strip a BOM haphazardly; define the input format, reader behavior, and validation rules consistently.
 
-## 4. Java String: code unit, code point và byte
+## 4. Java String: Code Units, Code Points, and Bytes
 
-API `String` của Java sử dụng **ngữ nghĩa đánh chỉ số theo UTF-16 code unit**. Code point ngoài vùng Basic Multilingual Plane được thể hiện bởi **cặp surrogate** trong các thao tác ký tự của Java.
+Java's `String` API uses **UTF-16 code unit indexing semantics**. Code points outside the Basic Multilingual Plane are represented by **surrogate pairs** in Java character operations.
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -133,42 +133,42 @@ public class UnicodeMeasure {
 }
 ~~~
 
-Trong `"Aắ😀"`, chữ A chiếm 1 byte UTF-8, “ắ” chiếm 3 byte và emoji chiếm 4 byte; tổng cộng **8 byte**. Ở mức `String.length()`, emoji dùng hai UTF-16 code unit nên giá trị là **4**, còn số code point là **3**.
+In `"Aắ😀"`, the letter A takes 1 UTF-8 byte, "ắ" takes 3 bytes, and the emoji takes 4 bytes; totaling **8 bytes**. At the `String.length()` level, the emoji uses two UTF-16 code units so the value is **4**, while the code point count is **3**.
 
-**Không dùng `substring(i, i + 1)` để cắt “một ký tự người dùng nhìn thấy” theo giả định mỗi ký tự là một code unit**: thao tác đó có thể cắt giữa cặp surrogate hoặc giữa chữ và dấu kết hợp. Với xử lý ký tự hiển thị, cần cơ chế phân đoạn grapheme theo chuẩn thích hợp; số code point cũng chưa đủ cho mọi ngôn ngữ/emoji.
+**Do not use `substring(i, i + 1)` to slice "one user-visible character" assuming each character is one code unit**: doing so can split in the middle of a surrogate pair or between a base letter and its combining marks. For handling display characters, you need grapheme segmentation according to the appropriate standard; counting code points is also insufficient for all scripts/emojis.
 
-Chi tiết cách JVM cất chuỗi trong heap có thể được tối ưu theo phiên bản, nhưng **hợp đồng API của `String` vẫn dựa trên UTF-16 code unit**. Không nên suy ra một Java `char` luôn tương đương một ký tự Unicode đầy đủ.
+How the JVM stores strings internally on the heap may be optimized across versions, yet **`String`'s API contract remains based on UTF-16 code units**. Never assume a Java `char` always corresponds to a full Unicode character.
 
-## 5. Hành trình của văn bản qua một ứng dụng Java
+## 5. The Journey of Text Through a Java Application
 
-Một yêu cầu web lưu tên khách có thể đi qua nhiều ranh giới mã hóa:
+A web request saving a customer name may cross multiple encoding boundaries:
 
 ~~~mermaid
 flowchart LR
-    A["Bàn phím / trình duyệt"] --> B["HTTP / JSON byte"]
-    B --> C["Giải mã theo giao thức"]
-    C --> D["String Java"]
+    A["Keyboard / Browser"] --> B["HTTP / JSON bytes"]
+    B --> C["Decode per protocol"]
+    C --> D["Java String"]
     D --> E["JDBC / Driver"]
-    E --> F[("Cơ sở dữ liệu")]
-    F --> G["Driver đọc và giải mã"]
-    G --> H["String Java khi truy xuất"]
-    H --> I["API / CSV / giao diện"]
+    E --> F[("Database")]
+    F --> G["Driver reads and decodes"]
+    G --> H["Java String on retrieval"]
+    H --> I["API / CSV / UI"]
 ~~~
 
-Điều cần bảo vệ là **ý nghĩa văn bản ở từng ranh giới**:
+What must be preserved is **text meaning at every boundary**:
 
-1. Request HTTP/JSON có định dạng văn bản thống nhất (JSON trao đổi giữa hệ thống theo RFC 8259 dùng UTF-8).
-2. Bộ giải mã của ứng dụng đọc đúng byte và nhận ra dữ liệu không hợp lệ.
-3. Logic Java xử lý `String` với quy tắc so sánh/chuẩn hóa đã xác định.
-4. JDBC driver và kết nối database trao đổi text theo mã hóa phù hợp.
-5. Database, schema và collation lưu giữ và so sánh dữ liệu theo hợp đồng.
-6. Khi xuất CSV, XML hoặc ghi log, bộ mã đầu ra phải được chỉ định rõ.
+1. HTTP/JSON requests share a consistent text format (JSON exchanged between systems per RFC 8259 uses UTF-8).
+2. The application's decoder reads the exact bytes and detects invalid data.
+3. Java logic processes `String` using defined comparison/normalization rules.
+4. The JDBC driver and database connection exchange text under the proper encoding.
+5. The database, schema, and collation store and compare data per the contract.
+6. When exporting CSV, XML, or writing logs, the output encoding must be explicitly specified.
 
-**Lưu đúng byte nhưng giải mã sai** sẽ làm chữ hiển thị lỗi; **mã hóa lại từ chuỗi đã sai** có thể khiến lỗi trở thành dữ liệu mới được lưu bền vững. Vì vậy, nhận diện lỗi sớm có giá trị hơn việc cố “sửa chữ” sau khi đã ghi đè dữ liệu gốc.
+**Storing the right bytes but decoding them wrong** corrupts display; **re-encoding from an already corrupted string** can turn the corruption into newly persisted data. Therefore, detecting errors early is far more valuable than trying to "fix text" after overwriting the original data.
 
-## 6. Đọc và ghi tệp văn bản bằng charset tường minh
+## 6. Reading and Writing Text Files with an Explicit Charset
 
-Với Java, có thể sử dụng `StandardCharsets.UTF_8` để tránh phụ thuộc ngầm vào charset mặc định của môi trường.
+In Java, you can use `StandardCharsets.UTF_8` to avoid implicitly depending on the environment's default charset.
 
 ~~~java
 import java.io.IOException;
@@ -191,21 +191,21 @@ public class TextFileDemo {
 }
 ~~~
 
-Ví dụ minh họa **round trip ký tự** trong điều kiện tệp không hỏng và không có tác nhân khác thay đổi. `Files.writeString` không tự cung cấp transaction hay tất cả cam kết crash consistency: ghi dở, hỏng thiết bị, cạnh tranh giữa nhiều tiến trình hoặc mất điện vẫn phải được xử lý theo yêu cầu persistence.
+This example demonstrates a **character round trip** assuming the file is uncorrupted and unmodified by external actors. `Files.writeString` does not automatically provide transactions or full crash consistency guarantees: partial writes, hardware failure, multi-process contention, or power loss must still be addressed per persistence requirements.
 
-Đối với tệp lớn, có thể dùng `Files.newBufferedReader(path, StandardCharsets.UTF_8)` và `Files.newBufferedWriter(...)`; nên xử lý theo luồng thay vì luôn đọc toàn bộ tệp vào một `String`. Đối với dữ liệu nhị phân như ảnh, PDF, file nén, **không giải mã tùy tiện thành String**; hãy dùng byte stream và hợp đồng định dạng riêng.
+For large files, use `Files.newBufferedReader(path, StandardCharsets.UTF_8)` and `Files.newBufferedWriter(...)`; process via streaming rather than always loading the entire file into a single `String`. For binary data such as images, PDFs, or compressed files, **do not arbitrarily decode into a String**; use byte streams and an explicit format contract.
 
-### 6.1. Charset mặc định không phải hợp đồng dữ liệu
+### 6.1. Default Charset Is Not a Data Contract
 
-Một số API cũ sử dụng charset mặc định nếu không truyền tham số. Trên các phiên bản Java và môi trường khác nhau, charset mặc định có thể khác nhau; Java 18 trở lên chuẩn hóa mặc định là UTF-8 trong phần lớn cấu hình thông thường theo JEP 400, song vẫn tồn tại ngoại lệ/cấu hình.
+Some older APIs use the default charset when no parameter is passed. Across Java versions and environments, the default charset can vary; Java 18+ standardizes the default to UTF-8 in most typical configurations under JEP 400, though exceptions and overrides still exist.
 
-Vì thế, mã nguồn xử lý dữ liệu bền vững nên viết rõ `StandardCharsets.UTF_8` ở các điểm chuyển **văn bản ↔ byte**. Điều này giúp người khác đọc code biết chính xác hợp đồng tệp mà không phải đoán theo hệ điều hành hoặc máy chạy.
+Therefore, durable data-handling code should explicitly specify `StandardCharsets.UTF_8` at **text ↔ byte** conversion points. This tells anyone reading the code the exact file contract without guessing from the operating system or host machine.
 
-## 7. Giải mã không hợp lệ: phát hiện thay vì âm thầm thay ký tự
+## 7. Invalid Decoding: Fail Fast Instead of Silently Replacing Characters
 
-Nếu luồng byte không phải UTF-8 hợp lệ, một số API giải mã có thể **thay ký tự lỗi** bằng ký tự thay thế `�` (`U+FFFD`). Việc thay thế giúp hiển thị tiếp nhưng có thể làm mất khả năng khôi phục nội dung gốc.
+If a byte stream is not valid UTF-8, some decoding APIs may **replace bad bytes** with the replacement character `` (`U+FFFD`). Replacement allows display to continue but can destroy the ability to recover the original content.
 
-Khi nhập dữ liệu cần chính xác, có thể yêu cầu bộ giải mã **báo lỗi**:
+When importing data that requires accuracy, configure the decoder to **report errors**:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -231,37 +231,37 @@ public class StrictUtf8Decode {
         try {
             decodeUtf8(invalid);
         } catch (CharacterCodingException ex) {
-            System.out.println("UTF-8 khong hop le");
+            System.out.println("Invalid UTF-8");
         }
     }
 }
 ~~~
 
-Hai byte `C3 28` không phải một chuỗi UTF-8 hợp lệ: byte tiếp theo sau `C3` không phải continuation byte cần thiết. Nếu hệ thống tự thay bằng `U+FFFD` rồi lưu, dữ liệu đầu vào hỏng đã bị hợp thức hóa thành văn bản mới.
+The two bytes `C3 28` are not a valid UTF-8 sequence: the byte following `C3` is not a required continuation byte. If the system silently substitutes `U+FFFD` and saves it, corrupted input has been legitimized as new text.
 
-Với dữ liệu quan trọng, quy trình nhập nên:
+For critical data, an ingestion pipeline should:
 
-- Xác định charset từ **hợp đồng nguồn** hoặc metadata đáng tin cậy.
-- Giải mã với chính sách lỗi được quyết định rõ: báo lỗi, cách ly bản ghi hay thay thế có kiểm soát.
-- Giữ byte gốc ở nơi an toàn nếu cần điều tra/khôi phục, cùng mã lỗi và nguồn nhập.
-- Không tự động thử hàng loạt bảng mã rồi chấp nhận kết quả “trông có vẻ đúng” mà không kiểm chứng.
+- Determine the charset from the **source contract** or trusted metadata.
+- Decode with an explicitly decided error policy: reject, quarantine the record, or replace under controlled rules.
+- Retain the original bytes safely if investigation/recovery is needed, along with error codes and source origin.
+- Never cycle blindly through multiple code pages and accept whatever result "looks right" without verification.
 
-Các thuật toán phát hiện encoding dựa trên thống kê chỉ **ước đoán**. Một chuỗi byte có thể hợp lệ dưới nhiều charset, nhưng lại mang nghĩa hoàn toàn khác nhau.
+Statistical encoding detection algorithms only **guess**. A byte sequence can be valid under multiple charsets while carrying completely different meanings.
 
-## 8. Unicode normalization: cùng cách nhìn, khác dãy mã
+## 8. Unicode Normalization: Same Appearance, Different Code Sequences
 
-Trong lưu trữ lâu dài, cùng một tên hoặc mã định danh có thể được nhập từ những thiết bị/hệ điều hành khác nhau. Một bên sinh Unicode dạng dựng sẵn, bên còn lại sinh chữ cái nền và dấu kết hợp.
+In long-term storage, the same name or identifier may be entered from different devices or operating systems. One produces precomposed Unicode, while another produces base letters with combining marks.
 
-**Unicode normalization** là quy trình biến đổi chuỗi về một dạng nhất quán.
+**Unicode normalization** is the process of transforming strings into a consistent form.
 
-| Dạng | Ý nghĩa | Sử dụng thận trọng |
+| Form | Meaning | Cautious Usage |
 | --- | --- | --- |
-| **NFC** | Canonical composition; ưu tiên dạng dựng sẵn khi có thể | Thường hợp lý để thống nhất văn bản Unicode lưu và so khớp |
-| **NFD** | Canonical decomposition | Hữu ích trong các bài toán phân tích dấu, tương thích một số nguồn |
-| **NFKC** | Compatibility decomposition rồi composition | Có thể gộp ký tự khác nhau về nghĩa trình bày; phải xét yêu cầu nghiệp vụ |
-| **NFKD** | Compatibility decomposition | Có thể làm mất khác biệt kiểu ký tự; không phải mặc định cho dữ liệu gốc |
+| **NFC** | Canonical composition; prefers precomposed forms where available | Generally reasonable for unifying stored and matched Unicode text |
+| **NFD** | Canonical decomposition | Useful for diacritic analysis or compatibility with certain sources |
+| **NFKC** | Compatibility decomposition followed by composition | Can merge characters with distinct semantic/presentational roles; assess business requirements |
+| **NFKD** | Compatibility decomposition | Can lose stylistic character distinctions; not a default for raw source data |
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -284,100 +284,100 @@ public class NormalizeDemo {
 }
 ~~~
 
-**Không phải mọi ký tự có hình dáng giống nhau đều canonically equivalent.** Một chữ Latin “a” và chữ từ bảng chữ cái khác có vẻ giống “a” có thể là code point khác và không được NFC hợp nhất. Chuẩn hóa NFC cũng **không** tự thực hiện chuyển chữ hoa thành chữ thường hoặc bỏ dấu để tìm kiếm.
+**Not all visually similar characters are canonically equivalent.** A Latin letter "a" and a similar-looking character from another script have different code points and are not merged by NFC. NFC normalization also does **not** perform case folding or accent stripping for search.
 
-### 8.1. Chuẩn hóa lúc nào?
+### 8.1. When Should You Normalize?
 
-Phụ thuộc loại dữ liệu:
+It depends on the type of data:
 
-- **Tên hiển thị:** có thể lưu dạng NFC để thống nhất biểu diễn; vẫn cần giữ nguyên thông tin người dùng mong muốn nếu sản phẩm đòi hỏi.
-- **Khóa tìm kiếm/canonical key:** xác định rõ cách chuẩn hóa, case folding và phiên bản quy tắc; tính khóa ở một nơi thống nhất.
-- **Mã định danh kỹ thuật:** cân nhắc giới hạn tập ký tự được phép (ví dụ ID ASCII) nếu yêu cầu nghiệp vụ cho phép.
-- **Mật khẩu hoặc dữ liệu đã được ký/định danh bằng hash:** không tự ý chuẩn hóa khi chưa có quy tắc đã thỏa thuận; thay byte có thể thay kết quả kiểm chứng.
-- **Văn bản pháp lý hoặc bản gốc cần bằng chứng byte:** giữ riêng byte nguồn nếu tính toàn vẹn bit là yêu cầu, cùng bản văn đã giải mã khi cần tìm kiếm.
+- **Display names:** can be stored in NFC to unify representation; still preserve exact user intent if required by the product.
+- **Search / canonical keys:** explicitly define normalization, case folding, and rule versions; compute the key in one consistent place.
+- **Technical identifiers:** consider restricting the allowed character set (e.g., ASCII IDs) if business requirements allow.
+- **Passwords or signed/hashed data:** do not normalize arbitrarily without an agreed rule; changing bytes alters verification results.
+- **Legal text or originals requiring byte evidence:** keep the raw source bytes separately if bit-level integrity is required, alongside decoded text for search.
 
-Nếu đã có dữ liệu, đổi quy tắc chuẩn hóa có thể làm hai khóa trước đây khác nhau trở thành trùng nhau. Migration cần phát hiện collision và xử lý nghiệp vụ trước khi thêm ràng buộc duy nhất.
+If data already exists, changing normalization rules can cause two previously distinct keys to collide. Migrations must detect collisions and resolve them at the business level before adding uniqueness constraints.
 
-## 9. So sánh chuỗi, locale và collation không phải chuyện của UTF-8
+## 9. String Comparison, Locale, and Collation Are Not UTF-8's Job
 
-Encoding trả lời **lưu thành byte thế nào**. **Collation** trả lời **so sánh và sắp xếp chuỗi thế nào**. Hai chuỗi có byte khác nhau có thể được xem như bằng nhau hoặc gần nhau tùy quy tắc collation, ngôn ngữ và cấu hình hệ quản trị.
+Encoding answers **how to store as bytes**. **Collation** answers **how to compare and sort strings**. Two strings with different bytes may be considered equal or ordered near each other depending on collation rules, language, and DBMS configuration.
 
-Ví dụ, hệ thống tra cứu tên có thể muốn:
+For example, a name lookup system might want:
 
-- Tìm không phân biệt hoa/thường: `An` và `an` được tìm chung.
-- Tìm có phân biệt dấu: `ma`, `má`, `mà` là những từ khác nhau.
-- Sắp xếp tên theo quy tắc ngôn ngữ của người dùng, không theo byte UTF-8.
-- Ràng buộc khóa tài khoản độc lập với cách viết tên hiển thị.
+- Case-insensitive search: `An` and `an` match together.
+- Accent-sensitive search: `ma`, `má`, `mà` are distinct words.
+- Names sorted by the user's language rules, not by raw UTF-8 byte order.
+- Account key uniqueness independent of display name formatting.
 
-Mỗi mục tiêu cần được định nghĩa riêng. Không nên suy rằng “lưu UTF-8” sẽ tự động đáp ứng việc so khớp không phân biệt dấu hoặc thứ tự từ điển tiếng Việt.
+Each goal must be defined separately. Do not assume "storing UTF-8" automatically provides accent-insensitive matching or Vietnamese dictionary ordering.
 
-### 9.1. So sánh phía Java
+### 9.1. Java-Side Comparison
 
-`String.equals` so sánh các đơn vị ký tự của chuỗi, vì vậy hai chuỗi canonical equivalent nhưng chưa chuẩn hóa có thể trả về `false`.
+`String.equals` compares the string's character units, so two canonically equivalent unnormalized strings can return `false`.
 
-`String.equalsIgnoreCase` có một số quy tắc bỏ qua khác biệt hoa/thường nhưng **không phải giải pháp hoàn chỉnh cho mọi ngôn ngữ, full case folding, normalization và collation**. Với sắp xếp hiển thị theo locale, Java cung cấp `java.text.Collator`; các đặc tính và dữ liệu locale cần được kiểm thử với bộ từ thực tế của ứng dụng.
+`String.equalsIgnoreCase` applies basic case-ignoring rules, yet it is **not a complete solution for all languages, full case folding, normalization, and collation**. For locale-sensitive display sorting, Java provides `java.text.Collator`; its behavior and locale data should be tested against the application's actual vocabulary.
 
-Với khóa nghiệp vụ cần tính duy nhất, nên quy định một chính sách canonicalization riêng, có thử nghiệm và không phụ thuộc ngầm vào locale của máy chạy.
+For business keys requiring uniqueness, define an explicit, tested canonicalization policy that does not implicitly depend on the host machine's default locale.
 
-### 9.2. So sánh phía database
+### 9.2. Database-Side Comparison
 
-Database có thể áp dụng collation ở mức database, bảng, cột, biểu thức hoặc index tùy sản phẩm. Collation ảnh hưởng đến:
+Databases can apply collation at the database, table, column, expression, or index level depending on the product. Collation affects:
 
-- Kết quả `ORDER BY`, phép so sánh, lọc theo chuỗi.
-- Hành vi ràng buộc `UNIQUE` với một số kiểu/collation.
-- Kế hoạch dùng index và việc thay đổi collation/index theo phiên bản.
+- `ORDER BY` results, comparisons, and string filters.
+- `UNIQUE` constraint behavior for certain types/collations.
+- Index usage plans and changes to collation/indexes across versions.
 
-Đừng giả định mọi database xử lý Unicode, ký tự hoa/thường và dấu giống nhau. Nếu một ứng dụng kiểm tra trùng bằng Java nhưng database dùng so sánh khác, kết quả giữa hai tầng có thể mâu thuẫn.
+Do not assume all databases handle Unicode, case, and diacritics identically. If an application checks duplicates in Java while the database uses a different comparison rule, the two layers can conflict.
 
-**Thiết kế an toàn:** định nghĩa rõ nội dung gốc cần hiển thị, khóa tìm kiếm đã chuẩn hóa (nếu cần), cùng các ràng buộc database tương ứng; dùng chính database để bảo đảm uniqueness ở thời điểm ghi đồng thời.
+**Safe design:** clearly define the original content for display, the normalized search key (if needed), and matching database constraints; rely on the database itself to enforce uniqueness under concurrent writes.
 
-## 10. Unicode ảnh hưởng đến độ dài trường và dung lượng lưu trữ
+## 10. How Unicode Affects Field Length and Storage Size
 
-Trường `VARCHAR(100)` không nên được diễn giải đơn giản thành “tối đa 100 byte” cho mọi hệ quản trị. Quy tắc độ dài có thể tính theo ký tự/code point hoặc byte tùy sản phẩm, kiểu cột và charset.
+`VARCHAR(100)` should not simply be interpreted as "up to 100 bytes" across all DBMSs. Length limits may be measured in characters/code points or bytes depending on the product, column type, and charset.
 
-Ví dụ PostgreSQL trên database mã hóa UTF-8:
+PostgreSQL example on a UTF-8 encoded database:
 
 ~~~sql
 SELECT
     char_length('ắ') AS characters,
     octet_length('ắ') AS bytes;
--- characters = 1; bytes = 3 trong UTF-8
+-- characters = 1; bytes = 3 in UTF-8
 ~~~
 
-Ngay cả giới hạn theo ký tự/code point cũng không luôn tương đương **100 ký tự hiển thị** vì một grapheme cluster có thể gồm nhiều code point. Nếu sản phẩm yêu cầu giới hạn UI theo ký tự người dùng nhìn thấy, cần một cơ chế phân đoạn grapheme có kiểm chứng và quy tắc nhất quán giữa client/server.
+Even character/code-point limits do not always match **100 visible characters** because one grapheme cluster can contain multiple code points. If a product enforces a UI limit by user-perceived characters, it needs a verified grapheme segmentation mechanism and consistent rules between client and server.
 
-### 10.1. Tại sao phải đo theo byte?
+### 10.1. Why Measure in Bytes?
 
-Byte quyết định các giới hạn như:
+Bytes govern limits such as:
 
-- Kích thước payload API và thông điệp hàng đợi.
-- Dung lượng tệp, bản ghi, index và băng thông.
-- Bộ nhớ khi serialize/deserialize và log dữ liệu.
-- Giới hạn key/value ở một số hệ thống lưu trữ.
+- API payload sizes and message queue limits.
+- File, record, index sizes, and network bandwidth.
+- Memory footprint during serialization/deserialization and logging.
+- Key/value size limits in certain storage engines.
 
-Ví dụ một trường gồm 100 ký tự ASCII có thể chiếm 100 byte UTF-8, còn 100 emoji đơn giản như `😀` có thể chiếm 400 byte UTF-8. Đây chưa kể JSON escaping, cấu trúc bản ghi, index overhead và compression.
+For example, a field of 100 ASCII characters takes 100 UTF-8 bytes, whereas 100 simple emojis like `😀` take 400 UTF-8 bytes—before even accounting for JSON escaping, record framing, index overhead, and compression.
 
-Không được định kích thước message hoặc cột lưu trữ chỉ bằng `String.length()`. Nếu giao thức giới hạn byte, hãy đo **byte sau mã hóa đúng charset và định dạng truyền**.
+Never size messages or storage columns using only `String.length()`. If a protocol enforces a byte limit, measure **bytes after encoding with the target charset and wire format**.
 
-### 10.2. Index trên văn bản
+### 10.2. Indexes on Text
 
-Chỉ mục cho tên, khóa tìm kiếm hoặc mô tả có thể lớn hơn khi văn bản dùng nhiều byte, và việc áp dụng collation có thể thay đổi quy tắc so sánh/chi phí. Với tìm kiếm không phân biệt dấu hoặc full text, có thể cần index hoặc cấu trúc tìm kiếm chuyên biệt tùy database.
+Indexes on names, search keys, or descriptions can grow larger when text uses multi-byte encodings, and applying collation can change comparison rules and costs. Accent-insensitive or full-text search may require specialized indexes or search structures depending on the database.
 
-Tránh tạo một index duy nhất trên mọi cột văn bản chỉ vì các cột chứa Unicode. Chọn index theo **mẫu đọc/ghi thực tế**, kiểm chứng query plan và tác động tới hiệu năng ghi.
+Avoid indexing every text column indiscriminately just because they store Unicode. Choose indexes based on **actual read/write patterns**, verify query plans, and measure write overhead.
 
-## 11. Charset trong database và kết nối JDBC
+## 11. Database Charsets and JDBC Connections
 
-Khi dùng cơ sở dữ liệu, cần hiểu ít nhất ba tầng:
+When using a database, you must understand at least three layers:
 
-1. **Dữ liệu trong Java:** `String` biểu diễn văn bản, được truy cập theo UTF-16 code unit.
-2. **Giao thức kết nối/driver:** driver mã hóa và giải mã text khi gửi/nhận từ DB.
-3. **Cấu hình lưu trữ của database:** charset, kiểu cột, collation và quy tắc chuyển đổi.
+1. **Data in Java:** `String` represents text, accessed via UTF-16 code units.
+2. **Connection protocol/driver:** the driver encodes and decodes text exchanged with the DB.
+3. **Database storage configuration:** charset, column types, collation, and conversion rules.
 
 ### 11.1. PostgreSQL
 
-PostgreSQL có cấu hình encoding của database và client. Trong môi trường ứng dụng quốc tế, thông thường chọn database encoding `UTF8` để lưu đầy đủ Unicode được hỗ trợ.
+PostgreSQL configures both database and client encoding. In international applications, the database encoding is typically set to `UTF8` to store full supported Unicode.
 
-Có thể kiểm tra bằng:
+You can inspect it with:
 
 ~~~sql
 SHOW server_encoding;
@@ -387,9 +387,9 @@ SELECT char_length('Tiếng Việt') AS characters,
        octet_length('Tiếng Việt') AS bytes;
 ~~~
 
-Các thiết lập mã hóa client/server có quan hệ chuyển đổi trong kết nối; không nên cố “đổi charset” bằng cách lấy byte UTF-8 rồi chuyển thành chuỗi Latin-1 trước khi gửi qua JDBC. Hãy sử dụng `PreparedStatement.setString(...)` và để driver thực hiện trao đổi text theo cấu hình đúng.
+Client and server encoding settings interact via connection transcoding; never try to "switch charsets" manually by taking UTF-8 bytes and casting them into a Latin-1 string before sending over JDBC. Use `PreparedStatement.setString(...)` and let the driver handle text exchange under the proper configuration.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 import java.sql.Connection;
@@ -403,232 +403,232 @@ void saveCustomerName(Connection connection, long id, String name)
         statement.setString(1, name);
         statement.setLong(2, id);
         if (statement.executeUpdate() != 1) {
-            throw new SQLException("Khong tim thay ban ghi can cap nhat");
+            throw new SQLException("Record to update not found");
         }
     }
 }
 ~~~
 
-Đoạn trên là phương thức minh họa đặt trong lớp Java, chưa thể tự biên dịch nếu tách khỏi lớp bao quanh. Hệ thống còn phải quản lý transaction, connection, quyền cập nhật và kiểm tra đầu vào theo nghiệp vụ.
+This snippet is an illustrative method inside a Java class and will not compile standalone outside an enclosing class. The system must also manage transactions, connections, update permissions, and business input validation.
 
 ### 11.2. MySQL/MariaDB
 
-Trong các phiên bản MySQL/MariaDB có phân biệt bộ mã `utf8mb3` và `utf8mb4`, **`utf8mb4`** là lựa chọn dùng để lưu đầy đủ các ký tự Unicode có biểu diễn UTF-8 dài tới bốn byte, bao gồm nhiều emoji. Bộ mã ba byte không biểu diễn được những code point ngoài BMP.
+In versions of MySQL/MariaDB that distinguish between `utf8mb3` and `utf8mb4`, **`utf8mb4`** is the choice needed to store full Unicode characters whose UTF-8 representation can be up to four bytes, including many emojis. Three-byte encodings cannot represent code points outside the BMP.
 
-Tùy phiên bản và sản phẩm, cần kiểm tra:
+Depending on the version and product, inspect:
 
-- Charset và collation của database, bảng, từng cột.
-- Charset ở kết nối client/driver.
-- Hành vi ràng buộc và index theo collation đang áp dụng.
-- Dữ liệu cũ lưu bằng charset khác và giới hạn dung lượng/index khi chuyển đổi.
+- Charset and collation of the database, tables, and individual columns.
+- Charset on the client/driver connection.
+- Constraint and index behavior under the active collation.
+- Legacy data stored in other charsets and length/index limits during conversion.
 
-Không nên dựa vào tên cấu hình `utf8` một cách mơ hồ nếu phiên bản cụ thể có cách diễn giải khác; hãy xác định rõ `utf8mb4` theo tài liệu và môi trường triển khai.
+Do not rely on an ambiguous `utf8` configuration name if your specific version interprets it differently; specify `utf8mb4` explicitly per the documentation and deployment environment.
 
-### 11.3. Đọc byte như text hay text như byte?
+### 11.3. Reading Bytes as Text or Text as Bytes?
 
-Trường dữ liệu văn bản nên được lưu trong kiểu text phù hợp và truyền qua API text của driver. Trường dữ liệu nhị phân (ảnh, tệp nén, dữ liệu đã mã hóa, hash byte) nên dùng `BLOB`/`BYTEA` hoặc loại nhị phân tương ứng.
+Text fields should be stored in appropriate text column types and passed through the driver's text APIs. Binary fields (images, compressed files, encrypted payloads, hash bytes) should use `BLOB`/`BYTEA` or the equivalent binary type.
 
-Nếu ứng dụng lấy byte nhị phân, gọi `new String(bytes, UTF_8)` rồi lưu lại, byte không hợp lệ có thể bị thay thế, khiến dữ liệu hỏng. Ngược lại, khi cần lưu một đoạn văn bản, đừng tự biến nó thành chuỗi hiển thị hex hoặc Base64 mà không có yêu cầu nghiệp vụ.
+If an application takes binary bytes, calls `new String(bytes, UTF_8)`, and stores the result, invalid byte sequences may get replaced, corrupting the data. Conversely, when storing text, do not turn it into hex or Base64 display strings unless a business requirement calls for it.
 
-## 12. JSON, HTTP, CSV và trao đổi giữa hệ thống
+## 12. JSON, HTTP, CSV, and Cross-System Exchange
 
 ### 12.1. JSON/HTTP
 
-JSON giao tiếp giữa các hệ thống mở theo RFC 8259 phải sử dụng UTF-8. Đối với request/response JSON, nên thống nhất byte UTF-8 xuyên suốt trình duyệt, client, gateway và backend; để framework JSON thực hiện escaping/giải mã theo chuẩn.
+JSON exchanged between open systems per RFC 8259 must use UTF-8. For JSON requests/responses, standardize on UTF-8 bytes across browsers, clients, gateways, and backends; let the JSON framework perform standard escaping and decoding.
 
-Một số ký tự như dấu ngoặc kép, dấu gạch chéo ngược và ký tự điều khiển cần escape đúng quy tắc JSON. **JSON escaping khác với charset:** chuỗi JSON có thể chứa escape dạng `\uXXXX`, nhưng byte của tài liệu JSON khi truyền vẫn được mã hóa theo UTF-8.
+Characters such as double quotes, backslashes, and control characters must be escaped according to JSON rules. **JSON escaping is distinct from charset:** a JSON string may contain `\uXXXX` escapes while the transmitted JSON document bytes remain UTF-8 encoded.
 
-Khi nhận input không tin cậy, giới hạn kích thước theo byte, độ sâu JSON, độ dài chuỗi và kiểm tra nội dung sau khi đã giải mã. Tránh dùng “đã parse JSON” làm bằng chứng dữ liệu nghiệp vụ đã hợp lệ.
+When accepting untrusted input, enforce limits on byte size, JSON nesting depth, and string length, and validate content after decoding. Avoid treating "JSON parsed successfully" as proof that business data is valid.
 
-### 12.2. CSV và tệp tích hợp
+### 12.2. CSV and Integration Files
 
-CSV không có một quy tắc charset thống nhất áp dụng cho mọi hệ thống và công cụ. Khi trao đổi CSV, cần nêu rõ:
+CSV has no single universal charset convention across all systems and tools. When exchanging CSV, specify explicitly:
 
-| Thuộc tính | Ví dụ hợp đồng trao đổi |
+| Property | Example Exchange Contract |
 | --- | --- |
 | Charset | UTF-8 |
-| BOM | Không BOM hoặc có BOM theo yêu cầu bộ đọc |
-| Dấu phân cách | Dấu phẩy hoặc dấu chấm phẩy đã thống nhất |
-| Quy tắc quote | Escape dấu phân cách, dấu quote và xuống dòng đúng định dạng |
-| Newline | LF hoặc CRLF theo hợp đồng |
-| Dấu số, ngày giờ | Định dạng độc lập locale khi trao đổi máy–máy |
-| Kiểm tra nhập | Phát hiện byte không hợp lệ, cột thiếu, ký tự điều khiển không mong muốn |
+| BOM | No BOM or BOM included per reader requirement |
+| Delimiter | Agreed comma or semicolon |
+| Quoting rules | Proper escaping of delimiters, quotes, and newlines |
+| Newline | LF or CRLF per contract |
+| Number/date formatting | Locale-independent format for machine-to-machine exchange |
+| Import validation | Detect invalid bytes, missing columns, unexpected control characters |
 
-Một CSV xuất ra để mở bằng bảng tính có thể cần khác CSV đưa vào pipeline tự động. Nếu bản ghi có giá trị bắt đầu bằng các ký tự được spreadsheet diễn giải như công thức, cần bảo vệ đường xuất phù hợp để tránh rủi ro **CSV formula injection**; chọn charset UTF-8 không giải quyết loại rủi ro này.
+A CSV exported for spreadsheet software may differ from a CSV fed into an automated pipeline. If records contain values starting with characters that spreadsheets interpret as formulas, apply appropriate export protections against **CSV formula injection**; choosing UTF-8 does not mitigate this risk.
 
-### 12.3. Log và sao lưu
+### 12.3. Logs and Backups
 
-Log cũng là dữ liệu văn bản được lưu bền vững trong nhiều hệ thống. Hãy quy định encoding UTF-8 cho logger/collector nếu có thể, bảo toàn lỗi đúng bối cảnh, đồng thời che thông tin nhạy cảm.
+Logs are also persisted text data in many systems. Standardize loggers and log collectors on UTF-8 where possible, preserve errors with proper context, and redact sensitive information.
 
-Backup/restore phải bảo toàn cả **byte của dữ liệu** và **metadata cần giải mã** như encoding, collation, phiên bản schema. Một bản dump “có dữ liệu” nhưng restore với cấu hình khác khiến chữ hiển thị sai vẫn là một sự cố toàn vẹn dữ liệu.
+Backup/restore must preserve both the **data bytes** and the **metadata required to decode them**, such as encoding, collation, and schema version. A dump that "has the data" but restores under different settings causing garbled text is still a data integrity incident.
 
-## 13. Lỗi mojibake và cách chẩn đoán
+## 13. Mojibake Errors and How to Diagnose Them
 
-**Mojibake** là hiện tượng văn bản trở thành ký tự lạ vì byte được diễn giải theo encoding sai, đôi khi qua nhiều lần encode/decode.
+**Mojibake** occurs when text turns into garbled characters because bytes were interpreted using the wrong encoding, sometimes across multiple encode/decode passes.
 
-Ví dụ một đường lỗi phổ biến:
+A common failure path:
 
 ~~~text
-Ký tự ban đầu: é
-Unicode:         U+00E9
-Mã hóa UTF-8:    C3 A9
-Đọc nhầm Windows-1252: Ã©
-Ghi lại "Ã©" bằng UTF-8: C3 83 C2 A9
+Original character:      é
+Unicode:                 U+00E9
+UTF-8 encoding:          C3 A9
+Misread as Windows-1252: Ã©
+Re-saved "Ã©" as UTF-8:  C3 83 C2 A9
 ~~~
 
-Ở bước cuối, file đã chứa một chuỗi văn bản khác. Chỉ đổi header “charset=utf-8” không tự biến `Ã©` trở lại `é`.
+At the final step, the file already contains a different text string. Simply changing a `"charset=utf-8"` header will not automatically turn `Ã©` back into `é`.
 
-Các dấu hiệu và nguyên nhân thường gặp:
+Common symptoms and causes:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 | --- | --- | --- |
-| `Ã©` hoặc các chuỗi tương tự | UTF-8 được giải mã như charset một byte | Kiểm tra byte gốc và charset tại điểm đọc |
-| Dấu `�` xuất hiện | Dữ liệu không hợp lệ đã bị thay thế khi giải mã | Xác định bước tạo U+FFFD; tìm byte nguồn chưa mất |
-| Chữ thành `?` | Charset ghi không biểu diễn được ký tự, hoặc chuyển đổi thay thế | Kiểm tra bộ mã của điểm ghi và chính sách encoder |
-| Emoji không lưu được | Charset/cột/kết nối không hỗ trợ ký tự ngoài BMP | Kiểm tra encoding và cấu hình DB/driver |
-| Hai tên nhìn như giống nhau nhưng truy vấn không khớp | Khác dạng normalization, collation hoặc ký tự tương tự | So code point, NFC/NFD, quy tắc tìm kiếm |
-| Header CSV đầu tiên có ký tự lạ | BOM bị đọc thành dữ liệu | Kiểm tra byte `EF BB BF` đầu tệp |
-| Ký tự đổi nghĩa sau export/import | Các hệ thống dùng charset khác nhau | Kiểm tra ranh giới xuất, tệp trung gian và nhập |
+| `Ã©` or similar sequences | UTF-8 decoded as a single-byte charset | Inspect raw bytes and charset at the read boundary |
+| `` appears | Invalid byte sequence replaced during decoding | Locate where `U+FFFD` was introduced; find preserved source bytes |
+| Characters turn into `?` | Target charset cannot represent character, or replacement occurred | Check writer encoding and encoder error policy |
+| Emojis fail to save | Charset/column/connection lacks non-BMP support | Inspect encoding and DB/driver configuration |
+| Visually identical names miss queries | Different normalization forms, collation, or confusable characters | Compare code points, NFC/NFD, and search rules |
+| First CSV header has strange characters | BOM read as data | Check for leading `EF BB BF` bytes in the file |
+| Characters corrupt after export/import | Systems use mismatched charsets | Check export boundary, intermediate files, and import boundary |
 
-### Quy trình điều tra từng bước
+### Step-by-Step Investigation Process
 
-1. **Khoanh vùng:** lỗi xuất hiện ở API response, màn hình, database, CSV hay log? So sánh cùng một bản ghi ở các điểm.
-2. **Lấy một mẫu có thể tái hiện:** tên tiếng Việt, dấu kết hợp, emoji; ghi lại kết quả mong đợi và kết quả đang thấy.
-3. **Giữ byte đầu vào nếu được phép:** kiểm tra dưới dạng hex và metadata nguồn; không ghi đè bản hỏng trước khi có bản sao.
-4. **Kiểm tra charset từng biên:** input HTTP, thư viện CSV, `String` Java, driver và cấu hình DB, output exporter.
-5. **Kiểm tra code point:** xem dữ liệu đã đổi nghĩa hay chỉ khác normalization/collation.
-6. **Tìm chuyển đổi sai đầu tiên:** sửa ở ranh giới phát sinh lỗi, không chữa bằng các bước encode/decode chồng lên nhau.
-7. **Thử phục hồi trên bản sao:** đánh giá có thể hoàn nguyên từ byte gốc hay đã bị thay thế không thể phục hồi.
-8. **Bổ sung kiểm thử round trip** cho ngôn ngữ và định dạng thực tế.
+1. **Isolate:** does the error appear in the API response, UI, database, CSV, or logs? Compare the same record across each point.
+2. **Capture a reproducible sample:** Vietnamese names, combining marks, emojis; record expected vs. observed output.
+3. **Preserve raw input bytes if permitted:** inspect in hex alongside source metadata; never overwrite the corrupted copy before backing it up.
+4. **Check charsets at every boundary:** HTTP input, CSV library, Java `String`, driver and DB settings, output exporter.
+5. **Inspect code points:** determine whether the data changed semantically or merely differs in normalization/collation.
+6. **Find the first wrong conversion:** fix the boundary where corruption originated rather than piling on compensating encode/decode steps.
+7. **Test recovery on a copy:** evaluate whether the original can be reversed from the raw bytes or was irreversibly replaced.
+8. **Add round-trip tests** covering actual languages and formats used.
 
-**Không tự động thay `Ã` thành một ký tự khác trên toàn bộ database.** Dữ liệu thật có thể chứa các chuỗi đó hợp lệ; thao tác thay hàng loạt sẽ phá nội dung không bị lỗi.
+**Never run blind find-and-replace on `Ã` across an entire database.** Valid data may legitimately contain those sequences; bulk replacement will corrupt clean records.
 
-## 14. Charset có liên hệ thế nào với bảo mật?
+## 14. How Does Charset Relate to Security?
 
-Lỗi mã hóa không chỉ làm hỏng hiển thị; nó còn có thể khiến nhiều tầng ứng dụng **diễn giải đầu vào khác nhau**.
+Encoding bugs do not only break display; they can cause different application layers to **interpret the same input differently**.
 
-- **Validation trước và sau giải mã:** bộ lọc trên raw bytes có thể bỏ sót ký tự sau khi giải mã hoặc sau normalization.
-- **Identifier giả mạo:** các ký tự từ bảng chữ cái khác nhau có thể trông giống nhau (homoglyph/confusable); NFC không tự phát hiện mọi trường hợp.
-- **Tính duy nhất:** nếu service coi hai tên đăng nhập khác nhau nhưng database coi chúng bằng nhau theo collation, yêu cầu có thể gặp lỗi hoặc xung đột khó đoán.
-- **Chữ hoa/chữ thường theo locale:** quy tắc chuyển case phụ thuộc ngôn ngữ; không dùng những quy tắc ngầm định cho khóa bảo mật mà không kiểm thử.
-- **Chữ ký và hash:** nếu một bên ký byte trước normalization và bên kia xác minh byte sau normalization, chữ ký có thể không khớp.
-- **Log:** ký tự điều khiển và xuống dòng có thể làm giả nhiều dòng log; cần encode/escape phù hợp khi ghi.
+- **Validation before vs. after decoding:** filters operating on raw bytes may miss characters revealed after decoding or normalization.
+- **Spoofed identifiers:** characters from different scripts can look identical (homoglyphs/confusables); NFC does not automatically catch all of them.
+- **Uniqueness:** if a service treats two usernames as distinct while the database considers them equal under its collation, requests can fail unpredictably or collide.
+- **Locale-dependent casing:** case conversion rules vary by language; never rely on implicit machine-locale defaults for security keys without testing.
+- **Signatures and hashes:** if one party signs bytes before normalization and another verifies bytes after normalization, signatures may fail to match.
+- **Logs:** control characters and newlines can forge log entries; encode/escape properly when logging.
 
-Với dữ liệu có giá trị định danh, một quy trình hợp lý thường là:
+For identifier-grade data, a sound pipeline typically follows:
 
-1. Giải mã đầu vào bằng charset được quy định và chính sách lỗi rõ.
-2. Thực hiện canonicalization theo **quy tắc của chính trường đó**, nếu nghiệp vụ cho phép.
-3. Kiểm tra tập ký tự, chiều dài, định dạng và quyền truy cập.
-4. Ghi giá trị gốc/giá trị chuẩn hóa theo thiết kế và dùng ràng buộc duy nhất tại database.
-5. Giữ phiên bản/quy tắc canonicalization đủ ổn định để các phiên bản ứng dụng đồng ý với nhau.
+1. Decode input using the specified charset and explicit error policy.
+2. Canonicalize according to **that field's specific rules**, if allowed by the business domain.
+3. Validate character set, length, format, and authorization.
+4. Persist original/normalized values as designed and enforce uniqueness at the database.
+5. Keep canonicalization rules/versions stable enough that application versions agree with one another.
 
-Điều này không có nghĩa phải chuẩn hóa hoặc loại bỏ dấu trong mọi trường. Tên người, mật khẩu, văn bản tự do và mã kỹ thuật có yêu cầu khác nhau; cần quyết định rõ cho từng loại dữ liệu.
+This does not mean every field should be normalized or stripped of accents. Personal names, passwords, free-form text, and technical codes have distinct requirements; decide explicitly per data type.
 
-## 15. Migration charset khi dữ liệu đã tồn tại
+## 15. Charset Migration for Existing Data
 
-Chuyển một hệ thống cũ sang UTF-8 đòi hỏi nhiều hơn việc đổi cấu hình. Nếu dữ liệu trước đó đã được giải mã sai, chuyển charset của cột có thể **giữ nguyên nội dung sai** hoặc làm nó tệ hơn.
+Migrating a legacy system to UTF-8 takes more than changing a config setting. If historical data was previously misdecoded, changing a column's charset can **preserve corrupted content** or make it worse.
 
-Một quy trình an toàn:
+A safe migration procedure:
 
-1. **Khảo sát nguồn:** xác định hệ thống, encoding thật, nguồn tệp, bảng và trường có văn bản; lấy mẫu đại diện tiếng Việt, ngoại ngữ, ký tự đặc biệt.
-2. **Sao lưu và kiểm tra restore:** đảm bảo có thể quay lại dữ liệu gốc; lưu byte và metadata phục vụ phân tích.
-3. **Phân loại lỗi:** dữ liệu đúng nhưng encoding cũ, byte sai charset, mojibake đã được lưu như text, ký tự đã bị thay bằng `?` hoặc `�`.
-4. **Lập quy tắc chuyển đổi có thể tái hiện:** mỗi loại dữ liệu có cách chuyển cụ thể; không dùng một phép thay chuỗi cho toàn bộ nguồn.
-5. **Tạo bản migration thử nghiệm:** chuyển trên bản sao và so sánh nội dung, số hàng, khóa, trường dài, collation và ràng buộc.
-6. **Đánh giá uniqueness/collision:** tên hoặc khóa sau chuẩn hóa/collation mới có thể trở thành trùng, cần chính sách giải quyết.
-7. **Chuyển ứng dụng đồng bộ:** cấu hình JDBC, API, exporter, import và schema phải đọc/ghi theo cùng hợp đồng.
-8. **Giám sát sau cutover:** kiểm tra tỷ lệ lỗi giải mã, ký tự thay thế mới, độ dài dữ liệu và hiệu năng truy vấn/index.
+1. **Survey sources:** identify systems, actual encodings, file origins, tables, and text columns; collect representative Vietnamese, international, and special-character samples.
+2. **Back up and verify restore:** ensure rollback to the original state is possible; preserve raw bytes and metadata for analysis.
+3. **Classify anomalies:** clean data in legacy encoding, raw bytes under wrong charset, mojibake already stored as text, characters already replaced by `?` or ``.
+4. **Define reproducible conversion rules:** each data category needs specific handling; never apply one global string replacement across all sources.
+5. **Run a trial migration:** convert on a copy and compare content, row counts, keys, long fields, collation, and constraints.
+6. **Evaluate uniqueness/collisions:** names or keys may collide under new normalization/collation rules and require business resolution policies.
+7. **Cut over applications synchronously:** JDBC config, APIs, exporters, importers, and schemas must read/write under the same contract.
+8. **Monitor after cutover:** track decoding error rates, newly introduced replacement characters, data lengths, and query/index performance.
 
-Nếu chuyển từ một charset legacy sang Unicode, hãy phân biệt **chuyển mã (transcoding)** với **sửa dữ liệu đã bị diễn giải sai**. Trường hợp byte gốc không còn và đã bị thay thành dấu hỏi, có thể không thể phục hồi chính xác từng ký tự; cần báo giới hạn này rõ ràng.
+When migrating from a legacy charset to Unicode, distinguish **transcoding** from **repairing previously misinterpreted data**. Where original bytes were lost and replaced with question marks, exact character recovery may be impossible; communicate this limitation clearly.
 
-### 15.1. Schema evolution đi cùng migration
+### 15.1. Schema Evolution Alongside Migration
 
-Đổi charset/collation có thể ảnh hưởng tới index, thứ tự sắp xếp, so khớp tìm kiếm và giới hạn chiều dài cột. Khi triển khai nhiều phiên bản ứng dụng, cần lên kế hoạch tương thích giữa bản cũ và bản mới, kiểm chứng trên kích thước dữ liệu đại diện và có phương án quay về.
+Changing charsets/collations can impact indexes, sort orders, search matching, and column length limits. When deploying across multiple application versions, plan compatibility between old and new releases, validate against representative data volumes, and maintain a rollback plan.
 
-Không nên coi migration đã hoàn tất chỉ vì câu lệnh thay đổi schema trả thành công. Cần thử **đọc lại toàn bộ lớp dữ liệu liên quan**, bao gồm API, file xuất và các tác vụ nền.
+Do not consider a migration complete merely because the schema `ALTER` statement succeeded. Test **reading back all affected data layers**, including APIs, file exports, and background jobs.
 
-## 16. Hiệu năng và chi phí khi chọn charset
+## 16. Performance and Cost Considerations in Charset Selection
 
-UTF-8 sử dụng số byte biến thiên; văn bản chủ yếu là ASCII thường nhỏ gọn. Tuy nhiên, kích thước thực còn phụ thuộc nội dung, nén dữ liệu, index và cấu trúc bản ghi.
+UTF-8 uses variable-length bytes; predominantly ASCII text is compact. However, real-world footprint also depends on content, compression, indexes, and record framing.
 
-Các điểm cần đo:
+Metrics to measure:
 
-| Thành phần | Chỉ số nên xem | Tác động |
+| Component | Metrics to Watch | Impact |
 | --- | --- | --- |
-| Trường text trong DB | Byte trung bình/tối đa, tốc độ tăng | Disk, bộ đệm dữ liệu và backup |
-| Index trên text | Kích thước index, độ chọn lọc, query plan | Tốc độ tìm kiếm và chi phí insert/update |
-| API JSON | Payload byte, thời gian encode/decode | Network và CPU |
-| Java service | Allocation, GC, số lần chuyển byte ↔ String | Độ trễ và bộ nhớ |
-| Export/import | Throughput, lỗi giải mã, dung lượng file | Kế hoạch batch, checkpoint |
-| Tìm kiếm theo locale | Chi phí collation/normalization | CPU, index và tính nhất quán kết quả |
+| DB text fields | Average/max bytes, growth rate | Disk, buffer cache, and backup size |
+| Text indexes | Index size, selectivity, query plan | Lookup speed and insert/update cost |
+| JSON APIs | Payload bytes, encode/decode time | Network and CPU |
+| Java services | Allocations, GC, byte ↔ String conversions | Latency and memory |
+| Export/import | Throughput, decode errors, file size | Batch planning, checkpointing |
+| Locale-aware search | Collation/normalization overhead | CPU, indexes, and result consistency |
 
-Không nên tối ưu bằng cách “bỏ dấu tiếng Việt để tiết kiệm byte”: thao tác đó làm mất thông tin nghiệp vụ. Nếu một hệ thống có khối lượng văn bản lớn, hãy đo nén, cấu trúc dữ liệu và mẫu truy vấn rồi chọn cách tối ưu không phá nội dung.
+Never optimize by "stripping Vietnamese diacritics to save bytes": that destroys business information. If a system handles large text volumes, measure compression, data structures, and query patterns to choose optimizations that preserve content.
 
-## 17. Bộ trường hợp kiểm thử tối thiểu
+## 17. Minimum Test Suite
 
-Để xác nhận dữ liệu tồn tại đúng từ API đến database và quay lại, nên có ít nhất các trường hợp:
+To confirm data survives intact from API to database and back, include at least these cases:
 
-| Trường hợp | Giá trị kiểm tra | Mục tiêu |
+| Test Case | Test Value | Goal |
 | --- | --- | --- |
-| ASCII | `Order-123` | Tương thích với chuỗi cơ bản |
-| Tiếng Việt dựng sẵn | `Nguyễn Thị Ánh` | Không mất dấu khi round trip |
-| Dấu kết hợp | `ắ` ở NFC và NFD | Kiểm tra normalization, equality và độ dài |
-| Ký tự ngoài BMP | `😀` | UTF-8 bốn byte, UTF-16 surrogate pair |
-| Ngoại ngữ | `日本語 / العربية` | Không giả định dữ liệu chỉ dùng Latin |
-| Emoji ghép | Một emoji gồm nhiều code point | Không cắt giữa grapheme cluster |
-| Ký tự điều khiển | Tab, newline, quote | JSON/CSV/log escape đúng |
-| Byte UTF-8 sai | `C3 28` | Từ chối hoặc xử lý lỗi theo hợp đồng |
-| BOM UTF-8 | `EF BB BF` ở đầu file | Nhận diện theo định dạng nhập |
-| Chuỗi dài | Văn bản gần giới hạn cột và payload | Kiểm tra số byte, độ dài và truncate |
-| Case/collation | `An` so với `an` | Kết quả tìm kiếm và uniqueness đã thống nhất |
-| Export/import | Ghi DB → CSV → import lại | Không đổi dữ liệu hoặc metadata ngoài dự kiến |
+| ASCII | `Order-123` | Baseline string compatibility |
+| Precomposed Vietnamese | `Nguyễn Thị Ánh` | No diacritic loss on round trip |
+| Combining marks | `ắ` in NFC and NFD | Check normalization, equality, and length |
+| Non-BMP characters | `😀` | Four-byte UTF-8, UTF-16 surrogate pairs |
+| Non-Latin scripts | `日本語 / العربية` | No assumption of Latin-only input |
+| Composite emoji | Multi-code-point emoji | No splitting inside a grapheme cluster |
+| Control characters | Tabs, newlines, quotes | Proper JSON/CSV/log escaping |
+| Invalid UTF-8 bytes | `C3 28` | Reject or handle errors per contract |
+| UTF-8 BOM | Leading `EF BB BF` in file | Handled per import format rules |
+| Long strings | Text near column and payload limits | Verify byte count, length, and truncation |
+| Case/collation | `An` vs. `an` | Consistent search and uniqueness behavior |
+| Export/import | DB write → CSV → re-import | No unintended data or metadata mutation |
 
-Kiểm thử **round trip** có thể gồm: tạo chuỗi đầu vào → ghi qua repository → commit → đọc lại trên kết nối/phiên xử lý khác → xuất API/file → nhập lại → so sánh theo hợp đồng đã chọn (so sánh nguyên văn hay so sánh sau normalization). Nên kiểm thử cả trường hợp rollback/lỗi ghi để không nhầm lỗi toàn vẹn dữ liệu với lỗi encoding.
+A **round-trip** test can: construct input string → persist via repository → commit → read back on a separate connection/session → export via API/file → re-import → compare per the chosen contract (exact match or post-normalization match). Also test rollback/write-failure paths so data integrity bugs are not confused with encoding bugs.
 
-### 17.1. Bài tập 1: đếm byte và code point
+### 17.1. Exercise 1: Counting Bytes and Code Points
 
-Cho chuỗi Java `"Aắ😀"`. Không chạy chương trình, hãy tính:
+Given the Java string `"Aắ😀"`. Without running the program, compute:
 
 1. `String.length()`.
 2. `codePointCount(0, length())`.
-3. Số byte UTF-8.
+3. UTF-8 byte count.
 
-**Gợi ý đáp án:** lần lượt **4 code unit**, **3 code point** và **8 byte**. Emoji dùng hai code unit và bốn byte UTF-8.
+**Answer hint:** **4 code units**, **3 code points**, and **8 bytes**, respectively. The emoji uses two code units and four UTF-8 bytes.
 
-### 17.2. Bài tập 2: hai chuỗi nhìn giống nhau
+### 17.2. Exercise 2: Two Identical-Looking Strings
 
-Một bản ghi lưu chữ “ắ” dạng `U+1EAF`; bản ghi khác lưu dạng `U+0061 U+0306 U+0301`. Hãy giải thích vì sao `String.equals` có thể trả `false`, rồi dùng `Normalizer.normalize(..., Normalizer.Form.NFC)` để kiểm tra sự tương đương chuẩn tắc.
+One record stores "ắ" as `U+1EAF`; another stores it as `U+0061 U+0306 U+0301`. Explain why `String.equals` can return `false`, then use `Normalizer.normalize(..., Normalizer.Form.NFC)` to check canonical equivalence.
 
-**Gợi ý:** normalize cả hai chuỗi về NFC trước khi so sánh theo quy tắc ứng dụng; không dùng thao tác này để thay thế yêu cầu collation/uniqueness trong DB.
+**Hint:** normalize both strings to NFC before comparing per application rules; do not use this alone as a substitute for DB collation/uniqueness requirements.
 
-### 17.3. Bài tập 3: lỗi chuyển mã
+### 17.3. Exercise 3: Transcoding Error
 
-Một tệp chứa byte `C3 A9`, nhưng bộ đọc hiển thị `Ã©`. Xác định bộ mã có thể đã được dùng khi ghi và khi đọc; nêu vì sao việc lưu lại “Ã©” bằng UTF-8 khiến dữ liệu thay đổi.
+A file contains bytes `C3 A9`, yet the reader displays `Ã©`. Identify the encodings likely used on write and read, and explain why re-saving `"Ã©"` as UTF-8 alters the data.
 
-**Gợi ý:** byte gốc là UTF-8 của `é`, nhưng bị đọc bằng Windows-1252; lần ghi lại tạo UTF-8 của chuỗi sai.
+**Hint:** the original bytes are UTF-8 for `é`, misread as Windows-1252; re-writing creates the UTF-8 encoding of the corrupted string.
 
-### 17.4. Bài tập 4: thiết kế trường tên đăng nhập
+### 17.4. Exercise 4: Designing a Username Field
 
-Ứng dụng cho phép tên đăng nhập Unicode không phân biệt hoa/thường. Hãy xác định: có cho phép ký tự dễ nhầm lẫn không, chuẩn hóa dạng nào, chính sách case folding/collation ra sao, lưu khóa canonical và ràng buộc unique tại đâu, xử lý collision khi migration thế nào.
+An application allows case-insensitive Unicode usernames. Determine: whether confusable characters are allowed, which normalization form to use, what case-folding/collation policy applies, where canonical keys and uniqueness constraints are stored, and how to handle collisions during migration.
 
-**Gợi ý:** phải có một quy tắc thống nhất giữa ứng dụng và database; không thể chỉ dựa vào `String.toLowerCase()` theo locale mặc định rồi cho rằng mọi tên trùng đã được phát hiện.
+**Hint:** a single consistent rule must span both application and database; you cannot rely solely on `String.toLowerCase()` with the default locale and assume all duplicates are caught.
 
-## 18. Checklist chọn charset và thiết kế persistence cho văn bản
+## 18. Checklist for Charset Selection and Text Persistence Design
 
-- [ ] Mọi ranh giới chuyển **byte ↔ text** có charset xác định rõ (ưu tiên UTF-8 khi phù hợp).
-- [ ] Đã hiểu `String.length()` đếm UTF-16 code unit; giới hạn theo byte và grapheme được xử lý riêng.
-- [ ] Có chính sách với byte không hợp lệ, U+FFFD và BOM khi import/export.
-- [ ] Đã chọn nhu cầu normalization theo từng loại dữ liệu, phân biệt NFC/NFD với NFKC/NFKD.
-- [ ] Quy tắc so sánh/ordering/case folding/collation phù hợp nghiệp vụ và nhất quán giữa Java/DB.
-- [ ] Database, driver, connection và kiểu cột hỗ trợ đầy đủ ký tự cần lưu, bao gồm ký tự ngoài BMP nếu cần.
-- [ ] Ràng buộc duy nhất, schema và index đã được kiểm tra với dữ liệu Unicode đại diện.
-- [ ] Không chuyển dữ liệu nhị phân qua String; dữ liệu JSON/CSV/log được escape và mã hóa đúng định dạng.
-- [ ] Có kịch bản migration, sao lưu, restore và phát hiện collision khi thay charset/collation.
-- [ ] Đã kiểm thử round trip từ API tới database, qua restart, xuất file rồi nhập lại.
-- [ ] Đã đo dung lượng byte, hiệu năng query/index, allocation và lỗi encode/decode theo khối lượng thực tế.
+- [ ] Every **byte ↔ text** boundary specifies an explicit charset (preferring UTF-8 where appropriate).
+- [ ] `String.length()` is understood to count UTF-16 code units; byte and grapheme limits are handled separately.
+- [ ] Policies exist for invalid bytes, `U+FFFD`, and BOM during import/export.
+- [ ] Normalization needs are chosen per data type, distinguishing NFC/NFD from NFKC/NFKD.
+- [ ] Comparison/ordering/case-folding/collation rules fit business needs and align between Java and DB.
+- [ ] Database, driver, connection, and column types support the full required character repertoire, including non-BMP characters if needed.
+- [ ] Uniqueness constraints, schemas, and indexes are tested with representative Unicode data.
+- [ ] Binary data is never passed through `String`; JSON/CSV/log data is properly escaped and encoded.
+- [ ] Migration, backup, restore, and collision-detection plans exist for charset/collation changes.
+- [ ] End-to-end round-trip tests pass from API to database, across restarts, file exports, and re-imports.
+- [ ] Byte footprint, query/index performance, allocations, and encode/decode error rates are measured under realistic volumes.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Unicode cho văn bản một hệ thống định danh ký tự; charset quyết định những ký tự ấy được biểu diễn bằng byte như thế nào.** Trong ứng dụng Java, `String` xử lý theo UTF-16 code unit, còn dữ liệu trao đổi và lưu trữ thường nên có hợp đồng mã hóa UTF-8 rõ ràng.
+**Unicode provides text with a character identification system; a charset determines how those characters are represented as bytes.** In Java applications, `String` operates on UTF-16 code units, whereas exchanged and persisted data should generally follow an explicit UTF-8 encoding contract.
 
-Thiết kế persistence đúng phải đảm bảo **đọc lại vẫn hiểu đúng dữ liệu đã ghi**: không giải mã nhầm, không làm mất dấu, không nhầm code point với ký tự hiển thị, không để collation và normalization âm thầm thay đổi tính duy nhất của khóa. Kết hợp lựa chọn charset với schema, query, index, giao dịch, bảo mật, sao lưu và kiểm thử xuyên suốt giúp dữ liệu văn bản của ứng dụng Java vừa bền vững, vừa toàn vẹn và có thể tiến hóa an toàn theo thời gian.
+Proper persistence design ensures that **reading data back yields the exact data written**: no misdecoding, no lost diacritics, no confusion between code points and visible characters, and no silent key uniqueness shifts from collation or normalization. Combining charset selection with schema, query, index, transaction, security, backup, and end-to-end testing keeps Java application text data durable, intact, and safely evolvable over time.

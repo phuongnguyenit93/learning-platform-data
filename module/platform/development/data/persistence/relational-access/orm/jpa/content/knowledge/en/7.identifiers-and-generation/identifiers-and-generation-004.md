@@ -1,10 +1,10 @@
-# Vai trò của @GeneratedValue và chiến lược AUTO trong JPA
+# Role of @GeneratedValue and the AUTO Strategy in JPA
 
-Khi một ứng dụng Java lưu entity mới vào cơ sở dữ liệu quan hệ, nó cần xác định **khóa chính** để phân biệt từng bản ghi. Nếu mỗi lần tạo khách hàng, đơn hàng hoặc sản phẩm đều phải tự nghĩ ra một giá trị `id`, ứng dụng dễ gặp lỗi trùng khóa, xử lý đồng thời phức tạp và phải phụ thuộc vào quy tắc cấp số thủ công.
+When a Java application saves a new entity to a relational database, it needs to establish a **primary key** to distinguish each record. If every time a customer, order, or product is created the code had to come up with an `id` value manually, the application would easily run into duplicate key errors, complex concurrency handling, and reliance on manual numbering rules.
 
-Trong **Jakarta Persistence (JPA)**, annotation **`@GeneratedValue`** khai báo rằng giá trị khóa chính của entity sẽ được cấp bằng một cơ chế sinh định danh. Trong các chiến lược mà JPA cung cấp, **`GenerationType.AUTO`** cho phép **JPA provider quyết định cách sinh khóa phù hợp** dựa trên khả năng của cơ sở dữ liệu, kiểu khóa và cấu hình của provider.
+In **Jakarta Persistence (JPA)**, the **`@GeneratedValue`** annotation declares that an entity's primary key value will be supplied by an identifier generation mechanism. Among the strategies JPA provides, **`GenerationType.AUTO`** allows the **JPA provider to choose an appropriate key generation strategy** based on database capabilities, key type, and provider configuration.
 
-Ví dụ ngắn gọn:
+Brief example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -33,63 +33,63 @@ public class Product {
 }
 ```
 
-Ở đây, lập trình viên tạo sản phẩm bằng `new Product("Bàn phím")` và không phải tự gán `id`. JPA provider phối hợp với database hoặc một cơ chế tạo giá trị để cấp định danh trước hoặc trong quá trình lưu. Tuy vậy, **`AUTO` không có nghĩa database nào cũng dùng cùng thuật toán** và cũng không phải lời hứa rằng ID luôn có ngay khi gọi constructor.
+Here, the developer creates a product via `new Product("Keyboard")` without manually assigning `id`. The JPA provider coordinates with the database or a value-generation mechanism to supply the identifier before or during persistence. However, **`AUTO` does not mean every database uses the same algorithm**, nor is it a promise that the ID is always present immediately upon calling the constructor.
 
-## 1. Khóa chính là gì và vì sao cần sinh tự động?
+## 1. What Is a Primary Key and Why Generate It Automatically?
 
-Trong cơ sở dữ liệu quan hệ, **primary key** (khóa chính) là một hoặc nhiều cột xác định duy nhất một hàng. Ví dụ bảng `products`:
+In a relational database, a **primary key** is one or more columns that uniquely identify a row. For example, a `products` table:
 
 | id | name |
 | ---: | --- |
-| 101 | Bàn phím |
-| 102 | Chuột |
-| 103 | Màn hình |
+| 101 | Keyboard |
+| 102 | Mouse |
+| 103 | Monitor |
 
-Giá trị `id` phải phân biệt được các hàng. Ở mức JPA, một entity cũng cần thuộc tính định danh, thường được đánh dấu bằng `@Id`:
+The `id` values must distinguish rows. At the JPA level, an entity also needs an identifier property, typically marked with `@Id`:
 
 ```java
 @Id
 private Long id;
 ```
 
-Nếu không dùng cơ chế sinh tự động, mã ứng dụng có thể phải cung cấp khóa:
+Without automatic generation, application code may have to supply the key:
 
 ```java
 Product product = new Product();
-product.setId(101L); // Ví dụ về khóa do ứng dụng tự cấp.
+product.setId(101L); // Example of an application-assigned key.
 entityManager.persist(product);
 ```
 
-Cách tự cấp có thể phù hợp với khóa đến từ hệ thống bên ngoài hoặc quy tắc nghiệp vụ có chủ đích, nhưng không phù hợp nếu nhiều request đều tự tính `MAX(id) + 1`. Hai transaction cùng đọc giá trị lớn nhất có thể chọn cùng khóa, rồi một transaction gặp lỗi trùng khóa.
+Manual assignment can make sense for keys originating from external systems or deliberate business rules, but it is unsuitable if multiple requests calculate `MAX(id) + 1`. Two transactions reading the same maximum value can pick the same key, causing one transaction to fail with a duplicate key error.
 
-Với `@GeneratedValue`, **cơ chế sinh giá trị định danh được khai báo trong mapping**, còn ứng dụng tập trung vào dữ liệu nghiệp vụ:
+With `@GeneratedValue`, **the identifier generation mechanism is declared in the mapping**, while the application focuses on business data:
 
 ```java
-Product product = new Product("Bàn phím");
+Product product = new Product("Keyboard");
 entityManager.persist(product);
 
-// ID sẽ được cấp theo cơ chế sinh khóa đã chọn.
-// Thời điểm có thể đọc được ID phụ thuộc strategy/provider.
+// The ID will be allocated by the chosen key generation mechanism.
+// Exactly when the ID can be read depends on the strategy/provider.
 ```
 
-Cần phân biệt các trách nhiệm:
+Responsibilities must be distinguished:
 
-- **`@Id`**: cho JPA biết thuộc tính nào là **định danh của entity**.
-- **`@GeneratedValue`**: cho JPA biết định danh đó **được sinh bằng cơ chế được cấu hình**.
-- **Ràng buộc `PRIMARY KEY` của database**: đảm bảo định danh hợp lệ và không trùng ở tầng dữ liệu, kể cả khi có ứng dụng khác ghi trực tiếp vào bảng.
+- **`@Id`**: tells JPA which property is the **entity's identifier**.
+- **`@GeneratedValue`**: tells JPA that this identifier **is generated using a configured mechanism**.
+- **Database `PRIMARY KEY` constraint**: guarantees valid and non-duplicate identifiers at the data layer, even if other applications write directly to the table.
 
-`@GeneratedValue` không thay thế `@Id` hay ràng buộc khóa chính trong schema. Nó cũng **không tự tạo một khóa nghiệp vụ có ý nghĩa**, như số hóa đơn hiển thị cho khách hàng.
+`@GeneratedValue` does not replace `@Id` or the primary key constraint in the schema. It also **does not automatically generate a meaningful business key**, such as an invoice number displayed to customers.
 
-## 2. @GeneratedValue khai báo điều gì?
+## 2. What Does @GeneratedValue Declare?
 
-Annotation nằm trong package:
+The annotation lives in the package:
 
 ```java
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 ```
 
-Cú pháp thường gặp:
+Common syntax:
 
 ```java
 @Id
@@ -97,14 +97,14 @@ Cú pháp thường gặp:
 private Long id;
 ```
 
-`@GeneratedValue` có hai thuộc tính chính cần biết:
+`@GeneratedValue` has two main attributes to know:
 
-| Thuộc tính | Công dụng | Ví dụ |
+| Attribute | Purpose | Example |
 | --- | --- | --- |
-| `strategy` | Chọn chiến lược sinh khóa. | `GenerationType.AUTO`, `IDENTITY`, `SEQUENCE`, `TABLE`; Jakarta Persistence mới còn có `UUID`. |
-| `generator` | Tham chiếu tên generator đã khai báo, khi sử dụng cơ chế generator tương ứng. | `@GeneratedValue(strategy = SEQUENCE, generator = "product_seq_gen")`. |
+| `strategy` | Selects the key generation strategy. | `GenerationType.AUTO`, `IDENTITY`, `SEQUENCE`, `TABLE`; modern Jakarta Persistence also has `UUID`. |
+| `generator` | References a declared generator name when using a corresponding generator mechanism. | `@GeneratedValue(strategy = SEQUENCE, generator = "product_seq_gen")`. |
 
-Nếu **không ghi `strategy`**, giá trị mặc định là `GenerationType.AUTO`. Hai cách dưới đây tương đương ở mức khai báo chiến lược:
+If **`strategy` is omitted**, the default value is `GenerationType.AUTO`. The two declarations below are equivalent at the strategy level:
 
 ```java
 @Id
@@ -118,43 +118,43 @@ private Long id;
 private Long id;
 ```
 
-Viết tường minh `AUTO` có thể giúp người đọc nhận biết ý định để provider lựa chọn; viết ngắn `@GeneratedValue` cũng là cách dùng hợp lệ.
+Writing `AUTO` explicitly can help readers recognize the intent to let the provider choose; writing the shorter `@GeneratedValue` is also valid usage.
 
-### 2.1. @GeneratedValue áp dụng cho định danh nào?
+### 2.1. Which Identifiers Does @GeneratedValue Apply To?
 
-Ứng dụng portable nên dùng `@GeneratedValue` với **khóa chính đơn** được đánh dấu bằng `@Id` và kiểu dữ liệu mà chiến lược sinh hỗ trợ, thường là các kiểu số như `Long`/`Integer`. Với Jakarta Persistence hiện đại, chiến lược `UUID` hỗ trợ định danh UUID theo quy định của phiên bản đặc tả.
+Portable applications should use `@GeneratedValue` with a **single primary key** marked by `@Id` and a data type supported by the generation strategy, usually numeric types like `Long`/`Integer`. In modern Jakarta Persistence, the `UUID` strategy supports UUID identifiers per the specification version's rules.
 
-Không nên mặc định áp dụng `@GeneratedValue` cho:
+Do not assume `@GeneratedValue` should be applied to:
 
-- Trường không phải khóa chính, chẳng hạn `orderNumber` hoặc `createdAt`.
-- Mọi thành phần của khóa chính tổng hợp `@EmbeddedId` hoặc `@IdClass` rồi kỳ vọng mọi JPA provider hoạt động như nhau.
-- Kiểu dữ liệu tùy ý mà provider hoặc chiến lược đã chọn không hỗ trợ.
+- Non-primary-key fields, such as `orderNumber` or `createdAt`.
+- Every component of an `@EmbeddedId` or `@IdClass` composite primary key while expecting every JPA provider to behave identically.
+- Arbitrary data types unsupported by the provider or chosen strategy.
 
-Đối với khóa tổng hợp, nếu ứng dụng cần sinh một phần định danh, phải kiểm tra cơ chế provider hỗ trợ và tính di động của mapping. Trong một mô hình đơn giản, dùng khóa chính đơn được sinh tự động thường dễ quản lý hơn.
+For composite keys, if the application needs part of the identifier generated, check provider support and mapping portability. In simpler models, using a single auto-generated primary key is usually easier to manage.
 
-### 2.2. Vì sao thường dùng Long thay vì long?
+### 2.2. Why Use `Long` Instead of `long`?
 
-Trong Java:
+In Java:
 
 ```java
-private Long id;  // mặc định null khi entity mới được tạo
-private long id;  // mặc định 0 khi entity mới được tạo
+private Long id;  // defaults to null when a new entity is created
+private long id;  // defaults to 0 when a new entity is created
 ```
 
-`Long` cho phép thể hiện rõ trạng thái “entity mới, chưa có khóa” bằng `null`. Đây là kiểu thường dùng cho khóa sinh tự động trong domain model JPA, đồng thời giúp tránh việc giá trị mặc định `0` bị hiểu nhầm là một định danh hợp lệ.
+`Long` clearly represents the state "new entity, no key yet" using `null`. It is the standard type for auto-generated keys in JPA domain models and helps prevent the default value `0` from being mistaken for a valid identifier.
 
-Dù vậy, **`id == null` không phải phép kiểm tra trạng thái entity đầy đủ trong mọi ngữ cảnh**. Một entity đã detached vẫn có ID; một entity mới được gán ID có thể chưa được lưu, và thời điểm nhận ID phụ thuộc cơ chế generator. Vòng đời `new`, `managed`, `detached` và `removed` cần được hiểu riêng với việc một trường `id` đang có giá trị.
+Even so, **`id == null` is not a complete entity-state check in all contexts**. A detached entity still has an ID; a newly assigned entity may not have been saved yet, and when it receives an ID depends on the generator mechanism. The `new`, `managed`, `detached`, and `removed` lifecycles must be understood separately from whether an `id` field currently holds a value.
 
-## 3. GenerationType.AUTO thực sự làm gì?
+## 3. What Does GenerationType.AUTO Actually Do?
 
-`GenerationType.AUTO` là một **yêu cầu ở mức trừu tượng**: để JPA provider chọn chiến lược sinh định danh phù hợp. Provider có thể căn cứ vào:
+`GenerationType.AUTO` is an **abstract directive**: asking the JPA provider to pick an appropriate identifier generation strategy. The provider may base this on:
 
-1. **Khả năng của DBMS/dialect**, chẳng hạn hỗ trợ sequence, identity column hoặc cơ chế mô phỏng.
-2. **Kiểu dữ liệu của khóa**, ví dụ kiểu số khác với kiểu `UUID`.
-3. **Phiên bản và quy tắc nội bộ của provider**.
-4. **Cấu hình generator**, naming strategy, persistence unit và những tuỳ chọn đặc thù đã khai báo.
+1. **DBMS/dialect capabilities**, such as support for sequences, identity columns, or emulation mechanisms.
+2. **The key's data type**, e.g., numeric types versus `UUID`.
+3. **Provider version and internal rules**.
+4. **Generator configurations**, naming strategies, persistence unit settings, and declared custom options.
 
-Luồng khái quát:
+Conceptual flow:
 
 ```text
 @Entity Product
@@ -164,10 +164,10 @@ Luồng khái quát:
                       |
                       v
                 JPA provider
-               (ví dụ Hibernate)
+              (e.g., Hibernate)
                       |
-               Xem database/dialect,
-               kiểu ID và cấu hình
+             Inspects database/dialect,
+             ID type, and configuration
                       |
              +--------+---------+
              |        |         |
@@ -175,27 +175,27 @@ Luồng khái quát:
              |        |         |
              +--------+---------+
                       |
-              Cơ sở dữ liệu
+                  Database
                       |
-              ID cho entity mới
+              ID for new entity
 
-Một số trường hợp/phiên bản còn hỗ trợ sinh UUID.
+Some cases/versions also support generating UUIDs.
 ```
 
-**`AUTO` không phải là thuật toán “lấy số cuối cộng một”**. Nó cũng không khẳng định provider sẽ ưu tiên một chiến lược nhất định trên mọi hệ quản trị.
+**`AUTO` is not an algorithm that "takes the last number plus one"**. Nor does it promise that the provider will favor a specific strategy on every DBMS.
 
-Ví dụ khi triển khai:
+For example, in deployment:
 
-- Trên hệ quản trị có sequence, provider có thể dùng **sequence** để cấp ID.
-- Trên hệ quản trị hỗ trợ cột identity/auto-increment, provider có thể chọn **identity** hoặc cơ chế khác.
-- Nếu cần tạo khóa bằng bảng phụ, provider có thể sử dụng **table-based generator**.
-- Với kiểu ID UUID và phiên bản Jakarta Persistence/provider hỗ trợ, chiến lược tự động có thể chọn cách tạo UUID thích hợp.
+- On a DBMS with sequences, the provider might use a **sequence** to issue IDs.
+- On a DBMS supporting identity/auto-increment columns, the provider might choose **identity** or another mechanism.
+- If keys must be generated via an auxiliary table, the provider might use a **table-based generator**.
+- For a UUID ID type with a supporting Jakarta Persistence/provider version, the auto strategy can choose an appropriate UUID generator.
 
-Các câu trên nêu **khả năng**, không phải bảng quy tắc cố định cho PostgreSQL, MySQL, Oracle hay một provider cụ thể. Quyết định thực tế phải được xác nhận từ cấu hình và SQL được tạo trong môi trường triển khai.
+These statements describe **possibilities**, not a fixed rule table for PostgreSQL, MySQL, Oracle, or any specific provider. The actual choice must be confirmed from configuration and generated SQL in the target deployment environment.
 
-### 3.1. AUTO giúp điều gì?
+### 3.1. What Does AUTO Help With?
 
-`AUTO` hữu ích khi ứng dụng cần mô tả **ý định sinh khóa** nhưng chưa cần gắn mapping với cơ chế cụ thể:
+`AUTO` is useful when the application wants to express **key generation intent** without tying the mapping to a concrete mechanism yet:
 
 ```java
 @Entity
@@ -224,18 +224,18 @@ public class Book {
 }
 ```
 
-Khi chạy trên một database và provider đã cấu hình tương thích, cùng đoạn mapping có thể được sử dụng mà không phải viết mã tạo khóa thủ công.
+When running against a compatibly configured database and provider, the same mapping can be used without writing manual key-generation code.
 
-Lợi ích chính là **giảm phụ thuộc trực tiếp của mã entity vào một thuật toán cấp phát khóa**. Tuy nhiên, chuyển hệ quản trị hoặc nâng cấp provider vẫn có thể thay đổi generator được lựa chọn, tên sequence/bảng phụ, số lượng khóa dự trữ hoặc thời điểm chạy SQL. Vì vậy, **AUTO không bảo đảm chuyển database mà không cần điều chỉnh schema/migration**.
+The main benefit is **reducing direct coupling of entity code to one allocation algorithm**. However, switching DBMSs or upgrading the provider can still change the selected generator, sequence/auxiliary table names, reserved ID counts, or SQL execution timing. Thus, **AUTO does not guarantee database portability without schema/migration adjustments**.
 
-### 3.2. AUTO không tự xác định chính xác schema
+### 3.2. AUTO Does Not Define the Exact Schema Automatically
 
-Ví dụ dưới đây là hai khả năng lưu trữ khác nhau:
+Below are two different storage possibilities:
 
-**Cách A – dùng sequence để cấp giá trị `id`:**
+**Option A – using a sequence to supply `id` values:**
 
 ```sql
--- PostgreSQL, ví dụ minh họa một sequence:
+-- PostgreSQL, example illustrating a sequence:
 CREATE SEQUENCE books_id_seq START WITH 1 INCREMENT BY 1;
 
 CREATE TABLE books (
@@ -244,7 +244,7 @@ CREATE TABLE books (
 );
 ```
 
-Provider có thể lấy giá trị sequence rồi chèn bản ghi với `id` đã có:
+The provider can fetch a sequence value and insert the record with `id` already populated:
 
 ```sql
 SELECT nextval('books_id_seq');
@@ -252,43 +252,43 @@ SELECT nextval('books_id_seq');
 INSERT INTO books (id, title) VALUES (?, ?);
 ```
 
-**Cách B – dùng cột identity:**
+**Option B – using an identity column:**
 
 ```sql
--- PostgreSQL, ví dụ một schema khác:
+-- PostgreSQL, example of an alternative schema:
 CREATE TABLE books (
     id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
     title VARCHAR(200) NOT NULL
 );
 ```
 
-Lúc đó database cấp ID khi thực thi `INSERT`; provider có thể gửi câu lệnh tương tự:
+Here the database supplies the ID when executing `INSERT`; the provider might send a statement similar to:
 
 ```sql
 INSERT INTO books (title) VALUES (?);
 ```
 
-Tùy driver/provider, ID có thể được lấy qua generated keys, `RETURNING` hoặc cơ chế thích hợp khác.
+Depending on the driver/provider, the ID can be retrieved via generated keys, `RETURNING`, or another appropriate mechanism.
 
-Hai schema trên là **hai phương án minh họa**, không phải schema mà `AUTO` cam kết sẽ tự chọn trong mọi trường hợp. Nếu ứng dụng tự quản lý bảng bằng Flyway hoặc Liquibase, schema phải khớp với chiến lược mà provider thực sự sử dụng. Không nên tạo một cột identity rồi giả định provider sẽ không tìm sequence, hoặc ngược lại.
+These two schemas are **two illustrative options**, not schemas that `AUTO` promises to pick automatically in all situations. If the application manages tables via Flyway or Liquibase, the schema must match the strategy the provider actually uses. Do not create an identity column and assume the provider will not look for a sequence, or vice versa.
 
-## 4. So sánh AUTO với các chiến lược cụ thể
+## 4. Comparing AUTO with Explicit Strategies
 
-`GenerationType` có những lựa chọn quan trọng sau:
+`GenerationType` offers the following key choices:
 
-| Chiến lược | Cơ chế cốt lõi | Thời điểm/cách cấp khóa thường gặp | Điều cần quan tâm |
+| Strategy | Core Mechanism | Typical Key Allocation Timing/Method | Considerations |
 | --- | --- | --- | --- |
-| **`AUTO`** | Provider lựa chọn cơ chế thích hợp. | Phụ thuộc chiến lược được chọn thực tế. | Cần biết provider/dialect/schema đang dùng gì. |
-| **`IDENTITY`** | Cột identity/auto-increment do database sinh. | Thường cần thực thi `INSERT` để biết giá trị. | Có thể hạn chế JDBC insert batching và trì hoãn INSERT tùy provider. |
-| **`SEQUENCE`** | Sử dụng database sequence. | Có thể lấy ID trước `INSERT`. | Cần sequence phù hợp, cấu hình allocation và đồng bộ với schema. |
-| **`TABLE`** | Dùng bảng phụ để lưu trạng thái cấp phát khóa. | Có thể cấp ID trước khi chèn entity thông qua thao tác trên bảng generator. | Thêm truy vấn/khóa cạnh tranh trên bảng phụ, cần cấu hình phù hợp. |
-| **`UUID`** | Sinh định danh theo UUID. | Có thể sinh mà không cần đợi một cột identity của database. | Thuộc Jakarta Persistence 3.1+; cần kiểu khóa, provider và DB tương thích. |
+| **`AUTO`** | Provider chooses an appropriate mechanism. | Depends on the strategy actually selected. | Need to know what the provider/dialect/schema is using. |
+| **`IDENTITY`** | Identity/auto-increment column generated by the database. | Usually requires executing `INSERT` to know the value. | Can restrict JDBC insert batching and delayed INSERTs depending on provider. |
+| **`SEQUENCE`** | Uses a database sequence. | Can obtain ID before `INSERT`. | Requires matching sequence, allocation configuration, and schema alignment. |
+| **`TABLE`** | Uses an auxiliary table to store key allocation state. | Can allocate ID before inserting the entity via operations on the generator table. | Adds extra queries/lock contention on the auxiliary table; requires proper config. |
+| **`UUID`** | Generates a UUID identifier. | Can generate without waiting for a database identity column. | Introduced in Jakarta Persistence 3.1+; needs compatible key type, provider, and DB. |
 
-Bảng này giải thích nguyên lý. Các tối ưu như cấp trước một nhóm ID, caching, kiểu SQL và chính sách flush là chi tiết của từng provider.
+This table explains the core principles. Optimizations such as pre-allocating blocks of IDs, caching, SQL syntax, and flush policies are provider-specific details.
 
 ### 4.1. IDENTITY
 
-Với:
+With:
 
 ```java
 @Id
@@ -296,13 +296,13 @@ Với:
 private Long id;
 ```
 
-database thường sinh ID tại thời điểm hàng mới được chèn. Trên nhiều hệ quản trị, cơ chế identity/auto-increment có tính năng sẵn có.
+the database usually generates the ID at the moment a new row is inserted. Across many DBMSs, identity/auto-increment is a built-in feature.
 
-Tác động thực tế: nếu provider phải chèn hàng để biết ID, việc trì hoãn `INSERT` và gom nhiều insert vào một JDBC batch có thể bị hạn chế. Nhưng không nên khẳng định “`persist()` luôn lập tức `INSERT`” trong mọi môi trường: cách xử lý có thể chịu ảnh hưởng giao dịch và provider. Điều chắc chắn là **cơ chế identity phụ thuộc vào thao tác chèn để nhận giá trị từ database**.
+Practical impact: if the provider must insert the row to learn the ID, deferring `INSERT` and grouping multiple inserts into a JDBC batch can be restricted. Still, do not claim "`persist()` always immediately runs `INSERT`" in every environment: handling can be affected by transactions and the provider. What is certain is that **the identity mechanism relies on the insert operation to obtain the value from the database**.
 
 ### 4.2. SEQUENCE
 
-Với `SEQUENCE`, database có đối tượng sequence độc lập để cấp các giá trị. Một giá trị có thể được lấy trước khi chèn entity, tạo điều kiện cho provider gom các INSERT khi cấu hình hỗ trợ.
+With `SEQUENCE`, the database maintains an independent sequence object to issue values. A value can be obtained prior to inserting the entity, enabling the provider to batch INSERTs when configuration supports it.
 
 ```java
 import jakarta.persistence.GeneratedValue;
@@ -323,17 +323,17 @@ import jakarta.persistence.SequenceGenerator;
 private Long id;
 ```
 
-Ví dụ này sử dụng một generator có tên `book_seq_generator` và sequence thật tên `books_id_seq`. Nếu sequence được tạo thủ công trong PostgreSQL, có thể dùng:
+This example uses a generator named `book_seq_generator` and an actual sequence named `books_id_seq`. If the sequence is created manually in PostgreSQL, you can use:
 
 ```sql
 CREATE SEQUENCE books_id_seq START WITH 1 INCREMENT BY 1;
 ```
 
-Ở ví dụ, `allocationSize = 1` giúp dễ thấy cách cấp từng giá trị. Với cấu hình cấp phát theo khối lớn hơn, cần hiểu cơ chế tối ưu của provider và đảm bảo tham số generator phù hợp với sequence/schema thực tế. Một số provider kiểm tra sự tương thích giữa `allocationSize` và increment của sequence.
+In the example, `allocationSize = 1` makes single-value allocation easy to observe. With larger block-allocation configurations, you must understand the provider's optimization mechanism and ensure generator parameters match the actual sequence/schema. Some providers validate compatibility between `allocationSize` and the sequence increment.
 
 ### 4.3. TABLE
 
-Cơ chế `TABLE` dùng một bảng phụ để lưu trạng thái cấp phát khóa:
+The `TABLE` mechanism uses an auxiliary table to store key allocation state:
 
 ```java
 import jakarta.persistence.GeneratedValue;
@@ -357,13 +357,13 @@ import jakarta.persistence.TableGenerator;
 private Long id;
 ```
 
-Provider sử dụng bảng `id_generators` và các cột cấu hình để giữ giá trị cấp phát. Cơ chế này có thể hoạt động trên nhiều database vì dựa vào bảng thông thường, nhưng có thể tạo thêm I/O và cạnh tranh khóa khi nhiều transaction cần ID.
+The provider uses the `id_generators` table and configured columns to hold allocation state. This mechanism works across many databases since it relies on an ordinary table, but it can incur extra I/O and lock contention when many transactions need IDs.
 
-Với `AUTO`, provider *có thể* dùng một cơ chế tương tự mà ứng dụng không khai báo `@TableGenerator` tường minh. Tên bảng, cấu trúc và cách tối ưu lúc đó phụ thuộc provider.
+With `AUTO`, a provider *may* use a similar mechanism without the application explicitly declaring `@TableGenerator`. Table name, structure, and optimizations then depend on the provider.
 
-### 4.4. UUID trong Jakarta Persistence hiện đại
+### 4.4. UUID in Modern Jakarta Persistence
 
-Jakarta Persistence 3.1 bổ sung chiến lược `GenerationType.UUID`:
+Jakarta Persistence 3.1 added the `GenerationType.UUID` strategy:
 
 ```java
 import java.util.UUID;
@@ -382,56 +382,56 @@ public class ApiResource {
 }
 ```
 
-`UUID` không phải dạng số tăng tuần tự; nó hữu ích khi cần định danh ít phụ thuộc vào một bộ cấp số tập trung. Việc hỗ trợ `UUID` trực tiếp bằng enum `GenerationType` **phụ thuộc phiên bản Jakarta Persistence**; các dự án JPA cũ dùng `javax.persistence` có thể không có lựa chọn này hoặc phải dùng tính năng riêng của provider.
+`UUID` is not a sequential incrementing number; it is useful when identifiers should depend less on a centralized counter. Direct support for `UUID` via the `GenerationType` enum **depends on the Jakarta Persistence version**; older JPA projects using `javax.persistence` will not have this option or must use provider-specific features.
 
-Không nên cho rằng mọi trường `String`/`UUID` với `AUTO` đều được sinh theo cùng cách ở mọi phiên bản. Nếu UUID là một quyết định thiết kế quan trọng, khai báo rõ chiến lược và kiểm tra provider đang dùng.
+Do not assume all `String`/`UUID` fields with `AUTO` are generated the same way across all versions. If UUID is an important design decision, declare the strategy explicitly and verify the provider in use.
 
-## 5. Vòng đời sinh khóa: từ new đến managed
+## 5. Key Generation Lifecycle: From `new` to `managed`
 
-Khi tạo entity Java bằng constructor, entity ở trạng thái **new/transient**:
+When creating a Java entity via its constructor, the entity is in the **new/transient** state:
 
 ```java
 Book book = new Book("JPA Fundamentals");
 
-System.out.println(book.getId()); // null nếu dùng Long chưa gán
+System.out.println(book.getId()); // null if using an unassigned Long
 ```
 
-Một luồng làm việc điển hình:
+A typical workflow:
 
 ```text
 new Book("JPA Fundamentals")
           |
-          | ID ban đầu thường null
+          | initial ID is usually null
           v
 entityManager.persist(book)
           |
-          | entity chuyển sang managed
-          | provider chuẩn bị/cấp ID theo chiến lược
+          | entity transitions to managed
+          | provider prepares/issues ID per strategy
           |
-          +--> SEQUENCE/TABLE: có thể lấy giá trị trước INSERT
+          +--> SEQUENCE/TABLE: can fetch value before INSERT
           |
-          +--> IDENTITY: thường cần INSERT để lấy khóa
+          +--> IDENTITY: usually requires INSERT to get key
           |
-          +--> UUID: có thể sinh giá trị tại ứng dụng/provider
-          |
-          v
-flush / commit theo giao dịch
+          +--> UUID: can generate value in app/provider
           |
           v
-database có hàng mới cùng khóa chính
+flush / commit per transaction
+          |
+          v
+database has new row with primary key
 ```
 
-Điều quan trọng là phân biệt:
+It is important to distinguish:
 
-- **Constructor:** không tự xin ID từ JPA khi chỉ viết `new Book(...)`.
-- **`persist()`:** yêu cầu đưa entity mới vào persistence context, với việc sinh định danh theo mapping.
-- **`flush()`:** đồng bộ thay đổi đang chờ xuống database; SQL có thể đã chạy trước đó, tùy chiến lược.
-- **`commit()`:** cam kết transaction thành công; không chỉ đơn thuần là “tạo số ID”.
-- **`close()`:** đóng application-managed `EntityManager`; không phải bước sinh khóa.
+- **Constructor:** does not automatically request an ID from JPA just by writing `new Book(...)`.
+- **`persist()`:** requests entering a new entity into the persistence context, generating the identifier per the mapping.
+- **`flush()`:** synchronizes pending changes to the database; SQL may have already executed earlier depending on the strategy.
+- **`commit()`:** confirms the transaction succeeded; not merely "creating the ID number".
+- **`close()`:** closes an application-managed `EntityManager`; not a key generation step.
 
-### 5.1. Ví dụ Java SE với EntityManager
+### 5.1. Java SE Example with EntityManager
 
-Giả sử persistence unit `shopPU` đã được cấu hình cho giao dịch `RESOURCE_LOCAL` và entity `Book`:
+Suppose persistence unit `shopPU` is configured for `RESOURCE_LOCAL` transactions and the `Book` entity:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -464,8 +464,8 @@ public class SaveBookExample {
 
                 tx.commit();
 
-                // Sau commit thành công, provider phải dùng ID
-                // đã được cấp để định danh hàng vừa lưu.
+                // After a successful commit, the provider must have used
+                // the issued ID to identify the newly saved row.
                 System.out.println("Saved book id: " + book.getId());
             } catch (RuntimeException ex) {
                 if (tx.isActive()) {
@@ -480,103 +480,103 @@ public class SaveBookExample {
 }
 ```
 
-Ví dụ sử dụng `EntityTransaction` vì persistence unit đã được giả định là `RESOURCE_LOCAL`. Trong ứng dụng Jakarta EE dùng JTA hoặc Spring sử dụng `@Transactional`, giao dịch do container/framework quản lý nên cách tổ chức begin/commit/rollback khác.
+The example uses `EntityTransaction` because the persistence unit is assumed to be `RESOURCE_LOCAL`. In Jakarta EE applications using JTA or Spring using `@Transactional`, transactions are managed by the container/framework so begin/commit/rollback are structured differently.
 
-Phương thức in ID **sau commit thành công** để minh họa kết quả rõ ràng. Không nên xây dựng logic ứng dụng dựa trên một giả định mơ hồ rằng mọi chiến lược đều tạo ID ngay sau `new` hoặc ngay cùng một thời điểm trước khi SQL chạy.
+The method prints the ID **after a successful commit** to show clear results. Do not build application logic on vague assumptions that every strategy creates the ID right after `new` or at the exact same moment before SQL runs.
 
-### 5.2. Nếu cần ID trước khi thực thi thao tác phụ thuộc?
+### 5.2. What If You Need the ID Before Executing a Dependent Operation?
 
-Giả sử một nghiệp vụ phải tạo đơn hàng rồi tạo các dòng chi tiết tham chiếu đến đơn hàng. Khi dùng **quan hệ JPA được ánh xạ**, thường nên thiết lập liên kết bằng entity thay vì tự đoán số khóa:
+Suppose a business workflow creates an order and then line items referencing that order. When using **mapped JPA associations**, you should generally establish links via entity references rather than guessing key numbers:
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
 
 OrderLine line = new OrderLine();
-line.setOrder(order); // Liên kết đối tượng, không tự dự đoán order.id.
+line.setOrder(order); // Link objects; do not guess order.id.
 
 entityManager.persist(order);
 entityManager.persist(line);
 ```
 
-Mã ví dụ giả định có các mapping liên quan đã cấu hình và transaction thích hợp. JPA provider có thể sắp xếp SQL theo phụ thuộc khóa ngoại, tuy nhiên hành vi chính xác phụ thuộc mapping, cascade, generator và provider.
+The example assumes related mappings are configured and an appropriate transaction is active. The JPA provider can order SQL according to foreign key dependencies, though exact behavior depends on mapping, cascade, generator, and provider.
 
-Nếu thật sự cần giá trị khóa chính để đưa vào một hệ thống bên ngoài **trước khi commit**, phải cân nhắc: transaction sau đó có thể rollback nên bản ghi chưa chắc tồn tại bền vững. Một ID đã được cấp **không đồng nghĩa dữ liệu đã commit**. Để đồng bộ với hệ thống ngoài, nên cân nhắc outbox/event sau commit hoặc cơ chế bảo đảm nhất quán thích hợp.
+If you genuinely need the primary key value to pass to an external system **before commit**, keep in mind: the transaction could later roll back, so the record is not guaranteed to exist durably. An already-issued ID **does not mean the data has committed**. To synchronize with external systems, consider an outbox or post-commit events or an appropriate consistency mechanism.
 
-## 6. AUTO có tạo ra ID liên tục, tăng theo thời gian và không trùng tuyệt đối không?
+## 6. Does AUTO Produce Contiguous, Time-Ordered, Strictly Unique IDs?
 
-**Không nên sử dụng giả định đó.** Sinh khóa chính và sinh số thứ tự nghiệp vụ là hai mục tiêu khác nhau.
+**Never rely on that assumption.** Generating primary keys and generating business sequence numbers are two different goals.
 
-### 6.1. Khoảng trống giữa các ID là bình thường
+### 6.1. Gaps Between IDs Are Normal
 
-Giả sử generator cấp các giá trị:
+Suppose the generator issues values:
 
 ```text
-Lần cấp ID:  100, 101, 102, 103, 104, 105
-Commit:      có  có  lỗi  có  lỗi  có
-Bảng lưu:    100, 101,      103,      105
+ID allocations: 100, 101, 102, 103, 104, 105
+Commit:         yes  yes  err  yes  err  yes
+Stored in table: 100, 101,      103,      105
 ```
 
-Những số bị “mất” có thể đến từ rollback, lỗi insert, batch cấp ID trước, sequence cache hoặc nhiều instance ứng dụng. Database sequence thường không hoàn tác một giá trị đã cấp chỉ vì transaction rollback.
+"Missing" numbers can result from rollbacks, insert errors, pre-allocated ID batches, sequence caches, or multiple application instances. Database sequences typically do not revert an issued value just because a transaction rolls back.
 
-Do đó:
+Therefore:
 
-- **ID không nhất thiết liên tiếp**.
-- **ID lớn hơn không bảo đảm bản ghi được commit muộn hơn**.
-- **ID không đại diện cho thời điểm tạo/duyệt đơn hàng**.
-- **Không dùng ID để tính số lượng hàng** hoặc phát hành số chứng từ bắt buộc không có khoảng trống.
+- **IDs are not necessarily consecutive**.
+- **A larger ID does not guarantee a record committed later**.
+- **An ID does not represent order creation or approval time**.
+- **Do not use IDs to count rows** or issue document numbers that legally disallow gaps.
 
-Nếu muốn thứ tự theo thời gian, dùng trường ngày tạo phù hợp, có lưu ý về tính đồng thời và độ chính xác timestamp. Nếu cần số hóa đơn phải tuần tự theo yêu cầu pháp lý/nghiệp vụ, thiết kế **cơ chế cấp số nghiệp vụ riêng**, có quy tắc transaction và xử lý lỗi tương ứng.
+If chronological ordering is needed, use an appropriate creation timestamp field, paying attention to concurrency and timestamp precision. If invoice numbers must be sequential due to legal/business rules, design a **dedicated business numbering mechanism** with corresponding transaction rules and error handling.
 
-### 6.2. Ai bảo đảm không trùng?
+### 6.2. Who Guarantees Uniqueness?
 
-Một generator được cấu hình đúng phải tạo được những ID thích hợp cho mapping. Nhưng bảo đảm cuối cùng của mô hình quan hệ vẫn là **PRIMARY KEY/UNIQUE constraint** trong database.
+A properly configured generator must produce suitable IDs for the mapping. However, the ultimate guarantee in the relational model remains the **`PRIMARY KEY`/`UNIQUE` constraint** in the database.
 
-Nếu nhiều ứng dụng, script hoặc service cùng ghi vào bảng, chúng cần dùng nguồn cấp khóa tương thích. Một bộ tăng biến local trong bộ nhớ của mỗi service không đủ bảo đảm toàn hệ thống không bị trùng. Với `AUTO`, đặc biệt cần hiểu provider lấy ID từ sequence, identity hay bảng phụ nào để cấu hình các writer khác cho đúng.
+If multiple applications, scripts, or services write to the table, they must use compatible key sources. An in-memory counter variable local to each service is insufficient to guarantee system-wide uniqueness. With `AUTO`, it is especially important to know whether the provider fetches IDs from a sequence, identity, or auxiliary table so other writers can be configured properly.
 
-## 7. Các vấn đề khi đổi database hoặc nâng cấp JPA provider
+## 7. Issues When Switching Databases or Upgrading the JPA Provider
 
-Một ưu điểm của `AUTO` là mapping đơn giản. Đổi lại, lựa chọn cụ thể có thể thay đổi theo môi trường.
+One advantage of `AUTO` is simple mapping. In exchange, the concrete choice can vary by environment.
 
-| Thay đổi | Tình huống có thể phát sinh | Điều cần xem xét |
+| Change | Potential Issue | What to Review |
 | --- | --- | --- |
-| Chuyển từ database A sang database B | Cơ chế identity/sequence khác nhau. | Schema, migration, kiểu khóa và SQL provider tạo ra. |
-| Nâng cấp provider ORM | Tên sequence mặc định hoặc cách cấp phát có thể thay đổi. | Cấu hình generator và migration tương thích. |
-| Tắt tính năng tự tạo schema | Provider dự kiến có sequence/bảng generator nhưng DB chưa tạo. | Tạo đối tượng cần thiết trong migration. |
-| Dùng nhiều instance ứng dụng | Nhiều worker cấp ID đồng thời. | Nguồn cấp phát đồng bộ và constraint database. |
-| Dữ liệu cũ đã có ID | Sequence/bảng generator bắt đầu ở giá trị thấp hơn ID hiện có. | Căn chỉnh generator sau import/migration. |
-| Đổi kiểu ID từ số sang UUID | Truy vấn, khóa ngoại, index và API có thể thay đổi. | Schema, DTO, hợp đồng dữ liệu và provider. |
+| Switching from database A to database B | Identity/sequence mechanisms differ. | Schema, migrations, key types, and provider-generated SQL. |
+| Upgrading the ORM provider | Default sequence names or allocation behavior may change. | Generator config and compatible migrations. |
+| Disabling automatic schema generation | Provider expects a sequence or generator table that the DB lacks. | Create required objects in migrations. |
+| Running multiple application instances | Multiple workers allocate IDs concurrently. | Synchronized allocation source and database constraints. |
+| Existing data already has IDs | Sequence/generator table starts lower than existing IDs. | Align generator state after import/migration. |
+| Changing ID type from numeric to UUID | Queries, foreign keys, indexes, and APIs may change. | Schema, DTOs, data contracts, and provider. |
 
-### 7.1. Vì sao lỗi “sequence does not exist” có thể xuất hiện?
+### 7.1. Why Might a "sequence does not exist" Error Appear?
 
-Nếu provider chọn cơ chế sequence nhưng schema không có sequence mà provider mong đợi, quá trình sinh khóa có thể thất bại trước khi insert entity. Tên sequence có thể do provider chọn mặc định hoặc do generator được cấu hình.
+If the provider selects a sequence mechanism while the schema lacks the sequence it expects, key generation can fail before inserting the entity. The sequence name may be chosen by the provider's defaults or from a configured generator.
 
-Ví dụ ở PostgreSQL, kiểm tra schema và tạo sequence phù hợp với migration. Không đoán tên chỉ dựa trên `@GeneratedValue(strategy = AUTO)`; cần biết mapping thực tế của provider.
+For instance, on PostgreSQL, inspect the schema and create the matching sequence in migrations. Do not guess the name solely from `@GeneratedValue(strategy = AUTO)`; inspect the provider's actual mapping.
 
-Tương tự, nếu provider chọn table generator nhưng bảng phụ chưa tồn tại hoặc chưa có dữ liệu cần thiết, lần cấp ID có thể thất bại.
+Similarly, if the provider chooses a table generator while the auxiliary table does not yet exist or lacks required rows, ID allocation can fail.
 
-### 7.2. Nếu sequence phát ID trùng bản ghi cũ?
+### 7.2. What If a Sequence Issues an ID Colliding with Old Records?
 
-Ví dụ bảng đã chứa `id = 1000`, nhưng sequence mới được tạo lại bắt đầu từ 1. Khi sinh ID trùng khóa cũ, lệnh insert bị từ chối bởi primary key constraint.
+For example, the table already contains `id = 1000`, but a newly recreated sequence starts from 1. When generating an ID colliding with an existing key, the insert is rejected by the primary key constraint.
 
-Cần **đồng bộ trạng thái generator với dữ liệu hiện có** trong migration/khôi phục dữ liệu. Cách cập nhật sequence hoặc identity tùy DBMS; không nên sửa số theo cách thủ công khi có transaction đang ghi đồng thời mà chưa có kế hoạch khóa/dừng ghi an toàn.
+You must **synchronize the generator's state with existing data** during migration or data recovery. How sequences or identities are updated depends on the DBMS; avoid manually adjusting numbers while concurrent transactions are writing without a safe lock or write-pause plan.
 
-### 7.3. Khi nào nên chuyển từ AUTO sang chiến lược tường minh?
+### 7.3. When Should You Switch from AUTO to an Explicit Strategy?
 
-Nếu ứng dụng cần:
+If the application needs to:
 
-- Kiểm soát chính xác tên sequence hoặc bảng generator.
-- Bảo đảm mapping khớp với schema do migration quản lý.
-- Tối ưu cấp phát ID và insert batching theo database.
-- Tránh thay đổi hành vi cấp khóa ngoài ý muốn khi nâng cấp provider.
-- Chọn UUID theo hợp đồng định danh của hệ thống.
+- Precisely control sequence or generator table names.
+- Ensure mappings match migration-managed schemas.
+- Optimize ID allocation and insert batching for the target database.
+- Prevent unexpected key-allocation changes during provider upgrades.
+- Choose UUIDs per the system's identifier contract.
 
-thì có thể khai báo tường minh `SEQUENCE`, `IDENTITY` hoặc `UUID` (nếu được hỗ trợ), cùng generator tương ứng.
+then explicitly declare `SEQUENCE`, `IDENTITY`, or `UUID` (if supported), along with the corresponding generator.
 
-Điều này không có nghĩa `AUTO` luôn kém. **`AUTO` phù hợp khi sự linh hoạt cao hơn nhu cầu kiểm soát chi tiết**, còn chiến lược tường minh phù hợp khi có yêu cầu kỹ thuật cụ thể.
+This does not mean `AUTO` is always bad. **`AUTO` fits when flexibility outweighs fine-grained control**, whereas explicit strategies fit when concrete technical requirements apply.
 
-## 8. AUTO và @SequenceGenerator: có thể kết hợp không?
+## 8. AUTO and @SequenceGenerator: Can They Be Combined?
 
-`@GeneratedValue` có thuộc tính `generator` để tham chiếu generator được đặt tên. Ví dụ chắc chắn, dễ hiểu và portable khi muốn dùng database sequence là:
+`@GeneratedValue` has a `generator` attribute to reference a named generator. A clear, dependable, and portable example when wanting to use a database sequence is:
 
 ```java
 @SequenceGenerator(
@@ -592,15 +592,15 @@ thì có thể khai báo tường minh `SEQUENCE`, `IDENTITY` hoặc `UUID` (n�
 private Long id;
 ```
 
-Cấu hình này **diễn đạt rõ `SEQUENCE`**, phù hợp khi đã biết database và muốn quản lý sequence tường minh.
+This configuration **explicitly specifies `SEQUENCE`**, fitting when the database is known and you want explicit sequence management.
 
-Một số provider có thể hỗ trợ khai báo tên generator cùng `AUTO` hoặc diễn giải metadata generator theo quy tắc riêng. Tuy nhiên, nếu mục tiêu là **buộc sử dụng một sequence cụ thể**, hãy dùng `GenerationType.SEQUENCE` và `@SequenceGenerator` để tránh phụ thuộc vào cách provider chọn cơ chế khi `AUTO`.
+Some providers may support declaring a generator name alongside `AUTO` or interpret generator metadata according to custom rules. However, if your goal is **forcing a specific sequence**, use `GenerationType.SEQUENCE` and `@SequenceGenerator` to avoid relying on how the provider selects mechanisms under `AUTO`.
 
-Với hệ thống nhiều module hoặc nhiều entity, cần đặt tên generator rõ ràng, tránh cấu hình trùng tên không chủ ý, và đảm bảo phần DDL migration khớp cấu hình Java.
+In multi-module or multi-entity systems, give generators clear names, avoid unintentional name collisions, and ensure DDL migrations match Java configuration.
 
-## 9. GeneratedValue không thay thế thiết kế quan hệ và khóa ngoại
+## 9. GeneratedValue Does Not Replace Relationship and Foreign Key Design
 
-Giả sử ứng dụng có entity `Customer` và `PurchaseOrder`:
+Suppose an application has `Customer` and `PurchaseOrder` entities:
 
 ```java
 @Entity
@@ -628,131 +628,131 @@ public class PurchaseOrder {
 }
 ```
 
-Hai entity có khóa chính riêng. `PurchaseOrder.customer` là **quan hệ khóa ngoại**; giá trị của nó phải trỏ đến một khách hàng hợp lệ. Việc đơn hàng có ID tự sinh không tự tạo khách hàng hay đảm bảo khách hàng đã được persist.
+Both entities have their own primary keys. `PurchaseOrder.customer` is a **foreign key association**; its value must point to a valid customer. The fact that an order has an auto-generated ID does not automatically create the customer or ensure the customer is already persisted.
 
-Khi lưu các entity liên quan, cần hiểu:
+When saving related entities, understand:
 
-- Đối tượng nào là new, managed hoặc detached.
-- Quan hệ có `cascade = PERSIST` hay không.
-- Thứ tự và thời điểm SQL được provider tạo.
-- Constraint khóa ngoại của database.
-- Transaction chứa những thao tác cần nguyên tử.
+- Which objects are new, managed, or detached.
+- Whether the association specifies `cascade = PERSIST`.
+- The order and timing of provider-generated SQL.
+- Database foreign key constraints.
+- The transaction enclosing operations that must be atomic.
 
-Nếu hai entity tham gia một transaction, provider có thể sinh ID đúng theo từng generator và xử lý các lệnh chèn, nhưng ánh xạ quan hệ/cascade vẫn phải được khai báo hợp lý.
+If two entities participate in one transaction, the provider can generate IDs via their respective generators and handle insert statements, but relationship/cascade mappings must still be declared appropriately.
 
-## 10. Những sai lầm thường gặp với @GeneratedValue và AUTO
+## 10. Common Mistakes with @GeneratedValue and AUTO
 
-### 10.1. Bỏ @Id và chỉ giữ @GeneratedValue
+### 10.1. Omitting @Id and Keeping Only @GeneratedValue
 
 ```java
-// Không phải mapping khóa chính hợp lệ:
+// Not a valid primary key mapping:
 @GeneratedValue(strategy = GenerationType.AUTO)
 private Long id;
 ```
 
-`@GeneratedValue` cần gắn với thuộc tính định danh được JPA nhận biết bằng `@Id`. Nếu thiếu định danh, entity mapping có thể không hợp lệ và provider sẽ báo lỗi lúc khởi tạo.
+`@GeneratedValue` must accompany an identifier property recognized by JPA via `@Id`. Without an identifier, the entity mapping may be invalid and the provider will report an error at startup.
 
-### 10.2. Gán tay id nhưng vẫn dùng generator
+### 10.2. Manually Assigning `id` While Still Using a Generator
 
 ```java
 Book book = new Book("Clean Code");
-// book.setId(999L); // Không nên tự cấp ID tùy ý khi dùng GeneratedValue.
+// book.setId(999L); // Do not arbitrarily self-assign an ID when using GeneratedValue.
 entityManager.persist(book);
 ```
 
-Một mapping có `@GeneratedValue` tuyên bố rằng ID được cấp bởi generator. Việc ứng dụng tự gán ID có thể dẫn đến hành vi không như mong đợi: bị coi là entity khác trạng thái, giá trị bị thay thế, bị từ chối hoặc phát sinh lỗi tùy API/provider. Nếu nghiệp vụ cần khóa do ứng dụng cấp, hãy thiết kế chiến lược **assigned ID** riêng thay vì trộn hai mô hình.
+A mapping with `@GeneratedValue` declares that the ID is issued by a generator. Manually assigning an ID can lead to unexpected behavior: being treated as an existing entity, having the value overwritten, being rejected, or raising errors depending on the API/provider. If business rules require application-assigned keys, design an explicit **assigned ID** strategy instead of mixing the two models.
 
-### 10.3. Coi AUTO là auto-increment
+### 10.3. Treating AUTO as Auto-Increment
 
 ```java
 @GeneratedValue(strategy = GenerationType.AUTO)
 ```
 
-không có nghĩa cột database chắc chắn dùng `AUTO_INCREMENT` hoặc `IDENTITY`. Provider có thể chọn sequence hoặc cơ chế khác. Nếu yêu cầu bắt buộc dùng identity, hãy khai báo `GenerationType.IDENTITY` và kiểm tra DB hỗ trợ.
+does not mean the database column definitely uses `AUTO_INCREMENT` or `IDENTITY`. The provider might pick a sequence or another mechanism. If identity is strictly required, declare `GenerationType.IDENTITY` and verify DB support.
 
-### 10.4. Giả định ID có ngay sau new
+### 10.4. Assuming the ID Exists Immediately After `new`
 
 ```java
 Book book = new Book("JPA Fundamentals");
-Long id = book.getId(); // Thường null, vì chưa persist.
+Long id = book.getId(); // Usually null, because it is not yet persisted.
 ```
 
-Constructor Java thông thường không làm việc với persistence context, nên không có lý do để gọi generator. ID sẽ được cấp theo vòng đời JPA và strategy khi entity được persist.
+A plain Java constructor does not interact with the persistence context, so it has no reason to invoke a generator. The ID is issued according to the JPA lifecycle and strategy when the entity is persisted.
 
-### 10.5. Dựa vào ID trước commit để xác nhận lưu thành công
+### 10.5. Relying on an ID Before Commit to Confirm Save Success
 
-Một entity có thể nhận ID từ sequence trước khi `INSERT`, hoặc nhận ID trong quá trình `INSERT`, nhưng transaction sau đó vẫn có thể rollback. Không thể kết luận “có ID” đồng nghĩa “hàng đã tồn tại bền vững”.
+An entity can receive an ID from a sequence before `INSERT`, or during `INSERT`, yet the transaction can still roll back afterward. You cannot conclude "has an ID" means "row exists durably".
 
-### 10.6. Cấu hình sequence và allocationSize không khớp schema
+### 10.6. Mismatched Sequence and `allocationSize` Configuration
 
-Nếu provider cấp trước nhóm ID nhưng cấu hình và sequence thực tế không phù hợp, ứng dụng có thể gặp lỗi khi khởi tạo, cấp ID sai kỳ vọng hoặc ảnh hưởng hiệu năng. Cần quản lý mapping và migration cùng nhau, xác minh những tham số generator quan trọng.
+If the provider pre-allocates a batch of IDs while configuration and the actual sequence do not align, the application can fail at startup, issue unexpected IDs, or suffer performance impacts. Manage mappings and migrations together and verify key generator parameters.
 
-### 10.7. Dùng khóa sinh tự động như số thứ tự nghiệp vụ
+### 10.7. Using Auto-Generated Keys as Business Sequence Numbers
 
-ID có thể có khoảng trống và thứ tự cấp phát khác thứ tự commit. Số invoice hiển thị hoặc số hợp đồng có chính sách pháp lý cần cơ chế riêng, không suy ra từ `@GeneratedValue(AUTO)`.
+IDs can have gaps and allocation order can differ from commit order. Displayed invoice numbers or contract numbers with legal policies need a separate mechanism rather than deriving from `@GeneratedValue(AUTO)`.
 
-### 10.8. Không để database bảo vệ khóa chính
+### 10.8. Failing to Protect the Primary Key in the Database
 
-Dù mapping có generator, bảng vẫn cần `PRIMARY KEY`. Generator chỉ là nguồn cấp giá trị; constraint giúp database bảo vệ tính duy nhất khi có nhiều writer và các đường ghi khác nhau.
+Even if a mapping has a generator, the table still needs a `PRIMARY KEY`. A generator is only a value source; the constraint lets the database enforce uniqueness across multiple writers and write paths.
 
-## 11. Khi nào chọn AUTO trong thực tế?
+## 11. When to Choose AUTO in Practice?
 
-Có thể cân nhắc dựa trên yêu cầu:
+Consider based on requirements:
 
-| Hoàn cảnh | Hướng lựa chọn |
+| Situation | Direction of Choice |
 | --- | --- |
-| Học JPA cơ bản, mô hình CRUD đơn giản, dùng provider và schema đã cấu hình tương thích. | `@GeneratedValue` hoặc `@GeneratedValue(strategy = AUTO)` là điểm bắt đầu phù hợp. |
-| Dùng một hệ quản trị có sequence, cần tên sequence xác định và muốn kiểm soát cấp ID. | `SEQUENCE` với `@SequenceGenerator` tường minh. |
-| Dùng cột identity do DB cấp và muốn giữ đúng chiến lược này. | `IDENTITY`, cân nhắc ảnh hưởng insert batching. |
-| Database không có sequence phù hợp, cần cơ chế cấp số qua bảng phụ. | `TABLE` khi có lý do kỹ thuật và kiểm soát được cạnh tranh. |
-| Muốn ID dạng UUID cho phân tán hoặc API. | `UUID` nếu Jakarta Persistence/provider hỗ trợ; xác nhận định dạng và schema. |
-| Nhiều provider hoặc đổi DB thường xuyên. | `AUTO` có thể giảm ràng buộc ở mapping, nhưng vẫn phải thử tương thích schema/migration. |
-| Hệ thống có schema cố định, yêu cầu tối ưu cao và quy trình migration chặt. | Thường nên chọn chiến lược rõ ràng, kiểm soát DDL và thông số generator. |
+| Learning JPA basics, simple CRUD models, using a compatibly configured provider and schema. | `@GeneratedValue` or `@GeneratedValue(strategy = AUTO)` is an appropriate starting point. |
+| Using a DBMS with sequences, needing a specific sequence name and wanting ID allocation control. | Explicit `SEQUENCE` with `@SequenceGenerator`. |
+| Using a DB-generated identity column and wanting to keep that exact strategy. | `IDENTITY`, considering batch insert impact. |
+| Database lacks suitable sequences, needing table-based numbering. | `TABLE` when technically justified and contention is manageable. |
+| Wanting UUID IDs for distributed systems or APIs. | `UUID` if supported by Jakarta Persistence/provider; confirm format and schema. |
+| Multiple providers or frequent DB switching. | `AUTO` reduces coupling in mappings, though schema/migration compatibility must still be tested. |
+| Systems with fixed schemas, high optimization requirements, and strict migration workflows. | Usually choose an explicit strategy and control DDL and generator parameters. |
 
-Quyết định nên dựa trên **khả năng database, kiểu khóa, transaction, số lượng insert, công cụ migration và yêu cầu thay đổi hệ thống**. Với dự án học tập, `AUTO` giúp nhìn rõ vai trò của JPA; với dự án vận hành lâu dài, cần biết provider thực sự làm gì.
+Decisions should rest on **database capabilities, key types, transactions, insert volume, migration tools, and system evolution requirements**. For learning projects, `AUTO` clarifies JPA's role; for long-running production systems, you need to know what the provider actually does.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. `@Id` khác `@GeneratedValue` ở điểm nào?**
+**1. How does `@Id` differ from `@GeneratedValue`?**
 
-`@Id` xác định thuộc tính khóa chính của entity; `@GeneratedValue` khai báo cách nhận giá trị cho khóa chính. Trong database, ràng buộc `PRIMARY KEY` vẫn cần đảm bảo tính duy nhất.
+`@Id` identifies the entity's primary key property; `@GeneratedValue` declares how the primary key receives its value. In the database, a `PRIMARY KEY` constraint is still required to guarantee uniqueness.
 
-**2. Nếu viết `@GeneratedValue` mà không khai báo `strategy`, chiến lược nào được dùng?**
+**2. If you write `@GeneratedValue` without declaring `strategy`, which strategy is used?**
 
-Mặc định là `GenerationType.AUTO`.
+The default is `GenerationType.AUTO`.
 
-**3. AUTO có luôn chọn IDENTITY trên MySQL và SEQUENCE trên PostgreSQL không?**
+**3. Does AUTO always select IDENTITY on MySQL and SEQUENCE on PostgreSQL?**
 
-Không thể khẳng định như một quy tắc chung của đặc tả. Lựa chọn thực tế tùy provider, phiên bản, kiểu khóa, dialect và cấu hình. Cần xem SQL/cấu hình trong dự án cụ thể.
+This cannot be stated as a universal rule of the specification. Actual selection depends on the provider, version, key type, dialect, and configuration. Check the SQL and configuration in your specific project.
 
-**4. Sau khi gọi `new Book(...)`, vì sao `id` thường là `null`?**
+**4. After calling `new Book(...)`, why is `id` usually `null`?**
 
-Vì object chưa được JPA quản lý và chưa đi qua cơ chế sinh khóa. `Long` mặc định `null` khi chưa gán giá trị.
+Because the object is not yet managed by JPA and has not gone through the key generation mechanism. `Long` defaults to `null` when unassigned.
 
-**5. ID đã có nghĩa là transaction đã commit chưa?**
+**5. Does having an ID mean the transaction has committed?**
 
-Chưa. Sequence hoặc cơ chế khác có thể cấp ID trước commit. Transaction có thể rollback, và ID đã cấp không bảo đảm bản ghi tồn tại bền vững.
+No. A sequence or other mechanism can issue an ID prior to commit. A transaction can roll back, so an issued ID does not guarantee the record exists durably.
 
-**6. Khi nào dùng `@SequenceGenerator`?**
+**6. When is `@SequenceGenerator` used?**
 
-Khi cần cấu hình rõ một generator dùng database sequence, gồm tên sequence và các thuộc tính cấp phát. Nếu muốn buộc dùng sequence, nên kết hợp với `GenerationType.SEQUENCE`.
+When you need to explicitly configure a generator backed by a database sequence, including sequence name and allocation attributes. If you want to enforce sequence usage, pair it with `GenerationType.SEQUENCE`.
 
-**7. AUTO có đảm bảo ID không có khoảng trống?**
+**7. Does AUTO guarantee gapless IDs?**
 
-Không. Rollback, sequence caching, cấp trước nhiều ID và thao tác đồng thời có thể tạo khoảng trống. ID không nên được dùng làm số thứ tự nghiệp vụ yêu cầu liên tục.
+No. Rollbacks, sequence caching, pre-allocating multiple IDs, and concurrent operations can create gaps. IDs should not be used as business sequence numbers requiring continuity.
 
-**8. Có nên dùng `@GeneratedValue` cho khóa chính tổng hợp không?**
+**8. Should `@GeneratedValue` be used for composite primary keys?**
 
-Không nên giả định tính portable cho cơ chế đó. `@GeneratedValue` phổ biến và được chuẩn hóa rõ cho khóa chính đơn; khóa tổng hợp cần chiến lược định danh riêng phù hợp với provider/đặc tả.
+You should not assume portability for that mechanism. `@GeneratedValue` is common and clearly standardized for single primary keys; composite keys require dedicated identifier strategies compatible with the provider/specification.
 
-**9. Nếu dùng Flyway hoặc Liquibase thì AUTO có tự sửa schema giúp không?**
+**9. If using Flyway or Liquibase, does AUTO fix the schema automatically?**
 
-Không. `AUTO` chỉ yêu cầu provider chọn cách sinh khóa. Schema, sequence, identity column hoặc bảng generator phải được tạo/cập nhật phù hợp với provider và chiến lược đó.
+No. `AUTO` only asks the provider to select a key generation approach. The schema, sequence, identity column, or generator table must be created/updated to match that provider and strategy.
 
-## 13. Ghi nhớ cốt lõi
+## 13. Core Takeaways
 
-`@GeneratedValue` giúp JPA cấp **khóa chính được sinh tự động** cho entity, giảm phần việc tự cấp ID và hỗ trợ quản lý định danh nhất quán với cơ sở dữ liệu. `@Id` xác định trường khóa chính; `@GeneratedValue` xác định chiến lược cấp giá trị cho trường ấy.
+`@GeneratedValue` enables JPA to supply **auto-generated primary keys** for entities, reducing manual ID assignment and helping manage identifiers consistently with the database. `@Id` designates the primary key field; `@GeneratedValue` specifies the strategy to populate that field.
 
-`GenerationType.AUTO` là **lựa chọn để provider quyết định chiến lược sinh khóa**, không phải một thuật toán cấp số cụ thể. Nó có thể mang lại sự thuận tiện trong mapping, nhưng sự vận hành chính xác vẫn phụ thuộc **provider, dialect, kiểu khóa, schema và transaction**.
+`GenerationType.AUTO` is **an option letting the provider decide the key generation strategy**, rather than a concrete numbering algorithm. It offers mapping convenience, yet actual execution still depends on **the provider, dialect, key type, schema, and transactions**.
 
-Khi thiết kế hệ thống, hãy nhớ bốn điều: **ID sinh tự động không thay cho primary key constraint; ID đã được cấp không chứng minh transaction đã commit; ID không nhất thiết liên tục; và AUTO cần tương thích với schema thực tế**. Hiểu đúng những giới hạn này giúp lựa chọn khóa và chiến lược sinh phù hợp với ứng dụng JPA.
+When designing systems, remember four points: **auto-generated IDs do not replace a primary key constraint; an issued ID does not prove the transaction committed; IDs are not guaranteed to be contiguous; and AUTO must align with the actual schema**. Understanding these boundaries helps you choose keys and generation strategies well-suited to your JPA application.

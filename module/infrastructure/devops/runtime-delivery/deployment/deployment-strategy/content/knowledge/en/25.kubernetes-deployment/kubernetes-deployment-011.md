@@ -1,141 +1,146 @@
-# Đánh giá chiến lược riêng cho StatefulSet, DaemonSet và Job
+# Evaluating Specialized Strategies for StatefulSet, DaemonSet, and Job
 
-> **Chương:** Triển khai Kubernetes  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Kubernetes Deployment  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing deployment strategies Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. Learners practice traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao StatefulSet, DaemonSet và Job cần cách triển khai khác Deployment thông thường.
-2. Đánh giá Rolling Update, Recreate, Blue-Green và Canary theo identity, storage, quorum, node coverage và tính chất run-to-completion.
-3. Thiết kế rollout StatefulSet theo ordinal, partition và readiness.
-4. Triển khai DaemonSet theo từng node/ring, kiểm soát maxUnavailable, maxSurge và tài nguyên độc quyền trên node.
-5. Phát hành Job/CronJob theo phiên bản, giới hạn concurrency, retry và bảo đảm idempotency.
-6. Chọn cơ chế canary phù hợp: một ordinal, một nhóm node, một partition dữ liệu hoặc một phần input.
-7. Lập kế hoạch rollback/forward recovery có xét tới persistent data, side effect và tiến trình đang chạy.
-8. Dùng health checks, metrics, events và rollout status để quyết định tiếp tục, pause hoặc dừng.
-9. Xây dựng runbook và checklist triển khai cho từng loại workload.
+1. Explain why StatefulSet, DaemonSet, and Job require deployment strategies distinct from standard Deployments.
+2. Evaluate Rolling Update, Recreate, Blue-Green, and Canary in terms of identity, storage, quorum, node coverage, and run-to-completion semantics.
+3. Design StatefulSet rollouts using ordinals, partitions, and readiness.
+4. Roll out DaemonSets by node/ring while controlling `maxUnavailable`, `maxSurge`, and exclusive node resources.
+5. Release Jobs/CronJobs by version while managing concurrency limits, retries, and idempotency.
+6. Choose appropriate canary scopes: a single ordinal, a node group, a data partition, or a subset of inputs.
+7. Plan rollback/forward recovery accounting for persistent data, side effects, and running tasks.
+8. Use health checks, metrics, events, and rollout status to decide proceed, pause, or stop.
+9. Build deployment runbooks and checklists tailored to each workload type.
 
-## 1. Vì sao không thể dùng cùng một chiến lược cho mọi workload?
+## 1. Why Cannot the Same Strategy Be Applied to Every Workload?
 
-Kubernetes có nhiều workload controller vì mỗi loại ứng dụng có vòng đời khác nhau. Deployment phù hợp với ứng dụng stateless, các replica thường có thể thay thế lẫn nhau. StatefulSet, DaemonSet và Job có các ràng buộc riêng:
+Kubernetes provides multiple workload controllers because different applications have different lifecycles. Deployment fits stateless applications where replicas are largely interchangeable. StatefulSet, DaemonSet, and Job impose distinct constraints:
 
-- **StatefulSet:** Pod có identity ổn định, ordinal, network identity và thường gắn với persistent volume riêng.
-- **DaemonSet:** mục tiêu là chạy một Pod trên mỗi node phù hợp; thay đổi cần quan tâm phạm vi node, hệ điều hành, kernel, thiết bị và tài nguyên tại từng node.
-- **Job:** tạo Pod để hoàn thành một công việc hữu hạn; điều quan trọng là kết quả, retry, checkpoint và side effect có an toàn khi chạy lại không.
+- **StatefulSet:** Pods have stable identities, ordinals, network identities, and typically dedicated persistent volumes.
+- **DaemonSet:** aims to run one Pod on every eligible node; updates must account for node scope, OS, kernel, devices, and per-node resources.
+- **Job:** creates Pods to finish finite work; what matters is outputs, retries, checkpoints, and whether side effects are safe on re-execution.
 
-Vì vậy, khái niệm Rolling Update không có cùng ý nghĩa vận hành ở cả ba loại. Với StatefulSet, update thường theo ordinal và có thể giữ nguyên identity/storage. Với DaemonSet, update trải rộng theo node. Với Job, không có một tập replica phục vụ liên tục để thay dần; thường tạo Job mới cho một lần chạy mới.
+Consequently, "Rolling Update" does not mean the same operationally across all three. On StatefulSet, updates generally follow ordinal order while preserving identity/storage. On DaemonSet, updates sweep across nodes. On Job, there is no long-lived serving replica pool to replace gradually; you typically create a new Job per run.
 
-| Workload | Đơn vị cần bảo vệ | Rủi ro triển khai nổi bật | Chiến lược thường dùng |
+| Workload | Unit to protect | Prominent rollout risks | Common strategies |
 |---|---|---|---|
-| StatefulSet | Pod identity, PVC, quorum, thứ tự node | Mất quorum, dữ liệu không tương thích, volume attach | Ordered RollingUpdate, partition, OnDelete, staged replacement |
-| DaemonSet | Node, host resource, node coverage | Thiếu agent trên node, xung đột hostPort/device, kernel incompatibility | RollingUpdate theo node, node rings, OnDelete |
-| Job | Một lần thực thi, input/output, side effect | Chạy trùng, output dở dang, retry không an toàn | Job mới theo version/run ID, canary input, checkpoint |
-| CronJob | Lịch chạy và các Job được tạo | Chạy chồng, bỏ lịch, thay lịch khi job đang chạy | Versioned CronJob, concurrency policy, controlled cutover |
+| StatefulSet | Pod identity, PVCs, quorum, node ordering | Quorum loss, incompatible data, volume attachment | Ordered RollingUpdate, `partition`, `OnDelete`, staged replacement |
+| DaemonSet | Nodes, host resources, node coverage | Missing agents on nodes, hostPort/device conflicts, kernel incompatibility | Per-node RollingUpdate, node rings, `OnDelete` |
+| Job | Single execution, inputs/outputs, side effects | Duplicate runs, partial outputs, unsafe retries | New Job per version/run ID, canary inputs, checkpoints |
+| CronJob | Schedule and spawned Jobs | Overlapping runs, missed schedules, schedule changes mid-run | Versioned CronJobs, concurrency policies, controlled cutovers |
 
-## 2. Bắt đầu từ bản chất của từng controller
+## 2. Start from Each Controller's Nature
 
-### 2.1. Deployment: các replica stateless có thể thay thế
+### 2.1. Deployment: Interchangeable Stateless Replicas
 
-Deployment quản lý ReplicaSet và Pod. Với RollingUpdate, Kubernetes tăng replica của ReplicaSet mới và giảm replica của ReplicaSet cũ theo maxSurge và maxUnavailable.
+Deployment manages ReplicaSets and Pods. Under RollingUpdate, Kubernetes scales up the new ReplicaSet and scales down the old ReplicaSet within `maxSurge` and `maxUnavailable`.
 
-Đây là mô hình phù hợp khi:
-- Replica không giữ identity riêng cần bảo toàn.
-- State nằm ở hệ thống ngoài hoặc có thể chia sẻ an toàn.
-- Request có thể chuyển sang Pod khác.
-- Phiên bản cũ và mới có thể cùng tồn tại trong thời gian rollout.
+This model fits when:
 
-Không nên áp dụng giả định này cho một database node, agent chạy trên host hoặc batch job có side effect.
+- Replicas hold no unique identity requiring preservation.
+- State lives externally or can be safely shared.
+- Requests can shift freely to other Pods.
+- Old and new versions can coexist during rollout.
 
-### 2.2. StatefulSet: identity và storage là một phần của contract
+Do not apply these assumptions to database nodes, host-level agents, or batch jobs with side effects.
 
-StatefulSet tạo Pod có tên ổn định theo ordinal, ví dụ db-0, db-1, db-2. Pod có thể được thay thế nhưng identity vẫn giữ; volume claim tạo từ volumeClaimTemplates thường gắn với ordinal tương ứng.
+### 2.2. StatefulSet: Identity and Storage Are Part of the Contract
 
-Một Pod mới db-1 có thể mount lại PVC tương ứng, nhưng điều đó không có nghĩa dữ liệu hoặc protocol của ứng dụng tự tương thích với phiên bản mới.
+StatefulSet creates Pods with stable ordinal names such as `db-0`, `db-1`, `db-2`. Pods may be replaced while keeping their identities; volume claims built from `volumeClaimTemplates` typically stay bound to matching ordinals.
 
-### 2.3. DaemonSet: coverage theo node
+A new `db-1` Pod can remount its matching PVC, yet that does not automatically make application data or protocols compatible with the new version.
 
-DaemonSet bảo đảm có Pod trên mỗi node phù hợp với selector, affinity và tolerations. Khi node mới được thêm vào cluster, DaemonSet controller có thể tạo Pod tương ứng.
+### 2.3. DaemonSet: Per-Node Coverage
 
-Rollout DaemonSet phải trả lời:
-- Trong lúc update, có node nào không còn agent không?
-- Candidate có tương thích kernel, runtime, CNI/CSI hoặc device plugin không?
-- Hai phiên bản có thể chạy đồng thời trên một node không?
-- Có hostPort, hostPath, socket hoặc thiết bị độc quyền không?
-- Nếu update lỗi, làm sao khôi phục coverage trên mọi node?
+DaemonSet ensures a Pod runs on every node matching selectors, affinities, and tolerations. When new nodes join the cluster, the DaemonSet controller schedules corresponding Pods.
 
-### 2.4. Job: hoàn thành công việc, không duy trì endpoint
+DaemonSet rollouts must answer:
 
-Job tạo Pod cho tới khi đạt số lần hoàn thành mong muốn hoặc thất bại theo policy. Một Job không có traffic routing như service thông thường.
+- During update, will any nodes lose their agent?
+- Is the candidate compatible with kernels, runtimes, CNI/CSI, or device plugins?
+- Can two versions run concurrently on one node?
+- Are there exclusive `hostPort`, `hostPath`, sockets, or hardware devices?
+- If the update fails, how is coverage restored across all nodes?
 
-Cần quan tâm:
-- Công việc có thể chạy lại mà không nhân đôi side effect không?
-- Input đã được chia partition chưa?
-- Output chỉ được công bố sau khi hoàn tất chưa?
-- Có checkpoint để resume không?
-- Có giới hạn thời gian và retry không?
-- Job mới có thể chạy song song với Job cũ không?
+### 2.4. Job: Run-to-Completion, Not Endpoint Maintenance
 
-## 3. Bản đồ lựa chọn chiến lược
+A Job creates Pods until desired completions succeed or failure limits hit. A Job has no traffic routing like an ordinary service.
 
-Các tên Recreate, Rolling Update, Blue-Green và Canary mô tả cách chuyển phiên bản hoặc exposure. Chúng không phải bốn giá trị cấu hình có thể áp dụng giống nhau cho mọi controller.
+Key considerations:
 
-| Chiến lược | StatefulSet | DaemonSet | Job |
+- Can work re-run without duplicating side effects?
+- Are inputs partitioned?
+- Are outputs published only after completion?
+- Are checkpoints available for resuming?
+- Are timeouts and retries bounded?
+- Can the new Job run concurrently with the old Job?
+
+## 3. Strategy Selection Map
+
+The terms Recreate, Rolling Update, Blue-Green, and Canary describe how versions or exposure transition. They are not four identical configuration knobs across all controllers.
+
+| Strategy | StatefulSet | DaemonSet | Job |
 |---|---|---|---|
-| Recreate | Dừng/thay Pod theo kế hoạch; có thể ảnh hưởng quorum và storage | Có thể tạo khoảng trống agent trên node; cần maintenance window | Dừng/hủy run cũ rồi tạo Job mới; phải xử lý checkpoint và side effect |
-| Rolling Update | Controller thay Pod theo ordinal; partition cho phép giới hạn phạm vi | Controller thay Pod theo node; điều khiển unavailable/surge | Không có rolling update liên tục theo nghĩa service; tạo Job version mới |
-| Blue-Green | Hai StatefulSet/môi trường riêng; khó nhất ở data replication và single-writer | Hai DaemonSet hoặc node pool; dễ xung đột tài nguyên host | Hai pipeline/job version; thường dùng output staging rồi promote kết quả |
-| Canary | Một số ordinal hoặc replica thử trước; cần quản lý quorum và routing | Một nhóm node/ring nhận candidate trước | Một phần input/partition chạy candidate trước; so sánh output và side effect |
+| Recreate | Planned Pod stop/replace; can impact quorum and storage | Can leave agent gaps on nodes; needs maintenance window | Stop/cancel old run and launch new Job; handle checkpoints and side effects |
+| Rolling Update | Controller replaces Pods by ordinal; `partition` limits scope | Controller replaces Pods per node; tunes `maxUnavailable`/`maxSurge` | No continuous rolling update in the service sense; create new versioned Job |
+| Blue-Green | Two separate StatefulSets/environments; hardest around data replication and single-writer | Two DaemonSets or node pools; prone to host resource conflicts | Two pipelines/Job versions; typically stage outputs then promote results |
+| Canary | Selected ordinals or replicas updated first; manage quorum and routing | Subset of nodes/rings receives candidate first | Subset of inputs/partitions runs candidate first; compare outputs and side effects |
 
-Quy tắc quan trọng: chọn chiến lược theo đơn vị stateful identity, node coverage hoặc batch result; không chỉ theo tên controller.
+Key rule: pick strategies around stateful identity, node coverage, or batch outputs—not merely controller names.
 
-## 4. StatefulSet: Rolling Update, partition và identity
+## 4. StatefulSet: Rolling Update, Partition, and Identity
 
-### 4.1. StatefulSet giữ identity khi Pod được thay thế
+### 4.1. StatefulSet Preserves Identity Across Pod Replacement
 
-Ví dụ StatefulSet có 3 replica:
+Example 3-replica StatefulSet:
 
-- ledger-0
-- ledger-1
-- ledger-2
+- `ledger-0`
+- `ledger-1`
+- `ledger-2`
 
-Mỗi Pod có ordinal ổn định. Nếu ledger-1 bị thay thế, Pod mới vẫn mang tên ledger-1 và có thể mount PVC tương ứng. Headless Service thường cung cấp network identity ổn định cho từng Pod.
+Each Pod has a stable ordinal. If `ledger-1` is replaced, the new Pod keeps the name `ledger-1` and mounts the same PVC. A Headless Service typically provides stable network identity per Pod.
 
-Những đặc tính này hữu ích cho:
-- Database cluster.
-- Distributed log/broker.
-- Search cluster.
-- Coordination service.
-- Stateful application có shard hoặc replica identity.
+These properties suit:
 
-Identity ổn định giúp hệ thống biết node nào đang hoạt động, nhưng cũng khiến thứ tự thay thế quan trọng hơn Deployment stateless.
+- Database clusters.
+- Distributed logs/brokers.
+- Search clusters.
+- Coordination services.
+- Stateful apps with shard or replica identities.
 
-### 4.2. RollingUpdate theo ordinal
+Stable identities let the system track active nodes, yet make replacement ordering far more critical than for stateless Deployments.
 
-StatefulSet mặc định dùng RollingUpdate. Khi Pod template thay đổi, controller thường cập nhật từ ordinal cao xuống thấp và chờ Pod mới đạt Ready trước khi tiếp tục Pod thấp hơn.
+### 4.2. Ordinal RollingUpdate
 
-Ví dụ với 3 replica:
-1. Cập nhật ledger-2.
-2. Chờ ledger-2 Ready và đạt minReadySeconds nếu được cấu hình.
-3. Cập nhật ledger-1.
-4. Chờ Ready.
-5. Cập nhật ledger-0.
+StatefulSet defaults to `RollingUpdate`. When the Pod template changes, the controller normally updates from highest ordinal down to lowest, waiting for each new Pod to reach Ready before moving to the next lower ordinal.
 
-Điều này tạo rollout có thứ tự, nhưng không tự hiểu quorum hoặc replication health của database. Readiness probe chỉ có thể xác nhận điều mà probe được thiết kế để kiểm tra.
+Example with 3 replicas:
 
-### 4.3. Dùng partition để Canary StatefulSet
+1. Update `ledger-2`.
+2. Wait for `ledger-2` to become Ready and meet `minReadySeconds` if configured.
+3. Update `ledger-1`.
+4. Wait for Ready.
+5. Update `ledger-0`.
 
-spec.updateStrategy.rollingUpdate.partition giới hạn ordinal nào được cập nhật:
+This yields an ordered rollout, though it does not inherently understand database quorum or replication health. Readiness probes can verify only what they are explicitly written to check.
 
-- Pod có ordinal lớn hơn hoặc bằng partition dùng revision mới.
-- Pod có ordinal thấp hơn partition giữ revision cũ.
-- Giảm partition dần sẽ mở rộng phạm vi cập nhật.
-- Partition bằng 0 cho phép cập nhật toàn bộ Pod theo chiến lược RollingUpdate.
+### 4.3. Using `partition` to Canary a StatefulSet
 
-Ví dụ 3 replica có ordinal 0, 1, 2. Đặt partition bằng 2 thì chỉ ledger-2 được cập nhật. Sau khi xác minh, hạ partition xuống 1 để cập nhật thêm ledger-1, rồi về 0.
+`spec.updateStrategy.rollingUpdate.partition` restricts which ordinals receive updates:
 
-Ví dụ manifest:
+- Pods with ordinal ≥ `partition` use the new revision.
+- Pods with ordinal < `partition` stay on the old revision.
+- Lowering `partition` gradually expands the update scope.
+- Setting `partition` to 0 lets RollingUpdate update all Pods.
+
+For 3 replicas with ordinals 0, 1, 2: setting `partition: 2` updates only `ledger-2`. After verification, lower `partition` to 1 to update `ledger-1`, then to 0.
+
+Example manifest:
 
 ```yaml
 apiVersion: apps/v1
@@ -179,131 +184,139 @@ spec:
             storage: 20Gi
 ```
 
-Ví dụ này minh họa partition, identity và PVC; production cần readiness probe phản ánh trạng thái ứng dụng thực tế, storage class phù hợp và cấu hình service/headless service đầy đủ.
+This example illustrates `partition`, identity, and PVCs; production requires application-aware readiness probes, matching storage classes, and full service/headless service definitions.
 
-### 4.4. Partition không phải weighted traffic routing
+### 4.4. `partition` Is Not Weighted Traffic Routing
 
-Partition quyết định Pod nào chạy revision mới. Nó không tự định tuyến 5% request hoặc 5% tenant tới Pod đó.
+`partition` chooses which Pods run the new revision. It does not route 5% of requests or 5% of tenants to that Pod.
 
-Nếu Service chọn tất cả Pod, candidate ordinal có thể nhận traffic theo cơ chế phân phối endpoint. Muốn kiểm soát exposure theo request/tenant, cần routing layer hoặc ứng dụng có logic cohort. Với database cluster, có thể không có khái niệm chia user traffic theo Pod vì role leader/follower và protocol replication quyết định đường truy cập.
+If a Service selects all Pods, the candidate ordinal receives traffic per normal endpoint distribution. To control request/tenant exposure, use a routing layer or app-level cohort logic. In database clusters, user traffic splitting per Pod may not even apply because leader/follower roles and replication protocols govern access paths.
 
-### 4.5. OnDelete
+### 4.5. `OnDelete`
 
-updateStrategy.type: OnDelete cập nhật Pod template nhưng không tự thay Pod đang chạy. Pod cũ chỉ được thay khi bị xóa; StatefulSet controller tạo Pod mới theo template hiện tại.
+`updateStrategy.type: OnDelete` updates the Pod template without automatically replacing running Pods. Old Pods update only when deleted; the StatefulSet controller then recreates them from the updated template.
 
-OnDelete phù hợp khi:
-- Operator hoặc người vận hành cần kiểm soát thứ tự từng node.
-- Có bước kiểm tra replication/leader election trước khi xóa Pod tiếp.
-- Upgrade cần thao tác thủ công theo từng ordinal.
-- Có quy trình chuyên biệt mà RollingUpdate tự động không thể diễn tả.
+`OnDelete` fits when:
 
-Hạn chế là dễ quên Pod cũ, rollout có thể dừng giữa chừng và trạng thái version bị phân tán lâu. Cần inventory rõ Pod nào đã cập nhật.
+- Operators or an operator controller need explicit node-by-node ordering.
+- Replication/leader-election checks run manually before deleting the next Pod.
+- Upgrades need per-ordinal manual procedures.
+- Specialized workflows cannot be expressed by automatic RollingUpdate.
 
-### 4.6. OrderedReady và Parallel
+The downside is easily forgetting old Pods, leaving rollouts half-done and versions fragmented. Maintain clear inventory of updated Pods.
 
-podManagementPolicy điều khiển cách StatefulSet tạo/xóa Pod khi scale:
+### 4.6. `OrderedReady` vs. `Parallel`
 
-- OrderedReady là mặc định, tạo/xóa theo thứ tự và chờ readiness theo quy tắc.
-- Parallel cho phép tạo/xóa nhiều Pod đồng thời khi scale.
+`podManagementPolicy` governs how StatefulSet creates/deletes Pods during scaling:
 
-Parallel không biến mọi thao tác update thành rollout song song; thứ tự update RollingUpdate vẫn cần được hiểu theo semantics của StatefulSet. Không bật Parallel chỉ để tăng tốc nếu ứng dụng cần quorum, leader election hoặc bootstrap theo thứ tự.
+- `OrderedReady` is default, creating/deleting sequentially and waiting for readiness rules.
+- `Parallel` allows creating/deleting multiple Pods concurrently during scaling.
 
-## 5. StatefulSet: storage, quorum và compatibility
+`Parallel` does not turn all updates into parallel rollouts; RollingUpdate ordering must still be understood per StatefulSet semantics. Never enable `Parallel` just for speed if the application requires sequential quorum, leader election, or bootstrap ordering.
 
-### 5.1. PVC không phải tài nguyên tạm
+## 5. StatefulSet: Storage, Quorum, and Compatibility
 
-Pod StatefulSet có thể bị xóa và tạo lại trong khi PVC vẫn tồn tại. Chính sách retention PVC có thể điều khiển hành vi khi StatefulSet bị xóa hoặc scale down; mặc định thường giữ PVC để bảo toàn dữ liệu.
+### 5.1. PVCs Are Not Ephemeral Resources
 
-Cần xác định:
-- PVC nào thuộc ordinal nào.
-- StorageClass có hỗ trợ attach/mount trên node mới không.
-- Volume có thể attach đồng thời hay chỉ một node?
-- Snapshot/backup có kiểm chứng restore không?
-- Khi scale down, PVC được giữ hay xóa theo policy?
-- Khi Blue-Green, hai môi trường có được phép ghi cùng volume không?
+StatefulSet Pods can be deleted and recreated while PVCs persist. PVC retention policies can control behavior upon StatefulSet deletion or scale-down; defaults normally preserve PVCs to protect data.
 
-Không giả định xóa StatefulSet đồng nghĩa dữ liệu đã được xóa hoặc ngược lại. Kiểm tra PVC retention policy, PV reclaim policy và storage provider.
+Verify:
 
-### 5.2. Blue-Green với StatefulSet khó vì dữ liệu
+- Which PVC maps to which ordinal.
+- Whether the `StorageClass` supports attaching/mounting onto a new node.
+- Whether volumes attach multi-node or single-node only.
+- Whether snapshots/backups have verified restores.
+- Whether scale-down preserves or deletes PVCs per policy.
+- For Blue-Green, whether both environments are ever permitted to write the same volume.
 
-Tạo StatefulSet Green song song với Blue có thể tạo identity và PVC riêng. Điều này hữu ích để kiểm thử hoặc dựng cluster mới, nhưng dữ liệu cần được đồng bộ.
+Never assume deleting a StatefulSet deletes its data—or vice versa. Inspect PVC retention policies, PV reclaim policies, and storage provider behavior.
 
-Các lựa chọn:
-- Snapshot/restore sang Green rồi kiểm tra.
-- Replication từ Blue sang Green.
-- Change data capture hoặc log shipping.
-- Read-only validation trước cutover.
-- Một writer duy nhất trong lúc chuyển đổi.
-- Cutover có checkpoint và khả năng reverse replication nếu cần.
+### 5.2. Blue-Green Is Difficult with StatefulSets Because of Data
 
-Không cho Blue và Green cùng ghi vào một PVC hoặc cùng làm leader trên một dataset nếu ứng dụng không hỗ trợ rõ ràng. Rủi ro split-brain/data corruption có thể lớn hơn lợi ích rollback nhanh.
+Running a Green StatefulSet alongside Blue creates separate identities and PVCs. While helpful for testing or standing up a new cluster, data must stay synchronized.
 
-### 5.3. Quorum và thứ tự update
+Options:
 
-Với hệ thống có quorum, số node còn hoạt động và trạng thái replication quan trọng hơn số Pod Ready.
+- Snapshot/restore into Green and verify.
+- Replication from Blue to Green.
+- Change data capture or log shipping.
+- Read-only validation before cutover.
+- Single writer strictly enforced during transition.
+- Cutover with checkpoints and reverse-replication capability if needed.
 
-Ví dụ cluster 3 voting members có thể chỉ chịu được một member unavailable theo quorum majority. Nếu hai member cùng down, cluster mất quorum. Một StatefulSet rollout tuần tự thường giảm nguy cơ nhưng không thay thế kiểm tra membership và replication lag.
+Never let Blue and Green write to the same PVC or act as dual leaders over one dataset unless explicitly supported by the engine. Split-brain/data corruption risks outweigh quick-rollback convenience.
 
-Trước mỗi Pod update:
-- Xác định leader và follower.
-- Kiểm tra quorum hiện tại.
-- Kiểm tra replication lag.
-- Xác nhận node có thể rejoin bằng protocol mới.
-- Chờ catch-up sau khi Pod quay lại.
-- Chỉ tiếp tục khi hệ thống ổn định.
+### 5.3. Quorum and Update Ordering
 
-PDB hỗ trợ kiểm soát một số voluntary disruption qua eviction API, nhưng không thay thế update strategy và logic quorum của ứng dụng. Không dựa vào PDB như bằng chứng duy nhất rằng StatefulSet rollout an toàn.
+For quorum-based systems, live voting members and replication state matter far more than Pod Ready counts.
 
-### 5.4. Schema và protocol compatibility
+For example, a 3-member voting cluster tolerates losing only one member under majority quorum. If two members go down together, quorum is lost. Sequential StatefulSet rollouts reduce risk, yet never replace checking membership and replication lag.
 
-Trong thời gian RollingUpdate, Pod cũ và mới có thể cùng chạy. Cần tương thích:
-- Replication protocol.
-- On-disk data format.
-- WAL/log format.
-- Snapshot format.
-- Network protocol.
-- Client/driver version.
-- Schema migration.
-- Message/event schema.
+Before updating each Pod:
 
-Nếu version mới ghi format mà version cũ không đọc được, rollback image có thể không khôi phục được cluster. Ưu tiên expand-then-contract:
-1. Phát hành version có thể đọc cả format cũ và mới.
-2. Chuyển writer theo kế hoạch.
-3. Chuyển toàn bộ member.
-4. Xác minh dữ liệu và replication.
-5. Chỉ loại bỏ format cũ sau rollback window.
+- Identify leader and followers.
+- Check current quorum.
+- Check replication lag.
+- Confirm the node can rejoin using the new protocol.
+- Wait for catch-up once the Pod returns.
+- Proceed only when cluster health stabilizes.
 
-## 6. StatefulSet: xử lý lỗi và rollback
+PDB helps govern some voluntary disruptions via the eviction API, yet does not replace update strategies and app quorum logic. Never treat PDB as sole proof that a StatefulSet rollout is safe.
 
-### 6.1. Readiness bị fail có thể dừng rollout
+### 5.4. Schema and Protocol Compatibility
 
-Nếu Pod ordinal cao nhất được cập nhật nhưng không Ready, StatefulSet có thể dừng việc cập nhật các ordinal thấp hơn. Điều này ngăn lỗi lan rộng, nhưng cũng khiến rollout bị kẹt.
+During RollingUpdate, old and new Pods run concurrently. Maintain compatibility across:
 
-Cần xác định:
-- Image có khởi động được không?
-- PVC attach/mount có thành công không?
-- Schema/data format có tương thích không?
-- Probe có quá nghiêm ngặt hoặc sai port không?
-- Pod có join cluster được không?
-- Có quorum và network path không?
+- Replication protocols.
+- On-disk data formats.
+- WAL/log formats.
+- Snapshot formats.
+- Network protocols.
+- Client/driver versions.
+- Schema migrations.
+- Message/event schemas.
 
-### 6.2. Rollback image chưa chắc rollback được data
+If the new version writes formats the old version cannot parse, image rollback may fail to recover the cluster. Prefer expand-then-contract:
 
-kubectl rollout undo statefulset/ledger có thể đưa Pod template về revision trước, nhưng dữ liệu do version mới ghi có thể không tương thích với version cũ.
+1. Release a version able to read both old and new formats.
+2. Transition writers as planned.
+3. Upgrade all members.
+4. Verify data and replication.
+5. Drop old formats only after the rollback window ends.
 
-Trước khi rollback:
-- Dừng tiếp tục update.
-- Kiểm tra Pod nào đã chuyển revision.
-- Xác định version data format đang tồn tại.
-- Kiểm tra khả năng đọc/ghi của version cũ.
-- Chọn rollback image, restore snapshot hoặc forward fix.
-- Xác minh quorum và replication sau khi phục hồi.
+## 6. StatefulSet: Handling Failures and Rollback
 
-### 6.3. StatefulSet rollout bị kẹt sau revision lỗi
+### 6.1. Readiness Failure Can Halt the Rollout
 
-Một tình huống cần biết: khi một Pod được cập nhật theo revision lỗi và không bao giờ Ready, controller dừng rollout. Chỉ revert Pod template về revision cũ đôi khi chưa đủ để controller tự phục hồi Pod lỗi; có thể cần xóa Pod lỗi để controller tạo lại bằng template đã revert. Thao tác này phải theo runbook và xác minh PVC/ordinal trước khi thực hiện.
+If the highest-ordinal Pod updates and fails to become Ready, StatefulSet stops updating lower ordinals. This limits blast radius, while leaving the rollout stalled.
 
-Ví dụ kiểm tra:
+Determine:
+
+- Can the image start?
+- Did the PVC attach/mount cleanly?
+- Are schemas/data formats compatible?
+- Are probes overly strict or pointed at the wrong port?
+- Can the Pod join the cluster?
+- Are quorum and network paths intact?
+
+### 6.2. Image Rollback Does Not Guarantee Data Rollback
+
+`kubectl rollout undo statefulset/ledger` reverts the Pod template to a previous revision, yet data written by the new version may be incompatible with old code.
+
+Before rolling back:
+
+- Halt further updates.
+- Inspect which Pods already moved to the new revision.
+- Identify which data format versions exist on disk.
+- Check whether old code can read/write them.
+- Choose image rollback, snapshot restore, or forward fix.
+- Verify quorum and replication post-recovery.
+
+### 6.3. StatefulSet Rollout Stuck After a Broken Revision
+
+An important behavior to know: when a Pod updates to a broken revision and never becomes Ready, the controller halts the rollout. Reverting the Pod template back to an old revision may not automatically heal that broken Pod; you may need to delete the failing Pod so the controller recreates it using the reverted template. Execute this only per runbook after verifying PVCs and ordinals.
+
+Inspection commands:
 
 ```text
 kubectl get statefulset ledger -n production
@@ -312,35 +325,36 @@ kubectl rollout status statefulset/ledger -n production
 kubectl rollout history statefulset/ledger -n production
 ```
 
-Lệnh xóa Pod không được chạy như một bước thử ngẫu nhiên. Trước khi làm, xác định ordinal, leader/follower, volume và trạng thái dữ liệu.
+Never delete Pods blindly as trial-and-error. Confirm ordinal, leader/follower role, volume state, and data health first.
 
-## 7. DaemonSet: rollout theo node
+## 7. DaemonSet: Per-Node Rollouts
 
-### 7.1. Đơn vị triển khai là node
+### 7.1. The Unit of Deployment Is the Node
 
-DaemonSet tạo Pod trên các node phù hợp với selector, affinity và tolerations. Ví dụ:
-- Log/metrics agent.
-- CNI/CSI node plugin.
-- Security sensor.
-- Node exporter.
-- GPU/device plugin.
-- Storage/network daemon.
+DaemonSet schedules Pods onto nodes matching selectors, affinities, and tolerations. Examples:
 
-Một update có thể ảnh hưởng trực tiếp tới mọi node. Nếu agent bị mất trên node, hệ thống có thể mất log, metrics, network hoặc storage capability.
+- Log/metrics agents.
+- CNI/CSI node plugins.
+- Security sensors.
+- Node exporters.
+- GPU/device plugins.
+- Storage/network daemons.
+
+An update can affect every node immediately. Losing agents across nodes can blind logging/metrics or disrupt networking and storage.
 
 ### 7.2. RollingUpdate
 
-DaemonSet mặc định thường dùng RollingUpdate. Controller thay Pod trên các node theo giới hạn maxUnavailable và maxSurge.
+DaemonSet defaults to `RollingUpdate`. The controller replaces Pods across nodes bounded by `maxUnavailable` and `maxSurge`.
 
-- maxUnavailable giới hạn số Pod DaemonSet không sẵn sàng trong quá trình update.
-- maxSurge cho phép có Pod mới chạy trước khi Pod cũ bị thay, nếu cluster và resource cho phép.
-- maxUnavailable mặc định thường là 1 nếu không cấu hình.
-- maxSurge mặc định là 0.
-- Không để cả maxUnavailable và maxSurge cùng bằng 0.
+- `maxUnavailable` limits how many DaemonSet Pods can be unavailable during updates.
+- `maxSurge` allows starting a new Pod before removing the old one on a node, when cluster/node resources permit.
+- `maxUnavailable` typically defaults to 1 if omitted.
+- `maxSurge` defaults to 0.
+- Do not set both `maxUnavailable` and `maxSurge` to 0.
 
-Kiểm tra phiên bản Kubernetes và controller semantics đang dùng trước khi dựa vào surge behavior.
+Verify your Kubernetes version and controller semantics before relying on DaemonSet surge behavior.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: apps/v1
@@ -373,63 +387,66 @@ spec:
               memory: 128Mi
 ```
 
-Ví dụ cần được kiểm tra theo Kubernetes version và tài nguyên thực tế. Nếu agent dùng hostPort, hostPath, Unix socket hoặc device độc quyền, Pod surge trên cùng node có thể không schedule được hoặc gây xung đột.
+Validate examples against your Kubernetes version and real node resources. If an agent binds `hostPort`, `hostPath`, Unix sockets, or exclusive devices, surge Pods on the same node may fail to schedule or collide.
 
-### 7.3. maxUnavailable và maxSurge
+### 7.3. `maxUnavailable` and `maxSurge`
 
-Chọn maxUnavailable nhỏ khi:
-- Agent thiết yếu cho observability hoặc networking.
-- Cần giữ coverage trên hầu hết node.
-- Update có thể gây gián đoạn host-level.
+Keep `maxUnavailable` small when:
 
-Chọn maxSurge khi:
-- Có thể chạy hai phiên bản agent đồng thời trên node.
-- Có đủ CPU/memory.
-- Không xung đột hostPort, socket, mount hoặc device.
-- Cần kiểm tra Pod mới Ready trước khi bỏ Pod cũ.
+- The agent is vital for observability or networking.
+- Coverage must stay high across nodes.
+- Updates can disrupt host-level functionality.
 
-Nếu plugin chỉ cho phép một instance truy cập thiết bị hoặc mount path, surge có thể không phù hợp. Cần thử nghiệm trên node pool canary trước.
+Use `maxSurge` when:
 
-### 7.4. OnDelete
+- Two agent versions can coexist on a node.
+- CPU/memory headroom exists.
+- No conflicts exist on `hostPort`, sockets, mounts, or devices.
+- You want the new Pod Ready before removing the old Pod.
 
-Với OnDelete, thay đổi template không tự update Pod hiện có. Operator hoặc người vận hành xóa Pod trên từng node theo lịch, DaemonSet controller tạo Pod mới.
+If a plugin permits only a single instance accessing hardware or mount paths, surge will not work. Test on a canary node pool first.
 
-Dùng khi:
-- Driver/kernel module cần thao tác node riêng.
-- Cần drain hoặc kiểm tra node trước/sau update.
-- Có thiết bị phần cứng hoặc plugin độc quyền.
-- Muốn chọn từng node để xác nhận tương thích.
+### 7.4. `OnDelete`
 
-Nhược điểm là rollout cần quy trình thủ công hoặc automation riêng để tránh bỏ sót node.
+With `OnDelete`, template changes do not automatically replace running Pods. Operators or automation delete Pods on nodes per schedule, and the DaemonSet controller recreates them.
 
-## 8. DaemonSet: Canary theo node ring
+Use when:
 
-### 8.1. Vì sao nên chia node thành ring?
+- Drivers/kernel modules need per-node maintenance steps.
+- Nodes need draining or inspection before/after updates.
+- Hardware devices or exclusive plugins exist.
+- You want explicit per-node compatibility sign-off.
 
-Một DaemonSet thường có thể chạy trên hàng chục/hàng nghìn node. Canary theo node ring giới hạn phạm vi ảnh hưởng:
+The trade-off is requiring manual procedures or external automation so no nodes are missed.
 
-- Ring 0: một vài node thử nghiệm.
-- Ring 1: một nhóm node trong một zone/pool.
-- Ring 2: phần lớn node.
-- Ring 3: toàn fleet.
+## 8. DaemonSet: Canary via Node Rings
 
-Ring nên đại diện các loại node khác nhau: kernel version, architecture, instance type, zone, GPU/accelerator, OS image và workload.
+### 8.1. Why Group Nodes into Rings?
 
-### 8.2. Hai cách tạo ring
+A DaemonSet can span tens to thousands of nodes. Canarying via node rings limits blast radius:
 
-**Cách A: node label và DaemonSet riêng**
+- Ring 0: a handful of test nodes.
+- Ring 1: a subset of nodes in one zone/pool.
+- Ring 2: the majority of nodes.
+- Ring 3: the entire fleet.
 
-Gắn label cho nhóm canary, tạo DaemonSet candidate chỉ chọn node có label đó. Khi đủ điều kiện, mở rộng selector sang ring tiếp theo hoặc tạo DaemonSet tương ứng theo nhóm.
+Rings should sample diverse node attributes: kernel versions, architectures, instance types, zones, GPUs/accelerators, OS images, and workloads.
 
-**Cách B: OnDelete trên một DaemonSet**
+### 8.2. Two Ways to Implement Rings
 
-Cập nhật template rồi lần lượt xóa Pod trên từng node đã chọn. Controller tạo Pod mới trên node đó. Cách này kiểm soát thứ tự nhưng cần inventory và automation chính xác.
+**Method A: Node labels and separate DaemonSets**
 
-Cách A tách stable/candidate rõ hơn nhưng cần tránh hai DaemonSet tranh cùng host resource. Cách B giữ một controller nhưng rollout thủ công khó scale.
+Label a canary node group and point a candidate DaemonSet solely at nodes carrying that label. Once validated, expand selectors to subsequent rings or update matching DaemonSets.
 
-### 8.3. Ví dụ node ring bằng label
+**Method B: `OnDelete` on a single DaemonSet**
 
-Pod DaemonSet candidate chỉ chạy trên node có label rollout-ring=canary:
+Update the template, then delete Pods sequentially on chosen nodes. The controller spawns new Pods on those nodes. This gives explicit ordering, though requiring exact inventory and automation.
+
+Method A separates stable/candidate more cleanly while requiring care to prevent host resource contention. Method B keeps one controller, though manual rollouts scale poorly.
+
+### 8.3. Example Node Ring via Label
+
+Candidate DaemonSet Pods schedule only onto nodes labeled `rollout-ring=canary`:
 
 ```yaml
 apiVersion: apps/v1
@@ -457,59 +474,63 @@ spec:
           image: registry.example.com/node-agent:v2
 ```
 
-Stable DaemonSet phải có selector và node placement được thiết kế để không tạo hai agent cạnh tranh trên cùng node nếu agent không hỗ trợ multi-instance. Label ring cần được quản lý có audit; xóa/đổi label có thể làm Pod bị tạo hoặc xóa trên node.
+The stable DaemonSet's selector and node placement must avoid running two competing agents on the same node if multi-instance coexistence isn't supported. Audit node ring labels carefully; adding or removing labels immediately creates or deletes Pods on nodes.
 
-### 8.4. Promote giữa các ring
+### 8.4. Promoting Between Rings
 
-Trước khi mở rộng:
-- Xác nhận Pod candidate Ready trên tất cả node canary.
-- Kiểm tra agent heartbeat và telemetry ingest.
-- Đo CPU/memory overhead.
-- Kiểm tra log loss, metric gaps và network/storage errors.
-- Xác nhận kernel/driver compatibility.
-- Kiểm tra host resource conflict.
-- Theo dõi ít nhất một chu kỳ workload liên quan.
+Before expanding:
 
-Không chỉ nhìn DaemonSet desired/current/ready. Một Pod Running chưa chứng minh agent đang thu thập hoặc xử lý đúng.
+- Confirm candidate Pods are Ready across all canary nodes.
+- Verify agent heartbeats and telemetry ingestion.
+- Measure CPU/memory overhead.
+- Check for dropped logs, metric gaps, and network/storage errors.
+- Confirm kernel/driver compatibility.
+- Check for host resource conflicts.
+- Observe across at least one relevant workload cycle.
 
-## 9. DaemonSet: Blue-Green và rollback
+Never inspect only DaemonSet desired/current/ready counts. A `Running` Pod does not prove the agent collects or ships data properly.
 
-### 9.1. Blue-Green bằng hai DaemonSet
+## 9. DaemonSet: Blue-Green and Rollback
 
-Có thể chạy DaemonSet Blue và Green trên hai node pool hoặc tập node được kiểm soát. Điều này hữu ích khi:
-- Agent version mới cần kiểm tra trước trên pool riêng.
-- Có thể cô lập node.
-- Tài nguyên host cho phép hai phiên bản cùng tồn tại.
-- Có cách chuyển traffic/telemetry/ownership rõ.
+### 9.1. Blue-Green Using Two DaemonSets
 
-Tuy nhiên, DaemonSet không có Service traffic switch giống API service. Cutover có thể là thay đổi node label, agent destination, config, route hoặc việc node pool nào nhận workload.
+Blue and Green DaemonSets can run across two node pools or controlled node sets. This helps when:
 
-### 9.2. Xung đột tài nguyên trên host
+- New agent versions need validation on a dedicated pool.
+- Nodes can be isolated.
+- Host resources support coexistence.
+- Ownership of traffic/telemetry/agents can switch cleanly.
 
-Hai DaemonSet có thể tranh:
-- hostPort.
-- Unix domain socket.
-- hostPath file/directory.
-- Device plugin registration path.
-- Kernel module.
-- eBPF attachment.
-- iptables/nftables rules.
-- CNI/CSI socket hoặc mount.
-- Process lock hoặc singleton daemon.
+However, DaemonSets lack Service-style traffic switches like API services. Cutover may involve flipping node labels, agent endpoints, configs, routes, or shifting which node pool runs workloads.
 
-Nếu không thể chạy hai phiên bản đồng thời, Blue-Green trên cùng node không an toàn. Dùng node pool riêng hoặc cập nhật tuần tự có maintenance window.
+### 9.2. Host Resource Conflicts
 
-### 9.3. Rollback DaemonSet
+Two DaemonSets can contend over:
 
-Rollback thường gồm:
-1. Dừng mở rộng ring.
-2. Đưa image/template về revision trước.
-3. Đợi controller thay Pod theo maxUnavailable/maxSurge.
-4. Xác nhận coverage trên toàn node đủ điều kiện.
-5. Kiểm tra telemetry/network/storage trở lại.
-6. Ghi nhận node nào chưa hội tụ.
+- `hostPort`.
+- Unix domain sockets.
+- `hostPath` files/directories.
+- Device plugin registration paths.
+- Kernel modules.
+- eBPF attachments.
+- `iptables`/`nftables` rules.
+- CNI/CSI sockets or mounts.
+- Process locks or singleton daemons.
 
-Lệnh kiểm tra:
+If two versions cannot coexist, Blue-Green on the same node is unsafe. Use separate node pools or sequential maintenance windows.
+
+### 9.3. Rolling Back a DaemonSet
+
+Rollback normally entails:
+
+1. Halting ring expansion.
+2. Reverting image/template to the previous revision.
+3. Waiting for the controller to replace Pods per `maxUnavailable`/`maxSurge`.
+4. Confirming coverage across all eligible nodes.
+5. Verifying telemetry/network/storage recovery.
+6. Recording any nodes that failed to converge.
+
+Inspection commands:
 
 ```text
 kubectl get daemonset node-agent -n observability
@@ -518,29 +539,30 @@ kubectl rollout history daemonset/node-agent -n observability
 kubectl get pods -n observability -l app=node-agent -o wide
 ```
 
-Với CNI/CSI hoặc agent ảnh hưởng truy cập cluster, rollback cần kế hoạch node recovery. Một node mất network/storage có thể không tự nhận được Pod mới; có thể cần out-of-band access.
+For CNI/CSI or agents affecting cluster connectivity, rollback plans need out-of-band node recovery. A node that loses networking or storage may be unable to pull the reverted Pod image on its own.
 
-## 10. Job: triển khai một lần chạy, không phải một service
+## 10. Job: Deploying a Finite Run, Not a Service
 
-### 10.1. Job là run-to-completion
+### 10.1. Jobs Are Run-to-Completion
 
-Job đại diện một công việc hữu hạn. Ví dụ:
-- Migration dữ liệu.
-- Backfill.
+A Job represents finite work. Examples:
+
+- Data migrations.
+- Backfills.
 - Reconciliation.
-- Export/import.
+- Exports/imports.
 - Batch scoring.
-- Cleanup.
-- Tính toán partition.
-- Gửi thông báo theo lô.
+- Cleanup tasks.
+- Partition computations.
+- Batch notifications.
 
-Không có khái niệm thay 10% Pod đang phục vụ request như Deployment. Với Job, Canary nên được hiểu là chạy một phần input/partition hoặc một bản chạy thử có giới hạn trước khi mở rộng.
+There is no concept of replacing 10% of live request-serving Pods like in a Deployment. For Jobs, Canary means processing a small slice of inputs/partitions or running a bounded trial before scaling out.
 
-### 10.2. Tạo Job version mới thay vì sửa Job đang chạy
+### 10.2. Create a New Versioned Job Instead of Editing Running Jobs
 
-Pod template của Job nhìn chung không phải nơi để cập nhật image như Deployment. Nhiều field của Job đã tạo là immutable; một số ngoại lệ có thể phụ thuộc phiên bản Kubernetes và trạng thái suspended. Cách an toàn, dễ truy vết là tạo Job mới với tên/version/run ID mới.
+A Job's Pod template is generally not meant for live image updates like a Deployment. Many fields on an existing Job are immutable, with narrow exceptions depending on Kubernetes version and suspended state. The safest, most traceable approach is creating a new Job with a fresh name/version/run ID.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: batch/v1
@@ -572,99 +594,103 @@ spec:
             - "--input-prefix=s3://example/input/20261201/"
 ```
 
-Tên, image, bucket và run ID chỉ là ví dụ. Production cần dùng artifact digest, quyền truy cập tối thiểu, output location có kiểm soát và input manifest bất biến.
+Names, images, buckets, and run IDs are illustrative. Production requires immutable artifact digests, least-privilege permissions, controlled output paths, and immutable input manifests.
 
-### 10.3. Completions và parallelism
+### 10.3. `completions` and `parallelism`
 
-- completions xác định số lần hoàn thành thành công mong muốn.
-- parallelism giới hạn số Pod chạy đồng thời.
-- backoffLimit điều khiển số lần thất bại được retry trước khi Job bị đánh dấu Failed.
-- activeDeadlineSeconds giới hạn thời gian Job hoạt động.
-- ttlSecondsAfterFinished cho phép dọn Job đã hoàn tất sau khoảng thời gian.
-- restartPolicy của Pod Job thường là Never hoặc OnFailure.
+- `completions` defines how many successful runs are desired.
+- `parallelism` caps concurrently running Pods.
+- `backoffLimit` governs retries after failures before marking the Job Failed.
+- `activeDeadlineSeconds` caps total active Job duration.
+- `ttlSecondsAfterFinished` enables cleanup of finished Jobs after a delay.
+- Pod `restartPolicy` in Jobs is normally `Never` or `OnFailure`.
 
-Tăng parallelism có thể tăng throughput nhưng cũng tăng tải database, API, queue và storage. Không dùng số worker tối đa mà bỏ qua rate limit của dependency.
+Increasing `parallelism` raises throughput while amplifying database, API, queue, and storage load. Never max out workers without respecting downstream rate limits.
 
-### 10.4. Retry và idempotency
+### 10.4. Retries and Idempotency
 
-Job có thể retry Pod hoặc công việc sau lỗi. Vì vậy, một task có thể chạy lại sau khi đã thực hiện một phần side effect.
+Jobs can retry Pods or tasks after failures. A task may therefore re-run after having already executed partial side effects.
 
-Thiết kế idempotent:
-- Dùng run ID và item ID duy nhất.
-- Ghi checkpoint sau đơn vị công việc hoàn tất.
-- Dùng unique constraint hoặc idempotency key.
-- Ghi trạng thái processing/completed rõ ràng.
-- Tách output staging khỏi output đã publish.
-- Có thể resume mà không nhân đôi thanh toán, event hoặc record.
-- Xử lý trường hợp worker chết sau khi side effect đã commit nhưng trước khi ghi checkpoint.
+Design for idempotency:
 
-Không giả định Job cung cấp exactly-once execution. Thường cần thiết kế xử lý ít nhất một lần (at-least-once) an toàn ở tầng ứng dụng và dữ liệu.
+- Use unique run IDs and item IDs.
+- Write checkpoints after completed work units.
+- Enforce unique constraints or idempotency keys.
+- Track explicit `processing`/`completed` states.
+- Separate staging outputs from published outputs.
+- Support resuming without duplicating payments, events, or records.
+- Handle worker crashes occurring after committing a side effect yet before saving a checkpoint.
 
-## 11. Job: Canary, Blue-Green và Recreate theo batch
+Never assume Kubernetes Jobs provide exactly-once execution. Design for safe at-least-once processing at the application and data layers.
 
-### 11.1. Canary theo input hoặc partition
+## 11. Job: Batch Canary, Blue-Green, and Recreate
 
-Có thể chọn một phần nhỏ dữ liệu:
-- Một partition.
-- Một tenant thử nghiệm.
-- Một ngày dữ liệu.
-- Một nhóm record có thể xác định.
-- Một sample được chọn ổn định.
+### 11.1. Canary by Input or Partition
 
-Chạy candidate trên phần input này, so sánh output với baseline hoặc version cũ, kiểm tra duplicate/missing/error và tài nguyên. Chỉ mở rộng khi kết quả đạt.
+Select a small slice of data:
 
-Không chạy cùng hai version trên cùng input nếu cả hai đều ghi side effect production mà không có isolation. Có thể chạy shadow/dry-run hoặc output vào namespace/bucket riêng để so sánh.
+- One partition.
+- One test tenant.
+- One day of data.
+- One deterministic record subset.
+- One stable sample.
 
-### 11.2. Blue-Green cho batch processing
+Run the candidate on that slice, compare outputs against baseline or the old version, and check duplicates/omissions/errors and resource usage. Expand only when checks pass.
 
-Blue và Green có thể là hai pipeline hoặc Job version riêng:
+Never run two versions against the same production input concurrently if both write production side effects without isolation. Use shadow/dry-run modes or isolated namespaces/buckets for comparison.
 
-- Blue là processor đang tạo output chính thức.
-- Green chạy candidate trên sample hoặc input staging.
-- Green ghi output vào vùng riêng.
-- So sánh kết quả, checksum, row count và business invariants.
-- Promote Green bằng cách đổi manifest/output pointer hoặc cho phép publish.
-- Giữ Blue artifact và checkpoint để phục hồi.
+### 11.2. Blue-Green for Batch Processing
 
-Không để cả hai cùng publish kết quả cho cùng một batch nếu không có cơ chế deduplication và ownership.
+Blue and Green can represent two separate pipelines or Job versions:
 
-### 11.3. Recreate cho Job
+- Blue produces official outputs.
+- Green runs the candidate on samples or staging inputs.
+- Green writes outputs to an isolated area.
+- Compare results, checksums, row counts, and business invariants.
+- Promote Green by switching manifest/output pointers or enabling publishing.
+- Retain Blue artifacts and checkpoints for recovery.
 
-Với một batch job không thể chạy song song, Recreate có thể nghĩa là dừng run cũ và khởi chạy run mới. Nhưng dừng Pod không hoàn tác side effect đã commit.
+Never let both publish results for the same batch without explicit deduplication and ownership controls.
 
-Trước khi thay:
-- Ghi checkpoint.
-- Xác định item đã xử lý.
-- Dừng nhận input mới.
-- Cho worker hiện tại hoàn tất hoặc dừng an toàn.
-- Xác minh output partial.
-- Khởi chạy version mới với resume token hoặc input manifest đã kiểm tra.
+### 11.3. Recreate for Jobs
 
-### 11.4. Job mới và versioned output
+For batch jobs that cannot run concurrently, Recreate means stopping the old run and launching a new run. However, stopping Pods does not reverse committed side effects.
 
-Một mô hình an toàn là mỗi lần chạy có:
-- Job name riêng.
-- Run ID riêng.
-- Image digest.
-- Input manifest version.
-- Output staging path.
-- Checkpoint store.
-- Validation report.
-- Publish marker sau khi hoàn tất.
+Before replacing:
 
-Chỉ promote output khi validation đạt. Điều này giúp rollback logic bằng cách giữ output cũ và không publish kết quả candidate lỗi.
+- Persist checkpoints.
+- Identify already-processed items.
+- Stop accepting new inputs.
+- Let active workers finish or halt safely.
+- Inspect partial outputs.
+- Launch the new version with a resume token or audited input manifest.
 
-## 12. CronJob: lịch chạy và concurrency policy
+### 11.4. New Jobs and Versioned Outputs
 
-CronJob tạo Job theo lịch. concurrencyPolicy điều khiển quan hệ giữa các Job được tạo bởi cùng một CronJob:
+A safe pattern gives every run:
 
-- Allow: cho phép các Job chạy đồng thời; đây là mặc định.
-- Forbid: không tạo Job mới nếu Job trước đó vẫn đang chạy.
-- Replace: thay Job đang chạy bằng Job mới theo semantics của CronJob.
+- A distinct Job name.
+- A distinct Run ID.
+- An image digest.
+- An input manifest version.
+- A staging output path.
+- A checkpoint store.
+- A validation report.
+- A publish marker applied upon completion.
 
-Chính sách này áp dụng cho các Job được tạo bởi cùng CronJob; nó không tự điều phối Job từ CronJob khác hoặc Job tạo thủ công.
+Promote outputs only after validation passes. This enables logical rollback by retaining old outputs and refusing to publish faulty candidate results.
 
-Ví dụ:
+## 12. CronJob: Schedules and Concurrency Policy
+
+CronJob creates Jobs on a schedule. `concurrencyPolicy` governs relationships among Jobs spawned by the same CronJob:
+
+- `Allow`: permits concurrent Jobs; this is the default.
+- `Forbid`: skips creating a new Job if the previous Job is still running.
+- `Replace`: replaces the currently active Job with a new Job per CronJob semantics.
+
+This policy applies solely to Jobs created by that same CronJob; it does not coordinate across different CronJobs or manually created Jobs.
+
+Example:
 
 ```yaml
 apiVersion: batch/v1
@@ -688,217 +714,220 @@ spec:
               image: registry.example.com/reconcile:v3
 ```
 
-Forbid phù hợp khi không muốn hai lần chạy cùng logic chồng lên nhau. Replace có thể gây mất tiến trình nếu Job cũ đang ghi dở; chỉ dùng khi ứng dụng có checkpoint/cancellation semantics an toàn. Allow chỉ phù hợp nếu các lần chạy độc lập hoặc dữ liệu được partition/idempotent.
+`Forbid` fits when overlapping executions of the same logic must be prevented. `Replace` risks losing progress if the old Job is mid-write; use it only with safe checkpointing/cancellation semantics. `Allow` fits only when runs are independent or data is partitioned/idempotent.
 
-Suspend CronJob ngăn tạo các Job mới theo lịch trong thời gian suspend; nó không tự dừng các Job đang chạy. Khi cập nhật CronJob, Job đã được tạo trước đó thường tiếp tục theo Pod template mà nó đã nhận.
+Suspending a CronJob stops new scheduled Jobs from starting while suspended; it does not terminate already-running Jobs. Updating a CronJob leaves previously spawned Jobs running with the Pod template they received at creation.
 
-## 13. Phân tích sâu theo từng workload
+## 13. Deep Comparison by Workload
 
-### 13.1. StatefulSet decision matrix
+### 13.1. StatefulSet Decision Matrix
 
-| Điều kiện | Cách tiếp cận gợi ý | Điều cần xác minh |
+| Condition | Suggested approach | What to verify |
 |---|---|---|
-| Cluster có quorum | Ordered RollingUpdate, từng ordinal | Quorum, leader, replication lag |
-| Muốn canary một member | Partition cao, cập nhật ordinal cao nhất | Member đó có đại diện và an toàn không |
-| Cần kiểm soát thủ công | OnDelete | Inventory Pod cũ/mới |
-| Thay đổi on-disk format | Staged compatibility hoặc migration riêng | Rollback data format |
-| Dựng cluster mới | Blue-Green với replication/snapshot | Single-writer và cutover |
-| Không thể chạy mixed version | Recreate/maintenance plan | Downtime, restore, quorum |
+| Quorum-based cluster | Ordered RollingUpdate, one ordinal at a time | Quorum, leader, replication lag |
+| Canary a single member | High `partition`, update highest ordinal | Is that member representative and safe? |
+| Manual control required | `OnDelete` | Old/new Pod inventory |
+| On-disk format change | Staged compatibility or separate migration | Data format rollback |
+| Standing up a new cluster | Blue-Green via replication/snapshot | Single-writer and cutover |
+| Mixed versions disallowed | Recreate/maintenance plan | Downtime, restore, quorum |
 
-### 13.2. DaemonSet decision matrix
+### 13.2. DaemonSet Decision Matrix
 
-| Điều kiện | Cách tiếp cận gợi ý | Điều cần xác minh |
+| Condition | Suggested approach | What to verify |
 |---|---|---|
-| Agent stateless, tương thích node | RollingUpdate với maxUnavailable nhỏ | Coverage và heartbeat |
-| Cần thử trên vài node | Node ring/canary DaemonSet | Kernel/architecture mix |
-| Không thể chạy hai agent trên một node | maxSurge=0 hoặc OnDelete | HostPort/socket/device conflict |
-| Cần rollback nhanh | RollingUpdate với artifact cũ | Node nào đã cập nhật |
-| Thay CNI/CSI/kernel plugin | Node pool/ring và maintenance | Out-of-band recovery |
-| Cần thay toàn fleet đồng thời | Chỉ khi có maintenance và recovery plan | Blast radius lớn |
+| Stateless node-compatible agent | RollingUpdate with small `maxUnavailable` | Coverage and heartbeats |
+| Trial on a few nodes | Node ring / canary DaemonSet | Kernel/architecture mix |
+| Cannot coexist on one node | `maxSurge=0` or `OnDelete` | HostPort/socket/device conflicts |
+| Fast rollback needed | RollingUpdate back to old artifact | Which nodes updated |
+| Upgrading CNI/CSI/kernel plugin | Node pools/rings and maintenance | Out-of-band recovery |
+| Fleet-wide simultaneous swap | Only with maintenance and recovery plan | High blast radius |
 
-### 13.3. Job decision matrix
+### 13.3. Job Decision Matrix
 
-| Điều kiện | Cách tiếp cận gợi ý | Điều cần xác minh |
+| Condition | Suggested approach | What to verify |
 |---|---|---|
-| Batch nhỏ, side effect idempotent | Job version mới, retry có giới hạn | Deduplication/checkpoint |
-| Batch lớn, chia partition được | Canary partition rồi tăng parallelism | Input ownership |
-| Cần so output hai version | Shadow/dry-run, output riêng | Không ghi trùng production |
-| Job cũ đang chạy | Suspend/cancel có checkpoint hoặc đợi hoàn tất | Partial side effect |
-| Lịch chạy có nguy cơ overlap | CronJob Forbid | Job có thể vượt lịch không |
-| Cần thay logic khó rollback | Versioned output và publish gate | Validation/reconciliation |
+| Small batch, idempotent side effects | New versioned Job, bounded retries | Deduplication/checkpoints |
+| Large batch, partitionable | Canary partition then increase parallelism | Input ownership |
+| Need to compare two outputs | Shadow/dry-run, isolated output | No duplicate production writes |
+| Old Job still running | Suspend/cancel with checkpoint or wait to finish | Partial side effects |
+| Risk of schedule overlap | CronJob `Forbid` | Can runs exceed schedule interval? |
+| Hard-to-reverse logic change | Versioned outputs and publish gate | Validation/reconciliation |
 
-## 14. Observability và health gate
+## 14. Observability and Health Gates
 
 ### 14.1. StatefulSet
 
-Theo dõi:
-- Ready/Current/Updated replicas.
-- CurrentRevision và UpdateRevision.
-- Pod ordinal, restart và readiness duration.
-- PVC/PV attach, mount và storage latency.
-- Quorum/member health.
-- Replication lag và leader changes.
-- Error rate, latency và connection saturation.
-- Data consistency, checksum và recovery events.
+Monitor:
 
-Không chỉ nhìn kubectl rollout status. Một StatefulSet có thể đủ Pod Ready nhưng cluster database vẫn degraded hoặc replication lag tăng.
+- Ready/Current/Updated replicas.
+- `CurrentRevision` and `UpdateRevision`.
+- Pod ordinals, restarts, and readiness duration.
+- PVC/PV attach, mount, and storage latency.
+- Quorum/member health.
+- Replication lag and leader elections.
+- Error rate, latency, and connection saturation.
+- Data consistency, checksums, and recovery events.
+
+Do not rely solely on `kubectl rollout status`. A StatefulSet can have all Pods Ready while a database cluster remains degraded or replication lag climbs.
 
 ### 14.2. DaemonSet
 
-Theo dõi:
-- DesiredNumberScheduled.
-- CurrentNumberScheduled.
-- NumberReady.
-- NumberAvailable.
-- NumberUnavailable.
-- Pod distribution theo node, zone và node pool.
-- Agent heartbeat/telemetry ingest.
+Monitor:
+
+- `DesiredNumberScheduled`.
+- `CurrentNumberScheduled`.
+- `NumberReady`.
+- `NumberAvailable`.
+- `NumberUnavailable`.
+- Pod distribution by node, zone, and node pool.
+- Agent heartbeats/telemetry ingestion.
 - CPU/memory overhead.
-- Host resource conflict.
-- Kernel/driver error.
+- Host resource conflicts.
+- Kernel/driver errors.
 - Network/storage errors.
 
-Coverage nên tính theo tập node mục tiêu thực tế, không chỉ tổng số node trong cluster.
+Measure coverage against the actual target node set, not merely total cluster nodes.
 
-### 14.3. Job và CronJob
+### 14.3. Job and CronJob
 
-Theo dõi:
+Monitor:
+
 - Active/Succeeded/Failed Pods.
-- Job duration và completion rate.
-- Retry count và backoff.
-- Input records và output records.
+- Job duration and completion rate.
+- Retry counts and backoff.
+- Input records vs. output records.
 - Checkpoint age.
-- Duplicate/failed item count.
-- Queue lag và dependency rate.
-- Cost/resource per completed item.
-- Output validation/checksum.
-- CronJob schedule delay và missed runs.
+- Duplicate/failed item counts.
+- Queue lag and dependency rate.
+- Cost/resources per completed item.
+- Output validation/checksums.
+- CronJob schedule delays and missed runs.
 
-Job Complete chỉ cho biết controller đạt điều kiện completion. Nó không tự chứng minh dữ liệu đầu ra đúng về nghiệp vụ.
+Job `Complete` only indicates the controller's completion criteria were met. It does not prove output data is business-correct.
 
-## 15. Runbook triển khai mẫu
+## 15. Sample Deployment Runbooks
 
-### 15.1. Runbook StatefulSet
+### 15.1. StatefulSet Runbook
 
-1. Xác định member/ordinal, leader/follower và quorum.
-2. Kiểm tra backup, restore point và PVC mapping.
-3. Xác minh app version mới tương thích protocol/data format.
-4. Chọn partition để update một ordinal canary.
-5. Chờ Pod Ready và cluster member healthy.
-6. Kiểm tra replication lag, data integrity và client errors.
-7. Hạ partition từng bước để mở rộng.
-8. Nếu lỗi, dừng promotion và chọn rollback image hoặc forward recovery theo data compatibility.
-9. Chỉ contract schema/data format cũ sau rollback window và approval riêng.
+1. Identify members/ordinals, leader/followers, and quorum.
+2. Verify backups, restore points, and PVC mappings.
+3. Confirm the new app version is protocol/data-format compatible.
+4. Set `partition` to update a single canary ordinal.
+5. Wait for Pod Ready and cluster member health.
+6. Check replication lag, data integrity, and client errors.
+7. Lower `partition` incrementally to expand.
+8. On error, stop promotion and choose image rollback or forward recovery based on data compatibility.
+9. Contract old schemas/data formats only after the rollback window closes and separate approval passes.
 
-### 15.2. Runbook DaemonSet
+### 15.2. DaemonSet Runbook
 
-1. Chia node thành ring theo zone, OS, kernel và loại thiết bị.
-2. Xác minh resource/hostPort/socket/device requirements.
-3. Chọn canary node pool hoặc OnDelete.
-4. Triển khai candidate trên ring nhỏ.
-5. Kiểm tra Pod Ready, heartbeat, log/metric ingest và host health.
-6. Mở rộng ring theo từng bước.
-7. Theo dõi node coverage và unavailable count.
-8. Nếu lỗi, dừng rollout, revert template và xác nhận agent cũ hoạt động trên toàn node mục tiêu.
-9. Với CNI/CSI, chuẩn bị out-of-band recovery nếu node mất network/storage.
+1. Divide nodes into rings by zone, OS, kernel, and hardware type.
+2. Verify resource/`hostPort`/socket/device requirements.
+3. Choose a canary node pool or `OnDelete`.
+4. Deploy the candidate to a small ring.
+5. Verify Pod Ready, heartbeats, log/metric ingestion, and host health.
+6. Expand rings step-by-step.
+7. Track node coverage and unavailable counts.
+8. On error, stop rollout, revert the template, and confirm the old agent operates across all target nodes.
+9. For CNI/CSI, keep out-of-band recovery ready in case nodes lose network/storage.
 
-### 15.3. Runbook Job
+### 15.3. Job Runbook
 
-1. Pin image digest, run ID và input manifest.
-2. Kiểm tra idempotency, checkpoint và output isolation.
-3. Chạy dry-run hoặc canary partition.
-4. So output với baseline và business invariants.
-5. Tăng parallelism/partition theo capacity.
-6. Theo dõi retries, failed items, duplicate và dependency load.
-7. Publish output chỉ sau validation.
-8. Nếu lỗi, dừng tạo side effect mới, checkpoint và đánh giá partial output.
-9. Resume, compensate hoặc tạo Job version mới theo runbook; không xóa evidence của run cũ.
+1. Pin image digest, run ID, and input manifest.
+2. Verify idempotency, checkpoints, and output isolation.
+3. Run a dry-run or canary partition.
+4. Compare outputs against baseline and business invariants.
+5. Increase parallelism/partitions within capacity budgets.
+6. Monitor retries, failed items, duplicates, and dependency load.
+7. Publish outputs only after validation passes.
+8. On error, halt new side effects, checkpoint, and inspect partial outputs.
+9. Resume, compensate, or launch a new versioned Job per runbook; preserve old run evidence.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-1. **Dùng giả định Deployment stateless cho StatefulSet.** Pod identity/PVC/quorum bị bỏ qua; lập kế hoạch theo ordinal và data lifecycle.
-2. **Canary một StatefulSet member rồi coi đó là 5% user traffic.** Partition chỉ chọn Pod revision; routing cần cơ chế riêng.
-3. **Cập nhật nhiều database member cùng lúc.** Có thể mất quorum; kiểm tra member health và update tuần tự.
-4. **Tin rằng PVC rollback dữ liệu về version cũ.** PVC giữ dữ liệu hiện tại; cần backup/restore hoặc compatibility.
-5. **Bật Parallel để tăng tốc StatefulSet update.** Không thay semantics update theo ordinal và có thể làm scale/bootstrap nguy hiểm; hiểu rõ policy.
-6. **Quên Pod cũ khi dùng OnDelete.** Fleet chạy nhiều revision lâu dài; inventory và gate hoàn tất.
-7. **Cho Blue và Green cùng ghi chung volume.** Có thể gây corruption/split-brain; single-writer hoặc replication được hỗ trợ.
-8. **Update DaemonSet toàn fleet cùng lúc.** Agent quan trọng biến mất trên nhiều node; dùng maxUnavailable nhỏ và ring.
-9. **Dùng maxSurge khi agent độc quyền hostPort/socket/device.** Pod mới không thể coexist; thử trên node canary hoặc dùng OnDelete.
-10. **Chỉ nhìn DaemonSet Pod Ready.** Agent có thể không ingest telemetry hoặc không hoạt động đúng; đo heartbeat và function.
-11. **Không xét kernel/architecture/node pool.** Candidate có thể lỗi trên một loại node; chia ring đại diện.
-12. **Coi Job là Deployment có rolling update.** Job là run hữu hạn; tạo Job version mới và quản lý output/checkpoint.
-13. **Retry Job mà không idempotency.** Side effect bị lặp; dùng idempotency key và deduplication.
-14. **Chạy Blue và Green trên cùng input production.** Output hoặc side effect bị nhân đôi; dùng dry-run/output staging.
-15. **Dùng CronJob Replace mà không có checkpoint.** Job cũ có thể bị dừng giữa chừng; thiết kế cancellation/resume.
-16. **Nghĩ suspend CronJob dừng Job hiện tại.** Suspend chỉ ngăn tạo Job mới; quản lý active Job riêng.
-17. **Tăng parallelism không xét dependency capacity.** Database/queue bị quá tải; đặt rate limit và capacity budget.
-18. **Rollback image nhưng bỏ qua data/output đã tạo.** Version cũ có thể không đọc được state mới; kiểm tra compatibility và compensation.
+1. **Applying stateless Deployment assumptions to StatefulSets.** Pod identity/PVCs/quorum get ignored; plan around ordinals and data lifecycles.
+2. **Canarying one StatefulSet member and calling it 5% user traffic.** `partition` only selects Pod revision; traffic routing needs separate mechanisms.
+3. **Updating multiple database members simultaneously.** Risks quorum loss; verify member health and roll sequentially.
+4. **Believing PVCs roll data back to older versions.** PVCs keep current data; require backups/restores or compatibility.
+5. **Enabling `Parallel` to speed up StatefulSet updates.** Does not alter ordinal update semantics and can jeopardize scaling/bootstrapping; understand the policy.
+6. **Forgetting old Pods under `OnDelete`.** Fleets stay on mixed revisions indefinitely; track inventory and completion gates.
+7. **Letting Blue and Green write to the same volume.** Risks corruption/split-brain; enforce single-writer or supported replication.
+8. **Updating DaemonSets across the whole fleet at once.** Critical agents vanish across many nodes; use small `maxUnavailable` and rings.
+9. **Using `maxSurge` when agents lock exclusive `hostPort`/sockets/devices.** New Pods cannot coexist; test on canary nodes or use `OnDelete`.
+10. **Watching only DaemonSet Pod Ready status.** Agents may fail to ingest telemetry or misbehave; check heartbeats and functionality.
+11. **Ignoring kernel/architecture/node pools.** Candidates can fail on specific node types; build representative rings.
+12. **Treating Jobs like Deployments with rolling updates.** Jobs are finite runs; spawn new versioned Jobs and manage outputs/checkpoints.
+13. **Retrying Jobs without idempotency.** Side effects duplicate; enforce idempotency keys and deduplication.
+14. **Running Blue and Green over the same production inputs.** Outputs or side effects duplicate; use dry-run/staging outputs.
+15. **Using CronJob `Replace` without checkpoints.** Active Jobs get cut off mid-flight; build safe cancellation/resume.
+16. **Assuming suspending a CronJob stops active Jobs.** Suspend only halts new scheduled Jobs; manage active Jobs separately.
+17. **Raising parallelism without checking dependency capacity.** Databases/queues overload; enforce rate limits and capacity budgets.
+18. **Rolling back images while ignoring created data/outputs.** Old versions may fail to read new state; check compatibility and compensation.
 
-## 17. Checklist trước khi triển khai
+## 17. Pre-Deployment Checklist
 
-| Hạng mục | StatefulSet | DaemonSet | Job/CronJob |
+| Item | StatefulSet | DaemonSet | Job/CronJob |
 |---|---|---|---|
-| Đơn vị rollout | Ordinal/member | Node/ring | Run/input partition |
-| Identity/state | Pod identity, PVC | Node identity, host resource | Run ID, checkpoint |
-| Canary | Partition/ordinal | Node ring | Sample/partition |
+| Rollout unit | Ordinal/member | Node/ring | Run/input partition |
+| Identity/state | Pod identity, PVC | Node identity, host resources | Run ID, checkpoint |
+| Canary | `partition`/ordinal | Node ring | Sample/partition |
 | Readiness | Member + quorum | Agent function + heartbeat | Job progress/output validation |
-| Capacity | Quorum và storage | Node resources/coverage | Parallelism/dependency budget |
+| Capacity | Quorum and storage | Node resources/coverage | Parallelism/dependency budget |
 | Compatibility | Protocol/data format | Kernel/driver/host interface | Input/output schema |
 | Rollback | Image + data recovery | Template + node recovery | Resume/compensate/new Job |
 | Blue-Green | Replication/single-writer | Node pool/resource coexistence | Staging output/publish gate |
 | Concurrency | Member update order | Node rollout limits | Idempotency/overlap policy |
 | Evidence | Replication/integrity | Coverage/telemetry | Completion/output correctness |
 
-Trước khi bắt đầu, xác nhận:
-- Artifact/image digest bất biến.
-- Manifest và controller strategy đã review.
-- Health gate phản ánh trạng thái thật của workload.
-- Có owner và người trực.
-- Có rollback hoặc forward recovery plan.
-- Có capacity headroom.
-- Có cách xác định revision thực tế trên từng Pod/node/Job.
-- Có điều kiện pause/abort rõ.
-- Có backup/checkpoint/output staging phù hợp.
-- Có audit record cho quyết định promotion.
+Before starting, confirm:
 
-## 18. Câu hỏi tự kiểm tra
+- Immutable artifact/image digest.
+- Reviewed manifests and controller strategy.
+- Health gates reflecting real workload state.
+- Assigned owner and on-call responder.
+- Rollback or forward recovery plan.
+- Capacity headroom.
+- Way to inspect actual active revision per Pod/node/Job.
+- Explicit pause/abort criteria.
+- Appropriate backups/checkpoints/output staging.
+- Audit record for promotion decisions.
 
-**Câu 1.** Vì sao StatefulSet RollingUpdate thường cập nhật theo ordinal?
+## 18. Self-Check Questions
 
-*Gợi ý trả lời:* StatefulSet bảo toàn identity và thường gắn storage riêng cho từng Pod. Thứ tự giúp kiểm soát member update và readiness, nhưng vẫn cần kiểm tra quorum/replication của ứng dụng.
+**Question 1.** Why do StatefulSet RollingUpdates typically update by ordinal?
 
-**Câu 2.** partition bằng 2 trong StatefulSet có nghĩa gì với 3 replica có ordinal 0, 1, 2?
+*Answer hint:* StatefulSets preserve identity and usually attach dedicated storage per Pod. Ordering helps control member updates and readiness, while still requiring app-level quorum/replication checks.
 
-*Gợi ý trả lời:* Pod có ordinal từ 2 trở lên dùng revision mới; chỉ pod-2 được cập nhật. Hạ partition dần sẽ mở rộng số Pod được update.
+**Question 2.** What does `partition: 2` mean on a 3-replica StatefulSet with ordinals 0, 1, 2?
 
-**Câu 3.** Partition có đảm bảo 10% request tới candidate không?
+*Answer hint:* Pods with ordinal ≥ 2 run the new revision; only `pod-2` updates. Lowering `partition` gradually expands how many Pods update.
 
-*Gợi ý trả lời:* Không. Partition chọn Pod revision. Traffic share phụ thuộc Service, routing layer, connection và ứng dụng.
+**Question 3.** Does `partition` guarantee 10% of requests hit the candidate?
 
-**Câu 4.** Khi nào DaemonSet maxSurge có thể không phù hợp?
+*Answer hint:* No. `partition` selects Pod revisions. Traffic share depends on Services, routing layers, connections, and the application.
 
-*Gợi ý trả lời:* Khi hai agent không thể cùng tồn tại trên một node do hostPort, socket, hostPath, kernel module hoặc device độc quyền.
+**Question 4.** When might DaemonSet `maxSurge` be inappropriate?
 
-**Câu 5.** Vì sao Canary DaemonSet nên chia theo node ring?
+*Answer hint:* When two agents cannot coexist on the same node due to `hostPort`, sockets, `hostPath`, kernel modules, or exclusive hardware devices.
 
-*Gợi ý trả lời:* Giới hạn blast radius và kiểm tra khác biệt kernel, OS, architecture, zone, instance type và thiết bị trước khi cập nhật toàn fleet.
+**Question 5.** Why should DaemonSet Canaries be divided into node rings?
 
-**Câu 6.** Vì sao Job không nên được xem như Deployment có rolling update?
+*Answer hint:* Limits blast radius and tests differences across kernels, OSes, architectures, zones, instance types, and devices before rolling fleet-wide.
 
-*Gợi ý trả lời:* Job chạy đến khi hoàn thành một công việc; cần versioned run, input/output, checkpoint, retry và idempotency thay vì thay Pod phục vụ traffic.
+**Question 6.** Why shouldn't Jobs be treated like Deployments with rolling updates?
 
-**Câu 7.** CronJob Forbid và Replace khác nhau thế nào?
+*Answer hint:* Jobs run until finishing a finite task; they need versioned runs, input/output handling, checkpoints, retries, and idempotency rather than swapping traffic-serving Pods.
 
-*Gợi ý trả lời:* Forbid bỏ qua lần tạo mới khi Job trước còn active; Replace thay Job active bằng Job mới theo semantics CronJob. Replace cần ứng dụng có cancellation/checkpoint an toàn.
+**Question 7.** How do CronJob `Forbid` and `Replace` differ?
 
-**Câu 8.** Vì sao rollback Job có thể cần compensation thay vì chỉ chạy lại image cũ?
+*Answer hint:* `Forbid` skips launching a new Job while the previous one remains active; `Replace` replaces the active Job with a new one per CronJob semantics. `Replace` requires safe cancellation/checkpointing in the application.
 
-*Gợi ý trả lời:* Job cũ có thể đã ghi một phần dữ liệu hoặc tạo side effect. Cần xác định output/checkpoint và sửa hoặc bù trừ trước khi chạy lại.
+**Question 8.** Why might rolling back a Job require compensation rather than just re-running the old image?
 
-## Kết luận
+*Answer hint:* The prior Job may have written partial data or triggered side effects. Outputs/checkpoints must be inspected and repaired or compensated before re-running.
 
-StatefulSet cần chiến lược bảo vệ identity, PVC, quorum và compatibility; RollingUpdate theo ordinal cùng partition thường hữu ích khi có thể chạy mixed version an toàn. DaemonSet cần bảo vệ coverage theo node, kiểm soát maxUnavailable/maxSurge, node ring và các tài nguyên host độc quyền. Job cần quản lý mỗi lần chạy như một đơn vị riêng với run ID, input/output, retry, checkpoint và idempotency; Canary được thực hiện trên một phần input hoặc partition, không phải tỷ lệ Pod phục vụ request.
+## Conclusion
 
-Hãy chọn chiến lược theo semantics của workload. Trước khi promotion, xác minh health thực tế, capacity, compatibility và side effect. Khi rollback, phục hồi cả trạng thái dữ liệu/host/output liên quan, không chỉ đổi image. Các controller cung cấp cơ chế reconcile và rollout; tính an toàn cuối cùng vẫn phụ thuộc vào cách ứng dụng quản lý state, quorum, node capability và tính lặp lại của công việc.
+StatefulSets require strategies protecting identity, PVCs, quorum, and compatibility; ordinal RollingUpdates with `partition` work well when mixed versions can run safely. DaemonSets require protecting per-node coverage, tuning `maxUnavailable`/`maxSurge`, node rings, and exclusive host resources. Jobs require managing each execution as an isolated unit with run IDs, inputs/outputs, retries, checkpoints, and idempotency; Canary runs on an input slice or partition rather than a percentage of request-serving Pods.
 
+Select strategies based on workload semantics. Before promoting, validate actual health, capacity, compatibility, and side effects. When rolling back, recover associated data/host/output states rather than merely swapping images. Controllers provide reconciliation and rollout mechanics; ultimate safety rests on how applications manage state, quorum, node capabilities, and repeatable work.

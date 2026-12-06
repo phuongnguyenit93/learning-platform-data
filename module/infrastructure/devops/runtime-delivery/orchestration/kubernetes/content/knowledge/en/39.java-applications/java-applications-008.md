@@ -1,26 +1,26 @@
-# Thu thập log, metric, trace và bằng chứng chẩn đoán JVM với quyền phù hợp
+# Collecting Logs, Metrics, Traces, and JVM Diagnostic Evidence with Appropriate Permissions
 
-Một ứng dụng Java có thể vẫn ở trạng thái Pod `Running` trong khi người dùng gặp timeout, độ trễ tăng hoặc request thất bại. Kubernetes cung cấp bằng chứng về **container, node, scheduling và vòng đời Pod**; JVM cung cấp bằng chứng về **heap, garbage collection (GC), thread, CPU và bộ nhớ native**; còn log, metric và distributed trace giúp nối dấu hiệu kỹ thuật với **request thật**. Chẩn đoán đáng tin cậy cần kết hợp cả ba, thay vì kết luận từ một biểu đồ CPU hoặc một dòng exception.
+A Java application can show Pod status `Running` while users experience timeouts, rising latency, or failed requests. Kubernetes supplies evidence about **containers, nodes, scheduling, and Pod lifecycles**; the JVM supplies evidence about **heap, garbage collection (GC), threads, CPU, and native memory**; and logs, metrics, and distributed traces tie technical signals back to **real requests**. Reliable diagnostics combine all three rather than jumping to conclusions from a single CPU chart or one exception line.
 
-Bài thuộc chương **Ứng dụng Java** của học phần **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Trong bối cảnh điều phối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling, ta thực hành thu thập bằng chứng trên cluster theo nguyên tắc **trạng thái mong muốn và vận hành an toàn**. Ví dụ dùng ứng dụng `catalog` trong namespace `shop`, container `app`, Spring Boot/Micrometer và JVM HotSpot hiện đại; công cụ, endpoint và tên metric phải được đối chiếu với image/runtime thực tế trước khi áp dụng.
+This lesson belongs to the **Java Applications** chapter in **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Within the context of orchestrating Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling, we practice gathering cluster evidence following **desired state and safe operations**. Examples reference a `catalog` app in namespace `shop`, container `app`, Spring Boot/Micrometer, and modern HotSpot JVMs; always verify tools, endpoints, and metric names against your actual image and runtime.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt log, metric, trace và bằng chứng chẩn đoán JVM; lập dòng thời gian cho một sự cố.
-- Đọc Pod/Deployment/Events và thu log hiện tại hoặc log container trước lần restart mà không làm thay đổi workload.
-- Sử dụng metric JVM, container và ứng dụng để phân biệt GC pressure, CPU throttling, bộ nhớ heap/native, thiếu thread hoặc nghẽn downstream.
-- Kết nối request qua trace ID/span ID, hiểu sampling, mất context và giới hạn của tracing đối với phân tích CPU/heap.
-- Chọn công cụ JVM (`jcmd`, thread dump, JFR, heap dump) theo mức rủi ro và điều kiện runtime.
-- Thiết kế RBAC theo quyền tối thiểu, bảo vệ dữ liệu nhạy cảm trong log/dump và lưu bộ bằng chứng có thể tái hiện.
+- Distinguish logs, metrics, traces, and JVM diagnostics, and assemble an incident timeline.
+- Read Pods/Deployments/Events and retrieve live or pre-restart container logs without mutating workloads.
+- Combine JVM, container, and app metrics to distinguish GC pressure, CPU throttling, heap/native memory issues, thread exhaustion, and downstream bottlenecks.
+- Correlate requests across trace/span IDs while understanding sampling, context loss, and tracing limits for CPU/heap analysis.
+- Select JVM tools (`jcmd`, thread dumps, JFR, heap dumps) based on risk level and runtime constraints.
+- Design least-privilege RBAC, sanitize sensitive data in logs/dumps, and preserve reproducible evidence.
 
-## 1. Bốn loại tín hiệu trả lời bốn câu hỏi khác nhau
+## 1. Four Signal Types Answer Four Different Questions
 
-| Nguồn | Câu hỏi chính | Bằng chứng điển hình | Giới hạn |
+| Source | Primary Question | Typical Evidence | Limitations |
 | --- | --- | --- | --- |
-| **Log** | Trong một thời điểm, ứng dụng hoặc controller báo điều gì? | Exception, timeout, thao tác nghiệp vụ, Pod events | Có thể thiếu ngữ cảnh, bị sampling/truncation, chứa dữ liệu nhạy cảm |
-| **Metric** | Mức độ và xu hướng vấn đề ra sao? | p95 latency, error rate, GC pause, heap used, CPU throttling | Số tổng hợp không tự xác định một request hoặc stack gây lỗi |
-| **Trace** | Một request đi qua những service và dependency nào, mất thời gian ở đâu? | Span API → HTTP client → database, status/error, trace ID | Không mặc định ghi mọi request; không thay thế CPU profiler hoặc heap analysis |
-| **JVM diagnostic** | JVM đang làm gì bên trong tiến trình? | Thread dump, JFR, heap dump, native-memory summary | Có thể tốn tài nguyên, chứa Secret/PII, yêu cầu quyền cao hơn |
+| **Logs** | At a specific moment, what did the app or controller report? | Exceptions, timeouts, business actions, Pod events | Can lack context, suffer sampling/truncation, or contain sensitive data |
+| **Metrics** | What are the scale and trend of the problem? | p95 latency, error rate, GC pauses, heap used, CPU throttling | Aggregates cannot identify a specific failing request or stack trace |
+| **Traces** | Which services and dependencies did a request traverse, and where was time spent? | API -> HTTP client -> DB spans, status/errors, trace IDs | Not recorded for all requests by default; does not replace CPU profilers or heap analysis |
+| **JVM diagnostics** | What is happening inside the JVM process? | Thread dumps, JFR, heap dumps, native-memory summaries | Can add overhead, expose Secrets/PII, and require elevated privileges |
 
 ```text
 Client -> Ingress/Gateway -> Service -> Pod catalog (JVM)
@@ -31,23 +31,23 @@ Client -> Ingress/Gateway -> Service -> Pod catalog (JVM)
                          |            |             |
                          +------------+-------------+
                                       |
-                            Nghi ngờ trong JVM?
+                             Suspect inside JVM?
                                       |
                           Thread dump / JFR / heap
                                       |
-                             Giải thích nguyên nhân
+                             Explain root cause
 ```
 
-Ví dụ p99 latency từ 150 ms tăng lên 2 giây có thể do GC pause, pool kết nối database hết chỗ, upstream lỗi hoặc node bị CPU throttling. Một log `Read timed out` không chứng minh database là nguồn gây lỗi; trace và metric pool kết nối mới giúp định vị. Một heap dump lớn cũng không giải thích trực tiếp lỗi DNS hay Service không có endpoint.
+For example, p99 latency jumping from 150 ms to 2 seconds might come from GC pauses, an exhausted DB connection pool, upstream errors, or node CPU throttling. A `Read timed out` log alone does not prove the database is at fault; traces and pool metrics pinpoint the source. Similarly, a huge heap dump cannot directly explain DNS failures or missing Service endpoints.
 
-**Nguyên tắc ưu tiên:** bắt đầu bằng bằng chứng có sẵn, ít xâm lấn; chuyển sang chẩn đoán JVM trực tiếp khi giả thuyết đã đủ cụ thể. Không yêu cầu quyền `exec` chỉ để xem log hay metric.
+**Priority rule:** start with existing, non-invasive signals; escalate to live JVM diagnostics only once your hypothesis is specific. Never request `exec` access merely to read logs or metrics.
 
-## 2. Chuẩn bị trước sự cố: danh tính, thời gian và đường thu thập
+## 2. Pre-Incident Prep: Identity, Time, and Collection Paths
 
-Khi phát sinh incident, mỗi bằng chứng cần gắn với **cluster, namespace, workload, image, Pod UID, container, node và khoảng thời gian**. Tên Pod có thể đổi sau rolling update; một Pod mới cùng nhãn ứng dụng không phải tiến trình Java đã gây lỗi trước đó.
+During an incident, anchor every piece of evidence to **cluster, namespace, workload, image, Pod UID, container, node, and time window**. Pod names change after rolling updates; a brand-new Pod with the same app label is not the Java process that failed earlier.
 
 ```bash
-# Các lệnh chỉ đọc; thay cluster context và namespace theo môi trường thật.
+# Read-only commands; substitute cluster context and namespace for your environment.
 kubectl config current-context
 kubectl -n shop get deployment catalog -o wide
 kubectl -n shop get pods -l app=catalog -o wide
@@ -56,30 +56,30 @@ kubectl -n shop get pods -l app=catalog \
 kubectl -n shop get events --sort-by=.lastTimestamp
 ```
 
-`app=catalog` là nhãn giả định; cần kiểm tra selector Deployment/Service thật để tránh đọc nhầm các Pod thuộc bản canary hoặc workload khác. Khi có nhiều replica, phải ghi nhận **Pod nào** bị ảnh hưởng; không mặc định log của Pod đầu tiên đại diện toàn hệ thống.
+`app=catalog` is an assumed label; inspect actual Deployment/Service selectors to avoid mixing canary Pods or other workloads. With multiple replicas, record **which specific Pod** is affected rather than assuming the first Pod's logs represent the fleet.
 
-| Thông tin cần chốt | Vì sao quan trọng |
+| Information to capture | Why it matters |
 | --- | --- |
-| Thời gian bắt đầu/kết thúc theo UTC | Nối log, metric, trace, event ở các hệ thống có múi giờ khác nhau |
-| Git revision, image digest, thời gian rollout | Xác định lỗi xuất hiện sau thay đổi hay từ trước |
-| Pod UID, container ID và restart count | Tránh trộn log của container cũ/mới hoặc Pod mới cùng tên gần giống |
-| Node, zone, CPU/memory requests/limits | Đối chiếu lỗi với pressure/scheduling và contention |
-| Trace ID hoặc request/correlation ID | Nối các bước trên đường đi request, khi hệ thống thực sự ghi/cấp các ID đó |
-| Trạng thái downstream | DB, cache, queue, DNS, Service endpoint có thể là nút cổ chai ngoài JVM |
+| Start/end timestamps in UTC | Aligns logs, metrics, traces, and events across systems in different time zones |
+| Git revision, image digest, rollout time | Determines whether errors started after a change or pre-dated it |
+| Pod UID, container ID, restart count | Prevents mixing logs from old/new containers or similarly named Pods |
+| Node, zone, CPU/memory requests/limits | Correlates failures with pressure, scheduling, and node contention |
+| Trace ID or request/correlation ID | Links hops along a request path when propagation is enabled |
+| Downstream health | DB, cache, queue, DNS, or Service endpoints may bottleneck outside the JVM |
 
-Đồng hồ ở node, JVM, collector và backend quan sát cần được đồng bộ; dùng timestamp có timezone (ưu tiên UTC trong evidence), nhận biết thời gian lấy mẫu và thời gian tiếp nhận log. Khi truy vấn một sự cố bắt đầu lúc 10:00, nên xem cả khoảng trước và sau sự cố, cùng những thay đổi rollout, node drain và autoscaling.
+Clocks across nodes, JVMs, collectors, and observability backends must stay synchronized; use timezone-aware timestamps (prefer UTC in evidence) and account for scrape intervals and log ingestion lag. For an incident starting at 10:00, inspect windows both before and after, alongside rollouts, node drains, and autoscaling events.
 
-### 2.1. Chọn một bản ghi sự cố có thể truy vết
+### 2.1. Keeping a Traceable Incident Record
 
-Một bản ghi chẩn đoán tối thiểu nên ghi: mã incident, cluster/namespace, khoảng UTC, release/image, Pod/container, triệu chứng SLO, các truy vấn metric, các trace ID đại diện, log được lọc, giả thuyết, kết quả từng phép kiểm tra, quyền tạm thời đã dùng và quyết định xử lý. Không gom toàn bộ Secret hoặc dump nhạy cảm vào ticket.
+A minimal diagnostic record should capture: incident ID, cluster/namespace, UTC window, release/image, Pod/container, SLO symptoms, metric queries, representative trace IDs, filtered logs, hypotheses, test outcomes, temporary permissions used, and remediation decisions. Never attach raw Secrets or unredacted sensitive dumps to tickets.
 
-## 3. Thu log: ứng dụng, container trước restart và sự kiện Kubernetes
+## 3. Collecting Logs: Application, Pre-Restart Container, and Kubernetes Events
 
-### 3.1. Ứng dụng Java nên ghi log ra stdout/stderr
+### 3.1. Java Applications Should Log to stdout/stderr
 
-Trong Kubernetes, ứng dụng container thường ghi log ra **stdout/stderr**, để container runtime/kubelet và hệ thống thu thập log đọc được. Tránh chỉ ghi vào file bên trong container vì file có thể biến mất khi Pod bị thay, đầy ephemeral storage hoặc không được collector thu thập. Với Java, có thể dùng SLF4J/Logback/Log4j2 hoặc framework tương đương; cần chuẩn hóa định dạng và mức log cho từng môi trường.
+In Kubernetes, containerized apps write logs to **stdout/stderr** so the container runtime, kubelet, and log collectors can read them. Avoid logging solely to container-local files that vanish on Pod replacement, fill ephemeral storage, or miss collection. In Java, use SLF4J/Logback/Log4j2 or equivalent with standardized formats and levels per environment.
 
-Ví dụ một log JSON hữu ích, đã loại bỏ dữ liệu cá nhân:
+Example useful JSON log stripped of personal data:
 
 ```json
 {
@@ -93,25 +93,25 @@ Ví dụ một log JSON hữu ích, đã loại bỏ dữ liệu cá nhân:
   "dependency": "inventory-service",
   "duration_ms": 1500,
   "error_type": "UpstreamTimeout",
-  "message": "Yêu cầu tới dependency vượt deadline"
+  "message": "Request to dependency exceeded deadline"
 }
 ```
 
-`trace_id` và `span_id` trong ví dụ là giá trị minh họa theo định dạng W3C; chỉ hữu ích khi logging/tracing thực tế đã thiết lập propagation. Với Java, có thể đưa trace/span vào **MDC** hoặc logging context thông qua OpenTelemetry instrumentation hay tích hợp framework. Cần bảo đảm context được truyền qua executor, `CompletableFuture`, reactive pipeline và message consumer; nếu không log của tác vụ bất đồng bộ có thể thiếu ID hoặc gắn nhầm request.
+`trace_id` and `span_id` follow W3C format as examples; they are useful only when tracing/logging propagation is wired up. In Java, populate **MDC** or logging context via OpenTelemetry instrumentation or framework hooks. Ensure context propagates across executors, `CompletableFuture`, reactive pipelines, and message consumers—otherwise async logs drop IDs or inherit stale request IDs from pooled threads.
 
-Nên ghi thông tin có ích cho điều tra như service, tên operation, loại lỗi, duration, dependency và mã lỗi; không ghi token, cookie, authorization header, mật khẩu, full request body chứa dữ liệu nhạy cảm hoặc toàn bộ object nghiệp vụ. Stack trace nên được gắn vào **log event có cấu trúc**, tránh hàng nghìn dòng trùng lặp làm mất tín hiệu và tăng chi phí lưu trữ.
+Log useful fields like service, operation, error type, duration, dependency, and error code; never log tokens, cookies, Authorization headers, passwords, raw request bodies with PII, or full domain objects. Attach stack traces to **structured log events** rather than emitting thousands of duplicate lines that drown out signals and inflate storage costs.
 
-### 3.2. Các lệnh `kubectl logs` an toàn để bắt đầu
+### 3.2. Safe `kubectl logs` Commands to Start
 
 ```bash
-# Liệt kê và chọn đúng Pod trước khi đọc log.
+# List and pick the right Pod before reading logs.
 kubectl -n shop get pods -l app=catalog -o wide
 
-# catalog-xxxxx là placeholder, thay bằng tên Pod thật.
+# catalog-xxxxx is a placeholder; replace with the real Pod name.
 kubectl -n shop logs pod/catalog-xxxxx -c app \
   --since=30m --tail=500 --timestamps
 
-# Container đã restart trong cùng Pod: log instance trước, nếu còn được lưu.
+# If container restarted in the same Pod: prior container logs, if retained.
 kubectl -n shop logs pod/catalog-xxxxx -c app \
   --previous --timestamps --tail=500
 
@@ -119,46 +119,46 @@ kubectl -n shop describe pod catalog-xxxxx
 kubectl -n shop get events --sort-by=.lastTimestamp
 ```
 
-`--previous` chỉ đọc log của **instance container trước** trong Pod đó nếu runtime/kubelet còn giữ; không hồi sinh log của Pod đã bị xóa hoặc dữ liệu đã bị rotate. `kubectl logs` thường chỉ lấy log trên node hoặc từ container runtime, không phải kho lịch sử dài hạn. Với incident xảy ra nhiều giờ/ngày trước, ưu tiên hệ thống log tập trung có retention và truy vấn theo Pod UID/container ID.
+`--previous` only reads logs from the **prior container instance** in that Pod if the runtime/kubelet still holds them; it cannot recover logs from deleted Pods or rotated files. `kubectl logs` fetches node/runtime logs, not long-term archives. For incidents hours or days old, query centralized logging by Pod UID and container ID.
 
-`kubectl describe pod` cung cấp **Events, last termination reason, exit code, resource requests/limits, probes, node**; đọc cẩn thận vì object metadata/event có thể chứa thông tin riêng tư. Không đưa nguyên output lên nơi công khai khi chưa kiểm tra nội dung nhạy cảm.
+`kubectl describe pod` surfaces **Events, last termination reason, exit code, resource requests/limits, probes, and node**; review carefully as metadata/events can contain private details. Do not post raw outputs publicly without redacting sensitive content.
 
-### 3.3. Phân biệt Java exception và lỗi vòng đời container
+### 3.3. Distinguishing Java Exceptions from Container Lifecycle Failures
 
-| Dấu hiệu | Ý nghĩa có thể xảy ra | Cần kiểm tra thêm |
+| Symptom | Likely Meaning | What Else to Check |
 | --- | --- | --- |
-| Stack trace `java.lang.OutOfMemoryError` | JVM báo không cấp phát được loại memory nào đó | Loại OOME, heap/metaspace/direct memory, JVM flags, GC, native memory |
-| Pod `lastState.terminated.reason=OOMKilled` | Container bị kill do vượt giới hạn memory cgroup hoặc cơ chế OOM liên quan | Memory limit, usage, node pressure, container events; có thể không kịp in OOME |
-| Exit code 137 | Tiến trình bị SIGKILL; **không tự chứng minh** OOM | Reason, events, thao tác quản trị, node/runtime |
-| `CrashLoopBackOff` | Kubernetes đang trì hoãn restart container liên tục | Log `--previous`, liveness/startup probe, cấu hình JVM, dependency |
-| `ImagePullBackOff` | Không kéo được image | Registry, image digest/tag, credentials, network; không phải lỗi JVM |
-| Pod `Pending` | Chưa được xếp chỗ hoặc chưa khởi tạo xong | Scheduling events, quota, node affinity, volume |
+| Stack trace `java.lang.OutOfMemoryError` | JVM failed to allocate a specific memory pool | OOME subtype, heap/metaspace/direct memory, JVM flags, GC, native memory |
+| Pod `lastState.terminated.reason=OOMKilled` | Container killed for exceeding cgroup memory limit or OOM rules | Memory limits, usage, node pressure, container events; may exit before printing OOME |
+| Exit code 137 | Process killed by SIGKILL; **not proof of OOM alone** | Reason, events, admin actions, node/runtime |
+| `CrashLoopBackOff` | Kubernetes backing off repeated container restarts | `--previous` logs, liveness/startup probes, JVM config, dependencies |
+| `ImagePullBackOff` | Cannot pull image | Registry, digest/tag, credentials, network; not a JVM bug |
+| Pod `Pending` | Not yet scheduled or initialized | Scheduling events, quotas, node affinity, volumes |
 
-Đặc biệt, **OOMKilled không nhất thiết tạo Java heap dump**: nếu kernel kill container vì vượt memory limit, JVM có thể không có cơ hội chạy handler `OutOfMemoryError`. Phải xem cả memory của container và thành phần native JVM, không chỉ heap histogram.
+Specifically, **`OOMKilled` does not guarantee a Java heap dump**: when the kernel kills the container for breaching its memory limit, the JVM rarely has time to run `OutOfMemoryError` handlers. Inspect container memory and native JVM regions, not just heap histograms.
 
-## 4. Đọc metric theo ba lớp: người dùng, JVM và container
+## 4. Reading Metrics Across Three Layers: User, JVM, and Container
 
-Metric cần có **đơn vị, thời gian đo, label ổn định và đường scrape/export an toàn**. Phân biệt metric ứng dụng (HTTP/DB/queue), metric tiến trình JVM (heap/GC/thread), và metric cgroup/node (CPU/memory/throttling/eviction).
+Metrics require **units, timestamps, low-cardinality labels, and secure scrape/export paths**. Separate application metrics (HTTP/DB/queues), JVM process metrics (heap/GC/threads), and cgroup/node metrics (CPU/memory/throttling/evictions).
 
-| Lớp | Metric/tín hiệu thường gặp | Điều có thể kết luận hoặc cần tránh |
+| Layer | Common Metrics / Signals | Valid Conclusions & Pitfalls |
 | --- | --- | --- |
-| Người dùng/API | RPS, error rate, p95/p99 latency, request timeout | Xác định mức ảnh hưởng; không tự cho biết JVM hay DB gây ra |
-| JVM heap | `jvm_memory_used_bytes{area="heap"}`, `jvm_memory_max_bytes` khi có | Heap usage tăng; cần xem sau GC, allocation rate, pool; `max` có thể không xác định cho một số vùng |
-| JVM GC | `jvm_gc_pause_seconds_count`, `_sum`, histogram nếu exporter hỗ trợ | Độ thường xuyên và tổng thời gian pause; cần quan sát p99 pause và throughput |
-| JVM threads | `jvm_threads_live_threads`, thread states, executor/pool queue | Nghi ngờ cạn thread hoặc blocked/waiting; phải kết hợp thread dump |
-| JVM/process CPU | `process_cpu_usage` hoặc metric tương đương | CPU tiến trình; cần so với CPU quota/usage của container |
-| Container CPU | CPU usage rate, `container_cpu_cfs_throttled_periods_total` (nếu collector hỗ trợ) | Phát hiện contention/throttling; không mặc định JVM code là nút thắt |
-| Container memory | `container_memory_working_set_bytes`, RSS/cgroup usage | Xem tổng memory vượt heap do native/direct/metaspace/thread stacks |
-| Kubernetes | Pod restarts, OOMKilled, Pod Ready, node pressure | Phân biệt lỗi vòng đời, rollout và hạ tầng |
+| User / API | RPS, error rate, p95/p99 latency, request timeouts | Measures user impact; does not pinpoint JVM vs. DB |
+| JVM heap | `jvm_memory_used_bytes{area="heap"}`, `jvm_memory_max_bytes` if exposed | Rising heap usage; check post-GC occupancy, allocation rate, and pools (`max` may be undefined for some areas) |
+| JVM GC | `jvm_gc_pause_seconds_count`, `_sum`, histograms if exported | Pause frequency and total duration; examine p99 pauses and throughput |
+| JVM threads | `jvm_threads_live_threads`, thread states, executor/pool queues | Suspect thread exhaustion or blocking; confirm with thread dumps |
+| JVM/process CPU | `process_cpu_usage` or equivalent | Process CPU; compare against container CPU quota/usage |
+| Container CPU | CPU usage rate, `container_cpu_cfs_throttled_periods_total` (if exported) | Reveals contention/throttling; do not assume JVM code is the bottleneck |
+| Container memory | `container_memory_working_set_bytes`, RSS/cgroup usage | Shows total memory above heap from native/direct/metaspace/stacks |
+| Kubernetes | Pod restarts, OOMKilled, Pod Ready, node pressure | Separates lifecycle, rollout, and infrastructure failures |
 
-Tên metric thực tế phụ thuộc Micrometer/Prometheus registry, OpenTelemetry Java instrumentation, exporter và phiên bản. Không mặc định mọi metric ở bảng trên sẽ hiện diện hoặc cùng label ở cluster hiện tại. Nên bắt đầu bằng danh mục metric được collector cung cấp, sau đó viết query theo hệ thống thực.
+Exact metric names depend on Micrometer/Prometheus registry, OpenTelemetry Java instrumentation, exporters, and versions. Never assume every metric above exists with identical labels in your cluster. Start from the catalog exported by your collector and write queries matching real series.
 
-### 4.1. Spring Boot, Micrometer và endpoint metric
+### 4.1. Spring Boot, Micrometer, and Metric Endpoints
 
-Với Spring Boot, Micrometer có thể xuất metric qua Actuator khi cài dependency registry phù hợp. Đây là cấu hình **minh họa**:
+In Spring Boot, Micrometer exports metrics via Actuator when an appropriate registry dependency is installed. **Illustrative** configuration:
 
 ```yaml
-# application.yml của ứng dụng Spring Boot có Actuator + Prometheus registry
+# application.yml for Spring Boot app with Actuator + Prometheus registry
 management:
   server:
     port: 9001
@@ -172,24 +172,24 @@ management:
         enabled: true
 ```
 
-Endpoint như `/actuator/prometheus` và `/actuator/health/readiness` chỉ hoạt động khi dependency, phiên bản Spring Boot và cấu hình phù hợp. Tách cổng quản trị khỏi cổng HTTP công khai có thể giảm phạm vi lộ dữ liệu, nhưng **một cổng khác không tự tạo bảo mật**. Cần áp dụng `NetworkPolicy` khi CNI hỗ trợ, Service/ServiceMonitor phù hợp, xác thực hoặc cơ chế thu thập bảo vệ, tránh public Ingress tới metrics/diagnostic endpoints. Không công khai `env`, `heapdump`, `threaddump` hoặc actuator endpoints nhạy cảm chỉ vì cần điều tra.
+Endpoints like `/actuator/prometheus` and `/actuator/health/readiness` work only when dependencies, Spring Boot version, and settings match. Moving management endpoints off the public HTTP port lowers accidental exposure, yet **a separate port alone is not security**. Enforce `NetworkPolicy` where supported, proper Service/ServiceMonitors, authentication, or restricted scraping—never expose metrics/diagnostic endpoints on public Ingresses. Never expose `env`, `heapdump`, `threaddump`, or sensitive actuators publicly just for troubleshooting.
 
-Ví dụ query PromQL khi backend có metric theo tên Micrometer Prometheus tương ứng:
+Example PromQL queries assuming matching Micrometer Prometheus metrics:
 
 ```promql
-# Tốc độ request trung bình theo status, tùy label thật của ứng dụng
+# Average request rate by status, depending on actual app labels
 sum by (status) (rate(http_server_requests_seconds_count{application="catalog"}[5m]))
 
-# Tốc độ tăng tổng thời gian pause GC, đơn vị giây pause / giây thời gian
+# Rate of cumulative GC pause time (pause seconds per wall-clock second)
 sum(rate(jvm_gc_pause_seconds_sum{application="catalog"}[5m]))
 
-# Heap đã dùng theo Pod (kiểm tra label area/pod trong collector thực tế)
+# Heap used per Pod (verify area/pod labels in your collector)
 sum by (pod) (jvm_memory_used_bytes{application="catalog",area="heap"})
 ```
 
-Các dòng bắt đầu bằng `#` trong code block là chú thích giải thích query, không phải query sử dụng nguyên dạng trong mọi giao diện. Cần xác nhận nhãn `application`/`pod` có thật; exporter có thể đặt `job`, `service`, `instance` hoặc `k8s_pod_name` thay thế. Nếu muốn tính p95/p99 latency bằng `histogram_quantile`, phải **bật và xác minh histogram buckets** cho metric thích hợp; metric counter/timer không tự bảo đảm có `_bucket`.
+Lines starting with `#` inside the code block are explanatory comments, not literal PromQL across all UIs. Confirm real labels (`application`/`pod` may instead be `job`, `service`, `instance`, or `k8s_pod_name`). To compute p95/p99 latency with `histogram_quantile`, **enable and verify histogram buckets** (`_bucket`)—timers/counters do not automatically emit buckets everywhere.
 
-### 4.2. `kubectl top` và dữ liệu giám sát lịch sử
+### 4.2. `kubectl top` and Historical Monitoring Data
 
 ```bash
 kubectl -n shop top pod --containers
@@ -198,15 +198,15 @@ kubectl -n shop get hpa
 kubectl -n shop describe hpa
 ```
 
-`kubectl top` phụ thuộc Metrics Server và quyền truy cập metrics API. Đây là **ảnh chụp** CPU/memory phục vụ quản trị và autoscaling, không phải hồ sơ GC, JFR hay toàn bộ lịch sử cgroup. Khi CPU hoặc memory thay đổi theo spike ngắn, cần hệ thống time-series có resolution và retention phù hợp để so với log/trace cùng thời điểm. Nếu `kubectl top` không chạy, đừng kết luận Pod không tiêu thụ tài nguyên; kiểm tra đường metric và quyền.
+`kubectl top` relies on Metrics Server and API permissions. It returns a **point-in-time snapshot** for operations and autoscaling—not GC profiles, JFR data, or full cgroup history. For brief CPU/memory spikes, use a time-series store with fine granularity and retention aligned with logs and traces. If `kubectl top` fails, never conclude the Pod uses zero resources; verify the metrics pipeline and permissions.
 
-### 4.3. Đọc metric theo một giả thuyết, không theo một ngưỡng cố định
+### 4.3. Read Metrics Against Hypotheses, Not Fixed Thresholds
 
-Ví dụ nếu latency tăng đồng thời với tổng GC pause/time tăng và heap sau GC duy trì cao, giả thuyết là memory pressure/GC. Nếu latency tăng, GC ổn nhưng CPU throttling tăng, hãy xem CPU limits và tải node. Nếu cả CPU/GC ổn trong khi request trace chờ database 1,5 giây, khả năng cao bottleneck nằm ở connection pool/downstream. Việc chỉnh `-Xmx` hoặc tăng replica khi chưa xác định cổ chai có thể làm trạng thái tệ hơn.
+If latency rises alongside total GC pause time and post-GC heap stays high, suspect memory pressure/GC. If latency rises while GC is calm yet CPU throttling climbs, inspect CPU limits and node load. If both CPU and GC look fine while traces wait 1.5 seconds on a DB span, look at connection pools and downstreams. Adjusting `-Xmx` or adding replicas without identifying the bottleneck can make things worse.
 
-## 5. Distributed trace cho ứng dụng Java
+## 5. Distributed Tracing for Java Applications
 
-Trace biểu diễn đường đi của một request qua các **span** có thời gian bắt đầu, kết thúc, thuộc tính và liên kết nhân quả. Ví dụ:
+A trace follows a request across **spans** carrying start/end timestamps, attributes, and causal links. Example:
 
 ```text
 Trace 4bf92f... (request GET /catalog/42)
@@ -220,11 +220,11 @@ Trace 4bf92f... (request GET /catalog/42)
           +-- mapping/serialization         35 ms
 ```
 
-Đường trên gợi ý phần lớn thời gian ở dependency `inventory`, nhưng cần kiểm tra có retry/connection-wait hay không, status của span và metric/lỗi phía dependency. Span duration không nhất thiết bằng CPU time; nhiều thời gian là chờ I/O, mutex hoặc queue. Với request async, thứ tự span và tổng thời gian có thể không cộng tuyến tính vì có nhánh chạy song song.
+This trace points toward `inventory`, though you still check for retries, connection-pool waits, span status, and downstream errors/metrics. Span duration does not equal CPU time; much of it may be I/O wait, mutex contention, or queuing. In async requests, parallel branches mean span durations do not add up linearly.
 
-### 5.1. Instrumentation bằng OpenTelemetry Java
+### 5.1. Instrumenting with OpenTelemetry Java
 
-Ứng dụng có thể dùng OpenTelemetry SDK và instrumentation bằng code, hoặc **OpenTelemetry Java agent** để tự động instrument các framework được hỗ trợ. Ví dụ nguyên tắc cấu hình (giả định image đã chứa file agent tương thích với JDK):
+Apps can instrument via the OpenTelemetry SDK in code or attach the **OpenTelemetry Java agent** to instrument supported frameworks automatically. Illustrative configuration principle (assuming the image already bundles a JDK-compatible agent JAR):
 
 ```yaml
 env:
@@ -240,124 +240,124 @@ env:
     value: "grpc"
 ```
 
-Đây chỉ là **đoạn `env` của Pod**, không phải manifest Deployment đầy đủ. File `/opt/otel/opentelemetry-javaagent.jar` cần có thật trong image hoặc được mount qua cơ chế phù hợp; collector DNS/port/transport cũng phải được cấu hình và cấp quyền mạng. Nếu ứng dụng đã có `JAVA_TOOL_OPTIONS` để điều chỉnh JVM thì phải **ghép các tùy chọn**, không vô tình ghi đè. Tên/thuộc tính cấu hình agent phụ thuộc version OpenTelemetry đang dùng; kiểm thử overhead và độ tương thích trước rollout production.
+This is **only a Pod `env` snippet**, not a full Deployment manifest. `/opt/otel/opentelemetry-javaagent.jar` must exist in the image or via an approved volume mount, and collector DNS/port/network policies must permit traffic. If `JAVA_TOOL_OPTIONS` already sets JVM flags, **append options rather than overwriting them**. Property names depend on OpenTelemetry version; benchmark overhead and compatibility before production rollout.
 
-### 5.2. Context propagation, sampling và bảo vệ dữ liệu
+### 5.2. Context Propagation, Sampling, and Data Protection
 
-- Sử dụng `traceparent`/`tracestate` theo W3C Trace Context khi các service và gateway được cấu hình tương thích. Không mặc định trace tự vượt qua message broker, scheduler hoặc custom executor mà không có instrumentation.
-- Trong ứng dụng Java, liên kết log với trace/span thông qua context/MDC đúng request; tránh giữ giá trị trong thread-local rồi làm rò sang request tiếp theo khi dùng thread pool.
-- Tracing thường có **sampling** để giới hạn chi phí và dữ liệu nhạy cảm. Không tìm thấy trace của một request **không chứng minh** request không xảy ra; đối chiếu log và metric.
-- Với lỗi hiếm, có thể xem xét tail-based sampling ở collector nếu hạ tầng cho phép, nhưng phải cân nhắc độ trễ/bộ nhớ và chính sách lưu trữ.
-- Không đưa body nhạy cảm, access token, cookie hoặc SQL parameters chứa PII vào span attributes. Áp dụng giới hạn cardinality cho tag như user ID/order ID; ưu tiên mã tương quan an toàn.
+- Use W3C Trace Context (`traceparent`/`tracestate`) across compatible gateways and services. Never assume traces cross message brokers, schedulers, or custom executors without explicit instrumentation.
+- In Java, bind trace/span IDs into logging context/MDC per request, ensuring thread-pool reuse never leaks stale IDs onto subsequent requests.
+- Tracing usually applies **sampling** to cap cost and data volume. Missing a trace for a request **does not prove the request never happened**; verify with logs and metrics.
+- For rare failures, tail-based sampling at collectors can help if infrastructure permits, weighing latency, memory, and retention policies.
+- Never place sensitive bodies, access tokens, cookies, or PII-bearing SQL parameters into span attributes. Bound label cardinality on IDs like user/order IDs; prefer safe correlation IDs.
 
-**Trace không thay thế JVM profiler.** Khi một span Java xử lý CPU trong 800 ms, JFR/profiling mới có thể chỉ ra method và allocation hotspot; khi span chờ DB, cần trace/metrics downstream thay vì heap dump.
+**Traces do not replace a JVM profiler.** If a Java span burns 800 ms of CPU, JFR/profiling reveals the hot methods and allocations; if a span waits on a DB, inspect downstream traces/metrics instead of taking a heap dump.
 
-## 6. Quy trình chẩn đoán JVM có thứ tự rủi ro
+## 6. Risk-Ordered JVM Diagnostic Workflow
 
-Chỉ sau khi đã chọn đúng Pod/container/JVM process và có giả thuyết đủ cụ thể mới tăng mức thu thập. Với production, cần cân nhắc quyền truy cập, memory/disk headroom, thời gian thu thập và nguy cơ dữ liệu nhạy cảm. Công cụ `jcmd` thường đi kèm **JDK**, có thể không tồn tại trong image JRE tối giản hoặc distroless.
+Escalate data collection only after pinpointing the target Pod/container/JVM process and forming a concrete hypothesis. In production, weigh permissions, memory/disk headroom, capture duration, and sensitive-data exposure. `jcmd` ships with the **JDK** and is often absent from minimal JRE or distroless images.
 
-| Mức độ | Công cụ | Dùng khi nào | Rủi ro và điều kiện |
+| Risk Level | Tool | When to Use | Risks & Prerequisites |
 | --- | --- | --- | --- |
-| Thấp | Log, Events, `kubectl top`, Prometheus, traces đã có | Triage ban đầu, xem xu hướng và phạm vi ảnh hưởng | Quyền đọc vẫn có thể chạm dữ liệu nhạy cảm; chú ý retention |
-| Thấp–trung bình | `jcmd VM.flags`, `GC.heap_info` | Kiểm tra JVM flags/heap tình trạng tức thời | Cần attach/JDK tương thích, đúng PID và quyền |
-| Trung bình | `jcmd Thread.print -l` | Nghi deadlock, cạn worker thread, blocking | Dump chứa stack/tên thread, đôi khi thông tin nhạy cảm; chi phí tùy số thread |
-| Trung bình | JFR có thời lượng và cấu hình giới hạn | Chẩn đoán CPU, allocation, GC, lock, I/O theo thời gian | Có overhead/dung lượng file; dữ liệu JFR cần được bảo vệ |
-| Cao | Heap dump, class histogram lớn, native profiling chuyên sâu | Nghi memory leak/retained objects khi tín hiệu khác chưa đủ | Có thể pause ứng dụng, tốn disk/memory, chứa dữ liệu nghiệp vụ/Secret |
+| Low | Existing logs, Events, `kubectl top`, Prometheus, traces | Initial triage, trends, blast radius | Read access can still expose sensitive data; watch retention |
+| Low-medium | `jcmd VM.flags`, `GC.heap_info` | Verify live JVM flags and heap snapshot | Requires attach capability, compatible JDK, right PID, and permissions |
+| Medium | `jcmd Thread.print -l` | Suspected deadlocks, exhausted worker threads, blocking | Dumps stacks/thread names (sometimes sensitive info); cost scales with thread count |
+| Medium | Time-bounded JFR with scoped settings | Diagnose CPU, allocations, GC, locks, I/O over time | Adds overhead and disk usage; JFR files must be secured |
+| High | Heap dumps, large class histograms, deep native profiling | Suspected memory leaks/retained objects when other signals fall short | Can pause the app, consume heavy disk/RAM, and capture Secrets/PII |
 
-### 6.1. Xác định JVM/PID đúng trong container
+### 6.1. Identifying the Right JVM/PID Inside a Container
 
 ```bash
-# Chọn Pod cụ thể sau khi kiểm tra danh sách và Pod UID.
+# Pick a specific Pod after checking the list and Pod UID.
 kubectl -n shop get pods -l app=catalog -o wide
 
-# Chỉ chạy nếu image chứa jcmd và Pod được chọn là catalog-xxxxx.
+# Run only if the image includes jcmd and catalog-xxxxx is the target Pod.
 kubectl -n shop exec pod/catalog-xxxxx -c app -- jcmd -l
 
-# Tham số 1 bên dưới chỉ đúng nếu Java thực sự chạy với PID 1.
+# Passing 1 below works only if Java actually runs as PID 1.
 kubectl -n shop exec pod/catalog-xxxxx -c app -- jcmd 1 VM.flags
 kubectl -n shop exec pod/catalog-xxxxx -c app -- jcmd 1 GC.heap_info
 ```
 
-Không mặc định Java luôn có PID 1: entrypoint có thể khởi chạy bằng shell, init process hoặc sidecar khác namespace. `jcmd -l` cũng có thể không hiện tiến trình do user/attach permissions hoặc runtime giới hạn. Khi Java PID khác 1, thay đúng PID từ kết quả xác minh. `jcmd` thường yêu cầu quyền cùng user/nhóm phù hợp với tiến trình JVM; nếu Pod có securityContext hạn chế, **không nâng quyền container bằng cách tùy tiện bật `privileged`**.
+Never assume Java is always PID 1: entrypoints may wrap shells, init processes, or distinct PID namespaces. `jcmd -l` may also hide processes due to user mismatches, attach limits, or runtime constraints. When PID differs from 1, use the verified PID. `jcmd` typically requires matching the JVM process user/group; if a Pod uses restricted securityContext, **never bypass security by turning on `privileged`**.
 
-### 6.2. Thread dump để tìm trạng thái chờ và deadlock
+### 6.2. Thread Dumps to Spot Waiting States and Deadlocks
 
 ```bash
-# Nếu Java PID là 1; thay tên Pod và PID theo điều kiện thật.
+# Assuming Java PID is 1; substitute real Pod name and PID.
 kubectl -n shop exec pod/catalog-xxxxx -c app -- \
   jcmd 1 Thread.print -l
 ```
 
-Phân biệt các trạng thái thread: `RUNNABLE` có thể đang chạy hoặc chờ native I/O tùy platform; `BLOCKED` có thể tranh monitor; `WAITING`/`TIMED_WAITING` có thể là trạng thái bình thường của thread pool. Một dump đơn lẻ khó phân biệt chờ hợp lệ với kẹt kéo dài; lấy **nhiều mẫu cách nhau có kiểm soát** rồi đối chiếu metric executor/DB pool và trace. Không suy rằng mọi thread `WAITING` đều là deadlock.
+Distinguish thread states: `RUNNABLE` can mean actively burning CPU or waiting on native OS I/O depending on platform; `BLOCKED` indicates monitor contention; `WAITING`/`TIMED_WAITING` is normal for idle pooled workers. One dump rarely proves whether waiting is normal or stuck—take **multiple samples at controlled intervals** and cross-check executor/DB pool metrics and traces. Never assume every `WAITING` thread is deadlocked.
 
-Thread dump có thể chứa tên thread, stack frames và một số giá trị do thư viện ghi vào; kiểm tra và phân loại độ nhạy trước khi chia sẻ. Với hệ thống nhiều replica, cần lấy bằng chứng từ **Pod có request lỗi hoặc queue bị nghẽn**, không chạy dump hàng loạt đồng thời gây áp lực cluster.
+Thread dumps can reveal thread names, stack frames, and library-logged parameters; classify and scrub before sharing. Across multiple replicas, sample **a Pod experiencing failing requests or queued work**, rather than dumping all Pods simultaneously and stressing the cluster.
 
-### 6.3. Java Flight Recorder (JFR): thu trong khoảng giới hạn
+### 6.3. Java Flight Recorder (JFR): Bounded-Window Capture
 
-Với JDK/HotSpot hỗ trợ JFR và được phép chẩn đoán, có thể ghi profile trong một khoảng ngắn:
+On HotSpot/JDKs supporting JFR where diagnostics are approved, record a short window:
 
 ```bash
-# Chỉ trên Pod được phép debug, với Java PID xác minh là 1.
+# Only on an authorized debug Pod, with Java PID verified as 1.
 kubectl -n shop exec pod/catalog-xxxxx -c app -- \
   jcmd 1 JFR.start name=incident settings=profile \
   duration=60s filename=/tmp/catalog-incident.jfr
 
-# Quan sát trạng thái ghi (nếu tiến trình còn chạy).
+# Check recording state (while process remains alive).
 kubectl -n shop exec pod/catalog-xxxxx -c app -- \
   jcmd 1 JFR.check
 ```
 
-`settings=profile` có thể thu thêm event và gây overhead so với cấu hình JFR nhẹ hơn. Kiểm tra JDK distribution/version, disk trống, quota `ephemeral-storage`, thời lượng capture và permission trước khi chạy. Chỉ lưu file sau khi có xác nhận ghi hoàn tất; nếu ứng dụng đang quá tải nặng, việc profiling có thể làm triệu chứng trầm trọng hơn.
+`settings=profile` captures extra events and incurs more overhead than lighter JFR templates. Check JDK version, free disk, `ephemeral-storage` quota, capture duration, and permissions beforehand. Copy the file only after recording finishes; if the app is already severely overloaded, profiling can worsen symptoms.
 
-Để lấy file về **kho chẩn đoán được ủy quyền**, khi container có `tar` và quyền đọc file phù hợp:
+To retrieve the file to an **authorized diagnostic vault** when `tar` and read access exist in the container:
 
 ```bash
 kubectl -n shop cp catalog-xxxxx:/tmp/catalog-incident.jfr \
   ./catalog-incident.jfr -c app
 ```
 
-`kubectl cp` cần công cụ thích hợp trong container (thường là `tar`) và quyền đối với file, không phải luôn sử dụng được trên image distroless. File JFR có thể chứa tên method, stack, endpoint hoặc thông tin vận hành nhạy cảm; không upload lên dịch vụ công khai hoặc đính kèm ticket không hạn chế quyền. Sau khi bảo quản an toàn, cần xóa bản tạm theo runbook và kiểm chứng không phá hủy bằng chứng cần giữ.
+`kubectl cp` requires `tar` (or compatible tooling) and file read rights inside the container, so it often fails on distroless images. JFR recordings can contain method names, stacks, endpoints, and operational secrets; never upload to public services or attach to open tickets. After securing the copy, clean up the temp file per runbook without destroying needed evidence.
 
-### 6.4. Heap dump và Native Memory Tracking: chỉ khi thực sự cần
+### 6.4. Heap Dumps and Native Memory Tracking: Only When Genuinely Needed
 
 ```bash
-# Chỉ là ví dụ thao tác RỦI RO CAO: phải có phê duyệt và kiểm tra dung lượng.
+# Example HIGH-RISK operation: requires approval and capacity checks.
 kubectl -n shop exec pod/catalog-xxxxx -c app -- \
   jcmd 1 GC.heap_dump /tmp/catalog-heap.hprof
 
-# Native Memory Tracking chỉ có dữ liệu nếu được bật lúc JVM khởi động.
+# Native Memory Tracking reports data only if enabled at JVM startup.
 kubectl -n shop exec pod/catalog-xxxxx -c app -- \
   jcmd 1 VM.native_memory summary
 ```
 
-Heap dump thường kích hoạt hoạt động của JVM tốn thời gian, có thể làm ứng dụng pause và sinh file **rất lớn**, chứa object như token, dữ liệu người dùng, cache, session, SQL parameters. Không lấy heap dump tự động trên mọi Pod đang tải cao. Đánh giá trước: file có thể lớn cỡ heap đang sử dụng; `emptyDir`/root filesystem có đủ chỗ không, CPU và latency còn headroom không, có Pod dự phòng không, nên chuyển traffic hoặc thực hiện ở canary/staging không. Một số JVM có cách lấy dump live/all khác nhau; tham khảo tài liệu JDK tương ứng.
+Heap dumps trigger heavy JVM operations that can freeze the app and produce **massive files** filled with tokens, user data, caches, sessions, and SQL parameters. Never capture heap dumps automatically on busy production Pods. Check first: the dump can match live heap size; does `emptyDir`/root filesystem have space? Do CPU and latency have headroom? Are standby Pods serving traffic? Should you redirect traffic away or reproduce in canary/staging instead? Live vs. all-object dump flags vary by JVM; check your JDK docs.
 
-`VM.native_memory summary` chỉ hữu ích nếu **Native Memory Tracking (NMT)** đã được bật khi JVM khởi động (ví dụ `-XX:NativeMemoryTracking=summary` với HotSpot có hỗ trợ). Bật NMT có overhead và thường cần **khởi động lại JVM** qua rollout được kiểm soát; không tự ý thay `JAVA_TOOL_OPTIONS` trên production chỉ để chẩn đoán tức thời. Nếu heap thấp nhưng container memory cao, còn xem direct buffers, metaspace, thread stacks, code cache, JNI/native libraries và page cache; NMT cũng không đo mọi loại memory do hệ điều hành cấp theo cùng cách.
+`VM.native_memory summary` works only if **Native Memory Tracking (NMT)** was enabled at JVM launch (e.g., `-XX:NativeMemoryTracking=summary` on supported HotSpot builds). NMT adds overhead and usually requires a **JVM restart** via controlled rollout; never edit production `JAVA_TOOL_OPTIONS` impulsively for ad-hoc diagnostics. If heap is low while container memory climbs, inspect direct buffers, metaspace, thread stacks, code cache, JNI/native libraries, and page cache—NMT does not track every OS allocation identically.
 
-### 6.5. Image không có JDK tool: chọn đường an toàn
+### 6.5. Images Without JDK Tools: Safe Alternatives
 
-Một image dùng JRE/distroless có thể không có `sh`, `ps`, `jcmd` hoặc `tar`. Không cần vì thế sửa Deployment production bằng cách đưa JDK debug đầy đủ vào container lâu dài. Một số lựa chọn tùy chính sách:
+JRE or distroless images frequently omit `sh`, `ps`, `jcmd`, and `tar`. Do not bloat production Deployments by permanently shipping full debug JDKs. Policy-compliant options include:
 
-- Thu thêm metric/trace/JFR **từ ứng dụng đã chuẩn bị trước** qua cơ chế hợp lệ và có giới hạn; ưu tiên trước khi thay Pod.
-- Triển khai bản canary/staging tái hiện sự cố với image có công cụ debug, cùng cấu hình/lưu lượng an toàn; không coi kết quả tái hiện là bằng chứng tuyệt đối cho Pod production.
-- Dùng **ephemeral debug container** khi cluster hỗ trợ, đã có quyền đối với `pods/ephemeralcontainers`, được admission/security policy cho phép, runtime hỗ trợ target process namespace và image debug được phê duyệt. Việc nhìn thấy JVM/process và attach thành công còn phụ thuộc namespace, user/permission và mức tương thích JDK; ephemeral container không tự có file của container đích hay quyền đặc biệt.
-- Nếu sự cố nặng, phối hợp SRE/security để tạo evidence theo runbook incident thay vì tắt seccomp, cho quyền `privileged` hoặc copy Secret ra ngoài.
+- Collect pre-instrumented metrics, traces, and bounded JFR **exposed safely by the app** before replacing Pods.
+- Reproduce in canary/staging with a debug-enabled image under matching config and safe traffic, recognizing staging never proves production conditions 100%.
+- Use an **ephemeral debug container** when the cluster supports it, you hold `pods/ephemeralcontainers` permissions, admission/security policies permit it, target process namespaces are shareable, and an approved debug image exists. Attaching to the target JVM still depends on namespaces, UIDs/permissions, and JDK compatibility; ephemeral containers do not automatically inherit target container files or bypass restrictions.
+- For severe incidents, coordinate with SRE/security under incident runbooks rather than disabling seccomp, enabling `privileged`, or copying Secrets out.
 
-Ví dụ hình thức lệnh **chỉ để tham khảo, không chạy khi chưa được phê duyệt**:
+Illustrative command **for reference only—never run without approval**:
 
 ```bash
 kubectl -n shop debug -it pod/catalog-xxxxx \
   --target=app --image=eclipse-temurin:21-jdk -- /bin/sh
 ```
 
-Lệnh này chỉnh sửa Pod bằng việc thêm ephemeral container (không phải lệnh đọc). Image, tag, CPU architecture và mức hỗ trợ runtime phải được kiểm duyệt, và target JVM có thể vẫn không attach được. Ephemeral container được ghi trong Pod spec và không đơn giản bị gỡ riêng sau khi kết thúc; xem chính sách bảo mật và lưu lượng của cluster trước khi dùng.
+This mutates the Pod spec by adding an ephemeral container (not read-only). Verify image, tag, CPU architecture, and runtime support, knowing JVM attach may still fail. Ephemeral containers persist in the Pod spec until the Pod is deleted; review cluster security and audit policies before use.
 
-## 7. JVM memory và CPU trong giới hạn container
+## 7. JVM Memory and CPU Inside Container Limits
 
-Trong Kubernetes, CPU/memory `requests` giúp scheduler lập lịch, còn `limits` ảnh hưởng giới hạn cgroup thực tế. Java hiện đại thường nhận diện container limits, nhưng phải kiểm tra JDK/vendor/flags cụ thể. Chỉ kiểm tra `-Xmx` là thiếu: RSS/container memory còn có metaspace, JIT code cache, thread stacks, direct buffer, JNI và những phần ngoài heap.
+In Kubernetes, CPU/memory `requests` drive scheduling while `limits` govern cgroup enforcement. Modern Java detects container limits by default, though exact behavior depends on JDK/vendor/flags. Checking `-Xmx` alone is insufficient: RSS/container memory also includes metaspace, JIT code cache, thread stacks, direct buffers, JNI, and non-heap overhead.
 
 ```yaml
-# Đoạn resources/env minh họa bên trong một container app.
+# Illustrative resources/env snippet inside an app container.
 resources:
   requests:
     cpu: 300m
@@ -370,35 +370,35 @@ env:
     value: "-XX:MaxRAMPercentage=60.0"
 ```
 
-Với HotSpot hỗ trợ `MaxRAMPercentage`, ví dụ hướng tới giới hạn heap xấp xỉ **60% bộ nhớ JVM nhìn thấy** theo cơ chế sizing, không khẳng định heap cuối đúng `768Mi × 60%` trong mọi môi trường. Flag không giới hạn toàn bộ native memory và không thay memory limit cgroup. Phần headroom cho metaspace, stack, direct buffers, agent và native libraries cần được đo; giá trị 60% chỉ là ví dụ, **không phải khuyến cáo cố định cho mọi Java service**.
+On HotSpot builds supporting `MaxRAMPercentage`, this targets a max heap around **60% of JVM-visible memory**, without guaranteeing exact `768Mi x 60%` behavior in every environment. It neither caps native memory nor overrides the cgroup memory limit. Headroom for metaspace, stacks, direct buffers, agents, and native libraries must be measured; 60% is an example, **not a universal recommendation**.
 
-| Triệu chứng | Câu hỏi cần phân biệt | Bằng chứng mạnh hơn một giá trị tức thời |
+| Symptom | Question to Distinguish | Stronger Evidence Than a Snapshot |
 | --- | --- | --- |
-| `OOMKilled` dù heap used thấp | Có direct/native memory, nhiều thread, memory spikes hoặc container khác trong Pod? | cgroup usage/RSS, lastState, JVM flags, NMT nếu có, timeline trước kill |
-| `OutOfMemoryError: Java heap space` | Heap cap thấp hay retained objects tăng bất thường? | Heap after GC, allocation rate, GC pause, class histogram/heap dump khi được phép |
-| `OutOfMemoryError: Metaspace` | Classloader/metaspace có tăng qua các lần deploy/plugin? | Metaspace metrics, class loading, dump/JFR thích hợp |
-| Latency tăng với CPU throttling | CPU limit có quá thấp hay code CPU-bound? | throttled periods, CPU usage/limit, profile/JFR, p95/p99 |
-| Nhiều thread nhưng CPU thấp | Thread đang chờ lock, socket, DB pool hay queue? | Thread dump nhiều mẫu, executor metrics, dependency spans |
-| GC pause kéo dài | Allocation/retention hay cấu hình heap/collector không phù hợp? | Time series pause, heap after GC, CPU, JFR GC events |
+| `OOMKilled` despite low heap used | Direct/native memory, high thread count, spikes, or sidecar containers? | Cgroup usage/RSS, `lastState`, JVM flags, NMT if enabled, pre-kill timeline |
+| `OutOfMemoryError: Java heap space` | Heap cap too small or abnormal object retention? | Post-GC heap, allocation rate, GC pauses, authorized class histogram/heap dump |
+| `OutOfMemoryError: Metaspace` | Classloaders/metaspace leaking across deploys/plugins? | Metaspace metrics, class loading counts, targeted dumps/JFR |
+| Latency rises with CPU throttling | CPU limit too low or CPU-bound code? | Throttled periods, CPU usage/limit, JFR/profile, p95/p99 |
+| Many threads yet low CPU | Threads blocked on locks, sockets, DB pools, or queues? | Multiple thread dumps, executor metrics, dependency spans |
+| Long GC pauses | High allocation/retention or poorly suited heap/collector? | Pause time series, post-GC heap, CPU headroom, JFR GC events |
 
-### 7.1. Đừng để liveness probe làm quá tải nặng thêm
+### 7.1. Prevent Liveness Probes from Worsening Overload
 
-Với Java khởi động chậm hoặc GC pause, liveness quá nhạy có thể restart ứng dụng liên tục và giảm số replica phục vụ. Dùng `startupProbe` cho thời gian khởi động, `readinessProbe` xác nhận khả năng nhận request mới và `livenessProbe` cho tình trạng thực sự cần restart. Không chuyển mọi lỗi downstream thành liveness failure vì cả cluster có thể restart hàng loạt khi DB dùng chung gặp lỗi.
+With slow Java boots or GC pauses, overly aggressive liveness probes trigger restart loops and shrink serving replicas. Use `startupProbe` for boot windows, `readinessProbe` for traffic gating, and `livenessProbe` strictly for unrecoverable hangs. Never wire shared downstream failures into liveness or a shared DB hiccup can restart the whole fleet.
 
-## 8. Quyền phù hợp: xem bằng chứng khác với thao tác lên tiến trình
+## 8. Appropriate Permissions: Viewing Evidence vs. Mutating Processes
 
-**Least privilege** ở Kubernetes là cấp đúng verb, resource và namespace cho nhiệm vụ cụ thể; không dùng `cluster-admin` chỉ để xem stack trace. Thu log có thể cần `get pods/log`, còn `kubectl exec`, `kubectl debug` hoặc `port-forward` có rủi ro cao hơn vì người dùng có thể đọc token/filesystem trong container hoặc tạo tác động đối với ứng dụng.
+**Least privilege** in Kubernetes means granting only the specific verbs, resources, and namespaces required—never handing out `cluster-admin` just to inspect stack traces. Reading logs needs `get pods/log`, whereas `kubectl exec`, `kubectl debug`, and `port-forward` carry higher risk by exposing container filesystems, Secrets/env, or process state.
 
-| Nhu cầu | Quyền Kubernetes thường liên quan | Rủi ro |
+| Need | Typical Kubernetes Permission | Risk |
 | --- | --- | --- |
-| Xem Pod/Deployment/ReplicaSet/Events | `get/list/watch` đối với tài nguyên tương ứng | Lộ metadata, annotations, trạng thái hạ tầng |
-| Đọc container logs | `get` đối với `pods/log` | Log có thể chứa PII, token hoặc stack mang dữ liệu nhạy cảm |
-| Thực hiện lệnh trong Pod | `create` trên `pods/exec` | Có thể đọc file, env/mounted Secret hoặc sửa trạng thái tiến trình |
-| Thêm ephemeral debug container | `update` đối với `pods/ephemeralcontainers`, và quyền đọc liên quan | Thay Pod, image debug, truy cập process namespace theo cấu hình |
-| Port-forward đến endpoint trong Pod | `create` trên `pods/portforward` (và một số quyền đọc để chọn Pod) | Bỏ qua một số đường ingress thông thường; có thể chạm endpoints nội bộ |
-| Đọc metrics qua Metrics API | Quyền trên nhóm `metrics.k8s.io` theo cấu hình cluster | Có thể lộ hoạt động hoặc tiêu thụ tài nguyên của workload khác |
+| View Pods/Deployments/ReplicaSets/Events | `get/list/watch` on target resources | Exposes metadata, annotations, infrastructure layout |
+| Read container logs | `get` on `pods/log` | Logs may leak PII, tokens, or sensitive stack details |
+| Execute commands in Pods | `create` on `pods/exec` | Can read files, env/mounted Secrets, or alter process state |
+| Attach ephemeral debug containers | `update` on `pods/ephemeralcontainers` plus read rights | Mutates Pod, introduces debug images, shares process namespace |
+| Port-forward to Pod endpoints | `create` on `pods/portforward` (plus Pod read rights) | Bypasses standard ingress/auth controls; reaches internal ports |
+| Read Metrics API | Access on `metrics.k8s.io` per cluster config | Reveals activity and resource profiles of co-located workloads |
 
-### 8.1. Ví dụ Role chỉ đọc dành cho người xem incident
+### 8.1. Example Read-Only Role for Incident Observers
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -432,11 +432,11 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Tên group `platform-java-observers` là ví dụ; cluster cần xác thực nhóm đó thật sự từ identity provider. Role trên **không** cấp `pods/exec`, `pods/ephemeralcontainers` hoặc quyền đọc Secret. Đây là ví dụ RBAC để xem Pod/log/Event và workload trong namespace, chưa bao gồm quyền đọc Node, Metrics API hoặc backend observability. Quyền đọc log vẫn cần chính sách retention, audit và phân loại dữ liệu.
+`platform-java-observers` is an illustrative group; the cluster must authenticate that group from your identity provider. This Role grants **neither** `pods/exec`, `pods/ephemeralcontainers`, nor Secret read access. It covers Pod/log/Event/workload viewing in one namespace—not Nodes, Metrics API, or external observability backends. Log access still requires retention, audit, and data-classification controls.
 
-### 8.2. Quyền chẩn đoán nâng cao: tách vai trò và giới hạn thời gian
+### 8.2. Elevated Diagnostic Permissions: Separate Roles and Time Bounds
 
-Nếu thực sự cần thread dump/JFR trong production, người được phê duyệt có thể được cấp quyền `create` trên `pods/exec` tại namespace mục tiêu **qua một Role riêng**, có theo dõi truy cập, thời hạn/điều kiện cấp quyền rõ và thu hồi sau incident. Ví dụ đoạn **chỉ khai báo rule** (không ghép vào Role quan sát mặc định):
+When thread dumps or JFR are genuinely required in production, approved responders can receive `create` on `pods/exec` in the target namespace via a **separate Role**, audited, time-bounded, and revoked post-incident. **Rule snippet only** (never merge into the default observer Role):
 
 ```yaml
 rules:
@@ -445,9 +445,9 @@ rules:
     verbs: ["create"]
 ```
 
-Không đồng nhất quyền `pods/exec` với chỉ được chạy `jcmd`: RBAC không giới hạn nội dung câu lệnh shell bên trong container. Nếu muốn hạn chế đến đúng ứng dụng/đúng loại chẩn đoán, cần kết hợp broker công cụ hoặc quy trình thu thập được kiểm soát, admission/security policy, audit và thiết kế service account/namespace. Với truy cập tạm thời, phải ghi rõ **ai, incident nào, Pod UID nào, thời điểm và vì sao**.
+Never equate `pods/exec` with "only allowed to run `jcmd`": RBAC cannot restrict shell commands executed inside a container. To constrain commands to specific apps or diagnostic actions, combine tool brokers or controlled collection workflows, admission/security policies, auditing, and isolated namespaces/ServiceAccounts. Log **who, which incident, which Pod UID, when, and why** for every temporary grant.
 
-Trước khi dùng quyền hiện tại, kiểm tra:
+Verify effective permissions beforehand:
 
 ```bash
 kubectl auth can-i get pods -n shop
@@ -457,21 +457,21 @@ kubectl auth can-i update pods/ephemeralcontainers -n shop
 kubectl auth can-i create pods/portforward -n shop
 ```
 
-`kubectl auth can-i` cho biết kết quả authorization theo danh tính/context hiện tại; quyền ở backend log/metric/tracing, quyền mạng và filesystem là **các lớp kiểm soát riêng**. Không dùng impersonation trừ khi danh tính thực sự có quyền impersonate và hoạt động đã được phê duyệt. Những thao tác `exec`/debug/port-forward nên có mục tiêu điều tra cụ thể và thời gian tồn tại ngắn.
+`kubectl auth can-i` evaluates Kubernetes API authorization for your current context; backend log/metric/trace permissions, network policies, and filesystem permissions are **independent layers**. Never use impersonation unless authorized and approved. Keep `exec`, debug, and `port-forward` sessions tightly scoped and short-lived.
 
-### 8.3. Audit và dữ liệu nhạy cảm trong evidence
+### 8.3. Auditing and Sensitive Data in Evidence
 
-Log có thể chứa PII, JFR ghi hoạt động runtime, heap dump có thể chứa cả token và dữ liệu người dùng đang nằm trong object. Vì vậy áp dụng nguyên tắc **data minimization**: thu đúng Pod/khoảng thời gian, lọc dữ liệu không cần thiết, mã hóa khi lưu/truyền, kiểm soát người tải xuống, ghi audit, xác định retention và xóa bản tạm theo quy trình. Không lưu heap dump vào Git hoặc gửi qua chat công khai. Nếu dữ liệu chẩn đoán chứa credential bị lộ, cần quy trình thông báo và rotate phù hợp.
+Logs may hold PII, JFR captures runtime behavior, and heap dumps can hold live tokens and customer records. Apply **data minimization**: capture only the right Pod and time range, strip unnecessary data, encrypt at rest and in transit, restrict downloads, log audits, enforce retention limits, and purge temp files per procedure. Never commit heap dumps to Git or drop them in public chat. If captured diagnostics reveal leaked credentials, follow incident notification and secret rotation procedures immediately.
 
-## 9. Runbook điều tra Java service chậm hoặc restart
+## 9. Runbook for Investigating Slow or Restarting Java Services
 
-Runbook này giả định có quyền quan sát namespace `shop`; các bước dùng JVM diagnostic yêu cầu quyền bổ sung và phê duyệt riêng. Mục tiêu là **thu bằng chứng đủ để quyết định**, không phải thu càng nhiều càng tốt.
+This runbook assumes read access in namespace `shop`; live JVM diagnostic steps require extra permissions and approvals. The goal is **collecting enough evidence to decide**, not collecting everything indiscriminately.
 
-### Bước 1 — Chốt tác động và phạm vi
+### Step 1 — Establish Impact and Scope
 
-Ghi thời điểm UTC, endpoint bị lỗi, tỷ lệ request lỗi, p95/p99 latency, số Pod/zone, image digest và thời điểm rollout/HPA. Nếu sự cố đang lan rộng, ưu tiên ổn định lưu lượng bằng quy trình incident của đội vận hành; việc thu dump không được chặn hành động giảm ảnh hưởng tới người dùng.
+Record UTC timestamps, failing endpoints, error rates, p95/p99 latency, Pod/zone counts, image digest, and rollout/HPA times. If impact is spreading, prioritize stabilizing user traffic via team incident procedures; never let dump collection block mitigation.
 
-### Bước 2 — Kiểm tra Kubernetes trước JVM
+### Step 2 — Check Kubernetes Before the JVM
 
 ```bash
 kubectl config current-context
@@ -482,82 +482,82 @@ kubectl -n shop get hpa
 kubectl -n shop top pod --containers
 ```
 
-Kiểm tra `desired`/`updated`/`availableReplicas`, Pod restarts, reason, node pressure, CPU/memory requests và limits. `Pending`, `ImagePullBackOff`, failed readiness và Service không có endpoint khỏe có thể giải thích lỗi mà **không cần** vào JVM.
+Check `desired`/`updated`/`availableReplicas`, restarts, termination reasons, node pressure, and CPU/memory requests/limits. `Pending`, `ImagePullBackOff`, failed readiness, and Services without healthy endpoints often explain outages **without touching the JVM**.
 
-### Bước 3 — Thu log và nối với trace
+### Step 3 — Gather Logs and Correlate with Traces
 
-Đọc log hiện tại/`--previous` ở đúng Pod, chọn trace ID đại diện cho một request lỗi, đọc span downstream và log ứng dụng cùng khoảng thời gian. Tìm error class, duration, retry storm, timeout hoặc tình trạng pool, nhưng tránh quy kết nguyên nhân chỉ từ tên exception. Nếu log tập trung hoặc trace backend không có dữ liệu, ghi nhận **khoảng trống bằng chứng**, không giả định không có lỗi.
+Inspect live and `--previous` logs on affected Pods, pick representative failing trace IDs, and examine downstream spans alongside app logs in the same window. Check error classes, durations, retry storms, timeouts, and pool exhaustion—avoid blaming root cause on exception names alone. If central logs or trace backends have gaps, document **evidence gaps** instead of assuming zero errors.
 
-### Bước 4 — Đặt và kiểm tra giả thuyết bằng metric
+### Step 4 — Form and Test Hypotheses Using Metrics
 
-| Giả thuyết | Bằng chứng ưu tiên |
+| Hypothesis | Priority Evidence |
 | --- | --- |
-| Heap/GC gây latency | Heap after GC, pause time/count, allocation rate, JFR GC events nếu cần |
-| CPU limit throttling | cgroup CPU usage, throttled periods, CPU limits, latency timeline |
-| Hết connection/thread pool | Active/waiting queue, DB connections, thread states, trace waiting spans |
-| Lỗi downstream | Trace dependency latency/status, retries, connection errors, metric dependency |
-| Probe/restart không phù hợp | Pod events, startup/liveness failures, logs `--previous`, thời gian cold start |
+| Heap/GC driving latency | Post-GC heap, pause time/count, allocation rate, JFR GC events if needed |
+| CPU limit throttling | Cgroup CPU usage, throttled periods, CPU limits, latency timeline |
+| Pool/thread exhaustion | Active/waiting queues, DB connections, thread states, waiting trace spans |
+| Downstream failures | Downstream trace latency/status, retries, connection errors, dependency metrics |
+| Probe/restart mismatch | Pod events, startup/liveness failures, `--previous` logs, cold-start times |
 
-Nếu metric và trace đã đủ chứng minh nguyên nhân, không cần JFR/heap dump. Nếu chưa, chuyển sang mức thu thập phù hợp theo bảng rủi ro ở mục 6.
+If metrics and traces already prove the cause, skip JFR/heap dumps. Otherwise, escalate cleanly per the Section 6 risk table.
 
-### Bước 5 — Chẩn đoán JVM có chọn lọc và giữ bằng chứng
+### Step 5 — Run Targeted JVM Diagnostics and Preserve Evidence
 
-Xác nhận Pod UID/PID, JDK/tool, quyền và ngân sách tài nguyên. Ưu tiên `jcmd VM.flags`/`GC.heap_info` hoặc thread dump ngắn; JFR thu có thời hạn nếu cần xem hoạt động qua thời gian; heap dump là phương án rủi ro cao. Lưu output/file vào kho được phê duyệt, kèm thời điểm, hash, người thu, lý do và bảo vệ quyền đọc. Ghi rõ nếu capture thất bại vì image không có JDK hoặc RBAC, không dùng quyền rộng như đường tắt.
+Confirm Pod UID/PID, JDK/tools, permissions, and resource headroom. Prefer `jcmd VM.flags`/`GC.heap_info` or brief thread dumps; use time-boxed JFR for temporal behavior; reserve heap dumps as high-risk last resorts. Store artifacts in an approved vault with timestamps, hashes, collector identity, rationale, and strict read controls. Document any capture blocks (missing JDK tools or RBAC) instead of bypassing controls.
 
-### Bước 6 — Xác minh xử lý và đóng incident
+### Step 6 — Verify Remediation and Close the Incident
 
-Sau khi thay đổi ứng dụng/JVM flags, requests/limits, DB pool hoặc rollout, kiểm tra Pod ready, restart rate, HPA behavior và **SLO người dùng** qua một khoảng thời gian đủ dài. So log/metric/trace trước–sau, ghi cấu hình/commit đã đổi, quyết định rollback và khoảng trống cần cải thiện (ví dụ chưa có GC metric, không thể nối log-trace hoặc thiếu quyền diagnostic hợp lệ).
+After deploying fixes to app code, JVM flags, requests/limits, DB pools, or rollouts, monitor Pod readiness, restart rates, HPA behavior, and **user SLOs** across a meaningful window. Compare before/after logs, metrics, and traces, document changed configs/commits, note rollback decisions, and file observability gaps (missing GC metrics, broken log-trace correlation, or missing safe diagnostic workflows).
 
-## 10. Bốn tình huống chẩn đoán điển hình
+## 10. Four Classic Diagnostic Scenarios
 
-### 10.1. Java `OutOfMemoryError` và Pod `OOMKilled` bị nhầm lẫn
+### 10.1. Confusing Java `OutOfMemoryError` with Pod `OOMKilled`
 
-Một Pod có limit 768Mi, JVM heap được đặt gần 700Mi, còn có metaspace, agent, direct buffers và thread stacks. Pod restart với `OOMKilled` dù metric heap trước đó trông chưa đầy. **Cách suy luận:** giới hạn cgroup áp cho tổng memory; JVM heap không phải tất cả. Kiểm tra `lastState.terminated.reason`, container working set/RSS, JVM flags, peak memory và log trước restart. Điều chỉnh heap/native headroom theo đo đạc, tìm leak/buffer không giới hạn; **không** chỉ tăng memory limit một cách mù quáng. Nếu cần dump, cân nhắc tái hiện trong staging vì process bị OOMKilled có thể không kịp ghi dump.
+A Pod has a `768Mi` limit with JVM heap set near `700Mi`, leaving metaspace, agents, direct buffers, and thread stacks unaccounted for. The Pod restarts with `OOMKilled` even though prior heap charts looked unconcerning. **Reasoning:** cgroup limits bound total memory; JVM heap is only part of it. Inspect `lastState.terminated.reason`, container working set/RSS, JVM flags, peak memory, and pre-restart logs. Rebalance heap and native headroom from measurements and check for unbounded buffers/leaks—**never** blindly raise the memory limit alone. If a dump is needed, reproduce in staging since `OOMKilled` processes rarely write dumps.
 
-### 10.2. API chậm nhưng CPU Java thấp, GC bình thường
+### 10.2. Slow API with Low Java CPU and Normal GC
 
-Trace cho thấy 1,5/1,8 giây nằm ở span gọi `inventory`, trong khi metric JVM heap/GC ổn. Thread dump có nhiều thread chờ socket hoặc connection pool. **Cách suy luận:** CPU thấp không chứng minh ứng dụng khỏe; nó có thể đang chờ downstream. Kiểm tra pool saturation, timeout, retry và lỗi service phụ thuộc; áp dụng timeout, bulkhead/backpressure theo thiết kế. Tăng HPA replica API khi DB/pool đã kẹt có thể làm tình hình nặng hơn.
+Traces show 1.5 out of 1.8 seconds spent in the `inventory` span while heap/GC metrics look calm. Thread dumps show many threads waiting on sockets or connection pools. **Reasoning:** low CPU does not mean the app is healthy—it can be blocked waiting on downstreams. Inspect pool saturation, timeouts, retries, and dependency errors; enforce timeouts, bulkheads, and backpressure. Letting CPU HPA scale up API Pods while a DB/pool is stuck can worsen the outage.
 
-### 10.3. CPU usage không cao nhưng latency tăng vì throttling
+### 10.3. Moderate CPU Usage Yet Latency Spikes from Throttling
 
-Pod có CPU limit thấp, mỗi request dùng CPU burst ngắn. Metric CPU trung bình có vẻ vừa phải nhưng `container_cpu_cfs_throttled_periods_total` tăng mạnh cùng p99 latency. **Cách suy luận:** CPU quota có thể cắt burst, khiến request xếp hàng. Đối chiếu CPU request/limit, cgroup metrics, tải node và JFR/profile; thử chỉnh limit/request hoặc scale có kiểm soát, kiểm tra SLO. Throttling metric đơn lẻ không đủ kết luận mọi latency là do CPU.
+A Pod has a low CPU limit while requests need short CPU bursts. Average CPU looks moderate, yet `container_cpu_cfs_throttled_periods_total` jumps alongside p99 latency. **Reasoning:** CPU quotas clip short bursts and queue threads. Cross-check CPU requests/limits, cgroup metrics, node load, and JFR/profiles; test tuning limits/requests or controlled scaling while watching SLOs. Throttling metrics alone do not prove every latency issue is CPU-bound.
 
-### 10.4. `CrashLoopBackOff` sau rollout Java
+### 10.4. `CrashLoopBackOff` After a Java Rollout
 
-Sau cập nhật image, Pod mới fail liveness trước khi JVM/Spring khởi động xong; log trước restart báo thời gian warm-up và `kubectl describe` có probe failures. **Cách suy luận:** phân biệt lỗi khởi động thật với probe đặt quá gấp. Kiểm tra startupProbe, liveness/readiness, image/ConfigMap/Secret reference, memory và dependency. Sửa probe theo thời gian startup thực tế hoặc rollback nếu bản mới lỗi; không xóa health checks để che vấn đề hoặc sửa JVM flags không có bằng chứng.
+After an image update, new Pods fail liveness before JVM/Spring finishes booting; pre-restart logs show warm-up in progress and `kubectl describe` shows probe failures. **Reasoning:** separate real boot failures from overly impatient probes. Check `startupProbe`, liveness/readiness thresholds, image/ConfigMap/Secret references, memory, and dependencies. Tune probes to real startup timing or roll back if the new build is broken—never delete health checks to mask bugs or alter JVM flags without evidence.
 
-## 11. Checklist và câu hỏi tự luyện
+## 11. Checklist and Self-Study Questions
 
-| Câu hỏi trước khi kết luận | Điều kiện nên có |
+| Question Before Concluding | Required Condition |
 | --- | --- |
-| Đã xác định Pod/container và thời điểm UTC chưa? | Cluster, namespace, Pod UID, image và khoảng thời gian rõ |
-| Có log cũ khi restart không? | Kiểm tra `--previous`/central logs, biết giới hạn retention |
-| Metric gồm cả ứng dụng, JVM và cgroup không? | Có request SLO, GC/heap/thread và CPU/memory container khi khả dụng |
-| Trace có nối request xuyên service được không? | Biết trace/span ID, sampling và giới hạn instrumentation |
-| Lỗi thực sự nằm trong JVM chưa? | Đã loại trừ scheduling, network, Service endpoint và downstream rõ ràng |
-| Đã chọn công cụ theo mức rủi ro chưa? | Không lấy heap dump khi metric/log/trace đã đủ |
-| Quyền thu thập có tối thiểu và được phê duyệt không? | Role đọc riêng, exec/debug chỉ khi cần, có audit/expiry |
-| Evidence có thể chia sẻ an toàn không? | Loại bỏ PII/Secret, mã hóa, lưu đúng kho, có retention |
-| Xử lý đã cải thiện trải nghiệm người dùng chưa? | So sánh SLO, logs, metrics và traces trước/sau |
+| Are Pod/container and UTC window identified? | Clear cluster, namespace, Pod UID, image, and time range |
+| Checked prior logs after restarts? | Checked `--previous`/central logs, aware of retention limits |
+| Do metrics cover app, JVM, and cgroup layers? | Request SLIs, GC/heap/threads, and container CPU/memory where available |
+| Do traces follow requests across services? | Trace/span IDs, sampling rate, and instrumentation gaps understood |
+| Confirmed the fault is inside the JVM? | Ruled out scheduling, networking, Service endpoints, and downstreams |
+| Selected tools by risk level? | Avoided heap dumps when logs/metrics/traces suffice |
+| Are collection permissions minimal and approved? | Dedicated read Role; exec/debug only when justified with audit/expiry |
+| Is evidence safe to share? | Scrubbed PII/Secrets, encrypted, properly stored with retention |
+| Did remediation improve user experience? | Before/after comparison across SLOs, logs, metrics, and traces |
 
-### Câu hỏi thực hành
+### Practice Questions
 
-1. Pod trả `OOMKilled` nhưng log không có `OutOfMemoryError`. Điều này có mâu thuẫn không? Nêu ít nhất bốn vùng memory ngoài Java heap có thể góp phần vào container memory.
-2. Khi Pod đã restart ba lần, `kubectl logs` và `kubectl logs --previous` cung cấp thông tin gì, và tại sao cần backend log tập trung để điều tra sự cố cũ?
-3. Một trace cho thấy 90% thời gian chờ database. Nên đo gì tiếp theo trước khi chạy JFR hoặc heap dump? Vì sao tăng số replica có thể không giải quyết lỗi?
-4. Metrics Server báo CPU thấp, nhưng request latency có spike. Phân biệt CPU throttling, GC pause và lock contention bằng những metric/bằng chứng nào?
-5. `jcmd` không có trong image distroless. Nêu ba phương án thay thế và điều kiện quyền/bảo mật cho ephemeral debug container.
-6. Quyền `get pods/log` khác quyền `create pods/exec` ở điểm nào? Vì sao RBAC không thể bảo đảm người có quyền `exec` chỉ được chạy `jcmd`?
-7. Khi cần lấy heap dump trên production, bạn phải kiểm tra những rủi ro nào về dung lượng, latency, PII, encryption và retention?
-8. Log của request có `trace_id` nhưng trace backend không tìm thấy. Có thể kết luận request không tồn tại không? Nêu vai trò của sampling, collector outage và context propagation.
+1. A Pod reports `OOMKilled` while logs contain no `OutOfMemoryError`. Is this contradictory? Name at least four off-heap memory consumers that count toward container memory.
+2. When a Pod has restarted three times, what do `kubectl logs` and `kubectl logs --previous` return, and why is centralized logging essential for older incidents?
+3. A trace shows 90% of request time spent waiting on the database. What should you measure before taking a JFR recording or heap dump, and why might adding replicas fail to help?
+4. Metrics Server shows low CPU yet request latency spikes. What metrics/evidence separate CPU throttling, GC pauses, and lock contention?
+5. `jcmd` is missing in a distroless image. List three alternatives and the permission/security prerequisites for using an ephemeral debug container.
+6. How does `get pods/log` differ from `create pods/exec`, and why cannot Kubernetes RBAC guarantee an `exec` user runs only `jcmd`?
+7. Before taking a production heap dump, which risks must you evaluate regarding disk space, latency, PII, encryption, and retention?
+8. An app log contains a `trace_id`, yet the trace backend finds nothing. Can you conclude the request never occurred? Explain the roles of sampling, collector outages, and context propagation.
 
-### Tài liệu tham khảo
+### References
 
-- [Kubernetes: Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/) — container stdout/stderr, logging pipeline và giới hạn lưu trữ.
-- [Kubernetes: Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Pod diagnostics, exec và ephemeral containers.
-- [Kubernetes: Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — requests/limits, CPU và memory cgroup.
-- [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — quyền trên resource và subresource.
-- [OpenTelemetry Java Instrumentation](https://opentelemetry.io/docs/zero-code/java/agent/) — Java agent, context propagation và telemetry.
-- [Oracle JDK `jcmd` Reference](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html) — thread dump, JFR, heap và các lệnh chẩn đoán hỗ trợ theo JDK.
+- [Kubernetes: Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/) — container stdout/stderr, logging pipelines, and retention constraints.
+- [Kubernetes: Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Pod diagnostics, `exec`, and ephemeral containers.
+- [Kubernetes: Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — requests/limits, CPU, and memory cgroups.
+- [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — permissions on resources and subresources.
+- [OpenTelemetry Java Instrumentation](https://opentelemetry.io/docs/zero-code/java/agent/) — Java agent, context propagation, and telemetry.
+- [Oracle JDK `jcmd` Reference](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html) — thread dumps, JFR, heap, and JDK-supported diagnostic commands.
 
-**Tiêu chí hoàn thành:** với một sự cố Java trên Kubernetes, người vận hành xác định được Pod và thời điểm bị ảnh hưởng, kết nối log–metric–trace với trạng thái container và JVM, chọn đúng mức chẩn đoán theo rủi ro, thu bằng chứng có quyền tối thiểu và chứng minh việc xử lý đã phục hồi SLO. Đích đến là **chẩn đoán có bằng chứng và an toàn**, không phải thực thi nhiều lệnh debug nhất có thể.
+**Completion criteria:** given a Java incident on Kubernetes, an operator pinpoints the affected Pod and time window, correlates logs, metrics, and traces with container and JVM state, chooses diagnostics proportional to risk, collects evidence with least privilege, and verifies SLO recovery. The goal is **safe, evidence-backed diagnosis**, not running as many debug commands as possible.

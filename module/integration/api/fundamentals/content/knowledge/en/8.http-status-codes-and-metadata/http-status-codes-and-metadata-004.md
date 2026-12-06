@@ -1,36 +1,36 @@
-# Sử dụng Location khi tạo tài nguyên hoặc công bố nơi theo dõi tác vụ
+# Using Location for Resource Creation or Publishing Task Tracking Endpoints
 
-## 1. Bài toán: tạo xong tài nguyên và nhận xử lý tác vụ là hai việc khác nhau
+## 1. The problem: creating a resource and accepting a task are two different things
 
-Một ứng dụng bán hàng gửi yêu cầu tạo đơn hàng. Nếu đơn được tạo ngay, phía client muốn biết **địa chỉ tài nguyên mới** để xem lại, cập nhật hoặc hiển thị chi tiết. Một ứng dụng khác yêu cầu tạo báo cáo tổng hợp hàng triệu giao dịch; việc sinh báo cáo có thể mất nhiều phút. Lúc này, client cần biết **nơi theo dõi tiến trình**, chứ không nên nhận một response làm như báo cáo đã hoàn tất.
+A sales application sends a request to create an order. If the order is created immediately, the client wants to know the **new resource's address** so it can view, update, or display details. Another application requests generating a summary report across millions of transactions; generating the report may take several minutes. Here, the client needs to know **where to track progress**, rather than receiving a response that looks as if the report is already finished.
 
-Cả hai tình huống đều có thể sử dụng header HTTP **`Location`**, nhưng **mã trạng thái và ý nghĩa của URI trong `Location` không giống nhau**:
+Both scenarios can use the HTTP **`Location`** header, but **the status code and the meaning of the URI in `Location` are not the same**:
 
-- Với **`201 Created`**, `Location` thường định danh **tài nguyên chính đã được tạo thành công**.
-- Với **`202 Accepted`**, server **có thể chọn một quy ước API**: đặt trong `Location` địa chỉ **tài nguyên trạng thái/tác vụ** để client theo dõi công việc đã tiếp nhận. Đây là **một thiết kế hữu ích, không phải quy tắc mà HTTP tự áp đặt cho mọi response 202**.
-- Với **`303 See Other`**, `Location` xác định **đích mà client nên truy cập để lấy kết quả/biểu diễn từ một tài nguyên khác**, chẳng hạn chuyển từ một yêu cầu tạo đã hoàn tất sang tài nguyên kết quả có thể GET.
+- With **`201 Created`**, `Location` typically identifies the **primary resource that was successfully created**.
+- With **`202 Accepted`**, the server **may adopt an API convention**: placing in `Location` the address of a **status/operation resource** so the client can track the accepted work. This is **a useful design convention, not a rule HTTP automatically enforces on every 202 response**.
+- With **`303 See Other`**, `Location` identifies a **target the client should access to retrieve a result/representation from another resource**, such as redirecting from a completed creation request to a GET-able result resource.
 
-Nếu không phân biệt rõ, client có thể GET nhầm địa chỉ, thông báo “thành công” khi công việc còn chờ, hoặc gửi lại POST sau timeout và tạo hai tác vụ giống nhau.
+Without distinguishing these clearly, a client may GET the wrong address, display “success” while work is still pending, or resend POST after a timeout and create two identical tasks.
 
-Bài học thuộc chương **Mã trạng thái HTTP và metadata của phản hồi** trong `INTEGRATION_API_FUNDAMENTALS`. Trọng tâm là API như **hợp đồng giao tiếp giữa các hệ thống**: cần nêu rõ status, header, body, URL, quyền truy cập, timeout, retry, trạng thái nghiệp vụ và khả năng tương thích.
+This lesson belongs to the **HTTP Status Codes and Response Metadata** chapter in `INTEGRATION_API_FUNDAMENTALS`. The focus is treating an API as a **communication contract between systems**: specifying status, headers, body, URLs, access control, timeouts, retries, business states, and compatibility.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc đúng `201`, `202`, `303` và `Location` theo ngữ nghĩa HTTP.
-2. Thiết kế luồng **tạo tài nguyên đồng bộ** và **thực hiện tác vụ bất đồng bộ** có URL theo dõi.
-3. Phân biệt `Location` với `Content-Location` và các liên kết `Link` hoặc link trong JSON.
-4. Xử lý đường dẫn tương đối, gateway/reverse proxy, quyền truy cập, cache và redirect.
-5. Thiết kế idempotency, polling, xử lý timeout và kiểm thử contract để client không suy diễn sai kết quả.
+1. Interpret `201`, `202`, `303`, and `Location` accurately according to HTTP semantics.
+2. Design **synchronous resource creation** and **asynchronous task execution** flows with tracking URLs.
+3. Distinguish `Location` from `Content-Location`, `Link` headers, and links inside JSON.
+4. Handle relative paths, gateways/reverse proxies, access permissions, caching, and redirects.
+5. Design idempotency, polling, timeout handling, and contract tests so clients do not misinfer results.
 
-## 2. Location là gì trong một response HTTP?
+## 2. What is Location in an HTTP response?
 
-`Location` là một **response header field** chứa **URI reference** liên quan đến response. Ý nghĩa cụ thể phụ thuộc vào **mã trạng thái**. Theo RFC 9110:
+`Location` is a **response header field** containing a **URI reference** associated with the response. Its specific meaning depends on the **status code**. Per RFC 9110:
 
-- Với `201 Created`, `Location` định danh tài nguyên chính đã được tạo.
-- Với mã chuyển hướng `3xx`, `Location` cung cấp URI đích để chuyển hướng.
-- `Location` có thể xuất hiện trong các thiết kế API khác, nhưng không được suy ra rằng **mọi `Location` đều có cùng ý nghĩa “tài nguyên vừa tạo”**.
+- With `201 Created`, `Location` identifies the primary created resource.
+- With `3xx` redirection codes, `Location` provides the target URI for redirection.
+- `Location` may appear in other API designs, but you must not infer that **every `Location` carries the same meaning of “newly created resource”**.
 
-Một response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 201 Created
@@ -46,11 +46,11 @@ Cache-Control: no-store
 }
 ```
 
-`Location: /v1/orders/o_204` giúp client biết URI đích để truy cập tài nguyên. Nó **không phải request header**; client không gửi `Location` để chỉ định chỗ server phải tạo dữ liệu. Khi client muốn quy định URI đích theo hợp đồng, có thể dùng `PUT` tới một URI được phép với ngữ nghĩa riêng của PUT, hoặc trường định danh trong body được server xác thực.
+`Location: /v1/orders/o_204` tells the client the target URI to access the resource. It is **not a request header**; a client does not send `Location` to tell the server where to create data. When a client wants to specify a target URI per contract, it can use `PUT` to an allowed URI under PUT semantics, or pass an identifier field in the body validated by the server.
 
-### 2.1. Giá trị có thể là URI tuyệt đối hoặc tương đối
+### 2.1. The value may be an absolute or relative URI
 
-Hai ví dụ có thể hợp lệ:
+Both examples can be valid:
 
 ```http
 Location: https://api.example.test/v1/orders/o_204
@@ -60,9 +60,9 @@ Location: https://api.example.test/v1/orders/o_204
 Location: /v1/orders/o_204
 ```
 
-Giá trị tương đối được giải quyết theo cơ sở URI của request theo quy tắc URI reference. Không được xem `Location` như một chuỗi đường dẫn luôn có thể nối vào hostname bằng phép cộng ký tự.
+Relative values are resolved against the request's base URI following URI reference resolution rules. Do not treat `Location` as a path string that can always be concatenated onto a hostname via string addition.
 
-Một bẫy:
+A common trap:
 
 ```text
 Request URL: https://api.example.test/v1/orders
@@ -70,19 +70,19 @@ Location: o_204
 Result:      https://api.example.test/v1/o_204
 ```
 
-Vì đường dẫn request `/v1/orders` không kết thúc bằng dấu `/`, segment cuối được thay khi giải quyết `o_204`. Nếu ý định là `/v1/orders/o_204`, dùng `Location: /v1/orders/o_204` hoặc URI tuyệt đối để tránh nhập nhằng. Nếu request là `/v1/orders/`, quy tắc giải quyết tương đối sẽ khác.
+Because the request path `/v1/orders` does not end with `/`, the final segment is replaced when resolving `o_204`. If `/v1/orders/o_204` is intended, use `Location: /v1/orders/o_204` or an absolute URI to avoid ambiguity. If the request URL were `/v1/orders/`, relative resolution rules would behave differently.
 
-### 2.2. Location không bảo đảm tài nguyên được xem công khai
+### 2.2. Location does not guarantee public visibility of the resource
 
-Nhận được URI không có nghĩa mọi caller đều được phép GET hay sửa nó. Tài nguyên được tạo có thể thuộc một tenant, đang chờ xuất bản, có quyền xem hạn chế hoặc có thời gian sống ngắn. Client cần giữ credential theo chính sách bảo mật, nhưng **không tự gửi token tới host lạ** chỉ vì host đó xuất hiện trong `Location`.
+Receiving a URI does not mean every caller is allowed to GET or modify it. The created resource may belong to a specific tenant, await publication, carry restricted permissions, or have a short lifetime. The client must manage credentials per security policy, and **never automatically send tokens to an unfamiliar host** simply because that host appeared in `Location`.
 
-Ngoài ra, URI ở `Location` cần phù hợp với hợp đồng và thời gian tồn tại của tài nguyên. Một URI tạm thời chỉ có hiệu lực trong 5 phút phải được mô tả khác với URI định danh đơn hàng lâu dài.
+Additionally, the URI in `Location` must align with the contract and resource lifetime. A temporary URI valid for only 5 minutes must be documented differently from a long-lived order identifier URI.
 
-## 3. Luồng đồng bộ: POST tạo tài nguyên và 201 Created
+## 3. Synchronous flow: POST creating a resource and 201 Created
 
-Giả sử Orders API tạo đơn hàng ngay trong phạm vi xử lý đồng bộ, sau khi đã kiểm tra đầu vào và lưu kết quả.
+Suppose the Orders API creates an order immediately during synchronous processing, after validating input and persisting the record.
 
-Client gửi:
+Client sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -100,7 +100,7 @@ Idempotency-Key: 8461d9aa-3a3b-4e62-8e01-46f8b4a08f23
 }
 ```
 
-Nếu đơn hàng `o_204` được tạo thành công:
+If order `o_204` is created successfully:
 
 ```http
 HTTP/1.1 201 Created
@@ -121,7 +121,7 @@ Cache-Control: private, no-store
 }
 ```
 
-Client có thể lưu `id` và URI trong `Location`, hoặc thực hiện:
+The client can store `id` and the URI in `Location`, or perform:
 
 ```http
 GET /v1/orders/o_204 HTTP/1.1
@@ -130,37 +130,37 @@ Authorization: Bearer <access_token>
 Accept: application/json
 ```
 
-### 3.1. Vì sao 201 phù hợp?
+### 3.1. Why is 201 appropriate?
 
-`201 Created` cho biết request **đã được thực hiện và dẫn đến việc tạo một hoặc nhiều tài nguyên mới**. Nếu response chứa `Location`, URI đó định danh **tài nguyên chính được tạo**, hữu ích khi request POST vào collection như `/v1/orders`.
+`201 Created` indicates the request **was fulfilled and resulted in one or more new resources being created**. If the response contains `Location`, that URI identifies the **primary created resource**, which is especially useful when POSTing to a collection such as `/v1/orders`.
 
-HTTP không bắt buộc response 201 phải có body JSON. Server có thể trả header `Location` cùng `201` và một body trống hoặc representation theo hợp đồng. Tuy nhiên, khi client cần biết các thuộc tính do server cấp (ID, trạng thái, thời gian tạo), body có thể tiết kiệm một lần GET bổ sung.
+HTTP does not mandate that a 201 response must include a JSON body. The server may return `Location` with `201` and an empty body or a representation per contract. However, when the client needs server-assigned attributes (ID, status, creation time), returning a body saves an extra GET call.
 
-### 3.2. Nếu thiếu Location thì sao?
+### 3.2. What if Location is missing?
 
-Theo HTTP Semantics, tài nguyên chính được tạo bởi 201 được định danh bằng `Location` **nếu có**, hoặc bằng **target URI của request** nếu không có `Location`. Điều này có ý nghĩa rõ ràng với `PUT /v1/orders/o_204` tạo mới tại URI đích. Nhưng khi client POST tới **collection `/v1/orders`**, bỏ `Location` khiến việc tìm URI của đơn hàng mới trở nên mơ hồ đối với client; target URI lúc đó là collection, không phải URI riêng của đơn.
+Per HTTP Semantics, the primary resource created by 201 is identified by `Location` **if present**, or by the **request's target URI** if `Location` is absent. This is unambiguous for `PUT /v1/orders/o_204` creating a resource at the target URI. However, when a client POSTs to the **collection `/v1/orders`**, omitting `Location` leaves the URI of the new order ambiguous for the client; the target URI in that case is the collection, not the individual order's URI.
 
-Do đó, với **POST tạo một phần tử trong collection**, nên công bố URI của phần tử qua `Location` (và/hoặc link trong representation), chứ không buộc client tự nối `/v1/orders/` với ID theo phỏng đoán.
+Therefore, for **POST creating an item inside a collection**, expose the item's URI via `Location` (and/or a link in the representation), rather than forcing clients to guess by concatenating `/v1/orders/` with an ID.
 
-### 3.3. Một request có thể tạo nhiều tài nguyên
+### 3.3. One request can create multiple resources
 
-Một thao tác tạo đơn có thể tạo thêm bản ghi dòng hàng, lịch sử hoặc reservation nội bộ. `201` vẫn dùng `Location` để định danh **tài nguyên chính** theo hợp đồng (ví dụ đơn hàng). Không cố nhét nhiều URI vào một header `Location` theo cách tự chế; nếu cần công bố các tài nguyên liên quan, dùng representation và liên kết có quan hệ rõ ràng.
+An order creation operation might also create line-item records, history logs, or internal reservations. `201` still uses `Location` to identify the **primary resource** per contract (such as the order). Do not invent custom ways to cram multiple URIs into one `Location` header; if related resources need to be exposed, use the representation and clearly named relational links.
 
-### 3.4. 201 không đồng nghĩa mọi bước nghiệp vụ đã hoàn tất
+### 3.4. 201 does not mean all business steps are finished
 
-Tạo thành công tài nguyên đơn hàng không nhất thiết đồng nghĩa **đã thanh toán hoặc giao hàng**. Trạng thái `CREATED` có thể chỉ là bước đầu trong vòng đời đơn. Client phải đọc trường trạng thái hoặc quan hệ trong representation theo hợp đồng thay vì đồng nhất `201` với “mọi hệ thống phụ thuộc đều thành công”.
+Successfully creating an order resource does not necessarily mean **it has been paid or shipped**. Status `CREATED` may just be the initial step in the order lifecycle. Clients must read the status field or relations in the representation per contract instead of equating `201` with “every downstream system succeeded”.
 
-## 4. Luồng bất đồng bộ: 202 Accepted và địa chỉ theo dõi
+## 4. Asynchronous flow: 202 Accepted and tracking address
 
-Có những tác vụ quá lâu hoặc khó bảo đảm kết quả ngay trong một request: xuất báo cáo, xử lý video, nhập dữ liệu lớn, xác minh hồ sơ hay thực hiện quy trình liên hệ nhiều dịch vụ. Giữ một kết nối HTTP mở hàng phút dễ gặp timeout của client, proxy, gateway hoặc upstream.
+Some tasks take too long or cannot guarantee an immediate result within a single request: report exports, video processing, bulk imports, profile verification, or workflows spanning multiple services. Keeping an HTTP connection open for minutes risks timeouts at the client, proxy, gateway, or upstream.
 
-Một lựa chọn là **tiếp nhận yêu cầu, tạo bản ghi tác vụ và trả lời sớm**. Client truy vấn trạng thái về sau.
+One option is to **accept the request, persist a task record, and respond early**. The client queries status later.
 
-`202 Accepted` có nghĩa yêu cầu **đã được chấp nhận để xử lý, nhưng chưa hoàn tất**; nó có thể được thực thi sau, hoặc cuối cùng bị từ chối. Đây là response **không cam kết thành công cuối cùng** (*noncommittal*). HTTP không có cơ chế tự gửi “một status cuối mới” để thay thế response 202 đã gửi, nên API cần thiết kế một cách theo dõi kết quả.
+`202 Accepted` means the request **has been accepted for processing, but processing has not completed**; it may execute later, or eventually be rejected. This is a **noncommittal** response. HTTP has no mechanism to push a “new final status” replacing a 202 already sent, so the API must design a way to track the outcome.
 
-### 4.1. Ví dụ xuất báo cáo
+### 4.1. Report export example
 
-Client yêu cầu xuất báo cáo:
+The client requests a report export:
 
 ```http
 POST /v1/report-exports HTTP/1.1
@@ -178,7 +178,7 @@ Idempotency-Key: report-export-nov-2026-req-17
 }
 ```
 
-Máy chủ tiếp nhận, ghi một bản ghi tác vụ và trả:
+The server accepts it, creates a task record, and responds:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -194,9 +194,9 @@ Cache-Control: private, no-store
 }
 ```
 
-Ở đây, `Location` **trỏ đến tài nguyên theo dõi `op_901`**. Đây là **quy ước do API chọn và tài liệu hóa**, không phải ý nghĩa phổ quát được RFC 9110 định nghĩa riêng cho mọi response `202`. Trong hợp đồng khác, URL theo dõi có thể chỉ nằm trong body hoặc `Link`; nhưng client không được mặc định mọi `202` đều có `Location`.
+Here, `Location` **points to the tracking resource `op_901`**. This is a **convention chosen and documented by the API**, not a universal meaning defined by RFC 9110 for all `202` responses. In another contract, the tracking URL might appear only in the body or `Link` header; clients must never assume every `202` automatically includes `Location`.
 
-### 4.2. Client GET theo Location
+### 4.2. Client GETs the Location
 
 ```http
 GET /v1/operations/op_901 HTTP/1.1
@@ -205,7 +205,7 @@ Authorization: Bearer <access_token>
 Accept: application/json
 ```
 
-Trong lúc đang chạy:
+While running:
 
 ```http
 HTTP/1.1 200 OK
@@ -225,7 +225,7 @@ Cache-Control: private, no-store
 }
 ```
 
-Khi thành công:
+Upon success:
 
 ```http
 HTTP/1.1 200 OK
@@ -243,11 +243,11 @@ Cache-Control: private, no-store
 }
 ```
 
-Client tiếp tục gọi `GET /v1/reports/r_501` để lấy kết quả nếu có quyền.
+The client proceeds to call `GET /v1/reports/r_501` to retrieve the result if authorized.
 
-**Điểm quan trọng:** `200 OK` ở endpoint **GET trạng thái** nghĩa việc đọc trạng thái thành công. Kết quả nghiệp vụ nằm trong `status`: `RUNNING`, `SUCCEEDED` hay `FAILED`. Không dùng `500` cho mọi tác vụ đã thất bại nếu bản thân endpoint đọc trạng thái vẫn đang hoạt động bình thường; phải tách rõ “lấy trạng thái lỗi” khỏi “lấy trạng thái của một tác vụ đã thất bại”.
+**Important point:** `200 OK` on the **GET status** endpoint means reading the status succeeded. The business outcome sits in `status`: `RUNNING`, `SUCCEEDED`, or `FAILED`. Do not return `500` for every failed task when the status-reading endpoint itself is functioning normally; keep “failed to fetch status” distinct from “fetched status of a failed task”.
 
-### 4.3. Sơ đồ vòng đời
+### 4.3. Lifecycle sequence diagram
 
 ```mermaid
 sequenceDiagram
@@ -256,34 +256,34 @@ sequenceDiagram
     participant W as Worker
     C->>A: POST /report-exports + Idempotency-Key
     A-->>C: 202 Accepted + Location: /operations/op_901
-    A->>W: Đưa tác vụ vào hàng xử lý
+    A->>W: Enqueue operation
     C->>A: GET /operations/op_901
     A-->>C: 200 + status RUNNING
-    W->>A: Lưu kết quả r_501, đánh dấu SUCCEEDED
+    W->>A: Store result r_501, mark SUCCEEDED
     C->>A: GET /operations/op_901
     A-->>C: 200 + status SUCCEEDED + result href
     C->>A: GET /reports/r_501
     A-->>C: 200 + CSV
 ```
 
-Sơ đồ giả định hệ thống có bản ghi tác vụ bền vững để client tiếp tục theo dõi sau khi kết nối POST kết thúc. Nếu server chỉ ghi tác vụ trong bộ nhớ của một instance rồi trả `202`, việc restart có thể làm biến mất nơi theo dõi. Hợp đồng phải quy định độ bền, thời hạn lưu và cách phục hồi.
+The diagram assumes the system persists the operation record durably so the client can keep tracking it after the POST connection ends. If the server only holds the task in the memory of a single instance and returns `202`, a restart can wipe out the tracking endpoint. The contract must specify durability, retention period, and recovery behavior.
 
-## 5. Thiết kế tài nguyên trạng thái: không trộn trạng thái HTTP với trạng thái tác vụ
+## 5. Designing the status resource: do not mix HTTP status with task status
 
-Một operation resource như `/v1/operations/op_901` nên có schema rõ để client có thể theo dõi từ lúc tiếp nhận đến lúc kết thúc.
+An operation resource such as `/v1/operations/op_901` should have a clear schema so clients can track it from acceptance to completion.
 
-| Trạng thái ứng dụng minh họa | Ý nghĩa | Hành vi client |
+| Illustrative application status | Meaning | Client behavior |
 |---|---|---|
-| `PENDING` | Yêu cầu đã được ghi nhận, đang chờ đến lượt | Hiển thị “đang chờ”, theo dõi với tần suất hợp lý. |
-| `RUNNING` | Đang xử lý | Có thể hiển thị tiến độ nếu server cung cấp. |
-| `SUCCEEDED` | Tác vụ hoàn tất thành công | Đọc `result` hoặc theo link kết quả. |
-| `FAILED` | Tác vụ kết thúc với lỗi nghiệp vụ/kỹ thuật được xác nhận | Hiển thị lỗi và hướng phục hồi theo hợp đồng. |
-| `CANCELLED` | Tác vụ đã bị hủy theo chính sách được xác nhận | Dừng chờ; không tự coi như chưa từng có tác động. |
-| `RECONCILING` | Hệ thống đang xác minh kết quả không chắc chắn ở dịch vụ phụ thuộc | Tiếp tục chờ trong giới hạn hoặc chuyển hỗ trợ, không đoán thất bại. |
+| `PENDING` | Request has been recorded and is waiting in queue | Display “pending”, poll at a reasonable interval. |
+| `RUNNING` | Currently executing | May display progress if provided by the server. |
+| `SUCCEEDED` | Operation completed successfully | Read `result` or follow the result link. |
+| `FAILED` | Operation terminated with confirmed business/technical error | Display error and recovery guidance per contract. |
+| `CANCELLED` | Operation was cancelled per confirmed policy | Stop waiting; do not assume zero side effects occurred. |
+| `RECONCILING` | System is verifying an uncertain outcome with a downstream dependency | Keep waiting within limits or escalate to support; do not guess failure. |
 
-Đây là **enum do API tự định nghĩa**, không phải trạng thái HTTP chuẩn. Với hệ thống đơn giản, có thể chỉ dùng `PENDING`, `SUCCEEDED`, `FAILED`. Điều quan trọng là phân biệt rõ trạng thái **chưa kết thúc** và **kết thúc**, cùng ý nghĩa của mỗi kết quả.
+This is an **API-defined enum**, not standard HTTP statuses. For simpler systems, `PENDING`, `SUCCEEDED`, and `FAILED` may suffice. What matters is distinguishing **non-terminal** from **terminal** states and clearly defining the meaning of each outcome.
 
-### 5.1. Biểu diễn khi thất bại
+### 5.1. Failure representation
 
 ```http
 HTTP/1.1 200 OK
@@ -302,50 +302,50 @@ Cache-Control: private, no-store
 }
 ```
 
-Endpoint `GET` hoạt động đúng; nó đang trả một **thông tin thất bại cuối của tác vụ**. Trường `retryable` trong ví dụ là metadata nghiệp vụ tự định nghĩa: server phải nêu rõ nếu client có thể tạo tác vụ mới, gửi lại cùng ý định hay cần can thiệp.
+The `GET` endpoint is working properly; it is returning **terminal failure details of the task**. The `retryable` field in this example is custom business metadata: the server must document whether the client can create a new task, resubmit the same intent, or requires intervention.
 
-### 5.2. Tiến độ không phải lúc nào cũng là phần trăm
+### 5.2. Progress is not always a percentage
 
-Tác vụ có thể gồm các pha: đọc dữ liệu, tổng hợp, ghi tệp, xác minh. `progress: 50` không nhất thiết có nghĩa còn đúng một nửa thời gian. Nếu server không thể xác định tiến độ đáng tin, có thể chỉ trả `status: RUNNING` và `updatedAt`. Không hứa phần trăm tăng đều hoặc ETA chính xác nếu không có cơ chế đo phù hợp.
+A task can span phases: reading data, aggregating, writing file, verifying. `progress: 50` does not necessarily mean half the time remains. If the server cannot measure reliable progress, it can return only `status: RUNNING` and `updatedAt`. Do not promise smooth percentages or accurate ETAs without a reliable measurement mechanism.
 
-### 5.3. Trạng thái tác vụ phải có vòng đời và thời gian lưu
+### 5.3. Task state must have a lifecycle and retention period
 
-Sau khi thành công, operation resource có thể tồn tại trong một thời gian để phục vụ retry, audit và hỗ trợ khách hàng. Hợp đồng cần nêu:
+After completion, an operation resource may remain accessible for some time to support retries, auditing, and customer support. The contract should specify:
 
-- Bao lâu sau khi hoàn tất operation còn được GET?
-- Kết quả (tệp báo cáo) tồn tại bao lâu và có cần URL ký có hạn không?
-- Có trả `410 Gone` khi resource theo dõi đã bị xóa có chủ đích hay `404 Not Found` theo chính sách?
-- Việc operation hết hạn có nghĩa **báo cáo/giao dịch trước đây chưa từng xảy ra** hay không? (Câu trả lời thường là **không**.)
-- Có API tìm tác vụ theo định danh client hoặc khóa idempotency không?
+- How long after completion is the operation still GET-able?
+- How long does the result (report file) persist, and does it require a time-limited signed URL?
+- Does it return `410 Gone` when the tracking resource has been intentionally purged, or `404 Not Found` per policy?
+- Does operation expiration imply **the earlier report/transaction never happened**? (The answer is usually **no**.)
+- Is there an API to look up an operation by client identifier or idempotency key?
 
-Một `404` khi tra cứu ngay sau timeout cũng **chưa đủ để kết luận lệnh ban đầu chưa được thực hiện** nếu request vẫn đang trên đường xử lý hoặc read model có độ trễ. Nguồn tra cứu và bảo đảm nhất quán phải được công bố.
+A `404` when querying immediately after a timeout is also **insufficient to conclude the original command was not executed** if the request is still in flight or a read model has replication lag. Authoritative lookup sources and consistency guarantees must be published.
 
-## 6. 201 và 202: chọn status theo điều đã thực sự xảy ra
+## 6. 201 and 202: choose the status based on what actually happened
 
-Hai trường hợp có thể dễ bị lẫn:
+Two cases can easily be confused:
 
-- `POST /v1/reports` tạo ngay một tài nguyên báo cáo hoàn chỉnh rồi trả `201` và `Location: /v1/reports/r_501`.
-- `POST /v1/report-exports` nhận yêu cầu nhưng chưa làm xong báo cáo, trả `202` và một địa chỉ theo dõi nếu hợp đồng có quy ước đó.
+- `POST /v1/reports` immediately creates a complete report resource and returns `201` with `Location: /v1/reports/r_501`.
+- `POST /v1/report-exports` accepts the request without finishing the report yet, returning `202` and a tracking URL if the contract adopts that convention.
 
-### Bảng lựa chọn
+### Selection table
 
-| Kết quả ngay khi trả response | Status thường phù hợp | Location nên trỏ tới | Điều client được kết luận |
+| State at response time | Usually appropriate status | Location should point to | What the client may conclude |
 |---|---|---|---|
-| Tài nguyên chính được tạo xong | `201 Created` | Tài nguyên chính mới tạo | Việc tạo tài nguyên đã hoàn tất; các bước nghiệp vụ khác có thể còn chờ. |
-| Request đã nhận, xử lý còn tiếp tục | `202 Accepted` | **Theo quy ước**: operation/status resource nếu có | Chưa biết kết quả cuối, cần theo dõi. |
-| Thao tác thành công và trả biểu diễn nhưng không tạo tài nguyên mới | `200 OK` | Thường không cần `Location` | Thành công theo nghĩa của operation. |
-| Thao tác thành công, không trả body | `204 No Content` | Thường không cần `Location` | Hoàn tất phần được hợp đồng xác nhận, không có body. |
-| Hướng client tới tài nguyên khác sau xử lý | `303 See Other` | URI của tài nguyên cần GET | Có đích đọc khác; cần theo redirect. |
+| Primary resource creation finished | `201 Created` | Newly created primary resource | Resource creation is done; other business steps may remain pending. |
+| Request accepted, processing continues | `202 Accepted` | **By convention**: operation/status resource if present | Final outcome unknown yet; tracking required. |
+| Operation succeeded and returns representation without creating new resource | `200 OK` | Usually no `Location` needed | Succeeded per the operation's semantics. |
+| Operation succeeded, no body returned | `204 No Content` | Usually no `Location` needed | Completed what the contract confirms; no body. |
+| Direct client to another resource post-processing | `303 See Other` | URI of resource to GET | Another read target exists; follow redirect. |
 
-**Sắc thái quan trọng:** Nếu yêu cầu thực sự là **tạo một job resource** và job đó đã được tạo thành công, `201 Created` với `Location` của job cũng có thể hợp lý, dù công việc mà job đại diện chưa hoàn tất. Nếu yêu cầu là “hãy sinh báo cáo này” và xử lý chưa xong, `202` thường diễn đạt tốt hơn tính chưa hoàn tất. Hợp đồng cần nói rõ **tài nguyên nào** được coi là đã tạo và **thành công** đang nói đến phần nào của quy trình.
+**Important nuance:** If the request's actual purpose is to **create a job resource** and that job resource was created successfully, `201 Created` with the job's `Location` can also make sense, even though the underlying work the job represents has not completed. If the request is “generate this report” and processing is unfinished, `202` usually communicates incompleteness better. The contract must clarify **which resource** is considered created and **which part** of the workflow “success” refers to.
 
-Không chọn `201` chỉ vì đã sinh một ID trong database; cũng không chọn `202` chỉ vì thao tác có thể mất vài mili giây. Chọn theo **ý nghĩa đối với client** mà server thật sự bảo đảm tại thời điểm trả response.
+Do not pick `201` merely because a database ID was generated; nor pick `202` merely because an operation takes a few milliseconds. Choose based on the **client-facing guarantee** the server actually provides at response time.
 
-## 7. 303 See Other: khi client nên lấy kết quả ở một URI khác
+## 7. 303 See Other: when the client should fetch the result at a different URI
 
-Một API có thể muốn chuyển client sau POST tới một tài nguyên có thể GET. `303 See Other` cung cấp một cách diễn đạt có ngữ nghĩa HTTP rõ ràng: response trỏ tới tài nguyên khác, và sau một POST, user agent thường dùng **GET** tới URI mới để lấy biểu diễn.
+An API may wish to direct a client after POST to a GET-able resource. `303 See Other` provides clear HTTP semantics for this: the response points to another resource, and after a POST, a user agent typically issues a **GET** to the new URI to retrieve the representation.
 
-Ví dụ một thao tác tạo đã hoàn thành và server không gửi biểu diễn kết quả trực tiếp:
+Example where a creation operation finished and the server does not send the result representation directly:
 
 ```http
 HTTP/1.1 303 See Other
@@ -353,7 +353,7 @@ Location: /v1/reports/r_501
 Cache-Control: no-store
 ```
 
-Client thực hiện:
+The client executes:
 
 ```http
 GET /v1/reports/r_501 HTTP/1.1
@@ -361,35 +361,35 @@ Host: api.example.test
 Authorization: Bearer <access_token>
 ```
 
-Một lựa chọn khác là sau khi operation thành công, `GET /v1/operations/op_901` trả `303` tới `/v1/reports/r_501` theo **hợp đồng cụ thể**. Khi đó, client cần biết rằng đọc trạng thái ở pha cuối có thể chuyển hướng sang tài nguyên kết quả thay vì luôn nhận JSON trạng thái.
+Another option is that after an operation succeeds, `GET /v1/operations/op_901` returns `303` to `/v1/reports/r_501` per a **specific contract**. In that case, the client must know that reading status in the final phase may redirect to the result resource rather than always returning status JSON.
 
-### 7.1. Không nhầm 303 với 307 hoặc 308
+### 7.1. Do not confuse 303 with 307 or 308
 
-| Status chuyển hướng | Đặc điểm quan trọng | Rủi ro nếu dùng sai |
+| Redirect status | Key characteristic | Risk if misused |
 |---|---|---|
-| `303 See Other` | Hướng client truy cập tài nguyên khác, thường bằng GET sau POST | Không phù hợp khi cần phát lại **chính request POST** tới địa chỉ mới. |
-| `307 Temporary Redirect` | Không được đổi method khi tự động redirect | Có thể phát lại POST/body đến host mới; cần đánh giá bảo mật và idempotency. |
-| `308 Permanent Redirect` | Giữ method; thông báo chuyển hướng lâu dài | Client có thể lưu chuyển hướng, gây ảnh hưởng lớn tới các lệnh ghi. |
-| `301`/`302` | Có lịch sử hành vi đổi POST thành GET ở client | Không nên dựa vào hành vi không rõ khi thực hiện giao dịch quan trọng. |
+| `303 See Other` | Directs client to access another resource, typically via GET after POST | Unsuitable when the **POST request itself** must be replayed to the new address. |
+| `307 Temporary Redirect` | Must not change method on automatic redirect | May replay POST/body to the new host; requires security and idempotency assessment. |
+| `308 Permanent Redirect` | Preserves method; signals permanent redirection | Clients may cache the redirect, strongly affecting write commands. |
+| `301`/`302` | Historical client behavior converting POST to GET | Should not be relied upon for ambiguous behavior in critical transactions. |
 
-`Location` trên `303` là **đích lấy thông tin**, khác `Location` trên `201` là **định danh tài nguyên được tạo**. Nếu hệ thống cần theo dõi tác vụ, chuyển hướng ngay tới báo cáo chưa tồn tại là thiết kế dễ gây `404` khó hiểu. Nên trả địa chỉ operation trước, rồi đưa client tới kết quả khi có bằng chứng đã hoàn thành.
+`Location` on `303` is a **retrieval target**, differing from `Location` on `201` which is the **identifier of the created resource**. If a system requires task tracking, redirecting immediately to a report that does not exist yet is a design prone to confusing `404` responses. Return the operation address first, then point the client to the result once completion is confirmed.
 
-## 8. Location, Content-Location, Link và các trường URI trong JSON
+## 8. Location, Content-Location, Link, and URI fields in JSON
 
-Bốn cách công bố địa chỉ thường gặp không đồng nghĩa:
+Four common ways of publishing addresses are not synonymous:
 
-| Cơ chế | Vai trò | Ví dụ |
+| Mechanism | Role | Example |
 |---|---|---|
-| **`Location`** | URI tham chiếu theo ngữ nghĩa status, điển hình tài nguyên mới với `201` hoặc đích redirect với `3xx` | `Location: /v1/orders/o_204` |
-| **`Content-Location`** | URI gắn với **biểu diễn được gửi trong message** theo HTTP, không phải lệnh redirect | `Content-Location: /v1/orders/o_204` |
-| **`Link` header** | Liên kết có quan hệ (*rel*) giữa các tài nguyên theo RFC 8288 | `Link: </v1/operations/op_901>; rel="status"` theo relation được hợp đồng định nghĩa |
-| **Link hoặc URL trong body** | Trường dữ liệu do media type/schema API định nghĩa | `"statusUrl": "/v1/operations/op_901"` |
+| **`Location`** | URI reference per status semantics, typically new resource for `201` or redirect target for `3xx` | `Location: /v1/orders/o_204` |
+| **`Content-Location`** | URI associated with the **representation enclosed in the message** per HTTP, not a redirect directive | `Content-Location: /v1/orders/o_204` |
+| **`Link` header** | Typed relation (*rel*) link between resources per RFC 8288 | `Link: </v1/operations/op_901>; rel="status"` per contract-defined relation |
+| **Link or URL in body** | Data field defined by the API media type/schema | `"statusUrl": "/v1/operations/op_901"` |
 
-### 8.1. Content-Location không thay thế Location
+### 8.1. Content-Location does not replace Location
 
-Trong response `201`, nếu `Content-Location` trùng với `Location`, có những ý nghĩa HTTP cụ thể về việc representation gửi kèm là biểu diễn hiện tại của tài nguyên vừa tạo. Nhưng `Content-Location` nói về **biểu diễn**, không phải “hãy tới đây để xem tiến độ”.
+In a `201` response, if `Content-Location` matches `Location`, there are specific HTTP implications that the enclosed representation is the current representation of the newly created resource. However, `Content-Location` describes the **representation**, not “poll here for progress”.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 201 Created
@@ -400,62 +400,62 @@ Content-Type: application/json
 {"id":"o_204","status":"CREATED"}
 ```
 
-Không đặt `Content-Location: /v1/operations/op_901` chỉ vì muốn client biết nơi poll, trong khi body mô tả tài nguyên khác. Khi muốn định nghĩa nơi theo dõi, dùng `Location` theo quy ước API đã công bố, link có quan hệ hoặc trường status URL được mô tả rõ.
+Do not set `Content-Location: /v1/operations/op_901` just to tell the client where to poll when the body describes a different resource. When defining a tracking location, use `Location` per published API convention, a relational link, or a clearly documented status URL field.
 
-### 8.2. Link relation có thể biểu thị rõ loại quan hệ
+### 8.2. Link relations can explicitly express relationship types
 
-HTTP `Link` cho phép gắn một loại quan hệ với URI. Các relation chuẩn đã có tên đăng ký (ví dụ `self`, `next`); relation nghiệp vụ riêng phải được định nghĩa phù hợp, có thể dùng URI nhận diện relation. Không giả định `rel="status"` là quan hệ chuẩn tự hiểu chung trong mọi phần mềm: nếu dùng trong API, phải định nghĩa nó và cách client diễn giải.
+HTTP `Link` allows attaching a relation type to a URI. Standard relations have registered names (such as `self`, `next`); custom business relations should be properly defined, potentially using extension relation URIs. Never assume `rel="status"` is a universally understood standard across all software: if used in an API, document it and how clients should interpret it.
 
-Một response có thể công bố song song URL theo dõi trong body và qua `Location` để thuận tiện, nhưng **các giá trị đó phải nhất quán**. Không đưa ba URL khác nhau mà không giải thích đâu là operation, đâu là kết quả và đâu là bản biểu diễn.
+A response can advertise the tracking URL simultaneously in the body and via `Location` for convenience, but **those values must be consistent**. Do not provide three different URLs without explaining which is the operation, which is the result, and which is the representation.
 
-## 9. Thiết kế Location qua reverse proxy và API gateway
+## 9. Designing Location behind reverse proxies and API gateways
 
-Một ứng dụng có thể phục vụ công khai tại:
+An application may be served publicly at:
 
 ```text
 https://api.example.test/v1/orders
 ```
 
-nhưng backend nội bộ chạy tại:
+while the internal backend runs at:
 
 ```text
 http://orders.internal:8080/orders
 ```
 
-Nếu backend trả:
+If the backend returns:
 
 ```http
 HTTP/1.1 201 Created
 Location: http://orders.internal:8080/orders/o_204
 ```
 
-client bên ngoài có thể không truy cập được URL nội bộ, hoặc địa chỉ này làm lộ cấu trúc hạ tầng. Gateway/reverse proxy cần bảo đảm **URI công khai mà client được phép sử dụng** xuất hiện trong `Location`, bằng cấu hình base URL đúng hoặc rewrite có kiểm soát.
+external clients cannot reach the internal URL, or the address leaks internal infrastructure layout. The gateway/reverse proxy must ensure the **public URI clients are permitted to use** appears in `Location`, via proper base URL configuration or controlled rewriting.
 
-### 9.1. Tạo URL công khai một cách an toàn
+### 9.1. Constructing public URLs safely
 
-- Ưu tiên dùng **public base URL được cấu hình đáng tin cậy** hoặc đường dẫn tương đối bắt đầu bằng `/` khi phù hợp.
-- Nếu dùng `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host` để xác định scheme/host, chỉ tin các giá trị đã được proxy được ủy quyền đặt và chuẩn hóa.
-- Không tin trực tiếp `Host` do client gửi để tạo `Location` tới domain bất kỳ; có thể dẫn đến host header injection hoặc redirect không mong muốn.
-- Khi response đi qua nhiều proxy, cần kiểm thử URI được tái tạo đúng scheme, host, base path và query theo hợp đồng.
-- Nếu tạo URL tuyệt đối, không vô tình dùng `http://` cho một API chỉ công bố qua HTTPS.
+- Prefer a **reliably configured public base URL** or root-relative paths starting with `/` when appropriate.
+- If using `Forwarded`, `X-Forwarded-Proto`, or `X-Forwarded-Host` to determine scheme/host, trust only values set and sanitized by authorized proxies.
+- Do not directly trust a client-supplied `Host` header to build `Location` pointing to arbitrary domains; this can lead to host header injection or unwanted redirects.
+- When responses traverse multiple proxies, test that URIs reconstruct the correct scheme, host, base path, and query per contract.
+- When generating absolute URLs, never accidentally emit `http://` for an API exposed only over HTTPS.
 
-### 9.2. Không tự ghép đường dẫn từ ID khi đã có Location
+### 9.2. Do not concatenate paths from IDs when Location is provided
 
-Một client nhận:
+A client receiving:
 
 ```http
 Location: /v1/tenants/t_9/orders/o_204
 ```
 
-không nên bỏ qua rồi tự gọi `/v1/orders/o_204` chỉ vì biết `id = o_204`. URI đích có thể chứa tenant, phiên bản, thay đổi đường dẫn hoặc chuyển tới một host riêng được tin cậy. Client nên xử lý đúng URI reference trong `Location` **trong giới hạn host và chính sách truy cập được phép**.
+should not ignore it and call `/v1/orders/o_204` merely because it knows `id = o_204`. The target URI may encode tenant, version, path changes, or point to a dedicated trusted host. The client should resolve the URI reference in `Location` **within permitted host and access-control boundaries**.
 
-### 9.3. Không được dùng URI tùy ý như một mục tiêu gọi nội bộ
+### 9.3. Never treat arbitrary URIs as internal fetch targets
 
-Nếu một service backend tự động GET mọi giá trị `Location` trả về từ đối tác mà không kiểm tra origin, nó có thể bị lừa truy cập địa chỉ nội bộ hoặc endpoint nhạy cảm (**SSRF**). Chỉ theo các URL thuộc tập dịch vụ được phép, kiểm soát chuyển hướng, credential, DNS và đích cuối theo chính sách bảo mật của hệ thống.
+If a backend service automatically GETs any `Location` value returned by a partner without origin validation, it can be tricked into accessing internal addresses or sensitive endpoints (**SSRF**). Follow only URLs belonging to allowed services, enforcing redirect, credential, DNS, and destination controls per system security policy.
 
-## 10. Khi response bị mất: Location không đủ để phục hồi
+## 10. When responses are lost: Location alone is insufficient for recovery
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -467,75 +467,75 @@ Authorization: Bearer <access_token>
 {"customerId":"c_17","items":[{"productId":"p_204","quantity":2}]}
 ```
 
-Backend tạo `o_204`, trả `201 Created` với `Location: /v1/orders/o_204`, nhưng response mất trước khi tới client.
+The backend creates `o_204` and returns `201 Created` with `Location: /v1/orders/o_204`, but the response is lost before reaching the client.
 
-**Client không biết `Location`**, mặc dù đơn đã được tạo. Nếu client tự gửi lại POST với một key mới, đơn trùng có thể phát sinh. Vì vậy, ngoài `Location`, API cần một cơ chế **nhận diện ý định nghiệp vụ** và truy vấn kết quả:
+**The client does not know `Location`**, even though the order was created. If the client resends POST with a new key, duplicate orders may occur. Therefore, beyond `Location`, an API needs a mechanism to **identify business intent** and look up outcomes:
 
-- Client tạo `Idempotency-Key` ổn định **trước lần gửi đầu** và lưu nó bền vững.
-- Server ràng buộc key với tenant, operation và payload có ý nghĩa; chống xử lý hai request đồng thời cùng key.
-- Khi client retry **cùng ý định với cùng key/payload** trong thời hạn hợp đồng, server không tạo một đơn khác mà trả lại kết quả trước đó, hoặc trả địa chỉ theo dõi nhất quán.
-- Nếu cùng key nhưng payload khác, server phải từ chối theo quy tắc rõ.
-- Nếu hệ thống không thể xác định kết quả, client chuyển sang truy vấn/đối soát thay vì đoán thao tác thất bại.
+- The client generates a stable `Idempotency-Key` **before the first attempt** and persists it durably.
+- The server binds the key to the tenant, operation, and meaningful payload, preventing concurrent execution of two requests with the same key.
+- When the client retries **the same intent with the same key/payload** within the contract window, the server does not create a second order and instead returns the previous result or a consistent tracking address.
+- If the same key is reused with a different payload, the server must reject it per clear rules.
+- If the system cannot determine the outcome, the client falls back to querying/reconciliation rather than guessing failure.
 
-`Idempotency-Key` trong các ví dụ là một **quy ước do API cam kết hỗ trợ**, không phải header tự động bảo đảm mọi POST được xử lý đúng một lần. Cần ghi rõ thời gian lưu key và cách khôi phục khi key hết hạn.
+`Idempotency-Key` in these examples is a **convention committed to by the API**, not a header that automatically guarantees exactly-once processing for every POST. Document key retention duration and recovery procedures after key expiration.
 
-### 10.1. Response giống nhau chỉ là một lựa chọn
+### 10.1. Returning the identical response is only one option
 
-Khi retry, server có thể trả lại `201` và `Location` gốc, hoặc trả `200` với tài nguyên đã tạo hay `202` cùng operation đang chạy, **tùy hợp đồng đã công bố**. Quan trọng nhất là không sinh thêm hiệu ứng nghiệp vụ ngoài ý định đã nhận và client có cách biết URI kết quả.
+On retry, the server might replay `201` and the original `Location`, or return `200` with the created resource or `202` with the running operation, **depending on the published contract**. What matters most is avoiding duplicate business side effects for the accepted intent and giving the client a way to learn the result URI.
 
-### 10.2. Timeout hoặc 504 không chứng minh thao tác chưa xảy ra
+### 10.2. Timeouts or 504 do not prove the operation did not occur
 
-Một gateway trả `504 Gateway Timeout` vì upstream chậm không có nghĩa backend đã rollback. Nếu `202` kèm `Location` bị mất, operation có thể vẫn đang chạy. Trong trường hợp này, phải tra cứu bằng key/client request ID đã biết hoặc dùng quy trình đối soát, không tạo lệnh thứ hai chỉ vì không thấy Location.
+A gateway returning `504 Gateway Timeout` due to a slow upstream does not mean the backend rolled back. If `202` with `Location` was lost, the operation may still be running. In such cases, look up by the known key/client request ID or use reconciliation, rather than creating a second command simply because Location was not seen.
 
-## 11. Theo dõi tác vụ: polling, backoff và hạn mức
+## 11. Tracking tasks: polling, backoff, and rate limits
 
-Sau khi nhận `202` và địa chỉ theo dõi, client thường dùng **GET** để đọc trạng thái. Không gửi lại POST tạo tác vụ vào mỗi chu kỳ kiểm tra.
+After receiving `202` and a tracking address, the client typically uses **GET** to read status. Do not resend the task-creating POST on every check interval.
 
-### 11.1. Polling có giới hạn
+### 11.1. Bounded polling
 
 ```mermaid
 flowchart TD
-    A[POST tạo yêu cầu] --> B{Nhận 202 và URL theo dõi?}
-    B -- Có --> C[GET operation status]
-    B -- Không / timeout --> D[Truy vấn theo key hoặc đối soát]
+    A[POST creation request] --> B{Received 202 and tracking URL?}
+    B -- Yes --> C[GET operation status]
+    B -- No / timeout --> D[Lookup by key or reconcile]
     D --> C
-    C --> E{Trạng thái cuối?}
-    E -- SUCCEEDED --> F[GET link kết quả nếu cần]
-    E -- FAILED / CANCELLED --> G[Hiển thị kết quả cuối và hướng phục hồi]
-    E -- PENDING / RUNNING --> H{Còn ngân sách chờ?}
-    H -- Có --> I[Chờ với backoff/jitter]
+    C --> E{Terminal state?}
+    E -- SUCCEEDED --> F[GET result link if needed]
+    E -- FAILED / CANCELLED --> G[Show final error and recovery steps]
+    E -- PENDING / RUNNING --> H{Wait budget remaining?}
+    H -- Yes --> I[Wait with backoff/jitter]
     I --> C
-    H -- Không --> J[Dừng poll, lưu operation ID và thông báo đang xử lý]
+    H -- No --> J[Stop polling, save operation ID and show in-progress notice]
 ```
 
-Sơ đồ giả định trường hợp mất response vẫn có thể tìm lại operation bằng một định danh đã lưu. Nếu API không hỗ trợ tra cứu an toàn, client không được giả định từ `404` là chắc chắn không có tác vụ. Khi hết ngân sách chờ, giao diện nên báo “đang tiếp tục xử lý; bạn có thể kiểm tra sau” hoặc có quy trình hỗ trợ rõ ràng.
+The diagram assumes cases where a lost response can still locate the operation via a persisted identifier. If the API lacks safe lookup, the client must not infer from `404` that no task exists. Once the wait budget expires, the UI should report “still processing; check back later” or follow a clear support flow.
 
-### 11.2. Quy định tần suất
+### 11.2. Polling frequency guidelines
 
-Hợp đồng nên nêu khoảng chờ tối thiểu hoặc khuyến nghị, backoff, số lần tối đa và giới hạn kết nối. Ví dụ **giả định**:
+The contract should specify minimum or recommended intervals, backoff, maximum attempts, and concurrency limits. **Hypothetical** example:
 
 ```text
-Lần đầu GET status: sau 2 giây
-Lần tiếp theo:       sau 4 giây
-Lần tiếp theo:       sau 8 giây
-Giới hạn chờ UI:     60 giây, rồi lưu ID để kiểm tra lại sau
+First GET status: after 2 seconds
+Next check:       after 4 seconds
+Next check:       after 8 seconds
+UI wait limit:    60 seconds, then save ID to check later
 ```
 
-Đây chỉ là một chiến lược minh họa; không phải chỉ dẫn chuẩn áp dụng cho mọi API. Nếu hàng nghìn client poll mỗi 100 ms, endpoint trạng thái có thể quá tải dù tác vụ chính đang chạy bình thường.
+This is merely an illustrative strategy, not a standard prescription for every API. If thousands of clients poll every 100 ms, the status endpoint may become overloaded even while main tasks run normally.
 
-**`Retry-After`** có ngữ nghĩa HTTP chuẩn đặc biệt trong các trường hợp như `503 Service Unavailable` và redirect; một số API dùng nó làm **gợi ý thời gian poll** trong response `202` hoặc trạng thái operation. Nếu chọn cách này, cần tài liệu hóa như một **quy ước của API**, không giả định mọi client HTTP tự hiểu `Retry-After` trên `202` là lịch poll chuẩn.
+**`Retry-After`** carries specific HTTP standard semantics in cases like `503 Service Unavailable` and redirects; some APIs repurpose it as a **polling interval hint** in `202` or operation status responses. If adopting this pattern, document it as an **API convention**, rather than assuming every HTTP client automatically treats `Retry-After` on `202` as a standard poll schedule.
 
-Khi nhận `429 Too Many Requests`, client cần điều chỉnh tần suất và tôn trọng `Retry-After` nếu được cung cấp. Với `503`, áp dụng retry/backoff trong giới hạn và không chuyển sang POST lại để “cho chắc” nếu tác vụ đã được nhận.
+When receiving `429 Too Many Requests`, the client must adjust its cadence and honor `Retry-After` if supplied. On `503`, apply bounded retry/backoff and never fall back to re-sending POST “just to be sure” if the task was already accepted.
 
-### 11.3. Có thể thay polling bằng event hoặc callback không?
+### 11.3. Can events or callbacks replace polling?
 
-Có. Một số hệ thống sử dụng webhook, queue hoặc server-sent events để phát tín hiệu hoàn tất, nhưng chúng cũng có thể đến trễ, lặp hoặc mất. Dù có callback, **tài nguyên trạng thái tra cứu được** vẫn hữu ích để phục hồi sau ngắt kết nối và đối soát. Consumer cần xử lý idempotent, xác thực event và kiểm tra nguồn có thẩm quyền khi kết quả quan trọng.
+Yes. Some systems use webhooks, queues, or server-sent events to signal completion, though these too can arrive late, duplicate, or get lost. Even with callbacks, a **queryable status resource** remains valuable for recovering from disconnects and reconciliation. Consumers should process events idempotently, authenticate callbacks, and verify authoritative state when outcomes are critical.
 
-## 12. Cache và metadata của tài nguyên được tạo, tài nguyên trạng thái
+## 12. Caching and metadata of created resources and status resources
 
-### 12.1. Cache của operation status
+### 12.1. Caching operation status
 
-Tài nguyên trạng thái có thể thay đổi liên tục; cache quá lâu khiến client tiếp tục thấy `PENDING` sau khi tác vụ đã hoàn tất. Với dữ liệu theo quyền người dùng, có thể trả:
+Status resources can change continuously; caching too long causes clients to keep seeing `PENDING` after completion. For user-scoped data, you can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -545,67 +545,67 @@ Cache-Control: private, no-store
 {"operationId":"op_901","status":"RUNNING"}
 ```
 
-Nếu muốn giảm tải bằng cache có kiểm soát, API có thể công bố `ETag` cho trạng thái operation và cho client gửi `If-None-Match`. Khi không đổi, server có thể trả `304 Not Modified` theo quy tắc HTTP; client tái sử dụng bản representation phù hợp đã lưu. Cần định nghĩa thời hạn tươi, quyền truy cập và rủi ro dữ liệu chậm.
+To reduce load via controlled caching, an API can expose `ETag` on operation status and let clients send `If-None-Match`. When unchanged, the server can return `304 Not Modified` per HTTP rules; the client reuses the matching stored representation. Define freshness duration, access control, and stale-data risk.
 
-**Không** giả định `201` hoặc `202` mặc nhiên được cache để mọi người dùng cùng xem; phải tuân thủ `Cache-Control`, quy tắc RFC 9111 và quyền riêng tư. Một response chứa URL báo cáo riêng hoặc định danh tác vụ của người khác có thể tiết lộ dữ liệu.
+**Do not** assume `201` or `202` is cacheable by default for all users to share; obey `Cache-Control`, RFC 9111 rules, and privacy requirements. A response containing a private report URL or someone else's operation ID could leak data.
 
-### 12.2. ETag của tài nguyên kết quả
+### 12.2. ETag of the result resource
 
-Một báo cáo đã hoàn tất có thể có `ETag` hoặc `Last-Modified` để client kiểm tra phiên bản, và `Content-Type`/`Content-Disposition` phù hợp để tải file. Metadata của **kết quả** là khác với trạng thái **operation**: `ETag` trên `/v1/operations/op_901` không nên bị nhầm với validator của tệp `/v1/reports/r_501`.
+A completed report may carry `ETag` or `Last-Modified` for client version checks, and appropriate `Content-Type`/`Content-Disposition` for file downloads. Metadata of the **result** differs from the **operation** status: an `ETag` on `/v1/operations/op_901` must not be confused with the validator of the file `/v1/reports/r_501`.
 
-### 12.3. URL tải có thời hạn
+### 12.3. Expiring download URLs
 
-Nếu kết quả nằm trong object storage và API trả một URL ký có thời hạn, phải quy định thời gian hiệu lực và cách làm mới. Không đưa URL chứa chữ ký dài hạn vào log hoặc response được cache công khai. Nếu client không tải kịp trước khi URL hết hạn, operation vẫn có thể thành công; client cần một cách có quyền để xin liên kết tải mới.
+If results live in object storage and the API returns a time-limited signed URL, document the validity window and renewal flow. Do not place long-lived signed URLs into logs or publicly cached responses. If a client misses downloading before the URL expires, the operation may still have succeeded; the client needs an authorized way to request a fresh download link.
 
-## 13. Bảo mật của Location và status endpoint
+## 13. Security of Location and status endpoints
 
-### 13.1. Địa chỉ theo dõi cũng là dữ liệu cần bảo vệ
+### 13.1. Tracking addresses are also data to protect
 
-Một operation resource có thể tiết lộ người tạo yêu cầu, tên báo cáo, điều kiện lọc, số lượng giao dịch hoặc mã lỗi. Vì vậy:
+An operation resource can reveal the requester, report name, filter criteria, transaction counts, or error codes. Therefore:
 
-1. Yêu cầu xác thực phù hợp với dữ liệu và dịch vụ.
-2. Phân quyền theo **đối tượng và tenant** cho từng `GET /operations/{id}`, kể cả khi ID khó đoán.
-3. Không coi việc sở hữu URL là bằng chứng đã được ủy quyền, trừ khi hệ thống cố ý dùng capability URL với biện pháp bảo vệ cụ thể.
-4. Không trả stack trace, token, định danh nội bộ nhạy cảm hoặc dữ liệu cá nhân không cần thiết trong body trạng thái.
-5. Áp dụng rate limit cho polling, giới hạn việc đoán ID và kiểm soát cache.
+1. Require authentication appropriate to the data and service.
+2. Enforce **object- and tenant-level authorization** on every `GET /operations/{id}`, even if IDs are hard to guess.
+3. Do not treat possessing a URL as proof of authorization, unless intentionally designing capability URLs with dedicated safeguards.
+4. Omit stack traces, tokens, sensitive internal identifiers, or unnecessary personal data from status bodies.
+5. Apply rate limiting to polling, restrict ID enumeration, and control caching.
 
-### 13.2. Location không tự cấp quyền truy cập
+### 13.2. Location does not grant access permissions
 
-Tài nguyên `/v1/reports/r_501` có thể được tạo bởi người dùng A nhưng người dùng B không có quyền truy cập. Việc client nhận `Location` từ một response cũ hoặc log không làm tăng quyền. Khi client theo URL, server phải thực hiện kiểm tra danh tính và chính sách đối tượng tại endpoint đích.
+Resource `/v1/reports/r_501` may have been created by user A while user B has no permission to view it. Obtaining `Location` from an old response or log does not elevate privileges. When a client follows the URL, the server must enforce identity checks and object policies at the target endpoint.
 
-Với redirect sang hostname khác, **không tự chuyển tiếp `Authorization` hoặc cookie**. Chỉ gửi credential đến origin được phép; HTTP library có thể có hành vi redirect khác nhau, cần kiểm thử. Với URL ký có thời hạn, giữ bí mật token trên URL và tránh phát tán qua referrer/log theo chính sách.
+On cross-hostname redirects, **do not automatically forward `Authorization` or cookies**. Send credentials only to allowed origins; HTTP libraries vary in redirect behavior and must be tested. For signed expiring URLs, keep tokens in URLs confidential and prevent leakage via referrer/logs per policy.
 
-### 13.3. Location qua gateway phải tránh open redirect và host spoofing
+### 13.3. Location through gateways must avoid open redirects and host spoofing
 
-Nếu service lấy hostname từ header do client có thể giả mạo rồi ghép vào `Location`, response có thể hướng người dùng tới domain do kẻ tấn công chọn. Cần xác định public base URL từ cấu hình an toàn hoặc metadata từ reverse proxy đáng tin, đồng thời giới hạn redirect host. Không xuất URL nội bộ chưa được cho phép sang phía client.
+If a service reads a spoofable client header for the hostname and injects it into `Location`, responses can steer users to attacker-controlled domains. Determine the public base URL from secure configuration or trusted reverse-proxy metadata, and restrict redirect hosts. Never expose unauthorized internal URLs to clients.
 
-## 14. Mã lỗi và trường hợp biên của quy trình
+## 14. Error codes and workflow edge cases
 
-Các status dưới đây cần được định nghĩa theo **ngữ cảnh request nào**: POST tạo yêu cầu, hay GET trạng thái/kết quả.
+The statuses below must be defined by **which request context** applies: POST creating the request, or GET status/result.
 
-| Status | Trong luồng tạo và theo dõi | Điều cần tránh suy diễn |
+| Status | In creation and tracking flow | What not to infer |
 |---|---|---|
-| `200 OK` | GET trạng thái thành công hoặc thao tác thành công trả representation | `200` từ GET trạng thái không chứng minh operation đã `SUCCEEDED`. |
-| `201 Created` | Tạo tài nguyên chính thành công | Không đồng nghĩa thanh toán, giao hàng hoặc job nền đã hoàn tất hết. |
-| `202 Accepted` | Đã nhận xử lý nhưng chưa hoàn tất | Không cam kết kết quả cuối; `Location` monitor là quy ước API nếu có. |
-| `204 No Content` | Thao tác thành công không trả body | Client không được trông đợi JSON sau header. |
-| `303 See Other` | Trỏ tới tài nguyên khác để đọc kết quả | Không phải yêu cầu phát lại POST cùng body. |
-| `400 Bad Request` | Request sai cú pháp hoặc quy tắc request | Không tự retry y nguyên khi chưa sửa. |
-| `401 Unauthorized` | Thiếu/sai credential | Không bỏ qua xác thực khi theo URI trong `Location`. |
-| `403 Forbidden` | Không có quyền truy cập resource/operation | Không xem ID task là vé truy cập tự động. |
-| `404 Not Found` | Không tìm thấy hoặc che giấu sự tồn tại | Khi tra cứu sau timeout, chưa chắc request đầu chưa xảy ra. |
-| `409 Conflict` | Trùng idempotency key với payload khác, hoặc xung đột nghiệp vụ theo hợp đồng | Không retry cùng dữ liệu một cách mù quáng. |
-| `410 Gone` | Tài nguyên theo dõi đã bị xóa và tình trạng được biết là không còn sẵn | Không hiểu là thao tác nghiệp vụ trước kia chưa thành công. |
-| `429 Too Many Requests` | Poll quá nhanh hoặc vượt hạn mức | Điều chỉnh lịch, tôn trọng `Retry-After` nếu có. |
-| `500`/`502`/`503`/`504` | Lỗi dịch vụ hoặc tầng trung gian | Không kết luận chắc chắn tạo tài nguyên/tác vụ đã rollback. |
+| `200 OK` | GET status succeeded or operation succeeded returning representation | `200` from GET status does not prove the operation `SUCCEEDED`. |
+| `201 Created` | Primary resource creation succeeded | Does not mean payment, shipping, or background jobs all finished. |
+| `202 Accepted` | Accepted for processing, not yet completed | Does not commit to final outcome; monitoring `Location` is an API convention if used. |
+| `204 No Content` | Operation succeeded with no body | Client must not expect JSON after headers. |
+| `303 See Other` | Points to another resource to read the outcome | Not an instruction to replay POST with the same body. |
+| `400 Bad Request` | Request syntax or request rules invalid | Do not retry identically without fixing. |
+| `401 Unauthorized` | Missing/invalid credentials | Do not skip authentication when following a `Location` URI. |
+| `403 Forbidden` | No permission to access resource/operation | Do not treat task ID as an automatic access ticket. |
+| `404 Not Found` | Not found or existence concealed | When looking up after a timeout, does not prove the initial request never happened. |
+| `409 Conflict` | Idempotency key reused with different payload, or business conflict per contract | Do not blindly retry with the same data. |
+| `410 Gone` | Tracking resource was purged and status is known unavailable | Does not mean the earlier business operation failed. |
+| `429 Too Many Requests` | Polling too fast or quota exceeded | Adjust schedule, honor `Retry-After` if present. |
+| `500`/`502`/`503`/`504` | Service or intermediary error | Do not conclude with certainty that resource creation/task rolled back. |
 
-### Phân biệt lỗi GET status với trạng thái FAILED
+### Distinguishing GET status failure from FAILED task state
 
-Nếu `GET /v1/operations/op_901` thành công và body ghi `"status":"FAILED"`, đó là **thông tin về tác vụ thất bại**. Nếu chính hệ thống theo dõi không thể truy vấn dữ liệu, nó có thể trả `503` hoặc lỗi phù hợp; lúc đó client **chưa có bằng chứng trạng thái cuối**. Hai trường hợp nên được phân biệt trong log, metric và giao diện người dùng.
+If `GET /v1/operations/op_901` succeeds and the body says `"status":"FAILED"`, that is **information about a failed task**. If the tracking system itself cannot query its store, it may return `503` or an appropriate error; in that case the client **does not yet have evidence of the final state**. Keep the two cases distinct in logs, metrics, and UI.
 
-### Problem Details cho lỗi đồng bộ
+### Problem Details for synchronous errors
 
-Với response lỗi có body, API có thể dùng `application/problem+json` theo RFC 9457:
+For error responses with a body, an API can use `application/problem+json` per RFC 9457:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -620,23 +620,23 @@ Cache-Control: no-store
 }
 ```
 
-Nhưng Problem Details không giúp client khi **response bị mất hoàn toàn**. Khả năng tra cứu theo key và nguồn có thẩm quyền vẫn là phần cốt lõi của hợp đồng.
+However, Problem Details does not help when a **response is completely lost**. Key-based lookup and authoritative state sources remain core parts of the contract.
 
-## 15. Khả năng tương thích khi thay đổi URL hoặc trạng thái
+## 15. Compatibility when changing URLs or states
 
-Client có thể lưu `Location` trong database, bookmark hoặc tác vụ nền. Khi server thay đổi cấu trúc URL, cần xem **URI được công bố là một phần của hợp đồng có thể tồn tại lâu dài**.
+Clients may persist `Location` in databases, bookmarks, or background jobs. When changing URL structures, treat **published URIs as long-lived parts of the contract**.
 
-Những nguyên tắc giúp giảm lỗi:
+Principles to reduce breakage:
 
-- Không làm gãy các URI tài nguyên đã tạo nếu có thể; nếu di chuyển, dùng redirect có kiểm soát khi phù hợp, lưu ý khác biệt `303`/`307`/`308` và phương thức được phát lại.
-- Với operation có thời gian sống ngắn, công bố chính sách hết hạn để client không kỳ vọng theo dõi mãi mãi.
-- Tránh thay đổi `status` từ `SUCCEEDED` sang `DONE` mà không có chiến lược mở rộng enum; client cũ có thể không hiểu.
-- Nếu trước đây `Location` của `202` trỏ đến operation, không tự đổi sang URL file kết quả khi công việc vẫn chưa hoàn tất.
-- Có thể thêm link `result` mới bên cạnh `statusUrl` cũ, nhưng cần nêu rõ quan hệ và thời điểm link xuất hiện.
-- Nếu dùng URL tuyệt đối, cân nhắc môi trường staging/production, gateway, hostname và TLS khi nâng cấp.
-- Khi công bố hợp đồng bằng OpenAPI, mô tả response headers (`Location`), media type, schema của `201`/`202`, lỗi, redirect và điều kiện truy cập.
+- Avoid breaking existing created resource URIs when possible; if moving them, use controlled redirects when suitable, mindful of `303`/`307`/`308` differences and replayed methods.
+- For short-lived operations, publish the expiration policy so clients do not expect infinite tracking.
+- Avoid renaming `status` from `SUCCEEDED` to `DONE` without an enum evolution strategy; older clients may not recognize it.
+- If `202`'s `Location` previously pointed to the operation, do not silently switch it to the result file URL while the work is still unfinished.
+- A new `result` link can be added alongside an existing `statusUrl`, provided its relation and availability timing are documented.
+- When using absolute URLs, account for staging/production environments, gateways, hostnames, and TLS during upgrades.
+- When publishing contracts with OpenAPI, document response headers (`Location`), media types, `201`/`202` schemas, errors, redirects, and access requirements.
 
-Một ví dụ mô tả **ý tưởng** (không phải tài liệu OpenAPI hoàn chỉnh):
+An **illustrative conceptual example** (not a complete OpenAPI spec):
 
 ```yaml
 operation: requestReportExport
@@ -661,53 +661,53 @@ recovery:
   pollRate: bounded-by-contract
 ```
 
-Để triển khai thực tế, các trường ví dụ phải được chuyển sang schema và response hợp lệ của công cụ định nghĩa contract đang dùng. Đừng chỉ ghi `Location` trong tài liệu mà quên test response khi đi qua API gateway.
+For real implementation, convert illustrative fields into valid schemas and responses in your chosen contract tool. Never document `Location` in specs while forgetting to test responses traversing the API gateway.
 
-## 16. Các lỗi thiết kế phổ biến
+## 16. Common design mistakes
 
-| Thiết kế sai | Hậu quả | Cách cải thiện |
+| Flawed design | Consequence | Improvement |
 |---|---|---|
-| POST tạo đơn trả `201` nhưng `Location` trỏ đến collection `/v1/orders` | Client không tìm được đơn vừa tạo | Trả URI của tài nguyên chính `/v1/orders/{id}`. |
-| Tác vụ còn chờ nhưng server trả `201` với `Location` của file chưa có | Client GET nhận `404` và hiểu sai thành thất bại | Dùng `202` + URL theo dõi theo hợp đồng, hoặc giải thích rõ job resource đã được tạo. |
-| Server trả `202` nhưng không có cách lấy kết quả sau đó | Client không biết lúc nào thành công/thất bại | Công bố operation ID và status URL hoặc callback có cơ chế phục hồi. |
-| Client nghĩ `Location` của mọi `202` luôn là tài nguyên cuối | GET sai đích hoặc diễn giải sai trạng thái | Định nghĩa rõ URI đó là **operation/status** hay **result**. |
-| Dùng `Content-Location` để chỉ nơi poll | Sai ý nghĩa representation của HTTP | Dùng URL trong body/`Location` theo quy ước/`Link` có relation rõ. |
-| Backend trả URL `http://service.internal:8080/...` | Client không truy cập được hoặc lộ hostname nội bộ | Tạo URI công khai qua cấu hình tin cậy/gateway. |
-| Client nối `o_204` sau URL request thay vì đọc `Location` | Sai prefix/version/tenant | Giải quyết URI reference chính xác, tôn trọng đích công bố. |
-| GET trạng thái `200`/`FAILED` bị UI báo “Hoàn thành” | Nhầm thành công HTTP với kết quả nghiệp vụ | Kiểm tra `status` và kết quả cuối của operation. |
-| Poll liên tục mỗi 100 ms | Quá tải status service | Poll có giới hạn, backoff/jitter, rate limit, event khi thích hợp. |
-| Khi POST timeout, tạo key mới và gửi lại | Có thể tạo hai tài nguyên/tác vụ | Giữ cùng idempotency key; tra cứu/đối soát. |
-| GET operation theo ID bất kỳ không kiểm tra tenant | Lộ trạng thái và dữ liệu tác vụ người khác | Phân quyền đối tượng trên từng GET và link kết quả. |
-| Trả URL kết quả ký có hạn rồi cache công khai | Rò rỉ token truy cập và liên kết nhạy cảm | Quy định cache/TTL và kiểm soát truy cập phù hợp. |
+| POST creating order returns `201` with `Location` pointing to collection `/v1/orders` | Client cannot locate newly created order | Return URI of primary resource `/v1/orders/{id}`. |
+| Task still pending yet server returns `201` with `Location` of uncreated file | Client GETs `404` and misinterprets as failure | Use `202` + tracking URL per contract, or clarify that a job resource was created. |
+| Server returns `202` with no way to fetch outcome later | Client never knows if it succeeded/failed | Publish operation ID and status URL, or callbacks with recovery. |
+| Client assumes every `202` `Location` is always the final resource | GETs wrong target or misreads state | Document clearly whether URI is **operation/status** or **result**. |
+| Using `Content-Location` to indicate polling endpoint | Violates HTTP representation semantics | Use URL in body/`Location` by convention/`Link` with clear relation. |
+| Backend returns `http://service.internal:8080/...` | Unreachable for client or leaks internal hostname | Generate public URIs via trusted config/gateway. |
+| Client appends `o_204` after request URL instead of reading `Location` | Breaks prefixes/versions/tenants | Resolve URI references properly, honoring published targets. |
+| GET status `200`/`FAILED` shown by UI as “Completed” | Confuses HTTP success with business outcome | Inspect `status` and final operation result. |
+| Polling continuously every 100 ms | Overloads status service | Bounded polling, backoff/jitter, rate limits, events where suitable. |
+| On POST timeout, generate a new key and resend | Risks creating duplicate resources/tasks | Reuse same idempotency key; lookup/reconcile. |
+| GET operation by any ID without tenant check | Leaks other users' task states and data | Object-level authorization on every GET and result link. |
+| Returning signed expiring result URL with public cache headers | Leaks access tokens and sensitive links | Configure proper cache/TTL and access controls. |
 
-## 17. Checklist kiểm thử hợp đồng
+## 17. Contract testing checklist
 
-Kiểm thử nên đi qua **endpoint công khai như client thật sử dụng**, không chỉ gọi trực tiếp service trong mạng nội bộ.
+Testing should go through the **public endpoint just as real clients do**, not merely calling internal services directly.
 
-| Kịch bản | Kiểm tra kỳ vọng |
+| Scenario | Expected check |
 |---|---|
-| POST tạo tài nguyên thành công | `201`, `Location` xác định đúng tài nguyên chính, GET được theo quyền. |
-| POST tạo tài nguyên với một ID không được phép đặt trước | Server cấp ID an toàn, client không điều khiển URI đích tùy tiện. |
-| Request có nhiều hiệu ứng phụ | `Location` chỉ tài nguyên chính, body/link mô tả tài nguyên liên quan khi cần. |
-| Response 201 không có body | Client vẫn biết URI và không đợi JSON nếu hợp đồng không trả. |
-| POST tác vụ lâu | `202`, URL theo dõi theo quy ước, body nói rõ chưa hoàn tất. |
-| GET status đang chạy | `200` + `RUNNING`/`PENDING`, không tự coi operation thành công. |
-| GET status kết thúc thành công | `SUCCEEDED` và link kết quả GET được theo quyền. |
-| GET status kết thúc thất bại | `FAILED` + lỗi có cấu trúc, không lẫn với lỗi GET status. |
-| Chuyển hướng 303 | `Location` trỏ đúng kết quả, client dùng phương thức thích hợp. |
-| Location tương đối và qua gateway | Resolve đúng URI ngoài, không lộ địa chỉ nội bộ. |
-| Location tới host không được phép | Client không tự gửi credential hoặc gọi đích nội bộ. |
-| POST đã commit nhưng response bị mất | Retry cùng key/tra cứu không tạo trùng, khôi phục được URI gốc. |
-| POST cùng key nhưng payload khác | Bị từ chối nhất quán, không trả nhầm dữ liệu khách khác. |
-| Poll song song/cực nhanh | Có giới hạn, không tạo tải tăng không kiểm soát; xử lý `429`. |
-| Operation đã hết thời gian lưu | `404`/`410` theo hợp đồng; không báo tác vụ chắc chắn thất bại. |
-| User khác tenant truy cập operation | Không được xem status/metadata/kết quả trái quyền. |
-| Thay đổi tên miền và prefix tại proxy | Response `Location` vẫn công bố URL hợp lệ cho client. |
-| Tài nguyên kết quả cache/ETag | Không trộn validator giữa operation và result; không cache dữ liệu riêng công khai. |
+| POST creates resource successfully | `201`, `Location` identifies primary resource, GET works per permissions. |
+| POST creates resource with unauthorized preset ID | Server assigns safe ID; client cannot arbitrarily control target URI. |
+| Request has multiple side effects | `Location` identifies primary resource; body/links describe related resources when needed. |
+| 201 response without body | Client still knows URI and does not expect JSON if contract omits it. |
+| POST long-running task | `202`, tracking URL per convention, body clarifies work is unfinished. |
+| GET status while running | `200` + `RUNNING`/`PENDING`, not treated as operation success. |
+| GET status finished successfully | `SUCCEEDED` and result link GET-able per permissions. |
+| GET status finished with failure | `FAILED` + structured error, distinct from GET status failure. |
+| 303 redirect | `Location` points to result; client uses appropriate method. |
+| Relative Location and through gateway | Resolves to proper external URI, no internal addresses leaked. |
+| Location pointing to disallowed host | Client does not automatically send credentials or call internal targets. |
+| POST committed yet response lost | Retry with same key/lookup avoids duplicates and recovers original URI. |
+| POST same key with different payload | Rejected consistently, never returns wrong customer's data. |
+| Concurrent/rapid polling | Bounded, avoids uncontrolled load spikes; handles `429`. |
+| Expired operation retention | `404`/`410` per contract; does not claim task definitely failed. |
+| Cross-tenant user accesses operation | Blocked from seeing status/metadata/results without permission. |
+| Proxy domain and prefix changes | `Location` response still publishes valid client URL. |
+| Result resource caching/ETag | Never mixes validators between operation and result; never publicly caches private data. |
 
-### Thử bằng curl trong môi trường test
+### Testing with curl in a test environment
 
-Tạo tài nguyên:
+Creating a resource:
 
 ```bash
 curl -i --max-time 10 \
@@ -718,7 +718,7 @@ curl -i --max-time 10 \
   'https://api.example.test/v1/orders'
 ```
 
-Theo dõi một tác vụ **đã được tạo trong môi trường test**:
+Tracking an operation **already created in a test environment**:
 
 ```bash
 curl -i --max-time 10 \
@@ -726,11 +726,11 @@ curl -i --max-time 10 \
   'https://api.example.test/v1/operations/op_901'
 ```
 
-`example.test` là miền ví dụ. Nếu API thật yêu cầu xác thực, dùng credential được quản lý an toàn, không ghi token thật vào shell history hay log. Kiểm tra **status, header `Location`, body và trạng thái nghiệp vụ thực tế**; không coi test đạt chỉ vì response có chuỗi URL.
+`example.test` is an example domain. If a real API requires authentication, use securely managed credentials and never record real tokens in shell history or logs. Verify **status, `Location` header, body, and actual business state**; do not treat a test as passing solely because the response contains a URL string.
 
-## 18. Bài tập tình huống: dịch vụ tạo báo cáo doanh thu
+## 18. Scenario exercise: revenue report generation service
 
-Một nhóm phát triển triển khai API:
+A development team implements an API:
 
 ```text
 POST /v1/revenue-reports
@@ -738,43 +738,43 @@ GET  /v1/revenue-reports/{reportId}
 GET  /v1/report-operations/{operationId}
 ```
 
-Yêu cầu: báo cáo nhỏ có thể tạo ngay, báo cáo lớn mất vài phút. Client muốn theo dõi tiến trình, không tạo báo cáo trùng khi mạng chập chờn, chỉ chủ sở hữu được xem kết quả và các URL phải hoạt động qua reverse proxy.
+Requirements: small reports can be generated immediately, while large reports take several minutes. Clients want to track progress, avoid duplicate reports on flaky networks, restrict viewing results to owners, and ensure URLs work behind a reverse proxy.
 
-Nhóm đang đề xuất:
+The team currently proposes:
 
-- Với mọi POST, trả `201 Created`, `Location: /v1/revenue-reports/r_501` ngay cả khi worker chưa tạo file.
-- Khi báo cáo lớn chưa xong, `GET /revenue-reports/r_501` trả `404`.
-- Client timeout sẽ tự gửi POST lại bằng key mới.
-- Mọi response `202` sẽ được coi là “báo cáo thành công”.
-- Backend đặt `Location: http://reports.internal:8080/report/r_501`.
-- `GET /report-operations/op_901` không kiểm tra tenant vì ID có dạng UUID.
+- For all POSTs, return `201 Created`, `Location: /v1/revenue-reports/r_501` even before the worker creates the file.
+- When a large report is not done yet, `GET /revenue-reports/r_501` returns `404`.
+- Timed-out clients automatically resend POST with a new key.
+- Any `202` response is treated as “report succeeded”.
+- The backend sets `Location: http://reports.internal:8080/report/r_501`.
+- `GET /report-operations/op_901` skips tenant checks because IDs are UUIDs.
 
-**Hãy trả lời:**
+**Answer the following:**
 
-1. Đề xuất status và `Location` phù hợp cho hai trường hợp tạo ngay và chạy nền.
-2. Với tác vụ nền, thiết kế representation của status resource qua các trạng thái `PENDING`, `RUNNING`, `SUCCEEDED` và `FAILED`.
-3. Có thể dùng `303 See Other` ở bước nào và nó khác `307` ra sao?
-4. Vì sao `404` của URL báo cáo chưa có hoặc `504` của gateway chưa đủ chứng minh POST thất bại?
-5. Cần dùng idempotency key và endpoint tra cứu như thế nào để phục hồi sau khi response POST bị mất?
-6. Kiểm thử nào chứng minh không lộ URL nội bộ, không lộ dữ liệu tenant khác và không poll quá mức?
-7. Nếu operation đã `SUCCEEDED` nhưng URL ký tải file hết hạn, có nghĩa tác vụ thất bại không? Cần công bố cơ chế gì?
+1. Propose appropriate statuses and `Location` values for immediate creation vs. background execution.
+2. For background execution, design the status resource representation across `PENDING`, `RUNNING`, `SUCCEEDED`, and `FAILED`.
+3. At which step could `303 See Other` be used, and how does it differ from `307`?
+4. Why are `404` on the uncreated report URL or `504` from the gateway insufficient to prove the POST failed?
+5. How should idempotency keys and lookup endpoints be used to recover when the POST response is lost?
+6. Which tests prove internal URLs are not leaked, cross-tenant data is not exposed, and polling is bounded?
+7. If the operation already `SUCCEEDED` yet the signed download URL expired, does that mean the task failed? What mechanism should be published?
 
-**Gợi ý giải quyết:**
+**Suggested solutions:**
 
-- **(1)** Báo cáo đã tạo xong có thể trả `201` + `Location: /v1/revenue-reports/r_501`. Tác vụ chưa xong có thể trả `202` + `Location: /v1/report-operations/op_901` **theo quy ước đã tài liệu hóa**, cùng ID và status trong body.
-- **(2)** Mỗi operation có ID, status, thời điểm cập nhật; `SUCCEEDED` trả link tới báo cáo; `FAILED` trả mã lý do có cấu trúc. `200` của GET status chỉ xác nhận việc đọc thành công.
-- **(3)** `303` có thể chuyển client đến tài nguyên báo cáo hoàn chỉnh để GET. `307` giữ method/body khi redirect, không phù hợp để thay thế một luồng “POST xong, hãy GET kết quả” mà không cân nhắc cụ thể.
-- **(4)** Báo cáo chưa tồn tại không có nghĩa task chưa chạy; `504` không bảo đảm backend rollback. Client phải tra cứu trạng thái/đối soát.
-- **(5)** Client tạo key ổn định cho một ý định xuất báo cáo trước khi gửi; server ràng buộc key và payload, trả cùng operation hoặc kết quả khi retry trong phạm vi cam kết.
-- **(6)** Kiểm thử qua gateway để bảo đảm `Location` dùng public HTTPS URL, không có host nội bộ; thử cross-tenant GET operation/result bị chặn; thử polling vượt ngưỡng nhận xử lý rate limit.
-- **(7)** Không. Task vẫn `SUCCEEDED`; client cần cơ chế được ủy quyền để lấy URL tải mới hoặc yêu cầu truy xuất kết quả theo hợp đồng và thời gian lưu.
+- **(1)** A finished report can return `201` + `Location: /v1/revenue-reports/r_501`. An unfinished task can return `202` + `Location: /v1/report-operations/op_901` **per documented convention**, with ID and status in the body.
+- **(2)** Each operation has ID, status, and update timestamps; `SUCCEEDED` returns a link to the report; `FAILED` returns a structured reason code. `200` on GET status confirms only that reading succeeded.
+- **(3)** `303` can direct the client to the completed report resource to GET. `307` preserves method/body on redirect, making it unsuitable for replacing a “POST then GET result” flow without specific justification.
+- **(4)** Report nonexistence does not mean the task isn't running; `504` does not guarantee backend rollback. Clients must query status or reconcile.
+- **(5)** The client generates a stable key per export intent before sending; the server binds key and payload, returning the same operation or result on retries within the committed window.
+- **(6)** Test through the gateway to verify `Location` uses public HTTPS URLs with no internal hosts; verify cross-tenant GET on operation/result is blocked; verify excessive polling hits rate limiting.
+- **(7)** No. The task remains `SUCCEEDED`; the client needs an authorized mechanism to fetch a fresh download URL or request result retrieval per contract and retention period.
 
-**Bài tập mở rộng:** Viết OpenAPI response definitions cho `201`, `202` và `303` (bao gồm `Location`, body, schema lỗi); sau đó viết một test giả lập “backend đã commit operation nhưng gateway làm mất response” và kiểm tra client khôi phục được đúng `operationId`.
+**Extension exercise:** Write OpenAPI response definitions for `201`, `202`, and `303` (including `Location`, body, and error schemas); then write a test simulating “backend committed operation but gateway dropped the response” and verify the client recovers the exact `operationId`.
 
-## 19. Kết luận
+## 19. Conclusion
 
-**`Location` là metadata mang ý nghĩa theo mã trạng thái, không phải một URL có ý nghĩa cố định trong mọi response.** Với `201 Created`, nó thường chỉ tài nguyên chính mới được tạo; với `3xx`, nó chỉ đích chuyển hướng. Với `202 Accepted`, API **có thể chủ động dùng `Location` làm URI theo dõi tác vụ** nhưng phải công bố rõ quy ước đó và cung cấp schema trạng thái để client không nhầm tiếp nhận với hoàn tất.
+**`Location` is status-dependent metadata, not a URL with a fixed meaning across all responses.** With `201 Created`, it usually identifies the primary newly created resource; with `3xx`, it identifies the redirect target. With `202 Accepted`, an API **may intentionally use `Location` as a task tracking URI**, provided it documents that convention clearly and supplies a status schema so clients do not confuse acceptance with completion.
 
-Một thiết kế tích hợp tốt đi xa hơn một header: URI phải giải quyết đúng qua gateway, tài nguyên theo dõi cần phân quyền và thời gian sống, client phải có polling có giới hạn hoặc cơ chế thông báo phù hợp, và các thao tác ghi cần định danh ý định/đối soát để phục hồi khi response mất. Hãy kiểm thử cả **kết quả HTTP lẫn trạng thái nghiệp vụ**, bởi một response bị mất không tự chứng minh rằng server chưa thực hiện công việc.
+Good integration design goes beyond a single header: URIs must resolve properly through gateways, tracking resources need authorization and lifetimes, clients need bounded polling or suitable notifications, and write operations need intent identifiers/reconciliation to recover from lost responses. Test both **HTTP outcomes and business states**, because a missing response never proves the server did not perform the work.
 
-**Tài liệu tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (status 201/202/303, `Location`, `Content-Location`, method); [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986) (relative URI reference và resolution); [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288) (quan hệ liên kết); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (biểu diễn lỗi); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (mô tả response headers và schema); [W3C Trace Context](https://www.w3.org/TR/trace-context/) (truy vết xuyên dịch vụ).
+**References:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (`201`/`202`/`303` statuses, `Location`, `Content-Location`, methods); [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986) (relative URI references and resolution); [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288) (link relations); [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457) (error representation); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (documenting response headers and schemas); [W3C Trace Context](https://www.w3.org/TR/trace-context/) (cross-service tracing).

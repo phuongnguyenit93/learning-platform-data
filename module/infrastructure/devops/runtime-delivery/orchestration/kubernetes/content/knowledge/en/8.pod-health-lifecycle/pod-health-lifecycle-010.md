@@ -1,202 +1,202 @@
-# Phân biệt container restart với việc Pod bị xóa hoặc được controller thay thế
+# Distinguishing Container Restarts From Pod Deletion or Controller Replacement
 
-## 1. Vì sao cần phân biệt hai loại thay đổi?
+## 1. Why Must You Distinguish These Two Types of Changes?
 
-Trong Kubernetes, kỹ sư vận hành thường thấy thông báo như `RESTARTS=3`, `CrashLoopBackOff` hoặc một Pod cũ biến mất và Pod có tên khác xuất hiện. Các hiện tượng này trông giống nhau ở góc nhìn ứng dụng — tiến trình phải khởi động lại — nhưng **cơ chế và cách chẩn đoán rất khác nhau**:
+In Kubernetes, operations engineers frequently see alerts like `RESTARTS=3`, `CrashLoopBackOff`, or an old Pod disappearing while a differently named Pod takes its place. From the application's perspective these look similar—the process had to start again—yet **their mechanics and diagnostics are completely different**:
 
-- **Container restart:** kubelet khởi động một *container instance mới bên trong cùng Pod object*. Danh tính Pod (`metadata.uid`) giữ nguyên, trong khi ID container thay đổi; bộ đếm `restartCount` thường tăng.
-- **Pod bị xóa và tạo thay thế:** object Pod cũ bước vào quá trình kết thúc và bị xóa; controller như ReplicaSet tạo một **Pod object mới có UID mới** để tiếp tục đáp ứng số lượng replica mong muốn. Bộ đếm restart của Pod mới không tiếp tục từ Pod cũ.
-- **Rollout của Deployment:** một cập nhật `spec.template` có thể khiến Deployment controller tạo ReplicaSet/Pod mới. Đây là **thay thế Pod theo cấu hình mong muốn**, ngay cả khi lệnh được dùng mang tên `kubectl rollout restart`.
+- **Container restart:** the kubelet starts a *new container instance inside the same Pod object*. The Pod identity (`metadata.uid`) remains unchanged while the container ID changes; the `restartCount` counter usually increments.
+- **Pod deletion and replacement:** the old Pod object enters termination and is deleted; a controller like a ReplicaSet creates a **new Pod object with a new UID** to keep satisfying desired replicas. The new Pod's restart counter does not carry over from the old Pod.
+- **Deployment rollout:** updating `spec.template` causes the Deployment controller to create new ReplicaSets/Pods. This is **Pod replacement toward a new desired configuration**, even when triggered by `kubectl rollout restart`.
 
-Phân biệt đúng giúp trả lời hai câu hỏi khác nhau: “**Tại sao tiến trình trong Pod này phải chạy lại?**” và “**Tại sao Pod này bị chấm dứt, rồi một Pod khác xuất hiện?**”
+Distinguishing them properly answers two different questions: "**Why did the process inside this Pod have to restart?**" versus "**Why was this Pod terminated and replaced by another Pod?**"
 
-Bài thuộc chương **Sức khỏe và vòng đời** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Kiến thức này hỗ trợ thực hành triển khai, cập nhật, giám sát và khắc phục sự cố Pod/Deployment/Service trên cluster theo trạng thái mong muốn; đồng thời liên hệ với scheduling, networking, lưu trữ, RBAC và autoscaling.
+This lesson belongs to the **Health and Lifecycle** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. This knowledge supports deploying, updating, monitoring, and troubleshooting Pods, Deployments, and Services on a cluster under desired state, while connecting to scheduling, networking, storage, RBAC, and autoscaling.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dùng Pod UID, tên Pod, container ID, `restartCount`, Pod phase, conditions và owner reference để nhận diện chính xác hiện tượng.
-2. Giải thích tác động của `restartPolicy`, lỗi tiến trình, liveness/startup probe và OOM tới container restart.
-3. Giải thích ReplicaSet thay thế Pod sau khi xóa, node eviction hoặc Pod failure; phân biệt với rolling update và `rollout restart`.
-4. Đọc sự kiện, trạng thái trước đó, log hiện tại/log trước và giới hạn lưu trữ bằng `kubectl`.
-5. Tự tái hiện **restart cùng Pod UID** và **thay thế bằng Pod UID mới** trên cluster lab an toàn.
-6. Thiết kế cách giám sát phù hợp, tránh gộp container restart, Pod churn và rollout thành một chỉ số “số lần ứng dụng khởi động lại”.
+1. Use Pod UID, Pod name, container ID, `restartCount`, Pod phase, conditions, and owner references to identify each event accurately.
+2. Explain how `restartPolicy`, process errors, liveness/startup probes, and OOM trigger container restarts.
+3. Explain how ReplicaSets replace Pods after deletions, node evictions, or Pod failures, and distinguish that from rolling updates and `rollout restart`.
+4. Inspect Events, previous statuses, current/previous logs, and log retention limits with `kubectl`.
+5. Reproduce both **same-Pod-UID restart** and **new-Pod-UID replacement** safely on a lab cluster.
+6. Design monitoring that avoids lumping container restarts, Pod churn, and rollouts into one ambiguous "app restarts" metric.
 
-> **Giới hạn thực hành:** Lab cố tình gây lỗi probe và xóa một Pod do Deployment quản lý. Chỉ chạy trong namespace thử nghiệm và context đã được xác nhận. Không dùng các lệnh gây lỗi này trên workload production.
+> **Practice boundaries:** This lab intentionally triggers a probe failure and deletes a Deployment-managed Pod. Run only in a verified test namespace and context. Never execute these disruptive steps against production workloads.
 
-## 2. Mô hình ba lớp: Deployment, Pod và container instance
+## 2. Three-Layer Model: Deployment, Pod, and Container Instance
 
-Một ứng dụng sử dụng Deployment thường đi qua ba cấp điều khiển:
+An application running via a Deployment spans three control layers:
 
 ```mermaid
 flowchart TB
-    D["Deployment: replicas=1, Pod template"] --> R["ReplicaSet: bảo đảm 1 Pod phù hợp"]
+    D["Deployment: replicas=1, Pod template"] --> R["ReplicaSet: ensures 1 matching Pod"]
     R --> P1["Pod P1, UID=uid-p1"]
     P1 --> C1["Container instance C1"]
-    P1 --> C2["Container instance C2 sau restart"]
-    R -. "Pod P1 bị xóa; ReplicaSet tạo thay thế" .-> P2["Pod P2, UID=uid-p2"]
+    P1 --> C2["Container instance C2 after restart"]
+    R -. "Pod P1 deleted; ReplicaSet creates replacement" .-> P2["Pod P2, UID=uid-p2"]
     P2 --> C3["Container instance C3"]
 ```
 
-Các mối quan hệ cần nhớ:
+Key relationships to keep in mind:
 
-| Cấp | Trường/định danh quan trọng | Ai quản lý? | Khi nào thay đổi? |
+| Layer | Key Fields / Identifiers | Managed By | When Does It Change? |
 | --- | --- | --- | --- |
-| **Deployment** | `metadata.uid`, `metadata.generation`, `spec.replicas`, `spec.template` | Deployment controller | Khi cấu hình mong muốn thay đổi, scaling, rollout |
-| **ReplicaSet** | `metadata.uid`, `spec.replicas`, `ownerReferences` | Deployment/ReplicaSet controller | Được tạo hoặc điều chỉnh để duy trì số Pod của phiên bản template |
-| **Pod** | `metadata.name`, `metadata.uid`, `metadata.creationTimestamp`, `metadata.deletionTimestamp` | API server, controller và kubelet theo vai trò | Khi object Pod được tạo, bị xóa, bị đánh dấu kết thúc |
-| **Container instance** | `status.containerStatuses[].containerID`, `restartCount`, `state`, `lastState` | Kubelet/container runtime của node | Khi container bắt đầu, thoát hoặc được kubelet tạo lại |
-| **Ứng dụng bên trong container** | PID, exit code, health endpoint, logs | Tiến trình ứng dụng | Khi khởi động, crash, deadlock, hoàn tất hoặc nhận tín hiệu kết thúc |
+| **Deployment** | `metadata.uid`, `metadata.generation`, `spec.replicas`, `spec.template` | Deployment controller | Desired config updates, scaling, rollouts |
+| **ReplicaSet** | `metadata.uid`, `spec.replicas`, `ownerReferences` | Deployment/ReplicaSet controller | Created or adjusted to maintain Pods for a template revision |
+| **Pod** | `metadata.name`, `metadata.uid`, `metadata.creationTimestamp`, `metadata.deletionTimestamp` | API server, controllers, and kubelet by role | When a Pod object is created, deleted, or marked terminating |
+| **Container instance** | `status.containerStatuses[].containerID`, `restartCount`, `state`, `lastState` | Node kubelet / container runtime | When a container starts, exits, or is recreated by kubelet |
+| **App inside container** | PID, exit code, health endpoints, logs | Application process | Startup, crash, deadlock, completion, or stop signal |
 
-Một Pod có thể chứa nhiều container. Mỗi container có `restartCount` riêng trong `status.containerStatuses[]`; init container và native sidecar có trạng thái riêng ở `status.initContainerStatuses[]`. Không tính tổng các bộ đếm như một giá trị “số lần Pod restart” do Kubernetes cung cấp sẵn.
+A Pod can host multiple containers. Each container tracks its own `restartCount` in `status.containerStatuses[]`; init containers and native sidecars track status in `status.initContainerStatuses[]`. Do not treat the sum of counters as a native Kubernetes "Pod restarts" metric.
 
-### 2.1. UID mới là khóa nhận dạng Pod đáng tin cậy
+### 2.1. UID Is the Reliable Key for Pod Identity
 
-Pod có hai thông tin dễ bị nhầm:
+Pods have two easily confused identifiers:
 
-- `metadata.name` là tên hiển thị trong namespace. Deployment/ReplicaSet thường tạo Pod có phần hậu tố ngẫu nhiên; StatefulSet thường tái sử dụng tên ổn định như `db-0` sau khi thay Pod.
-- `metadata.uid` là định danh duy nhất của **một lần tạo object**. Khi Pod bị xóa và được tạo lại, UID mới được cấp dù tên có thể giống trước.
+- `metadata.name` is the display name in a namespace. Deployments/ReplicaSets usually append random suffixes; StatefulSets typically reuse stable ordinal names like `db-0` across replacements.
+- `metadata.uid` uniquely identifies **one object creation**. When a Pod is deleted and recreated, a new UID is issued even if the name looks identical.
 
-Vì vậy, một dashboard gom dữ liệu theo **chỉ tên Pod** có thể bỏ sót thay thế của StatefulSet. Khi điều tra vòng đời, nên lưu **cluster + namespace + Pod UID + container name/container ID + timestamp**.
+Consequently, dashboards aggregating solely by **Pod name** can miss StatefulSet replacements. When tracking lifecycle events, record **cluster + namespace + Pod UID + container name/container ID + timestamp**.
 
-### 2.2. Minh họa cùng một ứng dụng qua ba thời điểm
+### 2.2. Illustrating One Application Across Three Moments
 
-Các ID dưới đây là **nhãn minh họa**, không phải giá trị lấy từ cluster thật.
+IDs below are **illustrative labels**, not values from a real cluster.
 
-| Thời điểm | Pod name | Pod UID | Container ID | Restart count |
+| Time | Pod Name | Pod UID | Container ID | Restart Count |
 | --- | --- | --- | --- | ---: |
-| T0: ứng dụng chạy lần đầu | `web-abc` | `pod-uid-1` | `container-101` | 0 |
-| T1: tiến trình crash, kubelet restart | `web-abc` | `pod-uid-1` | `container-102` | 1 |
-| T2: Pod cũ bị xóa, ReplicaSet tạo thay thế | `web-def` | `pod-uid-2` | `container-201` | 0 |
+| T0: app runs initially | `web-abc` | `pod-uid-1` | `container-101` | 0 |
+| T1: process crashes, kubelet restarts | `web-abc` | `pod-uid-1` | `container-102` | 1 |
+| T2: old Pod deleted, ReplicaSet replaces it | `web-def` | `pod-uid-2` | `container-201` | 0 |
 
-T0 → T1 là **container restart trong cùng Pod**. T1 → T2 là **Pod replacement**. Tên Pod đổi không phải điều kiện bắt buộc của replacement; **UID đổi** mới là tín hiệu quyết định.
+T0 → T1 is a **container restart in the same Pod**. T1 → T2 is a **Pod replacement**. A changed Pod name is not required for replacement; **UID change** is the decisive signal.
 
-## 3. Pod phase, trạng thái container và cột STATUS không giống nhau
+## 3. Pod Phase, Container States, and the STATUS Column Differ
 
-Một Pod có `status.phase` thuộc tập giá trị như `Pending`, `Running`, `Succeeded`, `Failed` hoặc `Unknown`. Nhưng cột `STATUS` do `kubectl get pods` hiển thị có thể là thông tin diễn giải từ trạng thái container, lý do chờ hoặc lý do kết thúc, nên không nhất thiết bằng `status.phase`.
+A Pod's `status.phase` comes from values like `Pending`, `Running`, `Succeeded`, `Failed`, or `Unknown`. Yet the `STATUS` column printed by `kubectl get pods` is a synthesized summary of container state, waiting reasons, or termination reasons, and does not always equal `status.phase`.
 
-| Giá trị quan sát | Tầng thông tin | Cách đọc |
+| Observed Value | Information Layer | How to Read It |
 | --- | --- | --- |
-| `status.phase: Running` | Pod phase | Pod đã được gán node; ít nhất một container đã chạy/đang khởi động hoặc khởi động lại tùy trạng thái |
-| `state.waiting.reason: CrashLoopBackOff` | Container state/reason | Kubelet đang trì hoãn lần thử tiếp theo vì container lỗi liên tiếp; **không phải Pod phase** |
-| `state.waiting.reason: ImagePullBackOff` | Container state/reason | Kubelet chưa tải được image; container có thể **chưa từng khởi động**, không đồng nghĩa restart count đã tăng |
-| `state.terminated.reason: Error` | Container state/reason | Một lần chạy container đã kết thúc lỗi |
-| `lastState.terminated.reason: OOMKilled` | Container previous state | Container instance trước bị hệ thống kết thúc do OOM |
-| `metadata.deletionTimestamp` có giá trị | Metadata Pod | Pod đã nhận yêu cầu xóa; `kubectl` thường hiển thị `Terminating` |
-| `status.reason: Evicted` và phase Failed | Pod status | Kubelet đã đánh dấu Pod bị evict, thường do áp lực tài nguyên node |
-| `Ready=False` | Pod condition | Pod không đáp ứng tiêu chí sẵn sàng; có thể do readiness probe mà **không có restart** |
+| `status.phase: Running` | Pod phase | Pod is bound to a node; at least one container is running, starting, or restarting depending on state |
+| `state.waiting.reason: CrashLoopBackOff` | Container state/reason | Kubelet is delaying next restart due to repeated failures; **not a Pod phase** |
+| `state.waiting.reason: ImagePullBackOff` | Container state/reason | Kubelet cannot pull the image; container may have **never started**, meaning restart count isn't rising |
+| `state.terminated.reason: Error` | Container state/reason | A container run exited with failure |
+| `lastState.terminated.reason: OOMKilled` | Previous container state | Previous container instance was killed due to OOM |
+| `metadata.deletionTimestamp` populated | Pod metadata | Pod received a deletion request; `kubectl` typically shows `Terminating` |
+| `status.reason: Evicted` and phase Failed | Pod status | Kubelet evicted the Pod, commonly due to node resource pressure |
+| `Ready=False` | Pod condition | Pod fails readiness criteria; may be readiness probe failure **with zero restarts** |
 
-**Ba câu hỏi kiểm tra nên tách ra:**
+**Separate three diagnostic questions:**
 
-1. **Pod object còn tồn tại và UID hiện tại là gì?** Xem `metadata` và `ownerReferences`.
-2. **Container hiện tại đang ở trạng thái gì?** Xem `status.containerStatuses[].state` và `lastState`.
-3. **Pod có sẵn sàng nhận traffic không?** Xem `status.conditions`, readiness của từng container, Service/EndpointSlice và health check.
+1. **Does the Pod object still exist, and what is its current UID?** Check `metadata` and `ownerReferences`.
+2. **What state is the current container in?** Check `status.containerStatuses[].state` and `lastState`.
+3. **Is the Pod ready to accept traffic?** Check `status.conditions`, per-container readiness, Service/EndpointSlice, and health checks.
 
-Không suy luận rằng Pod bị “restart” chỉ vì một dòng `STATUS` ngắn trong bảng thay đổi.
+Never assume a Pod "restarted" simply because a line in a summary `STATUS` table changed.
 
-## 4. Khi nào kubelet restart container trong cùng Pod?
+## 4. When Does the Kubelet Restart a Container in the Same Pod?
 
-Kubelet trên node giám sát container và phối hợp với container runtime. Khi một container kết thúc, kubelet quyết định có tạo container instance khác **trong cùng Pod** dựa vào chính sách khởi động lại và ngữ nghĩa loại container.
+The kubelet monitors containers on its node via the container runtime. When a container exits, the kubelet decides whether to create another container instance **inside the same Pod** based on the restart policy and container type.
 
-### 4.1. Chính sách `spec.restartPolicy`
+### 4.1. `spec.restartPolicy` Rules
 
-| Giá trị | Hành vi cơ bản | Workload điển hình |
+| Value | Basic Behavior | Typical Workloads |
 | --- | --- | --- |
-| `Always` | Thử khởi động lại app container khi container kết thúc, bất kể exit code | Deployment, StatefulSet, DaemonSet; đây cũng là mặc định của Pod |
-| `OnFailure` | Khởi động lại app container khi thoát lỗi (exit code khác 0) | Một số Job/Pod tác vụ |
-| `Never` | Không khởi động lại app container đã kết thúc trong chính Pod | Job/task cần giữ kết quả từng lần chạy |
+| `Always` | Attempts to restart app containers whenever they exit, regardless of exit code | Deployment, StatefulSet, DaemonSet; also the Pod default |
+| `OnFailure` | Restarts app containers when they exit with error (non-zero exit code) | Some Jobs / task Pods |
+| `Never` | Does not restart terminated app containers inside that Pod | Jobs / tasks preserving per-run Pod outcomes |
 
-Một Deployment yêu cầu Pod template có `restartPolicy: Always`. Ngược lại, Job thường có `OnFailure` hoặc `Never` và Job controller có thể tạo Pod mới khi cần retry theo cấu hình; không được áp chính sách của Deployment cho Job.
+A Deployment requires `restartPolicy: Always` in its Pod template. Jobs normally use `OnFailure` or `Never`, and the Job controller can create new Pods for retries per configuration; do not apply Deployment restart policy assumptions to Jobs.
 
-**Ngoại lệ cần hiểu:** Native sidecar được khai báo trong `initContainers[]` với `restartPolicy: Always` riêng có cơ chế vòng đời khác app container thông thường. Bảng trên tập trung vào container ứng dụng.
+**Exception to note:** Native sidecars declared in `initContainers[]` with their own `restartPolicy: Always` follow distinct lifecycle rules from regular app containers. The table above covers standard application containers.
 
-### 4.2. Các nguyên nhân restart container thường gặp
+### 4.2. Common Causes of Container Restarts
 
-| Tác nhân | Bằng chứng thường thấy | Diễn giải |
+| Trigger | Typical Evidence | Interpretation |
 | --- | --- | --- |
-| Tiến trình chính thoát lỗi | `lastState.terminated.exitCode` khác 0, logs trước | Với `Always` / `OnFailure` phù hợp, kubelet tạo instance mới |
-| Tiến trình thoát 0 nhưng Pod dùng `Always` | `lastState.terminated.exitCode: 0` | Kubelet vẫn thử chạy lại app container; exit 0 không bảo đảm container sẽ dừng hẳn |
-| `livenessProbe` thất bại vượt ngưỡng | Events về `Unhealthy` và `Killing`, `restartCount` tăng | Kubelet kết thúc container rồi restart theo chính sách |
-| `startupProbe` thất bại vượt ngưỡng | Probe failures và container termination | Container chưa qua giai đoạn khởi động; kubelet có thể restart |
-| OOM kill | `lastState.terminated.reason: OOMKilled`, memory metrics/events khi có | Container bị kết thúc do áp lực/budget bộ nhớ; kiểm tra limit, usage và node |
-| Container bị tiến trình khác/nhà vận hành gửi tín hiệu kết thúc | Exit code/signal/logs tùy trường hợp | Kubelet có thể restart theo chính sách khi Pod vẫn hoạt động |
-| Node/container runtime gặp sự cố | Node/kubelet events và log hệ thống | Có thể dẫn tới restart container hoặc thay Pod, cần bằng chứng thêm |
+| Main process exits with error | Non-zero `lastState.terminated.exitCode`, previous logs | Under `Always` / `OnFailure`, kubelet creates a new instance |
+| Process exits 0 while Pod uses `Always` | `lastState.terminated.exitCode: 0` | Kubelet still restarts the app container; exit 0 does not keep it stopped |
+| `livenessProbe` fails past threshold | `Unhealthy` and `Killing` Events, rising `restartCount` | Kubelet stops container and restarts per policy |
+| `startupProbe` fails past threshold | Probe failures and container termination | Container failed startup phase; kubelet may restart |
+| OOM kill | `lastState.terminated.reason: OOMKilled`, memory metrics/events | Container killed for memory limit/pressure; inspect limits, usage, and node |
+| Signal sent by another process or operator | Exit code/signal/logs depending on case | Kubelet may restart per policy while Pod stays active |
+| Node/container runtime failure | Node/kubelet events and system logs | Can cause container restarts or Pod replacement; check further evidence |
 
-**Readiness probe là ngoại lệ quan trọng:** Khi readiness probe thất bại, kubelet đánh dấu container/Pod `NotReady` và Service thông thường không gửi lưu lượng mới tới endpoint không sẵn sàng. **Readiness thất bại tự nó không yêu cầu kubelet restart container**.
+**Readiness probes are a crucial exception:** When a readiness probe fails, the kubelet marks the container/Pod `NotReady` and Services stop sending new traffic to unready endpoints. **Readiness failure alone never makes the kubelet restart a container.**
 
-### 4.3. CrashLoopBackOff là cơ chế backoff
+### 4.3. CrashLoopBackOff Is a Backoff Mechanism
 
-Nếu container liên tục kết thúc sau khi khởi chạy, kubelet tăng thời gian chờ giữa các lần restart để tránh vòng lặp quá gắt. `CrashLoopBackOff` thường là **lý do chờ hiện tại**, không phải một Pod phase hay một nguyên nhân gốc.
+If a container keeps exiting shortly after start, the kubelet extends wait times between restarts to avoid tight crash loops. `CrashLoopBackOff` is the **current waiting reason**, not a Pod phase or root cause.
 
-Có thể do command sai, thiếu file cấu hình, quyền ghi bị từ chối, OOM, probe quá nghiêm, hoặc dependency chưa sẵn sàng. Cần đọc `lastState`, events và log của container trước đó để xác định **vì sao lần chạy trước kết thúc**.
+Causes include bad commands, missing config files, write permission errors, OOM, overly strict probes, or unready dependencies. Inspect `lastState`, events, and previous container logs to see **why the prior run exited**.
 
-Thời gian backoff thay đổi theo phiên bản/cấu hình Kubernetes và có thể được đặt lại sau một khoảng container chạy ổn định. Không thiết kế alert chỉ dựa vào một chuỗi trạng thái ngắn mà bỏ qua tuổi Pod, restart count và mức độ lỗi thực tế.
+Backoff durations vary by Kubernetes version/configuration and may reset after a sustained period of healthy uptime. Do not build alerts on brief status strings alone while ignoring Pod age, restart counts, and real error rates.
 
-### 4.4. Restart container giữ gì và mất gì?
+### 4.4. What Survives vs. What Is Lost on a Container Restart?
 
-Khi kubelet thay container instance nhưng vẫn dùng cùng Pod:
+When the kubelet replaces a container instance within the same Pod:
 
-- **Pod UID, namespace và thường cả node đã gán không đổi.** Một Pod đã được gán node không được scheduler chuyển sang node khác như thao tác di cư trực tiếp.
-- **Container ID, tiến trình/PID và writable layer của container có thể đổi.** Dữ liệu chỉ lưu trong filesystem có thể ghi của container trước không được xem là bền vững.
-- **Volume thuộc Pod**, chẳng hạn `emptyDir`, tiếp tục tồn tại trong vòng đời **cùng Pod**, nên dữ liệu trong volume thường còn sau một container restart. `emptyDir` bị mất khi Pod bị xóa/evict và không còn vòng đời Pod tương ứng.
-- **PVC** là đối tượng lưu trữ có vòng đời riêng: dữ liệu có thể tồn tại sau Pod replacement tùy reclaim policy, loại volume, cách mount và quyền truy cập; không kết luận từ mỗi tên PVC.
-- Pod IP thường ổn định khi chỉ restart container, nhưng thay Pod có thể đổi IP. Ứng dụng nên kết nối qua Service/DNS phù hợp thay vì ghim Pod IP.
+- **Pod UID, namespace, and normally the assigned node remain unchanged.** An already-scheduled Pod is not live-migrated to another node by the scheduler.
+- **Container ID, process/PID, and the container's writable layer change.** Data written solely to the previous container's writable filesystem is not durable.
+- **Pod-scoped volumes**, such as `emptyDir`, persist across **same-Pod** container restarts. `emptyDir` is lost only when the Pod itself is deleted or evicted.
+- **PVCs** are separate storage objects with independent lifecycles: data may persist across Pod replacements depending on reclaim policy, volume type, mount mode, and access permissions—verify instead of assuming from the PVC name alone.
+- Pod IP usually stays steady across container restarts, yet Pod replacement can assign a new IP. Apps should connect via Services/DNS rather than pinning Pod IPs.
 
-## 5. Khi nào một Pod bị xóa và có Pod khác thay thế?
+## 5. When Is a Pod Deleted and Replaced by Another Pod?
 
-Pod là đơn vị vòng đời của Kubernetes. Sau khi Pod object bị xóa, nó **không được “hồi sinh” với UID cũ**. Nếu workload được một controller quản lý, controller đối chiếu trạng thái thực tế với yêu cầu khai báo và tạo Pod mới khi thiếu replica.
+A Pod is Kubernetes's unit of lifecycle. Once a Pod object is deleted, it is **never "resurrected" with its old UID**. If managed by a controller, the controller reconciles actual state against desired state and creates a new Pod when replicas fall short.
 
-### 5.1. ReplicaSet đáp ứng số lượng replica mong muốn
+### 5.1. ReplicaSet Maintaining Desired Replica Count
 
-Ví dụ Deployment có `spec.replicas: 2`. ReplicaSet tương ứng cố duy trì hai Pod phù hợp với selector:
+Suppose a Deployment has `spec.replicas: 2`. Its ReplicaSet ensures two matching Pods exist:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người vận hành
+    participant U as Operator
     participant API as API server
     participant RS as ReplicaSet controller
     participant K as Kubelet
-    U->>API: Xóa Pod P1
-    API-->>K: Pod P1 có deletionTimestamp
-    K->>K: Dừng container và kết thúc Pod P1
-    RS->>API: Quan sát số Pod hợp lệ dưới 2
-    RS->>API: Tạo Pod P3 từ Pod template
-    API-->>U: Pod P3 có UID mới
+    U->>API: Delete Pod P1
+    API-->>K: Pod P1 gets deletionTimestamp
+    K->>K: Stop containers and terminate Pod P1
+    RS->>API: Observes eligible Pods < 2
+    RS->>API: Create Pod P3 from Pod template
+    API-->>U: Pod P3 has a new UID
 ```
 
-Các thao tác diễn ra bất đồng bộ: ReplicaSet có thể bắt đầu tạo replacement **trước khi Pod cũ đã biến mất hoàn toàn**, tùy trạng thái Pod và cách controller đếm replica. Không giả định thời điểm chuyển giao chính xác chỉ từ sơ đồ.
+These operations occur asynchronously: the ReplicaSet may begin creating a replacement **before the old Pod fully disappears**, depending on Pod state and how the controller counts replicas. Never assume exact handoff timing from the diagram alone.
 
-Một Pod **trần** được tạo trực tiếp bằng `kubectl run` hoặc manifest `kind: Pod`, nếu không có controller chịu trách nhiệm, thường **không tự xuất hiện lại** sau khi xóa. Trước khi mong đợi Pod được thay thế, hãy kiểm tra `metadata.ownerReferences`.
+A **naked Pod** created directly via `kubectl run` or a standalone `kind: Pod` manifest without an owning controller **will not reappear** after deletion. Always check `metadata.ownerReferences` before expecting a Pod to be auto-replaced.
 
-### 5.2. Những tình huống dẫn tới Pod replacement
+### 5.2. Situations Leading to Pod Replacement
 
-| Tình huống | Pod cũ có thể ra sao? | Ai tạo Pod kế tiếp? | Vì sao khác restart container? |
+| Scenario | What Happens to Old Pod? | Who Creates Next Pod? | Why Different From Container Restart? |
 | --- | --- | --- | --- |
-| `kubectl delete pod` trên Pod thuộc ReplicaSet | Có `deletionTimestamp` rồi bị xóa | ReplicaSet controller | Pod mới có UID mới; không cộng tiếp restart count |
-| `kubectl rollout restart deployment` | Deployment cập nhật Pod template, các Pod cũ được thay theo chiến lược rollout | Deployment/ReplicaSet | Đây là **rollout Pod mới**, không phải kubelet restart container tại chỗ |
-| Đổi image/config trong `spec.template` | ReplicaSet/Pod cũ được thay dần bằng template mới | Deployment/ReplicaSet | Có revision/ReplicaSet mới, Pod UID mới |
-| Tăng/giảm `spec.replicas` hoặc HPA scale | Có thể tạo thêm hoặc xóa bớt Pod | Controller tương ứng | Số Pod thay đổi theo desired state, không phải vì container lỗi |
-| Pod bị evict khi node chịu áp lực | Pod có thể chuyển Failed với `reason: Evicted` | Controller quản lý workload nếu còn cần replica | Pod cũ không được restart trên node khác với cùng UID |
-| Node bị hỏng/mất liên lạc đủ lâu | Pod cũ có thể bị đánh dấu không còn phục vụ và được xử lý thay thế theo chính sách controller/node | Controller sau quá trình phát hiện/xử lý | Cần phân tích node conditions/taints/timestamps, không chỉ nhìn tên Pod |
-| Job thất bại với `restartPolicy: Never` | Pod chạy thất bại, Job có thể tạo Pod mới nếu retry còn được phép | Job controller | Đếm retry/`backoffLimit` và trạng thái Job, không gộp với restart của container |
-| StatefulSet thay Pod `db-0` | Pod mới có thể mang **cùng tên** `db-0` | StatefulSet controller | **UID vẫn khác** dù tên giữ nguyên |
+| `kubectl delete pod` on a ReplicaSet-managed Pod | Gets `deletionTimestamp`, then deleted | ReplicaSet controller | New Pod gets a new UID; does not inherit restart count |
+| `kubectl rollout restart deployment` | Deployment updates Pod template; old Pods replaced per rollout strategy | Deployment/ReplicaSet | **Rollout of new Pods**, not in-place kubelet container restart |
+| Image/config changed in `spec.template` | Old ReplicaSet/Pods gradually replaced by new template | Deployment/ReplicaSet | New revision/ReplicaSet, new Pod UIDs |
+| Changing `spec.replicas` or HPA scaling | Adds or removes Pods | Corresponding controller | Pod count tracks desired state, not container crashes |
+| Pod evicted under node pressure | Pod may turn Failed with `reason: Evicted` | Workload controller if replica still needed | Old Pod is not restarted on another node with the same UID |
+| Node fails/disconnects long enough | Old Pod marked unusable and replaced per controller/node policies | Controller after detection/taint handling | Check node conditions/taints/timestamps, not just Pod name |
+| Job fails with `restartPolicy: Never` | Failed Pod stays; Job spawns new Pod if retries remain | Job controller | Counts toward retries/`backoffLimit` and Job status, not container restarts |
+| StatefulSet replaces Pod `db-0` | Replacement Pod may share the **same name** `db-0` | StatefulSet controller | **UID still changes** even though name stays identical |
 
-**Cẩn trọng với eviction và node failure:** Pod replacement có thể mất thời gian do volume detach/attach, node taints, topology và khả năng schedule. Không mặc định hai Pod đã cùng chạy khỏe mạnh trong khoảng thay thế.
+**Caution on evictions and node failures:** Pod replacement can be delayed by volume detach/attach, node taints, topology constraints, and cluster capacity. Never assume two Pods run cleanly concurrently during replacement.
 
-### 5.3. Lệnh có chữ “restart” không nhất thiết chỉ restart container
+### 5.3. A Command Named "restart" Does Not Just Restart Containers
 
-`kubectl rollout restart deployment/<tên>` thực hiện thay đổi trên **Pod template của Deployment**, thường qua annotation thời điểm restart. Deployment controller tạo/điều chỉnh ReplicaSet để các Pod mới xuất hiện theo chiến lược rolling update. Mỗi Pod mới có một UID mới và container instance mới.
+`kubectl rollout restart deployment/<name>` modifies the **Deployment's Pod template**, typically by updating a restart timestamp annotation. The Deployment controller creates/scales a ReplicaSet to roll out new Pods per its update strategy. Every new Pod receives a fresh UID and new container instances.
 
-Ngược lại, khi liveness probe khiến kubelet restart một container **trong Pod hiện có**, Deployment không cần thay `spec.template`; ReplicaSet có thể không làm gì vì số Pod vẫn đúng.
+Conversely, when a liveness probe triggers a kubelet restart **inside an existing Pod**, the Deployment does not modify `spec.template`, and the ReplicaSet sees the desired Pod count is still met.
 
-Vì vậy:
+Therefore:
 
-- **Container restart:** quan sát `status.containerStatuses[].restartCount` của **cùng Pod UID**.
-- **Rollout restart:** quan sát generation/revision của Deployment, ReplicaSet mới, thay đổi tập Pod UID.
-- **Xóa Pod để controller tái tạo:** quan sát Pod cũ xóa, Pod mới của **cùng ReplicaSet** nếu template không đổi.
+- **Container restart:** watch `status.containerStatuses[].restartCount` under the **same Pod UID**.
+- **Rollout restart:** watch Deployment generation/revision, new ReplicaSet, and changing Pod UIDs.
+- **Deleted Pod recreated by controller:** watch old Pod deletion and a new Pod under the **same ReplicaSet** if template did not change.
 
-## 6. Cách điều tra: đối chiếu UID, container ID và trạng thái trước đó
+## 6. Investigation: Comparing UID, Container ID, and Previous Status
 
-Đầu tiên xác nhận đang dùng đúng cluster và namespace. Các lệnh sau dùng `<NAMESPACE>` và `<POD>` như placeholder: hãy thay bằng tên thực tế trước khi chạy; đừng sao chép nguyên dấu góc vào shell.
+First confirm you are targeting the right cluster and namespace. Commands below use `<NAMESPACE>` and `<POD>` as placeholders: substitute real names before running; never include literal angle brackets.
 
 ```bash
 kubectl config current-context
@@ -205,33 +205,33 @@ kubectl get pod <POD> -n <NAMESPACE> -o yaml
 kubectl describe pod <POD> -n <NAMESPACE>
 ```
 
-### 6.1. Những trường quan trọng trong Pod YAML
+### 6.1. Key Fields in Pod YAML
 
-| Vị trí | Ý nghĩa khi điều tra |
+| Field Path | Investigative Meaning |
 | --- | --- |
-| `metadata.uid` | Khóa phân biệt restart tại chỗ với replacement |
-| `metadata.creationTimestamp` | Pod tồn tại từ khi nào; hỗ trợ đối chiếu mốc sự cố |
-| `metadata.deletionTimestamp` | Có yêu cầu xóa/termination trong tiến trình hay không |
-| `metadata.ownerReferences` | Pod thuộc ReplicaSet/Job/StatefulSet hay không; tra lên controller |
-| `spec.nodeName` | Node nhận Pod; đối chiếu node failure hoặc eviction |
-| `spec.restartPolicy` | Kubelet có thể restart container sau exit hay không |
-| `status.phase` / `status.reason` | Pod đang ở giai đoạn và kết quả vòng đời nào |
-| `status.conditions` | `PodScheduled`, `Initialized`, `ContainersReady`, `Ready` và điều kiện bổ sung nếu có |
-| `status.containerStatuses[].containerID` | ID instance hiện tại; đổi sau khi container được tạo lại |
-| `status.containerStatuses[].restartCount` | Số lần restart được báo cáo cho container trong **Pod hiện tại** |
-| `status.containerStatuses[].state` | Container hiện `running`, `waiting` hay `terminated` |
-| `status.containerStatuses[].lastState` | Thông tin lần kết thúc trước, nếu còn lưu trong status |
+| `metadata.uid` | Primary key separating in-place restarts from replacements |
+| `metadata.creationTimestamp` | When the Pod was created; anchors incident timelines |
+| `metadata.deletionTimestamp` | Whether a delete/termination request is in progress |
+| `metadata.ownerReferences` | Whether Pod belongs to a ReplicaSet/Job/StatefulSet; trace up to controller |
+| `spec.nodeName` | Assigned node; correlate with node failures or evictions |
+| `spec.restartPolicy` | Whether kubelet may restart containers on exit |
+| `status.phase` / `status.reason` | Current Pod lifecycle stage and reason |
+| `status.conditions` | `PodScheduled`, `Initialized`, `ContainersReady`, `Ready`, and extra conditions |
+| `status.containerStatuses[].containerID` | Current instance ID; changes whenever a container is recreated |
+| `status.containerStatuses[].restartCount` | Recorded restarts for this container in the **current Pod** |
+| `status.containerStatuses[].state` | Container currently `running`, `waiting`, or `terminated` |
+| `status.containerStatuses[].lastState` | Previous termination details, if still stored in status |
 
-Dùng JSONPath để trích xuất các trường chọn lọc:
+Use JSONPath to extract selected fields:
 
 ```bash
 kubectl -n <NAMESPACE> get pod <POD> \
   -o jsonpath='{.metadata.uid}{"\n"}{.spec.nodeName}{"\n"}{.status.containerStatuses[0].containerID}{"\n"}{.status.containerStatuses[0].restartCount}{"\n"}'
 ```
 
-Lệnh nối dòng `\` dành cho Bash; trong PowerShell, đặt lệnh trên một dòng hoặc dùng cú pháp xuống dòng tương ứng. Nếu Pod nhiều container, `[0]` chỉ phần tử đầu của danh sách; **đọc tên container** rồi chọn phần tử đúng. Tham số JSONPath có thể hiển thị trường trống nếu container đang chưa được tạo.
+Line continuation `\` is for Bash; in PowerShell, place the command on one line or use PowerShell continuation syntax. In multi-container Pods, `[0]` grabs only the first element; **inspect container names** to pick the right entry. JSONPath fields may print blank if the container hasn't started yet.
 
-### 6.2. Đọc đúng log và sự kiện
+### 6.2. Reading the Right Logs and Events
 
 ```bash
 kubectl -n <NAMESPACE> logs pod/<POD> -c <CONTAINER> --tail=100
@@ -240,14 +240,14 @@ kubectl -n <NAMESPACE> get events --sort-by=.metadata.creationTimestamp
 kubectl -n <NAMESPACE> describe pod <POD>
 ```
 
-- `logs --previous` chỉ lấy **instance container trước** trong Pod còn tồn tại khi log đó còn được node/runtime giữ. Nó **không** truy cập được log của một Pod cũ đã xóa chỉ bằng cách đưa tên Pod mới.
-- `kubectl describe` ghép trạng thái, Events còn lưu và các lý do khởi động lại; hữu ích để phân biệt probe failure, OOM và image pull.
-- Kubernetes Events có thời gian lưu hữu hạn; nếu ứng dụng tạo Pod rồi xóa nhanh, cần **audit logs, tập trung logs và metrics theo UID** để tái dựng lịch sử.
-- Không đưa secrets/token từ output cấu hình hoặc logs vào ticket. Khi chia sẻ bằng chứng, ưu tiên Pod UID, namespace, loại lỗi, thời điểm và trường trạng thái cần thiết.
+- `logs --previous` fetches only the **prior container instance** within a still-existing Pod while the node/runtime retains logs. It **cannot** fetch logs from an already-deleted old Pod by querying the new Pod's name.
+- `kubectl describe` combines status, retained Events, and restart reasons; great for separating probe failures, OOM, and image pulls.
+- Kubernetes Events have limited retention; for short-lived Pods replaced rapidly, **centralized logs, audit logs, and UID-tagged metrics** are necessary to reconstruct history.
+- Never paste secrets/tokens from configs or logs into tickets. When sharing evidence, include Pod UID, namespace, error type, timestamps, and relevant status fields.
 
-### 6.3. Tra controller và rollout
+### 6.3. Tracing Controllers and Rollouts
 
-Nếu Pod có owner `ReplicaSet`, xem ReplicaSet và Deployment chủ của nó:
+If a Pod is owned by a `ReplicaSet`, inspect both the ReplicaSet and its owning Deployment:
 
 ```bash
 kubectl -n <NAMESPACE> get rs -o wide
@@ -257,15 +257,15 @@ kubectl -n <NAMESPACE> rollout history deployment/<DEPLOYMENT>
 kubectl -n <NAMESPACE> describe deployment <DEPLOYMENT>
 ```
 
-`<REPLICASET>` và `<DEPLOYMENT>` lấy từ ownerReferences và nguồn quản lý được xác nhận. Nếu owner là Job/StatefulSet, đọc đúng controller tương ứng; không gán mọi Pod cho Deployment.
+Obtain `<REPLICASET>` and `<DEPLOYMENT>` from `ownerReferences` and confirmed ownership. If owned by a Job or StatefulSet, inspect that controller type rather than assuming everything uses Deployments.
 
-## 7. Lab: tạo container restart trong cùng Pod
+## 7. Lab: Triggering a Container Restart Inside the Same Pod
 
-Bài lab chủ động khiến **liveness probe** thất bại trên một Pod thử nghiệm, rồi quan sát kubelet tạo container instance mới với **Pod UID giữ nguyên**.
+This lab deliberately fails a **liveness probe** on a test Pod and watches the kubelet launch a new container instance while **Pod UID stays identical**.
 
-### 7.1. Chuẩn bị cluster và namespace
+### 7.1. Prepare Cluster and Namespace
 
-Sử dụng kubeconfig của cluster lab có quyền tạo namespace và Deployment, đủ tài nguyên để pull image BusyBox. Ví dụ giả định context `kind-lab-k8s`; thay bằng **context cluster thử nghiệm thực tế**, kiểm tra endpoint và namespace trước mọi thao tác:
+Use a kubeconfig pointing to a lab cluster with permissions to create namespaces and Deployments and enough resources to pull BusyBox. Examples assume context `kind-lab-k8s`; replace with your **actual test cluster context** and verify endpoint and namespace before changing anything:
 
 ```bash
 kubectl config current-context
@@ -274,11 +274,11 @@ kubectl --context=kind-lab-k8s cluster-info
 kubectl --context=kind-lab-k8s create namespace pod-restart-lab
 ```
 
-Nếu namespace `pod-restart-lab` đã tồn tại, xác định người sở hữu và các resource bên trong trước khi dùng lại. Không tự ghi đè một namespace đang phục vụ công việc khác.
+If `pod-restart-lab` already exists, verify ownership and existing resources before reusing. Never overwrite a namespace serving someone else's work.
 
-### 7.2. Tạo Deployment có health marker chủ động điều khiển
+### 7.2. Create Deployment With Controllable Health Marker
 
-Lưu tệp `restart-lab.yaml`:
+Save `restart-lab.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -331,16 +331,16 @@ spec:
             failureThreshold: 3
 ```
 
-Tệp chỉ tạo Deployment trong namespace đã khai báo; không có Service vì mục tiêu chính là **theo dõi Pod/container**, không phải định tuyến HTTP.
+This creates only the Deployment inside the declared namespace; no Service is needed since the focus is **tracking Pods/containers**, not HTTP routing.
 
-Ý nghĩa thử nghiệm:
+How the experiment works:
 
-- Mỗi **container instance** khi mới khởi động đều tạo file `/tmp/healthy` trong writable filesystem của nó.
-- Khi file còn tồn tại, readiness và liveness probe trả thành công.
-- Khi xóa file từ trong container, readiness sẽ thất bại, rồi liveness tiếp tục thất bại. Sau ngưỡng thất bại, kubelet chấm dứt container và tạo instance mới theo `restartPolicy: Always` của Pod.
-- Instance mới tạo lại `/tmp/healthy`; Pod có thể trở về Ready. Đây là cách tái hiện *container restart* mà không thay đổi Deployment spec.
+- Every newly launched **container instance** creates `/tmp/healthy` in its writable filesystem.
+- While the file exists, both readiness and liveness probes succeed.
+- Deleting the file inside the container fails readiness, then liveness. Once liveness fails past threshold, the kubelet stops the container and spawns a new instance per Pod `restartPolicy: Always`.
+- The fresh instance recreates `/tmp/healthy`, allowing the Pod to return to Ready. This reproduces a *container restart* without editing the Deployment spec.
 
-Áp dụng trên cluster lab:
+Apply on the lab cluster:
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server -f restart-lab.yaml
@@ -351,18 +351,18 @@ kubectl --context=kind-lab-k8s -n pod-restart-lab \
   get deployment,replicaset,pods -l app=lifecycle-demo
 ```
 
-Lệnh `--dry-run=server` chỉ kiểm tra bằng API server và admission mà không lưu object, không bảo đảm container image tải được hoặc Pod cuối cùng khỏe mạnh. Nếu namespace chưa tạo, lệnh có thể thất bại vì resource namespaced chưa có đích.
+`--dry-run=server` validates via the API server and admission without saving objects; it does not prove the image pulls or the Pod becomes healthy. If the namespace has not been created yet, server-side dry-run for namespaced objects will fail.
 
-### 7.3. Ghi snapshot trước khi làm hỏng health marker
+### 7.3. Take a Snapshot Before Removing the Health Marker
 
-Lấy tên Pod thực tế:
+Retrieve the actual Pod name:
 
 ```bash
 kubectl --context=kind-lab-k8s -n pod-restart-lab \
   get pods -l app=lifecycle-demo -o wide
 ```
 
-Trong các lệnh tiếp theo, thay `POD_NAME` bằng **tên đầy đủ** vừa thấy. Ghi vào ghi chú học tập **UID, containerID và restartCount** để so sánh:
+In subsequent commands, replace `POD_NAME` with the **full Pod name** observed. Note **UID, containerID, and restartCount** in your study notes for comparison:
 
 ```bash
 kubectl --context=kind-lab-k8s -n pod-restart-lab \
@@ -371,25 +371,25 @@ kubectl --context=kind-lab-k8s -n pod-restart-lab \
 kubectl --context=kind-lab-k8s -n pod-restart-lab describe pod POD_NAME
 ```
 
-Thường sau khi khởi động thành công, `restartCount` là 0. Nếu đã khác 0 vì lỗi image/probe trước đó, vẫn có thể thử lab nhưng cần ghi **giá trị trước thao tác** thay vì giả định ban đầu là 0.
+Normally `restartCount` starts at 0 after clean startup. If it is already > 0 from prior image/probe glitches, you can still proceed—just record the **pre-test baseline** instead of assuming 0.
 
-### 7.4. Gây liveness failure có kiểm soát
+### 7.4. Trigger a Controlled Liveness Failure
 
-Chỉ trong namespace lab, xóa file dùng để thử probe:
+Only in the lab namespace, remove the probe marker file:
 
 ```bash
 kubectl --context=kind-lab-k8s -n pod-restart-lab \
   exec pod/POD_NAME -c worker -- rm -f /tmp/healthy
 ```
 
-Trong terminal khác, có thể theo dõi:
+In another terminal, watch changes:
 
 ```bash
 kubectl --context=kind-lab-k8s -n pod-restart-lab \
   get pod POD_NAME --watch
 ```
 
-Dừng chế độ watch bằng Ctrl+C sau khi đã quan sát đủ. Đợi vài chu kỳ probe theo cấu hình, rồi đọc:
+Stop watching with Ctrl+C once you have observed enough. Wait a few configured probe periods, then inspect:
 
 ```bash
 kubectl --context=kind-lab-k8s -n pod-restart-lab \
@@ -400,21 +400,21 @@ kubectl --context=kind-lab-k8s -n pod-restart-lab \
   logs pod/POD_NAME -c worker --previous --tail=30
 ```
 
-Kỳ vọng sau khi kubelet hoàn tất một lần restart:
+Expected after the kubelet finishes one restart:
 
-1. `metadata.uid` **không đổi** so với bước 7.3.
-2. `containerID` **đổi** vì kubelet tạo một container instance khác.
-3. `restartCount` **tăng** so với số đã ghi (thường từ 0 lên 1).
-4. Events có thể cho thấy readiness/liveness failure và hành động `Killing`; `lastState` phản ánh container instance trước. Nội dung `reason` cụ thể có thể là `Error` hoặc giá trị khác tùy runtime/tín hiệu.
-5. Sau khi restart và tạo lại marker, Pod có thể trở về `Ready=True`; sự phục hồi này không có nghĩa liveness probe trước đó chưa từng thất bại.
+1. `metadata.uid` is **unchanged** from step 7.3.
+2. `containerID` **changed** because the kubelet created a new container instance.
+3. `restartCount` **incremented** from your recorded baseline (typically 0 → 1).
+4. Events show readiness/liveness failures and `Killing`; `lastState` records the previous container instance. Specific `reason` may show `Error` or another value depending on runtime/signal.
+5. Once restarted and the marker is recreated, the Pod can return to `Ready=True`; recovering does not mean the earlier liveness failure never happened.
 
-**Phân biệt readiness với liveness:** Việc xóa marker làm cả hai probe thất bại. Readiness có thể khiến Pod `NotReady` **trước khi** liveness đạt ngưỡng. Chỉ khi liveness thất bại đủ ngưỡng mới có hành vi kết thúc/restart của kubelet. Trong thực tế, không cấu hình liveness chỉ để “sửa” lỗi dependency thoáng qua.
+**Distinguishing readiness from liveness:** Deleting the marker fails both probes. Readiness can turn the Pod `NotReady` **before** liveness reaches its threshold. Only when liveness fails consecutively past its threshold does the kubelet terminate/restart the container. In production, never configure liveness merely to "fix" transient dependency glitches.
 
-## 8. Lab: xóa Pod để ReplicaSet tạo Pod mới
+## 8. Lab: Deleting a Pod So ReplicaSet Creates a Replacement
 
-Sau khi hoàn thành bước 7, vẫn giữ Deployment `lifecycle-demo` có `replicas: 1`. Đây là thí nghiệm khác: **xóa chính Pod object**, để ReplicaSet khôi phục số replica mong muốn.
+After step 7, keep Deployment `lifecycle-demo` at `replicas: 1`. This next experiment **deletes the Pod object itself** so the ReplicaSet restores desired replicas.
 
-### 8.1. Ghi nhận Pod UID trước khi xóa
+### 8.1. Record Pod UID Before Deleting
 
 ```bash
 kubectl --context=kind-lab-k8s -n pod-restart-lab \
@@ -425,9 +425,9 @@ kubectl --context=kind-lab-k8s -n pod-restart-lab \
   get pod POD_NAME -o jsonpath='{.metadata.ownerReferences[0].kind}{" "}{.metadata.ownerReferences[0].name}{"\n"}'
 ```
 
-Owner trực tiếp thường là ReplicaSet. ReplicaSet đó có owner là Deployment `lifecycle-demo`. Nếu Pod không có owner hoặc owner không như dự kiến, **dừng thí nghiệm xóa và xác minh workload**.
+The immediate owner should be a ReplicaSet, which itself is owned by Deployment `lifecycle-demo`. If the Pod has no owner or an unexpected owner, **stop the delete experiment and verify the workload**.
 
-### 8.2. Xóa đúng Pod của lab
+### 8.2. Delete Only the Lab Pod
 
 ```bash
 kubectl --context=kind-lab-k8s -n pod-restart-lab delete pod POD_NAME
@@ -437,15 +437,15 @@ kubectl --context=kind-lab-k8s -n pod-restart-lab \
   get pods -l app=lifecycle-demo -o wide
 ```
 
-Sau khi controller và kubelet xử lý:
+After controllers and kubelet process the change:
 
-- Pod `POD_NAME` cũ có thể xuất hiện tạm thời ở trạng thái `Terminating` trước khi bị xóa.
-- Một Pod thay thế thường có **tên khác và chắc chắn có UID khác**.
-- Container mới thường có `restartCount: 0` nếu chưa gặp lỗi; **restartCount không được mang sang từ Pod trước**.
-- Deployment vẫn khai báo một replica; **không cần thay đổi Pod template** để ReplicaSet tạo Pod mới.
-- Đôi khi có một khoảng thời gian Pod chưa Ready; không suy đoán tính sẵn sàng dịch vụ chỉ từ lệnh `delete` trả thành công.
+- The old `POD_NAME` Pod may briefly show `Terminating` before vanishing.
+- The replacement Pod usually gets a **different name and definitely gets a different UID**.
+- The new container starts with `restartCount: 0` if healthy; **`restartCount` does not carry over from the previous Pod**.
+- The Deployment still specifies one replica; **no Pod template change is needed** for the ReplicaSet to spawn a replacement.
+- Briefly, the new Pod may not be Ready yet; never infer service availability just because `delete` succeeded.
 
-Ghi UID mới và so với UID cũ:
+Record the new UID and compare against the old one:
 
 ```bash
 kubectl --context=kind-lab-k8s -n pod-restart-lab \
@@ -453,11 +453,11 @@ kubectl --context=kind-lab-k8s -n pod-restart-lab \
   -o custom-columns='NAME:.metadata.name,UID:.metadata.uid,RESTARTS:.status.containerStatuses[0].restartCount'
 ```
 
-Đây là bằng chứng **Pod replacement**, dù người dùng có thể mô tả nôm na là “restart Pod”. Đối với một Pod trần không có controller, cùng lệnh xóa sẽ **không** có ReplicaSet tự tạo Pod mới.
+This proves **Pod replacement**, even though people colloquially call it "restarting a Pod." On a standalone Pod without a controller, the same delete command would **not** trigger any ReplicaSet to create a replacement.
 
-### 8.3. Phân biệt thêm với `kubectl rollout restart`
+### 8.3. Further Distinguishing `kubectl rollout restart`
 
-Lệnh dưới đây chủ động thay Pod template của **Deployment lab** để khởi động rolling update:
+This command deliberately modifies the **lab Deployment's** Pod template to trigger a rolling update:
 
 ```bash
 kubectl --context=kind-lab-k8s -n pod-restart-lab \
@@ -470,13 +470,13 @@ kubectl --context=kind-lab-k8s -n pod-restart-lab \
   rollout history deployment/lifecycle-demo
 ```
 
-Kỳ vọng có một **Deployment template revision/ReplicaSet mới** và Pod với UID mới, khác với bước xóa Pod đơn thuần (ReplicaSet cũ tiếp tục tạo replacement). `rollout restart` không dùng kubelet để restart container trong **cùng** Pod UID.
+Expect a **new Deployment template revision/ReplicaSet** and a new Pod UID, unlike deleting a single Pod directly (where the old ReplicaSet creates the replacement). `rollout restart` does not instruct the kubelet to restart containers inside the **same** Pod UID.
 
-Cả hai trường hợp có thể cùng khiến ứng dụng khởi động lại, nhưng thông tin cần theo dõi khác nhau: **container restart count** cho sự cố tiến trình; **Deployment revision, ReplicaSet và Pod UID** cho thay thế/rollout.
+Both mechanisms cause the application to start fresh, yet they require monitoring different signals: **container restart count** for process faults; **Deployment revision, ReplicaSet, and Pod UID** for replacements/rollouts.
 
-### 8.4. Dọn dẹp
+### 8.4. Cleanup
 
-Khi đã xác nhận context và namespace thuộc bài lab, không có tài nguyên người khác cần giữ:
+Once you confirm the context and namespace belong to this lab with nobody else's resources inside:
 
 ```bash
 kubectl config current-context
@@ -484,118 +484,118 @@ kubectl --context=kind-lab-k8s get namespace pod-restart-lab
 kubectl --context=kind-lab-k8s delete namespace pod-restart-lab
 ```
 
-Xóa namespace sẽ yêu cầu xóa **toàn bộ** tài nguyên namespaced bên trong, không chỉ Deployment thử nghiệm. Nếu namespace đã được dùng cho mục đích khác, hãy xóa đúng đối tượng demo đã được xác nhận thay vì xóa namespace.
+Deleting a namespace deletes **every** namespaced resource inside it, not just the test Deployment. If the namespace is shared, delete only the confirmed demo objects instead of the entire namespace.
 
-## 9. Chẩn đoán các tình huống thường gặp
+## 9. Diagnosing Common Scenarios
 
-| Hiện tượng | Phân loại ban đầu | Cần thu thập | Hướng xử lý |
+| Observation | Initial Classification | What to Collect | Resolution Path |
 | --- | --- | --- | --- |
-| Pod UID giữ nguyên, `restartCount` tăng | Container restart | `state`, `lastState`, `logs --previous`, Events, node health | Sửa command/probe/resource limit hoặc lỗi ứng dụng |
-| Pod UID đổi nhưng Deployment spec không đổi | Pod replacement | `deletionTimestamp`, ownerRefs, ReplicaSet events, node events | Tìm xóa Pod, eviction, node failure hoặc controller reconciliation |
-| Nhiều Pod UID đổi sau `rollout restart` | Rolling update | Deployment generation/revision, các ReplicaSet, thời điểm annotations | Xác minh rollout được yêu cầu, maxSurge/maxUnavailable, readiness |
-| Pod bị đánh dấu `Evicted` | Pod failure/eviction | `status.reason`, kubelet/node conditions, Events | Xử lý áp lực tài nguyên, requests/limits và chính sách workload |
-| `CrashLoopBackOff` lặp lại cùng Pod | Restart có backoff | Lần kết thúc trước, log trước, probe, OOM | Khắc phục nguyên nhân khiến tiến trình dừng; tránh retry tay liên tục |
-| `ImagePullBackOff` | Chưa tạo được container | Pod events, image/registry, pull secret | Sửa image, quyền pull, kết nối registry; có thể chưa phát sinh restart |
-| Pod `Running` nhưng `Ready=False`, không tăng restart | Lỗi readiness/điều kiện Pod | Container readiness, probe, Service EndpointSlice | Sửa điều kiện sẵn sàng; không vội xóa Pod |
-| Job có nhiều Pod `Failed` khác UID | Job retry/replacement | Job `backoffLimit`, `podFailurePolicy` nếu có, Pod events | Đọc retry policy và nguyên nhân kết thúc từng lần chạy |
-| StatefulSet `db-0` “quay lại” nhưng data khác | Pod replacement cùng tên | Pod UID, PVC/PV, mounts, storage events | Xác minh volume identity/persistence và quá trình attach |
-| Pod đang `Terminating` quá lâu | Termination kéo dài | Finalizers, preStop, grace period, node/kubelet trạng thái | Tìm hook/finalizer/volume issue; không cưỡng xóa vô điều kiện |
-| Không còn log Pod trước khi thay thế | Giới hạn log Kubernetes | Log tập trung, audit events, metrics UID-based | Bổ sung lịch sử ngoài Pod để điều tra và truy vết |
+| Pod UID unchanged, `restartCount` increases | Container restart | `state`, `lastState`, `logs --previous`, Events, node health | Fix command/probe/resource limit or app bug |
+| Pod UID changed while Deployment spec stayed identical | Pod replacement | `deletionTimestamp`, ownerRefs, ReplicaSet events, node events | Trace Pod deletion, eviction, node failure, or controller reconciliation |
+| Multiple Pod UIDs changed after `rollout restart` | Rolling update | Deployment generation/revision, ReplicaSets, annotation timestamps | Verify requested rollout, maxSurge/maxUnavailable, readiness |
+| Pod marked `Evicted` | Pod failure/eviction | `status.reason`, kubelet/node conditions, Events | Address node resource pressure, requests/limits, workload policies |
+| Repeated `CrashLoopBackOff` on same Pod | Restart with backoff | Previous exit, previous logs, probes, OOM | Fix why process exits; avoid endless manual retries |
+| `ImagePullBackOff` | Container never created | Pod events, image/registry, pull secrets | Fix image ref, pull creds, registry network; may have zero restarts |
+| Pod `Running` yet `Ready=False`, restarts unchanged | Readiness/Pod condition failure | Container readiness, probes, Service EndpointSlice | Fix readiness condition; do not rashly delete Pod |
+| Job creates multiple `Failed` Pods with distinct UIDs | Job retry/replacement | Job `backoffLimit`, `podFailurePolicy` if used, Pod events | Inspect retry policy and per-attempt exit causes |
+| StatefulSet `db-0` "came back" with different data | Pod replacement keeping same name | Pod UID, PVC/PV, mounts, storage events | Verify volume identity/persistence and attachment |
+| Pod stuck `Terminating` too long | Prolonged termination | Finalizers, preStop, grace period, node/kubelet status | Check hooks/finalizers/volumes; avoid unconditional force-deletes |
+| Old Pod logs missing after replacement | Kubernetes log retention limit | Centralized logs, audit events, UID-based metrics | Add off-Pod log/metric history for incident tracing |
 
-### 9.1. Chẩn đoán OOMKilled khác eviction do áp lực node
+### 9.1. Distinguishing Container OOMKilled From Node-Pressure Eviction
 
-**OOMKilled của container:** Một instance của container bị kết thúc vì vấn đề bộ nhớ; với `restartPolicy: Always`, kubelet thường tạo instance mới **trong cùng Pod**. Kiểm tra `lastState.terminated.reason=OOMKilled`, limits và usage metrics nếu có.
+**Container OOMKilled:** One container instance is killed over memory limits; with `restartPolicy: Always`, the kubelet usually spawns a fresh instance **inside the same Pod**. Check `lastState.terminated.reason=OOMKilled`, limits, and usage metrics if available.
 
-**Eviction ở cấp Pod:** Kubelet có thể loại **toàn bộ Pod** khi node chịu áp lực tài nguyên. Pod cũ có thể kết thúc với `status.reason=Evicted`; controller sau đó tạo một Pod mới nếu trạng thái mong muốn còn yêu cầu nó. Không chỉ nhìn exit code `137` để kết luận là OOM: SIGKILL có thể đến từ nhiều hoàn cảnh. Cần phân biệt lý do trong Pod/container status cùng node events.
+**Pod-level Eviction:** The kubelet can evict an **entire Pod** when the node faces resource pressure. The old Pod can terminate with `status.reason=Evicted`; a controller then creates a new Pod elsewhere if desired state still requires it. Do not read `exitCode: 137` alone and declare OOM: SIGKILL can arise from multiple causes. Separate Pod/container reasons alongside node events.
 
-### 9.2. Phân tích từ thời điểm bắt đầu sự cố
+### 9.2. Analyzing From Incident Onset
 
-Một cách điều tra có thứ tự:
+A structured investigation sequence:
 
-1. Ghi lại **cluster, namespace, workload, thời gian** và cách nhận biết Pod.
-2. Lấy **Pod UID** hiện tại; tìm UID trước từ inventory/metrics/logs nếu có.
-3. Nếu UID **không đổi**, kiểm tra restart count, lastState, probe, OOM, container logs và kubelet.
-4. Nếu UID **đổi**, đọc controller/ReplicaSet revision và event xóa/thay thế; kiểm tra có rollout, scaling, eviction, node drain hoặc Job retry không.
-5. Đối chiếu **readiness và availability**: Service có endpoint sẵn sàng không, còn đủ replica không, Pod có được scheduled không?
-6. Tìm **nguồn sự thật** để sửa: Deployment/StatefulSet/Job manifest, resource limits, probes, scheduling constraints, HPA hoặc GitOps; tránh sửa thủ công Pod được controller quản lý.
-7. Xác minh thay đổi bằng rollout/health metrics; giữ lịch sử incident để phân tích lặp lại.
+1. Record **cluster, namespace, workload, time**, and how the Pod was identified.
+2. Record the current **Pod UID**; look up prior UIDs in inventory/metrics/logs if available.
+3. If UID is **unchanged**, inspect restart count, lastState, probes, OOM, container logs, and kubelet.
+4. If UID **changed**, inspect controller/ReplicaSet revisions and deletion/replacement events; check for rollouts, scaling, evictions, node drains, or Job retries.
+5. Check **readiness and availability**: does the Service have ready endpoints, are enough replicas up, and are Pods scheduled?
+6. Fix at the **source of truth**: Deployment/StatefulSet/Job manifests, resource limits, probes, scheduling constraints, HPA, or GitOps; avoid manual edits to controller-managed Pods.
+7. Verify fixes via rollout/health metrics; retain incident timelines to spot recurring patterns.
 
-## 10. Liên hệ với scheduling, RBAC, storage và autoscaling
+## 10. Connections to Scheduling, RBAC, Storage, and Autoscaling
 
-Phân biệt hai loại vòng đời còn giúp tránh nhiều kết luận sai trong vận hành:
+Distinguishing the two lifecycle events prevents many operational misdiagnoses:
 
-| Khía cạnh | Container restart cùng Pod | Pod replacement |
+| Aspect | Same-Pod Container Restart | Pod Replacement |
 | --- | --- | --- |
-| Scheduler | Thường **không phải** chọn lại node | Pod mới phải được scheduler gán node |
-| Node và IP | Thường vẫn trên node cũ; Pod IP thường giữ | Có thể node mới, IP Pod mới |
-| `emptyDir` | Tiếp tục thuộc vòng đời Pod, thường giữ dữ liệu | Volume `emptyDir` mới; dữ liệu cũ mất cùng Pod |
-| PVC | Mount của Pod tiếp tục tồn tại | Pod mới cần mount/attach theo CSI và access mode, có thể tốn thời gian |
-| Service endpoints | Pod có thể mất Ready tạm thời rồi hồi phục | Endpoint của Pod cũ được thay bởi endpoint Pod mới theo readiness |
-| Deployment controller | Có thể không thay gì vì ReplicaSet vẫn đủ Pod | Chủ động tạo/điều phối Pod để đạt số replica hoặc template mong muốn |
-| HPA | Restart không tự biến thành “scale” | Scaling có thể tạo/xóa Pod UID theo desired replicas |
-| RBAC | Kubelet/runtime thực thi vòng đời container theo cơ chế node | User cần quyền để trực tiếp delete Pod; controller hoạt động bằng quyền được cấp |
-| Giám sát | `increase(kube_pod_container_status_restarts_total[...])` hoặc counter tương đương trong phạm vi series | Pod creation/deletion events, inventory UID, ReplicaSet/Deployment revision, availability |
+| Scheduler | Typically **does not** re-pick a node | New Pod must be scheduled onto a node |
+| Node and IP | Typically stays on same node; Pod IP usually preserved | May land on a new node with a new Pod IP |
+| `emptyDir` | Lives across Pod lifetime; data usually survives | Brand-new `emptyDir`; old Pod data is lost |
+| PVC | Existing Pod mounts remain | New Pod must mount/attach per CSI and access modes, potentially taking time |
+| Service endpoints | Pod may turn NotReady briefly, then recover | Old Pod endpoint replaced by new Pod endpoint per readiness |
+| Deployment controller | Often takes no action since ReplicaSet still has its Pod | Actively creates/manages Pods to match replica count or template |
+| HPA | Restarts do not count as "scaling" | Scaling creates/deletes Pod UIDs to track desired replicas |
+| RBAC | Kubelet/runtime execute container lifecycle via node mechanics | Users need delete Pod permission manually; controllers act via granted permissions |
+| Monitoring | `increase(kube_pod_container_status_restarts_total[...])` or equivalent series counter | Pod creation/deletion events, UID inventory, ReplicaSet/Deployment revisions, availability |
 
-Ví dụ truy vấn Prometheus trong bảng chỉ mang tính minh họa: tên metrics và cách gắn label phụ thuộc kube-state-metrics/monitoring stack, và **series mới** có thể xuất hiện khi Pod UID đổi. Khi cộng restart qua workload, phải tính cả series cũ và mới trong khoảng thời gian cần điều tra; đừng dùng restart count của Pod hiện tại làm tổng số lần ứng dụng khởi động lại trong tuần.
+Example Prometheus queries in the table are illustrative: exact metric names and labels depend on kube-state-metrics/your monitoring stack, and **new time series** appear whenever Pod UID changes. When totaling restarts for a workload over time, aggregate across both old and new UID series in that window; never treat the current Pod's restart count as the app's weekly total restarts.
 
-### 10.1. Trạng thái mong muốn giải thích việc “tự mọc lại”
+### 10.1. Desired State Explains Why Pods "Grow Back"
 
-Với Deployment, cấu hình `spec.replicas: 1` là **yêu cầu duy trì một Pod phù hợp**, không phải yêu cầu giữ một Pod UID vĩnh viễn. ReplicaSet có thể tạo Pod mới khi một Pod cũ không còn được tính vào số replica mong muốn. Điều đó là reconcile đúng thiết kế.
+In a Deployment, `spec.replicas: 1` means **maintain one matching Pod**, not preserve one Pod UID forever. The ReplicaSet creates a new Pod whenever the old one stops counting toward desired replicas. That is reconciliation working by design.
 
-Khi Pod bị xóa thủ công để “chữa” lỗi, controller có thể khôi phục workload nhưng **nguyên nhân gốc vẫn còn** trong image, config, resource limits, storage hoặc môi trường node. Vì vậy xóa Pod chỉ nên là thao tác được cân nhắc có phạm vi, không phải mặc định cho mọi cảnh báo restart.
+Manually deleting a Pod to "fix" an error lets the controller restore capacity while **the root cause stays intact** inside the image, config, resource limits, storage, or node environment. Pod deletion should therefore be a deliberate, scoped action, not a reflex for every restart alert.
 
-### 10.2. Không quy mọi Pod churn cho Deployment rollout
+### 10.2. Do Not Blame Every Pod Churn on Deployment Rollouts
 
-Pod có thể bị thay thế dù `metadata.generation` của Deployment không đổi: ví dụ xóa Pod, eviction, node failure. Ngược lại, `spec.replicas` thay đổi có thể tăng generation nhưng không nhất thiết tạo ReplicaSet mới với Pod template mới. Theo dõi **generation/revision, owner references và tập Pod UID** cùng nhau để biết lý do.
+Pods can be replaced even while Deployment `metadata.generation` stays unchanged—e.g., manual deletions, evictions, or node failures. Conversely, editing `spec.replicas` bumps generation without necessarily creating a new ReplicaSet or changing the Pod template. Track **generation/revision, owner references, and Pod UIDs** together to understand why replacements occur.
 
-Đối với StatefulSet, cần đặc biệt lưu UID: tên như `db-0` có thể được tạo lại trong quá trình thay Pod trong khi volume claim giữ nguyên theo thiết kế StatefulSet. Việc tên giữ nguyên **không** đồng nghĩa container đã restart tại chỗ.
+For StatefulSets, watch UIDs closely: an ordinal name like `db-0` gets reused across replacements while its volume claim stays bound per StatefulSet design. Keeping the same name does **not** mean the container restarted in place.
 
-## 11. Bài tập áp dụng
+## 11. Applied Exercises
 
-### Bài 1 — Phân loại theo dấu vết
+### Exercise 1 — Classify by Evidence Trail
 
-Cho các quan sát giả định:
+Given these hypothetical observations:
 
-| Mốc | Pod UID | Container ID | `restartCount` | Tình huống |
+| Point | Pod UID | Container ID | `restartCount` | Scenario |
 | --- | --- | --- | ---: | --- |
-| A | `U1` | `C1` | 0 | Ứng dụng chạy ổn |
-| B | `U1` | `C2` | 1 | Liveness probe vừa thất bại |
-| C | `U2` | `C3` | 0 | Pod cũ đã bị xóa, ReplicaSet tạo mới |
-| D | `U3` | `C4` | 0 | Sau `rollout restart` một ReplicaSet mới xuất hiện |
+| A | `U1` | `C1` | 0 | App running steadily |
+| B | `U1` | `C2` | 1 | Liveness probe just failed |
+| C | `U2` | `C3` | 0 | Old Pod deleted, ReplicaSet created replacement |
+| D | `U3` | `C4` | 0 | After `rollout restart`, a new ReplicaSet appeared |
 
-Hãy giải thích từng chuyển tiếp A→B, B→C và C→D. Với mỗi bước, trường nào đủ mạnh để xác nhận container restart hoặc Pod replacement? Trường nào cần đối chiếu với controller để biết *lý do*?
+Explain transitions A→B, B→C, and C→D. For each step, which field proves container restart vs. Pod replacement? Which fields require checking the controller to learn *why*?
 
-### Bài 2 — Không có restartCount nhưng ứng dụng đã “restart” nhiều lần
+### Exercise 2 — Zero `restartCount` Yet App "Restarted" Repeatedly
 
-Một dashboard chỉ đọc `kubectl get pods` thấy Pod hiện tại có `RESTARTS=0`, nhưng người dùng phản ánh kết nối bị gián đoạn ba lần trong giờ. Hãy nêu ít nhất bốn giả thuyết khác nhau và các bằng chứng cần lấy: rollout, scale, eviction, readiness, node/networking, container restart của Pod cũ hoặc sự cố bên ngoài cluster.
+A dashboard looking only at `kubectl get pods` shows the current Pod has `RESTARTS=0`, yet users report three connection drops in the last hour. Give at least four hypotheses and the evidence to check: rollouts, scaling, evictions, readiness, node/networking, container restarts on a now-deleted Pod, or external issues outside the cluster.
 
-### Bài 3 — Job khác Deployment
+### Exercise 3 — Job vs. Deployment
 
-Một Job với `restartPolicy: Never` thất bại ba lần, tạo ba Pod UID khác nhau. Có cần thấy `restartCount=3` trên bất kỳ Pod nào không? Vì sao? Nếu đổi Job sang `OnFailure`, hành vi container restart bên trong Pod có thể khác thế nào?
+A Job with `restartPolicy: Never` fails three times, creating three different Pod UIDs. Should any of those Pods show `restartCount=3`? Why? If you switch the Job to `OnFailure`, how might in-Pod container restart behavior differ?
 
-### Bài 4 — Storage và recovery
+### Exercise 4 — Storage and Recovery
 
-Một ứng dụng ghi file vào `/tmp` trong writable layer rồi gặp liveness restart; sau đó Deployment Pod bị xóa và thay thế. So sánh kết quả nếu file chuyển sang `emptyDir` và PVC. Nêu trường hợp cần lưu dữ liệu ra ngoài Pod và cách xác minh volume mount.
+An application writes files to `/tmp` in the writable layer and hits a liveness restart; later, the Deployment Pod is deleted and replaced. Compare outcomes if files were stored in `emptyDir` vs. a PVC. Describe when data must live outside the Pod and how to verify volume mounts.
 
-### Bài 5 — Thiết kế cảnh báo
+### Exercise 5 — Alerting Design
 
-Đề xuất hai nhóm cảnh báo riêng:
+Propose two distinct alert groups:
 
-- **Container instability:** container restart tăng nhanh, `CrashLoopBackOff`, OOM hoặc probe errors.
-- **Pod churn / availability:** số UID Pod mới thay đổi bất thường, nhiều eviction, rollback/rollout ngoài lịch, Deployment không đủ Ready/Available.
+- **Container instability:** rapid container restarts, `CrashLoopBackOff`, OOM, or probe errors.
+- **Pod churn / availability:** abnormal new Pod UID turnover, frequent evictions, unscheduled rollbacks/rollouts, Deployment below desired Ready/Available.
 
-Hãy chỉ rõ nhãn nhận dạng cần giữ và vì sao hai nhóm không thể được thay thế bằng một ngưỡng `RESTARTS`.
+Specify which identifying labels to retain and why a single `RESTARTS` threshold cannot replace both groups.
 
-## 12. Kết luận vận hành
+## 12. Operational Conclusion
 
-- **Container restart** thay container instance trong **cùng Pod UID**, thường quan sát bằng thay `containerID` và tăng `restartCount`.
-- **Pod replacement** tạo **Pod UID mới**, có thể do ReplicaSet reconcile, rolling update, eviction, Job retry hoặc nguyên nhân khác. Tên Pod có thể khác hoặc giống trong một số controller.
-- **`CrashLoopBackOff` là trạng thái chờ/backoff**, không phải Pod phase hoặc lý do gốc. Cần xem lastState, logs trước và events.
-- **Readiness failure không tự restart container.** Liveness/startup failure có thể dẫn đến restart; kiểm tra conditions và Service endpoints để đánh giá tác động traffic.
-- **`kubectl rollout restart` kích hoạt rollout của Pod template**, khác với kubelet restart container tại chỗ.
-- **Không chẩn đoán bằng một dấu hiệu duy nhất.** Ghi cluster, namespace, UID, container ID, thời điểm, owner/controller, node, logs và trạng thái mong muốn để xác định đúng cơ chế.
+- **Container restart** replaces the container instance inside the **same Pod UID**, visible via changed `containerID` and rising `restartCount`.
+- **Pod replacement** creates a **new Pod UID**, triggered by ReplicaSet reconciliation, rolling updates, evictions, Job retries, or similar events. Pod names may change or stay identical depending on the controller.
+- **`CrashLoopBackOff` is a waiting/backoff state**, not a Pod phase or root cause. Inspect `lastState`, previous logs, and Events.
+- **Readiness failure does not restart containers.** Liveness/startup failures can trigger restarts; inspect conditions and Service endpoints to gauge traffic impact.
+- **`kubectl rollout restart` triggers a Pod template rollout**, unlike in-place kubelet container restarts.
+- **Never diagnose from a single signal.** Capture cluster, namespace, UID, container ID, timestamps, owner/controller, node, logs, and desired state to pinpoint the true mechanism.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
 - [Kubernetes — Workload Management / Pods](https://kubernetes.io/docs/concepts/workloads/pods/)

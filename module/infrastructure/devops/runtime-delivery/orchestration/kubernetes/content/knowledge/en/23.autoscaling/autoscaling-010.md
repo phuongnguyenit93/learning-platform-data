@@ -1,86 +1,86 @@
-# Node autoscaling, Cluster Autoscaler hoặc Karpenter theo nền tảng
+# Node Autoscaling: Cluster Autoscaler or Karpenter by Platform
 
-Một dịch vụ Java có **HorizontalPodAutoscaler (HPA)** tăng Deployment từ 3 lên 12 replicas khi lưu lượng cao. Nhưng cluster chỉ có hai worker nodes; bốn Pod mới được scheduler đặt thành công, các Pod còn lại ở trạng thái **Pending** với sự kiện **FailedScheduling: Insufficient cpu**. HPA đã làm đúng công việc tạo nhu cầu Pod, còn cluster **chưa có thêm năng lực node** để đáp ứng nhu cầu đó.
+A Java service uses a **HorizontalPodAutoscaler (HPA)** that scales its Deployment from 3 to 12 replicas under heavy traffic. Yet the cluster has only two worker nodes; the scheduler places four new Pods, while the rest sit in **Pending** with **`FailedScheduling: Insufficient cpu`**. HPA did its job generating Pod demand, while the cluster **lacks node capacity** to satisfy that demand.
 
-**Node autoscaling** giải quyết lớp bài toán tiếp theo: dựa vào các Pod chưa thể schedule và chính sách nền tảng, hệ thống cân nhắc **bổ sung node phù hợp**; khi nhu cầu giảm, nó có thể **hợp nhất hoặc loại bỏ node ít cần thiết** bằng một quy trình có xem xét disruption, storage và chi phí. Hai phương án thường gặp là **Cluster Autoscaler** quản lý capacity theo nhóm node có sẵn và **Karpenter** cấp phát node linh hoạt theo yêu cầu Pod, nhưng không phải cluster nào cũng hỗ trợ hoặc vận hành chúng như nhau.
+**Node autoscaling** addresses the next layer: evaluating unschedulable Pods against platform policies to **add suitable worker nodes**, and as demand drops, **consolidating or removing unneeded nodes** while respecting disruptions, storage, and cost. Two common implementations are **Cluster Autoscaler**, which resizes predefined node groups, and **Karpenter**, which provisions nodes dynamically around Pod requirements—though not every cluster supports or runs them identically.
 
-Bài thuộc chương **Tự động mở rộng** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nội dung nối các nguyên tắc trạng thái mong muốn, scheduler, Pod/Deployment, networking, persistent storage, RBAC, HPA và vận hành an toàn thành một quy trình lập kế hoạch, quan sát và khắc phục sự cố capacity.
+This lesson belongs to the **Autoscaling** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. It connects desired-state principles, scheduling, Pods/Deployments, networking, persistent storage, RBAC, HPA, and safe operations into a unified capacity-planning, observability, and troubleshooting workflow.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **HPA, VPA và node autoscaling**, tránh suy rằng HPA tự sinh máy worker.
-- Mô tả đường đi từ **Pod Pending/Unschedulable** tới quyết định scale-up và node mới được **Ready**.
-- Giải thích tại sao **resource requests, allocatable, DaemonSet overhead, pod count limits, taints, affinity, topology và PV constraints** quyết định khả năng scheduler dùng node mới.
-- Trình bày cơ chế cơ bản của **Cluster Autoscaler (CA)** khi tăng/giảm số node trong **node group/Auto Scaling Group/Managed Instance Group** được provider tích hợp.
-- Trình bày các thực thể của **Karpenter** như **NodePool, NodeClass theo provider và NodeClaim**, cùng cơ chế chọn capacity, provisioning, consolidation, drift và disruption theo phiên bản.
-- So sánh hai hướng theo **khả năng quản lý node groups, linh hoạt instance types, ràng buộc platform, security, chi phí và vận hành**.
-- Hiểu **scale-from-zero**, scheduling simulation, machine startup latency và trường hợp thêm node vẫn không sửa được Pending.
-- Biết vì sao **PodDisruptionBudget (PDB), graceful termination, local storage, PVC topology và workload single-writer** có thể hạn chế scale-down.
-- Phân tích tác động của **HPA + node autoscaler + Cluster/Service routing** tới độ trễ khi traffic spike.
-- Đặt các giới hạn an toàn như **minimum capacity, NodePool/node group limits, disruption budgets, quotas, subnet/IP capacity và cost controls**.
-- Đọc các tài nguyên, events và logs được phép để kiểm tra scale-up/scale-down mà **không chỉnh cloud infrastructure trên cluster dùng chung**.
-- Thiết kế lab quan sát-first, có lựa chọn thử tăng replicas nhẹ trong namespace được cấp nếu autoscaler đã hiện hữu, và rollback đúng desired state.
-- Xây dựng runbook khi Pod Pending vì Insufficient resources, node mới không Ready, scale-down kẹt hoặc chi phí tăng bất thường.
+- Distinguish **HPA, VPA, and node autoscaling**, without assuming HPA provisions worker VMs itself.
+- Trace the path from **Pod Pending/Unschedulable** through scale-up decisions to a new **Ready** node.
+- Explain why **resource requests, allocatable capacity, DaemonSet overhead, max-pod limits, taints, affinity, topology, and PV constraints** govern whether the scheduler can use new nodes.
+- Describe **Cluster Autoscaler (CA)** mechanics when expanding or shrinking provider-backed **node groups / Auto Scaling Groups / Managed Instance Groups**.
+- Describe **Karpenter** entities—**NodePool, provider-specific NodeClass, and NodeClaim**—plus capacity selection, provisioning, consolidation, drift, and version-specific disruption controls.
+- Compare both approaches across **node group management, instance-shape flexibility, platform boundaries, security, cost, and operations**.
+- Understand **scale-from-zero**, scheduling simulation, machine boot lag, and cases where adding nodes still cannot fix Pending Pods.
+- Explain why **PodDisruptionBudgets (PDBs), graceful termination, local storage, PVC topology, and single-writer workloads** constrain scale-down.
+- Analyze how **HPA + node autoscaler + Cluster/Service routing** combine to shape latency during traffic spikes.
+- Establish guardrails including **minimum capacity, NodePool/node group caps, disruption budgets, quotas, subnet/IP capacity, and cost controls**.
+- Inspect authorized resources, events, and logs to verify scale-up/scale-down **without modifying cloud infrastructure on shared clusters**.
+- Execute an observation-first lab—optionally bumping replicas slightly inside an approved namespace if an autoscaler exists—and restore clean desired state.
+- Build runbooks for Pods Pending due to insufficient resources, new nodes failing Ready, stalled scale-down, and unexpected cost growth.
 
-## 2. Ba tầng tự động mở rộng: HPA, VPA và node
+## 2. Three Autoscaling Layers: HPA, VPA, and Nodes
 
 ~~~mermaid
 flowchart TD
-    MET["CPU / memory / custom metrics / traffic"] --> HPA["HPA quyết định replicas"]
+    MET["CPU / memory / custom metrics / traffic"] --> HPA["HPA decides replicas"]
     HPA --> DEP["Deployment / StatefulSet scale target"]
-    DEP --> POD["Tạo thêm Pods"]
-    POD --> SCH["Scheduler tìm node phù hợp"]
-    SCH -->|Node còn allocatable| RUN["Pod Running & Ready"]
-    SCH -->|Không có node phù hợp| PEND["Pod Pending / Unschedulable"]
-    PEND --> NA["Node autoscaler tính capacity"]
-    NA --> CLOUD["Provider / máy ảo / node pool"]
-    CLOUD --> READY["Node mới đăng ký & Ready"]
+    DEP --> POD["More Pods created"]
+    POD --> SCH["Scheduler seeks eligible nodes"]
+    SCH -->|Node has allocatable room| RUN["Pod Running & Ready"]
+    SCH -->|No eligible node| PEND["Pod Pending / Unschedulable"]
+    PEND --> NA["Node autoscaler evaluates capacity"]
+    NA --> CLOUD["Provider / VM / node pool"]
+    CLOUD --> READY["New node registers & Ready"]
     READY --> SCH
     VPA["VPA / request tuning"] --> POD
 ~~~
 
-| Cơ chế | Thay đổi điều gì? | Tín hiệu chính | Điều không tự làm |
+| Mechanism | What It Changes | Primary Signal | What It Does Not Do Alone |
 | --- | --- | --- | --- |
-| **HPA** | Số replicas của workload hỗ trợ scale subresource | CPU/memory utilization, custom/external metrics tùy cấu hình | Không tự tạo EC2 VM, GCE VM hay worker node |
-| **VPA** | Đề xuất/điều chỉnh CPU, memory requests của containers theo policy/mode | Lịch sử sử dụng và tín hiệu tài nguyên | Không tự tạo node; update mode có thể cần restart hoặc cơ chế in-place tùy hỗ trợ |
-| **Cluster Autoscaler** | Kích thước của node groups tương thích | Pod unschedulable, khả năng đặt Pod vào node templates và cơ hội scale-down | Không tự chỉnh code, ứng dụng hoặc yêu cầu Pod |
-| **Karpenter** | Node capacity qua node provisioning objects theo provider | Nhu cầu Pod unschedulable + NodePool requirements | Không bảo đảm tất cả providers/instances/CRDs hoạt động giống nhau |
-| **Cloud-managed node automation** | Node capacity theo dịch vụ/nền tảng | Tùy provider/service | Không thể giả định chính là CA hoặc Karpenter tự quản |
+| **HPA** | Replica count on scale-capable workloads | CPU/memory utilization, custom/external metrics per config | Does not create EC2 VMs, GCE VMs, or worker nodes |
+| **VPA** | Recommends/adjusts container CPU/memory requests per policy/mode | Usage history and resource telemetry | Does not create nodes; update modes may need restarts or supported in-place resize |
+| **Cluster Autoscaler** | Size of compatible node groups | Unschedulable Pods, fit against node templates, scale-down eligibility | Does not edit app code or Pod requests |
+| **Karpenter** | Node capacity via provider provisioning objects | Unschedulable Pod demand + NodePool requirements | Does not guarantee identical behavior across all providers/instances/CRDs |
+| **Cloud-managed node automation** | Node capacity per cloud platform service | Provider/service specific | Cannot assume it behaves identically to self-managed CA or Karpenter |
 
-**Một Pod Pending vì không đủ CPU** không nói HPA bị lỗi. HPA có thể tăng replicas đúng, rồi node autoscaler mới quyết định có khả năng bổ sung node nào phù hợp.
+**A Pod Pending due to insufficient CPU** does not mean HPA failed. HPA properly increased replicas, and now the node autoscaler decides whether compatible nodes can be added.
 
-### 2.1. Những câu hỏi khác nhau ở mỗi vòng điều khiển
+### 2.1. Different Questions at Each Control Loop
 
-- **HPA:** ứng dụng cần **bao nhiêu Pods** để xử lý tải?
-- **Scheduler:** Pod này có **vừa và hợp lệ** trên node hiện có không?
-- **Node autoscaler:** có nên tạo **node nào và bao nhiêu capacity** để Pod được schedule, trong giới hạn chính sách?
-- **Kubelet/CSI/CNI:** node mới đã sẵn sàng cho **Pod network, image pull và storage mount** chưa?
-- **Readiness/Service:** Pod mới đã phục vụ được request chưa?
+- **HPA:** How many **Pods** does the app need to handle load?
+- **Scheduler:** Does this Pod **fit and satisfy rules** on existing nodes?
+- **Node autoscaler:** **Which nodes and how much capacity** should be provisioned within policy bounds so Pods schedule?
+- **Kubelet/CSI/CNI:** Is the new node ready for **Pod networking, image pulls, and storage mounts**?
+- **Readiness/Service:** Can new Pods actually serve requests yet?
 
-Tăng node capacity là điều kiện hỗ trợ scheduling, không phải bằng chứng ứng dụng mới đã Ready hay request đã được cân bằng đúng.
+Adding node capacity unlocks scheduling; it is not proof the app is Ready or traffic is balanced properly.
 
-### 2.2. Node autoscaling không phải node resource utilization alarm
+### 2.2. Node Autoscaling Is Not a Node CPU Utilization Alarm
 
-Một dashboard cho thấy CPU node đang ở 95% chưa chắc khiến node autoscaler thêm node. Nhiều triển khai node autoscaling lấy **Pod chưa schedule được** và **resource requests** làm tín hiệu quan trọng; nếu mọi Pod vẫn vừa theo requests, nó có thể không tăng node dù actual CPU rất cao.
+Seeing a node at 95% CPU on a dashboard does not guarantee the node autoscaler adds nodes. Many implementations trigger primarily on **unschedulable Pods** and **resource requests**; if every Pod fits by requests, no new node is triggered despite high runtime CPU.
 
-Ngược lại, node báo actual CPU thấp nhưng có Pod yêu cầu 4 CPU mà không node nào đủ **allocatable CPU trống** vẫn có thể phát sinh nhu cầu scale-up.
+Conversely, a node showing low runtime CPU yet blocking a Pod asking for 4 cores because no node has 4 cores of **free allocatable CPU** still triggers scale-up demand.
 
-Đây là lý do phải xem **requests và FailedScheduling events** thay vì chỉ nhìn **kubectl top nodes**.
+Always inspect **requests and `FailedScheduling` events** rather than looking solely at `kubectl top nodes`.
 
-## 3. Scheduler tính theo requests, allocatable và ràng buộc
+## 3. Scheduler Evaluates Requests, Allocatable Capacity, and Constraints
 
-Giả sử node có:
+Suppose a node has:
 
 ~~~text
 Capacity:    4 CPU, 8 GiB RAM
 Allocatable: 3.7 CPU, 7.2 GiB RAM
-Đã reserve cho Pods theo requests: 3.3 CPU, 6.8 GiB RAM
-Còn có thể schedule theo requests: ~0.4 CPU, ~0.4 GiB
+Reserved by existing Pod requests: 3.3 CPU, 6.8 GiB RAM
+Remaining schedulable by requests: ~0.4 CPU, ~0.4 GiB
 ~~~
 
-Một Pod yêu cầu:
+A Pod requesting:
 
 ~~~yaml
 resources:
@@ -92,39 +92,39 @@ resources:
     memory: 1Gi
 ~~~
 
-có thể không schedule được lên node này vì **500m > 400m CPU có thể cấp** và/hoặc memory requests vượt phần còn lại. Trong tính toán CPU, **500m = 0,5 core**. Giá trị trên chỉ minh họa; allocatable thực phải đọc từ API và scheduler accounting.
+cannot schedule onto this node because **500m > 400m available CPU** and memory requests also exceed remaining headroom. In CPU math, **500m = 0.5 core**. These figures are illustrative; actual allocatable accounting comes from the API and scheduler.
 
-### 3.1. Requests là hợp đồng scheduling
+### 3.1. Requests Form the Scheduling Contract
 
-- **requests.cpu** và **requests.memory** được dùng trong quyết định sắp xếp Pod.
-- **limits** giới hạn runtime (throttling/OOM theo semantics); không thay requests trong công thức scheduling.
-- Nếu Pod không khai báo requests, QoS/policy hoặc LimitRange có thể cung cấp giá trị mặc định. Không suy tất cả requests=0 chỉ từ YAML chưa được admission xử lý.
-- **Init containers** và **Pod overhead** có thể đóng góp vào yêu cầu tài nguyên hiệu dụng.
-- **DaemonSet Pods** chiếm capacity trên mỗi node mới; controller phải xét overhead nếu muốn dự đoán chính xác Pod nào vừa.
-- **kubeReserved/systemReserved**, capacity cho kubelet/container runtime và số Pods tối đa khiến **node allocatable nhỏ hơn tổng phần cứng**.
-- Với GPU, ephemeral-storage, extended resources hoặc topology đặc thù, các ràng buộc khác có thể quan trọng hơn CPU/memory.
+- **`requests.cpu` and `requests.memory`** drive Pod placement.
+- **`limits`** constrain runtime execution (throttling/OOM semantics) rather than replacing requests during scheduling.
+- If requests are omitted, QoS/policies or LimitRanges may inject defaults—never assume requests equal zero merely from pre-admission YAML.
+- **Init containers** and **Pod overhead** contribute to effective resource requests.
+- **DaemonSet Pods** occupy capacity on every new node; controllers must include that overhead to predict Pod fit accurately.
+- **`kubeReserved`/`systemReserved`**, kubelet/runtime headroom, and max-pod limits make **node allocatable smaller than raw hardware**.
+- GPUs, ephemeral storage, extended resources, or strict topology rules can constrain scheduling ahead of CPU/memory.
 
-### 3.2. Tăng node không giải quyết mọi lý do Pending
+### 3.2. Adding Nodes Does Not Resolve Every Pending Cause
 
-| Lý do scheduler không đặt Pod | Có thể giải quyết bằng thêm node không? | Điều kiện |
+| Scheduler Blocker | Solved by Adding Nodes? | Condition |
 | --- | --- | --- |
-| **Insufficient cpu/memory** | Có | Instance/node mới đủ allocatable sau DaemonSet và overhead |
-| **Too many pods** | Có | Node mới còn slot Pods, IP/CNI đáp ứng |
-| **Node selector không khớp** | Chỉ nếu node mới có label phù hợp | Node group/template/NodePool requirements đúng |
-| **Untolerated taint** | Chỉ nếu node mới không có taint đó hoặc Pod tolerates | Không tùy tiện bỏ taint bảo mật |
-| **PV node affinity conflict** | Chỉ nếu node mới ở topology PV cho phép | Zonal/local storage phải khả dụng |
-| **Pod affinity/anti-affinity không thỏa** | Có thể hoặc không | Tùy hiện diện Pods/labels/topology |
-| **PVC Pending do provisioner/storage quota** | Không chỉ bằng thêm node | Cần provision/storage backend hợp lệ |
-| **ImagePullBackOff** | Không | Node đã schedule; lỗi registry/credential/network |
-| **FailedMount/CSI attach error** | Không nhất thiết | Storage plugin/zone/multi-attach cần xử lý |
-| **Ứng dụng crash hoặc readiness fail** | Không | Cần sửa app/config/dependency/probe |
-| **Namespace ResourceQuota** | Không | API có thể từ chối tạo Pod/requests ngay từ đầu |
-| **Pod yêu cầu instance ngoài danh sách cho phép** | Không cho tới khi đổi policy | Limits, instance type, arch, zones, quotas |
-| **Không có cloud capacity phù hợp** | Không ngay lập tức | Provider capacity/quota/price/capacity-type |
+| **Insufficient cpu/memory** | Yes | New node/instance provides enough allocatable after DaemonSets and overhead |
+| **Too many pods** | Yes | New node supplies spare Pod slots and CNI IPs |
+| **Mismatched nodeSelector** | Only if new nodes carry matching labels | Node group/template/NodePool requirements align |
+| **Untolerated taint** | Only if new nodes omit that taint or Pod adds a toleration | Never strip security taints carelessly |
+| **PV node affinity conflict** | Only if new nodes spin up in allowed PV topology | Zonal/local storage must match |
+| **Unsatisfiable Pod affinity/anti-affinity** | Maybe | Depends on existing Pod distribution, labels, and topology |
+| **Pending PVC from provisioner/storage quota** | Not by adding compute nodes alone | Requires healthy storage provisioning/backend |
+| **`ImagePullBackOff`** | No | Pod already scheduled; fix registry/auth/network |
+| **`FailedMount`/CSI attach failure** | Not necessarily | Fix storage plugin, zone alignment, or Multi-Attach |
+| **App crashes or fails readiness** | No | Fix app, config, dependencies, or probes |
+| **Namespace `ResourceQuota`** | No | API blocks Pod creation outright before scheduling |
+| **Pod requests disallowed instance family** | Not until policy permits | Check limits, instance shapes, arch, zones, quotas |
+| **No matching cloud capacity available** | Not immediately | Provider stock, quotas, spot/capacity-type constraints |
 
-**Node autoscaler chỉ có ích khi có một node hợp lệ mà nền tảng có thể tạo ra**. Đừng bật scale-up vô hạn để chữa một selector sai hoặc một PVC không thể attach sang zone khác.
+**Node autoscalers help only when the platform can validly create a compatible node.** Never turn on unbounded scaling to paper over a broken selector or cross-zone PVC.
 
-### 3.3. Nhìn resource requests đúng tầng
+### 3.3. Inspecting Requests at the Right Layer
 
 ~~~bash
 kubectl -n staging get pods -o wide
@@ -135,58 +135,58 @@ kubectl top nodes
 kubectl top pods -n staging
 ~~~
 
-**kubectl top** cần metrics pipeline (thường metrics-server) và cho sử dụng quan sát, không thay **Pod requests/Node Allocatable**. Nếu top báo CPU thấp nhưng Pod Pending vì requests, cần tin vào scheduling events và tính toán requests trước.
+**`kubectl top`** relies on the metrics pipeline (usually metrics-server) for runtime observation, never replacing **Pod requests vs. Node Allocatable**. When `top` shows low CPU while Pods sit Pending on requests, trust scheduling events and request math first.
 
-## 4. Những thành phần trong node autoscaling
+## 4. Components Involved in Node Autoscaling
 
-Một node mới không thể đột nhiên xuất hiện chỉ từ Kubernetes Deployment manifest. Phải có **tích hợp với hạ tầng tạo máy**, cloud APIs, identity/quota/networking và bootstrapping.
+New nodes never materialize purely from a Kubernetes Deployment manifest. They require **machine-provisioning integrations**, cloud APIs, identity/quotas/networking, and node bootstrapping.
 
 ~~~mermaid
 flowchart LR
     P["Pending Pod"] --> C["Node autoscaling controller"]
     C --> POL["Capacity policy / limits"]
-    POL --> PROV["Cloud/provider API"]
+    POL --> PROV["Cloud / provider API"]
     PROV --> VM["VM / node instance"]
-    VM --> BOOT["Bootstrap: OS, kubelet, CNI, CSI, daemonsets"]
+    VM --> BOOT["Bootstrap: OS, kubelet, CNI, CSI, DaemonSets"]
     BOOT --> NODE["Node object Ready"]
-    NODE --> SCH["Scheduler đặt Pod"]
+    NODE --> SCH["Scheduler places Pod"]
     SCH --> APP["Image pull + volume + readiness"]
 ~~~
 
-### 4.1. Thời gian phản ứng có nhiều chặng
+### 4.1. Multi-Stage Response Latency
 
-Từ lúc Pod tạo tới lúc ứng dụng phục vụ gồm:
+From Pod creation until traffic starts flowing:
 
-1. HPA/workload controller tạo Pod.
-2. Scheduler đánh giá và đánh dấu unschedulable nếu không vừa.
-3. Autoscaler phát hiện nhu cầu và chọn capacity.
-4. Cloud provider cấp máy ảo/instance.
-5. Node bootstrap, kubelet join, CNI/CSI/DaemonSets sẵn sàng.
-6. Scheduler bind Pod tới node mới.
-7. Kubelet pull image, mount Secret/ConfigMap/PVC và khởi động container.
-8. Startup/readiness probes đạt.
-9. Service EndpointSlice cập nhật và dataplane route request.
+1. HPA/workload controller creates the Pod.
+2. Scheduler evaluates and marks it unschedulable if nothing fits.
+3. Autoscaler spots demand and selects target capacity.
+4. Cloud provider provisions the VM/instance.
+5. Node boots, kubelet registers, and CNI/CSI/DaemonSets become ready.
+6. Scheduler binds the Pod onto the new node.
+7. Kubelet pulls images, mounts Secrets/ConfigMaps/PVCs, and starts containers.
+8. Startup/readiness probes pass.
+9. Service EndpointSlices update and dataplane sends traffic.
 
-**Thời gian tạo node không phải toàn bộ thời gian ứng dụng sẵn sàng.** Nếu yêu cầu tránh cold-start khi traffic tăng đột biến, giữ minimum node/headroom hoặc prewarm phù hợp thay vì chỉ dựa vào autoscaler.
+**Node creation time is only part of time-to-serving.** If sudden bursts cannot wait through cold starts, retain baseline nodes/headroom or pre-warm instead of relying solely on reactive scaling.
 
-### 4.2. Node được tạo thành công nhưng Pod vẫn không chạy
+### 4.2. When Nodes Provision Yet Pods Still Do Not Run
 
-Node có thể xuất hiện nhưng chưa **Ready** vì:
+A new node may join yet fail to become **Ready** or schedule Pods due to:
 
-- Bootstrap user data sai.
-- Kubelet không authenticate/join được API server.
-- CNI chưa sẵn sàng, thiếu Pod IPs.
-- CSI plugin chưa chạy.
-- Cloud IAM/instance profile thiếu quyền.
-- Node có taints/labels khác với scheduler giả định.
-- OS/CPU architecture khác image/container yêu cầu.
-- Node bị capacity pressure, disk pressure hoặc chạm pod limits.
+- Broken bootstrap user data.
+- Kubelet unable to authenticate/join the API server.
+- CNI unready or out of Pod IPs.
+- CSI node plugin not running.
+- Missing cloud IAM/instance-profile permissions.
+- Node taints/labels differing from scheduler expectations.
+- OS/CPU architecture mismatching image/container demands.
+- Node disk/memory pressure or hitting Pod limits.
 
-Đừng đánh dấu thành công chỉ khi provider tạo ra VM. Quan sát **Node Ready**, **Pod scheduled**, **container Running** và **readiness**.
+Never mark scaling successful merely when a cloud VM appears. Track **Node Ready**, **Pod scheduled**, **container Running**, and **readiness**.
 
-## 5. Cluster Autoscaler: mở rộng node groups
+## 5. Cluster Autoscaler: Resizing Node Groups
 
-**Kubernetes Cluster Autoscaler (CA)** là một controller vận hành dựa trên các nhóm node do cloud provider/tích hợp cung cấp. CA thường tăng kích thước nhóm khi có các Pod không thể schedule nhưng **có thể** vừa một node mới thuộc group đó; đồng thời cân nhắc thu nhỏ node groups khi an toàn.
+**Kubernetes Cluster Autoscaler (CA)** operates over predefined cloud-provider/integrated node groups. CA expands group size when unschedulable Pods **could** fit onto a new node matching that group's template, and shrinks node groups when safe consolidation opportunities arise.
 
 ~~~mermaid
 flowchart LR
@@ -194,95 +194,94 @@ flowchart LR
     CA --> NG1["Node group A: general-purpose"]
     CA --> NG2["Node group B: memory-optimized"]
     CA --> NG3["Node group C: GPU"]
-    NG1 --> N1["Nodes template của group A"]
-    NG2 --> N2["Nodes template của group B"]
-    NG3 --> N3["Nodes template của group C"]
+    NG1 --> N1["Group A template nodes"]
+    NG2 --> N2["Group B template nodes"]
+    NG3 --> N3["Group C template nodes"]
     N1 --> S["Scheduler"]
     N2 --> S
     N3 --> S
 ~~~
 
-### 5.1. Node group là gì?
+### 5.1. What Is a Node Group?
 
-Một node group có thể tương ứng:
+Depending on platform, a node group maps to:
 
-- AWS EC2 Auto Scaling Group hoặc một nhóm managed nodes được tích hợp.
-- GCP Managed Instance Group hoặc group mà GKE quản lý theo chế độ cluster.
-- Azure VM Scale Set/AKS node pool theo phương án hỗ trợ.
-- Một loại node pool/cloud provider implementation khác theo cluster.
+- AWS EC2 Auto Scaling Groups or managed node groups.
+- GCP Managed Instance Groups or GKE-managed node pools.
+- Azure VM Scale Sets / AKS node pools.
+- Equivalent provider-specific pools/groups.
 
-Nhóm thường định nghĩa:
+Groups typically define:
 
 - **min/max/desired capacity**.
-- Instance type hoặc tập machine templates được group hỗ trợ.
-- Label/taint templates và launch/bootstrapping config.
-- Region/zone/subnet, image, IAM/service account cấp node.
-- Chi phí và chính sách interruption/capacity-type của provider.
+- Instance types or machine templates supported by the group.
+- Template labels, taints, and bootstrap configs.
+- Region/zone/subnet, OS image, and node IAM/service accounts.
+- Cost and provider interruption/capacity-type rules.
 
-CA **không tự tạo ra mọi hình dạng máy ảo có thể tưởng tượng** chỉ vì Pod yêu cầu CPU lớn. Nó lựa chọn trong những **node groups mà tích hợp nhận diện và được phép scale**.
+CA **cannot invent arbitrary VM shapes** simply because a Pod asks for huge CPU. It selects strictly among **node groups discovered and authorized by integration**.
 
-### 5.2. Vòng scale-up theo Pod unschedulable
+### 5.2. Scale-Up Cycle on Unschedulable Pods
 
-Một luồng thường gặp:
+Typical flow:
 
-1. Scheduler không đặt được Pod trên nodes hiện tại.
-2. CA đọc danh sách Pods còn **unschedulable** theo thông tin scheduler/API.
-3. CA mô phỏng xem Pod có vừa template node mới của group nào không, xét requests và constraints.
-4. CA chọn group theo chính sách, giới hạn và khả năng provider.
-5. CA tăng desired capacity của node group.
-6. Cloud provider cấp node; node bootstrap và join.
-7. Scheduler đặt Pod; CA tiếp tục reconcile.
+1. Scheduler fails to fit a Pod on existing nodes.
+2. CA inspects **unschedulable** Pods reported via scheduler/API state.
+3. CA simulates whether Pending Pods fit a group's node template given requests and constraints.
+4. CA picks an eligible group per policy, bounds, and provider limits.
+5. CA bumps the node group's desired capacity.
+6. Provider boots the VM; node bootstraps and joins.
+7. Scheduler binds the Pod; CA continues reconciling.
 
-**CA không scale-up chỉ vì người dùng gọi kubectl scale deployment** nếu tất cả Pods mới vẫn đặt được trên nodes hiện tại. Ngược lại, Pod unschedulable vì selector bất khả thi sẽ không được chữa bằng cách tăng bừa node group.
+**CA never scales up merely because you ran `kubectl scale deployment`** if new Pods already fit existing nodes. Likewise, impossible selectors will not be cured by blindly expanding groups.
 
-### 5.3. Scale-from-zero
+### 5.3. Scale-From-Zero
 
-CA có thể scale một số node groups từ **0** khi tích hợp cloud provider có thông tin **template labels, taints, capacity, topology/instance shape** cần thiết để mô phỏng. Nhưng support và cách cấu hình phụ thuộc provider, loại group và annotations/tags/template metadata của nền tảng.
+CA can scale certain groups up from **0** when provider integrations expose **template labels, taints, capacity, and topology/instance shapes** needed for simulation. Exact support and setup depend on provider, group type, and platform tags/annotations.
 
-Không suy rằng mọi nhóm minSize=0 có thể tự khởi động lại chỉ vì có Pod Pending. Thiếu Node template labels cho workload GPU/zone đặc thù có thể khiến CA không chọn group.
+Do not assume every `minSize=0` group wakes up automatically on Pending Pods. Missing template labels for GPU or zonal rules prevent CA from selecting that group.
 
-### 5.4. Expander và lựa chọn nhóm
+### 5.4. Expanders and Group Selection
 
-Khi nhiều node groups có thể đáp ứng Pod, CA có thể sử dụng cơ chế **expander** và chính sách cấu hình để chọn group. Tên expander/flags và hành vi cụ thể thay đổi theo phiên bản/triển khai.
+When multiple groups satisfy Pending Pods, CA uses configurable **expanders** and policies to choose among them—exact flag names and behaviors vary by version/deployment.
 
-Một số mục tiêu thường gặp:
+Typical goals:
 
-- Giảm node waste/chi phí.
-- Cân nhắc least-waste cho các Pod đang chờ.
-- Tận dụng priority groups.
-- Duy trì capacity trong các zones theo chính sách balance.
-- Giữ headroom hoặc phù hợp special workloads.
+- Minimize wasted capacity/cost (`least-waste` / price).
+- Respect priority-ordered groups.
+- Balance capacity across zones.
+- Retain headroom or match specialized workloads.
 
-Không giả định CA mặc định **luôn chọn instance rẻ nhất**. Cloud cost, Spot/on-demand, node group policy và khả năng quota phải được platform team thiết kế.
+Never assume CA **automatically buys the cheapest possible instance**. Cloud pricing, Spot vs. On-Demand rules, group design, and quotas require platform architecture.
 
-### 5.5. CA scale-down và drain
+### 5.5. CA Scale-Down and Node Draining
 
-Khi nhu cầu giảm, CA có thể đánh giá nodes ít sử dụng dựa trên **resource requests và chính sách** rồi thử di chuyển các Pods có thể evict sang nodes khác. Một node chỉ xóa được khi những ràng buộc quan trọng được thỏa:
+When demand falls, CA identifies underutilized nodes based on **resource requests and policy**, then attempts evicting movable Pods elsewhere. A node is removed only when key conditions hold:
 
-- Có nơi mới cho Pods cần giữ.
-- PodDisruptionBudgets cho phép voluntary disruption tương ứng.
-- Những Pod system-critical/khó di chuyển được xử lý theo policy.
-- Storage volumes có thể detach/mount lại an toàn.
-- Grace period của ứng dụng và node termination được tôn trọng.
-- Cloud node group min size và các giới hạn không bị vi phạm.
+- Eligible replacement capacity exists for kept Pods.
+- PodDisruptionBudgets allow the voluntary evictions.
+- System-critical or hard-to-move Pods satisfy policy rules.
+- Storage volumes can detach and reattach safely.
+- App termination grace periods and node drain windows are respected.
+- Cloud group `minSize` and platform limits stay intact.
 
-**Không coi scale-down là hành động đơn giản xóa VM khi CPU thấp**. Phải bảo toàn desired Pods và tránh gián đoạn dữ liệu/traffic trong phạm vi policy hỗ trợ.
+**Never equate scale-down with simply deleting VMs when CPU looks low.** Desired Pods, active connections, and data integrity must remain intact within policy constraints.
 
-### 5.6. Khi nào CA phù hợp?
+### 5.6. When Does CA Fit Best?
 
-CA thường hợp với môi trường:
+CA fits well when:
 
-- Node groups/Managed node pools đã là đơn vị quản lý vận hành chuẩn.
-- Platform muốn cấu hình instance shapes, bootstrap, IAM, AMI/image và zones theo từng group.
-- Provider hỗ trợ CA chính thức và node group discovery rõ.
-- Ưu tiên hành vi dễ dự đoán theo số lượng nodes của nhóm thay vì dynamic chọn từ nhiều instance types.
-- Đã có cơ chế cost/quotas/monitoring quanh từng group.
+- Node groups / managed node pools are already standard operational units.
+- Platform teams manage AMI/images, bootstrap, IAM, shapes, and zones per group.
+- Provider offers mature native CA integration and group discovery.
+- Operators prefer predictable scaling over discrete predefined groups rather than picking from dozens of dynamic instance families.
+- Cost tracking, quotas, and alerts align per node group.
 
-Giới hạn có thể gồm số lượng groups phải quản lý, độ linh hoạt chọn shape, thời gian group provisioning và nhu cầu tạo group mới khi workload thay đổi.
+Trade-offs include managing many small groups when requirements diverge, less granular shape matching, and slower group-template adjustments as workloads evolve.
 
-## 6. Đọc thông tin CA an toàn
+## 6. Inspecting CA Safely
 
-Một số cluster chạy CA như Deployment trong **kube-system**, nhưng các managed services có thể vận hành node automation khác hoặc ẩn implementation. **Không suy mặc định tên Deployment chính xác là cluster-autoscaler trên mọi cluster**.
+Some clusters run CA as a Deployment inside `kube-system`, whereas managed platforms may hide or host node automation externally. **Do not assume a Deployment named `cluster-autoscaler` always exists.**
 
 ~~~bash
 kubectl -n kube-system get deployments
@@ -290,7 +289,7 @@ kubectl get nodes -o wide
 kubectl get pods -A --field-selector=status.phase=Pending
 ~~~
 
-Nếu được platform team xác nhận CA chạy dưới Deployment tên **cluster-autoscaler**:
+Once the platform team confirms CA runs under Deployment `cluster-autoscaler`:
 
 ~~~bash
 kubectl -n kube-system get deployment cluster-autoscaler -o yaml
@@ -298,39 +297,39 @@ kubectl -n kube-system logs deployment/cluster-autoscaler \
   --since=15m --tail=200
 ~~~
 
-Lệnh đọc logs có thể cần RBAC quyền **pods/log** và log level khác nhau giữa các bản CA. Có thể có ConfigMap/status object tùy installation, nhưng không dựa vào một tên object tùy đoán làm nguồn duy nhất.
+Reading logs requires `pods/log` RBAC, and verbosity varies across versions. Installations may also publish ConfigMaps or status objects, though never rely on guessed object names blindly.
 
-**Không patch CA Deployment flags, IAM Role hoặc min/max cloud group** chỉ vì người học thấy Pending. Khi cần thay policy, phải theo quy trình của đội platform và provider.
+**Never patch CA Deployment flags, IAM roles, or cloud group min/max settings** simply because you spotted Pending Pods. Follow platform and provider change controls.
 
-## 7. Karpenter: cung cấp nodes linh hoạt theo yêu cầu Pod
+## 7. Karpenter: Flexible Node Provisioning Driven by Pod Demand
 
-**Karpenter** là một hệ thống node provisioning tập trung vào nhu cầu scheduling của Pods. Khác với cách Cluster Autoscaler thường điều chỉnh kích thước các node groups cấu hình từ trước, Karpenter có thể chọn **node shape/capacity cụ thể** từ một tập lựa chọn rộng hơn do **NodePool** và tích hợp cloud provider cho phép.
+**Karpenter** centers node provisioning directly around Pending Pod requirements. Rather than resizing static predefined node groups like Cluster Autoscaler, Karpenter selects **specific node shapes/capacities** from a broad set permitted by **`NodePool`** policies and cloud integrations.
 
 ~~~mermaid
 flowchart LR
     P["Unschedulable Pods"] --> K["Karpenter controller"]
     NP["NodePool: requirements, limits, disruption"] --> K
     NC["NodeClass: cloud subnet, security, image, instance role"] --> K
-    K --> CL["NodeClaim: yêu cầu node cụ thể"]
-    CL --> PROV["Cloud provider tạo instance"]
-    PROV --> NODE["Node register + Ready"]
-    NODE --> SCH["Scheduler gán Pod"]
+    K --> CL["NodeClaim: concrete node request"]
+    CL --> PROV["Cloud provider launches instance"]
+    PROV --> NODE["Node registers + Ready"]
+    NODE --> SCH["Scheduler binds Pods"]
 ~~~
 
-**Karpenter không đồng nghĩa mọi Kubernetes cluster có thể tạo mọi instance type.** Tính năng phụ thuộc **Karpenter version, provider implementation, cloud IAM, CRDs, capacity offerings, quotas và NodePool policies**.
+**Karpenter does not mean any cluster can spin up any arbitrary VM shape.** Capabilities depend on **Karpenter version, provider implementation, cloud IAM, CRDs, capacity availability, quotas, and NodePool policies**.
 
-### 7.1. NodePool: ranh giới các nodes được phép tạo
+### 7.1. `NodePool`: Boundaries on Provisionable Nodes
 
-Một **NodePool** mô tả chính sách capacity:
+A **`NodePool`** defines capacity guardrails:
 
-- Requirements cho CPU architecture, OS, instance family/size, zone và capacity type.
-- Taints/startup taints, labels áp lên nodes được tạo.
-- NodeClassRef liên kết với cấu hình cloud provider.
-- Giới hạn capacity tổng của pool.
-- Chính sách disruption/consolidation và ngân sách thay node.
-- Những giới hạn thời hạn node, termination grace period hoặc weight tùy phiên bản.
+- Requirements on CPU architecture, OS, instance families/sizes, zones, and capacity types.
+- Taints/startup taints and labels stamped on created nodes.
+- `nodeClassRef` linking to cloud-provider configuration.
+- Aggregate resource limits across the pool.
+- Disruption/consolidation policies and replacement budgets.
+- Node lifetime limits, termination grace periods, or pool weights depending on version.
 
-Ví dụ **khung tham khảo**, không phải manifest để copy apply ngay:
+**Reference skeleton**—never copy and apply blindly:
 
 ~~~yaml
 apiVersion: karpenter.sh/v1
@@ -361,269 +360,269 @@ spec:
     consolidateAfter: 5m
 ~~~
 
-**Ràng buộc của ví dụ:**
+**Important caveats on this example:**
 
-- API **karpenter.sh/v1** và các fields/values chỉ dành cho bản Karpenter hỗ trợ schema tương ứng. **Phải đối chiếu CRD và tài liệu đúng phiên bản**, không copy vào cluster khác theo trí nhớ.
-- **group: karpenter.k8s.aws, kind: EC2NodeClass** là ví dụ **AWS provider**, không portable sang Azure/GCP/bare-metal.
-- **approved-general-class** là placeholder, phải được platform team cấp và có IAM/subnet/security phù hợp.
-- Không dùng mẫu này để sửa NodePool production; cập nhật requirements/disruption có thể tạo hoặc chấm dứt nodes, gây disruption và chi phí.
-- Nếu cluster dùng API phiên bản cũ hoặc fields chính sách có tên/semantics khác, dùng manifest phù hợp installed CRDs.
+- `karpenter.sh/v1` and these exact fields apply only to compatible Karpenter schemas. **Check installed CRDs and version docs** instead of pasting from memory.
+- `group: karpenter.k8s.aws`, `kind: EC2NodeClass` are **AWS-specific** and non-portable to Azure, GCP, or bare metal.
+- `approved-general-class` is a placeholder supplied by platform teams with vetted IAM, subnets, and security settings.
+- Never apply edits to production NodePools lightly: updating requirements or disruption policies can launch or terminate nodes, creating disruption and cost.
+- If your cluster runs an older API version or uses different field names/semantics, match your installed CRDs.
 
-### 7.2. NodeClass: cấu hình cloud-provider-specific
+### 7.2. `NodeClass`: Cloud-Provider-Specific Configuration
 
-**NodeClass** mô tả cách một node được tạo theo provider. Trong AWS Karpenter, đối tượng thường là **EC2NodeClass**, bao gồm các lựa chọn như:
+A **`NodeClass`** defines provider-level node properties. In AWS Karpenter, **`EC2NodeClass`** configures items such as:
 
-- AMI/OS image và chính sách cập nhật.
-- Instance profile/role, IAM permissions.
-- Subnet selectors, security group selectors.
-- Storage root volume, network interfaces, tags.
-- User data/bootstrap settings theo provider/version.
-- Các yêu cầu bảo mật node, image và bản vá.
+- AMI/OS images and update selectors.
+- Instance profiles/roles and IAM permissions.
+- Subnet and security group selectors.
+- Root storage volumes, network interfaces, and tags.
+- User data/bootstrap templates per version/provider.
+- Node security, patching, and image compliance rules.
 
-**NodeClass không phải Kubernetes core API hoặc một schema dùng chung cho mọi cloud**. Một cloud khác có thể dùng loại NodeClass/tài nguyên khác hoặc dịch vụ managed node provisioning riêng.
+**`NodeClass` is neither a core Kubernetes API nor portable across clouds.** Other clouds use distinct resource types or managed node automation.
 
-Không đưa IAM Role quá rộng, Security Group mở public hoặc subnet không phê duyệt vào NodeClass chỉ để “giúp Pod schedule được”. NodeClass tác động trực tiếp danh tính máy ảo và bề mặt mạng của cluster.
+Never attach overly broad IAM roles, public security groups, or unapproved subnets to a `NodeClass` merely to "help Pods schedule." `NodeClass` shapes node identity and cluster network exposure directly.
 
-### 7.3. NodeClaim: yêu cầu node cụ thể
+### 7.3. `NodeClaim`: Concrete Node Provisioning Requests
 
-Karpenter tạo hoặc quản lý **NodeClaim** phản ánh yêu cầu provisioning cụ thể với constraints và status lifecycle. Tùy phiên bản:
+Karpenter creates and manages **`NodeClaim`** objects representing individual node requests, constraints, and lifecycles. Depending on version:
 
-- NodeClaim có điều kiện về launch, registration và initialization.
-- Cloud provider instance và Kubernetes Node được liên kết qua status/labels.
-- Một NodeClaim có thể tồn tại khi cloud instance đang tạo hoặc Node chưa Ready.
-- Conditions có thể chỉ ra instance capacity/quota/NodeClass errors.
+- NodeClaims track launch, registration, and initialization conditions.
+- Cloud instances and Kubernetes Nodes link via status and labels.
+- A NodeClaim can exist while a cloud VM is booting before a Kubernetes Node becomes Ready.
+- Conditions expose capacity, quota, or NodeClass errors.
 
-**Thông thường không tự tạo hoặc sửa NodeClaim bằng tay** để điều khiển autoscaling. Thay NodePool/NodeClass theo quy trình quản trị, để controller reconcile.
+**Normally you never create or edit `NodeClaim` objects manually.** Adjust `NodePool`/`NodeClass` through governance and let the controller reconcile.
 
-### 7.4. Một Pod có thể phù hợp nhiều NodePools
+### 7.4. When Pods Match Multiple NodePools
 
-Nếu hai NodePools đều đáp ứng yêu cầu Pod, Karpenter quyết định theo NodePool weight, constraints và thuật toán của implementation. **NodePool weight không phải tỷ lệ HTTP traffic hay tỷ lệ replicas cố định.**
+If two NodePools satisfy a Pod, Karpenter chooses based on pool weights, constraints, and implementation algorithms. **`NodePool` weight is neither HTTP traffic splitting nor fixed replica ratios.**
 
 ~~~text
-NodePool A: on-demand, amd64, zone-a/b, weight tương đối cao
-NodePool B: spot, amd64, zone-a/b, weight thấp hơn
+NodePool A: on-demand, amd64, zone-a/b, higher weight
+NodePool B: spot, amd64, zone-a/b, lower weight
 
-Pod requests: 500m CPU, 512Mi, không chọn capacity-type cụ thể
+Pod requests: 500m CPU, 512Mi, no explicit capacity-type constraint
 ~~~
 
-Karpenter có thể ưu tiên NodePool/offerings theo policy và availability; không có cam kết cứ 10 Pods thì đúng 9 chạy A, 1 chạy B. Đây là **lựa chọn provisioning/scheduling**, không phải traffic splitting.
+Karpenter prioritizes pools/offerings per policy and availability; there is no promise that out of 10 Pods, exactly 9 hit A and 1 hits B. Weights govern **provisioning/scheduling preference**, not request routing.
 
-Nếu workload phải chạy on-demand, cần ràng buộc NodePool selection bằng các chính sách và yêu cầu Pod hợp lệ, không chỉ trông chờ weight mặc định.
+When workloads strictly require On-Demand, enforce that explicitly via Pod/NodePool constraints rather than relying on weight alone.
 
-### 7.5. Binpacking và lựa chọn instance types
+### 7.5. Bin Packing and Instance Shape Selection
 
-Karpenter có thể xem một nhóm Pods đang chờ để chọn instance type/capacity đủ chỗ cho requests và overhead. Tập lựa chọn bị giới hạn bởi:
+Karpenter evaluates batches of Pending Pods together to choose efficient instance types fitting requests and overhead, bounded by:
 
 - NodePool requirements.
-- Instance types thực tế được provider hỗ trợ trong zone/capacity type.
-- DaemonSet overhead, kubelet/system reserved resources.
-- Max pods/IPs, CNI limits, CPU/memory và extended resources.
-- NodePool total resource limits.
-- Cloud vCPU/GPU quota, service limits và giá/capacity availability.
-- NodeClass subnet/security group/AMI compatibility.
+- Instance types actually available in target zones/capacity types.
+- DaemonSet overhead plus kubelet/system reservations.
+- Max pods/IPs, CNI limits, CPU/memory, and extended resources.
+- NodePool aggregate resource limits.
+- Cloud vCPU/GPU quotas, service limits, pricing, and stock.
+- `NodeClass` subnet, security group, and AMI compatibility.
 
-**Không cam kết Karpenter luôn chọn instance rẻ nhất**. Việc chọn shape có thể phải thỏa nhiều yêu cầu, trong khi Spot availability, quotas và startup latency thay đổi.
+**Never promise Karpenter always picks the cheapest instance.** Selection balances constraints, Spot stock, quotas, and startup behavior.
 
-### 7.6. Karpenter không tự biến mọi Pod Pending thành node
+### 7.6. Karpenter Does Not Turn Every Pending Pod Into a Node
 
-Một Pod có thể không phù hợp bất kỳ NodePool nào vì:
+A Pod may match zero NodePools if:
 
-- NodeSelector yêu cầu **arm64** trong khi NodePool chỉ cho amd64.
-- Toleration không phù hợp taint của mọi pools.
-- PV nodeAffinity giới hạn zone không nằm trong NodePool.
-- Pod yêu cầu memory/GPU lớn hơn instance cho phép.
-- Startup taints chưa được CNI/CSI DaemonSet gỡ.
-- NodePool limits đã đạt.
-- NodeClass chưa Ready hoặc không resolve subnet/security/AMI.
-- Cloud API quota, permissions hoặc capacity lỗi.
+- `nodeSelector` requires **`arm64`** while NodePools allow only `amd64`.
+- Tolerations fail to cover taints across all pools.
+- PV `nodeAffinity` locks a zone excluded from NodePools.
+- Pod memory/GPU requests exceed permitted instance shapes.
+- Startup taints were not cleared by CNI/CSI DaemonSets.
+- NodePool `limits` are exhausted.
+- `NodeClass` is unready or fails to resolve subnets/security groups/AMIs.
+- Cloud API quotas, permissions, or capacity fail.
 
-Thay vì nới mọi constraints, tìm **mâu thuẫn cụ thể** từ Pod Event và status/logs NodePool/NodeClaim.
+Pinpoint the **specific conflict** in Pod Events and NodePool/NodeClaim statuses instead of loosening all rules.
 
-## 8. Karpenter disruption: consolidation, drift và expiration
+## 8. Karpenter Disruption: Consolidation, Drift, and Expiration
 
-Karpenter không chỉ tạo node. Trong những bản hỗ trợ tính năng tương ứng, controller có thể chủ động thay thế/loại node theo **disruption policies**.
+Karpenter does more than provision nodes. In supported releases, the controller proactively replaces or removes nodes under **disruption policies**.
 
 ### 8.1. Consolidation
 
-**Consolidation** nhằm giảm capacity lãng phí: nếu Pods trên một hoặc nhiều nodes có thể được đưa sang nodes khác hoặc shape phù hợp hơn mà vẫn đáp ứng ràng buộc, controller có thể cân nhắc loại/thay node.
+**Consolidation** trims wasted capacity: if Pods across one or more nodes can move onto fewer existing nodes or cheaper/better-fitting shapes while keeping constraints intact, Karpenter may replace or remove nodes.
 
 ~~~text
-Trước:
-  node-a: requests 0.5 CPU trên máy 4 CPU
-  node-b: requests 0.7 CPU trên máy 4 CPU
+Before:
+  node-a: 0.5 CPU requested on a 4-CPU node
+  node-b: 0.7 CPU requested on a 4-CPU node
 
-Sau consolidation (nếu mọi constraints cho phép):
-  node-a: 1.2 CPU requests
-  node-b: được giải phóng và chấm dứt
+After consolidation (if all constraints permit):
+  node-a: 1.2 CPU requested
+  node-b: drained and terminated
 ~~~
 
-Ví dụ lược bỏ memory, DaemonSet, PDB, taints, affinity, PVC topology, instance availability và node lifecycle. **Không tự giả định consolidation chắc chắn diễn ra** chỉ vì CPU requests thấp.
+This simplified view omits memory, DaemonSets, PDBs, taints, affinities, PVC topology, instance availability, and node lifecycles. **Never assume consolidation always fires** just because CPU requests look low.
 
 ### 8.2. Drift
 
-**Drift** có thể xảy ra khi node hiện có không còn khớp cấu hình desired state của NodePool/NodeClass/AMI policy. Controller có thể cân nhắc thay node theo cơ chế hỗ trợ.
+**Drift** occurs when live nodes no longer match updated `NodePool`, `NodeClass`, or AMI policies, prompting supported versions to replace drifted nodes.
 
-Ví dụ khi đổi AMI theo security baseline, các nodes cũ có thể cần được thay nhưng quá trình đó phải xét:
+For instance, after an AMI security update, rotating older nodes requires accounting for:
 
-- PDB, graceful termination và app readiness.
-- Backend storage attach/detach, PVC topology.
-- Subnet/IP availability và capacity node mới.
-- Startup time, image pull, CSI/CNI readiness.
-- Disruption budgets và priority.
-- Headroom để không mất toàn bộ replicas cùng lúc.
+- PDBs, graceful termination, and readiness.
+- Storage attach/detach and PVC topology.
+- Subnet IP headroom and replacement capacity.
+- Boot speed, image pulls, and CSI/CNI readiness.
+- Disruption budgets and priorities.
+- Headroom so all replicas do not rotate concurrently.
 
-**Đổi NodeClass không phải rolling update Deployment**. Nó tác động node lifecycle và có thể làm nhiều workloads trên node phải di chuyển.
+**Editing a `NodeClass` is not a Deployment rolling update.** It operates at node level and can move dozens of workloads across nodes.
 
 ### 8.3. Expiration
 
-Một số cấu hình Karpenter hỗ trợ thời hạn node (chẳng hạn **expireAfter**) để chủ động thay nodes đã tồn tại lâu.
+Some Karpenter configs support node lifetimes (e.g., `expireAfter`) to rotate aging nodes proactively.
 
-Điều này có thể giúp duy trì security lifecycle nhưng vẫn là **node disruption**. Với database dùng RWO PVC hoặc local storage, expiration cần runbook, fencing và xem kỹ cluster policy/version. Phải phân biệt voluntary replacement với những cơ chế expiration/interruption có thể được thực thi khác nhau.
+While great for security hygiene, expiration still introduces **node disruption**. Stateful apps using RWO PVCs or local storage require runbooks, fencing, and careful policy alignment. Distinguish planned voluntary replacement from abrupt interruption behaviors.
 
-**Disruption budget không phải bảo đảm tuyệt đối trước node crash, Spot interruption hoặc mọi hình thức termination.**
+**Disruption budgets never protect against node crashes, Spot interruptions, or involuntary hardware loss.**
 
-### 8.4. NodePool disruption budget và PodDisruptionBudget khác nhau
+### 8.4. NodePool Disruption Budgets vs. PodDisruptionBudgets
 
-- **Karpenter NodePool disruption budget:** kiểm soát phạm vi/thời điểm một số loại node disruptions do Karpenter chủ động thực hiện theo cấu hình/version.
-- **PodDisruptionBudget (PDB):** bảo vệ mức độ sẵn có của Pods trong những voluntary evictions tương ứng.
-- **Deployment maxUnavailable:** điều tiết RollingUpdate workload, không trực tiếp là số node được phép terminate.
-- **Storage fencing:** bảo vệ dữ liệu single-writer khi node cũ chưa chắc ngừng I/O; không thể thay bằng PDB.
+- **Karpenter NodePool disruption budget:** caps rate/timing of voluntary node disruptions initiated by Karpenter per version/config.
+- **PodDisruptionBudget (PDB):** guards minimum Pod availability during eligible voluntary evictions.
+- **Deployment `maxUnavailable`:** paces workload rolling updates—not directly a node-termination cap.
+- **Storage fencing:** protects single-writer data when an old node has not clearly stopped I/O—PDBs cannot replace fencing.
 
-Các chính sách **cùng tồn tại nhưng có phạm vi khác nhau**. Không suy một PDB minAvailable=1 là mọi node termination/expiration đều bị chặn hoặc dữ liệu luôn an toàn.
+These layers **coexist with distinct scopes**. Never infer from `minAvailable: 1` on a PDB that node expiration or Spot preemption cannot occur or that data is automatically safe.
 
-### 8.5. Do-not-disrupt và chi phí
+### 8.5. `do-not-disrupt` and Cost Trade-Offs
 
-Một số phiên bản/controller có annotations/policies hạn chế việc evict Pod hoặc node voluntary disruption. Nhưng dùng đại trà có thể khiến nodes khó consolidate và giữ chi phí cao.
+Some versions/controllers support annotations/policies preventing Pod eviction or voluntary node disruption. Overusing them prevents consolidation and pins costs high.
 
-Đừng đặt annotation giữ node vĩnh viễn lên mọi workload vì sợ gián đoạn. Nên:
+Avoid slapping persistent anti-disruption annotations across workloads out of fear. Instead:
 
-1. Thiết kế graceful termination/readiness.
-2. Đặt PDB thực tế với replicas đủ.
-3. Dùng topology spread/anti-affinity vừa đủ cho HA.
-4. Chỉ hạn chế disruption những workloads thực sự không thể di chuyển.
-5. Theo dõi nodes bị giữ, chi phí và lý do evictions bị từ chối.
+1. Implement clean graceful termination and readiness probes.
+2. Configure realistic PDBs with sufficient replicas.
+3. Use topology spread / anti-affinity proportionate to HA needs.
+4. Restrict disruption strictly on workloads genuinely unable to relocate cleanly.
+5. Audit pinned nodes, cost impact, and blocked evictions regularly.
 
-## 9. Cluster Autoscaler và Karpenter: so sánh
+## 9. Cluster Autoscaler vs. Karpenter: Comparison
 
-| Khía cạnh | Cluster Autoscaler | Karpenter |
+| Aspect | Cluster Autoscaler | Karpenter |
 | --- | --- | --- |
-| Đơn vị scale-up | Node group size/desired count | NodeClaim/instance theo NodePool constraints |
-| Capacity templates | Node groups cấu hình sẵn | Chọn offerings trong giới hạn NodePool/provider |
-| Nguồn cấu hình hạ tầng | ASG/MIG/node pools, provider discovery | NodePool + provider-specific NodeClass |
-| Scale-from-zero | Phụ thuộc node group templates/provider | Có thể provision khi NodePool/NodeClass hỗ trợ từ 0 |
-| Tối ưu packing | Node group simulation và scale-down policy | Provisioning, consolidation/disruption theo version |
-| Chính sách node lifecycle | Node group và CA/provider | NodePool disruption, drift, expiration theo version |
-| Phụ thuộc cloud | CA cloud provider integration | Karpenter provider implementation |
-| Quan sát | CA logs, node groups, Pods, Nodes | NodePools, NodeClaims, NodeClasses, logs/events |
-| Giới hạn min/max | Node group min/max, cluster limits theo config | NodePool limits, budgets, capacity constraints |
-| Instance shapes | Giới hạn bởi groups/templates | Có thể rộng hơn theo offerings được phép |
-| Chi phí vận hành | Quản lý groups và buffer capacity | Quản lý policies, cloud offerings, churn/disruption |
-| Mức độ portable | Phụ thuộc provider/flags | Phụ thuộc provider/CRD/schema/version |
-| Có cần xử lý PDB/storage/network? | Có | Có |
+| Scale-up unit | Node group size / desired count | `NodeClaim`/instance matching `NodePool` rules |
+| Capacity templates | Predefined node groups | Picks offerings within `NodePool`/provider constraints |
+| Infra config source | ASG/MIG/node pools + provider discovery | `NodePool` + provider-specific `NodeClass` |
+| Scale-from-zero | Depends on group templates/provider | Can provision from 0 per `NodePool`/`NodeClass` |
+| Packing optimization | Group simulation & scale-down rules | Dynamic sizing & consolidation/disruption per version |
+| Node lifecycle policy | Node group + CA/provider | `NodePool` disruption, drift, expiration per version |
+| Cloud coupling | CA cloud-provider integration | Karpenter provider implementation |
+| Observability | CA logs, node groups, Pods, Nodes | `NodePools`, `NodeClaims`, `NodeClasses`, logs/events |
+| Min/max guardrails | Group min/max, cluster caps | `NodePool` limits, budgets, capacity constraints |
+| Instance diversity | Bounded by predefined groups | Broader across approved offerings |
+| Operational overhead | Managing groups and capacity buffers | Managing policies, offerings, churn/disruption |
+| Portability | Varies by provider/flags | Varies by provider/CRD/schema/version |
+| Needs PDB/storage/network alignment? | Yes | Yes |
 
-**Không có kết luận “Karpenter luôn tốt hơn CA” hoặc “CA luôn rẻ hơn Karpenter”.** Lựa chọn phụ thuộc cloud, maturity, workload diversity, governance, chuẩn node image, audit, cost model và khả năng vận hành platform.
+**There is no blanket verdict that "Karpenter always beats CA" or "CA is always cheaper."** Choice depends on cloud platform, team maturity, workload heterogeneity, governance, AMI standards, auditing, cost models, and operational capacity.
 
-### 9.1. Khi CA có thể phù hợp hơn
+### 9.1. When CA May Fit Better
 
-- Node groups đã chuẩn hóa vòng đời AMI/VMSS/MIG.
-- Workloads tương đối đồng nhất về shape/topology.
-- Cần chính sách node group/ASG rõ, audit desired capacity.
-- Provider hỗ trợ CA trưởng thành trong môi trường đó.
-- Platform chưa muốn thêm CRDs/controller và capacity selection model.
+- Node groups already standardize AMI/VMSS/MIG lifecycles.
+- Workloads use fairly uniform shapes and topologies.
+- Teams want explicit group/ASG policies and desired-capacity audits.
+- Your cloud provider offers mature, built-in CA support.
+- Platform teams prefer avoiding extra CRDs and dynamic offering selection.
 
-### 9.2. Khi Karpenter có thể phù hợp hơn
+### 9.2. When Karpenter May Fit Better
 
-- Workloads đa dạng CPU/memory/GPU, cần nhiều instance shapes.
-- Muốn capacity linh hoạt theo Pods thay vì nhiều groups nhỏ.
-- Provider hỗ trợ implementation được platform phê duyệt.
-- Muốn tối ưu packing/consolidation và chấp nhận quản lý disruption.
-- Có đội ngũ quản trị NodePool/NodeClass, cloud IAM, subnet/security, interruption/drift và image lifecycle.
+- Diverse CPU/memory/GPU workloads requiring many instance shapes.
+- Desire Pod-driven flexible capacity instead of dozens of tiny groups.
+- Platform-approved provider implementation exists for your cluster.
+- Teams want tighter bin packing/consolidation and actively manage disruption.
+- Platform engineers own `NodePools`, `NodeClasses`, cloud IAM, subnets/security, drift, and image lifecycles.
 
-### 9.3. Không để hai controllers quản lý cùng capacity bừa bãi
+### 9.3. Never Let Two Controllers Fight Over the Same Capacity
 
-Một cluster **có thể** dùng CA cho tập node groups và Karpenter cho NodePools khác khi platform đã phân quyền ownership rõ. Nhưng không để hai controllers cùng điều khiển một capacity target theo cách xung đột:
+A cluster **can** assign CA to one set of node groups and Karpenter to separate `NodePools` with crisp ownership boundaries. Never allow two controllers to manage overlapping capacity targets concurrently:
 
 ~~~text
-Controller A muốn giữ số lượng máy của group
-Controller B muốn consolidate những máy mà A vẫn tính là cần
-=> có nguy cơ churn, chi phí, khó xác định desired state
+Controller A tries keeping group node count steady
+Controller B tries consolidating nodes A still counts as owned
+=> risk of churn, surprise spend, unclear desired state
 ~~~
 
-Đây là sơ đồ rủi ro khái niệm, không phải hành vi tất yếu. Chính sách discovery/tags/NodePools và node ownership phải thiết kế để tránh tranh chấp.
+This illustrates conceptual contention, not guaranteed behavior. Discovery tags, `NodePools`, and node ownership must separate scopes explicitly.
 
-## 10. Lựa chọn theo nền tảng: cloud và managed services
+## 10. Choosing by Platform: Cloud and Managed Services
 
-**Node autoscaling gắn chặt cách platform tạo hoặc loại worker nodes.** Trước khi chọn công cụ, cần biết cluster do ai quản lý, được cấp máy bằng dịch vụ nào và autoscaling controller nào đã được provider hỗ trợ.
+**Node autoscaling ties tightly to how your platform creates and deletes workers.** Before picking tooling, confirm who operates the cluster, which service provisions VMs, and which autoscalers your provider supports.
 
 ### 10.1. AWS EKS
 
-Các kiến trúc EKS thường cân nhắc:
+EKS architectures commonly evaluate:
 
-- **Cluster Autoscaler** điều chỉnh những Auto Scaling Groups/managed node groups được hỗ trợ.
-- **Karpenter** dùng AWS provider với **NodePool** và **EC2NodeClass**, provision EC2 instances theo policy.
-- Các chế độ **managed node provisioning** khác do AWS cung cấp nếu cluster đã bật, cần xác định owner và lifecycle riêng.
+- **Cluster Autoscaler** resizing supported Auto Scaling Groups / managed node groups.
+- **Karpenter** using the AWS provider with `NodePool` and `EC2NodeClass` provisioning EC2 instances directly.
+- Other **managed node provisioning** options offered by AWS if enabled, each with its own owner and lifecycle.
 
-Không kết luận cluster EKS nào cũng chạy CA hoặc Karpenter. **EC2 quotas, IAM Roles/Pod Identity, subnets, security groups, EKS CNI IP address capacity, AMI và EBS zone** đều có thể chặn scale.
+Never assume every EKS cluster runs CA or Karpenter. **EC2 quotas, IAM Roles/Pod Identity, subnets, security groups, EKS VPC CNI IP limits, AMIs, and EBS zonal availability** can all stall scaling.
 
-Ví dụ ứng dụng Java cần CPU nodes nhưng NodeClass subnet selector chỉ chọn một subnet gần hết IP: Karpenter có thể tìm được instance shape phù hợp nhưng vẫn không thể khởi tạo node có network interface dùng được. **Tăng NodePool CPU limit không tạo thêm subnet IPs**.
+For example, a Java workload needs CPU nodes, yet the `NodeClass` subnet selector matches a nearly full subnet: Karpenter picks a valid instance type yet cannot attach a usable network interface. **Raising the `NodePool` CPU limit creates zero extra subnet IPs.**
 
 ### 10.2. Google GKE
 
-GKE có những cơ chế **cluster/node pool autoscaling** được quản lý theo chế độ cluster và node pools; các mô hình Standard và Autopilot có khả năng vận hành khác nhau.
+GKE provides managed **cluster/node-pool autoscaling** across Standard and Autopilot modes with distinct operating boundaries.
 
-Không copy **EC2NodeClass AWS** vào GKE. Kiểm tra GKE Standard node pool autoscaling, node auto-provisioning hoặc Autopilot theo sản phẩm/phiên bản và phân chia trách nhiệm đã được cấp.
+Never copy AWS **`EC2NodeClass`** manifests onto GKE. Review GKE Standard node-pool autoscaling, Node Auto-Provisioning, or Autopilot capacity models and shared-responsibility boundaries for your exact GKE version.
 
 ### 10.3. Azure AKS
 
-AKS có cơ chế node pool autoscaling trong các cấu hình hỗ trợ và những hướng **Node Auto Provisioning** theo năng lực dịch vụ/phiên bản, trong đó có triển khai dựa trên công nghệ Karpenter.
+AKS supports node-pool autoscaling and **Node Auto Provisioning (NAP)** options (including Karpenter-based implementations depending on capabilities/versions).
 
-Không suy mọi AKS cluster hỗ trợ CRD **karpenter.k8s.aws/EC2NodeClass** hoặc có cùng NodePool behavior của AWS. Kiểm tra rõ **VM Scale Sets, AKS node pools, NAP và managed responsibilities** của cluster thực tế.
+Never assume AKS supports `karpenter.k8s.aws/EC2NodeClass` CRDs or matches AWS `NodePool` semantics verbatim. Inspect your actual cluster's **VM Scale Sets, AKS node pools, NAP support, and managed responsibilities**.
 
-### 10.4. On-premises và bare metal
+### 10.4. On-Premises and Bare Metal
 
-Kubernetes on-prem không thể tạo một máy vật lý mới bằng cloud API nếu không có hệ thống capacity/provisioning bên ngoài.
+On-premises Kubernetes cannot conjure physical servers through a cloud API unless backed by external provisioning infrastructure.
 
-Có thể tồn tại:
+Common setups include:
 
-- Node pools do nền tảng virtualization riêng quản lý.
-- Cloud-provider integration cho OpenStack/VMware hoặc hạ tầng hỗ trợ.
-- Karpenter provider implementation riêng nếu có và được platform chấp nhận.
-- Một lượng máy cố định, dù controller có “autoscaling” cũng không tạo thêm hardware.
+- Node pools backed by private virtualization platforms.
+- Cloud-provider integrations for OpenStack, VMware, or similar stacks.
+- Platform-approved custom Karpenter provider implementations if available.
+- Fixed hardware fleets where an "autoscaler" cannot invent physical servers.
 
-**Không nghĩ cài Cluster Autoscaler manifest lên bare-metal cluster sẽ làm tăng số máy chủ vật lý.** Phải có lớp cung cấp máy thật.
+**Never expect applying a Cluster Autoscaler YAML onto bare metal to grow physical racks.** An underlying machine provisioner must exist.
 
-### 10.5. Provider-managed autoscaling
+### 10.5. Provider-Managed Autoscaling
 
-Nếu dịch vụ Kubernetes đã quản lý node automation, application team thường chỉ cần cấu hình hợp đồng nhu cầu:
+Where managed Kubernetes services automate nodes internally, app teams typically configure only workload contracts:
 
 - Container requests/limits.
-- HPA min/max, scale behavior.
-- NodeSelector/tolerations/affinity đúng policy.
-- PDB, readiness, graceful shutdown.
-- Quotas, instance-type constraints và budgets.
+- HPA min/max and scale behavior.
+- Policy-compliant `nodeSelector`/tolerations/affinity.
+- PDBs, readiness, and graceful shutdown.
+- Quotas, instance constraints, and cost budgets.
 
-Không tự cài thêm CA/Karpenter chỉ vì không tìm thấy một Deployment tên mong đợi trong kube-system; implementation có thể nằm phía provider.
+Never deploy self-managed CA or Karpenter merely because you saw no expected Deployment in `kube-system`; automation may run in the provider control plane.
 
-### 10.6. Bảng quyết định sơ bộ
+### 10.6. Initial Decision Guide
 
-| Bối cảnh | Hướng đầu tiên cần đánh giá | Ai xác thực cuối cùng? |
+| Context | First Option to Evaluate | Final Approver |
 | --- | --- | --- |
-| EKS đã có Managed Node Groups/ASGs | Cluster Autoscaler hoặc provider-managed option hiện hữu | AWS/platform owner |
-| EKS cần nhiều shapes, chọn EC2 linh hoạt | Karpenter AWS provider theo policy | AWS/platform owner |
-| GKE Standard với node pools | GKE node pool/cluster autoscaling đã hỗ trợ | GKE platform owner |
-| GKE Autopilot | Cơ chế quản lý capacity của Autopilot | GKE platform owner |
-| AKS managed node pools | AKS Cluster Autoscaler/NAP theo capabilities | AKS platform owner |
-| On-prem VMs | CA/provider integration hoặc giải pháp provisioning riêng | Infrastructure owner |
-| Bare metal không có provisioning | Capacity planning/manual provisioning hoặc hệ thống hỗ trợ | Datacenter owner |
-| Multi-cloud | Định nghĩa abstraction/scheduling policy phù hợp từng provider | Platform architecture team |
+| EKS with Managed Node Groups / ASGs | Cluster Autoscaler or existing provider-managed option | AWS/platform owner |
+| EKS needing diverse EC2 shapes dynamically | AWS-provider Karpenter under policy | AWS/platform owner |
+| GKE Standard with node pools | Supported GKE node-pool/cluster autoscaling | GKE platform owner |
+| GKE Autopilot | Autopilot managed capacity provisioning | GKE platform owner |
+| AKS managed node pools | AKS Cluster Autoscaler / NAP per version support | AKS platform owner |
+| On-prem VMs | CA/provider integration or local provisioning automation | Infrastructure owner |
+| Fixed bare metal without provisioning | Capacity planning / manual provisioning / supported tooling | Datacenter owner |
+| Multi-cloud | Abstracted scheduling policies mapped per provider | Platform architecture team |
 
-**Đây không phải bảng lựa chọn một chiều**: cần đối chiếu ngày triển khai, phiên bản, service level, tính năng hỗ trợ và yêu cầu tổ chức. Đừng chọn một controller chỉ vì tên quen thuộc.
+**Treat this strictly as a starting map**: cross-check deployment dates, versions, service tiers, feature support, and organizational standards instead of picking controllers by familiarity.
 
-## 11. Karpenter status và API compatibility
+## 11. Karpenter Status and API Compatibility
 
-### 11.1. Kiểm tra CRDs trước
+### 11.1. Inspect CRDs First
 
-Các lệnh **chỉ đọc**, có thể thất bại hợp lệ nếu Karpenter chưa cài:
+**Read-only** checks (expected to fail cleanly if Karpenter is absent):
 
 ~~~bash
 kubectl api-resources --api-group=karpenter.sh
@@ -632,16 +631,16 @@ kubectl get nodeclaims.karpenter.sh
 kubectl get nodes -o wide
 ~~~
 
-Với AWS provider, nếu các CRDs tương ứng tồn tại:
+On AWS, if provider CRDs exist:
 
 ~~~bash
 kubectl api-resources --api-group=karpenter.k8s.aws
 kubectl get ec2nodeclasses.karpenter.k8s.aws
 ~~~
 
-Nếu API server không nhận resource type, **đừng tự cài CRDs**. Cluster có thể dùng CA, managed autoscaling hoặc provider khác; xác minh với platform team.
+If the API server does not recognize those types, **do not install CRDs yourself**. The cluster may run CA, managed scaling, or another provider—verify with the platform team.
 
-### 11.2. Đọc NodePool và NodeClaim
+### 11.2. Reading `NodePool` and `NodeClaim`
 
 ~~~bash
 kubectl get nodepool <pool-name> -o yaml
@@ -650,208 +649,208 @@ kubectl describe nodepool <pool-name>
 kubectl describe nodeclaim <nodeclaim-name>
 ~~~
 
-Nên xem:
+Inspect:
 
-- NodePool **requirements/limits/disruption**.
-- NodePool **status.conditions** theo version.
-- NodeClaim **status.conditions**, providerID/nodeName và các instance constraints nếu được báo.
-- Node objects có labels/taints thuộc pool, có Ready không.
-- Events cho capacity/quota, NodeClass chưa Ready, insufficient offerings, Pod constraints mâu thuẫn.
+- `NodePool` **requirements, limits, and disruption** settings.
+- `NodePool` `status.conditions` matching your version.
+- `NodeClaim` `status.conditions`, `providerID`/`nodeName`, and reported instance constraints.
+- Node labels/taints from the pool and Ready status.
+- Events citing capacity/quotas, unready `NodeClass`, missing offerings, or conflicting Pod specs.
 
-Fields và condition names có thể đổi theo CRD/version. **Không dựa vào một condition có tên đoán trước**; đọc schema và status của cluster đang chạy.
+Field and condition names evolve across CRD versions. **Never hard-code assumptions about condition names**; check your running cluster's schema and status.
 
-### 11.3. Log controller và quyền đọc
+### 11.3. Controller Logs and Read Scope
 
-Karpenter controller có thể chạy trong namespace riêng, tên Deployment/Helm release phụ thuộc cách cài:
+The Karpenter controller may run in a custom namespace with chart-specific Deployment names:
 
 ~~~bash
 kubectl get deployments -A
 kubectl get pods -A
 ~~~
 
-Chỉ sau khi **platform xác nhận đúng namespace/deployment**:
+Only once the **platform team confirms the exact namespace and Deployment**:
 
 ~~~bash
 kubectl -n <karpenter-namespace> logs deployment/<karpenter-deployment> \
   --since=15m --tail=200
 ~~~
 
-Log format không portable. Khi chia sẻ thông tin sự cố, ghi lại timestamp, Pod UID, NodePool/NodeClaim và lỗi provider, nhưng không đưa cloud credentials hoặc thông tin infrastructure nhạy cảm lên kênh công khai.
+Log formats vary across releases. When reporting incidents, share timestamps, Pod UIDs, `NodePool`/`NodeClaim` names, and sanitized provider errors—excluding cloud credentials or sensitive infra identifiers.
 
-## 12. Capacity planning: requests, DaemonSet overhead và node limits
+## 12. Capacity Planning: Requests, DaemonSet Overhead, and Node Limits
 
-### 12.1. Công thức ước lượng sơ bộ
+### 12.1. Rough Estimation Formula
 
-Giả sử một node mới có **allocatable CPU C** sau reserved resources. Các DaemonSets yêu cầu tổng CPU là **D**. Pod workload cần CPU request **R**.
+Assume a new node offers **allocatable CPU C** after system reservations. DaemonSets request total CPU **D**, and each workload Pod requests CPU **R**.
 
-Một xấp xỉ rất thô về số Pods chỉ xét CPU:
+A rough upper bound looking strictly at CPU:
 
 \[
 N_{\mathrm{CPU}} \lesssim \left\lfloor \frac{C-D}{R} \right\rfloor
 \]
 
-Nhưng để schedule được cần đồng thời thỏa:
+To schedule successfully, a Pod must fit all dimensions simultaneously:
 
 \[
 N \leq \min(N_{\mathrm{CPU}},N_{\mathrm{mem}},N_{\mathrm{pods}},N_{\mathrm{extended}})
 \]
 
-cùng ràng buộc **affinity, topology, taints, volume, ports và capacity policy**.
+alongside **affinity, topology, taints, volumes, host ports, and capacity policies**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Node allocatable CPU:     3900m
-DaemonSet CPU requests:    300m
-Workload Pod requests:     600m
-Giới hạn theo CPU:         floor((3900-300)/600) = 6 Pods
+Node allocatable CPU:      3900m
+DaemonSet CPU requests:     300m
+Workload Pod requests:      600m
+CPU bound:                 floor((3900-300)/600) = 6 Pods
 
-Node allocatable memory:  7 GiB
+Node allocatable memory:   7 GiB
 DaemonSet memory requests: 1 GiB
 Workload Pod memory:       1.5 GiB
-Giới hạn theo memory:     floor((7-1)/1.5) = 4 Pods
+Memory bound:              floor((7-1)/1.5) = 4 Pods
 
-Số Pod theo hai tài nguyên: tối đa khoảng 4 Pods
+Combined fit: at most ~4 Pods
 ~~~
 
-Ví dụ không tính topology, maximum pods, ephemeral-storage, extended resources và overhead khác. Nó dùng cho **capacity reasoning**, không thay scheduler simulation của controller thực.
+This omits topology spread, max-pods caps, ephemeral storage, extended resources, and other overheads. Use it for **capacity reasoning**, not to replace real scheduler simulations.
 
-### 12.2. Requests quá cao và quá thấp đều có hại
+### 12.2. Both Over-Sized and Under-Sized Requests Hurt
 
-**Requests quá cao so với usage**:
+**Requests far higher than usage:**
 
-- Scheduler cho ít Pods lên node.
-- Autoscaler phải tạo thêm node.
-- Nodes ít được sử dụng thực tế, tăng chi phí.
-- Khó consolidate nếu một Pod có request quá lớn cho mọi node còn lại.
+- Scheduler fits fewer Pods per node.
+- Autoscaler provisions extra nodes needlessly.
+- Real node utilization stays low while bills climb.
+- Consolidation stalls if oversized Pods fail to pack elsewhere.
 
-**Requests quá thấp so với usage**:
+**Requests far lower than usage:**
 
-- Scheduler đặt nhiều Pods lên một node dựa trên “nhu cầu” thấp.
-- Runtime CPU contention/memory OOM có thể tăng.
-- Node autoscaler không có tín hiệu unschedulable dù hệ thống đang bận.
-- Khi HPA tính CPU utilization = usage / request, một request quá nhỏ có thể làm HPA phản ứng bất thường và tăng replicas nhiều hơn dự kiến.
+- Scheduler packs too many Pods onto nodes based on tiny declared demand.
+- Runtime CPU contention and memory OOMs surge.
+- Node autoscaler receives no unschedulable signal even under heavy stress.
+- Since CPU HPA divides usage by request, tiny requests trigger oversized HPA scale-ups.
 
-Giải pháp là đo metrics đúng, đặt requests theo baseline thực và memory peak, kiểm thử load, dùng VPA recommendations cẩn trọng, không chỉ giảm requests để bớt chi phí node.
+Measure real telemetry, align requests with baseline and memory peaks, run load tests, apply VPA carefully, and never slash requests solely to trim node bills.
 
-### 12.3. DaemonSet overhead tăng theo số node
+### 12.3. DaemonSet Overhead Multiplies with Node Count
 
-Một node mới thường cần:
+Each added node typically runs:
 
 - CNI agent.
 - CSI node plugin.
-- Logging/monitoring agent.
+- Logging/monitoring agents.
 - Security agent.
-- kube-proxy hoặc dataplane tương ứng.
-- DNS/cache agent theo kiến trúc.
+- `kube-proxy` or equivalent dataplane.
+- Architecture-specific DNS/caching agents.
 
-Nếu mỗi node mới phải chạy DaemonSet dùng 300m CPU/400Mi memory, **thêm 10 nodes không tạo thêm toàn bộ raw CPU/memory cho ứng dụng**. Node autoscaler có thể tính overhead bằng các nguồn/template sẵn có, nhưng policy DaemonSet sai hoặc bootstrap chậm vẫn gây thiếu allocatable.
+If DaemonSets consume 300m CPU / 400Mi memory per node, **adding 10 nodes does not yield 10x raw hardware for app Pods**. Node autoscalers factor DaemonSet overhead via templates/allocatable tracking, though broken DaemonSet specs or slow bootstraps still starve apps.
 
-### 12.4. Network/IP capacity là giới hạn thường bị bỏ qua
+### 12.4. Network/IP Capacity Is Frequently Overlooked
 
-Khi cloud subnet hoặc CNI không còn IP:
+When a cloud subnet or CNI runs short of IPs:
 
-- Provider vẫn có thể tạo VM/instance.
-- Node có thể không join hoặc không Ready.
-- Pod có thể mắc ContainerCreating vì CNI allocate Pod IP thất bại.
-- Metrics CPU/memory vẫn cho thấy còn capacity, nhưng Pod không nhận được network interface.
+- Cloud APIs may still launch the VM/instance.
+- Nodes may fail to join or stay unready.
+- Pods stall in `ContainerCreating` because CNI fails to allocate Pod IPs.
+- CPU/memory graphs show plenty of capacity while Pods lack network interfaces.
 
-Cần giám sát **subnet free IPs, ENI/secondary IP limits, maxPods, CNI errors, IPAM settings** theo nhà cung cấp. Không sửa maxPods vượt giới hạn network thực để “tăng capacity ảo”.
+Monitor **free subnet IPs, ENI/secondary IP caps, `maxPods`, CNI errors, and IPAM configs** per cloud provider. Never bump `maxPods` past real networking bounds just to fake higher capacity.
 
-### 12.5. Storage attach slots và zonal PVC
+### 12.5. Storage Attach Limits and Zonal PVCs
 
-Node autoscaler có thể cấp node mới cùng CPU/memory phù hợp, nhưng:
+A node autoscaler can launch a node matching CPU/memory yet still fail if:
 
-- Cloud instance type đã chạm giới hạn số volumes attach.
-- PV chỉ khả dụng trong một zone khác.
-- Volume RWO còn attach vào node đang Terminating.
-- CSI node plugin chưa sẵn sàng.
-- Local PV chỉ tồn tại trên một node.
+- The instance type hit its maximum attached volume count.
+- The PV exists solely in another availability zone.
+- An RWO volume stays attached to a terminating node.
+- The CSI node plugin is not ready yet.
+- A local PV exists strictly on one specific node.
 
-**Autoscaling không di chuyển dữ liệu vật lý hoặc thay đổi access mode**. Một stateful workload cần quy trình detach/attach, topology và dữ liệu nhất quán riêng.
+**Autoscaling neither migrates physical disks nor alters access modes.** Stateful workloads need clean detach/attach sequences, matching topology, and consistent storage designs.
 
-## 13. Autoscaling và chi phí: không chỉ là giảm số nodes
+## 13. Autoscaling and Cost: More Than Just Counting Fewer Nodes
 
-Node autoscaling thường giúp dùng tài nguyên hiệu quả hơn, nhưng quyết định về chi phí có nhiều biến:
+Node autoscaling generally improves efficiency, yet overall spend involves multiple levers:
 
-| Biến số | Rủi ro | Cách quản lý |
+| Cost Factor | Risk | Management Approach |
 | --- | --- | --- |
-| **Minimum nodes/headroom** | Luôn có chi phí nền | Chọn theo traffic spike, startup time, SLO |
-| **Maximum nodes/NodePool limits** | Quá cao gây spend tăng bất ngờ | Quota, budget alerts, approval |
-| **Instance shape** | Quá lớn gây idle waste, quá nhỏ làm overhead nhiều | Benchmark theo workload requests |
-| **Spot/preemptible** | Rẻ hơn nhưng có thể bị gián đoạn | Workloads chịu lỗi, PDB, fallback capacity |
-| **On-demand** | Ổn định hơn nhưng giá cao tùy provider | Dùng cho critical workloads theo policy |
-| **Consolidation** | Tiết kiệm nhưng gây churn/disruption | Disruption budget, SLO, graceful termination |
-| **Node startup** | Cold start tăng latency | Headroom/prewarm theo giờ cao điểm |
-| **DaemonSet overhead** | Nhiều node nhỏ tăng chi phí hệ thống | Tối ưu agents/node sizing |
-| **Image pull** | Lớn/chậm kéo dài Ready time | Prepull/caching/image hygiene theo policy |
-| **Storage/network** | EBS/NFS/egress có chi phí độc lập | Giám sát volumes/snapshots/traffic |
-| **LoadBalancer/IPv4** | Node giảm không chắc LB/IP cost giảm | Tính tổng cost of ownership |
-| **Cloud quotas** | Limits chặn scale-up dù còn ngân sách | Quota monitoring và requests sớm |
+| **Minimum nodes / headroom** | Persistent baseline spend | Size from burst profiles, boot lag, and SLOs |
+| **Maximum nodes / `NodePool` limits** | Unchecked ceiling invites runaway spend | Quotas, budget alerts, change approvals |
+| **Instance shape** | Oversized wastes idle room; tiny boosts overhead | Benchmark against workload requests |
+| **Spot / preemptible** | Lower price but interruptible | Fault-tolerant workloads, PDBs, fallback capacity |
+| **On-Demand** | Predictable uptime at higher rate | Reserve for critical workloads per policy |
+| **Consolidation** | Saves money yet adds churn/disruption | Disruption budgets, SLOs, graceful termination |
+| **Node boot lag** | Cold starts hurt latency | Headroom / pre-warming for peak hours |
+| **DaemonSet overhead** | Many tiny nodes multiply system overhead | Optimize agents and node sizes |
+| **Image pulls** | Heavy/slow images delay Ready time | Pre-pulling/caching and lean images per policy |
+| **Storage / network** | EBS/NFS/egress carry independent bills | Track volumes, snapshots, cross-AZ traffic |
+| **LoadBalancers / IPv4** | Fewer nodes rarely shrink LB/IP bills | Track total cost of ownership |
+| **Cloud quotas** | Hard limits block scale-up despite budget | Quota monitoring and proactive limit increases |
 
-### 13.1. Spot interruption không phải lịch bảo trì
+### 13.1. Spot Interruptions Are Not Scheduled Maintenance
 
-Spot/preemptible instances có thể bị thu hồi bởi provider. Karpenter hay CA không thể bảo đảm thời điểm interruption hoặc duy trì đủ capacity spot khi thị trường thiếu.
+Cloud providers reclaim Spot/preemptible instances on short notice. Neither Karpenter nor CA can guarantee interruption timing or Spot inventory during capacity crunches.
 
-Workloads chịu interruption cần:
+Interruption-resilient workloads need:
 
-- Replicas rải failure domains và PDB phù hợp.
-- Idempotent jobs/checkpoints cho tác vụ dài.
-- Graceful termination khi có tín hiệu báo trước.
-- On-demand fallback capacity theo chính sách nếu cần.
-- Không giữ state single-writer trên ephemeral local disk nếu không có backup/replication.
+- Replicas spread across failure domains with aligned PDBs.
+- Idempotent jobs and checkpoints for long-running tasks.
+- Graceful termination wired to preemption signals.
+- Policy-backed On-Demand fallback capacity where needed.
+- Never storing single-writer state on ephemeral local disks without replication/backups.
 
-**Không dùng Spot cho critical stateful workload chỉ vì chi phí rẻ hơn** khi chưa thiết kế failover, data integrity và business continuity.
+**Never run critical stateful workloads on Spot purely for lower cost** without designing failover, data safety, and continuity.
 
-### 13.2. Cooldown/scale-down delay
+### 13.2. Cooldown / Scale-Down Delays
 
-Scale-down quá nhanh sau một đợt traffic spike có thể làm:
+Aggressive scale-down right after a spike causes thrashing:
 
 ~~~text
-Demand tăng -> tạo node -> Pod chạy
-Demand giảm ngắn -> xóa node
-Demand tăng lại -> tạo node lần nữa
-=> cold start, cost churn, latency, disruption
+Demand spikes -> launch node -> run Pods
+Demand dips briefly -> terminate node
+Demand returns -> launch node again
+=> cold starts, cost churn, latency spikes, disruption
 ~~~
 
-Cần cân bằng **scale-down delay**, consolidation thresholds, HPA stabilization windows, traffic seasonality và SLO. Không dùng duy nhất một tham số để chữa cả HPA và node autoscaling oscillation.
+Balance **scale-down delays**, consolidation thresholds, HPA stabilization windows, traffic periodicity, and SLOs. Never rely on one knob to fix both HPA and node-autoscaler oscillation.
 
-### 13.3. Scale limits không tự là hard cap tiền
+### 13.3. Scale Bounds Are Not Complete Financial Caps
 
-Một NodePool giới hạn CPU requests hoặc một node group maxSize giới hạn số nodes có thể tạo, nhưng tổng chi phí còn có:
+`NodePool` CPU caps or node-group `maxSize` limit compute growth, yet cloud bills also reflect:
 
-- Instance pricing khác nhau.
-- Data transfer, disks, snapshots, load balancers.
-- Phần resources ngoài NodePool/group đó.
-- Những nodes tồn tại ngoài managed group.
-- Cloud shared services.
+- Varying per-instance pricing.
+- Data transfer, disks, snapshots, and load balancers.
+- Workloads outside that pool/group.
+- Unmanaged nodes outside autoscaled groups.
+- Shared cloud infrastructure services.
 
-Cần dùng **cost allocation tags, quotas, budgets và alerts** phía provider cùng policy Kubernetes. Không xem một trường maxSize là hệ thống billing guardrail hoàn chỉnh.
+Pair Kubernetes bounds with **provider cost allocation tags, quotas, budgets, and billing alerts**—never treat `maxSize` as complete financial protection.
 
-## 14. Lab quan sát-first: từ Pod requests đến node capacity
+## 14. Observation-First Lab: From Pod Requests to Node Capacity
 
-Lab gồm hai cấp:
+This lab has two tiers:
 
-1. **Phần quan sát chỉ đọc:** an toàn nhất trên cluster dùng chung, cho phép phân biệt số Pod đang Pending, Node Allocatable, các dấu hiệu controller hiện hữu và constraints.
-2. **Phần Deployment nhỏ, tùy chọn:** chỉ chạy trong namespace được cấp với quota và permission rõ, tăng replicas rất nhẹ rồi trả về mức ban đầu. Nếu cluster đủ capacity, **không nhất thiết tạo thêm node** và đó là kết quả đúng. Mục tiêu là quan sát chuỗi scheduler/Pod; không cố làm cluster thiếu CPU để buộc autoscaler chạy.
+1. **Read-only observation:** safest on shared clusters, letting you inspect Pending Pods, Node Allocatable, existing controller signals, and scheduling constraints.
+2. **Optional tiny Deployment:** run strictly in an authorized namespace with clear quotas and permissions, bumping replicas mildly before scaling back cleanly. On clusters with spare capacity, **no new nodes will spin up—and that is the valid outcome**. The goal is tracing the scheduler/Pod chain, never starving a shared cluster to force node scaling.
 
-**Bài không cài Cluster Autoscaler/Karpenter**, không sửa node groups/NodePools/NodeClasses, không tắt node, không drain, không đổi cloud IAM và không cấp public LoadBalancer. Người học không có quyền phải dừng ở phần quan sát, không tìm cách vượt giới hạn.
+**Never install Cluster Autoscaler/Karpenter**, modify node groups/`NodePools`/`NodeClasses`, delete/cordon/drain nodes, edit cloud IAM, or expose LoadBalancers. If you lack workload creation permissions, stay strictly in tier 1 rather than bypassing controls.
 
-### 14.1. Chuẩn bị và an toàn
+### 14.1. Preparation and Safety Checks
 
-Trước khi thực hành:
+Before starting:
 
-- Có kubectl context đúng cluster **lab/staging được cho phép**.
-- Tài khoản có quyền get/list/describe Pods, Nodes và events tương ứng; một số cluster hạn chế get nodes do RBAC.
-- Nếu chạy phần tạo workload, có namespace **autoscale-lab** thuộc quyền của bạn hoặc namespace thử nghiệm đã được cấp, quota cho tối đa vài Pods.
-- Có Linux node, image **busybox:1.36** đã được platform chấp nhận.
-- Biết loại autoscaling hiện có qua documentation/platform owner; không giả định chạy CA/Karpenter.
-- Chi phí/quota được phê duyệt; không làm lab ở cluster public hoặc production bận.
-- Dữ liệu trong Pod là không nhạy cảm, không cần PVC, Service, Secret hoặc credentials.
+- Verify `kubectl` context targets an **approved lab/staging cluster**.
+- Ensure permissions to get/list/describe Pods, Nodes, and Events as allowed (some clusters limit node reads via RBAC).
+- If running tier 2, verify ownership of namespace **`autoscale-lab`** (or an assigned practice namespace) with quota for several small Pods.
+- Confirm Linux nodes and permitted image **`busybox:1.36`**.
+- Learn which autoscaler (if any) runs via docs/platform owners—never guess CA or Karpenter blindly.
+- Confirm budget/quotas allow the exercise; avoid busy production or public clusters.
+- Use non-sensitive dummy data requiring no PVCs, Services, Secrets, or credentials.
 
-**Tuyệt đối không tạo một Pod yêu cầu 100 CPU hay một Deployment hàng nghìn replicas chỉ để thấy node tăng.** Việc đó có thể kích hoạt cloud spend, gây congestion và ảnh hưởng workloads khác.
+**Never create a Pod asking for 100 CPUs or a 1,000-replica Deployment just to watch nodes scale.** That triggers real cloud spend, congestion, and neighbor disruption.
 
-### 14.2. Bước 1 — Xác minh context, Nodes và trạng thái
+### 14.2. Step 1 — Verify Context, Nodes, and Cluster State
 
 ~~~bash
 kubectl config current-context
@@ -861,15 +860,15 @@ kubectl get nodes -L topology.kubernetes.io/zone,kubernetes.io/arch
 kubectl get pods -A --field-selector=status.phase=Pending
 ~~~
 
-Ghi nhận:
+Note:
 
-- Node count hiện tại.
-- Các node Ready/NotReady.
-- Labels về zone, arch và node pool nếu platform dùng.
-- Pending Pods có thực sự **Unschedulable** hay đang Pending vì image pull/mount?
-- Cluster có quotas/constraints cần xem trước không?
+- Current node count.
+- Ready vs. NotReady nodes.
+- Zone, architecture, and pool labels used by the platform.
+- Whether Pending Pods are truly **Unschedulable** or stuck on image pulls/mounts.
+- Any cluster quotas/constraints to heed upfront.
 
-Nếu RBAC không cho đọc toàn cluster, giới hạn phạm vi namespace:
+If RBAC restricts cluster-wide reads, scope to your namespace:
 
 ~~~bash
 kubectl -n <allowed-namespace> get pods -o wide
@@ -877,11 +876,11 @@ kubectl -n <allowed-namespace> get events \
   --sort-by=.metadata.creationTimestamp
 ~~~
 
-Không tự xin cluster-admin chỉ để đọc node data; có thể đề nghị platform gửi báo cáo capacity đã được làm sạch thông tin nhạy cảm.
+Never request `cluster-admin` solely to inspect nodes; ask platform admins for sanitized capacity summaries if needed.
 
-### 14.3. Bước 2 — Đọc resource requests của Pod
+### 14.3. Step 2 — Inspect a Pod's Resource Requests
 
-Chọn một Pending Pod thuộc namespace được phép:
+Pick a Pending Pod inside an authorized namespace:
 
 ~~~bash
 kubectl -n <allowed-namespace> describe pod <pending-pod-name>
@@ -890,26 +889,26 @@ kubectl -n <allowed-namespace> get pod <pending-pod-name> \
   -o jsonpath='{.spec.containers[*].resources}{"\n"}'
 ~~~
 
-Nhìn vào phần **Events**:
+Examine **Events**:
 
 ~~~text
 Warning  FailedScheduling
 0/3 nodes are available: 3 Insufficient cpu
 ~~~
 
-Đây là **ví dụ minh họa**, không phải log có thật. Trong thực tế có thể nhiều nguyên nhân đồng thời: Insufficient memory, untolerated taints, node affinity hoặc volume node affinity conflict.
+This is an **illustrative example**, not live output. Real events may list multiple simultaneous blockers: `Insufficient memory`, untolerated taints, node affinity, or volume node-affinity conflicts.
 
-Phân tích thêm:
+Inspect further:
 
-- CPU/memory requests của Pod hiệu dụng (tính init containers và overhead).
-- NodeSelector/required affinity, taints/tolerations.
-- PVC/PV topology nếu workload stateful.
-- Pod PriorityClass/preemption policy.
-- Giới hạn số Pods/CNI IPs.
+- Effective Pod CPU/memory requests (including init containers and overhead).
+- `nodeSelector`/required affinities and taints/tolerations.
+- PVC/PV topology for stateful apps.
+- `PriorityClass` / preemption behavior.
+- Max Pods per node / CNI IP ceilings.
 
-**Kết luận hợp lệ:** “Pod chưa schedule vì không đủ CPU requests theo điều kiện scheduler”, không phải “node CPU runtime đã đạt 100%”.
+**Accurate conclusion:** "Pod cannot schedule because nodes lack requested CPU headroom," rather than "node runtime CPU hit 100%."
 
-### 14.4. Bước 3 — Đọc Node Allocatable và các Pods đang reserve
+### 14.4. Step 3 — Inspect Node Allocatable and Existing Reservations
 
 ~~~bash
 kubectl describe node <node-name>
@@ -917,40 +916,40 @@ kubectl get node <node-name> \
   -o jsonpath='{.status.allocatable.cpu}{" cpu\n"}{.status.allocatable.memory}{" memory\n"}{.status.allocatable.pods}{" pods\n"}'
 ~~~
 
-Trong **kubectl describe node**, đọc các phần:
+Inside **`kubectl describe node`**, inspect:
 
-- **Capacity** và **Allocatable**.
+- **Capacity** vs. **Allocatable**.
 - **Non-terminated Pods**.
 - **Allocated resources** (requests/limits).
-- **Conditions**, Pressure và Events.
-- **Taints** và labels.
-- Zone/OS/arch.
+- **Conditions**, Pressures, and Events.
+- **Taints** and labels.
+- Zone/OS/architecture.
 
-Có thể kiểm tra runtime metrics nếu metrics-server cho phép:
+Check runtime metrics if metrics-server permits:
 
 ~~~bash
 kubectl top nodes
 kubectl top pods -n <allowed-namespace>
 ~~~
 
-**Top là usage, describe node cho scheduling reservations.** Hai số có thể khác đáng kể.
+**`top` reports runtime usage, while `describe node` reports scheduling reservations.** Both figures often diverge widely.
 
-### 14.5. Bước 4 — Xác minh loại autoscaler mà không sửa
+### 14.5. Step 4 — Identify Autoscaler Type Without Modifying Anything
 
-Nếu platform xác nhận dùng CA:
+If platform confirms CA:
 
 ~~~bash
 kubectl -n kube-system get deployments
 ~~~
 
-Sau khi biết đúng tên CA Deployment mới đọc:
+Once the exact CA Deployment name is confirmed:
 
 ~~~bash
 kubectl -n kube-system logs deployment/<ca-deployment-name> \
   --since=15m --tail=100
 ~~~
 
-Nếu platform xác nhận dùng Karpenter:
+If platform confirms Karpenter:
 
 ~~~bash
 kubectl api-resources --api-group=karpenter.sh
@@ -958,17 +957,17 @@ kubectl get nodepools.karpenter.sh
 kubectl get nodeclaims.karpenter.sh
 ~~~
 
-Nếu dùng managed node autoscaling của provider, cần xem dashboards/events do provider cung cấp theo quyền được cấp. **Không thấy CA/Karpenter Deployment không có nghĩa cluster không thể scale node.**
+With cloud-managed node scaling, rely on authorized provider dashboards/events. **Finding no CA/Karpenter Deployment does not mean the cluster cannot scale nodes.**
 
-Quan sát các trường hợp:
+Look for these outcomes:
 
-- Autoscaler nhận ra Pod unschedulable nhưng báo **max size/limits/quota**.
-- Không tìm được node group/NodePool phù hợp với Pod labels/zone.
-- Capacity được yêu cầu nhưng cloud API báo không đủ instance.
-- Node mới có thể đang Creating/NotReady rồi dần Ready.
-- Không có bất kỳ Pending Unschedulable Pod nào, nên controller không cần scale.
+- Autoscaler detects unschedulable Pods yet hits **max size/limits/quotas**.
+- No node group/`NodePool` satisfies Pod labels/zone constraints.
+- Capacity requested yet cloud API reports stockout.
+- New nodes show `Creating`/`NotReady` before transitioning Ready.
+- Zero Pending Unschedulable Pods exist, so scaling is unnecessary.
 
-### 14.6. Bước 5 — Chỉ nếu được phép: tạo namespace lab
+### 14.6. Step 5 — Only If Authorized: Create the Lab Namespace
 
 ~~~bash
 kubectl auth can-i create namespaces
@@ -980,11 +979,11 @@ kubectl auth can-i get events -n autoscale-lab
 kubectl -n autoscale-lab get resourcequota,limitrange
 ~~~
 
-Nếu không được phép tạo Namespace, dùng namespace riêng đã được cấp và thay **metadata.namespace**/các lệnh **-n**. Không ghi đè object tên **requests-demo** đã tồn tại của người khác.
+If namespace creation is barred, use your pre-assigned namespace and update `metadata.namespace` plus `-n` flags consistently. Never overwrite an existing `requests-demo` owned by someone else.
 
-Nếu ResourceQuota/LimitRange không đáp ứng, **dừng lab** hoặc điều chỉnh quy mô theo chính sách; không tự sửa quota toàn namespace.
+If ResourceQuotas or LimitRanges reject the manifest, **stop the lab** or adapt within policy—never alter namespace quotas yourself.
 
-### 14.7. Bước 6 — Lưu file requests-demo.yaml
+### 14.7. Step 6 — Save `requests-demo.yaml`
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1033,17 +1032,17 @@ spec:
                 - ALL
 ~~~
 
-**Vì sao manifest nhỏ?**
+**Why keep the manifest tiny?**
 
-- Chỉ có **replicas:1** và mỗi Pod yêu cầu **50m CPU, 32Mi RAM**, không cố gây thiếu capacity.
-- Không mount storage, không tạo Service/NodePort/LB, không cần quyền Kubernetes API.
-- Chạy non-root, root filesystem read-only, drop Linux capabilities.
-- Không có readiness probe vì đây là workload giả lập chỉ để quan sát **scheduling/resource requests**, không phải dịch vụ HTTP production.
-- Linux nodeSelector phổ biến, nhưng nếu cluster chỉ có Windows nodes hoặc image pull bị hạn chế, không apply cho môi trường đó.
+- Uses **`replicas: 1`** and just **50m CPU, 32Mi RAM** per Pod, avoiding capacity pressure.
+- Mounts no storage, exposes no Service/NodePort/LB, and needs no Kubernetes API tokens.
+- Runs non-root with read-only rootfs and all capabilities dropped.
+- Omits readiness probes because this dummy sleeper solely demonstrates **scheduling/resource requests**, not production HTTP serving.
+- Targets standard Linux nodes—skip applying onto Windows-only clusters or air-gapped registries blocking `busybox:1.36`.
 
-**Không tự tăng requests lên mức lớn để ép FailedScheduling.** Đó là thay đổi capacity có thể tốn tiền và gây ảnh hưởng đến cluster khác.
+**Never inflate requests artificially to force `FailedScheduling`.** That wastes money and impacts neighbors.
 
-### 14.8. Bước 7 — Dry-run, apply và ghi baseline
+### 14.8. Step 7 — Dry-Run, Apply, and Log Baseline
 
 ~~~bash
 kubectl apply --dry-run=server -f requests-demo.yaml
@@ -1056,7 +1055,7 @@ kubectl -n autoscale-lab get deployments,pods -o wide
 kubectl get nodes -o wide
 ~~~
 
-Lưu lại số Nodes ban đầu và Pod placements. Nếu rollout timeout:
+Record initial node count and Pod placement. If rollout times out:
 
 ~~~bash
 kubectl -n autoscale-lab describe deployment requests-demo
@@ -1065,11 +1064,11 @@ kubectl -n autoscale-lab get events \
   --sort-by=.metadata.creationTimestamp
 ~~~
 
-Phân loại lỗi: Pod Pending do requests, image pull, admission, quota hoặc nodeSelector; đừng kết luận node autoscaler thất bại chỉ vì image Registry chưa kéo xong.
+Classify any delay accurately (requests, image pull, admission, quotas, `nodeSelector`) rather than blaming node autoscaling while images are still downloading.
 
-### 14.9. Bước 8 — Tăng rất nhẹ replicas (tùy chọn)
+### 14.9. Step 8 — Mild Replica Bump (Optional)
 
-**Chỉ làm nếu cluster thử nghiệm cho phép** thêm vài Pods và số lượng không gây chi phí mới ngoài phạm vi phê duyệt:
+**Run only if your test cluster allows** adding a few tiny Pods within approved budgets:
 
 ~~~bash
 kubectl -n autoscale-lab scale deployment/requests-demo --replicas=4
@@ -1083,37 +1082,37 @@ kubectl -n autoscale-lab get events \
 kubectl get nodes -o wide
 ~~~
 
-Bốn Pods chỉ yêu cầu tổng khoảng **200m CPU và 128Mi memory** trước overhead; trên cluster còn trống, tất cả có thể schedule ngay và **node count không đổi**.
+Four Pods request just **200m CPU and 128Mi memory** total before overhead; on clusters with free room, all four schedule immediately and **node count stays unchanged**.
 
-**Đây là kết quả hợp lệ của lab.** Nó chứng minh scheduler tận dụng nodes hiện có; không chứng minh autoscaler không hoạt động. Nếu tình cờ một Pod Pending vì constraint/capacity, đọc Events và quan sát autoscaler theo platform, không tăng thêm requests/replicas.
+**That is a completely valid lab result.** It demonstrates the scheduler filling existing capacity rather than proving an autoscaler broken. If a Pod happens to stay Pending from tight quotas or capacity, inspect Events and platform telemetry without inflating requests/replicas further.
 
-### 14.10. Bước 9 — Nhìn chuỗi trạng thái thay vì chỉ số node
+### 14.10. Step 9 — Trace State Progression Instead of Node Counts Alone
 
-Khi có Pod Pending thật, ghi:
+Whenever a Pod actually enters Pending:
 
 ~~~text
-Thời điểm Pod được tạo (metadata.creationTimestamp)
-  -> FailedScheduling event đầu tiên
-  -> Autoscaler nhận diện nhu cầu
-  -> Provider nhận yêu cầu tạo node
-  -> Node object xuất hiện và Ready
-  -> Pod được gán spec.nodeName
-  -> Container Running
+Pod creation timestamp (metadata.creationTimestamp)
+  -> first FailedScheduling event
+  -> autoscaler detects demand
+  -> provider receives node creation call
+  -> Node object appears and turns Ready
+  -> Pod receives spec.nodeName
+  -> container transitions to Running
 ~~~
 
-Trong lab nhỏ, có thể **không xuất hiện các bước cấp node mới**, vì scheduler đã tìm được chỗ ngay. Không tạo pressure nhân tạo để cố đủ các bước; dùng một case study mô phỏng ở phần sau.
+On this tiny lab, **node provisioning steps likely will not fire** because existing nodes fit all Pods immediately. Do not manufacture pressure to force those steps; study the simulated case studies next instead.
 
-Nếu theo dõi:
+If watching live:
 
 ~~~bash
 kubectl -n autoscale-lab get pods -o wide --watch
 ~~~
 
-dừng watch bằng **Ctrl+C**. Không chạy vô hạn và không nhầm việc stop watch với xóa workload.
+halt with **Ctrl+C**. Never leave watchers running indefinitely, and never mistake stopping `--watch` for deleting the workload.
 
-### 14.11. Bước 10 — Trả replicas về 1 và cleanup
+### 14.11. Step 10 — Return Replicas to 1 and Clean Up
 
-Nếu đã scale từ 1 lên 4:
+If scaled from 1 to 4:
 
 ~~~bash
 kubectl -n autoscale-lab scale deployment/requests-demo --replicas=1
@@ -1123,83 +1122,83 @@ kubectl -n autoscale-lab rollout status \
 kubectl -n autoscale-lab get deployments,pods -o wide
 ~~~
 
-Nếu triển khai theo GitOps, phải cập nhật nguồn **desired replicas** thay vì để controller tự phục hồi 4 replicas. Trong lab thủ công, cleanup:
+Under GitOps, update the **desired replicas** source of truth rather than leaving controllers to drift. For manual labs, clean up:
 
 ~~~bash
 kubectl -n autoscale-lab delete deployment requests-demo --ignore-not-found
 ~~~
 
-Chỉ xóa namespace **autoscale-lab** nếu chính bạn tạo riêng và xác nhận không có resources người khác. Không xóa/cordon/drain Nodes; autoscaler sẽ tự quản lý nodes nếu có nhu cầu scale-down và chính sách cho phép.
+Delete `autoscale-lab` only if you created it yourself and confirmed it holds nothing else. Never delete, cordon, or drain Nodes; autoscalers manage node lifecycles under platform policies.
 
-## 15. Case study: HPA tăng replicas, node autoscaler chưa tăng nodes
+## 15. Case Study: HPA Scales Replicas Yet Node Autoscaler Has Not Added Nodes
 
-Giả sử cluster có:
+Suppose a cluster has:
 
 ~~~text
 Node-a allocatable: 2000m CPU
 Node-b allocatable: 2000m CPU
-Đã reserve bằng requests: gần 100% ở cả hai
+Reserved by requests: nearly 100% on both
 
 Deployment orders-api:
   replicas 3 -> HPA desired replicas 8
-  requests mỗi Pod: 500m CPU, 512Mi memory
+  requests per Pod: 500m CPU, 512Mi memory
 
-Pod mới:
-  5 Pods tạo ra
-  1 Pod đặt được nhờ chỗ được giải phóng
-  4 Pods vẫn Pending với Insufficient cpu
+New Pods:
+  5 created
+  1 placed into newly freed slot
+  4 sit Pending with Insufficient cpu
 ~~~
 
-### 15.1. Quy trình suy luận đúng
+### 15.1. Systematic Troubleshooting Sequence
 
-1. HPA có thể đã tăng replicas thành công; **không sửa HPA chỉ vì còn Pending**.
-2. Scheduler đánh dấu các Pods còn lại unschedulable.
-3. Node autoscaler xem liệu một node hợp lệ có thể chứa chúng không.
-4. Nếu CA: group template nào có 500m+ memory/overhead đủ và còn maxSize?
-5. Nếu Karpenter: NodePool nào cho phép shape/zone/arch/capacity, còn limits và NodeClass Ready?
-6. Nếu provider: còn quota, subnet IPs, instance availability và quyền cloud API không?
-7. Sau khi node được tạo: CNI/CSI/DaemonSet, image pull và readiness có hoàn thành không?
-8. Kiểm tra error rate/latency người dùng trong suốt cold start, không chờ Pod Ready mới bắt đầu quan sát.
+1. HPA successfully raised desired replicas; **never tweak HPA just because Pods sit Pending**.
+2. Scheduler marked the remaining Pods unschedulable.
+3. Check whether the node autoscaler can match a valid node shape.
+4. For CA: Which group template offers 500m+ CPU/memory after overhead and still has room under `maxSize`?
+5. For Karpenter: Which `NodePool` allows matching shape/zone/arch/capacity, still has `limits`, and points to a Ready `NodeClass`?
+6. For the cloud provider: Are quotas, subnet IPs, instance stock, and API permissions intact?
+7. Once nodes launch: Do CNI/CSI/DaemonSets, image pulls, and readiness probes succeed?
+8. Track user-facing error rates and latency throughout cold start rather than waiting until Pods are Ready to look.
 
-### 15.2. Một phản ví dụ quan trọng
+### 15.2. A Critical Counterexample
 
-Nếu tất cả Pending Pods có:
+If Pending Pods declare:
 
 ~~~yaml
 nodeSelector:
   kubernetes.io/arch: arm64
 ~~~
 
-trong khi mọi node group/NodePool chỉ cho **amd64**, tăng số node amd64 không giúp gì. Phải sửa **node architecture contract hoặc pool policy** khi được phê duyệt; không tự loại bỏ selector nếu image chỉ hỗ trợ arm64.
+while every node group/`NodePool` permits only **`amd64`**, launching more `amd64` nodes helps nothing. Fix either the **node architecture requirement or pool policy** with proper approvals—never delete the `nodeSelector` if the container image is `arm64`-only.
 
-### 15.3. Ví dụ workload với PVC zonal
+### 15.3. Zonal PVC Example
 
-Nếu Pod cần PVC đã Bound tại zone-a nhưng NodePool mới chỉ được provision tại zone-b, autoscaler không thể đơn giản tạo node và mount volume ở zone-b.
+If a Pod mounts a PVC Bound in `zone-a` while new `NodePool` nodes can launch only in `zone-b`, the autoscaler cannot simply spin up a `zone-b` node and attach the disk there.
 
-Ngay cả khi **ReadWriteOnce (RWO)** cho phép attach volume lần lượt ở các node phù hợp, nó không cho phép hai nodes cùng ghi tùy ý hoặc tự chuyển disk sang zone khác. Với **ReadWriteOncePod (RWOP)**, ràng buộc một Pod dùng volume càng cần được tôn trọng trong quy trình evict, detach và tạo Pod thay thế. Không force delete Pod hay force detach volume để ép node autoscaling hoàn tất khi chưa có xác minh fencing của storage owner.
+Even though **`ReadWriteOnce` (RWO)** allows sequential attachment across eligible nodes, it neither supports simultaneous multi-node writes nor teleports zonal disks across zones. **`ReadWriteOncePod` (RWOP)** further enforces single-Pod exclusivity during eviction, detachment, and replacement. Never force-delete Pods or force-detach volumes to push node scaling forward without explicit storage-owner fencing verification.
 
-Giải pháp cần tương thích **PV nodeAffinity/StorageClass topology**, lựa chọn node trong zone-a hoặc **data migration/replication** nếu thực sự muốn chuyển zone. HPA và NodePool CPU limits không thay đổi nơi dữ liệu tồn tại.
+Resolutions must respect **`PV.spec.nodeAffinity` and `StorageClass` topology**, either adding nodes inside `zone-a` or performing proper **data migration/replication** if shifting zones. Neither HPA nor `NodePool` CPU limits move where data physically lives.
 
-## 16. Case study: sau traffic spike node count vẫn cao
+## 16. Case Study: Node Count Stays High After a Traffic Spike Ends
 
-Một nền tảng vừa trải qua peak load; HPA scale Deployment từ 20 về 5 replicas, nhưng node count gần như không giảm.
+After peak traffic passes, HPA shrinks a Deployment from 20 down to 5 replicas, yet node count barely drops.
 
-Khả năng gồm:
+Likely explanations:
 
-- CA node group **minSize** đã chạm.
-- Karpenter NodePool/NodeClass/policy có **disruption budgets**, consolidateAfter/expiration settings hoặc workloads không thể evict.
-- Nodes còn DaemonSet/system Pods và requests đủ khiến khó gom.
-- PDB minAvailable quá chặt, hoặc Pod không thuộc controller có quyền evict theo policy.
-- Pod dùng local storage, PVC zonal/RWO hoặc Pod affinity/topology khó dời.
-- Node taints/arch/instance shape làm Pods không vừa các node còn lại.
-- Workloads vẫn giữ high requests dù usage thấp.
-- Managed provider đang có scale-down cooldown hoặc delay.
-- Node có annotations/policies bảo vệ không cho voluntary disruption.
-- Traffic có thể tăng trở lại, platform chủ động giữ warm capacity.
+- CA node group hit **`minSize`**.
+- Karpenter `NodePool`/`NodeClass` policies enforce **disruption budgets**, `consolidateAfter`/expiration timers, or hold un-evictable workloads.
+- DaemonSets/system Pods and spread-out requests prevent consolidating nodes cleanly.
+- Strict PDB `minAvailable` values or standalone Pods block voluntary evictions.
+- Pods rely on local storage, zonal/RWO PVCs, or strict Pod affinity/topology rules.
+- Taints/architectures/shapes prevent remaining Pods from packing onto surviving nodes.
+- Workloads retain oversized requests despite low actual usage.
+- Managed provider scale-down cooldowns or delays remain active.
+- Node annotations/policies explicitly block voluntary disruption.
+- Platform intentionally keeps warm headroom ahead of recurring spikes.
 
-**Không giải quyết bằng cách xóa Nodes trực tiếp qua kubectl delete node hoặc cloud console**. Xóa object Node có thể không dừng VM, bỏ qua drain/CSI detach, mất dữ liệu và làm controllers/managed group khôi phục theo policy.
+**Never "fix" this by deleting Nodes directly with `kubectl delete node` or terminating VMs in the cloud console.** Deleting Node objects bypasses clean draining and CSI detaches, risks data corruption, and often prompts node-group controllers to recreate machines anyway.
 
-### 16.1. Các bước điều tra
+### 16.1. Investigation Commands
 
 ~~~bash
 kubectl get nodes -o wide
@@ -1208,11 +1207,11 @@ kubectl get poddisruptionbudgets -A
 kubectl top nodes
 ~~~
 
-Trong trường hợp dùng Karpenter, kiểm tra NodePool disruption và NodeClaims; với CA, xem group min/max, scale-down logs và exclusion logic. Thu thập lý do **không evict được** thay vì chỉ dựa CPU dashboard.
+On Karpenter clusters, inspect `NodePool` disruption rules and `NodeClaims`; on CA clusters, inspect group min/max, scale-down logs, and eviction blockers. Collect specific **reasons preventing eviction** rather than guessing from CPU graphs.
 
-### 16.2. PDB bảo vệ availability nhưng có thể giữ chi phí
+### 16.2. PDBs Guard Availability While Potentially Holding Cost
 
-Một PDB:
+Given a PDB:
 
 ~~~yaml
 apiVersion: policy/v1
@@ -1227,44 +1226,44 @@ spec:
       app.kubernetes.io/name: checkout
 ~~~
 
-nếu Deployment chỉ có **2 Ready Pods**, voluntary eviction có thể bị chặn vì mất một Pod sẽ vi phạm minAvailable. Điều này có thể bảo vệ SLO nhưng cũng ngăn node consolidation.
+if the Deployment currently runs **2 Ready Pods**, voluntary evictions get blocked because losing one Pod would violate `minAvailable`. That safeguards SLOs while blocking node consolidation.
 
-**Không xóa PDB production để giảm chi phí**. Cần xem có thể tăng replicas đủ để giữ availability, đổi placement, nâng cấp startup/readiness hoặc điều chỉnh PDB theo phê duyệt.
+**Never delete production PDBs just to cut cloud bills.** Evaluate adding spare replicas for disruption headroom, adjusting placement, speeding startup/readiness, or updating PDB rules with formal approval.
 
-### 16.3. Workloads ghi dữ liệu và detach/mount
+### 16.3. Stateful Write Workloads and Detach/Mount Sequencing
 
-Nếu node chứa một database dùng PVC RWO, voluntary scale-down phải xét:
+If a node hosts a database backed by an RWO PVC, voluntary scale-down must verify:
 
-- Pod có graceful termination.
-- Volume có thể detach hợp lệ khỏi node cũ.
-- Node mới phù hợp zone/CSI attach constraints.
-- Pod mới đọc lại dữ liệu nhất quán, ứng dụng recovery xong mới Ready.
-- Không có writers đồng thời hoặc force detach.
+- Clean graceful Pod termination.
+- Safe volume detachment from the old node.
+- Compatible zone and CSI attach slots on the destination node.
+- Consistent startup recovery before reporting Ready.
+- Zero split-brain writers or forced volume detaches.
 
-**Không dùng Karpenter consolidation hay CA scale-down để bỏ qua yêu cầu fencing và data integrity.**
+**Never let Karpenter consolidation or CA scale-down bypass fencing and data integrity rules.**
 
-## 17. Chẩn đoán node autoscaling theo từng giai đoạn
+## 17. Stage-by-Stage Node Autoscaling Diagnostics
 
-Một lỗi Pending có thể nằm ở scheduler, autoscaler, cloud provider, bootstrap hoặc ứng dụng. Sơ đồ dưới đây giúp đi đúng tầng:
+Pending Pods can stem from the scheduler, autoscaler, cloud provider, node bootstrap, or the app itself. Trace layer by layer:
 
 ~~~mermaid
 flowchart TD
-    A["Pod chưa Ready"] --> B{"Pod đã được schedule vào Node?"}
-    B -->|Có| C["Kiểm tra kubelet, CNI, CSI, image pull, app readiness"]
-    B -->|Chưa| D{"Scheduler báo Unschedulable?"}
-    D -->|Không| E["Quota, admission, PVC binding, scheduling queue"]
-    D -->|Có| F{"Node group/NodePool hợp lệ cho Pod?"}
-    F -->|Không| G["Requests, arch, taints, affinity, PV topology"]
-    F -->|Có| H{"Autoscaler được phép scale?"}
-    H -->|Không| I["Max size, NodePool limits, quota, policy"]
-    H -->|Có| J{"Cloud provision có thành công?"}
-    J -->|Không| K["API errors, IAM, subnet, offerings, capacity"]
-    J -->|Có| L{"Node Ready và Pod schedulable?"}
-    L -->|Không| M["Bootstrap, labels, CNI/CSI, Node taints"]
-    L -->|Có| C
+    A["Pod not Ready"] --> B{"Is Pod scheduled to a Node?"}
+    B -->|Yes| C["Check kubelet, CNI, CSI, image pull, app readiness"]
+    B -->|No| D{"Did Scheduler mark Unschedulable?"}
+    D -->|No| E["Check Quota, admission, PVC binding, scheduling queue"]
+    D -->|Yes| F{"Is a Node group/NodePool eligible?"}
+    F -->|No| G["Requests, arch, taints, affinity, PV topology"]
+    F -->|Yes| H{"Is Autoscaler permitted to scale?"}
+    H -->|No| I["Max size, NodePool limits, quotas, policies"]
+    H -->|Yes| J{"Did Cloud provision succeed?"}
+    J -->|No| K["API errors, IAM, subnets, offerings, stock"]
+    J -->|Yes| L{"Node Ready & Pod schedulable?"}
+    L -->|No| M["Bootstrap, labels, CNI/CSI, Node taints"]
+    L -->|Yes| C
 ~~~
 
-### 17.1. Phân biệt FailedScheduling với lỗi runtime
+### 17.1. Separating `FailedScheduling` from Runtime Errors
 
 ~~~bash
 kubectl -n production get pod <pod-name> -o wide
@@ -1272,34 +1271,34 @@ kubectl -n production describe pod <pod-name>
 kubectl -n production get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Các tình huống:
+Common patterns:
 
-- **FailedScheduling / Insufficient cpu/memory:** scheduler không có node đủ điều kiện theo requests.
-- **FailedScheduling / untolerated taint:** Pod không được đặt trên nodes có taints tương ứng.
-- **FailedScheduling / node affinity hoặc nodeSelector conflict:** node labels không thỏa.
-- **FailedScheduling / volume node affinity conflict:** topology PVC/PV không phù hợp.
-- **ImagePullBackOff/ErrImagePull:** Pod đã được schedule; sửa registry/auth/network thay vì node autoscaler.
-- **FailedMount:** node/CSI/storage; node autoscaler có thể không giải quyết nếu volume không thể attach.
-- **CrashLoopBackOff:** process app lỗi; tăng node capacity thường không sửa code.
-- **Pending Pod chưa bị scheduler đánh dấu Unschedulable:** cần xem PVC binding/admission/gates/queue, không suy autoscaler sẽ phản ứng ngay.
+- **`FailedScheduling / Insufficient cpu/memory`:** scheduler finds no node fitting requests.
+- **`FailedScheduling / untolerated taint`:** Pod lacks tolerations for candidate node taints.
+- **`FailedScheduling / node affinity or nodeSelector conflict`:** node labels fail to match.
+- **`FailedScheduling / volume node affinity conflict`:** PVC/PV topology conflicts.
+- **`ImagePullBackOff`/`ErrImagePull`:** Pod already scheduled; fix registry/auth/network instead of node scaling.
+- **`FailedMount`:** node/CSI/storage error; extra nodes will not help if disks cannot attach.
+- **`CrashLoopBackOff`:** app container fails; more node capacity rarely fixes broken code.
+- **Pending Pod without `Unschedulable`:** inspect PVC binding, admission gates, or queues—do not expect the autoscaler to react yet.
 
-### 17.2. Autoscaler không nhận hoặc không thể dùng Pod
+### 17.2. Autoscaler Sees No Eligible Fit for Pending Pods
 
-Nếu Pod Pending/Unschedulable đủ lâu mà chưa có scale action:
+When Pods stay Pending/Unschedulable with zero scaling action:
 
-- CA có discover đúng node groups? Nhóm đã maxSize chưa?
-- Karpenter có NodePool nào khớp Pod và NodeClass Ready?
-- Scheduler có xét Preemption/PriorityClass hoặc Pod bị filter theo chính sách autoscaler không?
-- Pod yêu cầu GPU/architecture/hugepages/ephemeral-storage vượt offering?
-- Có một required nodeAffinity impossible hoặc topology spread hard constraint?
-- Pod cần PVC chỉ attach zone-a nhưng pools tạo node zone-b?
-- Taints/labels của templates khác node thực?
-- Cluster limits/provider quota đã đạt?
-- Có capacity mới nhưng launch đang chờ quá lâu do bootstrap?
+- Does CA discover the target node groups, or have they hit `maxSize`?
+- Does Karpenter have a matching `NodePool` with a Ready `NodeClass`?
+- Is PriorityClass preemption active, or does policy filter those Pods?
+- Do GPU, arch, hugepages, or ephemeral-storage requests exceed available offerings?
+- Are required `nodeAffinity` or hard topology spread rules impossible to meet?
+- Does a `zone-a` PVC collide with `zone-b`-only pools?
+- Do template labels/taints mismatch actual created nodes?
+- Have cluster limits or cloud quotas maxed out?
+- Has capacity already launched yet stalled in slow bootstrapping?
 
-**Không gom mọi lỗi thành “autoscaler không hoạt động”.** Một autoscaler có thể xử lý đúng bằng cách **không tạo node nào** nếu không có lựa chọn hợp lệ theo policy.
+**Never lump every failure under "the autoscaler is broken."** Refusing to launch nodes when zero policies permit a valid fit can be the exact intended behavior.
 
-### 17.3. Node tạo rồi NotReady
+### 17.3. Nodes Created Yet Stuck `NotReady`
 
 ~~~bash
 kubectl get nodes -o wide
@@ -1307,212 +1306,212 @@ kubectl describe node <new-node-name>
 kubectl get pods -A --field-selector=spec.nodeName=<new-node-name>
 ~~~
 
-Nếu đủ quyền, xem:
+Where permitted, check:
 
-- Node Conditions: Ready, NetworkUnavailable, DiskPressure, MemoryPressure.
-- kubelet auth/bootstrap và certificate.
-- CNI DaemonSet có chạy, IPAM/subnet có IP không.
-- CSI node plugin nếu workload cần volume.
-- Image pull/registry access.
-- Node taints như **node.kubernetes.io/not-ready** hoặc taints khởi tạo thuộc platform.
-- Architecture/OS, labels và resource allocatable.
-- Node mới có giống template mà scheduler/CA/Karpenter dự kiến không.
+- Node Conditions (`Ready`, `NetworkUnavailable`, `DiskPressure`, `MemoryPressure`).
+- Kubelet auth/bootstrap and TLS certificates.
+- CNI DaemonSet health and IPAM/subnet free IPs.
+- CSI node plugin health for stateful workloads.
+- Registry/image pull access from the new node.
+- Node taints like `node.kubernetes.io/not-ready` or platform startup taints.
+- Architecture/OS, labels, and actual allocatable values.
+- Whether the live node matches what scheduler/CA/Karpenter templates expected.
 
-Lưu ý **kubectl get pods -A --field-selector=spec.nodeName=...** dùng field selector API để lọc Pods theo node; nếu RBAC không cho cluster-wide, nhờ platform owner lấy dữ liệu.
+Note `kubectl get pods -A --field-selector=spec.nodeName=...` filters Pods per node via the API; ask platform admins if RBAC restricts cluster-wide queries.
 
-### 17.4. Scale-up chậm không nhất thiết là controller lỗi
+### 17.4. Slow Scale-Up Is Not Automatically a Controller Bug
 
-Các phần thời gian:
+Break down timestamps:
 
 ~~~text
-T0: Pod Pending
-T1: Autoscaler quyết định provision
-T2: Cloud API chấp nhận yêu cầu
-T3: VM/instance boot
-T4: kubelet register Node
-T5: Node Ready, CNI/CSI daemonsets hoàn tất
-T6: Scheduler gán Pod
-T7: image pull, app startup, readiness
+T0: Pod goes Pending
+T1: Autoscaler decides to provision
+T2: Cloud API accepts instance request
+T3: VM/instance boots
+T4: Kubelet registers Node
+T5: Node turns Ready, CNI/CSI DaemonSets finish
+T6: Scheduler binds Pod
+T7: Image pulls, app starts, readiness passes
 ~~~
 
-Đo T0→T1 để hiểu autoscaler detection/scheduling; T1→T5 để hiểu infrastructure; T5→T7 để hiểu workload startup. Một image nhiều gigabytes hoặc ứng dụng Java warmup lâu có thể làm T7 kéo dài dù node đã Ready nhanh.
+Measure T0→T1 to inspect autoscaler detection/scheduling, T1→T5 to measure infrastructure speed, and T5→T7 to trace workload startup. Multi-gigabyte images or slow Java warm-ups can drag T7 out even when nodes turn Ready swiftly.
 
-**Đừng thay scale-up flags ngẫu nhiên khi bottleneck là image pull hoặc Java startup.**
+**Never tweak scale-up flags blindly when the bottleneck is image pulls or JVM warm-up.**
 
-### 17.5. Scale-down kẹt: phân loại nguyên nhân
+### 17.5. Classifying Stalled Scale-Down Causes
 
-| Nhóm nguyên nhân | Ví dụ | Điều cần kiểm tra |
+| Category | Examples | What to Inspect |
 | --- | --- | --- |
-| Min capacity | CA node group minSize, warm pool | Desired/min group size |
-| Controller policy | Karpenter consolidation delay, disruption budgets | NodePool disruption/status |
-| PDB | minAvailable không cho evict Pod | kubectl get pdb -A, allowed disruptions |
-| Pod không di chuyển | Local storage, unmanaged Pod, do-not-disrupt policy | Pod specs, annotations, ownerReferences |
-| Scheduling | Pod không thể vừa nodes còn lại | Requests, affinity, taints, topology |
-| Storage | PVC RWO/zonal, CSI detach delay | PV nodeAffinity, VolumeAttachment, events |
-| System DaemonSet | Overhead và node lifecycle restrictions | DaemonSet placement/requests |
-| Idle threshold | Requests vẫn cao dù CPU usage thấp | Node allocated resources, Pod requests |
-| Recent scale-up | Cooldown hoặc cooldown analog của controller | Logs và policy version |
-| Cloud API errors | Terminate/replace bị từ chối | Provider events/quota/permissions |
+| Minimum capacity | CA group `minSize`, warm pools | Desired vs. min group sizes |
+| Controller policy | Karpenter consolidation delay, disruption budgets | `NodePool` disruption/status |
+| PDBs | `minAvailable` blocks Pod eviction | `kubectl get pdb -A`, allowed disruptions |
+| Immovable Pods | Local storage, unmanaged Pods, `do-not-disrupt` policies | Pod specs, annotations, `ownerReferences` |
+| Scheduling constraints | Remaining nodes fail to fit displaced Pods | Requests, affinity, taints, topology |
+| Storage | RWO/zonal PVCs, slow CSI detaches | PV `nodeAffinity`, `VolumeAttachment`, Events |
+| System DaemonSets | Overhead and node lifecycle constraints | DaemonSet placement/requests |
+| Idle thresholds | High requests despite low runtime CPU | Node allocated resources, Pod requests |
+| Recent scale-up | Cooldown or backoff windows | Controller logs and version settings |
+| Cloud API errors | Terminate/replace calls rejected | Provider events, quotas, IAM permissions |
 
-Không xóa PDB, annotation bảo vệ node hoặc PV finalizer như thao tác mặc định. Những constraint này có thể bảo vệ availability và dữ liệu.
+Never strip PDBs, node-protection annotations, or PV finalizers by habit—they often protect uptime and data integrity.
 
-## 18. Bảng sự cố cụ thể và hướng xử lý
+## 18. Specific Incident Symptoms and Troubleshooting Actions
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/điều chỉnh |
+| Symptom | Likely Cause | Check / Action |
 | --- | --- | --- |
-| HPA desired replicas tăng nhưng Pod Pending | Thiếu allocatable hoặc ràng buộc scheduling | Describe Pod, Node Allocatable, Pod requests |
-| Node CPU top thấp nhưng scale-up | Pod requests lớn hoặc unschedulable | Allocated resources thay vì chỉ usage |
-| Node CPU top cao nhưng không scale-up | Không có Unschedulable Pod; requests thấp | HPA settings, requests, metrics |
-| CA không thấy node group có thể scale | Discovery tags/templates/group policy | CA logs, provider groups |
-| CA group đang maxSize | Min/max policy giới hạn | Xin review capacity, không patch bừa |
-| Karpenter Pod incompatible with NodePool | Arch, taints, zone, instance type requirements | NodePool requirements, Pod spec |
-| Karpenter NodeClass not ready | Subnet/security/AMI/provider permissions | NodeClass conditions, provider events |
-| NodePool limits reached | cpu/memory/other limit đã đạt | NodePool spec/status, quota |
-| Cloud vCPU quota exhausted | Provider từ chối tạo instance | Provider quotas/events |
-| Spot instance unavailable | Thị trường/zone/capacity pool thiếu | Offerings, on-demand fallback theo policy |
-| Node tạo ra nhưng NotReady | Bootstrap, kubelet, CNI, IAM, disk pressure | Node describe, platform logs |
-| Pod vẫn Pending sau node Ready | Labels/taints/topology không phù hợp | Pod scheduler events và node labels |
-| Pod stuck ContainerCreating | Image pull, CNI hoặc CSI mount | Pod Events, daemonsets/driver |
-| PV volume node affinity conflict | Zonal/local storage | PV/node topology, data migration nếu cần |
-| Too many Pods | MaxPods/CNI IP addresses | Node allocatable.pods, IPAM |
-| NodeGroup mới nhưng Service không nhận requests | App chưa Ready hoặc EndpointSlice chưa cập nhật | Readiness, Service selector, EndpointSlice |
-| CA scale-down blocked by PDB | PDB không đủ allowed disruptions | PDB and replica planning |
-| Karpenter consolidation không diễn ra | PDB, disruption budget, requests/topology | NodePool status, node events |
-| Node bị thay quá thường xuyên | Drift/expiration/consolidation/Spot interruptions | Node lifecycle policy, timestamps |
-| Scale-up liên tục khi traffic dao động | HPA oscillation, requests thấp, no cooldown | HPA stabilization, autoscaler policy |
-| Pod scale-up xong OOM | Memory limit/request sai hoặc leak | Container metrics/logs, request sizing |
-| Ingress trả 503 khi node mới Ready | Pods chưa Ready hoặc routes khác | EndpointSlice/Gateway/Ingress status |
-| CA và Karpenter cùng can thiệp | Ownership capacity không rõ | Discovery/groups/NodePools, platform design |
-| Autoscaler controller có 403 cloud API | IAM/identity thiếu quyền | Provider-specific permission logs |
-| Network IPs cạn khi provision | Subnet/IPAM/CNI giới hạn | Free IPs, CNI logs |
-| GPU Pod Pending | Thiếu offering/driver/device plugin | NodePool/group GPU type và plugin |
-| Scale-down gây downtime | Ít replicas, PDB/probe/drain yếu | SLO, PDB, grace period, topology spread |
-| Stateful volume không detach | Node cũ chưa dừng/CSI Multi-Attach | CSI/storage owner, fencing policy |
-| Cluster cost không giảm | Min nodes, PVC/LB costs, consolidation blocked | Billing + policy + scheduler metrics |
+| HPA raises desired replicas yet Pods stay Pending | Missing allocatable capacity or scheduling rules | `describe pod`, Node Allocatable, Pod requests |
+| Low `top` node CPU yet scale-up triggers | Large Pod requests or unschedulable constraints | Inspect allocated requests rather than usage alone |
+| High `top` node CPU yet no node scale-up | Zero Unschedulable Pods; tiny requests | Check HPA config, requests, and metrics |
+| CA ignores eligible node group | Discovery tags/templates/group policies mismatched | CA logs, provider group configs |
+| CA group stuck at `maxSize` | Configured min/max bounds hit | Request capacity review; do not patch recklessly |
+| Karpenter rejects Pod as incompatible with `NodePool` | Arch, taints, zones, or instance rules mismatch | `NodePool` requirements vs. Pod spec |
+| Karpenter `NodeClass` not Ready | Subnet/security/AMI/IAM permissions error | `NodeClass` conditions, provider events |
+| `NodePool` limits reached | `cpu`/`memory`/resource cap hit | `NodePool` spec/status, quotas |
+| Cloud vCPU quota exhausted | Provider denies instance launches | Cloud quotas/events |
+| Spot instances unavailable | Regional/zone/pool stockout | Offerings, policy-backed On-Demand fallback |
+| Node appears yet stays `NotReady` | Bootstrap, kubelet, CNI, IAM, disk pressure | `describe node`, platform logs |
+| Pods stay Pending after new node turns Ready | Labels/taints/topology fail to match | Scheduler Events vs. node labels |
+| Pods stuck `ContainerCreating` | Image pull, CNI IP, or CSI mount failure | Pod Events, DaemonSets, drivers |
+| PV volume node affinity conflict | Zonal/local storage pinned elsewhere | PV/node topology, planned migration if needed |
+| `Too many Pods` | `maxPods` or CNI IP limit hit | Node `allocatable.pods`, IPAM |
+| New node joins yet Service skips traffic | App unready or EndpointSlice un-updated | Readiness, Service selector, EndpointSlice |
+| CA scale-down blocked by PDB | Zero allowed disruptions remaining | PDB and replica planning |
+| Karpenter consolidation never runs | PDBs, disruption budgets, requests/topology | `NodePool` status, node events |
+| Nodes replaced overly often | Drift, expiration, consolidation, Spot churn | Node lifecycle policies, timestamps |
+| Repeated scale-ups on bumpy load | HPA flapping, tiny requests, missing cooldowns | HPA stabilization, autoscaler policies |
+| Pods OOM right after scale-out | Undersized memory limit/request or leak | Container metrics/logs, request sizing |
+| Ingress returns 503 when new nodes turn Ready | Pods unready or routing lag | EndpointSlice/Gateway/Ingress status |
+| CA and Karpenter collide | Overlapping capacity ownership | Discovery/groups/`NodePools`, platform design |
+| Autoscaler logs 403 from cloud API | Missing IAM/identity permissions | Provider permission logs |
+| Subnets out of IPs during launch | Subnet/IPAM/CNI exhaustion | Free IPs, CNI logs |
+| GPU Pods Pending | Missing offerings, drivers, or device plugins | GPU types and plugins on pools/groups |
+| Scale-down causes outages | Too few replicas, weak PDBs/probes/draining | SLOs, PDBs, grace periods, topology spread |
+| Stateful volume stuck attached | Old node halting slowly / CSI Multi-Attach | CSI/storage owner, fencing policies |
+| Cluster costs never drop | Min node sizes, PVC/LB spend, blocked consolidation | Billing + policies + scheduler metrics |
 
-### 18.1. Hành động tuyệt đối không dùng làm “mẹo sửa nhanh”
+### 18.1. Never Use These "Quick Fixes"
 
-- Không xóa hàng loạt **Pending Pods** nếu Deployment/HPA tiếp tục tạo lại nhu cầu.
-- Không bỏ **nodeSelector/taints** bảo mật chỉ để một Pod chạy trên mọi node.
-- Không cấp **cluster-admin/IAM administrator** cho autoscaler khi nhận 403.
-- Không tăng **max node size/NodePool limits** vô điều kiện mà không kiểm tra cost/quota.
-- Không **drain/cordon/delete Nodes** trên cluster dùng chung để tạo tình huống test.
-- Không **force delete Pod/stateful volume attachment** để ép consolidation.
-- Không tắt PDB toàn bộ để tiết kiệm node.
-- Không ép chuyển PV zonal sang zone khác chỉ bằng sửa node labels.
-- Không tắt resource requests để giảm giá nếu app cần dự trữ tài nguyên thật.
-- Không suy node có Ready thì image, PVC và application readiness đều đạt.
+- Never bulk-delete **Pending Pods** while Deployments/HPAs immediately recreate them.
+- Never remove security **`nodeSelectors`/taints** just to let a Pod run anywhere.
+- Never grant **`cluster-admin`/IAM Administrator** to an autoscaler hitting 403s.
+- Never bump **max node sizes/`NodePool` limits** blindly without cost/quota checks.
+- Never **drain/cordon/delete Nodes** on shared clusters to stage tests.
+- Never **force-delete Pods or volume attachments** to force consolidation.
+- Never wipe PDBs cluster-wide just to shave compute spend.
+- Never fake node labels to pretend a zonal PV exists in another zone.
+- Never strip resource requests to cut bills when apps require genuine reservations.
+- Never assume a Ready node guarantees images, PVCs, and app readiness work.
 
-## 19. Bảo mật, RBAC và ranh giới quyền cloud
+## 19. Security, RBAC, and Cloud Permission Boundaries
 
-Node autoscaler cần thao tác **trên tầng hạ tầng**, nên quyền của nó nhạy cảm hơn nhiều ứng dụng thông thường.
+Node autoscalers manipulate **underlying infrastructure**, carrying much higher blast radius than ordinary workloads.
 
-### 19.1. Những quyền cần phân biệt
+### 19.1. Separating Privileges Clearly
 
-| Chủ thể | Nhu cầu điển hình | Giới hạn |
+| Role | Typical Need | Boundary |
 | --- | --- | --- |
-| Application team | Tạo Deployment/Pod, HPA, đọc Events/metrics trong namespace | Không cần create cloud instances trực tiếp |
-| Scheduler | Chọn node cho Pod | Không tự gọi provider để provision VM |
-| CA/Karpenter controller | Đọc Pods/Nodes và điều khiển capacity được cấp phép | Chỉ được quyền trên nhóm/NodePools/resources liên quan |
-| Cloud node identity | Bootstrap, join cluster, kéo images, dùng CNI/CSI theo policy | Không cấp admin cloud toàn tài khoản |
-| Platform/storage team | Quản lý node pools, IAM, CSI, quotas, PDB exceptions | Có review, audit và incident runbook |
-| Security/FinOps | Policy quotas, budget, network/security group limits | Không đưa secrets vào logs/config |
+| Application team | Manage Deployments/Pods, HPAs, read namespace Events/metrics | Zero direct permission to launch cloud VMs |
+| Scheduler | Assign Pods to nodes | Never calls cloud APIs to provision VMs |
+| CA/Karpenter controller | Read Pods/Nodes and scale authorized capacity | Scoped strictly to designated groups/`NodePools`/resources |
+| Cloud node identity | Bootstrap, join cluster, pull images, run CNI/CSI per policy | Never account-wide cloud admin |
+| Platform/storage team | Own node pools, IAM, CSI, quotas, PDB exceptions | Enforces review, audit, and incident runbooks |
+| Security/FinOps | Enforce quotas, budgets, network/SG guardrails | Keep secrets out of logs and configs |
 
-**RBAC trong Kubernetes và IAM/cloud permissions là hai lớp khác nhau.** Một ServiceAccount được phép get Pods không đồng nghĩa được tạo EC2; cần cloud role/binding được provider hỗ trợ.
+**Kubernetes RBAC and cloud IAM are separate planes.** A ServiceAccount allowed to `get pods` cannot spin up EC2 instances unless bound to an authorized provider cloud role.
 
-### 19.2. Hạn chế quyền của autoscaler
+### 19.2. Constraining Autoscaler Privileges
 
-Các hướng thiết kế:
+Recommended safeguards:
 
-- Scope cloud IAM actions tới những instance/node groups/resources được controller sở hữu khi provider hỗ trợ.
-- Dùng cloud identity integration chính thức thay vì long-lived static API keys trong Secret.
-- Giới hạn ServiceAccount/RBAC của autoscaler theo manifest/phiên bản được platform phê duyệt.
-- Tách quyền của app team khỏi quyền sửa NodeClass/NodePool và cloud group min/max.
-- Có admission policy cho instance types, architectures, AMI/images, tags và CIDRs.
-- Chỉ cho phép subnets và security groups đã review; không provision nodes vào public networks vô tình.
-- Dùng audit trails cho thay đổi NodePool, NodeClass, node groups, IAM và provider instances.
+- Scope cloud IAM actions strictly to controller-owned node groups/instances where supported.
+- Use native cloud workload identity instead of long-lived static API keys in Secrets.
+- Restrict autoscaler ServiceAccount RBAC to platform-vetted release manifests.
+- Separate app-team permissions from permissions modifying `NodeClasses`, `NodePools`, or cloud group min/max.
+- Enforce admission policies over allowed instance types, architectures, AMIs/images, tags, and CIDRs.
+- Allow only vetted subnets and security groups so nodes never expose unintended public endpoints.
+- Maintain audit trails for `NodePool`, `NodeClass`, group, IAM, and instance mutations.
 
-**Đừng coi NodePool YAML là vô hại**: sửa NodeClass có thể tạo instances với network/security posture khác, gây drift và thay hàng loạt nodes.
+**Never treat `NodePool` YAML as harmless**: editing a `NodeClass` can launch VMs with altered network/security postures and trigger cluster-wide node drift.
 
-### 19.3. Admission và governance ở workload layer
+### 19.3. Admission and Governance at the Workload Layer
 
-Pod specs ảnh hưởng trực tiếp cloud spend. Một người có quyền tạo Pod/Deployment và thay requests lớn có thể tạo áp lực khiến node autoscaler tăng capacity, ngay cả khi họ không có quyền sửa node group.
+Pod specs directly drive cloud spend. Anyone permitted to launch Deployments with huge requests can pressure node autoscalers into spending money even without group-admin rights.
 
-Để kiểm soát:
+Guardrails:
 
-- **ResourceQuota** giới hạn requests.cpu/memory, Pods, PVCs trong namespace.
-- **LimitRange** yêu cầu requests/limits hợp lý.
-- Policy cho nodeSelector/tolerations, GPU usage, topology và PriorityClass.
-- HPA maxReplicas theo rủi ro.
-- Admission/OPA/Kyverno hoặc công cụ đã được platform triển khai để ngăn workload vượt ranh giới.
-- Cost allocation labels/namespace budgets và cảnh báo.
+- **`ResourceQuota`** capping namespace `requests.cpu`/`memory`, Pods, and PVCs.
+- **`LimitRange`** enforcing sensible request/limit bounds.
+- Policies governing `nodeSelectors`, tolerations, GPUs, topology, and `PriorityClasses`.
+- Risk-bounded HPA `maxReplicas`.
+- Admission controls (OPA/Kyverno or platform policies) blocking out-of-policy specs.
+- Cost-allocation labels paired with namespace budgets and alerts.
 
-Không sửa toàn cluster chỉ để chống một team tạo workload lớn; thiết kế quyền và quotas theo namespace/tenant.
+Never lock down an entire shared cluster simply to stop one team overspending—isolate budgets and policies per namespace/tenant.
 
-### 19.4. Taints, node labels và isolation
+### 19.4. Taints, Node Labels, and Workload Isolation
 
-Node taints/tolerations và label selectors có thể được dùng để tách workloads nhạy cảm (GPU, security, on-demand, dedicated nodes). Nhưng:
+Node taints/tolerations and label selectors separate sensitive workloads (GPU, compliance, On-Demand, dedicated pools). Remember:
 
-- Toleration chỉ cho phép scheduling trên node có taint, không bảo đảm Pod sẽ được đặt ở đó.
-- NodeSelector/affinity chọn labels; labels bảo mật cần được bảo vệ khỏi bị thay tùy ý.
-- Một NodePool mới có label giống nhưng security posture khác có thể phá ranh giới isolation.
-- Karpenter/CA phải tạo nodes với labels/taints đúng template.
-- Dedicated capacity nên có admission/RBAC và cloud-level boundaries thích hợp.
+- A toleration *allows* scheduling on tainted nodes; it does not *force* Pods there.
+- `nodeSelectors`/affinities match labels; guard security labels against arbitrary modification.
+- A new `NodePool` sharing labels with a weaker security posture breaks isolation boundaries.
+- Karpenter/CA must stamp accurate template labels and taints onto provisioned nodes.
+- Dedicated pools require aligned admission/RBAC and cloud-level boundaries.
 
-**Không bỏ taints để làm Pod Pending biến mất** khi chính taint đang bảo vệ isolation.
+**Never strip isolation taints just to clear Pending Pods.**
 
-### 19.5. Secrets, logs và dữ liệu node
+### 19.5. Secrets, Logs, and Sensitive Node Metadata
 
-Node bootstrap/UserData/NodeClass và autoscaler logs có thể chứa identifiers, paths hoặc cấu hình nhạy cảm. Không chép cloud credentials, kubelet bootstrap tokens, instance profiles hoặc environment variables vào bài học/support ticket.
+User data, `NodeClass` configs, and autoscaler logs can expose sensitive identifiers, paths, or configs. Keep cloud credentials, kubelet bootstrap tokens, instance profiles, and raw environment dumps out of lessons and support tickets.
 
-Dùng audit redaction, short-lived identities và các công cụ logging được tổ chức phê duyệt. Khi cần hỗ trợ, chia sẻ thông tin lỗi/timestamp đã làm sạch thay vì toàn bộ secrets.
+Apply audit redaction, short-lived identities, and approved logging pipelines—sharing sanitized error strings and timestamps during escalations.
 
-## 20. Quan sát và cảnh báo cho node autoscaling
+## 20. Observability and Alerting for Node Autoscaling
 
-Một hệ thống node autoscaling ổn định cần metrics ở ít nhất bốn lớp.
+Healthy node autoscaling demands visibility across four layers.
 
-### 20.1. Scheduler/Pod
+### 20.1. Scheduler & Pods
 
-- Số Pod **Pending và Unschedulable** theo namespace/priority/constraint.
-- Thời gian từ Pod creation tới Scheduled.
-- FailedScheduling reasons: Insufficient cpu/memory, taints, affinity, PV topology.
-- Requested/allocated CPU, memory và Pod count per node.
-- HPA desired/current replicas, số Pods Ready, startup latency.
+- Counts of **Pending and Unschedulable** Pods by namespace, priority, and blocker.
+- Time from Pod creation to Scheduled.
+- `FailedScheduling` breakdown: insufficient CPU/memory, taints, affinity, PV topology.
+- Requested/allocated CPU, memory, and Pod counts per node.
+- HPA desired/current replicas, Ready Pod counts, startup latency.
 
-### 20.2. Autoscaler/controller
+### 20.2. Autoscaler Controller
 
-- Scale-up decisions, attempted/succeeded/failed provisioning.
-- Node groups/NodePool max limits và headroom.
-- Unschedulable Pod fit failures theo group/pool.
-- Consolidation candidates và lý do bị chặn.
-- Controller reconcile errors, cloud API throttling.
-- NodeClaims hoặc provider operations trạng thái tạo/terminate.
-- Số Nodes bất thường ở trạng thái Empty/Underutilized nhưng chưa được gỡ.
+- Scale-up decisions plus attempted/succeeded/failed provisions.
+- Node group/`NodePool` max bounds and remaining headroom.
+- Unschedulable fit failures per group/pool.
+- Consolidation candidates and why nodes stayed pinned.
+- Controller reconcile errors and cloud API throttling.
+- `NodeClaim` or provider launch/terminate states.
+- Nodes lingering `Empty`/`Underutilized` without termination.
 
 ### 20.3. Infrastructure
 
-- Node provisioning duration, registration time, Ready time.
-- Cloud quota, instance capacity availability, failure/error codes.
-- Subnet IP capacity, CNI IPAM errors, max pods.
-- CSI plugin readiness, attachment limit, zonal PV availability.
-- Image pull, registry throughput, bootstrapping errors.
-- Node NotReady/Spot interruptions và số lần thay instance.
+- Node provisioning duration, registration lag, and time to Ready.
+- Cloud quotas, regional instance stockouts, and provider error codes.
+- Subnet free IP counts, CNI IPAM errors, and `maxPods`.
+- CSI plugin health, volume attach limits, and zonal PV capacity.
+- Image pull speed, registry throughput, and bootstrap errors.
+- Node `NotReady` transitions, Spot interruptions, and instance churn counts.
 
-### 20.4. Ứng dụng và chi phí
+### 20.4. Application & Cost
 
-- Request rate, latency p95/p99, 5xx và business failures.
-- Pod CPU throttling, OOM, restart counts, readiness.
-- Cost theo node pool/instance type/capacity type/namespace.
-- Idle capacity/headroom vs startup SLO.
-- Churn/consolidation rate và số disruptions.
-- Storage/network/LB costs không giảm theo số nodes.
-- RPO/RTO đối với stateful services.
+- Request rates, p95/p99 latency, 5xx errors, and business failures.
+- Pod CPU throttling, OOMs, restart counts, and readiness health.
+- Spend broken down by node pool, instance family, capacity type, and namespace.
+- Idle capacity/headroom cost vs. startup SLO gains.
+- Consolidation churn and disruption counts.
+- Fixed storage/network/LB bills unaffected by node counts.
+- RPO/RTO compliance on stateful services.
 
-### 20.5. Mục tiêu SLO đo theo chuỗi
+### 20.5. Measuring End-to-End SLO Timelines
 
-Không chỉ đặt SLO “node tạo trong X giây” nếu người dùng còn phải đợi Pod khởi động.
+Never promise "node launches in X seconds" when users still wait for container startup.
 
-Ví dụ hệ thống có thể theo dõi:
+Track end-to-end milestones:
 
 ~~~text
 T_pod_created
@@ -1526,40 +1525,40 @@ T_pod_ready
 T_first_successful_request
 ~~~
 
-Những chênh lệch này giúp phân biệt **scheduler delay, provider startup, kubelet/CNI/CSI, image pull và JVM warm-up**. Thời gian kỳ vọng phải đo theo platform và ứng dụng thực; không đưa một SLA mặc định cho mọi cloud.
+Comparing spans isolates **scheduler lag, cloud provisioning, kubelet/CNI/CSI init, image pulls, and JVM warm-up**. Expected budgets depend on your platform and workload—never cite a generic SLA across clouds.
 
-### 20.6. Cảnh báo có ý nghĩa
+### 20.6. Meaningful Alerts
 
-Gợi ý các tình huống cần alert:
+Worthwhile alerts include:
 
-- Unschedulable Pod count cao hoặc duration vượt SLO.
-- NodePool/group đã chạm limits nhưng workloads còn Pending.
-- Cloud API errors/quota/subnet IPs gần cạn.
-- Node mới NotReady quá lâu.
-- Tốc độ node provision/termination tăng đột biến.
-- Pod evictions hoặc PDB blocking kéo dài.
-- Persistent storage failover gây Multi-Attach trong khi scale-down.
-- Cost spike hoặc requests lớn bất thường từ một namespace.
-- HPA desired replicas tăng nhưng Ready replicas không tăng sau khoảng thời gian hợp lý.
+- High counts or prolonged durations of Unschedulable Pods breaching SLOs.
+- `NodePool`/group limits maxed out while workloads remain Pending.
+- Cloud API errors, quota exhaustion, or low free subnet IPs.
+- Newly launched nodes lingering `NotReady`.
+- Sudden spikes in node launch/termination churn.
+- Prolonged Pod evictions or PDB blocks.
+- Multi-Attach storage failures during scale-down failovers.
+- Cost spikes or oversized resource requests from a namespace.
+- HPA desired rising while Ready replicas fail to follow within expected windows.
 
-**Không alert chỉ vì “có một Pod Pending trong vài giây”** khi hệ thống chủ động scale và có cold start bình thường. Đặt ngưỡng theo workload criticality, baseline và SLO.
+**Avoid paging on "a Pod stayed Pending for five seconds"** during normal scale-out cold starts. Tune thresholds to service criticality and baselines.
 
-## 21. Runbook thực tế: khi ứng dụng tăng tải nhưng thiếu node
+## 21. Practical Runbook: Traffic Spikes Yet Nodes Are Missing
 
-Một runbook production nên giúp người trực trả lời **tại sao workload chưa Ready**, xác định rõ owner cho từng lớp và tránh hành động rủi ro.
+An on-call runbook should quickly pinpoint **why capacity is unready**, identify the right layer owner, and block risky shortcuts.
 
-### 21.1. Thu thập dữ kiện ban đầu
+### 21.1. Initial Triage Snapshot
 
-Ghi lại:
+Record:
 
-- Cluster/context, namespace, tên Deployment/HPA.
-- Sự kiện bắt đầu traffic spike, HPA desired/current replicas.
-- Tập Pods Pending và Pod UIDs, timestamps, FailedScheduling reasons.
-- Node count, Ready/NotReady, resource allocatable và reservations.
-- StorageClass/PV zone khi Pods cần PVC.
-- Node autoscaling implementation: CA, Karpenter hoặc provider-managed.
-- Quotas/cost limits và mức độ ảnh hưởng SLO.
-- Các thay đổi gần đây về image, config, pod requests, constraints, node group/NodePool.
+- Cluster/context, namespace, Deployment, and HPA names.
+- Spike onset timestamp plus HPA desired/current replicas.
+- Pending Pod list, UIDs, timestamps, and `FailedScheduling` reasons.
+- Node count, Ready/NotReady state, allocatable capacity, and reservations.
+- `StorageClass`/PV zones if PVCs are mounted.
+- Active node autoscaler type (CA, Karpenter, or provider-managed).
+- Quota/budget bounds and customer SLO impact.
+- Recent changes to images, configs, requests, constraints, or groups/`NodePools`.
 
 ~~~bash
 kubectl config current-context
@@ -1568,20 +1567,20 @@ kubectl -n production get events --sort-by=.metadata.creationTimestamp
 kubectl get nodes -o wide
 ~~~
 
-Nếu không có quyền đọc nodes hoặc autoscaler controller logs, nhờ platform cung cấp dữ liệu; **không tự tăng RBAC của ứng dụng**.
+If RBAC restricts node or autoscaler log reads, gather namespace data and ask platform engineers—**never escalate application RBAC**.
 
-### 21.2. Xác định autoscaler đang thiếu capacity hay không thể schedule
+### 21.2. Distinguish Capacity Shortages from Unschedulable Conflicts
 
-- Nếu Pod có **FailedScheduling Insufficient cpu/memory**: xem CA groups/Karpenter pools phù hợp, limits/quota và node startup.
-- Nếu **untolerated taints**: xem node labels/taints templates và Pod tolerations, không bỏ security boundary.
-- Nếu **PV nodeAffinity conflict**: xem storage topology, không ép đổi zones.
-- Nếu **pod affinity/anti-affinity**: kiểm tra hard requirements có thực tế với số nodes/zones đang được phép tạo không.
-- Nếu **Pod chưa tạo được vì ResourceQuota**: autoscaler không thể phát hiện một Pod không tồn tại như một Pod Unschedulable; giải quyết quota theo governance.
-- Nếu **Pod đã Scheduled nhưng CrashLoopBackOff**: chuyển sang app/runtime troubleshooting.
+- **`FailedScheduling Insufficient cpu/memory`:** check matching CA groups/Karpenter pools, limits/quotas, and node boot progress.
+- **Untolerated taints:** check template labels/taints vs. Pod tolerations without dropping security boundaries.
+- **PV `nodeAffinity` conflict:** verify storage topology rather than altering zones forcibly.
+- **Pod affinity/anti-affinity:** check whether hard rules are satisfiable across allowed nodes/zones.
+- **Pod blocked by `ResourceQuota`:** autoscalers cannot detect Pods that failed admission; handle quotas via governance.
+- **Scheduled Pod in `CrashLoopBackOff`:** hand over to app/runtime troubleshooting.
 
-### 21.3. Escalation tới platform/cloud
+### 21.3. Escalating Cleanly to Platform / Cloud Owners
 
-Cung cấp cho platform:
+Supply concise, sanitized context:
 
 ~~~text
 Environment: staging / production
@@ -1598,178 +1597,178 @@ Changes already performed:
 Expected safe next action:
 ~~~
 
-Không gửi cloud credentials, token hoặc private subnet details ra kênh không được bảo vệ.
+Never drop cloud credentials, tokens, or private network details into unvetted channels.
 
-### 21.4. Trước mọi thay đổi capacity
+### 21.4. Questions Before Altering Capacity Limits
 
-Hãy trả lời:
+Answer first:
 
-1. Có node shape **thực sự thỏa Pod requirements** không?
-2. Node mới tạo có vào đúng zone/subnet và có CNI/CSI không?
-3. Thay đổi limits/min/max có làm vượt quota/budget không?
-4. Nó có tạo ra security isolation khác mong muốn không?
-5. Có cần duy trì warm capacity thay vì chỉ tăng max?
-6. Có đủ availability trong khi node được boot và app khởi động không?
-7. Nếu không thêm được node, có phương án giảm tải/rate limit/queue hoặc rollback release ứng dụng an toàn không?
-8. Ai là owner và ai duyệt thay đổi node pool/NodePool?
+1. Does a valid node shape **actually satisfy all Pod constraints**?
+2. Will new nodes land in the right zone/subnet with healthy CNI/CSI?
+3. Will raising limits/min/max breach quotas or budgets?
+4. Could changes alter intended security isolation?
+5. Should warm baseline headroom be maintained rather than only bumping max?
+6. Is availability protected while nodes boot and apps warm up?
+7. If nodes cannot expand, can rate limits, queueing, load shedding, or release rollbacks mitigate safely?
+8. Who owns and approves changes to the group/`NodePool`?
 
-**Tăng giới hạn capacity không phải câu trả lời mặc định** cho một Pod unschedulable do selector sai. Nếu cần can thiệp hạ tầng, áp dụng qua source of truth và kiểm chứng.
+**Raising capacity caps is never the default fix** for a mismatched `nodeSelector`. Execute infrastructure changes cleanly via source-of-truth repos and verify.
 
-### 21.5. Sau khi xử lý
+### 21.5. Post-Mitigation Verification
 
-Xác minh:
+Confirm:
 
-- Pending Pods được scheduler đặt đúng nodes.
-- Node mới Ready và không có startup taints còn sót.
-- CNI/CSI DaemonSets healthy.
-- Containers Running và readiness đạt.
-- Service/EndpointSlices phản ánh Pods Ready.
-- HPA desired/current replicas dần hội tụ.
-- App latency/error rate phục hồi.
-- Quotas/cost không vượt phạm vi dự kiến.
-- Scale-down sau đó không phá availability.
-- Runbook ghi lại nguyên nhân, metrics và rollback plan.
+- Pending Pods bind onto healthy nodes.
+- New nodes report Ready with startup taints cleared.
+- CNI/CSI DaemonSets run cleanly.
+- App containers start and pass readiness checks.
+- Service/EndpointSlices route to new Ready Pods.
+- HPA desired/current counts stabilize.
+- App latency and error rates return inside SLO.
+- Quotas and cost stay within bounds.
+- Subsequent scale-down preserves availability.
+- Postmortem captures root cause, timestamps, metrics, and rollback paths.
 
-**Thành công là ứng dụng phục hồi theo SLO**, không phải chỉ có thêm Node object.
+**Success means the app recovers its SLOs**, not merely seeing another `Node` object appear.
 
-## 22. Checklist triển khai node autoscaling an toàn
+## 22. Safe Node Autoscaling Deployment Checklist
 
-### Nền tảng và quyền sở hữu
+### Platform & Ownership
 
-- [ ] Đã xác định provider, Kubernetes version, node provisioning mode và owner?
-- [ ] CA/Karpenter/provider-managed là công cụ thật đang điều khiển nodes này?
-- [ ] Không có controllers trùng ownership capacity target?
-- [ ] Có nguồn desired state cho node groups/NodePool/NodeClass?
-- [ ] Karpenter CRDs/API versions/conformance được kiểm tra nếu sử dụng?
-- [ ] Cloud IAM và Kubernetes RBAC có quyền tối thiểu, không chứa static keys?
-- [ ] Subnets, security groups, AMI/image, labels/taints và identity đúng security baseline?
-- [ ] Quotas, max nodes/limits và budget/cost alerts được thiết lập?
-- [ ] Có quy trình đổi instance type/capacity type và rollback?
+- [ ] Cloud provider, Kubernetes version, provisioning mode, and owners clearly documented.
+- [ ] Confirmed whether CA, Karpenter, or provider-managed automation governs target nodes.
+- [ ] No overlapping controllers fight over the same capacity pool.
+- [ ] Desired state for groups/`NodePools`/`NodeClasses` tracked under source control.
+- [ ] Karpenter CRDs/API versions verified for conformance if deployed.
+- [ ] Least-privilege cloud IAM and Kubernetes RBAC configured without static keys.
+- [ ] Subnets, security groups, AMIs/images, labels/taints, and identities match security baselines.
+- [ ] Quotas, max node/pool limits, and billing alerts enabled.
+- [ ] Documented change and rollback workflows for instance shapes and capacity types.
 
-### Scheduler và capacity
+### Scheduler & Capacity
 
-- [ ] CPU/memory requests của Pods được đo bằng workload load test thực tế?
-- [ ] LimitRange/ResourceQuota chặn requests vô lý?
-- [ ] DaemonSet overhead, kubeReserved/systemReserved và maxPods được tính?
-- [ ] Architecture/OS/GPU, nodeAffinity, tolerations và topology constraints tương thích pools?
-- [ ] PV nodeAffinity và StorageClass topology phù hợp những zones được provision?
-- [ ] CNI IPAM/subnet capacity và CSI attach slots có đủ?
-- [ ] HPA maxReplicas và node limits được phối hợp thay vì cài độc lập?
-- [ ] Có headroom cho traffic spike và startup latency quan trọng?
-- [ ] Scale-from-zero được kiểm thử đúng provider/template metadata nếu cần?
-- [ ] Workload image có thể chạy trên mọi architecture mà pool cho phép?
+- [ ] Pod CPU/memory requests grounded in realistic load tests.
+- [ ] LimitRanges/ResourceQuotas block absurd request declarations.
+- [ ] DaemonSet overhead, `kubeReserved`/`systemReserved`, and `maxPods` factored into planning.
+- [ ] Architecture/OS/GPU, `nodeAffinity`, tolerations, and topology rules match available pools.
+- [ ] PV `nodeAffinity` and `StorageClass` topology align with provisionable zones.
+- [ ] CNI IPAM/subnet headroom and CSI attach limits verified.
+- [ ] HPA `maxReplicas` and node-pool limits designed together rather than in isolation.
+- [ ] Headroom sized for traffic spikes and startup lag.
+- [ ] Scale-from-zero tested with proper provider/template metadata if relied upon.
+- [ ] Workload container images support all architectures permitted in target pools.
 
-### Scale-down và disruption
+### Scale-Down & Disruption
 
-- [ ] PDB đáp ứng SLO nhưng không chặn mọi evictions một cách vô ý?
-- [ ] App xử lý SIGTERM/graceful shutdown, connection draining và readiness?
-- [ ] NodePool disruption budget / CA scale-down policy được đánh giá?
-- [ ] Có kế hoạch Spot/preemptible interruption và on-demand fallback?
-- [ ] PVC RWO/RWOP, local PV và single-writer workloads có runbook fencing?
-- [ ] Không ngộ nhận Karpenter consolidation đảm bảo không có downtime?
-- [ ] Tối ưu consolidation không tạo churn theo giờ cao điểm?
-- [ ] Có thể phục hồi node khi provider mất capacity hoặc AZ outage?
-- [ ] Có PDB/replication và topology spread để chịu lỗi node/zone thích hợp?
-- [ ] Không dùng force delete node/pod/finalizer để ép scale-down?
+- [ ] PDBs safeguard SLOs without inadvertently blocking every eviction.
+- [ ] Apps handle SIGTERM/graceful shutdown, connection draining, and readiness drops.
+- [ ] `NodePool` disruption budgets / CA scale-down policies tuned appropriately.
+- [ ] Spot/preemptible interruption handling and On-Demand fallbacks planned.
+- [ ] Runbooks and fencing protect RWO/RWOP PVCs, local PVs, and single-writer apps.
+- [ ] Teams understand Karpenter consolidation does not imply automatic zero-downtime.
+- [ ] Consolidation avoids thrashing during peak periods.
+- [ ] Failover recovery covers provider stockouts or AZ outages.
+- [ ] Replicas, PDBs, and topology spread match desired node/zone fault tolerance.
+- [ ] Policies prohibit force-deleting nodes, Pods, or PV finalizers to coerce scale-down.
 
-### Quan sát và bảo trì
+### Observability & Maintenance
 
-- [ ] Có metrics unschedulable Pods, scheduling latency và node Ready latency?
-- [ ] Có CA/Karpenter/provider logs/events đủ để giải thích quyết định?
-- [ ] Có monitoring cloud quotas/IPs/attach limits/node startup errors?
-- [ ] Có cảnh báo HPA desired tăng nhưng Pods Ready không tăng?
-- [ ] Có metrics app SLO, latency, 5xx và saturation?
-- [ ] Có cost allocation theo pool/namespace/instance type/capacity type?
-- [ ] Có quy trình bảo trì AMI/image, drift, expiration và node refresh?
-- [ ] Có kiểm thử rollback khi một thay đổi NodePool khiến Pods Unschedulable?
-- [ ] Có owner trực incident và escalation path tới storage/network/cloud?
-- [ ] Có lab/staging được cấp phép để kiểm thử, không fault-inject trên production?
+- [ ] Metrics track unschedulable Pods, scheduling latency, and node-Ready latency.
+- [ ] CA/Karpenter/provider logs and Events cleanly explain scaling actions.
+- [ ] Alerts watch cloud quotas, subnet IPs, attach caps, and bootstrap failures.
+- [ ] Alerts fire when HPA desired grows without matching Ready Pods.
+- [ ] Dashboards tie scaling directly to app SLOs, latency, 5xx, and saturation.
+- [ ] Cost attribution breaks down spend by pool, namespace, instance type, and capacity type.
+- [ ] Processes cover AMI/image patching, drift, expiration, and node refreshes.
+- [ ] Rollbacks tested for `NodePool` edits that leave Pods unschedulable.
+- [ ] Clear incident on-call and escalation paths cover storage, network, and cloud teams.
+- [ ] Authorized staging/lab environments exist for testing without touching production.
 
-## 23. Những nhầm lẫn thường gặp
+## 23. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Reality |
 | --- | --- |
-| “HPA tăng Pod thì worker node cũng tự tăng” | HPA đổi replicas; node automation là một controller/lớp khác |
-| “CPU usage 90% luôn làm node autoscaler scale-up” | Thường dựa vào Pods không schedule được theo requests/constraints |
-| “Có Pod Pending nghĩa chắc chắn phải thêm node” | Có thể thiếu image, PVC, label/taint, quota hoặc app config |
-| “CPU limit quyết định Pod vừa node không” | Scheduler chủ yếu dùng resource requests và constraints |
-| “kubectl top CPU thấp chứng minh scheduler sai” | Requests/allocatable khác runtime usage |
-| “Thêm node nào cũng giải quyết được Insufficient cpu” | Node mới phải thỏa requests, taints, arch, topology |
-| “CA tự tạo bất kỳ instance type” | CA thường scale node groups/templates đã được cấu hình |
-| “CA scale group từ 0 luôn hoạt động” | Phụ thuộc provider và template metadata |
-| “Karpenter tự tạo capacity ngoài policy” | Bị giới hạn NodePool/NodeClass/quotas/offerings |
-| “EC2NodeClass dùng được cho AKS/GKE” | AWS provider-specific, không portable |
-| “NodePool weight là tỷ lệ traffic 90/10” | Là input chọn pool theo policy, không phải HTTP routing |
-| “NodeClaim nên tạo thủ công cho mỗi Pod Pending” | Controller thường quản lý lifecycle NodeClaims |
-| “Mọi Karpenter version có cùng API fields” | Cần kiểm tra CRDs/version/schema |
-| “Pod có thể scale dù kiến trúc ARM không được pool hỗ trợ” | Node arch phải tương thích selector và image |
-| “WaitForFirstConsumer tự chuyển PV zonal khi Pod đổi zone” | Nó giúp chọn topology ban đầu, không migrate dữ liệu |
-| “Node mới Ready là ứng dụng đã Ready” | Còn CNI, CSI, image pull, app startup/readiness |
-| “Spot node luôn rẻ và sẵn có” | Capacity biến động và interruption có thể xảy ra |
-| “Disruption budget chặn mọi node failure” | Chủ yếu điều tiết các disruption cụ thể, không ngăn crash |
-| “PDB là ngân sách xóa node của Karpenter” | PDB ở cấp Pod, NodePool budget ở cấp controller/node |
-| “PDB minAvailable=2 với 2 replicas không ảnh hưởng scale-down” | Có thể ngăn voluntary evictions |
-| “RWO volume dễ chuyển zone chỉ bằng reschedule” | Phụ thuộc backend attach và PV nodeAffinity |
-| “Cluster Autoscaler và Karpenter không bao giờ cùng cluster” | Có thể cùng tồn tại khi capacity ownership được tách rõ |
-| “Càng nhiều controllers autoscaler càng nhanh” | Trùng ownership có thể gây xung đột/churn |
-| “MinSize=0 đồng nghĩa không có chi phí khác” | LB, volumes, network và system resources vẫn có thể tính phí |
-| “HPA maxReplicas không cần phối hợp node limit” | HPA có thể yêu cầu nhiều Pods hơn capacity node được phép |
-| “Tăng replicas trên shared production là lab vô hại” | Có thể kích hoạt cloud spend hoặc ảnh hưởng workloads khác |
-| “Xóa Node object chắc chắn dừng VM” | Provider node lifecycle có thể độc lập; dữ liệu có thể bị ảnh hưởng |
-| “Pod FailedMount cần tạo thêm node” | Có thể do CSI/volume topology; thêm node không chữa root cause |
-| “Node thay thường xuyên luôn là lỗi Karpenter” | Có thể do drift/expiration/Spot/consolidation policy |
-| “Autoscaler tối ưu chi phí là chỉ cần nhìn CPU” | Cần requests, binpacking, SLO, interruptions, storage/network cost |
-| “Quota cloud cao là đã đủ” | Còn IAM, subnets, offerings, NodeClass, bootstrap, CNI/CSI |
-| “Node mới chờ Ready vài phút nghĩa scale-up decision không được thực hiện” | Quyết định có thể thành công nhưng bootstrap/network lỗi |
-| “Consolidation xóa node là zero-downtime mặc định” | Ứng dụng phải có graceful termination, PDB, replicas, data safety |
-| “Tự động mở rộng node tạo HA cho một Pod stateful” | Cần replication/fencing/backup và phù hợp failure domains |
+| "When HPA adds Pods, Kubernetes adds worker nodes automatically." | HPA changes replicas; node automation is a distinct controller/infra layer. |
+| "90% node CPU always makes the node autoscaler add nodes." | Triggers rely primarily on Unschedulable Pods failing request/constraint checks. |
+| "Any Pending Pod means adding nodes fixes it." | Could be image pull, PVC topology, labels/taints, quotas, or app errors. |
+| "CPU limits determine whether Pods fit a node." | Scheduler evaluates resource requests and placement constraints. |
+| "Low `kubectl top` CPU proves the scheduler is wrong." | Requests/allocatable reservations differ from runtime usage. |
+| "Adding any node resolves `Insufficient cpu`." | New nodes must match requests, taints, architecture, and topology. |
+| "CA creates arbitrary VM shapes dynamically." | CA normally resizes predefined node groups/templates. |
+| "CA scale-from-zero always works out of the box." | Relies on provider integration and complete template metadata. |
+| "Karpenter provisions capacity unconstrained by policy." | Strictly bounded by `NodePools`, `NodeClasses`, quotas, and offerings. |
+| "`EC2NodeClass` works across AKS and GKE." | AWS-specific resource; non-portable across clouds. |
+| "`NodePool` weight splits traffic 90/10." | Governs provisioning/pool priority, not HTTP routing. |
+| "You should create `NodeClaims` manually per Pending Pod." | Controllers manage `NodeClaim` lifecycles automatically. |
+| "All Karpenter releases share identical API fields." | Always verify served CRDs, versions, and schemas. |
+| "ARM Pods scale cleanly even if pools allow only x86." | Node architecture must match Pod selectors and container images. |
+| "`WaitForFirstConsumer` moves zonal PVs across zones dynamically." | It delays initial binding to pick topology—it never migrates data later. |
+| "Once a new node is Ready, the app is Ready." | CNI/CSI, image pulls, app startup, and readiness still take time. |
+| "Spot nodes are always cheap and guaranteed." | Stock fluctuates and providers reclaim Spot instances anytime. |
+| "Disruption budgets prevent all node failures." | They regulate voluntary controller actions, never hardware crashes. |
+| "PDBs act as Karpenter's node-deletion budget." | PDBs apply per Pod; `NodePool` budgets govern controller node disruption. |
+| "PDB `minAvailable=2` on 2 replicas doesn't affect scale-down." | It blocks voluntary evictions entirely when only 2 Pods exist. |
+| "RWO volumes jump zones seamlessly on reschedule." | Bound by backend attach mechanics and `PV.spec.nodeAffinity`. |
+| "CA and Karpenter can never share one cluster." | They can coexist when capacity ownership scopes do not overlap. |
+| "More autoscalers react faster." | Overlapping ownership creates contention and churn. |
+| "`minSize=0` means zero infrastructure cost." | Load balancers, disks, networks, and control planes still incur charges. |
+| "HPA `maxReplicas` needs no alignment with node caps." | HPA can ask for more Pods than node ceilings allow. |
+| "Scaling replicas in shared production makes a harmless lab." | Triggers real cloud bills and risks neighbor degradation. |
+| "Deleting a Kubernetes Node object stops the cloud VM." | Cloud VM lifecycles can decouple, risking orphaned instances or lost data. |
+| "`FailedMount` Pods need more compute nodes." | Often caused by CSI/volume topology; extra nodes miss the root cause. |
+| "Frequent node rotation always means a Karpenter bug." | Could be drift, expiration, Spot preemption, or consolidation configs. |
+| "Optimizing autoscaler spend requires checking only CPU." | Factor in requests, packing, SLOs, preemptions, storage, and networking. |
+| "Generous cloud quotas guarantee successful scaling." | Still requires IAM, subnets/IPs, offerings, healthy `NodeClasses`, bootstrap, CNI/CSI. |
+| "Nodes stuck `NotReady` for minutes mean scale-up failed to trigger." | Launch may have succeeded while bootstrapping or CNI broke. |
+| "Consolidation always removes nodes with zero downtime." | Requires graceful termination, PDBs, spare replicas, and safe state handling. |
+| "Node autoscaling gives a single stateful Pod HA." | Requires replication, fencing, backups, and failure-domain distribution. |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Assessment Questions
 
-1. HPA, VPA và node autoscaling thay đổi ba loại trạng thái nào khác nhau?
-2. Vì sao một HPA có desiredReplicas=10 nhưng chỉ 6 Pods Running không tự chứng minh HPA sai?
-3. Scheduler dùng CPU **requests** hay CPU **usage** để quyết định Pod có vừa node?
-4. Node Capacity và Allocatable khác nhau như thế nào?
-5. Vì sao DaemonSets làm capacity thực của node mới thấp hơn raw CPU/memory?
-6. Nêu ít nhất năm nguyên nhân Pod Pending mà việc thêm node có thể không sửa được.
-7. Cluster Autoscaler điều chỉnh capacity qua đơn vị nào?
-8. CA lựa chọn node group như thế nào khi Pod cần architecture/zone cụ thể?
-9. Scale-from-zero cần thông tin node template nào để mô phỏng scheduling?
-10. Karpenter **NodePool**, **NodeClass**, **NodeClaim** có vai trò gì?
-11. Vì sao **EC2NodeClass** không phải tài nguyên phù hợp cho mọi cloud?
-12. Karpenter có thể provision một NodeClaim nhưng Node chưa Ready vì những lý do nào?
-13. Vì sao NodePool weight không phải phân phối HTTP requests giữa hai Services?
-14. So sánh cách chọn instance shapes của CA node groups và Karpenter NodePools.
-15. **NodePool limits** và node group **maxSize** bảo vệ điều gì, và chúng chưa bảo vệ được chi phí nào?
-16. Nếu Pod yêu cầu **arm64** nhưng NodePool chỉ cho **amd64**, autoscaler có nên tạo node không?
-17. Nếu PVC chỉ dùng được ở **zone-a**, tạo node ở zone-b sẽ có vấn đề gì?
-18. Sự khác nhau giữa **consolidation**, **drift** và **expiration** trong Karpenter?
-19. Karpenter disruption budget, PDB và Deployment maxUnavailable khác nhau về phạm vi?
-20. Một PDB minAvailable=2 với đúng hai Ready Pods có thể làm scale-down thế nào?
-21. Tại sao không nên force detach một RWO volume chỉ để gỡ node nhanh?
-22. Vì sao Spot/preemptible capacity cần fallback và grace handling?
-23. Khi Node mới Ready nhưng Pod vẫn ContainerCreating, nên kiểm tra những gì?
-24. HPA desired replicas tăng nhưng Node CPU top còn thấp; có thể diễn giải thế nào?
-25. Nếu subnet hết IP, tăng NodePool CPU limit có ích không?
-26. Vì sao maxPods/IPAM/CNI có thể giới hạn số Pods trước khi hết CPU?
-27. Một Pod memory requests 1.5Gi trên Node còn 1Gi allocatable memory được schedule không, dù actual usage thấp?
-28. Nếu CA và Karpenter cùng xuất hiện trong cluster, cần xác minh ownership capacity nào?
-29. Vì sao node autoscaling không thay thế ứng dụng readiness/Service EndpointSlice?
-30. Node startup latency và Java warm-up latency ảnh hưởng SLO như thế nào?
-31. Trong lab, vì sao **4 Pods nhỏ cùng chạy trên node cũ** vẫn là kết quả hợp lệ?
-32. Vì sao không được tạo một Deployment 1.000 replicas để “thử autoscaler” trên môi trường dùng chung?
-33. Kubernetes ResourceQuota và cloud quota khác nhau ở tầng nào?
-34. Nếu scale-down không xảy ra sau traffic spike, liệt kê năm nguyên nhân ngoài CPU usage.
-35. Khi Karpenter báo NodeClass chưa Ready, cần kiểm tra những cấu hình provider nào?
-36. Vì sao không copy một Karpenter NodePool schema từ cluster khác khi CRDs khác phiên bản?
-37. Mô tả cách đo thời gian từ FailedScheduling đến Node Ready rồi Pod Ready.
-38. Với ứng dụng có một PVC RWO và yêu cầu HA across zones, node autoscaling một mình giải quyết được gì và chưa được gì?
-39. Việc tăng requests sai lệch có thể làm tăng cloud cost thế nào?
-40. Vì sao giảm requests quá thấp có thể gây runtime OOM/throttling dù autoscaler không tạo node?
-41. Khi nào nên giữ minimum warm capacity thay vì đợi scale-from-zero?
-42. Khi xảy ra Pod Pending trong production, những dữ kiện nào cần gửi platform team để xử lý nhanh và an toàn?
-43. Vì sao không nên tự xóa Nodes hoặc VolumeAttachment finalizers để thử scale-down?
-44. Một node autoscaler hoạt động tốt cần tối ưu những chỉ tiêu nào ngoài số lượng nodes?
-45. Trước khi lựa chọn CA, Karpenter hay provider-managed automation, cần xác minh những đặc điểm nào của hạ tầng?
+1. Which three distinct layers of state do HPA, VPA, and node autoscaling modify?
+2. Why does HPA showing `desiredReplicas=10` with only 6 Running Pods not automatically prove an HPA bug?
+3. Does the scheduler evaluate CPU **requests** or **runtime usage** when checking Pod fit?
+4. How do Node `Capacity` and `Allocatable` differ?
+5. Why do DaemonSets shrink usable compute below raw new-node hardware specs?
+6. Name at least five causes of Pending Pods that adding worker nodes cannot fix.
+7. Which unit does Cluster Autoscaler resize to adjust cluster capacity?
+8. How does CA select a node group when Pods specify exact architectures or availability zones?
+9. What template metadata does scale-from-zero need to simulate scheduling cleanly?
+10. What roles do Karpenter **`NodePool`**, **`NodeClass`**, and **`NodeClaim`** play?
+11. Why isn't `EC2NodeClass` portable across every cloud platform?
+12. What causes a Karpenter `NodeClaim` to provision while the resulting Node fails to become Ready?
+13. Why is `NodePool` weight distinct from HTTP service load balancing across backends?
+14. Compare instance-shape selection between CA node groups and Karpenter `NodePools`.
+15. What do **`NodePool` limits** and node-group **`maxSize`** guard against, and which cloud costs escape them?
+16. If a Pod requires **`arm64`** while `NodePools` permit only **`amd64`**, should the autoscaler launch a node?
+17. If a PVC lives strictly in **`zone-a`**, what happens if an autoscaler launches a node in `zone-b`?
+18. How do **consolidation**, **drift**, and **expiration** differ in Karpenter?
+19. How do Karpenter disruption budgets, PDBs, and Deployment `maxUnavailable` differ in scope?
+20. How does a PDB with `minAvailable=2` and exactly two Ready Pods impact scale-down?
+21. Why should you never force-detach an RWO volume just to hurry node removal?
+22. Why do Spot/preemptible pools require On-Demand fallback and graceful shutdown handling?
+23. When a new node reports Ready yet Pods stick in `ContainerCreating`, what should you inspect?
+24. HPA desired replicas climb while `kubectl top nodes` stays low—how do you explain this?
+25. If a subnet exhausts free IPs, does raising the `NodePool` CPU cap help?
+26. Why can `maxPods`/IPAM/CNI cap Pod density before CPU runs out?
+27. Can a Pod requesting 1.5Gi memory schedule onto a node with 1Gi allocatable free even if live usage is tiny?
+28. When both CA and Karpenter run in one cluster, what ownership boundaries must be verified?
+29. Why can node autoscaling never substitute for app readiness probes or Service EndpointSlices?
+30. How do node boot latency and Java warm-up combine to impact SLOs?
+31. In the lab, why is **4 tiny Pods fitting on existing nodes** a completely valid success case?
+32. Why must you never deploy a 1,000-replica load test to "poke the autoscaler" in shared clusters?
+33. At which layers do Kubernetes `ResourceQuota` and cloud service quotas operate?
+34. List five causes besides CPU usage that keep nodes from scaling down after a spike ends.
+35. When Karpenter reports `NodeClass` not Ready, which provider settings must you check?
+36. Why shouldn't you blindly copy a Karpenter `NodePool` YAML across clusters running different CRD versions?
+37. Outline how to measure elapsed time from `FailedScheduling` to Node Ready to Pod Ready.
+38. For an app using one RWO PVC requiring multi-zone HA, what can node autoscaling handle vs. not handle alone?
+39. How do inflated resource requests drive cloud compute costs up?
+40. Why do overly tiny requests trigger OOMs or CPU throttling without prompting node scaling?
+41. When should teams maintain warm minimum capacity instead of relying on scale-from-zero?
+42. During a production Pending-Pod incident, what sanitized facts should go to the platform team for fast, safe triage?
+43. Why is force-deleting Nodes or `VolumeAttachment` finalizers to test scale-down dangerous?
+44. Besides total node count, what metrics evaluate whether a node autoscaler performs well?
+45. Before choosing CA, Karpenter, or provider-managed automation, what infrastructure traits must you verify?
 
-**Ghi nhớ:** **Node autoscaling bổ sung năng lực cho Kubernetes khi các Pods không được schedule vì yêu cầu tài nguyên hoặc constraints hợp lệ; nó không phải HPA và không phản ứng đơn thuần theo CPU usage.** **Cluster Autoscaler** thường thay đổi kích thước các **node groups** đã cấu hình, còn **Karpenter** có thể chọn và provision nodes linh hoạt qua **NodePool, NodeClass theo provider và NodeClaim**. Không có giải pháp nào tự vượt **requests/allocatable, taints, affinity, PV topology, subnet IPs, CSI, quota, IAM, disruption hay ứng dụng readiness**. Lựa chọn công cụ theo **nền tảng thật**, quan sát chuỗi **Pod Pending → capacity provision → Node Ready → Pod Ready**, kiểm soát **chi phí và gián đoạn**, và chỉ thử nghiệm thay đổi node capacity khi được phê duyệt trên môi trường an toàn.
+**Key takeaway:** **Node autoscaling expands Kubernetes compute when valid Pods fail scheduling due to resource requests or placement constraints; it is not HPA and does not react purely to runtime CPU usage.** **Cluster Autoscaler** resizes predefined **node groups**, while **Karpenter** provisions flexible instances via **`NodePools`, provider-specific `NodeClasses`, and `NodeClaims`**. Neither tool bypasses **requests/allocatable math, taints, affinities, PV topology, subnet IPs, CSI limits, quotas, IAM, disruption safety, or app readiness**. Pick tooling matching your **real platform**, instrument the full chain **Pod Pending → capacity provision → Node Ready → Pod Ready**, govern **cost and disruptions**, and test node changes only in authorized environments.

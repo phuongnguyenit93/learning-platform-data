@@ -1,23 +1,23 @@
-# Lọc, chuyển đổi và giới hạn dữ liệu trước khi truyền
+# Filtering, Transforming, and Limiting Data Before Transmission
 
-Một request-stream RSocket có thể phát dữ liệu liên tục trong thời gian dài. Nếu server gửi mọi sự kiện thô, client phải nhận và xử lý cả những phần tử không cần thiết, còn mạng và bộ nhớ phải gánh thêm lưu lượng. Một pipeline Reactor được thiết kế tốt có thể lọc dữ liệu theo yêu cầu, chuyển đổi sang cấu trúc phù hợp, giới hạn số lượng hoặc thời gian phát và điều tiết nhu cầu của nguồn trước khi payload được gửi qua RSocket.
+An RSocket request-stream can emit data continuously over a long period. If the server sends every raw event, the client has to receive and process unnecessary items while the network and memory carry extra traffic. A well-designed Reactor pipeline can filter data on demand, transform it into an appropriate structure, limit the count or emission duration, and throttle source demand before payloads are sent over RSocket.
 
-Vị trí đặt operator rất quan trọng. Lọc và chuyển đổi ở phía server trước khi trả về Flux giúp giảm dữ liệu được serialize và truyền qua mạng. Nếu chỉ lọc sau khi client đã nhận dữ liệu, ứng dụng có thể giảm công việc ở giao diện nhưng băng thông đã bị tiêu thụ. Bài học này sử dụng Java, Project Reactor và Spring RSocket để xây dựng pipeline request-stream có kiểm soát.
+Operator placement matters greatly. Filtering and transforming on the server side before returning a Flux reduces the data serialized and transmitted over the network. If filtering happens only after the client receives the data, the application may reduce UI work, but bandwidth has already been consumed. This lesson uses Java, Project Reactor, and Spring RSocket to build controlled request-stream pipelines.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn vị trí lọc và chuyển đổi dữ liệu ở server hoặc client theo mục tiêu xử lý.
-- Dùng các operator như filter, map, filterWhen, flatMap và concatMap để tạo pipeline.
-- Giới hạn số phần tử hoặc thời gian sống của một stream bằng take, takeWhile và takeUntil.
-- Giảm tần suất phát bằng sample hoặc debounce khi nghiệp vụ cho phép bỏ qua giá trị trung gian.
-- Phân biệt limitRate với giới hạn số lượng, giới hạn tốc độ và flow control của RSocket.
-- Chọn chính sách backpressure phù hợp cho nguồn dữ liệu nhanh hoặc không tuân theo demand.
+- Choose where to place filtering and transformation on the server or client according to processing goals.
+- Use operators such as filter, map, filterWhen, flatMap, and concatMap to build pipelines.
+- Limit item count or lifetime of a stream using take, takeWhile, and takeUntil.
+- Reduce emission frequency using sample or debounce when business logic allows skipping intermediate values.
+- Distinguish limitRate from item limits, rate limits, and RSocket flow control.
+- Choose appropriate backpressure policies for fast data sources or sources that do not honor demand.
 
-## 1. Pipeline dữ liệu trước khi truyền
+## 1. Data Pipeline Before Transmission
 
-Trong mô hình request-stream, client gửi một request và server trả về một luồng nhiều phần tử. Với Spring RSocket, một handler có thể trả về Flux:
+In the request-stream model, the client sends one request and the server returns a stream of multiple items. With Spring RSocket, a handler can return a Flux:
 
 ~~~java
 @MessageMapping("sensors.readings")
@@ -27,25 +27,25 @@ public Flux<SensorReading> readings(
 }
 ~~~
 
-Spring chuyển các phần tử do publisher phát ra thành payload của stream. Mỗi phần tử đi qua các operator trước khi đến bước encode và gửi qua RSocket. Vì thế, pipeline ở server là nơi phù hợp để chọn dữ liệu, bỏ trường nhạy cảm hoặc chuyển đổi sang DTO công khai.
+Spring turns items emitted by the publisher into stream payloads. Each item passes through operators before reaching encoding and transmission over RSocket. Therefore, the server-side pipeline is the right place to select data, remove sensitive fields, or map to public DTOs.
 
-Một pipeline thường có dạng:
+A typical pipeline looks like:
 
 ~~~text
-Nguồn dữ liệu
-    -> lọc theo điều kiện
-    -> chuyển đổi sang DTO
-    -> giới hạn số lượng/thời gian
-    -> điều tiết demand và backpressure
+Data source
+    -> filter by condition
+    -> transform to DTO
+    -> limit count/duration
+    -> regulate demand and backpressure
     -> encode payload
     -> RSocket request-stream
 ~~~
 
-Các operator là những bước xử lý lazy. Chúng được ghép khi tạo pipeline và thực thi khi có subscriber. Trong RSocket, mỗi request-stream tạo subscription cho publisher của request đó; việc hủy stream cần được truyền ngược về nguồn để giải phóng tài nguyên.
+Operators are lazy processing steps. They are assembled when building the pipeline and executed when subscribed. In RSocket, each request-stream creates a subscription to the request's publisher; canceling the stream must propagate back to the source to release resources.
 
-## 2. Lọc phần tử bằng filter
+## 2. Filtering Items with filter
 
-Operator filter chỉ phát tiếp phần tử thỏa điều kiện. Các phần tử không phù hợp bị loại khỏi luồng:
+The filter operator only passes forward items that satisfy a predicate. Non-matching items are excluded from the stream:
 
 ~~~java
 Flux<SensorReading> highTemperatureReadings =
@@ -53,11 +53,11 @@ Flux<SensorReading> highTemperatureReadings =
                 .filter(reading -> reading.temperatureCelsius() >= 30.0);
 ~~~
 
-Ví dụ này chỉ phát những lần đo có nhiệt độ từ 30 độ C trở lên. Nếu nguồn phát 100 lần đo nhưng chỉ 8 lần thỏa điều kiện, subscriber chỉ nhận 8 phần tử.
+This example emits only measurements with a temperature of 30 degrees Celsius or higher. If the source emits 100 measurements and only 8 meet the condition, the subscriber receives only 8 items.
 
-### 2.1. Kết hợp nhiều điều kiện
+### 2.1. Combining Multiple Conditions
 
-Điều kiện có thể kết hợp bằng toán tử logic:
+Conditions can be combined with logical operators:
 
 ~~~java
 Flux<SensorReading> selected = source
@@ -67,38 +67,38 @@ Flux<SensorReading> selected = source
                 && reading.quality() == ReadingQuality.VALID);
 ~~~
 
-Nên kiểm tra điều kiện rẻ và có khả năng loại nhiều phần tử trước các bước xử lý tốn kém. Ví dụ, lọc thiết bị hoặc trạng thái hợp lệ trước khi gọi dịch vụ enrichment.
+Evaluate cheap conditions that eliminate many items before expensive processing steps. For instance, filter valid devices or statuses before calling an enrichment service.
 
-### 2.2. filter khác takeWhile
+### 2.2. filter vs. takeWhile
 
-Hai operator có ý nghĩa khác nhau:
+These two operators have different semantics:
 
 ~~~java
 Flux<Integer> values = Flux.just(2, 4, 7, 8, 10);
 
 Flux<Integer> filtered = values.filter(value -> value % 2 == 0);
-// Kết quả: 2, 4, 8, 10
+// Result: 2, 4, 8, 10
 
 Flux<Integer> prefix = values.takeWhile(value -> value < 7);
-// Kết quả: 2, 4
+// Result: 2, 4
 ~~~
 
-filter kiểm tra từng phần tử và tiếp tục tìm các phần tử phù hợp ở phía sau. takeWhile kết thúc stream ngay khi gặp phần tử đầu tiên không thỏa điều kiện; phần tử làm điều kiện sai cũng không được phát ra. Vì vậy, hãy dùng takeWhile khi dữ liệu có thứ tự và điều kiện xác định một đoạn đầu của stream.
+filter checks every item and continues finding matching items later in the stream. takeWhile ends the stream as soon as it encounters the first item that fails the condition; the item that fails the condition is not emitted either. Therefore, use takeWhile when data is ordered and the condition defines a prefix of the stream.
 
-Nếu muốn phát cả phần tử đầu tiên làm điều kiện đúng, có thể dùng takeUntil:
+If you also want to emit the first item that satisfies a stopping condition, use takeUntil:
 
 ~~~java
 Flux<Integer> throughThreshold =
         Flux.just(2, 4, 7, 8, 10)
                 .takeUntil(value -> value >= 7);
-// Kết quả: 2, 4, 7
+// Result: 2, 4, 7
 ~~~
 
-takeUntil phát phần tử khớp điều kiện rồi hoàn tất.
+takeUntil emits the matching item and then completes.
 
-### 2.3. Lọc bằng điều kiện bất đồng bộ với filterWhen
+### 2.3. Asynchronous Filtering with filterWhen
 
-Đôi khi điều kiện lọc cần gọi một dịch vụ bất đồng bộ, ví dụ kiểm tra quyền xem một thiết bị. Reactor cung cấp filterWhen để nhận một publisher boolean:
+Sometimes a filter condition requires calling an asynchronous service, such as checking permission to view a device. Reactor provides filterWhen to accept a boolean publisher:
 
 ~~~java
 Flux<SensorReading> visibleReadings =
@@ -108,11 +108,11 @@ Flux<SensorReading> visibleReadings =
                         reading.deviceId()));
 ~~~
 
-filterWhen chỉ phát phần tử khi publisher điều kiện trả về true. Vì phép kiểm tra có thể truy cập cache hoặc service từ xa, cần giới hạn độ trễ và lỗi của nó. Với kiểm tra quyền, lỗi xác minh nên được xử lý theo hướng từ chối truy cập; không biến lỗi thành true để stream tiếp tục phát dữ liệu.
+filterWhen emits an item only when the predicate publisher returns true. Because the check may access a cache or remote service, bound its latency and handle errors. For permission checks, verification errors should deny access; do not convert errors to true and allow the stream to keep emitting data.
 
-## 3. Chuyển đổi dữ liệu bằng map
+## 3. Transforming Data with map
 
-map biến đổi từng phần tử thành một giá trị khác. Đây là cách phổ biến để chuyển entity nội bộ thành DTO dành cho client:
+map transforms each item into another value. This is a common way to convert internal entities into client-facing DTOs:
 
 ~~~java
 public record SensorReading(
@@ -137,11 +137,11 @@ Flux<SensorReadingView> publicReadings = source
                 reading.recordedAt()));
 ~~~
 
-DTO chỉ chứa những trường client cần. Việc chuyển đổi này cũng giúp tránh vô tình gửi trường nội bộ như thông tin chẩn đoán, khóa hệ thống hoặc dữ liệu không được phép tiết lộ.
+The DTO contains only the fields the client needs. This transformation also prevents accidentally sending internal fields such as diagnostics, system keys, or data that must not be exposed.
 
-### 3.1. Thứ tự filter và map
+### 3.1. Order of filter and map
 
-Thứ tự operator ảnh hưởng đến chi phí và ý nghĩa xử lý:
+Operator order affects cost and processing semantics:
 
 ~~~java
 Flux<SensorReadingView> result = source
@@ -149,84 +149,84 @@ Flux<SensorReadingView> result = source
         .map(this::toPublicView);
 ~~~
 
-Nếu có thể đánh giá điều kiện từ dữ liệu gốc, lọc trước rồi mới chuyển đổi. Khi đó các phần tử bị loại không phải đi qua bước tạo DTO hoặc xử lý bổ sung.
+If the condition can be evaluated on the raw data, filter first and then transform. Excluded items then avoid DTO creation or extra processing.
 
-Tuy nhiên, nếu điều kiện chỉ có thể đánh giá trên kiểu đã chuyển đổi, cần map trước. Hãy chọn thứ tự dựa trên dữ liệu cần thiết và chi phí thực tế.
+However, if the condition can only be evaluated on the transformed type, map first. Choose the order based on required data and actual cost.
 
-### 3.2. map, flatMap và concatMap
+### 3.2. map, flatMap, and concatMap
 
-map dùng khi mỗi phần tử tạo ra đúng một giá trị đồng bộ. Nếu bước chuyển đổi trả về publisher, cần chọn cách kết hợp phù hợp:
+map is used when each item produces a single synchronous value. If the transformation returns a publisher, choose the right combination operator:
 
 ~~~java
-// Nhiều phép enrichment có thể chạy đồng thời.
+// Multiple enrichment operations can run concurrently.
 Flux<EnrichedReading> concurrent = source
         .flatMap(reading -> enrichmentService.enrich(reading), 8);
 
-// Chạy tuần tự, giữ thứ tự phần tử đầu vào.
+// Runs sequentially, preserving input item order.
 Flux<EnrichedReading> ordered = source
         .concatMap(enrichmentService::enrich);
 
-// Có thể chạy đồng thời nhưng phát kết quả theo thứ tự đầu vào.
+// Runs concurrently while emitting results in input order.
 Flux<EnrichedReading> concurrentOrdered = source
         .flatMapSequential(reading -> enrichmentService.enrich(reading), 8);
 ~~~
 
-flatMap cho phép nhiều tác vụ bất đồng bộ chạy đồng thời, nên kết quả có thể đến không theo thứ tự ban đầu. Tham số concurrency giới hạn số publisher con đang hoạt động; prefetch cũng ảnh hưởng số phần tử được yêu cầu trước. concatMap chỉ xử lý publisher con tiếp theo sau khi publisher hiện tại hoàn tất, phù hợp khi thứ tự là bắt buộc. flatMapSequential cho phép xử lý đồng thời nhưng giữ thứ tự phát kết quả.
+flatMap allows multiple asynchronous tasks to run concurrently, so results may arrive out of the original order. The concurrency parameter limits the number of active inner publishers; prefetch also affects how many items are requested ahead. concatMap processes the next inner publisher only after the current one completes, fitting when ordering is mandatory. flatMapSequential allows concurrent processing while preserving result emission order.
 
-Không đặt concurrency quá lớn khi mỗi phần tử gọi dịch vụ từ xa. Quá nhiều tác vụ đồng thời có thể làm tăng số connection, hàng đợi và áp lực lên service phụ thuộc.
+Do not set concurrency too high when each item calls a remote service. Too many concurrent tasks can increase connection counts, queue lengths, and pressure on dependent services.
 
-## 4. Giới hạn số phần tử được phát
+## 4. Limiting the Number of Emitted Items
 
-Request-stream có thể kéo dài vô hạn. Khi nghiệp vụ chỉ cần một số phần tử nhất định, dùng take:
+A request-stream can run indefinitely. When business logic only needs a fixed number of items, use take:
 
 ~~~java
 Flux<SensorReading> firstHundred = source.take(100);
 ~~~
 
-take(100) phát tối đa 100 phần tử rồi hoàn tất và hủy subscription upstream. Nếu pipeline nằm ở server, việc hủy này cho phép nguồn dừng công việc cho request đó. Với nguồn dùng chung, cần hiểu operator chia sẻ nguồn xử lý cancellation như thế nào để không vô tình dừng dữ liệu của subscriber khác.
+take(100) emits at most 100 items, then completes and cancels the upstream subscription. If the pipeline is on the server, this cancellation lets the source stop work for that request. With shared sources, understand how the sharing operator handles cancellation so you do not inadvertently stop data for other subscribers.
 
-### 4.1. Giới hạn sau khi lọc hay trước khi lọc
+### 4.1. Limiting After Filtering vs. Before Filtering
 
-Hai cách viết sau không tương đương:
+These two forms are not equivalent:
 
 ~~~java
-// Phát tối đa 10 phần tử phù hợp.
+// Emits at most 10 matching items.
 Flux<SensorReading> tenMatches = source
         .filter(this::isImportant)
         .take(10);
 
-// Chỉ xét 10 phần tử đầu, nên có thể phát ít hơn 10 phần tử phù hợp.
+// Inspects only the first 10 items, so fewer than 10 matches may be emitted.
 Flux<SensorReading> matchesInFirstTen = source
         .take(10)
         .filter(this::isImportant);
 ~~~
 
-Nếu yêu cầu là “gửi 10 sự kiện quan trọng”, hãy lọc trước rồi giới hạn. Nếu yêu cầu là “chỉ xét 10 sự kiện mới nhất/đầu tiên của phiên”, giới hạn trước rồi lọc.
+If the requirement is "send 10 important events", filter first and then limit. If the requirement is "inspect only the first/latest 10 events of the session", limit first and then filter.
 
-### 4.2. Giới hạn theo thời gian
+### 4.2. Limiting by Duration
 
-take(Duration) hoàn tất stream sau một khoảng thời gian:
+take(Duration) completes the stream after a given duration:
 
 ~~~java
 Flux<SensorReading> readingsForThirtySeconds =
         source.take(Duration.ofSeconds(30));
 ~~~
 
-Operator này hữu ích cho một phiên quan sát có thời hạn. Khi thời gian kết thúc, subscription upstream bị hủy. Cần phân biệt với timeout:
+This operator is useful for a time-bounded observation session. When time expires, the upstream subscription is canceled. Distinguish this from timeout:
 
-- take(Duration) kết thúc bình thường khi hết khoảng thời gian.
-- timeout(Duration) phát lỗi nếu không có phần tử tiếp theo trong khoảng thời gian quy định.
+- take(Duration) terminates normally when the duration elapses.
+- timeout(Duration) emits an error if no next item arrives within the specified duration.
 
 ~~~java
 Flux<SensorReading> monitored = source
         .timeout(Duration.ofSeconds(5));
 ~~~
 
-Timeout thường dùng để phát hiện nguồn im lặng ngoài dự kiến. Hãy quyết định có retry, fallback hay báo lỗi cho client. Retry request-stream có thể tạo subscription mới và phát lại một phần dữ liệu, vì vậy cần cân nhắc checkpoint hoặc sequence number nếu không muốn trùng/mất dữ liệu.
+Timeout is typically used to detect unexpectedly silent sources. Decide whether to retry, fall back, or report an error to the client. Retrying a request-stream can create a new subscription and replay some data, so consider checkpoints or sequence numbers to avoid duplicates or lost data.
 
-### 4.3. Giới hạn số lượng theo request của client
+### 4.3. Limiting Quantity Based on Client Request
 
-Server nên kiểm tra các tham số giới hạn do client gửi. Không để client yêu cầu số lượng tùy ý:
+The server should validate limit parameters sent by the client. Do not allow clients to request arbitrary counts:
 
 ~~~java
 private static final int MAX_SAMPLES = 1_000;
@@ -236,7 +236,7 @@ private int normalizeMaxSamples(int requested) {
 }
 ~~~
 
-Khi handler nhận query, dùng giá trị đã chuẩn hóa:
+When the handler receives a query, use the normalized value:
 
 ~~~java
 int maxSamples = normalizeMaxSamples(query.maxSamples());
@@ -246,41 +246,41 @@ return sensorService.streamReadings(query.deviceId())
         .take(maxSamples);
 ~~~
 
-Giới hạn phía server là chính sách tài nguyên và nghiệp vụ. Client vẫn có thể hủy sớm hơn, nhưng không thể buộc server phát nhiều hơn giới hạn mà server cho phép.
+Server-side limits enforce resource and business policies. The client can still cancel earlier, but cannot force the server to emit more than the server permits.
 
-## 5. Giảm tần suất dữ liệu
+## 5. Reducing Data Frequency
 
-Một số stream phát trạng thái mới liên tục, trong khi client chỉ cần một bản cập nhật gần nhất theo chu kỳ. Khi nghiệp vụ cho phép bỏ các giá trị trung gian, có thể giảm tần suất phát.
+Some streams emit new state continuously, while the client only needs the latest update periodically. When business rules allow dropping intermediate values, emission frequency can be reduced.
 
 ### 5.1. sample
 
-sample(Duration) phát giá trị gần nhất trong mỗi khoảng thời gian:
+sample(Duration) emits the most recent value in each time interval:
 
 ~~~java
 Flux<SensorReading> sampled = source
         .sample(Duration.ofMillis(250));
 ~~~
 
-Ví dụ, màn hình biểu đồ chỉ cần cập nhật khoảng bốn lần mỗi giây. Các lần đo xuất hiện giữa hai thời điểm lấy mẫu có thể không được phát ra.
+For example, a chart screen may only need updates roughly four times per second. Measurements occurring between sampling points may not be emitted.
 
 ### 5.2. debounce
 
-debounce chỉ phát một phần tử khi không có phần tử mới trong một khoảng thời gian:
+debounce emits an item only after no new items arrive for a quiet period:
 
 ~~~java
 Flux<String> searchTerms = inputEvents
         .debounce(Duration.ofMillis(300));
 ~~~
 
-Operator này phù hợp với luồng nhập liệu tìm kiếm, nơi ứng dụng chỉ muốn gọi backend sau khi người dùng tạm dừng gõ. Với telemetry hoặc audit event, debounce có thể làm mất những sự kiện quan trọng; không dùng nếu mỗi sự kiện đều phải được lưu hoặc xử lý.
+This operator fits search-input streams where the application only wants to call the backend after the user pauses typing. For telemetry or audit events, debounce can drop important events; do not use it if every event must be stored or processed.
 
-### 5.3. Sampling không phải rate limit bảo đảm
+### 5.3. Sampling Is Not a Guaranteed Rate Limit
 
-sample và debounce thay đổi tập dữ liệu được phát. Chúng không bảo đảm giới hạn chính xác số byte mỗi giây, cũng không thay thế flow control của RSocket. Nếu cần giới hạn tốc độ theo quota, hãy áp dụng cơ chế rate limiter phù hợp với nghiệp vụ và theo dõi lưu lượng thực tế.
+sample and debounce alter the emitted dataset. They do not guarantee an exact bytes-per-second limit, nor do they replace RSocket flow control. If you need quota-based rate limiting, apply a business-appropriate rate limiter and monitor actual traffic.
 
-## 6. Gom nhóm dữ liệu trước khi gửi
+## 6. Batching Data Before Sending
 
-Nếu từng phần tử quá nhỏ và tần suất phát rất cao, có thể gom nhiều phần tử thành một batch:
+If individual items are very small and emission frequency is very high, multiple items can be grouped into batches:
 
 ~~~java
 Flux<List<SensorReadingView>> batches = source
@@ -288,9 +288,9 @@ Flux<List<SensorReadingView>> batches = source
         .buffer(50);
 ~~~
 
-Mỗi batch chứa tối đa 50 phần tử. Spring RSocket có thể serialize mỗi list thành một payload trong request-stream nếu codec của ứng dụng hỗ trợ kiểu dữ liệu đó.
+Each batch holds up to 50 items. Spring RSocket can serialize each list as a payload in the request-stream if the application's codec supports that data type.
 
-Gom nhóm giúp giảm số message và chi phí framing, nhưng làm tăng độ trễ vì phải chờ đủ phần tử hoặc kết thúc nguồn. Với stream vô hạn, buffer theo kích thước sẽ chỉ phát khi đạt kích thước; nếu tốc độ thấp, có thể cần buffer theo thời gian:
+Batching reduces message count and framing overhead, but increases latency because it waits until enough items arrive or the source ends. For unbounded streams, size-based buffering only emits when the count is reached; if the rate is low, time-bounded buffering may be needed:
 
 ~~~java
 Flux<List<SensorReadingView>> timedBatches = source
@@ -298,68 +298,68 @@ Flux<List<SensorReadingView>> timedBatches = source
         .bufferTimeout(50, Duration.ofMillis(200));
 ~~~
 
-bufferTimeout phát batch khi đạt số phần tử hoặc hết thời gian. Kích thước batch cần được giới hạn để tránh payload quá lớn và áp lực bộ nhớ.
+bufferTimeout emits a batch when either the item count or the timeout is reached. Batch size should be bounded to avoid overly large payloads and memory pressure.
 
-## 7. Backpressure và limitRate
+## 7. Backpressure and limitRate
 
-RSocket request-stream có flow control. Client gửi nhu cầu dữ liệu theo số phần tử, và server không nên phát vượt quá demand đã được cấp. Reactive Streams biểu diễn nhu cầu đó bằng request(n). Khi client tiêu thụ chậm, demand giảm; publisher upstream cần tôn trọng tín hiệu này.
+RSocket request-stream has flow control. The client sends data demand by item count, and the server should not emit beyond granted demand. Reactive Streams expresses that demand via request(n). When the client consumes slowly, demand decreases; the upstream publisher must respect that signal.
 
-### 7.1. limitRate điều tiết demand upstream
+### 7.1. limitRate Regulates Upstream Demand
 
-limitRate chia nhỏ yêu cầu từ downstream thành các đợt nhỏ hơn trước khi chuyển lên upstream:
+limitRate splits downstream requests into smaller batches before forwarding them upstream:
 
 ~~~java
 Flux<SensorReading> controlled = source
         .limitRate(64);
 ~~~
 
-Điều này có thể giúp nguồn upstream không nhận một yêu cầu rất lớn cùng lúc và kiểm soát lượng phần tử được prefetch. Tuy nhiên:
+This helps prevent an upstream source from receiving a very large request all at once and controls prefetch volume. However:
 
-- limitRate không giới hạn tổng số phần tử của stream.
-- limitRate không phải bộ giới hạn tốc độ theo giây.
-- limitRate không đồng nghĩa với kích thước frame hoặc số byte tối đa của RSocket.
-- Nó điều chỉnh demand giữa các operator trong pipeline; flow control của RSocket vẫn hoạt động ở tầng giao thức.
+- limitRate does not bound the total number of items in the stream.
+- limitRate is not a per-second rate limiter.
+- limitRate does not equate to RSocket frame size or maximum byte count.
+- It adjusts demand between pipeline operators; RSocket flow control still operates at the protocol layer.
 
-Muốn giới hạn tổng số phần tử, dùng take. Muốn giới hạn thời gian, dùng take(Duration). Muốn giảm tần suất, cân nhắc sample hoặc debounce. Muốn giới hạn số request đồng thời khi enrichment, cấu hình concurrency cho flatMap.
+To bound total items, use take. To bound duration, use take(Duration). To reduce frequency, consider sample or debounce. To limit concurrent requests during enrichment, configure concurrency on flatMap.
 
-### 7.2. Nguồn push nhanh và chính sách backpressure
+### 7.2. Fast Push Sources and Backpressure Policies
 
-Một số nguồn hot hoặc callback bên ngoài có thể phát dữ liệu mà không chờ demand. Khi đó cần xác định chính sách rõ ràng:
+Some hot sources or external callbacks emit data without waiting for demand. In that case, define an explicit policy:
 
 ~~~java
-// Giữ dữ liệu trong buffer có giới hạn; overflow sẽ làm stream lỗi.
+// Retain data in a bounded buffer; overflow causes the stream to error.
 Flux<SensorReading> buffered = hotSource
         .onBackpressureBuffer(256);
 
-// Bỏ các phần tử đến khi downstream chưa có demand.
+// Drop arriving items while downstream has no demand.
 Flux<SensorReading> dropping = hotSource
         .onBackpressureDrop();
 
-// Chỉ giữ giá trị mới nhất cho consumer chậm.
+// Keep only the latest value for slow consumers.
 Flux<SensorReading> latest = hotSource
         .onBackpressureLatest();
 ~~~
 
-Chọn theo ý nghĩa dữ liệu:
+Choose according to data semantics:
 
-| Chính sách | Khi consumer chậm | Phù hợp với |
+| Policy | When Consumer Is Slow | Suitable For |
 |---|---|---|
-| Buffer có giới hạn | Giữ phần tử trong hàng đợi; overflow có thể phát lỗi | Sự kiện cần xử lý đủ trong giới hạn tải |
-| Drop | Bỏ phần tử mới đến khi chưa có demand | Mẫu telemetry có thể mất |
-| Latest | Thay giá trị đang chờ bằng giá trị mới nhất | Trạng thái hiện tại, số đo tức thời |
-| Error khi quá tải | Kết thúc stream khi không thể nhận thêm | Hệ thống cần báo quá tải rõ ràng |
+| Bounded buffer | Holds items in a queue; overflow can emit an error | Events that must all be processed within load limits |
+| Drop | Discards newly arriving items when there is no demand | Telemetry samples that can be lost |
+| Latest | Replaces pending value with the newest value | Current state, instantaneous readings |
+| Error on overload | Terminates the stream when no more items can be accepted | Systems needing explicit overload signaling |
 
-Không dùng buffer không giới hạn cho stream dài hạn. Nếu tốc độ nguồn luôn lớn hơn tốc độ tiêu thụ, hàng đợi sẽ tăng liên tục và cuối cùng gây áp lực bộ nhớ. Với buffer có giới hạn, cần định nghĩa cách ghi nhận overflow, báo lỗi hoặc phục hồi stream.
+Do not use unbounded buffers for long-running streams. If the source rate persistently exceeds the consumption rate, the queue will grow continuously and eventually cause memory pressure. For bounded buffers, define how overflows are logged, errored, or recovered.
 
-### 7.3. Backpressure end-to-end
+### 7.3. End-to-End Backpressure
 
-Khi server trả Flux từ handler, demand của RSocket peer được chuyển thành nhu cầu của publisher theo chuỗi operator. Một filter có thể phải yêu cầu thêm phần tử upstream để tìm đủ số phần tử phù hợp; vì thế số phần tử nguồn được đọc có thể lớn hơn số payload được gửi.
+When the server returns a Flux from a handler, the RSocket peer's demand is translated into publisher demand along the operator chain. A filter may have to request extra upstream items to find enough matching items; thus, the number of source items read can exceed the number of payloads sent.
 
-Nếu pipeline có flatMap, buffer, sample hoặc một nguồn hot, các operator này có thể thay đổi cách demand được truyền hoặc giữ phần tử trong bộ nhớ. Hãy theo dõi số phần tử được đọc, số phần tử bị lọc, số payload được phát, độ trễ và kích thước buffer. Flow control của giao thức không tự giải quyết được mọi hàng đợi nằm trong ứng dụng.
+If the pipeline includes flatMap, buffer, sample, or a hot source, these operators can change how demand propagates or hold items in memory. Monitor the number of items read, filtered, and emitted, as well as latency and buffer size. Protocol flow control alone does not eliminate every queue inside the application.
 
-## 8. Tích hợp pipeline với Spring RSocket
+## 8. Integrating a Pipeline with Spring RSocket
 
-Ví dụ sau minh họa một handler request-stream. Server xác thực người dùng bằng Principal, kiểm tra tham số, lọc dữ liệu, chuyển đổi DTO và giới hạn số phần tử trước khi truyền:
+The following example illustrates a request-stream handler. The server authenticates the user via Principal, validates parameters, filters data, maps to DTOs, and limits item count before transmission:
 
 ~~~java
 public record SensorQuery(
@@ -409,19 +409,19 @@ public class SensorController {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. Service giới hạn dữ liệu theo người dùng đã xác thực và thiết bị được phép truy cập.
-2. filter bỏ các lần đo dưới ngưỡng nhiệt độ.
-3. map chỉ giữ các trường được phép gửi cho client.
-4. take giới hạn số phần tử được phát.
-5. limitRate điều tiết demand chuyển lên publisher upstream.
+1. The service scopes data to the authenticated user and permitted device.
+2. filter removes measurements below the temperature threshold.
+3. map retains only the fields permitted for the client.
+4. take limits the number of emitted items.
+5. limitRate regulates demand passed to the upstream publisher.
 
-Các bước này chạy trước khi framework encode từng phần tử thành RSocket payload. Do đó dữ liệu không phù hợp không cần serialize và truyền qua mạng.
+These steps execute before the framework encodes each item into an RSocket payload. Consequently, irrelevant data does not need to be serialized or sent over the network.
 
-### 8.1. Client nhận và hủy stream
+### 8.1. Client Receiving and Canceling the Stream
 
-Client có thể gửi query và nhận Flux:
+The client can send the query and receive the Flux:
 
 ~~~java
 Flux<SensorReadingView> readings = requester
@@ -430,7 +430,7 @@ Flux<SensorReadingView> readings = requester
         .retrieveFlux(SensorReadingView.class);
 ~~~
 
-Client cũng có thể đặt giới hạn cục bộ:
+The client can also apply a local limit:
 
 ~~~java
 Disposable subscription = readings
@@ -438,49 +438,49 @@ Disposable subscription = readings
         .subscribe(this::updateDashboard);
 ~~~
 
-Khi client nhận đủ 100 phần tử, take hủy subscription. Cancellation được truyền qua RSocket để server dừng stream tương ứng nếu publisher và nguồn dữ liệu hỗ trợ hủy. Giới hạn client là cách bảo vệ consumer, còn giới hạn server vẫn cần thiết để thực thi chính sách tài nguyên.
+When the client receives 100 items, take cancels the subscription. Cancellation propagates over RSocket so the server stops the corresponding stream if the publisher and data source support cancellation. Client-side limits protect the consumer, while server-side limits remain necessary to enforce resource policies.
 
-Khi component hoặc màn hình kết thúc trước khi stream hoàn tất, hãy hủy Disposable:
+When a component or screen ends before the stream completes, dispose the Disposable:
 
 ~~~java
 subscription.dispose();
 ~~~
 
-Đối với nguồn dùng chung nhiều subscriber, cần đảm bảo việc hủy một client chỉ dừng subscription của client đó. Nguồn upstream chỉ nên bị hủy khi chính sách chia sẻ xác định không còn subscriber cần dữ liệu.
+For sources shared across multiple subscribers, ensure canceling one client only stops that client's subscription. The upstream source should only be canceled when the sharing policy determines no subscribers still need data.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-### Lọc ở client nhưng kỳ vọng giảm băng thông
+### Filtering on the Client While Expecting Bandwidth Savings
 
-Nếu server đã gửi tất cả phần tử và client mới gọi filter, dữ liệu vẫn đi qua mạng. Đưa điều kiện lọc có thể thực hiện an toàn lên request và áp dụng ở server trước khi serialize.
+If the server already sends every item and the client calls filter afterwards, the data still travels over the network. Move safe filter criteria into the request and apply them on the server before serialization.
 
-### Dùng take trước filter sai yêu cầu
+### Using take Before filter Contrary to Requirements
 
-take(10).filter(...) chỉ xét 10 phần tử đầu, có thể trả về ít hơn 10 kết quả. Nếu cần 10 kết quả thỏa điều kiện, filter trước take.
+take(10).filter(...) inspects only the first 10 items and may return fewer than 10 matches. If you need 10 matching results, filter before take.
 
-### Dùng takeWhile cho điều kiện không liên tục
+### Using takeWhile for Non-Contiguous Conditions
 
-takeWhile kết thúc khi gặp phần tử đầu tiên không thỏa. Nếu các phần tử phía sau vẫn có thể hợp lệ, dùng filter.
+takeWhile terminates when it encounters the first non-matching item. If subsequent items could still be valid, use filter.
 
-### Chuyển đổi bất đồng bộ bằng flatMap không giới hạn
+### Asynchronous Transformation with Unbounded flatMap
 
-flatMap có thể chạy nhiều publisher con cùng lúc. Hãy đặt concurrency và prefetch phù hợp, hoặc dùng concatMap nếu cần thứ tự và xử lý tuần tự.
+flatMap can run many inner publishers concurrently. Set appropriate concurrency and prefetch, or use concatMap if sequential processing and order are required.
 
-### Coi limitRate là giới hạn tổng số phần tử
+### Treating limitRate as a Total Item Limit
 
-limitRate điều tiết demand upstream. Nó không thay thế take, timeout hoặc một bộ giới hạn tốc độ theo thời gian.
+limitRate regulates upstream demand. It does not replace take, timeout, or a time-based rate limiter.
 
-### Gom toàn bộ stream vô hạn vào bộ nhớ
+### Collecting an Entire Unbounded Stream into Memory
 
-collectList hoặc buffer không giới hạn có thể giữ dữ liệu cho đến khi nguồn hoàn tất. Với stream dài hạn, hãy dùng batch có kích thước hoặc thời gian giới hạn.
+collectList or unbounded buffer can retain data until the source completes. For long-lived streams, use size- or time-bounded batches.
 
-### Dùng drop hoặc latest cho dữ liệu bắt buộc phải lưu
+### Using drop or latest for Data That Must Be Persisted
 
-Các chính sách này chủ động bỏ phần tử. Chỉ dùng khi nghiệp vụ chấp nhận mất các giá trị trung gian; với giao dịch hoặc audit event, cần cơ chế lưu bền vững và xác nhận xử lý.
+These policies intentionally discard items. Use them only when business rules tolerate losing intermediate values; for transactions or audit events, durable storage and processing acknowledgments are required.
 
-## 10. Kiểm thử pipeline bằng StepVerifier
+## 10. Testing Pipelines with StepVerifier
 
-Có thể kiểm tra filter, map và take mà không cần mở kết nối RSocket:
+You can test filter, map, and take without opening an RSocket connection:
 
 ~~~java
 Flux<String> pipeline = Flux.just(18, 31, 27, 35, 22)
@@ -494,7 +494,7 @@ StepVerifier.create(pipeline)
         .verifyComplete();
 ~~~
 
-Ngoài kết quả, nên kiểm tra hành vi hủy khi take đạt giới hạn:
+In addition to results, test cancellation behavior when take reaches its limit:
 
 ~~~java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -509,29 +509,29 @@ StepVerifier.create(source.take(2))
 assertThat(cancelled).isTrue();
 ~~~
 
-Với tích hợp RSocket, kiểm thử thêm các trường hợp client hủy sớm, server lỗi giữa stream, nguồn không phát dữ liệu, consumer chậm và buffer overflow. Kiểm tra số phần tử thực sự được server đọc và gửi để xác nhận lọc diễn ra trước ranh giới truyền tải.
+With RSocket integration tests, additionally test early client cancellation, mid-stream server errors, silent sources, slow consumers, and buffer overflows. Inspect the actual number of items read and sent by the server to verify filtering occurs before the transport boundary.
 
-## 11. Hướng dẫn chọn operator
+## 11. Operator Selection Guide
 
-| Yêu cầu | Operator hoặc cơ chế | Ghi chú |
+| Requirement | Operator or Mechanism | Notes |
 |---|---|---|
-| Chỉ gửi phần tử thỏa điều kiện | filter | Điều kiện được kiểm tra trên từng phần tử |
-| Điều kiện cần publisher bất đồng bộ | filterWhen | Xử lý lỗi và độ trễ của predicate |
-| Chuyển entity thành DTO | map | Giữ phép biến đổi đồng bộ, một-một |
-| Gọi dịch vụ enrichment bất đồng bộ | flatMap, concatMap, flatMapSequential | Chọn concurrency và thứ tự |
-| Phát tối đa N phần tử | take(N) | Hoàn tất và hủy upstream |
-| Phát trong tối đa một khoảng thời gian | take(Duration) | Hoàn tất bình thường khi hết thời gian |
-| Kết thúc nếu stream im lặng quá lâu | timeout(Duration) | Phát lỗi timeout |
-| Kết thúc tại phần tử đầu tiên vượt ngưỡng | takeUntil | Bao gồm phần tử khớp điều kiện |
-| Chỉ phát đoạn đầu còn thỏa điều kiện | takeWhile | Loại phần tử đầu tiên không thỏa |
-| Lấy mẫu trạng thái theo chu kỳ | sample(Duration) | Có thể bỏ giá trị trung gian |
-| Chờ luồng yên lặng rồi phát | debounce(Duration) | Phù hợp tìm kiếm hoặc input |
-| Gom phần tử thành batch | buffer(N), bufferTimeout | Giới hạn kích thước và độ trễ batch |
-| Điều tiết nhu cầu upstream | limitRate(N) | Không giới hạn tổng số phần tử |
-| Nguồn push nhanh hơn consumer | onBackpressureBuffer/Drop/Latest | Chọn theo khả năng mất dữ liệu |
+| Send only items matching a condition | filter | Predicate checked per item |
+| Condition requires an async publisher | filterWhen | Handle predicate errors and latency |
+| Map entity to DTO | map | Keep transformation synchronous, one-to-one |
+| Call async enrichment service | flatMap, concatMap, flatMapSequential | Choose concurrency and ordering |
+| Emit at most N items | take(N) | Completes and cancels upstream |
+| Emit for at most a duration | take(Duration) | Completes normally when time expires |
+| Terminate if stream is silent too long | timeout(Duration) | Emits timeout error |
+| Terminate at first item crossing threshold | takeUntil | Includes the matching item |
+| Emit only leading prefix matching condition | takeWhile | Excludes the first non-matching item |
+| Sample state periodically | sample(Duration) | May discard intermediate values |
+| Wait for quiet period before emitting | debounce(Duration) | Suitable for search or user input |
+| Group items into batches | buffer(N), bufferTimeout | Bound batch size and latency |
+| Regulate upstream demand | limitRate(N) | Does not limit total item count |
+| Push source faster than consumer | onBackpressureBuffer/Drop/Latest | Choose based on data-loss tolerance |
 
-## 12. Tổng kết
+## 12. Summary
 
-Lọc, chuyển đổi và giới hạn dữ liệu ở phía server giúp RSocket chỉ serialize và truyền những payload mà client thực sự cần. filter chọn phần tử, map tạo biểu diễn phù hợp, flatMap và concatMap xử lý bước bất đồng bộ, còn take giới hạn số lượng hoặc thời gian của stream. sample, debounce và buffer thay đổi tần suất hoặc cách đóng gói khi nghiệp vụ cho phép.
+Filtering, transforming, and limiting data on the server ensures RSocket only serializes and transmits the payloads the client actually needs. filter selects items, map builds the appropriate representation, flatMap and concatMap handle async steps, and take bounds stream count or duration. sample, debounce, and buffer alter emission frequency or packaging when business logic allows.
 
-limitRate điều tiết demand upstream, trong khi flow control của RSocket quản lý nhu cầu truyền ở tầng giao thức. Với nguồn hot hoặc push, cần chọn buffer có giới hạn, drop hoặc latest và theo dõi overflow. Một pipeline tốt phải cân bằng tính đúng đắn của dữ liệu, thứ tự, độ trễ, băng thông, bộ nhớ và khả năng hủy subscription.
+limitRate regulates upstream demand, while RSocket flow control manages transmission demand at the protocol layer. For hot or push sources, choose bounded buffering, drop, or latest and monitor overflows. A solid pipeline balances data correctness, ordering, latency, bandwidth, memory, and subscription cancellation.

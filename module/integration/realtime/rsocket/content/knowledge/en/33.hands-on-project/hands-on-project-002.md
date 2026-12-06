@@ -1,20 +1,20 @@
-# Xây dựng dịch vụ Spring Boot truy vấn và theo dõi đơn hàng
+# Building a Spring Boot Service for Querying and Tracking Orders
 
-Trong bài thực hành này, bạn sẽ xây dựng một dịch vụ Spring Boot dùng RSocket để truy vấn trạng thái đơn hàng và theo dõi các thay đổi theo thời gian thực. Client có thể lấy một đơn hàng bằng Request-Response, mở Request-Stream để nhận các sự kiện trạng thái, và gửi yêu cầu cập nhật trạng thái qua một route Request-Response khác.
+In this hands-on lab, you will build a Spring Boot service using RSocket to query order status and track changes in real time. The client can fetch an order via Request-Response, open a Request-Stream to receive status events, and send a status update request through another Request-Response route.
 
-Project tập trung vào cách kết nối các thành phần đã học trong module `INTEGRATION_REALTIME_RSOCKET`: Java client/server, Spring message handler, route metadata, payload codec, Reactor `Mono`/`Flux`, cancellation, flow control và kiểm thử tích hợp. Bản thực hành dùng kho dữ liệu trong bộ nhớ để có thể chạy nhanh; phần cuối hướng dẫn thay kho này bằng database và event log bền vững khi đưa vào ứng dụng thực tế.
+The project focuses on connecting the components covered in the `INTEGRATION_REALTIME_RSOCKET` module: Java client/server, Spring message handlers, route metadata, payload codecs, Reactor `Mono`/`Flux`, cancellation, flow control, and integration testing. The lab uses an in-memory store for quick execution; the final section explains how to replace it with a database and durable event log for production use.
 
-## 1. Mục tiêu và hành vi cần xây dựng
+## 1. Objectives and Target Behavior
 
-Sau khi hoàn thành, dịch vụ có ba route RSocket:
+Once completed, the service exposes three RSocket routes:
 
-| Route | Interaction model | Mục đích |
+| Route | Interaction model | Purpose |
 |---|---|---|
-| `orders.get` | Request-Response | Trả về trạng thái hiện tại của một đơn hàng. |
-| `orders.status.update` | Request-Response | Chuyển đơn hàng sang trạng thái tiếp theo và trả receipt sự kiện. |
-| `orders.track` | Request-Stream | Phát trạng thái ban đầu cùng các thay đổi mới của đơn hàng. |
+| `orders.get` | Request-Response | Returns the current status of an order. |
+| `orders.status.update` | Request-Response | Transitions the order to the next status and returns an event receipt. |
+| `orders.track` | Request-Stream | Emits the initial status along with subsequent order updates. |
 
-Luồng sử dụng:
+Usage flow:
 
 ```mermaid
 sequenceDiagram
@@ -34,11 +34,11 @@ sequenceDiagram
     O-->>C: PAID event on tracking stream
 ```
 
-Khi client hủy stream theo dõi, subscription của client kết thúc. Trong ví dụ này, replay sink giữ lịch sử gần nhất nên việc một client rời đi không làm mất feed của các client khác.
+When a client cancels the tracking stream, its subscription terminates. In this example, the replay sink retains recent history, so one client leaving does not close the feed for other clients.
 
-## 2. Kiến trúc và giới hạn của bản thực hành
+## 2. Architecture and Lab Limitations
 
-Ứng dụng chạy một RSocket server trên TCP port `7000`. Client kết nối tới server bằng `RSocketRequester`. Dữ liệu đơn hàng và feed sự kiện được lưu trong một `OrderStore` singleton.
+The application runs an RSocket server on TCP port `7000`. Clients connect to the server using `RSocketRequester`. Order data and event feeds are stored in a singleton `OrderStore`.
 
 ```text
 ┌─────────────────────┐       TCP / RSocket        ┌────────────────────────┐
@@ -55,13 +55,13 @@ Khi client hủy stream theo dõi, subscription của client kết thúc. Trong 
                                                     └────────────────────────┘
 ```
 
-Kho trong bộ nhớ phù hợp để học route, stream và cancellation. Dữ liệu sẽ mất khi process restart; nhiều replica sẽ có state khác nhau; replay chỉ giữ số sự kiện giới hạn trong memory. Đây không phải persistence hoặc message broker production. Phần nâng cấp ở cuối bài sẽ thay `OrderStore` bằng database cùng event log/outbox.
+An in-memory store works well for learning routes, streams, and cancellation. Data is lost on process restart; multiple replicas hold divergent state; replay only keeps a bounded number of events in memory. This is not production persistence or a message broker. The upgrade section at the end replaces `OrderStore` with a database and an event log/outbox.
 
-## 3. Chuẩn bị project Spring Boot
+## 3. Setting Up the Spring Boot Project
 
-Dùng Java 21 và một phiên bản Spring Boot còn được dự án hỗ trợ. Để Spring quản lý phiên bản Reactor, RSocket và Spring Framework, dùng dependency management/BOM của Spring Boot thay vì tự ghim các phiên bản transitive không tương thích.
+Use Java 21 and a supported Spring Boot version. To let Spring manage compatible versions of Reactor, RSocket, and Spring Framework, rely on Spring Boot dependency management/BOM rather than pinning transitive versions manually.
 
-Với Maven, các dependency chính:
+For Maven, the core dependencies are:
 
 ```xml
 <dependencies>
@@ -84,9 +84,9 @@ Với Maven, các dependency chính:
 </dependencies>
 ```
 
-`spring-boot-starter-rsocket` cung cấp tích hợp RSocket với Spring messaging. `reactor-test` cung cấp `StepVerifier` để kiểm tra `Mono` và `Flux`. Nếu dự án đã có `spring-boot-starter-test` quản lý `reactor-test` qua dependency khác, tránh khai báo dependency trùng lặp không cần thiết.
+`spring-boot-starter-rsocket` provides RSocket integration with Spring messaging. `reactor-test` provides `StepVerifier` for testing `Mono` and `Flux`. If `spring-boot-starter-test` or another dependency already manages `reactor-test`, avoid unnecessary duplicate declarations.
 
-Tạo cấu trúc thư mục:
+Create the directory structure:
 
 ```text
 src/
@@ -107,23 +107,23 @@ src/
     └── java/com/example/orders/OrderRSocketIntegrationTest.java
 ```
 
-## 4. Cấu hình RSocket server
+## 4. Configuring the RSocket Server
 
-Trong `src/main/resources/application.properties`:
+In `src/main/resources/application.properties`:
 
 ```properties
 spring.application.name=order-tracking-service
 
-# RSocket server qua TCP
+# RSocket server over TCP
 spring.rsocket.server.transport=tcp
 spring.rsocket.server.port=7000
 ```
 
-Khi ứng dụng khởi động, Spring Boot mở RSocket server trên port `7000`. HTTP server không bắt buộc cho bản TCP-only này. Đảm bảo port không bị một process khác chiếm và firewall cho phép client truy cập.
+When the application starts, Spring Boot opens an RSocket server on port `7000`. An HTTP server is not required for this TCP-only setup. Make sure the port is not taken by another process and firewall rules allow client access.
 
-JSON thường là data MIME type mặc định trong cấu hình Spring RSocket phổ biến khi Jackson có mặt. Trong client bên dưới, ta vẫn khai báo `application/json` tường minh để hợp đồng hai phía dễ đọc. Nếu dự án tùy chỉnh `RSocketStrategies`, hãy bảo đảm JSON encoder/decoder có ở cả client và server.
+JSON is typically the default data MIME type in standard Spring RSocket setups when Jackson is on the classpath. In the client below, we still declare `application/json` explicitly so the contract is clear on both sides. If your project customizes `RSocketStrategies`, ensure JSON encoders/decoders are registered on both client and server.
 
-## 5. Khởi tạo ứng dụng
+## 5. Bootstrapping the Application
 
 ```java
 package com.example.orders;
@@ -139,11 +139,11 @@ public class OrdersApplication {
 }
 ```
 
-## 6. Định nghĩa mô hình đơn hàng
+## 6. Defining the Order Model
 
-Một đơn hàng có ID, khách hàng, trạng thái, version và thời điểm cập nhật. `version` tăng sau mỗi lần thay đổi, giúp client nhận biết thứ tự sự kiện.
+An order has an ID, customer, status, version, and update timestamp. `version` increments on every change, allowing clients to determine event order.
 
-### 6.1. Trạng thái đơn hàng
+### 6.1. Order Status
 
 ```java
 package com.example.orders.domain;
@@ -158,7 +158,7 @@ public enum OrderStatus {
 }
 ```
 
-Luồng trạng thái mẫu:
+Sample state flow:
 
 ```text
 CREATED ──> PAID ──> PACKING ──> SHIPPED ──> DELIVERED
@@ -166,9 +166,9 @@ CREATED ──> PAID ──> PACKING ──> SHIPPED ──> DELIVERED
     └──────────┴──────────────> CANCELLED
 ```
 
-Không cho phép chuyển ngược từ `SHIPPED` về `PAID` hoặc cập nhật đơn đã `DELIVERED`. Quy tắc này được kiểm tra trong store để route không thể bỏ qua invariant nghiệp vụ.
+Transitioning backward from `SHIPPED` to `PAID` or updating an already `DELIVERED` order is not allowed. This rule is enforced in the store so no route can bypass business invariants.
 
-### 6.2. Order view và event
+### 6.2. Order View and Event
 
 ```java
 package com.example.orders.domain;
@@ -199,9 +199,9 @@ public record OrderEvent(
 ) {}
 ```
 
-`OrderView` là snapshot trạng thái hiện tại. `OrderEvent` là một thay đổi có sequence tăng dần. Tách hai kiểu dữ liệu giúp client phân biệt kết quả truy vấn với sự kiện được phát trong stream.
+`OrderView` is the current status snapshot. `OrderEvent` represents a single change with a monotonically increasing sequence. Separating the two types helps clients distinguish query responses from streamed events.
 
-### 6.3. Request DTO
+### 6.3. Request DTOs
 
 ```java
 package com.example.orders.domain;
@@ -218,11 +218,11 @@ public record UpdateOrderStatusRequest(
 ) {}
 ```
 
-Client gửi `orderId` trong payload. Route vẫn là tên thao tác ổn định; không nhúng ID đơn hàng vào route string.
+The client sends `orderId` inside the payload. The route remains a stable operation name; do not embed order IDs into route strings.
 
-## 7. Tạo OrderStore và event feed
+## 7. Creating OrderStore and the Event Feed
 
-Store giữ snapshot đơn hàng và một replay sink cho từng đơn. `Sinks.many().replay().limit(100)` phát lại tối đa 100 event gần nhất cho subscriber mới. Khi seed đơn hàng, store phát event đầu tiên để stream có trạng thái ban đầu.
+The store holds order snapshots and a replay sink per order. `Sinks.many().replay().limit(100)` replays up to the 100 most recent events to new subscribers. When seeding an order, the store emits the initial event so the stream begins with the starting state.
 
 ```java
 package com.example.orders.store;
@@ -283,7 +283,7 @@ public class OrderStore {
     }
 
     public synchronized Flux<OrderEvent> track(UUID orderId) {
-        get(orderId); // kiểm tra đơn tồn tại trước khi trả stream
+        get(orderId); // verify order exists before returning stream
         return feeds.get(orderId).asFlux();
     }
 
@@ -346,7 +346,7 @@ public class OrderStore {
 }
 ```
 
-Hai exception đơn giản:
+Two simple exceptions:
 
 ```java
 package com.example.orders.store;
@@ -374,30 +374,30 @@ public class InvalidOrderTransitionException extends RuntimeException {
 }
 ```
 
-Store dùng `synchronized` để đơn giản hóa tính nhất quán của ví dụ: update snapshot và phát event được tuần tự hóa. Các thao tác trên `HashMap` và `Sinks` trong đoạn này là thao tác trong bộ nhớ, không chờ I/O. Không dùng cách đồng bộ hóa toàn cục này cho tải production lớn; thay bằng transaction ở database và cơ chế event publication bền vững.
+The store uses `synchronized` to simplify consistency in the example: snapshot updates and event emission are serialized. Operations on `HashMap` and `Sinks` here are in-memory and do not wait on I/O. Do not use this global synchronization under heavy production load; replace it with database transactions and durable event publication.
 
-### 7.1. Hiểu replay feed
+### 7.1. Understanding the Replay Feed
 
-Replay sink giữ tối đa 100 event gần nhất cho mỗi order. Khi subscriber mới mở `orders.track`, nó nhận các event còn trong replay buffer rồi tiếp tục nhận event mới.
+The replay sink keeps up to the 100 most recent events per order. When a new subscriber opens `orders.track`, it receives any events still in the replay buffer and then continues receiving new events.
 
-Lợi ích của cách này trong demo:
+Benefits of this approach in the demo:
 
-- Subscriber không cần kết nối đúng thời điểm event được phát.
-- Client mới có thể nhận trạng thái ban đầu và một phần lịch sử gần nhất.
-- Một subscriber cancel không đóng feed của các subscriber khác.
-- Sink giữ dữ liệu ngay cả khi chưa có subscriber, trong giới hạn replay.
+- Subscribers do not need to connect at the exact moment an event is emitted.
+- New clients receive the initial status and a portion of recent history.
+- Canceling one subscriber does not close the feed for other subscribers.
+- The sink retains data even when no subscribers are present, up to the replay limit.
 
-Giới hạn:
+Limitations:
 
-- Replay chỉ tồn tại trong memory của một process.
-- Khi server restart, event history mất.
-- Khi có hơn 100 thay đổi, event cũ bị loại khỏi replay buffer.
-- Nhiều replica có feed riêng, không chia sẻ state.
-- Replay sink không thay thế database transaction, broker retention hoặc event store.
+- Replay only exists in a single process's memory.
+- On server restart, event history is lost.
+- After more than 100 changes, older events are evicted from the replay buffer.
+- Multiple replicas have separate feeds and do not share state.
+- A replay sink does not replace database transactions, broker retention, or an event store.
 
-## 8. Xây dựng Spring RSocket message handler
+## 8. Building Spring RSocket Message Handlers
 
-Controller ánh xạ route sang ba interaction model. Mỗi handler trả reactive type và không gọi blocking I/O.
+The controller maps routes to three interaction models. Each handler returns a reactive type and avoids blocking I/O.
 
 ```java
 package com.example.orders.api;
@@ -443,25 +443,25 @@ public class OrderRSocketController {
 }
 ```
 
-`Mono.fromSupplier` trì hoãn thao tác đọc/cập nhật trong memory cho tới khi có subscription. Trong ví dụ này store chỉ thao tác với map và sink, không gọi database hoặc API đồng bộ. Nếu thay store bằng JDBC/JPA, không giữ nguyên code rồi giả định reactive return type sẽ làm nó non-blocking; hãy dùng R2DBC hoặc cô lập lời gọi blocking trên scheduler dành riêng.
+`Mono.fromSupplier` defers the in-memory read/update until subscription time. In this example, the store only interacts with maps and sinks without calling a database or synchronous API. If you replace the store with JDBC/JPA, do not keep the code as-is and assume a reactive return type makes it non-blocking; use R2DBC or isolate blocking calls on a dedicated scheduler.
 
-`orders.track` trả `Flux<OrderEvent>`, nên client có thể nhận nhiều event cho tới khi hủy subscription hoặc kết nối kết thúc. Route không tự hoàn tất sau một event.
+`orders.track` returns `Flux<OrderEvent>`, so clients can receive multiple events until they cancel the subscription or close the connection. The route does not automatically complete after a single event.
 
-## 9. Chạy server
+## 9. Running the Server
 
-Chạy class `OrdersApplication` từ IDE hoặc dùng Maven:
+Run `OrdersApplication` from your IDE or with Maven:
 
 ```bash
 mvn spring-boot:run
 ```
 
-Khi log cho biết RSocket server đã lắng nghe trên port `7000`, ứng dụng sẵn sàng nhận client TCP. Nếu port đã được dùng, đổi `spring.rsocket.server.port` trong `application.properties` và dùng cùng port ở client/test.
+Once the logs report that the RSocket server is listening on port `7000`, the application is ready for TCP clients. If the port is already in use, change `spring.rsocket.server.port` in `application.properties` and use the same port in the client and tests.
 
-## 10. Tạo client bằng RSocketRequester
+## 10. Creating a Client with RSocketRequester
 
-Client Java dùng `RSocketRequester` để gọi route. Đoạn code sau có thể đặt trong một command-line runner hoặc ứng dụng client riêng.
+The Java client uses `RSocketRequester` to call routes. The following snippets can live in a command-line runner or a separate client application.
 
-### 10.1. Kết nối và truy vấn đơn hàng
+### 10.1. Connecting and Querying an Order
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
@@ -479,9 +479,9 @@ Mono<OrderView> order = requester
 order.subscribe(System.out::println, Throwable::printStackTrace);
 ```
 
-`connectTcp(...)` trả `Mono<RSocketRequester>`. Ở ví dụ command-line, `.block(Duration...)` được dùng tại ranh giới khởi động client để lấy requester đồng bộ. Không gọi `block()` bên trong handler hoặc event-loop callback của server.
+`connectTcp(...)` returns `Mono<RSocketRequester>`. In a command-line example, `.block(Duration...)` is used at the client startup boundary to obtain the requester synchronously. Do not call `block()` inside server handlers or event-loop callbacks.
 
-### 10.2. Mở stream theo dõi
+### 10.2. Opening the Tracking Stream
 
 ```java
 Disposable tracking = requester
@@ -495,9 +495,9 @@ Disposable tracking = requester
     );
 ```
 
-Vì đây là replay stream, subscriber mới nhận event gần nhất đang được giữ, bao gồm event trạng thái ban đầu nếu chưa bị loại khỏi buffer. Khi client không cần theo dõi nữa, gọi `tracking.dispose()` để cancel subscription.
+Because this is a replay stream, a new subscriber receives the retained recent events, including the initial status event if it has not been evicted from the buffer. When the client no longer needs updates, call `tracking.dispose()` to cancel the subscription.
 
-### 10.3. Cập nhật trạng thái đơn hàng
+### 10.3. Updating Order Status
 
 ```java
 Mono<OrderEvent> update = requester
@@ -511,22 +511,22 @@ update.subscribe(
 );
 ```
 
-Server cập nhật snapshot, tăng version và phát event vào feed. Client đang theo dõi cùng order sẽ nhận event `PAID`; client gọi update cũng nhận một receipt qua Request-Response.
+The server updates the snapshot, increments the version, and emits the event to the feed. Clients tracking the same order receive the `PAID` event; the client calling update also receives a receipt via Request-Response.
 
-### 10.4. Đóng requester
+### 10.4. Closing the Requester
 
-Khi ứng dụng client kết thúc:
+When the client application exits:
 
 ```java
 tracking.dispose();
 requester.rsocket().dispose();
 ```
 
-Đóng subscription tracking gửi cancellation cho stream đó. Dispose requester đóng logical connection; trong ứng dụng thật, quản lý requester theo lifecycle và không tạo kết nối mới cho mỗi request nếu có thể tái sử dụng một connection phù hợp.
+Closing the tracking subscription sends cancellation for that stream. Disposing the requester closes the logical connection; in real applications, manage the requester lifecycle rather than creating a new connection per request when an existing connection can be reused.
 
-## 11. Kiểm thử store và state transition
+## 11. Testing the Store and State Transitions
 
-Kiểm tra logic nghiệp vụ trước khi kiểm tra transport. Ví dụ:
+Verify business logic before testing the transport. Example:
 
 ```java
 class OrderStoreTest {
@@ -582,11 +582,11 @@ class OrderStoreTest {
 }
 ```
 
-Test `trackingReplaysInitialAndUpdatedEvents` cập nhật trước khi subscribe, sau đó xác nhận replay sink phát lại cả hai event theo sequence. `take(2)` giúp test kết thúc hữu hạn dù route tracking thật là stream dài hạn.
+The `trackingReplaysInitialAndUpdatedEvents` test updates the status before subscribing, then verifies that the replay sink replays both events in sequence order. `take(2)` makes the test finite even though the real tracking route is a long-lived stream.
 
-## 12. Integration test qua RSocket TCP
+## 12. Integration Testing Over RSocket TCP
 
-Unit test store chưa chứng minh route mapping, codec và transport hoạt động. Có thể khởi động server trên port ngẫu nhiên bằng Spring Boot test rồi kết nối client thật.
+Store unit tests do not prove that route mapping, codecs, and transport work. You can start the server on a random port using a Spring Boot test and connect with a real client.
 
 ```java
 @SpringBootTest(properties = {
@@ -654,13 +654,13 @@ class OrderRSocketIntegrationTest {
 }
 ```
 
-`@LocalRSocketServerPort` lấy port thực tế khi server dùng port `0`. Nếu phiên bản Spring Boot đang dùng không cung cấp annotation này, có thể cấu hình port test cố định hoặc lấy port từ context theo API tương ứng của phiên bản. Đảm bảo test chỉ chạy một lần trên context mới vì `OrderStore` là singleton và trạng thái được thay đổi trong test.
+`@LocalRSocketServerPort` injects the actual port when the server uses port `0`. If your Spring Boot version does not provide this annotation, configure a fixed test port or retrieve the port from the context using the corresponding version API. Ensure the test runs cleanly on a fresh context because `OrderStore` is a singleton whose state is mutated during the test.
 
-Integration test xác nhận ba điều: route truy vấn trả snapshot, route update thay đổi trạng thái và Request-Stream phát lại event theo thứ tự. Có thể bổ sung test lỗi cho order ID không tồn tại và transition không hợp lệ.
+The integration test verifies three behaviors: the query route returns the snapshot, the update route transitions state, and the Request-Stream replays events in order. You can add error tests for non-existent order IDs and invalid transitions.
 
-## 13. Kiểm tra cancellation và subscriber chậm
+## 13. Testing Cancellation and Slow Subscribers
 
-`orders.track` là stream dài hạn. Client nên hủy khi màn hình đóng hoặc người dùng chuyển sang order khác:
+`orders.track` is a long-lived stream. The client should cancel when the screen closes or the user switches to another order:
 
 ```java
 Disposable subscription = requester
@@ -669,30 +669,30 @@ Disposable subscription = requester
     .retrieveFlux(OrderEvent.class)
     .subscribe(this::renderOrderEvent);
 
-// Khi màn hình rời đi:
+// When leaving the screen:
 subscription.dispose();
 ```
 
-Trong bản demo, replay sink không phụ thuộc vòng đời của một subscriber. Hủy một client chỉ hủy nhánh nhận của client đó. Nếu thay nguồn bằng database cursor hoặc broker consumer riêng, hãy xác nhận cancellation đóng cursor/unsubscribe consumer.
+In the demo, the replay sink does not depend on any single subscriber's lifecycle. Canceling one client only cancels that client's subscription branch. If you replace the source with a database cursor or dedicated broker consumer, verify that cancellation closes the cursor or unsubscribes the consumer.
 
-Đối với subscriber chậm, replay sink giới hạn lịch sử giữ lại ở 100 event. Subscriber mới chỉ nhận tối đa 100 event gần nhất; không có cam kết giữ mọi event khi lượng thay đổi vượt giới hạn. Trong production, cần chọn rõ một trong các semantics:
+For slow subscribers, the replay sink caps retained history at 100 events. A new subscriber receives at most the last 100 events; there is no guarantee of retaining every event if changes exceed the limit. In production, choose one of these semantics explicitly:
 
-- Chỉ cần trạng thái mới nhất: coalesce/drop các trạng thái trung gian theo chính sách.
-- Cần một số lịch sử gần nhất: replay có giới hạn số lượng/thời gian.
-- Không được mất event: lưu event bền vững và cho client đọc theo cursor/sequence.
+- Only the latest status matters: coalesce/drop intermediate statuses by policy.
+- Recent bounded history is needed: replay with a count or time limit.
+- No events may be lost: persist events durably and let clients read by cursor/sequence.
 
-Không tăng buffer vô hạn để “sửa” subscriber chậm; điều đó có thể biến backpressure thành tăng memory và OOM.
+Do not grow buffers unboundedly to "fix" slow subscribers; doing so turns backpressure into rising memory consumption and OOM.
 
-## 14. Chuyển từ TCP sang WebSocket
+## 14. Switching from TCP to WebSocket
 
-Nếu cần browser client hoặc muốn triển khai qua HTTP reverse proxy, có thể chuyển server sang WebSocket. Trong cấu hình Spring Boot hỗ trợ WebSocket transport, dùng transport `websocket` và mapping path rõ ràng:
+If you need browser clients or want to deploy behind an HTTP reverse proxy, you can switch the server to WebSocket. In a Spring Boot configuration supporting WebSocket transport, set the `websocket` transport and an explicit mapping path:
 
 ```properties
 spring.rsocket.server.transport=websocket
 spring.rsocket.server.mapping-path=/rsocket
 ```
 
-WebSocket transport cần web server reactive phù hợp trong classpath, thường là Spring WebFlux/Reactor Netty. Client kết nối tới endpoint `ws://host:port/rsocket` trong môi trường phát triển hoặc `wss://host/rsocket` trong production:
+WebSocket transport requires a suitable reactive web server on the classpath, typically Spring WebFlux/Reactor Netty. Clients connect to `ws://host:port/rsocket` in development or `wss://host/rsocket` in production:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
@@ -701,29 +701,29 @@ RSocketRequester requester = RSocketRequester.builder()
     .block(Duration.ofSeconds(5));
 ```
 
-API kết nối WebSocket và cách cấu hình server cần khớp phiên bản Spring. Khi triển khai browser, còn phải cấu hình TLS, CSP `connect-src`, Origin allowlist, xác thực phù hợp với Browser WebSocket API và reverse proxy hỗ trợ HTTP Upgrade. Không dùng `ws://` từ trang HTTPS.
+The WebSocket connection API and server configuration must match your Spring version. When deploying to browsers, you must also configure TLS, CSP `connect-src`, an Origin allowlist, authentication compatible with the Browser WebSocket API, and a reverse proxy supporting HTTP Upgrade. Do not use `ws://` from an HTTPS page.
 
-## 15. Nâng cấp thành dịch vụ production
+## 15. Upgrading to a Production Service
 
-Bản thực hành dùng memory để làm rõ RSocket. Một dịch vụ đơn hàng thật cần persistence, bảo mật, idempotency, quan sát và khả năng phục hồi.
+The lab uses in-memory storage to highlight RSocket mechanics. A real order service requires persistence, security, idempotency, observability, and resilience.
 
-### 15.1. Thay OrderStore bằng database reactive
+### 15.1. Replacing OrderStore with a Reactive Database
 
-Có thể dùng R2DBC và `ReactiveCrudRepository` để lưu `orders`. Một bảng đơn hàng nên có tối thiểu:
+You can use R2DBC and `ReactiveCrudRepository` to store `orders`. An orders table should include at least:
 
-| Cột | Mục đích |
+| Column | Purpose |
 |---|---|
-| `id` | Primary key của đơn hàng. |
-| `customer_id` | Chủ sở hữu đơn hàng để kiểm tra quyền truy cập. |
-| `status` | Trạng thái hiện tại. |
-| `version` | Sequence/version tăng sau mỗi thay đổi. |
-| `updated_at` | Thời điểm cập nhật. |
+| `id` | Primary key of the order. |
+| `customer_id` | Order owner for access control checks. |
+| `status` | Current status. |
+| `version` | Sequence/version incremented on each change. |
+| `updated_at` | Update timestamp. |
 
-Không dùng JDBC/JPA đồng bộ trực tiếp trên event loop. Nếu buộc phải dùng API blocking, bọc đúng lời gọi trong `Mono.fromCallable(...)` và `subscribeOn(Schedulers.boundedElastic())`, đồng thời giới hạn scheduler và connection pool.
+Do not invoke synchronous JDBC/JPA directly on the event loop. If you must use a blocking API, wrap the call in `Mono.fromCallable(...)` and `subscribeOn(Schedulers.boundedElastic())`, while bounding both the scheduler and connection pool.
 
-### 15.2. Lưu event bằng transactional outbox
+### 15.2. Persisting Events with a Transactional Outbox
 
-Khi cập nhật trạng thái, ghi snapshot đơn hàng và outbox event trong cùng transaction. Worker phát outbox sang broker hoặc event feed. Nhờ đó, server không rơi vào tình huống đã cập nhật đơn nhưng crash trước khi phát sự kiện.
+When updating status, write the order snapshot and outbox event in the same transaction. A worker publishes outbox rows to a broker or event feed. This prevents the server from updating an order and crashing before emitting the event.
 
 ```text
 RSocket update request
@@ -743,58 +743,58 @@ Outbox publisher / broker
 RSocket tracking feed
 ```
 
-Consumer cần idempotency vì outbox publisher có thể phát lại event sau crash. Mỗi event nên có event ID và sequence ổn định. Client có thể gửi `afterSequence` để tiếp tục từ cursor đã xác nhận.
+Consumers must be idempotent because the outbox publisher may re-emit events after a crash. Each event should carry a stable event ID and sequence. Clients can send `afterSequence` to resume from their last acknowledged cursor.
 
-### 15.3. Bảo vệ dữ liệu đơn hàng
+### 15.3. Securing Order Data
 
-Order ID không phải bằng chứng quyền sở hữu. Trước khi query, track hoặc update, server cần xác thực principal và kiểm tra `customer_id`/tenant có thuộc principal đó hay không. Với RSocket, có thể xác thực ở SETUP hoặc theo từng request tùy kiến trúc; route-level authorization vẫn phải được áp dụng.
+An order ID is not proof of ownership. Before querying, tracking, or updating, the server must authenticate the principal and check whether the `customer_id`/tenant belongs to that principal. With RSocket, authentication can occur at SETUP or per request depending on the architecture; route-level authorization must still be enforced.
 
-Không gửi toàn bộ dữ liệu thanh toán hoặc thông tin cá nhân vào tracking event nếu client chỉ cần status, sequence và timestamp. Không log raw payload, token hoặc authentication metadata.
+Do not include full payment details or personal information in tracking events if clients only need status, sequence, and timestamp. Do not log raw payloads, tokens, or authentication metadata.
 
-### 15.4. Idempotency cho cập nhật trạng thái
+### 15.4. Idempotency for Status Updates
 
-Request update có thể bị retry sau timeout dù server đã commit. Thêm `commandId`/idempotency key vào `UpdateOrderStatusRequest`; lưu key và kết quả trong transaction. Cùng key và cùng payload trả lại receipt cũ; cùng key nhưng payload khác trả conflict. Điều này ngăn client retry làm lặp side effect.
+An update request may be retried after a timeout even though the server already committed. Add a `commandId`/idempotency key to `UpdateOrderStatusRequest`; persist the key and result within the transaction. The same key with the same payload returns the stored receipt; the same key with a different payload returns a conflict. This prevents client retries from duplicating side effects.
 
-### 15.5. Quan sát và vận hành
+### 15.5. Observability and Operations
 
-Theo dõi:
+Track:
 
-- Số RSocket connection và stream đang hoạt động.
-- Số subscriber theo order/route, thời gian sống stream và cancellation.
-- Số event phát, số event bị drop và độ trễ từ update tới subscriber.
-- Request latency p50/p95/p99 theo route.
-- Lỗi decode, lỗi authorization, invalid transition và reconnect.
-- Outbox backlog, consumer lag và event replay từ cursor.
+- Active RSocket connections and active streams.
+- Subscriber count per order/route, stream lifetime, and cancellations.
+- Emitted events, dropped events, and latency from update to subscriber delivery.
+- Request latency p50/p95/p99 per route.
+- Decode errors, authorization failures, invalid transitions, and reconnects.
+- Outbox backlog, consumer lag, and cursor-based event replays.
 
-Log chỉ nên ghi route template, order reference đã được phép, sequence, error code và correlation ID. Tránh log token hoặc payload chứa thông tin cá nhân.
+Logs should only include route templates, authorized order references, sequences, error codes, and correlation IDs. Avoid logging tokens or payloads containing personal data.
 
-## 16. Bài tập mở rộng
+## 16. Extension Exercises
 
-Sau khi hoàn thành phiên bản cơ bản, thực hiện các yêu cầu sau:
+After completing the basic version, implement the following requirements:
 
-1. Thêm route `orders.list` dùng Request-Stream để trả danh sách đơn của một khách hàng đã xác thực.
-2. Thêm validation cho `UpdateOrderStatusRequest` và trả lỗi nghiệp vụ có mã ổn định khi chuyển trạng thái không hợp lệ.
-3. Thêm `commandId` và kiểm thử retry cùng một command không làm tăng version hai lần.
-4. Thay replay sink bằng bảng `order_events` có sequence tăng dần và hỗ trợ `afterSequence`.
-5. Thêm authentication/authorization để khách hàng chỉ query và track đơn của mình.
-6. Viết test cho cancellation: hủy client stream và xác nhận nguồn phía server cleanup.
-7. Mở hai subscriber cho cùng order; xác nhận cả hai nhận cùng event và hủy một subscriber không ảnh hưởng subscriber còn lại.
-8. Mô phỏng subscriber chậm; đặt giới hạn buffer và kiểm tra overflow/drop policy.
-9. Chuyển transport từ TCP sang WebSocket và kiểm thử qua reverse proxy.
-10. Thêm metrics cho số stream, event throughput, latency và cancellation.
+1. Add an `orders.list` route using Request-Stream to return orders belonging to an authenticated customer.
+2. Add validation to `UpdateOrderStatusRequest` and return business errors with stable error codes on invalid transitions.
+3. Add `commandId` and test that retrying the same command does not increment `version` twice.
+4. Replace the replay sink with an `order_events` table that has an increasing sequence and supports `afterSequence`.
+5. Add authentication/authorization so customers can only query and track their own orders.
+6. Write a cancellation test: cancel the client stream and verify server-side resource cleanup.
+7. Open two subscribers for the same order; verify both receive the same events and canceling one does not affect the other.
+8. Simulate a slow subscriber; set a buffer limit and verify the overflow/drop policy.
+9. Switch transport from TCP to WebSocket and test behind a reverse proxy.
+10. Add metrics for active streams, event throughput, latency, and cancellations.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion Criteria
 
-- Server Spring Boot khởi động và lắng nghe RSocket TCP trên port cấu hình.
-- Client kết nối bằng `RSocketRequester` và truy vấn được đơn hàng mẫu.
-- Route update chỉ cho phép chuyển trạng thái hợp lệ và tăng version/sequence.
-- Route tracking phát trạng thái ban đầu cùng các event được phát sau đó.
-- Client có thể hủy stream mà không làm hỏng subscriber khác.
-- Unit test xác minh state transition và replay feed.
-- Integration test xác minh Request-Response và Request-Stream qua transport thật.
-- MIME type/codec client-server thống nhất.
-- Tài liệu production chỉ rõ giới hạn của in-memory state và hướng nâng cấp persistence, outbox, security và idempotency.
+- The Spring Boot server starts and listens on RSocket TCP on the configured port.
+- The client connects with `RSocketRequester` and queries the sample order.
+- The update route permits only valid state transitions and increments version/sequence.
+- The tracking route emits the initial status followed by subsequent events.
+- A client can cancel a stream without disrupting other subscribers.
+- Unit tests verify state transitions and the replay feed.
+- Integration tests verify Request-Response and Request-Stream over a real transport.
+- Client and server MIME types/codecs align.
+- Production notes clearly identify the limits of in-memory state and the upgrade path for persistence, outbox, security, and idempotency.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Bạn đã xây dựng một dịch vụ Spring Boot dùng RSocket để truy vấn, cập nhật và theo dõi đơn hàng. Request-Response phù hợp với truy vấn snapshot và receipt cập nhật; Request-Stream phát các thay đổi theo sequence cho nhiều client. `RSocketRequester` giúp client gọi route, còn `Mono`/`Flux` và replay sink minh họa cách tổ chức luồng dữ liệu realtime. Bản demo dùng memory để tập trung vào interaction model; khi triển khai thật, cần thay bằng database và event log/outbox bền vững, thêm authentication/authorization, idempotency, giới hạn buffer và metrics để bảo đảm dữ liệu đơn hàng chính xác qua restart, retry và nhiều replica.
+You have built a Spring Boot service using RSocket to query, update, and track orders. Request-Response fits snapshot queries and update receipts; Request-Stream emits sequenced changes to multiple clients. `RSocketRequester` enables clients to invoke routes, while `Mono`/`Flux` and the replay sink illustrate how to structure real-time data flows. The demo uses memory to keep the focus on interaction models; in real deployments, replace it with a database and durable event log/outbox, and add authentication/authorization, idempotency, bounded buffers, and metrics to ensure order data remains accurate across restarts, retries, and multiple replicas.

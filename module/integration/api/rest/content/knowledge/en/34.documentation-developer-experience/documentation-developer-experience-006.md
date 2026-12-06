@@ -1,10 +1,10 @@
-# SDK, mã client sinh tự động và trách nhiệm bảo trì
+# SDKs, Auto-Generated Client Code, and Maintenance Responsibilities
 
-> **Module:** `INTEGRATION_API_REST` — chương **Tài liệu và trải nghiệm**. Bài học giúp thiết kế REST API dựa trên resource, URI, phương thức và mã trạng thái HTTP có **SDK sử dụng được, an toàn và bảo trì được**. Trọng tâm: sinh client từ OpenAPI, ranh giới giữa mã sinh và mã viết tay, Java/Spring, authentication, phân trang, cache/ETag, idempotency, lỗi, kiểm thử tương thích và trách nhiệm vòng đời của đội cung cấp API.
+> **Module:** `INTEGRATION_API_REST` — **Documentation and Developer Experience** chapter. This lesson helps design REST APIs grounded in resources, URIs, HTTP methods and status codes with **usable, safe, and maintainable SDKs**. Focus areas: OpenAPI client generation, boundaries between generated and handwritten code, Java/Spring, authentication, pagination, cache/ETag, idempotency, errors, compatibility testing, and lifecycle responsibilities of the API-providing team.
 
-## 1. Có client sinh tự động chưa có nghĩa đã có SDK tốt
+## 1. Having Auto-Generated Clients Does Not Mean Having a Good SDK
 
-Một API Orders công bố:
+An Orders API publishes:
 
 ~~~http
 GET /v1/orders/ord_42 HTTP/1.1
@@ -13,36 +13,36 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Client sinh từ OpenAPI có thể cung cấp method `getOrder("ord_42")` và class `OrderResponse`. Nhưng SDK còn phải trả lời:
+A client generated from OpenAPI can provide a `getOrder("ord_42")` method and an `OrderResponse` class. Yet an SDK must also answer:
 
-- Token lấy từ đâu, refresh thế nào, có bị gửi sang host khác khi redirect không?
-- `404` được biểu diễn ra sao? `412 Precondition Failed` có giúp caller đối soát ETag không?
-- Khi POST timeout sau commit, SDK có tự gửi lại gây **đơn hàng trùng** không?
-- `GET /v1/orders?cursor=...` có phân trang, SDK có cung cấp iterator mà không tải vô hạn không?
-- Server thêm một trường JSON mới có làm client cũ mất khả năng deserialize không?
-- Khi OpenAPI thay đổi, **ai chịu trách nhiệm** regeneration, review, test, publish, release notes, xử lý bug và migration?
+- Where are tokens obtained, how are they refreshed, and can they leak to another host on redirect?
+- How is `404` surfaced? Does `412 Precondition Failed` help callers reconcile ETags?
+- If POST times out after commit, does the SDK automatically resend and cause **duplicate orders**?
+- When `GET /v1/orders?cursor=...` is paginated, does the SDK offer an iterator without loading unbounded data?
+- Does the server adding a new JSON field break deserialization on older clients?
+- When OpenAPI changes, **who is responsible** for regeneration, review, testing, publishing, release notes, bug fixes, and migration?
 
-Một lớp generated DTO có thể đúng cú pháp mà vẫn phá hệ thống ở production vì tự retry POST, làm rò Bearer token hoặc biến các response lỗi thành exception không có thông tin hữu ích. **Sinh code là bước tạo ra một phần hiện vật; SDK là sản phẩm có hợp đồng hỗ trợ.**
+A generated DTO class can be syntactically valid and still break production because it auto-retries POSTs, leaks Bearer tokens, or turns error responses into uninformative exceptions. **Code generation produces one artifact; an SDK is a product with a support contract.**
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **OpenAPI contract, generated client, HTTP transport và SDK façade**.
-2. Chọn sinh code hoặc viết tay có chủ đích, khóa version generator và quy trình reproducible builds.
-3. Thiết kế xử lý HTTP status, auth, timeout, redirect, retry, idempotency, ETag và phân trang trong Java client.
-4. Thiết lập kiểm thử contract, compatibility, security và CI cho mã được sinh.
-5. Định nghĩa trách nhiệm giữa API team, SDK maintainers và các nhóm tiêu thụ SDK; lập chính sách release, deprecation và support.
+1. Distinguish **OpenAPI contract, generated client, HTTP transport, and SDK façade**.
+2. Choose intentionally between code generation and hand-authoring, pin generator versions, and enforce reproducible builds.
+3. Design HTTP status, auth, timeout, redirect, retry, idempotency, ETag, and pagination handling in a Java client.
+4. Establish contract, compatibility, security, and CI testing for generated code.
+5. Define responsibilities across the API team, SDK maintainers, and SDK consumers; establish release, deprecation, and support policies.
 
-## 2. SDK gồm những tầng nào?
+## 2. What Layers Make Up an SDK?
 
 ~~~mermaid
 flowchart TB
     A["API contract: OpenAPI + examples + policy"] --> B["Pinned generator + config"]
-    B --> C["Generated: DTO, endpoints, serialization"]
+    B --> C["Generated: DTOs, endpoints, serialization"]
     C --> D["Transport: TLS, auth, timeouts, errors"]
     D --> E["Handwritten façade: safe workflows"]
-    E --> F["App Java/Spring hoặc client khác"]
+    E --> F["Java/Spring app or other client"]
     G["Contract / integration / compatibility tests"] --> A
     G --> C
     G --> D
@@ -50,48 +50,48 @@ flowchart TB
     H["API + SDK maintainers: version, release, support"] --> G
 ~~~
 
-| Tầng | Công việc chính | Ranh giới trách nhiệm |
+| Layer | Core work | Responsibility boundary |
 |---|---|---|
-| **OpenAPI & HTTP contract** | Paths, schemas, operationId, status, headers, security, error model | **API owner** sở hữu sự thật trên wire |
-| **Generated models/API stubs** | Type mapping, JSON codecs, method signatures, request builders | **Generator output** có thể tái tạo; không vá trực tiếp |
-| **Transport/runtime** | TLS, token provider, connection pool, timeouts, redirect, retry, logging | SDK maintainer cần kiểm thử và kiểm soát |
-| **SDK façade** | Iterator phân trang, thao tác có điều kiện, mapping lỗi, cancellation | API developer experience và ergonomics |
-| **Release artifacts** | Version, binary/source package, docs, SBOM, checksum | SDK owner và CI/release pipeline |
-| **Consumers** | Cấu hình credentials, xử lý business conflict, nâng version | App team sử dụng đúng contract |
+| **OpenAPI & HTTP contract** | Paths, schemas, operationId, statuses, headers, security, error model | **API owner** owns wire truth |
+| **Generated models/API stubs** | Type mapping, JSON codecs, method signatures, request builders | **Generator output** is regenerable; do not patch directly |
+| **Transport/runtime** | TLS, token provider, connection pool, timeouts, redirects, retries, logging | SDK maintainer must test and control |
+| **SDK façade** | Pagination iterators, conditional operations, error mapping, cancellation | API developer experience and ergonomics |
+| **Release artifacts** | Versions, binary/source packages, docs, SBOM, checksums | SDK owner and CI/release pipeline |
+| **Consumers** | Configuring credentials, handling business conflicts, upgrading versions | App teams following the contract |
 
-Không phải mọi dự án cần năm lớp tách thành năm thư viện. SDK nhỏ có thể gói chung transport và façade; điều bắt buộc là **trách nhiệm rõ** và **mã sinh không trở thành nơi sửa tay không kiểm soát**.
+Not every project needs five layers split across five libraries. A small SDK may bundle transport and façade together; what is mandatory is **clear accountability** and ensuring **generated code never becomes an uncontrolled place for manual edits**.
 
-### 2.1. Client sinh tự động khác thư viện ứng dụng
+### 2.1. Auto-Generated Client vs. Application Library
 
-- **Generated client:** phương thức HTTP và các kiểu dữ liệu từ OpenAPI; thường đưa operationId, path/query/body/response thành code.
-- **SDK:** generated client **cộng** defaults an toàn, error handling, pagination, auth integration, docs, tests, versioning và support policy.
-- **Ứng dụng gọi SDK:** sở hữu business workflow, loại data cần lấy, user consent, quy tắc retry phía nghiệp vụ và tenant context của chính mình.
+- **Generated client:** HTTP methods and data types derived from OpenAPI; typically turns `operationId`, path/query/body/responses into code.
+- **SDK:** generated client **plus** safe defaults, error handling, pagination, auth integration, docs, tests, versioning, and a support policy.
+- **Application calling the SDK:** owns business workflows, what data to fetch, user consent, business-level retry rules, and its own tenant context.
 
-Không để SDK tự quyết định “khách hàng có được phép đọc đơn hàng này không”. **Server luôn thực thi authentication/authorization theo principal, tenant và object.** SDK có thể giúp truyền token/scope đúng, nhưng không phải một biện pháp bảo mật thay server.
+Never let the SDK decide "is this customer allowed to read this order?". **The server always enforces authentication/authorization by principal, tenant, and object.** An SDK can help pass proper tokens/scopes, but it is never a security control replacing the server.
 
-## 3. Khi nào nên generate, khi nào nên viết tay?
+## 3. When to Generate vs. When to Hand-Write?
 
-| Tình huống | Generate có lợi | Phần vẫn cần thiết kế |
+| Scenario | Where generation helps | What still needs design |
 |---|---|---|
-| API có hàng chục resource và JSON schema rõ | Giảm boilerplate, kiểu nhất quán | operationId, lỗi, optional/null semantics |
-| Nhiều ngôn ngữ (Java, TypeScript, Python) | Dùng chung OpenAPI làm source of truth | Mỗi runtime có idiom/transport khác nhau |
-| CRUD cơ bản, pagination có contract ổn định | Path/query/body mapping nhanh | Iterator an toàn, page limit, cancellation |
-| Streaming/file upload/download lớn | Có thể sinh signature/headers | Streaming/rewind/resume, file limits, không buffer vô hạn |
-| OAuth2/OIDC, rotating keys, mTLS | Khai báo security schemes | Token provider, TLS/redirect/rotation thực tế |
-| Retry, ETag và idempotent commands | Sinh header parameters | **Chính sách** replay, delay, deadline, conflict |
-| Legacy API có schema mơ hồ | Sinh code có thể ít giá trị | Bổ sung contract tests/tài liệu hoặc adapter viết tay |
+| API with dozens of resources and clear JSON schemas | Reduces boilerplate, consistent types | `operationId`, errors, optional/null semantics |
+| Multiple languages (Java, TypeScript, Python) | Shared OpenAPI as source of truth | Each runtime has distinct idioms/transports |
+| Basic CRUD, stable pagination contract | Fast path/query/body mapping | Safe iterators, page limits, cancellation |
+| Large streaming/file upload/download | May generate signatures/headers | Streaming/rewind/resume, file limits, no unbounded buffering |
+| OAuth2/OIDC, rotating keys, mTLS | Declares security schemes | Actual token provider, TLS/redirect/rotation |
+| Retries, ETags, and idempotent commands | Generates header parameters | Replay **policy**, delays, deadlines, conflicts |
+| Legacy API with vague schemas | Generation may add little value | Add contract tests/docs or a handwritten adapter |
 
-**Nguyên tắc:** generate cho phần **có thể mô tả đầy đủ và lặp lại bằng schema**; viết tay cho phần **policy và trải nghiệm có ngữ cảnh**. Không viết tay lại toàn bộ DTO chỉ vì generator thiếu một tiện ích nhỏ; cũng không nhét logic security phức tạp vào template generator chưa được quản trị.
+**Rule of thumb:** generate what can be **fully and repetitively described by schemas**; hand-write **policy and contextual ergonomics**. Do not hand-write every DTO just because a generator lacks one small helper; likewise, never cram complex security logic into ungoverned generator templates.
 
-### 3.1. Không để SDK che mất ngữ nghĩa HTTP
+### 3.1. Do Not Hide HTTP Semantics Behind the SDK
 
-Hãy giữ khả năng đọc tối thiểu `status`, `headers` (nhất là `ETag`, `Location`, `Retry-After`, `Link`) và response errors. Một method `createOrder()` chỉ trả `OrderResponse` nhưng xóa `Location`, `ETag` sẽ hạn chế client xử lý resource mới, optimistic concurrency hoặc polling.
+Preserve access to at least `status`, `headers` (especially `ETag`, `Location`, `Retry-After`, `Link`), and response errors. A `createOrder()` method that only returns `OrderResponse` while discarding `Location` and `ETag` handicaps clients handling new resources, optimistic concurrency, or polling.
 
-API sinh có thể cung cấp method dạng `...WithHttpInfo(...)`, `ApiResponse<T>` hoặc response wrapper tùy generator/runtime; **đừng giả định tên method giống nhau giữa các generator**. Trước khi chốt SDK public API, kiểm thử những dữ liệu nào còn khả dụng sau khi generated transport deserialize body.
+Generated APIs may offer `...WithHttpInfo(...)`, `ApiResponse<T>`, or response wrappers depending on the generator/runtime; **never assume method names are identical across generators**. Before finalizing the SDK's public API, verify what metadata remains accessible after generated transport deserializes the body.
 
-## 4. OpenAPI là hợp đồng đầu vào, không phải hình minh họa
+## 4. OpenAPI Is the Input Contract, Not an Illustration
 
-Ví dụ phần cốt lõi của một API Orders dùng OpenAPI 3.1. Các đường dẫn, media types, headers và HTTP statuses đều cần khớp với server đang chạy:
+Example core of an Orders API using OpenAPI 3.1. Paths, media types, headers, and HTTP statuses must all match the running server:
 
 ~~~yaml
 openapi: 3.1.0
@@ -114,7 +114,7 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: Trang đơn hàng
+          description: Orders page
           content:
             application/json:
               schema: {$ref: '#/components/schemas/OrderPage'}
@@ -133,7 +133,7 @@ paths:
             schema: {$ref: '#/components/schemas/CreateOrderRequest'}
       responses:
         '201':
-          description: Đã tạo đơn
+          description: Order created
           headers:
             Location:
               required: true
@@ -161,7 +161,7 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: Chi tiết đơn
+          description: Order details
           headers:
             ETag:
               schema: {type: string}
@@ -169,7 +169,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Order'}
         '304':
-          description: Không đổi; không có response body
+          description: Unchanged; no response body
           headers:
             ETag:
               schema: {type: string}
@@ -189,7 +189,7 @@ paths:
             schema: {$ref: '#/components/schemas/PatchOrderNote'}
       responses:
         '200':
-          description: Đã cập nhật
+          description: Updated
           headers:
             ETag:
               schema: {type: string}
@@ -232,7 +232,7 @@ components:
         nextCursor: {type: [string, 'null']}
   responses:
     Problem:
-      description: Lỗi theo RFC 9457
+      description: Error per RFC 9457
       content:
         application/problem+json:
           schema:
@@ -245,15 +245,15 @@ components:
               code: {type: string}
 ~~~
 
-Đây là **hợp đồng mẫu, không phải toàn bộ API thực thi**. Nếu server còn trả `401/403/429/500`, thêm chúng vào spec; security schemes và status phải khớp server. `readOnly` của OpenAPI không thay field-level authorization; server phải bác request thay đổi field server-owned. `additionalProperties: false` nên khớp cách server xử lý unknown input thay vì để client sinh code tự quyết policy.
+This is a **sample contract, not an entire executable API**. If the server also returns `401/403/429/500`, add them to the spec; security schemes and statuses must match the server. OpenAPI's `readOnly` does not replace field-level authorization; the server must reject requests modifying server-owned fields. `additionalProperties: false` should match how the server handles unknown input rather than letting generated client code dictate policy.
 
-## 5. Thiết kế spec để client sinh ra có thể dùng được
+## 5. Designing the Spec So Generated Clients Are Usable
 
-**Spec hợp lệ về cú pháp chưa đủ.** Tên, kiểu và quy tắc tương thích trên wire sẽ quyết định mức độ ổn định của các SDK.
+**A syntactically valid spec is not enough.** Names, types, and wire compatibility rules determine how stable SDKs will be.
 
-### 5.1. `operationId`, tags và tên model là API bề mặt của SDK
+### 5.1. `operationId`, Tags, and Model Names Are the SDK's Public Surface
 
-Một generator có thể biến:
+A generator may transform:
 
 ~~~yaml
 get:
@@ -261,75 +261,75 @@ get:
   tags: [Orders]
 ~~~
 
-thành lời gọi gần giống `OrdersApi.getOrder(...)`. Nếu đổi `operationId` thành `getSingleOrder` dù HTTP path vẫn y nguyên, **source code người dùng có thể không biên dịch** sau khi regenerate SDK. Vì thế:
+into a call resembling `OrdersApi.getOrder(...)`. Renaming `operationId` to `getSingleOrder` even while the HTTP path stays identical **can break user source compilation** after regenerating the SDK. Therefore:
 
-- Mỗi operation có **operationId duy nhất, ổn định**, theo quy ước động từ + resource (`listOrders`, `getOrder`, `createOrder`, `updateOrderNote`).
-- Tags/namespace, model names, trường bắt buộc và phân cấp package cần được review như **public API**.
-- Không đặt model tên `Object`, `ApiResponse`, `Request` quá chung chung gây đụng tên trong Java/TypeScript.
-- Chọn một phong cách URI/resource và versioning nhất quán; không để generator tự quyết REST design.
+- Give every operation a **unique, stable `operationId`** following verb + resource conventions (`listOrders`, `getOrder`, `createOrder`, `updateOrderNote`).
+- Review tags/namespaces, model names, required fields, and package hierarchies as **public API**.
+- Avoid overly generic model names like `Object`, `ApiResponse`, or `Request` that collide in Java/TypeScript.
+- Choose a consistent URI/resource style and versioning scheme; never let the generator dictate REST design.
 
-### 5.2. Required, optional, nullable và missing không giống nhau
+### 5.2. Required, Optional, Nullable, and Missing Are Not the Same
 
-Với JSON:
+In JSON:
 
 ~~~json
 {"deliveryNote": null}
 ~~~
 
-khác với:
+differs from:
 
 ~~~json
 {}
 ~~~
 
-Nhất là với PATCH, **vắng mặt** có thể nghĩa là “giữ nguyên” còn `null` nghĩa là “xóa ghi chú”. Trong OpenAPI 3.1/JSON Schema, `required` quyết định property phải xuất hiện, còn `type: [string, 'null']` quyết định giá trị null có hợp lệ. Một số generator biểu diễn:
+Especially with PATCH, **absent** can mean "keep unchanged" while `null` means "clear the note". In OpenAPI 3.1/JSON Schema, `required` governs whether a property must be present, while `type: [string, 'null']` governs whether `null` is a valid value. Some generators map:
 
-- Java `String` và `null` cho cả “không có field” lẫn “field=null” → **mất thông tin** nếu không có wrapper/flag/JsonNullable.
-- Kotlin nullable type, TypeScript optional property và JSON `null` với ngữ nghĩa khác nhau.
-- `Optional<T>` có thể vẫn không phân biệt ba trạng thái nếu không thiết kế serializer phù hợp.
+- Java `String` and `null` for both "field absent" and "field=null" → **information loss** without a wrapper/flag/`JsonNullable`.
+- Kotlin nullable types, TypeScript optional properties, and JSON `null` with differing semantics.
+- `Optional<T>` may still fail to distinguish all three states unless an appropriate serializer is designed.
 
-Đối với PATCH cần giữ ranh giới **absent / null / value**, hãy test serialization thật của generated model chứ không chỉ nhìn signature. Nếu generator không biểu diễn được, tạo DTO/patch builder riêng trong façade với một loại tri-state hoặc JSON patch document đã kiểm soát; đừng âm thầm gửi `null` cho field vắng mặt.
+For PATCHes that must preserve the **absent / null / value** boundary, test actual serialization of the generated model rather than judging from signatures alone. If the generator cannot represent it, build a dedicated DTO/patch builder in the façade with a tri-state type or controlled JSON patch document; never silently send `null` for omitted fields.
 
-### 5.3. Date, decimal, enum và binary
+### 5.3. Dates, Decimals, Enums, and Binary
 
-| Trường | Sai lầm dễ gặp | Quyết định cần ghi trong contract |
+| Field | Common pitfall | Decision to record in contract |
 |---|---|---|
-| Timestamp | Serialize bằng timezone local; mất offset | `date-time` theo RFC 3339/ISO 8601, UTC/offset rõ |
-| Tiền | Dùng `double`, sai số khi cộng/trừ | Decimal dưới dạng string + scale hoặc integer minor units, có currency |
-| Enum | Client cũ crash khi server thêm giá trị | Chiến lược unknown value/fallback được test |
-| ID | Dùng số quá lớn trong JavaScript, mất precision | String cho opaque identifiers |
-| Binary/file | Buffer toàn file trong RAM | Streaming API, size limits, MIME và checksum |
-| `oneOf`/discriminator | Generator chọn sai subtype | Schema đủ rõ, test từng subtype |
-| URL/`Location` | SDK tự ghép URI và forward Bearer | URI reference hợp lệ và origin policy |
+| Timestamp | Serializing in local time zone; dropping offset | RFC 3339/ISO 8601 `date-time`, explicit UTC/offset |
+| Money | Using `double`, arithmetic rounding bugs | Decimal string + scale or integer minor units with currency |
+| Enum | Old clients crash when server adds a value | Tested unknown-value/fallback strategy |
+| ID | Numbers too large for JavaScript, precision loss | String for opaque identifiers |
+| Binary/file | Buffering entire file in RAM | Streaming API, size limits, MIME, and checksums |
+| `oneOf`/discriminator | Generator picks wrong subtype | Explicit schemas, test every subtype |
+| URL/`Location` | SDK auto-resolves URI and forwards Bearer | Valid URI reference and origin policy |
 
-**Không đổi kiểu trên wire chỉ vì type mapping của một generator “trông đẹp hơn”.** Nếu SDK Java cần `BigDecimal` nhưng contract hiện trả numeric JSON có precision semantics chưa rõ, phải xử lý ở hợp đồng/API owner, không chỉ vá type ở SDK.
+**Never change a wire type just because one generator's type mapping "looks nicer".** If a Java SDK needs `BigDecimal` while the current contract returns JSON numbers with unclear precision semantics, fix it at the contract/API owner level, not merely by patching the SDK type.
 
-### 5.4. Response headers và vấn đề empty-body
+### 5.4. Response Headers and the Empty-Body Problem
 
-Kiểm tra generator phân biệt `204 No Content`, `304 Not Modified` và `200` có body. Java client không được deserialize `304` thành `Order` từ body rỗng. `201 Location` và `202 Accepted` + operation monitor cần truy cập raw response headers; `429 Retry-After` có thể ở response lỗi và phải được giữ lại trong error type.
+Verify that the generator distinguishes `204 No Content`, `304 Not Modified`, and `200` with a body. A Java client must never attempt to deserialize `304` into `Order` from an empty body. `201 Location` and `202 Accepted` + operation monitors require access to raw response headers; `429 Retry-After` arrives on error responses and must be preserved on the error type.
 
-Nếu frontend chạy trên browser, `Access-Control-Expose-Headers` còn quyết định JavaScript có đọc `ETag/Location` được không; sinh SDK TypeScript không thể vượt qua cơ chế Fetch/CORS của browser.
+For browser frontends, `Access-Control-Expose-Headers` also determines whether JavaScript can read `ETag/Location`; generating a TypeScript SDK cannot bypass browser Fetch/CORS rules.
 
-## 6. Sinh mã theo cách tái lập được và kiểm soát dependency
+## 6. Reproducible Code Generation and Dependency Control
 
-Luồng đúng:
+Proper workflow:
 
 ~~~text
-Thay đổi OpenAPI
-    ↓ lint + validate + diff tương thích
+OpenAPI change
+    ↓ lint + validate + compatibility diff
 Pin generator version + templates + config + runtime dependencies
-    ↓ generate vào thư mục riêng
+    ↓ generate into separate directory
 Review generated diff + smoke build/test
     ↓ test server contract, integration, security
 Publish signed/reproducible artifact + changelog + docs
-    ↓ hỗ trợ versions và thông báo migration
+    ↓ support versions and publish migration notices
 ~~~
 
-Không để mỗi lập trình viên dùng generator mới nhất trên máy cá nhân khiến cùng một spec tạo ra code khác nhau. **Khóa phiên bản generator, template tùy biến, ngôn ngữ/library flavor, serialization settings và dependency lockfiles**. Nếu chạy generator qua container, cân nhắc pin immutable digest, không chỉ `latest`.
+Never let each developer run whatever latest generator is on their laptop, producing different code from the same spec. **Pin generator versions, custom templates, language/library flavors, serialization settings, and dependency lockfiles.** If running the generator via containers, consider pinning immutable digests rather than `latest`.
 
-### 6.1. Cấu hình Maven minh họa
+### 6.1. Illustrative Maven Configuration
 
-Ví dụ build Java client qua OpenAPI Generator Maven Plugin. Dự án thực cần thay `X.Y.Z` bằng **phiên bản đã kiểm chứng và khóa cố định**; không để biến version tự cập nhật:
+Example building a Java client with the OpenAPI Generator Maven Plugin. Real projects must replace `X.Y.Z` with a **verified, pinned version**; never leave version variables floating:
 
 ~~~xml
 <properties>
@@ -362,30 +362,30 @@ Ví dụ build Java client qua OpenAPI Generator Maven Plugin. Dự án thực c
 </build>
 ~~~
 
-Các đường dẫn/tên package là ví dụ, **không yêu cầu bạn tạo thêm tệp trong nhiệm vụ này**. Các option được hỗ trợ và thư viện HTTP mặc định phụ thuộc version/generator; chọn, document và khóa chúng sau khi thử compile/test. Có thể generate dưới `target/` hoặc một thư mục riêng để dễ phân biệt mã sinh và mã tay. Với Gradle dùng plugin tương đương và dependency locking.
+Paths/package names are illustrative and **do not require creating extra files in this exercise**. Supported options and default HTTP libraries depend on the generator/version; choose, document, and pin them after compiling and testing. You can generate under `target/` or a separate directory to keep generated code distinct from handwritten code. In Gradle, use the equivalent plugin with dependency locking.
 
-### 6.2. Có commit generated code vào Git không?
+### 6.2. Should Generated Code Be Committed to Git?
 
-Hai lựa chọn hợp lý:
+Two reasonable options:
 
-| Cách | Lợi ích | Rủi ro và kiểm soát |
+| Approach | Benefits | Risks and controls |
 |---|---|---|
-| Commit code sinh vào repository SDK | Reviewer thấy diff, consumers không cần generator | Git diff lớn, không sửa tay, CI regenerate kiểm diff sạch |
-| Generate trong CI/build | Tránh lưu hàng nghìn dòng generated | Toolchain phải pin, build offline/reproducible, artifact có provenance |
+| Commit generated code to SDK repo | Reviewers see diffs, consumers need no generator | Large Git diffs, no manual edits, CI regenerates to assert clean diff |
+| Generate during CI/build | Avoids storing thousands of generated lines | Toolchain must be pinned, offline/reproducible builds, artifact provenance |
 
-Không có lựa chọn đúng cho mọi dự án. Bất kể cách nào, **cùng OpenAPI + cùng generator/config phải tạo cùng public SDK behavior**. Một CI job có thể regenerate trong thư mục sạch và so sánh checksum/diff, thất bại nếu đầu ra không khớp artifact đã review. Cẩn thận timestamp, line ending, encoding và file ordering không ổn định.
+Neither choice fits every project. Either way, **the same OpenAPI + same generator/config must yield identical public SDK behavior**. A CI job can regenerate in a clean directory and compare checksums/diffs, failing if the output diverges from the reviewed artifact. Watch out for embedded timestamps, line endings, encodings, and non-deterministic file ordering.
 
-### 6.3. Supply chain và giấy phép
+### 6.3. Supply Chain and Licensing
 
-Mã sinh thường mang các runtime libraries/HTTP client/JSON libraries; cần theo dõi CVE, licenses, transitive dependencies, SBOM và nguồn generator/templates. Không download templates từ URL không kiểm soát trong CI, không chạy plugin `latest` không pin, không publish package từ laptop với credentials cá nhân.
+Generated code brings along runtime, HTTP client, and JSON libraries; monitor CVEs, licenses, transitive dependencies, SBOMs, and generator/template sources. Never download templates from untrusted URLs in CI, never run unpinned `latest` plugins, and never publish packages from a personal laptop with personal credentials.
 
-Thư viện SDK Java nên công bố version Java tối thiểu, Jakarta/Javax compatibility, Spring/HTTP library requirements, Maven coordinates, quy tắc shading nếu có, và việc dùng dependency nào là transitive. Tránh kéo nhiều HTTP client stack cồng kềnh chỉ vì generator chọn flavor mặc định.
+A Java SDK library should publish its minimum Java version, Jakarta/Javax compatibility, Spring/HTTP library requirements, Maven coordinates, shading rules if any, and which dependencies are transitive. Avoid pulling in multiple bloated HTTP client stacks simply because a generator picked a heavy default flavor.
 
-## 7. Java SDK façade: giữ generated code có thể thay thế
+## 7. Java SDK Façade: Keeping Generated Code Replaceable
 
-Ví dụ một lớp application-facing `OrderSdk` cần đọc `ETag` và PATCH có điều kiện. Ta định nghĩa **port ổn định do đội SDK sở hữu**; adapter phía sau port gọi **generated client thật**. Mẫu này giúp test lỗi/headers mà không khóa người dùng vào tên class/phương thức cụ thể của generator.
+Consider an application-facing `OrderSdk` class that needs to read `ETag` and perform conditional PATCHes. We define a **stable port owned by the SDK team**; an adapter behind the port calls **the actual generated client**. This pattern allows testing errors and headers without coupling users to specific generator class/method names.
 
-### 7.1. Contract của adapter
+### 7.1. Adapter Contract
 
 ~~~java
 import java.util.*;
@@ -412,9 +412,9 @@ interface OrdersPort {
 }
 ~~~
 
-`OrdersPort` và `SdkHttpResponse` là **interface/record tự thiết kế**, **không phải tên class mặc định của OpenAPI Generator**. Adapter hiện thực chúng bằng generated `OrdersApi` và method nhận raw status/headers của **generator/library đã chọn**. Như vậy một lần nâng generator không buộc mọi application import một bộ method mới. Khi chuyển đoạn minh họa thành mã thật, đặt **mỗi `public record` vào tệp `.java` riêng** theo quy tắc Java; các type nội bộ như `NotePatch`/`OrdersPort` có thể giữ package-private nếu không cần công bố.
+`OrdersPort` and `SdkHttpResponse` are **custom-designed interfaces/records**, **not default OpenAPI Generator class names**. The adapter implements them using the generated `OrdersApi` and raw status/header methods of **the chosen generator/library**. That way, upgrading the generator does not force every application to import a brand-new method signature. When turning illustrative code into real code, place **each `public record` in its own `.java` file** per Java rules; internal types like `NotePatch`/`OrdersPort` can remain package-private if not meant to be public.
 
-### 7.2. Façade không làm mất ETag và status
+### 7.2. Façade That Never Drops ETag or Status
 
 ~~~java
 import java.util.Objects;
@@ -507,11 +507,11 @@ class SdkNotFoundException extends SdkHttpException {
 }
 ~~~
 
-Đây là **lát cắt minh họa Java 17**, giả định port trả `SdkHttpResponse` cả với 4xx. Generated clients thường **ném exception** cho non-2xx, nên adapter phải chuyển generated exception về `status/headers/body` mà không nuốt `Retry-After` hoặc `application/problem+json`. `isStrongTag` chỉ minh họa kiểm cú pháp bao ngoài; parser HTTP hoàn chỉnh phải dùng khi hỗ trợ danh sách ETags/`*`/escaping theo RFC 9110.
+This is an **illustrative Java 17 slice**, assuming the port returns `SdkHttpResponse` even for 4xx responses. Generated clients typically **throw exceptions** on non-2xx responses, so the adapter must translate generated exceptions into `status/headers/body` without swallowing `Retry-After` or `application/problem+json`. `isStrongTag` here only checks outer quote syntax; use a full HTTP parser when supporting ETag lists/`*`/escaping per RFC 9110.
 
-Đối với PATCH thật, cần contract xử lý `null` và omitted fields, validate note length, tenant/owner trên server và test request body. Nếu caller nắm `VersionedOrder` cũ, façade **giữ If-Match** thay vì tự tải tag mới rồi ghi đè trái ý người dùng. Sau 412, caller phải reload, so sánh thay đổi và quyết định cập nhật lại.
+For real PATCHes, add a contract handling `null` vs. omitted fields, validate note length, enforce tenant/owner on the server, and test request bodies. When the caller holds a stale `VersionedOrder`, the façade **keeps `If-Match`** rather than silently fetching a new tag and overwriting against the user's intent. After 412, the caller must reload, compare changes, and decide whether to update again.
 
-### 7.3. Chọn cách tích hợp vào Spring
+### 7.3. Spring Integration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -526,26 +526,26 @@ class OrdersSdkConfiguration {
 }
 ~~~
 
-`generatedOrdersAdapter` là bean được đội SDK hiện thực bằng generated transport đã chọn; ví dụ không giả định generated class có constructor hoặc method cố định. Trong ứng dụng Spring, có thể tiêm `TokenProvider` theo **mỗi service audience**, HTTP client pool và base URL cấu hình; đừng dùng global static token hoặc global mutable base URL cho nhiều tenant.
+`generatedOrdersAdapter` is a bean implemented by the SDK team wrapping the chosen generated transport; the example assumes no fixed constructor or method on the generated class. In a Spring app, inject a `TokenProvider` scoped **per service audience**, an HTTP client pool, and a configured base URL; never use a global static token or global mutable base URL across multiple tenants.
 
-**Luồng trách nhiệm:** API team duy trì `/v1/orders` và response headers; SDK maintainer duy trì `OrdersPort` adapter, façade/errors/tests; application gọi `OrderSdk` và xử lý conflict theo nghiệp vụ. Chỉ bên server biết quyền cập nhật object cuối cùng, không phải façade.
+**Flow of responsibility:** the API team maintains `/v1/orders` and response headers; SDK maintainers maintain the `OrdersPort` adapter, façade/errors/tests; the application calls `OrderSdk` and handles business conflicts. Only the server knows final object-update authorization, never the façade.
 
-## 8. Transport và bảo mật: hợp đồng không thể “sinh hộ”
+## 8. Transport and Security: Policies Cannot Be "Auto-Generated"
 
-SDK mặc định có ảnh hưởng trực tiếp tới bảo mật production. Trước khi publish, chốt các policy có thể kiểm thử:
+SDK defaults directly affect production security. Before publishing, lock down testable policies:
 
-| Chủ đề | Mặc định an toàn | Lỗi phổ biến |
+| Topic | Safe default | Common mistake |
 |---|---|---|
-| Base URL | HTTPS, allowlist/config tin cậy, chặn HTTP ngoài test | Cho endpoint URL tùy ý rồi gửi token |
-| TLS | Verify certificate và hostname, trust store chuẩn | `trust-all`/`HostnameVerifier` luôn đúng |
-| Bearer token | Provider đúng audience/scope; token ngắn hạn | Hardcode token, log Authorization |
-| OAuth2 refresh | Retry auth flow có giới hạn, single-flight khi cần | 401 loop/refresh storm |
-| Redirect | Không chuyển credentials qua origin khác; policy rõ 301/302/303/307/308 | Auto-follow 307 đến host không tin cậy cùng body và Bearer |
-| Cookie | `HttpOnly/Secure/SameSite` khi dùng browser session | Coi `Set-Cookie` là header JS có thể đọc |
-| Logging | Redact token, cookies, signed URL, request body PII | Log nguyên request/response khi debug |
-| Proxy/mTLS | Cấu hình riêng, không nhập proxy auth với API auth | Gửi `Proxy-Authorization` sai đích |
+| Base URL | HTTPS, allowlist/trusted config, block plain HTTP outside tests | Allowing arbitrary endpoint URLs and sending tokens there |
+| TLS | Verify certificates and hostnames, standard trust store | `trust-all` / always-true `HostnameVerifier` |
+| Bearer token | Provider scoped to right audience/scopes; short-lived tokens | Hardcoding tokens, logging Authorization |
+| OAuth2 refresh | Bounded auth retry flow, single-flight when needed | 401 loop / refresh storm |
+| Redirect | Never forward credentials across origins; explicit policy for 301/302/303/307/308 | Auto-following 307 to untrusted host with body and Bearer |
+| Cookie | `HttpOnly/Secure/SameSite` when using browser sessions | Treating `Set-Cookie` as a JS-readable header |
+| Logging | Redact tokens, cookies, signed URLs, PII request bodies | Logging full raw requests/responses during debugging |
+| Proxy/mTLS | Separate config; never confuse proxy auth with API auth | Sending `Proxy-Authorization` to the wrong target |
 
-Ví dụ tạo HTTP client nền cho một adapter **không tự follow redirect**:
+Example creating an underlying HTTP client for an adapter **that never auto-follows redirects**:
 
 ~~~java
 import java.net.http.HttpClient;
@@ -557,33 +557,33 @@ HttpClient transport = HttpClient.newBuilder()
     .build();
 ~~~
 
-Điều này chưa phải một SDK hoàn chỉnh: còn request deadline, cancellation, pool sizing, TLS policy và token provider. Với Java 17 `HttpClient`, setting timeout của `HttpRequest` kiểm từng request; tổng deadline qua nhiều attempts/redirects là trách nhiệm khác. Với Spring `RestClient` (đồng bộ) hoặc `WebClient` (reactive), cách đặt connector, refresh/token-scoping và timeout phụ thuộc HTTP client dưới lớp Spring; không giả định default phù hợp.
+This is not yet a complete SDK: request deadlines, cancellation, pool sizing, TLS policy, and a token provider are still needed. With Java 17 `HttpClient`, `HttpRequest` timeout governs each attempt; total deadline across attempts/redirects is a separate responsibility. With Spring `RestClient` (synchronous) or `WebClient` (reactive), connector setup, token refresh/scoping, and timeouts depend on the underlying HTTP client; never assume defaults are appropriate.
 
-### 8.1. Browser SDK và Java server SDK khác nhau
+### 8.1. Browser SDKs and Java Server SDKs Differ
 
-Một SDK TypeScript chạy trong browser chịu **CORS**: `Access-Control-Allow-Origin`, preflight `Allow-Headers` khi gửi `Authorization/If-Match`, `Expose-Headers` khi đọc `ETag/Location`; `Set-Cookie` không đọc được qua `Response.headers`. Java backend client **không chịu browser CORS**, nhưng vẫn phải kiểm TLS, permission, redirects và secrets. Không dùng cùng lời khuyên “bật CORS” để chữa lỗi Java HttpClient.
+A TypeScript SDK running in a browser is subject to **CORS**: `Access-Control-Allow-Origin`, preflight `Allow-Headers` when sending `Authorization/If-Match`, `Expose-Headers` to read `ETag/Location`; `Set-Cookie` cannot be read via `Response.headers`. A Java backend client **is not subject to browser CORS**, yet still must enforce TLS, permissions, redirects, and secret safety. Never prescribe "enable CORS" to fix a Java `HttpClient` issue.
 
-Nếu app là native mobile/server-side và SDK mở rộng các redirect hợp lệ sang CDN tải file, hãy dùng **một HTTP client context khác** không mang Bearer của API cho signed URL. Signed URL là bearer capability: không log query signature, không forward URL qua analytics và giới hạn TTL/host theo contract.
+If an app is native mobile/server-side and the SDK follows valid redirects to a CDN for file downloads, use **a separate HTTP client context** that does not carry the API Bearer token for signed URLs. A signed URL is itself a bearer capability: never log query signatures, never send the URL through analytics, and enforce TTL/host bounds per contract.
 
-## 9. HTTP semantics trong SDK: giữ hành vi đúng thay vì “tiện”
+## 9. HTTP Semantics in SDKs: Preserve Correct Behavior Instead of "Convenience"
 
-| Tình huống | SDK nên làm | Điều không được tự làm |
+| Scenario | What the SDK should do | What it must never do automatically |
 |---|---|---|
-| `201 Created` + `Location` | Trả resource và link mới | Coi Location là redirect bắt buộc |
-| `202 Accepted` | Trả operation ID/monitor URI, trạng thái đang xử lý | Báo công việc hoàn tất ngay |
-| `204 No Content` | Trả kết quả không body đúng kiểu | Deserialize JSON rỗng gây lỗi |
-| `304 Not Modified` | Dùng cached representation *nếu có* và đúng policy | Coi 304 là 200 JSON mới |
-| `400` / `422` | Chuyển thành validation error có field/code đã lọc | Retry vô hạn vì HTTP không phải 2xx |
-| `401/403` | Dừng hoặc auth refresh hợp lệ **tối đa có giới hạn** | Thay token audience ngẫu nhiên, retry 403 |
-| `404` | Trả not-found theo policy | Tự tìm resource ở tenant khác |
-| `409` | Expose business conflict | Tự vượt conflict bằng replay |
-| `412` / `428` | Bảo toàn precondition, báo stale/missing ETag | Bỏ `If-Match` để request “thành công” |
-| `429` / `503` + `Retry-After` | Tôn trọng retry policy và deadline | Retry ngay gây retry storm |
-| `500/502/504` | Phân loại transient vs permanent, ghi trace ID | Che lỗi thành response rỗng |
+| `201 Created` + `Location` | Return the new resource and link | Treat Location as a mandatory redirect |
+| `202 Accepted` | Return operation ID/monitor URI and pending status | Report the work as completed immediately |
+| `204 No Content` | Return a typed empty result | Try to deserialize empty JSON and crash |
+| `304 Not Modified` | Use cached representation *if present* and valid per policy | Treat 304 as a fresh 200 JSON body |
+| `400` / `422` | Convert to validation error with filtered fields/codes | Retry infinitely just because status is non-2xx |
+| `401/403` | Stop or perform **strictly bounded** valid auth refresh | Swap token audiences arbitrarily, retry 403 |
+| `404` | Return not-found per policy | Search for the resource in another tenant |
+| `409` | Surface business conflict | Bypass conflict via automatic replay |
+| `412` / `428` | Preserve preconditions, surface stale/missing ETag | Strip `If-Match` to make the request "succeed" |
+| `429` / `503` + `Retry-After` | Honor retry policy and deadline | Retry immediately causing a retry storm |
+| `500/502/504` | Classify transient vs. permanent, record trace ID | Mask failures as empty responses |
 
-### 9.1. Error model có ích cho người dùng SDK
+### 9.1. Error Model Useful to SDK Users
 
-Nếu server trả:
+If the server returns:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -599,31 +599,31 @@ X-Request-Id: req_42
 }
 ~~~
 
-SDK nên giữ **status, code, request ID, retry-after nếu có và thông tin body được phép đọc**, nhưng không phản chiếu private fields/token vào exception message/log. `409` là business conflict nên **không mặc định retry chỉ vì có Retry-After**; retryability còn phụ thuộc operation contract. Header `Retry-After` có cả dạng delay-seconds lẫn HTTP-date; parser phải hỗ trợ cả hai khi tuyên bố tuân chuẩn.
+The SDK should preserve **status, code, request ID, retry-after if present, and safe readable body fields**, without reflecting private fields/tokens into exception messages or logs. `409` is a business conflict, so **do not automatically retry merely because `Retry-After` is present**; retryability also depends on the operation contract. The `Retry-After` header supports both delay-seconds and HTTP-date; parsers must support both when claiming compliance.
 
-### 9.2. Contract HTTP là nguồn quyết định
+### 9.2. The HTTP Contract Is the Decisive Source
 
-Không suy ra idempotency chỉ bằng “method này thường là POST/PUT”. `GET` là safe theo HTTP, `PUT`/`DELETE` có ngữ nghĩa idempotent, nhưng SDK phải biết request body có replay được không, server có `Idempotency-Key`/dedup với POST không, và redirect có thay đổi method/body không. Một attempt **bị timeout sau commit** có kết quả mơ hồ; không có retry policy nào biến việc commit đã xảy ra thành rollback.
+Never infer idempotency merely from "this method is usually POST/PUT". `GET` is safe per HTTP, `PUT`/`DELETE` carry idempotent semantics, yet the SDK must know whether the request body is replayable, whether the server supports `Idempotency-Key`/dedupe for POST, and whether redirects alter methods/bodies. An attempt that **times out after commit** has an ambiguous outcome; no retry policy can turn an already-committed action into a rollback.
 
-## 10. Retry, idempotency, deadline và kết quả không chắc chắn
+## 10. Retries, Idempotency, Deadlines, and Uncertain Outcomes
 
-SDK thường được kỳ vọng “tự ổn định mạng”, nhưng **retry không phải một vòng lặp catch Exception**. Một policy thực tế cần phối hợp **loại thao tác, trạng thái HTTP, khả năng replay body, deadline, server hint và idempotency contract**.
+SDKs are often expected to "stabilize the network automatically", yet **retry is not a catch-Exception loop**. A sound policy coordinates **operation type, HTTP status, body replayability, deadline, server hints, and idempotency contract**.
 
-| Operation | Retry khi timeout/503? | Điều kiện tiên quyết |
+| Operation | Retry on timeout/503? | Prerequisites |
 |---|---|---|
-| `GET /v1/orders/{id}` | Thường có thể, trong budget | Đọc an toàn; auth, deadline và backoff |
-| `GET` phân trang | Có thể, nhưng giữ nguyên cursor và query | Không tự nhảy trang, không dùng cursor tenant khác |
-| `POST /v1/orders` | Chỉ nếu contract hỗ trợ replay | Cùng `Idempotency-Key`, **cùng payload**/fingerprint |
-| `PATCH` với `If-Match` | Cẩn trọng | Nếu timeout có thể đã commit; readback/reconcile khi 412 |
-| Upload stream không rewind | Không tự replay | Resumable upload/checkpoint hoặc body replayable |
-| `401` token hết hạn | Có thể refresh **một lần** theo OAuth flow | Đúng audience, single-flight, không refresh 403 |
-| `429/503` | Có thể theo contract | Honor `Retry-After`, giới hạn attempts và deadline |
+| `GET /v1/orders/{id}` | Usually yes, within budget | Safe read; auth, deadline, and backoff |
+| `GET` paginated | Yes, keeping same cursor and query | Never jump pages or mix another tenant's cursor |
+| `POST /v1/orders` | Only if contract supports replay | Same `Idempotency-Key`, **same payload**/fingerprint |
+| `PATCH` with `If-Match` | With caution | Timeout may have committed; readback/reconcile on 412 |
+| Non-rewindable upload stream | Do not auto-replay | Resumable upload/checkpoint or replayable body |
+| `401` expired token | May refresh **once** per OAuth flow | Valid audience, single-flight, never refresh on 403 |
+| `429/503` | Yes per contract | Honor `Retry-After`, cap attempts and deadline |
 
-**Retry decision matrix** nên nêu rõ: lỗi connect trước khi gửi request, reset giữa lúc gửi body và timeout sau khi server xử lý **không có mức chắc chắn như nhau**. SDK có thể biết request chưa rời client trong một số lỗi, nhưng không suy từ mọi `IOException` rằng server chưa commit.
+**A retry decision matrix** should state that a connect failure before sending the request, a reset mid-body, and a timeout after server processing **do not carry equal certainty**. An SDK may know a request never left the client on certain failures, yet cannot conclude from every `IOException` that the server did not commit.
 
-### 10.1. `Idempotency-Key` là ranh giới server–client
+### 10.1. `Idempotency-Key` Is the Server–Client Boundary
 
-Ví dụ một attempt tạo đơn:
+Example order creation attempt:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -634,47 +634,47 @@ Authorization: Bearer <access-token>
 {"productId":"p_17","quantity":2}
 ~~~
 
-Nếu response mất, SDK retry cùng `Idempotency-Key` và **body y hệt theo contract canonicalization**, không tạo UUID mới cho attempt kế tiếp. Server cần lưu fingerprint và kết quả cùng ranh giới commit, phân biệt **cùng key + cùng payload** với **cùng key + payload khác**. Phải công bố TTL, status khi key đang `IN_PROGRESS`, behavior khi hết hạn và scoping theo tenant/client/operation.
+If the response is lost, the SDK retries with the same `Idempotency-Key` and **identical body per contract canonicalization**, never generating a new UUID for the next attempt. The server must store the fingerprint and outcome across commit boundaries, distinguishing **same key + same payload** from **same key + different payload**. Publish TTL, status when a key is `IN_PROGRESS`, behavior upon expiry, and scoping by tenant/client/operation.
 
-Một SDK Java có thể cung cấp hai API rõ ràng:
+A Java SDK can expose two clear APIs:
 
 ~~~java
 interface OrderCreation {
-    // SDK tự sinh key cho một LẦN gọi logical operation,
-    // và giữ nguyên key qua các transport attempts.
+    // SDK generates a key for ONE logical operation call,
+    // keeping it fixed across transport attempts.
     CreatedOrder create(CreateOrderRequest request);
 
-    // Caller truyền key để có thể retry qua process restart.
+    // Caller supplies the key to enable retries across process restarts.
     CreatedOrder createWithKey(
         CreateOrderRequest request, String idempotencyKey);
 }
 ~~~
 
-`CreatedOrder` và `CreateOrderRequest` là types công khai do SDK định nghĩa/chọn từ generated models. **Nếu SDK chỉ tạo key trong memory**, sau process crash caller không thể biết key cũ; phương thức `createWithKey` hoặc một operation monitor giúp workflow bền vững. Tuyệt đối không log key nếu môi trường coi key là dữ liệu nhạy cảm; ít nhất không để key trở thành metric label.
+`CreatedOrder` and `CreateOrderRequest` are public types defined or selected by the SDK from generated models. **If the SDK only generates keys in memory**, after a process crash the caller cannot recover the old key; `createWithKey` or an operation monitor makes the workflow durable. Never log keys if the environment treats keys as sensitive; at minimum, never use keys as metric labels.
 
-### 10.2. Backoff và tổng ngân sách
+### 10.2. Backoff and Total Budget
 
-Cho `maxAttempts=3`, per-attempt timeout 3 giây, toàn operation deadline 7 giây: dù còn attempts trên giấy, SDK không được tiếp tục khi deadline hết. Exponential backoff có jitter giảm retry storm:
+Given `maxAttempts=3`, per-attempt timeout 3 seconds, and overall operation deadline 7 seconds: even if attempts remain on paper, the SDK must stop once the deadline expires. Exponential backoff with jitter curbs retry storms:
 
 ~~~text
-attempt 1: ngay lập tức
-attempt 2: random trong [0, 200 ms] theo backoff policy
-attempt 3: random trong [0, 400 ms], nếu còn deadline
+attempt 1: immediately
+attempt 2: random in [0, 200 ms] per backoff policy
+attempt 3: random in [0, 400 ms], if deadline remains
 ~~~
 
-Đây là thông số **minh họa**, không mặc định cho mọi API. Nếu server trả `Retry-After: 5`, không thử lại sớm hơn khoảng thời gian được chỉ dẫn; nếu vượt overall deadline thì trả lỗi có thể xử lý, không chờ vô hạn. `Retry-After` cũng có thể là HTTP-date. Không retry mọi `404/409/412` chỉ vì chúng là non-2xx.
+These numbers are **illustrative**, not defaults for every API. If the server returns `Retry-After: 5`, do not retry earlier than indicated; if that exceeds the overall deadline, fail cleanly with a handleable error rather than waiting unboundedly. `Retry-After` can also be an HTTP-date. Never retry every `404/409/412` just because they are non-2xx.
 
-### 10.3. Cancellation và concurrency
+### 10.3. Cancellation and Concurrency
 
-SDK cần giới hạn in-flight requests, queue length, connection pool, body size; hỗ trợ cancellation qua `CompletableFuture`/reactive subscription khi runtime cho phép. Trong WebFlux, không `Thread.sleep` hoặc `block()` trên event-loop khi chờ retry; dùng operator phi chặn. Client hủy sau khi server nhận POST **không đảm bảo rollback**, vì thế idempotency/operation status vẫn cần thiết.
+SDKs must bound in-flight requests, queue lengths, connection pools, and body sizes; support cancellation via `CompletableFuture`/reactive subscriptions where runtime allows. In WebFlux, never call `Thread.sleep` or `block()` on an event-loop thread while waiting to retry; use non-blocking operators. Client cancellation after the server receives a POST **does not guarantee rollback**, which is why idempotency/operation status remain necessary.
 
-Telemetry của SDK nên có attempts, failures, backoff duration, pool saturation và logical operation ID theo log có kiểm soát; **không** thêm user ID, JWT, raw URL/query, request ID vào metrics labels. HTTP request counts và logical success counts là hai metric khác nhau.
+SDK telemetry should track attempts, failures, backoff duration, pool saturation, and logical operation IDs via controlled logging; **never** add user IDs, JWTs, raw URLs/queries, or request IDs into metric labels. HTTP request counts and logical success counts are two distinct metrics.
 
-## 11. Phân trang, batch, file: vì sao “method được sinh” chưa đủ
+## 11. Pagination, Batches, and Files: Why "Generated Methods" Are Not Enough
 
-### 11.1. Iterator phân trang phải có giới hạn và phát hiện vòng lặp
+### 11.1. Pagination Iterators Must Be Bounded and Detect Loops
 
-Server trả `GET /v1/orders?limit=20&cursor=...` với:
+The server responds to `GET /v1/orders?limit=20&cursor=...` with:
 
 ~~~json
 {
@@ -683,7 +683,7 @@ Server trả `GET /v1/orders?limit=20&cursor=...` với:
 }
 ~~~
 
-SDK có thể cung cấp hàm tiện ích đọc các trang, nhưng **không mặc định đọc toàn bộ vô hạn**:
+An SDK can provide a utility to traverse pages, yet **never load all pages unboundedly by default**:
 
 ~~~java
 import java.util.*;
@@ -723,44 +723,44 @@ final class OrderPaginator {
 }
 ~~~
 
-Đây là **bounded helper**, không phải streaming iterator thực sự; với dataset lớn, nên cung cấp `Iterator`/`Stream` hoặc reactive `Flux` tải trang theo nhu cầu, giới hạn buffer và cho phép hủy. Không đoán next cursor từ last ID nếu contract server không nói thế. Khi server dùng `Link: ...; rel="next"` thay vì `nextCursor` trong JSON, parser phải xử lý cú pháp Link đúng, và không forward credential sang origin ngoài allowlist.
+This is a **bounded helper**, not a true streaming iterator; for large datasets, provide a lazy `Iterator`/`Stream` or reactive `Flux` fetching pages on demand, bounding buffers, and supporting cancellation. Never guess the next cursor from the last ID unless the server contract specifies it. When the server uses `Link: ...; rel="next"` instead of JSON `nextCursor`, the parser must obey `Link` syntax and never forward credentials to origins outside an allowlist.
 
-### 11.2. File download/upload phải có API riêng
+### 11.2. File Downloads/Uploads Need Dedicated APIs
 
-Generated method trả `byte[]` cho file nhiều GB có thể gây `OutOfMemoryError`. SDK nên cung cấp streaming download/upload có:
+A generated method returning `byte[]` for multi-gigabyte files can trigger `OutOfMemoryError`. SDKs should provide streaming download/upload APIs with:
 
-- Bounded buffers, max bytes, read-idle timeout, checksums, cancellation.
-- `Content-Type` và `Content-Disposition` được validate; không dùng tên file từ server làm filesystem path chưa sanitize.
-- Range/resume hoặc multipart/upload session chỉ khi API hỗ trợ, gắn idempotency cho từng part.
-- Khi dùng signed download URL, **không gửi API Bearer token** sang storage origin; kiểm TLS, redirect và expiry.
-- HTTP `413 Payload Too Large`, `416 Range Not Satisfiable` hoặc checksum mismatch thành errors rõ ràng.
+- Bounded buffers, max bytes, read-idle timeouts, checksums, and cancellation.
+- Validated `Content-Type` and `Content-Disposition`; never use a server-supplied filename directly as an unsanitized filesystem path.
+- Range/resume or multipart upload sessions only when supported by the API, attaching idempotency per part.
+- When using signed download URLs, **never send the API Bearer token** to the storage origin; check TLS, redirects, and expiry.
+- Clear errors for HTTP `413 Payload Too Large`, `416 Range Not Satisfiable`, or checksum mismatches.
 
-### 11.3. Batch và partial success cần API có contract riêng
+### 11.3. Batches and Partial Success Need Dedicated Contract APIs
 
-Một `POST /v1/batches` có thể **atomic all-or-nothing** hoặc **best-effort**. SDK không được coi mọi status 2xx nghĩa là mọi item thành công. Nếu API trả `202`, trả operation handle có thể poll/cancel theo quyền; nếu API trả kết quả từng item, hãy biểu diễn typed per-item outcomes và idempotency. Không tự replay toàn batch sau timeout nếu từng item đã được xử lý một phần mà không có dedup contract.
+A `POST /v1/batches` endpoint may be **atomic all-or-nothing** or **best-effort**. SDKs must never assume every 2xx status means every item succeeded. If the API returns `202`, return an operation handle that can be polled/canceled per permissions; if the API returns per-item outcomes, model typed per-item results and idempotency. Never auto-replay an entire batch after a timeout if individual items may have been partially processed without a deduplication contract.
 
-## 12. Kiểm thử SDK: generator pass chưa phải quality gate
+## 12. Testing SDKs: Passing Generation Is Not a Quality Gate
 
-Một lần generate và compile thành công chỉ chứng minh một phần **syntactic compatibility**. Trước khi công bố bản SDK mới, cần kiểm **wire contract, serialization, hành vi chính sách, lỗi và khả năng nâng cấp**.
+Passing codegen and compilation only proves partial **syntactic compatibility**. Before releasing a new SDK version, verify **wire contracts, serialization, policy behavior, errors, and upgrade safety**.
 
-### 12.1. Kim tự tháp kiểm thử
+### 12.1. Testing Pyramid
 
-| Tầng | Điều cần chứng minh | Ví dụ |
+| Layer | What must be proven | Examples |
 |---|---|---|
-| OpenAPI lint/validate | Spec parse được, operationId duy nhất, schemas/response hợp lệ | CI parser + rule set |
-| Generation reproducibility | Cùng spec/tool/config sinh diff ổn định | Regenerate trong clean workspace, so output |
-| Build/package | Generated code compile, test, Java version được hỗ trợ | Maven/Gradle với dependency lock |
-| Serialization | Missing/null, enum unknown, time/decimal, polymorphism | Golden JSON snapshots, round-trip |
-| HTTP adapter | Status, headers, Problem Details, CORS nếu browser | Fake HTTP server/WireMock/MockWebServer |
-| SDK policy | Token/redirect/retry/idempotency/timeout/pagination | Unit test với fake clock/transport |
-| Consumer contract | New SDK với server cũ/mới; SDK cũ với server mới | Compatibility matrix |
-| End-to-end | TLS, auth, rate limit, DB, concurrent PATCH, operation monitor | Integration environment sandbox |
+| OpenAPI lint/validate | Spec parses, unique `operationId`, valid schemas/responses | CI parser + ruleset |
+| Generation reproducibility | Same spec/tool/config yields deterministic diff | Regenerate in clean workspace, compare output |
+| Build/package | Generated code compiles, tests run, Java version supported | Maven/Gradle with dependency lock |
+| Serialization | Missing/null, unknown enums, timestamps/decimals, polymorphism | Golden JSON snapshots, round-trip |
+| HTTP adapter | Statuses, headers, Problem Details, CORS if browser | Fake HTTP server/WireMock/MockWebServer |
+| SDK policy | Tokens/redirects/retries/idempotency/timeouts/pagination | Unit tests with fake clock/transport |
+| Consumer contract | New SDK vs. old/new server; old SDK vs. new server | Compatibility matrix |
+| End-to-end | TLS, auth, rate limits, DB, concurrent PATCH, operation monitor | Sandbox integration environment |
 
-Một HTTP mock trả response theo OpenAPI **không đủ** để chứng minh server production thực sự tuân spec; phải có test với server thực (hoặc provider contract tests). Ngược lại, end-to-end pass một đường happy path cũng không chứng minh SDK xử lý tri-state JSON, TLS redirect hay timeout đúng.
+An HTTP mock returning responses per OpenAPI **is not enough** to prove the production server genuinely follows the spec; test against a real server (or run provider contract tests). Conversely, an end-to-end happy path passing does not prove the SDK handles tri-state JSON, TLS redirects, or timeouts accurately.
 
-### 12.2. JUnit test façade: ETag cũ không bị bỏ qua
+### 12.2. JUnit Façade Test: Stale ETag Is Never Discarded
 
-Ví dụ kiểm tra `OrderSdk` ở mục 7 với fake port, không phụ thuộc method names của generated library:
+Example testing `OrderSdk` from section 7 using a fake port, independent of generated library method names:
 
 ~~~java
 import java.util.*;
@@ -800,11 +800,11 @@ class OrderSdkTest {
 }
 ~~~
 
-Test này **không chứng minh database optimistic locking đúng** — đó là trách nhiệm integration test phía server. Nó chứng minh SDK không quên `If-Match` hoặc tự đổi nó để PATCH vượt qua conflict. Thêm test `304` không deserialize body, `201` giữ Location, `429 Retry-After`, `401` refresh có giới hạn, `403` không refresh và `POST` timeout retry giữ **cùng key + body**.
+This test **does not prove database optimistic locking works** — that is the server integration test's job. It proves the SDK neither drops `If-Match` nor swaps it to force a PATCH past a conflict. Add tests for `304` not deserializing a body, `201` preserving `Location`, `429 Retry-After`, bounded `401` refresh, `403` never refreshing, and `POST` timeout retries keeping **the same key + body**.
 
-### 12.3. Test transport với HTTP server giả
+### 12.3. Testing Transport Against a Mock HTTP Server
 
-Với WireMock/MockWebServer hoặc test HTTP server tương đương, dựng phản hồi:
+Using WireMock/MockWebServer or an equivalent test HTTP server, return:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -815,136 +815,136 @@ X-Request-Id: req_test_1
 {"type":"about:blank","title":"Unavailable","status":503}
 ~~~
 
-Kiểm SDK:
+Verify the SDK:
 
-1. Đọc được `status=503`, `Retry-After`, request ID, body lỗi an toàn.
-2. Không retry trước 2 giây khi policy yêu cầu tôn trọng header; nếu deadline còn 1 giây thì **không retry**.
-3. Có tối đa số attempts được cấu hình; cancellation kết thúc retry.
-4. Nếu phản hồi `307 Location: https://untrusted.test/...`, **không gửi Bearer token** sang origin khác.
-5. Không log `Authorization`, cookie, signed URL, raw request body nhạy cảm.
+1. Extracts `status=503`, `Retry-After`, request ID, and safe error body.
+2. Does not retry before 2 seconds when policy enforces the header; if remaining deadline is 1 second, **does not retry**.
+3. Honors configured max attempts; cancellation aborts retries.
+4. On `307 Location: https://untrusted.test/...`, **does not send Bearer tokens** to a different origin.
+5. Never logs `Authorization`, cookies, signed URLs, or sensitive raw request bodies.
 
-Fake clock/scheduler giúp test backoff không chờ thời gian thật; test mTLS/certificate/hostname nên chạy với môi trường TLS kiểm soát. Không tắt TLS verification để test “dễ hơn” rồi vô tình đưa cấu hình đó vào production.
+A fake clock/scheduler lets you test backoff without real-time sleeps; mTLS/certificate/hostname tests should run in a controlled TLS setup. Never disable TLS verification to make tests "easier" and risk leaking that setting into production.
 
-### 12.4. Tương thích chéo và server contract
+### 12.4. Cross-Compatibility and Server Contracts
 
-Một matrix tối thiểu khi phát hành:
+Minimum release matrix:
 
-| SDK | API v1 hiện hành | API v1 phiên bản mới | Ghi chú |
+| SDK | Current API v1 | New API v1 release | Notes |
 |---|---|---|---|
-| SDK v1.3 (đang hỗ trợ) | PASS | **Phải PASS** với thay đổi backward-compatible | Server-first rollout |
-| SDK v1.4 (sắp phát hành) | PASS nếu tính năng có mặt | PASS | Không bắt buộc endpoint chưa deploy |
-| SDK v2.x (breaking) | Theo compatibility policy đã công bố | PASS | Hướng dẫn migration |
+| SDK v1.3 (supported) | PASS | **Must PASS** with backward-compatible changes | Server-first rollout |
+| SDK v1.4 (upcoming) | PASS if feature present | PASS | Do not require undeployed endpoints |
+| SDK v2.x (breaking) | Per published compatibility policy | PASS | Migration guide |
 
-Đừng nhầm **API version ở URL** (`/v1`) với **SDK package version**: SDK có thể lên major do đổi public Java APIs trong khi HTTP API vẫn ở `/v1`. Ngược lại server có thể nâng minor/release mà không đòi SDK mới nếu wire contract vẫn tương thích.
+Do not confuse the **URL API version** (`/v1`) with the **SDK package version**: an SDK may bump major for public Java API changes while the HTTP API remains at `/v1`. Conversely, the server may ship minor releases without requiring a new SDK if the wire contract stays compatible.
 
-### 12.5. CI pipeline đề xuất
+### 12.5. Recommended CI Pipeline
 
 ~~~text
 Change OpenAPI
   → validate + lint + check backward compatibility
-  → generate bằng pinned toolchain
+  → generate with pinned toolchain
   → deterministic diff / build / dependency scan
   → serialization golden tests + unit policy tests
   → mock HTTP + provider contract + supported server matrix
   → SDK public API/binary compatibility check
-  → version/release notes + samples + publish staging
+  → version/release notes + samples + staging publish
   → consumer smoke test
   → publish release + SBOM/provenance + support monitoring
 ~~~
 
-Mỗi mũi tên là **quality gate có owner**, không chỉ danh sách lệnh. CI phải thất bại nếu generated output thay đổi ngoài dự kiến hoặc method được rename trái quy ước. Có thể dùng OpenAPI diff tooling, nhưng tool tự động **không thay review ngữ nghĩa**: một schema “additive” vẫn có thể phá consumer do enum mới, default mới, thay authorization hay rate limiting.
+Every arrow is an **owned quality gate**, not just a list of commands. CI must fail if generated output changes unexpectedly or methods are renamed against conventions. OpenAPI diff tools help, yet automated tools **never replace semantic review**: an "additive" schema change can still break consumers via new enums, new defaults, changed authorization, or altered rate limiting.
 
-## 13. Compatibility, SemVer và vòng đời deprecation
+## 13. Compatibility, SemVer, and the Deprecation Lifecycle
 
-### 13.1. Kiểm tương thích ở ba lớp
+### 13.1. Checking Compatibility Across Three Layers
 
-| Lớp | Có thể bị phá dù các lớp khác ổn? | Ví dụ |
+| Layer | Can break even if other layers stay stable? | Examples |
 |---|---|---|
-| **Wire/HTTP API** | Có | Xóa field, đổi status/Content-Type, yêu cầu scope mới |
-| **Generated/public SDK source & binary** | Có | Rename method/model, đổi Java package, constructor, dependency ABI |
-| **Behavioral** | Có | Retry POST nhiều lần, thay default timeout, redirect policy, xử lý unknown enum |
+| **Wire/HTTP API** | Yes | Removing fields, changing status/Content-Type, requiring a new scope |
+| **Generated/public SDK source & binary** | Yes | Renaming methods/models, changing Java packages, constructors, dependency ABI |
+| **Behavioral** | Yes | Retrying POST multiple times, changing default timeouts, redirect policy, unknown enum handling |
 
-Ví dụ server thêm property response tùy chọn là **thường** backward-compatible ở JSON wire, nhưng SDK cũ cấu hình strict unknown fields có thể crash. Thêm enum value mới thường an toàn cho open-world clients nhưng có thể phá switch exhaustive ở Java/Kotlin. Đổi `operationId` có thể thay method name trong generated client dù HTTP URI/status không đổi.
+For instance, the server adding an optional response property is **typically** backward-compatible on the JSON wire, yet an older SDK configured to fail on unknown fields may crash. Adding a new enum value is usually safe for open-world clients, yet can break exhaustive switches in Java/Kotlin. Renaming `operationId` changes generated client method names even when the HTTP URI and status never moved.
 
-### 13.2. SemVer là lời hứa của **SDK package**
+### 13.2. SemVer Is a Promise of the **SDK Package**
 
-Đội SDK có thể công bố:
+The SDK team can publish:
 
-- **PATCH**: bug fix, security patch, không đổi public source/binary API ngoài chính sách.
-- **MINOR**: thêm tính năng/method backward-compatible, giữ method và behavior cũ.
-- **MAJOR**: breaking changes có chủ đích, migration guide, deprecation window.
+- **PATCH**: bug fixes, security patches, no breaking public source/binary API changes per policy.
+- **MINOR**: backward-compatible features/methods added while keeping old methods and behavior.
+- **MAJOR**: intentional breaking changes, migration guide, deprecation window.
 
-Đây là ví dụ áp dụng Semantic Versioning; mức tăng thực phải theo **chính sách package đã công bố**. Một thay đổi dependency major có thể gây lỗi ABI/runtime dù generated Java source không đổi; phải test với ứng dụng dùng dependency combinations được hỗ trợ.
+This is an example of applying Semantic Versioning; actual bumps must follow **the published package policy**. A major dependency upgrade can cause ABI/runtime failures even when generated Java source appears unchanged; test against applications using supported dependency combinations.
 
-Không hứa support “mọi JDK, mọi Spring version” nếu CI chỉ chạy Java 17. Công bố version matrix cụ thể (ví dụ Java 17+, server API v1, hỗ trợ đến ngày nào). Khi nâng generator, giữ binary compatibility của façade nếu có thể và chỉ nâng public major khi có phá vỡ hợp đồng.
+Never promise support for "every JDK, every Spring version" if CI only tests Java 17. Publish a concrete version matrix (e.g., Java 17+, server API v1, supported until date X). When upgrading the generator, preserve binary compatibility of the façade where possible and bump public major only on contract breaks.
 
-### 13.3. Quy trình bỏ API/field an toàn
+### 13.3. Safely Removing an API or Field
 
-Giả sử `GET /v1/orders/{id}` sắp thay bằng API mới. Quy trình:
+Suppose `GET /v1/orders/{id}` is being replaced by a new API. Process:
 
-1. Đưa endpoint/field mới vào spec, hỗ trợ song song, phát hành SDK dùng cả hai.
-2. Đánh dấu operation cũ `deprecated: true` trong OpenAPI, bổ sung docs và release notes.
-3. Nếu dùng HTTP deprecation/sunset signaling, gửi header theo tiêu chuẩn và lịch cụ thể; không coi một header là thay thông báo cho consumers.
-4. Có migration guide, examples (trước/sau), thời gian hỗ trợ và cách theo dõi adoption **không lộ user/tenant ID**.
-5. Duy trì compatibility tests cho old SDK trong giai đoạn chuyển đổi; chỉ bỏ hành vi cũ theo lịch/policy.
+1. Add the new endpoint/field to the spec, support both in parallel, and release an SDK supporting both.
+2. Mark the old operation `deprecated: true` in OpenAPI; update docs and release notes.
+3. If using HTTP deprecation/sunset signaling, send standard headers with a clear schedule; never treat a header alone as sufficient notice to consumers.
+4. Provide a migration guide, before/after examples, support window, and adoption tracking **without exposing user/tenant IDs**.
+5. Keep compatibility tests running for old SDKs during the transition window; remove old behavior only per schedule and policy.
 
-Ví dụ migration không chỉ nói “đổi tên method”, mà phải hướng dẫn ETag/If-Match, auth scopes, pagination cursor, thay đổi schema và error types nếu chúng cũng đổi. Một endpoint mới trả `202` thay cho `201` tạo **thay đổi workflow** dù JSON body có vẻ tương tự.
+Migration guidance should not stop at "rename this method"; cover ETags/`If-Match`, auth scopes, cursor pagination, schema differences, and error types if they also changed. A new endpoint returning `202` instead of `201` introduces a **workflow change** even if the JSON body looks similar.
 
-## 14. Trách nhiệm bảo trì: ai thực sự sở hữu SDK?
+## 14. Maintenance Responsibilities: Who Actually Owns the SDK?
 
-Không nên viết trên trang tài liệu “SDK sinh tự động, không cần bảo trì” nếu khách hàng phụ thuộc binary đó. Một sự cố có thể do **spec sai**, **generator bug**, **HTTP adapter**, **server behavior**, hoặc **consumer sử dụng sai**; cần xác định chủ sở hữu và người phối hợp điều tra.
+Never write in the docs "this SDK is auto-generated and unmaintained" if customers depend on that binary. Incidents can stem from a **wrong spec**, **generator bug**, **HTTP adapter**, **server behavior**, or **consumer misuse**; owners and investigation partners must be clear.
 
-### 14.1. Ma trận trách nhiệm tối thiểu
+### 14.1. Minimum Responsibility Matrix
 
-| Việc | API owner | SDK maintainer | Platform/security | Consumer team |
+| Task | API owner | SDK maintainer | Platform/security | Consumer team |
 |---|---|---|---|---|
-| URI/method/status/schema/OpenAPI chính xác | **Chịu trách nhiệm chính** | Review developer experience | Review auth/privacy | Báo use case cần hỗ trợ |
-| Pin generator/templates, regenerate | Cung cấp spec version | **Chịu trách nhiệm chính** | Scan supply-chain | Không tự sửa generated code |
-| Generated adapter + façade Java | Thống nhất HTTP semantics | **Chịu trách nhiệm chính** | Review token/redirect/TLS | Dùng public API |
-| Backward-compatible server rollout | **Chịu trách nhiệm chính** | Chạy SDK compatibility tests | Monitor auth/data leaks | Test ứng dụng trên staging |
-| Maven package, docs, changelog, release | Cung cấp API release notes | **Chịu trách nhiệm chính** | CI signing/SBOM/secrets | Nâng version theo policy |
-| Sự cố dữ liệu sai/quyền | **Điều tra server** | Tìm SDK reproduction | **Ứng cứu bảo mật** | Cung cấp dấu vết đã lọc |
-| Deprecated operation và migration | Quyết định API timeline | Hướng dẫn SDK thay thế | Kiểm policy/retention | Lập kế hoạch chuyển đổi |
+| Accurate URI/method/status/schema/OpenAPI | **Primary owner** | Review developer experience | Review auth/privacy | Report required use cases |
+| Pin generator/templates, regenerate | Supply spec version | **Primary owner** | Supply-chain scan | Never hand-edit generated code |
+| Generated adapter + Java façade | Align HTTP semantics | **Primary owner** | Review tokens/redirects/TLS | Use public API |
+| Backward-compatible server rollout | **Primary owner** | Run SDK compatibility tests | Monitor auth/data leaks | Test app in staging |
+| Maven package, docs, changelog, release | Provide API release notes | **Primary owner** | CI signing/SBOM/secrets | Upgrade versions per policy |
+| Data/permission incidents | **Investigate server** | Build SDK reproduction | **Security response** | Supply redacted traces |
+| Deprecated operations and migration | Decide API timeline | Guide SDK replacement | Check policy/retention | Plan consumer migration |
 
-**Một bên phải có quyền quyết định cuối cùng** cho mỗi loại thay đổi. Tại tổ chức nhỏ, API owner và SDK maintainer có thể cùng một đội, nhưng trách nhiệm vẫn phải được ghi nhận trong repo/ownership rules và lịch trực xử lý bug.
+**One party must have final decision authority** for each change type. In smaller organizations, the API owner and SDK maintainer may be the same team, yet responsibilities must still be recorded in repo ownership rules and bug-triage rotations.
 
-### 14.2. Quy trình nhận bug không đổ lỗi cho người dùng
+### 14.2. Bug Triage Without Blaming Users
 
-Một báo cáo “Java SDK timeout, curl vẫn chạy” cần được phân loại:
+A report saying "Java SDK times out while curl works" must be triaged systematically:
 
-1. Xác minh SDK version, JDK, HTTP transport flavor, dependency graph, base URL và reproducible request **không chứa token thật**.
-2. Ghi HTTP method/route template/status/trace ID/timing, không ghi raw Authorization hoặc nội dung nhạy cảm.
-3. So sánh **generated call** và raw HTTP contract; kiểm method, headers, proxy, redirect, JSON serializer, timeout.
-4. Tạo regression test trong lớp đúng: spec/server, adapter, façade hay consumer misuse.
-5. Phát hành patch/version, changelog, hướng dẫn workaround nếu an toàn, và theo dõi adoption.
+1. Verify SDK version, JDK, HTTP transport flavor, dependency graph, base URL, and a reproducible request **containing no real tokens**.
+2. Record HTTP method/route template/status/trace ID/timing—never raw Authorization headers or sensitive payloads.
+3. Compare the **generated call** against the raw HTTP contract; check method, headers, proxy, redirects, JSON serializer, and timeouts.
+4. Add a regression test in the right layer: spec/server, adapter, façade, or consumer misuse.
+5. Release a patch/version, changelog, safe workaround guidance if applicable, and track adoption.
 
-Không bắt consumer sửa mã generated thủ công hoặc “tắt TLS verification” để đi tiếp. Nếu lỗi thuộc server (ví dụ ghi sai `ETag`), sửa server và **giữ SDK test** để lỗi không tái diễn.
+Never tell consumers to hand-patch generated code or "turn off TLS verification" to move forward. If the bug lives in the server (e.g., wrong `ETag` computation), fix the server and **keep the SDK test** so the bug never recurs.
 
-### 14.3. Security response và dependency maintenance
+### 14.3. Security Response and Dependency Maintenance
 
-SDK là thư viện nằm trong ứng dụng bên thứ ba; một CVE ở HTTP/JSON dependency có thể ảnh hưởng hàng trăm consumers. Cần quy trình:
+An SDK is a library embedded inside third-party applications; a CVE in an HTTP or JSON dependency can impact hundreds of consumers. Establish processes for:
 
-- Theo dõi CVE, runtime dependencies, giấy phép, SBOM/provenance, build integrity.
-- Phát hành security fix theo thời hạn hỗ trợ đã cam kết, có advisory/migration guidance khi cần.
-- Revocation/rotation publishing credentials; package registry permissions theo least privilege.
-- Chính sách support window cho từng **major SDK**, JDK versions và server versions.
-- Thu hồi/đánh dấu deprecated artifacts nguy hiểm theo quy định registry, nhưng không tự xóa package đang được consumers sử dụng nếu chưa có phương án chuyển đổi.
+- Monitoring CVEs, runtime dependencies, licenses, SBOM/provenance, and build integrity.
+- Issuing security fixes within committed support windows, with advisories and migration guidance when needed.
+- Revoking/rotating publishing credentials; least-privilege package registry permissions.
+- Support window policies per **SDK major version**, JDK versions, and server versions.
+- Deprecating/yanking dangerous artifacts per registry rules, while avoiding deleting packages still actively consumed without a transition path.
 
-**Không thu thập telemetry SDK vượt mong đợi:** nhiều SDK chạy trong môi trường nhạy cảm; usage tracking phải opt-in/được công bố khi phù hợp, không âm thầm gửi URL, tenant ID, token hoặc body dữ liệu về nhà cung cấp SDK.
+**Never collect unexpected SDK telemetry:** many SDKs run inside sensitive environments; any usage tracking must be opt-in/documented where appropriate, never silently sending URLs, tenant IDs, tokens, or payload bodies back to the SDK vendor.
 
-## 15. Tài liệu dùng SDK phải thực thi được và nói rõ giới hạn
+## 15. SDK Documentation Must Be Runnable and State Limitations Clearly
 
-Một trang README chỉ có:
+A README containing only:
 
 ~~~java
 new OrdersApi().getOrder("ord_42");
 ~~~
 
-chưa chỉ cách thiết lập token, handle 401/412, cấu hình timeout, phân trang hoặc nâng version. Ví dụ public nên đi theo **luồng người dùng thực**:
+fails to show token setup, 401/412 handling, timeout configuration, pagination, or upgrades. Public examples should follow **realistic user flows**:
 
 ~~~java
-// OrdersPort được binding vào generated client với token provider,
-// base URL HTTPS và policy timeout/redirect đã cấu hình.
+// OrdersPort is bound to the generated client with a token provider,
+// HTTPS base URL, and configured timeout/redirect policies.
 OrderSdk orders = new OrderSdk(ordersPort);
 
 VersionedOrder first = orders.get("ord_42");
@@ -952,69 +952,69 @@ System.out.println(first.order().status());
 
 try {
     VersionedOrder updated =
-        orders.updateNote(first, "Giao cổng phụ");
+        orders.updateNote(first, "Deliver to side gate");
     System.out.println(updated.etag());
 } catch (StaleOrderException conflict) {
-    // Reload, hiển thị diff/merge; KHÔNG bỏ If-Match.
+    // Reload and show diff/merge; NEVER drop If-Match.
     VersionedOrder latest = orders.get("ord_42");
     System.out.println(latest.order().deliveryNote());
 }
 ~~~
 
-Ví dụ này dùng các lớp minh họa ở mục 7, **không phải code generated tự sinh sẵn**; `ordersPort` phải được adapter hiện thực và cấu hình trong ứng dụng. Để README thật **copy/paste chạy được**, cung cấp một sample project riêng có pinned SDK dependency, test environment, token test và secret management; đừng đặt API key thật vào README.
+This example uses the illustrative classes from section 7, **not out-of-the-box generated code**; `ordersPort` must be implemented and wired by an adapter in the application. For a truly **copy/paste-runnable** README, provide a separate sample project with pinned SDK dependencies, test environment setup, test tokens, and secret management; never put real API keys in READMEs.
 
-### 15.1. Một gói tài liệu tối thiểu
+### 15.1. Minimum Documentation Package
 
-1. **Quickstart:** yêu cầu Java/JDK, tọa độ Maven/Gradle, cách tạo `OrderSdk`, môi trường sandbox và request GET đầu tiên.
-2. **Authentication:** OAuth2 client credentials vs user tokens, audience/scopes, refresh, mTLS nếu có; không hardcode secrets.
-3. **Common workflows:** tạo đơn với idempotency, đọc ETag và PATCH có điều kiện, phân trang/cursor, upload/download, theo dõi `202` job.
-4. **Error handling:** typed errors, Problem Details, status mapping, retryable vs business conflict.
-5. **Configuration:** base URL, proxy/TLS, deadlines, backoff, concurrency, thread-safety, logs và observability.
-6. **Compatibility:** SDK/API/JDK version matrix, changelog, migration guide, deprecated behavior, supported generator/runtime.
-7. **Troubleshooting:** trace/correlation ID, cách tái hiện lỗi với token đã che, nơi báo security issue.
+1. **Quickstart:** Java/JDK requirements, Maven/Gradle coordinates, instantiating `OrderSdk`, sandbox setup, and first GET request.
+2. **Authentication:** OAuth2 client credentials vs. user tokens, audience/scopes, refresh, mTLS if applicable; never hardcode secrets.
+3. **Common workflows:** creating orders with idempotency, reading ETags and conditional PATCHes, pagination/cursors, uploads/downloads, polling `202` jobs.
+4. **Error handling:** typed errors, Problem Details, status mapping, retryable vs. business conflicts.
+5. **Configuration:** base URL, proxy/TLS, deadlines, backoff, concurrency, thread safety, logging, and observability.
+6. **Compatibility:** SDK/API/JDK version matrix, changelog, migration guides, deprecated behavior, supported generators/runtimes.
+7. **Troubleshooting:** trace/correlation IDs, reproducing issues with redacted tokens, where to report security issues.
 
-Một số cấu hình **không nên mặc định**: tự retry mọi POST, tự follow redirect qua origin khác, deserialize body vô hạn, in raw request/response khi debug, hoặc tự động bật thông tin telemetry không được công bố.
+Certain behaviors **must not be enabled by default**: auto-retrying every POST, auto-following cross-origin redirects, unbounded body deserialization, printing raw requests/responses in debug mode, or silently enabling undisclosed telemetry.
 
-### 15.2. Definition of Done cho một release SDK
+### 15.2. Definition of Done for an SDK Release
 
-| Câu hỏi | Bằng chứng trước khi publish |
+| Question | Evidence before publishing |
 |---|---|
-| Spec và server đồng bộ? | OpenAPI lint + provider contract tests |
-| Generated output tái tạo được? | Pin tool/config và regenerate diff sạch |
-| Public API giữ tương thích? | Java source/binary compatibility check và matrix |
-| HTTP semantics đúng? | Tests 201/202/204/304/401/409/412/429/503 |
-| Retry an toàn? | Same key/body, deadline, Retry-After, no replay unsafe |
-| Bảo mật? | Token scoping, TLS, cross-origin redirect, redaction tests |
-| Tài liệu đủ để dùng? | Quickstart chạy trên sandbox, examples đúng SDK version |
-| Dependency an toàn? | Scan, SBOM/provenance, artifact signing theo policy |
-| Người hỗ trợ được xác định? | Owners, support channel, release notes, deprecation plan |
-| Dữ liệu riêng tư không rò? | No secrets in logs/metrics/examples, object ACL tests phía server |
+| Are spec and server aligned? | OpenAPI lint + provider contract tests |
+| Is generated output reproducible? | Pinned tool/config and clean regeneration diff |
+| Is public API compatibility preserved? | Java source/binary compatibility check and matrix |
+| Are HTTP semantics right? | Tests for 201/202/204/304/401/409/412/429/503 |
+| Are retries safe? | Same key/body, deadline, Retry-After, no unsafe replays |
+| Is security intact? | Token scoping, TLS, cross-origin redirects, redaction tests |
+| Are docs usable? | Quickstart runs in sandbox, examples match SDK version |
+| Are dependencies safe? | Scans, SBOM/provenance, artifact signing per policy |
+| Are maintainers identified? | Owners, support channel, release notes, deprecation plan |
+| Is private data protected? | No secrets in logs/metrics/examples, server-side object ACL tests |
 
-Không đánh dấu release là **ready** nếu chỉ “generator command exit 0”. CI có thể automate nhiều hàng trong bảng, nhưng vẫn cần người review behavior, contract breaking changes và migration story.
+Never mark a release **ready** just because "the generator command exited 0". CI can automate many rows in this table, yet humans still need to review behavior, breaking contract changes, and the migration story.
 
-## 16. Bài thực hành: phát hành Java SDK cho Orders API
+## 16. Practical Exercise: Publishing a Java SDK for the Orders API
 
-**Bối cảnh:** đội cung cấp `INTEGRATION_API_REST` có API `/v1/orders`. Đang sinh Java client từ OpenAPI, nhưng consumer phàn nàn `getOrder()` không đọc được ETag, POST timeout gây duplicate, và SDK mới đổi tên method sau khi generator upgrade.
+**Context:** the `INTEGRATION_API_REST` team maintains `/v1/orders`. They currently generate a Java client from OpenAPI, but consumers complain `getOrder()` hides `ETag`, POST timeouts cause duplicates, and the latest SDK renamed methods after a generator upgrade.
 
-**Yêu cầu triển khai:**
+**Implementation requirements:**
 
-1. Viết hoặc hoàn thiện OpenAPI 3.1 cho `listOrders/getOrder/createOrder/updateOrderNote`: operationId ổn định, request/response schemas, `Location`, `ETag`, `If-Match`, `Idempotency-Key`, `Retry-After` và `application/problem+json`.
-2. Chọn generator Java và HTTP library flavor, **pin chính xác version/config/templates**; sinh code vào một thư mục tách khỏi mã viết tay.
-3. Tạo `OrdersPort` adapter và `OrderSdk` façade trả `VersionedOrder`, hỗ trợ update note có If-Match; chứng minh consumer không phụ thuộc generated class names.
-4. Tạo `TokenProvider` lấy token đúng audience, TLS/redirect policy không gửi Bearer sang host khác; có request deadline và retry budget.
-5. Viết `createWithKey(...)` để retry cùng logical POST bằng **cùng key và body**. Dùng fake server mô phỏng response mất sau commit và xác minh không tạo hai orders.
-6. Viết iterator phân trang có giới hạn; test cursor lặp, cursor hết hạn, 401/403 và cancellation.
-7. Viết unit tests cho missing/null/value JSON, enum unknown và `OrderSdk` stale ETag; integration tests cho 201/204/304/412/429 và `Retry-After`.
-8. Chạy compatibility matrix: SDK cũ trên server mới; SDK mới trên server hiện hành. Giải thích một thay đổi OpenAPI additive nhưng có thể làm generated client cũ crash.
-9. Thử nâng generator major; đo source/binary API diff, lập migration guide nếu public method/model đổi.
-10. Lập bảng trách nhiệm API owner/SDK maintainer/security/consumer, pipeline CI, cách phát hành Maven artifact và support policy ít nhất một major trước đó.
+1. Author or complete OpenAPI 3.1 for `listOrders/getOrder/createOrder/updateOrderNote`: stable `operationId`s, request/response schemas, `Location`, `ETag`, `If-Match`, `Idempotency-Key`, `Retry-After`, and `application/problem+json`.
+2. Choose a Java generator and HTTP library flavor, **pin exact versions/configs/templates**; generate code into a directory separate from handwritten code.
+3. Implement the `OrdersPort` adapter and `OrderSdk` façade returning `VersionedOrder` and supporting conditional note updates with `If-Match`; prove consumers do not depend on generated class names.
+4. Build a `TokenProvider` fetching tokens with the right audience, TLS/redirect policies that never forward Bearer tokens to other hosts, request deadlines, and a retry budget.
+5. Implement `createWithKey(...)` to retry the same logical POST with **the same key and body**. Use a fake server simulating a lost response after commit and verify two orders are not created.
+6. Build a bounded pagination iterator; test repeated cursors, expired cursors, 401/403, and cancellation.
+7. Write unit tests for missing/null/value JSON, unknown enums, and `OrderSdk` stale ETag; write integration tests for 201/204/304/412/429 and `Retry-After`.
+8. Run a compatibility matrix: old SDK against new server; new SDK against current server. Explain an additive OpenAPI change that can still crash old generated clients.
+9. Perform a major generator upgrade; measure source/binary API diff and write a migration guide if public methods/models changed.
+10. Draft a responsibility matrix for API owner/SDK maintainer/security/consumer, a CI pipeline, Maven artifact publishing steps, and a support policy covering at least one prior major version.
 
-**Bài kiểm tra nâng cao:** server chuyển tạo đơn sang `202 Accepted` với operation monitor nhưng SDK vẫn trả `CreatedOrder` ngay. Đây là **behavioral breaking change**; hãy thiết kế một API façade trả `OperationHandle`, tài liệu hóa trạng thái `PENDING/COMPLETED/FAILED`, giữ error/security policy và lập migration plan.
+**Advanced challenge:** the server switches order creation to `202 Accepted` with an operation monitor while the SDK previously returned `CreatedOrder` immediately. This is a **behavioral breaking change**; design a façade API returning `OperationHandle`, document `PENDING/COMPLETED/FAILED` states, preserve error/security policies, and draft a migration plan.
 
-**Tiêu chí đạt:** generated code có thể tái tạo; façade không làm mất HTTP status/headers; token không rò khi redirect; POST retry không tạo side effect trùng; PATCH không bỏ If-Match; phân trang bounded; có bằng chứng contract/compatibility/security tests và owner support rõ ràng.
+**Passing criteria:** generated code is reproducible; the façade never loses HTTP statuses/headers; tokens never leak on redirect; POST retries create no duplicate side effects; PATCH never drops `If-Match`; pagination is bounded; contract/compatibility/security test evidence and clear support ownership are in place.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**OpenAPI là hợp đồng, generator là công cụ, SDK là sản phẩm được bảo trì.** Mã sinh giúp giảm boilerplate nhưng không quyết định thay bạn cách xử lý token, redirect, retry, deadline, idempotency, ETag, phân trang, error model hay deprecation. Hãy giữ generated code tách biệt, khóa generator/config, cung cấp façade có chủ đích, và dùng kiểm thử để bảo vệ hành vi HTTP.
+**OpenAPI is the contract, the generator is a tool, and the SDK is a maintained product.** Generated code reduces boilerplate, yet it will not decide token handling, redirects, retries, deadlines, idempotency, ETags, pagination, error models, or deprecation for you. Keep generated code isolated, pin generators/configs, wrap them in an intentional façade, and protect HTTP behavior with tests.
 
-Điều khó nhất không phải sinh `OrdersApi.java` lần đầu, mà là **duy trì tương thích và an toàn qua nhiều phiên bản API, generator, JDK và consumers**. SDK tốt có nhóm sở hữu, lịch support, release notes, regression tests và lộ trình migration rõ ràng — thay vì một thư mục source được generate rồi bỏ mặc.
+The hardest part is not generating `OrdersApi.java` the first time—it is **maintaining compatibility and safety across versions of the API, generator, JDK, and consumers**. A good SDK has clear owners, a support schedule, release notes, regression tests, and a clear migration path—rather than an abandoned directory of generated source.

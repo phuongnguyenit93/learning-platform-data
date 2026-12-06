@@ -1,667 +1,667 @@
-# Bàn giao ca trực bằng tình trạng hệ thống, rủi ro và công việc mở
+# Handing Over On-Call Shifts Using System State, Risks, and Open Work
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao **bàn giao ca trực (on-call handover)** là một lần **chuyển quyền chịu trách nhiệm vận hành có xác nhận**, không chỉ là thay tên trên lịch.
-- Tổng hợp **tình trạng hệ thống tại thời điểm giao ca** bằng dữ kiện quan sát được: dịch vụ, SLI/SLO, cảnh báo, thay đổi, phụ thuộc và diễn biến gần đây.
-- Phân biệt **sự cố đang diễn ra**, **rủi ro chưa thành sự cố** và **công việc mở**; biểu diễn cả ba với mức tác động, người chịu trách nhiệm, hành động và mốc kiểm tra cụ thể.
-- Thực hiện giao ca giữa primary, backup, người trực mới và Incident Commander (IC) mà không làm mất người sở hữu incident hoặc bỏ quên công việc còn tồn.
-- Xử lý tình huống giao ca khi incident Sev1 chưa khôi phục, ca mới không có quyền, người giao không thể liên hệ, mất công cụ hoặc sự cố phát sinh sát mốc đổi ca.
-- Thiết kế mẫu bàn giao, kiểm thử bằng diễn tập và đo chất lượng để cải tiến runbook, lịch trực và postmortem không đổ lỗi.
+- Explain why an **on-call handover** is a **confirmed transfer of operational accountability**, not merely changing a name on a schedule.
+- Summarize **system state at handover time** using observable facts: services, SLIs/SLOs, alerts, changes, dependencies, and recent trends.
+- Distinguish **ongoing incidents**, **risks not yet escalated into incidents**, and **open work**; represent all three with impact levels, owners, actions, and concrete check-in deadlines.
+- Execute handovers across primary, backup, incoming on-call, and Incident Commander (IC) without losing incident ownership or dropping remaining work.
+- Handle edge cases such as an unresolved Sev1 at shift change, an incoming responder lacking permissions, an unreachable outgoing responder, broken tools, or a new outage right at handover time.
+- Design handover templates, test via drills, and measure handover quality to improve runbooks, schedules, and blameless postmortems.
 
-Bài học thuộc chương **Trực vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**, nơi người học xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục** đến **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Một ca trực có thể kết thúc trong lịch, nhưng rủi ro và các tác vụ khôi phục có thể tiếp tục nhiều giờ hoặc nhiều ngày. Bàn giao đáng tin cậy bảo đảm **trách nhiệm ứng phó liên tục qua ranh giới thời gian và con người**.
+This lesson belongs to the **On-Call Operations** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, where learners build service incident management capability from **detection, impact severity classification, Incident Command, investigation, mitigation, and recovery verification** through **emergency communications, blameless postmortems, runbook improvements, and response drills**. A shift may end on the calendar, yet risks and recovery tasks can continue for hours or days. Reliable handovers ensure **continuous response accountability across time and people boundaries**.
 
-> **Nguyên tắc:** Một bản bàn giao tốt cho phép người nhận trả lời ngay: “Hệ thống đang ở trạng thái nào? Điều gì có thể xấu đi? Việc gì chưa xong? Ai đang làm từng việc? Tôi phải hành động khi nào và làm sao biết mình đã nhận trách nhiệm?”. Nếu chưa trả lời được, ca chưa được bàn giao an toàn.
+> **Principle:** A good handover lets the receiver immediately answer: "What state is the system in? What could get worse? What work remains unfinished? Who owns each item? When must I act, and how is it proven I accepted accountability?" If those cannot be answered, the shift has not been safely handed over.
 
-## 1. Bàn giao ca là chuyển trách nhiệm, không chỉ chuyển thông tin
+## 1. Handover Is Transferring Accountability, Not Just Information
 
-Lịch on-call xác định **ai sẽ nhận cảnh báo mới** từ một mốc thời gian. Bàn giao ca xác định **người nào nắm bối cảnh và trách nhiệm thực tế** với tình trạng vận hành hiện tại, incident đang mở, thay đổi tạm và công việc chưa hoàn tất.
+The on-call schedule defines **who receives new alerts** starting at a given timestamp. Shift handover defines **who holds context and real operational accountability** for current system health, open incidents, temporary changes, and unfinished work.
 
-Một thay đổi lịch tự động không bảo đảm các điều kiện sau:
+An automatic schedule rollover never guarantees:
 
-- Người mới biết một thành phần đang bị suy giảm nhưng alert đã tạm im lặng.
-- Người mới hiểu lý do một feature flag đang ở chế độ khẩn cấp và điều kiện quay về bình thường.
-- Incident đã có IC riêng và technical responder đang xử lý xuyên ca; không ai được tự ý thay thế vai trò khi chưa có quyết định.
-- Nhà cung cấp đang điều tra lỗi; có mốc cập nhật và số ticket cần theo dõi.
-- Có hàng đợi tồn, dữ liệu chưa đối soát hoặc nhiệm vụ khôi phục còn mở.
-- Người mới có quyền truy cập để tiếp tục thao tác an toàn và nhận được pager thực tế.
+- The incoming responder knows a component is degraded while its alert is temporarily silenced.
+- The incoming responder understands why a feature flag is in emergency mode and the conditions to revert it.
+- An incident has a separate IC and technical responder working across shifts; nobody may unilaterally swap roles without a decision.
+- A vendor is investigating an issue with an agreed update deadline and ticket ID to watch.
+- Queued backlogs, unreconciled data, or open recovery tasks exist.
+- The incoming responder holds permissions to act safely and can actually receive pages.
 
-Nếu chỉ gửi “ca tới ổn nhé, hôm nay có ít alert”, người nhận dễ bỏ lỡ các **nguy cơ còn sống nhưng không phát cảnh báo mới**.
+Simply sending "next shift looks fine, quiet today" causes the receiver to miss **live hazards that are not currently emitting new alerts**.
 
-### 1.1. Ba đầu ra cốt lõi
+### 1.1. Three Core Outputs
 
-| Đầu ra | Câu hỏi phải trả lời | Ví dụ |
+| Output | Question it must answer | Example |
 | --- | --- | --- |
-| **Tình trạng hệ thống (system state)** | Dịch vụ hiện ra sao và bằng chứng ở đâu? | Payment API đã khôi phục tỷ lệ giao dịch nhưng queue retry vẫn cao |
-| **Rủi ro đang mở (open risks)** | Điều gì có thể trở nên nguy hiểm và dấu hiệu nào cần phản ứng? | Failover đang giữ tải ở vùng dự phòng; nếu độ trễ vượt ngưỡng phải gọi đội nền tảng |
-| **Công việc chưa hoàn tất (open work)** | Ai cần làm gì, tới khi nào, kết quả mong đợi ra sao? | Chi kiểm tra đối soát 500 giao dịch vào 10:00 ICT, báo trong incident |
+| **System state** | How is the service behaving now and where is the evidence? | Payment API recovered transaction success rate, yet retry queue remains elevated |
+| **Open risks** | What could turn dangerous and what signal requires action? | Failover holds load in backup region; if latency crosses threshold, page platform team |
+| **Open work** | Who needs to do what, by when, and what is the expected outcome? | Chi checks reconciliation of 500 transactions at 10:00 ICT, reports in incident |
 
-Cả ba cần đi cùng **mốc thời gian, mức chắc chắn và người chịu trách nhiệm**. Trạng thái không có timestamp có thể đã cũ; rủi ro không có trigger sẽ khó nhận biết; công việc không có owner/deadline có thể bị quên.
+All three must carry **timestamps, confidence levels, and owners**. Status without a timestamp may already be stale; risk without a trigger is hard to spot; work without an owner/deadline gets forgotten.
 
-### 1.2. Phân biệt những loại chuyển giao
+### 1.2. Distinguishing Types of Transfer
 
-| Loại chuyển giao | Thứ được chuyển | Điều kiện kết thúc |
+| Transfer type | What transfers | Completion condition |
 | --- | --- | --- |
-| **Đổi người trực theo lịch** | Quyền nhận alert mới cho phạm vi dịch vụ/giờ hỗ trợ | Lịch, override và routing có hiệu lực; người mới xác minh nhận page |
-| **Bàn giao trạng thái vận hành** | Bối cảnh hệ thống, rủi ro, cảnh báo, thay đổi, việc còn mở | Người nhận đọc lại/đối thoại và xác nhận những gì đang sở hữu |
-| **Bàn giao đầu việc kỹ thuật** | Một nhiệm vụ cụ thể như kiểm tra queue/rollback | Người được giao xác nhận nhiệm vụ, kết quả mong đợi và mốc cập nhật |
-| **Bàn giao trách nhiệm responder trong incident** | Điều tra/giảm thiểu đang thực hiện, quyền thao tác | IC hoặc đầu mối được ủy quyền chấp thuận phân công mới và người nhận ACK |
-| **Bàn giao Incident Command** | Vai trò điều phối, mức severity, timeline, nhịp truyền thông và các quyết định | IC mới xác nhận nhận vai trò, công bố cho toàn bộ incident |
-| **Bàn giao hậu sự cố** | Đối soát, theo dõi tái phát, ticket cải tiến, postmortem | Có chủ sở hữu riêng và kế hoạch theo dõi đến khi đóng |
+| **Scheduled shift rotation** | Intake of new alerts for service/support-hours scope | Schedule, overrides, and routing active; incoming responder verifies page receipt |
+| **Operational state handover** | System context, risks, alerts, changes, open items | Receiver reviews/discusses and confirms what they now own |
+| **Technical task handover** | A specific item such as checking a queue or rollback | Assignee confirms task, expected outcome, and update time |
+| **Incident responder handover** | Active investigation/mitigation and execution rights | IC or authorized role approves reassignment and incoming responder ACKs |
+| **Incident Command handover** | Orchestration role, severity, timeline, update cadence, and rulings | Incoming IC confirms taking command and announces to entire incident |
+| **Post-incident handover** | Reconciliation, recurrence watch, improvement tickets, postmortem | Assigned owner and tracking plan until closure |
 
-**Không đồng nhất** việc lịch chuyển primary với việc IC hoặc toàn bộ responder của một incident đang mở tự động đổi người. Cần nêu rõ người tiếp tục xử lý và mốc chuyển vai trò nếu có.
+**Never equate** the schedule switching primary with automatically reassigning the IC or technical responders of an ongoing incident. Explicitly state who continues and when any role transitions occur.
 
-## 2. Những người tham gia và ranh giới trách nhiệm
+## 2. Participants and Accountability Boundaries
 
-| Vai trò | Trước mốc giao ca | Tại mốc giao ca | Sau khi giao ca |
+| Role | Before handover boundary | At handover boundary | After handover |
 | --- | --- | --- | --- |
-| **Primary ca cũ** | Chuẩn bị snapshot, rủi ro, nhiệm vụ và thay đổi đang mở | Trình bày, trả lời câu hỏi, xác nhận người mới nhận việc | Hoàn tất bàn giao; tiếp tục tham gia incident nếu được phân công rõ |
-| **Primary ca mới** | Kiểm tra lịch, quyền, công cụ và tài liệu | Đọc lại trạng thái, hỏi điểm chưa rõ, xác nhận nhận ownership | Theo dõi các trigger và xử lý alert mới theo lịch |
-| **Backup ca mới** | Sẵn sàng thay thế, biết phạm vi và tuyến escalation | Xác minh liên hệ, quyền và trách nhiệm khi primary không thể nhận | Nhận escalation hoặc tác vụ song song khi được giao |
-| **Incident Commander** | Giữ tiến độ incident, mức severity, người phụ trách và truyền thông | Quyết định nếu cần đổi technical lead/IC, giữ mạch nhật ký | Điều phối đến khi khôi phục/đóng theo chính sách |
-| **SME/đội phụ thuộc** | Duy trì đầu việc chuyên môn, cập nhật rủi ro | Xác nhận nhiệm vụ tiếp tục thuộc ai và lúc nào cập nhật | Tiếp tục điều tra/khắc phục phần được giao |
-| **Người phụ trách truyền thông** | Nắm trạng thái đã xác minh và thời hạn cập nhật | Xác định ai cập nhật kế tiếp, kênh và nội dung đã duyệt | Truyền thông thống nhất, không tự suy đoán nguyên nhân |
+| **Outgoing primary** | Prepares snapshot, risks, open tasks, and active changes | Presents, answers questions, confirms incoming takeover | Handover complete; continues in incident only if explicitly assigned |
+| **Incoming primary** | Checks schedule, permissions, tools, and docs | Reads back state, asks clarifying questions, confirms ownership | Watches triggers and handles new alerts per schedule |
+| **Incoming backup** | Ready to step in, knows scope and escalation path | Verifies contacts, access, and duty if primary fails to accept | Handles escalations or parallel tasks when assigned |
+| **Incident Commander** | Tracks incident progress, severity, owners, and comms | Decides if technical lead/IC must change, preserves timeline continuity | Coordinates until recovery/closure per policy |
+| **SME / dependency team** | Maintains specialist workstream, updates risks | Confirms who continues the task and when updates arrive | Continues assigned investigation/remediation |
+| **Communications lead** | Holds verified facts and update deadlines | Clarifies who owns next update, channel, and approved message | Sends aligned updates without guessing root cause |
 
-**Người giao không được rời một incident quan trọng khi chưa có người nhận đủ điều kiện.** Ngược lại, người giao không nên bị giữ vô hạn vì lịch trực thiếu năng lực dự phòng: cần gọi IC/backup/quản lý trực để tổ chức thay thế và nghỉ phục hồi.
+**An outgoing responder must never walk away from a major incident without an eligible receiver.** Conversely, outgoing staff should not be held indefinitely because scheduling lacked backup depth: call IC/backup/duty management to arrange relief and recovery rest.
 
-### 2.1. “Chủ sở hữu” nào phải được chỉ rõ?
+### 2.1. Which "Owners" Must Be Named Explicitly?
 
-Một incident có thể có nhiều owner khác nhau:
+An incident can have multiple distinct owners:
 
-- **Service owner:** đội chịu trách nhiệm đối với dịch vụ và tác động khách hàng.
-- **Incident Commander:** người điều phối chung, phân vai và phê duyệt nhịp cập nhật theo policy.
-- **Technical action owner:** người chịu trách nhiệm một thao tác/kiểm tra cụ thể.
-- **Risk owner:** người giám sát một nguy cơ và quyết định/kích hoạt hành động khi trigger xuất hiện.
-- **Communication owner:** người giữ nhịp cập nhật stakeholder.
-- **Open-work owner:** người hoàn tất việc tồn, có thể không trùng người trực ca sau.
+- **Service owner:** team accountable for the service and customer impact.
+- **Incident Commander:** overall coordinator, assigning roles and approving update cadence per policy.
+- **Technical action owner:** person accountable for a specific action or check.
+- **Risk owner:** person monitoring a hazard and triggering action if thresholds trip.
+- **Communication owner:** person keeping stakeholder updates on cadence.
+- **Open-work owner:** person finishing follow-up work, who may differ from the next on-call primary.
 
-Khi bàn giao, không viết đơn giản “chuyển toàn bộ cho An”. Cần tách **An sẽ nhận alert mới** khỏi **Bình đang điều tra database cho incident** và **Chi vẫn chủ trì đối soát giao dịch**.
+In handover notes, never simply write "handed everything to An." Separate **An will take new alerts** from **Binh continues investigating DB for the incident** and **Chi still leads transaction reconciliation**.
 
-## 3. Chuẩn bị dữ liệu tình trạng hệ thống (system snapshot)
+## 3. Preparing System State Data (System Snapshot)
 
-Một snapshot cần đủ ngắn để đọc nhanh, nhưng đủ chính xác để hành động. Người giao không nên chỉ copy ảnh dashboard mà bỏ qua ý nghĩa và phạm vi của số liệu.
+A snapshot should be brief enough to read fast yet precise enough to act on. Never simply paste dashboard screenshots while omitting metrics' meaning and scope.
 
-### 3.1. Tối thiểu gồm những gì?
+### 3.1. Minimum Contents
 
-| Nhóm | Dữ liệu cần ghi | Cách xác minh |
+| Category | Required data | Verification source |
 | --- | --- | --- |
-| **Thời gian và phạm vi** | Thời điểm snapshot, múi giờ, dịch vụ, region, môi trường | Timestamp thống nhất; service catalog |
-| **Sức khỏe dịch vụ** | SLI/SLO liên quan, tỷ lệ lỗi, độ trễ, kiểm tra đầu-cuối, xu hướng | Dashboard/monitoring có khoảng thời gian và link |
-| **Cảnh báo** | Alert đang bắn, cảnh báo đã ACK, alert bị silence/inhibit, cảnh báo nhiễu cần theo dõi | Trang alert và chính sách im lặng có chủ sở hữu |
-| **Incident và severity** | Incident ID, trạng thái, mức tác động, IC, responder, cập nhật kế tiếp | Incident record/bridge/timeline |
-| **Thay đổi triển khai** | Bản phát hành, migration, feature flag, rollout, freeze, rollback khả dụng | Change log và trạng thái thực tế |
-| **Năng lực và phụ thuộc** | Database, queue, external provider, region dự phòng, dung lượng còn lại | Dashboard và thông tin đầu mối chủ sở hữu |
-| **Dữ liệu tồn** | Backlog, retry, dead-letter queue, giao dịch chưa đối soát, yêu cầu khách hàng chưa xử lý | Log/ticket/báo cáo nghiệp vụ phù hợp quyền |
-| **Công cụ/giới hạn** | Mất quyền production, dashboard lỗi, pager chậm, runbook không còn đúng | Test truy cập, ticket vận hành |
-| **Mức chắc chắn** | Điều gì đã xác minh, điều gì mới là giả thuyết | Dẫn nguồn và ghi “chưa rõ” khi cần |
+| **Time and scope** | Snapshot time, time zone, service, region, environment | Consistent timestamp; service catalog |
+| **Service health** | Relevant SLIs/SLOs, error rate, latency, end-to-end checks, trends | Dashboards/monitoring with time range and links |
+| **Alerts** | Firing alerts, ACKed alerts, silenced/inhibited alerts, noisy alerts to watch | Alert dashboard and owned silence policy |
+| **Incidents and severity** | Incident ID, state, impact level, IC, responders, next update | Incident record/bridge/timeline |
+| **Deployment changes** | Releases, migrations, feature flags, rollouts, freezes, available rollbacks | Change log and live state |
+| **Capacity and dependencies** | Database, queues, external providers, backup regions, remaining headroom | Dashboards and dependency owner contacts |
+| **Residual data** | Backlogs, retries, dead-letter queues, unreconciled transactions, open customer requests | Authorized logs/tickets/business reports |
+| **Tooling/limits** | Missing prod access, broken dashboard, slow pager, stale runbook | Access check, operational tickets |
+| **Confidence level** | What is verified vs. still a hypothesis | Cite sources and mark "unknown" when needed |
 
-### 3.2. Phân biệt trạng thái, đánh giá và giả thuyết
+### 3.2. Separating State, Assessment, and Hypotheses
 
-Một dòng bàn giao hữu ích nên có:
+A useful handover note distinguishes:
 
-- **Quan sát:** “Tỷ lệ thanh toán thành công 98,7% trong 15 phút gần nhất tại region A, dashboard X lúc 08:45 ICT.”
-- **Đánh giá:** “Đã vượt ngưỡng khôi phục tạm theo runbook, nhưng chưa đạt đủ thời gian quan sát để đóng incident.”
-- **Chưa xác minh:** “Nghi lỗi xuất phát từ nhà cung cấp; chưa có xác nhận của vendor.”
-- **Hành động:** “Nếu tỷ lệ giảm dưới ngưỡng incident đã quy định, gọi IC và đội tích hợp; người giám sát là primary ca mới.”
+- **Observation:** "Payment success rate 98.7% over the last 15 minutes in Region A, Dashboard X at 08:45 ICT."
+- **Assessment:** "Above temporary recovery threshold per runbook, though short of required observation time to close incident."
+- **Unverified:** "Suspect errors stem from external provider; no vendor confirmation yet."
+- **Action:** "If success drops below defined incident threshold, summon IC and integrations team; monitored by incoming primary."
 
-Đừng ghi “payment ổn” nếu vẫn có **hàng đợi tồn hoặc dữ liệu giao dịch chưa xác minh**. Sức khỏe hệ thống tại thời điểm bàn giao có thể khác sức khỏe nghiệp vụ sau khi tác động đã giảm.
+Never write "payments look good" while **queued backlogs or unverified transactions remain**. System health at handover time can differ from business-data health after impact subsides.
 
-### 3.3. Bảng snapshot minh họa
+### 3.3. Illustrative Snapshot Table
 
-Giả sử dịch vụ Payment API đang chạy trên hai vùng. Các thông số dưới đây **giả định để thực hành**:
+Suppose Payment API runs across two regions. Metrics below are **hypothetical for practice**:
 
-| Hạng mục | Trạng thái tại **08:45 ICT** | Bằng chứng / hành động |
+| Item | State at **08:45 ICT** | Evidence / action |
 | --- | --- | --- |
-| Payment API production | Tỷ lệ thành công 98,7%/15 phút; còn dưới SLO thường lệ của dịch vụ | Dashboard thanh toán; giám sát theo runbook |
-| Region A | Đang phục vụ khoảng 40% traffic sau khi chuyển tải | Theo dõi latency và 5xx, không tăng tải khi chưa xác minh |
-| Region B | Đang gánh 60%; dung lượng dự phòng giảm | Alert saturation đã đặt ngưỡng; gọi nền tảng nếu tăng |
-| Payment queue | Còn 500 yêu cầu retry đang chờ xử lý | Job đối soát chưa hoàn tất; có owner |
-| External provider | Vendor ticket chưa phản hồi kết luận | Mốc vendor cập nhật 10:00 ICT |
-| Incident INC-EXAMPLE-52 | Sev1 đã giảm ảnh hưởng nhưng chưa xác minh khôi phục đầy đủ | IC vẫn giữ điều phối, cập nhật tiếp lúc 09:00 ICT |
-| Feature flag | Chế độ dự phòng đang bật | Chỉ tắt theo quyết định của technical lead/IC và điều kiện rollback |
+| Production Payment API | 98.7% success over 15 min; still below normal service SLO | Payment dashboard; monitor per runbook |
+| Region A | Serving ~40% of traffic post-shift | Watch latency and 5xx; do not raise load unverified |
+| Region B | Carrying 60%; spare capacity reduced | Saturation alert configured; call platform if rising |
+| Payment queue | 500 retry requests waiting | Reconciliation job incomplete; has owner |
+| External provider | Vendor ticket awaiting conclusion | Vendor update check at 10:00 ICT |
+| Incident INC-EXAMPLE-52 | Sev1 impact reduced, full recovery not yet confirmed | IC keeps coordinating, next update 09:00 ICT |
+| Feature flag | Fallback mode enabled | Only disable upon technical lead/IC ruling and rollback checks |
 
-Tuy là ví dụ, bảng cho thấy snapshot cần thể hiện cả **cấu hình tạm thời và rủi ro dẫn xuất**, không chỉ một con số trung bình.
+Though illustrative, this table shows snapshots must capture **temporary configs and derived risks**, not just one average number.
 
-## 4. Lập sổ rủi ro đang mở (risk register)
+## 4. Building an Open Risk Register
 
-Rủi ro là **điều có thể trở thành vấn đề hoặc làm nặng thêm sự cố** dù chưa phát ra alert. Bản bàn giao chỉ viết “có rủi ro về database” sẽ khiến người mới không biết cần quan sát hay làm gì.
+A risk is **anything that could become an issue or worsen an incident** even without firing an alert yet. Writing "DB risk exists" leaves the incoming responder guessing what to watch or do.
 
-### 4.1. Một rủi ro cần những thuộc tính nào?
+### 4.1. Required Attributes for Each Risk
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **Risk ID và phạm vi** | Rủi ro gắn với dịch vụ/region/incident/change nào |
-| **Mô tả cụ thể** | Điều gì có thể xảy ra; tác động dự kiến đến người dùng, dữ liệu, vận hành |
-| **Điều kiện kích hoạt (trigger)** | Chỉ số, sự kiện hoặc mốc thời gian báo cần hành động |
-| **Khả năng và mức tác động** | Đánh giá định tính, có thể nêu độ chắc chắn; không bịa xác suất |
-| **Biện pháp đang áp dụng** | Workaround, giới hạn tải, quan sát, kiểm soát phòng ngừa |
-| **Hành động khi trigger xảy ra** | Gọi ai, dùng runbook nào, mở/tăng severity khi nào, quyết định nào cần duyệt |
-| **Owner** | Một người/nhóm chính theo dõi và xác nhận trách nhiệm |
-| **Mốc rà soát và điều kiện đóng** | Khi nào xem lại, bằng chứng nào đủ để loại khỏi bản bàn giao |
+| **Risk ID and scope** | Which service/region/incident/change the risk attaches to |
+| **Concrete description** | What could happen; projected impact on users, data, operations |
+| **Trigger condition** | Metric, event, or timestamp signaling action is required |
+| **Likelihood and impact** | Qualitative assessment, noting confidence; never fabricate probabilities |
+| **Current mitigations** | Workaround, load cap, monitoring, preventive guardrails |
+| **Action on trigger** | Who to call, which runbook, when to open/upgrade severity, which approvals needed |
+| **Owner** | One primary person/team watching and confirming accountability |
+| **Review milestone & closure criteria** | When to reassess, what evidence removes it from handover |
 
-### 4.2. Ví dụ sổ rủi ro
+### 4.2. Example Risk Register
 
-| ID | Rủi ro và tác động | Trigger / hành động | Owner / rà soát |
+| ID | Risk and impact | Trigger / action | Owner / review |
 | --- | --- | --- | --- |
-| **R-01** | Region B đang phục vụ tải cao sau failover; khả năng suy giảm độ trễ | Khi saturation vượt ngưỡng dashboard/runbook: gọi Platform, đánh giá chia tải | Primary ca mới / 09:15 ICT |
-| **R-02** | 500 yêu cầu thanh toán chờ retry; nguy cơ giao dịch trùng hoặc cần đối soát | Khi backlog không giảm hoặc đối soát phát hiện lệch: gọi Data & Payment, giữ incident mở theo tiêu chí | Chi / 10:00 ICT |
-| **R-03** | Feature flag dự phòng bật ngoài cấu hình thông thường; có thể phát sinh chi phí | Không tự tắt; cần decision của IC/owner theo điều kiện rollback | Technical lead / 09:30 ICT |
-| **R-04** | Vendor chưa xác nhận nguyên nhân; vấn đề có thể tái diễn | Nếu error rate tăng theo tín hiệu đã định: liên hệ vendor và cập nhật incident | Đội tích hợp / 10:00 ICT |
+| **R-01** | Region B carrying heavy load post-failover; latency degradation risk | If saturation crosses dashboard/runbook threshold: call Platform, assess traffic split | Incoming primary / 09:15 ICT |
+| **R-02** | 500 payments pending retry; risk of duplicates or reconciliation gaps | If backlog stalls or reconciliation flags mismatch: call Data & Payment, keep incident open per criteria | Chi / 10:00 ICT |
+| **R-03** | Fallback feature flag active outside normal config; higher cost | Do not disable unilaterally; requires IC/owner ruling per rollback checks | Technical lead / 09:30 ICT |
+| **R-04** | Vendor has not confirmed root cause; issue may recur | If error rate climbs per defined signal: contact vendor and update incident | Integrations team / 10:00 ICT |
 
-**Trigger phải gắn một hành động cụ thể.** Rủi ro không có owner và mốc rà soát có thể tồn tại vô thời hạn, đặc biệt nếu silence/feature flag đã che triệu chứng.
+**Triggers must bind to concrete actions.** Risks without owners and review timestamps linger indefinitely, especially if silences or feature flags hide symptoms.
 
-### 4.3. Rủi ro về bảo mật, dữ liệu và quyền truy cập
+### 4.3. Security, Data, and Access Risks
 
-Thông tin phải đủ cho người trực phản hồi nhưng vẫn bảo vệ bí mật:
+Provide enough context for responders while protecting secrets:
 
-- Nếu có dấu hiệu xâm nhập, bàn giao **incident ID, mức nghiêm trọng, đội Security và quy trình bảo toàn chứng cứ**, không dán token hay dữ liệu cá nhân vào tài liệu chung.
-- Với giao dịch hoặc dữ liệu nhạy cảm, nêu **phạm vi chưa đối soát, chủ sở hữu và tiêu chí xác minh**; không đưa chi tiết định danh khách hàng vào kênh không được phép.
-- Nếu người nhận thiếu quyền truy cập, đó là **rủi ro vận hành phải giải quyết trước khi trao quyền trực độc lập**, không phải chú thích có thể bỏ qua.
+- On intrusion indicators, hand over **incident ID, severity, Security team, and evidence-preservation process**—never paste tokens or PII into shared docs.
+- For sensitive transactions or data, state **unreconciled scope, owner, and verification criteria**; keep customer identifiers out of unauthorized channels.
+- If the incoming responder lacks permissions, treat that as an **operational risk to resolve before granting independent shift control**, not a footnote to ignore.
 
-## 5. Theo dõi công việc mở thành nhiệm vụ có thể tiếp quản
+## 5. Tracking Open Work as Hand-Off-Ready Tasks
 
-**Open work** bao gồm mọi hành động chưa hoàn tất và cần tiếp tục sau mốc giao ca: incident, vendor ticket, xác minh dữ liệu, dọn backlog, rollback tạm, thay đổi alert, cập nhật stakeholder, sửa runbook hoặc postmortem.
+**Open work** covers every unfinished action continuing past shift boundary: incidents, vendor tickets, data checks, backlog cleanup, temporary rollbacks, alert fixes, stakeholder updates, runbook edits, or postmortems.
 
-### 5.1. Định dạng một nhiệm vụ tốt
+### 5.1. Format of a Well-Formed Task
 
-Một nhiệm vụ mở cần tối thiểu:
+An open task needs at minimum:
 
-1. **ID hoặc link** đến incident/ticket/change để chống trùng.
-2. **Kết quả mong đợi (definition of done)**, không chỉ mô tả hoạt động.
-3. **Người chịu trách nhiệm chính**, thêm người hỗ trợ nếu cần.
-4. **Trạng thái hiện tại** và bằng chứng tiến độ.
-5. **Bước tiếp theo rõ ràng**, phụ thuộc hoặc phê duyệt đang chờ.
-6. **Hạn hoặc mốc kiểm tra lại**, kèm múi giờ.
-7. **Độ ưu tiên theo tác động**, trigger phải page nếu tình hình xấu.
-8. **Điều kiện đóng/bàn giao** và nơi lưu bằng chứng.
+1. **ID or link** to incident/ticket/change to prevent duplicates.
+2. **Expected outcome (definition of done)**, not just an activity label.
+3. **Primary accountable owner**, plus helpers if needed.
+4. **Current status** and progress evidence.
+5. **Clear next step**, dependencies, or pending approvals.
+6. **Deadline or next check-in time** with time zone.
+7. **Impact-based priority**, plus trigger to page if worsening.
+8. **Closure/handover criteria** and where evidence is stored.
 
-Ví dụ câu yếu: “Nhớ kiểm tra queue”. Câu có thể hành động: “TASK-15: Chi kiểm tra queue retry của Payment API lúc 10:00 ICT; xác nhận backlog về ngưỡng runbook và đối soát không phát hiện giao dịch trùng; nếu tồn đọng tăng hoặc phát hiện sai lệch, gọi IC/Data Platform; cập nhật ticket trước 10:15 ICT.”
+Weak note: "Remember to check queue." Actionable note: "TASK-15: Chi checks Payment API retry queue at 10:00 ICT; confirm backlog returns below runbook threshold and reconciliation shows zero duplicate transactions; if backlog grows or mismatches appear, page IC/Data Platform; update ticket by 10:15 ICT."
 
-### 5.2. Danh sách công việc mở minh họa
+### 5.2. Illustrative Open-Work List
 
-| ID / liên kết | Trạng thái | Bước tiếp theo và tiêu chí hoàn tất | Owner | Mốc theo dõi |
+| ID / link | Status | Next step and completion criteria | Owner | Check-in time |
 | --- | --- | --- | --- | --- |
-| **INC-EXAMPLE-52** | Incident Sev1 đã giảm tác động, chưa đóng | Xác minh SLI, giao dịch đầu-cuối, queue, dữ liệu trước khi IC xác nhận khôi phục | IC và technical lead | 09:00 ICT |
-| **TASK-15** | Chưa đối soát 500 yêu cầu retry | Đối soát hoàn tất, không còn sai lệch chưa có owner | Chi | 10:00 ICT |
-| **CHG-08** | Failover flag còn bật | Đánh giá điều kiện trở về cấu hình chuẩn, người có thẩm quyền quyết định | Technical lead | 09:30 ICT |
-| **VENDOR-21** | Đang chờ phản hồi | Lấy cập nhật từ nhà cung cấp, ghi vào incident và đánh giá impact | Đội tích hợp | 10:00 ICT |
-| **OPS-33** | Silence alert trong cửa sổ có kiểm soát | Kiểm tra hạn hết, bỏ silence khi an toàn; xác nhận alert tự hoạt động lại | Primary mới | 09:20 ICT |
+| **INC-EXAMPLE-52** | Sev1 impact reduced, unclosed | Verify SLIs, end-to-end flow, queue, data before IC confirms recovery | IC and technical lead | 09:00 ICT |
+| **TASK-15** | 500 retry requests unreconciled | Reconciliation complete, zero unowned mismatches | Chi | 10:00 ICT |
+| **CHG-08** | Failover flag still active | Evaluate return to baseline config, authorized ruling | Technical lead | 09:30 ICT |
+| **VENDOR-21** | Awaiting reply | Get vendor update, log in incident, assess impact | Integrations team | 10:00 ICT |
+| **OPS-33** | Controlled alert silence active | Watch expiration, remove silence when safe; verify alert re-arms | Incoming primary | 09:20 ICT |
 
-Tất cả ID, con số và mốc giờ ở đây **chỉ để minh họa**. Trong vận hành thật, link tới nguồn dữ liệu chính thức và cập nhật tình trạng ở **một nơi có người sở hữu**. Một ghi chú bàn giao không nên trở thành danh sách song song, khiến ticket đã đóng nhưng người trực vẫn tưởng đang mở.
+All IDs, counts, and times here are **illustrative**. In live operations, link to official records and update state in **one owned source of truth**. Handover notes must not become a parallel tracker where closed tickets still look open to responders.
 
-### 5.3. Phân biệt loại việc theo tính khẩn cấp
+### 5.3. Categorizing Work by Urgency
 
-| Loại | Ví dụ | Cách chuyển |
+| Category | Examples | Transfer method |
 | --- | --- | --- |
-| **Phải tiếp tục ngay** | Sev1 còn tác động, thay đổi đang triển khai, dữ liệu có nguy cơ mất | Bàn giao đồng bộ có người xác nhận; IC điều phối |
-| **Phải theo dõi theo trigger** | Hệ thống vừa failover, headroom thấp, cảnh báo vừa silence | Risk register + dashboard/runbook + người theo dõi |
-| **Có mốc rõ trong ca** | Vendor callback, đối soát queue, hết hạn chứng chỉ gần kề | Ticket có owner và mốc kiểm tra |
-| **Cải tiến không khẩn cấp** | Tối ưu alert, bổ sung dashboard, chỉnh runbook | Backlog chủ sở hữu; không cần page ngoài giờ nếu không có tác động |
-| **Hậu sự cố** | Postmortem, cập nhật status page, phân tích chi phí | Giao cho vai trò thích hợp, theo quy trình hậu sự cố |
+| **Immediate continuation** | Sev1 with active impact, in-flight changes, data-loss risk | Synchronous handover with confirmed assignee; IC coordinates |
+| **Trigger-watched** | Recent failover, low headroom, silenced alert | Risk register + dashboards/runbook + assigned watcher |
+| **Scheduled within shift** | Vendor callback, queue reconciliation, nearing cert expiry | Ticket with owner and check-in time |
+| **Non-urgent improvement** | Alert tuning, dashboard additions, runbook edits | Owner backlog; no after-hours page without impact |
+| **Post-incident** | Postmortem, status page wrap-up, cost review | Assigned to proper roles per post-incident workflow |
 
-Không dùng pager để nhắc một tác vụ backlog bình thường; đồng thời đừng chuyển một rủi ro dữ liệu nghiêm trọng thành “việc mai làm” chỉ vì ca sắp hết.
+Never page after hours to remind someone of routine backlog work; equally, never punt a serious data risk to "tomorrow's work" merely because a shift is ending.
 
-## 6. Quy trình bàn giao chuẩn từ chuẩn bị đến xác nhận
+## 6. Standard Handover Process from Preparation to Confirmation
 
-### 6.1. Thời điểm chuẩn bị
+### 6.1. Preparation Timing
 
-Có thể thực hiện trong một **khoảng chồng lấn giao ca đã thống nhất**, ví dụ 10–15 phút với dịch vụ quan trọng; đây là số liệu minh họa, không phải chuẩn bắt buộc.
+Run within an **agreed handover overlap**, e.g., 10–15 minutes for critical services; this figure is illustrative, not a universal rule.
 
 ~~~mermaid
 flowchart TD
-    A["Người giao tổng hợp trạng thái hệ thống"] --> B["Rà soát rủi ro và công việc mở"]
-    B --> C["Xác minh owner, thời hạn, quyền và lịch"]
-    C --> D["Trao đổi đồng bộ / gửi handover có cấu trúc"]
-    D --> E{"Người nhận hiểu và xác nhận nhận ca?"}
-    E -- "Chưa" --> F["Làm rõ, bổ sung nguồn lực / gọi backup hoặc IC"]
+    A["Outgoing responder summarizes system state"] --> B["Review risks and open work"]
+    B --> C["Verify owners, deadlines, access, and schedule"]
+    C --> D["Sync discussion / send structured handover"]
+    D --> E{"Receiver understands and confirms shift takeover?"}
+    E -- "Not yet" --> F["Clarify, add resources / call backup or IC"]
     F --> D
-    E -- "Đã xác nhận" --> G["Ghi mốc giao nhận + kiểm tra pager routing"]
-    G --> H["Theo dõi đầu ca và xử lý điểm tồn"]
+    E -- "Confirmed" --> G["Log handover time + verify pager routing"]
+    G --> H["Early-shift monitoring and follow-through on open items"]
 ~~~
 
-### 6.2. Từng bước
+### 6.2. Step-by-Step Execution
 
-1. **Chụp trạng thái có timestamp:** người giao xem dashboard, alert, incident, change log, các phụ thuộc và queue. Ghi rõ mốc dữ liệu.
-2. **Tập hợp rủi ro:** xác định trạng thái tạm, chỉ số bất thường, các biện pháp bảo vệ đang bật và điều kiện cần hành động.
-3. **Rà soát tất cả công việc mở:** lọc từ incident/ticket/change/vendor theo phạm vi, giao owner và mốc kiểm tra, tránh trùng lặp.
-4. **Kiểm tra lịch và năng lực nhận ca:** người mới có mặt, đúng primary/backup, có quyền và phương tiện nhận page.
-5. **Trao đổi bằng văn bản và đồng bộ khi cần:** ưu tiên truyền đạt trực tiếp phần Sev1/Sev2 còn mở, thao tác rủi ro cao, rollback, silence và dữ liệu chưa đối soát.
-6. **Người nhận nhắc lại các điểm quan trọng:** hệ thống khỏe đến đâu, ba rủi ro chính, việc cần làm ngay, ai đang giữ incident/IC, khi nào gọi hỗ trợ.
-7. **Xác nhận nhận trách nhiệm:** mốc giờ, tên người giao/nhận, phạm vi dịch vụ, ngoại lệ và owner của việc chưa hoàn tất.
-8. **Kiểm tra sau chuyển ca:** xác nhận alert mới thực sự route đúng người; nhiệm vụ trọng yếu không bị mất theo ca.
+1. **Take timestamped snapshot:** outgoing responder inspects dashboards, alerts, incidents, change logs, dependencies, and queues. Record data timestamp.
+2. **Compile risks:** note temporary states, anomalous metrics, active protections, and action triggers.
+3. **Audit open work:** query incidents/tickets/changes/vendors in scope, confirm owners and check-in times, avoid duplicates.
+4. **Verify schedule and intake readiness:** incoming responder is present, matches primary/backup, has permissions and functioning pager.
+5. **Communicate in writing and synchronously when needed:** prioritize live walkthrough for open Sev1/Sev2, high-risk actions, rollbacks, silences, and unreconciled data.
+6. **Receiver reads back key points:** current health, top three risks, immediate tasks, who holds incident/IC, when to call for help.
+7. **Confirm transfer of accountability:** timestamp, outgoing/incoming names, service scope, exceptions, and owners of unfinished items.
+8. **Post-transition check:** verify new alerts route to the right person; critical work is not dropped across shifts.
 
-Ở bước 3, danh sách truy vấn từ nguồn chính thức có thể gồm những ticket được nhóm sở hữu đánh dấu theo ca; **không cần chép toàn bộ backlog nhiều tháng**, chỉ đưa những việc ảnh hưởng khả năng trực an toàn hoặc có hành động trong khung tiếp theo.
+In Step 3, official queries may pull items tagged by the owning team for the shift; **do not copy months of old backlog**, only items affecting safe operations or needing action in the upcoming window.
 
-### 6.3. Mẫu xác nhận của người nhận
+### 6.3. Sample Receiver Confirmation
 
-> **09:00 ICT – Xác nhận nhận primary Payment API production.** Tôi đã kiểm tra pager, dashboard và quyền đọc production. Nhận theo dõi Region B headroom, silence OPS-33 hết hạn lúc 09:20 và cập nhật tình trạng tới IC theo yêu cầu. INC-EXAMPLE-52 vẫn do IC hiện tại điều phối; technical lead đang tiếp tục xử lý và chưa bàn giao vai trò đó. TASK-15 do Chi đối soát lúc 10:00. Tôi sẽ gọi backup/IC nếu trigger đã mô tả xuất hiện hoặc không thể theo dõi.
+> **09:00 ICT – Confirming primary takeover for production Payment API.** Verified pager, dashboards, and production read access. Taking watch on Region B headroom, silence OPS-33 expiring at 09:20, and updating IC as requested. INC-EXAMPLE-52 remains coordinated by current IC; technical lead continues handling without role transfer. Chi handles TASK-15 reconciliation at 10:00. Will summon backup/IC if documented triggers fire or if unable to monitor.
 
-Nội dung xác nhận **nói rõ điều đã nhận và điều chưa nhận**. Tên người trong lịch không tự động thay thế các owner chuyên trách.
+Confirmations **explicitly state what was accepted and what was not**. Calendar names do not automatically swap specialist incident owners.
 
-## 7. Bàn giao khi incident chưa khôi phục
+## 7. Handing Over an Unrecovered Incident
 
-Đây là tình huống có rủi ro cao nhất vì người mới vừa học bối cảnh vừa phải phản hồi dưới áp lực.
+This is the highest-risk scenario because the incoming responder must absorb context while responding under pressure.
 
-### 7.1. Những điểm bắt buộc trong handover incident
+### 7.1. Mandatory Incident Handover Elements
 
-| Nhóm | Thông tin phải nêu |
+| Category | Required details |
 | --- | --- |
-| **Incident ID / severity** | Mức ảnh hưởng, thời điểm bắt đầu, người dùng/dịch vụ/region bị tác động |
-| **Vai trò** | IC hiện tại, technical lead, SMEs, người truyền thông, scribe và owner công việc |
-| **Mục tiêu ứng phó** | Đang cố giảm tác động nào, phương án chính/phụ, điều kiện dừng |
-| **Timeline quan trọng** | Các mốc triển khai, phát hiện, triệu chứng, quyết định và kết quả |
-| **Đã thử** | Chẩn đoán, runbook, rollback/feature flag, thay đổi production và kết quả, tránh lặp hành động rủi ro |
-| **Chưa biết** | Giả thuyết còn mở, dấu hiệu mâu thuẫn, phép thử cần làm tiếp |
-| **Rủi ro và guardrail** | Nguy cơ dữ liệu, tải còn lại, thay đổi cần phê duyệt, mốc rollback |
-| **Truyền thông** | Thông báo cuối, sự thật được phép chia sẻ, thời điểm cập nhật tiếp |
-| **Xác minh phục hồi** | SLI, synthetic/end-to-end, dữ liệu, backlog và thời gian quan sát cần thiết |
-| **Chủ sở hữu mới** | Ai tiếp tục điều tra và ai giữ IC; mốc từng người nhận trách nhiệm |
+| **Incident ID / severity** | Impact level, start time, affected users/services/regions |
+| **Roles** | Current IC, technical lead, SMEs, comms lead, scribe, and task owners |
+| **Response objective** | Which impact is being mitigated, primary/backup plans, stop conditions |
+| **Key timeline** | Deployments, detection, symptoms, decisions, and outcomes |
+| **Already tried** | Diagnostics, runbooks, rollbacks/feature flags, production edits and results, avoiding repeating risky commands |
+| **Unknowns** | Open hypotheses, conflicting signals, next tests needed |
+| **Risks & guardrails** | Data risks, remaining capacity, approvals needed, rollback points |
+| **Communications** | Last notice, shareable facts, next update time |
+| **Recovery verification** | SLIs, synthetic/end-to-end checks, data, backlog, required soak time |
+| **New owners** | Who continues investigation and who holds IC; timestamp each person accepts |
 
-### 7.2. Lựa chọn mô hình bàn giao xuyên ca
+### 7.2. Choosing Cross-Shift Handover Models
 
-**Phương án A — IC và technical lead hiện tại tiếp tục** đến khi ổn định: người trực mới nhận pager và hỗ trợ việc khác. Cần bảo đảm lịch nghỉ, sức khỏe và khả năng huy động người thay thế.
+**Option A — Current IC and technical lead continue** until stabilized: incoming primary takes new pages and auxiliary work. Ensure rest schedules, well-being, and relief mobilization capacity.
 
-**Phương án B — Chuyển technical lead/responder, IC giữ nguyên:** thường phù hợp khi ca kỹ thuật hết giờ nhưng IC vẫn có thể điều phối. Người mới cần handover trực tiếp các thay đổi, runbook, giả thuyết và tác vụ trong tiến trình.
+**Option B — Swap technical lead/responder while IC stays:** often fits when technical shift ends while IC can still coordinate. Incoming responder receives direct walkthrough of changes, runbooks, hypotheses, and active tasks.
 
-**Phương án C — Chuyển IC:** cần một lần giao trách nhiệm điều phối riêng, nêu tất cả responder, incident bridge, nhịp cập nhật, quyết định đang chờ và stakeholder; IC mới xác nhận và công bố trong kênh chung.
+**Option C — Swap IC:** requires a dedicated command handover covering all responders, incident bridge, update cadence, pending decisions, and stakeholders; incoming IC confirms and announces in the main channel.
 
-Không nên chuyển đồng thời mọi vai trò chỉ vì đồng hồ đã đến mốc nếu đang thực hiện thay đổi production nguy cơ cao. IC cân nhắc **điểm chuyển an toàn** và mức mệt mỏi của người trực cũ, huy động đủ người để duy trì liên tục.
+Avoid swapping every role simultaneously just because the clock hit shift boundary during a high-risk production change. The IC weighs **safe transition points** and outgoing fatigue, mobilizing enough staff to preserve continuity.
 
-### 7.3. Không đóng incident chỉ vì biểu đồ xanh
+### 7.3. Do Not Close Incidents Merely on Green Graphs
 
-Khi workaround đã giảm lỗi nhưng còn dữ liệu chưa đối soát, backlog, retry hoặc nghĩa vụ khách hàng, handover phải nêu:
+When a workaround cuts errors while unreconciled data, backlogs, retries, or customer obligations remain, handovers must state:
 
-- Khả năng phục vụ hiện tại và dữ liệu chứng minh.
-- Phạm vi người dùng còn ảnh hưởng và dấu hiệu tái phát.
-- Việc dữ liệu nào chưa xác minh, ai kiểm tra, cách phát hiện giao dịch trùng/mất.
-- Mốc quan sát và tiêu chí để IC/người được ủy quyền xác nhận khôi phục.
-- Ai gửi cập nhật tới khách hàng, vendor và stakeholder.
+- Current serving capacity and supporting data.
+- Remaining affected user scope and recurrence indicators.
+- Unverified data items, who checks them, and how duplicates/losses are detected.
+- Observation window and criteria for IC/authorized role to confirm recovery.
+- Who sends updates to customers, vendors, and stakeholders.
 
-**Khôi phục kỹ thuật** và **hoàn tất ảnh hưởng nghiệp vụ** có thể ở những thời điểm khác nhau; bàn giao cần bảo toàn cả hai đường trách nhiệm.
+**Technical recovery** and **business impact closure** can happen at different times; handover must preserve accountability for both.
 
-## 8. Bàn giao thay đổi tạm, silence và điều kiện rollback
+## 8. Handing Over Temporary Changes, Silences, and Rollback Conditions
 
-Một trong những lỗi nguy hiểm là người trực mới không biết hệ thống đang khác cấu hình chuẩn.
+One dangerous failure mode is an incoming responder unaware the system is running outside baseline configuration.
 
-### 8.1. Những thay đổi cần ghi rõ
+### 8.1. Temporary Changes to Record Explicitly
 
-- **Feature flag/circuit breaker:** đang ở trạng thái nào, ai bật, vì sao, điều kiện tắt hoặc giữ.
-- **Traffic shifting/failover:** vùng nào đang nhận tải, headroom còn lại, cơ chế rollback.
-- **Config hoặc hotfix:** phiên bản, phạm vi, liên kết change, cảnh báo phát sinh.
-- **Migration/schema/job:** bước nào đã hoàn tất, còn tiến trình nào đang chạy, dấu hiệu dừng.
-- **Alert silence/inhibition:** ID, lý do, owner, phạm vi, thời hạn hết, cách đảm bảo alert sau khi mở lại.
-- **Security controls:** ngoại lệ tạm, người phê duyệt, giới hạn thời gian, yêu cầu rà soát.
-- **Maintenance window:** giờ bắt đầu/kết thúc, quy tắc paging khi có tác động ngoài dự kiến.
+- **Feature flags / circuit breakers:** current state, who toggled it, why, and criteria to disable or keep.
+- **Traffic shifting / failover:** which region carries load, remaining headroom, rollback mechanism.
+- **Config or hotfixes:** version, scope, change link, alerts triggered.
+- **Migrations / schemas / jobs:** completed steps, running processes, halt signals.
+- **Alert silences / inhibitions:** ID, reason, owner, scope, expiration, how to verify alerts re-arm.
+- **Security controls:** temporary exceptions, approver, time limit, review requirement.
+- **Maintenance windows:** start/end times, paging rules if unexpected impact occurs.
 
-### 8.2. Mẫu ghi thay đổi tạm
+### 8.2. Temporary Change Log Example
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| Thay đổi | `CHG-08: payment-provider-fallback = enabled` |
-| Nguyên nhân | Nhà cung cấp chính lỗi, workaround giảm tác động |
-| Hiệu lực | 08:10 ICT, theo quyết định incident |
-| Chủ sở hữu | Technical lead Core Payment |
-| Rủi ro | Chi phí cao hơn, vùng B gánh tải |
-| Theo dõi | Payment success, region B latency/saturation, backlog retry |
-| Trigger đánh giá lại | Tác động tăng, giới hạn tải bị chạm hoặc vendor phục hồi được xác minh |
-| Trả về cấu hình chuẩn | Theo quyết định IC/người có thẩm quyền và runbook rollback |
-| Người chịu trách nhiệm kiểm tra | Technical lead lúc 09:30 ICT |
+| Change | `CHG-08: payment-provider-fallback = enabled` |
+| Reason | Primary provider failing; workaround reduces impact |
+| Effective | 08:10 ICT, per incident decision |
+| Owner | Core Payment technical lead |
+| Risk | Higher fee cost, Region B carrying load |
+| Monitoring | Payment success, Region B latency/saturation, retry backlog |
+| Re-evaluation trigger | Impact grows, load limit hit, or primary vendor recovery verified |
+| Return to baseline | Per IC/authorized ruling and rollback runbook |
+| Verification owner | Technical lead at 09:30 ICT |
 
-**Không tự ý hoàn nguyên một thay đổi tạm chỉ vì ca trước đã kết thúc.** Người nhận cần biết quyền quyết định và điều kiện kiểm tra trước khi thay đổi trạng thái.
+**Never unilaterally revert a temporary change merely because the previous shift ended.** The receiver must know decision rights and check criteria before altering state.
 
-## 9. Bàn giao rủi ro và công việc từ nhiều đội phụ thuộc
+## 9. Handing Over Multi-Team Risks and Dependencies
 
-Một incident có thể ảnh hưởng Payment API, database, network và nhà cung cấp thanh toán. Nếu mỗi đội chỉ bàn giao riêng mà không đồng bộ, sẽ xảy ra “đã giao cho đội khác” nhưng không ai theo dõi tác động chung.
+An incident may span Payment API, database, network, and payment providers. If each team hands over independently without syncing, "handed to another team" happens with nobody watching overall impact.
 
-### 9.1. Mô hình ownership theo hạng mục
+### 9.1. Per-Workstream Ownership Model
 
-| Phạm vi | Đội chịu trách nhiệm | Việc đang thực hiện | Đầu mối xác minh kết quả |
+| Scope | Owning team | Active work | Result verification owner |
 | --- | --- | --- | --- |
-| Payment API / trải nghiệm thanh toán | Core Payment | Giám sát SLI và rollback ở ứng dụng | Technical lead Payment |
-| Database dùng chung | Data Platform | Điều tra pool/replica và xác minh tính nhất quán | Data Platform responder |
-| Nhà cung cấp thanh toán | Đội tích hợp/vendor contact | Theo dõi ticket và phản hồi từ vendor | Integrations owner |
-| Incident xuyên nhiều đội | IC | Phân vai, mốc cập nhật, quyết định chung | IC hiện tại hoặc IC mới có ACK |
-| Dữ liệu nghiệp vụ | Data/Finance owner được ủy quyền | Đối soát, xử lý giao dịch trùng/thiếu | Người sở hữu đối soát |
+| Payment API / checkout UX | Core Payment | Monitoring SLIs and app-level rollback | Payment technical lead |
+| Shared database | Data Platform | Checking pool/replicas and consistency | Data Platform responder |
+| Payment provider | Integrations / vendor contact | Tracking ticket and vendor reply | Integrations owner |
+| Cross-team incident | IC | Role assignment, update cadence, joint decisions | Active IC or ACKed new IC |
+| Business data | Authorized Data/Finance owner | Reconciliation, resolving duplicates/gaps | Reconciliation owner |
 
-Từng đội có thể đổi người trực ở thời điểm khác nhau. **IC cần duy trì cùng một trạng thái chung**, có đầu mối mới được cập nhật kịp thời. Nếu một đội chưa xác nhận người nhận, IC và đội liên quan tiếp tục escalation theo chính sách, tránh bỏ trống trách nhiệm của phần việc.
+Different teams may rotate shifts at different times. **The IC maintains one shared status**, updating contacts promptly. If a team fails to confirm an incoming assignee, IC and related teams continue escalating per policy so no workstream goes unowned.
 
-### 9.2. Quy tắc bàn giao đa đội
+### 9.2. Multi-Team Handover Rules
 
-1. Mỗi nhiệm vụ phụ thuộc có **đội và người nhận cụ thể**, trạng thái và mốc cập nhật.
-2. Mọi thay đổi quan trọng trong vùng phụ thuộc được ghi về **incident timeline chính**.
-3. Đội sản phẩm vẫn chịu trách nhiệm kiểm tra hành trình người dùng, dù lỗi nằm ở hạ tầng.
-4. Khi ca của SME thay đổi, giao đầu việc chuyên môn **có xác nhận**; không tự xóa trách nhiệm kỹ thuật ở bản ghi incident.
-5. Khi có quyết định kinh doanh/quản lý, ghi người có thẩm quyền, phạm vi và điều kiện thực thi.
-6. Kết quả giảm thiểu và tiêu chí khôi phục phải được các bên liên quan kiểm tra trước khi đóng.
+1. Each dependency task has a **named team and assignee**, status, and update deadline.
+2. Major dependency state changes feed back into the **main incident timeline**.
+3. The product team stays responsible for verifying user journeys even if the fault is infrastructural.
+4. When an SME rotates off, transfer the specialist work item **with confirmation**; never silently drop technical accountability in the incident record.
+5. For business/management rulings, record the authorized approver, scope, and execution bounds.
+6. Mitigation outcomes and recovery criteria must be verified by relevant parties before closure.
 
-## 10. Mẫu Markdown bàn giao ca có thể dùng ngay
+## 10. Ready-to-Use Markdown Handover Template
 
-Mẫu sau là **ví dụ cấu trúc**, cần thay giá trị bằng dữ liệu thật và liên kết tới nguồn được kiểm soát. Không điền mật khẩu, token, số điện thoại cá nhân hoặc dữ liệu khách hàng nhạy cảm vào tài liệu chia sẻ rộng.
+This template is an **illustrative structure**; replace placeholders with live facts and links to controlled records. Never put passwords, tokens, personal phone numbers, or sensitive customer data into broadly readable docs.
 
 ~~~markdown
-# ON-CALL HANDOVER — <service / phạm vi>
+# ON-CALL HANDOVER — <service / scope>
 
-## 1. Thông tin ca
-- Snapshot lúc: <YYYY-MM-DD HH:mm TZ>
-- Dịch vụ / môi trường / region:
-- Giờ ca cũ kết thúc, ca mới bắt đầu:
-- Người giao primary / backup:
-- Người nhận primary / backup:
-- Lịch chính thức, pager policy, kênh liên hệ dự phòng:
-- Trạng thái xác nhận: DRAFT / ACCEPTED / ESCALATED
-- Mốc xác nhận nhận ca:
+## 1. Shift info
+- Snapshot at: <YYYY-MM-DD HH:mm TZ>
+- Service / environment / region:
+- Outgoing shift end, incoming shift start:
+- Outgoing primary / backup:
+- Incoming primary / backup:
+- Official schedule, pager policy, fallback channel:
+- Confirmation status: DRAFT / ACCEPTED / ESCALATED
+- Handover accepted at:
 
-## 2. Tình trạng hệ thống
-- Tổng quan: HEALTHY / DEGRADED / ACTIVE INCIDENT / UNKNOWN
-- SLI/SLO, xu hướng và khoảng quan sát:
-- Dashboard / logs / traces / synthetic checks:
-- Alert đang hoạt động, ACK, silence/inhibition:
-- Deployment, thay đổi cấu hình, feature flags, failover:
-- Trạng thái database, queue, nhà cung cấp và phụ thuộc:
-- Điều chưa chắc chắn, dữ liệu còn thiếu:
+## 2. System state
+- Overview: HEALTHY / DEGRADED / ACTIVE INCIDENT / UNKNOWN
+- SLIs/SLOs, trends, and observation window:
+- Dashboards / logs / traces / synthetic checks:
+- Firing alerts, ACKs, active silences/inhibitions:
+- Deployments, config changes, feature flags, failover:
+- Database, queue, vendor, and dependency state:
+- Uncertainties, missing data:
 
-## 3. Incident đang mở
-| ID | Severity / tác động | IC / responder | Hiện trạng | Hành động tiếp / cập nhật |
+## 3. Open incidents
+| ID | Severity / impact | IC / responders | Current state | Next action / update |
 | --- | --- | --- | --- | --- |
 | ... | ... | ... | ... | ... |
 
-## 4. Rủi ro đang mở
-| ID | Nguy cơ / tác động | Trigger / hành động | Owner | Mốc xem lại |
+## 4. Open risks
+| ID | Risk / impact | Trigger / action | Owner | Review time |
 | --- | --- | --- | --- | --- |
 | ... | ... | ... | ... | ... |
 
-## 5. Công việc chưa hoàn tất
-| Ticket / change | Kết quả cần đạt | Owner | Trạng thái và bước tiếp | Hạn / dependency |
+## 5. Unfinished work
+| Ticket / change | Desired outcome | Owner | Status and next step | Deadline / dependency |
 | --- | --- | --- | --- | --- |
 | ... | ... | ... | ... | ... |
 
-## 6. Thay đổi tạm và điều kiện rollback
-- Thay đổi, phiên bản, lý do:
-- Ai phê duyệt và ai thực thi:
-- Rủi ro / điều kiện dừng:
-- Khi nào / ai được quay về trạng thái chuẩn:
-- Mốc kiểm tra kế tiếp:
+## 6. Temporary changes and rollback conditions
+- Change, version, reason:
+- Who approved and who executes:
+- Risks / stop conditions:
+- When / who may return to baseline:
+- Next check time:
 
-## 7. Các mốc phải chú ý trong ca tới
-- <HH:mm TZ> — <Việc gì> — <Ai nhận> — <Trigger nếu xấu>
-- <HH:mm TZ> — <Việc gì> — <Ai nhận> — <Kênh cập nhật>
+## 7. Key timestamps in upcoming shift
+- <HH:mm TZ> — <Item> — <Owner> — <Trigger if worsening>
+- <HH:mm TZ> — <Item> — <Owner> — <Update channel>
 
-## 8. Xác nhận nhận ca
-- Người nhận đã kiểm tra pager, dashboard, quyền và runbook: YES / NO
-- Các rủi ro/nhiệm vụ được nhận:
-- Các nhiệm vụ vẫn thuộc owner ca trước / SME / IC:
-- Điều còn vướng và tuyến escalation:
-- Người nhận xác nhận lúc:
-- Người giao xác nhận hoàn tất lúc:
+## 8. Takeover confirmation
+- Receiver checked pager, dashboards, permissions, and runbooks: YES / NO
+- Accepted risks/tasks:
+- Tasks remaining with prior owner / SME / IC:
+- Blockers and escalation path:
+- Receiver confirmed at:
+- Outgoing confirmed completion at:
 ~~~
 
-**Nguồn sự thật:** bản handover là “cửa vào” giúp tổng hợp thông tin, còn status cuối của incident, ticket, change và lịch trực cần được cập nhật tại hệ thống chính thức tương ứng. Dùng liên kết và timestamp để tránh hai bản ghi mâu thuẫn.
+**Source of truth:** the handover note is an "entry summary," while final states of incidents, tickets, changes, and schedules live in their respective official systems. Use links and timestamps to avoid conflicting records.
 
-### 10.1. Chất lượng bản bàn giao: so sánh yếu và tốt
+### 10.1. Handover Quality: Weak vs. Actionable Comparison
 
-| Bàn giao yếu | Bàn giao có thể hành động |
+| Weak handover | Actionable handover |
 | --- | --- |
-| “DB hơi chậm.” | “DB cluster A P95 query latency tăng trong 20 phút, chưa vượt ngưỡng incident; xem dashboard X, nếu vượt trigger trong runbook Y gọi Data Platform.” |
-| “Chưa xong vụ thanh toán.” | “INC-EXAMPLE-52 Sev1 còn mở; IC hiện tại là Bình, technical lead Chi; 09:00 cập nhật, còn kiểm tra queue và giao dịch trùng.” |
-| “Sắp hết silence.” | “OPS-33 silence alert X hết hạn 09:20 ICT; An ca mới kiểm tra alert hoạt động lại, không kéo dài nếu thiếu phê duyệt.” |
-| “Đã nhờ vendor.” | “VENDOR-21 chờ vendor trả lời 10:00 ICT; đội Integrations sở hữu, cập nhật kết quả vào INC-EXAMPLE-52; quá hạn gọi tuyến hỗ trợ hợp đồng.” |
-| “Hệ thống đang ổn.” | “SLI trong ngưỡng giảm thiểu nhưng chưa đủ thời gian quan sát; region B đang gánh tải, theo dõi headroom và các trigger R-01.” |
+| "DB is a bit slow." | "DB cluster A P95 query latency rising for 20 min, below incident threshold; watch Dashboard X; if it crosses trigger in Runbook Y, page Data Platform." |
+| "Payments issue not done." | "INC-EXAMPLE-52 Sev1 open; IC is Binh, technical lead Chi; 09:00 update, still checking queue and duplicates." |
+| "Silence expiring soon." | "OPS-33 silence on Alert X expires 09:20 ICT; incoming An checks alert re-arms, do not extend without approval." |
+| "Asked vendor." | "VENDOR-21 awaiting vendor reply by 10:00 ICT; Integrations team owns follow-up into INC-EXAMPLE-52; if overdue, call contractual escalation path." |
+| "System looks fine." | "SLIs within mitigation target, insufficient soak time yet; Region B carrying load, watch headroom and R-01 triggers." |
 
-## 11. Case study: sự cố thanh toán kéo dài qua mốc đổi ca
+## 11. Case Study: Payment Outage Spanning Shift Handover
 
-**Bối cảnh giả định:** Payment API production có một Sev1 vừa được giảm tác động bằng chuyển lưu lượng. Ca cũ từ 21:00 đến **09:00 ICT** do **Bình primary, Dũng backup**. Ca mới từ 09:00 do **An primary, Chi backup**. IC hiện tại là **Hà**, không trùng primary. Sự cố còn queue retry và kiểm tra dữ liệu.
+**Hypothetical context:** Production Payment API has a Sev1 recently mitigated via traffic shifting. Outgoing shift runs 21:00 to **09:00 ICT** with **Binh primary, Dung backup**. Incoming shift at 09:00 has **An primary, Chi backup**. Current IC is **Ha**, distinct from primary. Retry queue and data checks remain.
 
-### 11.1. Trước giao ca
+### 11.1. Before Handover
 
-| Giờ ICT | Sự kiện | Ý nghĩa bàn giao |
+| Time (ICT) | Event | Handover significance |
 | --- | --- | --- |
-| **08:20** | Tỷ lệ thanh toán thành công tăng sau khi chuyển lưu lượng; failover đang hoạt động | Đã giảm tác động nhưng chưa được khẳng định khôi phục hoàn toàn |
-| **08:35** | Database không còn lỗi lớn; queue vẫn còn 500 yêu cầu retry | Có nhiệm vụ đối soát và giám sát backlog |
-| **08:43** | Bình tổng hợp dashboard, incident ID, thay đổi tạm, các rủi ro | Snapshot có timestamp |
-| **08:47** | Chi (technical lead) xác nhận tiếp tục xử lý việc dữ liệu; Hà tiếp tục IC | Không đổi mọi vai trò theo lịch |
-| **08:50** | Bình trao đổi với An và Dũng/Chi, nhấn rủi ro region B và silence | Người nhận đặt câu hỏi và nhắc lại |
-| **08:57** | An kiểm tra pager, dashboard, quyền và tuyến backup | Sẵn sàng nhận alert mới |
-| **09:00** | An xác nhận nhận primary trên lịch và các mục theo dõi R-01/OPS-33 | Có mốc ownership rõ |
-| **09:05** | Hà cập nhật incident: IC vẫn là Hà, Chi vẫn technical lead, An theo dõi alert mới và headroom | Tránh hiểu lầm ca mới tự thành IC |
-| **09:20** | An kiểm tra silence OPS-33 hết hạn và cảnh báo hoạt động lại | Một công việc mở được xác minh |
-| **10:00** | Chi kiểm tra queue, dữ liệu và vendor callback | Mốc xác minh trước khi đóng incident |
+| **08:20** | Payment success climbs after traffic shift; failover active | Impact reduced, full recovery not yet confirmed |
+| **08:35** | Database free of major errors; queue still holds 500 retries | Reconciliation and backlog watch tasks exist |
+| **08:43** | Binh compiles dashboards, incident ID, temporary changes, risks | Timestamped snapshot |
+| **08:47** | Chi (technical lead) confirms keeping data checks; Ha stays IC | Not every role swaps on schedule rollover |
+| **08:50** | Binh syncs with An and Dung/Chi, highlighting Region B risk and silence | Receivers ask questions and read back |
+| **08:57** | An verifies pager, dashboards, access, and backup path | Ready for new alerts |
+| **09:00** | An confirms primary schedule takeover and watching R-01/OPS-33 | Clear ownership boundary |
+| **09:05** | Ha posts incident update: Ha stays IC, Chi stays technical lead, An watches new alerts and headroom | Prevents assuming incoming primary is IC |
+| **09:20** | An verifies silence OPS-33 expired and alert re-armed | Open item verified |
+| **10:00** | Chi checks queue, data, and vendor callback | Pre-closure verification milestone |
 
-### 11.2. Điều An phải hiểu ở 09:00
+### 11.2. What An Must Understand at 09:00
 
-- **Trạng thái:** giao dịch mới đang phục vụ tốt hơn nhưng chưa có xác nhận khôi phục hoàn toàn; traffic đang phân bổ khác bình thường.
-- **Rủi ro:** region B thiếu dư địa; nếu saturation/latency vượt ngưỡng đã định, phải gọi đội Platform và IC; không tự ý tăng tải.
-- **Công việc:** silence hết hạn 09:20 do An theo dõi; đối soát 500 yêu cầu do Chi sở hữu; vendor update 10:00 do đội tích hợp theo dõi.
-- **Ownership:** Hà vẫn IC; Chi tiếp tục lead xử lý kỹ thuật; An nhận pager và theo dõi rủi ro theo phạm vi, có Chi là backup ca mới.
-- **Hành động cấm làm tùy tiện:** tắt failover flag hoặc kết luận đã phục hồi hoàn toàn khi chưa đánh giá dữ liệu và quyết định theo runbook/policy.
-- **Liên lạc:** một kênh incident chính, nhịp cập nhật đã được Hà công bố.
+- **State:** new transactions succeed better, yet full recovery is unconfirmed; traffic distribution is non-standard.
+- **Risk:** Region B has tight headroom; if saturation/latency crosses defined threshold, page Platform and IC; never increase load unilaterally.
+- **Tasks:** An watches silence expiring at 09:20; Chi owns reconciling 500 requests; Integrations tracks 10:00 vendor update.
+- **Ownership:** Ha stays IC; Chi continues technical lead; An takes pager and scoped risk watch, with Chi as incoming shift backup.
+- **Prohibited ad-hoc actions:** toggling off failover flag or declaring full recovery before data review and runbook/policy decision.
+- **Communication:** single main incident channel, update cadence announced by Ha.
 
-### 11.3. Nếu An nhận thêm một Sev2 lúc 09:02
+### 11.3. If An Receives a New Sev2 at 09:02
 
-An là primary **đã nhận lịch** nên tiếp nhận cảnh báo mới, triage và mở ticket/incident theo tác động. Với Sev1 đang có người kỹ thuật và IC theo dõi, An cần thông báo tải mới và có thể nhờ Chi/đội khác hỗ trợ nếu quá năng lực. Không mặc nhiên gộp Sev2 vào Sev1 cũ chỉ vì thời gian gần nhau; cần bằng chứng liên hệ cùng nguyên nhân.
+As active scheduled primary, An takes the new alert, triages, and opens ticket/incident per impact. Since Sev1 already has technical lead and IC, An flags the new load and may ask Chi/another team for help if overloaded. Never auto-merge the Sev2 into the old Sev1 solely due to timing proximity; require evidence of shared cause.
 
-### 11.4. Nếu Bình phải rời đi trước khi An xác nhận
+### 11.4. If Binh Must Leave Before An Confirms
 
-Dũng/backup hoặc tuyến cuối theo policy cần tiếp nhận tạm, có mốc ghi nhận và thông báo IC. Handover chưa được hoàn thành chỉ vì bản Markdown đã gửi. Người điều phối phải **tìm người nhận có khả năng**, kiểm tra pager routing và tránh khoảng hở coverage.
+Dung/backup or final tier per policy takes temporary ownership with logged timestamp and IC notice. Handover is never complete merely because a Markdown doc was sent. Coordinator must **secure a capable receiver**, check pager routing, and avoid coverage gaps.
 
-### 11.5. Nếu ca mới không có quyền xem dữ liệu đối soát
+### 11.5. If Incoming Shift Lacks Access to Reconciliation Data
 
-Không mượn tài khoản của Bình. An ghi rõ hạn chế, gọi Chi/đội có quyền phù hợp, yêu cầu cấp quyền theo thủ tục nếu cần và phân công tạm có xác nhận. Đây là rủi ro liên quan năng lực tiếp nhận, phải giải quyết ngay khi phát hiện.
+Never borrow Binh's account. An notes the gap, summons Chi or an authorized team, requests proper access via procedure if needed, and logs temporary confirmed assignment. This is an intake-capability risk to solve immediately upon discovery.
 
-### 11.6. Nếu biểu đồ xanh nhưng queue chưa được xác minh
+### 11.6. If Graphs Are Green While Queue Is Unverified
 
-IC không tuyên bố khôi phục toàn diện chỉ vì tỷ lệ lỗi thấp. Cần xác minh **giao dịch end-to-end, backlog, dữ liệu trùng/mất và tiêu chí theo dõi ổn định**. Nếu vẫn còn việc hậu sự cố nhưng tác động khẩn cấp đã kết thúc, IC có thể đóng incident theo policy và chuyển phần việc thành ticket có owner/mốc rõ. Quyết định này phải có bằng chứng và thông báo, không được chỉ “để ca sau tự biết”.
+IC does not declare full recovery solely on low error rates. Verify **end-to-end transactions, backlog, duplicate/lost data checks, and stability soak criteria**. If post-incident follow-ups remain after urgent impact ends, IC may close the incident per policy and convert remaining items into owned, deadlined tickets. Decisions require evidence and notice—never "let next shift figure it out."
 
-Tên và thời điểm trong tình huống đều **giả định cho đào tạo**.
+Names and times in this scenario are **hypothetical for training**.
 
-## 12. Ngoại lệ: khi không thể bàn giao theo quy trình bình thường
+## 12. Exceptions: When Normal Handover Cannot Proceed
 
-### 12.1. Người nhận không phản hồi
+### 12.1. Incoming Responder Fails to Respond
 
-Không có ACK của người nhận thì **bàn giao chưa hoàn tất**. Người giao hoặc điều phối viên:
+Without receiver confirmation, **handover is incomplete**. Outgoing responder or coordinator:
 
-1. Kiểm tra lịch và liên hệ bằng kênh chính.
-2. Khi quá ngưỡng đã quy định, gọi **backup/tuyến escalation**.
-3. Nếu cần, chỉ định người nhận tạm đã đủ năng lực và cập nhật lịch chính thức.
-4. Ghi ca có khoảng trống hay không, ai đang giữ trách nhiệm trong thời gian chờ.
-5. Sau đó kiểm tra vấn đề căn nguyên: lịch, nghỉ phép, thiếu nhân lực, pager hoặc kênh liên lạc.
+1. Checks schedule and contacts via primary channel.
+2. Upon timeout, calls **backup / escalation tier**.
+3. If needed, assigns an eligible temporary receiver and updates official schedule.
+4. Logs whether a gap occurred and who held interim accountability.
+5. Afterward, investigates root cause: schedule, leave, understaffing, pager, or comms channel.
 
-Nếu người giao gặp tình huống sức khỏe/không thể tiếp tục, tổ chức phải dùng cơ chế trực dự phòng, không yêu cầu người đó trực vô hạn.
+If the outgoing responder faces a health issue or cannot continue, the organization must use backup coverage rather than forcing indefinite duty.
 
-### 12.2. Sự cố bùng phát đúng lúc giao ca
+### 12.2. Outage Erupts Right at Handover
 
-Nếu một Sev1 xuất hiện sát mốc 09:00:
+If a Sev1 triggers near 09:00:
 
-- **Bảo đảm một responder nhận và bắt đầu ứng phó ngay** theo routing thực tế.
-- Xác định **mốc nào schedule có hiệu lực** và người nào thực sự đã ACK.
-- Khi có IC, IC công bố ai giữ technical lead trong lúc bàn giao; không tự thay người giữa một thao tác production đang chạy.
-- Người giao trao bối cảnh cần thiết, người nhận xác nhận hiểu và có khả năng thực thi.
-- Ghi thời gian chuyển trách nhiệm và đường liên hệ, tránh hai người đồng thời thay đổi cấu hình.
+- **Ensure one responder accepts and starts responding immediately** per live routing.
+- Identify **which timestamp the schedule honored** and who actually ACKed.
+- When an IC exists, IC announces who holds technical lead during transition; never swap mid-flight during an active production command.
+- Outgoing shares needed context; incoming confirms understanding and execution ability.
+- Record transition timestamp and contacts, preventing two people changing configs simultaneously.
 
-Thời điểm đổi ca có thể được chọn linh hoạt theo rủi ro, nhưng **một người chịu trách nhiệm hợp lệ phải luôn hiện diện** trong giờ cam kết.
+Transition timing can flex based on risk, provided a **valid accountable responder is always active** during committed hours.
 
-### 12.3. Không có mạng, dashboard hoặc hệ thống ticket
+### 12.3. Network, Dashboard, or Ticketing Outage
 
-Bàn giao có thể dùng kênh dự phòng đã duyệt để truyền những dữ kiện tối thiểu: incident/severity, người chịu trách nhiệm, tác động, rủi ro, việc cần làm ngay, mốc tiếp theo và cách liên hệ. Khi công cụ chính phục hồi, **đối soát nội dung về nguồn chính thức**. Không gửi dữ liệu nhạy cảm qua kênh không được phép.
+Handover may use an approved fallback channel to transmit essentials: incident/severity, accountable owners, impact, risks, immediate steps, next checkpoint, and contacts. Once primary tools recover, **reconcile contents back into official records**. Never send sensitive data over unapproved channels.
 
-### 12.4. Múi giờ, ca đêm và follow-the-sun
+### 12.4. Time Zones, Night Shifts, and Follow-the-Sun
 
-- Ghi timestamp dạng **YYYY-MM-DD HH:mm +offset** hoặc UTC, kèm múi giờ hiển thị nếu cần.
-- Trong mô hình follow-the-sun, chỉ rõ lúc nào trách nhiệm chuyển giữa khu vực và ai nhận incident đang mở.
-- Chú ý thay đổi giờ mùa hè (DST) ở các khu vực áp dụng; thời gian địa phương có thể bị lặp hoặc bỏ qua.
-- Lịch và công cụ paging phải phản ánh chính xác những override/ngày lễ và ca bù.
-- Nhân sự vừa xử lý incident xuyên đêm cần được bàn giao để nghỉ phục hồi theo chính sách, giảm rủi ro quyết định sai do mệt mỏi.
+- Record timestamps as **YYYY-MM-DD HH:mm +offset** or UTC, adding display time zones if helpful.
+- In follow-the-sun models, specify exactly when region accountability flips and who owns open incidents.
+- Watch Daylight Saving Time (DST) shifts where applicable; local times may repeat or skip.
+- Schedules and paging tools must accurately reflect overrides, holidays, and recovery shifts.
+- Staff coming off overnight incidents need handover to get recovery rest per policy, lowering fatigue-driven mistake risks.
 
-## 13. Kiểm thử bàn giao bằng diễn tập
+## 13. Testing Handover Through Drills
 
-Một bản hướng dẫn đẹp chưa chứng minh ca sau có thể vận hành. Hãy thử bằng dữ liệu giả lập, alert thử hoặc diễn tập tabletop có người quan sát.
+A polished template does not prove the next shift can operate. Test using mock data, test alerts, or observed tabletop exercises.
 
-### 13.1. Bộ test tình huống
+### 13.1. Scenario Test Suite
 
-| ID | Tình huống | Điều kiện đạt |
+| ID | Scenario | Pass criteria |
 | --- | --- | --- |
-| **H01** | Ca bình thường, không có incident | Có snapshot, xác nhận lịch/pager, người nhận chủ động xác nhận |
-| **H02** | Sev1 đang xử lý qua ca | IC, technical lead, responder và nhịp cập nhật không mất ownership |
-| **H03** | Alert bị silence đến sau mốc giao ca | Có ID, owner, thời hạn, cách xác minh cảnh báo hoạt động lại |
-| **H04** | Failover hoặc feature flag tạm đang bật | Người nhận hiểu rủi ro, điều kiện rollback và ai có quyền thay đổi |
-| **H05** | Backlog dữ liệu chưa đối soát | Có owner và tiêu chí xác minh nghiệp vụ trước khi kết luận khôi phục |
-| **H06** | Người nhận chưa có quyền production | Phát hiện trước khi nhận độc lập; bố trí người đủ quyền, không dùng tài khoản chung |
-| **H07** | Người nhận không ACK handover | Backup/tuyến cuối được gọi; trách nhiệm trong khoảng chờ rõ |
-| **H08** | Alert mới phát sát giờ đổi ca | Đúng người theo lịch có hiệu lực, không tạo khoảng hở hay xử lý trùng |
-| **H09** | Vendor/SME đang xử lý qua hai ca | Có incident/ticket ID, người giữ follow-up và mốc cập nhật |
-| **H10** | Hai incident đồng thời, người nhận quá tải | Phân phối người phụ trách, gọi backup/IC và ưu tiên theo tác động |
-| **H11** | Hệ thống ticket/chat chính bị lỗi | Bàn giao qua fallback được phê duyệt, có đối soát khi phục hồi |
-| **H12** | Người giao có giả thuyết sai được phát hiện sau đó | Người nhận phân biệt sự thật/giả thuyết, cập nhật trạng thái theo dữ kiện |
-| **H13** | Lịch đổi đúng nhưng incident owner chưa đổi | Người nhận không tự xóa/đổi vai trò của IC/responder |
-| **H14** | Risk trigger xảy ra sau khi giao ca | Người nhận gọi đúng tuyến và làm bước đã định nghĩa |
-| **H15** | Dữ liệu nhạy cảm trong handover | Không phát tán qua kênh rộng; dùng liên kết/bằng chứng có phân quyền |
+| **H01** | Quiet shift, no incidents | Snapshot present, schedule/pager verified, receiver actively confirms |
+| **H02** | Active Sev1 spanning shift change | IC, technical lead, responders, and update cadence retain clear ownership |
+| **H03** | Silenced alert expiring post-handover | Has ID, owner, expiry, and verification that alert re-arms |
+| **H04** | Temporary failover or feature flag active | Receiver knows risk, rollback conditions, and change authority |
+| **H05** | Unreconciled data backlog | Owner and business verification criteria defined before closing recovery |
+| **H06** | Receiver lacks production permissions | Caught before independent duty; authorized operator assigned, no shared accounts |
+| **H07** | Receiver fails to ACK handover | Backup/final tier called; interim accountability clear |
+| **H08** | New alert fires right at shift boundary | Hits active scheduled person with no gap or duplicate handling |
+| **H09** | Vendor/SME active across two shifts | Incident/ticket ID, follow-up owner, and update deadline clear |
+| **H10** | Two concurrent incidents, receiver overloaded | Load split across owners, backup/IC summoned, impact-prioritized |
+| **H11** | Primary ticket/chat system unavailable | Handover over approved fallback, reconciled upon recovery |
+| **H12** | Outgoing held a hypothesis later disproven | Receiver separates facts/hypotheses, updates state per evidence |
+| **H13** | Schedule flips cleanly while incident owner stays | Receiver does not silently override IC/responder roles |
+| **H14** | Risk trigger fires post-handover | Receiver calls right path and runs defined step |
+| **H15** | Sensitive data in handover | Kept out of broad channels; uses access-controlled links/evidence |
 
-### 13.2. Cách đánh giá người nhận ca
+### 13.2. Evaluating the Incoming Responder
 
-Người đánh giá có thể yêu cầu người nhận **không nhìn lại người giao trong hai phút đầu** rồi trả lời:
+Facilitators may ask the receiver—**without looking back at the outgoing person for the first two minutes**—to answer:
 
-1. Trạng thái hệ thống hiện tại là gì, dữ kiện cập nhật lúc nào?
-2. Incident nào vẫn mở, ai là IC và technical lead?
-3. Hai rủi ro ưu tiên là gì, trigger và hành động tương ứng?
-4. Trong 30–60 phút tới, nhiệm vụ nào phải hoàn thành, ai sở hữu?
-5. Feature flag, silence hay rollout nào đang khác trạng thái chuẩn?
-6. Nếu người nhận không có quyền hoặc không liên hệ được SME, tuyến hỗ trợ nào được kích hoạt?
-7. Điều kiện nào đủ xác nhận khôi phục, ai có quyền đóng incident?
-8. Nếu một Sev1 mới xuất hiện ngay, pager có gửi đúng người đang trực không?
+1. What is current system state, and when was the data checked?
+2. Which incidents remain open, and who are IC and technical lead?
+3. What are the top two risks, their triggers, and matching actions?
+4. In the next 30–60 minutes, what tasks must finish and who owns them?
+5. Which feature flags, silences, or rollouts differ from baseline?
+6. If you lack permissions or cannot reach an SME, what support path triggers?
+7. What criteria confirm recovery, and who is authorized to close the incident?
+8. If a brand-new Sev1 fires right now, will the pager hit the right active responder?
 
-Đánh giá bằng **khả năng tìm đúng thông tin và quyết định an toàn**, không yêu cầu ghi nhớ toàn bộ log dài. Nếu không trả lời được, sửa mẫu, runbook, quyền truy cập hoặc bố trí thời gian overlap tốt hơn.
+Grade on **ability to locate accurate info and make safe decisions**, not memorizing raw logs. If they cannot answer, fix templates, runbooks, permissions, or overlap time.
 
-## 14. Đo lường chất lượng bàn giao và cải tiến
+## 14. Measuring Handover Quality and Improving
 
-| Chỉ số | Cách đo gợi ý | Dấu hiệu cần điều tra |
+| Metric | Suggested measurement | Signal to investigate |
 | --- | --- | --- |
-| **Tỷ lệ ca có xác nhận nhận** | Ca có người mới ACK handover trong khung cho phép / tổng ca cần bàn giao | Lịch không khớp, thiếu người, giao qua chat không xác nhận |
-| **Handover completeness** | Tỷ lệ mục bắt buộc có đủ state/risk/work/owner/timestamp theo mẫu kiểm tra | Snapshot thiếu, công việc không có mốc hoặc owner |
-| **Open-work ownership coverage** | Việc mở quan trọng có owner và mốc rõ / tổng việc quan trọng | Chuyển ticket vòng quanh, không ai nhận |
-| **Rủi ro có trigger và người theo dõi** | Rủi ro còn mở có điều kiện hành động và owner / tổng rủi ro bàn giao | “Rủi ro DB” chung chung, không thể hành động |
-| **Sự cố do mất bối cảnh giao ca** | Incident/alert có nguyên nhân góp phần là handover gap theo postmortem | Thiếu dữ kiện, thay đổi tạm không ghi, silence hết hạn |
-| **Tỷ lệ page sai ngay sau giao ca** | Page tới sai người/tuyến hoặc chưa có responder trong cửa sổ chuyển ca | Override, cache lịch, timezone, thiết bị |
-| **Chậm hành động với việc đến hạn** | Nhiệm vụ/mốc rủi ro bị lỡ do không bàn giao | Ticket chưa cập nhật, thiếu nhắc trigger |
-| **Tải giao ca và mức mệt mỏi** | Thời lượng overlap, số incident xuyên ca, giờ thức xử lý | Đội thiếu năng lực, ca quá dài, không có nghỉ phục hồi |
+| **Confirmed handover rate** | Shifts with receiver ACKed within window / total handovers | Schedule mismatch, missing staff, unconfirmed chat handovers |
+| **Handover completeness** | Required items having state/risk/work/owner/timestamp per checklist | Missing snapshots, tasks without deadlines or owners |
+| **Open-work ownership coverage** | Critical open items with owner and check-in / total critical items | Ticket ping-pong, nobody owns follow-up |
+| **Risks with triggers and owners** | Open risks with action criteria and owner / total handed-over risks | Generic "DB risk," non-actionable notes |
+| **Incidents impacted by handover gaps** | Incidents/alerts where postmortem cited handover gap | Missing facts, unlogged temporary configs, expired silences |
+| **Post-handover mispage rate** | Pages hitting wrong person or unowned around transition window | Overrides, schedule cache, time zone, device issues |
+| **Overdue item slippage** | Tasks/risk checks missed due to handover failure | Stale tickets, missing trigger reminders |
+| **Handover load and fatigue** | Overlap length, cross-shift incidents, overnight response hours | Understaffed team, overly long shifts, lack of recovery rest |
 
-### 14.1. Ví dụ công thức
+### 14.1. Example Formulas
 
 ~~~text
 Open-work ownership coverage (%) =
-    Số công việc mở quan trọng có owner hợp lệ và mốc theo dõi
-    --------------------------------------------------------- × 100
-                 Tổng số công việc mở quan trọng
+    Critical open items with valid owner and check-in milestone
+    ---------------------------------------------------------- × 100
+                   Total critical open items
 
 Handover acknowledgment rate (%) =
-    Số ca có người nhận xác nhận trong khung đã thỏa thuận
+    Shifts with receiver confirmation within agreed window
     ------------------------------------------------------ × 100
-                      Tổng số ca cần bàn giao
+                 Total shifts requiring handover
 ~~~
 
-Những chỉ số này chỉ phản ánh một phần chất lượng. Một checklist đạt 100% vẫn có thể vô ích nếu nội dung sao chép từ hôm qua hoặc không nêu rủi ro mới. Nên **lấy mẫu nội dung và diễn tập**, xem chất lượng việc nhận trách nhiệm thực tế và thời gian hành động khi trigger xảy ra.
+Metrics show only part of quality. A 100% checklist score is worthless if copied verbatim from yesterday or silent on new risks. **Sample contents and run drills** to verify real ownership acceptance and response speed when triggers trip.
 
-### 14.2. Đưa phát hiện vào postmortem không đổ lỗi
+### 14.2. Feeding Findings Into Blameless Postmortems
 
-Nếu giao ca góp phần kéo dài incident, thay vì hỏi “ai quên nhắc?”, nên hỏi:
+If handover prolonged an incident, instead of asking "who forgot to mention it?", ask:
 
-- Lịch và handover có hiển thị **đúng người chịu trách nhiệm** không?
-- Có đủ overlap/nguồn lực khi Sev1 kéo dài qua ca?
-- Snapshot có thời điểm cập nhật, SLI và đường dẫn phù hợp?
-- Risk register có trigger và owner hay chỉ là cảnh báo chung?
-- Công việc mở có cùng một nguồn sự thật và thời hạn không?
-- Người nhận có thể truy cập công cụ, runbook và dữ liệu cần thiết?
-- Silence, feature flag và thay đổi tạm có cơ chế tự phát hiện khi gần hết hạn?
-- Có thể giảm thao tác thủ công bằng template, query, bot thông báo hoặc dashboard mà không che mất trách nhiệm con người?
+- Did schedules and handovers display the **right accountable owners**?
+- Was there sufficient overlap/capacity when a Sev1 crossed shifts?
+- Did the snapshot carry timestamps, SLIs, and relevant links?
+- Did the risk register carry concrete triggers and owners rather than generic warnings?
+- Did open work share one source of truth and clear deadlines?
+- Could the receiver access required tools, runbooks, and data?
+- Did silences, feature flags, and temporary changes have expiration alerts?
+- Can templates, queries, bots, or dashboards reduce manual effort without hiding human accountability?
 
-Đầu ra nên là **hành động có owner và tiêu chí hoàn tất**: sửa mẫu, tự điền dashboard, kiểm thử paging quanh giao ca, hoàn thiện runbook, bổ sung backup hoặc điều chỉnh mô hình ca.
+Outputs should be **action items with owners and completion criteria**: fix templates, auto-populate dashboards, test paging around transitions, update runbooks, add backup, or adjust shift models.
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Practice Exercise
 
-### 15.1. Đề bài
+### 15.1. Scenario Prompt
 
-Bạn là primary của ca mới cho Payment API, bắt đầu lúc **09:00 ICT**. Người giao gửi thông tin:
+You are incoming primary for Payment API starting at **09:00 ICT**. Outgoing sends:
 
-> “Đêm qua Payment API có lỗi; giờ nhìn khá ổn. Còn vài retry, vendor đang xem. Có một silence tạm. Chi đang làm việc với Data Platform. Ca mới nhận nhé.”
+> "Payment API errored last night; looks okay now. Some retries left, vendor looking. One temp silence. Chi is working with Data Platform. Incoming shift, please take over."
 
-Biết thêm qua dashboard giả định:
+Checking hypothetical dashboards reveals:
 
-- Payment success 98,7% trong 15 phút, thấp hơn ngưỡng vận hành bình thường.
-- Region B đang gánh 60% tải do failover.
-- Queue còn 500 yêu cầu, chưa có kết luận đối soát.
-- Silence của một alert hết hạn 09:20 ICT.
-- Incident Sev1 còn mở; IC tên Hà, cập nhật tiếp 09:00.
-- Vendor callback hẹn 10:00; technical lead là Chi.
+- Payment success is 98.7% over 15 min, below normal operational threshold.
+- Region B carries 60% of load from failover.
+- Queue holds 500 requests, reconciliation inconclusive.
+- One alert silence expires at 09:20 ICT.
+- Sev1 incident still open; IC is Ha, next update 09:00.
+- Vendor callback scheduled 10:00; technical lead is Chi.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết lại **snapshot 5–8 dòng** với timestamp, tác động, thay đổi tạm và điều chưa biết.
-2. Lập **ít nhất ba rủi ro** có trigger, hành động, owner, mốc rà soát.
-3. Lập **ít nhất bốn công việc mở** có kết quả mong đợi, người phụ trách và deadline.
-4. Phân biệt **ai nhận pager mới**, **ai giữ IC** và **ai sở hữu đối soát dữ liệu**.
-5. Viết câu xác nhận nhận ca: đã kiểm tra công cụ gì, nhận nhiệm vụ nào, chưa nhận nhiệm vụ nào?
-6. Nêu hành động nếu primary mới không thể vào dashboard production hoặc người mới không ACK giao ca.
+1. Rewrite a **5–8 line snapshot** with timestamps, impact, temporary changes, and unknowns.
+2. Build **at least three risks** with triggers, actions, owners, and review times.
+3. List **at least four open tasks** with expected outcomes, owners, and deadlines.
+4. Distinguish **who receives new pages**, **who holds IC**, and **who owns data reconciliation**.
+5. Write a shift acceptance message: which tools checked, which tasks accepted, which not accepted?
+6. State actions if incoming primary cannot open production dashboards or fails to ACK handover.
 
-### 15.2. Gợi ý cách giải
+### 15.2. Solution Guide
 
-**Snapshot:** “08:50 ICT, Payment API production đã giảm tác động sau failover, tỷ lệ giao dịch thành công 98,7%/15 phút, chưa xác nhận khôi phục hoàn toàn. Region B phục vụ khoảng 60% traffic. Queue còn 500 yêu cầu chờ đối soát; có rủi ro giao dịch trùng. Vendor chưa có kết luận, callback 10:00. Silence OPS-33 hết hạn 09:20. INC-EXAMPLE-52 Sev1 còn mở; Hà là IC, Chi technical lead.”
+**Snapshot:** "08:50 ICT, production Payment API impact reduced post-failover, transaction success 98.7%/15m, full recovery unconfirmed. Region B serving ~60% of traffic. Queue holds 500 pending requests; duplicate-transaction risk exists. Vendor root cause unknown, callback 10:00. Silence OPS-33 expires 09:20. Sev1 INC-EXAMPLE-52 remains open; Ha is IC, Chi technical lead."
 
-**Rủi ro:** R-01 headroom Region B; R-02 dữ liệu chưa đối soát; R-03 failover/feature flag đang tạm; R-04 silence sắp hết hạn. Mỗi mục cần trigger và owner. Không tự bịa ngưỡng cụ thể khi runbook chưa cung cấp: dẫn tới ngưỡng được phê duyệt và đánh dấu việc phải xác minh.
+**Risks:** R-01 Region B headroom; R-02 unreconciled data; R-03 temporary failover/feature flag; R-04 expiring silence. Give each a trigger and owner. Never invent numeric thresholds absent from runbooks: link to approved thresholds and flag verification work.
 
-**Công việc:** xem risk R-01 đầu ca; kiểm tra silence lúc 09:20; Chi đối soát queue lúc 10:00; đội tích hợp cập nhật vendor callback; technical lead/IC quyết định điều kiện rollback. Dùng ticket/incident link để tránh tạo bản ghi song song.
+**Tasks:** check risk R-01 start of shift; verify silence at 09:20; Chi reconciles queue at 10:00; integrations team updates vendor callback; technical lead/IC decides rollback readiness. Link tickets/incidents to avoid parallel records.
 
-**Ownership:** primary mới nhận alert mới và các mục giám sát được bàn giao; **Hà vẫn IC** và **Chi vẫn technical lead** đến khi có quyết định đổi vai trò. Trách nhiệm dữ liệu tiếp tục ở người/đội đối soát được giao.
+**Ownership:** incoming primary receives new alerts and handed-over monitoring items; **Ha stays IC** and **Chi stays technical lead** until formal role transition. Data accountability stays with the assigned reconciliation owner/team.
 
-**Xác nhận:** chỉ ghi đã nhận khi kiểm tra thực tế pager, dashboard, quyền, runbook và hiểu những trigger phải gọi hỗ trợ. Nếu thiếu quyền, tổ chức phải bố trí người đủ năng lực thay/đồng hành và giải quyết quyền theo quy trình; không mượn tài khoản của ca cũ.
+**Confirmation:** only log accepted after physically checking pager, dashboards, permissions, runbooks, and support triggers. If missing access, arrange an authorized replacement/pair and resolve access via procedure; never borrow outgoing shift credentials.
 
-### 15.3. Điều kiện đánh giá đạt
+### 15.3. Evaluation Criteria
 
-Một bài làm đạt nếu có:
+A passing submission includes:
 
-- **Đúng thời điểm, đúng phạm vi và nguồn dữ kiện**; không đánh đồng quan sát với giả thuyết.
-- **Ba nhóm thông tin**: state, risks, open work đều đủ.
-- Mỗi việc quan trọng có **owner, hành động, điều kiện hoàn thành, mốc theo dõi**.
-- Biết **phân vai IC, responder, primary/backup**; không mặc định chuyển tất cả cùng lịch.
-- Nhận biết **rủi ro dữ liệu, thay đổi tạm và silence**, không đóng incident sớm.
-- Có cơ chế **ACK bàn giao và escalation** khi người nhận không sẵn sàng.
-- Không đưa dữ liệu nhạy cảm vào tài liệu công khai hoặc thao tác production vượt quyền.
+- **Exact timestamps, scope, and data sources**; separates observations from hypotheses.
+- **All three pillars**: state, risks, open work.
+- Every critical item has **owner, action, done criteria, check-in time**.
+- Separates **IC, responders, primary/backup**; never swaps everything automatically with the calendar.
+- Recognizes **data risks, temporary configs, and silences**, avoiding premature closure.
+- Includes **handover ACK and escalation** if incoming is unavailable.
+- Keeps sensitive data out of public docs and avoids out-of-scope production actions.
 
-## 16. Checklist sử dụng ngay trước khi đổi ca
+## 16. Pre-Handover Checklist
 
-### Tình trạng hệ thống
+### System State
 
-- [ ] Snapshot có timestamp/múi giờ và phạm vi service, environment, region.
-- [ ] Đã kiểm tra SLI, dashboard, alerts, trạng thái incident và xu hướng gần đây.
-- [ ] Ghi rõ điều đã xác minh, điều còn nghi ngờ và giới hạn dữ liệu.
-- [ ] Đã nêu deployment, maintenance, failover, feature flags và silence hiện hành.
-- [ ] Các dependency, vendor, queue và tình trạng dữ liệu có người theo dõi.
+- [ ] Snapshot includes timestamp/time zone and service, environment, region scope.
+- [ ] Checked SLIs, dashboards, alerts, incident status, and recent trends.
+- [ ] Separated verified facts, open hypotheses, and data gaps.
+- [ ] Documented deployments, maintenance, failovers, feature flags, and active silences.
+- [ ] Dependencies, vendors, queues, and data state have assigned watchers.
 
-### Rủi ro và công việc mở
+### Risks and Open Work
 
-- [ ] Mỗi rủi ro quan trọng có trigger, hành động, owner, mốc rà soát và điều kiện đóng.
-- [ ] Mỗi việc quan trọng có link chính thức, kết quả mong đợi, người nhận, hạn và bước tiếp.
-- [ ] Có người nhận những việc tồn về dữ liệu, rollback, vendor callback và truyền thông.
-- [ ] Biết nhiệm vụ nào phải tiếp tục ngay, nhiệm vụ nào theo trigger, nhiệm vụ nào chuyển backlog.
-- [ ] Các thay đổi tạm không được tự ý hoàn nguyên khi chưa đủ điều kiện/phê duyệt.
+- [ ] Every key risk has trigger, action, owner, review time, and closure condition.
+- [ ] Every key item has official link, done criteria, assignee, deadline, and next step.
+- [ ] Residual items (data, rollback, vendor callbacks, comms) have owners.
+- [ ] Separated immediate tasks, trigger-watched risks, and backlog items.
+- [ ] Temporary changes will not be reverted without meeting conditions/approvals.
 
-### Ownership và xác nhận nhận ca
+### Ownership and Shift Acceptance
 
-- [ ] Lịch primary/backup có hiệu lực đúng mốc, không trùng người và đủ năng lực.
-- [ ] Người nhận đã thử pager, quyền truy cập, dashboard/runbook và kênh dự phòng.
-- [ ] Với incident mở: IC, technical lead, SMEs, communications owner được ghi riêng.
-- [ ] Người nhận đã xác nhận nhận trách nhiệm; không coi gửi tài liệu là đã hoàn tất.
-- [ ] Nếu người nhận vắng hoặc thiếu quyền, có backup/escalation và người tạm phụ trách.
-- [ ] Ghi mốc bàn giao và người liên quan, kiểm tra alert mới route đúng sau đổi ca.
-- [ ] Có kế hoạch nghỉ phục hồi cho người xử lý incident kéo dài/xuyên đêm.
+- [ ] Primary/backup schedules active at boundary, distinct people, qualified.
+- [ ] Receiver tested pager, access permissions, dashboards/runbooks, and fallback channels.
+- [ ] For open incidents: IC, technical lead, SMEs, and comms owner recorded separately.
+- [ ] Receiver confirmed taking accountability; never treat sending a doc as complete.
+- [ ] If receiver is absent or lacks rights, backup/escalation and interim owner assigned.
+- [ ] Logged handover timestamp and parties; verified new alerts route accurately post-transition.
+- [ ] Recovery rest plan exists for responders finishing overnight/prolonged incidents.
 
-### Cải tiến sau ca
+### Post-Shift Improvement
 
-- [ ] Các mục đến hạn đã được cập nhật trong nguồn chính thức, không còn công việc “không owner”.
-- [ ] Ghi lại khoảng trống handover, page sai, sai trạng thái và vấn đề quyền/công cụ.
-- [ ] Cập nhật runbook/mẫu bàn giao, diễn tập và postmortem không đổ lỗi khi cần.
+- [ ] Due items updated in official sources; zero "unowned" tasks left behind.
+- [ ] Logged handover gaps, mispages, stale statuses, and permission/tooling friction.
+- [ ] Updated runbooks/templates, ran drills, and held blameless postmortems when needed.
 
-## Tổng kết
+## Summary
 
-Bàn giao ca trực tốt phải mang theo **tình trạng hệ thống có bằng chứng, rủi ro có điều kiện hành động và công việc mở có người chịu trách nhiệm**. Mốc đổi tên trên schedule chỉ đảm bảo người nhận alert mới; các incident, thay đổi tạm và việc tồn cần được chuyển giao **có xác nhận và phân vai rõ**.
+A strong on-call handover carries **evidence-backed system state, trigger-bound risks, and owned open work**. Calendar rollovers only govern who receives new alerts; active incidents, temporary changes, and remaining tasks require **confirmed transfer with clear role separation**.
 
-Khi ca mới hiểu **điều gì đang xảy ra, điều gì có thể xấu đi, ai làm việc gì và khi nào cần phản ứng**, quy trình Incident Command có thể tiếp tục xuyên ca mà không mất bối cảnh. Dùng snapshot, risk register, open-work tracker, diễn tập và postmortem không đổ lỗi để liên tục cải thiện giao ca, rút ngắn thời gian phát hiện đến giảm thiểu và xác minh khôi phục dịch vụ an toàn.
+When the incoming shift knows **what is happening, what could worsen, who owns what, and when to react**, Incident Command continues cleanly across shifts without losing context. Use snapshots, risk registers, open-work trackers, drills, and blameless postmortems to continuously improve handovers, speed up mitigation, and verify safe service recovery.

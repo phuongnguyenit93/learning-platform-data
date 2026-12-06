@@ -1,292 +1,292 @@
-# Đọc release notes, thay đổi API và hướng dẫn migration
+# Reading Release Notes, API Changes, and Migration Guides
 
-> **Chương:** Nâng cấp  
-> **Mô-đun:** DEVOPS_BACKSTAGE  
-> **Phạm vi:** đọc và đánh giá release notes của Backstage cùng plugin, nhận diện thay đổi API và cấu hình, lập kế hoạch migration, kiểm chứng tương thích và triển khai nâng cấp developer portal an toàn.
+> **Chapter:** Upgrades  
+> **Module:** DEVOPS_BACKSTAGE  
+> **Scope:** Reading and evaluating Backstage and plugin release notes, identifying API and configuration changes, planning migrations, verifying compatibility, and safely rolling out developer portal upgrades.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Backstage portal được ghép từ nhiều package: app frontend, backend, plugin, thư viện dùng chung, database và các integration tới SCM, CI/CD, Kubernetes, identity provider hoặc hệ thống nội bộ. Một bản nâng cấp có thể thay đổi API mà custom plugin đang dùng, cấu trúc cấu hình, cách đăng ký backend module, schema Catalog, Scaffolder action hoặc database migration.
+A Backstage portal is assembled from many packages: frontend app, backend, plugins, shared libraries, databases, and integrations with SCM, CI/CD, Kubernetes, identity providers, or internal systems. An upgrade can change APIs used by custom plugins, configuration structures, backend module registration, Catalog schemas, Scaffolder actions, or database migrations.
 
-Vì vậy, đọc release notes không chỉ là xem danh sách tính năng mới. Người nâng cấp cần tìm ra thay đổi nào tác động tới repository, plugin, cấu hình, dữ liệu và quy trình vận hành hiện tại; sau đó đối chiếu migration guide để xác định thứ tự chuyển đổi và bằng chứng cần kiểm tra.
+Therefore, reading release notes is not just scanning a list of new features. The engineer performing the upgrade must determine which changes affect the current repository, plugins, configuration, data, and operational processes, then cross-reference migration guides to establish the conversion sequence and required verification evidence.
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Xác định chính xác phiên bản Backstage, plugin, runtime và dependency đang chạy.
-2. Đọc release notes và changelog theo mức độ ảnh hưởng, thay vì chỉ đọc phần tính năng mới.
-3. Nhận diện breaking change, deprecation, behavior change, security fix và migration requirement.
-4. Truy vết API bị thay đổi tới các package, plugin và mã tùy biến đang sử dụng.
-5. Đánh giá tương thích giữa frontend, backend, plugin, config schema và database.
-6. Chuyển migration guide thành danh sách thay đổi có thứ tự, owner và cách kiểm chứng.
-7. Nâng cấp theo từng bước trong branch và staging, giữ artifact và dependency lock có thể tái tạo.
-8. Lập phương án rollback hoặc roll-forward dựa trên tính tương thích dữ liệu.
-9. Lưu release record để người khác có thể review và tái hiện quyết định nâng cấp.
+1. Accurately identify the running versions of Backstage, plugins, runtime, and dependencies.
+2. Read release notes and changelogs by impact level rather than focusing only on new features.
+3. Identify breaking changes, deprecations, behavior changes, security fixes, and migration requirements.
+4. Trace changed APIs to the packages, plugins, and custom code currently in use.
+5. Evaluate compatibility across frontend, backend, plugins, config schemas, and databases.
+6. Translate migration guides into an ordered list of changes with owners and verification methods.
+7. Upgrade incrementally on a branch and in staging while keeping artifacts and dependency locks reproducible.
+8. Establish a rollback or roll-forward plan based on data compatibility.
+9. Maintain a release record so others can review and reproduce upgrade decisions.
 
-**Nguyên tắc:** không nâng cấp chỉ vì một package có phiên bản mới. Trước tiên phải hiểu release mục tiêu, thay đổi liên quan, dependency graph và điều kiện migration của portal đang vận hành.
+**Principle:** Never upgrade simply because a package has a new version. First understand the target release, related changes, dependency graph, and migration prerequisites of the running portal.
 
-## 2. Xác định phiên bản hiện tại và phạm vi nâng cấp
+## 2. Identifying the Current Version and Upgrade Scope
 
-Trước khi đọc release notes, ghi lại trạng thái thực tế. Nếu không biết portal đang chạy commit, image và package nào, rất dễ so sánh nhầm release hoặc kiểm tra một source tree không khớp production.
+Before reading release notes, document the actual current state. Without knowing which commit, image, and packages the portal is running, it is easy to compare the wrong releases or validate a source tree that does not match production.
 
-### 2.1. Lập baseline
+### 2.1. Establishing a Baseline
 
-Thu thập:
+Collect:
 
-| Thành phần | Thông tin cần ghi |
+| Component | Information to Record |
 |---|---|
-| Backstage source | Git commit, branch/tag và thời điểm build |
-| Frontend/backend image | Image digest đang triển khai |
-| Core packages | Tên package và version trong manifest/lockfile |
-| Plugins | Package frontend/backend, version và custom extension |
-| Runtime | Node.js, package manager và version |
-| Workspace | Yarn workspace, lockfile và cấu trúc package |
-| Configuration | Config source/commit, schema và secret reference |
-| Database | Engine, schema/migration state và backup gần nhất |
-| Integrations | SCM, CI/CD, Kubernetes, identity và endpoint |
-| Custom code | Plugin nội bộ, backend module, API extension và patch riêng |
-| Deployment | Helm/Kustomize/manifests, environment values và rollout strategy |
+| Backstage source | Git commit, branch/tag, and build timestamp |
+| Frontend/backend image | Deployed image digest |
+| Core packages | Package names and versions in manifest/lockfile |
+| Plugins | Frontend/backend packages, versions, and custom extensions |
+| Runtime | Node.js, package manager, and versions |
+| Workspace | Yarn workspace, lockfile, and package layout |
+| Configuration | Config source/commit, schema, and secret references |
+| Database | Engine, schema/migration state, and latest backup |
+| Integrations | SCM, CI/CD, Kubernetes, identity, and endpoints |
+| Custom code | Internal plugins, backend modules, API extensions, and local patches |
+| Deployment | Helm/Kustomize/manifests, environment values, and rollout strategy |
 
-Phân biệt ba phiên bản:
+Distinguish three version layers:
 
-- **Source version:** code và package được commit trong repository.
-- **Built artifact version:** image hoặc bundle được build từ source.
-- **Running version:** artifact thực tế đang chạy trong từng môi trường.
+- **Source version:** code and packages committed in the repository.
+- **Built artifact version:** images or bundles built from source.
+- **Running version:** the actual artifacts running in each environment.
 
-Nếu các môi trường đang chạy digest khác nhau, lập inventory riêng trước khi nâng cấp.
+If environments are running different digests, create separate inventories before upgrading.
 
-### 2.2. Kiểm tra package manifest và lockfile
+### 2.2. Inspecting Package Manifests and Lockfiles
 
-Trong monorepo Backstage, xem các package manifest liên quan, workspace configuration và lockfile. Xác định:
+In a Backstage monorepo, inspect the relevant package manifests, workspace configuration, and lockfile. Identify:
 
-- Core packages được khai báo trực tiếp ở root hay package con.
-- Plugin nào có frontend package, backend package hoặc module riêng.
-- Package nào là dependency trực tiếp và package nào chỉ là transitive dependency.
-- Có resolutions, override hoặc patch package nào không.
-- Có package nội bộ dùng API chưa public hoặc import từ đường dẫn nội bộ không.
-- Lockfile có phản ánh đúng manifest hiện tại không.
+- Whether core packages are declared directly at the root or in sub-packages.
+- Which plugins have separate frontend packages, backend packages, or modules.
+- Which packages are direct dependencies versus transitive dependencies.
+- Whether any resolutions, overrides, or package patches exist.
+- Whether internal packages use non-public APIs or import from internal paths.
+- Whether the lockfile accurately reflects the current manifests.
 
-Không sửa lockfile bằng tay để ép dependency resolver chọn phiên bản mong muốn. Thay đổi manifest theo hướng dẫn tương thích rồi dùng package manager tạo lockfile nhất quán.
+Do not edit the lockfile manually to force the dependency resolver to pick a desired version. Update manifests according to compatibility guidance, then use the package manager to generate a consistent lockfile.
 
-### 2.3. Xác định release mục tiêu
+### 2.3. Defining the Target Release
 
-Ghi rõ:
+Explicitly state:
 
-- Phiên bản hiện tại và release mục tiêu.
-- Khoảng phiên bản cần đi qua nếu không thể nâng cấp trực tiếp.
-- Các plugin cần nâng cùng core.
-- Runtime và database được hỗ trợ.
-- Mốc phát hành dự kiến.
-- Môi trường thử nghiệm và người review.
+- Current version and target release.
+- Intermediate versions to traverse if a direct upgrade is not possible.
+- Plugins that must be upgraded alongside core.
+- Supported runtimes and databases.
+- Target release milestone.
+- Test environments and reviewers.
 
-Không giả định mọi package Backstage và plugin có cùng version number hoặc cùng nhịp phát hành. Đánh giá từng package theo dependency range, peer dependency, release notes và compatibility statement của phiên bản đang chọn.
+Do not assume all Backstage packages and plugins share the same version number or release cadence. Evaluate each package by its dependency ranges, peer dependencies, release notes, and compatibility statements for the selected version.
 
-## 3. Tìm và đọc đúng release notes
+## 3. Finding and Reading the Right Release Notes
 
-### 3.1. Thứ tự nguồn cần đọc
+### 3.1. Reading Order for Sources
 
-Ưu tiên tài liệu gắn trực tiếp với release/package đang dùng:
+Prioritize documentation tied directly to the target release/package:
 
-1. Release notes hoặc changelog của Backstage core.
-2. Migration/upgrade guide của Backstage cho khoảng phiên bản cần nâng.
-3. Changelog và release notes của từng plugin hoặc backend module đang cài.
-4. API reference và migration note của package có thay đổi.
-5. Security advisories hoặc thông báo hỗ trợ runtime/database liên quan.
-6. Release note của công cụ tích hợp ngoài nếu API hoặc authentication của nó thay đổi.
+1. Backstage core release notes or changelogs.
+2. Backstage migration/upgrade guides for the target version span.
+3. Changelogs and release notes for every installed plugin or backend module.
+4. API references and migration notes for modified packages.
+5. Security advisories or relevant runtime/database support announcements.
+6. Release notes for external integration tools if their APIs or authentication changed.
 
-Tài liệu trên website có thể phản ánh phiên bản mới hơn repository đang chạy. Đối chiếu ngày, tag, version và branch; không áp dụng một hướng dẫn mới cho release cũ nếu tài liệu không nói rõ tương thích.
+Website documentation may reflect a newer version than the repository is running. Check dates, tags, versions, and branches; do not apply instructions for a newer release to an older one unless compatibility is explicitly stated.
 
-### 3.2. Đọc changelog theo nhóm ảnh hưởng
+### 3.2. Categorizing Changelog Entries by Impact
 
-Khi đọc mỗi mục release, phân loại:
+When reading each release entry, classify it:
 
-| Nhóm thay đổi | Ý nghĩa | Việc cần làm |
+| Change Category | Meaning | Required Action |
 |---|---|---|
-| Added | API, tính năng hoặc package mới | Xác định có cần bật/cấu hình không |
-| Changed | Hành vi hoặc mặc định thay đổi | So sánh với hành vi portal hiện tại |
-| Deprecated | API vẫn có thể chạy nhưng được khuyến nghị thay thế | Lập kế hoạch chuyển trước khi bị loại bỏ |
-| Removed | API, config hoặc behavior bị bỏ | Tìm mọi nơi đang sử dụng và migration |
-| Fixed | Lỗi được sửa | Xác định workaround cũ có cần gỡ không |
-| Security | Lỗ hổng hoặc hardening | Đánh giá mức độ khẩn cấp và exposure |
-| Migration | Thay đổi cần thao tác trước/sau nâng cấp | Viết runbook và rollback condition |
-| Breaking | Thay đổi không tương thích | Chặn nâng cấp cho tới khi có cách chuyển đổi |
+| Added | New API, feature, or package | Determine if it needs enabling or configuration |
+| Changed | Behavior or defaults changed | Compare against current portal behavior |
+| Deprecated | API still works but replacement is recommended | Schedule migration before removal |
+| Removed | API, config, or behavior removed | Find all usages and migrate |
+| Fixed | Bug fixed | Determine whether old workarounds should be removed |
+| Security | Vulnerability or hardening | Assess urgency and exposure |
+| Migration | Changes requiring pre/post-upgrade actions | Write runbook and rollback conditions |
+| Breaking | Incompatible change | Block upgrade until a migration path exists |
 
-Không coi mọi mục Changed là breaking; cũng không bỏ qua thay đổi mặc định chỉ vì API vẫn compile. Hành vi runtime có thể đổi dù TypeScript không báo lỗi.
+Do not treat every `Changed` entry as breaking; conversely, do not ignore default behavior changes just because the API still compiles. Runtime behavior can change even without TypeScript errors.
 
-### 3.3. Tạo impact record cho từng mục
+### 3.3. Creating an Impact Record for Each Entry
 
-Với mỗi thay đổi liên quan, ghi:
+For each relevant change, record:
 
-- Release/package và link nguồn.
-- Mô tả ngắn gọn thay đổi.
-- Loại: breaking, deprecated, behavior, security, migration hoặc optional.
-- Package/plugin/custom file có thể bị ảnh hưởng.
-- Cách xác minh có đang sử dụng API/config đó không.
-- Thay đổi cần thực hiện.
-- Test bắt buộc.
-- Owner và trạng thái.
+- Release/package and source link.
+- Brief description of the change.
+- Category: breaking, deprecated, behavior, security, migration, or optional.
+- Packages/plugins/custom files potentially affected.
+- How to verify whether the API/config is in use.
+- Required changes.
+- Mandatory tests.
+- Owner and status.
 
-Ví dụ:
+Example:
 
-| Release note | Loại | Vùng bị ảnh hưởng | Hành động |
+| Release Note | Category | Affected Area | Action |
 |---|---|---|---|
-| Backend plugin registration thay đổi | API/breaking | Backend entrypoint và plugin nội bộ | Chuyển cách đăng ký theo migration guide, chạy startup test |
-| Config key đổi tên hoặc schema chặt hơn | Config | app-config và deployment values | Tìm tất cả environment config, cập nhật và validate |
-| Catalog processing thay đổi | Behavior/data | Entity provider và processor | Test ingest, relation, ownership và duplicate |
-| Scaffolder action thay đổi input | API/behavior | Template YAML và custom action | Kiểm tra schema parameters, action output và task run |
-| Plugin yêu cầu Node runtime mới | Platform | Build image và CI | Cập nhật runtime, build/test trong cùng môi trường |
-| Database migration mới | Data | Database và backend startup | Backup, xác minh thứ tự và khả năng tương thích |
+| Backend plugin registration changed | API/breaking | Backend entrypoint and internal plugins | Migrate registration per migration guide, run startup tests |
+| Config key renamed or schema tightened | Config | `app-config` and deployment values | Search all environment configs, update, and validate |
+| Catalog processing changed | Behavior/data | Entity providers and processors | Test ingestion, relations, ownership, and duplicates |
+| Scaffolder action input changed | API/behavior | Template YAML and custom actions | Check parameter schemas, action outputs, and task runs |
+| Plugin requires newer Node runtime | Platform | Build image and CI | Update runtime, build/test in the same environment |
+| New database migration | Data | Database and backend startup | Back up, verify ordering and compatibility |
 
-## 4. Nhận diện API và vùng tương thích
+## 4. Identifying APIs and Compatibility Surfaces
 
-Một API change có thể nằm ở public package, plugin contract, cấu hình, dữ liệu hoặc hành vi giao tiếp giữa service. Tìm đúng lớp giúp tránh sửa nhầm code và bỏ sót thay đổi runtime.
+An API change can occur in public packages, plugin contracts, configuration, data, or inter-service communication behavior. Pinpointing the right layer prevents misguided code edits and missed runtime regressions.
 
-### 4.1. Frontend plugin API
+### 4.1. Frontend Plugin APIs
 
-Kiểm tra các thay đổi liên quan:
+Inspect changes related to:
 
-- Cách tạo plugin, extension, route và entity page.
-- API reference được import từ core/plugin packages.
-- Component, hook, context và service reference.
-- Cách lấy identity, token hoặc permission state.
-- Cách đăng ký tab/card trong Catalog entity page.
-- Router path, navigation và deep link.
-- Cách render loading, error và empty state.
+- Creating plugins, extensions, routes, and entity pages.
+- API references imported from core/plugin packages.
+- Components, hooks, contexts, and service references.
+- Retrieving identity, tokens, or permission state.
+- Registering tabs/cards in Catalog entity pages.
+- Router paths, navigation, and deep links.
+- Rendering loading, error, and empty states.
 
-Tìm import của package bị thay đổi trong app và custom plugin. Nếu release note đánh dấu API deprecated, xác định thay thế được khuyến nghị và có thể chuyển theo từng plugin hay không.
+Search for imports of changed packages across the app and custom plugins. If release notes mark an API as deprecated, identify the recommended replacement and whether it can be migrated plugin by plugin.
 
-### 4.2. Backend plugin API
+### 4.2. Backend Plugin APIs
 
-Đây là vùng có rủi ro cao vì backend plugin thường kết nối database, auth, SCM, Catalog và dịch vụ ngoài.
+This is a high-risk surface because backend plugins frequently connect to databases, auth, SCM, Catalog, and external services.
 
-Kiểm tra:
+Check:
 
-- Cách tạo và đăng ký backend plugin/module.
-- Router mounting và route path.
-- Dependency injection/service references.
-- Lifecycle, startup và shutdown hooks.
-- Database client, transaction và migration.
+- Creating and registering backend plugins/modules.
+- Router mounting and route paths.
+- Dependency injection and service references.
+- Lifecycle, startup, and shutdown hooks.
+- Database clients, transactions, and migrations.
 - Authentication/authorization middleware.
-- Scheduler, task runner và background processing.
-- Logger, metrics, tracing và error handling.
-- Cấu hình plugin và secret access.
+- Schedulers, task runners, and background processing.
+- Loggers, metrics, tracing, and error handling.
+- Plugin configuration and secret access.
 
-Nếu migration guide chuyển từ một mô hình backend cũ sang backend system mới, lập danh sách plugin đã hỗ trợ mô hình mới, plugin cần adapter và plugin chưa thể chuyển. Không chuyển tất cả trong một lần nếu mỗi plugin có thể được migration độc lập và có test xác nhận.
+If a migration guide transitions from a legacy backend model to the new backend system, list which plugins already support the new model, which need adapters, and which cannot migrate yet. Do not migrate everything at once if plugins can be migrated independently with verifying tests.
 
-### 4.3. Catalog API và entity model
+### 4.3. Catalog APIs and Entity Model
 
-Đọc thay đổi về:
+Review changes regarding:
 
-- Entity schema và validation.
-- Entity reference, namespace, kind và relation.
-- Processor, provider, location và ingestion.
-- Catalog query API và pagination.
-- Ownership, Group/User mapping và annotations.
-- Permission check trên entity.
-- Refresh, orphan cleanup và conflict resolution.
+- Entity schemas and validation.
+- Entity references, namespaces, kinds, and relations.
+- Processors, providers, locations, and ingestion.
+- Catalog query APIs and pagination.
+- Ownership, Group/User mapping, and annotations.
+- Permission checks on entities.
+- Refresh, orphan cleanup, and conflict resolution.
 
-Kiểm tra các entity thực tế và fixture: Component, API, System, Resource, Group và User. Một thay đổi schema có thể khiến entity cũ không còn hợp lệ hoặc relation bị mất mà frontend vẫn tải được.
+Test with real entities and fixtures: `Component`, `API`, `System`, `Resource`, `Group`, and `User`. A schema change can render older entities invalid or drop relations while the frontend still loads.
 
-### 4.4. Scaffolder API và template contract
+### 4.4. Scaffolder APIs and Template Contracts
 
-Kiểm tra:
+Check:
 
-- Template API version và schema.
-- Parameter validation và default.
-- Action ID, input/output schema và registration.
-- Template filters/extensions.
-- Task status, logs và cancellation.
-- SCM publish action và Catalog registration.
-- Permission và credential scope.
+- Template API versions and schemas.
+- Parameter validation and defaults.
+- Action IDs, input/output schemas, and registration.
+- Template filters and extensions.
+- Task status, logs, and cancellation.
+- SCM publish actions and Catalog registration.
+- Permissions and credential scopes.
 
-Template là nội dung có thể tồn tại trong nhiều repository, không chỉ repository Backstage. Khi action hoặc schema đổi, tìm các template được quản lý tập trung và template phân tán; lên kế hoạch migration theo mức độ sử dụng.
+Templates can live across many repositories, not just the Backstage repository. When actions or schemas change, locate both centrally managed and distributed templates; plan migrations according to usage.
 
-### 4.5. Auth, permission và identity API
+### 4.5. Auth, Permission, and Identity APIs
 
-Đánh giá:
+Evaluate:
 
-- Provider config, callback URL và issuer.
-- Sign-in resolver và identity claims.
+- Provider configuration, callback URLs, and issuers.
+- Sign-in resolvers and identity claims.
 - User/Group entity mapping.
-- Token exchange và credential forwarding.
-- Permission definitions, policy và resource rules.
-- Frontend permission APIs và backend enforcement.
-- Session/cookie behavior và cache.
+- Token exchange and credential forwarding.
+- Permission definitions, policies, and resource rules.
+- Frontend permission APIs and backend enforcement.
+- Session/cookie behavior and caching.
 
-Một nâng cấp auth có thể ảnh hưởng toàn bộ người dùng portal. Test bằng tài khoản/role khác nhau, bao gồm user thường, owner và admin; xác minh cả truy cập được phép lẫn bị từ chối.
+An auth upgrade can affect every portal user. Test with multiple accounts and roles, including standard users, owners, and admins; verify both allowed and denied access.
 
-### 4.6. TechDocs và plugin tích hợp
+### 4.6. TechDocs and Integration Plugins
 
-Kiểm tra thay đổi về:
+Check changes regarding:
 
-- TechDocs builder, generator, publisher và storage.
-- Metadata/annotation liên kết entity với tài liệu.
-- Plugin frontend/backend registration.
-- SCM/CI/CD/Kubernetes API client.
-- Credential format, token scopes và TLS.
-- Network egress, proxy và rate limit.
+- TechDocs builder, generator, publisher, and storage.
+- Metadata/annotations linking entities to documentation.
+- Frontend/backend plugin registration.
+- SCM/CI/CD/Kubernetes API clients.
+- Credential formats, token scopes, and TLS.
+- Network egress, proxies, and rate limits.
 
-Build TechDocs thành công không tự chứng minh portal đọc được artifact đã publish. Test cả build, publish và đọc từ Backstage.
+A successful TechDocs build alone does not prove the portal can read the published artifact. Test building, publishing, and reading from Backstage.
 
-## 5. Phân biệt breaking change, deprecation và behavior change
+## 5. Distinguishing Breaking Changes, Deprecations, and Behavior Changes
 
-### 5.1. Breaking change
+### 5.1. Breaking Changes
 
-Một thay đổi là breaking nếu code/config/dữ liệu hiện tại không còn hoạt động đúng mà không có sửa đổi. Ví dụ:
+A change is breaking if existing code, configuration, or data stops working correctly without modification. Examples:
 
-- Xóa export hoặc đổi signature của API đang được custom plugin sử dụng.
-- Thay schema bắt buộc khiến config cũ không validate.
-- Đổi route hoặc response shape mà frontend consumer đang dựa vào.
-- Bỏ một backend extension hoặc action đang được sử dụng.
-- Thay database schema theo cách binary cũ không thể đọc.
+- Removing an export or changing the signature of an API used by a custom plugin.
+- Changing required schemas so existing configs fail validation.
+- Changing routes or response shapes relied upon by frontend consumers.
+- Removing a backend extension or action currently in use.
+- Altering a database schema in a way the old binary cannot read.
 
-Cách xử lý: tìm toàn bộ consumer, chuyển đổi, test tương thích và không triển khai cho tới khi các dependency bắt buộc đã sẵn sàng.
+Handling: locate all consumers, migrate, run compatibility tests, and do not deploy until mandatory dependencies are ready.
 
-### 5.2. Deprecation
+### 5.2. Deprecations
 
-Deprecated API thường vẫn còn trong một khoảng thời gian nhưng có thể bị loại bỏ sau này.
+Deprecated APIs usually remain functional for a period but may be removed later.
 
-- Xác định phiên bản đánh dấu deprecated.
-- Ghi API thay thế và release dự kiến bị loại bỏ nếu tài liệu nêu.
-- Tìm usage trong app/plugin.
-- Chuyển đổi và thêm test để không tái sử dụng API cũ.
-- Theo dõi warning sau nâng cấp.
+- Identify the version in which it was marked deprecated.
+- Note the replacement API and target removal release if documented.
+- Locate usages across the app and plugins.
+- Migrate and add tests to prevent reintroducing the old API.
+- Monitor warnings post-upgrade.
 
-Không nên bỏ qua warning vì nó có thể trở thành blocker ở release tiếp theo.
+Do not ignore warnings, as they can become blockers in the very next release.
 
-### 5.3. Behavior change
+### 5.3. Behavior Changes
 
-Behavior change có thể không gây lỗi compile:
+Behavior changes may not trigger compile errors:
 
-- Default config đổi.
-- Retry/timeout thay đổi.
-- Entity refresh hoặc processing semantics thay đổi.
-- Permission được kiểm tra ở một điểm khác.
-- Cách xử lý empty/null/undefined thay đổi.
-- Sorting, pagination hoặc caching thay đổi.
-- Scheduler chạy theo lifecycle khác.
+- Default configs change.
+- Retries/timeouts change.
+- Entity refresh or processing semantics change.
+- Permissions are evaluated at a different point.
+- Empty/null/undefined handling changes.
+- Sorting, pagination, or caching changes.
+- Schedulers run on a different lifecycle.
 
-Test behavior bằng dữ liệu đại diện và so sánh trước/sau. Đừng dựa riêng vào TypeScript compile hoặc unit test của code tùy chỉnh.
+Test behavior with representative data and compare before/after outcomes. Do not rely solely on TypeScript compilation or unit tests of custom code.
 
-### 5.4. Security change
+### 5.4. Security Changes
 
-Security fix có thể yêu cầu cấu hình mới hoặc thay đổi quyền. Xác định:
+Security fixes may require new configuration or permission adjustments. Determine:
 
-- Phiên bản bị ảnh hưởng và phiên bản đã vá.
-- Điều kiện exposure của portal.
-- Có cần rotate credential hoặc revoke token không.
-- Có log/audit cần kiểm tra không.
-- Bản vá có breaking behavior hay không.
-- Thời hạn triển khai theo chính sách security.
+- Affected versions and patched versions.
+- Portal exposure conditions.
+- Whether credentials must be rotated or tokens revoked.
+- Whether logs or audits need inspection.
+- Whether the patch introduces breaking behavior.
+- Deployment deadlines under security policy.
 
-Nếu rủi ro đang bị khai thác, xử lý theo quy trình incident/security thay vì chờ lịch nâng cấp thông thường.
+If a vulnerability is actively exploited, follow incident/security procedures rather than waiting for a scheduled upgrade window.
 
-## 6. Đối chiếu release note với repository
+## 6. Cross-Referencing Release Notes Against the Repository
 
-Đọc release notes chỉ tạo ra danh sách nghi vấn. Cần tìm xem portal có thực sự sử dụng API/config bị thay đổi không.
+Reading release notes only produces a list of suspects. You must verify whether the portal actually uses the modified API or configuration.
 
-### 6.1. Tìm package và symbol
+### 6.1. Searching for Packages and Symbols
 
-Trong repository, có thể dùng ripgrep để tìm tên package, API hoặc config key đã được nêu trong changelog:
+In the repository, you can use `ripgrep` to search for package names, APIs, or config keys mentioned in the changelog:
 
 ~~~bash
 rg -n "package-or-symbol-name" packages plugins app-config*.yaml
@@ -294,235 +294,235 @@ rg -n "deprecated-config-key" .
 rg -n "oldActionId|oldApiName" --glob "*.ts" --glob "*.tsx" --glob "*.yaml"
 ~~~
 
-Thay các placeholder bằng tên package, symbol và config key thật từ release notes. Loại trừ build output, generated files và dependency folders nếu chúng làm nhiễu kết quả.
+Replace placeholders with real package names, symbols, and config keys from the release notes. Exclude build outputs, generated files, and dependency folders if they add noise.
 
-Tìm cả:
+Search also for:
 
-- Import trực tiếp.
-- Re-export qua package nội bộ.
-- Wrapper/helper che giấu API cũ.
-- Config ở mọi môi trường.
-- Template và catalog descriptor trong repository khác.
-- CI workflow, Helm values và deployment manifest.
+- Direct imports.
+- Re-exports through internal packages.
+- Wrappers/helpers hiding legacy APIs.
+- Configuration across all environments.
+- Templates and catalog descriptors in external repositories.
+- CI workflows, Helm values, and deployment manifests.
 
-### 6.2. Kiểm tra dependency graph
+### 6.2. Inspecting the Dependency Graph
 
-Xác định dependency trực tiếp, peer dependency và transitive dependency. Nếu plugin A yêu cầu khoảng phiên bản core khác với plugin B, không nâng từng package độc lập theo số version mới nhất.
+Identify direct dependencies, peer dependencies, and transitive dependencies. If Plugin A requires a different core version range than Plugin B, do not blindly upgrade individual packages to the latest version number.
 
-Ghi lại:
+Record:
 
-- Package gây xung đột.
-- Constraint hiện tại và constraint yêu cầu.
-- Package nào cần nâng cùng.
-- Có plugin nào chưa hỗ trợ release mục tiêu.
-- Có patch/fork nội bộ cần cập nhật.
-- Có thể chia thành các bước nâng cấp tương thích hay không.
+- Conflicting packages.
+- Current constraints and required constraints.
+- Packages that must be upgraded together.
+- Any plugins not yet supporting the target release.
+- Internal patches/forks needing updates.
+- Whether the upgrade can be split into compatible phases.
 
-### 6.3. Phân biệt API public và implementation detail
+### 6.3. Distinguishing Public APIs from Implementation Details
 
-Ưu tiên public exports và API reference. Import từ internal path hoặc dựa vào implementation detail có thể bị phá vỡ mà không có cam kết tương thích như public API.
+Prefer public exports and API references. Importing from internal paths or relying on implementation details can break without the compatibility guarantees of public APIs.
 
-Nếu custom plugin đang import đường dẫn nội bộ:
+If a custom plugin imports internal paths:
 
-1. Xác định lý do trước đây phải dùng internal API.
-2. Tìm public API tương đương.
-3. Kiểm tra migration guide.
-4. Tạo adapter để cô lập dependency nếu chưa thể chuyển ngay.
-5. Viết test contract cho adapter.
-6. Ghi rủi ro và kế hoạch loại bỏ.
+1. Determine why the internal API was originally needed.
+2. Find the equivalent public API.
+3. Consult the migration guide.
+4. Create an adapter to isolate the dependency if immediate migration is not possible.
+5. Write contract tests for the adapter.
+6. Document the risk and removal plan.
 
-## 7. Đọc migration guide và chuyển thành kế hoạch thực thi
+## 7. Reading Migration Guides and Converting Them into an Execution Plan
 
-Migration guide là hướng dẫn thao tác cho một đường nâng cấp cụ thể. Đọc theo thứ tự và không bỏ qua precondition.
+A migration guide provides operational instructions for a specific upgrade path. Read it sequentially and do not skip preconditions.
 
-### 7.1. Kiểm tra điều kiện tiên quyết
+### 7.1. Checking Prerequisites
 
-Trước khi chạy bất kỳ migration nào, xác định:
+Before running any migration, determine:
 
-- Phiên bản nguồn được hỗ trợ.
-- Phiên bản đích và các phiên bản trung gian cần đi qua.
-- Node.js và package manager yêu cầu.
-- Database engine/version và quyền migration.
-- Plugin cần nâng trước hoặc sau core.
-- Config key bắt buộc mới.
-- Có codemod hoặc script hỗ trợ không.
-- Migration có thay đổi dữ liệu hay chỉ thay đổi code.
-- Có downtime hoặc rolling compatibility requirement.
-- Có bước không thể đảo ngược không.
+- Supported source versions.
+- Target version and required intermediate versions.
+- Required Node.js and package manager versions.
+- Database engine/version and migration privileges.
+- Plugins that must upgrade before or after core.
+- New mandatory config keys.
+- Available codemods or helper scripts.
+- Whether the migration alters data or only code.
+- Downtime or rolling compatibility requirements.
+- Irreversible steps.
 
-Nếu migration guide không nói rõ một điều kiện quan trọng, kiểm tra tài liệu của package liên quan hoặc tạo thử nghiệm trên staging; không tự suy diễn.
+If a migration guide omits a critical condition, check the relevant package documentation or test in staging; do not guess.
 
-### 7.2. Tách migration thành các work item
+### 7.2. Breaking Migrations into Work Items
 
-Mỗi mục migration nên có:
+Each migration item should include:
 
-| Trường | Ví dụ nội dung |
+| Field | Example Content |
 |---|---|
 | ID | MIG-01 |
-| Source | Release note/migration guide và version |
-| Scope | package, plugin, config, database hoặc template |
-| Current state | code/config/data hiện tại |
-| Target state | trạng thái sau migration |
-| Action | thay đổi cụ thể |
-| Dependency | việc cần hoàn tất trước |
-| Owner | người phụ trách |
-| Verification | test chứng minh đạt |
-| Rollback | cách quay lại hoặc điều kiện roll-forward |
+| Source | Release note/migration guide and version |
+| Scope | package, plugin, config, database, or template |
+| Current state | existing code/config/data |
+| Target state | post-migration state |
+| Action | specific change |
+| Dependency | prerequisite tasks |
+| Owner | responsible person |
+| Verification | test proving completion |
+| Rollback | how to revert or roll-forward condition |
 | Status | pending/in progress/done/blocked |
 
-Không gom “upgrade Backstage” thành một task lớn không có tiêu chí nghiệm thu.
+Do not lump "upgrade Backstage" into a single giant task without acceptance criteria.
 
-### 7.3. Sắp xếp theo dependency
+### 7.3. Ordering by Dependencies
 
-Một thứ tự thường dùng, cần điều chỉnh theo migration guide cụ thể:
+A commonly used sequence, adjusted per the specific migration guide:
 
-1. Chuẩn bị branch, backup và baseline.
-2. Cập nhật runtime/toolchain nếu release yêu cầu.
-3. Cập nhật core packages và dependency resolution.
-4. Chuyển API/config đã deprecated hoặc breaking.
-5. Cập nhật plugin frontend/backend và custom extension.
-6. Cập nhật Catalog provider, Scaffolder template/action và TechDocs integration.
-7. Thực hiện database migration theo thứ tự của plugin.
-8. Build artifact và kiểm tra trên staging.
-9. Rollout và kiểm tra chức năng.
-10. Mở rộng rollout khi các gate đạt.
+1. Prepare branch, backup, and baseline.
+2. Update runtime/toolchain if required by the release.
+3. Update core packages and dependency resolution.
+4. Migrate deprecated or breaking APIs and config.
+5. Update frontend/backend plugins and custom extensions.
+6. Update Catalog providers, Scaffolder templates/actions, and TechDocs integrations.
+7. Run database migrations in plugin-specified order.
+8. Build artifacts and verify in staging.
+9. Roll out and run functional checks.
+10. Expand rollout once gates pass.
 
-Nếu migration guide quy định thứ tự khác, thứ tự của guide được ưu tiên. Không tự ý chạy database migration trước khi xác định binary tương thích.
+If the migration guide mandates a different order, follow the guide. Never run database migrations before confirming binary compatibility.
 
-## 8. Thực hiện nâng cấp dependency và code
+## 8. Executing Dependency and Code Upgrades
 
-### 8.1. Chuẩn bị branch nâng cấp
+### 8.1. Preparing the Upgrade Branch
 
-- Tạo branch riêng từ commit đã biết tốt.
-- Lưu baseline package manifest và lockfile.
-- Ghi release target và danh sách package.
-- Tách thay đổi formatting/refactor không liên quan khỏi migration.
-- Giữ một thay đổi logic trong mỗi commit khi có thể.
-- Yêu cầu review từ owner của custom plugin và platform.
+- Create a dedicated branch from a known-good commit.
+- Save baseline package manifests and the lockfile.
+- Record the target release and package list.
+- Separate unrelated formatting or refactors from the migration.
+- Keep one logical change per commit when possible.
+- Request reviews from custom plugin and platform owners.
 
-### 8.2. Cập nhật package
+### 8.2. Updating Packages
 
-Dùng đúng package manager được repository chỉ định. Trong một số Backstage workspace dùng Yarn và Backstage CLI có thể cung cấp lệnh hỗ trợ bump version; kiểm tra backstage-cli và hướng dẫn của release mục tiêu trước khi chạy.
+Use the package manager specified by the repository. In some Backstage workspaces using Yarn, the Backstage CLI may provide version bump commands; check `backstage-cli` and the target release instructions before running.
 
-Ví dụ minh họa cho workspace Yarn:
+Illustrative example for a Yarn workspace:
 
 ~~~bash
 yarn backstage-cli versions:bump
 yarn install
 ~~~
 
-Lệnh bump có thể thay đổi package manifest/lockfile theo khả năng của CLI và phiên bản đang cài. Review toàn bộ diff, đặc biệt package plugin, peer dependency, resolution và lockfile. Không coi việc lệnh chạy thành công là bằng chứng tất cả plugin tương thích.
+The bump command may update package manifests and the lockfile depending on CLI capabilities and installed versions. Review the entire diff, especially plugin packages, peer dependencies, resolutions, and the lockfile. Do not treat a successful command run as proof that all plugins are compatible.
 
-Nếu migration guide chỉ định package version hoặc thứ tự cụ thể, làm theo hướng dẫn đó và cập nhật từng nhóm package có liên quan.
+If the migration guide specifies exact package versions or ordering, follow those instructions and update related package groups incrementally.
 
-### 8.3. Cập nhật custom plugin
+### 8.3. Updating Custom Plugins
 
-Với mỗi plugin nội bộ:
+For each internal plugin:
 
-1. Tìm API bị deprecated/removed.
-2. Chuyển import sang public API được hỗ trợ.
-3. Cập nhật signature, dependency injection hoặc route.
-4. Cập nhật config schema và validation.
-5. Kiểm tra auth/permission và error handling.
-6. Cập nhật test, mock và fixture.
-7. Build package độc lập nếu workspace hỗ trợ.
-8. Kiểm tra plugin khi tích hợp trong app thật.
+1. Locate deprecated or removed APIs.
+2. Switch imports to supported public APIs.
+3. Update signatures, dependency injection, or routes.
+4. Update config schemas and validation.
+5. Verify auth/permissions and error handling.
+6. Update tests, mocks, and fixtures.
+7. Build the package independently if the workspace supports it.
+8. Verify the plugin integrated within the real app.
 
-Giữ adapter ở ranh giới giữa custom plugin và API có khả năng thay đổi. Điều này giúp migration sau này tập trung ở một nơi.
+Keep adapters at the boundary between custom plugins and volatile APIs. This concentrates future migrations in one place.
 
-### 8.4. Cập nhật cấu hình
+### 8.4. Updating Configuration
 
-Đối chiếu config schema trước/sau:
+Compare config schemas before and after:
 
-- Key bị đổi tên hoặc xóa.
-- Key mới bắt buộc.
-- Kiểu dữ liệu đổi.
-- Default value thay đổi.
-- Secret reference hoặc credential format thay đổi.
-- URL, callback và endpoint mới.
-- Cấu hình theo environment bị thiếu.
-- Config schema của custom plugin.
+- Renamed or removed keys.
+- New required keys.
+- Type changes.
+- Changed default values.
+- Secret reference or credential format changes.
+- New URLs, callbacks, and endpoints.
+- Missing environment-specific configuration.
+- Custom plugin config schemas.
 
-Không đưa secret value vào file cấu hình version control. Sau khi đổi key, tìm và cập nhật mọi môi trường, Helm values, deployment manifests, CI variable mapping và secret manager reference.
+Never place secret values into version-controlled config files. After changing keys, locate and update all environments, Helm values, deployment manifests, CI variable mappings, and secret manager references.
 
-## 9. Migration database và dữ liệu
+## 9. Database and Data Migrations
 
-### 9.1. Xác định migration thuộc plugin nào
+### 9.1. Identifying Plugin Ownership of Migrations
 
-Backstage backend có thể gồm nhiều plugin dùng database hoặc schema riêng. Đọc migration note của từng plugin:
+A Backstage backend may contain multiple plugins with separate databases or schemas. Read each plugin's migration notes:
 
-- Migration được chạy tự động khi backend khởi động hay cần lệnh riêng?
-- Có yêu cầu quyền DDL không?
-- Có lock hoặc thời gian downtime không?
-- Migration có chạy lại an toàn không?
-- Có thay đổi dữ liệu lớn hoặc cần backfill không?
-- Binary cũ có thể chạy với schema mới không?
-- Có migration down/rollback được hỗ trợ không?
+- Does the migration run automatically at backend startup or require a separate command?
+- Does it require DDL privileges?
+- Does it introduce locks or downtime?
+- Is the migration idempotent / safe to re-run?
+- Does it involve large data changes or backfills?
+- Can the old binary run against the new schema?
+- Are down/rollback migrations supported?
 
-Không giả định một migration tool chung có thể rollback mọi plugin database.
+Do not assume a single generic migration tool can roll back every plugin database.
 
-### 9.2. Backup và rehearsal
+### 9.2. Backup and Rehearsal
 
-Trước khi chạy migration:
+Before running migrations:
 
-1. Ghi database version/schema state.
-2. Tạo backup nhất quán.
-3. Xác minh backup có thể restore.
-4. Restore vào database staging tách biệt.
-5. Chạy migration trên bản restore.
-6. Kiểm tra row count, constraints, indexes và plugin query.
-7. Đo thời gian migration và lock impact.
-8. Thử chạy binary mục tiêu.
-9. Nếu có thể, thử compatibility của binary cũ với schema mới.
-10. Ghi thời gian và kết quả.
+1. Record the database version and schema state.
+2. Create a consistent backup.
+3. Verify the backup can be restored.
+4. Restore into an isolated staging database.
+5. Run migrations on the restored copy.
+6. Verify row counts, constraints, indexes, and plugin queries.
+7. Measure migration duration and lock impact.
+8. Test booting the target binary.
+9. If possible, test compatibility of the old binary against the new schema.
+10. Record timings and results.
 
-Backup chưa được kiểm tra restore không phải bằng chứng phục hồi đầy đủ.
+A backup that has not been restore-tested is not sufficient proof of recoverability.
 
-### 9.3. Expand-migrate-contract
+### 9.3. Expand–Migrate–Contract
 
-Với thay đổi schema cần chạy nhiều phiên bản song song, cân nhắc mô hình:
+For schema changes requiring multiple versions to run concurrently, consider this pattern:
 
-1. **Expand:** thêm field/table/index tương thích với code hiện tại.
-2. **Deploy compatible code:** code mới có thể đọc/ghi schema cũ và mới theo kế hoạch.
-3. **Migrate/backfill:** chuyển dữ liệu theo batch có checkpoint.
-4. **Switch:** chuyển read/write sang cấu trúc mới.
-5. **Observe:** đối soát dữ liệu và theo dõi lỗi.
-6. **Contract:** xóa field/cấu trúc cũ khi rollback window kết thúc.
+1. **Expand:** add fields/tables/indexes compatible with current code.
+2. **Deploy compatible code:** new code can read/write old and new schemas as planned.
+3. **Migrate/backfill:** migrate data in checkpointed batches.
+4. **Switch:** cut reads/writes over to the new structure.
+5. **Observe:** reconcile data and monitor errors.
+6. **Contract:** remove old fields/structures once the rollback window closes.
 
-Không phải migration nào cũng có thể dùng mô hình này. Nếu có destructive migration, xác định rõ downtime, data restore hoặc roll-forward strategy.
+Not all migrations can use this pattern. If a destructive migration is required, clearly define downtime, data restore, or roll-forward strategies.
 
-### 9.4. Kiểm tra dữ liệu sau migration
+### 9.4. Verifying Data Post-Migration
 
-- Database migration history đúng.
-- Schema và index tồn tại.
-- Catalog entities và relations không bị mất.
-- Scaffolder task history/queue không bị lỗi.
-- Plugin settings và integration state đọc/ghi được.
-- Không có duplicate hoặc orphan record ngoài dự kiến.
-- Query latency và connection pool trong ngưỡng.
-- Background jobs không chạy lặp hoặc bỏ sót.
+- Database migration history is accurate.
+- Schemas and indexes exist.
+- Catalog entities and relations are intact.
+- Scaffolder task history and queues have no errors.
+- Plugin settings and integration state read/write properly.
+- No unexpected duplicate or orphan records.
+- Query latency and connection pools remain within thresholds.
+- Background jobs do not run repeatedly or skip executions.
 
-## 10. Kiểm thử trước khi rollout
+## 10. Pre-Rollout Testing
 
-### 10.1. Test theo lớp
+### 10.1. Testing by Layer
 
-| Lớp kiểm thử | Điều cần xác minh |
+| Test Layer | What to Verify |
 |---|---|
-| Static/typecheck | API usage và kiểu dữ liệu tương thích |
-| Unit | Logic custom plugin và adapter |
-| Component | Router, service, lifecycle và config |
+| Static/typecheck | API usage and type compatibility |
+| Unit | Custom plugin and adapter logic |
+| Component | Routers, services, lifecycle, and config |
 | Contract | API request/response, action input/output |
 | Integration | Database, SCM, identity, search, TechDocs |
-| Catalog | Ingestion, entity refs, owner và relations |
-| Scaffolder | Template, action và task execution |
-| Auth/permission | User/Group, allow/deny và resource access |
-| E2E | Luồng người dùng từ UI tới backend và hệ thống ngoài |
-| Migration | Schema/data trước và sau |
-| Resilience | Startup, retry, timeout và dependency failure |
+| Catalog | Ingestion, entity refs, owners, and relations |
+| Scaffolder | Templates, actions, and task execution |
+| Auth/permission | User/Group, allow/deny, and resource access |
+| E2E | User flows from UI through backend and external systems |
+| Migration | Before and after schema/data |
+| Resilience | Startup, retries, timeouts, and dependency failures |
 
-### 10.2. Chạy kiểm tra repository
+### 10.2. Running Repository Checks
 
-Các lệnh dưới đây là ví dụ; sử dụng scripts thực tế của repository:
+The commands below are examples; use your repository's actual scripts:
 
 ~~~bash
 yarn install --immutable
@@ -532,61 +532,61 @@ yarn test
 yarn build:all
 ~~~
 
-Nếu repository không khai báo một script, dùng script/package command tương ứng. Không bỏ qua lỗi typecheck hoặc test vì một plugin chưa tương thích; ghi rõ blocker và xử lý trước khi tiếp tục.
+If the repository does not define one of these scripts, use the corresponding script or package command. Do not skip typecheck or test failures just because a plugin is not yet compatible; log the blocker clearly and resolve it before proceeding.
 
-### 10.3. Kiểm tra config và startup
+### 10.3. Checking Config and Startup
 
-- Validate tất cả config environment.
-- Khởi động backend với database staging đã migrate.
-- Xác minh plugin/module được đăng ký.
-- Kiểm tra log startup, warning và deprecation.
-- Xác minh health endpoint theo cấu hình.
-- Gọi API read-only cho Catalog, Search và plugin tích hợp.
-- Kiểm tra frontend load và route không lỗi.
+- Validate all environment configs.
+- Start the backend against the migrated staging database.
+- Verify plugins and modules are registered.
+- Inspect startup logs, warnings, and deprecations.
+- Verify configured health endpoints.
+- Call read-only APIs for Catalog, Search, and integrated plugins.
+- Verify frontend loads and routes have no errors.
 
-### 10.4. Test chức năng theo module
+### 10.4. Functional Testing by Module
 
 **Software Catalog**
 
-- Ingest entity mới.
-- Cập nhật metadata owner/lifecycle.
-- Kiểm tra relation, location và refresh.
-- Xác minh entity không trùng hoặc orphan.
+- Ingest a new entity.
+- Update owner/lifecycle metadata.
+- Verify relations, locations, and refreshes.
+- Confirm no duplicate or orphan entities.
 
 **Software Templates / Scaffolder**
 
-- Render template.
-- Validate parameter.
-- Chạy task trong SCM sandbox.
-- Kiểm tra action input/output và quyền publish.
-- Xác minh entity được đăng ký sau khi tạo repository.
+- Render templates.
+- Validate parameters.
+- Execute a task in an SCM sandbox.
+- Verify action inputs/outputs and publish permissions.
+- Confirm the entity is registered after repository creation.
 
 **TechDocs**
 
-- Build tài liệu từ repository.
-- Publish artifact.
-- Mở tài liệu từ entity page.
-- Kiểm tra link và quyền đọc.
+- Build docs from a repository.
+- Publish the artifact.
+- Open docs from the entity page.
+- Verify links and read permissions.
 
-**Plugin và integration DevOps**
+**DevOps Plugins and Integrations**
 
-- Load frontend page và backend API.
-- Xác minh SCM/CI/CD/Kubernetes connectivity.
-- Kiểm tra token scope và permission.
-- Kiểm tra timeout/rate limit và error handling.
+- Load frontend pages and backend APIs.
+- Verify SCM/CI/CD/Kubernetes connectivity.
+- Verify token scopes and permissions.
+- Test timeouts, rate limits, and error handling.
 
-**Identity và governance**
+**Identity and Governance**
 
-- Đăng nhập bằng user thường và owner.
-- Xác minh User/Group resolver.
-- Kiểm tra permission allow/deny.
-- Xác minh audit log và secret không bị lộ.
+- Log in as a regular user and as an owner.
+- Verify User/Group resolvers.
+- Check permission allow/deny decisions.
+- Confirm audit logs are recorded and secrets are not leaked.
 
-## 11. Rollout theo môi trường và kiểm soát rủi ro
+## 11. Environment Rollout and Risk Control
 
-### 11.1. Promote theo từng môi trường
+### 11.1. Promoting Across Environments
 
-Một luồng tham khảo:
+A reference flow:
 
 ~~~text
 Upgrade branch
@@ -616,127 +616,127 @@ Production rollout
 Post-release verification
 ~~~
 
-Không promote chỉ vì image đã build thành công. Staging cần dùng cấu hình và dependency đủ tương đồng với production để kiểm tra migration.
+Do not promote simply because an image built successfully. Staging must use configurations and dependencies sufficiently similar to production to validate migrations.
 
-### 11.2. Chọn rollout strategy
+### 11.2. Choosing a Rollout Strategy
 
-- **Rolling Update:** phù hợp khi các replica và schema có thể tương thích trong thời gian chạy song song; cần kiểm tra readiness, capacity và mixed-version behavior.
-- **Blue-Green:** phù hợp khi cần kiểm tra phiên bản mới độc lập trước cutover; cần đánh giá database/shared state và route-back.
-- **Canary:** phù hợp khi có cách tách traffic hoặc cohort và có metric đủ tin cậy; cần xác định minimum sample và promotion gate.
-- **Recreate:** có thể đơn giản hơn khi không hỗ trợ chạy song song, nhưng phải chấp nhận downtime và kiểm tra startup/recovery.
+- **Rolling Update:** suitable when replicas and schemas are compatible during concurrent operation; verify readiness, capacity, and mixed-version behavior.
+- **Blue-Green:** suitable when validating the new version independently prior to cutover; evaluate database/shared state and route-back behavior.
+- **Canary:** suitable when traffic or cohorts can be split and metrics are reliable; define minimum sample floors and promotion gates.
+- **Recreate:** may be simpler when concurrent execution is unsupported, but requires accepting downtime and verifying startup/recovery.
 
-Backstage portal có thể gồm frontend/backend và worker/background tasks; lựa chọn rollout phải xét tất cả thành phần, không chỉ Deployment backend.
+A Backstage portal may consist of frontend, backend, and worker/background tasks; the rollout choice must account for all components, not just the backend Deployment.
 
-### 11.3. Promotion gate
+### 11.3. Promotion Gates
 
-Trước khi chuyển sang bước tiếp theo, kiểm tra:
+Before advancing to the next stage, verify:
 
-- Build từ commit và lockfile đã review.
-- Artifact digest được ghi.
-- Config validation và secret references đạt.
-- Database migration đạt và dữ liệu được đối soát.
-- Plugin startup và health đạt.
-- Catalog, auth, Scaffolder, TechDocs và integration smoke test đạt.
-- Error rate/latency/resource không vượt ngưỡng.
-- Không có security blocker chưa xử lý.
-- Rollback/roll-forward path được xác nhận.
-- Owner và approver đã review evidence.
+- Build originates from a reviewed commit and lockfile.
+- Artifact digest is recorded.
+- Config validation and secret references pass.
+- Database migrations pass and data is reconciled.
+- Plugin startup and health checks pass.
+- Catalog, auth, Scaffolder, TechDocs, and integration smoke tests pass.
+- Error rates, latency, and resource usage are within thresholds.
+- No unresolved security blockers remain.
+- Rollback/roll-forward paths are confirmed.
+- Owner and approver have reviewed the evidence.
 
-Nếu thiếu telemetry hoặc không có đủ mẫu, giữ rollout ở trạng thái HOLD/INCONCLUSIVE; không coi thiếu dữ liệu là PASS.
+If telemetry is missing or sample coverage is insufficient, hold the rollout in `HOLD`/`INCONCLUSIVE`; never treat missing data as `PASS`.
 
-## 12. Rollback, roll-forward và tương thích
+## 12. Rollback, Roll-Forward, and Compatibility
 
-### 12.1. Khi rollback có thể an toàn
+### 12.1. When Rollback Can Be Safe
 
-Rollback binary/config về phiên bản đã biết tốt khi:
+Roll back binaries/config to a known-good version when:
 
-- Schema mới vẫn tương thích với binary cũ.
-- Migration không xóa hoặc đổi dữ liệu theo cách không thể đọc lại.
-- Config/secret cũ vẫn còn hiệu lực.
-- Plugin và background task đang chạy có thể xử lý an toàn.
-- Artifact digest cũ được lưu.
-- Việc quay lại không gây mất dữ liệu mới.
+- The new schema remains compatible with the old binary.
+- The migration did not delete or alter data in an unreadable way.
+- Old configs and secrets are still valid.
+- Running plugins and background tasks can be handled safely.
+- Old artifact digests are preserved.
+- Reverting does not cause loss of newly created data.
 
-Sau rollback, chạy lại smoke test và xác minh đúng image/config/route đã phục hồi.
+After rolling back, re-run smoke tests and verify the exact expected image, config, and routes are restored.
 
-### 12.2. Khi cần roll-forward
+### 12.2. When Roll-Forward Is Required
 
-Roll-forward có thể an toàn hơn khi:
+Rolling forward may be safer when:
 
-- Database migration không có đường rollback được hỗ trợ.
-- Binary cũ không tương thích với schema mới.
-- Event hoặc record đã được ghi theo format mới.
-- Có side effect không thể đảo ngược bằng cách đổi image.
-- Một API hoặc integration ngoài đã thay đổi trạng thái.
+- Database migrations have no supported rollback path.
+- The old binary is incompatible with the new schema.
+- Events or records have already been written in the new format.
+- Side effects cannot be undone by changing images.
+- External APIs or integrations have already changed state.
 
-Dừng promotion, giới hạn chức năng lỗi, giữ evidence và triển khai forward fix đã kiểm thử. Nếu cần restore database, đánh giá RPO và các thay đổi hợp lệ sau backup trước khi thực hiện.
+Halt promotion, restrict failing functionality, preserve evidence, and deploy a tested forward fix. If a database restore is necessary, evaluate RPO and valid post-backup changes before proceeding.
 
-### 12.3. Không đồng nhất rollback app với rollback toàn hệ thống
+### 12.3. Do Not Equate App Rollback with Full System Rollback
 
-Một release Backstage có thể thay đổi đồng thời:
+A Backstage release can simultaneously change:
 
-- Container image.
-- Config và secret reference.
+- Container images.
+- Config and secret references.
 - Plugin packages.
-- Database schema/data.
-- Catalog source và template.
+- Database schemas/data.
+- Catalog sources and templates.
 - External integration permissions.
-- TechDocs artifact hoặc publisher configuration.
+- TechDocs artifacts or publisher configuration.
 
-Rollback image không tự khôi phục tất cả thành phần này. Release plan cần ghi rõ phần nào có thể revert, phần nào cần compensation/roll-forward và ai phê duyệt.
+Rolling back an image does not automatically restore all of these components. The release plan must specify what can be reverted, what requires compensation or roll-forward, and who approves.
 
-## 13. Ví dụ đọc release notes thành migration plan
+## 13. Example: Translating Release Notes into a Migration Plan
 
-Giả sử portal đang dùng một plugin Catalog custom, một template tạo service và TechDocs publisher. Release mục tiêu thông báo:
+Suppose a portal uses a custom Catalog plugin, a service-creation template, and a TechDocs publisher. The target release announces:
 
-1. Một backend API cũ được đánh dấu deprecated.
-2. Cấu hình một plugin thay đổi key.
-3. Một plugin cần runtime mới.
-4. Một database migration bổ sung index.
-5. Scaffolder action thay đổi schema output.
+1. A legacy backend API is marked deprecated.
+2. A plugin configuration key changed.
+3. A plugin requires a newer runtime.
+4. A database migration adds an index.
+5. A Scaffolder action changed its output schema.
 
-Đội nâng cấp thực hiện:
+The upgrade team executes:
 
-| Bước | Việc cần làm | Bằng chứng |
+| Step | Action Required | Evidence |
 |---|---|---|
-| 1 | Xác định backend package và custom code dùng API deprecated | Search result/code references |
-| 2 | Tìm config key cũ trong mọi environment | Config diff và validation |
-| 3 | Kiểm tra Node/package manager của CI và image | Runtime matrix |
-| 4 | Rehearse database migration trên database restore | Migration log và query checks |
-| 5 | Tìm template gọi action cũ | Template inventory |
-| 6 | Cập nhật action schema và template consumer | Contract test/task run |
-| 7 | Build artifact mới và deploy staging | Image digest, rollout record |
-| 8 | Chạy Catalog, Scaffolder, TechDocs và auth E2E | Test report |
-| 9 | Review compatibility và rollback plan | Approval record |
-| 10 | Promote theo rollout gate | Metrics và release decision |
+| 1 | Identify backend packages and custom code using the deprecated API | Search results / code references |
+| 2 | Locate old config keys across all environments | Config diff and validation |
+| 3 | Check Node/package manager versions in CI and images | Runtime matrix |
+| 4 | Rehearse the database migration on a restored database | Migration logs and query checks |
+| 5 | Find templates invoking the old action | Template inventory |
+| 6 | Update action schema and template consumers | Contract tests / task run |
+| 7 | Build new artifacts and deploy to staging | Image digest, rollout record |
+| 8 | Run Catalog, Scaffolder, TechDocs, and auth E2E | Test report |
+| 9 | Review compatibility and rollback plan | Approval record |
+| 10 | Promote per rollout gates | Metrics and release decision |
 
-Điểm quan trọng là mỗi dòng release note được nối với một vùng code/config/data, một hành động và một phép xác minh. Không để ghi chú “đã đọc release notes” trở thành bằng chứng duy nhất.
+The key is that every line in the release notes maps to a code/config/data surface, an action, and a verification step. Never treat "read release notes" as the sole evidence.
 
-## 14. Bài thực hành: chuẩn bị một đợt nâng cấp Backstage
+## 14. Hands-On Lab: Preparing a Backstage Upgrade
 
-**Bối cảnh:** tổ chức vận hành portal gồm Software Catalog, Software Templates, TechDocs và ba plugin nội bộ. Nhóm Platform muốn nâng core và plugin lên một release đã được chọn. Một plugin dùng API deprecated, một template gọi custom action và backend có database riêng.
+**Context:** An organization runs a portal with Software Catalog, Software Templates, TechDocs, and three internal plugins. The Platform team wants to upgrade core and plugins to a selected release. One plugin uses a deprecated API, one template calls a custom action, and the backend has its own database.
 
-### Nhiệm vụ
+### Tasks
 
-1. Ghi baseline source commit, image digest, core/plugin versions, Node và package manager.
-2. Chọn release mục tiêu và thu thập release notes/changelog/migration guide tương ứng.
-3. Phân loại ít nhất 10 thay đổi thành breaking, deprecated, behavior, security, migration hoặc optional.
-4. Tìm các package, symbol, config key và template bị ảnh hưởng.
-5. Lập dependency graph và chỉ ra package/plugin có xung đột.
-6. Viết migration work item có owner, precondition, action, verification và rollback condition.
-7. Chuyển một API deprecated trong custom plugin bằng public API được hỗ trợ.
-8. Cập nhật config key và validate tất cả environment values.
-9. Chuyển custom Scaffolder action và template theo schema mới.
-10. Restore database vào staging, chạy migration và đối soát dữ liệu.
-11. Build/test artifact từ cùng commit và lockfile.
-12. Chạy smoke test Catalog, Auth, Scaffolder, TechDocs và plugin.
-13. Diễn tập rollback image/config nếu schema cho phép.
-14. Xác định trường hợp cần roll-forward nếu migration không thể đảo ngược.
-15. Viết release record và đề xuất quyết định promote/hold.
+1. Record the baseline source commit, image digest, core/plugin versions, Node, and package manager.
+2. Select a target release and gather the corresponding release notes, changelogs, and migration guides.
+3. Categorize at least 10 changes as breaking, deprecated, behavior, security, migration, or optional.
+4. Locate affected packages, symbols, config keys, and templates.
+5. Build a dependency graph and identify conflicting packages/plugins.
+6. Write migration work items with owners, preconditions, actions, verifications, and rollback conditions.
+7. Replace a deprecated API in a custom plugin with a supported public API.
+8. Update config keys and validate all environment values.
+9. Migrate a custom Scaffolder action and template to the new schema.
+10. Restore the database into staging, run migrations, and reconcile data.
+11. Build and test artifacts from the exact same commit and lockfile.
+12. Run smoke tests for Catalog, Auth, Scaffolder, TechDocs, and plugins.
+13. Rehearse image/config rollback if schema compatibility permits.
+14. Identify scenarios requiring roll-forward if a migration is irreversible.
+15. Write a release record and recommend a promote/hold decision.
 
-### Mẫu impact record
+### Impact Record Template
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Release/package | |
 | Source version → target version | |
@@ -750,59 +750,59 @@ Giả sử portal đang dùng một plugin Catalog custom, một template tạo 
 | Owner | |
 | Status | |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao cần đọc changelog của plugin ngoài release notes của core?  
-   *Vì plugin có release cadence, API, peer dependency và migration riêng.*
+1. Why must you read plugin changelogs in addition to core release notes?  
+   *Because plugins have their own release cadences, APIs, peer dependencies, and migrations.*
 
-2. TypeScript compile thành công có chứng minh behavior không đổi không?  
-   *Không. Default config, retry, permission, pagination hoặc lifecycle có thể thay đổi mà code vẫn compile.*
+2. Does successful TypeScript compilation prove behavior is unchanged?  
+   *No. Default configs, retries, permissions, pagination, or lifecycles can change while code still compiles.*
 
-3. Vì sao cần tìm config key trong mọi environment?  
-   *Một môi trường có thể giữ key cũ và chỉ lỗi khi deploy, dù local/staging đã được cập nhật.*
+3. Why must config keys be searched across every environment?  
+   *One environment may still retain an old key and fail only at deploy time, even after local/staging have been updated.*
 
-4. Vì sao database migration cần rehearsal trên bản restore?  
-   *Để xác định thời gian, lock impact, data integrity và khả năng phục hồi trước khi tác động dữ liệu thật.*
+4. Why must database migrations be rehearsed on a restored copy?  
+   *To determine duration, lock impact, data integrity, and recoverability before touching live data.*
 
-5. Khi nào không nên rollback image?  
-   *Khi binary cũ không tương thích với schema hoặc dữ liệu mới và rollback có thể gây lỗi/mất dữ liệu.*
+5. When should you not roll back an image?  
+   *When the old binary is incompatible with the new schema or data and rolling back could cause errors or data loss.*
 
-6. Bằng chứng nào đủ để promote release?  
-   *Build/test, migration, smoke test, permission, integration, metrics và recovery plan đều đạt theo gate đã định nghĩa.*
+6. What evidence is sufficient to promote a release?  
+   *Builds/tests, migrations, smoke tests, permissions, integrations, metrics, and recovery plans all pass defined gates.*
 
-## 15. Checklist nghiệm thu nâng cấp
+## 15. Upgrade Acceptance Checklist
 
-**Release notes và phạm vi**
+**Release notes and scope**
 
-- [ ] Đã ghi current version và target version.
-- [ ] Đã đọc release notes của core và các plugin liên quan.
-- [ ] Đã đọc migration guide đúng khoảng phiên bản.
-- [ ] Breaking, deprecated, behavior, security và migration changes đã được phân loại.
-- [ ] Runtime, package manager và database requirement đã được xác minh.
+- [ ] Current version and target version recorded.
+- [ ] Core and relevant plugin release notes read.
+- [ ] Migration guide read for the exact version span.
+- [ ] Breaking, deprecated, behavior, security, and migration changes categorized.
+- [ ] Runtime, package manager, and database requirements verified.
 
-**API và dependency**
+**APIs and dependencies**
 
-- [ ] Đã tìm usage của API/config bị thay đổi.
-- [ ] Đã kiểm tra public API và loại bỏ internal import khi có thể.
-- [ ] Frontend/backend plugin tương thích.
-- [ ] Catalog, Scaffolder, Auth, TechDocs và integration đã được kiểm tra.
-- [ ] Manifest và lockfile nhất quán, dependency conflict đã được xử lý.
+- [ ] Usages of changed APIs/configs located.
+- [ ] Public APIs verified and internal imports removed where possible.
+- [ ] Frontend/backend plugins compatible.
+- [ ] Catalog, Scaffolder, Auth, TechDocs, and integrations checked.
+- [ ] Manifests and lockfile consistent; dependency conflicts resolved.
 
-**Migration và dữ liệu**
+**Migrations and data**
 
-- [ ] Config schema đã validate ở mọi môi trường.
-- [ ] Database backup đã được kiểm tra restore.
-- [ ] Migration đã rehearsal trên staging.
-- [ ] Data integrity và plugin query đã được đối soát.
-- [ ] Mixed-version compatibility đã được đánh giá.
-- [ ] Rollback/roll-forward condition được ghi rõ.
+- [ ] Config schemas validated across all environments.
+- [ ] Database backup restore-tested.
+- [ ] Migrations rehearsed in staging.
+- [ ] Data integrity and plugin queries reconciled.
+- [ ] Mixed-version compatibility evaluated.
+- [ ] Rollback/roll-forward conditions documented.
 
-**Release và vận hành**
+**Release and operations**
 
-- [ ] Artifact được build từ commit/lockfile đã review.
-- [ ] Unit, contract, integration và E2E test đạt.
-- [ ] Staging smoke test đủ các chức năng chính.
-- [ ] Promotion gate có metric và owner.
-- [ ] Có release record, approver và kế hoạch theo dõi sau deploy.
+- [ ] Artifacts built from reviewed commit/lockfile.
+- [ ] Unit, contract, integration, and E2E tests pass.
+- [ ] Staging smoke tests cover all core functions.
+- [ ] Promotion gates have metrics and owners.
+- [ ] Release record, approver, and post-deploy monitoring plan in place.
 
-**Kết quả mong đợi:** đội Platform có thể giải thích mỗi thay đổi trong release notes tác động tới package, plugin, config hoặc dữ liệu nào; có migration work item và test chứng minh đã chuyển đổi; và có quyết định nâng cấp/rollback dựa trên tính tương thích thực tế. Việc đọc release notes, API changes và migration guide trở thành một quy trình có thể review, lặp lại và audit, giúp developer portal duy trì Software Catalog, Software Templates, TechDocs, plugin, identity và tích hợp DevOps ổn định qua các lần nâng cấp.
+**Expected outcome:** The Platform team can explain which package, plugin, config, or data each changelog entry impacts; maintains migration work items and tests proving conversion; and makes upgrade/rollback decisions based on actual compatibility. Reading release notes, API changes, and migration guides becomes a reviewable, repeatable, and auditable process that keeps Software Catalog, Software Templates, TechDocs, plugins, identity, and DevOps integrations stable across upgrades.

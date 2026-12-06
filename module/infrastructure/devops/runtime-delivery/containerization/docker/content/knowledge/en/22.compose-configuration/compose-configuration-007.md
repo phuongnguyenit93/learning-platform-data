@@ -1,22 +1,22 @@
-# Đặt tên project để tránh trộn môi trường và tài nguyên
+# Setting Project Names to Avoid Mixing Environments and Resources
 
-Một nhóm phát triển có thể chạy cùng một ứng dụng Docker Compose cho nhiều mục đích: `dev` để viết code, `staging` để thử bản phát hành, một môi trường review cho từng pull request và nhiều lần chạy test song song trên CI. Nếu tất cả dùng **cùng Compose project name** trên một Docker Engine, chúng có thể bị coi là **cùng một nhóm tài nguyên**, dù người triển khai nghĩ rằng mỗi thư mục hoặc mỗi lần chạy là độc lập.
+A development team may run the same Docker Compose application for multiple purposes: `dev` for coding, `staging` for testing releases, a review environment per pull request, and multiple concurrent CI test runs. If all of them use the **same Compose project name** on one Docker Engine, they can be treated as **the same resource group**, even if the deployer thinks each directory or run is independent.
 
-Hậu quả có thể thấy ngay: lệnh `docker compose up` ở một nơi tác động đến service của nơi khác; danh sách container xuất hiện lẫn nhau; một lệnh `down --remove-orphans` dọn nhầm workload; hoặc data volume bị dùng lại khi không mong muốn. Vì vậy, **đặt tên project rõ ràng và nhất quán là một biện pháp cơ bản để tách môi trường**, chứ không đơn thuần để output của `docker ps` đẹp hơn.
+The consequences are immediate: `docker compose up` in one place affects services from another; container lists intermingle; a `down --remove-orphans` cleans up the wrong workload; or data volumes get reused unexpectedly. Therefore, **setting an explicit and consistent project name is a fundamental way to separate environments**, not merely a way to make `docker ps` output look tidier.
 
-Bài thuộc chương **Cấu hình Compose** của module Docker, liên hệ với Docker Engine, container networking, volumes, Compose CLI, quy trình CI/CD và vận hành an toàn. Trọng tâm là **cách Compose chọn tên project, tài nguyên nào được đặt tên theo project, cách kiểm chứng và những ngoại lệ làm các môi trường vẫn đụng nhau**.
+This lesson belongs to the **Compose Configuration** chapter of the Docker module, connecting to Docker Engine, container networking, volumes, Compose CLI, CI/CD workflows, and safe operations. The focus is on **how Compose chooses the project name, which resources are named by project, how to verify, and exceptions where environments still collide**.
 
-> **Phạm vi thực hành:** Dùng Docker Compose v2 qua lệnh `docker compose` trên Docker Engine/Docker Desktop. Lab chạy hai project mang tên `compose-name-lab-dev` và `compose-name-lab-staging`, chỉ dùng image `busybox:1.36`, không mở host port và không cần database thật. **Chỉ chạy trên Docker host thực hành** sau khi xác nhận các tên lab chưa bị sử dụng bởi dự án khác.
+> **Lab scope:** Uses Docker Compose v2 via `docker compose` on Docker Engine/Docker Desktop. The lab runs two projects named `compose-name-lab-dev` and `compose-name-lab-staging`, uses only the `busybox:1.36` image, opens no host ports, and requires no real database. **Run only on a practice Docker host** after confirming the lab names are not in use by another project.
 
-## 1. Project là ranh giới quản lý trong Compose
+## 1. A Project Is the Management Boundary in Compose
 
-Một `compose.yaml` mô tả service và các tài nguyên như networks, named volumes. Khi Compose tạo chúng trên Docker Engine, nó gắn các đối tượng đó vào **một project**; project name giúp phân biệt các lần triển khai.
+A `compose.yaml` file describes services and resources such as networks and named volumes. When Compose creates them on Docker Engine, it attaches those objects to **a project**; the project name distinguishes deployments.
 
-Ví dụ cùng hai service `web` và `db`:
+For example, with the same two services `web` and `db`:
 
 ```mermaid
 flowchart TB
-    SOURCE["Một mô tả Compose<br/>services: web, db<br/>volumes: db-data"]
+    SOURCE["One Compose definition<br/>services: web, db<br/>volumes: db-data"]
     SOURCE --> DEV["Project: shop-dev"]
     SOURCE --> STG["Project: shop-staging"]
     DEV --> DC["shop-dev-web-1<br/>shop-dev-db-1"]
@@ -27,55 +27,55 @@ flowchart TB
     STG --> SV["shop-staging_db-data"]
 ```
 
-Đây là **sơ đồ quy ước tên thông dụng**, không phải output được đo trực tiếp. Container trong Compose v2 thường có dấu gạch nối giữa project, service và số replica; một số môi trường tương thích cũ có thể khác. Network/volume do Compose quản lý thường có tên dạng `PROJECT_NETWORK` hoặc `PROJECT_VOLUME`.
+This is a **diagram of common naming conventions**, not directly measured output. Containers in Compose v2 typically use hyphens between project, service, and replica number; some legacy compatibility modes may differ. Compose-managed networks/volumes usually have names shaped like `PROJECT_NETWORK` or `PROJECT_VOLUME`.
 
-| Đối tượng | Tên logic trong YAML | Tên tài nguyên Docker thường gặp |
+| Object | Logical name in YAML | Typical Docker resource name |
 | --- | --- | --- |
-| Project | `shop-dev` | Tham số điều phối, không phải container |
+| Project | `shop-dev` | Orchestration parameter, not a container |
 | Service | `web` | Container `shop-dev-web-1` |
 | Service | `db` | Container `shop-dev-db-1` |
-| Network mặc định | `default` | `shop-dev_default` |
+| Default network | `default` | `shop-dev_default` |
 | Named volume | `db-data` | `shop-dev_db-data` |
-| Service name DNS | `db` | Được dùng trong network của project, chẳng hạn `db:5432` |
+| Service DNS name | `db` | Used inside the project's network, e.g., `db:5432` |
 
-**Project name không phải tên service:** Với hai project `shop-dev` và `shop-staging`, cả hai có thể có service tên `db`. Trong mỗi network mặc định riêng, `db` được phân giải đến container của **project tương ứng**. Không cần nhồi tên môi trường vào mọi service name nếu project đã phân biệt chúng.
+**Project name is not service name:** Across two projects `shop-dev` and `shop-staging`, both can have a service named `db`. Inside each separate default network, `db` resolves to the container of the **corresponding project**. You do not need to cram environment names into every service name when projects already distinguish them.
 
-### 1.1. Project name không phải ranh giới bảo mật tuyệt đối
+### 1.1. Project Name Is Not an Absolute Security Boundary
 
-Project name giúp Compose đặt tên và quản lý tài nguyên riêng. Nó **không tự bảo vệ** dữ liệu nếu hai service cùng bind một thư mục host, dùng chung một external volume/network, chia sẻ cùng Docker daemon có người quản trị rộng quyền, hoặc publish lên cùng cổng host.
+The project name helps Compose name and manage resources separately. It **does not protect** data if two services bind the same host directory, share an external volume/network, share a Docker daemon with broad admin access, or publish to the same host port.
 
-Một project khác tên cũng có thể **chủ động kết nối vào một network/volume có thể truy cập** nếu actor có quyền Docker Engine tương ứng. Vì thế “khác project” là **mức cô lập vận hành theo mặc định**, không phải cơ chế IAM, container sandbox bảo đảm hoặc tenant security boundary.
+Another differently named project can also **intentionally connect to an accessible network/volume** if the actor holds corresponding Docker Engine permissions. Therefore, "different project" is an **operational isolation default**, not an IAM mechanism, guaranteed container sandbox, or tenant security boundary.
 
-## 2. Docker Compose quyết định project name theo thứ tự nào?
+## 2. In What Order Does Docker Compose Determine the Project Name?
 
-Compose có nhiều cách chọn tên project. Theo Docker Docs, **thứ tự ưu tiên từ cao đến thấp** là:
+Compose has several ways to select a project name. Per Docker Docs, **precedence from highest to lowest** is:
 
-| Ưu tiên | Nguồn tên project | Ví dụ |
+| Priority | Project name source | Example |
 | --- | --- | --- |
-| **1 — cao nhất** | CLI `-p` hoặc `--project-name` | `docker compose -p shop-dev up -d` |
-| **2** | Biến môi trường `COMPOSE_PROJECT_NAME` | `COMPOSE_PROJECT_NAME=shop-dev` |
-| **3** | Trường top-level `name:` trong Compose file | `name: shop-dev` |
-| **4** | Tên thư mục project chứa Compose file, hoặc theo file đầu tiên trong danh sách `-f` | Thư mục `shop-dev/` |
-| **5 — thấp nhất** | Tên thư mục làm việc hiện tại nếu không chỉ định Compose file | Thư mục chạy CLI |
+| **1 — highest** | CLI `-p` or `--project-name` | `docker compose -p shop-dev up -d` |
+| **2** | Environment variable `COMPOSE_PROJECT_NAME` | `COMPOSE_PROJECT_NAME=shop-dev` |
+| **3** | Top-level `name:` field in Compose file | `name: shop-dev` |
+| **4** | Name of the project directory containing the Compose file, or based on the first file in `-f` | Folder `shop-dev/` |
+| **5 — lowest** | Current working directory name if no Compose file is specified | CLI execution directory |
 
-Khi truyền **nhiều Compose files** bằng `-f` và có các trường `name:`, **giá trị `name:` cuối cùng trong chuỗi file được hợp nhất** có hiệu lực, trừ khi bị `-p` hoặc `COMPOSE_PROJECT_NAME` ghi đè.
+When passing **multiple Compose files** via `-f` containing `name:` fields, **the last `name:` value in the merged file chain** takes effect, unless overridden by `-p` or `COMPOSE_PROJECT_NAME`.
 
-Tên project hợp lệ chỉ có **chữ thường a–z, số 0–9, dấu gạch nối `-` hoặc gạch dưới `_`**, và **phải bắt đầu bằng chữ thường hoặc chữ số**. Ví dụ:
+Valid project names contain only **lowercase letters a–z, digits 0–9, hyphens `-`, or underscores `_`**, and **must start with a lowercase letter or digit**. Examples:
 
-| Tên | Kết quả | Lý do |
+| Name | Result | Reason |
 | --- | --- | --- |
-| `shop-dev` | Hợp lệ | Chữ thường và dấu `-` |
-| `shop_staging2` | Hợp lệ | Chữ thường, dấu `_` và số |
-| `pr42` | Hợp lệ | Bắt đầu bằng chữ thường |
-| `2shop` | Hợp lệ | Bắt đầu bằng chữ số |
-| `ShopDev` | Không hợp lệ | Có chữ hoa |
-| `shop.dev` | Không hợp lệ | Có dấu chấm |
-| `-shop` | Không hợp lệ | Bắt đầu bằng dấu `-` |
-| `shop dev` | Không hợp lệ | Có khoảng trắng |
+| `shop-dev` | Valid | Lowercase and `-` |
+| `shop_staging2` | Valid | Lowercase, `_`, and digits |
+| `pr42` | Valid | Starts with lowercase letter |
+| `2shop` | Valid | Starts with digit |
+| `ShopDev` | Invalid | Contains uppercase letters |
+| `shop.dev` | Invalid | Contains a dot |
+| `-shop` | Invalid | Starts with `-` |
+| `shop dev` | Invalid | Contains whitespace |
 
-Không nên chỉ thay dấu cách bằng khoảng trắng khác hoặc nhồi tên project quá dài. Một quy ước ngắn, ổn định, dễ truy vết sẽ tốt hơn.
+Do not merely swap spaces or cram overly long project names. A short, stable, traceable convention is better.
 
-### 2.1. Cách 1: chỉ định -p ngay trên CLI
+### 2.1. Method 1: Specify `-p` Directly on the CLI
 
 ```bash
 docker compose -p shop-dev config
@@ -84,13 +84,13 @@ docker compose -p shop-dev ps
 docker compose -p shop-dev down
 ```
 
-`-p` áp dụng **cho lần gọi Compose hiện tại**; nó **không tự sửa file Compose** và không bảo đảm terminal/lệnh tiếp theo dùng lại cùng tên. Tất cả bước của quy trình — `up`, `logs`, `exec`, `ps`, `down` — cần chỉ định **cùng project name** hoặc có cấu hình chọn tên nhất quán.
+`-p` applies **to the current Compose invocation**; it **does not modify the Compose file** and does not ensure subsequent terminals/commands reuse the same name. Every step of the workflow — `up`, `logs`, `exec`, `ps`, `down` — must specify **the same project name** or share consistent naming configuration.
 
-Đây là cách rõ ràng và phù hợp cho CI pipeline, các bài lab và lệnh được viết trong scripts triển khai.
+This is explicit and well-suited for CI pipelines, labs, and deployment scripts.
 
-### 2.2. Cách 2: COMPOSE_PROJECT_NAME
+### 2.2. Method 2: `COMPOSE_PROJECT_NAME`
 
-Trong Bash, có thể truyền biến môi trường cho một lần gọi:
+In Bash, you can pass the environment variable for a single invocation:
 
 ```bash
 COMPOSE_PROJECT_NAME=shop-dev docker compose config
@@ -98,7 +98,7 @@ COMPOSE_PROJECT_NAME=shop-dev docker compose up -d
 COMPOSE_PROJECT_NAME=shop-dev docker compose ps
 ```
 
-Hoặc export trong một phiên shell:
+Or export it for a shell session:
 
 ```bash
 export COMPOSE_PROJECT_NAME=shop-dev
@@ -108,11 +108,11 @@ docker compose ps
 unset COMPOSE_PROJECT_NAME
 ```
 
-**Đừng quên biến tồn tại trong terminal**: nếu đã `export COMPOSE_PROJECT_NAME`, sau đó vào thư mục dự án khác và chạy `docker compose up`, project name mới **có thể vẫn là `shop-dev`**. Vì vậy nên dùng biến chỉ có hiệu lực cho job/session phù hợp hoặc áp dụng rõ `-p`.
+**Do not forget the variable persists in the terminal**: if you `export COMPOSE_PROJECT_NAME`, then `cd` into another project folder and run `docker compose up`, the new project name **may still be `shop-dev`**. Therefore, scope the variable strictly to the appropriate job/session or pass `-p` explicitly.
 
-Compose cũng có thể nhận `COMPOSE_PROJECT_NAME` qua các cơ chế tải file môi trường khi cấu hình Compose phù hợp. Hãy kiểm tra **project name đã được phân giải** bằng `docker compose config` thay vì suy từ nội dung một file `.env` mà chưa xét biến môi trường đang có trong shell.
+Compose can also pick up `COMPOSE_PROJECT_NAME` through environment file loading mechanisms when configured appropriately. Inspect the **resolved project name** using `docker compose config` instead of inferring from a `.env` file without checking existing shell environment variables.
 
-### 2.3. Cách 3: top-level name trong Compose file
+### 2.3. Method 3: Top-Level `name` in the Compose File
 
 ```yaml
 name: shop-dev
@@ -123,9 +123,9 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Trường `name:` ở top-level là tên project mặc định của cấu hình này nếu không có `-p` hoặc `COMPOSE_PROJECT_NAME` cao ưu tiên hơn.
+Top-level `name:` is the default project name for this configuration unless higher-priority `-p` or `COMPOSE_PROJECT_NAME` overrides it.
 
-Để một file Compose có thể dùng chung qua môi trường, có thể kết hợp interpolation:
+To reuse one Compose file across environments, you can combine interpolation:
 
 ```yaml
 name: ${STACK_PROJECT:-shop-dev}
@@ -136,13 +136,13 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Khi `STACK_PROJECT` không có giá trị, Compose dùng `shop-dev`. Khi CI truyền `STACK_PROJECT=shop-pr42`, top-level name trở thành `shop-pr42` — **nhưng vẫn chịu ưu tiên thấp hơn `-p` và `COMPOSE_PROJECT_NAME`**.
+When `STACK_PROJECT` has no value, Compose uses `shop-dev`. When CI passes `STACK_PROJECT=shop-pr42`, the top-level name becomes `shop-pr42` — **though it still has lower precedence than `-p` and `COMPOSE_PROJECT_NAME`**.
 
-**Không cần khai báo top-level `version:` chỉ để dùng `name:`**. Compose Specification hiện coi trường `version` là thuộc tính tương thích cũ, không bắt buộc để chọn schema.
+**You do not need to declare top-level `version:` just to use `name:`.** The current Compose Specification treats `version` as a legacy compatibility field, not required for schema selection.
 
-### 2.4. Cách 4: mặc định theo thư mục
+### 2.4. Method 4: Default From Directory Name
 
-Nếu chạy trong thư mục `/projects/checkout/` với `compose.yaml`:
+If run inside `/projects/checkout/` with `compose.yaml`:
 
 ```bash
 cd /projects/checkout
@@ -150,13 +150,13 @@ docker compose config
 docker compose up -d
 ```
 
-Khi không có cơ chế đặt tên cao hơn, project name thường là `checkout`. Đặt tên theo thư mục rất tiện cho dự án riêng trên máy cá nhân nhưng **dễ gây va chạm trên CI/shared host** nếu nhiều working copies đều có basename giống nhau như `app`, `repo`, `backend`.
+Without a higher-precedence naming mechanism, the project name is typically `checkout`. Directory-based naming is convenient for personal projects on a local machine, yet **prone to collisions on CI/shared hosts** if multiple working copies share the same basename like `app`, `repo`, or `backend`.
 
-Nếu tên thư mục chứa chữ hoa, dấu cách hoặc ký tự không hợp lệ, hãy chọn project name hợp lệ bằng một trong các cách trên thay vì mong Compose luôn tự sửa tên như ý.
+If the directory name has uppercase letters, spaces, or invalid characters, pick a valid project name using one of the methods above rather than expecting Compose to always sanitize it as desired.
 
-## 3. Bảng quyết định khi nhiều nguồn tên cùng xuất hiện
+## 3. Decision Table When Multiple Name Sources Exist
 
-Giả sử `compose.yaml` chứa:
+Suppose `compose.yaml` contains:
 
 ```yaml
 name: from-file
@@ -166,31 +166,31 @@ services:
     command: ["sleep", "3600"]
 ```
 
-| Thông tin có sẵn | Tên được chọn | Nguyên nhân |
+| Available inputs | Chosen name | Reason |
 | --- | --- | --- |
-| Chỉ file có `name: from-file` | `from-file` | Top-level name |
-| Shell có `COMPOSE_PROJECT_NAME=from-env` | `from-env` | Env cao ưu tiên hơn file |
-| Shell có env, nhưng CLI chạy `-p from-cli` | `from-cli` | CLI cao nhất |
-| Không có env và không có `name:`, thư mục `shop/` | `shop` | Tên thư mục project |
-| Hai file `-f base.yaml -f env.yaml` lần lượt có `name: base` và `name: env` | `env` | File `name` cuối cùng thắng nếu không có CLI/env |
+| Only file with `name: from-file` | `from-file` | Top-level name |
+| Shell has `COMPOSE_PROJECT_NAME=from-env` | `from-env` | Env beats file |
+| Shell has env, yet CLI runs `-p from-cli` | `from-cli` | CLI is highest |
+| No env and no `name:`, folder `shop/` | `shop` | Project directory name |
+| Two files `-f base.yaml -f env.yaml` have `name: base` and `name: env` respectively | `env` | Last file's `name` wins if no CLI/env |
 
-Kiểm tra *trước khi thay đổi container*:
+Inspect *before modifying containers*:
 
 ```bash
-# Chỉ đọc/chuẩn hóa Compose model; không tạo container hay xóa dữ liệu.
+# Only reads/normalizes Compose model; does not create containers or delete data.
 docker compose -p from-cli config
 
-# Liệt kê service, networks và volumes được khai báo trong model.
+# Lists services, networks, and volumes declared in the model.
 docker compose -p from-cli config --services
 docker compose -p from-cli config --networks
 docker compose -p from-cli config --volumes
 ```
 
-Output `docker compose config` thường có tên project đã phân giải dưới khóa `name:`. Nếu kết quả không đúng mong đợi, **không chạy up/down vội**; điều chỉnh `-p`, env, top-level name hoặc đường dẫn file trước.
+`docker compose config` output usually includes the resolved project name under `name:`. If the result is not what you expect, **do not rush to run `up`/`down`**; fix `-p`, env, top-level name, or file paths first.
 
-## 4. Các tài nguyên được phân tách theo project như thế nào?
+## 4. How Are Resources Separated by Project?
 
-Với cấu hình Compose đơn giản:
+With a simple Compose configuration:
 
 ```yaml
 services:
@@ -204,30 +204,30 @@ volumes:
   app-data:
 ```
 
-Lúc chạy cùng file này bằng hai project name, Compose thông thường tạo:
+When running this same file under two project names, Compose typically creates:
 
-| Loại | Project `compose-name-lab-dev` | Project `compose-name-lab-staging` |
+| Type | Project `compose-name-lab-dev` | Project `compose-name-lab-staging` |
 | --- | --- | --- |
-| Service logic | `app` | `app` |
-| Container (quy ước v2) | `compose-name-lab-dev-app-1` | `compose-name-lab-staging-app-1` |
-| Network mặc định | `compose-name-lab-dev_default` | `compose-name-lab-staging_default` |
+| Logical service | `app` | `app` |
+| Container (v2 convention) | `compose-name-lab-dev-app-1` | `compose-name-lab-staging-app-1` |
+| Default network | `compose-name-lab-dev_default` | `compose-name-lab-staging_default` |
 | Named volume | `compose-name-lab-dev_app-data` | `compose-name-lab-staging_app-data` |
-| DNS nội bộ | `app` trên mạng dev | `app` trên mạng staging |
+| Internal DNS | `app` on dev network | `app` on staging network |
 
-**Dữ liệu ghi vào volume của dev không tự xuất hiện ở volume staging** chỉ vì hai file Compose giống nhau. Đây là sự tách biệt mong muốn cho database hoặc dữ liệu test.
+**Data written into dev's volume does not appear in staging's volume** just because the two Compose files are identical. This is the intended separation for databases or test data.
 
-Tuy nhiên, các ví dụ này là **quy ước mặc định**. Nếu dùng `container_name:`, `volumes.<key>.name:`, `networks.<key>.name:`, `external: true`, bind mounts hoặc host ports, một số tài nguyên **không còn được project-scoped theo quy tắc trên**.
+However, these examples represent **default conventions**. If you use `container_name:`, `volumes.<key>.name:`, `networks.<key>.name:`, `external: true`, bind mounts, or host ports, certain resources **are no longer project-scoped by the rules above**.
 
-### 4.1. Kiểm tra labels thay vì chỉ đoán theo tên
+### 4.1. Check Labels Instead of Guessing Only by Name
 
-Compose gán metadata labels cho một số tài nguyên được quản lý, chẳng hạn:
+Compose attaches metadata labels to managed resources, such as:
 
-- `com.docker.compose.project` cho project sở hữu tài nguyên.
-- `com.docker.compose.service` cho service trên container.
-- `com.docker.compose.network` cho mạng do Compose quản lý.
-- `com.docker.compose.volume` cho named volume do Compose quản lý.
+- `com.docker.compose.project` for the project owning the resource.
+- `com.docker.compose.service` for the service on a container.
+- `com.docker.compose.network` for a Compose-managed network.
+- `com.docker.compose.volume` for a Compose-managed named volume.
 
-Các lệnh kiểm tra sau hữu ích trên Docker host chạy bài lab:
+The following inspection commands are useful on the Docker host running the lab:
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=compose-name-lab-dev
@@ -238,15 +238,15 @@ docker compose -p compose-name-lab-dev ps -a
 docker compose ls
 ```
 
-Việc đọc labels giúp tránh nhầm tài nguyên khi nhiều project dùng tên service giống nhau. Nhưng **không dựa vào một prefix tên duy nhất để quyết định xóa tài nguyên**; cần kiểm tra đối tượng có thực sự thuộc môi trường mình quản lý không.
+Reading labels prevents mistaking resources when multiple projects share service names. Yet **never rely solely on a name prefix to decide to delete resources**; verify that the object actually belongs to the environment you manage.
 
-## 5. Bài lab: chạy dev và staging từ cùng compose.yaml
+## 5. Lab: Running Dev and Staging From the Same `compose.yaml`
 
-Đây là phần cốt lõi của bài. Ta cố tình **không khai báo top-level `name:`** trong file, để thấy hiệu quả của `-p` và tránh phụ thuộc tên thư mục.
+This is the core of the lesson. We intentionally **omit top-level `name:`** in the file so we can see the effect of `-p` and avoid depending on directory names.
 
-### 5.1. Chuẩn bị file Compose và kiểm tra xung đột
+### 5.1. Prepare the Compose File and Check for Collisions
 
-Trong **một thư mục mới dành cho lab**, tạo `compose.yaml`:
+In **a new directory dedicated to the lab**, create `compose.yaml`:
 
 ```yaml
 services:
@@ -260,7 +260,7 @@ volumes:
   app-data: {}
 ```
 
-Trước khi chạy, kiểm tra tên lab **chưa được sử dụng** trên Docker Engine của bạn:
+Before running, verify the lab names are **not already in use** on your Docker Engine:
 
 ```bash
 docker compose -p compose-name-lab-dev ps -a
@@ -270,18 +270,18 @@ docker volume ls --filter name=compose-name-lab
 docker network ls --filter name=compose-name-lab
 ```
 
-Nếu đã có container/volume/network thật mang những tên này và không phải do bạn tạo cho bài lab, **dừng lại, chọn tên bài lab khác** và thay đồng bộ tên project trong các lệnh. Không ghi đè hoặc xóa tài nguyên chưa xác định chủ sở hữu.
+If real containers/volumes/networks with these names already exist and were not created by you for this lab, **stop, pick different lab names**, and update the project names consistently across all commands. Never overwrite or delete resources of unknown ownership.
 
-### 5.2. Kiểm tra tên project đã phân giải
+### 5.2. Inspect Resolved Project Names
 
 ```bash
 docker compose -p compose-name-lab-dev config
 docker compose -p compose-name-lab-staging config
 ```
 
-Chỉ khác `-p` nhưng tên project trong output khác nhau. Khi file Compose có volume `app-data`, tên thực tế ở Engine được tách theo project sau khi tạo resources.
+Only `-p` differs, yet the project name in output differs. Because the Compose file has volume `app-data`, the actual names on the Engine are separated by project once resources are created.
 
-### 5.3. Chạy hai môi trường độc lập
+### 5.3. Run Two Independent Environments
 
 ```bash
 docker compose -p compose-name-lab-dev up -d
@@ -293,9 +293,9 @@ docker network ls --filter name=compose-name-lab
 docker volume ls --filter name=compose-name-lab
 ```
 
-Trong lab, hai container `app` đều chạy lệnh `sleep 3600`, nhưng mỗi cái nằm trong **project khác nhau** và mount **named volume khác nhau**. Chúng không cần `ports` vì chưa chạy server.
+In the lab, both `app` containers run `sleep 3600`, yet each sits in a **different project** and mounts a **different named volume**. They need no `ports` because no server is running.
 
-### 5.4. Ghi dữ liệu khác nhau để chứng minh không trộn volume
+### 5.4. Write Different Data to Prove Volumes Are Not Mixed
 
 ```bash
 docker compose -p compose-name-lab-dev exec -T app \
@@ -311,16 +311,16 @@ docker compose -p compose-name-lab-staging exec -T app \
   cat /data/environment.txt
 ```
 
-Kết quả kỳ vọng:
+Expected result:
 
 ```text
 environment=dev
 environment=staging
 ```
 
-Hai lệnh `cat` chạy trong **hai container khác nhau**. Cả hai đều đọc đường dẫn `/data/environment.txt` nhưng nhận nội dung riêng, vì `/data` được gắn tới **hai named volumes theo project**.
+The two `cat` commands run inside **two different containers**. Both read `/data/environment.txt` yet get distinct contents, because `/data` is attached to **two project-scoped named volumes**.
 
-### 5.5. Kiểm tra labels và nguồn mount thực tế
+### 5.5. Inspect Labels and Actual Mount Sources
 
 ```bash
 docker inspect --format \
@@ -335,40 +335,40 @@ docker volume inspect compose-name-lab-dev_app-data
 docker volume inspect compose-name-lab-staging_app-data
 ```
 
-Ở `.Mounts`, kiểm tra `Name` và `Destination` để biết volume nào gắn tại `/data`. Hai tên volume khác nhau là bằng chứng ở cấp Engine; hai nội dung file khác nhau là bằng chứng ở cấp ứng dụng.
+In `.Mounts`, check `Name` and `Destination` to see which volume is attached at `/data`. The two different volume names are Engine-level proof; the two different file contents are application-level proof.
 
-### 5.6. Stop/down và sử dụng lại đúng dữ liệu
+### 5.6. Stop/Down and Reuse the Right Data
 
 ```bash
-# Dừng và xóa chỉ container/network của dev; không dùng -v.
+# Stop and remove only dev's container/network; do not use -v.
 docker compose -p compose-name-lab-dev down
 
-# Staging vẫn chạy vì được quản lý bởi project khác.
+# Staging keeps running because it is managed by a different project.
 docker compose -p compose-name-lab-staging ps
 
-# Tạo lại dev với đúng cùng project name.
+# Recreate dev with the exact same project name.
 docker compose -p compose-name-lab-dev up -d
 docker compose -p compose-name-lab-dev exec -T app \
   cat /data/environment.txt
 ```
 
-Kết quả kỳ vọng sau khi dev `down` rồi `up`: vẫn là `environment=dev`, bởi `down` mặc định **không xóa named volume** đã khai báo. Nếu bạn chạy lại cùng file với một project name hoàn toàn khác, Compose thường tạo **volume khác và mới**, nên file cũ không tự xuất hiện.
+Expected result after dev `down` then `up`: still `environment=dev`, because `down` by default **does not remove declared named volumes**. If you rerun the same file under a completely different project name, Compose typically creates **a new, separate volume**, so the old file does not appear.
 
-**Lưu ý khi làm lab chậm:** Service `sleep 3600` sẽ tự kết thúc sau khoảng một giờ. Nếu container không còn chạy, kiểm tra `docker compose ... ps -a` và `up -d` lại; không suy rằng volume bị xóa chỉ vì lệnh `exec` thất bại.
+**Note when doing the lab slowly:** The `sleep 3600` service exits after roughly one hour. If the container is no longer running, check `docker compose ... ps -a` and run `up -d` again; do not assume the volume was deleted just because `exec` failed.
 
-### 5.7. Dọn bài lab mà không xóa dữ liệu của người khác
+### 5.7. Clean Up the Lab Without Deleting Anyone Else's Data
 
-Trước hết dừng đúng hai project:
+First stop both exact projects:
 
 ```bash
 docker compose -p compose-name-lab-dev down
 docker compose -p compose-name-lab-staging down
 ```
 
-Nếu đây là Docker host riêng và bạn **đã xác nhận** hai volume chỉ chứa file của lab, có thể dọn chúng bằng tên cụ thể:
+If this is a dedicated Docker host and you **have confirmed** the two volumes hold only lab files, you can remove them by exact name:
 
 ```bash
-# CHỈ làm sau khi kiểm tra volume này thuộc lab của bạn.
+# ONLY do this after confirming these volumes belong to your lab.
 docker volume inspect compose-name-lab-dev_app-data
 docker volume inspect compose-name-lab-staging_app-data
 
@@ -376,27 +376,27 @@ docker volume rm compose-name-lab-dev_app-data
 docker volume rm compose-name-lab-staging_app-data
 ```
 
-Không xóa named volumes trong hệ thống thật khi chưa kiểm tra dữ liệu, backup và chủ sở hữu. **Không chạy `docker system prune`, `docker volume prune`, hay `docker compose down -v` trên host dùng chung chỉ để dọn lab**.
+Never delete named volumes on real systems without checking data, backups, and ownership. **Do not run `docker system prune`, `docker volume prune`, or `docker compose down -v` on a shared host just to clean up a lab.**
 
-## 6. Khi hai môi trường vẫn trộn tài nguyên dù project name khác nhau
+## 6. When Two Environments Still Mix Resources Despite Different Project Names
 
-Đây là điểm quan trọng nhất sau khi nắm cơ chế mặc định. `-p dev` và `-p staging` **không bảo đảm cô lập** mọi tài nguyên ngoài phạm vi Compose-managed defaults.
+This is the most crucial takeaway after learning default behavior. `-p dev` and `-p staging` **do not guarantee isolation** of resources outside Compose-managed defaults.
 
-| Tài nguyên | Vì sao vẫn có thể trùng? | Thiết kế cần kiểm soát |
+| Resource | Why can it still collide? | Design controls needed |
 | --- | --- | --- |
-| Host port | Cả hai project publish cùng `0.0.0.0:8080` | Dùng port host khác nhau hoặc không publish nếu không cần |
-| Bind mount | Cùng gắn `./data` từ **cùng thư mục project** hoặc cùng absolute host path | Dùng thư mục riêng theo environment, kiểm soát quyền/backup |
-| `container_name` | Tên container Engine là toàn cục trên cùng daemon | Tránh hardcode; để Compose tự đặt theo project |
-| `networks.<key>.name` | Tên explicit dùng **nguyên văn**, không tự thêm prefix project | Đặt tên theo môi trường hoặc dùng external network có chủ đích |
-| `volumes.<key>.name` | Tên explicit dùng **nguyên văn** | Đặt theo môi trường; không chia sẻ storage vô ý |
-| `external: true` | Nhiều project có thể cùng tham chiếu một network/volume có sẵn | Chia sẻ có chủ đích, ACL và quản trị vòng đời riêng |
-| Image tag | Cùng tag `myapp:latest` trên local image store/registry | Tag/digest theo build/release và kiểm soát nguồn |
-| Secret/config bên ngoài | Cùng nguồn file hoặc resource không project-scoped | Phân tách quyền và nguồn theo môi trường |
-| Docker daemon | Cùng admin API/socket, storage và tài nguyên hệ thống | Không coi project name là isolation/security boundary |
+| Host port | Both projects publish the same `0.0.0.0:8080` | Use distinct host ports or do not publish if unneeded |
+| Bind mount | Both mount `./data` from the **same project folder** or same absolute host path | Use separate folders per environment, control permissions/backups |
+| `container_name` | Engine container names are global per daemon | Avoid hardcoding; let Compose name by project |
+| `networks.<key>.name` | Explicit name is used **verbatim**, without project prefix | Name per environment or use external networks intentionally |
+| `volumes.<key>.name` | Explicit name is used **verbatim** | Name per environment; avoid unintentional storage sharing |
+| `external: true` | Multiple projects can reference the same existing network/volume | Intentional sharing, ACLs, and dedicated lifecycle governance |
+| Image tag | Same tag `myapp:latest` on local image store/registry | Tag/digest per build/release and control sources |
+| External secrets/configs | Same file source or non-project-scoped resource | Separate permissions and sources per environment |
+| Docker daemon | Shared admin API/socket, storage, and system resources | Never treat project name as an isolation/security boundary |
 
-### 6.1. Xung đột host port
+### 6.1. Host Port Collisions
 
-Ví dụ **không nên chạy song song** nếu không điều chỉnh:
+Example **not to run concurrently** without adjustment:
 
 ```yaml
 services:
@@ -406,9 +406,9 @@ services:
       - "8080:80"
 ```
 
-Chạy hai project với cùng file này có thể khiến project thứ hai không bind được cùng địa chỉ/cổng host, dù network/container names đều khác. Host port **không có project namespace**.
+Running two projects with this same file causes the second project to fail binding the same host address/port, even though network/container names differ. Host ports **have no project namespace**.
 
-Cách tách đơn giản:
+Simple separation:
 
 ```yaml
 services:
@@ -418,11 +418,11 @@ services:
       - "127.0.0.1:${API_HOST_PORT:-18080}:80"
 ```
 
-Chỉ định `API_HOST_PORT` khác nhau theo environment: ví dụ dev 18080, staging 18081. Cấu hình này **chỉ publish loopback host** ở ví dụ; với production cần thiết kế ingress, TLS, firewall và giới hạn truy cập rõ ràng.
+Specify a different `API_HOST_PORT` per environment: e.g., dev 18080, staging 18081. This config **publishes only to host loopback** in the example; for production, design explicit ingress, TLS, firewalls, and access limits.
 
-**Không dựa vào tên project để định tuyến host port.** Một nginx container trong hai project có thể đều lắng nghe nội bộ port 80 mà không xung đột; xung đột chỉ xảy ra khi cả hai muốn chiếm cùng host address/port.
+**Do not rely on project names to route host ports.** Two Nginx containers in two projects can both listen internally on port 80 without conflict; conflicts occur only when both attempt to claim the same host address/port.
 
-### 6.2. Bind mount vẫn trỏ cùng đường dẫn
+### 6.2. Bind Mounts Still Point to the Same Path
 
 ```yaml
 services:
@@ -433,9 +433,9 @@ services:
       - ./app-data:/data
 ```
 
-Nếu cùng file Compose được chạy hai lần từ **cùng project directory** với `-p dev` và `-p staging`, bind mount `./app-data` có thể trỏ tới **cùng thư mục host**. Đổi project name không biến bind mount thành named volume.
+If the same Compose file is run twice from the **same project directory** with `-p dev` and `-p staging`, bind mount `./app-data` can point to the **same host folder**. Changing the project name does not turn a bind mount into a named volume.
 
-Để tách, có thể dùng nguồn riêng theo environment:
+To separate, use environment-specific sources:
 
 ```yaml
 services:
@@ -450,9 +450,9 @@ services:
           create_host_path: false
 ```
 
-Trong cấu hình này, **cần tạo thư mục host đã chọn trước**; `create_host_path: false` giúp phát hiện nguồn thiếu thay vì vô tình tạo thư mục rỗng. Ví dụ nên chỉ áp dụng khi source path và môi trường shell/Compose file được kiểm soát. Đối với database, named volume project-scoped thường thuận tiện hơn bind path nếu không cần quản trị file trực tiếp trên host.
+In this configuration, **create the chosen host directory beforehand**; `create_host_path: false` detects a missing source rather than silently creating an empty folder. Apply this only when source paths and shell/Compose environments are controlled. For databases, project-scoped named volumes are often cleaner than bind paths when direct host file management is unnecessary.
 
-### 6.3. Explicit volume/network name không tự nhận prefix project
+### 6.3. Explicit Volume/Network Names Do Not Automatically Receive Project Prefixes
 
 ```yaml
 services:
@@ -473,11 +473,11 @@ networks:
     name: shared-backend-net
 ```
 
-Trong ví dụ này, `shared-app-data` và `shared-backend-net` là **tên resource cụ thể**, **không tự đổi thành `dev_shared-app-data` hoặc `staging_shared-app-data`** khi đổi `-p`. Nếu chạy nhiều project cùng mô tả một tài nguyên explicit, có thể xảy ra xung đột ownership labels, cảnh báo, lỗi hoặc chia sẻ ngoài ý muốn tùy loại resource và tình huống.
+In this example, `shared-app-data` and `shared-backend-net` are **explicit resource names** and **do not automatically change to `dev_shared-app-data` or `staging_shared-app-data`** when `-p` changes. Running multiple projects declaring the same explicit resource can trigger ownership label conflicts, warnings, errors, or unintended sharing depending on resource type and scenario.
 
-Không dùng cách này để “thử chia sẻ database” giữa staging và dev. Nếu muốn dùng chung thật, hãy xem xét **external resource được quản trị riêng**, truy cập được phê duyệt và đặc tính đồng thời của ứng dụng.
+Do not use this pattern to "try sharing a database" between staging and dev. If true sharing is intended, use a **separately managed external resource** with approved access and proper application concurrency handling.
 
-### 6.4. container_name phá vỡ cách đặt tên mặc định
+### 6.4. `container_name` Breaks Default Naming
 
 ```yaml
 services:
@@ -487,13 +487,13 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Tên container `app` là **duy nhất trong phạm vi Docker Engine**. Nếu hai project khác nhau cùng chạy Compose file này, project thứ hai có thể nhận lỗi **tên container đã được sử dụng**, dù project name khác nhau. Ngoài ra Compose không scale service có `container_name` lên nhiều replicas theo cách thông thường.
+Container name `app` is **unique across the Docker Engine**. If two different projects run this Compose file together, the second project can fail with **container name already in use**, even with distinct project names. Furthermore, Compose cannot scale a service with `container_name` to multiple replicas normally.
 
-**Khuyến nghị:** Thường **không cần `container_name`**; sử dụng tên service để kết nối DNS và `docker compose -p PROJECT exec SERVICE` để thao tác.
+**Recommendation:** Usually **omit `container_name`**; use the service name for DNS connectivity and `docker compose -p PROJECT exec SERVICE` for operations.
 
-## 7. Tên project và quy trình CI/CD nhiều môi trường
+## 7. Project Names and Multi-Environment CI/CD Workflows
 
-Trên một shared CI runner, nhiều jobs có thể checkout vào thư mục cùng tên như `repo`. Nếu để Compose tự lấy basename thư mục, nhiều jobs chạy đồng thời có thể bị gom vào cùng project. Một quy ước tốt cần gắn rõ môi trường và mã job/build:
+On a shared CI runner, multiple jobs may check out into identically named directories such as `repo`. Letting Compose default to the directory basename can lump concurrent jobs into the same project. A good convention embeds the environment and job/build ID:
 
 ```text
 shop-dev
@@ -504,34 +504,34 @@ shop-ci-1042
 shop-ci-1043
 ```
 
-Ví dụ Bash với CI cung cấp `CI_JOB_ID`:
+Bash example where CI provides `CI_JOB_ID`:
 
 ```bash
-# Chỉ sử dụng nếu CI_JOB_ID thật sự tồn tại và được kiểm soát.
+# Use only if CI_JOB_ID actually exists and is controlled.
 PROJECT_NAME="shop-ci-${CI_JOB_ID}"
 docker compose -p "$PROJECT_NAME" config
 docker compose -p "$PROJECT_NAME" up -d
 
-# Chạy kiểm thử của pipeline ở bước riêng.
-# Luôn dọn đúng project đó khi hoàn tất.
+# Run pipeline tests in a separate step.
+# Always clean up that exact project when finished.
 docker compose -p "$PROJECT_NAME" down
 ```
 
-Giá trị `CI_JOB_ID` phải được chuẩn hóa để chỉ gồm ký tự được Compose cho phép; tránh truyền trực tiếp tên nhánh có dấu `/`, dấu chấm, chữ hoa hoặc ký tự lạ. Trong workflow thật, nên dùng một biến project đã được hệ thống CI chuẩn hóa, có độ dài hợp lý và duy nhất trong phạm vi Docker host.
+`CI_JOB_ID` must be normalized to contain only characters allowed by Compose; avoid passing branch names with `/`, dots, uppercase letters, or special symbols directly. In real workflows, use a CI-sanitized project variable of reasonable length that is unique across the Docker host.
 
-### 7.1. Mỗi stage trong pipeline phải dùng cùng tên
+### 7.1. Every Stage in a Pipeline Must Use the Same Name
 
-Một ví dụ dễ gây lỗi:
+An error-prone example:
 
 ```bash
 docker compose -p shop-ci-1042 up -d
 
-# SAI: thiếu -p, có thể kiểm tra/xóa nhầm project khác.
+# WRONG: missing -p, may inspect/delete a different project by mistake.
 docker compose ps
 docker compose down
 ```
 
-Thay bằng:
+Replace with:
 
 ```bash
 PROJECT_NAME="shop-ci-1042"
@@ -541,41 +541,41 @@ docker compose -p "$PROJECT_NAME" logs --tail=50
 docker compose -p "$PROJECT_NAME" down
 ```
 
-**Không copy hai khối lệnh này lên production để thử.** Chúng minh họa sự khác nhau giữa thao tác có/không có project name. Trong một pipeline tốt, dùng cùng một biến project name cho **toàn bộ** lệnh Compose và lưu vào log metadata để truy vết.
+**Do not copy these two blocks into production to test.** They contrast operations with and without project names. In a good pipeline, pass the exact same project name variable to **all** Compose commands and record it in log metadata for traceability.
 
-### 7.2. Compose profiles không tạo project name mới
+### 7.2. Compose Profiles Do Not Create New Project Names
 
-`profiles` bật hoặc tắt các service tùy môi trường/tác vụ, ví dụ `debug` hoặc `test`. Nhưng `--profile debug` **không tự tạo project `shop-debug`** và không tách named volumes/network của project đó.
+`profiles` enable or disable services by environment/task, such as `debug` or `test`. However, `--profile debug` **does not automatically create a `shop-debug` project** and does not separate that project's named volumes/networks.
 
-Nếu cần dev/staging chạy **đồng thời với dữ liệu riêng**, phải có project name khác nhau (và phân tách các tài nguyên external/host-level có liên quan), không chỉ khác profile.
+If dev and staging need to run **concurrently with separate data**, they must have different project names (along with separated external/host-level resources), not merely different profiles.
 
-## 8. Orphans: nguy cơ khi nhiều deployment dùng trùng project name
+## 8. Orphans: The Risk When Multiple Deployments Share a Project Name
 
-Compose đánh dấu những container thuộc cùng project bằng labels. Nếu bạn dùng cùng project name với **hai Compose files không cùng tập service**, Compose có thể xem một số container của file này là **orphan** đối với file kia.
+Compose tags containers belonging to the same project using labels. If you use the same project name with **two Compose files that do not share the same service set**, Compose can treat containers from one file as **orphans** relative to the other.
 
-Ví dụ:
+Example:
 
 ```text
-File A với project=shop-dev:
+File A with project=shop-dev:
   services: api, db
 
-File B với project=shop-dev:
+File B with project=shop-dev:
   services: web, cache
 
-Khi dùng File B:
-  api, db có thể bị báo là orphan của project shop-dev.
+When using File B:
+  api, db may be reported as orphans of project shop-dev.
 ```
 
-Các hệ quả:
+Consequences:
 
-- Một lệnh `docker compose up` với tập service khác có thể cập nhật những container trùng tên service của cùng project.
-- Compose có thể cảnh báo về orphan containers nếu chúng vẫn mang project label nhưng không được khai báo trong model hiện tại.
-- `docker compose up --remove-orphans` hoặc `docker compose down --remove-orphans` có thể xóa các orphan thuộc project, **không phải chỉ những container mà người chạy lệnh nghĩ là “của thư mục mình”**.
-- Dùng `down -v` còn có thể xóa các named volumes được khai báo trong file Compose hiện tại. Nếu project dùng chung do sai tên, rủi ro mất dữ liệu là nghiêm trọng.
+- A `docker compose up` with a different service set can update containers whose service names collide within the same project.
+- Compose may warn about orphan containers if they carry the project label while being absent from the current model.
+- `docker compose up --remove-orphans` or `docker compose down --remove-orphans` can delete project orphans, **not just containers the caller thinks "belong to my directory."**
+- Using `down -v` can also delete named volumes declared in the current Compose file. When a project is accidentally shared due to a name collision, data-loss risk is severe.
 
-**Cách tránh:** mỗi môi trường độc lập có project name riêng; không dùng cùng project name cho hai stacks không được thiết kế để quản lý chung. Trước khi dùng `--remove-orphans`, xem danh sách container và project labels, hiểu rõ tác động và có kế hoạch backup/rollback.
+**How to avoid:** give each independent environment its own project name; never share one project name across two stacks not designed to be managed together. Before using `--remove-orphans`, inspect container lists and project labels, understand the impact, and have a backup/rollback plan.
 
-### 8.1. Kiểm tra trước khi dọn hoặc redeploy
+### 8.1. Inspect Before Cleaning Up or Redeploying
 
 ```bash
 docker compose -p shop-dev config
@@ -585,28 +585,28 @@ docker network ls --filter label=com.docker.compose.project=shop-dev
 docker volume ls --filter label=com.docker.compose.project=shop-dev
 ```
 
-**Không chạy `docker compose -p shop-dev down --remove-orphans -v` để “xem thử”**: đây là thao tác phá hủy, không phải dry run. Hãy kiểm tra bằng các lệnh đọc-only và xác nhận chính xác project/volume trước khi dọn.
+**Never run `docker compose -p shop-dev down --remove-orphans -v` as a "test run"**: it is a destructive operation, not a dry run. Check with read-only commands and confirm exact projects/volumes before cleaning up.
 
-## 9. Tình huống thực tế: một mã nguồn, ba môi trường
+## 9. Real-World Scenario: One Codebase, Three Environments
 
-Giả sử ứng dụng `payments` gồm API, Redis và một worker nền. Mã nguồn có thể giống nhau nhưng phải phân biệt:
+Suppose a `payments` application consists of an API, Redis, and a background worker. The codebase may be identical, yet you must distinguish:
 
-| Thuộc tính | Dev | Staging | Production |
+| Attribute | Dev | Staging | Production |
 | --- | --- | --- | --- |
 | Project name | `payments-dev` | `payments-staging` | `payments-prod` |
-| Image | Dev tag hoặc build từ source | Tag/digest ứng viên | Digest đã duyệt |
-| Database/volume | Data test | Data staging | Data production |
-| Network | Mạng dev | Mạng staging | Mạng prod |
-| Host port/ingress | Loopback hoặc cổng dev | Port staging riêng | Ingress/TLS production |
-| Secret/config | Secret dev, quyền hẹp | Secret staging | Secret prod theo chính sách |
-| Logs/monitoring | Phục vụ debug | Kiểm thử trước phát hành | Truy vết vận hành, cảnh báo |
-| Cleanup | Có thể chủ động xóa dữ liệu test | Theo retention staging | Không tự động xóa dữ liệu |
+| Image | Dev tag or build from source | Candidate tag/digest | Approved digest |
+| Database/volume | Test data | Staging data | Production data |
+| Network | Dev network | Staging network | Prod network |
+| Host port/ingress | Loopback or dev port | Dedicated staging port | Production ingress/TLS |
+| Secrets/config | Dev secrets, narrow scope | Staging secrets | Prod secrets per policy |
+| Logs/monitoring | For debugging | Pre-release testing | Operational tracing, alerting |
+| Cleanup | Test data can be wiped deliberately | Per staging retention | Never auto-delete data |
 
-**Đặt tên project chỉ xử lý một phần của bảng.** Để thực sự tránh trộn môi trường, cần tách thông tin kết nối database, secrets, network ownership, host bind paths, ingress và artifact image; đồng thời bảo đảm người/operator có quyền đúng.
+**Project naming solves only part of the table.** To truly avoid mixing environments, separate database connection details, secrets, network ownership, host bind paths, ingress, and image artifacts, while ensuring operators hold appropriate permissions.
 
-### 9.1. Một Compose file dùng cùng cấu trúc, khác môi trường
+### 9.1. One Compose File With Shared Structure Across Environments
 
-Ví dụ mô hình cấu hình:
+Configuration model example:
 
 ```yaml
 services:
@@ -631,55 +631,55 @@ volumes:
   db-data: {}
 ```
 
-Đây là **mẫu minh họa**, không phải lab cần chạy: một API thật còn cần cấu hình ứng dụng, Postgres data layout/tag phù hợp với version được chọn, migration/backup và secret handling. `DB_PASSWORD` trong ví dụ cho thấy interpolation, **không khuyến khích đưa password thật qua file/env dễ lộ**; production nên dùng Compose secrets hoặc nền tảng quản lý secret có kiểm soát.
+This is an **illustrative template**, not a runnable lab: a real API also needs application config, Postgres data layout/tags matching the chosen version, migrations/backups, and proper secret handling. `DB_PASSWORD` in the example demonstrates interpolation; **putting real passwords in easily exposed files/env vars is discouraged**; production should use Compose secrets or a controlled secret management platform.
 
-Khi dev và staging dùng `-p` khác nhau, volume logic `db-data` được project-scoped theo mặc định. Nhưng **nếu cả hai dùng cùng `HOST_PORT` trên Docker host**, chúng vẫn xung đột host port. Nếu dùng cùng credentials đến một external DB, project name cũng **không tách dữ liệu trên database đó**.
+When dev and staging use different `-p` flags, the logical volume `db-data` is project-scoped by default. However, **if both use the same `HOST_PORT` on the Docker host**, they still collide on the host port. If both use the same credentials to an external DB, project names **do not isolate data inside that database** either.
 
-## 10. Troubleshooting: đặt tên sai gây ra lỗi gì?
+## 10. Troubleshooting: What Bugs Does Misnaming Cause?
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và khắc phục |
+| Symptom | Possible cause | Inspection and fix |
 | --- | --- | --- |
-| `docker compose ps` không thấy container vừa chạy | Đang dùng project name khác hoặc thư mục/file Compose khác | Kiểm tra `docker compose ls`, `config`, `-p` |
-| `up` làm service của môi trường khác bị recreate | Hai môi trường dùng trùng project name/service name | Dùng `-p` khác nhau, xác minh labels trước khi sửa |
-| Báo orphan containers ngoài mong đợi | Hai cấu hình khác nhau thuộc cùng project | Đọc Compose project labels, đừng vội `--remove-orphans` |
-| Container name is already in use | `container_name` hardcoded trùng giữa projects | Bỏ `container_name` hoặc đặt tên độc nhất theo nhu cầu thực |
-| `Bind for 0.0.0.0:8080 failed` | Hai projects publish cùng host port | Chọn host port khác hoặc dùng reverse proxy/ingress |
-| Chạy `-p staging` nhưng đọc thấy dữ liệu của dev | Bind mount cùng host path, explicit volume name hoặc dùng external storage chung | Inspect `.Mounts`, volume name, nguồn DB, config/env |
-| Chạy với tên project mới thì “mất dữ liệu” | Named volume được tạo mới theo project name | Kiểm tra volume cũ, không xóa nó; dùng lại đúng project hoặc migration |
-| `down -v` làm mất dữ liệu test | `-v` chủ động xóa named volumes được khai báo | Xác nhận backup, không dùng tùy chọn này làm cleanup mặc định |
-| `-p` không giống `name:` | CLI `-p` cao ưu tiên hơn YAML | Dùng `docker compose config` để xem tên cuối |
-| Shell ở thư mục A và CI ở thư mục B tạo projects khác nhau | Tên mặc định lấy từ directory basename | Chỉ định project name rõ trong cả hai môi trường |
-| `name` lấy từ file override bất ngờ | File `-f` cuối có `name:` ghi đè trước | Xem thứ tự `-f`, output `config` |
-| `COMPOSE_PROJECT_NAME` bị “dính” qua lệnh | Biến đã export trong session hoặc job | Xem biến môi trường và `config`; unset/override có kiểm soát |
-| Không tạo được project name `My App` | Có chữ hoa/khoảng trắng không hợp lệ | Chọn tên lowercase có `-`/`_`, bắt đầu đúng ký tự |
-| `external network not found` | Compose được cấu hình tham chiếu external network chưa tồn tại | Quản lý tạo network riêng, xác minh tên chính xác |
-| `network/volume name` không có project prefix | Explicit `name:` tắt cơ chế scope của tên | Dùng tên theo môi trường hoặc tránh đặt tên thật khi không cần |
-| `docker compose down` không xóa volume | Mặc định giữ named volumes; đây là hành vi bảo vệ dữ liệu | Xem volume inspect, chỉ xóa theo quy trình cleanup/retention |
+| `docker compose ps` does not show newly started container | Using different project name, directory, or Compose file | Check `docker compose ls`, `config`, `-p` |
+| `up` recreates another environment's service | Two environments share project name and service name | Use distinct `-p`, inspect labels before fixing |
+| Unexpected orphan containers warning | Two different configs share the same project | Read Compose project labels; do not rush `--remove-orphans` |
+| `Container name is already in use` | Hardcoded `container_name` collides across projects | Remove `container_name` or name uniquely as required |
+| `Bind for 0.0.0.0:8080 failed` | Two projects publish the same host port | Pick distinct host ports or use reverse proxy/ingress |
+| Running `-p staging` reads dev data | Bind mount to same host path, explicit volume name, or shared external storage | Inspect `.Mounts`, volume names, DB source, config/env |
+| Running with new project name "lost data" | New named volume created for new project name | Check old volume without deleting; reuse exact project or migrate |
+| `down -v` wiped test data | `-v` actively deletes declared named volumes | Verify backups; never use as default cleanup |
+| `-p` disagrees with `name:` | CLI `-p` outranks YAML | Run `docker compose config` to see final name |
+| Shell in folder A and CI in folder B create different projects | Default name comes from directory basename | Specify project name explicitly in both places |
+| `name` unexpectedly came from override file | Last `-f` file's `name:` overrode earlier one | Check `-f` order and `config` output |
+| `COMPOSE_PROJECT_NAME` "sticks" across commands | Exported in session or job | Check env vars and `config`; unset/override deliberately |
+| Cannot create project name `My App` | Contains invalid uppercase/spaces | Pick lowercase name with `-`/`_`, valid leading character |
+| `external network not found` | Compose configured to reference missing external network | Manage network creation separately, verify exact name |
+| `network/volume name` lacks project prefix | Explicit `name:` disables name scoping | Include environment in name or omit explicit name when unnecessary |
+| `docker compose down` does not delete volume | Default keeps named volumes to protect data | Inspect volume; delete only per cleanup/retention workflow |
 
-### 10.1. Quy trình chẩn đoán không gây mất dữ liệu
+### 10.1. Non-Destructive Diagnostic Workflow
 
 ```mermaid
 flowchart TD
-    A["Compose đang tác động sai môi trường?"] --> B["Chạy docker compose config<br/>xem name và services"]
-    B --> C["Kiểm tra -p, COMPOSE_PROJECT_NAME,<br/>name: và project directory"]
-    C --> D["docker compose ls / ps<br/>và Docker labels"]
-    D --> E{"Các tài nguyên có trộn?"}
-    E -->|"Không"| F["Kiểm tra app config,<br/>network DNS, host ports"]
-    E -->|"Có"| G["Xác định explicit name,<br/>external, bind paths, ports"]
-    G --> H["Lập kế hoạch tách project,<br/>backup/migrate nếu cần"]
-    H --> I["Triển khai lại có kiểm soát,<br/>không xóa dữ liệu cũ vội"]
+    A["Compose affecting wrong environment?"] --> B["Run docker compose config<br/>check name and services"]
+    B --> C["Check -p, COMPOSE_PROJECT_NAME,<br/>name:, and project directory"]
+    C --> D["docker compose ls / ps<br/>and Docker labels"]
+    D --> E{"Are resources mixed?"}
+    E -->|"No"| F["Check app config,<br/>network DNS, host ports"]
+    E -->|"Yes"| G["Identify explicit names,<br/>external, bind paths, ports"]
+    G --> H["Plan project separation,<br/>backup/migrate if needed"]
+    H --> I["Redeploy cleanly,<br/>do not rush deleting old data"]
 ```
 
-Nếu đang nghi ngờ trộn dữ liệu, **ưu tiên điều tra read-only**: `docker compose config`, `docker ps`, `docker network inspect`, `docker volume inspect`, `docker inspect`. **Không** lập tức chạy `down -v`, `rm` hoặc `prune`; có thể chính những lệnh đó biến một lỗi cấu hình có thể sửa thành mất dữ liệu.
+When suspecting mixed data, **prioritize read-only investigation**: `docker compose config`, `docker ps`, `docker network inspect`, `docker volume inspect`, `docker inspect`. **Never** immediately run `down -v`, `rm`, or `prune`; those commands can turn a fixable configuration mistake into permanent data loss.
 
-## 11. Cách chọn tên project cho nhóm phát triển và CI
+## 11. Naming Conventions for Teams and CI
 
-Một quy ước có thể là:
+A practical convention:
 
 ```text
 <application>-<environment>[-<instance>]
 
-Ví dụ:
+Examples:
   catalog-dev
   catalog-staging
   catalog-prod
@@ -687,86 +687,86 @@ Ví dụ:
   catalog-ci-1845
 ```
 
-**Nguyên tắc chọn tên:**
+**Naming principles:**
 
-1. Chỉ dùng các ký tự Compose cho phép; chuẩn hóa tên nhánh và ID job.
-2. Tránh chung một tên cho hai môi trường có dữ liệu hay lifecycle độc lập.
-3. Có một nguồn chính xác cho tên project: `-p` trong script CI, hoặc env/top-level name được quản lý có chủ đích.
-4. Giữ tên ổn định trong **cùng deployment**: đổi project name sẽ khiến Compose coi đó là project khác, không phải rename an toàn ngay tại chỗ.
-5. Gắn ID review/CI vào tên khi cần chạy song song, nhưng dọn đúng resources khi job kết thúc.
-6. Kiểm tra host ports, bind mounts, external resources và image tags **ngoài** phạm vi project.
-7. Trong production, ghi project name, image digest và đường dẫn deploy vào tài liệu vận hành để tránh thao tác nhầm.
+1. Use only Compose-allowed characters; sanitize branch names and job IDs.
+2. Never share a name across two environments with independent data or lifecycles.
+3. Have a single authoritative source for the project name: `-p` in CI scripts, or intentionally managed env/top-level `name`.
+4. Keep the name stable within the **same deployment**: changing the project name makes Compose treat it as a different project, not a safe in-place rename.
+5. Include review/CI IDs when running concurrently, and clean up exact resources when the job ends.
+6. Check host ports, bind mounts, external resources, and image tags **outside** project scope.
+7. In production, document the project name, image digest, and deploy path in operational runbooks to prevent mis-targeted commands.
 
-### 11.1. Nếu muốn đổi tên project đang có dữ liệu
+### 11.1. If You Want to Rename a Project That Has Data
 
-Không nên chỉ thay `-p old` thành `-p new` rồi mong dữ liệu/volume chuyển nguyên. Compose có thể tạo **container, network và named volume mới** theo tên mới. Volume cũ vẫn tồn tại khi chưa bị xóa, nhưng không tự mount vào project mới.
+Never simply change `-p old` to `-p new` expecting data/volumes to move automatically. Compose can create **new containers, networks, and named volumes** under the new name. The old volume still exists if undeleted, yet is not attached to the new project.
 
-Quy trình phù hợp là:
+Proper workflow:
 
-1. Kiểm kê resource và dữ liệu của project cũ; lưu backup/restore đã kiểm tra nếu có dữ liệu quan trọng.
-2. Xác nhận project mới không trùng host port, bind path, external volume/network, secret và cấu hình.
-3. Lập kế hoạch migration/cutover dữ liệu hoặc chuyển sang external storage được quản lý đúng; bảo đảm ứng dụng không ghi đồng thời trái phép.
-4. Khởi chạy project mới và kiểm thử trạng thái dữ liệu, network, authentication, health và cổng.
-5. Chuyển traffic theo kế hoạch có rollback.
-6. Chỉ sau đó mới xóa project/tài nguyên cũ theo retention và phê duyệt; **không dùng down -v như một bước rename project**.
+1. Inventory resources and data of the old project; take a tested backup/restore if important data exists.
+2. Confirm the new project does not collide on host ports, bind paths, external volumes/networks, secrets, or configs.
+3. Plan data migration/cutover or switch to properly managed external storage; ensure applications do not perform unauthorized concurrent writes.
+4. Start the new project and test data state, networking, authentication, health, and ports.
+5. Shift traffic per a plan with rollback.
+6. Only afterward delete the old project/resources per retention and approval; **never use `down -v` as a project-rename step**.
 
-## 12. Bài tập thực hành và câu hỏi tự kiểm tra
+## 12. Practice Exercises and Self-Check Questions
 
-### 12.1. Bài tập có thể tự làm
+### 12.1. Hands-On Exercises
 
-1. Tạo file `compose.yaml` với `app` và `app-data` ở mục 5.
-2. Chạy `docker compose -p compose-name-lab-dev config` và `-p compose-name-lab-staging config`; chỉ ra phần tên project khác nhau.
-3. Khởi chạy hai project. Xem container, network và volume; kiểm tra labels `com.docker.compose.project`.
-4. Ghi hai chuỗi `environment=dev` và `environment=staging` vào `/data/environment.txt` ở từng service. Giải thích vì sao đọc lại cho kết quả khác nhau.
-5. Dùng `down` rồi `up` cho dev; xác nhận dữ liệu vẫn còn dù container mới được tạo.
-6. Thêm top-level `name: shop-from-file` vào một **bản thử của Compose model** (không cần sửa môi trường khác), dùng `-p shop-from-cli config` để thấy ưu tiên CLI. Chỉ thử `config`, không cần `up`.
-7. Trong một shell lab, so sánh `COMPOSE_PROJECT_NAME=shop-from-env docker compose config` với `docker compose -p shop-from-cli config`.
-8. Phân tích lý do hai projects có thể vẫn xung đột nếu cả hai dùng `ports: ["8080:80"]`, `container_name: fixed-api` hoặc `volumes.app-data.name: shared-data`.
-9. Tạo bảng kiểm kê tài nguyên trên shared Docker host bằng `docker ps/network ls/volume ls --filter label=...` theo từng project.
-10. Viết một kế hoạch CI tạo project riêng cho mỗi build, luôn truyền cùng `-p` tới `up`, `ps`, kiểm thử và `down`.
+1. Create `compose.yaml` with `app` and `app-data` from section 5.
+2. Run `docker compose -p compose-name-lab-dev config` and `-p compose-name-lab-staging config`; point out where the project name differs.
+3. Start both projects. Inspect containers, networks, and volumes; verify `com.docker.compose.project` labels.
+4. Write `environment=dev` and `environment=staging` to `/data/environment.txt` in each service. Explain why reading them back yields different results.
+5. Run `down` then `up` for dev; confirm data persists even though a new container is created.
+6. Add top-level `name: shop-from-file` to a **test copy of the Compose model** (without modifying other environments), and run `-p shop-from-cli config` to observe CLI priority. Test `config` only; no `up` needed.
+7. In a lab shell, compare `COMPOSE_PROJECT_NAME=shop-from-env docker compose config` with `docker compose -p shop-from-cli config`.
+8. Analyze why two projects can still collide if both use `ports: ["8080:80"]`, `container_name: fixed-api`, or `volumes.app-data.name: shared-data`.
+9. Build a resource inventory table on a shared Docker host using `docker ps/network ls/volume ls --filter label=...` per project.
+10. Draft a CI plan that creates a unique project per build and passes the exact same `-p` to `up`, `ps`, tests, and `down`.
 
-### 12.2. Câu hỏi suy luận
+### 12.2. Review Questions
 
-1. Compose project name có vai trò gì khác với service name `api`?
-2. Nếu `-p`, `COMPOSE_PROJECT_NAME` và `name:` đều được đặt, giá trị nào được ưu tiên?
-3. Nếu chạy hai project có cùng tên service `db` nhưng khác project name, tên network/volume mặc định thường thay đổi ra sao?
-4. Vì sao đặt tên project khác nhau **không ngăn** cả hai project muốn bind cùng `0.0.0.0:8080`?
-5. Tại sao `container_name` có thể gây va chạm giữa hai project và cản trở scale?
-6. Hai project khác tên nhưng cùng mount `./data:/data` từ một thư mục host: dữ liệu có độc lập không?
-7. `volumes.data.name: shared-data` và `volumes.data: {}` khác nhau thế nào về tên resource ở Docker Engine?
-8. Lệnh `docker compose down` thông thường có xóa named volume không? Tùy chọn nào có thể xóa nó?
-9. Vì sao một thay đổi project name có thể khiến ứng dụng tưởng “mất dữ liệu”, dù volume cũ chưa bị xóa?
-10. Tại sao CI chạy song song không nên dùng tên mặc định `repo` cho tất cả jobs trên cùng Docker Engine?
-11. `--profile test` có tự tạo project tách biệt khỏi `--profile dev` không?
-12. Khi có orphan container warning, vì sao không nên vội dùng `--remove-orphans`?
-13. Hai môi trường khác project name nhưng cùng dùng external database có mặc nhiên tách biệt dữ liệu không?
-14. Cần kiểm tra những trường nào trước khi thao tác cleanup hoặc đổi tên project đang có dữ liệu?
+1. How does a Compose project name differ in role from a service name like `api`?
+2. If `-p`, `COMPOSE_PROJECT_NAME`, and `name:` are all set, which value takes priority?
+3. When running two projects with the same service name `db` yet different project names, how do default network/volume names typically change?
+4. Why does setting different project names **not prevent** two projects from trying to bind `0.0.0.0:8080`?
+5. Why can `container_name` cause collisions between two projects and block scaling?
+6. Two differently named projects both mount `./data:/data` from the same host folder: is their data independent?
+7. How do `volumes.data.name: shared-data` and `volumes.data: {}` differ in Engine resource naming?
+8. Does ordinary `docker compose down` delete named volumes? Which option can delete them?
+9. Why can a project name change make an application appear to "lose data," even though the old volume was not deleted?
+10. Why should concurrent CI jobs not use the default folder name `repo` for all jobs on the same Docker Engine?
+11. Does `--profile test` automatically create a separate project from `--profile dev`?
+12. When an orphan container warning appears, why shouldn't you rush to pass `--remove-orphans`?
+13. Do two environments with different project names that share an external database automatically isolate their data?
+14. Which fields must be inspected before cleaning up or renaming a project that holds data?
 
-## 13. Checklist cuối bài
+## 13. End-of-Lesson Checklist
 
-| Câu hỏi | Cách xác nhận |
+| Question | How to verify |
 | --- | --- |
-| Project name cuối cùng là gì? | `docker compose config` |
-| Tên được chọn từ đâu? | Kiểm tra `-p`, env, top-level `name:` và project directory |
-| Đúng project khi chạy lệnh chưa? | Luôn truyền cùng `-p PROJECT` hoặc dùng một cơ chế cấu hình nhất quán |
-| Containers mang project label nào? | `docker ps --filter label=com.docker.compose.project=...` |
-| Network và volumes có tách nhau không? | `docker network ls/inspect`, `docker volume ls/inspect` |
-| Có resource thoát khỏi project prefix? | Tìm `container_name`, top-level resource `name:`, `external` |
-| Có xung đột ở host không? | So sánh host published ports, bind paths, image tags, external resources |
-| Có rủi ro xóa dữ liệu? | Kiểm tra `down -v`, `--remove-orphans`, volume ownership và backup |
-| Project có ổn định sau redeploy? | Test `up` / `down` có kiểm soát, giữ volume và DNS theo dự kiến |
-| CI jobs chạy song song có độc lập? | Tên project riêng cho từng job, cleanup dùng đúng ID |
+| What is the final project name? | `docker compose config` |
+| Where was the name chosen from? | Check `-p`, env, top-level `name:`, and project directory |
+| Running commands against the right project? | Always pass the same `-p PROJECT` or use one consistent config mechanism |
+| Which project label do containers carry? | `docker ps --filter label=com.docker.compose.project=...` |
+| Are networks and volumes separated? | `docker network ls/inspect`, `docker volume ls/inspect` |
+| Did any resource escape the project prefix? | Look for `container_name`, top-level resource `name:`, `external` |
+| Are there host-level collisions? | Compare host published ports, bind paths, image tags, external resources |
+| Is there data-loss risk? | Check `down -v`, `--remove-orphans`, volume ownership, and backups |
+| Is the project stable after redeploy? | Test controlled `up` / `down`, keeping expected volumes and DNS |
+| Are concurrent CI jobs independent? | Unique project name per job, cleanup using exact ID |
 
-**Kết luận:** Dùng **project name xác định và nhất quán** để Compose quản lý container, network và named volume theo từng môi trường. Nhưng để thực sự tránh trộn môi trường, luôn kiểm tra thêm **cổng trên host, bind mounts, explicit resource names, external services/storage và quyền thao tác Docker Engine**. Đừng coi `-p` là công tắc bảo mật hoặc migration dữ liệu tự động.
+**Conclusion:** Use **explicit and consistent project names** so Compose manages containers, networks, and named volumes per environment. Yet to truly avoid mixing environments, also check **host ports, bind mounts, explicit resource names, external services/storage, and Docker Engine permissions**. Never treat `-p` as a security switch or automatic data migration tool.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Specify a project name](https://docs.docker.com/compose/how-tos/project-name/): thứ tự ưu tiên `-p`, `COMPOSE_PROJECT_NAME`, `name:` và project directory; cú pháp tên hợp lệ.
-- [Docker CLI — docker compose](https://docs.docker.com/reference/cli/docker/compose/): cú pháp `-p`, tổ chức các lệnh theo project.
-- [Docker Compose — Version and name top-level elements](https://docs.docker.com/reference/compose-file/version-and-name/): trường `name:`, interpolation và tình trạng `version:`.
-- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): network mặc định, service DNS và tên network theo project.
-- [Docker Compose — Volumes reference](https://docs.docker.com/reference/compose-file/volumes/): named volumes, labels, `name` không được project-scoped và `external`.
-- [Docker Compose — Networks reference](https://docs.docker.com/reference/compose-file/networks/): network labels, `name` và external network.
-- [Docker CLI — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/): tài nguyên được dọn, `--volumes` và `--remove-orphans`.
-- [Docker Docs — Use environment variables in Compose](https://docs.docker.com/compose/how-tos/environment-variables/envvars/): `COMPOSE_PROJECT_NAME` và hành vi của các biến cấu hình Compose.
-- [Docker CLI — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): hiển thị model cuối và kiểm tra trước khi deploy.
+- [Docker Docs — Specify a project name](https://docs.docker.com/compose/how-tos/project-name/): precedence of `-p`, `COMPOSE_PROJECT_NAME`, `name:`, and project directory; valid naming syntax.
+- [Docker CLI — docker compose](https://docs.docker.com/reference/cli/docker/compose/): `-p` syntax, organizing commands by project.
+- [Docker Compose — Version and name top-level elements](https://docs.docker.com/reference/compose-file/version-and-name/): `name:` field, interpolation, and `version:` status.
+- [Docker Docs — Networking in Compose](https://docs.docker.com/compose/how-tos/networking/): default network, service DNS, and project-scoped network names.
+- [Docker Compose — Volumes reference](https://docs.docker.com/reference/compose-file/volumes/): named volumes, labels, un-prefixed `name`, and `external`.
+- [Docker Compose — Networks reference](https://docs.docker.com/reference/compose-file/networks/): network labels, `name`, and external networks.
+- [Docker CLI — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/): cleaned resources, `--volumes`, and `--remove-orphans`.
+- [Docker Docs — Use environment variables in Compose](https://docs.docker.com/compose/how-tos/environment-variables/envvars/): `COMPOSE_PROJECT_NAME` and behavior of Compose config variables.
+- [Docker CLI — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/): inspecting the final model and verifying before deploy.

@@ -1,12 +1,12 @@
-# Headers exchange và điều kiện x-match all, any
+# Headers Exchange and `x-match` `all`, `any` Conditions
 
-Trong RabbitMQ, **exchange** nhận thông điệp từ publisher và quyết định đưa thông điệp đến queue nào theo các binding. Với `direct exchange` hoặc `topic exchange`, quyết định thường dựa vào **routing key**. Nhưng có những bài toán cần định tuyến theo *nhiều thuộc tính của thông điệp*, chẳng hạn `format=pdf`, `tier=vip` hoặc `region=apac`. **Headers exchange** được thiết kế cho kiểu định tuyến này: so khớp các cặp tên–giá trị trong **application headers** của message với các điều kiện khai báo trong **binding arguments**.
+In RabbitMQ, an **exchange** receives messages from publishers and decides which queues to deliver them to according to bindings. With a `direct exchange` or `topic exchange`, that decision is usually based on the **routing key**. However, some problems require routing by *multiple message attributes*, such as `format=pdf`, `tier=vip`, or `region=apac`. A **headers exchange** is designed for this kind of routing: matching name–value pairs in a message's **application headers** against conditions declared in **binding arguments**.
 
-Bài thuộc chương **Exchange** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. Trọng tâm là hai chế độ **`x-match=all`** và **`x-match=any`**, cách khai báo chúng, các tình huống nên sử dụng, cùng ví dụ gửi và nhận qua **RabbitMQ Java Client** và **Spring AMQP**. Các phần về publisher confirm, consumer acknowledgement, retry/dead-letter, quorum queue, giới hạn tải và bảo mật được liên hệ ở những chỗ cần thiết để tránh hiểu nhầm rằng định tuyến đúng đồng nghĩa xử lý đã thành công.
+This lesson belongs to the **Exchange** chapter of the **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** module. Its focus is the two modes **`x-match=all`** and **`x-match=any`**, how to declare them, when to use them, along with send and receive examples using **RabbitMQ Java Client** and **Spring AMQP**. Sections on publisher confirms, consumer acknowledgements, retries/dead-lettering, quorum queues, load limiting, and security are connected where needed to avoid the misconception that correct routing means processing has succeeded.
 
-## 1. Tại sao cần headers exchange?
+## 1. Why Do We Need a Headers Exchange?
 
-Giả sử một dịch vụ tài liệu phát thông điệp mỗi khi có tệp mới. Thông điệp có các thuộc tính:
+Suppose a document service emits a message whenever a new file arrives. The message has these attributes:
 
 ~~~text
 documentId = DOC-1001
@@ -15,12 +15,12 @@ tier       = vip
 region     = apac
 ~~~
 
-Một nhóm xử lý chỉ muốn nhận **tài liệu PDF của khách hàng VIP**. Nhóm khác muốn nhận **mọi tài liệu PDF hoặc tài liệu của khách VIP**. Nếu đặt toàn bộ điều kiện vào routing key, producer có thể phải tự tạo nhiều biến thể như `pdf.vip.apac` và xây dựng quy ước khớp mẫu ngày càng phức tạp. Headers exchange cho phép mô tả trực tiếp các điều kiện trong binding:
+One processing group only wants to receive **PDF documents from VIP customers**. Another group wants to receive **all PDF documents or documents from VIP customers**. If all conditions are packed into the routing key, the producer may have to generate many variants like `pdf.vip.apac` and maintain increasingly complex pattern-matching conventions. A headers exchange lets you describe conditions directly in bindings:
 
-- Queue `docs.pdf-vip.q` đăng ký: `format=pdf` **VÀ** `tier=vip`.
-- Queue `docs.pdf-or-vip.q` đăng ký: `format=pdf` **HOẶC** `tier=vip`.
+- Queue `docs.pdf-vip.q` subscribes to: `format=pdf` **AND** `tier=vip`.
+- Queue `docs.pdf-or-vip.q` subscribes to: `format=pdf` **OR** `tier=vip`.
 
-Producer chỉ cần phát thông điệp với các headers thể hiện dữ liệu cần định tuyến. Nó không phải biết tên queue hoặc tự quyết định mỗi nhóm có cần nhận hay không.
+The producer only needs to emit messages with headers representing the routing data. It does not need to know queue names or decide for each group whether it should receive the message.
 
 ~~~mermaid
 flowchart LR
@@ -31,30 +31,30 @@ flowchart LR
     Q2 --> C2["PDF or VIP Consumer"]
 ~~~
 
-**Hai queue là hai đích độc lập**: khi message khớp cả hai binding, mỗi queue nhận một bản sao phù hợp với mình. Nếu nhiều consumer cùng đọc **một queue**, chúng lại chia nhau công việc trong queue đó; chúng không mặc nhiên nhận mỗi người một bản sao.
+**Two queues are two independent destinations**: when a message matches both bindings, each queue receives its own copy. If multiple consumers read from **one queue**, they share the work in that queue; they do not by default each receive a copy.
 
-## 2. Headers exchange định tuyến như thế nào?
+## 2. How Does a Headers Exchange Route?
 
-Publisher gọi `basic.publish` với tên exchange, routing key, message properties và payload. Với **headers exchange loại chuẩn của RabbitMQ**, các **application headers** trong message properties mới là dữ liệu được đối chiếu với binding. **Routing key không được dùng để lựa chọn queue** trong cách định tuyến này.
+A publisher calls `basic.publish` with the exchange name, routing key, message properties, and payload. With **RabbitMQ's standard headers exchange**, the **application headers** in message properties are what get matched against bindings. **The routing key is not used to select queues** in this routing mode.
 
-Quy trình:
+Process:
 
-1. Publisher gửi thông điệp đến `documents.headers`, kèm headers như `format=pdf`, `tier=vip`.
-2. Broker kiểm tra từng binding của exchange này với queue hoặc exchange đích.
-3. Ở mỗi binding, broker đọc argument `x-match` để xác định cách phối hợp điều kiện.
-4. Nếu binding khớp, broker định tuyến message đến đích của binding.
-5. Consumer nhận message từ **queue**, không nhận trực tiếp từ exchange.
+1. Publisher sends a message to `documents.headers`, along with headers like `format=pdf`, `tier=vip`.
+2. The broker checks each binding of this exchange to a destination queue or exchange.
+3. On each binding, the broker reads the `x-match` argument to determine how conditions are combined.
+4. If the binding matches, the broker routes the message to the binding's destination.
+5. Consumers receive messages from **queues**, not directly from the exchange.
 
-| Thành phần | Nằm ở đâu? | Vai trò |
+| Component | Where Is It Located? | Role |
 | --- | --- | --- |
-| **Exchange type = headers** | Khai báo exchange | Chọn thuật toán so khớp theo headers |
-| **Message headers** | `BasicProperties.headers` của message AMQP | Dữ liệu mà publisher cung cấp, ví dụ `format=pdf` |
-| **Binding arguments** | Khai báo binding giữa exchange và queue | Định nghĩa điều kiện, ví dụ `format=pdf`, `tier=vip` |
-| **`x-match`** | **Binding arguments**, không phải routing key | Chọn chế độ `all` hoặc `any` |
-| **Routing key** | Tham số của lệnh publish | Vẫn tồn tại trong API nhưng không điều khiển so khớp của headers exchange chuẩn |
-| **Queue** | Đích được binding trỏ tới | Giữ và giao message đến consumer |
+| **Exchange type = headers** | Exchange declaration | Selects the header-matching routing algorithm |
+| **Message headers** | `BasicProperties.headers` on AMQP message | Data provided by the publisher, e.g., `format=pdf` |
+| **Binding arguments** | Binding declaration between exchange and queue | Defines conditions, e.g., `format=pdf`, `tier=vip` |
+| **`x-match`** | **Binding arguments**, not routing key | Chooses `all` or `any` mode |
+| **Routing key** | Parameter of publish call | Still exists in the API, but does not drive standard headers exchange matching |
+| **Queue** | Destination pointed to by binding | Holds and delivers messages to consumers |
 
-Ví dụ payload JSON bên dưới **không tự động trở thành headers**:
+For example, the JSON payload below **does not automatically become headers**:
 
 ~~~json
 {
@@ -64,11 +64,11 @@ Ví dụ payload JSON bên dưới **không tự động trở thành headers**:
 }
 ~~~
 
-Nếu publisher chỉ gửi JSON trong body mà **không đặt** `format` và `tier` trong **application headers**, các binding đòi hỏi hai header đó sẽ không khớp. RabbitMQ không tự phân tích JSON để lấy điều kiện định tuyến.
+If the publisher only sends JSON in the body without **setting** `format` and `tier` in **application headers**, bindings requiring those two headers will not match. RabbitMQ does not automatically parse JSON to extract routing conditions.
 
-## 3. x-match=all: tất cả điều kiện phải khớp
+## 3. `x-match=all`: All Conditions Must Match
 
-Một binding trên headers exchange có arguments:
+A binding on a headers exchange has arguments:
 
 ~~~json
 {
@@ -78,31 +78,31 @@ Một binding trên headers exchange có arguments:
 }
 ~~~
 
-Với cách hiểu thông thường, **`x-match=all` tương đương phép AND**: message phải có *tất cả* những header được yêu cầu với giá trị phù hợp. Header bổ sung ngoài điều kiện không khiến message bị từ chối.
+In standard terms, **`x-match=all` is equivalent to logical AND**: the message must contain *all* required headers with matching values. Extra headers beyond the conditions do not cause the message to be rejected.
 
-| Headers của message | `format=pdf`? | `tier=vip`? | Khớp `all`? |
+| Message Headers | `format=pdf`? | `tier=vip`? | Matches `all`? |
 | --- | :---: | :---: | :---: |
-| `format=pdf, tier=vip` | Có | Có | **Có** |
-| `format=pdf, tier=regular` | Có | Không | Không |
-| `format=csv, tier=vip` | Không | Có | Không |
-| `format=csv, tier=regular` | Không | Không | Không |
-| `format=pdf` (thiếu `tier`) | Có | Không | Không |
-| `format=pdf, tier=vip, region=apac` | Có | Có | **Có** |
+| `format=pdf, tier=vip` | Yes | Yes | **Yes** |
+| `format=pdf, tier=regular` | Yes | No | No |
+| `format=csv, tier=vip` | No | Yes | No |
+| `format=csv, tier=regular` | No | No | No |
+| `format=pdf` (missing `tier`) | Yes | No | No |
+| `format=pdf, tier=vip, region=apac` | Yes | Yes | **Yes** |
 
-Mô tả bằng logic:
+Expressed logically:
 
 \[
 \text{match}_{all}(m,b)=
  \bigwedge_{(k,v)\in C(b)}\big(\text{header}_m[k]=v\big)
 \]
 
-Trong đó `C(b)` là tập các điều kiện header thực sự của binding, không gồm khóa điều khiển `x-match`. Nếu một header yêu cầu vắng mặt hoặc giá trị không tương đương, điều kiện tương ứng không được thỏa mãn.
+Where `C(b)` is the set of actual header conditions on the binding, excluding the control key `x-match`. If a required header is absent or its value is not equivalent, the corresponding condition is not satisfied.
 
-**Tình huống nên dùng:** một consumer chỉ chấp nhận message khi **đủ mọi tiêu chí**: bản PDF **và** thuộc gói VIP, tệp ảnh **và** được đánh dấu kiểm duyệt, hoặc dữ liệu thuộc một khu vực **và** một loại hợp đồng xác định.
+**When to use:** a consumer only accepts messages when **every criterion is met**: PDF file **and** VIP tier, image file **and** flagged for moderation, or data belonging to a specific region **and** a specific contract type.
 
-## 4. x-match=any: chỉ cần một điều kiện khớp
+## 4. `x-match=any`: Only One Condition Needs to Match
 
-Đổi `x-match` trong binding thành `any`:
+Change `x-match` in the binding to `any`:
 
 ~~~json
 {
@@ -112,70 +112,70 @@ Trong đó `C(b)` là tập các điều kiện header thực sự của binding
 }
 ~~~
 
-**`x-match=any` tương đương phép OR**: chỉ cần *ít nhất một* điều kiện header của binding khớp. Điều này mở rộng tập message được nhận đáng kể.
+**`x-match=any` is equivalent to logical OR**: only *at least one* header condition on the binding needs to match. This widens the set of accepted messages significantly.
 
-| Headers của message | `format=pdf`? | `tier=vip`? | Khớp `any`? |
+| Message Headers | `format=pdf`? | `tier=vip`? | Matches `any`? |
 | --- | :---: | :---: | :---: |
-| `format=pdf, tier=vip` | Có | Có | **Có** |
-| `format=pdf, tier=regular` | Có | Không | **Có** |
-| `format=csv, tier=vip` | Không | Có | **Có** |
-| `format=csv, tier=regular` | Không | Không | Không |
-| `format=pdf` (thiếu `tier`) | Có | Không | **Có** |
-| `format=csv` (thiếu `tier`) | Không | Không | Không |
+| `format=pdf, tier=vip` | Yes | Yes | **Yes** |
+| `format=pdf, tier=regular` | Yes | No | **Yes** |
+| `format=csv, tier=vip` | No | Yes | **Yes** |
+| `format=csv, tier=regular` | No | No | No |
+| `format=pdf` (missing `tier`) | Yes | No | **Yes** |
+| `format=csv` (missing `tier`) | No | No | No |
 
-Mô tả:
+Expressed as:
 
 \[
 \text{match}_{any}(m,b)=
  \bigvee_{(k,v)\in C(b)}\big(\text{header}_m[k]=v\big)
 \]
 
-Với `x-match=any`, một message chỉ khớp `tier=vip` **vẫn được gửi đến queue** ngay cả khi `format=csv`. Consumer **phải chấp nhận chính sách này**; đừng dùng `any` khi yêu cầu nghiệp vụ thực tế đòi hỏi tất cả điều kiện.
+With `x-match=any`, a message matching only `tier=vip` **is still sent to the queue** even when `format=csv`. The consumer **must accept this policy**; do not use `any` when the actual business requirement demands all conditions.
 
-**Tình huống nên dùng:** một đội vận hành cần theo dõi tài liệu quan trọng nếu **là PDF hoặc thuộc khách hàng VIP**, hoặc một dịch vụ cần xử lý bất kỳ thông điệp nào thuộc **một trong một số nhóm metadata**.
+**When to use:** an operations team needs to watch important documents if they are **PDF or belong to a VIP customer**, or a service needs to handle any message belonging to **one of several metadata categories**.
 
-## 5. So sánh all và any trên cùng một exchange
+## 5. Comparing `all` and `any` on the Same Exchange
 
-Để nhìn rõ tác dụng, tạo hai binding từ exchange `documents.headers`:
+To clearly see the effect, create two bindings from exchange `documents.headers`:
 
-| Queue | Binding arguments | Ý nghĩa |
+| Queue | Binding Arguments | Meaning |
 | --- | --- | --- |
-| `docs.pdf-vip.q` | `x-match=all, format=pdf, tier=vip` | Chỉ PDF **và** VIP |
-| `docs.pdf-or-vip.q` | `x-match=any, format=pdf, tier=vip` | PDF **hoặc** VIP |
+| `docs.pdf-vip.q` | `x-match=all, format=pdf, tier=vip` | PDF **and** VIP only |
+| `docs.pdf-or-vip.q` | `x-match=any, format=pdf, tier=vip` | PDF **or** VIP |
 
-Sau đó gửi năm message:
+Then send five messages:
 
 | Message | Headers | `docs.pdf-vip.q` | `docs.pdf-or-vip.q` |
 | --- | --- | :---: | :---: |
-| **A** | `format=pdf, tier=vip` | Nhận | Nhận |
-| **B** | `format=pdf, tier=regular` | — | Nhận |
-| **C** | `format=csv, tier=vip` | — | Nhận |
+| **A** | `format=pdf, tier=vip` | Received | Received |
+| **B** | `format=pdf, tier=regular` | — | Received |
+| **C** | `format=csv, tier=vip` | — | Received |
 | **D** | `format=csv, tier=regular` | — | — |
-| **E** | `format=pdf` | — | Nhận |
+| **E** | `format=pdf` | — | Received |
 
-Nếu chưa có consumer và không có message cũ, **kỳ vọng** là:
+With no consumers and no prior messages, the **expectation** is:
 
 - `docs.pdf-vip.q`: **1** message (A).
-- `docs.pdf-or-vip.q`: **4** message (A, B, C, E).
-- Message D không khớp binding nào trong topology giả định và có thể trở thành **unroutable**.
+- `docs.pdf-or-vip.q`: **4** messages (A, B, C, E).
+- Message D matches no binding in the assumed topology and can become **unroutable**.
 
-Số lượng thực tế thay đổi nếu đang có consumer, binding khác, alternate exchange hoặc dữ liệu còn tồn trong queue. Bảng chỉ chứng minh kết quả cho hai binding đã mô tả.
+Actual counts change if consumers, other bindings, an alternate exchange, or leftover data in the queues are present. The table only demonstrates outcomes for the two described bindings.
 
-### Một số trường hợp biên
+### Edge Cases
 
-- **Header ngoài điều kiện:** `region=apac` trong message không ảnh hưởng đến binding chỉ xét `format` và `tier`.
-- **Thiếu header:** với tiêu chí so sánh một giá trị cụ thể, header vắng mặt không khớp điều kiện ấy. `all` có thể trượt toàn bộ; `any` vẫn có thể khớp nhờ header khác.
-- **Trùng tên header nhưng khác kiểu dữ liệu:** giá trị số nguyên `2` và chuỗi `"2"` không nên coi là tương đương. Cần chuẩn hóa kiểu trên cả publisher và binding.
-- **Khác chữ hoa/chữ thường:** tránh phụ thuộc vào biến thể `PDF`/`pdf` hoặc `Tier`/`tier`; hợp đồng hệ thống nên quy định chính xác tên và giá trị.
-- **Không khai báo tiêu chí:** tránh dùng binding chỉ có `x-match` mà không có điều kiện dữ liệu; hành vi và ý nghĩa nghiệp vụ dễ gây nhầm. Nếu muốn nhận toàn bộ message, **fanout exchange** hoặc một binding rõ ràng hơn thường phù hợp hơn.
+- **Unlisted headers:** `region=apac` in a message does not affect bindings that only inspect `format` and `tier`.
+- **Missing header:** for a criterion comparing a specific value, an absent header does not match that condition. `all` will fail as a whole; `any` can still match via another header.
+- **Same header name but different data type:** integer `2` and string `"2"` should not be treated as equivalent. Standardize types on both the publisher and the binding.
+- **Different letter casing:** avoid relying on `PDF`/`pdf` or `Tier`/`tier` variations; the system contract should specify exact names and values.
+- **No criteria declared:** avoid bindings containing only `x-match` with no data conditions; behavior and business intent can easily be misunderstood. If you want to receive every message, a **fanout exchange** or a more explicit binding is usually better.
 
-## 6. Điều kiện nào được so sánh và kiểu giá trị quan trọng ra sao?
+## 6. Which Conditions Are Compared and Why Value Types Matter
 
-Trong AMQP 0-9-1, `headers` là một **field table**: map từ tên trường sang giá trị có kiểu như string, integer, boolean hoặc giá trị được giao thức cho phép. RabbitMQ không parse JSON body để tạo điều kiện định tuyến và cũng không tự áp dụng các phép lọc phức tạp như `price > 100`.
+In AMQP 0-9-1, `headers` is a **field table**: a map from field names to typed values such as string, integer, boolean, or other protocol-allowed types. RabbitMQ does not parse the JSON body to create routing conditions and does not natively apply complex filters like `price > 100`.
 
-Với headers exchange chuẩn, điều kiện binding chủ yếu là **khớp tên header và giá trị**. Chế độ `all`/`any` điều khiển cách phối hợp các điều kiện đó.
+With a standard headers exchange, binding conditions primarily check **header name and value equality**. The `all`/`any` mode controls how those conditions are combined.
 
-Ví dụ về kiểu dữ liệu:
+Data type example:
 
 ~~~text
 Binding:
@@ -185,25 +185,25 @@ Binding:
 
 Message 1:
   region  = "apac"
-  level   = 2            => Khớp
+  level   = 2            => Matches
 
 Message 2:
   region  = "apac"
-  level   = "2"          => Không nên xem là cùng kiểu với integer 2
+  level   = "2"          => Should not be treated as same type as integer 2
 ~~~
 
-Để tránh kết quả bất ngờ khi có nhiều ngôn ngữ client:
+To prevent surprises when working across multiple client languages:
 
-1. Định nghĩa một **schema rõ ràng cho header**: tên khóa, kiểu, các giá trị hợp lệ.
-2. Sử dụng kiểu thống nhất trong publisher Java, Spring AMQP và khi tạo binding qua Management UI.
-3. Giữ header routing đơn giản; dữ liệu chi tiết, lớn hoặc nhạy cảm nên nằm trong payload đã được bảo vệ theo chính sách.
-4. Kiểm chứng bằng message thực tế trước khi triển khai; công cụ quản trị có thể biểu diễn kiểu dữ liệu khác mã client nếu người dùng nhập không đúng định dạng.
+1. Define a **clear schema for headers**: key names, types, valid values.
+2. Use consistent types in Java publishers, Spring AMQP, and when creating bindings in the Management UI.
+3. Keep routing headers simple; detailed, large, or sensitive data belongs in the payload protected by policy.
+4. Verify with real messages before deploying; admin tools may represent data types differently from client code if a user enters the wrong format.
 
-**`x-match` là khóa điều khiển ở binding**, không phải điều kiện nghiệp vụ để publisher điền vào headers. Đặc biệt, các tên bắt đầu bằng `x-` có thể được RabbitMQ hoặc plugin sử dụng cho metadata và cơ chế đặc biệt. Nên đặt các khóa nghiệp vụ như `format`, `tier`, `region`, `schemaVersion`; không tự đặt chính sách routing phụ thuộc vào một khóa hệ thống nếu chưa hiểu ngữ nghĩa cụ thể.
+**`x-match` is a control key on the binding**, not a business condition for publishers to fill into message headers. In particular, keys starting with `x-` may be used by RabbitMQ or plugins for special metadata and mechanisms. Name business keys such as `format`, `tier`, `region`, `schemaVersion`; do not tie routing policies to a system key without understanding its exact semantics.
 
-### Message properties khác application headers
+### Message Properties Differ from Application Headers
 
-Một message có thể có property **`contentType=application/json`** và application header **`format=pdf`**. Chúng **không phải cùng một trường**:
+A message can have property **`contentType=application/json`** and application header **`format=pdf`**. They are **not the same field**:
 
 ~~~text
 BasicProperties.contentType = "application/json"
@@ -211,24 +211,24 @@ BasicProperties.headers["format"] = "pdf"
 BasicProperties.headers["tier"]   = "vip"
 ~~~
 
-Binding `format=pdf` kiểm tra **application header `format`**. Nó không tự kiểm tra `contentType` hoặc một field `format` bên trong JSON body.
+A `format=pdf` binding inspects the **application header `format`**. It does not automatically inspect `contentType` or a `format` field inside the JSON body.
 
-## 7. So sánh headers với direct, topic và fanout
+## 7. Comparing Headers with Direct, Topic, and Fanout
 
-| Loại exchange | Trường dùng để route | Dạng điều kiện | Khi nào thường hợp lý? |
+| Exchange Type | Field Used for Routing | Condition Form | When Is It Usually Reasonable? |
 | --- | --- | --- | --- |
-| **Direct** | Routing key | Khớp chính xác chuỗi | Loại sự kiện hoặc tác vụ đơn giản |
-| **Topic** | Routing key | Mẫu phân cấp với `*`, `#` | Phân loại `order.created`, `payment.failed`, ... |
-| **Fanout** | Không xét routing key | Phát tới các queue đã bind | Broadcast cùng một sự kiện |
-| **Headers** | Application headers | Tên–giá trị và `x-match=all/any` | Cần phối hợp nhiều thuộc tính độc lập |
+| **Direct** | Routing key | Exact string match | Simple event types or commands |
+| **Topic** | Routing key | Hierarchical pattern with `*`, `#` | Classifying `order.created`, `payment.failed`, ... |
+| **Fanout** | Ignores routing key | Broadcasts to all bound queues | Broadcasting the same event |
+| **Headers** | Application headers | Name–value pairs and `x-match=all/any` | Need to combine multiple independent attributes |
 
-Ví dụ, nếu chỉ có loại sự kiện `order.created`, topic/direct exchange thường dễ hiểu. Nếu phải lọc đồng thời `format=pdf` và `tier=vip`, headers exchange có thể diễn đạt điều kiện trực tiếp mà không cần mã hóa tất cả thông tin vào routing key.
+For example, if there is only an `order.created` event type, a topic/direct exchange is usually easy to understand. If you must filter simultaneously on `format=pdf` and `tier=vip`, a headers exchange can express the conditions directly without encoding everything into the routing key.
 
-**Không có lựa chọn mặc định luôn tốt hơn.** Headers exchange linh hoạt với thuộc tính nhưng thêm chi phí định nghĩa, so khớp và quản trị metadata. Trong nhiều hệ thống, việc chuẩn hóa một routing key ngắn và dùng topic/direct exchange giúp topology dễ theo dõi hơn. Không nên thay toàn bộ cơ chế routing đang ổn định bằng headers exchange chỉ vì có nhiều trường trong payload.
+**There is no universally better default.** Headers exchanges are flexible with attributes, but add overhead in defining, matching, and managing metadata. In many systems, standardizing a short routing key and using topic/direct exchanges keeps the topology easier to follow. Do not replace an already stable routing mechanism with a headers exchange solely because payloads have many fields.
 
-## 8. Khai báo topology bằng RabbitMQ Java Client
+## 8. Declaring Topology with the RabbitMQ Java Client
 
-Ví dụ hoàn chỉnh sử dụng **RabbitMQ Java Client** (artifact `com.rabbitmq:amqp-client`) và Java có hỗ trợ `Map.of`. Giả sử RabbitMQ đang chạy ở `localhost:5672`, virtual host `orders-dev` đã tồn tại và user có quyền khai báo exchange, queue, binding tại vhost đó.
+Complete example using **RabbitMQ Java Client** (artifact `com.rabbitmq:amqp-client`) and a Java version supporting `Map.of`. Assumes RabbitMQ is running on `localhost:5672`, virtual host `orders-dev` exists, and the user has permissions to declare exchanges, queues, and bindings in that vhost.
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -261,7 +261,7 @@ public class HeadersExchangeDemo {
             channel.queueDeclare(strictQueue, true, false, false, null);
             channel.queueDeclare(broadQueue, true, false, false, null);
 
-            // Cùng hai điều kiện, khác cách kết hợp.
+            // Same two conditions, different combination mode.
             channel.queueBind(
                 strictQueue, exchange, "",
                 Map.of("x-match", "all", "format", "pdf", "tier", "vip")
@@ -284,7 +284,7 @@ public class HeadersExchangeDemo {
                 ))
                 .build();
 
-            // Exchange loại headers bỏ qua routing key khi chọn queue.
+            // Headers exchanges ignore the routing key when selecting queues.
             channel.basicPublish(exchange, "", props, body);
             System.out.println("Published DOC-1001");
         }
@@ -292,32 +292,32 @@ public class HeadersExchangeDemo {
 }
 ~~~
 
-Những chỗ cần hiểu trong mã:
+Points to understand in the code:
 
-- `BuiltinExchangeType.HEADERS` tạo headers exchange. Tham số `true` khai báo exchange là **durable**; điều đó chủ yếu liên quan đến sự tồn tại của định nghĩa exchange.
-- `queueDeclare(..., true, ...)` tạo các queue durable. Mỗi queue tồn tại trong **vhost** của connection.
-- `queueBind(queue, exchange, "", arguments)` dùng **binding arguments** để mô tả `x-match` và các điều kiện header. Chuỗi routing key rỗng ở đây chỉ là tham số giao thức, không tham gia phép so khớp của headers exchange.
-- `headers(...)` trong `BasicProperties` chứa **headers của message**, khác với arguments của binding.
-- `deliveryMode(2)` đề nghị lưu message ở chế độ persistent, nhưng chỉ thuộc tính này không bảo đảm toàn bộ luồng phát/nhận an toàn.
+- `BuiltinExchangeType.HEADERS` creates a headers exchange. The `true` parameter declares the exchange as **durable**; this primarily relates to the survival of the exchange definition.
+- `queueDeclare(..., true, ...)` creates durable queues. Each queue exists within the connection's **vhost**.
+- `queueBind(queue, exchange, "", arguments)` uses **binding arguments** to describe `x-match` and header conditions. The empty routing key string here is just a protocol parameter and does not participate in headers exchange matching.
+- `headers(...)` in `BasicProperties` holds the **message headers**, distinct from binding arguments.
+- `deliveryMode(2)` requests persistent storage for the message, though this property alone does not guarantee the entire publish/consume flow is safe.
 
-Khi chạy ví dụ với queue chưa có message cũ và chưa có consumer, cả hai queue sẽ có **một message đang chờ** vì `format=pdf` và `tier=vip` thỏa cả `all` lẫn `any`.
+Running the example on empty queues with no consumers leaves **one waiting message** in each queue because `format=pdf` and `tier=vip` satisfy both `all` and `any`.
 
-### Thay đổi header để thử nghiệm
+### Changing Headers to Experiment
 
-Thử thay `headers(Map.of(...))` bằng:
+Try replacing `headers(Map.of(...))` with:
 
 ~~~java
-// Chỉ PDF, không phải VIP:
+// PDF only, not VIP:
 .headers(Map.of("format", "pdf", "tier", "regular"))
 ~~~
 
-Message mới **chỉ khớp queue `docs.pdf-or-vip.q`**. Tiếp đó thử `format=csv, tier=vip` rồi `format=csv, tier=regular` để đối chiếu bảng ở mục 5.
+The new message **matches only queue `docs.pdf-or-vip.q`**. Next try `format=csv, tier=vip` and then `format=csv, tier=regular` to verify against the table in Section 5.
 
-**Giới hạn của ví dụ:** mã tạo topology và publish, chưa dùng publisher confirms, xử lý unroutable, retry hoặc consumer. Khi đưa vào production, nên quản lý topology ổn định, cấu hình quyền theo vai trò và chỉ ack delivery sau khi xử lý thành công.
+**Example limitations:** the code creates topology and publishes, without using publisher confirms, unroutable handling, retries, or consumers. In production, manage topology stably, configure role-based permissions, and only ack deliveries after successful processing.
 
-## 9. Cấu hình HeadersExchange và Binding trong Spring AMQP
+## 9. Configuring `HeadersExchange` and `Binding` in Spring AMQP
 
-Với Spring Boot có dependency `spring-boot-starter-amqp`, có thể khai báo exchange, queue và binding bằng các bean. Ví dụ dùng constructor của `Binding` để thấy rõ **`x-match` nằm ở binding arguments**:
+In Spring Boot with the `spring-boot-starter-amqp` dependency, you can declare exchanges, queues, and bindings as beans. The example uses the `Binding` constructor to clearly show **`x-match` sits in binding arguments**:
 
 ~~~java
 import java.util.Map;
@@ -369,9 +369,9 @@ public class DocumentsHeadersConfig {
 }
 ~~~
 
-Với cấu hình `RabbitAdmin` thích hợp, Spring AMQP có thể khai báo các bean topology trên broker khi khởi tạo connection. User dùng để khai báo cần quyền phù hợp; ở production có thể khai báo topology trước trong quy trình triển khai và cấp quyền hẹp hơn cho ứng dụng chạy nghiệp vụ.
+With proper `RabbitAdmin` configuration, Spring AMQP can declare topology beans on the broker when initializing the connection. The declaring user needs appropriate permissions; in production you may pre-declare topology during deployment and grant narrower permissions to running business applications.
 
-Publisher dùng `RabbitTemplate` và `MessagePostProcessor` để đặt application headers:
+The publisher uses `RabbitTemplate` and `MessagePostProcessor` to set application headers:
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -401,18 +401,18 @@ public class DocumentPublisher {
 }
 ~~~
 
-Ví dụ gọi:
+Example calls:
 
 ~~~java
-publisher.publish("DOC-1001", "pdf", "vip");     // Cả hai queue
-publisher.publish("DOC-1002", "pdf", "regular"); // Chỉ queue any
-publisher.publish("DOC-1003", "csv", "vip");     // Chỉ queue any
-publisher.publish("DOC-1004", "csv", "regular"); // Không khớp
+publisher.publish("DOC-1001", "pdf", "vip");     // Both queues
+publisher.publish("DOC-1002", "pdf", "regular"); // Only the any queue
+publisher.publish("DOC-1003", "csv", "vip");     // Only the any queue
+publisher.publish("DOC-1004", "csv", "regular"); // No match
 ~~~
 
-**Routing key `ignored.by.headers.exchange` không làm thay đổi kết quả** trong ví dụ vì exchange là headers. Nếu đổi loại exchange thành direct/topic thì cùng một lệnh publish có thể tạo kết quả rất khác.
+**The routing key `ignored.by.headers.exchange` does not alter the outcome** in this example because the exchange is headers. If the exchange type were changed to direct/topic, the exact same publish call could produce very different results.
 
-Một consumer đọc queue `docs.pdf-vip.q` và nhận cả headers lẫn body:
+A consumer reading queue `docs.pdf-vip.q` receives both headers and body:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -432,59 +432,59 @@ public class PdfVipConsumer {
             "documentId=%s format=%s tier=%s%n",
             documentId, headers.get("format"), headers.get("tier")
         );
-        // Thực hiện công việc nghiệp vụ tại đây.
-        // Ném exception khi thất bại để container xử lý theo chính sách.
+        // Perform business work here.
+        // Throw an exception on failure so the container handles it per policy.
     }
 }
 ~~~
 
-Với chế độ acknowledgement `AUTO` thường dùng của Spring AMQP listener container, framework ack khi phương thức xử lý thành công; khi ném exception, retry/requeue/reject phụ thuộc cấu hình. **Headers exchange chỉ chọn đích, không quyết định lúc nào consumer được ack.**
+Under the commonly used `AUTO` acknowledgement mode of the Spring AMQP listener container, the framework acks when the handler method succeeds; when an exception is thrown, retry/requeue/reject behavior depends on configuration. **The headers exchange only picks the destination; it does not decide when the consumer acks.**
 
-Ví dụ Java và Spring là **hai cách thay thế nhau** để minh họa cùng một topology; không cần chạy đồng thời cả hai đoạn khai báo topology trên broker. Khi ghép vào dự án, đặt mỗi lớp `public` trong tệp Java phù hợp và đảm bảo cấu hình connection trỏ đến cùng vhost.
+The Java and Spring examples are **two alternative ways** to illustrate the same topology; you do not need to run both topology declaration snippets simultaneously against the broker. When integrating into a project, place each `public` class in its own Java file and make sure connection configurations point to the same vhost.
 
-## 10. Thực hành trên RabbitMQ Management UI
+## 10. Hands-On in the RabbitMQ Management UI
 
-Nếu có broker thử nghiệm đã bật plugin Management và một vhost lab riêng, có thể kiểm chứng `all` và `any` **không cần viết Java**.
+If you have a test broker with the Management plugin enabled and a dedicated lab vhost, you can verify `all` and `any` **without writing Java**.
 
-### 10.1. Tạo exchange và hai queue
+### 10.1. Create the Exchange and Two Queues
 
-1. Chọn đúng **virtual host** của môi trường thực hành.
-2. Tạo exchange `documents.headers` với **Type = headers**, **Durable = true**.
-3. Tạo queue durable `docs.pdf-vip.q`.
-4. Tạo queue durable `docs.pdf-or-vip.q`.
-5. Kiểm tra cả ba tài nguyên tồn tại trong **cùng vhost**.
+1. Select the right **virtual host** for your lab environment.
+2. Create exchange `documents.headers` with **Type = headers**, **Durable = true**.
+3. Create durable queue `docs.pdf-vip.q`.
+4. Create durable queue `docs.pdf-or-vip.q`.
+5. Verify all three resources exist in the **same vhost**.
 
-### 10.2. Tạo binding với `x-match=all`
+### 10.2. Create the `x-match=all` Binding
 
-Tại trang chi tiết exchange hoặc queue, tạo binding:
+On the exchange or queue details page, create a binding:
 
 ~~~text
 From exchange: documents.headers
 To queue:      docs.pdf-vip.q
-Routing key:   (để trống)
+Routing key:   (leave blank)
 Arguments:
   x-match = all     (string)
   format  = pdf     (string)
   tier    = vip     (string)
 ~~~
 
-### 10.3. Tạo binding với `x-match=any`
+### 10.3. Create the `x-match=any` Binding
 
 ~~~text
 From exchange: documents.headers
 To queue:      docs.pdf-or-vip.q
-Routing key:   (để trống)
+Routing key:   (leave blank)
 Arguments:
   x-match = any     (string)
   format  = pdf     (string)
   tier    = vip     (string)
 ~~~
 
-**Chú ý:** `x-match`, `format` và `tier` ở hai bước này là **binding arguments**. Chúng không tự được gán vào message khi publisher gửi.
+**Note:** `x-match`, `format`, and `tier` in these two steps are **binding arguments**. They are not automatically attached to messages when publishers send.
 
-### 10.4. Publish và quan sát
+### 10.4. Publish and Observe
 
-Mở exchange `documents.headers`, dùng phần **Publish message**:
+Open exchange `documents.headers` and use the **Publish message** section:
 
 ~~~text
 Routing key: ignored.by.headers
@@ -494,24 +494,24 @@ Headers:
 Payload: {"documentId":"DOC-1001"}
 ~~~
 
-Ở đây `ignored.by.headers` chỉ là chuỗi bất kỳ để chứng minh routing key không được dùng; có thể để trống. Trước khi thử, bảo đảm hai queue đang trống và chưa có consumer.
+Here `ignored.by.headers` is just an arbitrary string to show the routing key is unused; it can be left blank. Before testing, ensure both queues are empty and no consumers are active.
 
-Kỳ vọng: **mỗi queue tăng một message**. Thử lại lần lượt:
+Expectation: **each queue increases by one message**. Repeat sequentially:
 
-| Lần thử | Header `format` | Header `tier` | Queue all | Queue any |
+| Attempt | Header `format` | Header `tier` | `all` Queue | `any` Queue |
 | --- | --- | --- | :---: | :---: |
 | 1 | pdf | vip | +1 | +1 |
 | 2 | pdf | regular | +0 | +1 |
 | 3 | csv | vip | +0 | +1 |
 | 4 | csv | regular | +0 | +0 |
 
-Nếu không có consumer hay message cũ và không xóa message giữa các lần thử, kết quả tổng là **1 message ở queue all** và **3 message ở queue any**. Nếu bạn thêm thử nghiệm message chỉ có `format=pdf`, queue any tăng thêm 1 như mục 5.
+With no consumers or prior messages and without clearing messages between attempts, the final totals are **1 message in the `all` queue** and **3 messages in the `any` queue**. If you test an additional message having only `format=pdf`, the `any` queue increments by 1 as shown in Section 5.
 
-Nếu ứng dụng đang consume, `messages_ready = 0` **không có nghĩa** exchange không route thành công; consumer có thể đã nhận rồi ack. Kiểm tra thêm log consumer hoặc ngừng consumer trong lúc quan sát.
+If an application is consuming, `messages_ready = 0` **does not mean** the exchange failed to route; the consumer may have already received and acked it. Also check consumer logs or pause consumers while observing.
 
-### 10.5. Đọc topology bằng CLI
+### 10.5. Inspecting Topology via CLI
 
-Trong môi trường có `rabbitmqctl` và quyền phù hợp:
+In an environment with `rabbitmqctl` and appropriate permissions:
 
 ~~~bash
 rabbitmqctl list_exchanges -p orders-dev name type durable
@@ -519,100 +519,100 @@ rabbitmqctl list_queues -p orders-dev name messages_ready consumers
 rabbitmqctl list_bindings -p orders-dev
 ~~~
 
-Thay `orders-dev` bằng tên vhost thực tế nếu lab của bạn dùng tên khác. Dữ liệu binding và arguments cũng có thể kiểm tra trong Management UI. Các lệnh CLI ở trên chỉ đọc, không sửa topology.
+Replace `orders-dev` with the actual vhost name if your lab uses a different one. Binding data and arguments can also be inspected in the Management UI. The CLI commands above are read-only and do not modify topology.
 
-## 11. Vì sao publish “thành công” nhưng queue không nhận?
+## 11. Why Does Publish "Succeed" Yet Queues Receive Nothing?
 
-Với message `format=csv, tier=regular`, hai binding trong lab đều không khớp. Đây không nhất thiết là lỗi mạng hoặc lỗi của consumer; exchange đơn giản không có queue đích phù hợp.
+For the `format=csv, tier=regular` message, neither binding in the lab matches. This is not necessarily a network error or a consumer error; the exchange simply has no matching destination queue.
 
-Các tình huống cần phân biệt:
+Situations to distinguish:
 
-| Tình huống | Hệ quả cần chú ý |
+| Situation | Consequence to Note |
 | --- | --- |
-| Exchange không tồn tại ở vhost hiện tại | Publish có thể gây lỗi giao thức như `NOT_FOUND` và channel đóng |
-| Exchange tồn tại nhưng không có binding khớp | Message có thể **không tới queue nào** |
-| Binding khớp, queue nhận nhưng consumer đang tắt | Message có thể chờ trong queue, tùy cấu hình tài nguyên và giới hạn |
-| Consumer nhận và xử lý rồi ack | Queue có thể trống dù routing hoàn toàn đúng |
+| Exchange does not exist in current vhost | Publish can trigger a protocol error like `NOT_FOUND` and close the channel |
+| Exchange exists but no binding matches | Message may **reach no queue** |
+| Binding matches, queue receives, but consumer is off | Message can wait in queue depending on resource settings and limits |
+| Consumer receives, processes, and acks | Queue may appear empty even though routing worked completely |
 
-Để biết message có được **route tới queue hay không**, producer có thể bật cờ `mandatory` và xử lý **publisher return**. Một **alternate exchange** phù hợp cũng có thể được cấu hình để thử định tuyến các message không có queue đích theo cơ chế bình thường.
+To know whether a message was **routed to a queue**, the producer can enable the `mandatory` flag and handle **publisher returns**. A suitable **alternate exchange** can also be configured to attempt routing messages that have no destination queue under normal rules.
 
-**Publisher confirms là vấn đề khác.** Confirm báo rằng broker đã xử lý publish theo cơ chế xác nhận của RabbitMQ; không tự khẳng định message có queue nhận hoặc consumer đã xử lý thành công. Muốn bảo đảm luồng quan trọng, thường cần cả:
+**Publisher confirms are a separate matter.** Confirm reports that the broker handled the publish according to RabbitMQ's confirmation mechanism; it does not by itself assert that a queue received the message or that a consumer succeeded. For critical flows, you typically need:
 
-- Publisher confirm, theo dõi nack hoặc trạng thái chưa chắc chắn khi mất kết nối.
-- Publisher returns hoặc cơ chế alternate exchange cho message không định tuyến được.
-- Queue bền và lưu message phù hợp; quorum queue nếu có yêu cầu chịu lỗi của node theo điều kiện quorum.
-- Consumer acknowledgement, idempotency, retry giới hạn và dead-letter queue.
-- Giám sát backlog, số message return/nack, kết nối và tài nguyên broker.
+- Publisher confirms, monitoring nacks or uncertain states on connection loss.
+- Publisher returns or an alternate exchange mechanism for unroutable messages.
+- Durable queues and appropriate message persistence; quorum queues if node fault tolerance under quorum conditions is required.
+- Consumer acknowledgements, idempotency, bounded retries, and a dead-letter queue.
+- Monitoring backlogs, returned/nacked counts, connections, and broker resources.
 
-## 12. Những giới hạn và sai lầm thường gặp
+## 12. Common Limitations and Mistakes
 
-### 12.1. Gán `x-match` vào message thay vì binding
+### 12.1. Putting `x-match` on the Message Instead of the Binding
 
-Nếu publisher gửi header `x-match=all` nhưng binding không có các điều kiện cần thiết, đây không phải cách yêu cầu broker tự dùng `all`. `x-match` là thiết lập của **binding**, do người khai báo topology chọn.
+If a publisher sends header `x-match=all` while the binding lacks the required conditions, this does not instruct the broker to apply `all`. `x-match` is a **binding** setting chosen by whoever declares topology.
 
-### 12.2. Cho rằng `any` nghĩa là khớp mọi thông điệp
+### 12.2. Assuming `any` Means Match Every Message
 
-`any` yêu cầu **ít nhất một điều kiện của binding khớp**. Message không có `format=pdf` và cũng không có `tier=vip` sẽ không đi vào queue any trong ví dụ.
+`any` requires **at least one binding condition to match**. A message with neither `format=pdf` nor `tier=vip` will not enter the `any` queue in the example.
 
-### 12.3. Cho rằng `all` không cho phép header thừa
+### 12.3. Assuming `all` Disallows Extra Headers
 
-`all` chỉ yêu cầu các điều kiện đã khai báo phải khớp. Message có thêm `region=apac` vẫn có thể khớp binding `format=pdf, tier=vip`.
+`all` only requires the declared conditions to match. A message with an additional `region=apac` header still matches the `format=pdf, tier=vip` binding.
 
-### 12.4. Nhầm dữ liệu trong body với application headers
+### 12.4. Confusing Body Data with Application Headers
 
-Body JSON chứa `"format":"pdf"` không tự sinh header `format=pdf`. Hãy gán header tường minh trong `BasicProperties.headers` hoặc `MessageProperties.setHeader`.
+A JSON body containing `"format":"pdf"` does not automatically produce a `format=pdf` header. Set headers explicitly in `BasicProperties.headers` or `MessageProperties.setHeader`.
 
-### 12.5. Không thống nhất kiểu của header và binding
+### 12.5. Inconsistent Types Between Header and Binding
 
-Khi điều kiện khai báo `level=2` kiểu số nguyên, publisher gửi `level="2"` kiểu chuỗi có thể không được so khớp như mong muốn. Cần hợp đồng kiểu dữ liệu, test liên ngôn ngữ và so sánh raw metadata khi gặp lỗi.
+When a condition declares integer `level=2`, a publisher sending string `level="2"` may not match as intended. Establish a data-type contract, write cross-language tests, and inspect raw metadata when debugging mismatches.
 
-### 12.6. Nhầm `x-match=any` với ưu tiên hoặc fallback
+### 12.6. Confusing `x-match=any` with Priority or Fallback
 
-`all` và `any` **không tạo thứ tự ưu tiên**. Nếu cùng một message khớp nhiều binding đến các queue khác nhau, broker có thể gửi đến tất cả queue đó. Đừng coi `any` là queue dự phòng chỉ nhận khi queue `all` không khớp.
+`all` and `any` **do not establish a priority order**. If the same message matches multiple bindings pointing to different queues, the broker delivers it to all of them. Do not treat `any` as a fallback queue that only receives when the `all` queue doesn't match.
 
-### 12.7. Đưa dữ liệu nhạy cảm vào headers
+### 12.7. Putting Sensitive Data into Headers
 
-Headers có thể xuất hiện trong Management UI, log hoặc DLQ. Không sử dụng mật khẩu, access token, số điện thoại hoặc dữ liệu cá nhân làm điều kiện routing nếu không thật sự cần. Dùng ID opaque và quản lý quyền truy cập theo nguyên tắc ít quyền nhất.
+Headers can appear in the Management UI, logs, or DLQs. Do not use passwords, access tokens, phone numbers, or personal data as routing conditions unless strictly necessary. Use opaque IDs and enforce least-privilege access control.
 
-### 12.8. Lạm dụng headers exchange cho mọi luồng
+### 12.8. Overusing Headers Exchanges for Every Flow
 
-Mỗi tổ hợp header có thể làm topology khó quan sát và kiểm thử. Nếu một routing key có cấu trúc như `order.created` đã diễn đạt tốt yêu cầu, direct/topic exchange có thể dễ bảo trì hơn. Headers exchange thích hợp khi các tiêu chí metadata **độc lập** và phối hợp `all`/`any` mang lại giá trị rõ ràng.
+Each header combination can make topology harder to inspect and test. If a structured routing key like `order.created` expresses the requirement cleanly, direct/topic exchanges may be easier to maintain. Headers exchanges shine when metadata criteria are **independent** and `all`/`any` combinations provide clear value.
 
-## 13. Vận hành và kiểm soát tải
+## 13. Operations and Load Control
 
-Exchange thực hiện routing, còn **queue giữ message chờ consumer**. Khi một queue nhận lượng message lớn do binding `any` rộng hơn dự tính, backlog có thể tăng nhanh dù publisher và exchange vẫn hoạt động bình thường.
+The exchange performs routing, while **queues hold messages waiting for consumers**. When a queue receives high message volume because an `any` binding is broader than expected, backlogs can grow rapidly even while publishers and exchanges operate normally.
 
-| Vấn đề | Điều nên theo dõi |
+| Issue | What to Monitor |
 | --- | --- |
-| Binding `any` quá rộng | Số message đến từng queue, routing key/header và tỷ lệ message được nhận |
-| Consumer xử lý chậm | `messages_ready`, `messages_unacknowledged`, số consumer, tốc độ ack |
-| Broker chịu tải | CPU, memory/disk alarm, kết nối, channel, flow control |
-| Message không định tuyến được | Publisher return, alternate-exchange queue, log publisher |
-| Consumer lỗi lặp | Retry count, redelivery, DLQ, thời gian xử lý |
-| Cần chịu lỗi của node | Kiểu queue, replica/quorum, publisher confirm và quy trình vận hành cluster |
+| Overly broad `any` binding | Message count reaching each queue, routing keys/headers, and acceptance ratio |
+| Slow consumer processing | `messages_ready`, `messages_unacknowledged`, consumer count, ack rate |
+| Broker under load | CPU, memory/disk alarms, connections, channels, flow control |
+| Unroutable messages | Publisher returns, alternate-exchange queue, publisher logs |
+| Repeated consumer errors | Retry count, redeliveries, DLQ, processing duration |
+| Node fault tolerance needed | Queue type, replicas/quorum, publisher confirms, and cluster operations |
 
-Không có cơ chế `x-match` nào tự giới hạn số lượng message vào queue. Khi lượng message tăng, cần kết hợp **prefetch**, concurrency, queue limit, backpressure, giám sát và kiến trúc xử lý phù hợp. Exchange và binding thuộc một **vhost** cụ thể; chúng không dùng binding của vhost khác dù trùng tên. Các vhost trong cùng cluster vẫn chia sẻ nhiều tài nguyên vật lý.
+No `x-match` mechanism automatically caps the number of messages entering a queue. As volume grows, combine **prefetch**, concurrency, queue limits, backpressure, monitoring, and suitable processing architecture. Exchanges and bindings belong to a specific **vhost**; they do not use bindings from another vhost even if names match. Vhosts within the same cluster still share many physical resources.
 
-## 14. Bài tập củng cố
+## 14. Reinforcement Exercises
 
-1. Một message có headers `format=pdf`, `tier=regular`, `region=apac`. Với binding `x-match=all, format=pdf, tier=vip`, nó có vào queue không? Nếu đổi thành `any` thì sao?
-2. Với binding `x-match=all, format=pdf, tier=vip`, một message có thêm `region=eu` có bị loại chỉ vì header ngoài điều kiện không?
-3. Vì sao truyền chuỗi `order.created` làm routing key không quyết định đích của headers exchange chuẩn?
-4. Vì sao body `{"format":"pdf"}` không đủ để match binding `format=pdf` nếu không có application header?
-5. Nếu message có `level="2"` dạng chuỗi nhưng binding khai báo số nguyên `2`, bạn sẽ kiểm tra vấn đề nào?
-6. Hai queue cùng khớp một message qua `x-match=all` và `x-match=any`. Đây có phải kiểu queue dự phòng ưu tiên không? Hệ quả của việc hai consumer cùng thực hiện một tác dụng nghiệp vụ là gì?
-7. Publisher nhận confirm nhưng queue không tăng. Những khả năng nào phải kiểm tra trước khi kết luận RabbitMQ làm mất message?
-8. Khi nào nên chọn direct/topic exchange thay vì headers exchange cho hệ thống nhiều dịch vụ?
+1. A message has headers `format=pdf`, `tier=regular`, `region=apac`. With binding `x-match=all, format=pdf, tier=vip`, does it enter the queue? What if changed to `any`?
+2. With binding `x-match=all, format=pdf, tier=vip`, is a message with an extra `region=eu` header excluded just because of the extra header?
+3. Why does passing `order.created` as the routing key not determine the destination of a standard headers exchange?
+4. Why is body `{"format":"pdf"}` insufficient to match a `format=pdf` binding without an application header?
+5. If a message has string `level="2"` while the binding declares integer `2`, what issue will you check?
+6. Two queues both match a message via `x-match=all` and `x-match=any`. Is this a priority fallback queue setup? What is the consequence if both consumers execute the same business side effect?
+7. Publisher receives a confirm, yet the queue does not grow. What possibilities must be checked before concluding RabbitMQ lost the message?
+8. When should you choose direct/topic exchanges instead of a headers exchange in a multi-service system?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): các loại exchange, binding và routing.
-- [RabbitMQ — AMQP 0-9-1 concepts](https://www.rabbitmq.com/tutorials/amqp-concepts): exchange, queue, binding và metadata.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publish, mandatory và message không định tuyến.
-- [RabbitMQ — Publisher confirms](https://www.rabbitmq.com/docs/confirms): xác nhận publish và acknowledgement của consumer.
-- [RabbitMQ Java Client API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/): khai báo exchange, binding và BasicProperties.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): HeadersExchange, Binding và RabbitTemplate.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): exchange types, bindings, and routing.
+- [RabbitMQ — AMQP 0-9-1 concepts](https://www.rabbitmq.com/tutorials/amqp-concepts): exchanges, queues, bindings, and metadata.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publishing, mandatory, and unroutable messages.
+- [RabbitMQ — Publisher confirms](https://www.rabbitmq.com/docs/confirms): publisher confirmations and consumer acknowledgements.
+- [RabbitMQ Java Client API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/): declaring exchanges, bindings, and `BasicProperties`.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): `HeadersExchange`, `Binding`, and `RabbitTemplate`.
 
-### Ghi nhớ
+### Key Takeaway
 
-**Headers exchange định tuyến theo các cặp tên–giá trị trong application headers của message**, được so khớp với điều kiện khai báo ở **binding arguments**. Với **`x-match=all`**, mọi điều kiện đều phải đúng; với **`x-match=any`**, chỉ cần ít nhất một điều kiện đúng. Routing key không điều khiển kết quả của headers exchange chuẩn, và `x-match` được đặt ở binding chứ không phải body hoặc message headers. Định tuyến đúng mới là bước đầu: hệ thống RabbitMQ tin cậy còn cần publisher confirms/returns, consumer acknowledgements, retry/DLQ, queue phù hợp, giới hạn tải, bảo mật và giám sát broker/cluster.
+**A headers exchange routes by name–value pairs in message application headers**, matched against conditions declared in **binding arguments**. With **`x-match=all`**, every condition must match; with **`x-match=any`**, at least one condition must match. The routing key does not control the outcome of a standard headers exchange, and `x-match` is placed on the binding rather than in the body or message headers. Correct routing is only the first step: a reliable RabbitMQ system also needs publisher confirms/returns, consumer acknowledgements, retries/DLQ, appropriate queues, load limiting, security, and broker/cluster monitoring.

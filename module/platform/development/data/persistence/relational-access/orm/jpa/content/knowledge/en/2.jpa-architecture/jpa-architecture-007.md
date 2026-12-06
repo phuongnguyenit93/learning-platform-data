@@ -1,65 +1,65 @@
-# Giao dịch cục bộ và giao dịch JTA trong kiến trúc JPA
+# Local Transactions and JTA Transactions in JPA Architecture
 
-## 1. Vì sao JPA cần giao dịch?
+## 1. Why does JPA need transactions?
 
-Khi ứng dụng làm việc với cơ sở dữ liệu quan hệ thông qua **Jakarta Persistence (JPA)**, một tác vụ nghiệp vụ thường gồm nhiều thao tác: tạo bản ghi, cập nhật các entity liên quan, kiểm tra điều kiện và cuối cùng xác nhận kết quả. **Transaction (giao dịch)** xác định ranh giới mà các thao tác dữ liệu phải được hoàn tất cùng nhau hoặc được hủy bỏ cùng nhau.
+When an application interacts with a relational database through **Jakarta Persistence (JPA)**, a business task often consists of multiple operations: creating records, updating related entities, checking conditions, and finally confirming the outcome. A **transaction** defines the boundary within which data operations must complete together or be discarded together.
 
-Ví dụ: hệ thống ghi một đơn hàng và các dòng chi tiết của đơn. Nếu việc lưu chi tiết thất bại, ứng dụng không muốn giữ lại một đơn hàng thiếu dữ liệu. Hai lần gọi `persist()` có thể nằm trong **cùng một transaction**, rồi toàn bộ thay đổi chỉ được xác nhận khi transaction `commit` thành công.
+For example, a system writes an order and its order line items. If saving the line items fails, the application does not want to leave behind an incomplete order. Two `persist()` calls can sit inside **the same transaction**, and all changes are confirmed only when the transaction `commit` succeeds.
 
-Các thuộc tính thường dùng để giải thích transaction là **ACID**:
+The properties commonly used to explain transactions are **ACID**:
 
-- **Atomicity (nguyên tử):** toàn bộ công việc của transaction được commit hoặc bị rollback.
-- **Consistency (nhất quán):** transaction đưa dữ liệu từ trạng thái hợp lệ này sang trạng thái hợp lệ khác, theo những ràng buộc và quy tắc được thực thi.
-- **Isolation (cô lập):** các transaction đồng thời nhìn thấy thay đổi của nhau theo mức cô lập mà database áp dụng.
-- **Durability (bền vững):** khi commit thành công, các thay đổi đã được ghi bền vững theo bảo đảm của hệ quản trị cơ sở dữ liệu.
+- **Atomicity:** all work in the transaction is committed or rolled back.
+- **Consistency:** the transaction moves data from one valid state to another, according to enforced constraints and rules.
+- **Isolation:** concurrent transactions see one another's changes according to the isolation level applied by the database.
+- **Durability:** once committed successfully, changes are durably recorded according to the DBMS's guarantees.
 
-JPA không tự thay thế transaction của database. Provider JPA (ví dụ Hibernate ORM, EclipseLink) quản lý các entity và biến thay đổi thành SQL; transaction quyết định khi nào những SQL đó được xác nhận hoặc hủy bỏ.
+JPA does not replace database transactions. The JPA provider (e.g., Hibernate ORM, EclipseLink) manages entities and turns changes into SQL; the transaction determines when that SQL is confirmed or discarded.
 
-Có hai cách quản lý transaction chính khi dùng JPA:
+There are two main transaction management approaches when using JPA:
 
-1. **Giao dịch cục bộ / resource-local transaction:** ứng dụng điều khiển transaction thông qua `EntityTransaction` lấy từ `EntityManager`.
-2. **Giao dịch JTA / Jakarta Transactions:** một **transaction manager** điều phối transaction; JPA `EntityManager` tham gia vào transaction đó.
+1. **Resource-local transactions:** the application controls transactions via `EntityTransaction` obtained from `EntityManager`.
+2. **JTA / Jakarta Transactions:** a **transaction manager** coordinates the transaction; the JPA `EntityManager` participates in that transaction.
 
-Đây là lựa chọn về **người quản lý ranh giới transaction**, không phải hai phương thức truy vấn khác nhau. Các thao tác JPA như `persist()`, `find()`, `remove()` và JPQL vẫn quen thuộc trong cả hai mô hình.
+This is a choice about **who manages transaction boundaries**, not two different querying styles. JPA operations such as `persist()`, `find()`, `remove()`, and JPQL remain familiar in both models.
 
-## 2. Vị trí của giao dịch trong kiến trúc JPA
+## 2. Where transactions sit in JPA architecture
 
 ```text
-                       Mã nghiệp vụ / Service
-                               |
-                 +-------------+-------------+
-                 |                           |
-          RESOURCE_LOCAL                    JTA
-                 |                           |
-     EntityTransaction.begin()    Container / JTA Transaction Manager
-     EntityTransaction.commit()     @Transactional / EJB / UserTransaction
-                 |                           |
-                 +-------------+-------------+
-                               |
-                          EntityManager
-                               |
-                       Persistence Context
-                               |
-                         JPA Provider
-                               |
-                      JDBC / DataSource
-                               |
-                         RDBMS / SQL
+                       Business code / Service
+                                |
+                  +-------------+-------------+
+                  |                           |
+           RESOURCE_LOCAL                    JTA
+                  |                           |
+      EntityTransaction.begin()    Container / JTA Transaction Manager
+      EntityTransaction.commit()     @Transactional / EJB / UserTransaction
+                  |                           |
+                  +-------------+-------------+
+                                |
+                           EntityManager
+                                |
+                        Persistence Context
+                                |
+                          JPA Provider
+                                |
+                       JDBC / DataSource
+                                |
+                          RDBMS / SQL
 ```
 
-Để hiểu đúng sơ đồ, cần phân biệt ba khái niệm:
+To read the diagram accurately, distinguish three concepts:
 
-- **`EntityManager`** là API thao tác entity; nó gắn với một **persistence context** quản lý các entity đang ở trạng thái `managed`.
-- **Persistence context** theo dõi trạng thái entity và xác định những gì cần đồng bộ xuống database. Nó **không đồng nghĩa với transaction**. Một persistence context có thể tồn tại ngoài thời điểm thực thi SQL hoặc, tùy mô hình quản lý, có vòng đời khác ranh giới transaction.
-- **Transaction** bao quanh đơn vị công việc có thể commit/rollback. Trong resource-local, ứng dụng dùng `EntityTransaction`; trong JTA, transaction manager của môi trường thực thi điều phối.
+- **`EntityManager`** is the entity manipulation API; it is associated with a **persistence context** that manages entities in the `managed` state.
+- **Persistence context** tracks entity state and determines what needs to be synchronized to the database. It **is not synonymous with a transaction**. A persistence context can exist outside SQL execution or, depending on the management model, have a lifetime different from transaction boundaries.
+- **Transaction** wraps a unit of work that can be committed or rolled back. In resource-local mode, the application uses `EntityTransaction`; in JTA, the runtime environment's transaction manager coordinates it.
 
-**Flush không phải commit.** Khi JPA `flush()`, provider đẩy các thay đổi đang chờ thành lệnh SQL trong transaction phù hợp; transaction vẫn có thể rollback. Ngược lại, commit thường kích hoạt đồng bộ những thay đổi chưa được flush trước khi transaction hoàn tất. Provider có thể phát lệnh SQL sớm hơn commit vì cơ chế sinh khóa, flush mode hoặc yêu cầu truy vấn.
+**Flush is not commit.** When JPA executes `flush()`, the provider pushes pending changes as SQL statements within the appropriate transaction; the transaction can still roll back. Conversely, commit typically triggers synchronization of unflushed changes before the transaction completes. The provider may emit SQL earlier than commit due to key generation strategies, flush mode, or query needs.
 
-## 3. Giao dịch cục bộ: `RESOURCE_LOCAL`
+## 3. Local transactions: `RESOURCE_LOCAL`
 
-### 3.1. Khái niệm và phạm vi
+### 3.1. Concept and scope
 
-**Resource-local transaction** là transaction gắn với tài nguyên cơ sở dữ liệu mà `EntityManager` sử dụng. Ứng dụng trực tiếp mở, commit hoặc rollback transaction bằng `jakarta.persistence.EntityTransaction`:
+A **resource-local transaction** is a transaction tied to the database resource used by `EntityManager`. The application directly starts, commits, or rolls back the transaction via `jakarta.persistence.EntityTransaction`:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -70,17 +70,17 @@ tx.begin();
 tx.commit();
 ```
 
-Các thao tác được thực hiện trong phạm vi resource-local transaction đó; việc điều phối transaction thuộc về mã ứng dụng. Mô hình này phổ biến trong:
+Operations execute within that resource-local transaction; transaction coordination belongs to application code. This model is common in:
 
-- Ứng dụng **Java SE** dùng JPA trực tiếp, không có Jakarta EE container quản lý JTA.
-- Chương trình batch nhỏ, công cụ dòng lệnh hoặc bài thực hành chỉ làm việc với một cơ sở dữ liệu.
-- Hệ thống chủ động quản lý transaction ở tầng hạ tầng hoặc repository thay vì thông qua transaction manager JTA.
+- **Java SE** applications using JPA directly without a Jakarta EE container managing JTA.
+- Small batch programs, CLI tools, or exercises working against a single database.
+- Systems intentionally managing transactions at the infrastructure or repository layer rather than through a JTA transaction manager.
 
-Mặc dù gọi là *cục bộ*, transaction vẫn có đầy đủ ý nghĩa commit/rollback với database. Điểm giới hạn chính là **JPA resource-local không mặc nhiên điều phối một transaction nguyên tử trên nhiều tài nguyên độc lập** như hai database hoặc database kết hợp message broker.
+Even though called *local*, the transaction still carries full database commit/rollback semantics. Its main limitation is that **JPA resource-local does not automatically coordinate an atomic transaction across multiple independent resources** such as two databases or a database paired with a message broker.
 
-### 3.2. Cấu hình persistence unit
+### 3.2. Persistence unit configuration
 
-Trong file `src/main/resources/META-INF/persistence.xml`, chỉ rõ `transaction-type="RESOURCE_LOCAL"`:
+In `src/main/resources/META-INF/persistence.xml`, specify `transaction-type="RESOURCE_LOCAL"`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -103,20 +103,20 @@ Trong file `src/main/resources/META-INF/persistence.xml`, chỉ rõ `transaction
 </persistence>
 ```
 
-Ví dụ dùng H2 trong bộ nhớ để minh họa. Project phải có **Jakarta Persistence API**, **một JPA provider** tương thích và **H2 JDBC driver**. Thuộc tính `drop-and-create` xóa/tạo lại schema nên chỉ phù hợp với bài thực hành hoặc môi trường thử nghiệm; hệ thống thực tế nên dùng quy trình migration schema phù hợp.
+The example uses in-memory H2 for illustration. The project must include **Jakarta Persistence API**, a compatible **JPA provider**, and the **H2 JDBC driver**. The `drop-and-create` property drops/recreates the schema and is therefore suited only for exercises or test environments; real systems should use proper schema migration workflows.
 
-`EntityManagerFactory` được khởi tạo từ persistence unit và có thể được dùng chung trong ứng dụng:
+`EntityManagerFactory` is initialized from the persistence unit and can be shared across the application:
 
 ```java
 EntityManagerFactory emf =
         Persistence.createEntityManagerFactory("ordersLocalPU");
 ```
 
-`Persistence.createEntityManagerFactory()` dùng để **bootstrap** JPA; nó không bắt đầu transaction. Transaction được bắt đầu khi gọi `EntityTransaction.begin()` trên một `EntityManager` được tạo từ factory.
+`Persistence.createEntityManagerFactory()` **bootstraps** JPA; it does not start a transaction. A transaction begins when `EntityTransaction.begin()` is called on an `EntityManager` created from the factory.
 
-### 3.3. Ví dụ: hai bản ghi trong cùng transaction
+### 3.3. Example: two records in the same transaction
 
-Entity dùng cho các ví dụ:
+Entity used in the examples:
 
 ```java
 package com.example;
@@ -143,7 +143,7 @@ public class Invoice {
     private BigDecimal amount;
 
     protected Invoice() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-argument constructor.
     }
 
     public Invoice(String customer, BigDecimal amount) {
@@ -161,7 +161,7 @@ public class Invoice {
 }
 ```
 
-Một ứng dụng Java SE thao tác an toàn với `EntityManager` và `EntityTransaction` như sau:
+A Java SE application safely working with `EntityManager` and `EntityTransaction`:
 
 ```java
 package com.example;
@@ -187,11 +187,11 @@ public class LocalTransactionDemo {
                     tx.begin();
 
                     em.persist(new Invoice(
-                            "Khách A", new BigDecimal("120000")));
+                            "Customer A", new BigDecimal("120000")));
                     em.persist(new Invoice(
-                            "Khách B", new BigDecimal("85000")));
+                            "Customer B", new BigDecimal("85000")));
 
-                    // Hai bản ghi cùng thuộc một transaction.
+                    // Both records belong to the same transaction.
                     tx.commit();
                 } catch (RuntimeException ex) {
                     if (tx.isActive()) {
@@ -209,42 +209,42 @@ public class LocalTransactionDemo {
 }
 ```
 
-Luồng thực thi:
+Execution flow:
 
-1. `Persistence` tạo một `EntityManagerFactory` từ `ordersLocalPU`.
-2. Factory tạo `EntityManager` với persistence context riêng.
-3. `em.getTransaction().begin()` bắt đầu transaction cục bộ.
-4. Hai lời gọi `persist()` đưa các entity vào persistence context; provider có thể phát SQL tại `persist`, `flush` hoặc `commit` tùy chiến lược sinh khóa và tình huống cụ thể.
-5. Nếu `commit()` thành công, cả hai bản ghi được xác nhận. Nếu có lỗi khiến transaction không thể hoàn tất, ứng dụng rollback transaction còn hoạt động.
-6. `em.close()` kết thúc entity manager; `emf.close()` kết thúc factory khi ứng dụng dừng.
+1. `Persistence` creates an `EntityManagerFactory` from `ordersLocalPU`.
+2. The factory creates an `EntityManager` with its own persistence context.
+3. `em.getTransaction().begin()` starts the local transaction.
+4. Two `persist()` calls place the entities into the persistence context; the provider may emit SQL at `persist`, `flush`, or `commit` depending on the key generation strategy and specific situation.
+5. If `commit()` succeeds, both records are confirmed. If an error prevents the transaction from completing, the application rolls back the active transaction.
+6. `em.close()` ends the entity manager; `emf.close()` closes the factory on application shutdown.
 
-**Không tạo `EntityManagerFactory` cho mỗi thao tác**: factory thường tốn chi phí khởi tạo và được tái sử dụng. Ngược lại, một `EntityManager` không được dùng tùy tiện đồng thời từ nhiều thread và thường chỉ phục vụ một đơn vị công việc.
+**Do not create an `EntityManagerFactory` per operation**: the factory is typically expensive to initialize and is reused. Conversely, an `EntityManager` must not be used arbitrarily concurrently from multiple threads and usually serves a single unit of work.
 
-### 3.4. Khi gặp lỗi: rollback và trạng thái entity
+### 3.4. On failure: rollback and entity state
 
-Giả sử hai `persist()` ở trên đã được gọi nhưng transaction sau đó thất bại. Các SQL có thể đã được gửi tới database, song **rollback sẽ hủy các thay đổi chưa commit** theo bảo đảm transaction của database. Không được suy luận rằng vì ID đã được sinh ra hoặc `flush()` đã chạy thì transaction đã hoàn tất.
+Suppose the two `persist()` calls above ran, but the transaction later failed. SQL statements may already have been sent to the database, yet **rollback discards uncommitted changes** according to database transaction guarantees. Do not infer that because an ID was generated or `flush()` ran, the transaction is complete.
 
-Sau rollback, trạng thái của các object trong persistence context có thể không còn phản ánh chính xác database, đặc biệt khi đã thay đổi nhiều entity. Cách làm đơn giản, an toàn với resource-local là **đóng entity manager của đơn vị công việc thất bại**, rồi dùng một entity manager mới cho lần xử lý tiếp theo.
+After a rollback, the state of objects in the persistence context may no longer accurately reflect the database, especially when multiple entities were modified. The simple, safe practice with resource-local is to **close the entity manager of the failed unit of work** and use a fresh entity manager for the next attempt.
 
-### 3.5. Transaction và thao tác đọc
+### 3.5. Transactions and read operations
 
-Không phải mọi lần gọi `find()` hoặc truy vấn đọc đều buộc mã Java SE phải mở transaction theo cùng cách như thao tác ghi. Tuy nhiên, chỉ đọc ngoài transaction có thể cho kết quả chịu ảnh hưởng của autocommit, mức cô lập và hành vi provider/database; một chuỗi nhiều lần đọc cần ảnh chụp dữ liệu nhất quán thường vẫn nên có transaction rõ ràng.
+Not every `find()` call or read query forces Java SE code to open a transaction the same way write operations do. However, reading outside a transaction can produce results affected by autocommit, isolation level, and provider/database behavior; a sequence of multiple reads requiring a consistent data snapshot should still use an explicit transaction.
 
-Trong các ví dụ thực hành, một quy tắc dễ áp dụng là **mọi thao tác ghi đều chạy trong transaction**, còn các trường hợp đọc nhiều bước cần đánh giá yêu cầu nhất quán dữ liệu.
+In practical examples, an easy rule to follow is that **every write operation runs inside a transaction**, while multi-step read scenarios should be evaluated for data consistency requirements.
 
-## 4. Giao dịch JTA: `JTA`
+## 4. JTA transactions: `JTA`
 
-### 4.1. JTA quản lý những gì?
+### 4.1. What does JTA manage?
 
-**JTA (Jakarta Transactions)** cung cấp API và cơ chế quản lý transaction ở cấp ứng dụng/container. Thay vì mỗi repository tự mở và đóng transaction, **transaction manager** xác định ranh giới và cho phép nhiều thành phần tham gia cùng transaction.
+**JTA (Jakarta Transactions)** provides APIs and transaction management mechanisms at the application/container level. Instead of each repository opening and closing transactions itself, a **transaction manager** defines boundaries and allows multiple components to participate in the same transaction.
 
-Với JPA, persistence unit có kiểu `JTA` sẽ cung cấp entity manager làm việc trong transaction được quản lý bên ngoài `EntityTransaction`. JPA provider tham gia transaction để đồng bộ các thay đổi theo thời điểm transaction đó hoàn tất.
+With JPA, a persistence unit configured as `JTA` provides entity managers that operate inside transactions managed outside `EntityTransaction`. The JPA provider enlists in the transaction to synchronize changes when that transaction completes.
 
 ```text
 HTTP request / EJB invocation / service method
                 |
                 v
-  Container mở hoặc tham gia JTA transaction
+  Container starts or joins JTA transaction
                 |
        +--------+--------+
        |                 |
@@ -263,13 +263,13 @@ HTTP request / EJB invocation / service method
            commit / rollback
 ```
 
-JTA thường xuất hiện trong **Jakarta EE application server**. Spring cũng có thể quản lý transaction cho các service, nhưng annotation `@Transactional` của Spring không tự có nghĩa là JTA: Spring có thể dùng transaction manager cục bộ (`JpaTransactionManager`) hoặc transaction manager JTA, tùy cấu hình.
+JTA typically appears in **Jakarta EE application servers**. Spring can also manage transactions for services, yet Spring's `@Transactional` annotation does not automatically mean JTA: Spring can use a local transaction manager (`JpaTransactionManager`) or a JTA transaction manager, depending on configuration.
 
-**JTA không mặc nhiên yêu cầu nhiều database.** Nó có thể điều phối transaction chỉ có một tài nguyên. Khi nhiều tài nguyên đủ điều kiện (ví dụ các XA resource) cùng tham gia, transaction manager có thể phối hợp commit phân tán theo cơ chế thích hợp, thường gồm **two-phase commit (2PC)**. Điều này phụ thuộc khả năng của resource, driver, data source và cấu hình container; chỉ dùng `transaction-type="JTA"` không bảo đảm mọi tài nguyên tùy ý đều rollback cùng nhau.
+**JTA does not automatically require multiple databases.** It can coordinate a transaction involving only a single resource. When multiple eligible resources (such as XA resources) participate together, the transaction manager can coordinate a distributed commit using an appropriate protocol, commonly **two-phase commit (2PC)**. This depends on resource capabilities, drivers, data sources, and container configuration; merely setting `transaction-type="JTA"` does not guarantee arbitrary resources all roll back together.
 
-### 4.2. Cấu hình persistence unit JTA
+### 4.2. Configuring a JTA persistence unit
 
-Một persistence unit do Jakarta EE container quản lý có thể khai báo:
+A persistence unit managed by a Jakarta EE container can declare:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -283,17 +283,17 @@ Một persistence unit do Jakarta EE container quản lý có thể khai báo:
 </persistence>
 ```
 
-Trong đó:
+Here:
 
-- `transaction-type="JTA"` chỉ định rằng transaction được quản lý theo JTA.
-- `<jta-data-source>` tham chiếu đến **DataSource** mà container đã cấu hình và có thể tham gia transaction JTA. Tên `java:comp/env/jdbc/OrdersDS` là ví dụ JNDI; môi trường thực tế phải ánh xạ và cung cấp data source tương ứng.
-- Cấu hình connection pool, thông tin truy cập database và khả năng XA thường do server/container quản lý, thay vì nhúng trực tiếp các thuộc tính JDBC vào persistence unit.
+- `transaction-type="JTA"` specifies that transactions are managed via JTA.
+- `<jta-data-source>` references a **DataSource** configured by the container that can participate in JTA transactions. The name `java:comp/env/jdbc/OrdersDS` is an illustrative JNDI name; the real environment must map and supply the corresponding data source.
+- Connection pool settings, database credentials, and XA capabilities are usually managed by the server/container rather than embedding JDBC properties directly in the persistence unit.
 
-JTA không phải lựa chọn mà mọi ứng dụng Java SE mặc nhiên có sẵn. Nếu muốn dùng JTA trong Java SE, ứng dụng phải bổ sung và tích hợp một transaction manager thích hợp.
+JTA is not available out of the box in every plain Java SE application. If you want JTA in Java SE, the application must add and integrate an appropriate transaction manager.
 
-### 4.3. Ví dụ: Jakarta EE điều khiển transaction của service
+### 4.3. Example: Jakarta EE controlling a service's transaction
 
-Trong Jakarta EE hỗ trợ Enterprise Beans, một `@Stateless` session bean mặc định có transaction do container quản lý. Có thể khai báo `REQUIRED` một cách tường minh:
+In Jakarta EE with Enterprise Beans support, a `@Stateless` session bean uses container-managed transactions by default. `REQUIRED` can be declared explicitly:
 
 ```java
 package com.example;
@@ -313,24 +313,24 @@ public class InvoiceService {
     @TransactionAttribute(TransactionAttributeType.REQUIRED)
     public void createPair() {
         em.persist(new Invoice(
-                "Khách A", new BigDecimal("120000")));
+                "Customer A", new BigDecimal("120000")));
 
         em.persist(new Invoice(
-                "Khách B", new BigDecimal("85000")));
+                "Customer B", new BigDecimal("85000")));
     }
 }
 ```
 
-Khi client gọi `createPair()` **qua cơ chế quản lý của container**:
+When a client calls `createPair()` **through the container's management mechanism**:
 
-1. Nếu chưa có transaction, container mở transaction JTA mới trước khi gọi phương thức vì thuộc tính `REQUIRED`.
-2. Entity manager do `@PersistenceContext` cung cấp tham gia transaction của lời gọi.
-3. Các thay đổi được đồng bộ và transaction commit khi phương thức kết thúc thành công.
-4. Nếu lỗi dẫn đến rollback (ví dụ một unchecked system exception theo quy tắc EJB mặc định), container đánh dấu hoặc thực hiện rollback cho transaction.
+1. If no transaction is active, the container starts a new JTA transaction before calling the method because of the `REQUIRED` attribute.
+2. The entity manager supplied via `@PersistenceContext` joins the call's transaction.
+3. Changes are synchronized and the transaction commits when the method completes normally.
+4. If an error causes rollback (for instance, an unchecked system exception per default EJB rules), the container marks or performs rollback for the transaction.
 
-Trong phương thức service này, **không gọi `em.getTransaction().begin()`, `commit()` hay `em.close()`**. Entity manager được container quản lý và ranh giới transaction không nằm trong tay `EntityTransaction`.
+Inside this service method, **do not call `em.getTransaction().begin()`, `commit()`, or `em.close()`**. The entity manager is container-managed and transaction boundaries are not controlled via `EntityTransaction`.
 
-Một lựa chọn khác của Jakarta EE là dùng CDI cùng `jakarta.transaction.Transactional` để transaction interceptor quản lý ranh giới:
+Another option in Jakarta EE is using CDI with `jakarta.transaction.Transactional` so a transaction interceptor manages boundaries:
 
 ```java
 import jakarta.enterprise.context.ApplicationScoped;
@@ -350,11 +350,11 @@ public class InvoiceApplicationService {
 }
 ```
 
-Cơ chế `@Transactional` này cần runtime hỗ trợ Jakarta Transactions interceptor và phương thức phải được gọi qua đối tượng do container quản lý. Không nên tạo đối tượng service bằng `new` rồi kỳ vọng interceptor tự chạy.
+This `@Transactional` mechanism requires runtime support for the Jakarta Transactions interceptor, and the method must be invoked through a container-managed object. Do not instantiate the service with `new` and expect the interceptor to run automatically.
 
-### 4.4. Transaction lan truyền qua nhiều lớp nghiệp vụ
+### 4.4. Transaction propagation across business layers
 
-Trong JTA, transaction có thể **lan truyền** qua nhiều lời gọi service/repository được quản lý cùng ngữ cảnh. Ví dụ `checkout()` gọi service lưu đơn hàng và service cập nhật tồn kho:
+In JTA, a transaction can **propagate** across multiple service/repository calls managed in the same context. For example, `checkout()` calls a service saving an order and a service updating inventory:
 
 ```text
 CheckoutService.checkout()  [JTA transaction REQUIRED]
@@ -366,124 +366,124 @@ CheckoutService.checkout()  [JTA transaction REQUIRED]
             +-- em.find(stock)
             +-- stock.decrease(quantity)
     |
-    +-- Thành công: commit cả phần đơn hàng và tồn kho
-    +-- Thất bại: rollback các thao tác đã tham gia transaction
+    +-- Success: commits both order and inventory changes
+    +-- Failure: rolls back operations that participated in the transaction
 ```
 
-Điều kiện quan trọng: các thao tác đó **thực sự tham gia cùng một transaction**; chỉ việc đặt nhiều `@Transactional` hoặc nhiều `EntityManager` trong cùng ứng dụng không tự bảo đảm điều này nếu transaction mode, proxy/interceptor hoặc resource configuration không phù hợp.
+Crucial condition: those operations **must actually participate in the same transaction**; merely placing multiple `@Transactional` annotations or multiple `EntityManager` instances in an application does not guarantee this if transaction modes, proxies/interceptors, or resource configurations are misaligned.
 
-Trong Jakarta Transactions, các kiểu transaction thường gặp gồm:
+In Jakarta Transactions, common transaction types include:
 
-| `TxType` với `jakarta.transaction.Transactional` | Ý nghĩa |
+| `TxType` with `jakarta.transaction.Transactional` | Meaning |
 |---|---|
-| `REQUIRED` | Tham gia transaction đang có; nếu chưa có thì mở mới. |
-| `REQUIRES_NEW` | Tạm ngưng transaction hiện có (nếu có), tạo transaction mới cho phương thức rồi khôi phục transaction trước đó. |
-| `MANDATORY` | Bắt buộc phải có transaction hiện tại; nếu không có thì lỗi. |
-| `SUPPORTS` | Có transaction thì tham gia; không có thì chạy không có transaction. |
-| `NOT_SUPPORTED` | Chạy không có transaction; tạm ngưng transaction hiện tại nếu có. |
-| `NEVER` | Chỉ chạy khi không có transaction; có transaction hiện tại thì lỗi. |
+| `REQUIRED` | Joins an existing transaction; if none exists, starts a new one. |
+| `REQUIRES_NEW` | Suspends the current transaction (if any), creates a new transaction for the method, then resumes the prior transaction. |
+| `MANDATORY` | Requires an existing transaction; throws an error if none exists. |
+| `SUPPORTS` | Joins a transaction if present; runs without a transaction if none exists. |
+| `NOT_SUPPORTED` | Runs without a transaction; suspends the current transaction if one exists. |
+| `NEVER` | Runs only when no transaction is present; throws an error if a current transaction exists. |
 
-Các tên gần giống cũng xuất hiện trong EJB transaction attributes và Spring transaction propagation, nhưng annotation, mặc định và quy tắc rollback **không hoàn toàn giống nhau**. Khi dùng một framework cụ thể, cần đọc semantics của chính framework đó.
+Similar names also appear in EJB transaction attributes and Spring transaction propagation, yet the annotations, defaults, and rollback rules **are not identical**. When using a specific framework, read the semantics of that framework itself.
 
-### 4.5. Quy tắc rollback trong JTA
+### 4.5. Rollback rules in JTA
 
-Transaction manager không tự đoán mọi lỗi nghiệp vụ đều cần rollback. Tùy API:
+The transaction manager does not guess which business errors require rollback on its own. Depending on the API:
 
-- Với **`jakarta.transaction.Transactional`**, mặc định `RuntimeException` và các lớp con thường đánh dấu rollback; checked exception mặc định không tự kích hoạt rollback, trừ khi cấu hình `rollbackOn` hoặc đánh dấu rollback bằng API thích hợp.
-- Với **EJB container-managed transaction**, system exception thường dẫn đến rollback; application exception tuân theo quy tắc của `@ApplicationException` và thuộc tính `rollback`.
-- Khi muốn hủy transaction vì một điều kiện nghiệp vụ không được biểu diễn bằng exception thích hợp, ứng dụng có thể dùng API do container cung cấp để **đánh dấu transaction rollback-only**, như `EJBContext.setRollbackOnly()` trong EJB hoặc `TransactionSynchronizationRegistry.setRollbackOnly()` trong môi trường tương ứng.
+- With **`jakarta.transaction.Transactional`**, by default `RuntimeException` and subclasses mark rollback; checked exceptions do not trigger rollback automatically unless configured with `rollbackOn` or explicitly marked for rollback via an appropriate API.
+- With **EJB container-managed transactions**, system exceptions normally trigger rollback; application exceptions follow `@ApplicationException` rules and its `rollback` attribute.
+- To abort a transaction for a business condition not represented by an appropriate exception, the application can use a container-provided API to **mark the transaction rollback-only**, such as `EJBContext.setRollbackOnly()` in EJB or `TransactionSynchronizationRegistry.setRollbackOnly()` in corresponding environments.
 
-Không được trộn quy tắc rollback của EJB, Jakarta Transactions interceptor và Spring thành một mặc định chung.
+Do not blend rollback rules across EJB, Jakarta Transactions interceptors, and Spring into a single assumed default.
 
-## 5. So sánh `RESOURCE_LOCAL` và `JTA`
+## 5. Comparing `RESOURCE_LOCAL` and `JTA`
 
-| Tiêu chí | Resource-local | JTA |
+| Criterion | Resource-local | JTA |
 |---|---|---|
-| Ai quyết định bắt đầu/kết thúc? | Mã ứng dụng gọi `EntityTransaction.begin()/commit()/rollback()`. | Transaction manager; ranh giới thường khai báo bằng interceptor/EJB hoặc API JTA. |
-| Cấu hình JPA | `transaction-type="RESOURCE_LOCAL"`. | `transaction-type="JTA"`. |
-| API transaction ở tầng JPA | `em.getTransaction()`. | Không quản lý bằng `em.getTransaction()`. |
-| Môi trường phổ biến | Java SE, batch nhỏ, công cụ độc lập, ứng dụng muốn tự quản lý transaction. | Jakarta EE, hệ thống tích hợp transaction manager JTA. |
-| EntityManager | Thường do ứng dụng tạo bằng `emf.createEntityManager()` và tự đóng. | Thường được container cấp bằng `@PersistenceContext` và quản lý vòng đời. |
-| Phạm vi tài nguyên | Thường một tài nguyên dữ liệu gắn với entity manager. | Có khả năng điều phối nhiều tài nguyên tương thích nếu được cấu hình đúng. |
-| Tổ chức ranh giới nghiệp vụ | Đặt `try/catch` và `begin/commit/rollback` tại đơn vị công việc. | Đặt transaction boundary tại service/container; hỗ trợ transaction propagation. |
-| Độ phức tạp vận hành | Ít hạ tầng hơn, nhưng mã phải quản lý transaction và tài nguyên. | Có hạ tầng transaction manager, yêu cầu cấu hình data source/enlistment chính xác. |
-| Lựa chọn thích hợp | Tác vụ đơn giản với một database và chủ động kiểm soát vòng đời. | Nhiều service/cấu phần cùng tham gia một transaction hoặc cần cơ chế transaction do container điều phối. |
+| Who decides start/end? | Application code calls `EntityTransaction.begin()/commit()/rollback()`. | Transaction manager; boundaries usually declared via interceptor/EJB or JTA API. |
+| JPA configuration | `transaction-type="RESOURCE_LOCAL"`. | `transaction-type="JTA"`. |
+| Transaction API at JPA layer | `em.getTransaction()`. | Not managed via `em.getTransaction()`. |
+| Common environments | Java SE, small batch jobs, standalone tools, apps preferring manual transaction control. | Jakarta EE, systems integrating a JTA transaction manager. |
+| EntityManager | Usually created by app via `emf.createEntityManager()` and closed manually. | Usually provided by container via `@PersistenceContext` with container-managed lifecycle. |
+| Resource scope | Typically one data resource tied to the entity manager. | Capable of coordinating multiple compatible resources if properly configured. |
+| Structuring business boundaries | Place `try/catch` and `begin/commit/rollback` at the unit of work. | Place transaction boundaries at service/container; supports transaction propagation. |
+| Operational complexity | Less infrastructure, though code must manage transactions and resources. | Requires transaction manager infrastructure and accurate data source/enlistment setup. |
+| Suitable choice | Simple tasks against a single database with explicit lifecycle control. | Multiple services/components participating in one transaction or needing container-coordinated transactions. |
 
-**Không có quy tắc “cứ dùng Spring là JTA”.** Spring Data JPA/Spring Framework có thể mở transaction bằng `JpaTransactionManager` cho một persistence unit/database. Chỉ khi cấu hình transaction manager JTA tương ứng, transaction đó mới do JTA điều phối. Ngược lại, một application server Jakarta EE có thể cung cấp JTA ngay cả khi mã nghiệp vụ không gọi trực tiếp API JTA nào.
+**There is no rule that "using Spring means JTA".** Spring Data JPA/Spring Framework can open transactions using `JpaTransactionManager` for a single persistence unit/database. Only when a corresponding JTA transaction manager is configured is that transaction coordinated by JTA. Conversely, a Jakarta EE application server can provide JTA even when business code never calls any JTA API directly.
 
-## 6. Persistence context liên quan đến transaction như thế nào?
+## 6. How does the persistence context relate to transactions?
 
-Vì hai khái niệm dễ bị đánh đồng, nên cần xem sự khác nhau giữa persistence context và transaction trong hai cơ chế.
+Because these two concepts are easily conflated, it helps to examine how persistence contexts and transactions differ under both mechanisms.
 
-### 6.1. Resource-local và application-managed entity manager
+### 6.1. Resource-local and application-managed entity manager
 
-Với `EntityManager` do ứng dụng tạo từ `EntityManagerFactory`:
+With an application-created `EntityManager` from `EntityManagerFactory`:
 
 ```text
 em = emf.createEntityManager()
 |
-+-- Persistence context của em bắt đầu tồn tại
++-- em's persistence context begins existing
 |
 +-- tx.begin()
-|     +-- persist/find/modify entity
-|     +-- flush (có thể xảy ra tại các thời điểm phù hợp)
+|     +-- persist/find/modify entities
+|     +-- flush (may happen at appropriate points)
 +-- tx.commit()
 |
-+-- Có thể bắt đầu transaction khác với em còn mở
++-- Can start another transaction while em remains open
 |
-+-- em.close() -> kết thúc persistence context
++-- em.close() -> ends persistence context
 ```
 
-Một `EntityManager` có thể tồn tại qua nhiều transaction. Dù vậy, để quản lý tài nguyên và lỗi đơn giản, nhiều ứng dụng sử dụng **một entity manager cho một đơn vị công việc**. Mỗi lần mở một entity manager khác nhau thường có một persistence context khác nhau.
+One `EntityManager` can survive across multiple transactions. Even so, to keep resource and error handling simple, many applications use **one entity manager per unit of work**. Each separate entity manager typically has a separate persistence context.
 
-### 6.2. JTA và transaction-scoped persistence context
+### 6.2. JTA and transaction-scoped persistence context
 
-Trong Jakarta EE, `@PersistenceContext` mặc định cung cấp **transaction-scoped persistence context**. Context gắn với JTA transaction hiện hành, các thành phần được container quản lý có thể phối hợp làm việc trong cùng transaction, và context kết thúc theo vòng đời transaction.
+In Jakarta EE, `@PersistenceContext` defaults to providing a **transaction-scoped persistence context**. The context attaches to the active JTA transaction, container-managed components can collaborate within the same transaction, and the context ends according to the transaction lifecycle.
 
 ```text
-Container bắt đầu JTA transaction T1
+Container starts JTA transaction T1
     |
-    +-- Service A dùng EntityManager / persistence context tham gia T1
+    +-- Service A uses EntityManager / persistence context participating in T1
     |
-    +-- Service B tham gia T1, làm việc với persistence context theo quy tắc JPA
+    +-- Service B joins T1, working with persistence context per JPA rules
     |
-Container commit hoặc rollback T1
+Container commits or rolls back T1
     |
-Transaction-scoped persistence context kết thúc
+Transaction-scoped persistence context ends
 ```
 
-JPA còn hỗ trợ **extended persistence context** trong những mô hình container-managed thích hợp, chẳng hạn stateful session bean. Extended context có thể tồn tại qua nhiều transaction; đây là lựa chọn vòng đời persistence context, **không phải một transaction kéo dài qua nhiều request**. Cần thiết kế cẩn thận để tránh giữ nhiều entity managed và dữ liệu cũ quá lâu.
+JPA also supports **extended persistence contexts** in suitable container-managed models, such as stateful session beans. An extended context can live across multiple transactions; this is a persistence context lifecycle choice, **not a single transaction spanning multiple requests**. Careful design is needed to avoid holding too many managed entities and stale data for too long.
 
-Ngoài ra có loại **unsynchronized persistence context** (trong môi trường/API hỗ trợ) không tự tham gia transaction chỉ vì transaction đang hoạt động. Khi cần đồng bộ thay đổi vào JTA transaction, ứng dụng có thể phải gọi `em.joinTransaction()`. Với synchronized transaction-scoped persistence context thông dụng, container/provider thường thực hiện việc tham gia transaction phù hợp, không cần gọi thủ công.
+There is also an **unsynchronized persistence context** (in supporting environments/APIs) that does not automatically join an active transaction merely because one is running. To synchronize changes into a JTA transaction, the application may need to call `em.joinTransaction()`. With standard synchronized transaction-scoped persistence contexts, the container/provider normally handles enlistment automatically without manual calls.
 
-### 6.3. Khi nào SQL thực sự chạy?
+### 6.3. When does SQL actually execute?
 
-Xét đoạn mã:
+Consider the snippet:
 
 ```java
-em.persist(new Invoice("Khách C", new BigDecimal("95000")));
+em.persist(new Invoice("Customer C", new BigDecimal("95000")));
 em.flush();
-// Một lỗi nghiệp vụ xảy ra ở bước tiếp theo.
-// Transaction được rollback.
+// A business error occurs in the next step.
+// The transaction is rolled back.
 ```
 
-Sau `flush()`, câu lệnh `INSERT` có thể đã được thực thi và database có thể đã cấp ID, nhưng rollback sẽ hủy tác động của transaction chưa commit. `flush` không thay thế `commit` và cũng không bảo đảm transaction chắc chắn có thể commit; lỗi ràng buộc hoặc lỗi khác vẫn có thể phát sinh.
+After `flush()`, the `INSERT` statement may already have executed and the database may already have allocated an ID, yet rollback cancels the effect of the uncommitted transaction. `flush` does not replace `commit` and does not guarantee the transaction will succeed in committing; constraint or other errors can still arise.
 
-Ngay cả khi không gọi `flush()`, provider cũng có thể tự flush trước truy vấn hoặc khi commit tùy chế độ flush. Phân tích transaction cần dựa vào **ranh giới commit/rollback**, không dựa vào số lần gọi `persist()` hoặc thời điểm log SQL xuất hiện.
+Even without calling `flush()`, the provider can auto-flush before a query or at commit depending on the flush mode. Transaction analysis must rely on **commit/rollback boundaries**, not on the number of `persist()` calls or when SQL logs appear.
 
-## 7. Những nhầm lẫn và lỗi triển khai thường gặp
+## 7. Common misconceptions and implementation mistakes
 
-### 7.1. Dùng `getTransaction()` trên JTA EntityManager
+### 7.1. Calling `getTransaction()` on a JTA EntityManager
 
 ```java
-// Không phù hợp với entity manager kiểu JTA:
+// Invalid for a JTA entity manager:
 EntityTransaction tx = em.getTransaction();
 tx.begin();
 ```
 
-`getTransaction()` chỉ dùng cho resource-local entity manager. Gọi trên JTA entity manager sẽ gây lỗi `IllegalStateException` theo hợp đồng API. Hãy để container/JTA manager điều phối transaction hoặc sử dụng API JTA phù hợp với môi trường.
+`getTransaction()` is only for resource-local entity managers. Calling it on a JTA entity manager causes an `IllegalStateException` per the API contract. Let the container/JTA manager coordinate transactions or use the JTA API appropriate for the environment.
 
-### 7.2. Quên rollback khi dùng resource-local
+### 7.2. Forgetting rollback when using resource-local
 
 ```java
 tx.begin();
@@ -491,77 +491,77 @@ em.persist(entity);
 tx.commit();
 ```
 
-Đoạn mã trên không xử lý ngoại lệ. Nếu thao tác ghi hoặc `commit()` thất bại, transaction có thể vẫn hoạt động hoặc ở trạng thái cần xử lý. Cần bao quanh bằng `try/catch`, kiểm tra `tx.isActive()` rồi rollback, và đóng `EntityManager` bằng `finally` như ví dụ ở phần 3.
+The snippet lacks exception handling. If the write operation or `commit()` fails, the transaction may remain active or in a state requiring cleanup. Wrap with `try/catch`, check `tx.isActive()` then roll back, and close `EntityManager` in `finally` as shown in section 3.
 
-### 7.3. Đóng EntityManager do container quản lý
+### 7.3. Closing a container-managed EntityManager
 
-Trong Jakarta EE, `@PersistenceContext` thường inject entity manager do container quản lý. Không nên tự gọi `em.close()` trên đối tượng đó; vòng đời và sự tham gia transaction của nó do container xử lý. Ngược lại, với entity manager do chính mã Java SE tạo, ứng dụng có trách nhiệm đóng.
+In Jakarta EE, `@PersistenceContext` typically injects a container-managed entity manager. Do not call `em.close()` on that object yourself; its lifecycle and transaction participation are handled by the container. Conversely, for an entity manager created by Java SE code itself, the application is responsible for closing it.
 
-### 7.4. Dùng chung một EntityManager giữa nhiều thread
+### 7.4. Sharing one EntityManager across multiple threads
 
-`EntityManagerFactory` có thể chia sẻ trong ứng dụng. **`EntityManager` không được bảo đảm thread-safe**, nên không sử dụng một instance làm biến singleton chung cho các request song song. Container thường cung cấp cơ chế tham chiếu/proxy để các lời gọi dùng context đúng phạm vi.
+`EntityManagerFactory` can be shared within an application. **`EntityManager` is not guaranteed thread-safe**, so do not use a single instance as a shared singleton across concurrent requests. Containers typically supply references/proxies so calls use the properly scoped context.
 
-### 7.5. Nhầm một transaction JTA với mọi hệ thống bên ngoài
+### 7.5. Mistaking a JTA transaction for all external systems
 
-JTA có thể điều phối nhiều resource được enlist đúng cách, nhưng **không tự biến lời gọi REST/HTTP đến dịch vụ ngoài thành thao tác có thể rollback**. Nếu transaction database commit rồi service ngoài thất bại, cần thiết kế xử lý như outbox, idempotency hoặc saga, tùy yêu cầu nghiệp vụ.
+JTA can coordinate multiple properly enlisted resources, but **it does not automatically make REST/HTTP calls to external services rollbackable**. If a database transaction commits and an external service fails, patterns such as outbox, idempotency, or saga must be designed according to business requirements.
 
-Với hai database, phải kiểm tra cả khả năng XA, transaction manager, cấu hình datasource và enlistment. Hai kết nối JDBC độc lập được tạo tùy ý không tự nhiên nằm trong một transaction phân tán chỉ vì ứng dụng dùng JPA.
+With two databases, you must verify XA capabilities, transaction manager, datasource configuration, and enlistment. Two independent JDBC connections created arbitrarily do not naturally fall under a single distributed transaction just because the application uses JPA.
 
-### 7.6. Nhầm JPA entity lifecycle với transaction lifecycle
+### 7.6. Confusing JPA entity lifecycle with transaction lifecycle
 
-Sau rollback, đối tượng Java vẫn có thể đang giữ giá trị mới dù thay đổi database bị hủy. Tương tự, entity chuyển sang `detached` khi đóng persistence context không có nghĩa database đã rollback. Hai vòng đời liên quan nhưng không đồng nhất.
+After a rollback, a Java object may still hold new values even though database changes were discarded. Similarly, an entity becoming `detached` when the persistence context closes does not mean the database rolled back. The two lifecycles are related, not identical.
 
-### 7.7. Cho rằng transaction tự giải quyết cạnh tranh dữ liệu
+### 7.7. Assuming transactions alone solve data contention
 
-Cả RESOURCE_LOCAL và JTA đều phụ thuộc mức cô lập và khả năng khóa của database. Ví dụ, hai transaction cùng đọc một số dư hoặc số lượng tồn kho có thể gây **lost update** nếu không kiểm soát cạnh tranh. Các biện pháp JPA có thể gồm `@Version` để **optimistic locking** hoặc `LockModeType.PESSIMISTIC_WRITE` khi phù hợp; chúng giải quyết bài toán đồng thời, không thay thế lựa chọn transaction manager.
+Both `RESOURCE_LOCAL` and JTA depend on database isolation levels and locking capabilities. For example, two transactions concurrently reading a balance or inventory count can cause a **lost update** without concurrency control. JPA measures can include `@Version` for **optimistic locking** or `LockModeType.PESSIMISTIC_WRITE` when appropriate; they solve concurrency problems and do not substitute for choosing a transaction manager.
 
-### 7.8. Dùng transaction quá dài
+### 7.8. Using overly long transactions
 
-Một transaction dài giữ nhiều khóa, kết nối và tài nguyên hơn cần thiết, tăng rủi ro lock contention hoặc timeout. Nên đặt ranh giới transaction quanh **đơn vị nghiệp vụ cần tính nguyên tử**, tránh giữ transaction mở trong lúc chờ người dùng nhập liệu hoặc gọi mạng không cần thiết.
+A long transaction holds locks, connections, and resources longer than necessary, increasing the risk of lock contention or timeouts. Place transaction boundaries around the **business unit needing atomicity**, avoiding keeping transactions open during user input or unnecessary network calls.
 
-## 8. Chọn cơ chế và tổ chức lớp ứng dụng
+## 8. Choosing a mechanism and structuring application layers
 
-Một cách quyết định thực tế:
+A practical guide:
 
-- **Ứng dụng Java SE làm việc với một database:** `RESOURCE_LOCAL` thường đủ và dễ hiểu. Tập trung mã bắt đầu/commit/rollback transaction ở service hoặc một lớp điều phối đơn vị công việc để tránh repository nào cũng tự commit riêng.
-- **Ứng dụng Jakarta EE với nhiều bean/service cần chung transaction:** `JTA` và container-managed transaction thường tự nhiên hơn. Dùng `@TransactionAttribute` hoặc `jakarta.transaction.Transactional` theo loại thành phần đang chạy.
-- **Ứng dụng Spring dùng JPA:** xác định transaction manager thực tế (`JpaTransactionManager` hay `JtaTransactionManager`), thay vì suy luận từ `@Transactional`. Khi chỉ có một database, transaction manager cục bộ có thể là lựa chọn hợp lý; nhiều resource cần đánh giá hạ tầng và yêu cầu bảo đảm nhất quán.
-- **Nhiều database/resource yêu cầu atomic commit:** đánh giá JTA, XA và sự hỗ trợ của mọi resource liên quan; cân nhắc cả chi phí, timeout và tình huống lỗi phân tán.
+- **Java SE application working with one database:** `RESOURCE_LOCAL` is usually sufficient and easy to understand. Centralize transaction begin/commit/rollback in services or a unit-of-work coordinator so individual repositories do not commit independently.
+- **Jakarta EE application with multiple beans/services sharing a transaction:** `JTA` and container-managed transactions are usually more natural. Use `@TransactionAttribute` or `jakarta.transaction.Transactional` according to component type.
+- **Spring application using JPA:** identify the actual transaction manager (`JpaTransactionManager` vs `JtaTransactionManager`) rather than guessing from `@Transactional`. With a single database, a local transaction manager may be sensible; multiple resources require evaluating infrastructure and consistency guarantees.
+- **Multiple databases/resources requiring atomic commit:** evaluate JTA, XA, and support across all involved resources, weighing overhead, timeouts, and distributed failure modes.
 
-Ví dụ với hai repository, nếu mỗi repository dùng resource-local và tự commit trước khi trả về:
+For example, with two repositories, if each uses resource-local and commits before returning:
 
 ```text
 CheckoutService
-  +-- orderRepository.saveAndCommit()  -> commit thành công
-  +-- stockRepository.saveAndCommit()  -> thất bại
+  +-- orderRepository.saveAndCommit()  -> commit succeeds
+  +-- stockRepository.saveAndCommit()  -> fails
 ```
 
-Không còn cách rollback thao tác đã commit ở repository thứ nhất như một transaction đơn lẻ. Để đạt tính nguyên tử trong **cùng một database**, nên có một transaction chung bao quanh cả hai thao tác (có thể là resource-local được service điều phối hoặc transaction do framework quản lý). Khi sử dụng JTA với nhiều resource, các resource cũng phải tham gia chung transaction và được cấu hình đúng.
+There is no way to roll back the already-committed operation in the first repository as part of a single transaction. To achieve atomicity within **the same database**, a shared transaction must wrap both operations (either resource-local coordinated by the service or framework-managed). When using JTA across multiple resources, those resources must also enlist in the same transaction and be configured properly.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-check questions
 
-**1. `RESOURCE_LOCAL` có nghĩa là JPA không dùng database transaction?**  
-Không. Nó vẫn sử dụng transaction của tài nguyên database; chỉ khác ở việc ứng dụng trực tiếp gọi `EntityTransaction` để bắt đầu và kết thúc.
+**1. Does `RESOURCE_LOCAL` mean JPA does not use database transactions?**  
+No. It still uses the database resource's transaction; the difference is that the application directly calls `EntityTransaction` to start and end it.
 
-**2. Có thể gọi `em.getTransaction().commit()` trên entity manager được `@PersistenceContext` inject trong JTA không?**  
-Không. Với JTA entity manager, ranh giới transaction do container/JTA manager quản lý; `getTransaction()` không dành cho trường hợp này.
+**2. Can `em.getTransaction().commit()` be called on an entity manager injected via `@PersistenceContext` in JTA?**  
+No. For a JTA entity manager, transaction boundaries are managed by the container/JTA manager; `getTransaction()` is not meant for this case.
 
-**3. Hai phương thức service cùng đánh dấu `@Transactional` có chắc dùng chung transaction không?**  
-Không thể kết luận chỉ từ annotation. Cần xem đó là annotation của Jakarta Transactions hay Spring, kiểu propagation, cách gọi qua interceptor/proxy, cấu hình manager và việc resource tham gia transaction.
+**3. Are two service methods both annotated `@Transactional` guaranteed to share the same transaction?**  
+You cannot conclude that from the annotation alone. You must check whether it is Jakarta Transactions or Spring's annotation, propagation type, proxy/interceptor invocation, manager configuration, and resource enlistment.
 
-**4. `flush()` đã chạy thì rollback còn hiệu lực?**  
-Có. Flush đồng bộ SQL nhưng chưa commit transaction; database vẫn có thể rollback những thay đổi chưa được xác nhận.
+**4. If `flush()` has already run, does rollback still take effect?**  
+Yes. Flush synchronizes SQL but has not committed the transaction; the database can still roll back unconfirmed changes.
 
-**5. Dùng JTA có bắt buộc cấu hình XA không?**  
-Không phải mọi transaction JTA đều cần XA hoặc 2PC, nhất là khi chỉ có một resource. Nhưng khi cần atomic commit trên nhiều resource, phải xác định rõ khả năng tham gia distributed transaction và cấu hình thích hợp.
+**5. Does using JTA always require XA configuration?**  
+Not every JTA transaction requires XA or 2PC, especially with a single resource. However, when atomic commit across multiple resources is needed, distributed transaction participation and proper configuration must be verified.
 
-**6. Có thể tiếp tục sửa entity sau khi transaction kết thúc không?**  
-Phụ thuộc vào entity còn `managed` trong persistence context hay đã `detached`. Với transaction-scoped persistence context của container, context thường kết thúc cùng transaction; thay đổi object sau đó không được JPA tự theo dõi. Với application-managed entity manager còn mở, context có thể tồn tại qua nhiều transaction nhưng cần quản lý nhất quán trạng thái và tài nguyên.
+**6. Can an entity continue to be modified after a transaction ends?**  
+It depends on whether the entity remains `managed` in a persistence context or has become `detached`. With a container transaction-scoped persistence context, the context usually ends with the transaction; subsequent object edits are not automatically tracked by JPA. With an open application-managed entity manager, the context may survive across multiple transactions, though state and resource consistency must be managed carefully.
 
-## 10. Ghi nhớ mối quan hệ trong kiến trúc JPA
+## 10. Remembering the relationships in JPA architecture
 
-- **JPA provider và `EntityManager`** quản lý entity, persistence context, SQL phát sinh và việc đồng bộ thay đổi.
-- **RESOURCE_LOCAL** đặt quyền điều khiển transaction vào mã ứng dụng qua `EntityTransaction`.
-- **JTA** đặt quyền điều khiển transaction vào transaction manager và có thể hỗ trợ nhiều thành phần cùng tham gia một transaction.
-- **`commit` và `rollback`** quyết định số phận transaction; **`flush`** chỉ đồng bộ thay đổi và không thay thế commit.
-- **Một transaction cho một đơn vị công việc cần nguyên tử**, cùng với vòng đời entity manager, ranh giới service và cấu hình tài nguyên đúng đắn, là cơ sở để ứng dụng JPA lưu dữ liệu tin cậy.
+- **The JPA provider and `EntityManager`** manage entities, the persistence context, SQL generation, and change synchronization.
+- **RESOURCE_LOCAL** puts transaction control in application code via `EntityTransaction`.
+- **JTA** puts transaction control in a transaction manager and can support multiple components participating in one transaction.
+- **`commit` and `rollback`** decide the fate of the transaction; **`flush`** only synchronizes changes and never replaces commit.
+- **One transaction per atomic unit of work**, together with proper entity manager lifecycles, service boundaries, and resource configuration, forms the basis for reliable persistence in JPA applications.

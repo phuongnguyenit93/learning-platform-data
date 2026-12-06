@@ -1,415 +1,415 @@
-# Thiết lập tài liệu sự cố làm nơi tập hợp thông tin thống nhất
+# Establishing an Incident Document as a Single Source of Truth
 
-Trong quản lý sự cố dịch vụ (incident management), thời gian khôi phục không chỉ phụ thuộc vào việc tìm được lỗi kỹ thuật. Đội ứng phó còn phải biết **điều gì đã được xác nhận, ai đang thực hiện việc gì, quyết định nào đã được đưa ra và khi nào cần cập nhật tiếp theo**. Khi thông tin nằm rải rác trong kênh chat, cuộc gọi, dashboard, ticket và ghi chú cá nhân, một người mới vào ca trực rất khó phân biệt dữ kiện mới nhất với suy đoán đã lỗi thời.
+In service incident management, recovery time does not depend solely on finding the technical bug. The response team must also know **what has been confirmed, who is doing what, what decisions have been made, and when the next update is due**. When information is scattered across chat channels, calls, dashboards, tickets, and personal notes, someone joining a new shift struggles to distinguish the latest facts from outdated speculation.
 
-Một **tài liệu sự cố trung tâm** (canonical incident document, hay *incident record*) là nơi được mọi thành viên công nhận để nắm trạng thái xử lý hiện tại và lần theo bằng chứng, quyết định, hành động trong suốt sự cố. Đây là một năng lực nền tảng của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**: từ phát hiện và phân cấp ảnh hưởng, tổ chức Incident Command, điều tra và giảm thiểu, đến xác nhận khôi phục, truyền thông khẩn cấp và postmortem không đổ lỗi. Tài liệu trung tâm giúp các hoạt động đó dùng chung một tập thông tin có nguồn gốc, có chủ sở hữu và có mốc thời gian.
+A **central incident document** (canonical incident document, or *incident record*) is the place recognized by all members to grasp the current handling status and trace evidence, decisions, and actions throughout the incident. This is a foundational capability of the **DEVOPS_INCIDENT_MANAGEMENT** module: from detection and impact classification, organizing Incident Command, investigation and mitigation, to recovery verification, emergency communications, and blameless postmortems. The central document enables these activities to share a single set of information with clear provenance, owners, and timestamps.
 
-> **Nguyên tắc:** Có **một bản ghi điều phối được chỉ định là bản chuẩn** cho mỗi sự cố. Log, trace, dashboard, ticket và bản ghi triển khai vẫn là nguồn bằng chứng gốc; tài liệu sự cố dẫn tới các nguồn đó, diễn giải trạng thái đã kiểm chứng và ghi rõ phần chưa chắc chắn. Không nên sao chép toàn bộ log vào tài liệu rồi xem bản sao là dữ liệu gốc.
+> **Principle:** There is **one designated canonical coordination record** per incident. Logs, traces, dashboards, tickets, and deployment records remain the original sources of evidence; the incident document points to those sources, states the verified status, and clearly notes uncertainties. Do not copy entire logs into the document and treat the copy as source data.
 
-## 1. Mục tiêu học tập và kết quả cần đạt
+## 1. Learning Objectives and Expected Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Khởi tạo một tài liệu sự cố dùng chung ngay khi cần điều phối ứng phó, chọn nơi lưu trữ vẫn truy cập được khi hệ thống gặp sự cố.
-2. Thiết kế cấu trúc tài liệu để người đọc nắm được **tình trạng hiện tại trong khoảng một phút**, đồng thời truy vết được diễn biến quá khứ.
-3. Tách **sự kiện đã xác nhận**, **giả thuyết**, **hành động**, **quyết định** và **bằng chứng** để tránh biến suy đoán thành kết luận.
-4. Phân công trách nhiệm cập nhật, thiết lập nhịp đồng bộ với Incident Commander (IC) và nhóm truyền thông.
-5. Bảo toàn dấu thời gian, quyền truy cập và đường dẫn bằng chứng phục vụ bàn giao, xác nhận khôi phục và postmortem không đổ lỗi.
+1. Initialize a shared incident document as soon as response coordination is needed, choosing a storage location that remains accessible during a system outage.
+2. Structure the document so readers can grasp **the current situation in about one minute**, while still tracing past developments.
+3. Separate **confirmed facts**, **hypotheses**, **actions**, **decisions**, and **evidence** to avoid turning speculation into conclusions.
+4. Assign update responsibilities and establish a synchronization cadence with the Incident Commander (IC) and the communications team.
+5. Preserve timestamps, access permissions, and evidence links for handoffs, recovery verification, and blameless postmortems.
 
-## 2. Vì sao cần một nơi tập hợp thông tin thống nhất?
+## 2. Why Is a Single Unified Place for Information Needed?
 
-Giả sử cổng thanh toán đang trả nhiều lỗi HTTP 5xx. Trong kênh chat, một kỹ sư viết “có thể do deploy”; người khác nói “đã rollback”; trên dashboard, tỷ lệ lỗi vẫn cao; nhóm chăm sóc khách hàng lại nhận được tin “đã ổn”. Cả bốn thông tin có thể đúng tại **những thời điểm khác nhau**, nhưng nếu không kèm thời gian, nguồn và mức độ xác nhận, chúng tạo ra bốn cách hiểu về cùng một sự cố.
+Suppose the payment gateway is returning many HTTP 5xx errors. In the chat channel, one engineer writes "maybe due to deploy"; another says "rolled back"; on the dashboard, the error rate is still high; meanwhile, customer support receives a message saying "it's fine now." All four statements may be true at **different points in time**, yet without timestamps, sources, and confirmation levels, they create four conflicting understandings of the same incident.
 
-Tài liệu trung tâm giải quyết bốn câu hỏi thực dụng:
+A central document answers four practical questions:
 
-| Câu hỏi | Phần cần đọc trong tài liệu | Giá trị khi đang xử lý sự cố |
+| Question | Section to read in the document | Value during active incident handling |
 | --- | --- | --- |
-| **Hiện giờ hệ thống ra sao?** | Tóm tắt hiện tại, mức ảnh hưởng, trạng thái, lần cập nhật mới nhất | Giúp IC và các bên liên quan có cùng nhận định tại một thời điểm |
-| **Đội đang làm gì và ai phụ trách?** | Danh sách hành động, người chịu trách nhiệm, hạn kiểm tra lại | Hạn chế làm trùng hoặc để việc quan trọng không có người nhận |
-| **Vì sao đội chọn hướng xử lý này?** | Nhật ký quyết định và bằng chứng đi kèm | Cho phép ca sau hiểu bối cảnh, rủi ro và phương án quay lui |
-| **Có căn cứ nào để tuyên bố đã khôi phục?** | Tiêu chí phục hồi, số liệu kiểm chứng, người xác nhận | Tránh đóng sự cố chỉ vì lệnh rollback đã chạy xong |
+| **What is the state of the system right now?** | Current summary, impact level, status, latest update | Helps the IC and stakeholders share the same assessment at a given point in time |
+| **What is the team doing and who owns it?** | Action list, responsible owner, re-check deadline | Reduces duplicated work or critical tasks going unowned |
+| **Why did the team choose this direction?** | Decision log and supporting evidence | Allows the next shift to understand context, risks, and rollback options |
+| **What is the basis for declaring recovery?** | Recovery criteria, verification metrics, confirming owner | Prevents closing the incident merely because a rollback command finished running |
 
-### 2.1. “Một nguồn sự thật” có nghĩa gì?
+### 2.1. What Does "Single Source of Truth" Mean?
 
-Trong ngữ cảnh này, *single source of truth* là **quy ước điều phối**, không phải tuyên bố rằng một trang tài liệu có thể thay thế hệ thống quan trắc. Một tài liệu nên có:
+In this context, *single source of truth* is a **coordination convention**, not a claim that a document page can replace observability systems. A document should have:
 
-- **Một URL chuẩn và một mã sự cố duy nhất**, được ghim ở kênh ứng phó, ticket và lời mời họp; các bản sao nếu có phải trỏ về bản chuẩn.
-- **Một phần trạng thái hiện tại được duy trì chủ động**, để không buộc người đến sau đọc hàng trăm tin nhắn.
-- **Nhật ký diễn biến và quyết định có dấu thời gian**, để giải thích trạng thái đã thay đổi thế nào.
-- **Liên kết đến bằng chứng gốc**: dashboard với khoảng thời gian và bộ lọc xác định, truy vấn log, trace, lịch sử triển khai, thay đổi cấu hình, ticket khách hàng.
-- **Phân biệt mức độ chắc chắn**: quan sát xác nhận được khác với dự đoán về nguyên nhân gốc.
+- **One canonical URL and one unique incident ID**, pinned in the response channel, ticket, and meeting invite; any copies, if they exist, must point back to the canonical record.
+- **An actively maintained current-status section**, so latecomers are not forced to read hundreds of chat messages.
+- **A timestamped log of events and decisions**, to explain how the status evolved.
+- **Links to original evidence**: dashboards with defined time ranges and filters, log queries, traces, deployment history, configuration changes, and customer tickets.
+- **Clear distinction of certainty levels**: verified observations differ from guesses about the root cause.
 
-Kênh chat và cuộc gọi vẫn thích hợp để phối hợp tức thời. Bản cập nhật trạng thái công khai vẫn được viết cho khách hàng. Nhưng nếu giữa các kênh có thông tin mâu thuẫn về **trạng thái ứng phó hiện tại**, IC phải xác minh và làm rõ ở bản ghi chuẩn, sau đó cho các kênh khác dẫn lại thông tin đã thống nhất.
+Chat channels and calls remain appropriate for real-time coordination. Public status updates are still written for customers. However, if channels contain conflicting information about the **current response status**, the IC must verify and clarify it in the canonical record, and then have other channels reference the unified information.
 
-### 2.2. Phân biệt tài liệu sự cố với các hiện vật liên quan
+### 2.2. Distinguishing the Incident Document from Related Artifacts
 
-| Hiện vật | Vai trò chính | Cách liên kết với bản ghi sự cố |
+| Artifact | Primary role | How it links to the incident record |
 | --- | --- | --- |
-| Incident document | Điều phối sự cố đang diễn ra và lưu diễn biến | Là trang chuẩn; chứa tóm tắt, owner, timeline, decision log, action tracker |
-| Kênh chat/war room | Hỏi đáp, trao đổi nhanh, gọi người hỗ trợ | Ghim link tài liệu; chuyển quyết định và mốc quan trọng sang tài liệu |
-| Dashboard/alert/log/trace | Bằng chứng đo đạc, tín hiệu từ hệ thống | Đính link truy vấn, thời gian, bộ lọc và ảnh chụp cần thiết |
-| Runbook | Hướng dẫn thao tác đã chuẩn hóa | Dẫn link phiên bản được sử dụng và ghi lại khác biệt thực tế |
-| Status page/thông báo khách hàng | Truyền đạt ảnh hưởng và tiến độ phù hợp từng đối tượng | Dùng thông tin IC đã xác nhận; lưu thời điểm và link thông báo |
-| Postmortem | Phân tích sau sự cố và lập hành động phòng ngừa | Kế thừa timeline/bằng chứng từ tài liệu; kiểm chứng lại kết luận |
+| Incident document | Coordinate the ongoing incident and record developments | Is the canonical page; holds summary, owners, timeline, decision log, action tracker |
+| Chat channel / war room | Q&A, quick exchanges, paging helpers | Pin the document link; transfer decisions and key milestones into the document |
+| Dashboard / alert / log / trace | Measurement evidence and signals from the system | Attach query links, time ranges, filters, and necessary snapshots |
+| Runbook | Standardized operational instructions | Link the version used and record actual deviations |
+| Status page / customer notice | Communicate impact and progress tailored to each audience | Use IC-confirmed information; record publication time and notice link |
+| Postmortem | Post-incident analysis and preventive actions | Inherit timeline/evidence from the document; re-verify conclusions |
 
-## 3. Chuẩn bị trước khi sự cố xảy ra
+## 3. Preparation Before an Incident Occurs
 
-Khó có thể thiết kế quy trình tài liệu trong lúc mọi người đang cố khôi phục hệ thống. Đội vận hành nên thống nhất trước các thành phần sau:
+It is difficult to design a documentation workflow while everyone is trying to restore a system. The operations team should agree on the following components in advance:
 
-1. **Vị trí chuẩn và quyền truy cập:** một kho tài liệu hoặc công cụ quản lý sự cố mà IC, người ghi chép, kỹ sư trực và người truyền thông có thể truy cập. Cấp quyền xem/sửa theo vai trò; kiểm tra khả năng dùng qua thiết bị dự phòng hoặc tài khoản được phê duyệt.
-2. **Mẫu tài liệu dùng lại:** có các mục cố định, trường thời gian UTC, bảng hành động và bằng chứng; không bắt mọi người tự nhớ cấu trúc khi căng thẳng.
-3. **Quy tắc đặt mã và đặt tên:** chẳng hạn `INC-YYYYMMDD-NNN | <dịch vụ> | <triệu chứng>`. Mã cần duy nhất trong hệ thống thực tế; ví dụ này chỉ minh họa.
-4. **Vai trò và quyền chốt thông tin:** xác định ai có trách nhiệm cập nhật trạng thái, ai phê duyệt quyết định giảm thiểu và ai phát thông báo cho từng nhóm người nhận.
-5. **Kênh thay thế:** nếu công cụ tài liệu chính bị ảnh hưởng, dùng một vị trí dự phòng được quy định trước. Thông báo rõ bản nào là **bản đang có hiệu lực**, ghi thời điểm chuyển, sau khi hệ thống hồi phục hợp nhất thay đổi và đóng bản phụ.
-6. **Quy tắc bảo mật và lưu trữ:** tách phần được chia sẻ rộng khỏi thông tin nhạy cảm; có chính sách thời hạn giữ log, xử lý dữ liệu cá nhân, cơ chế kiểm toán và phân quyền.
+1. **Canonical location and access permissions:** a document repository or incident management tool accessible to the IC, scribe, on-call engineers, and communications owner. Grant view/edit access by role; verify usability from backup devices or approved accounts.
+2. **Reusable document template:** with fixed sections, UTC timestamp fields, action tables, and evidence sections; do not force people to recall structure under stress.
+3. **ID and naming conventions:** for example `INC-YYYYMMDD-NNN | <service> | <symptom>`. IDs must be unique in the real system; this example is illustrative only.
+4. **Roles and sign-off authority:** define who is responsible for updating status, who approves mitigation decisions, and who issues communications to each audience.
+5. **Fallback channel:** if the primary documentation tool is affected, use a pre-designated backup location. Clearly announce which record is **currently authoritative**, record the switchover time, and once the primary system recovers, merge changes and close the secondary copy.
+6. **Security and retention rules:** separate broadly shared sections from sensitive data; establish log retention periods, personal data handling, audit mechanisms, and access controls.
 
-Không cần đợi biết nguyên nhân để tạo tài liệu. Một báo động đủ khả năng dẫn đến điều phối nhiều người hoặc ảnh hưởng đáng kể tới dịch vụ đã là lý do hợp lý để mở bản ghi với trạng thái **đang điều tra**. Ngưỡng kích hoạt cụ thể tuân theo chính sách của tổ chức.
+There is no need to wait until the cause is known to create the document. An alert likely to require multi-person coordination or cause significant service impact is sufficient reason to open a record with status **investigating**. Specific declaration thresholds follow organizational policy.
 
-## 4. Cấu trúc tối thiểu của một tài liệu sống
+## 4. Minimum Structure of a Living Document
 
-Tài liệu nên có hai lớp: **bảng trạng thái ở đầu** để đọc nhanh và **nhật ký bất biến về mặt lịch sử** ở dưới để kiểm tra lại quá trình. “Bất biến” ở đây nghĩa là không âm thầm sửa sự kiện cũ để làm lịch sử trông hợp lý; các sai sót được chú thích đính chính rõ ràng, tùy khả năng version history của công cụ.
+The document should have two layers: a **status block at the top** for quick reading and an **historically immutable log** below for reviewing the progression. Here, "immutable" means not silently editing past events to make history look neat; errors are explicitly annotated with corrections, subject to the tool's version history capabilities.
 
-### 4.1. Khối nhận diện và trạng thái hiện tại
+### 4.1. Identification and Current Status Block
 
-Các trường hữu ích gồm:
+Useful fields include:
 
-| Trường | Ý nghĩa và cách ghi |
+| Field | Meaning and how to record |
 | --- | --- |
-| `Incident ID`, tiêu đề | Mã duy nhất; tên triệu chứng và dịch vụ, tránh khẳng định nguyên nhân chưa được xác minh |
-| `Status` | Ví dụ `INVESTIGATING`, `MITIGATING`, `MONITORING`, `RESOLVED`; tổ chức tự định nghĩa workflow cụ thể |
-| `Severity` | Mức ưu tiên/ảnh hưởng đang dùng theo chính sách của tổ chức; ghi cả lý do và thời điểm đổi mức |
-| `Detected at`, `Declared at` | Thời điểm phát hiện tín hiệu và thời điểm kích hoạt quy trình sự cố; hai mốc có thể khác nhau |
-| `Impact window` | Thời gian bắt đầu/kết thúc ảnh hưởng đã biết hoặc ước tính; ghi rõ `chưa xác nhận` nếu chưa đủ dữ liệu |
-| `Affected services/users` | Dịch vụ, hành trình người dùng, vùng, tỷ lệ lỗi hoặc phạm vi khách hàng bị tác động |
-| `IC`, `Scribe`, `Technical Lead`, `Comms` | Người phụ trách từng vai trò, kênh liên hệ và người thay ca khi có |
-| `Last updated`, `Next update` | Thời điểm bản tóm tắt được kiểm chứng lần gần nhất và mốc dự kiến cập nhật tiếp theo |
-| `Links` | Kênh xử lý, bridge call, dashboard, ticket, runbook và tài liệu thay thế nếu có |
+| `Incident ID`, title | Unique ID; symptom and service name, avoiding unverified claims of cause |
+| `Status` | E.g., `INVESTIGATING`, `MITIGATING`, `MONITORING`, `RESOLVED`; organizations define their own workflow |
+| `Severity` | Active priority/impact level per organizational policy; record reason and time of any severity change |
+| `Detected at`, `Declared at` | Time signal was detected and time incident process was activated; these two milestones may differ |
+| `Impact window` | Known or estimated impact start/end times; explicitly write `unconfirmed` if data is insufficient |
+| `Affected services/users` | Services, user journeys, regions, error rates, or impacted customer scope |
+| `IC`, `Scribe`, `Technical Lead`, `Comms` | Owner for each role, contact channel, and shift handoff replacement when applicable |
+| `Last updated`, `Next update` | Time the summary was last verified and expected time of the next update |
+| `Links` | Response channel, bridge call, dashboard, ticket, runbook, and fallback document if any |
 
-Nên dùng định dạng thời gian có múi giờ rõ ràng, ví dụ `2026-10-14 14:05 UTC` hoặc ISO 8601 `2026-10-14T14:05:00Z`. Nếu nhóm làm việc tại nhiều múi giờ, **UTC làm chuẩn** giúp tránh lệch timeline; có thể thêm giờ địa phương để tiện đọc. Không ghi `14:05` trần trụi khi dấu thời gian sẽ được dùng đối chiếu log.
+Use a timestamp format with an explicit timezone, such as `2026-10-14 14:05 UTC` or ISO 8601 `2026-10-14T14:05:00Z`. When teams operate across multiple timezones, **using UTC as the standard** prevents timeline skew; local time may be added for readability. Never write bare `14:05` when the timestamp will be used to correlate logs.
 
-Phần **tóm tắt hiện tại** nên trả lời ngắn gọn: hệ thống bị ảnh hưởng thế nào, điều gì đã được xác nhận, đang triển khai biện pháp gì, còn rủi ro nào và lần cập nhật kế tiếp khi nào. Chỉ cập nhật sau khi có tín hiệu hoặc quyết định mới; khi không có tiến triển, vẫn ghi “chưa có thay đổi được xác nhận” và thời điểm đánh giá tiếp.
+The **current summary** should briefly answer: how the system is affected, what has been confirmed, what actions are underway, what risks remain, and when the next update will be. Update only after new signals or decisions emerge; when there is no progress, still note "no confirmed changes" and the next evaluation time.
 
-### 4.2. Các bảng vận hành bên dưới phần tóm tắt
+### 4.2. Operational Tables Below the Summary
 
-**Timeline**: liệt kê phát hiện, điều tra, hành động, thay đổi trạng thái, cập nhật người dùng và kiểm chứng phục hồi. Ghi thời điểm sự kiện xảy ra (*event time*) tách khỏi thời điểm được nhập vào tài liệu (*recorded time*) nếu hai thời điểm khác nhau.
+**Timeline**: lists detection, investigation, actions, status changes, user updates, and recovery verification. Record when an event occurred (*event time*) separately from when it was entered into the document (*recorded time*) if the two differ.
 
-**Action tracker**: ghi việc cần làm và kết quả mong đợi; một hành động có một người chịu trách nhiệm chính, trạng thái, thời điểm cập nhật và cách xác nhận hoàn thành. Không đánh dấu `DONE` chỉ vì đã chạy một lệnh nếu kết quả chưa được quan sát.
+**Action tracker**: records tasks to do and expected outcomes; each action has one primary owner, status, update time, and completion verification method. Do not mark `DONE` merely because a command was run if the outcome has not been observed.
 
-**Decision log**: ghi người quyết định, thời điểm, các lựa chọn được cân nhắc, dữ kiện hỗ trợ, rủi ro và điều kiện đảo ngược. Những quyết định ảnh hưởng lưu lượng, dữ liệu hoặc khả năng khôi phục cần rõ người phê duyệt theo quy trình của tổ chức.
+**Decision log**: records who decided, when, options considered, supporting facts, risks, and rollback/reversal conditions. Decisions affecting traffic, data, or recoverability require clear approvers per organizational process.
 
-**Hypotheses & evidence**: mỗi giả thuyết có nguồn gốc, dấu hiệu ủng hộ/phản bác, mức tin cậy và cách kiểm tra tiếp. Có thể ghi `CHƯA XÁC NHẬN` thay vì ép mỗi giả thuyết thành `đúng/sai` quá sớm.
+**Hypotheses & evidence**: each hypothesis has an origin, supporting/refuting signals, confidence level, and next check. You may mark `UNCONFIRMED` rather than forcing every hypothesis to `true/false` prematurely.
 
-**Communications log**: đối tượng nhận, nội dung/tóm tắt đã được duyệt, kênh, thời điểm phát hành, người phụ trách và mốc tiếp theo. Không đưa suy đoán nguyên nhân lên thông báo khách hàng như một sự thật.
+**Communications log**: target audience, approved message/summary, channel, release time, responsible owner, and next update time. Do not present guesses about cause in customer notices as fact.
 
-**Recovery checks & follow-up**: tiêu chí đo được cho việc khôi phục, kết quả từng kiểm tra, người xác nhận; câu hỏi còn mở, việc cần theo dõi và link postmortem sau khi sự cố kết thúc.
+**Recovery checks & follow-up**: measurable criteria for recovery, results of each check, confirming owner; open questions, follow-up items, and postmortem link after the incident concludes.
 
-## 5. Phân vai để tài liệu luôn được cập nhật
+## 5. Assigning Roles to Keep the Document Up to Date
 
-| Vai trò | Trách nhiệm với tài liệu |
+| Role | Responsibility for the document |
 | --- | --- |
-| **Incident Commander (IC)** | Chỉ định bản chuẩn, thống nhất mức nghiêm trọng, ưu tiên và trạng thái; yêu cầu cập nhật ở các mốc quyết định; xác nhận thông tin đủ tin cậy trước khi công bố; quyết định bàn giao hoặc kết thúc theo quy trình |
-| **Scribe/Incident Recorder** | Duy trì tóm tắt, timeline, action tracker và decision log; ghi nguồn/người phát biểu; nhắc các owner xác nhận; đánh dấu các điểm chưa chắc chắn |
-| **Technical Lead/Operations Lead** | Cung cấp quan sát kỹ thuật, đánh giá tác động, đề xuất giảm thiểu và bằng chứng xác nhận; xác nhận hành động kỹ thuật và kết quả thực tế |
-| **Communications Lead** | Soạn và gửi thông báo đúng đối tượng, ghi lịch sử đã gửi; căn cứ vào phần trạng thái đã được IC thống nhất |
-| **Subject Matter Expert/Action Owner** | Cập nhật tiến độ việc mình nhận, liên kết log/trace/runbook, báo rủi ro và điều kiện kiểm chứng hoàn thành |
+| **Incident Commander (IC)** | Designates the canonical record, aligns severity, priority, and status; requests updates at decision milestones; verifies information reliability before publishing; decides handoff or closure per process |
+| **Scribe/Incident Recorder** | Maintains summary, timeline, action tracker, and decision log; records sources/speakers; prompts owners for confirmation; flags uncertainties |
+| **Technical Lead/Operations Lead** | Provides technical observations, impact assessments, mitigation proposals, and verification evidence; confirms technical actions and actual outcomes |
+| **Communications Lead** | Drafts and sends messages appropriate to each audience, logs sent history; relies on the IC-aligned status section |
+| **Subject Matter Expert/Action Owner** | Updates progress on assigned tasks, links logs/traces/runbooks, reports risks and completion verification conditions |
 
-Một người có thể kiêm nhiều vai trò trong sự cố nhỏ, nhưng **trách nhiệm phải được nêu rõ**. Nếu Scribe rời ca, IC cần chỉ định người tiếp quản. Nếu chưa có Scribe, IC ghi lại ít nhất các mốc quyết định, hành động và chủ sở hữu ngay khi chúng xảy ra; sau đó bổ sung chi tiết có chú thích thời điểm ghi nhận.
+One person may wear multiple hats during a small incident, but **responsibilities must be explicitly stated**. If the Scribe goes off shift, the IC must designate a replacement. If no Scribe is yet assigned, the IC records at least the decision milestones, actions, and owners as they happen, then fills in details later with recorded-time annotations.
 
-Đừng để việc ghi chép làm chậm thao tác cứu hệ thống. Có thể nói ngắn trong bridge: “Tôi triển khai rollback phiên bản X, bắt đầu 14:13 UTC, kiểm tra lỗi 5xx sau khi xong”; Scribe chịu trách nhiệm ghi, còn owner tập trung thao tác. Những quyết định có rủi ro cao vẫn cần xác nhận theo quy trình vận hành hiện hành.
+Do not let note-taking slow down system recovery actions. Someone can state briefly on the bridge: "I am starting rollback of version X, beginning 14:13 UTC, will check 5xx errors once done"; the Scribe records it while the owner focuses on execution. High-risk decisions still require confirmation under active operational procedures.
 
-## 6. Quy trình khởi tạo và sử dụng trong một sự cố
+## 6. Workflow for Initialization and Use During an Incident
 
-Các mốc dưới đây là **nhịp tham khảo**, không phải SLA bắt buộc. Điều chỉnh theo quy mô đội, mức nghiêm trọng và playbook nội bộ.
+The milestones below are a **reference cadence**, not a mandatory SLA. Adjust them to team size, severity, and internal playbooks.
 
-| Giai đoạn | Công việc | Kết quả quan sát được |
+| Phase | Tasks | Observable outcome |
 | --- | --- | --- |
-| **Ngay khi kích hoạt ứng phó** | IC hoặc trực vận hành tạo mã sự cố, bản ghi từ template, điền triệu chứng và thời điểm phát hiện; ghim URL trong kênh phối hợp | Mọi người biết bản nào là bản chuẩn |
-| **Những phút đầu** | Chỉ định IC/Scribe/Technical Lead; ghi severity tạm thời, các dịch vụ ảnh hưởng, nguồn alert; tạo link dashboard đúng khung thời gian | Phần đầu tài liệu đủ để người mới hiểu tình huống |
-| **Trong quá trình điều tra** | Cập nhật giả thuyết và bằng chứng, ghi action owner; liên kết trace/log; chốt từng quyết định giảm thiểu | Không lẫn quan sát với suy đoán, không bỏ sót việc quan trọng |
-| **Khi triển khai giảm thiểu** | Ghi điều kiện bắt đầu, rủi ro, phương án quay lui, thời điểm thao tác và phép đo trước/sau | Đánh giá được tác dụng thực tế của biện pháp |
-| **Khi theo dõi hồi phục** | Kiểm chứng từng chỉ số, hành trình người dùng và tồn đọng; ghi thời gian ổn định | Có căn cứ để chuyển sang `MONITORING`/`RESOLVED` |
-| **Khi bàn giao hoặc kết thúc** | Bổ sung trạng thái, việc chưa xong, owner, thời hạn, bằng chứng; liên kết postmortem | Ca tiếp theo và người phân tích sau sự cố có thể tiếp nối công việc |
+| **Immediately upon response activation** | IC or on-call creates incident ID, opens record from template, fills symptom and detection time; pins URL in coordination channel | Everyone knows which record is canonical |
+| **First few minutes** | Assign IC/Scribe/Technical Lead; record provisional severity, affected services, alert source; create dashboard link with fixed time range | Top of document is sufficient for newcomers to understand the situation |
+| **During investigation** | Update hypotheses and evidence, record action owners; link traces/logs; lock in each mitigation decision | Observations are not mixed with speculation; critical tasks are not missed |
+| **When deploying mitigation** | Record start conditions, risks, rollback plan, execution time, and before/after measurements | Actual effectiveness of the measure can be evaluated |
+| **During recovery monitoring** | Verify each metric, user journey, and backlog; record stability window | Objective basis exists to transition to `MONITORING`/`RESOLVED` |
+| **At handoff or closure** | Fill in final status, open items, owners, deadlines, evidence; link postmortem | Next shift and postmortem author can seamlessly continue work |
 
-Một vòng cập nhật điển hình diễn ra như sau:
+A typical update cycle proceeds as follows:
 
 ```mermaid
 flowchart TD
-    A[Phát hiện và tạo Incident ID] --> B[Tạo tài liệu chuẩn, gắn kênh phối hợp]
-    B --> C[IC và Scribe xác nhận tác động, mức độ, owner]
-    C --> D[Thu thập bằng chứng và ghi nhận giả thuyết]
-    D --> E[Ra quyết định, phân việc và ghi rõ tiêu chí kiểm chứng]
-    E --> F[Thực hiện, đo lại, cập nhật timeline]
-    F --> G{Đạt tiêu chí khôi phục?}
-    G -- Chưa --> D
-    G -- Có --> H[Theo dõi ổn định và xác nhận phạm vi tác động]
-    H --> I[Chốt trạng thái, bàn giao bằng chứng cho postmortem]
+    A[Detect signal and create Incident ID] --> B[Create canonical doc, pin in coordination channel]
+    B --> C[IC and Scribe confirm impact, severity, owners]
+    C --> D[Collect evidence and log hypotheses]
+    D --> E[Make decision, assign tasks, define verification criteria]
+    E --> F[Execute, re-measure, update timeline]
+    F --> G{Recovery criteria met?}
+    G -- No --> D
+    G -- Yes --> H[Monitor stability and confirm impact scope]
+    H --> I[Finalize status, hand off evidence to postmortem]
 ```
 
-### 6.1. Quy tắc cập nhật trong lúc xử lý
+### 6.1. Update Rules During Active Handling
 
-Để tài liệu đáng tin, nhóm cần thống nhất một giao thức ngắn:
+To keep the document trustworthy, the team needs a short agreed protocol:
 
-1. **Ai có quyền nói gì?** IC chốt trạng thái/mức độ, owner kỹ thuật xác nhận phép đo và hiệu lực thao tác, Comms Lead chịu trách nhiệm phiên bản thông báo. Scribe có thể ghi theo lời các vai trò nhưng phải nêu nguồn và dấu `chờ xác nhận` nếu chưa kiểm tra được.
-2. **Cập nhật khi nào?** Ngay sau các mốc như thay severity, xác định ảnh hưởng mới, bắt đầu/kết thúc giảm thiểu, phát hiện rủi ro, khôi phục và bàn giao; ngoài ra dùng nhịp định kỳ phù hợp, ví dụ 10–15 phút khi sự cố đang nóng.
-3. **Một bản cập nhật gồm gì?** `thời điểm` → `quan sát/tác động mới nhất` → `hành động và owner` → `điểm chưa rõ` → `mốc cập nhật tiếp theo`.
-4. **Nếu dữ liệu mâu thuẫn?** Đánh dấu `đang xác minh`, ghi nguồn của từng quan sát và giao người kiểm tra. Không âm thầm chọn số liệu có vẻ thuận lợi hơn.
-5. **Nếu đã viết sai?** Sửa phần tóm tắt hiện tại, thêm dòng “đính chính” trong timeline hoặc lịch sử thay đổi, ghi rõ thời gian và căn cứ; tận dụng lịch sử phiên bản của công cụ.
+1. **Who has authority to state what?** The IC locks status/severity, technical owners confirm measurements and action effectiveness, and the Comms Lead owns message versions. The Scribe may record statements from other roles but must cite the source and mark `pending confirmation` if unverified.
+2. **When to update?** Immediately after milestones such as severity change, newly confirmed impact, mitigation start/end, newly discovered risks, recovery, and handoff; otherwise follow an appropriate regular cadence, e.g., every 10–15 minutes during a hot incident.
+3. **What goes into an update?** `timestamp` → `latest observation/impact` → `actions and owners` → `unknowns` → `next update milestone`.
+4. **What if data conflicts?** Mark `verifying`, record the source of each observation, and assign someone to check. Never silently pick whichever metric looks more favorable.
+5. **What if something was written incorrectly?** Correct the current summary, add a "correction" line in the timeline or change history stating the time and basis; leverage the tool's version history.
 
-Một thông điệp ngắn phù hợp cho kênh nội bộ có thể là:
+A short message suitable for an internal channel might read:
 
-> `14:15 UTC | INVESTIGATING → MITIGATING. Đã xác nhận tỷ lệ HTTP 5xx của checkout tăng tại vùng Singapore; phạm vi người dùng ảnh hưởng đang được đo. Nhóm gateway bắt đầu rollback phiên bản v4.8.2 theo quyết định của IC. Chưa kết luận nguyên nhân gốc. Cập nhật tiếp dự kiến 14:25 UTC. Tài liệu chuẩn: [liên kết nội bộ].`
+> `14:15 UTC | INVESTIGATING → MITIGATING. Confirmed elevated checkout HTTP 5xx rate in Singapore region; affected user scope is being measured. Gateway team is starting rollback of v4.8.2 per IC decision. Root cause not yet concluded. Next update expected 14:25 UTC. Canonical doc: [internal link].`
 
-Thông điệp này xác định được tiến độ nhưng không khẳng định “rollback đã sửa lỗi” trước khi có số liệu. Nếu tổ chức có lịch cập nhật công khai riêng, ghi lịch đó và chủ sở hữu vào communications log.
+This message establishes progress without claiming "rollback fixed the bug" before metrics confirm it. If the organization has a separate public update schedule, record that schedule and its owner in the communications log.
 
-## 7. Mẫu tài liệu sự cố có thể dùng lại
+## 7. Reusable Incident Document Template
 
-Đây là **mẫu đề xuất** để điều chỉnh cho quy trình và công cụ cụ thể. Các mục còn thiếu thông tin phải ghi `Chưa xác nhận`, `Đang thu thập` hoặc `Không áp dụng`, tránh tự điền giá trị suy đoán.
+This is a **suggested template** to adapt to specific workflows and tools. Fields lacking information must say `Unconfirmed`, `Collecting`, or `N/A`—avoid filling in speculative values.
 
 ```markdown
-# INC-<YYYYMMDD-NNN> | <dịch vụ> | <triệu chứng>
+# INC-<YYYYMMDD-NNN> | <service> | <symptom>
 
-**Bản chuẩn:** <URL>; **Trạng thái:** INVESTIGATING
-**Severity:** <theo chính sách> (lý do: ...)
-**Phát hiện:** <YYYY-MM-DD HH:mm UTC>; **Khai báo sự cố:** <... UTC>
-**Cửa sổ ảnh hưởng:** <đã xác nhận/ước tính/chưa rõ>
-**IC:** <tên/kênh>; **Scribe:** <...>; **Technical Lead:** <...>
-**Comms Lead:** <...>; **Kênh ứng phó/bridge:** <liên kết>
-**Cập nhật lần cuối:** <... UTC>; **Cập nhật kế tiếp:** <... UTC>
+**Canonical record:** <URL>; **Status:** INVESTIGATING
+**Severity:** <per policy> (reason: ...)
+**Detected:** <YYYY-MM-DD HH:mm UTC>; **Incident declared:** <... UTC>
+**Impact window:** <confirmed/estimated/unknown>
+**IC:** <name/channel>; **Scribe:** <...>; **Technical Lead:** <...>
+**Comms Lead:** <...>; **Response channel/bridge:** <link>
+**Last updated:** <... UTC>; **Next update:** <... UTC>
 
-## Tóm tắt hiện tại
-- Triệu chứng và ảnh hưởng tới người dùng: <số liệu, phạm vi, nguồn>
-- Những gì đã xác nhận: <1–3 ý, có nguồn>
-- Đang làm: <hành động, owner, tình trạng>
-- Chưa rõ/rủi ro còn lại: <...>
-- Tiêu chí chuyển trạng thái tiếp theo: <...>
+## Current Summary
+- Symptom and user impact: <metrics, scope, source>
+- Confirmed facts: <1–3 points, with sources>
+- In progress: <action, owner, status>
+- Unknowns / remaining risks: <...>
+- Criteria for next status transition: <...>
 
-## Liên kết tham chiếu
-- Dashboard/alert: <URL, khoảng thời gian, bộ lọc>
-- Logs/traces: <URL truy vấn, time range>
-- Deployment/configuration changes: <URL, phiên bản>
-- Runbook: <URL/phiên bản>; Ticket/status page: <URL>
+## Reference Links
+- Dashboard/alert: <URL, time range, filters>
+- Logs/traces: <query URL, time range>
+- Deployment/configuration changes: <URL, version>
+- Runbook: <URL/version>; Ticket/status page: <URL>
 
 ## Timeline (UTC)
-| Event time | Recorded time | Sự kiện/quan sát | Loại | Nguồn |
+| Event time | Recorded time | Event/observation | Type | Source |
 | --- | --- | --- | --- | --- |
-| ... | ... | ... | Xác nhận / Chưa xác nhận | ... |
+| ... | ... | ... | Confirmed / Unconfirmed | ... |
 
-## Hành động
-| ID | Việc cần làm / kết quả mong đợi | Owner | Trạng thái | Hạn kiểm tra | Bằng chứng |
+## Actions
+| ID | Task / expected outcome | Owner | Status | Check deadline | Evidence |
 | --- | --- | --- | --- | --- | --- |
 | A1 | ... | ... | TODO/DOING/DONE/BLOCKED | ... UTC | ... |
 
-## Giả thuyết và kiểm chứng
-| Giả thuyết | Dấu hiệu ủng hộ/phản bác | Tin cậy | Kiểm tra tiếp/owner |
+## Hypotheses and Verification
+| Hypothesis | Supporting/refuting signals | Confidence | Next check/owner |
 | --- | --- | --- | --- |
-| ... | ... | Thấp/Vừa/Cao; chưa kết luận | ... |
+| ... | ... | Low/Med/High; inconclusive | ... |
 
-## Quyết định
-| Thời điểm UTC | Quyết định/người chốt | Bằng chứng và lý do | Rủi ro/điều kiện đảo ngược |
+## Decisions
+| Timestamp UTC | Decision/approver | Evidence and rationale | Risks/reversal conditions |
 | --- | --- | --- | --- |
 | ... | ... | ... | ... |
 
-## Nhật ký truyền thông
-| Thời điểm UTC | Đối tượng/kênh | Nội dung/link đã phát | Người duyệt/gửi | Lần tiếp |
+## Communications Log
+| Timestamp UTC | Audience/channel | Published content/link | Approver/sender | Next update |
 | --- | --- | --- | --- | --- |
 | ... | ... | ... | ... | ... |
 
-## Kiểm chứng khôi phục
-| Tiêu chí | Nguồn/khung đo | Kết quả | Owner xác nhận |
+## Recovery Verification
+| Criterion | Source/measurement window | Result | Confirming owner |
 | --- | --- | --- | --- |
-| ... | ... | PASS/FAIL/CHƯA XÁC NHẬN | ... |
+| ... | ... | PASS/FAIL/UNCONFIRMED | ... |
 
-## Bàn giao, việc còn mở và hậu kiểm
-- Trạng thái cuối cùng và thời điểm xác nhận: <...>
-- Phạm vi, thời gian ảnh hưởng đã biết và độ bất định: <...>
-- Công việc còn lại, owner, hạn: <...>
-- Bằng chứng cần giữ và quyền truy cập: <...>
-- Link postmortem/action items sau sự cố: <...>
+## Handoff, Open Items, and Post-Incident Review
+- Final status and confirmation time: <...>
+- Known impact scope, duration, and uncertainty: <...>
+- Remaining tasks, owners, deadlines: <...>
+- Evidence to retain and access permissions: <...>
+- Postmortem / follow-up action items link: <...>
 ```
 
-Mẫu không cần trở thành một biểu mẫu dài buộc điền đủ trước khi cứu hệ thống. Trong những phút đầu, chỉ cần mã sự cố, URL, thời gian, triệu chứng, người phụ trách, tình trạng hiện tại và link bằng chứng đầu tiên. Các bảng còn lại được điền dần khi dữ liệu xuất hiện.
+The template need not become a lengthy form requiring full completion before saving the system. In the first few minutes, only the incident ID, URL, timestamp, symptom, owners, current state, and first evidence link are needed. The remaining tables are filled in as data arrives.
 
-## 8. Cách ghi dữ kiện, giả thuyết, quyết định và bằng chứng
+## 8. How to Record Facts, Hypotheses, Decisions, and Evidence
 
-Một tài liệu có nhiều chữ nhưng thiếu nguồn sẽ làm giảm chất lượng điều tra. Mỗi thông tin quan trọng cần trả lời được: **Ai quan sát? Dựa trên nguồn nào? Ở khoảng thời gian nào? Đã xác nhận đến mức nào?**
+A wordy document without sources degrades investigation quality. Every important piece of information should answer: **Who observed it? Based on what source? Over what time range? To what degree is it confirmed?**
 
-### 8.1. Bốn loại phát biểu cần phân biệt
+### 8.1. Four Statement Types to Distinguish
 
-| Loại | Ví dụ đúng cách | Rủi ro nếu viết nhập nhằng |
+| Type | Proper example | Risk if written ambiguously |
 | --- | --- | --- |
-| **Dữ kiện đã xác nhận** | “Dashboard `checkout`, vùng Singapore, cửa sổ 14:05–14:10 UTC, ghi nhận 5xx trung bình 29% (link truy vấn)” | Số liệu thiếu cửa sổ/bộ lọc khó tái kiểm chứng |
-| **Giả thuyết** | “Có thể bản triển khai v4.8.2 làm tăng timeout; cần so sánh trace và cấu hình trước/sau deploy” | Tương quan theo thời gian bị biến thành kết luận nguyên nhân |
-| **Hành động** | “A3 – Hà kiểm tra trace timeout ở gateway, cập nhật trước 14:18 UTC” | Nhiệm vụ không owner hoặc không có kết quả mong đợi |
-| **Quyết định** | “14:13 UTC, IC duyệt rollback; căn cứ: tỷ lệ lỗi tăng sau deploy, có đường quay lại đã kiểm tra; rủi ro: mất tính năng mới” | Sau này không hiểu vì sao chọn biện pháp và ai chịu trách nhiệm |
+| **Confirmed fact** | "Dashboard `checkout`, Singapore region, window 14:05–14:10 UTC, shows average 5xx of 29% (query link)" | Numbers lacking window/filters are hard to re-verify |
+| **Hypothesis** | "Deployment v4.8.2 may have increased timeouts; need to compare traces and config pre/post-deploy" | Temporal correlation gets turned into causal conclusion |
+| **Action** | "A3 – Ha checks gateway timeout traces, update by 14:18 UTC" | Task lacks an owner or expected outcome |
+| **Decision** | "14:13 UTC, IC approves rollback; basis: error rate rose after deploy, tested rollback path exists; risk: loss of new feature" | Later no one knows why the measure was chosen or who approved it |
 
-Mức `Thấp/Vừa/Cao` cho giả thuyết là thang định tính để ưu tiên kiểm tra, **không phải xác suất định lượng** và không thay thế bằng chứng. Ghi cả dữ kiện phản bác một giả thuyết để tránh thiên kiến xác nhận. Khi giả thuyết bị loại, giữ dấu vết kết quả kiểm tra; đó là tri thức hữu ích cho postmortem.
+The `Low/Med/High` level for hypotheses is a qualitative scale to prioritize checks, **not a quantitative probability** and not a substitute for evidence. Record refuting data alongside supporting data to avoid confirmation bias. When a hypothesis is ruled out, keep the test result trail; it is valuable knowledge for the postmortem.
 
-### 8.2. Bằng chứng phải tái kiểm tra được
+### 8.2. Evidence Must Be Re-Verifiable
 
-Ví dụ một danh mục bằng chứng tốt:
+Example of a well-formed evidence inventory:
 
-| ID | Loại | Nguồn và phạm vi | Thu thập lúc (UTC) | Mức truy cập và mục đích |
+| ID | Type | Source and scope | Collected at (UTC) | Access level and purpose |
 | --- | --- | --- | --- | --- |
-| E1 | Dashboard | Tỷ lệ HTTP 5xx `checkout`, `region=sg`, 13:50–14:40 UTC, link truy vấn cố định | 14:10 | Nội bộ; đo tác động và hồi phục |
-| E2 | Distributed trace | Nhóm trace mẫu của request lỗi, link truy vấn có cùng time range; ID nhạy cảm đã che nếu xuất báo cáo | 14:12 | Hạn chế theo phân quyền; kiểm tra điểm timeout |
-| E3 | Lịch sử triển khai | Bản v4.8.2 tại 14:01 UTC và rollback về v4.8.1 tại 14:20 UTC, link hệ thống deploy | 14:23 | Nội bộ; so sánh thay đổi và thời điểm |
-| E4 | Synthetic checks | Kết quả kiểm thử luồng checkout theo vùng, 14:24–14:34 UTC, link job | 14:35 | Nội bộ; xác nhận giao dịch đầu cuối |
+| E1 | Dashboard | `checkout` HTTP 5xx rate, `region=sg`, 13:50–14:40 UTC, fixed query link | 14:10 | Internal; measure impact and recovery |
+| E2 | Distributed trace | Sample traces of failed requests, query link with same time range; sensitive IDs masked if exported | 14:12 | Role-restricted; inspect timeout point |
+| E3 | Deployment history | Release v4.8.2 at 14:01 UTC and rollback to v4.8.1 at 14:20 UTC, deploy system link | 14:23 | Internal; compare changes and timing |
+| E4 | Synthetic checks | Checkout flow test results by region, 14:24–14:34 UTC, job link | 14:35 | Internal; confirm end-to-end transactions |
 
-Tùy hệ thống, một URL dashboard có thể hiển thị dữ liệu thay đổi do downsampling, thay đổi retention hoặc khác quyền truy cập. Vì vậy, nếu cần giữ bằng chứng cho hậu kiểm, lưu **truy vấn, bộ lọc, khung thời gian, đơn vị, nhãn phiên bản và thời điểm thu thập**; kèm ảnh chụp hoặc bản export được phép lưu trữ. Không đưa token, cookie, mật khẩu, request body chứa dữ liệu cá nhân hoặc log chứa thông tin khách hàng vào trang được chia sẻ rộng. Khi cần lưu chi tiết nhạy cảm, dùng kho bằng chứng có quyền truy cập phù hợp và liên kết có kiểm soát.
+Depending on the system, a dashboard URL may show altered data over time due to downsampling, retention changes, or differing access permissions. Therefore, to preserve evidence for postmortem review, save **the query, filters, time range, units, version labels, and collection timestamp**, accompanied by an approved screenshot or export. Do not put tokens, cookies, passwords, request bodies containing personal data, or logs with customer details on a broadly shared page. When sensitive details must be retained, use an appropriately access-controlled evidence store and link it safely.
 
-Một timeline có tính kiểm toán tốt tránh các câu như “hồi nãy CPU lên cao” hoặc “sau đó đã sửa”. Hãy ghi `event time`, `recorded time`, vùng ảnh hưởng và đường dẫn. Nếu biết sự kiện lúc 14:05 nhưng tới 14:12 mới phát hiện, ghi cả hai mốc để tránh tưởng đội phản ứng từ 14:05.
+An auditable timeline avoids phrases like "earlier CPU spiked" or "fixed afterwards." Record `event time`, `recorded time`, affected region, and links. If an event occurred at 14:05 but was only discovered at 14:12, record both timestamps so readers do not assume the team was responding at 14:05.
 
-### 8.3. Quy tắc sửa dữ liệu khi phát hiện ghi nhầm
+### 8.3. Rules for Correcting Data When Mistakes Are Found
 
-Ví dụ ban đầu tài liệu ghi “toàn bộ người dùng bị ảnh hưởng”, sau đó dashboard theo region cho thấy chỉ có một vùng. Phần **tóm tắt hiện tại** được sửa thành “đã xác nhận ảnh hưởng tại vùng Singapore; các vùng còn lại chưa thấy tỷ lệ lỗi tăng trong khung quan sát”. Timeline thêm dòng: `14:18 UTC — Đính chính nhận định ban đầu về phạm vi; căn cứ E1`. Lịch sử này thể hiện quá trình cải thiện độ chính xác, không phải một lỗi cần che giấu.
+For example, suppose the document initially stated "all users affected," and a per-region dashboard later showed only one region was impacted. The **current summary** is updated to "confirmed impact in Singapore region; remaining regions show no elevated error rate within the observed window." The timeline adds a line: `14:18 UTC — Correction to initial scope assessment; based on E1`. This history demonstrates iterative refinement of accuracy, not an error to hide.
 
-## 9. Ví dụ xuyên suốt: tỷ lệ lỗi tăng sau triển khai
+## 9. End-to-End Example: Post-Deployment Error Rate Spike
 
-Tình huống **giả định**: dịch vụ `checkout-api` tại vùng Singapore có tỷ lệ HTTP 5xx tăng sau một lần triển khai. Đội kích hoạt quy trình ứng phó và dùng `INC-20261014-002` làm bản ghi chuẩn. Các thời gian và số đo sau đây chỉ phục vụ học tập, không phải dữ liệu sản xuất.
+**Hypothetical scenario:** service `checkout-api` in the Singapore region experiences an HTTP 5xx spike following a deployment. The team activates response procedures and uses `INC-20261014-002` as the canonical record. The timestamps and metrics below are for learning purposes only, not production data.
 
-### 9.1. Tóm tắt hiện tại tại thời điểm 14:15 UTC
+### 9.1. Current Summary as of 14:15 UTC
 
-> **INC-20261014-002 | checkout-api | HTTP 5xx tăng**  
-> **Trạng thái:** `MITIGATING` · **Severity:** `SEV-2` (giả định theo chính sách nội bộ)  
-> **Ảnh hưởng đã xác nhận:** tỷ lệ 5xx `checkout-api` ở `region=sg` trung bình khoảng 29% trong 14:05–14:10 UTC; cần tiếp tục đo tổng số request/giao dịch thất bại.  
-> **Đã biết:** triển khai v4.8.2 hoàn tất 14:01 UTC; trace mẫu cho thấy timeout ở đường gọi phụ trợ. Chưa có đủ bằng chứng để khẳng định deploy là nguyên nhân gốc.  
-> **Đang làm:** nhóm gateway thực hiện rollback về v4.8.1, do IC phê duyệt lúc 14:13 UTC.  
-> **Rủi ro:** lưu lượng có thể chưa trở về bình thường sau rollback; cần kiểm tra queue/backlog và giao dịch đầu cuối.  
-> **Cập nhật kế tiếp:** 14:25 UTC. **Bằng chứng:** E1, E2, E3.
+> **INC-20261014-002 | checkout-api | Elevated HTTP 5xx**  
+> **Status:** `MITIGATING` · **Severity:** `SEV-2` (hypothetical per internal policy)  
+> **Confirmed impact:** `checkout-api` 5xx rate in `region=sg` averaged ~29% during 14:05–14:10 UTC; continuing to measure total failed requests/transactions.  
+> **Known:** deployment v4.8.2 completed at 14:01 UTC; sample traces show timeouts on a downstream dependency call. Insufficient evidence yet to confirm deployment as root cause.  
+> **In progress:** gateway team executing rollback to v4.8.1, approved by IC at 14:13 UTC.  
+> **Risks:** traffic may not return to normal immediately after rollback; need to check queue/backlog and end-to-end transactions.  
+> **Next update:** 14:25 UTC. **Evidence:** E1, E2, E3.
 
-Phần tóm tắt này có giá trị vì chỉ ra điều đã quan sát và việc sắp diễn ra, thay vì viết “nguyên nhân là deploy, đang sửa”. Dù rollback thành công về thao tác, sự cố vẫn chưa được xem là khôi phục.
+This summary is valuable because it states what has been observed and what is happening next, rather than writing "cause is deploy, fixing now." Even if the rollback succeeds operationally, the incident is not yet considered recovered.
 
-### 9.2. Timeline minh họa
+### 9.2. Illustrative Timeline
 
-| Event time (UTC) | Recorded time (UTC) | Diễn biến | Bằng chứng/trạng thái |
+| Event time (UTC) | Recorded time (UTC) | Event | Evidence/status |
 | --- | --- | --- | --- |
-| 14:01 | 14:08 | Hệ thống deploy ghi nhận triển khai `gateway v4.8.2` hoàn tất | E3; xác nhận từ hệ thống deploy |
-| 14:05 | 14:06 | Alert phát hiện lỗi 5xx tăng bất thường ở `checkout-api`, vùng Singapore | E1; đã xác nhận có tăng lỗi |
-| 14:07 | 14:07 | IC mở tài liệu và chỉ định Scribe; phân loại tạm `SEV-2` | Nhật ký Incident Command |
-| 14:10 | 14:12 | Trace mẫu ghi nhận timeout trên đường gọi phụ trợ | E2; chưa kết luận nguyên nhân |
-| 14:13 | 14:14 | IC đồng ý rollback với phương án quay lại v4.8.2 nếu xuất hiện rủi ro khác | Decision D1 |
-| 14:20 | 14:21 | Hệ thống deploy xác nhận rollback về v4.8.1 hoàn tất | E3; mới xác nhận **thao tác**, chưa xác nhận **khôi phục** |
-| 14:24 | 14:25 | Tỷ lệ 5xx giảm dưới ngưỡng mục tiêu 1% và bắt đầu cửa sổ theo dõi ổn định | E1; chuyển `MONITORING` sau khi IC xác nhận |
-| 14:32 | 14:33 | Kiểm tra backlog/queue không còn tồn đọng bất thường | Dashboard hàng đợi; đã xác nhận |
-| 14:34 | 14:35 | 5xx dưới 1% liên tục 10 phút; kiểm thử giao dịch đầu cuối thành công | E1 và E4; đạt tiêu chí kiểm chứng |
-| 14:35 | 14:36 | IC xác nhận `RESOLVED`; giữ việc điều tra nguyên nhân cho postmortem | Quyết định D2 và báo cáo kết thúc |
+| 14:01 | 14:08 | Deploy system records `gateway v4.8.2` deployment completed | E3; confirmed from deploy system |
+| 14:05 | 14:06 | Alert detects anomalous 5xx spike on `checkout-api`, Singapore region | E1; error increase confirmed |
+| 14:07 | 14:07 | IC opens document and assigns Scribe; provisional classification `SEV-2` | Incident Command log |
+| 14:10 | 14:12 | Sample traces record timeouts on downstream dependency call | E2; cause not yet concluded |
+| 14:13 | 14:14 | IC approves rollback with fallback plan to return to v4.8.2 if new risk emerges | Decision D1 |
+| 14:20 | 14:21 | Deploy system confirms rollback to v4.8.1 completed | E3; **action** confirmed only, **recovery** not yet confirmed |
+| 14:24 | 14:25 | 5xx rate drops below 1% target threshold and stability monitoring window begins | E1; transition to `MONITORING` after IC confirmation |
+| 14:32 | 14:33 | Queue/backlog check shows no abnormal backlog remaining | Queue dashboard; confirmed |
+| 14:34 | 14:35 | 5xx below 1% continuously for 10 minutes; end-to-end transaction tests succeed | E1 and E4; verification criteria met |
+| 14:35 | 14:36 | IC confirms `RESOLVED`; defers root cause investigation to postmortem | Decision D2 and closure report |
 
-Mốc bắt đầu ảnh hưởng và số người dùng thực tế bị tác động vẫn có thể cần điều tra sau khi khôi phục. Không suy ra thời điểm ảnh hưởng chỉ từ thời điểm deploy; dựa trên telemetry và dữ liệu giao dịch. Trong ví dụ này, thời điểm phát hiện tăng lỗi 14:05 UTC **không tự động là** thời điểm request đầu tiên thất bại.
+Impact start time and actual number of affected users may still require investigation after recovery. Do not infer impact start solely from deployment time; rely on telemetry and transaction data. In this example, the 14:05 UTC error-spike detection time is **not automatically** the time the very first request failed.
 
-### 9.3. Hành động và quyết định minh họa
+### 9.3. Illustrative Actions and Decisions
 
-| ID | Nội dung | Owner | Trạng thái lúc 14:15 UTC | Kiểm chứng hoàn thành |
+| ID | Description | Owner | Status at 14:15 UTC | Completion verification |
 | --- | --- | --- | --- | --- |
-| A1 | Rollback gateway về v4.8.1 | Gateway Lead | `DOING` | Hệ thống deploy ghi nhận đúng phiên bản trên các instance mục tiêu |
-| A2 | Kiểm tra 5xx, độ trễ và tỷ lệ giao dịch thành công trước/sau rollback | On-call SRE | `DOING` | Biểu đồ có cùng region, route, khung thời gian; đạt ngưỡng và ổn định |
-| A3 | Kiểm tra queue/backlog và các request đã lỗi cần bù trừ | Payments SME | `TODO` | Không còn tồn đọng bất thường hoặc đã có kế hoạch xử lý rõ owner |
-| A4 | Phát thông tin nội bộ đã được IC xác nhận | Comms Lead | `TODO` | Có link hoặc mã thông điệp đã gửi, ghi thời điểm và người duyệt |
+| A1 | Rollback gateway to v4.8.1 | Gateway Lead | `DOING` | Deploy system confirms target version on target instances |
+| A2 | Check 5xx, latency, and transaction success rate pre/post-rollback | On-call SRE | `DOING` | Charts with identical region, route, time range; meets threshold and stabilizes |
+| A3 | Inspect queue/backlog and failed requests needing reconciliation | Payments SME | `TODO` | No abnormal backlog remains or remediation plan has clear owner |
+| A4 | Send IC-confirmed internal update | Comms Lead | `TODO` | Link or ID of sent message exists, with timestamp and approver recorded |
 
-**Quyết định D1, 14:13 UTC:** IC duyệt rollback v4.8.2 về v4.8.1 vì đây là biện pháp có thể đảo ngược đã được đội gateway đánh giá, trong bối cảnh lỗi tăng ngay sau thay đổi. Giả thuyết deploy gây lỗi **chưa được xác nhận**; mục tiêu trước mắt là giảm tác động. Rủi ro được ghi nhận: mất chức năng mới của v4.8.2, phải theo dõi tính tương thích và queue. Điểm kiểm chứng: trạng thái triển khai, chỉ số 5xx, synthetic checks và backlog. Tất cả liên kết về E1–E4.
+**Decision D1, 14:13 UTC:** IC approves rolling back v4.8.2 to v4.8.1 because it is a reversible action already evaluated by the gateway team, given errors rose immediately after the change. The hypothesis that the deploy caused the error is **unconfirmed**; the immediate goal is impact reduction. Recorded risks: losing new v4.8.2 functionality, need to monitor compatibility and queues. Checkpoints: deployment status, 5xx metrics, synthetic checks, and backlog. All linked to E1–E4.
 
-**Quyết định D2, 14:35 UTC:** IC xác nhận đóng giai đoạn ứng phó chủ động sau khi lỗi dưới ngưỡng 1% liên tục 10 phút, synthetic checkout thành công và backlog không còn bất thường. Vẫn tạo mục follow-up xác định nguyên nhân gốc và đánh giá giao dịch thất bại. Quyết định đóng không đồng nghĩa kết luận chắc chắn về nguyên nhân.
+**Decision D2, 14:35 UTC:** IC confirms closing the active response phase after errors stay below the 1% threshold for 10 consecutive minutes, synthetic checkout passes, and backlog shows no anomalies. Follow-up items are still created to determine root cause and assess failed transactions. Closing the response does not imply a definitive conclusion on root cause.
 
-### 9.4. Bài học rút ra từ ví dụ
+### 9.4. Takeaways from the Example
 
-- Sự kiện “rollback hoàn tất” khác sự kiện “người dùng đã sử dụng dịch vụ bình thường”. Phần *recovery checks* phải chứng minh điều thứ hai.
-- Động thái deploy trước sự cố là một bằng chứng về thời gian, chưa đủ chứng minh quan hệ nhân quả.
-- Việc giữ cả giả thuyết lẫn dữ kiện phản bác giúp postmortem xem lại lập luận mà không quy lỗi cá nhân.
-- IC, người vận hành và Comms Lead có thể đọc cùng một tóm tắt nhưng dùng phần dữ liệu phù hợp với nhiệm vụ của mình.
+- "Rollback completed" is a different event from "users are using the service normally." *Recovery checks* must prove the latter.
+- A deployment preceding an incident is temporal evidence, insufficient by itself to prove causation.
+- Retaining both hypotheses and refuting data lets the postmortem review reasoning without blaming individuals.
+- The IC, operators, and Comms Lead can read the same summary and extract the data relevant to their respective duties.
 
-## 10. Điều kiện để chuyển sang theo dõi và xác nhận khôi phục
+## 10. Criteria for Moving to Monitoring and Confirming Recovery
 
-Đặt tiêu chí kiểm chứng **trước hoặc ngay khi thực hiện hành động giảm thiểu** sẽ giảm nguy cơ tự tuyên bố thành công. Một tập điều kiện tham khảo cho dịch vụ API gồm:
+Setting verification criteria **before or immediately upon taking mitigation action** reduces the risk of prematurely declaring success. Reference criteria for an API service include:
 
-| Lớp kiểm chứng | Câu hỏi | Ví dụ phép đo |
+| Verification layer | Question | Example measurements |
 | --- | --- | --- |
-| Hạ tầng/triển khai | Phiên bản và cấu hình mục tiêu đã áp dụng đủ chưa? | Trạng thái deploy trên mọi instance, số pod healthy |
-| Chỉ số dịch vụ | Lỗi, độ trễ và lưu lượng đã trở về ngưỡng cho phép chưa? | HTTP 5xx, p95 latency, request rate theo vùng/route |
-| Trải nghiệm người dùng | Luồng quan trọng có chạy trọn vẹn không? | Synthetic transaction, canary và xác nhận từ support nếu phù hợp |
-| Dữ liệu/tồn đọng | Có request mất, job treo, queue tăng hay giao dịch cần đối soát không? | Backlog, dead-letter queue, trạng thái xử lý bù trừ |
-| Duy trì ổn định | Các chỉ số có ổn định đủ lâu để tránh hồi phục giả không? | Cửa sổ quan sát theo runbook, ví dụ 10 phút nếu được phê duyệt |
+| Infrastructure/deployment | Have the target version and config been applied everywhere? | Deploy status across all instances, healthy pod count |
+| Service metrics | Have errors, latency, and traffic returned to acceptable thresholds? | HTTP 5xx, p95 latency, request rate by region/route |
+| User experience | Do critical flows run end-to-end? | Synthetic transactions, canary, and support confirmation if appropriate |
+| Data/backlog | Are there dropped requests, stuck jobs, growing queues, or transactions needing reconciliation? | Backlog, dead-letter queue, compensating processing status |
+| Sustained stability | Have metrics stayed stable long enough to rule out false recovery? | Observation window per runbook, e.g., 10 minutes if approved |
 
-Ngưỡng “dưới 1% trong 10 phút” ở ví dụ trên **chỉ là giả định**; trên thực tế dùng SLO, đường cơ sở và runbook đã được phê duyệt. Nếu kết quả kiểm thử trái ngược giữa các vùng, ghi rõ vùng chưa đạt và tiếp tục điều phối. Việc chuyển `MONITORING` hay `RESOLVED` theo thẩm quyền của IC và quy trình của tổ chức, có người xác nhận và dấu thời gian.
+The "below 1% for 10 minutes" threshold in the example above is **hypothetical only**; in practice, use approved SLOs, baselines, and runbooks. If test results diverge across regions, note the unrecovered region and continue coordinating. Transitions to `MONITORING` or `RESOLVED` follow IC authority and organizational process, with a named confirmer and timestamp.
 
-Khi phát hiện hậu quả tồn đọng (ví dụ giao dịch cần đối soát), cần ghi phạm vi, rủi ro và người tiếp tục xử lý. Một số tổ chức duy trì incident mở đến khi phần tác động này được giải quyết; tổ chức khác chuyển thành công việc theo dõi độc lập. Dù cách nào, tài liệu phải thể hiện chính xác điều còn mở thay vì ghi “không còn vấn đề” khi chưa có bằng chứng.
+When lingering consequences are discovered (e.g., transactions needing reconciliation), record the scope, risk, and follow-up owner. Some organizations keep the incident open until this impact is resolved; others convert it into a separate tracked work item. Either way, the document must accurately reflect what remains open rather than stating "no further issues" without evidence.
 
-## 11. Bàn giao ca, truyền thông và hậu kiểm
+## 11. Shift Handoff, Communications, and Post-Incident Review
 
-### 11.1. Gói bàn giao một màn hình
+### 11.1. One-Screen Handoff Package
 
-Một Scribe mới hoặc IC nhận ca cần thấy ngay:
+An incoming Scribe or IC needs to see immediately:
 
-- **Trạng thái và tác động hiện tại** (đã xác nhận đến đâu, số liệu cập nhật lúc nào).
-- **Ba ưu tiên tiếp theo**, owner và thời hạn/điểm kiểm tra; điểm đang chặn hoặc cần phê duyệt.
-- **Những quyết định đã chốt**, điều kiện đảo ngược và liên kết bằng chứng liên quan.
-- **Những rủi ro hoặc giả thuyết chưa xác minh**, đặc biệt là điều có thể làm tái phát sự cố.
-- **Lịch truyền thông sắp tới**, người duyệt/gửi và kênh liên hệ.
+- **Current status and impact** (what is confirmed so far, when metrics were last updated).
+- **Top three next priorities**, owners, and deadlines/checkpoints; any blockers or needed approvals.
+- **Locked decisions**, reversal conditions, and links to supporting evidence.
+- **Unverified risks or hypotheses**, especially anything that could cause the incident to recur.
+- **Upcoming communications schedule**, approver/sender, and contact channels.
 
-Người giao ca cập nhật phần đầu tài liệu, người nhận ca đọc lại các mục hành động và xác nhận nhận quyền điều phối trên kênh ứng phó. Nếu dùng kênh dự phòng do lỗi công cụ chính, phải ghi rõ bản ghi nào đang hiệu lực và thời điểm hợp nhất trở lại để tránh tình trạng hai nguồn trạng thái khác nhau.
+The outgoing shift updates the top of the document; the incoming shift reads back the action items and confirms taking over coordination in the response channel. If a fallback channel was used due to primary tool failure, explicitly state which record is authoritative and when consolidation back to the primary will occur to avoid two diverging sources of status.
 
-### 11.2. Kết nối với truyền thông khẩn cấp
+### 11.2. Connecting to Emergency Communications
 
-Không phải mọi nội dung kỹ thuật đều nên chia sẻ với mọi đối tượng. Phần sự thật chung vẫn là cùng một bộ dữ kiện; **cách diễn đạt, mức chi tiết và quyền truy cập** khác nhau:
+Not all technical details should be shared with every audience. The underlying facts remain the same set of data; **phrasing, level of detail, and access permissions** differ:
 
-| Đối tượng | Thông tin cần thiết | Điều cần tránh |
+| Audience | Required information | What to avoid |
 | --- | --- | --- |
-| Đội ứng phó | Triệu chứng, bằng chứng kỹ thuật, hành động, rủi ro, owner | Ngôn ngữ khẳng định quá sớm hoặc log không có ngữ cảnh |
-| Lãnh đạo/đơn vị liên quan | Mức tác động, ưu tiên, quyết định cần hỗ trợ, mốc cập nhật | Số liệu không có nguồn hoặc ETA khôi phục chưa kiểm chứng |
-| Khách hàng | Chức năng bị ảnh hưởng, tình trạng xử lý, giải pháp tạm nếu có, lịch cập nhật | Chi tiết nhạy cảm, quy kết nguyên nhân chưa xác nhận, lời hứa thời gian thiếu căn cứ |
+| Response team | Symptoms, technical evidence, actions, risks, owners | Premature definitive claims or contextless log dumps |
+| Leadership / stakeholders | Impact level, priority, decisions needing support, update cadence | Unsourced numbers or unverified recovery ETAs |
+| Customers | Affected functionality, handling status, workarounds if any, update schedule | Sensitive details, unconfirmed cause attribution, unfounded time promises |
 
-Communications log không chỉ là nơi dán bản nháp. Cần phân biệt **đã gửi**, **đang duyệt** và **dự kiến gửi**, cùng thời điểm, người chịu trách nhiệm và bản nội dung chính thức. Nếu gửi thông tin sai, ghi bản đính chính và người nhận để bảo đảm người đọc không tiếp tục dựa trên phiên bản lỗi thời.
+The communications log is not just a scratchpad for drafts. Distinguish **sent**, **pending approval**, and **scheduled**, along with timestamp, owner, and the official published text. If inaccurate information was sent, log the correction and recipients so readers do not continue relying on an outdated version.
 
-### 11.3. Dữ liệu đầu vào cho postmortem không đổ lỗi
+### 11.3. Inputs for a Blameless Postmortem
 
-Sau khi khôi phục, tài liệu là nguyên liệu để dựng timeline và phân tích hệ thống: alert có phát hiện sớm không, quyết định có đủ dữ kiện không, runbook có hỗ trợ không, vì sao hàng rào kỹ thuật không chặn được tác động. Khi viết hậu kiểm, tránh các kết luận như “kỹ sư A gây ra sự cố” nếu chưa phân tích ngữ cảnh và điều kiện hệ thống. Một diễn đạt có ích hơn là: “Quy trình triển khai chưa kiểm tra ràng buộc timeout ở tuyến phụ trợ, khiến thay đổi có thể đi vào sản xuất mà không phát hiện sai khác”. Kết luận đó vẫn phải được đối chiếu bằng chứng; tài liệu live **không tự động xác lập root cause**.
+After recovery, the document provides the raw material to build the timeline and analyze the system: did alerts detect early enough, did decisions have sufficient data, did the runbook help, and why did technical guardrails fail to block the impact? When writing the post-incident review, avoid conclusions such as "Engineer A caused the incident" without analyzing system context and conditions. A more useful framing is: "The deployment pipeline did not validate timeout constraints on the downstream path, allowing the change to reach production without detecting the mismatch." That conclusion must still be checked against evidence; the live document **does not automatically establish root cause**.
 
-Tại thời điểm kết thúc ứng phó, đóng băng hoặc lưu phiên bản các thông tin cốt lõi, giữ link đến bằng chứng theo thời hạn retention, ghi owner cho mọi hành động cải tiến và link postmortem. Khi tài liệu và postmortem khác nhau do tìm ra dữ kiện mới, postmortem nên chỉ rõ điều đã được điều chỉnh và bằng chứng bổ sung.
+At response closure, freeze or version the core information, preserve evidence links according to retention policy, assign owners to all improvement actions, and link the postmortem. When the live document and the postmortem differ because new facts emerged, the postmortem should explicitly note what was revised and with what additional evidence.
 
-## 12. Các lỗi thường gặp và cách khắc phục
+## 12. Common Pitfalls and How to Fix Them
 
-| Dấu hiệu | Hệ quả | Cách sửa |
+| Symptom | Consequence | Fix |
 | --- | --- | --- |
-| Mỗi nhóm giữ một bản ghi riêng không có link chuẩn | Trạng thái xung đột và khó bàn giao | Ghim một URL chuẩn; các bản khác trỏ về đó, ghi quy tắc chuyển sang bản dự phòng |
-| Tài liệu chỉ gồm lịch sử chat dán lại | Người đọc không biết tình trạng hiện giờ | Giữ khối “Tóm tắt hiện tại” ở đầu và cập nhật sau mỗi mốc quan trọng |
-| Viết “đã tìm thấy nguyên nhân” chỉ vì lỗi xuất hiện sau deploy | Lập luận dễ sai, ảnh hưởng quyết định | Chuyển sang giả thuyết và liệt kê bằng chứng kiểm chứng/phản bác |
-| Quyết định không có owner hoặc thời gian | Không thể truy trách nhiệm vận hành hay đánh giá hiệu quả | Bổ sung IC/người quyết định, thời điểm, lý do, điều kiện quay lui |
-| Bằng chứng là ảnh chụp mất nhãn trục, không biết khung giờ | Khó tái hiện quan sát | Lưu link truy vấn, bộ lọc, múi giờ, đơn vị đo và thời điểm thu thập |
-| Lệnh giảm thiểu thành công nên đóng incident ngay | Người dùng có thể vẫn bị ảnh hưởng | Xác nhận chỉ số, luồng người dùng, dữ liệu tồn đọng và cửa sổ ổn định |
-| Dán log có token/PII lên trang chia sẻ rộng | Rò rỉ thông tin nhạy cảm | Giữ bản nhạy cảm ở kho được phân quyền, chỉ đưa metadata/link an toàn |
-| Không ghi lại đính chính | Lịch sử trông mâu thuẫn, khó tin cậy | Sửa trạng thái hiện tại và thêm dòng đính chính có thời gian/bằng chứng |
-| Không có người ghi chép khi IC đổi ca | Quyết định và hành động bị thất lạc | Chỉ định Scribe hoặc người kiêm nhiệm; dùng gói bàn giao đã chuẩn hóa |
+| Each team keeps its own notes without a canonical link | Conflicting statuses and difficult handoffs | Pin one canonical URL; point other copies to it and define fallback switchover rules |
+| Document consists solely of pasted chat logs | Readers cannot tell the current state | Maintain a "Current Summary" block at the top and update after every key milestone |
+| Writing "cause found" just because errors appeared after deploy | Flawed reasoning skewing decisions | Move to a hypothesis and list verifying/refuting evidence |
+| Decisions lack owners or timestamps | Cannot trace operational accountability or evaluate effectiveness | Add IC/decision-maker, timestamp, rationale, and rollback conditions |
+| Evidence is an axis-less screenshot with no time window | Hard to reproduce observations | Save query link, filters, timezone, units, and collection timestamp |
+| Mitigation command succeeds so incident is closed immediately | Users may still be impacted | Verify metrics, user flows, backlog data, and stability window |
+| Pasting logs containing tokens/PII onto a widely shared page | Sensitive information leak | Keep sensitive copies in access-controlled storage; put safe metadata/links only |
+| Failing to record corrections | History appears contradictory and untrustworthy | Update current status and add a timestamped/sourced correction line |
+| No scribe assigned during IC shift change | Decisions and actions get lost | Assign a Scribe or dual-hatted owner; use a standardized handoff package |
 
-## 13. Bài tập thực hành: từ chat rời rạc thành bản ghi chuẩn
+## 13. Hands-On Exercise: From Fragmented Chat to a Canonical Record
 
-Bạn là Scribe cho một tình huống mô phỏng. Nhóm nhận được bốn tin nhắn:
+You are the Scribe for a simulated scenario. The team receives four messages:
 
 ```text
-09:02 UTC | Monitor: báo động tỷ lệ lỗi checkout tăng ở region=sg.
-09:05 UTC | Kỹ sư B: "Hình như lỗi xuất hiện sau deploy 08:58".
-09:07 UTC | Kỹ sư C: "Tôi có thể rollback, cần IC chốt".
-09:10 UTC | IC: "Cho phép rollback; kiểm tra 5xx và synthetic checkout sau đó".
+09:02 UTC | Monitor: alert triggered for elevated checkout error rate in region=sg.
+09:05 UTC | Engineer B: "Looks like errors started after the 08:58 deploy."
+09:07 UTC | Engineer C: "I can roll back, need IC sign-off."
+09:10 UTC | IC: "Rollback approved; check 5xx and synthetic checkout afterwards."
 ```
 
-Yêu cầu thực hành:
+Practice tasks:
 
-1. Mở một bản ghi với mã duy nhất, trạng thái `MITIGATING`, `Detected at = 09:02 UTC`, IC và Scribe giả định, link tài liệu chuẩn.
-2. Viết tóm tắt hiện tại 4–5 câu, **không** gọi deploy là root cause và **không** coi rollback đã hoàn thành.
-3. Thêm bốn dòng timeline, ghi rõ tin nào là quan sát được xác nhận, tin nào là giả thuyết và tin nào là quyết định.
-4. Tạo hành động có owner riêng cho thao tác rollback và đo lại chỉ số; bổ sung tiêu chí để có thể chuyển `MONITORING`.
-5. Tạo hai mục bằng chứng còn phải lấy: lịch sử deploy và dashboard 5xx có khung giờ/bộ lọc; ghi `chưa thu thập` thay vì bịa URL.
+1. Open a record with a unique ID, status `MITIGATING`, `Detected at = 09:02 UTC`, hypothetical IC and Scribe, and canonical document link.
+2. Write a 4–5 sentence current summary that **does not** call the deploy the root cause and **does not** treat rollback as completed.
+3. Add four timeline rows, marking which message is a confirmed observation, which is a hypothesis, and which is a decision.
+4. Create separate owned actions for executing the rollback and re-measuring metrics; add criteria required to move to `MONITORING`.
+5. Create two evidence entries still to be collected: deployment history and the 5xx dashboard with time range/filters; write `not yet collected` rather than inventing URLs.
 
-**Gợi ý tự kiểm tra:** người chưa tham gia cuộc gọi có đọc bản ghi và trả lời được “vấn đề gì đang xảy ra, ai làm gì tiếp, quyết định nào đã chốt, lấy dữ liệu ở đâu và bao giờ có cập nhật mới” hay không? Nếu không, phần tóm tắt hoặc action tracker cần chỉnh lại.
+**Self-check prompt:** Can someone who was not on the call read the record and answer "what is happening, who is doing what next, what decisions have been made, where is the data from, and when is the next update?" If not, refine the summary or action tracker.
 
-## 14. Tiêu chí đánh giá một tài liệu sự cố tốt
+## 14. Criteria for Evaluating a Good Incident Document
 
-Trước khi bàn giao hoặc đưa vào postmortem, kiểm tra các câu hỏi sau:
+Before handing off or feeding into a postmortem, check the following questions:
 
-- **Dễ tìm:** có Incident ID, một URL chuẩn, kênh phối hợp và quyền truy cập thực tế cho người cần tham gia?
-- **Dễ hiểu:** phần đầu nêu đúng mức ảnh hưởng, trạng thái, hành động đang làm và thời điểm cập nhật gần nhất?
-- **Có trách nhiệm:** quyết định và hành động quan trọng đều có owner, mốc thời gian và kết quả mong đợi?
-- **Có bằng chứng:** các số liệu quan trọng có nguồn gốc, bộ lọc, khoảng thời gian, múi giờ và khả năng tái kiểm tra?
-- **Trung thực về độ bất định:** giả thuyết được đánh dấu rõ, nhận định sai được đính chính và chưa kết luận nguyên nhân khi chưa đủ dữ liệu?
-- **Chứng minh phục hồi:** trạng thái kết thúc dựa trên phép đo dịch vụ, luồng người dùng và kiểm tra tồn đọng phù hợp, có người xác nhận?
-- **Dùng được sau sự cố:** timeline và decision log đủ để dựng lại diễn biến, biết việc còn mở và dẫn tới postmortem?
-- **An toàn:** thông tin nhạy cảm được bảo vệ, lịch sử tài liệu và thời hạn lưu giữ phù hợp chính sách?
+- **Discoverable:** Is there an Incident ID, one canonical URL, coordination channel, and real access permissions for participants?
+- **Understandable:** Does the top section accurately state impact level, status, active actions, and last update time?
+- **Accountable:** Do key decisions and actions have owners, timestamps, and expected outcomes?
+- **Evidenced:** Do key numbers have sources, filters, time ranges, timezones, and re-verifiability?
+- **Honest about uncertainty:** Are hypotheses clearly labeled, mistaken assessments corrected, and causes left unconcluded when data is insufficient?
+- **Verified recovery:** Is closure status backed by service metrics, user flows, and relevant backlog checks with a named confirmer?
+- **Usable post-incident:** Are the timeline and decision log sufficient to reconstruct events, identify open items, and feed into the postmortem?
+- **Secure:** Is sensitive data protected, with document history and retention aligned to policy?
 
-**Ghi nhớ:** chất lượng tài liệu sự cố không đo bằng số trang. Một tài liệu tốt giúp người đang trực **hành động ngay với thông tin mới nhất**, đồng thời để lại **chuỗi bằng chứng và quyết định có thể kiểm tra** cho người nhận ca và đội cải tiến độ tin cậy. Trong thực hành Incident Command, đó là điểm kết nối giữa điều phối tác nghiệp, truyền thông có trách nhiệm, xác nhận phục hồi và học hỏi sau sự cố.
+**Remember:** incident document quality is not measured by page count. A good document helps on-call responders **act immediately on the latest information**, while leaving an **auditable chain of evidence and decisions** for incoming shifts and reliability improvement teams. In Incident Command practice, it is the bridge between operational coordination, responsible communication, verified recovery, and post-incident learning.

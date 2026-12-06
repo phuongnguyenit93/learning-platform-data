@@ -1,27 +1,27 @@
-# Cấu hình XML tương ứng với Java configuration
+# XML Configuration Equivalent to Java Configuration
 
-Trong Spring Web Flow, một hành trình web nhiều bước được mô hình hóa bằng flow, state, event, transition và subflow. Ví dụ, quy trình đặt chỗ có thể đi qua các bước chọn dịch vụ, nhập thông tin, xác nhận và hoàn tất. Spring cần một nhóm bean để tìm định nghĩa flow, thực thi flow và kết nối yêu cầu HTTP của Spring MVC với flow đó.
+In Spring Web Flow, a multi-step web journey is modeled using flows, states, events, transitions, and subflows. For example, a booking process might walk through service selection, entering details, confirmation, and completion. Spring needs a set of beans to locate flow definitions, execute flows, and connect Spring MVC HTTP requests to those flows.
 
-Nhóm bean hạ tầng này có thể được khai báo bằng XML hoặc Java configuration. Hai cách khai báo tạo ra cùng một cấu trúc runtime nếu chúng đăng ký cùng thành phần và cùng giá trị cấu hình. Bài học này đặt hai cách cạnh nhau để bạn có thể đọc một dự án đang dùng XML, viết cấu hình mới bằng Java hoặc chuyển đổi từng phần mà không làm thay đổi hành vi của flow.
+This infrastructure bean group can be declared with either XML or Java configuration. Both declarations produce the same runtime structure if they register the same components and configuration values. This lesson places both approaches side by side so you can read an XML-based project, write new configuration in Java, or migrate incrementally without altering flow behavior.
 
-## 1. Phân biệt cấu hình hạ tầng và định nghĩa flow
+## 1. Distinguishing Infrastructure Configuration from Flow Definitions
 
-Trước khi so sánh, cần tách hai lớp thường cùng xuất hiện trong một ứng dụng Spring Web Flow:
+Before comparing them, separate two layers that commonly appear together in a Spring Web Flow application:
 
-- **Cấu hình hạ tầng Spring** khai báo registry, executor và các thành phần tích hợp Spring MVC. Đây là phần có thể viết bằng XML bean configuration hoặc Java configuration.
-- **Định nghĩa flow** mô tả state, event, transition, action, subflow và view của một hành trình. Spring Web Flow thường lưu định nghĩa này trong các file XML có tên như **booking-flow.xml**.
+- **Spring infrastructure configuration** declares the registry, executor, and Spring MVC integration components. This is the part you can write as XML bean configuration or Java configuration.
+- **Flow definitions** describe the states, events, transitions, actions, subflows, and views of a journey. Spring Web Flow typically stores these definitions in XML files such as **booking-flow.xml**.
 
-Java configuration không tự động biến nội dung của **booking-flow.xml** thành mã Java. Trong ví dụ của bài học, Java configuration chỉ thay thế phần khai báo bean hạ tầng; registry vẫn đọc các file định nghĩa flow.
+Java configuration does not automatically turn the contents of **booking-flow.xml** into Java code. In this lesson's examples, Java configuration only replaces the infrastructure bean declarations; the registry still reads the flow definition files.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **FlowDefinitionRegistry** | Tìm và đăng ký các định nghĩa flow để ứng dụng có thể tra cứu theo flow id. |
-| **FlowExecutor** | Khởi chạy, tiếp tục và quản lý quá trình thực thi flow. |
-| **FlowHandlerMapping** | Nhận diện URL thuộc về một flow và chọn flow handler phù hợp. |
-| **FlowHandlerAdapter** | Chuyển yêu cầu đã được ánh xạ sang **FlowExecutor** để xử lý. |
-| Flow definition | Mô tả các state, event và transition của từng hành trình. |
+| **FlowDefinitionRegistry** | Locates and registers flow definitions so the application can look them up by flow id. |
+| **FlowExecutor** | Launches, resumes, and manages flow execution. |
+| **FlowHandlerMapping** | Recognizes URLs belonging to a flow and selects the appropriate flow handler. |
+| **FlowHandlerAdapter** | Dispatches mapped requests to **FlowExecutor** for handling. |
+| Flow definition | Describes the states, events, and transitions of each journey. |
 
-Có thể hình dung đường đi của một yêu cầu như sau:
+You can picture the request path as follows:
 
 ~~~text
 HTTP request
@@ -44,11 +44,11 @@ State / Event / Transition
 Spring MVC view
 ~~~
 
-Registry và executor là nền tảng để flow hoạt động. Mapping và adapter kết nối nền tảng đó với Spring MVC. Khi thay XML bean configuration bằng Java configuration, mối quan hệ này vẫn phải được giữ nguyên.
+The registry and executor form the foundation for running flows. The mapping and adapter connect that foundation to Spring MVC. When replacing XML bean configuration with Java configuration, this relationship must stay intact.
 
-## 2. Chuẩn bị vị trí lưu định nghĩa flow
+## 2. Preparing the Flow Definition Directory
 
-Giả sử ứng dụng lưu các flow trong thư mục sau:
+Suppose the application stores flows in the following directory:
 
 ~~~text
 src/main/webapp/
@@ -60,13 +60,13 @@ src/main/webapp/
             └── registration-flow.xml
 ~~~
 
-Registry cần biết thư mục gốc và quy tắc tìm file. Trong ví dụ này, base path là **/WEB-INF/flows** và pattern **/**/*-flow.xml** tìm các file kết thúc bằng **-flow.xml** trong những thư mục con.
+The registry needs to know the root folder and file-matching rule. In this example, the base path is **/WEB-INF/flows** and the pattern **/**/*-flow.xml** matches files ending in **-flow.xml** across subdirectories.
 
-Tên flow id thường được suy ra từ vị trí hoặc tên file theo quy tắc của registry. Vì vậy, khi đổi base path hay pattern, hãy kiểm tra lại URL khởi chạy flow và cách ứng dụng tham chiếu flow id. Một registry không tìm thấy file có thể khiến URL flow trả về lỗi dù các controller và view khác vẫn hoạt động.
+Flow IDs are often derived from the file location or filename according to the registry's rules. Therefore, whenever you change the base path or pattern, re-verify flow launch URLs and how your application references flow IDs. A registry that fails to find files can cause flow URLs to error even when other controllers and views still work.
 
-## 3. Khai báo bằng XML
+## 3. Declaring with XML
 
-Spring Web Flow cung cấp namespace **webflow-config** để khai báo các bean hạ tầng. Cấu hình tối thiểu có thể đặt trong application context của Spring MVC:
+Spring Web Flow provides the **webflow-config** namespace to declare infrastructure beans. A minimal setup can live in the Spring MVC application context:
 
 ~~~xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -94,20 +94,20 @@ Spring Web Flow cung cấp namespace **webflow-config** để khai báo các bea
 </beans>
 ~~~
 
-Ý nghĩa từng khai báo:
+Meaning of each declaration:
 
-1. **flow-registry** quét các file flow theo base path và location pattern.
-2. **flow-executor** sử dụng registry để tìm flow và quản lý các lần thực thi.
-3. **flow-handler-mapping** ánh xạ URL tới flow. Giá trị **order** quyết định thứ tự mapping này được xét so với các handler mapping khác trong Spring MVC.
-4. **flow-handler-adapter** nhận yêu cầu đã được mapping và gọi executor.
+1. **flow-registry** scans flow files according to the base path and location pattern.
+2. **flow-executor** uses the registry to locate flows and manage executions.
+3. **flow-handler-mapping** maps URLs to flows. The **order** value determines when this mapping is evaluated relative to other Spring MVC handler mappings.
+4. **flow-handler-adapter** receives mapped requests and invokes the executor.
 
-Giá trị **order="-1"** giúp mapping của flow được xét sớm trong cấu hình ví dụ. Giá trị phù hợp còn phụ thuộc thứ tự các **HandlerMapping** khác của ứng dụng. Nếu một controller và một flow cùng có thể nhận một URL, hãy kiểm tra thứ tự mapping để tránh yêu cầu đi nhầm handler.
+Setting **order="-1"** ensures the flow mapping is checked early in this example configuration. The right value depends on the ordering of other **HandlerMapping** beans in your application. If both a controller and a flow can match the same URL, check mapping precedence so requests do not hit the wrong handler.
 
-Các ứng dụng có nhu cầu tùy biến cách xây dựng flow có thể khai báo thêm flow builder services, chẳng hạn để cấu hình view factory, expression parser, conversion service hoặc binding. Chỉ thêm các thành phần này khi ứng dụng thực sự cần tùy biến; cấu hình cơ bản ở trên đã thể hiện các bean cốt lõi để tích hợp flow với Spring MVC.
+Applications needing to customize how flows are built can declare additional flow builder services, for example to configure a view factory, expression parser, conversion service, or binding. Add those components only when customization is truly needed; the basic configuration above demonstrates the core beans for integrating flows with Spring MVC.
 
-## 4. Khai báo tương đương bằng Java configuration
+## 4. Equivalent Declaration with Java Configuration
 
-Với phiên bản Spring Web Flow có hỗ trợ **AbstractFlowConfiguration**, có thể dùng lớp này để tạo registry và executor bằng các builder do Spring Web Flow cung cấp. Mapping và adapter được khai báo như các bean Spring thông thường.
+On Spring Web Flow versions supporting **AbstractFlowConfiguration**, you can extend this class to build the registry and executor using Web Flow's builders. The mapping and adapter are declared as regular Spring beans.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -152,102 +152,102 @@ public class WebFlowConfiguration extends AbstractFlowConfiguration {
 }
 ~~~
 
-Các method **@Bean** có quan hệ tương ứng trực tiếp với cấu hình XML:
+The **@Bean** methods correspond directly to the XML configuration:
 
-- **flowRegistry()** tạo registry với cùng base path và location pattern.
-- **flowExecutor(...)** tạo executor dựa trên registry được Spring inject.
-- **flowHandlerMapping(...)** đăng ký mapping với cùng thứ tự và registry.
-- **flowHandlerAdapter(...)** kết nối adapter với executor.
+- **flowRegistry()** creates the registry with the same base path and location pattern.
+- **flowExecutor(...)** creates the executor using the registry injected by Spring.
+- **flowHandlerMapping(...)** registers the mapping with the same order and registry.
+- **flowHandlerAdapter(...)** wires the adapter to the executor.
 
-Tham số của các method **@Bean** được Spring inject theo kiểu. Cách viết này làm rõ dependency giữa các bean và tránh phải tự tạo instance bằng cách gọi method cấu hình từ nơi khác. Ứng dụng vẫn cần cấu hình Spring MVC phù hợp; lớp trên chỉ thể hiện phần tích hợp Spring Web Flow.
+Parameters on **@Bean** methods are injected by type by Spring. This style makes bean dependencies explicit and avoids instantiating beans manually by calling configuration methods from elsewhere. The application still requires appropriate Spring MVC configuration; the class above covers only the Spring Web Flow integration layer.
 
-Nếu dự án dùng phiên bản Spring Web Flow cũ không có **AbstractFlowConfiguration** hoặc các builder tương ứng, hãy kiểm tra API của đúng phiên bản đang dùng. Không nên sao chép cấu hình Java của phiên bản mới vào dự án cũ mà chưa xác nhận class và method tồn tại.
+If a project uses an older Spring Web Flow release without **AbstractFlowConfiguration** or its builders, check the API of your exact version. Never copy Java configuration from a newer release into an older project without verifying that the classes and methods exist.
 
-## 5. Đối chiếu XML và Java configuration
+## 5. Comparing XML and Java Configuration
 
-| Nhiệm vụ | XML configuration | Java configuration |
+| Task | XML Configuration | Java Configuration |
 |---|---|---|
-| Tạo registry | **<webflow:flow-registry>** | **getFlowDefinitionRegistryBuilder()** |
-| Chọn thư mục flow | Thuộc tính **base-path** | **setBasePath(...)** |
-| Tìm file flow | **<webflow:flow-location-pattern>** | **addFlowLocationPattern(...)** |
-| Tạo executor | **<webflow:flow-executor>** | **getFlowExecutorBuilder(...).build()** |
-| Ánh xạ URL | **<webflow:flow-handler-mapping>** | Bean **FlowHandlerMapping** |
-| Xử lý yêu cầu flow | **<webflow:flow-handler-adapter>** | Bean **FlowHandlerAdapter** |
-| Tham chiếu dependency | **ref** hoặc thuộc tính namespace | Tham số method **@Bean** hoặc dependency injection |
+| Create registry | **<webflow:flow-registry>** | **getFlowDefinitionRegistryBuilder()** |
+| Set flow directory | **base-path** attribute | **setBasePath(...)** |
+| Locate flow files | **<webflow:flow-location-pattern>** | **addFlowLocationPattern(...)** |
+| Create executor | **<webflow:flow-executor>** | **getFlowExecutorBuilder(...).build()** |
+| Map URLs | **<webflow:flow-handler-mapping>** | **FlowHandlerMapping** bean |
+| Handle flow requests | **<webflow:flow-handler-adapter>** | **FlowHandlerAdapter** bean |
+| Reference dependencies | **ref** or namespace attributes | **@Bean** method parameters or dependency injection |
 
-Điểm cần giữ nhất quán là **đồ thị dependency**. Executor phải dùng đúng registry mà mapping sử dụng; adapter phải dùng executor đang được ứng dụng quản lý. Nếu cấu hình Java tạo một registry riêng cho executor nhưng mapping lại trỏ tới registry khác, URL có thể được nhận diện theo một tập flow trong khi executor tìm kiếm ở tập flow khác.
+What must stay consistent is the **dependency graph**. The executor must use the exact same registry used by the mapping, and the adapter must use the executor managed by the application. If Java configuration builds a separate registry for the executor while the mapping points to a different registry, URLs may be recognized against one set of flows while the executor looks up another.
 
-Khác biệt chủ yếu nằm ở cách biểu diễn:
+The main differences lie in expression style:
 
-- XML thể hiện quan hệ bean bằng phần tử và thuộc tính. Cấu hình có tính khai báo, dễ đọc tập trung khi dự án vốn quản lý Spring context bằng XML.
-- Java configuration thể hiện bean bằng method và dependency bằng kiểu tham số. IDE hỗ trợ điều hướng, đổi tên và kiểm tra kiểu tốt hơn; có thể kết hợp với profile hoặc điều kiện cấu hình của Spring.
-- Cả hai đều được Spring quản lý trong application context. Vòng đời flow, state, event, transition, subflow, binding và validation không thay đổi chỉ vì cách khai báo bean thay đổi.
+- XML expresses bean relationships via elements and attributes. It is declarative and centralized when the project already manages its Spring context with XML.
+- Java configuration expresses beans as methods and dependencies as typed parameters. IDEs provide stronger navigation, refactoring, and type checking, and it pairs cleanly with Spring profiles or conditional configuration.
+- Both are managed by Spring in the application context. Flow lifecycles, states, events, transitions, subflows, binding, and validation do not change just because the bean declaration style changes.
 
-## 6. Chọn cách cấu hình cho dự án
+## 6. Choosing a Configuration Style for Your Project
 
-Nên giữ XML bean configuration khi ứng dụng đã có một cấu trúc XML ổn định, nhóm vận hành quen chỉnh cấu hình khai báo hoặc việc chuyển đổi không đem lại lợi ích rõ ràng. Namespace của Spring Web Flow giúp cấu hình ngắn và thể hiện trực tiếp mục đích của từng bean.
+Keep XML bean configuration when the application already has a stable XML structure, operations teams are used to declarative config, or migrating brings no clear benefit. The Spring Web Flow namespace keeps configuration concise and directly conveys each bean's purpose.
 
-Java configuration phù hợp khi phần lớn application context đã dùng **@Configuration**, khi cần tổ chức cấu hình theo class hoặc khi muốn tận dụng dependency injection theo kiểu và các khả năng cấu hình theo môi trường. Cấu hình Java cũng thuận tiện khi registry hoặc executor cần được xây dựng dựa trên những bean khác.
+Java configuration fits well when most of the application context already uses **@Configuration**, when organizing configuration by class, or when you want type-safe dependency injection and environment-conditional wiring. Java configuration is also convenient when the registry or executor must be built dynamically from other beans.
 
-Một ứng dụng có thể dùng cả XML và Java configuration, ví dụ định nghĩa flow vẫn ở XML trong khi registry, executor và MVC integration được khai báo bằng Java. Đây là cách kết hợp phổ biến và không có nghĩa phải viết lại các state hay transition bằng Java.
+An application can combine XML and Java configuration—for example, keeping flow definitions in XML while declaring the registry, executor, and MVC integration in Java. This hybrid approach is common and never requires rewriting states or transitions in Java.
 
-Khi kết hợp hai kiểu cấu hình, hãy bảo đảm mỗi bean hạ tầng chỉ được đăng ký theo một đường cấu hình có chủ đích. Hai định nghĩa cùng tên có thể gây lỗi ghi đè hoặc xung đột tùy cách khởi tạo context. Cũng cần bảo đảm **FlowHandlerMapping** và **FlowHandlerAdapter** nằm trong context mà **DispatcherServlet** có thể nhìn thấy; các bean ở root context chỉ được dùng khi chúng có thể được context MVC truy cập.
+When mixing both styles, ensure each infrastructure bean is registered through only one intentional path. Two definitions with the same name can cause silent overrides or startup conflicts depending on context initialization. Also verify that **FlowHandlerMapping** and **FlowHandlerAdapter** live in a context visible to **DispatcherServlet**; root-context beans only work if the MVC context can access them.
 
-## 7. Các lỗi cấu hình thường gặp
+## 7. Common Configuration Errors
 
-### Registry không tìm thấy flow
+### Registry Cannot Find Flows
 
-Kiểm tra base path, location pattern, vị trí file trong ứng dụng đã đóng gói và tên file. Đường dẫn trong cấu hình phải phù hợp với cách ứng dụng triển khai tài nguyên, không chỉ với đường dẫn trong IDE.
+Check the base path, location pattern, file location inside the packaged artifact, and filenames. Configured paths must match how the application deploys resources at runtime, not merely paths inside your IDE.
 
-### URL flow bị controller khác nhận trước
+### Flow URL Is Intercepted by Another Controller First
 
-Kiểm tra **order** của **FlowHandlerMapping** so với các **HandlerMapping** khác. Nếu URL bị controller nhận trước, request sẽ không đến **FlowHandlerAdapter**, dù registry và executor đã được tạo đúng.
+Check the **order** of **FlowHandlerMapping** relative to other **HandlerMapping** beans. If a controller claims the URL first, requests never reach **FlowHandlerAdapter**, even when the registry and executor are configured properly.
 
-### Mapping và executor dùng registry khác nhau
+### Mapping and Executor Use Different Registries
 
-Đảm bảo cả hai cùng tham chiếu một bean **FlowDefinitionRegistry**. Trong Java configuration, inject registry vào tham số method; trong XML, dùng cùng bean id trong các thuộc tính tham chiếu.
+Ensure both reference the same **FlowDefinitionRegistry** bean. In Java configuration, inject the registry as a method parameter; in XML, use the same bean ID in the reference attributes.
 
-### Bean không nằm trong application context phù hợp
+### Beans Are Not in the Right Application Context
 
-Kiểm tra cấu trúc root context và servlet context. Mapping và adapter cần được đăng ký ở nơi Spring MVC sử dụng chúng. Nếu cấu hình bị đặt trong một context độc lập mà **DispatcherServlet** không nhìn thấy, URL flow sẽ không được xử lý như dự kiến.
+Inspect the root context and servlet context hierarchy. Mapping and adapter must be registered where Spring MVC uses them. If configuration sits in an isolated context invisible to **DispatcherServlet**, flow URLs will not be handled as expected.
 
-### Nhầm lẫn giữa flow definition và bean configuration
+### Confusing Flow Definitions with Bean Configuration
 
-Đổi cấu hình hạ tầng sang Java không loại bỏ yêu cầu về file flow. Registry vẫn phải nạp các định nghĩa chứa state, transition và event. Nếu pattern chỉ tới thư mục rỗng hoặc không khớp tên file, việc khai báo bean thành công vẫn chưa chứng minh flow có thể chạy.
+Switching infrastructure config to Java does not eliminate flow definition files. The registry still needs to load definitions containing states, transitions, and events. If a pattern points to an empty directory or misses filenames, successful bean creation alone does not prove flows can run.
 
-### Phiên bản thư viện không tương thích
+### Incompatible Library Versions
 
-Các class cấu hình, namespace và builder phải phù hợp với phiên bản Spring Web Flow và Spring Framework trong ứng dụng. Dùng các phiên bản không tương thích có thể gây lỗi khi khởi động context hoặc khi xử lý request. Hãy quản lý dependency theo một bộ phiên bản tương thích của dự án.
+Configuration classes, namespaces, and builders must match the Spring Web Flow and Spring Framework versions in your application. Mixing incompatible versions can cause context startup failures or runtime request errors. Manage dependencies using a mutually compatible version set.
 
-## 8. Kiểm tra cấu hình sau khi triển khai
+## 8. Verifying Configuration After Deployment
 
-Sau khi khai báo XML hoặc Java configuration, kiểm tra theo thứ tự sau:
+After writing XML or Java configuration, verify in this order:
 
-1. **Khởi động application context.** Xác nhận Spring tạo được registry, executor, mapping và adapter mà không có lỗi bean hoặc schema.
-2. **Xác nhận registry nạp flow.** Kiểm tra log khởi động hoặc truy vấn registry trong bài kiểm thử để bảo đảm các flow mong đợi đã được đăng ký.
-3. **Mở URL khởi chạy flow.** Xác nhận request được **FlowHandlerMapping** nhận diện và flow hiển thị đúng view đầu tiên.
-4. **Gửi event để chuyển state.** Kiểm tra transition, form binding và validation hoạt động theo định nghĩa flow.
-5. **Kiểm tra subflow và kết thúc flow.** Bảo đảm luồng con trả kết quả cho luồng cha và luồng chính hoàn tất đúng cách.
-6. **Kiểm tra tiếp tục phiên flow.** Thử gửi nhiều request trong cùng phiên và kiểm tra hành vi khi refresh hoặc quay lại theo chính sách của ứng dụng.
+1. **Start the application context.** Confirm Spring creates the registry, executor, mapping, and adapter without bean or schema errors.
+2. **Verify the registry loads flows.** Check startup logs or query the registry in a test to confirm expected flows are registered.
+3. **Open the flow launch URL.** Confirm the request is matched by **FlowHandlerMapping** and the flow renders the right initial view.
+4. **Submit events to transition states.** Verify transitions, form binding, and validation follow the flow definition.
+5. **Verify subflows and flow completion.** Ensure subflows return results to the parent flow and the main flow terminates cleanly.
+6. **Verify session continuation.** Submit multiple requests within the same session and test refresh or Back behavior per application policy.
 
-Một bài kiểm thử tích hợp hữu ích nên đi qua ít nhất một luồng nhiều bước, thay vì chỉ kiểm tra rằng application context khởi động thành công. Context có thể tạo đủ bean nhưng registry vẫn không tìm thấy file, mapping có thể sai thứ tự hoặc view có thể không được phân giải.
+A useful integration test walks through at least one multi-step journey rather than only asserting that the application context boots. A context can create all beans while the registry still misses files, mappings have the wrong order, or views fail to resolve.
 
-## 9. Chuyển từ XML sang Java configuration
+## 9. Migrating from XML to Java Configuration
 
-Khi cần chuyển đổi, hãy thực hiện theo từng phần để dễ đối chiếu:
+When migrating, convert piece by piece so comparisons remain easy:
 
-1. Ghi lại bean id, base path, location pattern, registry được tham chiếu và thứ tự handler mapping hiện tại.
-2. Tạo bean **FlowDefinitionRegistry** bằng builder với cùng base path và pattern.
-3. Tạo **FlowExecutor** dựa trên registry đó; giữ nguyên các tùy chọn executor và listener nếu dự án đang sử dụng.
-4. Tạo **FlowHandlerMapping** và **FlowHandlerAdapter**, giữ nguyên thứ tự mapping và dependency.
-5. Nếu XML cũ có flow builder services hoặc listener tùy chỉnh, chuyển từng cấu hình đó bằng API tương ứng của phiên bản Spring Web Flow đang dùng.
-6. Chạy lại kiểm thử khởi động, khởi chạy flow, gửi event, validation, subflow và hoàn tất flow.
-7. Sau khi xác nhận Java configuration hoạt động, loại bỏ các khai báo XML hạ tầng đã được thay thế để tránh đăng ký bean trùng lặp.
+1. Record the current bean IDs, base path, location pattern, referenced registry, and handler mapping order.
+2. Create the **FlowDefinitionRegistry** bean via the builder with the exact same base path and pattern.
+3. Create **FlowExecutor** backed by that registry, preserving any executor options and listeners the project uses.
+4. Create **FlowHandlerMapping** and **FlowHandlerAdapter**, keeping the same mapping order and dependencies.
+5. If the legacy XML defines custom flow builder services or listeners, port each setting using the corresponding API of your Spring Web Flow version.
+6. Re-run tests for startup, flow launch, event submission, validation, subflows, and flow completion.
+7. Once Java configuration is verified working, remove the replaced XML infrastructure declarations to avoid duplicate bean registrations.
 
-Không thay đổi đồng thời URL flow, vị trí file, tên flow id và cách cấu hình bean nếu mục tiêu chỉ là chuyển đổi hình thức cấu hình. Giữ nguyên các giá trị này giúp xác định lỗi phát sinh từ quá trình chuyển đổi dễ hơn.
+Do not change flow URLs, file locations, flow IDs, and bean configuration style all at once if your goal is solely to switch configuration style. Keeping those values constant makes it far easier to isolate migration issues.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-XML và Java configuration là hai cách khai báo cùng một hạ tầng Spring Web Flow. Khi đối chiếu, hãy lần theo bốn trách nhiệm: registry tìm định nghĩa flow, executor quản lý thực thi, handler mapping nhận diện URL và handler adapter chuyển request cho executor. Định nghĩa state, event, transition và subflow vẫn được registry nạp theo vị trí đã cấu hình.
+XML and Java configuration are two ways to declare the same Spring Web Flow infrastructure. When comparing them, trace four responsibilities: the registry finds flow definitions, the executor manages execution, the handler mapping recognizes URLs, and the handler adapter dispatches requests to the executor. States, events, transitions, and subflows are still loaded by the registry from the configured locations.
 
-Chọn kiểu cấu hình dựa trên cách tổ chức application context của dự án, sau đó giữ dependency và thứ tự handler nhất quán. Kiểm thử một hành trình nhiều bước từ lúc khởi chạy đến khi hoàn tất là cách xác nhận cấu hình thực sự hoạt động.
+Choose a configuration style based on how your project organizes its application context, then keep dependencies and handler ordering consistent. Testing a multi-step journey from launch through completion is the surest way to verify the configuration actually works.

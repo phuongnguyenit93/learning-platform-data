@@ -1,152 +1,152 @@
-# Giữ bằng chứng, chặn phát hành lại bản lỗi và thông báo trạng thái xử lý
+# Preserving Evidence, Blocking Redeployment of Faulty Releases, and Communicating Status
 
-Sau khi rollback hoặc quyết định roll-forward, công việc vận hành vẫn chưa kết thúc. Nhóm cần giữ đủ bằng chứng để hiểu điều gì đã xảy ra, bảo đảm đúng artifact gây lỗi không bị pipeline hoặc GitOps tự động phát hành lại, và cập nhật trạng thái xử lý nhất quán cho những người bị ảnh hưởng. Nếu xóa Pod, ghi đè image tag, dọn log hoặc để pipeline retry tự động, bằng chứng quan trọng có thể biến mất và sự cố có thể tái diễn dù traffic vừa được chuyển về phiên bản cũ.
+After rolling back or choosing to roll forward, operational work is not over. Teams must preserve enough evidence to understand what happened, ensure the faulty artifact cannot be automatically redeployed by pipelines or GitOps, and communicate consistent status updates to affected stakeholders. Deleting Pods, overwriting image tags, purging logs, or letting pipelines auto-retry can destroy vital evidence and trigger the same outage again right after traffic returned to the old version.
 
-Bài học này tập trung vào ba việc phải làm xuyên suốt một incident phát hành: **bảo toàn bằng chứng**, **ngăn tái triển khai artifact/configuration đã gây lỗi**, và **truyền đạt trạng thái xử lý rõ ràng**. Nội dung áp dụng cho Recreate, Rolling Update, Blue-Green và Canary trên Kubernetes hoặc cloud; đồng thời phân biệt rollback (quay lại trạng thái đã biết là an toàn) với roll-forward (sửa và phát hành một phiên bản mới).
+This lesson focuses on three tasks spanning the entire release incident lifecycle: **preserving evidence**, **preventing redeployment of faulty artifacts/configurations**, and **communicating status clearly**. It applies to Recreate, Rolling Update, Blue-Green, and Canary on Kubernetes or cloud, while distinguishing rollback (reverting to a known-safe state) from roll-forward (fixing and releasing a new version).
 
 ```mermaid
 flowchart TD
-    A[Phát hiện regression sau release] --> B[Contain: pause rollout / giảm traffic]
+    A[Detect regression post-release] --> B[Contain: pause rollout / cut traffic]
     B --> C[Preserve: snapshot artifact, config, logs, traces, metrics]
-    C --> D[Đánh giá schema, dữ liệu và side effects]
-    D --> E{Rollback an toàn?}
-    E -- Có --> F[Rollback về artifact đã xác minh]
-    E -- Không --> G[Contain và chuẩn bị roll-forward]
-    F --> H[Block digest lỗi + dừng auto-promotion]
+    C --> D[Assess schema, data, and side effects]
+    D --> E{Rollback safe?}
+    E -- Yes --> F[Roll back to verified artifact]
+    E -- No --> G[Contain and prepare roll-forward]
+    F --> H[Block faulty digest + stop auto-promotion]
     G --> H
-    H --> I[Sửa GitOps desired state / quarantine artifact]
-    I --> J[Verify SLO, business data và reconciliation]
-    J --> K[Thông báo trạng thái + cập nhật timeline]
-    K --> L[Close incident, lưu evidence và action items]
+    H --> I[Fix GitOps desired state / quarantine artifact]
+    I --> J[Verify SLOs, business data, and reconciliation]
+    J --> K[Communicate status + update timeline]
+    K --> L[Close incident, store evidence and action items]
 ```
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định bằng chứng cần giữ trước và sau khi rollback/roll-forward.
-2. Lập timeline sự cố, liên kết release ID, image digest, config, migration, log, trace và metrics.
-3. Bảo vệ tính toàn vẹn, quyền truy cập, retention và chain of custody của evidence.
-4. Phân biệt artifact lỗi với tag, commit, build, cấu hình và rollout revision.
-5. Chặn pipeline, GitOps và cơ chế tự động retry/promote phát hành lại bản lỗi.
-6. Chọn rollback hay roll-forward dựa trên khả năng tương thích dữ liệu và trạng thái side effect.
-7. Viết cập nhật trạng thái cho kỹ thuật, quản lý và người dùng theo mức độ ảnh hưởng.
-8. Đóng incident với quyết định, bằng chứng, owner và hành động ngăn tái diễn.
+1. Identify evidence to preserve before and after rollback/roll-forward.
+2. Construct an incident timeline linking release IDs, image digests, configs, migrations, logs, traces, and metrics.
+3. Protect evidence integrity, access control, retention, and chain of custody.
+4. Distinguish a faulty artifact from tags, commits, builds, configurations, and rollout revisions.
+5. Block pipelines, GitOps, and automated retry/promotion from redeploying the faulty version.
+6. Choose rollback vs. roll-forward based on data compatibility and side-effect state.
+7. Write status updates tailored to engineers, managers, and end users by impact level.
+8. Close incidents with documented decisions, evidence, owners, and preventive actions.
 
-## 1. Vì sao cần giữ bằng chứng sau khi xử lý sự cố?
+## 1. Why preserve evidence after resolving an incident?
 
-### 1.1. Khôi phục dịch vụ và điều tra nguyên nhân là hai mục tiêu khác nhau
+### 1.1. Restoring service and investigating root cause are separate goals
 
-Rollback có thể đưa traffic về bản cũ và khôi phục SLO, nhưng chưa trả lời được:
+Rolling back can restore traffic and SLOs, yet still leaves unanswered:
 
-- Artifact hoặc thay đổi nào gây regression?
-- Lỗi bắt đầu sau bước rollout, config change hay database migration nào?
-- Phiên bản cũ và mới đã cùng xử lý request/message trong bao lâu?
-- Có dữ liệu sai, giao dịch trùng hoặc side effect đã xảy ra không?
-- Pipeline nào có thể tự động chạy lại release?
-- Các điều kiện nào phải đạt trước khi cho phép phát hành lại?
+- Which artifact or change introduced the regression?
+- After which rollout step, config change, or database migration did failures start?
+- How long did old and new versions process requests/messages concurrently?
+- Were bad records, duplicate transactions, or external side effects created?
+- Which pipelines could automatically rerun the release?
+- Which criteria must pass before permitting another release?
 
-Nếu chỉ ghi “đã rollback, hệ thống ổn”, nhóm có thể mất cơ hội xác định root cause và tái diễn cùng lỗi ở lần phát hành sau.
+Simply writing "rolled back, system healthy" loses the chance to pinpoint root cause and risks repeating the same outage in the next release.
 
-### 1.2. Rollback có thể làm mất trạng thái dễ quan sát
+### 1.2. Rollback can destroy observable state
 
-Khi Pod cũ bị xóa hoặc ReplicaSet bị scale về 0, log cục bộ, process state, temporary file và thông tin runtime có thể không còn truy cập. Một số nền tảng giữ container logs trong thời gian giới hạn. Trace có thể bị sampling; metrics có thể được downsample; event Kubernetes có retention ngắn. Image tag có thể bị đẩy sang digest khác.
+When old Pods are deleted or ReplicaSets scale down to 0, local logs, process state, temporary files, and runtime diagnostics may become inaccessible. Some platforms keep container logs only briefly. Traces may be sampled; metrics may be downsampled; Kubernetes events have short retention. Image tags can be pushed over to another digest.
 
-Vì vậy, cần xác định evidence cần thu thập trước khi thay đổi trạng thái. Không trì hoãn containment nếu người dùng đang bị ảnh hưởng nghiêm trọng; hãy thu thập nhanh những dữ liệu thiết yếu trong lúc thực hiện biện pháp giảm tác động.
+Therefore, decide which evidence to capture before altering state. Never delay containment when users are severely impacted; capture essential diagnostics in parallel while executing mitigation.
 
-### 1.3. Evidence phục vụ nhiều mục đích
+### 1.3. Evidence serves multiple purposes
 
-- Điều tra kỹ thuật và tái hiện lỗi.
-- Đối soát dữ liệu, giao dịch và side effect.
-- Kiểm tra bảo mật hoặc quyền truy cập nếu có dấu hiệu liên quan.
-- Giải thích quyết định rollback/roll-forward.
-- Đáp ứng yêu cầu audit, khách hàng hoặc quy định lưu trữ.
-- Xây dựng test hồi quy và cải thiện release gate.
+- Technical investigation and bug reproduction.
+- Reconciling data, transactions, and side effects.
+- Security or access auditing when foul play is suspected.
+- Justifying rollback/roll-forward decisions.
+- Meeting audit, customer, or compliance retention obligations.
+- Writing regression tests and strengthening release gates.
 
-Không phải incident nào cũng cần forensic collection ở mức điều tra bảo mật. Thu thập theo mức độ, chính sách lưu trữ và quyền truy cập; tránh sao chép dữ liệu nhạy cảm vượt nhu cầu.
+Not every incident demands security-grade forensic collection. Gather evidence proportional to severity, retention policy, and access controls; avoid copying sensitive data unnecessarily.
 
-## 2. Phân biệt rollback, roll-forward và containment
+## 2. Distinguishing rollback, roll-forward, and containment
 
 ### 2.1. Rollback
 
-Rollback chuyển traffic hoặc workload về một phiên bản/cấu hình trước đó đã được xác minh là an toàn. Ví dụ:
+Rollback shifts traffic or workloads back to a previously verified version/configuration. Examples:
 
-- Kubernetes Deployment quay về revision trước.
-- Blue-Green chuyển traffic từ Green về Blue.
-- Canary giảm weight về 0% hoặc Stable.
-- Recreate triển khai lại artifact cũ đã được xác minh.
-- Tắt feature flag để vô hiệu hóa nhánh hành vi mới.
+- Kubernetes Deployment reverts to a prior revision.
+- Blue-Green shifts traffic from Green back to Blue.
+- Canary cuts weight to 0% or Stable.
+- Recreate redeploys a verified older artifact.
+- Feature flag turns off to disable the new code branch.
 
-Rollback ứng dụng không tự động hoàn tác database migration, message đã phát, dữ liệu đã ghi hoặc side effect ở hệ thống bên ngoài. Trước khi rollback, kiểm tra compatibility của code cũ với schema và dữ liệu hiện tại.
+Application rollback does not automatically undo database migrations, emitted messages, written records, or external side effects. Before rolling back, verify old-code compatibility against current schema and data.
 
 ### 2.2. Roll-forward
 
-Roll-forward sửa lỗi và phát hành một artifact mới, thường dựa trên code/config đã sửa. Cách này phù hợp khi:
+Roll-forward fixes the bug and ships a new artifact, typically from updated code/config. It fits when:
 
-- Schema hoặc dữ liệu đã thay đổi khiến bản cũ không thể chạy an toàn.
-- Migration không thể đảo ngược đơn giản.
-- Phiên bản cũ có lỗ hổng hoặc lỗi khác cần khắc phục.
-- Một hotfix nhỏ có thể khôi phục hành vi nhanh hơn việc restore dữ liệu.
+- Schemas or data changed such that old code cannot run safely.
+- Migrations cannot be cleanly reversed.
+- The old version carries vulnerabilities or other defects.
+- A small hotfix restores service faster than restoring data.
 
-Roll-forward phải tạo build/artifact mới có identity riêng. Không sửa nội dung bên trong image đã phát hành hoặc tái sử dụng digest cũ cho code khác. Chạy test cần thiết, kiểm tra migration compatibility và triển khai với gate phù hợp.
+Roll-forward must create a fresh build/artifact with its own identity. Never patch inside a released image or reuse an old digest for different code. Run required tests, verify migration compatibility, and deploy through proper gates.
 
 ### 2.3. Containment
 
-Containment là biện pháp giới hạn tác động trong khi chưa quyết định hoặc chưa thể rollback hoàn toàn:
+Containment limits impact while a decision or full rollback is still pending:
 
-- Dừng tăng traffic Canary.
-- Đưa traffic candidate về 0%.
-- Tắt feature flag gây lỗi.
-- Tạm dừng consumer hoặc scheduler tạo side effect mới.
-- Chặn một route hoặc job type bị ảnh hưởng.
-- Pause pipeline promotion hoặc GitOps sync của service liên quan.
-- Áp dụng rate limit/load shedding để bảo vệ dependency.
+- Stop ramping Canary traffic.
+- Drop candidate traffic to 0%.
+- Disable the faulty feature flag.
+- Pause consumers or schedulers generating new side effects.
+- Block an affected route or job type.
+- Pause pipeline promotion or GitOps sync for the affected service.
+- Apply rate limiting/load shedding to protect dependencies.
 
-Containment cần có phạm vi, thời hạn, owner và điều kiện gỡ bỏ. Không để một biện pháp tạm thời tồn tại vô thời hạn mà không có quyết định chính thức.
+Containment must specify scope, expiration, owner, and removal criteria. Never leave temporary containment in place indefinitely without an explicit decision.
 
-### 2.4. Chọn hành động theo trạng thái dữ liệu
+### 2.4. Selecting actions based on data state
 
-| Tình trạng | Hành động thường cân nhắc | Điều cần xác minh |
-| --- | --- | --- |
-| Chỉ code lỗi, schema/dữ liệu chưa đổi | Rollback code hoặc traffic | Artifact cũ còn tương thích và đã được kiểm chứng |
-| Feature mới gây lỗi, flag có thể tắt an toàn | Disable flag/containment | Nhánh cũ hoạt động với dữ liệu hiện tại |
-| Schema expand tương thích cả hai version | Rollback code có thể phù hợp | Code cũ đọc/ghi được schema đã expand |
-| Schema đã contract hoặc dữ liệu dùng semantics mới | Roll-forward/adapter/restore có kiểm soát | RPO, dữ liệu phát sinh và khả năng phục hồi |
-| Side effect bên ngoài đã xảy ra | Containment + reconciliation | Payment/email/webhook đã thực hiện tới đâu |
-| Có dấu hiệu security/data exposure | Containment và quy trình incident chuyên trách | Phạm vi dữ liệu, quyền truy cập, nghĩa vụ thông báo |
+| Condition | Commonly considered action | What to verify |
+|---|---|---|
+| Code bug only, schema/data unchanged | Code or traffic rollback | Old artifact remains compatible and tested |
+| New feature faulty, flag safely toggleable | Disable flag / containment | Old branch works cleanly against current data |
+| Expanded schema compatible with both versions | Code rollback may fit | Old code reads/writes expanded schema cleanly |
+| Schema contracted or data uses new semantics | Controlled roll-forward/adapter/restore | RPO, post-snapshot writes, and recoverability |
+| External side effects occurred | Containment + reconciliation | How far payments/emails/webhooks progressed |
+| Signs of security/data exposure | Containment and dedicated incident process | Data scope, access logs, notification obligations |
 
-Không chọn rollback chỉ vì thao tác kỹ thuật nhanh. Một rollback không tương thích có thể làm lỗi nặng hơn hoặc mất dữ liệu hợp lệ.
+Never pick rollback purely because the mechanics are fast. An incompatible rollback can worsen failures or lose valid data.
 
-## 3. Xác định bộ bằng chứng cần giữ
+## 3. Identifying the evidence set to preserve
 
-### 3.1. Release và artifact identity
+### 3.1. Release and artifact identity
 
-Ghi lại:
+Record:
 
-- Service, environment, cluster, namespace và region.
-- Release ID, application version và build ID.
-- Git commit SHA và repository/ref đã build.
-- Container image repository và immutable digest.
-- SBOM, build provenance và chữ ký artifact nếu có.
-- Deployment/ReplicaSet revision hoặc Blue/Green slot.
-- Traffic weight, thời điểm bắt đầu/kết thúc mỗi stage.
-- Người hoặc automation khởi tạo, promote, pause và rollback.
+- Service, environment, cluster, namespace, and region.
+- Release ID, application version, and build ID.
+- Git commit SHA and source repository/ref built.
+- Container image repository and immutable digest.
+- SBOM, build provenance, and artifact signatures if available.
+- Deployment/ReplicaSet revision or Blue/Green slot.
+- Traffic weights and stage start/end timestamps.
+- Person or automation triggering, promoting, pausing, and rolling back.
 
-Image tag như `2.8.1` hoặc `latest` có thể bị thay đổi tùy registry policy; image digest mới là identity bất biến của nội dung image. Hãy lưu cả tag để dễ đọc và digest để xác định chính xác artifact.
+Image tags such as `2.8.1` or `latest` can change depending on registry policies; image digests provide immutable identity for image contents. Record both the human-readable tag and the exact digest.
 
-### 3.2. Kubernetes và cloud state
+### 3.2. Kubernetes and cloud state
 
-Thu thập snapshot phù hợp:
+Capture relevant snapshots:
 
-- Deployment, ReplicaSet, Pod, StatefulSet/Job nếu liên quan.
-- Pod UID, node, container image ID/digest và termination reason.
-- Events, rollout history, status conditions và probe failures.
-- Service, EndpointSlice, Ingress/Gateway và traffic routing configuration.
-- HPA, PDB, resource requests/limits và autoscaling events.
-- ConfigMap/Secret version hoặc checksum; không sao chép secret value vào evidence thông thường.
-- Cloud load balancer target health, deployment event và audit event.
+- Deployments, ReplicaSets, Pods, StatefulSets/Jobs if involved.
+- Pod UIDs, nodes, container image IDs/digests, and termination reasons.
+- Events, rollout history, status conditions, and probe failures.
+- Services, EndpointSlices, Ingress/Gateways, and traffic routing configs.
+- HPAs, PDBs, resource requests/limits, and autoscaling events.
+- ConfigMap/Secret versions or checksums; never copy raw secret values into routine evidence.
+- Cloud load balancer target health, deployment events, and audit logs.
 
-Nếu cần lệnh snapshot Kubernetes, ví dụ:
+Example Kubernetes snapshot commands:
 
 ```bash
 kubectl -n production get deployment orders-api -o yaml
@@ -156,254 +156,254 @@ kubectl -n production get events --sort-by=.lastTimestamp
 kubectl -n production get endpointslice -l kubernetes.io/service-name=orders-api -o yaml
 ```
 
-Các lệnh chỉ đọc trạng thái hiện tại và có thể không khôi phục được trạng thái đã biến mất. Thu thập trước khi xóa Pod/ReplicaSet hoặc thay đổi routing nếu thời gian cho phép. Output có thể chứa annotation/config nhạy cảm; kiểm tra và redaction trước khi lưu hoặc chia sẻ.
+These commands inspect current state only and cannot recover already-deleted state. Run them before deleting Pods/ReplicaSets or changing routes if time permits. Output may contain sensitive annotations/configs; inspect and redact before archiving or sharing.
 
-### 3.3. Logs, traces và metrics
+### 3.3. Logs, traces, and metrics
 
-Giữ dữ liệu trong khoảng thời gian bao phủ trước, trong và sau rollout:
+Retain data spanning before, during, and after rollout:
 
-- Application logs có cấu trúc, error type, trace ID/span ID và version.
+- Structured application logs, error types, trace IDs/span IDs, and versions.
 - Gateway/Ingress/load balancer access logs.
-- Distributed traces đại diện cho request lỗi, chậm và thành công.
-- Metrics error rate, latency p50/p95/p99, request volume, saturation và dependency health.
-- Queue depth, oldest message age, retry, redelivery và dead-letter nếu có worker.
-- Health probe failure, restart, OOMKill và scheduling events.
-- Deployment annotations, traffic weights, feature flag và config revision.
+- Distributed traces covering failing, slow, and baseline successful requests.
+- Error rate, p50/p95/p99 latency, request volume, saturation, and dependency health metrics.
+- Queue depth, oldest message age, retries, redeliveries, and dead-letter counts if workers exist.
+- Health probe failures, restarts, OOMKills, and scheduling events.
+- Deployment annotations, traffic weights, feature flags, and config revisions.
 
-Lưu query, filter, time range và sampling policy cùng với kết quả. Một ảnh chụp dashboard không thay thế dữ liệu gốc hoặc truy vấn có thể tái lập, nhưng hữu ích để ghi nhận trạng thái tại thời điểm quyết định.
+Save queries, filters, time ranges, and sampling policies alongside outputs. Dashboard screenshots do not replace raw data or reproducible queries, though they help record state at decision time.
 
-### 3.4. Database, migration và dữ liệu nghiệp vụ
+### 3.4. Databases, migrations, and business data
 
-Nếu release có thay đổi dữ liệu, giữ:
+If the release touched data, preserve:
 
-- Migration ID/version, checksum và thời điểm bắt đầu/kết thúc.
-- Schema version trước/sau và trạng thái migration.
-- Lock wait, query duration, database error và replication lag.
-- Backfill checkpoint, row count, validation result và số record lỗi.
-- Số giao dịch tạo/sửa/hủy trong khoảng sự cố.
-- Aggregate/đối soát nghiệp vụ đã masking hoặc tổng hợp.
-- Quyết định về backup/PITR và mốc thời gian có thể phục hồi.
+- Migration IDs/versions, checksums, and start/end times.
+- Before/after schema versions and migration status.
+- Lock waits, query durations, DB errors, and replication lag.
+- Backfill checkpoints, row counts, validation outcomes, and failed record counts.
+- Transaction creation/update/cancellation counts during the incident window.
+- Masked or aggregated business reconciliation totals.
+- Backup/PITR decisions and recoverable timestamps.
 
-Không tạo bản dump toàn bộ database chỉ vì muốn “giữ bằng chứng”. Snapshot dữ liệu phải tuân thủ quyền, mã hóa, retention và quy trình phục hồi; ưu tiên aggregate, bản sao có kiểm soát hoặc truy vấn read-only khi đủ để điều tra.
+Never dump an entire database solely "for evidence." Data snapshots must follow access permissions, encryption, retention, and recovery policies; prefer aggregates, controlled copies, or read-only queries whenever sufficient.
 
-### 3.5. Pipeline và thay đổi cấu hình
+### 3.5. Pipelines and configuration changes
 
-Giữ:
+Preserve:
 
-- Pipeline run ID, job logs, runner identity và kết quả từng stage.
-- Test report, skipped/flaky test, security scan và artifact attestation.
-- GitOps commit/revision, sync status và diff trước/sau.
-- Helm chart version, values checksum và rendered manifest.
-- Feature flag state, targeting rule và thời điểm bật/tắt.
-- Approval record, manual override và actor.
-- Admission policy hoặc release gate decision.
+- Pipeline run IDs, job logs, runner identities, and per-stage outcomes.
+- Test reports, skipped/flaky tests, security scans, and artifact attestations.
+- GitOps commits/revisions, sync status, and before/after diffs.
+- Helm chart versions, values checksums, and rendered manifests.
+- Feature flag states, targeting rules, and toggle timestamps.
+- Approval records, manual overrides, and actors.
+- Admission policy or release gate decisions.
 
-Một bản phát hành có thể lỗi do config hoặc migration đi kèm, không chỉ do binary. Vì vậy, evidence phải phản ánh toàn bộ change set.
+A release can fail due to accompanying configs or migrations, not just the binary. Evidence must cover the entire change set.
 
-## 4. Bảo toàn tính toàn vẹn và chain of custody
+## 4. Preserving integrity and chain of custody
 
-### 4.1. Ghi nhận nguồn gốc evidence
+### 4.1. Recording evidence provenance
 
-Với mỗi artifact evidence, ghi:
+For each evidence artifact, record:
 
-- Evidence ID duy nhất.
-- Loại evidence và mô tả ngắn.
-- Nguồn tạo ra (cluster, system, tool hoặc query).
-- Người/automation thu thập.
-- Timestamp UTC và khoảng thời gian dữ liệu.
-- Release ID/incident ID liên quan.
-- Hash checksum nếu file hoặc snapshot cần bảo đảm integrity.
-- Vị trí lưu và chính sách retention.
+- Unique Evidence ID.
+- Evidence type and brief description.
+- Source system (cluster, system, tool, or query).
+- Collector (person/automation).
+- UTC timestamp and covered time window.
+- Associated Release ID/Incident ID.
+- Checksum hash if file/snapshot integrity matters.
+- Storage location and retention policy.
 
-Chain of custody là lịch sử ai thu thập, truy cập, sao chép hoặc chuyển evidence và vào thời điểm nào. Với incident có yêu cầu pháp lý/bảo mật, làm theo quy trình của đội chuyên trách; không tự ý thay đổi metadata hoặc chỉnh sửa bản gốc.
+Chain of custody tracks who collected, accessed, copied, or transferred evidence and when. For incidents with legal/security requirements, follow specialist procedures; never alter metadata or edit original files.
 
-### 4.2. Hash file để phát hiện thay đổi
+### 4.2. Hashing files to detect tampering
 
-Ví dụ PowerShell tạo SHA-256 cho một file evidence:
+PowerShell example generating SHA-256 for an evidence file:
 
 ```powershell
 Get-FileHash -LiteralPath '.\evidence\deployment.yaml' -Algorithm SHA256
 ```
 
-Ví dụ Linux:
+Linux example:
 
 ```bash
 sha256sum evidence/deployment.yaml
 ```
 
-Lưu hash cùng manifest evidence. Hash giúp phát hiện file bị thay đổi sau khi thu thập; nó không chứng minh nguồn gốc ban đầu đúng hoặc người thu thập có quyền. Với yêu cầu cao hơn, dùng storage có versioning/immutability, audit access và chữ ký số theo policy.
+Store hashes alongside the evidence manifest. Hashes detect post-collection modification; they do not prove original source validity or collector authorization. For stricter needs, use storage with versioning/immutability, access auditing, and digital signatures per policy.
 
-### 4.3. Giữ bản gốc và bản đã redaction riêng
+### 4.3. Separating originals from redacted copies
 
-Nếu log hoặc manifest có token, secret, PII hoặc thông tin khách hàng:
+When logs or manifests include tokens, secrets, PII, or customer data:
 
-1. Hạn chế quyền truy cập bản gốc.
-2. Lưu bản gốc ở nơi được phê duyệt với encryption và audit.
-3. Tạo bản redacted riêng cho review/chia sẻ.
-4. Ghi lại ai redaction, rule nào được áp dụng và hash của từng bản.
-5. Không ghi secret vào ticket, chat status hoặc tài liệu đào tạo.
+1. Restrict access to original files.
+2. Store originals in approved encrypted, audited storage.
+3. Produce separate redacted copies for review/sharing.
+4. Record who redacted, which rules applied, and hashes of both copies.
+5. Never paste secrets into tickets, chat updates, or training docs.
 
-Không xóa bản gốc chỉ vì đã tạo bản redacted nếu retention/legal hold yêu cầu giữ. Ngược lại, không giữ dữ liệu nhạy cảm lâu hơn policy cho phép.
+Do not delete originals merely because redacted versions exist if retention or legal holds require them. Conversely, do not retain sensitive data past policy limits.
 
-### 4.4. Đồng bộ thời gian và timeline
+### 4.4. Time synchronization and timelines
 
-Ghi timestamp theo UTC, giữ timezone gốc nếu hệ thống nguồn dùng múi giờ khác. Phân biệt event time với ingestion time; log shipper có thể gửi dữ liệu trễ. Đối chiếu clock skew giữa node, application và cloud control plane. Timeline cần ghi rõ:
+Record timestamps in UTC, retaining original timezones if sources differ. Distinguish event time from ingestion time, as log shippers can lag. Account for clock skew across nodes, applications, and cloud control planes. Timelines should specify:
 
-- Khi build/artifact được tạo.
-- Khi deployment bắt đầu và Pod mới Ready.
-- Khi traffic/feature flag thay đổi.
-- Khi alert đầu tiên xuất hiện.
-- Khi containment/rollback/roll-forward bắt đầu và hoàn tất.
-- Khi SLO phục hồi và incident được chuyển sang monitoring/resolved.
+- When the build/artifact was created.
+- When deployment started and new Pods became Ready.
+- When traffic/feature flags changed.
+- When the first alert fired.
+- When containment/rollback/roll-forward started and finished.
+- When SLOs recovered and the incident moved to monitoring/resolved.
 
-Không sắp xếp sự kiện chỉ dựa trên thứ tự log hiển thị nếu nguồn có clock skew hoặc ingestion delay.
+Never order events purely by log display sequence if sources suffer clock skew or ingestion delay.
 
-## 5. Quy trình thu thập evidence khi incident đang diễn ra
+## 5. Evidence collection workflow during a live incident
 
-### 5.1. Ưu tiên containment trước khi hệ thống tiếp tục hư hại
+### 5.1. Prioritize containment before further damage
 
-Nếu lỗi đang ảnh hưởng người dùng, bảo vệ dịch vụ trước. Có thể giảm traffic candidate, tắt flag, pause rollout hoặc rollback ngay theo runbook. Thu thập evidence thiết yếu song song nếu có người phụ trách; không để việc tạo bộ hồ sơ hoàn hảo trì hoãn hành động giảm tác động.
+If failures impact users, protect service first. Reduce candidate traffic, disable flags, pause rollouts, or roll back immediately per runbook. Gather essential evidence in parallel if personnel allows; never let building a pristine dossier delay mitigation.
 
-### 5.2. Bộ evidence tối thiểu trước rollback
+### 5.2. Minimum pre-rollback evidence set
 
-Nếu thời gian rất ngắn, ưu tiên ghi lại:
+When time is tight, capture at minimum:
 
-1. Release ID, version, image digest và rollout revision.
-2. Traffic weight, thời điểm candidate bắt đầu nhận traffic và thời điểm lỗi xuất hiện.
-3. Alert/metric snapshot: error rate, latency, request count và dependency saturation.
-4. Một số trace lỗi/chậm và trace thành công đối chứng.
-5. Logs theo trace ID, error type và Pod UID.
-6. Pod/container status, image ID, restart reason và deployment events.
-7. Config/feature flag revision và migration state.
+1. Release ID, version, image digest, and rollout revision.
+2. Traffic weights, time candidate began taking traffic, and failure onset time.
+3. Alert/metric snapshots: error rate, latency, request volume, and dependency saturation.
+4. Sample error/slow traces and baseline successful traces.
+5. Logs filtered by trace ID, error type, and Pod UID.
+6. Pod/container status, image ID, restart reason, and deployment events.
+7. Config/feature flag revisions and migration state.
 
-Sau khi dịch vụ ổn định, bổ sung pipeline run, test reports, query, dữ liệu đối soát và thông tin chain of custody.
+Once service stabilizes, append pipeline runs, test reports, queries, reconciliation data, and chain-of-custody metadata.
 
-### 5.3. Tạo timeline sự cố
+### 5.3. Building the incident timeline
 
-Ví dụ:
+Example:
 
-| Thời điểm UTC | Sự kiện | Evidence |
-| --- | --- | --- |
-| 09:00 | Candidate 2.8.1 bắt đầu nhận 5% traffic | Release ID, image digest, routing snapshot |
-| 09:06 | 5xx ở `POST /orders` vượt ngưỡng | Metrics query, alert ID |
-| 09:08 | Trace cho thấy inventory call timeout | Trace ID, span và correlated logs |
-| 09:10 | Dừng tăng Canary, giữ traffic 5% | Rollout controller event, actor |
-| 09:13 | Giảm candidate về 0% | Traffic routing snapshot |
-| 09:18 | Error rate trở về baseline | Metrics sau containment |
-| 09:25 | Incident chuyển sang monitoring | Status update và owner |
+| UTC Time | Event | Evidence |
+|---|---|---|
+| 09:00 | Candidate 2.8.1 starts taking 5% traffic | Release ID, image digest, routing snapshot |
+| 09:06 | 5xx on `POST /orders` breaches threshold | Metrics query, alert ID |
+| 09:08 | Traces show inventory call timeouts | Trace IDs, spans, correlated logs |
+| 09:10 | Canary ramp halted, held at 5% | Rollout controller event, actor |
+| 09:13 | Candidate cut to 0% | Traffic routing snapshot |
+| 09:18 | Error rate returns to baseline | Post-containment metrics |
+| 09:25 | Incident transitions to monitoring | Status update and owner |
 
-Thời gian và số liệu trong bảng chỉ minh họa. Timeline thực tế phải dùng bằng chứng đã thu thập, không điền thời gian giả định.
+Times and numbers above are illustrative. Real timelines must cite collected evidence without fabricating timestamps.
 
-### 5.4. Ghi rõ điều gì chưa biết
+### 5.4. Explicitly documenting unknowns
 
-Incident record cần phân biệt:
+Incident records should distinguish:
 
-- **Confirmed:** có log/metric/trace hoặc đối soát xác nhận.
-- **Likely:** giả thuyết được hỗ trợ nhưng chưa loại trừ nguyên nhân khác.
-- **Unknown:** chưa có dữ liệu hoặc chưa kiểm tra.
+- **Confirmed:** verified by logs/metrics/traces or reconciliation.
+- **Likely:** supported hypothesis without ruling out alternatives yet.
+- **Unknown:** missing data or uninspected.
 
-Không biến tương quan thời gian thành kết luận root cause. Ví dụ lỗi xuất hiện sau rollout không đủ chứng minh code mới gây lỗi nếu cùng lúc có migration, config hoặc dependency outage.
+Never turn temporal correlation into a root-cause conclusion. Failures appearing after a rollout do not prove new code caused them if migrations, configs, or dependency outages occurred concurrently.
 
-## 6. Chặn phát hành lại đúng artifact đã gây lỗi
+## 6. Blocking redeployment of the faulty artifact
 
-### 6.1. Chặn theo immutable identity
+### 6.1. Block by immutable identity
 
-Một tag như `orders-api:2.8.1` có thể trỏ tới digest khác nếu registry cho phép overwrite. Khi xác định artifact lỗi, ghi và block theo:
+A tag like `orders-api:2.8.1` can point to another digest if registry policy permits overwrites. Once an artifact is confirmed faulty, log and block by:
 
-- Image digest bất biến.
-- Build ID/provenance và commit SHA.
-- Release ID và pipeline run ID.
-- Config/chart/manifest revision nếu lỗi gắn với cấu hình.
+- Immutable image digest.
+- Build ID/provenance and commit SHA.
+- Release ID and pipeline run ID.
+- Config/chart/manifest revision if tied to configuration.
 
-Không chỉ block một tag dễ thay đổi. Cũng không block mọi commit hoặc toàn bộ service vô thời hạn nếu lỗi chỉ thuộc một artifact cụ thể; phạm vi block phải có lý do, owner và thời hạn review.
+Never block only a mutable tag. Equally, avoid blocking every commit or an entire service indefinitely if the fault belongs to one specific artifact; blocks need explicit rationale, owners, and review dates.
 
-### 6.2. Freeze promotion, không nhất thiết dừng mọi pipeline
+### 6.2. Freeze promotion without necessarily halting all pipelines
 
-Có thể pause pipeline promotion hoặc release lock cho service/environment bị ảnh hưởng. Phân biệt:
+Pause promotion pipelines or apply release locks for the affected service/environment. Distinguish:
 
-- Build pipeline tạo artifact mới.
-- Test/scan pipeline xác minh artifact.
-- Promotion pipeline đưa artifact qua môi trường.
-- Deployment controller/GitOps đồng bộ desired state.
+- Build pipelines producing new artifacts.
+- Test/scan pipelines validating artifacts.
+- Promotion pipelines advancing artifacts across environments.
+- Deployment controllers/GitOps syncing desired state.
 
-Trong nhiều trường hợp, cần dừng promotion/deployment tự động của release lỗi, trong khi vẫn cho phép build/test một hotfix mới theo quy trình khẩn cấp. Không vô hiệu hóa toàn bộ CI/CD của tổ chức nếu phạm vi incident chỉ là một service.
+Often you must halt auto-promotion/deployment of the broken release while still permitting emergency build/test of a new hotfix. Do not disable the entire organization's CI/CD when the incident affects a single service.
 
-### 6.3. Dừng retry và auto-promotion
+### 6.3. Stopping retries and auto-promotion
 
-Kiểm tra các cơ chế có thể tự chạy lại:
+Inspect mechanisms that could re-trigger deployment automatically:
 
-- Pipeline retry khi stage deploy timeout.
-- Auto-promotion sau khi smoke test pass.
-- Progressive delivery controller tự tăng traffic.
-- Scheduled deployment hoặc release train.
-- GitOps controller liên tục reconcile desired state.
-- Rollback automation hoặc remediation job có thể áp dụng lại manifest cũ.
-- Bot mở lại rollout khi metric trở về bình thường.
+- Pipeline retries upon deploy stage timeouts.
+- Auto-promotion after passing smoke tests.
+- Progressive delivery controllers auto-ramping traffic.
+- Scheduled deployments or release trains.
+- GitOps controllers continuously reconciling desired state.
+- Rollback automation or remediation jobs reapplying old manifests.
+- Bots resuming rollouts once metrics temporarily dip back to green.
 
-Pause hoặc vô hiệu hóa cơ chế phù hợp theo runbook, ghi lại trạng thái trước/sau và người thực hiện. Đảm bảo controller không tự đưa digest lỗi trở lại sau khi thao tác thủ công.
+Pause or disable relevant mechanisms per runbook, logging before/after states and actors. Ensure no controller reintroduces the faulty digest after manual intervention.
 
-### 6.4. GitOps: sửa desired state, không chỉ sửa live cluster
+### 6.4. GitOps: fix desired state, not just the live cluster
 
-Nếu Git là nguồn desired state, thay đổi trực tiếp cluster có thể bị controller reconcile ngược lại. Khi rollback:
+When Git holds desired state, patching the cluster directly gets overwritten by reconciliation. During rollback:
 
-1. Xác định repository/path/branch quản lý workload.
-2. Revert hoặc sửa commit desired state theo quy trình review.
-3. Xác minh image digest/config/traffic policy mới là trạng thái mong muốn.
-4. Theo dõi sync status và controller events.
-5. Chỉ mở lại auto-sync/promotion khi release lỗi đã bị loại khỏi desired state hoặc có policy ngăn áp dụng.
+1. Locate the repository/path/branch managing the workload.
+2. Revert or edit the desired-state commit via reviewed workflow.
+3. Verify the updated image digest/config/traffic policy matches safe target state.
+4. Monitor sync status and controller events.
+5. Re-enable auto-sync/promotion only after the faulty release is removed from desired state or blocked by policy.
 
-Không chỉ pause sync mà quên sửa desired state; khi bật lại, controller có thể triển khai lại bản lỗi. Ngược lại, không xóa lịch sử commit vì cần giữ audit trail.
+Do not merely pause sync and forget to fix desired state; re-enabling sync later will redeploy the bug. Conversely, never rewrite commit history, preserving the audit trail.
 
-### 6.5. Quarantine artifact và giữ khả năng điều tra
+### 6.5. Quarantining artifacts while keeping investigability
 
-Artifact lỗi có thể được đánh dấu quarantined/blocked trong release catalog hoặc registry policy, nhưng không nên xóa ngay. Giữ artifact trong vùng cách ly theo retention để điều tra, so sánh hoặc tái hiện. Chặn quyền promote/deploy; chỉ cho phép truy cập có kiểm soát.
+Mark faulty artifacts as quarantined/blocked in the release catalog or registry policy without deleting them right away. Retain them in quarantine per retention rules for investigation, diffing, or reproduction. Block promote/deploy permissions while allowing controlled read access.
 
-Nếu artifact chứa lỗ hổng hoặc secret, thực hiện quy trình security incident riêng để thu hồi, hạn chế truy cập hoặc xóa theo policy. Không tự ý xóa bằng chứng cần thiết.
+If an artifact contains vulnerabilities or leaked secrets, follow dedicated security incident workflows to revoke, restrict, or purge per policy. Never arbitrarily delete needed evidence.
 
-### 6.6. Allowlist cho bản sửa lỗi
+### 6.6. Allowlisting the fix
 
-Sau khi có hotfix, cho phép promote artifact mới theo immutable digest, gắn release ID mới và kết quả test tương ứng. Không tái sử dụng tag lỗi nếu nó làm mất khả năng phân biệt artifact; nếu quy ước tag yêu cầu tên version, cần bảo đảm registry immutability và ghi digest trong release record.
+Once a hotfix is built, allow promotion by its new immutable digest, tied to a new release ID and matching test results. Never reuse the faulty tag if it blurs artifact identity; if tagging conventions require version names, enforce registry immutability and log digests in release records.
 
-## 7. Ngăn tái phát hành theo từng deployment strategy
+## 7. Preventing redeployment by deployment strategy
 
 ### 7.1. Recreate
 
-Recreate dừng workload cũ trước khi tạo workload mới. Sau rollback, xác minh Deployment/manifest mong muốn trỏ tới digest an toàn; kiểm tra job hoặc automation khác không còn tham chiếu digest lỗi. Nếu chỉ sửa live Deployment nhưng GitOps vẫn giữ image lỗi, lần reconcile tiếp theo có thể phát hành lại.
+Recreate stops old workloads before starting new ones. Post-rollback, confirm the desired Deployment/manifest points to the safe digest; verify no Jobs or scripts still reference the faulty digest. Patching only the live Deployment while GitOps keeps the faulty image will trigger redeployment on next sync.
 
 ### 7.2. Rolling Update
 
-Rolling Update có thể tiếp tục tiến trình rollout nếu controller vẫn thấy Pod template candidate trong desired state. Sau khi quyết định dừng:
+Rolling Update can resume progressing if the controller still sees the candidate Pod template in desired state. Once halted:
 
-- Pause rollout nếu controller hỗ trợ và policy yêu cầu.
-- Revert Pod template về digest an toàn.
-- Xác minh ReplicaSet candidate không còn được scale lên.
-- Kiểm tra HPA/automation không tạo Pod từ template lỗi.
-- Ghi lại revision bị block và revision rollback.
+- Pause rollout if supported by controller and policy.
+- Revert the Pod template to the safe digest.
+- Confirm the candidate ReplicaSet stops scaling up.
+- Verify HPAs/automation do not spawn Pods from the faulty template.
+- Record both the blocked revision and the rollback revision.
 
 ### 7.3. Blue-Green
 
-Sau khi chuyển traffic về Blue, Green có thể vẫn tồn tại. Đánh dấu Green release là blocked, giữ evidence, ngăn router hoặc deployment automation tự cutover lại. Chỉ xóa Green sau khi evidence và yêu cầu điều tra đã được bảo toàn. Nếu Green đã ghi dữ liệu, giữ lại schema/data compatibility trong lúc điều tra.
+After shifting traffic back to Blue, Green may still exist. Mark Green's release as blocked, preserve evidence, and prevent routers or deployment automation from auto-cutting back over. Delete Green only after evidence and investigative needs are secured. If Green wrote data, preserve schema/data compatibility during investigation.
 
 ### 7.4. Canary
 
-Khi Canary fail, đưa weight về 0 hoặc pause controller theo policy, sau đó xác minh candidate không còn endpoint nhận traffic. Một controller progressive delivery có thể tự resume hoặc retry nếu metric tạm thời trở lại bình thường; cần kiểm tra trạng thái controller, analysis run và promotion policy. Block digest lỗi để lần rollout kế tiếp không vô tình chọn lại.
+When Canary fails, drop weight to 0 or pause the controller per policy, then verify the candidate has zero traffic-receiving endpoints. Progressive delivery controllers may auto-resume or retry if metrics recover transiently; check controller status, analysis runs, and promotion policies. Block the faulty digest so future rollouts cannot accidentally pick it.
 
-## 8. Rollback và roll-forward an toàn
+## 8. Safe rollback and roll-forward
 
-### 8.1. Checklist trước rollback
+### 8.1. Pre-rollback checklist
 
-- Phiên bản cũ có chạy với schema hiện tại không?
-- Migration có destructive hoặc contract column/table không?
-- Dữ liệu mới đã được ghi theo semantics khác chưa?
-- Queue có message mới mà worker cũ không hiểu không?
-- Side effect như payment, email, webhook hoặc export đã xảy ra chưa?
-- Feature flag có thể tắt mà không làm mất dữ liệu không?
-- Có backup/PITR và RPO phù hợp nếu cần phục hồi dữ liệu không?
-- Rollback có làm mất audit/evidence hoặc trạng thái cần đối soát không?
+- Can the old version run against the current schema?
+- Did the migration perform destructive or contract operations?
+- Was new data written with changed semantics?
+- Do queues hold new messages old workers cannot parse?
+- Have side effects like payments, emails, webhooks, or exports occurred?
+- Can feature flags be turned off without data loss?
+- Are backups/PITR and RPO sufficient if data recovery is needed?
+- Will rollback destroy audit/evidence or states awaiting reconciliation?
 
-### 8.2. Rollback ứng dụng trên Kubernetes
+### 8.2. Rolling back applications on Kubernetes
 
-Ví dụ tham khảo:
+Reference commands:
 
 ```bash
 kubectl -n production rollout history deployment/orders-api
@@ -411,158 +411,158 @@ kubectl -n production rollout undo deployment/orders-api
 kubectl -n production rollout status deployment/orders-api --timeout=300s
 ```
 
-Lệnh `rollout undo` quay Pod template về revision trước trong lịch sử Deployment. Nó không tự hoàn tác database migration, config bên ngoài, feature flag, message đã phát hoặc dữ liệu đã ghi. Nếu GitOps quản lý workload, cập nhật desired state để tránh controller đưa candidate lỗi trở lại.
+`rollout undo` reverts the Pod template to a prior Deployment history revision. It does not automatically undo database migrations, external configs, feature flags, emitted messages, or written data. When GitOps manages the workload, update desired state so controllers do not redeploy the faulty candidate.
 
 ### 8.3. Blue-Green rollback
 
-Chuyển traffic về Blue chỉ an toàn nếu Blue còn tương thích với dữ liệu, event, config và side effect do Green tạo. Trước khi cutover, kiểm tra:
+Switching traffic back to Blue is safe only if Blue remains compatible with data, events, configs, and side effects created by Green. Before cutover, verify:
 
-- Blue còn khỏe và có đủ capacity.
-- Routing policy có thể chuyển về Blue.
-- Blue đọc được schema/data hiện tại.
-- Worker/consumer không còn xử lý payload không tương thích.
-- Green đã drain hoặc dừng nhận tác vụ mới.
-- Các giao dịch đang chạy được hoàn tất/đối soát.
+- Blue is healthy and has enough capacity.
+- Routing policies can revert to Blue.
+- Blue can read current schema/data.
+- Workers/consumers are no longer processing incompatible payloads.
+- Green has drained or stopped accepting new work.
+- In-flight transactions are completed/reconciled.
 
-### 8.4. Khi cần roll-forward
+### 8.4. When roll-forward is required
 
-Nếu rollback không an toàn:
+If rollback is unsafe:
 
-1. Contain nhánh gây lỗi bằng flag, route hoặc traffic weight.
-2. Giữ nguyên evidence và trạng thái dữ liệu.
-3. Tạo hotfix từ source đã xác minh.
-4. Chạy test bắt buộc, migration compatibility và business invariant checks.
-5. Tạo artifact mới, ghi digest/provenance riêng.
-6. Triển khai với Canary hoặc stage nhỏ và quality gate.
-7. Đối soát dữ liệu/side effect rồi mới mở rộng.
+1. Contain the faulty path using flags, routes, or traffic weights.
+2. Preserve evidence and data state.
+3. Build a hotfix from verified source.
+4. Run mandatory tests, migration compatibility, and business invariant checks.
+5. Publish a new artifact with its own digest/provenance.
+6. Deploy to Canary or a small stage with quality gates.
+7. Reconcile data/side effects before expanding.
 
-Không sửa trực tiếp image đang chạy hoặc đẩy nội dung mới lên cùng digest. Mỗi hotfix cần có artifact identity mới để audit và rollback tiếp theo.
+Never modify a running image in place or push new layers under an existing digest. Every hotfix needs a distinct artifact identity for auditing and subsequent rollback.
 
-### 8.5. Đối soát side effect
+### 8.5. Reconciling side effects
 
-Sau rollback hoặc roll-forward, kiểm tra các thao tác có thể đã hoàn tất một phần:
+After rollback or roll-forward, check operations that may have partially completed:
 
-- Payment authorize/capture/refund.
-- Email/SMS/webhook đã gửi.
-- Event đã publish và consumer đã xử lý.
-- Reservation tồn kho hoặc booking.
-- File export/object đã tạo.
-- Background job/checkpoint đang dang dở.
+- Payment authorizations/captures/refunds.
+- Sent emails/SMS/webhooks.
+- Published events and consumer processing.
+- Inventory or booking reservations.
+- Generated file exports/objects.
+- Mid-flight background jobs/checkpoints.
 
-Dùng idempotency key, provider reference, outbox/inbox, task ID và reconciliation report. Không thực hiện thao tác bù trừ như refund hoặc gửi lại email chỉ dựa trên trạng thái log đơn lẻ; xác minh với nguồn dữ liệu có thẩm quyền.
+Use idempotency keys, provider references, outbox/inbox tables, task IDs, and reconciliation reports. Never issue compensating actions like refunds or duplicate emails based on a single log line alone; verify against authoritative sources.
 
-## 9. Thông báo trạng thái xử lý
+## 9. Communicating incident status
 
-### 9.1. Mục tiêu của thông báo
+### 9.1. Communication goals
 
-Thông báo incident cần giúp người nhận hiểu:
+Incident updates should clarify for recipients:
 
-- Dịch vụ hoặc chức năng nào bị ảnh hưởng?
-- Bắt đầu từ khi nào và phạm vi đã xác nhận tới đâu?
-- Người dùng có thể gặp triệu chứng gì?
-- Nhóm đang làm gì để giảm tác động?
-- Có workaround nào đã được xác minh không?
-- Khi nào sẽ có cập nhật tiếp theo?
-- Sự cố đã được khắc phục, đang monitoring hay còn điều tra?
+- Which service or capability is affected?
+- When did it start and what is the confirmed scope?
+- What symptoms might users see?
+- What is the team doing to mitigate impact?
+- Are there any verified workarounds?
+- When is the next update expected?
+- Is the issue resolved, under monitoring, or still under investigation?
 
-Thông báo không cần đưa toàn bộ stack trace, tên Pod hoặc suy đoán root cause cho người dùng cuối. Kỹ thuật viên cần thông tin chi tiết hơn, nhưng cũng phải phân biệt fact với hypothesis.
+End-user updates should omit full stack traces, Pod names, or speculative root causes. Engineers need deeper technical details, yet must still separate facts from hypotheses.
 
-### 9.2. Một nguồn trạng thái chuẩn
+### 9.2. Single source of truth for status
 
-Chỉ định incident commander hoặc người cập nhật status. Duy trì một incident record/status page làm nguồn sự thật; các kênh khác trỏ về cùng thông tin để tránh các nhóm phát hành nội dung mâu thuẫn.
+Designate an incident commander or status communications owner. Maintain one incident record/status page as the source of truth; link other channels there so teams never broadcast conflicting messages.
 
-Các trường nên có:
+Fields to include:
 
-- Incident ID và severity.
-- Trạng thái: Investigating, Identified, Mitigating, Monitoring hoặc Resolved.
-- Dịch vụ/region/feature bị ảnh hưởng.
-- Thời điểm bắt đầu và lần cập nhật gần nhất.
-- Impact đã xác nhận.
-- Hành động giảm tác động.
-- Workaround đã xác minh.
-- Thời điểm cập nhật tiếp theo.
-- Owner và link incident record nội bộ.
+- Incident ID and severity.
+- Status: Investigating, Identified, Mitigating, Monitoring, or Resolved.
+- Affected services/regions/features.
+- Start timestamp and last updated timestamp.
+- Confirmed impact.
+- Mitigation actions taken.
+- Verified workarounds.
+- Next scheduled update time.
+- Owner and link to internal incident record.
 
-### 9.3. Phân biệt trạng thái incident và trạng thái release
+### 9.3. Separating incident status from release status
 
-Incident có thể chuyển sang Monitoring trong khi release vẫn bị block. Release có thể được rollback thành công nhưng incident chưa Resolved vì cần đối soát dữ liệu. Cũng có trường hợp incident đã Resolved nhưng hotfix chưa được promote.
+An incident may enter Monitoring while the release remains blocked. A release may have rolled back cleanly while the incident stays open awaiting data reconciliation. Conversely, an incident might be Resolved while a hotfix has not yet been promoted.
 
-Theo dõi riêng:
+Track separately:
 
-- **Incident status:** mức độ ảnh hưởng và tình trạng khắc phục dịch vụ.
-- **Release status:** candidate bị pause/blocked, rollback hoàn tất, hotfix đang test hoặc được phép promote.
-- **Data/reconciliation status:** dữ liệu đã đối soát, cần sửa bù hay còn unknown.
+- **Incident status:** user impact and service restoration state.
+- **Release status:** candidate paused/blocked, rollback complete, hotfix testing, or promotion approved.
+- **Data/reconciliation status:** data reconciled, needs repair/compensation, or unknown.
 
-Không ghi “release resolved” nếu chỉ có traffic quay về bản cũ nhưng dữ liệu chưa được xác minh.
+Never mark "release resolved" merely because traffic returned to the old version while data remains unverified.
 
-### 9.4. Cadence cập nhật
+### 9.4. Update cadence
 
-Chọn nhịp cập nhật theo severity và tốc độ thay đổi, ví dụ:
+Match update intervals to severity and rate of change, for example:
 
-- Incident nghiêm trọng: cập nhật mỗi 15–30 phút hoặc khi có thay đổi quan trọng.
-- Incident mức trung bình: cập nhật mỗi 30–60 phút.
-- Incident đang monitoring: cập nhật khi qua mốc xác minh và khi chuyển trạng thái.
+- High-severity incidents: every 15–30 minutes or upon major changes.
+- Moderate incidents: every 30–60 minutes.
+- Incidents in monitoring: at verification milestones and state transitions.
 
-Đây là ví dụ cadence, không phải SLA chung. Nếu chưa có tiến triển mới, vẫn có thể gửi cập nhật ngắn xác nhận đang điều tra và nêu thời điểm cập nhật tiếp theo. Không hứa ETA phục hồi khi chưa có cơ sở.
+These are illustrative intervals, not universal SLAs. Even without new breakthroughs, send brief updates confirming active investigation and stating the next update time. Never promise an unfounded recovery ETA.
 
-### 9.5. Nội dung theo đối tượng
+### 9.5. Tailoring content by audience
 
-| Đối tượng | Thông tin cần thiết | Nên tránh |
-| --- | --- | --- |
-| Kỹ thuật/on-call | Release ID, digest, trace/log, impact, action, owner, next step | Suy đoán không gắn nhãn hoặc thiếu timestamp |
-| Quản lý/điều phối | Phạm vi ảnh hưởng, mức độ, risk, quyết định rollback/roll-forward, ETA nếu có căn cứ | Chi tiết stack trace không giúp ra quyết định |
-| Customer support | Triệu chứng, nhóm người dùng, workaround đã xác minh, câu trả lời thống nhất | Hứa thời điểm hoặc nguyên nhân chưa xác nhận |
-| Người dùng/khách hàng | Chức năng bị ảnh hưởng, thời gian, trạng thái hiện tại, cách xử lý tạm thời | Nội bộ nhạy cảm, thông tin bảo mật hoặc đổ lỗi |
-| Security/legal/compliance | Phạm vi dữ liệu, evidence, timeline, containment và quy trình báo cáo | Tự kết luận nghĩa vụ pháp lý khi chưa có chuyên gia phụ trách |
+| Audience | Necessary details | What to avoid |
+|---|---|---|
+| Engineering/on-call | Release ID, digest, traces/logs, impact, actions, owners, next steps | Unlabeled speculation or missing timestamps |
+| Management/coordination | Impact scope, severity, risk, rollback/roll-forward decision, grounded ETA if any | Stack-trace noise unhelpful for decisions |
+| Customer support | Symptoms, affected user groups, verified workarounds, unified messaging | Unconfirmed timelines or causes |
+| Users/customers | Affected capability, timeframe, current status, temporary workaround | Internal sensitive details, security info, or blame |
+| Security/legal/compliance | Data scope, evidence, timeline, containment, reporting procedures | Declaring legal obligations without specialist counsel |
 
-## 10. Mẫu thông báo trạng thái
+## 10. Status update templates
 
-### 10.1. Cập nhật đầu tiên — đang điều tra
+### 10.1. Initial update — Investigating
 
 ```text
 [INCIDENT-2026-042] [Investigating] — Orders API
 
-Thời điểm: 09:10 UTC, 30/11/2026
-Ảnh hưởng đã xác nhận: Một phần request tạo đơn hàng tại region APAC có thể timeout.
-Triệu chứng: Người dùng có thể cần kiểm tra trạng thái đơn trước khi thử lại.
-Hành động: Nhóm đang giới hạn rollout của release 2.8.1 và kiểm tra request/transaction bị ảnh hưởng.
-Nguyên nhân: Chưa xác nhận.
-Cập nhật tiếp theo: 09:30 UTC hoặc sớm hơn nếu có thay đổi quan trọng.
+Time: 09:10 UTC, Nov 30, 2026
+Confirmed impact: A subset of order creation requests in the APAC region may time out.
+Symptoms: Users may need to check order status before retrying.
+Actions: The team is restricting rollout of release 2.8.1 and inspecting affected requests/transactions.
+Root cause: Not yet confirmed.
+Next update: 09:30 UTC or sooner if significant changes occur.
 ```
 
-Chỉ dùng nội dung tương ứng với sự kiện thực tế. Không tự điền region, thời gian, release hoặc impact nếu chưa có bằng chứng.
+Include only facts verified for the actual incident. Never invent regions, timestamps, releases, or impacts without evidence.
 
-### 10.2. Đã containment/rollback — đang monitoring
+### 10.2. Contained/rolled back — Monitoring
 
 ```text
 [INCIDENT-2026-042] [Monitoring] — Orders API
 
-Thời điểm: 09:25 UTC, 30/11/2026
-Ảnh hưởng: Request tạo đơn mới đã trở về mức lỗi trong ngưỡng theo dõi tại các region được kiểm tra.
-Hành động: Traffic đã được chuyển khỏi candidate 2.8.1; release này đang bị block khỏi promotion tự động.
-Dữ liệu: Đang đối soát các request có kết quả không rõ trước thời điểm rollback.
-Nguyên nhân: Đang điều tra, chưa công bố kết luận cuối.
-Cập nhật tiếp theo: 10:00 UTC hoặc khi hoàn tất đối soát.
+Time: 09:25 UTC, Nov 30, 2026
+Impact: New order creation requests have returned within monitored error thresholds in verified regions.
+Actions: Traffic has been shifted off candidate 2.8.1; this release is blocked from auto-promotion.
+Data: Reconciling requests with unknown outcomes prior to rollback.
+Root cause: Under investigation; no final conclusion published yet.
+Next update: 10:00 UTC or upon reconciliation completion.
 ```
 
-Chỉ chuyển sang Monitoring khi đã có bằng chứng hệ thống ổn định trong khoảng quan sát đã định. Nếu còn một region hoặc route chưa xác minh, ghi rõ phạm vi đó.
+Transition to Monitoring only after stability evidence holds across the defined observation window. If any region or route remains unverified, state that explicitly.
 
-### 10.3. Đã khắc phục — resolved
+### 10.3. Restored — Resolved
 
 ```text
 [INCIDENT-2026-042] [Resolved] — Orders API
 
-Thời điểm: 11:00 UTC, 30/11/2026
-Ảnh hưởng: Chức năng tạo đơn đã hoạt động trong ngưỡng SLO trên các region được giám sát.
-Khắc phục: Hotfix 2.8.2 đã qua quality gate và được triển khai theo từng giai đoạn.
-Dữ liệu: Các giao dịch không rõ kết quả đã được đối soát theo báo cáo incident.
-Phòng ngừa: Artifact 2.8.1 bị chặn promotion; regression test và release gate đã được bổ sung.
-Theo dõi tiếp: Các action item còn lại được quản lý trong post-incident review.
+Time: 11:00 UTC, Nov 30, 2026
+Impact: Order creation is operating within SLOs across monitored regions.
+Resolution: Hotfix 2.8.2 passed quality gates and was deployed in stages.
+Data: Unknown-outcome transactions have been reconciled per the incident report.
+Prevention: Artifact 2.8.1 remains blocked from promotion; regression tests and release gates added.
+Follow-up: Remaining action items are tracked in the post-incident review.
 ```
 
-Chỉ ghi Resolved khi tiêu chí khôi phục, đối soát và theo dõi đã đạt theo policy. Incident có thể đóng trong khi các action item dài hạn vẫn mở.
+Declare Resolved only once recovery, reconciliation, and monitoring criteria meet policy. An incident may close while longer-term preventive action items remain open.
 
-### 10.4. Cập nhật nội bộ cho kỹ thuật
+### 10.4. Internal engineering update
 
 ```text
 Incident: INC-2026-042
@@ -571,151 +571,151 @@ Candidate: 2.8.1, image digest sha256:<digest>
 Stable: 2.8.0, image digest sha256:<digest>
 Release/pipeline: rel-2026-11-30-04 / run <run-id>
 Current action: Canary weight 0%; promotion paused; digest blocked.
-Observed: 5xx và p95 tăng trên route POST /orders; trace mẫu cho thấy inventory dependency timeout.
-Confirmed: Candidate nhận traffic từ 09:00 UTC; regression bắt đầu 09:06 UTC.
-Hypothesis: Query path mới làm tăng call count; đang xác minh.
-Data risk: Một số request có kết quả payment/order chưa xác định; reconciliation owner đã nhận.
+Observed: 5xx and p95 elevated on POST /orders; sample traces show inventory dependency timeouts.
+Confirmed: Candidate began receiving traffic at 09:00 UTC; regression started at 09:06 UTC.
+Hypothesis: New query path increased call volume; verifying.
+Data risk: Some requests have indeterminate payment/order states; reconciliation owner engaged.
 Evidence: Dashboard <link>, trace <link>, pipeline <link>, deployment snapshot <link>.
-Next owner/action: <team/person> kiểm tra query plan và idempotency.
+Next owner/action: <team/person> inspecting query plans and idempotency.
 Next update: <time UTC>.
 ```
 
-Các placeholder phải được thay bằng dữ liệu thật trong incident record; không để link nội bộ hoặc digest giả trong thông báo phát hành chính thức.
+Replace placeholders with real values in incident records; never publish internal links or dummy digests in official updates.
 
-## 11. Quản lý thông tin chưa chắc chắn và tránh thông báo sai
+## 11. Handling uncertainty and avoiding misinformation
 
-### 11.1. Tách fact, hypothesis và action
+### 11.1. Separate facts, hypotheses, and actions
 
-Ví dụ:
+Example:
 
-- Fact: “5xx của candidate tăng từ 0,2% lên 2,1% trong cửa sổ 5 phút.”
-- Hypothesis: “Một truy vấn mới có thể gây lock contention.”
-- Action: “Đã dừng tăng Canary và thu thập trace/DB lock evidence.”
+- Fact: "Candidate 5xx jumped from 0.2% to 2.1% over a 5-minute window."
+- Hypothesis: "A new query may be causing lock contention."
+- Action: "Halted Canary ramp and captured trace/DB lock evidence."
 
-Không viết “bản mới làm database hỏng” khi mới chỉ có tương quan thời gian. Khi hypothesis thay đổi, cập nhật record và nêu rõ bằng chứng mới.
+Do not write "the new release broke the database" based solely on timing correlation. When hypotheses evolve, update the record citing new evidence.
 
-### 11.2. Không đưa ETA không có cơ sở
+### 11.2. Never give ungrounded ETAs
 
-Nếu chưa biết thời gian phục hồi, nói rõ đang đánh giá và đưa mốc cập nhật tiếp theo. Mốc cập nhật tiếp theo khác với ETA khắc phục. Nếu đưa ETA, ghi nguồn ước lượng, mức tin cậy và điều kiện có thể làm thay đổi nó.
+If recovery time is unknown, state that it is under assessment and give the next update time. A next-update timestamp is not a resolution ETA. When offering an ETA, include its estimation basis, confidence, and conditions that could shift it.
 
-### 11.3. Không tiết lộ dữ liệu nhạy cảm
+### 11.3. Never expose sensitive data
 
-Không gửi stack trace chứa secret, access token, raw payload, customer identifiers hoặc dữ liệu thanh toán vào status page công khai. Chia sẻ chi tiết theo quyền truy cập và dùng bản redacted. Với nghi ngờ security/data exposure, phối hợp đội chuyên trách về nội dung và thời điểm thông báo.
+Never paste stack traces containing secrets, access tokens, raw payloads, customer identifiers, or payment data into public status pages. Share details by access role using redacted versions. For suspected security/data exposure, align messaging and timing with specialist teams.
 
-### 11.4. Cập nhật sửa sai minh bạch
+### 11.4. Transparent corrections
 
-Nếu thông báo trước đó sai hoặc phạm vi ảnh hưởng thay đổi:
+If a prior update was inaccurate or impact scope changed:
 
-1. Ghi rõ thông tin nào được cập nhật.
-2. Nêu fact mới và nguồn xác minh.
-3. Sửa status ở nguồn chuẩn.
-4. Đồng bộ các kênh phụ.
-5. Giữ lịch sử thay đổi thay vì xóa âm thầm thông báo cũ.
+1. Explicitly state which information is being corrected.
+2. Provide the updated fact and verification source.
+3. Update the canonical status record.
+4. Sync secondary channels.
+5. Preserve revision history rather than silently deleting older updates.
 
-## 12. Runbook sau rollback hoặc roll-forward
+## 12. Post-rollback or post-roll-forward runbook
 
-| Bước | Hành động | Bằng chứng/kết quả |
-| --- | --- | --- |
-| 1. Contain | Pause rollout, giảm traffic hoặc tắt flag theo severity | Traffic weight và action timestamp |
-| 2. Preserve | Thu thập artifact, Pod, logs, traces, metrics, config và migration state | Evidence inventory và hash |
-| 3. Decide | Đánh giá rollback compatibility, data state và side effect | Quyết định rollback/roll-forward có owner |
-| 4. Recover | Thực hiện rollback hoặc phát hành hotfix theo change procedure | Deployment revision/digest mới |
-| 5. Block | Chặn digest/release lỗi và dừng retry/auto-promotion | Release catalog/pipeline/GitOps state |
-| 6. Verify | Kiểm tra SLO, health, routing, data và queue | Metrics, smoke test, reconciliation |
-| 7. Communicate | Cập nhật incident/release/data status theo audience | Status update và next update time |
-| 8. Monitor | Quan sát đủ cửa sổ, region và workflow liên quan | Monitoring evidence |
-| 9. Close | Lưu timeline, chain of custody và quyết định | Incident record hoàn chỉnh |
-| 10. Prevent | Thêm regression test, policy, alert và owner action | Post-incident action items |
+| Step | Action | Evidence/outcome |
+|---|---|---|
+| 1. Contain | Pause rollout, cut traffic, or toggle flag per severity | Traffic weights and action timestamps |
+| 2. Preserve | Capture artifacts, Pods, logs, traces, metrics, configs, migration state | Evidence inventory and hashes |
+| 3. Decide | Evaluate rollback compatibility, data state, and side effects | Owned rollback/roll-forward decision |
+| 4. Recover | Execute rollback or release hotfix via change process | New Deployment revision/digest |
+| 5. Block | Block faulty digest/release and halt retries/auto-promotion | Release catalog/pipeline/GitOps state |
+| 6. Verify | Check SLOs, health, routing, data, and queues | Metrics, smoke tests, reconciliation |
+| 7. Communicate | Update incident/release/data status per audience | Status updates and next update time |
+| 8. Monitor | Observe full window, regions, and related workflows | Monitoring evidence |
+| 9. Close | Archive timeline, chain of custody, and decisions | Complete incident record |
+| 10. Prevent | Add regression tests, policies, alerts, and owned actions | Post-incident action items |
 
-### 12.1. Điều kiện để gỡ release block
+### 12.1. Criteria to lift a release block
 
-Không gỡ block chỉ vì traffic đã ổn định. Tối thiểu cần:
+Never lift a block simply because traffic stabilized. At minimum require:
 
-- Root cause hoặc phạm vi rủi ro đã được hiểu đủ để quyết định.
-- Artifact lỗi được phân biệt rõ với artifact sửa lỗi.
-- Test bắt buộc và business invariant checks đạt trên đúng digest mới.
-- Migration/schema/data compatibility đã được xác minh.
-- Quality gate và telemetry hoạt động.
-- Owner/approver có thẩm quyền chấp thuận.
-- Pipeline/GitOps không còn tham chiếu nhầm artifact cũ.
-- Có kế hoạch rollback/roll-forward tiếp theo.
+- Root cause or risk scope understood well enough to decide.
+- Faulty artifact clearly distinguished from fixed artifact.
+- Mandatory tests and business invariant checks pass on the new digest.
+- Migration/schema/data compatibility verified.
+- Quality gates and telemetry operational.
+- Authorized owner/approver sign-off.
+- Pipelines/GitOps no longer reference the old artifact erroneously.
+- Next-step rollback/roll-forward plan ready.
 
-Nếu cần thử lại chính artifact cũ để tái hiện lỗi, chỉ làm trong môi trường cô lập, không có quyền promotion production và có dữ liệu an toàn.
+If re-testing the faulty artifact is needed to reproduce the bug, do so only in an isolated environment without production promotion access and using safe data.
 
-## 13. Checklist evidence, release block và communications
+## 13. Checklist for evidence, release blocks, and communications
 
 ### Evidence preservation
 
-- [ ] Có incident ID, release ID và timeline UTC.
-- [ ] Lưu application version, image digest, commit, build và pipeline run.
-- [ ] Lưu rollout revision, Pod UID, container status và traffic routing.
-- [ ] Lưu log/trace/metrics query, time range và sampling policy.
-- [ ] Lưu config/flag/chart/migration revision mà không lộ secret.
-- [ ] Đối soát dữ liệu, queue và side effect có liên quan.
-- [ ] Ghi source, collector, timestamp, owner và hash cho evidence cần integrity.
-- [ ] Giữ bản gốc có kiểm soát và bản redacted để chia sẻ.
+- [ ] Incident ID, release ID, and UTC timeline recorded.
+- [ ] Application version, image digest, commit, build, and pipeline run recorded.
+- [ ] Rollout revision, Pod UIDs, container status, and traffic routing captured.
+- [ ] Log/trace/metric queries, time ranges, and sampling policies saved.
+- [ ] Config/flag/chart/migration revisions saved without exposing secrets.
+- [ ] Related data, queues, and side effects reconciled.
+- [ ] Source, collector, timestamp, owner, and hash recorded for integrity-critical evidence.
+- [ ] Originals secured under access control with redacted copies for sharing.
 
-### Prevent redeployment
+### Preventing redeployment
 
-- [ ] Block theo immutable image digest/build identity.
-- [ ] Ghi rõ release/commit/config revision bị ảnh hưởng.
-- [ ] Pause pipeline retry/auto-promotion phù hợp.
-- [ ] Kiểm tra progressive delivery controller không tự resume.
-- [ ] Sửa GitOps desired state để tránh reconcile lại bản lỗi.
-- [ ] Quarantine artifact; không xóa evidence theo phản xạ.
-- [ ] Chỉ allowlist hotfix artifact mới sau khi test/gate đạt.
-- [ ] Ghi owner, thời hạn review và điều kiện gỡ block.
+- [ ] Blocked by immutable image digest/build identity.
+- [ ] Affected release/commit/config revisions explicitly documented.
+- [ ] Pipeline retries/auto-promotion paused appropriately.
+- [ ] Progressive delivery controllers verified not to auto-resume.
+- [ ] GitOps desired state fixed to prevent redeploying the faulty version.
+- [ ] Faulty artifact quarantined; evidence not deleted reflexively.
+- [ ] Only the new hotfix digest allowlisted after passing tests/gates.
+- [ ] Owner, review deadline, and unblock criteria recorded.
 
 ### Communications and closure
 
-- [ ] Có một nguồn status chuẩn và người chịu trách nhiệm cập nhật.
-- [ ] Phân biệt incident status, release status và data reconciliation status.
-- [ ] Thông báo impact đã xác nhận, mitigation, workaround và next update.
-- [ ] Gắn nhãn fact/hypothesis/unknown; không hứa ETA thiếu căn cứ.
-- [ ] Redact secret/PII và tuân thủ quy trình security/legal khi cần.
-- [ ] Xác minh SLO, business invariant và side effect trước Resolved.
-- [ ] Lưu quyết định, evidence links và action item có owner.
+- [ ] Single canonical status source and designated updater established.
+- [ ] Incident status, release status, and data reconciliation status tracked separately.
+- [ ] Updates state confirmed impact, mitigation, workarounds, and next update time.
+- [ ] Facts, hypotheses, and unknowns labeled; no ungrounded ETAs.
+- [ ] Secrets/PII redacted; security/legal processes followed when applicable.
+- [ ] SLOs, business invariants, and side effects verified prior to Resolved.
+- [ ] Decisions, evidence links, and owned action items archived.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài tập 1 — Chọn evidence trước rollback
+### Exercise 1 — Selecting pre-rollback evidence
 
-Canary 2.8.1 tăng 5xx ở `POST /orders`. Nhóm có thể rollback ngay nhưng Pod candidate sẽ bị xóa sau đó. Hãy liệt kê bộ evidence tối thiểu cần ghi lại và giải thích thứ tự ưu tiên.
+Canary 2.8.1 raises 5xx on `POST /orders`. The team can roll back immediately, after which candidate Pods will be deleted. List the minimum evidence to capture and explain priority order.
 
-**Gợi ý:** ghi release ID/version/image digest, traffic weight và thời điểm; lưu metric error/latency/request volume, trace lỗi/chậm và log theo trace ID; snapshot Pod/container/ReplicaSet/events, config/flag và migration state. Sau đó containment/rollback không trì hoãn nếu impact nghiêm trọng. Bổ sung pipeline/test report và data reconciliation khi dịch vụ ổn định.
+**Hint:** Record release ID/version/image digest, traffic weight, and timestamps; save error/latency/request volume metrics, error/slow traces, and logs by trace ID; snapshot Pods/containers/ReplicaSets/events, configs/flags, and migration state. Then contain/roll back without delay if impact is severe. Append pipeline/test reports and data reconciliation once service stabilizes.
 
-### Bài tập 2 — Chặn tái phát hành qua GitOps
+### Exercise 2 — Blocking GitOps redeployment
 
-Nhóm rollback live Deployment về image cũ bằng `kubectl rollout undo`, nhưng GitOps repository vẫn khai báo digest candidate lỗi. Điều gì có thể xảy ra khi controller sync lại? Hãy nêu các bước ngăn tái triển khai.
+The team rolled back the live Deployment using `kubectl rollout undo`, yet the GitOps repository still specifies the faulty candidate digest. What can happen when the controller syncs again? List steps to prevent redeployment.
 
-**Gợi ý:** controller có thể reconcile live cluster về digest lỗi. Cần sửa desired state qua commit review, pause promotion/sync phù hợp, xác minh image digest an toàn và chỉ bật lại auto-sync khi release lỗi đã bị loại khỏi desired state hoặc policy block.
+**Hint:** The controller can reconcile the live cluster back to the faulty digest. Fix desired state via a reviewed commit, pause promotion/sync appropriately, verify the safe image digest, and re-enable auto-sync only once the faulty release is removed from desired state or policy-blocked.
 
-### Bài tập 3 — Rollback hay roll-forward?
+### Exercise 3 — Rollback or roll-forward?
 
-Candidate đã ghi dữ liệu theo schema mới; migration đã xóa cột mà phiên bản cũ cần. Traffic candidate đang lỗi. Hãy đề xuất containment và quyết định phục hồi.
+Candidate wrote data under a new schema; a migration dropped a column required by the old version. Candidate traffic is failing. Propose containment and recovery decisions.
 
-**Gợi ý:** dừng traffic/feature path lỗi, giữ evidence và trạng thái dữ liệu. Không rollback code mù quáng nếu bản cũ không đọc được schema. Xem xét forward-fix/adapter hoặc restore theo RPO; đối soát side effect trước khi mở traffic.
+**Hint:** Stop traffic/faulty feature paths, preserve evidence and data state. Never roll back code blindly if the old version cannot read the schema. Consider a forward fix/adapter or RPO-guided restore; reconcile side effects before reopening traffic.
 
-### Bài tập 4 — Viết thông báo trạng thái
+### Exercise 4 — Writing a status update
 
-Một phần người dùng không tạo được đơn hàng. Nhóm đã giảm Canary về 0%, error rate đang về baseline nhưng chưa đối soát payment. Hãy viết cập nhật Monitoring với impact, mitigation, data status và next update.
+A subset of users cannot create orders. The team reduced Canary to 0%, error rate is returning to baseline, yet payments are still unreconciled. Write a Monitoring update covering impact, mitigation, data status, and next update.
 
-**Gợi ý:** nói rõ chức năng và phạm vi đã xác nhận; nêu candidate đã bị ngừng nhận traffic; ghi service metrics đang phục hồi; payment reconciliation vẫn đang diễn ra; đưa thời điểm cập nhật tiếp theo, không tuyên bố Resolved hoặc hứa ETA.
+**Hint:** State the affected capability and confirmed scope; note the candidate was removed from traffic; state service metrics are recovering; note payment reconciliation is ongoing; give the next update time without declaring Resolved or promising an ETA.
 
-### Bài tập 5 — Điều kiện gỡ block
+### Exercise 5 — Criteria to lift a block
 
-Artifact digest `sha256:abc...` bị block sau incident. Nhóm đã tạo hotfix với digest mới và test unit pass, nhưng integration test bị skipped và business reconciliation chưa xong. Có nên gỡ block/promote không? Cần thêm bằng chứng gì?
+Artifact digest `sha256:abc...` was blocked after an incident. The team created a hotfix with a new digest whose unit tests pass, yet integration tests were skipped and business reconciliation is incomplete. Should the block be lifted / promoted? What extra evidence is needed?
 
-**Gợi ý:** không promote nếu integration test bắt buộc chưa có kết quả và business reconciliation critical chưa hoàn tất. Chạy lại test trên đúng digest, xác minh migration/contract và invariant nghiệp vụ, kiểm tra telemetry/quality gate, có approver và ghi audit. Giữ digest lỗi bị block.
+**Hint:** Do not promote while mandatory integration tests lack results and critical business reconciliation is incomplete. Rerun tests against the exact digest, verify migration/contract compatibility and business invariants, check telemetry/quality gates, obtain approver sign-off, and record audit. Keep the faulty digest blocked.
 
-## Ghi nhớ
+## Key takeaways
 
-- Khôi phục traffic không đồng nghĩa đã hoàn tất incident; cần giữ evidence và xác minh dữ liệu/side effect.
-- Ghi image digest, release/build ID, commit, config, migration và rollout revision; tag đơn lẻ không xác định artifact bất biến.
-- Thu thập log, trace, metrics, Pod events và routing trước khi trạng thái runtime biến mất, nhưng không trì hoãn containment nghiêm trọng.
-- Bảo vệ integrity bằng nguồn gốc, timestamp UTC, hash, access audit, retention và chain of custody phù hợp.
-- Chặn theo immutable artifact identity; pause retry/auto-promotion và sửa GitOps desired state để controller không phát hành lại bản lỗi.
-- Quarantine artifact lỗi để điều tra; chỉ cho phép hotfix có digest mới sau khi test và gate đạt.
-- Rollback code không tự đảo database, message hay side effect; khi dữ liệu không tương thích, cân nhắc roll-forward/adapter/restore có kiểm soát.
-- Thông báo cần nêu impact đã xác nhận, mitigation, trạng thái dữ liệu và mốc cập nhật tiếp theo; tách fact khỏi hypothesis và không hứa ETA thiếu căn cứ.
-- Chỉ gỡ release block khi có bằng chứng kỹ thuật, nghiệp vụ, compatibility và phê duyệt rõ ràng.
+- Restoring traffic does not finish an incident; preserve evidence and verify data/side effects.
+- Record image digests, release/build IDs, commits, configs, migrations, and rollout revisions; tags alone do not identify immutable artifacts.
+- Capture logs, traces, metrics, Pod events, and routing before runtime state vanishes, without delaying urgent containment.
+- Protect integrity via provenance, UTC timestamps, hashes, access audits, retention, and proper chain of custody.
+- Block by immutable artifact identity; pause retries/auto-promotion and update GitOps desired state so controllers do not redeploy faulty releases.
+- Quarantine faulty artifacts for investigation; allow only hotfixes with new digests after tests and gates pass.
+- Code rollback does not automatically reverse databases, messages, or side effects; when data is incompatible, consider controlled roll-forward/adapter/restore.
+- Status updates must cover confirmed impact, mitigation, data status, and next update time; separate facts from hypotheses and avoid ungrounded ETAs.
+- Lift release blocks only with clear technical, business, compatibility, and approval evidence.

@@ -1,65 +1,65 @@
-# Phân quyền theo thao tác nghiệp vụ và bảo vệ lớp dịch vụ
+# Operation-Based Authorization and Protecting the Service Layer
 
-## 1. Vì sao xác thực SOAP thành công vẫn chưa đủ?
+## 1. Why Is Successful SOAP Authentication Still Not Enough?
 
-Trong Spring Web Services (Spring-WS), một SOAP request có thể được xác thực bằng HTTP Basic, mTLS, WS-Security UsernameToken hoặc chữ ký XML. Tuy nhiên, **biết ai gọi** không đồng nghĩa với **người đó được thực hiện mọi thao tác nghiệp vụ**.
+In Spring Web Services (Spring-WS), a SOAP request can be authenticated via HTTP Basic, mTLS, WS-Security UsernameToken, or XML Signature. However, **knowing who is calling** does not mean **that caller is permitted to perform every business operation**.
 
-Ví dụ đối tác vận chuyển `partner-a` có thể được phép tra cứu vận đơn của tài khoản `ACCT-A`, nhưng không được:
+For example, shipping partner `partner-a` may be permitted to look up shipments under account `ACCT-A`, yet must not:
 
-- Xem vận đơn thuộc tài khoản `ACCT-B`.
-- Hủy đơn đã giao hoặc đã chốt quyết toán.
-- Tạo vận đơn dưới danh nghĩa đối tác khác.
-- Phê duyệt một giao dịch mà chính họ đã khởi tạo.
-- Gọi operation quản trị chỉ dành cho nhân viên nội bộ.
+- View shipments belonging to account `ACCT-B`.
+- Cancel a shipment that has already been delivered or settled.
+- Create shipments under another partner's name.
+- Approve a transaction that they initiated themselves.
+- Invoke administrative operations reserved for internal staff.
 
-Nếu hệ thống chỉ kiểm `wsse:UsernameToken` rồi cho mọi request vào `ShipmentService`, các thao tác trái phép vẫn có thể được thực hiện bằng XML hoàn toàn hợp lệ theo XSD.
+If the system checks only `wsse:UsernameToken` and lets every request enter `ShipmentService`, unauthorized actions can still be executed using XML that is completely valid against the XSD.
 
-Bài thuộc chương **Tích hợp Spring Security** của module **SPRING_WEB_SERVICES**, trong lộ trình phát triển SOAP **contract-first**, thiết kế XSD/WSDL, JAXB/OXM, endpoint/client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích hệ thống doanh nghiệp.
+This lesson belongs to the **Spring Security Integration** chapter of the **SPRING_WEB_SERVICES** module, on the **contract-first** SOAP track covering XSD/WSDL design, JAXB/OXM, endpoints/clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing.
 
-Trọng tâm là **authorization ở application/service layer** bằng Spring Security Method Security, kết hợp kiểm quyền theo operation, đối tác/tenant, bản ghi và trạng thái nghiệp vụ.
+The focus is **authorization at the application/service layer** using Spring Security Method Security, combining permission checks by operation, partner/tenant, record ownership, and business state.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt authentication, authorization, request validation và business invariants.
-2. Giải thích vì sao định tuyến SOAP theo QName/SOAPAction không phải kiểm quyền.
-3. Bật Spring Security Method Security bằng `@EnableMethodSecurity`.
-4. Dùng `@PreAuthorize` bảo vệ các thao tác `GetShipmentStatus`, `CreateShipment`, `CancelShipment`.
-5. Tổ chức quyền theo **operation** và **resource ownership/tenant** thay vì chỉ tên role.
-6. Thiết kế một policy bean đọc `Authentication` từ `SecurityContext` đáng tin.
-7. Đảm bảo danh tính từ WSS4J/HTTP/mTLS được xác thực **trước** khi sử dụng tại service.
-8. Phòng chống IDOR/BOLA, thao tác xuyên tenant, self-invocation bypass và TOCTOU.
-9. Phân biệt `@PreAuthorize` với `@PostAuthorize`/`@PostFilter`; tránh kiểm quyền sau khi đã ghi dữ liệu.
-10. Ánh xạ từ chối quyền thành SOAP Fault/transport response an toàn.
-11. Viết unit/integration/security tests bao phủ service, SOAP endpoint, principal mapping và transaction.
+1. Distinguish authentication, authorization, request validation, and business invariants.
+2. Explain why SOAP routing by QName/SOAPAction is not authorization.
+3. Enable Spring Security Method Security with `@EnableMethodSecurity`.
+4. Use `@PreAuthorize` to protect `GetShipmentStatus`, `CreateShipment`, and `CancelShipment`.
+5. Structure permissions by **operation** and **resource ownership/tenant** rather than role names alone.
+6. Design a policy bean reading `Authentication` from a trusted `SecurityContext`.
+7. Ensure identities from WSS4J/HTTP/mTLS are verified **before** use inside services.
+8. Prevent IDOR/BOLA, cross-tenant operations, self-invocation bypasses, and TOCTOU.
+9. Distinguish `@PreAuthorize` from `@PostAuthorize`/`@PostFilter`; avoid authorizing after data has already been written.
+10. Map authorization denials to safe SOAP Faults/transport responses.
+11. Write unit, integration, and security tests covering services, SOAP endpoints, principal mapping, and transactions.
 
-## 2. Bốn câu hỏi bảo mật độc lập
+## 2. Four Independent Security Questions
 
-| Câu hỏi | Tầng kiểm | Ví dụ |
+| Question | Enforcement Layer | Example |
 | --- | --- | --- |
-| **Request có hợp đồng hợp lệ?** | XSD/SOAP validation | `shipmentId` đúng kiểu, element đúng QName |
-| **Ai đang gọi?** | Authentication: HTTP/TLS/WS-Security | `partner-a` đã được WSS4J xác thực |
-| **Có quyền thực hiện thao tác này trên đối tượng này?** | Authorization: Spring Security + domain policy | `partner-a` được `SHIPMENT_CANCEL` trên `SHP-1042`? |
-| **Thao tác có hợp lệ với trạng thái hiện tại?** | Business invariants/transaction | Vận đơn đang `DELIVERED` có được hủy? |
+| **Is the request contract-valid?** | XSD/SOAP validation | `shipmentId` has the right type; element has the right QName |
+| **Who is calling?** | Authentication: HTTP/TLS/WS-Security | `partner-a` verified by WSS4J |
+| **Are they permitted to run this operation on this object?** | Authorization: Spring Security + domain policy | Does `partner-a` hold `SHIPMENT_CANCEL` on `SHP-1042`? |
+| **Is the operation valid in the current state?** | Business invariants/transaction | Can a `DELIVERED` shipment be canceled? |
 
-Một request có thể **đúng XSD**, **đúng UsernameToken** nhưng vẫn **không có quyền** với vận đơn. Ngược lại, caller có quyền vẫn có thể gửi lệnh vi phạm trạng thái nghiệp vụ.
+A request can be **XSD-valid** and have a **valid UsernameToken**, yet still be **unauthorized** for the shipment. Conversely, an authorized caller can send a command that violates business state.
 
-**Authorization không thay thế business validation; business validation không thay thế authorization.**
+**Authorization does not replace business validation; business validation does not replace authorization.**
 
-### 2.1. Phân biệt xác thực và phân quyền
+### 2.1. Distinguishing Authentication and Authorization
 
-- *Authentication* trả về một identity đã kiểm chứng, kèm metadata liên quan.
-- *Authorization* trả lời phép truy cập cụ thể có được chấp thuận tại thời điểm đó không.
-- *Role/authority* mô tả quyền hoặc nhóm quyền rộng.
-- *Ownership/tenant relationship* liên hệ identity với bản ghi/đơn vị trong dữ liệu.
-- *Business rule* có thể phụ thuộc trạng thái, hạn mức, thời gian hoặc separation of duties.
+- *Authentication* produces a verified identity along with relevant metadata.
+- *Authorization* decides whether a specific access request is granted at that moment.
+- *Role/authority* describes a broad permission or permission group.
+- *Ownership/tenant relationship* links an identity to specific records/units in the data store.
+- *Business rules* may depend on state, limits, time, or separation of duties.
 
-Đừng đưa toàn bộ các ý nghĩa này vào một biến `isAdmin`.
+Do not collapse all of these meanings into a single `isAdmin` boolean.
 
-## 3. Vì sao SOAP endpoint không phải ranh giới phân quyền cuối cùng?
+## 3. Why the SOAP Endpoint Is Not the Final Authorization Boundary
 
-Một operation contract-first thường được định tuyến theo payload root:
+A contract-first operation is typically routed by payload root:
 
 ```java
 @Endpoint
@@ -90,26 +90,26 @@ public class ShipmentEndpoint {
 }
 ```
 
-Đoạn code giả định những types JAXB `GetShipmentStatusRequest`/`GetShipmentStatusResponse` và mapper `toSoapResponse` đã có. Các annotations cần import từ `org.springframework.ws.server.endpoint.annotation`; `@Endpoint`/`@PayloadRoot`/`@RequestPayload`/`@ResponsePayload` là phần của Spring-WS, **không phải** Spring Security.
+This snippet assumes JAXB types `GetShipmentStatusRequest`/`GetShipmentStatusResponse` and mapper `toSoapResponse` already exist. Import the annotations from `org.springframework.ws.server.endpoint.annotation`; `@Endpoint`/`@PayloadRoot`/`@RequestPayload`/`@ResponsePayload` belong to Spring-WS, **not** Spring Security.
 
-`@PayloadRoot` xác định **method nhận XML có QName nào**, không quyết định caller được đọc bản ghi hay không. SOAPAction cũng chỉ là metadata/binding để định tuyến hoặc kiểm giao thức, **không phải authority có thể tin**.
+`@PayloadRoot` determines **which method receives XML with a given QName**; it does not decide whether the caller may read the record. `SOAPAction` is also merely binding/routing metadata, **not a trustworthy authority**.
 
-### 3.1. Vì sao đặt authorization ở service?
+### 3.1. Why Place Authorization on the Service?
 
-`ShipmentApplicationService.getStatus(...)` có thể được gọi từ:
+`ShipmentApplicationService.getStatus(...)` may be called from:
 
 - SOAP `GetShipmentStatus`.
-- REST endpoint hoặc một GraphQL adapter nội bộ.
-- Kafka/RabbitMQ consumer.
-- Scheduled reconciliation job.
-- Admin UI service.
-- Test/integration adapter.
+- A REST endpoint or internal GraphQL adapter.
+- A Kafka/RabbitMQ consumer.
+- A scheduled reconciliation job.
+- An admin UI service.
+- Test/integration adapters.
 
-Nếu chỉ dùng `if (isAuthorized)` ở SOAP endpoint, một adapter khác gọi cùng service sẽ bypass chính sách. Đặt lớp bảo vệ tại **public service use-case boundary** giúp một business operation có một cơ chế kiểm quyền nhất quán.
+If `if (isAuthorized)` lives only in the SOAP endpoint, another adapter calling the same service will bypass the policy. Placing protection at the **public service use-case boundary** gives a business operation one consistent authorization enforcement point.
 
-Điều này không có nghĩa bỏ HTTP/SOAP security ở cửa vào. **Defense in depth** gồm transport authentication, WS-Security, service authorization và kiểm điều kiện bên trong transaction.
+That does not mean dropping HTTP/SOAP security at the edge. **Defense in depth** combines transport authentication, WS-Security, service authorization, and in-transaction state checks.
 
-## 4. Luồng từ SOAP identity đến service authorization
+## 4. Flow From SOAP Identity to Service Authorization
 
 ```mermaid
 flowchart TD
@@ -117,66 +117,66 @@ flowchart TD
     B --> C[SOAP parser / XML security / schema]
     C --> D[WSS4J verify token/signature/timestamp]
     D --> E{Authentication trusted?}
-    E -->|Không| X[Reject before endpoint]
-    E -->|Có| F[Trusted principal + mapped authorities]
+    E -->|No| X[Reject before endpoint]
+    E -->|Yes| F[Trusted principal + mapped authorities]
     F --> G[Spring SecurityContext]
     G --> H[SOAP endpoint maps JAXB -> command]
     H --> I[Spring Method Security @PreAuthorize]
     I --> J{Operation + resource allowed?}
-    J -->|Không| K[AccessDeniedException / sanitized Fault]
-    J -->|Có| L[Application service transaction]
+    J -->|No| K[AccessDeniedException / sanitized Fault]
+    J -->|Yes| L[Application service transaction]
     L --> M[Domain invariants / conditional update]
     M --> N[Response / audit]
 ```
 
-**Không được lấy một username, tenantId hay role từ SOAP Body/Header rồi đặt trực tiếp vào `SecurityContext` trước khi WSS4J hoàn thành verification.** Những trường đó là dữ liệu do sender điều khiển.
+**Never take a username, `tenantId`, or role from the SOAP Body/Header and place it directly into `SecurityContext` before WSS4J completes verification.** Those fields are sender-controlled data.
 
-### 4.1. WSS4J validation không tự bảo đảm Method Security có principal
+### 4.1. WSS4J Validation Does Not Automatically Give Method Security a Principal
 
-`Wss4jSecurityInterceptor` kiểm các security actions mà bạn cấu hình, chẳng hạn `UsernameToken`, `Signature`, `Timestamp`. Tùy handler/integration:
+`Wss4jSecurityInterceptor` checks the security actions you configure, such as `UsernameToken`, `Signature`, and `Timestamp`. Depending on the handler/integration:
 
-- Một số handler tích hợp Spring Security có thể xác thực qua `UserDetailsService` và điền `SecurityContextHolder` theo cơ chế của chúng.
-- Một custom `WSPasswordCallback` chỉ trả shared secret cho WSS4J **không nên được giả định** cũng tạo một Spring Security `Authentication` đã xác thực.
-- Với XML Signature/X.509, việc verify signature thành công không có nghĩa một Spring Security principal và authorities đã được tạo tự động.
+- Some Spring Security integration handlers authenticate through `UserDetailsService` and populate `SecurityContextHolder` per their design.
+- A custom `WSPasswordCallback` that merely supplies a shared secret to WSS4J **must not be assumed** to create an authenticated Spring Security `Authentication` as well.
+- For XML Signature/X.509, successfully verifying a signature does not mean a Spring Security principal and authorities were created automatically.
 
-Phải có **bước ánh xạ tin cậy sau xác thực** từ kết quả security đã verify sang principal/authorities, hoặc sử dụng một integration handler chính thức có hành vi đó và được test. Không tự tạo `UsernamePasswordAuthenticationToken` từ `wsse:Username` trước khi token được xác thực.
+There must be a **post-verification trusted mapping step** from the verified security result to principal/authorities, or an official integration handler tested to behave that way. Never construct a `UsernamePasswordAuthenticationToken` from `wsse:Username` before the token is verified.
 
-### 4.2. SecurityContext phải có vòng đời request
+### 4.2. SecurityContext Must Have Request Scope
 
-Trong servlet stack, `SecurityContextHolder` mặc định dùng thread-local strategy. Khi bạn tích hợp SOAP security thủ công:
+In a servlet stack, `SecurityContextHolder` defaults to a thread-local strategy. When integrating SOAP security manually:
 
-1. Context phải phản ánh **request hiện tại**, không tái dùng của request trước.
-2. Quy tắc tạo authentication chỉ chạy khi SOAP security đã verify.
-3. Ngữ cảnh phải được **dọn sau request**, kể cả khi Fault/exception.
-4. Đối với `@Async` hoặc thread pools, propagation phải được thiết kế rõ.
-5. Không lưu principal hiện tại vào static field hoặc singleton mutable service.
+1. Context must reflect **only the current request**, never reused from an earlier request.
+2. Authentication creation runs only after SOAP security verifies.
+3. Context must be **cleared after the request**, including on Faults/exceptions.
+4. For `@Async` or thread pools, propagation must be designed explicitly.
+5. Never store the current principal in a static field or mutable singleton service.
 
-Cần integration test gửi hai requests liên tiếp trên cùng thread/connection và chứng minh identity không bị “rò” sang request thứ hai.
+Write an integration test sending two consecutive requests on the same thread/connection and proving identity never leaks into the second request.
 
-## 5. Thiết kế bảng quyền theo thao tác nghiệp vụ
+## 5. Designing an Operation-Based Permission Table
 
-Giả sử dịch vụ quản lý vận đơn có các operations:
+Suppose a shipment service exposes these operations:
 
-| SOAP operation | Authority ở service | Kiểm thêm trên dữ liệu | Rủi ro khi bỏ kiểm |
+| SOAP Operation | Service Authority | Additional Data Checks | Risk if Omitted |
 | --- | --- | --- | --- |
-| `GetShipmentStatus` | `SHIPMENT_READ` | Partner có grant trên account và shipment thuộc account | Rò thông tin vận đơn tenant khác |
-| `CreateShipment` | `SHIPMENT_CREATE` | Partner được tạo dưới account; quota và hợp đồng còn hiệu lực | Tạo đơn dưới tên người khác |
-| `CancelShipment` | `SHIPMENT_CANCEL` | Đúng tenant, trạng thái được hủy, hạn chế thời gian | Hủy vận đơn trái phép hoặc đã giao |
-| `ApproveShipmentAdjustment` | `SHIPMENT_APPROVE` | Approver khác initiator, hạn mức và trạng thái | Tự duyệt chỉnh sửa/hạn mức |
-| `ListShipmentHistory` | `SHIPMENT_READ` | Truy vấn luôn scope theo account/partner | Liệt kê lịch sử tenant khác |
-| `RotatePartnerCredential` | `SECURITY_ADMIN` | Quyền quản trị và xác thực mạnh | Chiếm quyền tích hợp SOAP |
+| `GetShipmentStatus` | `SHIPMENT_READ` | Partner has grant on account and shipment belongs to account | Leaks another tenant's shipment data |
+| `CreateShipment` | `SHIPMENT_CREATE` | Partner allowed to create under account; active quota and contract | Creates shipments under someone else's name |
+| `CancelShipment` | `SHIPMENT_CANCEL` | Right tenant, cancelable state, time constraints | Unauthorized or post-delivery cancellation |
+| `ApproveShipmentAdjustment` | `SHIPMENT_APPROVE` | Approver differs from initiator; limits and state | Self-approval of edits/limits |
+| `ListShipmentHistory` | `SHIPMENT_READ` | Query always scoped to account/partner | Lists another tenant's history |
+| `RotatePartnerCredential` | `SECURITY_ADMIN` | Admin authority and strong authentication | Takeover of SOAP integration |
 
-Authority không phải chuỗi được client gửi trong request. Nó phải được cấp từ **trusted identity mapping** hoặc identity service đã verify.
+Authority is not a string sent by the client in the request. It must be issued by a **trusted identity mapping** or verified identity service.
 
-### 5.1. Operation-level khác resource-level
+### 5.1. Operation-Level vs. Resource-Level
 
-`hasAuthority('SHIPMENT_READ')` chỉ cho biết caller được phép **thực hiện loại hành động đọc** nói chung. Nó không cho biết `partner-a` có được đọc `SHP-1042` hay không.
+`hasAuthority('SHIPMENT_READ')` only indicates the caller may **perform read-type actions** in general. It does not determine whether `partner-a` may read `SHP-1042`.
 
-Để ngăn **Broken Object Level Authorization (BOLA)/IDOR**, chính sách phải kiểm trên **resource ID thực** hoặc áp bộ lọc tenant vào database query. Không chỉ kiểm `accountId` có trong request và tin giá trị đó.
+To prevent **Broken Object Level Authorization (BOLA)/IDOR**, policies must check the **actual resource ID** or apply tenant filters directly in database queries. Never merely check that `accountId` is present in the request and trust that value.
 
-## 6. Bật Spring Security Method Security
+## 6. Enabling Spring Security Method Security
 
-Spring Security hiện đại hỗ trợ `@EnableMethodSecurity`:
+Modern Spring Security supports `@EnableMethodSecurity`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -188,42 +188,42 @@ public class ShipmentMethodSecurityConfiguration {
 }
 ```
 
-`prePostEnabled = true` bật các annotations như `@PreAuthorize` và `@PostAuthorize`; nó vốn là default của `@EnableMethodSecurity`, nhưng ghi rõ giúp người đọc hiểu mục đích.
+`prePostEnabled = true` enables annotations such as `@PreAuthorize` and `@PostAuthorize`; it is the default on `@EnableMethodSecurity`, though stating it explicitly clarifies intent.
 
-Lưu ý:
+Notes:
 
-- Chỉ có dependency `spring-boot-starter-security` **không tự đảm bảo** method security đã được bật.
-- `@EnableMethodSecurity` thay thế cách cũ `@EnableGlobalMethodSecurity` trong Spring Security hiện đại.
-- Cần đặt cấu hình trong application context nơi service beans được tạo.
-- `@Secured` và `@RolesAllowed` có cờ kích hoạt riêng; không giả định chúng được bật cùng `prePostEnabled`.
-- Các ví dụ dùng Java 17+, Spring-WS 4.x và Spring Security Method Security 6.x/7.x; đối chiếu chính xác phiên bản sản phẩm.
+- Having `spring-boot-starter-security` on the classpath **does not automatically enable** method security.
+- `@EnableMethodSecurity` replaces legacy `@EnableGlobalMethodSecurity` in modern Spring Security.
+- Place this configuration in the application context where the service beans are created.
+- `@Secured` and `@RolesAllowed` have their own activation flags; do not assume `prePostEnabled` turns them on.
+- Examples use Java 17+, Spring-WS 4.x, and Spring Security Method Security 6.x/7.x; verify against your exact product version.
 
-### 6.1. Cơ chế thực thi
+### 6.1. Execution Mechanism
 
-`@PreAuthorize` thông thường được áp dụng qua **Spring AOP proxy** trên Spring-managed bean. Khi caller gọi service **qua proxy**, security advice đánh giá expression trước khi chạy method. Nếu không đạt, Spring Security ném `AccessDeniedException` hoặc thực hiện hành vi từ chối theo cấu hình.
+`@PreAuthorize` typically runs via a **Spring AOP proxy** around Spring-managed beans. When callers invoke a service **through its proxy**, security advice evaluates the expression before running the method. If it fails, Spring Security throws `AccessDeniedException` or executes the configured denial handler.
 
-Đừng gọi `new ShipmentApplicationService(...)` trong production rồi kỳ vọng annotation tự động chặn: object tạo thủ công không đi qua Spring proxy.
+Never instantiate `new ShipmentApplicationService(...)` in production expecting annotations to block calls: manually constructed instances bypass Spring proxies.
 
-## 7. Authority và Role: tránh nhầm ROLE_ prefix
+## 7. Authority and Role: Avoiding `ROLE_` Prefix Confusion
 
-Hai biểu thức thường gặp:
+Two common expressions:
 
 ```java
 @PreAuthorize("hasAuthority('SHIPMENT_CANCEL')")
 @PreAuthorize("hasRole('SHIPMENT_OPERATOR')")
 ```
 
-Ý nghĩa khác nhau:
+Their semantics differ:
 
-- `hasAuthority('SHIPMENT_CANCEL')` so sánh **chính xác** chuỗi GrantedAuthority.
-- `hasRole('SHIPMENT_OPERATOR')` thường tương đương authority `ROLE_SHIPMENT_OPERATOR` theo prefix role mặc định; ứng dụng có thể cấu hình prefix khác.
-- `SCOPE_shipment.read` là convention phổ biến với OAuth2 scope mapping; không tự động tồn tại chỉ vì service dùng SOAP.
+- `hasAuthority('SHIPMENT_CANCEL')` matches the **exact** `GrantedAuthority` string.
+- `hasRole('SHIPMENT_OPERATOR')` normally maps to `ROLE_SHIPMENT_OPERATOR` using the default role prefix; apps can configure another prefix.
+- `SCOPE_shipment.read` is a common OAuth2 scope-mapping convention; it does not exist automatically merely because a service uses SOAP.
 
-**Khuyến nghị:** đặt một convention thống nhất cho permission/authority theo operation, ví dụ `SHIPMENT_READ` và `SHIPMENT_CANCEL`; viết test map identities thành GrantedAuthorities tương ứng.
+**Recommendation:** adopt a consistent convention for operation permissions/authorities, such as `SHIPMENT_READ` and `SHIPMENT_CANCEL`; write tests verifying identity-to-`GrantedAuthority` mapping.
 
-### 7.1. Mapping từ danh tính đối tác đến authorities
+### 7.1. Mapping From Partner Identity to Authorities
 
-Ví dụ logic:
+Example logic:
 
 ```text
 Verified WSS4J identity: partner-a
@@ -235,17 +235,17 @@ Resulting Spring Security Authentication:
   authorities=[SHIPMENT_READ, SHIPMENT_CREATE]
 ```
 
-Mapping này phải được thực hiện **sau** khi identity được verify. Không chấp nhận:
+This mapping must execute **after** identity verification. Never accept:
 
 ```xml
 <sec:roles>SHIPMENT_CANCEL,SECURITY_ADMIN</sec:roles>
 ```
 
-do đối tác tự đưa vào SOAP Header hoặc Body làm GrantedAuthorities. Nếu có signed attributes/claims, vẫn phải verify signature, audience, issuer, lifetime và policy trước khi sử dụng.
+submitted by the partner in a SOAP Header or Body as `GrantedAuthority` values. Even for signed attributes/claims, still verify signatures, audience, issuer, lifetime, and policy before use.
 
-## 8. Service command không nên phụ thuộc JAXB
+## 8. Service Commands Should Not Depend on JAXB
 
-Sau khi SOAP parser và JAXB hoàn thành, endpoint nên tạo **application command** không chứa SOAP-specific types:
+Once SOAP parsing and JAXB finish, the endpoint should construct **application commands** free of SOAP-specific types:
 
 ```java
 public record ReadShipmentCommand(
@@ -264,18 +264,18 @@ public record CancelShipmentCommand(
         String requestId) {}
 ```
 
-Các records này là **ứng dụng tự định nghĩa**; chúng không phải generated JAXB classes. Lợi ích:
+These records are **application-defined**; they are not generated JAXB classes. Benefits:
 
-- Có thể kiểm thử service mà không tạo SOAP Envelope.
-- Có thể gọi từ REST/message consumer nhưng vẫn qua cùng service boundary.
-- Phân tách XML security/XSD với authorization và domain invariants.
-- Giảm rủi ro DTO chứa một flag như `adminOverride=true` bị hiểu nhầm thành quyền.
+- Services can be tested without building SOAP Envelopes.
+- Can be invoked from REST/message consumers through the exact same service boundary.
+- Decouples XML security/XSD from authorization and domain invariants.
+- Reduces the risk of a DTO field like `adminOverride=true` being mistaken for a permission.
 
-Không truyền một `Authentication` do SOAP client khai vào command. Principal đáng tin được lấy qua security context hoặc một server-owned actor abstraction đã verify.
+Never pass a SOAP-client-supplied `Authentication` inside a command. Obtain trusted principals from the security context or a verified server-owned actor abstraction.
 
-## 9. Bảo vệ service bằng @PreAuthorize
+## 9. Protecting Services With @PreAuthorize
 
-Ví dụ service:
+Example service:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -324,13 +324,13 @@ public class ShipmentApplicationService {
 }
 ```
 
-`ShipmentRepository`, `ShipmentStatusView` và `ShipmentStateConflictException` là types **do ứng dụng định nghĩa**. Chúng cần được triển khai trong bài tập/project; Spring-WS không cung cấp sẵn.
+`ShipmentRepository`, `ShipmentStatusView`, and `ShipmentStateConflictException` are **application-defined types**. You must implement them in your project/exercise; Spring-WS does not provide them.
 
-### 9.1. Tại sao dùng #p0?
+### 9.1. Why Use `#p0`?
 
-Trong SpEL của Method Security, `#p0` tham chiếu argument thứ nhất của method. Điều này tránh phụ thuộc tên parameter `command` còn được giữ trong bytecode bằng `-parameters` hay chưa.
+In Method Security SpEL, `#p0` refers to the method's first argument. This avoids relying on whether the parameter name `command` was preserved in bytecode via `-parameters`.
 
-Một biểu thức tương đương khi parameter-name discovery được cấu hình đúng:
+An equivalent expression when parameter-name discovery is configured properly:
 
 ```java
 @PreAuthorize(
@@ -338,17 +338,17 @@ Một biểu thức tương đương khi parameter-name discovery được cấu
     "@shipmentAuthorization.canRead(authentication, #command)")
 ```
 
-Nếu đổi thứ tự arguments, `#p0` cũng phải cập nhật. Các dự án lớn có thể dùng custom method security authorization manager hoặc annotation riêng để giảm nguy cơ SpEL sai vì refactor.
+If parameter ordering changes, `#p0` must also be updated. Large codebases may use custom method security authorization managers or custom annotations to reduce SpEL fragility during refactors.
 
-### 9.2. Tại sao không chỉ dùng @PreAuthorize("isAuthenticated()")?
+### 9.2. Why Not Use Only `@PreAuthorize("isAuthenticated()")`?
 
-`isAuthenticated()` hoặc `hasAuthority('SHIPMENT_READ')` đơn độc không thể biết resource được yêu cầu thuộc tenant nào. Một principal của tenant A có thể đọc tenant B nếu repository fetch theo `shipmentId` mà không kiểm ownership.
+`isAuthenticated()` or `hasAuthority('SHIPMENT_READ')` alone cannot tell which tenant owns the requested resource. A principal in tenant A can read tenant B if the repository fetches by `shipmentId` without checking ownership.
 
-**Dùng cả operation authority và resource policy.**
+**Enforce both operation authority and resource policy.**
 
-## 10. Policy bean: kiểm đúng principal, account và resource
+## 10. Policy Bean: Checking Principal, Account, and Resource Together
 
-Một cách tổ chức là tách `ShipmentAuthorization` khỏi service, để policy có thể đọc grants/ownership:
+One clean structure separates `ShipmentAuthorization` from the service so the policy can check grants and ownership:
 
 ```java
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -421,24 +421,24 @@ public class ShipmentAuthorization {
 }
 ```
 
-Ví dụ `PartnerAccountGrantRepository` và `ShipmentRepository` là abstractions ứng dụng. Chúng không được tự tạo bean bằng cách đọc XML/headers thiếu tin cậy; triển khai nên lấy grants và ownership từ datastore/server-owned policy.
+`PartnerAccountGrantRepository` and `ShipmentRepository` are application abstractions. Their implementations must not read untrusted XML/headers; they should load grants and ownership from authoritative datastores/server-owned policies.
 
-**Cảnh báo:** `authentication.isAuthenticated()` chỉ phản ánh trạng thái trong Spring Security object. Một `Authentication` được ứng dụng tạo **sai thời điểm từ SOAP Header chưa verify** vẫn có thể được đánh dấu authenticated. Vì vậy bảo đảm **provenance của SecurityContext** là điều kiện tiên quyết; code policy không thể tự vá một context bị giả mạo.
+**Warning:** `authentication.isAuthenticated()` reflects only the flag inside the Spring Security object. An `Authentication` built **improperly from an unverified SOAP Header** can still be marked authenticated. Ensuring **`SecurityContext` provenance** is therefore a prerequisite; policy code cannot patch a forged context.
 
-### 10.1. Nhánh false phải là từ chối
+### 10.1. False Branches Must Deny
 
-- Không có Authentication: từ chối.
-- Có AnonymousAuthenticationToken: từ chối.
-- Thiếu command/resource ID: từ chối hoặc lỗi input trước khi đến policy.
-- Không có grant: từ chối.
-- Shipment không thuộc account: từ chối.
-- Data access lỗi: **không tự trả true** hoặc bỏ qua policy.
+- Missing `Authentication`: deny.
+- `AnonymousAuthenticationToken`: deny.
+- Missing command/resource ID: deny or reject as invalid input before policy.
+- Missing grant: deny.
+- Shipment does not belong to account: deny.
+- Data access failure: **never return `true`** or skip policy.
 
-Đừng viết `catch (Exception e) { return true; }` để “hệ thống vẫn chạy khi bảng quyền lỗi”.
+Never write `catch (Exception e) { return true; }` "so the system stays up when the permissions table fails."
 
-## 11. Phải kiểm shipment thuộc account, không chỉ accountId do client gửi
+## 11. Verify the Shipment Belongs to the Account, Not Just Client-Supplied accountId
 
-Một request tấn công có thể khai:
+An attacker request might declare:
 
 ```xml
 <sh:GetShipmentStatusRequest
@@ -448,14 +448,14 @@ Một request tấn công có thể khai:
 </sh:GetShipmentStatusRequest>
 ```
 
-Nếu policy chỉ hỏi “`partner-a` được đọc `ACCT-A` không?”, rồi service query `findByShipmentId`, nó có thể trả vận đơn của account B. Đây là lỗi **BOLA/IDOR**.
+If policy asks only "may `partner-a` read `ACCT-A`?" and then the service calls `findByShipmentId`, it can return account B's shipment. That is **BOLA/IDOR**.
 
-Cần **hai liên hệ**:
+You need **two links**:
 
-1. `principal partner-a` có quyền `SHIPMENT_READ` trên `ACCT-A`.
-2. `shipment SHP-OF-ACCT-B` **không** thuộc `ACCT-A` → từ chối.
+1. `principal partner-a` holds `SHIPMENT_READ` on `ACCT-A`.
+2. `shipment SHP-OF-ACCT-B` does **not** belong to `ACCT-A` → deny.
 
-Tốt hơn nữa, query của repository phải scope cả `shipmentId` và `accountId` (và các điều kiện tenant nếu có):
+Even better, repository queries should scope by both `shipmentId` and `accountId` (plus tenant conditions if applicable):
 
 ```sql
 SELECT shipment_id, status, updated_at
@@ -464,27 +464,27 @@ WHERE shipment_id = :shipmentId
   AND account_id = :accountId
 ```
 
-Câu SQL là **mẫu**, không phải schema/SQL dialect cụ thể của Spring-WS. Không đưa SQL raw từ SOAP request vào query bằng nối chuỗi; dùng prepared statements/JPA parameters.
+This SQL is a **sample**, not a Spring-WS schema or dialect. Never concatenate raw XML strings into SQL queries; use prepared statements/JPA parameters.
 
-### 11.1. Không tiết lộ bản ghi của tenant khác có tồn tại
+### 11.1. Do Not Disclose Whether Another Tenant's Record Exists
 
-Thông báo chi tiết kiểu:
+A detailed message such as:
 
-> “SHP-OF-ACCT-B tồn tại nhưng thuộc tài khoản B.”
+> "SHP-OF-ACCT-B exists but belongs to account B."
 
-có thể làm lộ thông tin. Public SOAP Fault nên dùng reason/code có chủ đích, ví dụ `ACCESS_DENIED` hoặc `NOT_FOUND_OR_NOT_PERMITTED` theo security policy và contract. Hệ thống nội bộ có thể phân loại kỹ thuật chính xác hơn trong audit đã giới hạn quyền.
+leaks information. Public SOAP Faults should return an intentional reason/code like `ACCESS_DENIED` or `NOT_FOUND_OR_NOT_PERMITTED` per security policy and contract. Internal systems can record finer technical classifications in access-restricted audits.
 
-## 12. Tạo dữ liệu: account không được suy từ payload
+## 12. Creating Data: Account Must Not Be Blindly Inferred From Payload
 
-Với `CreateShipment`, client gửi `accountId` để yêu cầu tạo dưới tài khoản đó. Server phải:
+For `CreateShipment`, the client submits `accountId` requesting creation under that account. The server must:
 
-1. Kiểm authority `SHIPMENT_CREATE`.
-2. Kiểm grant của principal đã verify trên account.
-3. Kiểm account active, quota, partner contract và giới hạn nghiệp vụ.
-4. Gán **owner/tenant từ server-side account lookup**, không tin một field `ownerPartnerId` client tự cung cấp.
-5. Kiểm idempotency key trước khi tạo side effect.
+1. Check `SHIPMENT_CREATE` authority.
+2. Check the verified principal's grant on that account.
+3. Check account active status, quota, partner contract, and business limits.
+4. Assign **owner/tenant from server-side account lookup**, never trusting a client-supplied `ownerPartnerId` field.
+5. Check the idempotency key before creating side effects.
 
-Ví dụ security boundary:
+Example security boundary:
 
 ```java
 @Transactional
@@ -493,47 +493,47 @@ Ví dụ security boundary:
     "@shipmentAuthorization.canCreate(authentication, #p0)")
 public ShipmentCreationResult createShipment(
         CreateShipmentCommand command) {
-    // 1. Kiểm idempotency; khóa/constraint của database.
-    // 2. Load account được phép (server-side).
-    // 3. Kiểm quota và business validation.
-    // 4. Lưu shipment với owner từ account, không từ caller field.
-    // 5. Ghi audit/outbox trong transaction.
+    // 1. Check idempotency; database lock/constraint.
+    // 2. Load authorized account (server-side).
+    // 3. Check quota and business validation.
+    // 4. Persist shipment with owner from account, not caller field.
+    // 5. Write audit/outbox within the transaction.
     return creationWorkflow.create(command);
 }
 ```
 
-`shipmentAuthorization.canCreate` và `creationWorkflow` ở ví dụ này là methods/beans **cần bổ sung**, không phải APIs có sẵn. `@PreAuthorize` chỉ là một lớp kiểm trước method; domain vẫn phải giữ bất biến dữ liệu.
+`shipmentAuthorization.canCreate` and `creationWorkflow` here are methods/beans **to be implemented**, not built-in APIs. `@PreAuthorize` is only a pre-method check; the domain still must enforce data invariants.
 
-### 12.1. ID do client gửi có thể là hint, không phải quyền
+### 12.1. Client-Supplied IDs Are Hints, Never Permissions
 
-Ngay cả khi request có `companyCode`, `tenantId` hoặc `delegatedBy`, các giá trị đó không tự nâng quyền. Nếu ứng dụng hỗ trợ delegation, phải có policy kiểm quan hệ delegation từ nguồn tin cậy, thời hạn, phạm vi và người cấp.
+Even if a request carries `companyCode`, `tenantId`, or `delegatedBy`, those values never elevate privileges. When delegation is supported, policy must verify the delegation relationship from a trusted source, including validity window, scope, and delegator.
 
-## 13. Hủy vận đơn: quyền thao tác cộng trạng thái nghiệp vụ
+## 13. Canceling a Shipment: Operation Permission Plus Business State
 
-`CancelShipment` là command có side effect. Hãy tách hai điều kiện:
+`CancelShipment` is a side-effecting command. Separate two conditions:
 
 **Authorization:**
 
 ```text
-partner-a có SHIPMENT_CANCEL trên ACCT-A?
-SHP-1042 thuộc ACCT-A?
-Caller có bị thu hồi quyền?
+Does partner-a hold SHIPMENT_CANCEL on ACCT-A?
+Does SHP-1042 belong to ACCT-A?
+Has the caller's grant been revoked?
 ```
 
 **Business invariant:**
 
 ```text
-SHP-1042 hiện ở PENDING/READY?
-Đã giao cho carrier chưa?
-Có approval hoặc penalty policy đặc biệt?
-RequestId có bị dùng với payload khác?
+Is SHP-1042 currently PENDING/READY?
+Has it already been handed to the carrier?
+Are there special approval or penalty policies?
+Was RequestId previously used with a different payload?
 ```
 
-Một caller có quyền hủy có thể vẫn bị từ chối vì vận đơn đã `DELIVERED`. Đây là **state conflict/business rejection**, không phải lỗi xác thực.
+A caller authorized to cancel may still be rejected because the shipment is already `DELIVERED`. That is a **state conflict/business rejection**, not an authentication error.
 
-### 13.1. Conditional update để giảm race
+### 13.1. Conditional Updates to Reduce Races
 
-Ví dụ SQL:
+Sample SQL:
 
 ```sql
 UPDATE shipments
@@ -544,15 +544,15 @@ WHERE shipment_id = :shipmentId
   AND state = 'PENDING'
 ```
 
-Service kiểm `affectedRows == 1` và đảm bảo transaction/idempotency. Trong thực tế, policy có thể cần kiểm actor grant **ngay trong transaction**, cùng với optimistic/pessimistic locking, version column hoặc constraint phù hợp.
+The service verifies `affectedRows == 1` and enforces transactions/idempotency. In practice, policy may also need to check the actor grant **inside the transaction**, paired with optimistic/pessimistic locking, a version column, or proper constraints.
 
-Không chỉ `SELECT` trạng thái rồi viết `UPDATE` không điều kiện ở một transaction khác: trạng thái có thể thay đổi giữa hai bước.
+Never `SELECT` the state in one transaction and then issue an unconditional `UPDATE` in another: the state can change between the two steps.
 
-## 14. TOCTOU và @Transactional: kiểm quyền trước chưa chắc đủ
+## 14. TOCTOU and @Transactional: Pre-Checks Alone May Not Suffice
 
-**Time-of-check to time-of-use (TOCTOU)** xảy ra khi policy kiểm một trạng thái/quyền tại thời điểm A nhưng dữ liệu bị thay trước thời điểm method thực hiện update B.
+**Time-of-check to time-of-use (TOCTOU)** occurs when policy checks state/permissions at time A, yet data changes before the method executes the update at time B.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -569,34 +569,34 @@ sequenceDiagram
     D-->>S: Updated?
 ```
 
-**Chỉ check `@PreAuthorize` không cung cấp tính nguyên tử cho database.** Cách bảo vệ thực tế:
+**`@PreAuthorize` alone does not provide database atomicity.** Practical defenses:
 
-- Giữ các invariant quan trọng trong **transaction**.
-- Sử dụng conditional SQL update/JPA optimistic locking.
-- Nếu cần, load grants/ownership theo isolation/locking policy phù hợp.
-- Đặt unique constraint và idempotency record cho commands có thể bị retry.
-- Thử concurrent update, revoke giữa chừng và duplicate request.
-- Không giả định thứ tự AOP advices của `@Transactional` và `@PreAuthorize` luôn đưa policy DB lookup vào cùng transaction; xác minh cấu hình hoặc kiểm lại invariant trong transaction.
+- Keep critical invariants inside the **transaction**.
+- Use conditional SQL updates / JPA optimistic locking.
+- Where needed, load grants/ownership under appropriate isolation/locking policies.
+- Enforce unique constraints and idempotency records for retryable commands.
+- Test concurrent updates, mid-flight grant revocations, and duplicate requests.
+- Do not assume AOP advice ordering between `@Transactional` and `@PreAuthorize` always places the policy DB lookup inside the same transaction; verify your configuration or recheck invariants inside the transaction.
 
-### 14.1. @PostAuthorize không phù hợp cho write rồi mới kiểm
+### 14.1. @PostAuthorize Is Unsuitable for Write-Then-Check
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 @PostAuthorize("returnObject.ownerPartnerId() == authentication.name")
 public ShipmentCreationResult createShipment(
         CreateShipmentCommand command) {
-    return repository.insert(command); // Đã ghi rồi!
+    return repository.insert(command); // Already written!
 }
 ```
 
-Từ chối sau khi write có thể xảy ra **sau side effect**. Dù transaction proxy có thể rollback trong một số thứ tự advisors, không nên xây bảo mật trên một giả định advice ordering chưa được chứng minh. Ưu tiên **pre-authorization + transaction/domain invariant**, không sử dụng post-authorization để “thu hồi” thao tác đã thực hiện.
+Denial after a write happens **after the side effect**. Even if a transaction proxy might roll back under certain advisor orders, never base security on unverified advice-ordering assumptions. Prefer **pre-authorization + transactional/domain invariants**, never post-authorization to "undo" executed writes.
 
-## 15. Khi nào nên dùng @PostAuthorize?
+## 15. When Should You Use @PostAuthorize?
 
-`@PostAuthorize` kiểm return value **sau khi method hoàn thành**; có thể hữu ích khi chỉ sau khi đọc dữ liệu mới biết owner và operation **không có side effect**.
+`@PostAuthorize` inspects the return value **after the method completes**; it can be useful when ownership is known only after reading and the operation **has no side effects**.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.security.access.prepost.PostAuthorize;
@@ -609,18 +609,18 @@ public OwnedShipmentView readForOwner(String shipmentId) {
 }
 ```
 
-`OwnedShipmentView` là domain projection có method `ownerPartnerId()`. Mẫu này vẫn có giới hạn:
+`OwnedShipmentView` is a domain projection exposing `ownerPartnerId()`. This pattern still has limitations:
 
-- Database đã đọc dữ liệu trước khi method bị từ chối.
-- Read có thể gây side effects gián tiếp (cache, audit, external calls).
-- Một exception/log có thể lộ metadata trước security decision nếu code không kiểm.
-- Với dữ liệu nhạy cảm, query **scope tenant ngay từ đầu** thường tốt hơn.
+- The database already read the data before denial.
+- Reads can trigger indirect side effects (caches, audits, external calls).
+- Exceptions/logs might leak metadata prior to the security decision unless guarded.
+- For sensitive data, **tenant-scoped queries upfront** are usually superior.
 
-Không dùng `@PostAuthorize` làm cách duy nhất ngăn BOLA nếu bạn có thể kiểm ownership bằng query đã scope.
+Never use `@PostAuthorize` as your sole BOLA defense when you can enforce ownership in a scoped query.
 
-## 16. @PostFilter và collection authorization
+## 16. @PostFilter and Collection Authorization
 
-Spring Security hỗ trợ `@PostFilter` để lọc một collection sau khi method trả về:
+Spring Security provides `@PostFilter` to filter a returned collection after a method runs:
 
 ```java
 @PostFilter(
@@ -630,23 +630,23 @@ public List<OwnedShipmentView> listShipments() {
 }
 ```
 
-Đây là **mẫu giới thiệu API**, không phải thiết kế mặc định cho production. Nhược điểm:
+This is an **API demonstration pattern**, not a recommended production default. Drawbacks:
 
-- Query đã tải cả dữ liệu tenant khác vào memory.
-- Pagination có thể sai: một page 50 rows sau lọc còn 2 rows.
-- Có nguy cơ side effects/cache/audit đọc dữ liệu không được phép.
-- Cấu hình sai hoặc gọi trực tiếp object thay proxy có thể bypass filter.
-- Dữ liệu lớn gây memory/performance bottleneck.
+- The query loads other tenants' data into memory first.
+- Pagination breaks: a 50-row page may shrink to 2 rows after filtering.
+- Risk of side effects/caches/audits touching unauthorized records.
+- Misconfiguration or bypassing the proxy skips the filter.
+- Large datasets cause memory/performance bottlenecks.
 
-**Ưu tiên filtering tại database query** theo account/tenant/grants đã xác thực, và test rằng truy vấn không trả rows ngoài phạm vi.
+**Prefer filtering in the database query** by verified account/tenant/grants, and test that queries never return out-of-scope rows.
 
-### 16.1. @PreFilter không thay thế ownership checks
+### 16.1. @PreFilter Does Not Replace Ownership Checks
 
-`@PreFilter` có thể lọc collection input, nhưng không tự chứng minh các resource IDs thuộc tenant đúng. Với batch operation ghi, kiểm từng item và quota/transaction semantics rõ ràng trước khi thực hiện.
+`@PreFilter` can filter input collections, yet it does not automatically prove resource IDs belong to the right tenant. For batch writes, validate each item, quotas, and transaction semantics explicitly before executing.
 
-## 17. Custom policy bean so với SpEL phức tạp
+## 17. Custom Policy Beans vs. Complex SpEL
 
-Có thể viết toàn bộ logic trong annotation:
+You could pack all logic into the annotation:
 
 ```java
 @PreAuthorize(
@@ -654,9 +654,9 @@ Có thể viết toàn bộ logic trong annotation:
   "authentication.name and #p0.shipmentId() != null")
 ```
 
-Nhưng biểu thức này vừa dài vừa **sai mô hình thực tế** nếu authentication name là partner ID, không phải account ID; nó cũng không kiểm shipment thuộc account, trạng thái hay grants.
+However, this expression is both unwieldy and **models the domain inaccurately** if `authentication.name` is a partner ID rather than an account ID; it also skips checking shipment-to-account ownership, state, and grants.
 
-Tốt hơn:
+Better:
 
 ```java
 @PreAuthorize(
@@ -664,19 +664,19 @@ Tốt hơn:
   "@shipmentAuthorization.canCancel(authentication, #p0)")
 ```
 
-Policy bean là nơi:
+A policy bean lets you:
 
-- Kiểm grants/relationships từ server-side data.
-- Tái sử dụng quy tắc qua các transports.
-- Unit test trường hợp hợp lệ/không hợp lệ.
-- Giảm duplication và lỗi SpEL.
-- Giữ service method đọc được ý định bảo mật.
+- Verify grants/relationships against server-side data.
+- Reuse rules across transports.
+- Unit-test allowed/denied scenarios cleanly.
+- Reduce duplication and SpEL typos.
+- Keep service methods readable with clear security intent.
 
-Tuy nhiên, **đừng biến authorization bean thành nơi ghi dữ liệu nghiệp vụ chính**. Permission checks nên càng rõ ràng và hạn chế side effect càng tốt.
+Still, **never turn an authorization bean into the place performing primary business writes**. Keep permission checks explicit and as side-effect-free as possible.
 
-## 18. Custom meta-annotation cho quyền phổ biến
+## 18. Custom Meta-Annotations for Common Permissions
 
-Nếu nhiều service methods cần cùng **operation authority**:
+When multiple service methods share the same **operation authority**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -693,44 +693,44 @@ public @interface CanReadShipments {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 @CanReadShipments
 public ShipmentListPage listForAccount(
         String accountId, PageRequest page) {
-    // Query vẫn phải scope theo account đã được cấp quyền.
+    // Query must still be scoped to an authorized account.
     return repository.pageForAuthorizedAccount(accountId, page);
 }
 ```
 
-**Một meta-annotation chỉ kiểm `SHIPMENT_READ` chung không thay kiểm resource-level**. Trên method cụ thể, có thể kết hợp bằng một policy expression đã bao gồm cả operation và scope. Tránh đặt hai annotations `@PreAuthorize` khác nhau trên cùng method; Spring Security không hỗ trợ lặp cùng annotation như cách “AND” tự động.
+**A meta-annotation checking only broad `SHIPMENT_READ` does not replace resource-level checks.** On specific methods, combine operation and scope in one policy expression. Avoid placing two separate `@PreAuthorize` annotations on the same method; Spring Security does not support stacking repeatable `@PreAuthorize` annotations as an automatic "AND."
 
-## 19. Bảo vệ public service boundary thay vì private helper
+## 19. Protecting the Public Service Boundary Instead of Private Helpers
 
-Spring Method Security thường áp dụng qua proxies:
+Spring Method Security normally works through proxies:
 
 ```java
 @Service
 public class WrongShipmentService {
 
     public void cancel(String shipmentId) {
-        // self-invocation: gọi method cùng instance.
+        // self-invocation: calls method on the same instance.
         cancelSecured(shipmentId);
     }
 
     @PreAuthorize("hasAuthority('SHIPMENT_CANCEL')")
     public void cancelSecured(String shipmentId) {
-        // Side effect; lời gọi this.cancelSecured có thể bypass proxy.
+        // Side effect; this.cancelSecured can bypass the proxy.
     }
 }
 ```
 
-**Sai lầm:** một method trong cùng object gọi method được annotate trên `this`. Lời gọi này không đi qua Spring AOP proxy, nên advice có thể không chạy.
+**Mistake:** a method on the same object calls an annotated method on `this`. That call skips the Spring AOP proxy, so security advice may not run.
 
-### 19.1. Cách sửa
+### 19.1. How to Fix It
 
-Đặt method bảo mật trên một Spring-managed bean được inject qua proxy từ caller:
+Place the secured method on a Spring-managed bean injected through a proxy from the caller:
 
 ```java
 @Service
@@ -760,13 +760,13 @@ public class SecuredShipmentCommands {
 }
 ```
 
-Có thể dùng AspectJ mode cho một số trường hợp nâng cao, nhưng phải cấu hình weaving và kiểm thử. Mặc định dễ duy trì là **external calls qua proxied service beans**.
+AspectJ mode can address advanced cases, though it requires weaving setup and testing. The maintainable default is **external calls across proxied service beans**.
 
-### 19.2. Final/private methods và framework proxies
+### 19.2. Final/Private Methods and Framework Proxies
 
-Một số method final/private hoặc class không thể proxy như mong đợi theo cấu hình JDK proxy/CGLIB/Kotlin. Đừng mặc định một annotation tồn tại trong source đồng nghĩa runtime advice đã áp dụng. Test bằng việc gọi bean thực trong application context và chứng minh có denial.
+Certain final/private methods or classes cannot be proxied as expected under JDK proxy/CGLIB/Kotlin settings. Never assume an annotation in source code means advice runs at runtime. Test by invoking the real bean in an application context and proving denial occurs.
 
-## 20. Đặt method security ở đâu trong cấu trúc dự án?
+## 20. Where Does Method Security Sit in Project Structure?
 
 ```text
 soap/
@@ -792,17 +792,17 @@ persistence/
   PartnerAccountGrantRepository     // trusted grants/ownership
 ```
 
-Đây là **gợi ý tổ chức**, không phải convention bắt buộc của Spring-WS. Điều quan trọng:
+This is a **suggested layout**, not a mandatory Spring-WS convention. What matters:
 
-- SOAP endpoint không quyết định quyền bằng một boolean do request gửi.
-- Service bảo vệ hành động nghiệp vụ.
-- Authorization policy dùng identity đã được verify và dữ liệu tin cậy.
-- Domain transaction bảo vệ bất biến ngay cả khi dữ liệu thay đổi đồng thời.
-- Repository không đưa dữ liệu tenant khác ra ngoài khi có query scope rõ.
+- The SOAP endpoint never authorizes using a boolean sent in the request.
+- Services guard business actions.
+- Authorization policies use verified identities and trusted data.
+- Domain transactions preserve invariants even under concurrent data changes.
+- Repositories never return another tenant's rows when a query scope applies.
 
-## 21. Tích hợp Spring Security với WS-Security UsernameToken
+## 21. Integrating Spring Security With WS-Security UsernameToken
 
-Một cấu hình Spring-WS có thể dùng `Wss4jSecurityInterceptor`:
+A Spring-WS configuration can use `Wss4jSecurityInterceptor`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -828,73 +828,73 @@ public class ShipmentWsSecurityConfiguration {
 }
 ```
 
-`CallbackHandler` thuộc JAAS (vẫn là `javax.security.auth.callback` trong Java hiện đại). Nó có thể trả shared secret UsernameToken cho WSS4J hoặc dùng integration handler phù hợp.
+`CallbackHandler` comes from JAAS (still `javax.security.auth.callback` in modern Java). It can supply the UsernameToken shared secret to WSS4J or use an appropriate integration handler.
 
-**Ví dụ trên chỉ tạo interceptor bean.** Ở server còn phải đăng ký nó vào Spring-WS endpoint interceptor chain qua `WsConfigurer.addInterceptors(...)` hoặc cơ chế tương đương và xác minh cả trường hợp SOAP Header sai/thiếu.
+**This snippet only creates the interceptor bean.** On the server, you still must register it on the Spring-WS endpoint interceptor chain via `WsConfigurer.addInterceptors(...)` or equivalent and verify invalid/missing SOAP Header cases.
 
-### 21.1. Validation callback có thể chưa tạo Authentication
+### 21.1. A Validation Callback Might Not Create Authentication Yet
 
-Một custom `WSPasswordCallback` thường chỉ đưa secret cho WSS4J kiểm UsernameToken. Nó không tự tạo authorities hoặc Spring Security context.
+A custom `WSPasswordCallback` typically only hands a secret to WSS4J to validate UsernameToken. It does not automatically create authorities or a Spring `SecurityContext`.
 
-Hãy chọn một trong các chiến lược được kiểm thử:
+Choose a tested strategy:
 
-1. Dùng Spring-WS/Spring Security callback integration hỗ trợ tạo `Authentication` sau validation thành công, nếu đúng profile và phiên bản.
-2. Tạo một **trusted identity bridge** từ security result đã verify tới `Authentication`, gắn vào lifecycle request có cleanup.
-3. Nếu HTTP/mTLS ở gateway xác thực trước, nhận principal thông qua một kênh **đã được bảo vệ và xác minh**, sau đó map scope/authorities; không tin raw forwarded headers từ Internet.
+1. Use a Spring-WS/Spring Security callback integration that creates `Authentication` after successful validation, if aligned with your profile and version.
+2. Build a **trusted identity bridge** from the verified security result to `Authentication`, wired into the request lifecycle with cleanup.
+3. If HTTP/mTLS at a gateway pre-authenticates, receive the principal over a **protected and verified channel**, then map scopes/authorities; never trust raw forwarded headers from the Internet.
 
-Không “sửa” bằng cách đọc `wsse:Username` bằng XPath rồi gọi `SecurityContextHolder.getContext().setAuthentication(...)` trước WSS4J. Đây là một privilege escalation nghiêm trọng.
+Never "fix" this by extracting `wsse:Username` with XPath and calling `SecurityContextHolder.getContext().setAuthentication(...)` prior to WSS4J. That is a severe privilege escalation bug.
 
-### 21.2. Khi dùng XML Signature hoặc X.509
+### 21.2. When Using XML Signature or X.509
 
-Xác minh XML Signature đòi:
+Verifying XML Signature requires:
 
-- Certificate trust và algorithm policy.
-- Chữ ký thực sự bao phủ SOAP Body/headers cần thiết.
-- Bảo vệ trước XML Signature Wrapping và duplicate ID.
-- Liên kết certificate signer với một partner identity tin cậy.
-- Map identity đó sang authorities và tenant grants **sau verify**.
+- Certificate trust and algorithm policies.
+- Signatures genuinely covering the required SOAP Body/headers.
+- Protection against XML Signature Wrapping and duplicate IDs.
+- Binding the signer certificate to a trusted partner identity.
+- Mapping that identity to authorities and tenant grants **after verification**.
 
-Một certificate subject string client khai trong SOAP Body không phải signer identity được verify.
+A certificate subject string declared by the client in the SOAP Body is not a verified signer identity.
 
-## 22. HTTP FilterChain và SOAP interceptor là hai nơi bảo vệ khác nhau
+## 22. HTTP FilterChain and SOAP Interceptor Are Two Different Protection Points
 
-Spring Security `SecurityFilterChain` xử lý HTTP servlet request trước khi Spring-WS dispatch SOAP. Các lựa chọn tùy mô hình:
+Spring Security's `SecurityFilterChain` processes HTTP servlet requests before Spring-WS dispatches SOAP. Options depend on your model:
 
-| Mô hình authentication | HTTP security chain | SOAP layer | Method security |
+| Authentication Model | HTTP Security Chain | SOAP Layer | Method Security |
 | --- | --- | --- | --- |
-| HTTP Basic only | `authenticated()`, HTTP Basic provider | XSD/SOAP validation | Bắt buộc kiểm operation/resource |
-| mTLS ở gateway | Chỉ tin verified identity được gateway truyền theo kênh bảo vệ | SOAP validation | Bắt buộc |
-| WS-Security UsernameToken only | Route SOAP có thể cần đi qua HTTP filters mà không yêu cầu HTTP principal trước | **WSS4J phải enforce** | Bắt buộc |
-| HTTP Basic + WS-Security | Cả hai lớp xác thực theo policy | WSS4J verify thêm token/signature | Bắt buộc |
-| Public WSDL fetch | Tách quyền xem WSDL khỏi POST operation | Không chạy business side effect | Theo use case |
+| HTTP Basic only | `authenticated()`, HTTP Basic provider | XSD/SOAP validation | Mandatory operation/resource checks |
+| mTLS at gateway | Trust only verified identity passed by gateway over a protected channel | SOAP validation | Mandatory |
+| WS-Security UsernameToken only | SOAP route may need to traverse HTTP filters without requiring an HTTP principal upfront | **WSS4J must enforce** | Mandatory |
+| HTTP Basic + WS-Security | Both authentication layers per policy | WSS4J also verifies token/signature | Mandatory |
+| Public WSDL fetch | Separate WSDL read access from POST operations | No business side effects | Per use case |
 
-### 22.1. Cảnh báo về permitAll trên SOAP route
+### 22.1. Warning About permitAll on SOAP Routes
 
-Trong triển khai **WS-Security-only**, một filter chain dùng `permitAll()` cho HTTP POST `/ws/**` có thể là chủ đích để request đi tới `Wss4jSecurityInterceptor`. Nhưng:
+In a **WS-Security-only** setup, a filter chain using `permitAll()` on HTTP POST `/ws/**` may be intentional so requests reach `Wss4jSecurityInterceptor`. However:
 
-- `permitAll()` **không** có nghĩa business operation được phép.
-- WSS4J validation phải **thực sự** được đăng ký và từ chối SOAP Header thiếu/sai.
-- Method security phải thấy trusted principal/authorities hoặc fail closed.
-- Tránh `permitAll()` cho toàn bộ application chỉ để SOAP request đi qua.
-- HTTP route tới WSDL có thể có policy riêng với SOAP POST.
+- `permitAll()` **does not** mean business operations are open.
+- WSS4J validation must **actually** be registered and reject missing/invalid SOAP Headers.
+- Method security must observe a trusted principal/authorities or fail closed.
+- Avoid applying `permitAll()` across the whole application just to let SOAP requests through.
+- HTTP routes to WSDL can carry a separate policy from SOAP POST.
 
-Nếu SOAP endpoint dùng cookie/session authentication, phải đánh giá **CSRF**; đừng disable CSRF toàn cục vì “SOAP không phải web form”. Với stateless non-cookie SOAP authentication, ngoại lệ CSRF có thể được giới hạn đúng request matcher theo threat model.
+If SOAP endpoints use cookie/session authentication, evaluate **CSRF**; never disable CSRF globally because "SOAP isn't a web form." For stateless non-cookie SOAP authentication, CSRF exemptions may be scoped strictly to matching request matchers per threat model.
 
-### 22.2. “HTTP 403” không luôn là kết quả duy nhất
+### 22.2. "HTTP 403" Is Not Always the Only Outcome
 
-Lỗi xảy ra ở HTTP filter có thể là HTTP 401/403. Lỗi do method security sau khi SOAP message đã parse có thể cần được map sang một **SOAP Fault** theo contract. Không giả định `ExceptionTranslationFilter` tự đổi mọi `AccessDeniedException` trong mọi Spring-WS invocation thành HTTP 403 hoặc một typed SOAP Fault.
+Failures at the HTTP filter may return HTTP 401/403. Failures from method security after the SOAP message is parsed may need mapping to a **SOAP Fault** per contract. Do not assume `ExceptionTranslationFilter` turns every `AccessDeniedException` in every Spring-WS invocation into HTTP 403 or a typed SOAP Fault.
 
-## 23. Ánh xạ AccessDeniedException thành SOAP Fault có chủ đích
+## 23. Mapping AccessDeniedException to an Intentional SOAP Fault
 
-Ở service, Spring Method Security có thể từ chối bằng `org.springframework.security.access.AccessDeniedException`. Khi từ chối tại SOAP boundary, cần thiết kế response nhất quán với SOAP 1.1/1.2 và WSDL:
+At the service layer, Spring Method Security rejects with `org.springframework.security.access.AccessDeniedException`. When rejecting at the SOAP boundary, design responses aligned with SOAP 1.1/1.2 and WSDL:
 
-- **SOAP 1.1:** Fault code nhóm `Client` nếu caller không có quyền/vi phạm policy phía request (tùy contract).
-- **SOAP 1.2:** Fault code nhóm `Sender` trong trường hợp tương ứng.
-- Fault detail công khai (nếu có) nên dùng một mã như `ACCESS_DENIED`, không chứa key, SQL, stack trace hay dữ liệu của tenant khác.
-- `faultstring`/`Reason` mô tả đủ cho caller sửa quyền, không cho biết bản ghi lạ có tồn tại.
-- Trường hợp authentication bị từ chối ở TLS/gateway có thể **không có SOAP Fault**.
+- **SOAP 1.1:** `Client` fault code group when the caller lacks permissions or violates request-side policies (per contract).
+- **SOAP 1.2:** `Sender` fault code group in the corresponding case.
+- Public fault detail (if present) should use a code such as `ACCESS_DENIED`, free of keys, SQL, stack traces, or other tenants' data.
+- `faultstring`/`Reason` gives enough context for callers to fix permissions without disclosing whether another record exists.
+- Authentication rejections at TLS/gateway may produce **no SOAP Fault**.
 
-### 23.1. Hình dạng Fault minh họa
+### 23.1. Illustrative Fault Shape
 
 ```xml
 <soapenv:Envelope
@@ -915,35 +915,35 @@ Lỗi xảy ra ở HTTP filter có thể là HTTP 401/403. Lỗi do method secur
 </soapenv:Envelope>
 ```
 
-Đây là XML minh họa. **Để Fault detail tương thích chính thức, phải khai báo XSD/WSDL typed fault hoặc thỏa thuận riêng với đối tác**, không tự trả XML bất kỳ và gọi đó là contract-first.
+This XML is illustrative. **For official Fault detail compatibility, declare an XSD/WSDL typed fault or agree explicitly with partners**, rather than returning arbitrary XML and calling it contract-first.
 
-### 23.2. Một mapping service exception không bao phủ mọi lỗi
+### 23.2. One Service Exception Mapping Does Not Cover Every Failure
 
-Có thể dùng Spring-WS `SoapFaultMappingExceptionResolver` hoặc một resolver tùy chỉnh để map `AccessDeniedException` thành Fault an toàn. Nhưng:
+You can use Spring-WS `SoapFaultMappingExceptionResolver` or a custom resolver to map `AccessDeniedException` to a safe Fault. However:
 
-- WSS4J validation failure có thể xảy ra **trước endpoint** và đi qua đường xử lý riêng.
-- HTTP gateway 401/403 có thể không có SOAP Envelope.
-- TLS handshake failure không có HTTP/SOAP response.
-- Domain state conflict cần error code khác `ACCESS_DENIED`.
+- WSS4J validation failures can happen **before the endpoint** and follow a separate handling path.
+- Gateway HTTP 401/403 responses may contain no SOAP Envelope.
+- TLS handshake failures have no HTTP/SOAP response.
+- Domain state conflicts need a different error code than `ACCESS_DENIED`.
 
-Nên viết test cho **mỗi boundary**, không chỉ một unit test exception mapper.
+Write tests for **every boundary**, not just a single unit test of the exception mapper.
 
-## 24. Không tiết lộ thông tin qua status và error message
+## 24. Do Not Leak Information Through Statuses and Error Messages
 
-Hai requests:
+Two requests:
 
 ```text
 GetShipmentStatus("SHP-NOT-EXIST")
 GetShipmentStatus("SHP-OTHER-TENANT")
 ```
 
-Nếu trả một thông báo cho “không tồn tại” và một thông báo khác cho “tồn tại nhưng không có quyền”, caller có thể dò ID. Tùy yêu cầu bảo mật, có thể thống nhất public response như `NOT_FOUND_OR_NOT_PERMITTED` hoặc `ACCESS_DENIED`.
+Returning one message for "does not exist" and another for "exists but unauthorized" lets callers enumerate IDs. Depending on security requirements, unify the public response as `NOT_FOUND_OR_NOT_PERMITTED` or `ACCESS_DENIED` per policy and contract.
 
-Cẩn trọng: không được **che mọi lỗi kỹ thuật thành cùng thông báo** nếu việc này làm client retry sai hoặc đánh mất khả năng chẩn đoán. Phân biệt trong **internal audit** bằng các categories không chứa dữ liệu nhạy cảm; public contract giữ tối thiểu chi tiết cần thiết.
+Be careful: do not **collapse every technical error into the same message** if doing so causes bad client retries or destroys diagnostics. Record precise classifications in **internal access-controlled audits** without sensitive data, while keeping the public contract minimal.
 
-## 25. Batch operation: một request chứa nhiều resources
+## 25. Batch Operations: One Request Containing Multiple Resources
 
-Operation `CancelShipments` có thể chứa nhiều shipment IDs. Không kiểm quyền bằng cách chỉ xem phần tử đầu tiên:
+A `CancelShipments` operation may carry multiple shipment IDs. Never authorize by inspecting only the first element:
 
 ```xml
 <sh:CancelShipmentsRequest
@@ -954,33 +954,33 @@ Operation `CancelShipments` có thể chứa nhiều shipment IDs. Không kiểm
 </sh:CancelShipmentsRequest>
 ```
 
-Cần định nghĩa:
+Define explicitly:
 
-- Caller có authority batch cancellation không?
-- **Tất cả** IDs có thuộc account được phép không?
-- Nếu một ID bị cấm, là all-or-nothing hay partial results?
-- Transaction semantics, idempotency và rollback thế nào?
-- Một batch có giới hạn số items/payload bytes không?
-- Public result có lộ ID thuộc tenant khác không?
+- Does the caller hold batch cancellation authority?
+- Do **all** IDs belong to an authorized account?
+- If one ID is forbidden, is behavior all-or-nothing or partial results?
+- What are the transaction, idempotency, and rollback semantics?
+- Does a batch cap item count and payload bytes?
+- Do public results avoid leaking IDs belonging to other tenants?
 
-### 25.1. Batch authorization phải tránh partial side effects ngoài dự kiến
+### 25.1. Batch Authorization Must Prevent Unintended Partial Side Effects
 
-Với all-or-nothing, nên validate/authorize **toàn bộ** tập input trước khi commit thay đổi, rồi thực hiện trong transaction có điều kiện. Nếu policy cho partial acceptance, thiết kế response/status per item theo XSD/WSDL và audit rõ, tránh hứa atomicity không thực hiện.
+For all-or-nothing, validate and authorize the **entire** input set before committing any change, then execute inside a conditional transaction. If policy allows partial acceptance, model per-item responses/statuses in XSD/WSDL and audit clearly—never promise atomicity you do not enforce.
 
-Không dùng `@PostFilter` để lọc IDs sau khi batch service đã hủy xong một phần.
+Never use `@PostFilter` to strip IDs after a batch service already canceled half the items.
 
-## 26. Phê duyệt: phân quyền theo vai trò và separation of duties
+## 26. Approvals: Role-Based Authorization and Separation of Duties
 
-Một thao tác `ApproveShipmentAdjustment` có thể yêu cầu:
+An `ApproveShipmentAdjustment` operation may require:
 
-1. Caller có authority `SHIPMENT_APPROVE`.
-2. Caller được phép duyệt account/đối tác cụ thể.
-3. Người duyệt **khác** người đề xuất chỉnh sửa (four-eyes principle).
-4. Giá trị thay đổi không vượt approval limit.
-5. Chỉnh sửa vẫn ở trạng thái `PENDING_APPROVAL`.
-6. Signature/timestamp evidence đáp ứng policy nếu cần.
+1. Caller holds `SHIPMENT_APPROVE` authority.
+2. Caller is authorized to approve for that specific account/partner.
+3. The approver **differs** from the initiator who proposed the adjustment (four-eyes principle).
+4. The adjustment amount stays within the approval limit.
+5. The adjustment is still in `PENDING_APPROVAL` state.
+6. Signature/timestamp evidence satisfies policy if mandated.
 
-Ví dụ định hướng:
+Guided example:
 
 ```java
 @PreAuthorize(
@@ -990,89 +990,89 @@ Ví dụ định hướng:
 public ApprovalResult approve(
         ApproveShipmentCommand command) {
 
-    // Trong transaction phải kiểm lại initiator, limit,
-    // state version và update có điều kiện.
+    // Inside the transaction, recheck initiator, limit,
+    // state version, and perform a conditional update.
     return approvalWorkflow.approve(command);
 }
 ```
 
-`ApproveShipmentCommand`, `canApprove` và `approvalWorkflow` là components ứng dụng chưa được triển khai trong bài, không phải built-ins. Với quy tắc quan trọng, thêm database constraints/locking và auditing bên cạnh `@PreAuthorize`.
+`ApproveShipmentCommand`, `canApprove`, and `approvalWorkflow` are unimplemented application components here, not built-ins. For critical rules, pair `@PreAuthorize` with database constraints/locking and auditing.
 
-### 26.1. Đừng tin approverId trong SOAP Body
+### 26.1. Do Not Trust approverId in the SOAP Body
 
-Một client không được tự gửi `approvedBy=manager-a` để giả mạo người phê duyệt. Server phải lấy actor identity từ kết quả authentication đã được verify, còn các trường do caller khai chỉ là nội dung yêu cầu.
+A client must never pass `approvedBy=manager-a` to spoof the approver. The server must take the actor identity from verified authentication, treating caller-supplied fields solely as request data.
 
-## 27. @Async, scheduled jobs và SecurityContext
+## 27. @Async, Scheduled Jobs, and SecurityContext
 
-Method Security dựa vào `Authentication` trong context hiện hành. Khi use case chuyển sang thread khác:
+Method Security relies on `Authentication` in the current context. When a use case moves to another thread:
 
 ```java
 @Async
 public void reconcileShipment(String shipmentId) {
-    // Thread này có thể không có Authentication của caller.
+    // This thread may lack the caller's Authentication.
 }
 ```
 
-Mặc định `SecurityContextHolder` dùng thread-local strategy, nên context **không tự truyền an toàn đến mọi executor**. Có vài lựa chọn:
+By default `SecurityContextHolder` uses a thread-local strategy, so context **does not safely propagate to arbitrary executors**. Options include:
 
-- Dùng `DelegatingSecurityContextAsyncTaskExecutor`/`DelegatingSecurityContextExecutor` theo Spring Security khi cần propagate verified context vào job ngắn.
-- Chuyển một **server-owned actor ID/authorization snapshot có policy** trong message để consumer tái xác minh.
-- Với scheduled system jobs, dùng **technical principal** có giới hạn quyền và audit theo system purpose.
-- Không dùng `MODE_INHERITABLETHREADLOCAL` bừa bãi với thread pool dùng lại threads.
-- Không tạo `Authentication` với ROLE_ADMIN chỉ để job “không bị lỗi”, nếu job không thật sự cần quyền ấy.
+- Using `DelegatingSecurityContextAsyncTaskExecutor`/`DelegatingSecurityContextExecutor` from Spring Security when propagating verified context to short-lived jobs.
+- Passing a **policy-governed server-owned actor ID/authorization snapshot** inside messages so consumers re-verify.
+- For scheduled system jobs, using a **technical principal** with least privilege and system-purpose auditing.
+- Avoiding indiscriminate `MODE_INHERITABLETHREADLOCAL` on pooled threads.
+- Never minting an `Authentication` with `ROLE_ADMIN` just "so the job won't fail" when the job does not truly need those privileges.
 
-### 27.1. Re-authorization khi xử lý bất đồng bộ
+### 27.1. Re-Authorization During Asynchronous Processing
 
-Giữa lúc SOAP request được chấp nhận và lúc queue consumer xử lý, grant hoặc account có thể thay đổi. Quyết định có **recheck quyền lúc thực thi** hay chấp nhận snapshot phải có policy rõ theo operation, TTL, legal audit và threat model.
+Between SOAP acceptance and queue consumer execution, grants or accounts may change. Whether to **recheck permissions at execution time** or honor a snapshot requires an explicit policy per operation, TTL, legal audit, and threat model.
 
-Với các lệnh có rủi ro cao, nên kiểm lại quyền và trạng thái lúc commit, không chỉ lúc enqueue.
+For high-risk commands, recheck permissions and state at commit time, not solely at enqueue time.
 
-## 28. Transaction, outbox và authorization cho side effects
+## 28. Transactions, Outbox, and Authorizing Side Effects
 
-Một SOAP command có thể:
+A SOAP command may:
 
-1. Ghi shipment state.
-2. Ghi event outbox.
-3. Gửi notification.
-4. Trả acknowledgement.
-5. Client mất kết nối và retry.
+1. Write shipment state.
+2. Write an outbox event.
+3. Send a notification.
+4. Return an acknowledgment.
+5. Client drops connection and retries.
 
-Nếu policy chỉ có một `@PreAuthorize` ở request đầu và retry tạo command mới không có idempotency, có thể phát sinh side effects trùng.
+If policy only runs `@PreAuthorize` on the initial request and retries issue fresh commands without idempotency, duplicate side effects can occur.
 
-### 28.1. Invariants nên nằm cùng transaction
+### 28.1. Invariants Belong in the Same Transaction
 
-- Quyền trên account/resource phải phù hợp.
-- State transition hợp lệ.
-- Optimistic version/row lock đúng.
-- Idempotency key chưa được dùng với payload khác.
-- Database update và outbox insert atomic khi kiến trúc hỗ trợ.
+- Account/resource permissions must still hold.
+- State transition must be valid.
+- Optimistic version/row locks must match.
+- Idempotency key must not be reused with a different payload.
+- Database update and outbox insert should be atomic where supported by the architecture.
 
-Không bắt `AccessDeniedException` rồi tiếp tục commit “phần đã làm” với tư cách thành công.
+Never catch `AccessDeniedException` and still commit "partial work" as a success.
 
-### 28.2. Idempotency không thay authorization
+### 28.2. Idempotency Does Not Replace Authorization
 
-Một caller **không có quyền** không thể dùng request ID đã biết của người khác để truy vấn kết quả hoặc ép server trả receipt. Idempotency records cần được scope theo trusted principal/partner/account và operation.
+An **unauthorized** caller must never use someone else's known request ID to query outcomes or force a receipt. Idempotency records must be scoped by trusted principal/partner/account and operation.
 
-## 29. Cache, permission revocation và dữ liệu stale
+## 29. Caching, Permission Revocation, and Stale Data
 
-Nếu `ShipmentAuthorization` đọc grants từ cache, cần quan tâm:
+If `ShipmentAuthorization` reads grants from a cache, address:
 
-- TTL của grant cache.
-- Invalidation khi role/account access bị revoke.
-- Key theo trusted principal + account + permission.
-- Không để cache entry của tenant A được trả cho tenant B.
-- Không dùng `allowed=true` từ cache đã hết hạn hoặc có lỗi resolution.
-- Cách xử lý policy store outage phải **fail closed** nếu không có snapshot hợp lệ theo policy.
+- Grant cache TTL.
+- Invalidation when role/account access is revoked.
+- Keys scoped by trusted principal + account + permission.
+- Ensuring tenant A's cache entry can never be served for tenant B.
+- Never honoring `allowed=true` from an expired cache or after resolution errors.
+- Policy store outages must **fail closed** unless a policy-approved valid snapshot exists.
 
-Một grant đã revoke nhưng còn được cache trong 30 phút có thể là lỗ hổng quyền. Với thao tác hủy/phê duyệt nhạy cảm, cân nhắc recheck trực tiếp datastore và kiểm transaction.
+A revoked grant cached for 30 minutes creates an authorization gap. For sensitive cancellations/approvals, consider rechecking the datastore directly inside the transaction.
 
-### 29.1. Caching per-resource decisions
+### 29.1. Caching Per-Resource Decisions
 
-Nếu cache `canRead(partner, shipmentId)`, key thiếu account/tenant hoặc không tính version của ownership/grants có thể gây stale/incorrect allow. Cân nhắc cache **source of truth** có TTL và quản lý invalidation thay vì cache quyết định authorization quá rộng.
+Caching `canRead(partner, shipmentId)` without account/tenant in the key or without tracking ownership/grant versions risks stale or wrong allows. Prefer caching the **source of truth** with bounded TTL and invalidation rather than caching broad authorization decisions.
 
-## 30. Quan sát và audit quyết định phân quyền
+## 30. Observability and Auditing Authorization Decisions
 
-Log sự kiện an toàn:
+Safe event log:
 
 ```text
 operation=CancelShipment
@@ -1085,21 +1085,21 @@ correlationId=CORR-1042
 policyVersion=shipment-authz-v3
 ```
 
-Trong production, accountScope/principal có thể cần pseudonymization hoặc hạn chế quyền xem tùy chính sách dữ liệu. Không log SOAP Body nhạy cảm, `Authorization`, UsernameToken, certificate private material hay full repository row khi bị từ chối.
+In production, `accountScope`/`principal` may require pseudonymization or restricted access per data policy. Never log sensitive SOAP Bodies, `Authorization`, UsernameTokens, certificate private material, or full repository rows upon denial.
 
-### 30.1. Audit cái gì?
+### 30.1. What to Audit
 
 - Verified principal/actor source (WSS4J/mTLS/HTTP).
-- Operation và resource scope đã kiểm.
-- Authority/grant quyết định (metadata, không phải credential).
-- Allow/deny và reason category nội bộ.
-- Timestamp, correlation ID, policy version.
-- Khi có side effect, transaction/result ID và idempotency key hash/reference nếu phù hợp.
-- Mã triển khai hoặc rollout version khi điều tra.
+- Operation and checked resource scope.
+- Determining authority/grant (metadata, never credentials).
+- Allow/deny outcome and internal reason category.
+- Timestamp, correlation ID, and policy version.
+- When side effects occur, transaction/result ID and idempotency key hash/reference where appropriate.
+- Deployment ID or rollout version for investigations.
 
-### 30.2. Metrics cần tránh high cardinality
+### 30.2. Metrics Must Avoid High Cardinality
 
-Ví dụ tên metric do đội dự án thiết kế:
+Example project-defined metric names:
 
 ```text
 soap_authorization_decisions_total{operation="CancelShipment",decision="DENY"}
@@ -1107,11 +1107,11 @@ soap_authorization_policy_errors_total{policy="shipment",reason="store_unavailab
 soap_security_context_missing_total{transport="soap"}
 ```
 
-Không gắn raw shipment ID, partner secret, request ID hoặc token làm label. Metrics không thay thế audit trail có quyền truy cập hạn chế.
+Never attach raw shipment IDs, partner secrets, request IDs, or tokens as labels. Metrics do not replace an access-restricted audit trail.
 
-## 31. Unit test policy bean không cần tạo SOAP Envelope
+## 31. Unit-Testing the Policy Bean Without Building a SOAP Envelope
 
-Ví dụ JUnit với fake repositories:
+JUnit example with fake repositories:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1150,26 +1150,26 @@ class ShipmentAuthorizationTest {
 }
 ```
 
-Đây là **khung test**: `PartnerAccountGrantRepository` có thể được thiết kế là functional interface đúng với lambda, còn `InMemoryShipmentRepository` là fake class ứng dụng cần triển khai. Ví dụ chỉ kiểm policy, chưa kiểm advice của Spring AOP proxy.
+This is a **test skeleton**: `PartnerAccountGrantRepository` can be a functional interface matching the lambda, while `InMemoryShipmentRepository` is an application fake to implement. This example tests only the policy, not Spring AOP proxy advice.
 
-**Điểm kiểm quan trọng:** account grant hợp lệ nhưng shipment ID thuộc account khác → **DENY**. Đừng chỉ test trường hợp caller không có role.
+**Critical test case:** valid account grant, yet shipment ID belongs to another account → **DENY**. Never test only the missing-role case.
 
-### 31.1. Ma trận unit policy
+### 31.1. Policy Unit Matrix
 
-| Authentication | Authority | Account grant | Ownership | Kỳ vọng |
+| Authentication | Authority | Account Grant | Ownership | Expectation |
 | --- | --- | --- | --- | --- |
-| Valid partner-a | READ | Có | Đúng | ALLOW |
-| Valid partner-a | Không READ | Có | Đúng | DENY ở annotation |
-| Valid partner-a | READ | Không | Đúng | DENY |
-| Valid partner-a | READ | Có | Khác account | DENY |
-| Missing | READ giả định | Có | Đúng | DENY |
-| Anonymous | READ không tin cậy | Có | Đúng | DENY |
-| Valid partner-b | CANCEL | Có | Đúng nhưng state DELIVERED | Business state rejection |
-| Valid partner-a | READ | Datastore lỗi | Chưa biết | DENY/fail closed |
+| Valid partner-a | READ | Yes | Valid | ALLOW |
+| Valid partner-a | No READ | Yes | Valid | DENY at annotation |
+| Valid partner-a | READ | No | Valid | DENY |
+| Valid partner-a | READ | Yes | Different account | DENY |
+| Missing | Assumed READ | Yes | Valid | DENY |
+| Anonymous | Untrusted READ | Yes | Valid | DENY |
+| Valid partner-b | CANCEL | Yes | Valid, yet state DELIVERED | Business state rejection |
+| Valid partner-a | READ | Datastore error | Unknown | DENY / fail closed |
 
-## 32. Test Method Security qua bean/proxy thật
+## 32. Testing Method Security Through a Real Bean/Proxy
 
-Một unit test gọi `new ShipmentApplicationService(...)` không chứng minh `@PreAuthorize` hoạt động. Phải lấy Spring-managed bean từ application context:
+A unit test calling `new ShipmentApplicationService(...)` does not prove `@PreAuthorize` works. Retrieve the Spring-managed bean from the application context:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1199,234 +1199,234 @@ class ShipmentApplicationMethodSecurityTest {
 }
 ```
 
-Test cần Spring Test + Spring Security Test, repository/configuration test profile hoạt động. `@WithMockUser` tạo SecurityContext **giả lập cho test Method Security**; nó **không chứng minh SOAP UsernameToken đã được WSS4J verify**.
+This test requires Spring Test + Spring Security Test with an active repository/configuration test profile. `@WithMockUser` creates a **mock `SecurityContext` for testing Method Security**; it **does not prove SOAP UsernameToken was verified by WSS4J**.
 
-### 32.1. Kiểm method thực sự bị chặn trước side effect
+### 32.1. Verify the Method Is Actually Blocked Before Side Effects
 
-Đối với `cancelShipment`, ngoài `assertThrows(AccessDeniedException.class, ...)`, assert repository `cancelIfPendingForAccount(...)` **không được gọi** khi không có quyền. Với request hợp lệ nhưng trạng thái không cho phép hủy, expected exception nên là `ShipmentStateConflictException` chứ không phải `AccessDeniedException`.
+For `cancelShipment`, in addition to `assertThrows(AccessDeniedException.class, ...)`, assert that `cancelIfPendingForAccount(...)` on the repository **was never called** when unauthorized. For valid calls where state disallows cancellation, the expected exception should be `ShipmentStateConflictException` rather than `AccessDeniedException`.
 
-### 32.2. Test self-invocation
+### 32.2. Testing Self-Invocation
 
-Viết test cho `WrongShipmentService.cancel(...)` ở mục 19 để thấy vì sao annotation trên method nội bộ có thể bị bypass. Sau đó refactor sang hai beans hoặc bảo đảm external proxy invocation và assert deny.
+Write a test for `WrongShipmentService.cancel(...)` from section 19 to observe how internal method annotations can be bypassed. Then refactor into two beans or change the invocation path and assert denial when the authority is absent.
 
-Đây là **regression test bảo mật**, không chỉ kiểm output business.
+This is a **security regression test**, not merely a business output check.
 
-## 33. SOAP integration tests: phải đi qua WSS4J và Method Security
+## 33. SOAP Integration Tests: Must Traverse WSS4J and Method Security
 
-Để chứng minh hệ thống bảo vệ end-to-end, test phải gửi **SOAP message thật** qua Spring-WS processing path với authentication phù hợp, không chỉ gọi Java service method.
+To prove end-to-end protection, tests must send **real SOAP messages** through the Spring-WS processing path with real authentication rather than only calling Java service methods.
 
-### 33.1. Ma trận kiểm thử
+### 33.1. Test Matrix
 
-| SOAP request | WSS4J/Authentication | Method Security | Kết quả |
+| SOAP Request | WSS4J / Authentication | Method Security | Result |
 | --- | --- | --- | --- |
-| UsernameToken hợp lệ partner-a, READ grant, shipment thuộc A | PASS | PASS | Response dữ liệu A |
-| UsernameToken hợp lệ A, shipment thuộc B | PASS | DENY | Access denied Fault/response an toàn |
-| UsernameToken hợp lệ A, thiếu READ authority | PASS | DENY | Không gọi repository đọc dữ liệu |
-| Token thiếu/sai secret | FAIL | Không chạy | Rejection trước endpoint |
-| Timestamp hết hạn/replay | FAIL | Không chạy | Security rejection |
-| XML Signature bị sửa Body | FAIL khi policy yêu cầu | Không chạy | Security rejection |
-| HTTP mTLS caller không đáng tin | TLS FAIL | Không chạy | Không có SOAP Fault nếu handshake fail |
-| Caller có CANCEL nhưng shipment DELIVERED | PASS | Có thể PASS về quyền | Business conflict |
-| Hủy shipment đúng tenant/state | PASS | PASS | Conditional update đúng một record |
-| HTTP 401/403 từ gateway | Chưa tới SOAP | Không chạy | HTTP response, không giả SOAP Fault |
-| Tenant grant revoke giữa request/update | PASS ban đầu | Có thể stale | Transaction recheck/constraint từ chối |
-| SOAP Header giả `roles=ADMIN` | Không phải authority đáng tin | DENY | Không nâng quyền |
+| Valid UsernameToken partner-a, READ grant, shipment A | PASS | PASS | Returns A's data |
+| Valid UsernameToken A, shipment B | PASS | DENY | Safe access-denied Fault/response |
+| Valid UsernameToken A, missing READ authority | PASS | DENY | Repository read never called |
+| Missing token / wrong secret | FAIL | Does not run | Rejected before endpoint |
+| Expired / replayed Timestamp | FAIL | Does not run | Security rejection |
+| XML Signature with tampered Body | FAIL when mandated by policy | Does not run | Security rejection |
+| HTTP mTLS untrusted caller | TLS FAIL | Does not run | No SOAP Fault if handshake fails |
+| Caller has CANCEL, shipment DELIVERED | PASS | Authorization may PASS | Business conflict |
+| Cancel shipment in valid tenant/state | PASS | PASS | Conditional update affects one record |
+| HTTP 401/403 from gateway | Never reaches SOAP | Does not run | HTTP response, not fake SOAP Fault |
+| Tenant grant revoked mid-flight | Initially PASS | Potentially stale | Transaction recheck/constraint denies |
+| Spoofed SOAP Header `roles=ADMIN` | Not a trusted authority | DENY | No privilege escalation |
 
-### 33.2. MockWebServiceClient có giới hạn
+### 33.2. Limitations of MockWebServiceClient
 
-`MockWebServiceClient` hữu ích để gửi SOAP requests trong test context Spring-WS. Nhưng test phải bao gồm:
+`MockWebServiceClient` is handy for sending SOAP requests inside a Spring-WS test context. Still, tests must include:
 
-- WSS4J security interceptor thật, được gắn vào chain.
-- UsernameToken/Signature/Timestamp được tạo đúng bằng test credentials.
-- Identity bridge thực sự map verified result thành `Authentication`.
-- Service bean proxy thực thi `@PreAuthorize`.
-- SOAP Fault resolver trả lỗi phù hợp contract.
-- Domain side effects không xảy ra khi denied.
+- A real WSS4J security interceptor wired into the chain.
+- Properly generated UsernameToken/Signature/Timestamp using test credentials.
+- An identity bridge mapping the verified result to `Authentication`.
+- A proxied service bean enforcing `@PreAuthorize`.
+- A SOAP Fault resolver returning contract-compliant errors.
+- Assertions that domain side effects do not occur when denied.
 
-Với TLS/mTLS, proxy hoặc HTTP status, mock không đủ; cần integration test qua network/TLS server được kiểm soát.
+For TLS/mTLS, proxies, or HTTP statuses, mocks are insufficient; run integration tests against a controlled network/TLS server.
 
-## 34. Authorization và dữ liệu trả về trong SOAP response
+## 34. Authorization and Data Returned in SOAP Responses
 
-Một SOAP service có thể trả thông tin nhạy cảm như tên người nhận, địa chỉ, số điện thoại, hoặc lịch sử vận chuyển.
+A SOAP service may return sensitive fields such as recipient name, address, phone number, or shipment history.
 
-Chỉ kiểm quyền gọi `GetShipmentStatus` không đủ nếu response chứa fields mà role không được đọc. Có thể cần **field-level authorization**:
+Checking permission to call `GetShipmentStatus` alone is insufficient if the response exposes fields the caller's role is forbidden to read. You may need **field-level authorization**:
 
-- Role chỉ có quyền status → trả trạng thái và thời gian, không trả địa chỉ.
-- Role được phép xem PII → trả dữ liệu theo policy.
-- Tài khoản đã hết hợp đồng → có thể bị giới hạn lịch sử.
-- Quyền tải attachment/PDF phải kiểm riêng, không suy từ quyền xem status.
+- Status-only role → return status and timestamp, omit address.
+- Role authorized for PII → return data per policy.
+- Expired-contract account → restrict historical depth.
+- Attachment/PDF download rights must be checked separately rather than inferred from status read permission.
 
-### 34.1. Đừng chỉ “ẩn trường” ở SOAP mapper rồi bỏ bảo vệ truy vấn
+### 34.1. Do Not Just "Hide Fields" in the SOAP Mapper and Leave Queries Unprotected
 
-Mapper có thể omit trường theo role, nhưng service/repository vẫn nên **không đọc những bí mật không cần thiết** khi có cách chọn projection phù hợp. Điều này giảm nguy cơ leak qua logs, caches và future serialization bugs.
+Mappers can omit fields by role, yet services/repositories should still **avoid fetching unnecessary secrets** by selecting role-appropriate projections. That reduces leakage risks via logs, caches, and future serialization bugs.
 
-### 34.2. XSD/WSDL phải phản ánh optional fields
+### 34.2. XSD/WSDL Must Reflect Optional Fields
 
-Nếu SOAP response v1 bắt buộc có `recipientPhone` nhưng security policy cấm trả số điện thoại cho role thấp, không thể tùy tiện bỏ element mà vẫn tương thích schema. Hãy thiết kế contract với optional/nillable fields hoặc **response views/operations khác nhau** từ đầu, với phiên bản hóa hợp lý. Không để authorization logic âm thầm tạo XML sai XSD.
+If SOAP response v1 makes `recipientPhone` mandatory while security policy forbids returning phone numbers to lower roles, you cannot arbitrarily omit the element and stay schema-compliant. Design contracts with optional/nillable fields or **distinct response views/operations** from the start with proper versioning. Never let authorization logic silently emit XSD-invalid XML.
 
-## 35. Các sai lầm thường gặp
+## 35. Common Mistakes
 
-### 35.1. Chỉ bảo vệ @Endpoint, không bảo vệ service
+### 35.1. Protecting Only `@Endpoint`, Not the Service
 
-REST/message consumer dùng cùng service có thể bypass. **Sửa:** method security tại use-case boundary và transport security tại cửa vào.
+REST/message consumers calling the same service can bypass it. **Fix:** enforce method security at the use-case boundary and transport security at ingress.
 
-### 35.2. @PreAuthorize chỉ kiểm isAuthenticated()
+### 35.2. `@PreAuthorize` Checking Only `isAuthenticated()`
 
-Danh tính hợp lệ không đủ quyền trên mọi shipment. **Sửa:** operation permission + tenant/resource policy.
+Valid identity does not grant access to every shipment. **Fix:** operation permission + tenant/resource policy.
 
-### 35.3. Tin accountId trong XML là tenant đã được xác thực
+### 35.3. Trusting `accountId` in XML as an Authenticated Tenant
 
-Attacker có thể tự sửa accountId. **Sửa:** kiểm verified principal–account grant và shipment–account ownership.
+Attackers can alter `accountId`. **Fix:** verify principal–account grants and shipment–account ownership.
 
-### 35.4. Tự lấy wsse:Username trước khi verify
+### 35.4. Extracting `wsse:Username` Before Verification
 
-Điền Authentication từ XML chưa chứng thực là privilege escalation. **Sửa:** dùng WSS4J verification result/trusted integration.
+Populating `Authentication` from unverified XML causes privilege escalation. **Fix:** use WSS4J verification results / trusted integrations.
 
-### 35.5. Dùng SOAPAction làm tên quyền
+### 35.5. Using `SOAPAction` as a Permission Name
 
-SOAPAction là header bên gửi có thể điều khiển. **Sửa:** bảo vệ service operation và kiểm SOAP binding riêng.
+`SOAPAction` is a sender-controlled header. **Fix:** secure service operations and validate SOAP bindings separately.
 
-### 35.6. Gọi self-invocation trong cùng class
+### 35.6. Self-Invocation Inside the Same Class
 
-Lời gọi không qua proxy, `@PreAuthorize` có thể không chạy. **Sửa:** external Spring bean/proxy invocation; integration test deny.
+Calls skip the proxy so `@PreAuthorize` may not run. **Fix:** invoke across external Spring bean proxies and write denial integration tests.
 
-### 35.7. Dùng @PostAuthorize cho method đã ghi database
+### 35.7. Using `@PostAuthorize` on Database-Writing Methods
 
-Side effect có thể đã xảy ra trước denial. **Sửa:** pre-authorization, transactional invariants và conditional writes.
+Side effects may happen before denial. **Fix:** pre-authorization, transactional invariants, and conditional writes.
 
-### 35.8. Dùng @PostFilter thay tenant-scoped SQL
+### 35.8. Using `@PostFilter` Instead of Tenant-Scoped SQL
 
-Dữ liệu tenant khác đã bị load, pagination/GC sai. **Sửa:** scope tại datastore/query.
+Other tenants' data is loaded, breaking pagination/GC. **Fix:** scope at the datastore/query level.
 
-### 35.9. Chỉ test @WithMockUser
+### 35.9. Testing Only With `@WithMockUser`
 
-Test method security không chứng minh SOAP WSS4J/SecurityContext bridge. **Sửa:** SOAP end-to-end security tests.
+Method-security tests do not prove the SOAP WSS4J/`SecurityContext` bridge. **Fix:** add end-to-end SOAP security tests.
 
-### 35.10. Tắt @EnableMethodSecurity khi lỗi cấu hình
+### 35.10. Disabling `@EnableMethodSecurity` on Config Errors
 
-Loại bỏ defense để “pass tests” là downgrade. **Sửa:** sửa bean/proxy/principal mapping đúng.
+Removing a defense "to pass tests" is a downgrade. **Fix:** repair bean/proxy/principal mapping properly.
 
-### 35.11. Coi mọi lỗi bảo mật là lỗi nghiệp vụ
+### 35.11. Treating Every Security Error as a Business Error
 
-Mất principal/thiếu role không giống shipment state conflict. **Sửa:** taxonomy Fault/HTTP/domain rõ.
+Missing principals/roles are not shipment state conflicts. **Fix:** clear Fault/HTTP/domain taxonomy.
 
-### 35.12. Reuse request context trong @Async không kiểm soát
+### 35.12. Reusing Request Contexts in `@Async` Without Controls
 
-Thread pool có thể không có auth hoặc rò context. **Sửa:** explicit propagation/cleanup và re-authorization policy.
+Pooled threads may lack auth or leak contexts. **Fix:** explicit propagation/cleanup and re-authorization policies.
 
-## 36. Quy trình triển khai đề xuất
+## 36. Recommended Implementation Workflow
 
-1. **Đọc WSDL/XSD và liệt kê operations**: QName, SOAPAction, request/response, typed Fault.
-2. **Xác định authentication model**: HTTP Basic, mTLS, WS-Security UsernameToken/Signature hoặc kết hợp.
-3. **Thiết kế verified principal mapping**: nguồn identity, tenant/partner binding, granted authorities và request lifecycle.
-4. **Liệt kê permissions theo use case**: READ/CREATE/CANCEL/APPROVE/ADMIN.
-5. **Đặt policy data model**: account grants, ownership, delegation, revocation và expiry.
-6. **Tạo application commands**: không phụ thuộc JAXB, không chứa role tự khai.
-7. **Bật Method Security**: `@EnableMethodSecurity`, đảm bảo service Spring-managed proxy.
-8. **Gắn @PreAuthorize trên public service operations**: operation authority + resource policy.
-9. **Thiết kế tenant-scoped repository queries**: không chỉ `findById` nếu nhiều tenants.
-10. **Giữ domain/transaction invariants**: state machine, optimistic locking, conditional write và idempotency.
-11. **Ánh xạ AccessDeniedException sang Fault an toàn**: phù hợp SOAP version/contract, không lộ existence.
-12. **Kiểm SOAP interceptor registration**: WSS4J thực sự reject token thiếu/sai.
-13. **Kiểm SecurityContext lifecycle**: không rò principal qua request, async hoặc thread reuse.
-14. **Viết unit tests policy và service proxy tests**: role/ownership/deny matrix.
-15. **Viết SOAP integration tests**: WSS4J verified identity → method security → domain.
-16. **Kiểm hiệu năng/grant caching**: concurrency, revoke delay và policy DB errors.
-17. **Triển khai audit/monitoring**: decision, operation, policy version và sự cố principal missing.
-18. **Kiểm interoperability**: Java/.NET/ESB gửi đúng WS-Security, nhận đúng Fault contract.
+1. **Inspect WSDL/XSD and list operations**: QNames, SOAPActions, requests/responses, typed Faults.
+2. **Define the authentication model**: HTTP Basic, mTLS, WS-Security UsernameToken/Signature, or combined.
+3. **Design verified principal mapping**: identity source, tenant/partner binding, granted authorities, and request lifecycle.
+4. **Enumerate permissions per use case**: READ/CREATE/CANCEL/APPROVE/ADMIN.
+5. **Design the policy data model**: account grants, ownership, delegation, revocation, and expiry.
+6. **Build application commands**: decoupled from JAXB, free of self-declared roles.
+7. **Enable Method Security**: `@EnableMethodSecurity`, ensuring Spring-managed service proxies.
+8. **Annotate public service operations with `@PreAuthorize`**: operation authority + resource policy.
+9. **Write tenant-scoped repository queries**: never `findById` alone in multi-tenant tables.
+10. **Enforce domain/transaction invariants**: state machines, optimistic locking, conditional writes, and idempotency.
+11. **Map `AccessDeniedException` to a safe Fault**: matching SOAP version/contract without leaking existence.
+12. **Verify SOAP interceptor registration**: confirm WSS4J rejects missing/invalid tokens.
+13. **Verify `SecurityContext` lifecycle**: zero principal leaks across requests, async tasks, or reused threads.
+14. **Write policy unit tests and service proxy tests**: role/ownership/denial matrix.
+15. **Write SOAP integration tests**: WSS4J verified identity → method security → domain.
+16. **Test performance/grant caching**: concurrency, revocation delay, and policy DB outages.
+17. **Deploy auditing/monitoring**: decisions, operations, policy versions, and missing-principal alerts.
+18. **Test interoperability**: Java/.NET/ESB clients sending valid WS-Security and consuming the Fault contract.
 
-## 37. Bài tập thực hành
+## 37. Practice Exercises
 
-### Bài tập 1 — Lập ma trận quyền
+### Exercise 1 — Build a Permission Matrix
 
-Thiết kế bảng quyền cho `GetShipmentStatus`, `CreateShipment`, `CancelShipment` và `ApproveShipmentAdjustment`. Mỗi operation phải có một authority và ít nhất một kiểm tra resource/state riêng.
+Design a permission matrix for `GetShipmentStatus`, `CreateShipment`, `CancelShipment`, and `ApproveShipmentAdjustment`. Every operation must require an authority and at least one dedicated resource/state check.
 
-### Bài tập 2 — Bật @EnableMethodSecurity
+### Exercise 2 — Enable `@EnableMethodSecurity`
 
-Thêm `@EnableMethodSecurity` vào một Spring Boot/Spring-WS application test. Viết service method `@PreAuthorize("hasAuthority('SHIPMENT_READ')")` và test caller thiếu authority bị `AccessDeniedException`.
+Add `@EnableMethodSecurity` to a Spring Boot/Spring-WS test application. Add a service method annotated with `@PreAuthorize("hasAuthority('SHIPMENT_READ')")` and test that a caller lacking the authority receives `AccessDeniedException`.
 
-### Bài tập 3 — Chống IDOR/BOLA
+### Exercise 3 — Prevent IDOR/BOLA
 
-Tạo partner A, account A/B, shipment A/B. Cho partner A quyền `SHIPMENT_READ` trên account A rồi gửi request có `accountId=A` và `shipmentId` của B. Policy phải từ chối dù account grant riêng lẻ hợp lệ.
+Create partner A, accounts A/B, and shipments A/B. Grant partner A `SHIPMENT_READ` on account A, then submit a request with `accountId=A` and B's `shipmentId`. Policy must deny even though the standalone account grant is valid.
 
-### Bài tập 4 — SOAP verified principal
+### Exercise 4 — SOAP Verified Principal
 
-Gửi SOAP UsernameToken hợp lệ rồi chứng minh service nhìn thấy đúng `Authentication.getName()` và authorities qua bridge/integration đã verify. Thử token sai và SOAP Header giả role: không được tạo quyền.
+Send a valid SOAP UsernameToken and prove the service observes the right `Authentication.getName()` and authorities through the verified bridge/integration. Test an invalid token and a SOAP Header spoofing roles: neither may grant permissions.
 
-### Bài tập 5 — Self-invocation regression
+### Exercise 5 — Self-Invocation Regression
 
-Viết một class gọi `this.cancelSecured(...)` để thấy nguy cơ proxy bypass. Refactor thành hai Spring beans hoặc đổi invocation path và assert denial khi thiếu authority.
+Write a class calling `this.cancelSecured(...)` to demonstrate proxy bypass risk. Refactor into two Spring beans or alter the call path and assert denial when the authority is missing.
 
-### Bài tập 6 — CancelShipment và race condition
+### Exercise 6 — `CancelShipment` and Race Conditions
 
-Dùng hai threads tranh hủy vận đơn; một thread đổi state sang `DELIVERED` trước update. Kiểm conditional update/optimistic locking đảm bảo không có state transition sai, và quyền bị revoke được xử lý theo policy.
+Use two threads racing to cancel a shipment while one transitions the state to `DELIVERED` prior to the update. Verify conditional updates/optimistic locking prevent invalid transitions, and mid-flight grant revocation follows policy.
 
-### Bài tập 7 — SOAP Fault an toàn
+### Exercise 7 — Safe SOAP Fault
 
-Cấu hình mapping cho `AccessDeniedException` với public code `ACCESS_DENIED`; test SOAP 1.1/1.2 response theo contract. Xác minh Fault không chứa tên tenant khác, SQL, user secrets hoặc stack trace.
+Configure mapping for `AccessDeniedException` with public code `ACCESS_DENIED`; test SOAP 1.1/1.2 responses per contract. Verify the Fault omits other tenant names, SQL, user secrets, and stack traces.
 
-### Bài tập 8 — Async và scheduled
+### Exercise 8 — Async and Scheduled
 
-Cho service xử lý một lệnh qua queue. Quyết định lúc enqueue và lúc execute cần kiểm lại quyền gì? Dùng technical actor giới hạn và audit thay vì đặt ROLE_ADMIN mặc định.
+Have a service process a command via a queue. Decide which permissions must be rechecked at enqueue vs. execution time. Use a bounded technical actor and auditing instead of assigning `ROLE_ADMIN` by default.
 
-### Bài tập 9 — Batch operation
+### Exercise 9 — Batch Operations
 
-Thiết kế `CancelShipments` với một shipment thuộc account B trong batch của account A. Chọn all-or-nothing hoặc partial response, viết XSD response và transaction test tránh partial side effects trái hợp đồng.
+Design `CancelShipments` receiving a shipment from account B inside a batch for account A. Choose all-or-nothing or partial responses, write the response XSD, and write transaction tests preventing unintended partial side effects.
 
-## 38. Checklist trước khi triển khai
+## 38. Pre-Deployment Checklist
 
-- [ ] WSDL/XSD xác định operations và SOAP Fault contract rõ.
-- [ ] Authentication ở HTTP/mTLS/WS-Security được thực hiện trước application use case.
-- [ ] `Wss4jSecurityInterceptor` được đăng ký vào chain và kiểm nonce/timestamp/signature theo policy.
-- [ ] Spring Security `Authentication` được tạo từ **verified identity**, không từ raw SOAP Header/Body.
-- [ ] GrantedAuthorities được map từ nguồn tin cậy và có scope theo partner/tenant.
-- [ ] `SecurityContextHolder` được dọn đúng request lifecycle.
-- [ ] `@EnableMethodSecurity` bật trong context chứa service beans.
-- [ ] Các public business use-case methods có operation-specific `@PreAuthorize`.
-- [ ] Không dùng chỉ `isAuthenticated()` cho resource-sensitive methods.
-- [ ] Có account grants, shipment ownership và delegation checks từ datastore/policy tin cậy.
-- [ ] SOAP `accountId` hoặc `tenantCode` không tự cấp quyền.
-- [ ] Repository queries scope đúng tenant/resource, không trả data tenant khác trước lọc.
-- [ ] Batch operations kiểm toàn bộ IDs và có transaction/partial-success semantics rõ.
-- [ ] Business state transitions và authorization được kiểm trong transaction phù hợp.
-- [ ] Side effects dùng conditional updates/locking/idempotency theo operation.
-- [ ] Không dùng `@PostAuthorize` để quyết định có được viết dữ liệu **sau** khi đã commit.
-- [ ] Không phụ thuộc `@PostFilter` thay cho database scoping.
-- [ ] Đã test service proxy/self-invocation và annotation trên method thực sự được enforce.
-- [ ] Không có private/final/proxying issue làm bypass method security.
-- [ ] HTTP SecurityFilterChain phù hợp WS-Security model, không mở `permitAll` toàn app.
-- [ ] CSRF policy được quyết định theo cookie/session vs stateless SOAP authentication.
-- [ ] AccessDeniedException/SOAP Fault mapping không lộ resource existence/secrets.
-- [ ] Không nhầm HTTP 401/403, WSS4J failure, method denial và business conflict.
-- [ ] @Async/queue/scheduled jobs có actor propagation/authorization policy riêng.
-- [ ] Permission revoke/cache TTL theo SLA bảo mật, không fail open khi policy store lỗi.
-- [ ] Unit tests policy có denied cases với đúng authority nhưng sai ownership.
-- [ ] Service proxy tests dùng `@WithMockUser` và kiểm side effects không xảy ra khi deny.
-- [ ] SOAP integration tests gửi WS-Security thật và đi qua cả identity bridge/method security.
-- [ ] TLS/mTLS integration tests và Java/.NET/ESB interoperability theo policy đối tác.
-- [ ] Audit/metrics có operation, principal, decision, correlation nhưng không chứa credentials.
-- [ ] Có runbook cho missing SecurityContext, permission store outage và false deny.
+- [ ] WSDL/XSD clearly defines operations and SOAP Fault contracts.
+- [ ] HTTP/mTLS/WS-Security authentication completes before application use cases.
+- [ ] `Wss4jSecurityInterceptor` is registered on the chain and enforces nonce/timestamp/signature per policy.
+- [ ] Spring Security `Authentication` is built from **verified identity**, never raw SOAP Headers/Bodies.
+- [ ] `GrantedAuthority` values are mapped from a trusted source and scoped by partner/tenant.
+- [ ] `SecurityContextHolder` is cleaned up properly per request lifecycle.
+- [ ] `@EnableMethodSecurity` is enabled in the context hosting service beans.
+- [ ] Public business use-case methods carry operation-specific `@PreAuthorize`.
+- [ ] Resource-sensitive methods never rely solely on `isAuthenticated()`.
+- [ ] Account grants, shipment ownership, and delegation checks consult trusted datastores/policies.
+- [ ] SOAP `accountId` or `tenantCode` never self-grants permissions.
+- [ ] Repository queries scope strictly by tenant/resource rather than fetching cross-tenant data before filtering.
+- [ ] Batch operations authorize every ID and define clear transaction/partial-success semantics.
+- [ ] Business state transitions and authorization are checked inside the proper transaction.
+- [ ] Side effects use conditional updates/locking/idempotency per operation.
+- [ ] `@PostAuthorize` is never used to decide write eligibility **after** committing.
+- [ ] `@PostFilter` is never relied upon instead of database scoping.
+- [ ] Service proxy/self-invocation tested and method annotations proven enforced.
+- [ ] No private/final/proxying issues bypass method security.
+- [ ] HTTP `SecurityFilterChain` matches the WS-Security model without opening `permitAll` app-wide.
+- [ ] CSRF policy reflects cookie/session vs. stateless SOAP authentication.
+- [ ] `AccessDeniedException`/SOAP Fault mapping never leaks resource existence or secrets.
+- [ ] HTTP 401/403, WSS4J failures, method denials, and business conflicts are never conflated.
+- [ ] `@Async`/queue/scheduled jobs define explicit actor propagation and authorization policies.
+- [ ] Permission revocation/cache TTL meets security SLAs and fails closed on policy store failures.
+- [ ] Policy unit tests cover denials with valid authority but wrong ownership.
+- [ ] Service proxy tests use `@WithMockUser` and verify zero side effects on denial.
+- [ ] SOAP integration tests send real WS-Security and traverse both the identity bridge and method security.
+- [ ] TLS/mTLS integration tests and Java/.NET/ESB interoperability match partner policies.
+- [ ] Audits/metrics record operation, principal, decision, and correlation without credentials.
+- [ ] Runbooks exist for missing `SecurityContext`, permission store outages, and false denials.
 
-## 39. Tài liệu đối chiếu
+## 39. References
 
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity`, `@PreAuthorize`, `@PostAuthorize`, annotation proxies, expressions và method authorization.
-- [Spring Security — EnableMethodSecurity Javadoc](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/config/annotation/method/configuration/EnableMethodSecurity.html): các flags `prePostEnabled`, `securedEnabled`, `jsr250Enabled` và proxy modes.
-- [Spring Security — Expression-Based Access Control](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): sự khác biệt request-level/method-level và authority evaluation.
-- [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser` và test authorization trên Spring beans.
-- [Spring Security — Concurrency Support](https://docs.spring.io/spring-security/reference/features/integrations/concurrency.html): context propagation và `DelegatingSecurityContext*`.
-- [Spring Web Services — Reference](https://docs.spring.io/spring-ws/reference/): `@Endpoint`, `@PayloadRoot`, `WebServiceTemplate` và interceptors.
-- [Spring Web Services — WS-Security](https://docs.spring.io/spring-ws/docs/current/reference/pdf/index.pdf): WSS4J, UsernameToken callback handlers và Spring Security integration.
-- [Spring Web Services — SoapFaultMappingExceptionResolver](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/server/endpoint/SoapFaultMappingExceptionResolver.html): mapping application exceptions thành SOAP Fault.
-- [OWASP — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): IDOR/BOLA và resource-level checks.
-- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny-by-default, least privilege, per-resource validation và tests.
-- [OASIS — WS-Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): SOAP message token/signature processing và security requirements.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity`, `@PreAuthorize`, `@PostAuthorize`, annotation proxies, expressions, and method authorization.
+- [Spring Security — EnableMethodSecurity Javadoc](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/config/annotation/method/configuration/EnableMethodSecurity.html): `prePostEnabled`, `securedEnabled`, `jsr250Enabled` flags, and proxy modes.
+- [Spring Security — Expression-Based Access Control](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): differences between request-level and method-level authorization and authority evaluation.
+- [Spring Security — Testing Method Security](https://docs.spring.io/spring-security/reference/servlet/test/method.html): `@WithMockUser` and testing authorization on Spring beans.
+- [Spring Security — Concurrency Support](https://docs.spring.io/spring-security/reference/features/integrations/concurrency.html): context propagation and `DelegatingSecurityContext*`.
+- [Spring Web Services — Reference](https://docs.spring.io/spring-ws/reference/): `@Endpoint`, `@PayloadRoot`, `WebServiceTemplate`, and interceptors.
+- [Spring Web Services — WS-Security](https://docs.spring.io/spring-ws/docs/current/reference/pdf/index.pdf): WSS4J, UsernameToken callback handlers, and Spring Security integration.
+- [Spring Web Services — SoapFaultMappingExceptionResolver](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/server/endpoint/SoapFaultMappingExceptionResolver.html): mapping application exceptions to SOAP Faults.
+- [OWASP — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): IDOR/BOLA and resource-level checks.
+- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny-by-default, least privilege, per-resource validation, and testing.
+- [OASIS — WS-Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): SOAP message token/signature processing and security requirements.
 
-Các ví dụ giả định Java 17+, Spring-WS 4.x, Spring Security Method Security 6.x/7.x và các repository/policy types do ứng dụng thiết kế. **Đối chiếu phiên bản framework/JDK/security integration thực** và chạy integration tests trước khi sử dụng production. Ví dụ chỉ mô tả kiến trúc và trách nhiệm; một số helper/repository implementations được nêu dưới dạng contract để người học bổ sung.
+Examples assume Java 17+, Spring-WS 4.x, Spring Security Method Security 6.x/7.x, and application-designed repository/policy types. **Verify against your actual framework/JDK/security integration versions** and run integration tests before production deployment. Examples illustrate architecture and responsibilities; some helper/repository implementations are shown as contracts for learners to complete.
 
-## 40. Tổng kết
+## 40. Summary
 
-**Bảo vệ SOAP bằng UsernameToken, chữ ký XML hoặc TLS chưa đủ để bảo vệ nghiệp vụ.** Spring Security Method Security đưa quyết định **ai được gọi thao tác gì trên tài nguyên nào** xuống lớp application service, giúp giữ cùng chính sách dù use case được kích hoạt qua SOAP, REST, queue hay scheduler.
+**Securing SOAP with UsernameTokens, XML signatures, or TLS is not enough to protect business logic.** Spring Security Method Security pushes the decision of **who may invoke which operation on which resource** down to the application service layer, enforcing the same policy whether a use case is triggered via SOAP, REST, queues, or schedulers.
 
-Triển khai đúng cần `@EnableMethodSecurity`, `@PreAuthorize` với authority theo operation **và** policy kiểm tenant/ownership, nguồn `Authentication` chỉ từ danh tính đã được verify, cùng repository queries có scope và các bất biến transaction. Đừng coi QName/SOAPAction, `accountId` trong XML hoặc `isAuthenticated()` đơn độc là đủ. Cần tránh bypass qua self-invocation/proxy, `@PostAuthorize` sau side effect, cache stale permissions và security context rò qua threads.
+Proper implementation requires `@EnableMethodSecurity`, `@PreAuthorize` combining operation authority **and** tenant/ownership policies, `Authentication` sourced strictly from verified identities, scoped repository queries, and transactional invariants. Never treat QName/SOAPAction, XML `accountId`, or `isAuthenticated()` alone as sufficient. Avoid self-invocation/proxy bypasses, `@PostAuthorize` after side effects, stale permission caches, and cross-thread security context leaks.
 
-Cuối cùng, một hệ thống **SPRING_WEB_SERVICES** ổn định phải trả từ chối quyền bằng SOAP Fault/HTTP response phù hợp boundary và hợp đồng, không làm lộ dữ liệu tenant khác, không tạo side effects khi denied, có audit/metrics an toàn và test từ **verified WS-Security identity → SecurityContext → proxied service → domain transaction**. Đó là điểm nối thực tế giữa **xác thực SOAP** và **phân quyền nghiệp vụ**.
+Finally, a resilient **SPRING_WEB_SERVICES** system returns authorization denials as boundary- and contract-appropriate SOAP Faults/HTTP responses without leaking other tenants' data, executes zero side effects when denied, maintains safe auditing/metrics, and tests end-to-end from **verified WS-Security identity → `SecurityContext` → proxied service → domain transaction**. That is the practical bridge between **SOAP authentication** and **business authorization**.

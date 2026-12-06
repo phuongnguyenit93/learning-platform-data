@@ -1,25 +1,25 @@
-# Luồng xử lý nhiều giai đoạn và chuyển thông điệp giữa các queue
+# Multi-stage processing flows and passing messages between queues
 
-## 1. Bài toán: một yêu cầu đi qua nhiều dịch vụ
+## 1. The problem: a request passing through multiple services
 
-Trong một hệ thống đặt hàng, một yêu cầu có thể phải đi qua các bước **kiểm tra đơn hàng → giữ tồn kho → hoàn tất quy trình**. Mỗi bước có thời gian xử lý, khả năng lỗi và nhu cầu mở rộng riêng. Nếu ghép tất cả thành một lời gọi RPC đồng bộ kéo dài, client phải chờ, các sự cố dễ lan truyền và rất khó tiếp tục từ bước đã hoàn thành khi một dịch vụ bị gián đoạn.
+In an ordering system, a request may have to go through **order validation → inventory reservation → workflow finalization**. Each step has its own processing time, failure modes, and scaling needs. Combining everything into one long synchronous RPC forces the client to wait, propagates failures easily, and makes it hard to resume from completed steps when one service is interrupted.
 
-Một lựa chọn khác là **luồng xử lý nhiều giai đoạn qua RabbitMQ** (*multi-stage message workflow*). Mỗi giai đoạn nhận message từ queue của mình, xử lý nghiệp vụ và phát một message mới để kích hoạt giai đoạn tiếp theo. Các dịch vụ độc lập có thể tăng số consumer, retry hoặc đưa công việc lỗi sang dead-letter queue (DLQ) mà không giữ kết nối RPC chờ toàn bộ quy trình.
+An alternative is a **multi-stage message workflow over RabbitMQ**. Each stage consumes messages from its own queue, executes business logic, and publishes a new message to trigger the next stage. Independent services can scale consumers, retry, or route failed work to a dead-letter queue (DLQ) without keeping an RPC connection open across the entire workflow.
 
-Bài này thuộc chương **RPC và mẫu tích hợp** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, có mục tiêu xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ; hiểu exchange, queue, binding, routing và gửi nhận qua Java hoặc Spring AMQP; thực hành publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to the **RPC and integration patterns** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, aiming to build asynchronous messaging systems with RabbitMQ; understand exchanges, queues, bindings, routing, and messaging via Java or Spring AMQP; and practice publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách một worker **chuyển công việc sang giai đoạn khác** thông qua publish mới, thay vì nghĩ RabbitMQ tự chuyển message từ queue này sang queue khác.
-2. Thiết kế topology exchange, queue và binding cho một pipeline gồm ba bước độc lập.
-3. Mang theo `workflowId`, `eventId`, `causationId`, phiên bản schema và metadata nhằm truy vết một yêu cầu xuyên các giai đoạn.
-4. Viết ví dụ Spring Boot/Spring AMQP với ba `@RabbitListener`, mỗi listener phát thông điệp kích hoạt bước kế tiếp.
-5. Nhận ra lỗ hổng độ tin cậy khi **publish bước kế tiếp rồi ACK bước hiện tại** và lựa chọn outbox, idempotency, publisher confirms hoặc cơ chế bù trừ phù hợp.
-6. Thiết kế retry/DLX và giới hạn tải để tránh vòng lặp, mất thông điệp hoặc xử lý trùng.
+1. Explain how a worker **forwards work to another stage** by publishing a new message rather than assuming RabbitMQ moves messages from one queue to another automatically.
+2. Design exchange, queue, and binding topology for a three-step independent pipeline.
+3. Propagate `workflowId`, `eventId`, `causationId`, schema version, and metadata to trace a request across stages.
+4. Write a Spring Boot/Spring AMQP example with three `@RabbitListener` handlers, each publishing a message that triggers the next step.
+5. Spot the reliability gap when **publishing the next step and ACKing the current step**, and choose outbox, idempotency, publisher confirms, or compensation appropriately.
+6. Design retries/DLX and load limits to prevent infinite loops, lost messages, or duplicate processing.
 
-## 2. Một queue không tự đẩy message sang queue khác
+## 2. A queue does not automatically push messages to another queue
 
-RabbitMQ định tuyến message **từ exchange tới queue** bằng binding và routing key. Khi consumer đọc message từ queue A, RabbitMQ không mặc nhiên biết giai đoạn tiếp theo là queue B. **Chính ứng dụng** phải quyết định kết quả xử lý và publish một message tiếp theo đến exchange/routing key phù hợp.
+RabbitMQ routes messages **from an exchange to queues** using bindings and routing keys. When a consumer reads a message from queue A, RabbitMQ does not implicitly know the next stage is queue B. **The application itself** must evaluate the processing outcome and publish a follow-up message to the appropriate exchange and routing key.
 
 ```mermaid
 flowchart LR
@@ -35,48 +35,48 @@ flowchart LR
     WF --> DONE[(Workflow completed)]
 ```
 
-Sơ đồ có ba **delivery ở ba queue**; worker tại mỗi bước nhận delivery của bước mình rồi tạo message **mới** cho bước sau. Không có một delivery tag dùng chung qua toàn bộ pipeline.
+The diagram shows three **deliveries across three queues**; the worker at each step receives its step's delivery and creates a **new** message for the next step. There is no single delivery tag shared across the whole pipeline.
 
-| Khái niệm | Thuộc RabbitMQ hay ứng dụng? | Tác dụng |
+| Concept | RabbitMQ or application? | Purpose |
 | --- | --- | --- |
-| `Exchange`, `queue`, `binding`, `routingKey` | Broker và topology contract | Chọn queue nhận message của từng bước. |
-| `basicAck` hoặc ACK từ listener container | Consumer xác nhận với broker | Hoàn tất **delivery tại queue hiện tại**; không xác nhận cả workflow. |
-| `RabbitTemplate.convertAndSend(...)` | Ứng dụng Spring AMQP | Phát một message mới để kích hoạt bước khác. |
-| `workflowId`, `stage`, `eventId` | Contract ứng dụng | Liên kết các message thuộc một quy trình và xác định bước cần xử lý. |
-| Publisher confirms | Broker → publisher | Xác nhận publish ở mức broker, không chứng minh worker kế tiếp đã hoàn thành. |
-| DLX/DLQ | Broker | Chuyển message thất bại khỏi queue đang xử lý theo chính sách. |
+| `Exchange`, `queue`, `binding`, `routingKey` | Broker and topology contract | Selects which queue receives each step's messages. |
+| `basicAck` or listener container ACK | Consumer confirming to broker | Completes **the delivery on the current queue**; does not confirm the entire workflow. |
+| `RabbitTemplate.convertAndSend(...)` | Spring AMQP application | Emits a new message to trigger another step. |
+| `workflowId`, `stage`, `eventId` | Application contract | Correlates messages belonging to one workflow and identifies the stage to process. |
+| Publisher confirms | Broker → publisher | Confirms publish at the broker level; does not prove the next worker finished. |
+| DLX/DLQ | Broker | Moves failed messages out of the active queue per policy. |
 
-**Điểm cần nhớ:** Tên chương có chữ “RPC”, nhưng một pipeline nhiều giai đoạn **không nhất thiết là RPC**. Nếu caller không cần đợi kết quả tức thì, nên trả `workflowId` hoặc `jobId` rồi cung cấp endpoint tra trạng thái hoặc phát một event hoàn thành. Chỉ dùng request-reply với `replyTo`/`correlationId` nếu caller thật sự cần một response trong thời hạn rõ ràng.
+**Key takeaway:** The chapter title includes "RPC," yet a multi-stage pipeline **is not necessarily RPC**. If the caller does not need an immediate result, return a `workflowId` or `jobId` and provide a status endpoint or emit a completion event. Use request-reply with `replyTo`/`correlationId` only when the caller genuinely needs a response within a clear deadline.
 
-## 3. Hai cách điều phối phổ biến
+## 3. Two common coordination styles
 
-### 3.1. Choreography: mỗi bước tự phát sự kiện tiếp theo
+### 3.1. Choreography: each step emits the next event
 
-Mỗi worker biết điều kiện hoàn thành và publish sự kiện cho bước sau. Ví dụ:
+Each worker knows its completion condition and publishes an event for the subsequent step. For example:
 
 ```text
 OrderSubmitted -> OrderValidated -> InventoryReserved -> WorkflowCompleted
 ```
 
-Ưu điểm là các service ít phụ thuộc vào một bộ điều phối trung tâm. Nhược điểm là **logic toàn quy trình bị phân tán**: khi có 10 giai đoạn, rẽ nhánh, retry hoặc bù trừ, rất khó nhìn từ một chỗ để biết quy trình đang ở đâu và ai chịu trách nhiệm kết thúc.
+The advantage is low dependency on a central coordinator. The drawback is **distributed workflow logic**: with 10 stages, branching, retries, or compensations, it is very hard to see from one place where a workflow stands and who owns completion.
 
-### 3.2. Orchestration: một coordinator quyết định bước tiếp theo
+### 3.2. Orchestration: a coordinator decides the next step
 
-Một service điều phối giữ trạng thái workflow, phát command tới các queue, đợi sự kiện kết quả và quyết định bước kế tiếp hoặc hành động bù trừ. Mô hình này thuận lợi khi quy trình có trạng thái phức tạp, timeout và nhiều nhánh, nhưng coordinator phải đáng tin cậy và trạng thái cần được lưu bền vững.
+A coordinator service maintains workflow state, sends commands to queues, waits for outcome events, and decides the next step or compensating action. This fits workflows with complex states, timeouts, and branching, though the coordinator must be reliable and its state durably stored.
 
-| Tiêu chí | Choreography | Orchestration |
+| Criterion | Choreography | Orchestration |
 | --- | --- | --- |
-| Ai chọn bước tiếp theo? | Worker sau khi xử lý một sự kiện. | Coordinator / state machine. |
-| Trạng thái toàn cục | Cần tổng hợp từ event/store. | Thường nằm ở kho trạng thái của coordinator. |
-| Độ phức tạp khi thêm nhánh | Dễ tăng coupling ngầm giữa các event. | Dễ biểu diễn hơn nếu state machine rõ. |
-| Bù trừ khi một bước thất bại | Mỗi service phối hợp theo event contract. | Coordinator có thể chủ động phát command bù trừ. |
-| Điểm nghẽn | Hệ thống phân tán, khó theo dõi. | Coordinator cần mở rộng và chịu lỗi tốt. |
+| Who chooses the next step? | Worker after handling an event. | Coordinator / state machine. |
+| Global state | Must be aggregated from events/stores. | Usually lives in the coordinator's state store. |
+| Complexity when adding branches | Easy to create implicit coupling across events. | Clearer to express with an explicit state machine. |
+| Compensation on step failure | Services coordinate via failure event contracts. | Coordinator actively issues compensation commands. |
+| Bottleneck | Distributed logic, harder to trace. | Coordinator must scale and tolerate faults well. |
 
-Bài thực hành dưới đây dùng **choreography tuyến tính** để làm rõ cách chuyển message giữa các queue; phần cuối phân tích cách nâng lên orchestration hoặc Saga khi cần giao dịch nhiều bước.
+The hands-on example below uses **linear choreography** to clarify how messages pass between queues; the end of the lesson covers upgrading to orchestration or Sagas for multi-step transactions.
 
-## 4. Contract dữ liệu xuyên các giai đoạn
+## 4. Data contract across stages
 
-Không nên chỉ chuyển `orderId` rồi dựa vào log để đoán message nào thuộc workflow nào. Với hệ thống có retry, duplicate delivery, nhiều order đồng thời và nhiều phiên bản ứng dụng, cần một envelope tối thiểu:
+Do not pass only an `orderId` and rely on logs to guess which message belongs to which workflow. With retries, duplicate deliveries, concurrent orders, and rolling app versions, use a minimal envelope:
 
 ```json
 {
@@ -89,27 +89,27 @@ Không nên chỉ chuyển `orderId` rồi dựa vào log để đoán message n
 }
 ```
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `workflowId` | ID ổn định của toàn bộ quy trình. | Dùng để tra trạng thái/tracing; giữ nguyên qua các giai đoạn. |
-| `orderId` | Định danh đối tượng nghiệp vụ. | Không nhất thiết duy nhất cho mọi workflow của một order. |
-| `stage` | Bước mà message hiện tại yêu cầu xử lý. | Kiểm tra khớp với queue/handler, tránh xử lý nhầm contract. |
-| `eventId` | ID logic **của message ở giai đoạn này**. | Giúp idempotency; cùng một bước được phát lại phải giữ ID. |
-| `causationId` | ID của message kích hoạt bước hiện tại. | Dựng chuỗi nguyên nhân khi phân tích lỗi. |
-| `schemaVersion` | Phiên bản cấu trúc payload. | Phục vụ tương thích ngược và triển khai cuốn chiếu. |
+| `workflowId` | Stable ID of the entire workflow. | Used for status lookup/tracing; unchanged across stages. |
+| `orderId` | Business entity identifier. | Not necessarily unique across multiple workflows for one order. |
+| `stage` | The step the current message requests. | Verified against queue/handler to avoid contract mismatches. |
+| `eventId` | Logical ID **of this stage's message**. | Supports idempotency; re-emitting the same step must keep the same ID. |
+| `causationId` | ID of the message that triggered the current step. | Builds causal chains for failure analysis. |
+| `schemaVersion` | Payload structure version. | Supports backward compatibility and rolling deploys. |
 
-Ví dụ tạo `eventId = workflowId + ":" + stage` chỉ đúng khi **mỗi stage xuất hiện tối đa một lần trong workflow tuyến tính**. Nếu một bước có thể được thực hiện nhiều lượt hợp lệ (vòng lặp phê duyệt, chia lô, tách nhánh), phải thêm `stepExecutionId` hoặc số lần thực hiện hợp lệ vào khóa idempotency; đừng gộp các lần thực thi hợp lệ thành duplicate.
+Constructing `eventId = workflowId + ":" + stage` works only when **each stage executes at most once in a linear workflow**. If a step can legitimately run multiple times (approval loops, batching, fan-out splits), include `stepExecutionId` or an execution sequence number in the idempotency key; never collapse valid executions as duplicates.
 
-Trong AMQP, có thể gắn `correlationId = workflowId`, `messageId = eventId` và header như `x-workflow-id` để thuận tiện quan sát. Broker **không sử dụng các ID này để chọn queue**; nó vẫn dùng exchange/routing key. `correlationId` dùng để truy vết workflow ở đây cũng không tự tạo cơ chế request-reply; nếu có RPC lồng trong quy trình, phải quản lý correlation của từng request/reply rõ ràng.
+In AMQP, you can set `correlationId = workflowId`, `messageId = eventId`, and headers like `x-workflow-id` for observability. The broker **does not use these IDs to select queues**; it still uses exchanges and routing keys. Using `correlationId` for workflow tracing here does not automatically create request-reply RPC; if an RPC is nested inside a workflow, manage that call's correlation separately.
 
-## 5. Topology và điểm dừng cho message lỗi
+## 5. Topology and terminal stop for failed messages
 
-Chúng ta tạo:
+We declare:
 
 - Direct exchange `workflow.steps.x`.
-- Ba queue bền vững: `workflow.validate.q`, `workflow.reserve.q`, `workflow.finalize.q`.
-- Ba binding tương ứng với `workflow.validate`, `workflow.reserve`, `workflow.finalize`.
-- Dead-letter exchange `workflow.dlx` cùng terminal queue `workflow.failed.q`, nhận các delivery bị reject với `requeue=false`.
+- Three durable queues: `workflow.validate.q`, `workflow.reserve.q`, `workflow.finalize.q`.
+- Three corresponding bindings: `workflow.validate`, `workflow.reserve`, `workflow.finalize`.
+- Dead-letter exchange `workflow.dlx` with terminal queue `workflow.failed.q`, receiving deliveries rejected with `requeue=false`.
 
 ```mermaid
 flowchart TB
@@ -120,18 +120,18 @@ flowchart TB
     R -. reject / nack false .-> DX
     F -. reject / nack false .-> DX
     DX -->|workflow.failed| D[(workflow.failed.q)]
-    D --> H[Điều tra / redrive thủ công]
+    D --> H[Manual investigation / redrive]
 ```
 
-Không cấu hình `workflow.failed.q` tự chuyển về các queue chính. Như vậy poison message có **điểm dừng**, thay vì quay lại đúng worker luôn thất bại. Trong môi trường thật, DLX thường có thể được thiết lập bằng RabbitMQ policy và cần thống nhất quyền sở hữu topology. Queue quorum, TTL, queue length limit và dead-letter strategy phải được lựa chọn theo yêu cầu lưu trữ, broker version và hạ tầng vận hành.
+Do not configure `workflow.failed.q` to route back to the primary queues automatically. That gives poison messages a **terminal stop** instead of looping back to the failing worker. In real environments, DLX can often be managed via RabbitMQ policies with agreed topology ownership. Quorum queues, TTLs, queue length limits, and dead-letter strategies must match storage requirements, broker version, and operational infrastructure.
 
-## 6. Chuẩn bị dự án Spring Boot
+## 6. Preparing the Spring Boot project
 
-Ví dụ dùng Java 17+, Spring Boot 3.x và Spring AMQP 3.x. Không chạy nhiều ứng dụng Java có component scan bao trùm các lớp demo cùng tên của những bài khác; hãy đặt trong package/project thực hành riêng `example.workflow`.
+The example uses Java 17+, Spring Boot 3.x, and Spring AMQP 3.x. Do not run multiple Java apps whose component scan includes identically named demo classes from other lessons; isolate this in its own practice package/project `example.workflow`.
 
-### 6.1. Dependency
+### 6.1. Dependencies
 
-Với Maven đã dùng Spring Boot parent/BOM:
+With Maven using the Spring Boot parent/BOM:
 
 ```xml
 <dependencies>
@@ -150,7 +150,7 @@ Với Maven đã dùng Spring Boot parent/BOM:
 </dependencies>
 ```
 
-Hoặc Gradle Kotlin DSL:
+Or Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -160,9 +160,9 @@ dependencies {
 }
 ```
 
-`spring-boot-starter-amqp` đưa `RabbitTemplate`, listener infrastructure và RabbitMQ Java Client vào dự án. `jackson-databind` cho phép `Jackson2JsonMessageConverter` ánh xạ body JSON thành Java record; điều này đặc biệt cần nếu dự án không có sẵn Jackson qua starter khác. `spring-retry` cung cấp hạ tầng cho cấu hình retry của listener ở phần kế tiếp. Phiên bản do Spring Boot BOM quản lý trong cấu hình ví dụ, không tự ghép một phiên bản không tương thích.
+`spring-boot-starter-amqp` brings in `RabbitTemplate`, listener infrastructure, and the RabbitMQ Java Client. `jackson-databind` allows `Jackson2JsonMessageConverter` to serialize/deserialize JSON bodies to Java records; this is essential if Jackson is not already pulled in by another starter. `spring-retry` provides the infrastructure for listener retry configuration in the next section. Versions are managed by the Spring Boot BOM; do not manually mix incompatible versions.
 
-### 6.2. Cấu hình môi trường
+### 6.2. Environment configuration
 
 File `src/main/resources/application.yml`:
 
@@ -194,9 +194,9 @@ spring:
           max-interval: 2s
 ```
 
-Các credentials phải được cấp qua môi trường/secret manager. `localhost` chỉ đúng khi broker truy cập được từ môi trường chạy ứng dụng; container Docker/Kubernetes thường dùng service hostname. Port AMQP không TLS thường là `5672`; khi dùng TLS cần cấu hình TLS và listener phù hợp, thường là `5671`. Port HTTP quản trị `15672` không phải cổng AMQP.
+Credentials must come from environment variables or a secret manager. `localhost` applies only when the broker is reachable on loopback; Docker/Kubernetes containers typically use service hostnames. Non-TLS AMQP usually uses port `5672`; TLS requires TLS configuration and the corresponding port, typically `5671`. Management HTTP port `15672` is not an AMQP port.
 
-Mặc định đặt `dynamic: false` để tránh vô tình tạo queue/exchange ở production. Trong **local/test được phép tự khai báo**, thêm `application-local.yml`:
+Setting `dynamic: false` by default avoids accidentally declaring queues/exchanges in production. In **local/test environments allowed to auto-declare**, add `application-local.yml`:
 
 ```yaml
 spring:
@@ -204,15 +204,15 @@ spring:
     dynamic: true
 ```
 
-Và kích hoạt `SPRING_PROFILES_ACTIVE=local` với một vhost/broker **riêng cho thực hành**. Không bật `local` cho production. Những queue ở ví dụ phải được provision trước ở staging/production; `@RabbitListener(queues=...)` không tự định nghĩa đầy đủ mọi exchange, queue và binding.
+And activate `SPRING_PROFILES_ACTIVE=local` against a **dedicated lab vhost/broker**. Never enable `local` in production. In staging/production, these queues must be pre-provisioned; `@RabbitListener(queues=...)` does not declare exchanges, queues, and bindings completely.
 
-`acknowledge-mode: auto` trong Spring nghĩa là listener container thường ACK **sau khi handler thành công**, không phải broker tự ACK ngay lúc giao message. Retry trong ví dụ giới hạn **ba attempts cho một delivery**, gồm lần đầu. Khi xử lý cuối cùng vẫn thất bại, `default-requeue-rejected: false` giúp container reject không requeue để message có thể vào DLQ. Không lồng thêm `@Retryable` hay custom retry interceptor vô hạn cho cùng một handler.
+Spring's `acknowledge-mode: auto` means the listener container normally ACKs **after the handler succeeds**, not broker auto-ack upon delivery. Retry in this configuration caps attempts at **three per delivery**, including the first try. When processing still fails at the end, `default-requeue-rejected: false` instructs the container to reject without requeue so the message can enter the DLQ. Do not stack `@Retryable` or an unbounded custom retry interceptor on the same handler.
 
-## 7. Ví dụ triển khai pipeline ba bước
+## 7. Three-step pipeline implementation example
 
-### 7.1. Record biểu diễn message
+### 7.1. Record representing the message
 
-Tạo `src/main/java/example/workflow/WorkflowEvent.java`:
+Create `src/main/java/example/workflow/WorkflowEvent.java`:
 
 ```java
 package example.workflow;
@@ -238,11 +238,11 @@ public record WorkflowEvent(
 }
 ```
 
-`advanceTo()` tạo **message mới** cho bước kế tiếp và giữ `workflowId`. `eventId` được xác định theo stage để lần gửi lại cùng bước có cùng idempotency key. Với quy trình có vòng lặp/nhánh, công thức ID này phải được mở rộng như phần 4.
+`advanceTo()` creates a **new message** for the next stage while preserving `workflowId`. `eventId` is derived deterministically per stage so resending the same step keeps the same idempotency key. For workflows with loops or branches, extend this ID scheme as described in section 4.
 
-### 7.2. Khai báo exchange, queue, binding và DLQ
+### 7.2. Declaring exchanges, queues, bindings, and DLQ
 
-Tạo `src/main/java/example/workflow/LocalWorkflowTopology.java`:
+Create `src/main/java/example/workflow/LocalWorkflowTopology.java`:
 
 ```java
 package example.workflow;
@@ -281,7 +281,7 @@ public class LocalWorkflowTopology {
                 .deadLetterExchange(DLX).deadLetterRoutingKey(FAILED_KEY).build();
         Queue finalizeQueue = QueueBuilder.durable(FINALIZE_QUEUE)
                 .deadLetterExchange(DLX).deadLetterRoutingKey(FAILED_KEY).build();
-        // Terminal DLQ: không có DLX đưa ngược về queue xử lý.
+        // Terminal DLQ: no DLX routing back to active queues.
         Queue failed = QueueBuilder.durable(FAILED_QUEUE).build();
 
         return new Declarables(
@@ -296,11 +296,11 @@ public class LocalWorkflowTopology {
 }
 ```
 
-`Declarables` nhóm các đối tượng cần khai báo; `RabbitAdmin` có thể tìm và khai báo chúng khi auto declaration được bật trong môi trường local. Các queue thực tế nằm trên broker, không nằm trong `Declarables` của JVM. Nếu queue cùng tên đã tồn tại với `durable`, `x-queue-type`, DLX hoặc arguments khác không tương thích, broker có thể trả `PRECONDITION_FAILED`; thay đổi kiểu queue cần migration riêng, không sửa bằng redeclare.
+`Declarables` groups declarations so `RabbitAdmin` can discover and declare them when auto-declaration is enabled locally. The actual queues live on the broker, not inside the JVM's `Declarables`. If a queue with the same name already exists with incompatible `durable`, `x-queue-type`, DLX, or arguments, the broker returns `PRECONDITION_FAILED`; changing queue types requires a dedicated migration rather than redeclaration.
 
-### 7.3. JSON converter cho publisher và consumer
+### 7.3. JSON converter for publisher and consumers
 
-Tạo `src/main/java/example/workflow/WorkflowMessagingConfiguration.java`:
+Create `src/main/java/example/workflow/WorkflowMessagingConfiguration.java`:
 
 ```java
 package example.workflow;
@@ -319,11 +319,11 @@ public class WorkflowMessagingConfiguration {
 }
 ```
 
-Trong cấu hình auto-configuration Spring Boot 3.x điển hình, bean converter này được dùng cho `RabbitTemplate` và listener container mặc định. Nếu tự tạo `RabbitTemplate` hoặc `RabbitListenerContainerFactory`, cần kiểm tra converter đã được gắn vào cả phía gửi và nhận. Với nhiều ngôn ngữ/service, nên dùng JSON schema và logical type mapping ổn định thay vì phụ thuộc lâu dài vào tên package Java trong header `__TypeId__`.
+In standard Spring Boot 3.x auto-configuration, this converter bean is applied to both `RabbitTemplate` and the default listener container. If you define a custom `RabbitTemplate` or `RabbitListenerContainerFactory`, verify the converter is attached to both sending and receiving sides. Across polyglot services, rely on JSON schemas and stable logical type mappings rather than coupling long-term to Java package names in `__TypeId__` headers.
 
-### 7.4. Publisher phát message mở đầu hoặc chuyển giai đoạn
+### 7.4. Publisher emitting initial and stage-transition messages
 
-Tạo `src/main/java/example/workflow/WorkflowPublisher.java`:
+Create `src/main/java/example/workflow/WorkflowPublisher.java`:
 
 ```java
 package example.workflow;
@@ -370,11 +370,11 @@ public class WorkflowPublisher {
 }
 ```
 
-`convertAndSend()` ở đây **chỉ phát message và trở về sau thao tác gửi của client**. Tuy đã bật `publisher-confirm-type: correlated` trong YAML, ví dụ chưa gắn `CorrelationData` và chưa chờ/ghi kết quả confirm từng lần publish. Bởi vậy **không được coi đoạn `publish(...)` này là một bước bàn giao công việc an toàn tuyệt đối**. Phần 8 sẽ phân tích chính xác lỗ hổng và cách xử lý ở production.
+`convertAndSend()` here **merely sends the message and returns after the client send call**. Although `publisher-confirm-type: correlated` is enabled in YAML, this snippet does not attach `CorrelationData` or await/record confirms per publish. Therefore, **never treat this `publish(...)` snippet as a guaranteed atomic handoff**. Section 8 analyzes this exact gap and production solutions.
 
-### 7.5. Ba listener xử lý và chuyển bước
+### 7.5. Three listeners processing and forwarding steps
 
-Tạo `src/main/java/example/workflow/WorkflowStages.java`:
+Create `src/main/java/example/workflow/WorkflowStages.java`:
 
 ```java
 package example.workflow;
@@ -395,7 +395,7 @@ public class WorkflowStages {
         requireStage(event, "VALIDATE");
         requireOrderId(event);
 
-        // Demo: đặt logic xác thực đơn hàng tại đây.
+        // Demo: place order validation logic here.
         System.out.println("Validated " + event.orderId());
         publisher.publish(event.advanceTo("RESERVE"),
                 LocalWorkflowTopology.RESERVE_KEY);
@@ -405,7 +405,7 @@ public class WorkflowStages {
     public void reserve(WorkflowEvent event) {
         requireStage(event, "RESERVE");
 
-        // Demo: chưa gọi database giữ tồn kho thật.
+        // Demo: does not call a real inventory reservation database yet.
         System.out.println("Reserved inventory for " + event.orderId());
         publisher.publish(event.advanceTo("FINALIZE"),
                 LocalWorkflowTopology.FINALIZE_KEY);
@@ -415,7 +415,7 @@ public class WorkflowStages {
     public void finalizeWorkflow(WorkflowEvent event) {
         requireStage(event, "FINALIZE");
 
-        // Demo: thực tế phải lưu trạng thái COMPLETED bền vững.
+        // Demo: real apps must durably persist COMPLETED state.
         System.out.println("Workflow completed: " + event.workflowId());
     }
 
@@ -433,11 +433,11 @@ public class WorkflowStages {
 }
 ```
 
-Với listener `AUTO` ack, Spring container ACK delivery sau khi method kết thúc thành công. Nếu method ném exception, retry và requeue/reject phụ thuộc cấu hình listener. Code chỉ log, chưa có database, transaction, idempotency store hoặc outbox; mục đích là minh họa **cách tạo một message mới để chuyển sang queue kế tiếp**.
+With `AUTO` ack listeners, the Spring container ACKs the delivery after the method completes normally. If the method throws an exception, retries and requeue/rejection follow listener configuration. This code only logs, without a database, transactions, idempotency store, or outbox; its purpose is to show **how a new message is created to advance to the next queue**.
 
-### 7.6. Entry point và cách chạy thử
+### 7.6. Entry point and how to test-run
 
-Tạo `src/main/java/example/workflow/WorkflowApplication.java`:
+Create `src/main/java/example/workflow/WorkflowApplication.java`:
 
 ```java
 package example.workflow;
@@ -453,28 +453,28 @@ public class WorkflowApplication {
 }
 ```
 
-Chuẩn bị broker/vhost local, tạo credentials, bật profile `local`, khởi chạy ứng dụng. Từ endpoint dành cho dev hoặc integration test, gọi:
+Prepare the local broker/vhost, configure credentials, activate profile `local`, and start the app. From a dev endpoint or integration test, invoke:
 
 ```java
 String workflowId = workflowPublisher.start("order-1001");
 System.out.println("Submitted workflow=" + workflowId);
 ```
 
-Đoạn trên là lệnh minh họa trong thành phần có inject `WorkflowPublisher`, **không phải mã tự chạy trong `main()`**. Tránh tự động tạo workflow giả mỗi lần khởi động hoặc deploy service.
+This snippet illustrates calling an injected `WorkflowPublisher`, **not code to run automatically inside `main()`**. Avoid creating dummy workflows on every application startup or deployment.
 
-Khi broker có đủ binding và các listener hoạt động, log có thể xuất hiện:
+When the broker has all bindings and listeners running, logs should print:
 
 ```text
 Validated order-1001
 Reserved inventory for order-1001
-Workflow completed: 7d72f4e9-... (UUID thực tế khác)
+Workflow completed: 7d72f4e9-... (actual UUID differs)
 ```
 
-Mỗi giai đoạn chỉ bắt đầu sau khi message của nó đã được publish và giao tới queue tương ứng. Trong điều kiện redelivery hoặc chạy nhiều worker, có thể xuất hiện **log lặp**; không dựa vào số dòng log để chứng minh exactly-once. Kết quả từ API khởi tạo nên là `workflowId` và trạng thái `ACCEPTED/PENDING`, không trả `COMPLETED` ngay khi `start(...)` vừa chạy.
+Each stage begins only after its message has been published and delivered to its queue. Under redeliveries or multiple workers, **duplicate log lines** can appear; never use log line counts to claim exactly-once execution. The initialization API should return `workflowId` and status `ACCEPTED/PENDING`, never `COMPLETED` right when `start(...)` returns.
 
-## 8. Vấn đề khó nhất: publish bước kế tiếp và ACK bước hiện tại
+## 8. The hardest problem: publishing the next step and ACKing the current step
 
-Giả sử worker vừa xử lý giai đoạn `VALIDATE`, phải phát message cho `RESERVE` và ACK delivery đã lấy từ `workflow.validate.q`. Hai thao tác thuộc **hai dòng xác nhận khác nhau**:
+Suppose a worker finishes `VALIDATE`, needs to publish `RESERVE`, and ACKs the delivery from `workflow.validate.q`. These two actions belong to **two separate confirmation streams**:
 
 ```mermaid
 sequenceDiagram
@@ -483,27 +483,27 @@ sequenceDiagram
     participant DB as Business DB
 
     B->>V: Delivery VALIDATE
-    V->>DB: Ghi trạng thái VALIDATED
+    V->>DB: Persist VALIDATED status
     V->>B: Publish RESERVE
-    Note over V,B: Publish và ACK inbound không phải một transaction phân tán
+    Note over V,B: Next publish and inbound ACK do not form a distributed transaction
     V-->>B: ACK delivery VALIDATE
 ```
 
-Hai cửa sổ lỗi quan trọng:
+Two critical failure windows:
 
-| Thời điểm xảy ra sự cố | Khả năng | Hậu quả |
+| When the failure happens | What can happen | Consequence |
 | --- | --- | --- |
-| Worker ACK `VALIDATE` sau khi gọi `convertAndSend`, nhưng publish `RESERVE` chưa được broker xác nhận | Message tiếp theo có thể không đến broker. | **Mất bước**: validate đã ack nhưng reserve không được kích hoạt. |
-| Broker đã nhận `RESERVE`, nhưng worker mất kết nối trước khi ACK `VALIDATE` đến broker | `VALIDATE` có thể được giao lại. | **Trùng bước**: một worker khác có thể publish thêm `RESERVE`. |
-| DB commit thành công, worker chết trước khi publish `RESERVE` | Inbound được giao lại nếu chưa ACK, nhưng side effect trong DB đã xảy ra. | Cần idempotency và cơ chế phát tiếp an toàn. |
+| Worker ACKs `VALIDATE` after calling `convertAndSend`, while `RESERVE` publish was never confirmed by broker | The next message may never reach the broker. | **Lost step**: validate is ACKed, yet reserve never triggers. |
+| Broker received `RESERVE`, while worker disconnects before `VALIDATE` ACK reaches broker | `VALIDATE` can be redelivered. | **Duplicate step**: another worker may publish `RESERVE` again. |
+| DB commits, worker dies before publishing `RESERVE` | Inbound is redelivered if unACKed, yet DB side effect already committed. | Requires idempotency and safe forwarding. |
 
-**Không có bảo đảm exactly-once chỉ bằng `RabbitTemplate.convertAndSend()` và `@RabbitListener` AUTO.** Ngay cả khi đợi publisher confirm ACK trước khi trả khỏi handler, vẫn tồn tại cửa sổ xác nhận publish đã đến broker nhưng ACK inbound chưa được broker nhận. Publisher confirm giảm bất định của **lần gửi**, không gộp ACK và publish thành một atomic operation.
+**There is no exactly-once guarantee using only `RabbitTemplate.convertAndSend()` and `@RabbitListener` AUTO.** Even if you wait for a publisher confirm ACK before returning from the handler, there remains a window where the outbound publish is confirmed while the inbound ACK never reaches the broker. Publisher confirms reduce ambiguity on the **publish**, not merge ACK and publish into one atomic operation.
 
-### 8.1. Hướng xử lý đơn giản: publisher confirms + idempotency
+### 8.1. Simple approach: publisher confirms + idempotency
 
-Với workload nhỏ, worker có thể gửi với `CorrelationData`, đợi confirm cùng timeout, kiểm tra `ReturnedMessage` nếu dùng `mandatory` và returns, rồi mới kết thúc handler. Nếu broker không xác nhận, ném exception để listener retry có giới hạn. Đồng thời mọi handler phải **idempotent** theo `eventId`/khóa nghiệp vụ để xử lý redelivery.
+For lightweight workloads, the worker can publish with `CorrelationData`, wait for confirm with a timeout, inspect `ReturnedMessage` if using `mandatory` and returns, and only then exit the handler. If the broker does not confirm, throw an exception for bounded listener retry. Meanwhile, every handler must be **idempotent** by `eventId`/business key to handle redeliveries.
 
-Ví dụ phần gửi có chờ confirm (đoạn minh họa, sử dụng `RabbitTemplate` đã cấu hình correlated confirm và returns):
+Example send waiting for confirm (illustrative snippet assuming a `RabbitTemplate` configured with correlated confirms and returns):
 
 ```java
 CorrelationData correlation = new CorrelationData(
@@ -524,13 +524,13 @@ if (!confirm.isAck() || correlation.getReturned() != null) {
 }
 ```
 
-Đoạn trên là **mảnh logic của một method**: cần khai báo/import `CorrelationData`, xác định `nextEvent`, xử lý `InterruptedException`/`ExecutionException`/`TimeoutException` và phân biệt outcome chưa rõ khi timeout. Dùng một `CorrelationData` mới cho mỗi attempt. Không chặn worker vô hạn; nếu dùng `future.get()` cần giới hạn concurrency vì listener thread đang chờ. `mandatory=true` và `publisher-returns=true` phải được bật đúng trên template/connection factory thì `getReturned()` mới hữu ích khi phát hiện unroutable message.
+This is a **method fragment**: you must import `CorrelationData`, define `nextEvent`, handle `InterruptedException`/`ExecutionException`/`TimeoutException`, and handle uncertain outcomes on timeout. Use a fresh `CorrelationData` per attempt. Never block workers indefinitely; if using `future.get()`, cap concurrency since the listener thread is waiting. `mandatory=true` and `publisher-returns=true` must be enabled properly on the template/connection factory for `getReturned()` to detect unroutable messages.
 
-Giải pháp này **vẫn không tạo atomicity** giữa database, publish và ACK inbound. Với workflow quan trọng, nên dùng hướng dưới đây.
+This approach **still lacks atomicity** across database, publish, and inbound ACK. For critical workflows, use the pattern below.
 
-### 8.2. Hướng production: transactional outbox + consumer idempotency
+### 8.2. Production approach: transactional outbox + consumer idempotency
 
-Mô hình outbox ghi thay đổi nghiệp vụ và **ý định gửi bước kế tiếp** trong **cùng một transaction database**; một publisher nền sau đó gửi outbox record tới RabbitMQ và đánh dấu đã gửi **sau khi broker confirm**. Khi tiến trình chết, bản ghi outbox chưa hoàn tất vẫn còn để gửi lại.
+The outbox pattern records the business state change and **intent to send the next step** in **the same database transaction**; a background publisher later sends outbox records to RabbitMQ and marks them sent **only after broker confirmation**. If the process dies, unsent outbox rows remain available to resend.
 
 ```mermaid
 flowchart TD
@@ -538,164 +538,164 @@ flowchart TD
     CON --> TX[DB transaction]
     TX --> STATE[(Business state + processed_event_id)]
     TX --> OUT[(Outbox next-stage event)]
-    CON --> ACK[ACK inbound sau commit]
+    CON --> ACK[ACK inbound after commit]
     OUT --> RELAY[Outbox relay]
     RELAY -->|publish + confirm| EX{{workflow.steps.x}}
     EX --> NEXT[(Next-stage queue)]
 ```
 
-Quy trình tối thiểu:
+Minimal procedure:
 
-1. Consumer đọc event, lấy `eventId`; bắt đầu transaction DB.
-2. Kiểm tra một khóa unique như `(consumer_name, eventId)` hoặc khóa xử lý nghiệp vụ phù hợp. Nếu đã xử lý, không thực hiện lại side effect.
-3. Áp dụng thay đổi nghiệp vụ và chèn **một** outbox record cho `nextEvent.eventId` bằng thao tác idempotent trong cùng transaction.
-4. Commit database. Sau đó container có thể ACK inbound. Nếu chết trước ACK, broker redeliver; bước kiểm tra unique ngăn ghi trùng.
-5. Outbox relay gửi bản ghi chưa gửi tới exchange với routing key tương ứng, theo dõi publisher confirm/returns và retry có backoff. Chỉ đánh dấu outbox đã gửi khi có xác nhận mong đợi.
-6. Nếu relay đã publish nhưng chết trước khi cập nhật outbox, nó có thể publish lại. Consumer của bước sau **cũng phải idempotent**.
+1. Consumer reads the event, extracts `eventId`, and opens a DB transaction.
+2. Check a unique key such as `(consumer_name, eventId)` or an appropriate business lock. If already processed, skip repeating side effects.
+3. Apply the business mutation and insert **one** outbox record for `nextEvent.eventId` idempotently within the same transaction.
+4. Commit the database. Then the container can ACK the inbound message. If the worker crashes before ACK, the broker redelivers; the unique check blocks duplicate writes.
+5. The outbox relay sends pending rows to the exchange with the right routing key, checks publisher confirms/returns, and retries with backoff. Mark outbox sent only upon expected confirmation.
+6. If the relay publishes and crashes before updating the outbox, it can republish. The next stage's consumer **must also be idempotent**.
 
-Outbox giảm nguy cơ **mất bước sau DB commit** và giúp phục hồi khi tiến trình tắt đột ngột, nhưng **không đảm bảo exactly-once delivery**. Cần schema unique constraint, retry có giới hạn/quarantine, giám sát bản ghi tồn đọng và chính sách xử lý dữ liệu không hợp lệ.
+An outbox minimizes the risk of **losing steps after DB commit** and supports crash recovery, yet **does not guarantee exactly-once delivery**. You still need schema unique constraints, bounded retries/quarantine, backlog monitoring on outbox lag, and handling for invalid data.
 
-### 8.3. Chuyển tiếp không có side effect DB thì sao?
+### 8.3. What about forwarding steps without DB side effects?
 
-Ngay cả một bước “chỉ tính toán rồi publish” vẫn có thể gặp lost/duplicate khi publish và ACK không nguyên tử. Có thể chấp nhận at-least-once cùng idempotent downstream trong bài toán ít rủi ro, hoặc lưu checkpoint/trạng thái chuyển bước để biết đã xử lý tới đâu. Không sử dụng một `ConcurrentHashMap` trong RAM làm bằng chứng bền vững rằng message đã được chuyển tiếp thành công.
+Even a "compute-only then publish" stage faces loss/duplication because publish and inbound ACK are non-atomic. Low-risk cases may accept at-least-once with idempotent downstream consumers, or store lightweight step-forwarding checkpoints. Never treat an in-memory `ConcurrentHashMap` as durable proof that a message was forwarded.
 
-## 9. Retry, DLQ và xử lý thất bại theo từng bước
+## 9. Retries, DLQ, and per-step failure handling
 
-Khác với một RPC ngắn, workflow có thể gặp lỗi ở các giai đoạn khác nhau. Không nên dùng một chính sách retry không giới hạn cho tất cả lỗi.
+Unlike short RPCs, workflows can fail at different stages. Never apply a single unbounded retry policy to all errors.
 
-| Nhóm lỗi | Ví dụ | Phương án xử lý |
+| Error group | Example | Handling strategy |
 | --- | --- | --- |
-| Tạm thời | Database timeout, network lỗi ngắn, API kho quá tải. | Retry ngắn với backoff; nếu còn lỗi, chuyển DLQ hoặc delayed retry với ngân sách hữu hạn. |
-| Dữ liệu vĩnh viễn | `orderId` rỗng, schema version không hỗ trợ, stage không khớp. | Reject không requeue, đưa DLQ/quarantine; không retry nóng. |
-| Lỗi publish bước sau | Broker chưa confirm, exchange/routing sai, mất kết nối. | Không ACK inbound như thành công khi chưa có cơ chế durable handoff; dùng confirm/outbox. |
-| Đã làm side effect nhưng bị redeliver | ACK inbound bị mất hoặc relay gửi lại outbox. | Idempotency dựa trên event/step execution ID. |
-| Giai đoạn cần hủy công việc trước | Giữ tồn kho xong nhưng thanh toán thất bại. | Saga/compensation có ghi trạng thái và retry bù trừ; không tự hoàn nguyên dữ liệu bằng cách xóa message. |
+| Transient | Database timeout, brief network glitch, overloaded warehouse API. | Short retry with backoff; if still failing, move to DLQ or delayed retry with bounded budget. |
+| Permanent data error | Blank `orderId`, unsupported schema version, mismatched stage. | Reject without requeue into DLQ/quarantine; no hot retries. |
+| Next-step publish error | Broker unconfirmed, wrong exchange/routing, disconnect. | Never ACK inbound as successful without durable handoff; use confirms/outbox. |
+| Side effect done, then redelivered | Lost inbound ACK or outbox relay resent. | Idempotency via event/step execution ID. |
+| Step requires undoing earlier work | Stock reserved, then payment authorization fails. | Saga/compensation with persisted state and compensation retries; never undo data by dropping messages. |
 
-`default-requeue-rejected: false` kết hợp queue đã khai báo DLX giúp message lỗi chuyển tới `workflow.failed.q` khi container reject không requeue. Trong Spring listener `AUTO`, retry advice và error handler quyết định đường xử lý cuối; lỗi conversion có thể xảy ra trước business method, do đó không phải lúc nào handler cũng chạy đủ `max-attempts`.
+`default-requeue-rejected: false` paired with queues declaring a DLX routes failed messages to `workflow.failed.q` when rejected without requeue. In Spring `AUTO` listeners, retry advice and error handlers govern final disposition; conversion errors can occur before the business method runs, so the handler does not always run `max-attempts` times.
 
-**Không tự cấu hình DLQ để TTL rồi quay về queue nguồn vô hạn.** Một thông điệp sai schema sẽ lặp không có điểm dừng. Nếu cần retry trì hoãn, thiết kế retry queue/hẹn giờ có **retry budget được thực thi** và terminal DLQ. Header `x-death` của broker ghi lịch sử dead-letter, không phải số lần Spring Retry gọi lại handler trong cùng một delivery.
+**Never configure a DLQ with a TTL looping back to the main queue infinitely.** A schema-invalid message would cycle forever. If delayed retries are needed, build retry queues/schedulers with an **enforced retry budget** and a terminal DLQ. The broker's `x-death` header tracks dead-letter cycles, not Spring Retry's in-process attempts within one delivery.
 
-### Khi muốn xử lý lại một workflow đã thất bại
+### When reprocessing a failed workflow
 
-Trước khi redrive từ DLQ, operator hoặc quy trình tự động phải xác định:
+Before redriving from a DLQ, an operator or automated tool must verify:
 
-1. Bước nào bị lỗi (queue nguồn/`stage`) và nguyên nhân thực tế.
-2. Side effect của bước đó đã commit hay chưa; hệ thống idempotent ra sao.
-3. Workflow còn được phép tiếp tục không; có quá deadline hoặc đã chuyển sang `CANCELLED` không.
-4. Thông điệp có đúng schema/version hiện hành và quyền dữ liệu phù hợp không.
-5. Số lần redrive tối đa là bao nhiêu; khi nào chuyển sang xử lý thủ công.
+1. Which step failed (source queue/`stage`) and the root cause.
+2. Whether that step's side effect already committed and how idempotent the system is.
+3. Whether the workflow is still permitted to continue, or has expired or transitioned to `CANCELLED`.
+4. Whether the payload matches current schema/version and data authorization rules.
+5. The maximum redrive limit and when to escalate to manual handling.
 
-Không nên ACK bản DLQ chỉ vì đã gửi một tác vụ republish vào thread pool; nếu công cụ redrive cần bảo đảm bàn giao, chờ publisher confirm hoặc ghi durable command rồi mới xác nhận xóa message DLQ.
+Do not ACK a DLQ message simply for handing a republish task to a thread pool; if a redrive tool must guarantee handoff, await publisher confirm or write a durable command before ACKing the DLQ message.
 
-## 10. Thứ tự, song song và giới hạn tải
+## 10. Ordering, parallelism, and load limits
 
-Nhiều queue giúp mở rộng từng giai đoạn theo nhu cầu. Nhưng **thứ tự xử lý nghiệp vụ không tự nhiên là thứ tự toàn workflow** nếu mỗi queue có nhiều consumer, message bị retry hoặc một workflow rẽ nhiều nhánh.
+Multiple queues let each stage scale independently. However, **business processing order is not automatically workflow order** when queues have multiple consumers, messages retry, or workflows branch.
 
-| Vấn đề | Ví dụ | Lựa chọn thiết kế |
+| Issue | Example | Design option |
 | --- | --- | --- |
-| Bước A chậm, B đang rảnh | Validation backlog lớn; reserve queue còn trống. | Tăng năng lực validation trong giới hạn database, không tăng vô hạn consumer. |
-| Một message bị retry lâu | Consumer giữ delivery chưa ack, worker bận. | Prefetch phù hợp; retry ngắn nội bộ, retry dài qua queue/scheduler có budget. |
-| Duplicate/out-of-order | `FINALIZE` tới khi chưa có trạng thái `RESERVED`. | State machine kiểm tra precondition; idempotency; bỏ qua/để chờ/retry có kiểm soát. |
-| Mỗi workflow phải tuần tự | Hai lệnh cùng `orderId` có thể chạy đồng thời. | Phân vùng theo khóa, single-active-consumer khi thích hợp, optimistic locking/transaction và thiết kế trạng thái. |
-| DLQ liên tục tăng | Nhiều message vĩnh viễn lỗi. | Cảnh báo theo tốc độ/depth/age, không tự redrive tất cả. |
+| Step A slow, B idle | Validation backlog grows; reserve queue stays empty. | Scale validation within DB limits; never scale consumers blindly. |
+| One message retries slowly | Consumer holds unACKed delivery, tying up worker. | Appropriate prefetch; short internal retries, longer retries via queue/scheduler with budget. |
+| Duplicate / out-of-order | `FINALIZE` arrives before `RESERVED` state exists. | State machine preconditions; idempotency; controlled skip/wait/retry. |
+| Sequential per workflow | Two commands for the same `orderId` run concurrently. | Partition by key, single-active-consumer where fitting, optimistic locking/transactions, and state guards. |
+| DLQ steadily grows | Many permanent failures. | Alert on rate/depth/age; never auto-redrive everything blindly. |
 
-Đo `messages_ready`, `messages_unacknowledged`, consumer count, throughput, thời gian xử lý từng giai đoạn, tuổi message và outbox lag. `prefetch=5` trong ví dụ là điểm bắt đầu để thử tải, không phải giá trị tối ưu cho mọi broker hay quy mô workload. Nếu một stage gọi dịch vụ downstream chậm, hãy áp dụng timeout, giới hạn thread/in-flight và circuit breaker/bulkhead phù hợp thay vì chỉ tăng concurrency.
+Monitor `messages_ready`, `messages_unacknowledged`, consumer count, throughput, per-stage duration, message age, and outbox lag. `prefetch=5` in the example is a starting point for load testing, not universally optimal. If a stage calls a slow downstream service, apply timeouts, in-flight caps, and circuit breakers/bulkheads rather than just adding concurrency.
 
-### Tại sao phải kiểm tra trạng thái trước khi xử lý?
+### Why check state before processing?
 
-Xét trường hợp `workflowId=wf-73a1`: event `RESERVE` được giao hai lần do mất ACK. Nếu hai worker cùng cập nhật tồn kho mà không kiểm tra trạng thái hoặc khóa idempotency, tồn kho có thể bị trừ hai lần. Một state transition đáng tin cậy nên xác minh **trạng thái hiện tại + version**, cập nhật có điều kiện trong transaction và ghi nhận ID event đã xử lý.
+Consider `workflowId=wf-73a1`: event `RESERVE` is delivered twice due to a lost ACK. If two workers update inventory without checking state or idempotency keys, stock could be deducted twice. Reliable state transitions verify **current state + version**, apply conditional updates inside a transaction, and record the processed event ID.
 
-Một workflow bị đánh dấu `CANCELLED` không nên tiếp tục chuyển sang `FINALIZE` chỉ vì còn message cũ trong queue. Sự kiện đến muộn cần được kiểm tra với trạng thái lưu trữ; broker không thể thay ứng dụng quyết định quy tắc nghiệp vụ này.
+A workflow marked `CANCELLED` must not advance to `FINALIZE` simply because an old message sat in the queue. Late events must be checked against persisted state; the broker cannot enforce this business invariant for the application.
 
-## 11. Kết quả cho caller: trả workflow ID, không giữ RPC chờ quá lâu
+## 11. Returning to callers: return a workflow ID, don't hold long RPCs
 
-Nếu API nhận yêu cầu từ người dùng, một cách thiết kế dễ chịu lỗi là:
+When an API accepts user requests, a fault-tolerant design is:
 
 ```text
 POST /orders
-  -> lưu yêu cầu + workflowId
-  -> trả 202 Accepted { "workflowId": "wf-73a1" }
+  -> persist request + workflowId
+  -> return 202 Accepted { "workflowId": "wf-73a1" }
 
 GET /workflows/wf-73a1
   -> { "status": "RESERVING" }
 
-Khi hoàn thành:
+When completed:
   -> { "status": "COMPLETED" }
 ```
 
-Đây là **mẫu contract**, không phải lệnh HTTP do bài này tạo sẵn. Phản hồi `202 Accepted` chỉ nghĩa yêu cầu đã được **chấp nhận theo cam kết của API**; nếu đã phát qua RabbitMQ nhưng chưa có broker confirm/outbox, cần cẩn trọng khi nói đã lưu bền vững. Trạng thái nên được lưu trong database hoặc workflow store, không được suy từ việc message không còn trong queue.
+This is a **contract pattern**, not HTTP endpoints built into this lesson's sample app. A `202 Accepted` response only means the request was **accepted per the API's guarantee**; if you only published to RabbitMQ without broker confirms or an outbox, be careful claiming it is durably saved. Persist state in a database or workflow store rather than inferring state from empty queues.
 
-Nếu thật sự cần RPC request-reply, có thể dùng `replyTo` và `correlationId` cho yêu cầu cụ thể, nhưng không nên giữ reply queue/client future chờ một workflow mất hàng giờ. Khi kết quả có thể đến muộn, event hoàn thành, webhook hoặc polling theo `workflowId` thường phù hợp hơn. `correlationId` của một lời gọi RPC không thay thế `workflowId` bền vững của toàn quy trình.
+If request-reply RPC is genuinely required for a specific step, `replyTo` and `correlationId` can be used, but never keep a reply queue/client future waiting for a workflow taking hours. For delayed outcomes, completion events, webhooks, or polling by `workflowId` fit better. A single RPC's `correlationId` does not replace the durable workflow-wide `workflowId`.
 
-## 12. Khi cần hoàn tác: Saga và compensation
+## 12. When rollback is needed: Sagas and compensation
 
-Một workflow nhiều bước không phải một transaction ACID xuyên các service. Ví dụ:
+A multi-step workflow is not an ACID transaction spanning services. For example:
 
-1. Validation thành công.
-2. Inventory reservation thành công.
-3. Payment authorization thất bại và không thể retry tiếp.
+1. Validation succeeds.
+2. Inventory reservation succeeds.
+3. Payment authorization fails permanently.
 
-Hệ thống có thể cần một command/event **ReleaseInventoryReservation** để bù trừ bước 2, sau đó đánh dấu workflow `FAILED` hoặc `CANCELLED`. Compensation là **nghiệp vụ mới**, không phải broker tự rollback message hay cơ sở dữ liệu của một service khác.
+The system may need a **ReleaseInventoryReservation** command/event to compensate step 2, then mark the workflow `FAILED` or `CANCELLED`. Compensation is a **new business action**, not the broker rolling back messages or another service's database.
 
-Các yêu cầu quan trọng của Saga:
+Key Saga requirements:
 
-- Mỗi bước và bước bù trừ đều **idempotent**; message có thể bị giao lại.
-- Lưu trạng thái, thứ tự và quyết định bù trừ bền vững để khôi phục sau restart.
-- Định nghĩa timeout cho bước đang chờ, chiến lược retry bù trừ và cách xử lý bù trừ thất bại.
-- Phân biệt hành động có thể bù trừ (giải phóng tồn kho) với hành động không thể đảo ngược hoàn toàn (gửi email đã đến người dùng).
-- Bảo đảm quan sát được nguyên nhân, workflow ID, event ID và hoạt động của từng service.
+- Every step and compensating step must be **idempotent**, since messages can redeliver.
+- Durably persist state, step sequence, and compensation decisions to survive restarts.
+- Define timeouts for pending steps, compensation retry policies, and escalation when compensation fails.
+- Distinguish reversible actions (releasing stock reservation) from non-reversible ones (an email already sent to a user).
+- Ensure full observability across causes, workflow IDs, event IDs, and service actions.
 
-Khi quy trình có nhiều nhánh điều kiện hoặc compensation phức tạp, orchestration với một durable state machine có thể rõ ràng hơn choreography thuần. RabbitMQ cung cấp phương tiện chuyển thông điệp; **logic đúng của trạng thái và bù trừ vẫn thuộc ứng dụng**.
+When workflows involve complex branching or compensation, orchestration with a durable state machine is often clearer than pure choreography. RabbitMQ transports messages; **state correctness and compensation logic still belong to the application**.
 
-## 13. Kiểm thử luồng nhiều giai đoạn
+## 13. Testing multi-stage flows
 
-Thực hiện trong vhost/broker test riêng, tránh sửa queue đang có dữ liệu production.
+Run tests in an isolated test vhost/broker; avoid modifying queues holding production data.
 
-| Ca kiểm thử | Hành động | Kỳ vọng |
+| Test case | Action | Expectation |
 | --- | --- | --- |
-| **T1 — Happy path** | Start workflow cho `order-1001`. | `VALIDATE` → `RESERVE` → `FINALIZE`; log cùng `workflowId`. |
-| **T2 — Thiếu binding** | Trong vhost test, bỏ binding `workflow.reserve`. | Message tới bước sau không được định tuyến; cần returns/confirm hoặc outbox để phát hiện, không coi ACK inbound là thành công. |
-| **T3 — Lỗi dữ liệu** | Gửi `orderId` rỗng tới queue validate. | Listener xử lý lỗi theo chính sách; sau số lần retry hữu hạn, đưa vào terminal DLQ. |
-| **T4 — Restart giữa bước** | Tạm dừng worker sau khi stage xử lý nhưng trước ACK trong test fault injection. | Có thể redeliver; idempotency ngăn side effect lặp. |
-| **T5 — Lặp message** | Publish hai bản có cùng `eventId` tại một stage. | Trong bản production có idempotency store, chỉ một side effect/transition được commit. |
-| **T6 — Broker chậm** | Giảm tốc độ broker/downstream, quan sát prefetch/backlog. | Có cảnh báo độ trễ, giới hạn in-flight và không tăng thread vô hạn. |
-| **T7 — Outbox relay restart** | Dừng relay sau publish nhưng trước đánh dấu `SENT`. | Khi restart có thể publish lại; consumer bước sau chống trùng. |
-| **T8 — Redrive DLQ** | Chọn một message đã sửa lỗi và phát lại có kiểm soát. | Workflow chỉ tiếp tục nếu trạng thái cho phép; không hình thành vòng lặp vô hạn. |
+| **T1 — Happy path** | Start workflow for `order-1001`. | `VALIDATE` → `RESERVE` → `FINALIZE`; logs share the same `workflowId`. |
+| **T2 — Missing binding** | In test vhost, drop the `workflow.reserve` binding. | Next-step message is unroutable; requires returns/confirms or outbox to catch, never treat inbound ACK as success. |
+| **T3 — Data error** | Send blank `orderId` to validate queue. | Listener handles error per policy; after bounded retries, lands in terminal DLQ. |
+| **T4 — Mid-step restart** | Pause/kill worker after processing stage but before ACK in fault-injection test. | Message may redeliver; idempotency prevents duplicate side effects. |
+| **T5 — Duplicate message** | Publish two copies with the same `eventId` at one stage. | In a production build with an idempotency store, only one side effect/transition commits. |
+| **T6 — Slow broker/downstream** | Throttle broker/downstream; watch prefetch and backlogs. | Latency alerts trigger, in-flight caps hold, threads do not grow unboundedly. |
+| **T7 — Outbox relay restart** | Stop relay after publish but before marking `SENT`. | On restart, may republish; downstream consumer deduplicates. |
+| **T8 — DLQ redrive** | Pick a fixed failed message and redrive in a controlled manner. | Workflow advances only if state permits; no infinite loops. |
 
-### Lỗi thường gặp khi triển khai
+### Common deployment issues
 
-| Triệu chứng | Khả năng cần kiểm tra | Biện pháp |
+| Symptom | What to check | Mitigation |
 | --- | --- | --- |
-| Bước `VALIDATE` xong nhưng không có `RESERVE` | Publish tiếp theo thất bại/không route, `convertAndSend()` chưa được confirm, worker ACK quá sớm. | Correlated confirms, mandatory returns, outbox và cảnh báo theo stage. |
-| Một bước chạy hai lần | ACK bị mất, broker redelivery hoặc relay gửi lại. | Idempotency, unique constraint, state transition có điều kiện. |
-| DLQ không có message lỗi | DLX/binding/vhost sai, chưa có quyền, lỗi bị nuốt và container ACK. | Kiểm tra topology, listener error handler, ack mode và broker logs. |
-| Workflow không kết thúc dù các queue đều trống | Message thất lạc, state store lỗi hoặc bước cuối chưa ghi COMPLETED. | Durable workflow state, audit event/outbox và đối soát theo `workflowId`. |
-| Message cũ làm hỏng trạng thái mới | Out-of-order/redelivery sau khi workflow cancelled. | Validate precondition và version mỗi transition, không tin stage trong payload là trạng thái hiện tại. |
-| Khi deploy báo `PRECONDITION_FAILED` | Queue đã có loại/arguments khác, như classic vs quorum hoặc DLX. | Đồng thuận ownership và migration; không redeclare mù quáng. |
+| `VALIDATE` finishes, no `RESERVE` | Next publish failed/unroutable, `convertAndSend()` unconfirmed, worker ACKed too early. | Correlated confirms, mandatory returns, outbox, and per-stage alerts. |
+| One step runs twice | Lost ACK, broker redelivery, or relay resend. | Idempotency, unique constraints, conditional state transitions. |
+| DLQ has no failed messages | Wrong DLX/binding/vhost, missing permissions, swallowed exception ACKed by container. | Check topology, listener error handler, ack mode, and broker logs. |
+| Workflow never finishes despite empty queues | Lost message, state store error, or final step did not write `COMPLETED`. | Durable workflow state, audit events/outbox, reconciliation by `workflowId`. |
+| Old message corrupts new state | Out-of-order/redelivery after workflow cancelled. | Validate preconditions and version per transition; never trust payload `stage` as current state. |
+| `PRECONDITION_FAILED` on deploy | Existing queue has differing type/arguments, e.g., classic vs. quorum or DLX. | Agree on ownership and migrations; never blindly redeclare. |
 
-## 14. Checklist triển khai thực tế
+## 14. Practical implementation checklist
 
-- [ ] Mỗi stage có **queue, routing key, owner và schema** rõ ràng; không nhầm queue với exchange.
-- [ ] Có `workflowId` để theo dõi toàn quy trình, `eventId` để chống trùng và `causationId` để truy nguyên bước trước.
-- [ ] Mỗi handler kiểm tra stage/schema/state, chỉ chuyển bước khi các điều kiện nghiệp vụ đã thỏa.
-- [ ] Handoff giữa bước hiện tại và bước kế tiếp có chiến lược độ tin cậy: confirm/returns, idempotency và, nếu cần, transactional outbox.
-- [ ] Retry có giới hạn; khi thất bại có terminal DLQ/quarantine và công cụ redrive có kiểm soát.
-- [ ] Không coi ACK một delivery là toàn bộ workflow đã hoàn thành, cũng không coi `publisher confirm ACK` là downstream xử lý thành công.
-- [ ] Không tự động khai báo/sửa topology production ngoài quy trình; dùng user/vhost permissions tối thiểu, TLS và secret management.
-- [ ] Giới hạn prefetch/concurrency/in-flight; giám sát backlog, thời gian từng stage, DLQ, outbox lag và tỷ lệ retry.
-- [ ] Với các side effect cần hoàn tác, định nghĩa Saga/compensation idempotent và trạng thái bền vững.
-- [ ] API trả `workflowId` để theo dõi các bước dài; không giữ một RPC reply future vô hạn.
+- [ ] Each stage has a clear **queue, routing key, owner, and schema**; never confuse queues with exchanges.
+- [ ] Propagate `workflowId` for end-to-end tracking, `eventId` for deduplication, and `causationId` for causal lineage.
+- [ ] Each handler validates stage/schema/state and transitions only when business preconditions hold.
+- [ ] Handoffs between current and next steps use a reliability strategy: confirms/returns, idempotency, and where needed, transactional outbox.
+- [ ] Retries are bounded; permanent failures go to a terminal DLQ/quarantine with controlled redrive tooling.
+- [ ] Never equate ACKing one delivery with completing the entire workflow, nor `publisher confirm ACK` with downstream success.
+- [ ] Never auto-declare or mutate production topology outside provisioning pipelines; enforce least-privilege user/vhost permissions, TLS, and secret management.
+- [ ] Cap prefetch/concurrency/in-flight work; monitor backlogs, per-stage duration, DLQs, outbox lag, and retry rates.
+- [ ] For side effects requiring reversal, define idempotent Sagas/compensations backed by durable state.
+- [ ] APIs return `workflowId` to track long-running flows rather than holding unbounded RPC reply futures.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Khi worker đọc một message từ queue A, RabbitMQ có tự chuyển message ấy sang queue B khi worker gọi `basicAck` không? Nếu không, ai phát message tiếp theo?
-2. Vì sao `workflowId`, `eventId`, `causationId` có vai trò khác nhau? Khi retry cùng bước, ID nào nên ổn định?
-3. Một handler gọi `convertAndSend` rồi trả về thành công dưới Spring `AUTO` ack có thể làm mất bước kế tiếp trong tình huống nào?
-4. Tại sao chờ publisher confirm trước khi ACK inbound vẫn không tạo atomic transaction giữa hai queue và database?
-5. Transactional outbox giảm nguy cơ gì? Vì sao vẫn cần idempotency ở consumer kế tiếp?
-6. Nếu DLQ có TTL tự đưa poison message trở lại queue chính, điều gì xảy ra khi message vẫn lỗi vĩnh viễn?
-7. Khi workflow chuyển sang `CANCELLED`, làm sao ngăn một message `FINALIZE` đến muộn thay đổi trạng thái thành `COMPLETED`?
-8. Khi nào choreography phù hợp, khi nào nên có orchestration và Saga compensation?
-9. Vì sao một API gọi workflow kéo dài nhiều phút thường nên trả `202 Accepted` kèm `workflowId` thay vì đợi RabbitMQ request-reply đến hết?
+1. When a worker reads a message from queue A, does RabbitMQ automatically move that message to queue B upon `basicAck`? If not, who emits the next message?
+2. Why do `workflowId`, `eventId`, and `causationId` serve different roles? When retrying the same step, which ID should stay stable?
+3. Under Spring `AUTO` ack, in what situation can a handler calling `convertAndSend` and returning normally lose the next step?
+4. Why does waiting for a publisher confirm before ACKing the inbound message still not create an atomic transaction across two queues and a database?
+5. What risk does a transactional outbox reduce? Why is idempotency still required at the next stage's consumer?
+6. If a DLQ has a TTL routing poison messages back to the main queue, what happens on a permanent error?
+7. Once a workflow moves to `CANCELLED`, how do you prevent a late `FINALIZE` message from flipping its state to `COMPLETED`?
+8. When is choreography suitable, and when should you use orchestration with Saga compensation?
+9. Why should an API triggering a multi-minute workflow return `202 Accepted` with `workflowId` instead of blocking on RabbitMQ request-reply?
 
-**Tiêu chí hoàn thành:** thiết kế được ba queue/giai đoạn gắn với exchange và binding, giải thích chính xác cách consumer publish message mới sang bước sau, chạy được ví dụ Spring AMQP, đọc được metadata xuyên bước và phân tích được cửa sổ lỗi giữa **xử lý nghiệp vụ → publish bước tiếp → ACK bước hiện tại**. Đồng thời, người học phải đề xuất được idempotency, outbox/confirm, retry/DLQ và kiểm soát trạng thái workflow để triển khai một chuỗi xử lý nhiều giai đoạn an toàn hơn với RabbitMQ.
+**Completion criteria:** design three queues/stages wired to an exchange and bindings, accurately explain how consumers publish new messages to advance stages, run the Spring AMQP example, read cross-stage metadata, and analyze failure windows across **business processing → publishing next step → ACKing current step**. Learners must also propose idempotency, outbox/confirms, retry/DLQ, and workflow state guards to run multi-stage pipelines safely on RabbitMQ.

@@ -1,10 +1,10 @@
-# @Address và điều kiện liên quan đến địa chỉ nhận
+# @Address and Recipient Address Constraints
 
-## 1. Bài toán: HTTP URL đúng nhưng endpoint vẫn không được chọn
+## 1. The Problem: HTTP URL Is Right, Yet No Endpoint Is Selected
 
-Một ứng dụng **Spring Web Services (Spring-WS)** tiếp nhận SOAP request qua URL `https://gateway.example.test/ws/orders`. Client gửi XML hợp lệ theo XSD, đặt WS-Addressing `wsa:Action` đúng operation `GetOrder`, nhưng server lại không tìm thấy endpoint tương ứng.
+A **Spring Web Services (Spring-WS)** application receives a SOAP request at `https://gateway.example.test/ws/orders`. The client sends XSD-valid XML and sets WS-Addressing `wsa:Action` to the `GetOrder` operation, yet the server fails to find a matching endpoint.
 
-Khi kiểm tra, đội phát triển thấy lớp endpoint có:
+On inspection, the development team sees the endpoint class has:
 
 ~~~java
 @Endpoint
@@ -15,7 +15,7 @@ public class OrderEndpoint {
 }
 ~~~
 
-Trong khi SOAP Header của client ghi:
+Meanwhile, the client's SOAP Header says:
 
 ~~~xml
 <wsa:To xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -23,25 +23,25 @@ Trong khi SOAP Header của client ghi:
 </wsa:To>
 ~~~
 
-Vấn đề không nhất thiết nằm ở XSD, JAXB hay HTTP route. Khi Spring-WS sử dụng **`AnnotationActionEndpointMapping`**, annotation **`@Address` trên lớp** là một điều kiện bổ sung: giá trị của nó được so sánh với **destination** (thường lấy từ `wsa:To`) của request. `@Action` có thể khớp, nhưng `To` không khớp `@Address` thì mapping này không chọn method đó.
+The issue is not necessarily in XSD, JAXB, or HTTP routing. When Spring-WS uses **`AnnotationActionEndpointMapping`**, the class-level **`@Address`** annotation is an additional condition: its value is compared against the request's **destination** (typically read from `wsa:To`). `@Action` may match, but if `To` does not match `@Address`, this mapping will not select that method.
 
-Đây là điểm khác biệt giữa **địa chỉ kết nối vật lý** và **địa chỉ nhận ở mức thông điệp**.
+This is the difference between **physical connection address** and **message-level recipient address**.
 
-Trong chương **WS-Addressing**, bài học tập trung vào:
+Within the **WS-Addressing** chapter, this lesson focuses on:
 
-- Hiểu đúng `@Address`: vị trí khai báo, ý nghĩa, và điều kiện khớp với `wsa:To`.
-- Phân biệt `@Address` với `@Action`, `@PayloadRoot`, HTTP endpoint URL, `soap:address` trong WSDL và `wsa:ReplyTo`.
-- Cấu hình Spring-WS server/client theo hướng **contract-first** với XSD/WSDL và endpoint thực tế.
-- Xử lý proxy, gateway, multi-tenant, các phiên bản WS-Addressing và xung đột endpoint mapping.
-- Kiểm soát WS-Security, SOAP Fault, endpoint reference, callback không đồng bộ và kiểm thử tương thích.
+- Properly understanding `@Address`: where it is declared, what it means, and how it matches `wsa:To`.
+- Distinguishing `@Address` from `@Action`, `@PayloadRoot`, HTTP endpoint URL, WSDL `soap:address`, and `wsa:ReplyTo`.
+- Configuring Spring-WS servers/clients **contract-first** with XSD/WSDL and real endpoints.
+- Handling proxies, gateways, multi-tenancy, WS-Addressing versions, and endpoint mapping conflicts.
+- Enforcing WS-Security, SOAP Faults, endpoint references, asynchronous callbacks, and interoperability testing.
 
-**Kết luận cốt lõi:** `@Address` không tạo một HTTP route; nó **ràng buộc địa chỉ đích trong SOAP Header** khi một WS-Addressing endpoint mapping đang tham gia lựa chọn endpoint.
+**Core takeaway:** `@Address` does not create an HTTP route; it **constrains the destination address in the SOAP Header** when a WS-Addressing endpoint mapping participates in endpoint selection.
 
-## 2. WS-Addressing tách định tuyến thông điệp khỏi transport
+## 2. WS-Addressing Decouples Message Routing from Transport
 
-WS-Addressing định nghĩa một nhóm **Message Addressing Properties (MAPs)** thường được biểu diễn bằng các phần tử SOAP Header. Thay vì chỉ dựa trên transport URL, message có thể chỉ rõ **đích logic**, **ý định operation** và **địa chỉ nhận phản hồi**.
+WS-Addressing defines a set of **Message Addressing Properties (MAPs)** typically represented as SOAP Header elements. Rather than relying solely on the transport URL, a message can explicitly specify its **logical destination**, **operation intent**, and **reply destination**.
 
-Một SOAP request minh họa với WS-Addressing 1.0:
+An illustrative SOAP request using WS-Addressing 1.0:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -67,33 +67,33 @@ Một SOAP request minh họa với WS-Addressing 1.0:
 </env:Envelope>
 ~~~
 
-Ở đây:
+Here:
 
-- SOAP **Envelope** mang nội dung theo SOAP 1.2.
-- WS-Addressing **Header** dùng namespace `http://www.w3.org/2005/08/addressing`.
-- `wsa:To` xác định địa chỉ đích **của thông điệp**, có thể khác URL kết nối tới reverse proxy.
-- `wsa:Action` chỉ ý định/operation mà thông điệp yêu cầu.
-- `wsa:MessageID` giúp tương quan các thông điệp và hỗ trợ quan sát/đối soát khi tích hợp.
-- `wsa:ReplyTo` cho biết nơi gửi phản hồi; địa chỉ `anonymous` thường gắn với phản hồi trên kênh request hiện tại.
-- Phần `ord:GetOrderRequest` nằm trong SOAP Body, theo **XSD nghiệp vụ**, độc lập với namespace WS-Addressing.
+- The SOAP **Envelope** uses SOAP 1.2.
+- WS-Addressing **Headers** use the `http://www.w3.org/2005/08/addressing` namespace.
+- `wsa:To` identifies the **message's** destination address, which may differ from the reverse proxy connection URL.
+- `wsa:Action` indicates the intent/operation the message requests.
+- `wsa:MessageID` enables message correlation and supports observability/reconciliation in integrations.
+- `wsa:ReplyTo` indicates where replies should go; `anonymous` typically binds replies to the current request channel.
+- `ord:GetOrderRequest` sits in the SOAP Body per **business XSD**, independent of the WS-Addressing namespace.
 
-XML ví dụ không đồng nghĩa rằng mọi đối tác đều phải gửi đủ các header theo chính xác cách đó. Những thuộc tính bắt buộc và ngữ nghĩa mặc định phụ thuộc **phiên bản WS-Addressing, message exchange pattern, binding và policy** đã thống nhất.
+This sample XML does not imply every partner must send those exact headers in that exact way. Required properties and default semantics depend on the agreed **WS-Addressing version, message exchange pattern, binding, and policy**.
 
-### 2.1. Bảng MAP quan trọng
+### 2.1. Important MAP Table
 
-| Thuộc tính | Phần tử SOAP Header điển hình | Ý nghĩa | Có trực tiếp quyết định `@Address`? |
+| Property | Typical SOAP Header element | Meaning | Directly drives `@Address`? |
 | --- | --- | --- | --- |
-| Destination | `wsa:To` | Địa chỉ đích của message | **Có**, khi annotation hiện diện và Action mapping được sử dụng |
-| Action | `wsa:Action` | Ý định của message/operation | Không; liên quan `@Action` trên method |
-| Reply endpoint | `wsa:ReplyTo/wsa:Address` | Đích của phản hồi thường | **Không** |
-| Fault endpoint | `wsa:FaultTo/wsa:Address` | Đích xử lý Fault | **Không** |
-| Message ID | `wsa:MessageID` | Định danh message | Không |
-| Relationship | `wsa:RelatesTo` | Liên hệ response với message khác | Không |
-| From endpoint | `wsa:From/wsa:Address` | Thông tin nguồn thông điệp | Không |
+| Destination | `wsa:To` | Destination address of the message | **Yes**, when annotation is present and Action mapping is used |
+| Action | `wsa:Action` | Intent/operation of the message | No; ties to `@Action` on the method |
+| Reply endpoint | `wsa:ReplyTo/wsa:Address` | Target for normal replies | **No** |
+| Fault endpoint | `wsa:FaultTo/wsa:Address` | Target for Faults | **No** |
+| Message ID | `wsa:MessageID` | Message identifier | No |
+| Relationship | `wsa:RelatesTo` | Relates a response to another message | No |
+| From endpoint | `wsa:From/wsa:Address` | Message source info | No |
 
-`@Address` **không** kiểm tra `ReplyTo`, `FaultTo` hoặc `MessageID`. Những thuộc tính đó có những trách nhiệm bảo mật và xử lý đáp ứng riêng.
+`@Address` does **not** inspect `ReplyTo`, `FaultTo`, or `MessageID`. Those properties have separate security and response-delivery responsibilities.
 
-### 2.2. Đường đi hai lớp địa chỉ
+### 2.2. Two Addressing Layers in Flow
 
 ~~~mermaid
 flowchart LR
@@ -101,48 +101,48 @@ flowchart LR
     G -->|"forward /ws/orders"| S["MessageDispatcherServlet"]
     S --> M["AnnotationActionEndpointMapping"]
     H["SOAP Header: To + Action"] --> M
-    M -->|"Action và To phù hợp"| E["@Endpoint method"]
-    M -->|"To không khớp @Address"| N["Mapping không chọn method này"]
+    M -->|"Action and To match"| E["@Endpoint method"]
+    M -->|"To mismatches @Address"| N["Mapping does not select this method"]
 ~~~
 
-Hai lớp **HTTP forwarding** và **WS-Addressing matching** không tự điều chỉnh lẫn nhau. Gateway đưa request đến servlet thành công không chứng minh `wsa:To` đúng; `wsa:To` đúng cũng không tự mở một kết nối tới URL đó.
+The two layers—**HTTP forwarding** and **WS-Addressing matching**—do not synchronize each other automatically. The gateway successfully forwarding a request to the servlet does not prove `wsa:To` is right; a valid `wsa:To` does not automatically open a network connection to that URL.
 
-## 3. `@Address` thực sự là annotation gì?
+## 3. What Is `@Address` Actually?
 
-Tên đầy đủ:
+Fully qualified name:
 
 ~~~java
 org.springframework.ws.soap.addressing.server.annotation.Address
 ~~~
 
-Annotation này có đặc điểm:
+Characteristics of this annotation:
 
-- Áp dụng ở **cấp lớp** (`@Target(TYPE)`), không phải parameter hoặc method.
-- Có một giá trị bắt buộc dạng chuỗi (`String value()`) đại diện địa chỉ WS-Addressing mà lớp endpoint xử lý.
-- Khi dùng `AnnotationActionEndpointMapping`, giá trị `@Address` được đối chiếu với **destination** của incoming message.
-- Nếu không khai báo `@Address`, mapping theo `@Action` có thể **bỏ qua điều kiện destination** đối với endpoint method đó.
+- Applies at the **class level** (`@Target(TYPE)`), not on parameters or methods.
+- Has one mandatory string value (`String value()`) representing the WS-Addressing destination handled by the endpoint class.
+- When `AnnotationActionEndpointMapping` runs, the `@Address` value is matched against the incoming message's **destination**.
+- If `@Address` is omitted, `@Action` mapping can **skip the destination check** for that endpoint method.
 
-Mẫu:
+Template:
 
 ~~~java
 @Endpoint
 @Address("https://services.example.test/soap/orders/v1")
 public class OrderEndpoint {
-    // Các method @Action trong lớp này chịu điều kiện địa chỉ.
+    // @Action methods in this class are subject to the address constraint.
 }
 ~~~
 
-Không nên hiểu rằng đặt `@Address` trên lớp tự tạo servlet tại URL đó hoặc tự cập nhật `soap:address` trong WSDL.
+Do not assume placing `@Address` on a class creates a servlet at that URL or updates `soap:address` in the WSDL.
 
-### 3.1. Kết hợp với `@Action` ở method
+### 3.1. Combining with `@Action` on Methods
 
-Tên đầy đủ:
+Fully qualified name:
 
 ~~~java
 org.springframework.ws.soap.addressing.server.annotation.Action
 ~~~
 
-`@Action` áp dụng ở **cấp method** và ánh xạ giá trị của WS-Addressing `Action` tới handler.
+`@Action` applies at the **method level** and maps the WS-Addressing `Action` value to a handler.
 
 ~~~java
 @Endpoint
@@ -161,110 +161,110 @@ public class OrderEndpoint {
 }
 ~~~
 
-Với `AnnotationActionEndpointMapping`, hai method có hai `Action` khác nhau nhưng **cùng điều kiện địa chỉ đích** từ annotation ở lớp. Trong cùng hệ thống, một endpoint khác có thể dùng `@Address` khác để mô tả một đích logic khác.
+With `AnnotationActionEndpointMapping`, the two methods have distinct `Action` values while sharing the **same destination constraint** from the class-level annotation. Within the same system, another endpoint can declare a different `@Address` representing a different logical target.
 
-### 3.2. Đọc đúng điều kiện ánh xạ
+### 3.2. Reading the Mapping Condition Accurately
 
-Khi mapping dựa trên WS-Addressing này được chọn:
+When this WS-Addressing-based mapping is consulted:
 
 ~~~text
-Action của incoming message có method @Action tương ứng?
+Does incoming message Action have a matching @Action method?
     |
-    +-- Không -> mapping không chọn method
+    +-- No  -> mapping does not select a method
     |
-    +-- Có -> class endpoint có @Address?
+    +-- Yes -> does the endpoint class have @Address?
                   |
-                  +-- Không -> không áp điều kiện To từ @Address
+                  +-- No  -> no To constraint applied from @Address
                   |
-                  +-- Có -> incoming destination (To) có khớp địa chỉ?
+                  +-- Yes -> does incoming destination (To) match the address?
                                    |
-                                   +-- Có -> method là ứng viên hợp lệ
+                                   +-- Yes -> method is a valid candidate
                                    |
-                                   +-- Không -> mapping không chọn method
+                                   +-- No  -> mapping does not select this method
 ~~~
 
-Đây là logic **chọn handler**, không phải mô tả mọi validation/protocol check khác của WS-Addressing. Bên cạnh đó, Spring-WS có thể có **nhiều `EndpointMapping`**; việc mapping này không chọn handler **không loại trừ** một mapping khác hoặc một default endpoint có thể được thử sau đó.
+This covers **handler selection logic**, not every other WS-Addressing validation/protocol check. Furthermore, Spring-WS may have **multiple `EndpointMapping` beans**; this mapping declining a handler **does not prevent** another mapping or a default endpoint from being tried afterward.
 
-### 3.3. Không nhầm với một annotation bảo mật
+### 3.3. Do Not Mistake It for a Security Annotation
 
-`@Address` không kiểm tra:
+`@Address` does not verify whether:
 
-- Người gọi đã xác thực bằng certificate, HTTP auth hoặc WS-Security hay chưa.
-- SOAP Header có được ký và chống sửa đổi hay chưa.
-- Người dùng/tenant có quyền gọi `CancelOrder` hay không.
-- XML Body có hợp XSD và chữ ký hợp lệ không.
-- `ReplyTo`/`FaultTo` có trỏ về host an toàn hay không.
+- The caller authenticated via certificates, HTTP auth, or WS-Security.
+- The SOAP Header is signed and tamper-protected.
+- The user/tenant has permission to invoke `CancelOrder`.
+- The XML Body is XSD-valid and covered by a valid signature.
+- `ReplyTo`/`FaultTo` point to a safe host.
 
-Client có thể tự đặt `wsa:To` nếu không có cơ chế xác thực/tính toàn vẹn thích hợp. Vì vậy **không dùng riêng `@Address` làm hàng rào phân quyền đa tenant hoặc ranh giới bảo mật**.
+A client can supply any `wsa:To` absent proper authentication and integrity checks. Therefore, **never use `@Address` alone as a multi-tenant authorization barrier or security boundary**.
 
-## 4. Điều kiện cốt lõi: khớp `wsa:To`, không phải HTTP URL
+## 4. Core Rule: Matches `wsa:To`, Not HTTP URL
 
-Giả sử topology:
+Consider this topology:
 
 ~~~text
-Client gọi HTTPS:
+Client calls HTTPS:
   https://api.example.test/partner/orders
 
-Gateway rewrite:
+Gateway rewrites to:
   http://orders-service:8080/ws/orders
 
-WS-Addressing To logic:
+Logical WS-Addressing To:
   https://services.example.test/soap/orders/v1
 
-@Address trên endpoint:
+@Address on endpoint:
   https://services.example.test/soap/orders/v1
 ~~~
 
-Đây có thể là **một cấu hình hợp lệ** nếu gateway, SOAP stack và policy của đối tác cho phép tách địa chỉ transport và message destination. Trong trường hợp đó, HTTP POST vẫn đi đến gateway; `@Address` so sánh với đích logic.
+This can be a **valid configuration** if the gateway, SOAP stack, and partner policy allow separating transport address from message destination. In that case, HTTP POST still hits the gateway, while `@Address` compares against the logical destination.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| URL client kết nối | `https://api.example.test/partner/orders` | Địa chỉ mạng/HTTP thực |
-| URL container nội bộ | `http://orders-service:8080/ws/orders` | Địa chỉ sau proxy rewrite |
-| `soap:address location` trong WSDL | Có thể là URL public mà client kết nối | Mô tả transport endpoint |
-| `wsa:To` | `https://services.example.test/soap/orders/v1` | Destination trong thông điệp |
-| `@Address` | `https://services.example.test/soap/orders/v1` | Điều kiện đối với destination |
-| `wsa:Action` | `urn:example:orders:v1:GetOrder` | Chọn method qua `@Action` |
+| Client connection URL | `https://api.example.test/partner/orders` | Physical network/HTTP address |
+| Internal container URL | `http://orders-service:8080/ws/orders` | Address after proxy rewrite |
+| `soap:address location` in WSDL | May be the public URL clients connect to | Describes transport endpoint |
+| `wsa:To` | `https://services.example.test/soap/orders/v1` | Destination inside the message |
+| `@Address` | `https://services.example.test/soap/orders/v1` | Constraint on destination |
+| `wsa:Action` | `urn:example:orders:v1:GetOrder` | Selects method via `@Action` |
 
-Không có quy tắc “`@Address` luôn phải bằng `soap:address`”. **Nhưng nếu không có lý do cần đích logic khác, giữ chúng thống nhất là cách cấu hình đơn giản, giảm lỗi.** Nếu cố ý khác, phải giải thích trong tài liệu tích hợp và kiểm thử chính xác cả HTTP URL lẫn WS-Addressing To.
+There is no rule that “`@Address` must always equal `soap:address`.” **However, unless you have a reason to separate logical destinations, keeping them aligned is simpler and less error-prone.** When intentionally different, document it clearly in integration specs and test both the HTTP URL and WS-Addressing `To`.
 
-### 4.1. Các khác biệt URI dễ gây mismatch
+### 4.1. URI Differences That Easily Cause Mismatches
 
-Trong ví dụ:
+In our example:
 
 ~~~text
-Đúng:   https://services.example.test/soap/orders/v1
-Sai:    https://services.example.test/soap/orders/v1/
-Sai:    http://services.example.test/soap/orders/v1
-Sai:    https://services.example.test/soap/orders/v2
-Sai:    https://api.example.test/partner/orders
+Valid:   https://services.example.test/soap/orders/v1
+Wrong:   https://services.example.test/soap/orders/v1/
+Wrong:   http://services.example.test/soap/orders/v1
+Wrong:   https://services.example.test/soap/orders/v2
+Wrong:   https://api.example.test/partner/orders
 ~~~
 
-Khác `http`/`https`, path, version hoặc dấu `/` cuối có thể khiến URI không bằng giá trị `@Address`. **Không nên dựa vào việc proxy hoặc endpoint mapping tự chuẩn hóa mọi URI tương đương.** Spring-WS xét kiểu `URI` và so sánh theo logic implementation; trong thực tế hãy dùng một URI đã thống nhất và test chính giá trị trên dây.
+Differences in `http`/`https`, path, version, or a trailing `/` can cause the URI not to match `@Address`. **Do not rely on proxies or endpoint mappings normalizing equivalent URIs automatically.** Spring-WS works with `URI` values and compares them per implementation logic; in practice, agree on a canonical URI and test the exact wire value.
 
-Các chi tiết khác cần kiểm tra: explicit port `:443`, query string, percent-encoding, host alias, context path, và hostname đã biến đổi bởi proxy. Không áp dụng một bộ “chuẩn hóa” tùy tiện làm thay đổi contract.
+Other details to watch: explicit `:443` ports, query strings, percent-encoding, host aliases, context paths, and proxy-rewritten hostnames. Never apply ad-hoc “normalization” that alters contractual URIs.
 
-### 4.2. Nếu thiếu `wsa:To`?
+### 4.2. What If `wsa:To` Is Missing?
 
-Không thể khẳng định một kết quả chung cho mọi profile. WS-Addressing version và SOAP stack có quy tắc xử lý message addressing properties, mặc định và Fault riêng.
+No single outcome applies to every profile. WS-Addressing versions and SOAP stacks have their own rules for message addressing properties, defaults, and Faults.
 
-Tại điểm so sánh `@Address`, nếu incoming destination **không cung cấp giá trị khớp**, method có điều kiện địa chỉ thường không được mapping này chọn. Nhưng trước đó có thể:
+At the `@Address` comparison step, if the incoming destination **does not supply a matching value**, a method carrying the address constraint will typically not be selected by this mapping. Prior to that, however:
 
-- Message bị xử lý lỗi WS-Addressing vì thiếu MAP bắt buộc theo policy.
-- Một cơ chế lấy destination từ transport được áp dụng theo implementation.
-- Mapping khác không yêu cầu `To` được thử.
+- The message may fail WS-Addressing processing for missing a mandatory MAP per policy.
+- An implementation-specific mechanism might derive a destination from transport.
+- Another mapping that does not require `To` might be tried.
 
-Vì vậy **test request thiếu `To`** phải quan sát cả endpoint thực sự chạy, SOAP Fault và HTTP status theo đúng phiên bản đang dùng. Không xem “đường dẫn đúng” là phép thay thế chắc chắn cho `To`.
+Hence, **testing requests missing `To`** must inspect the actual endpoint invoked, SOAP Fault, and HTTP status under your exact version. Never treat “right URL path” as a guaranteed substitute for `To`.
 
-### 4.3. Nếu lớp không có `@Address`?
+### 4.3. What If the Class Has No `@Address`?
 
-Theo ý nghĩa của `AnnotationActionEndpointMapping`, khi annotation không hiện diện, điều kiện địa chỉ từ annotation có thể được **bỏ qua** cho endpoint đó: ánh xạ theo `@Action` vẫn có thể thành công dù `wsa:To` khác.
+By the semantics of `AnnotationActionEndpointMapping`, when the annotation is absent, the class-level address constraint is **omitted** for that endpoint: `@Action` mapping can still succeed even when `wsa:To` varies.
 
-Đây là một lựa chọn thiết kế có chủ đích, không phải hành vi nên dựa vào để bỏ qua policy WS-Addressing. Nếu hợp đồng bắt buộc một destination cố định, hãy khai báo `@Address` và kiểm thử, đồng thời kiểm tra security và mapping precedence.
+This is an intentional design choice, not behavior to abuse to bypass WS-Addressing policy. If the contract mandates a fixed destination, declare `@Address`, test it, and also verify security and mapping precedence.
 
-## 5. Ví dụ contract-first với XSD đơn hàng
+## 5. Contract-First Example with an Orders XSD
 
-Một service theo hướng contract-first định nghĩa payload trong XSD; header WS-Addressing tồn tại **bên ngoài** schema nghiệp vụ.
+A contract-first service defines its payload in XSD; WS-Addressing headers live **outside** the business schema.
 
 File `src/main/resources/xsd/orders.xsd`:
 
@@ -300,7 +300,7 @@ File `src/main/resources/xsd/orders.xsd`:
 </xs:schema>
 ~~~
 
-Global element `GetOrderRequest` có QName `{urn:example:orders:v1}GetOrderRequest`. Nó **không phải** `wsa:Action` và không phải `wsa:To`. Ba giá trị được xác định ở ba nơi:
+The global element `GetOrderRequest` has QName `{urn:example:orders:v1}GetOrderRequest`. It is **neither** `wsa:Action` nor `wsa:To`. Three values are defined in three places:
 
 ~~~text
 XSD:
@@ -314,9 +314,9 @@ HTTP:
   POST https://api.example.test/partner/orders
 ~~~
 
-### 5.1. WSDL: phần công bố transport và operation
+### 5.1. WSDL: Publishing Transport and Operations
 
-WSDL 1.1 mô tả operation, message và SOAP binding. Một fragment `wsdl:service`:
+WSDL 1.1 describes operations, messages, and SOAP bindings. A `wsdl:service` fragment:
 
 ~~~xml
 <wsdl:service name="OrderService">
@@ -328,15 +328,15 @@ WSDL 1.1 mô tả operation, message và SOAP binding. Một fragment `wsdl:serv
 </wsdl:service>
 ~~~
 
-Đây là **đoạn trích WSDL**, giả định `wsdl:definitions` có khai báo prefix `wsdl`, `tns` và `soap` cùng port/binding/message hoàn chỉnh.
+This is a **WSDL excerpt**, assuming `wsdl:definitions` declares `wsdl`, `tns`, and `soap` along with complete port/binding/message definitions.
 
-**`soap:address` ở đây là transport endpoint** được công bố. Nó không phải annotation Java `@Address`. Nếu đối tác yêu cầu một `wsa:To` logic khác HTTP URL, yêu cầu đó phải được công bố rõ qua tài liệu/metadata/policy tương thích WS-Addressing; không để client tự đoán.
+**`soap:address` here is the published transport endpoint**. It is not the Java `@Address` annotation. If a partner requires a logical `wsa:To` distinct from the HTTP URL, publish that requirement explicitly via WS-Addressing-compatible documentation/metadata/policy rather than making clients guess.
 
-`DefaultWsdl11Definition` có thể giúp tạo WSDL từ XSD theo quy ước nhưng **không được giả định** nó tự khai báo toàn bộ WS-Addressing metadata/policy hoặc đồng bộ `@Address` với `soap:address`. Với tích hợp nghiêm ngặt, cần kiểm tra WSDL tĩnh/động thực sự được xuất bản.
+`DefaultWsdl11Definition` can help generate a WSDL from XSD by convention, yet **do not assume** it automatically emits all WS-Addressing metadata/policies or aligns `@Address` with `soap:address`. For strict integrations, inspect the actual static/dynamic WSDL served.
 
-### 5.2. QName payload không tự bị thay bởi `To`
+### 5.2. Payload QName Is Not Changed by `To`
 
-Một SOAP Body:
+A SOAP Body:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -344,21 +344,21 @@ Một SOAP Body:
 </ord:GetOrderRequest>
 ~~~
 
-không trở thành operation `CancelOrder` khi chỉ đổi `wsa:To`. Nếu `AnnotationActionEndpointMapping` chọn method theo `@Action`, muốn đổi operation đúng phải dùng Action phù hợp và Body hợp contract. Đừng dùng `To` như một “tham số nghiệp vụ ngầm” để thay thế schema.
+does not turn into a `CancelOrder` operation merely by changing `wsa:To`. When `AnnotationActionEndpointMapping` selects methods by `@Action`, switching operations properly requires the right Action and a contract-valid Body. Never use `To` as an “implicit business parameter” to replace the schema.
 
-## 6. Server Spring-WS: `@EnableWs`, `@Endpoint`, `@Action` và `@Address`
+## 6. Spring-WS Server: `@EnableWs`, `@Endpoint`, `@Action`, and `@Address`
 
-Trong nhiều thế hệ Spring-WS hỗ trợ Java configuration, `@EnableWs` nạp hạ tầng annotation endpoint thông qua `WsConfigurationSupport`. Các mapping thường được đăng ký:
+Across modern Spring-WS versions supporting Java configuration, `@EnableWs` loads annotation endpoint infrastructure via `WsConfigurationSupport`. Commonly registered mappings:
 
-| EndpointMapping | Điều kiện để chọn method | Thứ tự mặc định thường thấy |
+| EndpointMapping | Condition to select method | Typical default order |
 | --- | --- | --- |
-| `PayloadRootAnnotationMethodEndpointMapping` | `@PayloadRoot` và root QName | 0 |
-| `SoapActionAnnotationMethodEndpointMapping` | `@SoapAction` và HTTP SOAPAction | 1 |
-| **`AnnotationActionEndpointMapping`** | **`@Action`, có thể thêm `@Address`/destination** | **2** |
+| `PayloadRootAnnotationMethodEndpointMapping` | `@PayloadRoot` and root QName | 0 |
+| `SoapActionAnnotationMethodEndpointMapping` | `@SoapAction` and HTTP SOAPAction | 1 |
+| **`AnnotationActionEndpointMapping`** | **`@Action`, plus optional `@Address`/destination** | **2** |
 
-Thứ tự này được tài liệu Java configuration Spring-WS mô tả; nếu ứng dụng **tự thay thế/customize mapping hoặc dùng một thế hệ khác**, hãy kiểm tra bean và `order` runtime. Mapping có giá trị order nhỏ hơn thường được thử trước.
+This ordering is documented in Spring-WS Java configuration; if your application **replaces/customizes mappings or runs another generation**, inspect the runtime beans and `order` values. Mappings with lower order values are evaluated first.
 
-### 6.1. Điểm khởi động và cấu hình
+### 6.1. Entry Point and Configuration
 
 ~~~java
 package example.orders.ws;
@@ -387,16 +387,16 @@ public class SpringWsConfig {
 }
 ~~~
 
-Khi Boot quản lý đăng ký SOAP servlet và phiên bản hỗ trợ property liên quan, có thể dùng:
+When Boot manages SOAP servlet registration and the version supports the property, you can use:
 
 ~~~properties
 server.port=8080
 spring.webservices.path=/ws
 ~~~
 
-Nếu ứng dụng tự khai báo `ServletRegistrationBean<MessageDispatcherServlet>`, cần xác minh mapping thực tế và cơ chế Boot back-off; không đăng ký hai SOAP servlet chồng nhau chỉ để cấu hình WS-Addressing.
+If the application declares `ServletRegistrationBean<MessageDispatcherServlet>` manually, verify the active mapping and Boot's back-off behavior; never register two overlapping SOAP servlets just to configure WS-Addressing.
 
-### 6.2. Endpoint dùng duy nhất chiến lược WS-Addressing trong ví dụ
+### 6.2. Endpoint Using Only the WS-Addressing Strategy in This Example
 
 ~~~java
 package example.orders.ws;
@@ -420,7 +420,7 @@ public class OrderAddressingEndpoint {
     )
     @ResponsePayload
     public Source getOrder(@RequestPayload Source request) {
-        // Demo định tuyến; chưa đọc/truy vấn dữ liệu trong request.
+        // Routing demo; does not parse/query data in the request yet.
         return new StringSource(
                 "<o:GetOrderResponse " +
                 "xmlns:o=\"urn:example:orders:v1\">" +
@@ -430,24 +430,24 @@ public class OrderAddressingEndpoint {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `@Endpoint` đánh dấu class là Spring-WS endpoint.
-2. **`@Address` trên class** giới hạn địa chỉ đích logic mà class nhận.
-3. **`@Action.value` trên method** định danh WS-Addressing request Action.
-4. `@Action.output` khai báo WS-Addressing Action cho response.
-5. `@Action.fault` khai báo WS-Addressing Action cho fault response theo cơ chế framework.
-6. `@RequestPayload`/`@ResponsePayload` ánh xạ XML payload với Java argument/return.
+1. `@Endpoint` marks the class as a Spring-WS endpoint.
+2. **`@Address` on the class** restricts the logical destination address the class accepts.
+3. **`@Action.value` on the method** identifies the WS-Addressing request Action.
+4. `@Action.output` declares the WS-Addressing Action for the response.
+5. `@Action.fault` declares the WS-Addressing Action for fault responses under the framework mechanism.
+6. `@RequestPayload`/`@ResponsePayload` map XML payloads to Java arguments/return values.
 
-`output` và `fault` là các thuộc tính tùy chọn của `@Action`. Chúng liên quan **WS-Addressing header của thông điệp trả về**, không tự tạo response XSD hay typed SOAP Fault detail. Phần response/fault contract vẫn cần được thiết kế và kiểm thử riêng.
+`output` and `fault` are optional attributes of `@Action`. They govern the **WS-Addressing header of outgoing messages**, not automatic response XSD generation or typed SOAP Fault details. The response/fault contract must still be designed and tested independently.
 
-Đây là **endpoint kiểm tra routing**, không phải nghiệp vụ hoàn chỉnh: method trả XML cố định. Hệ thống thật phải parse/validate XML, dùng JAXB khi phù hợp và áp dụng authentication, authorization, validation, SOAP Fault mapping theo contract.
+This is a **routing test endpoint**, not full business logic: the method returns fixed XML. Production systems must parse/validate XML, use JAXB where appropriate, and enforce authentication, authorization, validation, and SOAP Fault mapping per contract.
 
-**Chủ ý trong ví dụ:** không gắn thêm `@PayloadRoot` hoặc `@SoapAction` vào cùng method, để tránh mapping khác chọn method trước khi `AnnotationActionEndpointMapping` kịp áp dụng điều kiện `@Address`.
+**Intentional in this example:** neither `@PayloadRoot` nor `@SoapAction` is placed on the same method, preventing another mapping from selecting the method before `AnnotationActionEndpointMapping` can evaluate `@Address`.
 
-### 6.3. Nếu vừa có `@PayloadRoot` vừa có `@Action`?
+### 6.3. What If Both `@PayloadRoot` and `@Action` Are Present?
 
-Ví dụ dễ gây hiểu nhầm:
+Confusing example:
 
 ~~~java
 @PayloadRoot(
@@ -459,43 +459,43 @@ public Source getOrder(/* ... */) {
 }
 ~~~
 
-Khi `@EnableWs` tạo các endpoint mappings theo thứ tự mặc định, **`PayloadRootAnnotationMethodEndpointMapping` có thứ tự cao hơn `AnnotationActionEndpointMapping`**. Nếu root QName khớp và mapping đầu chọn method, điều kiện `@Address` của addressing mapping có thể **không được dùng để quyết định lựa chọn handler**.
+When `@EnableWs` creates endpoint mappings in default order, **`PayloadRootAnnotationMethodEndpointMapping` has higher precedence than `AnnotationActionEndpointMapping`**. If the root QName matches and the first mapping selects the method, the addressing mapping's `@Address` constraint may **never be consulted when deciding handler selection**.
 
-Đây là rủi ro nếu nhóm phát triển dựa vào `@Address` để đảm bảo message To đúng. Để có một chính sách chắc chắn:
+This is risky if the team relies on `@Address` to enforce `To`. To guarantee a strict policy:
 
-- Chọn **một routing strategy chính** cho operation quan trọng.
-- Nếu cần cả Action, To và QName cùng hợp lệ, hãy **kiểm tra các điều kiện bổ sung bằng policy/interceptor phù hợp** và test, thay vì trông chờ thứ tự annotation tự biến thành phép AND.
-- Xem danh sách `EndpointMapping` thực tế và thứ tự của chúng trong context.
-- Không coi `@Address` là authorization; validate signed header và quyền caller độc lập.
+- Choose **one primary routing strategy** for critical operations.
+- If Action, `To`, and QName must all be valid together, **enforce the extra checks via a proper policy/interceptor** and tests instead of expecting annotation order to behave like a logical AND.
+- Inspect the live `EndpointMapping` beans and their `order` values in the context.
+- Never treat `@Address` as authorization; validate signed headers and caller permissions independently.
 
-### 6.4. Không tạo thêm addressing mapping trùng khi không cần
+### 6.4. Avoid Registering Redundant Duplicate Addressing Mappings
 
-Với `@EnableWs`, hạ tầng Java configuration thường đã đăng ký `AnnotationActionEndpointMapping`. Không tự tạo thêm một `@Bean AnnotationActionEndpointMapping` trùng chức năng chỉ vì endpoint có `@Address`: việc đó có thể sinh nhiều mapping và cấu hình interceptor/versions khác nhau.
+With `@EnableWs`, Java configuration normally registers `AnnotationActionEndpointMapping` already. Do not declare an extra duplicate `@Bean AnnotationActionEndpointMapping` simply because an endpoint uses `@Address`: doing so can create multiple mappings with mismatched interceptors or versions.
 
-Nếu triển khai trên XML/WAR hoặc custom infrastructure, hãy xác minh mapping đã được kích hoạt theo phiên bản hiện tại, rồi mới khai báo thủ công nếu cần. **Bean tồn tại** và **bean thực sự tham gia dispatcher** là hai điều cần kiểm chứng riêng.
+If deploying via XML/WAR or custom infrastructure, verify whether the mapping is already active in your version before declaring one manually. **Bean existence** and **bean participation in the dispatcher** must be verified separately.
 
-## 7. Phía client: `ActionCallback` và địa chỉ `To` tường minh
+## 7. Client Side: `ActionCallback` and Explicit `To` Address
 
-Spring-WS có callback dành cho **WS-Addressing**:
+Spring-WS provides a callback for **WS-Addressing**:
 
 ~~~java
 org.springframework.ws.soap.addressing.client.ActionCallback
 ~~~
 
-Không nhầm với callback SOAP Action:
+Do not confuse it with the SOAP Action callback:
 
 ~~~java
 org.springframework.ws.soap.client.core.SoapActionCallback
 ~~~
 
-| Callback | Thứ được đặt | Vai trò |
+| Callback | What it sets | Role |
 | --- | --- | --- |
-| `ActionCallback` | WS-Addressing `wsa:Action`, `wsa:To` và một số MAP liên quan | Điều khiển addressing headers trong SOAP Envelope |
-| `SoapActionCallback` | SOAP action theo binding/transport | Header/action của SOAP binding, không tự tạo đầy đủ WS-Addressing MAP |
+| `ActionCallback` | WS-Addressing `wsa:Action`, `wsa:To`, and related MAPs | Controls addressing headers inside the SOAP Envelope |
+| `SoapActionCallback` | Binding/transport SOAP action | SOAP binding header/action; does not create full WS-Addressing MAPs |
 
-Khi server dùng `@Action` + `@Address`, **`ActionCallback`** là điểm bắt đầu phù hợp để client khai báo đúng message destination.
+When the server uses `@Action` + `@Address`, **`ActionCallback`** is the right starting point for clients to declare the proper message destination.
 
-### 7.1. Callback chỉ truyền Action: `To` thường lấy từ URI kết nối
+### 7.1. Callback Taking Only Action: `To` Usually Comes from Connection URI
 
 ~~~java
 import org.springframework.ws.soap.addressing.client.ActionCallback;
@@ -504,27 +504,27 @@ ActionCallback callback = new ActionCallback(
         "urn:example:orders:v1:GetOrder");
 ~~~
 
-Theo API Spring-WS, constructor nhận Action như trên sử dụng **WS-Addressing 1.0** và mặc định khởi tạo `To` từ **connection URI**.
+Per the Spring-WS API, this single-argument constructor uses **WS-Addressing 1.0** and initializes `To` from the **connection URI** by default.
 
-Nếu client gọi:
+If the client calls:
 
 ~~~text
 https://api.example.test/partner/orders
 ~~~
 
-thì `To` mặc định có thể trở thành chính URI đó. Nếu server đặt:
+then the default `To` can become that very URI. If the server declares:
 
 ~~~java
 @Address("https://services.example.test/soap/orders/v1")
 ~~~
 
-thì request có Action đúng nhưng **To khác**; `AnnotationActionEndpointMapping` có thể không chọn method.
+the request has the right Action but a **different `To`**; `AnnotationActionEndpointMapping` may fail to select the method.
 
-Đây là lỗi dễ gặp sau reverse proxy: lập trình viên thử thay URL HTTP mà không kiểm tra WS-Addressing Header cũng đã thay đổi.
+This is a frequent issue behind reverse proxies: developers change the HTTP URL without noticing the WS-Addressing Header changed too.
 
-### 7.2. Callback có `Action`, phiên bản và `To` rõ ràng
+### 7.2. Callback with Explicit `Action`, Version, and `To`
 
-`ActionCallback` hỗ trợ constructor cung cấp riêng **Action**, **AddressingVersion** và **To**:
+`ActionCallback` provides a constructor accepting **Action**, **AddressingVersion**, and **To** explicitly:
 
 ~~~java
 package example.orders.client;
@@ -564,38 +564,38 @@ public final class OrderSoapGateway {
 }
 ~~~
 
-Ví dụ giả định:
+Example assumptions:
 
-- `WebServiceTemplate` đã cấu hình JAXB `Marshaller`/`Unmarshaller` và SOAP binding.
-- `jaxbRequest` là object JAXB hoặc `JAXBElement` mang root QName `GetOrderRequest` đúng XSD.
-- Gateway có route từ `transportUri` tới dịch vụ SOAP.
-- Đối tác chấp nhận `logicalTo` và phiên bản `Addressing10`.
-- TLS/WS-Security, timeout, retry và Fault handling được cấu hình riêng.
+- `WebServiceTemplate` has JAXB `Marshaller`/`Unmarshaller` and SOAP binding configured.
+- `jaxbRequest` is a JAXB object or `JAXBElement` carrying the XSD-valid root QName `GetOrderRequest`.
+- The gateway routes `transportUri` to the SOAP service.
+- The partner accepts `logicalTo` and `Addressing10`.
+- TLS/WS-Security, timeouts, retries, and Fault handling are configured separately.
 
-**URI transport** dùng để mở kết nối, còn **logicalTo** là destination gửi trong SOAP Header. Không dùng `logicalTo` làm URL kết nối nếu hệ thống mạng không cung cấp route tới địa chỉ đó.
+The **transport URI** opens the network connection, whereas **logicalTo** is the destination written into the SOAP Header. Never use `logicalTo` as the connection URL if the network does not route to that address.
 
-### 7.3. Các MAP khác ở client
+### 7.3. Other MAPs on the Client
 
-`ActionCallback` còn có API liên quan `ReplyTo`, `FaultTo`, `From` và chiến lược tạo `MessageID`, tùy phiên bản.
+`ActionCallback` also exposes APIs for `ReplyTo`, `FaultTo`, `From`, and the `MessageID` generation strategy depending on version.
 
-Tuy nhiên:
+However:
 
-- `ReplyTo` **không phải** `To` và không được `@Address` so sánh.
-- `FaultTo` là đích nhận thông điệp lỗi, không phải cơ chế ánh xạ exception Java.
-- `MessageID` hỗ trợ correlation, **không bảo đảm idempotency** nếu server không có logic chống trùng.
-- Địa chỉ do client cung cấp có thể khiến server mở kết nối outbound, nên phải kiểm soát SSRF và quyền truy cập.
+- `ReplyTo` is **not** `To` and is not compared by `@Address`.
+- `FaultTo` is an error-routing destination, not a Java exception mapping mechanism.
+- `MessageID` aids correlation, **not idempotency** unless the server implements deduplication logic.
+- Client-supplied addresses can cause the server to open outbound connections, requiring SSRF and authorization controls.
 
-Không tự thêm header sau khi SOAP message đã được ký nếu thao tác đó làm chữ ký WS-Security mất hiệu lực.
+Never append headers after a SOAP message has been signed if doing so invalidates the WS-Security signature.
 
-### 7.4. Vô hiệu hóa `To` mặc định là một lựa chọn cần kiểm thử
+### 7.4. Disabling Default `To` Requires Careful Testing
 
-Một số phiên bản `ActionCallback` có `setShouldInitializeTo(false)`. Nếu tắt khởi tạo `To`, đừng mặc định endpoint có `@Address` sẽ chấp nhận request: thiếu destination hoặc destination không khớp vẫn có thể dẫn tới mapping failure hoặc WS-Addressing Fault.
+Some `ActionCallback` versions provide `setShouldInitializeTo(false)`. If you disable `To` initialization, do not assume an `@Address`-annotated endpoint will accept the request: a missing or mismatched destination can still cause mapping failure or a WS-Addressing Fault.
 
-Chỉ dùng tùy chọn này khi có thành phần khác **được kiểm soát rõ** thiết lập To hoặc profile cho phép, và kiểm tra SOAP Header cuối cùng sau toàn bộ callback/interceptor.
+Use this option only when another **explicitly controlled** component sets `To` or the profile allows it, and inspect the final SOAP Header after all callbacks and interceptors have run.
 
-## 8. Ba kiểu “địa chỉ” trong cùng một SOAP request
+## 8. Three Kinds of “Address” in a Single SOAP Request
 
-Một request có thể gửi đến:
+A request may be posted to:
 
 ~~~http
 POST /partner/orders HTTP/1.1
@@ -603,7 +603,7 @@ Host: api.example.test
 Content-Type: application/soap+xml; charset=utf-8
 ~~~
 
-Và có SOAP Header:
+With a SOAP Header:
 
 ~~~xml
 <env:Header
@@ -617,17 +617,17 @@ Và có SOAP Header:
 </env:Header>
 ~~~
 
-Fragment trên chỉ minh họa SOAP Header, không phải Envelope hoàn chỉnh.
+This snippet illustrates only the SOAP Header, not a complete Envelope.
 
-| Tên | Ví dụ | Câu hỏi nó trả lời |
+| Name | Example | Question it answers |
 | --- | --- | --- |
-| HTTP destination | `api.example.test/partner/orders` | Request kết nối host/path nào? |
-| WS-Addressing `To` | `services.example.test/soap/orders/v1` | Thông điệp dành cho đích logic nào? |
-| WS-Addressing `ReplyTo` | URI `anonymous` | Response thường gửi tới đâu? |
+| HTTP destination | `api.example.test/partner/orders` | Which host/path does the request connect to? |
+| WS-Addressing `To` | `services.example.test/soap/orders/v1` | Which logical target is the message for? |
+| WS-Addressing `ReplyTo` | `anonymous` URI | Where are normal responses sent? |
 
-`@Address` so sánh với **dòng thứ hai**, không phải HTTP URL hoặc ReplyTo. Việc định tuyến response/fault theo `ReplyTo`/`FaultTo` là trách nhiệm khác của addressing stack và transport.
+`@Address` compares against the **second row**, not the HTTP URL or `ReplyTo`. Routing responses/faults via `ReplyTo`/`FaultTo` is a separate responsibility of the addressing stack and transport.
 
-### 8.1. `To` khác `ReplyTo`
+### 8.1. `To` Differs from `ReplyTo`
 
 ~~~xml
 <wsa:To>https://services.example.test/soap/orders/v1</wsa:To>
@@ -636,33 +636,33 @@ Fragment trên chỉ minh họa SOAP Header, không phải Envelope hoàn chỉn
 </wsa:ReplyTo>
 ~~~
 
-- `To` vẫn là giá trị kiểm tra với `@Address` server.
-- `ReplyTo` yêu cầu hướng phản hồi tới callback theo profile hỗ trợ.
-- Server có thể cần **kết nối outbound mới** thay vì trả trên HTTP response hiện tại.
-- Server phải kiểm tra URI do client cung cấp trước khi kết nối.
+- `To` remains the value checked against the server's `@Address`.
+- `ReplyTo` requests sending the response to a callback if the profile supports it.
+- The server may need a **new outbound connection** instead of replying on the current HTTP response.
+- The server must validate client-supplied URIs before connecting.
 
-Không đổi `@Address` thành callback URL của client: đó là hai chiều giao tiếp khác nhau.
+Never change `@Address` to the client's callback URL: those are opposite communication directions.
 
-### 8.2. `FaultTo` khác `To`
+### 8.2. `FaultTo` Differs from `To`
 
-`wsa:FaultTo` chỉ định địa chỉ định tuyến thông điệp lỗi trong một số kiểu trao đổi. Nó không thay đổi điều kiện nhận request của `@Address` và không bảo đảm Fault được gửi thành công qua mạng.
+`wsa:FaultTo` specifies where error messages are routed in certain exchange styles. It does not change `@Address`'s inbound acceptance criteria and does not guarantee network delivery of the Fault.
 
-Khi dùng `SoapFaultMappingExceptionResolver` để tạo Fault nghiệp vụ, cần kiểm tra riêng **Fault Action**, `RelatesTo` và đích `FaultTo`. Ánh xạ exception Java thành Fault XML và định tuyến Fault ra ngoài là **hai công đoạn khác nhau**.
+When using `SoapFaultMappingExceptionResolver` to produce business Faults, verify **Fault Action**, `RelatesTo`, and `FaultTo` destination separately. Mapping a Java exception to Fault XML and routing the Fault outbound are **two separate steps**.
 
-## 9. Phiên bản WS-Addressing khác phiên bản SOAP
+## 9. WS-Addressing Version Differs from SOAP Version
 
-Spring-WS hỗ trợ các phiên bản WS-Addressing phổ biến, nhưng namespace/header semantics có thể khác:
+Spring-WS supports common WS-Addressing versions, though namespaces and header semantics differ:
 
-| Phiên bản | Namespace header thường dùng | Spring-WS abstraction |
+| Version | Typical header namespace | Spring-WS abstraction |
 | --- | --- | --- |
 | WS-Addressing 1.0 (W3C, 2005/08) | `http://www.w3.org/2005/08/addressing` | `Addressing10` |
-| Bản nháp 2004/08 | `http://schemas.xmlsoap.org/ws/2004/08/addressing` | `Addressing200408` |
+| 2004/08 Submission | `http://schemas.xmlsoap.org/ws/2004/08/addressing` | `Addressing200408` |
 
-Không trộn namespace hai phiên bản trong cùng message rồi kỳ vọng framework xử lý như một bộ MAP hợp lệ.
+Never mix namespaces from both versions in the same message and expect the framework to treat them as a single valid MAP set.
 
-### 9.1. Cấu hình phiên bản hai phía
+### 9.1. Configuring Versions on Both Sides
 
-Ở client:
+On the client:
 
 ~~~java
 new ActionCallback(
@@ -671,11 +671,11 @@ new ActionCallback(
         URI.create("https://services.example.test/soap/orders/v1"));
 ~~~
 
-Server `AnnotationActionEndpointMapping` có thuộc tính `versions` để cấu hình các WS-Addressing versions được hỗ trợ. Trong nhiều phiên bản Spring-WS, mặc định có `Addressing10` và `Addressing200408`. Nếu dự án yêu cầu một phiên bản duy nhất, hãy xác định từ policy và kiểm thử runtime.
+On the server, `AnnotationActionEndpointMapping` has a `versions` property to configure supported WS-Addressing versions. In many Spring-WS versions, both `Addressing10` and `Addressing200408` are enabled by default. If your project requires a single version, confirm from policy and test at runtime.
 
-Không thay bean mapping tùy chỉnh vào context `@EnableWs` một cách máy móc; tránh tạo duplicate mapping hoặc danh sách interceptor khác mong đợi.
+Do not swap custom mapping beans into an `@EnableWs` context mechanically; avoid creating duplicate mappings or an unexpected interceptor list.
 
-### 9.2. SOAP Envelope namespace không phải addressing namespace
+### 9.2. SOAP Envelope Namespace Is Not the Addressing Namespace
 
 SOAP 1.1:
 
@@ -689,15 +689,15 @@ SOAP 1.2:
 <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"/>
 ~~~
 
-Đó là **SOAP Envelope namespaces**; WS-Addressing dùng namespace khác cho Header. Không suy rằng `Addressing10` chỉ dùng được với một SOAP version cụ thể.
+These are **SOAP Envelope namespaces**; WS-Addressing uses its own namespace for Headers. Do not assume `Addressing10` works only with a single SOAP version.
 
-HTTP `SOAPAction` của SOAP 1.1, tham số `action` của `application/soap+xml` trong SOAP 1.2 và `wsa:Action` là những vị trí dữ liệu khác nhau. Khi contract yêu cầu nhất quán, kiểm tra cả các giá trị đó.
+SOAP 1.1's HTTP `SOAPAction`, SOAP 1.2's `application/soap+xml` `action` parameter, and `wsa:Action` live in different places. When the contract requires consistency, verify all of them.
 
-## 10. Những trường hợp `@Address` không được áp dụng như mong đợi
+## 10. Cases Where `@Address` Does Not Apply as Expected
 
-### 10.1. Mapping khác chọn method trước
+### 10.1. Another Mapping Selects the Method First
 
-Nếu một method vừa có:
+If a method carries both:
 
 ~~~java
 @PayloadRoot(
@@ -709,38 +709,38 @@ public Source getOrder(/* ... */) {
 }
 ~~~
 
-thì trong Java configuration mặc định `PayloadRootAnnotationMethodEndpointMapping` có độ ưu tiên cao hơn `AnnotationActionEndpointMapping`. Nếu root QName khớp và mapping đầu chọn method, **`@Address` có thể không được kiểm tra trong bước mapping đó**.
+then under default Java configuration, `PayloadRootAnnotationMethodEndpointMapping` has higher priority than `AnnotationActionEndpointMapping`. If the root QName matches and the first mapping picks the method, **`@Address` may not be checked during that mapping step**.
 
-Do vậy, phát biểu “cứ có `@Address` là request có To khác chắc chắn không đến được method” không đúng với mọi ứng dụng. Nếu doanh nghiệp bắt buộc kiểm tra cả To, Action, root QName và quyền caller:
+Hence, claiming “simply adding `@Address` guarantees any request with a wrong `To` cannot reach the method” is false for every application. If business rules require verifying `To`, Action, root QName, and caller permissions together:
 
-- Chọn routing strategy chính có chủ đích.
-- Kiểm tra các điều kiện khác trong security/validation mechanism phù hợp.
-- Test request “Body hợp lệ + WS-Addressing Action đúng + To sai”.
-- Xem các bean `EndpointMapping` và giá trị `order` runtime.
+- Choose a primary routing strategy intentionally.
+- Enforce additional constraints in an appropriate security/validation mechanism.
+- Test the case “valid Body + right WS-Addressing Action + wrong `To`.”
+- Inspect live `EndpointMapping` beans and their runtime `order` values.
 
-### 10.2. Chỉ khai báo `@Address`, không có `@Action`
+### 10.2. Declaring `@Address` Without `@Action`
 
-`@Address` ở lớp là **điều kiện destination**, không tự tạo ánh xạ method. Ví dụ:
+Class-level `@Address` is a **destination constraint**; it does not create a method mapping on its own. For example:
 
 ~~~java
 @Endpoint
 @Address("https://services.example.test/soap/orders/v1")
 public class OrderEndpoint {
     public Source getOrder(/* ... */) {
-        // Không có @Action hoặc mapping strategy khác.
+        // No @Action or other mapping strategy.
     }
 }
 ~~~
 
-không đủ để `AnnotationActionEndpointMapping` chọn method theo WS-Addressing Action. Cần annotation method hoặc một chiến lược mapping khác mà dispatcher hỗ trợ.
+is not enough for `AnnotationActionEndpointMapping` to select the method by WS-Addressing Action. You need a method annotation or another dispatcher-supported mapping strategy.
 
-### 10.3. Servlet, component scan hoặc context sai
+### 10.3. Wrong Servlet, Component Scan, or Context
 
-Khi request chưa tới `MessageDispatcherServlet`, **không có điều kiện `@Address` nào được đánh giá**. Không sửa To nếu gateway trả HTTP 404 trước khi vào server. Tương tự, nếu `@Endpoint` ngoài package scan hoặc mapping bean không được nạp vào đúng application context, To đúng vẫn không giải quyết được.
+If a request never reaches `MessageDispatcherServlet`, **no `@Address` check ever runs**. Do not tweak `To` when the gateway returns HTTP 404 before reaching the server. Likewise, if the `@Endpoint` lies outside component scan or the mapping bean is missing from the active application context, even a matching `To` will not fix routing.
 
-### 10.4. Hai endpoint dùng cùng `@Action` nhưng `@Address` khác
+### 10.4. Two Endpoints Using the Same `@Action` with Different `@Address`
 
-Giả sử hai tenant:
+Suppose two tenants:
 
 ~~~java
 @Endpoint
@@ -751,7 +751,7 @@ class TenantAEndpoint {
 }
 ~~~
 
-và:
+and:
 
 ~~~java
 @Endpoint
@@ -762,33 +762,33 @@ class TenantBEndpoint {
 }
 ~~~
 
-Không nên mặc định `AnnotationActionEndpointMapping` tạo khóa compound **(Action, To)** rồi xử lý được hai handler trùng Action. Hạ tầng `AbstractActionEndpointMapping` chủ yếu **lookup theo Action URI**, sau đó mới xét destination của endpoint đã được chọn; Action trùng có thể gây xung đột registration hoặc không dispatch theo ý định.
+Do not assume `AnnotationActionEndpointMapping` keys by the compound pair **(Action, To)** and dispatches cleanly between two handlers sharing an Action. `AbstractActionEndpointMapping` primarily **looks up by Action URI** and then checks the selected endpoint's destination; duplicate Actions can cause registration conflicts or unintended dispatch.
 
-Các hướng xử lý:
+Practical alternatives:
 
-1. Dùng Action URI khác nhau nếu đó thực sự là hai operation/hợp đồng.
-2. Tách SOAP servlet hoặc application context khi cần cô lập độc lập.
-3. Dùng một endpoint nhận Action rồi xác thực tenant và định tuyến nghiệp vụ theo identity đã kiểm chứng.
-4. Chỉ xây dựng custom mapping theo cặp Action+To khi có yêu cầu thực, có contract và kiểm thử cụ thể.
+1. Use distinct Action URIs if they are genuinely separate operations/contracts.
+2. Separate SOAP servlets or application contexts when strict isolation is needed.
+3. Use a single endpoint for the Action, authenticate the tenant, and route business logic by verified identity.
+4. Build a custom Action+To compound mapping only when truly required, contracted, and thoroughly tested.
 
-**`@Address` không phải cơ chế multi-tenant routing tự động cho nhiều class cùng Action.**
+**`@Address` is not an automatic multi-tenant router for multiple classes sharing one Action.**
 
-### 10.5. WSDL được công bố nhưng client không gửi WS-Addressing
+### 10.5. WSDL Published, Yet Clients Do Not Send WS-Addressing
 
-Nếu WSDL chỉ công bố `soap:address` và `soapAction` theo SOAP 1.1, client sinh từ WSDL có thể gửi SOAP request với **HTTP SOAPAction** mà không có `wsa:To`/`wsa:Action`. Khi server chỉ đăng ký handler `@Action`, request có thể không tìm thấy method.
+If the WSDL publishes only `soap:address` and SOAP 1.1 `soapAction`, generated clients may send SOAP requests with **HTTP `SOAPAction`** and no `wsa:To`/`wsa:Action`. If the server registers only `@Action` handlers, requests may find no method.
 
-Đây là lỗi **hợp đồng/khả năng tương thích**, không chỉ là annotation sai. Client phải được hướng dẫn sử dụng WS-Addressing theo WSDL metadata/policy hoặc thỏa thuận tích hợp. `SoapActionCallback` và `ActionCallback` không thay thế nhau.
+This is a **contract/interoperability** mismatch, not just a wrong annotation. Clients must be instructed to enable WS-Addressing per WSDL metadata/policy or integration agreement. `SoapActionCallback` and `ActionCallback` do not substitute for one another.
 
-## 11. WSDL, endpoint reference và policy dành cho đối tác
+## 11. WSDL, Endpoint References, and Partner Policies
 
-Trong WSDL 1.1:
+In WSDL 1.1:
 
-- `wsdl:portType` mô tả các operation trừu tượng.
-- `wsdl:binding` mô tả SOAP transport/binding.
-- `wsdl:service/wsdl:port/soap:address` xác định transport endpoint.
-- WS-Addressing có thể được thể hiện qua **metadata, policy hoặc Endpoint Reference (EPR)** theo chuẩn/profile áp dụng.
+- `wsdl:portType` describes abstract operations.
+- `wsdl:binding` describes SOAP transport/binding.
+- `wsdl:service/wsdl:port/soap:address` specifies the transport endpoint.
+- WS-Addressing can be expressed via **metadata, policies, or an Endpoint Reference (EPR)** per the applicable standard/profile.
 
-Một EPR WS-Addressing 1.0:
+A WS-Addressing 1.0 EPR:
 
 ~~~xml
 <wsa:EndpointReference
@@ -797,26 +797,26 @@ Một EPR WS-Addressing 1.0:
 </wsa:EndpointReference>
 ~~~
 
-Giá trị `wsa:Address` trong EPR mô tả địa chỉ endpoint; nó không phải annotation Java `@Address`, dù hai giá trị có thể được thiết kế tương ứng.
+The `wsa:Address` inside an EPR describes an endpoint address; it is not the Java `@Address` annotation, even though the two values may be designed to correspond.
 
-**Không nhầm** `EndpointReference/wsa:Address` với `ReplyTo/wsa:Address`: chúng dùng cùng tên phần tử nhưng ở hai ngữ cảnh và chiều giao tiếp khác nhau.
+**Do not confuse** `EndpointReference/wsa:Address` with `ReplyTo/wsa:Address`: they use the same element name in different contexts and communication directions.
 
-### 11.1. Những gì policy tích hợp cần chốt
+### 11.1. What Integration Policies Must Lock Down
 
-Đối tác doanh nghiệp có thể yêu cầu:
+An enterprise partner may require:
 
-- WS-Addressing 1.0 bắt buộc.
-- `wsa:Action` và `wsa:To` có giá trị URI cố định.
-- Response chứa `wsa:RelatesTo` tham chiếu `MessageID` của request.
-- `ReplyTo` chỉ cho phép anonymous hoặc callback host đã được duyệt.
-- WS-Security bảo vệ header và Body theo signed-parts policy.
-- SOAP Fault có WS-Addressing Action, QName/detail đúng contract.
+- Mandatory WS-Addressing 1.0.
+- Fixed URI values for `wsa:Action` and `wsa:To`.
+- Responses carrying `wsa:RelatesTo` referencing the request's `MessageID`.
+- `ReplyTo` restricted to `anonymous` or approved callback hosts.
+- WS-Security protecting headers and Body per a signed-parts policy.
+- SOAP Faults with contractual WS-Addressing Action and QName/detail.
 
-Một XSD business payload không mô tả đủ các điều kiện Header này; `@Address` cũng không tự công bố chúng vào WSDL. Nếu dùng WSDL động như `DefaultWsdl11Definition`, phải đọc **WSDL thực tế**, không giả định metadata WS-Addressing đã được sinh tự động.
+A business-payload XSD does not express these Header requirements; `@Address` does not automatically publish them into the WSDL either. If using dynamic WSDLs like `DefaultWsdl11Definition`, inspect the **actual generated WSDL** rather than assuming WS-Addressing metadata was emitted automatically.
 
-### 11.2. URI logic qua local, staging và production
+### 11.2. Logical URIs Across Local, Staging, and Production
 
-Một hệ thống có thể có:
+A system might have:
 
 ~~~text
 local:       http://localhost:8080/ws/orders
@@ -824,28 +824,28 @@ staging:     https://staging-api.example.test/ws/orders
 production:  https://api.example.test/ws/orders
 ~~~
 
-Trong khi To logic giữ cố định hoặc biến thiên theo môi trường. Cần chọn chiến lược rõ:
+while the logical `To` stays fixed or varies by environment. Choose an explicit strategy:
 
-1. **Stable logical To:** mọi môi trường dùng một URI logic theo hợp đồng, dù transport URL khác.
-2. **To theo môi trường:** endpoint/mapping của staging/prod được cấu hình và test riêng.
-3. **To trùng public URL:** đơn giản và thuận tiện khi không có yêu cầu đích logic tách biệt.
+1. **Stable logical To:** all environments use one contractual logical URI even though transport URLs differ.
+2. **Environment-specific To:** staging/prod endpoints/mappings are configured and tested individually.
+3. **To matching public URL:** simple and convenient when no separate logical destination is needed.
 
-Giá trị `@Address` là **literal annotation tại compile time**. Không thể giả định Spring tự thay giá trị trong annotation bằng placeholder property khi khởi động. Nếu phải cấu hình URI động, chọn giải pháp configuration/mapping phù hợp hoặc dùng một địa chỉ logic cố định được quản lý đúng.
+The `@Address` value is a **compile-time annotation literal**. Do not assume Spring resolves property placeholders inside that annotation at startup. If dynamic URI configuration is required, choose an appropriate configuration/mapping solution or manage a stable logical address properly.
 
-### 11.3. Version XSD và version logical address
+### 11.3. XSD Version vs. Logical Address Version
 
-Khi nâng `urn:example:orders:v1` lên v2:
+When upgrading `urn:example:orders:v1` to v2:
 
-- Root QName và JAXB schema có thể thay đổi.
-- WS-Addressing Action URI có thể thay đổi theo contract.
-- `@Address` cũng có thể trỏ tới đường dẫn logical v2 nếu thiết kế yêu cầu.
-- Gateway/WSDL public URL có thể thay đổi hoặc được giữ nguyên với rule routing rõ ràng.
+- Root QNames and JAXB schemas may change.
+- WS-Addressing Action URIs may change per contract.
+- `@Address` may also point to a v2 logical path if required by design.
+- Gateway/WSDL public URLs may change or stay fixed with clear routing rules.
 
-Không thay đồng thời mọi URI chỉ vì chúng có chuỗi `v1`: mỗi URI có vai trò khác nhau. Thay đổi bất kỳ một trong những giá trị thuộc hợp đồng đều cần regression test với client hiện tại.
+Do not change every URI simultaneously just because each contains `v1`: every URI plays a distinct role. Changing any contractual value requires regression testing against existing clients.
 
-## 12. `ReplyTo` và `FaultTo`: rủi ro khi server gọi ngược ra ngoài
+## 12. `ReplyTo` and `FaultTo`: Risks When the Server Calls Outbound
 
-Đối với `wsa:ReplyTo` hoặc `wsa:FaultTo` **không anonymous**, server có thể phải mở kết nối riêng để gửi response hoặc SOAP Fault tới endpoint do client khai báo:
+For **non-anonymous** `wsa:ReplyTo` or `wsa:FaultTo`, the server may need to open a separate connection to send the response or SOAP Fault to a client-declared endpoint:
 
 ~~~mermaid
 sequenceDiagram
@@ -853,16 +853,16 @@ sequenceDiagram
     participant S as Spring-WS Server
     participant R as Reply Endpoint
     C->>S: SOAP request (To, Action, ReplyTo=R)
-    Note over S: @Address kiểm tra To khi action mapping chọn
-    S-->>C: HTTP acknowledgment theo binding
+    Note over S: @Address checks To when action mapping selects
+    S-->>C: HTTP acknowledgment per binding
     S->>R: Out-of-band SOAP response
 ~~~
 
-Đây là sơ đồ **minh họa mô hình out-of-band**, không phải cam kết mọi Spring-WS application tự động gửi callback. Cần cấu hình `messageSenders` trên addressing endpoint mapping, transport và policy bảo mật phù hợp; không có sender/hợp đồng phù hợp thì phản hồi ngoài băng có thể không gửi được.
+This diagram **illustrates the out-of-band model**, not a guarantee that every Spring-WS application sends callbacks automatically. You must configure `messageSenders` on the addressing endpoint mapping, transport, and security policies; without suitable senders and contracts, out-of-band replies will fail to send.
 
-### 12.1. SSRF và phản hồi đến địa chỉ do đối tác cung cấp
+### 12.1. SSRF and Replying to Partner-Supplied Addresses
 
-Một attacker có thể đặt:
+An attacker could send:
 
 ~~~xml
 <wsa:FaultTo>
@@ -872,81 +872,81 @@ Một attacker có thể đặt:
 </wsa:FaultTo>
 ~~~
 
-Nếu server mở kết nối ra địa chỉ này mà không kiểm soát, có nguy cơ **Server-Side Request Forgery (SSRF)**. `@Address` đúng ở inbound request **không làm `FaultTo` an toàn**.
+If the server opens a connection to this address unchecked, it creates a **Server-Side Request Forgery (SSRF)** vulnerability. A valid `@Address` on the inbound request **does not make `FaultTo` safe**.
 
-Phòng vệ cần có:
+Required defenses:
 
-- Chỉ hỗ trợ out-of-band replies khi thật sự được hợp đồng yêu cầu.
-- Áp dụng **destination policy/allowlist** cho các host/URI callback được phép, kết hợp kiểm tra DNS/IP/port và scheme.
-- Chặn địa chỉ loopback, link-local, mạng nội bộ nhạy cảm và metadata endpoints, trừ trường hợp được thiết kế rõ, bảo vệ chặt.
-- Hạn chế redirects và kiểm tra lại đích sau DNS resolution khi thiết kế transport.
-- Bảo đảm **xác thực người gửi request trước khi thực hiện outbound callback/fault**.
-- Giới hạn timeout, kích thước message, concurrency và số lần retry callback.
-- Không đưa credential hoặc token của server vào endpoint do client cung cấp nếu policy không cho phép.
+- Enable out-of-band replies only when explicitly required by contract.
+- Enforce a **destination policy/allowlist** for allowed callback hosts/URIs, checking DNS/IP/port and scheme.
+- Block loopback, link-local, sensitive internal networks, and metadata endpoints unless explicitly designed and strictly guarded.
+- Restrict redirects and re-validate destinations after DNS resolution in transport design.
+- Ensure **requests are authenticated before executing outbound callbacks/faults**.
+- Bound callback timeouts, message sizes, concurrency, and retry counts.
+- Never include server credentials or tokens when contacting client-supplied endpoints unless permitted by policy.
 
-Các phiên bản Spring-WS mới có cơ chế `DestinationPolicy` trên message sender dùng out-of-band replies. **Hành vi mặc định và API cấu hình cần được kiểm tra theo phiên bản đang triển khai**; không mặc định một message sender bất kỳ đã an toàn trước URI do đối tác điều khiển.
+Recent Spring-WS releases provide a `DestinationPolicy` mechanism on message senders used for out-of-band replies. **Verify default behavior and configuration APIs for your deployed version**; never assume an arbitrary message sender is safe against partner-controlled URIs.
 
-### 12.2. WS-Security, SOAP Fault và callback order
+### 12.2. WS-Security, SOAP Faults, and Callback Order
 
-Nếu request chưa xác thực nhưng server đã gửi Fault tới địa chỉ `FaultTo` do client cung cấp, hệ thống có thể bị lợi dụng để phát request outbound. Do đó **thứ tự security và addressing interceptors quan trọng**. Hãy kiểm tra lớp WS-Security phù hợp phiên bản có chạy trước cơ chế out-of-band dispatch hay không và viết test âm tính.
+If a server sends a Fault to a client-supplied `FaultTo` address for an unauthenticated request, the system can be abused to generate outbound traffic. Thus **the ordering of security and addressing interceptors matters**. Verify that your version's WS-Security layer runs before out-of-band dispatch and write negative tests for it.
 
-Một WS-Security interceptor có thể kiểm tra token/chữ ký/timestamp, nhưng **điều đó không thay thế allowlist callback destination**. Ngay cả caller được xác thực vẫn có thể gửi URI callback không được phép.
+A WS-Security interceptor validates tokens, signatures, and timestamps, yet **does not replace a callback destination allowlist**. Even an authenticated caller could supply a disallowed callback URI.
 
-## 13. SOAP Fault khi địa chỉ không khớp
+## 13. SOAP Faults When the Address Mismatches
 
-Khi `wsa:Action` đúng nhưng `wsa:To` khác `@Address`, hãy phân biệt:
+When `wsa:Action` matches while `wsa:To` differs from `@Address`, distinguish:
 
-1. **Mapping không chọn endpoint** do điều kiện destination không khớp.
-2. **WS-Addressing processor báo lỗi protocol** do header thiếu/sai, tùy version/profile.
-3. **Một mapping khác được chọn** (nếu cấu hình cho phép).
-4. **Lỗi HTTP hoặc transport sớm hơn** (chưa đến addressing mapping).
+1. **Mapping selects no endpoint** because the destination constraint did not match.
+2. **WS-Addressing processor raises a protocol error** for missing/invalid headers, depending on version/profile.
+3. **Another mapping gets selected** (if permitted by configuration).
+4. **Earlier HTTP or transport failure** (before addressing mapping runs).
 
-Không thể khẳng định mọi trường hợp sai To đều trả cùng một Fault code như `wsa:DestinationUnreachable`. Phản hồi cụ thể phụ thuộc Spring-WS version, mapping chain, SOAP version và Fault resolver.
+You cannot assume every `To` mismatch produces the same Fault code such as `wsa:DestinationUnreachable`. Exact responses depend on the Spring-WS version, mapping chain, SOAP version, and Fault resolvers.
 
-### 13.1. Phân loại lỗi trong quá trình chẩn đoán
+### 13.1. Classifying Failures During Diagnosis
 
-| Triệu chứng | Nơi cần xem | Có thể liên quan `@Address`? |
+| Symptom | Where to look | Likely related to `@Address`? |
 | --- | --- | --- |
-| HTTP 404 từ gateway | Host/path/route | Thường chưa đến WS-Addressing mapping |
-| HTTP 415 | Content-Type hoặc SOAP binding | Không phải điều kiện To trực tiếp |
-| SOAP `VersionMismatch` | SOAP Envelope namespace | Không phải To |
-| Lỗi WS-Addressing header | MAP version/mustUnderstand/format | Có thể liên quan To/Action nhưng không chỉ `@Address` |
-| “No endpoint mapping found” | Action, To, mapping order và endpoint scan | **Có** |
-| SOAP Fault nghiệp vụ | Endpoint/Fault resolver | Có thể đã qua mapping thành công |
-| Không gửi được callback | `ReplyTo/FaultTo`, message sender, destination policy | Không phải điều kiện inbound `@Address` |
-| TLS handshake failure | Chứng chỉ/transport | Không phải To |
+| HTTP 404 from gateway | Host/path/route | Usually before WS-Addressing mapping |
+| HTTP 415 | Content-Type or SOAP binding | Not directly the `To` constraint |
+| SOAP `VersionMismatch` | SOAP Envelope namespace | Not `To` |
+| WS-Addressing header error | MAP version/`mustUnderstand`/format | May involve `To`/Action, not just `@Address` |
+| “No endpoint mapping found” | Action, `To`, mapping order, endpoint scan | **Yes** |
+| Business SOAP Fault | Endpoint/Fault resolver | Mapping likely succeeded already |
+| Callback delivery failure | `ReplyTo`/`FaultTo`, message sender, destination policy | Not the inbound `@Address` check |
+| TLS handshake failure | Certificates/transport | Not `To` |
 
-### 13.2. Fault Action và `RelatesTo`
+### 13.2. Fault Action and `RelatesTo`
 
-Với request có `wsa:MessageID`, response hoặc Fault có thể dùng `wsa:RelatesTo` để chỉ ra message gốc. `@Action(fault="...")` giúp mô tả WS-Addressing Fault Action mà method cung cấp qua hạ tầng tương ứng.
+For requests carrying `wsa:MessageID`, responses or Faults can use `wsa:RelatesTo` to reference the original message. `@Action(fault="...")` declares the WS-Addressing Fault Action provided by the method through the corresponding infrastructure.
 
-Tuy nhiên, **Fault Action không phải SOAP Fault code**:
+However, **Fault Action is not the SOAP Fault code**:
 
-- SOAP Fault Code: `Client/Server` (SOAP 1.1) hoặc `Sender/Receiver` (SOAP 1.2), v.v.
-- Fault Action: URI trong WS-Addressing Header.
-- Fault detail: XML nghiệp vụ có QName/structure theo XSD/WSDL.
+- SOAP Fault Code: `Client`/`Server` (SOAP 1.1) or `Sender`/`Receiver` (SOAP 1.2), etc.
+- Fault Action: URI inside the WS-Addressing Header.
+- Fault detail: business XML with QName/structure per XSD/WSDL.
 
-Không chỉ đổi `@Action.fault` rồi kỳ vọng `SoapFaultMappingExceptionResolver` tự tạo typed Fault detail. Ba phần phải được cấu hình/kiểm thử riêng.
+Do not change `@Action.fault` alone and expect `SoapFaultMappingExceptionResolver` to generate typed Fault details automatically. All three pieces must be configured and tested separately.
 
-### 13.3. Không tiết lộ topology qua Fault
+### 13.3. Do Not Leak Internal Topology via Faults
 
-Nếu To sai, Fault công khai không nên chép:
+If `To` is wrong, public Faults must never echo:
 
 ~~~text
 Internal target is http://orders-db:8080/admin
 ~~~
 
-hoặc stack trace, đường dẫn class Java và thông tin firewall. Trả mã lỗi theo contract và correlation ID, giữ cấu hình topology trong log nội bộ được bảo vệ.
+or stack traces, Java class paths, or firewall details. Return contractual error codes and a correlation ID, keeping topology details inside protected internal logs.
 
-## 14. Kiểm thử `@Address` bằng cùng một HTTP URL và hai giá trị `To`
+## 14. Testing `@Address` with One HTTP URL and Two `To` Values
 
-Đây là bài kiểm tra có sức phân biệt cao nhất:
+This is the highest-signal isolation test:
 
-- **Giữ nguyên** HTTP URL, HTTP method, SOAP version, Action và Body.
-- **Chỉ đổi** giá trị `wsa:To`.
-- Quan sát endpoint mapping nào chọn method, có SOAP Fault hay không, và nghiệp vụ có chạy không.
+- **Keep constant** the HTTP URL, HTTP method, SOAP version, Action, and Body.
+- **Change only** `wsa:To`.
+- Observe which endpoint mapping selects the method, whether a SOAP Fault occurs, and whether business logic executes.
 
-### 14.1. Tệp `valid-to.xml`
+### 14.1. File `valid-to.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -970,21 +970,21 @@ hoặc stack trace, đường dẫn class Java và thông tin firewall. Trả m�
 </env:Envelope>
 ~~~
 
-Với endpoint `@Action("urn:example:orders:v1:GetOrder")` và `@Address("https://services.example.test/soap/orders/v1")`, message có giá trị **Action và To phù hợp**. Nếu application context, servlet, security và SOAP version đã đúng, addressing mapping có cơ sở chọn method.
+With endpoint `@Action("urn:example:orders:v1:GetOrder")` and `@Address("https://services.example.test/soap/orders/v1")`, the message has **matching Action and `To`**. When application context, servlet, security, and SOAP version are valid, addressing mapping has what it needs to select the method.
 
-### 14.2. Tệp `wrong-to.xml`
+### 14.2. File `wrong-to.xml`
 
-Chỉ thay:
+Change only:
 
 ~~~xml
 <wsa:To env:mustUnderstand="true">https://api.example.test/partner/orders</wsa:To>
 ~~~
 
-Action và Body giữ nguyên. Với `AnnotationActionEndpointMapping`, To không khớp điều kiện `@Address`; nếu không có mapping fallback, request có thể không được chọn vào handler dự kiến.
+Keep Action and Body identical. With `AnnotationActionEndpointMapping`, `To` fails the `@Address` constraint; if no fallback mapping exists, the request will not be routed to the intended handler.
 
-**Không** khẳng định HTTP response luôn là 404 hay một SOAP Fault code cố định. Kết quả cần quan sát tại runtime; điều bắt buộc là method không bị gọi **thông qua addressing mapping không khớp**.
+**Do not** assume the HTTP response is always 404 or a fixed SOAP Fault code. Observe exact behavior at runtime; the mandatory invariant is that the method is not invoked **through a mismatched addressing mapping**.
 
-### 14.3. Gửi vào cùng SOAP servlet bằng `curl`
+### 14.3. Posting to the Same SOAP Servlet via `curl`
 
 ~~~bash
 curl -i -X POST "http://localhost:8080/ws/orders" \
@@ -998,61 +998,61 @@ curl -i -X POST "http://localhost:8080/ws/orders" \
   --data-binary @wrong-to.xml
 ~~~
 
-Đây là lệnh **hướng dẫn thực hành**, không phải kết quả test đã thực thi. Nó giả định server lắng nghe `localhost:8080`, có servlet path `/ws/*` và `SoapMessageFactory` hỗ trợ SOAP 1.2. Nếu server chỉ hỗ trợ SOAP 1.1, đổi Envelope, Content-Type và SOAPAction theo binding thật trước khi thử. Trên Windows PowerShell có thể dùng `curl.exe` nếu `curl` bị ánh xạ thành lệnh khác.
+These are **hands-on guide commands**, not executed test output. They assume a server listening on `localhost:8080` with servlet path `/ws/*` and a `SoapMessageFactory` configured for SOAP 1.2. If the server supports only SOAP 1.1, switch the Envelope, `Content-Type`, and `SOAPAction` to match the real binding first. On Windows PowerShell, use `curl.exe` if `curl` is aliased.
 
-Tại sao HTTP local và To public logic vẫn có thể dùng trong test? Vì `To` là **địa chỉ trong SOAP Header**, còn HTTP URL đưa request tới server thử nghiệm. Tuy nhiên server vẫn có thể triển khai kiểm tra bổ sung ràng buộc transport URL với To; khi đó cần đưa vào expected behavior của bài kiểm thử.
+Why can local HTTP and a public logical `To` work in the test? Because `To` is an **address inside the SOAP Header**, while the HTTP URL delivers the request to the test server. However, servers may enforce extra rules binding transport URL to `To`; include any such rules in expected test behavior.
 
-### 14.4. Ma trận routing theo từng trường
+### 14.4. Field-by-Field Routing Matrix
 
-| HTTP URL | `wsa:Action` | `wsa:To` | Payload QName | Kỳ vọng khi chỉ dùng Action+Address mapping |
+| HTTP URL | `wsa:Action` | `wsa:To` | Payload QName | Expected when using only Action+Address mapping |
 | --- | --- | --- | --- | --- |
-| Đúng servlet | Đúng | Đúng | Đúng | Chọn endpoint, sau đó xử lý/validate payload |
-| Đúng servlet | Đúng | Sai | Đúng | Không chọn method này qua addressing mapping |
-| Đúng servlet | Sai | Đúng | Đúng | Không chọn method này qua addressing mapping |
-| Đúng servlet | Đúng | Thiếu | Đúng | Không được giả định khớp; kiểm tra protocol/mapping |
-| Đúng servlet | Thiếu | Đúng | Đúng | Không đủ Action để map method theo `@Action` |
-| Sai servlet | Đúng | Đúng | Đúng | Thường thất bại tại HTTP/servlet, trước addressing mapping |
-| Đúng servlet | Đúng | Đúng | Sai | Có thể chọn method theo Action rồi payload validation/JAXB thất bại |
-| Đúng servlet | Đúng | Đúng | Đúng nhưng sai child field | Endpoint mapping có thể thành công; XSD validation phải chặn cấu trúc sai |
-| Đúng servlet | Đúng | Đúng | Đúng, WS-Security sai | Security policy phải từ chối độc lập với routing |
+| Right servlet | Right | Right | Right | Endpoint selected, then payload processed/validated |
+| Right servlet | Right | Wrong | Right | Not selected by addressing mapping |
+| Right servlet | Wrong | Right | Right | Not selected by addressing mapping |
+| Right servlet | Right | Missing | Right | Never assume match; verify protocol/mapping behavior |
+| Right servlet | Missing | Right | Right | Insufficient Action to map method via `@Action` |
+| Wrong servlet | Right | Right | Right | Typically fails at HTTP/servlet before addressing mapping |
+| Right servlet | Right | Right | Wrong | May select method by Action, then payload validation/JAXB fails |
+| Right servlet | Right | Right | Right, bad child field | Endpoint mapping may succeed; XSD validation must block invalid structure |
+| Right servlet | Right | Right | Right, bad WS-Security | Security policy must reject independently of routing |
 
-Kỳ vọng chỉ áp dụng **khi không có mapping strategy khác can thiệp trước** và không có cấu hình fallback khác. Hãy thêm ma trận riêng cho profile WS-Addressing/WS-Security và SOAP version của đối tác.
+These expectations apply **when no other mapping strategy intervenes earlier** and no fallback configuration exists. Build an explicit matrix for your partner's WS-Addressing/WS-Security profile and SOAP version.
 
-## 15. Kiểm thử Spring-WS ở cấp application context
+## 15. Testing Spring-WS at the Application Context Level
 
-`MockWebServiceClient` có thể kiểm thử đường endpoint mapping/interceptor trong Spring context mà không khởi động HTTP listener. Đối với `@Address`, test phải gửi **SOAP Header thực sự có wsa:To/wsa:Action**, không chỉ `withPayload(...)`.
+`MockWebServiceClient` tests endpoint mappings and interceptors inside the Spring context without starting an HTTP listener. For `@Address`, tests must send **real SOAP Headers containing `wsa:To`/`wsa:Action`**, not merely `withPayload(...)`.
 
-Một test kế hoạch:
+A test plan:
 
 ~~~text
 Given:
-  - Context có @EnableWs, @Endpoint, @Address và @Action.
-  - Không có mapping thứ hai chọn GetOrderRequest trước.
+  - Context has @EnableWs, @Endpoint, @Address, and @Action.
+  - No secondary mapping selects GetOrderRequest earlier.
 
 When:
-  - Gửi SOAP Envelope với To đúng + Action đúng.
+  - Send SOAP Envelope with right To + right Action.
 Then:
-  - Handler GetOrder được gọi đúng một lần.
+  - GetOrder handler is called exactly once.
 
 When:
-  - Gửi Envelope có To sai, giữ Action và Body.
+  - Send Envelope with wrong To, keeping Action and Body.
 Then:
-  - Handler GetOrder không được gọi qua addressing mapping.
+  - GetOrder handler is not called via addressing mapping.
 
 When:
-  - Gửi To đúng + Action sai.
+  - Send right To + wrong Action.
 Then:
-  - Handler GetOrder không được chọn qua Action mapping.
+  - GetOrder handler is not selected via Action mapping.
 ~~~
 
-Để làm được vậy, có thể dùng `MockWebServiceClient` cùng `RequestCreator` tùy chỉnh có khả năng tạo SOAP message với Header hoặc dùng HTTP integration test gửi Envelope hoàn chỉnh. **Một test chỉ kiểm tra bean `OrderAddressingEndpoint` tồn tại không chứng minh `@Address` đã được áp dụng.**
+Use `MockWebServiceClient` with a custom `RequestCreator` constructing a SOAP message with Headers, or an HTTP integration test sending complete Envelopes. **A test checking only that the `OrderAddressingEndpoint` bean exists does not prove `@Address` is enforced.**
 
-### 15.1. Client-side mock không tương đương server-side mock
+### 15.1. Client-Side Mock Is Not Equivalent to Server-Side Mock
 
-- `MockWebServiceClient`: kiểm thử endpoint, mapping, interceptor ở phía **server**.
-- `MockWebServiceServer`: kiểm thử request được `WebServiceTemplate` tạo ở phía **client** và phản hồi được mock.
+- `MockWebServiceClient`: tests endpoints, mappings, and interceptors on the **server** side.
+- `MockWebServiceServer`: tests requests built by `WebServiceTemplate` on the **client** side with mocked responses.
 
-Với `ActionCallback`, phía client cần test rằng message gửi đi có:
+With `ActionCallback`, client tests should verify the outbound message contains:
 
 ~~~text
 WS-Addressing namespace = 2005/08
@@ -1061,99 +1061,99 @@ Action = urn:example:orders:v1:GetOrder
 Body   = {urn:example:orders:v1}GetOrderRequest
 ~~~
 
-Khi chỉ gọi `new ActionCallback(action)`, test phải kiểm tra To mặc định **bằng URI transport**; sau đó thay bằng constructor có To rõ ràng để xác nhận khác biệt.
+When calling `new ActionCallback(action)` alone, test that default `To` **equals the transport URI**; then switch to the explicit-`To` constructor to verify the difference.
 
-### 15.2. Kiểm thử qua HTTP(S) thực
+### 15.2. Testing Over Real HTTP(S)
 
-Mock thường không bao phủ:
+Mocks generally do not cover:
 
-- Public host/path và proxy rewrite.
-- TLS/mTLS, truststore, hostname verification.
-- HTTP status, content type và behavior của gateway.
-- Kết nối outbound tới ReplyTo/FaultTo.
-- Cơ chế giới hạn outbound destinations và chống SSRF.
+- Public host/path and proxy rewrites.
+- TLS/mTLS, truststores, and hostname verification.
+- HTTP status codes, content types, and gateway behavior.
+- Outbound connections to `ReplyTo`/`FaultTo`.
+- Outbound destination limits and SSRF protections.
 
-Vì vậy cần **ít nhất một bài thử tích hợp qua endpoint public** trong staging khi làm việc với đối tác. Tải WSDL công khai, ghi lại `soap:address`, gửi request có Header theo policy và xác minh handler/response.
+Run **at least one integration test through the public staging endpoint** when onboarding a partner. Fetch the public WSDL, record `soap:address`, send a policy-compliant request with Headers, and verify the handler and response.
 
-## 16. Bảo mật: xác minh `To` không đồng nghĩa cấp quyền
+## 16. Security: Verifying `To` Does Not Grant Authorization
 
-Một attacker có thể gửi:
+An attacker can send:
 
 ~~~xml
 <wsa:To>https://services.example.test/soap/orders/v1</wsa:To>
 <wsa:Action>urn:example:orders:v1:CancelOrder</wsa:Action>
 ~~~
 
-Khi các giá trị này đúng, `@Address`/`@Action` giúp chọn operation nhưng **không xác nhận attacker là ai**. Không được suy từ To rằng client thuộc tenant hợp lệ hoặc có quyền hủy đơn.
+When these match, `@Address`/`@Action` select the operation, yet **do not identify the attacker**. Never infer from `To` that the client belongs to a valid tenant or is authorized to cancel an order.
 
-Các lớp bảo vệ nên có:
+Protective layers to enforce:
 
-1. **Authentication**: kiểm tra HTTP credentials, mTLS hoặc WS-Security identity phù hợp.
-2. **Message integrity**: nếu policy yêu cầu, xác minh chữ ký trên các Header/Body có ảnh hưởng tới routing và nghiệp vụ.
-3. **Authorization**: kiểm tra danh tính được phép gọi operation và truy cập orderId cụ thể.
-4. **XSD validation**: kiểm tra XML Body đúng contract, không thay authentication.
-5. **Replay/idempotency**: kiểm tra MessageID/token timestamp và khóa giao dịch để tránh xử lý trùng.
-6. **Transport policy**: kiểm tra URL/host/path, certificate và outbound callback destination.
+1. **Authentication**: verify HTTP credentials, mTLS, or WS-Security identity as required.
+2. **Message integrity**: when required by policy, verify signatures covering routing- and business-critical Headers/Body.
+3. **Authorization**: verify the authenticated identity may invoke the operation and access that specific `orderId`.
+4. **XSD validation**: validate XML Body against contract; never a substitute for authentication.
+5. **Replay/idempotency**: enforce MessageID/timestamp checks and transaction keys to prevent duplicate execution.
+6. **Transport policy**: validate URL/host/path, certificates, and outbound callback destinations.
 
-**Một `To` nằm trong SOAP Header chưa được ký là dữ liệu có thể bị giả mạo.** Ngay cả khi To được ký hợp lệ, ứng dụng vẫn phải kiểm tra **quyền** của danh tính đã ký đối với operation và tài nguyên.
+**An unsigned `To` in a SOAP Header can be spoofed.** Even when `To` is validly signed, the application must still check the signed identity's **permissions** for the operation and resource.
 
-### 16.1. Phân quyền theo tenant
+### 16.1. Tenant Authorization
 
-Giả sử tenant A và B cùng gửi request tới một HTTP endpoint nhưng đặt To khác:
+Suppose tenants A and B post to the same HTTP endpoint using different `To` values:
 
 ~~~text
 Tenant A To = urn:example:orders:tenant:A
 Tenant B To = urn:example:orders:tenant:B
 ~~~
 
-`@Address` có thể mô tả một địa chỉ logic, nhưng **không thể thay thế phép đối chiếu tenant ID với authenticated principal**. Nếu tenant A biết URI của tenant B, việc tự viết To của B không được cấp quyền truy cập dữ liệu B.
+`@Address` can express a logical destination, yet **cannot replace verifying tenant ID against the authenticated principal**. If tenant A guesses tenant B's URI, putting B's `To` must never grant access to B's data.
 
-Nếu dùng custom tenant routing dựa trên WS-Addressing, cần kiểm tra:
+If implementing custom tenant routing using WS-Addressing, verify:
 
-- Principal thực sự là ai, đến từ certificate/token nào?
-- Principal được phép dùng To/Action nào?
-- Body có tham chiếu order/tenant đúng quyền không?
-- Header To có được bảo vệ khỏi sửa đổi theo policy không?
-- Khi không có mapping hoặc không khớp, có lộ thông tin tenant khác không?
+- Who is the actual principal from certificate/token?
+- Which `To`/Action values is that principal allowed to use?
+- Does the Body reference an order/tenant matching those permissions?
+- Is the `To` header protected against tampering per policy?
+- When no mapping matches, is information about other tenants withheld?
 
-### 16.2. XXE, XML Security và xử lý header
+### 16.2. XXE, XML Security, and Header Processing
 
-WS-Addressing là một phần SOAP Header; framework vẫn phải parse XML. Việc dùng `@Address` không bảo vệ hệ thống khỏi:
+WS-Addressing lives inside the SOAP Header; the framework still parses XML. Using `@Address` does not protect against:
 
-- XML External Entity/DTD.
-- Payload quá lớn hoặc cấu trúc XML cực sâu.
-- Lỗi schema validation.
-- SOAP Header `mustUnderstand` không được xử lý.
-- SOAP version hoặc namespace addressing không phù hợp.
+- XML External Entities / DTDs.
+- Oversized payloads or deeply nested XML structures.
+- Schema validation failures.
+- Unhandled SOAP `mustUnderstand` headers.
+- Mismatched SOAP versions or addressing namespaces.
 
-Hãy harden parser/message factory, cấu hình giới hạn tài nguyên và kiểm thử input độc hại **trước** khi dựa vào endpoint mapping để xử lý.
+Harden parsers/message factories, configure resource limits, and test malicious inputs **before** relying on endpoint mapping.
 
-## 17. Chẩn đoán tình huống “To đúng mà vẫn không map”
+## 17. Diagnosing “To Is Right, Yet Still Does Not Map”
 
-Đặt câu hỏi theo thứ tự từ ngoài vào trong:
+Work from outside in:
 
-1. **HTTP:** request có đến đúng SOAP servlet hay bị gateway/Servlet container trả 404?
-2. **SOAP:** Envelope là SOAP 1.1 hay 1.2, Content-Type tương thích không?
-3. **WS-Addressing version:** namespace `wsa` có thuộc phiên bản server hỗ trợ?
-4. **Action:** giá trị thực tế có khớp `@Action.value` trên method?
-5. **To:** destination có khớp `@Address.value` trên class?
-6. **Mapping order:** `@PayloadRoot` hoặc `@SoapAction` có chọn handler trước không?
-7. **Component scan:** `@Endpoint`/`@EnableWs` có nằm trong đúng Spring context?
-8. **Security:** SOAP Header có được xác minh và có interceptor chặn trước khi gọi method?
-9. **Payload:** QName và dữ liệu có hợp XSD/JAXB không?
-10. **Response:** lỗi xảy ra khi xử lý nghiệp vụ, tạo Fault hay gửi ReplyTo/FaultTo?
+1. **HTTP:** did the request reach the right SOAP servlet, or did a gateway/servlet container return 404?
+2. **SOAP:** is the Envelope SOAP 1.1 or 1.2, and does `Content-Type` match?
+3. **WS-Addressing version:** does the `wsa` namespace match a server-supported version?
+4. **Action:** does the actual value match `@Action.value` on the method?
+5. **To:** does the destination match `@Address.value` on the class?
+6. **Mapping order:** did `@PayloadRoot` or `@SoapAction` select a handler earlier?
+7. **Component scan:** are `@Endpoint` and `@EnableWs` in the right Spring context?
+8. **Security:** were SOAP Headers verified, and did an interceptor block before method invocation?
+9. **Payload:** do QName and data pass XSD/JAXB?
+10. **Response:** did the failure occur during business execution, Fault creation, or `ReplyTo`/`FaultTo` delivery?
 
-### 17.1. Những thông tin nên ghi log
+### 17.1. What to Log
 
-Trong môi trường cho phép observability, ghi:
+In observability-enabled environments, log:
 
 ~~~text
 correlationId
-messageId (đã kiểm soát/giới hạn)
-httpHostAndPath (được làm sạch)
+messageId (validated/bounded)
+httpHostAndPath (sanitized)
 soapVersion
 addressingVersion
-wsaTo (được lọc/giới hạn)
+wsaTo (filtered/bounded)
 wsaAction
 payloadQName
 endpointMappingName
@@ -1162,17 +1162,17 @@ faultCode / errorCategory
 elapsedMillis
 ~~~
 
-Không log mặc định toàn bộ SOAP Header/Body: chúng có thể chứa UsernameToken, chữ ký, PII và dữ liệu thanh toán. Thông tin `wsa:ReplyTo` hoặc `FaultTo` do client gửi cũng phải được xử lý như dữ liệu không tin cậy trước khi ghi log hoặc đưa vào metrics label.
+Do not log full SOAP Headers/Bodies by default: they may contain `UsernameToken`, signatures, PII, and payment data. Client-supplied `wsa:ReplyTo` or `FaultTo` must also be sanitized as untrusted input before logging or emitting as metric labels.
 
-### 17.2. Một phép thử có tính quyết định
+### 17.2. A Decisive Isolation Test
 
-Nếu cùng HTTP URL và cùng SOAP Body nhưng **đổi duy nhất To** khiến handler chạy hoặc không chạy, và đã loại trừ các mapping khác, đó là bằng chứng tốt rằng điều kiện `@Address` đang tham gia routing.
+If keeping the HTTP URL and SOAP Body identical while **changing only `To`** toggles whether the handler runs—and other mappings have been ruled out—that is strong evidence `@Address` is participating in routing.
 
-Nếu cả To đúng lẫn To sai đều thành công, **không vội xóa @Address**. Hãy kiểm tra thứ tự `EndpointMapping` và khả năng `@PayloadRoot` được chọn trước, hoặc có endpoint fallback.
+If both valid `To` and invalid `To` succeed, **do not hastily remove `@Address`**. Check `EndpointMapping` precedence to see whether `@PayloadRoot` or a fallback endpoint is matching first.
 
-## 18. Bài tập tình huống: gateway đổi host sau triển khai
+## 18. Case Study: Gateway Host Migration After Deployment
 
-Hệ thống ban đầu chạy:
+The system initially runs with:
 
 ~~~text
 Public URL:
@@ -1185,7 +1185,7 @@ Client:
   ActionCallback("urn:example:orders:v1:GetOrder")
 ~~~
 
-Sau khi triển khai gateway mới:
+After deploying a new gateway:
 
 ~~~text
 New public URL:
@@ -1194,90 +1194,87 @@ New public URL:
 New upstream:
   http://orders:8080/ws/orders
 
-@Address trên server:
-  vẫn là https://service.example.test/soap/orders
+@Address on server:
+  still https://service.example.test/soap/orders
 ~~~
 
-Client cập nhật HTTP URI sang `https://api.example.test/partners/orders` nhưng không thay callback. Server bắt đầu báo không tìm thấy endpoint cho một số request.
+The client updates its HTTP URI to `https://api.example.test/partners/orders` without changing the callback. The server begins reporting no endpoint found for some requests.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Client `ActionCallback(action)` mặc định lấy To từ đâu?
-2. `@Address` đang so sánh với URI upstream nội bộ hay HTTP public URL mới?
-3. Có bắt buộc đổi `@Address` thành URL gateway mới không?
-4. Nếu muốn giữ To logic cũ, client phải làm gì?
-5. Vì sao request không có `wsa:Action` có thể không được chọn dù Body hợp XSD?
-6. Nếu endpoint có cả `@PayloadRoot` và `@Action`, tại sao một số request vẫn thành công khi To sai?
-7. Có thể dùng `@Address` thay authorization của tenant không?
+1. Where does the client's `ActionCallback(action)` get `To` by default?
+2. Is `@Address` comparing against the internal upstream URI or the new public HTTP URL?
+3. Is it mandatory to change `@Address` to the new gateway URL?
+4. If the old logical `To` is kept, what must the client do?
+5. Why can a request without `wsa:Action` fail selection even with an XSD-valid Body?
+6. If the endpoint has both `@PayloadRoot` and `@Action`, why might some requests still succeed when `To` is wrong?
+7. Can `@Address` replace tenant authorization?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Mặc định lấy To từ URI kết nối khi dùng callback constructor chỉ có Action.
-2. Điều kiện `@Address` kiểm tra destination trong WS-Addressing message, thường từ `wsa:To`, không trực tiếp kiểm tra URL upstream.
-3. **Không bắt buộc.** Có thể giữ một địa chỉ logic ổn định nếu contract/policy được thống nhất.
-4. Dùng `ActionCallback(action, Addressing10, explicitTo)` với To đã được công bố; vẫn kết nối tới HTTP public URL mới.
-5. `AnnotationActionEndpointMapping` cần `Action` để map method, nếu không có mapping khác thì root QName một mình không chọn `@Action`.
-6. `PayloadRootAnnotationMethodEndpointMapping` có thể chọn handler trước, do thứ tự mapping mặc định.
-7. **Không.** To có thể bị giả mạo nếu không được xác thực/tin cậy; vẫn phải authn/authz và bảo vệ signed parts.
+1. By default, it takes `To` from the connection URI when using the Action-only constructor.
+2. `@Address` compares against the destination inside the WS-Addressing message, typically `wsa:To`, not directly the upstream URL.
+3. **Not mandatory.** You can keep a stable logical address if agreed in contract/policy.
+4. Use `ActionCallback(action, Addressing10, explicitTo)` with the published `To` while still connecting to the new public HTTP URL.
+5. `AnnotationActionEndpointMapping` requires `Action` to map methods; without another mapping, root QName alone will not select `@Action`.
+6. `PayloadRootAnnotationMethodEndpointMapping` can select the handler first due to default mapping order.
+7. **No.** `To` can be spoofed unless authenticated and integrity-verified; authentication, authorization, and signed-part protection are still required.
 
-### 18.1. Bài thực hành
+### 18.1. Hands-On Exercise
 
-Tạo endpoint `@Endpoint`/`@Address`/`@Action` cùng XSD `GetOrderRequest`. Viết hai client calls tới cùng một HTTP URI:
+Create an `@Endpoint`/`@Address`/`@Action` endpoint with the `GetOrderRequest` XSD. Write two client calls to the same HTTP URI:
 
-- Callback 1 dùng constructor chỉ nhận `Action`.
-- Callback 2 dùng constructor với `Action`, `Addressing10` và `To` tường minh.
+- Callback 1 uses the constructor taking only `Action`.
+- Callback 2 uses the constructor taking `Action`, `Addressing10`, and explicit `To`.
 
-Trước tiên đặt `@Address` trùng HTTP URI, sau đó đổi thành logical URI khác và ghi nhận:
+First set `@Address` to match the HTTP URI, then change it to a different logical URI and record:
 
-1. `wsa:To` mà client gửi thực tế.
-2. Mapping nào đã chọn handler.
-3. SOAP Fault/HTTP status khi To không khớp.
-4. Sự khác biệt khi thêm `@PayloadRoot` vào method.
-5. XML Body có đúng XSD và SOAP version không.
-6. Kết quả khi client gửi URI To khác một dấu `/`.
+1. The actual `wsa:To` emitted by the client.
+2. Which mapping selected the handler.
+3. SOAP Fault / HTTP status when `To` mismatches.
+4. The effect of adding `@PayloadRoot` to the method.
+5. Whether the XML Body satisfies XSD and SOAP version.
+6. What happens when the client sends a `To` URI differing by a single trailing `/`.
 
-**Tiêu chí đạt:** giải thích được vì sao HTTP URL đúng không đồng nghĩa To đúng, biết chọn client callback để sửa đúng tầng và không coi `@Address` là cơ chế phân quyền.
+**Success criteria:** explain why a right HTTP URL does not guarantee a right `To`, select the right client callback to fix the proper layer, and avoid treating `@Address` as an authorization mechanism.
 
-## 19. Checklist đưa WS-Addressing `@Address` vào production
+## 19. Production Checklist for WS-Addressing `@Address`
 
-1. **Contract:** xác định địa chỉ To logic và Action URI được công bố chính thức.
-2. **WSDL/XSD:** kiểm tra transport `soap:address` và QName payload; không trộn ba ý nghĩa URI.
-3. **Server:** `@Address` đặt trên class, `@Action` đặt trên method, `@EnableWs` được nạp đúng context.
-4. **EndpointMappings:** kiểm tra `PayloadRoot`, `SoapAction`, `AnnotationAction` order; không để mapping khác vô tình bypass điều kiện To.
-5. **Client:** dùng `ActionCallback` đúng AddressingVersion và explicit To khi public transport URI khác logical destination.
-6. **WS-Addressing version:** kiểm tra namespace 2005/08 hoặc 2004/08 đúng hợp đồng.
-7. **SOAP version:** SOAP Envelope, Content-Type và action binding đồng bộ.
-8. **Security:** xác minh signed To/Action theo policy, authentication và authorization từng operation.
-9. **Outbound callbacks:** giới hạn ReplyTo/FaultTo bằng destination policy, không mở SSRF.
-10. **Fault:** phân biệt WS-Addressing protocol lỗi, endpoint mapping lỗi và nghiệp vụ lỗi; kiểm tra Fault Action/RelatesTo.
-11. **Gateway:** kiểm tra host/path rewrite và WSDL public được tải qua đúng địa chỉ của đối tác.
-12. **Multi-tenancy:** không dùng To như identity; không giả định Action trùng được dispatch theo To tự động.
-13. **Logging:** correlation ID và MAP metadata được làm sạch; không log token hoặc SOAP Body nhạy cảm.
-14. **Tests:** thực hiện ca To đúng/sai, Action đúng/sai, mapping khác, SOAP versions và WS-Security.
-15. **Interoperability:** thử với client implementation thực tế của đối tác, không chỉ unit tests Java.
+1. **Contract:** confirm the officially published logical `To` and Action URIs.
+2. **WSDL/XSD:** verify transport `soap:address` and payload QNames; do not conflate the three URI roles.
+3. **Server:** `@Address` on class, `@Action` on method, `@EnableWs` loaded in the right context.
+4. **EndpointMappings:** inspect `PayloadRoot`, `SoapAction`, and `AnnotationAction` ordering; prevent another mapping from accidentally bypassing `To`.
+5. **Client:** use `ActionCallback` with the right `AddressingVersion` and explicit `To` whenever the public transport URI differs from the logical destination.
+6. **WS-Addressing version:** verify 2005/08 or 2004/08 namespace matches the contract.
+7. **SOAP version:** align SOAP Envelope, `Content-Type`, and action bindings.
+8. **Security:** verify signed `To`/Action per policy, authentication, and per-operation authorization.
+9. **Outbound callbacks:** restrict `ReplyTo`/`FaultTo` with a destination policy; prevent SSRF.
+10. **Faults:** distinguish WS-Addressing protocol errors, endpoint mapping errors, and business errors; check Fault Action and `RelatesTo`.
+11. **Gateway:** test host/path rewrites and confirm public WSDLs load at partner-facing addresses.
+12. **Multi-tenancy:** never treat `To` as identity; never assume duplicate Actions dispatch automatically by `To`.
+13. **Logging:** sanitize correlation IDs and MAP metadata; never log tokens or sensitive SOAP Bodies.
+14. **Tests:** cover right/wrong `To`, right/wrong Action, competing mappings, SOAP versions, and WS-Security.
+15. **Interoperability:** test with the partner's real client implementation, not just Java unit tests.
 
-## 20. Tóm tắt
+## 20. Summary
 
-- **`@Address`** thuộc package `org.springframework.ws.soap.addressing.server.annotation`, đặt trên **lớp endpoint**, để ràng buộc **destination (`wsa:To`)** khi `AnnotationActionEndpointMapping` xử lý.
-- **`@Action`** đặt trên **method**, chọn operation theo WS-Addressing Action; có thể mô tả thêm Action cho response/fault.
-- **`@Address` không tạo HTTP route, không sửa `soap:address` WSDL và không so sánh `ReplyTo`/`FaultTo`.**
-- `ActionCallback` phía client mặc định có thể lấy `To` từ URI kết nối; khi transport URL qua gateway khác địa chỉ logic của `@Address`, hãy **khai báo To tường minh** và kiểm thử Header thực tế.
-- **Mapping precedence rất quan trọng**: khi `@PayloadRoot` hoặc `@SoapAction` chọn handler trước, điều kiện `@Address` của WS-Addressing mapping có thể không được áp dụng.
-- **Không dùng `@Address` làm authorization**: To chỉ là dữ liệu SOAP Header, phải có authentication, signature/integrity và quyền nghiệp vụ.
-- **Không đồng nhất To với ReplyTo/FaultTo**: callback bất đồng bộ cần message sender, policy đích an toàn và kiểm soát SSRF.
-- **SOAP 1.1/1.2, WS-Addressing versions, XSD/WSDL, JAXB, SOAP Fault và WS-Security** phải được cấu hình/kiểm thử phù hợp nhau.
-- Khi chẩn đoán, giữ nguyên HTTP URL và Body, chỉ đổi `wsa:To` là cách hiệu quả để chứng minh điều kiện destination đang được áp dụng.
+- **`@Address`** belongs to `org.springframework.ws.soap.addressing.server.annotation`, sits on the **endpoint class**, and constrains the **destination (`wsa:To`)** when `AnnotationActionEndpointMapping` handles the request.
+- **`@Action`** sits on **methods**, selects operations by WS-Addressing Action, and can also declare Actions for responses and faults.
+- **`@Address` does not create HTTP routes, edit WSDL `soap:address`, or check `ReplyTo`/`FaultTo`.**
+- Client `ActionCallback` may default `To` to the connection URI; when a gateway's transport URL differs from `@Address`'s logical target, **specify `To` explicitly** and inspect actual wire Headers.
+- **Mapping precedence matters**: if `@PayloadRoot` or `@SoapAction` selects a handler earlier, the WS-Addressing mapping's `@Address` constraint may not run.
+- **Never use `@Address` as authorization**: `To` is SOAP Header data requiring authentication, signature/integrity verification, and business permission checks.
+- **Never confuse `To` with `ReplyTo`/`FaultTo`**: asynchronous callbacks require message senders, safe destination policies, and SSRF controls.
+- **SOAP 1.1/1.2, WS-Addressing versions, XSD/WSDL, JAXB, SOAP Faults, and WS-Security** must all be configured and tested consistently.
+- When diagnosing, keeping HTTP URL and Body constant while varying only `wsa:To` is an effective way to prove the destination constraint is active.
 
-## 21. Tài liệu tham khảo kỹ thuật
+## 21. Technical References
 
-- [Spring Web Services Reference — WS-Addressing và AnnotationActionEndpointMapping](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): cách Action/To tham gia endpoint mapping, xử lý phản hồi ngoài băng và kiểm thử.
-- [Javadoc `@Address`](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/addressing/server/annotation/Address.html): annotation đặt trên class và so sánh với incoming destination.
-- [Javadoc `@Action`](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/addressing/server/annotation/Action.html): Action cho request, output và fault.
-- [Javadoc `AnnotationActionEndpointMapping`](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/addressing/server/AnnotationActionEndpointMapping.html): mapping theo Action và ràng buộc Address.
-- [Javadoc `ActionCallback`](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/addressing/client/ActionCallback.html): constructor Action/AddressingVersion/To, ReplyTo, FaultTo và MessageID.
-- [Javadoc `WsConfigurationSupport`](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/config/annotation/WsConfigurationSupport.html): các EndpointMapping mặc định trong Java configuration và thứ tự của chúng.
+- [Spring Web Services Reference — WS-Addressing and AnnotationActionEndpointMapping](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): how Action/`To` participate in endpoint mapping, out-of-band reply handling, and testing.
+- [Javadoc `@Address`](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/addressing/server/annotation/Address.html): class-level annotation matching against incoming destination.
+- [Javadoc `@Action`](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/addressing/server/annotation/Action.html): Actions for request, output, and fault.
+- [Javadoc `AnnotationActionEndpointMapping`](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/addressing/server/AnnotationActionEndpointMapping.html): Action mapping and Address constraint.
+- [Javadoc `ActionCallback`](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/addressing/client/ActionCallback.html): Action/`AddressingVersion`/`To` constructors, `ReplyTo`, `FaultTo`, and `MessageID`.
+- [Javadoc `WsConfigurationSupport`](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/config/annotation/WsConfigurationSupport.html): default EndpointMappings in Java configuration and their precedence.
 
-Các liên kết trên là tài liệu tham khảo API/thiết kế; **đối chiếu phiên bản Spring-WS/Spring Boot cụ thể** của dự án khi triển khai, vì khả năng cấu hình, bảo vệ callback và behavior của message sender có thể thay đổi giữa các thế hệ.
-
-
-
+These links serve as API/design references; **verify against your project's exact Spring-WS/Spring Boot version** when implementing, as configuration options, callback protections, and message sender behavior can evolve across releases.

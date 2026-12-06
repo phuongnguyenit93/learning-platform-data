@@ -1,23 +1,23 @@
-# Audit log khác access log và log chẩn đoán như thế nào
+# How Audit Logs Differ from Access Logs and Diagnostic Logs
 
-Một yêu cầu REST API có thể tạo ra nhiều loại log, nhưng mỗi loại trả lời một câu hỏi khác nhau. Khi quản trị viên đổi quyền thành viên của một tenant, **access log** cho biết có một HTTP request đi qua hệ thống, **audit log** ghi nhận ai đã thực hiện hành động nghiệp vụ nào và kết quả được xác nhận, còn **log chẩn đoán** giải thích vì sao xử lý thành công, chậm hoặc thất bại. Nếu dùng lẫn ba loại, hệ thống có thể vận hành bình thường khi không có sự cố nhưng lại không đủ bằng chứng để điều tra thay đổi quyền hoặc giải thích lỗi sản xuất.
+A single REST API request can generate multiple kinds of logs, each answering a different question. When an administrator changes a tenant member's role, **access logs** record that an HTTP request traversed the system, **audit logs** capture who performed which business action with what confirmed outcome, and **diagnostic logs** explain why processing succeeded, stalled, or failed. Mixing the three together may go unnoticed on quiet days, yet leaves teams without trustworthy evidence when investigating privilege changes or production outages.
 
-Trong chương **Quan sát hệ thống** của module **INTEGRATION_API_REST**, bài học tập trung vào việc thiết kế log cho REST API theo resource, HTTP method, mã trạng thái và hợp đồng dữ liệu, đồng thời thực hành với Java/Spring. Mục tiêu là vừa phục vụ theo dõi hiệu năng và điều tra lỗi, vừa bảo vệ dữ liệu nhạy cảm và xây dựng lịch sử hoạt động nghiệp vụ có thể kiểm chứng.
+In the **Observability** chapter of module `INTEGRATION_API_REST`, this lesson focuses on designing REST API logging around resources, HTTP methods, status codes, and data contracts using Java/Spring. The goal is to support performance tracking and failure debugging while safeguarding sensitive data and producing a verifiable business activity trail.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt access log, audit log và log chẩn đoán theo **mục đích, thời điểm phát sinh, độ tin cậy, nội dung và thời gian lưu giữ**.
-2. Trình bày vì sao một HTTP `200`, `204` hoặc `500` không tự chứng minh rằng một thay đổi nghiệp vụ đã hoặc chưa được commit.
-3. Thiết kế audit event có chủ thể, tenant, hành động, đối tượng, quyết định quyền, kết quả, thời gian và mã tương quan.
-4. Ghi audit sự kiện nghiệp vụ với ranh giới transaction rõ ràng; xử lý rollback, retry, idempotency, luồng bất đồng bộ và sự cố giao log.
-5. Thực hiện access log và audit log ở ứng dụng Spring, dùng request ID/trace ID để liên kết với log chẩn đoán.
-6. Viết ca kiểm thử chứng minh các log phản ánh đúng sự kiện, không làm lộ token/PII và không bị sai lệch do những lần retry.
+1. Distinguish access logs, audit logs, and diagnostic logs by **purpose, emission timing, reliability, content, and retention**.
+2. Explain why HTTP `200`, `204`, or `500` alone does not prove whether a business change actually committed.
+3. Design audit events capturing actor, tenant, action, target, authorization decision, outcome, timestamps, and correlation IDs.
+4. Emit business audit events at clean transaction boundaries, handling rollbacks, retries, idempotency, async flows, and log delivery failures.
+5. Implement access and audit logging in Spring applications, linking them with diagnostic logs via request and trace IDs.
+6. Write tests proving logs accurately reflect events, leak no tokens or PII, and stay accurate across retries.
 
-## 2. Ba loại log, ba mục tiêu khác nhau
+## 2. Three Log Types, Three Different Goals
 
-Hãy xem một yêu cầu đổi vai trò:
+Consider a role-change request:
 
 ```http
 PATCH /api/tenants/tenant-a/members/member-42/role HTTP/1.1
@@ -29,49 +29,49 @@ X-Request-ID: 7f72d9b0-46c5-4a10-9997-4f2f27de764a
 {"role":"EDITOR"}
 ```
 
-Trong hệ thống mẫu, người gọi có quyền quản trị tenant, vai trò của `member-42` đổi từ `VIEWER` thành `EDITOR` và transaction commit thành công.
+In this example, the caller holds tenant-admin permissions, `member-42`'s role changes from `VIEWER` to `EDITOR`, and the transaction commits.
 
-**Access log** trả lời: *Request nào đã đi vào API, đi theo route nào, trả status bao nhiêu, mất bao lâu?* Nó phục vụ lưu lượng, latency, lỗi HTTP, kiểm soát vận hành và điều tra truy cập.
+**Access logs** answer: *Which HTTP request arrived, on which route, with what status and duration?* They serve traffic analytics, latency tracking, HTTP error monitoring, operational control, and access investigations.
 
-**Audit log** trả lời: *Chủ thể nào đã làm gì lên đối tượng nghiệp vụ nào, thuộc tenant nào, có được cho phép không, và kết quả đã được xác nhận đến đâu?* Nó phục vụ truy trách nhiệm, điều tra hành vi, rà soát quyền và yêu cầu kiểm toán được xác định cho hệ thống.
+**Audit logs** answer: *Which principal performed what business action on which target in which tenant, was it authorized, and what outcome was confirmed?* They support accountability, behavioral forensics, permission reviews, and system audit obligations.
 
-**Log chẩn đoán** (application/diagnostic log) trả lời: *Code và các phụ thuộc đã đi qua những bước nào, tại sao operation chậm hoặc lỗi?* Nó phục vụ debugging, khắc phục sự cố, tối ưu và quan sát hoạt động nội bộ.
+**Diagnostic logs** (application/diagnostic logs) answer: *Which code paths and dependencies executed, and why did an operation slow down or fail?* They support debugging, incident troubleshooting, tuning, and internal observability.
 
 ```mermaid
 flowchart TD
     C["HTTP client"] --> G["API Gateway / Servlet filter"]
-    G -->|"request kết thúc"| L1["Access log"]
+    G -->|"request finished"| L1["Access log"]
     G --> A["Spring Controller + Service"]
     A -->|"business action + transaction"| L2["Audit event"]
     A -->|"exception, retry, timeout, state"| L3["Diagnostic log"]
     A --> DB["Database"]
-    A --> EX["Dịch vụ ngoài"]
+    A --> EX["External service"]
     L1 -.-> COR["request_id / trace_id / operation_id"]
     L2 -.-> COR
     L3 -.-> COR
 ```
 
-Ba loại có thể nằm trong các hệ thống lưu trữ khác nhau. **Correlation ID liên kết chúng**; correlation không biến log vận hành thành bằng chứng audit đáng tin cậy.
+These three may live in separate storage systems. **Correlation IDs tie them together**; correlation does not turn best-effort operational logs into authoritative audit evidence.
 
-### 2.1. Bảng so sánh
+### 2.1. Comparison Table
 
-| Tiêu chí | Access log | Audit log | Log chẩn đoán |
+| Criterion | Access Log | Audit Log | Diagnostic Log |
 |---|---|---|---|
-| Đơn vị ghi | HTTP request/response hoặc network hop | Sự kiện bảo mật/nghiệp vụ và kết quả | Bước xử lý, trạng thái nội bộ, lỗi |
-| Câu hỏi chính | Request nào, route nào, status/latency nào? | Ai, làm gì, trên đối tượng nào, vì sao được/từ chối, kết quả ra sao? | Vì sao lỗi/chậm, code hoặc dependency nào liên quan? |
-| Nguồn phát sinh | Gateway, ingress, servlet filter, HTTP server | Thành phần ra quyết định quyền hoặc nghiệp vụ | Controller, service, client SDK, ORM, worker |
-| Thường chứa | Method, route template, HTTP status, duration, bytes, trace ID | Actor, tenant, action, target, before/after đã kiểm soát, decision, outcome, operation ID | Exception class, stack trace an toàn, upstream code, retry, timing |
-| Hành vi khi retry | Mỗi HTTP attempt có thể tạo một dòng | Có thể nhiều attempt nhưng một thay đổi đã commit; cần phân biệt | Có thể nhiều dòng cho từng attempt |
-| Tính đầy đủ | Tùy sampling/chính sách hạ tầng | Phải đáp ứng độ bao phủ sự kiện audit đã cam kết | Tùy mức `INFO/WARN/ERROR/DEBUG` và sampling |
-| Tính toàn vẹn | Thường phụ thuộc pipeline log vận hành | Thường cần quyền ghi hạn chế, chống sửa/xóa và khả năng kiểm chứng | Tối ưu để tìm lỗi; có thể luân chuyển/xóa theo chính sách |
-| Retention | Theo nhu cầu vận hành, bảo mật và chính sách áp dụng | Theo yêu cầu nghiệp vụ/kiểm toán/quy định áp dụng | Theo nhu cầu debugging, chi phí và dữ liệu nhạy cảm |
-| Dùng để chứng minh business commit? | Không | Có thể, nếu sinh đúng điểm commit và bảo vệ chuỗi ghi | Không |
+| Unit recorded | HTTP request/response or network hop | Security/business event and outcome | Execution step, internal state, or error |
+| Core question | Which request, route, status, and latency? | Who did what to which object, why allowed/denied, with what result? | Why did it fail/slow down, and which code or dependency was involved? |
+| Origin | Gateway, ingress, servlet filter, HTTP server | Component making authorization or domain decisions | Controllers, services, client SDKs, ORMs, workers |
+| Typical contents | Method, route template, HTTP status, duration, bytes, trace ID | Actor, tenant, action, target, controlled before/after, decision, outcome, operation ID | Exception class, safe stack trace, upstream codes, retries, timings |
+| Behavior on retry | Each HTTP attempt can emit a line | Multiple attempts yet one committed change; must distinguish | Multiple lines across attempts |
+| Completeness | Subject to sampling/infra policy | Must satisfy committed audit event coverage | Subject to `INFO/WARN/ERROR/DEBUG` levels and sampling |
+| Integrity | Usually tied to ops log pipeline | Often needs restricted write access, tamper resistance, and verifiability | Optimized for debugging; rotated/purged per policy |
+| Retention | Per ops, security, and local policy | Per business, audit, and regulatory requirements | Per debugging needs, cost, and data sensitivity |
+| Proves business commit? | No | Yes, if emitted at commit boundary and write path is protected | No |
 
-Thời gian lưu không có một con số áp dụng cho mọi sản phẩm. Doanh nghiệp cần quy định riêng theo mục đích xử lý, rủi ro, hợp đồng và pháp luật liên quan; không nên mặc định mọi log đều giữ vĩnh viễn.
+Retention has no single universal duration across all products. Organizations must define retention per processing purpose, risk, contracts, and applicable laws—never assume every log is kept forever.
 
-### 2.2. Ví dụ ba bản ghi cho cùng operation
+### 2.2. Three Records for the Same Operation
 
-Các dòng JSON dưới đây chỉ để minh họa định dạng cấu trúc và đã lược thông tin nhạy cảm.
+The JSON below illustrates structure only, with sensitive values omitted.
 
 **Access log:**
 
@@ -89,7 +89,7 @@ Các dòng JSON dưới đây chỉ để minh họa định dạng cấu trúc 
 }
 ```
 
-**Audit event sau khi nghiệp vụ đã commit:**
+**Audit event after business commit:**
 
 ```json
 {
@@ -110,7 +110,7 @@ Các dòng JSON dưới đây chỉ để minh họa định dạng cấu trúc 
 }
 ```
 
-**Log chẩn đoán:**
+**Diagnostic log:**
 
 ```json
 {
@@ -124,62 +124,62 @@ Các dòng JSON dưới đây chỉ để minh họa định dạng cấu trúc 
 }
 ```
 
-Access log nói HTTP thành công; audit event nói **đã đổi role từ VIEWER sang EDITOR**; diagnostic log ghi một bước xử lý để tìm nguyên nhân khi có sự cố. Không nên đẩy nguyên request body, access token hoặc dữ liệu cá nhân vào ba bản ghi để đạt được mục tiêu này.
+The access log states HTTP succeeded; the audit event states **role changed from `VIEWER` to `EDITOR`**; the diagnostic log captures a processing step for troubleshooting. Do not dump full request bodies, access tokens, or personal data into any of the three.
 
-## 3. Vì sao HTTP status và application log không thay thế audit log?
+## 3. Why HTTP Statuses and App Logs Cannot Replace Audit Logs
 
-Một request `PATCH /members/{id}/role` có thể gặp các tình huống:
+A `PATCH /members/{id}/role` request can hit several outcomes:
 
-| Tình huống | HTTP response nhìn thấy | Sự kiện audit phù hợp |
+| Scenario | Observed HTTP Response | Appropriate Audit Event |
 |---|---|---|
-| Đổi role, DB commit, response gửi thành công | `204 No Content` | `ROLE_CHANGED / SUCCEEDED` |
-| Thiếu quyền, bị chặn trước khi cập nhật | `403 Forbidden` | `ROLE_CHANGE_DENIED / DENIED` nếu thuộc phạm vi audit |
-| Đã commit nhưng kết nối rớt trước response | Caller thấy timeout hoặc lỗi transport | Vẫn ghi nhận `ROLE_CHANGED / SUCCEEDED`, vì commit đã xảy ra |
-| Validator thành công nhưng transaction rollback | Thường `4xx/5xx` | Không ghi sự kiện **đã thay đổi thành công**; có thể ghi sự kiện attempt thất bại riêng |
-| Request hợp lệ nhưng giá trị role không thay đổi | `200/204` tùy hợp đồng | `NO_CHANGE` hoặc không phát sinh event thay đổi, theo chính sách đã định |
-| Tạo job async và trả `202 Accepted` | `202 Accepted` | `REQUEST_ACCEPTED`; event `SUCCEEDED` chỉ khi worker hoàn thành |
-| Retry sau timeout của request đã commit | Có thể thêm `200/204` hoặc replay kết quả | Không nhân bản sự kiện business change; từng HTTP attempt vẫn có access log |
+| Role updated, DB committed, response sent | `204 No Content` | `ROLE_CHANGED / SUCCEEDED` |
+| Insufficient permissions, blocked before update | `403 Forbidden` | `ROLE_CHANGE_DENIED / DENIED` if in audit scope |
+| Committed, then connection dropped before response | Caller sees timeout or transport error | Still record `ROLE_CHANGED / SUCCEEDED` because commit happened |
+| Validation passed, then transaction rolled back | Usually `4xx/5xx` | Never emit **change succeeded**; optionally emit a separate failed-attempt event |
+| Valid request where target role is already set | `200/204` per contract | `NO_CHANGE` or omit change event per defined policy |
+| Async job created, returning `202 Accepted` | `202 Accepted` | `REQUEST_ACCEPTED`; emit `SUCCEEDED` only once the worker finishes |
+| Retry after timeout of an already-committed request | May return `200/204` or replayed result | Never duplicate the business-change event; each HTTP attempt still gets an access log |
 
-HTTP status mô tả **phản hồi của request**, không là bản sao trạng thái transaction hay hệ thống bên ngoài. Kết nối rớt có thể khiến client không bao giờ nhận `204` dù commit đã thành công. Ngược lại, response `202` chỉ xác nhận tiếp nhận xử lý, không chứng minh kết quả cuối.
+HTTP status describes the **request response**, not a mirror of database transactions or external state. Dropped connections prevent clients from seeing `204` even after commit; conversely, `202` confirms intake without proving final completion.
 
-Log chẩn đoán kiểu:
+A diagnostic log such as:
 
 ```java
 log.info("Role changed for member {}", memberId);
 repository.save(member);
 ```
 
-có thể sai lệch nếu transaction rollback sau câu log, hoặc lệnh `save` chưa flush/commit. Nếu viết audit thành công như một thông báo `INFO` trước commit, điều tra viên có thể kết luận rằng role đã đổi dù database chưa từng lưu thay đổi đó.
+misleads investigators if the transaction rolls back afterward or `save` has not flushed/committed yet. Emitting audit success via an `INFO` log before commit lets investigators assume a role changed when the database never saved it.
 
-**Phân biệt ba khái niệm:** hành động **được yêu cầu** (attempt), **được cho phép** (decision), và **đã hoàn tất** (outcome). Một event audit chất lượng phải thể hiện rõ nó đang ghi nhận khái niệm nào.
+**Distinguish three concepts:** action **requested** (attempt), **authorized** (decision), and **completed** (outcome). Every quality audit event must make clear which it records.
 
-## 4. Thiết kế audit event có ngữ nghĩa rõ ràng
+## 4. Designing Audit Events with Clear Semantics
 
-Audit event nên là **sự kiện có cấu trúc** với schema/version, thay vì một chuỗi văn bản tùy hứng như `"admin updated user"`. Một mẫu trường dữ liệu:
+Audit events should be **structured, schema-versioned records** rather than ad-hoc prose like `"admin updated user"`. Reference field model:
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 |---|---|---|
-| `event_id` | ID duy nhất cho event audit | Sinh và giữ cố định qua quá trình giao event lại |
-| `schema_version` | Phiên bản schema audit | Giúp consumer đọc được dữ liệu qua các lần đổi cấu trúc |
-| `occurred_at` | Thời điểm hành động/decision diễn ra | Dùng timestamp UTC có offset rõ ràng |
-| `recorded_at` | Thời điểm event được nơi lưu ghi nhận | Hữu ích khi pipeline giao chậm; không thay thế event time |
-| `actor.subject` | Định danh chủ thể đã xác thực | Lấy từ security context đã kiểm chứng; không tin header/body do client tự ghi |
-| `actor.type` | USER, SERVICE, SYSTEM, API_CLIENT… | Phân biệt hành động người dùng và tác vụ tự động |
-| `on_behalf_of` / `impersonator` | Ngữ cảnh ủy quyền/giả danh, nếu có | Không gộp người thực hiện với người được đại diện |
-| `tenant_id` | Phạm vi tenant liên quan | Cần có với hành động đa tenant; không tự tin tenant ID ở URL |
-| `action` | Động từ nghiệp vụ chuẩn hóa | Ví dụ `MEMBERSHIP_ROLE_CHANGED`, `DATA_EXPORTED` |
-| `target.type` và `target.id` | Loại và ID đối tượng chịu tác động | Có thể là nhiều target; không lưu bản sao dữ liệu nhạy cảm |
-| `decision` | `ALLOW` hoặc `DENY` khi có kiểm tra quyền | Tách quyết định quyền khỏi kết quả nghiệp vụ |
-| `outcome` | `SUCCEEDED`, `FAILED`, `DENIED`, `UNKNOWN`… | Không gộp timeout với thất bại chắc chắn |
-| `change` / `reason_code` | Tóm tắt thay đổi/nhóm lý do đã cho phép | Dùng allowlist; không dump nguyên entity |
-| `request_id`, `trace_id` | Liên kết request với trace và log khác | Không coi chúng là danh tính người dùng |
-| `operation_id` | ID ổn định cho một ý định nghiệp vụ | Dùng để nối các retry và job async |
+| `event_id` | Unique ID for the audit event | Generated and kept constant across redeliveries |
+| `schema_version` | Audit schema version | Lets consumers evolve safely across schema updates |
+| `occurred_at` | Timestamp when action/decision occurred | UTC timestamp with explicit offset |
+| `recorded_at` | Timestamp when the store persisted the event | Useful when delivery lags; never replaces `occurred_at` |
+| `actor.subject` | Authenticated principal identifier | Sourced from verified security context; never trust client headers/bodies |
+| `actor.type` | `USER`, `SERVICE`, `SYSTEM`, `API_CLIENT`… | Separates human actions from automated tasks |
+| `on_behalf_of` / `impersonator` | Delegation or impersonation context if applicable | Keep actor distinct from represented user |
+| `tenant_id` | Associated tenant scope | Essential for multi-tenant actions; never blindly trust URL tenant IDs |
+| `action` | Standardized domain verb | E.g., `MEMBERSHIP_ROLE_CHANGED`, `DATA_EXPORTED` |
+| `target.type` and `target.id` | Type and ID of affected resource | May allow multiple targets; avoid copying sensitive payloads |
+| `decision` | `ALLOW` or `DENY` for authorization checks | Separates permission decision from business outcome |
+| `outcome` | `SUCCEEDED`, `FAILED`, `DENIED`, `UNKNOWN`… | Never lump timeouts into definite failures |
+| `change` / `reason_code` | Summary of changes / approved reason codes | Allowlisted only; never dump whole entities |
+| `request_id`, `trace_id` | Links request to traces and other logs | Never treat as user identity |
+| `operation_id` | Stable ID for one business intent | Links retries and async jobs |
 
-Những trường này là **mô hình tham khảo**, không phải một tiêu chuẩn bắt buộc về tên field. Cần chọn ngữ nghĩa ổn định, document trong hợp đồng nội bộ và không thay đổi tự do giữa các service.
+These fields form a **reference model**, not a mandatory naming standard. Choose stable semantics, document them in internal contracts, and keep them consistent across services.
 
-### 4.1. Actor, subject và tenant phải do server xác thực
+### 4.1. Actor, Subject, and Tenant Must Be Server-Verified
 
-Ví dụ request do một người dùng thực hiện:
+Suppose a user sends:
 
 ```http
 PATCH /api/tenants/tenant-b/members/member-7/role HTTP/1.1
@@ -191,44 +191,44 @@ Content-Type: application/json
 {"role":"ADMIN"}
 ```
 
-Không được lấy `X-Actor-Id` làm `actor.subject` hoặc chấp nhận `X-Tenant-Id` làm tenant đã được cấp quyền nếu đó là header do client công khai tự đặt. Server phải lấy danh tính từ security context đã xác thực, kiểm tra membership của tenant thực và quyền trên target. Nếu gateway truyền identity nội bộ, phải có ranh giới tin cậy riêng (mTLS/header bị gateway tái ghi và chặn spoofing, xác minh chữ ký/ủy quyền theo kiến trúc).
+Never take `X-Actor-Id` as `actor.subject` or accept `X-Tenant-Id` as an authorized tenant when set by public callers. Extract identity from the verified security context, verify real tenant membership, and check target permissions. If an internal gateway forwards identity headers, enforce a dedicated trust boundary (mTLS, gateway header overwrite/anti-spoofing, and signed/delegated verification per architecture).
 
-Đối với service-to-service, ghi cả `client_id/service identity` và `on_behalf_of` nếu hệ thống có delegation đáng tin cậy. Đối với job scheduler, không bịa một "người dùng thực hiện" khi thực tế là `SYSTEM`; có thể tham chiếu `initiated_by` của request gốc bằng ID đã lưu.
+For service-to-service calls, record both `client_id`/service identity and `on_behalf_of` under trusted delegation. For scheduled jobs, never invent a human actor when `SYSTEM` acted; reference the originating request's `initiated_by` via a stored ID if relevant.
 
-### 4.2. Tránh audit quá nhiều hoặc thiếu sự kiện trọng yếu
+### 4.2. Avoiding Over-Auditing or Missing Critical Events
 
-Không phải mọi `GET` đều phải có business audit event; tùy yêu cầu sản phẩm, truy cập dữ liệu nhạy cảm, export tài liệu hoặc tra cứu tài khoản có thể cần audit **ngay cả khi chỉ đọc**. Ngược lại, các request health check thường chỉ cần access/metrics.
+Not every `GET` warrants a business audit event; depending on product policy, reading sensitive records, exporting documents, or looking up accounts may require **read-access auditing**. By contrast, health checks generally belong only in access/metrics telemetry.
 
-Một catalog sự kiện có thể gồm:
+A sample event catalog:
 
-| Nhóm | Audit event nên cân nhắc | Ý nghĩa |
+| Category | Audit Events to Consider | Purpose |
 |---|---|---|
-| Xác thực và phiên | `LOGIN_SUCCEEDED`, `LOGIN_DENIED`, `SESSION_REVOKED` | Rà soát truy cập và hành vi bất thường |
-| Phân quyền | `ROLE_CHANGED`, `MEMBERSHIP_REVOKED`, `PERMISSION_DENIED` | Phát hiện nâng quyền và truy cập trái phép |
-| Dữ liệu nhạy cảm | `CUSTOMER_DATA_EXPORTED`, `RESTRICTED_RECORD_VIEWED` | Truy ra ai đã xem/xuất dữ liệu |
-| Tác vụ tài chính | `PAYMENT_APPROVED`, `REFUND_REQUESTED`, `REFUND_COMPLETED` | Theo dõi chuỗi thao tác có tác động nghiệp vụ |
-| Cấu hình | `API_KEY_ROTATED`, `WEBHOOK_TARGET_CHANGED` | Điều tra thay đổi tích hợp và thông tin truy cập |
-| Hệ thống | `AUDIT_EXPORT_FAILED`, `POLICY_UPDATED` | Phát hiện suy giảm khả năng kiểm toán |
+| Auth & sessions | `LOGIN_SUCCEEDED`, `LOGIN_DENIED`, `SESSION_REVOKED` | Track access and anomalous sign-ins |
+| Authorization | `ROLE_CHANGED`, `MEMBERSHIP_REVOKED`, `PERMISSION_DENIED` | Detect privilege escalation and unauthorized attempts |
+| Sensitive data | `CUSTOMER_DATA_EXPORTED`, `RESTRICTED_RECORD_VIEWED` | Trace who viewed or exported sensitive records |
+| Financial actions | `PAYMENT_APPROVED`, `REFUND_REQUESTED`, `REFUND_COMPLETED` | Track high-impact business operations |
+| Configuration | `API_KEY_ROTATED`, `WEBHOOK_TARGET_CHANGED` | Audit integration and credential changes |
+| System | `AUDIT_EXPORT_FAILED`, `POLICY_UPDATED` | Detect degradation of auditability itself |
 
-Event catalog phải định nghĩa **trạng thái, mức độ quan trọng, dữ liệu tối thiểu và policy lưu trữ**. Tránh ghi cả request body hoặc entity snapshot chỉ vì "có thể cần về sau". Dữ liệu nhạy cảm được sao chép thêm vào audit sẽ tăng diện tích rủi ro bảo mật.
+Your event catalog should specify **states, criticality, minimal fields, and retention policies**. Never dump entire request bodies or entity snapshots "just in case"—copying sensitive data into audits expands the security blast radius.
 
-## 5. Access log: quan sát ranh giới HTTP
+## 5. Access Logs: Observing the HTTP Boundary
 
-Access log thường được tạo tại reverse proxy, gateway, ingress hoặc web server. Một request đi qua ba hop có thể có ba access log, mỗi log đo thời gian và status tại hop đó. Nếu đếm số dòng từ nhiều hop như một tập request duy nhất sẽ làm sai các chỉ số.
+Access logs are typically emitted by reverse proxies, gateways, ingress controllers, or web servers. A request crossing three hops can produce three access logs, each measuring status and timing at its hop. Counting lines across all hops as one request set skews metrics.
 
-Các thuộc tính nên có:
+Useful attributes:
 
-- `service` / `instance` / `deployment_environment` để biết thành phần xử lý.
-- `http.method`, **route template** như `/orders/{id}`, `http.response.status_code`.
-- `duration_ms` hoặc metric duration với đơn vị xác định.
-- `request_id`, `trace_id` và các identifier đã được kiểm soát.
-- Kích thước request/response khi cần, user agent hoặc nguồn kết nối nếu có cơ sở và đã áp dụng quy tắc bảo vệ dữ liệu.
+- `service` / `instance` / `deployment_environment` identifying the handler.
+- `http.method`, **route template** such as `/orders/{id}`, `http.response.status_code`.
+- `duration_ms` or duration metric with explicit units.
+- `request_id`, `trace_id`, and controlled correlation identifiers.
+- Request/response sizes when useful, plus user agent or source info only when justified and data-protected.
 
-**Không mặc định log raw URL/query string.** Ví dụ `GET /reset-password?token=...` hoặc `GET /customers?email=...` có thể làm lọt secret/PII vào pipeline. Nếu cần phân tích đường dẫn động, thay ID thật bằng route template, hoặc có bộ lọc/sanitizer theo allowlist. Nên tránh logging `Authorization`, `Cookie`, `Set-Cookie` và credential ở bất kỳ tầng nào.
+**Never log raw URLs or query strings by default.** Requests like `GET /reset-password?token=...` or `GET /customers?email=...` leak secrets and PII straight into log pipelines. Replace dynamic paths with route templates or allowlist sanitizers, and exclude `Authorization`, `Cookie`, `Set-Cookie`, and credentials at every layer.
 
-### 5.1. Access log với Spring Web MVC
+### 5.1. Access Logging with Spring Web MVC
 
-Ví dụ minh họa sử dụng servlet filter. Mã bỏ imports và cấu hình log encoder để tập trung vào cách chọn trường; khi đưa vào dự án, thêm imports từ Servlet API, Spring MVC và SLF4J tương ứng với phiên bản Spring Boot.
+Illustrative servlet filter (omitting imports and log encoder config to focus on field selection; add Servlet API, Spring MVC, and SLF4J imports matching your Spring Boot version):
 
 ```java
 @Component
@@ -256,7 +256,7 @@ public class ApiAccessLogFilter extends OncePerRequestFilter {
                     ? (String) matchedRoute
                     : "(unmatched)";
 
-            // Trace ID lấy từ ngữ cảnh tracing do server quản lý.
+            // Trace ID comes from server-managed tracing context.
             String traceId = MDC.get("traceId");
 
             ACCESS.info(
@@ -271,26 +271,26 @@ public class ApiAccessLogFilter extends OncePerRequestFilter {
 }
 ```
 
-Code này minh họa một **request đồng bộ**. Với Spring MVC xử lý bất đồng bộ (`Callable`, `DeferredResult`, async dispatch), block `finally` có thể chạy khi async request chưa hoàn tất và log status/latency chưa phải kết quả cuối. Trong production cần dùng cơ chế đo hoàn tất async phù hợp, hỗ trợ Spring Observation/Micrometer hoặc cấu hình access log của server/gateway. Tương tự, gắn filter đúng thứ tự với Spring Security để không bỏ mất `401/403` khi request bị chặn trước controller.
+This illustrates a **synchronous request**. With Spring MVC async handling (`Callable`, `DeferredResult`, async dispatches), `finally` can execute before the async response finishes, logging a premature status/latency. In production, use proper async-completion hooks, Spring Observation/Micrometer, or server/gateway access logs. Likewise, order the filter appropriately with Spring Security so pre-controller `401/403` blocks are still observed.
 
-Trong ví dụ, `MDC.get("traceId")` chỉ có giá trị nếu tracing đã đưa trace ID vào MDC đúng thời điểm; không có trace context thì phải để trống hoặc ký hiệu rõ, không bịa ID. Muốn log JSON chuẩn hóa, cấu hình structured log encoder hoặc tracing integration thay vì nối thủ công các giá trị do client nhập vào.
+`MDC.get("traceId")` is populated only if tracing binds trace IDs into MDC at the right moment; leave empty or use a placeholder when absent rather than inventing IDs. To emit structured JSON, configure a structured log encoder or tracing integration instead of concatenating client-supplied text.
 
-### 5.2. Access log không phải authorization log
+### 5.2. Access Logs Are Not Authorization Logs
 
-`403 Forbidden` trong access log cho biết server từ chối một HTTP request. Nó không nhất thiết cho biết:
+A `403 Forbidden` access log line shows the server rejected an HTTP request, yet does not necessarily reveal:
 
-- Chính sách nào đã từ chối: thiếu scope, tenant khác, thiếu ACL hay chức năng không được cấp.
-- Request cố gắng thay đổi đối tượng nào; ID trong URL có thể đã bị ẩn/anonymize.
-- User nào đứng sau token hoặc proxy; trường `client_ip` không đủ định danh.
-- Có thực sự ngăn được mọi side effect hay không.
+- Which rule failed: missing scope, cross-tenant check, missing ACL, or disabled feature.
+- Which resource the caller tried to alter, if path IDs were normalized/masked.
+- Which user stood behind the token or proxy (`client_ip` alone does not identify a user).
+- Whether all side effects were genuinely prevented.
 
-Nếu những dữ kiện này cần phục vụ điều tra, phát **audit event phân quyền** ở điểm có ngữ cảnh đáng tin cậy, với `reason_code` an toàn và chính sách tránh lộ đối tượng ngoài quyền.
+When investigations need those facts, emit an **authorization audit event** where trusted context exists, using safe `reason_code` values and policies avoiding cross-tenant resource disclosure.
 
-## 6. Diagnostic log: phục vụ tìm lỗi, không tạo bản ghi nghiệp vụ giả
+## 6. Diagnostic Logs: For Debugging, Not Fake Business Records
 
-Log chẩn đoán thường xuất hiện trong controller, service, repository, HTTP client và worker. Các mức phổ biến `DEBUG`, `INFO`, `WARN`, `ERROR` dùng để điều chỉnh độ chi tiết và mức độ nghiêm trọng.
+Diagnostic logs live in controllers, services, repositories, HTTP clients, and workers. Common levels `DEBUG`, `INFO`, `WARN`, and `ERROR` tune verbosity and severity.
 
-Ví dụ lỗi provider timeout:
+Example provider timeout log:
 
 ```json
 {
@@ -306,9 +306,9 @@ Ví dụ lỗi provider timeout:
 }
 ```
 
-Thông tin cần tìm là downstream nào bị chậm, timeout bao nhiêu, retry được hay không, kết nối với trace nào. Không cần log nguyên payload chứa thông tin thanh toán hoặc token. Stack trace nên đi kèm lỗi có ích và được xử lý để không lộ secret ở exception message; không log lặp cả stack trace ở từng tầng chỉ vì cùng một exception được truyền qua.
+This captures which downstream stalled, configured timeout, retryability, and trace linkage without dumping payment payloads or tokens. Include stack traces selectively when useful and scrubbed of secrets; avoid logging the same stack repeatedly at every layer as an exception bubbles up.
 
-Ví dụ sử dụng SLF4J:
+SLF4J example:
 
 ```java
 try {
@@ -325,15 +325,15 @@ try {
 }
 ```
 
-`safeOperationId` là ID nội bộ được phép log. Đoạn này cố ý không đưa số thẻ, `Authorization`, body của provider hoặc secret vào message. Với lượng request lớn, cân nhắc tránh stack trace ở mọi retry: metric/counter và trace có thể phù hợp hơn, còn error cuối cùng mới có chi tiết chẩn đoán.
+`safeOperationId` is an approved internal correlation ID—intentionally excluding card numbers, `Authorization`, provider bodies, and secrets. Under high traffic, avoid dumping full stack traces on every intermediate retry: metrics/counters and traces work better, reserving detailed stack diagnostics for final failure.
 
-**Mức `INFO` không biến một dòng thành audit:** log chẩn đoán có thể bị giảm mức, lọc, sampling, đổi định dạng hoặc xóa theo rotation. Nếu workflow đòi lịch sử sự kiện đầy đủ, phải có pipeline audit riêng với tiêu chuẩn bao phủ và giao nhận đã xác định.
+**Logging at `INFO` does not create an audit log:** diagnostic logs can be silenced, filtered, sampled, reformatted, or rotated away. When workflows require a complete event history, build a dedicated audit pipeline with explicit coverage and delivery guarantees.
 
-## 7. Ghi audit đúng ranh giới transaction database
+## 7. Writing Audit Records at the Exact Database Transaction Boundary
 
-Đây là khác biệt quan trọng nhất khi hiện thực: audit event loại `SUCCEEDED` của một thay đổi trong DB phải liên kết chặt với **commit thực sự**, không gắn tùy tiện với một dòng log `INFO` xuất hiện trước commit.
+Here lies the sharpest implementation difference: a `SUCCEEDED` audit event for a DB mutation must bind strictly to **the real commit**, never to an arbitrary `INFO` log emitted before commit.
 
-### 7.1. Anti-pattern: log thành công trước commit
+### 7.1. Anti-Pattern: Logging Success Before Commit
 
 ```java
 @Transactional
@@ -344,15 +344,15 @@ public void changeRole(UUID tenantId, UUID memberId, Role newRole) {
 
     log.info("AUDIT role changed member={} newRole={}",
              memberId, newRole);
-    // Nếu commit sau method này lỗi, dòng log vẫn tồn tại.
+    // If commit fails after this method returns, the log line still persists.
 }
 ```
 
-Nếu DB bị deadlock, vi phạm constraint, không kết nối được lúc commit hoặc transaction ngoài đánh dấu rollback-only, dòng "role changed" đã phát đi vẫn tồn tại. Chỉ đợi tới `repository.save()` cũng chưa đủ vì `save` không đồng nghĩa `COMMIT`.
+If the DB hits a deadlock, constraint failure, connection drop at commit, or an outer transaction marks rollback-only, the "role changed" log already escaped. Even placing it after `repository.save()` is insufficient because `save` is not `COMMIT`.
 
-### 7.2. Cùng transaction cho dữ liệu nghiệp vụ và audit row
+### 7.2. Same Transaction for Business Data and Audit Row
 
-Ví dụ thiết kế bảng PostgreSQL:
+PostgreSQL table example:
 
 ```sql
 CREATE TABLE audit_events (
@@ -386,9 +386,9 @@ CREATE INDEX idx_audit_operation
     ON audit_events (operation_id);
 ```
 
-Các chỉ mục tùy workload và chính sách dữ liệu. Nếu `change_summary` dùng JSONB, chỉ cho phép các cặp trước/sau ít nhạy cảm như `VIEWER → EDITOR`; không lưu dữ liệu tài chính, mật khẩu, token hoặc nguyên entity.
+Tune indexes to query patterns and data policies. When `change_summary` uses JSONB, admit only low-sensitivity before/after pairs such as `VIEWER → EDITOR`—never financial details, passwords, tokens, or whole entities.
 
-Spring service minh họa:
+Illustrative Spring service:
 
 ```java
 @Service
@@ -417,13 +417,13 @@ public class MemberRoleService {
 
         Role before = member.getRole();
         if (before == command.newRole()) {
-            return; // NO_CHANGE theo hợp đồng: không tạo ROLE_CHANGED.
+            return; // NO_CHANGE per contract: do not emit ROLE_CHANGED.
         }
 
         member.setRole(command.newRole());
 
-        // audits.save() dùng CÙNG transaction manager/DB
-        // với members; nếu một trong hai write lỗi, cùng rollback.
+        // audits.save() shares the SAME transaction manager/DB
+        // as members; if either write fails, both roll back together.
         audits.save(AuditEvent.roleChanged(
                 UUID.randomUUID(),
                 actor.subject(),
@@ -436,31 +436,31 @@ public class MemberRoleService {
 }
 ```
 
-`RoleChangeCommand`, `AuthenticatedActor`, `AuditEvent.roleChanged(...)`, repository và exception là các kiểu miền minh họa phải được hiện thực trong ứng dụng. Actor phải lấy từ security context đã xác thực. Method cần chạy qua Spring transaction proxy (chú ý tự gọi `this.changeRole(...)` có thể bỏ qua `@Transactional`).
+`RoleChangeCommand`, `AuthenticatedActor`, `AuditEvent.roleChanged(...)`, repositories, and exceptions are illustrative domain types to implement in your app. `actor` must come from the verified security context, and invocations must pass through the Spring transaction proxy (self-calls like `this.changeRole(...)` bypass `@Transactional`).
 
-Ở đây **cùng database và cùng transaction** bảo đảm nếu thay đổi role được commit thì audit row tương ứng cũng được commit, và nếu rollback thì cả hai cùng rollback. Nó không bảo đảm audit đã được chuyển sang kho lưu trữ bên ngoài, cũng không ngăn admin DB sửa trực tiếp bảng nếu chưa có lớp bảo vệ.
+Sharing **one database and transaction** guarantees that if the role update commits, the audit row commits with it, and on rollback both vanish cleanly. It does not by itself deliver audits to external archival stores or block privileged DBAs from altering tables directly without further safeguards.
 
-Trường hợp role thay đổi đồng thời nên dùng optimistic locking (`@Version`) hoặc khóa/cập nhật có điều kiện, đồng thời bảo đảm event `before → after` phản ánh đúng dữ liệu đã commit. Nếu không xử lý concurrency, hai transaction có thể cùng đọc role cũ, ghi sai chuỗi lịch sử hoặc ghi đè thay đổi nhau.
+For concurrent role updates, use optimistic locking (`@Version`) or conditional updates/locks so `before → after` accurately reflects committed transitions; otherwise two concurrent transactions can read the same old role, log inconsistent histories, or silently overwrite each other.
 
-### 7.3. Audit các yêu cầu bị từ chối và các lần thử thất bại
+### 7.3. Auditing Denied Requests and Failed Attempts
 
-Một `ACCESS_DENIED` xảy ra trước khi thay đổi nghiệp vụ, thường chưa có transaction ghi DB. Có thể ghi event `DENIED` bằng một sink bảo mật riêng hoặc transaction tách biệt, miễn là đó là **sự kiện bị từ chối**, không được gắn `SUCCEEDED`.
+An `ACCESS_DENIED` happens before mutating business state, often outside any write transaction. Emit a `DENIED` event to a dedicated security sink or separate transaction—explicitly marked as **denied**, never `SUCCEEDED`.
 
-Nếu ghi event từ chối bên trong transaction sẽ rollback khi exception bảo mật được ném ra, event cũng biến mất; muốn giữ lại cần ranh giới giao dịch/sink riêng được kiểm soát, chẳng hạn một service audit độc lập sau khi đã quyết định `DENY`. Tránh lạm dụng `REQUIRES_NEW` bên trong giao dịch lớn mà không cân nhắc lock, lỗi và tính nguyên tử mong muốn.
+If you write a denial event inside a transaction that then rolls back when a security exception is thrown, the denial disappears; preserving it requires a controlled separate boundary/sink, such as an independent audit service invoked after the `DENY` decision. Avoid sprinkling `REQUIRES_NEW` inside large transactions without evaluating locking, failures, and desired atomicity.
 
-Với thao tác thất bại do lỗi kỹ thuật:
+For technical failures:
 
-- Audit **attempt** nếu policy cần: `ROLE_CHANGE_ATTEMPTED / FAILED` với `reason_code=DB_UNAVAILABLE`.
-- Không phát `ROLE_CHANGED / SUCCEEDED` nếu transaction chưa commit.
-- Nếu outcome chưa xác định (ví dụ gateway timeout sau khi server gửi yêu cầu thanh toán ngoài), dùng `UNKNOWN` và cập nhật/ghi sự kiện giải quyết khi đã xác minh; không tự quy timeout thành giao dịch thất bại.
+- Audit an **attempt** if required by policy: `ROLE_CHANGE_ATTEMPTED / FAILED` with `reason_code=DB_UNAVAILABLE`.
+- Never emit `ROLE_CHANGED / SUCCEEDED` if the transaction did not commit.
+- When the outcome is uncertain (e.g., gateway timeout after calling an external payment provider), record `UNKNOWN` and emit a resolution event once reconciled rather than assuming failure.
 
-**Không nhất thiết mọi denial phải lưu trọn ID resource được đoán.** Khi attacker thử hàng triệu ID, log audit cần chống bão, kiểm soát retention và không tiết lộ chi tiết nội bộ trong output cho client. Chính sách bảo toàn bằng chứng phải phân loại denial quan trọng, khả năng rate limit và tác động chi phí.
+**Do not necessarily store every guessed resource ID on denials.** When attackers probe millions of IDs, protect denial audits against flooding, enforce retention, and never reveal internal details to callers. Evidence-preservation policies must balance high-value denials, rate limits, and storage cost.
 
-## 8. Khi audit cần lưu bên ngoài: Transactional outbox
+## 8. When Audits Must Live Externally: Transactional Outbox
 
-Ghi cùng transaction DB chỉ bảo đảm tính nguyên tử **nội bộ**. Nếu yêu cầu đưa audit tới SIEM, hệ thống lưu giữ chuyên biệt, WORM hoặc dịch vụ phân tích, sẽ xuất hiện vấn đề "dual write": ghi DB thành công nhưng gửi audit lên hệ thống ngoài thất bại.
+Single-transaction DB writes only guarantee **local** atomicity. Shipping audits to a SIEM, dedicated WORM archive, or analytics store introduces the "dual write" problem: the DB commits, yet external audit delivery fails.
 
-Một cách phổ biến là transactional outbox:
+A standard solution is the transactional outbox:
 
 ```mermaid
 sequenceDiagram
@@ -474,64 +474,64 @@ sequenceDiagram
     API->>DB: INSERT audit_event + audit_outbox
     API->>DB: COMMIT
     DB-->>API: Committed
-    API-->>API: Trả HTTP 204
-    W->>DB: Claim audit_outbox (transaction ngắn)
+    API-->>API: Return HTTP 204
+    W->>DB: Claim audit_outbox (short tx)
     DB-->>W: Event data
-    W->>S: Gửi event_id cố định
+    W->>S: Send fixed event_id
     S-->>W: ACK
     W->>DB: Mark delivered
 ```
 
-Với cách này, **thay đổi nghiệp vụ, audit row và outbox intent cùng commit**. Worker xuất audit có thể retry khi sink lỗi, giới hạn backoff, giám sát backlog và đánh dấu đã giao sau khi nhận xác nhận. Vì worker có thể crash sau khi sink đã nhận nhưng trước khi đánh dấu `delivered`, event có thể được gửi **hơn một lần**. Sink phải deduplicate bằng `event_id` hoặc xử lý idempotent; không khẳng định outbox mặc định cho "exactly once".
+Here, **business mutation, audit row, and outbox record commit atomically**. The exporter worker retries failed deliveries with bounded backoff, monitors backlog age, and marks items delivered upon acknowledgment. Because a worker can crash after the sink accepts an event but before marking `delivered`, events can arrive **more than once**. Sinks must deduplicate by `event_id` or process idempotently—never claim outbox delivers "exactly once" by magic.
 
-Nếu audit store bên ngoài bất khả dụng nhiều giờ, transaction nghiệp vụ có thể vẫn thành công theo policy vì outbox bền vững và có giám sát backlog. Nhưng với tác vụ cực kỳ nhạy cảm yêu cầu phải ghi audit bền vững trước khi chấp nhận, hệ thống có thể chọn **fail closed** khi ngay cả thao tác ghi audit tại chỗ không thành công. Đây là quyết định theo phân loại rủi ro và yêu cầu vận hành; không được âm thầm nuốt lỗi audit nhưng vẫn tuyên bố kiểm toán đầy đủ.
+If the external audit store goes down for hours, business transactions can still succeed per policy because the outbox persists durably and alerts on backlog. Conversely, ultra-sensitive operations requiring confirmed external audit persistence beforehand may choose to **fail closed** if even local audit persistence fails. Match that choice to risk classification and operational policy—never silently swallow audit failures while claiming full auditability.
 
-### 8.1. Giao event đúng ở các thời điểm khó
+### 8.1. Delivering Events Accurately Across Edge Failures
 
-| Thời điểm sự cố | Thứ còn lưu | Cách diễn giải/phục hồi |
+| Failure Point | What Remains Saved | Interpretation / Recovery |
 |---|---|---|
-| Trước `COMMIT` | Cả business change/audit/outbox rollback | Không có audit `SUCCEEDED`; có thể giữ audit attempt riêng |
-| Sau `COMMIT`, trước HTTP response | Business + audit + outbox đã có | Event thành công hợp lệ dù client timeout |
-| Sau `COMMIT`, trước worker gửi | Outbox pending | Worker khác gửi sau |
-| Sau sink nhận event, trước worker ACK | Sink đã có event, outbox chưa hoàn thành | Retry với cùng `event_id`; sink deduplicate |
-| Sink audit không sẵn sàng | Backlog outbox tăng | Cảnh báo theo tuổi backlog, retry có kiểm soát |
-| Client gửi lại cùng idempotency key | Có thêm HTTP attempt | Không tạo thêm business change/event `SUCCEEDED` nếu kết quả cũ được replay |
+| Before `COMMIT` | Business change, audit, and outbox all roll back | No `SUCCEEDED` audit; optional separate attempt log |
+| After `COMMIT`, before HTTP response | Business, audit, and outbox persisted | Valid successful event despite client timeout |
+| After `COMMIT`, before worker sends | Pending outbox row | Another worker delivers later |
+| After sink ACKs, before worker marks done | Sink has event, outbox still pending | Retry with same `event_id`; sink deduplicates |
+| Audit sink unavailable | Growing outbox backlog | Alert on backlog age, retry with controlled backoff |
+| Client retries same idempotency key | Second HTTP attempt logged | No second business mutation or `SUCCEEDED` audit on replay |
 
-Nếu nghiệp vụ liên quan nhiều hệ thống, **event "request accepted" khác event "external action completed"**. Ví dụ `POST /exports` trả `202` khi tạo job; khi worker xuất file xong mới phát `DATA_EXPORT_COMPLETED`, còn request từ chối phát `DATA_EXPORT_DENIED` nếu thuộc chính sách audit.
+In multi-system workflows, **"request accepted" differs from "external action completed."** For example, `POST /exports` returns `202` when creating the job; only when the worker finishes exporting does it emit `DATA_EXPORT_COMPLETED`, while denied requests emit `DATA_EXPORT_DENIED` per policy.
 
-## 9. Liên kết access log, audit log và diagnostic log
+## 9. Correlating Access, Audit, and Diagnostic Logs
 
-Trong môi trường microservice, mỗi service có log riêng. Có thể dùng:
+In microservices, each service keeps its own logs. Link them using:
 
-- **Trace ID:** liên kết các span của cùng luồng xử lý phân tán; do tracer điều phối, không chứa dữ liệu bí mật.
-- **Span ID:** xác định bước/hop hiện tại trong trace.
-- **Request ID:** nhận diện một HTTP request/hop theo định nghĩa gateway hoặc service; nhiều request do retry thường có request ID khác nhau.
-- **Operation ID:** nhận diện **một ý định nghiệp vụ** xuyên nhiều request, retry và job; có thể xuất phát từ idempotency key sau khi server đã ràng buộc theo tenant/payload hoặc từ một ID nội bộ ổn định.
-- **Event ID:** định danh **bản ghi audit cụ thể** để xử lý dedup và kiểm chứng giao nhận.
+- **Trace ID:** connects spans across a distributed flow; managed by tracing, carries no secrets.
+- **Span ID:** identifies the current hop/step within a trace.
+- **Request ID:** identifies one HTTP request/hop per gateway or service rules; retries typically get new request IDs.
+- **Operation ID:** identifies **one logical business intent** across HTTP attempts, retries, and background jobs—derived either from a tenant/payload-scoped idempotency key or a stable internal ID.
+- **Event ID:** identifies a **specific audit record** for deduplication and delivery confirmation.
 
 ```text
-Operation O-17: đổi quyền cho member-42
-  ├─ Request R-1: PATCH /role  → server COMMIT, response bị mất
-  │    ├─ Access log: R-1, status tại server=204
+Operation O-17: role change for member-42
+  ├─ Request R-1: PATCH /role  → server COMMITs, response lost
+  │    ├─ Access log: R-1, server status=204
   │    ├─ Audit: event E-9, ROLE_CHANGED / SUCCEEDED
   │    └─ Diagnostic: commit completed, trace T-1
-  └─ Request R-2: retry cùng operation key
+  └─ Request R-2: retry with same operation key
        ├─ Access log: R-2, status=204
-       ├─ Audit: không tạo ROLE_CHANGED thứ hai
+       ├─ Audit: no second ROLE_CHANGED emitted
        └─ Diagnostic: idempotency replay, trace T-2
 ```
 
-Không ép `request_id == operation_id` hoặc giả định một trace là một nghiệp vụ duy nhất: queue, callback, background worker và retry có thể tạo trace mới. Nên lưu liên kết `parent_operation_id` hoặc idempotency/causation key phù hợp trong payload nội bộ.
+Never force `request_id == operation_id` or assume one trace equals one business action: queues, callbacks, workers, and retries spawn new traces. Store `parent_operation_id` or idempotency/causation keys inside controlled internal metadata.
 
-### 9.1. Trace propagation
+### 9.1. Trace Propagation
 
-Các service có thể truyền trace context qua các header theo chuẩn W3C như `traceparent` và `tracestate`. OpenTelemetry/Micrometer Tracing có thể giúp tạo span và bổ sung trace/span ID cho log, tùy cấu hình và phiên bản thư viện.
+Services propagate trace context via W3C headers such as `traceparent` and `tracestate`. OpenTelemetry/Micrometer Tracing creates spans and binds trace/span IDs to logs depending on config and library version.
 
-Không cho phép giá trị do client gửi trong `X-Request-ID` trở thành một chuỗi tùy ý chứa CR/LF hay dữ liệu quá dài trong log. Validate/normalize ở ingress, giới hạn kích thước và có quy tắc cấp lại ID. Trace context cũng đi qua ranh giới tin cậy; không dùng trace ID làm bằng chứng xác thực hay quyền truy cập.
+Never allow client-supplied `X-Request-ID` values containing CR/LF characters or unbounded strings straight into logs. Validate/normalize at ingress, cap lengths, and regenerate per policy. Trace context crosses trust boundaries too; never treat trace IDs as authentication or authorization proof.
 
-### 9.2. Tránh metric cardinality nổ
+### 9.2. Avoiding Metric Cardinality Explosion
 
-Nếu muốn tạo dashboard:
+For dashboards:
 
 ```text
 http_server_requests_total{
@@ -542,76 +542,76 @@ http_server_requests_total{
 }
 ```
 
-Các nhãn `service`, `route template`, `method` và nhóm `status` có số lượng hữu hạn hơn `memberId`, `requestId`, `traceId` hoặc `operationId`. Không đưa ID duy nhất vào metric label; để chúng trong trace/log được kiểm soát. Audit log cũng cần chỉ mục phù hợp để tra cứu, tránh dùng pipeline metrics cardinality cao thay thế audit database.
+`service`, `route template`, `method`, and `status` have far lower cardinality than `memberId`, `requestId`, `traceId`, or `operationId`. Never turn unique IDs into metric labels; keep them in access-controlled logs and traces. Index audit stores appropriately for queries instead of misusing high-cardinality metric pipelines as an audit database.
 
-Số request `5xx` tăng, p95 latency tăng hoặc outbox backlog tăng là **tín hiệu giám sát**, không phải bằng chứng rằng một tài nguyên đã bị truy cập trái quyền. Khi điều tra, dùng metric khoanh vùng và tra audit event theo thời gian, actor, tenant, target, operation ID.
+Rising `5xx` counts, p95 latency spikes, and growing outbox backlogs are **monitoring signals**, not proof that a resource was accessed without permission. During investigations, use metrics to narrow scope and query audit events by time window, actor, tenant, target, and operation ID.
 
-## 10. Toàn vẹn, bảo mật và vòng đời log
+## 10. Integrity, Security, and Log Lifecycle
 
-Audit log thường liên quan quyền truy cập và hành vi nhạy cảm; cần thiết kế bảo vệ nghiêm túc.
+Audit logs cover sensitive actions and permissions and demand strict protection.
 
-### 10.1. Phân quyền truy cập kho log
+### 10.1. Access Control for Log Stores
 
-- Ứng dụng ghi audit bằng tài khoản có quyền **INSERT tối thiểu**, hạn chế UPDATE/DELETE trên bản ghi đã được ghi.
-- Nhân sự vận hành không mặc nhiên được đọc toàn bộ audit của mọi tenant; áp dụng quyền truy vấn riêng và ghi nhận các lần export/đọc audit nhạy cảm nếu policy yêu cầu.
-- Tách quyền vận hành ứng dụng khỏi quyền quản lý hệ thống lưu giữ audit khi có thể. Người bị điều tra không nên có toàn quyền sửa/xóa dấu vết của chính họ.
-- Sao lưu, kiểm thử khôi phục, mã hóa khi truyền/lưu và quản lý khóa phù hợp với phân loại dữ liệu.
+- Applications insert audits using a **least-privilege `INSERT` account**, restricting `UPDATE`/`DELETE` on written rows.
+- Operations staff should not automatically read every tenant's audits; enforce scoped query permissions and audit sensitive audit reads/exports per policy.
+- Separate application-ops roles from audit-storage administration where feasible so someone under investigation cannot erase or alter their own trail.
+- Enforce backups, restore testing, encryption in transit/at rest, and key management aligned with data classification.
 
-Chỉ đặt bảng ở chế độ append-only **chưa bảo đảm không thể sửa**: DB administrator hoặc tiến trình có đặc quyền vẫn có thể thay đổi/tái tạo dữ liệu. Nếu cần bằng chứng chống sửa đổi, dùng cơ chế **tamper-evident** như hash chaining/chữ ký số, định kỳ neo hash/checkpoint vào nơi độc lập, hoặc lưu trữ immutable/WORM có chính sách giữ dữ liệu. Một chuỗi hash chỉ đặt trong cùng database mà người quản trị toàn quyền có thể viết lại từ đầu thì khả năng chống giả mạo rất hạn chế.
+Merely making a table append-only **does not guarantee immutability**: DBAs or privileged OS processes can still tamper with rows. When tamper-evidence is needed, add **tamper-evident** mechanisms such as hash chaining/digital signatures periodically anchored externally, or immutable/WORM storage with retention locks. A hash chain stored solely inside the same database a full admin can rewrite offers weak tamper resistance.
 
-### 10.2. Không làm lộ bí mật trong log
+### 10.2. Keeping Secrets Out of Logs
 
-Không đưa vào log:
+Exclude:
 
-- `Authorization: Bearer ...`, `Cookie`, `Set-Cookie`, API key, refresh token, private key, password hoặc OTP.
-- Toàn bộ request/response body chứa thông tin cá nhân, địa chỉ, tài chính hoặc tài liệu nhạy cảm nếu không có nhu cầu được xác định và xử lý bảo mật phù hợp.
-- Full SQL bind parameter nhạy cảm, raw header do client điều khiển, stack trace chứa token, hoặc exception message với credential.
-- Dữ liệu trước/sau của các field không cần thiết cho audit.
+- `Authorization: Bearer ...`, `Cookie`, `Set-Cookie`, API keys, refresh tokens, private keys, passwords, and OTPs.
+- Full request/response bodies containing personal, address, financial, or sensitive document data lacking defined processing and protection controls.
+- Sensitive SQL bind parameters, raw client-controlled headers, token-bearing stack traces, and credential-bearing exception messages.
+- Unnecessary before/after values of non-audited fields.
 
-Thay bằng action và **danh sách field được cho phép** (ví dụ `role: VIEWER → EDITOR`); với dữ liệu nhạy cảm như số tài khoản, lưu sự kiện "billing account changed" kèm reference nội bộ và phiên bản, không lưu giá trị gốc. Hạn chế người có quyền đọc log có thể ghép dữ liệu từ nhiều nguồn để suy ra thông tin cá nhân.
+Record the action and an **allowlist of fields** (e.g., `role: VIEWER → EDITOR`); for sensitive fields like account numbers, log `"billing account changed"` with an internal reference and version rather than raw values. Restrict log-reading privileges to prevent combining data across logs to reconstruct personal information.
 
-### 10.3. Retention, xóa dữ liệu và khả năng kiểm chứng
+### 10.3. Retention, Erasure, and Verifiability
 
-Access/diagnostic log có thể hết hạn sớm hoặc thay đổi mức chi tiết theo nhu cầu vận hành. Audit thường có yêu cầu lưu lâu hơn, nhưng không mặc định vô hạn. Khi có yêu cầu sửa/xóa dữ liệu cá nhân, phải cân đối với cơ sở pháp lý lưu audit và áp dụng chính sách dữ liệu được phê duyệt; có thể cần pseudonymization, hạn chế truy cập hoặc retention khác nhau theo loại event.
+Access and diagnostic logs can expire earlier or adjust verbosity per operational need. Audits typically require longer retention, yet never keep everything forever by default. When handling personal-data erasure or correction requests, balance them against legal audit obligations using approved policies—potentially employing pseudonymization, tighter access controls, or tiered retention by event type.
 
-Dùng timestamp UTC/ISO 8601, đồng bộ đồng hồ, ghi nhận `occurred_at` và `recorded_at` để phát hiện trễ. Tránh giả định mọi event sẽ đến đúng thứ tự từ nhiều service/region. Nếu tính đúng thứ tự có ý nghĩa nghiệp vụ, thêm version hoặc sequence cho resource; timestamp đơn lẻ không đủ chứng minh trình tự khi các node lệch giờ.
+Use UTC ISO 8601 timestamps, synchronized clocks, and both `occurred_at` and `recorded_at` to spot delivery lag. Never assume events from distributed services/regions arrive in strict timestamp order; when sequence matters, attach resource versions or sequence numbers rather than trusting cross-node wall clocks alone.
 
-### 10.4. Khi pipeline log hỏng
+### 10.4. When the Log Pipeline Fails
 
-Một hệ thống phải xác định chính sách rõ ràng:
+Define explicit failure policies:
 
-| Sự cố | Hành vi cần thiết kế |
+| Failure | Intended Behavior |
 |---|---|
-| Log chẩn đoán không xuất ra collector | Ứng dụng vẫn có thể tiếp tục; cảnh báo giảm khả năng debug, bảo đảm không nghẽn vì log sync |
-| Access log không được thu thập | Giảm khả năng điều tra HTTP; theo dõi sức khỏe agent, buffer/drop policy và metric |
-| Ghi audit row cùng transaction thất bại | Với sự kiện bắt buộc, transaction nghiệp vụ rollback/fail closed |
-| Audit outbox đầy hoặc không giao được | Báo lỗi/cảnh báo, giới hạn backlog; policy quyết định có tiếp tục nhận nghiệp vụ hay không |
-| Event giao trùng | Dedup bằng `event_id`; không biến thành hai thay đổi đã xảy ra |
-| Audit store bị chỉnh sửa | Cần cảnh báo integrity, đối chiếu checkpoint, điều tra quyền truy cập |
+| Diagnostic logs fail to ship to collector | App keeps running; alert on reduced visibility, never block threads synchronously on logs |
+| Access logs stop collecting | Reduced HTTP forensics; monitor agent health, buffer/drop policies, and metrics |
+| Atomic audit-row write fails | For mandatory audit events, business transaction rolls back / fails closed |
+| Audit outbox fills or stalls | Alert/error on backlog age, cap backlog; policy dictates whether new mutations pause |
+| Duplicate event delivery | Deduplicate by `event_id`; never record two business mutations |
+| Audit store tampering detected | Integrity alert, checkpoint reconciliation, access investigation |
 
-Không nên để một pipeline `INFO` theo best-effort là **nguồn duy nhất** cho các audit event mà tổ chức khẳng định phải đầy đủ. Ngược lại, không nên buộc mọi debug log đi qua một đường lưu giữ đồng bộ chặt chẽ vì điều đó có thể làm tăng latency đáng kể.
+Never rely on a best-effort `INFO` log pipeline as the **sole record** for mandatory audits. Conversely, never route every debug log through strict synchronous persistence that drags down API latency.
 
-## 11. Kiểm thử access log, audit log và diagnostic log
+## 11. Testing Access, Audit, and Diagnostic Logs
 
-Kiểm thử log nên bao gồm **nội dung, thời điểm, tính bền vững, quyền và khả năng phục hồi**, thay vì chỉ kiểm tra `log.info()` đã được gọi.
+Log tests should verify **content, timing, durability, authorization, and resilience**, not merely whether `log.info()` was invoked.
 
-### 11.1. Ma trận kiểm thử HTTP và nghiệp vụ
+### 11.1. HTTP and Business Test Matrix
 
-| Case | Access log mong đợi | Audit log mong đợi | Diagnostic log mong đợi |
+| Case | Expected Access Log | Expected Audit Log | Expected Diagnostic Log |
 |---|---|---|---|
-| `PATCH role` hợp lệ, commit thành công | Một dòng cho request, status `204` | `ROLE_CHANGED / SUCCEEDED` với actor, tenant, target, old/new role | Không cần error; có thể có trace/timing |
-| Token thiếu, bị chặn | Một dòng `401` | `AUTHENTICATION_DENIED` nếu catalog yêu cầu | Không log token; chỉ security signal an toàn |
-| Token hợp lệ, thiếu quyền tenant | Một dòng `403` hoặc `404` theo hợp đồng | `ROLE_CHANGE_DENIED / DENIED` nếu thuộc phạm vi | Không ghi stack trace lỗi nghiệp vụ mỗi request |
-| DB rollback khi cập nhật | Một dòng `5xx` hoặc lỗi phù hợp | Không có `ROLE_CHANGED / SUCCEEDED`; có thể có `FAILED` attempt | Lỗi DB an toàn, có trace |
-| Request đã commit rồi client timeout | Gateway có thể thấy lỗi transport; server access có status đã ghi | Một event thành công bền vững | Có thể log lỗi gửi response |
-| Retry với cùng operation key | Hai access records cho hai HTTP attempts | Một business change; không nhân đôi event `SUCCEEDED` | Diagnostic có thể ghi replay |
-| `POST /exports` trả `202`, job chưa xong | Access `202` | `EXPORT_REQUEST_ACCEPTED`, chưa `EXPORT_COMPLETED` | Worker có log chẩn đoán riêng |
-| Worker hoàn thành export | Không nhất thiết có HTTP access mới | `EXPORT_COMPLETED` với actor/initiator và job ID | Ghi duration, file processing trace |
-| Collector audit không sẵn sàng | Request vẫn được log theo điều kiện hạ tầng | Event trong outbox, retry/alert; hoặc fail-closed theo policy | Diagnostic về sink/backlog |
+| Valid `PATCH role`, committed | One line, status `204` | `ROLE_CHANGED / SUCCEEDED` with actor, tenant, target, old/new role | No error needed; optional trace/timing |
+| Missing token, rejected | One `401` line | `AUTHENTICATION_DENIED` if catalog requires | Never log token; safe security signal only |
+| Valid token, missing tenant permission | One `403` or `404` per contract | `ROLE_CHANGE_DENIED / DENIED` if in scope | No per-request business stack trace |
+| DB rollback during update | One `5xx` or matching error line | No `ROLE_CHANGED / SUCCEEDED`; optional `FAILED` attempt | Safe DB error with trace |
+| Request commits, client times out | Gateway may show transport error; server access shows committed status | One durable success event | Optional response-write error log |
+| Retry with same operation key | Two access records for two HTTP attempts | One business change; no duplicate `SUCCEEDED` | Diagnostic may note replay |
+| `POST /exports` returns `202`, job pending | Access `202` | `EXPORT_REQUEST_ACCEPTED`, not yet `EXPORT_COMPLETED` | Worker emits separate diagnostics |
+| Worker finishes export | No new API HTTP access log required | `EXPORT_COMPLETED` with actor/initiator and job ID | Records duration, file-processing trace |
+| Audit collector unavailable | Requests still logged per infra | Event stays in outbox, retries/alerts; or fails closed per policy | Diagnostics on sink/backlog |
 
-### 11.2. Kiểm thử Spring transaction để tránh false audit
+### 11.2. Testing Spring Transactions to Prevent False Audits
 
-Mã minh họa dưới đây dùng các service/repository của mục 7, giả định test đã seed người quản trị tenant và thành viên cần đổi role. Kỹ thuật kiểm thử thực tế có thể dùng Spring Boot Test, MockMvc và database test phù hợp với production.
+Illustrative test using Section 7's services/repositories (assuming test fixtures seed a tenant admin and target member; real tests use Spring Boot Test, MockMvc, and a production-like test database):
 
 ```java
 @SpringBootTest
@@ -638,25 +638,25 @@ class RoleAuditIntegrationTest {
 }
 ```
 
-Đây là **khung tích hợp**, không phải file Java có thể chạy độc lập: cần viết fixture và domain types phù hợp. Không bao `@Transactional` quanh chính test khi muốn quan sát **trạng thái đã commit sau lời gọi service**; transaction của test có thể làm thay đổi hành vi commit/rollback và khiến assertion đánh giá sai.
+This is an **integration skeleton**, not a standalone runnable file: supply fixtures and domain types. Never wrap the test method itself in `@Transactional` when verifying **committed state after service return**—a test transaction alters commit/rollback behavior and invalidates assertions.
 
-Để thử rollback, ép câu lệnh audit insert lỗi hoặc ràng buộc DB thất bại **trong cùng transaction**, rồi xác minh role trong DB không đổi và không có event `SUCCEEDED`. Không kiểm thử rollback bằng cách mock toàn bộ repository rồi chỉ xác nhận `verify(auditRepo).save(...)`: lời gọi method không chứng minh tính nguyên tử với database.
+To test rollbacks, force the audit insert or a DB constraint to fail **within the same transaction**, then verify neither the role changed nor any `SUCCEEDED` audit row persisted. Never test rollback by mocking all repositories and asserting `verify(auditRepo).save(...)`—a method call does not prove database atomicity.
 
-### 11.3. Kiểm thử idempotency, retry và outbox
+### 11.3. Testing Idempotency, Retries, and the Outbox
 
-Với một operation ID:
+For a given operation ID:
 
-1. Gửi request lần đầu và cố tình làm rơi response **sau commit**.
-2. Gửi lại cùng idempotency key và payload.
-3. Xác nhận DB thay đổi đúng một lần, số event `ROLE_CHANGED / SUCCEEDED` đúng một, nhưng access log có thể có hai dòng.
-4. Dừng worker audit exporter sau khi sink nhận event nhưng trước ACK, khởi động lại; xác minh sink không tạo bản ghi audit trùng với cùng `event_id`.
-5. Mô phỏng sink chậm hoặc lỗi; kiểm tra outbox backlog, retry có backoff, giới hạn attempts và alert.
+1. Send the first request and intentionally drop the response **after commit**.
+2. Retry with the same idempotency key and payload.
+3. Verify the DB mutated once and `ROLE_CHANGED / SUCCEEDED` appears once, while access logs show two HTTP lines.
+4. Kill the audit exporter worker after the sink accepts an event but before ACK, then restart; verify the sink does not create duplicate records for the same `event_id`.
+5. Simulate a slow or failing sink; verify outbox backlog tracking, backoff retries, attempt caps, and alerts.
 
-Nếu idempotency key chỉ được scope theo URL mà không theo tenant/actor/payload, có thể tạo xung đột hoặc trả kết quả của người khác. Bản ghi audit không nên chứa raw client-supplied key nếu đó là dữ liệu không tin cậy hoặc chứa thông tin nhạy cảm; ưu tiên một `operation_id` nội bộ được chuẩn hóa.
+Scoping idempotency keys solely by URL without tenant, actor, and payload risks collisions or returning another user's response. Avoid storing untrusted or sensitive raw client keys in audits; prefer a normalized internal `operation_id`.
 
-### 11.4. Kiểm thử log không lộ secret và PII
+### 11.4. Testing Against Secret and PII Leaks
 
-Tạo request test chứa:
+Send a test request with:
 
 ```http
 GET /api/customers?email=private%40example.invalid HTTP/1.1
@@ -665,27 +665,27 @@ Cookie: session=test-cookie-do-not-log
 X-Request-ID: injected%0AFAKE-AUDIT-ENTRY
 ```
 
-Dùng appender/sink test để thu output và assert:
+Capture output via a test appender/sink and assert:
 
-- Không chứa `test-secret-do-not-log`, `test-cookie-do-not-log` hoặc giá trị email nếu policy cấm.
-- Không có raw query string trong access log; route được chuẩn hóa như `/api/customers`.
-- Không tạo thêm dòng giả từ `X-Request-ID` có CR/LF hoặc ký tự điều khiển; giá trị đã được kiểm tra và chuẩn hóa.
-- Audit event lấy `actor` từ security context, không từ header tự khai.
-- Exception handler không đưa secret/stack trace nhạy cảm vào response body hoặc diagnostic output.
+- Zero occurrences of `test-secret-do-not-log`, `test-cookie-do-not-log`, or disallowed email strings.
+- No raw query strings in access logs; route normalizes to `/api/customers`.
+- No forged extra log lines from `X-Request-ID` CR/LF or control chars; IDs are validated and normalized.
+- Audit events read `actor` from the verified security context, never self-asserted headers.
+- Exception handlers leak no secrets or sensitive stack traces into responses or diagnostic logs.
 
-Đây là test cho toàn pipeline: log của gateway, servlet container, HTTP client, ORM, security framework và agent cũng có thể vô tình ghi dữ liệu. Không chỉ xét logger do lập trình viên tự gọi.
+Test the entire pipeline: gateways, servlet containers, HTTP clients, ORMs, security frameworks, and agents can all leak data beyond developer-written log calls.
 
-## 12. Quy trình xử lý sự cố bằng ba loại log
+## 12. Incident Investigation Workflow Using All Three Log Types
 
-Giả sử lúc 14:05 người dùng phát hiện quyền của một thành viên bị đổi mà họ không thực hiện:
+Suppose at 14:05 a user notices a member's permissions changed unexpectedly:
 
-1. **Từ audit log:** tra `target.type=TENANT_MEMBER`, `target.id`, tenant và khoảng thời gian. Lấy `actor.subject`, `action`, `before/after`, `outcome` và `operation_id` của sự kiện đã commit.
-2. **Sang access log:** dùng `request_id`/`trace_id` tìm request ứng với sự kiện và các lần thử lại. Xem route, status, thời gian, nguồn truy cập hợp lệ theo chính sách, có nhiều request lặp hay không.
-3. **Sang diagnostic log/tracing:** theo trace thấy service nào đã kiểm tra quyền, câu SQL/transaction nào gặp lỗi, có retry hay timeout không; tìm bug hoặc sai cấu hình.
-4. **Đối chiếu trạng thái hiện tại:** xác nhận database và lịch sử thay đổi liên quan; phân biệt hành động thứ hai, retry cùng operation hay event giao trùng.
-5. **Kiểm chứng bằng chứng:** xem pipeline audit có backlog, mất event, sai đồng hồ, log bị sửa hoặc retention hết hạn không; nếu có, phải nêu giới hạn kết luận.
+1. **Start in audit logs:** query `target.type=TENANT_MEMBER`, `target.id`, tenant, and time window. Retrieve `actor.subject`, `action`, `before/after`, `outcome`, and `operation_id` for the committed change.
+2. **Pivot to access logs:** use `request_id`/`trace_id` to find the corresponding HTTP request and any retries. Check route, status, timing, policy-valid traffic source, and repeated calls.
+3. **Check diagnostic logs / traces:** follow the trace to see which service verified permissions, whether SQL/transactions errored, and whether retries or timeouts occurred—pinpointing bugs or misconfigurations.
+4. **Reconcile current state:** verify DB state and change history; distinguish a second separate action, a retry of the same operation, or duplicate event delivery.
+5. **Audit the evidence itself:** check for audit pipeline backlogs, dropped events, clock skew, log tampering, or expired retention, noting any limits on conclusions.
 
-Sơ đồ tra cứu:
+Lookup flow:
 
 ```mermaid
 flowchart LR
@@ -695,34 +695,34 @@ flowchart LR
     DIA --> BIZ
 ```
 
-Không chỉ tìm `ERROR` rồi kết luận hành động không xảy ra. Có thể có `ERROR` khi gửi response hoặc gửi log ra collector **sau khi business transaction đã commit thành công**.
+Never search only for `ERROR` and conclude nothing happened. Errors can happen while writing responses or shipping logs to collectors **after the business transaction already committed**.
 
-## 13. Các hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-| Khẳng định | Vì sao không đúng / thiếu | Cách thiết kế |
+| Claim | Why It Is Wrong or Incomplete | Better Design |
 |---|---|---|
-| "Có access log `200` nghĩa là nghiệp vụ đã hoàn tất." | `202` có thể chỉ là tiếp nhận, response có thể xảy ra trước side effect hoặc hợp đồng không đại diện cho commit. | Dựa vào DB state/event kết quả; phân biệt accepted/completed. |
-| "Ghi `log.info('updated')` là đã có audit." | Có thể ghi trước commit, bị sampling/rotation, không đủ actor/action/target. | Audit event có schema và bền vững đúng ranh giới transaction. |
-| "Chỉ cần log IP để biết người làm." | IP có thể thuộc NAT/proxy/shared host; không chứng minh authenticated principal. | Lưu actor subject đã xác thực, tenant/delegation; IP chỉ là ngữ cảnh phụ. |
-| "Muốn điều tra tốt thì log toàn bộ body." | Có thể lộ token, dữ liệu cá nhân và bí mật. | Allowlist field, phân loại dữ liệu, masking và kiểm soát retention. |
-| "Audit thành công có thể gửi bằng HTTP sau commit, lỗi thì bỏ qua." | Crash giữa commit và gửi làm mất audit. | Transactional outbox hoặc cơ chế bền vững tương đương. |
-| "Outbox bảo đảm exactly-once delivery." | Worker crash trước ACK có thể gửi lại. | Dedup theo event ID, delivery ít nhất một lần. |
-| "Không có audit row là chắc chắn không có hành động." | Pipeline có thể mất event, event ngoài DB hoặc transaction không được instrument. | Kiểm tra coverage, health, backlog và lớp bằng chứng khác. |
-| "Audit phải là một log text không bao giờ xóa." | Không bảo đảm tính toàn vẹn, vi phạm nguyên tắc tối thiểu hóa dữ liệu và có thể mâu thuẫn retention policy. | Event có cấu trúc, kiểm chứng integrity, retention có căn cứ. |
-| "Trace ID chính là user ID." | Trace ID là ID chẩn đoán, không mang ý nghĩa xác thực. | Audit actor lấy từ identity đã xác minh. |
-| "Nếu user gửi lại request thì phải có hai audit success." | Retry cùng operation có thể chỉ có một thay đổi đã commit. | Tách attempts khỏi business events; dùng operation ID và idempotency. |
+| "An access log `200` proves the business operation finished." | `202` may mean intake only, responses can precede side effects, or contracts don't represent commit state. | Rely on DB state / outcome events; separate accepted from completed. |
+| "Calling `log.info('updated')` is audit logging." | Can run before commit, get sampled/rotated, and omit actor/action/target. | Structured, durable audit events at exact transaction boundaries. |
+| "Logging IP addresses tells us who acted." | IPs belong to NATs/proxies/shared hosts and never prove authenticated principals. | Record verified `actor.subject`, tenant, and delegation; keep IP secondary. |
+| "Log full bodies for easy debugging." | Leaks tokens, personal data, and secrets. | Allowlisted fields, data classification, masking, and retention control. |
+| "Send success audits over HTTP after commit; ignore failures." | Crashes between commit and HTTP call lose audit trails. | Transactional outbox or equivalent durable delivery. |
+| "Outbox guarantees exactly-once delivery." | Worker crash before ACK triggers redelivery. | Deduplicate by `event_id` under at-least-once delivery. |
+| "No audit row proves no action occurred." | Pipelines can lose events, non-DB paths can mutate state, or paths lacked instrumentation. | Verify coverage, pipeline health, backlogs, and corroborating evidence. |
+| "Audits must be unpurgable plain-text logs." | Lacks integrity proofs, violates data minimization, and clashes with retention rules. | Structured events, tamper-evident verification, justified retention. |
+| "Trace ID equals user ID." | Trace IDs are diagnostic correlation tokens, not identity claims. | Source audit actors from verified security identities. |
+| "If a user retries, emit two success audits." | Retrying one operation may commit only once. | Separate HTTP attempts from business events via operation IDs and idempotency. |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1 — Phân loại log theo tình huống
+### Exercise 1 — Classifying Logs by Scenario
 
-Cho 6 yêu cầu: `GET /health`, `GET /orders/{id}`, `PATCH /members/{id}/role`, `POST /exports` trả `202`, worker hoàn thành export và request bị `403` vì thiếu quyền. Với mỗi trường hợp, hãy xác định nên có access log, audit event hay diagnostic log nào; giải thích vì sao worker hoàn thành export có thể không tạo thêm HTTP access log ở service API.
+Given 6 requests: `GET /health`, `GET /orders/{id}`, `PATCH /members/{id}/role`, `POST /exports` returning `202`, worker completing the export, and a `403` permission denial. For each, decide which access log, audit event, and diagnostic log should exist, and explain why worker export completion may produce no new API HTTP access log.
 
-*Gợi ý:* audit riêng khi có ý nghĩa nghiệp vụ/bảo mật, bao gồm đọc dữ liệu nhạy cảm theo policy; log lỗi chỉ khi có dữ kiện chẩn đoán cần thiết, không tự sinh mọi cấp log cho mọi hành động.
+*Hint:* emit audits specifically for security/business-significant actions (including sensitive reads per policy); emit diagnostic logs only when useful diagnostic data exists rather than blindly generating every log level for every call.
 
-### Bài tập 2 — Tìm lỗi ghi audit trước commit
+### Exercise 2 — Finding Pre-Commit Audit Bugs
 
-Xem code:
+Inspect:
 
 ```java
 @Transactional
@@ -730,37 +730,37 @@ public void refund(UUID paymentId) {
     Payment p = payments.findById(paymentId).orElseThrow();
     log.info("AUDIT refund completed id={}", paymentId);
     p.setStatus(PaymentStatus.REFUNDED);
-    paymentProvider.refund(paymentId); // HTTP trong transaction
+    paymentProvider.refund(paymentId); // HTTP inside transaction
 }
 ```
 
-Hãy chỉ ra ba vấn đề: thời điểm phát log, HTTP ngoài trong transaction và kết quả refund tại provider có thể không khớp DB. Thiết kế trạng thái `REFUND_PENDING`, `REFUND_UNKNOWN`, `REFUNDED` cùng outbox, idempotency và audit events phù hợp. Đảm bảo event hoàn tất chỉ được ghi sau khi biết kết quả thực sự.
+Identify three flaws: log timing, external HTTP inside a transaction, and provider refund state potentially diverging from the DB. Design `REFUND_PENDING`, `REFUND_UNKNOWN`, and `REFUNDED` states paired with an outbox, idempotency, and audit events so completion is recorded only once true outcome is confirmed.
 
-### Bài tập 3 — Thiết kế schema và retention
+### Exercise 3 — Designing Schema and Retention
 
-Thiết kế bảng audit cho các event `LOGIN_DENIED`, `MEMBERSHIP_ROLE_CHANGED`, `EXPORT_COMPLETED`. Chỉ định bắt buộc/nullable field, cách nhận dạng actor/tenant, version, timestamp, event ID, operation ID, field nào được lưu trước/sau, cơ chế toàn vẹn và retention theo mức nhạy cảm. Giải thích vì sao không nên đưa access token và dữ liệu raw export vào `change_summary`.
+Design an audit table for `LOGIN_DENIED`, `MEMBERSHIP_ROLE_CHANGED`, and `EXPORT_COMPLETED`. Specify required vs. nullable fields, actor/tenant identification, schema version, timestamps, event ID, operation ID, allowed before/after fields, integrity mechanisms, and sensitivity-tiered retention. Explain why access tokens and raw exported data must never go into `change_summary`.
 
-### Bài tập 4 — Viết kiểm thử lỗi và retry
+### Exercise 4 — Writing Error and Retry Tests
 
-Dùng Spring Boot với database test, thiết lập một transaction cố ý rollback sau khi đổi role; assert DB không đổi và không có `ROLE_CHANGED / SUCCEEDED`. Sau đó mô phỏng commit thành công nhưng client mất response, retry cùng idempotency key. Xác minh một business change, một audit success, hai access attempts. Cuối cùng làm audit exporter gửi lặp cùng event ID, xác minh sink deduplicate.
+Using Spring Boot and a test database, force a transaction rollback after changing a role and assert neither the DB nor `ROLE_CHANGED / SUCCEEDED` changed. Next, simulate commit success with a dropped response, retry with the same idempotency key, and assert one business change, one audit success, and two access attempts. Finally, make the audit exporter send the same event ID twice and verify sink deduplication.
 
-### Bài tập 5 — Truy vết sự cố
+### Exercise 5 — Incident Investigation
 
-Tạo một bộ mẫu gồm access log `PATCH` status `204`, audit `ROLE_CHANGED` và diagnostic log `timeout while writing response`. Dùng `trace_id`, `request_id` và `operation_id` để giải thích vì sao client tưởng thất bại nhưng database đã commit. Đề xuất cách UI nên hiển thị kết quả khi người dùng retry.
+Construct sample records: an access log `PATCH` status `204`, an audit event `ROLE_CHANGED`, and a diagnostic log `timeout while writing response`. Use `trace_id`, `request_id`, and `operation_id` to explain why the client thought the call failed while the database committed, and propose how the UI should display the result upon retry.
 
-## 15. Checklist trước khi triển khai
+## 15. Pre-Deployment Checklist
 
-- [ ] Có danh mục rõ những HTTP requests, security decisions và business actions cần access/audit/diagnostic log.
-- [ ] Mỗi loại log có schema, chủ sở hữu, pipeline, retention, quyền truy cập và chính sách bảo vệ riêng.
-- [ ] Access log ghi route template, status và duration; không ghi raw secret/query/body.
-- [ ] Audit event có actor đã xác thực, tenant, action, target, decision, outcome, timestamp và ID tương quan.
-- [ ] Audit `SUCCEEDED` của database write được commit atomically với business change; rollback không tạo false success.
-- [ ] Đối với event bảo mật thất bại hoặc bị từ chối, có đường lưu riêng phù hợp để không bị rollback làm mất dấu vết.
-- [ ] Luồng async phân biệt `ACCEPTED` và `COMPLETED`; request retry không nhân đôi business audit.
-- [ ] Nếu chuyển audit ra external store, có outbox/retry, dedup theo event ID, kiểm soát backlog và failure policy.
-- [ ] Có cơ chế chống chỉnh sửa/kiểm chứng toàn vẹn audit phù hợp với rủi ro; hạn chế quyền đọc/ghi/xóa.
-- [ ] Có correlation giữa log, trace và operation; ID duy nhất không được đưa vào metric labels cardinality cao.
-- [ ] Kiểm thử log không chứa token/PII, xử lý `401/403`, commit/rollback, retry, exporter crash và pipeline lỗi.
-- [ ] Quy trình điều tra phân biệt phản hồi HTTP, trạng thái business thực tế và bằng chứng log chưa đầy đủ.
+- [ ] Clear catalog listing which HTTP requests, security decisions, and business actions require access, audit, and diagnostic logs.
+- [ ] Each log class has its own schema, owner, pipeline, retention, access controls, and protection policy.
+- [ ] Access logs record route template, status, and duration—no raw secrets, queries, or bodies.
+- [ ] Audit events carry verified actor, tenant, action, target, decision, outcome, timestamp, and correlation IDs.
+- [ ] `SUCCEEDED` audits for DB writes commit atomically with business state; rollbacks never emit false successes.
+- [ ] Failed or denied security events have a separate durable write path so rollbacks never erase them.
+- [ ] Async workflows distinguish `ACCEPTED` from `COMPLETED`; HTTP retries never duplicate business audits.
+- [ ] External audit shipping uses an outbox/retry mechanism, `event_id` deduplication, backlog monitoring, and an explicit failure policy.
+- [ ] Tamper-resistance/integrity verification matches risk; read, write, and delete rights are strictly restricted.
+- [ ] Logs, traces, and operations correlate cleanly; unique IDs stay out of high-cardinality metric labels.
+- [ ] Tests verify zero tokens/PII in logs, `401/403` handling, commit/rollback behavior, retries, exporter crashes, and pipeline outages.
+- [ ] Investigation runbooks distinguish HTTP responses, true business state, and potentially incomplete log evidence.
 
-**Nguyên tắc cần nhớ:** Access log ghi **dấu vết truy cập HTTP**; log chẩn đoán ghi **dữ kiện để tìm nguyên nhân**; audit log ghi **sự kiện và quyết định nghiệp vụ/bảo mật cần truy trách nhiệm**. Ba loại bổ sung cho nhau nhưng có yêu cầu khác nhau về ngữ nghĩa, ranh giới transaction, tính đầy đủ, toàn vẹn và quyền truy cập. Một hệ thống REST API quan sát được tốt phải cho phép nối các dấu vết với nhau mà vẫn chứng minh được **điều gì đã thực sự xảy ra**, kể cả khi client timeout, request bị retry hoặc pipeline log gặp lỗi.
+**Principle to remember:** Access logs capture the **HTTP access trail**; diagnostic logs capture **clues for root-cause debugging**; audit logs capture **accountable business and security events and decisions**. The three complement each other yet carry distinct requirements for semantics, transaction boundaries, completeness, integrity, and access control. A well-observed REST API lets teams link those trails together while proving **what actually occurred**—even when clients time out, requests retry, or log pipelines fail.

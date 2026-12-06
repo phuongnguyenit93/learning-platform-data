@@ -1,98 +1,98 @@
-# Ranh giới kiến thức giữa container cơ bản và hệ thống orchestration
+# Knowledge Boundary Between Basic Containers and Orchestration Systems
 
-Trong chương **Nền tảng container hóa và lựa chọn mô hình triển khai**, bài học này xác định phần kiến thức cần nắm về container trước khi chuyển sang các hệ thống điều phối workload. Đây là ranh giới quan trọng trong module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS`: người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời biết xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+In the **Containerization Fundamentals and Choosing Deployment Models** chapter, this lesson defines the foundational container knowledge required before moving on to workload orchestration systems. This is an important boundary in the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module: learners must understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and know how to build, distribute, and run images, as well as manage networking, storage, resources, security, and the deployment lifecycle.
 
-Container cơ bản trả lời câu hỏi: **làm thế nào để đóng gói và chạy một tiến trình ứng dụng nhất quán trên một máy chủ?** Orchestration trả lời một câu hỏi ở quy mô lớn hơn: **làm thế nào để triển khai và duy trì nhiều workload container trên một hoặc nhiều máy chủ theo trạng thái mong muốn?** Hai lớp kiến thức liên quan chặt chẽ nhưng giải quyết những trách nhiệm khác nhau.
+Basic containers answer the question: **how do you package and run an application process consistently on a host?** Orchestration answers a larger-scale question: **how do you deploy and maintain many containerized workloads across one or more hosts in their desired state?** The two layers of knowledge are closely linked but address different responsibilities.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích image, container và container runtime phối hợp để chạy ứng dụng như thế nào.
-- Nhận diện những việc có thể giải quyết ở cấp một máy chủ bằng container runtime và công cụ ghép ứng dụng.
-- Mô tả trách nhiệm mà hệ thống orchestration bổ sung khi cần triển khai nhiều bản sao trên nhiều máy chủ.
-- Phân biệt Docker Compose với một nền tảng điều phối cluster như Kubernetes hoặc Docker Swarm.
-- Xác định thời điểm nên học và áp dụng orchestration dựa trên yêu cầu vận hành thực tế.
+- Explain how images, containers, and container runtimes work together to run an application.
+- Identify what can be solved at the single-host level using a container runtime and application-composition tools.
+- Describe the responsibilities an orchestration system adds when deploying multiple replicas across multiple hosts.
+- Distinguish Docker Compose from a cluster orchestration platform such as Kubernetes or Docker Swarm.
+- Determine when to learn and adopt orchestration based on actual operational requirements.
 
-## 1. Container cơ bản tập trung vào một workload trên máy chủ
+## 1. Basic containers focus on a workload on a host
 
-Container là một cách đóng gói và thực thi tiến trình ứng dụng trong môi trường được cô lập. Image cung cấp hệ thống tệp và metadata cần thiết để khởi chạy tiến trình; container là một thực thể đang hoặc đã được tạo từ image; runtime chịu trách nhiệm tạo và quản lý môi trường thực thi trên máy chủ.
+A container is a way of packaging and executing an application process inside an isolated environment. The image provides the filesystem and metadata needed to launch the process; the container is an instance currently or previously created from the image; the runtime is responsible for creating and managing the execution environment on the host.
 
-Một image thường được tạo từ nhiều lớp filesystem. Các lớp dùng chung có thể được lưu trữ và tái sử dụng, giúp giảm dữ liệu phải tải và hỗ trợ xây dựng image theo từng bước. Image được phát hành dưới một tên và tag, sau đó đẩy lên registry để các môi trường khác có thể tải về. Tag thuận tiện cho con người, còn digest định danh nội dung image cụ thể và hữu ích khi cần triển khai có thể tái lập.
+An image is typically built from multiple filesystem layers. Shared layers can be stored and reused, reducing data transfers and supporting incremental image builds. An image is released under a name and tag, then pushed to a registry so other environments can pull it. Tags are convenient for humans, while digests identify specific image content and are useful when reproducible deployments are required.
 
-Khi khởi chạy container, runtime chuẩn bị filesystem, cấu hình mạng, các giới hạn tài nguyên và tiến trình ban đầu theo metadata của image. Trên Linux, container sử dụng kernel của máy chủ. Các cơ chế như namespaces tạo góc nhìn cô lập về PID, network, mount, IPC, UTS và user; cgroups theo dõi hoặc giới hạn việc sử dụng CPU, bộ nhớ và một số tài nguyên khác. Vì vậy container thường nhẹ và khởi động nhanh hơn máy ảo, nhưng không phải một máy tính có kernel riêng như một virtual machine.
+When launching a container, the runtime prepares the filesystem, network configuration, resource limits, and initial process according to the image metadata. On Linux, containers use the host machine's kernel. Mechanisms like namespaces create isolated views of PID, network, mount, IPC, UTS, and user spaces; cgroups track or limit the usage of CPU, memory, and certain other resources. Because of this, containers are typically lighter and start faster than virtual machines, though they are not computers with their own kernel like a VM.
 
-Ranh giới này giúp xác định phạm vi của runtime: runtime tạo và quản lý container trên một node. Bản thân runtime không tự quyết định toàn bộ ứng dụng nên chạy ở node nào trong một cụm máy, cần bao nhiêu bản sao trên toàn cụm, hay phải phân phối lưu lượng giữa các node ra sao.
+This boundary defines the runtime's scope: the runtime creates and manages containers on a single node. By itself, the runtime does not decide which node in a cluster should run an application, how many replicas are needed cluster-wide, or how traffic should be distributed across nodes.
 
-Ở cấp container cơ bản, người vận hành cần làm chủ các thao tác và khái niệm sau:
+At the basic container level, operators must master the following skills and concepts:
 
-| Năng lực | Câu hỏi cần trả lời |
+| Capability | Questions to answer |
 |---|---|
-| Image và build | Image được tạo từ đâu, gồm những lớp nào, tag và digest khác nhau ra sao? |
-| Phân phối | Image được lưu ở registry nào, xác thực và tải về như thế nào? |
-| Vòng đời | Làm thế nào để tạo, khởi chạy, xem log, kiểm tra, dừng và xóa container? |
-| Mạng | Container lắng nghe trên cổng nào, cổng được công bố ra host ra sao, các container liên lạc thế nào? |
-| Lưu trữ | Dữ liệu nào nằm trong filesystem có vòng đời theo container, dữ liệu nào cần volume hoặc bind mount? |
-| Tài nguyên | Làm thế nào để đặt giới hạn CPU và bộ nhớ, quan sát mức sử dụng và phát hiện thiếu tài nguyên? |
-| Bảo mật | Có thể chạy bằng user không đặc quyền, giảm capabilities, giới hạn filesystem và quản lý secret như thế nào? |
-| Chẩn đoán | Làm thế nào để xem trạng thái, log, tiến trình, cấu hình và nguyên nhân container thoát? |
+| Image and build | Where is the image built from, what layers does it have, and how do tags and digests differ? |
+| Distribution | Which registry stores the image, and how are authentication and pulls handled? |
+| Lifecycle | How do you create, start, inspect logs, inspect state, stop, and remove containers? |
+| Networking | Which port does the container listen on, how are ports published to the host, and how do containers communicate? |
+| Storage | Which data lives in the container-lifecycle filesystem, and which needs volumes or bind mounts? |
+| Resources | How do you set CPU and memory limits, observe usage, and detect resource exhaustion? |
+| Security | How can you run as an unprivileged user, drop capabilities, restrict the filesystem, and manage secrets? |
+| Diagnostics | How do you inspect status, logs, processes, configuration, and why a container exited? |
 
-Đây là nền tảng cần có dù ứng dụng sau này được chạy độc lập, bằng Compose hay thông qua một nền tảng orchestration.
+This foundation is necessary regardless of whether the application later runs standalone, with Compose, or via an orchestration platform.
 
-## 2. Điều gì thay đổi khi số lượng container và máy chủ tăng lên?
+## 2. What changes as the number of containers and hosts grows?
 
-Trên một máy chủ, người vận hành có thể chủ động chạy một container, mở cổng, gắn volume và đặt giới hạn tài nguyên. Nếu có vài dịch vụ, họ có thể dùng một công cụ như Docker Compose để khai báo các container cùng mạng, volume và cấu hình rồi khởi chạy chúng như một ứng dụng.
+On a single host, an operator can deliberately run a container, publish ports, attach volumes, and set resource limits. If there are several services, they can use a tool like Docker Compose to declare containers along with networks, volumes, and configurations and launch them together as one application.
 
-Khi hệ thống cần chạy trên nhiều máy chủ, những câu hỏi mới xuất hiện:
+When a system needs to run across multiple hosts, new questions arise:
 
-- Máy chủ nào còn đủ CPU và bộ nhớ để nhận workload mới?
-- Nếu một máy chủ mất kết nối, các workload cần được khởi chạy lại ở đâu?
-- Làm thế nào để duy trì ba bản sao của API khi một bản sao bị lỗi?
-- Làm thế nào để cập nhật phiên bản mới theo từng đợt mà vẫn giữ dịch vụ sẵn sàng?
-- Client tìm địa chỉ của dịch vụ bằng cách nào khi container có thể được tạo lại và đổi địa chỉ?
-- Cấu hình, secret, volume và chính sách mạng được quản lý nhất quán trên nhiều node ra sao?
+- Which host still has enough CPU and memory to accept a new workload?
+- If a host loses connectivity, where should its workloads be restarted?
+- How do you maintain three API replicas when one replica fails?
+- How do you roll out a new version in batches while keeping the service available?
+- How do clients find a service's address when containers can be recreated and change addresses?
+- How are configs, secrets, volumes, and network policies managed consistently across many nodes?
 
-Các câu hỏi này vượt ra ngoài trách nhiệm của một runtime đơn lẻ. Chúng đòi hỏi một lớp quản lý có cái nhìn về nhiều workload và nhiều node. Lớp đó là hệ thống orchestration.
+These questions go beyond the responsibility of a single runtime. They demand a management layer with visibility across multiple workloads and multiple nodes. That layer is the orchestration system.
 
-## 3. Orchestration quản lý trạng thái mong muốn của workload
+## 3. Orchestration manages the desired state of workloads
 
-Orchestration là việc tự động sắp xếp, triển khai và duy trì workload container theo các quy tắc hoặc trạng thái mong muốn đã khai báo. Người vận hành mô tả ứng dụng cần chạy như thế nào; hệ thống điều phối theo dõi trạng thái thực tế và thực hiện hành động để đưa hệ thống về gần trạng thái mong muốn.
+Orchestration is the automated scheduling, deployment, and maintenance of containerized workloads according to declared rules or desired states. Operators describe how the application should run; the orchestration system monitors actual state and takes actions to bring the system closer to the desired state.
 
-Một nền tảng orchestration thường cung cấp các nhóm chức năng sau:
+An orchestration platform typically provides the following functional groups:
 
-1. **Lập lịch (scheduling):** chọn node phù hợp dựa trên tài nguyên còn trống, nhãn node, ràng buộc vị trí và các chính sách triển khai.
-2. **Duy trì số bản sao:** bảo đảm số instance đang hoạt động tiến gần số replica đã khai báo; tạo instance thay thế khi phát hiện thiếu.
-3. **Phục hồi và đối soát trạng thái:** theo dõi workload, phát hiện sai lệch và thực hiện hành động khôi phục trong phạm vi chính sách.
-4. **Mở rộng quy mô:** tăng hoặc giảm số replica theo cấu hình hoặc tín hiệu giám sát, tùy năng lực của nền tảng.
-5. **Triển khai và quay lui:** cập nhật phiên bản theo chiến lược rollout, theo dõi kết quả và hỗ trợ quay về phiên bản trước khi cần.
-6. **Khám phá dịch vụ và cân bằng tải:** cung cấp cách truy cập dịch vụ ổn định dù các container phía sau được tạo lại hoặc di chuyển.
-7. **Quản lý cấu hình và tài nguyên:** phân phối cấu hình, secret, volume, chính sách mạng và giới hạn tài nguyên đến workload.
+1. **Scheduling:** selects suitable nodes based on available resources, node labels, placement constraints, and deployment policies.
+2. **Maintaining replica counts:** ensures active instances match declared replicas; creates replacement instances when shortfalls are detected.
+3. **Recovery and state reconciliation:** monitors workloads, detects drift, and performs recovery actions within policy limits.
+4. **Scaling:** increases or decreases replica counts based on configuration or monitoring signals, depending on platform capabilities.
+5. **Rollout and rollback:** updates versions according to a rollout strategy, monitors outcomes, and supports reverting to a prior version when needed.
+6. **Service discovery and load balancing:** provides a stable way to access services even as backing containers are recreated or moved.
+7. **Configuration and resource management:** distributes configs, secrets, volumes, network policies, and resource limits to workloads.
 
-Một khái niệm cốt lõi là **desired state** (trạng thái mong muốn). Ví dụ, người vận hành khai báo API cần có ba replica. Bộ điều khiển định kỳ so sánh số replica mong muốn với số replica thực tế. Nếu chỉ còn hai replica, hệ thống có thể tạo thêm một replica. Quá trình liên tục quan sát và điều chỉnh này thường được gọi là reconciliation (đối soát hoặc hội tụ trạng thái).
+A core concept is **desired state**. For example, an operator declares that the API needs three replicas. A controller periodically compares the desired replica count against the actual replica count. If only two replicas remain, the system can create one more replica. This continuous loop of observing and adjusting is commonly called reconciliation.
 
-Orchestration không bảo đảm ứng dụng không có lỗi. Nó có thể khởi động lại hoặc thay thế workload theo chính sách, nhưng không tự sửa lỗi logic, dữ liệu sai, truy vấn chậm hay một dependency đang hỏng. Khả năng phục hồi của dịch vụ vẫn phụ thuộc vào thiết kế ứng dụng, lưu trữ, mạng, health check và quy trình vận hành.
+Orchestration does not guarantee bug-free applications. It can restart or replace workloads per policy, but cannot fix logic bugs, corrupted data, slow queries, or a broken dependency on its own. Service resilience still depends on application design, storage, networking, health checks, and operational procedures.
 
-## 4. So sánh trách nhiệm giữa container cơ bản và orchestration
+## 4. Comparing responsibilities between basic containers and orchestration
 
-| Khía cạnh | Container cơ bản và runtime | Hệ thống orchestration |
+| Aspect | Basic containers and runtime | Orchestration system |
 |---|---|---|
-| Đơn vị quản lý chính | Container và tiến trình trên một host | Workload, replica, dịch vụ và node trong một cụm |
-| Chạy image | Tải image và tạo container trên host | Điều phối node cần chạy workload và yêu cầu runtime tạo container |
-| Vị trí thực thi | Người vận hành chọn host hoặc công cụ cục bộ thực hiện | Scheduler chọn node theo tài nguyên và ràng buộc |
-| Số bản sao | Người vận hành tự tạo và theo dõi | Bộ điều khiển duy trì số replica mong muốn |
-| Khi tiến trình dừng | Runtime có thể áp dụng restart policy trên host | Bộ điều khiển có thể tạo lại workload và, tùy tình huống, bố trí trên node khác |
-| Mạng dịch vụ | Cấu hình bridge, port mapping hoặc network trên host | Có thể cung cấp service discovery, địa chỉ dịch vụ ổn định và cân bằng tải trong cluster |
-| Lưu trữ | Gắn volume hoặc bind mount vào container | Có thể điều phối việc cấp phát và gắn persistent volume theo chính sách cluster |
-| Cập nhật phiên bản | Người vận hành dừng và tạo container mới theo quy trình | Có thể rollout theo từng đợt, theo dõi trạng thái và hỗ trợ rollback |
-| Phạm vi vận hành | Một host hoặc một nhóm host được quản lý thủ công | Nhiều node với trạng thái và chính sách được quản lý tập trung |
+| Primary unit of management | Containers and processes on a single host | Workloads, replicas, services, and nodes in a cluster |
+| Running images | Pulls images and creates containers on the host | Coordinates which node runs the workload and instructs its runtime to create containers |
+| Execution placement | Operator chooses the host or local tool executes | Scheduler selects nodes based on resources and constraints |
+| Replica count | Operator manually creates and tracks | Controller maintains desired replica count |
+| When a process stops | Runtime can apply a restart policy on the host | Controller can recreate the workload and, depending on context, place it on another node |
+| Service networking | Configures bridges, port mappings, or networks on the host | Can provide service discovery, stable service addresses, and cluster-wide load balancing |
+| Storage | Mounts volumes or bind mounts into containers | Can coordinate provisioning and attaching persistent volumes per cluster policy |
+| Version updates | Operator stops and creates new containers manually per runbook | Can roll out in batches, track status, and support rollbacks |
+| Operational scope | One host or a group of manually managed hosts | Multiple nodes with centrally managed state and policies |
 
-Ranh giới không nằm ở số lượng container đơn thuần. Một host có thể chạy hàng chục container mà vẫn chưa cần một cluster orchestrator. Dấu hiệu quan trọng là hệ thống có cần tự động lập lịch, duy trì trạng thái, phục hồi và cập nhật workload xuyên nhiều node hay không.
+The boundary is not merely container count. A single host might run dozens of containers without needing a cluster orchestrator. The key indicator is whether the system needs automated scheduling, state maintenance, recovery, and workload updates across multiple nodes.
 
-## 5. Docker Compose nằm ở đâu?
+## 5. Where does Docker Compose fit?
 
-Docker Compose cho phép mô tả một ứng dụng nhiều container trong một tệp cấu hình. Người phát triển có thể khai báo service, image hoặc build context, port, environment, network, volume và một số điều kiện khởi động. Điều này giúp dựng môi trường phát triển, kiểm thử hoặc một triển khai đơn giản trên một máy chủ dễ lặp lại.
+Docker Compose lets you describe a multi-container application in a configuration file. Developers can declare services, images or build contexts, ports, environments, networks, volumes, and certain startup conditions. This makes spinning up development, testing, or simple single-host deployments easy to repeat.
 
-Ví dụ, một ứng dụng nội bộ có API và cơ sở dữ liệu có thể được khai báo như sau:
+For example, an internal application with an API and a database can be declared as:
 
 ```yaml
 services:
@@ -120,114 +120,114 @@ volumes:
   db_data:
 ```
 
-Có thể khởi chạy ứng dụng bằng `docker compose up -d`, xem trạng thái bằng `docker compose ps` và theo dõi log bằng `docker compose logs`. Compose giúp quản lý quan hệ giữa các container và tài nguyên đi kèm trên môi trường được hỗ trợ.
+The application can be started with `docker compose up -d`, checked with `docker compose ps`, and monitored with `docker compose logs`. Compose helps manage relationships between containers and their accompanying resources in supported environments.
 
-Tuy nhiên, `depends_on` ở dạng ngắn chủ yếu thể hiện thứ tự khởi động. Nó không tự chứng minh rằng cơ sở dữ liệu đã sẵn sàng nhận truy vấn. Ứng dụng vẫn cần cơ chế retry hoặc kiểm tra readiness phù hợp. Biến môi trường cũng chỉ là cách truyền cấu hình; trong môi trường sản xuất, secret cần được bảo vệ và phân phối bằng cơ chế phù hợp với nền tảng triển khai.
+However, short-form `depends_on` mainly expresses startup order. It does not prove the database is ready to accept queries. The application still needs appropriate retry logic or readiness checks. Environment variables are also just a way to pass configuration; in production environments, secrets must be protected and distributed via mechanisms suited to the deployment platform.
 
-Compose thường được dùng cho phát triển cục bộ và triển khai gọn trên một host. Nó không cung cấp đầy đủ mô hình lập lịch workload xuyên cluster, đối soát trạng thái trên nhiều node và khả năng tự phục hồi ở cấp cluster như Kubernetes hoặc Docker Swarm. Vì vậy, có thể xem Compose là công cụ định nghĩa và vận hành ứng dụng nhiều container, còn Kubernetes và Docker Swarm là các ví dụ về nền tảng orchestration cho cluster.
+Compose is typically used for local development and compact single-host deployments. It does not provide a full cross-cluster workload scheduling model, multi-node state reconciliation, or cluster-level self-healing like Kubernetes or Docker Swarm. Therefore, Compose can be viewed as a tool for defining and operating multi-container applications, whereas Kubernetes and Docker Swarm are examples of cluster orchestration platforms.
 
-## 6. Hai lớp phối hợp trong một quy trình triển khai
+## 6. Both layers collaborate in a deployment workflow
 
-Orchestration không thay thế image hoặc runtime. Nó sử dụng các thành phần đó để thực thi trạng thái mong muốn. Một quy trình triển khai điển hình có thể diễn ra như sau:
+Orchestration does not replace images or runtimes. It uses those components to enforce the desired state. A typical deployment workflow may proceed as follows:
 
-1. Nhà phát triển thay đổi mã nguồn và kiểm tra ứng dụng.
-2. Hệ thống CI xây dựng image, gắn tag hoặc digest, chạy kiểm tra và đẩy image lên registry.
-3. Người vận hành hoặc pipeline cập nhật cấu hình triển khai để tham chiếu image mới.
-4. Control plane của nền tảng orchestration tiếp nhận trạng thái mong muốn và xác định workload cần được đặt ở node nào.
-5. Thành phần quản lý node yêu cầu container runtime tải image cần thiết và tạo container với cấu hình tương ứng.
-6. Nền tảng thu thập trạng thái, kiểm tra health và tiếp tục điều chỉnh workload theo chính sách.
+1. A developer modifies source code and tests the application.
+2. The CI system builds an image, attaches a tag or digest, runs checks, and pushes the image to a registry.
+3. The operator or pipeline updates deployment configuration to reference the new image.
+4. The orchestration platform's control plane receives the desired state and determines which node should host the workload.
+5. The node management component instructs the container runtime to pull the required image and create the container with the corresponding configuration.
+6. The platform collects status, checks health, and continues adjusting workloads per policy.
 
 ```mermaid
 flowchart TD
-    A[Ma nguon ung dung] --> B[CI: build va kiem tra image]
+    A[Application source code] --> B[CI: build and verify image]
     B --> C[Container registry]
     C --> D[Orchestration control plane]
-    D --> E[Scheduler va bo dieu khien]
+    D --> E[Scheduler and controllers]
     E --> F[Node agent]
     F --> G[Container runtime]
-    G --> H[Container va tien trinh ung dung]
-    H --> I[Trang thai va health]
+    G --> H[Containers and app processes]
+    H --> I[Status and health]
     I --> D
 ```
 
-Sơ đồ thể hiện quan hệ trách nhiệm: pipeline tạo và phân phối image; orchestration quyết định workload cần được duy trì ở đâu và với cấu hình nào; runtime thực thi container trên từng node. Trạng thái từ node và workload quay lại hệ thống điều phối để nó tiếp tục đối soát.
+The diagram shows the division of responsibilities: the pipeline builds and distributes the image; orchestration decides where workloads must be maintained and with what configuration; the runtime executes containers on each node. Status from nodes and workloads feeds back to the orchestration system so it can continue reconciling.
 
-Trong Kubernetes, chẳng hạn, control plane quản lý trạng thái cluster, scheduler chọn node cho Pod chưa được gán node, kubelet trên node phối hợp với container runtime thông qua giao diện CRI để chạy workload. Người học chưa cần nắm toàn bộ API Kubernetes để hiểu bài học này; điều cần nhớ là runtime vẫn thực hiện công việc chạy container, còn orchestration quản lý vòng đời workload trên phạm vi cluster.
+In Kubernetes, for example, the control plane manages cluster state, the scheduler selects nodes for unscheduled Pods, and kubelet on each node coordinates with the container runtime through the CRI interface to run workloads. Learners do not need to master the entire Kubernetes API for this lesson; the key takeaway is that the runtime still performs the work of running containers, while orchestration manages the workload lifecycle across the cluster.
 
-## 7. Ví dụ: từ môi trường phát triển đến môi trường nhiều node
+## 7. Example: from development to a multi-node environment
 
-Giả sử nhóm phát triển một dịch vụ đặt hàng gồm API và cơ sở dữ liệu.
+Suppose a team develops an ordering service consisting of an API and a database.
 
-**Ở môi trường phát triển**, một máy tính có thể chạy API và PostgreSQL bằng Compose. Nhà phát triển xây image API, gắn volume cho dữ liệu cơ sở dữ liệu, khai báo mạng nội bộ và công bố cổng API để kiểm thử. Khi cần kiểm tra thay đổi, họ có thể dựng lại service mà không phải cài đặt từng dependency trực tiếp lên máy cá nhân.
+**In development**, a single machine can run the API and PostgreSQL using Compose. The developer builds the API image, attaches a volume for database data, declares an internal network, and publishes the API port for testing. When testing changes, they can rebuild the service without installing every dependency directly onto their personal machine.
 
-**Ở môi trường sản xuất nhỏ**, nếu toàn bộ hệ thống vẫn chạy trên một máy chủ, Compose hoặc công cụ runtime phù hợp có thể đáp ứng yêu cầu. Người vận hành cần chủ động lập kế hoạch sao lưu, giám sát, cập nhật image, giới hạn tài nguyên và khôi phục máy chủ. Việc có nhiều container trên máy không tự động tạo ra tính sẵn sàng cao: nếu host gặp sự cố, tất cả workload trên host có thể cùng bị ảnh hưởng.
+**In small production**, if the entire system still runs on one host, Compose or an appropriate runtime tool can meet requirements. Operators must proactively plan backups, monitoring, image updates, resource limits, and host recovery. Having multiple containers on a machine does not automatically yield high availability: if the host fails, all workloads on that host can be affected together.
 
-**Ở môi trường nhiều node**, nhóm có thể cần ba replica API, phân bố chúng trên các node, duy trì endpoint dịch vụ ổn định, cập nhật lần lượt và thay thế workload khi node gặp sự cố. Lúc này orchestration giải quyết các công việc mà việc chạy container thủ công trên từng host trở nên khó kiểm soát. Cơ sở dữ liệu cần được thiết kế lưu trữ và sao lưu riêng; việc đặt nó trong cluster không tự động làm dữ liệu an toàn hoặc có khả năng phục hồi.
+**In a multi-node environment**, the team may need three API replicas distributed across nodes, a stable service endpoint, rolling updates, and workload replacement when a node fails. At this point, orchestration solves tasks that running containers manually on individual hosts makes difficult to control. The database must have storage and backups designed separately; placing it in a cluster does not automatically make data safe or recoverable.
 
-Điểm chuyển tiếp không phải là “có database” hay “có bao nhiêu container”. Điểm chuyển tiếp xuất hiện khi yêu cầu về lịch chạy, tính sẵn sàng, mở rộng, cập nhật và quản lý nhiều node vượt quá khả năng vận hành thủ công một cách tin cậy.
+The tipping point is not "having a database" or "how many containers." The tipping point arrives when requirements for scheduling, availability, scaling, updates, and multi-node management exceed what can be reliably operated manually.
 
-## 8. Khi nào nên dùng orchestration?
+## 8. When should orchestration be used?
 
-Không phải ứng dụng nào cũng cần Kubernetes hoặc một cluster orchestrator. Một nền tảng điều phối mang lại tự động hóa, nhưng cũng bổ sung thành phần cần cài đặt, cấu hình, giám sát, bảo mật và nâng cấp. Lựa chọn nên dựa trên nhu cầu vận hành.
+Not every application needs Kubernetes or a cluster orchestrator. An orchestration platform brings automation, yet also adds components to install, configure, monitor, secure, and upgrade. The choice should be driven by operational needs.
 
-| Tình huống | Hướng tiếp cận phù hợp để cân nhắc |
+| Scenario | Suitable approach to consider |
 |---|---|
-| Một ứng dụng đơn giản chạy trên máy cá nhân | Chạy container trực tiếp bằng runtime |
-| Nhiều service cần phối hợp trong môi trường phát triển | Docker Compose hoặc công cụ tương đương |
-| Ứng dụng nhỏ triển khai trên một host, có quy trình vận hành rõ ràng | Runtime và Compose có thể đủ; cần đánh giá backup, monitoring và khôi phục host |
-| Cần duy trì nhiều replica trên nhiều node | Nền tảng orchestration có scheduler và controller |
-| Cần rollout, rollback, service discovery và chính sách tài nguyên tập trung | Orchestration thường phù hợp hơn quản lý thủ công |
-| Tổ chức đã có nền tảng container dùng chung và đội ngũ vận hành cluster | Tích hợp workload vào nền tảng hiện có theo tiêu chuẩn của tổ chức |
+| A simple application running on a personal machine | Run container directly with runtime |
+| Multiple services coordinating in a development environment | Docker Compose or equivalent tool |
+| Small application deployed on a single host with clear operational procedures | Runtime and Compose may suffice; evaluate backups, monitoring, and host recovery |
+| Need to maintain multiple replicas across multiple nodes | Orchestration platform with scheduler and controllers |
+| Need centralized rollouts, rollbacks, service discovery, and resource policies | Orchestration is usually more suitable than manual management |
+| Organization already has a shared container platform and cluster operations team | Integrate the workload into the existing platform per organizational standards |
 
-Trước khi chọn orchestration, hãy trả lời các câu hỏi: hệ thống có cần chạy qua nhiều node không; thời gian khôi phục mong muốn là bao lâu; ai chịu trách nhiệm vận hành cluster; workload có thể chạy nhiều replica không; dữ liệu trạng thái được lưu ở đâu; và lợi ích tự động hóa có bù được chi phí vận hành nền tảng hay không?
+Before choosing orchestration, answer these questions: does the system need to span multiple nodes; what is the desired recovery time; who is responsible for operating the cluster; can the workload run multiple replicas; where is stateful data stored; and do automation benefits outweigh platform operational costs?
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common confusions
 
-### Image, container và orchestration là cùng một thứ
+### Image, container, and orchestration are the same thing
 
-Image là mẫu đóng gói; container là thực thể chạy từ image; runtime tạo và quản lý thực thể đó trên host; orchestration quản lý workload và trạng thái triển khai ở phạm vi lớn hơn. Hiểu đúng từng lớp giúp xác định nơi cần kiểm tra khi có lỗi.
+An image is a packaging template; a container is an instance running from an image; a runtime creates and manages that instance on a host; orchestration manages workloads and deployment state at a broader scale. Understanding each layer accurately helps pinpoint where to investigate when failures occur.
 
-### Có restart policy nghĩa là đã có self-healing ở cấp cluster
+### Having a restart policy means having cluster-level self-healing
 
-Restart policy của runtime có thể khởi động lại container trên cùng host theo điều kiện cấu hình. Nó không tự tìm node khác khi host mất hoàn toàn, không lập lịch lại workload xuyên cluster và không duy trì số replica trên nhiều máy chủ.
+A runtime restart policy can restart a container on the same host according to configured conditions. It does not automatically find another node if the host is completely lost, reschedule workloads across a cluster, or maintain replica counts across multiple machines.
 
-### Chạy nhiều container đồng nghĩa với orchestration
+### Running multiple containers equals orchestration
 
-Một máy chủ có thể chạy nhiều container bằng các lệnh runtime hoặc Compose. Orchestration cluster bổ sung quản lý trạng thái và phân phối workload giữa các node. Số container không phải tiêu chí duy nhất để phân biệt hai cách tiếp cận.
+A single host can run multiple containers using runtime commands or Compose. Cluster orchestration adds state management and workload distribution across nodes. Container count is not the sole criterion distinguishing the two approaches.
 
-### Health check bảo đảm ứng dụng luôn hoạt động tốt
+### Health checks guarantee an application is always working properly
 
-Health check chỉ cung cấp tín hiệu về trạng thái theo tiêu chí đã cấu hình. Nếu tiêu chí sai, nó có thể báo khỏe cho một ứng dụng không phục vụ được yêu cầu thực tế hoặc báo lỗi cho một ứng dụng vẫn hoạt động. Nền tảng có thể dùng tín hiệu này để khởi động lại, thay thế hoặc ngừng gửi lưu lượng, nhưng không thể tự sửa nguyên nhân gốc.
+Health checks only provide status signals based on configured criteria. If the criteria are flawed, they may report healthy for an application unable to serve actual requests or report failing for a working application. Platforms can use this signal to restart, replace, or stop sending traffic, but cannot fix the root cause on their own.
 
-### Volume bảo đảm dữ liệu không thể mất
+### Volumes guarantee data can never be lost
 
-Volume tách dữ liệu khỏi vòng đời của container trong phạm vi cấu hình lưu trữ. Nó không mặc nhiên bảo đảm sao lưu, sao chép liên node, khôi phục sau thảm họa hoặc tính nhất quán của dữ liệu. Các yêu cầu đó cần thiết kế và kiểm chứng riêng.
+Volumes decouple data from the container's lifecycle within the scope of the storage configuration. They do not inherently guarantee backups, cross-node replication, disaster recovery, or data consistency. Those requirements must be designed and verified separately.
 
-### Orchestration tự xây dựng và kiểm tra image
+### Orchestration builds and tests images automatically
 
-Thông thường, quá trình build, kiểm tra và phát hành image thuộc pipeline phát triển/phân phối. Orchestrator nhận tham chiếu image và triển khai workload theo cấu hình. Hai quy trình cần tích hợp nhưng có mục đích khác nhau.
+Typically, building, testing, and releasing images belong to the development/delivery pipeline. An orchestrator receives image references and deploys workloads according to configuration. The two workflows must integrate, but they serve different purposes.
 
-## 10. Năng lực cần đạt trước khi chuyển sang orchestration
+## 10. Competencies to achieve before moving to orchestration
 
-Người học đã nắm vững nền tảng container khi có thể tự thực hiện và giải thích được các việc sau:
+Learners have mastered container fundamentals when they can independently perform and explain the following:
 
-- Viết Dockerfile hoặc cấu hình build tương đương để tạo image có thể tái lập; hiểu layers, tag và digest.
-- Đẩy image lên registry và tải image về một môi trường khác.
-- Khởi chạy, kiểm tra, xem log, dừng và thay thế container bằng runtime.
-- Cấu hình port, network, environment, volume và bind mount theo đúng nhu cầu ứng dụng.
-- Thiết lập giới hạn CPU và bộ nhớ, nhận biết tác động khi container vượt giới hạn.
-- Chạy tiến trình bằng user phù hợp, giảm quyền không cần thiết và bảo vệ thông tin nhạy cảm.
-- Phân biệt dữ liệu tạm trong container với dữ liệu cần tồn tại qua lần tạo container mới.
-- Chẩn đoán được các lỗi thường gặp như image không tải được, sai cấu hình cổng, thiếu biến môi trường, quyền volume không phù hợp hoặc tiến trình thoát.
+- Write a Dockerfile or equivalent build configuration to create reproducible images; understand layers, tags, and digests.
+- Push images to a registry and pull images into another environment.
+- Start, inspect, view logs, stop, and replace containers using the runtime.
+- Configure ports, networking, environment variables, volumes, and bind mounts according to application needs.
+- Set CPU and memory limits and recognize the impact when a container exceeds limits.
+- Run processes as an appropriate user, drop unnecessary privileges, and protect sensitive information.
+- Distinguish temporary data inside a container from data that must persist across container recreations.
+- Diagnose common failures such as image pull failures, port misconfiguration, missing environment variables, improper volume permissions, or exited processes.
 
-Khi chuyển sang orchestration, các năng lực này được dùng lại ở cấp workload và cluster. Người học sẽ mở rộng cách suy nghĩ từ “tạo một container đúng cấu hình” sang “khai báo trạng thái mong muốn cho ứng dụng và để nền tảng duy trì trạng thái đó”. Những khái niệm như image, port, volume, resource limit, health check và secret vẫn còn nguyên ý nghĩa; orchestration cung cấp cách quản lý chúng trên nhiều workload và node.
+When moving to orchestration, these competencies are reused at the workload and cluster level. Learners expand their mindset from "creating one properly configured container" to "declaring the desired state for an application and letting the platform maintain that state." Concepts such as images, ports, volumes, resource limits, health checks, and secrets retain their full meaning; orchestration provides a way to manage them across many workloads and nodes.
 
-## Tự kiểm tra
+## Self-check
 
-1. Một container bị dừng và được runtime khởi động lại trên cùng host. Việc này khác gì với trường hợp một node bị mất và orchestration bố trí workload trên node khác?
-2. Vì sao một ứng dụng có bốn container chạy trên một máy chủ chưa chắc cần Kubernetes?
-3. Trong quy trình CI/CD, thành phần nào tạo image, thành phần nào quyết định workload được chạy trên node nào, và thành phần nào trực tiếp tạo container?
-4. Compose giúp ích gì khi phát triển ứng dụng nhiều service, và yêu cầu nào khiến nhóm cần cân nhắc một cluster orchestrator?
-5. Nếu API có ba replica nhưng cả ba cùng phụ thuộc vào một cơ sở dữ liệu duy nhất, việc tăng replica API có tự động loại bỏ điểm lỗi đơn của cơ sở dữ liệu không? Vì sao?
+1. A container stops and is restarted by the runtime on the same host. How does this differ from a node going down and orchestration placing the workload on another node?
+2. Why might an application with four containers running on one server not necessarily need Kubernetes?
+3. In a CI/CD workflow, which component builds the image, which component decides which node runs the workload, and which component directly creates the container?
+4. How does Compose help when developing a multi-service application, and what requirements prompt a team to consider a cluster orchestrator?
+5. If an API has three replicas but all three depend on a single database, does increasing API replicas automatically eliminate the database's single point of failure? Why or why not?
 
-Khi trả lời được các câu hỏi này bằng cách liên hệ với image, runtime, host, node và trạng thái mong muốn, người học đã xác định được ranh giới giữa kiến thức container cơ bản và trách nhiệm của hệ thống orchestration.
+When able to answer these questions by connecting them to images, runtimes, hosts, nodes, and desired state, learners have established the boundary between basic container knowledge and the responsibilities of an orchestration system.

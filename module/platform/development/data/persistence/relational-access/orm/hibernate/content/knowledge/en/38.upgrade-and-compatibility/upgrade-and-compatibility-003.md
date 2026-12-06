@@ -1,61 +1,61 @@
-# Phân biệt API công khai với SPI hoặc API nội bộ dễ thay đổi
+# Distinguishing Public APIs from Volatile SPIs and Internal APIs
 
-## 1. Vì sao phân biệt API lại quan trọng khi dùng Hibernate?
+## 1. Why Does Distinguishing APIs Matter When Using Hibernate?
 
-Hibernate ORM cung cấp nhiều lớp và interface để ứng dụng làm việc với persistence context, transaction, mapping, SQL generation, event, type system và JDBC. Nhìn từ code Java, nhiều class đều có thể import, nhiều method đều là `public`, và một số class nội bộ thậm chí còn có tên rất hấp dẫn như `SessionImpl`, `EntityPersister` hay `JdbcCoordinator`.
+Hibernate ORM provides many classes and interfaces for applications to work with the persistence context, transactions, mappings, SQL generation, events, the type system, and JDBC. Looking from Java code, many classes can be imported, many methods are `public`, and some internal classes even have inviting names like `SessionImpl`, `EntityPersister`, or `JdbcCoordinator`.
 
-Tuy nhiên, **có thể gọi được một class không có nghĩa đó là một hợp đồng API mà ứng dụng nên phụ thuộc lâu dài**.
+However, **being able to call a class does not mean it is an API contract that an application should depend on long-term**.
 
-Khi nâng Hibernate từ một phiên bản lên phiên bản khác, ứng dụng có thể gặp:
-- Compile error vì method hoặc class đã đổi package/đổi chữ ký.
-- `NoSuchMethodError` hoặc `NoClassDefFoundError` khi runtime nạp binary được build với version khác.
-- Thay đổi behavior dù code vẫn compile.
-- Custom integration không còn hoạt động vì extension point đã thay đổi.
-- Reflection thất bại vì field, constructor hoặc internal structure đã được refactor.
-- Một tính năng từng dùng được nhưng chưa từng được cam kết là public contract bị loại bỏ.
+When upgrading Hibernate from one version to another, an application can encounter:
+- Compile errors because a method or class changed packages or signatures.
+- `NoSuchMethodError` or `NoClassDefFoundError` when the runtime loads binaries built against a different version.
+- Behavioral changes even though the code still compiles.
+- Custom integrations breaking because extension points changed.
+- Reflection failing because fields, constructors, or internal structures were refactored.
+- A feature that previously worked but was never promised as a public contract being removed.
 
-Ví dụ, code sau phụ thuộc vào một implementation class:
+For example, the following code depends on an implementation class:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 
 SessionImpl implementation = (SessionImpl) session;
-// Truy cập implementation-specific state...
+// Accessing implementation-specific state...
 ~~~
 
-`SessionImpl` là chi tiết triển khai của Hibernate. Ứng dụng thường chỉ cần public `Session` contract:
+`SessionImpl` is an implementation detail of Hibernate. An application usually only needs the public `Session` contract:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 session.flush();
 ~~~
 
-Cách thứ hai vẫn phụ thuộc Hibernate thay vì chỉ Jakarta Persistence, nhưng phụ thuộc vào một abstraction được Hibernate công bố như API.
+The second approach still depends on Hibernate rather than only Jakarta Persistence, but it depends on an abstraction published by Hibernate as an API.
 
-Bài học thuộc chương **Nâng cấp và tương thích** trong module *Data Persistence Relational Access ORM Hibernate*. Mục tiêu là nhận diện mức cam kết của một API, chọn extension point phù hợp, và giảm chi phí khi nâng cấp.
+This lesson belongs to the **Upgrade and Compatibility** chapter in the *Data Persistence Relational Access ORM Hibernate* module. The goal is to recognize the commitment level of an API, choose the appropriate extension point, and reduce upgrade costs.
 
-### 1.1. Kết quả cần đạt
+### 1.1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt API portable của Jakarta Persistence, Hibernate public API, SPI và internal implementation.
-2. Hiểu vì sao package name, modifier `public` và việc class xuất hiện trong Javadoc chưa đủ để kết luận API ổn định.
-3. Nhận biết các dấu hiệu như `@Incubating`, `@Internal`, `@Deprecated` và version-specific migration notes.
-4. Chọn extension point công khai cho SQL inspection, events, interceptors, types và custom functions.
-5. Tránh phụ thuộc vào internal classes, reflection và implementation details.
-6. Đánh giá source, binary, behavioral, configuration và database compatibility.
-7. Lập quy trình nâng cấp Hibernate có kiểm soát.
-8. Thiết kế dependency và integration tests để phát hiện incompatibility sớm.
+1. Distinguish portable Jakarta Persistence APIs, Hibernate public APIs, SPIs, and internal implementations.
+2. Understand why package names, the `public` modifier, and appearing in Javadocs are not enough to conclude an API is stable.
+3. Recognize signals such as `@Incubating`, `@Internal`, `@Deprecated`, and version-specific migration notes.
+4. Choose public extension points for SQL inspection, events, interceptors, types, and custom functions.
+5. Avoid depending on internal classes, reflection, and implementation details.
+6. Evaluate source, binary, behavioral, configuration, and database compatibility.
+7. Establish a controlled Hibernate upgrade process.
+8. Design dependency and integration tests to detect incompatibilities early.
 
-## 2. API, SPI và implementation là ba mức hợp đồng khác nhau
+## 2. API, SPI, and Implementation Are Three Different Contract Levels
 
-Các thuật ngữ này thường xuất hiện trong tài liệu framework, nhưng không phải lúc nào cũng được dùng thống nhất. Với Hibernate, có thể hiểu thực tế như sau.
+These terms frequently appear in framework documentation, though not always used uniformly. For Hibernate, they can be understood practically as follows.
 
 ### 2.1. API — Application Programming Interface
 
-**API công khai** là những kiểu dữ liệu và operations mà thư viện chủ đích cung cấp cho consumer sử dụng. Nó định nghĩa cách ứng dụng gọi thư viện mà không cần biết implementation cụ thể.
+A **public API** consists of the types and operations that a library intentionally exposes for consumers to use. It defines how an application calls the library without needing to know the concrete implementation.
 
-Ví dụ Hibernate/JPA:
+Hibernate/JPA examples:
 - `jakarta.persistence.EntityManager`
 - `jakarta.persistence.EntityManagerFactory`
 - `jakarta.persistence.Query`
@@ -63,78 +63,78 @@ Ví dụ Hibernate/JPA:
 - `org.hibernate.SessionFactory`
 - `org.hibernate.Hibernate`
 
-Ứng dụng có thể gọi các contract này để persist/find/remove entities, chạy query, flush, clear hoặc kiểm tra lazy initialization.
+Applications can call these contracts to persist/find/remove entities, execute queries, flush, clear, or check lazy initialization.
 
-API không nhất thiết portable giữa các ORM. `EntityManager` là Jakarta Persistence API; `Session` là Hibernate-specific public API. Cả hai đều có thể là API công khai, nhưng **phạm vi tương thích khác nhau**.
+An API is not necessarily portable across ORMs. `EntityManager` is a Jakarta Persistence API; `Session` is a Hibernate-specific public API. Both can be public APIs, yet their **compatibility scopes differ**.
 
 ### 2.2. SPI — Service Provider Interface
 
-SPI là contract được thiết kế để **provider hoặc extension implement**, hoặc để framework gọi ngược vào implementation do ứng dụng đăng ký.
+An SPI is a contract designed to be **implemented by a provider or extension**, or for the framework to call back into an implementation registered by the application.
 
-Ví dụ theo Hibernate version và extension use case:
+Examples depending on Hibernate version and extension use case:
 - `org.hibernate.integrator.spi.Integrator`
-- Một số contracts trong `org.hibernate.boot.spi`
-- Các extension contracts trong event, type hoặc service infrastructure.
+- Certain contracts in `org.hibernate.boot.spi`
+- Extension contracts in the event, type, or service infrastructure.
 
-SPI thường cần cho:
-- Đăng ký event listeners.
-- Tích hợp framework/module ngoài.
-- Đóng góp custom types hoặc SQL functions.
-- Can thiệp vào bootstrap metadata hoặc service lifecycle.
+An SPI is typically needed for:
+- Registering event listeners.
+- Integrating external frameworks/modules.
+- Contributing custom types or SQL functions.
+- Participating in bootstrap metadata or service lifecycle.
 
-SPI có thể là extension point chính thức, nhưng mức ổn định **không nên mặc định bằng API cấp cao**. SPI thường gần internals hơn vì nó phải mô tả nhiều chi tiết mà framework cần để extension hoạt động.
+An SPI can be an official extension point, but its stability level **should not be assumed equal to a high-level API**. An SPI is usually closer to internals because it must describe details the framework needs for extensions to work.
 
-Một số SPI được Hibernate hỗ trợ theo compatibility policy rõ ràng; một số khác có thể thay đổi theo major version hoặc mang annotation báo hiệu. Phải xem Javadoc, migration guide và trạng thái của từng contract.
+Some SPIs are supported by Hibernate under clear compatibility policies; others may change across major versions or carry warning annotations. You must check Javadocs, migration guides, and the status of each contract.
 
-### 2.3. Internal implementation
+### 2.3. Internal Implementation
 
-Internal implementation là class hoặc method phục vụ chính Hibernate thực thi công việc bên trong. Nó không được thiết kế làm hợp đồng cho ứng dụng bên ngoài.
+An internal implementation is a class or method that serves Hibernate's own internal execution. It is not designed as a contract for external applications.
 
-Ví dụ thường gặp trong source tree/package:
+Common examples in the source tree/packages:
 - `org.hibernate.internal.*`
 - `org.hibernate.engine.internal.*`
 - `org.hibernate.boot.internal.*`
-- Các implementation classes như `SessionImpl`, `SessionFactoryImpl`.
-- Các lớp nội bộ điều phối persistence context, SQL AST, JDBC coordination hoặc entity persisters.
+- Implementation classes such as `SessionImpl`, `SessionFactoryImpl`.
+- Internal classes coordinating the persistence context, SQL AST, JDBC coordination, or entity persisters.
 
-Một class nội bộ có thể:
-- Có constructor public.
-- Implement interface công khai.
-- Có mặt trong Javadoc.
-- Được một extension cũ sử dụng.
-- Không thay đổi trong nhiều releases.
+An internal class may:
+- Have a public constructor.
+- Implement a public interface.
+- Appear in Javadocs.
+- Be used by a legacy extension.
+- Remain unchanged across several releases.
 
-Những điều đó **không tự biến nó thành supported public API**.
+None of those **automatically turns it into a supported public API**.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison Table
 
-| Mức | Ai là consumer chính? | Mức phụ thuộc phù hợp | Rủi ro nâng cấp |
+| Level | Primary consumer | Appropriate dependency level | Upgrade risk |
 |---|---|---|---|
-| Jakarta Persistence API | Ứng dụng Java dùng JPA | Rất phù hợp cho code cần portability | Theo spec/provider support |
-| Hibernate public API | Ứng dụng chủ động dùng Hibernate | Phù hợp khi chấp nhận Hibernate-specific behavior | Theo Hibernate compatibility policy |
-| Hibernate SPI | Extension/framework tích hợp với Hibernate | Dùng khi không có API cấp cao đáp ứng nhu cầu | Cần theo dõi version/migration kỹ |
-| Internal implementation | Chính Hibernate | Tránh phụ thuộc trực tiếp trong application code | Cao; refactor nội bộ có thể phá code bất kỳ lúc nào |
+| Jakarta Persistence API | Java applications using JPA | Very suitable for code needing portability | Per spec/provider support |
+| Hibernate public API | Applications intentionally using Hibernate | Suitable when Hibernate-specific behavior is accepted | Per Hibernate compatibility policy |
+| Hibernate SPI | Extensions/frameworks integrating with Hibernate | Use when no high-level API meets the need | Requires careful version/migration tracking |
+| Internal implementation | Hibernate itself | Avoid direct dependency in application code | High; internal refactors can break code anytime |
 
-### 2.5. Không có quy tắc “API = interface, SPI = class”
+### 2.5. There Is No Rule "API = Interface, SPI = Class"
 
-Một API có thể là class, interface, annotation hoặc enum. SPI cũng có thể là interface, abstract class, callback hoặc service contract.
+An API can be a class, interface, annotation, or enum. An SPI can also be an interface, abstract class, callback, or service contract.
 
-Ví dụ:
-- `Session` là interface public API.
-- `Hibernate` là class tiện ích public API.
-- `@SoftDelete` là annotation Hibernate-specific.
-- `Integrator` là SPI interface.
-- `SessionImpl` là implementation class.
+Examples:
+- `Session` is a public API interface.
+- `Hibernate` is a public API utility class.
+- `@SoftDelete` is a Hibernate-specific annotation.
+- `Integrator` is an SPI interface.
+- `SessionImpl` is an implementation class.
 
-Hãy xét **ý định và compatibility contract**, không chỉ cấu trúc Java.
+Consider the **intent and compatibility contract**, not just the Java construct.
 
-## 3. Jakarta Persistence API và Hibernate public API
+## 3. Jakarta Persistence API and Hibernate Public API
 
-### 3.1. Jakarta Persistence API: lựa chọn cho portability
+### 3.1. Jakarta Persistence API: The Choice for Portability
 
-Các types thuộc namespace `jakarta.persistence` được định nghĩa bởi Jakarta Persistence specification.
+Types in the `jakarta.persistence` namespace are defined by the Jakarta Persistence specification.
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -146,7 +146,7 @@ import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.Version;
 ~~~
 
-Một service dùng API portable:
+A service using portable APIs:
 
 ~~~java
 @Service
@@ -168,13 +168,13 @@ public class UserService {
 }
 ~~~
 
-Code này có thể chạy với nhiều JPA providers nếu mapping và query chỉ dùng những features được provider hỗ trợ theo spec.
+This code can run across multiple JPA providers if mappings and queries only use features supported by the provider per the spec.
 
-**Portable không có nghĩa tất cả provider thực thi giống hệt nhau về hiệu năng hoặc mọi extension đều có mặt.** Nhưng specification tạo một hợp đồng chung tốt hơn so với gọi trực tiếp implementation của Hibernate.
+**Portable does not mean every provider performs identically or exposes every extension.** However, the specification creates a better shared contract than calling Hibernate implementation classes directly.
 
-### 3.2. Hibernate public API: dùng khi cần khả năng đặc thù
+### 3.2. Hibernate Public API: Use When Specific Capabilities Are Needed
 
-Hibernate public API nằm trong namespace `org.hibernate` và các packages liên quan được công bố. Ví dụ:
+Hibernate public APIs live in `org.hibernate` and published related packages. Example:
 
 ~~~java
 import org.hibernate.Session;
@@ -182,7 +182,7 @@ import org.hibernate.SessionFactory;
 import org.hibernate.Hibernate;
 ~~~
 
-Có thể unwrap từ JPA:
+You can unwrap from JPA:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -191,119 +191,119 @@ session.flush();
 boolean initialized = Hibernate.isInitialized(entity.getChildren());
 ~~~
 
-Đây là lựa chọn hợp lý khi:
-- Ứng dụng chọn Hibernate làm provider chính.
-- Cần API không có trong Jakarta Persistence.
-- Hibernate công bố contract phù hợp và có tài liệu/Javadoc.
-- Đội ngũ chấp nhận coupling với Hibernate version.
+This is a reasonable choice when:
+- The application chooses Hibernate as its primary provider.
+- An API unavailable in Jakarta Persistence is needed.
+- Hibernate publishes a suitable contract with documentation/Javadoc.
+- The team accepts coupling to the Hibernate version.
 
-Không cần né mọi `org.hibernate.*` imports. Vấn đề là **dùng đúng contract được hỗ trợ**, không phải cấm toàn bộ provider-specific API.
+You do not need to avoid every `org.hibernate.*` import. The point is to **use the right supported contract**, not ban all provider-specific APIs.
 
-### 3.3. Hibernate annotations vẫn có thể là public API
+### 3.3. Hibernate Annotations Can Still Be Public APIs
 
-Một số mapping features của Hibernate không thuộc Jakarta Persistence nhưng được cung cấp dưới dạng annotations/classes có tài liệu, ví dụ trong `org.hibernate.annotations`.
+Some Hibernate mapping features are outside Jakarta Persistence but are provided as documented annotations/classes, such as in `org.hibernate.annotations`.
 
-Ứng dụng có thể dùng chúng khi chấp nhận portability trade-off. Cần phân biệt:
-- Hibernate-specific nhưng được công bố như API.
-- Hibernate SPI dành cho extension.
+Applications can use them when accepting the portability trade-off. Distinguish:
+- Hibernate-specific yet published as an API.
+- Hibernate SPI intended for extensions.
 - Internal implementation.
-- Annotation/class được đánh dấu incubating/internal.
+- Annotations/classes marked incubating/internal.
 
-Tên package `org.hibernate.annotations` không bảo đảm mọi type trong đó có cùng mức compatibility. Kiểm tra từng annotation trong Javadoc của version đang dùng.
+The package name `org.hibernate.annotations` does not guarantee every type inside has the same compatibility level. Check each annotation in the Javadoc for the version you use.
 
-### 3.4. Portability và stability là hai câu hỏi riêng
+### 3.4. Portability and Stability Are Two Separate Questions
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 |---|---|
-| Có portable giữa JPA providers không? | `EntityManager` và JPQL theo spec |
-| Có phải Hibernate public API không? | `Session` |
-| Có phải SPI không? | `Integrator` |
-| Có bị đánh dấu experimental/internal không? | Type có `@Incubating` hoặc `@Internal` |
-| Có ổn định qua major versions không? | Phải xem contract/version policy cụ thể |
+| Is it portable across JPA providers? | `EntityManager` and spec-compliant JPQL |
+| Is it a Hibernate public API? | `Session` |
+| Is it an SPI? | `Integrator` |
+| Is it marked experimental/internal? | Types with `@Incubating` or `@Internal` |
+| Is it stable across major versions? | Must check the specific contract/version policy |
 
-Một API Hibernate-specific vẫn có thể ổn định trong phạm vi Hibernate. Một feature thuộc specification cũng có thể thay đổi khi nâng Jakarta Persistence major version. Không đồng nhất portability với stability.
+A Hibernate-specific API can still be stable within Hibernate's scope. A specification feature can also change when upgrading the Jakarta Persistence major version. Do not equate portability with stability.
 
-## 4. Nhận diện package và type có mức rủi ro khác nhau
+## 4. Identifying Packages and Types with Different Risk Levels
 
-### 4.1. Package root org.hibernate
+### 4.1. Root Package org.hibernate
 
-Nhiều public API quan trọng nằm trực tiếp dưới `org.hibernate`, chẳng hạn `Session`, `SessionFactory`, `Hibernate`, `Interceptor` và `Transaction`.
+Many key public APIs live directly under `org.hibernate`, such as `Session`, `SessionFactory`, `Hibernate`, `Interceptor`, and `Transaction`.
 
-Đây thường là điểm bắt đầu tốt khi cần Hibernate-specific API.
+This is usually a good starting point when you need a Hibernate-specific API.
 
-Tuy nhiên, **không dùng quy tắc “nằm ở root thì chắc chắn stable”**. Annotation trạng thái, Javadoc và version-specific documentation vẫn quan trọng.
+However, **do not apply a rule like "in root means definitely stable"**. Status annotations, Javadocs, and version-specific documentation still matter.
 
 ### 4.2. Package org.hibernate.boot
 
-Các public bootstrap APIs có thể giúp xây dựng metadata, registry và SessionFactory.
+Public bootstrap APIs help construct metadata, registries, and `SessionFactory`.
 
-Ví dụ:
+Examples:
 - `org.hibernate.boot.MetadataSources`
 - `org.hibernate.boot.Metadata`
 - `org.hibernate.boot.registry.StandardServiceRegistryBuilder`
 
-Một ứng dụng tự bootstrap Hibernate có thể dùng chúng theo hướng dẫn chính thức. Các package con `*.spi` hoặc `*.internal` phải được xem xét riêng.
+Applications that bootstrap Hibernate themselves can use these per official documentation. Subpackages `*.spi` or `*.internal` must be evaluated separately.
 
 ### 4.3. Package org.hibernate.boot.spi
 
-Đây là nơi có các contracts dành cho service providers/integrations. Một số extension points là SPI có chủ đích; không nên hiểu chữ `spi` là “không bao giờ được dùng”.
+This contains contracts intended for service providers/integrations. Some extension points are intentionally SPIs; do not interpret `spi` as "never use".
 
-Nhưng khi phụ thuộc:
-- Xác định vì sao cần SPI thay vì public API cấp cao.
-- Đọc Javadoc và migration notes của type.
-- Kiểm tra annotation stability.
-- Giữ integration tests cho bootstrap.
-- Đánh giá chi phí port khi Hibernate major version thay đổi.
+When depending on one:
+- Clarify why an SPI is needed instead of a high-level public API.
+- Read the type's Javadoc and migration notes.
+- Check stability annotations.
+- Keep integration tests for bootstrap.
+- Assess porting cost when the Hibernate major version changes.
 
 ### 4.4. Package org.hibernate.engine.spi
 
-Một số contracts quan trọng cho advanced integrations xuất hiện ở package này, nhưng đây cũng là vùng gần engine internals.
+Important contracts for advanced integrations appear here, though this area is also close to engine internals.
 
-Ví dụ type như `SharedSessionContractImplementor`, `SessionFactoryImplementor`, `PersistenceContext` hoặc `EntityEntry` thường xuất hiện trong integrations nâng cao và Hibernate internals.
+Types like `SharedSessionContractImplementor`, `SessionFactoryImplementor`, `PersistenceContext`, or `EntityEntry` often appear in advanced integrations and Hibernate internals.
 
-Không nên chỉ thấy `public interface` rồi dùng nó trong mọi service/repository. Hãy hỏi:
-- Đây là extension contract được docs yêu cầu hay chỉ là type nội bộ bị lộ?
-- Có API cấp cao hơn không?
-- Có bị `@Incubating`/`@Internal` đánh dấu không?
-- Hibernate có cam kết compatibility cho use case này không?
+Do not simply see `public interface` and use it in every service/repository. Ask:
+- Is this an extension contract required by docs, or an exposed internal type?
+- Is there a higher-level API?
+- Is it marked with `@Incubating`/`@Internal`?
+- Does Hibernate guarantee compatibility for this use case?
 
-### 4.5. Package có chữ internal
+### 4.5. Packages Containing internal
 
-Các package như `org.hibernate.internal`, `org.hibernate.engine.internal`, `org.hibernate.boot.internal` là tín hiệu rất rõ để không phụ thuộc trực tiếp.
+Packages such as `org.hibernate.internal`, `org.hibernate.engine.internal`, and `org.hibernate.boot.internal` are strong signals not to depend on them directly.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Không nên xây application code dựa trên implementation này:
+// Do not build application code on this implementation:
 import org.hibernate.internal.SessionImpl;
 ~~~
 
-Thay bằng public contract:
+Replace with the public contract:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 ~~~
 
-### 4.6. Một số package có thể gây nhầm
+### 4.6. Packages That Can Be Confusing
 
-| Package/type | Nhận định ban đầu | Việc cần làm |
+| Package/type | Initial assessment | Action needed |
 |---|---|---|
-| `jakarta.persistence.*` | Specification API | Theo Jakarta Persistence version/provider support |
-| `org.hibernate.Session` | Hibernate public API | Đọc Javadoc theo Hibernate version |
-| `org.hibernate.annotations.*` | Hibernate-specific extension API | Kiểm tra từng type/annotation |
-| `org.hibernate.boot.*` | Bootstrap API và types liên quan | Phân biệt package chính với `.spi`/`.internal` |
-| `org.hibernate.*.spi` | SPI/extension contracts | Đọc compatibility notes và mức ổn định |
-| `org.hibernate.engine.spi.*` | Advanced engine-facing contracts | Dùng thận trọng, tìm API cấp cao hơn |
-| `org.hibernate.*.internal.*` | Implementation detail | Tránh dependency |
-| `org.hibernate.testing.*` | Testing infrastructure của Hibernate | Không mặc định là application runtime API |
+| `jakarta.persistence.*` | Specification API | Follow Jakarta Persistence version/provider support |
+| `org.hibernate.Session` | Hibernate public API | Read Javadoc for your Hibernate version |
+| `org.hibernate.annotations.*` | Hibernate-specific extension API | Check each type/annotation individually |
+| `org.hibernate.boot.*` | Bootstrap API and related types | Distinguish main package from `.spi`/`.internal` |
+| `org.hibernate.*.spi` | SPI/extension contracts | Read compatibility notes and stability level |
+| `org.hibernate.engine.spi.*` | Advanced engine-facing contracts | Use cautiously; look for higher-level APIs |
+| `org.hibernate.*.internal.*` | Implementation detail | Avoid dependency |
+| `org.hibernate.testing.*` | Hibernate testing infrastructure | Do not assume it is an application runtime API |
 
-Đây là heuristic để bắt đầu điều tra, không thay thế tài liệu của từng class.
+This is a heuristic for starting an investigation, not a substitute for per-class documentation.
 
-## 5. Modifier public không đồng nghĩa public contract
+## 5. The public Modifier Does Not Mean a Public Contract
 
-Java compiler chỉ kiểm tra accessibility ở mức ngôn ngữ. Nó không biết một class có được Hibernate cam kết giữ ổn định qua releases hay không.
+The Java compiler checks language-level accessibility only. It does not know whether Hibernate commits to keeping a class stable across releases.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class SessionImpl implements Session {
@@ -311,71 +311,71 @@ public class SessionImpl implements Session {
 }
 ~~~
 
-Class có thể public để:
-- Cho framework/module khác trong cùng distribution truy cập.
-- Hỗ trợ serialization/reflection nội bộ.
-- Làm implementation của một interface.
-- Phục vụ integration đặc thù.
+A class may be `public` to:
+- Allow access by other frameworks/modules in the same distribution.
+- Support internal serialization/reflection.
+- Serve as an implementation of an interface.
+- Serve specialized integrations.
 
-Điều đó không đồng nghĩa ứng dụng bên ngoài nên instantiate hoặc cast sang class này.
+That does not mean external applications should instantiate or cast to that class.
 
-### 5.1. Vì sao implementation class cần public?
+### 5.1. Why Do Implementation Classes Need to Be public?
 
-Một framework lớn có nhiều modules, package boundaries và service loading. Java visibility không phải cơ chế duy nhất để biểu đạt support contract. Một type có thể phải public về kỹ thuật nhưng vẫn là implementation detail theo documentation.
+A large framework has many modules, package boundaries, and service loading. Java visibility is not the sole mechanism for expressing support contracts. A type may technically need to be `public` while remaining an implementation detail according to the documentation.
 
-### 5.2. Interface cũng không tự động stable
+### 5.2. Interfaces Are Not Automatically Stable Either
 
-Một interface trong `*.spi` có thể được implement bởi ứng dụng, nhưng Hibernate vẫn có thể điều chỉnh SPI theo version hoặc annotation status.
+An interface in `*.spi` may be implemented by an application, yet Hibernate can still adjust the SPI across versions or per annotation status.
 
-Không suy luận:
-- interface ⇒ API ổn định.
-- public ⇒ supported.
-- final ⇒ stable.
-- Có Javadoc ⇒ public compatibility guarantee.
+Do not deduce:
+- interface ⇒ stable API.
+- `public` ⇒ supported.
+- `final` ⇒ stable.
+- Has Javadoc ⇒ public compatibility guarantee.
 
-Hãy đọc contract và version notes.
+Read the contract and version notes.
 
-## 6. Annotation trạng thái và tài liệu cần đọc
+## 6. Status Annotations and Documentation to Read
 
 ### 6.1. @Incubating
 
-Hibernate dùng `@Incubating` để đánh dấu một API/feature đang trong giai đoạn phát triển và có thể thay đổi. Đây là tín hiệu cần thận trọng hơn API đã ổn định.
+Hibernate uses `@Incubating` to mark an API/feature that is under development and subject to change. This signals you should be more cautious than with a stabilized API.
 
-Khi gặp type hoặc method có annotation này:
-- Kiểm tra Javadoc ghi chú về compatibility.
-- Xác định release đầu tiên giới thiệu feature.
-- Xem migration guide/release notes ở các version tiếp theo.
-- Tránh expose type đó qua public interfaces của application nếu chưa cần.
-- Viết test riêng cho integration dựa vào feature.
-- Ước lượng chi phí thay thế trước khi đưa vào nền tảng dùng lâu dài.
+When encountering a type or method with this annotation:
+- Check the Javadoc notes on compatibility.
+- Identify the first release that introduced the feature.
+- Check migration guides/release notes in subsequent versions.
+- Avoid exposing that type through your application's public interfaces if unnecessary.
+- Write dedicated tests for integrations relying on the feature.
+- Estimate replacement cost before adopting it into long-lived foundations.
 
-Không mặc định `@Incubating` có nghĩa “không dùng được”. Nó có nghĩa **không nên dựa vào kỳ vọng stability giống API đã được hỗ trợ ổn định**.
+Do not assume `@Incubating` means "unusable". It means **do not rely on the same stability expectations as an established supported API**.
 
 ### 6.2. @Internal
 
-Nếu một type/method được đánh dấu `@Internal`, đó là chỉ dẫn mạnh rằng nó dành cho Hibernate internals hoặc không phải contract cho application code.
+If a type/method is marked `@Internal`, it is a strong indication that it is meant for Hibernate internals or is not a contract for application code.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
-// Pseudocode: type/method được tài liệu đánh dấu internal.
+// Pseudocode: type/method marked internal by documentation.
 @Internal
 public class SomeEngineHelper {
 }
 ~~~
 
-Không xây extension bằng cách truy cập nó chỉ vì compiler cho phép. Tìm public API/SPI thay thế hoặc hỏi maintainers nếu use case thật sự cần hook nội bộ.
+Do not build an extension by accessing it simply because the compiler allows it. Look for an alternative public API/SPI or consult maintainers if a use case truly needs an internal hook.
 
 ### 6.3. @Deprecated
 
-`@Deprecated` cho biết API đã bị khuyến cáo không dùng nữa. Nhưng cần đọc:
-- Replacement API được đề xuất là gì?
-- Deprecation xuất hiện từ version nào?
-- Có `forRemoval=true` không?
-- Removal dự kiến hoặc thực tế ở version nào?
-- Có khác biệt behavior khi chuyển sang replacement không?
+`@Deprecated` indicates the API is discouraged from use. Still, you must read:
+- What is the recommended replacement API?
+- Which version introduced the deprecation?
+- Is `forRemoval=true` set?
+- What is the planned or actual removal version?
+- Are there behavioral differences when switching to the replacement?
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 @Deprecated(since = "6.x", forRemoval = true)
@@ -383,40 +383,40 @@ public void oldOperation() {
 }
 ~~~
 
-Đây chỉ là ví dụ minh họa cách Java biểu diễn deprecation, không khẳng định một Hibernate method cụ thể có annotation/version như vậy.
+This only illustrates how Java expresses deprecation; it does not claim a specific Hibernate method carries that exact annotation/version.
 
-**Không xóa code deprecated một cách máy móc** nếu replacement có semantics khác. Chuyển đổi phải có test behavior.
+**Do not delete deprecated code mechanically** if the replacement has different semantics. Transitions must include behavior tests.
 
-### 6.4. Javadoc và migration guide quan trọng hơn tên gọi
+### 6.4. Javadoc and Migration Guides Matter More Than Names
 
-Khi quyết định phụ thuộc một type:
-1. Mở Javadoc của đúng Hibernate version.
-2. Đọc class-level note và method-level note.
-3. Xem package summary.
-4. Kiểm tra annotations.
-5. Tìm migration guide từ version hiện tại tới version mục tiêu.
-6. Xem release notes có thay đổi hoặc deprecate feature không.
-7. Kiểm tra examples chính thức dùng API đó như thế nào.
+When deciding to depend on a type:
+1. Open the Javadoc for the exact Hibernate version.
+2. Read the class-level and method-level notes.
+3. Check the package summary.
+4. Check annotations.
+5. Find migration guides from the current version to the target version.
+6. Check release notes for changes or deprecations of the feature.
+7. Check how official examples use that API.
 
-Đừng chỉ đọc trang current rồi áp dụng cho project đang dùng Hibernate cũ.
+Do not read only the `current` documentation page and apply it to a project running an older Hibernate version.
 
-### 6.5. Incubating và deprecated có thể cùng tồn tại
+### 6.5. Incubating and Deprecated Can Coexist
 
-Một API replacement mới có thể đang incubating trong khi API cũ đã deprecated. Khi đó phải đánh giá trade-off:
-- Dùng deprecated API cũ tạm thời với kế hoạch migration.
-- Dùng incubating API mới và chấp nhận thay đổi ở release sau.
-- Chọn extension point khác ổn định hơn.
-- Chuyển logic lên tầng application để tránh phụ thuộc cả hai.
+A new replacement API may be incubating while the old API is already deprecated. In that case, evaluate the trade-off:
+- Use the old deprecated API temporarily with a migration plan.
+- Use the new incubating API and accept changes in a later release.
+- Choose another, more stable extension point.
+- Move the logic to the application layer to avoid depending on either.
 
-Ghi quyết định vào code/architecture note để lần nâng cấp sau biết vì sao dependency tồn tại.
-+
-## 7. Chọn extension point công khai thay vì hook nội bộ
+Record the decision in a code/architecture note so future upgrades know why the dependency exists.
 
-Khi cần tùy biến Hibernate, bước đầu tiên là xác định **sự kiện hoặc behavior cần mở rộng**. Sau đó tìm extension point được tài liệu hỗ trợ.
+## 7. Choose Public Extension Points Instead of Internal Hooks
 
-### 7.1. Lifecycle callbacks của Jakarta Persistence
+When customizing Hibernate, the first step is identifying **the event or behavior to extend**. Then find the documented extension point.
 
-Nếu cần chạy logic quanh lifecycle entity đơn giản, JPA callbacks thường portable:
+### 7.1. Jakarta Persistence Lifecycle Callbacks
+
+For simple entity lifecycle logic, JPA callbacks are usually portable:
 
 ~~~java
 @Entity
@@ -428,17 +428,17 @@ public class User {
 
     @PrePersist
     void beforeInsert() {
-        // Chuẩn bị state đơn giản trước persist.
+        // Prepare simple state before persist.
     }
 
     @PreUpdate
     void beforeUpdate() {
-        // Chuẩn bị state đơn giản trước update.
+        // Prepare simple state before update.
     }
 }
 ~~~
 
-Hoặc listener class:
+Or a listener class:
 
 ~~~java
 public class UserAuditListener {
@@ -450,17 +450,17 @@ public class UserAuditListener {
 }
 ~~~
 
-Callbacks không phù hợp cho mọi side effect:
-- Không nên gửi email/HTTP request trực tiếp trong callback.
-- Bulk JPQL/native DML không gọi callbacks cho từng entity như entity lifecycle.
-- Thứ tự/cascade semantics cần theo JPA specification.
-- Nếu cần after-commit event, dùng transaction-aware event/outbox pattern.
+Callbacks are not suitable for all side effects:
+- Do not send emails/HTTP requests directly inside a callback.
+- Bulk JPQL/native DML does not invoke per-entity callbacks like entity lifecycle operations do.
+- Ordering/cascade semantics must follow the JPA specification.
+- If an after-commit event is needed, use a transaction-aware event/outbox pattern.
 
 ### 7.2. Hibernate Interceptor
 
-`org.hibernate.Interceptor` là Hibernate-specific extension API cho một số callbacks/inspection liên quan entity state và lifecycle.
+`org.hibernate.Interceptor` is a Hibernate-specific extension API for callbacks/inspection related to entity state and lifecycle.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 public class AuditInterceptor implements Interceptor {
@@ -473,40 +473,40 @@ public class AuditInterceptor implements Interceptor {
             Object[] previousState,
             String[] propertyNames,
             Type[] types) {
-        // Inspect/change state theo contract của version.
+        // Inspect/change state per the version's contract.
         return false;
     }
 }
 ~~~
 
-Đây là code minh họa, không phải mẫu copy nguyên trạng cho mọi Hibernate version: signatures và method overloads có thể thay đổi. Đọc Javadoc đúng version trước khi implement.
+This is illustrative code, not a copy-paste template for all Hibernate versions: signatures and method overloads can change. Read the Javadoc for your exact version before implementing.
 
-Interceptor hữu ích khi logic cần quan sát nhiều entity operations ở tầng Hibernate, nhưng:
-- Là Hibernate-specific.
-- Có thể tác động tới nhiều entities trong SessionFactory/session scope tùy registration.
-- Cần hiểu thread safety và state sharing.
-- Không phải cách thay thế DB constraints.
-- Không được giả định chạy cho bulk/native DML như entity dirty checking.
+`Interceptor` is useful when logic must observe many entity operations at the Hibernate layer, but:
+- It is Hibernate-specific.
+- It can affect many entities across `SessionFactory`/session scope depending on registration.
+- You need to understand thread safety and state sharing.
+- It is not a replacement for DB constraints.
+- Do not assume it runs for bulk/native DML like entity dirty checking.
 
-### 7.3. Event system và Integrator SPI
+### 7.3. Event System and Integrator SPI
 
-Hibernate có event infrastructure để đăng ký listeners cho các operations như load, persist, delete, flush hoặc collection events.
+Hibernate has an event infrastructure to register listeners for operations such as load, persist, delete, flush, or collection events.
 
-Ở advanced integration, `Integrator` SPI có thể dùng trong bootstrap để đăng ký listener/service. Đây là extension point dành cho tích hợp framework/module, không phải lời mời gọi truy cập mọi internal registry.
+In advanced integrations, the `Integrator` SPI can be used during bootstrap to register listeners/services. This is an extension point for framework/module integration, not an invitation to access every internal registry.
 
-Khi sử dụng:
-- Xác nhận event type/listener contract trong Hibernate version.
-- Kiểm tra listener ordering và registration.
-- Không dựa vào undocumented invocation order.
-- Không giữ mutable request state trong listener singleton.
-- Kiểm tra bulk DML/native SQL có bypass event path hay không.
-- Viết integration tests cho cả lifecycle và transaction behavior.
+When using it:
+- Confirm the event type/listener contract in your Hibernate version.
+- Check listener ordering and registration.
+- Do not rely on undocumented invocation order.
+- Do not store mutable request state in a singleton listener.
+- Check whether bulk DML/native SQL bypasses the event path.
+- Write integration tests for both lifecycle and transaction behavior.
 
-Nếu use case chỉ là `@PrePersist` hoặc application domain event, đừng kéo cả SPI event system vào khi không cần.
+If the use case is just `@PrePersist` or an application domain event, do not pull in the entire SPI event system unnecessarily.
 
-### 7.4. StatementInspector cho SQL inspection
+### 7.4. StatementInspector for SQL Inspection
 
-`org.hibernate.resource.jdbc.spi.StatementInspector` là một extension contract để inspect SQL statement string do Hibernate chuẩn bị.
+`org.hibernate.resource.jdbc.spi.StatementInspector` is an extension contract to inspect the SQL statement string prepared by Hibernate.
 
 ~~~java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -515,125 +515,125 @@ public class SqlTaggingInspector implements StatementInspector {
 
     @Override
     public String inspect(String sql) {
-        // Có thể ghi nhận fingerprint hoặc trả SQL đã điều chỉnh
-        // theo use case được hỗ trợ.
+        // Can record fingerprints or return adjusted SQL
+        // according to supported use cases.
         return sql;
     }
 }
 ~~~
 
-Có thể đăng ký qua cấu hình Hibernate tương ứng, ví dụ:
+It can be registered via the corresponding Hibernate configuration, for example:
 
 ~~~properties
 hibernate.session_factory.statement_inspector=com.example.SqlTaggingInspector
 ~~~
 
-Lưu ý:
-- Inspector nhận SQL text, không phải toàn bộ bound parameter values.
-- Không dùng nó làm security firewall hoặc row-level authorization.
-- Không giả định nó đếm network round trips.
-- Cần giữ implementation thread-safe nếu instance được chia sẻ.
-- Tránh ghi raw SQL có literals/PII hoặc sửa SQL bằng regex không an toàn.
+Notes:
+- The inspector receives the SQL text, not all bound parameter values.
+- Do not use it as a security firewall or row-level authorization.
+- Do not assume it counts network round trips.
+- Keep the implementation thread-safe if the instance is shared.
+- Avoid logging raw SQL with literals/PII or modifying SQL with unsafe regex.
 
-### 7.5. TypeContributor/UserType cho custom type mapping
+### 7.5. TypeContributor/UserType for Custom Type Mapping
 
-Khi cần mapping kiểu dữ liệu đặc thù, Hibernate có các type extension contracts như `UserType` hoặc `TypeContributor` tùy version.
+When custom data type mapping is needed, Hibernate provides type extension contracts such as `UserType` or `TypeContributor` depending on the version.
 
-Trước khi implement:
-- Kiểm tra Hibernate đã có built-in mapping phù hợp chưa.
-- Xem Jakarta Persistence `AttributeConverter` có đủ không.
-- Đọc type system/migration notes đúng major version.
-- Test JDBC binding, extraction, null handling, equality/hashCode và schema validation.
-- Kiểm tra behavior với native queries, cache và dirty checking.
+Before implementing:
+- Check if Hibernate already has a suitable built-in mapping.
+- Check if a Jakarta Persistence `AttributeConverter` is sufficient.
+- Read the type system/migration notes for the exact major version.
+- Test JDBC binding, extraction, null handling, `equals`/`hashCode`, and schema validation.
+- Check behavior with native queries, caching, and dirty checking.
 
-Nếu chỉ chuyển một value object sang/về scalar database column, `AttributeConverter` thường là lựa chọn đơn giản và portable hơn custom Hibernate type.
+If you are only converting a value object to/from a scalar database column, `AttributeConverter` is usually simpler and more portable than a custom Hibernate type.
 
-### 7.6. FunctionContributor cho SQL functions
+### 7.6. FunctionContributor for SQL Functions
 
-Khi cần đóng góp SQL function cho HQL/JPQL translation, Hibernate 6 có extension contracts dành cho function registration như `FunctionContributor` trong các version hỗ trợ.
+When contributing an SQL function for HQL/JPQL translation, Hibernate 6 provides extension contracts for function registration such as `FunctionContributor` in supported versions.
 
-Trước khi dùng:
-- Kiểm tra function có sẵn trong Dialect chưa.
-- Xác định function portable hay DB-specific.
-- Đăng ký qua cơ chế bootstrap/ServiceLoader được docs của version hướng dẫn.
-- Test generated SQL trên database thật.
-- Theo dõi API changes giữa Hibernate major versions.
+Before using:
+- Check if the function already exists in the Dialect.
+- Determine if the function is portable or DB-specific.
+- Register via the bootstrap/`ServiceLoader` mechanism documented for your version.
+- Test generated SQL on a real database.
+- Monitor API changes across Hibernate major versions.
 
-Không can thiệp internal SQL AST/function registry bằng reflection nếu có contributor contract phù hợp.
+Do not manipulate the internal SQL AST/function registry via reflection if a suitable contributor contract exists.
 
-### 7.7. Bảng chọn extension
+### 7.7. Extension Selection Table
 
-| Nhu cầu | Lựa chọn nên xem trước |
+| Need | Option to consider first |
 |---|---|
-| Entity callback portable | JPA lifecycle callbacks / `EntityListener` |
-| Domain side effect sau commit | Spring transaction event hoặc transactional outbox |
+| Portable entity callback | JPA lifecycle callbacks / `EntityListener` |
+| Domain side effect after commit | Spring transaction event or transactional outbox |
 | SQL inspection/tagging | `StatementInspector` |
-| Entity state callbacks ở Hibernate | `Interceptor` |
+| Entity state callbacks in Hibernate | `Interceptor` |
 | Hibernate event listener integration | Event system / `Integrator` SPI |
 | Simple value conversion | JPA `AttributeConverter` |
-| Custom Hibernate JDBC type | Public type extension contracts của version |
-| Custom HQL SQL function | `FunctionContributor` hoặc Dialect API được docs hỗ trợ |
-| Đọc state nội bộ của Session | Tìm public Session/JPA API trước; chỉ dùng SPI khi integration thực sự yêu cầu |
-| Thay đổi SQL executor nội bộ | Không phụ thuộc internal; xem extension chính thức hoặc thiết kế lại |
+| Custom Hibernate JDBC type | Version's public type extension contracts |
+| Custom HQL SQL function | `FunctionContributor` or documented Dialect API |
+| Reading internal Session state | Look for public `Session`/JPA API first; use SPI only when integration truly requires it |
+| Changing internal SQL executor | Do not depend on internals; check official extensions or redesign |
 
-## 8. Ví dụ: thay internal cast bằng public contract
+## 8. Example: Replacing an Internal Cast with a Public Contract
 
-### 8.1. Đọc entity state
+### 8.1. Reading Entity State
 
-Không nên:
+Avoid:
 
 ~~~java
 SessionImpl session = (SessionImpl) entityManager.unwrap(Session.class);
 PersistenceContext context = session.getPersistenceContext();
-// Dựa vào internal entity entries...
+// Relying on internal entity entries...
 ~~~
 
-Nên:
-- Dùng JPA `PersistenceUnitUtil.isLoaded(...)` khi chỉ cần kiểm tra load state theo JPA.
-- Dùng `Hibernate.isInitialized(...)` khi cần Hibernate lazy-state check.
-- Dùng `EntityManager.contains(entity)` nếu câu hỏi là entity có đang managed không.
-- Dùng `EntityManager.find/getReference` theo contract cần thiết.
-- Dùng query/projection thay vì đọc internal persistence context.
+Prefer:
+- Use JPA `PersistenceUnitUtil.isLoaded(...)` when only checking load state per JPA.
+- Use `Hibernate.isInitialized(...)` when a Hibernate lazy-state check is needed.
+- Use `EntityManager.contains(entity)` if the question is whether the entity is managed.
+- Use `EntityManager.find`/`getReference` per the needed contract.
+- Use queries/projections instead of reading the internal persistence context.
 
-### 8.2. Kiểm tra entity managed
+### 8.2. Checking If an Entity Is Managed
 
 ~~~java
 boolean managed = entityManager.contains(user);
 ~~~
 
-Không cần lấy internal `EntityEntry` chỉ để trả lời câu hỏi đơn giản này.
+You do not need an internal `EntityEntry` just to answer this simple question.
 
-### 8.3. Flush và clear
+### 8.3. Flush and Clear
 
-Dùng contract:
+Use the contract:
 
 ~~~java
 entityManager.flush();
 entityManager.clear();
 ~~~
 
-hoặc Hibernate `Session` public API khi cần provider-specific behavior. Không gọi trực tiếp `ActionQueue` hoặc persistence context implementation để ép Hibernate chạy pending operations.
+or the Hibernate `Session` public API when provider-specific behavior is required. Do not call `ActionQueue` or the persistence context implementation directly to force Hibernate to run pending operations.
 
-### 8.4. Lazy initialization
+### 8.4. Lazy Initialization
 
-Dùng:
+Use:
 
 ~~~java
 boolean loaded = Persistence.getPersistenceUtil()
     .isLoaded(order, "items");
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 boolean loaded = Hibernate.isInitialized(order.getItems());
 ~~~
 
-Không đọc internal proxy initializer fields bằng reflection. Implementation proxy/enhancement có thể đổi mà không thay đổi public loading contract.
+Do not read internal proxy initializer fields via reflection. Proxy/enhancement implementations can change without changing the public loading contract.
 
-### 8.5. Lấy JDBC connection
+### 8.5. Obtaining a JDBC Connection
 
-Khi cần chạy JDBC work trong context Hibernate, xem public `Session.doWork(...)`/`doReturningWork(...)`:
+When you need to execute JDBC work within a Hibernate context, look at the public `Session.doWork(...)`/`doReturningWork(...)`:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -649,29 +649,29 @@ session.doWork(connection -> {
 });
 ~~~
 
-Không lấy `JdbcCoordinator`, connection provider implementation hoặc internal logical connection chỉ để thực thi SQL. `doWork` giúp Hibernate điều phối work trên connection thích hợp theo Session contract.
+Do not grab `JdbcCoordinator`, a connection provider implementation, or an internal logical connection just to execute SQL. `doWork` lets Hibernate coordinate work on the appropriate connection per the `Session` contract.
 
-## 9. Dấu hiệu code đang phụ thuộc internal API
+## 9. Signs That Code Depends on Internal APIs
 
-### 9.1. Import implementation class
+### 9.1. Importing Implementation Classes
 
 ~~~java
 import org.hibernate.internal.SessionImpl;
 import org.hibernate.engine.internal.StatefulPersistenceContext;
 ~~~
 
-Đây là dấu hiệu cần xem lại. Hãy tìm public Session/JPA operation hoặc documented SPI.
+This is a sign to review. Look for a public `Session`/JPA operation or documented SPI.
 
-### 9.2. Cast từ interface sang implementation
+### 9.2. Casting from Interface to Implementation
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 SessionImpl impl = (SessionImpl) session;
 ~~~
 
-Code đã gắn chặt với class implementation cụ thể. Khi Hibernate đổi implementation, proxy/wrapper hoặc Session implementation, cast có thể fail.
+The code is tightly bound to a concrete implementation class. If Hibernate changes the implementation, proxy/wrapper, or `Session` implementation, the cast can fail.
 
-### 9.3. Reflection vào field/method private
+### 9.3. Reflecting into Private Fields/Methods
 
 ~~~java
 Field field = someHibernateObject.getClass()
@@ -681,17 +681,17 @@ field.setAccessible(true);
 Object value = field.get(someHibernateObject);
 ~~~
 
-Rủi ro:
-- Field có thể rename/remove.
-- Class hierarchy có thể thay đổi.
-- Java module/access rules có thể chặn reflection.
-- Runtime hardening/native image có thể hạn chế reflective access.
-- Reflection phá abstraction và khó debug.
-- Một field có thể không giữ cùng semantics giữa versions.
+Risks:
+- The field can be renamed/removed.
+- The class hierarchy can change.
+- Java module/access rules can block reflection.
+- Runtime hardening/native image can restrict reflective access.
+- Reflection breaks abstraction and is hard to debug.
+- A field may not keep the same semantics across versions.
 
-Reflection không phải extension point chỉ vì có thể truy cập thành công.
+Reflection is not an extension point simply because access succeeds.
 
-### 9.4. Subclass internal implementation
+### 9.4. Subclassing Internal Implementations
 
 ~~~java
 class CustomSession extends SessionImpl {
@@ -699,85 +699,85 @@ class CustomSession extends SessionImpl {
 }
 ~~~
 
-Đây là coupling rất cao:
-- Constructor có thể đổi.
-- Invariants nội bộ có thể thay.
-- Override hook có thể không còn được gọi.
-- Internal call graph thay đổi.
-- Binary linkage có thể vẫn thành công nhưng behavior sai.
+This is very high coupling:
+- Constructors can change.
+- Internal invariants can change.
+- Overridden hooks may no longer be invoked.
+- The internal call graph changes.
+- Binary linkage may still succeed while behavior breaks.
 
-Tìm interceptor/listener/SPI phù hợp thay vì subclass implementation.
+Look for an appropriate interceptor/listener/SPI instead of subclassing an implementation.
 
-### 9.5. Dựa vào SQL nội bộ hoặc alias generated
+### 9.5. Relying on Internal SQL or Generated Aliases
 
-Ví dụ test/application code dựa vào:
-- Alias kiểu `purchaseor0_` Hibernate tự tạo.
-- SQL string exact có whitespace/column order nội bộ.
-- Tên bảng/column trong temp table do provider sinh.
+For example, test/application code depending on:
+- Hibernate-generated aliases like `purchaseor0_`.
+- Exact SQL strings with internal whitespace/column ordering.
+- Provider-generated temp table/column names.
 - Internal identifier generator state.
-- Entity persister metadata không được công bố.
+- Unpublished entity persister metadata.
 
-Những chi tiết đó có thể đổi giữa patch/minor/major releases hoặc theo dialect. Nếu mục tiêu là kiểm thử behavior, assert kết quả/database state; chỉ assert SQL shape khi đó là chủ đích cụ thể và được cô lập theo version.
+Those details can change across patch/minor/major releases or by dialect. If the goal is testing behavior, assert results/database state; assert SQL shape only when specifically intentional and isolated by version.
 
-## 10. Compatibility có nhiều chiều
+## 10. Compatibility Has Multiple Dimensions
 
-Một ứng dụng có thể compile thành công sau khi nâng Hibernate nhưng vẫn không tương thích về behavior.
+An application can compile cleanly after upgrading Hibernate yet still be behaviorally incompatible.
 
-### 10.1. Source compatibility
+### 10.1. Source Compatibility
 
-Source compatibility là code có còn compile với API version mới không.
+Source compatibility is whether code still compiles against the new API version.
 
-Ví dụ:
-- Method bị rename.
-- Parameter type thay đổi.
-- Package/class chuyển vị trí.
-- Generic signature đổi.
-- Deprecated API bị xóa.
+Examples:
+- A method is renamed.
+- Parameter types change.
+- A package/class moves.
+- Generic signatures change.
+- Deprecated APIs are removed.
 
-Compiler bắt được nhiều lỗi này nếu dependency version được cập nhật thật sự.
+The compiler catches many of these if the dependency version is actually updated.
 
-### 10.2. Binary compatibility
+### 10.2. Binary Compatibility
 
-Binary compatibility liên quan bytecode đã compile có liên kết được với library mới không.
+Binary compatibility concerns whether compiled bytecode can link against the new library.
 
-Lỗi thường gặp:
+Common errors:
 - `NoSuchMethodError`
 - `NoSuchFieldError`
 - `AbstractMethodError`
 - `NoClassDefFoundError`
 - `IncompatibleClassChangeError`
 
-Ví dụ app compile với Hibernate version A nhưng runtime classpath nạp version B do dependency conflict. Source code có thể compile trên build machine nhưng production nạp artifact khác.
+For example, the app compiled against Hibernate version A, but the runtime classpath loads version B due to a dependency conflict. Source code compiles on the build machine, yet production loads a different artifact.
 
-### 10.3. Behavioral compatibility
+### 10.3. Behavioral Compatibility
 
-Code vẫn compile và load được nhưng behavior đổi:
+Code still compiles and loads, but behavior changes:
 - Auto-flush timing.
 - Lazy/eager fetching behavior.
-- SQL generated hoặc bind parameter types.
+- Generated SQL or bind parameter types.
 - Query result handling.
 - Exception type/timing.
 - Identifier generation.
 - Locking/transaction behavior.
-- Dirty checking và type equality semantics.
+- Dirty checking and type equality semantics.
 
-Đây là lý do integration tests cần chạy sau nâng cấp.
+This is why integration tests must run after upgrading.
 
-### 10.4. Configuration compatibility
+### 10.4. Configuration Compatibility
 
-Properties có thể:
-- Đổi tên.
-- Được deprecate.
-- Đổi default.
-- Chuyển namespace.
-- Không còn được đọc trong version mới.
-- Được Boot override bằng auto-configuration.
+Properties can:
+- Be renamed.
+- Be deprecated.
+- Change defaults.
+- Change namespaces.
+- No longer be read in the new version.
+- Be overridden by Boot auto-configuration.
 
-Không chỉ kiểm tra Java imports; hãy kiểm tra `hibernate.*`, Spring Boot properties, dialect config, naming strategies, cache và connection settings.
+Do not check only Java imports; check `hibernate.*`, Spring Boot properties, dialect config, naming strategies, cache, and connection settings.
 
-### 10.5. Schema/database compatibility
+### 10.5. Schema/Database Compatibility
 
-Một Hibernate upgrade có thể ảnh hưởng:
+A Hibernate upgrade can affect:
 - Dialect selection.
 - DDL generation.
 - Type mappings.
@@ -787,11 +787,11 @@ Một Hibernate upgrade có thể ảnh hưởng:
 - Pagination/locking syntax.
 - Migration behavior.
 
-Schema production nên được quản lý bằng migrations. Không để Hibernate tự thay schema production khi chỉ muốn nâng ORM library.
+Production schemas should be managed by migrations. Do not let Hibernate modify the production schema automatically when you only intend to upgrade the ORM library.
 
-### 10.6. Integration compatibility
+### 10.6. Integration Compatibility
 
-Các thành phần khác có thể phụ thuộc Hibernate:
+Other components may depend on Hibernate:
 - Spring ORM/Boot.
 - Hibernate Envers.
 - Hibernate Search.
@@ -801,40 +801,40 @@ Các thành phần khác có thể phụ thuộc Hibernate:
 - Custom Integrator/Interceptor.
 - Observability/tracing agent.
 
-Cần nâng version matrix phù hợp; không chỉ đổi `hibernate-core` một mình rồi hy vọng mọi extension tương thích.
+Upgrade the appropriate version matrix; do not bump `hibernate-core` alone and hope all extensions are compatible.
 
-### 10.7. Bảng tổng hợp
+### 10.7. Summary Table
 
-| Compatibility | Câu hỏi | Cách phát hiện |
+| Compatibility | Question | How to detect |
 |---|---|---|
-| Source | Code còn compile? | Compile/build |
-| Binary | Runtime bytecode có link đúng? | Runtime smoke test, dependency tree |
-| Behavioral | SQL/transaction/fetch có đổi? | Integration/regression tests |
-| Configuration | Properties/defaults còn đúng? | Config audit, startup logs |
-| Schema | DDL/type/index còn đúng? | Migrations và DB tests |
-| Integration | Spring/extensions/cache có tương thích? | Version matrix, context tests |
-| Performance | Query count/plan/latency có đổi? | Baseline benchmark/APM |
-+
-## 11. Vì sao nâng cấp major version dễ lộ internal dependency?
+| Source | Does the code still compile? | Compile/build |
+| Binary | Does runtime bytecode link properly? | Runtime smoke test, dependency tree |
+| Behavioral | Did SQL/transactions/fetches change? | Integration/regression tests |
+| Configuration | Are properties/defaults still right? | Config audit, startup logs |
+| Schema | Are DDL/types/indexes still right? | Migrations and DB tests |
+| Integration | Are Spring/extensions/caches compatible? | Version matrix, context tests |
+| Performance | Did query counts/plans/latency change? | Baseline benchmark/APM |
 
-Một major release thường là thời điểm thư viện có thể thay đổi public APIs theo migration policy, và refactor internal implementation mạnh hơn.
+## 11. Why Do Major Version Upgrades Easily Expose Internal Dependencies?
 
-Hibernate ORM đã trải qua những thay đổi lớn giữa các major generations, ví dụ:
-- Chuyển hệ sinh thái Jakarta Persistence từ `javax.persistence` sang `jakarta.persistence` ở thế hệ Hibernate 6.
-- Thay đổi type system và SQL generation architecture.
-- Thay đổi API/mapping/deprecation qua các version.
-- Điều chỉnh Dialect và integration contracts.
+A major release is typically when a library may change public APIs per its migration policy and refactor internal implementations more aggressively.
 
-Nếu application phụ thuộc `Session`/JPA public contracts, migration có thể cần sửa có giới hạn. Nếu application đọc trực tiếp `EntityPersister`, `PersistenceContext` internals hoặc `SessionImpl` fields, một refactor nội bộ có thể làm hàng loạt packages fail.
+Hibernate ORM has undergone major changes across major generations, for example:
+- Migrating the Jakarta Persistence ecosystem from `javax.persistence` to `jakarta.persistence` in the Hibernate 6 generation.
+- Changing the type system and SQL generation architecture.
+- Changing APIs/mappings/deprecations across versions.
+- Adjusting Dialect and integration contracts.
 
-**Internal code không có nghĩa chắc chắn sẽ đổi mỗi release; nó có nghĩa ứng dụng không nên dựa vào cam kết ổn định trừ khi tài liệu nói rõ.**
+If an application depends on `Session`/JPA public contracts, migration may require bounded edits. If an application directly reads `EntityPersister`, `PersistenceContext` internals, or `SessionImpl` fields, an internal refactor can break packages across the codebase.
 
-## 12. Quy trình nâng cấp Hibernate có kiểm soát
+**Internal does not mean guaranteed to change in every release; it means the application should not rely on a stability promise unless documentation explicitly states one.**
 
-### 12.1. Bước 1 — Ghi nhận baseline
+## 12. Controlled Hibernate Upgrade Process
 
-Trước khi đổi version:
-- Hibernate ORM version hiện tại.
+### 12.1. Step 1 — Record the Baseline
+
+Before changing versions:
+- Current Hibernate ORM version.
 - Jakarta Persistence version.
 - Spring Boot/Spring Framework version.
 - Database engine/version.
@@ -842,27 +842,27 @@ Trước khi đổi version:
 - Cache/Envers/Search/extensions.
 - Bytecode enhancement plugin.
 - Custom types, listeners, interceptors, integrators.
-- Migrations đang ở version nào.
+- Current migration version.
 - Query/performance baseline.
-- Integration tests đang pass.
+- Passing integration tests.
 
-Lưu dependency tree/lockfile và test report để so sánh.
+Save the dependency tree/lockfile and test reports for comparison.
 
-### 12.2. Bước 2 — Đọc migration guide theo từng major
+### 12.2. Step 2 — Read Migration Guides Across Each Major
 
-Đọc:
-- Release notes cho từng major/minor cần đi qua.
-- Migration guide.
+Read:
+- Release notes for every major/minor traversed.
+- Migration guides.
 - Deprecation/removal notes.
-- Javadocs của target version.
-- Compatibility notes của Spring Boot/platform BOM.
-- Notes của database dialect và extension modules.
+- Javadocs of the target version.
+- Compatibility notes of the Spring Boot/platform BOM.
+- Notes for the database dialect and extension modules.
 
-Không nhảy qua các breaking changes trung gian chỉ vì target version mới nhất compile được.
+Do not skip intermediate breaking changes merely because the latest target version compiles.
 
-### 12.3. Bước 3 — Tìm toàn bộ internal imports
+### 12.3. Step 3 — Find All Internal Imports
 
-Dùng search trong repository để tìm:
+Search the repository for:
 
 ~~~text
 org.hibernate.internal
@@ -875,83 +875,83 @@ EntityPersister
 JdbcCoordinator
 ~~~
 
-Danh sách này là điểm bắt đầu để review, không phải mọi occurrence đều phải xóa: một custom extension có thể được tài liệu yêu cầu dùng một SPI type. Phân loại từng dependency:
+This list is a starting point for review, not every occurrence has to be deleted: a custom extension might be documented as requiring an SPI type. Classify each dependency:
 - Public API.
 - Documented SPI.
 - Incubating/deprecated.
 - Internal/reflective.
-- Chỉ xuất hiện trong test code.
+- Present only in test code.
 
-### 12.4. Bước 4 — Tìm reflection và assumptions
+### 12.4. Step 4 — Find Reflection and Assumptions
 
-Search:
+Search for:
 - `getDeclaredField`
 - `getDeclaredMethod`
 - `setAccessible`
-- Cast `unwrap(...).getClass()`
-- Class-name string trong configuration.
+- Casts on `unwrap(...).getClass()`
+- Class-name strings in configuration.
 - `META-INF/services` registrations.
-- Custom dialect/interceptor/listener.
-- SQL assertions hard-code aliases.
+- Custom dialects/interceptors/listeners.
+- SQL assertions hard-coding aliases.
 
-Kiểm tra cả XML/configuration/ServiceLoader files, không chỉ Java imports.
+Check XML/configuration/`ServiceLoader` files as well, not only Java imports.
 
-### 12.5. Bước 5 — Tìm replacement contract
+### 12.5. Step 5 — Find Replacement Contracts
 
-Với mỗi dependency không ổn định:
-1. Xác định chính xác use case.
-2. Tìm API cấp cao hơn.
-3. Đọc Hibernate extension guide.
-4. Kiểm tra SPI tương đương.
-5. Xác định behavior khác biệt.
-6. Viết test trước khi thay.
-7. Giữ implementation adapter để giới hạn coupling.
+For each unstable dependency:
+1. Identify the exact use case.
+2. Look for a higher-level API.
+3. Read the Hibernate extension guide.
+4. Check for an equivalent SPI.
+5. Identify behavioral differences.
+6. Write tests before replacing.
+7. Keep an implementation adapter to bound coupling.
 
-Không thay `SessionImpl` bằng một SPI khác chỉ vì compile; thay bằng API đúng với nhu cầu thực tế.
+Do not replace `SessionImpl` with another SPI just to make it compile; replace it with the API matching the actual need.
 
-### 12.6. Bước 6 — Nâng dependency một cách nhất quán
+### 12.6. Step 6 — Upgrade Dependencies Consistently
 
-Nếu dùng Spring Boot, để Boot BOM quản lý Hibernate version trừ khi có lý do tương thích được xác nhận để override.
+If using Spring Boot, let the Boot BOM manage the Hibernate version unless there is a verified compatibility reason to override.
 
-Không trộn:
+Do not mix:
 - `hibernate-core` version A.
 - `hibernate-envers` version B.
 - `hibernate-spatial` version C.
-- Một integration module build cho major khác.
+- An integration module built for a different major version.
 
-Kiểm tra dependency insight/tree để chắc runtime không nạp nhiều version hoặc version khác compile classpath.
+Inspect dependency insight/tree to verify runtime does not load multiple versions or a version different from the compile classpath.
 
-### 12.7. Bước 7 — Chạy build và integration tests
+### 12.7. Step 7 — Run Build and Integration Tests
 
-Thứ tự hợp lý:
+A reasonable order:
 1. Compile main/test sources.
-2. Chạy unit tests.
-3. Khởi động Spring ApplicationContext.
-4. Chạy JPA repository tests.
-5. Chạy database-specific Testcontainers tests.
-6. Chạy migration tests trên database trống.
-7. Chạy transaction/locking/concurrency tests.
-8. So sánh SQL/query counts và performance baseline.
-9. Kiểm tra warning/deprecation logs.
+2. Run unit tests.
+3. Boot the Spring `ApplicationContext`.
+4. Run JPA repository tests.
+5. Run database-specific Testcontainers tests.
+6. Run migration tests on an empty database.
+7. Run transaction/locking/concurrency tests.
+8. Compare SQL/query counts and performance baseline.
+9. Inspect warning/deprecation logs.
 
-Nếu test chỉ chạy H2 trong khi production PostgreSQL, chưa đủ chứng minh dialect-specific behavior.
+If tests only run on H2 while production uses PostgreSQL, that is insufficient to prove dialect-specific behavior.
 
-### 12.8. Bước 8 — Rollout và quan sát
+### 12.8. Step 8 — Roll Out and Observe
 
-Trong môi trường staging/canary:
-- Quan sát startup warnings và SQL errors.
-- Theo dõi connection pool, lock waits và deadlocks.
-- So sánh query fingerprints và p95/p99.
-- Theo dõi optimistic lock failures.
-- Kiểm tra cache behavior.
-- Xác nhận migrations/schema đúng.
-- Có rollback plan tương thích schema và application version.
+In staging/canary environments:
+- Watch startup warnings and SQL errors.
+- Monitor connection pool, lock waits, and deadlocks.
+- Compare query fingerprints and p95/p99.
+- Monitor optimistic lock failures.
+- Check cache behavior.
+- Confirm migrations/schema are right.
+- Have a rollback plan compatible with the schema and application versions.
 
-## 13. Tổ chức code để giới hạn Hibernate coupling
+## 13. Structuring Code to Limit Hibernate Coupling
 
-### 13.1. Đặt provider-specific code sau adapter
+### 13.1. Place Provider-Specific Code Behind an Adapter
 
-Thay vì để toàn bộ domain/application phụ thuộc Hibernate:
+Instead of letting the entire domain/application depend on Hibernate:
 
 ~~~text
 application/
@@ -965,7 +965,7 @@ persistence/
     HibernateSqlInspector.java
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface PersistenceOperations {
@@ -974,7 +974,7 @@ public interface PersistenceOperations {
 }
 ~~~
 
-Implementation Hibernate:
+Hibernate implementation:
 
 ~~~java
 @Component
@@ -999,21 +999,21 @@ public class HibernatePersistenceOperations
 }
 ~~~
 
-Đây là ví dụ cho thấy coupling được gom trong persistence adapter. Không cần tạo abstraction cho mọi Hibernate method; tạo khi nó bảo vệ boundary có giá trị hoặc khi provider portability thực sự là requirement.
+This example shows coupling grouped inside a persistence adapter. You do not need an abstraction for every Hibernate method; create one when it protects a valuable boundary or when provider portability is truly a requirement.
 
-### 13.2. Đừng bọc toàn bộ JPA/Hibernate thành framework riêng
+### 13.2. Do Not Wrap All of JPA/Hibernate into a Custom Framework
 
-Một anti-pattern khác là tạo hàng chục wrapper cho mỗi `EntityManager` method. Điều này:
-- Che mất semantics chuẩn.
-- Tạo API nội bộ khó hiểu.
-- Tăng boilerplate.
-- Không giảm coupling thực sự nếu wrapper expose nguyên Hibernate types.
+Another anti-pattern is creating dozens of wrappers for every `EntityManager` method. This:
+- Obscures standard semantics.
+- Creates a hard-to-understand internal API.
+- Increases boilerplate.
+- Does not actually reduce coupling if the wrappers expose Hibernate types directly.
 
-Giữ standard JPA API trực tiếp ở tầng persistence khi đủ; chỉ cô lập extension/provider-specific logic quan trọng.
+Keep standard JPA APIs directly in the persistence layer when sufficient; isolate only significant extension/provider-specific logic.
 
-### 13.3. Không expose Hibernate SPI trong domain API
+### 13.3. Do Not Expose Hibernate SPIs in Domain APIs
 
-Tránh method signature public của application:
+Avoid application public method signatures like:
 
 ~~~java
 public void process(SessionFactoryImplementor factory) {
@@ -1021,11 +1021,11 @@ public void process(SessionFactoryImplementor factory) {
 }
 ~~~
 
-Một domain/service API không nên buộc consumer biết internal SPI type. Đặt integration trong infrastructure module hoặc dùng application-owned interface với contract nhỏ.
+A domain/service API should not force consumers to know internal SPI types. Place the integration in an infrastructure module or use an application-owned interface with a small contract.
 
-### 13.4. Version-specific adapter
+### 13.4. Version-Specific Adapters
 
-Nếu một SPI buộc phải dùng và có thể đổi theo Hibernate major, cô lập nó:
+If an SPI is mandatory and may change across Hibernate majors, isolate it:
 
 ~~~text
 hibernate-integration/
@@ -1036,23 +1036,23 @@ hibernate-integration/
     DomainEventPublisher.java
 ~~~
 
-Không nhất thiết tạo module `v6` cho mọi ứng dụng; ý tưởng là thay đổi version-specific nằm ở một nơi thay vì lan khắp codebase.
+Creating a `v6` module is not necessary for every application; the idea is keeping version-specific changes in one place rather than scattered across the codebase.
 
-## 14. Dependency management và classpath hygiene
+## 14. Dependency Management and Classpath Hygiene
 
-### 14.1. Để platform BOM quản lý versions
+### 14.1. Let the Platform BOM Manage Versions
 
-Spring Boot thường cung cấp dependency management cho Hibernate. Nếu app dùng Boot, ưu tiên version được Boot release train hỗ trợ.
+Spring Boot normally provides dependency management for Hibernate. If the app uses Boot, prefer the version supported by the Boot release train.
 
-Nếu cần override:
-- Xác nhận Boot version support target Hibernate.
-- Xác nhận JPA API version.
-- Đồng bộ các Hibernate modules.
-- Kiểm tra transitive dependencies.
-- Chạy đầy đủ integration suite.
-- Ghi lý do và ngày review.
+If an override is necessary:
+- Confirm the Boot version supports the target Hibernate.
+- Confirm the JPA API version.
+- Align all Hibernate modules.
+- Check transitive dependencies.
+- Run the full integration suite.
+- Record the reason and review date.
 
-### 14.2. Kiểm tra dependency tree
+### 14.2. Inspect the Dependency Tree
 
 Gradle:
 
@@ -1067,25 +1067,25 @@ Maven:
 mvn dependency:tree -Dincludes=org.hibernate
 ~~~
 
-Tìm:
-- Hai version cùng group/artifact.
-- Dependency bị force/strictly pin.
-- Runtime version khác compile version.
-- Extension module không tương thích.
-- Hibernate 5 artifact còn sót trong ứng dụng Hibernate 6/7.
+Look for:
+- Two versions of the same group/artifact.
+- Forced/strictly pinned dependencies.
+- Runtime version differing from compile version.
+- Incompatible extension modules.
+- Leftover Hibernate 5 artifacts in a Hibernate 6/7 application.
 
-### 14.3. Không compile against implementation artifact một cách vô tình
+### 14.3. Do Not Accidentally Compile Against Implementation Artifacts
 
-Nếu application import internal class, compile dependency `hibernate-core` làm class accessible; compiler không cảnh báo rằng đây là unsupported contract.
+If the application imports an internal class, the `hibernate-core` compile dependency makes the class accessible; the compiler does not warn that it is an unsupported contract.
 
-Một cách phòng ngừa là:
-- Code review rule cho `org.hibernate.*.internal`.
-- Static analysis/import allowlist.
-- ArchUnit rule ngăn application/domain modules phụ thuộc internal packages.
-- CI scan dependencies/source.
-- ADR ghi nhận SPI được phép.
+Safeguards include:
+- Code review rules for `org.hibernate.*.internal`.
+- Static analysis/import allowlists.
+- ArchUnit rules preventing application/domain modules from depending on internal packages.
+- CI dependency/source scans.
+- ADRs documenting permitted SPIs.
 
-### 14.4. Ví dụ ArchUnit rule
+### 14.4. ArchUnit Rule Example
 
 ~~~java
 @AnalyzeClasses(packages = "com.example")
@@ -1101,54 +1101,54 @@ class HibernateBoundaryTest {
 }
 ~~~
 
-Rule này minh họa ngăn dependency vào packages có segment `internal`. Có thể cần điều chỉnh package pattern/allowlist theo ArchUnit version và dự án. Nếu integration module được phép dùng SPI, tạo rule riêng thay vì cấm toàn bộ `org.hibernate.*`.
+This rule illustrates preventing dependencies on packages with an `internal` segment. You may need to adjust the package pattern/allowlist depending on your ArchUnit version and project. If an integration module is allowed to use an SPI, create a separate rule rather than banning all `org.hibernate.*`.
 
-## 15. Khi nào chấp nhận phụ thuộc SPI?
+## 15. When Is Depending on an SPI Acceptable?
 
-Không phải mọi SPI dependency đều sai. Một framework integration có thể cần đăng ký event listener hoặc custom service mà public API cấp cao không đáp ứng.
+Not every SPI dependency is wrong. A framework integration may need to register an event listener or custom service that no high-level public API satisfies.
 
-Hãy dùng SPI khi:
-- Có use case cụ thể, không chỉ vì SPI “cho phép làm nhiều hơn”.
-- Hibernate documentation hoặc extension guide chỉ rõ contract.
-- Không có public API đơn giản hơn.
-- Team hiểu lifecycle, thread-safety, ordering và transaction semantics.
-- Có tests chạy trên Hibernate versions được hỗ trợ.
-- Có owner theo dõi migration guides.
-- Có adapter/isolated module để thay đổi khi upgrade.
-- Có kế hoạch khi SPI bị deprecate hoặc thay đổi.
+Use an SPI when:
+- There is a concrete use case, not merely because the SPI "lets you do more".
+- Hibernate documentation or the extension guide specifies the contract.
+- No simpler public API exists.
+- The team understands lifecycle, thread-safety, ordering, and transaction semantics.
+- Tests run against supported Hibernate versions.
+- There is an owner tracking migration guides.
+- There is an adapter/isolated module for changes during upgrades.
+- There is a plan if the SPI is deprecated or changed.
 
-### 15.1. Đánh giá chi phí trước khi chọn SPI
+### 15.1. Cost Assessment Before Choosing an SPI
 
-| Câu hỏi | Nếu câu trả lời là “không” |
+| Question | If the answer is "no" |
 |---|---|
-| Có tài liệu chính thức cho extension point này không? | Tìm cách khác hoặc xác nhận với maintainers |
-| Có API cấp cao hơn đáp ứng không? | Tránh SPI nếu không cần |
-| Có test trên DB/Hibernate target không? | Chưa đủ bằng chứng để triển khai |
-| Có owner nâng cấp không? | Rủi ro dependency sẽ bị bỏ quên |
-| Có thể cô lập implementation không? | Refactor có thể lan rộng |
-| Có biết thread/lifecycle semantics không? | Chưa nên đăng ký extension toàn cục |
+| Is there official documentation for this extension point? | Find another approach or confirm with maintainers |
+| Does a higher-level API satisfy the need? | Avoid the SPI if unnecessary |
+| Are there tests on the target DB/Hibernate? | Not enough evidence to deploy |
+| Is there an upgrade owner? | Risk of the dependency being forgotten |
+| Can the implementation be isolated? | Refactoring may spread widely |
+| Are thread/lifecycle semantics known? | Not ready for global extension registration |
 
-### 15.2. Nếu bắt buộc dùng internal API?
+### 15.2. What If an Internal API Is Unavoidable?
 
-Đây là trường hợp ngoại lệ, ví dụ integration chưa có hook chính thức. Trước khi quyết định:
-- Kiểm tra issue/discussion chính thức hoặc hỏi maintainers.
-- Ghi rõ internal type/version trong ADR.
-- Pin Hibernate version cụ thể.
-- Thêm integration test bảo vệ behavior.
-- Dùng reflection có kiểm soát chỉ khi không còn lựa chọn và hiểu Java module/security implications.
-- Đặt adapter trong module riêng.
-- Xác định version nâng cấp sẽ phải review lại.
-- Không coi việc build pass hôm nay là cam kết hỗ trợ từ Hibernate.
+This is an exception case, for example when an integration lacks an official hook. Before deciding:
+- Check official issues/discussions or ask maintainers.
+- Document the internal type/version in an ADR.
+- Pin the specific Hibernate version.
+- Add integration tests guarding the behavior.
+- Use controlled reflection only when no alternative exists and you understand Java module/security implications.
+- Place the adapter in a separate module.
+- Define which upgrade version will trigger a re-review.
+- Do not treat a passing build today as a support guarantee from Hibernate.
 
-Đây là một **technical debt được chấp nhận có chủ đích**, cần owner và thời hạn review.
-+
-## 16. Trường hợp Hibernate 5 → 6 và javax → jakarta
+This is **intentionally accepted technical debt**, requiring an owner and a review deadline.
 
-Một ví dụ lớn về compatibility là chuyển từ thế hệ Hibernate dùng Java EE/JPA namespace cũ sang Jakarta namespace.
+## 16. Case Study: Hibernate 5 → 6 and javax → jakarta
 
-### 16.1. Import packages thay đổi
+A major example of compatibility is migrating from the legacy Hibernate generation using Java EE/JPA namespaces to the Jakarta namespace.
 
-Trước:
+### 16.1. Package Imports Change
+
+Before:
 
 ~~~java
 import javax.persistence.Entity;
@@ -1156,7 +1156,7 @@ import javax.persistence.EntityManager;
 import javax.persistence.ManyToOne;
 ~~~
 
-Sau:
+After:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -1164,382 +1164,382 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.ManyToOne;
 ~~~
 
-Đây không chỉ là rename import; dependencies và ecosystem integrations phải cùng chuyển sang Jakarta-compatible versions.
+This is not only an import rename; dependencies and ecosystem integrations must move together to Jakarta-compatible versions.
 
-### 16.2. Không thể giữ lẫn hai Persistence APIs
+### 16.2. Cannot Mix Both Persistence APIs
 
-Nếu một entity dùng `javax.persistence.Entity` trong khi Hibernate version mục tiêu nhận `jakarta.persistence.Entity`, annotation cũ không phải annotation tương đương mà provider đang tìm.
+If an entity uses `javax.persistence.Entity` while the target Hibernate version expects `jakarta.persistence.Entity`, the old annotation is not the equivalent annotation the provider looks for.
 
-Kiểm tra:
-- Imports trong main/test source.
-- Dependencies `javax.persistence` còn sót.
+Check:
+- Imports in main/test sources.
+- Leftover `javax.persistence` dependencies.
 - XML mapping namespaces.
 - Custom annotations/listeners.
-- Test libraries và code generation.
+- Test libraries and code generation.
 - Spring Boot version.
 
-### 16.3. Hibernate 6 thay đổi nhiều hơn namespace
+### 16.3. Hibernate 6 Changes More Than the Namespace
 
-Các major changes còn có:
-- Type system và JDBC type handling.
+Major changes also include:
+- Type system and JDBC type handling.
 - Query/SQL generation.
 - Dialect behavior.
 - Custom type extensions.
 - Deprecated API removals.
 - Native SQL and result mapping behavior.
 
-Đừng coi chuyển namespace bằng search/replace là hoàn thành migration. Chạy integration tests trên DB thật, đặc biệt với native queries, custom types, identifier generation và schema.
+Do not treat search-and-replace namespace conversion as a completed migration. Run integration tests on a real DB, especially for native queries, custom types, identifier generation, and schemas.
 
-### 16.4. Custom type/SPI cần review riêng
+### 16.4. Custom Types/SPIs Need Separate Review
 
-Code dùng `UserType`, `BasicType`, `TypeContributor`, `Dialect` hoặc internal type registry có thể cần chuyển đổi theo version. Không copy implementation cũ rồi chỉ đổi import. Đọc migration guide về type system và examples tương ứng target version.
+Code using `UserType`, `BasicType`, `TypeContributor`, `Dialect`, or internal type registries may require version-specific migration. Do not copy an old implementation and just change imports. Read the migration guide on the type system and corresponding examples for the target version.
 
-## 17. API stability và SemVer: đừng suy luận quá mức
+## 17. API Stability and SemVer: Do Not Over-Infer
 
-Một thư viện có thể dùng semantic versioning, versioning policy riêng hoặc nhiều module có release cadence khác nhau. Đừng áp dụng quy tắc SemVer chung mà không đọc chính sách Hibernate.
+A library may use semantic versioning, its own versioning policy, or multiple modules with different release cadences. Do not apply generic SemVer rules without reading Hibernate's policy.
 
-Những điều nên kiểm tra:
-- Version scheme của Hibernate ORM.
+Things to check:
+- Hibernate ORM's versioning scheme.
 - Public API compatibility policy.
 - SPI compatibility notes.
 - Major/minor release notes.
-- Jakarta Persistence version được hỗ trợ.
+- Supported Jakarta Persistence version.
 - Module compatibility matrix.
 - JDK baseline.
 - Deprecated/removed APIs.
 
-**Cùng major version không bảo đảm mọi internal implementation giữ nguyên.** Ngược lại, một public API có thể được hỗ trợ qua nhiều major versions theo policy nhưng vẫn có deprecations cần xử lý.
+**Staying within the same major version does not guarantee every internal implementation remains unchanged.** Conversely, a public API may be supported across multiple major versions per policy while still having deprecations to address.
 
-Không hứa hẹn “public API không bao giờ đổi”; hãy dựa trên compatibility policy và release notes cụ thể.
+Do not promise "public APIs never change"; rely on the concrete compatibility policy and release notes.
 
-## 18. Testing chiến lược để bắt compatibility problems
+## 18. Testing Strategy to Catch Compatibility Problems
 
-### 18.1. Compile tests
+### 18.1. Compile Tests
 
-Bắt:
-- Imports không còn.
-- Method signatures đổi.
-- Deprecated API warnings nếu bật compiler warnings.
-- Type incompatibility.
+Catches:
+- Removed imports.
+- Changed method signatures.
+- Deprecated API warnings if compiler warnings are enabled.
+- Type incompatibilities.
 
-Không bắt behavioral differences.
+Does not catch behavioral differences.
 
-### 18.2. Context/bootstrap test
+### 18.2. Context/Bootstrap Tests
 
-Khởi động Spring ApplicationContext/SessionFactory để bắt:
-- SPI registration thất bại.
-- Service loading không tìm được class.
-- Dialect/bootstrap configuration sai.
-- Type contributor/interceptor initialization fail.
+Boot the Spring `ApplicationContext`/`SessionFactory` to catch:
+- Failed SPI registration.
+- Service loading unable to find a class.
+- Incorrect dialect/bootstrap configuration.
+- Type contributor/interceptor initialization failures.
 - Dependency linkage errors.
 
-### 18.3. Database integration tests
+### 18.3. Database Integration Tests
 
-Dùng Testcontainers với database production engine để kiểm tra:
+Use Testcontainers with the production database engine to check:
 - Migrations.
 - SQL generation.
-- Native query.
+- Native queries.
 - Constraints/indexes.
 - Flush/commit.
 - Locking/isolation.
 - Lazy/eager fetching.
 - Custom types/functions.
 
-### 18.4. Regression tests cho extension point
+### 18.4. Regression Tests for Extension Points
 
-Nếu có listener/interceptor/Integrator:
-- Assert nó được đăng ký đúng một lần.
-- Assert event được gọi đúng trường hợp.
-- Assert bulk DML/native SQL behavior theo design.
-- Assert transaction rollback không phát side effects sai.
+If there is a listener/interceptor/`Integrator`:
+- Assert it is registered exactly once.
+- Assert events fire in the right cases.
+- Assert bulk DML/native SQL behavior per design.
+- Assert transaction rollbacks do not produce invalid side effects.
 - Assert listener thread safety/tenant isolation.
-- Assert bootstrap và shutdown cleanup.
+- Assert bootstrap and shutdown cleanup.
 
-### 18.5. Performance baseline
+### 18.5. Performance Baseline
 
-Một API có thể vẫn hoạt động nhưng query count hoặc execution plan thay đổi. Theo dõi:
+An API may keep working while query counts or execution plans change. Monitor:
 - SQL fingerprints.
-- SELECT/UPDATE counts.
+- `SELECT`/`UPDATE` counts.
 - JDBC batches.
 - Entity/collection fetches.
 - p95/p99 latency.
 - DB CPU/locks.
-- Heap và persistence context size.
+- Heap and persistence context size.
 
-Không chỉ so sánh thời gian của một test chạy trên laptop; dùng dataset và environment đại diện.
-+
-## 19. Troubleshooting khi nâng Hibernate
+Do not compare only the runtime of a single test on a laptop; use a representative dataset and environment.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+## 19. Troubleshooting When Upgrading Hibernate
+
+| Symptom | Possible cause | Investigation direction |
 |---|---|---|
-| `cannot find symbol` | Public API đã đổi/xóa hoặc dependency sai | Javadocs, migration guide, compile classpath |
-| `NoSuchMethodError` | Runtime artifact version khác compile version | Dependency tree/runtime classpath |
-| `NoClassDefFoundError` | Module thiếu hoặc class chuyển package | Align Hibernate modules và integrations |
-| `ClassCastException: SessionImpl` | Code cast vào implementation cụ thể | Dùng `Session` contract hoặc adapter |
-| `IllegalAccessException` khi reflection | Java module/security hoặc field access đổi | Bỏ internal reflection, dùng extension point |
-| Integrator không được load | ServiceLoader/config/registration thay đổi | Kiểm tra SPI docs và `META-INF/services` |
-| Listener không chạy | Event type/order/registration thay đổi hoặc code dùng bulk DML | Kiểm tra event lifecycle và query path |
-| Custom Type không compile | Type system/API thay đổi | Migration guide và target-version extension examples |
-| SQL khác trước | Dialect/query translation/version behavior | Log SQL, DB integration test, release notes |
-| Native query mapping lỗi | Result mapping/type inference thay đổi | Explicit mapping, test trên DB thật |
-| Lazy behavior khác | Fetch plan/proxy/enhancement change | Integration test và SQL traces |
-| Flush timing khác | Flush mode/query space/provider behavior | Test transaction boundaries và SQL order |
-| Schema validation fail | Mapping/DDL type khác | Migration/schema diff; không auto-update production |
-| Spring context không khởi động | Boot/Hibernate version matrix lệch | Dùng Boot BOM compatible |
-| Envers/Search không tương thích | Extension module version khác | Align module release train |
-| Deprecation warning mới | API sắp bị thay thế | Tìm replacement, lên migration plan |
-| `@Incubating` API biến mất | Feature chưa có stability guarantee | Thay bằng stable API hoặc cập nhật adapter |
-| Query count tăng | Fetch strategy/SQL generation thay đổi | JDBC trace, fetch plan, regression budget |
-| Performance giảm dù test pass | Plan/row volume/lock behavior đổi | EXPLAIN, DB telemetry, benchmark |
-| Internal package import còn sót | Application coupling với implementation | Source scan/ArchUnit rule |
-| Test pass với H2, fail PostgreSQL | Dialect/constraint semantics khác | Testcontainers với production DB |
+| `cannot find symbol` | Public API changed/removed or wrong dependency | Javadocs, migration guide, compile classpath |
+| `NoSuchMethodError` | Runtime artifact version differs from compile version | Dependency tree/runtime classpath |
+| `NoClassDefFoundError` | Missing module or class moved packages | Align Hibernate modules and integrations |
+| `ClassCastException: SessionImpl` | Code casts to concrete implementation | Use `Session` contract or adapter |
+| `IllegalAccessException` during reflection | Java module/security or field access changed | Remove internal reflection, use extension point |
+| `Integrator` not loaded | `ServiceLoader`/config/registration changed | Check SPI docs and `META-INF/services` |
+| Listener does not run | Event type/order/registration changed or code uses bulk DML | Check event lifecycle and query path |
+| Custom `Type` fails to compile | Type system/API changed | Migration guide and target-version extension examples |
+| Different SQL than before | Dialect/query translation/version behavior | Log SQL, DB integration test, release notes |
+| Native query mapping error | Result mapping/type inference changed | Explicit mapping, test on real DB |
+| Lazy behavior differs | Fetch plan/proxy/enhancement change | Integration tests and SQL traces |
+| Flush timing differs | Flush mode/query spaces/provider behavior | Test transaction boundaries and SQL order |
+| Schema validation fails | Mapping/DDL type differs | Migration/schema diff; do not auto-update production |
+| Spring context fails to start | Boot/Hibernate version matrix mismatch | Use compatible Boot BOM |
+| Envers/Search incompatible | Different extension module version | Align module release train |
+| New deprecation warning | API being replaced | Find replacement, plan migration |
+| `@Incubating` API disappears | Feature lacked stability guarantee | Replace with stable API or update adapter |
+| Query count increases | Fetch strategy/SQL generation changed | JDBC trace, fetch plan, regression budget |
+| Performance drops despite passing tests | Plan/row volume/lock behavior changed | `EXPLAIN`, DB telemetry, benchmark |
+| Remaining internal package imports | Application coupled to implementation | Source scan/ArchUnit rule |
+| Tests pass on H2, fail on PostgreSQL | Dialect/constraint semantics differ | Testcontainers with production DB |
 
-## 20. Checklist đánh giá một API trước khi phụ thuộc
+## 20. Checklist for Evaluating an API Before Depending on It
 
-Trước khi import hoặc implement một Hibernate type, hỏi:
+Before importing or implementing a Hibernate type, ask:
 
-1. Nó thuộc Jakarta Persistence hay Hibernate-specific?
-2. Javadoc có gọi nó là public API, extension point hay internal?
-3. Package có `.spi` hoặc `.internal` không?
-4. Có `@Incubating`, `@Internal`, `@Deprecated` hoặc migration note không?
-5. Có public API cấp cao hơn đáp ứng use case không?
-6. Có được Hibernate documentation dùng trong extension guide không?
-7. Compatibility policy của version hiện tại nói gì?
-8. API có expose vào domain/application interfaces không?
-9. Có thể cô lập trong adapter/module không?
-10. Có integration tests chạy với Hibernate/DB version mục tiêu không?
-11. Có kiểm tra thread safety, lifecycle và transaction semantics không?
-12. Ai chịu trách nhiệm theo dõi release notes và nâng cấp?
-+
-## 21. Bài tập thực hành
+1. Does it belong to Jakarta Persistence or is it Hibernate-specific?
+2. Does the Javadoc call it a public API, an extension point, or internal?
+3. Does the package contain `.spi` or `.internal`?
+4. Are there `@Incubating`, `@Internal`, `@Deprecated`, or migration notes?
+5. Is there a higher-level public API that meets the use case?
+6. Is it used in the Hibernate documentation's extension guide?
+7. What does the current version's compatibility policy say?
+8. Is the API exposed in domain/application interfaces?
+9. Can it be isolated inside an adapter/module?
+10. Are there integration tests running against the target Hibernate/DB version?
+11. Have thread safety, lifecycle, and transaction semantics been checked?
+12. Who is responsible for tracking release notes and upgrades?
 
-### Bài 1 — public có đồng nghĩa supported API?
+## 21. Practice Exercises
 
-Một class `public` trong `org.hibernate.internal` có thể được import.
+### Exercise 1 — Does public Mean Supported API?
 
-**Hỏi:** Có nên dùng trong repository không?
+A `public` class in `org.hibernate.internal` can be imported.
 
-**Đáp án:** Không nên mặc định. `public` chỉ là Java accessibility; package và compatibility contract cho thấy nó là implementation detail.
+**Question:** Should it be used in a repository?
 
-### Bài 2 — API hay SPI?
+**Answer:** By default, no. `public` is only Java accessibility; the package and compatibility contract show it is an implementation detail.
 
-`Session` là interface mà application gọi để thao tác Hibernate Session.
+### Exercise 2 — API or SPI?
 
-**Đáp án:** Hibernate public API.
+`Session` is an interface that applications call to operate on a Hibernate Session.
 
-### Bài 3 — Jakarta hay Hibernate-specific?
+**Answer:** Hibernate public API.
 
-`EntityManager` thuộc package `jakarta.persistence`.
+### Exercise 3 — Jakarta or Hibernate-Specific?
 
-**Đáp án:** Jakarta Persistence API, có portability contract giữa các providers hỗ trợ spec.
+`EntityManager` belongs to the `jakarta.persistence` package.
 
-### Bài 4 — Integrator
+**Answer:** Jakarta Persistence API, which carries a portability contract across providers supporting the spec.
 
-Một extension implement `org.hibernate.integrator.spi.Integrator`.
+### Exercise 4 — Integrator
 
-**Đáp án:** Đây là SPI dành cho integration/bootstrap, cần theo dõi version contract và migration guide.
+An extension implements `org.hibernate.integrator.spi.Integrator`.
 
-### Bài 5 — @Incubating
+**Answer:** This is an SPI for integration/bootstrap; track version contracts and migration guides.
 
-Một method có annotation `@Incubating`.
+### Exercise 5 — @Incubating
 
-**Hỏi:** Có thể coi nó stable vì đang public không?
+A method carries the `@Incubating` annotation.
 
-**Đáp án:** Không. Annotation báo API đang phát triển và có thể đổi; kiểm tra Javadoc/release notes.
+**Question:** Can it be considered stable because it is public?
 
-### Bài 6 — @Internal
+**Answer:** No. The annotation signals the API is evolving and may change; check Javadocs/release notes.
 
-Một helper được đánh dấu `@Internal`.
+### Exercise 6 — @Internal
 
-**Hỏi:** Có nên dùng nếu nó giải quyết bài toán rất nhanh?
+A helper is marked `@Internal`.
 
-**Đáp án:** Chỉ xem xét như technical debt ngoại lệ sau khi tìm public API/SPI và chấp nhận chi phí upgrade; không coi nó là supported contract.
+**Question:** Should you use it if it solves a problem very quickly?
 
-### Bài 7 — SessionImpl
+**Answer:** Only consider it as exceptional technical debt after searching for a public API/SPI and accepting the upgrade cost; do not treat it as a supported contract.
 
-Code cast `Session` sang `SessionImpl` chỉ để gọi `flush()`.
+### Exercise 7 — SessionImpl
 
-**Đáp án:** Dùng `Session.flush()` hoặc `EntityManager.flush()`; không cần implementation cast.
+Code casts `Session` to `SessionImpl` just to call `flush()`.
 
-### Bài 8 — Kiểm tra managed entity
+**Answer:** Use `Session.flush()` or `EntityManager.flush()`; no implementation cast is needed.
 
-Code truy cập internal `EntityEntry` để biết entity còn managed không.
+### Exercise 8 — Checking Managed Entity
 
-**Đáp án:** Dùng `EntityManager.contains(entity)` cho câu hỏi này.
+Code accesses an internal `EntityEntry` to know if an entity is still managed.
 
-### Bài 9 — Lazy initialization
+**Answer:** Use `EntityManager.contains(entity)` for this question.
 
-Code đọc private proxy initializer field bằng reflection.
+### Exercise 9 — Lazy Initialization
 
-**Đáp án:** Dùng `Hibernate.isInitialized()` hoặc JPA `PersistenceUtil.isLoaded()` theo semantics cần thiết.
+Code reads a private proxy initializer field via reflection.
 
-### Bài 10 — SQL inspection
+**Answer:** Use `Hibernate.isInitialized()` or JPA `PersistenceUtil.isLoaded()` per the required semantics.
 
-Ứng dụng cần inspect SQL string trước khi Hibernate gửi JDBC.
+### Exercise 10 — SQL Inspection
 
-**Đáp án:** Xem `StatementInspector`, không truy cập internal JDBC coordinator.
+The application needs to inspect SQL strings before Hibernate sends them to JDBC.
 
-### Bài 11 — Lifecycle callback
+**Answer:** Look at `StatementInspector`, do not access the internal JDBC coordinator.
 
-Ứng dụng chỉ cần gán `createdAt` trước insert.
+### Exercise 11 — Lifecycle Callback
 
-**Đáp án:** JPA `@PrePersist` hoặc application/domain factory thường đủ; không cần Hibernate event SPI.
+The application only needs to set `createdAt` before insert.
 
-### Bài 12 — After commit email
+**Answer:** JPA `@PrePersist` or an application/domain factory is usually enough; the Hibernate event SPI is unnecessary.
 
-Ứng dụng muốn gửi email sau khi transaction tạo order commit.
+### Exercise 12 — After-Commit Email
 
-**Đáp án:** Dùng transaction-aware event/outbox pattern; không gửi email trong `@PrePersist` hay listener trước commit.
+The application wants to send an email after the order-creation transaction commits.
 
-### Bài 13 — Custom SQL function
+**Answer:** Use a transaction-aware event/outbox pattern; do not send emails inside `@PrePersist` or a pre-commit listener.
 
-Ứng dụng muốn đăng ký function cho HQL.
+### Exercise 13 — Custom SQL Function
 
-**Đáp án:** Kiểm tra Dialect/API có sẵn và `FunctionContributor` trong Hibernate version hỗ trợ; tránh sửa internal SQL AST registry.
+The application wants to register a function for HQL.
 
-### Bài 14 — Custom value type
+**Answer:** Check built-in Dialect/APIs and `FunctionContributor` in supported Hibernate versions; avoid modifying the internal SQL AST registry.
 
-Một value object chuyển đổi thành một VARCHAR.
+### Exercise 14 — Custom Value Type
 
-**Đáp án:** Xem JPA `AttributeConverter` trước custom Hibernate `UserType`.
+A value object converts to a `VARCHAR`.
 
-### Bài 15 — NoSuchMethodError
+**Answer:** Check JPA `AttributeConverter` before writing a custom Hibernate `UserType`.
 
-Build compile thành công nhưng production lỗi `NoSuchMethodError`.
+### Exercise 15 — NoSuchMethodError
 
-**Đáp án:** Kiểm tra runtime dependency tree; runtime có thể nạp Hibernate artifact version khác compile classpath.
+The build compiles cleanly, yet production fails with `NoSuchMethodError`.
 
-### Bài 16 — Deprecated method
+**Answer:** Check the runtime dependency tree; runtime may be loading a different Hibernate artifact version than the compile classpath.
 
-Một method deprecated nhưng replacement có behavior khác.
+### Exercise 16 — Deprecated Method
 
-**Đáp án:** Đọc migration notes, viết regression test và chuyển theo semantics; không thay tên máy móc.
+A method is deprecated, yet its replacement has different behavior.
 
-### Bài 17 — javax và jakarta
+**Answer:** Read migration notes, write regression tests, and migrate according to semantics; do not rename mechanically.
 
-Entity dùng `javax.persistence.Entity` nhưng Hibernate target chờ Jakarta Persistence.
+### Exercise 17 — javax and jakarta
 
-**Đáp án:** Đây là namespace/API generation mismatch; cập nhật toàn bộ dependencies/imports/integrations tương thích.
+An entity uses `javax.persistence.Entity`, while the target Hibernate expects Jakarta Persistence.
 
-### Bài 18 — Hibernate 6 upgrade
+**Answer:** This is a namespace/API generation mismatch; update all compatible dependencies/imports/integrations.
 
-Một custom type dùng internal type registry từ Hibernate 5.
+### Exercise 18 — Hibernate 6 Upgrade
 
-**Đáp án:** Đọc migration guide type system, tìm public type extension contract của target version và test JDBC binding/extraction.
+A custom type uses an internal type registry from Hibernate 5.
 
-### Bài 19 — Internal dependency scan
+**Answer:** Read the type system migration guide, find the public type extension contract for the target version, and test JDBC binding/extraction.
 
-Repository có nhiều imports `org.hibernate.engine.internal`.
+### Exercise 19 — Internal Dependency Scan
 
-**Đáp án:** Phân loại từng dependency, tìm API/SPI thay thế và có thể thêm ArchUnit/source rule để ngăn phát sinh mới.
+The repository has many `org.hibernate.engine.internal` imports.
 
-### Bài 20 — H2 pass, PostgreSQL fail
+**Answer:** Classify each dependency, find replacement APIs/SPIs, and consider adding an ArchUnit/source rule to prevent new ones.
 
-Một query dùng `ON CONFLICT ... RETURNING`.
+### Exercise 20 — H2 Passes, PostgreSQL Fails
 
-**Đáp án:** Đây là PostgreSQL-specific SQL; dùng PostgreSQL Testcontainer để kiểm tra syntax/semantics.
+A query uses `ON CONFLICT ... RETURNING`.
 
-### Bài 21 — SPI có phải luôn cấm?
+**Answer:** This is PostgreSQL-specific SQL; use a PostgreSQL Testcontainer to verify syntax/semantics.
 
-Một framework integration cần `Integrator` để đăng ký listener.
+### Exercise 21 — Is SPI Always Forbidden?
 
-**Đáp án:** Không. Dùng documented SPI khi cần, nhưng cô lập, theo dõi compatibility và test bootstrap/event behavior.
+A framework integration needs `Integrator` to register a listener.
 
-### Bài 22 — Reflection field đổi tên
+**Answer:** No. Use documented SPIs when needed, but isolate them, track compatibility, and test bootstrap/event behavior.
 
-Sau upgrade, `getDeclaredField("persistenceContext")` thất bại.
+### Exercise 22 — Reflected Field Renamed
 
-**Đáp án:** Code phụ thuộc internal structure; thay bằng public API/SPI, không tiếp tục dò field mới.
+After upgrading, `getDeclaredField("persistenceContext")` fails.
 
-### Bài 23 — API có mặt trong Javadoc
+**Answer:** The code depended on internal structure; replace with a public API/SPI rather than hunting for the new field name.
 
-Một internal class có trang Javadoc public.
+### Exercise 23 — API Present in Javadoc
 
-**Đáp án:** Javadoc visibility không tự tạo compatibility guarantee; đọc package/annotation/contract.
+An internal class has a public Javadoc page.
 
-### Bài 24 — Dependency BOM
+**Answer:** Javadoc visibility does not create a compatibility guarantee; read the package/annotations/contract.
 
-Spring Boot quản lý Hibernate version nhưng build file override riêng `hibernate-core`.
+### Exercise 24 — Dependency BOM
 
-**Đáp án:** Có nguy cơ lệch version với Envers/extension/Spring integration; kiểm tra Boot compatibility matrix và align module versions.
+Spring Boot manages the Hibernate version, yet the build file overrides `hibernate-core` alone.
 
-### Bài 25 — Public API vẫn đổi behavior?
+**Answer:** There is a risk of version mismatch with Envers/extensions/Spring integration; check the Boot compatibility matrix and align module versions.
 
-Sau upgrade, code compile nhưng auto-flush xảy ra ở query boundary khác.
+### Exercise 25 — Can a Public API Still Change Behavior?
 
-**Đáp án:** Đây là behavioral compatibility issue; kiểm tra release notes, flush mode/query spaces và integration tests.
+After upgrading, the code compiles, but auto-flush happens at a different query boundary.
 
-### Bài 26 — Performance regression
+**Answer:** This is a behavioral compatibility issue; check release notes, flush mode/query spaces, and integration tests.
 
-Query count tăng sau upgrade dù không có compile errors.
+### Exercise 26 — Performance Regression
 
-**Đáp án:** So sánh SQL fingerprints, fetch plan, execution plan, cache state và JDBC timings; compile pass không chứng minh performance giữ nguyên.
+Query count increased after upgrading despite zero compile errors.
 
-### Bài 27 — Internal API ngoại lệ
+**Answer:** Compare SQL fingerprints, fetch plans, execution plans, cache state, and JDBC timings; passing compilation does not prove performance is preserved.
 
-Không có extension point public/SPI đáp ứng requirement, team phải dùng internal hook.
+### Exercise 27 — Internal API Exception
 
-**Đáp án:** Ghi ADR/technical debt, pin version, cô lập adapter, integration test và chỉ định owner theo dõi upgrade.
+No public/SPI extension point meets the requirement, so the team must use an internal hook.
 
-### Bài 28 — Khi nào chọn JPA thay Hibernate API?
+**Answer:** Record an ADR/technical debt entry, pin the version, isolate the adapter, add integration tests, and assign an owner to track upgrades.
 
-Ứng dụng cần có khả năng thay provider trong tương lai và không cần Hibernate-specific features ở service layer.
+### Exercise 28 — When to Choose JPA Over Hibernate API?
 
-**Đáp án:** Ưu tiên Jakarta Persistence API ở boundary; giữ provider-specific code trong infrastructure adapter.
+The application needs the ability to swap providers in the future and does not need Hibernate-specific features in the service layer.
 
-## 22. Tổng kết
+**Answer:** Prefer the Jakarta Persistence API at boundaries; keep provider-specific code inside an infrastructure adapter.
 
-### 22.1. Bảng nhớ nhanh
+## 22. Summary
 
-| Loại | Ví dụ | Quyết định |
+### 22.1. Quick Reference Table
+
+| Category | Example | Decision |
 |---|---|---|
-| Jakarta Persistence API | `EntityManager`, `Query`, `@Version` | Ưu tiên cho portability |
-| Hibernate public API | `Session`, `SessionFactory`, `Hibernate` | Dùng khi cần Hibernate-specific features |
-| Hibernate annotations/API | `@SoftDelete` và các extensions được công bố | Kiểm tra stability/version notes từng type |
-| Hibernate SPI | `Integrator`, documented listener/type extension contracts | Dùng cho integration có chủ đích, cô lập và test |
-| Internal implementation | `SessionImpl`, `org.hibernate.*.internal.*` | Tránh dependency trực tiếp |
-| Incubating API | Type/method có `@Incubating` | Chấp nhận rủi ro thay đổi có chủ đích |
-| Deprecated API | `@Deprecated` | Có migration plan, tìm replacement |
+| Jakarta Persistence API | `EntityManager`, `Query`, `@Version` | Prefer for portability |
+| Hibernate public API | `Session`, `SessionFactory`, `Hibernate` | Use when Hibernate-specific features are needed |
+| Hibernate annotations/API | `@SoftDelete` and published extensions | Check stability/version notes per type |
+| Hibernate SPI | `Integrator`, documented listener/type extension contracts | Use for deliberate integrations; isolate and test |
+| Internal implementation | `SessionImpl`, `org.hibernate.*.internal.*` | Avoid direct dependencies |
+| Incubating API | Types/methods with `@Incubating` | Accept deliberate risk of change |
+| Deprecated API | `@Deprecated` | Have a migration plan, find replacement |
 
-### 22.2. Ba nguyên tắc
+### 22.2. Three Principles
 
-**Một:** Java accessibility không phải compatibility contract. Class `public` vẫn có thể là internal implementation.
+**One:** Java accessibility is not a compatibility contract. A `public` class can still be an internal implementation.
 
-**Hai:** Không phải mọi Hibernate-specific API đều xấu. `Session`, `StatementInspector` hay documented SPI có thể là lựa chọn đúng; điều quan trọng là biết mình đang phụ thuộc vào contract nào.
+**Two:** Not every Hibernate-specific API is bad. `Session`, `StatementInspector`, or a documented SPI can be the right choice; what matters is knowing which contract you depend on.
 
-**Ba:** Upgrade không chỉ là làm code compile. Cần kiểm tra binary classpath, behavior, configuration, schema, integrations và performance trên stack thực.
+**Three:** Upgrading is not just making code compile. You must verify binary classpaths, behavior, configuration, schemas, integrations, and performance on the real stack.
 
-### 22.3. Quy trình ghi nhớ
+### 22.3. Decision Flow
 
 ~~~text
-Cần mở rộng Hibernate?
+Need to extend Hibernate?
           |
           v
-Có Jakarta Persistence API phù hợp?
+Is there a suitable Jakarta Persistence API?
       /               \
-    Có                 Không
+    Yes                No
     |                   |
     v                   v
-Dùng JPA         Có Hibernate public API?
+Use JPA        Is there a Hibernate public API?
                        /       \
-                     Có        Không
+                     Yes        No
                      |           |
                      v           v
-               Dùng API      Có documented SPI?
+               Use API     Is there a documented SPI?
                                /       \
-                             Có        Không
+                             Yes        No
                              |           |
                              v           v
-                       Cô lập SPI   Đánh giá thiết kế/
+                       Isolate SPI  Re-evaluate design /
                        + test       internal exception
 ~~~
 
-### 22.4. Tài liệu chính thức
+### 22.4. Official References
 
-- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — User Guide và API/Javadocs theo version.
-- [Hibernate ORM 6.6 Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/) — phân loại public types, annotations và SPI contracts.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — API và các extension mechanisms.
-- [Hibernate ORM Migration Guides](https://hibernate.org/orm/releases/) — release notes, migration changes theo release.
+- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — User Guide and API/Javadocs by version.
+- [Hibernate ORM 6.6 Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/) — classification of public types, annotations, and SPI contracts.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — APIs and extension mechanisms.
+- [Hibernate ORM Migration Guides](https://hibernate.org/orm/releases/) — release notes and migration changes per release.
 - [Hibernate Integrator Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/integrator/spi/Integrator.html) — bootstrap integration SPI.
 - [Hibernate StatementInspector Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/resource/jdbc/spi/StatementInspector.html) — SQL inspection contract.
 - [Hibernate Interceptor Javadoc](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Interceptor.html) — entity/session interception.
@@ -1549,4 +1549,4 @@ Dùng JPA         Có Hibernate public API?
 - [Spring Boot Data JPA](https://docs.spring.io/spring-boot/reference/data/sql.html#data.sql.jpa-and-spring-data) — Hibernate/JPA integration.
 - [ArchUnit User Guide](https://www.archunit.org/userguide/html/000_Index.html) — enforce architecture boundaries.
 
-> Package names và API examples trong bài là định hướng cho Hibernate ORM 6.x, đặc biệt các Javadocs 6.6 được liên kết. Kiểm tra đúng Javadoc/migration guide của version ứng dụng sử dụng; các extension signatures và stability annotations có thể khác theo release. Không suy luận rằng một type ổn định chỉ từ tên package hoặc modifier `public`.
+> Package names and API examples in this lesson are oriented toward Hibernate ORM 6.x, specifically the linked 6.6 Javadocs. Check the exact Javadoc/migration guide for the version your application uses; extension signatures and stability annotations may differ across releases. Do not infer that a type is stable solely from its package name or `public` modifier.

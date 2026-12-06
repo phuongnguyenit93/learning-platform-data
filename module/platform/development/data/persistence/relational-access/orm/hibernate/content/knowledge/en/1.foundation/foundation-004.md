@@ -1,71 +1,71 @@
-# Phân biệt Hibernate ORM với Hibernate Validator, Search và Reactive
+# Distinguishing Hibernate ORM from Hibernate Validator, Search, and Reactive
 
-Khi học về persistence trong Java, bạn sẽ gặp nhiều dự án mang tên **Hibernate**: **Hibernate ORM**, **Hibernate Validator**, **Hibernate Search** và **Hibernate Reactive**. Chúng liên quan đến dữ liệu nhưng giải quyết các vấn đề khác nhau. Hiểu đúng ranh giới giữa chúng giúp bạn chọn thư viện phù hợp, đọc cấu hình dự án chính xác và tránh dùng một công cụ để giải quyết bài toán của công cụ khác.
+When learning Java persistence, you will encounter several projects bearing the **Hibernate** name: **Hibernate ORM**, **Hibernate Validator**, **Hibernate Search**, and **Hibernate Reactive**. They all relate to data, yet solve different problems. Understanding the exact boundaries among them helps you choose the right libraries, read project configurations accurately, and avoid using one tool to solve another tool's problem.
 
-## 1. Bức tranh tổng quan
+## 1. The big picture
 
-Hãy hình dung một ứng dụng quản lý sách cần thực hiện bốn công việc:
+Imagine a book management application that needs to do four things:
 
-1. Lưu, sửa và đọc thông tin sách trong PostgreSQL.
-2. Kiểm tra rằng tên sách không được để trống và không vượt quá 200 ký tự.
-3. Cho phép người dùng tìm sách theo từ khóa, kể cả khi từ khóa chỉ xuất hiện trong một phần tiêu đề hoặc phần mô tả.
-4. Nếu ứng dụng vận hành trên nền tảng bất đồng bộ, truy cập cơ sở dữ liệu mà không chặn luồng xử lý trong lúc chờ I/O.
+1. Store, edit, and read book information in PostgreSQL.
+2. Verify that a book title is not blank and does not exceed 200 characters.
+3. Allow users to search for books by keyword, even when the keyword appears only in part of a title or description.
+4. If the application runs on an asynchronous platform, access the database without blocking processing threads while waiting on I/O.
 
-Mỗi công việc tương ứng với một mảng trách nhiệm:
+Each task corresponds to a distinct area of responsibility:
 
-| Công nghệ | Câu hỏi chính mà nó giải quyết | Vai trò |
+| Technology | Main question it solves | Role |
 |---|---|---|
-| **Hibernate ORM** | Làm thế nào ánh xạ đối tượng Java thành dữ liệu trong cơ sở dữ liệu quan hệ và quản lý vòng đời của dữ liệu đó? | **Persistence / ORM** |
-| **Hibernate Validator** | Dữ liệu của một đối tượng có thỏa các ràng buộc nghiệp vụ hoặc định dạng đã khai báo không? | **Validation** |
-| **Hibernate Search** | Làm thế nào lập chỉ mục và tìm kiếm toàn văn trên dữ liệu của ứng dụng? | **Search / indexing** |
-| **Hibernate Reactive** | Làm thế nào thực hiện persistence quan hệ theo cách bất đồng bộ, không chặn luồng chờ I/O? | **Reactive persistence** |
+| **Hibernate ORM** | How to map Java objects to data in a relational database and manage the lifecycle of that data? | **Persistence / ORM** |
+| **Hibernate Validator** | Does an object's data satisfy the declared business or formatting constraints? | **Validation** |
+| **Hibernate Search** | How to index and perform full-text search over application data? | **Search / indexing** |
+| **Hibernate Reactive** | How to perform relational persistence asynchronously without blocking threads on I/O? | **Reactive persistence** |
 
-Sơ đồ sau minh họa các vai trò trong một hệ thống; **không có nghĩa ứng dụng nào cũng cần cả bốn**:
+The following diagram illustrates these roles in a system; **not every application needs all four**:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Java] --> V[Hibernate Validator]
+    A[Java Application] --> V[Hibernate Validator]
     A --> O[Hibernate ORM]
     O --> J[JDBC]
-    J --> DB[(Cơ sở dữ liệu quan hệ)]
-    O -. Tích hợp đồng bộ chỉ mục .-> S[Hibernate Search]
-    S --> IDX[(Chỉ mục Lucene / Elasticsearch)]
+    J --> DB[(Relational database)]
+    O -. Index sync integration .-> S[Hibernate Search]
+    S --> IDX[(Lucene / Elasticsearch index)]
     A --> R[Hibernate Reactive]
     R --> X[Vert.x reactive SQL client]
     X --> DB
 ```
 
-Luồng dùng **ORM → JDBC** và luồng dùng **Reactive → reactive SQL client** là hai hướng triển khai truy cập dữ liệu. **Validator** có thể được gọi trực tiếp hoặc tích hợp vào một framework. **Search** thường phối hợp với ORM để duy trì chỉ mục phục vụ truy vấn tìm kiếm.
+The **ORM → JDBC** path and the **Reactive → reactive SQL client** path are two distinct data-access implementation styles. **Validator** can be invoked directly or integrated into a framework. **Search** often coordinates with ORM to maintain indexes serving search queries.
 
-## 2. Hibernate ORM: ánh xạ và quản lý dữ liệu quan hệ
+## 2. Hibernate ORM: mapping and managing relational data
 
-**Hibernate ORM (Object–Relational Mapping)** ánh xạ lớp/đối tượng Java với bảng/bản ghi trong cơ sở dữ liệu quan hệ. Đây là một framework ORM và là một implementation phổ biến của **Jakarta Persistence (JPA)**.
+**Hibernate ORM (Object–Relational Mapping)** maps Java classes/objects to tables/records in a relational database. It is an ORM framework and a popular implementation of **Jakarta Persistence (JPA)**.
 
-Ví dụ, một đối tượng Java:
+For example, a Java object:
 
 ```java
 Book book = new Book("Hibernate ORM Essentials");
 ```
 
-có thể được lưu dưới dạng một hàng của bảng `books` thông qua ánh xạ entity.
+can be saved as a row in the `books` table through entity mapping.
 
-Những trách nhiệm quan trọng của Hibernate ORM gồm:
+Key responsibilities of Hibernate ORM include:
 
-- **Ánh xạ dữ liệu:** các annotation như `@Entity`, `@Table`, `@Id`, `@Column`, `@OneToMany` và `@ManyToOne` mô tả quan hệ giữa mô hình đối tượng và mô hình quan hệ.
-- **Quản lý entity:** theo dõi các trạng thái transient, managed, detached và removed; phát hiện thay đổi ở entity đang được quản lý (*dirty checking*).
-- **Truy vấn và persistence:** cung cấp `EntityManager` (API JPA), `Session` (API Hibernate), JPQL/HQL và các cơ chế tải dữ liệu.
-- **Transaction và flush:** phối hợp những thay đổi trong một transaction, chuyển chúng thành câu lệnh SQL tại thời điểm thích hợp.
-- **Tối ưu truy cập dữ liệu:** hỗ trợ lazy loading, batching, cache cấp một theo persistence context và các tính năng cache bổ sung khi được cấu hình.
+- **Data mapping:** annotations such as `@Entity`, `@Table`, `@Id`, `@Column`, `@OneToMany`, and `@ManyToOne` describe relationships between the object model and the relational model.
+- **Entity management:** tracks transient, managed, detached, and removed states; detects changes on managed entities (*dirty checking*).
+- **Querying and persistence:** provides `EntityManager` (JPA API), `Session` (Hibernate API), JPQL/HQL, and data-fetching mechanisms.
+- **Transactions and flushing:** coordinates changes within a transaction and translates them into SQL statements at the appropriate time.
+- **Data-access optimization:** supports lazy loading, batching, first-level caching per persistence context, and additional caching features when configured.
 
-Trong cách dùng ORM truyền thống, thao tác tới cơ sở dữ liệu đi qua **JDBC**, thường theo mô hình **blocking I/O**. Hibernate ORM hữu ích khi ứng dụng có nghiệp vụ CRUD, quan hệ giữa nhiều entity và transaction trên cơ sở dữ liệu quan hệ.
+In traditional ORM usage, database operations go through **JDBC**, typically following a **blocking I/O** model. Hibernate ORM is well suited when an application involves CRUD business logic, relationships among multiple entities, and transactions on a relational database.
 
-**Ranh giới cần nhớ:** Hibernate ORM quyết định *dữ liệu được ánh xạ, tải và lưu như thế nào*. Nó không tự biến mọi quy tắc validation thành hợp lệ, cũng không mặc nhiên cung cấp công cụ tìm kiếm toàn văn như một search engine.
+**Boundary to remember:** Hibernate ORM decides *how data is mapped, loaded, and stored*. It does not automatically enforce all validation rules as valid, nor does it inherently provide full-text search capabilities like a search engine.
 
-## 3. Hibernate Validator: kiểm tra tính hợp lệ của dữ liệu
+## 3. Hibernate Validator: checking data validity
 
-**Hibernate Validator** là một implementation của đặc tả **Jakarta Validation** (trước đây thường được gọi là Bean Validation). Nó cho phép khai báo các ràng buộc trực tiếp trên field, property, tham số phương thức và các vị trí được đặc tả hỗ trợ.
+**Hibernate Validator** is an implementation of the **Jakarta Validation** specification (formerly known as Bean Validation). It allows declaring constraints directly on fields, properties, method parameters, and other locations supported by the specification.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -82,18 +82,18 @@ public class RegisterRequest {
     @Size(min = 8, max = 64)
     private String password;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Ý nghĩa của các ràng buộc:
+Meaning of the constraints:
 
-- `@NotBlank`: chuỗi phải khác `null` và chứa ít nhất một ký tự không phải khoảng trắng.
-- `@Email`: chuỗi, nếu có giá trị, phải phù hợp với quy tắc định dạng email của validator. Nếu yêu cầu bắt buộc phải có email, hãy kết hợp với ràng buộc không để trống.
-- `@Size`: kiểm tra độ dài chuỗi hoặc kích thước collection, array, map tùy kiểu dữ liệu.
-- `@Valid`: kích hoạt **cascaded validation** trên đối tượng lồng bên trong.
+- `@NotBlank`: the string must be non-null and contain at least one non-whitespace character.
+- `@Email`: if present, the string must match the validator's email format rules. If an email is required, combine it with a non-blank constraint.
+- `@Size`: checks string length or collection, array, or map size depending on data type.
+- `@Valid`: triggers **cascaded validation** on nested objects.
 
-Có thể gọi validation một cách tường minh:
+Validation can be invoked explicitly:
 
 ```java
 import jakarta.validation.ConstraintViolation;
@@ -111,16 +111,16 @@ try (ValidatorFactory factory =
         validator.validate(request);
 
     if (!errors.isEmpty()) {
-        // Trả thông báo lỗi hoặc từ chối xử lý request.
+        // Return validation errors or reject request processing.
     }
 }
 ```
 
-Hibernate Validator còn hỗ trợ custom constraint và validation groups, phù hợp khi các thao tác tạo mới, cập nhật hoặc từng giai đoạn xử lý áp dụng những bộ quy tắc khác nhau.
+Hibernate Validator also supports custom constraints and validation groups, useful when creation, update, or different processing stages apply different rule sets.
 
-### Validator và ràng buộc của cơ sở dữ liệu khác nhau thế nào?
+### How do Validator and database constraints differ?
 
-Hai annotation sau có thể xuất hiện trên cùng một thuộc tính nhưng phục vụ hai mục tiêu:
+The following two annotations can appear on the same property while serving two distinct purposes:
 
 ```java
 @NotBlank
@@ -128,26 +128,26 @@ Hai annotation sau có thể xuất hiện trên cùng một thuộc tính nhưn
 private String title;
 ```
 
-- `@NotBlank` là ràng buộc validation trên **giá trị Java**. Khi validation chạy, chuỗi chỉ có khoảng trắng cũng bị coi là không hợp lệ.
-- `@Column(nullable = false, length = 200)` mô tả **ánh xạ cột** cho ORM. Nó có thể ảnh hưởng đến DDL do ORM sinh ra khi bật chức năng tạo/cập nhật schema; bản thân annotation này không thay thế một lần kiểm tra nghiệp vụ.
-- Ràng buộc `NOT NULL` và độ dài ở **schema thực tế** còn là lớp bảo vệ tính toàn vẹn dữ liệu, kể cả khi dữ liệu được ghi ngoài ứng dụng.
+- `@NotBlank` is a validation constraint on the **Java value**. When validation runs, a whitespace-only string is also considered invalid.
+- `@Column(nullable = false, length = 200)` describes **column mapping** for the ORM. It can influence DDL generated by the ORM when schema creation/update is enabled; the annotation itself does not replace an application validation check.
+- `NOT NULL` and length constraints in the **actual schema** also serve as a data integrity safeguard, including when data is written outside the application.
 
-Trong một số cấu hình, Hibernate ORM có thể tích hợp Jakarta Validation và kích hoạt validation ở các sự kiện persistence như trước khi insert hoặc update. Tuy nhiên, việc đó phụ thuộc thư viện hiện diện và cấu hình tích hợp. Không nên mặc định rằng chỉ thêm `@NotBlank` sẽ làm cơ sở dữ liệu tự sinh một constraint tương đương.
+In certain setups, Hibernate ORM can integrate with Jakarta Validation and trigger validation on persistence events such as before insert or update. However, that depends on present libraries and integration configuration. Never assume that merely adding `@NotBlank` makes the database automatically create an equivalent constraint.
 
-**Ranh giới cần nhớ:** Validator trả lời câu hỏi *đối tượng có hợp lệ không?*, không chịu trách nhiệm viết SQL, lưu entity hoặc xây dựng search index.
+**Boundary to remember:** Validator answers *is this object valid?*; it is not responsible for writing SQL, persisting entities, or building search indexes.
 
-## 4. Hibernate Search: tìm kiếm toàn văn bằng chỉ mục
+## 4. Hibernate Search: index-based full-text search
 
-**Hibernate Search** giúp ánh xạ dữ liệu ứng dụng sang một **search index** và cung cấp DSL để truy vấn chỉ mục đó. Tùy phiên bản, cấu hình và backend, chỉ mục có thể được quản lý bằng **Apache Lucene** hoặc **Elasticsearch**.
+**Hibernate Search** maps application data to a **search index** and provides a DSL to query that index. Depending on version, configuration, and backend, the index can be managed by **Apache Lucene** or **Elasticsearch**.
 
-Tìm kiếm toàn văn hữu ích cho các chức năng như:
+Full-text search is useful for features such as:
 
-- Tìm sản phẩm theo từ khóa trong tiêu đề, mô tả.
-- Phân tích văn bản thành token và áp dụng analyzer phù hợp.
-- Tìm kết quả theo độ liên quan (*relevance score*), kết hợp full-text query với filter/sort.
-- Tạo trải nghiệm tìm kiếm linh hoạt hơn truy vấn SQL `LIKE` đơn giản.
+- Searching products by keywords in titles and descriptions.
+- Tokenizing text and applying suitable analyzers.
+- Ranking results by *relevance score* and combining full-text queries with filtering/sorting.
+- Providing a search experience more flexible than simple SQL `LIKE` queries.
 
-Khi tích hợp với Hibernate ORM, bạn có thể đánh dấu một entity để đưa vào chỉ mục:
+When integrating with Hibernate ORM, you can mark an entity to be indexed:
 
 ```java
 import jakarta.persistence.Entity;
@@ -175,7 +175,7 @@ public class Article {
 }
 ```
 
-Với Hibernate Search đã được tích hợp và cấu hình backend, mã truy vấn có thể có dạng:
+With Hibernate Search integrated and a backend configured, query code can look like:
 
 ```java
 import org.hibernate.search.mapper.orm.Search;
@@ -191,173 +191,173 @@ List<Article> articles = searchSession.search(Article.class)
     .fetchHits(20);
 ```
 
-Ở đây:
+Here:
 
-1. `@Indexed` đánh dấu entity được lập chỉ mục.
-2. `@FullTextField` định nghĩa trường văn bản có khả năng tìm kiếm toàn văn.
-3. `Search.session(entityManager)` lấy Hibernate Search session gắn với ORM `EntityManager`.
-4. Truy vấn đi vào **search index**; khi trả về entity, Hibernate Search có thể tải entity tương ứng từ persistence layer theo cách mapper đã cấu hình.
+1. `@Indexed` marks the entity as indexed.
+2. `@FullTextField` defines a full-text searchable text field.
+3. `Search.session(entityManager)` obtains a Hibernate Search session bound to the ORM `EntityManager`.
+4. The query hits the **search index**; when returning entities, Hibernate Search can load the corresponding entities from the persistence layer as configured by the mapper.
 
-### Chỉ mục tìm kiếm không phải bảng dữ liệu gốc
+### A search index is not the primary data table
 
-Một search index chứa biểu diễn dữ liệu tối ưu cho tìm kiếm. Cơ sở dữ liệu quan hệ thường vẫn là nơi lưu dữ liệu nghiệp vụ gốc. Vì vậy, cần phân biệt:
+A search index holds a representation of data optimized for searching. The relational database typically remains the source of truth for business data. Hence, distinguish:
 
-| Tình huống | Cơ chế thích hợp |
+| Situation | Appropriate mechanism |
 |---|---|
-| Tìm sách theo khóa chính `id` | `EntityManager.find(...)` hoặc truy vấn persistence tương đương |
-| Lọc đơn hàng theo `status` và `createdAt`, có transaction | Truy vấn ORM / SQL |
-| Tìm nhiều bài viết có nội dung liên quan đến một cụm từ | Hibernate Search với full-text index |
-| Cập nhật số lượng hàng tồn và đảm bảo transaction | Hibernate ORM / cơ chế persistence với transaction |
+| Finding a book by primary key `id` | `EntityManager.find(...)` or equivalent persistence query |
+| Filtering orders by `status` and `createdAt`, transactionally | ORM / SQL query |
+| Finding many articles whose content relates to a phrase | Hibernate Search with full-text index |
+| Updating inventory count with transactional guarantees | Hibernate ORM / transactional persistence mechanism |
 
-Khi entity thay đổi **thông qua luồng ORM được tích hợp**, Hibernate Search có thể tự lập kế hoạch cập nhật chỉ mục. Chi tiết thời điểm index nhìn thấy dữ liệu mới phụ thuộc chiến lược đồng bộ indexing và backend. **Không mặc định chỉ mục luôn tức thời đồng nhất với database.** Dữ liệu có sẵn trước khi bật indexing thường cần chạy quá trình lập chỉ mục ban đầu, chẳng hạn mass indexing. Nếu dữ liệu bị sửa trực tiếp bằng SQL hoặc một hệ thống khác, cần cơ chế đồng bộ hoặc lập chỉ mục lại phù hợp.
+When an entity changes **through an integrated ORM flow**, Hibernate Search can schedule index updates automatically. Exactly when the index reflects new data depends on the indexing synchronization strategy and backend. **Do not assume the index is always instantaneously consistent with the database.** Data already present before enabling indexing usually requires an initial indexing run, such as mass indexing. If data is modified directly via SQL or another system, an appropriate synchronization or re-indexing mechanism is needed.
 
-**Ranh giới cần nhớ:** Hibernate Search bổ sung năng lực *search và indexing*; nó không thay thế database, transaction, hay chức năng lưu entity của ORM.
+**Boundary to remember:** Hibernate Search adds *search and indexing* capabilities; it does not replace the database, transactions, or the entity storage function of an ORM.
 
-## 5. Hibernate Reactive: persistence quan hệ theo kiểu non-blocking
+## 5. Hibernate Reactive: non-blocking relational persistence
 
-**Hibernate Reactive** cung cấp API persistence bất đồng bộ cho cơ sở dữ liệu quan hệ. Nó kế thừa nhiều khái niệm ánh xạ entity quen thuộc từ Hibernate ORM nhưng dùng **reactive SQL client dựa trên Vert.x**, thay vì thực hiện truy cập database qua JDBC blocking thông thường.
+**Hibernate Reactive** provides an asynchronous persistence API for relational databases. It inherits many familiar entity-mapping concepts from Hibernate ORM, but uses a **Vert.x-based reactive SQL client** instead of performing database access through conventional blocking JDBC.
 
-Khác biệt rõ nhất nằm ở cách nhận kết quả:
+The clearest difference lies in how results are received:
 
 ```java
-// Phong cách ORM truyền thống: lời gọi có thể chặn luồng khi chờ I/O.
+// Traditional ORM style: call may block the thread waiting on I/O.
 Book book = entityManager.find(Book.class, bookId);
 ```
 
 ```java
-// Phong cách Hibernate Reactive với Mutiny: kết quả bất đồng bộ.
+// Hibernate Reactive style with Mutiny: asynchronous result.
 import io.smallrye.mutiny.Uni;
 import org.hibernate.reactive.mutiny.Mutiny;
 
-Mutiny.SessionFactory reactiveSessionFactory = /* cấu hình sẵn */;
+Mutiny.SessionFactory reactiveSessionFactory = /* pre-configured */;
 
 Uni<Book> bookUni = reactiveSessionFactory.withSession(
     session -> session.find(Book.class, bookId)
 );
 ```
 
-`Uni<Book>` biểu diễn một phép tính bất đồng bộ có thể trả về `Book` hoặc lỗi. Việc thực thi và tiêu thụ kết quả cần nằm trong một luồng xử lý reactive phù hợp; gán một `Uni` vào biến không giống nhận ngay một `Book`.
+`Uni<Book>` represents an asynchronous computation that may yield a `Book` or an error. Executing and consuming the result must occur within a suitable reactive pipeline; assigning a `Uni` to a variable is not the same as immediately receiving a `Book`.
 
-Với thao tác ghi, Hibernate Reactive hỗ trợ transaction theo API reactive:
+For write operations, Hibernate Reactive supports transactions via reactive APIs:
 
 ```java
-Book newBook = new Book("Persistence trong ứng dụng reactive");
+Book newBook = new Book("Persistence in reactive applications");
 
 Uni<Void> saved = reactiveSessionFactory.withTransaction(
     (session, transaction) -> session.persist(newBook)
 );
 ```
 
-Đây là **mẫu API minh họa**: cần khai báo entity, cấu hình session factory, driver/database được hỗ trợ và lifecycle của `Uni` theo framework đang sử dụng.
+This is an **illustrative API pattern**: you must declare entities, configure the session factory, use a supported driver/database, and manage the `Uni` lifecycle according to your framework.
 
-Một vài điểm thiết kế quan trọng:
+Key design considerations:
 
-- **Không dùng JPA `EntityManager` cho các lời gọi Hibernate Reactive.** Hibernate Reactive cung cấp session API bất đồng bộ riêng, ví dụ `Mutiny.SessionFactory` và `Mutiny.Session`.
-- **Non-blocking không đồng nghĩa với tự động nhanh hơn trong mọi hệ thống.** Giá trị của mô hình reactive rõ rệt hơn trong ứng dụng cần quản lý nhiều yêu cầu I/O đồng thời trên số lượng luồng hạn chế.
-- **Phải giữ đường xử lý I/O nhất quán.** Đặt một lệnh JDBC blocking vào event loop của ứng dụng reactive vẫn có thể chặn luồng đó.
-- **Transaction vẫn tồn tại.** Bất đồng bộ thay đổi cách kết hợp các thao tác và điều phối phiên làm việc, không loại bỏ yêu cầu đảm bảo tính nhất quán.
-- **Hệ sinh thái có điều kiện tương thích.** Cần kiểm tra phiên bản Hibernate Reactive, database driver và framework; không mặc định mọi extension của Hibernate ORM đều hoạt động giống nhau với Hibernate Reactive.
+- **Do not use JPA `EntityManager` for Hibernate Reactive calls.** Hibernate Reactive provides its own asynchronous session APIs, such as `Mutiny.SessionFactory` and `Mutiny.Session`.
+- **Non-blocking does not mean automatically faster in every system.** The value of the reactive model is clearer in applications handling many concurrent I/O operations across a limited number of threads.
+- **Keep the I/O pipeline consistent.** Placing a blocking JDBC call on a reactive application's event loop can still block that thread.
+- **Transactions still exist.** Asynchrony changes how operations are composed and how sessions are coordinated; it does not remove consistency requirements.
+- **The ecosystem has compatibility constraints.** Check Hibernate Reactive, database driver, and framework versions; do not assume every Hibernate ORM extension works identically with Hibernate Reactive.
 
-**Ranh giới cần nhớ:** Hibernate Reactive giải quyết *cách truy cập và lưu dữ liệu quan hệ theo kiểu non-blocking*. Nó không phải thư viện validation hay search engine. Đồng thời, API của nó không phải bản JPA đồng bộ chỉ được bọc thêm một future.
+**Boundary to remember:** Hibernate Reactive solves *non-blocking relational data access and persistence*. It is not a validation library or a search engine. Moreover, its API is not synchronous JPA merely wrapped in a future.
 
-## 6. Đặt bốn công nghệ cạnh nhau
+## 6. Putting all four technologies side by side
 
-| Tiêu chí | Hibernate ORM | Hibernate Validator | Hibernate Search | Hibernate Reactive |
+| Criterion | Hibernate ORM | Hibernate Validator | Hibernate Search | Hibernate Reactive |
 |---|---|---|---|---|
-| Mục tiêu | Lưu/truy xuất dữ liệu quan hệ qua object mapping | Kiểm tra constraint trên đối tượng và tham số | Lập chỉ mục, tìm kiếm dữ liệu | Lưu/truy xuất dữ liệu quan hệ bất đồng bộ |
-| Đơn vị chính | Entity, session, persistence context, transaction | Bean, constraint, violation | Indexed entity, index field, search query | Reactive session, transaction, async result |
-| API thường gặp | `EntityManager`, `Session`, JPQL/HQL | `Validator`, `ConstraintViolation`, `@Valid` | `SearchSession`, `@Indexed`, `@FullTextField` | `Mutiny.SessionFactory`, `Uni` |
-| Nền tảng liên quan | Jakarta Persistence; JDBC | Jakarta Validation | Search mapper; Lucene/Elasticsearch backend | Vert.x reactive SQL client |
-| Cần database quan hệ? | Có, trong bài toán ORM quan hệ | Không bắt buộc | Không bắt buộc trong mọi kiểu mapper, nhưng thường có khi tích hợp ORM | Có, với database/driver tương thích |
-| Tự làm full-text search? | Không phải mục tiêu chính | Không | Có | Không phải mục tiêu chính |
-| Tự kiểm tra ràng buộc đối tượng? | Có thể gọi tích hợp validation khi được cấu hình | Có | Không | Tùy cách tích hợp validation |
-| Cách trả dữ liệu | Thường đồng bộ, blocking | Đồng bộ khi gọi `validate` | Phụ thuộc mapper/API và backend | Bất đồng bộ, non-blocking |
+| Goal | Store/retrieve relational data via object mapping | Check constraints on objects and parameters | Index and search data | Store/retrieve relational data asynchronously |
+| Core units | Entity, session, persistence context, transaction | Bean, constraint, violation | Indexed entity, index field, search query | Reactive session, transaction, async result |
+| Typical APIs | `EntityManager`, `Session`, JPQL/HQL | `Validator`, `ConstraintViolation`, `@Valid` | `SearchSession`, `@Indexed`, `@FullTextField` | `Mutiny.SessionFactory`, `Uni` |
+| Underlying foundation | Jakarta Persistence; JDBC | Jakarta Validation | Search mapper; Lucene/Elasticsearch backend | Vert.x reactive SQL client |
+| Requires relational DB? | Yes, for relational ORM tasks | Not required | Not required for every mapper type, though usually present when integrated with ORM | Yes, with compatible databases/drivers |
+| Built-in full-text search? | Not its primary goal | No | Yes | Not its primary goal |
+| Built-in object constraint validation? | Can invoke validation integration when configured | Yes | No | Depends on validation integration setup |
+| Result delivery style | Typically synchronous, blocking | Synchronous when calling `validate` | Depends on mapper/API and backend | Asynchronous, non-blocking |
 
-Đặc biệt, **Hibernate ORM và Hibernate Reactive** có phạm vi nghiệp vụ gần nhau vì cùng phục vụ relational persistence, nhưng khác mô hình thực thi và API. **Hibernate Validator và Hibernate Search** lại là các năng lực bổ sung theo chiều ngang; chúng có thể được dùng khi ứng dụng cần validation hoặc full-text search.
+Notably, **Hibernate ORM and Hibernate Reactive** have overlapping business scope because both serve relational persistence, yet they differ in execution model and API. **Hibernate Validator and Hibernate Search** are orthogonal, complementary capabilities; they can be adopted when the application needs validation or full-text search.
 
-## 7. Ví dụ một chức năng đi qua nhiều lớp
+## 7. Example of a feature flowing through multiple layers
 
-Xét chức năng **đăng một bài viết** và sau đó **tìm bài viết bằng từ khóa** trong một ứng dụng dùng ORM:
+Consider a feature to **publish an article** and then **search articles by keyword** in an ORM-based application:
 
 ```text
 HTTP POST /articles
     |
     v
-Kiểm tra dữ liệu nhập
+Validate input data
     |  Hibernate Validator: @NotBlank, @Size, ...
     v
-Lưu bài viết
+Save article
     |  Hibernate ORM: persist + transaction
     v
-Cơ sở dữ liệu quan hệ
+Relational database
     |
-    +----> Hibernate Search: cập nhật chỉ mục theo cấu hình
+    +----> Hibernate Search: update index per configuration
 
 HTTP GET /articles/search?q=hibernate
     |
     v
-Hibernate Search: truy vấn full-text index
+Hibernate Search: query full-text index
     |
     v
-Trả kết quả bài viết
+Return matching articles
 ```
 
-Quy trình có thể được diễn giải theo trách nhiệm:
+The flow can be broken down by responsibility:
 
-1. **Validator** báo lỗi sớm nếu `title` không hợp lệ. Việc validate có thể do tầng HTTP/service thực hiện hoặc do cơ chế tích hợp kích hoạt.
-2. **ORM** quản lý entity và transaction để ghi dữ liệu chính thức vào cơ sở dữ liệu.
-3. **Search** cập nhật chỉ mục theo cơ chế indexing đã cấu hình rồi phục vụ truy vấn tìm kiếm. Chỉ mục có thể có độ trễ hiển thị dữ liệu so với transaction vừa commit.
-4. Nếu toàn bộ ứng dụng được thiết kế theo **reactive stack**, nhóm thao tác persistence có thể chuyển sang **Hibernate Reactive** và dùng API bất đồng bộ. Cần đánh giá cách tích hợp validation, search và phiên bản tương thích thay vì tự động thay tên thư viện.
+1. **Validator** reports errors early if `title` is invalid. Validation may be performed by the HTTP/service layer or triggered by an integration hook.
+2. **ORM** manages the entity and transaction to write authoritative data into the database.
+3. **Search** updates the index according to the configured indexing strategy and then serves search queries. The index may exhibit visibility lag relative to the committed transaction.
+4. If the entire application is built on a **reactive stack**, the persistence operations can move to **Hibernate Reactive** using its asynchronous API. Evaluate how validation, search, and compatible versions integrate rather than blindly swapping library names.
 
-## 8. Những nhầm lẫn phổ biến
+## 8. Common misconceptions
 
-### “Có `@Entity` là tự động kiểm tra dữ liệu đúng”
+### "Having `@Entity` automatically validates data correctness"
 
-`@Entity` xác định class được ánh xạ cho persistence. Nó không tự đặt ra quy tắc như tên người dùng không được trống hay ngày kết thúc phải sau ngày bắt đầu. Những quy tắc đó thuộc validation và logic nghiệp vụ.
+`@Entity` marks a class mapped for persistence. It does not automatically enforce rules such as username must not be blank or end date must follow start date. Those rules belong to validation and business logic.
 
-### “Có `@NotNull` thì cột chắc chắn là `NOT NULL`”
+### "Having `@NotNull` guarantees the column is `NOT NULL`"
 
-`@NotNull` là constraint của Jakarta Validation. Khả năng chuyển thông tin constraint thành schema hoặc kích hoạt kiểm tra trước khi ghi phụ thuộc vào tích hợp và cấu hình. Muốn bảo đảm tính toàn vẹn ở cấp database, cần kiểm tra migration/schema thực tế.
+`@NotNull` is a Jakarta Validation constraint. Whether constraint information is propagated into the schema or checked before writes depends on integration and configuration. To guarantee database-level integrity, verify the actual migrations/schema.
 
-### “Tìm kiếm bằng JPQL `LIKE` cũng là Hibernate Search”
+### "Searching with JPQL `LIKE` is the same as Hibernate Search"
 
-JPQL `LIKE` là phép so khớp mẫu trong truy vấn cơ sở dữ liệu. Hibernate Search lập chỉ mục và dùng search backend với các khả năng như analyzer, tokenization và relevance. Một số màn hình lọc đơn giản dùng ORM là đủ; tìm kiếm toàn văn thường cần công cụ chuyên biệt.
+JPQL `LIKE` is pattern matching within a database query. Hibernate Search builds indexes and uses a search backend with features such as analyzers, tokenization, and relevance scoring. Simple filtering screens work fine with ORM; full-text search usually warrants a dedicated tool.
 
-### “Lưu entity xong là search index luôn thấy dữ liệu mới”
+### "Saving an entity means the search index immediately sees the new data"
 
-Điều này tùy chiến lược đồng bộ, loại backend và cách dữ liệu được sửa. Cần phân biệt transaction commit của database với thời điểm bản ghi có thể được tìm thấy trong chỉ mục.
+This depends on the synchronization strategy, backend type, and how the data was modified. Distinguish a database transaction commit from the moment a record becomes searchable in the index.
 
-### “Hibernate Reactive là Hibernate ORM cộng `CompletableFuture`”
+### "Hibernate Reactive is Hibernate ORM plus `CompletableFuture`"
 
-Chuyển một lệnh JDBC blocking sang thread khác không làm lệnh đó trở thành database I/O non-blocking. Hibernate Reactive dùng client và session API riêng để phối hợp truy cập dữ liệu bất đồng bộ.
+Offloading a blocking JDBC call onto another thread does not turn that call into non-blocking database I/O. Hibernate Reactive uses its own client and session API to coordinate asynchronous data access.
 
-### “Các dự án có tên Hibernate luôn chạy chung với nhau”
+### "Projects named Hibernate always work together out of the box"
 
-Chúng có vòng đời phát hành, bộ phụ thuộc, API và điểm tích hợp khác nhau. Ví dụ, Hibernate Search có **ORM mapper** để tích hợp với Hibernate ORM; không thể tự suy ra mapper ấy hỗ trợ trực tiếp Hibernate Reactive trong mọi phiên bản. Cần tra tài liệu tương thích trước khi kết hợp.
+They have distinct release lifecycles, dependency sets, APIs, and integration points. For example, Hibernate Search has an **ORM mapper** to integrate with Hibernate ORM; you cannot assume that mapper directly supports Hibernate Reactive in every version. Always check compatibility documentation before combining them.
 
-## 9. Chọn giải pháp theo yêu cầu
+## 9. Choosing solutions by requirement
 
-| Yêu cầu thực tế | Lựa chọn phù hợp | Vì sao? |
+| Practical requirement | Suitable choice | Why? |
 |---|---|---|
-| Ứng dụng CRUD Java dùng Spring Data JPA hoặc JPA truyền thống | **Hibernate ORM** (nếu là JPA provider đã chọn) | Quản lý ánh xạ entity, quan hệ và transaction |
-| Kiểm tra dữ liệu form, DTO, request hoặc entity | **Hibernate Validator** | Dễ khai báo và tái sử dụng constraint |
-| Tìm kiếm sản phẩm theo từ khóa, phân tích văn bản và xếp hạng kết quả | **Hibernate Search**, thường phối hợp ORM | Có index và query DSL chuyên cho tìm kiếm |
-| Dịch vụ truy cập database trên stack reactive non-blocking | **Hibernate Reactive**, nếu ecosystem hỗ trợ | Truy cập dữ liệu quan hệ theo pipeline bất đồng bộ |
-| Vừa lưu sản phẩm, vừa kiểm tra dữ liệu, vừa tìm kiếm | **ORM + Validator + Search** | Mỗi phần đảm nhiệm một trách nhiệm riêng |
-| Chỉ cần tìm đơn hàng theo mã hoặc lọc theo trạng thái | **ORM** hoặc truy vấn SQL phù hợp | Truy vấn quan hệ thông thường có thể đáp ứng mà không cần search index |
+| Java CRUD app using Spring Data JPA or traditional JPA | **Hibernate ORM** (if chosen as the JPA provider) | Manages entity mapping, relationships, and transactions |
+| Validating forms, DTOs, requests, or entities | **Hibernate Validator** | Easy to declare and reuse constraints |
+| Searching products by keyword, analyzing text, ranking results | **Hibernate Search**, often paired with ORM | Dedicated index and search-oriented query DSL |
+| Service accessing DB on a non-blocking reactive stack | **Hibernate Reactive**, if ecosystem supports it | Relational data access along an async pipeline |
+| Storing products, validating input, and full-text searching | **ORM + Validator + Search** | Each component handles one distinct responsibility |
+| Simply looking up orders by code or filtering by status | **ORM** or suitable SQL queries | Standard relational queries suffice without a search index |
 
-Khi quyết định, nên đặt câu hỏi theo thứ tự: **Dữ liệu nằm ở đâu?** Nếu là cơ sở dữ liệu quan hệ, chọn phương thức persistence theo kiến trúc blocking hay reactive. **Dữ liệu cần tuân thủ quy tắc nào?** Thêm validation tại ranh giới phù hợp. **Người dùng cần tìm kiếm kiểu gì?** Chỉ bổ sung search index khi yêu cầu tìm kiếm cần đến nó.
+When deciding, ask questions in order: **Where does the data live?** If in a relational database, choose persistence for a blocking or reactive architecture. **What rules must the data satisfy?** Add validation at the appropriate boundaries. **How do users need to search?** Add a search index only when search requirements call for it.
 
-## 10. Ghi nhớ qua một câu cho mỗi công nghệ
+## 10. One-sentence takeaway for each technology
 
-- **Hibernate ORM:** “Ánh xạ entity Java và quản lý dữ liệu trong database quan hệ.”
-- **Hibernate Validator:** “Kiểm tra giá trị có tuân thủ constraint đã khai báo hay không.”
-- **Hibernate Search:** “Lập chỉ mục và truy vấn dữ liệu theo nhu cầu tìm kiếm.”
-- **Hibernate Reactive:** “Truy cập và quản lý persistence quan hệ bằng API bất đồng bộ, non-blocking.”
+- **Hibernate ORM:** "Maps Java entities and manages data in a relational database."
+- **Hibernate Validator:** "Checks whether values comply with declared constraints."
+- **Hibernate Search:** "Indexes and queries data for search needs."
+- **Hibernate Reactive:** "Accesses and manages relational persistence through an asynchronous, non-blocking API."
 
-Từ cách phân vai này, bạn có thể đọc một codebase Java dễ hơn: gặp `EntityManager` hoặc `Session` đồng bộ thì nghĩ đến ORM; gặp `@NotBlank`, `Validator` thì nghĩ đến validation; gặp `@Indexed`, `SearchSession` thì nghĩ đến search index; gặp `Mutiny.SessionFactory` và `Uni` cho thao tác database thì nghĩ đến Hibernate Reactive.
+With this division of roles, reading a Java codebase becomes easier: seeing synchronous `EntityManager` or `Session` points to ORM; seeing `@NotBlank` or `Validator` points to validation; seeing `@Indexed` or `SearchSession` points to search indexing; seeing `Mutiny.SessionFactory` and `Uni` for database operations points to Hibernate Reactive.
 
-### Tài liệu chính thức để đào sâu
+### Official documentation for deeper study
 
 - [Hibernate ORM](https://hibernate.org/orm/)
 - [Hibernate Validator](https://hibernate.org/validator/)

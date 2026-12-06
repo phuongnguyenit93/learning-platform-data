@@ -1,60 +1,60 @@
-# Accept-Language và Content-Language trong biểu diễn ngôn ngữ
+# Accept-Language and Content-Language in Language Representations
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt rõ **`Accept-Language` trong request** với **`Content-Language` trong response**.
-2. Đọc thẻ ngôn ngữ như `vi`, `vi-VN`, `en-US`, `zh-Hant` và trọng số ưu tiên `q`.
-3. Phân tích vì sao cùng một URI có thể trả những biểu diễn khác ngôn ngữ mà vẫn đại diện cho cùng tài nguyên.
-4. Giải thích lựa chọn ngôn ngữ khi server chỉ có một số bản dịch, bao gồm cách xử lý fallback và trường hợp không tìm được biểu diễn mong muốn.
-5. Kiểm tra mối liên hệ giữa ngôn ngữ được chọn, `Content-Type`, nội dung body, thuộc tính `lang` của HTML và header `Vary` khi có cache.
-6. Thực hành đọc cặp thông điệp HTTP request–response và kiểm tra hành vi qua `curl`.
+1. Clearly distinguish **`Accept-Language` in a request** from **`Content-Language` in a response**.
+2. Read language tags such as `vi`, `vi-VN`, `en-US`, `zh-Hant` and priority weights `q`.
+3. Analyze why the same URI can return representations in different languages while still representing the same resource.
+4. Explain language selection when the server only has certain translations, including fallback handling and cases where the desired representation cannot be found.
+5. Inspect the relationship between the selected language, `Content-Type`, body content, HTML's `lang` attribute, and the `Vary` header when caching is involved.
+6. Practice reading HTTP request–response pairs and testing behavior via `curl`.
 
-Đây là một bài trong chương **Thương lượng nội dung** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình HTTP từ URL, method, header đến status code và body, lựa chọn ngôn ngữ giúp client và server giao tiếp đúng ngữ nghĩa: client **nêu sở thích**, server **chọn biểu diễn**, response **mô tả biểu diễn thực tế**. Trọng tâm bài này là hai header dành cho ngôn ngữ; không cần giả định một framework hoặc thuật toán thương lượng cụ thể.
+This is a lesson in the **Content Negotiation** chapter of module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. In the HTTP journey from URL, method, and headers to status code and body, language selection helps client and server communicate with accurate semantics: the client **states preferences**, the server **selects a representation**, and the response **describes the actual representation**. The focus of this lesson is the two language headers; no specific framework or negotiation algorithm needs to be assumed.
 
 ---
 
-## 1. Bài toán: một tài nguyên, nhiều ngôn ngữ
+## 1. The Problem: One Resource, Multiple Languages
 
-Giả sử tài nguyên bài học được định danh bởi URI:
+Suppose a lesson resource is identified by the URI:
 
 ```text
 https://learn.example.test/lessons/42
 ```
 
-Hệ thống cung cấp bài này bằng tiếng Việt và tiếng Anh:
+The system provides this lesson in Vietnamese and English:
 
-| Tài nguyên | Biểu diễn | Ngôn ngữ nội dung | URI dùng để yêu cầu |
+| Resource | Representation | Content Language | URI Used to Request |
 | --- | --- | --- | --- |
-| Bài học số 42 | Bài học tiếng Việt | `vi` | `/lessons/42` |
-| Bài học số 42 | Bài học tiếng Anh | `en` | `/lessons/42` |
+| Lesson 42 | Vietnamese lesson | `vi` | `/lessons/42` |
+| Lesson 42 | English lesson | `en` | `/lessons/42` |
 
-Cùng URI có thể trả hai bản nội dung vì **tài nguyên** (resource) là đối tượng được nhận diện, còn **biểu diễn** (representation) là dữ liệu và metadata diễn tả trạng thái tài nguyên. Hai bản dịch có thể cùng thể hiện một bài học, nhưng khác nhau về văn bản, ví dụ và có thể cả thời điểm cập nhật.
+The same URI can return two versions of the content because a **resource** is the identified object, whereas a **representation** is the data and metadata expressing the resource's state. Two translations can depict the same lesson while differing in prose, examples, and possibly update times.
 
-Server cần biết **client muốn ngôn ngữ nào**; client cần biết **server đã thực sự trả ngôn ngữ nào**. Hai câu hỏi đó dẫn tới hai header:
+The server needs to know **which language the client wants**; the client needs to know **which language the server actually returned**. Those two questions lead to two headers:
 
-- `Accept-Language`: sở thích ngôn ngữ **người gọi mong muốn nhận** trong response.
-- `Content-Language`: ngôn ngữ của **đối tượng người đọc mà biểu diễn hướng tới**, do phía gửi biểu diễn khai báo.
+- `Accept-Language`: the language preferences **the caller wishes to receive** in the response.
+- `Content-Language`: the language of the **intended audience for the representation**, declared by the sender of the representation.
 
-**Không có quy tắc “request viết tiếng Việt thì response phải tiếng Việt”.** Thương lượng phụ thuộc header, biến thể server có, cài đặt người dùng và chính sách ứng dụng.
+**There is no rule that "a request written in Vietnamese must receive a Vietnamese response."** Negotiation depends on headers, variants the server has, user settings, and application policy.
 
-## 2. Vai trò của hai header trong request–response
+## 2. Roles of the Two Headers in Request–Response
 
-| Tiêu chí | `Accept-Language` | `Content-Language` |
+| Criterion | `Accept-Language` | `Content-Language` |
 | --- | --- | --- |
-| Vai trò chính | Khai báo ngôn ngữ client ưu tiên **nhận về** | Mô tả ngôn ngữ hướng tới người đọc của **biểu diễn được gửi** |
-| Thường xuất hiện | Request | Response |
-| Cú pháp | Danh sách **language range**, có thể có `;q=...` | Danh sách **language tag**, không có trọng số `q` |
-| Ví dụ | `Accept-Language: vi-VN, vi;q=0.9, en;q=0.5` | `Content-Language: vi` |
-| Có buộc server phải phục vụ đúng không? | Không; server có thể thiếu bản dịch và áp dụng fallback | Không phải lời hứa về mọi chuỗi ký tự; mô tả metadata của biểu diễn |
-| Liên hệ với cache | Có thể làm server chọn body khác | Là metadata của biến thể đã chọn; cache thường cần `Vary: Accept-Language` khi lựa chọn phụ thuộc header request |
+| Primary role | Declares languages the client prefers to **receive back** | Describes the intended reader language of the **sent representation** |
+| Typically appears in | Request | Response |
+| Syntax | List of **language ranges**, optionally with `;q=...` | List of **language tags**, without `q` weights |
+| Example | `Accept-Language: vi-VN, vi;q=0.9, en;q=0.5` | `Content-Language: vi` |
+| Forces server to serve exact match? | No; server may lack a translation and apply fallback | Not a promise about every character string; describes representation metadata |
+| Relation to caching | Can cause server to pick a different body | Metadata of the chosen variant; caches usually need `Vary: Accept-Language` when selection depends on request header |
 
-Hai header được sử dụng theo **ngữ nghĩa biểu diễn**, không bị khóa cứng vào một hướng truyền. Ví dụ, request `POST` chứa tài liệu tiếng Việt có thể khai báo `Content-Language: vi` để mô tả **body request**. Điều đó **khác hẳn** `Accept-Language: vi`, vốn nói về ngôn ngữ ưu tiên của **response**.
+Both headers are used according to **representation semantics**, not hard-locked to a single transfer direction. For example, a `POST` request containing a Vietnamese document can declare `Content-Language: vi` to describe the **request body**. That is **completely different from** `Accept-Language: vi`, which speaks about the preferred language of the **response**.
 
-### Ví dụ HTTP hoàn chỉnh
+### Complete HTTP Example
 
-Client ưu tiên tiếng Việt và chấp nhận tiếng Anh ở mức thấp hơn:
+The client prefers Vietnamese and accepts English at a lower level:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -63,7 +63,7 @@ Accept: text/html
 Accept-Language: vi, en;q=0.6
 ```
 
-Giả sử server có bản tiếng Việt:
+Suppose the server has the Vietnamese version:
 
 ```http
 HTTP/1.1 200 OK
@@ -78,115 +78,115 @@ Vary: Accept-Language
 </html>
 ```
 
-Cách đọc đúng:
+How to read this properly:
 
-1. `GET /lessons/42` yêu cầu tài nguyên số 42; URI không chỉ rõ ngôn ngữ.
-2. `Accept: text/html` yêu cầu biểu diễn HTML; đây là **thương lượng định dạng**, không phải ngôn ngữ.
-3. `Accept-Language: vi, en;q=0.6` thông báo sở thích tiếng Việt rồi tiếng Anh.
-4. `200 OK` cho biết server trả thành công một biểu diễn.
-5. `Content-Language: vi` cho biết biểu diễn dành cho người đọc tiếng Việt.
-6. `Content-Type: text/html; charset=utf-8` cho biết định dạng HTML và cách mã hóa ký tự; **UTF-8 không có nghĩa là tiếng Việt**.
-7. `Vary: Accept-Language` giúp cache phân biệt các request nếu lựa chọn bản dịch của server phụ thuộc vào header đó.
+1. `GET /lessons/42` requests resource 42; the URI does not specify a language.
+2. `Accept: text/html` requests an HTML representation; this is **format negotiation**, not language.
+3. `Accept-Language: vi, en;q=0.6` announces preference for Vietnamese, then English.
+4. `200 OK` indicates the server successfully returned a representation.
+5. `Content-Language: vi` indicates the representation is intended for Vietnamese readers.
+6. `Content-Type: text/html; charset=utf-8` indicates HTML format and character encoding; **UTF-8 does not mean Vietnamese**.
+7. `Vary: Accept-Language` helps caches distinguish requests if the server's translation selection depends on that header.
 
-Response vẫn là một thông điệp HTTP hợp lệ nếu server không có bản tiếng Việt và quyết định trả bản tiếng Anh, với metadata và nội dung tiếng Anh tương ứng. Sự có mặt của `Accept-Language` tự nó không tạo ra bản dịch.
+The response is still a valid HTTP message if the server lacks a Vietnamese version and decides to return the English version, with corresponding English metadata and content. The presence of `Accept-Language` does not create a translation by itself.
 
-## 3. Đọc thẻ ngôn ngữ theo cách thực tế
+## 3. Reading Language Tags in Practice
 
-HTTP dùng các **language tag** và **language range** dựa trên hệ thống gắn thẻ ngôn ngữ BCP 47. Một số ví dụ:
+HTTP uses **language tags** and **language ranges** based on the BCP 47 language tagging system. Some examples:
 
-| Giá trị | Cách hiểu phổ biến |
+| Value | Common Interpretation |
 | --- | --- |
-| `vi` | Tiếng Việt |
-| `vi-VN` | Tiếng Việt với thông tin vùng Việt Nam |
-| `en` | Tiếng Anh |
-| `en-US` | Tiếng Anh, vùng Hoa Kỳ |
-| `en-GB` | Tiếng Anh, vùng Vương quốc Anh |
-| `zh-Hant` | Tiếng Trung, chữ Hán phồn thể |
-| `zh-Hans` | Tiếng Trung, chữ Hán giản thể |
-| `fr-CA` | Tiếng Pháp, vùng Canada |
+| `vi` | Vietnamese |
+| `vi-VN` | Vietnamese with Vietnam region information |
+| `en` | English |
+| `en-US` | English, United States region |
+| `en-GB` | English, United Kingdom region |
+| `zh-Hant` | Chinese, Traditional Han script |
+| `zh-Hans` | Chinese, Simplified Han script |
+| `fr-CA` | French, Canada region |
 
-Một language tag có thể chứa mã ngôn ngữ, script, vùng và các thành phần mở rộng khác. **Vùng không nhất thiết là một bản dịch tách biệt**: server có thể chỉ có bản `vi` dùng chung cho người dùng Việt Nam và người dùng tiếng Việt ở nơi khác.
+A language tag can contain language code, script, region, and other extension subtags. **A region does not necessarily imply a separate translation**: a server might only have a `vi` version shared between users in Vietnam and Vietnamese speakers elsewhere.
 
-Ví dụ:
+Example:
 
 ```http
 Accept-Language: vi-VN, vi;q=0.9, en-US;q=0.6, en;q=0.4
 ```
 
-Client thể hiện thứ tự ưa thích:
+The client expresses its order of preference:
 
-1. `vi-VN`, mặc định `q=1`.
+1. `vi-VN`, default `q=1`.
 2. `vi`, `q=0.9`.
 3. `en-US`, `q=0.6`.
 4. `en`, `q=0.4`.
 
-**Phân biệt tag và range:** `Content-Language` khai báo những *language tag* mô tả biểu diễn đã gửi; `Accept-Language` nhận các *language range* để tìm biểu diễn thích hợp. Các range có thể khớp nhiều tag, tùy quy tắc đối sánh. Ví dụ, với cơ chế *Basic Filtering* của RFC 4647, range `en` khớp `en` và `en-US`; range `en-US` không tự khớp tag `en`. Ứng dụng có thể bổ sung chính sách fallback, nhưng không nên nhầm nó là khớp chính xác.
+**Distinguishing tags and ranges:** `Content-Language` declares *language tags* describing the sent representation; `Accept-Language` takes *language ranges* to find an appropriate representation. Ranges can match multiple tags, depending on matching rules. For instance, under RFC 4647 *Basic Filtering*, the range `en` matches `en` and `en-US`; the range `en-US` does not automatically match the tag `en`. Applications can add fallback policies, but shouldn't mistake fallback for exact matching.
 
-Các chữ hoa/thường trong tag không làm khác ngữ nghĩa: `en-us` và `en-US` chỉ cùng tag khi so sánh không phân biệt chữ hoa/thường. Cách viết `en-US` thường dễ đọc hơn.
+Letter casing in tags does not alter semantics: `en-us` and `en-US` denote the same tag in case-insensitive comparison. The `en-US` capitalization is usually easier to read.
 
-### Wildcard trong `Accept-Language`
+### Wildcard in `Accept-Language`
 
 ```http
 Accept-Language: vi;q=1, en;q=0.7, *;q=0.2
 ```
 
-`*` là range cho các ngôn ngữ còn lại. Ở đây client thích tiếng Việt, chấp nhận tiếng Anh, và cũng mở đường cho những ngôn ngữ khác với mức ưu tiên thấp. Wildcard **không có nghĩa** server phải hỗ trợ tất cả ngôn ngữ trên thế giới.
+`*` is the range for any remaining languages. Here the client prefers Vietnamese, accepts English, and also leaves room for other languages at low priority. The wildcard **does not mean** the server must support every language in the world.
 
-Ngược lại, `Content-Language` không phải danh sách sở thích. Không gửi `Content-Language: vi;q=1, en;q=0.5`; `q` không thuộc cú pháp của header đó.
+Conversely, `Content-Language` is not a preference list. Do not send `Content-Language: vi;q=1, en;q=0.5`; `q` is not part of that header's syntax.
 
-## 4. Trọng số `q`: sở thích, không phải xác suất
+## 4. The `q` Weight: Preference, Not Probability
 
-Trong `Accept-Language`, từng range có thể có **quality value**:
+In `Accept-Language`, each range can carry a **quality value**:
 
 ```http
 Accept-Language: vi;q=1.0, en;q=0.7, fr;q=0.2
 ```
 
-| Giá trị `q` | Ý nghĩa |
+| `q` Value | Meaning |
 | --- | --- |
-| Không ghi `q` | Mặc định `q=1` cho range đó |
-| `q=1` | Mức ưu tiên cao nhất |
-| `0 < q < 1` | Chấp nhận với ưu tiên thấp hơn |
-| `q=0` | Không chấp nhận language range khớp, xét theo cơ chế thương lượng |
-| Ngoài `0..1` | Giá trị không hợp lệ |
+| `q` omitted | Defaults to `q=1` for that range |
+| `q=1` | Highest priority level |
+| `0 < q < 1` | Accepted with lower priority |
+| `q=0` | Matching language range not accepted, under negotiation mechanism |
+| Outside `0..1` | Invalid value |
 
-Chỉ được ghi tối đa **ba chữ số** ở phần thập phân của `q` theo cú pháp HTTP; ví dụ `q=0.875` là hợp lệ, `q=1.2` và `q=0.1234` không hợp lệ.
+At most **three digits** may be written in the fractional part of `q` per HTTP syntax; e.g., `q=0.875` is valid, while `q=1.2` and `q=0.1234` are invalid.
 
-**`q=0.7` không phải xác suất 70%** được trả về ngôn ngữ đó, cũng không đánh giá “chất lượng bản dịch” ở mức 70%. Trọng số chỉ giúp server hiểu sự ưu tiên tương đối của client.
+**`q=0.7` is not a 70% probability** of getting that language back, nor does it rate "translation quality" at 70%. The weight only helps the server understand the client's relative preferences.
 
-Ví dụ:
+Example:
 
 ```http
 Accept-Language: ja;q=1, vi;q=0.8, en;q=0.5
 ```
 
-Nếu server có ba bản dịch `ja`, `vi` và `en`, chọn `ja` là lựa chọn tự nhiên khi không có yếu tố khác. Nếu server chỉ có `vi` và `en`, chọn `vi` là phù hợp với các ưu tiên đã khai báo. Nếu server chỉ có `en`, server **vẫn có thể trả tiếng Anh** vì client đã chấp nhận.
+If the server has all three translations `ja`, `vi`, and `en`, choosing `ja` is natural when no other factors apply. If the server only has `vi` and `en`, choosing `vi` fits the declared priorities. If the server only has `en`, it **can still return English** because the client accepted it.
 
-### Cùng trọng số thì sao?
+### What About Equal Weights?
 
 ```http
 Accept-Language: vi;q=0.8, en;q=0.8
 ```
 
-Không nên mặc định mục đứng trước sẽ luôn thắng. Một số client cố tình dùng trọng số khác nhau để thể hiện ưu tiên, còn server có thể dùng thứ tự, chính sách ứng dụng hoặc cách đối sánh riêng. HTTP không buộc mọi origin server sử dụng một thuật toán duy nhất để giải quyết các trường hợp đồng hạng.
+Do not assume the earlier item will always win. Some clients intentionally use distinct weights to express priority, while servers might use order, application policy, or custom matching logic. HTTP does not force all origin servers to use a single algorithm to break ties.
 
-### `q=0` có nghĩa gì?
+### What Does `q=0` Mean?
 
 ```http
 Accept-Language: vi;q=1, en;q=0
 ```
 
-Client thích tiếng Việt và tuyên bố tiếng Anh không được chấp nhận theo danh sách sở thích. Tuy nhiên, xử lý server khi không tìm được bản dịch vẫn cần phân biệt:
+The client wants Vietnamese and declares English unacceptable according to the preference list. Still, server handling when a translation cannot be found must distinguish:
 
-- Server có bản tiếng Việt: có thể trả bản tiếng Việt.
-- Server chỉ có bản tiếng Anh: có thể chọn hành vi **fallback** theo chính sách hoặc trả `406 Not Acceptable` nếu hệ thống áp dụng yêu cầu ngôn ngữ nghiêm ngặt.
-- Việc từ chối mọi response chỉ vì không có bản dịch đúng `Accept-Language` thường không thân thiện với người dùng; ngữ nghĩa HTTP không bắt buộc luôn trả `406` trong trường hợp này.
+- Server has Vietnamese version: can return the Vietnamese version.
+- Server only has English version: can choose **fallback** behavior per policy or return `406 Not Acceptable` if the system enforces strict language requirements.
+- Rejecting every response just because no translation matches `Accept-Language` is often unfriendly to users; HTTP semantics do not require always returning `406` in this case.
 
-Để bảo đảm hành vi có thể kiểm thử, hãy mô tả rõ chính sách server và cách người dùng đổi ngôn ngữ.
+To ensure testable behavior, document the server's policy and how users switch languages clearly.
 
-## 5. Khi thiếu `Accept-Language` và khi server không có bản dịch
+## 5. When `Accept-Language` Is Missing and When the Server Has No Translation
 
-Request sau **không khai báo ưu tiên ngôn ngữ**:
+The following request **declares no language preference**:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -194,38 +194,38 @@ Host: learn.example.test
 Accept: text/html
 ```
 
-Nếu `Accept-Language` vắng mặt, request **không tuyên bố giới hạn ngôn ngữ** qua header đó. Server có thể dùng một ngôn ngữ mặc định hoặc nguồn thông tin khác (cấu hình ứng dụng, URI, lựa chọn người dùng). Không được suy rằng vắng header đồng nghĩa `Accept-Language: en`.
+If `Accept-Language` is absent, the request **states no language restriction** through that header. The server may use a default language or another source of information (application configuration, URI, user choice). Absence of the header must not be inferred as `Accept-Language: en`.
 
-Bảng tình huống:
+Scenario table:
 
-| Client gửi | Server chỉ có | Kết quả có thể chấp nhận theo chính sách |
+| Client Sends | Server Only Has | Acceptable Outcome per Policy |
 | --- | --- | --- |
-| `Accept-Language: vi` | Bản `vi` | Trả `vi`, ví dụ `200 OK` |
-| `Accept-Language: vi, en;q=0.5` | Bản `en` | Trả `en` vì đã có trong danh sách |
-| `Accept-Language: vi-VN` | Bản `vi` | Có thể fallback `vi` nếu ứng dụng cấu hình; không tự coi là khớp chính xác |
-| `Accept-Language: ja` | Bản `vi` | Có thể trả bản mặc định `vi` hoặc `406`, tùy chính sách |
-| Không có `Accept-Language` | Bản `vi` và `en` | Chọn mặc định hoặc theo nguồn sở thích khác |
+| `Accept-Language: vi` | `vi` version | Return `vi`, e.g., `200 OK` |
+| `Accept-Language: vi, en;q=0.5` | `en` version | Return `en` since it is in the list |
+| `Accept-Language: vi-VN` | `vi` version | May fall back to `vi` if configured by app; do not automatically treat as exact match |
+| `Accept-Language: ja` | `vi` version | May return default `vi` or `406`, depending on policy |
+| No `Accept-Language` | `vi` and `en` versions | Choose default or another preference source |
 
-Nếu không có biểu diễn được coi là phù hợp, server có thể dùng `406 Not Acceptable`. Riêng với `Accept-Language`, điều này thường không phải lựa chọn tối ưu cho giao diện người dùng vì một người có thể hiểu thêm ngôn ngữ mà trình duyệt chưa khai báo. `406` cũng không đồng nghĩa `404 Not Found`: tài nguyên có thể tồn tại, chỉ thiếu biểu diễn đáp ứng yêu cầu thương lượng.
+If no representation is deemed suitable, the server can use `406 Not Acceptable`. For `Accept-Language` specifically, this is often not the best choice for user interfaces because a person may understand additional languages that their browser has not declared. `406` is also not synonymous with `404 Not Found`: the resource may exist, just lacking a representation meeting the negotiation request.
 
-## 6. Cách server chọn ngôn ngữ: chính sách fallback phải rõ ràng
+## 6. How the Server Selects Language: Fallback Policy Must Be Clear
 
-HTTP mô tả ý nghĩa các header; **không quy định một thuật toán chọn ngôn ngữ duy nhất** cho mọi ứng dụng. Đối sánh language range có các phương pháp như *Basic Filtering* và *Lookup* trong RFC 4647. Việc sử dụng phương pháp nào và xử lý bản dịch thiếu ra sao thuộc thiết kế hệ thống.
+HTTP describes the meaning of headers; **it does not mandate a single language selection algorithm** for every application. Language range matching has methods such as *Basic Filtering* and *Lookup* in RFC 4647. Which method is used and how missing translations are handled are system design choices.
 
-Một chiến lược ví dụ cho ứng dụng có giao diện nhiều ngôn ngữ:
+An example strategy for an application with a multi-language UI:
 
-1. Nếu người dùng **chủ động chọn ngôn ngữ** trong giao diện, ưu tiên lựa chọn đã lưu của họ.
-2. Nếu URI chỉ định ngôn ngữ (ví dụ `/vi/lessons/42`), dùng ngôn ngữ trong URI theo hợp đồng của trang.
-3. Nếu chưa có lựa chọn tường minh, xét `Accept-Language` cùng trọng số và đối sánh được cấu hình.
-4. Nếu chưa có bản dịch phù hợp, dùng **ngôn ngữ fallback** đã công bố.
-5. Trả `Content-Language` phù hợp với biến thể thực tế, đồng thời bảo đảm body và các metadata khác nhất quán.
-6. Cấu hình cache tương ứng với những yếu tố đã quyết định biến thể.
+1. If the user **actively selected a language** in the UI, prioritize their saved preference.
+2. If the URI specifies a language (e.g., `/vi/lessons/42`), use the language in the URI per the page's contract.
+3. If no explicit choice exists, evaluate `Accept-Language` along with weights and configured matching.
+4. If no suitable translation exists, use the published **fallback language**.
+5. Return `Content-Language` matching the actual variant, while ensuring the body and other metadata remain consistent.
+6. Configure caching in accordance with the factors that determined the variant.
 
-Đây là **chính sách minh họa**, không phải thứ tự do HTTP bắt buộc. Nếu ứng dụng ưu tiên URI hơn tùy chọn đã lưu, hoặc có yêu cầu pháp lý về ngôn ngữ, thứ tự có thể khác.
+This is an **illustrative policy**, not a mandatory order imposed by HTTP. If an application prioritizes URI over saved preferences, or has legal language requirements, the order can differ.
 
-### Ví dụ giả mã
+### Pseudocode Example
 
-Giả sử server quản lý sẵn nội dung theo các mã ngôn ngữ `vi` và `en`:
+Suppose the server manages content under language codes `vi` and `en`:
 
 ```text
 GET /lessons/42
@@ -247,11 +247,11 @@ GET /lessons/42
     response.body = renderHtml(chosen.article)
 ```
 
-Hàm `negotiateLanguage` phải xử lý thẻ ngôn ngữ, `q`, wildcard và quy tắc đối sánh; mã giả không ngụ ý có hàm chuẩn tên như vậy trong HTTP. Nếu hệ thống chọn ngôn ngữ dựa vào tài khoản, cần xem xét tính riêng tư của cache thay vì chỉ đặt `Vary: Accept-Language`.
+The `negotiateLanguage` function must handle language tags, `q`, wildcards, and matching rules; pseudocode does not imply a standard function with that name exists in HTTP. If the system picks language based on an account, consider cache privacy rather than only setting `Vary: Accept-Language`.
 
-### Cùng tài nguyên, đổi header thì gì thay đổi?
+### Same Resource, Changing the Header — What Changes?
 
-Giả sử server có hai biến thể và chỉ dùng `Accept-Language` để chọn giữa chúng:
+Suppose the server has two variants and only uses `Accept-Language` to choose between them:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -259,7 +259,7 @@ Host: learn.example.test
 Accept-Language: en, vi;q=0.5
 ```
 
-Một response hợp lý:
+A reasonable response:
 
 ```http
 HTTP/1.1 200 OK
@@ -273,7 +273,7 @@ Vary: Accept-Language
 </html>
 ```
 
-Ở cùng URI, client khác gửi:
+At the same URI, another client sends:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -281,7 +281,7 @@ Host: learn.example.test
 Accept-Language: vi, en;q=0.5
 ```
 
-Server trả:
+Server returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -295,13 +295,13 @@ Vary: Accept-Language
 </html>
 ```
 
-**Điểm thay đổi:** văn bản HTML, `Content-Language` và thuộc tính `lang`. **Điểm giữ nguyên:** URI, method `GET`, mục đích tài nguyên và cách diễn giải status `200`.
+**What changes:** HTML text, `Content-Language`, and the `lang` attribute. **What stays the same:** URI, `GET` method, resource purpose, and interpretation of status `200`.
 
-## 7. `Content-Language` thực sự mô tả điều gì?
+## 7. What Does `Content-Language` Actually Describe?
 
-`Content-Language` được dùng để mô tả ngôn ngữ tự nhiên của **đối tượng người đọc mà biểu diễn hướng tới**. Nó không nhất thiết xác định ngôn ngữ của từng câu, từng đoạn code hoặc tên riêng xuất hiện trong body.
+`Content-Language` is used to describe the natural language(s) of the **intended audience for the representation**. It does not necessarily identify the language of every single sentence, code snippet, or proper noun appearing in the body.
 
-Ví dụ một bài học tiếng Việt có trích dẫn tiếng Anh:
+For example, a Vietnamese lesson containing an English quote:
 
 ```http
 HTTP/1.1 200 OK
@@ -317,43 +317,43 @@ Content-Language: vi
 </html>
 ```
 
-Header `Content-Language: vi` vẫn hợp lý: bài hướng tới người đọc tiếng Việt. Đoạn `<span lang="en">...` được đánh dấu tiếng Anh trong **cấu trúc HTML**, giúp công cụ hỗ trợ tiếp cận, đọc màn hình hoặc xử lý kiểu chữ nhận biết đúng ngôn ngữ từng phần.
+The `Content-Language: vi` header is still appropriate: the lesson targets Vietnamese readers. The `<span lang="en">...` segment is marked as English within the **HTML structure**, helping accessibility tools, screen readers, or typography processors recognize the language of each part correctly.
 
-### Biểu diễn song ngữ
+### Bilingual Representations
 
-Một response có thể khai báo nhiều ngôn ngữ:
+A response can declare multiple languages:
 
 ```http
 Content-Language: vi, en
 ```
 
-Ví dụ một tài liệu được **thiết kế cho độc giả dùng cả tiếng Việt lẫn tiếng Anh**. Đây là danh sách language tag của cùng biểu diễn, **không phải** thứ tự lựa chọn và **không nhận `q`**. Không đồng nhất danh sách này với một request như `Accept-Language: vi;q=1, en;q=0.7`.
+For example, a document **designed for readers who use both Vietnamese and English**. This is a list of language tags for the same representation, **not** a selection order, and **does not take `q`**. Do not equate this list with a request like `Accept-Language: vi;q=1, en;q=0.7`.
 
-Không cần luôn đặt `Content-Language`: một biểu diễn không hướng đến ngôn ngữ tự nhiên cụ thể, như dữ liệu hình ảnh thuần túy, có thể không có header này. Nếu header xuất hiện, giá trị phải mô tả đúng biểu diễn được gửi.
+`Content-Language` does not always need to be set: a representation not directed at a specific natural language, such as raw image data, can omit this header. If the header is present, its value must accurately describe the sent representation.
 
-### `Content-Language` không tự dịch nội dung
+### `Content-Language` Does Not Translate Content by Itself
 
-Nếu server trả:
+If the server returns:
 
 ```http
 Content-Language: vi
 ```
 
-nhưng body vẫn chứa bản tiếng Anh của toàn bài, metadata và nội dung đang không nhất quán. Việc chỉnh mỗi header không biến ngôn ngữ body. Cần chọn đúng bản dịch, dịch/generate nội dung theo chính sách của hệ thống, rồi khai báo metadata chính xác.
+yet the body still contains the English version of the entire article, metadata and content are inconsistent. Changing the header alone does not alter the body's language. You must select the right translation, translate/generate content according to system policy, and then declare accurate metadata.
 
-## 8. Đừng nhầm ngôn ngữ với định dạng và mã hóa ký tự
+## 8. Do Not Confuse Language with Format and Character Encoding
 
-Ba yếu tố sau thường cùng xuất hiện nhưng trả lời **ba câu hỏi khác nhau**:
+The following three elements often appear together yet answer **three different questions**:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| `Content-Type` | `text/html` hoặc `application/json` | Body ở **định dạng nào**? |
-| Tham số `charset` trong `Content-Type` | `charset=utf-8` | Ký tự được **mã hóa như thế nào**? |
-| `Content-Language` | `vi` hoặc `en-US` | Biểu diễn dành cho người đọc ở **ngôn ngữ nào**? |
+| `Content-Type` | `text/html` or `application/json` | What **format** is the body in? |
+| `charset` parameter in `Content-Type` | `charset=utf-8` | How are characters **encoded**? |
+| `Content-Language` | `vi` or `en-US` | Which **language** audience is the representation intended for? |
 
-`UTF-8` có thể biểu diễn ký tự tiếng Việt, tiếng Anh và nhiều ngôn ngữ khác. Nó không có nghĩa nội dung đang ở một ngôn ngữ cụ thể.
+`UTF-8` can represent Vietnamese, English, and many other languages' characters. It does not mean the content is in any specific language.
 
-Với HTML, thuộc tính `lang` giúp mô tả ngôn ngữ của **cây tài liệu và từng phần tử**:
+With HTML, the `lang` attribute helps describe the language of the **document tree and individual elements**:
 
 ```html
 <html lang="vi">
@@ -364,9 +364,9 @@ Với HTML, thuộc tính `lang` giúp mô tả ngôn ngữ của **cây tài li
 </html>
 ```
 
-`Content-Language` là **HTTP representation metadata**; `lang` là metadata **bên trong HTML**. Chúng thường thống nhất với nhau ở trang một ngôn ngữ nhưng phục vụ các mục đích khác nhau.
+`Content-Language` is **HTTP representation metadata**; `lang` is metadata **inside HTML**. They usually align on a monolingual page but serve different purposes.
 
-Với JSON, không có quy tắc chung bắt buộc mọi API phải có thuộc tính `language` trong payload. Nếu API cần một trường ngôn ngữ riêng, đó là **hợp đồng ứng dụng**:
+With JSON, there is no universal rule requiring every API to include a `language` property in the payload. If an API needs a dedicated language field, that is an **application contract**:
 
 ```http
 HTTP/1.1 200 OK
@@ -381,13 +381,13 @@ Vary: Accept-Language
 }
 ```
 
-`language` trong JSON do ứng dụng thiết kế; HTTP không tự tạo trường này. Tương tự, `Accept-Language` và `Accept` là hai chiều thương lượng khác nhau. Nếu response phụ thuộc **cả hai** header, server nên xem xét khai báo `Vary: Accept, Accept-Language`.
+`language` inside JSON is designed by the application; HTTP does not generate this field automatically. Likewise, `Accept-Language` and `Accept` are two separate negotiation dimensions. If a response depends on **both** headers, the server should consider declaring `Vary: Accept, Accept-Language`.
 
-## 9. `Vary: Accept-Language` và nguy cơ cache sai ngôn ngữ
+## 9. `Vary: Accept-Language` and the Risk of Caching the Wrong Language
 
-Giả sử một CDN/cache đã lưu HTML tiếng Việt của `GET /lessons/42`. Một client khác yêu cầu cùng URI với `Accept-Language: en`. Nếu cache không biết ngôn ngữ được chọn từ request header, nó có thể trả **nhầm bản tiếng Việt** cho người dùng muốn tiếng Anh.
+Suppose a CDN/cache stored the Vietnamese HTML of `GET /lessons/42`. Another client requests the same URI with `Accept-Language: en`. If the cache does not know the language was chosen from a request header, it could **mistakenly return the Vietnamese version** to a user wanting English.
 
-Với server thực sự chọn ngôn ngữ theo `Accept-Language`, response mẫu:
+For a server that actually chooses language based on `Accept-Language`, a sample response:
 
 ```http
 HTTP/1.1 200 OK
@@ -396,12 +396,12 @@ Content-Language: vi
 Cache-Control: public, max-age=600
 Vary: Accept-Language
 
-[HTML tiếng Việt]
+[Vietnamese HTML]
 ```
 
-`Vary` cho biết cache phải tính đến giá trị `Accept-Language` của request gốc khi quyết định tái sử dụng response. Không có nghĩa là cache sẽ tự động dịch nội dung; cache chỉ lưu và phục vụ biến thể đã có. `Vary` **không tự cho phép lưu response**: điều kiện cache còn tùy `Cache-Control`, method, status và các quy tắc HTTP caching.
+`Vary` tells caches they must account for the original request's `Accept-Language` value when deciding whether to reuse the stored response. It does not mean the cache will automatically translate content; the cache only stores and serves existing variants. `Vary` **does not by itself permit storing the response**: cacheability still depends on `Cache-Control`, method, status, and HTTP caching rules.
 
-Một ví dụ chuỗi:
+A sequence example:
 
 ```mermaid
 sequenceDiagram
@@ -410,45 +410,45 @@ sequenceDiagram
     participant S as Server
     participant B as Client B (en)
     A->>C: GET /lessons/42, Accept-Language: vi
-    C->>S: Chưa có biến thể phù hợp
+    C->>S: No matching variant yet
     S-->>C: 200, Content-Language: vi, Vary: Accept-Language
-    C-->>A: HTML tiếng Việt
+    C-->>A: Vietnamese HTML
     B->>C: GET /lessons/42, Accept-Language: en
-    Note over C: Bản vi không khớp khóa Vary
-    C->>S: Yêu cầu biến thể phù hợp
+    Note over C: vi version does not match Vary key
+    C->>S: Request matching variant
     S-->>C: 200, Content-Language: en, Vary: Accept-Language
-    C-->>B: HTML tiếng Anh
+    C-->>B: English HTML
 ```
 
-### `Vary` không phải giải pháp cho mọi nguồn sở thích
+### `Vary` Is Not the Solution for Every Preference Source
 
-Nếu server chọn ngôn ngữ dựa vào **tài khoản đang đăng nhập**, cookie hoặc cấu hình trong phiên, `Vary: Accept-Language` **không đủ** vì giá trị header đó chưa chắc phản ánh lựa chọn thực tế. Đối với dữ liệu cá nhân, thường cần kiểm soát cache bằng chính sách phù hợp, ví dụ `Cache-Control: private` hoặc cách phân tách biến thể rõ ràng.
+If the server picks language based on the **logged-in account**, a cookie, or session settings, `Vary: Accept-Language` is **insufficient** because that header's value may not reflect the actual choice. For personalized data, you usually need to control caching with an appropriate policy, such as `Cache-Control: private` or clear variant separation.
 
-Nếu mỗi ngôn ngữ có URI tường minh như `/vi/lessons/42` và `/en/lessons/42`, cache có thể dễ quản lý hơn vì URI đã chứa yếu tố phân biệt; `Vary: Accept-Language` chỉ cần thiết nếu server vẫn dùng header này để chọn response tại URI đó.
+If each language has an explicit URI like `/vi/lessons/42` and `/en/lessons/42`, caching can be easier to manage because the URI already contains the distinguishing factor; `Vary: Accept-Language` is only necessary if the server still uses this header to pick the response at that URI.
 
-Quá nhiều ngôn ngữ ưu tiên khác nhau và danh sách `Accept-Language` dài có thể làm cache có nhiều biến thể, giảm tỷ lệ hit. Hệ thống cần cân nhắc tính đúng đắn, hiệu năng và số biến thể thực tế.
+Too many different preferred languages and long `Accept-Language` lists can leave a cache with many variants, lowering hit rates. Systems need to balance correctness, performance, and practical variant counts.
 
-## 10. Ngôn ngữ được chọn từ đâu: browser, tài khoản hay URL?
+## 10. Where Is Language Selected From: Browser, Account, or URL?
 
-Trình duyệt thường tạo `Accept-Language` từ thiết lập ngôn ngữ. Header này mô tả **cấu hình hay sở thích client gửi**, không phải phép xác minh người dùng thuộc quốc gia nào hay chắc chắn đọc được ngôn ngữ nào.
+Browsers typically build `Accept-Language` from language settings. This header describes **configuration or preferences sent by the client**, not proof of which country the user belongs to or which languages they can definitely read.
 
-Một ứng dụng có thể cần lựa chọn tường minh để tránh bất ngờ:
+An application may need explicit selection to avoid surprises:
 
-| Nguồn ưu tiên | Ví dụ | Ưu điểm | Điều cần lưu ý |
+| Preference Source | Example | Advantage | Things to Note |
 | --- | --- | --- | --- |
-| `Accept-Language` | `vi, en;q=0.7` | Tự động chọn ban đầu theo client | Không luôn phản ánh đúng mong muốn hiện tại |
-| URI theo ngôn ngữ | `/vi/lessons/42` | Chia sẻ link, cache, truy cập ổn định | Có thêm URI cần quản lý |
-| Tùy chọn tài khoản | `preferredLanguage=vi` | Giữ lựa chọn của người dùng | Phải xử lý đăng nhập, bảo mật và cache |
-| Cookie hoặc session | `locale=en` | Nhớ sở thích trong phiên | Cache chung không được để lộ dữ liệu cá nhân |
-| Mặc định của server | `vi` | Có fallback khi thiếu header | Có thể không phù hợp mọi người |
+| `Accept-Language` | `vi, en;q=0.7` | Automatic initial selection by client | Does not always reflect current wishes |
+| Language-scoped URI | `/vi/lessons/42` | Link sharing, caching, stable access | Extra URIs to manage |
+| Account preference | `preferredLanguage=vi` | Retains user choice | Must handle login, security, and caching |
+| Cookie or session | `locale=en` | Remembers preference within session | Shared caches must not leak personal data |
+| Server default | `vi` | Provides fallback when header is missing | May not suit everyone |
 
-Đừng thay thế ngôn ngữ người dùng đã chọn chỉ vì browser gửi `Accept-Language` khác sau khi đổi thiết bị. Việc đặt thứ tự ưu tiên là **quyết định của sản phẩm**; các tầng reverse proxy, CDN và backend nên hiểu thống nhất quyết định đó.
+Do not overwrite a user's chosen language solely because a browser sends a different `Accept-Language` after switching devices. Setting precedence order is a **product decision**; reverse proxies, CDNs, and backends should share a consistent understanding of that decision.
 
-Ngoài ra, `Accept-Language` có thể mang thông tin sở thích khá chi tiết. Ứng dụng nên cân nhắc lượng dữ liệu cần thiết khi ghi log hoặc dùng header như tín hiệu nhận dạng client.
+Additionally, `Accept-Language` can carry fairly detailed preference information. Applications should consider how much data is needed when logging or using the header as a client-identifying signal.
 
-## 11. Đọc lỗi và các trường hợp dễ nhầm
+## 11. Reading Errors and Easily Confused Cases
 
-### 11.1. Client yêu cầu tiếng Nhật, server chỉ có tiếng Việt
+### 11.1. Client Requests Japanese, Server Only Has Vietnamese
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -456,19 +456,19 @@ Host: learn.example.test
 Accept-Language: ja
 ```
 
-Một lựa chọn fallback:
+A fallback option:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/html; charset=utf-8
 Content-Language: vi
 
-[HTML tiếng Việt]
+[Vietnamese HTML]
 ```
 
-Một ứng dụng yêu cầu chọn ngôn ngữ nghiêm ngặt có thể trả `406 Not Acceptable` thay vì fallback. **Không suy `406` là bắt buộc** chỉ từ `Accept-Language: ja`. Chính sách và hợp đồng API mới quyết định hành vi cụ thể.
+An application requiring strict language selection can return `406 Not Acceptable` instead of falling back. **Do not assume `406` is mandatory** from `Accept-Language: ja` alone. Policy and the API contract determine the specific behavior.
 
-### 11.2. `Content-Language` có mặt trong request
+### 11.2. `Content-Language` Present in a Request
 
 ```http
 POST /notes HTTP/1.1
@@ -480,70 +480,70 @@ Accept-Language: en
 Đây là ghi chú tiếng Việt.
 ```
 
-- `Content-Language: vi` mô tả nội dung **request body** hướng tới người đọc tiếng Việt.
-- `Accept-Language: en` yêu cầu **ưu tiên response tiếng Anh**.
-- `Content-Type: text/plain; charset=utf-8` mô tả định dạng và mã hóa ký tự của request body.
+- `Content-Language: vi` describes the **request body** content as intended for Vietnamese readers.
+- `Accept-Language: en` requests an **English response preference**.
+- `Content-Type: text/plain; charset=utf-8` describes the format and character encoding of the request body.
 
-Hai header ngôn ngữ cùng xuất hiện nhưng không mâu thuẫn: chúng nói về **hai hướng dữ liệu**.
+Both language headers appear together without contradiction: they refer to **two directions of data**.
 
-### 11.3. Nhầm `Accept-Language` với `Content-Language`
+### 11.3. Confusing `Accept-Language` with `Content-Language`
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Có `Accept-Language: vi` thì response chắc chắn tiếng Việt” | Đó là sở thích client; server cần có bản dịch hoặc fallback |
-| “`Content-Language: en` là server yêu cầu client gửi tiếng Anh” | Header mô tả biểu diễn server đang gửi, không đặt điều kiện cho request kế tiếp |
-| “`Content-Language: vi, en` nghĩa là tiếng Việt được ưu tiên hơn” | Đây là metadata ngôn ngữ của biểu diễn, không chứa trọng số và không có thứ tự ưu tiên |
-| “`charset=utf-8` có nghĩa là tiếng Việt” | Charset chỉ nói về mã hóa ký tự |
-| “`Accept-Language: vi-VN` luôn khớp bản `vi`” | Phụ thuộc thuật toán khớp và fallback; không phải khớp chính xác |
-| “`q=0.7` nghĩa là 70% request trả ngôn ngữ đó” | `q` là trọng số sở thích, không phải xác suất |
-| “Chỉ cần `Content-Language` là cache sẽ tự biết chọn bản dịch” | Cache cần `Vary` và cấu hình lưu trữ phù hợp |
-| “Body có một câu tiếng Anh thì `Content-Language` phải thêm `en`” | Header mô tả ngôn ngữ hướng tới người đọc của toàn biểu diễn; ngôn ngữ đoạn HTML được mô tả bằng `lang` thích hợp |
+| "Having `Accept-Language: vi` guarantees the response is Vietnamese" | It is a client preference; the server needs a translation or fallback |
+| "`Content-Language: en` is the server asking the client to send English" | The header describes the representation the server is sending, not a requirement for the next request |
+| "`Content-Language: vi, en` means Vietnamese is prioritized higher" | This is language metadata of the representation, containing no weights and no priority order |
+| "`charset=utf-8` means Vietnamese" | Charset only refers to character encoding |
+| "`Accept-Language: vi-VN` always matches the `vi` version" | Depends on matching and fallback algorithms; not an exact match |
+| "`q=0.7` means 70% of requests return that language" | `q` is a preference weight, not a probability |
+| "`Content-Language` alone lets caches know how to pick translations" | Caches need `Vary` and appropriate storage configuration |
+| "If the body has one English sentence, `Content-Language` must add `en`" | The header describes the intended reader language of the whole representation; HTML snippet languages are marked with `lang` as appropriate |
 
-## 12. Thực hành kiểm tra request–response
+## 12. Practice Inspecting Request–Response
 
-Các lệnh dưới đây là **ví dụ thử trên server do bạn triển khai** tại `http://localhost:8080`; chúng không khẳng định có endpoint đang chạy. Muốn so sánh, server cần có ít nhất một URI và một cơ chế xử lý `Accept-Language` đã cấu hình.
+The commands below are **test examples for a server you deploy** at `http://localhost:8080`; they do not assert that an endpoint is running. To compare, the server needs at least one URI and a configured `Accept-Language` handling mechanism.
 
-### Thử hai lựa chọn ngôn ngữ
+### Testing Two Language Preferences
 
 ```bash
-# Yêu cầu ưu tiên tiếng Việt
+# Request preferring Vietnamese
 curl -i \
   -H 'Accept-Language: vi, en;q=0.5' \
   http://localhost:8080/lessons/42
 
-# Yêu cầu ưu tiên tiếng Anh
+# Request preferring English
 curl -i \
   -H 'Accept-Language: en, vi;q=0.5' \
   http://localhost:8080/lessons/42
 
-# Đặt ưu tiên vùng và ngôn ngữ dự phòng
+# Set regional preference and fallback language
 curl -i \
   -H 'Accept-Language: vi-VN, vi;q=0.9, en;q=0.5' \
   http://localhost:8080/lessons/42
 
-# Kiểm tra hành vi fallback khi không có bản dịch
+# Check fallback behavior when no translation exists
 curl -i \
   -H 'Accept-Language: ja' \
   http://localhost:8080/lessons/42
 ```
 
-### Bảng quan sát
+### Observation Table
 
-| Trường cần xem | Câu hỏi kiểm tra |
+| Field to Check | Verification Question |
 | --- | --- |
-| Request `Accept-Language` | Client đã công bố language ranges, `q` và fallback nào? |
-| Response status | Server trả `200`, `406` hay status khác? Vì sao? |
-| `Content-Language` | Ngôn ngữ khai báo có khớp biến thể thực tế không? |
-| `Content-Type` | Body là HTML, JSON hay định dạng khác? |
-| Body và `lang` trong HTML | Văn bản có đúng ngôn ngữ? Các đoạn có đánh dấu `lang` phù hợp không? |
-| `Vary` | Nếu chọn ngôn ngữ bằng request header, cache có nhận biết được trường ảnh hưởng không? |
-| Cache hit/miss | Thay đổi `Accept-Language` có khiến cache trả nhầm biến thể không? |
+| Request `Accept-Language` | Which language ranges, `q` values, and fallbacks did the client declare? |
+| Response status | Did the server return `200`, `406`, or another status? Why? |
+| `Content-Language` | Does the declared language match the actual variant? |
+| `Content-Type` | Is the body HTML, JSON, or another format? |
+| Body and HTML `lang` | Is the text in the right language? Are segments marked with appropriate `lang`? |
+| `Vary` | If language is chosen via request header, does the cache know the influential field? |
+| Cache hit/miss | Does changing `Accept-Language` cause a cache to return the wrong variant? |
 
-Nếu chỉ thấy header đúng nhưng body sai ngôn ngữ, cần kiểm tra tầng **render**, dữ liệu bản dịch và cấu hình fallback. Nếu body đúng nhưng client hiển thị sai hoặc công cụ trợ năng phát âm sai, xem lại HTML `lang`, charset và logic phía client.
+If headers look right yet the body is in the wrong language, inspect the **rendering** layer, translation data, and fallback configuration. If the body is right yet the client displays incorrectly or accessibility tools pronounce incorrectly, review HTML `lang`, charset, and client-side logic.
 
-### Bài tập nhỏ
+### Mini Exercise
 
-Cho hai biến thể có sẵn: `text/html` tiếng Việt và `text/html` tiếng Anh. Server có chính sách: chọn ngôn ngữ khớp range ưu tiên cao nhất trong các biến thể có sẵn; nếu không có bản phù hợp, fallback `vi`.
+Given two available variants: Vietnamese `text/html` and English `text/html`. The server has a policy: pick the language matching the highest-priority range among available variants; if no matching version exists, fall back to `vi`.
 
 **Request A**
 
@@ -569,30 +569,30 @@ Host: learn.example.test
 Accept-Language: ja
 ```
 
-Hãy xác định ngôn ngữ nào được chọn và giá trị `Content-Language` hợp lý:
+Determine which language is selected and a reasonable `Content-Language` value:
 
-- **A:** chọn `en`, vì có bản tiếng Anh và `q=1` cao hơn `vi;q=0.4`.
-- **B:** chọn `vi` vì không có bản `fr`, còn `vi` được chấp nhận với `q=0.7`.
-- **C:** chọn `vi` theo **chính sách fallback đã nêu**. Nếu không có chính sách đó thì không thể khẳng định response chắc chắn `vi`.
+- **A:** selects `en`, because English is available and `q=1` is higher than `vi;q=0.4`.
+- **B:** selects `vi` because `fr` is unavailable, while `vi` is accepted with `q=0.7`.
+- **C:** selects `vi` according to the **stated fallback policy**. Without that policy, one cannot assert the response is definitely `vi`.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. `Accept-Language` nằm ở phía nào của cuộc trao đổi HTTP và mô tả điều gì?
-2. Nếu request là `Accept-Language: en;q=0.8, vi`, ngôn ngữ nào được **ưu tiên**? Ngôn ngữ nào server **chắc chắn** có?
-3. Vì sao `vi-VN` và `vi` không luôn đồng nghĩa trong đối sánh language range?
-4. `Content-Language: vi, en` có nghĩa là gì? Có chứa trọng số ưu tiên không?
-5. Với body HTML có nội dung tiếng Việt và trích dẫn tiếng Anh, khi nào dùng `Content-Language`, khi nào dùng thuộc tính `lang`?
-6. Server chọn HTML tiếng Anh hoặc tiếng Việt bằng `Accept-Language` nhưng dùng cache chung: thiếu `Vary` có thể gây lỗi nào?
-7. Nếu `Accept-Language: ja` mà server chỉ có nội dung tiếng Việt, `406` có bắt buộc không?
-8. Request `POST` có `Content-Language: vi` và `Accept-Language: en` có tự mâu thuẫn không?
+1. Which side of the HTTP exchange does `Accept-Language` belong to, and what does it describe?
+2. If a request is `Accept-Language: en;q=0.8, vi`, which language is **preferred**? Which language is the server **guaranteed** to have?
+3. Why are `vi-VN` and `vi` not always synonymous in language range matching?
+4. What does `Content-Language: vi, en` mean? Does it contain priority weights?
+5. For an HTML body with Vietnamese content and an English quote, when is `Content-Language` used and when is the `lang` attribute used?
+6. A server selects English or Vietnamese HTML via `Accept-Language` behind a shared cache: what bug can missing `Vary` cause?
+7. If `Accept-Language: ja` while the server only has Vietnamese content, is `406` mandatory?
+8. Do `Content-Language: vi` and `Accept-Language: en` in a `POST` request contradict each other?
 
-**Đáp án định hướng:** (1) Request, sở thích ngôn ngữ response; (2) `vi` được ưu tiên vì mặc định `q=1`, không bảo đảm server có bản nào; (3) tag vùng cụ thể cần thuật toán đối sánh/fallback; (4) cùng biểu diễn dành cho người đọc ở cả hai ngôn ngữ, không có `q`; (5) header cho biểu diễn, `lang` cho phần tử HTML; (6) cache trả nhầm bản dịch; (7) không bắt buộc, tùy chính sách fallback; (8) không, mỗi header mô tả một hướng dữ liệu khác nhau.
+**Answer Key:** (1) Request, response language preference; (2) `vi` is preferred because default `q=1`, no guarantee the server has either version; (3) region-specific tag requires matching/fallback algorithms; (4) the same representation targets readers of both languages, no `q`; (5) header for the representation, `lang` for HTML elements; (6) cache returning the wrong translation; (7) not mandatory, depends on fallback policy; (8) no, each header describes a different direction of data.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`Accept-Language` là lời đề nghị của client**, thể hiện ngôn ngữ mong muốn và mức ưu tiên `q`.
-- **`Content-Language` là mô tả của biểu diễn**, cho biết ngôn ngữ hướng tới người đọc mà phía gửi đã chọn; nó không tự tạo bản dịch.
-- **Language range, language tag và fallback** là các khái niệm khác nhau; không nên suy ngôn ngữ response chỉ từ thứ tự hoặc từ mã vùng trong request.
-- **`Content-Type`, `charset` và `Content-Language`** mô tả ba khía cạnh riêng: định dạng, mã hóa ký tự và ngôn ngữ.
-- Khi ngôn ngữ response thay đổi theo `Accept-Language`, **`Vary: Accept-Language`** giúp cache phân biệt biến thể; khi dựa vào cookie/tài khoản cần chính sách cache phù hợp hơn.
-- Luôn đọc **request → quyết định server → status/header/body response** như một hành trình thống nhất để tích hợp HTTP đúng ngữ nghĩa.
+- **`Accept-Language` is a client suggestion**, expressing desired languages and `q` priority levels.
+- **`Content-Language` describes the representation**, indicating the intended reader language selected by the sender; it does not create translations automatically.
+- **Language range, language tag, and fallback** are distinct concepts; do not infer the response language solely from order or regional codes in the request.
+- **`Content-Type`, `charset`, and `Content-Language`** describe three separate aspects: format, character encoding, and language.
+- When response language varies by `Accept-Language`, **`Vary: Accept-Language`** helps caches distinguish variants; when driven by cookies/accounts, a more appropriate caching policy is needed.
+- Always read **request → server decision → response status/headers/body** as a unified journey for semantically accurate HTTP integration.

@@ -1,213 +1,213 @@
-# Ranh giới giữa giao thức ứng dụng và cơ chế truyền tải bên dưới
+# Boundary Between the Application Protocol and Underlying Transport Mechanism
 
-RSocket là một giao thức ứng dụng cho giao tiếp bất đồng bộ, hai chiều và reactive. Nó định nghĩa cách hai peer mở tương tác, phân biệt các stream, trao đổi payload, điều tiết dữ liệu và báo lỗi. TCP hoặc WebSocket đảm nhiệm việc vận chuyển các frame RSocket qua mạng. Vì vậy, **RSocket protocol và transport là hai lớp có trách nhiệm khác nhau**: ứng dụng chọn kiểu tương tác theo nhu cầu nghiệp vụ, còn transport cung cấp kênh để các frame đi tới peer bên kia.
+RSocket is an application protocol for asynchronous, bidirectional, and reactive communication. It defines how two peers open interactions, distinguish streams, exchange payloads, regulate data flow, and signal errors. TCP or WebSocket handles transporting the RSocket frames across the network. Therefore, the **RSocket protocol and transport are two layers with distinct responsibilities**: the application selects the interaction model according to business needs, while the transport provides the channel for frames to reach the other peer.
 
-Hiểu ranh giới này giúp chọn TCP hay WebSocket đúng bối cảnh, cấu hình Spring Boot chính xác, đặt bảo mật ở đúng lớp và xác định lỗi nằm ở kết nối mạng hay ở tương tác RSocket.
+Understanding this boundary helps you choose TCP or WebSocket in the right context, configure Spring Boot accurately, place security at the right layer, and determine whether an issue lies in the network connection or in the RSocket interaction.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt trách nhiệm của RSocket application protocol và transport.
-- Giải thích TCP và WebSocket đóng gói, chuyển frame RSocket như thế nào.
-- Mô tả thứ tự thiết lập transport connection và RSocket session.
-- Phân biệt flow control của RSocket với điều tiết ở tầng TCP.
-- Xác định vị trí phù hợp cho TLS, xác thực, phân quyền và routing.
-- Cấu hình RSocket server/client bằng TCP hoặc WebSocket trong Spring Boot.
-- Phân tích tác động của proxy, mất kết nối và chính sách phục hồi tới các stream.
+- Distinguish the responsibilities of the RSocket application protocol and the transport.
+- Explain how TCP and WebSocket encapsulate and transfer RSocket frames.
+- Describe the sequence of establishing a transport connection and an RSocket session.
+- Distinguish RSocket flow control from TCP-layer flow regulation.
+- Identify the appropriate placement for TLS, authentication, authorization, and routing.
+- Configure an RSocket server/client using TCP or WebSocket in Spring Boot.
+- Analyze the impact of proxies, connection loss, and recovery policies on streams.
 
-## 1. Hai lớp giải quyết hai bài toán khác nhau
+## 1. Two Layers Solving Two Different Problems
 
-Hãy hình dung ứng dụng giám sát thiết bị cần gửi lệnh, nhận trạng thái và đăng ký dòng số đo realtime. Ứng dụng cần biết một request có thể trả về một kết quả hay nhiều kết quả, request nào thuộc stream nào và khi nào cần nhận thêm dữ liệu. Đó là công việc của RSocket. Ứng dụng cũng cần một kênh để chuyển dữ liệu giữa hai máy; đó là công việc của transport.
+Imagine a device monitoring application that needs to send commands, receive statuses, and subscribe to a realtime measurement stream. The application needs to know whether a request can return one result or many results, which stream a request belongs to, and when to request more data. That is RSocket's job. The application also needs a channel to transfer data between two machines; that is the transport's job.
 
 ```mermaid
 flowchart TB
-    APP[Ứng dụng Java / Spring] --> API[RSocket API]
+    APP[Java / Spring Application] --> API[RSocket API]
     API --> PROTO[RSocket application protocol<br/>stream ID, interaction model, frame, payload, metadata, flow control]
     PROTO --> ADAPTER[Transport adapter]
     ADAPTER --> TCP[TCP transport]
     ADAPTER --> WS[WebSocket transport]
-    TCP --> NET[Mạng IP]
+    TCP --> NET[IP Network]
     WS --> NET
 ```
 
-| Lớp | Câu hỏi mà lớp giải quyết | Trách nhiệm tiêu biểu |
+| Layer | Question the Layer Solves | Typical Responsibilities |
 |---|---|---|
-| Ứng dụng | Nghiệp vụ muốn trao đổi dữ liệu gì? | Kiểu dữ liệu, xử lý request, quy tắc nghiệp vụ |
-| RSocket application protocol | Hai peer tương tác với nhau theo quy tắc nào? | Request-response, fire-and-forget, stream, channel, stream ID, frame, payload, metadata, flow control và tín hiệu lỗi |
-| Transport | Các frame được chuyển giữa hai endpoint bằng cách nào? | Mở kênh, đóng kênh, chuyển byte hoặc message, xử lý đặc tính của TCP/WebSocket |
-| Mạng và hệ điều hành | Dữ liệu đi tới máy đích qua hạ tầng nào? | Địa chỉ IP, định tuyến mạng, socket và truyền gói tin |
+| Application | What business data should be exchanged? | Data types, request handling, business rules |
+| RSocket application protocol | By what rules do two peers interact? | Request-response, fire-and-forget, stream, channel, stream ID, frames, payloads, metadata, flow control, and error signals |
+| Transport | How are frames moved between two endpoints? | Opening channels, closing channels, transferring bytes or messages, handling TCP/WebSocket characteristics |
+| Network and OS | Through what infrastructure does data reach the destination machine? | IP addressing, network routing, sockets, and packet delivery |
 
-Ranh giới này cũng giúp phân biệt ba đơn vị thường bị nhầm:
+This boundary also helps distinguish three units that are often confused:
 
-- **Payload** chứa data và metadata mà ứng dụng muốn trao đổi.
-- **RSocket frame** là đơn vị của giao thức RSocket, có stream ID, loại frame và phần nội dung tương ứng.
-- **TCP segment hoặc WebSocket frame/message** thuộc cơ chế truyền tải bên dưới. Chúng không phải là stream hay payload nghiệp vụ của RSocket.
+- **Payload** contains the data and metadata that the application wants to exchange.
+- **RSocket frame** is the unit of the RSocket protocol, containing a stream ID, frame type, and corresponding contents.
+- **TCP segment or WebSocket frame/message** belongs to the underlying transport mechanism. They are not RSocket streams or business payloads.
 
-Một payload có thể được đóng gói trong RSocket frame; frame lại được transport chuyển đi theo cách phù hợp với TCP hoặc WebSocket. Không nên suy ra một request nghiệp vụ tương ứng với một TCP packet. TCP có thể chia nhỏ hoặc gộp dữ liệu khi truyền; ranh giới packet không phải ranh giới message của ứng dụng.
+A payload can be packaged in an RSocket frame; the frame is then transferred by the transport in a manner suitable for TCP or WebSocket. You should not assume one business request corresponds to one TCP packet. TCP can split or coalesce data during transmission; packet boundaries are not application message boundaries.
 
-## 2. RSocket application protocol chịu trách nhiệm điều gì?
+## 2. What Is the RSocket Application Protocol Responsible For?
 
-RSocket định nghĩa cách các peer khởi tạo và điều khiển tương tác. Một peer gửi request frame để mở stream. Stream được nhận diện bằng `stream ID`, nhờ đó nhiều tương tác có thể chạy đồng thời trên cùng connection. Tùy interaction model, peer còn lại trả về một payload, không trả payload phản hồi, phát một chuỗi payload hoặc trao đổi chuỗi payload hai chiều.
+RSocket defines how peers initiate and control interactions. A peer sends a request frame to open a stream. The stream is identified by a `stream ID`, allowing multiple interactions to run concurrently over the same connection. Depending on the interaction model, the other peer returns one payload, returns no response payload, emits a sequence of payloads, or exchanges payload sequences bidirectionally.
 
-Các trách nhiệm chính của RSocket gồm:
+The core responsibilities of RSocket include:
 
-| Trách nhiệm | Cơ chế ở RSocket | Ý nghĩa với ứng dụng |
+| Responsibility | Mechanism in RSocket | Meaning for the Application |
 |---|---|---|
-| Mô tả tương tác | `REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM`, `REQUEST_CHANNEL` | Chọn hình dạng trao đổi dữ liệu |
-| Phân biệt tương tác | `stream ID` trong frame | Ghép phản hồi và tín hiệu điều khiển đúng stream |
-| Mang nội dung | Payload gồm data và metadata | Truyền dữ liệu nghiệp vụ, route hoặc ngữ cảnh |
-| Điều tiết chuỗi dữ liệu | `REQUEST_N` và cơ chế flow control | Bên nhận cấp nhu cầu để bên gửi phát payload theo khả năng tiêu thụ |
-| Hủy tương tác | `CANCEL` | Dừng công việc của stream khi không còn cần thiết |
-| Báo lỗi và hoàn tất | Frame `ERROR` và cờ `COMPLETE` trên frame `PAYLOAD` | Biểu diễn lỗi hoặc việc hoàn tất hướng gửi dữ liệu của stream |
-| Quản lý phiên | `SETUP`, `KEEPALIVE` và cơ chế resume khi được hỗ trợ | Thiết lập, giám sát và có thể phục hồi phiên RSocket |
+| Describe interaction | `REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM`, `REQUEST_CHANNEL` | Choose the shape of data exchange |
+| Distinguish interactions | `stream ID` in the frame | Match responses and control signals to the right stream |
+| Carry content | Payload consisting of data and metadata | Pass business data, route, or context |
+| Regulate data sequences | `REQUEST_N` and flow control mechanism | Receiver grants demand so sender emits payloads at consumption pace |
+| Cancel interaction | `CANCEL` | Stop stream work when no longer needed |
+| Signal error and completion | `ERROR` frame and `COMPLETE` flag on `PAYLOAD` frame | Represent errors or completion of a stream's sending direction |
+| Manage session | `SETUP`, `KEEPALIVE`, and resume mechanism when supported | Establish, monitor, and potentially recover an RSocket session |
 
-Các khái niệm này vẫn giữ nguyên ý nghĩa dù transport là TCP hay WebSocket. Ví dụ, một `request-stream` vẫn là một request khởi tạo stream và nhận nhiều payload; việc chuyển sang WebSocket không biến nó thành một chuỗi HTTP request riêng lẻ.
+These concepts retain their meaning whether the transport is TCP or WebSocket. For example, a `request-stream` remains a single request that initiates a stream and receives multiple payloads; switching to WebSocket does not turn it into a series of separate HTTP requests.
 
-### Route và metadata thuộc lớp nào?
+### Which Layer Do Route and Metadata Belong To?
 
-Route như `devices.sensor.readings` thường được truyền dưới dạng routing metadata của RSocket. Server dùng metadata đó để chọn handler, chẳng hạn method có `@MessageMapping`. Route này là thông tin định tuyến ở tầng ứng dụng RSocket. Nó không phải địa chỉ IP, TCP port hay đường dẫn mạng của máy chủ.
+A route such as `devices.sensor.readings` is typically passed as RSocket routing metadata. The server uses that metadata to select a handler, such as a method annotated with `@MessageMapping`. This route is routing information at the RSocket application layer. It is not an IP address, TCP port, or server network path.
 
-Trong WebSocket, URL như `ws://host:8080/rsocket` giúp client tìm endpoint và thiết lập WebSocket. Đường dẫn `/rsocket` chọn endpoint WebSocket ở tầng transport/server. Route `devices.sensor.readings` được gửi bên trong tương tác RSocket sau khi transport đã được mở. Hai giá trị có mục đích khác nhau.
+In WebSocket, a URI such as `ws://host:8080/rsocket` helps the client locate the endpoint and establish the WebSocket. The path `/rsocket` selects the WebSocket endpoint at the transport/server layer. The route `devices.sensor.readings` is sent inside the RSocket interaction after the transport has been opened. The two values serve different purposes.
 
-## 3. Transport chịu trách nhiệm điều gì?
+## 3. What Is the Transport Responsible For?
 
-Transport tạo kênh giao tiếp giữa hai peer và chuyển dữ liệu của giao thức RSocket. Nó quyết định cách kết nối được mở, ranh giới dữ liệu được nhận biết và kênh được đóng. Transport không tự quyết định request nào là request-response hay payload nào thuộc nghiệp vụ thiết bị.
+The transport creates the communication channel between two peers and transfers RSocket protocol data. It determines how the connection is opened, how data boundaries are recognized, and how the channel is closed. The transport does not decide which request is a request-response or which payload belongs to device business logic.
 
-RSocket thường được triển khai trên TCP hoặc WebSocket:
+RSocket is commonly deployed over TCP or WebSocket:
 
-### TCP: byte stream có thứ tự
+### TCP: Ordered Byte Stream
 
-TCP cung cấp kết nối hai chiều, đáng tin cậy và có thứ tự giữa hai endpoint. Ứng dụng đọc một dòng byte liên tục; TCP không giữ ranh giới message mà chương trình gửi ban đầu tạo ra. Một lần ghi dữ liệu ở phía gửi không đảm bảo tương ứng với một lần đọc ở phía nhận.
+TCP provides a reliable, ordered, bidirectional connection between two endpoints. The application reads a continuous stream of bytes; TCP does not preserve the message boundaries originally created by the sending program. One write on the sender side does not guarantee a corresponding single read on the receiver side.
 
-Vì vậy, RSocket TCP transport cần cơ chế framing để phía nhận biết điểm bắt đầu và độ dài của từng RSocket frame. Trong transport TCP chuẩn, một tiền tố độ dài 24 bit được đặt trước frame. Tiền tố này thuộc cách đóng gói của TCP transport, không phải stream ID hay payload của ứng dụng.
+Therefore, the RSocket TCP transport needs a framing mechanism so the receiver knows the start and length of each RSocket frame. In the standard TCP transport, a 24-bit length prefix is placed before the frame. This prefix belongs to the TCP transport's encapsulation, not to the application's stream ID or payload.
 
-TCP phù hợp khi:
+TCP is suitable when:
 
-- Client và server là các dịch vụ hoặc ứng dụng có thể mở kết nối TCP trực tiếp.
-- Hạ tầng mạng cho phép mở port TCP dành cho RSocket.
-- Muốn giao tiếp trực tiếp qua TCP và không cần HTTP Upgrade để thiết lập kênh.
-- Có thể cấu hình firewall, load balancer và TLS cho kết nối TCP tương ứng.
+- Client and server are services or applications capable of opening direct TCP connections.
+- Network infrastructure permits opening a TCP port dedicated to RSocket.
+- Direct communication over TCP is desired without needing an HTTP Upgrade to establish the channel.
+- Firewalls, load balancers, and TLS can be configured for the corresponding TCP connections.
 
-### WebSocket: kênh hai chiều có ranh giới message
+### WebSocket: Bidirectional Channel with Message Boundaries
 
-WebSocket bắt đầu bằng một HTTP handshake có yêu cầu Upgrade. Khi handshake thành công, kết nối chuyển sang giao thức WebSocket hai chiều. WebSocket có ranh giới message; RSocket WebSocket transport ánh xạ frame RSocket vào message nhị phân WebSocket. Message WebSocket có thể được chia thành nhiều WebSocket frame ở tầng WebSocket, nhưng điều đó không làm thay đổi stream ID hay cấu trúc logic của RSocket frame.
+WebSocket begins with an HTTP handshake containing an Upgrade request. When the handshake succeeds, the connection switches to the bidirectional WebSocket protocol. WebSocket has message boundaries; the RSocket WebSocket transport maps RSocket frames onto WebSocket binary messages. A WebSocket message may be split into multiple WebSocket frames at the WebSocket layer, but that does not change the stream ID or the logical structure of the RSocket frame.
 
-WebSocket phù hợp khi:
+WebSocket is suitable when:
 
-- Client chạy trong trình duyệt hoặc môi trường đã hỗ trợ WebSocket.
-- Hạ tầng hiện tại cho phép HTTP Upgrade và kết nối WebSocket lâu dài.
-- Muốn sử dụng cổng và quy trình triển khai gần với ứng dụng web, ví dụ `wss://` qua cổng HTTPS.
-- Proxy hoặc gateway phía trước đã được cấu hình để hỗ trợ WebSocket và thời gian kết nối dài.
+- The client runs in a browser or an environment that already supports WebSocket.
+- Existing infrastructure allows HTTP Upgrade and long-lived WebSocket connections.
+- You want to use ports and deployment workflows close to web applications, such as `wss://` over the HTTPS port.
+- Upstream proxies or gateways are already configured to support WebSocket and long connection lifetimes.
 
-WebSocket không biến RSocket thành REST. Sau handshake, ứng dụng trao đổi message nhị phân WebSocket mang frame RSocket. Các interaction model, stream ID và flow control vẫn do RSocket định nghĩa.
+WebSocket does not turn RSocket into REST. After the handshake, the application exchanges WebSocket binary messages carrying RSocket frames. The interaction models, stream IDs, and flow control are still defined by RSocket.
 
-### So sánh TCP và WebSocket
+### Comparing TCP and WebSocket
 
-| Tiêu chí | RSocket over TCP | RSocket over WebSocket |
+| Criterion | RSocket over TCP | RSocket over WebSocket |
 |---|---|---|
-| Thiết lập transport | Mở kết nối TCP tới host và port | HTTP handshake rồi Upgrade sang WebSocket |
-| Đơn vị nền | Dòng byte có thứ tự | Message hai chiều; message có thể gồm nhiều WebSocket frame |
-| Nhận biết ranh giới RSocket frame | Transport dùng tiền tố độ dài để phân tách frame trong byte stream | Mỗi RSocket frame được ánh xạ vào message nhị phân WebSocket |
-| Môi trường thường gặp | Service-to-service, ứng dụng native | Trình duyệt, ứng dụng web, hạ tầng hỗ trợ WebSocket |
-| Định danh endpoint | Host và TCP port | URI `ws://` hoặc `wss://` và path WebSocket |
-| Bảo vệ kênh | Có thể dùng TLS trên TCP | Có thể dùng TLS với `wss://` |
-| Interaction model RSocket | Giữ nguyên | Giữ nguyên |
+| Transport setup | Open TCP connection to host and port | HTTP handshake then Upgrade to WebSocket |
+| Underlying unit | Ordered byte stream | Bidirectional messages; a message may span multiple WebSocket frames |
+| Recognizing RSocket frame boundaries | Transport uses a length prefix to delimit frames in the byte stream | Each RSocket frame is mapped to a WebSocket binary message |
+| Common environments | Service-to-service, native applications | Browsers, web applications, WebSocket-capable infrastructure |
+| Endpoint identifier | Host and TCP port | `ws://` or `wss://` URI and WebSocket path |
+| Channel protection | Can use TLS over TCP | Can use TLS with `wss://` |
+| RSocket interaction model | Unchanged | Unchanged |
 
-Không có lựa chọn nào tự động nhanh hơn trong mọi hệ thống. Hiệu năng còn phụ thuộc mạng, kích thước payload, số stream, proxy, TLS, cấu hình event loop, tải server và cách ứng dụng tiêu thụ dữ liệu. Nên đo trên môi trường triển khai thực tế nếu độ trễ hoặc thông lượng là tiêu chí quyết định.
+Neither option is automatically faster in every system. Performance also depends on the network, payload size, number of streams, proxies, TLS, event loop configuration, server load, and how the application consumes data. Measure in a realistic deployment environment if latency or throughput is a deciding criterion.
 
-## 4. Thiết lập transport connection và RSocket session
+## 4. Establishing the Transport Connection and RSocket Session
 
-Transport connection và RSocket session là hai giai đoạn khác nhau. Transport phải sẵn sàng trước khi client gửi frame `SETUP` để khởi tạo phiên RSocket. Frame này mang các thông tin như MIME type, keepalive và setup payload. Nếu server từ chối thiết lập, nó có thể báo lỗi theo giao thức; không có một frame `SETUP_ACK` bắt buộc cho trường hợp chấp nhận thông thường.
+The transport connection and the RSocket session are two distinct stages. The transport must be ready before the client sends the `SETUP` frame to initialize the RSocket session. This frame carries information such as MIME types, keepalive settings, and setup payload. If the server rejects the setup, it can signal an error per the protocol; there is no mandatory `SETUP_ACK` frame for normal acceptance.
 
 ```mermaid
 sequenceDiagram
     participant C as RSocket client
-    participant T as TCP hoặc WebSocket transport
+    participant T as TCP or WebSocket transport
     participant S as RSocket server
-    C->>T: Mở transport connection
-    T-->>C: Kênh truyền đã sẵn sàng
-    C->>S: SETUP (MIME type, keepalive, setup payload)
-    Note over C,S: Nếu server không từ chối SETUP, phiên sẵn sàng
+    C->>T: Open transport connection
+    T-->>C: Channel ready
+    C->>S: SETUP (MIME types, keepalive, setup payload)
+    Note over C,S: If server does not reject SETUP, session is ready
     C->>S: REQUEST_RESPONSE / REQUEST_STREAM / ...
-    S-->>C: PAYLOAD (có thể mang cờ COMPLETE) hoặc ERROR
+    S-->>C: PAYLOAD (may carry COMPLETE flag) or ERROR
 ```
 
-Trình tự cụ thể của transport khác nhau:
+The transport-specific sequence differs:
 
-1. **Với TCP**: client mở socket tới host và port của server. Sau khi TCP connection được thiết lập, RSocket client gửi frame `SETUP` qua kênh đó.
-2. **Với WebSocket**: client gửi HTTP handshake tới URI WebSocket. Server chấp nhận Upgrade; sau đó client gửi frame `SETUP` dưới dạng message nhị phân WebSocket.
-3. **Ở lớp RSocket**: client gửi `SETUP`; nếu server chấp nhận, hai peer bắt đầu trao đổi các request frame. Mỗi request mở hoặc sử dụng một stream theo interaction model tương ứng.
+1. **With TCP**: the client opens a socket to the server's host and port. Once the TCP connection is established, the RSocket client sends the `SETUP` frame over that channel.
+2. **With WebSocket**: the client sends an HTTP handshake to the WebSocket URI. The server accepts the Upgrade; then the client sends the `SETUP` frame as a WebSocket binary message.
+3. **At the RSocket layer**: the client sends `SETUP`; if the server accepts, both peers begin exchanging request frames. Each request opens or uses a stream according to the corresponding interaction model.
 
-Do đó, TCP connection thành công hoặc WebSocket handshake thành công chưa chứng minh RSocket session đã được thiết lập. Ngược lại, lỗi `SETUP` không nhất thiết có nghĩa TCP hay WebSocket không kết nối được; transport có thể đã mở nhưng phiên RSocket bị từ chối do cấu hình giao thức hoặc thông tin khởi tạo không phù hợp.
+Consequently, a successful TCP connection or WebSocket handshake does not prove that the RSocket session is established. Conversely, a `SETUP` failure does not necessarily mean TCP or WebSocket could not connect; the transport may have opened while the RSocket session was rejected due to incompatible protocol configuration or initialization data.
 
-## 5. Backpressure của RSocket và flow control của TCP
+## 5. RSocket Backpressure and TCP Flow Control
 
-Hai lớp đều có cơ chế điều tiết dữ liệu, nhưng chúng bảo vệ những phạm vi khác nhau.
+Both layers have data regulation mechanisms, but they protect different scopes.
 
-**TCP flow control** điều tiết lượng byte có thể gửi dựa trên khả năng nhận của đầu cuối TCP. Nó vận hành ở mức byte stream và cửa sổ nhận. TCP congestion control cũng điều chỉnh tốc độ gửi dựa trên tình trạng tắc nghẽn mạng.
+**TCP flow control** regulates the amount of bytes that can be sent based on the receiving capacity of the TCP endpoint. It operates at the byte-stream and receive-window level. TCP congestion control also adjusts the sending rate based on network congestion.
 
-**RSocket flow control** điều tiết nhu cầu payload trên từng stream. Bên nhận gửi `REQUEST_N` để cho biết muốn nhận thêm bao nhiêu payload. Nhờ đó, một stream có thể được tiêu thụ theo tốc độ phù hợp với ứng dụng, ngay cả khi connection còn mang nhiều stream khác.
+**RSocket flow control** regulates payload demand per stream. The receiver sends `REQUEST_N` to indicate how many additional payloads it wants to receive. This allows a stream to be consumed at a pace appropriate for the application, even when the connection carries many other streams.
 
 ```mermaid
 flowchart TB
-    APP[Consumer của ứng dụng] --> DEMAND[Nhu cầu payload trên stream]
-    DEMAND --> RS[ RSocket flow control<br/>REQUEST_N theo stream ]
-    RS --> FRAMES[Các RSocket frame]
-    FRAMES --> TCP[TCP flow control<br/>cửa sổ byte và congestion control]
-    TCP --> NET[Mạng]
+    APP[Application Consumer] --> DEMAND[Per-stream payload demand]
+    DEMAND --> RS[RSocket flow control<br/>per-stream REQUEST_N]
+    RS --> FRAMES[RSocket frames]
+    FRAMES --> TCP[TCP flow control<br/>byte window and congestion control]
+    TCP --> NET[Network]
 ```
 
-Ví dụ, client đang theo dõi số đo của thiết bị bằng `Flux<Reading>`. Client xử lý chậm nên chỉ yêu cầu thêm một lượng nhỏ payload. RSocket flow control giới hạn số payload server được phép phát trên stream đó. TCP tiếp tục quản lý lượng byte có thể đi qua kết nối. Hai cơ chế bổ sung cho nhau; TCP flow control không thay thế backpressure ở mức stream của RSocket.
+For example, a client is monitoring device readings via `Flux<Reading>`. The client processes slowly and only requests a small number of additional payloads. RSocket flow control limits how many payloads the server is allowed to emit on that stream. TCP continues managing the amount of bytes flowing through the connection. The two mechanisms complement each other; TCP flow control does not replace RSocket's stream-level backpressure.
 
-Với WebSocket, dữ liệu vẫn thường chạy trên TCP ở bên dưới. Vì thế, flow control của TCP vẫn tồn tại, đồng thời RSocket tiếp tục điều tiết payload theo stream. Khi xây dựng ứng dụng reactive, cần giữ publisher có khả năng backpressure và tránh nạp toàn bộ dữ liệu vào bộ nhớ trước khi phát.
+With WebSocket, data still typically runs over TCP underneath. Thus, TCP flow control still applies while RSocket continues regulating payloads per stream. When building reactive applications, preserve backpressure-capable publishers and avoid loading all data into memory before emitting.
 
-## 6. Bảo mật ở đúng ranh giới
+## 6. Security at the Right Boundary
 
-Bảo mật có thể xuất hiện ở nhiều lớp. Cần xác định mỗi cơ chế bảo vệ điều gì và nó được áp dụng ở đoạn kết nối nào.
+Security can appear at multiple layers. It is important to identify what each mechanism protects and which segment of the connection it applies to.
 
-### TLS bảo vệ transport channel
+### TLS Protects the Transport Channel
 
-TLS mã hóa dữ liệu trên một kênh truyền và xác thực danh tính endpoint theo cấu hình chứng thư. Với RSocket over TCP, có thể thiết lập TLS trên TCP. Với WebSocket, `wss://` sử dụng TLS để bảo vệ kết nối WebSocket. TLS giúp bảo vệ frame RSocket khi chúng đi qua đoạn kênh được mã hóa, nhưng không tự quyết định người dùng được phép gọi route nghiệp vụ nào.
+TLS encrypts data on a transport channel and authenticates endpoint identity according to certificate configuration. With RSocket over TCP, TLS can be configured over TCP. With WebSocket, `wss://` uses TLS to protect the WebSocket connection. TLS protects RSocket frames as they traverse the encrypted channel segment, but it does not determine which business routes a user is allowed to invoke.
 
-Nếu TLS kết thúc tại reverse proxy hoặc load balancer, đoạn kết nối từ proxy tới backend cần được xem xét riêng. Mã hóa từ client tới proxy không tự động mã hóa đoạn proxy tới server. Hãy xác định rõ nơi kết thúc TLS, cách xác thực backend và chính sách tin cậy giữa các hop.
+If TLS terminates at a reverse proxy or load balancer, the connection segment from the proxy to the backend must be evaluated separately. Encrypting client-to-proxy does not automatically encrypt proxy-to-server. Clearly define where TLS terminates, how backends are authenticated, and the trust policy between hops.
 
-### Xác thực và phân quyền ở lớp ứng dụng
+### Authentication and Authorization at the Application Layer
 
-RSocket có thể mang thông tin xác thực trong setup payload hoặc metadata của request, tùy cơ chế bảo mật được triển khai. Server xác thực danh tính và kiểm tra quyền truy cập theo người dùng, service, route và dữ liệu. Với WebSocket, hệ thống cũng có thể xác thực ở HTTP handshake; đây là điểm kiểm tra bổ sung ở giai đoạn mở transport, khác với metadata xác thực trong tương tác RSocket.
+RSocket can carry credentials in the setup payload or in request metadata, depending on the implemented security mechanism. The server authenticates identity and checks access permissions by user, service, route, and data. With WebSocket, the system can also authenticate during the HTTP handshake; this is an additional check when opening the transport, distinct from authentication metadata inside RSocket interactions.
 
-| Cơ chế | Bảo vệ hoặc quyết định điều gì? | Ví dụ |
+| Mechanism | What Does It Protect or Decide? | Example |
 |---|---|---|
-| TLS | Bảo mật kênh truyền và danh tính endpoint theo chứng thư | `wss://`, TLS trên TCP, mTLS |
-| Xác thực ở handshake WebSocket | Ai được phép mở endpoint WebSocket | Cookie phiên, token trong cơ chế handshake phù hợp |
-| Xác thực RSocket | Danh tính gắn với phiên hoặc request RSocket | Setup payload hoặc authentication metadata |
-| Phân quyền nghiệp vụ | Danh tính được phép thực hiện hành động nào | Chỉ thiết bị thuộc tenant hiện tại mới được đọc số đo |
+| TLS | Channel confidentiality and endpoint identity via certificates | `wss://`, TLS over TCP, mTLS |
+| WebSocket handshake authentication | Who is allowed to open the WebSocket endpoint | Session cookie, token in an appropriate handshake mechanism |
+| RSocket authentication | Identity attached to the RSocket session or request | Setup payload or authentication metadata |
+| Business authorization | Which actions an identity is permitted to perform | Only devices belonging to the current tenant can have readings read |
 
-Không nên coi route là bí mật hoặc dùng route thay cho xác thực. Cũng không nên đặt token nhạy cảm trong query string URL vì URL có thể xuất hiện trong log, lịch sử trình duyệt hoặc hệ thống quan sát. Hãy dùng cơ chế xác thực được hỗ trợ bởi client, server và hạ tầng của ứng dụng.
+Do not treat route names as secrets or use routes in place of authentication. Also avoid placing sensitive tokens in the URL query string because URLs can appear in logs, browser history, and observability systems. Use authentication mechanisms supported by the application's client, server, and infrastructure.
 
-## 7. Proxy, gateway và định tuyến mạng
+## 7. Proxies, Gateways, and Network Routing
 
-Transport ảnh hưởng trực tiếp đến cách hạ tầng trung gian nhìn thấy kết nối:
+The transport directly affects how intermediary infrastructure sees the connection:
 
-- **TCP proxy hoặc load balancer lớp 4** có thể chuyển tiếp TCP connection tới backend. Nếu proxy chỉ hoạt động ở lớp transport, nó thường không hiểu route hay stream ID bên trong RSocket.
-- **HTTP reverse proxy hoặc gateway** có thể tiếp nhận WebSocket handshake và chuyển tiếp kết nối sau Upgrade. Cần bật WebSocket, cho phép kết nối lâu dài và cấu hình timeout phù hợp với phiên realtime.
-- **RSocket-aware gateway** có thể hiểu giao thức và áp dụng chính sách ở cấp stream hoặc route, nhưng cần hỗ trợ đúng phiên bản và tính năng giao thức được dùng.
+- **Layer-4 TCP proxies or load balancers** can forward TCP connections to backends. If the proxy only operates at the transport layer, it usually does not understand routes or stream IDs inside RSocket.
+- **HTTP reverse proxies or gateways** can accept the WebSocket handshake and forward the connection after Upgrade. WebSocket must be enabled, long-lived connections permitted, and timeouts configured appropriately for realtime sessions.
+- **RSocket-aware gateways** can understand the protocol and apply policies at the stream or route level, but must support the exact protocol version and features in use.
 
-Vì một connection có thể mang nhiều stream, không nên giả định mỗi request RSocket tạo một HTTP request độc lập mà reverse proxy có thể phân phối lại. Khi connection đã được mở, các stream trên connection đó thường tiếp tục đi qua cùng đường kết nối tới backend tương ứng.
+Because a single connection can carry many streams, do not assume each RSocket request creates an independent HTTP request that a reverse proxy can redistribute. Once a connection is open, streams on that connection typically continue traveling over the same connection path to the corresponding backend.
 
-Khi thiết kế triển khai, hãy xác định:
+When designing a deployment, verify:
 
-1. Proxy có hỗ trợ TCP passthrough hoặc WebSocket Upgrade đúng transport không?
-2. Timeout idle và giới hạn thời gian kết nối có phù hợp với stream dài không?
-3. TLS kết thúc ở đâu và đoạn proxy tới backend có cần mã hóa tiếp không?
-4. Health check kiểm tra transport, RSocket session hay trạng thái nghiệp vụ?
-5. Khi backend bị thay thế, client cần reconnect hay hệ thống có cơ chế resume được cấu hình đầy đủ?
+1. Does the proxy support TCP passthrough or WebSocket Upgrade matching the transport?
+2. Are idle timeouts and connection duration limits suitable for long-lived streams?
+3. Where does TLS terminate, and does the proxy-to-backend segment need further encryption?
+4. Do health checks verify the transport, the RSocket session, or business status?
+5. When a backend instance is replaced, does the client need to reconnect or is the resume mechanism fully configured?
 
-## 8. Cấu hình TCP và WebSocket trong Spring Boot
+## 8. Configuring TCP and WebSocket in Spring Boot
 
-Spring Boot cho phép chọn transport ở cấu hình server. Ví dụ sau minh họa hai cách triển khai riêng; trong một cấu hình server cụ thể, chọn transport phù hợp với hạ tầng đang dùng.
+Spring Boot lets you select the transport in server configuration. The following examples show two separate deployment configurations; in a specific server configuration, choose the transport suited to your infrastructure.
 
-### Server sử dụng TCP
+### Server Using TCP
 
 ```yaml
 spring:
@@ -217,9 +217,9 @@ spring:
       port: 7000
 ```
 
-Server lắng nghe TCP port `7000`. Client kết nối bằng host và port.
+The server listens on TCP port `7000`. Clients connect using host and port.
 
-### Server sử dụng WebSocket
+### Server Using WebSocket
 
 ```yaml
 spring:
@@ -230,23 +230,23 @@ spring:
       port: 8080
 ```
 
-Server công bố endpoint WebSocket tại path `/rsocket` trên cổng `8080` (địa chỉ thực tế còn phụ thuộc cấu hình web server và môi trường triển khai). Client sử dụng URI `ws://host:8080/rsocket` hoặc `wss://...` khi có TLS.
+The server exposes the WebSocket endpoint at path `/rsocket` on port `8080` (actual binding also depends on web server configuration and deployment environment). Clients use the URI `ws://host:8080/rsocket`, or `wss://...` when TLS is enabled.
 
-### Client: chỉ thay cách mở transport
+### Client: Only Change How the Transport Is Opened
 
-Với `RSocketRequester`, phần gọi route và xử lý payload có thể giữ nguyên. Thay đổi chính là cách tạo requester:
+With `RSocketRequester`, route calls and payload handling can stay the same. The main change is how the requester is created:
 
 ```java
-// Kết nối qua TCP
+// Connect via TCP
 RSocketRequester tcpRequester = RSocketRequester.builder()
         .tcp("localhost", 7000);
 
-// Kết nối qua WebSocket
+// Connect via WebSocket
 RSocketRequester websocketRequester = RSocketRequester.builder()
         .websocket(URI.create("ws://localhost:8080/rsocket"));
 ```
 
-Sau khi có requester, cùng một request có thể được viết theo cùng interaction model:
+Once you have a requester, the same request can be written using the same interaction model:
 
 ```java
 Mono<DeviceStatus> status = requester
@@ -255,9 +255,9 @@ Mono<DeviceStatus> status = requester
         .retrieveMono(DeviceStatus.class);
 ```
 
-Biến `requester` trong ví dụ cuối có thể là requester được tạo bằng TCP hoặc WebSocket. Route, kiểu payload và ý nghĩa request-response không phụ thuộc vào transport.
+The `requester` variable in the last example can be either a TCP-created or WebSocket-created requester. The route, payload types, and request-response semantics do not depend on the transport.
 
-### Handler phía server không cần biết transport
+### Server Handler Does Not Need to Know the Transport
 
 ```java
 @Controller
@@ -276,57 +276,57 @@ public class DeviceController {
 }
 ```
 
-Handler xử lý route và payload của RSocket. Nó không cần tự đọc TCP packet hoặc WebSocket frame. Transport adapter cùng runtime RSocket đảm nhiệm việc chuyển đổi dữ liệu giữa giao thức và kênh truyền.
+The handler processes RSocket routes and payloads. It does not need to read TCP packets or WebSocket frames directly. The transport adapter and RSocket runtime convert data between the protocol and the transport channel.
 
-Các ví dụ trên giả định ứng dụng đã có dependency, codec và cấu hình bảo mật cần thiết. Khi triển khai thực tế, hãy kiểm tra phiên bản Spring Boot/Spring Framework đang dùng vì API builder và các tùy chọn cấu hình có thể khác giữa các phiên bản.
+The examples above assume the application already has the required dependencies, codecs, and security configuration. In real implementations, verify the exact Spring Boot/Spring Framework version in use, as builder APIs and configuration options may differ across versions.
 
-## 9. Lỗi xảy ra ở lớp nào?
+## 9. Which Layer Did the Error Occur At?
 
-Phân biệt transport với RSocket protocol giúp khoanh vùng lỗi nhanh hơn:
+Distinguishing the transport from the RSocket protocol helps isolate failures faster:
 
-| Triệu chứng | Lớp cần kiểm tra trước | Ví dụ nguyên nhân |
+| Symptom | Layer to Check First | Example Causes |
 |---|---|---|
-| Không mở được socket | Mạng và TCP transport | Sai host/port, firewall, backend không lắng nghe |
-| WebSocket handshake trả lỗi | HTTP/WebSocket transport | Sai path, thiếu Upgrade header, proxy chưa bật WebSocket, xác thực handshake thất bại |
-| Transport đã mở nhưng RSocket setup thất bại | RSocket session/protocol | MIME type hoặc thông tin setup không tương thích, server từ chối phiên |
-| Kết nối và setup thành công nhưng không tìm thấy handler | Routing ở lớp RSocket/ứng dụng | Route metadata không khớp `@MessageMapping` |
-| Một stream báo lỗi trong khi stream khác vẫn chạy | Stream và ứng dụng | Lỗi nghiệp vụ, lỗi giải mã payload hoặc lỗi handler của stream đó |
-| Tất cả stream trên cùng connection cùng bị gián đoạn | Transport connection hoặc phiên RSocket | TCP bị reset, WebSocket đóng, proxy timeout hoặc server đóng connection |
-| Stream dài bị chậm hoặc dừng phát dữ liệu | RSocket flow control và ứng dụng | Không cấp thêm nhu cầu, consumer chậm, publisher bị lỗi hoặc bị hủy |
+| Cannot open socket | Network and TCP transport | Wrong host/port, firewall, backend not listening |
+| WebSocket handshake returns an error | HTTP/WebSocket transport | Wrong path, missing Upgrade header, proxy without WebSocket enabled, handshake auth failure |
+| Transport opened but RSocket setup fails | RSocket session/protocol | Incompatible MIME types or setup info, server rejected session |
+| Connection and setup succeed but handler not found | RSocket/application routing | Route metadata does not match `@MessageMapping` |
+| One stream errors while other streams keep running | Stream and application | Business error, payload decoding error, or handler error on that stream |
+| All streams on the same connection drop together | Transport connection or RSocket session | TCP reset, WebSocket closed, proxy timeout, or server closed connection |
+| Long-lived stream slows down or stops emitting data | RSocket flow control and application | No further demand granted, slow consumer, publisher errored or cancelled |
 
-### Reconnect không đồng nghĩa với resume
+### Reconnect Does Not Mean Resume
 
-Khi TCP connection hoặc WebSocket bị đóng, các stream đang chạy trên connection đó bị ảnh hưởng. Ứng dụng có thể mở một transport connection mới và thiết lập RSocket session mới; đó là reconnect. Những stream cũ không tự động chuyển sang connection mới.
+When a TCP or WebSocket connection closes, the streams running on that connection are affected. The application can open a new transport connection and establish a new RSocket session; that is a reconnect. Old streams do not automatically migrate to the new connection.
 
-RSocket có cơ chế resume cho các triển khai hỗ trợ và đã cấu hình phù hợp. Cơ chế này cần trạng thái phiên và khả năng lưu/đối chiếu dữ liệu giao thức ở hai phía; không thể giả định rằng chỉ bật TCP hay WebSocket là có resume. Nếu ứng dụng retry một request sau reconnect, hãy xem xét idempotency, mã định danh thao tác và khả năng server đã thực hiện request trước khi connection mất.
+RSocket provides a resume mechanism for implementations that support and properly configure it. This mechanism requires session state and protocol frame buffering/reconciliation on both sides; you cannot assume that merely using TCP or WebSocket provides resume. If the application retries a request after reconnecting, consider idempotency, operation identifiers, and the possibility that the server already executed the request before the connection dropped.
 
-## 10. Kiểm thử ranh giới giữa protocol và transport
+## 10. Testing the Boundary Between Protocol and Transport
 
-Để xác minh ứng dụng không phụ thuộc nhầm vào một transport cụ thể, có thể tổ chức kiểm thử theo các lớp:
+To verify that the application does not inadvertently depend on a specific transport, tests can be organized by layer:
 
-1. **Kiểm thử handler**: gọi handler hoặc service với payload nghiệp vụ và xác minh kết quả `Mono`/`Flux`.
-2. **Kiểm thử RSocket protocol**: xác minh route, interaction model, metadata, lỗi stream, cancellation và backpressure.
-3. **Kiểm thử transport TCP**: mở client tới port TCP, xác minh setup, request và việc đóng connection.
-4. **Kiểm thử transport WebSocket**: thực hiện HTTP Upgrade tới đúng path, sau đó xác minh cùng request RSocket hoạt động qua message nhị phân.
-5. **Kiểm thử bảo mật và hạ tầng**: kiểm tra chứng thư TLS, xác thực, proxy timeout, kết nối lâu dài và hành vi khi mạng bị ngắt.
+1. **Handler tests**: call handlers or services with business payloads and verify `Mono`/`Flux` outcomes.
+2. **RSocket protocol tests**: verify routing, interaction models, metadata, stream errors, cancellation, and backpressure.
+3. **TCP transport tests**: connect a client to the TCP port and verify setup, requests, and connection closure.
+4. **WebSocket transport tests**: perform an HTTP Upgrade to the right path, then verify the same RSocket requests work over binary messages.
+5. **Security and infrastructure tests**: check TLS certificates, authentication, proxy timeouts, long-lived connections, and behavior on network disconnection.
 
-Một bộ kiểm thử tích hợp có thể chạy cùng một kịch bản nghiệp vụ qua cả TCP và WebSocket. Nếu kết quả hoặc semantics của request khác nhau, cần kiểm tra cấu hình transport adapter, codec, metadata và phiên bản thư viện. Việc so sánh cũng nên ghi nhận độ trễ, thông lượng, mức sử dụng bộ nhớ và số lượng kết nối trong điều kiện tải tương đương.
+An integration test suite can run the same business scenario over both TCP and WebSocket. If request results or semantics differ, inspect the transport adapter configuration, codecs, metadata, and library versions. Comparisons should also record latency, throughput, memory usage, and connection counts under equivalent load conditions.
 
-## 11. Quy trình chọn transport
+## 11. Transport Selection Process
 
-Khi bắt đầu một tích hợp RSocket, hãy lần lượt trả lời các câu hỏi sau:
+When starting an RSocket integration, answer the following questions in order:
 
-| Câu hỏi | Gợi ý lựa chọn |
+| Question | Suggested Choice |
 |---|---|
-| Client có chạy trong trình duyệt không? | WebSocket thường là lựa chọn phù hợp hơn vì trình duyệt hỗ trợ WebSocket trực tiếp |
-| Các service có thể mở TCP connection trực tiếp không? | Cân nhắc TCP để giao tiếp service-to-service |
-| Hạ tầng chỉ cho phép HTTP/HTTPS và đã hỗ trợ Upgrade? | Cân nhắc WebSocket, xác minh proxy và timeout |
-| Cần xác thực ở lúc mở kênh hay theo từng request? | Chọn cơ chế handshake, RSocket authentication metadata hoặc kết hợp theo chính sách bảo mật |
-| Có stream chạy lâu? | Kiểm tra timeout, keepalive, khả năng reconnect/resume và giám sát connection |
-| Có yêu cầu độ trễ hoặc thông lượng nghiêm ngặt? | Benchmark trên hạ tầng thực tế với payload và số stream đại diện |
+| Does the client run in a browser? | WebSocket is usually more suitable because browsers support WebSocket natively |
+| Can services open direct TCP connections? | Consider TCP for service-to-service communication |
+| Does infrastructure only allow HTTP/HTTPS and already support Upgrade? | Consider WebSocket, verifying proxies and timeouts |
+| Is authentication needed at channel open or per request? | Choose handshake mechanism, RSocket authentication metadata, or a combination per security policy |
+| Are there long-running streams? | Check timeouts, keepalive, reconnect/resume capability, and connection monitoring |
+| Are there strict latency or throughput requirements? | Benchmark on real infrastructure with representative payloads and stream counts |
 
-Hãy giữ phần xử lý nghiệp vụ độc lập với transport khi có thể. Cách tổ chức này cho phép thay đổi TCP sang WebSocket (hoặc ngược lại) bằng cấu hình và điểm tạo requester/server, trong khi route, payload và interaction model vẫn nhất quán.
+Keep business logic independent of the transport whenever possible. This structure lets you switch from TCP to WebSocket (or vice versa) through configuration and requester/server setup points while keeping routes, payloads, and interaction models consistent.
 
-## Kết luận
+## Conclusion
 
-RSocket application protocol định nghĩa ý nghĩa của tương tác: stream, stream ID, frame, payload, metadata, flow control và tín hiệu vòng đời. TCP hoặc WebSocket định nghĩa cách mở kênh và vận chuyển các frame đó. TCP cung cấp byte stream cần framing độ dài; WebSocket cung cấp message hai chiều sau HTTP Upgrade. TLS bảo vệ kênh truyền, còn xác thực và phân quyền RSocket/ứng dụng quyết định ai được phép thực hiện tương tác nào. Khi giữ rõ ranh giới này, việc chọn transport, cấu hình Spring Boot, triển khai proxy và xử lý sự cố sẽ có cơ sở hơn.
+The RSocket application protocol defines the semantics of interactions: streams, stream IDs, frames, payloads, metadata, flow control, and lifecycle signals. TCP or WebSocket defines how the channel is opened and how those frames are transported. TCP provides a byte stream requiring length framing; WebSocket provides bidirectional messages after an HTTP Upgrade. TLS protects the transport channel, while RSocket/application authentication and authorization decide who is allowed to perform which interactions. Maintaining a clear boundary makes transport selection, Spring Boot configuration, proxy deployment, and troubleshooting well-grounded.

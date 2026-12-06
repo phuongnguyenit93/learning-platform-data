@@ -1,78 +1,78 @@
-# Chuẩn bị image Java chạy bằng người dùng không đặc quyền
+# Preparing a Java Image Running as a Non-Privileged User
 
-## Mục tiêu
+## Objective
 
-Trong chương **Ứng dụng Java**, một ứng dụng chạy được ở máy phát triển chưa đủ để triển khai an toàn lên Kubernetes. Image cần chứa đúng Java runtime, file JAR có thể thực thi, các tệp có quyền truy cập phù hợp và cấu hình cho tiến trình **không chạy với UID 0 (root)**. Khi được đặt vào Pod, image còn phải đáp ứng các ràng buộc về filesystem, bộ nhớ, health check, logging và chính sách bảo mật.
+In the **Java Applications** chapter, an application that runs on a developer machine is not yet ready for safe deployment on Kubernetes. The image must contain the right Java runtime, an executable JAR file, files with appropriate access permissions, and configuration so the process **does not run as UID 0 (root)**. When placed into a Pod, the image must also satisfy constraints regarding the filesystem, memory, health checks, logging, and security policies.
 
-Bài học gắn với phạm vi module Kubernetes: triển khai Pod/Deployment/Service theo **trạng thái mong muốn**, vận hành và khắc phục sự cố workload an toàn. Sau bài, bạn có thể:
+This lesson fits within the scope of the Kubernetes module: deploying Pods/Deployments/Services according to **desired state**, operating, and safely troubleshooting workloads. After this lesson, you will be able to:
 
-- Giải thích vì sao cần user không đặc quyền ở **lớp image** và **lớp Pod securityContext**.
-- Tạo Dockerfile nhiều giai đoạn (*multi-stage*) cho ứng dụng Java, chỉ đưa JRE và artifact cần thiết vào runtime image.
-- Dùng UID/GID số rõ ràng, `COPY --chown` và quyền tệp tối thiểu để chạy ứng dụng không cần root.
-- Kết hợp `runAsNonRoot`, `runAsUser`, `runAsGroup`, `allowPrivilegeEscalation: false`, `capabilities.drop`, `seccompProfile` và `readOnlyRootFilesystem`.
-- Hiểu tương tác của JVM với cgroup memory limit, `JAVA_TOOL_OPTIONS`, thư mục tạm và volume chỉ ghi khi cần.
-- Kiểm chứng image và Pod đang chạy bằng lệnh đọc, xử lý lỗi permission, probe, JAR, startup và OOM.
-- Xây dựng quy trình build → scan → chạy thử → deploy → quan sát → xác minh mà không cấp quyền root để chữa lỗi tùy tiện.
+- Explain why a non-privileged user is needed at both the **image layer** and the **Pod securityContext layer**.
+- Create a multi-stage Dockerfile for a Java application, copying only the JRE and required artifact into the runtime image.
+- Use explicit numeric UID/GID, `COPY --chown`, and least-privilege file permissions to run the application without root.
+- Combine `runAsNonRoot`, `runAsUser`, `runAsGroup`, `allowPrivilegeEscalation: false`, `capabilities.drop`, `seccompProfile`, and `readOnlyRootFilesystem`.
+- Understand how the JVM interacts with cgroup memory limits, `JAVA_TOOL_OPTIONS`, temporary directories, and writable volumes when needed.
+- Verify the image and running Pod with read-only commands, and troubleshoot permission, probe, JAR, startup, and OOM errors.
+- Build a workflow of build -> scan -> local test -> deploy -> observe -> verify without granting root privileges to arbitrarily fix errors.
 
-## 1. Vì sao ứng dụng Java không nên chạy bằng root?
+## 1. Why Should Java Applications Not Run as Root?
 
-Theo mặc định, nhiều base image/container có thể khởi chạy tiến trình dưới UID 0 nếu Dockerfile không khai báo `USER` hoặc nền tảng không áp identity khác. UID 0 trong container **không hoàn toàn đồng nghĩa** với root không hạn chế trên host, vì còn namespaces, capabilities, seccomp và cấu hình runtime. Tuy nhiên, đặc quyền dư thừa có thể làm tăng hậu quả khi ứng dụng bị khai thác, nhất là nếu có mount nhạy cảm, quyền host hoặc cấu hình container lỏng lẻo.
+By default, many base images/containers may start processes under UID 0 if the Dockerfile does not declare `USER` or the platform does not enforce another identity. UID 0 inside a container is **not completely synonymous** with unrestricted root on the host, because namespaces, capabilities, seccomp, and runtime configurations still apply. However, excess privileges can amplify the impact if the application is exploited, especially when sensitive mounts, host permissions, or loose container configurations are present.
 
 ```mermaid
 flowchart LR
-    A["Source Java / Maven"] --> B["Builder image có JDK"]
-    B --> C["JAR đã đóng gói"]
-    C --> D["Runtime image có JRE<br/>UID/GID 10001"]
+    A["Java / Maven Source"] --> B["Builder image with JDK"]
+    B --> C["Packaged JAR"]
+    C --> D["Runtime image with JRE<br/>UID/GID 10001"]
     D --> E["Kubernetes Pod<br/>runAsNonRoot, readonly rootfs"]
-    E --> F["Java process phục vụ<br/>trên cổng 8080"]
+    E --> F["Java process serving<br/>on port 8080"]
 ```
 
-**Defense in depth** có nhiều lớp:
+**Defense in depth** has multiple layers:
 
-| Lớp | Biện pháp | Tác dụng |
+| Layer | Measure | Effect |
 | --- | --- | --- |
-| Build | Multi-stage; chỉ copy artifact cần chạy | Giảm công cụ biên dịch và dữ liệu không cần thiết trong image cuối |
-| Image | `USER 10001:10001` | Thiết lập mặc định tiến trình không chạy dưới root |
-| Filesystem | `COPY --chown`, permission tối thiểu | Không cần root để đọc JAR/cấu hình |
-| Pod | `runAsNonRoot: true`, `runAsUser`, `runAsGroup` | Yêu cầu Kubernetes chạy container với identity phù hợp |
-| Runtime | `allowPrivilegeEscalation: false`, bỏ Linux capabilities | Hạn chế đường tăng đặc quyền bên trong container |
-| Kernel | `seccompProfile: RuntimeDefault` | Giảm tập syscall có thể thực hiện theo profile của runtime |
-| Root filesystem | `readOnlyRootFilesystem: true` | Giảm khả năng ghi thay đổi lên filesystem của image |
-| Mạng và API | NetworkPolicy, ServiceAccount tối thiểu | Hạn chế lateral movement và API quyền rộng |
+| Build | Multi-stage; copy only the runtime artifact | Reduces compilers and unnecessary data in the final image |
+| Image | `USER 10001:10001` | Sets the default process identity to run without root |
+| Filesystem | `COPY --chown`, minimal permissions | Does not need root to read the JAR/configuration |
+| Pod | `runAsNonRoot: true`, `runAsUser`, `runAsGroup` | Requires Kubernetes to run the container with an appropriate identity |
+| Runtime | `allowPrivilegeEscalation: false`, drop Linux capabilities | Restricts privilege escalation paths inside the container |
+| Kernel | `seccompProfile: RuntimeDefault` | Reduces the set of syscalls allowed according to the runtime profile |
+| Root filesystem | `readOnlyRootFilesystem: true` | Reduces the ability to write modifications to the image filesystem |
+| Network and API | NetworkPolicy, minimal ServiceAccount | Limits lateral movement and overly broad API permissions |
 
-**Không có một thuộc tính đơn lẻ nào bảo đảm container “an toàn”.** User không root không ngăn được lỗ hổng trong thư viện, credential bị lộ, image giả mạo hoặc chính ứng dụng bị khai thác. Các biện pháp cần phối hợp với nhau.
+**No single attribute guarantees a "secure" container.** A non-root user does not prevent library vulnerabilities, leaked credentials, forged images, or application-level exploits. Controls must work together.
 
-### Đừng nhầm bốn loại danh tính
+### Do Not Confuse Four Types of Identity
 
-- **User bên trong container:** UID/GID của tiến trình Linux, do Dockerfile `USER` hoặc Pod `securityContext.runAsUser` quyết định.
-- **Kubernetes ServiceAccount:** danh tính để Pod gọi Kubernetes API, được RBAC kiểm soát; nó **không phải** user Linux của tiến trình.
-- **Người dùng CI/registry:** tài khoản đẩy image hoặc chạy pipeline; không quyết định UID của ứng dụng tại runtime.
-- **Cloud/workload identity:** danh tính truy cập dịch vụ cloud, độc lập với việc tiến trình có UID 10001 hay không.
+- **User inside the container:** UID/GID of the Linux process, determined by the Dockerfile `USER` or Pod `securityContext.runAsUser`.
+- **Kubernetes ServiceAccount:** identity used by the Pod to call the Kubernetes API, controlled by RBAC; it is **not** the Linux user of the process.
+- **CI/registry user:** account that pushes images or runs pipelines; does not determine the application UID at runtime.
+- **Cloud/workload identity:** identity for accessing cloud services, independent of whether the process has UID 10001.
 
-Một Java process không root vẫn có thể sở hữu token ServiceAccount với quyền Kubernetes API quá rộng. Nếu ứng dụng không cần gọi Kubernetes API, cân nhắc `automountServiceAccountToken: false` trong Pod spec.
+A non-root Java process can still hold a ServiceAccount token with overly broad Kubernetes API permissions. If the application does not need to call the Kubernetes API, consider setting `automountServiceAccountToken: false` in the Pod spec.
 
-## 2. Chuẩn bị ứng dụng trước khi đóng image
+## 2. Preparing the Application Before Packaging the Image
 
-Một runtime image tốt phụ thuộc vào cách ứng dụng được đóng gói. Với một ứng dụng Java dạng executable JAR (ví dụ Spring Boot), cần xác nhận:
+A good runtime image depends on how the application is packaged. For an executable JAR Java application (such as Spring Boot), verify:
 
-1. **Java version:** bytecode và thư viện tương thích JRE trong runtime image; ví dụ cả build và runtime dùng Java 21.
-2. **JAR thực thi:** file có entry point/manifest và đóng gói dependencies phù hợp. Plain JAR thiếu dependencies có thể không chạy với `java -jar`.
-3. **Cổng HTTP:** ứng dụng lắng nghe cổng không đặc quyền, ví dụ `8080`, trên `0.0.0.0` (không chỉ `127.0.0.1`) nếu cần Service truy cập từ Pod khác.
-4. **Log:** ưu tiên stdout/stderr thay vì bắt buộc ghi vào `/var/log` trong container.
-5. **Config và secrets:** nhận qua environment, ConfigMap/Secret volume hoặc dịch vụ quản lý bí mật, không hardcode vào JAR/image.
-6. **Filesystem:** xác định rõ nơi bắt buộc ghi tạm, cache, upload, heap dump và data lâu dài.
-7. **Health checks:** có endpoint phù hợp cho startup, liveness và readiness nếu ứng dụng cần nhận traffic qua Service.
+1. **Java version:** bytecode and libraries are compatible with the JRE in the runtime image; for example, both build and runtime use Java 21.
+2. **Executable JAR:** the file has an entry point/manifest and packages the required dependencies. A plain JAR missing dependencies may fail to run with `java -jar`.
+3. **HTTP port:** the application listens on a non-privileged port, such as `8080`, on `0.0.0.0` (not just `127.0.0.1`) if Services need to reach it from other Pods.
+4. **Logs:** prefer stdout/stderr rather than requiring writes to `/var/log` inside the container.
+5. **Config and secrets:** received via environment variables, ConfigMap/Secret volumes, or a secret management service, not hardcoded into the JAR/image.
+6. **Filesystem:** clearly identify where temporary writes, caches, uploads, heap dumps, and persistent data must go.
+7. **Health checks:** provide suitable endpoints for startup, liveness, and readiness if the application serves traffic through a Service.
 
-### Cấu hình Maven để artifact có tên ổn định
+### Configuring Maven for a Stable Artifact Name
 
-Ví dụ Dockerfile ở phần sau giả định build tạo `target/app.jar`. Với một dự án Maven đã cấu hình tạo **executable JAR**, có thể đặt tên artifact:
+The Dockerfile example below assumes the build produces `target/app.jar`. For a Maven project configured to build an **executable JAR**, you can set the artifact name:
 
 ```xml
 <build>
     <finalName>app</finalName>
     <plugins>
-        <!-- Với Spring Boot, bảo đảm plugin repackage được cấu hình
-             theo parent/plugin management của dự án. -->
+        <!-- For Spring Boot, ensure the repackage plugin is configured
+             according to the project's parent/plugin management. -->
         <plugin>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-maven-plugin</artifactId>
@@ -81,30 +81,30 @@ Ví dụ Dockerfile ở phần sau giả định build tạo `target/app.jar`. V
 </build>
 ```
 
-Đây là **đoạn cấu hình**, không phải toàn bộ `pom.xml`; dự án cần có dependencies, version/parent hoặc plugin configuration phù hợp. Hãy chạy build của dự án và xác nhận `target/app.jar` thực sự là JAR chạy được, không nhầm với `*-sources.jar`, `*-tests.jar` hoặc JAR không có manifest.
+This is a **configuration snippet**, not a complete `pom.xml`; the project needs appropriate dependencies, version/parent, or plugin configuration. Run the project build and verify that `target/app.jar` is actually a runnable JAR, not confused with `*-sources.jar`, `*-tests.jar`, or a JAR without a manifest.
 
-Nếu dự án dùng Gradle, artifact đa module hoặc Spring Boot layered JAR, cần điều chỉnh đường dẫn `COPY` và build stage thay vì giả định mọi project đều tạo `target/app.jar`.
+If the project uses Gradle, multi-module artifacts, or Spring Boot layered JARs, adjust the `COPY` paths and build stage rather than assuming every project produces `target/app.jar`.
 
-## 3. Dockerfile multi-stage với runtime không root
+## 3. Multi-Stage Dockerfile with a Non-Root Runtime
 
-Ví dụ dưới dùng Maven + Java 21 trong builder và chỉ dùng Java 21 JRE ở runtime. Các image tag được dùng làm **ví dụ cấu trúc**; trong quy trình production phải chọn phiên bản được tổ chức hỗ trợ, rà soát CVE và pin digest theo chính sách cung ứng phần mềm.
+The example below uses Maven + Java 21 in the builder stage and only Java 21 JRE at runtime. The image tags are used as **structural examples**; in production workflows, select versions supported by your organization, scan for CVEs, and pin digests per software supply chain policy.
 
 ```dockerfile
 # Stage 1: build JAR
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 
-# Tận dụng cache dependency, nếu dự án không có cấu trúc khác
+# Leverage dependency cache if the project has no other structure
 COPY pom.xml ./
 RUN mvn -B -ntp dependency:go-offline
 
 COPY src ./src
 RUN mvn -B -ntp package
 
-# Stage 2: runtime image chỉ chứa JRE và artifact
+# Stage 2: runtime image containing only JRE and artifact
 FROM eclipse-temurin:21-jre-jammy AS runtime
 
-# Các lệnh cần root chỉ chạy ở giai đoạn xây image
+# Commands requiring root only run during image build
 RUN groupadd --system --gid 10001 appgroup \
     && useradd --system --uid 10001 --gid 10001 \
        --home-dir /home/app --create-home \
@@ -113,51 +113,51 @@ RUN groupadd --system --gid 10001 appgroup \
 
 WORKDIR /opt/app
 
-# JAR thuộc về người dùng ứng dụng; không dùng chmod 777
+# JAR belongs to the application user; do not use chmod 777
 COPY --from=build --chown=10001:10001 \
      /workspace/target/app.jar /opt/app/app.jar
 
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=65.0 -Djava.io.tmpdir=/tmp"
 
-# Không có đặc quyền root ở runtime
+# No root privileges at runtime
 USER 10001:10001
 
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/opt/app/app.jar"]
 ```
 
-### 3.1. Giải thích từng lựa chọn
+### 3.1. Explaining Each Choice
 
-| Dòng cấu hình | Ý nghĩa | Rủi ro tránh được |
+| Configuration line | Meaning | Risk avoided |
 | --- | --- | --- |
-| `FROM maven:... AS build` | Dùng image có JDK/Maven để biên dịch | Không phải đưa compiler, source và build tool vào image cuối |
-| `FROM eclipse-temurin:21-jre-jammy` | Runtime chứa Java để chạy JAR | Giảm những thành phần không cần cho runtime so với JDK build image |
-| `groupadd`/`useradd` | Tạo định danh Unix với UID/GID cố định | Dễ kiểm chứng, ổn định khi chạy với Kubernetes |
-| `COPY --chown=10001:10001` | JAR thuộc user/group ứng dụng | Tránh phải dùng root hoặc `chmod 777` mới truy cập được artifact |
-| `WORKDIR /opt/app` | Đường dẫn làm việc cố định | Không phụ thuộc thư mục hiện hành tùy runtime |
-| `USER 10001:10001` | Chọn user không root ở image | Tránh tiến trình mặc định chạy UID 0 |
-| `ENTRYPOINT ["java", ...]` | Chạy Java trực tiếp bằng exec form | Hỗ trợ truyền tín hiệu dừng tới tiến trình Java tốt hơn so với shell wrapper không `exec` |
-| `EXPOSE 8080` | Metadata mô tả cổng ứng dụng | **Không** tự mở cổng hoặc bắt buộc ứng dụng lắng nghe 8080 |
+| `FROM maven:... AS build` | Uses an image with JDK/Maven to compile | Avoids putting compilers, source code, and build tools into the final image |
+| `FROM eclipse-temurin:21-jre-jammy` | Runtime containing Java to execute the JAR | Reduces components unnecessary for runtime compared to the JDK build image |
+| `groupadd`/`useradd` | Creates a Unix identity with fixed UID/GID | Easy to verify and stable when running with Kubernetes |
+| `COPY --chown=10001:10001` | JAR is owned by the application user/group | Avoids needing root or `chmod 777` to access the artifact |
+| `WORKDIR /opt/app` | Fixed working directory | Does not depend on an arbitrary runtime current directory |
+| `USER 10001:10001` | Selects a non-root user in the image | Prevents the process from defaulting to UID 0 |
+| `ENTRYPOINT ["java", ...]` | Runs Java directly using exec form | Better propagation of stop signals to the Java process compared to a shell wrapper without `exec` |
+| `EXPOSE 8080` | Metadata describing the application port | Does **not** automatically open a port or force the application to listen on 8080 |
 
-Các lệnh `RUN` trong Dockerfile được thực thi ở thời điểm **build image**, trước khi chỉ thị `USER` đổi danh tính runtime. Điều đó không mâu thuẫn với yêu cầu “ứng dụng chạy không root”; quan trọng là **tiến trình cuối khi container start** và việc không cần root để hoạt động.
+`RUN` instructions in the Dockerfile execute at **image build time**, before the `USER` instruction switches the runtime identity. This does not contradict the requirement that "the application runs without root"; what matters is the **final process when the container starts** and that it does not need root to operate.
 
-**Lưu ý:** builder ví dụ chỉ copy `pom.xml` và `src`. Dự án nhiều module, Maven wrapper, `.mvn`, resource sinh động hoặc private repository sẽ cần Dockerfile tương ứng. Không thêm credential repository trực tiếp bằng `ARG` hoặc `ENV` vì chúng có thể xuất hiện trong lịch sử build/image; dùng cơ chế secrets an toàn của hệ thống build.
+**Note:** the example builder only copies `pom.xml` and `src`. Multi-module projects, Maven wrapper, `.mvn`, dynamically generated resources, or private repositories will need an adjusted Dockerfile. Do not pass repository credentials directly via `ARG` or `ENV` because they can appear in build/image history; use your build system's secure secrets mechanism.
 
-### 3.2. Tại sao UID/GID số có ích?
+### 3.2. Why Are Numeric UID/GID Useful?
 
-Dockerfile có thể ghi `USER appuser`, nhưng khi Pod bật `runAsNonRoot: true`, kubelet cần xác minh rằng tiến trình không chạy UID 0. Một số tổ hợp runtime/image sử dụng tên user mà Kubernetes không xác định được thành numeric UID, gây lỗi kiểm tra. Dùng UID số rõ ràng trong image và/hoặc `runAsUser` giúp tránh nhầm lẫn.
+A Dockerfile can specify `USER appuser`, but when a Pod enables `runAsNonRoot: true`, kubelet must verify that the process does not run as UID 0. Some runtime/image combinations use a username that Kubernetes cannot resolve to a numeric UID, causing a check failure. Using an explicit numeric UID in the image and/or `runAsUser` avoids ambiguity.
 
-UID `10001` chỉ là ví dụ; tổ chức có thể quy định dải UID riêng hoặc nền tảng chạy **UID ngẫu nhiên**. Với nền tảng buộc random UID (ví dụ một số cấu hình OpenShift), cần chuẩn bị filesystem và group permission tương thích, không ép một UID cứng nếu trái chính sách.
+UID `10001` is only an example; an organization may specify its own UID range or the platform may assign a **random UID**. On platforms that enforce random UIDs (such as some OpenShift configurations), prepare compatible filesystem and group permissions rather than hardcoding a UID that violates policy.
 
-Không nên đặt `chmod -R 777 /opt/app` để khắc phục lỗi quyền: nó mở ghi cho mọi user trong container và làm suy yếu tách biệt. Với một JAR chỉ cần đọc, quyền file thông thường `0644` và thư mục `0755` thường đủ; ownership đúng giúp phần nào dễ kiểm soát hơn.
+Do not set `chmod -R 777 /opt/app` to fix permission errors: it opens write access to every user in the container and weakens isolation. For a JAR that only needs read access, standard file permissions `0644` and directory permissions `0755` are usually sufficient; proper ownership also makes control easier.
 
-## 4. Giảm kích thước và bề mặt tấn công image
+## 4. Reducing Image Size and Attack Surface
 
-**Multi-stage** là điểm khởi đầu, không phải toàn bộ an toàn supply chain.
+**Multi-stage** is a starting point, not the entirety of supply chain security.
 
-### 4.1. Không đưa dữ liệu build vào image cuối
+### 4.1. Keep Build Data Out of the Final Image
 
-Dùng `.dockerignore` để giảm build context. Ví dụ:
+Use `.dockerignore` to shrink the build context. For example:
 
 ```gitignore
 .git
@@ -171,50 +171,50 @@ build
 .DS_Store
 ```
 
-Không ignore `pom.xml`/`src` vì builder cần chúng. `.dockerignore` giảm nội dung gửi tới builder; secret quản lý trong môi trường CI vẫn cần cơ chế bảo vệ riêng.
+Do not ignore `pom.xml`/`src` because the builder needs them. `.dockerignore` reduces what is sent to the builder; secrets managed in CI environments still require dedicated protection mechanisms.
 
-### 4.2. Pin base image và scan
+### 4.2. Pin Base Images and Scan
 
-Trong production, thay tag biến động bằng digest đã được kiểm chứng, theo cú pháp minh họa:
+In production, replace mutable tags with verified digests, as illustrated below:
 
 ```dockerfile
-FROM eclipse-temurin:21-jre-jammy@sha256:<digest-duoc-kiem-chung>
+FROM eclipse-temurin:21-jre-jammy@sha256:<verified-digest>
 ```
 
-`<digest-duoc-kiem-chung>` là **placeholder**, không phải digest hợp lệ. Digest có thể khác theo kiến trúc và manifest; CI phải kiểm tra artifact phù hợp nền tảng đích. Lưu dấu vết build, SBOM, scan lỗ hổng và xác minh provenance/chữ ký image theo chính sách. Cập nhật base image theo quy trình thay đổi, kiểm thử regression và rollout, không coi pin digest là lý do để bỏ cập nhật bảo mật.
+`<verified-digest>` is a **placeholder**, not a valid digest. Digests can vary by architecture and manifest; CI must verify that the artifact matches the target platform. Retain build provenance, SBOMs, vulnerability scans, and verify image provenance/signatures per policy. Update base images through change management, regression testing, and controlled rollouts—do not treat digest pinning as a reason to skip security updates.
 
-### 4.3. JRE, jlink và distroless
+### 4.3. JRE, jlink, and Distroless
 
-Có thể dùng JRE tối giản, runtime được tạo bằng `jlink` hoặc image distroless để giảm thành phần. Nhưng:
+You can use a minimal JRE, a runtime built with `jlink`, or a distroless image to reduce components. However:
 
-- `jlink` cần đủ module JDK được ứng dụng sử dụng; thiếu module có thể chỉ lộ khi chạy một tính năng cụ thể.
-- Distroless có thể **không có shell, `id`, `ps` hoặc package manager**; `kubectl exec -- sh` sẽ không chạy. Đó không phải dấu hiệu Pod lỗi.
-- Các cơ chế debug phải dựa vào metrics, logs, ephemeral debug container theo quyền được phép, hoặc một bản image debug riêng.
-- Image ít package hơn không bảo đảm không có CVE hoặc an toàn cấu hình.
+- `jlink` requires all JDK modules used by the application; missing modules may only surface when exercising a specific feature.
+- Distroless images may **lack a shell, `id`, `ps`, or package manager**; `kubectl exec -- sh` will not run. That is not a sign of a broken Pod.
+- Debugging must rely on metrics, logs, ephemeral debug containers where permitted, or a separate debug image build.
+- Fewer packages in an image do not guarantee zero CVEs or secure configuration.
 
-Chọn chiến lược runtime theo nhu cầu bảo trì thực tế, không chỉ theo kích thước MB.
+Choose a runtime strategy based on actual maintenance needs, not just megabyte size.
 
-## 5. Filesystem: quyền đọc, quyền ghi và dữ liệu tạm của JVM
+## 5. Filesystem: Read Permissions, Write Permissions, and JVM Temporary Data
 
-Khi chuyển sang non-root, lỗi phổ biến nhất không phải Java không khởi động được, mà là ứng dụng cố **ghi vào đường dẫn thuộc root**:
+When switching to non-root, the most common error is not that Java fails to start, but that the application tries to **write to a root-owned path**:
 
-| Đường dẫn/hoạt động | Nhu cầu thực tế | Hướng chuẩn bị |
+| Path/Activity | Actual Need | Preparation Approach |
 | --- | --- | --- |
-| `/opt/app/app.jar` | Đọc file JAR | `COPY --chown`, không cần quyền ghi |
-| `/tmp` | File tạm của Java, Tomcat, upload multipart, thư viện native | Cấp writable volume/tmpfs nếu root filesystem read-only |
-| `/var/log/...` | Một số thư viện muốn ghi log file | Ưu tiên stdout/stderr; nếu cần file, mount volume có quyền ghi |
-| `/home/app` hoặc `$HOME` | Thư viện ghi cache/user preferences | Tách vùng cache vào writable volume hoặc chỉnh ứng dụng |
-| Heap dump và JFR output | Phân tích sự cố JVM | Chọn volume/path được cấp phép, có giới hạn dung lượng và chính sách bảo vệ |
-| Persistent business data | Dữ liệu cần giữ qua lần tạo lại Pod | Dùng PVC/object storage/DB phù hợp, không ghi vào writable layer của image |
-| `/etc`, `/usr` | Thường chỉ cần đọc | Không cấp quyền ghi tùy tiện; config thay đổi nên qua volume/env |
+| `/opt/app/app.jar` | Read the JAR file | `COPY --chown`, no write permission needed |
+| `/tmp` | Temporary files for Java, Tomcat, multipart uploads, native libraries | Provide a writable volume/tmpfs if root filesystem is read-only |
+| `/var/log/...` | Some libraries want to write log files | Prefer stdout/stderr; if a file is required, mount a writable volume |
+| `/home/app` or `$HOME` | Libraries writing cache/user preferences | Separate cache area into a writable volume or adjust app config |
+| Heap dump and JFR output | JVM incident analysis | Choose an authorized volume/path with size limits and protection policy |
+| Persistent business data | Data that must survive Pod recreation | Use PVC/object storage/DB appropriately, do not write to the image writable layer |
+| `/etc`, `/usr` | Usually read-only | Do not grant arbitrary write access; config changes should go through volumes/env |
 
-Nếu Pod dùng `readOnlyRootFilesystem: true`, các phần của image sẽ không được phép ghi kể cả khi thư mục thuộc UID 10001. Chỉ mount volume tại những vị trí **thực sự cần ghi**.
+If the Pod uses `readOnlyRootFilesystem: true`, parts of the image will not be writable even if directories are owned by UID 10001. Only mount volumes at locations that **genuinely require writes**.
 
-### 5.1. JVM cần `/tmp` có thể ghi
+### 5.1. The JVM Needs a Writable `/tmp`
 
-Một số framework, JVM runtime hoặc thư viện phụ thuộc cần file tạm. Ví dụ nếu Spring Boot sử dụng embedded servlet container hoặc upload multipart, thư mục tạm thường cần ghi.
+Some frameworks, the JVM runtime, or third-party libraries require temporary files. For example, if Spring Boot uses an embedded servlet container or multipart file uploads, the temporary directory typically needs write access.
 
-Trong Kubernetes, có thể mount `emptyDir` vào `/tmp`:
+In Kubernetes, you can mount an `emptyDir` at `/tmp`:
 
 ```yaml
 volumes:
@@ -228,78 +228,78 @@ containers:
         mountPath: /tmp
 ```
 
-Đoạn YAML trên chỉ là **trích đoạn Pod spec**, manifest đầy đủ được đưa ở phần 7.
+The YAML above is only a **Pod spec snippet**; the full manifest is provided in Section 7.
 
-`emptyDir` tồn tại trong vòng đời Pod, **không phải storage bền vững**. Dữ liệu sẽ mất khi Pod bị xóa; nếu dùng để chứa dữ liệu quan trọng, thiết kế đã sai. `sizeLimit` có tương tác với cách kubelet đo và quản lý ephemeral storage/filesystem; không coi nó là thay thế giới hạn tài nguyên Pod hoặc quota lưu trữ.
+`emptyDir` exists for the lifetime of the Pod and is **not persistent storage**. Data is lost when the Pod is deleted; using it for critical data is a design flaw. `sizeLimit` interacts with how kubelet measures and manages ephemeral storage/filesystems; do not treat it as a replacement for Pod resource limits or storage quotas.
 
-Nếu dùng `emptyDir.medium: Memory`, dữ liệu tạm sử dụng RAM và có thể tính vào memory usage; cần cân nhắc memory limit. Với default disk-backed `emptyDir`, dung lượng tiêu thụ thuộc nhóm ephemeral storage, ảnh hưởng nguy cơ DiskPressure/eviction.
+If using `emptyDir.medium: Memory`, temporary data uses RAM and can count toward memory usage; consider the memory limit accordingly. With a default disk-backed `emptyDir`, consumed space falls under ephemeral storage, affecting DiskPressure/eviction risk.
 
-### 5.2. Khi nào cần `fsGroup`?
+### 5.2. When Is `fsGroup` Needed?
 
-`runAsUser` xác định UID, `runAsGroup` xác định primary GID; `fsGroup` giúp Kubernetes thiết lập group ownership/quyền truy cập cho các volume được hỗ trợ, bao gồm nhiều tình huống Pod cần ghi volume do root sở hữu.
+`runAsUser` sets the UID, `runAsGroup` sets the primary GID; `fsGroup` helps Kubernetes set group ownership/access permissions for supported volumes, including many scenarios where a Pod needs to write to a volume otherwise owned by root.
 
-Ví dụ Pod cấp `fsGroup: 10001` có thể làm writable volume được mount có group phù hợp với tiến trình UID 10001. Tuy nhiên:
+For example, a Pod specifying `fsGroup: 10001` can make a mounted writable volume have a group matching the UID 10001 process. However:
 
-- Không phải mọi CSI driver và mọi volume đều xử lý `fsGroup` giống nhau.
-- Một số volume cần kiểm soát quyền từ phía storage hoặc mount options.
-- Việc thay ownership của volume lớn có thể làm tăng thời gian Pod startup; có cơ chế `fsGroupChangePolicy` cho loại volume hỗ trợ.
-- `fsGroup` **không** làm filesystem của image trở nên ghi được khi `readOnlyRootFilesystem: true`.
+- Not all CSI drivers and volume types handle `fsGroup` identically.
+- Some volumes require permission control on the storage side or via mount options.
+- Recursively changing ownership on large volumes can slow Pod startup; `fsGroupChangePolicy` exists for supported volume types.
+- `fsGroup` does **not** make the image filesystem writable when `readOnlyRootFilesystem: true`.
 
-Nên dùng `fsGroup` khi đã xác định nhu cầu ghi volume, thay vì gán một giá trị cho mọi Pod theo thói quen.
+Use `fsGroup` when a volume write need is identified, rather than assigning a value to every Pod out of habit.
 
-## 6. JVM và giới hạn tài nguyên trong container
+## 6. The JVM and Resource Limits in Containers
 
-Java hiện đại (bao gồm HotSpot Java 21 của ví dụ) có hỗ trợ nhận biết cgroup/container memory. Nhưng **heap không phải toàn bộ RAM của tiến trình Java**.
+Modern Java (including HotSpot Java 21 in this example) supports cgroup/container memory awareness. However, **the heap is not all the RAM used by a Java process**.
 
 ```mermaid
 flowchart TD
-    L["Pod/container memory limit"] --> H["Java heap (-Xmx hoặc MaxRAMPercentage)"]
+    L["Pod/container memory limit"] --> H["Java heap (-Xmx or MaxRAMPercentage)"]
     L --> M["Metaspace + code cache"]
     L --> T["Thread stacks + native allocations"]
     L --> D["Direct buffers / mmap / JNI"]
-    L --> O["JVM/runtime và thư viện khác"]
+    L --> O["JVM/runtime and other libraries"]
 ```
 
-Nếu container limit là `512Mi` nhưng đặt `-Xmx512m`, tiến trình còn cần RAM cho metaspace, stack, direct buffer và native memory; rủi ro `OOMKilled` cao. Cần chừa headroom và đo mức dùng thực tế.
+If the container limit is `512Mi` but `-Xmx512m` is set, the process still needs RAM for metaspace, stacks, direct buffers, and native memory; the risk of `OOMKilled` is high. Leave headroom and measure actual usage.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```bash
 JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=65.0 -Djava.io.tmpdir=/tmp"
 ```
 
-Nếu cgroup memory limit là 512 MiB, mục tiêu max heap tỷ lệ 65% được tính xấp xỉ **333 MiB**; con số thực tế có thể bị ảnh hưởng bởi lựa chọn JVM và các cờ khác. Phần còn lại dành cho non-heap, OS allocations, native memory và biên an toàn. Đây chỉ là điểm khởi đầu cần load test, không phải con số tối ưu cho mọi ứng dụng.
+If the cgroup memory limit is 512 MiB, a 65% max heap target calculates to approximately **333 MiB**; the actual value can be affected by JVM choices and other flags. The remainder is reserved for non-heap, OS allocations, native memory, and a safety margin. This is only a starting point that must be load tested, not an optimal figure for every application.
 
-| Trường/cờ | Vai trò | Điều cần tránh |
+| Field/Flag | Role | What to avoid |
 | --- | --- | --- |
-| `resources.requests.memory` | Để scheduler dự trù và cho cơ chế liên quan | Không phải trần sử dụng RAM của container |
-| `resources.limits.memory` | Giới hạn RAM của container theo cgroup | Không đặt thấp hơn nhu cầu heap + native của ứng dụng |
-| `-XX:MaxRAMPercentage` | Điều chỉnh tỷ lệ max heap theo RAM được JVM nhận diện | Không coi toàn bộ % là dung lượng RAM bảo đảm |
-| `-Xmx` | Chỉ định max heap cố định | Có thể không phù hợp nếu cùng image chạy nhiều memory limit |
-| `JAVA_TOOL_OPTIONS` | JVM đọc các JVM options từ environment | Không ghi thông tin bí mật vào cờ hoặc log |
-| `-Djava.io.tmpdir=/tmp` | Chọn thư mục file tạm | `/tmp` phải writable khi root filesystem read-only |
+| `resources.requests.memory` | Used by the scheduler for placement and related mechanisms | It is not the container RAM ceiling |
+| `resources.limits.memory` | Container RAM limit enforced by cgroup | Do not set lower than the application's heap + native demand |
+| `-XX:MaxRAMPercentage` | Adjusts max heap ratio relative to RAM detected by the JVM | Do not treat the entire percentage as guaranteed RAM capacity |
+| `-Xmx` | Specifies a fixed max heap | May not fit if the same image runs with different memory limits |
+| `JAVA_TOOL_OPTIONS` | JVM reads JVM options from the environment | Do not put secrets into flags or logs |
+| `-Djava.io.tmpdir=/tmp` | Selects temporary file directory | `/tmp` must be writable when root filesystem is read-only |
 
-**Không có Node condition chuẩn `CPUPressure`** tương đương MemoryPressure/DiskPressure; CPU requests/limits có cơ chế scheduling và throttling khác. Giới hạn CPU quá thấp có thể làm Java startup chậm, timeout readiness probe hoặc ảnh hưởng GC, nhưng không tự có nghĩa Pod bị evict vì CPU signal.
+**There is no standard Node condition `CPUPressure`** equivalent to MemoryPressure/DiskPressure; CPU requests/limits follow different scheduling and throttling mechanisms. Setting CPU limits too low can slow Java startup, cause readiness probe timeouts, or affect GC, but does not by itself cause Pod eviction due to a CPU signal.
 
-### Cờ JVM và sự cố OOM
+### JVM Flags and OOM Incidents
 
-- `OOMKilled` thường xuất hiện ở `containerStatuses[].lastState.terminated.reason`, nhưng chính sách restart và Pod phase quyết định giao diện hiển thị.
-- Java `OutOfMemoryError` có thể xảy ra bên trong JVM vì heap/metaspace dù container chưa vượt tổng memory limit; cần đọc log/heap metrics.
-- Node-pressure eviction vì thiếu memory Node là cơ chế khác với container vượt memory limit riêng.
+- `OOMKilled` typically appears in `containerStatuses[].lastState.terminated.reason`, though restart policy and Pod phase affect what is displayed.
+- A Java `OutOfMemoryError` can occur inside the JVM due to heap/metaspace even when the container has not exceeded its total memory limit; inspect logs/heap metrics.
+- Node-pressure eviction due to Node memory shortage is a different mechanism from a single container exceeding its own memory limit.
 
-Đừng chỉ tăng `-Xmx` khi nhận lỗi memory. Phải đối chiếu cgroup memory usage, Java heap/non-heap, thread count, direct buffers và ứng dụng.
+Do not simply increase `-Xmx` when hitting memory errors. Cross-check cgroup memory usage, Java heap/non-heap, thread count, direct buffers, and application behavior.
 
-## 7. Manifest Deployment chạy image Java không đặc quyền
+## 7. Deployment Manifest Running a Non-Privileged Java Image
 
-Giả sử đã build và đẩy image tới registry được phép truy cập:
+Assume the image has been built and pushed to an accessible registry:
 
 ```text
 registry.example.com/team/java-demo:1.0.0
 ```
 
-Đây là địa chỉ **minh họa**, bạn phải thay bằng image thật đã kiểm tra. Trong production ưu tiên pin digest thay vì chỉ dùng mutable tag.
+This address is **illustrative**; you must replace it with a real, verified image. In production, prefer pinning the digest instead of relying solely on a mutable tag.
 
-Manifest dưới áp dụng nhiều biện pháp giảm đặc quyền và cấp `/tmp` writable qua `emptyDir`. Các health endpoints giả định ứng dụng Spring Boot có Actuator và liveness/readiness probes đã được bật, ví dụ `management.endpoint.health.probes.enabled=true` khi phù hợp với phiên bản. Nếu ứng dụng khác, **phải sửa probe path/port** đúng endpoint thật.
+The manifest below applies multiple privilege-reduction measures and provides a writable `/tmp` via `emptyDir`. The health endpoints assume a Spring Boot application with Actuator and liveness/readiness probes enabled, e.g., `management.endpoint.health.probes.enabled=true` where appropriate for the version. If using another application, **update the probe paths/ports** to match the real endpoints.
 
 ```yaml
 apiVersion: apps/v1
@@ -387,73 +387,73 @@ spec:
       protocol: TCP
 ```
 
-### 7.1. Những lựa chọn trong manifest
+### 7.1. Choices in the Manifest
 
-| Trường | Tác dụng |
+| Field | Effect |
 | --- | --- |
-| `runAsNonRoot: true` | Kubernetes yêu cầu container không chạy root |
-| `runAsUser: 10001`, `runAsGroup: 10001` | Khớp với UID/GID trong Dockerfile |
-| `fsGroup: 10001` | Hỗ trợ quyền ghi volume cho group trên loại volume phù hợp |
-| `allowPrivilegeEscalation: false` | Ngăn một số cơ chế tăng đặc quyền qua exec trong container |
-| `capabilities.drop: [ALL]` | Bỏ các Linux capability không cần thiết |
-| `seccompProfile: RuntimeDefault` | Dùng seccomp profile mặc định của container runtime |
-| `readOnlyRootFilesystem: true` | Ngăn ghi trực tiếp vào image filesystem |
-| `emptyDir` mount vào `/tmp` | Cho ứng dụng ghi file tạm mà không mở root filesystem |
-| `automountServiceAccountToken: false` | Không tự đưa Kubernetes API token vào Pod nếu app không cần |
-| `resources` | Cho scheduler dự trù; giới hạn tiêu thụ tài nguyên |
-| `startupProbe` | Cho ứng dụng có cửa sổ khởi động trước khi liveness/readiness thực thi đầy đủ |
-| `readinessProbe` | Chỉ đưa Pod vào tập backend sẵn sàng khi app có thể nhận traffic |
-| `livenessProbe` | Phát hiện tiến trình/ứng dụng kẹt cần restart theo chính sách |
+| `runAsNonRoot: true` | Kubernetes requires the container not to run as root |
+| `runAsUser: 10001`, `runAsGroup: 10001` | Matches the UID/GID in the Dockerfile |
+| `fsGroup: 10001` | Supports group write access on compatible volume types |
+| `allowPrivilegeEscalation: false` | Prevents certain privilege escalation mechanisms via exec in the container |
+| `capabilities.drop: [ALL]` | Drops unnecessary Linux capabilities |
+| `seccompProfile: RuntimeDefault` | Uses the container runtime's default seccomp profile |
+| `readOnlyRootFilesystem: true` | Prevents direct writes to the image filesystem |
+| `emptyDir` mounted at `/tmp` | Allows the app to write temporary files without opening up the root filesystem |
+| `automountServiceAccountToken: false` | Does not automatically mount a Kubernetes API token into the Pod if the app does not need it |
+| `resources` | Allows the scheduler to reserve capacity; caps resource consumption |
+| `startupProbe` | Gives the application a startup window before liveness/readiness fully enforce |
+| `readinessProbe` | Includes the Pod in the ready backend set only when the app can serve traffic |
+| `livenessProbe` | Detects a stuck process/application needing restart per policy |
 
-`readOnlyRootFilesystem` là biện pháp gia cố nên cân nhắc, không tự động được tất cả workload hỗ trợ. **Kubernetes Pod Security Standards mức Restricted** yêu cầu một tập cấu hình giảm đặc quyền quan trọng, nhưng không đồng nghĩa mọi trường ở bảng này đều bắt buộc theo Restricted trong mọi phiên bản. Nên kiểm tra chính sách áp dụng thật (Pod Security Admission, Gatekeeper/Kyverno hoặc công cụ khác) của cluster.
+`readOnlyRootFilesystem` is a hardening measure worth considering, though not automatically supported by all workloads. **Kubernetes Pod Security Standards at the Restricted level** mandate an important set of privilege-reduction settings, though not every field in this table is required by Restricted across all versions. Check the actual policies enforced on your cluster (Pod Security Admission, Gatekeeper/Kyverno, or other tools).
 
-### 7.2. Khi nào không dùng `automountServiceAccountToken: false`?
+### 7.2. When Not to Use `automountServiceAccountToken: false`?
 
-Nếu ứng dụng Java cần truy cập Kubernetes API (ví dụ một custom controller), nó cần phương án xác thực được cấp quyền. Khi đó có thể phải dùng ServiceAccount token với **RBAC tối thiểu**, hoặc cơ chế workload identity được phê duyệt. Không bật token mặc định chỉ vì ứng dụng có thư viện Kubernetes client nằm trong dependencies.
+If the Java application needs to access the Kubernetes API (for example, a custom controller), it needs an authorized authentication method. In that case, you may need a ServiceAccount token with **least-privilege RBAC**, or an approved workload identity mechanism. Do not leave the token enabled by default merely because a Kubernetes client library happens to be in the dependencies.
 
-### 7.3. Readiness, liveness và startup khác nhau
+### 7.3. Differences Between Readiness, Liveness, and Startup
 
-- **Startup probe** dành cho ứng dụng khởi động chậm; khi chưa đạt, các probe khác có thể chưa được thực thi theo cơ chế Kubernetes.
-- **Readiness probe** quyết định Pod có đủ điều kiện tham gia Service backend thông thường hay không.
-- **Liveness probe** dùng để phát hiện ứng dụng bị kẹt và cần restart; không nên để nó phụ thuộc dịch vụ bên ngoài dễ lỗi tạm thời, nếu không có nguy cơ restart liên tục.
+- **Startup probe** is for slow-starting applications; until it succeeds, other probes are not executed under standard Kubernetes probe behavior.
+- **Readiness probe** determines whether the Pod is eligible to participate in normal Service backends.
+- **Liveness probe** detects a wedged application needing a restart; it should not depend on external services prone to transient failures, otherwise it risks continuous restart loops.
 
-Với Spring Boot, Actuator cần được khai báo dependency và cấu hình probe endpoints phù hợp. Không dùng một path không tồn tại rồi kết luận image non-root làm Pod `Ready=False`. Probe phải kiểm tra **đúng ứng dụng và cổng**.
+With Spring Boot, Actuator must be declared as a dependency and probe endpoints properly configured. Do not configure a non-existent path and then conclude that a non-root image caused the Pod to stay `Ready=False`. Probes must check **the actual application and port**.
 
-## 8. Quy trình build, chạy thử và xác minh
+## 8. Build, Test Run, and Verification Workflow
 
-Phần này là quy trình thực hành dành cho project Java và cluster lab bạn được phép sử dụng. Các lệnh build/deploy **không được thực thi tự động trong bài học**; bạn cần thay tên image, namespace và cấu hình để phù hợp môi trường.
+This section outlines a hands-on workflow for a Java project and a lab cluster you are authorized to use. Build/deploy commands **are not executed automatically in this lesson**; adjust image names, namespaces, and configurations to fit your environment.
 
-### 8.1. Build artifact và image
+### 8.1. Build the Artifact and Image
 
 ```bash
-# Chạy tại thư mục gốc dự án Maven, nơi có pom.xml và src
+# Run from the Maven project root where pom.xml and src are located
 mvn -B -ntp package
 
-# Xác minh JAR thực thi dự kiến
+# Verify the expected executable JAR
 ls -l target/app.jar
 
-# Build image runtime
+# Build the runtime image
 docker build --pull -t java-demo:nonroot .
 ```
 
-`docker build` có thể cần truy cập registry để tải image Maven/Temurin. Nếu tổ chức dùng registry mirror hoặc không cho Internet trực tiếp, cấu hình repository/proxy hợp lệ. Không nhúng password vào Dockerfile.
+`docker build` may require registry access to pull Maven/Temurin images. If your organization uses a registry mirror or restricts direct Internet access, configure valid repository/proxy settings. Never embed passwords in the Dockerfile.
 
-### 8.2. Kiểm tra identity đã đóng trong image
+### 8.2. Verify the Identity Built into the Image
 
 ```bash
-# Xem user mặc định trong metadata của image
+# Inspect the default user in image metadata
 docker image inspect java-demo:nonroot \
   --format '{{.Config.User}}'
 
-# Với runtime image có công cụ id
+# For a runtime image that includes the id utility
 docker run --rm \
   --entrypoint /usr/bin/id \
   java-demo:nonroot
 ```
 
-Kỳ vọng `.Config.User` trả về `10001:10001`; `id` cho biết UID khác 0. Nếu dùng distroless hoặc image không có `id`, không coi lỗi `executable file not found` là chứng cứ image đang chạy root; có thể dùng inspect và kiểm tra thông tin Pod/runtime qua công cụ được cấp quyền.
+Expected output: `.Config.User` returns `10001:10001`; `id` reports a non-zero UID. If using distroless or an image without `id`, do not treat `executable file not found` as evidence that the image runs as root; use inspect and verify Pod/runtime details through authorized tools.
 
-### 8.3. Thử với root filesystem read-only
+### 8.3. Test with a Read-Only Root Filesystem
 
 ```bash
 docker run --rm \
@@ -466,23 +466,23 @@ docker run --rm \
   java-demo:nonroot
 ```
 
-Thử gọi endpoint ứng dụng từ terminal khác, ví dụ:
+Call an application endpoint from another terminal, for example:
 
 ```bash
 curl -fsS http://localhost:8080/actuator/health/readiness
 ```
 
-Điều kiện: ứng dụng có Actuator và path đó được bật; nếu không, thay bằng endpoint thực của project. Nếu ứng dụng cần ghi file tại một đường dẫn khác ngoài `/tmp`, việc chạy `--read-only` sẽ giúp phát hiện lỗi sớm. Không bỏ `--read-only` trong production chỉ để lờ đi nhu cầu ghi không được xác định.
+Condition: the application includes Actuator and that path is enabled; otherwise, substitute the project's actual endpoint. If the application needs to write files to a path outside `/tmp`, running with `--read-only` catches the error early. Do not drop `--read-only` in production just to ignore unidentified write requirements.
 
-### 8.4. Deploy lên cluster lab
+### 8.4. Deploy to a Lab Cluster
 
-Sau khi đẩy image đã scan vào registry mà cluster có thể pull và cập nhật manifest bằng image thật:
+After pushing the scanned image to a registry the cluster can pull from and updating the manifest with the real image:
 
 ```bash
-# Chỉ tạo namespace khi bạn được phép và kiểm soát nó
+# Only create the namespace if you are authorized and control it
 kubectl create namespace java-lab
 
-# File deployment.yaml là manifest ở phần 7
+# deployment.yaml is the manifest from Section 7
 kubectl apply -f deployment.yaml
 
 kubectl rollout status deployment/java-demo \
@@ -492,9 +492,9 @@ kubectl get pods -n java-lab -l app=java-demo -o wide
 kubectl get service java-demo -n java-lab
 ```
 
-Pod có thể bị `ImagePullBackOff` nếu registry không truy cập được hoặc thiếu imagePullSecret. Đó là vấn đề registry/credential, không phải do `USER 10001`.
+Pods may enter `ImagePullBackOff` if the registry is unreachable or an imagePullSecret is missing. That is a registry/credential issue, not caused by `USER 10001`.
 
-### 8.5. Xác minh identity và Pod securityContext
+### 8.5. Verify Identity and Pod securityContext
 
 ```bash
 kubectl get deployment java-demo -n java-lab \
@@ -503,15 +503,15 @@ kubectl get deployment java-demo -n java-lab \
 kubectl get pods -n java-lab -l app=java-demo \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.securityContext.runAsUser}{"\t"}{.status.phase}{"\n"}{end}'
 
-# Thay <pod-name> bằng Pod đã tạo
+# Replace <pod-name> with the created Pod
 kubectl exec -n java-lab <pod-name> -- id
 ```
 
-Với runtime Temurin Jammy ví dụ, lệnh `id` thường có sẵn. Với image không có shell/utility, dùng công cụ kiểm tra khác hoặc ephemeral debug container theo quyền RBAC; không thay đổi image production chỉ để thêm shell khi chưa đánh giá rủi ro.
+With the example Temurin Jammy runtime, `id` is normally available. With images lacking a shell/utilities, use alternative inspection tools or an ephemeral debug container per RBAC permissions; do not alter production images solely to add a shell without assessing the risk.
 
-Kết quả mong muốn là UID/GID không phải 0 và Pod securityContext đúng chính sách. Đọc Pod spec chưa chứng minh process thực có identity như dự kiến nếu có nhiều container hoặc cơ chế override khác; khi kiểm tra cần chọn **đúng container** bằng `-c`.
+The expected result is a non-zero UID/GID and a Pod securityContext matching policy. Reading the Pod spec alone does not prove the live process has the expected identity if there are multiple containers or overrides; when checking, target **the right container** using `-c`.
 
-### 8.6. Xem log, condition và endpoint
+### 8.6. Inspect Logs, Conditions, and Endpoints
 
 ```bash
 kubectl describe pod <pod-name> -n java-lab
@@ -522,64 +522,64 @@ kubectl logs <pod-name> -n java-lab \
 kubectl get endpointslices -n java-lab \
   -l kubernetes.io/service-name=java-demo -o yaml
 
-# Kiểm tra trực tiếp qua Service từ một client Pod được phép,
-# hoặc dùng port-forward để kiểm tra ứng dụng
+# Test directly through the Service from an authorized client Pod,
+# or use port-forward to verify the application
 kubectl port-forward -n java-lab service/java-demo 18080:80
 ```
 
-`port-forward` chỉ kiểm tra một phần đường đi và có thể bỏ qua dataplane của Service; dùng synthetic test từ client thật nếu cần xác minh đường traffic production. Không chia sẻ raw logs chứa thông tin nhạy cảm.
+`port-forward` only tests part of the path and can bypass the Service dataplane; use a synthetic test from a real client if you need to verify the production traffic path. Do not share raw logs containing sensitive information.
 
-### 8.7. Cleanup trong phạm vi lab
+### 8.7. Lab Cleanup
 
 ```bash
 kubectl delete deployment java-demo -n java-lab
 kubectl delete service java-demo -n java-lab
 
-# Chỉ xóa namespace khi chính bạn tạo và biết không còn dữ liệu cần giữ
+# Only delete the namespace if you created it and know no data needs to be kept
 kubectl delete namespace java-lab
 ```
 
-Không xóa namespace production hoặc các tài nguyên do nhóm khác quản lý để dọn lab.
+Do not delete production namespaces or resources managed by other teams during lab cleanup.
 
-## 9. Chẩn đoán khi image không root không chạy
+## 9. Troubleshooting When a Non-Root Image Fails to Run
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm chứng/hướng sửa |
+| Symptom | Possible Cause | Verification / Fix |
 | --- | --- | --- |
-| `CreateContainerConfigError`, `runAsNonRoot` không xác minh được user | Image khai báo user bằng tên không giải được hoặc image chạy UID 0 | Xem `docker inspect`, Dockerfile `USER`, Pod `runAsUser` |
-| `Permission denied` khi mở JAR hoặc cấu hình | File/dir thiếu quyền read/execute hoặc mount thay ownership | `COPY --chown`, permission file, volume mount, UID/GID thực |
-| `Read-only file system` | Ứng dụng ghi vào image filesystem, `/tmp` chưa writable | Tìm đường dẫn trong log, mount volume hẹp hoặc sửa app |
-| `Unable to access jarfile` | Sai path JAR hoặc build artifact không có | Kiểm tra `COPY`, `WORKDIR`, `ENTRYPOINT`, JAR tồn tại |
-| `no main manifest attribute` | Build tạo plain JAR thay vì executable JAR | Kiểm tra Maven/Gradle packaging và plugin phù hợp |
-| `UnsupportedClassVersionError` | JRE runtime cũ hơn mức bytecode ứng dụng | Đồng bộ Java build/runtime version |
-| `ClassNotFoundException` / `NoClassDefFoundError` | Thiếu classpath/dependency hoặc thiếu module trong `jlink` image | Kiểm tra packaging, runtime modules và build artifact |
-| Pod `Running` nhưng `Ready=False` | Readiness path/port sai hoặc app chưa sẵn sàng | `describe pod`, logs, probe config, ứng dụng bind `0.0.0.0` |
-| `CrashLoopBackOff` | Java thoát do config, permission, DB/TLS hoặc lỗi startup | `kubectl logs --previous`, `lastState`, Events |
-| `OOMKilled` | Container memory limit thiếu heap + non-heap hoặc memory leak | Heap/native metrics, limit, `MaxRAMPercentage`, log |
-| `ImagePullBackOff` | Registry/auth/DNS/image tag sai | `describe pod`, imagePullSecret, registry |
-| Pod không được tạo do policy | Pod Security Admission hoặc policy engine chặn manifest | Error của API, securityContext, admission policies |
-| Socket/port 8080 không truy cập được | App chỉ bind 127.0.0.1, Service/targetPort sai, NetworkPolicy | App config, `ss` nếu có, Service và EndpointSlice |
-| `fsGroup` không giúp ghi PVC | CSI/volume driver, mount mode, permissions khác | PV/PVC, driver docs, mount options, volume ownership |
+| `CreateContainerConfigError`, `runAsNonRoot` cannot verify user | Image declares a user by an unresolvable name or image runs as UID 0 | Check `docker inspect`, Dockerfile `USER`, Pod `runAsUser` |
+| `Permission denied` opening JAR or config | File/dir lacks read/execute permission or mount changed ownership | `COPY --chown`, file permissions, volume mount, actual UID/GID |
+| `Read-only file system` | Application writes to image filesystem, `/tmp` is not writable | Find path in logs, mount a narrow volume or update the app |
+| `Unable to access jarfile` | Wrong JAR path or build artifact missing | Check `COPY`, `WORKDIR`, `ENTRYPOINT`, JAR existence |
+| `no main manifest attribute` | Build created a plain JAR instead of an executable JAR | Check Maven/Gradle packaging and appropriate plugin |
+| `UnsupportedClassVersionError` | Runtime JRE is older than application bytecode | Align Java build and runtime versions |
+| `ClassNotFoundException` / `NoClassDefFoundError` | Missing classpath/dependency or missing module in `jlink` image | Check packaging, runtime modules, and build artifact |
+| Pod `Running` but `Ready=False` | Wrong readiness path/port or app not ready yet | `describe pod`, logs, probe config, app binding `0.0.0.0` |
+| `CrashLoopBackOff` | Java exited due to config, permission, DB/TLS, or startup error | `kubectl logs --previous`, `lastState`, Events |
+| `OOMKilled` | Container memory limit insufficient for heap + non-heap, or memory leak | Heap/native metrics, limit, `MaxRAMPercentage`, logs |
+| `ImagePullBackOff` | Wrong registry/auth/DNS/image tag | `describe pod`, imagePullSecret, registry |
+| Pod rejected by policy | Pod Security Admission or policy engine blocks manifest | API error, securityContext, admission policies |
+| Socket/port 8080 unreachable | App only binds 127.0.0.1, wrong Service/targetPort, NetworkPolicy | App config, `ss` if available, Service and EndpointSlice |
+| `fsGroup` does not allow writing to PVC | CSI/volume driver, mount mode, other permissions | PV/PVC, driver docs, mount options, volume ownership |
 
-### 9.1. Trình tự khoanh vùng
+### 9.1. Isolation Sequence
 
 ```mermaid
 flowchart TD
-    A["Pod không chạy / không Ready"] --> B{"API chấp nhận Pod?"}
-    B -- "Không" --> C["Admission, Pod Security,<br/>YAML và RBAC"]
-    B -- "Có" --> D{"Image kéo được?"}
-    D -- "Không" --> E["Registry, imagePullSecret, DNS"]
-    D -- "Có" --> F{"Container khởi động?"}
-    F -- "Không" --> G["USER/runAsNonRoot, image ENTRYPOINT,<br/>file permission, JRE"]
-    F -- "Có" --> H{"Java có tiếp tục chạy?"}
-    H -- "Không" --> I["Logs/previous, config, JAR,<br/>memory, read-only filesystem"]
-    H -- "Có" --> J{"Readiness và Service đúng?"}
-    J -- "Không" --> K["Probe/path/port, EndpointSlice,<br/>app bind address"]
-    J -- "Có" --> L["Xác minh client-endpoint và SLO"]
+    A["Pod not running / not Ready"] --> B{"Did API accept Pod?"}
+    B -- "No" --> C["Admission, Pod Security,<br/>YAML and RBAC"]
+    B -- "Yes" --> D{"Can image be pulled?"}
+    D -- "No" --> E["Registry, imagePullSecret, DNS"]
+    D -- "Yes" --> F{"Did container start?"}
+    F -- "No" --> G["USER/runAsNonRoot, image ENTRYPOINT,<br/>file permissions, JRE"]
+    F -- "Yes" --> H{"Does Java keep running?"}
+    H -- "No" --> I["Logs/previous, config, JAR,<br/>memory, read-only filesystem"]
+    H -- "Yes" --> J{"Are Readiness and Service correct?"}
+    J -- "No" --> K["Probe/path/port, EndpointSlice,<br/>app bind address"]
+    J -- "Yes" --> L["Verify client-to-endpoint path and SLO"]
 ```
 
-**Thứ tự ưu tiên:** đọc Pod Event → xác định image/runtime/identity → đọc Java log → đọc trạng thái readiness → kiểm tra Service/EndpointSlice. Không thay `USER root` như phản xạ đầu tiên khi một dependency/config sai.
+**Priority order:** read Pod Events -> check image/runtime/identity -> read Java logs -> check readiness status -> inspect Service/EndpointSlice. Do not switch to `USER root` as a knee-jerk reaction when a dependency or config is wrong.
 
-### 9.2. Lệnh quan sát thường dùng
+### 9.2. Common Observation Commands
 
 ```bash
 kubectl get pods -n java-lab -o wide
@@ -588,7 +588,7 @@ kubectl describe pod <pod-name> -n java-lab
 kubectl logs <pod-name> -n java-lab \
   -c java-demo --tail=200
 
-# Khi container đã restart và log phiên trước còn lưu
+# When the container has restarted and previous session logs are still retained
 kubectl logs <pod-name> -n java-lab \
   -c java-demo --previous --tail=200
 
@@ -596,63 +596,63 @@ kubectl get pod <pod-name> -n java-lab \
   -o jsonpath='{range .status.containerStatuses[*]}{.name}{" restart="}{.restartCount}{" lastReason="}{.lastState.terminated.reason}{" exit="}{.lastState.terminated.exitCode}{"\n"}{end}'
 ```
 
-Với Pod nhiều container hoặc sidecar, `-c java-demo` phải trùng tên container thật; log sidecar và ứng dụng có thể biểu hiện nguyên nhân khác nhau.
+For multi-container Pods or sidecars, `-c java-demo` must match the actual container name; sidecar logs and application logs may reflect different root causes.
 
-## 10. Một số tình huống thực tế cần đánh giá
+## 10. Real-World Scenarios to Evaluate
 
-### Tình huống A — Image chạy local, Pod bị từ chối vì `runAsNonRoot`
+### Scenario A — Image Runs Locally, Pod Rejected Due to `runAsNonRoot`
 
-Dockerfile không có `USER` nên runtime mặc định là root; máy phát triển vẫn chạy được. Cluster bật policy yêu cầu không root, Pod không được khởi động.
+The Dockerfile lacks `USER`, so the runtime defaults to root; it runs fine on a developer's laptop. The cluster enforces a policy requiring non-root, so the Pod fails to start.
 
-Cách sửa: thêm user UID/GID cụ thể trong runtime stage, điều chỉnh quyền file bằng `COPY --chown` và khai báo Pod `runAsNonRoot/runAsUser`. Kiểm tra lại bằng `docker image inspect` và Pod Events. Không tắt policy bảo mật để tránh cập nhật Dockerfile.
+Fix: add a specific numeric UID/GID user in the runtime stage, adjust file ownership with `COPY --chown`, and declare Pod `runAsNonRoot/runAsUser`. Verify again with `docker image inspect` and Pod Events. Do not disable security policies to avoid updating the Dockerfile.
 
-### Tình huống B — App chạy được nhưng dùng read-only rootfs thì crash
+### Scenario B — App Runs Normally, Crashes with Read-Only Rootfs
 
-Spring Boot hoặc thư viện tạo file temp trong `/tmp`; Pod dùng `readOnlyRootFilesystem: true` nhưng không mount writable volume, dẫn đến `Read-only file system`.
+Spring Boot or a library creates temporary files in `/tmp`; the Pod sets `readOnlyRootFilesystem: true` without mounting a writable volume, causing `Read-only file system`.
 
-Cách sửa: xác định chính xác đường dẫn cần ghi; mount `emptyDir` tại `/tmp`, bảo đảm quyền UID/GID và giới hạn dung lượng. Nếu app ghi cache trong `$HOME`, cần điều chỉnh path/cache hoặc cấp volume riêng. Không mở quyền ghi toàn bộ image filesystem.
+Fix: identify the exact path needing writes; mount an `emptyDir` at `/tmp`, ensure UID/GID permissions and a size limit. If the app writes caches under `$HOME`, adjust the cache path or provide a dedicated volume. Do not open write access to the entire image filesystem.
 
-### Tình huống C — Image non-root nhưng không nhận HTTP qua Service
+### Scenario C — Non-Root Image Fails to Receive HTTP via Service
 
-Java startup thành công và logs không có exception. Tuy nhiên app được cấu hình `server.address=127.0.0.1` (ví dụ Spring Boot) trong container; Service chuyển traffic tới địa chỉ Pod nên request từ Pod khác không tới được.
+Java starts cleanly and logs show no exceptions. However, the app is configured with `server.address=127.0.0.1` (e.g., in Spring Boot) inside the container; the Service routes traffic to the Pod IP, so requests from other Pods cannot reach it.
 
-Giải pháp: cho app bind `0.0.0.0` hoặc địa chỉ giao diện phù hợp, kiểm tra readiness endpoint và `Service.targetPort`. Đây là lỗi networking/config, **không liên quan trực tiếp UID**.
+Resolution: configure the app to bind `0.0.0.0` or the appropriate interface address, and verify the readiness endpoint and `Service.targetPort`. This is a networking/config error, **not directly related to UID**.
 
-### Tình huống D — Giảm root nhưng Java bị OOMKilled
+### Scenario D — Non-Root Reduced, Yet Java Gets OOMKilled
 
-Dockerfile dùng `-Xmx512m` trong container có limit 512Mi, chưa chừa memory cho metaspace/thread stack/direct memory. Pod bị OOMKilled lúc tải cao.
+The Dockerfile sets `-Xmx512m` in a container with a 512Mi limit, leaving no memory for metaspace/thread stacks/direct memory. The Pod gets OOMKilled under high load.
 
-Giải pháp: điều chỉnh heap tương ứng memory limit thực tế, đo non-heap/native và kiểm thử dưới tải. Không kết luận read-only rootfs hay `runAsNonRoot` gây OOM.
+Resolution: adjust the heap relative to the actual memory limit, measure non-heap/native usage, and load test. Do not blame read-only rootfs or `runAsNonRoot` for causing OOM.
 
-### Tình huống E — Ứng dụng dùng PVC có file root-owned
+### Scenario E — Application Uses a PVC with Root-Owned Files
 
-Image đã có UID 10001 nhưng PVC gắn vào chứa file chỉ root đọc/ghi. App báo `Permission denied`. `COPY --chown` chỉ ảnh hưởng file **bên trong image**, không sửa quyền file có sẵn của PVC.
+The image already uses UID 10001, but the attached PVC contains files readable/writable only by root. The app reports `Permission denied`. `COPY --chown` only affects files **inside the image**, not existing file permissions on a PVC.
 
-Cần kiểm tra PVC/CSI/mount và chính sách phân quyền, áp `fsGroup` nếu driver hỗ trợ hoặc thực hiện migration ownership an toàn theo runbook. Không dùng initContainer đặc quyền `chown -R` trên dữ liệu production khi chưa đánh giá dung lượng, tính nhất quán và thời gian startup.
+Inspect the PVC/CSI/mount and permission policies, apply `fsGroup` if supported by the driver, or perform a safe ownership migration per runbook. Do not run a privileged `chown -R` initContainer on production data without evaluating size, consistency, and startup duration.
 
-## 11. Checklist trước khi đưa image Java lên production
+## 11. Pre-Production Checklist for Java Images
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing Criterion |
 | --- | --- |
-| Java runtime đúng? | JRE/JDK version tương thích bytecode và thư viện |
-| Build artifact có thể thực thi? | JAR có manifest/dependencies phù hợp, kiểm tra tại runtime |
-| Runtime image tối giản? | Không có source/build credentials/tools không cần thiết |
-| User không root thật? | Dockerfile `USER` và Pod `runAsNonRoot/runAsUser` đúng; kiểm tra UID khác 0 |
-| Quyền file đủ nhưng không quá rộng? | `COPY --chown`, đọc được JAR/config, không `chmod 777` |
-| Filesystem có thể đọc-only? | Chỉ cấp writable volume ở `/tmp` hoặc path có nhu cầu rõ ràng |
-| SecurityContext đầy đủ? | No privilege escalation, drop capabilities, seccomp, không mount host nhạy cảm |
-| Token API có cần không? | Nếu không, `automountServiceAccountToken: false`; nếu có, RBAC tối thiểu |
-| CPU/RAM có kiểm thử? | Requests/limits dựa trên tải, heap + native headroom |
-| Startup/readiness/liveness đúng? | Probe path/port phản ánh ứng dụng, không gây restart loop |
-| Log và metrics phù hợp? | stdout/stderr, JVM memory/GC/CPU, error rate, trace nếu có |
-| Image supply chain? | Base image pin/version, scan CVE, SBOM/provenance, registry tin cậy |
-| Có thể chạy trong cluster? | Registry pull, PodSecurity Admission, CNI/DNS, Service/EndpointSlice |
-| Có kế hoạch rollout/rollback? | Deployment strategy, PDB/capacity khi thích hợp, quan sát SLO |
-| Dữ liệu bền vững an toàn? | Không lưu dữ liệu nghiệp vụ trong image layer hoặc `emptyDir` |
+| Right Java runtime? | JRE/JDK version compatible with bytecode and libraries |
+| Executable build artifact? | JAR has appropriate manifest/dependencies, verified at runtime |
+| Minimal runtime image? | No source code, build credentials, or unnecessary tools |
+| Truly non-root user? | Dockerfile `USER` and Pod `runAsNonRoot/runAsUser` set; non-zero UID verified |
+| Sufficient but not excessive file permissions? | `COPY --chown`, readable JAR/config, no `chmod 777` |
+| Filesystem ready for read-only? | Writable volumes provided only at `/tmp` or explicitly needed paths |
+| Complete SecurityContext? | No privilege escalation, drop capabilities, seccomp, no sensitive host mounts |
+| Is an API token needed? | If not, `automountServiceAccountToken: false`; if yes, least-privilege RBAC |
+| CPU/RAM tested? | Requests/limits based on load, heap + native headroom |
+| Startup/readiness/liveness accurate? | Probe paths/ports reflect the app, no restart loops |
+| Appropriate logs and metrics? | stdout/stderr, JVM memory/GC/CPU, error rate, traces if applicable |
+| Image supply chain? | Base image pinned/versioned, CVE scanned, SBOM/provenance, trusted registry |
+| Runnable in cluster? | Registry pull, PodSecurity Admission, CNI/DNS, Service/EndpointSlice |
+| Rollout/rollback plan? | Deployment strategy, PDB/capacity as appropriate, SLO observation |
+| Persistent data safe? | Business data not stored in image layers or `emptyDir` |
 
-Bản chất của image Java chạy không đặc quyền là **tách quyền build khỏi quyền runtime**, giảm bề mặt tấn công và thiết kế **chỉ đúng những thư mục cần ghi**. Khi kết hợp UID/GID nhất quán, Kubernetes securityContext, resource limits, probe và quan sát ứng dụng, ta có một workload vừa đáp ứng mô hình trạng thái mong muốn vừa dễ vận hành mà không cần cấp root để xử lý sự cố.
+The essence of a non-privileged Java image is **separating build privileges from runtime privileges**, reducing the attack surface, and designing **only the exact directories that need write access**. Combining consistent UID/GID, Kubernetes securityContext, resource limits, probes, and application observability yields a workload that fits the desired-state model and is easy to operate without granting root privileges during incidents.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes — Configure a Security Context for a Pod or Container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/)
 - [Kubernetes — Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)

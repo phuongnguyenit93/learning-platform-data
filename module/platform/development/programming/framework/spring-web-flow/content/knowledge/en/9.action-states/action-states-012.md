@@ -1,70 +1,70 @@
-# Thiết kế action có thể được gọi lại an toàn
+# Designing Actions Safe for Re-Invocation
 
-Spring Web Flow dùng state, event và transition để điều khiển một hành trình web nhiều bước. Trong đó, **action-state** thực thi một hoặc nhiều action rồi chuyển flow theo event mà action trả về. Ví dụ, sau khi người dùng xác nhận thông tin đặt chỗ, flow có thể vào action-state để giữ chỗ, ghi nhận kết quả và chuyển sang màn hình xác nhận.
+Spring Web Flow uses states, events, and transitions to drive a multi-step web journey. Within it, an **action-state** executes one or more actions and routes the flow based on the returned event. For instance, after the user confirms reservation details, the flow can enter an action-state to reserve a spot, record the outcome, and transition to a confirmation screen.
 
-Action-state có thể được vào lại khi flow có transition quay về, khi người dùng gửi lại một yêu cầu, khi ứng dụng khôi phục một flow execution hoặc khi tầng gọi dịch vụ thử lại sau lỗi mạng. Một action tạo tác dụng phụ như tạo đơn, giữ chỗ, trừ tiền hay gửi thông báo vì thế có thể được gọi nhiều lần cho cùng một ý định nghiệp vụ.
+An action-state may be re-entered when a flow has a backward transition, when the user resubmits a request, when the application restores a flow execution, or when a service client retries after a network failure. Consequently, an action with side effects—such as creating an order, reserving inventory, charging payment, or sending notifications—can be invoked multiple times for the same business intent.
 
-Thiết kế action an toàn khi được gọi lại nghĩa là cùng một lệnh nghiệp vụ có thể được xử lý lặp mà không tạo thêm tác dụng phụ ngoài dự kiến. Cách làm cốt lõi là tách action điều phối của Spring Web Flow khỏi logic nghiệp vụ, dùng mã định danh ổn định cho từng lệnh và bảo đảm tầng lưu trữ kiểm soát yêu cầu trùng.
+Designing an action to be safe when re-invoked means the same business command can be processed repeatedly without creating unintended extra side effects. The core approach is separating Spring Web Flow coordination actions from business logic, assigning a stable identifier to each command, and ensuring the persistence layer guards against duplicate requests.
 
-## 1. Action-state thực thi action như thế nào?
+## 1. How does an action-state execute actions?
 
-Action-state là một state không hiển thị view. Khi flow đi vào state này, Spring Web Flow thực thi action được khai báo. Kết quả action là một event; các transition dựa vào event đó để quyết định state tiếp theo.
+An `action-state` is a state that does not display a view. When the flow enters this state, Spring Web Flow executes the declared action. The action's outcome is an event; transitions rely on that event to determine the next state.
 
-Ví dụ, flow đặt chỗ có thể có hành trình:
+For example, a reservation flow might follow this journey:
 
 ~~~text
-Nhập thông tin
+Enter details
      |
      | submit
      v
-Action-state: giữ chỗ
+Action-state: reserve
      |
-     +---- success ------> Màn hình xác nhận
+     +---- success ----------> Confirmation screen
      |
-     +---- rejected -----> Quay lại chỉnh sửa
+     +---- rejected ---------> Return to edit
      |
-     +---- lỗi kỹ thuật -> Luồng xử lý lỗi / thử lại
+     +---- technical error --> Error handling / retry flow
 ~~~
 
-Một action có thể được gọi lại trong các tình huống:
+An action can be invoked again in scenarios such as:
 
-- Flow có transition quay lại action-state hoặc một nhánh điều khiển đưa flow vào state đó lần nữa.
-- Người dùng gửi lặp một event do nhấn nút nhiều lần hoặc trình duyệt gửi lại request.
-- Client, gateway hoặc tầng dịch vụ retry sau timeout. Máy chủ có thể đã xử lý xong nhưng phản hồi chưa đến được client.
-- Flow execution được khôi phục hoặc tiếp tục và logic điều khiển khiến action được thực thi lại.
-- Một luồng xử lý nền hoặc thao tác quản trị gọi lại cùng lệnh nghiệp vụ.
+- The flow has a transition returning to the action-state or another control branch re-entering that state.
+- The user submits the same event twice by clicking multiple times or the browser resending the request.
+- A client, gateway, or service layer retries after a timeout. The server may already have completed processing while the response never reached the client.
+- A flow execution is restored or resumed and control flow causes the action to execute again.
+- A background job or administrative operation replays the same business command.
 
-Không nên hiểu rằng mọi HTTP refresh đều tự động chạy lại action-state. Việc thực thi lại phụ thuộc flow execution, event và transition cụ thể. Tuy nhiên, action cần chịu được việc được gọi lại bởi bất kỳ đường đi hợp lệ nào, bởi vì hệ thống phân tán không thể luôn biết chắc một lần gọi trước đã hoàn tất hay chưa khi kết nối bị gián đoạn.
+Do not assume every HTTP refresh automatically re-runs an action-state. Re-execution depends on the specific flow execution, events, and transitions. Still, an action must tolerate being invoked again along any valid path, because a distributed system cannot always know for sure whether a prior call completed when a connection drops.
 
-## 2. Idempotency là gì?
+## 2. What is idempotency?
 
-Một thao tác có tính **idempotent** khi thực hiện nhiều lần với cùng một ý định và cùng dữ liệu không làm thay đổi kết quả nghiệp vụ so với thực hiện một lần. Có thể biểu diễn khái niệm này bằng:
+An operation is **idempotent** when executing it multiple times with the same intent and the same data produces no additional business state change beyond executing it once. This concept can be expressed as:
 
 \[
 f(f(x)) = f(x)
 \]
 
-Trong ứng dụng, điều đó có nghĩa lệnh giữ chỗ có cùng mã yêu cầu khi được gửi lại chỉ tạo một lần giữ chỗ; các lần gọi sau trả về kết quả đã ghi nhận.
+In an application, this means resending a reservation command with the same request identifier creates only one reservation; subsequent calls return the already recorded result.
 
-Không phải mọi thao tác có vẻ giống nhau đều idempotent:
+Not every similar-looking operation is idempotent:
 
-| Thao tác | Đặc tính khi gọi lặp | Cách xử lý |
+| Operation | Behavior under repeated calls | How to handle |
 |---|---|---|
-| Đặt trạng thái đơn hàng thành **CONFIRMED** | Thường idempotent nếu chỉ cập nhật cùng trạng thái và không phát sinh tác dụng phụ lặp. | Có thể thực hiện lại, nhưng cần kiểm soát event hoặc thông báo đi kèm. |
-| Tăng số lượng tồn kho thêm 1 | Không idempotent; mỗi lần gọi làm thay đổi số lượng. | Dùng mã lệnh duy nhất và ghi nhận lệnh đã áp dụng. |
-| Tạo một lượt giữ chỗ mới | Không idempotent nếu mỗi lần gọi tạo một bản ghi mới. | Dùng idempotency key và ràng buộc duy nhất. |
-| Trừ tiền từ tài khoản | Không idempotent nếu mỗi lần gọi tạo một giao dịch trừ tiền. | Dùng mã giao dịch ổn định và cơ chế chống trùng ở hệ thống thanh toán. |
-| Đọc thông tin đặt chỗ | Thường không tạo tác dụng phụ. | Có thể gọi lại, lưu ý tính nhất quán dữ liệu. |
+| Set order status to **CONFIRMED** | Often idempotent if it simply sets the same status without triggering repeated side effects. | Safe to re-run, provided associated events or notifications are controlled. |
+| Increment stock count by 1 | Not idempotent; each call changes the quantity. | Use a unique command ID and record applied commands. |
+| Create a new reservation record | Not idempotent if each call inserts a new row. | Use an idempotency key and a unique constraint. |
+| Charge an account | Not idempotent if each call creates a new charge transaction. | Use a stable transaction key and payment-system deduplication. |
+| Read booking details | Typically produces no side effects. | Safe to re-invoke; mind data consistency. |
 
-Idempotency không có nghĩa là mọi lần gọi đều phải trả cùng mã HTTP hoặc cùng thông báo giao diện. Điều cần bảo đảm là cùng một lệnh không tạo thêm hiệu ứng nghiệp vụ và hệ thống có thể trả lại kết quả đã được ghi nhận.
+Idempotency does not mean every call must return the exact same HTTP status or UI message. What must be guaranteed is that the same command causes no further business side effects and the system can return the previously recorded outcome.
 
-## 3. Phân tách action điều phối và nghiệp vụ
+## 3. Separating coordination actions from business logic
 
-Action của Spring Web Flow nên đảm nhiệm việc đọc dữ liệu từ flow context, gọi dịch vụ nghiệp vụ, đưa kết quả cần thiết vào scope và trả event để transition tiếp tục. Quy tắc giữ chỗ, chống trùng và lưu giao dịch nên nằm trong service/domain layer.
+A Spring Web Flow action should be responsible for reading data from the flow context, calling the business service, putting required results into scope, and returning an event so transitions continue. Reservation rules, deduplication, and transaction persistence belong in the service/domain layer.
 
-Cách phân tách này giúp logic nghiệp vụ được bảo vệ ngay cả khi nó được gọi từ một action-state khác, REST endpoint, tác vụ nền hoặc một ứng dụng khác. Nếu chỉ kiểm tra trùng trong action, một đường gọi khác có thể bỏ qua kiểm tra đó.
+This separation protects business logic even when invoked from a different action-state, a REST endpoint, a background job, or another application. If duplicate checks live only inside the action, another call path can bypass them.
 
-Ví dụ dưới đây dùng Action của Spring Web Flow để điều phối lệnh giữ chỗ:
+The example below uses a Spring Web Flow `Action` to coordinate a reservation command:
 
 ~~~java
 import org.springframework.webflow.execution.Action;
@@ -92,9 +92,9 @@ public class ReserveBookingAction implements Action {
 }
 ~~~
 
-Action lấy lệnh đã được chuẩn bị trước đó trong flow scope, gọi ReservationService và trả event. Bản thân action không tự tạo bản ghi giữ chỗ, không tự gửi email và không tự gọi cổng thanh toán. Service phải bảo đảm lệnh có thể được gửi lại an toàn.
+The action retrieves the command prepared earlier in flow scope, invokes `ReservationService`, and returns an event. The action itself does not insert reservation records, send emails, or call payment gateways directly. The service must ensure the command can be resubmitted safely.
 
-Khai báo action-state trong định nghĩa flow:
+Declaring the `action-state` in the flow definition:
 
 ~~~xml
 <action-state id="reserveBooking">
@@ -104,23 +104,23 @@ Khai báo action-state trong định nghĩa flow:
 </action-state>
 ~~~
 
-Bean **reserveBookingAction** cần được đăng ký trong Spring application context mà flow có thể truy cập. **flowRequestContext** cung cấp context của lần thực thi flow hiện tại; action dùng nó để truy cập flow scope. Event **success** hoặc **rejected** quyết định transition tiếp theo.
+The **reserveBookingAction** bean must be registered in a Spring application context accessible to the flow. **flowRequestContext** supplies the current flow execution context; the action uses it to access flow scope. The **success** or **rejected** event determines the next transition.
 
-Ví dụ này giả định **BookingCommand** đã chứa một idempotency key ổn định. Không tạo key mới ngay trong **execute()**, bởi action có thể được gọi lại và mỗi key mới sẽ khiến cùng một ý định bị xem như một lệnh khác.
+This example assumes **BookingCommand** already holds a stable idempotency key. Never generate a new key inside **execute()**, because the action may be invoked again and each new key would make the same intent look like a brand-new command.
 
-## 4. Tạo idempotency key ổn định
+## 4. Generating a stable idempotency key
 
-**Idempotency key** là mã nhận diện một lệnh nghiệp vụ cụ thể. Với flow đặt chỗ, mỗi lần người dùng bắt đầu một ý định đặt chỗ mới cần có một key riêng. Mọi lần retry hoặc gửi lặp của chính ý định đó phải dùng lại key ban đầu.
+An **idempotency key** identifies a specific business command. In a booking flow, each time the user initiates a new booking intent, it needs its own key. Every retry or duplicate submission of that same intent must reuse the original key.
 
-Key có thể được tạo ở thời điểm bắt đầu lệnh, ví dụ khi người dùng bắt đầu bước xác nhận hoặc khi máy chủ tiếp nhận một yêu cầu tạo đặt chỗ. Key thường là UUID hoặc mã ngẫu nhiên đủ mạnh, nhưng điều quan trọng hơn định dạng là vòng đời của nó:
+The key can be generated when the command begins—for example, when the user starts the confirmation step or when the server receives a booking creation request. Keys are typically UUIDs or sufficiently strong random tokens, though lifecycle matters more than format:
 
-1. Tạo key một lần cho ý định nghiệp vụ mới.
-2. Lưu key cùng command trong flow scope để các bước tiếp theo dùng lại.
-3. Gửi key đến service nghiệp vụ trong mỗi lần thử thực hiện cùng command.
-4. Lưu key bền vững ở tầng dữ liệu để chống trùng kể cả khi flow execution hết hạn hoặc ứng dụng khởi động lại.
-5. Chỉ tạo key mới khi người dùng thực sự bắt đầu một ý định nghiệp vụ mới.
+1. Generate the key once for a new business intent.
+2. Store the key alongside the command in flow scope so later steps reuse it.
+3. Pass the key to the business service on every attempt to execute the same command.
+4. Persist the key durably in the data layer to prevent duplicates even if the flow execution expires or the application restarts.
+5. Generate a new key only when the user genuinely starts a new business intent.
 
-Ví dụ, command có thể có cấu trúc:
+For example, the command can have this structure:
 
 ~~~java
 public class BookingCommand {
@@ -134,15 +134,15 @@ public class BookingCommand {
 }
 ~~~
 
-Khi tạo command, ứng dụng gán key một lần rồi lưu command trong flow scope. Trong các request tiếp theo, action tiếp tục sử dụng cùng command. Nếu người dùng sửa dữ liệu làm thay đổi ý định nghiệp vụ sau khi đã xác nhận, ứng dụng cần xác định đó là command mới và cấp key mới theo quy tắc nghiệp vụ.
+When creating the command, the application assigns the key once and stores the command in flow scope. On subsequent requests, the action keeps using the same command. If the user edits data in a way that changes business intent after confirmation, the application should recognize it as a new command and issue a fresh key per business rules.
 
-Không dùng các giá trị thay đổi theo từng lần gọi như timestamp hiện tại hoặc UUID tạo trong mỗi lần retry làm key. Cũng không dùng một key chung cho mọi lệnh của người dùng, vì như vậy các thao tác hợp lệ khác nhau có thể bị nhận nhầm là cùng một yêu cầu.
+Never use per-call changing values like the current timestamp or a UUID generated inside each retry as the key. Nor should you reuse one shared key across all commands from a user, or distinct valid operations may be mistaken for the same request.
 
-## 5. Bảo vệ thao tác ở tầng dữ liệu
+## 5. Protecting operations at the data layer
 
-Chỉ kiểm tra xem key đã tồn tại trước khi ghi dữ liệu là chưa đủ. Hai request đồng thời có thể cùng kiểm tra và đều thấy key chưa tồn tại, sau đó cùng tạo giao dịch. Đây là lỗi tranh chấp thường được gọi là race condition.
+Checking whether a key already exists before writing data is not enough. Two concurrent requests can both check, both see the key is absent, and then both create transactions. This concurrency bug is commonly called a race condition.
 
-Hãy dùng ràng buộc duy nhất ở cơ sở dữ liệu làm lớp bảo vệ cuối cùng. Ví dụ bảng lưu trạng thái xử lý lệnh:
+Use a database unique constraint as the final line of defense. Example table storing command execution state:
 
 ~~~sql
 CREATE TABLE flow_operation (
@@ -159,65 +159,65 @@ CREATE TABLE flow_operation (
 );
 ~~~
 
-Các trường có ý nghĩa:
+Field meanings:
 
-- **operation_type** phân biệt các loại lệnh, ví dụ **RESERVE_BOOKING** và **CANCEL_BOOKING**.
-- **idempotency_key** nhận diện một ý định nghiệp vụ.
-- **payload_hash** giúp phát hiện trường hợp cùng key nhưng dữ liệu command khác nhau.
-- **status** lưu tiến trình xử lý, chẳng hạn **PENDING**, **COMPLETED** hoặc **FAILED**.
-- **result_reference** tham chiếu kết quả nghiệp vụ đã tạo.
+- **operation_type** distinguishes command types, e.g., **RESERVE_BOOKING** and **CANCEL_BOOKING**.
+- **idempotency_key** identifies a single business intent.
+- **payload_hash** detects when the same key is sent with different command data.
+- **status** tracks processing state, such as **PENDING**, **COMPLETED**, or **FAILED**.
+- **result_reference** references the created business outcome.
 
-Quy trình xử lý ở service có thể mô tả như sau:
+Processing in the service can be described as follows:
 
 ~~~text
-Nhận command + idempotency key
+Receive command + idempotency key
               |
               v
-     Tạo/chiếm bản ghi key
+    Insert/claim key record
               |
        +------+------+
        |             |
        v             v
-    Key mới       Key đã tồn tại
+    New key     Key exists
        |             |
        v             v
- Kiểm tra dữ liệu  So sánh payload
+ Validate data  Compare payload
        |             |
        v         +---+----------------+
- Thực hiện       |                    |
- nghiệp vụ       v                    v
-       |     Payload giống       Payload khác
+ Execute         |                    |
+ business logic  v                    v
+       |     Same payload        Different payload
        v          |                    |
- Lưu kết quả      v                    v
- cùng trạng thái Trả kết quả cũ     Từ chối xung đột
- trong transaction
+ Save result      v                    v
+ & status in  Return cached       Reject conflict
+ transaction  result
 ~~~
 
-Các bước này cần được triển khai bằng transaction và cơ chế đồng bộ phù hợp với cơ sở dữ liệu đang dùng:
+These steps must be implemented using transactions and synchronization appropriate for your database:
 
-1. Thử tạo bản ghi cho cặp **operation_type** và **idempotency_key**.
-2. Nếu tạo thành công, thực hiện thay đổi nghiệp vụ và ghi kết quả cùng transaction.
-3. Nếu key đã tồn tại, đọc bản ghi hiện có. Nếu payload giống và đã hoàn tất, trả lại kết quả đã lưu.
-4. Nếu key đang được xử lý, áp dụng chính sách chờ, trả trạng thái đang xử lý hoặc cho phép truy vấn lại sau; không thực hiện song song một tác dụng phụ thứ hai.
-5. Nếu payload khác, trả lỗi xung đột vì cùng key đang được dùng cho hai ý định khác nhau.
+1. Attempt to insert a row for the (**operation_type**, **idempotency_key**) pair.
+2. If insertion succeeds, perform the business mutation and record the outcome in the same transaction.
+3. If the key already exists, read the existing record. If the payload matches and it is completed, return the stored result.
+4. If the key is still in progress, apply a wait policy, return an in-progress status, or allow polling later; never run a second side effect concurrently.
+5. If the payload differs, reject with a conflict error because the same key is being reused for two different intents.
 
-Ràng buộc unique xử lý được cuộc đua giữa các request. Chi tiết bắt lỗi duplicate key, transaction isolation và cách đọc lại bản ghi cần được triển khai theo database và framework cụ thể. Tránh mô hình kiểm tra bằng SELECT rồi INSERT mà không có unique constraint hoặc khóa phù hợp.
+Unique constraints resolve races between concurrent requests. Exact duplicate-key error handling, transaction isolation levels, and record re-reads must follow your database and framework. Avoid check-then-insert (`SELECT` followed by `INSERT`) without a unique constraint or proper locking.
 
-Với thay đổi dữ liệu nội bộ nằm trong cùng cơ sở dữ liệu, hãy ghi bản ghi operation, cập nhật nghiệp vụ và kết quả trong cùng transaction. Khi transaction rollback, cả thay đổi nghiệp vụ và dấu ghi nhận lệnh phải rollback cùng nhau. Khi commit thành công nhưng phản hồi bị mất, lần gọi lại sẽ tìm thấy key đã hoàn tất và trả lại kết quả cũ.
+For internal data changes within the same database, write the operation record, business updates, and result inside the same transaction. When a transaction rolls back, both the business change and the command marker roll back together. When it commits but the response is lost, a retry finds the completed key and returns the saved result.
 
-## 6. Xử lý tác dụng phụ bên ngoài
+## 6. Handling external side effects
 
-Giao dịch cơ sở dữ liệu và lời gọi đến hệ thống bên ngoài thường không nằm trong cùng một transaction. Ví dụ, service ghi nhận đặt chỗ trong database rồi gọi cổng thanh toán hoặc gửi email. Nếu ứng dụng gửi email thành công nhưng gặp lỗi trước khi lưu trạng thái hoàn tất, lần retry có thể gửi email lần thứ hai.
+Database transactions and calls to external systems usually cannot share the same transaction. For example, a service saves a reservation in the database and then calls a payment gateway or sends an email. If the application sends the email successfully but crashes before saving completion status, a retry might send the email a second time.
 
-Một số nguyên tắc giúp xử lý tình huống này:
+Principles for handling this situation:
 
-- Nếu cổng thanh toán hỗ trợ idempotency key, gửi cùng key của giao dịch nghiệp vụ trong mọi lần retry.
-- Với email, webhook hoặc thông điệp, ghi một bản ghi outbox trong cùng transaction với thay đổi nghiệp vụ.
-- Worker đọc outbox và gửi thông điệp. Mỗi thông điệp có event id ổn định; consumer lưu event id đã xử lý để loại bỏ lần giao lại.
-- Thiết kế trạng thái rõ ràng như **PENDING**, **SENT**, **FAILED** và chính sách retry có giới hạn.
-- Có cơ chế đối soát hoặc xử lý thủ công cho các trường hợp không thể xác định chắc chắn hệ thống ngoài đã nhận yêu cầu hay chưa.
+- If the payment gateway supports idempotency keys, pass the same business transaction key on every retry.
+- For emails, webhooks, or messages, write an outbox record inside the same database transaction as the business update.
+- A worker reads the outbox and dispatches messages. Each message has a stable event ID; consumers record processed event IDs to discard redeliveries.
+- Model explicit states like **PENDING**, **SENT**, **FAILED** and bounded retry policies.
+- Maintain reconciliation or manual resolution procedures for cases where it is uncertain whether the external system received the request.
 
-Mô hình transactional outbox:
+Transactional outbox pattern:
 
 ~~~text
 Spring Web Flow Action
@@ -245,65 +245,65 @@ Spring Web Flow Action
    Consumer/provider deduplication
 ~~~
 
-Outbox bảo đảm thay đổi nghiệp vụ và ý định gửi thông điệp được ghi nhận nguyên tử trong database. Worker có thể gửi lại thông điệp nếu không nhận được xác nhận. Vì vậy consumer hoặc dịch vụ đích vẫn cần deduplicate bằng event id hoặc idempotency key. Không nên tuyên bố hệ thống đạt exactly-once chỉ vì đã dùng outbox; thực tế thường là giao ít nhất một lần kết hợp xử lý lặp an toàn.
+The outbox guarantees that the business change and the intent to send a message are recorded atomically in the database. Workers may redeliver messages if confirmation is lost. Thus consumers or downstream services still need deduplication via event IDs or idempotency keys. Do not claim a system achieves exactly-once delivery merely because it uses an outbox; in practice it provides at-least-once delivery combined with safe duplicate handling.
 
-## 7. Phân biệt lỗi có thể retry và lỗi nghiệp vụ
+## 7. Distinguishing retryable errors from business failures
 
-Không phải mọi lỗi đều nên được thử lại. Action hoặc service cần phân loại kết quả để flow đưa ra transition phù hợp:
+Not every failure should be retried. Actions or services must classify outcomes so the flow triggers the right transition:
 
-| Kết quả | Ví dụ | Hướng xử lý |
+| Outcome | Example | How to handle |
 |---|---|---|
-| Thành công | Giữ chỗ đã được ghi nhận. | Chuyển đến state xác nhận; lưu kết quả để lần gọi lại trả cùng kết quả. |
-| Từ chối nghiệp vụ | Hết phòng hoặc dữ liệu không hợp lệ. | Trả event nghiệp vụ như **rejected**; cho phép người dùng sửa hoặc chọn phương án khác. |
-| Đang xử lý | Key đã được một request khác chiếm và chưa có kết quả cuối. | Hiển thị trạng thái chờ hoặc cho phép truy vấn lại theo chính sách. |
-| Lỗi tạm thời | Database tạm gián đoạn hoặc dịch vụ ngoài timeout. | Retry có giới hạn với cùng key và backoff. |
-| Lỗi không thể retry | Cấu hình sai, dữ liệu vi phạm quy tắc cố định hoặc payload xung đột key. | Ghi log, trả lỗi thích hợp và yêu cầu xử lý nguyên nhân. |
+| Success | Reservation recorded. | Transition to confirmation state; save result so repeat calls return the same outcome. |
+| Business rejection | No rooms left or invalid data. | Return a business event like **rejected**; let the user edit or pick another option. |
+| In progress | Key already claimed by another request without a final result yet. | Display a waiting state or allow status polling per policy. |
+| Transient error | Temporary database blip or external service timeout. | Bounded retry using the same key and backoff. |
+| Non-retryable error | Misconfiguration, invariant violation, or key/payload conflict. | Log, return appropriate error, and require root-cause fix. |
 
-Timeout không chứng minh thao tác thất bại. Dịch vụ đích có thể đã xử lý xong nhưng phản hồi bị mất. Trong tình huống không rõ kết quả, hãy truy vấn trạng thái theo key hoặc gửi lại cùng key đến dịch vụ có hỗ trợ idempotency. Không cấp key mới chỉ để vượt qua timeout, vì điều đó có thể tạo giao dịch thứ hai.
+A timeout does not prove an operation failed. The target service may have finished processing while the response was lost. When the outcome is uncertain, query status by key or resend with the same key to an idempotent service. Never issue a new key just to bypass a timeout, as doing so can create a duplicate transaction.
 
-Retry nên có giới hạn số lần, khoảng chờ tăng dần và có jitter khi nhiều request có thể đồng loạt thử lại. Không retry vô hạn trong action-state vì có thể giữ flow execution và tài nguyên máy chủ quá lâu. Với tác vụ dài, nên chuyển sang xử lý bất đồng bộ và để flow hiển thị trạng thái đang xử lý.
+Retries should have a maximum attempt count, increasing delays, and jitter when multiple requests might retry simultaneously. Do not loop retries indefinitely inside an action-state, as that ties up the flow execution and server resources too long. For long-running work, switch to asynchronous processing and let the flow display a processing status screen.
 
-## 8. Tránh đặt tác dụng phụ trong logic hiển thị
+## 8. Avoiding side effects in display logic
 
-View-state dùng để hiển thị màn hình và nhận dữ liệu từ người dùng. Logic tạo dữ liệu hoặc thực hiện giao dịch nên nằm trong action-state hay service được gọi tại điểm chuyển trạng thái phù hợp.
+A `view-state` is for rendering screens and capturing user input. Logic that creates data or executes transactions belongs in an `action-state` or a service invoked at an appropriate transition point.
 
-Không nên gửi email, tạo đơn hàng hoặc trừ tiền trong logic render view. View có thể được render lại khi người dùng quay lại, refresh, validation thất bại hoặc flow tiếp tục. Nếu render view đồng thời tạo tác dụng phụ, một thao tác hiển thị có thể vô tình kích hoạt nghiệp vụ lần nữa.
+Never send emails, create orders, or charge payments inside view-rendering logic. Views can re-render when the user navigates back, refreshes, hits validation errors, or resumes a flow. If rendering also causes side effects, simply displaying a page can accidentally trigger business work again.
 
-Tương tự, các action chạy khi vào state hoặc khi bắt đầu flow cũng cần được xem là có khả năng được thực thi lại nếu luồng điều khiển quay lại hoặc flow được khởi tạo mới. Nếu action chỉ chuẩn bị dữ liệu đọc, việc gọi lại thường ít rủi ro. Nếu action ghi dữ liệu, cần áp dụng idempotency như với action-state.
+Similarly, actions running on state entry or flow start must be treated as potentially re-executable if control loops back or a flow restarts. If an action only prepares read-only data, re-running carries low risk. If an action writes data, apply idempotency just as with an `action-state`.
 
-## 9. Kiểm thử action được gọi lại
+## 9. Testing re-invoked actions
 
-Kiểm thử một lần gọi thành công chưa đủ chứng minh action an toàn. Cần kiểm tra lặp, đồng thời và các điểm lỗi có thể xuất hiện giữa lúc thực hiện tác dụng phụ và lúc trả kết quả.
+Testing a single successful call is not enough to prove an action is safe. Test repetition, concurrency, and failure points between executing side effects and returning results.
 
-Các trường hợp nên có trong kiểm thử service và tích hợp flow:
+Cases to include in service and flow integration tests:
 
-1. **Gọi hai lần tuần tự cùng key và cùng payload.** Chỉ có một bản ghi nghiệp vụ; lần thứ hai trả kết quả đã lưu.
-2. **Gọi đồng thời cùng key.** Database chỉ chấp nhận một operation; request còn lại nhận kết quả cũ hoặc trạng thái đang xử lý theo chính sách.
-3. **Dùng cùng key nhưng payload khác.** Service từ chối xung đột và không thay đổi dữ liệu nghiệp vụ.
-4. **Giả lập timeout sau khi commit.** Gọi lại cùng key và xác nhận không tạo giao dịch mới.
-5. **Giả lập rollback trước commit.** Xác nhận không còn bản ghi operation hoàn tất hoặc thay đổi nghiệp vụ dở dang.
-6. **Gọi lại action-state qua transition quay lại.** Xác nhận action trả kết quả cũ thay vì thực hiện tác dụng phụ lần nữa.
-7. **Kiểm thử outbox được giao lặp.** Consumer xử lý một event id nhiều lần nhưng chỉ áp dụng hiệu ứng một lần.
-8. **Kiểm thử lỗi nghiệp vụ và lỗi tạm thời.** Flow chuyển đúng state, retry đúng loại lỗi và giữ nguyên idempotency key.
+1. **Two sequential calls with the same key and same payload.** Only one business record exists; the second call returns the cached result.
+2. **Concurrent calls with the same key.** The database accepts only one operation; the other request receives the existing result or an in-progress status per policy.
+3. **Same key with different payload.** The service rejects the conflict and leaves business data unchanged.
+4. **Simulated timeout after commit.** Re-invoking with the same key creates no new transaction.
+5. **Simulated rollback before commit.** Verify no completed operation record or partial business mutation remains.
+6. **Re-entering action-state via a backward transition.** Verify the action returns the prior result instead of repeating side effects.
+7. **Repeated outbox delivery test.** Consumer processes the same event ID multiple times but applies the effect only once.
+8. **Business rejection and transient error tests.** Flow transitions to the proper states, retries only appropriate faults, and keeps the same idempotency key.
 
-Ngoài kết quả trả về, hãy kiểm tra số bản ghi được tạo, số lần trừ tiền giả lập, số thông điệp outbox và trạng thái operation. Với kiểm thử đồng thời, dùng nhiều transaction hoặc request độc lập để tái hiện cuộc đua ở database.
+Beyond return values, verify created record counts, mocked charge counts, outbox message counts, and operation statuses. For concurrency tests, run multiple independent transactions or requests to reproduce database contention.
 
-## 10. Checklist thiết kế action an toàn
+## 10. Checklist for designing safe actions
 
-Trước khi đưa một action có tác dụng phụ vào flow, hãy xác nhận:
+Before placing an action with side effects into a flow, verify:
 
-- Lệnh nghiệp vụ có một idempotency key ổn định và được tạo đúng một lần cho một ý định.
-- Key được lưu bền vững cùng loại operation; flow scope chỉ là nơi mang key qua các bước của flow.
-- Database có unique constraint hoặc cơ chế khóa tương đương để xử lý request đồng thời.
-- Cùng key và cùng payload trả về kết quả đã lưu; cùng key nhưng payload khác bị từ chối.
-- Thay đổi nghiệp vụ và trạng thái operation được ghi trong transaction phù hợp.
-- Tác dụng phụ ngoài database có cơ chế deduplication, outbox hoặc key do nhà cung cấp hỗ trợ.
-- Lỗi được phân loại; retry có giới hạn và luôn dùng cùng key cho cùng command.
-- View và logic render không thực hiện thao tác ghi không idempotent.
-- Kiểm thử bao gồm gọi lặp, request đồng thời, timeout, rollback và flow re-entry.
+- The business command carries a stable idempotency key generated once per intent.
+- The key is persisted durably with the operation type; flow scope only carries the key across flow steps.
+- The database enforces a unique constraint or equivalent locking to handle concurrent requests.
+- Same key plus same payload returns the stored result; same key with different payload is rejected.
+- Business mutations and operation status are recorded within the same appropriate transaction.
+- External side effects rely on deduplication, an outbox, or provider-supported idempotency keys.
+- Errors are categorized; retries are bounded and always reuse the same key for the same command.
+- Views and render logic perform no non-idempotent write operations.
+- Tests cover repeated calls, concurrent requests, timeouts, rollbacks, and flow re-entry.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-Action-state giúp Spring Web Flow đưa nghiệp vụ vào một bước điều phối rõ ràng và chuyển tiếp theo event. Tuy nhiên, action có thể được gọi lại khi flow đi vào state nhiều lần, request bị gửi lặp hoặc hệ thống retry sau sự cố. Vì vậy, không dựa vào giả định một action chỉ chạy đúng một lần.
+`action-state` lets Spring Web Flow bring business work into an explicit orchestration step and route by events. However, an action can be invoked again when a flow re-enters a state, a request is resubmitted, or the system retries after an error. Never rely on the assumption that an action runs only once.
 
-Hãy để action điều phối context và event, còn service nghiệp vụ chịu trách nhiệm thực hiện lệnh idempotent. Dùng key ổn định, unique constraint, transaction và cơ chế deduplication cho tác dụng phụ bên ngoài. Khi đó, cùng một lệnh có thể được thử lại an toàn, flow có thể phục hồi sau lỗi và người dùng không vô tình tạo nhiều giao dịch cho một ý định duy nhất.
+Let the action coordinate context and events, while the business service executes idempotent commands. Use stable keys, unique constraints, transactions, and deduplication for external side effects. That way, the same command can be retried safely, flows can recover cleanly from faults, and users never accidentally create multiple transactions for a single intent.

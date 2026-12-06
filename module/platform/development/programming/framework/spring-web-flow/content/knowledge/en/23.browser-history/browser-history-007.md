@@ -1,79 +1,79 @@
-# Phiên hết hạn và trạng thái không còn trong repository
+# Expired sessions and states no longer in the repository
 
-Một flow Spring Web Flow có thể đang hoạt động bình thường rồi đột nhiên không tiếp tục được: người dùng để tab mở quá lâu, quay lại từ bookmark, bấm Back sau khi flow đã kết thúc, hoặc gửi một URL execution cũ sau khi server đã dọn snapshot. Khi đó, **flow definition vẫn có thể tồn tại nhưng flow execution mà URL đang tham chiếu không còn trong repository**.
+A Spring Web Flow flow may be working normally and then suddenly fail to continue: the user leaves a tab open too long, returns from a bookmark, clicks Back after the flow has finished, or submits an old execution URL after the server evicted snapshots. At that moment, **the flow definition may still exist, yet the flow execution referenced by the URL is no longer in the repository**.
 
-Bài thuộc chương **Lịch sử trình duyệt** của module `SPRING_WEB_FLOW`. Ta sẽ phân biệt HTTP session hết hạn, flow execution bị loại khỏi repository, snapshot lịch sử không còn, flow đã kết thúc và lỗi khôi phục snapshot. Bạn sẽ học cách nhận diện exception, hiểu cơ chế tự khởi động lại mặc định của Spring MVC integration, tùy chỉnh `FlowHandler` để đưa người dùng tới màn hình phục hồi, và bảo toàn kết quả nghiệp vụ khi request cuối cùng có thể đã commit.
+This lesson belongs to the **Browser History** chapter of the `SPRING_WEB_FLOW` module. We will distinguish HTTP session expiration, flow execution eviction from the repository, missing history snapshots, ended flows, and snapshot restoration failures. You will learn how to identify exceptions, understand the default auto-restart mechanism of Spring MVC integration, customize `FlowHandler` to guide users to a recovery screen, and preserve business outcomes when the last request may have already committed.
 
-Ví dụ dùng **Java 17, Spring Framework 6.x và Spring Web Flow 3.x**. Repository mặc định và tích hợp servlet có thể được tùy chỉnh; do đó các chi tiết về lưu trữ, session replication và exception cần được đối chiếu với cấu hình triển khai thực tế.
+Examples use **Java 17, Spring Framework 6.x, and Spring Web Flow 3.x**. Default repositories and servlet integration can be customized; therefore, details regarding storage, session replication, and exceptions must be verified against your actual deployment configuration.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt flow definition, flow execution, execution key và history snapshot.
-2. Giải thích quan hệ giữa HTTP session và flow execution trong repository mặc định.
-3. Nhận biết các nguyên nhân khiến execution key không còn hợp lệ.
-4. Phân biệt `NoSuchFlowExecutionException` với lỗi khôi phục snapshot.
-5. Hiểu vì sao `FlowHandlerAdapter` có thể tự khởi động execution mới khi nhận key cũ.
-6. Tùy chỉnh `FlowHandler.handleException` để xử lý execution hết hạn/kết thúc.
-7. Giới hạn dữ liệu đầu vào khi flow được khởi động lại sau lỗi.
-8. Tách lỗi của flow đang chạy khỏi lỗi không thể tìm thấy execution.
-9. Thiết kế UX để người dùng tra cứu kết quả đã commit hoặc bắt đầu hành trình mới.
-10. Kiểm thử session timeout, snapshot eviction, deploy/restart và request replay.
+1. Distinguish flow definitions, flow executions, execution keys, and history snapshots.
+2. Explain the relationship between HTTP sessions and flow executions in the default repository.
+3. Recognize the causes that make an execution key invalid.
+4. Distinguish `NoSuchFlowExecutionException` from snapshot restoration failures.
+5. Understand why `FlowHandlerAdapter` may automatically start a new execution when receiving an old key.
+6. Customize `FlowHandler.handleException` to handle expired/ended executions.
+7. Restrict input data when a flow is restarted after an error.
+8. Separate errors inside a running flow from errors where an execution cannot be found.
+9. Design UX so users can look up committed results or start a new journey.
+10. Test session timeouts, snapshot eviction, deploys/restarts, and request replay.
 
-Kết quả cần đạt: khi một tab cũ gửi request, ứng dụng nhận biết trạng thái flow không còn khả dụng, hiển thị hướng xử lý đúng và không tạo giao dịch trùng do tự động chạy lại request.
+The desired result: when an old tab sends a request, the application recognizes the flow state is no longer available, shows the right next step, and avoids creating duplicate transactions by automatically re-running the request.
 
-## 2. Bốn thành phần cần phân biệt
+## 2. Four components to distinguish
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| **Flow definition** | Định nghĩa state, transition, action và outcome | `booking-flow.xml` |
-| **Flow execution** | Một lần chạy cụ thể của flow definition | Người dùng đang đặt một phòng |
-| **Flow execution key** | Khóa opaque dùng để tiếp tục execution/snapshot | URL chứa `execution=...` |
-| **History snapshot** | Trạng thái được lưu để hỗ trợ tiếp tục/quay lại | Snapshot tại state review |
+| **Flow definition** | Definition of states, transitions, actions, and outcomes | `booking-flow.xml` |
+| **Flow execution** | A specific run of a flow definition | User currently booking a room |
+| **Flow execution key** | Opaque key used to resume an execution/snapshot | URL containing `execution=...` |
+| **History snapshot** | Saved state to support resuming/backtracking | Snapshot at the review state |
 
-Flow definition thường được nạp từ FlowRegistry và có thể vẫn còn sau khi một execution kết thúc. Repository giữ các execution đang hoạt động và những snapshot cần thiết theo chính sách cấu hình. Vì vậy:
+Flow definitions are typically loaded from `FlowRegistry` and can remain available after an execution ends. The repository holds active executions and necessary snapshots per its configured policy. Therefore:
 
-- Flow ID tồn tại không có nghĩa execution key cũ còn hợp lệ.
-- Một execution có thể kết thúc trong khi flow definition vẫn được dùng cho người dùng khác.
-- Một snapshot có thể bị loại bỏ dù session của người dùng vẫn còn.
-- Một session có thể chứa nhiều flow execution, và chúng có thể hết hạn/được dọn ở thời điểm khác nhau.
+- The existence of a Flow ID does not mean an old execution key is still valid.
+- One execution can end while the flow definition continues serving other users.
+- A snapshot can be evicted even while the user's session remains alive.
+- One session can contain multiple flow executions, which can expire or be purged at different times.
 
-### 2.1. URL start và URL continuation
+### 2.1. Start URLs vs. continuation URLs
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 GET /booking
-    -> FlowHandlerMapping tìm flow "booking"
-    -> FlowExecutor tạo execution mới
+    -> FlowHandlerMapping finds flow "booking"
+    -> FlowExecutor creates a new execution
 
 POST /booking?execution=K
-    -> FlowHandlerAdapter tiếp tục execution/snapshot K
+    -> FlowHandlerAdapter resumes execution/snapshot K
 ~~~
 
-URL bắt đầu flow không mang execution key. URL continuation do Web Flow sinh ra tham chiếu execution hiện có. Không tự phân tích, sửa hoặc tạo execution key bằng JavaScript.
+A flow start URL carries no execution key. A continuation URL generated by Web Flow references an existing execution. Never parse, edit, or construct execution keys with JavaScript.
 
-### 2.2. Execution key không phải dữ liệu nghiệp vụ
+### 2.2. An execution key is not business data
 
-Execution key chỉ giúp framework tìm trạng thái flow cần tiếp tục. Nó không phải:
+An execution key only helps the framework locate the flow state to resume. It is not:
 
-- ID booking đã lưu.
-- Bằng chứng người dùng có quyền đọc booking.
-- Idempotency key của lệnh thanh toán.
-- Mã định danh vĩnh viễn của một quy trình.
+- A saved booking ID.
+- Proof the user has permission to read the booking.
+- A payment command's idempotency key.
+- A permanent identifier of a business process.
 
-Nếu execution mất, dữ liệu nghiệp vụ đã commit vẫn phải tra cứu được qua database và endpoint có authorization riêng.
+If the execution is lost, committed business data must still be retrievable via the database and endpoints with dedicated authorization.
 
-## 3. HTTP session và repository mặc định
+## 3. HTTP sessions and the default repository
 
-Trong cấu hình mặc định, Web Flow quản lý execution qua flow execution repository gắn với conversation/session của người dùng. Các scope như conversation scope được lưu trong HTTP session; object lưu trong flow/view/conversation scope theo mặc định cần serializable để hỗ trợ lưu trữ/replication.
+In the default configuration, Web Flow manages executions through a flow execution repository tied to the user's conversation/session. Scopes such as conversation scope are stored in the HTTP session; objects stored in flow/view/conversation scope by default generally need to be serializable to support storage/replication.
 
-Điều này tạo ra quan hệ:
+This creates the following relationship:
 
 ~~~mermaid
 flowchart TD
-    C["Trình duyệt"] -->|Cookie session| S["HTTP session"]
+    C["Browser"] -->|Session cookie| S["HTTP session"]
     S --> R["Flow execution repository"]
     R --> E1["Execution A"]
     R --> E2["Execution B"]
@@ -81,31 +81,31 @@ flowchart TD
     E2 --> B1["Snapshots B"]
 ~~~
 
-Một cookie session có thể tham chiếu nhiều execution. Duplicate tab, bookmark hoặc browser Back có thể gửi lại một continuation key; repository cần tìm được đúng execution và snapshot tương ứng.
+One session cookie can reference multiple executions. Duplicated tabs, bookmarks, or browser Back can resend a continuation key; the repository needs to locate the exact matching execution and snapshot.
 
-### 3.1. Session hết hạn không giống flow kết thúc
+### 3.1. Session expiration is not the same as flow completion
 
-| Tình huống | Điều gì mất? | Điều gì có thể còn? |
+| Scenario | What is lost? | What may remain? |
 | --- | --- | --- |
-| HTTP session hết hạn | Session-backed repository và execution trong session | Database, log, flow definition |
-| Một execution bị loại khỏi repository | Execution cụ thể | Session và execution khác |
-| Snapshot cũ bị dọn | Một điểm lịch sử của execution | Snapshot mới hơn, execution hiện tại |
-| Flow chuyển tới end-state | Execution kết thúc theo lifecycle | Outcome và dữ liệu nghiệp vụ đã commit |
-| Flow definition không tồn tại | Khả năng tạo execution mới cho flow ID đó | Execution khác không liên quan |
+| HTTP session expires | Session-backed repository and executions in the session | Database, logs, flow definitions |
+| One execution evicted from repository | That specific execution | Session and other executions |
+| Old snapshot purged | One history point of the execution | Newer snapshots, current execution |
+| Flow transitions to end-state | Execution ends per lifecycle | Outcome and committed business data |
+| Flow definition missing | Ability to create new executions for that flow ID | Other unrelated executions |
 
-Đừng hiển thị cùng một thông báo cho tất cả trường hợp. Nếu flow definition không tồn tại, đó có thể là lỗi mapping/deploy. Nếu execution hết hạn, người dùng có thể bắt đầu lại. Nếu booking đã được tạo, họ cần xem kết quả đã lưu.
+Do not display the same message for all cases. If the flow definition does not exist, that may be a mapping/deployment error. If the execution expired, the user can restart. If the booking was already created, they need to see the saved outcome.
 
-## 4. Các nguyên nhân phổ biến khiến execution không còn
+## 4. Common causes of missing executions
 
 ### 4.1. HTTP session timeout
 
-Người dùng mở form, để tab không hoạt động quá thời gian session timeout rồi mới gửi event. Session bị container hoặc session store invalidation; repository gắn với session không còn execution đó.
+The user opens a form, leaves the tab idle past the session timeout duration, and then emits an event. The session is invalidated by the container or session store; the session-backed repository no longer contains that execution.
 
-### 4.2. Giới hạn số execution trên mỗi session
+### 4.2. Execution count limit per session
 
-Web Flow cho phép cấu hình `max-executions`. Đây là giới hạn số flow execution được tạo **trên mỗi user session**, áp dụng trên các flow definition. Khi vượt giới hạn, execution cũ nhất bị loại bỏ.
+Web Flow allows configuring `max-executions`. This limits the number of flow executions created **per user session**, across flow definitions. When exceeded, the oldest execution is evicted.
 
-Ví dụ cấu hình XML:
+XML configuration example:
 
 ~~~xml
 <webflow:flow-executor id="flowExecutor"
@@ -116,75 +116,75 @@ Ví dụ cấu hình XML:
 </webflow:flow-executor>
 ~~~
 
-Ở đây `5` và `30` là giá trị minh họa, không phải mặc định bắt buộc. Khi người dùng mở nhiều hành trình trong các tab, execution cũ có thể bị loại trước khi họ quay lại tab đó.
+Here `5` and `30` are illustrative values, not mandatory defaults. When a user opens many journeys across tabs, an old execution may be evicted before they return to that tab.
 
-### 4.3. Giới hạn số history snapshot
+### 4.3. History snapshot count limit
 
-`max-execution-snapshots` giới hạn số history snapshot được giữ cho **mỗi flow execution**:
+`max-execution-snapshots` limits the number of history snapshots kept **per flow execution**:
 
-- `0`: tắt snapshot history; browser Back không thể tiếp tục bằng snapshot chưa từng được ghi.
-- Số dương: giới hạn số snapshot được giữ.
-- `-1`: cho phép số snapshot không giới hạn theo cấu hình này.
+- `0`: disables snapshot history; browser Back cannot resume using snapshots that were never recorded.
+- Positive number: limits the number of snapshots retained.
+- `-1`: allows an unlimited number of snapshots under this configuration.
 
-Giữ snapshot nhiều hơn hỗ trợ backtracking nhưng tăng lượng trạng thái cần lưu. Nếu flowScope giữ object lớn, giới hạn quá cao có thể làm session phình to.
+Keeping more snapshots supports backtracking, yet increases the amount of state to store. If `flowScope` holds large objects, too high a limit can bloat the session.
 
-### 4.4. Flow đã kết thúc
+### 4.4. Flow already ended
 
-Khi flow đi tới end-state, execution kết thúc và key continuation cũ không còn đại diện cho một flow đang chạy. Người dùng bấm Back hoặc gửi lại request từ tab cũ có thể truy cập một key đã kết thúc.
+When a flow reaches an end-state, the execution ends and old continuation keys no longer represent a running flow. A user clicking Back or resending a request from an old tab may hit an ended key.
 
-### 4.5. Ứng dụng restart hoặc deploy
+### 4.5. Application restart or deploy
 
-Nếu execution repository/session store chỉ nằm trong bộ nhớ của một tiến trình, restart có thể làm mất trạng thái. Nếu dùng Spring Session hoặc session store phân tán, execution có thể còn sau restart, nhưng điều đó phụ thuộc persistence, serialization, TTL và compatibility của class sau deploy.
+If the execution repository/session store lives only in one process's memory, a restart loses state. When using Spring Session or a distributed session store, executions may survive restarts, depending on persistence, serialization, TTL, and class compatibility across deployments.
 
-### 4.6. Snapshot không thể khôi phục
+### 4.6. Snapshot cannot be restored
 
-Repository có thể tìm thấy key nhưng không deserialize/restore được trạng thái. Nguyên nhân có thể là class flow variable thay đổi giữa hai bản deploy, object không tương thích serialization, dữ liệu snapshot hỏng hoặc lỗi persistence. Trường hợp này khác với key không tồn tại.
+The repository may find the key yet fail to deserialize/restore the state. Causes include flow variable classes changing between deploys, non-serializable objects, corrupted snapshot data, or persistence errors. This differs from a non-existent key.
 
-### 4.7. Request tới node không có trạng thái
+### 4.7. Request routed to a stateless node
 
-Trong cluster, request tiếp theo có thể tới node khác. Nếu session/flow repository không được chia sẻ hoặc sticky session cấu hình sai, node mới không tìm được execution. Hãy kiểm tra session affinity, shared session store và cách triển khai repository trước khi tăng timeout.
+In a cluster, the next request may land on another node. If the session/flow repository is not shared or sticky sessions are misconfigured, the new node cannot locate the execution. Inspect session affinity, shared session stores, and repository setup before simply raising timeouts.
 
-## 5. Các exception quan trọng
+## 5. Important exceptions
 
-Web Flow có nhóm exception cho việc truy cập repository:
+Web Flow has a family of exceptions for repository access:
 
-| Exception | Ý nghĩa | Hướng xử lý |
+| Exception | Meaning | Handling direction |
 | --- | --- | --- |
-| `NoSuchFlowExecutionException` | Không tìm thấy execution theo persistent key được gửi lên | Xem như execution đã bị xóa, kết thúc hoặc không thuộc session hiện tại |
-| `FlowExecutionRestorationFailureException` | Không thể khôi phục execution/snapshot | Ghi log root cause, đưa người dùng tới đường phục hồi |
-| `FlowExecutionRepositoryException` | Lỗi tổng quát của repository | Kiểm tra persistence/store và exception cause |
-| `PermissionDeniedFlowExecutionAccessException` | Repository từ chối truy cập execution | Không coi là timeout; kiểm tra quyền và context |
-| `NoSuchFlowDefinitionException` | Không tìm được flow definition | Kiểm tra FlowRegistry, ID và deploy artifact |
+| `NoSuchFlowExecutionException` | Execution not found for the submitted persistent key | Treat as deleted, ended, or not belonging to the current session |
+| `FlowExecutionRestorationFailureException` | Unable to restore execution/snapshot | Log root cause, guide user to a recovery path |
+| `FlowExecutionRepositoryException` | General repository error | Check persistence/store and exception cause |
+| `PermissionDeniedFlowExecutionAccessException` | Repository denied access to execution | Do not treat as timeout; check permissions and context |
+| `NoSuchFlowDefinitionException` | Unable to locate flow definition | Check `FlowRegistry`, ID, and deployed artifacts |
 
 ### 5.1. NoSuchFlowExecutionException
 
-Exception này được ném khi execution với persistent identifier được cung cấp không tìm thấy trong repository. Một nguyên nhân điển hình là execution đã bị remove nhưng client vẫn giữ URL/key cũ.
+This exception is thrown when an execution with the provided persistent identifier cannot be found in the repository. A typical cause is that the execution was removed while the client still holds the old URL/key.
 
 ### 5.2. FlowExecutionRestorationFailureException
 
-Exception này biểu thị repository không thể restore execution. Hãy xem exception cause để tìm lỗi serialization, class loading, session store hoặc dữ liệu snapshot. Không tự động tạo một execution mới rồi gửi lại event cũ như thể thao tác chưa xảy ra.
+This exception indicates the repository could not restore the execution. Inspect the exception cause for serialization, class loading, session store, or snapshot data issues. Do not automatically create a new execution and replay the old event as though the operation never happened.
 
-### 5.3. Phân biệt với lỗi nghiệp vụ trong flow đang chạy
+### 5.3. Distinguishing from business errors in a running flow
 
-Nếu flow execution vẫn tồn tại nhưng action `bookingService.confirm()` ném lỗi hết chỗ, đó là lỗi nghiệp vụ của execution đang hoạt động. Hãy bắt lỗi trong action/service, thêm message và trả event để flow chuyển sang state xử lý phù hợp.
+If the flow execution still exists yet an action `bookingService.confirm()` throws a sold-out error, that is a business error in an active execution. Catch the error in the action/service, add a message, and return an event so the flow transitions to an appropriate handling state.
 
-Nếu repository không thể tìm hoặc restore execution, state handler bên trong flow có thể không có context hợp lệ để tiếp tục. Đây là lý do cần phân biệt xử lý **trong flow** và xử lý **ở servlet FlowHandler**.
+If the repository cannot find or restore the execution, state handlers inside the flow may lack a valid context to continue. That is why handling **inside the flow** must be separated from handling **at the servlet `FlowHandler`**.
 
-## 6. Hành vi mặc định của FlowHandlerAdapter
+## 6. Default behavior of FlowHandlerAdapter
 
-Trong Spring MVC integration, `FlowHandlerAdapter` quyết định request sẽ bắt đầu execution mới hay tiếp tục execution hiện có dựa trên thông tin trong HTTP request.
+In Spring MVC integration, `FlowHandlerAdapter` decides whether a request starts a new execution or resumes an existing one based on info in the HTTP request.
 
-Tài liệu Spring Web Flow 3.0.2 mô tả các hành vi mặc định:
+Spring Web Flow 3.0.2 documentation describes the default behaviors:
 
-- Request parameter được đưa vào input map khi bắt đầu flow execution mới.
-- Nếu execution kết thúc mà chưa gửi response cuối cùng, handler mặc định có thể bắt đầu execution mới trong cùng request.
-- Exception chưa được xử lý được chuyển lên `Dispatcher`, ngoại trừ `NoSuchFlowExecutionException`.
-- Với `NoSuchFlowExecutionException`, handler mặc định cố gắng phục hồi bằng cách bắt đầu lại flow.
-- Exception khác được ném lên Spring MVC `ExceptionResolver` nếu custom `FlowHandler` không xử lý.
+- Request parameters are placed into the input map when starting a new flow execution.
+- If an execution ends without sending a final response, the default handler may start a new execution within the same request.
+- Unhandled exceptions bubble up to `Dispatcher`, except `NoSuchFlowExecutionException`.
+- On `NoSuchFlowExecutionException`, the default handler attempts recovery by restarting the flow.
+- Other exceptions are thrown up to Spring MVC's `ExceptionResolver` if a custom `FlowHandler` does not handle them.
 
-### 6.1. Vì sao tự động restart có thể gây bất ngờ?
+### 6.1. Why can auto-restart be surprising?
 
-Giả sử người dùng đang ở bước thanh toán và gửi:
+Suppose a user is at the payment step and sends:
 
 ~~~text
 POST /checkout?execution=old-key
@@ -192,31 +192,31 @@ _eventId_confirm=confirm
 paymentMethod=CARD
 ~~~
 
-Nếu key cũ không còn, adapter mặc định có thể bắt đầu execution mới. Request parameters được dùng làm input cho execution mới theo cơ chế mặc định. Nếu flow nhận input rộng hoặc action khởi tạo có side effect, người dùng có thể thấy hành trình bắt đầu lại ngoài ý muốn.
+If the old key is gone, the default adapter may start a new execution. Request parameters are used as input for the new execution per the default mechanism. If the flow accepts broad inputs or initialization actions have side effects, the user may see the journey restart unexpectedly.
 
-Vì vậy:
+Therefore:
 
-1. Không coi auto-restart là phục hồi dữ liệu đã nhập.
-2. Không để `on-start` tạo giao dịch hoặc trừ tiền chỉ vì flow được khởi động lại.
-3. Allow-list input của flow mới; không coi event parameter cũ là input hợp lệ.
-4. Với thao tác commit, tra cứu kết quả theo idempotency key/business ID trước khi cho người dùng gửi lại.
+1. Do not treat auto-restart as restoring previously entered data.
+2. Do not let `on-start` create transactions or charge money simply because the flow restarted.
+3. Allow-list inputs for new flows; never treat old event parameters as valid inputs.
+4. For committing operations, look up outcomes by idempotency key/business ID before allowing the user to resubmit.
 
-### 6.2. Khi nào nên giữ hành vi mặc định?
+### 6.2. When should the default behavior be kept?
 
-Nếu flow là form tra cứu không có side effect, restart về bước đầu có thể là trải nghiệm phù hợp. Nếu flow tạo đơn hàng, thanh toán, cập nhật hồ sơ hoặc thao tác không thể lặp, nên tùy chỉnh `FlowHandler` để giải thích trạng thái và điều hướng tới trang phục hồi.
+If a flow is a lookup form with no side effects, restarting at the first step can be a sensible UX. If a flow creates orders, processes payments, updates profiles, or performs non-repeatable actions, customize `FlowHandler` to explain the status and navigate to a recovery page.
 
-## 7. Tùy chỉnh FlowHandler để xử lý execution hết hạn
+## 7. Customizing FlowHandler to handle expired executions
 
-`FlowHandler` là extension point của Spring MVC integration. Nó có thể:
+`FlowHandler` is an extension point of Spring MVC integration. It can:
 
-- Trả flow ID tương ứng với request.
-- Tạo input map cho execution mới.
-- Xử lý outcome khi flow kết thúc.
-- Xử lý exception chưa được Web Flow xử lý.
+- Return the flow ID matching a request.
+- Build the input map for a new execution.
+- Handle outcomes when the flow ends.
+- Handle exceptions not yet handled by Web Flow.
 
-Trong Spring Web Flow 3.x, có thể kế thừa `AbstractFlowHandler`. Bean handler phải được đăng ký với tên tương ứng flow ID mà nó xử lý.
+In Spring Web Flow 3.x, you can extend `AbstractFlowHandler`. The handler bean must be registered with a name matching the flow ID it handles.
 
-### 7.1. Handler cho flow booking
+### 7.1. Handler for the booking flow
 
 ~~~java
 package com.example.booking.web;
@@ -242,17 +242,17 @@ public class BookingFlowHandler extends AbstractFlowHandler {
             return "/booking/expired";
         }
 
-        // Để exception khác đi tới cơ chế xử lý mặc định.
+        // Let other exceptions pass to the default handling mechanism.
         return null;
     }
 }
 ~~~
 
-`booking` trong tên bean là flow ID; nếu flow ID của ứng dụng là `checkout/booking`, tên bean phải khớp ID đó. Đường dẫn trả về là resource mà Spring MVC có thể điều hướng tới; hãy tạo controller/view tương ứng.
+`booking` in the bean name is the flow ID; if your application's flow ID is `checkout/booking`, the bean name must match that ID. The returned path is a resource Spring MVC can route to; create the corresponding controller/view.
 
-### 7.2. Không xử lý mọi exception như expired
+### 7.2. Do not handle every exception as expired
 
-Không nên viết:
+Do not write:
 
 ~~~java
 @Override
@@ -264,11 +264,11 @@ public String handleException(
 }
 ~~~
 
-Đoạn này biến lỗi lập trình, lỗi database, lỗi permission hoặc lỗi cấu hình thành thông báo session hết hạn. Chỉ xử lý exception mà handler thực sự hiểu; trả `null` để cơ chế phía sau xử lý các exception còn lại.
+This turns programming bugs, database errors, permission errors, or configuration mistakes into a session-expired notice. Only handle exceptions the handler truly understands; return `null` so downstream mechanisms handle the rest.
 
-### 7.3. Tạo trang phục hồi
+### 7.3. Creating a recovery page
 
-Controller/view có thể hiển thị một thông báo ngắn:
+The controller/view can show a concise message:
 
 ~~~java
 @Controller
@@ -282,25 +282,25 @@ public class BookingRecoveryController {
 ~~~
 
 ~~~html
-<h1>Phiên thao tác đã hết hạn</h1>
-<p>Hành trình đặt chỗ này không còn khả dụng.</p>
-<p>Nếu bạn đã xác nhận, hãy kiểm tra danh sách đặt chỗ trước khi tạo yêu cầu mới.</p>
-<a href="/booking">Bắt đầu lượt đặt chỗ mới</a>
+<h1>Operation session has expired</h1>
+<p>This booking journey is no longer available.</p>
+<p>If you already confirmed, please check your bookings list before creating a new request.</p>
+<a href="/booking">Start a new booking</a>
 ~~~
 
-Trang này không nên tự động chạy lại event confirm hoặc dùng lại request body cũ. Người dùng có thể tra cứu kết quả đã commit trước khi quyết định tạo flow mới.
+This page must not automatically re-run the confirm event or reuse the old request body. Users can inspect committed outcomes before deciding to launch a new flow.
 
-## 8. Giới hạn input khi flow được bắt đầu lại
+## 8. Restricting inputs when a flow is restarted
 
-Theo mặc định, request parameters được đưa vào input map của execution mới. Trong ứng dụng có custom FlowHandler, có thể override `createExecutionInputMap` để chỉ lấy những tham số được cho phép.
+By default, request parameters are placed into the new execution's input map. In an application with a custom `FlowHandler`, you can override `createExecutionInputMap` to accept only permitted parameters.
 
-Ví dụ chỉ cho phép `campaignCode` là input lúc bắt đầu:
+Example allowing only `campaignCode` as startup input:
 
 ~~~java
 import org.springframework.webflow.core.collection.LocalAttributeMap;
 import org.springframework.webflow.core.collection.MutableAttributeMap;
 
-// Thêm method này vào BookingFlowHandler ở mục 7.1.
+// Add this method to BookingFlowHandler in section 7.1.
 @Override
 public MutableAttributeMap<Object> createExecutionInputMap(
         HttpServletRequest request) {
@@ -314,7 +314,7 @@ public MutableAttributeMap<Object> createExecutionInputMap(
 }
 ~~~
 
-Đây là ví dụ allow-list. `campaignCode` vẫn phải được kiểm tra ở service nếu nó ảnh hưởng giá/quyền. Không đưa các tham số sau vào input map chỉ vì chúng có trong request cũ:
+This is an allow-list example. `campaignCode` must still be checked in the service if it affects pricing/permissions. Do not pass the following parameters into the input map merely because they existed in an old request:
 
 - `_eventId_confirm`
 - `execution`
@@ -323,11 +323,11 @@ public MutableAttributeMap<Object> createExecutionInputMap(
 - `approved`
 - `paymentStatus`
 
-Event parameter thuộc giao thức tiếp tục flow; nó không phải input nghiệp vụ hợp lệ cho flow mới. `execution` là continuation key; không chuyển nó thành biến flow.
+Event parameters belong to the flow continuation protocol; they are not valid business inputs for a new flow. `execution` is a continuation key; do not turn it into a flow variable.
 
-## 9. Xử lý exception trong flow đang hoạt động
+## 9. Handling exceptions inside an active flow
 
-Khi execution còn hợp lệ và một action gặp lỗi, nên ưu tiên chuyển lỗi nghiệp vụ thành outcome event:
+When the execution is still valid and an action fails, prefer translating business errors into outcome events:
 
 ~~~java
 public String confirmBooking(BookingDraft draft, RequestContext context) {
@@ -338,14 +338,14 @@ public String confirmBooking(BookingDraft draft, RequestContext context) {
     } catch (NoAvailabilityException ex) {
         context.addMessage(new MessageBuilder()
             .error()
-            .defaultText("Không còn chỗ trống. Hãy chọn thời gian khác.")
+            .defaultText("No availability remaining. Please choose another time.")
             .build());
         return "unavailable";
     }
 }
 ~~~
 
-Flow XML phản hồi:
+Responding XML flow:
 
 ~~~xml
 <action-state id="confirmBooking">
@@ -355,92 +355,92 @@ Flow XML phản hồi:
 </action-state>
 ~~~
 
-Đối với lỗi kỹ thuật ngoài dự kiến, để exception đi tới cơ chế xử lý lỗi tập trung và log đầy đủ. Không trả `unavailable` cho mọi lỗi vì điều đó che giấu lỗi database, network hoặc bug.
+For unexpected technical errors, let exceptions reach centralized error handling and log thoroughly. Do not return `unavailable` for every error, because that masks database, network, or code bugs.
 
-### 9.1. FlowExecutionExceptionHandler là một extension khác
+### 9.1. FlowExecutionExceptionHandler is a different extension
 
-Một state có thể khai báo `exception-handler` tham chiếu bean `FlowExecutionExceptionHandler` để xử lý exception trong **execution đang chạy**. Đây là cơ chế phức tạp: handler phải đưa execution về một state hợp lệ. Nếu xử lý sai, execution có thể trở nên không dùng được.
+A state can declare `exception-handler` referencing a `FlowExecutionExceptionHandler` bean to handle exceptions inside a **running execution**. This is a complex mechanism: the handler must transition the execution back to a valid state. If implemented poorly, the execution can become unusable.
 
-Tài liệu Web Flow khuyến nghị cân nhắc bắt business exception trong action và trả outcome event; nếu cần exception handler, xem implementation `TransitionExecutingFlowExecutionExceptionHandler` làm mẫu. Exception handler bên trong flow không thay thế `FlowHandler.handleException` khi repository không tìm được execution để khôi phục.
+Web Flow documentation recommends considering catching business exceptions in actions and returning outcome events; if an exception handler is needed, review `TransitionExecutingFlowExecutionExceptionHandler` as a reference implementation. Exception handlers inside a flow do not replace `FlowHandler.handleException` when the repository cannot find an execution to restore.
 
-## 10. Bảo toàn kết quả nghiệp vụ khi flow mất
+## 10. Preserving business outcomes when a flow is lost
 
-Flow execution là trạng thái điều hướng. Nó không nên là nơi duy nhất lưu bằng chứng rằng booking/thanh toán đã thành công.
+A flow execution is navigation state. It should never be the sole place storing proof that a booking/payment succeeded.
 
-Một kịch bản quan trọng:
+An important scenario:
 
-1. Người dùng bấm Xác nhận.
-2. Service commit booking vào database.
-3. Server mất kết nối hoặc execution bị lỗi trước khi response đến trình duyệt.
-4. Người dùng refresh hoặc mở tab cũ.
-5. Flow key không còn hoặc client không biết kết quả commit.
+1. User clicks Confirm.
+2. Service commits booking to the database.
+3. Server loses connection or execution errors before the response reaches the browser.
+4. User refreshes or opens an old tab.
+5. Flow key is gone or the client does not know the commit result.
 
-Nếu ứng dụng chỉ dựa vào flowScope, người dùng có thể nghĩ booking chưa tạo và gửi lại. Hãy dùng idempotency:
+If the application relies only on `flowScope`, the user may think the booking was not created and submit again. Use idempotency:
 
 ~~~text
 confirm(requestId)
-  ├─ requestId đã có reservation -> trả receipt đã lưu
-  └─ requestId chưa có
-       ├─ kiểm tra quyền và điều kiện
-       ├─ tạo reservation trong transaction
-       └─ lưu unique(userId, requestId)
+  ├─ requestId already has a reservation -> return saved receipt
+  └─ requestId does not exist yet
+       ├─ check permissions and conditions
+       ├─ create reservation in transaction
+       └─ persist unique(userId, requestId)
 ~~~
 
-`requestId` được server tạo và gắn với bản nháp/giao dịch. Khi retry, service tra cứu theo user + requestId và trả kết quả cũ nếu đã commit.
+`requestId` is server-generated and attached to the draft/transaction. On retry, the service looks up by user + requestId and returns the existing result if already committed.
 
-### 10.1. Tách draft và committed record
+### 10.1. Separating drafts from committed records
 
-| Dữ liệu | Lưu ở đâu? | Nếu flow hết hạn |
+| Data | Where is it stored? | If flow expires |
 | --- | --- | --- |
-| Từ khóa, bộ lọc tạm | Flow scope | Có thể nhập lại |
-| Lựa chọn chưa xác nhận | Flow scope hoặc draft store có TTL | Có thể bắt đầu lại hoặc khôi phục theo chính sách |
-| Booking đã commit | Database | Vẫn tra cứu được |
-| Payment transaction ID | Database/payment provider | Dùng để đối soát |
-| Confirmation receipt | Database | Có thể hiển thị lại sau khi flow kết thúc |
+| Temporary keywords, filters | Flow scope | Can be re-entered |
+| Unconfirmed selections | Flow scope or TTL-backed draft store | Can restart or recover per policy |
+| Committed booking | Database | Still retrievable |
+| Payment transaction ID | Database/payment provider | Used for reconciliation |
+| Confirmation receipt | Database | Can be redisplayed after flow ends |
 
-Không đặt payment secret hoặc credential trong flowScope. Nếu cần lưu draft bền vững, gắn owner, expiry và authorization rõ ràng; không biến snapshot thành kho lưu trữ vô thời hạn.
+Never store payment secrets or credentials in `flowScope`. If durable drafts are required, attach clear owner, expiry, and authorization; do not turn snapshots into indefinite storage.
 
-## 11. Session replication, serialization và deploy
+## 11. Session replication, serialization, and deploys
 
-Nếu chạy nhiều node hoặc dùng session replication, object được lưu trong flow/conversation scope cần tương thích với cơ chế lưu trữ. Với default implementation, Web Flow yêu cầu các object lưu ngoài request scope thường serializable.
+When running multiple nodes or using session replication, objects stored in flow/conversation scope must be compatible with the storage mechanism. With the default implementation, Web Flow generally requires objects stored beyond request scope to be serializable.
 
-### 11.1. Những lỗi thường gặp khi serialize
+### 11.1. Common serialization pitfalls
 
-- Flow variable chứa object không triển khai `Serializable`.
-- Object graph giữ reference tới stream, socket, request/response hoặc bean không serializable.
-- Thay đổi class giữa hai bản deploy khiến snapshot cũ không thể deserialize.
-- Session store có TTL ngắn hơn thời gian người dùng để tab mở.
-- Node nhận request không đọc được session của node đã tạo execution.
+- Flow variable holds an object not implementing `Serializable`.
+- Object graph holds references to streams, sockets, request/response objects, or non-serializable beans.
+- Class changes between two deploys make old snapshots fail deserialization.
+- Session store has a shorter TTL than the time users leave tabs open.
+- Request-receiving node cannot read the session written by the node that created the execution.
 
-### 11.2. Không lưu Spring singleton vào flow scope
+### 11.2. Do not store Spring singletons in flow scope
 
-Flow scope nên chứa dữ liệu của một execution như draft, criteria hoặc DTO. Service Spring là singleton/shared bean; không copy service vào flow scope. Hãy giữ reference service ở application context và chỉ lưu dữ liệu serializable cần cho flow.
+Flow scope should contain per-execution data such as drafts, criteria, or DTOs. Spring services are singleton/shared beans; do not copy services into flow scope. Keep service references in the application context and store only serializable data needed for the flow.
 
-### 11.3. Chính sách deploy
+### 11.3. Deployment policies
 
-Khi deploy phiên bản mới:
+When deploying a new version:
 
-1. Quyết định có cho phép session/execution cũ tiếp tục qua deploy không.
-2. Nếu repository không hỗ trợ tương thích snapshot, chủ động kết thúc session hoặc hiển thị trang yêu cầu bắt đầu lại.
-3. Giữ dữ liệu nghiệp vụ đã commit trong database.
-4. Không cố deserialize snapshot cũ bằng cách đổi class tùy tiện.
-5. Theo dõi tỷ lệ `NoSuchFlowExecutionException` và restoration failure sau deploy.
+1. Decide whether old sessions/executions are allowed to continue across deploys.
+2. If the repository does not support snapshot compatibility, proactively end sessions or show a restart-required page.
+3. Keep committed business data in the database.
+4. Do not attempt to deserialize old snapshots via reckless class hacks.
+5. Monitor `NoSuchFlowExecutionException` and restoration failure rates after deploys.
 
-## 12. Thời gian sống của session và execution
+## 12. Session and execution lifetimes
 
-Thời gian sống có thể chịu ảnh hưởng từ nhiều lớp:
+Lifetime can be affected across multiple layers:
 
-| Lớp | Điều khiển bởi | Tác động |
+| Layer | Controlled by | Impact |
 | --- | --- | --- |
-| HTTP session | Servlet container hoặc Spring Session TTL | Có thể làm mất session-backed execution |
-| Flow execution count | `max-executions` | Execution cũ nhất bị loại khi vượt giới hạn |
-| Snapshot history | `max-execution-snapshots` | History cũ không còn để browser Back |
-| Session store | Redis/JDBC/cache TTL và eviction policy | Trạng thái có thể bị xóa trước dự kiến |
-| Business draft | TTL riêng trong database/cache | Draft nghiệp vụ hết hạn theo policy |
+| HTTP session | Servlet container or Spring Session TTL | Can lose session-backed executions |
+| Flow execution count | `max-executions` | Oldest execution evicted when limit exceeded |
+| Snapshot history | `max-execution-snapshots` | Older history unavailable for browser Back |
+| Session store | Redis/JDBC/cache TTL and eviction policy | State may be deleted sooner than expected |
+| Business draft | Dedicated TTL in database/cache | Business draft expires per policy |
 
-Không chỉ tăng HTTP session timeout để giải quyết mọi lỗi. Nếu người dùng mở hàng chục tab, `max-executions` có thể loại execution dù session chưa hết hạn. Nếu snapshot limit quá thấp, browser Back có thể thất bại dù execution hiện tại còn.
+Do not simply increase the HTTP session timeout to solve every issue. If a user opens a dozen tabs, `max-executions` can evict an execution even before the session expires. If the snapshot limit is too low, browser Back can fail even while the current execution still exists.
 
-### 12.1. Cấu hình XML
+### 12.1. XML configuration
 
 ~~~xml
 <webflow:flow-executor id="flowExecutor"
@@ -451,7 +451,7 @@ Không chỉ tăng HTTP session timeout để giải quyết mọi lỗi. Nếu 
 </webflow:flow-executor>
 ~~~
 
-### 12.2. Cấu hình Java
+### 12.2. Java configuration
 
 ~~~java
 @Bean
@@ -463,204 +463,204 @@ public FlowExecutor flowExecutor() {
 }
 ~~~
 
-Giá trị phải được chọn dựa trên số tab/hành trình trung bình, kích thước object trong scope, session store và yêu cầu browser history. Đo kích thước session và số execution thực tế trước khi tăng giới hạn lớn.
+Values must be chosen based on average tab/journey count, object sizes in scope, session store characteristics, and browser history needs. Measure actual session size and execution counts before raising limits substantially.
 
-## 13. Logging và giám sát
+## 13. Logging and monitoring
 
-Khi người dùng báo “form tự quay về đầu”, cần xác định đó là session timeout, execution eviction hay lỗi restore. Nên ghi log có cấu trúc gồm:
+When users report "the form reset itself to the beginning," you need to determine whether it was a session timeout, execution eviction, or restoration error. Emit structured logs containing:
 
 - Flow ID.
-- Kết quả xử lý: started, resumed, ended, missing, restoration-failed.
+- Processing outcome: started, resumed, ended, missing, restoration-failed.
 - Node/instance ID.
-- Session correlation ID đã mask hoặc hash theo policy.
-- Loại exception và root cause.
-- Thời gian từ lúc execution được tạo nếu có metric.
-- Business request ID đã mask nếu cần đối soát.
+- Session correlation ID masked or hashed per policy.
+- Exception type and root cause.
+- Elapsed time since execution creation if metrics exist.
+- Masked business request ID if needed for reconciliation.
 
-Không log nguyên session cookie, CSRF token, access token, thông tin thanh toán hoặc dữ liệu cá nhân không cần thiết. Execution key có thể xuất hiện trong URL và log; hãy quyết định rõ cách mask/ghi nhận nó.
+Never log raw session cookies, CSRF tokens, access tokens, payment details, or unnecessary personal data. Execution keys can appear in URLs and logs; decide clearly how to mask/record them.
 
-### 13.1. Metric hữu ích
+### 13.1. Useful metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `flow.execution.started` | Số execution mới |
-| `flow.execution.ended` | Số execution kết thúc bình thường |
-| `flow.execution.missing` | Request dùng key không còn trong repository |
-| `flow.execution.restore.failed` | Snapshot tồn tại nhưng không khôi phục được |
-| `flow.execution.evicted` | Execution bị loại do giới hạn |
-| `flow.session.expired` | Session hết hạn |
-| `flow.recovery.redirected` | Người dùng được đưa tới trang phục hồi |
+| `flow.execution.started` | Count of new executions |
+| `flow.execution.ended` | Count of normally ended executions |
+| `flow.execution.missing` | Requests using a key no longer in repository |
+| `flow.execution.restore.failed` | Snapshot exists but could not be restored |
+| `flow.execution.evicted` | Executions removed due to limits |
+| `flow.session.expired` | Expired sessions |
+| `flow.recovery.redirected` | Users directed to a recovery page |
 
-Đếm riêng các nhóm này giúp phát hiện tăng đột biến sau deploy, thay đổi timeout hoặc lỗi session store.
+Counting these groups separately helps catch spikes after deploys, timeout changes, or session store errors.
 
-Các tên metric trong bảng là **gợi ý instrumentation do ứng dụng định nghĩa**, không phải cam kết rằng Spring Web Flow tự phát hành sẵn các metric có tên đó. Có thể ghi chúng bằng Micrometer hoặc hệ thống telemetry hiện có.
+The metric names in the table are **application-defined instrumentation suggestions**, not a guarantee that Spring Web Flow emits built-in metrics with those exact names. You can record them via Micrometer or your existing telemetry system.
 
-## 14. Ma trận chẩn đoán
+## 14. Diagnostic matrix
 
-| Triệu chứng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | Check first | Resolution direction |
 | --- | --- | --- |
-| Tab mở lâu rồi submit bị reset | Session TTL và exception type | Trang hết hạn, tra cứu kết quả trước khi tạo mới |
-| Mở nhiều tab rồi tab cũ không dùng được | `max-executions` | Điều chỉnh giới hạn hoặc UX nhiều hành trình |
-| Browser Back không hoạt động | `max-execution-snapshots` | Kiểm tra snapshot policy |
-| Sau deploy tab cũ báo lỗi | Serialization/class compatibility | Quy trình deploy và session policy |
-| Chỉ một node báo missing execution | Sticky session/shared store | Sửa cluster/session routing |
-| Booking đã tạo nhưng flow báo lỗi | Transaction và idempotency key | Tra cứu receipt đã commit |
-| Flow ID không tìm thấy | FlowRegistry và mapping | Sửa flow deployment/mapping; không báo session timeout |
-| Access denied khi mở key cũ | Session/principal/permission | Kiểm tra authorization, không restart tự động |
-| Restoration failure | Root cause serialization/store | Ghi log, phục hồi bằng start URL hoặc business resource |
-| User quay lại end-state cũ | Execution đã kết thúc | Redirect tới trang kết quả hoặc bắt đầu flow mới |
+| Tab left open long then reset on submit | Session TTL and exception type | Expiration page, look up outcome before creating new |
+| Opened many tabs then old tab stops working | `max-executions` | Adjust limit or multi-journey UX |
+| Browser Back stops working | `max-execution-snapshots` | Check snapshot policy |
+| Old tabs fail after deploy | Serialization/class compatibility | Deployment workflow and session policy |
+| Only one node reports missing execution | Sticky sessions/shared store | Fix cluster/session routing |
+| Booking created yet flow reported error | Transaction and idempotency key | Look up committed receipt |
+| Flow ID not found | `FlowRegistry` and mapping | Fix flow deployment/mapping; do not report session timeout |
+| Access denied opening old key | Session/principal/permissions | Check authorization, do not auto-restart |
+| Restoration failure | Serialization/store root cause | Log, recover via start URL or business resource |
+| User returns to old end-state | Execution already ended | Redirect to result page or start new flow |
 
-### 14.1. Quy trình xử lý một báo cáo lỗi
+### 14.1. Steps to investigate a bug report
 
-1. Lấy timestamp, flow ID và correlation ID của request.
-2. Xác định request là start URL hay continuation URL.
-3. Đọc exception class và root cause.
-4. Kiểm tra session còn tồn tại không.
-5. Kiểm tra execution count và snapshot limit.
-6. Kiểm tra node xử lý request và session store.
-7. Kiểm tra booking/payment đã commit chưa.
-8. Chỉ sau đó quyết định restart, tra cứu receipt hoặc hiển thị lỗi kỹ thuật.
+1. Gather timestamp, flow ID, and request correlation ID.
+2. Determine whether the request was a start URL or continuation URL.
+3. Read exception class and root cause.
+4. Check whether the session still exists.
+5. Check execution count and snapshot limits.
+6. Check the request-handling node and session store.
+7. Check whether the booking/payment already committed.
+8. Only then decide to restart, look up a receipt, or show a technical error.
 
-## 15. Kiểm thử session hết hạn và repository missing
+## 15. Testing expired sessions and missing repository state
 
-Không chỉ test bằng cách xóa cookie. Cần tách test session timeout, execution eviction, snapshot eviction, flow ended và restore failure.
+Do not test solely by deleting cookies. Separate tests for session timeout, execution eviction, snapshot eviction, ended flows, and restoration failures.
 
-### 15.1. Các kịch bản thủ công
+### 15.1. Manual scenarios
 
-1. Mở flow bằng start URL và đi tới màn hình review.
-2. Lưu URL continuation hiện tại trong test environment.
-3. Invalidate HTTP session rồi gửi request cũ.
-4. Tạo nhiều execution để vượt `max-executions`, sau đó gửi lại key của execution cũ.
-5. Giới hạn snapshot thấp, đi qua nhiều state và thử browser Back.
-6. Kết thúc flow rồi gửi lại URL cũ.
-7. Mô phỏng repository restore failure bằng test double hoặc snapshot không tương thích trong môi trường kiểm thử.
-8. Deploy/restart trong môi trường staging có session store giống production.
-9. Kiểm tra custom FlowHandler đưa request missing execution tới trang phục hồi.
-10. Xác nhận booking đã commit vẫn tra cứu được và retry không tạo booking thứ hai.
+1. Open the flow via start URL and navigate to the review screen.
+2. Save the current continuation URL in the test environment.
+3. Invalidate the HTTP session and send the old request.
+4. Create enough executions to exceed `max-executions`, then resubmit the oldest execution's key.
+5. Configure a low snapshot limit, perform multiple transitions, and test browser Back.
+6. Complete the flow and resubmit the old URL.
+7. Simulate a repository restoration failure using a test double or incompatible snapshot in a test environment.
+8. Deploy/restart in a staging environment with a production-like session store.
+9. Verify the custom `FlowHandler` routes missing-execution requests to the recovery page.
+10. Verify committed bookings remain queryable and retries do not create a second booking.
 
-### 15.2. Ma trận test
+### 15.2. Test matrix
 
-| ID | Kịch bản | Kết quả cần xác minh |
+| ID | Scenario | Outcome to verify |
 | --- | --- | --- |
-| EX01 | Mở start URL | Execution mới được tạo |
-| EX02 | Tiếp tục key còn hiệu lực | Execution resume đúng state |
-| EX03 | Invalidate session | Key cũ không còn được tìm thấy |
-| EX04 | Vượt `max-executions` | Execution cũ nhất bị loại theo policy |
-| EX05 | Vượt snapshot limit | Snapshot lịch sử không còn; state hiện tại vẫn được kiểm tra riêng |
-| EX06 | `max-execution-snapshots=0` | Browser Back không dựa vào snapshot |
-| EX07 | Gửi key sau end-state | Flow không tiếp tục như execution đang chạy |
-| EX08 | Repository không có key | `NoSuchFlowExecutionException` được xử lý |
-| EX09 | Snapshot không restore được | Restoration failure được phân loại riêng |
-| EX10 | Flow definition không tồn tại | Báo lỗi registry/mapping, không báo session timeout |
-| EX11 | Custom FlowHandler nhận missing key | Redirect tới trang recovery |
-| EX12 | Exception không phải missing execution | Được chuyển tiếp tới exception resolver |
-| EX13 | Request cũ có `_eventId_confirm` | Không bị dùng làm input của execution mới |
-| EX14 | Booking commit trước khi response mất | Tra cứu receipt theo request ID |
-| EX15 | Retry cùng idempotency key | Không tạo booking thứ hai |
-| EX16 | Session store shared trong cluster | Node khác resume được execution |
-| EX17 | Session store không shared | Missing execution được ghi nhận và xử lý |
-| EX18 | FlowScope chứa object không serializable | Test phát hiện lỗi persistence/replication |
-| EX19 | Deploy thay đổi class flow variable | Chính sách snapshot cũ được thực thi |
-| EX20 | Anonymous/đổi tài khoản gửi key cũ | Authorization theo principal hiện tại |
+| EX01 | Open start URL | New execution created |
+| EX02 | Resume valid key | Execution resumes at exact state |
+| EX03 | Invalidate session | Old key can no longer be found |
+| EX04 | Exceed `max-executions` | Oldest execution evicted per policy |
+| EX05 | Exceed snapshot limit | Historical snapshot gone; current state verified separately |
+| EX06 | `max-execution-snapshots=0` | Browser Back cannot rely on snapshots |
+| EX07 | Submit key after end-state | Flow does not resume as a running execution |
+| EX08 | Key absent from repository | `NoSuchFlowExecutionException` handled |
+| EX09 | Snapshot fails to restore | Restoration failure categorized separately |
+| EX10 | Flow definition missing | Reports registry/mapping error, not session timeout |
+| EX11 | Custom `FlowHandler` gets missing key | Redirects to recovery page |
+| EX12 | Exception other than missing execution | Forwarded to exception resolver |
+| EX13 | Old request has `_eventId_confirm` | Not passed as input to new execution |
+| EX14 | Booking committed before response lost | Receipt looked up by request ID |
+| EX15 | Retry with same idempotency key | Does not create second booking |
+| EX16 | Shared session store in cluster | Another node resumes execution |
+| EX17 | Unshared session store | Missing execution recorded and handled |
+| EX18 | `FlowScope` holds non-serializable object | Test catches persistence/replication failure |
+| EX19 | Deploy alters flow variable class | Old-snapshot policy enforced |
+| EX20 | Anonymous/switched user sends old key | Authorization evaluated against current principal |
 
-### 15.3. Kiểm tra kết quả ở database
+### 15.3. Checking results in the database
 
-Với flow có side effect, test không chỉ assert HTTP status hoặc trang hiển thị. Hãy xác minh:
+For flows with side effects, tests must not assert only HTTP status or rendered pages. Verify:
 
-- Có tối đa một booking cho một idempotency key.
-- Retry trả lại cùng receipt/business ID.
-- Không tạo booking khi flow chỉ được restart để phục hồi giao diện.
-- Request từ user khác không đọc được booking.
-- Một transaction thất bại không để lại trạng thái ghi dở.
+- At most one booking exists per idempotency key.
+- Retries return the same receipt/business ID.
+- No booking is created when a flow merely restarts to recover the UI.
+- Requests from another user cannot read the booking.
+- A failed transaction leaves no partial writes.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài A — tái hiện session timeout
+### Exercise A — reproduce session timeout
 
-Tạo flow booking hai bước, mở màn hình review rồi invalidate session trong test. Gửi continuation URL cũ và ghi lại exception. Thêm custom FlowHandler để đưa người dùng tới trang hết hạn.
+Create a two-step booking flow, open the review screen, and invalidate the session in a test. Submit the old continuation URL and record the exception. Add a custom `FlowHandler` to send users to an expiration page.
 
-**Đạt khi:** phân biệt được missing execution với flow definition không tồn tại.
+**Pass when:** you distinguish missing executions from non-existent flow definitions.
 
-### Bài B — giới hạn execution
+### Exercise B — execution limit
 
-Đặt `max-executions` nhỏ trong môi trường test. Mở nhiều flow execution trong cùng session, sau đó gửi key của execution cũ nhất.
+Set a small `max-executions` in the test environment. Open multiple flow executions in the same session, then submit the oldest execution's key.
 
-**Đạt khi:** giải thích được vì sao session còn nhưng một execution đã bị loại.
+**Pass when:** you can explain why the session remains alive while one execution was evicted.
 
-### Bài C — giới hạn snapshot
+### Exercise C — snapshot limit
 
-Đặt `max-execution-snapshots` bằng một giá trị nhỏ, thực hiện nhiều transition rồi thử browser Back. Thử thêm giá trị 0 và quan sát hành vi.
+Set `max-execution-snapshots` to a small value, perform multiple transitions, and try browser Back. Also test value `0` and observe behavior.
 
-**Đạt khi:** phân biệt snapshot history bị dọn với execution hiện tại bị mất.
+**Pass when:** you distinguish purged snapshot history from a lost current execution.
 
-### Bài D — custom recovery handler
+### Exercise D — custom recovery handler
 
-Override `handleException` chỉ cho `NoSuchFlowExecutionException`, trả về trang `/booking/expired`, và để các exception khác trả `null`.
+Override `handleException` only for `NoSuchFlowExecutionException`, returning `/booking/expired`, and let other exceptions return `null`.
 
-**Đạt khi:** lỗi missing key có UX rõ, còn lỗi kỹ thuật không bị che thành timeout.
+**Pass when:** missing-key errors have clear UX while technical bugs are not disguised as timeouts.
 
-### Bài E — allow-list flow input
+### Exercise E — allow-list flow input
 
-Override `createExecutionInputMap`, chỉ nhận `campaignCode`. Gửi request cũ có `_eventId_confirm`, `price` và `ownerId`; xác minh chúng không trở thành input của flow mới.
+Override `createExecutionInputMap`, accepting only `campaignCode`. Send an old request containing `_eventId_confirm`, `price`, and `ownerId`; verify they do not become inputs of the new flow.
 
-**Đạt khi:** flow mới chỉ nhận dữ liệu được cho phép và service vẫn kiểm tra lại.
+**Pass when:** the new flow accepts only permitted data and the service still revalidates.
 
-### Bài F — bảo vệ commit khỏi retry
+### Exercise F — protect commits from retries
 
-Tạo request ID phía server, unique constraint theo user/request ID, và service trả receipt cũ khi request được gửi lại. Mô phỏng response bị mất sau commit rồi gửi lại request.
+Generate a server-side request ID, enforce a unique constraint per user/request ID, and have the service return the old receipt when the request is resent. Simulate a lost response after commit and resend the request.
 
-**Đạt khi:** chỉ một booking được tạo và người dùng có thể xem lại kết quả.
+**Pass when:** only one booking is created and the user can still view the outcome.
 
-## 17. Checklist triển khai
+## 17. Implementation checklist
 
-- [ ] Đã phân biệt flow definition, execution, key và snapshot.
-- [ ] Đã xác định repository thực tế và nơi lưu session/execution.
-- [ ] Đã cấu hình `max-executions` theo số tab và kích thước session.
-- [ ] Đã cấu hình `max-execution-snapshots` theo yêu cầu browser history.
-- [ ] Đã hiểu tác động của session timeout và store TTL.
-- [ ] Đã kiểm thử execution bị evict và flow đã kết thúc.
-- [ ] Đã phân biệt `NoSuchFlowExecutionException` với restoration failure.
-- [ ] Đã xác minh hành vi restart mặc định của FlowHandlerAdapter.
-- [ ] Custom FlowHandler chỉ xử lý exception mà nó hiểu.
-- [ ] Request input khi restart được allow-list.
-- [ ] Event parameter cũ không trở thành input nghiệp vụ.
-- [ ] Flow/action không tạo side effect trong on-start khi restart ngoài ý muốn.
-- [ ] Booking/payment đã commit có thể tra cứu độc lập với flow.
-- [ ] Service có idempotency cho thao tác có thể retry.
-- [ ] Object trong flow/conversation scope phù hợp serialization.
-- [ ] Session replication/sticky session được kiểm thử trên cluster.
-- [ ] Có log/metric cho missing, restore failure, eviction và session expiry.
-- [ ] Có test trên đúng repository và session store của môi trường triển khai.
+- [ ] Distinguished flow definition, execution, key, and snapshot.
+- [ ] Identified the real repository and where sessions/executions live.
+- [ ] Configured `max-executions` according to tab count and session size.
+- [ ] Configured `max-execution-snapshots` according to browser history needs.
+- [ ] Understood the impact of session timeout and store TTL.
+- [ ] Tested evicted executions and ended flows.
+- [ ] Distinguished `NoSuchFlowExecutionException` from restoration failures.
+- [ ] Verified default restart behavior of `FlowHandlerAdapter`.
+- [ ] Custom `FlowHandler` handles only exceptions it understands.
+- [ ] Request inputs on restart are allow-listed.
+- [ ] Old event parameters do not become business inputs.
+- [ ] Flows/actions do not trigger side effects in `on-start` during unintended restarts.
+- [ ] Committed bookings/payments can be looked up independently of flows.
+- [ ] Services implement idempotency for retryable operations.
+- [ ] Objects in flow/conversation scope are serialization-friendly.
+- [ ] Session replication/sticky sessions are tested across a cluster.
+- [ ] Logs/metrics exist for missing, restore failure, eviction, and session expiry.
+- [ ] Tests run against the exact repository and session store of the target deployment environment.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**1. Flow definition còn tồn tại có nghĩa execution key cũ còn dùng được không?** Không. Definition và execution là hai tài nguyên khác nhau.
+**1. Does a still-existing flow definition mean an old execution key still works?** No. Definitions and executions are two distinct resources.
 
-**2. Session hết hạn khác execution bị evict thế nào?** Session hết hạn có thể làm mất nhiều execution trong session; eviction chỉ loại một execution khi vượt giới hạn.
+**2. How does session expiration differ from execution eviction?** Session expiration can wipe out multiple executions in the session; eviction removes only an execution when limits are exceeded.
 
-**3. `max-executions` áp dụng theo phạm vi nào?** Theo user session, trên các flow definition.
+**3. What scope does `max-executions` apply to?** Per user session, across flow definitions.
 
-**4. `max-execution-snapshots=0` có ý nghĩa gì?** Tắt snapshot history; browser Back không thể khôi phục snapshot chưa được ghi.
+**4. What does `max-execution-snapshots=0` mean?** Disables snapshot history; browser Back cannot restore unrecorded snapshots.
 
-**5. `NoSuchFlowExecutionException` nói lên điều gì?** Repository không tìm thấy execution theo key được gửi lên.
+**5. What does `NoSuchFlowExecutionException` indicate?** The repository could not find an execution for the submitted key.
 
-**6. Restoration failure khác missing execution ra sao?** Key có thể được nhận diện nhưng repository không thể khôi phục trạng thái snapshot.
+**6. How does restoration failure differ from a missing execution?** The key may be recognized, yet the repository fails to restore the snapshot state.
 
-**7. FlowHandlerAdapter mặc định làm gì với NoSuchFlowExecutionException?** Cố gắng khởi động lại flow; custom FlowHandler có thể thay đổi hành vi.
+**7. What does the default `FlowHandlerAdapter` do on `NoSuchFlowExecutionException`?** Attempts to restart the flow; a custom `FlowHandler` can override that behavior.
 
-**8. Vì sao phải allow-list input khi restart?** Request parameters của request bắt đầu flow mới có thể được đưa vào input map theo mặc định.
+**8. Why must inputs be allow-listed on restart?** Request parameters on a flow-launching request may be placed into the input map by default.
 
-**9. Có nên xử lý session timeout bằng FlowExecutionExceptionHandler trong state không?** Không phù hợp khi repository không thể restore execution; dùng FlowHandler ở servlet boundary.
+**9. Should session timeout be handled via `FlowExecutionExceptionHandler` inside a state?** Not suitable when the repository cannot restore the execution; use `FlowHandler` at the servlet boundary.
 
-**10. Nếu booking có thể đã commit nhưng flow mất thì sao?** Tra cứu theo business ID/idempotency key trước khi cho phép gửi lệnh mới.
+**10. What if a booking may have committed yet the flow is gone?** Look up by business ID/idempotency key before allowing a new command to be sent.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-1. [Spring Web Flow 3.0.2 Reference — Tuning Flow Execution Persistence](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — `max-executions`, `max-execution-snapshots` và browser history.
-2. [Spring Web Flow 3.0.2 Reference — Flow-handling Workflow](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — cách FlowHandlerAdapter bắt đầu/tiếp tục execution và xử lý `NoSuchFlowExecutionException`.
-3. [Spring Web Flow 3.0.2 Reference — Implementing Custom Flow Handlers](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — `FlowHandler.handleException`, outcome và input map.
-4. [NoSuchFlowExecutionException Javadoc 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html) — execution không tìm thấy trong repository.
-5. [FlowExecutionAccessException Javadoc 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/FlowExecutionAccessException.html) — nhóm exception khi execution không thể truy cập.
-6. [FlowExecutionExceptionHandler Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/engine/FlowExecutionExceptionHandler.html) — handler cho exception trong execution đang hoạt động và các lưu ý về trạng thái nhất quán.
+1. [Spring Web Flow 3.0.2 Reference — Tuning Flow Execution Persistence](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — `max-executions`, `max-execution-snapshots`, and browser history.
+2. [Spring Web Flow 3.0.2 Reference — Flow-handling Workflow](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — how `FlowHandlerAdapter` starts/resumes executions and handles `NoSuchFlowExecutionException`.
+3. [Spring Web Flow 3.0.2 Reference — Implementing Custom Flow Handlers](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — `FlowHandler.handleException`, outcomes, and input maps.
+4. [NoSuchFlowExecutionException Javadoc 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html) — execution not found in repository.
+5. [FlowExecutionAccessException Javadoc 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/FlowExecutionAccessException.html) — exception hierarchy when an execution cannot be accessed.
+6. [FlowExecutionExceptionHandler Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/engine/FlowExecutionExceptionHandler.html) — exception handler inside active executions and consistency considerations.
 
-**Điểm cần nhớ:** URL continuation chỉ dùng được khi repository còn execution/snapshot tương ứng. Session timeout, giới hạn execution, giới hạn snapshot, flow đã kết thúc hoặc lỗi restore đều có thể làm tab cũ mất khả năng tiếp tục. Spring MVC mặc định có thể khởi động flow mới khi gặp `NoSuchFlowExecutionException`; hãy tùy chỉnh `FlowHandler` khi cần UX phục hồi rõ ràng, allow-list input và bảo vệ nghiệp vụ bằng idempotency để không chạy lại giao dịch đã commit.
+**Key takeaway:** A continuation URL only works while the repository retains the corresponding execution/snapshot. Session timeouts, execution limits, snapshot limits, ended flows, or restoration failures can all prevent an old tab from resuming. Default Spring MVC integration may launch a new flow upon encountering `NoSuchFlowExecutionException`; customize `FlowHandler` when clear recovery UX is required, allow-list inputs, and protect business logic with idempotency so committed transactions never re-run.

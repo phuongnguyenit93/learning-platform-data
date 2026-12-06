@@ -1,84 +1,84 @@
-# Kiểm thử toàn luồng bằng nguồn và nơi ghi được cô lập
+# End-to-End Pipeline Testing with Isolated Sources and Sinks
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Trong một hệ thống **DATA_PROCESSING**, dữ liệu thường đi qua nhiều bước trước khi được công bố:
+In a **DATA_PROCESSING** system, data typically flows through multiple steps before publication:
 
 ~~~text
-Nguồn dữ liệu
-   ↓ đọc
-Chuẩn hóa → kiểm tra tính hợp lệ → lọc → loại trùng
+Data source
+   ↓ read
+Normalize → validate → filter → deduplicate
    ↓
-Biến đổi → gom nhóm / join / tổng hợp
+Transform → group / join / aggregate
    ↓
-Tạo kết quả → ghi vào đích
+Build output → write to sink
 ~~~
 
-Kiểm thử riêng hàm chuẩn hóa hoặc hàm tổng hợp chỉ chứng minh từng hàm hoạt động với đầu vào được truyền trực tiếp. Một lỗi ghép nối giữa các bước vẫn có thể khiến kết quả cuối sai: trường dữ liệu bị đổi tên, bản ghi bị lọc trước khi chuẩn hóa, bản ghi trùng bị tính nhiều lần, hoặc nơi ghi nhận kết quả không đúng thứ tự.
+Testing normalization or aggregation functions in isolation proves only that each function works when called directly. Wiring bugs between steps can still corrupt final outputs: fields get renamed, records get filtered before normalization, duplicates get counted twice, or outputs write out of order.
 
-**Kiểm thử toàn luồng bằng nguồn và nơi ghi được cô lập** chạy quy trình xử lý thực từ điểm đọc đến điểm xuất, nhưng sử dụng nguồn dữ liệu và đích ghi riêng cho từng bài kiểm thử. Ta chủ động được dữ liệu đầu vào, quan sát được toàn bộ dữ liệu đầu ra và không tạo tác dụng phụ lên hệ thống thật.
+**End-to-end testing with isolated sources and sinks** runs the real processing flow from read point to publish point using dedicated test sources and test sinks per test case. We control all inputs, observe all outputs, and create zero side effects on production systems.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Xác định ranh giới kiểm thử toàn luồng của một pipeline batch hoặc streaming.
-- Thay adapter đọc/ghi bằng các triển khai thử nghiệm có hành vi rõ ràng.
-- Thiết kế fixture, kết quả kỳ vọng (*test oracle*) và bất biến của pipeline.
-- Kiểm tra trường hợp thành công, dữ liệu lỗi, đầu vào rỗng và việc không công bố kết quả một phần.
-- Phân biệt việc cô lập I/O với việc giả lập toàn bộ logic nghiệp vụ; biết khi nào cần môi trường tích hợp gần production hơn.
+- Define end-to-end test boundaries for batch or streaming pipelines.
+- Replace read/write adapters with test implementations having clear contracts.
+- Design fixtures, expected results (*test oracles*), and pipeline invariants.
+- Test success paths, invalid data, empty inputs, and suppression of partial output publishing.
+- Distinguish isolating I/O from mocking out business logic; know when closer-to-production integration environments are required.
 
-## 2. Ranh giới kiểm thử: giữ thật phần xử lý, cô lập phần kết nối
+## 2. Test Boundaries: Keep Processing Real, Isolate Connectivity
 
-Một cách tổ chức dễ kiểm thử là cho pipeline nhận các cổng đọc và ghi thông qua constructor:
+A testable design injects read and write ports into the pipeline via constructor:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn thử nghiệm<br/>Memory / File / DB test"] --> B["Pipeline thực<br/>normalize → filter → dedup → aggregate"]
-    B --> C["Đích thử nghiệm<br/>Memory / Temp file / DB test"]
-    D["Fixture có kiểm soát"] --> A
-    C --> E["Assertions: dữ liệu, số lần ghi, lỗi"]
+    A["Test Source<br/>Memory / File / Test DB"] --> B["Real Pipeline<br/>normalize → filter → dedup → aggregate"]
+    B --> C["Test Sink<br/>Memory / Temp file / Test DB"]
+    D["Controlled Fixture"] --> A
+    C --> E["Assertions: data, write counts, errors"]
 ~~~
 
-Thử nghiệm đi qua **tất cả các bước xử lý thực** và gọi đến cổng ghi thật của pipeline. Chỉ những phần giao tiếp với bên ngoài được thay bằng triển khai dành cho test. Nếu mock cả hàm lọc, hàm gom nhóm và hàm biến đổi thì ta không còn kiểm chứng toàn luồng nữa.
+Tests execute **all real processing steps** and invoke the pipeline's actual write port. Only external I/O boundaries swap to test implementations. If you mock out filtering, grouping, and transformation functions, you are no longer testing end-to-end.
 
-| Thành phần | Cách xử lý trong kiểm thử | Điều cần xác minh |
+| Component | How to Handle in Tests | What to Verify |
 |---|---|---|
-| Source (file, API, queue, database) | Dùng danh sách bất biến, file tạm hoặc nguồn trong môi trường test | Pipeline đọc đúng và đủ dữ liệu được chuẩn bị |
-| Chuẩn hóa, lọc, biến đổi, join, tổng hợp | Chạy code thật | Kết quả nghiệp vụ đúng qua từng công đoạn |
-| State, clock, scheduler nếu có | Cấp trạng thái riêng và đồng hồ điều khiển được | Không phụ thuộc dữ liệu/timing từ lần chạy khác |
-| Sink (file, bảng, topic, API) | Dùng bộ ghi thu thập kết quả hoặc đích riêng của test | Dữ liệu được xuất đúng; không ghi thừa hoặc ghi khi thất bại |
-| Dịch vụ ngoài không thuộc phạm vi bài | Stub có hợp đồng rõ ràng hoặc container dịch vụ test | Không gọi tài nguyên production |
+| Source (file, API, queue, database) | Immutable lists, temp files, or test-environment sources | Pipeline reads prepared data accurately and completely |
+| Normalize, filter, transform, join, aggregate | Run real code | Business outcomes stay accurate across all stages |
+| State, clock, scheduler (if any) | Dedicated state and controllable clocks | No cross-test data/timing contamination |
+| Sink (file, table, topic, API) | Collecting writer or test-dedicated sink | Data written accurately; no extra writes or writes on failure |
+| Out-of-scope external services | Contract-clear stubs or test service containers | Zero calls to production resources |
 
-Đây là kiểm thử **toàn luồng trong ranh giới của pipeline**. Nó có thể chạy rất nhanh bằng in-memory source/sink, nhưng chưa xác nhận rằng driver JDBC, cấu hình Kafka, phân quyền cloud hoặc kết nối mạng production hoạt động. Muốn kiểm chứng thêm các adapter đó, dùng kiểm thử tích hợp với database, broker hay object storage dành riêng cho test.
+This is **in-boundary end-to-end testing**. It runs fast with in-memory sources/sinks, yet does not verify that JDBC drivers, Kafka configs, cloud IAM permissions, or production networks work. To verify those adapters, use integration tests against dedicated test databases, brokers, or object storage.
 
-## 3. Thiết kế một ca kiểm thử có thể lặp lại
+## 3. Designing a Repeatable Test Case
 
-Giả sử pipeline nhận giao dịch bán hàng và xuất tổng tiền theo khách hàng. Ta định nghĩa quy tắc nghiệp vụ trước khi viết test:
+Suppose a pipeline ingests sales transactions and outputs totals per customer. Define business rules before writing tests:
 
-1. Chỉ xử lý giao dịch có trạng thái `PAID`, không phân biệt chữ hoa/thường và khoảng trắng ngoài.
-2. Mã khách hàng được `trim` và chuyển thành chữ hoa theo `Locale.ROOT`.
-3. Trong các giao dịch `PAID`, mỗi `eventId` chỉ được tính một lần, lấy lần xuất hiện đầu tiên.
-4. Chỉ cộng số tiền dương; tiền được biểu diễn bằng `BigDecimal` để tránh sai số của `double`.
-5. Kết quả được sắp xếp theo mã khách hàng để so sánh ổn định.
-6. Chỉ gọi sink sau khi tính xong toàn bộ kết quả. Nếu chuyển đổi một giao dịch bị lỗi, pipeline phải dừng trước khi công bố bất kỳ batch nào.
+1. Process only transactions with status `PAID`, ignoring case and outer whitespace.
+2. Customer codes are `trim`med and uppercased using `Locale.ROOT`.
+3. Among `PAID` transactions, each `eventId` is counted once, taking its first appearance.
+4. Sum only positive amounts; money uses `BigDecimal` to avoid `double` rounding errors.
+5. Output is sorted by customer code for stable comparison.
+6. Call the sink only after computing all results. If converting any transaction fails, halt before publishing any part of the batch.
 
-Ví dụ fixture và kết quả mong đợi:
+Example fixture and expected outcomes:
 
-| Sự kiện | Khách hàng | Số tiền | Trạng thái | Kết quả xử lý |
+| Event | Customer | Amount | Status | Processing Outcome |
 |---|---|---:|---|---|
-| e1 | ` a ` | 10.00 | ` paid ` | A nhận 10.00 |
-| e2 | A | 2.50 | PAID | A nhận thêm 2.50 |
-| e2 (lặp) | A | 2.50 | PAID | Bỏ qua do trùng ID |
-| e3 | ` b ` | 7.00 | PAID | B nhận 7.00 |
-| e4 | B | 50.00 | VOID | Bỏ qua do trạng thái |
-| e5 | B | -9.00 | PAID | Bỏ qua do số tiền không dương |
+| e1 | ` a ` | 10.00 | ` paid ` | A receives 10.00 |
+| e2 | A | 2.50 | PAID | A receives another 2.50 |
+| e2 (dup) | A | 2.50 | PAID | Skipped due to duplicate ID |
+| e3 | ` b ` | 7.00 | PAID | B receives 7.00 |
+| e4 | B | 50.00 | VOID | Skipped due to status |
+| e5 | B | -9.00 | PAID | Skipped due to non-positive amount |
 
-**Oracle:** sink nhận đúng hai hàng `A → 12.50` và `B → 7.00`, theo thứ tự A, B; được gọi ghi đúng một lần.
+**Oracle:** sink receives exactly two rows `A → 12.50` and `B → 7.00`, ordered A then B, in exactly one publish call.
 
-Một test có chất lượng cần kiểm tra cả **giá trị đầu ra** lẫn **tác dụng phụ**. Chỉ kiểm tra rằng phương thức chạy không ném lỗi sẽ bỏ sót sai tổng, ghi lặp, hoặc không ghi gì.
+A quality test checks both **output values** and **side effects**. Checking only that the method completes without throwing misses wrong sums, duplicate writes, or missing writes.
 
-## 4. Ví dụ hoàn chỉnh bằng Java 17 và JUnit 5
+## 4. Complete Example in Java 17 and JUnit 5
 
-Ví dụ dưới đây đặt nguồn, nơi ghi, pipeline và các test trong một tệp `FullPipelineTest.java`. Để tập trung vào kiểm thử, ví dụ dùng hai interface nhỏ `Source` và `Sink`; trong ứng dụng thật chúng có thể được triển khai bởi JDBC, đọc file, Kafka hoặc HTTP.
+The following example places source, sink, pipeline, and tests inside one file `FullPipelineTest.java`. To focus on testing, it uses two minimal interfaces `Source` and `Sink`; in real apps, implementations could use JDBC, file readers, Kafka, or HTTP.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -179,7 +179,7 @@ class FullPipelineTest {
                 totals.merge(customer, amount, BigDecimal::add);
             }
 
-            // Chỉ công bố sau khi toàn bộ batch đã xử lý thành công.
+            // Publish only after the entire batch succeeds.
             List<CustomerTotal> output = totals.entrySet()
                     .stream()
                     .sorted(Map.Entry.comparingByKey())
@@ -237,103 +237,103 @@ class FullPipelineTest {
 }
 ~~~
 
-### Đọc kết quả kiểm thử
+### Reading the Test Results
 
-- `completeFlowPublishesExpectedTotalsOnce` chạy từ nguồn thử nghiệm qua lọc, chuẩn hóa, loại trùng và tổng hợp đến nơi ghi. Hai assertion phát hiện cả sai số liệu lẫn số lần công bố không đúng.
-- `invalidAmountDoesNotPublishPartialResults` cố ý đặt dữ liệu lỗi **sau** một bản ghi hợp lệ. Nếu pipeline ghi từng bản ghi ngay khi xử lý, ca này sẽ phát hiện kết quả đã thoát ra ngoài trước khi lỗi xảy ra.
-- `emptyInputPublishesAnEmptySnapshot` làm rõ hợp đồng: chạy một batch rỗng vẫn phát hành snapshot rỗng. Trong hệ thống yêu cầu bỏ qua batch rỗng, thay đổi quy tắc và assertion cho nhất quán.
+- `completeFlowPublishesExpectedTotalsOnce` runs from the test source through filtering, normalization, deduplication, and aggregation to the sink. Two assertions catch both calculation bugs and wrong publish counts.
+- `invalidAmountDoesNotPublishPartialResults` intentionally places bad data **after** a valid record. If the pipeline wrote records incrementally while processing, this test catches leaked partial output before the error occurred.
+- `emptyInputPublishesAnEmptySnapshot` clarifies the contract: an empty batch still publishes an empty snapshot. In systems required to skip empty batches, update the rule and assertion consistently.
 
-`MemorySource` giữ một bản sao bất biến của fixture; `MemorySink` lưu lại snapshot đầu ra và số lần gọi. Mỗi phương thức kiểm thử tự tạo source, sink và pipeline mới nên không phụ thuộc thứ tự chạy test.
+`MemorySource` retains an immutable copy of the fixture; `MemorySink` records the output snapshot and call count. Each test method constructs fresh source, sink, and pipeline instances so tests never depend on execution order.
 
-Ví dụ chứng minh **không công bố một phần khi lỗi xảy ra trước lời gọi sink**. Nó chưa bảo đảm tính nguyên tử nếu một sink thật bị lỗi giữa chừng khi ghi: khi đó cần transaction, ghi vào staging rồi commit, hoặc cơ chế xuất có thể khôi phục.
+The example proves **no partial publishing when failures occur prior to calling the sink**. It does not prove atomicity if a real sink fails mid-write: that requires transactions, writing to staging then committing, or recoverable export mechanisms.
 
-### Tại sao không kiểm tra từng bước bằng mock?
+### Why Not Mock Individual Steps?
 
-Nếu test tự thiết lập kết quả giả cho `normalize()`, `filter()` hay `aggregate()`, assertion cuối có thể đúng dù code xử lý thật đã hỏng. Với kiểm thử toàn luồng, ta chuẩn bị **bản ghi thô ở nguồn** và chỉ quan sát **kết quả đã công bố ở sink**. Có thể thêm assertion trên metrics hoặc dead-letter output nếu chúng là một phần hợp đồng, nhưng tránh buộc test vào chi tiết triển khai nội bộ không cần thiết.
+If tests stub return values for `normalize()`, `filter()`, or `aggregate()`, final assertions can pass even when real processing code is broken. For end-to-end testing, supply **raw records at the source** and observe **published results at the sink**. Add assertions on metrics or dead-letter outputs when they are part of the contract, while avoiding coupling tests to unnecessary internal implementation details.
 
-## 5. Cô lập nguồn và nơi ghi ở nhiều cấp độ
+## 5. Isolating Sources and Sinks Across Multiple Tiers
 
-### In-memory: kiểm thử nhanh logic phối hợp
+### In-Memory: Fast Coordination Logic Testing
 
-Nguồn dạng `List` và sink dạng bộ thu thập phù hợp với xử lý batch thuần Java, Java Collections và Stream API. Mỗi test cần tạo fixture mới, dùng cấu trúc bất biến khi có thể, và luôn kiểm tra số lần ghi nếu hợp đồng yêu cầu.
+`List`-backed sources and collecting sinks suit pure Java batch pipelines, Java Collections, and Stream API. Every test creates fresh fixtures, uses immutable structures where possible, and checks write counts when contracted.
 
-Không chia sẻ các biến `static` có thể thay đổi hoặc một singleton sink giữa các test; dữ liệu tồn dư làm kết quả phụ thuộc thứ tự chạy.
+Never share mutable `static` variables or singleton sinks across tests; leftover state makes results depend on test execution order.
 
-### File: kiểm thử định dạng và quyền sở hữu dữ liệu
+### Files: Testing Formats and File Ownership
 
-Khi pipeline thực sự đọc/ghi CSV, JSON hay Parquet, tạo thư mục tạm dành riêng cho từng test (chẳng hạn với `@TempDir` của JUnit 5), ghi fixture vào đó rồi cho pipeline chạy với đường dẫn vào/ra tạm. Đọc lại **nội dung** tệp đầu ra và so sánh theo schema, encoding, bản ghi và thứ tự nếu thứ tự là một phần hợp đồng. Sau test, thư mục tạm được dọn tự động.
+When pipelines read/write real CSV, JSON, or Parquet, create a dedicated temporary directory per test (e.g., JUnit 5's `@TempDir`), write fixtures there, and run the pipeline with temp input/output paths. Read back the **contents** of output files and verify schema, encoding, records, and ordering if ordering is contracted. Afterward, temp directories clean up automatically.
 
-Một test file có thể bắt được lỗi parse và serialize mà test in-memory không thể bắt, ví dụ ký tự Unicode, newline, dấu phân cách, timezone hoặc số thập phân.
+File-level tests catch parsing and serialization bugs that in-memory tests miss—such as Unicode characters, newlines, delimiters, timezones, or decimal formatting.
 
-### Database, queue và dịch vụ phân tán: kiểm thử adapter
+### Databases, Queues, and Distributed Services: Adapter Testing
 
-Khi cần xác minh tương tác thực với JDBC, Kafka hoặc dịch vụ lưu trữ, dùng database/schema, topic và bucket test riêng; có thể khởi tạo dịch vụ bằng Testcontainers hoặc emulator phù hợp. Mỗi ca kiểm thử phải có:
+When verifying real interactions with JDBC, Kafka, or storage services, use dedicated test databases/schemas, topics, and buckets—optionally spun up via Testcontainers or appropriate emulators. Every test case needs:
 
-- Tên tài nguyên riêng hoặc khóa phân vùng riêng để tránh đọc/ghi lẫn test khác.
-- Dữ liệu khởi tạo có phiên bản, seed ổn định và cơ chế dọn sạch sau chạy.
-- Điểm quan sát xác định: query vào bảng đích, consume từ topic test hoặc đọc tệp đã xuất.
-- Cơ chế chờ có giới hạn theo điều kiện hoàn tất, thay cho `Thread.sleep(...)` với thời gian đoán mò.
+- Isolated resource names or partition keys so parallel tests never cross-read or cross-write.
+- Versioned seed data, stable seeds, and cleanup after runs.
+- Deterministic observation points: querying target tables, consuming from test topics, or reading exported files.
+- Bounded waits on completion conditions instead of speculative `Thread.sleep(...)`.
 
-Chọn cấp kiểm thử theo lỗi muốn phát hiện: in-memory xác minh quy tắc và cách ghép nối; file/DB/broker test xác minh thêm adapter, schema, transaction và hành vi hạ tầng.
+Choose test tiers based on the bugs you want to catch: in-memory verifies rules and wiring; file/DB/broker tests additionally verify adapters, schemas, transactions, and infrastructure behavior.
 
-## 6. Ma trận tình huống cần bao phủ
+## 6. Scenario Coverage Matrix
 
-| Tình huống | Chuẩn bị ở source | Kỳ vọng quan sát tại sink |
+| Scenario | Prepare at Source | Observe at Sink |
 |---|---|---|
-| Luồng cơ bản | Nhiều bản ghi hợp lệ, nhiều khách hàng | Tổng và số lượng bản ghi xuất chính xác |
-| Chuẩn hóa | Khác chữ hoa/thường, khoảng trắng, Unicode nếu schema cho phép | Khóa được chuẩn hóa đúng, không tách nhóm sai |
-| Lọc và định tuyến | Trạng thái bị loại hoặc số tiền không đạt điều kiện | Không xuất các bản ghi bị loại; kiểm tra nhánh lỗi nếu có |
-| Trùng dữ liệu | Cùng ID lặp trong một batch hoặc khi phát lại | Không tính hai lần theo chính sách dedup |
-| Đầu vào rỗng | Danh sách rỗng | Hành vi rỗng theo hợp đồng: ghi snapshot rỗng hoặc không ghi |
-| Dữ liệu lỗi | Trường thiếu, sai định dạng, khóa join không tồn tại | Báo lỗi, dead-letter hoặc skip đúng chính sách; không rò rỉ kết quả một phần |
-| Lỗi tại sink | Sink ném lỗi khi công bố | Trạng thái retry/rollback và mã lỗi theo hợp đồng |
-| Chạy lặp | Cùng fixture, cùng cấu hình và trạng thái khởi tạo | Kết quả có thể tái lập; xác minh idempotency nếu đích có khả năng ghi lặp |
-| Biên số và thời gian | Giá trị lớn, làm tròn, timezone, sự kiện sát biên cửa sổ | Tổng và phân bổ thời gian đúng quy định |
+| Basic flow | Multiple valid records, multiple customers | Exact sums and output record counts |
+| Normalization | Mixed case, whitespace, Unicode if schema permits | Keys normalized accurately; no split groups |
+| Filtering & routing | Excluded statuses or failing amount conditions | Excluded records omitted; verify error branch if present |
+| Duplicate data | Repeated ID in one batch or on replay | Not counted twice per dedup policy |
+| Empty input | Empty list | Empty behavior per contract: empty snapshot written or skipped |
+| Invalid data | Missing fields, bad format, missing join key | Error, dead-letter, or skip per policy; zero partial leaks |
+| Sink failure | Sink throws on publish | Retry/rollback state and error code match contract |
+| Reruns | Same fixture, config, and initial state | Reproducible outputs; verify idempotency if sink may rewrite |
+| Numeric & time boundaries | Large values, rounding, timezones, window-edge events | Totals and time bucketing follow rules |
 
-Không phải mọi pipeline đều phải thực hiện toàn bộ các trường hợp. Chọn theo **hợp đồng xử lý**; chẳng hạn không kiểm tra join nếu luồng không có phép join. Với phép join, cần fixture cho khóa khớp, không khớp, nhiều kết quả khớp và bản ghi tham chiếu thiếu.
+Not every pipeline needs every row above. Choose based on **the processing contract**—for example, skip join cases if there is no join. When joins exist, include fixtures for matching keys, unmatched keys, multi-match fan-out, and missing reference records.
 
-## 7. Mở rộng cho streaming và xử lý phân tán
+## 7. Extending to Streaming and Distributed Processing
 
-Trong xử lý streaming, source và sink cô lập vẫn hữu ích nhưng kết quả còn phụ thuộc thời gian và state. Một bài test tốt nên kiểm soát **event time**, **processing time**, watermark và thời điểm đóng cửa sổ:
+In streaming, isolated sources and sinks remain helpful, yet outcomes also depend on time and state. A strong test controls **event time**, **processing time**, watermarks, and window closing:
 
-1. Phát sự kiện tại các mốc thời gian xác định, kể cả sự kiện đến muộn và đến không đúng thứ tự.
-2. Điều khiển clock hoặc watermark bằng công cụ test của framework; tránh phụ thuộc đồng hồ thực.
-3. Ghi nhận các bản cập nhật hoặc kết quả cuối của mỗi window tại sink thử nghiệm.
-4. Kiểm tra kết quả trước và sau khi window đóng; kiểm tra chính sách late event.
-5. Với stateful pipeline, khởi tạo trạng thái riêng, rồi thử restart/khôi phục checkpoint nếu đó là yêu cầu của hệ thống.
+1. Emit events at deterministic timestamps, including late arrivals and out-of-order deliveries.
+2. Drive clocks or watermarks via framework test utilities; avoid relying on real wall-clock time.
+3. Capture interim updates or final results for each window at the test sink.
+4. Inspect outputs before and after window closure; verify late-event policies.
+5. For stateful pipelines, initialize isolated state and test restart/checkpoint recovery if required by the system.
 
-Trong pipeline phân tán, cần thêm các phép thử cho replay, retry, partition, xử lý không đúng thứ tự và áp lực tải. Phân biệt rõ:
+In distributed pipelines, add tests for replays, retries, partitions, out-of-order handling, and load pressure. Distinguish clearly:
 
-- **Determinism:** cùng đầu vào và trạng thái khởi tạo cho cùng một kết quả logic, bất kể lịch chạy.
-- **Idempotency:** xử lý lại cùng một sự kiện hoặc batch không làm sai kết quả công bố.
-- **Delivery guarantee:** at-most-once, at-least-once hay exactly-once là cam kết của toàn bộ đường xử lý và nơi ghi, không thể suy ra từ một test dùng in-memory sink.
+- **Determinism:** identical inputs and initial state produce identical logical outcomes regardless of execution schedule.
+- **Idempotency:** reprocessing the same event or batch does not corrupt published results.
+- **Delivery guarantee:** at-most-once, at-least-once, or exactly-once is an end-to-end property of the full processing and sink path, never provable from an in-memory sink test alone.
 
-Nếu thứ tự đầu ra không được bảo đảm (như kết quả từ nhiều partition), hãy so sánh theo khóa và giá trị hoặc dùng multiset theo số lần xuất hiện. Chỉ assertion theo thứ tự khi thứ tự thật sự thuộc hợp đồng.
+When output order is unguaranteed (such as across multiple partitions), compare by key and value or as frequency multisets. Assert strict ordering only when order is genuinely contracted.
 
-## 8. Những lỗi thiết kế kiểm thử thường gặp
+## 8. Common Test Design Mistakes
 
-**Test vô tình dùng tài nguyên thật.** Pipeline tự tạo kết nối đến database hoặc queue từ biến môi trường khiến test không cô lập. Khắc phục bằng cách truyền cấu hình và source/sink qua dependency injection; dùng cấu hình test riêng và tên tài nguyên test có thể nhận biết.
+**Tests accidentally hitting real resources.** Pipelines creating DB or queue connections from environment variables break isolation. Fix by passing configs and sources/sinks via dependency injection; use dedicated test configs and identifiable test resource names.
 
-**Kiểm tra quá ít.** Chỉ xác nhận pipeline chạy không lỗi hoặc sink được gọi một lần sẽ không phát hiện sai giá trị, thiếu bản ghi, trùng bản ghi và sai khóa nhóm. Cần so sánh toàn bộ kết quả có liên quan cùng bất biến về số lần ghi.
+**Asserting too little.** Checking only that the pipeline threw no error or called the sink once misses wrong amounts, missing rows, duplicates, and wrong group keys. Verify full relevant outputs alongside write-count invariants.
 
-**Fixture bị chia sẻ.** Test chạy song song có thể tác động lên file, database, topic hoặc cache của nhau. Cấp tài nguyên riêng cho từng test, xóa state sau test và không phụ thuộc thứ tự chạy.
+**Shared fixtures.** Parallel tests can collide on shared files, DB tables, topics, or caches. Allocate isolated resources per test, clean state afterward, and avoid test-order dependencies.
 
-**Ngụy tạo tính nguyên tử.** In-memory sink nhận một danh sách chỉ cho thấy pipeline gọi publish sau khi tính xong. Nó không chứng minh transaction của sink thật có rollback. Kiểm tra transaction bằng adapter và hạ tầng test tương ứng.
+**Faking atomicity.** An in-memory sink receiving a single list only proves the pipeline called publish after computing. It does not prove a real sink's transaction rolls back. Test transactions using real test adapters and infrastructure.
 
-**Dựa vào thời gian chờ cố định.** Trong streaming, `sleep(1000)` có thể khiến test lúc đúng lúc sai. Dùng test clock, watermark điều khiển được hoặc chờ điều kiện đầu ra với timeout giới hạn.
+**Relying on fixed sleeps.** In streaming, `sleep(1000)` makes tests flaky. Use test clocks, controllable watermarks, or bounded condition waits on outputs.
 
-**Kết quả mong đợi tính lại bằng chính thuật toán đang thử.** Nếu test dùng lại cùng hàm tổng hợp để tạo expected output, lỗi của hàm có thể xuất hiện ở cả actual và expected. Với fixture nhỏ, hãy tính trước expected theo hợp đồng như `A = 10.00 + 2.50 = 12.50`.
+**Computing expected outputs with the algorithm under test.** Reusing the same aggregation function to produce expected output copies bugs into both actual and expected. For small fixtures, precompute expected values from the contract like `A = 10.00 + 2.50 = 12.50`.
 
-## 9. Tiêu chí hoàn thành
+## 9. Completion Criteria
 
-Trước khi coi kiểm thử toàn luồng của một pipeline DATA_PROCESSING là đáng tin cậy, kiểm tra rằng:
+Before considering end-to-end testing of a DATA_PROCESSING pipeline trustworthy, verify that:
 
-- Test khởi tạo được nguồn, nơi ghi, trạng thái và thời gian một cách độc lập.
-- Dữ liệu đưa vào đi qua toàn bộ các bước xử lý thật thuộc phạm vi kiểm thử.
-- Expected output được xác định từ yêu cầu nghiệp vụ, bao gồm số bản ghi và khóa nhóm.
-- Assertions kiểm tra **nội dung đầu ra** cùng các tác dụng phụ quan trọng: số lần ghi, không ghi khi lỗi, nhánh lỗi nếu có.
-- Trường hợp biên và thất bại được thử theo chính sách của pipeline.
-- Chạy lại test với cùng fixture cho kết quả ổn định; test không phụ thuộc production hoặc dữ liệu còn lại từ lần trước.
-- Các bảo đảm của sink thật như transaction, retry và idempotency được kiểm chứng bằng kiểm thử tích hợp thích hợp.
+- Tests initialize sources, sinks, state, and time independently.
+- Test inputs flow through all real processing steps in scope.
+- Expected outputs derive from business requirements, including record counts and group keys.
+- Assertions check **output contents** plus critical side effects: write counts, no writes on failure, error branches if any.
+- Boundary and failure cases execute according to pipeline policy.
+- Re-running tests with identical fixtures gives stable results without depending on production or leftover state.
+- Real sink guarantees—transactions, retries, and idempotency—are verified with proper integration tests.
 
-Điểm cốt lõi là đặt **dữ liệu có thể kiểm soát ở đầu vào** và **kết quả có thể quan sát ở đầu ra**, đồng thời chạy nguyên vẹn logic xử lý giữa hai đầu. Nhờ vậy, một thay đổi nhỏ ở bước chuẩn hóa, lọc, gom nhóm hay xuất dữ liệu có thể được kiểm chứng theo tác động lên kết quả cuối của toàn pipeline.
+The core idea is placing **controllable data at the input** and **observable results at the output**, while running the real processing logic intact in between. That way, any change to normalization, filtering, grouping, or publishing is verified by its impact on the whole pipeline's final output.

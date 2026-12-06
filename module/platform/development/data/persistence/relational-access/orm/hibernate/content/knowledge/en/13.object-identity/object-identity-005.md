@@ -1,30 +1,30 @@
-# Proxy, kế thừa và nguy cơ so sánh kiểu thực thể không đúng trong Hibernate
+# Proxies, Inheritance, and the Risk of Incorrect Entity Type Comparisons in Hibernate
 
-Trong Hibernate ORM, **danh tính đối tượng** (*object identity*) và **kiểu của đối tượng đang cầm trong tay** là hai vấn đề liên quan nhưng khác nhau. Một entity có thể được Hibernate đại diện bằng **proxy** để trì hoãn truy vấn SQL. Proxy mang cùng định danh ORM với bản ghi thật, nhưng **lớp Java runtime của proxy không nhất thiết là lớp entity được lưu trong database**. Sự khác biệt ấy đặc biệt quan trọng khi entity có **kế thừa** (`SINGLE_TABLE`, `JOINED`, `TABLE_PER_CLASS`) và mã ứng dụng dùng `getClass()`, `instanceof`, `equals()` hoặc ép kiểu.
+In Hibernate ORM, **object identity** and **the type of the object you are holding** are two related yet distinct issues. An entity can be represented by Hibernate using a **proxy** to defer SQL queries. A proxy carries the same ORM identifier as the real record, yet **the proxy's Java runtime class is not necessarily the entity class stored in the database**. This distinction becomes especially important when an entity has **inheritance** (`SINGLE_TABLE`, `JOINED`, `TABLE_PER_CLASS`) and application code uses `getClass()`, `instanceof`, `equals()`, or casting.
 
-Nếu xử lý không đúng, ứng dụng có thể từ chối một entity hợp lệ, kết luận nhầm rằng hai entity khác nhau, thực thi sai nhánh nghiệp vụ, tạo key không nhất quán trong `HashSet`/`HashMap` hoặc kích hoạt SQL ngoài transaction rồi gặp `LazyInitializationException`.
+If handled incorrectly, the application may reject a valid entity, falsely conclude two entities are different, execute the wrong business branch, produce inconsistent keys in `HashSet`/`HashMap`, or trigger SQL outside a transaction and hit `LazyInitializationException`.
 
-Bài này dùng thuật ngữ và API của **Jakarta Persistence** và **Hibernate ORM 6.x**, với ví dụ Hibernate 6.6. Proxy, bytecode enhancement và cách Hibernate giải quyết subtype có thể khác nhau theo phiên bản và cấu hình. Không nên biến một hành vi quan sát được trong một lần chạy thành cam kết cho mọi cách lấy entity.
+This article uses the terminology and APIs of **Jakarta Persistence** and **Hibernate ORM 6.x**, with Hibernate 6.6 examples. Proxies, bytecode enhancement, and how Hibernate resolves subtypes can vary by version and configuration. Do not turn a behavior observed in a single run into a universal guarantee for every way of fetching entities.
 
-## 1. Bốn khái niệm cần phân biệt trước khi so sánh entity
+## 1. Four Concepts to Distinguish Before Comparing Entities
 
-| Khái niệm | Nội dung | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Java reference identity** | Hai biến có trỏ tới đúng **cùng một object** trong heap hay không? Kiểm tra bằng `==`. | `a == b`. |
-| **Persistence identity** | Entity được xác định bởi **entity identity/mapping và ID** trong phạm vi persistence model. | `Payment` với ID 42 trong một persistence unit. |
-| **Java runtime class** | Lớp mà JVM nhìn thấy tại thời điểm chạy, qua `obj.getClass()`. | `Payment$HibernateProxy$...`. |
-| **Concrete persistent entity type** | Loại entity thực sự được database/mapping đại diện khi tải đầy đủ. | `CardPayment`, dù biến ban đầu có kiểu `Payment`. |
+| **Java reference identity** | Do two variables point to the **exact same object** on the heap? Checked with `==`. | `a == b`. |
+| **Persistence identity** | An entity identified by **entity identity/mapping and ID** within the persistence model scope. | `Payment` with ID 42 in a persistence unit. |
+| **Java runtime class** | The class seen by the JVM at runtime via `obj.getClass()`. | `Payment$HibernateProxy$...`. |
+| **Concrete persistent entity type** | The actual entity type represented by the database/mapping when fully loaded. | `CardPayment`, even though the initial variable has type `Payment`. |
 
-Một persistence context (first-level cache) duy trì **identity map**: trong cùng `Session`/`EntityManager`, entity có cùng persistent identity thường được gắn với một object được quản lý tương ứng. Khi truy vấn cùng ID qua nhiều cách khác nhau, Hibernate cố duy trì tính nhất quán của identity trong context đó.
+A persistence context (first-level cache) maintains an **identity map**: within the same `Session`/`EntityManager`, an entity with the same persistent identity is usually tied to a single corresponding managed object. When querying the same ID through multiple paths, Hibernate tries to preserve identity consistency within that context.
 
-Tuy nhiên:
+However:
 
-- **Hai session khác nhau** có thể tải cùng một hàng thành **hai đối tượng Java khác nhau**. Vì vậy `==` không thể làm tiêu chuẩn nhận diện entity xuyên session.
-- **Proxy** có thể đại diện cho entity chưa được khởi tạo. `getClass()` trên proxy phản ánh lớp proxy do Hibernate tạo, không nhất thiết phản ánh kiểu subclass lưu trong DB.
-- **ID bằng nhau** chưa chắc là cùng một entity nếu hai ID thuộc hai loại entity không liên quan hoặc hai persistence unit/tenant khác nhau.
-- **Kế thừa** khiến việc xác định “cùng kiểu entity” cần hiểu cả *lớp Java* lẫn *gốc của entity hierarchy*.
+- **Two different sessions** can load the same row into **two different Java objects**. Thus `==` cannot serve as a cross-session entity identification criterion.
+- **A proxy** can represent an uninitialized entity. `getClass()` on the proxy reflects the Hibernate-generated proxy class, not necessarily the subclass type stored in the DB.
+- **Equal IDs** do not guarantee the same entity if the two IDs belong to two unrelated entity types or two different persistence units/tenants.
+- **Inheritance** means determining "same entity type" requires understanding both the *Java class* and the *root of the entity hierarchy*.
 
-Ví dụ:
+Example:
 
 ~~~text
 Session A                         Session B
@@ -32,14 +32,14 @@ Session A                         Session B
          |                                |
    Java object A                     Java object B
          |                                |
-         +----- cùng hàng database ------+
+         +------ same database row -------+
 ~~~
 
-`objectA == objectB` có thể là `false`. Nhưng nếu cùng database, cùng tenant, cùng mapping và cùng ID, hai object có thể biểu diễn **cùng một entity về mặt persistence**.
+`objectA == objectB` can be `false`. Yet if they share the same database, tenant, mapping, and ID, both objects can represent **the same entity from a persistence standpoint**.
 
-## 2. Proxy là gì và vì sao Hibernate tạo proxy?
+## 2. What Is a Proxy and Why Does Hibernate Create Proxies?
 
-Giả sử một đơn hàng có quan hệ tới payment:
+Suppose an order has a relationship to a payment:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -67,40 +67,40 @@ public class Order {
 }
 ~~~
 
-Khi tải `Order`, Hibernate có thể biết `payment_id = 42` từ hàng `orders` mà chưa cần truy vấn bảng payment. Nó có thể tạo một object đại diện:
+When loading `Order`, Hibernate can know `payment_id = 42` from the `orders` row without querying the payments table yet. It can create a placeholder object:
 
 ~~~text
 Order (managed)
-   payment ----> Payment proxy (id = 42, chưa đọc dữ liệu Payment)
+   payment ----> Payment proxy (id = 42, Payment data not yet read)
                        |
-                       +---- khi cần: SELECT ... FROM payments ...
+                       +---- when needed: SELECT ... FROM payments ...
 ~~~
 
-Proxy thường được tạo bằng cơ chế tạo subclass/interception. Object proxy giữ thông tin như entity name, identifier và liên kết tới persistence context để **khởi tạo entity thực sự khi một thao tác cần trạng thái**. Không nên xem proxy như một bản sao đầy đủ của entity.
+Proxies are usually created via subclass generation/interception. A proxy object holds information such as entity name, identifier, and a link to the persistence context to **initialize the actual entity when an operation needs its state**. A proxy should not be treated as a complete copy of the entity.
 
-Những lợi ích phổ biến:
+Common benefits:
 
-1. Tránh tải ngay mọi association khi không cần.
-2. Cho phép Hibernate biểu diễn tham chiếu tới entity bằng ID, chẳng hạn qua `getReference()`.
-3. Hỗ trợ chuỗi quan hệ lazy theo fetch plan và giảm truy vấn thừa khi ứng dụng được thiết kế đúng.
+1. Avoids eagerly loading every association when unnecessary.
+2. Allows Hibernate to represent a reference to an entity by ID, for instance via `getReference()`.
+3. Supports lazy association chains according to a fetch plan and reduces redundant queries when the application is properly designed.
 
-Nhưng **`LAZY` không bảo đảm mọi thao tác luôn sử dụng subclass proxy**. Hibernate có nhiều cơ chế nạp dữ liệu, bao gồm proxy, bytecode enhancement, các chiến lược fetch khác và những trường hợp provider phải tải eager. Cách triển khai có thể thay đổi theo mapping/phiên bản.
+However, **`LAZY` does not guarantee every operation always uses a subclass proxy**. Hibernate has multiple data-loading mechanisms, including proxies, bytecode enhancement, other fetch strategies, and cases where the provider must load eagerly. Implementation details can vary by mapping and version.
 
-### 2.1. Tạo tham chiếu qua `getReference()`
+### 2.1. Creating a Reference via `getReference()`
 
 ~~~java
 Payment reference =
         entityManager.getReference(Payment.class, 42L);
 ~~~
 
-`getReference()` thường cho phép tạo tham chiếu tới ID 42 **mà chưa cần truy vấn để xác nhận hàng tồn tại ngay**. Vì vậy:
+`getReference()` typically creates a reference to ID 42 **without immediately issuing a query to confirm the row exists**. Therefore:
 
-- Không coi `getReference()` là phép kiểm tra tồn tại.
-- Khi truy cập trạng thái cần tải, Hibernate có thể truy vấn database và báo `EntityNotFoundException` nếu bản ghi không tồn tại.
-- Nếu `EntityManager`/`Session` đã đóng trước khi proxy được khởi tạo, việc truy cập thuộc tính lazy có thể dẫn tới `LazyInitializationException`.
-- Nếu persistence context đã có entity managed phù hợp, provider có thể trả chính đối tượng đó thay vì tạo proxy mới.
+- Do not treat `getReference()` as an existence check.
+- When accessing state that must be loaded, Hibernate may query the database and throw `EntityNotFoundException` if the record does not exist.
+- If the `EntityManager`/`Session` closes before the proxy is initialized, accessing lazy attributes can lead to `LazyInitializationException`.
+- If the persistence context already holds a matching managed entity, the provider may return that object instead of creating a new proxy.
 
-Một ví dụ minh họa việc quan sát class:
+An example demonstrating class observation:
 
 ~~~java
 Payment reference =
@@ -109,17 +109,17 @@ Payment reference =
 System.out.println(reference.getClass().getName());
 ~~~
 
-Kết quả **có thể** là tên lớp proxy do Hibernate sinh, ví dụ có phần chứa `HibernateProxy`. Đây không phải API ổn định để phân tích tên lớp hoặc xác định subclass; tên thực tế không được cam kết.
+The output **may** be a Hibernate-generated proxy class name, for example containing `HibernateProxy`. This is not a stable API for parsing class names or determining subclasses; the exact naming is not guaranteed.
 
-### 2.2. Proxy không nhất thiết là entity chưa tồn tại trong memory
+### 2.2. A Proxy Does Not Necessarily Mean the Entity Is Absent From Memory
 
-Nếu entity đã được tải và quản lý trong session, Hibernate có thể tái sử dụng instance đó cho tham chiếu cùng persistent identity. Nếu chưa tải, proxy có thể được giữ trong persistence context và được khởi tạo về sau. Vì vậy một test chạy khi entity đã có trong first-level cache có thể khác test chạy trong session sạch.
+If the entity is already loaded and managed in the session, Hibernate can reuse that instance for a reference with the same persistent identity. If not yet loaded, a proxy can be held in the persistence context and initialized later. Thus a test run when the entity is already in the first-level cache can behave differently from a test run in a clean session.
 
-Nếu muốn quan sát tác dụng của lazy loading, hãy thử trong **một persistence context mới**, với logging SQL phù hợp, thay vì chỉ nhìn `getClass()` một lần rồi kết luận cơ chế Hibernate luôn tạo proxy.
+If you want to observe lazy loading in action, test in **a fresh persistence context** with proper SQL logging rather than checking `getClass()` once and concluding Hibernate always creates a proxy.
 
-## 3. Vấn đề cốt lõi: proxy của lớp cha và subclass thực tế
+## 3. Core Problem: Parent-Class Proxy vs. Actual Subclass
 
-Giả sử entity hierarchy:
+Consider an entity hierarchy:
 
 ~~~mermaid
 flowchart TD
@@ -130,7 +130,7 @@ flowchart TD
     P -->|"extends"| B
 ~~~
 
-Ví dụ entity (các constructor/getter không liên quan được rút gọn):
+Example entities (unrelated constructors/getters omitted):
 
 ~~~java
 import jakarta.persistence.*;
@@ -164,14 +164,14 @@ public class BankTransferPayment extends Payment {
 }
 ~~~
 
-Trong `JOINED`, hàng `payments.id = 42` có thể thuộc `CardPayment`, được xác định bởi hàng tương ứng ở bảng `card_payments`. Nhưng khi một code path yêu cầu:
+In `JOINED`, the row `payments.id = 42` may belong to `CardPayment`, determined by a matching row in `card_payments`. Yet when a code path asks for:
 
 ~~~java
 Payment reference =
         entityManager.getReference(Payment.class, 42L);
 ~~~
 
-Hibernate chỉ được yêu cầu tạo **tham chiếu tới `Payment` theo ID**. Trước khi kiểm tra dữ liệu subclass, proxy tạo cho lớp cha **không có cơ sở chắc chắn để giả làm `CardPayment` ngay từ đầu**.
+Hibernate was only asked to create a **reference to `Payment` by ID**. Before inspecting subclass data, a proxy created for the parent class **has no reliable basis to impersonate `CardPayment` up front**.
 
 ~~~text
 Database:
@@ -180,11 +180,11 @@ Database:
 
 Java:
   Payment reference = getReference(Payment.class, 42)
-                     └── có thể là proxy kế thừa Payment
-                         chứ không kế thừa CardPayment
+                     └── may be a proxy extending Payment
+                         rather than extending CardPayment
 ~~~
 
-### 3.1. `getClass()` có thể chỉ ra lớp proxy
+### 3.1. `getClass()` May Point to the Proxy Class
 
 ~~~java
 Payment reference =
@@ -193,61 +193,61 @@ Payment reference =
 boolean exactType = reference.getClass() == CardPayment.class;
 ~~~
 
-`exactType` có thể bằng `false` dù hàng 42 là CardPayment. Trong trường hợp proxy subclass của Payment, `reference.getClass()` là **lớp proxy runtime**, không phải `CardPayment.class`.
+`exactType` can be `false` even though row 42 is a `CardPayment`. In the case of a proxy subclass of `Payment`, `reference.getClass()` is the **runtime proxy class**, not `CardPayment.class`.
 
-Ngay cả với một tham chiếu được khai báo cụ thể:
+Even with a specifically typed reference:
 
 ~~~java
 CardPayment reference =
         entityManager.getReference(CardPayment.class, 42L);
 ~~~
 
-`reference.getClass() == CardPayment.class` vẫn có thể là `false` vì proxy subclass của `CardPayment` có lớp runtime khác.
+`reference.getClass() == CardPayment.class` can still be `false` because the proxy subclass of `CardPayment` has a different runtime class.
 
-**Quy tắc:** không dùng `entity.getClass() == SomeEntity.class` để kiểm tra business type khi entity có thể là Hibernate proxy.
+**Rule:** do not use `entity.getClass() == SomeEntity.class` to check business type when the entity can be a Hibernate proxy.
 
-### 3.2. `instanceof` cũng có giới hạn khi lấy qua lớp cha
+### 3.2. `instanceof` Also Has Limits When Loaded via the Parent Class
 
 ~~~java
 Payment reference =
         entityManager.getReference(Payment.class, 42L);
 
 if (reference instanceof CardPayment) {
-    // Không chắc chạy dù DB chứa CardPayment#42.
+    // Not guaranteed to run even if the DB holds CardPayment#42.
 }
 ~~~
 
-Nếu proxy do Hibernate tạo **kế thừa `Payment`**, JVM biết object là một `Payment`, nhưng không thể xem nó là `CardPayment` nếu lớp proxy không kế thừa CardPayment. Kiểm tra `instanceof CardPayment` có thể trả `false`.
+If the Hibernate-generated proxy **extends `Payment`**, the JVM knows the object is a `Payment`, yet cannot treat it as a `CardPayment` if the proxy class does not extend `CardPayment`. The `instanceof CardPayment` check can return `false`.
 
-Đặc biệt, **việc khởi tạo dữ liệu bên trong một proxy không biến lớp Java runtime của object proxy thành subclass khác**. JVM không thay đổi superclass của một object đang tồn tại. Vì thế không nên suy ra rằng chỉ cần gọi một getter để khởi tạo proxy thì `instanceof CardPayment` trên chính biến proxy sẽ tự chuyển thành `true`.
+In particular, **initializing the data inside a proxy does not change the proxy object's Java runtime class into another subclass**. The JVM never changes the superclass of an existing object. So do not assume that merely calling a getter to initialize the proxy will make `instanceof CardPayment` on that same proxy variable turn `true`.
 
-Ngược lại, nếu Hibernate trả về trực tiếp entity thực tế (đã loaded hoặc cơ chế enhancement khác), `instanceof CardPayment` có thể là `true`. Hành vi không đồng nhất giữa các đường lấy dữ liệu chính là lý do logic nghiệp vụ không nên dựa vào kiểu runtime của một tham chiếu chưa được xử lý rõ ràng.
+Conversely, if Hibernate returns the actual entity directly (already loaded or via another enhancement mechanism), `instanceof CardPayment` may be `true`. Inconsistent behavior across fetch paths is precisely why business logic should not rely on the runtime type of an unresolved reference.
 
-### 3.3. `instanceof Payment` có thể đúng mà chưa biết subtype
+### 3.3. `instanceof Payment` Can Be True Without Knowing the Subtype
 
-Với một proxy kế thừa `Payment`:
+With a proxy extending `Payment`:
 
 ~~~java
-boolean isPayment = reference instanceof Payment;      // Thường true.
-boolean isCard = reference instanceof CardPayment;     // Không đáng tin để tìm subtype.
+boolean isPayment = reference instanceof Payment;      // Usually true.
+boolean isCard = reference instanceof CardPayment;     // Unreliable for finding subtype.
 ~~~
 
-Đây không phải mâu thuẫn: `instanceof` của Java kiểm tra **quan hệ kế thừa trong JVM**, không đọc discriminator hay join các bảng để xác định **concrete persistent entity type**.
+This is not a contradiction: Java's `instanceof` checks **JVM inheritance relationships**, not discriminator columns or joined tables to determine the **concrete persistent entity type**.
 
-### 3.4. Kế thừa và “biết loại” qua các chiến lược mapping
+### 3.4. Inheritance and "Knowing the Type" Across Mapping Strategies
 
-| Inheritance strategy | Hibernate có thể tìm subtype từ đâu? | Lưu ý cho proxy |
+| Inheritance strategy | Where can Hibernate find the subtype? | Proxy notes |
 | --- | --- | --- |
-| `SINGLE_TABLE` | Cột discriminator hoặc cơ chế phân biệt tương ứng trên một bảng | Tham chiếu proxy theo root có thể được tạo trước khi đọc discriminator. |
-| `JOINED` | Discriminator nếu cấu hình, hoặc sự tồn tại của hàng subclass/tổ hợp join | Nếu chỉ biết root ID, có thể cần truy vấn để xác định subtype thực. |
-| `TABLE_PER_CLASS` | Bảng subclass cụ thể, kế hoạch query đa hình, cơ chế sinh ID | Nhận diện subclass và tính duy nhất ID trong hierarchy phải phù hợp mapping/DB. |
-| `@MappedSuperclass` | Không phải entity root có thể truy vấn đa hình | Không dùng mapped superclass như một entity proxy root. |
+| `SINGLE_TABLE` | Discriminator column or corresponding distinction mechanism on one table | A root proxy reference may be created before reading the discriminator. |
+| `JOINED` | Discriminator if configured, or existence of subclass row/join combination | If only the root ID is known, a query may be needed to determine the actual subtype. |
+| `TABLE_PER_CLASS` | Specific subclass table, polymorphic query plan, ID generation mechanism | Subclass identification and ID uniqueness across the hierarchy must match mapping/DB. |
+| `@MappedSuperclass` | Not a polymorphically queryable root entity | Do not use a mapped superclass as an entity proxy root. |
 
-Không có quy tắc “mọi `JOINED` luôn tạo proxy theo lớp gốc” hoặc “mọi `SINGLE_TABLE` tự biết subclass trước khi query”. Điều quyết định là **loại entity mà API được yêu cầu**, trạng thái persistence context, chiến lược fetch và cách Hibernate khởi tạo tham chiếu.
+There is no rule that "every `JOINED` always creates a root-class proxy" or "every `SINGLE_TABLE` knows the subtype before querying." What decides is **which entity type the API was asked for**, the persistence context state, the fetch strategy, and how Hibernate initializes references.
 
-## 4. Khi cần biết concrete persistent type: công cụ Hibernate
+## 4. When You Need the Concrete Persistent Type: Hibernate Tools
 
-Hibernate cung cấp các API chuyên biệt để làm việc với proxy. Chọn đúng công cụ theo mục tiêu, và lưu ý tác dụng phụ về truy vấn.
+Hibernate provides specialized APIs for working with proxies. Pick the right tool for the goal, and note query side effects.
 
 ### 4.1. `Hibernate.getClass(entity)`
 
@@ -260,24 +260,24 @@ Payment reference =
 Class<?> actualEntityClass = Hibernate.getClass(reference);
 
 if (actualEntityClass == CardPayment.class) {
-    // Đã xác định concrete entity type theo Hibernate.
+    // Determined the concrete entity type via Hibernate.
 }
 ~~~
 
-`Hibernate.getClass(entity)` giải quyết vấn đề lớp proxy và trả về lớp entity thực sự. Nhưng **đối với proxy, phương thức này có thể buộc khởi tạo proxy**, dẫn tới truy vấn SQL. Hibernate ORM 6.x documentation mô tả tác dụng phụ khởi tạo này.
+`Hibernate.getClass(entity)` resolves the proxy class issue and returns the actual entity class. However, **for a proxy, this method can force proxy initialization**, leading to a SQL query. Hibernate ORM 6.x documentation describes this initialization side effect.
 
-Hệ quả:
+Consequences:
 
-- Cần persistence context hoạt động nếu proxy chưa được khởi tạo.
-- Nếu transaction/session đã đóng, thao tác có thể ném `LazyInitializationException`.
-- Có thể tăng số query, đặc biệt khi gọi cho hàng trăm entity trong một collection.
-- Không nên gọi `Hibernate.getClass` trong `hashCode()` hay logging `toString()` nếu không chủ ý chấp nhận lazy loading.
+- Requires an active persistence context if the proxy is not yet initialized.
+- If the transaction/session is already closed, the operation can throw `LazyInitializationException`.
+- Can increase query count, especially if called for hundreds of entities in a collection.
+- Should not be called inside `hashCode()` or `toString()` logging unless lazy loading is intentionally accepted.
 
-Đặt tên `getClass` rất giống `Object.getClass()` nhưng **không đồng nghĩa**: một bên đọc class của JVM object, một bên làm việc với entity type thực tế qua Hibernate.
+The name `getClass` closely resembles `Object.getClass()` yet **is not synonymous**: one reads the JVM object's class, while the other resolves the actual entity type through Hibernate.
 
 ### 4.2. `Hibernate.unproxy(entity)`
 
-Khi cần dùng hành vi riêng của subtype, thay vì chỉ biết tên lớp, có thể lấy implementation từ proxy:
+When you need to use subtype-specific behavior rather than just knowing the class name, you can unwrap the implementation from a proxy:
 
 ~~~java
 Payment paymentRef =
@@ -292,18 +292,18 @@ if (actual instanceof CardPayment card) {
 }
 ~~~
 
-`Hibernate.unproxy` có thể phải khởi tạo proxy để trả về đối tượng entity thật. Do đó nên thực hiện **trong transaction hoặc một session mở** và theo fetch plan có chủ đích. Sau khi unproxy, `instanceof` trên object đã được giải proxy phản ánh subclass Java thực tế theo mapping đang dùng.
+`Hibernate.unproxy` may have to initialize the proxy to return the real entity object. Therefore execute it **within a transaction or an open session** and according to an intentional fetch plan. After unproxying, `instanceof` on the unproxied object reflects the actual Java subclass per the active mapping.
 
-Một overload có kiểu trả về:
+There is also a typed overload:
 
 ~~~java
 CardPayment card =
         Hibernate.unproxy(paymentRef, CardPayment.class);
 ~~~
 
-Nên dùng overload này khi **đã chắc chắn** entity là `CardPayment` hoặc đã kiểm tra loại. Nếu object thật không tương thích với kiểu yêu cầu, phép chuyển kiểu sẽ thất bại theo hợp đồng API. Nếu proxy trỏ tới ID không tồn tại, việc khởi tạo có thể gây exception truy xuất entity. Không dùng `unproxy` như cách “ép” bất kỳ Payment nào thành CardPayment.
+Use this overload when you **already know for certain** the entity is a `CardPayment` or have verified the type. If the real object is incompatible with the requested type, the conversion fails per the API contract. If the proxy points to a non-existent ID, initialization can throw an entity retrieval exception. Do not use `unproxy` as a way to "force" any `Payment` into a `CardPayment`.
 
-### 4.3. `Hibernate.isInitialized(entity)` và `initialize(entity)`
+### 4.3. `Hibernate.isInitialized(entity)` and `initialize(entity)`
 
 ~~~java
 import org.hibernate.Hibernate;
@@ -315,13 +315,13 @@ if (!loaded) {
 }
 ~~~
 
-`isInitialized` giúp hỏi một proxy/collection có được khởi tạo chưa theo cơ chế Hibernate. `initialize` yêu cầu khởi tạo, và có thể thực thi SQL hoặc thất bại nếu không còn session phù hợp. **Khởi tạo** và **thay lớp Java runtime của proxy** là hai việc khác nhau; sau `initialize`, không dùng `reference instanceof CardPayment` như một phép xác định subtype đáng tin trong mọi trường hợp.
+`isInitialized` lets you ask whether a proxy/collection has been initialized according to Hibernate. `initialize` requests initialization, and can execute SQL or fail if no suitable session remains. **Initialization** and **changing a proxy's Java runtime class** are two different things; after `initialize`, do not rely on `reference instanceof CardPayment` as a reliable subtype check in all cases.
 
-Nếu cần subtype thực tế, dùng `Hibernate.getClass` để nhận diện hoặc `Hibernate.unproxy` rồi mới `instanceof`.
+If you need the actual subtype, use `Hibernate.getClass` to identify it or `Hibernate.unproxy` before `instanceof`.
 
-### 4.4. `HibernateProxy` và `LazyInitializer`: không dùng nhầm lớp được khai báo
+### 4.4. `HibernateProxy` and `LazyInitializer`: Do Not Mistake the Declared Class
 
-Một số ứng dụng kiểm tra:
+Some applications check:
 
 ~~~java
 import org.hibernate.proxy.HibernateProxy;
@@ -332,13 +332,13 @@ if (paymentRef instanceof HibernateProxy proxy) {
 }
 ~~~
 
-Đây là cách truy cập thông tin proxy ở mức Hibernate-specific. **`getPersistentClass()` có thể phản ánh lớp entity mà proxy được tạo theo đó**, ví dụ `Payment`, chứ không nhất thiết là concrete subclass `CardPayment` lưu trong DB. Trong một hierarchy, nếu Hibernate chưa đọc dữ liệu phân biệt subclass thì metadata proxy không có cách thần kỳ để xác nhận subclass.
+This accesses proxy metadata at a Hibernate-specific level. **`getPersistentClass()` can reflect the entity class the proxy was created for**, such as `Payment`, rather than necessarily the concrete subclass `CardPayment` stored in the DB. In a hierarchy, if Hibernate has not read the data distinguishing the subclass yet, proxy metadata has no magic way to confirm the subclass.
 
-Đoạn code trên có thể hữu ích khi làm việc với metadata proxy mà không muốn tự khởi tạo, nhưng **không thay thế `Hibernate.getClass`/`unproxy` nếu cần xác định concrete subtype**. Đồng thời nó gắn ứng dụng vào API Hibernate cụ thể thay vì Jakarta Persistence thuần.
+The snippet above can be useful when working with proxy metadata without wanting to trigger initialization, yet it **does not replace `Hibernate.getClass`/`unproxy` when determining the concrete subtype**. It also binds the application to Hibernate-specific APIs instead of pure Jakarta Persistence.
 
-### 4.5. Khi không cần biết subtype, đừng khởi tạo chỉ để phân loại
+### 4.5. When You Do Not Need the Subtype, Do Not Initialize Just to Classify
 
-Nếu nghiệp vụ chỉ cần ID, loại tham chiếu gốc, hoặc cần phát một sự kiện chứa ID, có thể tránh truy vấn subtype:
+If the business logic only needs the ID, the root reference kind, or needs to emit an event containing the ID, querying the subtype can be avoided:
 
 ~~~java
 public record PaymentReference(Long paymentId) {}
@@ -347,13 +347,13 @@ PaymentReference referenceDto =
         new PaymentReference(order.getPayment().getId());
 ~~~
 
-Với nhiều mapping proxy Hibernate mặc định, accessor của identifier thường có thể được xử lý mà không tải đầy đủ entity; **không nên xem đó là cam kết áp dụng cho mọi mapping/cấu hình JPA proxy compliance và phương thức getter**. Khi chỉ muốn lấy identifier của một entity/ref, Jakarta Persistence còn có `PersistenceUnitUtil.getIdentifier(entity)`; việc entity không thuộc persistence unit hoặc cách provider xử lý proxy phải được xem xét.
+With many default Hibernate proxy mappings, the identifier accessor can often be handled without loading the full entity; **do not treat that as a guarantee across every mapping/JPA proxy compliance configuration and getter method**. When you only want the identifier of an entity/reference, Jakarta Persistence also offers `PersistenceUnitUtil.getIdentifier(entity)`; whether the entity belongs to the persistence unit and how the provider handles proxies must be considered.
 
-Quan trọng hơn: một DTO chứa ID không có trách nhiệm xác định subtype. Nếu cần subtype để thực hiện hành vi nghiệp vụ, hãy truy xuất nó ở tầng service trong transaction và trả kết quả phù hợp.
+More importantly, a DTO holding an ID is not responsible for determining the subtype. If the subtype is needed to perform business behavior, resolve it in the service layer within a transaction and return the appropriate result.
 
-## 5. Sự cố thực tế: dùng `getClass()` để phân nhánh nghiệp vụ
+## 5. Real-World Incident: Using `getClass()` to Branch Business Logic
 
-Đoạn code sau có thể sai khi `payment` là proxy:
+The following code can fail when `payment` is a proxy:
 
 ~~~java
 public String describe(Payment payment) {
@@ -367,9 +367,9 @@ public String describe(Payment payment) {
 }
 ~~~
 
-Một `CardPayment` hợp lệ có thể rơi vào nhánh “không nhận diện” nếu tham chiếu mà service nhận là proxy của `Payment`.
+A valid `CardPayment` can fall into the "unrecognized" branch if the reference received by the service is a `Payment` proxy.
 
-Một phiên bản có chủ đích khi service đang nằm trong transaction:
+An intentional version when the service runs inside a transaction:
 
 ~~~java
 import org.hibernate.Hibernate;
@@ -387,28 +387,28 @@ public String describe(Payment payment) {
 }
 ~~~
 
-Cách này **có thể tải SQL**; chỉ dùng khi thật sự cần phân biệt subtype trong ORM domain. Nếu logic xử lý subtype là hành vi vốn thuộc entity, có thể cân nhắc **đa hình bằng method override**:
+This approach **may run SQL**; use it only when subtype distinction is genuinely needed in the ORM domain. If subtype handling is behavior naturally belonging to the entity, consider **polymorphism via method override**:
 
 ~~~java
-// Trong Payment:
+// In Payment:
 public abstract String getPaymentKind();
 
-// Trong CardPayment:
+// In CardPayment:
 @Override
 public String getPaymentKind() {
     return "CARD";
 }
 
-// Trong BankTransferPayment:
+// In BankTransferPayment:
 @Override
 public String getPaymentKind() {
     return "BANK";
 }
 ~~~
 
-Một proxy khi gọi method cần trạng thái/hành vi của entity có thể được Hibernate khởi tạo trước khi chuyển đến implementation. Thiết kế này giúp mã ứng dụng không phải tự viết `if` theo class ở mọi nơi, nhưng **không xóa được vấn đề lazy loading**. Nếu gọi method sau khi session đóng, vẫn cần dữ liệu đã được nạp phù hợp.
+When a method requiring entity state/behavior is called on a proxy, Hibernate can initialize it before delegating to the implementation. This design keeps application code from writing class-based `if`s everywhere, yet **does not eliminate lazy loading issues**. If called after the session closes, the data still must already be appropriately loaded.
 
-Trong hệ thống API, lựa chọn thực tế thường là dựng **DTO có trường loại** ngay trong transactional service:
+In API systems, a practical choice is usually building a **DTO with a type field** directly inside the transactional service:
 
 ~~~java
 public record PaymentView(
@@ -418,15 +418,15 @@ public record PaymentView(
 ) {}
 ~~~
 
-Khi đã xác định `kind` bên trong transaction, controller/serializer không cần đụng tới entity proxy để xử lý loại.
+Once `kind` is determined inside the transaction, controllers/serializers never need to touch an entity proxy to handle the type.
 
-## 6. `equals()`, `hashCode()` và proxy: vì sao dễ sai hơn `instanceof`?
+## 6. `equals()`, `hashCode()`, and Proxies: Why Is It Easier to Get Wrong Than `instanceof`?
 
-Ứng dụng Java thường dùng `equals` để so sánh “hai giá trị có bằng nhau không”. Với entity Hibernate, cần quyết định **bằng nhau theo object reference, theo database identity hay theo business key**. Không có một mẫu `equals()/hashCode()` đúng cho mọi domain, ID generator và inheritance hierarchy.
+Java applications commonly use `equals` to compare "are two values equal?" With Hibernate entities, you must decide **equality by object reference, by database identity, or by business key**. There is no single `equals()/hashCode()` template right for every domain, ID generator, and inheritance hierarchy.
 
-### 6.1. Lỗi thứ nhất: so sánh strict Java runtime class
+### 6.1. First Mistake: Comparing Strict Java Runtime Classes
 
-Một cách viết phổ biến:
+A common implementation:
 
 ~~~java
 @Override
@@ -440,17 +440,17 @@ public boolean equals(Object obj) {
 }
 ~~~
 
-Vấn đề khi có proxy:
+Problems when proxies exist:
 
-- `getClass()` trên entity thật trả `CardPayment.class`.
-- `getClass()` trên proxy có thể trả lớp proxy runtime.
-- Hai tham chiếu cùng persistent identity bị đánh giá **khác kiểu** dù dữ liệu đại diện giống nhau.
+- `getClass()` on the real entity returns `CardPayment.class`.
+- `getClass()` on the proxy may return the runtime proxy class.
+- Two references with the same persistent identity are evaluated as **different types** despite representing the same record.
 
-Hơn nữa, việc truy cập **field `id` trực tiếp** trên một proxy chưa khởi tạo có thể không phản ánh identifier theo cách mong đợi. Proxy có thể giữ ID trong `LazyInitializer` và sử dụng accessor/interception; đừng viết phép so sánh dựa trên việc đọc trực tiếp private field của proxy.
+Furthermore, accessing the **`id` field directly** on an uninitialized proxy may not reflect the identifier as expected. The proxy may store the ID in `LazyInitializer` and use accessors/interception; do not write comparisons based on directly reading a proxy's private field.
 
-### 6.2. Lỗi thứ hai: dùng `instanceof` quá rộng
+### 6.2. Second Mistake: Using `instanceof` Too Broadly
 
-Có người đổi thành:
+Some change it to:
 
 ~~~java
 if (!(obj instanceof Payment)) {
@@ -458,22 +458,22 @@ if (!(obj instanceof Payment)) {
 }
 ~~~
 
-Cách này nhận cả `CardPayment` và `BankTransferPayment` trong cùng một hierarchy. Điều đó **có thể đúng nếu ID của root luôn duy nhất và equality được định nghĩa là identity của root Payment**; nhưng nếu miền nghiệp vụ đòi hỏi phân biệt subtype, hoặc chiến lược tạo ID khiến các bảng subtype có ID trùng mà không có root identity thống nhất, nó có thể xem hai entity khác loại là bằng nhau.
+This accepts both `CardPayment` and `BankTransferPayment` within the same hierarchy. That **can be right if the root ID is always unique and equality is defined as root `Payment` identity**; however, if the business domain requires distinguishing subtypes, or if the ID generation strategy allows subtype tables to share overlapping IDs without a unified root identity, it may treat two different entity types as equal.
 
-Cũng phải cẩn thận với subclass **override `equals`** theo quy tắc khác:
+Also watch out for subclasses **overriding `equals`** with different rules:
 
 ~~~text
 Payment.equals(CardPayment)       → true
 CardPayment.equals(Payment)       → false
 ~~~
 
-Trạng thái này vi phạm yêu cầu **đối xứng** của hợp đồng `equals`. Nếu subclass thêm field mutable vào phép so sánh nhưng lớp cha chỉ so ID, có thể tạo thêm vấn đề bắc cầu và hash consistency.
+This violates the **symmetry** requirement of the `equals` contract. If a subclass adds mutable fields to the comparison while the parent compares only ID, it can also introduce transitivity and hash-consistency bugs.
 
-**Cần định nghĩa một quy tắc identity thống nhất trên toàn hierarchy, tránh mỗi subclass tự thay đổi nó.**
+**Define one unified identity rule across the entire hierarchy, and avoid letting each subclass alter it independently.**
 
-### 6.3. Lỗi thứ ba: ID sinh sau persist và hash code thay đổi
+### 6.3. Third Mistake: Post-Persist Generated ID and Changing Hash Code
 
-Ví dụ không nên dùng khi ID là giá trị được sinh sau `persist`:
+Example to avoid when the ID is generated after `persist`:
 
 ~~~java
 @Override
@@ -482,46 +482,46 @@ public int hashCode() {
 }
 ~~~
 
-Trình tự gây lỗi:
+Sequence that breaks:
 
 ~~~java
 Set<Payment> payments = new HashSet<>();
 
 Payment p = new CardPayment(...); // id == null
-payments.add(p);                  // Dùng hashCode hiện tại.
+payments.add(p);                  // Uses current hashCode.
 
-entityManager.persist(p);        // DB/Hibernate cấp ID cho p.
+entityManager.persist(p);        // DB/Hibernate assigns ID to p.
 
-// hashCode có thể đã thay đổi → cấu trúc HashSet không còn
-// tra cứu p theo bucket ban đầu một cách nhất quán.
+// hashCode may have changed → HashSet structure no longer
+// looks up p in its original bucket consistently.
 boolean present = payments.contains(p);
 ~~~
 
-`HashSet` yêu cầu hash của phần tử **không đổi trong thời gian nó là phần tử của set**. Nếu hash phụ thuộc ID được cấp sau persist, object có thể bị đặt vào bucket không còn tương ứng. Mẫu này có thể không ném exception nhưng tạo hành vi khó hiểu.
+`HashSet` requires an element's hash **not to change while it is a member of the set**. If the hash depends on an ID assigned after persist, the object can sit in a bucket that no longer matches. This pattern may throw no exception yet produce baffling behavior.
 
-### 6.4. Lỗi thứ tư: so sánh association lazy trong `equals`
+### 6.4. Fourth Mistake: Comparing Lazy Associations in `equals`
 
-Đoạn code dạng Lombok `@Data` hoặc `@EqualsAndHashCode` sinh tự động từ **mọi field** có thể kéo theo:
+Code like Lombok `@Data` or `@EqualsAndHashCode` generated from **all fields** can trigger:
 
 ~~~text
 Order.equals(...)
-    → so sánh customer
-        → khởi tạo customer proxy
-            → phát SELECT hoặc LazyInitializationException
-    → so sánh orderItems
-        → khởi tạo collection
-            → truy vấn thêm và có thể đi vào vòng lặp graph
+    → compares customer
+        → initializes customer proxy
+            → emits SELECT or LazyInitializationException
+    → compares orderItems
+        → initializes collection
+            → runs more queries and can enter graph cycles
 ~~~
 
-Nếu association hai chiều được đưa vào `equals/hashCode/toString`, có thể xảy ra recursion, thêm truy vấn hàng loạt hoặc lỗi khi session đã đóng. Với entity JPA, không nên mặc định cho Lombok so sánh toàn bộ field; hãy xác định rõ các field đại diện cho identity.
+If bidirectional associations are included in `equals/hashCode/toString`, recursion, cascading extra queries, or closed-session errors can occur. On JPA entities, do not let Lombok compare all fields by default; explicitly identify which fields represent identity.
 
-## 7. Một mẫu equality theo ID cho hierarchy `JOINED` có root identity thống nhất
+## 7. An ID-Based Equality Pattern for a `JOINED` Hierarchy With Unified Root Identity
 
-Với hierarchy `Payment` dùng chung **một root ID duy nhất**, ta có thể chọn định nghĩa:
+For a `Payment` hierarchy sharing **one unique root ID**, you can choose the definition:
 
-> Hai `Payment` biểu diễn cùng entity khi chúng thuộc **cùng root hierarchy** và có **cùng ID khác null**. Subtype không phải thành phần của equality vì ID root đã định danh entity duy nhất.
+> Two `Payment`s represent the same entity when they belong to **the same root hierarchy** and have **the same non-null ID**. Subtype is not part of equality because the root ID uniquely identifies the entity.
 
-Đây là **lựa chọn domain cụ thể**, phù hợp với `JOINED`/`SINGLE_TABLE` khi ID được cấp thống nhất qua bảng root. Nó không phải công thức áp dụng bất biến cho mọi entity hoặc `TABLE_PER_CLASS`.
+This is a **specific domain choice**, suitable for `JOINED`/`SINGLE_TABLE` when IDs are assigned uniformly through the root table. It is not a universal formula for every entity or `TABLE_PER_CLASS`.
 
 ~~~java
 import jakarta.persistence.*;
@@ -561,42 +561,42 @@ public abstract class Payment {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **`this == other`** giúp một object luôn bằng chính nó, kể cả khi ID chưa được cấp.
-2. **`instanceof Payment`** nhận các proxy có class kế thừa root `Payment` mà không đòi so strict runtime class.
-3. **`getId()`** dùng accessor thay cho trực tiếp đọc field của `that`; hành vi truy cập ID trên proxy có thể phụ thuộc mapping/provider, nhưng cách này tương thích hơn với proxy getter.
-4. **`myId != null`** tránh xem hai entity mới tạo, chưa persist, là cùng entity chỉ vì ID đều null.
-5. **`hashCode` ổn định** qua giai đoạn trước/sau khi ID được cấp. Hai đối tượng bằng nhau chắc chắn có cùng hash theo contract.
-6. **`final equals/hashCode`** ở root tránh subclass tự thay đổi quy tắc equality theo field riêng, làm mất tính đối xứng/bắc cầu trong hierarchy.
+1. **`this == other`** ensures an object always equals itself, even before an ID is assigned.
+2. **`instanceof Payment`** accepts proxies whose class extends root `Payment` without requiring strict runtime class equality.
+3. **`getId()`** uses the accessor instead of directly reading `that`'s field; ID access behavior on a proxy can depend on mapping/provider, yet this approach is more compatible with proxy getters.
+4. **`myId != null`** avoids treating two newly created, unpersisted entities as the same entity merely because both IDs are null.
+5. **Stable `hashCode`** across before and after ID assignment. Equal objects are guaranteed to have equal hashes per contract.
+6. **`final equals/hashCode`** on the root prevents subclasses from altering equality rules with their own fields, which would break symmetry/transitivity in the hierarchy.
 
-**Điều kiện của mẫu:** namespace định danh root phải thống nhất, không có hai entity khác nhau cùng root ID trong phạm vi so sánh, không dùng ID giả/tạm tái sử dụng tùy tiện. `final` trên phương thức có thể ảnh hưởng cách subclass proxy/interceptor hoạt động; cần giữ logic trong những accessor có hợp đồng rõ ràng và hiểu khả năng lazy initialization. Đặc biệt, phương thức `equals` chỉ dựa ID tránh ép Hibernate tải toàn bộ dữ liệu nếu API proxy hỗ trợ lấy ID không khởi tạo trong cấu hình đó; không bảo đảm tuyệt đối mọi provider/setting đều xử lý giống nhau.
+**Conditions of this pattern:** the root identity namespace must be unified, no two different entities can share the same root ID within the comparison scope, and fake/temporary IDs must not be reused arbitrarily. Marking methods `final` can affect how subclass proxies/interceptors operate; keep logic inside accessors with clear contracts and understand possible lazy initialization. In particular, an `equals` method based solely on ID avoids forcing Hibernate to load full state if the proxy API supports reading the ID without initialization under that configuration; identical handling across all providers/settings is not guaranteed.
 
-### 7.1. Đánh đổi của hash code hằng
+### 7.1. Trade-Off of a Constant Hash Code
 
-Một hash code giống nhau cho mọi `Payment` khiến các phần tử rơi vào cùng bucket trong `HashMap`/`HashSet`, có thể giảm hiệu năng nếu collection rất lớn. Nó là một cách đổi lấy **tính ổn định khi ID chuyển từ null sang giá trị đã sinh**. Nếu ứng dụng giữ hàng trăm nghìn entity trong hash collection, có thể chọn thiết kế khác như so sánh theo immutable business key được cấp khi khởi tạo, hoặc quản lý collection bằng key ID sau khi persist.
+A shared hash code for all `Payment`s puts elements into the same bucket in `HashMap`/`HashSet`, which can degrade performance if collections are very large. It is a trade-off for **stability when the ID transitions from null to a generated value**. If the application keeps hundreds of thousands of entities in hash collections, choose another design such as comparing by an immutable business key assigned at creation, or managing collections by ID key after persisting.
 
-### 7.2. Không đặt loại subclass vào hash nếu equals không phân biệt loại
+### 7.2. Do Not Put Subclass Type in Hash If `equals` Does Not Distinguish Types
 
-Một lỗi bất đối xứng về hợp đồng hash:
+A hash-contract asymmetry bug:
 
 ~~~java
-// Sai về hợp đồng nếu equals chỉ dựa root ID:
+// Contract bug if equals depends only on root ID:
 @Override
 public int hashCode() {
     return getClass().hashCode();
 }
 ~~~
 
-Nếu `equals` coi proxy và entity cùng root ID là bằng nhau, nhưng `hashCode` phụ thuộc runtime class proxy vs entity thật, hai object bằng nhau có thể có hash khác nhau. Vi phạm hợp đồng Java khiến `HashSet` và `HashMap` trả kết quả không nhất quán.
+If `equals` treats a proxy and an entity with the same root ID as equal, yet `hashCode` depends on the runtime proxy vs. real entity class, two equal objects can have different hashes. Violating Java's contract causes `HashSet` and `HashMap` to return inconsistent results.
 
-### 7.3. Khi cần equality theo concrete subclass
+### 7.3. When Equality by Concrete Subclass Is Required
 
-Một số domain yêu cầu **mỗi concrete entity type có identity namespace riêng**. Trong trường hợp đó, entity type phải tham gia `equals` và `hashCode` bằng một **cách xác định loại nhất quán**. Không dùng `Object.getClass()` trực tiếp với proxy. Có thể cân nhắc `Hibernate.getClass`, nhưng phương thức này có thể khởi tạo proxy và gây truy vấn/exception khi không còn session.
+Some domains require **each concrete entity type to have its own identity namespace**. In that case, the entity type must participate in `equals` and `hashCode` via a **consistent way of determining type**. Do not use `Object.getClass()` directly with proxies. `Hibernate.getClass` can be considered, though it can initialize proxies and cause queries/exceptions when no session remains.
 
-Nếu equality phải chạy trên entity detached hoặc trong collections xuyên session, nên cân nhắc một **key value object ổn định** chứa đúng loại và ID do ứng dụng tạo ra ở ranh giới transaction, thay vì để `equals` trên entity tự thực thi SQL chỉ để xác định subtype.
+If equality must run on detached entities or in cross-session collections, consider a **stable key value object** holding the exact type and ID created by the application at the transaction boundary, instead of having entity `equals` execute SQL just to determine the subtype.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record EntityKey(String entityKind, Long id) {
@@ -610,52 +610,52 @@ public record EntityKey(String entityKind, Long id) {
     }
 }
 
-// Tạo key sau khi biết loại và ID trong transactional service:
+// Create key once type and ID are known in the transactional service:
 EntityKey key = new EntityKey("CARD_PAYMENT", 42L);
 ~~~
 
-Ở đây `entityKind` là **mã domain ổn định** được thiết kế tường minh, không phải tên lớp proxy `getClass().getName()`. Record Java có value equality ổn định và không cần Session để so sánh.
+Here `entityKind` is an explicitly designed **stable domain code**, not a proxy class name `getClass().getName()`. A Java record has stable value equality and needs no Session to compare.
 
-## 8. So sánh entity trong thực tế: chọn tiêu chí theo ngữ cảnh
+## 8. Comparing Entities in Practice: Choose Criteria by Context
 
-| Bài toán | Nên dùng | Tránh |
+| Task | Should Use | Avoid |
 | --- | --- | --- |
-| Kiểm tra hai reference trong **cùng một persistence context** thực sự là cùng object | `==` khi đó chính là mục tiêu kiểm tra reference identity | Suy rộng `==` thành equality xuyên session |
-| So sánh hai entity managed/detached đại diện cùng hàng DB | Quy tắc equality theo persistent identity được định nghĩa rõ, hoặc key value object | So trực tiếp tất cả field, association lazy |
-| Phân biệt subtype để xử lý nghiệp vụ | Xác định concrete type trong transaction bằng `Hibernate.getClass` hoặc `Hibernate.unproxy` khi cần | `getClass() == Subclass.class` trên proxy |
-| Phân biệt entity cùng root khi ID đã đủ duy nhất | Root identity + non-null ID theo mô hình thống nhất | Subclass `equals` khác nhau gây bất đối xứng |
-| Phân biệt loại theo ID ở nhiều service/DB | Key gồm namespace/tenant/type/ID theo hợp đồng | Chỉ so numeric ID |
-| Làm key lâu dài trong cache/event/DTO | Immutable key đã chuẩn hóa | Giữ entity proxy/detached mutable làm key |
-| In log | ID, entity name/domain kind được chuẩn hóa, correlation ID | `toString` duyệt lazy associations |
-| Kiểm tra existence | Query/`find` trong transaction, kết hợp ràng buộc DB | Coi `getReference` là câu xác nhận entity tồn tại |
+| Checking whether two references in **the same persistence context** are truly the same object | `==` when checking reference identity is the actual goal | Generalizing `==` as cross-session equality |
+| Comparing two managed/detached entities representing the same DB row | Well-defined persistent-identity equality rules, or a key value object | Comparing all fields directly, lazy associations |
+| Distinguishing subtypes for business logic | Resolve concrete type inside a transaction via `Hibernate.getClass` or `Hibernate.unproxy` when needed | `getClass() == Subclass.class` on proxies |
+| Distinguishing entities under the same root when ID is already unique | Root identity + non-null ID under a unified model | Differing subclass `equals` causing asymmetry |
+| Distinguishing types by ID across multiple services/DBs | Key containing namespace/tenant/type/ID per contract | Comparing only numeric IDs |
+| Long-lived keys in caches/events/DTOs | Normalized immutable keys | Holding mutable proxy/detached entities as keys |
+| Logging | ID, normalized entity name/domain kind, correlation ID | `toString` traversing lazy associations |
+| Existence checks | Query/`find` inside transaction, combined with DB constraints | Treating `getReference` as confirmation an entity exists |
 
-### 8.1. Tenant và persistence-unit identity
+### 8.1. Tenant and Persistence-Unit Identity
 
-Một `Payment(id = 42)` của tenant A không nhất thiết là cùng entity nghiệp vụ với `Payment(id = 42)` của tenant B. Nếu ứng dụng multi-tenant cho phép so sánh entity/DTO ở ngoài một persistence context, key phải chứa **tenant scope** khi ID không duy nhất toàn hệ thống. Tương tự, hai database độc lập có `id = 42` không tạo identity chung.
+A `Payment(id = 42)` of tenant A is not necessarily the same business entity as a `Payment(id = 42)` of tenant B. If a multi-tenant application compares entities/DTOs outside a single persistence context, the key must include the **tenant scope** when IDs are not globally unique. Similarly, two independent databases both having `id = 42` do not create a shared identity.
 
-Trong Hibernate session theo tenant, runtime quản lý identity trong bối cảnh đã cấu hình; **business equality xuyên tenant** phải do ứng dụng định nghĩa, không sao chép logic đơn giản dựa ID sang mọi ngữ cảnh.
+Within a tenant-bound Hibernate session, the runtime manages identity in the configured context; **cross-tenant business equality** must be defined by the application, not by copying simple ID-only logic into every context.
 
-## 9. Những trường hợp thường gây `LazyInitializationException`
+## 9. Cases That Commonly Cause `LazyInitializationException`
 
-Một proxy chỉ có thể tải trạng thái khi có đủ ngữ cảnh Hibernate phù hợp. Ví dụ:
+A proxy can only load state when an appropriate Hibernate context is present. Example:
 
 ~~~java
 Payment reference;
 try (Session session = sessionFactory.openSession()) {
     reference = session.getReference(Payment.class, 42L);
-} // Session đã đóng.
+} // Session is now closed.
 
-Class<?> type = Hibernate.getClass(reference); // Có thể cần initialize.
+Class<?> type = Hibernate.getClass(reference); // May require initialization.
 ~~~
 
-Nếu proxy chưa được khởi tạo, đoạn cuối có thể ném `LazyInitializationException`. Ngoài `Hibernate.getClass`, các thao tác sau cũng có thể gây vấn đề nếu cần truy vấn:
+If the proxy is uninitialized, the last line can throw `LazyInitializationException`. Besides `Hibernate.getClass`, the following operations can also fail if they require querying:
 
 - `Hibernate.unproxy(reference)`.
-- Gọi getter của field chưa được tải.
-- Gọi method domain yêu cầu trạng thái của subclass.
-- `equals`/`hashCode`/`toString` nếu chúng duyệt association hoặc cần class thực.
+- Calling a getter for an unloaded field.
+- Calling a domain method requiring subclass state.
+- `equals`/`hashCode`/`toString` if they traverse associations or require the real class.
 
-Một phản ứng thường gặp là kéo dài Session tới tận controller/view để “hết lỗi lazy”. Cách ấy có thể tạo SQL ẩn trong tầng presentation và N+1. Thay vào đó, xác định **dữ liệu và subtype cần thiết trong transaction**, rồi chuyển thành DTO.
+A common reaction is extending the Session all the way to the controller/view to "stop lazy errors." That approach can introduce hidden SQL in the presentation layer and N+1 queries. Instead, resolve the **needed data and subtype inside the transaction**, then map to a DTO.
 
 ~~~mermaid
 sequenceDiagram
@@ -663,30 +663,30 @@ sequenceDiagram
     participant S as Transactional service
     participant H as Hibernate Session
     participant DB as Database
-    UI->>S: Lấy PaymentView(id)
-    S->>H: find/load Payment theo ID
-    H->>DB: SQL để xác định entity/subtype
-    DB-->>H: Payment và subtype
-    S->>H: unproxy/xác định loại nếu cần
+    UI->>S: Get PaymentView(id)
+    S->>H: find/load Payment by ID
+    H->>DB: SQL to determine entity/subtype
+    DB-->>H: Payment and subtype
+    S->>H: unproxy/determine type if needed
     S-->>UI: PaymentView(id, kind, amount)
-    Note over UI: Không cần proxy sau khi service trả về
+    Note over UI: No proxy needed after service returns
 ~~~
 
-### 9.1. Không coi eager fetch là biện pháp sửa mọi lỗi subtype
+### 9.1. Do Not Treat Eager Fetch as a Cure-All for Subtype Bugs
 
-Đổi mọi association từ `LAZY` sang `EAGER` có thể giúp một code path nhận được entity đã tải, nhưng thường làm số SQL và dữ liệu nạp tăng, vẫn không bảo đảm các trường hợp proxy khác như `getReference`. Cần chọn fetch plan phù hợp theo ca sử dụng: entity graph, fetch join, truy vấn projection hoặc explicit load trong transaction.
+Switching every association from `LAZY` to `EAGER` may help one code path receive a loaded entity, yet it usually increases SQL count and loaded data while still failing to prevent other proxy cases like `getReference`. Choose a fetch plan suited to the use case: entity graphs, fetch joins, projection queries, or explicit loading inside the transaction.
 
-### 9.2. Xử lý `EntityNotFoundException` đúng bản chất
+### 9.2. Handle `EntityNotFoundException` for What It Actually Is
 
-Một `getReference(Payment.class, missingId)` có thể tạo proxy dù bản ghi không tồn tại. Khi initialize để tìm subtype, Hibernate mới phát hiện không có hàng và ném exception. Không trả “lớp loại không hỗ trợ” cho dữ liệu ID không tồn tại; hãy phân biệt:
+`getReference(Payment.class, missingId)` can create a proxy even when the record does not exist. When initialized to discover the subtype, Hibernate detects no row exists and throws an exception. Do not return "unsupported payment type" for a non-existent ID; distinguish:
 
-- **Không tồn tại entity**: xử lý 404/loại lỗi nghiệp vụ phù hợp.
-- **Entity tồn tại nhưng subtype không đúng yêu cầu**: xử lý 400/409/loại phản hồi theo hợp đồng.
-- **Dữ liệu kế thừa không nhất quán giữa các bảng**: lỗi integrity cần điều tra, không chỉ ép kiểu lại.
+- **Entity does not exist**: handle with 404/appropriate business error type.
+- **Entity exists, wrong subtype**: handle with 400/409/contract-defined response type.
+- **Inconsistent inheritance data across tables**: integrity error needing investigation, not mere re-casting.
 
-## 10. Tình huống so sánh kiểu thực thể sai thường gặp
+## 10. Common Wrong Entity-Type Comparison Scenarios
 
-### 10.1. Service nhận root proxy nhưng kiểm tra `instanceof` ngay
+### 10.1. Service Receives a Root Proxy and Immediately Checks `instanceof`
 
 ~~~java
 public boolean canRefund(Payment payment) {
@@ -694,37 +694,37 @@ public boolean canRefund(Payment payment) {
 }
 ~~~
 
-Nếu `payment` là proxy kiểu `Payment`, method có thể trả `false` cho một thanh toán thẻ thật. Hướng xử lý: xác định loại trong transaction rồi dùng chính sách domain, hoặc xây dựng một `PaymentView` có `kind`/`refundable` được tính ở service. Không “sửa” bằng cách cast trực tiếp `(CardPayment) payment` vì proxy có thể không kế thừa CardPayment.
+If `payment` is a `Payment` proxy, the method may return `false` for a real card payment. Fix: determine the type inside the transaction and apply domain policy, or construct a `PaymentView` with `kind`/`refundable` computed in the service. Do not "fix" it by directly casting `(CardPayment) payment` because the proxy may not extend `CardPayment`.
 
-### 10.2. Dùng `getClass()` để định tuyến handler
+### 10.2. Using `getClass()` to Route Handlers
 
 ~~~java
 Map<Class<?>, PaymentHandler> handlers = ...;
 PaymentHandler handler = handlers.get(payment.getClass());
 ~~~
 
-Nếu key đăng ký là `CardPayment.class` nhưng runtime object là proxy class, `handlers.get(...)` trả `null`. Nên xác định loại entity bằng API Hibernate khi có session, hoặc key theo mã business type đã chuẩn hóa. Đừng đăng ký handler theo tên lớp proxy sinh tự động.
+If the registered key is `CardPayment.class` while the runtime object is a proxy class, `handlers.get(...)` returns `null`. Resolve the entity type via Hibernate APIs while a session is active, or key by a normalized business type code. Never register handlers by auto-generated proxy class names.
 
-### 10.3. Dùng Lombok `@Data` trên entity kế thừa
+### 10.3. Using Lombok `@Data` on Inherited Entities
 
-`@Data` có thể sinh `equals`/`hashCode` và `toString` theo field; với JPA entity có association lazy và inheritance, nguy cơ gồm vòng lặp, SQL phụ và equality phụ thuộc trạng thái mutable. Nên chủ động thiết kế các method này; nếu dùng Lombok, giới hạn rõ những field tham gia theo identity contract và tránh association/lazy data.
+`@Data` can generate field-based `equals`/`hashCode` and `toString`; for JPA entities with lazy associations and inheritance, risks include cycles, extra SQL, and equality depending on mutable state. Design these methods deliberately; if using Lombok, strictly limit participating fields per the identity contract and avoid associations/lazy data.
 
-### 10.4. So entity trước và sau `persist` bằng `HashSet`
+### 10.4. Comparing Entities Before and After `persist` Using `HashSet`
 
-Khi ID do DB sinh, entity mới tạo chưa có ID; sau `persist`, ID đổi. Hash dựa ID có thể làm mất khả năng tìm phần tử trong set. Giải pháp có thể là hash ổn định theo lớp gốc/strategy, hoặc đặt entity vào collection sau khi có ID, hoặc dùng business key bất biến nếu domain có.
+When IDs are DB-generated, newly created entities have no ID yet; after `persist`, the ID changes. An ID-based hash can make elements unfindable in the set. Solutions include a stable hash per root class/strategy, placing entities into collections after IDs exist, or using an immutable business key if the domain has one.
 
-### 10.5. Test chỉ chạy với initialized entity
+### 10.5. Tests Running Only With Initialized Entities
 
-Một unit test gọi `em.find(CardPayment.class, id)` rồi thấy `getClass() == CardPayment.class`, sau đó kết luận cách so sánh class an toàn. Nhưng production code lấy association `getReference(Payment.class, id)` có thể tạo proxy. Cần thử cả đường dữ liệu đã tải lẫn proxy chưa khởi tạo, session đang mở và đã đóng để hiểu ranh giới API; nội dung test tùy dự án và giai đoạn kiểm thử.
+A unit test calls `em.find(CardPayment.class, id)`, observes `getClass() == CardPayment.class`, and concludes class comparison is safe. Yet production code fetching an association or calling `getReference(Payment.class, id)` can produce a proxy. Test both loaded paths and uninitialized proxies, with open and closed sessions, to understand API boundaries; test scope depends on the project and test phase.
 
-## 11. Kiểm tra đúng trong service: một ví dụ hoàn chỉnh
+## 11. Proper Checking in a Service: A Complete Example
 
-Giả sử API trả chi tiết thanh toán thẻ. Yêu cầu là:
+Suppose an API returns card payment details. Requirements:
 
-1. Payment ID phải tồn tại.
-2. Payment ID đó phải là `CardPayment`.
-3. Chỉ lấy dữ liệu cần thiết trong transaction.
-4. Controller nhận DTO, không giữ proxy.
+1. Payment ID must exist.
+2. That Payment ID must be a `CardPayment`.
+3. Fetch only needed data within the transaction.
+4. Controller receives a DTO and holds no proxies.
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -768,58 +768,58 @@ public record CardPaymentView(
 ) {}
 ~~~
 
-`PaymentNotFoundException` và `WrongPaymentTypeException` là exception domain giả định. Ví dụ cũng giả định entity có getter tương ứng. Spring quản lý transaction và proxy `EntityManager` theo cấu hình tích hợp JPA thông thường. `readOnly = true` là hint cho transaction manager/provider, không thay thế permission check hoặc đảm bảo database tuyệt đối không cho ghi.
+`PaymentNotFoundException` and `WrongPaymentTypeException` are hypothetical domain exceptions. The example also assumes the entity has the corresponding getters. Spring manages transactions and the `EntityManager` proxy per typical JPA integration. `readOnly = true` is a hint to the transaction manager/provider, not a replacement for permission checks or an absolute database write lock.
 
-Nếu ứng dụng đã biết chắc loại và chỉ chấp nhận `CardPayment`, có thể truy vấn **trực tiếp subtype**:
+If the application already knows the exact type and only accepts `CardPayment`, it can query the **subtype directly**:
 
 ~~~java
 CardPayment card =
         entityManager.find(CardPayment.class, id);
 
 if (card == null) {
-    // Không có CardPayment ID này theo mapping đang dùng.
+    // No CardPayment with this ID under the active mapping.
 }
 ~~~
 
-Đây thường là cách rõ nghĩa hơn khi requirement là “tìm thanh toán thẻ”, nhưng cần nhớ: nếu root ID tồn tại ở subtype khác, `find(CardPayment.class, id)` có thể trả `null`. Muốn phân biệt “không có Payment” với “có Payment nhưng khác loại”, vẫn phải kiểm tra root nếu hợp đồng API yêu cầu hai lỗi khác nhau.
+This is usually clearer when the requirement is "find a card payment," but remember: if the root ID exists under another subtype, `find(CardPayment.class, id)` can return `null`. To distinguish "no Payment" from "Payment exists with a different type," check the root if the API contract requires two distinct errors.
 
-### 11.1. Vì sao phương thức trả DTO?
+### 11.1. Why Does the Method Return a DTO?
 
-Sau khi transaction kết thúc, `CardPaymentView` chứa giá trị đơn giản không phụ thuộc session. Controller có thể serialize, so sánh, chuyển qua thread hoặc gửi message mà không vô tình kích hoạt SQL. Nếu cần biết entity type, view có thể mang một mã loại `"CARD"` được định nghĩa từ domain thay vì mang `Class<?>` runtime.
+Once the transaction ends, `CardPaymentView` holds plain values with no session dependency. Controllers can serialize, compare, pass across threads, or send messages without accidentally triggering SQL. If entity type is needed, the view can carry a domain-defined type code `"CARD"` rather than a runtime `Class<?>`.
 
-### 11.2. Đừng dựa vào `toString()` và log để “xác nhận class”
+### 11.2. Do Not Rely on `toString()` and Logs to "Verify Class"
 
-Một số IDE, debugger hoặc logger tự gọi getter/`toString` để hiển thị object. Điều này có thể vô tình initialize proxy. Vì vậy hành vi “khi debug thấy đúng subtype, lúc chạy thường lại sai” không hiếm. Quan sát qua SQL logger và trạng thái proxy rõ ràng, không dựa vào cách debugger render entity.
+Some IDEs, debuggers, or loggers automatically call getters/`toString` to display objects. This can accidentally initialize proxies. Hence the phenomenon "when debugging it shows the right subtype, in normal runs it fails" is not rare. Observe via SQL logs and explicit proxy state rather than how a debugger renders the entity.
 
-## 12. Proxy, bytecode enhancement và hạn chế thiết kế lớp
+## 12. Proxies, Bytecode Enhancement, and Class Design Constraints
 
-Hibernate thường cần tạo proxy subclass cho lazy entity. Vì vậy các yếu tố Java sau có thể ảnh hưởng proxy-based lazy loading:
+Hibernate typically needs to generate proxy subclasses for lazy entities. Therefore the following Java elements can affect proxy-based lazy loading:
 
-- Class entity **`final`** không thể được subclass theo cơ chế proxy kế thừa lớp.
-- Method `final` có thể không được intercept bởi subclass proxy như method có thể override.
-- Entity nên có constructor không tham số với mức truy cập phù hợp JPA/Hibernate.
-- Các entity không mở rộng được bằng proxy có thể cần cơ chế khác, hoặc dẫn tới hành vi fetch khác.
-- Hibernate bytecode enhancement cung cấp một số cơ chế lazy loading thông qua interception trên class đã được tăng cường, không phải lúc nào cũng dùng object proxy subclass giống nhau.
+- **`final` entity classes** cannot be subclassed under class-inheritance proxying.
+- `final` methods may not be intercepted by a subclass proxy the way overridable methods are.
+- Entities should have a no-arg constructor with visibility suitable for JPA/Hibernate.
+- Entities that cannot be extended via proxies may require another mechanism or exhibit different fetch behavior.
+- Hibernate bytecode enhancement provides lazy-loading mechanisms via interception on enhanced classes and does not always use the same subclass-proxy objects.
 
-Không nên suy ra rằng “mọi entity là proxy subclass” hoặc “mọi lazy association bắt buộc hoạt động cùng cách”. Các ví dụ trong bài chủ yếu minh họa **cơ chế runtime proxy subclass** phổ biến và rủi ro equality/type check khi gặp cơ chế đó.
+Do not infer that "every entity is a subclass proxy" or "every lazy association must work identically." Examples in this article primarily illustrate the common **runtime proxy subclass mechanism** and the equality/type-check risks encountered with it.
 
-**Entity equality nên là một hợp đồng nghiệp vụ rõ ràng, không phụ thuộc vào việc một mapping cụ thể hôm nay có dùng proxy subclass hay không.**
+**Entity equality should be a clear business contract, independent of whether a specific mapping today uses subclass proxies.**
 
-## 13. Lưu ý riêng khi dùng `JOINED`, `SINGLE_TABLE` và `TABLE_PER_CLASS`
+## 13. Specific Notes When Using `JOINED`, `SINGLE_TABLE`, and `TABLE_PER_CLASS`
 
 ### 13.1. `JOINED`
 
-Các subclass chia sẻ primary key của root. Một `Payment(id=42)` có thể thực sự là `CardPayment` dù tham chiếu ban đầu là root proxy. Để xác định subtype, Hibernate có thể phải tra bảng con/discriminator. Logic so sánh root ID có thể phù hợp vì ID root định danh entity trong hierarchy; kiểm tra subtype dựa `instanceof` trên root proxy không đáng tin.
+Subclasses share the root's primary key. A `Payment(id=42)` may actually be a `CardPayment` even though the initial reference is a root proxy. To determine the subtype, Hibernate may have to inspect child tables/discriminators. Root-ID comparison logic can fit because the root ID identifies the entity in the hierarchy; checking subtype via `instanceof` on a root proxy is unreliable.
 
 ### 13.2. `SINGLE_TABLE`
 
-Subtypes nằm trong một bảng và thường có discriminator. Dữ liệu discriminator giúp Hibernate biết subclass khi hàng đã được đọc, nhưng `getReference(Payment.class, id)` có thể chưa đọc hàng đó. Vì vậy vẫn có cùng nguy cơ khi so strict Java class hoặc `instanceof` ngay trên proxy root.
+Subtypes reside in one table and usually have a discriminator. Discriminator data tells Hibernate the subclass once the row has been read, yet `getReference(Payment.class, id)` may not have read that row yet. Thus the same risk applies when comparing strict Java classes or calling `instanceof` directly on a root proxy.
 
 ### 13.3. `TABLE_PER_CLASS`
 
-Mỗi concrete entity có bảng riêng, và HQL root polymorphic có thể dùng nhiều nguồn/`UNION` tùy dialect. ID generation phải bảo đảm danh tính phù hợp với hierarchy. Không lấy một quy tắc equals “root ID duy nhất” từ `JOINED` áp dụng thẳng nếu thiết kế ID của các bảng có thể trùng; equality contract phải tính đến entity type/namespace khi cần.
+Each concrete entity has its own table, and polymorphic root HQL queries may use multiple sources/`UNION` depending on the dialect. ID generation must guarantee identity fitting the hierarchy. Do not apply a "unique root ID" `equals` rule from `JOINED` straight over if table ID designs can collide; the equality contract must account for entity type/namespace when needed.
 
-### 13.4. Kế thừa nhiều cấp
+### 13.4. Multi-Level Inheritance
 
 ~~~text
 Payment
@@ -827,13 +827,13 @@ Payment
         └── CardPayment
 ~~~
 
-Một `getReference(OnlinePayment.class, id)` có thể tạo proxy có lớp base `OnlinePayment` trong khi entity thực là `CardPayment`. `instanceof OnlinePayment` có thể đúng nhưng `instanceof CardPayment` chưa chắc đúng. Phải hiểu **đối tượng proxy được yêu cầu theo lớp nào**, không dựa vào việc ID có hàng subtype sâu hơn để suy luận kết quả Java `instanceof`.
+`getReference(OnlinePayment.class, id)` can create a proxy with base class `OnlinePayment` while the real entity is `CardPayment`. `instanceof OnlinePayment` may be true while `instanceof CardPayment` is not guaranteed true. Understand **which class the proxy was requested as**, rather than relying on the ID having a deeper subtype row to infer Java `instanceof` results.
 
-## 14. Tham khảo và quy tắc áp dụng
+## 14. References and Application Rules
 
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): phần fetching, proxies, entity identity và inheritance trong Hibernate ORM.
-- [Hibernate ORM `Hibernate` API](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Hibernate.html): `getClass`, `unproxy`, `isInitialized` và `initialize`.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `EntityManager.getReference`, `find`, entity identity, persistence context và inheritance mapping.
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): chọn đúng user guide/migration guide khi nâng cấp từ Hibernate 5 lên 6 hoặc thay đổi bytecode enhancement.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): sections on fetching, proxies, entity identity, and inheritance in Hibernate ORM.
+- [Hibernate ORM `Hibernate` API](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Hibernate.html): `getClass`, `unproxy`, `isInitialized`, and `initialize`.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `EntityManager.getReference`, `find`, entity identity, persistence context, and inheritance mapping.
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): choose the right user guide/migration guide when upgrading from Hibernate 5 to 6 or changing bytecode enhancement.
 
-Khi làm việc với entity kế thừa, **đừng đánh đồng “lớp của object đang giữ” với “loại entity được database lưu”**. `Object.getClass()` và `instanceof` chỉ biết cấu trúc Java runtime; proxy có thể là lớp đại diện cho gốc hierarchy. Nếu cần subtype thực sự, hãy xác định trong một transaction bằng API Hibernate phù hợp hoặc query trực tiếp subtype; nếu chỉ cần nhận diện entity, hãy chọn quy tắc identity ổn định theo root/type/ID/tenant. Điều này giúp equality giữ đúng hợp đồng Java, đồng thời tránh truy vấn ẩn và lỗi lazy loading ở những nơi chỉ nên làm việc với giá trị thuần.
+When working with inherited entities, **do not equate "the class of the object you hold" with "the entity type stored in the database."** `Object.getClass()` and `instanceof` only know Java runtime structure; a proxy may be a class representing the hierarchy root. If you need the actual subtype, resolve it inside a transaction using the appropriate Hibernate API or query the subtype directly; if you only need entity identification, pick a stable identity rule by root/type/ID/tenant. This keeps equality compliant with the Java contract while avoiding hidden queries and lazy-loading errors in places that should work only with plain values.

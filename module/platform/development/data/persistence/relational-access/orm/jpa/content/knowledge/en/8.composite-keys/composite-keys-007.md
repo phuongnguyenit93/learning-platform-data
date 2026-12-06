@@ -1,17 +1,17 @@
-# Định danh dẫn xuất từ entity liên quan trong JPA
+# Derived Identity from Related Entities in JPA
 
-## 1. Định danh dẫn xuất là gì?
+## 1. What Is Derived Identity?
 
-Trong **Jakarta Persistence (JPA)**, mỗi entity cần có một định danh (*primary key*) để provider phân biệt các bản ghi và quản lý chúng trong persistence context. Khóa chính thông thường có thể do entity tự sở hữu, chẳng hạn `Product.id` kiểu `Long`. Nhưng có những entity mà **toàn bộ hoặc một phần khóa chính được lấy từ khóa của entity khác mà nó tham chiếu**.
+In **Jakarta Persistence (JPA)**, every entity requires an identifier (*primary key*) so the provider can distinguish records and manage them inside the persistence context. An ordinary primary key can be owned directly by the entity, such as `Product.id` of type `Long`. However, there are data models where **all or part of an entity's primary key is derived from the key of another entity it references**.
 
-Cách tổ chức này gọi là **định danh dẫn xuất** (*derived identity*).
+This organization is called **derived identity**.
 
-Hai tình huống tiêu biểu:
+Two classic scenarios:
 
-1. **Khóa chính dùng chung:** bảng `account_profiles` có khóa chính `account_id`, đồng thời `account_id` là khóa ngoại đến `accounts.id`. Một hồ sơ thuộc đúng một tài khoản và có cùng ID với tài khoản đó.
-2. **Khóa ghép chứa khóa của entity cha:** dòng đơn hàng được xác định bằng cặp `(order_id, line_no)`. `order_id` đến từ entity `SalesOrder`, còn `line_no` là số thứ tự dòng trong đơn.
+1. **Shared primary key:** table `account_profiles` has primary key `account_id`, which is simultaneously a foreign key to `accounts.id`. One profile belongs to exactly one account and shares that account's ID.
+2. **Composite key containing a parent entity's key:** an order line is identified by `(order_id, line_no)`. `order_id` comes from the `SalesOrder` entity, while `line_no` is the line sequence number within that order.
 
-Sơ đồ:
+Diagram:
 
 ```text
 accounts                          account_profiles
@@ -27,24 +27,24 @@ sales_orders                      sales_order_lines
 +----------+                    | quantity         |
                                 +------------------+
 
-Khóa chính của dòng đơn = (ID đơn hàng, số thứ tự dòng)
+Order line primary key = (order ID, line sequence number)
 ```
 
-Điểm quan trọng là **mối quan hệ tới entity liên quan tham gia cấu thành danh tính** của entity phụ thuộc. Đây là một lựa chọn mô hình dữ liệu: không phải bất kỳ quan hệ `@ManyToOne` hoặc `@OneToOne` nào cũng là định danh dẫn xuất.
+What matters is that **the relationship to the related entity participates in forming the dependent entity's identity**. This is a data-modeling decision: not every `@ManyToOne` or `@OneToOne` association is a derived identity.
 
-Trong JPA, cách ánh xạ được dùng nhiều nhất là:
+In JPA, the most widely used mappings are:
 
-- **`@EmbeddedId` + `@MapsId`**: tạo đối tượng khóa ghép riêng và cho quan hệ cung cấp một phần/toàn bộ khóa.
-- **`@IdClass`**: thể hiện các thành phần khóa trực tiếp trên entity; thành phần khóa có thể là một quan hệ đã được đánh dấu `@Id`.
-- **`@Id` + `@MapsId`**: rất thuận tiện khi dependent entity có khóa đơn **dùng chung** với parent entity, điển hình `@OneToOne`.
+- **`@EmbeddedId` + `@MapsId`**: create a dedicated composite key object and let the association supply part or all of the key.
+- **`@IdClass`**: place key components directly on the entity; a key component can be an association marked with `@Id`.
+- **`@Id` + `@MapsId`**: very convenient when a dependent entity has a single key **shared** with the parent entity, typically `@OneToOne`.
 
-Bài học dùng API `jakarta.persistence` của Jakarta Persistence hiện đại. Trong các ứng dụng JPA cũ, import có thể là `javax.persistence`. Các ví dụ sử dụng entity và quan hệ theo đặc tả JPA; cú pháp DDL có thể cần điều chỉnh theo hệ quản trị cơ sở dữ liệu.
+This lesson uses the modern Jakarta Persistence `jakarta.persistence` API. In legacy JPA applications, imports may use `javax.persistence`. Examples follow JPA specification entities and relationships; DDL syntax may need adjustment for your target database engine.
 
-## 2. Phân biệt định danh độc lập và định danh dẫn xuất
+## 2. Distinguishing Independent Identity from Derived Identity
 
-### 2.1. Định danh độc lập
+### 2.1. Independent Identity
 
-Entity `Comment` có khóa chính riêng `id` và khóa ngoại `post_id`:
+The `Comment` entity has its own primary key `id` and a foreign key `post_id`:
 
 ```text
 comments
@@ -55,7 +55,7 @@ comments
 +------------------+
 ```
 
-Ánh xạ thường gặp:
+Common mapping:
 
 ```java
 @Entity
@@ -72,11 +72,11 @@ public class Comment {
 }
 ```
 
-`Comment` có `id` độc lập, nên `post_id` **không nằm trong khóa chính**. Dù không có `Post` thì một `Comment` có thể không hợp lệ về mặt nghiệp vụ, nhưng đây vẫn **không phải ánh xạ derived identity**.
+`Comment` has an independent `id`, so `post_id` **is not part of the primary key**. Even though a `Comment` might be business-invalid without a `Post`, this is **not a derived identity mapping**.
 
-### 2.2. Định danh dẫn xuất
+### 2.2. Derived Identity
 
-Đối với `OrderLine`:
+For `OrderLine`:
 
 ```text
 order_lines
@@ -91,24 +91,24 @@ PRIMARY KEY (order_id, line_number)
 FOREIGN KEY (order_id) REFERENCES orders(id)
 ```
 
-Không có `id` độc lập cho từng dòng. Dòng số 1 của đơn 100 và dòng số 1 của đơn 101 là **hai entity khác nhau**, vì khóa đầy đủ lần lượt là `(100, 1)` và `(101, 1)`.
+There is no separate `id` per line. Line 1 of order 100 and line 1 of order 101 are **two distinct entities**, because their full keys are `(100, 1)` and `(101, 1)` respectively.
 
-Nếu trong database đã có `(100, 1)`, không thể thêm một dòng khác có cùng cặp giá trị dù tên sản phẩm khác nhau, vì ràng buộc `PRIMARY KEY` sẽ từ chối.
+If `(100, 1)` already exists in the database, you cannot insert another row with the same pair even if the product name differs, because the `PRIMARY KEY` constraint rejects it.
 
-### 2.3. Một tiêu chí để nhận diện
+### 2.3. A Criterion for Identifying Derived Identity
 
-Hãy hỏi: **Một phần hoặc toàn bộ giá trị khóa chính của entity phụ thuộc có phải được xác định từ khóa của entity khác qua quan hệ không?**
+Ask: **Is part or all of the dependent entity's primary key determined by another entity's key through an association?**
 
-- Nếu **có**, đó là tình huống cần xem xét derived identity.
-- Nếu **không**, quan hệ có thể chỉ là một foreign key thông thường.
+- If **yes**, consider derived identity.
+- If **no**, the relationship is likely an ordinary foreign key.
 
-Derived identity mô tả **cách xây dựng khóa**, không mặc nhiên mô tả cascade, thời điểm load, cách xóa hay có được phép đổi parent. Những cơ chế đó cần được cấu hình hoặc xử lý riêng.
+Derived identity describes **how the key is constructed**; it does not implicitly configure cascading, load timing, deletion behavior, or whether parent reassignment is allowed. Those concerns must be configured or handled separately.
 
-## 3. Nền tảng: khóa ghép trong JPA
+## 3. Foundation: Composite Keys in JPA
 
-### 3.1. Khóa ghép chứa những gì?
+### 3.1. What Does a Composite Key Contain?
 
-Với dòng đơn hàng, ID gồm hai thành phần:
+For an order line, the ID has two components:
 
 ```text
 SalesOrderLineId
@@ -116,26 +116,26 @@ SalesOrderLineId
   lineNumber: Integer
 ```
 
-Điều kiện thông dụng của lớp khóa ghép là:
+Standard requirements for a composite key class:
 
-- Có constructor không tham số với khả năng truy cập phù hợp.
-- Hiện thực `Serializable` theo quy định JPA đối với lớp khóa chính.
-- Có `equals()` và `hashCode()` nhất quán với phép bằng nhau của các giá trị khóa.
-- Những thành phần khóa sử dụng kiểu hợp lệ và tương ứng với mapping entity.
-- Khóa là **giá trị ổn định**, tránh sửa sau khi entity đã được quản lý/lưu trữ.
+- Has a no-arg constructor with appropriate visibility.
+- Implements `Serializable` per JPA primary key class rules.
+- Implements `equals()` and `hashCode()` consistent with key value equality.
+- Key components use valid types matching the entity mapping.
+- Keys are **stable values**; avoid mutating them once the entity is managed/persisted.
 
-**Hai cơ chế khai báo khóa ghép chuẩn:**
+**Two standard composite key declaration styles:**
 
-| Cơ chế | Hình dạng entity | Hình dạng lớp khóa |
+| Mechanism | Entity Shape | Key Class Shape |
 |---|---|---|
-| `@EmbeddedId` | Có một field kiểu ID class, ví dụ `SalesOrderLineId id`. | Lớp `@Embeddable` chứa `orderId`, `lineNumber`. |
-| `@IdClass` | Có nhiều thuộc tính `@Id` ngay trên entity. | Lớp khóa chứa thuộc tính **trùng tên** với các thuộc tính ID của entity, có kiểu theo quy tắc của JPA. |
+| `@EmbeddedId` | One field of the ID class type, e.g. `SalesOrderLineId id`. | `@Embeddable` class holding `orderId`, `lineNumber`. |
+| `@IdClass` | Multiple `@Id` attributes directly on the entity. | Key class with attributes **matching names** of the entity's ID attributes, typed per JPA rules. |
 
-Định danh dẫn xuất có thể được ánh xạ bằng cả hai cơ chế. Phần tiếp theo bắt đầu với `@EmbeddedId` vì nó diễn đạt cặp khóa khá trực quan.
+Derived identity can be mapped with either mechanism. The next section begins with `@EmbeddedId` because it expresses the key pair intuitively.
 
-### 3.2. Entity cha phải có khóa hợp lệ
+### 3.2. The Parent Entity Must Have a Valid Key
 
-Ví dụ entity cha `SalesOrder`:
+Example parent entity `SalesOrder`:
 
 ```java
 package com.example.orders;
@@ -168,12 +168,12 @@ public class SalesOrder {
     private String customerName;
 
     protected SalesOrder() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public SalesOrder(String customerName) {
         if (customerName == null || customerName.isBlank()) {
-            throw new IllegalArgumentException("Tên khách hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid customer name");
         }
         this.customerName = customerName;
     }
@@ -188,11 +188,11 @@ public class SalesOrder {
 }
 ```
 
-Ở đây `SalesOrder` có định danh độc lập `Long id`, do sequence database cấp. Mỗi `SalesOrderLine` có thể dùng giá trị này làm **thành phần khóa** của chính nó.
+Here `SalesOrder` has an independent identifier `Long id` generated from a database sequence. Each `SalesOrderLine` can use this value as **a key component** of its own.
 
-## 4. Ví dụ trung tâm: `@EmbeddedId` kết hợp `@MapsId`
+## 4. Core Example: `@EmbeddedId` Combined with `@MapsId`
 
-### 4.1. Tạo lớp khóa ghép `SalesOrderLineId`
+### 4.1. Creating the Composite Key Class `SalesOrderLineId`
 
 ```java
 package com.example.orders;
@@ -213,7 +213,7 @@ public class SalesOrderLineId implements Serializable {
     private Integer lineNumber;
 
     protected SalesOrderLineId() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public SalesOrderLineId(Long orderId, Integer lineNumber) {
@@ -248,16 +248,16 @@ public class SalesOrderLineId implements Serializable {
 }
 ```
 
-Hai phần của khóa:
+Two parts of the key:
 
-- `orderId`: ID của `SalesOrder` mà dòng đơn tham chiếu.
-- `lineNumber`: số thứ tự dòng **trong một đơn hàng**.
+- `orderId`: ID of the `SalesOrder` the line references.
+- `lineNumber`: line sequence number **within an order**.
 
-`@Embeddable` ở đây dùng cho một giá trị ID nhúng, không tạo entity độc lập. Không được tự gọi `em.persist(lineId)` vì nó **không phải entity**.
+`@Embeddable` here marks an embedded ID value, not a standalone entity. Never call `em.persist(lineId)` because it **is not an entity**.
 
-Các trường khóa thường được xem là giá trị bất biến sau khi đã gán. Không nên cung cấp setter công khai cho phép đổi `orderId` hoặc `lineNumber` của một entity đang persistent.
+Key fields are normally treated as immutable once assigned. Do not expose public setters allowing callers to mutate `orderId` or `lineNumber` on a persistent entity.
 
-### 4.2. Tạo entity phụ thuộc `SalesOrderLine`
+### 4.2. Creating the Dependent Entity `SalesOrderLine`
 
 ```java
 package com.example.orders;
@@ -292,7 +292,7 @@ public class SalesOrderLine {
     private Integer quantity;
 
     protected SalesOrderLine() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public SalesOrderLine(
@@ -303,16 +303,16 @@ public class SalesOrderLine {
     ) {
         this.order = Objects.requireNonNull(order);
         if (lineNumber <= 0) {
-            throw new IllegalArgumentException("Số dòng phải dương");
+            throw new IllegalArgumentException("Line number must be positive");
         }
         if (productName == null || productName.isBlank()) {
-            throw new IllegalArgumentException("Tên sản phẩm không hợp lệ");
+            throw new IllegalArgumentException("Invalid product name");
         }
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
 
-        // Thành phần orderId sẽ được JPA đồng bộ từ order.id.
+        // The orderId component will be synchronized by JPA from order.id.
         this.id = new SalesOrderLineId(null, lineNumber);
         this.productName = productName;
         this.quantity = quantity;
@@ -332,14 +332,14 @@ public class SalesOrderLine {
 
     public void changeQuantity(int newQuantity) {
         if (newQuantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
         this.quantity = newQuantity;
     }
 }
 ```
 
-Dòng quan trọng nhất:
+The most important lines:
 
 ```java
 @MapsId("orderId")
@@ -348,18 +348,18 @@ Dòng quan trọng nhất:
 private SalesOrder order;
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `@ManyToOne`: nhiều dòng đơn hàng có thể thuộc cùng một đơn.
-2. `@JoinColumn(name = "order_id")`: cột liên kết tới khóa của `SalesOrder`.
-3. `@MapsId("orderId")`: **quan hệ `order` cung cấp phần `orderId` của khóa ghép `SalesOrderLineId`**.
-4. `@EmbeddedId`: khóa chính của `SalesOrderLine` là toàn bộ cặp `(orderId, lineNumber)`.
+1. `@ManyToOne`: multiple order lines can belong to the same order.
+2. `@JoinColumn(name = "order_id")`: column linking to `SalesOrder`'s key.
+3. `@MapsId("orderId")`: **the `order` association supplies the `orderId` component of the composite key `SalesOrderLineId`**.
+4. `@EmbeddedId`: `SalesOrderLine`'s primary key is the full pair `(orderId, lineNumber)`.
 
-Như vậy `order_id` là **một cột vật lý** nhưng đồng thời đóng vai trò **foreign key** và **một phần primary key**. Không cần tạo thêm một cột `sales_order_id` thứ hai chỉ để ánh xạ quan hệ.
+Thus `order_id` is **a single physical column** serving simultaneously as a **foreign key** and **part of the primary key**. There is no need to create a second `sales_order_id` column just to map the association.
 
-### 4.3. Cơ chế `@MapsId("orderId")`
+### 4.3. How `@MapsId("orderId")` Works
 
-Phần giá trị nằm trong dấu ngoặc của `@MapsId` là **tên thuộc tính trong ID class**, không phải tên SQL column và không phải tên field quan hệ.
+The value inside `@MapsId(...)` is the **property name in the ID class**, not the SQL column name and not the association field name.
 
 ```text
 SalesOrderLine
@@ -373,34 +373,34 @@ SalesOrderLine
                 @MapsId("orderId")
 ```
 
-Trong ví dụ:
+In the example:
 
-- `"orderId"` đúng vì `SalesOrderLineId` có field tên `orderId`.
-- `"order_id"` **không đúng** ở vị trí này vì đó là tên cột SQL.
-- `"order"` không đúng nếu ID class không có thuộc tính `order`.
+- `"orderId"` is correct because `SalesOrderLineId` has a field named `orderId`.
+- `"order_id"` is **wrong** here because that is the SQL column name.
+- `"order"` is wrong unless the ID class defines an `order` attribute.
 
-Khi gán một `SalesOrder` cho `SalesOrderLine.order`, provider có trách nhiệm dùng khóa của parent làm thành phần tương ứng trong derived identity. Thời điểm đồng bộ giá trị này vào đối tượng ID trong bộ nhớ có thể bị trì hoãn đến khi provider thực hiện thao tác persistence/flush cần thiết. Vì vậy không nên đọc `line.getId().getOrderId()` trên object mới và giả định nó đã có giá trị ngay sau constructor.
+When assigning a `SalesOrder` to `SalesOrderLine.order`, the provider is responsible for using the parent's key as the corresponding derived identity component. Synchronizing that value into the in-memory ID object may be deferred until the provider performs the necessary persistence/flush work. Therefore, do not read `line.getId().getOrderId()` on a brand-new object assuming it is already populated right after construction.
 
-### 4.4. Quan hệ và khóa ghép có phải khai báo trùng column không?
+### 4.4. Do the Association and Composite Key Declare Duplicate Columns?
 
-Hai vị trí sau cùng mô tả cột `order_id`:
+Both places reference the `order_id` column:
 
 ```java
-// Bên trong SalesOrderLineId:
+// Inside SalesOrderLineId:
 @Column(name = "order_id")
 private Long orderId;
 
-// Bên trong SalesOrderLine:
+// Inside SalesOrderLine:
 @MapsId("orderId")
 @JoinColumn(name = "order_id")
 private SalesOrder order;
 ```
 
-Đây là mapping có chủ đích: `@MapsId` liên kết thành phần ID với quan hệ tương ứng, tránh coi chúng là hai thuộc tính độc lập cùng ghi một column. Nếu bỏ `@MapsId` trong khi vẫn có cả hai mapping, provider có thể báo **repeated column mapping** hoặc khiến ứng dụng phải tự đồng bộ các giá trị `orderId` và `order.id` một cách mong manh.
+This mapping is intentional: `@MapsId` links the ID component to the corresponding association, preventing the provider from treating them as two independent writable properties competing over one column. If you omit `@MapsId` while keeping both mappings, the provider may report a **repeated column mapping** or force the application into fragile manual synchronization of `orderId` and `order.id`.
 
-## 5. Cấu trúc bảng SQL tương ứng
+## 5. Corresponding SQL Table Structure
 
-Ví dụ DDL cho database có hỗ trợ sequence:
+Example DDL for a database supporting sequences:
 
 ```sql
 CREATE SEQUENCE sales_order_seq
@@ -427,28 +427,28 @@ CREATE TABLE sales_order_lines (
 );
 ```
 
-Ví dụ giả sử:
+Sample rows:
 
 ```text
 sales_orders
 +-----+---------------+
 | id  | customer_name |
 +-----+---------------+
-| 301 | Khách An      |
-| 302 | Khách Bình    |
+| 301 | Customer An   |
+| 302 | Customer Binh |
 +-----+---------------+
 
 sales_order_lines
 +----------+---------+--------------+----------+
 | order_id | line_no | product_name | quantity |
 +----------+---------+--------------+----------+
-| 301      | 1       | Sổ tay       | 2        |
-| 301      | 2       | Bút chì      | 5        |
-| 302      | 1       | Tập giấy     | 1        |
+| 301      | 1       | Notebook     | 2        |
+| 301      | 2       | Pencil       | 5        |
+| 302      | 1       | Paper pack   | 1        |
 +----------+---------+--------------+----------+
 ```
 
-Tập khóa của `sales_order_lines` là:
+The key set in `sales_order_lines` is:
 
 ```text
 (301, 1)
@@ -456,15 +456,15 @@ Tập khóa của `sales_order_lines` là:
 (302, 1)
 ```
 
-`(301, 1)` và `(302, 1)` không trùng khóa vì khác `order_id`. Trái lại, hai dòng có cùng `(301, 1)` sẽ vi phạm primary key.
+`(301, 1)` and `(302, 1)` do not collide because `order_id` differs. Conversely, two lines with `(301, 1)` violate the primary key.
 
-Ràng buộc foreign key bảo đảm một `order_id` phải tham chiếu một đơn hàng tồn tại (trừ khi schema được thiết kế khác, nhưng với derived identity mẫu này cột khóa phải có giá trị). Đây là bảo đảm của database, không chỉ của code Java.
+The foreign key constraint ensures every `order_id` references an existing order (unless a schema is designed otherwise, though in this derived-identity model the key column must have a value). This is enforced by the database, not just Java code.
 
-## 6. Lưu entity có định danh dẫn xuất
+## 6. Persisting Entities with Derived Identity
 
-### 6.1. Thứ tự persist entity cha và entity con
+### 6.1. Persist Order for Parent and Child Entities
 
-Với `SalesOrder` dùng khóa do sequence cấp, ta cần tạo parent rồi tạo các dòng phụ thuộc:
+Because `SalesOrder` uses a sequence-generated key, create the parent first and then create dependent lines:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -475,17 +475,17 @@ try {
     try {
         tx.begin();
 
-        SalesOrder order = new SalesOrder("Khách An");
+        SalesOrder order = new SalesOrder("Customer An");
         em.persist(order);
 
-        // Bảo đảm provider đã cấp định danh cho parent.
+        // Ensure the provider has assigned the parent's identifier.
         em.flush();
 
         SalesOrderLine first = new SalesOrderLine(
-                order, 1, "Sổ tay", 2
+                order, 1, "Notebook", 2
         );
         SalesOrderLine second = new SalesOrderLine(
-                order, 2, "Bút chì", 5
+                order, 2, "Pencil", 5
         );
 
         em.persist(first);
@@ -503,40 +503,40 @@ try {
 }
 ```
 
-Ví dụ trên dùng **`RESOURCE_LOCAL`** và giả định `EntityManagerFactory emf` đã được khởi tạo cho persistence unit chứa hai entity. `em.flush()` được dùng để làm rõ bước cấp ID của parent trong ví dụ; nó **không phải commit**. Với provider và chiến lược sinh ID thích hợp, parent có thể đã có ID ngay khi `persist`; do đó không phải luồng nào cũng bắt buộc gọi flush trước khi tạo child.
+The example uses **`RESOURCE_LOCAL`** and assumes `EntityManagerFactory emf` is initialized for a persistence unit containing both entities. `em.flush()` makes the parent ID assignment explicit in this example; it **is not a commit**. With an appropriate provider and ID generation strategy, the parent may already receive its ID upon `persist`, so not every flow strictly requires flushing before constructing the child.
 
-Chú ý:
+Note:
 
-- Không cần tự sinh `orderId` trong mã nghiệp vụ bằng `MAX(id) + 1`.
-- `SalesOrderLine.order` phải trỏ tới parent phù hợp.
-- `SalesOrderLineId.lineNumber` phải được gán, vì JPA chỉ dẫn xuất **`orderId`** từ quan hệ; nó không tự biết số dòng nghiệp vụ.
-- `em.persist(line)` không tự tạo `SalesOrder` nếu không có cấu hình cascade tương ứng và parent chưa được quản lý.
-- Toàn bộ đơn và dòng nên nằm trong **một transaction** khi nghiệp vụ yêu cầu tính nguyên tử.
+- Do not manually generate `orderId` in business code via `MAX(id) + 1`.
+- `SalesOrderLine.order` must reference the appropriate parent.
+- `SalesOrderLineId.lineNumber` must be supplied, because JPA only derives **`orderId`** from the association; it does not invent business line numbers.
+- `em.persist(line)` will not automatically save `SalesOrder` without an appropriate cascade configuration when the parent is unmanaged.
+- Both the order and its lines should belong to **one transaction** when business rules require atomicity.
 
-### 6.2. Gán ID của parent bằng tay có cần không?
+### 6.2. Is Manually Assigning the Parent ID Necessary?
 
-Một cách dễ sai là duy trì hai nguồn dữ liệu:
+A common pitfall is maintaining two conflicting sources of truth:
 
 ```java
 line.getId().setOrderId(123L);
 line.setOrder(otherOrder);
 ```
 
-Giả sử `otherOrder.id = 999` thì `id.orderId` và `order.id` mâu thuẫn. `@MapsId` được thiết kế để quan hệ cung cấp thành phần ID và tránh sự lệch nhau đó.
+If `otherOrder.id = 999`, `id.orderId` and `order.id` conflict. `@MapsId` is designed so the association supplies the ID component and prevents such divergence.
 
-Trong constructor ở trên, khóa nhúng được khởi tạo với `orderId = null` và có `lineNumber`. Provider sẽ dùng `order.id` để xác định phần khóa tương ứng khi lưu. Nếu parent đã có ID và muốn một đối tượng khóa hoàn chỉnh trước khi lưu, mã có thể tính `new SalesOrderLineId(order.getId(), lineNumber)`, nhưng vẫn cần giữ quan hệ `order` nhất quán. Không nên sử dụng khóa ghép chưa hoàn chỉnh để làm key trong `HashMap` hoặc phần tử `HashSet` rồi thay đổi các phần khóa sau đó.
+In the constructor above, the embedded key is initialized with `orderId = null` and a valid `lineNumber`. The provider uses `order.id` to populate the corresponding key part when saving. If the parent already has an ID and you want a complete key object before saving, code can compute `new SalesOrderLineId(order.getId(), lineNumber)` while still keeping the `order` association consistent. Never put an incomplete composite key into a `HashMap` or `HashSet` and mutate its key parts afterward.
 
-### 6.3. Entity được lưu hay chưa khác với khóa đã được cấp
+### 6.3. Whether an Entity Is Saved Differs from Whether a Key Was Assigned
 
-Sau `persist`, một provider có thể đã cấp ID cho parent và child trong bộ nhớ, nhưng transaction vẫn có thể rollback vì lỗi ràng buộc hoặc lỗi nghiệp vụ khác. **Có ID không có nghĩa bản ghi đã commit**.
+After `persist`, a provider may have populated IDs for parent and child in memory, yet the transaction can still roll back due to a constraint violation or business error. **Having an ID does not mean the record is committed**.
 
-Sequence còn có thể tạo khoảng trống ID sau rollback. Derived identity của child vì thế cần được hiểu là **định danh phụ thuộc vào parent**, không phải dấu xác nhận giao dịch thành công.
+Sequences can also leave gaps in IDs after rollbacks. A child's derived identity should therefore be understood as **identity derived from its parent**, not confirmation that a transaction succeeded.
 
-## 7. Tra cứu entity có khóa dẫn xuất
+## 7. Looking Up Entities with Derived Identity
 
-### 7.1. Dùng `EntityManager.find` với đầy đủ khóa ghép
+### 7.1. Using `EntityManager.find` with the Full Composite Key
 
-Khi biết `orderId` và `lineNumber`:
+When both `orderId` and `lineNumber` are known:
 
 ```java
 SalesOrderLineId key = new SalesOrderLineId(301L, 2);
@@ -545,18 +545,18 @@ SalesOrderLine line =
         em.find(SalesOrderLine.class, key);
 ```
 
-`EntityManager.find` cần **đối tượng ID class đầy đủ**, không phải chỉ `orderId`:
+`EntityManager.find` requires **the complete ID class object**, not just `orderId`:
 
 ```java
-// Không đủ để định danh một dòng:
+// Insufficient to identify a single line:
 em.find(SalesOrderLine.class, 301L);
 ```
 
-Vì một đơn có nhiều dòng, `301L` chưa xác định duy nhất `SalesOrderLine` nào.
+Because an order has multiple lines, `301L` does not uniquely identify a `SalesOrderLine`.
 
-### 7.2. JPQL truy cập các thành phần khóa
+### 7.2. JPQL Accessing Key Components
 
-Với `@EmbeddedId`:
+With `@EmbeddedId`:
 
 ```java
 List<SalesOrderLine> lines = em.createQuery(
@@ -572,7 +572,7 @@ List<SalesOrderLine> lines = em.createQuery(
 .getResultList();
 ```
 
-Truy vấn qua quan hệ cũng có thể dùng:
+Querying through the association also works:
 
 ```java
 List<SalesOrderLine> lines = em.createQuery(
@@ -583,12 +583,12 @@ List<SalesOrderLine> lines = em.createQuery(
 .getResultList();
 ```
 
-Hai dạng thể hiện hai góc nhìn:
+The two forms reflect two perspectives:
 
-- `l.id.orderId`: duyệt theo cấu trúc khóa nhúng của child.
-- `l.order.id`: duyệt theo quan hệ và ID của parent.
+- `l.id.orderId`: traverses the child's embedded key structure.
+- `l.order.id`: traverses the association and parent's ID.
 
-Chúng cùng hướng tới khóa đơn hàng, nhưng SQL provider sinh ra có thể khác tùy metadata và tối ưu truy vấn. JPQL dùng **tên thuộc tính Java**, không dùng tên SQL `order_id` trực tiếp.
+Both target the order's key, though the SQL generated by the provider may differ depending on metadata and query optimization. JPQL uses **Java attribute names**, never SQL `order_id` directly.
 
 ### 7.3. Criteria API
 
@@ -607,13 +607,13 @@ List<SalesOrderLine> result =
         em.createQuery(query).getResultList();
 ```
 
-Trong codebase lớn, có thể sử dụng **static metamodel** để tránh viết tên thuộc tính dạng chuỗi, nhưng cơ chế khóa dẫn xuất không thay đổi.
+In large codebases, you can use the **static metamodel** to avoid string attribute names, while the derived-identity mechanism remains unchanged.
 
-## 8. Dẫn xuất toàn bộ khóa: `@OneToOne` và `@MapsId` không có tham số
+## 8. Deriving the Entire Key: `@OneToOne` and Parameterless `@MapsId`
 
-Trường hợp phổ biến khác là **shared primary key one-to-one**. Mỗi tài khoản có tối đa một hồ sơ; ID của hồ sơ là chính ID của tài khoản.
+Another common case is a **shared primary key one-to-one**. Each account has at most one profile; the profile's ID is the account's own ID.
 
-### 8.1. Entity `Account`
+### 8.1. The `Account` Entity
 
 ```java
 package com.example.accounts;
@@ -648,7 +648,7 @@ public class Account {
 }
 ```
 
-### 8.2. Entity `AccountProfile` dùng khóa của `Account`
+### 8.2. The `AccountProfile` Entity Sharing `Account`'s Key
 
 ```java
 package com.example.accounts;
@@ -697,14 +697,14 @@ public class AccountProfile {
 }
 ```
 
-Điểm khác ví dụ khóa ghép:
+Differences from the composite key example:
 
-- `AccountProfile` có **khóa đơn** `Long id`.
-- `@MapsId` **không có giá trị `value`** nghĩa là quan hệ `account` ánh xạ **toàn bộ định danh** của `AccountProfile`.
-- `AccountProfile` **không dùng `@GeneratedValue`** trên ID của nó; giá trị đến từ `Account.id`.
-- `@JoinColumn(name = "account_id")` đồng thời định nghĩa cột khóa ngoại và khóa chính ở bảng hồ sơ.
+- `AccountProfile` has a **single key** `Long id`.
+- `@MapsId` **without a `value` parameter** means the `account` association maps the **entire identifier** of `AccountProfile`.
+- `AccountProfile` **does not use `@GeneratedValue`** on its ID; the value comes from `Account.id`.
+- `@JoinColumn(name = "account_id")` simultaneously defines the foreign key column and the primary key column on the profiles table.
 
-Một sơ đồ SQL tương ứng:
+A corresponding SQL schema:
 
 ```sql
 CREATE TABLE accounts (
@@ -722,9 +722,9 @@ CREATE TABLE account_profiles (
 );
 ```
 
-Cú pháp `IDENTITY` là minh họa và có thể khác ở database thực tế. Điểm chính là `account_profiles.account_id` **vừa PK vừa FK**.
+`IDENTITY` syntax is illustrative and may differ on real databases. The main point is that `account_profiles.account_id` is **both PK and FK**.
 
-### 8.3. Lưu cha và dependent
+### 8.3. Saving Parent and Dependent
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -740,7 +740,7 @@ try {
         em.flush();
 
         AccountProfile profile =
-                new AccountProfile(account, "Nguyễn An");
+                new AccountProfile(account, "Nguyen An");
         em.persist(profile);
 
         tx.commit();
@@ -755,27 +755,27 @@ try {
 }
 ```
 
-Nếu `account.getId()` là `800L`, sau khi provider đồng bộ ID cho profile, `profile.getId()` tương ứng `800L`. `profile` không thể có một ID khác độc lập với `account`.
+If `account.getId()` is `800L`, once the provider synchronizes the profile's ID, `profile.getId()` equals `800L`. `profile` cannot hold an ID independent of `account`.
 
-Cấu trúc bảng bảo đảm một account chỉ có **tối đa một** row profile vì `account_id` là primary key. Nó **không tự bảo đảm mọi account bắt buộc có một profile**: vẫn có thể tồn tại tài khoản chưa có hàng trong `account_profiles`. Nếu nghiệp vụ đòi hỏi cả hai luôn được tạo, hãy đặt thao tác tạo account/profile trong cùng transaction và kiểm soát quá trình ghi.
+The table structure guarantees each account has **at most one** profile row because `account_id` is the primary key. It **does not automatically ensure every account must have a profile**: an account can exist with no row in `account_profiles`. If business rules require both to always be created together, place account/profile creation inside the same transaction and control the write flow.
 
-## 9. `@MapsId` có tham số và không tham số khác nhau
+## 9. Parameterized vs. Parameterless `@MapsId`
 
-| Tình huống | Khóa của child | Annotation quan hệ | Ý nghĩa |
+| Scenario | Child's Key | Association Annotation | Meaning |
 |---|---|---|---|
-| Dòng đơn có `(orderId, lineNumber)` | `@EmbeddedId SalesOrderLineId` | `@MapsId("orderId")` + `@ManyToOne` | Parent cung cấp **một thành phần** của khóa ghép. |
-| Hồ sơ dùng chung `accountId` | `@Id Long id` | `@MapsId` + `@OneToOne` | Parent cung cấp **toàn bộ** khóa đơn của child. |
-| Entity có khóa ghép chứa toàn bộ khóa ghép của parent | ID class của child chứa thành phần ID tương ứng | `@MapsId` theo quy tắc dẫn xuất được phép | Parent có thể cung cấp toàn bộ một nhóm thành phần khóa, tùy cấu trúc ID. |
+| Order line with `(orderId, lineNumber)` | `@EmbeddedId SalesOrderLineId` | `@MapsId("orderId")` + `@ManyToOne` | Parent supplies **one component** of the composite key. |
+| Profile sharing `accountId` | `@Id Long id` | `@MapsId` + `@OneToOne` | Parent supplies the **entire** single key of the child. |
+| Entity with composite key containing parent's full composite key | Child's ID class contains matching ID component | `@MapsId` per permitted derived identity rules | Parent can supply an entire group of key components depending on ID structure. |
 
-Giá trị `"orderId"` trong `@MapsId("orderId")` là tên field/property của **`@EmbeddedId`**. Khi không có tham số, `@MapsId` chỉ ra mối quan hệ cung cấp toàn bộ ID tương ứng thay vì chỉ một thuộc tính con được chỉ định.
+The `"orderId"` argument in `@MapsId("orderId")` is a field/property name inside **`@EmbeddedId`**. Without an argument, `@MapsId` indicates that the association supplies the entire corresponding ID rather than a single named sub-attribute.
 
-Chọn đúng biến thể theo **cấu trúc khóa đã thiết kế**, không đặt `@MapsId` theo cảm tính trên mọi quan hệ.
+Choose the variant matching your **designed key structure** rather than placing `@MapsId` arbitrarily on relationships.
 
-## 10. Cách thay thế: định danh dẫn xuất với `@IdClass`
+## 10. Alternative Approach: Derived Identity with `@IdClass`
 
-Không phải mọi ứng dụng đều muốn một field `@EmbeddedId`. JPA cho phép định nghĩa khóa bằng `@IdClass`.
+Not every application wants an `@EmbeddedId` field. JPA allows defining keys using `@IdClass`.
 
-### 10.1. Lớp `SalesOrderLineKey`
+### 10.1. The `SalesOrderLineKey` Class
 
 ```java
 package com.example.orders;
@@ -785,8 +785,8 @@ import java.util.Objects;
 
 public class SalesOrderLineKey implements Serializable {
 
-    // Tên phải khớp thuộc tính ID "order" của entity.
-    // Kiểu là kiểu khóa chính của SalesOrder (Long).
+    // Name must match the entity's "order" ID attribute.
+    // Type matches the primary key type of SalesOrder (Long).
     private Long order;
 
     private Integer lineNumber;
@@ -817,11 +817,11 @@ public class SalesOrderLineKey implements Serializable {
 }
 ```
 
-Điểm dễ nhầm: nếu entity có thuộc tính ID là **quan hệ tên `order` kiểu `SalesOrder`**, lớp ID dùng **thuộc tính tên `order` kiểu `Long`** (tức kiểu khóa đơn của `SalesOrder`), chứ không cần chứa một object `SalesOrder`.
+Easy pitfall: if the entity's ID attribute is **an association named `order` of type `SalesOrder`**, the ID class uses **an attribute named `order` of type `Long`** (the single key type of `SalesOrder`), rather than holding a `SalesOrder` object.
 
-### 10.2. Entity minh họa `@IdClass`
+### 10.2. Illustrative `@IdClass` Entity
 
-Để tách biệt hai ví dụ khi đặt chung project, entity sau ánh xạ tới bảng ví dụ `sales_order_lines_idclass`:
+To keep the two examples separate in the same project, this entity maps to an illustrative table `sales_order_lines_idclass`:
 
 ```java
 package com.example.orders;
@@ -864,14 +864,14 @@ public class SalesOrderLineByIdClass {
 }
 ```
 
-Khai báo này cho biết:
+This declaration states:
 
-- `@IdClass(SalesOrderLineKey.class)` định nghĩa lớp đại diện khóa ghép.
-- `@Id` được đặt trên **quan hệ `order`** và trên thuộc tính `lineNumber`.
-- Với derived identity, thành phần khóa trong ID class có **cùng tên thuộc tính `order`**, nhưng kiểu là **kiểu khóa chính của parent** (`Long`).
-- JPA ánh xạ `SalesOrderLineByIdClass.order` đến cột `order_id`, vừa khóa ngoại vừa một phần khóa chính.
+- `@IdClass(SalesOrderLineKey.class)` defines the class representing the composite key.
+- `@Id` is placed on **the `order` association** and on `lineNumber`.
+- Under derived identity, the key component in the ID class has **the same property name `order`**, but its type is **the parent's primary key type** (`Long`).
+- JPA maps `SalesOrderLineByIdClass.order` to column `order_id`, serving as both foreign key and part of the primary key.
 
-Cấu trúc bảng dự kiến:
+Expected table structure:
 
 ```sql
 CREATE TABLE sales_order_lines_idclass (
@@ -884,7 +884,7 @@ CREATE TABLE sales_order_lines_idclass (
 );
 ```
 
-Tra cứu theo ID class:
+Lookup by ID class:
 
 ```java
 SalesOrderLineKey key =
@@ -894,30 +894,30 @@ SalesOrderLineByIdClass line =
         em.find(SalesOrderLineByIdClass.class, key);
 ```
 
-### 10.3. So sánh hai cách ánh xạ
+### 10.3. Comparing the Two Mapping Styles
 
-| Khía cạnh | `@EmbeddedId + @MapsId` | `@IdClass` với quan hệ `@Id` |
+| Aspect | `@EmbeddedId + @MapsId` | `@IdClass` with `@Id` Association |
 |---|---|---|
-| Cách lưu khóa trong entity | Một thuộc tính `id` có lớp `@Embeddable`. | Các thành phần khóa xuất hiện thành thuộc tính trên entity. |
-| Khai báo quan hệ trong khóa | `@MapsId("orderId")` cho biết phần nào của embedded ID đến từ parent. | Quan hệ được đánh dấu `@Id`; ID class có thuộc tính tên tương ứng. |
-| Lấy thành phần khóa trong JPQL | Thường qua `l.id.orderId`. | Thường qua `l.order.id` và `l.lineNumber`. |
-| Cách dựng khóa để gọi `find` | `new SalesOrderLineId(orderId, lineNumber)`. | `new SalesOrderLineKey(orderId, lineNumber)`. |
-| Ưu điểm | ID class biểu diễn khóa ghép rõ ràng, dễ chuyển qua boundary. | Đọc trực tiếp các thành phần trên entity, không cần `entity.getId().get...`. |
-| Điểm cần chú ý | Đồng bộ ID và quan hệ qua `@MapsId`; tên trong `value` phải khớp embedded ID. | Quy tắc khớp tên và kiểu ID class của quan hệ rất dễ nhầm. |
+| How key is stored in entity | One `id` attribute of an `@Embeddable` class. | Key components appear as attributes on the entity. |
+| Declaring association in key | `@MapsId("orderId")` specifies which part of the embedded ID comes from parent. | Association is annotated `@Id`; ID class has a matchingly named attribute. |
+| Reading key components in JPQL | Typically via `l.id.orderId`. | Typically via `l.order.id` and `l.lineNumber`. |
+| Building key to call `find` | `new SalesOrderLineId(orderId, lineNumber)`. | `new SalesOrderLineKey(orderId, lineNumber)`. |
+| Pros | ID class represents the composite key cleanly and passes easily across boundaries. | Direct access to components on the entity without `entity.getId().get...`. |
+| Watch-outs | Syncing ID and association via `@MapsId`; `value` name must match embedded ID. | Matching rules for association names and ID class types are easy to get wrong. |
 
-Cả hai đều là ánh xạ derived identity hợp lệ theo mô hình được JPA hỗ trợ. Nên chọn **một phong cách nhất quán cho một kiểu entity**, tránh khai báo `@EmbeddedId` và `@IdClass` đồng thời trên cùng entity theo cách không có chủ đích.
+Both are valid derived-identity mappings supported by the JPA model. Choose **one consistent style per entity type**, avoiding unintended simultaneous `@EmbeddedId` and `@IdClass` declarations on the same entity.
 
-## 11. Nhiều entity cha cùng tham gia khóa ghép
+## 11. Multiple Parent Entities Participating in a Composite Key
 
-Ví dụ một lượt đăng ký học (`Enrollment`) được xác định bằng cặp **(student_id, course_id)**. Khóa này **đều được dẫn xuất từ hai entity liên quan**.
+For example, a course enrollment (`Enrollment`) is identified by **(student_id, course_id)**. This key is **derived from two related entities**.
 
-Giả sử:
+Suppose:
 
-- `Student.id` là `Long`.
-- `Course.id` là `Long`.
-- `Enrollment` có thêm một thuộc tính nghiệp vụ `enrolledAt`.
+- `Student.id` is `Long`.
+- `Course.id` is `Long`.
+- `Enrollment` adds a business attribute `enrolledAt`.
 
-### 11.1. Lớp khóa nhúng
+### 11.1. Embedded Key Class
 
 ```java
 @Embeddable
@@ -948,9 +948,9 @@ public class EnrollmentId implements Serializable {
 }
 ```
 
-Trong file thực tế cần các import phù hợp, gồm `jakarta.persistence.Embeddable`, `java.io.Serializable` và `java.util.Objects`.
+In a real file, add appropriate imports including `jakarta.persistence.Embeddable`, `java.io.Serializable`, and `java.util.Objects`.
 
-### 11.2. Entity có hai `@MapsId`
+### 11.2. Entity with Two `@MapsId` Annotations
 
 ```java
 @Entity
@@ -980,15 +980,15 @@ public class Enrollment {
         this.course = Objects.requireNonNull(course);
         this.enrolledAt = Objects.requireNonNull(enrolledAt);
 
-        // ID của hai parent sẽ được ánh xạ vào khóa.
+        // IDs of both parents will be mapped into the key.
         this.id = new EnrollmentId(null, null);
     }
 }
 ```
 
-Ví dụ dùng các entity `Student` và `Course` đã có khóa `Long id`, và các import tương ứng cho JPA/`LocalDate`/`Objects`.
+The example assumes `Student` and `Course` entities have `Long id` keys, along with corresponding JPA/`LocalDate`/`Objects` imports.
 
-Cột `student_id` và `course_id` tạo thành **primary key**, đồng thời là hai **foreign key** độc lập. Đây là ví dụ của một *association entity* có thể thay thế bảng liên kết thuần túy khi bản ghi liên kết còn có dữ liệu như `enrolledAt`, trạng thái hoặc điểm số.
+Columns `student_id` and `course_id` form the **primary key**, while serving as two independent **foreign keys**. This illustrates an *association entity* replacing a pure join table when the join record also holds data such as `enrolledAt`, status, or grade.
 
 ```sql
 CREATE TABLE enrollments (
@@ -1002,46 +1002,46 @@ CREATE TABLE enrollments (
 );
 ```
 
-Một học viên có thể tham gia nhiều khóa học, một khóa học có nhiều học viên. Nhưng một cặp `(student_id, course_id)` chỉ được lưu **một lần**, trừ khi nghiệp vụ thay đổi thiết kế khóa (ví dụ bổ sung kỳ học hoặc lần đăng ký).
+A student can enroll in many courses, and a course can have many students. However, a pair `(student_id, course_id)` can be stored **only once**, unless business rules change the key design (such as adding term or attempt number).
 
-## 12. Vòng đời parent và dependent entity
+## 12. Parent and Dependent Entity Lifecycles
 
-### 12.1. Parent cần được xác định trước khi lưu dependent
+### 12.1. Parent Must Be Established Before Saving Dependent
 
-Với derived identity, khóa của child phụ thuộc vào khóa của parent. Vì vậy một dependent entity thường **không thể được persist hợp lệ** nếu chưa gắn với parent tương ứng.
+With derived identity, the child's key depends on the parent's key. Therefore, a dependent entity generally **cannot be validly persisted** unless attached to an appropriate parent.
 
-Ví dụ lỗi:
+Faulty example:
 
 ```java
 SalesOrderLine line =
-        new SalesOrderLine(null, 1, "Sổ tay", 2);
+        new SalesOrderLine(null, 1, "Notebook", 2);
 ```
 
-Constructor ở phần 4 sẽ từ chối `order == null`. Nếu không có kiểm tra này, JPA/database vẫn không thể xây dựng `order_id` hợp lệ khi khóa cha không xác định.
+The constructor in section 4 rejects `order == null`. Even without that check, JPA and the database could not construct a valid `order_id` when the parent key is undefined.
 
-Một trường hợp khác:
+Another case:
 
 ```java
-SalesOrder order = new SalesOrder("Khách An");
-SalesOrderLine line = new SalesOrderLine(order, 1, "Sổ tay", 2);
+SalesOrder order = new SalesOrder("Customer An");
+SalesOrderLine line = new SalesOrderLine(order, 1, "Notebook", 2);
 
 em.persist(line);
 ```
 
-Nếu `order` là một entity mới chưa được lưu và quan hệ **không có cascade persist**, việc lưu `line` có thể thất bại vì parent chưa managed/chưa có ID hợp lệ. Cách đơn giản là:
+If `order` is a new unsaved entity and the association **has no cascade persist**, saving `line` can fail because the parent is neither managed nor holding a valid ID. The straightforward approach is:
 
 ```java
 em.persist(order);
 em.persist(line);
 ```
 
-hoặc tổ chức cascade đúng theo vòng đời nghiệp vụ. Khi parent dùng chiến lược sinh khóa như `IDENTITY`, provider có thể cần thực thi INSERT parent trước khi có ID, và provider sẽ quản lý thứ tự SQL theo mapping/transaction.
+or configuring cascades aligned with business lifecycles. When the parent uses a generation strategy like `IDENTITY`, the provider may need to run the parent INSERT before obtaining its ID, and the provider manages SQL ordering according to mappings and transactions.
 
-### 12.2. `@MapsId` không đồng nghĩa với `cascade`
+### 12.2. `@MapsId` Is Not Equivalent to `cascade`
 
-`@MapsId` nói rằng quan hệ đóng góp **giá trị khóa chính**. Nó **không tự cấp quyền cascade**.
+`@MapsId` declares that the association contributes **primary key values**. It **does not grant cascading behavior**.
 
-Muốn persist parent và child thông qua một aggregate, có thể khai báo quan hệ từ parent đến child:
+To persist parent and children through an aggregate root, declare the collection relationship from parent to child:
 
 ```java
 @OneToMany(
@@ -1052,7 +1052,7 @@ Muốn persist parent và child thông qua một aggregate, có thể khai báo 
 private List<SalesOrderLine> lines = new ArrayList<>();
 ```
 
-Khi đó helper trên parent có thể tạo dòng và cập nhật cả hai phía:
+Then a helper on the parent can construct the line and keep both sides consistent:
 
 ```java
 public void addLine(String productName, int quantity) {
@@ -1064,36 +1064,36 @@ public void addLine(String productName, int quantity) {
 }
 ```
 
-Đây là **minh họa cách tổ chức aggregate**, không phải thuật toán cấp số dòng phù hợp với mọi nghiệp vụ: nếu đã xóa dòng giữa hoặc cho phép chỉnh sửa số dòng, dùng `lines.size() + 1` có thể dẫn đến trùng `line_no`. Hệ thống thực tế nên quyết định một cơ chế cấp số dòng ổn định theo vòng đời đơn hàng.
+This **illustrates aggregate structure**, not a line-numbering algorithm fit for every business: if middle lines can be deleted or line numbers edited, `lines.size() + 1` can collide on `line_no`. Production systems should establish a stable line-numbering scheme across the order lifecycle.
 
-Nếu cần dùng `CascadeType.REMOVE` hoặc `orphanRemoval = true`, phải cân nhắc ý nghĩa xóa và ràng buộc nghiệp vụ. Đặc biệt, không nên bật cascade remove từ child lên parent: xóa một dòng đơn **không được tự xóa cả đơn hàng**.
+If using `CascadeType.REMOVE` or `orphanRemoval = true`, evaluate deletion semantics and business constraints carefully. In particular, never cascade remove from child up to parent: deleting one order line **must never delete the entire order**.
 
-### 12.3. Ai là phía sở hữu quan hệ?
+### 12.3. Who Owns the Relationship?
 
-Với quan hệ hai chiều:
+In a bidirectional relationship:
 
 ```text
 SalesOrder.lines  (@OneToMany(mappedBy = "order"))
 SalesOrderLine.order (@ManyToOne + @JoinColumn + @MapsId)
 ```
 
-Phía `SalesOrderLine.order` là **owning side** của quan hệ. Nó điều khiển foreign key `order_id`. Chỉ thêm một object vào collection `SalesOrder.lines` mà không gán `line.order` có thể làm hai phía object graph không nhất quán.
+`SalesOrderLine.order` is the **owning side** of the relationship. It controls the `order_id` foreign key. Adding an object only to `SalesOrder.lines` without setting `line.order` leaves the two sides of the object graph inconsistent.
 
-Một helper đúng cần bảo đảm cả collection phía parent và tham chiếu phía child nhất quán. Với derived identity, tính nhất quán đó còn liên quan đến **khóa chính**.
+A proper helper must keep both the parent collection and the child reference synchronized. With derived identity, that consistency also governs the **primary key**.
 
-### 12.4. Có thể đổi parent sau khi lưu không?
+### 12.4. Can You Change the Parent After Saving?
 
-Thông thường, **không nên chuyển một dependent entity đã persistent sang parent khác** nếu quan hệ đó nằm trong khóa chính.
+Ordinarily, **you should not reassign a persisted dependent entity to a different parent** when that association participates in the primary key.
 
-Ví dụ `SalesOrderLine` đang có khóa `(301, 2)`; chuyển `order` sang đơn 302 sẽ làm khóa thành `(302, 2)`. Đó là **thay đổi danh tính**, không chỉ sửa một foreign key thông thường. JPA không bảo đảm việc thay primary key của entity managed là thao tác cập nhật bình thường.
+For example, `SalesOrderLine` has key `(301, 2)`; changing `order` to order 302 turns the key into `(302, 2)`. That is an **identity change**, not an ordinary foreign key update. JPA does not guarantee that changing a managed entity's primary key behaves as a standard update.
 
-Thiết kế an toàn là xem định danh như **bất biến sau khi persist**. Nếu nghiệp vụ thực sự muốn chuyển dòng sang đơn khác, có thể cần xóa dependent cũ và tạo dependent mới dưới parent đích, trong transaction được thiết kế phù hợp, đồng thời xét ràng buộc unique/FK và lịch sử nghiệp vụ.
+The safe design treats identity as **immutable after persist**. If business rules genuinely require moving a line to another order, delete the old dependent and create a new dependent under the target parent inside a properly designed transaction, accounting for unique/FK constraints and business history.
 
-## 13. `equals()`, `hashCode()` và tính ổn định của khóa
+## 13. `equals()`, `hashCode()`, and Key Stability
 
-Lớp khóa như `SalesOrderLineId` và `SalesOrderLineKey` cần định nghĩa `equals()`/`hashCode()` dựa trên **tất cả thành phần khóa**.
+Key classes like `SalesOrderLineId` and `SalesOrderLineKey` must implement `equals()`/`hashCode()` over **all key components**.
 
-Ví dụ:
+Example:
 
 ```java
 new SalesOrderLineId(301L, 1)
@@ -1103,9 +1103,9 @@ new SalesOrderLineId(301L, 1)
         .equals(new SalesOrderLineId(302L, 1)); // false
 ```
 
-Hai khóa chỉ bằng nhau nếu cả `orderId` và `lineNumber` tương ứng bằng nhau.
+Two keys compare equal only if both `orderId` and `lineNumber` match.
 
-Một nguy cơ với khóa dẫn xuất là **parent chưa được cấp ID** khi ID object được tạo:
+One hazard with derived keys is when the **parent has not yet received an ID** at key-object construction time:
 
 ```java
 SalesOrderLineId key =
@@ -1114,17 +1114,17 @@ SalesOrderLineId key =
 Set<SalesOrderLineId> keys = new HashSet<>();
 keys.add(key);
 
-// Sau đó nếu key.orderId bị thay đổi từ null thành 301L,
-// hashCode cũng thay đổi -> HashSet có thể không tìm thấy key.
+// Later, if key.orderId changes from null to 301L,
+// hashCode also changes -> HashSet may fail to locate the key.
 ```
 
-Không nên thêm ID chưa ổn định vào `HashSet` hoặc dùng nó làm `HashMap` key rồi thay đổi các thành phần khóa. Nên đợi khóa được xác định đầy đủ hoặc dùng một object giá trị mới bất biến để làm key tại ranh giới ứng dụng phù hợp.
+Never add an incomplete ID to a `HashSet` or use it as a `HashMap` key and then mutate its components. Wait until the key is fully determined, or construct a fresh immutable value object for keys at appropriate application boundaries.
 
-**Không bắt buộc entity luôn `equals/hashCode` y hệt ID class.** Việc viết `equals/hashCode` cho entity có định danh sinh tự động cần cân nhắc trạng thái transient/managed/detached và proxy. Với ID class, yêu cầu về equality theo khóa rõ ràng hơn; đừng dùng quan hệ `SalesOrder` và toàn bộ object graph để tính `hashCode` của ID class khi theo quy tắc derived `@IdClass` chỉ cần kiểu ID của parent.
+**Entities do not always need identical `equals/hashCode` to ID classes.** Implementing `equals/hashCode` on entities with generated identifiers must account for transient/managed/detached states and proxies. For ID classes, key-based equality rules are straightforward; never use the `SalesOrder` association and whole object graph in an ID class's `hashCode` when derived `@IdClass` rules only require the parent's ID type.
 
-## 14. Vấn đề tải dữ liệu và hiệu năng
+## 14. Data Loading and Performance Considerations
 
-Derived identity không tự quyết định fetch strategy:
+Derived identity does not dictate fetch strategy:
 
 ```java
 @MapsId("orderId")
@@ -1132,9 +1132,9 @@ Derived identity không tự quyết định fetch strategy:
 private SalesOrder order;
 ```
 
-`FetchType.LAZY` ở đây thể hiện ý định trì hoãn tải đối tượng parent khi provider hỗ trợ. Trong JPA, fetch của quan hệ to-one có thể phụ thuộc provider và các trường hợp cụ thể; vì vậy không nên giả định cứ khai báo LAZY là mọi truy cập đều không tạo thêm SQL.
+`FetchType.LAZY` expresses intent to defer loading the parent object when supported by the provider. In JPA, to-one fetching can depend on provider behavior and specific configurations; do not assume `LAZY` guarantees zero extra SQL on every access.
 
-Một truy vấn lấy hàng trăm `SalesOrderLine` rồi gọi `line.getOrder().getCustomerName()` cho từng dòng có thể gặp **N+1 queries** nếu parent được tải riêng rẽ. Khi nghiệp vụ cần parent, có thể dùng `JOIN FETCH` hoặc entity graph phù hợp:
+A query fetching hundreds of `SalesOrderLine` rows followed by calling `line.getOrder().getCustomerName()` on each line can trigger **N+1 queries** if parents are loaded one by one. When business logic needs the parent, use `JOIN FETCH` or an entity graph:
 
 ```java
 List<SalesOrderLine> lines = em.createQuery(
@@ -1151,31 +1151,31 @@ List<SalesOrderLine> lines = em.createQuery(
 .getResultList();
 ```
 
-Ngược lại, nếu chỉ cần khóa `orderId` và `lineNumber` để trả về DTO, không nhất thiết tải toàn bộ parent. Khóa nhúng đã chứa thông tin định danh mà nhiều truy vấn có thể dùng trực tiếp.
+Conversely, if you only need `orderId` and `lineNumber` to populate a DTO, you do not need to load the parent at all. The embedded key already holds the identifier values many queries need directly.
 
-Đối với database, chỉ mục composite primary key thường có thứ tự cột `(order_id, line_no)`. Các truy vấn lọc theo `order_id` có thể tận dụng thứ tự khóa trong nhiều RDBMS; nếu thường xuyên tìm theo `line_no` độc lập, cần đánh giá chỉ mục phụ theo workload thực tế. Không nên thêm index chỉ vì nhìn thấy `@MapsId`; đánh giá từ truy vấn và kế hoạch thực thi.
+In the database, the composite primary key index normally has column order `(order_id, line_no)`. Queries filtering by `order_id` can leverage that key order in many RDBMSs; if you frequently filter solely by `line_no`, evaluate a secondary index against your real workload. Do not add indexes blindly just because `@MapsId` is present; decide from queries and execution plans.
 
-## 15. Khi nào derived identity là lựa chọn hợp lý?
+## 15. When Is Derived Identity a Reasonable Choice?
 
-### 15.1. Những trường hợp phù hợp
+### 15.1. Good Fits
 
-**Shared primary key one-to-one:** thông tin phụ mở rộng cho entity chính như `AccountProfile`, `CustomerPreferences` hoặc dữ liệu phân tách để giới hạn truy cập, với vòng đời gắn sát parent.
+**Shared primary key one-to-one:** supplemental details extending a primary entity such as `AccountProfile`, `CustomerPreferences`, or data split out to restrict access, whose lifecycle is tightly bound to the parent.
 
-**Thực thể con được đánh số cục bộ:** `OrderLine(orderId, lineNumber)`, `InvoiceLine(invoiceId, lineNumber)` hoặc `DocumentVersion(documentId, versionNumber)`, nếu số thứ tự chỉ có ý nghĩa trong parent.
+**Locally numbered child entities:** `OrderLine(orderId, lineNumber)`, `InvoiceLine(invoiceId, lineNumber)`, or `DocumentVersion(documentId, versionNumber)`, when the sequence number is only meaningful inside the parent.
 
-**Bảng liên kết có thuộc tính riêng:** `Enrollment(studentId, courseId)`, `Membership(userId, groupId)` hoặc `ProjectAssignment(projectId, employeeId)` có thêm thời gian, trạng thái, vai trò.
+**Join tables with their own attributes:** `Enrollment(studentId, courseId)`, `Membership(userId, groupId)`, or `ProjectAssignment(projectId, employeeId)` carrying timestamps, statuses, or roles.
 
-### 15.2. Những trường hợp nên cân nhắc khóa độc lập
+### 15.2. Cases Where an Independent Key May Be Better
 
-Có thể dùng khóa sinh riêng `Long id` + unique constraint trên cặp business columns nếu:
+Consider a dedicated generated key `Long id` + a unique constraint on the business column pair if:
 
-- Child thường xuyên được chuyển qua parent khác.
-- Nhiều bảng khác tham chiếu đến child và khóa ghép khiến foreign key lan truyền nhiều cột.
-- Giao diện/API cần identifier ngắn, ổn định và không phụ thuộc quan hệ.
-- Thiết kế muốn phân biệt **technical identity** với **business uniqueness**.
-- Dữ liệu liên kết có thể tồn tại qua nhiều phiên bản/mối quan hệ và việc đổi parent là nghiệp vụ thường xuyên.
+- Children frequently move between different parents.
+- Many other tables reference the child and a composite key would propagate multi-column foreign keys widely.
+- UIs/APIs need short, stable identifiers independent of parent relationships.
+- The design deliberately separates **technical identity** from **business uniqueness**.
+- Associated records can span multiple versions/relationships where changing parents is routine business behavior.
 
-Ví dụ thay thế:
+Alternative example:
 
 ```sql
 CREATE TABLE sales_order_lines (
@@ -1191,29 +1191,29 @@ CREATE TABLE sales_order_lines (
 );
 ```
 
-Trong mô hình này, `id` là khóa độc lập và cặp `(order_id, line_no)` là **business unique key**, không phải primary key. Hai cách có lợi ích và trade-off khác nhau; lựa chọn dựa trên vòng đời định danh và cách hệ thống tham chiếu dữ liệu.
+In this model, `id` is an independent key and `(order_id, line_no)` is a **business unique key**, not the primary key. Both approaches carry different trade-offs; choose based on identity lifecycle and how the system references data.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `@MapsId("order_id")` không tìm thấy thuộc tính | Dùng tên **SQL column** thay cho tên field `orderId` trong embedded ID. | Đổi thành `@MapsId("orderId")`. |
-| Provider báo trùng ánh xạ cột `order_id` | Ánh xạ riêng cả scalar ID và association mà không xác định quan hệ derived identity đúng. | Sử dụng `@MapsId` và mapping nhất quán. |
-| Lưu child thất bại vì parent transient | Parent chưa persist, cascade chưa được cấu hình. | Persist parent trước hoặc cấu hình cascade phù hợp. |
-| Khóa con có `orderId = null` khi mới khởi tạo | Parent chưa được cấp ID hoặc provider chưa đồng bộ derived ID. | Đợi thao tác persistence/flush phù hợp; không dùng khóa chưa ổn định như khóa collection. |
-| Duplicate key với `(order_id, line_no)` | Tạo hai dòng cùng số thứ tự trong một đơn. | Có cơ chế cấp/kiểm tra số dòng duy nhất trong parent, giữ PK DB. |
-| `@IdClass` báo sai kiểu/thiếu thuộc tính | ID class không trùng tên với các thuộc tính ID của entity; quan hệ `order` bị khai báo kiểu `SalesOrder` trong key thay vì kiểu ID `Long`. | Dùng cùng tên `order` và kiểu `Long` với parent khóa đơn. |
-| `EntityManager.find` trả null dù parent tồn tại | Chỉ truyền parent ID hoặc dùng sai thành phần composite key. | Truyền toàn bộ `SalesOrderLineId(orderId, lineNumber)`. |
-| Đổi `line.order` trên entity managed rồi mapping lỗi | Thay đổi quan hệ làm thay primary key của child. | Xem PK là bất biến; nếu cần chuyển, tạo entity mới và xử lý dependent cũ. |
-| Xóa parent bị lỗi foreign key | Child còn tham chiếu parent; cascade/remove chưa được thiết kế. | Xác định quy tắc xóa và transaction; xử lý child trước hoặc cấu hình cascade phù hợp. |
-| Số dòng trong collection và `line.order` lệch nhau | Chỉ cập nhật phía inverse của quan hệ hai chiều. | Helper duy trì cả hai phía, đặc biệt owning side. |
-| Query tải hàng trăm line kéo theo nhiều query parent | N+1 từ lazy/eager association theo cách sử dụng. | Dùng `JOIN FETCH`/entity graph khi cần parent, hoặc truy vấn DTO. |
-| HashMap/HashSet không tìm được key sau persist | `hashCode` đổi khi ID dẫn xuất từ null sang giá trị đã cấp. | Chỉ dùng key ổn định, không sửa key sau khi đưa vào hash collection. |
-| Child có `@GeneratedValue` riêng dù dùng shared PK | Cấu hình hai nguồn cấp ID xung đột. | Với shared PK `@MapsId`, lấy ID từ parent; bỏ generator độc lập của child. |
+| `@MapsId("order_id")` cannot find attribute | Used **SQL column name** instead of field name `orderId` inside embedded ID. | Change to `@MapsId("orderId")`. |
+| Provider reports duplicate mapping for column `order_id` | Mapped both scalar ID and association separately without linking derived identity properly. | Use `@MapsId` with consistent mappings. |
+| Saving child fails because parent is transient | Parent not yet persisted, cascade not configured. | Persist parent first or configure appropriate cascade. |
+| Child key has `orderId = null` right after creation | Parent has not been assigned an ID or provider has not yet synced derived ID. | Wait for persistence/flush; never use an unstable key as a collection key. |
+| Duplicate key on `(order_id, line_no)` | Created two lines with the same sequence number in one order. | Enforce unique line numbering within parent and keep DB PK. |
+| `@IdClass` reports wrong type / missing property | ID class names do not match entity ID attributes; `order` association declared as `SalesOrder` in key instead of ID type `Long`. | Use exact name `order` and type `Long` for single-key parent. |
+| `EntityManager.find` returns null even though parent exists | Passed only parent ID or wrong composite key component. | Pass complete `SalesOrderLineId(orderId, lineNumber)`. |
+| Changing `line.order` on managed entity fails | Modifying relationship mutates child's primary key. | Treat PK as immutable; if moving is needed, create a new entity and remove/handle old dependent. |
+| Deleting parent fails with foreign key error | Children still reference parent; cascade/remove not designed. | Define deletion rules and transactions; handle children first or configure cascade intentionally. |
+| Collection count and `line.order` disagree | Updated only the inverse side of a bidirectional relationship. | Use helpers maintaining both sides, especially the owning side. |
+| Query loading hundreds of lines fires many parent queries | N+1 from lazy/eager association usage patterns. | Use `JOIN FETCH`/entity graph when parent is needed, or query DTOs. |
+| HashMap/HashSet cannot find key after persist | `hashCode` changed when derived ID transitioned from null to assigned value. | Use only stable keys; never mutate keys after adding to hash collections. |
+| Child has its own `@GeneratedValue` despite shared PK | Configured two conflicting ID sources. | With shared PK `@MapsId`, derive ID from parent; remove independent child generator. |
 
-### 16.1. Vì sao không chỉ dùng `insertable = false, updatable = false`?
+### 16.1. Why Not Just Use `insertable = false, updatable = false`?
 
-Một cách cũ đôi khi thấy:
+An older pattern sometimes seen:
 
 ```java
 @EmbeddedId
@@ -1228,26 +1228,26 @@ private SalesOrderLineId id;
 private SalesOrder order;
 ```
 
-Cấu hình này biến association thành một ánh xạ **chỉ đọc cột** theo góc nhìn ghi SQL, trong khi mã phải tự gán `id.orderId` cho đúng. Nó có thể dùng cho vài yêu cầu legacy, nhưng **không biểu đạt trực tiếp** rằng khóa được dẫn xuất từ quan hệ như `@MapsId`.
+This configuration turns the association into a **column-read-only** mapping for SQL writes, requiring code to manually populate `id.orderId`. It works for certain legacy requirements, yet **does not directly express** that the key is derived from the relationship like `@MapsId`.
 
-Nếu mục tiêu là derived identity chuẩn, `@MapsId("orderId")` thường rõ nghĩa hơn, tránh duy trì đồng thời `order` và `id.orderId` như hai nguồn dữ liệu rời rạc.
+When standard derived identity is the goal, `@MapsId("orderId")` is clearer and avoids maintaining `order` and `id.orderId` as two disconnected sources of data.
 
-### 16.2. Vì sao không thêm `@GeneratedValue` vào `lineNumber`?
+### 16.2. Why Not Add `@GeneratedValue` to `lineNumber`?
 
-`lineNumber` là số thứ tự **bên trong một parent**, không phải ID độc lập toàn hệ thống. Các generator chuẩn như `SEQUENCE` thường cấp số trên phạm vi sequence database, không tự hiểu cần bắt đầu từ 1 cho từng `order_id`.
+`lineNumber` is a sequence number **within a single parent**, not a system-wide independent ID. Standard generators like `SEQUENCE` allocate numbers across a database sequence without knowing to restart from 1 per `order_id`.
 
-Nếu nghiệp vụ bắt buộc đánh số dòng theo đơn, ứng dụng cần cơ chế riêng nhất quán dưới điều kiện cạnh tranh, chẳng hạn khi mọi sửa dòng được thực hiện trong transaction giữ khóa parent hoặc theo cấu trúc aggregate đã quy định. Không nên gắn `@GeneratedValue` lên một phần khóa ghép và mong provider tự cấp số dòng cục bộ theo parent.
+If business rules require per-order numbering, the application needs its own concurrency-safe mechanism—for example, performing line edits inside transactions holding a lock on the parent or following aggregate rules. Do not put `@GeneratedValue` on part of a composite key expecting the provider to generate parent-scoped local numbers automatically.
 
-## 17. Tình huống thực hành: mở rộng một đơn hàng
+## 17. Practice Scenario: Extending an Order
 
-Giả sử đơn `SalesOrder` có ID `501` và đã lưu:
+Suppose `SalesOrder` with ID `501` already exists and has saved:
 
 ```text
 (order_id, line_no) = (501, 1)
 (order_id, line_no) = (501, 2)
 ```
 
-Muốn thêm dòng số 3:
+To add line 3:
 
 ```java
 SalesOrder order = em.find(SalesOrder.class, 501L);
@@ -1255,16 +1255,16 @@ SalesOrder order = em.find(SalesOrder.class, 501L);
 SalesOrderLine next = new SalesOrderLine(
         order,
         3,
-        "Bìa hồ sơ",
+        "Folder",
         10
 );
 
 em.persist(next);
 ```
 
-Khi transaction commit thành công, bảng có thêm khóa `(501, 3)`. Nếu một transaction khác cũng cố lưu `(501, 3)` cùng lúc, **ràng buộc primary key** bảo vệ database khỏi hai hàng có cùng composite key; một transaction có thể thất bại với lỗi ràng buộc.
+When the transaction commits successfully, the table holds key `(501, 3)`. If a concurrent transaction also tries to save `(501, 3)`, the **primary key constraint** protects the database against duplicate composite keys; one transaction fails with a constraint error.
 
-Nếu sau đó muốn sửa số lượng của dòng số 2:
+If you later want to update the quantity of line 2:
 
 ```java
 SalesOrderLineId id =
@@ -1278,9 +1278,9 @@ if (line != null) {
 }
 ```
 
-Trong một transaction phù hợp, JPA dirty checking có thể đồng bộ `quantity` xuống database. **Khóa `(501,2)` không đổi**; đây là cập nhật thuộc tính nghiệp vụ thông thường.
+Inside a proper transaction, JPA dirty checking synchronizes `quantity` to the database. **The `(501,2)` key does not change**; this is a normal business-attribute update.
 
-Nếu muốn xóa dòng số 1:
+To delete line 1:
 
 ```java
 SalesOrderLine oldLine = em.find(
@@ -1293,48 +1293,48 @@ if (oldLine != null) {
 }
 ```
 
-Sau khi xóa, các dòng còn lại **không bắt buộc đánh số lại**; việc đánh số lại có thể vô tình thay đổi khóa chính. Nếu giao diện cần hiển thị dòng theo thứ tự liên tiếp, có thể tính số thứ tự hiển thị riêng, còn `lineNumber` làm định danh ổn định cho bản ghi.
+After deletion, remaining lines **do not have to be renumbered**; renumbering would inadvertently alter primary keys. If the UI needs consecutive line numbers for display, compute display order separately while keeping `lineNumber` as a stable record identifier.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. Khi nào một entity có derived identity?**  
-Khi khóa chính của nó được xác định toàn bộ hoặc một phần từ khóa chính của entity khác mà nó tham chiếu qua quan hệ.
+**1. When does an entity have derived identity?**  
+When all or part of its primary key is determined by the primary key of another entity it references via an association.
 
-**2. `@MapsId("orderId")` lấy tên `orderId` ở đâu?**  
-Đó là tên thành phần trong khóa nhúng `SalesOrderLineId`, không phải tên SQL column `order_id`.
+**2. Where does `@MapsId("orderId")` get the name `orderId`?**  
+It is the component name inside the embedded key `SalesOrderLineId`, not the SQL column name `order_id`.
 
-**3. `@EmbeddedId` có cần `equals/hashCode` không?**  
-Lớp khóa ghép cần định nghĩa equality và hash code nhất quán với các phần khóa, đồng thời đáp ứng các yêu cầu khóa ID của JPA như `Serializable`.
+**3. Does `@EmbeddedId` require `equals/hashCode`?**  
+The composite key class must define equality and hash code consistently over all key components, alongside JPA ID requirements such as `Serializable`.
 
-**4. `@MapsId` có tự động persist parent chưa được quản lý?**  
-Không. `@MapsId` nói về ánh xạ định danh. Cascade và transaction/lifecycle là các cơ chế riêng cần được thiết kế phù hợp.
+**4. Does `@MapsId` automatically persist an unmanaged parent?**  
+No. `@MapsId` describes identity mapping. Cascading and transaction/lifecycle control are separate mechanisms that must be configured appropriately.
 
-**5. Shared primary key one-to-one cần `@GeneratedValue` trên child không?**  
-Thông thường không. Child dùng `@MapsId` để nhận ID từ parent; parent là nguồn tạo khóa.
+**5. Does a shared primary key one-to-one need `@GeneratedValue` on the child?**  
+Normally no. The child uses `@MapsId` to receive the ID from the parent; the parent is the key generator source.
 
-**6. Với `@IdClass`, tại sao thuộc tính `order` trong ID class là `Long` trong khi entity giữ `SalesOrder order`?**  
-Vì đó là quy tắc derived identity: thuộc tính khóa trong ID class tương ứng với relationship dùng **kiểu định danh của entity được tham chiếu**.
+**6. With `@IdClass`, why is the `order` attribute in the ID class `Long` while the entity holds `SalesOrder order`?**  
+Because of the derived identity rule: a key attribute in the ID class matching an association uses **the identifier type of the referenced entity**.
 
-**7. Có thể tìm dòng đơn bằng `em.find(SalesOrderLine.class, 501L)` không?**  
-Không. `SalesOrderLine` có khóa ghép, nên phải truyền một `SalesOrderLineId` chứa đủ `orderId` và `lineNumber`.
+**7. Can you find an order line using `em.find(SalesOrderLine.class, 501L)`?**  
+No. `SalesOrderLine` has a composite key, so you must pass a `SalesOrderLineId` containing both `orderId` and `lineNumber`.
 
-**8. Nếu đổi parent của child đang managed thì sao?**  
-Đó có thể là thay đổi khóa chính của child. JPA không bảo đảm việc đổi primary key của entity persistent được xử lý như một update thông thường; nên thiết kế khóa ổn định và tạo child mới khi cần thay đổi quan hệ định danh.
+**8. What happens if you change the parent of a managed child?**  
+That may change the child's primary key. JPA does not guarantee changing a persistent entity's primary key behaves as a normal update; keep keys stable and create a new child when an identifying association must change.
 
-**9. Vì sao `(501,1)` và `(502,1)` không trùng khóa?**  
-Vì khóa là một **cặp** gồm ID parent và số dòng; hai cặp khác thành phần `orderId`.
+**9. Why do `(501,1)` and `(502,1)` not collide?**  
+Because the key is a **pair** of parent ID and line number; the two pairs differ in their `orderId` component.
 
-**10. Entity phụ thuộc có bắt buộc dùng `@MapsId` mới là derived identity?**  
-Không. `@IdClass` với quan hệ được đánh dấu `@Id` cũng là một cách biểu diễn định danh dẫn xuất. `@MapsId` đặc biệt rõ ràng khi dùng `@EmbeddedId` hoặc shared primary key.
+**10. Must a dependent entity always use `@MapsId` to have derived identity?**  
+No. `@IdClass` with an `@Id`-annotated association is also a way to express derived identity. `@MapsId` is especially clear with `@EmbeddedId` or shared primary keys.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Định danh dẫn xuất từ entity liên quan** cho phép một entity xây dựng khóa chính bằng cách sử dụng khóa của entity mà nó phụ thuộc. Đây là cơ chế quan trọng khi mô hình hóa **khóa ghép**, **dòng chi tiết trong aggregate**, **entity liên kết có thuộc tính riêng** và **quan hệ một-một dùng chung khóa chính**.
+**Derived identity from related entities** allows an entity to construct its primary key using the key of an entity it depends on. This mechanism is essential when modeling **composite keys**, **child lines inside aggregates**, **association entities with attributes**, and **shared-primary-key one-to-one relationships**.
 
-Ba hình thức cần ghi nhớ:
+Three forms to remember:
 
 ```java
-// 1. Khóa ghép + parent đóng góp một phần khóa:
+// 1. Composite key + parent contributes one key component:
 @EmbeddedId
 private SalesOrderLineId id;
 
@@ -1344,7 +1344,7 @@ private SalesOrder order;
 ```
 
 ```java
-// 2. Shared primary key, child lấy toàn bộ khóa từ parent:
+// 2. Shared primary key, child takes entire key from parent:
 @Id
 private Long id;
 
@@ -1354,8 +1354,8 @@ private Account account;
 ```
 
 ```java
-// 3. Khóa ghép bằng @IdClass,
-// relationship là một phần của định danh:
+// 3. Composite key with @IdClass,
+// relationship is part of the identity:
 @IdClass(SalesOrderLineKey.class)
 @Entity
 public class SalesOrderLineByIdClass {
@@ -1371,11 +1371,11 @@ public class SalesOrderLineByIdClass {
 }
 ```
 
-Dù chọn cách nào, cần giữ nhất quán **thuộc tính khóa Java ↔ quan hệ JPA ↔ các cột PK/FK trong SQL**. Quan hệ dẫn xuất quyết định danh tính của child, nên phải được thiết lập đúng trước khi lưu, và không nên thay đổi sau khi entity đã persistent. Transaction, cascade, ràng buộc khóa chính và khóa ngoại của database sẽ hỗ trợ duy trì tính toàn vẹn của mô hình này.
+Whichever form you choose, keep **Java key attributes ↔ JPA associations ↔ SQL PK/FK columns** consistent. Because the derived relationship determines the child's identity, set it accurately before saving and avoid changing it after the entity is persistent. Transactions, cascades, and database primary key and foreign key constraints work together to maintain the integrity of this model.
 
-### Tài liệu tham khảo
+### References
 
-- [Jakarta Persistence — đặc tả chính thức](https://jakarta.ee/specifications/persistence/)
+- [Jakarta Persistence — Official Specification](https://jakarta.ee/specifications/persistence/)
 - [Jakarta Persistence API: `@MapsId`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/mapsid)
 - [Jakarta Persistence API: `@EmbeddedId`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/embeddedid)
 - [Jakarta Persistence API: `@IdClass`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/idclass)

@@ -1,14 +1,14 @@
-# 100 Continue, 101 Switching Protocols và 103 Early Hints: nhận diện mục đích
+# 100 Continue, 101 Switching Protocols, and 103 Early Hints: Identifying Their Purpose
 
-Trong hành trình **HTTP request–response**, client không phải lúc nào cũng gửi hết dữ liệu rồi nhận ngay một response cuối cùng. Server đôi khi cần gửi **response thông tin (nhóm `1xx`)** trước khi quá trình trao đổi kết thúc. Ba mã `100 Continue`, `101 Switching Protocols` và `103 Early Hints` có mục đích khác nhau: điều phối **việc gửi request body**, **chuyển sang giao thức khác** hoặc **gợi ý tải tài nguyên sớm**.
+In the **HTTP request–response** journey, a client does not always send all its data and immediately receive a single final response. A server sometimes needs to send an **informational response (class `1xx`)** before the exchange concludes. The three codes `100 Continue`, `101 Switching Protocols`, and `103 Early Hints` serve distinct purposes: coordinating **sending the request body**, **switching to another protocol**, or **hinting at early resource loading**.
 
-Đây là phần chuyên sâu của chủ đề **Mã trạng thái** thuộc kiến thức nền tảng về giao tiếp HTTP client–server. Khi đọc các ví dụ, hãy luôn xác định **method, URL, request headers, response headers, body, phiên bản HTTP và trạng thái kết nối**: những yếu tố này quyết định ý nghĩa thực tế của cùng một thông điệp.
+This is a deep dive in the **Status Codes** chapter of foundational client–server HTTP communication. When reading the examples, always identify **method, URL, request headers, response headers, body, HTTP version, and connection state**: these factors determine the actual meaning of the same message.
 
-## 1. Response `1xx` là gì?
+## 1. What Is a `1xx` Response?
 
-Mã trạng thái HTTP gồm ba chữ số; chữ số đầu tiên `1` đặt response vào nhóm **Informational**. Thông thường, một response `1xx` là **thông báo trung gian**: nó không tự khẳng định request đã thành công và không thay thế response cuối như `200 OK`, `201 Created`, `401 Unauthorized` hoặc `503 Service Unavailable`.
+HTTP status codes have three digits; the leading digit `1` places the response in the **Informational** class. Normally, a `1xx` response is an **interim notification**: it does not itself assert that the request succeeded and does not replace a final response such as `200 OK`, `201 Created`, `401 Unauthorized`, or `503 Service Unavailable`.
 
-Ví dụ HTTP/1.1 có thể có dạng:
+An HTTP/1.1 example can look like this:
 
 ```http
 HTTP/1.1 103 Early Hints
@@ -17,47 +17,47 @@ Link: </assets/site.css>; rel=preload; as=style
 HTTP/1.1 200 OK
 Content-Type: text/html; charset=utf-8
 
-<!doctype html><html><head></head><body>Trang chủ</body></html>
+<!doctype html><html><head></head><body>Home page</body></html>
 ```
 
-Đây là **hai response header blocks liên tiếp** cho một request: `103` đến trước, `200` mang kết quả cuối cùng. Với `1xx`, phần sau dòng trống **không phải response body**; một số loại response cuối cũng không có body, nhưng với lý do khác. Trong HTTP/2 và HTTP/3, mã trạng thái được truyền bằng pseudo-header `:status` thay vì dòng chữ `HTTP/1.1 103 Early Hints`.
+These are **two consecutive response header blocks** for a single request: `103` arrives first, and `200` carries the final result. With `1xx`, what follows the blank line is **not a response body**; some final response types also have no body, though for different reasons. In HTTP/2 and HTTP/3, status codes are conveyed via the `:status` pseudo-header rather than a literal `HTTP/1.1 103 Early Hints` line.
 
-**Ngoại lệ quan trọng:** `101 Switching Protocols` cũng thuộc `1xx`, nhưng sau khi bắt tay nâng cấp thành công, kết nối **chuyển sang giao thức mới**; client không đợi một response HTTP `200` cho chính yêu cầu nâng cấp đó.
+**Important exception:** `101 Switching Protocols` also belongs to `1xx`, but after the upgrade handshake succeeds, the connection **switches to the new protocol**; the client does not wait for an HTTP `200` response for that upgrade request itself.
 
-| Mã | Câu hỏi mà mã giải quyết | Ai làm gì tiếp? | Tình huống phổ biến |
+| Code | Question the Code Solves | Who Does What Next? | Common Scenario |
 |---|---|---|---|
-| **`100 Continue`** | “Server có sẵn sàng để tôi gửi request body lớn không?” | Client có thể gửi tiếp body và sau đó chờ response cuối. | Upload với `Expect: 100-continue`. |
-| **`101 Switching Protocols`** | “Server có chấp nhận đổi giao thức trên kết nối HTTP/1.1 này không?” | Hai bên bắt đầu nói bằng giao thức mới theo thỏa thuận. | HTTP/1.1 nâng cấp sang WebSocket. |
-| **`103 Early Hints`** | “Có tài nguyên nào client có thể chuẩn bị tải ngay trước khi trang chính sẵn sàng không?” | Client có thể bắt đầu preload/preconnect, đồng thời chờ response cuối. | Tối ưu tải CSS, JavaScript, font hoặc kết nối. |
+| **`100 Continue`** | "Is the server ready for me to send a large request body?" | The client can proceed to send the body and then wait for the final response. | Uploading with `Expect: 100-continue`. |
+| **`101 Switching Protocols`** | "Does the server accept changing protocols on this HTTP/1.1 connection?" | Both sides begin speaking the newly agreed protocol. | Upgrading HTTP/1.1 to WebSocket. |
+| **`103 Early Hints`** | "Are there resources the client can start preparing to load before the main page is ready?" | The client can begin preloading/preconnecting while waiting for the final response. | Optimizing loading of CSS, JavaScript, fonts, or connections. |
 
-Không nên gộp ba mã thành “server đang xử lý”. `100` điều phối **chiều client → server**; `103` hỗ trợ **chiều server → client và các request tài nguyên tiếp theo**; `101` thay đổi **giao thức của kết nối**.
+Do not lump all three codes together as "the server is processing." `100` coordinates the **client → server direction**; `103` assists the **server → client direction and subsequent resource requests**; `101` changes the **connection's protocol**.
 
-## 2. `100 Continue`: điều phối việc gửi request body
+## 2. `100 Continue`: Coordinating Request Body Transmission
 
-### Bài toán cần giải quyết
+### Problem to Solve
 
-Giả sử client muốn gửi tệp 200 MiB. Nếu ngay từ request headers, server đã nhận thấy token không hợp lệ hoặc kích thước vượt giới hạn, việc truyền toàn bộ body có thể gây lãng phí băng thông và thời gian. HTTP cho phép client gửi headers trước với:
+Suppose a client wants to send a 200 MiB file. If, just from the request headers, the server already sees that the token is invalid or the size exceeds the limit, transmitting the entire body would waste bandwidth and time. HTTP allows the client to send headers first with:
 
 ```http
 Expect: 100-continue
 ```
 
-Client thông báo rằng nó muốn biết liệu server có sẵn sàng nhận body hay không. Server có thể phản hồi `100 Continue` để client **tiếp tục gửi body**, hoặc phản hồi ngay bằng **một mã cuối** như `401`, `413` hay `417` khi phù hợp. `100` **không bảo đảm upload hay lưu tài nguyên sẽ thành công**: lỗi có thể xảy ra sau khi body được gửi.
+The client signals that it wants to know whether the server is ready to receive the body. The server can reply with `100 Continue` so the client **proceeds to send the body**, or reply immediately with **a final code** such as `401`, `413`, or `417` as appropriate. `100` **does not guarantee that the upload or resource storage will succeed**: errors can still happen after the body is sent.
 
-### Luồng request–response
+### Request–Response Flow
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: POST /uploads + headers (Expect: 100-continue)
-    Note over C: Tạm chờ trước khi gửi body lớn
+    Note over C: Pause briefly before sending large body
     S-->>C: 100 Continue
-    C->>S: Request body (dữ liệu tệp)
-    S-->>C: 201 Created (response cuối)
+    C->>S: Request body (file data)
+    S-->>C: 201 Created (final response)
 ```
 
-Một phiên trao đổi HTTP/1.1 có thể diễn ra như sau. **Bước 1 – gửi headers, chưa gửi body:**
+An HTTP/1.1 exchange can proceed as follows. **Step 1 — send headers, without sending the body yet:**
 
 ```http
 POST /uploads HTTP/1.1
@@ -68,16 +68,16 @@ Expect: 100-continue
 
 ```
 
-**Bước 2 – server chấp nhận việc gửi tiếp:**
+**Step 2 — the server permits continuing:**
 
 ```http
 HTTP/1.1 100 Continue
 
 ```
 
-**Bước 3 – client gửi tiếp 5 MiB request body**, đúng số byte đã khai báo; đây là phần nội dung của request còn đang chờ gửi, **không phải một request HTTP mới**.
+**Step 3 — the client sends the 5 MiB request body**, matching the declared byte count; this is the pending payload of the same request, **not a new HTTP request**.
 
-**Bước 4 – server xử lý và trả kết quả cuối:**
+**Step 4 — the server processes and returns the final result:**
 
 ```http
 HTTP/1.1 201 Created
@@ -86,41 +86,41 @@ Content-Length: 0
 
 ```
 
-`201 Created` cho biết tài nguyên đã được tạo. Hai response `100` và `201` có vai trò khác nhau; không được đánh dấu tác vụ thành công ngay khi chỉ mới thấy `100`.
+`201 Created` indicates that the resource has been created. The two responses `100` and `201` have different roles; do not mark the operation as succeeded as soon as you only see `100`.
 
-### Nhánh server từ chối sớm
+### Server Early-Rejection Branch
 
-Sau khi xem headers, nếu kích thước được khai báo vượt giới hạn, server có thể trả thẳng:
+After inspecting headers, if the declared size exceeds the limit, the server can reply directly with:
 
 ```http
 HTTP/1.1 413 Content Too Large
 Content-Type: application/problem+json
 Connection: close
 
-{"title":"Upload vượt giới hạn","status":413}
+{"title":"Upload exceeds limit","status":413}
 ```
 
-Vì chưa nhận được `100`, client đang chờ có thể tránh gửi body lớn. Tuy nhiên đây **không phải cam kết tuyệt đối rằng client chưa gửi byte nào**: để tránh bị chờ vô hạn, client và thư viện HTTP có thể đặt thời gian chờ rồi tự bắt đầu truyền body. Server cũng có thể đã nhận một phần body khi phát hiện lỗi. Triển khai phải xử lý an toàn các trường hợp lệch thời điểm này.
+Because it has not received `100`, the waiting client can avoid sending the large body. However, this is **not an absolute guarantee that the client has sent zero bytes**: to prevent waiting indefinitely, HTTP clients and libraries may set a timeout and start transmitting the body on their own. The server may also have already received part of the body when detecting the error. Implementations must safely handle these timing overlaps.
 
-Những điều cần nhớ về `100`:
+Key takeaways about `100`:
 
-- Phổ biến với request **có body**, đặc biệt `POST` hoặc `PUT` có dữ liệu lớn; `Expect: 100-continue` nằm trong **request headers**, không phải response headers.
-- `100` chỉ nói “hãy tiếp tục gửi”, **không nói** request hợp lệ về mặt nghiệp vụ, người dùng có quyền ghi hay hệ thống đã lưu tệp.
-- Nếu server gửi một **response cuối** thay vì `100`, client cần xử lý response đó; mã `417 Expectation Failed` có thể xuất hiện khi server không đáp ứng được kỳ vọng trong `Expect`.
-- Không cần dùng `Expect` cho mọi request nhỏ: cơ chế chờ có thể làm tăng độ trễ. Nhiều HTTP client tự quyết định khi nào dùng cơ chế này.
-- Không phải mọi công cụ đều hiển thị response trung gian; cần xem log ở mức HTTP hoặc chế độ verbose khi muốn kiểm chứng.
+- Common for requests **with a body**, especially `POST` or `PUT` with large payloads; `Expect: 100-continue` belongs in **request headers**, not response headers.
+- `100` only says "go ahead and send," **not** that the request is business-valid, that the user has write permission, or that the system has saved the file.
+- If the server sends a **final response** instead of `100`, the client must handle that response; `417 Expectation Failed` may appear when the server cannot satisfy the expectation in `Expect`.
+- There is no need to use `Expect` for every small request: waiting can add latency. Many HTTP clients decide on their own when to use this mechanism.
+- Not every tool displays interim responses; check HTTP-level logs or verbose mode when you need to verify them.
 
-## 3. `101 Switching Protocols`: xác nhận nâng cấp kết nối
+## 3. `101 Switching Protocols`: Confirming a Connection Upgrade
 
-### Bài toán cần giải quyết
+### Problem to Solve
 
-HTTP/1.1 cho phép client đề nghị server **nâng cấp giao thức trên kết nối đang sử dụng** bằng các header như `Upgrade` và `Connection`. Nếu server chấp thuận, nó trả `101 Switching Protocols`; sau phần headers của response này, hai bên chuyển sang trao đổi theo **quy tắc của giao thức được chọn**.
+HTTP/1.1 allows a client to ask the server to **upgrade the protocol on the active connection** using headers such as `Upgrade` and `Connection`. If the server agrees, it returns `101 Switching Protocols`; after the headers of this response, both sides switch to communicating under the **rules of the chosen protocol**.
 
-Ví dụ kinh điển là **WebSocket**: browser khởi đầu một HTTP/1.1 handshake, rồi hai phía trao đổi các frame WebSocket liên tục trên cùng kết nối. Điều này phù hợp cho chat, cập nhật trạng thái thời gian thực hoặc ứng dụng tương tác hai chiều.
+The classic example is **WebSocket**: a browser initiates an HTTP/1.1 handshake, and then both sides exchange continuous WebSocket frames over the same connection. This fits chat, real-time status updates, or bidirectional interactive applications.
 
-### Ví dụ bắt tay WebSocket qua HTTP/1.1
+### Example: WebSocket Handshake Over HTTP/1.1
 
-Client gửi:
+The client sends:
 
 ```http
 GET /chat HTTP/1.1
@@ -132,7 +132,7 @@ Sec-WebSocket-Version: 13
 
 ```
 
-Server chấp thuận bằng response:
+The server accepts with the response:
 
 ```http
 HTTP/1.1 101 Switching Protocols
@@ -142,7 +142,7 @@ Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 
 ```
 
-`Upgrade: websocket` xác định giao thức đích. `Connection: Upgrade` đánh dấu việc nâng cấp trên **kết nối HTTP/1.1 hiện tại**; đây là header theo từng hop, không phải chỉ dẫn được truyền nguyên trạng qua mọi proxy. Cặp `Sec-WebSocket-Key` và `Sec-WebSocket-Accept` là một phần kiểm tra handshake WebSocket, giúp xác nhận server đang thực hiện đúng quy trình bắt tay; ví dụ trên dùng cặp giá trị minh họa chuẩn của WebSocket.
+`Upgrade: websocket` identifies the target protocol. `Connection: Upgrade` marks the upgrade on the **current HTTP/1.1 connection**; this is a hop-by-hop header, not a directive forwarded verbatim across every proxy. The `Sec-WebSocket-Key` and `Sec-WebSocket-Accept` pair is part of the WebSocket handshake check, confirming that the server is executing the handshake properly; the example above uses WebSocket's standard illustrative values.
 
 ```mermaid
 sequenceDiagram
@@ -150,51 +150,51 @@ sequenceDiagram
     participant S as Server
     C->>S: HTTP/1.1 GET /chat + Upgrade: websocket
     S-->>C: 101 Switching Protocols
-    Note over C,S: Kết thúc pha bắt tay HTTP/1.1
+    Note over C,S: HTTP/1.1 handshake phase ends
     C->>S: WebSocket frame
     S-->>C: WebSocket frame
-    C-->>S: Các frame tiếp theo
+    C-->>S: Subsequent frames
 ```
 
-Sau dòng trống của response `101`, dữ liệu tiếp theo là **frame của WebSocket**, không phải body HTTP JSON và cũng không phải `HTTP/1.1 200 OK` chờ đến sau. Mã `101` chứng minh **việc nâng cấp giao thức** đã thành công; nó **không** có nghĩa mọi thông điệp chat tiếp theo đều gửi hoặc xử lý thành công.
+After the blank line of the `101` response, the ensuing data consists of **WebSocket frames**, not an HTTP JSON body and not a pending `HTTP/1.1 200 OK` waiting to follow. Code `101` proves that the **protocol upgrade** succeeded; it does **not** mean every subsequent chat message will be sent or processed successfully.
 
-### `101` khác `100`, `103`, redirect và TLS ở đâu?
+### How Does `101` Differ from `100`, `103`, Redirects, and TLS?
 
-- `100` và `103` thường đi trước **một response HTTP cuối**. Sau `101` nâng cấp thành công, **cách giao tiếp đã thay đổi**, nên không còn một response HTTP cuối bổ sung cho chính handshake đó.
-- Redirect `301`/`302`/`307`/`308` hướng client đến một URL khác; `101` là **đổi giao thức trên kết nối**, không phải chỉ dẫn đổi URL.
-- `426 Upgrade Required` là phản hồi server muốn client sử dụng giao thức khác, **không có nghĩa** giao thức đã được đổi. `101` mới xác nhận việc nâng cấp theo cơ chế HTTP/1.1.
-- Việc thương lượng **HTTP/2 bằng TLS ALPN** diễn ra trong quá trình thiết lập TLS, không dùng `101` của HTTP/1.1. WebSocket qua HTTP/2 hoặc HTTP/3 có cơ chế **extended CONNECT** tương ứng, không dùng kiểu `Connection: Upgrade` / `101` như ví dụ HTTP/1.1.
-- `101` không phải trạng thái thường dùng cho **Server-Sent Events (SSE)**: SSE thường giữ giao tiếp HTTP và trả response cuối `200 OK` với `Content-Type: text/event-stream`.
+- `100` and `103` normally precede **a final HTTP response**. After `101` upgrades successfully, the **communication protocol has changed**, so there is no additional final HTTP response for that handshake itself.
+- Redirects `301`/`302`/`307`/`308` direct the client to a different URL; `101` **changes the protocol on the connection**, not the URL.
+- `426 Upgrade Required` is a response where the server wants the client to use a different protocol, **not** an indication that the protocol has already changed. `101` is what confirms the upgrade under the HTTP/1.1 mechanism.
+- Negotiating **HTTP/2 via TLS ALPN** happens during TLS establishment, without using HTTP/1.1's `101`. WebSocket over HTTP/2 or HTTP/3 has its respective **extended CONNECT** mechanism, rather than the `Connection: Upgrade` / `101` pattern shown in the HTTP/1.1 example.
+- `101` is not the status normally used for **Server-Sent Events (SSE)**: SSE typically keeps HTTP communication and returns a final `200 OK` response with `Content-Type: text/event-stream`.
 
-Một server không hỗ trợ nâng cấp có thể tiếp tục phản hồi HTTP thông thường hoặc từ chối theo ngữ nghĩa request. Vì vậy, ứng dụng không nên tùy tiện diễn giải việc **thiếu `101`** là một lỗi mạng.
+A server that does not support upgrading can continue responding with normal HTTP or reject according to the request's semantics. Therefore, applications should not arbitrarily interpret the **absence of `101`** as a network error.
 
-## 4. `103 Early Hints`: gợi ý tài nguyên trước response cuối
+## 4. `103 Early Hints`: Hinting at Resources Before the Final Response
 
-### Bài toán cần giải quyết
+### Problem to Solve
 
-Khi server cần thời gian tạo HTML động, client có thể chưa biết trang sẽ dùng CSS, JavaScript hoặc tài nguyên quan trọng nào. Nếu chỉ đợi HTML hoàn tất rồi mới phát hiện các tài nguyên ấy, quá trình tải trang có thể chậm hơn. `103 Early Hints` cho phép server gửi **gợi ý sớm**, thường là các header `Link`, trong khi vẫn tiếp tục chuẩn bị response cuối.
+When a server needs time to generate dynamic HTML, the client may not yet know which CSS, JavaScript, or critical resources the page will use. If it waits until the HTML completes before discovering those resources, page loading can be slower. `103 Early Hints` lets the server send **early hints**, typically `Link` headers, while continuing to prepare the final response.
 
-Client (chẳng hạn browser) **có thể** dựa trên gợi ý để bắt đầu preload tài nguyên hoặc preconnect đến một origin. `103` không chứa HTML của trang, không xác nhận nội dung cuối sẽ là `200`, và không bắt buộc browser phải thực hiện mọi gợi ý.
+A client (such as a browser) **may** act on the hints to start preloading resources or preconnecting to an origin. `103` does not contain the page's HTML, does not guarantee the final status will be `200`, and does not force the browser to act on every hint.
 
-### Ví dụ gửi gợi ý trước khi có HTML
+### Example: Sending Hints Before HTML Is Ready
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
-    participant S as Server trang chính
-    participant A as Server tài nguyên
+    participant S as Main Page Server
+    participant A as Asset Server
     B->>S: GET /dashboard
     S-->>B: 103 Early Hints (Link: preload CSS/JS)
-    par Có thể tải tài nguyên sớm
+    par Can load assets early
         B->>A: GET /assets/site.css
         A-->>B: 200 OK (CSS)
-    and Server vẫn tạo trang
+    and Server still builds the page
         Note over S: Render HTML
     end
-    S-->>B: 200 OK (HTML cuối)
+    S-->>B: 200 OK (Final HTML)
 ```
 
-Ví dụ các thông điệp trên kết nối tới server trang chính:
+Example messages on the connection to the main page server:
 
 ```http
 GET /dashboard HTTP/1.1
@@ -210,7 +210,7 @@ Link: </assets/app.js>; rel=preload; as=script
 
 ```
 
-Sau khi hoàn tất dựng trang, server mới trả response cuối:
+Once rendering completes, the server sends the final response:
 
 ```http
 HTTP/1.1 200 OK
@@ -218,149 +218,149 @@ Content-Type: text/html; charset=utf-8
 Cache-Control: private, no-store
 
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <link rel="stylesheet" href="/assets/site.css">
     <script src="/assets/app.js" defer></script>
   </head>
-  <body>Trang điều khiển</body>
+  <body>Dashboard</body>
 </html>
 ```
 
-Trong ví dụ này, **hai header `Link` ở response `103`** giúp browser biết trước tài nguyên quan trọng; response `200` vẫn quyết định tài liệu HTML cuối cùng. Có thể có **nhiều** response thông tin trước response cuối. Đường dẫn `/assets/...` ở đây là URL của tài nguyên phụ, không phải URL redirect của trang `/dashboard`.
+In this example, the **two `Link` headers in the `103` response** let the browser learn about critical resources ahead of time; the `200` response still determines the final HTML document. There can be **multiple** informational responses before the final response. The `/assets/...` paths here are subresource URLs, not a redirect URL for the `/dashboard` page.
 
-### `103` có giới hạn gì?
+### What Are the Limitations of `103`?
 
-1. **Chỉ là gợi ý:** browser, proxy hoặc CDN có thể không hỗ trợ hoặc không chuyển tiếp `103`, hoặc browser có thể không khởi tạo preload. Khi đó request vẫn phải hoạt động đúng dựa trên response cuối.
-2. **Không cam kết trạng thái cuối:** server có thể phát `103`, rồi sau đó trả `200`, `302`, `404` hoặc một mã cuối khác. Gợi ý sớm đôi khi dẫn đến tải tài nguyên không còn cần thiết.
-3. **Không phải server push:** `103` gửi metadata cho client quyết định có tạo các request tiếp theo; server **không chủ động gửi luôn CSS/JS như body của response `103`**.
-4. **Cần gợi ý đúng biến thể:** nếu HTML thay đổi theo `Accept-Language`, đăng nhập hoặc các header chọn biểu diễn (*content negotiation*), server nên tránh phát gợi ý nhầm tài nguyên hoặc làm lộ thông tin cá nhân trước khi kiểm tra quyền.
-5. **Không thay thế cache:** `Cache-Control`, `ETag`, `Vary` và trạng thái cuối như `200` hoặc `304` vẫn chi phối cách lưu và tái sử dụng biểu diễn; đừng dùng `103` để xác nhận bản cache còn hợp lệ.
+1. **Only a hint:** browsers, proxies, or CDNs may not support or forward `103`, or the browser may choose not to initiate preloading. In that case, the request must still work properly based on the final response.
+2. **No commitment to final status:** a server can emit `103` and then return `200`, `302`, `404`, or another final code. Early hints can occasionally lead to fetching resources that end up unneeded.
+3. **Not server push:** `103` sends metadata so the client decides whether to make subsequent requests; the server **does not proactively push CSS/JS as the body of a `103` response**.
+4. **Hint the right variant:** if HTML varies by `Accept-Language`, login state, or other *content negotiation* headers, the server should avoid hinting the wrong resources or leaking private information before authorization checks run.
+5. **Does not replace caching:** `Cache-Control`, `ETag`, `Vary`, and final statuses like `200` or `304` still govern how representations are stored and reused; do not use `103` to validate a cached entry.
 
-`Link` ở `103` có thể kết hợp các quan hệ như `preload` hoặc `preconnect`; hiệu quả phụ thuộc cách browser hỗ trợ, loại tài nguyên, quyền truy cập và chính sách bảo mật. Chỉ nên gợi ý những tài nguyên thực sự quan trọng để tránh tiêu hao băng thông không cần thiết.
+`Link` in `103` can combine relations such as `preload` or `preconnect`; effectiveness depends on browser support, resource types, access permissions, and security policies. Only hint genuinely critical resources to avoid wasting bandwidth.
 
-## 5. Đối chiếu ba mã theo vị trí trong luồng HTTP
+## 5. Comparing the Three Codes by Position in the HTTP Flow
 
-| Tiêu chí | `100 Continue` | `101 Switching Protocols` | `103 Early Hints` |
+| Criterion | `100 Continue` | `101 Switching Protocols` | `103 Early Hints` |
 |---|---|---|---|
-| **Mục tiêu chính** | Cho phép tiếp tục gửi request body | Chấp thuận chuyển giao thức | Cung cấp thông tin tối ưu tải sớm |
-| **Tác nhân thường khởi phát** | Client gửi `Expect: 100-continue` | Client đề nghị bằng `Upgrade` | Server chủ động gửi hint khi chuẩn bị kết quả |
-| **Thời điểm** | Sau request headers, trước/đang khi gửi body | Sau đề nghị nâng cấp, trước khi dùng giao thức mới | Sau request, trước response cuối |
-| **Header tiêu biểu** | Request: `Expect` | Request/response: `Upgrade`, `Connection`; WebSocket có `Sec-WebSocket-*` | Response: `Link` |
-| **Có response body không?** | Không | Không có body HTTP cho `101` | Không |
-| **Bước client thường làm tiếp** | Gửi phần body còn lại | Gửi/nhận dữ liệu theo giao thức mới | Có thể preload, tiếp tục chờ response cuối |
-| **Có tiếp một response cuối dạng HTTP không?** | Thông thường có | **Không**, sau khi nâng cấp thành công | Có |
-| **Có phải báo thành công nghiệp vụ?** | Không | Không | Không |
+| **Primary goal** | Permit continuing to send the request body | Approve switching protocols | Provide early-loading optimization info |
+| **Typical initiator** | Client sends `Expect: 100-continue` | Client proposes via `Upgrade` | Server proactively sends hints while preparing the result |
+| **Timing** | After request headers, before/during body transmission | After upgrade proposal, before using the new protocol | After request, before final response |
+| **Typical headers** | Request: `Expect` | Request/response: `Upgrade`, `Connection`; WebSocket adds `Sec-WebSocket-*` | Response: `Link` |
+| **Has a response body?** | No | No HTTP body for `101` | No |
+| **Client's usual next step** | Send the remaining body | Send/receive data using the new protocol | Possibly preload, continue waiting for final response |
+| **Followed by a final HTTP response?** | Normally yes | **No**, after a successful upgrade | Yes |
+| **Indicates business success?** | No | No | No |
 
-### Nhận biết nhanh trên trace
+### Quick Trace Recognition
 
 ```text
-Trường hợp A — gửi tệp lớn
+Case A — sending a large file
 Client: POST headers + Expect: 100-continue
 Server: 100 Continue
 Client: request body
 Server: 201 Created
 
-Trường hợp B — chat WebSocket trên HTTP/1.1
+Case B — WebSocket chat over HTTP/1.1
 Client: GET + Connection: Upgrade + Upgrade: websocket
 Server: 101 Switching Protocols
-Hai phía: trao đổi WebSocket frames
+Both sides: exchange WebSocket frames
 
-Trường hợp C — tải trang có tối ưu preload
+Case C — loading a page with preload optimization
 Client: GET /dashboard
 Server: 103 Early Hints + Link: preload
-Client: có thể gửi request lấy CSS/JS ngay
+Client: may send requests for CSS/JS immediately
 Server: 200 OK + HTML
 ```
 
-Chỉ nhìn chữ **Continue**, **Switching** hay **Hints** đã giúp nhận diện sơ bộ; để kết luận đúng hãy kiểm tra thêm các header và response cuối (nếu có).
+Just spotting the words **Continue**, **Switching**, or **Hints** gives a quick initial clue; to draw an accurate conclusion, inspect the headers and final response (if any).
 
-## 6. Quan sát trong công cụ và code client
+## 6. Observing in Tools and Client Code
 
-### Dùng `curl` để quan sát response thông tin
+### Using `curl` to Observe Informational Responses
 
-`curl -v` hiển thị chi tiết gửi/nhận header. Các lệnh dưới đây dùng **địa chỉ minh họa**: cần thay bằng server thực sự hỗ trợ hành vi muốn kiểm tra.
+`curl -v` prints detailed header sends/receives. The commands below use **illustrative addresses**: replace them with a real server that supports the behavior you want to inspect.
 
 ```bash
-# Upload với đề nghị chờ 100 Continue; tạo sẵn payload.bin trước khi chạy.
+# Upload with a request to wait for 100 Continue; prepare payload.bin before running.
 curl --http1.1 -v \
   -H 'Expect: 100-continue' \
   -H 'Content-Type: application/octet-stream' \
   --data-binary @payload.bin \
   https://files.example.test/uploads
 
-# Xem một trang có thể gửi 103 trước response cuối nếu server hỗ trợ.
+# Observe a page that may send 103 before the final response if supported by the server.
 curl --http1.1 -v https://www.example.test/dashboard
 ```
 
-Nếu server gửi `100`, đầu ra verbose thường cho thấy một chuỗi kiểu `HTTP/1.1 100 Continue`, tiếp theo là việc upload body rồi đến `HTTP/1.1 201 Created` hoặc kết quả cuối khác. Nếu server có hỗ trợ `103`, bạn có thể thấy `HTTP/1.1 103 Early Hints` cùng `Link` trước status cuối. **Không nên mong mọi endpoint đều trả `100` hoặc `103`**; việc không thấy mã trung gian có thể hoàn toàn bình thường.
+If the server sends `100`, verbose output usually shows a line like `HTTP/1.1 100 Continue`, followed by uploading the body and then `HTTP/1.1 201 Created` or another final result. If the server supports `103`, you may see `HTTP/1.1 103 Early Hints` with `Link` before the final status. **Do not expect every endpoint to return `100` or `103`**; seeing no interim codes can be completely normal.
 
-Với **WebSocket**, nên dùng API WebSocket của trình duyệt hoặc một WebSocket client chuyên dụng để thực hiện và quan sát handshake chuẩn. Trong DevTools, xem tab **Network → WS** (hoặc bộ lọc WebSocket) để kiểm tra `101` và các frame sau đó. `curl` thông thường có thể xem các header HTTP/1.1 nhưng không thay thế một client hiểu frame WebSocket.
+For **WebSocket**, use the browser WebSocket API or a dedicated WebSocket client to perform and observe a standard handshake. In DevTools, check the **Network → WS** tab (or WebSocket filter) to inspect `101` and subsequent frames. Standard `curl` can view HTTP/1.1 headers, but it does not replace a client that understands WebSocket frames.
 
-### HTTP/2 và HTTP/3: đừng đi tìm status line HTTP/1.1
+### HTTP/2 and HTTP/3: Don't Look for an HTTP/1.1 Status Line
 
-Trong HTTP/2 và HTTP/3, các response thông tin có thể được biểu diễn bằng các header block với pseudo-header `:status` (ví dụ `:status: 103`), và response cuối có header block riêng. Không có reason phrase `Early Hints` hoặc chuỗi status line dạng văn bản được truyền trực tiếp trong các giao thức này.
+In HTTP/2 and HTTP/3, informational responses can be represented by header blocks with the `:status` pseudo-header (e.g., `:status: 103`), and the final response has its own header block. There is no `Early Hints` reason phrase or text status line transmitted directly in these protocols.
 
-Riêng `101` gắn với cơ chế **HTTP/1.1 Upgrade**. Khi dùng WebSocket qua HTTP/2 hoặc HTTP/3, cần đọc cơ chế **extended CONNECT** thay vì mong server trả `101`; giao thức hiện hành và cách thiết lập kết nối là một phần của bài toán, không chỉ có mã trạng thái.
+Specifically, `101` is tied to the **HTTP/1.1 Upgrade** mechanism. When using WebSocket over HTTP/2 or HTTP/3, read up on the **extended CONNECT** mechanism instead of expecting the server to return `101`; the active protocol and connection setup are part of the picture, not just the status code.
 
-### Vì sao API ứng dụng có thể chỉ nhìn thấy trạng thái cuối?
+### Why Might Application APIs Only See the Final Status?
 
-Nhiều thư viện HTTP xử lý `100`/`103` **ở tầng giao thức** rồi trả về cho code ứng dụng response cuối cùng. Chẳng hạn, code kiểu:
+Many HTTP libraries handle `100`/`103` **at the protocol layer** and only hand the final response back to application code. For instance, code like:
 
 ```js
 const response = await fetch('/dashboard');
-console.log(response.status); // Thường là status cuối (ví dụ 200), không phải 103.
+console.log(response.status); // Usually the final status (e.g. 200), not 103.
 ```
 
-Không thể dựa vào `response.status` của `fetch` để chứng minh server chưa từng gửi `103`. Tương tự, quá trình `100-continue` thường do HTTP client xử lý trước khi hàm gọi trả kết quả. Với WebSocket, `new WebSocket('wss://...')` dùng quy trình bắt tay riêng; ứng dụng làm việc qua các sự kiện `open`, `message`, `error`, `close` thay vì đọc response JSON từ `101`.
+You cannot rely on `fetch`'s `response.status` to prove the server never sent `103`. Similarly, the `100-continue` exchange is usually handled by the HTTP client before the call returns. For WebSocket, `new WebSocket('wss://...')` uses its own handshake flow; the application interacts via `open`, `message`, `error`, and `close` events rather than reading a JSON response from `101`.
 
-Nếu gặp **lỗi DNS, TCP, TLS, timeout hoặc kết nối bị reset trước khi nhận HTTP response**, có thể **không có status code HTTP nào**. Không quy các lỗi truyền tải đó thành `100`, `101`, `103` hoặc `500` khi chưa có response thực tế.
+If a **DNS, TCP, TLS, timeout, or connection reset error occurs before receiving an HTTP response**, there may be **no HTTP status code at all**. Do not attribute those transport errors to `100`, `101`, `103`, or `500` when no actual response was received.
 
-## 7. Các nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Thấy `100` nghĩa là upload thành công.” | `100` chỉ cho phép tiếp tục gửi body; chờ trạng thái cuối để biết kết quả. |
-| “Đã đặt `Expect` thì server luôn trả `100`.” | Server có thể trả mã lỗi cuối hoặc client có thể gửi body sau thời gian chờ. |
-| “`101` là redirect sang URL WebSocket mới.” | `101` xác nhận **chuyển giao thức trên kết nối** sau handshake HTTP/1.1. |
-| “Đã nhận `101` thì đọc response body HTTP chứa tin nhắn.” | Sau `101` thành công, dữ liệu tiếp theo tuân theo **giao thức mới**, ví dụ frame WebSocket. |
-| “WebSocket qua HTTP/2 cũng trả `101`.” | WebSocket qua HTTP/2/3 dùng cơ chế extended CONNECT, không dùng `101` của HTTP/1.1. |
-| “`103` là trạng thái cuối của request.” | `103` là gợi ý sớm; phải tiếp tục xử lý response cuối như `200` hoặc `404`. |
-| “`103` luôn làm trang nhanh hơn.” | Client có thể bỏ qua gợi ý hoặc tải dư tài nguyên; cần đo lường bằng dữ liệu thực tế. |
-| “`103` tự gửi CSS/JS cho browser.” | `103` chỉ gửi **hints**; client mới là bên quyết định có khởi tạo request tài nguyên. |
+| "Seeing `100` means the upload succeeded." | `100` only permits continuing to send the body; wait for the final status to know the outcome. |
+| "If `Expect` is set, the server always returns `100`." | The server may return a final error code, or the client may start sending the body after a timeout. |
+| "`101` is a redirect to a new WebSocket URL." | `101` confirms a **protocol switch on the connection** after an HTTP/1.1 handshake. |
+| "Once `101` is received, read an HTTP response body containing messages." | After a successful `101`, subsequent data follows the **new protocol**, such as WebSocket frames. |
+| "WebSocket over HTTP/2 also returns `101`." | WebSocket over HTTP/2/3 uses the extended CONNECT mechanism, not HTTP/1.1's `101`. |
+| "`103` is the final status of the request." | `103` is an early hint; you must still handle the final response such as `200` or `404`. |
+| "`103` always makes the page faster." | Clients may ignore hints or over-fetch unneeded resources; measure with real data. |
+| "`103` pushes CSS/JS directly to the browser." | `103` only sends **hints**; the client decides whether to initiate resource requests. |
 
-## 8. Tình huống tự kiểm tra
+## 8. Self-Check Scenarios
 
-**Tình huống 1:** Một API upload nhận `Expect: 100-continue`, trả `100 Continue`, rồi khi đọc dữ liệu phát hiện nội dung sai định dạng và trả `422 Unprocessable Content`. Upload đã thành công chưa?
+**Scenario 1:** An upload API receives `Expect: 100-continue`, returns `100 Continue`, and then upon reading the data detects invalid content format and returns `422 Unprocessable Content`. Did the upload succeed?
 
-**Giải thích:** Chưa. `100` là tín hiệu điều phối, còn `422` mới là trạng thái cuối cho biết server không xử lý được nội dung đã nhận.
+**Explanation:** No. `100` is a coordination signal, while `422` is the final status indicating the server could not process the received content.
 
-**Tình huống 2:** Client dùng WebSocket qua HTTP/1.1, nhận `101 Switching Protocols`, sau đó thấy các byte không thể parse thành JSON response HTTP. Có phải server lỗi định dạng HTTP?
+**Scenario 2:** A client uses WebSocket over HTTP/1.1, receives `101 Switching Protocols`, and then sees bytes that cannot be parsed as an HTTP JSON response. Is the server producing malformed HTTP?
 
-**Giải thích:** Không nhất thiết. Sau handshake thành công, byte trên kết nối là **frame WebSocket**, cần giải mã theo giao thức WebSocket.
+**Explanation:** Not necessarily. After a successful handshake, the bytes on the connection are **WebSocket frames**, which must be decoded according to the WebSocket protocol.
 
-**Tình huống 3:** Browser nhận `103 Early Hints` chứa `Link` preload CSS, nhưng response cuối là `302 Found`. Browser nhất định phải dùng CSS đã tải chưa?
+**Scenario 3:** A browser receives `103 Early Hints` containing a CSS preload `Link`, but the final response is `302 Found`. Must the browser use the preloaded CSS?
 
-**Giải thích:** Không. `103` không ràng buộc kết quả cuối; việc preload có thể không được dùng nếu trang chuyển hướng hoặc client quyết định bỏ qua gợi ý.
+**Explanation:** No. `103` does not constrain the final result; the preloaded asset might go unused if the page redirects or if the client chose to ignore the hint.
 
-**Tình huống 4:** Log backend chỉ hiện `200 OK` nhưng trace ở reverse proxy có thêm `103 Early Hints`. Có mâu thuẫn không?
+**Scenario 4:** Backend logs only show `200 OK`, while a reverse proxy trace shows an additional `103 Early Hints`. Is this a contradiction?
 
-**Giải thích:** Không. `103` có thể được phát ở tầng proxy/giao thức để tối ưu thời gian, trong khi code backend hoặc thư viện HTTP chỉ log response cuối.
+**Explanation:** No. `103` may be emitted at the proxy/protocol layer to optimize timing, while backend code or the HTTP library only logs the final response.
 
-## 9. Tóm tắt cách chọn đúng ý nghĩa
+## 9. Summary: Choosing the Right Meaning
 
-Khi đọc một HTTP trace có `1xx`, hãy hỏi theo thứ tự:
+When reading an HTTP trace containing `1xx`, ask in order:
 
-1. **Trước đó client gửi gì?** `Expect: 100-continue` gợi đến **`100`**; `Upgrade: websocket` gợi đến **`101`**; request tải trang trong khi server còn dựng HTML có thể đi kèm **`103`**.
-2. **Header của response chứa gì?** `101` gắn với `Upgrade` và handshake giao thức; `103` thường có `Link`; `100` không cần body hay chỉ dẫn chuyển trang.
-3. **Điều gì diễn ra ngay sau đó?** `100` → gửi tiếp body; `101` → trao đổi dữ liệu bằng giao thức mới; `103` → có thể preload và vẫn chờ response cuối.
-4. **Đâu là kết quả cuối?** `100`/`103` chưa quyết định nghiệp vụ thành công hay thất bại. `101` chốt pha nâng cấp HTTP/1.1, còn kết quả trao đổi tiếp theo thuộc giao thức đã nâng cấp.
+1. **What did the client send first?** `Expect: 100-continue` points to **`100`**; `Upgrade: websocket` points to **`101`**; a page-load request while the server is still rendering HTML may be accompanied by **`103`**.
+2. **What do the response headers contain?** `101` pairs with `Upgrade` and a protocol handshake; `103` typically contains `Link`; `100` needs no body or navigation instructions.
+3. **What happens immediately afterward?** `100` → continue sending the body; `101` → exchange data over the new protocol; `103` → optionally preload while still waiting for the final response.
+4. **What is the final result?** `100`/`103` do not determine business success or failure. `101` concludes the HTTP/1.1 upgrade phase, and subsequent exchange results belong to the upgraded protocol.
 
-Hiểu đúng ba mã này giúp tránh nhầm lẫn giữa **chấp thuận gửi dữ liệu**, **thay đổi giao thức** và **tối ưu chuẩn bị tài nguyên** — ba hành vi có tác động khác nhau đến method, header, body, phiên bản HTTP, kết nối và cách lập trình client–server.
+Understanding these three codes accurately prevents confusing **permission to send data**, **protocol switching**, and **early resource preparation** — three behaviors with distinct effects on methods, headers, bodies, HTTP versions, connections, and client–server programming.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics: Informational 1xx](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.2) và [Expect](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.1): ý nghĩa `100`, `101`, `103` và cơ chế `100-continue`.
-- [RFC 8297 — An HTTP Status Code for Indicating Hints](https://www.rfc-editor.org/rfc/rfc8297.html): mã `103 Early Hints`, header `Link` và hạn chế sử dụng.
-- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html): bắt tay WebSocket qua HTTP/1.1 và khung thông điệp WebSocket.
-- [RFC 8441 — Bootstrapping WebSockets with HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html) và [RFC 9220 — Bootstrapping WebSockets with HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html): WebSocket qua extended CONNECT.
+- [RFC 9110 — HTTP Semantics: Informational 1xx](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.2) and [Expect](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.1): semantics of `100`, `101`, `103` and the `100-continue` mechanism.
+- [RFC 8297 — An HTTP Status Code for Indicating Hints](https://www.rfc-editor.org/rfc/rfc8297.html): the `103 Early Hints` code, `Link` header, and usage constraints.
+- [RFC 6455 — The WebSocket Protocol](https://www.rfc-editor.org/rfc/rfc6455.html): WebSocket handshake over HTTP/1.1 and WebSocket message framing.
+- [RFC 8441 — Bootstrapping WebSockets with HTTP/2](https://www.rfc-editor.org/rfc/rfc8441.html) and [RFC 9220 — Bootstrapping WebSockets with HTTP/3](https://www.rfc-editor.org/rfc/rfc9220.html): WebSocket via extended CONNECT.

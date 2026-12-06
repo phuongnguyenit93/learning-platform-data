@@ -1,92 +1,92 @@
-# Xóa cụm thực hành và kiểm tra tài nguyên hạ tầng còn sót
+# Deleting Practice Clusters and Checking for Leftover Infrastructure Resources
 
-> **Chương:** Thiết lập cụm — **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`.
+> **Chapter:** Cluster Setup — **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`.
 >
-> Kubernetes điều phối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling theo nguyên tắc **trạng thái mong muốn**. Tuy nhiên, khi không còn cần cluster thực hành, xóa các Pod hoặc xóa đối tượng cluster **không đồng nghĩa** toàn bộ hạ tầng liên quan đã biến mất. Bài học này hướng dẫn kết thúc vòng đời cluster một cách có kiểm soát, bảo vệ dữ liệu cần giữ và kiểm tra tài nguyên có thể tiếp tục phát sinh chi phí.
+> Kubernetes orchestrates Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling using the **desired state** principle. However, when a practice cluster is no longer needed, deleting Pods or deleting the cluster object **does not mean** all associated infrastructure has disappeared. This lesson guides ending a cluster lifecycle in a controlled way, protecting data that must be kept, and inspecting resources that can continue incurring costs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **xóa ứng dụng**, **xóa namespace**, **xóa cluster** và **thu hồi tài nguyên hạ tầng**.
-- Lập danh sách tài nguyên mà một cluster thực hành có thể tạo ra: node/VM, disk, load balancer, IP công cộng, NAT, DNS, snapshot, log, secret, registry và tài nguyên mạng.
-- Xác định đúng cluster, context, tài khoản, project, subscription, region và công cụ đã cấp phát cluster trước khi thao tác.
-- Giải thích vì sao nên để **controller còn hoạt động** khi thu hồi các Service/PVC có tài nguyên bên ngoài và vì sao cần chú ý `finalizers` cùng `reclaimPolicy`.
-- Thực hiện quy trình teardown phù hợp cho **kind, minikube, k3d, kubeadm, EKS, GKE, AKS** hoặc cluster do **IaC** quản lý.
-- Kiểm chứng bằng **danh sách tài nguyên trước/sau**, bằng chứng nhà cung cấp và hóa đơn; phân biệt resource thực sự được xóa với resource chỉ không còn nhìn thấy qua `kubectl`.
-- Nhận diện dấu hiệu dọn chưa sạch, khắc phục an toàn và tránh xóa nhầm hạ tầng đang dùng chung.
+- Distinguish **deleting an application**, **deleting a namespace**, **deleting a cluster**, and **reclaiming infrastructure resources**.
+- List resources a practice cluster can create: nodes/VMs, disks, load balancers, public IPs, NATs, DNS, snapshots, logs, secrets, registries, and network resources.
+- Identify the exact cluster, context, account, project, subscription, region, and provisioning tool before taking action.
+- Explain why **controllers should still be running** when reclaiming Services/PVCs backed by external resources and why `finalizers` and `reclaimPolicy` matter.
+- Execute teardown procedures suited for **kind, minikube, k3d, kubeadm, EKS, GKE, AKS**, or **IaC**-managed clusters.
+- Verify using **before/after resource lists**, provider evidence, and billing; distinguish resources truly deleted from resources simply no longer visible via `kubectl`.
+- Recognize signs of incomplete cleanup, remediate safely, and avoid accidentally deleting shared infrastructure.
 
-## 1. Tại sao dọn cluster là một phần của vận hành Kubernetes?
+## 1. Why Is Cluster Cleanup Part of Kubernetes Operations?
 
-Trong một buổi thực hành, bạn có thể tạo một cluster, triển khai Deployment ba replica, Service kiểu LoadBalancer, database có PVC, Ingress và dashboard quan sát. Khi kết thúc, nếu chỉ xóa Deployment:
+In a practice session, you might create a cluster, deploy a three-replica Deployment, a LoadBalancer Service, a database with a PVC, an Ingress, and an observability dashboard. Afterward, if you only delete the Deployment:
 
-- **Service** có thể vẫn yêu cầu load balancer hoặc địa chỉ IP công cộng.
-- **PVC/PV và volume vật lý** có thể vẫn còn dữ liệu và phát sinh phí.
-- **Node VM, node group và control plane** có thể tiếp tục hoạt động.
-- **NAT Gateway, network interface, static IP, DNS, log storage, snapshot** có thể vẫn tồn tại ngoài Kubernetes.
-- Một **controller bên ngoài** hoặc hệ thống IaC/GitOps có thể tạo lại resource vừa bị xóa vì trạng thái mong muốn chưa được cập nhật.
+- The **Service** may still claim a load balancer or public IP address.
+- **PVCs/PVs and physical volumes** may still hold data and incur fees.
+- **Node VMs, node groups, and the control plane** may continue running.
+- **NAT Gateways, network interfaces, static IPs, DNS, log storage, snapshots** may remain outside Kubernetes.
+- An **external controller** or IaC/GitOps system may recreate deleted resources because desired state has not been updated.
 
-Một số cluster local chạy trong container/VM không bị tính phí cloud nhưng vẫn chiếm CPU, RAM, disk, Docker network, image cache hoặc VM disk của máy phát triển. Trong cloud, chi phí có thể đến từ **từng tài nguyên liên quan**, không chỉ từ đối tượng "cluster" trong giao diện quản lý.
+Some local clusters running in containers/VMs incur no cloud charges yet still occupy CPU, RAM, disk, Docker networks, image caches, or VM disks on the development machine. In the cloud, costs can arise from **each related resource**, not just the "cluster" object in the management console.
 
-**Mục tiêu của teardown an toàn:** chỉ xóa **những gì thực sự thuộc buổi thực hành**, hoàn tất vòng đời resource, kiểm chứng kết quả và giữ lại các bằng chứng/backup đã được chỉ định.
+**Goal of safe teardown:** delete only **what truly belongs to the practice session**, complete resource lifecycles, verify results, and retain designated evidence/backups.
 
-### 1.1. Bốn mức "xóa" khác nhau
+### 1.1. Four Distinct Levels of "Deletion"
 
-| Hành động | Phạm vi | Ví dụ | Điều chưa được bảo đảm |
+| Action | Scope | Example | What Is Not Guaranteed |
 | --- | --- | --- | --- |
-| Xóa một workload | Một hoặc vài đối tượng trong cluster | `kubectl delete deployment demo-api` | Service, PVC, node, cluster vẫn có thể còn |
-| Xóa namespace | Các đối tượng namespaced bên trong namespace | `kubectl delete namespace lab-demo` | Cluster-scoped resources, node, cloud disks/IP và resource bên ngoài có thể còn |
-| Xóa cluster | Control plane/node theo cơ chế công cụ cấp phát | `kind delete cluster ...` hoặc thao tác từ cloud/IaC | Network, disk, load balancer, snapshot, DNS, log hoặc resource tạo riêng có thể còn |
-| Thu hồi hạ tầng liên quan | Tài nguyên được cấp phát ngoài API Kubernetes | Cloud LB, volume, NAT, external IP, VM, VPC/VNet, DNS | Phải xác minh **quyền sở hữu**; không được xóa hạ tầng dùng chung |
+| Delete a workload | One or a few objects inside the cluster | `kubectl delete deployment demo-api` | Services, PVCs, nodes, and the cluster may remain |
+| Delete a namespace | Namespaced objects inside that namespace | `kubectl delete namespace lab-demo` | Cluster-scoped resources, nodes, cloud disks/IPs, and external resources may remain |
+| Delete a cluster | Control plane/nodes per provisioning tool | `kind delete cluster ...` or cloud/IaC teardown | Networking, disks, load balancers, snapshots, DNS, logs, or separately created resources may remain |
+| Reclaim related infrastructure | Resources provisioned outside the Kubernetes API | Cloud LB, volumes, NAT, external IPs, VMs, VPC/VNet, DNS | Must verify **ownership**; never delete shared infrastructure |
 
-**Không dùng `kubectl delete all --all -A` như cách "xóa sạch cluster".** `all` không bao gồm mọi resource type (PVC, Secret, CRD...), và `-A` có thể tác động đến workload hệ thống hoặc namespace của người khác. Đây cũng không phải cơ chế thu hồi tất cả tài nguyên cloud.
+**Do not use `kubectl delete all --all -A` as a way to "wipe a cluster clean."** `all` excludes many resource types (PVCs, Secrets, CRDs, etc.), and `-A` can affect system workloads or others' namespaces. Nor does it reclaim all cloud resources.
 
-### 1.2. Sơ đồ trách nhiệm
+### 1.2. Responsibility Diagram
 
 ~~~mermaid
 flowchart TB
-    A["Người học tạo cluster thực hành"] --> K["Kubernetes API: Deployment, Service, PVC, Ingress"]
-    A --> I["Công cụ cấp phát: kind / minikube / cloud / IaC"]
+    A["Learner creates practice cluster"] --> K["Kubernetes API: Deployment, Service, PVC, Ingress"]
+    A --> I["Provisioning tool: kind / minikube / cloud / IaC"]
     K --> C["Controllers & CSI & cloud integration"]
-    C --> R["LB, volume, IP, DNS, network resources"]
-    I --> N["Control plane, node VM/containers, VPC/VNet"]
-    D["Teardown có kiểm soát"] --> K
+    C --> R["LB, volumes, IPs, DNS, network resources"]
+    I --> N["Control plane, node VMs/containers, VPC/VNet"]
+    D["Controlled teardown"] --> K
     D --> I
-    D --> V["Kiểm tra R và N không còn tài nguyên mồ côi"]
+    D --> V["Verify R and N leave no orphaned resources"]
 ~~~
 
-Một tài nguyên cloud có thể được quản lý bởi Kubernetes controller, do Terraform cấp phát, do người dùng tạo thủ công hoặc là resource dùng chung. **Quyền sở hữu** quyết định phương án xóa, không phải việc tên tài nguyên trông giống tên cluster.
+A cloud resource may be managed by a Kubernetes controller, provisioned by Terraform, created manually by a user, or shared. **Ownership** dictates how it is deleted, not whether a resource name looks similar to the cluster name.
 
-## 2. Nguyên tắc: nhận diện phạm vi trước khi xóa
+## 2. Principle: Identify Scope Before Deleting
 
-Xóa cluster là thay đổi có thể **khó hoặc không thể đảo ngược**. Đừng chạy lệnh xóa chỉ dựa trên terminal đang mở hoặc context mặc định.
+Deleting a cluster is a change that can be **hard or impossible to reverse**. Never run deletion commands based solely on an open terminal or default context.
 
-### 2.1. Sáu thông tin cần xác định
+### 2.1. Six Details to Identify
 
-1. **Tên và ID cluster:** tên hiển thị có thể trùng giữa môi trường hoặc region; với cloud cần thêm định danh chính xác.
-2. **Kubernetes context và API endpoint:** `kubectl` hiện trỏ tới đâu? Có thể context cũ vẫn tồn tại sau khi cluster trước đã bị xóa.
-3. **Phạm vi cloud:** account/project/subscription, resource group, region/zone và quyền truy cập thực tế.
-4. **Công cụ tạo cluster:** kind, minikube, k3d, kubeadm, cloud console/CLI, eksctl, Terraform, Pulumi, Helm hoặc công cụ tự động nội bộ.
-5. **Tài nguyên sở hữu riêng hay dùng chung:** VPC/VNet, subnet, DNS zone, registry, object storage, IAM identity và logging có thể phục vụ nhiều hệ thống.
-6. **Dữ liệu cần giữ:** volume database, backup, snapshot, báo cáo, log, manifest, trạng thái IaC và thông tin cần cho đối soát.
+1. **Cluster name and ID:** display names can collide across environments or regions; cloud requires exact identifiers.
+2. **Kubernetes context and API endpoint:** where does `kubectl` currently point? Stale contexts can linger after an earlier cluster was deleted.
+3. **Cloud scope:** account/project/subscription, resource group, region/zone, and effective permissions.
+4. **Cluster creation tool:** kind, minikube, k3d, kubeadm, cloud console/CLI, eksctl, Terraform, Pulumi, Helm, or internal automation.
+5. **Dedicated vs. shared resources:** VPC/VNet, subnets, DNS zones, registries, object storage, IAM identities, and logging may serve multiple systems.
+6. **Data to retain:** database volumes, backups, snapshots, reports, logs, manifests, IaC state, and items needed for reconciliation.
 
-**Ví dụ tình huống:** Bạn đặt tên `demo` cho cluster kind trên laptop và cũng có cluster `demo` trên cloud. Lệnh `kubectl delete namespace demo` sẽ tác động lên **context đang chọn**, không phải "cluster demo" mà bạn đang tưởng tượng. Các công cụ cloud lại yêu cầu **account + region/project**, có phạm vi độc lập với kubeconfig.
+**Example scenario:** You name a local kind cluster `demo` on your laptop and also have a cloud cluster named `demo`. `kubectl delete namespace demo` acts on the **selected context**, not the "demo cluster" you have in mind. Cloud CLIs meanwhile require **account + region/project**, scoped independently of kubeconfig.
 
-### 2.2. Kiểm tra chỉ đọc trước khi thao tác
+### 2.2. Read-Only Checks Before Acting
 
 ~~~bash
-# Xem context và cluster của kubectl đang được chọn.
+# View currently selected kubectl context and cluster.
 kubectl config current-context
 kubectl config get-contexts
 kubectl cluster-info
 
-# Ví dụ: dùng CONTEXT đã kiểm chứng thay vì phụ thuộc context mặc định.
-CTX="kind-lab-k8s"  # THAY bằng context đúng của cluster thực hành
+# Example: use a verified CONTEXT instead of relying on the default context.
+CTX="kind-lab-k8s"  # REPLACE with your practice cluster's exact context
 kubectl --context "$CTX" cluster-info
 kubectl --context "$CTX" get nodes -o wide
 kubectl --context "$CTX" get namespaces
 
-# Tài nguyên cấp cluster và namespaced.
+# Cluster-scoped and namespaced resources.
 kubectl --context "$CTX" get deploy,statefulset,daemonset,job,cronjob,pod -A
 kubectl --context "$CTX" get svc,ingress -A -o wide
 kubectl --context "$CTX" get pvc -A
@@ -94,55 +94,55 @@ kubectl --context "$CTX" get pv
 kubectl --context "$CTX" get storageclass
 ~~~
 
-Đây là lệnh **quan sát**. Không nhất thiết mọi loại API đều được cài trên mọi cluster; nếu một loại resource không có hoặc CLI báo `the server doesn't have a resource type`, hãy kiểm tra API hiện có. Khi xem output, cần lưu ý namespace hệ thống như `kube-system` cũng thuộc cluster và không mặc nhiên là tài nguyên của bài lab.
+These are **read-only** commands. Not every API type exists on every cluster; if a resource type is absent or the CLI reports `the server doesn't have a resource type`, check available APIs. When reviewing output, remember system namespaces like `kube-system` belong to the cluster and are not automatically just lab objects.
 
-Đối với cloud, hãy xác nhận riêng **người dùng/account đăng nhập**, project/subscription, region/zone và cluster ID qua công cụ nhà cung cấp. **Tên context không phải bằng chứng duy nhất** để kết luận đang ở đúng môi trường.
+For cloud environments, separately verify the **logged-in user/account**, project/subscription, region/zone, and cluster ID via provider tools. **Context name alone is not sufficient proof** that you are in the right environment.
 
-### 2.3. Rào chắn trước lệnh xóa
+### 2.3. Guardrails Before Destructive Commands
 
-Một mẫu kiểm tra đơn giản khi viết script Bash:
+A simple verification pattern when writing a Bash script:
 
 ~~~bash
-# Các giá trị mẫu, phải được thay bằng giá trị đã xác minh thực tế.
+# Sample values; must be replaced with verified real values.
 EXPECTED_CONTEXT="kind-lab-k8s"
 CTX="$(kubectl config current-context)"
 
 if [ "$CTX" != "$EXPECTED_CONTEXT" ]; then
-  echo "STOP: Sai Kubernetes context. Hien tai: $CTX" >&2
+  echo "STOP: Wrong Kubernetes context. Current: $CTX" >&2
   exit 1
 fi
 
 kubectl --context "$CTX" cluster-info
 kubectl --context "$CTX" get nodes -o wide
 
-# Các lệnh destructive chỉ được đưa vào runbook sau khi
-# xác minh thêm định danh cluster, môi trường và quyền sở hữu.
+# Destructive commands should only be added to a runbook after
+# additionally verifying cluster ID, environment, and ownership.
 ~~~
 
-Đoạn kiểm tra này **chỉ là một lớp bảo vệ**. Nó không kiểm tra cloud account, tên cluster thật, thời gian tồn tại của context hoặc việc hạ tầng đang được người khác sử dụng.
+This check is **only one safeguard layer**. It does not check the cloud account, real cluster name, context age, or whether someone else is using the infrastructure.
 
-## 3. Lập danh sách tài nguyên trước teardown
+## 3. Inventorying Resources Before Teardown
 
-Trước khi xóa, hãy ghi lại **baseline**. Không cần xuất mọi Secret hoặc toàn bộ dữ liệu nhạy cảm ra file log. Tập trung vào ID, loại, namespace, nhãn, chủ sở hữu và trạng thái của resource.
+Before deleting, record a **baseline**. You do not need to dump Secrets or sensitive data into logs. Focus on resource IDs, types, namespaces, labels, owners, and status.
 
-### 3.1. Bảng kiểm kê tối thiểu
+### 3.1. Minimal Inventory Table
 
-| Nhóm | Tài nguyên thường gặp | Vì sao phải kiểm tra? |
+| Group | Common Resources | Why Check? |
 | --- | --- | --- |
-| **Workloads** | Deployment, StatefulSet, DaemonSet, Job, CronJob, Pod | Xác định những đối tượng người học đã tạo; tránh xóa ứng dụng người khác |
-| **Networking trong cluster** | Service, Ingress, Gateway, EndpointSlice, NetworkPolicy | Service/Ingress/Gateway controller có thể tạo LB, IP, rule, target group bên ngoài |
-| **Storage trong cluster** | PVC, PV, StorageClass, VolumeSnapshot nếu API có cài | Dữ liệu cần backup; chính sách reclaim quyết định vòng đời disk |
-| **Cluster-level** | CRD, ClusterRole, ClusterRoleBinding, admission webhooks | Có thể do add-on tạo; nhiều tài nguyên không thuộc namespace |
-| **Compute** | Node VM, node pool/group, autoscaling group | Có thể tiếp tục tính phí sau khi xóa Pod |
-| **Networking ngoài cluster** | VPC/VNet, subnet, NAT gateway, route table, firewall, public/static IP, network interface | Một số resource tồn tại độc lập hoặc được dùng chung |
-| **Load balancing** | L4 LB, L7 LB, forwarding rule, listener, target/backend group | Có thể được controller quản lý, có chi phí và dependency |
-| **Persistent storage** | Block disk, file share, snapshot, backup | Disk rời vẫn tính phí; snapshot có thể là dữ liệu cần giữ |
-| **Dịch vụ kèm theo** | Log workspace, metrics, registry, DNS zone/record, object storage | Xóa cluster có thể không xóa các dịch vụ này |
-| **Tài nguyên quản trị** | Kubeconfig context, CI secrets/credentials, IaC state, GitOps app | Tránh cấu hình trỏ tới cluster không còn tồn tại hoặc tái tạo cluster ngoài ý muốn |
+| **Workloads** | Deployment, StatefulSet, DaemonSet, Job, CronJob, Pod | Identify objects the learner created; avoid deleting others' apps |
+| **In-cluster networking** | Service, Ingress, Gateway, EndpointSlice, NetworkPolicy | Service/Ingress/Gateway controllers may provision external LBs, IPs, rules, target groups |
+| **In-cluster storage** | PVC, PV, StorageClass, VolumeSnapshot if API installed | Data needing backup; reclaim policy governs disk lifecycle |
+| **Cluster-level** | CRDs, ClusterRoles, ClusterRoleBindings, admission webhooks | May be created by add-ons; many resources are non-namespaced |
+| **Compute** | Node VMs, node pools/groups, autoscaling groups | Can keep billing after Pods are deleted |
+| **External networking** | VPC/VNet, subnets, NAT gateways, route tables, firewalls, public/static IPs, NICs | Some resources exist independently or are shared |
+| **Load balancing** | L4 LB, L7 LB, forwarding rules, listeners, target/backend groups | May be controller-managed with cost and dependencies |
+| **Persistent storage** | Block disks, file shares, snapshots, backups | Unattached disks still cost money; snapshots may hold required data |
+| **Accompanying services** | Log workspaces, metrics, registries, DNS zones/records, object storage | Deleting the cluster may not delete these services |
+| **Administrative resources** | Kubeconfig contexts, CI secrets/credentials, IaC state, GitOps apps | Avoid dangling configs pointing to dead clusters or unintended re-creation |
 
-### 3.2. Xác định tài nguyên do Kubernetes tạo
+### 3.2. Identifying Kubernetes-Created Resources
 
-Ví dụ, Service `type: LoadBalancer` có thể làm cloud controller tạo load balancer. Ingress controller có thể tạo HTTP(S) load balancer, certificate binding hoặc DNS record thông qua tích hợp. PVC có thể khiến CSI provisioner tạo block disk.
+For example, a `type: LoadBalancer` Service can cause a cloud controller to create a load balancer. An Ingress controller can create an HTTP(S) load balancer, certificate binding, or DNS record via integrations. A PVC can cause a CSI provisioner to create a block disk.
 
 ~~~bash
 kubectl --context "$CTX" get svc -A -o wide
@@ -150,124 +150,124 @@ kubectl --context "$CTX" get ingress -A
 kubectl --context "$CTX" get pv -o wide
 kubectl --context "$CTX" get pvc -A
 
-# Xem chính sách thu hồi volume.
+# Inspect volume reclaim policies.
 kubectl --context "$CTX" get pv -o custom-columns=NAME:.metadata.name,RECLAIM:.spec.persistentVolumeReclaimPolicy,CLAIM:.spec.claimRef.name,STATUS:.status.phase
 
-# Nếu API VolumeSnapshot đã cài, có thể kiểm tra:
+# If the VolumeSnapshot API is installed, you can inspect:
 kubectl --context "$CTX" get volumesnapshots.snapshot.storage.k8s.io -A
 ~~~
 
-Lệnh cuối **có thể báo resource không tồn tại** nếu cluster không cài VolumeSnapshot CRD; đó không phải lỗi teardown. **Không tự sửa reclaim policy hoặc xóa PVC trong quá trình kiểm kê**. Việc xóa một PVC có thể kéo theo xóa volume thật nếu PV có chính sách `Delete` và driver/controller còn hoạt động.
+The last command **may report the resource does not exist** if the cluster lacks VolumeSnapshot CRDs; that is not a teardown error. **Never alter reclaim policies or delete PVCs during inventory**. Deleting a PVC can trigger deletion of the real volume if the PV uses policy `Delete` and the driver/controller is running.
 
-### 3.3. Ghi nhận ID để so sánh sau xóa
+### 3.3. Recording IDs for Post-Deletion Comparison
 
-Trong cloud, chỉ nhìn tên "lab" có thể bỏ sót resource do controller đặt tên tự động. Nên ghi nhận **resource ID/ARN**, tag/label sở hữu, UID cluster, thời gian tạo, region/zone và mối liên kết:
+In the cloud, looking only for the name "lab" can miss resources auto-named by controllers. Record **resource IDs/ARNs**, ownership tags/labels, cluster UID, creation timestamps, region/zone, and relationships:
 
 ~~~text
-Buổi thực hành: k8s-lab-2026-11
+Practice session: k8s-lab-2026-11
   Cluster: <cluster-id> / <region> / <account-or-project>
   Node pool: <node-pool-id>
   Load balancer: <lb-id>
   Public IP: <ip-id>
   Persistent disk: <volume-id>
-  Snapshot cần giữ: <snapshot-id>
-  VPC/subnet: <network-id> (riêng hay shared?)
-  DNS record: <record-id> (được tạo bởi ai?)
-  IaC state: <workspace>/<stack> (nếu có)
+  Snapshot to retain: <snapshot-id>
+  VPC/subnet: <network-id> (dedicated or shared?)
+  DNS record: <record-id> (created by whom?)
+  IaC state: <workspace>/<stack> (if any)
 ~~~
 
-Đây là **mẫu ghi chép**, không phải một file cấu hình Kubernetes. Khi hoàn tất, so sánh từng ID ở cùng account/project và region; không xóa resource chỉ vì tên gần giống nếu không chứng minh được quyền sở hữu.
+This is a **record template**, not a Kubernetes configuration file. Afterward, compare each ID in the same account/project and region; never delete a resource solely because its name looks similar if ownership is unproven.
 
-## 4. Quy trình teardown an toàn theo trạng thái mong muốn
+## 4. Safe Desired-State Teardown Workflow
 
-Không có một lệnh xóa áp dụng an toàn cho mọi loại cluster. Tuy nhiên trình tự logic có thể thống nhất:
+No single deletion command works safely for every cluster type. However, the logical sequence can be standardized:
 
 ~~~mermaid
 flowchart TD
-    A["Xác minh môi trường, chủ sở hữu, phạm vi"] --> B["Kiểm kê + xác nhận backup/dữ liệu cần giữ"]
-    B --> C["Tắt nguồn tái tạo: GitOps, CI, scheduler, autoscaler nếu phù hợp"]
-    C --> D["Thu hồi workload và resource bên ngoài khi controllers còn hoạt động"]
-    D --> E{"Finalizer/CSI/LB đã hoàn tất cleanup?"}
-    E -->|Chưa| F["Chẩn đoán controller, quyền, cloud API và dependency"]
+    A["Verify environment, owner, scope"] --> B["Inventory + confirm backups/data to keep"]
+    B --> C["Disable recreation sources: GitOps, CI, schedulers, autoscalers if appropriate"]
+    C --> D["Reclaim workloads and external resources while controllers remain active"]
+    D --> E{"Finalizers/CSI/LB finished cleanup?"}
+    E -->|No| F["Diagnose controller, permissions, cloud API, and dependencies"]
     F --> E
-    E -->|Rồi| G["Xóa cluster bằng công cụ đã cấp phát/IaC"]
-    G --> H["Kiểm tra cloud resources, local VM/container và IaC state"]
-    H --> I{"Còn tài nguyên do lab sở hữu?"}
-    I -->|Có| J["Đối chiếu ID, thu hồi đúng công cụ và xác minh lại"]
+    E -->|Yes| G["Delete cluster via provisioning tool/IaC"]
+    G --> H["Inspect cloud resources, local VMs/containers, and IaC state"]
+    H --> I{"Any lab-owned resources remaining?"}
+    I -->|Yes| J["Match IDs, reclaim with right tool, and re-verify"]
     J --> H
-    I -->|Không| K["Ghi bằng chứng, đóng lab và theo dõi billing"]
+    I -->|No| K["Record evidence, close lab, and monitor billing"]
 ~~~
 
-### Bước 1 — Xác nhận có thể xóa
+### Step 1 — Confirm Deletion Is Safe
 
-Kiểm tra cluster đúng là **thực hành**, không còn người dùng/workload phụ thuộc, dữ liệu cần giữ đã có backup phù hợp, và việc xóa không vi phạm lịch sử dụng. Nếu có hệ thống khác dùng chung VPC, DNS zone, container registry hoặc image, hãy đánh dấu chúng là **shared — giữ nguyên**.
+Confirm the cluster truly is a **practice** cluster, no users/workloads depend on it, required data has proper backups, and deletion violates no usage schedules. If other systems share the VPC, DNS zone, container registry, or images, mark them **shared — keep intact**.
 
-### Bước 2 — Xác định nguồn cấu hình đang tái tạo tài nguyên
+### Step 2 — Identify Configuration Sources That Recreate Resources
 
-GitOps (Argo CD/Flux), CI/CD pipeline, Terraform/Pulumi, Helm controller, Cluster API hoặc công cụ nội bộ có thể **reconcile** tài nguyên đã xóa. Cần điều chỉnh/loại bỏ khai báo mong muốn hoặc tắt lịch tạo lại **đúng phạm vi lab** trước khi thu hồi, theo quy trình của công cụ sở hữu.
+GitOps (Argo CD/Flux), CI/CD pipelines, Terraform/Pulumi, Helm controllers, Cluster API, or internal tools can **reconcile** deleted resources back into existence. Update/remove desired declarations or disable recreation schedules **within the lab's exact scope** before reclaiming, following the owning tool's workflow.
 
-Ví dụ, nếu Terraform tạo cluster và một GitOps controller liên tục cài lại Ingress, việc tự tay xóa Ingress nhiều lần sẽ không giải quyết nguồn tái tạo. Tuy nhiên, **không xóa GitOps controller đang quản lý cả production** để dọn một cluster lab.
+For instance, if Terraform created the cluster and a GitOps controller keeps reinstalling an Ingress, manually deleting the Ingress repeatedly will not stop the source of reconciliation. However, **never disable a GitOps controller managing production too** just to clean up one lab cluster.
 
-### Bước 3 — Bảo vệ dữ liệu và đường truy cập
+### Step 3 — Protect Data and Access Paths
 
-Đối với database/PVC, xác định dữ liệu nào thật sự cần giữ và thử khả năng restore nếu yêu cầu bài lab. Có thể cần:
+For databases/PVCs, identify what data genuinely needs preserving and test restore capability if required by the lab. You may need:
 
-- Backup ứng dụng nhất quán (ví dụ database dump hoặc snapshot được phối hợp với ứng dụng).
-- Snapshot/backup volume theo chính sách lưu trữ; ghi nhận chính xác volume ID.
-- Xuất artifact cần giữ sang object storage và xác nhận có thể đọc.
-- Lưu các manifest **không chứa Secret ở dạng rõ**, ID cấu hình và logs/sự kiện đủ phục vụ hậu kiểm.
-- Gỡ DNS record/điểm vào công khai **thuộc lab** khi không còn phục vụ traffic; tránh làm gián đoạn tên miền dùng chung.
+- Application-consistent backups (e.g., database dumps or application-coordinated snapshots).
+- Volume snapshots/backups per retention policy; record exact volume IDs.
+- Exporting artifacts to keep into object storage and verifying readability.
+- Saving manifests **without plaintext Secrets**, config IDs, and logs/events sufficient for post-mortem audits.
+- Removing public DNS records/entrypoints **belonging to the lab** once traffic stops; avoid disrupting shared domains.
 
-**Snapshot đĩa tại thời điểm bất kỳ không luôn tương đương backup ứng dụng nhất quán.** Với database, cần hiểu transaction log, flush/quiesce hoặc cơ chế backup của phần mềm.
+**Point-in-time disk snapshots are not always equivalent to application-consistent backups.** For databases, understand transaction logs, flush/quiesce, or software-native backup mechanisms.
 
-### Bước 4 — Thu hồi tài nguyên Kubernetes khi controller còn khả dụng
+### Step 4 — Reclaim Kubernetes Resources While Controllers Are Still Available
 
-Nếu Service `LoadBalancer`, Ingress controller hoặc CSI provisioner đã tạo tài nguyên ngoài cluster, thường nên để chúng có cơ hội **xử lý yêu cầu xóa** trước khi phá control plane. Tùy công cụ cấp phát, việc `destroy` toàn bộ bằng IaC đã có trình tự phụ thuộc riêng; ưu tiên quy trình chính thức của công cụ đó.
+If `LoadBalancer` Services, Ingress controllers, or CSI provisioners created external resources, usually give them a chance to **process deletion requests** before destroying the control plane. Depending on the provisioning tool, a full IaC `destroy` already encodes dependency order; prefer that tool's official workflow.
 
-Với resource thuộc namespace lab (đã kiểm chứng):
+For resources inside a verified lab namespace:
 
 ~~~bash
-LAB_NS="lab-demo" # THAY bằng namespace riêng của bài thực hành
+LAB_NS="lab-demo" # REPLACE with your dedicated practice namespace
 
-# Chỉ quan sát những gì sẽ bị ảnh hưởng:
+# Observe only what will be affected:
 kubectl --context "$CTX" get all -n "$LAB_NS"
 kubectl --context "$CTX" get svc,ingress,pvc,secret,configmap -n "$LAB_NS"
 
-# Chỉ khi namespace này thuộc lab và dữ liệu đã được xử lý:
+# Only when this namespace belongs to the lab and data is handled:
 # kubectl --context "$CTX" delete namespace "$LAB_NS"
 
-# Theo dõi đến khi namespace không còn; không nên cắt ngang controller
-# ngay khi lệnh delete vừa trả về.
+# Watch until the namespace disappears; do not interrupt controllers
+# right as the delete command returns.
 # kubectl --context "$CTX" get namespace "$LAB_NS" -w
 ~~~
 
-Lưu ý:
+Notes:
 
-- `kubectl get all` **không liệt kê tất cả resource**; vì thế cần kiểm tra thêm loại resource và CRD liên quan.
-- Xóa namespace có thể làm xóa các PVC trong namespace, tác động tới volume theo `reclaimPolicy`.
-- Resource cluster-scoped như PV/CRD/ClusterRole không bị xóa chỉ vì namespace biến mất.
-- Một số bộ điều khiển triển khai cloud resources bằng đối tượng có finalizer. Nếu xóa cluster **trước** khi chúng xử lý được cleanup, resource bên ngoài có thể còn sót.
-- Không cần xóa thủ công mọi resource hệ thống của cluster nếu **công cụ hủy cluster** có quy trình thu hồi riêng; đừng tháo từng thành phần control plane trước khi hoàn tất cleanup cần controller.
+- `kubectl get all` **does not list every resource**; check additional resource types and relevant CRDs.
+- Deleting a namespace can delete PVCs inside it, affecting volumes according to `reclaimPolicy`.
+- Cluster-scoped resources such as PVs/CRDs/ClusterRoles are not deleted merely because a namespace disappears.
+- Some controllers manage cloud resources via objects carrying finalizers. Deleting the cluster **before** they finish cleanup can leave external resources behind.
+- You do not need to manually delete every cluster system resource if the **cluster teardown tool** has its own cleanup flow; avoid dismantling control-plane components before controller-dependent cleanup finishes.
 
-### Bước 5 — Xóa cluster bằng **cùng hệ thống đã tạo**
+### Step 5 — Delete the Cluster Using the **Same System That Created It**
 
-Đối với cluster **local**, dùng công cụ local tương ứng. Đối với **cluster cloud**, dùng đúng provider/CLI và xác minh account/region. Đối với **IaC**, để IaC quản lý quá trình hủy và cập nhật state. Phần 5, 6 và 7 đưa ra ví dụ.
+For **local** clusters, use the corresponding local tool. For **cloud** clusters, use the right provider/CLI and verify account/region. For **IaC**, let IaC manage destruction and state updates. Sections 5, 6, and 7 give examples.
 
-### Bước 6 — Kiểm tra resource và chi phí còn sót
+### Step 6 — Check for Leftover Resources and Charges
 
-Sau khi cluster biến mất, `kubectl` thường không còn kết nối được nên **không thể dùng `kubectl get all` làm bằng chứng tất cả cloud resources đã bị xóa**. Kiểm tra bằng API/console của nhà cung cấp, resource inventory, state IaC và hóa đơn. Đối chiếu với baseline ở Bước 3.
+Once the cluster is gone, `kubectl` usually can no longer connect, so **you cannot use `kubectl get all` as proof all cloud resources were deleted**. Check via the provider's API/console, resource inventory, IaC state, and billing. Compare against your Step 3 baseline.
 
-### Bước 7 — Đóng vòng đời
+### Step 7 — Close the Lifecycle
 
-Ghi: ai thực hiện, thời điểm, cluster/account/region, những resource đã thu hồi, những resource **cố ý giữ lại**, kết quả xác minh cuối cùng và bất kỳ khoản chi phí chờ đối soát. Nếu có cơ chế quản lý chi phí, tiếp tục kiểm tra chi phí sau kỳ cập nhật dữ liệu billing.
+Record: who executed it, timestamp, cluster/account/region, resources reclaimed, resources **intentionally retained**, final verification results, and any charges pending reconciliation. If cost management tools exist, verify costs again after billing data updates.
 
-## 5. Xóa cluster thực hành trên máy local
+## 5. Deleting Practice Clusters on a Local Machine
 
-Ba công cụ phổ biến để học Kubernetes có cơ chế riêng. Các lệnh bên dưới **chỉ là ví dụ vận hành có điều kiện**; không chạy trước khi xác nhận tên/profile và dữ liệu cần giữ.
+Three popular tools for learning Kubernetes each have their own mechanisms. Commands below are **conditional operational examples only**; never run them before verifying names/profiles and data to keep.
 
 ### 5.1. kind (Kubernetes IN Docker)
 
-**kind** chạy các node Kubernetes như container Docker. Kiểm tra:
+**kind** runs Kubernetes nodes as Docker containers. Inspect:
 
 ~~~bash
 kind get clusters
@@ -276,37 +276,37 @@ docker network ls
 docker volume ls
 ~~~
 
-Sau khi xác nhận cluster cần xóa thực sự có tên `lab-k8s`:
+After confirming the cluster to delete is indeed named `lab-k8s`:
 
 ~~~bash
-CLUSTER="lab-k8s"  # tên trả về bởi kind get clusters
+CLUSTER="lab-k8s"  # name returned by kind get clusters
 kind delete cluster --name "$CLUSTER"
 
-# Xác minh tên không còn trong danh sách:
+# Confirm name no longer appears in the list:
 kind get clusters
 ~~~
 
-Các node container và mạng do kind quản lý thường được dọn theo cơ chế của kind. Tuy nhiên **bind mount ngoài cluster, image Docker đã tải, volume được tạo bên ngoài kind, registry container riêng** hoặc artifact host vẫn có thể còn. Hãy kiểm tra ID/label của các đối tượng đó trước khi dọn; **không chạy `docker system prune --all --volumes`** nếu máy có dữ liệu/container khác.
+Node containers and networks managed by kind are typically cleaned up by kind. However, **external bind mounts, pulled Docker images, volumes created outside kind, separate registry containers**, or host artifacts may remain. Check IDs/labels of those objects before cleaning up; **never run `docker system prune --all --volumes`** if the machine holds other projects' data/containers.
 
 ### 5.2. minikube
 
-minikube có **profile** và driver (Docker, VM, v.v.). Kiểm tra:
+minikube uses **profiles** and drivers (Docker, VM, etc.). Inspect:
 
 ~~~bash
 minikube profile list
 minikube status --profile lab-k8s
 ~~~
 
-Nếu profile `lab-k8s` là của bạn và có thể hủy:
+If profile `lab-k8s` is yours and safe to destroy:
 
 ~~~bash
 minikube delete --profile lab-k8s
 minikube profile list
 ~~~
 
-Không dùng `minikube delete --all` nếu bạn chỉ muốn dọn **một profile**. Sau khi xóa, tùy driver có thể vẫn còn cache image, VM disks, local storage, dữ liệu mount từ host hoặc cấu hình riêng; kiểm tra qua công cụ driver và danh sách file/volume của host. Không xóa directory có dữ liệu nếu chưa xác định đó là của lab.
+Do not use `minikube delete --all` when you only want to clean up **one profile**. After deletion, depending on the driver, image caches, VM disks, local storage, host-mounted data, or separate configs may remain; inspect via the driver tool and host file/volume lists. Do not delete directories containing data until confirmed to belong to the lab.
 
-### 5.3. k3d (k3s trong Docker)
+### 5.3. k3d (k3s in Docker)
 
 ~~~bash
 k3d cluster list
@@ -315,214 +315,214 @@ docker network ls
 docker volume ls
 ~~~
 
-Sau khi xác nhận cluster `lab-k8s`:
+After confirming cluster `lab-k8s`:
 
 ~~~bash
 k3d cluster delete lab-k8s
 k3d cluster list
 ~~~
 
-Các tài nguyên liên quan tới **registry k3d tạo riêng, volume bên ngoài hoặc mount bind từ host** có thể có vòng đời độc lập, tùy cách tạo cluster. Đừng suy luận mọi Docker volume có chữ "lab" đều có thể xóa an toàn.
+Resources tied to **k3d-created separate registries, external volumes, or host bind mounts** may have independent lifecycles depending on how the cluster was created. Do not assume any Docker volume containing the word "lab" is safe to delete.
 
-### 5.4. kubeadm hoặc k3s cài trực tiếp trên VM
+### 5.4. kubeadm or k3s Installed Directly on VMs
 
-Cluster tạo bằng **kubeadm** có trách nhiệm lifecycle khác kind/minikube. `kubeadm reset` hỗ trợ đảo ngược một phần thiết lập kubeadm trên **node**, nhưng **không tự dọn toàn bộ**:
+Clusters built with **kubeadm** have a different lifecycle responsibility from kind/minikube. `kubeadm reset` helps revert part of kubeadm's setup on a **node**, yet **does not automatically clean up everything**:
 
-- Hạ tầng VM, network, security group/firewall, LB, DNS hoặc volume cloud bên ngoài.
-- Mọi cấu hình CNI, iptables/IPVS/nftables, host firewall và mount theo cách mọi môi trường đều giống nhau.
-- Dữ liệu, backup hoặc container runtime configuration do quản trị viên tạo riêng.
+- VM infrastructure, networking, security groups/firewalls, LBs, DNS, or external cloud volumes.
+- Every CNI config, iptables/IPVS/nftables rules, host firewalls, and mounts identically across all environments.
+- Data, backups, or container runtime configurations created separately by administrators.
 
-Ví dụ **chỉ để minh họa** trên **node thực sự thuộc cluster lab**, sau khi đã thực hiện quy trình loại bỏ node/workload và bảo vệ dữ liệu:
+Example **for illustration only** on a **node verified to belong to the lab cluster**, after removing the node/workloads and protecting data:
 
 ~~~bash
-# Chỉ chạy trên host/node lab đã được xác minh, với tài khoản có quyền:
+# Run ONLY on a verified lab host/node, with an authorized account:
 # sudo kubeadm reset --force
 ~~~
 
-Không chạy lệnh này trên VM dùng chung hoặc trên node production. Với **k3s cài trực tiếp**, có uninstall script đi kèm bản cài đặt, nhưng vị trí và tác động khác nhau theo môi trường; nó có thể xóa dữ liệu cluster local. Cần xem hướng dẫn đúng bản cài và kiểm tra dữ liệu trước khi chạy. Sau cùng, **VM/đĩa/network** vẫn phải thu hồi bằng công cụ hạ tầng đã cấp phát.
+Never run this on shared VMs or production nodes. For **directly installed k3s**, an uninstall script accompanies the installation, though location and impact vary by environment; it can delete local cluster data. Consult the guide for your exact install and check data before running. Finally, **VMs/disks/networks** must still be reclaimed using the infrastructure tool that provisioned them.
 
-## 6. Xóa cluster managed Kubernetes trên cloud
+## 6. Deleting Managed Kubernetes Clusters on the Cloud
 
-Với cloud, việc xóa một cluster thường phải phối hợp **Kubernetes resources**, **node pools/VM**, **control plane** và **tài nguyên cloud do add-on tạo**. Thứ tự và mức độ tự động xóa khác nhau theo provider và công cụ cấp phát.
+On the cloud, deleting a cluster usually coordinates **Kubernetes resources**, **node pools/VMs**, the **control plane**, and **cloud resources created by add-ons**. Order and degree of automatic cleanup vary by provider and provisioning tool.
 
-**Nguyên tắc xuyên suốt:** dùng **công cụ/stack đã cấp phát** và kiểm tra account/project/subscription + vùng. Các ví dụ ở đây không thực thi; chỉ nên dùng sau khi đã kiểm tra CLI và tài liệu phiên bản đang sử dụng.
+**Overarching principle:** use the **provisioning tool/stack that created it** and verify account/project/subscription + region. Examples here are non-executing; use them only after checking CLI versions and documentation for your environment.
 
 ### 6.1. Amazon EKS
 
-Một EKS lab có thể gắn với:
+An EKS lab may be tied to:
 
-- EKS control plane và node groups/EC2/Auto Scaling Group.
-- Load Balancer/target group do Service, Ingress hoặc controller tạo.
-- EBS volume, EFS filesystem/mount targets, EBS snapshots.
-- VPC, subnet, route table, NAT gateway, internet gateway, ENI, Elastic IP.
-- CloudWatch log group/metrics, IAM role/policy, security group, Route 53 records.
+- EKS control plane and node groups/EC2/Auto Scaling Groups.
+- Load Balancers/target groups created by Services, Ingresses, or controllers.
+- EBS volumes, EFS filesystems/mount targets, EBS snapshots.
+- VPC, subnets, route tables, NAT gateways, internet gateways, ENIs, Elastic IPs.
+- CloudWatch log groups/metrics, IAM roles/policies, security groups, Route 53 records.
 
-Tài nguyên nào được xóa tự động phụ thuộc **ai tạo nó** và cách sở hữu. Một cluster EKS do `eksctl` tạo nên ưu tiên quy trình của `eksctl`; cluster do Terraform tạo nên thu hồi bằng Terraform phù hợp.
+Which resources get deleted automatically depends on **what created them** and ownership. For an EKS cluster created with `eksctl`, prefer the `eksctl` workflow; for one created with Terraform, reclaim with Terraform appropriately.
 
 ~~~bash
-# Xác minh đúng AWS identity, region và cluster trước khi hủy.
+# Verify exact AWS identity, region, and cluster before destroying.
 aws sts get-caller-identity
 aws eks list-clusters --region "$REGION"
 aws eks describe-cluster --name "$CLUSTER" --region "$REGION"
 
-# Ví dụ chỉ khi cluster do eksctl quản lý và đã hoàn tất preflight:
+# Example only when cluster is managed by eksctl and preflight is complete:
 # eksctl delete cluster --name "$CLUSTER" --region "$REGION"
 ~~~
 
-Với EKS, một LoadBalancer/Ingress tạo bởi controller có thể để lại resource nếu control plane hoặc controller bị xóa trước khi nó xử lý finalizer. Kiểm tra service và ingress còn trước khi hủy; đối chiếu **ARN, tag và cloud resource ID** sau khi xóa. Không tùy tiện xóa VPC, IAM role, security group hay Route 53 zone dùng chung.
+With EKS, a controller-created LoadBalancer/Ingress can leave resources behind if the control plane or controller is deleted before processing finalizers. Check remaining Services and Ingresses before destroying; cross-check **ARNs, tags, and cloud resource IDs** after deletion. Never arbitrarily delete shared VPCs, IAM roles, security groups, or Route 53 zones.
 
 ### 6.2. Google Kubernetes Engine (GKE)
 
-Một GKE lab có thể có:
+A GKE lab may involve:
 
-- Cluster, node pools hoặc phần compute do Autopilot/Standard quản lý.
-- Persistent Disk, snapshot, Filestore và object storage.
-- External/internal forwarding rule, load balancer, backend service, network endpoint group (NEG).
-- Static external IP, VPC/subnet, Cloud NAT, Cloud Router, firewall rules.
-- Cloud Logging/Monitoring, Cloud DNS, service account và IAM bindings.
+- Cluster, node pools, or compute managed by Autopilot/Standard.
+- Persistent Disks, snapshots, Filestore, and object storage.
+- External/internal forwarding rules, load balancers, backend services, network endpoint groups (NEGs).
+- Static external IPs, VPC/subnets, Cloud NAT, Cloud Router, firewall rules.
+- Cloud Logging/Monitoring, Cloud DNS, service accounts, and IAM bindings.
 
 ~~~bash
-# Chỉ đọc: xác minh account, project và cluster.
+# Read-only: verify account, project, and cluster.
 gcloud auth list
 gcloud config get-value project
 gcloud container clusters list --project "$PROJECT"
 gcloud container clusters describe "$CLUSTER" --region "$REGION" --project "$PROJECT"
 
-# Ví dụ nếu cluster thực sự là regional:
+# Example if cluster is actually regional:
 # gcloud container clusters delete "$CLUSTER" --region "$REGION" --project "$PROJECT"
 
-# Nếu cluster là zonal, dùng --zone ZONE thay cho --region REGION.
+# If zonal, use --zone ZONE instead of --region REGION.
 ~~~
 
-GKE khác nhau giữa **zonal/regional** và giữa phương thức cấu hình LB/networking. Sau khi cluster biến mất, vẫn cần đối chiếu disk/snapshot, IP, forwarding rule/NEG, log, DNS và tài nguyên được cấp phát bởi Terraform hoặc tích hợp riêng.
+GKE differs between **zonal/regional** clusters and LB/networking configuration modes. After the cluster disappears, still cross-check disks/snapshots, IPs, forwarding rules/NEGs, logs, DNS, and resources provisioned by Terraform or separate integrations.
 
 ### 6.3. Azure Kubernetes Service (AKS)
 
-Một AKS lab có thể gắn với:
+An AKS lab may involve:
 
-- Managed cluster, node pools/VM Scale Sets và managed disks.
-- Load balancer, public IP, Network Security Group, NIC, route table.
-- VNet/subnet, NAT, private DNS zone và các tài nguyên identity/RBAC.
-- Log Analytics/Container Insights, registry và snapshot/backup.
+- Managed cluster, node pools/VM Scale Sets, and managed disks.
+- Load balancers, public IPs, Network Security Groups, NICs, route tables.
+- VNet/subnets, NAT, private DNS zones, and identity/RBAC resources.
+- Log Analytics/Container Insights, registries, and snapshots/backups.
 
-AKS có thể sử dụng **node resource group** do nền tảng quản lý, khác với resource group chứa tài nguyên cluster chính. Nhưng việc một resource nằm trong node resource group **không đủ** để quyết định có được xóa hay không.
+AKS may use a platform-managed **node resource group**, separate from the resource group holding the primary cluster resource. However, a resource residing inside the node resource group **is not enough** by itself to decide it can be deleted.
 
 ~~~bash
-# Chỉ đọc: xác minh subscription, resource group và tên cluster.
+# Read-only: verify subscription, resource group, and cluster name.
 az account show
 az aks list --output table
 az aks show --resource-group "$RESOURCE_GROUP" --name "$CLUSTER"
 
-# Ví dụ chỉ khi chắc chắn cluster thuộc lab và đã có kế hoạch cleanup:
+# Example only when certain cluster belongs to the lab and cleanup plan is ready:
 # az aks delete --resource-group "$RESOURCE_GROUP" --name "$CLUSTER" --yes
 ~~~
 
-Không dùng `az group delete` để "dọn AKS" nếu resource group có **bất kỳ** tài nguyên dùng chung hoặc không thuộc lab. Cần kiểm tra cả node resource group, disks, public IP, load balancer, VNet/subnet và workspace log còn lại.
+Never use `az group delete` to "clean up AKS" if the resource group holds **any** shared or non-lab resources. Inspect the node resource group, disks, public IPs, load balancers, VNet/subnets, and remaining log workspaces as well.
 
-### 6.4. Những tài nguyên cloud thường bị bỏ quên
+### 6.4. Commonly Forgotten Cloud Resources
 
-| Tài nguyên | Dấu hiệu còn sót | Điều cần xác nhận trước khi xóa |
+| Resource | Signs of Leftovers | What to Confirm Before Deleting |
 | --- | --- | --- |
-| **Block disk / managed disk** | Disk còn tồn tại, unattached nhưng bị tính phí | PVC/PV nào sở hữu; `reclaimPolicy`; dữ liệu có cần khôi phục? |
-| **Snapshot/backup** | Chi phí storage hoặc retention tiếp tục tăng | Snapshot thuộc lab hay là bản backup bắt buộc giữ? |
-| **Load balancer / public IP** | Chi phí theo giờ hoặc IP chưa gắn | Resource ID, Service/Ingress owner, DNS có dùng không |
-| **NAT Gateway / router** | Phí theo giờ, lưu lượng hoặc IP | Là tài nguyên lab riêng hay VPC/VNet dùng chung? |
-| **Log/metric workspace** | Dữ liệu lưu trữ/ingestion còn tính phí | Retention và ràng buộc audit; có cùng workspace với hệ khác không |
-| **DNS zone/record** | Record cũ vẫn trỏ tới IP không còn tồn tại | Chỉ xóa record lab, không xóa zone chung |
-| **Registry / image** | Kho image còn, có storage phí | Registry thường dùng chung; chỉ xóa image/tag riêng khi có quyền |
-| **IAM role/service account** | Danh tính/ủy quyền vẫn còn sau cluster | Có ứng dụng khác dùng chung không; quyền tối thiểu |
-| **VPC/VNet/subnet** | Network tồn tại sau cluster | Có cluster/service khác đang gắn vào không |
-| **Resource do IaC tạo riêng** | Vẫn xuất hiện trong Terraform/Pulumi state | Phải giải quyết qua stack/owner tương ứng |
+| **Block disk / managed disk** | Disk still exists, unattached yet incurring charges | Which PVC/PV owned it; `reclaimPolicy`; is data recovery needed? |
+| **Snapshot/backup** | Storage or retention costs keep accumulating | Lab snapshot or mandatory retained backup? |
+| **Load balancer / public IP** | Hourly charges or unassociated IP | Resource ID, Service/Ingress owner, whether DNS points to it |
+| **NAT Gateway / router** | Hourly, traffic, or IP charges | Dedicated lab resource or shared VPC/VNet? |
+| **Log/metric workspace** | Stored/ingested data still billed | Retention and audit constraints; shared with other systems? |
+| **DNS zone/record** | Stale records still pointing to dead IPs | Delete only lab records, never shared zones |
+| **Registry / images** | Image repository remains with storage fees | Registries are often shared; delete only lab-specific images/tags when authorized |
+| **IAM role/service account** | Identities/grants remain after cluster deletion | Shared by other apps? Least privilege |
+| **VPC/VNet/subnets** | Network remains after cluster deletion | Any other cluster/service attached? |
+| **Separately IaC-created resources** | Still present in Terraform/Pulumi state | Must be resolved via the owning stack/owner |
 
-**Quan trọng:** Không phải mọi resource còn lại đều là lỗi. Snapshot được giữ để khôi phục, VPC dùng chung hoặc log theo retention có thể là **ngoại lệ có chủ đích**. Cần ghi rõ chúng là `RETAINED` và lý do.
+**Important:** Not every remaining resource is a mistake. Snapshots kept for recovery, shared VPCs, or retention-bound logs may be **intentional exceptions**. Mark them clearly as `RETAINED` with a reason.
 
-## 7. Với Terraform, Pulumi, Helm và GitOps: ai là nguồn sự thật?
+## 7. With Terraform, Pulumi, Helm, and GitOps: Who Is the Source of Truth?
 
-### 7.1. Cluster do Terraform quản lý
+### 7.1. Clusters Managed by Terraform
 
-Terraform giữ **state** mô tả các đối tượng hạ tầng được quản lý. Nếu cluster đã tạo bằng Terraform, việc xóa thủ công bằng console/CLI có thể khiến state **lệch với thực tế**, phá dependency hoặc làm việc tái triển khai khó khăn.
+Terraform holds **state** describing managed infrastructure objects. If a cluster was created with Terraform, manually deleting it via console/CLI can cause state **drift from reality**, break dependencies, or make redeployment difficult.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Xác minh **workspace**, backend state, credentials, variables và cloud project/account; tránh thao tác nhầm workspace production.
-2. Xác minh các tài nguyên Kubernetes do provider Kubernetes/Helm quản lý cần thu hồi và **các controller cloud/CSI** còn hoạt động đủ lâu để xử lý finalizer.
-3. Tạo **destroy plan** có thể xem lại; đối chiếu mọi resource trong plan với danh sách thuộc lab.
-4. Khi được phê duyệt trong quy trình hạ tầng tương ứng, áp dụng chính xác plan đã kiểm tra.
-5. Kiểm tra state Terraform và **inventory thực tế ở cloud** sau khi hủy.
+1. Verify **workspace**, state backend, credentials, variables, and cloud project/account; avoid acting on a production workspace.
+2. Verify Kubernetes resources managed by Kubernetes/Helm providers are reclaimed and **cloud/CSI controllers** remain active long enough to process finalizers.
+3. Generate a reviewable **destroy plan**; check every resource in the plan against the lab list.
+4. Once approved under the appropriate infrastructure workflow, apply the exact reviewed plan.
+5. Check Terraform state and **actual cloud inventory** after destruction.
 
-Ví dụ lệnh để minh họa cách **xem kế hoạch**:
+Example commands illustrating how to **inspect the plan**:
 
 ~~~bash
-# Chỉ ở thư mục Terraform stack của lab, với workspace/credentials đúng.
+# Only inside the lab's Terraform stack directory, with the right workspace/credentials.
 terraform workspace show
 terraform state list
 
-# Xem kế hoạch hủy. Lệnh này chưa xóa tài nguyên,
-# nhưng có thể yêu cầu quyền đọc dữ liệu từ provider.
+# Preview the destroy plan. This does not delete resources yet,
+# though it may require read permissions from providers.
 terraform plan -destroy -out=lab-destroy.tfplan
 
-# Chỉ sau khi kế hoạch đã được kiểm chứng và phê duyệt:
+# Only after the plan is verified and approved:
 # terraform apply lab-destroy.tfplan
 ~~~
 
-Đừng chạy `terraform destroy -auto-approve` trên stack không xác định. Cũng không tự ý xóa state file để "xóa cluster": **xóa state chỉ làm mất thông tin quản lý**, còn resource cloud vẫn có thể chạy và tính phí.
+Never run `terraform destroy -auto-approve` on an unverified stack. Nor should you delete the state file to "delete the cluster": **deleting state only erases management tracking**, while cloud resources can keep running and charging.
 
-Nếu Terraform quản lý cả cluster và các đối tượng Kubernetes, hủy trực tiếp cluster trước có thể khiến Kubernetes provider không còn truy cập API để xóa các resource phụ thuộc. Thứ tự teardown cần được thiết kế trong **graph/phân tách stack** sao cho bộ điều khiển và API tồn tại tới khi cleanup hoàn tất.
+If Terraform manages both the cluster and Kubernetes objects, destroying the cluster directly first can prevent the Kubernetes provider from reaching the API to delete dependent resources. Teardown ordering must be designed in the **dependency graph/stack split** so controllers and the API stay available until cleanup completes.
 
-### 7.2. Helm là package manager, không phải toàn bộ hạ tầng
+### 7.2. Helm Is a Package Manager, Not the Whole Infrastructure
 
-`helm uninstall` gỡ các resource mà release quản lý, nhưng:
+`helm uninstall` removes release-managed resources, yet:
 
-- Không tự xóa cluster hoặc node.
-- Có thể **giữ lại** tài nguyên được đánh dấu giữ, như PVC, tùy chart/annotation và chính sách.
-- Tài nguyên cloud được controller xử lý bất đồng bộ, cần xác minh kết quả.
-- Secret hoặc CRD không phải lúc nào cũng được gỡ theo trực giác (ví dụ CRD cài từ thư mục `crds/` không được xóa tự động khi uninstall).
+- Does not delete the cluster or nodes.
+- May **retain** resources marked to be kept, such as PVCs, depending on chart/annotations and policies.
+- Cloud resources are processed asynchronously by controllers and need verification.
+- Secrets or CRDs are not always removed intuitively (for instance, CRDs installed from `crds/` are not automatically deleted on uninstall).
 
 ~~~bash
-# Quan sát:
+# Observe:
 helm list -A
 
-# Ví dụ chỉ khi release thuộc đúng namespace lab và đã xác minh:
+# Example only when the release belongs to the verified lab namespace:
 # helm uninstall demo-release -n lab-demo
 ~~~
 
-Không chỉ dựa vào thông báo Helm uninstall thành công để kết luận disk, LB và cluster đều đã biến mất.
+Do not rely solely on a successful Helm uninstall message to conclude disks, LBs, and the cluster are gone.
 
-### 7.3. GitOps và trạng thái mong muốn
+### 7.3. GitOps and Desired State
 
-Nếu Argo CD/Flux đang đồng bộ một Git repository, việc xóa bằng `kubectl` có thể khiến resource **xuất hiện lại**. Hãy thay đổi cấu hình mong muốn **ở đúng nhánh, Application/Kustomization hoặc scope của lab**, để công cụ dừng tạo tài nguyên. Sau đó mới thực hiện các bước thu hồi. Không tắt bộ điều khiển GitOps dùng chung cho nhiều cluster khi chỉ cần dọn một ứng dụng thực hành.
+If Argo CD/Flux syncs a Git repository, deleting via `kubectl` can cause resources to **reappear**. Modify desired configuration **in the right branch, Application/Kustomization, or lab scope**, so the tool stops creating resources. Only then execute cleanup steps. Never shut down a GitOps controller shared across multiple clusters just to clean up one practice app.
 
-### 7.4. Resource tạo thủ công bên ngoài IaC
+### 7.4. Manually Created Resources Outside IaC
 
-Một cloud load balancer hoặc disk tạo thủ công có thể không có trong Terraform state. Không nên tự ý thêm/xóa resource khỏi state để hợp thức hóa cleanup. Trước tiên xác định **ai sở hữu**, vì sao nó được tạo và được dùng ở đâu; sau đó đưa quyết định thu hồi vào cùng hồ sơ teardown.
+A cloud load balancer or disk created manually may not exist in Terraform state. Do not arbitrarily add/remove resources from state to tidy up cleanup. First identify **who owns it**, why it was created, and where it is used; then record the reclamation decision in the same teardown log.
 
-## 8. Vì sao còn tài nguyên dù cluster đã được xóa?
+## 8. Why Do Resources Remain Even After a Cluster Is Deleted?
 
-### 8.1. PV reclaim policy: Delete và Retain
+### 8.1. PV Reclaim Policy: Delete and Retain
 
-Một **PVC** yêu cầu lưu trữ. Khi được bind, nó gắn với một **PV** và backend thực như cloud disk. PV có trường `persistentVolumeReclaimPolicy`, trong đó hai giá trị thường gặp là:
+A **PVC** requests storage. Once bound, it pairs with a **PV** and an underlying backend such as a cloud disk. A PV has `persistentVolumeReclaimPolicy`, with two common values:
 
-| Giá trị | Ý nghĩa khi release PV/PVC | Hệ quả teardown |
+| Value | Meaning When Releasing PV/PVC | Teardown Consequence |
 | --- | --- | --- |
-| `Delete` | Hệ thống provisioner/controller cố xóa PV và storage backend theo semantics driver | Cần đảm bảo controller còn sống, có quyền và đã hoàn thành xóa |
-| `Retain` | Giữ lại PV/backend để quản trị viên xử lý thủ công theo quy trình | Dữ liệu/disk có thể còn và tiếp tục phát sinh chi phí |
+| `Delete` | Provisioner/controller attempts to delete the PV and storage backend per driver semantics | Must ensure the controller is alive, authorized, and finished deleting |
+| `Retain` | Keeps the PV/backend for manual administrator handling per process | Data/disk may remain and continue incurring charges |
 
-Với volume cấp phát động, StorageClass thường quyết định reclaim policy tại thời điểm provision. Tuy nhiên policy thực tế phải **đọc trên PV đang có**, vì có thể đã được sửa hoặc có cơ chế driver riêng.
+For dynamically provisioned volumes, the StorageClass usually sets the reclaim policy at provisioning time. However, the effective policy must be **read from the existing PV**, because it may have been edited or follow driver-specific rules.
 
-**`Delete` là ý định thu hồi, không phải bằng chứng đã xóa xong trên cloud.** Nếu CSI provisioner bị dừng, thiếu quyền hoặc cloud API lỗi, storage có thể vẫn còn. Ngược lại, xóa PVC thuộc hệ thống thật có thể dẫn tới xóa dữ liệu; không dùng lệnh xóa PVC để "thử" mà chưa kiểm tra backup.
+**`Delete` is a reclamation intent, not proof cloud deletion has finished.** If the CSI provisioner is stopped, lacks permissions, or hits a cloud API error, storage may remain. Conversely, deleting a PVC in a real system can cause data loss; never delete a PVC as a "test" without verifying backups.
 
-### 8.2. Finalizer: bảo đảm cleanup trước khi đối tượng biến mất
+### 8.2. Finalizers: Ensuring Cleanup Before Objects Disappear
 
-Một số đối tượng có `metadata.finalizers`. Khi yêu cầu xóa, API đánh dấu `deletionTimestamp` và giữ đối tượng trong trạng thái đang xóa cho đến khi controller phụ trách **hoàn thành công việc** rồi gỡ finalizer.
+Some objects carry `metadata.finalizers`. When deletion is requested, the API sets `deletionTimestamp` and keeps the object terminating until the responsible controller **completes its work** and removes the finalizer.
 
-Ví dụ:
+Examples:
 
-- Service `LoadBalancer` chờ bộ điều khiển xử lý thu hồi hạ tầng liên quan.
-- PVC/PV có finalizer bảo vệ dữ liệu hoặc chờ xóa backend.
-- Namespace `Terminating` vì còn loại đối tượng/finalizer chưa được xử lý.
+- A `LoadBalancer` Service waits for the controller to reclaim associated infrastructure.
+- PVCs/PVs have finalizers protecting data or waiting for backend deletion.
+- A Namespace stays `Terminating` because resource types or finalizers remain unprocessed.
 
 ~~~bash
-# Quan sát finalizer và trạng thái; không sửa trực tiếp trong lab vội.
+# Inspect finalizers and status; do not edit them hastily in the lab.
 kubectl --context "$CTX" get namespace lab-demo -o yaml
 kubectl --context "$CTX" describe namespace lab-demo
 kubectl --context "$CTX" get svc -n lab-demo -o yaml
@@ -530,59 +530,59 @@ kubectl --context "$CTX" get pvc -n lab-demo -o yaml
 kubectl --context "$CTX" get pv -o yaml
 ~~~
 
-**Không xóa cưỡng bức finalizer như bước xử lý mặc định.** Việc làm đối tượng biến mất khỏi API mà không chạy cleanup có thể để lại LB/volume mồ côi, mất dấu quyền sở hữu hoặc làm dữ liệu khó khôi phục. Nếu stuck:
+**Never force-remove finalizers as a default workaround.** Making an object vanish from the API without running cleanup can leave orphaned LBs/volumes, lose ownership tracking, or make data recovery difficult. If stuck:
 
-1. Tìm đúng đối tượng và finalizer/controller liên quan.
-2. Xem Events/logs của controller hoặc CSI và lỗi quyền/cloud API.
-3. Khắc phục dependency, kích hoạt lại controller nếu có thể để nó tự hoàn tất.
-4. Chỉ sử dụng cơ chế can thiệp thủ công do nhà cung cấp/đội vận hành chấp thuận sau khi đã kiểm kê resource bên ngoài và có kế hoạch xử lý hậu quả.
+1. Identify the exact object and relevant finalizer/controller.
+2. Read Events/logs of the controller or CSI and any permission/cloud API errors.
+3. Fix dependencies and restore the controller if possible so it completes cleanly.
+4. Use manual intervention approved by the provider/operations team only after inventorying external resources and planning follow-up handling.
 
-### 8.3. Controller bị xóa trước khi cleanup
+### 8.3. Controller Deleted Before Cleanup
 
-Nếu phá control plane hoặc gỡ controller Ingress/CSI quá sớm, bộ điều khiển không còn cơ hội xử lý deletion event. Resource cloud vẫn có thể tồn tại dù Kubernetes API không còn truy vấn được.
+Destroying the control plane or removing Ingress/CSI controllers too early leaves controllers unable to process deletion events. Cloud resources may persist even though the Kubernetes API can no longer be queried.
 
-Giải pháp là **đúng thứ tự**: chủ động thu hồi các resource tạo LB/disk với controller còn khỏe, xác minh tiến trình thu hồi hoàn tất, rồi mới teardown toàn bộ cluster. Với cluster cấp phát bằng một công cụ có logic dependency riêng, hãy tuân thủ quy trình của công cụ đó và xác minh kết quả ở provider.
+The solution is **proper ordering**: explicitly reclaim LB/disk-creating resources while controllers are healthy, confirm cleanup finishes, and only then tear down the cluster. For clusters provisioned by tools with their own dependency logic, follow that tool's workflow and verify results on the provider side.
 
-### 8.4. Khác biệt giữa "đã xóa" và "không còn thấy"
+### 8.4. Difference Between "Deleted" and "No Longer Visible"
 
-Đây là ba trạng thái riêng:
+These are three separate states:
 
-1. **Đối tượng Kubernetes không còn** trong `kubectl get`.
-2. **Resource cloud không còn** theo inventory của provider tại đúng account/region.
-3. **Chi phí không tiếp tục tăng** sau khi dữ liệu billing đủ thời gian cập nhật.
+1. **Kubernetes object gone** from `kubectl get`.
+2. **Cloud resource gone** in the provider's inventory for that account/region.
+3. **Charges stop accruing** once billing data has had enough time to update.
 
-Chỉ đạt (1) **không suy ra** (2) hoặc (3). Cần xác minh cả ba theo khả năng quan sát của môi trường.
+Achieving (1) alone **does not imply** (2) or (3). Verify all three within what your environment lets you observe.
 
-## 9. Kiểm tra tài nguyên còn sót sau khi xóa cluster
+## 9. Checking for Leftover Resources After Cluster Deletion
 
-Sau teardown, không trông đợi `kubectl` truy cập được cluster đã bị xóa. Hãy dùng công cụ của chính nền tảng để tìm những ID đã ghi trong baseline.
+After teardown, do not expect `kubectl` to reach the deleted cluster. Use the underlying platform's own tools to check the IDs recorded in your baseline.
 
-### 9.1. Kiểm tra local Docker và VM driver
+### 9.1. Inspecting Local Docker and VM Drivers
 
 ~~~bash
-# Chỉ đọc - áp dụng với kind/k3d hoặc minikube dùng Docker driver.
+# Read-only - applies to kind/k3d or minikube with Docker driver.
 docker ps -a
 docker network ls
 docker volume ls
 docker images
 
-# Các công cụ cluster local:
+# Local cluster tools:
 kind get clusters
 k3d cluster list
 minikube profile list
 ~~~
 
-Đối chiếu container/network/volume nào **thuộc cluster vừa xóa**, bằng nhãn hoặc ID đã ghi trước đó. Một Docker volume không gắn container nhưng vẫn có dữ liệu của dự án khác; chỉ xóa khi đã xác nhận thuộc lab và không cần giữ.
+Match which containers/networks/volumes **belonged to the deleted cluster**, using labels or previously recorded IDs. An unattached Docker volume may still hold another project's data; delete only after confirming it belongs to the lab and is no longer needed.
 
-Nếu minikube dùng VM driver, kiểm tra qua công cụ ảo hóa tương ứng; không chỉ xem Docker.
+If minikube used a VM driver, inspect via the corresponding virtualization tool rather than checking Docker alone.
 
-### 9.2. AWS: inventory chỉ đọc
+### 9.2. AWS: Read-Only Inventory
 
 ~~~bash
 aws sts get-caller-identity
 aws eks list-clusters --region "$REGION"
 
-# Liệt kê các nhóm có thể để lại chi phí trong region.
+# List resource types that can leave charges in the region.
 aws ec2 describe-volumes --region "$REGION"
 aws ec2 describe-snapshots --owner-ids self --region "$REGION"
 aws ec2 describe-addresses --region "$REGION"
@@ -591,12 +591,13 @@ aws elbv2 describe-load-balancers --region "$REGION"
 aws ec2 describe-instances --region "$REGION"
 ~~~
 
-Các lệnh này có thể trả về **rất nhiều resource không thuộc lab**. Không xóa theo danh sách thô. Hãy lọc/đối chiếu bằng cluster ID, tag của stack, ARN, VPC/subnet và thời điểm tạo. Đối với EKS, resource còn có thể nằm ở vùng khác nếu bài lab từng tạo ngoài vùng dự kiến.
+These commands can return **many resources unrelated to the lab**. Never delete from a raw list. Filter/match by cluster ID, stack tags, ARNs, VPC/subnets, and creation time. For EKS, resources may also exist in other regions if the lab created anything outside the expected region.
 
-### 9.3. GCP: inventory chỉ đọc
+### 9.3. GCP: Read-Only Inventory
 
 ~~~bash
 gcloud auth list
+gcloud config get-value project
 gcloud container clusters list --project "$PROJECT"
 gcloud compute disks list --project "$PROJECT"
 gcloud compute snapshots list --project "$PROJECT"
@@ -605,9 +606,9 @@ gcloud compute forwarding-rules list --project "$PROJECT"
 gcloud compute instances list --project "$PROJECT"
 ~~~
 
-Các resource có thể ở **zone, region hoặc global scope** khác nhau; cần xem đủ loại và scope. Load balancer có thể gồm nhiều resource liên quan như forwarding rule, backend service, NEG, health check, địa chỉ tĩnh. Không xóa backend/health check chỉ vì không còn thấy cluster nếu chúng được nhiều hệ thống chia sẻ.
+Resources may reside in different **zonal, regional, or global scopes**; check all relevant types and scopes. A load balancer may comprise multiple linked resources such as forwarding rules, backend services, NEGs, health checks, and static addresses. Never delete backend services/health checks simply because a cluster is gone if multiple systems share them.
 
-### 9.4. Azure: inventory chỉ đọc
+### 9.4. Azure: Read-Only Inventory
 
 ~~~bash
 az account show
@@ -618,206 +619,206 @@ az network public-ip list --output table
 az network lb list --output table
 ~~~
 
-Sau khi xóa AKS, có thể cần kiểm tra thêm **node resource group** liên quan, nếu trước đó đã ghi nhận tên của nó. Những lệnh liệt kê ở mức subscription có thể hiện resource của hệ thống khác; phải đối chiếu tag/ID/resource group và quyền sở hữu trước mọi thao tác xóa.
+After deleting AKS, you may also need to check the associated **node resource group** if you recorded its name beforehand. Subscription-wide listing commands can display resources from other systems; match tags/IDs/resource groups and ownership before any deletion.
 
-### 9.5. DNS, registry, logs, secret và cấu hình client
+### 9.5. DNS, Registries, Logs, Secrets, and Client Configs
 
-Đừng quên các tài nguyên ít thấy:
+Do not overlook less obvious resources:
 
-- **DNS:** record A/CNAME/TXT trỏ tới IP/LB cũ; cả DNS quản lý thủ công và external-dns.
-- **Log/metrics:** log group, workspace và retention policy; chi phí có thể tiếp tục khi dữ liệu được giữ.
-- **Registry:** image cache trong Docker, registry server hoặc image lưu trên cloud; đa phần không được xóa cùng cluster.
-- **Credential/IAM:** kubeconfig context, token, service-account cloud identity và secret cho CI tạo cluster.
-- **Kênh tự động hóa:** job định kỳ hoặc stack có khả năng cấp phát lại cluster.
+- **DNS:** A/CNAME/TXT records pointing to old IPs/LBs; both manually managed DNS and external-dns.
+- **Logs/metrics:** log groups, workspaces, and retention policies; charges can continue while data is retained.
+- **Registries:** Docker image caches, registry servers, or cloud-hosted images; most are not deleted with the cluster.
+- **Credentials/IAM:** kubeconfig contexts, tokens, cloud service-account identities, and CI cluster-creation secrets.
+- **Automation pipelines:** scheduled jobs or stacks capable of re-provisioning the cluster.
 
-Sau khi xác minh cluster đã được xóa, bạn **có thể** dọn context kubeconfig của chính cluster đó:
+After confirming the cluster is deleted, you **may** clean up that cluster's kubeconfig context:
 
 ~~~bash
 kubectl config get-contexts
 
-# Ví dụ - chỉ khi chắc chắn context cũ không còn cần:
+# Example - only when certain the old context is no longer needed:
 # kubectl config delete-context kind-lab-k8s
 ~~~
 
-Việc xóa context chỉ dọn cấu hình của máy người dùng; **không xóa cluster ngoài cloud**. Đừng xóa context hoặc credential của cluster khác.
+Deleting a context only cleans configuration on the user's machine; **it does not delete clusters in the cloud**. Never delete contexts or credentials belonging to other clusters.
 
-## 10. Đánh giá kết quả bằng bằng chứng trước/sau
+## 10. Evaluating Results with Before/After Evidence
 
-Một bản kiểm chứng rõ ràng nên có cột resource ID, trạng thái trước, trạng thái sau và bằng chứng:
+A clear verification record should have columns for resource ID, before state, after state, and evidence:
 
-| Tài nguyên | Trước teardown | Sau teardown mong đợi | Bằng chứng |
+| Resource | Before Teardown | Expected After Teardown | Evidence |
 | --- | --- | --- | --- |
-| Cluster `lab-k8s` | `ACTIVE/RUNNING` | Không còn trong danh sách cluster | CLI/console đúng account, region |
-| Worker VM / node group | Có 2 node lab | Không còn instance/node group lab | Provider compute inventory |
-| Service LB `lb-...` | Đang gắn Service | Đã xóa, không còn listener/target group lab | Provider LB inventory |
-| Disk `vol-...` | Gắn PVC | Xóa nếu chỉ phục vụ lab **hoặc RETAINED đã ghi rõ** | Provider disk inventory |
-| Snapshot `snap-...` | Có bản sao | RETAINED nếu cần khôi phục, có thời hạn giữ | Snapshot inventory + quyết định |
-| Public IP `ip-...` | Được cấp phát | Đã release nếu thuộc lab và không dùng chung | Provider IP inventory |
-| NAT/VPC/subnet | Đang dùng | Xóa nếu riêng lab; giữ nếu shared | Network inventory + chủ sở hữu |
-| Terraform stack | Có resource được quản lý | State phản ánh trạng thái sau destroy | Plan/state + provider |
-| Billing | Phát sinh chi phí lab | Không còn usage mới sau độ trễ dữ liệu | Cost explorer/billing theo resource/tag |
+| Cluster `lab-k8s` | `ACTIVE/RUNNING` | Absent from cluster list | CLI/console in right account and region |
+| Worker VMs / node group | 2 lab nodes | No lab instances/node groups remain | Provider compute inventory |
+| Service LB `lb-...` | Attached to Service | Deleted, no lab listeners/target groups remain | Provider LB inventory |
+| Disk `vol-...` | Bound to PVC | Deleted if lab-only **or explicitly marked RETAINED** | Provider disk inventory |
+| Snapshot `snap-...` | Copy present | RETAINED if needed for recovery, with retention deadline | Snapshot inventory + decision |
+| Public IP `ip-...` | Allocated | Released if lab-owned and unshared | Provider IP inventory |
+| NAT/VPC/subnets | In use | Deleted if lab-dedicated; kept if shared | Network inventory + owner |
+| Terraform stack | Managed resources exist | State reflects post-destroy status | Plan/state + provider |
+| Billing | Accruing lab charges | No new usage after data lag | Cost explorer/billing by resource/tag |
 
-**Đặt trạng thái `RETAINED` có chủ đích** cho những tài nguyên cần giữ. Teardown thành công không nhất thiết là "mọi thứ bằng 0"; nó nghĩa là không còn **resource ngoài ý muốn** và biết rõ chi phí của phần được giữ.
+**Mark `RETAINED` intentionally** for resources that must be kept. Successful teardown does not necessarily mean "everything equals 0"; it means no **unintended resources** remain and the cost of anything kept is known.
 
-### 10.1. Chấp nhận độ trễ của provider
+### 10.1. Accounting for Provider Latency
 
-- Một số API xóa bất đồng bộ: lệnh delete trả kết quả **request đã được gửi**, nhưng resource có thể còn trạng thái `deleting` trong vài phút.
-- Billing thường có độ trễ cập nhật; không thể kết luận hết chi phí chỉ từ dashboard ngay sau khi xóa.
-- DNS TTL và cache có thể làm tên miền tiếp tục phân giải tới IP cũ một thời gian.
-- Log/metrics có retention độc lập, có thể giữ dữ liệu sau khi cluster biến mất.
+- Some deletion APIs are asynchronous: delete calls return **request accepted**, while resources may remain `deleting` for several minutes.
+- Billing usually has update latency; you cannot conclude zero cost solely from a dashboard right after deletion.
+- DNS TTLs and caches can keep domains resolving to old IPs temporarily.
+- Logs/metrics have independent retention and may hold data after the cluster disappears.
 
-Vì vậy nên kiểm tra lại sau khi provider hoàn tất async deletion và ở kỳ billing cập nhật phù hợp, theo quy trình đội vận hành.
+Therefore re-verify after provider async deletion completes and at the appropriate billing refresh cycle per operational procedures.
 
-### 10.2. Dấu hiệu hoàn tất
+### 10.2. Completion Indicators
 
-Một buổi lab có thể được đánh dấu hoàn tất khi:
+A lab session can be marked complete when:
 
-1. Đúng cluster đã biến mất khỏi danh sách của công cụ quản lý.
-2. Tất cả resource đã kiểm kê được phân loại **DELETED / RETAINED / SHARED**, không còn `UNKNOWN`.
-3. Không còn workload/VM/LB/disk/IP/NAT phát sinh chi phí ngoài dự kiến.
-4. Tài nguyên đã giữ có owner, thời hạn và mục đích rõ ràng.
-5. IaC/GitOps/CI không còn tự động tái tạo cluster lab.
-6. Đã lưu bằng chứng xác minh và ghi nhận các khoản chi phí cần đối soát về sau.
+1. The exact cluster has disappeared from its management tool's list.
+2. Every inventoried resource is classified as **DELETED / RETAINED / SHARED**, with no `UNKNOWN`.
+3. No workloads/VMs/LBs/disks/IPs/NATs are accruing unexpected costs.
+4. Retained resources have a clear owner, expiration, and purpose.
+5. IaC/GitOps/CI will no longer automatically recreate the lab cluster.
+6. Verification evidence is saved and pending billing items are noted for follow-up.
 
-## 11. Tình huống thường gặp và cách xử lý
+## 11. Common Scenarios and How to Handle Them
 
-### Tình huống A — Cluster đã xóa nhưng load balancer vẫn còn
+### Scenario A — Cluster Deleted Yet Load Balancer Still Remains
 
-**Hiện tượng:** `kind`/cloud dashboard không còn cluster, nhưng cloud console vẫn có LB tên hoặc tag liên quan.
+**Symptom:** `kind`/cloud dashboard shows no cluster, yet the cloud console still shows an LB with a related name or tag.
 
-**Phân tích:** Service/Ingress controller có thể chưa nhận/hoàn tất xóa trước khi control plane biến mất. Một số LB cũng có thể do Terraform tạo riêng.
+**Analysis:** The Service/Ingress controller may not have received/finished deletion before the control plane vanished. Some LBs may also have been created separately by Terraform.
 
-**Cách xử lý:** tra ownership theo ID/tag và cấu hình IaC, đối chiếu với Service/Ingress đã kiểm kê. Nếu LB chắc chắn thuộc lab, gỡ theo **công cụ đang sở hữu** và xác minh đã xóa đủ listener, target/backend group, public IP liên quan. Không xóa LB chỉ theo tiền tố tên nếu nó có thể dùng chung.
+**Handling:** trace ownership by ID/tag and IaC config, matching against inventoried Services/Ingresses. If the LB definitely belongs to the lab, remove it via the **owning tool** and verify listeners, target/backend groups, and associated public IPs are removed. Never delete an LB solely by name prefix if it might be shared.
 
-### Tình huống B — Xóa PVC rồi nhưng disk vẫn phát sinh phí
+### Scenario B — PVC Deleted Yet Disk Still Incurs Charges
 
-**Hiện tượng:** PVC/PV đã không còn trong API, disk cloud ở trạng thái `available`/`unattached`.
+**Symptom:** PVC/PV are gone from the API, while a cloud disk remains in `available`/`unattached` state.
 
-**Phân tích:** PV có thể có `Retain`; CSI controller có thể đã lỗi trong quá trình thu hồi; disk cũng có thể là resource gắn ngoài IaC.
+**Analysis:** The PV may have had `Retain`; the CSI controller may have failed during reclamation; or the disk was attached outside IaC.
 
-**Cách xử lý:** xem baseline PV `reclaimPolicy`, volume handle, backup/snapshot và chủ sở hữu. Nếu dữ liệu phải giữ, đánh dấu `RETAINED`. Nếu chỉ thuộc lab và không cần dữ liệu, thu hồi qua owner sau khi xác nhận ID, tránh xóa nhầm đĩa chứa dữ liệu ứng dụng khác.
+**Handling:** check baseline PV `reclaimPolicy`, volume handle, backups/snapshots, and owner. If data must be kept, mark `RETAINED`. If confirmed lab-only and unneeded, reclaim via the owner after verifying the ID, avoiding accidental deletion of disks holding other app data.
 
-### Tình huống C — Namespace kẹt ở `Terminating`
+### Scenario C — Namespace Stuck in `Terminating`
 
-**Hiện tượng:** đã yêu cầu xóa namespace nhưng trạng thái không hoàn tất.
+**Symptom:** namespace deletion was requested yet never completes.
 
-**Phân tích:** còn resource với finalizer, API resource type không phản hồi hoặc controller không thể hoàn thành cleanup.
+**Analysis:** resources with finalizers remain, an API resource type is unresponsive, or a controller cannot finish cleanup.
 
-**Cách xử lý:** `kubectl describe ns`, liệt kê resource trong namespace, đọc finalizers/Events, kiểm tra controller và cloud API. Khôi phục controller/permission nếu có thể. **Không dùng force-finalize namespace ngay** vì có thể bỏ lại tài nguyên cloud và mất dấu resource.
+**Handling:** run `kubectl describe ns`, list resources in the namespace, read finalizers/Events, and check controllers and cloud APIs. Restore the controller/permissions if possible. **Do not force-finalize the namespace immediately**, as that can orphan cloud resources and lose resource tracking.
 
-### Tình huống D — Xóa cluster bằng console nhưng Terraform vẫn muốn thay đổi
+### Scenario D — Cluster Deleted via Console Yet Terraform Still Wants to Change Things
 
-**Hiện tượng:** Terraform state còn resource, lần plan sau muốn tạo lại hoặc báo lỗi dependency.
+**Symptom:** Terraform state still holds resources; the next plan wants to recreate them or throws dependency errors.
 
-**Phân tích:** Thao tác đã làm lệch source of truth. Có thể cloud resource cũng còn sót.
+**Analysis:** manual action drifted from the source of truth. Cloud resources might also remain.
 
-**Cách xử lý:** dừng automation, xác minh owner/state/workspace; đưa hạ tầng về trạng thái quản lý đúng bằng quy trình của IaC. Không sửa/xóa state bừa bãi để làm sạch output. Khi cần xử lý state, làm theo runbook và kiểm chứng ID từ provider.
+**Handling:** pause automation and verify owner/state/workspace; return infrastructure to proper management via IaC workflows. Never recklessly edit/delete state just to clean up output. When state adjustments are required, follow runbooks and verify IDs against the provider.
 
-### Tình huống E — minikube đã xóa nhưng ổ cứng vẫn đầy
+### Scenario E — minikube Deleted Yet Disk Remains Full
 
-**Hiện tượng:** `minikube profile list` không còn profile lab nhưng disk máy phát triển chưa được giải phóng đáng kể.
+**Symptom:** `minikube profile list` shows no lab profile, yet the development machine's disk has not freed significant space.
 
-**Phân tích:** còn Docker image cache, local bind mounts, VM disk, registry riêng hoặc build artifact ngoài profile.
+**Analysis:** Docker image caches, local bind mounts, VM disks, separate registries, or build artifacts remain outside the profile.
 
-**Cách xử lý:** kiểm tra bộ nhớ/disk theo driver, danh sách image/container/volume cùng nhãn/ID, xác định phần thuộc lab rồi dọn có chọn lọc. Không chạy prune toàn máy trên máy có dự án khác.
+**Handling:** check storage/disk per driver, image/container/volume lists with labels/IDs, identify lab-owned items, and clean selectively. Do not run machine-wide prunes on a host holding other projects.
 
-### Tình huống F — Xóa cluster rồi nhưng hóa đơn vẫn tăng
+### Scenario F — Cluster Deleted Yet Billing Keeps Rising
 
-**Hiện tượng:** Cluster đã không còn, nhưng báo cáo chi phí vẫn có charge.
+**Symptom:** cluster is gone, yet cost reports still show charges.
 
-**Phân tích:** Có thể billing cập nhật chậm, phí theo lưu lượng đã phát sinh trước đó hoặc tài nguyên độc lập (disk, NAT, LB, IP, snapshots, logs) vẫn hoạt động.
+**Analysis:** billing may reflect reporting delay, prior traffic charges, or independent resources (disks, NAT, LBs, IPs, snapshots, logs) still running.
 
-**Cách xử lý:** kiểm tra dòng chi phí theo service, resource ID, tag và khoảng thời gian; đối chiếu inventory ở đúng region/account. Chỉ sau khi xác minh resource không còn và dữ liệu billing đủ thời gian cập nhật mới kết luận cleanup đạt yêu cầu.
+**Handling:** inspect billing line items by service, resource ID, tags, and time range; cross-check inventory in the right region/account. Only after confirming no resources remain and billing data has updated should you conclude cleanup succeeded.
 
-## 12. Case study: kết thúc lab EKS có API và PostgreSQL
+## 12. Case Study: Ending an EKS Lab with an API and PostgreSQL
 
-Một nhóm học viên tạo EKS bằng công cụ hạ tầng, rồi triển khai:
+A group of learners created EKS using an infrastructure tool and deployed:
 
-- Deployment `web-api` có ba replica và Service `ClusterIP`.
-- Ingress có load balancer công khai.
-- PostgreSQL thử nghiệm dùng StatefulSet và PVC backed by EBS.
-- NAT Gateway cho private subnet; log được đẩy vào CloudWatch.
+- Deployment `web-api` with three replicas and a `ClusterIP` Service.
+- An Ingress with a public load balancer.
+- A test PostgreSQL instance using a StatefulSet and EBS-backed PVC.
+- A NAT Gateway for private subnets; logs shipped to CloudWatch.
 
-**Mục tiêu:** xóa toàn bộ lab nhưng **giữ snapshot của database trong 7 ngày** để có thể xem lại kết quả; VPC của lab là riêng, còn DNS zone là **shared**.
+**Goal:** delete the entire lab while **keeping the database snapshot for 7 days** for review; the lab VPC is dedicated, whereas the DNS zone is **shared**.
 
-| Bước | Hành động | Kết quả cần xác minh |
+| Step | Action | Result to Verify |
 | --- | --- | --- |
-| 1 | Kiểm tra account/region/cluster ID và owner IaC | Chỉ có tài nguyên thuộc lab trong phạm vi |
-| 2 | Dừng GitOps/CI có thể tạo lại cluster và backup PostgreSQL | Không còn vòng reconcile tạo lại; backup có thể đọc/khôi phục |
-| 3 | Ghi ID Ingress LB, EBS PV, NAT, VM, VPC, log group | Có baseline đầy đủ |
-| 4 | Thu hồi ingress/Service LB và PVC theo quy trình ownership, khi controllers còn hoạt động | LB và disk đã dọn hoặc có ngoại lệ đã ghi |
-| 5 | Hủy cluster và node bằng IaC/công cụ cấp phát | EKS và compute không còn |
-| 6 | Thu hồi NAT và VPC lab nếu không còn dependency | Không còn network resource của lab |
-| 7 | Chỉ giữ snapshot đúng ID, giữ nguyên DNS zone shared | Snapshot = `RETAINED` với thời hạn; DNS zone = `SHARED` |
-| 8 | Đối chiếu billing và lưu bằng chứng | Không có chi phí không giải thích được |
+| 1 | Check account/region/cluster ID and IaC owner | Only lab resources are in scope |
+| 2 | Stop GitOps/CI that might recreate the cluster and back up PostgreSQL | No reconciliation loops recreating items; backup readable/restorable |
+| 3 | Record IDs for Ingress LB, EBS PV, NAT, VMs, VPC, log group | Complete baseline recorded |
+| 4 | Reclaim Ingress/LB Service and PVC per ownership workflow while controllers are active | LB and disk cleaned or documented as exceptions |
+| 5 | Destroy cluster and nodes via IaC/provisioning tool | EKS and compute gone |
+| 6 | Reclaim lab NAT and VPC once dependencies are clear | No lab network resources remain |
+| 7 | Keep only the exact snapshot ID; keep the shared DNS zone intact | Snapshot = `RETAINED` with deadline; DNS zone = `SHARED` |
+| 8 | Cross-check billing and save evidence | No unexplained charges |
 
-Trong case này, **kết quả thành công không phải là xóa luôn DNS zone hay snapshot**: snapshot là tài sản cần giữ tạm thời và DNS zone thuộc hệ thống khác. Thao tác an toàn phải bảo đảm danh sách tài nguyên được gắn đúng owner.
+In this case, **success is not deleting the DNS zone or the snapshot**: the snapshot is an asset to keep temporarily, and the DNS zone belongs to other systems. Safe execution ensures every resource list entry carries accurate ownership.
 
-### 12.1. Điều gì xảy ra nếu thay đổi thứ tự?
+### 12.1. What Happens If the Order Changes?
 
-Nếu nhóm xóa EKS/control plane **trước** khi Ingress/CSI xử lý xóa, họ có thể không còn cách để controller nhận yêu cầu và gỡ finalizer. Khi đó cleanup phải chuyển sang API cloud và quy trình IaC, phức tạp hơn và dễ bỏ sót. Nếu xóa snapshot trước khi kiểm chứng backup, dữ liệu có thể mất vĩnh viễn.
+If the group deletes the EKS/control plane **before** Ingress/CSI processes deletions, controllers can no longer receive requests and clear finalizers. Cleanup then shifts to cloud APIs and IaC procedures, which is more complex and error-prone. Deleting snapshots before verifying backups can cause permanent data loss.
 
-### 12.2. Vì sao không chỉ chạy một lệnh destroy?
+### 12.2. Why Not Just Run One Destroy Command?
 
-Một lệnh IaC có thể quản lý nhiều resource nhưng chỉ đáng tin khi **state hoàn chỉnh, dependency đúng, provider có quyền và tài nguyên không bị tạo ngoài IaC**. Không có hệ thống nào tự động suy đoán được tất cả resource thủ công hoặc shared. Vì thế bước **inventory và verify** vẫn bắt buộc.
+A single IaC command can manage many resources, yet is reliable only when **state is complete, dependencies are accurate, the provider has permissions, and no resources were created outside IaC**. No system automatically infers all manual or shared resources. Thus **inventory and verification** remain mandatory.
 
-## 13. Bài tập thực hành có kiểm soát
+## 13. Controlled Practice Exercises
 
-### Bài tập 1 — Phân loại tài nguyên
+### Exercise 1 — Resource Classification
 
-Một cluster local kind có ba node Docker container, một Docker registry dùng chung cho các dự án và thư mục source code được bind mount vào Pod. Sau `kind delete cluster`, bạn nên kiểm tra gì? Có nên xóa registry và source code không?
+A local kind cluster has three Docker node containers, a Docker registry shared across projects, and a source code directory bind-mounted into a Pod. After `kind delete cluster`, what should you check? Should you delete the registry and source code?
 
-**Gợi ý đáp án:** Kiểm tra `kind get clusters`, Docker containers/networks/volumes, dữ liệu host mount và image cache. **Không tự xóa** registry/source code vì được xác định dùng chung hoặc nằm ngoài vòng đời cluster.
+**Answer hint:** Check `kind get clusters`, Docker containers/networks/volumes, host mount data, and image cache. **Do not delete** the shared registry/source code because they are shared or live outside the cluster lifecycle.
 
-### Bài tập 2 — Phân biệt xóa namespace và xóa cluster
+### Exercise 2 — Distinguishing Namespace Deletion from Cluster Deletion
 
-Bạn xóa namespace `lab-demo`, sau đó `kubectl get nodes` vẫn thấy ba node và cloud console còn load balancer khác. Đây có phải bug của Kubernetes?
+You delete namespace `lab-demo`, then `kubectl get nodes` still shows three nodes and the cloud console still shows another load balancer. Is this a Kubernetes bug?
 
-**Gợi ý đáp án:** Không nhất thiết. Xóa namespace **không xóa cluster/node** và không ảnh hưởng tài nguyên ngoài namespace hoặc hạ tầng dùng chung. Cần xác định load balancer đó thuộc namespace lab, resource khác hay một hệ thống ngoài cluster.
+**Answer hint:** Not necessarily. Deleting a namespace **does not delete the cluster/nodes** and does not touch resources outside the namespace or shared infrastructure. Determine whether that load balancer belonged to the lab namespace, another resource, or an external system.
 
-### Bài tập 3 — Xử lý PVC có `Retain`
+### Exercise 3 — Handling a PVC with `Retain`
 
-PV `data-01` sử dụng EBS, có `persistentVolumeReclaimPolicy: Retain`. Namespace đã xóa nhưng EBS volume còn. Bạn nên làm gì?
+PV `data-01` uses EBS with `persistentVolumeReclaimPolicy: Retain`. The namespace was deleted, yet the EBS volume remains. What should you do?
 
-**Gợi ý đáp án:** Đối chiếu volume ID và dữ liệu cần giữ. Nếu phục vụ bài học/backup, đánh dấu `RETAINED`. Nếu xác nhận chỉ thuộc lab và không còn cần, thực hiện thu hồi từ owner/cloud theo quy trình. Không xóa disk khi chưa biết có backup hay chủ sở hữu nào khác.
+**Answer hint:** Cross-check the volume ID and data to preserve. If kept for lessons/backups, mark `RETAINED`. If confirmed lab-only and no longer needed, reclaim via the owner/cloud per procedure. Never delete a disk before verifying backups and ownership.
 
-### Bài tập 4 — Service có finalizer
+### Exercise 4 — Service with a Finalizer
 
-Namespace `Terminating` trong khi Service `LoadBalancer` còn finalizer. Một bạn đề xuất xóa cưỡng bức finalizer ngay để "sạch". Bạn phản biện thế nào?
+A namespace is `Terminating` while a `LoadBalancer` Service still has a finalizer. A teammate suggests force-removing the finalizer right away to "make it clean." How do you respond?
 
-**Gợi ý đáp án:** Finalizer có thể đang bảo vệ bước xóa cloud LB. Bỏ finalizer không bảo đảm LB bị xóa và dễ tạo tài nguyên mồ côi. Cần kiểm tra Events, controller logs, quyền cloud/API và xác minh LB ID; chỉ can thiệp thủ công sau khi đã xử lý ownership và có runbook.
+**Answer hint:** The finalizer may be guarding cloud LB deletion. Stripping the finalizer does not guarantee the LB is deleted and easily leaves orphaned resources. Inspect Events, controller logs, cloud/API permissions, and LB ID; only intervene manually after resolving ownership and following a runbook.
 
-### Bài tập 5 — Hóa đơn sau teardown
+### Exercise 5 — Billing After Teardown
 
-Cluster managed đã biến mất nhưng cloud vẫn tính phí NAT Gateway, snapshot và public IP. Làm thế nào biết khoản phí nào cần xử lý?
+The managed cluster is gone, yet the cloud still bills for a NAT Gateway, snapshots, and a public IP. How do you know which charges need action?
 
-**Gợi ý đáp án:** Đối chiếu ID/tag/account/region với baseline; NAT Gateway và public IP có thể là tài nguyên lab còn sót hoặc shared; snapshot có thể được giữ có chủ đích. Kiểm tra dữ liệu billing cập nhật trễ, thu hồi chỉ resource thuộc lab không cần giữ.
+**Answer hint:** Match IDs/tags/account/region against your baseline; the NAT Gateway and public IP may be leftover lab resources or shared; snapshots may be intentionally retained. Account for billing delay and reclaim only unneeded lab-owned resources.
 
-### Bài tập 6 — IaC và thao tác thủ công
+### Exercise 6 — IaC and Manual Actions
 
-Terraform tạo cluster và node group. Học viên xóa cluster bằng cloud console nhưng không chạy Terraform. Hậu quả và cách khắc phục?
+Terraform created a cluster and node group. A learner deleted the cluster via the cloud console without running Terraform. What are the consequences and remediation?
 
-**Gợi ý đáp án:** State Terraform có thể lệch với thực tế; dependency/resource còn sót có thể bị bỏ qua hoặc tái tạo. Cần xác minh workspace/state và cloud inventory, xử lý drift theo quy trình Terraform, sau đó kiểm chứng tài nguyên còn.
+**Answer hint:** Terraform state can drift from reality; dependencies/leftover resources may be missed or recreated. Verify workspace/state and cloud inventory, resolve drift via Terraform workflows, and then verify remaining resources.
 
-## 14. Checklist cuối buổi
+## 14. End-of-Session Checklist
 
-Sử dụng danh sách này cho cluster **thực hành thuộc quyền sở hữu của bạn**:
+Use this list for a **practice cluster you own**:
 
-- [ ] Đã xác định tên/ID cluster, context, account/project/subscription, region/zone và chủ sở hữu.
-- [ ] Đã xác định công cụ cấp phát cluster và trạng thái IaC/GitOps/CI.
-- [ ] Đã kiểm kê workloads, Service, Ingress/Gateway, PVC/PV, snapshot và tài nguyên hạ tầng liên quan.
-- [ ] Đã kiểm tra dữ liệu cần giữ, backup, bản restore thử nghiệm khi phù hợp và chính sách retention.
-- [ ] Đã xác định tài nguyên **SHARED** cần giữ nguyên.
-- [ ] Đã thu hồi các đối tượng tạo LB/disk khi controller cần cho cleanup vẫn hoạt động.
-- [ ] Đã kiểm tra resource không bị kẹt ở `Terminating` hoặc finalizer chưa xử lý.
-- [ ] Đã xóa cluster bằng đúng công cụ/provisioner/IaC được dùng để tạo.
-- [ ] Đã kiểm tra node/VM, LB, disk, snapshot, IP, NAT, DNS, VPC/VNet, log và registry trong tài khoản/vùng đúng.
-- [ ] Đã phân loại từng resource thành `DELETED`, `RETAINED` hoặc `SHARED` và ghi bằng chứng.
-- [ ] Đã xác nhận không còn job tự động có thể tạo lại tài nguyên lab.
-- [ ] Đã kiểm tra chi phí theo kỳ cập nhật billing và ghi nhận khoản cần theo dõi.
+- [ ] Identified cluster name/ID, context, account/project/subscription, region/zone, and owner.
+- [ ] Identified cluster provisioning tool and IaC/GitOps/CI status.
+- [ ] Inventoried workloads, Services, Ingress/Gateways, PVCs/PVs, snapshots, and related infrastructure resources.
+- [ ] Checked data to retain, backups, restore tests where appropriate, and retention policies.
+- [ ] Identified **SHARED** resources to keep intact.
+- [ ] Reclaimed LB/disk-creating objects while controllers needed for cleanup were still active.
+- [ ] Verified no resources are stuck in `Terminating` or with unprocessed finalizers.
+- [ ] Deleted the cluster using the exact tool/provisioner/IaC used to create it.
+- [ ] Checked nodes/VMs, LBs, disks, snapshots, IPs, NAT, DNS, VPC/VNet, logs, and registries in the right account/region.
+- [ ] Classified every resource as `DELETED`, `RETAINED`, or `SHARED` and recorded evidence.
+- [ ] Confirmed no automated jobs can recreate lab resources.
+- [ ] Checked billing after billing refresh intervals and noted items to monitor.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Kubernetes quản lý **trạng thái mong muốn của workload**, nhưng tài nguyên hạ tầng có thể do nhiều hệ thống quản lý khác nhau. Vì thế, **xóa Pod**, **xóa namespace**, **xóa cluster** và **thu hồi tài nguyên cloud/local** là bốn công việc khác nhau, dù có thể xuất hiện trong cùng một quy trình.
+Kubernetes manages **desired state of workloads**, whereas infrastructure resources can be managed across multiple systems. Therefore, **deleting Pods**, **deleting a namespace**, **deleting a cluster**, and **reclaiming cloud/local resources** are four distinct tasks, even within one workflow.
 
-Một teardown đáng tin cậy luôn đi theo chuỗi: **xác minh đúng đối tượng → kiểm kê và bảo vệ dữ liệu → để controller thu hồi dependency → hủy cluster bằng nguồn quản lý → đối chiếu tài nguyên thật → kiểm tra chi phí và lưu bằng chứng**. Nguyên tắc quan trọng nhất là chỉ tác động đến resource đã xác định được **quyền sở hữu và phạm vi**, bảo vệ dữ liệu cần giữ, tránh phá hạ tầng dùng chung và không coi một lệnh xóa trả về thành công là bằng chứng toàn bộ cluster đã được dọn sạch.
+A reliable teardown always follows the chain: **verify the right target → inventory and protect data → let controllers reclaim dependencies → destroy the cluster via its managing source → cross-check real resources → inspect costs and save evidence**. The single most important rule is to act only on resources with verified **ownership and scope**, protect data that must be kept, avoid breaking shared infrastructure, and never treat a deletion command returning success as proof the entire cluster has been cleaned up.

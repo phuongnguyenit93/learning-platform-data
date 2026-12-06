@@ -1,112 +1,112 @@
-# Lập bản đồ phụ thuộc để chạy lại đúng phần bị ảnh hưởng
+# Mapping Dependencies to Rerun Only Affected Parts
 
-> **Chương:** Thiết kế luồng  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; vận dụng vào batch, streaming và xử lý phân tán.
+> **Chapter:** Flow Design  
+> **Module:** DATA_PROCESSING — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; apply them to batch, streaming, and distributed processing.
 
-Một pipeline thường gồm nhiều công đoạn: đọc dữ liệu, chuẩn hóa, kiểm tra, lọc, join, gom nhóm, tổng hợp và xuất kết quả. Khi một bảng tham chiếu, một file đầu vào hoặc quy tắc biến đổi thay đổi, việc chạy lại **toàn bộ** pipeline vừa tốn tài nguyên vừa tăng thời gian chờ. Ngược lại, chỉ chạy một công đoạn mà không cập nhật các kết quả phụ thuộc vào nó sẽ để lại dữ liệu cũ, khiến báo cáo không nhất quán.
+A pipeline typically comprises multiple stages: reading data, normalization, validation, filtering, joining, grouping, aggregation, and publishing results. When a reference table, input file, or transformation rule changes, rerunning the **entire** pipeline wastes resources and increases wait times. Conversely, rerunning only one stage without updating downstream results that depend on it leaves stale data behind, making reports inconsistent.
 
-Giải pháp là **lập bản đồ phụ thuộc** (*dependency map*): ghi lại công đoạn nào đọc kết quả của công đoạn nào, dữ liệu nào đã tạo ra từng đầu ra, và phiên bản nào đã được sử dụng. Khi có thay đổi, hệ thống đi theo các quan hệ phụ thuộc để xác định **phạm vi vô hiệu hóa** (*invalidation*), sau đó chạy lại theo thứ tự có thể bảo đảm tính đúng đắn.
+The solution is **dependency mapping**: recording which stage reads which stage's output, which inputs created each output, and which versions were used. When something changes, the system traverses dependencies to determine the **invalidation scope**, then reruns affected parts in an order that preserves correctness.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you can:
 
-1. Mô hình hóa pipeline bằng đồ thị có hướng không chu trình (DAG), diễn giải được phụ thuộc trực tiếp, gián tiếp và nhánh độc lập.
-2. Xác định đầu ra bị ảnh hưởng khi dữ liệu, mã xử lý, cấu hình, schema hoặc cửa sổ thời gian thay đổi.
-3. Tính tập công đoạn cần chạy lại bằng duyệt đồ thị, rồi sắp xếp theo thứ tự topo; phân biệt *nguồn đã được cập nhật* với *công đoạn phải thực thi*.
-4. Nâng độ chính xác từ mức công đoạn xuống mức dataset, partition, khóa join hoặc time window khi có lineage đủ chi tiết.
-5. Thiết kế metadata, cơ chế cache và checkpoint để quyết định có thể tái sử dụng kết quả nào; xử lý đúng retry, backfill và late event.
-6. Kiểm chứng rằng kế hoạch chạy lại không bỏ sót kết quả cũ và không kích hoạt nhánh không liên quan.
+1. Model a pipeline as a Directed Acyclic Graph (DAG), explaining direct dependencies, indirect dependencies, and independent branches.
+2. Identify outputs affected when data, code, configuration, schemas, or time windows change.
+3. Compute the set of stages to rerun via graph traversal, then order them topologically; distinguish *updated sources* from *executable tasks*.
+4. Narrow granularity from stages down to datasets, partitions, join keys, or time windows when sufficiently detailed lineage exists.
+5. Design metadata, caching, and checkpoints to decide which prior results remain reusable; handle retries, backfills, and late events properly.
+6. Verify that rerun plans neither omit stale outputs nor trigger unrelated branches.
 
-## 2. Phụ thuộc là gì và vì sao phải ghi nhận?
+## 2. What Is a Dependency and Why Track It?
 
-Một công đoạn **B phụ thuộc A** khi kết quả của B có thể thay đổi nếu đầu ra của A thay đổi, trong khi các yếu tố khác giữ nguyên. Ta vẽ cạnh `A → B`, với ý nghĩa **A là upstream, B là downstream**.
+Stage **B depends on A** when B's output can change if A's output changes while everything else remains constant. We draw edge `A → B`, meaning **A is upstream and B is downstream**.
 
-Ví dụ pipeline xử lý đơn hàng:
+Example order-processing pipeline:
 
 ```mermaid
 flowchart LR
-    O["orders (nguồn)"] --> N["normalize"]
+    O["orders (source)"] --> N["normalize"]
     N --> V["validate & filter"]
-    V --> E["enrich bằng giá"]
-    P["prices (nguồn)"] --> E
+    V --> E["enrich with prices"]
+    P["prices (source)"] --> E
     E --> S["daily_sales"]
     S --> D["dashboard"]
     V --> Q["quality_alert"]
 ```
 
-Nếu bảng `prices` đổi, `enrich` có thể tạo số tiền mới, kéo theo `daily_sales` và `dashboard`. Nhánh `quality_alert` chỉ phụ thuộc dữ liệu sau kiểm tra hợp lệ, nên **không bị ảnh hưởng bởi thay đổi giá**, với giả thiết kiểm tra hợp lệ không đọc giá.
+If `prices` changes, `enrich` can compute new amounts, propagating to `daily_sales` and `dashboard`. The `quality_alert` branch depends only on post-validation data, so it is **unaffected by price changes**, assuming validation does not read prices.
 
-Nếu quy tắc ở `validate & filter` đổi, cả nhánh tính doanh thu lẫn nhánh cảnh báo chất lượng đều có thể đổi. Đây là **phụ thuộc gián tiếp**: `dashboard` không đọc trực tiếp `validate` nhưng nhận kết quả bị ảnh hưởng qua các bước trung gian.
+If rules in `validate & filter` change, both the revenue branch and quality alerts can change. This is an **indirect dependency**: `dashboard` does not read `validate` directly, yet receives data affected through intermediate steps.
 
-Đồ thị này là **DAG** nếu không có vòng `A → B → … → A`. Một kế hoạch batch thông thường cần DAG để xác định thứ tự thực thi hợp lệ. Nếu logic nghiệp vụ có vòng phản hồi, hãy mô hình hóa bằng nhiều lần chạy, trạng thái qua từng phiên bản hoặc luồng sự kiện có chu trình được kiểm soát, thay vì cố sắp xếp topo một vòng lặp.
+This graph is a **DAG** as long as there is no cycle `A → B → … → A`. Typical batch plans require a DAG to establish a valid execution order. If business logic involves feedback loops, model them as separate runs, versioned state progressions, or controlled cyclic event streams instead of attempting to topologically sort a cycle.
 
-### Phân biệt quan hệ và tác vụ
+### Distinguishing Relationships and Tasks
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Nút nguồn dữ liệu | `orders`, `prices` | Dataset từ hệ thống ngoài hoặc bước ingest đã hoàn tất |
-| Nút biến đổi | `normalize`, `enrich` | Tác vụ có thể chạy lại |
-| Nút kết quả | `daily_sales`, `dashboard` | Dataset, artifact hoặc quá trình xuất dữ liệu |
-| Cạnh phụ thuộc | `prices → enrich` | Thay đổi đầu vào có thể làm thay đổi đầu ra |
-| Phiên bản dữ liệu | `prices#v12` | Xác định chính xác dữ liệu đã dùng |
-| Phạm vi thực thi | `daily_sales@2026-11-28/HCM` | Kết quả của một partition hoặc cửa sổ cụ thể |
+| Data source node | `orders`, `prices` | Dataset from external systems or completed ingestion |
+| Transform node | `normalize`, `enrich` | Re-executable processing task |
+| Output node | `daily_sales`, `dashboard` | Dataset, artifact, or export process |
+| Dependency edge | `prices → enrich` | Input change can alter output |
+| Data version | `prices#v12` | Pinpoints exact dataset used |
+| Execution scope | `daily_sales@2026-11-28/HCM` | Output for a specific partition or window |
 
-Tên một công đoạn cho biết **logic nào** có thể bị ảnh hưởng; định danh artifact kèm phiên bản, partition hoặc window cho biết **kết quả nào** cần cập nhật. Hai mức này quan trọng như nhau.
+A stage name tells **which logic** may be affected; an artifact identifier paired with version, partition, or window tells **which specific output** needs updating. Both levels matter equally.
 
-## 3. Những phụ thuộc phải có trong bản đồ
+## 3. Dependencies That Must Be on the Map
 
-Chỉ ghi các cạnh giữa các bước ETL là chưa đủ. Một kết quả có thể phụ thuộc vào nhiều loại đầu vào:
+Recording edges between ETL steps alone is insufficient. An output can depend on many types of inputs:
 
-| Loại phụ thuộc | Ví dụ thay đổi | Hệ quả có thể xảy ra |
+| Dependency Type | Example Change | Possible Consequence |
 | --- | --- | --- |
-| Dữ liệu | Sửa, thêm, xóa đơn hàng; file nguồn được thay thế | Các kết quả đọc bản ghi liên quan cần xem xét chạy lại |
-| Bảng tham chiếu | Giá, tỷ giá, mapping mã khu vực | Những phép join và tổng hợp sử dụng bảng tham chiếu có thể thay đổi |
-| Mã xử lý | Sửa hàm chuẩn hóa hoặc điều kiện lọc | Đầu ra của công đoạn được sửa và các downstream liên quan có thể hết hiệu lực |
-| Cấu hình | Ngưỡng lọc, múi giờ, quy tắc làm tròn | Kết quả có thể đổi dù dữ liệu đầu vào không đổi |
-| Schema/hợp đồng | Thay kiểu hoặc ý nghĩa một trường | Parser, phép biến đổi, phép join và sink có thể cần tính lại hoặc kiểm tra tương thích |
-| Thời gian/trạng thái | Dữ liệu đến muộn, đổi watermark, state phục hồi | Cửa sổ và các đầu ra nối tiếp có thể phải cập nhật |
-| Phụ thuộc bên ngoài | API phân loại, snapshot ML model, bảng quy tắc | Kết quả chỉ tái lập được nếu biết phiên bản dịch vụ/model/quy tắc đã gọi |
+| Data | Editing, adding, deleting orders; replacing source file | Outputs reading affected records must be evaluated for rerun |
+| Reference tables | Prices, exchange rates, region mappings | Joins and aggregations using the reference table can change |
+| Processing code | Changing normalization or filtering logic | Modified stage output and affected downstream outputs become invalid |
+| Configuration | Filter thresholds, timezone, rounding rules | Results can change even when input data does not |
+| Schema / contract | Changing field type or meaning | Parsers, transforms, joins, and sinks may need recomputation or compatibility checks |
+| Time / state | Late-arriving data, watermark shifts, recovered state | Windows and downstream outputs may require updates |
+| External dependencies | Classification API, ML model snapshot, rule table | Outputs are reproducible only if called service/model/rule versions are recorded |
 
-Một công đoạn dù chỉ nhận `List<Order>` cũng có thể đang ngầm đọc biến cấu hình toàn cục hoặc đồng hồ hệ thống. Nếu không ghi những yếu tố đó, hệ thống có thể kết luận sai rằng artifact cũ vẫn dùng được. Ưu tiên truyền dữ liệu và tham số qua hợp đồng rõ ràng; ghi nhận phiên bản của mọi đầu vào có ảnh hưởng đến kết quả.
+Even a stage taking only `List<Order>` might implicitly read a global config variable or system clock. If those factors are unrecorded, the system can falsely assume an old artifact is still valid. Prefer passing data and parameters through explicit contracts, recording versions of every input influencing the result.
 
-### Lineage khác với thứ tự gọi hàm
+### Lineage Differs from Function Call Order
 
-*Execution order* cho biết bước nào chạy trước. *Data lineage* chỉ ra mỗi đầu ra thực sự được tạo từ đầu vào nào và phiên bản nào. Chỉ có thứ tự gọi hàm không đủ xác định chạy lại chính xác.
+*Execution order* states which step ran first. *Data lineage* records which inputs and versions actually produced each output. Execution order alone cannot determine accurate reruns.
 
-Ví dụ, hai bảng báo cáo có thể cùng chạy sau bước lọc nhưng đọc hai bộ dữ liệu khác nhau. Ngược lại, một tác vụ chạy trước vào ngày hôm nay có thể đọc dữ liệu được ghi từ ngày hôm qua. Hệ thống phải ghi được **quan hệ sử dụng dữ liệu thực tế**, không suy phụ thuộc chỉ từ thời điểm thực thi.
+For example, two reporting tables may both run after filtering yet read different datasets. Conversely, a task running earlier today might read data written yesterday. Systems must record **actual data-usage relationships**, never inferring dependencies solely from execution timestamps.
 
-## 4. Thuật toán xác định phần phải chạy lại
+## 4. Algorithm to Determine What Must Rerun
 
-Ở mức công đoạn, quy trình gồm:
+At the stage level, the workflow is:
 
-1. **Phát hiện thay đổi:** biết nút nào đã có dữ liệu mới, hoặc logic/cấu hình của nút nào đã đổi.
-2. **Lan truyền ảnh hưởng:** bắt đầu từ các nút thay đổi, duyệt theo cạnh downstream và đánh dấu mọi nút đi đến được.
-3. **Tạo thứ tự hợp lệ:** sắp xếp topo DAG để mỗi công đoạn chạy sau các upstream cần thiết.
-4. **Tách nguồn và tác vụ:** nút nguồn đã cập nhật là điểm xuất phát của thay đổi; nếu nó không có logic tính toán, không lên lịch “chạy” nó.
-5. **Tái sử dụng phần không đổi:** đọc artifact đã được xác minh của những upstream không bị ảnh hưởng.
-6. **Công bố kết quả:** chỉ đánh dấu thành công khi artifact đầu ra đã hoàn tất và metadata lineage được ghi ổn định.
+1. **Detect changes:** identify which nodes received new data or had logic/config updated.
+2. **Propagate impact:** starting from changed nodes, traverse downstream edges and mark every reachable node.
+3. **Build a valid order:** topologically sort the DAG so every stage runs after its required upstream nodes.
+4. **Separate sources from tasks:** updated source nodes are change origins; if they hold no computation logic, do not schedule them as executable tasks.
+5. **Reuse unchanged parts:** read verified artifacts from unaffected upstream nodes.
+6. **Publish results:** mark success only once output artifacts finish and lineage metadata commits cleanly.
 
-Khi `prices` thay đổi trong sơ đồ phía trên:
+When `prices` changes in the diagram above:
 
-| Công đoạn | Bị ảnh hưởng? | Lý do |
+| Stage | Affected? | Reason |
 | --- | --- | --- |
-| `normalize` | Không | Không đọc `prices` |
-| `validate & filter` | Không | Chỉ đọc dữ liệu chuẩn hóa |
-| `enrich` | Có | Join trực tiếp với `prices` |
-| `daily_sales` | Có | Phụ thuộc đầu ra `enrich` |
-| `dashboard` | Có | Phụ thuộc tổng hợp doanh thu |
-| `quality_alert` | Không | Là nhánh độc lập với dữ liệu giá |
+| `normalize` | No | Does not read `prices` |
+| `validate & filter` | No | Reads only normalized data |
+| `enrich` | Yes | Joins directly with `prices` |
+| `daily_sales` | Yes | Depends on `enrich` output |
+| `dashboard` | Yes | Depends on sales aggregation |
+| `quality_alert` | No | Branch independent of pricing data |
 
-Kế hoạch thực thi: **`enrich → daily_sales → dashboard`**. Đầu ra `validate & filter` được tái sử dụng nếu phiên bản và tính toàn vẹn của nó vẫn hợp lệ.
+Execution plan: **`enrich → daily_sales → dashboard`**. `validate & filter` output is reused provided its version and integrity remain valid.
 
-**Điều kiện để bỏ qua an toàn:** đồ thị phải đầy đủ. Nếu `quality_alert` cũng kiểm tra điều kiện dựa trên giá nhưng cạnh `prices → quality_alert` bị quên, việc bỏ qua bước cảnh báo sẽ là sai. Khi chưa biết chính xác quan hệ, ưu tiên đánh dấu ảnh hưởng rộng hơn thay vì để sót kết quả cần cập nhật.
+**Condition for safe skipping:** the graph must be complete. If `quality_alert` also checks price-based rules yet the edge `prices → quality_alert` was omitted, skipping alerts is wrong. When exact dependencies are uncertain, err on the side of wider invalidation rather than leaving stale results behind.
 
-## 5. Ví dụ Java 17: lập kế hoạch chạy lại bằng đồ thị
+## 5. Java 17 Example: Graph-Based Rerun Planning
 
-Mã sau dùng Java Collections để lưu DAG, `ArrayDeque` để lan truyền ảnh hưởng và thuật toán Kahn với `PriorityQueue` để sắp xếp topo ổn định theo tên nút. Nút `runnable=false` là nguồn đã cập nhật; nút `runnable=true` là tác vụ cần thực thi khi bị ảnh hưởng.
+The code below uses Java Collections to store a DAG, `ArrayDeque` for impact propagation, and Kahn's algorithm with `PriorityQueue` for deterministic topological sorting by node name. Nodes with `runnable=false` are updated sources; `runnable=true` nodes are tasks to execute when affected.
 
-Có thể lưu nguyên đoạn vào `DependencyRerunDemo.java` và chạy với Java 17+:
+Save directly into `DependencyRerunDemo.java` and run on Java 17+:
 
 ```java
 import java.util.ArrayDeque;
@@ -129,7 +129,7 @@ public class DependencyRerunDemo {
     }
 
     static List<String> plan(List<Node> definitions, Set<String> changed) {
-        // 1. Lập bảng nút và kiểm tra ID trùng.
+        // 1. Build node index and reject duplicate IDs.
         Map<String, Node> nodes = new LinkedHashMap<>();
         for (Node node : definitions) {
             if (nodes.putIfAbsent(node.id(), node) != null) {
@@ -137,7 +137,7 @@ public class DependencyRerunDemo {
             }
         }
 
-        // 2. Tạo các cạnh producer -> consumer và indegree cho topo sort.
+        // 2. Build producer -> consumer edges and indegrees for topological sort.
         Map<String, List<String>> downstream = new LinkedHashMap<>();
         Map<String, Integer> indegree = new HashMap<>();
         for (String id : nodes.keySet()) {
@@ -154,7 +154,7 @@ public class DependencyRerunDemo {
             }
         }
 
-        // 3. Tìm tất cả nút bị ảnh hưởng, gồm các nút thay đổi ban đầu.
+        // 3. Find all affected nodes, including initially changed nodes.
         Set<String> affected = new HashSet<>();
         Deque<String> pending = new ArrayDeque<>();
         for (String id : changed) {
@@ -170,7 +170,7 @@ public class DependencyRerunDemo {
             }
         }
 
-        // 4. Topo sort toàn bộ DAG; dùng tên nút để cố định thứ tự.
+        // 4. Topological sort across the DAG; tie-break by node name for stability.
         PriorityQueue<String> ready = new PriorityQueue<>();
         for (var entry : indegree.entrySet()) {
             if (entry.getValue() == 0) {
@@ -193,7 +193,7 @@ public class DependencyRerunDemo {
             throw new IllegalStateException("Pipeline contains a cycle");
         }
 
-        // 5. Chỉ thực thi các tác vụ bị ảnh hưởng.
+        // 5. Execute only affected runnable tasks.
         return ordered.stream()
             .filter(id -> affected.contains(id) && nodes.get(id).runnable())
             .toList();
@@ -220,23 +220,23 @@ public class DependencyRerunDemo {
 }
 ```
 
-**Độ phức tạp:** xây cạnh và duyệt lan truyền là `O(V + E)` với `V` nút và `E` cạnh; việc dùng `PriorityQueue` cho topo sort bổ sung `O(V log V)`. Tổng độ phức tạp `O(V + E + V log V)`, chưa tính chi phí chạy các stage. Nếu không cần lịch ổn định theo tên, dùng queue thông thường để topo sort trong `O(V + E)`.
+**Complexity:** building edges and traversing impact take `O(V + E)` for `V` nodes and `E` edges; using `PriorityQueue` for topological sorting adds `O(V log V)`. Total complexity is `O(V + E + V log V)`, excluding actual stage execution cost. If alphabetical tie-breaking is unnecessary, a standard queue runs topological sort in `O(V + E)`.
 
-**Phạm vi của ví dụ:** kế hoạch trên hoạt động ở **mức nút công đoạn**. Nó giả định mỗi cạnh đã được khai báo đúng, nguồn `prices` đã có phiên bản cập nhật hợp lệ và mỗi lần chạy lại cần tính toàn bộ đầu ra của công đoạn. Hệ thống thực tế còn cần metadata theo partition, kiểm tra cache, quản lý thất bại và cơ chế ghi artifact an toàn.
+**Scope of the example:** this planner operates at **stage-node granularity**. It assumes all edges are declared accurately, `prices` already holds a valid updated version, and reruns rebuild a stage's full output. Real systems also need partition-level metadata, cache validation, failure handling, and safe artifact commits.
 
-## 6. Khi nào một kết quả cũ còn hợp lệ?
+## 6. When Is a Cached Output Still Valid?
 
-Không nên quyết định chỉ bằng câu hỏi “file output có tồn tại không?”. Artifact có thể tồn tại nhưng đã được tính từ input hoặc phiên bản code cũ.
+Never decide solely by asking "does the output file exist?" An artifact can exist on disk while computed from stale inputs or older code.
 
-Một **dấu vân tay kết quả** (*build fingerprint*) nên gắn với tối thiểu:
+An output **build fingerprint** should bind at minimum:
 
-- ID công đoạn và phiên bản mã xử lý/thuật toán;
-- phiên bản của **từng** artifact upstream đã sử dụng;
-- các cấu hình có ảnh hưởng, như filter threshold, timezone, schema, số chữ số làm tròn;
-- phạm vi tính toán: partition, khóa join, time window, watermark hoặc khoảng backfill;
-- phiên bản quy tắc tham chiếu hoặc mô hình ngoài nếu công đoạn gọi chúng.
+- Stage ID and processing code/algorithm version;
+- Version of **every** upstream artifact consumed;
+- Influencing configuration values (filter thresholds, timezone, schema, rounding precision);
+- Computation scope: partition, join key, time window, watermark, or backfill range;
+- Reference rule or external model versions if the stage invokes them.
 
-Có thể định nghĩa:
+We can define:
 
 ```text
 fingerprint(output)
@@ -248,17 +248,17 @@ fingerprint(output)
         scope
       )
 
-reuse(output) nếu:
-    output đã commit thành công
-    AND fingerprint hiện tại == fingerprint đã lưu
-    AND artifact còn tồn tại và kiểm tra toàn vẹn đạt
+reuse(output) if:
+    output committed successfully
+    AND current fingerprint == stored fingerprint
+    AND artifact still exists and passes integrity checks
 ```
 
-`canonicalConfig` nghĩa là cấu hình được chuẩn hóa cách biểu diễn trước khi băm; thứ tự khóa map, khoảng trắng vô nghĩa hoặc định dạng thời gian không được khiến hai cấu hình tương đương có hash khác nhau. Danh sách upstream phải được sắp xếp theo định danh ổn định nếu thứ tự đầu vào không có ý nghĩa nghiệp vụ.
+`canonicalConfig` means configuration is serialized in a canonical form before hashing; map key ordering, insignificant whitespace, or date formatting variations must not yield different hashes for equivalent configs. Upstream lists must be sorted by stable identifiers whenever input order carries no business meaning.
 
-Đối với dataset lớn, không nhất thiết băm toàn bộ dữ liệu mỗi lần. Có thể dùng content hash của từng object, manifest partition, phiên bản snapshot của bảng, transaction ID hoặc checksum đáng tin cậy đã được ghi lúc ingest. **Chỉ dựa vào `lastModifiedTime` hoặc số dòng là không đủ**, vì nội dung có thể đổi mà các thuộc tính ấy không thể hiện đầy đủ.
+For large datasets, hashing every byte on each run is unnecessary. Use object content hashes, partition manifests, table snapshot versions, transaction IDs, or trusted ingestion checksums. **Relying solely on `lastModifiedTime` or row counts is insufficient**, as contents can change without altering those attributes.
 
-### Metadata tối thiểu để audit và chạy lại
+### Minimum Metadata for Auditing and Reruns
 
 ```json
 {
@@ -275,13 +275,13 @@ reuse(output) nếu:
 }
 ```
 
-Đây là mẫu minh họa về cấu trúc metadata, không phải một giá trị hash thực. Ngoài ra hệ thống vận hành nên lưu `runId`, thời gian chạy, số bản ghi, vị trí artifact, schema version, checksum, thông báo lỗi và người/tiến trình kích hoạt.
+This illustrates metadata structure, not a real hash digest. Operational systems should also record `runId`, run timestamps, record counts, artifact paths, schema versions, checksums, error messages, and triggering actors/jobs.
 
-**Đánh dấu dirty không đồng nghĩa phải chạy lại vô điều kiện.** Phát hiện một thay đổi upstream có thể làm ta xem xét nút downstream, nhưng nếu giá trị đầu ra của một bước được chứng minh giữ nguyên, hệ thống có thể dừng lan truyền bằng cách so sánh phiên bản nội dung hoặc kết quả cụ thể. Muốn làm như vậy phải bảo đảm có cơ chế so sánh đáng tin và không bỏ qua phụ thuộc ẩn.
+**Marking dirty does not imply unconditional recomputation.** Detecting an upstream change prompts inspecting downstream nodes, yet if a step's output content proves unchanged, propagation can short-circuit via content-version or output comparisons. Doing so requires reliable comparison mechanisms and ensuring no hidden dependencies were overlooked.
 
-## 7. Giảm phạm vi từ công đoạn xuống partition, khóa và cửa sổ
+## 7. Narrowing Scope from Stages to Partitions, Keys, and Windows
 
-Chỉ dùng đồ thị công đoạn thường là phương án **an toàn nhưng thô**. Nếu một ngày trong năm thay đổi, chạy lại cả năm có thể rất đắt. Có thể xây DAG chi tiết hơn với các nút như:
+Stage-only graphs are **safe yet coarse**. If one day of a year changes, recomputing the entire year is expensive. You can construct finer DAGs with nodes such as:
 
 ```text
 orders@2026-11-28
@@ -292,21 +292,21 @@ orders@2026-11-28
   -> dashboard@2026-11-28/HCM
 ```
 
-Khi chỉ `orders@2026-11-28` thay đổi, hệ thống có thể giữ nguyên các partition ngày khác **nếu** biến đổi không đọc dữ liệu ngoài ngày đó. Điều kiện này phải được chứng minh từ hợp đồng từng stage:
+When only `orders@2026-11-28` changes, other date partitions can stay untouched **if** transformations read no data outside that day. Verify this from each stage's contract:
 
-| Phép xử lý | Quan hệ phụ thuộc theo phạm vi | Chú ý khi chạy lại |
+| Operation | Scope Dependency | Rerun Consideration |
 | --- | --- | --- |
-| Chuẩn hóa, lọc từng bản ghi | Thường phụ thuộc partition chứa bản ghi | Nếu thay đổi quy tắc chuẩn hóa thì tất cả partition dùng quy tắc cũ có thể bị ảnh hưởng |
-| GroupBy theo `(day, region)` | Bản ghi trong cùng nhóm | Một bản ghi chuyển từ nhóm A sang B làm **cả hai nhóm** thay đổi |
-| Join với bảng giá theo `sku` | Tất cả partition có giao dịch chứa `sku` thay đổi | Không thể giả định bảng giá theo ngày chỉ ảnh hưởng giao dịch cùng ngày nếu quy tắc hiệu lực khác |
-| Sliding window 5 phút, bước 1 phút | Một sự kiện có thể thuộc nhiều cửa sổ | Cập nhật tất cả cửa sổ chứa event time tương ứng |
-| Rolling average 7 ngày | Phụ thuộc nhiều ngày lân cận hoặc trước đó | Một ngày được sửa có thể ảnh hưởng nhiều kết quả tiếp theo |
-| Tính tổng lũy kế toàn thời gian | Mỗi kết quả có thể phụ thuộc toàn bộ lịch sử trước nó | Có thể cần backfill một dải thời gian rộng |
-| Top-N toàn hệ thống | Một bản ghi mới có thể đổi thứ hạng nhiều kết quả | Không thể giới hạn theo partition nếu phép tính thực chất toàn cục |
+| Per-record normalize, filter | Usually partition containing record | Changing normalization rules can invalidate all partitions built under old rules |
+| GroupBy `(day, region)` | Records within same group | Moving a record from group A to B changes **both groups** |
+| Join with price table by `sku` | All partitions holding transactions with changed `sku` | Cannot assume daily price updates affect only today's transactions if effective rules span dates |
+| 5-minute sliding window, 1-minute slide | One event belongs to multiple windows | Update every window covering that event time |
+| 7-day rolling average | Depends on adjacent or prior days | Fixing one day can affect multiple subsequent days |
+| All-time cumulative sum | Each result depends on all prior history | May require backfilling a wide time span |
+| Global Top-N | One new record can shift rankings of many outputs | Cannot isolate per partition when ranking is global |
 
-### Bản đồ phụ thuộc theo khóa join
+### Dependency Mapping by Join Key
 
-Giả sử một dòng bảng `prices` của SKU `P42` được sửa. Nếu hệ thống biết các partition giao dịch nào đã sử dụng `P42`, chỉ cần đánh dấu các partition ấy và những tổng hợp downstream tương ứng.
+Suppose one row in `prices` for SKU `P42` updates. If the system knows which transaction partitions consumed `P42`, only those partitions and their downstream aggregates need invalidation.
 
 ```text
 prices@sku=P42#v5
@@ -314,57 +314,57 @@ prices@sku=P42#v5
     -> enrich@2026-11-28/HN
     -> ...
 
-Mỗi enrich@day/region
+Each enrich@day/region
     -> daily_sales@day/region
-    -> report liên quan
+    -> related reports
 ```
 
-Để đạt mức này, cần lưu *read set* hoặc lineage về các khóa tham chiếu đã đọc. Nếu không lưu, cách an toàn là vô hiệu hóa **tất cả** partition từng đọc bảng giá ở thời điểm liên quan. Việc suy đoán rằng thay đổi `P42` chỉ ảnh hưởng đến “ngày hôm nay” có thể làm sai báo cáo những ngày trước.
+Achieving this precision requires persisting *read sets* or key-level reference lineage. Without it, safely invalidate **all** partitions that could have read the price table during relevant times. Guessing that a change to `P42` affects only "today" can leave earlier days' reports wrong.
 
-### Thay đổi làm di chuyển khóa nhóm
+### Changes That Move a Group Key
 
-Giả sử chuẩn hóa sửa vùng của một đơn từ `HN` thành `HCM`. Kết quả đúng phải:
+Suppose normalization corrects an order's region from `HN` to `HCM`. A valid update must:
 
-1. loại đóng góp cũ khỏi `daily_sales@HN`;
-2. thêm đóng góp mới vào `daily_sales@HCM`;
-3. cập nhật tất cả dashboard phụ thuộc hai nhóm.
+1. remove the old contribution from `daily_sales@HN`;
+2. add the new contribution to `daily_sales@HCM`;
+3. update every dashboard depending on either group.
 
-Khi áp dụng incremental processing, cần biết cả **giá trị trước** và **giá trị sau** của bản ghi, hoặc có khả năng tính lại các nhóm liên quan từ nguồn gốc. Chỉ định tuyến theo khóa mới sẽ bỏ sót việc trừ nhóm cũ.
+With incremental processing, you need both **before** and **after** values of the record, or the ability to recompute affected groups from source. Routing solely by the new key forgets to subtract from the old group.
 
-## 8. Batch: thực thi DAG theo phiên bản và checkpoint
+## 8. Batch: Executing a Versioned DAG with Checkpoints
 
-Trong batch, có thể triển khai tiến trình theo chuỗi bước sau:
+In batch, execution can follow this sequence:
 
 ```mermaid
 flowchart LR
-    A["Phát hiện thay đổi"] --> B["Tính affected closure"]
+    A["Detect changes"] --> B["Compute affected closure"]
     B --> C["Topological execution plan"]
-    C --> D["Đọc artifact upstream hợp lệ"]
-    D --> E["Chạy công đoạn bị ảnh hưởng"]
-    E --> F["Ghi output tạm + kiểm tra"]
+    C --> D["Read valid upstream artifacts"]
+    D --> E["Run affected stages"]
+    E --> F["Write staging output + validate"]
     F --> G["Commit artifact + lineage"]
 ```
 
-Không nên xuất bản một file đầu ra đang ghi dở và lập tức đánh dấu nó hợp lệ. Một cách làm thực dụng:
+Never publish a half-written output file and immediately mark it valid. A practical pattern:
 
-1. Ghi kết quả mới vào đường dẫn tạm gắn với `runId` hoặc phiên bản riêng.
-2. Kiểm tra khả năng đọc, schema, checksum, số bản ghi và các điều kiện nghiệp vụ thích hợp.
-3. Commit/publish output và metadata theo cách nhất quán; ở hệ thống lưu trữ có transaction, sử dụng transaction. Ở object storage, có thể tạo dữ liệu bất biến rồi publish con trỏ/manifest phiên bản khi dữ liệu đã sẵn sàng.
-4. Chỉ sau khi artifact upstream có trạng thái `COMMITTED` mới chạy hoặc công bố kết quả downstream tương ứng.
+1. Write new outputs to a temporary path tagged with `runId` or a dedicated version.
+2. Verify readability, schema, checksums, record counts, and business invariants.
+3. Commit/publish outputs and metadata consistently; use transactions on transactional stores, or write immutable data and publish a manifest/version pointer on object stores once ready.
+4. Trigger or publish downstream steps only after required upstream artifacts reach `COMMITTED`.
 
-Nếu `enrich` thất bại, `daily_sales` chưa thể tính bằng dữ liệu mới. Kế hoạch phải giữ `daily_sales` ở trạng thái chờ, đồng thời artifact cũ có thể được giữ để phục vụ phiên bản báo cáo đã commit trước đó; không được âm thầm trộn dữ liệu mới ở một nhánh với dữ liệu cũ ở nhánh khác nếu hợp đồng snapshot yêu cầu tính nhất quán.
+If `enrich` fails, `daily_sales` cannot run with new data yet. Keep `daily_sales` waiting while retaining previously committed artifacts to serve prior reports; never silently mix new data from one branch with old data from another when snapshot consistency is required.
 
-### Chạy song song công đoạn độc lập
+### Running Independent Stages in Parallel
 
-Topo sort không bắt buộc mọi công đoạn chạy tuần tự. Sau `validate`, `quality_alert` và `enrich` có thể chạy đồng thời nếu các đầu vào đã sẵn sàng. Scheduler quản lý **in-degree còn lại** của từng nút và chỉ khởi chạy khi toàn bộ upstream cần thiết đã commit.
+Topological sort does not force strictly sequential execution. After `validate`, `quality_alert` and `enrich` can run concurrently once inputs are ready. The scheduler tracks each node's **remaining in-degree** and launches a node only when all required upstream dependencies have committed.
 
-Nếu tài nguyên hạn chế, có thể xếp hàng theo ưu tiên hoặc điều tiết số task đồng thời. Quy tắc này đặc biệt hữu ích cho pipeline phân tán, nơi nhiều partition của cùng một stage có thể chạy song song nhưng vẫn phải tôn trọng cạnh phụ thuộc theo partition.
+Under resource constraints, prioritize or cap concurrent tasks. This also applies to distributed pipelines, where multiple partitions of one stage run in parallel while respecting partition-level dependency edges.
 
-## 9. Streaming và late event: bản đồ phụ thuộc động
+## 9. Streaming and Late Events: Dynamic Dependency Maps
 
-Đối với streaming, đầu ra có thể được cập nhật liên tục. Phụ thuộc phải xét theo **sự kiện, key, cửa sổ và state**, thay vì chỉ theo file hoặc một lần chạy batch.
+In streaming, outputs update continuously. Dependencies must be tracked by **event, key, window, and state**, rather than solely by files or batch runs.
 
-Ví dụ cửa sổ cố định 5 phút theo event time:
+Example 5-minute event-time tumbling window:
 
 ```text
 eventTime=10:02:30, region=HCM
@@ -373,91 +373,91 @@ eventTime=10:02:30, region=HCM
     -> realtime_dashboard[10:00, 10:05), HCM
 ```
 
-Nếu một sự kiện của 10:02 đến sau khi kết quả cửa sổ đã được phát:
+If an event from 10:02 arrives after the window already emitted:
 
-- Nếu chính sách **cho phép late event**, cập nhật state của đúng cửa sổ còn được phép sửa, sau đó phát một phiên bản kết quả mới hoặc changelog/retraction theo hợp đồng sink.
-- Nếu sự kiện đã quá hạn cho phép, chuyển sang nhánh xử lý sự kiện muộn, dead-letter hoặc backfill, tùy yêu cầu nghiệp vụ; không tự sửa output đã công bố mà không có dấu vết.
-- Với sliding window, một sự kiện có thể ảnh hưởng nhiều cửa sổ. Bản đồ dependency phải biết công thức xác định tất cả cửa sổ liên quan.
+- If policy **allows late events**, update state for the still-mutable window, then emit a new versioned result or changelog/retraction per the sink contract.
+- If the event exceeds allowed lateness, route to a late-event branch, dead-letter queue, or backfill per business rules; never silently alter published outputs without lineage.
+- With sliding windows, one event affects multiple windows. The dependency map must calculate every affected window.
 
-Watermark cho biết tiến độ event time theo chính sách của engine; **không phải** bằng chứng tuyệt đối rằng sẽ không bao giờ có dữ liệu muộn. Quyết định khi nào đóng cửa sổ và cho phép cập nhật trễ phải rõ ràng.
+Watermarks indicate event-time progress per engine policy; they are **not** absolute proof that no late data will ever arrive. Decisions on closing windows and handling late updates must be explicit.
 
-### State, checkpoint và phân tán
+### State, Checkpoints, and Distribution
 
-Một operator streaming thường sở hữu trạng thái theo `(key, window)` hoặc `key`, checkpoint lưu phiên bản nhất quán của state và offset/position đầu vào. Khi đổi code, bảng tham chiếu hoặc schema, cần xác định liệu checkpoint cũ còn tương thích:
+A streaming operator typically holds state keyed by `(key, window)` or `key`, while checkpoints persist a consistent snapshot of state and input offsets/positions. When code, reference tables, or schemas change, verify whether existing checkpoints remain compatible:
 
-- Nếu có thể khôi phục state với phiên bản mới, ghi rõ quy tắc migration.
-- Nếu không, có thể cần replay từ đầu vào lưu trữ được hoặc backfill một khoảng thời gian đã xác định.
-- Khi partition đổi chủ trong hệ thống phân tán, state và vị trí tiêu thụ phải được chuyển/phục hồi nhất quán; không được tính hai lần một đóng góp khi giao việc lại.
-- Sink cần cơ chế idempotent, transaction hoặc phiên bản kết quả để retry/replay không tạo ra ghi trùng.
+- If state can restore under the new version, specify migration rules.
+- If not, replay from retained sources or backfill a defined time range.
+- When partitions rebalance across distributed nodes, migrate/restore state and consumption positions consistently; never double-count contributions on reassignment.
+- Sinks need idempotency, transactions, or versioned outputs so retries/replays do not duplicate writes.
 
-**Backpressure** không làm thay đổi quan hệ logic trong DAG, nhưng làm tăng thời gian một task phải chờ upstream và có thể giữ buffer lâu hơn. Scheduler không được coi công đoạn đã hoàn thành chỉ vì đã đưa message vào queue; phải dùng mốc commit/ack phù hợp với bảo đảm giao nhận đã chọn.
+**Backpressure** does not change logical DAG edges, yet increases how long tasks wait on upstream and keeps buffers occupied longer. Schedulers must not treat a stage as finished merely because messages entered a queue; align completion with ack/commit points matching delivery guarantees.
 
-## 10. Các chiến lược vô hiệu hóa và tối ưu
+## 10. Invalidation and Optimization Strategies
 
-| Chiến lược | Khi phù hợp | Đổi lại |
+| Strategy | Best Suited When | Trade-Offs |
 | --- | --- | --- |
-| Chạy lại toàn bộ | Pipeline nhỏ; metadata không đáng tin; thay đổi ảnh hưởng rộng | Đơn giản nhưng tốn chi phí |
-| Chạy lại theo stage DAG | Các bước có phụ thuộc rõ, đầu ra mỗi stage tái sử dụng được | Có thể tính thừa partition không đổi |
-| Chạy lại theo partition/window | Dữ liệu được phân vùng, phép xử lý giữ locality | Phải theo dõi quan hệ xuyên partition |
-| Chạy lại theo khóa hoặc read set | Join, lookup hoặc aggregation có lineage chi tiết | Metadata lớn và phức tạp hơn |
-| Incremental update / changelog | Cập nhật nhỏ, có before/after và phép toán hỗ trợ | Phải xử lý xóa, đổi khóa, retry, duplicate và phép toán không đảo được |
-| Fingerprint + cache artifact | Công đoạn xác định, đầu vào và tham số có phiên bản | Cache invalidation và storage lifecycle cần quản lý |
+| Full recompute | Small pipelines; untrusted metadata; wide-reaching changes | Simple yet costly |
+| Stage-level DAG rerun | Clear step dependencies, reusable per-stage artifacts | Can recompute unchanged partitions unnecessarily |
+| Partition/window rerun | Partitioned data, locality-preserving transforms | Must track cross-partition dependencies |
+| Key or read-set rerun | Joins, lookups, or aggregations with fine lineage | Larger metadata and higher complexity |
+| Incremental update / changelog | Small updates with before/after records and invertible math | Must handle deletes, key moves, retries, duplicates, and non-invertible ops |
+| Fingerprint + artifact caching | Deterministic stages with versioned inputs and params | Cache invalidation and storage lifecycle management |
 
-**Ưu tiên tính đúng đắn trước tối ưu phạm vi.** Nếu không chứng minh được một output không phụ thuộc thay đổi, hãy tính lại phạm vi lớn hơn. Sau khi có lineage đáng tin cậy và số đo thực tế về thời gian, CPU, I/O, mới thu hẹp từ stage xuống partition và read set.
+**Prioritize correctness over minimal rerun scope.** Whenever you cannot prove an output is independent of a change, recompute a broader scope. Only after building reliable lineage and measuring actual runtime, CPU, and I/O should you narrow from stages to partitions and read sets.
 
-### Tính xác định và tái lập
+### Determinism and Reproducibility
 
-Để `fingerprint` có ý nghĩa, cùng một tổ hợp đầu vào và cấu hình phải tạo ra kết quả tương đương theo hợp đồng. Những tác nhân gây khó tái lập gồm:
+For `fingerprint`s to be meaningful, identical inputs and configurations must yield contract-equivalent outputs. Common obstacles to reproducibility include:
 
-- `Instant.now()`, random không cố định seed hoặc API ngoài trả kết quả thay đổi mà không có phiên bản;
-- xử lý song song với accumulator chia sẻ không an toàn;
-- thứ tự duyệt `HashMap` bị dùng làm thứ tự xuất báo cáo dù không có cam kết;
-- kết quả số dấu phẩy động phụ thuộc thứ tự cộng, cách làm tròn hoặc locale;
-- timezone/schema/logic parse bị thay đổi nhưng không ghi nhận.
+- `Instant.now()`, unseeded randomness, or external APIs returning unversioned changing answers;
+- parallel processing mutating shared non-thread-safe accumulators;
+- relying on `HashMap` iteration order for report output order without a contract;
+- floating-point sums sensitive to addition order, rounding modes, or locales;
+- unrecorded changes to timezones, schemas, or parsing rules.
 
-Với Java Stream API, nên ưu tiên các phép `map`, `filter` không có side effect; dùng `groupingBy` hoặc `toMap` với merge function có ý nghĩa rõ, và không cập nhật một `HashMap` chung từ `parallelStream().forEach(...)`. Đầu ra cần được sắp xếp tường minh nếu downstream phụ thuộc vào thứ tự.
+With the Java Stream API, prefer side-effect-free `map`/`filter` steps; use `groupingBy` or `toMap` with explicit merge functions, and never mutate a shared `HashMap` inside `parallelStream().forEach(...)`. Sort outputs explicitly whenever downstream depends on order.
 
-## 11. Kiểm thử đúng và đủ phạm vi chạy lại
+## 11. Verifying Soundness and Precision of Reruns
 
-Một hệ thống lên lịch cần chứng minh hai đặc tính:
+A scheduler must demonstrate two properties:
 
-- **Soundness (không bỏ sót):** mọi kết quả có thể bị ảnh hưởng bởi thay đổi đều được vô hiệu hóa hoặc được chứng minh vẫn hợp lệ.
-- **Precision (không tính thừa):** những kết quả đã chứng minh độc lập có thể được giữ nguyên.
+- **Soundness (no missed updates):** every output potentially affected by a change is invalidated or proven still valid.
+- **Precision (no wasted work):** outputs proven independent can be safely preserved.
 
-Soundness là yêu cầu bắt buộc; precision là mục tiêu tối ưu. Chỉ đếm số task đã bỏ qua không chứng minh kế hoạch là đúng.
+Soundness is mandatory; precision is an optimization goal. Counting skipped tasks alone never proves a plan is correct.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Thay đổi `prices` | Lên lịch `enrich`, `daily_sales`, `dashboard`; giữ `quality_alert` |
-| Thay đổi code `validate` | Lên lịch cả hai nhánh doanh thu và cảnh báo chất lượng |
-| Một thay đổi có nhiều đường tới cùng nút | Mỗi nút bị ảnh hưởng chỉ được lên lịch một lần |
-| DAG có chu trình | Từ chối tạo kế hoạch topo và trả lỗi |
-| Nút upstream không tồn tại | Trả lỗi khai báo dependency thay vì chạy với dữ liệu thiếu |
-| Đầu ra cũ tồn tại nhưng input version đổi | Không tái sử dụng output chỉ vì file còn tồn tại |
-| Sửa SKU chỉ xuất hiện trong hai partition | Chỉ giới hạn phạm vi khi có lineage chứng minh read set của các partition |
-| Di chuyển một bản ghi từ vùng A sang B | Cả A và B được cập nhật |
-| Late event trong cửa sổ còn cho phép | Phát kết quả mới theo version hoặc changelog, không thay đổi âm thầm bản đã phát |
-| Task lỗi giữa lúc ghi | Không publish artifact dở; retry không ghi trùng sink |
+| `prices` changes | Schedules `enrich`, `daily_sales`, `dashboard`; keeps `quality_alert` |
+| `validate` code changes | Schedules both revenue and quality-alert branches |
+| One change reaches a node via multiple paths | Each affected node is scheduled only once |
+| DAG contains a cycle | Rejects topological planning and returns an error |
+| Missing upstream node | Returns dependency declaration error instead of running incomplete |
+| Stale output file exists while input version changed | Does not reuse output merely because the file exists |
+| Updated SKU appears in only two partitions | Narrows scope only if lineage proves partition read sets |
+| Record moves from region A to region B | Both A and B update |
+| Late event within allowed window | Emits updated version or changelog without silent in-place mutation |
+| Task crashes mid-write | Does not publish partial artifact; retries do not double-write sink |
 
-Một kiểm thử tích hợp quan trọng là **so sánh kết quả incremental/selective rerun với full recompute** trên cùng một snapshot dữ liệu. Tạo các thay đổi có chủ ý: sửa, thêm, xóa bản ghi; đổi khóa join; sửa config; gửi sự kiện trễ; sau đó so sánh output theo tập hợp và giá trị nghiệp vụ. Nếu khác nhau, bản đồ phụ thuộc hoặc logic cập nhật có thể đang thiếu một cạnh.
+An essential integration test is **comparing incremental/selective reruns against a full recompute** on the same data snapshot. Inject deliberate changes—edits, inserts, deletes, changed join keys, config tweaks, late events—and compare outputs as business sets and values. Any mismatch signals a missing dependency edge or broken update logic.
 
-### Quan sát khi chạy production
+### Production Observability
 
-Ghi số lượng nút/partition bị đánh dấu dirty, số task thực thi, cache hit, thời gian chờ upstream, lỗi retry, lượng dữ liệu đọc lại và phiên bản artifact cuối cùng. Với một quyết định **bỏ qua** công đoạn, nên truy được lý do: fingerprint khớp, phiên bản artifact nào được giữ lại và quan hệ phụ thuộc nào đã được xét.
+Log counts of dirty nodes/partitions, executed tasks, cache hits, upstream wait times, retry errors, re-read data volume, and final artifact versions. Whenever a stage is **skipped**, you should be able to trace why: matching fingerprint, retained artifact version, and evaluated dependency edges.
 
-## 12. Quy trình áp dụng vào một pipeline thực tế
+## 12. Applying This to a Production Pipeline
 
-1. Liệt kê dataset, stage và artifact được tiêu thụ giữa các bước normalize, filter, transform, group, join, aggregate và sink.
-2. Vẽ cạnh `producer → consumer`; bổ sung cấu hình, bảng tham chiếu, schema và trạng thái thời gian có thể ảnh hưởng đầu ra.
-3. Kiểm tra đồ thị không có chu trình đối với những bước phải sắp topo; nhận diện nhánh độc lập.
-4. Gán định danh ổn định cho artifact, partition và phiên bản; lưu lineage sau mỗi lần chạy thành công.
-5. Khi có thay đổi, tính downstream closure; tạo lịch theo topo; giữ các upstream không đổi đã có artifact hợp lệ.
-6. Chạy và ghi đầu ra có kiểm tra, chỉ publish khi hoàn chỉnh; hỗ trợ retry và khôi phục.
-7. Nếu chi phí lớn, bổ sung lineage ở mức partition/key/window và kiểm chứng bằng so sánh với full recompute trước khi tối ưu sâu.
+1. List datasets, stages, and intermediate artifacts passed across normalize, filter, transform, group, join, aggregate, and sink steps.
+2. Draw `producer → consumer` edges; include configs, reference tables, schemas, and time state that can affect outputs.
+3. Verify acyclicity for steps requiring topological sorting; identify independent branches.
+4. Assign stable identifiers to artifacts, partitions, and versions; persist lineage on every successful run.
+5. On change, compute downstream closure; topologically schedule tasks; reuse valid artifacts from unchanged upstream nodes.
+6. Run and validate outputs, publishing only when complete; support retries and recovery.
+7. If cost is high, add partition/key/window lineage and verify equivalence against full recompute before optimizing further.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercise
 
-Thiết kế bản đồ phụ thuộc cho pipeline xử lý đơn hàng sau:
+Design a dependency map for the following order-processing pipeline:
 
 ```text
 orders.csv -> normalize -> valid_orders -> join_catalog
@@ -472,18 +472,18 @@ catalog.csv --------------------------------> join_catalog
 exchange_rates.csv -------------------------> revenue_by_day_region
 ```
 
-Giả sử `catalog.csv` cập nhật giá của SKU `P42`; chỉ hai partition đơn hàng của ngày 27 và 28/11 có sử dụng SKU này. `exchange_rates.csv` giữ nguyên. Hãy:
+Suppose `catalog.csv` updates the price of SKU `P42`; only two order partitions (Nov 27 and Nov 28) use this SKU, while `exchange_rates.csv` stays unchanged. Do the following:
 
-1. Vẽ DAG gồm các nguồn, stage, nhánh `data_quality`, báo cáo doanh thu và dashboard.
-2. Xác định công đoạn phải chạy lại theo mức stage. Giải thích vì sao `data_quality` có thể giữ nguyên.
-3. Đề xuất bản đồ lineage mức partition/`sku` để không phải tính lại toàn bộ lịch sử. Nêu điều kiện nào khiến việc giới hạn hai partition là không an toàn.
-4. Viết `Set<String> affected` và dùng `Deque<String>` để lấy downstream closure; sắp kế hoạch theo topo.
-5. Thiết kế metadata cần lưu để biết `revenue_by_day_region@2026-11-28/HCM` đã dùng phiên bản catalog và tỷ giá nào.
-6. Giả lập lỗi khi ghi dashboard và một bản ghi bị sửa từ `HN` sang `HCM`; nêu chính sách retry, commit và các nhóm phải cập nhật.
-7. Chọn một bộ dữ liệu nhỏ, tính full recompute và selective rerun; chứng minh kết quả cuối tương đương.
+1. Draw the DAG containing sources, stages, `data_quality`, revenue summary, and dashboard.
+2. Identify which stages must rerun at stage granularity. Explain why `data_quality` can remain untouched.
+3. Propose a partition/`sku` lineage map to avoid recomputing all history. State what condition would make restricting to two partitions unsafe.
+4. Write `Set<String> affected` and use `Deque<String>` to compute downstream closure; topologically sort the plan.
+5. Design metadata to record which catalog and exchange-rate versions produced `revenue_by_day_region@2026-11-28/HCM`.
+6. Simulate a failure while writing the dashboard and a record corrected from `HN` to `HCM`; specify retry, commit, and group-update policies.
+7. Pick a small dataset, run both full recompute and selective rerun, and prove final results match.
 
-**Tiêu chí đạt:** bản đồ có đủ các cạnh ảnh hưởng đến đầu ra; kế hoạch chạy lại không bỏ sót nhánh; các upstream hợp lệ được tái sử dụng; thứ tự thực thi đúng; và mọi quyết định skip/rerun đều truy được về phiên bản dữ liệu, code và cấu hình.
+**Pass criteria:** the map includes every edge affecting outputs; the rerun plan misses no downstream branch; valid upstream artifacts are reused; execution order is sound; and every skip/rerun decision traces back to data, code, and config versions.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bản đồ phụ thuộc là cơ sở để chạy lại đúng phần bị ảnh hưởng, không chỉ là sơ đồ trình tự chạy.** Với DATA_PROCESSING, mỗi kết quả cần có quan hệ rõ với dữ liệu, stage và phiên bản đã tạo ra nó. Dùng DAG để tìm downstream closure và sắp topo; dùng lineage, fingerprint và snapshot/partition để thu hẹp phạm vi; dùng commit nhất quán, checkpoint và kiểm thử đối chiếu full recompute để giữ tính đúng đắn khi có lỗi, retry, late event và xử lý phân tán.
+**A dependency map is the foundation for rerunning only affected parts, not merely a flowchart of run order.** In DATA_PROCESSING, each output must explicitly link to the data, stages, and versions that built it. Use DAGs for downstream closure and topological ordering; use lineage, fingerprints, and snapshots/partitions to narrow scope; and pair consistent commits, checkpoints, and full-recompute comparisons to maintain correctness across failures, retries, late events, and distributed execution.

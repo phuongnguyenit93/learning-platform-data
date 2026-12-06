@@ -1,85 +1,85 @@
-# Ranh giới dữ liệu giữa catalog và các nguồn thông tin gốc
+# Data Boundaries Between the Catalog and Authoritative Source Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Kiến trúc**, bạn có thể:
+After this lesson in the **Architecture** chapter, you will be able to:
 
-1. Giải thích vai trò của **Software Catalog** trong Backstage và vì sao không nên xem cơ sở dữ liệu Catalog là nguồn chân lý cho mọi thông tin.
-2. Xác định hệ thống chịu trách nhiệm cho từng loại dữ liệu: metadata phần mềm, người dùng/nhóm, tài liệu, mã nguồn và trạng thái vận hành.
-3. Mô tả luồng **ingestion → processing → stitching → Catalog API**, bao gồm tính nhất quán cuối cùng (*eventual consistency*) và nguồn gốc của entity.
-4. Thiết kế luồng đọc, luồng cập nhật, đồng bộ và xử lý xung đột sao cho dữ liệu có một chủ quản rõ ràng.
-5. Phân biệt metadata sở hữu trong Catalog với quyền truy cập thực tế; lựa chọn thời điểm dùng Catalog hoặc truy vấn hệ thống gốc từ plugin.
+1. Explain the role of the **Software Catalog** in Backstage and why the Catalog database must not be treated as the source of truth for all information.
+2. Identify the system responsible for each data type: software metadata, users/groups, documentation, source code, and operational status.
+3. Describe the **ingestion → processing → stitching → Catalog API** pipeline, including *eventual consistency* and entity provenance.
+4. Design read paths, update paths, synchronization, and conflict resolution so every piece of data has one clear owner.
+5. Distinguish ownership metadata in the Catalog from actual access permissions; choose when to read from the Catalog versus querying source systems from a plugin.
 
-Mô-đun **DEVOPS_BACKSTAGE** hướng tới xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates, TechDocs và các plugin DevOps thành trải nghiệm tự phục vụ. Ranh giới dữ liệu là quyết định kiến trúc xuyên suốt: nếu xác định sai nơi lưu và nơi sửa thông tin, một portal trông có vẻ thống nhất nhưng sẽ hiển thị dữ liệu mâu thuẫn, lỗi thời và khó kiểm soát.
+The **DEVOPS_BACKSTAGE** module aims to build a developer portal with Backstage that combines the Software Catalog, ownership metadata, Software Templates, TechDocs, and DevOps plugins into a self-service experience. Data boundaries are a cross-cutting architectural decision: if you get where data is stored and edited wrong, an ostensibly unified portal will display conflicting, stale, and hard-to-govern data.
 
-## 1. Catalog là điểm tổng hợp, không phải chủ sở hữu tất cả dữ liệu
+## 1. The Catalog Is an Aggregator, Not the Owner of All Data
 
-Giả sử trang `invoice-api` trong Backstage hiển thị tên service, owner, repository, trạng thái pipeline, namespace Kubernetes và tài liệu. Các thông tin đó có **nguồn có thẩm quyền khác nhau**:
+Suppose the `invoice-api` page in Backstage displays the service name, owner, repository, pipeline status, Kubernetes namespace, and documentation. Each piece of information has **different authoritative sources**:
 
-- Tên component, mô tả, vòng đời, quan hệ hệ thống: thường được khai báo trong `catalog-info.yaml` cùng repository.
-- Danh tính người dùng, tên nhóm, thành viên và cơ cấu tổ chức: thường đến từ IdP, LDAP, Microsoft Entra ID hoặc hệ thống nhân sự mà tổ chức chọn.
-- Mã nguồn, nhánh mặc định và pull request: do dịch vụ quản lý Git giữ.
-- Pipeline và lần chạy CI/CD: do hệ thống CI/CD giữ.
-- Deployment, pod, trạng thái runtime: do Kubernetes hoặc nền tảng thực thi giữ.
-- Metric, log, trace, cảnh báo: do các hệ thống quan sát tương ứng giữ.
-- Nội dung tài liệu TechDocs: thường là Markdown trong Git; hệ thống xuất bản TechDocs phục vụ bản tài liệu đã build.
+- Component name, description, lifecycle, system relations: typically declared in `catalog-info.yaml` alongside the repository.
+- User identities, group names, memberships, and organizational hierarchy: typically sourced from an IdP, LDAP, Microsoft Entra ID, or an HR system chosen by the organization.
+- Source code, default branch, and pull requests: owned by the Git hosting service.
+- Pipelines and CI/CD runs: owned by the CI/CD system.
+- Deployments, pods, and runtime state: owned by Kubernetes or the execution platform.
+- Metrics, logs, traces, and alerts: owned by their respective observability systems.
+- TechDocs documentation content: typically Markdown in Git; the TechDocs publishing pipeline serves the built documentation.
 
-Catalog lưu **biểu diễn được chuẩn hóa** của những thực thể và quan hệ cần thiết để khám phá, tìm owner và liên kết công cụ. Nó cung cấp API thuận tiện cho giao diện, bộ tìm kiếm và plugin. Catalog **không tự biến thành hệ thống quản lý Git, kho metric, hệ thống nhân sự hay bộ điều khiển Kubernetes**.
+The Catalog stores a **normalized representation** of entities and relationships needed for discovery, finding owners, and linking tools. It provides a convenient API for the UI, search, and plugins. The Catalog **does not replace your Git host, metrics store, HR system, or Kubernetes controller**.
 
-Một nguyên tắc hữu ích là:
+A useful guiding rule:
 
-> Hệ thống gốc quyết định giá trị của dữ liệu mà nó quản lý; Catalog quyết định cách biểu diễn và liên kết phần metadata cần thiết trong trải nghiệm developer portal.
+> The source system determines the value of the data it manages; the Catalog determines how the necessary metadata is represented and linked within the developer portal experience.
 
-Ở đây, **nguồn chân lý** (*source of truth*) là nơi có trách nhiệm cập nhật và giải quyết tranh chấp về một giá trị. **Bản sao đọc** (*read model*) là dữ liệu được tổng hợp để truy vấn thuận tiện. Cơ sở dữ liệu của Catalog thường đóng vai trò bản sao đọc đối với metadata lấy từ các nguồn bên ngoài, dù nó cũng quản lý trạng thái nội bộ của quá trình ingest/processing và đăng ký location.
+Here, the **source of truth** is the system responsible for updating and resolving disputes over a value. A **read model** is aggregated data optimized for querying. The Catalog database primarily serves as a read model for metadata collected from external sources, though it also manages internal ingestion/processing state and location registrations.
 
-## 2. Ranh giới ở cấp trường dữ liệu
+## 2. Field-Level Boundaries
 
-Không thể kết luận rằng “Git là nguồn chân lý cho mọi thứ” hoặc “IdP luôn là nguồn chân lý”. Phải xác định **nguồn có thẩm quyền theo từng loại entity và từng trường**, nhất là khi nhiều hệ thống cùng chứa thông tin gần giống nhau.
+You cannot simply conclude that "Git is the source of truth for everything" or "IdP is always the source of truth." You must assign an **authoritative source per entity kind and per field**, especially when multiple systems hold overlapping information.
 
-| Thông tin trên portal | Nguồn có thẩm quyền được đề xuất | Catalog giữ gì? | Cách thay đổi đúng |
+| Portal information | Recommended authoritative source | What does the Catalog store? | Proper way to change it |
 | --- | --- | --- | --- |
-| Tên, mô tả, `type`, `lifecycle` của `Component` | Metadata YAML trong repository | Entity `Component` đã xử lý | Pull request sửa `catalog-info.yaml` |
-| Owner chính của service | Quy trình sở hữu service; thường khai báo `spec.owner` trong Git | Entity ref và quan hệ `ownedBy` | Chuyển giao trách nhiệm, sửa YAML, review |
-| Tồn tại, tên và thành viên của `Group` / `User` | Hệ thống tổ chức đã được chỉ định, như IdP/LDAP/HR | Entity `Group`, `User` và quan hệ được đồng bộ | Sửa ở hệ thống tổ chức, đợi entity provider đồng bộ |
-| Đường dẫn mã nguồn | Repository/metadata quản trị repository | URL, annotation hoặc entity ref để định vị | Sửa ở nguồn metadata có thẩm quyền; đổi repository cần cập nhật liên kết |
-| Tình trạng pipeline, commit mới nhất | CI/CD và Git | Thường chỉ giữ thông tin định danh để plugin truy vấn | Xem hoặc thao tác tại CI/CD/Git qua API được cấp quyền |
-| Pod và trạng thái deployment hiện tại | Kubernetes / nền tảng thực thi | Chỉ giữ metadata ổn định giúp ánh xạ service | Đọc trực tiếp qua plugin tích hợp, không cập nhật thủ công vào Catalog |
-| Nội dung runbook/TechDocs | File tài liệu trong Git | Annotation trỏ đến nguồn tài liệu | Sửa tài liệu qua Git; pipeline build và xuất bản |
-| Alert, SLO, log và metric | Monitoring/observability | Định danh dịch vụ hoặc URL tích hợp | Đọc hệ thống quan sát, dùng dữ liệu mới nhất phù hợp |
-| Quyền triển khai, tạo repository | Chính sách của portal **và** quyền tại hệ thống đích | Thông tin hỗ trợ quyết định quyền, nếu được phép | Cập nhật policy, IdP và quyền Git/cloud qua quy trình quản trị |
+| `Component` name, description, `type`, `lifecycle` | YAML metadata in the repository | Processed `Component` entity | Pull request modifying `catalog-info.yaml` |
+| Primary owner of a service | Service ownership process; typically `spec.owner` in Git | Entity ref and `ownedBy` relation | Hand over responsibility, edit YAML, review |
+| Existence, name, and members of `Group` / `User` | Designated organizational system, e.g., IdP/LDAP/HR | Synced `Group`, `User` entities and relations | Edit in the org system, wait for entity provider sync |
+| Source code location | Repository / repository governance metadata | URL, annotation, or entity ref for locating it | Edit in authoritative metadata source; repo moves require link updates |
+| Pipeline status, latest commit | CI/CD and Git | Typically only identifying metadata for plugins to query | View or act in CI/CD/Git via authorized APIs |
+| Current pods and deployment status | Kubernetes / execution platform | Only stable metadata mapping the service | Read live via integration plugin; never manually update in Catalog |
+| Runbook / TechDocs content | Documentation files in Git | Annotation pointing to documentation source | Edit docs via Git; pipeline builds and publishes |
+| Alerts, SLOs, logs, and metrics | Monitoring/observability | Service identifier or integration URL | Query observability system for timely data |
+| Deployment or repo creation permissions | Portal policies **and** target system permissions | Information supporting permission decisions, if permitted | Update policies, IdP, and Git/cloud permissions via governance workflows |
 
-Đây là **một cách phân công đề xuất**, không phải cấu hình bắt buộc cho mọi tổ chức. Nếu doanh nghiệp quản lý toàn bộ ownership tại một CMDB, CMDB có thể là nguồn dữ liệu sở hữu; khi đó cần thiết kế provider/processor và tránh duy trì song song một trường owner có hai nơi được quyền sửa.
+This is a **recommended division of responsibilities**, not a mandatory layout for every organization. If an enterprise manages all ownership in a CMDB, the CMDB can be the authoritative source for ownership; in that case, design the provider/processor accordingly and avoid maintaining two independent places authorized to edit the same owner field.
 
-### Câu hỏi để xác định nguồn có thẩm quyền
+### Questions to Identify the Authoritative Source
 
-Với mỗi trường cần đưa lên portal, nhóm kiến trúc nên ghi rõ:
+For every field surfaced on the portal, the architecture team should document:
 
-1. **Ai tạo và chịu trách nhiệm giá trị này?** Nhóm ứng dụng, quản trị tổ chức, nền tảng hay công cụ vận hành?
-2. **Nơi nào cho phép sửa?** Git pull request, hệ thống nhân sự, API CI/CD hay dashboard?
-3. **Bao lâu dữ liệu thay đổi?** Theo quý, mỗi pull request, mỗi lần triển khai hay từng giây?
-4. **Độ trễ cho phép là bao nhiêu?** Phút có chấp nhận được không, hay phải phản ánh ngay?
-5. **Ai được xem và ai được thao tác?** Dữ liệu có nhạy cảm hay kéo theo quyền quản trị?
-6. **Khi hai nguồn mâu thuẫn thì tin nguồn nào?** Có quy tắc ưu tiên và kênh sửa sai không?
+1. **Who creates and is accountable for this value?** Application team, org admin, platform team, or operational tool?
+2. **Where are edits permitted?** Git pull request, HR system, CI/CD API, or dashboard?
+3. **How frequently does the data change?** Quarterly, every pull request, every deployment, or every second?
+4. **What latency is acceptable?** Are minutes acceptable, or must it reflect immediately?
+5. **Who may view and who may act?** Is the data sensitive or tied to administrative privileges?
+6. **When two sources disagree, which wins?** Are precedence rules and remediation channels defined?
 
-Nếu chưa trả lời được, việc thêm trường đó vào Catalog có thể tạo thêm một bản sao khó bảo trì.
+If these questions cannot be answered, adding the field to the Catalog risks creating another hard-to-maintain copy.
 
-## 3. Luồng dữ liệu: từ nguồn gốc đến trang Backstage
+## 3. Data Flow: From Origin to Backstage Page
 
-Backstage Catalog có các khâu chính: **entity provider** nạp dữ liệu gốc (*ingestion*), **policies/processors** kiểm tra và làm giàu (*processing*), sau đó **stitcher** kết hợp kết quả thành entity cuối cùng được phục vụ qua **Catalog API**.
+The Backstage Catalog operates through key stages: **entity providers** load raw data (*ingestion*), **policies/processors** validate and enrich it (*processing*), and the **stitcher** merges results into final entities served via the **Catalog API**.
 
 ```mermaid
 flowchart LR
-  subgraph ORIGINAL["Nguồn có thẩm quyền"]
+  subgraph ORIGINAL["Authoritative sources"]
     GIT["Git: catalog-info.yaml"]
     ORG["IdP / LDAP: User, Group"]
-    CMDB["CMDB / registry khác"]
+    CMDB["CMDB / other registry"]
   end
   GIT --> INGEST["Entity providers / Locations"]
   ORG --> INGEST
   CMDB --> INGEST
   INGEST --> RAW[("Raw entities")]
   RAW --> PROCESS["Policies + Entity Processors"]
-  PROCESS --> RES["Entity đã xử lý + relations + errors"]
+  PROCESS --> RES["Processed entities + relations + errors"]
   RES --> STITCH["Stitching"]
   STITCH --> FINAL[("Final catalog entities")]
   FINAL --> API["Catalog API"]
@@ -88,47 +88,47 @@ flowchart LR
   GIT2["Git / CI"]
   K8S["Kubernetes"]
   OBS["Monitoring"]
-  UI -. "Plugin truy vấn dữ liệu động" .-> GIT2
-  UI -. "Qua backend/API được bảo vệ" .-> K8S
-  UI -. "Qua backend/API được bảo vệ" .-> OBS
+  UI -. "Plugin queries dynamic data" .-> GIT2
+  UI -. "Via protected backend/API" .-> K8S
+  UI -. "Via protected backend/API" .-> OBS
 ```
 
-### 3.1 Ingestion: nạp entity có nguồn gốc rõ ràng
+### 3.1 Ingestion: Loading Entities with Clear Provenance
 
-**Entity provider** lấy entity từ một nguồn đã cấu hình, chuẩn hóa thành dạng Backstage hiểu được và báo cho Catalog biết tập entity được thêm, cập nhật hoặc xóa. Provider có thể chạy theo lịch hoặc phản ứng với sự kiện, tùy cách triển khai.
+An **entity provider** fetches entities from a configured source, normalizes them into Backstage's format, and reports additions, updates, or deletions to the Catalog. Providers can run on a schedule or react to events depending on implementation.
 
-Nguồn thường gặp gồm:
+Common sources include:
 
-- **Location trong Git**: URL trỏ đến file descriptor, có thể được đăng ký qua portal hoặc cấu hình backend.
-- **Provider cho hệ thống tổ chức**: đọc `Group`/`User` từ IdP hoặc LDAP theo cơ chế tích hợp.
-- **Provider tùy chỉnh**: chuyển đổi dữ liệu từ registry, CMDB hoặc hệ thống nội bộ thành entity.
+- **Locations in Git**: URLs pointing to descriptor files, registered via the portal or backend config.
+- **Organizational system providers**: reading `Group`/`User` from an IdP or LDAP via integration.
+- **Custom providers**: transforming data from an internal registry, CMDB, or custom system into entities.
 
-Provider chịu trách nhiệm về **nguồn entity đầu vào**: nó sở hữu tập entity mà chính nó đưa vào ingestion. Backstage theo dõi entity thuộc provider nào và **không cho hai provider phát cùng một entity ref**. Điều này khác với `spec.owner`, vốn biểu thị **nhóm chịu trách nhiệm nghiệp vụ đối với một component**.
+The provider owns **input entity provenance**: it manages the set of entities it ingests. Backstage tracks which provider owns each entity and **prevents two providers from emitting the same entity ref**. This differs from `spec.owner`, which indicates **the business team responsible for a component**.
 
-### 3.2 Processing: kiểm tra, bổ sung và tạo quan hệ
+### 3.2 Processing: Validating, Enriching, and Emitting Relations
 
-Entity mới nạp được áp dụng validation cơ bản rồi chuyển sang chu trình xử lý. Policies và processors có thể:
+Newly ingested entities undergo basic validation and enter the processing loop. Policies and processors can:
 
-- Kiểm tra định dạng và ràng buộc của entity.
-- Diễn giải `spec.owner` hoặc `spec.system` để phát sinh quan hệ `ownedBy`, `partOf` tùy loại entity.
-- Thêm annotation liên quan đến nguồn gốc hoặc tích hợp.
-- Phát sinh entity phụ, quan hệ hoặc lỗi xử lý.
+- Validate entity format and constraints.
+- Interpret `spec.owner` or `spec.system` to emit `ownedBy` or `partOf` relations depending on entity kind.
+- Attach provenance or integration annotations.
+- Emit child entities, relations, or processing errors.
 
-Processor hoạt động trong chu trình của Catalog và được gọi nhiều lần theo lịch xử lý. Vì thế không nên biến processor thành nơi liên tục gọi API bên ngoài có độ trễ lớn. Nguồn ngoài cần lịch đồng bộ riêng thường phù hợp với **entity provider** hơn; trạng thái runtime thay đổi liên tục thường phù hợp với **plugin truy vấn trực tiếp** hơn.
+Processors run inside the Catalog processing loop and are invoked repeatedly on schedule. Therefore, avoid turning processors into places that continuously call high-latency external APIs. External sources needing their own sync schedules fit **entity providers** better; continuously changing runtime state fits **direct-query plugins** better.
 
-### 3.3 Stitching: tạo dữ liệu sẵn sàng cho người đọc
+### 3.3 Stitching: Producing Reader-Ready Data
 
-Stitcher kết hợp entity đã xử lý, quan hệ và thông tin lỗi thành biểu diễn cuối cùng. Catalog API phục vụ **final entities**, không trực tiếp trả về file YAML gốc chưa xử lý. Frontend và các plugin thường đọc từ API này để tra cứu entity, owner và quan hệ.
+The stitcher combines processed entities, relations, and errors into the final representation. The Catalog API serves **final entities**, not raw unprocessed YAML files directly. The frontend and plugins query this API to look up entities, owners, and relations.
 
-Hệ quả kiến trúc:
+Architectural consequences:
 
-- Giá trị trả về có thể gồm **trường dẫn xuất** hoặc quan hệ mà file gốc không khai báo nguyên dạng.
-- Thao tác ghi file tại nguồn không đồng nghĩa Catalog API phản ánh ngay tức thì.
-- Nếu một lần xử lý lỗi, bản entity thành công trước đó có thể vẫn xuất hiện, kèm thông tin lỗi tùy trường hợp; người vận hành phải xem trạng thái xử lý thay vì suy đoán “có trang entity tức là dữ liệu còn mới”.
+- Returned entities can contain **derived fields** or relations not explicitly declared verbatim in the source file.
+- Writing a file at the source does not mean the Catalog API reflects it instantaneously.
+- If a processing run fails, the previous successful entity version may remain visible alongside errors depending on the case; operators must inspect processing status rather than assuming "the entity page exists, so the data is fresh."
 
-## 4. Một ví dụ có hai nguồn chân lý khác nhau
+## 4. An Example with Two Distinct Sources of Truth
 
-Giả sử repository Git khai báo service bằng file `catalog-info.yaml`:
+Suppose a Git repository declares a service with `catalog-info.yaml`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -136,7 +136,7 @@ kind: Component
 metadata:
   name: invoice-api
   title: Invoice API
-  description: Dịch vụ phát hành và tra cứu hóa đơn
+  description: Invoice issuance and lookup service
   annotations:
     backstage.io/source-location: url:https://github.com/example-org/invoice-api/
     backstage.io/techdocs-ref: dir:.
@@ -147,273 +147,273 @@ spec:
   system: billing
 ```
 
-Trong khi đó, danh sách nhóm và thành viên được đồng bộ từ IdP dưới dạng entity `Group`/`User`. Đây là hai phần dữ liệu độc lập:
+Meanwhile, groups and memberships are synced from the IdP as `Group`/`User` entities. These are two independent datasets:
 
-- **Repository Git** có thẩm quyền đối với câu hỏi “service này khai báo owner là ai?” và các metadata của `Component`.
-- **IdP** có thẩm quyền đối với câu hỏi “nhóm `team-billing` hiện có tồn tại và gồm những thành viên nào?”.
-- **Catalog** kết nối chúng bằng ref và quan hệ để người dùng bấm từ service sang trang team.
+- The **Git repository** is authoritative for "who does this service declare as its owner?" and `Component` metadata.
+- The **IdP** is authoritative for "does `team-billing` currently exist and who are its members?".
+- The **Catalog** connects them via refs and relations so users can click from the service to the team page.
 
-Ví dụ, `spec.owner: group:default/team-billing` được processor diễn giải thành quan hệ `ownedBy`. Nó **không tự tạo ra nhóm có thật**. Nếu entity `group:default/team-billing` chưa được đồng bộ hoặc đã đổi tên, quan hệ có thể trỏ tới entity chưa tồn tại (*dangling relation*); người dùng có thể gặp liên kết không mở được.
+For example, `spec.owner: group:default/team-billing` is interpreted by a processor into an `ownedBy` relation. It **does not automatically create a real group**. If `group:default/team-billing` has not been synced or was renamed, the relation may point to a nonexistent entity (*dangling relation*), leaving users with broken links.
 
-### Ranh giới của ba loại “owner”
+### Boundaries of Three Types of "Owner"
 
-| Thuật ngữ | Câu hỏi nó trả lời | Ví dụ |
+| Term | Question it answers | Example |
 | --- | --- | --- |
-| **Provider ownership** | Provider nào có quyền đưa/xóa raw entity này trong Catalog? | Git location provider phụ trách `component:default/invoice-api` |
-| **Software ownership** | Nhóm nào chịu trách nhiệm duy trì service? | `spec.owner: group:default/team-billing` |
-| **Authorization** | Người đang đăng nhập được phép xem hoặc thực hiện thao tác nào? | Được xem Catalog nhưng không được deploy production |
+| **Provider ownership** | Which provider has authority to ingest/remove this raw entity in the Catalog? | Git location provider manages `component:default/invoice-api` |
+| **Software ownership** | Which team is responsible for maintaining the service? | `spec.owner: group:default/team-billing` |
+| **Authorization** | What may the signed-in user view or execute? | Allowed to view Catalog but not deploy to production |
 
-Ba khái niệm này không thay thế nhau. Đặc biệt, **`spec.owner` là metadata dùng để định hướng trách nhiệm, không phải quyền deploy, quyền đọc secret hay quyền sửa repository**.
+These three concepts do not substitute for one another. Specifically, **`spec.owner` is responsibility-routing metadata, not permission to deploy, read secrets, or modify repositories**.
 
-### Nguồn gốc thực thể và đường dẫn chỉnh sửa
+### Entity Provenance and Edit Links
 
-Khi entity được lấy từ location, Backstage có thể gắn những annotation do hệ thống quản lý:
+When an entity is fetched from a location, Backstage may attach system-managed annotations:
 
-- `backstage.io/managed-by-location`: location mà entity được lấy từ đó.
-- `backstage.io/managed-by-origin-location`: location đăng ký ban đầu dẫn đến việc tạo entity; có thể khác location trực tiếp khi có sự chuyển tiếp.
-- `backstage.io/view-url` và `backstage.io/edit-url`: hỗ trợ xem/chỉnh sửa nguồn metadata khi được cung cấp phù hợp.
-- `backstage.io/source-location`: trỏ tới mã nguồn của entity; nơi chứa mã nguồn có thể khác nơi chứa descriptor.
+- `backstage.io/managed-by-location`: the location from which the entity was fetched.
+- `backstage.io/managed-by-origin-location`: the initial registered location that led to creating the entity; may differ from the direct location when chained.
+- `backstage.io/view-url` and `backstage.io/edit-url`: enable viewing/editing source metadata when suitably populated.
+- `backstage.io/source-location`: points to the entity's source code; source location may differ from descriptor location.
 
-Các annotation `managed-by-*` được Catalog bổ sung cho các luồng location tương ứng, **không phải trường mà tác giả nên tự điền tùy ý**. Cũng không nên cho rằng `managed-by-location` luôn là URL file Git: kiểu location và target phụ thuộc nguồn tích hợp.
+`managed-by-*` annotations are added by the Catalog for corresponding location flows and **are not fields authors should populate arbitrarily**. Also, do not assume `managed-by-location` is always a Git file URL: location type and target depend on the integration source.
 
-## 5. Luồng đọc khác luồng ghi
+## 5. Read Path Differs from Write Path
 
-Kiến trúc nên thể hiện **read path** và **write path** tách bạch:
+The architecture must clearly separate the **read path** and **write path**:
 
 ```mermaid
 sequenceDiagram
   actor Dev as Developer
   participant UI as Backstage UI
   participant Catalog as Catalog API
-  participant Git as Git (metadata gốc)
+  participant Git as Git (source metadata)
   participant CI as Git workflow / CI
-  Dev->>UI: Tìm invoice-api và owner
+  Dev->>UI: Look up invoice-api and owner
   UI->>Catalog: GET entity / relations
-  Catalog-->>UI: Bản tổng hợp đã xử lý
-  UI-->>Dev: Trang service
-  Dev->>UI: Yêu cầu đổi owner
-  UI->>Git: Tạo PR cập nhật catalog-info.yaml
-  Git-->>Dev: Liên kết PR cần review
-  Dev->>Git: Review và merge theo quyền
-  Git-->>CI: Thay đổi metadata
-  Note over Git,Catalog: Provider/processor đồng bộ không tức thì
-  Catalog-->>UI: Entity đã cập nhật ở lần xử lý phù hợp
+  Catalog-->>UI: Processed aggregate
+  UI-->>Dev: Service page
+  Dev->>UI: Request owner change
+  UI->>Git: Open PR updating catalog-info.yaml
+  Git-->>Dev: PR link for review
+  Dev->>Git: Review and merge per permissions
+  Git-->>CI: Metadata change
+  Note over Git,Catalog: Provider/processor sync is not instantaneous
+  Catalog-->>UI: Updated entity on next processing cycle
 ```
 
-**Đọc:** giao diện đọc Catalog API để lấy mô hình entity thống nhất, tránh truy vấn đồng thời nhiều nguồn chỉ để dựng danh sách service.
+**Read:** the UI queries the Catalog API to retrieve a unified entity model, avoiding simultaneous queries across multiple sources just to render a service list.
 
-**Ghi:** khi developer đổi owner hoặc mô tả của một service được quản lý bằng Git, thao tác phù hợp là **tạo pull request sửa file nguồn**, qua review rồi để cơ chế đồng bộ cập nhật Catalog. Software Template hoặc plugin có thể giúp tạo PR, nhưng kết quả cuối cùng cần đi qua nguồn có thẩm quyền.
+**Write:** when a developer changes the owner or description of a Git-managed service, the proper operation is to **open a pull request updating the source file**, pass review, and let synchronization update the Catalog. Software Templates or plugins can help create the PR, yet final changes must flow through the authoritative source.
 
-Đối với dữ liệu nhóm từ IdP, thao tác đổi tên nhóm hoặc thành viên phải được thực hiện qua quy trình của IdP. Backstage có thể cung cấp nút điều hướng hoặc workflow được phân quyền, nhưng không nên tạo một bản Group thủ công để “ghi đè” provider tổ chức.
+For group data from an IdP, renaming a group or changing membership must follow the IdP's workflow. Backstage can offer navigation links or authorized workflows, but should never create a manual Group override just to shadow the organizational provider.
 
-**Không thiết kế luồng ghi bằng cách chỉ sửa final entity trong cơ sở dữ liệu Catalog.** Dữ liệu được nạp/xử lý lại có thể thay đổi kết quả, và cách sửa đó bỏ qua quy trình kiểm soát của nguồn gốc.
+**Never design a write path that directly edits final entities in the Catalog database.** Re-ingestion/reprocessing will overwrite the change, and direct edits bypass source-system governance and review controls.
 
-## 6. Khi nào giữ metadata trong Catalog, khi nào đọc dữ liệu động?
+## 6. When to Keep Metadata in the Catalog vs. Reading Dynamic Data
 
-Đặt câu hỏi: người dùng cần **hiểu service là gì và kết nối tới đâu**, hay cần **biết trạng thái chính xác ngay lúc này**?
+Ask: does the user need to **understand what a service is and where it connects**, or **know its exact status right this second**?
 
-| Dữ liệu | Cách triển khai phù hợp | Lý do |
+| Data | Appropriate implementation | Reason |
 | --- | --- | --- |
-| Owner, lifecycle, loại component, domain, system | Entity và quan hệ trong Catalog | Tương đối ổn định, cần tìm kiếm và điều hướng |
-| Liên kết repository, định danh project CI, định danh service monitoring | Annotation/metadata có kiểm soát hoặc quy ước ánh xạ | Giúp plugin biết truy vấn hệ thống nào |
-| Commit mới nhất, PR đang mở | Plugin gọi Git API hoặc dữ liệu được cập nhật bởi plugin thích hợp | Thay đổi thường xuyên |
-| Pipeline đang chạy | Plugin lấy từ CI/CD qua backend tích hợp | Cần trạng thái gần thời gian thực |
-| Số replica, pod lỗi, rollout | Plugin Kubernetes hoặc API nền tảng | Trạng thái runtime, không phải cấu trúc tổ chức |
-| Latency, error rate, log và trace | Plugin quan sát và hệ thống monitoring | Dữ liệu tần suất cao, có quyền và thời gian truy vấn riêng |
-| Tiêu chuẩn chạy service, runbook, kiến trúc | TechDocs từ file tài liệu | Cần lịch sử chỉnh sửa, review, phát hành |
+| Owner, lifecycle, component type, domain, system | Entities and relations in the Catalog | Relatively stable, needed for search and navigation |
+| Repository links, CI project ID, monitoring service ID | Governed annotations/metadata or mapping conventions | Helps plugins know which external system to query |
+| Latest commit, open PRs | Plugin calling Git API or data updated by an appropriate plugin | Changes frequently |
+| Running pipelines | Plugin fetching from CI/CD via integration backend | Requires near-real-time status |
+| Replica count, failing pods, rollout | Kubernetes plugin or platform API | Runtime state, not organizational structure |
+| Latency, error rate, logs, and traces | Observability plugin and monitoring systems | High-frequency data with dedicated permissions and query windows |
+| Service standards, runbooks, architecture | TechDocs from documentation files | Needs revision history, review, and release control |
 
-Ví dụ, khi một service có `spec.lifecycle: production`, điều này có nghĩa service được **phân loại** là đang ở giai đoạn production; nó **không có nghĩa** Kubernetes đang có pod khỏe, deployment đang thành công hay uptime đạt mục tiêu.
+For instance, when a service has `spec.lifecycle: production`, this means the service is **classified** as being in the production lifecycle stage; it **does not mean** Kubernetes currently has healthy pods, deployments are succeeding, or uptime meets SLOs.
 
-Nếu tổ chức muốn gắn thông tin deployment vào entity, nên lưu khóa định danh ổn định như namespace, service name hoặc project ID trong metadata được quản trị. Plugin dùng khóa đó để gọi nguồn gốc với quyền phù hợp. Không nên đồng bộ hàng nghìn bản ghi trạng thái pod từng giây vào metadata Catalog.
+If an organization wants deployment information attached to an entity, store stable mapping keys like namespace, service name, or project ID in governed metadata. Plugins use those keys to query the source system with appropriate permissions. Never sync thousands of per-second pod status records into Catalog metadata.
 
-### Mẫu tích hợp plugin đọc đúng nguồn
+### Pattern for a Plugin Reading the Authoritative Source
 
 ```text
-1. Đọc entity component:default/invoice-api từ Catalog API.
-2. Trích annotation định danh dự án CI hoặc workload.
-3. Xác thực/quyền người xem tại backend của plugin.
-4. Gọi API CI/CD hoặc Kubernetes tương ứng.
-5. Hiển thị trạng thái kèm nguồn dữ liệu, thời điểm lấy và cách mở chi tiết.
-6. Nếu API ngoài lỗi: hiển thị "không lấy được trạng thái" thay vì suy ra "đang ổn".
+1. Read entity component:default/invoice-api from the Catalog API.
+2. Extract the annotation identifying the CI project or workload.
+3. Verify viewer authentication/permissions in the plugin's backend.
+4. Call the corresponding CI/CD or Kubernetes API.
+5. Display status along with data source, fetch timestamp, and drill-down links.
+6. If the external API fails: show "unable to fetch status" instead of implying "healthy."
 ```
 
-Đây là **luồng khái niệm**. Annotation dùng để ánh xạ và API cụ thể phụ thuộc plugin/công cụ mà tổ chức lựa chọn. Backstage không tự đảm bảo mọi plugin đều có trạng thái realtime, cache, audit hoặc permission giống nhau.
+This is a **conceptual flow**. Exact mapping annotations and APIs depend on the plugins and tools chosen by the organization. Backstage does not automatically guarantee identical real-time status, caching, auditing, or permissions across all plugins.
 
-## 7. Tính nhất quán cuối cùng và độ mới của dữ liệu
+## 7. Eventual Consistency and Data Freshness
 
-Catalog hoạt động bằng các bước ingest và xử lý bất đồng bộ. Vì vậy dữ liệu có **độ trễ đồng bộ** (*sync lag*) giữa nguồn và final entity. Độ trễ thực tế phụ thuộc provider, lịch cập nhật, tốc độ processing, lỗi nguồn ngoài, khối lượng entity và cấu hình triển khai.
+The Catalog operates via asynchronous ingestion and processing steps. Consequently, there is **sync lag** between the source and the final entity. Actual lag depends on the provider, polling/sync schedule, processing speed, external source errors, entity count, and deployment configuration.
 
-Hãy phân biệt ba mốc:
+Distinguish three milestones:
 
-- **T0 – Source changed:** pull request được merge, IdP cập nhật nhóm hoặc CMDB đổi bản ghi.
-- **T1 – Ingested:** entity provider/location nhận biết thay đổi và phát dữ liệu mới.
-- **T2 – Visible:** processing/stitching hoàn tất, Catalog API trả về bản phản ánh thay đổi.
+- **T0 – Source changed:** a pull request is merged, the IdP updates a group, or the CMDB modifies a record.
+- **T1 – Ingested:** the entity provider/location detects the change and emits the new data.
+- **T2 – Visible:** processing/stitching completes, and the Catalog API returns the updated entity.
 
 ```text
-Nguồn gốc (T0) ---- ingest (T1) ---- process/stitch (T2) ---- UI
-                   |                |
-            độ trễ phát hiện    độ trễ xử lý
+Source (T0) ---- ingest (T1) ---- process/stitch (T2) ---- UI
+                |                |
+         detection latency   processing latency
 ```
 
-Những thao tác dựa vào Catalog cần chấp nhận khả năng thông tin chưa cập nhật. Không nên giả định rằng ngay sau khi merge PR, gọi Catalog API sẽ trả giá trị mới. Nếu một tác vụ có tính quyết định an toàn hoặc thực thi, **kiểm tra trạng thái và quyền tại hệ thống đích trước khi hành động**.
+Operations relying on the Catalog must tolerate potentially stale data. Do not assume that immediately after merging a PR, calling the Catalog API returns the new value. If an operation is safety-critical or mutating, **verify state and permissions directly against the target system before acting**.
 
-### Những trạng thái dễ nhầm
+### Easily Confused States
 
-1. **Nguồn đã sửa nhưng trang chưa đổi:** provider chưa quét hoặc chu trình xử lý chưa hoàn tất.
-2. **Trang còn hiện entity dù nguồn lỗi:** một lần xử lý bị lỗi có thể không thay thế bản thành công trước; cần xem lỗi xử lý.
-3. **Thay đổi quan hệ nhưng chưa có entity đích:** owner ref tồn tại về mặt cú pháp nhưng entity Group tương ứng chưa đồng bộ hoặc tên không khớp.
-4. **Entity bị đánh dấu orphan hoặc biến mất:** nguồn/đường dẫn đăng ký thay đổi, hoặc provider xóa entity. Cách xử lý orphan có thể phụ thuộc cấu hình và đường đi ingest.
+1. **Source changed, but page hasn't updated:** the provider hasn't scanned yet or the processing cycle hasn't finished.
+2. **Page still shows an entity despite a source error:** a failed processing attempt might not overwrite the last good snapshot; inspect processing errors.
+3. **Relation changed, but target entity doesn't exist:** the owner ref is syntactically valid, yet the corresponding Group entity hasn't synced or its name mismatches.
+4. **Entity marked orphan or missing:** the registered source/path changed, or the provider deleted the entity. Orphan handling depends on configuration and ingestion path.
 
-Không có một giá trị “mới nhất” áp dụng chung cho mọi trường trên portal: metadata có thể chấp nhận trễ vài phút, nhưng thông tin deployment trước một thao tác rollback thường phải lấy lại trực tiếp.
+There is no single "freshness" SLA applicable to every portal field: metadata can tolerate a few minutes of lag, whereas deployment status prior to a rollback usually requires a live query.
 
-## 8. Xử lý thiếu nguồn, xung đột và xóa dữ liệu
+## 8. Handling Missing Sources, Conflicts, and Deletions
 
-### 8.1 Hai nguồn cùng khai báo một entity
+### 8.1 Two Sources Declaring the Same Entity
 
-Giả sử một provider nội bộ tạo `group:default/team-billing`, trong khi provider IdP cũng tạo cùng ref. Đây là xung đột **quyền phát entity** giữa các provider. Không nên coi Catalog là công cụ tự hợp nhất hai bản ghi theo thứ tự bất kỳ.
+Suppose an internal provider emits `group:default/team-billing`, while the IdP provider also emits the same ref. This is a conflict over **entity emission ownership** between providers. Never treat the Catalog as a tool that merges two records in arbitrary order.
 
-Cách xử lý: chỉ định một provider có thẩm quyền đối với `Group`; các nguồn còn lại chỉ làm giàu thông tin qua cơ chế được thiết kế và có quy tắc rõ ràng, hoặc đổi namespace/ref khi mô hình thực sự khác. Việc ánh xạ ref cần ổn định và tránh trùng tên trong tổ chức.
+Resolution: designate one authoritative provider for `Group`; other sources only enrich information via designed, rule-governed mechanisms, or use distinct namespaces/refs when the underlying models truly differ. Ref mappings must be stable and avoid naming collisions across the organization.
 
-### 8.2 Git và hệ thống tổ chức không khớp owner
+### 8.2 Git and Organizational System Disagree on Owner
 
-Giả sử `catalog-info.yaml` khai báo `team-billing`, nhưng sau tái cơ cấu IdP chỉ còn `team-finance`.
+Suppose `catalog-info.yaml` declares `team-billing`, but after a reorganization the IdP only has `team-finance`.
 
-- **Không tự sửa dữ liệu Group trong Catalog** để làm cho owner cũ trông vẫn hợp lệ.
-- Xác nhận quy trình chuyển giao trách nhiệm và nhóm owner mới với bên có thẩm quyền.
-- Tạo PR thay `spec.owner` trong Git; đồng bộ entity Group theo IdP.
-- Sau khi hai nguồn cập nhật, kiểm tra `ownedBy` và liên kết owner trên trang service.
-- Có thể phát hiện sớm bằng kiểm tra quan hệ owner bị treo và báo cho nhóm quản trị metadata.
+- **Do not manually insert Group data into the Catalog** to make the old owner appear valid.
+- Confirm the ownership handover and new owning group with the responsible stakeholders.
+- Open a PR changing `spec.owner` in Git; sync the Group entity from the IdP.
+- Once both sources update, verify `ownedBy` and owner links on the service page.
+- Detect issues early by monitoring for dangling owner relations and alerting metadata stewards.
 
-### 8.3 Xóa nguồn khác với xóa quan hệ
+### 8.3 Deleting a Source vs. Deleting a Relation
 
-Catalog có hai khái niệm cần phân biệt:
+The Catalog has two distinct concepts:
 
-**Provider loại bỏ một raw entity khỏi tập mà provider quản lý.** Backstage có thể xóa entity đó và những entity phụ thuộc được phát sinh từ nó nếu không còn gốc nào giữ chúng.
+**A provider removes a raw entity from the set it manages.** Backstage may remove that entity and child entities emitted by it if no remaining root keeps them alive.
 
-**Một processor hoặc entity cha ngừng phát hiện entity con.** Entity con có thể bị đánh dấu `backstage.io/orphan: 'true'`. Tùy phiên bản/cấu hình, orphan có thể được tự dọn hoặc giữ lại để quản trị viên xử lý; không nên suy ra rằng việc xóa một dòng `targets` luôn tương đương xóa ngay một entity.
+**A processor or parent entity stops discovering a child entity.** The child entity may be tagged with `backstage.io/orphan: 'true'`. Depending on version and configuration, orphans may be auto-cleaned or retained for administrator action; never assume removing a line from `targets` always equals immediate entity deletion.
 
-Cần kiểm tra lại hành vi cụ thể của phiên bản Backstage sử dụng và cấu hình `catalog.orphanStrategy`. Xóa file từ Git, xóa đăng ký location, xóa entity từ provider và bỏ một tham chiếu là **các thao tác khác nhau**.
+Verify the exact behavior for your Backstage version and `catalog.orphanStrategy` setting. Deleting a file from Git, unregistering a location, removing an entity from a provider, and dropping a reference are **different operations**.
 
-### 8.4 Nguồn ngoài không truy cập được
+### 8.4 External Source Unreachable
 
-Nếu Git/IdP/CMDB tạm thời lỗi, provider có thể thất bại trong đồng bộ. Chính sách đúng không phải luôn là xóa hàng loạt entity vì một lần API timeout. Tích hợp nên phân biệt:
+If Git, the IdP, or a CMDB has a transient outage, a provider sync may fail. The right policy is not always bulk-deleting entities over a single API timeout. Integrations should distinguish:
 
-- **Không lấy được dữ liệu:** lỗi kết nối, credential, quota hoặc timeout.
-- **Nguồn xác nhận entity đã bị xóa:** thay đổi có chủ đích có thể dẫn đến xóa.
-- **Dữ liệu không hợp lệ:** parse/validation lỗi, cần thông báo để chủ sở hữu sửa.
+- **Failed to fetch data:** network error, credential issue, quota limit, or timeout.
+- **Source confirms entity deletion:** intentional change leading to removal.
+- **Invalid data:** parse/validation error requiring notification to the owner to fix.
 
-Với provider tự viết, định nghĩa hành vi retry, backoff, lưu trạng thái đồng bộ thành công gần nhất và xử lý xóa có kiểm soát. Tránh để một lỗi danh sách rỗng giả tạo bị hiểu là yêu cầu xóa tất cả entity.
+For custom providers, define retry behavior, backoff, retaining the last successful sync state, and controlled deletion. Avoid treating an empty list returned due to an error as a command to delete all entities.
 
-## 9. Ranh giới bảo mật và danh tính
+## 9. Security and Identity Boundaries
 
-Catalog biểu diễn nhiều thông tin hữu ích nhưng không thay thế các hệ thống kiểm soát truy cập. Cần xác định rõ ba câu hỏi:
+The Catalog surfaces valuable context, yet it does not replace access control systems. Answer three distinct questions clearly:
 
-1. **Ai đang đăng nhập?** Backstage auth/identity cùng IdP xác định identity theo cấu hình sign-in.
-2. **Ai được đọc hoặc thao tác với chức năng Backstage?** Permission framework và policy tương ứng quyết định các hành động mà plugin/backend hỗ trợ kiểm tra.
-3. **Ai được truy cập tài nguyên ngoài Backstage?** Git, CI/CD, Kubernetes, cloud và hệ thống quan sát phải kiểm tra phạm vi credential/token và quyền tại nguồn đích.
+1. **Who is signed in?** Backstage auth/identity with the IdP resolves identity per sign-in configuration.
+2. **Who may read or interact with Backstage features?** The permission framework and policies govern actions checked by plugins/backend.
+3. **Who may access resources outside Backstage?** Git, CI/CD, Kubernetes, cloud, and observability systems must enforce credential/token scopes and permissions at the target source.
 
-Ví dụ, một người có thể thấy owner `group:default/team-billing` trên trang Catalog nhưng chưa chắc là thành viên nhóm đó; và thành viên nhóm đó cũng không mặc nhiên có quyền deploy production.
+For example, someone may see owner `group:default/team-billing` on a Catalog page without being a member of that group; and being a member of that group does not inherently grant production deploy rights.
 
-Không đưa access token, mật khẩu, private key hay secret vào `catalog-info.yaml`, annotations hoặc nội dung TechDocs. Catalog và các API/plugins có thể được nhiều người và hệ thống đọc, tùy chính sách. Với endpoint lấy dữ liệu nhạy cảm, áp dụng authorization ở backend và nguồn đích; việc ẩn nút trên giao diện không bảo vệ API.
+Never place access tokens, passwords, private keys, or secrets in `catalog-info.yaml`, annotations, or TechDocs content. The Catalog and its APIs/plugins may be readable by many users and systems depending on policy. For endpoints returning sensitive data, enforce authorization in the backend and target system; hiding a UI button does not secure an API.
 
-Nếu plugin hiển thị tình trạng CI hoặc Kubernetes, cân nhắc:
+When plugins display CI or Kubernetes status, consider:
 
-- Định danh người dùng/tác vụ và quyền đọc dữ liệu của từng hệ thống.
-- Token được cấp quyền tối thiểu, vòng đời/luân chuyển và khả năng thu hồi.
-- Lọc dữ liệu nhạy cảm trong response, log và thông báo lỗi.
-- Ghi nhận actor và mục đích đối với các thao tác gây thay đổi hạ tầng.
+- Caller/task identity and per-system read permissions.
+- Least-privilege tokens, lifecycle/rotation, and revocation capability.
+- Filtering sensitive fields from responses, logs, and error messages.
+- Auditing the actor and intent for infrastructure-mutating actions.
 
-## 10. Thiết kế hợp đồng dữ liệu giữa các lớp
+## 10. Designing Data Contracts Between Layers
 
-Một tích hợp bền vững cần có **hợp đồng dữ liệu**: nguồn, khóa định danh, cấu trúc, độ trễ, quyền và hành vi lỗi.
+A durable integration requires an explicit **data contract**: source, identifier key, structure, latency, permissions, and failure behavior.
 
-| Thuộc tính hợp đồng | Câu hỏi cần chốt | Ví dụ `invoice-api` |
+| Contract attribute | Question to lock down | `invoice-api` example |
 | --- | --- | --- |
-| **Entity identity** | Mỗi bản ghi được định danh thế nào? | `component:default/invoice-api` |
-| **Authority** | Ai có quyền sửa mỗi trường? | `spec.owner` sửa qua PR; Group lấy từ IdP |
-| **Provenance** | Dữ liệu bắt nguồn từ đâu? | Location và URL metadata của repository |
-| **Ingestion** | Ai nạp, chạy theo lịch hay sự kiện? | Location trong Git; provider IdP theo lịch |
-| **Transformation** | Điều gì được validate/làm giàu? | Sinh quan hệ `ownedBy` từ `spec.owner` |
-| **Freshness** | Độ trễ mong đợi, đo thế nào? | Đo khoảng từ merge PR đến lúc API đổi owner |
-| **Conflict** | Nếu trùng ref hoặc dữ liệu mâu thuẫn? | Một provider cho Group; chuyển owner qua workflow |
-| **Delete** | Xóa như thế nào và ai phê duyệt? | Rà soát vị trí đăng ký trước khi loại entity |
-| **Security** | Ai được đọc/sửa/tích hợp? | Permission portal + quyền Git/IdP |
-| **Observability** | Theo dõi lỗi đồng bộ ở đâu? | Provider logs/events, entity processing status, metrics |
+| **Entity identity** | How is each record uniquely identified? | `component:default/invoice-api` |
+| **Authority** | Who is allowed to edit each field? | `spec.owner` via PR; Group from IdP |
+| **Provenance** | Where does the data originate? | Repository location and metadata URL |
+| **Ingestion** | Who ingests, on schedule or event-driven? | Location in Git; IdP provider on schedule |
+| **Transformation** | What gets validated/enriched? | Derive `ownedBy` relation from `spec.owner` |
+| **Freshness** | Expected latency and how is it measured? | Measure time from PR merge to API owner update |
+| **Conflict** | What if refs collide or data conflicts? | Single provider for Group; change owner via workflow |
+| **Delete** | How is removal performed and approved? | Review registered locations before removing entities |
+| **Security** | Who can read/write/integrate? | Portal permissions + Git/IdP permissions |
+| **Observability** | Where are sync failures tracked? | Provider logs/events, entity processing status, metrics |
 
-Với nguồn dữ liệu ngoài, dùng **entity provider** khi cần chủ động đồng bộ tập entity theo lịch, webhook hoặc phân trang; dùng **processor** khi cần validate, biến đổi hoặc phát quan hệ trong vòng xử lý; dùng **plugin/backend API trực tiếp** khi cần dữ liệu runtime có độ mới cao.
+For external data sources, use an **entity provider** when proactively syncing entity sets by schedule, webhook, or pagination; use a **processor** when validating, transforming, or emitting relations inside the processing loop; and use a **direct plugin/backend API** when high-freshness runtime data is needed.
 
-### Checklist cho một tích hợp mới
+### Checklist for a New Integration
 
-- [ ] Có một chủ quản dữ liệu cho mỗi entity/trường quan trọng.
-- [ ] Có ánh xạ định danh ổn định giữa hệ thống gốc và `kind:namespace/name`.
-- [ ] Xác định xử lý entity trùng, source bị lỗi và giá trị không hợp lệ.
-- [ ] Có cơ chế đo độ trễ đồng bộ và quan sát processing errors.
-- [ ] Quy trình cập nhật đi vào nguồn có thẩm quyền; có review/audit khi cần.
-- [ ] Các plugin kiểm tra quyền thực thi tại backend và hệ thống ngoài.
-- [ ] Có quy trình đổi tên, chuyển owner và loại bỏ entity khi service ngừng hoạt động.
+- [ ] One clear data owner exists for each critical entity/field.
+- [ ] Stable identifier mapping exists between source systems and `kind:namespace/name`.
+- [ ] Handling is defined for duplicate entities, failing sources, and invalid values.
+- [ ] Sync latency metrics and processing error observability are in place.
+- [ ] Update workflows go through the authoritative source with review/audit where needed.
+- [ ] Plugins enforce execution permissions at the backend and external systems.
+- [ ] Processes exist for renaming, transferring ownership, and decommissioning entities when services retire.
 
-## 11. Tình huống đầu cuối: đổi owner của một service
+## 11. End-to-End Scenario: Transferring Service Ownership
 
-**Bối cảnh:** nhóm Billing bàn giao `invoice-api` cho nhóm Finance. Catalog đang hiển thị `team-billing`; IdP đã tạo nhóm `team-finance`. Yêu cầu là chuyển owner và giữ lịch sử truy vết.
+**Scenario:** the Billing team hands over `invoice-api` to the Finance team. Catalog currently displays `team-billing`; the IdP already has `team-finance`. The requirement is to transfer ownership while preserving an audit trail.
 
-| Bước | Tác nhân và nguồn dữ liệu | Kết quả kỳ vọng |
+| Step | Actor and data source | Expected outcome |
 | --- | --- | --- |
-| 1 | Quản trị tổ chức xác nhận `team-finance` trong IdP | Nhóm tồn tại và có thành viên hợp lệ |
-| 2 | Provider tổ chức đồng bộ `Group` vào Catalog | Entity `group:default/team-finance` truy vấn được |
-| 3 | Chủ service tạo PR ở Git, đổi `spec.owner` | Có lịch sử review và lý do chuyển giao |
-| 4 | PR được merge; location/provider phát hiện file mới | Raw `Component` thay đổi |
-| 5 | Processor diễn giải owner, stitcher cập nhật final entity | `ownedBy` hướng tới `team-finance` |
-| 6 | Người dùng mở trang service trên Backstage | Owner, liên kết team và contact đúng |
-| 7 | Nhóm nền tảng rà soát permission tại Git/CI/CD | Quyền thực thi tại công cụ đích phản ánh chuyển giao |
+| 1 | Org admin verifies `team-finance` in IdP | Group exists with valid members |
+| 2 | Org provider syncs `Group` into Catalog | Entity `group:default/team-finance` is queryable |
+| 3 | Service owner opens a Git PR updating `spec.owner` | Review history and handover rationale captured |
+| 4 | PR merges; location/provider detects updated file | Raw `Component` updates |
+| 5 | Processor resolves owner; stitcher updates final entity | `ownedBy` points to `team-finance` |
+| 6 | User opens the service page in Backstage | Owner, team links, and contacts are accurate |
+| 7 | Platform team reviews permissions in Git/CI/CD | Execution rights in target tools reflect the handover |
 
-Điểm cần chú ý ở bước 7: **đổi `spec.owner` không tự di chuyển quyền Git hay quyền Kubernetes**. Nếu workflow của tổ chức muốn làm điều đó, phải có các bước được phân quyền riêng, có đánh giá tác động và audit.
+Important detail at step 7: **changing `spec.owner` does not automatically migrate Git or Kubernetes permissions**. If organizational workflows should automate that, implement separately authorized steps with impact review and auditing.
 
-### Khi bước 5 chưa cập nhật
+### When Step 5 Has Not Updated
 
-Hãy tìm lỗi theo đúng ranh giới:
+Trace the failure along exact boundaries:
 
-1. **Ở Git:** PR đã merge chưa? File đúng nhánh, đúng path và còn cú pháp YAML hợp lệ không?
-2. **Ở location/provider:** URL và integration có đọc được nội dung mới không? Có lỗi credential, rate limit hoặc timeout không?
-3. **Ở processing:** có cảnh báo validate, relation, entity ref hoặc lỗi xử lý không?
-4. **Ở stitching/API:** Catalog API đã trả owner mới chưa? Nếu API mới mà UI cũ, kiểm tra cache hoặc trạng thái giao diện.
-5. **Ở nguồn tổ chức:** entity `team-finance` đã được provider nạp chưa? Ref `kind:namespace/name` có khớp không?
+1. **In Git:** was the PR merged? Is the file on the right branch and path, with valid YAML syntax?
+2. **In location/provider:** can the URL and integration read the updated content? Any credential, rate limit, or timeout errors?
+3. **In processing:** are there validation warnings, relation errors, entity ref issues, or processing failures?
+4. **In stitching/API:** does the Catalog API already return the new owner? If the API has it but the UI looks old, check caching or frontend state.
+5. **In the org source:** has the `team-finance` entity been ingested by its provider? Does the `kind:namespace/name` ref match?
 
-Phân tích theo từng khâu sẽ chỉ ra nơi cần sửa. Không nên sửa tay cơ sở dữ liệu Catalog để tạm che lỗi đồng bộ.
+Inspecting stage by stage pinpoints the fix. Never manually patch the Catalog database to paper over a sync failure.
 
-## 12. Bài thực hành kiến trúc
+## 12. Architecture Practice Exercise
 
-**Đề bài:** một doanh nghiệp có GitHub lưu `catalog-info.yaml`, IdP lưu nhóm, Jenkins chạy CI/CD, Kubernetes chạy ứng dụng và Prometheus lưu metric. Thiết kế trang `invoice-api` trong Backstage hiển thị owner, tài liệu, CI status, deployment hiện tại và error rate.
+**Problem:** An enterprise uses GitHub for `catalog-info.yaml`, an IdP for groups, Jenkins for CI/CD, Kubernetes for running apps, and Prometheus for metrics. Design the `invoice-api` page in Backstage to show the owner, documentation, CI status, current deployment, and error rate.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Lập bảng với mỗi trường: nguồn có thẩm quyền, vị trí hiển thị, cách đọc, cách sửa, độ mới cần thiết.
-2. Vẽ sơ đồ cho hai luồng: **đồng bộ metadata vào Catalog** và **plugin đọc trạng thái vận hành**.
-3. Viết mẫu `catalog-info.yaml` cho `invoice-api` chứa `spec.owner`, `spec.lifecycle`, `spec.system`, TechDocs reference và source location. Không đưa thông tin bí mật vào file.
-4. Mô tả workflow chuyển owner sang nhóm mới khi IdP và Git cập nhật ở thời điểm khác nhau.
-5. Đưa ra ít nhất ba tín hiệu giám sát đồng bộ: lỗi provider, thời gian chờ xử lý, entity/owner bị thiếu và thời gian cập nhật Catalog.
+1. Build a table for each field: authoritative source, display location, read path, write path, and required freshness.
+2. Draw diagrams for two flows: **syncing metadata into the Catalog** and **plugin reading operational status**.
+3. Write a sample `catalog-info.yaml` for `invoice-api` containing `spec.owner`, `spec.lifecycle`, `spec.system`, TechDocs reference, and source location. Include no secrets.
+4. Describe the ownership transfer workflow when IdP and Git update at different times.
+5. Propose at least three sync monitoring signals: provider errors, processing latency, missing entities/owners, and Catalog update lag.
 
-**Tiêu chí đánh giá:** mỗi trường có đúng một nguồn chịu trách nhiệm; dữ liệu thay đổi nhanh được lấy từ hệ thống thích hợp; đường ghi có kiểm soát; người dùng nhận được trạng thái rõ ràng khi nguồn ngoài lỗi; phần chuyển owner không mặc định cấp thêm quyền thực thi.
+**Evaluation criteria:** each field has exactly one accountable source; fast-changing data comes from appropriate live systems; write paths are governed; users see clear error states when external sources fail; ownership transfer does not implicitly grant extra execution privileges.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao Catalog API không nên được coi là nơi sửa trực tiếp metadata đã lấy từ Git?
-2. `Entity provider` và `processor` khác nhau ở ranh giới trách nhiệm nào?
-3. Khái niệm `provider ownership` khác gì với `spec.owner`?
-4. Vì sao cần kiểm tra Group tồn tại khi `spec.owner` đã chứa một ref hợp lệ?
-5. Khi pipeline đang chạy, plugin nên truy vấn Catalog hay CI/CD, và vì sao?
-6. Điều gì có thể xảy ra nếu một provider hiểu lỗi API là danh sách entity rỗng?
-7. Tại sao thay đổi owner trong Catalog không tự cấp quyền deploy?
+1. Why should the Catalog API not be treated as the place to directly edit metadata ingested from Git?
+2. At what boundary of responsibility do an `entity provider` and a `processor` differ?
+3. How does `provider ownership` differ from `spec.owner`?
+4. Why verify that the Group exists even when `spec.owner` holds a syntactically valid ref?
+5. When a pipeline is running, should a plugin query the Catalog or CI/CD, and why?
+6. What can happen if a provider mistakes an API error for an empty entity list?
+7. Why does changing an owner in the Catalog not automatically grant deployment permissions?
 
-**Gợi ý:** Catalog là lớp mô hình đọc; providers đưa raw entities từ nguồn có thẩm quyền; processors kiểm tra/làm giàu; owner của provider liên quan đến ingest còn owner của service là trách nhiệm; ref có thể trỏ tới entity chưa tồn tại; trạng thái động thuộc CI/CD; xóa nhầm có thể gây mất entity; authorization phải được thực thi ở backend và hệ thống đích.
+**Hints:** the Catalog is a read-model layer; providers ingest raw entities from authoritative sources; processors validate/enrich; provider ownership governs ingestion while service ownership governs responsibility; a ref can point to a nonexistent entity; live status belongs to CI/CD; mistaken deletion can wipe entities; authorization must be enforced at the backend and target systems.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Creating the Catalog Graph](https://backstage.io/docs/features/software-catalog/creating-the-catalog-graph/) — phạm vi mô hình Catalog và ranh giới với thế giới bên ngoài.
-- [Backstage – The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — ingestion, processing, stitching, lỗi, orphan và xóa entity.
-- [Backstage – External integrations](https://backstage.io/docs/features/software-catalog/external-integrations/) — lựa chọn entity provider, processor và incremental provider.
-- [Backstage – Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/) — entity, metadata, `spec` và các trường sở hữu.
-- [Backstage – Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/) — provenance, source location, TechDocs và orphan.
-- [Backstage – Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/) — cách đọc final entities.
-- [Backstage – Catalog FAQ](https://backstage.io/docs/features/software-catalog/faq/) — dữ liệu tổ chức, tính nhất quán cuối cùng và các lưu ý về processor.
+- [Backstage – Creating the Catalog Graph](https://backstage.io/docs/features/software-catalog/creating-the-catalog-graph/) — Catalog model scope and external boundaries.
+- [Backstage – The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/) — ingestion, processing, stitching, errors, orphans, and entity deletion.
+- [Backstage – External integrations](https://backstage.io/docs/features/software-catalog/external-integrations/) — choosing between entity providers, processors, and incremental providers.
+- [Backstage – Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/) — entities, metadata, `spec`, and ownership fields.
+- [Backstage – Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/) — provenance, source location, TechDocs, and orphans.
+- [Backstage – Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/) — reading final entities.
+- [Backstage – Catalog FAQ](https://backstage.io/docs/features/software-catalog/faq/) — organizational data, eventual consistency, and processor caveats.
 
-Các ví dụ trong bài là kiến trúc minh họa. Hành vi thực tế của provider, việc xử lý orphan, xác thực/permission và plugin có thể khác theo phiên bản Backstage và cấu hình triển khai; cần đối chiếu tài liệu tương ứng trước khi vận hành.
+Examples in this lesson are illustrative architectures. Actual provider behavior, orphan handling, authentication/permissions, and plugin behavior may vary by Backstage version and deployment configuration; verify against official documentation before operating.

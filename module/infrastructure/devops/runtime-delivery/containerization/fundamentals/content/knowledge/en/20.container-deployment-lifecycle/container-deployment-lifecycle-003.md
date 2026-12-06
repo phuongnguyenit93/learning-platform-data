@@ -1,89 +1,89 @@
-# Cố định phiên bản image và lưu bằng chứng phiên bản đang chạy
+# Pinning Image Versions and Recording Runtime Version Evidence
 
-Một container production cần chạy từ image đã được xác định rõ và có thể truy xuất lại sau triển khai. Dùng tag như latest, stable hoặc 1.2.0 giúp con người đọc cấu hình dễ hơn, nhưng tag là tên tham chiếu có thể được registry chuyển sang một image khác. Nếu cùng một tag được push lại, hai lần triển khai ở hai thời điểm có thể nhận nội dung khác nhau dù file cấu hình không đổi.
+A production container must run from a clearly identified image that can be traced back after deployment. Using tags like latest, stable, or 1.2.0 makes configuration easier for humans to read, but a tag is a mutable reference that a registry can reassign to a different image. If the same tag is pushed again, two deployments at different times may pull different content even when the configuration file has not changed.
 
-Cách cố định artifact đáng tin cậy là tham chiếu image bằng digest, ví dụ repository@sha256:.... Digest định danh nội dung manifest của image trong registry; với image đa nền tảng, digest có thể định danh một manifest index chứa nhiều manifest theo platform. Khi container đã được tạo, cần lưu thêm image ID mà Docker Engine thực sự dùng, platform, container ID, thời điểm chạy và thông tin build tương ứng. Các bằng chứng này giúp trả lời hai câu hỏi khác nhau: hệ thống đã yêu cầu chạy artifact nào và runtime thực sự đã tạo container từ image nào.
+The reliable way to pin an artifact is to reference the image by digest, such as repository@sha256:.... A digest identifies the exact content of an image manifest in the registry; for multi-platform images, a digest can identify a manifest index containing multiple per-platform manifests. Once a container is created, also record the actual image ID used by Docker Engine, platform, container ID, launch timestamp, and corresponding build information. This evidence answers two distinct questions: which artifact the system requested to run, and which image the runtime actually used to create the container.
 
-Trong chương **Vòng đời triển khai và cập nhật ứng dụng an toàn**, người học tìm hiểu cách phát hành, cập nhật và xác minh phiên bản ứng dụng trong suốt vòng đời triển khai. Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành đóng gói, phân phối và chạy image, quản lý network, storage, tài nguyên, bảo mật và vòng đời triển khai.
+In the chapter **Safe Application Deployment and Update Lifecycle**, learners explore how to release, update, and verify application versions throughout the deployment lifecycle. This content belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners practice packaging, distributing, and running images, managing networks, storage, resources, security, and the deployment lifecycle.
 
-## 1. Vì sao cần cố định phiên bản image?
+## 1. Why pin image versions?
 
-Image là artifact được build từ Dockerfile, build context, base image, dependency và công cụ build. Khi đã phát hành, một image nên được xem là bất biến. Mỗi thay đổi source, dependency hoặc build input cần tạo một artifact mới có danh tính riêng.
+An image is an artifact built from a Dockerfile, build context, base image, dependencies, and build tools. Once released, an image should be treated as immutable. Any change to source, dependencies, or build inputs should produce a new artifact with its own identity.
 
-Nếu triển khai chỉ dựa trên tag mutable, cùng cấu hình có thể tạo ra kết quả khác nhau:
+If deployments rely solely on mutable tags, the same configuration can yield different outcomes:
 
 ~~~text
-Ngày 1:
+Day 1:
   registry.example.com/team/orders-api:stable
       -> digest sha256:aaa...
-  host A pull và chạy image A
+  host A pulls and runs image A
 
-Ngày 2:
+Day 2:
   registry.example.com/team/orders-api:stable
       -> digest sha256:bbb...
-  host B pull và chạy image B
+  host B pulls and runs image B
 
-Cùng chuỗi tag stable, nhưng nội dung image khác nhau.
+Same tag string "stable", but different image contents.
 ~~~
 
-Điều này làm khó tái lập triển khai, điều tra sự cố, rollback và kiểm toán. Tag vẫn hữu ích để phân loại phiên bản hoặc làm alias dễ đọc, nhưng không đủ làm bằng chứng duy nhất cho nội dung artifact.
+This complicates deployment reproducibility, incident investigation, rollback, and auditing. Tags remain useful for categorizing versions or as human-readable aliases, but they are insufficient as sole proof of artifact content.
 
-### 1.1. Tag, digest và image ID là ba khái niệm khác nhau
+### 1.1. Tag, digest, and image ID are three different concepts
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| Tag | registry.example.com/team/orders-api:1.4.2 | Tên tham chiếu do registry quản lý; có thể được cập nhật để trỏ tới nội dung khác |
-| Registry digest | registry.example.com/team/orders-api@sha256:abc... | Digest của manifest hoặc image index trong registry |
-| Image ID | sha256:def... | ID cục bộ của image config object mà Docker Engine dùng để nhận diện image |
-| Container ID | 64 ký tự hex | Định danh một container cụ thể được tạo từ image |
+| Tag | registry.example.com/team/orders-api:1.4.2 | Registry-managed reference name; can be updated to point to different content |
+| Registry digest | registry.example.com/team/orders-api@sha256:abc... | Digest of the manifest or image index in the registry |
+| Image ID | sha256:def... | Local ID of the image config object used by Docker Engine to identify an image |
+| Container ID | 64 hex characters | Identifier of a specific container created from an image |
 
-Registry digest và image ID thường không giống nhau vì chúng băm các đối tượng khác nhau. Digest của manifest bao gồm tham chiếu tới config và layer; image ID trong Docker thường là digest của config JSON. Không được lấy một giá trị thay thế cho giá trị kia khi lập bằng chứng.
+Registry digests and image IDs usually differ because they hash different objects. A manifest digest covers references to the config and layers; a Docker image ID is typically the digest of the config JSON. Never substitute one value for the other when compiling evidence.
 
-### 1.2. Tag có thể thay đổi dù tên phiên bản trông cố định
+### 1.2. Tags can change even when version names look fixed
 
-Tag 1.4.2 hoặc v1.4.2 không tự động bất biến. Nếu registry cho phép ghi đè tag, một người hoặc pipeline có quyền push có thể cập nhật tag đó để trỏ sang manifest khác.
+Tags like 1.4.2 or v1.4.2 are not automatically immutable. If a registry allows tag overwrites, any user or pipeline with push permissions can update that tag to point to another manifest.
 
-Có thể dùng tag bất biến nếu registry hỗ trợ immutable tag policy và chính sách được bật cho repository. Dù vậy, deployment record vẫn nên lưu digest vì digest định danh nội dung cụ thể và không phụ thuộc quy ước đặt tag.
+Immutable tags can be used if the registry supports an immutable tag policy and it is enabled for the repository. Even then, deployment records should still store the digest because digests identify exact content and do not depend on tagging conventions.
 
-### 1.3. Container đang chạy không tự cập nhật khi tag đổi
+### 1.3. Running containers do not auto-update when a tag changes
 
-Container được tạo từ một image ID cụ thể. Nếu registry thay đổi tag mà container đang chạy tham chiếu, filesystem và image ID của container hiện tại không tự thay đổi. Muốn chạy artifact mới, cần pull image mới và tạo lại container hoặc thực hiện rollout theo cơ chế của nền tảng.
+A container is created from a specific image ID. If the registry updates the tag referenced by a running container, the container's filesystem and image ID do not automatically change. To run the new artifact, you must pull the new image and recreate the container or perform a platform-managed rollout.
 
-Điều này cũng có nghĩa chỉ nhìn tag trong cấu hình chưa đủ để chứng minh container đang chạy bản mới nhất mà nhóm phát hành mong muốn.
+This also means merely looking at the tag in a configuration file is insufficient to prove a container is running the latest version intended by the release team.
 
-## 2. Cố định image bằng digest
+## 2. Pinning images by digest
 
-Một image reference có thể dùng tag:
+An image reference can use a tag:
 
 ~~~text
 registry.example.com/team/orders-api:1.4.2
 ~~~
 
-Hoặc dùng digest:
+Or use a digest:
 
 ~~~text
 registry.example.com/team/orders-api@sha256:0123456789abcdef...
 ~~~
 
-Trong triển khai cần khả năng tái lập, ưu tiên digest đã được xác minh và lưu trong deployment configuration. Digest phải là giá trị đầy đủ do registry trả về; chuỗi minh họa rút gọn không dùng được trong triển khai thực tế.
+In deployments requiring repeatability, prefer a verified digest stored in the deployment configuration. The digest must be the full value returned by the registry; shortened illustrative strings cannot be used in actual deployments.
 
-### 2.1. Pull theo digest
+### 2.1. Pulling by digest
 
 ~~~bash
 docker pull registry.example.com/team/orders-api@sha256:FULL_DIGEST
 ~~~
 
-Docker yêu cầu nội dung theo digest thay vì yêu cầu registry phân giải một tag có thể thay đổi. Nếu nội dung không còn khả dụng hoặc digest không hợp lệ, thao tác pull thất bại thay vì âm thầm nhận một image khác.
+Docker requests content by digest rather than asking the registry to resolve a mutable tag. If the content is no longer available or the digest is invalid, the pull fails instead of silently receiving a different image.
 
-Sau khi pull, kiểm tra metadata:
+After pulling, inspect metadata:
 
 ~~~bash
 docker image inspect registry.example.com/team/orders-api@sha256:FULL_DIGEST
 ~~~
 
-Lưu ý: quyền truy cập registry, chứng thực và chính sách trust vẫn cần được kiểm soát. Digest xác định nội dung, nhưng tự nó không chứng minh ai đã build hoặc nội dung có an toàn hay không.
+Note: registry access permissions, authentication, and trust policies still need enforcement. A digest identifies content, but by itself does not prove who built it or whether the content is safe.
 
-### 2.2. Chạy container theo digest
+### 2.2. Running containers by digest
 
 ~~~bash
 docker run -d \
@@ -92,24 +92,24 @@ docker run -d \
   registry.example.com/team/orders-api@sha256:FULL_DIGEST
 ~~~
 
-Tùy phiên bản Docker CLI, tùy chọn pull có thể có cách hỗ trợ khác nhau. Nếu phiên bản không hỗ trợ --pull=always cho docker run, pull rõ ràng trước rồi chạy bằng cùng digest. Điều quan trọng là không chuyển lại sang tag mutable ở bước tạo container.
+Depending on the Docker CLI version, pull flag support may vary. If a version does not support --pull=always on docker run, explicitly pull first and then run with the exact same digest. Crucially, do not fall back to a mutable tag at container creation time.
 
-### 2.3. Gắn tag dễ đọc cho digest đã phát hành
+### 2.3. Adding a human-readable tag to a released digest
 
-Registry có thể giữ tag phiên bản để thuận tiện tra cứu:
+The registry can retain a version tag for lookup convenience:
 
 ~~~bash
 docker tag LOCAL_IMAGE_ID registry.example.com/team/orders-api:1.4.2
 docker push registry.example.com/team/orders-api:1.4.2
 ~~~
 
-Sau khi push, lấy digest từ kết quả push hoặc truy vấn registry. Deployment configuration nên dùng repository@digest. Tag là alias hỗ trợ con người; digest là định danh artifact được triển khai.
+After pushing, capture the digest from the push output or query the registry. Deployment configuration should use repository@digest. Tags are human-friendly aliases; digests are the identity of the deployed artifact.
 
-Không giả định digest có thể tính từ tag hoặc image ID bằng cách ghép chuỗi. Hãy lấy digest từ registry hoặc công cụ OCI tương thích.
+Do not assume a digest can be computed by concatenating a tag or image ID. Obtain the digest from the registry or an OCI-compliant tool.
 
-## 3. Image đa nền tảng và manifest index
+## 3. Multi-platform images and manifest indexes
 
-Một tag hoặc digest có thể đại diện cho image index chứa nhiều manifest theo nền tảng, ví dụ linux/amd64 và linux/arm64. Docker client chọn manifest phù hợp với platform của host khi pull image index.
+A tag or digest can represent an image index containing multiple platform manifests, such as linux/amd64 and linux/arm64. The Docker client selects the manifest matching the host platform when pulling an image index.
 
 ~~~text
 orders-api@sha256:INDEX_DIGEST
@@ -125,39 +125,39 @@ orders-api@sha256:INDEX_DIGEST
                       +-- layer digests
 ~~~
 
-Digest của index cố định tập nội dung và các tham chiếu platform của index đó. Tuy nhiên, để giải thích chính xác artifact được host chạy, deployment record nên lưu cả platform mà host chọn và manifest digest tương ứng nếu registry/tooling cung cấp.
+The index digest fixes the set of contents and platform references in that index. However, to explain precisely which artifact a host ran, the deployment record should record both the platform the host selected and the corresponding manifest digest if provided by the registry/tooling.
 
-### 3.1. Xem manifest và platform
+### 3.1. Viewing manifests and platforms
 
-Với Docker Buildx:
+With Docker Buildx:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/orders-api:1.4.2
 ~~~
 
-Lệnh hiển thị thông tin manifest/index và các platform được công bố. Có thể truy vấn theo digest:
+This displays the manifest/index info and published platforms. You can query by digest:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/orders-api@sha256:INDEX_DIGEST
 ~~~
 
-Kiểm tra platform của image cục bộ:
+Check the platform of a local image:
 
 ~~~bash
 docker image inspect --format 'os={{.Os}} arch={{.Architecture}} variant={{.Variant}} id={{.Id}}' LOCAL_IMAGE
 ~~~
 
-Không dùng cùng một platform label cho mọi host nếu fleet có nhiều kiến trúc. Ghi lại OS, architecture và variant khi chúng có ý nghĩa với artifact.
+Do not apply the same platform label to every host if the fleet spans multiple architectures. Record OS, architecture, and variant whenever they are significant to the artifact.
 
-### 3.2. Digest nào nên đưa vào deployment?
+### 3.2. Which digest should go into deployment?
 
-Nếu muốn deployment chọn đúng image index đa nền tảng đã phát hành, dùng digest của index và khai báo platform/kiến trúc của node trong deployment record. Nếu quy trình yêu cầu cố định một artifact platform cụ thể, có thể dùng digest của manifest nền tảng đó.
+If you want the deployment to select from the released multi-platform image index, use the index digest and declare the node platform/architecture in the deployment record. If your process requires pinning a single platform-specific artifact, use that platform's manifest digest.
 
-Phải bảo đảm công cụ deploy và runtime hỗ trợ reference đã chọn. Một số công cụ hiển thị digest của index, trong khi runtime có thể báo image identifier gắn với manifest platform hoặc config. Vì vậy, lưu nguyên giá trị từng nguồn cùng tên trường của nó; không gộp tất cả thành một trường chung tên image digest.
+Ensure the deployment tool and runtime support the chosen reference. Some tools display the index digest while the runtime reports an image identifier tied to the platform manifest or config. Therefore, record each source's raw value with its field name; do not merge them all into one generic field named image digest.
 
-## 4. Cố định image trong Docker Compose
+## 4. Pinning images in Docker Compose
 
-Trong Compose file, có thể khai báo image theo digest:
+In a Compose file, images can be declared by digest:
 
 ~~~yaml
 services:
@@ -168,59 +168,59 @@ services:
     restart: unless-stopped
 ~~~
 
-Khi dùng digest, Compose sẽ tham chiếu artifact cụ thể. Không khai báo tag và digest theo hai trường khác nhau rồi giả định Compose tự kiểm tra chúng khớp nhau. Nếu muốn lưu tag dễ đọc, ghi nó trong deployment metadata hoặc OCI labels, còn trường image của service dùng digest.
+Using a digest makes Compose reference the specific artifact. Do not specify a tag and a digest in separate fields assuming Compose validates that they match. To store a readable tag, record it in deployment metadata or OCI labels while keeping the service's image field set to the digest.
 
-### 4.1. Kiểm tra cấu hình đã render
+### 4.1. Inspecting rendered configuration
 
 ~~~bash
 docker compose config
 ~~~
 
-Lệnh render Compose model sau khi xử lý file và biến nội suy. Kiểm tra trường image của từng service có digest đầy đủ. Output config có thể chứa giá trị biến môi trường nhạy cảm; không lưu nguyên văn vào artifact công khai nếu file có secret.
+This renders the Compose model after resolving files and variable interpolation. Verify every service's image field has a full digest. Config output can contain sensitive environment variable values; do not store it verbatim in public artifacts if files contain secrets.
 
-Có thể chỉ kiểm tra các image reference từ file đã render bằng công cụ YAML phù hợp trong pipeline. Hãy giữ kiểm tra này trong CI để chặn deployment dùng tag mutable ngoài chính sách.
+You can validate just the image references from the rendered file using an appropriate YAML tool in the pipeline. Keep this check in CI to block deployments using mutable tags against policy.
 
-### 4.2. Pull và recreate theo digest
+### 4.2. Pulling and recreating by digest
 
 ~~~bash
 docker compose pull
 docker compose up -d --force-recreate
 ~~~
 
-Compose pull image được tham chiếu trong file; up tạo hoặc thay container theo cấu hình. Khi digest trong file đổi, container cần được recreate để chạy artifact mới. Với phiên bản Compose hỗ trợ, có thể dùng tùy chọn pull phù hợp trong lệnh up, nhưng pipeline nên tách rõ bước pull và kiểm tra để lưu bằng chứng.
+Compose pulls the images referenced in the file; up creates or replaces containers per configuration. When the digest in the file changes, containers must be recreated to run the new artifact. On supported Compose versions, appropriate pull flags can be passed to up, but pipelines should separate pull and verification steps to capture evidence.
 
-Nếu digest không đổi, recreate container vẫn tạo một container mới từ cùng artifact. Điều này có thể hữu ích khi cần áp dụng thay đổi cấu hình runtime, nhưng không phải là cập nhật image.
+If the digest is unchanged, recreating a container still creates a new container from the same artifact. This can be useful when applying runtime configuration changes, though it is not an image update.
 
-### 4.3. Nhiều file Compose và override
+### 4.3. Multiple Compose files and overrides
 
-Khi dùng nhiều file Compose, image cuối cùng có thể bị override bởi file sau. Cần kiểm tra cấu hình đã hợp nhất:
+When using multiple Compose files, the final image can be overridden by subsequent files. Inspect the merged configuration:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.production.yaml config
 ~~~
 
-Không chỉ kiểm tra file gốc. Deployment record nên ghi danh sách file Compose và digest của từng image sau khi merge, cùng commit của các file cấu hình.
+Do not inspect only the base file. The deployment record should log the list of Compose files and each image digest after merging, along with the commits of the configuration files.
 
-## 5. Cố định image trong pipeline CI/CD
+## 5. Pinning images in CI/CD pipelines
 
-Một pipeline phát hành có thể chia thành các bước:
+A release pipeline can be broken down into steps:
 
-1. Xác định source commit.
-2. Build image từ base image và dependency đã cố định.
-3. Gắn metadata như source revision, version và build time.
-4. Quét image và tạo SBOM.
-5. Tạo provenance/attestation nếu quy trình hỗ trợ.
-6. Push image vào registry.
-7. Lấy digest trả về từ registry.
-8. Xác minh chữ ký, provenance và chính sách phát hành.
-9. Cập nhật deployment configuration bằng digest.
-10. Rollout và thu thập bằng chứng runtime.
+1. Resolve the source commit.
+2. Build the image from pinned base images and dependencies.
+3. Attach metadata such as source revision, version, and build time.
+4. Scan the image and generate an SBOM.
+5. Generate provenance/attestation if supported by the workflow.
+6. Push the image to the registry.
+7. Capture the digest returned by the registry.
+8. Verify signature, provenance, and release policy.
+9. Update deployment configuration with the digest.
+10. Roll out and collect runtime evidence.
 
-Không dùng tag mới được sinh từ branch làm bằng chứng duy nhất. Gắn commit SHA vào tag hoặc OCI label giúp tra cứu, nhưng digest vẫn là danh tính nội dung.
+Do not rely solely on a tag generated from a branch as evidence. Putting the commit SHA into a tag or OCI label helps lookup, while the digest remains the content identity.
 
-### 5.1. Dùng tag duy nhất cho bước build
+### 5.1. Using a unique tag for the build step
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker buildx build \
@@ -232,29 +232,29 @@ docker buildx build \
   .
 ~~~
 
-Tag build duy nhất giúp tìm artifact sau khi push. Sau đó lấy digest từ output push hoặc truy vấn registry và ghi vào deployment manifest. Không dùng tag build làm giá trị pin nếu registry cho phép ghi đè.
+A unique build tag helps locate the artifact after pushing. Then capture the digest from push output or query the registry and write it into the deployment manifest. Do not use the build tag as a pin value if the registry allows overwrites.
 
-### 5.2. Gắn OCI labels
+### 5.2. Attaching OCI labels
 
-Một số label chuẩn thường dùng:
+Common standard labels:
 
-| Label | Mục đích |
+| Label | Purpose |
 |---|---|
-| org.opencontainers.image.created | Thời điểm tạo artifact |
-| org.opencontainers.image.version | Phiên bản ứng dụng hoặc bản phát hành |
-| org.opencontainers.image.revision | Commit source tương ứng |
-| org.opencontainers.image.source | URL repository source |
-| org.opencontainers.image.title | Tên artifact |
-| org.opencontainers.image.description | Mô tả image |
-| org.opencontainers.image.vendor | Đơn vị phát hành |
+| org.opencontainers.image.created | Artifact creation timestamp |
+| org.opencontainers.image.version | Application or release version |
+| org.opencontainers.image.revision | Corresponding source commit |
+| org.opencontainers.image.source | Source repository URL |
+| org.opencontainers.image.title | Artifact title |
+| org.opencontainers.image.description | Image description |
+| org.opencontainers.image.vendor | Issuing organization |
 
-Labels giúp liên kết image với source và release. Chúng là metadata, không phải bằng chứng mật mã: người có quyền build hoặc sửa image có thể khai báo giá trị tùy ý. Cần đối chiếu với CI provenance, signature và registry digest.
+Labels help link images to source and releases. They are metadata, not cryptographic proof: anyone with build or image-modification permissions can set arbitrary values. Cross-check them against CI provenance, signatures, and registry digests.
 
-Không đặt token, password, private key hoặc dữ liệu nhạy cảm vào labels. Metadata có thể được đọc qua image inspect, registry API và event.
+Do not put tokens, passwords, private keys, or sensitive data into labels. Metadata can be read via image inspect, registry APIs, and events.
 
-### 5.3. Lưu digest từ kết quả push
+### 5.3. Capturing the digest from push output
 
-Buildx có thể xuất metadata build ra file:
+Buildx can export build metadata to a file:
 
 ~~~bash
 docker buildx build \
@@ -264,66 +264,66 @@ docker buildx build \
   .
 ~~~
 
-Metadata output có thể chứa digest và thông tin build tùy phiên bản Buildx. Bảo vệ file theo chính sách artifact, đọc đúng trường digest mà công cụ cung cấp và xác minh với registry. Không tự đoán JSON path dựa trên phiên bản khác; cố định phiên bản Buildx trong pipeline và kiểm tra schema output.
+Metadata output can include the digest and build info depending on the Buildx version. Protect the file per artifact policy, read the exact digest field provided by the tool, and verify it against the registry. Do not guess JSON paths based on another version; pin the Buildx version in the pipeline and check output schemas.
 
-Nếu pipeline dùng công cụ khác, lưu nguyên output digest của thao tác push cùng registry, repository và platform.
+If the pipeline uses another tool, save the raw push digest output along with the registry, repository, and platform.
 
-## 6. Bằng chứng phiên bản image đang chạy
+## 6. Running image version evidence
 
-Bằng chứng runtime cần phân biệt tham chiếu được yêu cầu và image thực tế. Với Docker, hai trường quan trọng trong container inspect là:
+Runtime evidence must distinguish the requested reference from the actual image. With Docker, two key fields in container inspect are:
 
-- Config.Image: chuỗi image reference được dùng khi tạo container, có thể là tag hoặc digest.
-- Image: image ID/config digest mà container được tạo từ đó.
+- Config.Image: the image reference string used when creating the container, which may be a tag or digest.
+- Image: the image ID/config digest from which the container was created.
 
-Để xác định registry digest, cần đối chiếu image ID với metadata image cục bộ hoặc registry. RepoDigests có thể chứa repository@digest liên kết với image đã pull; nếu không có, phải lấy digest từ registry hoặc build record.
+To determine the registry digest, cross-reference the image ID with local image metadata or the registry. RepoDigests may contain repository@digest associated with the pulled image; if absent, obtain the digest from the registry or build record.
 
-### 6.1. Ghi container ID, trạng thái và image reference
+### 6.1. Recording container ID, state, and image reference
 
 ~~~bash
 docker inspect --format 'container_id={{.Id}} created={{.Created}} status={{.State.Status}} started_at={{.State.StartedAt}} image_ref={{.Config.Image}} image_id={{.Image}}' orders-api
 ~~~
 
-Output ghi:
+The output records:
 
-- Container ID: định danh đối tượng runtime.
-- Created và StartedAt: mốc tạo và bắt đầu chạy.
-- State.Status: trạng thái tại thời điểm truy vấn.
-- Config.Image: reference đã yêu cầu khi tạo container.
-- Image: image ID thực tế gắn với container.
+- Container ID: runtime object identifier.
+- Created and StartedAt: creation and start timestamps.
+- State.Status: status at query time.
+- Config.Image: reference requested at container creation.
+- Image: actual image ID bound to the container.
 
-Lưu output cùng thời điểm thu thập và daemon/host identity. Nếu container đã bị recreate, container ID cũ và mới khác nhau; giữ cả hai bản ghi để có lịch sử rollout.
+Save the output alongside collection time and daemon/host identity. If a container was recreated, the old and new container IDs differ; retain both records for rollout history.
 
-### 6.2. Đối chiếu image ID với registry digest
+### 6.2. Cross-referencing image ID with registry digest
 
-Lấy image ID từ container:
+Get the image ID from the container:
 
 ~~~bash
 docker inspect --format '{{.Image}}' orders-api
 ~~~
 
-Dùng giá trị nhận được để xem metadata image:
+Use that value to inspect image metadata:
 
 ~~~bash
 docker image inspect --format 'id={{.Id}} os={{.Os}} arch={{.Architecture}} variant={{.Variant}} repo_digests={{json .RepoDigests}}' sha256:IMAGE_CONFIG_ID
 ~~~
 
-Nếu RepoDigests có giá trị, lưu nguyên repository@digest. Nếu danh sách rỗng, không suy ra image không có nguồn gốc; image có thể được build cục bộ hoặc metadata registry chưa được gắn. Đối chiếu image ID với build record và truy vấn registry theo digest.
+If RepoDigests has values, record repository@digest verbatim. If the list is empty, do not conclude the image lacks provenance; it may have been built locally or lack attached registry metadata. Cross-reference the image ID with build records and query the registry by digest.
 
-### 6.3. Lưu image inspect có chọn lọc
+### 6.3. Saving image inspect selectively
 
-Có thể lưu metadata image dưới dạng JSON:
+You can save image metadata as JSON:
 
 ~~~bash
 docker image inspect sha256:IMAGE_CONFIG_ID > image-inspect.json
 ~~~
 
-Image inspect có thể chứa biến môi trường, command, labels hoặc thông tin nội bộ. Kiểm tra nội dung và bảo vệ file trước khi upload vào ticket hoặc kho dùng chung. Trong hồ sơ thông thường, ưu tiên xuất các trường cần thiết thay vì toàn bộ cấu hình.
+Image inspect may contain environment variables, commands, labels, or internal information. Review contents and protect the file before uploading to tickets or shared stores. In routine records, prefer exporting only necessary fields rather than the full configuration.
 
-Tương tự, không lưu toàn bộ docker inspect container một cách vô điều kiện. Config.Env, mount source, command và labels có thể tiết lộ secret hoặc đường dẫn nhạy cảm.
+Similarly, do not save full container docker inspect output unconditionally. Config.Env, mount sources, commands, and labels can expose secrets or sensitive paths.
 
-## 7. Thu thập bằng chứng bằng script
+## 7. Collecting evidence via script
 
-Một script đơn giản có thể ghi các trường runtime cần thiết. Ví dụ shell:
+A simple script can capture necessary runtime fields. Shell example:
 
 ~~~bash
 #!/bin/sh
@@ -347,29 +347,29 @@ docker version --format 'client={{.Client.Version}} server={{.Server.Version}}' 
 date -u '+collected_at=%Y-%m-%dT%H:%M:%SZ' >> "$OUTPUT"
 ~~~
 
-Script giả định Docker CLI có quyền truy cập daemon và container đã tồn tại. Trong PowerShell, cú pháp biến và chuyển hướng khác; cần viết phiên bản phù hợp với runner thay vì chạy nguyên shell script POSIX.
+The script assumes the Docker CLI has daemon access and the container exists. In PowerShell, variable and redirection syntax differ; write a version tailored to the runner instead of running the POSIX shell script verbatim.
 
-### 7.1. Ghi daemon identity
+### 7.1. Recording daemon identity
 
-docker context show chỉ ghi tên context hiện hành. Để hồ sơ có ý nghĩa lâu dài, ghi thêm endpoint/host identity từ inventory hoặc cấu hình triển khai đã được quản lý. Không lưu thông tin xác thực trong context hoặc credential helper vào bằng chứng.
+docker context show only prints the current context name. For long-term evidentiary value, also record endpoint/host identity from inventory or managed deployment configuration. Do not save authentication credentials from contexts or credential helpers into evidence.
 
-Có thể lấy một phần thông tin daemon:
+You can retrieve partial daemon information:
 
 ~~~bash
 docker info --format 'name={{.Name}} id={{.ID}} operating_system={{.OperatingSystem}} architecture={{.Architecture}}'
 ~~~
 
-Output và field có thể thay đổi theo Engine version. Kết hợp với host inventory ID, môi trường và cluster/node identity do nền tảng quản lý.
+Output and fields may vary by Engine version. Combine this with host inventory ID, environment, and platform-managed cluster/node identity.
 
-### 7.2. Ghi thời điểm UTC
+### 7.2. Recording UTC timestamps
 
-Lưu thời điểm thu thập theo UTC để đối chiếu giữa các host. Timestamp Created và StartedAt từ Docker inspect cũng cần được giữ nguyên; đừng thay chúng bằng thời điểm script chạy. Chênh lệch giữa thời điểm tạo, bắt đầu và thu thập giúp xác định container đã chạy bao lâu.
+Record collection times in UTC for cross-host correlation. Keep Created and StartedAt timestamps from Docker inspect intact; do not replace them with the script execution time. The delta between created, started, and collected timestamps helps determine how long a container has been running.
 
-Đồng bộ clock host bằng NTP hoặc cơ chế time synchronization của nền tảng. Nếu clock lệch, event và deployment record có thể khó đối chiếu chính xác.
+Synchronize host clocks using NTP or platform time synchronization. If clocks drift, correlating events and deployment records becomes difficult.
 
-### 7.3. Lưu kết quả như một deployment evidence bundle
+### 7.3. Storing results as a deployment evidence bundle
 
-Một hồ sơ phát hành có thể gồm:
+A release dossier might include:
 
 ~~~text
 release-2026-12-01/
@@ -383,28 +383,28 @@ release-2026-12-01/
   signature-verification.txt
 ~~~
 
-Chỉ lưu các file thực sự được tạo trong pipeline. Không tạo file giả để lấp cấu trúc. Bảo vệ deployment-config.yaml nếu có biến nội suy hoặc tham số nhạy cảm; bản lưu nên được sanitize và gắn digest của cấu hình gốc nếu cần bằng chứng toàn vẹn.
+Only store files actually produced in the pipeline. Do not create dummy files to pad a structure. Protect deployment-config.yaml if it has interpolated variables or sensitive parameters; stored copies should be sanitized and accompanied by the original configuration's digest if integrity proof is needed.
 
-## 8. Bằng chứng bổ sung từ ứng dụng và image metadata
+## 8. Additional evidence from application and image metadata
 
-Image digest xác định nội dung image, nhưng người vận hành thường cần biết source revision, build pipeline và phiên bản ứng dụng.
+An image digest identifies image content, but operators often also need source revision, build pipeline, and application version.
 
-Nên kết hợp:
+Combine:
 
-- Registry digest của manifest/index.
-- Platform manifest digest nếu cần xác định biến thể được chọn.
+- Registry digest of the manifest/index.
+- Platform manifest digest when identifying the selected variant.
 - Docker image ID/config digest.
-- Container ID và trạng thái runtime.
-- OCI labels về version, revision, source và created.
-- CI run ID, builder identity và source commit.
-- SBOM gắn với digest.
-- Provenance/attestation và kết quả xác minh chữ ký.
-- Deployment ID, môi trường, node và thời điểm rollout.
-- Phiên bản ứng dụng do endpoint hoặc telemetry ứng dụng báo cáo nếu có.
+- Container ID and runtime state.
+- OCI labels for version, revision, source, and created time.
+- CI run ID, builder identity, and source commit.
+- SBOM bound to the digest.
+- Provenance/attestation and signature verification results.
+- Deployment ID, environment, node, and rollout timestamp.
+- Application version reported by an endpoint or application telemetry, if available.
 
-### 8.1. Phiên bản ứng dụng không thay thế image digest
+### 8.1. Application version does not replace image digest
 
-Endpoint /version có thể trả:
+A /version endpoint may return:
 
 ~~~json
 {
@@ -414,79 +414,79 @@ Endpoint /version có thể trả:
 }
 ~~~
 
-Thông tin này hữu ích để xác minh ứng dụng đang chạy đúng source revision. Tuy nhiên, nó có thể bị cấu hình sai hoặc không phản ánh toàn bộ filesystem image. Lưu nó cùng image digest và container identity, không dùng thay cho digest.
+This is useful to confirm the app reports running the expected source revision. However, it can be misconfigured or fail to reflect the entire image filesystem. Store it alongside the image digest and container identity, not as a replacement for the digest.
 
-### 8.2. SBOM gắn với artifact
+### 8.2. SBOM bound to the artifact
 
-Software Bill of Materials liệt kê thành phần phần mềm có trong image. SBOM cần gắn với digest cụ thể để biết nó mô tả artifact nào. Nếu build lại cùng tag nhưng nội dung khác, SBOM cũ không còn là bằng chứng đúng cho image mới.
+A Software Bill of Materials lists software components inside the image. The SBOM must be bound to a specific digest so you know which artifact it describes. If rebuilt under the same tag with different content, the old SBOM is no longer valid evidence for the new image.
 
-Có thể tạo SBOM bằng công cụ tương thích như Syft:
+An SBOM can be generated with a compatible tool like Syft:
 
 ~~~bash
 syft registry.example.com/team/orders-api@sha256:FULL_DIGEST -o spdx-json > sbom.spdx.json
 ~~~
 
-Lưu phiên bản công cụ và digest đầu vào cùng kết quả. Kiểm tra output không chứa dữ liệu nhạy cảm ngoài phạm vi mong muốn.
+Record the tool version and input digest alongside the output. Verify the output contains no unintended sensitive data.
 
-### 8.3. Provenance và chữ ký
+### 8.3. Provenance and signatures
 
-Provenance mô tả nguồn đầu vào, builder và quy trình tạo artifact. Chữ ký giúp xác minh artifact hoặc attestation đến từ danh tính được tin cậy. Có thể dùng công cụ như Cosign hoặc hệ thống ký artifact của tổ chức.
+Provenance describes source inputs, builder, and build workflow. Signatures verify that artifacts or attestations come from a trusted identity. Tools like Cosign or an organization's artifact signing system can be used.
 
-Quy trình xác minh phải kiểm tra danh tính signer, issuer, repository, source revision và policy, không chỉ xác nhận rằng có một chữ ký bất kỳ. Digest là khóa nối giữa image, SBOM, provenance và chữ ký.
+Verification workflows must check signer identity, issuer, repository, source revision, and policy—not merely whether any valid signature exists. The digest is the join key linking image, SBOM, provenance, and signature.
 
-Không coi OCI label hoặc tag là chữ ký. Metadata tự khai báo có thể bị thay đổi bởi người có quyền build/push.
+Do not treat OCI labels or tags as signatures. Self-declared metadata can be modified by anyone with build/push privileges.
 
-## 9. Rollout và xác minh phiên bản sau triển khai
+## 9. Rollout and post-deployment version verification
 
-Sau khi cập nhật deployment configuration sang digest mới:
+After updating deployment configuration to a new digest:
 
-1. Pull artifact theo digest.
-2. Xác minh chữ ký/provenance theo policy.
-3. Kiểm tra platform mà node sẽ chạy.
-4. Tạo container mới hoặc rollout workload.
-5. Chờ health/readiness đạt yêu cầu.
-6. Thu thập container ID, image reference và image ID.
-7. Đối chiếu registry digest, platform, source revision và release record.
-8. Kiểm tra tất cả replica, không chỉ một container.
-9. Lưu bằng chứng trước khi cleanup container cũ nếu cần lịch sử.
+1. Pull the artifact by digest.
+2. Verify signature/provenance per policy.
+3. Check the platform the node will run.
+4. Create the new container or roll out the workload.
+5. Wait for health/readiness criteria.
+6. Collect container ID, image reference, and image ID.
+7. Cross-check registry digest, platform, source revision, and release record.
+8. Inspect all replicas, not just one container.
+9. Save evidence before cleaning up old containers if history is needed.
 
-### 9.1. Kiểm tra từng replica
+### 9.1. Inspecting every replica
 
-Một service có nhiều replica có thể tạm thời chạy nhiều phiên bản trong quá trình rolling update. Hãy thu thập bằng chứng theo từng container ID hoặc pod UID. Không lấy một container đại diện rồi kết luận toàn bộ service đã cập nhật.
+A multi-replica service may temporarily run multiple versions during a rolling update. Collect evidence per container ID or pod UID. Do not inspect one representative container and conclude the entire service has updated.
 
-Trong Docker Compose:
+In Docker Compose:
 
 ~~~bash
 docker compose ps --all
 docker ps --no-trunc --filter label=com.docker.compose.project=orders-production
 ~~~
 
-Lấy container ID từng replica rồi inspect image reference và image ID. Đối chiếu tất cả với digest mục tiêu.
+Capture every replica's container ID, then inspect its image reference and image ID. Compare all of them against the target digest.
 
-### 9.2. Container cũ vẫn tồn tại sau khi tag thay đổi
+### 9.2. Old containers still exist after a tag changes
 
-Nếu tag được cập nhật trong registry, container hiện tại vẫn chạy image ID cũ. Cần recreate hoặc rollout để dùng image mới. Chỉ chạy docker pull không thay đổi filesystem của container đã tồn tại.
+If a tag is updated in the registry, existing containers still run the old image ID. Recreation or rollout is required to use the new image. Running docker pull alone does not alter an existing container's filesystem.
 
-Ví dụ với Compose:
+Example with Compose:
 
 ~~~bash
 docker compose pull
 docker compose up -d --force-recreate
 ~~~
 
-Sau đó kiểm tra container ID mới, thời điểm Created/StartedAt và image ID. Nếu digest trong Compose không đổi, thao tác recreate có thể vẫn dùng cùng artifact.
+Afterward, verify the new container IDs, Created/StartedAt timestamps, and image IDs. If the digest in Compose did not change, recreation may still run the same artifact.
 
-### 9.3. Xác minh ứng dụng đã sẵn sàng
+### 9.3. Verifying the application is ready
 
-Image digest đúng chưa đủ để kết luận rollout thành công. Kiểm tra health check, readiness, request thực tế, error rate và dependency. Lưu thời điểm readiness thành công cùng release record.
+A matching image digest alone is insufficient to declare a rollout successful. Check health checks, readiness, actual requests, error rates, and dependencies. Record the readiness success timestamp alongside the release record.
 
-Một container có thể đang running nhưng ứng dụng chưa phục vụ được request. Trạng thái runtime và trạng thái ứng dụng là hai bằng chứng riêng.
+A container can be running while the application is not yet able to serve requests. Runtime state and application state are two separate pieces of evidence.
 
-## 10. Rollback bằng digest
+## 10. Rollback by digest
 
-Rollback cần một artifact đã biết và đã được giữ lại. Nếu deployment trước dùng tag mutable, tag đó có thể đã trỏ sang nội dung khác kể từ lần phát hành.
+Rollback requires a known, retained artifact. If the previous deployment used a mutable tag, that tag might have been updated to point elsewhere since release.
 
-Lưu digest của từng release đã được phê duyệt:
+Record the digest of every approved release:
 
 ~~~text
 orders-api
@@ -494,21 +494,21 @@ orders-api
   release 1.4.2 -> sha256:CURRENT_DIGEST
 ~~~
 
-Khi rollback, cập nhật deployment configuration về digest trước đó, xác minh chữ ký/provenance nếu policy yêu cầu và rollout lại. Không giả định chỉ đổi tag về tên phiên bản cũ sẽ khôi phục đúng artifact.
+When rolling back, update deployment configuration to the previous digest, verify signatures/provenance if policy requires, and re-rollout. Do not assume reverting a tag to the old version name restores the exact same artifact.
 
-### 10.1. Giữ artifact đủ lâu
+### 10.1. Retaining artifacts long enough
 
-Registry retention policy phải giữ các digest cần cho rollback, điều tra và yêu cầu tuân thủ. Không xóa manifest/blob của release cũ khi vẫn còn deployment hoặc kế hoạch rollback phụ thuộc vào nó.
+Registry retention policies must keep digests needed for rollbacks, investigations, and compliance requirements. Do not delete manifests/blobs of old releases while active deployments or rollback plans still depend on them.
 
-Tag có thể bị xóa nhưng digest vẫn còn nếu manifest còn được tham chiếu hoặc registry chưa garbage collect. Ngược lại, sau garbage collection, digest có thể không còn pull được. Quy trình retention phải dựa trên artifact và deployment record, không chỉ danh sách tag.
+A tag can be deleted while its digest remains if the manifest is still referenced or the registry has not run garbage collection. Conversely, after garbage collection, a digest may no longer be pullable. Retention workflows must be driven by artifacts and deployment records, not just tag lists.
 
-### 10.2. Không rollback bằng cách sửa container đang chạy
+### 10.2. Do not roll back by modifying a running container
 
-Không sửa trực tiếp filesystem trong container để giả lập phiên bản trước. Thao tác đó tạo trạng thái không còn khớp image digest và khó tái lập. Rollback đúng là triển khai lại artifact bất biến đã được phê duyệt.
+Do not edit the filesystem inside a container directly to simulate a previous version. That creates unverified state that no longer matches any image digest and cannot be reproduced. A proper rollback redeploys the previously approved immutable artifact.
 
 ## 11. Docker Compose deployment record
 
-Một release record tối thiểu có thể lưu:
+A minimal release record may store:
 
 ~~~yaml
 application: orders-api
@@ -531,25 +531,25 @@ runtime:
   verified_at: "2026-12-01T08:33:00Z"
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema bắt buộc. Dùng digest đầy đủ, ID thật và timestamp thực tế. Không điền giá trị giả hoặc dùng chuỗi mẫu trong hồ sơ phát hành.
+This is an illustrative structure, not a mandatory schema. Use full digests, real IDs, and actual timestamps. Do not populate fake values or sample strings in production release dossiers.
 
-### 11.1. Tách release metadata khỏi secret runtime
+### 11.1. Separating release metadata from runtime secrets
 
-Không lưu password, token, private key hoặc toàn bộ environment vào release record. Nếu cần chứng minh cấu hình runtime, lưu digest của file cấu hình đã sanitize, revision của secret reference hoặc version ID từ secret manager; không lưu giá trị secret.
+Do not store passwords, tokens, private keys, or full environment dumps in release records. To prove runtime configuration, store the digest of the sanitized config file, secret reference revision, or version ID from the secret manager; never store secret values.
 
-### 11.2. Toàn vẹn hồ sơ bằng chứng
+### 11.2. Integrity of the evidence record
 
-Có thể lưu release record trong hệ thống artifact có versioning, ký record hoặc ghi vào hệ thống audit bất biến. Đảm bảo:
+You can store release records in a versioned artifact store, sign records, or write to an immutable audit system. Ensure:
 
-- Có quyền ghi và đọc được kiểm soát.
-- Gắn hồ sơ với release ID và image digest.
-- Có timestamp và danh tính pipeline/operator.
-- Không thể âm thầm sửa hồ sơ mà không để lại dấu vết.
-- Retention phù hợp thời hạn điều tra và rollback.
+- Controlled read and write access.
+- Records are linked to release ID and image digest.
+- Timestamps and pipeline/operator identities are recorded.
+- Records cannot be silently modified without leaving an audit trail.
+- Retention aligns with investigation and rollback timeframes.
 
-## 12. Tình huống Kubernetes
+## 12. Kubernetes scenario
 
-Nếu triển khai container qua Kubernetes, khai báo image theo digest trong Pod template:
+When deploying containers via Kubernetes, declare images by digest in the Pod template:
 
 ~~~yaml
 containers:
@@ -557,88 +557,88 @@ containers:
     image: registry.example.com/team/orders-api@sha256:FULL_DIGEST
 ~~~
 
-Sau khi pod chạy, Kubernetes Pod status có thể cung cấp containerStatuses[].imageID. Giá trị này do container runtime báo cáo và format có thể khác giữa containerd, CRI-O hoặc runtime khác.
+Once the pod is running, Kubernetes Pod status can provide containerStatuses[].imageID. This value is reported by the container runtime, and its format may vary across containerd, CRI-O, or other runtimes.
 
-Lấy thông tin:
+Retrieve the info:
 
 ~~~bash
 kubectl get pod orders-api-xxxxx -o jsonpath='{range .status.containerStatuses[*]}{.name}{" "}{.image}{" "}{.imageID}{"\n"}{end}'
 ~~~
 
-Lưu pod UID, node name, container ID, image đã khai báo, imageID runtime và thời điểm bắt đầu. Một Deployment có nhiều Pod; kiểm tra tất cả Pod thuộc rollout.
+Record pod UID, node name, container ID, declared image, runtime imageID, and start timestamp. A Deployment has multiple Pods; inspect all Pods belonging to the rollout.
 
-Không so sánh imageID với Docker image ID bằng cách giả định format giống nhau. Đối chiếu theo runtime, registry digest và platform manifest tương ứng.
+Do not compare imageID against a Docker image ID assuming identical formats. Cross-check according to the runtime, registry digest, and corresponding platform manifest.
 
-## 13. Bằng chứng cần lưu theo từng thời điểm
+## 13. Evidence to record at each stage
 
-| Giai đoạn | Bằng chứng |
+| Stage | Evidence |
 |---|---|
-| Source | Git repository, commit SHA, trạng thái working tree và revision của Dockerfile |
-| Build | Pipeline ID, builder/version, build parameters không nhạy cảm, base image digest |
-| Artifact | Repository, tag, manifest/index digest, platform manifest digest nếu có |
+| Source | Git repository, commit SHA, working tree status, and Dockerfile revision |
+| Build | Pipeline ID, builder/version, non-sensitive build parameters, base image digest |
+| Artifact | Repository, tag, manifest/index digest, platform manifest digest if applicable |
 | Trust | Signature verification, signer identity, provenance, SBOM |
-| Deployment | Deployment ID, config revision, môi trường, host/node, thời điểm |
-| Runtime | Container ID, image reference, image ID, OS/architecture, Created/StartedAt, trạng thái |
-| Application | Version/revision endpoint, health/readiness và telemetry liên quan |
-| Rollback | Digest trước đó, thời điểm và kết quả rollback |
+| Deployment | Deployment ID, config revision, environment, host/node, timestamp |
+| Runtime | Container ID, image reference, image ID, OS/architecture, Created/StartedAt, status |
+| Application | Version/revision endpoint, health/readiness, and relevant telemetry |
+| Rollback | Previous digest, rollback timestamp, and outcome |
 
-Lưu bằng chứng ở từng giai đoạn thay vì đợi tới khi xảy ra sự cố. Sau khi container cũ bị xóa, một số metadata runtime có thể không còn truy vấn được.
+Capture evidence at each stage rather than waiting until an incident occurs. Once old containers are deleted, some runtime metadata may no longer be queryable.
 
-## 14. Các lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng latest trong production | Cùng cấu hình có thể nhận artifact khác nhau | Pin digest và lưu release record |
-| Cho rằng tag semver bất biến | Tag có thể bị ghi đè | Bật immutable tag policy và dùng digest |
-| Nhầm registry digest với image ID | Đối chiếu sai artifact | Lưu từng loại ID với tên trường rõ ràng |
-| Chỉ ghi Config.Image | Không biết nội dung thực tế nếu reference là tag mutable | Ghi thêm container Image ID và RepoDigests/registry evidence |
-| Chỉ kiểm tra một replica | Có thể bỏ sót container còn chạy phiên bản cũ | Kiểm tra mọi container/pod |
-| Pull image nhưng không recreate | Container hiện tại vẫn dùng image ID cũ | Rollout/recreate rồi xác minh runtime |
-| Dùng tag cũ để rollback | Tag có thể đã bị đổi nội dung | Rollback theo digest đã lưu |
-| Không lưu platform | Khó giải thích manifest được chọn trên host đa kiến trúc | Ghi OS/architecture/variant và manifest phù hợp |
-| Lưu toàn bộ inspect output | Có thể lộ environment hoặc mount path nhạy cảm | Chỉ xuất trường cần thiết và sanitize |
-| Không giữ artifact cũ | Không thể pull lại để rollback/điều tra | Thiết kế retention theo digest và release |
-| Dùng OCI labels làm bằng chứng duy nhất | Metadata tự khai báo có thể không đáng tin | Đối chiếu provenance, signature và CI record |
+| Using latest in production | Same config can receive different artifacts | Pin digest and save release record |
+| Assuming semver tags are immutable | Tags can be overwritten | Enable immutable tag policy and use digests |
+| Confusing registry digest with image ID | Incorrect artifact cross-referencing | Record each ID type under clear distinct field names |
+| Recording only Config.Image | Unknown actual content if reference is a mutable tag | Also record container Image ID and RepoDigests/registry evidence |
+| Inspecting only one replica | May miss containers still running an old version | Check every container/pod |
+| Pulling image without recreating | Existing containers still use old image ID | Rollout/recreate then verify runtime |
+| Using old tag for rollback | Tag content may have changed | Roll back by saved digest |
+| Not recording platform | Hard to explain selected manifest on multi-arch hosts | Record OS/architecture/variant and matching manifest |
+| Saving full inspect output | Can leak sensitive environment or mount paths | Export only necessary fields and sanitize |
+| Not retaining old artifacts | Cannot pull back for rollback/investigation | Design retention around digests and releases |
+| Using OCI labels as sole proof | Self-declared metadata may be untrustworthy | Cross-check provenance, signatures, and CI records |
 
-## 15. Quy trình chuẩn cho một lần phát hành
+## 15. Standard workflow for a release
 
-1. Chốt source commit và cấu hình build.
-2. Cố định base image và dependency theo digest hoặc lockfile phù hợp.
-3. Build image với tag duy nhất phục vụ truy vết.
-4. Tạo SBOM và provenance, ký artifact theo policy.
-5. Push image và lấy manifest/index digest từ registry.
-6. Kiểm tra platform manifests và lưu digest liên quan.
-7. Xác minh signature, provenance và kết quả scan.
-8. Cập nhật Compose/Kubernetes manifest bằng digest.
-9. Lưu deployment config revision và release ID.
-10. Pull và rollout image đã pin.
-11. Kiểm tra mọi replica/pod, container ID và image ID thực tế.
-12. Xác minh application version, health/readiness và telemetry.
-13. Lưu runtime evidence cùng daemon/node identity và timestamp UTC.
-14. Giữ artifact trước đó theo retention để rollback.
-15. Đóng release record sau khi xác nhận rollout và bằng chứng đầy đủ.
+1. Lock source commit and build configuration.
+2. Pin base images and dependencies via digests or appropriate lockfiles.
+3. Build image with a unique tag for traceability.
+4. Generate SBOM and provenance, and sign the artifact per policy.
+5. Push image and capture the manifest/index digest from the registry.
+6. Inspect platform manifests and save relevant digests.
+7. Verify signature, provenance, and scan results.
+8. Update Compose/Kubernetes manifests with the digest.
+9. Record deployment config revision and release ID.
+10. Pull and roll out the pinned image.
+11. Inspect all replicas/pods, container IDs, and actual image IDs.
+12. Verify application version, health/readiness, and telemetry.
+13. Save runtime evidence along with daemon/node identity and UTC timestamps.
+14. Retain the previous artifact per retention policy for rollback.
+15. Close the release record after confirming rollout and complete evidence.
 
-## 16. Checklist trước khi phát hành
+## 16. Pre-release checklist
 
-- Image reference trong production dùng digest đầy đủ.
-- Tag dễ đọc được quản lý theo immutable policy nếu tổ chức yêu cầu.
-- Registry digest được lấy từ kết quả push hoặc registry, không tự suy đoán.
-- Đã phân biệt manifest/index digest với Docker image ID.
-- Đã ghi platform và manifest tương ứng cho host đa kiến trúc.
-- OCI labels liên kết source revision và release nhưng không chứa secret.
-- SBOM, provenance và signature được gắn với digest chính xác.
-- Deployment config sau khi merge/override vẫn dùng digest đã phê duyệt.
-- Đã xác minh tất cả replica/pod sau rollout.
-- Runtime evidence có container ID, requested image reference, image ID và timestamp.
-- Đã đối chiếu RepoDigests hoặc registry evidence.
-- Đã lưu daemon/host/node identity.
-- Không lưu environment hoặc inspect output có secret vào hồ sơ công khai.
-- Có health/readiness và application version evidence.
-- Digest release trước đó vẫn pull được theo retention policy.
-- Rollback dùng digest đã biết, không phụ thuộc tag mutable.
+- Production image references use full digests.
+- Human-readable tags are governed by immutable policies if required by the organization.
+- Registry digests are obtained from push output or the registry, never guessed.
+- Manifest/index digests are distinguished from Docker image IDs.
+- Platforms and corresponding manifests are recorded for multi-architecture hosts.
+- OCI labels link source revisions and releases without containing secrets.
+- SBOM, provenance, and signatures are bound to the exact digest.
+- Merged/overridden deployment config still uses the approved digest.
+- All replicas/pods are verified after rollout.
+- Runtime evidence includes container ID, requested image reference, image ID, and timestamp.
+- RepoDigests or registry evidence has been cross-checked.
+- Daemon/host/node identity is recorded.
+- Environment or inspect outputs containing secrets are not stored in public dossiers.
+- Health/readiness and application version evidence are present.
+- Previous release's digest remains pullable per retention policy.
+- Rollback uses a known digest, not mutable tags.
 
-## 17. Nguyên tắc kết luận
+## 17. Concluding principles
 
-Tag giúp con người nhận diện phiên bản, còn digest cố định nội dung artifact được triển khai. Image ID của Docker là định danh config cục bộ và khác registry manifest/index digest; container ID lại định danh một lần chạy cụ thể. Với image đa nền tảng, cần lưu platform và manifest được chọn để giải thích chính xác artifact trên từng host.
+Tags help humans recognize versions, while digests fix the deployed artifact's content. Docker's image ID is a local config identifier distinct from the registry manifest/index digest; container ID identifies a specific runtime instance. For multi-platform images, record both platform and selected manifest to accurately account for the artifact on each host.
 
-Một deployment record có thể kiểm chứng phải nối source commit, build pipeline, registry digest, platform, container ID, image ID và thời điểm runtime. Thu thập bằng chứng ngay sau rollout, kiểm tra tất cả replica, kết hợp image metadata với health và application version, đồng thời bảo vệ hồ sơ khỏi lộ secret. Khi rollback, triển khai lại digest cũ đã lưu thay vì dựa vào tag có thể đã thay đổi.
+A verifiable deployment record must link source commit, build pipeline, registry digest, platform, container ID, image ID, and runtime timestamps. Collect evidence immediately after rollout, inspect every replica, combine image metadata with health and application version, and protect dossiers from leaking secrets. When rolling back, redeploy the saved prior digest rather than relying on tags that may have changed.

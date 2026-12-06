@@ -1,33 +1,33 @@
-# Phân biệt tìm kiếm toàn văn với lọc theo thuộc tính
+# Distinguishing Full-Text Search from Attribute Filtering
 
-## 1. Hai nhu cầu tưởng giống nhau nhưng đòi hỏi hai hợp đồng khác nhau
+## 1. Two Seemingly Similar Needs Requiring Two Different Contracts
 
-Một ứng dụng bán hàng tích hợp API danh mục sản phẩm để hỗ trợ nhân viên chọn hàng. Có hai câu hỏi:
+A commerce app integrates a product catalog API to help staff pick items. There are two questions:
 
-- “Tìm các sản phẩm có nội dung liên quan đến **tai nghe Bluetooth**.”
-- “Lấy các sản phẩm có `category = AUDIO`, `status = ACTIVE` và giá từ 300.000 đến 1.500.000 VND.”
+- "Find products related to **tai nghe Bluetooth** (Bluetooth headphones)."
+- "Fetch products with `category = AUDIO`, `status = ACTIVE`, and price from 300,000 to 1,500,000 VND."
 
-Câu thứ nhất yêu cầu **tìm kiếm toàn văn (full-text search)**: đối chiếu một cụm từ với các trường văn bản như tên, mô tả hoặc từ khóa, rồi có thể xếp kết quả theo **mức độ liên quan** (*relevance*). Câu thứ hai yêu cầu **lọc theo thuộc tính (attribute filtering)**: kiểm tra những điều kiện có ý nghĩa xác định trên các trường đã biết như danh mục, trạng thái, giá và thời gian.
+The first requires **full-text search**: matching a phrase against text fields such as name, description, or keywords, and typically ranking results by **relevance**. The second requires **attribute filtering**: evaluating deterministic predicates over known fields such as category, status, price, and time.
 
-Hai yêu cầu đều có thể được phục vụ qua `GET /v1/products`, nhưng **ngữ nghĩa điều kiện khớp, xếp thứ tự, phân trang, hiệu năng và các bảo đảm mà phía gọi có thể dựa vào là khác nhau**. API nên làm rõ sự khác biệt ngay trong hợp đồng thay vì coi mọi query parameter là “tìm kiếm”.
+Both can be served via `GET /v1/products`, yet **matching semantics, ordering, pagination, performance, and the guarantees callers can rely on are fundamentally different**. The API should clarify that distinction directly in its contract instead of treating every query parameter as "search."
 
-| Góc nhìn | Tìm kiếm toàn văn | Lọc theo thuộc tính |
+| Perspective | Full-Text Search | Attribute Filtering |
 | --- | --- | --- |
-| Người dùng muốn gì? | Khám phá nội dung liên quan đến một từ/cụm từ | Chọn những bản ghi thỏa điều kiện cụ thể |
-| Đầu vào điển hình | `q=tai nghe bluetooth` | `category=AUDIO&status=ACTIVE` |
-| Trường xử lý | Tên, mô tả, văn bản được phép lập chỉ mục | Trường có kiểu và tập phép toán đã công bố |
-| Ý nghĩa “khớp” | Phụ thuộc bộ phân tích văn bản và chính sách tìm kiếm | Phụ thuộc phép so sánh xác định: bằng, thuộc tập, khoảng... |
-| Xếp hạng mặc định | Thường theo mức liên quan | Thường theo thứ tự ổn định được chỉ định |
-| Bảo đảm cần mô tả | Token hóa, dấu tiếng Việt, trường tìm, mức khớp, độ tươi chỉ mục | Kiểu, đơn vị, biên khoảng, xử lý `null`/trường thiếu |
-| Rủi ro chính | Kết quả khó đoán nếu phân tích/ranking không được công bố; chỉ mục trễ | Sai phép so sánh, sai múi giờ/đơn vị, lọc nhầm tenant |
+| What does the user want? | Discover content relevant to a word/phrase | Select records satisfying exact conditions |
+| Typical input | `q=tai nghe bluetooth` | `category=AUDIO&status=ACTIVE` |
+| Processed fields | Name, description, indexable text | Typed fields with published operators |
+| Meaning of "match" | Depends on text analyzer and search policy | Depends on deterministic comparisons: equal, in-set, range... |
+| Default ranking | Typically by relevance | Typically by a specified stable order |
+| Guarantees to document | Tokenization, Vietnamese diacritics, searched fields, match rules, index freshness | Types, units, range bounds, handling of `null`/missing fields |
+| Primary risks | Unpredictable results if analysis/ranking is undocumented; index lag | Wrong comparison semantics, wrong timezone/unit, cross-tenant leakage |
 
-**Ví dụ quan trọng:** tìm bằng từ `SKU-1024` trong ô “tìm kiếm sản phẩm” có thể cho ra kết quả tình cờ do mô tả chứa mã đó. Nếu hệ thống cần xác định **đúng một SKU**, nên có bộ lọc `sku=SKU-1024` hoặc endpoint truy cập bằng định danh theo hợp đồng, không dùng full-text làm phép so khớp chính xác.
+**Crucial example:** searching `SKU-1024` in a "product search" box may match unrelated products whose descriptions mention that code. If the system needs to identify **one exact SKU**, it should provide an `sku=SKU-1024` filter or an identifier lookup endpoint per contract—not use full-text search as an exact match.
 
-## 2. Tập dữ liệu mẫu để suy luận kết quả
+## 2. Sample Dataset for Reasoning About Results
 
-Giả sử API có những sản phẩm sau, cùng đơn vị giá là **VND**:
+Suppose the API holds these products, with price unit **VND**:
 
-| ID | Tên | `category` | `status` | `priceAmount` |
+| ID | Name | `category` | `status` | `priceAmount` |
 | --- | --- | --- | --- | ---: |
 | `P-100` | Tai nghe Bluetooth chống ồn | `AUDIO` | `ACTIVE` | 950000 |
 | `P-101` | Tai nghe có dây | `AUDIO` | `ACTIVE` | 250000 |
@@ -38,47 +38,47 @@ Giả sử API có những sản phẩm sau, cùng đơn vị giá là **VND**:
 | `P-106` | Adapter tai nghe | `ACCESSORY` | `ACTIVE` | 110000 |
 | `P-107` | Tai nghe chụp tai | `AUDIO` | `ACTIVE` | 1250000 |
 
-Trong hợp đồng ví dụ:
+In the example contract:
 
-- `priceAmount` là **số nguyên đơn vị VND**, không phải số thực cần đoán đơn vị; mọi giá trong tập truy vấn này dùng cùng `currency = VND`.
-- `category` và `status` là những giá trị có kiểm soát, không phải đoạn văn tự do.
-- Các trường văn bản được lập chỉ mục tìm kiếm là `name` và `description`; thuộc tính như `sku`, `status`, `priceAmount` **không mặc nhiên** trở thành nội dung tìm kiếm toàn văn.
-- Mỗi tài nguyên chỉ được trả về nếu caller có quyền nhìn thấy nó và nó thỏa chính sách công bố của API.
-- Để giải thích các ví dụ, hãy giả định tìm kiếm `q=tai nghe` yêu cầu **cả hai từ** xuất hiện sau chuẩn hóa trong những trường được chỉ định. Đây là **quy tắc ví dụ**, không phải hành vi mặc định bắt buộc của mọi công cụ full-text.
+- `priceAmount` is an **integer in VND**, not a floating-point number with an unstated unit; all prices in this query set share `currency = VND`.
+- `category` and `status` are controlled enum values, not free-form prose.
+- Indexed full-text fields are `name` and `description`; attributes like `sku`, `status`, and `priceAmount` **do not automatically** become full-text searchable content.
+- Every resource is returned only if the caller is authorized to view it and it meets the API's publication policy.
+- To walk through the examples, assume searching `q=tai nghe` requires **both words** to appear after normalization in the designated fields. This is an **example rule**, not a mandatory default of every full-text engine.
 
-Các sản phẩm có tên chứa “tai nghe” là `P-100`, `P-101`, `P-103`, `P-104`, `P-105`, `P-106` và `P-107`. Tuy nhiên, sau khi lọc thêm `category=AUDIO`, `status=ACTIVE` và giá trong đoạn đóng **[300000, 1500000]**, chỉ còn **`P-100` và `P-107`**. Tìm kiếm xác định **độ liên quan**, còn lọc xác định **đối tượng nào được phép tham gia tập kết quả**.
+Products whose names contain "tai nghe" are `P-100`, `P-101`, `P-103`, `P-104`, `P-105`, `P-106`, and `P-107`. However, after additionally filtering `category=AUDIO`, `status=ACTIVE`, and price within the closed interval **[300000, 1500000]**, only **`P-100` and `P-107`** remain. Search determines **relevance**, whereas filtering determines **which items are eligible for the result set**.
 
-## 3. Tìm kiếm toàn văn thực sự làm gì?
+## 3. What Does Full-Text Search Actually Do?
 
-### 3.1. Không phải chỉ là kiểm tra một chuỗi con
+### 3.1. More Than Just Checking a Substring
 
-Một phép tìm kiếm toàn văn thông thường có nhiều bước:
+A typical full-text search executes several steps:
 
-1. Chọn các **trường văn bản được phép tìm** như tên và mô tả.
-2. Chuẩn hóa văn bản theo chính sách: chữ hoa/thường, dấu câu, chuẩn Unicode, dấu tiếng Việt hoặc biến thể từ.
-3. Tách thành **token** hoặc đơn vị tìm kiếm và lập **chỉ mục đảo** (*inverted index*) hay cấu trúc tìm kiếm phù hợp.
-4. Phân tích câu truy vấn người dùng theo quy tắc tương ứng.
-5. Tìm các tài liệu khớp, sau đó có thể tính điểm **mức độ liên quan** từ vị trí, tần suất từ, trọng số trường và các tín hiệu khác.
-6. Áp dụng quyền và bộ lọc thuộc tính, xếp thứ tự, rồi phân trang.
+1. Select the **searchable text fields**, such as name and description.
+2. Normalize text per policy: case, punctuation, Unicode normalization, Vietnamese diacritics, or word variants.
+3. Split into **tokens** or search terms and build an **inverted index** or suitable search structure.
+4. Analyze the user's query string using corresponding rules.
+5. Find matching documents, then optionally compute a **relevance score** from term position, frequency, field weights, and other signals.
+6. Apply authorization and attribute filters, sort, and paginate.
 
 ```mermaid
 flowchart LR
-    D["Tên, mô tả sản phẩm"] --> N["Chuẩn hóa và phân tích văn bản"]
-    N --> I[("Chỉ mục tìm kiếm")]
-    Q["q=tai nghe"] --> P["Phân tích query"]
+    D["Product name, description"] --> N["Text normalization and analysis"]
+    N --> I[("Search index")]
+    Q["q=tai nghe"] --> P["Query analysis"]
     P --> I
-    I --> M["Tập tài liệu khớp và độ liên quan"]
-    F["category, status, giá, quyền"] --> K["Áp dụng điều kiện bắt buộc"]
+    I --> M["Matching docs and relevance"]
+    F["category, status, price, permissions"] --> K["Apply mandatory predicates"]
     M --> K
-    K --> R["Sắp xếp + phân trang"]
-    R --> O["Danh sách sản phẩm"]
+    K --> R["Sort + paginate"]
+    R --> O["Product list"]
 ```
 
-Sơ đồ là mô hình khái niệm, **không bắt buộc mọi API phải dùng Elasticsearch, Solr, một cơ sở dữ liệu cụ thể hoặc hệ tìm kiếm tách biệt**. Dịch vụ có thể tận dụng full-text index của cơ sở dữ liệu, nhưng hành vi công khai vẫn phải được mô tả độc lập với công cụ triển khai.
+This diagram is a conceptual model; **not every API must use Elasticsearch, Solr, a specific database, or a separate search engine**. A service may use its database's full-text index, yet public behavior must still be described independently of the underlying engine.
 
-### 3.2. Ví dụ về token và khác biệt ngôn ngữ
+### 3.2. Examples of Tokens and Linguistic Differences
 
-Một số câu truy vấn có thể thể hiện ý định gần nhau:
+Several queries may express closely related intent:
 
 ```text
 tai nghe bluetooth
@@ -87,34 +87,34 @@ tai-nghe bluetooth
 tai nghe không dây
 ```
 
-Việc chúng **có cho kết quả tương đương hay không** phụ thuộc hợp đồng. Ví dụ, bộ phân tích có thể không phân biệt chữ hoa/thường, nhưng không mặc định hiểu “không dây” là “Bluetooth”. Hệ thống tiếng Việt còn phải xét dấu, khoảng trắng, từ ghép và cách tách từ.
+Whether they **produce equivalent results** depends on the contract. For example, the analyzer may be case-insensitive without automatically equating "không dây" (wireless) with "Bluetooth." Vietnamese text also involves diacritics, spaces, compound words, and word segmentation.
 
-| Lựa chọn phân tích | Câu hỏi cần công bố hoặc kiểm thử |
+| Analysis Choice | Question to Publish or Test |
 | --- | --- |
-| Chữ hoa/thường | `Tai Nghe` có tương đương `tai nghe` không? |
-| Dấu tiếng Việt | `dien thoai` có khớp `điện thoại` không? Nếu có thì phạm vi nào? |
-| Tách từ tiếng Việt | “tai nghe” được hiểu là một cụm hay hai token? |
-| Dấu nối và dấu câu | `tai-nghe` có được tách giống `tai nghe` không? |
-| Từ dừng | Một số từ phổ biến có bị bỏ qua khi tính điểm không? |
-| Dạng từ và từ đồng nghĩa | “không dây” có được mở rộng thành “Bluetooth” không? |
-| Tìm cụm chính xác | Dấu ngoặc kép có là cú pháp phrase search được hỗ trợ không? |
-| Sai chính tả | Có gợi ý sửa hoặc fuzzy matching không? Ngưỡng sai lệch là gì? |
+| Case sensitivity | Does `Tai Nghe` match `tai nghe`? |
+| Vietnamese diacritics | Does `dien thoai` match `điện thoại`? If so, in what scope? |
+| Vietnamese segmentation | Is "tai nghe" treated as one compound term or two tokens? |
+| Hyphens and punctuation | Is `tai-nghe` tokenized identically to `tai nghe`? |
+| Stop words | Are common words ignored when scoring? |
+| Word forms and synonyms | Is "không dây" expanded to "Bluetooth"? |
+| Exact phrase search | Are double quotes supported for phrase search? |
+| Typos | Are spelling suggestions or fuzzy matching enabled? What is the edit-distance threshold? |
 
-**Full-text không đồng nghĩa tìm kiếm ngữ nghĩa bằng mô hình embedding.** Một hệ thống có thể dùng tìm từ vựng, fuzzy, synonym, semantic search hoặc kết hợp, nhưng API phải nói rõ các bảo đảm phù hợp; không được quảng bá rằng mọi từ đồng nghĩa sẽ khớp chỉ vì endpoint có tham số `q`.
+**Full-text search is not synonymous with embedding-based semantic search.** A system may use lexical search, fuzzy matching, synonyms, semantic search, or a hybrid, yet the API must explicitly state its guarantees; never advertise that all synonyms will match merely because an endpoint accepts `q`.
 
-### 3.3. Kết quả được xếp hạng chứ không luôn “bằng hoặc không bằng”
+### 3.3. Results Are Ranked, Not Simply "Equal or Not Equal"
 
-Đối với `q=tai nghe`, sản phẩm có cụm từ ở đầu tên có thể được xếp cao hơn sản phẩm chỉ nhắc tới trong mô tả. Thứ tự phụ thuộc thuật toán và trọng số mà server áp dụng.
+For `q=tai nghe`, a product with the phrase at the start of its name may rank higher than one mentioning it only in the description. Ordering depends on the server's scoring algorithm and weights.
 
-**Không nên cho client phụ thuộc vào một điểm `relevanceScore` tuyệt đối hoặc thứ tự mặc định bất biến** nếu hợp đồng không hứa như vậy. Khi dữ liệu, chỉ mục hoặc thuật toán ranking thay đổi, hai kết quả đều khớp có thể đổi vị trí mà vẫn đáp ứng ý nghĩa tìm kiếm.
+**Clients should not depend on an absolute `relevanceScore` or an immutable default order** unless the contract guarantees it. When data, indexes, or ranking algorithms change, two matching results can swap positions while still fulfilling search semantics.
 
-Khi cần hiển thị một danh sách có thứ tự nghiệp vụ cố định, như “giá tăng dần”, client nên yêu cầu kiểu sắp xếp được hỗ trợ rõ ràng, thay vì tin điểm relevance.
+When a fixed business ordering such as "lowest price first" is needed, the client should request an explicitly supported sort rather than relying on relevance scores.
 
-## 4. Lọc theo thuộc tính là một loại hợp đồng khác
+## 4. Attribute Filtering Is a Different Kind of Contract
 
-### 4.1. Các phép so sánh phải được xác định
+### 4.1. Comparisons Must Be Deterministic
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/products?category=AUDIO&status=ACTIVE&minPrice=300000&maxPrice=1500000 HTTP/1.1
@@ -123,74 +123,74 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Hợp đồng minh họa hiểu các điều kiện là:
+The illustrative contract interprets these predicates as:
 
 ```text
 category = "AUDIO"
 AND status = "ACTIVE"
 AND priceAmount >= 300000
 AND priceAmount <= 1500000
-AND caller có quyền xem sản phẩm
+AND caller is authorized to view the product
 ```
 
-Không có xếp hạng full-text trong request này vì **không có `q`**. Nếu server không nhận `sort`, nó cần quy định thứ tự mặc định thay vì trả kết quả theo thứ tự database tình cờ.
+There is no full-text ranking in this request because **`q` is absent**. If the server receives no `sort`, it must define a deterministic default order rather than returning arbitrary database row order.
 
-| Loại lọc | Query minh họa | Ngữ nghĩa phải ghi |
+| Filter Type | Illustrative Query | Semantics to Document |
 | --- | --- | --- |
-| Bằng chính xác | `sku=SKU-1024` | So khớp ID/SKU theo cách chuẩn hóa của hợp đồng |
-| Giá trị enum | `status=ACTIVE` | Chỉ chấp nhận các giá trị công bố, không tự đoán |
-| Khoảng số | `minPrice=300000&maxPrice=1500000` | Đơn vị VND, có bao gồm hai đầu hay không |
-| Danh sách giá trị | `category=AUDIO&category=GAMING` | Cùng một trường là OR hay AND? Có cho phép lặp query key không? |
-| Ngày giờ | `createdFrom=...&createdTo=...` | Múi giờ, biên và quy tắc khi thiếu thời điểm |
-| Boolean | `available=true` | `true`, `false`, vắng mặt có ba nghĩa khác nhau không? |
-| Rỗng hoặc chưa có giá trị | `brandMissing=true` | Trường thiếu, `null`, chuỗi rỗng có bị xem giống nhau không? |
+| Exact equality | `sku=SKU-1024` | ID/SKU matching per contract normalization rules |
+| Enum value | `status=ACTIVE` | Accepts only published values; never guess |
+| Numeric range | `minPrice=300000&maxPrice=1500000` | VND unit, whether endpoints are inclusive |
+| Value list | `category=AUDIO&category=GAMING` | OR or AND within same field? Are repeated keys allowed? |
+| Date/time | `createdFrom=...&createdTo=...` | Timezone, bounds, and missing-timestamp rules |
+| Boolean | `available=true` | Do `true`, `false`, and omitted have three distinct meanings? |
+| Empty or missing value | `brandMissing=true` | Are missing, `null`, and empty string treated alike? |
 
-**Không suy diễn từ ký hiệu query:** `minPrice`, `maxPrice` là tên do API ví dụ định nghĩa, không phải cú pháp chuẩn của HTTP bắt buộc mọi server phải hiểu.
+**Never infer from parameter syntax:** `minPrice` and `maxPrice` are names chosen by this example API, not standard HTTP syntax every server must understand.
 
-### 4.2. Miền giá trị, đơn vị và biên số
+### 4.2. Value Domains, Units, and Numeric Bounds
 
-Trong ví dụ này:
+In this example:
 
-- `minPrice` và `maxPrice` là **số nguyên không âm** theo đơn vị VND.
-- Các biên **được bao gồm**: giá đúng 300.000 hoặc đúng 1.500.000 vẫn hợp lệ.
-- Khi gửi cả hai tham số, yêu cầu `minPrice <= maxPrice`.
-- Nếu chỉ gửi `minPrice`, không áp dụng biên trên; nếu chỉ gửi `maxPrice`, không áp dụng biên dưới.
-- `minPrice=abc` hoặc `minPrice=-1` không phải một điều kiện có nghĩa và cần nhận lỗi validation.
+- `minPrice` and `maxPrice` are **non-negative integers** in VND.
+- Bounds **are inclusive**: prices of exactly 300,000 or 1,500,000 match.
+- When both are supplied, `minPrice <= maxPrice` is required.
+- Sending only `minPrice` imposes no upper bound; sending only `maxPrice` imposes no lower bound.
+- `minPrice=abc` or `minPrice=-1` is meaningless and must trigger a validation error.
 
-Ở API đa tiền tệ, so sánh `priceAmount` mà không chỉ định đơn vị sẽ gây nhầm lẫn. Cần buộc `currency` hoặc công bố một cách quy đổi rõ, cùng ngữ nghĩa của mức giá đang lọc (giá niêm yết, giá đã giảm, đã bao gồm thuế...). **Đúng kiểu số chưa đủ nếu ý nghĩa đơn vị chưa rõ**.
+In multi-currency APIs, comparing `priceAmount` without specifying units causes confusion. Either require `currency` or publish a clear conversion rule, along with which price is filtered (list price, discounted price, tax-inclusive...). **Having a numeric type is insufficient if the unit's meaning is unclear.**
 
-### 4.3. Lọc nhiều giá trị và logic AND/OR
+### 4.3. Multi-Value Filters and AND/OR Logic
 
-Giả sử API cho phép lặp `category` và định nghĩa:
+Suppose the API allows repeating `category` and defines:
 
 ```text
 category=AUDIO&category=GAMING&status=ACTIVE
 ```
 
-nghĩa là:
+to mean:
 
 ```text
 (category = AUDIO OR category = GAMING)
 AND status = ACTIVE
 ```
 
-Đây là lựa chọn **của hợp đồng ví dụ**, không phải ngữ nghĩa mặc định của các query key lặp. Server khác có thể chọn cú pháp dấu phẩy, biểu thức filter riêng hoặc từ chối lặp key. Nếu không công bố, các framework có thể lấy giá trị đầu, giá trị cuối hoặc tạo mảng, dẫn đến kết quả sai.
+This is a choice **of the example contract**, not the default semantics of repeated query keys. Another server might use comma-separated syntax, a dedicated filter expression, or reject duplicate keys. Without explicit documentation, frameworks may pick the first value, pick the last value, or create an array, yielding wrong results.
 
-Nếu một nhóm filter cần OR lồng phức tạp, nên thiết kế ngôn ngữ biểu thức có giới hạn, hoặc endpoint truy vấn chuyên biệt, thay vì âm thầm cho client gửi SQL hoặc mã lập trình tùy ý.
+If filter groups require nested OR logic, design a bounded expression language or dedicated query endpoint rather than letting clients submit arbitrary SQL or code.
 
-### 4.4. Lọc `null`, trường thiếu và chuỗi rỗng
+### 4.4. Filtering `null`, Missing Fields, and Empty Strings
 
-Ví dụ lọc thương hiệu không có dữ liệu:
+For example, filtering for products with no brand data:
 
-- `brandMissing=true`: API có thể định nghĩa “không có thương hiệu được công bố”.
-- `brand=`: có thể được hiểu là giá trị rỗng, không phải yêu cầu tìm missing.
-- Không có tham số `brand`: không lọc theo thương hiệu.
+- `brandMissing=true`: the API may define this as "no published brand."
+- `brand=`: might be treated as an empty string, not a missing-value check.
+- Omitting `brand`: no filter on brand.
 
-Nếu các trạng thái này khác nhau trong mô hình dữ liệu, **phải giải thích cách biểu diễn**. Không nên tự hiểu query `brand=null` là JSON `null`; query string là ký tự văn bản và cách chuyển kiểu phụ thuộc hợp đồng.
+If these states differ in the data model, **explain how each is represented**. Never assume `brand=null` in a query string means JSON `null`; query strings are plain text and type coercion depends on the contract.
 
-## 5. Kết hợp tìm toàn văn và lọc mà không đánh tráo ý nghĩa
+## 5. Combining Full-Text Search and Filtering Without Blurring Semantics
 
-Trong thực tế, người dùng thường vừa nhập ô tìm kiếm vừa chọn bộ lọc. Một hợp đồng có thể quy định:
+In practice, users often enter a search box query while also selecting filters. A contract may specify:
 
 ```http
 GET /v1/products?q=tai%20nghe&category=AUDIO&status=ACTIVE&minPrice=300000&maxPrice=1500000&sort=relevance&limit=1 HTTP/1.1
@@ -199,16 +199,16 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Trong query string, `%20` là cách mã hóa khoảng trắng; phía client nên dùng thư viện tạo URL/query parameters thay vì tự ghép chuỗi mà bỏ qua percent-encoding.
+In the query string, `%20` encodes a space; clients should use a URL/query-parameter builder rather than concatenating strings manually without percent-encoding.
 
-Quy tắc minh họa:
+Illustrative rules:
 
-1. `q=tai nghe` xác định những tài liệu phù hợp với **phân tích văn bản** đã công bố.
-2. `category=AUDIO`, `status=ACTIVE` và khoảng giá tạo những **điều kiện bắt buộc**. Một sản phẩm có relevance cao vẫn bị loại nếu không thỏa bất kỳ filter nào.
-3. `sort=relevance` xếp những sản phẩm **đã qua bộ lọc** theo mức độ liên quan; khi điểm bằng nhau, server có thể dùng ID làm khóa phụ ổn định.
-4. `limit=1` giới hạn số phần tử của **một trang**, không phải số sản phẩm thỏa điều kiện trong toàn bộ hệ thống.
+1. `q=tai nghe` identifies documents matching the published **text analysis**.
+2. `category=AUDIO`, `status=ACTIVE`, and the price range act as **mandatory predicates**. A high-relevance product is still excluded if it fails any filter.
+3. `sort=relevance` orders products **that passed the filters** by relevance; on equal scores, the server can use ID as a stable secondary key.
+4. `limit=1` limits the item count of **one page**, not the total matching products system-wide.
 
-Từ bảng ở mục 2, hai sản phẩm thỏa cả text và filter là **`P-100` và `P-107`**. Trong minh họa bên dưới, máy chủ đặt `P-100` trước; **đây là thứ tự giả định**, không khẳng định một thuật toán ranking cụ thể sẽ luôn chọn như vậy.
+From the table in Section 2, the two products matching both text and filters are **`P-100` and `P-107`**. In the illustration below, the server places `P-100` first; **this is a hypothetical ordering**, not a claim that any specific ranking algorithm will always pick it.
 
 ```http
 HTTP/1.1 200 OK
@@ -238,79 +238,79 @@ Cache-Control: private
 }
 ```
 
-`nextCursor` chỉ là **giá trị giả định để minh họa**, không phải một token có thể giải mã hoặc tái sử dụng với dịch vụ thật. Client cần gửi đúng giá trị server trả cùng **bộ điều kiện tìm/lọc/sắp xếp** đã tạo ra nó.
+`nextCursor` is solely a **hypothetical placeholder**, not a token you can decode or reuse against a live service. Clients must send back the exact value returned by the server alongside the **same search/filter/sort conditions** that produced it.
 
-### 5.1. Không gộp ô tìm kiếm thành một bộ lọc chuỗi mơ hồ
+### 5.1. Do Not Overload a Search Box into an Ambiguous String Filter
 
-Một API dùng `search=ACTIVE` để vừa tìm text, vừa đoán trạng thái có thể gây lỗi: nhân viên nhập tên sản phẩm “Active” sẽ nhận kết quả khác ý định, trong khi client không biết đây là text hay enum.
+An API using `search=ACTIVE` to both search text and guess status causes bugs: staff typing a product named "Active" get unexpected results, and the client cannot tell whether it is text or an enum.
 
-Cách tách rõ:
+Separate cleanly:
 
 ```text
-q=active          -> tìm từ "active" trong các trường văn bản được tìm kiếm
-status=ACTIVE     -> chỉ nhận sản phẩm có status đúng enum ACTIVE
-sku=SKU-1024      -> tra cứu thuộc tính SKU chính xác theo quy tắc định danh
+q=active          -> search for the term "active" in searchable text fields
+status=ACTIVE     -> match only products whose status equals enum ACTIVE
+sku=SKU-1024      -> look up exact SKU attribute per identifier rules
 ```
 
-Đừng áp dụng regex/so khớp mờ cho `sku` nếu hợp đồng định nghĩa so khớp exact. Ngược lại, không ép `q` thành tên sản phẩm phải **bằng hệt** chuỗi nhập nếu mục tiêu là khám phá văn bản.
+Never apply regex or fuzzy matching to `sku` when the contract defines exact matching. Conversely, do not force `q` to require **exact equality** with product names when the goal is flexible text discovery.
 
-### 5.2. `q` không có và `q` rỗng có thể khác nhau
+### 5.2. Absent `q` vs. Empty `q` Can Differ
 
-Trong ví dụ này, API chọn quy tắc:
+In this example, the API chooses:
 
-- **Không có `q`:** chỉ dùng bộ lọc thuộc tính, mặc định sắp theo `updatedAt` giảm dần và `id` giảm dần.
-- **`q` có nội dung:** dùng full-text và mặc định `sort=relevance` nếu client không cung cấp `sort`.
-- **`q=` hoặc chỉ có whitespace:** trả `400 INVALID_QUERY` thay vì âm thầm biến thành “tất cả sản phẩm”.
-- Sau chuẩn hóa khoảng trắng, độ dài `q` phải từ **2 đến 100 Unicode code point** theo chính sách minh họa.
-- `sort=relevance` **chỉ hợp lệ khi có `q`**; với truy vấn chỉ lọc cần chọn sort khác như `price_asc` hoặc default đã công bố.
+- **No `q`:** apply attribute filters only; default sort is `updatedAt` descending then `id` descending.
+- **Non-empty `q`:** apply full-text search and default to `sort=relevance` when `sort` is omitted.
+- **`q=` or whitespace-only:** return `400 INVALID_QUERY` instead of silently treating it as "all products."
+- After whitespace trimming, `q` length must be **2 to 100 Unicode code points** per the illustrative policy.
+- `sort=relevance` **is valid only when `q` is present**; filter-only queries must pick another sort such as `price_asc` or the published default.
 
-Các quyết định này không phải quy tắc bắt buộc của HTTP. Một dịch vụ khác có thể xem `q=` như không có `q`, nhưng phải công bố để client biết chính xác kết quả nào được mong đợi.
+These choices are not mandatory HTTP rules. Another service might treat `q=` identically to omitting `q`, provided it documents this so clients know exactly what to expect.
 
-## 6. Sắp xếp: relevance khác thứ tự có thể tái lập
+## 6. Sorting: Relevance Differs from Reproducible Ordering
 
-**Tìm kiếm toàn văn** thường ưu tiên những kết quả liên quan nhất. **Lọc thuộc tính** thường phục vụ duyệt danh sách và thao tác nghiệp vụ, nơi thứ tự phải dễ dự đoán.
+**Full-text search** typically prioritizes the most relevant matches. **Attribute filtering** typically supports list browsing and operational actions where predictable ordering matters.
 
-| Tình huống | Sort phù hợp | Tác động |
+| Scenario | Suitable Sort | Impact |
 | --- | --- | --- |
-| Người dùng tìm `q=tai nghe` | `relevance` | Kết quả liên quan được ưu tiên, thứ tự có thể đổi khi chỉ mục/ranking đổi |
-| Nhân viên xem sản phẩm giá thấp trước | `price_asc` | Giá tăng dần, cần khóa phụ khi bằng giá |
-| Đồng bộ sản phẩm thay đổi gần đây | `updated_desc` hoặc thứ tự chuyên cho đồng bộ | Cần quy tắc xử lý bản ghi cập nhật giữa các trang |
-| Danh sách API không có sort | Default được công bố, ví dụ `updatedAt DESC, id DESC` | Không phụ thuộc thứ tự vật lý trong database |
-| Trang tìm kiếm cần sắp theo ngày tạo | `created_desc` nếu API hỗ trợ | Relevance không còn là khóa chính; cần nói rõ sự thay đổi ưu tiên |
+| User searches `q=tai nghe` | `relevance` | Relevant matches rank higher; order can shift when index/ranking updates |
+| Staff view cheapest products first | `price_asc` | Ascending price; needs secondary key on price ties |
+| Syncing recently modified products | `updated_desc` or sync-specific order | Needs rules for records updated between pages |
+| API list with no sort specified | Published default, e.g., `updatedAt DESC, id DESC` | Independent of physical database row order |
+| Search results sorted by creation date | `created_desc` if supported by API | Relevance is no longer primary; document the priority change |
 
-### 6.1. Khóa phụ giải quyết vấn đề bằng nhau
+### 6.1. Secondary Keys Resolve Ties
 
-Nếu `P-100` và `P-107` có cùng giá, chỉ `ORDER BY priceAmount ASC` chưa quyết định bản ghi nào đến trước. Một thiết kế rõ:
+If `P-100` and `P-107` have the same price, `ORDER BY priceAmount ASC` alone does not decide which comes first. A clear design:
 
 ```text
 sort=price_asc
-Thứ tự thực: priceAmount ASC, id ASC
+Effective order: priceAmount ASC, id ASC
 ```
 
-Khi nhiều sản phẩm cùng giá, `id` tạo thứ tự phụ **toàn phần và ổn định trong một snapshot dữ liệu**, giúp giảm rủi ro lặp/bỏ sót khi phân trang. Với relevance, cần một quy tắc xử lý điểm bằng nhau phù hợp, nhưng **không bảo đảm thứ tự giữ nguyên giữa hai lần tìm khi chỉ mục hoặc dữ liệu thay đổi**.
+When products tie in price, `id` establishes a **total, stable secondary order within a data snapshot**, reducing duplicate/skip risks during pagination. For relevance, define an appropriate tie-breaking rule, while noting **order is not guaranteed to remain identical across two searches when the index or data changes**.
 
-### 6.2. Client không nên nhận mọi tên trường để sort
+### 6.2. Clients Should Not Sort by Arbitrary Field Names
 
-Cho phép `sort=internalMargin` hoặc `sort=sqlExpression(...)` tùy ý có thể làm lộ dữ liệu nội bộ, gây truy vấn tốn chi phí hoặc rủi ro injection. Nên dùng **allowlist** kiểu `relevance`, `price_asc`, `price_desc`, `updated_desc`, mỗi lựa chọn có ngữ nghĩa rõ.
+Accepting arbitrary `sort=internalMargin` or `sort=sqlExpression(...)` can expose internal data, trigger expensive queries, or introduce injection risks. Use an **allowlist** such as `relevance`, `price_asc`, `price_desc`, `updated_desc`, each with documented semantics.
 
-## 7. Phân trang kết quả tìm kiếm và kết quả lọc
+## 7. Paginating Search and Filter Results
 
-Một collection có thể chứa hàng triệu tài nguyên. Dù `q` hay filter có chọn lọc, API không nên trả toàn bộ dữ liệu trong một response. Cần quy định kích thước trang, cách lấy trang tiếp theo và **tính nhất quán của tập kết quả**.
+A collection may hold millions of resources. Even when `q` or filters are selective, the API should not return everything in a single response. Specify page size, continuation mechanics, and **result-set consistency**.
 
-### 7.1. Phân trang offset và cursor
+### 7.1. Offset vs. Cursor Pagination
 
-| Tiêu chí | `offset`/`limit` | Cursor |
+| Criterion | `offset`/`limit` | Cursor |
 | --- | --- | --- |
-| Ví dụ | `?offset=20&limit=20` | `?cursor=opaque&limit=20` |
-| Dễ nhảy đến trang số | Thường dễ hơn | Thường theo chuỗi trang kế tiếp |
-| Khi dữ liệu chèn/xóa ở đầu danh sách | Dễ lặp/bỏ sót nếu không có snapshot | Có thể giảm vấn đề với khóa và ràng buộc phù hợp |
-| Khi offset rất lớn | Có thể tốn chi phí quét/bỏ qua | Có thể hiệu quả hơn nếu dùng khóa và index phù hợp |
-| Khi relevance thay đổi theo lần index | Vẫn có thể thay đổi thứ tự | Cursor cũng **không tự bảo đảm snapshot** |
-| Yêu cầu hợp đồng | Offset bắt đầu từ đâu, limit và thứ tự | Cursor opaque, phạm vi ràng buộc, hạn dùng, lỗi cursor |
+| Example | `?offset=20&limit=20` | `?cursor=opaque&limit=20` |
+| Jumping to page numbers | Generally easier | Usually sequential next-page traversal |
+| Inserts/deletes near top of list | Prone to duplicates/skips without snapshots | Can reduce issues with appropriate keys and constraints |
+| Very deep offsets | Can incur heavy scan/skip costs | Often more efficient with proper keys and indexes |
+| Relevance shifts on re-indexing | Order can still change | Cursors **do not guarantee snapshots either** |
+| Contract requirements | Offset base, limits, and ordering | Opaque cursor, bound scope, TTL, cursor errors |
 
-Trong ví dụ này, API dùng `limit` từ **1 tới 100** và cursor opaque. Mọi điều kiện tạo nên kết quả — `q`, filter, sort, phạm vi quyền và các tham số quan trọng — cần được gắn hoặc kiểm tra với cursor để client không dùng token của truy vấn này cho truy vấn khác.
+In this example, the API uses `limit` from **1 to 100** and an opaque cursor. Every condition shaping the results—`q`, filters, sort, permission scope, and key parameters—should be bound to or validated against the cursor so clients cannot reuse one query's token on another query.
 
-Một lời gọi trang tiếp theo minh họa:
+Illustrative next-page request:
 
 ```http
 GET /v1/products?q=tai%20nghe&category=AUDIO&status=ACTIVE&minPrice=300000&maxPrice=1500000&sort=relevance&limit=1&cursor=opaque-next-page-token HTTP/1.1
@@ -319,7 +319,7 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Giả sử trang tiếp theo trả `P-107` thì:
+Suppose the next page returns `P-107`:
 
 ```json
 {
@@ -341,20 +341,20 @@ Giả sử trang tiếp theo trả `P-107` thì:
 }
 ```
 
-Đừng sửa cursor, giải mã nó để đoán cấu trúc DB hoặc tự tăng `id`. **Cursor là một phần của giao thức truy vấn**, không phải một ID tài nguyên.
+Never tamper with cursors, decode them to guess DB structure, or increment IDs manually. **A cursor is part of the query protocol**, not a resource ID.
 
-### 7.2. Cursor không tự tạo ra ảnh chụp dữ liệu bất biến
+### 7.2. Cursors Do Not Automatically Create Immutable Snapshots
 
-Giả sử sau trang đầu tiên, một sản phẩm được sửa tên, xóa, đổi trạng thái hoặc dịch vụ đánh chỉ mục lại. Kết quả tìm kiếm có thể đổi. Cursor chỉ duy trì đúng thứ tự và nội dung qua các trang **nếu server thực sự hỗ trợ cơ chế như snapshot, point-in-time search, search session hoặc một chiến lược nhất quán được công bố**.
+Suppose after page 1, a product is renamed, deleted, changes status, or the search service re-indexes. Search results can shift. Cursors preserve exact ordering and membership across pages **only if the server genuinely supports snapshots, point-in-time search, search sessions, or another published consistency strategy**.
 
-Nếu API chỉ cung cấp *best-effort pagination* trên dữ liệu sống, nó phải nêu nguy cơ bản ghi bị bỏ sót/lặp khi dữ liệu thay đổi. Client cần thiết kế nghiệp vụ phù hợp, có thể khử trùng theo ID ở phía nhận; nhưng việc khử trùng **không thay thế** bảo đảm đầy đủ của một tiến trình đồng bộ yêu cầu chính xác.
+If the API provides only *best-effort pagination* over live data, it must document the risk of skipped or duplicate records during mutations. Clients should design accordingly, such as deduplicating by ID on receipt; however, client-side deduplication **cannot substitute** for completeness guarantees in strict synchronization workflows.
 
-### 7.3. Ví dụ keyset cho một filter có sort xác định
+### 7.3. Keyset Example for a Deterministic Filtered Sort
 
-Với `sort=price_asc` và thứ tự phụ `id ASC`, server có thể phân trang bằng điều kiện:
+With `sort=price_asc` and secondary key `id ASC`, the server can paginate using:
 
 ```sql
--- Mã SQL mang tính minh họa, không phải một câu lệnh hoàn chỉnh cho mọi DB.
+-- Illustrative SQL only, not a complete statement for every DB.
 SELECT id, name, price_amount
 FROM products
 WHERE category = :category
@@ -369,81 +369,81 @@ ORDER BY price_amount ASC, id ASC
 LIMIT :page_limit;
 ```
 
-Trong thực tế, cần thêm **phân quyền ở tầng dữ liệu**, truy vấn được parameterize, kiểm soát snapshot/độ tươi, và xử lý trường giá trị rỗng nếu có. Client không nên tự dùng `last_price`/`last_id`; server có thể giấu chúng trong cursor được bảo vệ.
+In production, add **data-layer authorization**, parameterized queries, snapshot/freshness controls, and nullable handling where applicable. Clients should never supply `last_price`/`last_id` directly; the server hides them inside a protected cursor.
 
-Đối với sort theo **relevance**, điểm xếp hạng thay đổi và có thể khó diễn tả dưới một khóa DB đơn giản. Engine tìm kiếm thường cung cấp cơ chế tiếp tục riêng; API cần kiểm tra sự phù hợp thay vì sao chép máy móc keyset ở trên.
+For **relevance** sorting, scores change and may not map cleanly to a single DB key. Search engines usually provide dedicated continuation mechanisms; verify fit rather than mechanically copying the keyset SQL above.
 
-### 7.4. Tổng số và facets không phải lúc nào cũng miễn phí
+### 7.4. Totals and Facets Are Not Always Free
 
-Một response có thể chỉ trả `hasMore` và `nextCursor`. Nếu cung cấp `totalCount`, hợp đồng cần cho biết số đếm **chính xác hay ước lượng**, có tính theo quyền và bộ lọc không, và tại thời điểm nào.
+A response may return only `hasMore` and `nextCursor`. If `totalCount` is provided, the contract must state whether the count is **exact or estimated**, whether it respects permissions and filters, and as of what moment.
 
-**Facets** là những phép tổng hợp hỗ trợ giao diện lọc, ví dụ số sản phẩm theo danh mục. Số đếm facets có thể được tính **sau khi áp dụng `q`, quyền và tất cả filters**, hoặc có thể cố ý **bỏ qua filter trên chính facet** để cho thấy các lựa chọn khác. Cả hai đều có thể hữu ích nhưng cho kết quả khác nhau; phải mô tả rõ, không tự cho phép client suy từ một con số rằng dữ liệu nhạy cảm tồn tại ngoài quyền của họ.
+**Facets** are aggregations powering filter UIs, such as product counts per category. Facet counts may be computed **after applying `q`, permissions, and all filters**, or intentionally **omitting the filter on that facet itself** to show alternative options. Both are useful yet produce different numbers; document clearly and never let counts reveal sensitive data outside the caller's permissions.
 
-## 8. Định nghĩa hợp đồng query parameter chính xác
+## 8. Defining an Exact Query Parameter Contract
 
-Một API nên công bố tên tham số, kiểu, ràng buộc, giá trị mặc định, tổ hợp hợp lệ và mã lỗi. Bảng cho ví dụ:
+An API should publish parameter names, types, constraints, defaults, valid combinations, and error codes. Example table:
 
-| Tham số | Kiểu sau parse | Ngữ nghĩa và ràng buộc |
+| Parameter | Parsed Type | Semantics and Constraints |
 | --- | --- | --- |
-| `q` | Chuỗi tùy chọn | Full-text trên `name`, `description`; trim; dài 2–100 code point nếu xuất hiện; query token được AND trong ví dụ |
-| `sku` | Chuỗi tùy chọn | Exact match; khi gửi cùng `q` thì áp dụng cả hai điều kiện |
-| `category` | Enum có thể lặp | `AUDIO`, `GAMING`, `ACCESSORY`; nhiều giá trị là OR trong cùng trường |
-| `status` | Enum | `ACTIVE` hoặc `INACTIVE` theo quyền và chính sách; default của ví dụ là chỉ `ACTIVE` |
-| `minPrice` | Số nguyên không âm | VND, biên dưới được bao gồm |
-| `maxPrice` | Số nguyên không âm | VND, biên trên được bao gồm; `minPrice <= maxPrice` |
-| `sort` | Enum | `relevance`, `price_asc`, `price_desc`, `updated_desc`; `relevance` yêu cầu `q` |
-| `limit` | Số nguyên | Từ 1 tới 100, mặc định 20 |
-| `cursor` | Chuỗi opaque | Chỉ hợp lệ với cùng bộ điều kiện, sort và quyền; có thể có hạn dùng |
+| `q` | Optional string | Full-text on `name`, `description`; trimmed; 2–100 code points if present; query tokens ANDed in example |
+| `sku` | Optional string | Exact match; if sent with `q`, both conditions apply |
+| `category` | Repeatable enum | `AUDIO`, `GAMING`, `ACCESSORY`; multiple values are ORed within the field |
+| `status` | Enum | `ACTIVE` or `INACTIVE` per permissions and policy; example defaults to `ACTIVE` only |
+| `minPrice` | Non-negative integer | VND, inclusive lower bound |
+| `maxPrice` | Non-negative integer | VND, inclusive upper bound; `minPrice <= maxPrice` |
+| `sort` | Enum | `relevance`, `price_asc`, `price_desc`, `updated_desc`; `relevance` requires `q` |
+| `limit` | Integer | 1 to 100, default 20 |
+| `cursor` | Opaque string | Valid only with identical query predicates, sort, and permissions; may expire |
 
-**Default `status=ACTIVE` phải được ghi rõ**: nếu client không gửi `status`, API không trả `INACTIVE` chỉ vì danh sách không có điều kiện status công khai. Nếu người gọi có quyền xem `INACTIVE` và muốn yêu cầu trạng thái đó, họ phải sử dụng tham số theo hợp đồng.
+**Default `status=ACTIVE` must be stated explicitly**: if a client omits `status`, the API must not return `INACTIVE` merely because no status parameter was sent. If an authorized caller wants `INACTIVE`, they must pass the parameter per contract.
 
-### 8.1. Quy ước kết hợp và thứ tự áp dụng
+### 8.1. Composition Convention and Evaluation Order
 
-Có thể định nghĩa tập kết quả theo khái niệm:
+The result set can be defined conceptually as:
 
 ```text
-VisibleProducts = sản phẩm caller được phép xem
-TextMatches     = tài liệu khớp q (nếu q có mặt; nếu không, coi là mọi tài liệu)
-AttributeMatches = các điều kiện thuộc tính được AND với nhau
+VisibleProducts  = products caller is authorized to view
+TextMatches      = documents matching q (if q is present; otherwise all documents)
+AttributeMatches = attribute predicates combined with AND
 
 Candidates = VisibleProducts ∩ TextMatches ∩ AttributeMatches
-Ordered    = sort(Candidates, sort đã công bố, khóa phụ ổn định)
+Ordered    = sort(Candidates, published sort, stable secondary key)
 Page       = paginate(Ordered, limit, cursor)
 ```
 
-Đây là **mô hình ngữ nghĩa**, không yêu cầu backend phải vật lý chạy các phép giao theo thứ tự đó. Bộ máy có thể tối ưu hóa cách thực thi, nhưng **không được trả một bản ghi bị loại bởi filter** chỉ vì nó có điểm tìm kiếm cao.
+This is a **semantic model**; it does not force the backend to physically execute intersections in that exact order. An engine can optimize execution, **provided it never returns a record excluded by a filter** merely because it scored highly in text search.
 
-### 8.2. API có thể dùng các endpoint riêng nếu mục đích khác nhau
+### 8.2. Separate Endpoints When Purposes Diverge
 
-Khi nhu cầu tách biệt rõ, có thể công bố:
+When needs separate cleanly, you can expose:
 
 ```text
 GET /v1/products?category=AUDIO&status=ACTIVE
 GET /v1/products/search?q=tai%20nghe
 ```
 
-Không có quy tắc HTTP bắt buộc phải dùng **chung** hay **riêng** endpoint. Điểm quyết định là hợp đồng rõ, quyền, caching, pagination và khả năng quản lý version. Nếu API duy nhất `GET /products` hỗ trợ cả hai, tên `q`/filters vẫn phải phân biệt ngữ nghĩa.
+No HTTP rule mandates **combined** vs. **separate** endpoints. The deciding factors are contract clarity, authorization, caching, pagination, and versioning. If a single `GET /products` supports both, `q` and filter parameters must still keep distinct semantics.
 
-## 9. Validation và HTTP error khi query không hợp lệ
+## 9. Validation and HTTP Errors for Invalid Queries
 
-Một query string là **dữ liệu đầu vào không tin cậy**, giống body JSON. Server phải kiểm tra ngay cả khi URL có cú pháp hợp lệ.
+A query string is **untrusted input**, just like a JSON body. The server must validate it even when the URL is syntactically valid.
 
-| Truy vấn hoặc tình huống | Phản hồi thích hợp theo hợp đồng ví dụ | Lý do |
+| Query or Scenario | Appropriate Response Under Example Contract | Reason |
 | --- | --- | --- |
-| `q=` hoặc `q` chỉ có khoảng trắng | `400 INVALID_QUERY` | Query full-text không đạt độ dài tối thiểu |
-| `q` dài quá 100 code point | `400 INVALID_QUERY` | Giới hạn chi phí và độ dài |
-| `minPrice=abc` | `400 INVALID_FILTER` | Không parse được số nguyên |
-| `minPrice=1500000&maxPrice=300000` | `400 INVALID_FILTER_COMBINATION` | Miền giá đảo ngược |
-| `category=UNKNOWN` | `400 INVALID_FILTER` | Enum không hợp lệ |
-| `sort=relevance` nhưng không có `q` | `400 INVALID_SORT` | Không có tiêu chí relevance |
-| `limit=0` hoặc `limit=1000` | `400 INVALID_PAGINATION` | Ngoài khoảng 1–100 |
-| `cursor` không hợp lệ/hết hạn/không khớp query | `400 INVALID_CURSOR` trong ví dụ | Không được áp dụng token cho truy vấn khác |
-| Không có sản phẩm thỏa điều kiện | `200 OK` với `data: []` | Truy vấn hợp lệ nhưng tập kết quả rỗng |
-| Không có quyền đọc danh mục | `403` hoặc chính sách phù hợp | Phân quyền, không phải lỗi từ khóa |
-| Quá giới hạn gọi API | `429 Too Many Requests` | Cần điều tiết tải; có thể có `Retry-After` |
-| Search backend tạm không khả dụng | `503 Service Unavailable` | Không được giả thành kết quả rỗng |
+| `q=` or whitespace-only `q` | `400 INVALID_QUERY` | Full-text query fails minimum length |
+| `q` over 100 code points | `400 INVALID_QUERY` | Cost and length limit |
+| `minPrice=abc` | `400 INVALID_FILTER` | Cannot parse as integer |
+| `minPrice=1500000&maxPrice=300000` | `400 INVALID_FILTER_COMBINATION` | Inverted price range |
+| `category=UNKNOWN` | `400 INVALID_FILTER` | Invalid enum value |
+| `sort=relevance` without `q` | `400 INVALID_SORT` | No relevance criterion |
+| `limit=0` or `limit=1000` | `400 INVALID_PAGINATION` | Outside range 1–100 |
+| Invalid/expired/mismatched `cursor` | `400 INVALID_CURSOR` in example | Token cannot be applied to a different query |
+| No products match conditions | `200 OK` with `data: []` | Valid query with empty result set |
+| Unauthorized to read catalog | `403` or appropriate policy | Authorization error, not keyword error |
+| Exceeds API rate limit | `429 Too Many Requests` | Load throttling; may include `Retry-After` |
+| Search backend temporarily down | `503 Service Unavailable` | Must not masquerade as empty results |
 
-Ví dụ lỗi ở **query parameters**, không phải JSON body:
+Example error on **query parameters** (not a JSON body):
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -452,7 +452,7 @@ Content-Type: application/json
 {
   "error": {
     "code": "INVALID_FILTER_COMBINATION",
-    "message": "Khoảng giá không hợp lệ",
+    "message": "Invalid price range",
     "violations": [
       {
         "location": "query",
@@ -469,11 +469,11 @@ Content-Type: application/json
 }
 ```
 
-Định dạng lỗi này là **quy ước của API ví dụ**, không phải một cấu trúc bắt buộc của HTTP. Khi cần báo lỗi nhiều tham số, có thể trả một mã quan hệ chung hoặc hai vi phạm như trên; phải chọn nhất quán. Client nên đọc `code` và `location/name`, không parse câu `message`.
+This error format is an **illustrative API convention**, not a mandatory HTTP structure. When reporting multi-parameter errors, either return a single relational code or two violations as above; stay consistent. Clients should inspect `code` and `location/name`, not parse the `message` prose.
 
-### 9.1. Truy vấn rỗng không phải lỗi không tìm thấy URI
+### 9.1. An Empty Query Result Is Not a Missing URI
 
-`GET /v1/products?category=AUDIO&maxPrice=100` có thể trả:
+`GET /v1/products?category=AUDIO&maxPrice=100` may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -489,33 +489,33 @@ Content-Type: application/json
 }
 ```
 
-`404 Not Found` thường phù hợp hơn với việc một **tài nguyên được định danh** không tồn tại, ví dụ `GET /v1/products/P-999`. Đừng dùng `404` chỉ vì collection có **0 kết quả**, trừ khi API có một mô hình đặc biệt đã được công bố rõ.
+`404 Not Found` generally fits an **individually identified resource** that does not exist, such as `GET /v1/products/P-999`. Never return `404` merely because a collection has **0 results**, unless the API documents a special model stating otherwise.
 
-`206 Partial Content` cũng **không phải mã mặc định** cho trang 1/20 của một collection. `206` thuộc ngữ nghĩa HTTP Range; pagination bằng `limit`/`cursor` thông thường vẫn có thể dùng `200 OK`.
+Nor is `206 Partial Content` the **default code** for page 1 of 20 in a collection. `206` belongs to HTTP Range semantics; normal `limit`/`cursor` pagination still uses `200 OK`.
 
-## 10. Hiệu năng: full-text và filter có chi phí khác nhau
+## 10. Performance: Full-Text Search and Filters Have Different Costs
 
-### 10.1. Vì sao `LIKE '%...%'` chưa tương đương full-text search?
+### 10.1. Why `LIKE '%...%'` Does Not Equal Full-Text Search
 
-Một phép SQL như:
+A SQL query such as:
 
 ```sql
 SELECT *
 FROM products
 WHERE name LIKE :pattern;
--- pattern đã được tạo và escape an toàn từ input, ví dụ "%tai nghe%"
+-- pattern safely constructed and escaped from input, e.g., "%tai nghe%"
 ```
 
-chủ yếu kiểm tra chuỗi con theo quy tắc so khớp của database và collation. Nó **không mặc nhiên** hỗ trợ token hóa, tìm cụm nhiều trường, ranking, synonym hoặc xử lý tiếng Việt như một hệ full-text. Một hệ thống nhỏ có thể chọn `LIKE` để triển khai hành vi tìm kiếm đơn giản, nhưng **hợp đồng phải gọi đúng khả năng** thay vì hứa “full-text” vượt quá những gì đã làm.
+mainly performs substring checks using database collation rules. It **does not automatically** provide tokenization, multi-field phrase matching, ranking, synonyms, or Vietnamese text handling like a full-text system. A small system might use `LIKE` for simple search behavior, yet **the contract must accurately name its capability** rather than promising "full-text" beyond what is built.
 
-Đối với filter, các index trên `category`, `status`, `priceAmount` hoặc tổ hợp trường có thể tối ưu truy vấn. Với full-text, một chỉ mục đảo và pipeline phân tích/ranking có thể phù hợp hơn. Khi kết hợp, công cụ có thể đẩy filter vào giai đoạn chọn ứng viên hoặc lọc sau khi khớp; cần đo trên dữ liệu thực.
+For filters, indexes on `category`, `status`, `priceAmount`, or composite keys can optimize queries. For full-text search, an inverted index and analysis/ranking pipeline fit better. When combined, the engine may push filters down into candidate selection or filter post-match; measure on real data.
 
-### 10.2. Mã giả pipeline phía server
+### 10.2. Server-Side Pipeline Pseudocode
 
 ```text
 function listProducts(query, caller):
     parsed = validateQuery(query)
-    # Không dùng trực tiếp query.sort làm tên cột hoặc expression tùy ý.
+    # Never use query.sort directly as a column name or arbitrary expression.
     sortSpec = allowedSorts[parsed.sort]
 
     authScope = accessPolicy.allowedProducts(caller)
@@ -538,125 +538,125 @@ function listProducts(query, caller):
     return projectPublicFields(page)
 ```
 
-Đây là **mã giả về hợp đồng và trách nhiệm**, không phải code chạy được. Trong implementation:
+This is **contract and responsibility pseudocode**, not runnable code. In implementation:
 
-- Filter phải dùng truy vấn parameterized hoặc API builder an toàn, **không nối chuỗi SQL** với input.
-- Bộ phân tích query phải giới hạn độ phức tạp; không cấp quyền gửi trực tiếp regex hoặc cú pháp truy vấn engine nếu không chủ ý hỗ trợ và giới hạn.
-- Phải enforce quyền trên từng ứng viên, kể cả khi dùng search index tách biệt và các result ID quay về database.
-- Filter và toàn bộ dữ liệu public projection cần phản ánh ngữ nghĩa, đơn vị và chính sách theo hợp đồng.
-- Cursor cần gắn với sort/query/quyền và có kiểm soát tính nhất quán.
+- Filters must use parameterized queries or safe query builders—**never concatenate raw input into SQL**.
+- Query parsing must bound complexity; do not grant raw regex or search-engine DSL access unless intentionally supported and bounded.
+- Enforce permissions on every candidate, even when a separate search index returns IDs back to the database.
+- Filters and public projections must reflect contract semantics, units, and policies.
+- Cursors must bind to sort/query/permissions and enforce consistency controls.
 
-### 10.3. Độ tươi dữ liệu và sự khác nhau giữa index và nguồn dữ liệu
+### 10.3. Freshness and Divergence Between Index and Source of Truth
 
-Một sản phẩm mới tạo có thể đã có trong database nhưng chưa xuất hiện trong **chỉ mục tìm kiếm** vì indexing bất đồng bộ. Khi đó:
+A newly created product may already exist in the database yet not appear in the **search index** due to asynchronous indexing. Then:
 
 ```text
-GET /v1/products/P-108              -> có thể trả sản phẩm mới
-GET /v1/products?q=tai%20nghe      -> có thể chưa trả P-108
+GET /v1/products/P-108              -> may return the new product
+GET /v1/products?q=tai%20nghe      -> may not yet return P-108
 ```
 
-Đây là vấn đề **độ trễ hiển thị của chỉ mục**, không phải vì `GET` bản thân là không đáng tin. API phải nêu mức độ tươi dữ liệu nếu consumer cần dùng kết quả để ra quyết định quan trọng. Một API dùng nguồn truy vấn trực tiếp có thể nhất quán hơn ở một số trường hợp; một engine riêng có thể có độ trễ nhưng xử lý tìm văn bản tốt hơn.
+This is an **index visibility lag** issue, not `GET` itself being unreliable. The API must document data freshness if consumers rely on results for critical decisions. Querying the primary store directly can be more consistent in some cases, whereas a separate engine handles text search better at the cost of lag.
 
-Nếu sản phẩm bị xóa hoặc quyền truy cập bị thu hồi, **không để một search index trễ tiếp tục tiết lộ tài nguyên không còn được phép xem**. Cần kiểm tra quyền và trạng thái phù hợp ở điểm trả dữ liệu, chứ không xem “đã được index” là bằng chứng cho phép truy cập.
+If a product is deleted or access is revoked, **never let a lagging search index continue exposing unauthorized resources**. Re-check permissions and current status at data-retrieval time rather than treating "already indexed" as proof of access.
 
-## 11. Bảo mật và riêng tư khi thiết kế chức năng search
+## 11. Security and Privacy When Designing Search
 
-### 11.1. Filter phải được giới hạn bởi danh tính và quyền
+### 11.1. Filters Must Be Bounded by Identity and Authorization
 
-Giả sử một đối tác chỉ được xem sản phẩm thuộc tenant của họ. Cả `q` lẫn filter đều phải được áp dụng **trong tập tài nguyên được phép truy cập**. Đừng để `q=ten-san-pham-bi-mat`, số đếm `totalCount` hoặc facets tiết lộ sản phẩm của tenant khác, kể cả khi body response không trả chi tiết.
+Suppose a partner may only view products belonging to their tenant. Both `q` and filters must run **within the authorized resource set**. Never let `q=secret-product-name`, `totalCount`, or facets leak another tenant's products, even when the response body omits item details.
 
-Một filter như `tenantId=OTHER` do client truyền vào **không chứng minh quyền**. Server phải lấy hoặc xác minh tenant từ danh tính đáng tin cậy và kiểm tra quyền trên tài nguyên. Hạn chế ID đoán được chỉ là biện pháp bổ sung, không thay thế object-level authorization.
+A client-supplied filter like `tenantId=OTHER` **never proves authorization**. The server must derive or verify the tenant from trusted identity and enforce resource-level checks. Hard-to-guess IDs are only defense-in-depth, never a substitute for object-level authorization.
 
-### 11.2. Query input và nguy cơ injection
+### 11.2. Query Input and Injection Risks
 
-Không ghép `q` thành một chuỗi SQL, regex, Lucene query DSL hoặc biểu thức shell do client toàn quyền điều khiển. Một dấu nháy kép, ký tự `*`, dấu gạch chéo, toán tử `OR` hay ký tự đặc biệt có thể có nghĩa khác nếu engine tự phân tích. Có hai mô hình:
+Never splice `q` into a SQL string, regex, Lucene query DSL, or shell expression under full client control. Quotes, `*`, slashes, `OR` operators, or special characters can carry unintended meaning when parsed by an engine. Two models exist:
 
-- **Simple text mode:** `q` là chuỗi tìm kiếm, server escape/parse theo grammar cố định.
-- **Advanced query mode:** API **công bố cú pháp có kiểm soát**, parser giới hạn phép toán, độ sâu, wildcard, fuzzy và chi phí.
+- **Simple text mode:** `q` is a search string; the server escapes/parses under a fixed grammar.
+- **Advanced query mode:** the API **publishes a controlled syntax**, and its parser caps operators, depth, wildcards, fuzziness, and cost.
 
-Nếu không hỗ trợ advanced syntax, không nên tự cho phép bằng cách truyền nguyên input xuống engine. Dùng allowlist cho field, phép toán và sort; giới hạn độ dài và số điều kiện; chống denial-of-service do truy vấn quá rộng/đắt.
+If advanced syntax is unsupported, never enable it accidentally by forwarding raw input to the engine. Allowlist fields, operators, and sorts; cap length and predicate counts; defend against denial-of-service from overly broad or costly queries.
 
-### 11.3. Dữ liệu tìm kiếm có thể nhạy cảm dù dùng HTTPS
+### 11.3. Search Terms Can Be Sensitive Even Over HTTPS
 
-Query string có thể xuất hiện trong browser history, analytics, reverse proxy logs hoặc công cụ giám sát. **HTTPS bảo vệ URL path/query trên chặng TLS**, nhưng những thành phần kết thúc TLS vẫn có thể nhìn thấy. Không đặt token hoặc thông tin riêng tư nhạy cảm vào `q` nếu có lựa chọn an toàn khác; cần chính sách logging, retention, redaction và hạn chế chia sẻ link.
+Query strings appear in browser histories, analytics, reverse-proxy logs, and monitoring tools. **HTTPS protects URL paths and queries over the TLS hop**, yet TLS-terminating components can still read them. Never put tokens or sensitive PII into `q` when safer options exist; enforce logging, retention, redaction, and link-sharing policies.
 
-Kết quả highlight có thể chứa nội dung do người dùng nhập. Nếu hiển thị trong HTML, client cần escape/encode đúng ngữ cảnh, **không render trực tiếp HTML không tin cậy** từ index hoặc field mô tả. API cũng phải bảo vệ body và metadata phù hợp với quyền truy cập.
+Highlighted snippets can contain user-supplied content. When rendering in HTML, clients must escape/encode for context—**never render untrusted HTML directly** from an index or description field. The API must also guard response bodies and metadata per access rules.
 
-### 11.4. Giới hạn tốc độ và kiểm soát chi phí
+### 11.4. Rate Limiting and Cost Control
 
-Một query text rất ngắn hoặc bộ lọc quá rộng có thể tạo nhiều kết quả và tốn tài nguyên. Chính sách như `q` tối thiểu 2 code point, `limit <= 100`, giới hạn số category hoặc query complexity giúp kiểm soát tải. Khi vượt rate limit, `429` và có thể `Retry-After` là tín hiệu phù hợp; khi backend search tạm không sẵn sàng, `503` có thể phù hợp.
+Very short text queries or overly broad filters can match huge sets and strain resources. Policies like minimum 2 code points for `q`, `limit <= 100`, category caps, and query complexity limits control load. Return `429` (optionally with `Retry-After`) when rate-limited, and `503` when the search backend is temporarily unavailable.
 
-Không nên chuyển lỗi `503` thành `200 {"data": []}` vì sẽ khiến client tin rằng **không có sản phẩm nào khớp**, một kết luận sai có thể ảnh hưởng nghiệp vụ.
+Never mask `503` as `200 {"data": []}`, which misleads clients into concluding **no products match**—a false outcome that can disrupt business workflows.
 
-## 12. Giám sát và kiểm thử hợp đồng tìm/lọc
+## 12. Monitoring and Testing the Search/Filter Contract
 
-### 12.1. Các chỉ số hữu ích
+### 12.1. Useful Metrics
 
-| Chỉ số/quan sát | Vì sao quan trọng |
+| Metric / Observation | Why It Matters |
 | --- | --- |
-| Tỷ lệ truy vấn có `q`, chỉ filter, kết hợp cả hai | Đo nhu cầu và ưu tiên tối ưu |
-| Độ trễ phân tích query, tìm kiếm, lọc và phân trang | Xác định điểm nghẽn thay vì chỉ nhìn thời gian tổng |
-| Tỷ lệ truy vấn 0 kết quả | Phát hiện mismatch từ vựng, filter quá chặt hoặc lỗi dữ liệu |
-| Độ tươi chỉ mục | Đảm bảo sản phẩm mới/cập nhật xuất hiện theo cam kết |
-| Tỷ lệ `400` theo tên param/rule | Phát hiện SDK/client hiểu sai hợp đồng |
-| `429`, `503` và retry rate | Giám sát quá tải và cơ chế bảo vệ |
-| Tỷ lệ dùng cursor lỗi/hết hạn | Phát hiện client đổi điều kiện giữa các trang |
-| Phân phối kích thước trang và sort | Đo chi phí bộ lọc và nhu cầu của consumer |
+| Share of queries with `q`, filter-only, or both | Measures demand and guides optimization |
+| Breakdown latency: parse, search, filter, paginate | Pinpoints bottlenecks beyond total latency |
+| Zero-result query rate | Detects vocabulary mismatch, overly strict filters, or data issues |
+| Index freshness lag | Ensures new/updated products appear within SLA |
+| `400` rate by parameter/rule | Reveals SDK/client misunderstandings of the contract |
+| `429`, `503`, and retry rates | Monitors overload and protection mechanisms |
+| Invalid/expired cursor rate | Detects clients mutating predicates mid-pagination |
+| Page size and sort distributions | Measures filter cost and consumer patterns |
 
-Không nên đưa **toàn bộ giá trị `q`** hoặc URI có dữ liệu cá nhân làm nhãn metrics vì vừa gây cardinality cao vừa rò rỉ thông tin. Log có cấu trúc nên lưu request ID, tên nhóm truy vấn, thời gian xử lý, mã lỗi và các metadata đã qua giới hạn phù hợp.
+Never put **raw `q` values** or URIs with personal data as metric labels, which causes high cardinality and leaks PII. Structured logs should store request IDs, query-pattern categories, processing duration, error codes, and appropriately bounded metadata.
 
-### 12.2. Ma trận kiểm thử
+### 12.2. Test Matrix
 
-| Mã | Truy vấn | Kỳ vọng |
+| Code | Query | Expectation |
 | --- | --- | --- |
-| Q01 | Không có `q`, không filter | Chỉ trả tập mặc định người gọi được xem, theo sort mặc định |
-| Q02 | `q=tai%20nghe` | Kết quả khớp theo quy tắc full-text; dùng thứ tự relevance |
-| Q03 | `q=Tai%20Nghe` | Kết quả theo chính sách chữ hoa/thường đã công bố |
-| Q04 | `q=dien%20thoai` | Kết quả theo chính sách dấu tiếng Việt; không giả định khớp |
-| Q05 | `q=` | `400 INVALID_QUERY` theo hợp đồng ví dụ |
-| Q06 | `q` chỉ có whitespace | `400`, không trả toàn bộ catalog |
-| F01 | `category=AUDIO&status=ACTIVE` | Chỉ trả sản phẩm đúng cả hai điều kiện |
-| F02 | `minPrice=300000&maxPrice=1500000` | Giá đúng 300.000 và 1.500.000 **được bao gồm** |
+| Q01 | No `q`, no filters | Returns only caller's authorized default set in default sort |
+| Q02 | `q=tai%20nghe` | Matches per published full-text rules; ordered by relevance |
+| Q03 | `q=Tai%20Nghe` | Follows published case-sensitivity policy |
+| Q04 | `q=dien%20thoai` | Follows published Vietnamese diacritic policy; no unverified assumptions |
+| Q05 | `q=` | `400 INVALID_QUERY` per example contract |
+| Q06 | Whitespace-only `q` | `400`, never returns entire catalog |
+| F01 | `category=AUDIO&status=ACTIVE` | Returns only products satisfying both conditions |
+| F02 | `minPrice=300000&maxPrice=1500000` | Prices of 300,000 and 1,500,000 **are included** |
 | F03 | `minPrice=1500000&maxPrice=300000` | `400 INVALID_FILTER_COMBINATION` |
 | F04 | `minPrice=abc` | `400 INVALID_FILTER` |
-| F05 | `category=AUDIO&category=GAMING` | OR trong category theo hợp đồng |
-| F06 | `sku=SKU-1024` | So khớp SKU chính xác; không full-text |
-| C01 | `q=tai%20nghe&category=AUDIO&status=ACTIVE&minPrice=300000&maxPrice=1500000` | Chỉ `P-100` và `P-107` với dữ liệu mẫu và giả định tìm tất cả token |
-| C02 | `q=tai%20nghe&category=GAMING` | Có thể trả `P-103`, không trả sản phẩm AUDIO |
-| C03 | `q=bluetooth&category=AUDIO` | Áp dụng điều kiện full-text và filter, không chọn sản phẩm GAMING vì điểm cao |
-| S01 | `sort=relevance` không có `q` | `400 INVALID_SORT` |
-| S02 | `sort=price_asc` với giá bằng nhau | Thứ tự phụ `id ASC`, không lệ thuộc thứ tự DB |
-| P01 | `limit=1` và còn kết quả | Có `nextCursor`, `hasMore=true` |
-| P02 | Trang cuối | `nextCursor=null`, `hasMore=false` |
-| P03 | Cursor bị sửa hoặc dùng với filter khác | `400 INVALID_CURSOR` theo hợp đồng |
-| P04 | Sản phẩm được cập nhật giữa hai trang | Hành vi đúng cam kết snapshot/best-effort |
-| E01 | Query hợp lệ nhưng không khớp | `200` và `data: []` |
-| E02 | Search backend không khả dụng | Lỗi vận hành có cấu trúc, không trả “không có kết quả” |
-| A01 | Caller không có quyền với sản phẩm | Không lộ record, count, facets hay highlight ngoài quyền |
-| A02 | Query chứa cú pháp engine hoặc payload injection | Không thực thi như biểu thức tùy ý; validation và xử lý an toàn |
+| F05 | `category=AUDIO&category=GAMING` | OR within `category` per contract |
+| F06 | `sku=SKU-1024` | Exact SKU match; not full-text |
+| C01 | `q=tai%20nghe&category=AUDIO&status=ACTIVE&minPrice=300000&maxPrice=1500000` | Only `P-100` and `P-107` on sample data assuming all-token matching |
+| C02 | `q=tai%20nghe&category=GAMING` | May return `P-103`, never AUDIO products |
+| C03 | `q=bluetooth&category=AUDIO` | Enforces both text and filter; never leaks a GAMING item due to high score |
+| S01 | `sort=relevance` without `q` | `400 INVALID_SORT` |
+| S02 | `sort=price_asc` with tied prices | Secondary order `id ASC`, independent of DB row order |
+| P01 | `limit=1` with remaining items | Has `nextCursor`, `hasMore=true` |
+| P02 | Last page | `nextCursor=null`, `hasMore=false` |
+| P03 | Tampered cursor or used with different filters | `400 INVALID_CURSOR` per contract |
+| P04 | Product updated between two pages | Matches committed snapshot/best-effort behavior |
+| E01 | Valid query with zero matches | `200` and `data: []` |
+| E02 | Search backend unavailable | Structured operational error, never returns "no results" |
+| A01 | Caller unauthorized for product | Never leaks record, count, facets, or highlights outside permissions |
+| A02 | Query containing engine syntax or injection payload | Not executed as arbitrary expression; validated and safely handled |
 
-### 12.3. Kiểm thử mức độ liên quan nên tránh ràng buộc quá chặt
+### 12.3. Avoid Over-Constraining Relevance Tests
 
-Với full-text, không nên viết bài test “`P-100` **luôn** đứng vị trí số 1” nếu hợp đồng không hứa một thuật toán ranking cố định. Thay vào đó:
+For full-text search, do not write a test asserting "`P-100` **always** ranks #1" unless the contract promises a fixed ranking formula. Instead:
 
-- Kiểm tra một số tập **kết quả bắt buộc xuất hiện** theo quy tắc match đã công bố.
-- Kiểm tra **filter luôn được tôn trọng**, dù document có relevance cao.
-- Kiểm tra thứ tự nếu client yêu cầu `sort=price_asc`.
-- Với ranking có chất lượng do sản phẩm cam kết, dùng tập truy vấn đánh giá relevance riêng, ngưỡng và bộ dữ liệu được kiểm soát.
+- Assert a set of **required matches appears** per published matching rules.
+- Assert **filters are always respected**, regardless of a document's high relevance.
+- Assert exact order when the client requests `sort=price_asc`.
+- When product commitments cover ranking quality, maintain a separate relevance-evaluation query set with controlled thresholds and corpora.
 
-Với dữ liệu nhạy cảm, còn cần kiểm thử quyền và tính nhất quán trước/sau khi sản phẩm bị ẩn hoặc đổi tenant; không chỉ test các trường hợp sản phẩm public.
+For sensitive data, also test permissions and consistency before/after products are hidden or change tenants—do not test only public items.
 
-## 13. Tình huống thực hành: thiết kế API tra cứu đơn giao
+## 13. Practical Scenario: Designing a Shipment Lookup API
 
-Một hệ thống giao vận có các tài nguyên `shipments` với `trackingCode`, `recipientName`, `status`, `carrierId`, `createdAt` và `deliveryCity`. Đối tác muốn:
+A logistics system has `shipments` resources with `trackingCode`, `recipientName`, `status`, `carrierId`, `createdAt`, and `deliveryCity`. Partners need to:
 
-1. Tìm gần đúng tên người nhận: “Nguyen An”.
-2. Lấy **đúng** kiện có `trackingCode = SHP-9027`.
-3. Liệt kê các kiện `status = IN_TRANSIT` được tạo trong ngày 27/11/2026 theo giờ UTC.
-4. Kết hợp tìm tên với `carrierId` và `deliveryCity`.
-5. Duyệt nhiều trang kết quả mà không lộ đơn của đối tác khác.
+1. Fuzzy-search recipient name: "Nguyen An".
+2. Fetch the **exact** parcel with `trackingCode = SHP-9027`.
+3. List parcels with `status = IN_TRANSIT` created on 2026-11-27 UTC.
+4. Combine recipient-name search with `carrierId` and `deliveryCity`.
+5. Page through results without exposing another partner's shipments.
 
-Hãy thiết kế các query parameter, quy tắc so khớp, sort và pagination. Một cách tiếp cận minh họa:
+Design the query parameters, matching rules, sorting, and pagination. One illustrative approach:
 
 ```text
 GET /v1/shipments?q=Nguyen%20An
@@ -665,35 +665,35 @@ GET /v1/shipments?status=IN_TRANSIT&createdFrom=2026-11-27T00:00:00Z&createdTo=2
 GET /v1/shipments?q=Nguyen%20An&carrierId=CAR-17&deliveryCity=HCM
 ```
 
-Với filter ngày, hãy định nghĩa khoảng **nửa mở** `[createdFrom, createdTo)`, tức bao gồm đầu và **không bao gồm** cuối. Khoảng này tránh lỗi “23:59:59.999...” khi dữ liệu có độ chính xác thời gian khác nhau. Quy tắc nửa mở của bài tập **khác với khoảng giá đóng** trong hợp đồng sản phẩm, và chính vì thế mọi phép lọc cần được công bố rõ.
+For date filtering, define a **half-open** interval `[createdFrom, createdTo)`, inclusive of start and **exclusive** of end. This avoids the "`23:59:59.999...`" bug when timestamps vary in precision. Notice this exercise's half-open rule **differs from the closed price range** in the product contract—which is exactly why every filter must be explicitly documented.
 
-**Câu hỏi tự đánh giá:**
+**Self-check questions:**
 
-1. Tại sao `trackingCode` nên dùng so khớp chính xác thay vì mặc định tìm toàn văn?
-2. Nếu không bật bỏ dấu tiếng Việt, tìm `Nguyen An` có bắt buộc khớp `Nguyễn An` không?
-3. Nếu một kiện có trạng thái `DELIVERED`, nó có được xuất hiện trong tập lọc `IN_TRANSIT` vì tên rất liên quan không?
-4. Khi chỉ mục tìm kiếm trễ 30 giây, client vừa tạo kiện có thể gặp hành vi gì với `GET /shipments/{id}` so với `q`?
-5. Nếu một đối tác yêu cầu `carrierId` thuộc tenant khác, có thể dùng giá trị này để vượt quyền không?
-6. Nếu trang 1 có 20 kết quả và trong lúc lấy trang 2 trạng thái nhiều kiện thay đổi, cursor có **tự bảo đảm** không bỏ sót kết quả không?
+1. Why should `trackingCode` use exact matching instead of defaulting to full-text search?
+2. If Vietnamese diacritic folding is disabled, must searching `Nguyen An` match `Nguyễn An`?
+3. If a parcel has status `DELIVERED`, may it appear in an `IN_TRANSIT` filter because its recipient name is highly relevant?
+4. When the search index lags by 30 seconds, what difference might a client observe between `GET /shipments/{id}` and `q` right after creating a shipment?
+5. If a partner sends a `carrierId` belonging to another tenant, can that parameter bypass authorization?
+6. If page 1 has 20 items and several shipments change status before page 2 is fetched, does a cursor **automatically guarantee** zero skipped items?
 
-Gợi ý: định danh chính xác và bộ lọc có điều kiện cứng; full-text cho trường văn bản; quyền phải được thực thi cho cả kết quả và metadata; sự nhất quán giữa các trang phụ thuộc cam kết snapshot/cursor thực tế, không phải tên phương thức `GET`.
+Hints: exact identifiers and filters enforce hard predicates; full-text handles prose fields; authorization must be enforced on both results and metadata; cross-page consistency depends on actual snapshot/cursor guarantees, not the `GET` method name.
 
-## 14. Checklist thiết kế hợp đồng tìm kiếm và lọc
+## 14. Search and Filter Contract Design Checklist
 
-1. **Tách ý định:** `q` tìm toàn văn, các thuộc tính như `status`, `category`, `sku` dùng bộ lọc có kiểu và phép toán rõ.
-2. **Nêu phạm vi văn bản:** tìm ở trường nào, chuẩn hóa tiếng Việt/case/dấu ra sao, có phrase/fuzzy/synonym không.
-3. **Nêu logic kết hợp:** cùng field OR hay AND, các field khác nhau kết hợp thế nào, trạng thái mặc định là gì.
-4. **Giữ đơn vị và biên rõ ràng:** tiền VND, múi giờ, giới hạn đóng/nửa mở, quy tắc null/missing.
-5. **Sắp xếp có hợp đồng:** sort mặc định, danh sách sort cho phép, relevance và khóa phụ khi bằng nhau.
-6. **Phân trang an toàn:** limit tối đa, cursor opaque, gắn với query/quyền, hạn dùng và cam kết nhất quán.
-7. **Trả response đầy đủ ngữ nghĩa:** `data`, metadata trang, kết quả rỗng với `200`; `totalCount`/facets nếu có phải giải thích độ chính xác.
-8. **Validation nhất quán:** từ khóa rỗng, enum sai, khoảng giá đảo, sort không hợp lệ, cursor sai.
-9. **Bảo vệ dữ liệu:** quyền theo tài nguyên, không lộ qua count/facets, không cho query engine DSL tùy ý, log/redact hợp lý.
-10. **Cân nhắc vận hành:** độ tươi chỉ mục, độ trễ, quota, retry an toàn, các thay đổi ranking/analyzer và tương thích client.
-11. **Kiểm thử kết hợp:** full-text riêng, filter riêng, đồng thời, trang tiếp, dữ liệu biến động và các trường hợp không có quyền.
+1. **Separate intent:** `q` performs full-text search; attributes like `status`, `category`, and `sku` use typed filters with clear operators.
+2. **State text scope:** which fields are searched, how Vietnamese/case/diacritics are normalized, and whether phrase/fuzzy/synonyms apply.
+3. **State combination logic:** OR or AND within a field, how distinct fields combine, and what default values apply.
+4. **Keep units and bounds explicit:** VND currency, timezones, closed vs. half-open ranges, and null/missing rules.
+5. **Contractual sorting:** default sort, allowed sorts, relevance behavior, and tie-breaking secondary keys.
+6. **Safe pagination:** max limit, opaque cursors bound to query/permissions, TTL, and consistency guarantees.
+7. **Semantic responses:** `data`, page metadata, `200` on empty results; `totalCount`/facets (if included) explain accuracy.
+8. **Consistent validation:** empty keywords, invalid enums, inverted ranges, invalid sorts, and invalid cursors.
+9. **Protect data:** resource-level authorization, no leaks via counts/facets, no arbitrary search-engine DSL exposure, proper logging/redaction.
+10. **Operational considerations:** index freshness, latency, quotas, safe retries, ranking/analyzer changes, and client compatibility.
+11. **Combined tests:** full-text alone, filters alone, both together, next pages, mutating data, and unauthorized cases.
 
-## 15. Tổng kết
+## Summary
 
-**Tìm kiếm toàn văn** trả lời “tài liệu nào liên quan đến nội dung tôi gõ?” thông qua phân tích văn bản, tập kết quả khớp và thường là **xếp hạng relevance**. **Lọc theo thuộc tính** trả lời “bản ghi nào thỏa những điều kiện được định nghĩa trên các trường có kiểu?” bằng các phép so sánh, tập giá trị và khoảng có ranh giới rõ ràng. Chúng **không thay thế nhau**: tìm kiếm không bảo đảm exact match, còn filter chính xác không tự hỗ trợ khả năng khám phá từ ngữ linh hoạt.
+**Full-text search** answers "which documents are relevant to what I typed?" via text analysis, matching sets, and typically **relevance ranking**. **Attribute filtering** answers "which records satisfy defined predicates over typed fields?" via exact comparisons, value sets, and bounded ranges. They **do not replace each other**: search does not guarantee exact matches, while strict filters do not provide flexible text discovery.
 
-Trong một API tích hợp, có thể kết hợp hai cách truy vấn bằng **giao của tập kết quả text, filter và quyền truy cập**, sau đó sắp xếp và phân trang theo hợp đồng. Thiết kế tốt cần mô tả thêm **chuẩn hóa ngôn ngữ, giới hạn query, sort, cursor, độ tươi dữ liệu, mã lỗi, bảo mật và khả năng tương thích**. Khi những ranh giới này rõ ràng, bên tiêu thụ có thể tìm đúng dữ liệu, duyệt tập hợp ổn định theo mức cam kết và không phải phụ thuộc vào công cụ tìm kiếm hay cấu trúc lưu trữ nội bộ.
+In an integration API, both can be combined as the **intersection of text matches, attribute filters, and authorized access**, followed by contractual sorting and pagination. Good design also specifies **linguistic normalization, query limits, sorting, cursors, data freshness, error codes, security, and compatibility**. When those boundaries are clear, consumers retrieve the right data and traverse collections reliably without coupling to internal search engines or storage schemas.

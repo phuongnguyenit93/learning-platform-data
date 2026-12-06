@@ -1,56 +1,56 @@
-# Phối hợp rollout, readiness, kết thúc êm và điều kiện đủ dung lượng
+# Coordinating Rollouts, Readiness, Graceful Termination, and Capacity Headroom
 
-## 1. Vì sao bốn yếu tố phải được thiết kế cùng nhau?
+## 1. Why must these four factors be designed together?
 
-Trong Kubernetes, Deployment theo đuổi **trạng thái mong muốn**: số bản sao, phiên bản image và chiến lược cập nhật. Nhưng một rollout được Kubernetes đánh dấu thành công chưa tự nó bảo đảm người dùng không gặp lỗi. Sự liên tục của dịch vụ phụ thuộc đồng thời vào bốn điều kiện:
+In Kubernetes, a Deployment pursues **desired state**: replica count, image version, and update strategy. Yet a rollout marked successful by Kubernetes does not by itself guarantee users experience zero errors. Service continuity depends simultaneously on four conditions:
 
-1. **Rollout có thứ tự thay thế an toàn:** kiểm soát số Pod cũ được ngừng và số Pod mới được tạo thêm.
-2. **Readiness phản ánh khả năng nhận lưu lượng thật:** Pod chỉ trở thành endpoint phục vụ sau khi ứng dụng đủ điều kiện.
-3. **Kết thúc êm (graceful termination):** Pod cũ ngừng nhận công việc mới và hoàn tất hoặc chuyển giao công việc đang xử lý trong khoảng thời gian hữu hạn.
-4. **Đủ dung lượng để thực hiện kế hoạch:** cluster còn CPU, bộ nhớ, địa chỉ IP, khả năng gắn volume và điều kiện scheduling cho Pod tăng thêm hoặc Pod thay thế.
+1. **Safe replacement order during rollout:** controlling how many old Pods are stopped and how many new Pods are created.
+2. **Readiness reflecting real traffic-handling ability:** Pods become serving endpoints only after the application satisfies readiness requirements.
+3. **Graceful termination:** old Pods stop accepting new work and finish or hand off in-flight work within a bounded time window.
+4. **Sufficient capacity to execute the plan:** the cluster still has CPU, memory, IP addresses, volume attachment capability, and scheduling conditions for surge or replacement Pods.
 
-Chỉ cần thiếu một điều kiện, rollout có thể bị treo, giảm số endpoint hữu dụng, trả lỗi 502/503, cắt kết nối đang xử lý hoặc không thể di chuyển Pod khi bảo trì node.
+Missing even one condition can stall a rollout, reduce usable endpoints, return 502/503 errors, sever in-flight connections, or prevent Pod relocation during node maintenance.
 
-**Tình huống xuyên suốt:** một API đơn giản chạy 4 replicas sau Service. Nhóm muốn nâng phiên bản mà vẫn giữ cả 4 Pod sẵn sàng phục vụ. Khi đó cần chọn chiến lược tạo thêm một Pod, chờ nó thực sự sẵn sàng rồi mới giảm Pod cũ; đồng thời phải chừa tài nguyên để Pod thứ năm được schedule.
+**Running scenario:** a simple API runs 4 replicas behind a Service. The team wants to upgrade the version while keeping all 4 Pods ready to serve. This requires a strategy that creates an extra Pod, waits until it is truly ready, and only then removes an old Pod—while reserving enough resources for the fifth Pod to schedule.
 
-## 2. Những trạng thái dễ bị nhầm lẫn
+## 2. Easily Confused States
 
-| Khái niệm | Ý nghĩa vận hành | Điều không được suy diễn |
+| Concept | Operational Meaning | What Must Not Be Inferred |
 | --- | --- | --- |
-| Pod **Running** | Pod đã được gán node và có container đang chạy. | Ứng dụng đã hoàn tất khởi tạo hoặc có thể nhận request. |
-| Pod **Ready** | Điều kiện Ready của Pod thỏa mãn; Service thường chỉ đưa endpoint đủ điều kiện vào đường phục vụ thông thường. | Mọi dependency bên ngoài đều khỏe mãi mãi, hoặc không thể phát sinh lỗi. |
-| Replica **available** của Deployment | Replica Ready liên tục ít nhất **minReadySeconds**; nếu bằng 0 thì không cần khoảng chờ bổ sung. | Endpoint vừa mới Ready đã đủ thời gian ổn định khi minReadySeconds lớn hơn 0. |
-| **Liveness** | Tín hiệu để kubelet cân nhắc khởi động lại container bị kẹt/hỏng. | Tín hiệu kiểm soát routing. |
-| **Startup** | Cho ứng dụng thời gian khởi động; khi probe này chưa thành công, kubelet chưa chạy liveness/readiness probe. | Thay thế logic readiness cho ứng dụng đã khởi động. |
-| **PDB** | Giới hạn các eviction tự nguyện qua Eviction API, chẳng hạn khi drain node. | Chặn Deployment rolling update hoặc bảo vệ khỏi node hỏng đột ngột. |
+| Pod **Running** | The Pod is assigned to a node and has running containers. | That the application finished initializing or can handle requests. |
+| Pod **Ready** | The Pod's Ready condition is satisfied; Services normally route traffic only to eligible endpoints. | That external dependencies will remain healthy forever, or that errors cannot occur. |
+| Deployment **available** replica | A replica that has been continuously Ready for at least **minReadySeconds**; if 0, no extra wait applies. | That a newly Ready endpoint has stabilized long enough when minReadySeconds is greater than 0. |
+| **Liveness** | A signal for kubelet to consider restarting a stuck or broken container. | A signal controlling traffic routing. |
+| **Startup** | Gives the application startup time; while this probe has not succeeded, kubelet does not run liveness or readiness probes. | A replacement for readiness logic once the app has started. |
+| **PDB** | Limits voluntary evictions through the Eviction API, such as during node drains. | That it blocks Deployment rolling updates or protects against sudden node failures. |
 
-Đặc biệt, **readinessProbe** kiểm soát thời điểm Pod được coi là có thể nhận lưu lượng. **minReadySeconds** là điều kiện *bổ sung* để Deployment coi replica là available và tiếp tục các bước rollout. Chúng giải quyết hai thời điểm khác nhau trong cùng một quá trình.
+Specifically, **readinessProbe** controls when a Pod is deemed able to receive traffic. **minReadySeconds** is an *additional* condition before the Deployment counts a replica as available and advances the rollout. They govern two different checkpoints in the same process.
 
-## 3. Đường đi của một rolling update
+## 3. Path of a Rolling Update
 
-Với Deployment, chiến lược **RollingUpdate** dùng hai tham số:
+For a Deployment, the **RollingUpdate** strategy uses two parameters:
 
-- **maxSurge:** số Pod được phép tạo thêm so với số replicas mong muốn trong quá trình rollout; số phần trăm được làm tròn lên.
-- **maxUnavailable:** số replicas được phép không available trong quá trình rollout; số phần trăm được làm tròn xuống.
+- **maxSurge:** the number of Pods allowed to be created above the desired replica count during rollout; percentages round up.
+- **maxUnavailable:** the number of replicas allowed to be unavailable during rollout; percentages round down.
 
-Giả sử replicas = 4, maxSurge = 1, maxUnavailable = 0 và minReadySeconds = 10:
+Suppose replicas = 4, maxSurge = 1, maxUnavailable = 0, and minReadySeconds = 10:
 
-| Giai đoạn | Pod cũ available | Pod mới | Sự kiện quan trọng |
+| Phase | Old Available Pods | New Pods | Key Events |
 | --- | ---: | ---: | --- |
-| Ban đầu | 4 | 0 | Service đang phục vụ qua các Pod cũ. |
-| Tạo Pod mới | 4 | 1 đang khởi tạo | Scheduler phải tìm được chỗ cho Pod mới; image pull và startup có thể mất thời gian. |
-| Pod mới Ready | 4 | 1 Ready | Service có thể gửi traffic đến Pod mới; Deployment chờ đủ minReadySeconds. |
-| Pod mới available | 4 | 1 available | Controller có thể giảm một Pod cũ theo giới hạn maxUnavailable = 0. |
-| Lặp lại | Giảm từng Pod cũ | Tăng dần Pod mới | Mỗi lần thay thế đều phụ thuộc readiness, thời gian ổn định và dung lượng. |
-| Kết thúc | 0 | 4 available | Phiên bản mới chiếm đủ số replicas mong muốn. |
+| Initial | 4 | 0 | Service serves traffic through old Pods. |
+| Create new Pod | 4 | 1 initializing | Scheduler must place the new Pod; image pull and startup may take time. |
+| New Pod Ready | 4 | 1 Ready | Service can send traffic to the new Pod; Deployment waits for minReadySeconds. |
+| New Pod available | 4 | 1 available | Controller can scale down one old Pod under maxUnavailable = 0. |
+| Repeat | Old Pods drop one by one | New Pods grow gradually | Every replacement depends on readiness, stabilization time, and capacity. |
+| Complete | 0 | 4 available | New version occupies the full desired replica count. |
 
-**Lưu ý:** số Pod còn ở trạng thái **Terminating** có thể tiếp tục tiêu thụ tài nguyên trong lúc Deployment tạo Pod mới. Vì thế, phép tính replicas + maxSurge hữu ích để dự trù Pod đang triển khai, nhưng **không phải trần tuyệt đối của số Pod đang chiếm CPU/bộ nhớ** tại mọi thời điểm.
+**Note:** Pods still in **Terminating** state can continue consuming resources while the Deployment creates new Pods. Therefore, `replicas + maxSurge` is useful for estimating deploying Pods, but it **is not an absolute ceiling on Pods occupying CPU/memory** at every instant.
 
-Khi maxUnavailable = 0, rollout ưu tiên giữ đủ số replica available, nhưng không thể tự tạo dung lượng từ không khí: nếu Pod surge bị Pending, thay thế có thể đứng lại. Khi maxUnavailable > 0, rollout có thể diễn ra với ít endpoint hơn; chỉ chấp nhận điều đó nếu tải thực tế và mức dự phòng đáp ứng được.
+With `maxUnavailable = 0`, the rollout prioritizes keeping enough available replicas, though it cannot conjure capacity out of thin air: if the surge Pod goes Pending, replacement stalls. With `maxUnavailable > 0`, the rollout can proceed with fewer endpoints; accept this only if actual traffic and headroom permit.
 
-## 4. Mẫu Deployment, Service và PodDisruptionBudget
+## 4. Sample Deployment, Service, and PodDisruptionBudget
 
-Manifest bên dưới dùng cho một API minh họa có ba endpoint: **/live** (tiến trình còn hoạt động), **/ready** (ứng dụng sẵn sàng xử lý request), **/startup** (khởi tạo hoàn tất). Thay image, đường dẫn probe và requests theo ứng dụng thật trước khi dùng.
+The manifest below illustrates an API exposing three endpoints: **/live** (process alive), **/ready** (ready to handle requests), and **/startup** (initialization finished). Replace the image, probe paths, and requests to match your real application before use.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -138,143 +138,143 @@ spec:
       app: orders-api
 ~~~
 
-**Cách các cấu hình phối hợp:**
+**How these settings work together:**
 
-- **startupProbe** cho ứng dụng tối đa khoảng 60 giây để bắt đầu phản hồi probe, tùy lịch thực thi và timeout thực tế. Nếu ứng dụng thường khởi động lâu hơn, phải đo và tăng ngưỡng thích hợp.
-- **readinessProbe** chỉ nên trả HTTP 2xx–3xx khi instance có khả năng phục vụ. Dữ liệu khởi tạo, warm-up cache bắt buộc, kết nối phục vụ request hoặc đăng ký consumer cần hoàn tất theo hợp đồng của ứng dụng.
-- **minReadySeconds: 10** giúp tránh việc controller coi một Pod chập chờn vừa Ready là đã available ngay.
-- **maxSurge: 1, maxUnavailable: 0** yêu cầu có chỗ cho Pod thứ năm trong lần thay thế đầu; tại các bước kế tiếp cũng cần dung lượng cho Pod mới và Pod cũ đang thoát.
-- **preStop** dành một khoảng đệm cho việc cập nhật tuyến traffic khi Pod bị xóa. Lệnh này yêu cầu image có **/bin/sh** và **sleep**; image distroless có thể không có và phải dùng cơ chế khác, chẳng hạn hook HTTP phù hợp.
-- **terminationGracePeriodSeconds: 50** là ngân sách tổng cho quá trình dừng Pod, **bao gồm thời gian chạy preStop**. Với sleep 10 giây, ứng dụng còn khoảng 40 giây để phản ứng SIGTERM và hoàn tất request, chưa tính sai lệch thời gian thực thi.
-- **PDB minAvailable: 3** cho phép tối đa một eviction tự nguyện khi cả bốn Pod được coi là healthy và không có điều kiện khác cản trở. PDB **không điều khiển** maxUnavailable của Deployment.
+- **startupProbe** gives the application up to roughly 60 seconds to start answering probes, depending on actual execution intervals and timeouts. If the app normally takes longer to start, measure it and raise the threshold appropriately.
+- **readinessProbe** should return HTTP 2xx–3xx only when the instance can actually serve. Initialization data, mandatory cache warm-up, request-serving connections, or consumer registration must finish per the application's contract.
+- **minReadySeconds: 10** keeps the controller from immediately treating a flapping newly Ready Pod as available.
+- **maxSurge: 1, maxUnavailable: 0** requires room for a fifth Pod during the first replacement; subsequent steps also need capacity for both new Pods and exiting old Pods.
+- **preStop** provides a buffer window for traffic routes to update when a Pod is deleted. This command requires `/bin/sh` and `sleep` in the image; distroless images may lack them and must use another mechanism, such as an HTTP hook.
+- **terminationGracePeriodSeconds: 50** is the total budget for Pod shutdown, **including `preStop` execution time**. With a 10-second sleep, the application has about 40 seconds left to handle SIGTERM and finish requests, excluding execution overhead.
+- **PDB minAvailable: 3** permits at most one voluntary eviction when all four Pods are considered healthy and no other blockers exist. A PDB **does not govern** the Deployment's `maxUnavailable`.
 
-Liveness không nên phụ thuộc cứng vào tình trạng ngắn hạn của database hoặc một API khác: nếu dependency tạm lỗi mà kubelet liên tục restart mọi Pod, toàn dịch vụ có thể càng mất khả dụng. Readiness có thể kiểm tra dependency thiết yếu theo cách nhẹ, có timeout, cache trạng thái hợp lý và tránh gây bão kiểm tra.
+Liveness should not depend strictly on transient database or external API health: if a temporary dependency blip causes kubelet to restart every Pod, the whole service loses even more availability. Readiness can perform lightweight checks on essential dependencies with timeouts, sensible state caching, and safeguards against probe storms.
 
-## 5. Kết thúc êm phải xử lý cả đường truyền và công việc đang chạy
+## 5. Graceful Termination Must Handle Both Network Paths and In-Flight Work
 
-Khi xóa một Pod, Kubernetes bắt đầu quá trình chấm dứt có giới hạn thời gian. Thông tin endpoint cũng được cập nhật: trong EndpointSlice, endpoint của Pod đang terminating được đánh dấu **terminating** và **ready = false** cho đường phục vụ thông thường. Các thành phần như kube-proxy, ingress controller, load balancer và client có thể quan sát thay đổi ở những thời điểm khác nhau.
+When a Pod is deleted, Kubernetes initiates a time-bounded termination sequence. Endpoint state updates as well: in EndpointSlices, a terminating Pod's endpoint is marked **terminating** and **ready = false** for regular serving paths. Components such as kube-proxy, ingress controllers, load balancers, and clients may observe these changes at different times.
 
-Một trình tự thực tế cần thiết kế như sau:
+Design a realistic sequence as follows:
 
-1. **Bắt đầu loại Pod khỏi đường phục vụ:** Kubernetes đánh dấu Pod terminating, cập nhật endpoint; controller mạng đồng bộ thay đổi theo cơ chế riêng.
-2. **Chạy preStop nếu cấu hình:** dùng khoảng đệm có giới hạn để routing hội tụ. preStop và việc cập nhật endpoint không có bảo đảm thứ tự đồng bộ tuyệt đối.
-3. **Ứng dụng nhận SIGTERM:** chuyển sang trạng thái draining; ngừng nhận công việc mới, hoàn tất request đang xử lý, đóng consumer/connection theo giao thức.
-4. **Thoát có kiểm soát:** tiến trình trả mã thoát phù hợp trước khi hết grace period. Nếu chưa thoát, kubelet có thể gửi SIGKILL và request chưa xong có nguy cơ bị cắt.
+1. **Begin removing the Pod from serving paths:** Kubernetes marks the Pod terminating and updates endpoints; network controllers sync changes asynchronously via their own mechanisms.
+2. **Run preStop if configured:** provides a bounded buffer for routing convergence. `preStop` execution and endpoint updates have no strict synchronous ordering guarantee.
+3. **Application receives SIGTERM:** transitions into draining mode; stops accepting new work, finishes in-flight requests, and closes consumers/connections according to protocol.
+4. **Controlled exit:** the process exits cleanly before the grace period expires. If it has not exited, kubelet may send SIGKILL, cutting off unfinished requests.
 
-Một **sleep trong preStop không tự tạo graceful shutdown**. Ứng dụng phải bắt SIGTERM, ngừng nhận việc mới và xử lý tài nguyên đang mở. Nếu framework có cơ chế graceful shutdown, cần cấu hình timeout của nó **nhỏ hơn phần thời gian grace còn lại**.
+A **sleep inside `preStop` does not create graceful shutdown by itself**. The application must trap SIGTERM, stop accepting new work, and drain open resources. If a framework provides graceful shutdown, set its internal timeout **shorter than the remaining grace period**.
 
-Các luồng xử lý cần xét riêng:
+Handle different workload flows appropriately:
 
-| Loại workload | Cần làm khi draining |
+| Workload Type | Actions Required While Draining |
 | --- | --- |
-| HTTP request ngắn | Dừng nhận kết nối/request mới, hoàn tất request đang xử lý trong timeout; kiểm tra keep-alive của server và client. |
-| HTTP streaming, WebSocket, gRPC | Báo đóng/GOAWAY khi giao thức hỗ trợ, đặt deadline; cân nhắc kết nối sống lâu hơn grace period. |
-| Queue consumer/worker | Dừng lấy job mới, ack chỉ sau khi xử lý xong; cấu hình retry, visibility timeout và idempotency cho job chưa hoàn tất. |
-| Tác vụ nền định kỳ | Dừng tạo tác vụ mới; lưu checkpoint hoặc dùng cơ chế leader election/lease nếu yêu cầu một người thực thi. |
-| Stateful workload | Xử lý flush/replication/quorum và thứ tự thành viên; không áp máy móc chính sách của API stateless. |
+| Short HTTP requests | Stop accepting new connections/requests, finish in-flight requests before timeout; verify server and client keep-alive settings. |
+| HTTP streaming, WebSocket, gRPC | Send close/GOAWAY frames where protocol supports it, enforce deadlines; account for connections outliving the grace period. |
+| Queue consumer/worker | Stop polling new jobs, ack only after work finishes; configure retries, visibility timeouts, and idempotency for unfinished jobs. |
+| Scheduled background tasks | Stop launching new tasks; persist checkpoints or use leader election/leases when single execution is required. |
+| Stateful workloads | Handle flushing, replication, quorum, and member ordering; do not blindly copy stateless API policies. |
 
-**Ví dụ:** API có timeout request tối đa 25 giây, preStop đợi 10 giây, grace period 50 giây. Khi đó ước lượng còn khoảng 40 giây cho handler sau preStop, có biên cho đóng kết nối. Nếu request thực tế có thể mất 2 phút, cấu hình 50 giây không bảo đảm hoàn thành: cần giảm thời lượng request, cho phép resume/retry hoặc tăng grace period có kiểm chứng.
+**Example:** an API has a maximum request timeout of 25 seconds, `preStop` waits 10 seconds, and the grace period is 50 seconds. That leaves roughly 40 seconds for handlers after `preStop`, with margin for connection closing. If real requests can take 2 minutes, a 50-second configuration cannot guarantee completion: shorten request durations, support resume/retry, or increase the grace period based on testing.
 
-Một số ingress/load balancer có thời gian deregistration, connection draining hoặc idle timeout riêng. Phải đo thời gian hội tụ và phối hợp chúng với ứng dụng; không có một giá trị sleep mặc định an toàn cho mọi cluster. Khi scale down, node drain, rolling update hay xóa Pod thủ công, các giới hạn dừng vẫn phải được kiểm thử trên đường traffic thật.
+Some ingress controllers or load balancers enforce their own deregistration times, connection draining, or idle timeouts. Measure convergence times and align them with the application; no single default sleep fits every cluster. Across scale-downs, node drains, rolling updates, and manual Pod deletions, termination limits must be tested under realistic traffic.
 
-## 6. Dung lượng thực tế quyết định rollout có chạy được không
+## 6. Actual Capacity Determines Whether a Rollout Can Run
 
-Scheduler dựa chủ yếu vào **resource requests** và các ràng buộc scheduling, không dựa vào mức sử dụng CPU hiện tại của Pod. Đừng chỉ nhìn biểu đồ CPU “còn trống” rồi kết luận chắc chắn schedule được.
+The scheduler relies primarily on **resource requests** and scheduling constraints, not a Pod's current CPU utilization. Never glance at "free CPU" graphs and assume Pods will schedule.
 
-Với mẫu trên:
+With the example above:
 
-- **N = 4** replicas và **S = 1** surge: cần chỗ cho ít nhất **5 Pod** của workload ở thời điểm triển khai tương ứng.
-- Mỗi Pod request **250m CPU** và **256Mi memory**: 5 Pod cần tổng request **1.25 CPU** và **1280Mi memory** (*chỉ riêng workload này*).
-- Nếu HPA tăng mong muốn lên **8 replicas**, với maxSurge cố định là 1, kế hoạch có thể cần **9 Pod**, tương ứng **2.25 CPU** và **2304Mi memory** theo requests.
-- Các Pod **Terminating** có thể còn chiếm tài nguyên ngoài số Pod mà kế hoạch surge dự tính. Cần dự trữ thêm biên cho điều này và các workload khác.
+- **N = 4** replicas and **S = 1** surge: space is needed for at least **5 Pods** of this workload during the rollout step.
+- Each Pod requests **250m CPU** and **256Mi memory**: 5 Pods require total requests of **1.25 CPU** and **1280Mi memory** (*for this workload alone*).
+- If HPA raises desired replicas to **8**, with fixed maxSurge = 1, the rollout may need **9 Pods**, totaling **2.25 CPU** and **2304Mi memory** in requests.
+- **Terminating** Pods can still occupy resources beyond the surge count planned. Reserve extra headroom for this and for other workloads.
 
-Đây là **tổng request cần được bố trí**, không phải công thức để suy ra số node từ CPU/memory danh nghĩa. Phải dùng **allocatable** còn lại trên từng node sau khi trừ workload đang chạy, DaemonSet, thành phần hệ thống và phần cần dành cho vận hành.
+This is the **total requests that must fit**, not a formula to calculate node count from nominal CPU/memory. Use remaining **allocatable** resources per node after subtracting running workloads, DaemonSets, system components, and operational reserves.
 
-Những điều kiện khác khiến Pod Pending hoặc không thể phục vụ:
+Other conditions that leave Pods Pending or unable to serve:
 
-| Tín hiệu | Nguyên nhân có thể xảy ra | Điều cần kiểm tra |
+| Signal | Possible Cause | What to Check |
 | --- | --- | --- |
-| **Pending: Insufficient cpu/memory** | Node không đủ tài nguyên schedulable theo requests. | Requests của Pod, node allocatable, quota, dư địa cho surge, khả năng scale node. |
-| **Pending vì affinity/taint/topology** | Pod chỉ hợp lệ ở một nhóm node hoặc zone bị hạn chế. | nodeSelector, affinity, tolerations, topologySpreadConstraints, số node phù hợp. |
-| **Pending vì volume** | PVC chưa bind, PV không thể gắn ở node/zone, giới hạn attach. | PVC/PV, StorageClass, topology zone, attach limits. |
-| **ContainerCreating/ImagePullBackOff** | Pod đã có node nhưng chưa khởi tạo được container. | Registry, image tag, secret, pull policy, network, event của Pod. |
-| **Running nhưng NotReady** | Probe thất bại, ứng dụng chưa warm-up hoặc thiếu dependency. | Pod conditions, endpoint probe, app logs, cấu hình đường dẫn/port, startup duration. |
-| **Rollout đứng dù Pod mới Ready** | Chưa đủ minReadySeconds, controller đang chờ Pod cũ thoát hoặc điều kiện khác. | Deployment conditions, rollout status, Pod đang Terminating, events. |
+| **Pending: Insufficient cpu/memory** | Nodes lack schedulable resources for requests. | Pod requests, node allocatable, quotas, surge headroom, node scaling capability. |
+| **Pending due to affinity/taint/topology** | Pods are restricted to a limited group of nodes or zones. | nodeSelector, affinity, tolerations, topologySpreadConstraints, eligible node count. |
+| **Pending due to volume** | PVC unbound, PV cannot attach in node/zone, or attach limit reached. | PVC/PV, StorageClass, topology zone, attach limits. |
+| **ContainerCreating/ImagePullBackOff** | Pod is scheduled on a node but container cannot start. | Registry, image tag, secrets, pull policy, networking, Pod events. |
+| **Running but NotReady** | Probe failing, app still warming up, or missing dependency. | Pod conditions, probe endpoint, app logs, path/port config, startup duration. |
+| **Rollout stalled despite Ready new Pods** | minReadySeconds not elapsed, controller waiting on old Pods exiting, or other conditions. | Deployment conditions, rollout status, Terminating Pods, events. |
 
-**Capacity planning** cần tính cả các tình huống bảo trì: nếu đang dồn tối đa bốn Pod lên một node, một lần drain có thể cần node khác nhận số Pod thay thế. Mức dự phòng tối thiểu phụ thuộc mục tiêu chịu lỗi node/zone, thông lượng trên mỗi replica, requests và hạn chế scheduling. Với ứng dụng cần chịu lỗi một node, phân tán replicas bằng **topologySpreadConstraints** hoặc anti-affinity phù hợp, và kiểm tra tài nguyên thực tế sau khi mất node đó.
+**Capacity planning** must account for maintenance as well: if up to four Pods pack onto one node, a drain may require another node to absorb those replacements. Minimum spare headroom depends on node/zone fault tolerance goals, per-replica throughput, requests, and scheduling constraints. For applications needing single-node fault tolerance, spread replicas via **topologySpreadConstraints** or anti-affinity, and verify remaining resources if that node disappears.
 
-**Cluster Autoscaler** (hoặc hệ thống tự bổ sung node tương đương) có thể tạo thêm node cho Pod unschedulable nếu cấu hình cho phép. Tuy nhiên việc này có độ trễ, giới hạn node pool, quota hạ tầng và các ràng buộc topology; không nên giả định autoscaling sẽ bảo đảm rollout tức thì. **HPA** lại tăng/giảm số replicas theo metric, nên kế hoạch surge phải tính trên mức replicas có thể đạt được trong tải cao, không chỉ số replicas ở thời điểm yên tĩnh.
+**Cluster Autoscaler** (or an equivalent node provisioner) can add nodes for unschedulable Pods when configured to do so. However, this introduces provisioning delay, node pool caps, infrastructure quotas, and topology constraints; do not assume autoscaling guarantees instant rollouts. Meanwhile, **HPA** scales replicas with metrics, so surge planning must account for peak replica counts, not just quiet-hour baselines.
 
-## 7. PDB hỗ trợ bảo trì, không thay thế chiến lược rollout
+## 7. PDB Supports Maintenance, Does Not Replace Rollout Strategy
 
-**PodDisruptionBudget** áp dụng cho eviction tự nguyện, thường gặp khi dùng **kubectl drain**. PDB không bảo vệ khỏi mọi tình huống mất node và không trực tiếp giới hạn tiến độ của **Deployment RollingUpdate**. Chính cấu hình **maxSurge**, **maxUnavailable**, readiness và số replicas điều khiển số replica có thể available trong quá trình update.
+**PodDisruptionBudget** applies to voluntary evictions, commonly triggered by **`kubectl drain`**. A PDB does not protect against all node losses and does not directly throttle **Deployment RollingUpdate** progress. It is **`maxSurge`**, **`maxUnavailable`**, readiness, and replica count that control how many replicas remain available during updates.
 
-Ví dụ PDB **minAvailable: 3** ở workload 4 replicas:
+Example with PDB **minAvailable: 3** on a 4-replica workload:
 
-- Khi 4 Pod healthy, một eviction tự nguyện có thể được cho phép.
-- Khi còn 3 Pod healthy, eviction tiếp theo có thể bị chặn cho đến khi số healthy tăng lại.
-- Nếu node drain cùng lúc ở nhiều node, PDB có thể khiến một số eviction phải chờ. Đây là hành vi cần dự tính, không phải lỗi của PDB.
-- Nếu PDB đặt **minAvailable: 4**, việc drain có thể bị chặn lâu cho tới khi có đủ Pod thay thế và healthy; cần thiết kế cùng số replicas và capacity.
+- When 4 Pods are healthy, one voluntary eviction can be permitted.
+- When 3 Pods remain healthy, subsequent evictions may be blocked until healthy count recovers.
+- If multiple nodes are drained concurrently, the PDB can force some evictions to wait. That is expected behavior, not a PDB bug.
+- If the PDB specifies **minAvailable: 4**, drains can remain blocked for a long time until replacement Pods start and turn healthy; design PDBs alongside replica count and capacity.
 
-Khi bảo trì, dùng Eviction API thông qua thao tác drain chuẩn để tôn trọng PDB; tránh cưỡng bức xóa Pod chỉ vì eviction bị chặn, trừ khi đã phân tích tác động và có quyết định vận hành rõ ràng.
+During maintenance, use the Eviction API via standard drain workflows to respect PDBs; avoid force-deleting Pods merely because eviction waits, unless impact has been analyzed and an explicit operational decision made.
 
-## 8. Triển khai và kiểm chứng theo một chu trình
+## 8. Deploying and Verifying in a Single Cycle
 
-Các lệnh sau giả định manifest ở tệp **orders-api.yaml** trong namespace hiện tại.
+The commands below assume the manifest is in **orders-api.yaml** in the current namespace.
 
 ~~~bash
-# Áp dụng manifest mẫu (sau khi đã thay image và probe thật)
+# Apply sample manifest (after substituting real image and probes)
 kubectl apply -f orders-api.yaml
 
-# Xác minh replica, trạng thái rollout, Service và PDB
+# Verify replicas, rollout status, Service, and PDB
 kubectl get deployment orders-api
 kubectl rollout status deployment/orders-api --timeout=5m
 kubectl get pods -l app=orders-api -o wide
 kubectl get service orders-api
 kubectl get pdb orders-api-pdb
 
-# Xem các endpoint và sự kiện điều phối
+# Inspect endpoints and orchestration events
 kubectl get endpointslices -l kubernetes.io/service-name=orders-api
 kubectl describe deployment orders-api
 kubectl get events --sort-by=.lastTimestamp
 
-# Ví dụ thay phiên bản trong môi trường đã được phép cập nhật
+# Example version update in an authorized environment
 kubectl set image deployment/orders-api api=registry.example.com/orders-api:1.2.1
 kubectl rollout status deployment/orders-api --timeout=5m
 
-# Nếu phát hiện hồi quy và quyết định rollback
+# If regression is detected and rollback is decided
 kubectl rollout undo deployment/orders-api
 ~~~
 
-Nếu rollout bị treo, điều tra theo thứ tự **Pod mới có schedule được không → container có khởi động không → readiness có đạt không → minReadySeconds có qua không → Pod cũ có thoát đúng hạn không**. Lệnh chẩn đoán bổ sung:
+If a rollout stalls, investigate in order: **Can new Pods schedule → do containers start → does readiness pass → does minReadySeconds pass → do old Pods exit on time**. Additional diagnostic commands:
 
 ~~~bash
-kubectl describe pod <ten-pod>
-kubectl logs <ten-pod> -c api --previous
+kubectl describe pod <pod-name>
+kubectl logs <pod-name> -c api --previous
 kubectl get deployment orders-api -o yaml
 kubectl get pods -l app=orders-api -w
 ~~~
 
-**progressDeadlineSeconds** giúp Deployment báo điều kiện **ProgressDeadlineExceeded** khi không tiến triển đúng hạn. Nó **không tự rollback** phiên bản lỗi. Người vận hành hoặc hệ thống triển khai phải quyết định tiếp tục, sửa nguyên nhân hoặc dùng **rollout undo**. Một lần **kubectl rollout status** hết timeout cũng chưa đủ để kết luận vì sao rollout đứng; cần xem conditions/events.
+**progressDeadlineSeconds** lets a Deployment report the **ProgressDeadlineExceeded** condition when it fails to make progress on time. It **does not automatically roll back** a broken version. Operators or deployment pipelines must decide to continue, fix the cause, or run **rollout undo**. A single **`kubectl rollout status`** timeout is not enough to diagnose why a rollout stalled; check conditions and events.
 
-Để xác nhận không gián đoạn, vừa cập nhật vừa gửi lưu lượng thử giống thực tế và quan sát:
+To confirm zero-downtime behavior, generate realistic test traffic during updates and observe:
 
-- Tỷ lệ 5xx, timeout, connection reset, latency p95/p99 và số request đang xử lý.
-- Số endpoints Ready, Deployment available replicas, Pod Pending/Terminating và thời gian giữa từng bước.
-- Log ứng dụng khi nhận SIGTERM, thời lượng drain thực tế, job bị xử lý lại, số kết nối bị cắt.
-- Tính ổn định khi có một node bị drain **trong phạm vi PDB và dung lượng đã dự trù**; nên thử trên môi trường có khả năng mô phỏng tải và khôi phục.
+- 5xx rates, timeouts, connection resets, p95/p99 latency, and active in-flight requests.
+- Ready endpoint counts, Deployment available replicas, Pending/Terminating Pods, and step timings.
+- Application logs on SIGTERM, actual drain duration, reprocessed jobs, and severed connections.
+- Stability when a node is drained **within the planned PDB and capacity budget**; test in environments capable of load simulation and recovery.
 
-Các thử nghiệm cần bao gồm **Pod mới khởi động chậm**, **readiness thất bại**, **surge không đủ chỗ**, **request dài hơn dự kiến** và **node drain cùng thời điểm tải cao**. Mỗi trường hợp nên có tiêu chí chấp nhận đo được, chẳng hạn ngưỡng 5xx, p99 và số endpoint phục vụ tối thiểu.
+Test scenarios should include **slow-starting new Pods**, **failing readiness**, **insufficient surge space**, **longer-than-expected requests**, and **node drains during peak load**. Each test should have measurable acceptance criteria, such as 5xx thresholds, p99 latency, and minimum serving endpoints.
 
-## 9. Quy tắc quyết định khi thiết kế
+## 9. Design Decision Rules
 
-| Yêu cầu hoặc rủi ro | Cấu hình/cơ chế ưu tiên | Câu hỏi cần chứng minh |
+| Requirement or Risk | Preferred Configuration / Mechanism | Question to Prove |
 | --- | --- | --- |
-| Không giảm số replica available khi nâng cấp | maxUnavailable = 0, maxSurge > 0, readiness đúng, minReadySeconds có chủ đích. | Có đủ chỗ cho surge và Pod đang thoát không? |
-| Không gửi traffic vào Pod chưa khởi tạo xong | startupProbe + readinessProbe phù hợp. | Readiness có tương ứng với xử lý request thật không? |
-| Không cắt request khi Pod bị xóa | SIGTERM handler, preStop có chủ đích, grace period đủ, drain ở ingress/ứng dụng. | Request dài nhất, kết nối dài và job nền sẽ ra sao? |
-| Bảo trì node có kiểm soát | PDB, replicas phân tán, dung lượng thay thế, dùng eviction chuẩn. | Nếu một node mất đi, các Pod thay thế có schedule và Ready được không? |
-| Scale khi tải cao vẫn rollout được | Requests hợp lý, HPA/cluster autoscaling, capacity cho replicas tối đa + surge. | Node pool/quota/topology có chịu được đỉnh tải và thời gian cấp node không? |
-| Phát hiện và xử lý bản phát hành lỗi | Theo dõi rollout, events, SLO, kế hoạch rollback. | Ai/cái gì ra quyết định rollback, và dữ liệu migration có tương thích không? |
+| Keep available replicas unchanged during upgrades | maxUnavailable = 0, maxSurge > 0, accurate readiness, deliberate minReadySeconds. | Is there enough space for surge and terminating Pods? |
+| Prevent traffic to uninitialized Pods | Appropriate startupProbe + readinessProbe. | Does readiness match actual request handling? |
+| Avoid dropping requests when Pods delete | SIGTERM handler, deliberate preStop, sufficient grace period, ingress/app draining. | What happens to the longest request, long-lived connections, and background jobs? |
+| Controlled node maintenance | PDB, spread replicas, replacement capacity, standard eviction. | If a node is lost, can replacement Pods schedule and turn Ready? |
+| Roll out safely while scaled up at peak load | Sensible requests, HPA/cluster autoscaling, capacity for max replicas + surge. | Can node pools/quotas/topology handle peak load plus node provisioning time? |
+| Detect and handle bad releases | Rollout monitoring, events, SLOs, rollback plan. | Who or what triggers rollback, and are database migrations backward-compatible? |
 
-**Ghi nhớ:** rollout an toàn là một chuỗi điều kiện có thể kiểm chứng: **có chỗ để tạo Pod mới → Pod mới thật sự Ready và ổn định → traffic chuyển được → Pod cũ kết thúc êm → dung lượng và mức dự phòng vẫn đáp ứng khi có gián đoạn**. Kubernetes điều phối trạng thái mong muốn, nhưng hợp đồng readiness, hành vi SIGTERM, thông lượng trên mỗi replica và ngân sách tài nguyên vẫn phải do người xây dựng hệ thống thiết kế và đo lường.
+**Remember:** a safe rollout is a verifiable chain of conditions: **room to create new Pods → new Pods become genuinely Ready and stable → traffic shifts cleanly → old Pods exit gracefully → capacity and redundancy remain adequate during disruptions**. Kubernetes orchestrates desired state, but readiness contracts, SIGTERM handling, per-replica throughput, and resource budgets still belong to the system builders to design and measure.

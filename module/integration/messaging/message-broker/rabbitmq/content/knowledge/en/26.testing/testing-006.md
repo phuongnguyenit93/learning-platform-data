@@ -1,46 +1,46 @@
-# Kiểm thử direct, topic, fanout và trường hợp không định tuyến được
+# Testing Direct, Topic, Fanout Exchanges, and Unroutable Cases
 
-> **Chương:** Kiểm thử  
-> **Bối cảnh:** RabbitMQ, Spring AMQP, Java/Spring Boot. Bài tập trung vào **kiểm thử tích hợp định tuyến trên broker thật**, kết hợp kiểm tra publisher confirms và returns khi message không đến được queue.
+> **Chapter:** Testing  
+> **Context:** RabbitMQ, Spring AMQP, Java/Spring Boot. This lesson focuses on **integration testing routing on a real broker**, combined with verifying publisher confirms and returns when messages cannot reach a queue.
 
-## 1. Vì sao cần kiểm thử routing tại RabbitMQ?
+## 1. Why Test Routing in RabbitMQ?
 
-Ứng dụng bán hàng publish sự kiện đến exchange, còn RabbitMQ quyết định queue nhận theo **exchange type**, **binding** và **routing key**. Một lỗi đánh máy nhỏ trong key có thể khiến service downstream không nhận được dữ liệu dù phía publisher không ném exception. Ngược lại, message đã vào queue vẫn có thể chưa được consumer xử lý.
+An e-commerce application publishes events to an exchange, while RabbitMQ decides which queues receive them based on **exchange type**, **binding**, and **routing key**. A small typo in a key can prevent downstream services from receiving data even though the publisher throws no exception. Conversely, a message entering a queue still might not be processed by a consumer.
 
-Ví dụ hệ thống có ba luồng:
+For example, a system has three flows:
 
-- `orders.created` cần được gửi đến queue chuyên xử lý đơn hàng mới.
-- `orders.eu.created` cần được phân phối theo chủ đề khu vực bằng topic exchange.
-- Sự kiện thay đổi cấu hình cần đến **mọi queue subscriber** được bind vào fanout exchange.
+- `orders.created` must go to a queue dedicated to processing new orders.
+- `orders.eu.created` must be distributed regionally using a topic exchange.
+- Configuration change events must reach **every subscriber queue** bound to a fanout exchange.
 
-Bài này hướng dẫn kiểm thử các bất biến đó với RabbitMQ chạy trong Testcontainers; dùng `RabbitTemplate` để publish và nhận trực tiếp từ queue, không cần tạo consumer nghiệp vụ cho test routing.
+This lesson guides testing those invariants with RabbitMQ running in Testcontainers, using `RabbitTemplate` to publish and receive directly from queues without needing business consumers for routing tests.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Thiết kế ma trận test dương/âm cho `direct`, `topic`, `fanout`.
-2. Phân biệt **message đã được broker chấp nhận** với **message thực sự được route vào ít nhất một queue**.
-3. Bật `mandatory`, publisher returns và correlated publisher confirms để kiểm thử `NO_ROUTE`.
-4. Tạo topology tách biệt và viết integration test Java dùng JUnit 5, Spring Boot, Testcontainers, AssertJ.
-5. Tránh flaky test do `Thread.sleep`, queue còn message cũ, nhiều consumer cạnh tranh và chia sẻ callback.
-6. Mở rộng bộ test sang routing sai, topology thiếu, dead-letter và consumer acknowledgement.
+1. Design a positive/negative test matrix for `direct`, `topic`, and `fanout`.
+2. Distinguish **a message accepted by the broker** from **a message actually routed to at least one queue**.
+3. Enable `mandatory`, publisher returns, and correlated publisher confirms to test `NO_ROUTE`.
+4. Build isolated topologies and write Java integration tests using JUnit 5, Spring Boot, Testcontainers, and AssertJ.
+5. Avoid flaky tests caused by `Thread.sleep`, leftover messages in queues, competing consumers, and shared callbacks.
+6. Expand the test suite to bad routing, missing topology, dead-lettering, and consumer acknowledgements.
 
-## 2. Những quy tắc định tuyến phải kiểm chứng
+## 2. Routing Rules to Verify
 
-RabbitMQ nhận `basic.publish(exchange, routingKey, body)`, rồi exchange route tới các queue khớp binding của chính exchange đó.
+RabbitMQ receives `basic.publish(exchange, routingKey, body)`, then the exchange routes to queues whose bindings on that exchange match.
 
-| Exchange type | Tiêu chí route | Ví dụ binding | Routing key | Kỳ vọng |
+| Exchange type | Routing criterion | Example binding | Routing key | Expectation |
 | --- | --- | --- | --- | --- |
-| `direct` | Routing key **bằng chính xác** binding key | `orders.created` | `orders.created` | Khớp |
-| `direct` | So sánh chính xác | `orders.created` | `orders.cancelled` | Không khớp |
-| `topic` | `*` khớp **đúng một** từ phân cách bởi dấu chấm | `orders.*` | `orders.created` | Khớp |
-| `topic` | `*` không khớp hai từ | `orders.*` | `orders.eu.created` | Không khớp |
-| `topic` | `#` khớp **không hoặc nhiều** từ | `orders.#` | `orders.eu.created` | Khớp |
-| `topic` | `#` khớp cả chuỗi không có phần đuôi | `orders.#` | `orders` | Khớp |
-| `fanout` | Bỏ qua routing key | Binding queue vào exchange | `any.key` | Mọi queue đã bind đều nhận bản sao |
+| `direct` | Routing key **equals** binding key | `orders.created` | `orders.created` | Match |
+| `direct` | Exact comparison | `orders.created` | `orders.cancelled` | No match |
+| `topic` | `*` matches **exactly one** dot-separated word | `orders.*` | `orders.created` | Match |
+| `topic` | `*` does not match two words | `orders.*` | `orders.eu.created` | No match |
+| `topic` | `#` matches **zero or more** words | `orders.#` | `orders.eu.created` | Match |
+| `topic` | `#` matches even without trailing segments | `orders.#` | `orders` | Match |
+| `fanout` | Ignores routing key | Bind queue to exchange | `any.key` | Every bound queue receives a copy |
 
-**Lưu ý về topic:** Dấu `.` chia routing key thành các từ. `orders.*` khác `orders.#`; topic wildcard nằm trong **binding key**, không phải regex. `orders.*` không khớp `orders.eu.created`.
+**Note on topic:** `.` splits a routing key into words. `orders.*` differs from `orders.#`; topic wildcards live in the **binding key**, not regexes. `orders.*` does not match `orders.eu.created`.
 
-**Lưu ý về fanout:** Mỗi queue được bind vào exchange nhận **một bản sao** của message cho mỗi publish phù hợp. Nếu có ba consumer cùng đọc **một queue**, đó là competing consumers, không đồng nghĩa fanout đến ba queue. Nếu hai binding cùng dẫn tới một queue, RabbitMQ tránh nhân đôi delivery tới cùng queue cho cùng lần publish.
+**Note on fanout:** each queue bound to the exchange receives **one copy** of the message per matching publish. If three consumers read from **one queue**, they are competing consumers, not fanout to three queues. If two bindings lead to the same queue, RabbitMQ avoids duplicating delivery to that same queue for a single publish.
 
 ```mermaid
 flowchart LR
@@ -54,38 +54,38 @@ flowchart LR
     F --> F2[("subscriber B")]
 ```
 
-## 3. Ma trận test nên có
+## 3. Recommended Test Matrix
 
-Mỗi test cần **tên exchange, binding, key, queue và kết quả quan sát** rõ ràng. Tránh chỉ assert `convertAndSend` không ném lỗi.
+Every test needs a clear **exchange name, binding, key, queue, and observed outcome**. Avoid merely asserting `convertAndSend` throws no error.
 
-| Test case | Gửi tới | Kỳ vọng ở queue | Kỳ vọng publisher |
+| Test case | Send to | Queue expectation | Publisher expectation |
 | --- | --- | --- | --- |
-| D1: direct đúng key | `direct` + `orders.created` | Queue created có 1 message, queue cancelled rỗng | Có thể confirm ACK |
-| D2: direct khác key | `direct` + `orders.unknown` | Không queue nào nhận | Return `NO_ROUTE` nếu `mandatory=true` |
-| T1: topic một từ | `topic` + `orders.created` | Cả queue `orders.*` và `orders.#` nhận | Publish thành công |
-| T2: topic nhiều từ | `topic` + `orders.eu.created` | Queue `orders.#` nhận; queue `orders.*` không nhận | Publish thành công |
-| F1: fanout | `fanout` + `irrelevant.key` | Hai subscriber queues đều có cùng payload | Publish thành công |
-| R1: unroutable | Exchange tồn tại, không binding khớp | Không có message trong các queue | Publisher return, **confirm có thể vẫn ACK** |
-| R2: exchange không tồn tại | Publish vào tên exchange chưa khai báo | Không thể định tuyến | Lỗi channel; **không phải** `NO_ROUTE` thông thường |
+| D1: direct matching key | `direct` + `orders.created` | Created queue has 1 message, cancelled queue empty | May confirm ACK |
+| D2: direct different key | `direct` + `orders.unknown` | No queue receives it | Returns `NO_ROUTE` if `mandatory=true` |
+| T1: topic single word | `topic` + `orders.created` | Both `orders.*` and `orders.#` queues receive | Publish succeeds |
+| T2: topic multi-word | `topic` + `orders.eu.created` | `orders.#` queue receives; `orders.*` does not | Publish succeeds |
+| F1: fanout | `fanout` + `irrelevant.key` | Both subscriber queues have the same payload | Publish succeeds |
+| R1: unroutable | Exchange exists, no matching binding | No messages in queues | Publisher return, **confirm can still ACK** |
+| R2: non-existent exchange | Publish to undeclared exchange name | Cannot route | Channel error; **not** normal `NO_ROUTE` |
 
-R1 và R2 phải được phân biệt: **exchange có tồn tại nhưng không có đích** khác với **publish tới exchange không tồn tại**. Test R2 thường cần quan sát exception/shutdown channel bằng cơ chế thích hợp; không nên viết assert cứng “mọi lần gọi `convertAndSend` đều ném exception đồng bộ”.
+R1 and R2 must be distinguished: **an existing exchange with no matching destination** differs from **publishing to a non-existent exchange**. Test R2 usually needs to observe channel shutdown/exceptions via an appropriate mechanism; do not write a rigid assertion that "every `convertAndSend` call throws synchronously".
 
-## 4. Chọn mức kiểm thử phù hợp
+## 4. Choosing the Appropriate Testing Level
 
-| Loại test | Dùng để kiểm tra | Giới hạn |
+| Test type | Used to verify | Limitations |
 | --- | --- | --- |
-| Unit test mock `RabbitTemplate` | Service gọi đúng exchange/key, đặt headers đúng | Không chứng minh RabbitMQ đã route |
-| `TestRabbitTemplate` của Spring AMQP | Gọi listener in-process, mô phỏng một số tương tác không cần broker | Chỉ hỗ trợ routing theo **tên queue**, không mô phỏng đầy đủ direct/topic/fanout |
-| Integration test với RabbitMQ thật | Exchange, binding, wildcard, fanout, `mandatory` return và broker confirm | Cần Docker/Testcontainers hoặc broker test riêng |
-| End-to-end test | Producer, broker, consumer, database, ACK/DLQ xuyên service | Chậm hơn; cần dữ liệu và môi trường cô lập |
+| Unit test mocking `RabbitTemplate` | Service calls the right exchange/key, sets headers properly | Does not prove RabbitMQ routed it |
+| Spring AMQP's `TestRabbitTemplate` | Invokes listeners in-process, simulates some brokerless interactions | Supports routing only by **queue name**, does not fully simulate direct/topic/fanout |
+| Integration test with real RabbitMQ | Exchanges, bindings, wildcards, fanout, `mandatory` returns, and broker confirms | Requires Docker/Testcontainers or a dedicated test broker |
+| End-to-end test | Producer, broker, consumer, database, ACK/DLQ across services | Slower; requires isolated data and environments |
 
-Bài này chọn **integration test với RabbitMQ thật**. Một unit test mock template có thể qua dù key bị sai; broker thật mới chứng minh routing. Spring AMQP `TestRabbitTemplate` hữu ích để test listener behavior, nhưng không nên dùng nó làm bằng chứng exchange loại `topic` định tuyến đúng.
+This lesson chooses **integration tests with a real RabbitMQ broker**. A unit test mocking the template can pass even with the wrong key; only a real broker proves routing. Spring AMQP's `TestRabbitTemplate` is useful for testing listener behavior, but should not be used as proof that a `topic` exchange routes properly.
 
-## 5. Chuẩn bị Spring Boot 3.5, JUnit 5 và Testcontainers
+## 5. Preparing Spring Boot 3.5, JUnit 5, and Testcontainers
 
-Ví dụ đầy đủ bên dưới dùng **Spring Boot 3.5**, Java 17+, Testcontainers 1.x (nhóm dependency và package tương ứng), JUnit Jupiter và AssertJ.
+The full example below uses **Spring Boot 3.5**, Java 17+, Testcontainers 1.x (matching dependency group and packages), JUnit Jupiter, and AssertJ.
 
-Trong `build.gradle`, với plugin Spring Boot và dependency-management đã có sẵn:
+In `build.gradle`, assuming the Spring Boot and dependency-management plugins are already applied:
 
 ```groovy
 dependencies {
@@ -102,25 +102,25 @@ tasks.named('test') {
 }
 ```
 
-- `spring-boot-starter-amqp` cung cấp Spring AMQP/Spring Rabbit cho Boot 3.5.
-- `spring-boot-testcontainers` hỗ trợ `@ServiceConnection` lấy host/port/credentials từ RabbitMQContainer.
-- `junit-jupiter` hỗ trợ quản lý vòng đời container với `@Testcontainers` / `@Container`.
-- `rabbitmq` cung cấp `org.testcontainers.containers.RabbitMQContainer` trong **Testcontainers 1.x**.
+- `spring-boot-starter-amqp` provides Spring AMQP/Spring Rabbit for Boot 3.5.
+- `spring-boot-testcontainers` supports `@ServiceConnection` to obtain host/port/credentials from `RabbitMQContainer`.
+- `junit-jupiter` manages container lifecycle via `@Testcontainers` / `@Container`.
+- `rabbitmq` provides `org.testcontainers.containers.RabbitMQContainer` in **Testcontainers 1.x**.
 
-**Không trộn API Testcontainers 1.x và 2.x.** Các phiên bản Testcontainers 2.x đã tách module/tên package; nếu dự án dùng Boot 4.x và Testcontainers 2.x, cần điều chỉnh dependency và import cho đúng BOM hiện tại. Tại Boot 4.2+ dependency Spring AMQP RabbitMQ AMQP 0-9-1 cũng chuyển thành `spring-boot-starter-rabbitmq`; hãy chọn đúng starter theo phiên bản dự án.
+**Do not mix Testcontainers 1.x and 2.x APIs.** Testcontainers 2.x changed module names/packages; if your project uses Boot 4.x and Testcontainers 2.x, adjust dependencies and imports to match the active BOM. In Boot 4.2+, the RabbitMQ AMQP 0-9-1 starter also became `spring-boot-starter-rabbitmq`; pick the exact starter for your project version.
 
-Cần Docker Engine/Container runtime tương thích đang chạy. Không hardcode `localhost:5672` trong test: Testcontainers gán cổng ngẫu nhiên và `@ServiceConnection` cung cấp endpoint thực.
+A running Docker Engine/compatible container runtime is required. Do not hardcode `localhost:5672` in tests: Testcontainers assigns a random port and `@ServiceConnection` supplies the real endpoint.
 
-## 6. Lớp integration test tự chứa
+## 6. Self-Contained Integration Test Class
 
-Đoạn code sau là một lớp `RoutingIntegrationTest.java` hoàn chỉnh cho các quy tắc đang học. Nó tạo:
+The code below is a complete `RoutingIntegrationTest.java` class for the rules being studied. It creates:
 
-- **Ba exchange:** `DirectExchange`, `TopicExchange`, `FanoutExchange`.
-- **Sáu queue tách biệt:** hai queue cho mỗi exchange type.
-- **Sáu binding:** đủ để kiểm tra cả trường hợp khớp và không khớp.
-- **Bốn phương thức test:** direct, topic, fanout, unroutable với confirm/return.
+- **Three exchanges:** `DirectExchange`, `TopicExchange`, `FanoutExchange`.
+- **Six isolated queues:** two queues per exchange type.
+- **Six bindings:** enough to verify both matching and non-matching cases.
+- **Four test methods:** direct, topic, fanout, and unroutable with confirm/return.
 
-Không có `@RabbitListener` trong lớp này, vì test cần đọc queue để xem chính xác broker đã route gì. Nếu có listener nghiệp vụ cùng consume một trong các queue test, message có thể bị lấy đi trước assertion.
+There is no `@RabbitListener` in this class because the test must read queues to inspect what the broker actually routed. If a business listener consumes one of the test queues simultaneously, messages may be taken before assertions run.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -237,7 +237,7 @@ class RoutingIntegrationTest {
 
     @BeforeEach
     void purgeTestQueues() {
-        // Mỗi test bắt đầu với các queue trống.
+        // Every test starts with empty queues.
         for (String queue : List.of(
                 DIRECT_CREATED, DIRECT_CANCELLED,
                 TOPIC_ONE_WORD, TOPIC_ANY_DEPTH,
@@ -247,12 +247,12 @@ class RoutingIntegrationTest {
     }
 
     private Object receive(String queue) {
-        // Bounded wait: test không phụ thuộc Thread.sleep.
+        // Bounded wait: test does not rely on Thread.sleep.
         return rabbitTemplate.receiveAndConvert(queue, 3_000L);
     }
 
     private Object receiveShort(String queue) {
-        // Kiểm tra âm: chờ ngắn để chứng minh không có delivery.
+        // Negative check: short wait to verify no delivery arrived.
         return rabbitTemplate.receiveAndConvert(queue, 250L);
     }
 
@@ -272,11 +272,11 @@ class RoutingIntegrationTest {
         rabbitTemplate.convertAndSend(
                 TOPIC_EXCHANGE, "orders.eu.created", "t-deep");
 
-        // orders.* chỉ nhận key với đúng một từ sau "orders".
+        // orders.* only receives keys with exactly one word after "orders".
         assertThat(receive(TOPIC_ONE_WORD)).isEqualTo("t-flat");
         assertThat(receiveShort(TOPIC_ONE_WORD)).isNull();
 
-        // orders.# nhận cả key một từ lẫn key nhiều từ.
+        // orders.# receives both one-word and multi-word keys.
         assertThat(receive(TOPIC_ANY_DEPTH)).isEqualTo("t-flat");
         assertThat(receive(TOPIC_ANY_DEPTH)).isEqualTo("t-deep");
     }
@@ -302,11 +302,11 @@ class RoutingIntegrationTest {
                 DIRECT_EXCHANGE, "orders.unknown",
                 payload, correlation);
 
-        // Broker đã xử lý publish; không chứng minh đã route vào queue.
+        // Broker processed publish; does not prove it routed to a queue.
         assertThat(correlation.getFuture()
                 .get(5, TimeUnit.SECONDS).isAck()).isTrue();
 
-        // Return được gắn vào CorrelationData trước confirm future hoàn tất.
+        // Return is attached to CorrelationData before confirm future completes.
         ReturnedMessage returned = correlation.getReturned();
 
         assertThat(returned).isNotNull();
@@ -326,23 +326,23 @@ class RoutingIntegrationTest {
 }
 ```
 
-### Giải thích những chi tiết quyết định tính đúng của test
+### Explaining Key Details Determining Test Correctness
 
-**`@ServiceConnection`:** Spring Boot đọc `RabbitConnectionDetails` từ `RabbitMQContainer`. Test không phải tự nối host/cổng và tránh nhầm cổng ngẫu nhiên của Docker với `5672` trên máy chạy CI.
+**`@ServiceConnection`:** Spring Boot reads `RabbitConnectionDetails` from `RabbitMQContainer`. Tests do not manually wire host/port and avoid confusing Docker's random port with `5672` on CI machines.
 
-**`Declarables`:** Spring AMQP `RabbitAdmin` tự khai báo exchange/queue/binding khi connection được thiết lập, nếu auto-declaration đang bật và tài khoản đủ quyền. Các queue test đều không durable vì test broker là môi trường tạm; đó không phải khuyến nghị dùng queue non-durable cho nghiệp vụ production.
+**`Declarables`:** Spring AMQP's `RabbitAdmin` automatically declares exchange/queue/binding beans once a connection is established, if auto-declaration is enabled and the account has sufficient permissions. The test queues are non-durable because the test broker is ephemeral; that is not a recommendation to use non-durable queues for production workloads.
 
-**`purgeQueue`:** Đảm bảo các test không nhìn thấy message còn sót lại từ lần thử trước. Chỉ purge queue **của bài test trên broker cô lập**; không purge queue đang phục vụ ứng dụng thật.
+**`purgeQueue`:** Ensures tests do not see leftover messages from previous runs. Purge only **test queues on an isolated broker**; never purge queues serving real applications.
 
-**`receiveAndConvert(queue, timeout)`:** Đây là thao tác pull nhận một message và dùng converter. Nó lấy/ack delivery tương ứng, vì vậy không thể dùng lần đọc này để kiểm tra lại cùng message lần hai. Chờ tối đa vài giây khi mong nhận dữ liệu, và chờ ngắn khi mong queue rỗng để giới hạn thời gian chạy.
+**`receiveAndConvert(queue, timeout)`:** A pull operation that fetches one message and runs the converter. It fetches/ACKs that delivery, so the same read cannot be used to inspect the same message twice. Wait up to a few seconds when expecting data, and use a short wait when expecting an empty queue to bound test runtime.
 
-**Correlated confirm + return:** `CorrelationData.getFuture()` chờ broker confirm, còn `CorrelationData.getReturned()` chứa `ReturnedMessage` khi message không route được. Ở Spring AMQP 3.x, getter thực tế là `getReturned()`; một số trang hướng dẫn cũ có đoạn viết `getReturn()` nhưng cần ưu tiên Java API của phiên bản đang sử dụng.
+**Correlated confirm + return:** `CorrelationData.getFuture()` awaits the broker confirm, while `CorrelationData.getReturned()` holds the `ReturnedMessage` when unroutable. In Spring AMQP 3.x, the actual getter is `getReturned()`; some older guides show `getReturn()`, so check the Java API of the version you use.
 
-## 7. Đọc kết quả của bốn test
+## 7. Interpreting Results of the Four Tests
 
-### 7.1. Direct: khớp chính xác
+### 7.1. Direct: Exact Match
 
-Binding trong cấu hình:
+Bindings in the configuration:
 
 ```text
 it.routing.direct
@@ -350,14 +350,14 @@ it.routing.direct
    └── "orders.cancelled" -> it.direct.cancelled
 ```
 
-Gửi một message với `orders.created`. Test phải chứng minh đồng thời:
+Send a message with `orders.created`. The test must prove simultaneously:
 
-- `it.direct.created` nhận đúng payload `d-created`.
-- `it.direct.cancelled` **không** nhận payload.
+- `it.direct.created` receives the exact payload `d-created`.
+- `it.direct.cancelled` does **not** receive the payload.
 
-Nếu chỉ kiểm tra queue created nhận message, một binding không mong muốn tới queue cancelled có thể không bị phát hiện.
+If you only check that the created queue received the message, an unintended binding to the cancelled queue would go undetected.
 
-### 7.2. Topic: wildcard thực sự hoạt động
+### 7.2. Topic: Wildcards Actually Work
 
 ```text
 it.routing.topic
@@ -365,19 +365,19 @@ it.routing.topic
    └── binding "orders.#" -> it.topic.any-depth
 
 key="orders.created":
-   one-word = nhận
-   any-depth = nhận
+   one-word = receives
+   any-depth = receives
 
 key="orders.eu.created":
-   one-word = không nhận
-   any-depth = nhận
+   one-word = does not receive
+   any-depth = receives
 ```
 
-Test này vừa kiểm tra **positive routing** vừa kiểm tra **negative routing**. Việc queue any-depth nhận hai message khác nhau chứng minh `#` nhận được nhiều cấp từ. Thứ tự trong ví dụ dựa trên hai publish tuần tự từ cùng publisher/channel và cùng queue; nếu bài test sinh nhiều producer đồng thời, nên đối chiếu tập ID payload thay vì khẳng định thứ tự toàn cục.
+This test checks both **positive routing** and **negative routing**. Receiving two distinct messages in `any-depth` proves `#` matches multiple word levels. Ordering in the example relies on two sequential publishes from the same publisher/channel to the same queue; if a test spawns multiple concurrent producers, compare the set of payload IDs instead of asserting global ordering.
 
-Nên bổ sung thử `orders` (không có dấu chấm) trong bài mở rộng: nó phải khớp `orders.#` nhưng không khớp `orders.*`. Chú ý không dùng key với chuỗi rỗng, dấu chấm liên tiếp hoặc giới hạn độ dài khác chuẩn nếu chưa có chủ ý test hành vi edge case.
+In extended exercises, also test `orders` (without dots): it must match `orders.#` but not `orders.*`. Avoid keys with empty segments, consecutive dots, or unusual lengths unless intentionally testing edge cases.
 
-### 7.3. Fanout: bỏ qua routing key
+### 7.3. Fanout: Ignores Routing Key
 
 ```text
 it.routing.fanout
@@ -389,38 +389,38 @@ publish routingKey="ignored.key", payload="broadcast"
    -> queue B: "broadcast"
 ```
 
-Binding fanout không có pattern. Test phải kiểm tra **cả hai queue**, vì một binding bị thiếu vẫn có thể khiến một queue khác nhận thành công và làm test một chiều “có message” báo xanh.
+Fanout bindings have no patterns. The test must check **both queues**, because a missing binding could still let the other queue succeed and turn a one-sided "message arrived" test green.
 
-Bộ kiểm thử này xác minh RabbitMQ fanout **theo queue**, không chứng minh từng consumer đã xử lý. Để kiểm tra hành vi listener, cần test riêng consumer acknowledgement, retry, idempotency và hiệu ứng DB.
+This suite verifies RabbitMQ fanout **per queue**, not that each consumer processed it. To test listener behavior, separate tests for consumer acknowledgement, retry, idempotency, and DB effects are required.
 
-### 7.4. Unroutable: publisher confirm vẫn có thể ACK
+### 7.4. Unroutable: Publisher Confirm Can Still ACK
 
-Ở bài test thứ tư, exchange `it.routing.direct` **đang tồn tại**, nhưng không có binding nào với key `orders.unknown`. Vì vậy:
+In the fourth test, `it.routing.direct` **exists**, but there is no binding for key `orders.unknown`. Therefore:
 
 ```mermaid
 sequenceDiagram
     participant P as RabbitTemplate
     participant E as Direct exchange
-    participant Q as Các queue
+    participant Q as Queues
     P->>E: basic.publish(orders.unknown, mandatory=true)
-    Note over E,Q: Không binding nào khớp
+    Note over E,Q: No matching binding
     E-->>P: basic.return (312 NO_ROUTE)
     E-->>P: basic.ack (publisher confirm)
-    Note over P: confirm ACK = broker đã xử lý publish
-    Note over P: return = không queue nào nhận message
+    Note over P: confirm ACK = broker processed publish
+    Note over P: return = no queue received the message
 ```
 
-Hai tín hiệu này không mâu thuẫn:
+These two signals do not contradict each other:
 
-- **Publisher confirm ACK:** broker đã xử lý lần publish theo bảo đảm của nó.
-- **Publisher return `NO_ROUTE`:** exchange không tìm thấy queue đích phù hợp và `mandatory=true` yêu cầu trả message về client.
-- **Consumer ACK:** chỉ có khi consumer thực sự nhận và xác nhận message; tình huống này không có delivery tới consumer nào.
+- **Publisher confirm ACK:** the broker processed the publish according to its guarantees.
+- **Publisher return `NO_ROUTE`:** the exchange found no matching target queue and `mandatory=true` requested returning the message to the client.
+- **Consumer ACK:** only exists when a consumer actually receives and acknowledges a message; here no delivery went to any consumer.
 
-Nếu ứng dụng không bật `mandatory`, message không route được thường bị broker **bỏ** (trừ khi alternate-exchange/policy xử lý theo cách khác), trong khi producer vẫn có thể nhận confirm ACK. Vì thế test “publish không ném lỗi” không đủ để khẳng định đã giao message tới queue.
+If the application does not enable `mandatory`, unroutable messages are typically **dropped** by the broker (unless handled by an alternate exchange/policy), while the producer may still receive confirm ACK. Hence a test that "publish throws no error" is insufficient to affirm delivery to a queue.
 
-## 8. Điều kiện bắt buộc để nhận publisher return
+## 8. Mandatory Conditions to Receive Publisher Returns
 
-Ba cấu hình sau cùng tham gia:
+These three settings work together:
 
 ```yaml
 spring:
@@ -431,13 +431,13 @@ spring:
       mandatory: true
 ```
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 | --- | --- |
-| `publisher-confirm-type: correlated` | Bật publisher confirms, cho phép ghép confirm với `CorrelationData` cụ thể |
-| `publisher-returns: true` | Cho phép connection factory xử lý `basic.return` |
-| `template.mandatory: true` | Yêu cầu broker trả message không định tuyến được thay vì âm thầm bỏ |
+| `publisher-confirm-type: correlated` | Enables publisher confirms, allowing correlation with specific `CorrelationData` |
+| `publisher-returns: true` | Allows the connection factory to handle `basic.return` |
+| `template.mandatory: true` | Instructs the broker to return unroutable messages instead of silently dropping them |
 
-Nếu cần callback tập trung thay vì `CorrelationData.getReturned()`, có thể đăng ký **một** callback:
+If a centralized callback is preferred over `CorrelationData.getReturned()`, you can register **one** callback:
 
 ```java
 rabbitTemplate.setReturnsCallback(returned -> {
@@ -451,66 +451,66 @@ rabbitTemplate.setReturnsCallback(returned -> {
 });
 ```
 
-Chỉ được có **một `ReturnsCallback` trên một `RabbitTemplate`**. Trong test suite nhiều lớp chạy song song, việc thay callback trên template chia sẻ có thể gây race và ghi đè callback của thành phần khác. Sử dụng `CorrelationData` riêng cho từng publish giúp assertion gắn trực tiếp với lần gửi và tránh chờ callback toàn cục bằng `Thread.sleep`.
+Only **one `ReturnsCallback` is supported per `RabbitTemplate`**. In multi-class test suites running in parallel, replacing the callback on a shared template can cause races and overwrite another component's callback. Using dedicated `CorrelationData` per publish ties assertions directly to that send and avoids waiting on a global callback with `Thread.sleep`.
 
-**Quan trọng:** Publisher return được gửi khi message **không có bất kỳ queue nào** đích. Nếu fanout exchange có ba binding nhưng bị thiếu **một** trong số đó, publisher vẫn thấy message routable tới hai queue còn lại và thường **không có `NO_ROUTE`**. Để chứng minh tất cả subscriber đều được cấu hình, phải kiểm tra cả topology lẫn từng queue, như test fanout phía trên.
+**Important:** A publisher return is sent when a message has **no target queue at all**. If a fanout exchange expects three bindings and **one** is missing, the publisher still sees the message as routable to the remaining two queues and normally gets **no `NO_ROUTE`**. To prove all subscribers are configured, verify both topology and each individual queue, as in the fanout test above.
 
-## 9. Exchange không tồn tại không giống `NO_ROUTE`
+## 9. Non-Existent Exchange Is Different from `NO_ROUTE`
 
-Trường hợp `orders.unknown` với exchange **tồn tại** trả `NO_ROUTE` khi `mandatory=true`. Nếu tên exchange bị sai (chẳng hạn gửi vào `it.routing.dirrect` chưa khai báo), broker sẽ xử lý lỗi AMQP `NOT_FOUND` và đóng **channel**; không gửi `basic.return` kiểu `NO_ROUTE`.
+The `orders.unknown` case on an **existing** exchange returns `NO_ROUTE` when `mandatory=true`. If the exchange name is misspelled (e.g., publishing to undeclared `it.routing.dirrect`), the broker treats it as an AMQP `NOT_FOUND` error and closes the **channel**; it does not send a `NO_ROUTE` `basic.return`.
 
-Tình huống này có thể biểu hiện qua:
+This can manifest through:
 
-- Log lỗi protocol của client và Spring AMQP.
-- Callback `ChannelListener.onShutDown` hoặc shutdown signal có reply code phù hợp.
-- Publisher confirm `nack`/future lỗi do framework khi channel đóng, tùy thời điểm và phiên bản.
-- Exception gửi qua `RabbitTemplate` có thể được phát hiện ở lần thao tác sau hoặc tùy cấu hình transaction; không suy ra luôn ném ngay tại lệnh `convertAndSend`.
+- Client and Spring AMQP protocol error logs.
+- `ChannelListener.onShutDown` callback or a shutdown signal with the matching reply code.
+- Publisher confirm `nack`/failed future synthesized by the framework on channel close, depending on timing and version.
+- Exceptions sent through `RabbitTemplate` may surface on a later operation or depend on transaction settings; do not assume `convertAndSend` always throws synchronously on the spot.
 
-**Không viết test yếu kiểu:**
+**Do not write weak tests like:**
 
 ```java
-// Không đủ chắc chắn cho publish bất đồng bộ:
+// Insufficient certainty for asynchronous publishing:
 assertThatCode(() ->
         rabbitTemplate.convertAndSend(
-                "exchange-khong-ton-tai", "key", "payload")
+                "non-existent-exchange", "key", "payload")
 ).doesNotThrowAnyException();
 ```
 
-Điều này chỉ chứng minh thread gọi chưa thấy exception đồng bộ. Muốn kiểm thử exchange không tồn tại, tạo test chuyên biệt với quan sát shutdown/error phù hợp, container/correlation riêng và timeout có giới hạn. Không trộn test này vào bốn test cơ bản vì channel closure có thể ảnh hưởng những publish khác cùng lúc.
+That only proves the calling thread did not see a synchronous exception. To test a missing exchange, create a dedicated test observing shutdown/errors appropriately, with its own container/correlation and bounded timeout. Do not mix this test into the four basic tests because channel closure can disrupt concurrent publishes.
 
-## 10. Làm test ổn định: cô lập, thời gian chờ và làm sạch dữ liệu
+## 10. Stabilizing Tests: Isolation, Timeouts, and Cleanup
 
-Những lỗi phổ biến khi viết RabbitMQ integration test:
+Common mistakes when writing RabbitMQ integration tests:
 
-| Triệu chứng | Nguyên nhân thường gặp | Khắc phục |
+| Symptom | Common cause | Fix |
 | --- | --- | --- |
-| Test xanh ở máy cá nhân nhưng đỏ trong CI | Dùng `localhost:5672` thay vì mapped port từ Testcontainers | `@ServiceConnection` hoặc `@DynamicPropertySource` |
-| Đôi khi queue có message ngoài dự kiến | Test trước để sót dữ liệu, dùng chung broker/queue | Queue có namespace riêng; purge trên broker test |
-| Queue không có message dù publish đúng | Consumer khác đã nhận mất | Tránh listener cạnh tranh trong test routing |
-| Assertion chạy trước khi broker kịp xử lý | Dùng `receiveAndConvert` không chờ hoặc callback chưa đến | Bounded receive và future có timeout |
-| Test chạy chậm vô hạn | Chờ callback vô hạn, dùng `Thread.sleep` không giới hạn | `get(timeout)`, bounded receive, cleanup |
-| Test topic báo nhận sai lượng | Trộn `*` với `#` hoặc binding dư | Liệt kê routing matrix dương và âm |
-| Fanout nhận ở một queue nhưng thiếu queue khác | Binding bị thiếu | Assert từng queue subscriber |
-| Không thấy return dù không có binding | Chưa bật mandatory/returns, hoặc có alternate-exchange | Kiểm tra ba cờ và topology |
-| Return xuất hiện nhưng confirm vẫn ACK | Hành vi đúng của broker khi không có route | Diễn giải riêng hai sự kiện |
-| Test dữ liệu riêng lẻ bị lỗi khi chạy parallel | Cùng queue name/callback hoặc broker dùng chung | Namespace riêng, isolation hoặc tắt parallel cho nhóm test |
+| Passes locally, fails in CI | Used `localhost:5672` instead of Testcontainers mapped port | `@ServiceConnection` or `@DynamicPropertySource` |
+| Queue occasionally holds unexpected messages | Previous test left data, shared broker/queue | Namespaced queues; purge on test broker |
+| Queue empty despite valid publish | Another consumer stole it | Avoid competing listeners in routing tests |
+| Assertion runs before broker processes | Unbounded/zero-wait `receiveAndConvert` or callback not yet arrived | Bounded receive and futures with timeouts |
+| Test hangs indefinitely | Unbounded callback wait, unbounded `Thread.sleep` | `get(timeout)`, bounded receive, cleanup |
+| Topic test reports wrong counts | Mixed `*` and `#` or extra bindings | Enumerate positive and negative routing matrix |
+| Fanout hits one queue but misses another | Missing binding | Assert every subscriber queue |
+| No return despite missing binding | `mandatory`/returns disabled, or alternate-exchange exists | Check all three flags and topology |
+| Return arrives yet confirm still ACKs | Expected broker behavior when unroutable | Interpret both signals separately |
+| Individually passing tests fail in parallel | Shared queue names/callbacks or shared broker | Dedicated namespaces, isolation, or disable parallelism for the group |
 
-Các kỹ thuật nên dùng:
+Recommended techniques:
 
-- **Namespace riêng:** Đặt tên `it.routing.*` hoặc thêm hậu tố chạy test để tránh trùng tài nguyên production.
-- **Queue sạch:** Tạo queue mới hoặc purge giữa các test. Chỉ purge khi chắc chắn đó là **test queue cô lập**.
-- **Không chia sẻ state tùy tiện:** Nếu chạy test song song với cùng `RabbitTemplate` hoặc cùng queue, phải quản lý queue/callback/correlation riêng.
-- **Bắt đầu sau khi topology đã được khai báo:** `RabbitAdmin` tự khai báo bean `Declarables` khi kết nối; nếu topology do hệ thống khác quản lý, phải chờ khai báo hoàn tất trước khi publish.
-- **Timeout có giới hạn:** Chọn thời gian chờ đủ cho CI chậm, nhưng không che lỗi mãi. Ghi log correlation ID để phân biệt lần publish.
-- **Không test routing qua log consumer đơn thuần:** Consumer có thể nhận message rồi ném lỗi, requeue hoặc ACK, làm log khó đại diện chính xác routing.
+- **Dedicated namespaces:** Name resources `it.routing.*` or add a run suffix to avoid colliding with production resources.
+- **Clean queues:** Create fresh queues or purge between tests. Only purge when certain it is an **isolated test queue**.
+- **Avoid arbitrary shared state:** If running tests in parallel with the same `RabbitTemplate` or queue, isolate queues/callbacks/correlations.
+- **Start after topology is declared:** `RabbitAdmin` auto-declares `Declarables` beans on connect; if another system manages topology, wait for declaration to complete before publishing.
+- **Bounded timeouts:** Choose wait durations long enough for slow CI, without hiding failures forever. Log correlation IDs to distinguish publishes.
+- **Do not test routing purely via consumer logs:** A consumer can receive a message and throw, requeue, or ACK, making logs an inaccurate proxy for routing.
 
-Cũng không nên cố gắng đo thời gian nhận message tới từng millisecond trong integration test. Nếu mục tiêu là độ trễ hoặc throughput, đó là benchmark/load test với phương pháp đo riêng.
+Also do not try to measure message delivery timing down to the millisecond inside integration tests. If the goal is latency or throughput, that is a benchmark/load test with dedicated methodology.
 
-## 11. Thêm test âm và test thay đổi topology
+## 11. Adding Negative and Topology-Change Tests
 
-Bốn test cơ bản là điểm bắt đầu. Những phép thử tiếp theo sẽ phát hiện nhiều lỗi cấu hình thực tế hơn:
+The four basic tests are a starting point. The following checks catch more real-world configuration bugs:
 
-### 11.1. Topic `#` khớp zero-or-more
+### 11.1. Topic `#` Matches Zero-or-More
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -520,9 +520,9 @@ assertThat(receive(TOPIC_ANY_DEPTH)).isEqualTo("t-zero");
 assertThat(receiveShort(TOPIC_ONE_WORD)).isNull();
 ```
 
-Đoạn này là **một test mới**, cần đặt trong cùng class fixture và bắt đầu với queue sạch như `@BeforeEach`. Nó chứng minh `#` nhận cả **0 từ** sau `orders`; tránh nhầm `#` với “ít nhất một từ”.
+This snippet is **a new test**, placed in the same fixture class starting with clean queues via `@BeforeEach`. It proves `#` matches **0 words** after `orders`; avoid mistaking `#` for "at least one word".
 
-### 11.2. Fanout không phụ thuộc key
+### 11.2. Fanout Does Not Depend on Keys
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -532,35 +532,35 @@ assertThat(receive(FANOUT_A)).isEqualTo("f-empty-key");
 assertThat(receive(FANOUT_B)).isEqualTo("f-empty-key");
 ```
 
-Dùng routing key rỗng nhưng fanout vẫn phát vào hai queue đã bind. Với direct/topic, key rỗng có thể không khớp binding đang có.
+Even with an empty routing key, fanout delivers to both bound queues. With direct/topic, an empty key may not match existing bindings.
 
-### 11.3. Một queue nhận message dù nhiều binding cùng khớp
+### 11.3. A Queue Receives One Copy Even If Multiple Bindings Match
 
-Nếu một queue topic có hai binding `orders.*` và `orders.#` thì một lần publish `orders.created` không làm RabbitMQ đưa **hai bản copy** đến chính queue đó. Có thể tạo thêm binding vào queue trong một test cô lập rồi assert chỉ nhận một message.
+If a topic queue has two bindings `orders.*` and `orders.#`, a single publish to `orders.created` does not cause RabbitMQ to deliver **two copies** to that same queue. You can add an extra binding to the queue in an isolated test and assert only one message arrives.
 
-### 11.4. Test không route được với fanout rỗng
+### 11.4. Testing Unroutable on an Empty Fanout Exchange
 
-Tạo một fanout exchange không có binding nào (trên broker test), publish với `mandatory=true` và `CorrelationData` mới. Khi không có alternate exchange, kết quả mong đợi là return `NO_ROUTE` dù fanout bỏ qua routing key.
+Create a fanout exchange with no bindings (on a test broker) and publish with `mandatory=true` and a new `CorrelationData`. Without an alternate exchange, the expected result is a `NO_ROUTE` return even though fanout ignores routing keys.
 
-### 11.5. Test xóa binding có chủ đích
+### 11.5. Testing Intentional Binding Removal
 
-Trên broker test, tháo binding của một queue fanout rồi publish. Queue còn bind nhận được, queue đã tháo không nhận. Không nên kỳ vọng publisher return vì vẫn còn ít nhất một đích đến. Sau test, **khôi phục topology** hoặc dùng exchange/queue riêng để các test khác không bị ảnh hưởng.
+On a test broker, remove one fanout queue's binding and publish. The still-bound queue receives, while the unbound queue does not. Do not expect a publisher return since at least one destination remains. After the test, **restore topology** or use dedicated exchanges/queues so other tests are unaffected.
 
-### 11.6. Test header, TTL và dead-letter như các lớp riêng
+### 11.6. Testing Headers, TTL, and Dead-Lettering as Separate Layers
 
-Header `contentType`, JSON converter, TTL, dead-letter exchange (DLX), dead-letter routing key, quorum queue và delivery limit có cơ chế riêng. Không gộp mọi thử nghiệm vào một test routing; mỗi nhóm nên có bộ fixture và kỳ vọng riêng để khi đỏ dễ tìm nguyên nhân.
+`contentType` headers, JSON converters, TTL, dead-letter exchanges (DLX), dead-letter routing keys, quorum queues, and delivery limits each have their own mechanics. Do not cram every experiment into one routing test; each group should have its own fixture and expectations so failures are easy to diagnose.
 
-## 12. Cách chạy và đọc kết quả
+## 12. How to Run and Read Results
 
-Với Docker đang hoạt động và dự án dùng Gradle:
+With Docker running and a Gradle project:
 
 ```bash
 ./gradlew test --tests "*RoutingIntegrationTest"
 ```
 
-Trên Windows, có thể dùng `gradlew.bat`. Testcontainers sẽ kéo image RabbitMQ khi chưa có cache, khởi động broker tạm, tự cung cấp thông tin kết nối và dừng container sau khi test kết thúc.
+On Windows, use `gradlew.bat`. Testcontainers pulls the RabbitMQ image if uncached, starts the ephemeral broker, automatically injects connection details, and stops the container after tests finish.
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 RoutingIntegrationTest
@@ -570,64 +570,64 @@ RoutingIntegrationTest
   existingExchangeWithNoRouteIsReturnedEvenWhenConfirmed PASSED
 ```
 
-Dòng trên là **kết quả kỳ vọng khi triển khai ví dụ**, không phải log chạy test thực tế. Nếu Gradle dùng test runner hoặc plugin hiển thị tên khác, tập trung vào số phép kiểm thử và assertion.
+The lines above represent **expected output when implementing the example**, not an actual captured test log. If Gradle uses a test runner or plugin displaying different formatting, focus on the test count and assertions.
 
-Khi test thất bại, xác định loại lỗi:
+When tests fail, classify the error:
 
-1. **Container chưa chạy:** kiểm tra Docker runtime, Testcontainers logs và image.
-2. **Spring không kết nối được:** kiểm tra `@ServiceConnection`, RabbitConnectionDetails, auth/vhost và port mapping.
-3. **Exchange/queue/binding chưa tồn tại:** kiểm tra `Declarables`, `RabbitAdmin`, log `PRECONDITION_FAILED` hoặc `ACCESS_REFUSED`.
-4. **Message vào sai queue:** so sánh chính xác exchange type, routing key và binding key.
-5. **Return không đến:** kiểm tra `mandatory`, `publisher-returns`, `publisher-confirm-type`, alternate-exchange và sự tồn tại của queue đích.
-6. **Confirm không đến trong thời hạn:** xem kết nối, thread callback, timeout broker, channel closure và tình trạng container.
+1. **Container not running:** check Docker runtime, Testcontainers logs, and image.
+2. **Spring fails to connect:** check `@ServiceConnection`, `RabbitConnectionDetails`, auth/vhost, and port mapping.
+3. **Exchange/queue/binding missing:** check `Declarables`, `RabbitAdmin`, `PRECONDITION_FAILED`, or `ACCESS_REFUSED` logs.
+4. **Message routed to wrong queue:** compare exact exchange type, routing key, and binding key.
+5. **Return did not arrive:** check `mandatory`, `publisher-returns`, `publisher-confirm-type`, alternate-exchange, and destination queue existence.
+6. **Confirm timed out:** check connection, callback threads, broker timeout, channel closure, and container health.
 
-Không nên tăng timeout vô hạn để “sửa” test đỏ. Trước tiên xác minh topology và trạng thái broker; chỉ tăng timeout khi có bằng chứng CI thực sự chậm.
+Do not increase timeouts indefinitely to "fix" red tests. First verify topology and broker state; increase timeouts only with evidence that CI is genuinely slow.
 
-## 13. Các bảo đảm kiểm thử và giới hạn thực tế
+## 13. Test Guarantees and Practical Limits
 
-Một integration test routing xanh chứng minh message tới đúng queue **trong topology và điều kiện test**, nhưng chưa bảo đảm:
+A green routing integration test proves messages reach the right queues **under test topology and conditions**, yet does not guarantee:
 
-- Message không bị mất khi broker crash trước khi dữ liệu được lưu bền vững.
-- Consumer đã xử lý thành công và gửi `basic.ack`.
-- Retry và dead-letter hoạt động đúng khi listener ném exception.
-- Quorum queue duy trì tính sẵn sàng khi mất leader/node.
-- Hệ thống chạy nhiều publisher/consumer không có duplicate.
-- Tất cả instance production dùng đúng exchange/queue/binding như fixture.
+- Messages are not lost if the broker crashes before durable persistence.
+- Consumers processed successfully and sent `basic.ack`.
+- Retries and dead-lettering work properly when listeners throw exceptions.
+- Quorum queues maintain availability when losing a leader/node.
+- Multi-publisher/consumer systems are free of duplicates.
+- All production instances use the exact same exchanges/queues/bindings as the fixture.
 
-Để đạt độ tin cậy cao hơn, nối tiếp bằng các bài test **publisher confirms**, **consumer acknowledgements**, **retry/DLQ**, **quorum queue failover**, **idempotency** và giới hạn tải; trong mỗi bài, quan sát đúng tầng bảo đảm cần kiểm tra.
+For higher confidence, follow up with tests for **publisher confirms**, **consumer acknowledgements**, **retry/DLQ**, **quorum queue failover**, **idempotency**, and load limits; in each test, observe the exact guarantee layer under verification.
 
-## 14. Bài thực hành
+## 14. Hands-On Exercises
 
-1. **Direct sai key:** thay `orders.created` thành `orders.created.v2` và giải thích vì sao created queue rỗng; quan sát `NO_ROUTE` khi mandatory được bật.
-2. **Topic thêm vùng:** gửi `orders.apac.created` vào `orders.*` và `orders.#`; xác minh chỉ queue any-depth nhận.
-3. **Topic zero word:** gửi `orders` vào topic exchange; kiểm chứng `#` khớp zero-or-more.
-4. **Fanout thiếu binding:** xóa một binding trên broker test, gửi message và kiểm tra queue còn bind vẫn nhận; giải thích vì sao không có publisher return.
-5. **Return + confirm:** dùng một correlation ID cho publish không route được. Ghi hai giá trị `confirm.isAck()` và `returned.getReplyText()`; giải thích chúng thuộc hai bảo đảm khác nhau.
-6. **Mandatory off:** trên một template test riêng, tắt mandatory, publish key không khớp; xác minh không nhận return và không queue nào có message, dù broker có thể confirm ACK.
-7. **Unknown exchange:** tạo test chuyên biệt để quan sát channel-level `NOT_FOUND`, không nhầm với `NO_ROUTE`.
-8. **Parallel tests:** chạy hai test sử dụng cùng queue/callback để thấy rủi ro nhiễu, sau đó sửa bằng queue riêng và correlation ID riêng.
-9. **Test automation:** cho bộ integration test chạy trong CI có Docker runtime, so sánh với unit test mock template về phạm vi khẳng định.
+1. **Direct wrong key:** change `orders.created` to `orders.created.v2` and explain why the created queue stays empty; observe `NO_ROUTE` with mandatory enabled.
+2. **Topic extra segment:** send `orders.apac.created` to `orders.*` and `orders.#`; verify only the any-depth queue receives it.
+3. **Topic zero words:** send `orders` to the topic exchange; verify `#` matches zero or more words.
+4. **Fanout missing binding:** delete one binding on the test broker, send a message, and verify the remaining bound queue still receives; explain why no publisher return occurs.
+5. **Return + confirm:** use one correlation ID for an unroutable publish. Record both `confirm.isAck()` and `returned.getReplyText()`; explain why they belong to two different guarantees.
+6. **Mandatory off:** on a separate test template, turn mandatory off and publish an unmatched key; verify no return arrives and no queue receives the message, even though the broker may confirm ACK.
+7. **Unknown exchange:** create a dedicated test to observe channel-level `NOT_FOUND`, distinct from `NO_ROUTE`.
+8. **Parallel tests:** run two tests sharing the same queue/callback to observe interference risks, then fix with separate queues and correlation IDs.
+9. **Test automation:** run the integration suite in CI with a Docker runtime, comparing its scope of claims against unit tests mocking `RabbitTemplate`.
 
-**Tiêu chí đạt:** Người học có thể dự đoán queue nào nhận từng key trong ma trận; viết được ít nhất một test dương và một test âm cho mỗi exchange type; kiểm tra `NO_ROUTE` bằng return/correlation; giải thích vì sao confirm ACK không chứng minh message đã vào queue.
+**Passing criteria:** Learners can predict which queues receive each key in the matrix; write at least one positive and one negative test per exchange type; verify `NO_ROUTE` via returns/correlation; explain why confirm ACK does not prove a message entered a queue.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Một direct exchange bind `orders.created`. Vì sao key `orders.created.v2` không khớp?
-2. Với topic binding `orders.*`, key `orders.eu.created` được định tuyến không? Còn `orders.#`?
-3. Topic `#` có thể khớp 0 từ hay phải ít nhất 1 từ?
-4. Fanout exchange có dùng routing key để chọn queue không?
-5. Nếu hai consumer thuộc cùng một queue, fanout có tự giao một bản copy cho mỗi consumer không?
-6. Vì sao `TestRabbitTemplate` không thay thế được broker thật khi kiểm thử topic wildcard?
-7. `RabbitTemplate.convertAndSend` chạy không lỗi có chứng minh message đã vào queue chưa?
-8. Khi nào publisher return `NO_ROUTE` được gửi? Cần bật cấu hình gì?
-9. Vì sao `CorrelationData.getFuture().get(...).isAck()` có thể là `true` nhưng `getReturned()` vẫn có dữ liệu?
-10. Exchange không tồn tại khác exchange tồn tại nhưng không có binding ở mức protocol như thế nào?
-11. Tại sao fanout thiếu một queue vẫn có thể không tạo publisher return?
-12. Vì sao cần kiểm tra **queue không nên nhận** ngoài queue nên nhận?
-13. Dùng `Thread.sleep(500)` rồi kiểm tra queue có đáng tin cậy trong CI không? Hãy đề xuất thay thế.
-14. Nếu muốn test consumer retry, DLQ và idempotency, bốn test routing ở đây đã đủ chưa?
+1. A direct exchange binds `orders.created`. Why does `orders.created.v2` not match?
+2. With topic binding `orders.*`, is `orders.eu.created` routed? What about `orders.#`?
+3. Can topic `#` match 0 words, or does it require at least 1 word?
+4. Does a fanout exchange use the routing key to pick queues?
+5. If two consumers share one queue, does fanout automatically deliver a copy to each consumer?
+6. Why can't `TestRabbitTemplate` replace a real broker when testing topic wildcards?
+7. Does `RabbitTemplate.convertAndSend` succeeding without error prove a message entered a queue?
+8. When is a publisher return `NO_ROUTE` sent? Which settings must be enabled?
+9. Why can `CorrelationData.getFuture().get(...).isAck()` be `true` while `getReturned()` still holds a value?
+10. How does a non-existent exchange differ at the protocol level from an existing exchange with no bindings?
+11. Why can a fanout exchange missing one queue still produce no publisher return?
+12. Why should you check **queues that should not receive** in addition to queues that should?
+13. Is calling `Thread.sleep(500)` before checking a queue reliable in CI? Suggest an alternative.
+14. If you want to test consumer retries, DLQ, and idempotency, are the four routing tests here enough?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AMQP — Sending Messages, Publisher Returns](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html)
 - [Spring AMQP — AmqpTemplate: Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html)

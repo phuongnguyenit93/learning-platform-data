@@ -1,79 +1,79 @@
-# Cấu trúc JDBC URL và thuộc tính kết nối
+# JDBC URL Structure and Connection Properties
 
-## 1. JDBC URL nằm ở đâu trong kiến trúc kết nối?
+## 1. Where Does the JDBC URL Fit in Connection Architecture?
 
-**JDBC (Java Database Connectivity)** là API chuẩn của Java để truy cập cơ sở dữ liệu quan hệ. Khi ứng dụng cần chạy SQL, nó phải có một `java.sql.Connection`. JDBC driver do nhà cung cấp cơ sở dữ liệu hoặc bên thứ ba triển khai là thành phần hiểu giao thức kết nối thực tế.
+**JDBC (Java Database Connectivity)** is Java's standard API for accessing relational databases. When an application needs to execute SQL, it must obtain a `java.sql.Connection`. The JDBC driver implemented by the database vendor or a third party is the component that understands the actual wire protocol.
 
-Trong một ứng dụng Java, chuỗi **JDBC URL** thường trả lời những câu hỏi: dùng driver/giao thức nào, tìm máy chủ hay tệp cơ sở dữ liệu ở đâu, truy cập database hoặc service nào, và có những tùy chọn kết nối nào. Bên cạnh URL, driver có thể nhận **thuộc tính kết nối (connection properties)** như tên người dùng, mật khẩu, timeout và tùy chọn bảo mật.
+In a Java application, the **JDBC URL** string usually answers these questions: which driver/protocol to use, where to locate the server or database file, which database or service to access, and what connection options apply. Alongside the URL, a driver can accept **connection properties** such as username, password, timeouts, and security options.
 
-Ví dụ một URL cho PostgreSQL:
+Example of a PostgreSQL URL:
 
 ~~~text
 jdbc:postgresql://db.example.internal:5432/sales?sslmode=verify-full
 ~~~
 
-URL trên chỉ là cấu hình minh họa. Ứng dụng cần có PostgreSQL JDBC driver, máy chủ có thể truy cập được, database `sales` tồn tại và TLS/certificate được cấu hình phù hợp.
+The URL above is illustrative only. The application requires the PostgreSQL JDBC driver, a reachable server, an existing `sales` database, and properly configured TLS/certificates.
 
-**Mục tiêu bài học:** đọc được cấu trúc URL, nhận biết điểm giống và khác giữa các driver, truyền thuộc tính theo cách phù hợp, phân biệt các loại timeout, giữ bí mật thông tin xác thực và chẩn đoán những lỗi kết nối cơ bản.
+**Lesson objective:** read URL structures, recognize similarities and differences across drivers, pass properties appropriately, distinguish timeout types, keep credentials secret, and diagnose basic connection errors.
 
-## 2. Cú pháp JDBC URL tổng quát
+## 2. General JDBC URL Syntax
 
-JDBC định nghĩa dạng URL khái quát:
+JDBC defines a general URL form:
 
 ~~~text
 jdbc:<subprotocol>:<subname>
 ~~~
 
-Trong đó:
+Where:
 
-- **`jdbc:`** là tiền tố nhận diện URL của JDBC.
-- **`subprotocol`** nhận diện loại driver hoặc giao thức JDBC, chẳng hạn `postgresql`, `mysql`, `sqlserver`, `oracle`, `sqlite`, `h2`.
-- **`subname`** là phần thông tin kết nối mà driver đó tự quy định. Nó có thể chứa địa chỉ mạng, cổng, tên database, đường dẫn tệp, service name hoặc các tham số.
+- **`jdbc:`** is the prefix identifying a JDBC URL.
+- **`subprotocol`** identifies the driver type or JDBC protocol, such as `postgresql`, `mysql`, `sqlserver`, `oracle`, `sqlite`, `h2`.
+- **`subname`** contains the connection details defined by that specific driver. It may include a network address, port, database name, file path, service name, or parameters.
 
-**Quan trọng:** chỉ bộ khung ở trên có tính tổng quát. JDBC **không quy định một mẫu host/port/database/query string chung cho tất cả driver**. Dấu `//`, `/`, `?`, `&`, dấu chấm phẩy, dấu `@` và cách mã hóa ký tự phụ thuộc driver. Vì vậy, đừng lấy một URL PostgreSQL rồi chỉ đổi `postgresql` thành `oracle` hoặc `sqlserver`.
+**Important:** only the skeleton above is universal. JDBC **does not define a single host/port/database/query string template shared by all drivers**. Characters such as `//`, `/`, `?`, `&`, semicolons, `@`, and character encoding rules depend on the driver. Therefore, do not take a PostgreSQL URL and simply swap `postgresql` for `oracle` or `sqlserver`.
 
-Xét ví dụ PostgreSQL:
+Consider the PostgreSQL example:
 
 ~~~text
 jdbc:postgresql://db.example.internal:5432/sales?sslmode=verify-full
 │    │          │                    │    │     │
-│    │          │                    │    │     └─ Tùy chọn do pgJDBC hiểu
-│    │          │                    │    └─────── Tên database: sales
-│    │          │                    └──────────── Cổng TCP: 5432
-│    │          └───────────────────────────────── Máy chủ: db.example.internal
+│    │          │                    │    │     └─ Option understood by pgJDBC
+│    │          │                    │    └─────── Database name: sales
+│    │          │                    └──────────── TCP port: 5432
+│    │          └───────────────────────────────── Server host: db.example.internal
 │    └──────────────────────────────────────────── Subprotocol: postgresql
-└───────────────────────────────────────────────── Prefix JDBC
+└───────────────────────────────────────────────── JDBC prefix
 ~~~
 
-Ở URL này, phần `?sslmode=verify-full` thuộc cú pháp tham số URL mà **pgJDBC** hỗ trợ, không phải một cú pháp bảo mật bắt buộc hoặc tương đương ở mọi driver.
+In this URL, `?sslmode=verify-full` uses the URL parameter syntax supported by **pgJDBC**, not a mandatory or universal security syntax across all drivers.
 
-### Những thông tin dễ nhầm
+### Commonly Confused Components
 
-| Thành phần | Ý nghĩa thường gặp | Giới hạn cần nhớ |
+| Component | Common Meaning | Limits to Remember |
 |---|---|---|
-| Host | Tên DNS hoặc địa chỉ máy chủ database | Driver có thể hỗ trợ nhiều host, instance hoặc tệp local |
-| Port | Cổng dịch vụ database đang lắng nghe | Cổng mặc định tùy hệ quản trị; có thể đổi bằng cấu hình server |
-| Database/catalog | Cơ sở dữ liệu logic muốn kết nối | Có driver dùng database name, service name hoặc định danh khác |
-| Schema | Không gian tên của bảng trong database | Không nhất thiết là phần đường dẫn của JDBC URL |
-| Username/password | Danh tính đăng nhập | Có thể truyền qua properties, cơ chế xác thực khác hoặc cấu hình nguồn kết nối |
-| Options | TLS, timeout, charset, hành vi driver... | Tên, kiểu và đơn vị giá trị do driver quy định |
+| Host | DNS name or address of database server | Drivers may support multiple hosts, instances, or local files |
+| Port | Port the database service listens on | Default port depends on DBMS; can be changed in server configuration |
+| Database/catalog | Logical database to connect to | Some drivers use database name, service name, or another identifier |
+| Schema | Namespace for tables inside a database | Not necessarily the path segment of a JDBC URL |
+| Username/password | Login identity | Can be passed via properties, other auth mechanisms, or connection pool config |
+| Options | TLS, timeout, charset, driver behavior... | Names, types, and units are defined by the driver |
 
-Ví dụ, với PostgreSQL, phần `/sales` chỉ **database**, không phải một bảng hay một schema tên `sales`. Schema mặc định và `search_path` là các khái niệm khác.
+For example, in PostgreSQL, `/sales` identifies the **database**, not a table or a schema named `sales`. Default schema and `search_path` are separate concepts.
 
-## 3. JDBC URL khác nhau thế nào giữa các driver?
+## 3. How Do JDBC URLs Differ Across Drivers?
 
-Bảng sau dùng giá trị giả định `db.example.internal`, database/service `sales` và cổng thường thấy. Những giá trị này **không phải cấu hình cho mọi hệ thống**.
+The table below uses placeholder values `db.example.internal`, database/service `sales`, and common ports. These values **are not configurations for every system**.
 
-| Hệ quản trị / driver | JDBC URL minh họa | Đặc điểm cú pháp |
+| DBMS / Driver | Illustrative JDBC URL | Syntax Characteristics |
 |---|---|---|
 | PostgreSQL (pgJDBC) | `jdbc:postgresql://db.example.internal:5432/sales` | `//host:port/database` |
 | MySQL Connector/J | `jdbc:mysql://db.example.internal:3306/sales` | `//host:port/database` |
-| Microsoft SQL Server | `jdbc:sqlserver://db.example.internal:1433;databaseName=sales` | Thuộc tính kết nối thường phân tách bằng dấu `;` |
-| Oracle JDBC Thin (service name) | `jdbc:oracle:thin:@//db.example.internal:1521/SALESPDB` | Prefix `oracle:thin:@//` rồi đến service name |
-| SQLite JDBC (driver bên thứ ba) | `jdbc:sqlite:./data/sales.db` | Đường dẫn tới tệp, không nhất thiết có máy chủ TCP |
-| H2 (in-memory) | `jdbc:h2:mem:sales` | Cơ sở dữ liệu trong bộ nhớ theo cú pháp của H2 |
+| Microsoft SQL Server | `jdbc:sqlserver://db.example.internal:1433;databaseName=sales` | Connection properties usually separated by `;` |
+| Oracle JDBC Thin (service name) | `jdbc:oracle:thin:@//db.example.internal:1521/SALESPDB` | Prefix `oracle:thin:@//` followed by service name |
+| SQLite JDBC (third-party driver) | `jdbc:sqlite:./data/sales.db` | File path; no TCP server required |
+| H2 (in-memory) | `jdbc:h2:mem:sales` | In-memory database following H2 syntax |
 
-### 3.1. Ví dụ URL PostgreSQL và MySQL với tùy chọn
+### 3.1. PostgreSQL and MySQL URL Examples with Options
 
 ~~~text
 # PostgreSQL (pgJDBC)
@@ -83,62 +83,62 @@ jdbc:postgresql://db.example.internal:5432/sales?sslmode=verify-full&connectTime
 jdbc:mysql://db.example.internal:3306/sales?sslMode=VERIFY_IDENTITY&connectTimeout=5000
 ~~~
 
-Đây là ví dụ **hai driver có tên thuộc tính và đơn vị thời gian riêng**:
+This illustrates **two drivers with their own property names and time units**:
 
-- Với pgJDBC, `connectTimeout=10` có đơn vị **giây**.
-- Với MySQL Connector/J, `connectTimeout=5000` có đơn vị **mili giây**.
-- `sslmode=verify-full` của pgJDBC và `sslMode=VERIFY_IDENTITY` của Connector/J là các chế độ nhằm xác thực cả chứng chỉ và danh tính máy chủ, nhưng cấu hình trust store/CA cụ thể vẫn cần phù hợp môi trường.
+- In pgJDBC, `connectTimeout=10` is in **seconds**.
+- In MySQL Connector/J, `connectTimeout=5000` is in **milliseconds**.
+- pgJDBC's `sslmode=verify-full` and Connector/J's `sslMode=VERIFY_IDENTITY` are modes intended to verify both the certificate and server identity, though trust store/CA setup must still fit the environment.
 
-Ngay cả khi tên thuộc tính giống nhau, **không được giả định đơn vị, giá trị mặc định hoặc hành vi giống nhau giữa driver**. Tham số của ví dụ cần được kiểm tra với đúng phiên bản driver mà dự án đang dùng.
+Even when property names look identical, **never assume identical units, defaults, or behaviors across drivers**. Parameters in examples must be verified against the exact driver version used by your project.
 
-### 3.2. Ví dụ SQL Server và Oracle
+### 3.2. SQL Server and Oracle Examples
 
 ~~~text
 # Microsoft JDBC Driver for SQL Server
 jdbc:sqlserver://db.example.internal:1433;databaseName=sales;encrypt=true;trustServerCertificate=false
 
-# Oracle JDBC Thin theo service name
+# Oracle JDBC Thin by service name
 jdbc:oracle:thin:@//db.example.internal:1521/SALESPDB
 ~~~
 
-Với Microsoft SQL Server, dấu chấm phẩy phân tách các thuộc tính theo quy tắc của Microsoft JDBC Driver. Trong trường hợp giá trị chứa ký tự đặc biệt, driver có quy tắc escape riêng; không được áp dụng máy móc cách encode URL kiểu HTTP.
+For Microsoft SQL Server, semicolons delimit properties according to Microsoft JDBC Driver rules. When values contain special characters, the driver has specific escaping rules; do not blindly apply HTTP-style URL encoding.
 
-Với Oracle, cú pháp có thể thay đổi theo service name, SID hoặc connect descriptor. Ví dụ trên dùng **service name**, và không thể suy ra chuỗi tương đương từ URL PostgreSQL. Những tùy chọn TLS/Oracle Net cũng cần cấu hình theo hướng dẫn Oracle.
+For Oracle, syntax varies by service name, SID, or connect descriptor. The example above uses a **service name**, and an equivalent string cannot be inferred from a PostgreSQL URL. TLS/Oracle Net options must also be configured according to Oracle documentation.
 
-### 3.3. Cơ sở dữ liệu nhúng và đường dẫn tệp
+### 3.3. Embedded Databases and File Paths
 
-`jdbc:sqlite:./data/sales.db` có thể tham chiếu tệp theo thư mục làm việc của chương trình, tùy driver. `jdbc:h2:mem:sales` thường chỉ đến một cơ sở dữ liệu bộ nhớ trong tiến trình. Quy tắc tạo, chia sẻ và vòng đời database nhúng phải xem tài liệu của driver: **không có quy tắc chung rằng đóng `Connection` sẽ luôn xóa hoặc luôn giữ database**.
+`jdbc:sqlite:./data/sales.db` may resolve the file relative to the program's working directory, depending on the driver. `jdbc:h2:mem:sales` typically points to an in-process memory database. Creation, sharing, and lifecycle rules for embedded databases must be checked in driver docs: **there is no universal rule that closing a `Connection` always deletes or always preserves the database**.
 
-Đường dẫn tương đối có thể khiến ứng dụng chạy đúng trên máy lập trình nhưng lại dùng một database khác khi triển khai dưới service/container vì **working directory** thay đổi. Nên kiểm soát đường dẫn tuyệt đối/volume trong môi trường triển khai nếu dùng database dạng tệp.
+Relative paths can cause an application to work on a developer machine yet open a different database when deployed as a service/container because the **working directory** changes. Manage absolute paths or mounted volumes carefully in deployment environments when using file-based databases.
 
-## 4. Thuộc tính kết nối gồm những nhóm nào?
+## 4. What Categories of Connection Properties Exist?
 
-Ngoài địa chỉ đích, kết nối thường cần nhiều nhóm thuộc tính:
+Beyond the target address, connections often require several groups of properties:
 
-| Nhóm | Ví dụ | Mục đích |
+| Category | Examples | Purpose |
 |---|---|---|
-| Xác thực | `user`, `password`, authentication mode | Xác minh danh tính và quyền truy cập |
-| Bảo mật đường truyền | TLS/SSL mode, CA/trust store, tên máy chủ cần xác thực | Bảo vệ dữ liệu truyền qua mạng và xác thực máy chủ |
-| Thiết lập kết nối | Connection timeout, login timeout, keepalive | Kiểm soát thời gian chờ tạo kết nối và đặc tính socket |
-| Đọc/ghi qua mạng | Socket/read timeout | Giới hạn thời gian chờ hoạt động mạng theo cách driver định nghĩa |
-| Hành vi driver | Kiểu mã hóa, batch rewrite, prepared statement caching, server-side cursor | Tùy chỉnh cách driver làm việc với database |
-| Khả năng chịu lỗi | Nhiều host, failover, load balancing, retry | Điều phối điểm đích và hành vi phục hồi nếu driver hỗ trợ |
-| Phiên làm việc | Schema mặc định, application name, timezone, session options | Thiết lập ngữ cảnh cho connection khi được driver/database hỗ trợ |
+| Authentication | `user`, `password`, authentication mode | Verify identity and access rights |
+| Transport security | TLS/SSL mode, CA/trust store, hostname to verify | Protect data on the wire and authenticate the server |
+| Connection setup | Connection timeout, login timeout, keepalive | Control wait time for connection setup and socket traits |
+| Network I/O | Socket/read timeout | Limit network wait duration as defined by the driver |
+| Driver behavior | Encoding, batch rewrite, prepared statement caching, server-side cursor | Customize how the driver interacts with the database |
+| Fault tolerance | Multiple hosts, failover, load balancing, retry | Coordinate targets and recovery behavior if supported by the driver |
+| Session | Default schema, application name, timezone, session options | Configure connection context when supported by driver/database |
 
-**Không phải tất cả mục trong bảng là thuộc tính chuẩn của JDBC URL.** Một số chỉ có ở từng driver, một số phải cấu hình bằng `DataSource`, connection pool hoặc chạy câu lệnh SQL sau khi kết nối.
+**Not all items in the table are standard JDBC URL properties.** Some exist only on specific drivers, and others must be configured via `DataSource`, a connection pool, or SQL statements executed after connecting.
 
-Chẳng hạn, `setAutoCommit(false)` và `setTransactionIsolation(...)` là phương thức của `java.sql.Connection`. `Statement.setQueryTimeout(...)` thuộc việc thực thi một câu SQL. Chúng không tự động trở thành tham số URL có cùng tên trên mọi driver.
+For example, `setAutoCommit(false)` and `setTransactionIsolation(...)` are methods on `java.sql.Connection`. `Statement.setQueryTimeout(...)` applies to executing a SQL statement. They do not automatically become identically named URL parameters across all drivers.
 
-## 5. Truyền cấu hình qua `DriverManager`
+## 5. Passing Configuration via `DriverManager`
 
-`java.sql.DriverManager` cung cấp nhiều cách mở kết nối. Hai overload thường gặp:
+`java.sql.DriverManager` provides several ways to open a connection. Two common overloads:
 
 ~~~java
 Connection getConnection(String url, String user, String password)
 Connection getConnection(String url, java.util.Properties info)
 ~~~
 
-Với `Properties`, ta có thể đưa username/password và các thuộc tính mà driver hỗ trợ vào một đối tượng cấu hình:
+With `Properties`, you can put the username/password and driver-supported options into a single configuration object:
 
 ~~~java
 import java.sql.Connection;
@@ -151,13 +151,13 @@ public final class JdbcUrlConnectionExample {
     private static String requiredEnv(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalStateException("Thiếu biến môi trường: " + key);
+            throw new IllegalStateException("Missing environment variable: " + key);
         }
         return value;
     }
 
     public static void main(String[] args) throws SQLException {
-        // Ví dụ DB_JDBC_URL:
+        // Example DB_JDBC_URL:
         // jdbc:postgresql://db.example.internal:5432/sales
         String jdbcUrl = requiredEnv("DB_JDBC_URL");
         Properties properties = new Properties();
@@ -174,54 +174,54 @@ public final class JdbcUrlConnectionExample {
 }
 ~~~
 
-Chương trình cần có JDBC driver đúng loại database trong dependency/runtime classpath hoặc module path và phải có thông tin truy cập thực tế trong biến môi trường. Ví dụ sử dụng `String.isBlank()` (Java 11+).
+The program requires the right JDBC driver for the database on the runtime classpath or module path and real credentials in environment variables. The example uses `String.isBlank()` (Java 11+).
 
-Với JDBC 4.0+, driver thường được tự đăng ký qua cơ chế Java service provider nếu driver JAR được đóng gói đúng, nên thông thường không cần `Class.forName("...Driver")`. Tuy nhiên, nếu driver không được tải, thiếu JAR, URL không được driver hỗ trợ hoặc module/class loader khác, `DriverManager` có thể ném `SQLException` với thông báo như `No suitable driver`.
+With JDBC 4.0+, drivers usually self-register through the Java service provider mechanism if properly packaged, so `Class.forName("...Driver")` is normally not needed. However, if the driver is not loaded, the JAR is missing, the URL is unsupported, or module/class loaders differ, `DriverManager` can throw `SQLException` with a message such as `No suitable driver`.
 
-**Không in `properties` hoặc password ra log.** Đối tượng `Properties` không che giấu bí mật khi bị chuyển thành chuỗi.
+**Never print `properties` or passwords to logs.** A `Properties` object does not mask secrets when converted to a string.
 
-### 5.1. Đặt thuộc tính driver trong `Properties`
+### 5.1. Setting Driver Properties in `Properties`
 
-Chẳng hạn, nếu **chắc chắn đang dùng pgJDBC**, có thể viết:
+For instance, if you are **certain you are using pgJDBC**, you can write:
 
 ~~~java
 Properties options = new Properties();
 options.setProperty("user", requiredEnv("DB_USER"));
 options.setProperty("password", requiredEnv("DB_PASSWORD"));
 options.setProperty("sslmode", "verify-full");   // pgJDBC
-options.setProperty("connectTimeout", "10");     // pgJDBC: giây
-options.setProperty("socketTimeout", "30");      // pgJDBC: giây
+options.setProperty("connectTimeout", "10");     // pgJDBC: seconds
+options.setProperty("socketTimeout", "30");      // pgJDBC: seconds
 
 try (Connection connection =
              DriverManager.getConnection(requiredEnv("DB_JDBC_URL"), options)) {
-    // Thực thi SQL trong phạm vi Connection còn mở.
+    // Execute SQL while the Connection remains open.
 }
 ~~~
 
-Đoạn này là ví dụ riêng cho **PostgreSQL JDBC driver**, không phải danh sách properties chuẩn để dùng nguyên vẹn với MySQL, SQL Server hoặc Oracle. `sslmode=verify-full` chỉ hoạt động khi chứng chỉ CA/tên máy chủ có thể được xác thực đúng cách.
+This snippet is specific to the **PostgreSQL JDBC driver**, not a standard property list usable as-is with MySQL, SQL Server, or Oracle. `sslmode=verify-full` only works when CA certificates and the server hostname can be properly validated.
 
-Nếu một thuộc tính được đặt **đồng thời trong URL và `Properties`**, không nên dựa vào giả định chung về độ ưu tiên: cách xử lý trùng tên do driver xác định. Hãy khai báo mỗi giá trị ở **một nơi** khi có thể và kiểm tra tài liệu driver nếu dự án cần quy tắc precedence cụ thể.
+If a property is set **both in the URL and in `Properties`**, do not rely on a general precedence assumption: duplicate-key precedence is determined by the driver. Specify each value in **one place** whenever possible, and check driver documentation if your project requires explicit precedence rules.
 
-### 5.2. Chú ý khi URL chứa ký tự đặc biệt
+### 5.2. Handling Special Characters in URLs
 
-Với driver dùng dấu `?` và `&` cho tùy chọn, dấu `&` có vai trò ngăn cách thuộc tính. Trong ví dụ SQL Server, dấu `;` là ký tự ngăn cách thường dùng. Đưa password, path hoặc ký tự đặc biệt trực tiếp vào URL có thể làm driver hiểu nhầm.
+With drivers using `?` and `&` for options, `&` separates properties. In the SQL Server example, `;` is the typical delimiter. Embedding passwords, paths, or special characters directly in the URL can confuse URL parsing.
 
-Không có quy tắc chung đảm bảo `URLEncoder.encode(...)` đúng cho mọi phần của JDBC URL. Cách escape và mã hóa tên database, tên người dùng hoặc giá trị property phải tuân theo **driver tương ứng**. Một cách giảm rủi ro là để credential trong `Properties`/secret configuration và URL chỉ chứa vị trí kết nối, miễn là cách đó được driver hỗ trợ.
+There is no universal rule guaranteeing `URLEncoder.encode(...)` works for every part of a JDBC URL. Escaping and encoding for database names, usernames, or property values must follow the **respective driver**. One way to reduce risk is to place credentials in `Properties`/secret configuration and keep only the target location in the URL, provided the driver supports that approach.
 
-## 6. `DataSource`: cách cấu hình kết nối cho ứng dụng lâu dài
+## 6. `DataSource`: Configuring Connections for Long-Lived Applications
 
-`javax.sql.DataSource` là abstraction cung cấp `Connection` mà ứng dụng sử dụng. Một implementation có thể mở kết nối trực tiếp, hoặc được cấu hình để dùng **connection pool**. Pool là đặc tính của implementation và cấu hình, **không phải mặc định của mọi `DataSource`**.
+`javax.sql.DataSource` is the abstraction that supplies `Connection` instances to an application. An implementation may open connections directly or be configured to use a **connection pool**. Pooling is a characteristic of the implementation and configuration, **not a default of every `DataSource`**.
 
 ~~~mermaid
 flowchart TD
-    C["Cấu hình deployment<br/>URL, credentials, TLS, timeouts"] --> DS["DataSource implementation<br/>(có thể dùng connection pool)"]
+    C["Deployment configuration<br/>URL, credentials, TLS, timeouts"] --> DS["DataSource implementation<br/>(may use connection pool)"]
     APP["Repository / Service"] -->|"getConnection()"| DS
     DS -->|"java.sql.Connection"| APP
     APP -->|"PreparedStatement / SQL"| DB[("Database")]
     APP -->|"close()"| DS
 ~~~
 
-Mã repository chỉ cần biết interface:
+Repository code only needs to know the interface:
 
 ~~~java
 import java.sql.Connection;
@@ -243,7 +243,7 @@ public final class OrderCounter {
              PreparedStatement statement = connection.prepareStatement(sql);
              ResultSet result = statement.executeQuery()) {
             if (!result.next()) {
-                throw new SQLException("Truy vấn đếm không trả về hàng");
+                throw new SQLException("Count query returned no rows");
             }
             return result.getLong(1);
         }
@@ -251,50 +251,50 @@ public final class OrderCounter {
 }
 ~~~
 
-Chi tiết tạo `DataSource` như tên property chứa JDBC URL, username/password, giới hạn pool, timeout khi chờ mượn kết nối phụ thuộc **driver, connection-pool library hoặc framework**. Không có `DataSource.setJdbcUrl(...)` chuẩn áp dụng cho mọi implementation; ví dụ HikariCP hay các implementation của vendor có cách cấu hình riêng.
+Details of creating a `DataSource`—such as property names for the JDBC URL, username/password, pool limits, and borrow timeout—depend on the **driver, connection-pool library, or framework**. There is no standard `DataSource.setJdbcUrl(...)` across all implementations; HikariCP and vendor implementations each have their own configuration API.
 
-Lưu ý rằng ứng dụng vẫn phải `close()` connection trong `try-with-resources`. Với pool, lời gọi này thường hoàn trả kết nối logic về pool để tái sử dụng.
+Note that the application must still `close()` the connection in `try-with-resources`. With a pool, this call typically returns the logical handle back to the pool for reuse.
 
-### So sánh hai điểm vào
+### Comparing the Two Entry Points
 
-| Câu hỏi | `DriverManager` | `DataSource` |
+| Question | `DriverManager` | `DataSource` |
 |---|---|---|
-| Cần truyền JDBC URL ở đâu? | Trực tiếp cho `getConnection(...)` | Ở cấu hình implementation hoặc framework |
-| API trả về | `java.sql.Connection` | `java.sql.Connection` |
-| Phân tách cấu hình khỏi repository | Cần tự tổ chức | Tự nhiên hơn với DI và cấu hình tập trung |
-| Connection pooling | Không được `DriverManager` tự cung cấp | Có thể có nếu implementation dùng pool |
-| Thường phù hợp | Ví dụ học tập, công cụ nhỏ | Ứng dụng backend nhiều request, production |
+| Where is the JDBC URL passed? | Directly to `getConnection(...)` | In implementation or framework configuration |
+| Returned API | `java.sql.Connection` | `java.sql.Connection` |
+| Separating configuration from repositories | Must be organized manually | Fits naturally with DI and centralized configuration |
+| Connection pooling | Not provided by `DriverManager` | Available if the implementation uses a pool |
+| Typical fit | Learning examples, small tools | High-traffic backend apps, production |
 
-## 7. Phân biệt các loại timeout liên quan kết nối
+## 7. Distinguishing Connection-Related Timeouts
 
-Đặt một tham số `timeout=30` mơ hồ rất dễ gây hiểu nhầm. Các giai đoạn khác nhau có thể có giới hạn thời gian riêng:
+Setting an ambiguous `timeout=30` parameter easily leads to confusion. Different stages can have separate time limits:
 
 ~~~mermaid
 flowchart LR
-    A["Chờ pool cấp Connection"] --> B["Mở socket / đăng nhập"]
-    B --> C["Thực thi SQL"]
-    C --> D["Chờ dữ liệu trên socket"]
-    D --> E["Đọc ResultSet"]
-    E --> F["Đóng / trả về pool"]
+    A["Wait for pool to issue Connection"] --> B["Open socket / login"]
+    B --> C["Execute SQL"]
+    C --> D["Wait for socket data"]
+    D --> E["Read ResultSet"]
+    E --> F["Close / return to pool"]
 ~~~
 
-| Loại timeout | Giới hạn điều gì? | Đặt ở đâu? |
+| Timeout Type | What It Limits | Where It Is Set |
 |---|---|---|
-| Pool acquisition timeout | Chờ mượn một connection khả dụng từ pool | Cấu hình thư viện pool; không có tên chung toàn JDBC |
-| Login timeout | Chờ thiết lập kết nối/đăng nhập | `DriverManager.setLoginTimeout(int)` hoặc `DataSource.setLoginTimeout(int)`, đơn vị giây; mức độ tuân thủ phụ thuộc driver |
-| Connect timeout | Một phần hoặc toàn bộ quá trình tạo kết nối mạng theo driver | Property riêng của driver; **kiểm tra đơn vị** |
-| Socket/read timeout | Thời gian chờ thao tác đọc mạng theo driver/socket | Thuộc tính riêng của driver |
-| Query timeout | Thời gian tối đa cho một `Statement` thực thi theo JDBC | `Statement.setQueryTimeout(int)`, đơn vị giây; cách thực thi/hủy query tùy driver/database |
-| Network timeout của Connection | Thời gian chờ cho hoạt động mạng theo `Connection` | `Connection.setNetworkTimeout(executor, milliseconds)` khi driver hỗ trợ |
+| Pool acquisition timeout | Waiting to borrow an available connection from the pool | Pool library configuration; no standard JDBC name |
+| Login timeout | Waiting for connection establishment/login | `DriverManager.setLoginTimeout(int)` or `DataSource.setLoginTimeout(int)`, in seconds; enforcement depends on driver |
+| Connect timeout | Part or all of network connection setup per driver | Driver-specific property; **verify the unit** |
+| Socket/read timeout | Waiting on network read operations per driver/socket | Driver-specific property |
+| Query timeout | Maximum execution time for a `Statement` per JDBC | `Statement.setQueryTimeout(int)`, in seconds; execution/cancellation depends on driver/database |
+| Connection network timeout | Waiting for network operations per `Connection` | `Connection.setNetworkTimeout(executor, milliseconds)` when supported by driver |
 
-Ví dụ:
+Example:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement =
              connection.prepareStatement("SELECT id FROM orders WHERE id = ?")) {
 
-    statement.setQueryTimeout(15); // JDBC: giây
+    statement.setQueryTimeout(15); // JDBC: seconds
     statement.setLong(1, orderId);
 
     try (ResultSet result = statement.executeQuery()) {
@@ -305,86 +305,86 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Đoạn này giả định `dataSource` và `orderId` đã tồn tại trong ngữ cảnh. `setQueryTimeout(15)` không thay thế cho connect timeout, socket timeout hoặc thời gian chờ lấy kết nối từ pool. Driver cũng có thể có giới hạn và hành vi khác nhau khi query bị hủy do timeout.
+This snippet assumes `dataSource` and `orderId` exist in scope. `setQueryTimeout(15)` does not replace connect timeout, socket timeout, or pool wait timeout. Drivers can also differ in limitations and behavior when canceling a timed-out query.
 
-**Ví dụ điển hình về đơn vị:** `connectTimeout=10` của pgJDBC là 10 **giây**; `connectTimeout=5000` của MySQL Connector/J là 5000 **mili giây**. Sao chép giá trị 10 giữa hai driver có thể làm kết nối thất bại gần như ngay lập tức.
+**Classic unit pitfall:** pgJDBC's `connectTimeout=10` means 10 **seconds**; MySQL Connector/J's `connectTimeout=5000` means 5000 **milliseconds**. Copying the value `10` between the two drivers can cause connections to fail almost immediately.
 
-## 8. TLS, thông tin xác thực và cách giữ bí mật cấu hình
+## 8. TLS, Credentials, and Keeping Configuration Secret
 
-JDBC URL thường chứa địa chỉ đích và các tùy chọn TLS. Khi kết nối qua mạng không hoàn toàn tin cậy, cần quan tâm cả **mã hóa đường truyền** lẫn **xác thực máy chủ**:
+JDBC URLs often contain target addresses and TLS options. When connecting over a network that is not fully trusted, care about both **transport encryption** and **server verification**:
 
-1. **Mã hóa:** bảo vệ dữ liệu truyền khỏi bị đọc trộm trên đường truyền.
-2. **Xác thực chứng chỉ:** tin cậy CA/certificate chain đúng.
-3. **Xác thực tên máy chủ:** xác minh chứng chỉ được cấp cho đúng hostname, giảm nguy cơ kết nối nhầm máy chủ.
+1. **Encryption:** protects transmitted data from eavesdropping on the wire.
+2. **Certificate verification:** trusts the proper CA/certificate chain.
+3. **Hostname verification:** verifies the certificate was issued for the exact hostname, reducing the risk of connecting to the wrong server.
 
-Ví dụ `sslmode=verify-full` (pgJDBC) hoặc `sslMode=VERIFY_IDENTITY` (Connector/J) thể hiện ý định xác thực máy chủ theo khả năng của driver. Với SQL Server, `encrypt=true;trustServerCertificate=false` thường được dùng để yêu cầu mã hóa đồng thời xác minh chứng chỉ theo cấu hình driver. Cần kiểm tra yêu cầu CA/trust store, tên DNS và phiên bản driver thực tế.
+For example, `sslmode=verify-full` (pgJDBC) or `sslMode=VERIFY_IDENTITY` (Connector/J) expresses intent to verify server identity according to the driver's capabilities. For SQL Server, `encrypt=true;trustServerCertificate=false` is commonly used to require encryption while validating certificates per driver configuration. Check CA/trust store requirements, DNS names, and the actual driver version.
 
-**Không nên chữa lỗi chứng chỉ bằng cách tắt xác thực máy chủ** như `trustServerCertificate=true` hoặc chế độ tương đương trong production. Cách đúng là sửa chứng chỉ, hostname hoặc trust configuration theo chính sách hệ thống.
+**Do not fix certificate errors by disabling server verification**, such as setting `trustServerCertificate=true` or equivalent modes in production. The right fix is correcting the certificate, hostname, or trust configuration per system policy.
 
-### Nơi lưu cấu hình
+### Where to Store Configuration
 
-| Cách lưu | Đánh giá |
+| Storage Option | Assessment |
 |---|---|
-| Username/password hard-code trong mã Java | Tránh: dễ lộ qua Git, log và artifact |
-| Password chứa trực tiếp trong JDBC URL | Hạn chế: URL có thể xuất hiện trong log, stack trace hoặc công cụ giám sát |
-| Environment variables cho runtime | Tốt hơn hard-code trong ví dụ/triển khai đơn giản; vẫn cần kiểm soát quyền truy cập môi trường |
-| Secret manager và cấu hình được cấp quyền | Phù hợp hơn ở môi trường production nhiều dịch vụ |
-| Tài khoản database quyền rộng dùng chung | Tránh: vi phạm nguyên tắc cấp quyền tối thiểu |
+| Username/password hard-coded in Java code | Avoid: easily leaked via Git, logs, and artifacts |
+| Password embedded directly in JDBC URL | Discourage: URLs may appear in logs, stack traces, or monitoring tools |
+| Runtime environment variables | Better than hard-coding in demos/simple deployments; still requires environment access control |
+| Secret manager and authorized config store | More suitable for multi-service production environments |
+| Shared high-privilege database account | Avoid: violates the principle of least privilege |
 
-Mã ví dụ ở trên đọc `DB_JDBC_URL`, `DB_USER`, `DB_PASSWORD` qua biến môi trường, **không** xuất giá trị password. Ở môi trường vận hành, cần tổ chức cơ chế cấp phát, xoay vòng credential và quyền truy cập phù hợp.
+The code example above reads `DB_JDBC_URL`, `DB_USER`, and `DB_PASSWORD` from environment variables and does **not** print password values. In operational environments, set up proper credential provisioning, rotation, and access controls.
 
-### Mô hình cấu hình cho từng môi trường
+### Per-Environment Configuration Model
 
 ~~~text
-Development:  URL -> localhost / database thử nghiệm
-Test:         URL -> database riêng, dữ liệu test
-Staging:      URL -> database staging, credentials staging
-Production:   URL -> database production, TLS xác thực, secrets production
+Development:  URL -> localhost / test database
+Test:         URL -> dedicated database, test data
+Staging:      URL -> staging database, staging credentials
+Production:   URL -> production database, verified TLS, production secrets
 ~~~
 
-Chương trình có thể dùng **cùng mã kết nối** và nhận URL/thuộc tính từ cấu hình từng môi trường. Cần kiểm tra kỹ tên môi trường, quyền tài khoản, khả năng kết nối, migration và dữ liệu trước khi chạy thao tác ghi; không nên copy credential production vào bài tập hoặc bản cấu hình mẫu trong repository.
+A program can run **the exact same connection code** and obtain URLs/properties from each environment's configuration. Double-check the target environment name, account permissions, reachability, migrations, and data before running writes; never copy production credentials into exercises or sample repository configs.
 
-## 9. Các trường hợp URL đặc biệt cần chú ý
+## 9. Special URL Cases to Watch Out For
 
-### 9.1. Địa chỉ IPv6 và DNS
+### 9.1. IPv6 Addresses and DNS
 
-Một số driver dùng cú pháp host dạng URL với IPv6 đặt trong dấu ngoặc vuông, ví dụ `[2001:db8::10]`. Nhưng hỗ trợ, tên host và cách phân giải vẫn tùy driver. Dùng tên DNS ổn định thường giúp cấu hình TLS hostname dễ quản lý hơn, vì nhiều chế độ TLS cần chứng chỉ khớp với host trong URL.
+Some drivers accept URL host syntax with IPv6 addresses enclosed in square brackets, such as `[2001:db8::10]`. However, support, host formatting, and resolution depend on the driver. Using stable DNS names generally makes TLS hostname configuration easier to manage, since many TLS modes require certificates to match the URL host.
 
-Địa chỉ loopback `localhost` chỉ chính môi trường đang chạy ứng dụng. Trong container, `localhost` thường là **container đó**, không mặc nhiên trỏ đến database chạy trên máy host hoặc container khác.
+The loopback address `localhost` refers to the **network environment of the running process itself**. Inside a container, `localhost` normally refers to **that container**, not automatically the host machine or another container running the database.
 
-### 9.2. Nhiều host, failover, load balancing
+### 9.2. Multiple Hosts, Failover, Load Balancing
 
-Một số driver hỗ trợ khai báo nhiều host hoặc URL đặc biệt cho primary/replica. Cú pháp và thuật toán chọn host, retry, cân bằng tải và định tuyến read-only rất khác nhau.
+Some drivers support multiple hosts or specialized URLs for primary/replica setups. Syntax and algorithms for host selection, retries, load balancing, and read-only routing vary significantly.
 
-Không nên suy rằng chuỗi có nhiều host sẽ tự cung cấp failover an toàn, hay rằng driver sẽ tự chọn replica khi một câu SQL chỉ đọc. Cần xem tài liệu driver và mô hình transaction/topology của database. Retry một thao tác ghi không rõ kết quả có thể tạo ghi trùng.
+Do not assume a multi-host string automatically provides safe failover, or that the driver automatically routes read-only SQL to replicas. Consult the driver documentation and your database's transaction/topology model. Retrying a write operation with an unknown outcome can cause duplicate writes.
 
-### 9.3. Default schema, timezone và session state
+### 9.3. Default Schema, Timezone, and Session State
 
-Những thuộc tính như schema mặc định hoặc timezone có thể được cấu hình bằng property của driver, biến phía server hoặc SQL ở đầu phiên. Giá trị nào được hỗ trợ và ảnh hưởng đến loại dữ liệu nào đều tùy database.
+Settings such as default schema or timezone may be configured via driver properties, server variables, or SQL at the start of a session. Which values are supported and which data types they affect depend on the database.
 
-Ví dụ, **tên database trong URL không đủ để xác định timezone của một cột `TIMESTAMP`**. Ứng dụng cần quy ước kiểu dữ liệu, timezone, driver conversion và cách biểu diễn thời điểm theo từng hệ quản trị.
+For instance, **the database name in the URL is not enough to determine the timezone of a `TIMESTAMP` column**. Applications must establish conventions for data types, timezones, driver conversions, and instant representations per DBMS.
 
-### 9.4. Ký tự đặc biệt trong tên database hoặc property
+### 9.4. Special Characters in Database Names or Properties
 
-Từng driver có thể dùng quy tắc escape riêng cho dấu `;`, `&`, `=`, khoảng trắng, dấu gạch chéo và các ký tự không ASCII. Với URL nhúng đường dẫn tệp, phải phân biệt cú pháp filesystem với cú pháp URL. Luôn đọc hướng dẫn chính thức của driver đang dùng và kiểm tra bằng kết nối thực tế, thay vì áp dụng một hàm URL-encoding chung cho mọi trường hợp.
+Each driver may have its own escaping rules for `;`, `&`, `=`, spaces, slashes, and non-ASCII characters. For URLs embedding file paths, distinguish filesystem syntax from URL syntax. Always check the official documentation of the active driver and verify with a real connection rather than applying a generic URL-encoding function everywhere.
 
-## 10. Chẩn đoán lỗi cấu hình thường gặp
+## 10. Diagnosing Common Configuration Errors
 
-`SQLException` có thể chứa `getSQLState()`, `getErrorCode()`, thông điệp và các lỗi liên kết. SQLState thường giúp phân loại, nhưng **mã vendor và nội dung thông báo không đồng nhất giữa driver**.
+`SQLException` may expose `getSQLState()`, `getErrorCode()`, a message, and chained exceptions. SQLState helps classify errors, but **vendor codes and message wording are inconsistent across drivers**.
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `No suitable driver` | Thiếu JDBC driver, URL sai subprotocol hoặc driver chưa được nạp | Kiểm tra dependency runtime, prefix URL và driver phù hợp |
-| Không phân giải được host / connection refused | Sai DNS, host, port, firewall, database chưa lắng nghe | Kiểm tra mạng từ đúng máy/container chạy ứng dụng và endpoint thực tế |
-| Kết nối chờ quá lâu | Connect/login/socket timeout chưa cấu hình đúng; mạng không phản hồi | Đối chiếu từng timeout và **đơn vị** theo driver |
-| Authentication failed | Sai username/password, cơ chế auth hoặc cấu hình server | Kiểm tra secret, người dùng và quyền truy cập; không log mật khẩu |
-| Database không tồn tại / không chọn được | Tên database hoặc service name sai | Xác minh đích bằng công cụ quản trị và cú pháp URL vendor |
-| TLS handshake / certificate failed | Trust store/CA, hostname, chứng chỉ, phiên bản TLS không phù hợp | Xác minh chứng chỉ và chế độ xác thực máy chủ; tránh tắt verify |
-| Connection pool exhausted | Thiếu đóng connection, truy vấn giữ kết nối lâu hoặc pool thiếu capacity | Kiểm tra `try-with-resources`, transaction, pool metrics |
-| Không tìm thấy bảng dù kết nối thành công | Sai database/schema, `search_path`, quyền hoặc chữ hoa/chữ thường | Kiểm tra database hiện tại, schema và câu SQL |
-| Sai charset/ngày giờ | Cấu hình driver, database hoặc biểu diễn kiểu dữ liệu không thống nhất | Xem kiểu SQL, charset, timezone và quy tắc chuyển đổi |
+| `No suitable driver` | Missing JDBC driver, wrong URL subprotocol, or driver not loaded | Check runtime dependencies, URL prefix, and matching driver |
+| Host resolution failure / connection refused | Wrong DNS, host, port, firewall, or database not listening | Check network from the exact machine/container running the app and actual endpoint |
+| Connection hangs too long | Connect/login/socket timeout misconfigured; unresponsive network | Check each timeout and its **unit** per driver |
+| Authentication failed | Wrong username/password, auth mechanism, or server config | Check secrets, user account, and permissions; do not log passwords |
+| Database does not exist / cannot select | Wrong database name or service name | Verify target using admin tools and vendor URL syntax |
+| TLS handshake / certificate failed | Incompatible trust store/CA, hostname, certificate, or TLS version | Verify certificate and server validation mode; avoid disabling verification |
+| Connection pool exhausted | Unclosed connections, long-running queries holding connections, or undersized pool | Check `try-with-resources`, transactions, and pool metrics |
+| Table not found despite successful connection | Wrong database/schema, `search_path`, permissions, or letter casing | Check current database, schema, and SQL statement |
+| Garbled charset/date-time values | Inconsistent driver, database, or data type configuration | Inspect SQL types, charset, timezone, and conversion rules |
 
-### Mẫu ghi nhận lỗi đủ hữu ích nhưng tránh lộ bí mật
+### Useful Error-Logging Pattern Without Leaking Secrets
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
@@ -393,40 +393,40 @@ try (Connection connection = dataSource.getConnection()) {
     System.err.println("SQLState: " + ex.getSQLState());
     System.err.println("Vendor code: " + ex.getErrorCode());
     System.err.println("Type: " + ex.getClass().getSimpleName());
-    // Ghi thông điệp chi tiết qua logger được kiểm soát,
-    // sau khi bảo đảm không rò rỉ URL chứa credentials.
+    // Log detailed message through a controlled logger
+    // after ensuring URLs containing credentials cannot leak.
     throw ex;
 }
 ~~~
 
-Đoạn mã minh họa nằm trong phương thức có `dataSource` và khai báo `throws SQLException`. `Connection.isValid(int timeout)` dùng thời gian chờ tính bằng **giây**. Nó kiểm tra connection còn hợp lệ ở thời điểm gọi, nhưng không bảo đảm rằng mọi truy vấn tiếp theo đều thành công.
+This example sits inside a method with `dataSource` and `throws SQLException`. `Connection.isValid(int timeout)` expects a wait duration in **seconds**. It checks whether the connection is still valid at the moment of the call, though it does not guarantee subsequent queries will succeed.
 
-Nếu cần chẩn đoán chuyên sâu, hãy ghi **tên môi trường, loại driver và version, SQLState, exception type, nhóm lỗi và thời điểm xảy ra**, đồng thời loại bỏ username/password/token, URL nhạy cảm và dữ liệu người dùng khỏi log.
+For deeper diagnostics, record the **environment name, driver type and version, SQLState, exception type, error category, and timestamp**, while stripping usernames/passwords/tokens, sensitive URLs, and user data from logs.
 
-## 11. Nguyên tắc thực hành khi chuẩn bị JDBC URL
+## 11. Practical Principles When Preparing JDBC URLs
 
-1. **Xác định chính xác driver và phiên bản** trước khi viết URL. Đọc tài liệu driver để lấy cú pháp host, port, database/service và tên properties.
-2. **Tách cấu hình theo môi trường.** Cấp URL, credential và TLS/trust từ configuration/secret provider thay vì gắn cứng trong mã.
-3. **Đặt tham số có kiểm soát.** Tránh khai báo cùng property tại nhiều chỗ; ghi rõ đơn vị timeout và kiểm thử giá trị thực tế.
-4. **Ưu tiên xác thực TLS đầy đủ** khi triển khai trên mạng. Chuẩn bị chứng chỉ/trust store và hostname hợp lệ.
-5. **Dùng `DataSource` được cấu hình tập trung** cho ứng dụng lâu dài, với pool nếu tải yêu cầu; tránh tạo connection mới không cần thiết cho mỗi thao tác nội bộ.
-6. **Đóng `Connection`, `Statement` và `ResultSet`** bằng `try-with-resources`. `close()` đặc biệt quan trọng khi dùng connection pool.
-7. **Kiểm tra kết nối từ chính môi trường chạy ứng dụng**: DNS, port, credential, TLS, database/service và quyền.
-8. **Không đồng nhất các loại timeout.** Một giới hạn chờ truy vấn không thay thế cho timeout tạo socket hoặc chờ pool.
+1. **Identify the exact driver and version** before writing a URL. Read the driver documentation for host, port, database/service syntax, and property names.
+2. **Separate configuration per environment.** Supply URLs, credentials, and TLS/trust settings from configuration/secret providers rather than hard-coding them.
+3. **Set parameters deliberately.** Avoid specifying the same property in multiple places; note timeout units and test actual values.
+4. **Prefer full TLS verification** over networks. Provision valid certificates/trust stores and hostnames.
+5. **Use a centrally configured `DataSource`** for long-lived applications, with a pool when load warrants it; avoid creating unnecessary new connections per internal operation.
+6. **Close `Connection`, `Statement`, and `ResultSet`** using `try-with-resources`. Calling `close()` is especially vital with connection pools.
+7. **Test connectivity from the actual application runtime environment**: DNS, port, credentials, TLS, database/service, and permissions.
+8. **Do not conflate timeout types.** A query execution timeout does not replace a socket connect timeout or pool wait timeout.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Trong URL `jdbc:postgresql://db.internal:5432/orders`, phần nào là subprotocol và phần nào là tên database?
-2. Vì sao `jdbc:mysql://...` không thể được chuyển thành URL SQL Server chỉ bằng cách đổi `mysql` thành `sqlserver`?
-3. Có thể đưa `user` và `password` vào `Properties` thay vì đặt trong URL không? Điều gì cần kiểm tra nếu cùng property đã nằm trong URL?
-4. Với pgJDBC, `connectTimeout=5` khác gì về đơn vị so với cùng số 5 trong MySQL Connector/J?
-5. `Statement.setQueryTimeout(30)` có đảm bảo một yêu cầu chờ connection từ pool kết thúc sau 30 giây không? Vì sao?
-6. Nếu TLS thất bại do hostname không khớp chứng chỉ, vì sao tắt kiểm tra certificate không phải giải pháp phù hợp cho production?
-7. Tại sao `jdbc:sqlite:./data/app.db` có thể trỏ đến tệp khác khi ứng dụng được chuyển từ máy lập trình sang container?
+1. In `jdbc:postgresql://db.internal:5432/orders`, which part is the subprotocol and which part is the database name?
+2. Why can `jdbc:mysql://...` not be turned into a SQL Server URL simply by replacing `mysql` with `sqlserver`?
+3. Can `user` and `password` be placed in `Properties` instead of the URL? What must be checked if the same property also appears in the URL?
+4. In pgJDBC, how does `connectTimeout=5` differ in units from the same number `5` in MySQL Connector/J?
+5. Does `Statement.setQueryTimeout(30)` guarantee that waiting for a connection from a pool times out after 30 seconds? Why or why not?
+6. If TLS fails because the hostname does not match the certificate, why is disabling certificate validation not an acceptable production fix?
+7. Why might `jdbc:sqlite:./data/app.db` point to a different file when an application moves from a developer machine into a container?
 
-**Ghi nhớ:** JDBC URL cho driver biết **cách và nơi kết nối**, nhưng cú pháp và thuộc tính cụ thể nằm trong hợp đồng của **từng driver**. Mã Java có thể lấy `Connection` bằng `DriverManager` hoặc `DataSource`. Thiết kế cấu hình tốt phải đồng thời kiểm soát **đúng đích, xác thực, TLS, timeout, quản lý kết nối và bí mật**.
+**Key takeaway:** A JDBC URL tells the driver **how and where to connect**, but its exact syntax and properties belong to **each driver's contract**. Java code can obtain a `Connection` via `DriverManager` or `DataSource`. Good configuration design simultaneously controls **correct target, authentication, TLS, timeouts, connection lifecycle, and secrets**.
 
-### Tài liệu tham khảo
+### References
 
 - [Java SE 21 — `DriverManager`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/DriverManager.html)
 - [Java SE 21 — `Connection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Connection.html)

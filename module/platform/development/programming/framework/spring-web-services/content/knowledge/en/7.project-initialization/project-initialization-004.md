@@ -1,40 +1,40 @@
-# Tổ chức thư mục hợp đồng, mã được sinh, endpoint, dịch vụ và client
+# Organizing Directories for Contracts, Generated Code, Endpoints, Services, and Clients
 
-## 1. Vì sao cấu trúc dự án là một phần của thiết kế SOAP contract-first?
+## 1. Why Is Project Structure Part of Contract-First SOAP Design?
 
-Giả sử nhóm phát triển một dịch vụ tra cứu đơn hàng qua SOAP cho hệ thống ERP. Nhóm thống nhất XSD/WSDL với đối tác, dùng JAXB sinh class Java, tạo endpoint bằng Spring Web Services (Spring-WS), rồi viết SOAP client để gọi hệ thống kế toán. Khi dự án còn nhỏ, có thể đặt toàn bộ XSD, Java và cấu hình trong một thư mục. Nhưng nếu không phân biệt rõ **hợp đồng công khai**, **mã sinh tự động** và **logic ứng dụng**, chỉ một thay đổi trong schema cũng dễ khiến business service hoặc client bị sửa dây chuyền.
+Suppose a team builds an order lookup service over SOAP for an ERP system. They agree on XSD/WSDL with partners, use JAXB to generate Java classes, build endpoints with Spring Web Services (Spring-WS), and write a SOAP client to call an accounting system. When a project is small, putting all XSDs, Java files, and configs in one folder seems convenient. Yet without clear separation between **public contracts**, **auto-generated code**, and **application logic**, a single schema change easily triggers cascading edits across business services and clients.
 
-Một số tình huống thường xảy ra:
+Common real-world incidents include:
 
-- Người phát triển sửa trực tiếp class JAXB đã sinh để thêm validation. Lần generate tiếp theo ghi đè thay đổi.
-- Endpoint trả thẳng entity JPA; cách lưu trữ nội bộ bị lộ vào cấu trúc XML, khiến schema đổi theo database.
-- Cùng một XSD được copy sang server và client nhưng mỗi bên chỉnh riêng; lỗi chỉ xuất hiện khi tích hợp.
-- SOAP client được viết bên trong service nghiệp vụ với URL, thông tin chứng chỉ và retry hard-code; khó kiểm thử hoặc thay endpoint.
-- Test chỉ gọi trực tiếp method Java, không kiểm tra namespace, XML payload, SOAP Fault hay WSDL thực tế.
+- Developers directly edit generated JAXB classes to add validation. The next build regeneration overwrites those edits.
+- Endpoints return JPA entities directly; internal storage structure leaks into XML, causing the schema to mutate alongside database changes.
+- The same XSD is copied to both server and client and edited independently on each side; mismatches surface only at integration time.
+- SOAP clients are written inside business services with hardcoded URLs, certificates, and retry logic; testing or swapping endpoints becomes painful.
+- Tests only invoke Java methods directly without verifying namespaces, XML payloads, SOAP Faults, or exposed WSDLs.
 
-Chương **Khởi tạo dự án** của module **SPRING_WEB_SERVICES** giải quyết những vấn đề đó từ đầu: tổ chức cấu trúc dự án để phát triển dịch vụ SOAP **contract-first**, quản lý XSD/WSDL, ánh xạ JAXB, tạo Spring-WS endpoint, triển khai SOAP client và chuẩn bị chỗ cho interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích.
+The **Project Initialization** chapter of the **SPRING_WEB_SERVICES** module addresses these issues upfront: organizing project layout for **contract-first** SOAP development, managing XSD/WSDL, JAXB mapping, creating Spring-WS endpoints, structuring SOAP clients, and reserving clear boundaries for interceptors, XML security, WS-Security, certificates, and compatibility testing.
 
-**Sau bài này, người học có thể:**
+**After this lesson, you will be able to:**
 
-1. Đề xuất cấu trúc thư mục dễ mở rộng cho một dự án Spring-WS.
-2. Xác định file nào là nguồn hợp đồng, file nào được sinh từ hợp đồng, file nào là code nghiệp vụ.
-3. Thiết lập luồng **XSD/WSDL → JAXB → endpoint/mapper → application service** mà không đưa generated class vào domain.
-4. Tổ chức SOAP client, configuration và các thư mục test theo đúng trách nhiệm.
-5. Xử lý vòng đời version, build, kiểm thử và bảo mật mà không tạo phụ thuộc ngược giữa các tầng.
+1. Propose a scalable directory structure for a Spring-WS project.
+2. Identify which files are contract sources, which are generated from contracts, and which are application code.
+3. Establish the **XSD/WSDL → JAXB → endpoint/mapper → application service** flow without leaking generated classes into the domain.
+4. Organize SOAP clients, configuration, and test directories by clear responsibility.
+5. Manage version lifecycles, builds, testing, and security without introducing reverse dependencies between layers.
 
-## 2. Ba nhóm tạo tác phải phân biệt
+## 2. Three Artifact Groups That Must Be Distinguished
 
-Một dự án contract-first thường có ba nhóm thành phần, với vòng đời khác nhau:
+A contract-first project typically has three component groups with distinct lifecycles:
 
-| Nhóm | Ai tạo ra? | Có lưu trong source control? | Ai được sửa? |
+| Group | Who Produces It? | Stored in Source Control? | Who Can Edit It? |
 |---|---|---|---|
-| **Hợp đồng XSD/WSDL** | Nhóm tích hợp và bên tiêu thụ cùng thỏa thuận | **Có**, là nguồn sự thật của giao diện công khai | Thay đổi có review/version/contract tests |
-| **Mã JAXB được sinh** | Công cụ XJC/JAXB từ schema và binding | Thường **không**; tạo lại trong thư mục build | Không sửa tay; thay schema hoặc binding customization |
-| **Code ứng dụng** | Lập trình viên | **Có** | Endpoint, mapper, domain, application service, client adapter, cấu hình |
+| **XSD/WSDL Contracts** | Integration team and consumers mutually agree | **Yes**, single source of truth for the public interface | Changes require review/versioning/contract tests |
+| **Generated JAXB Code** | XJC/JAXB tools from schemas and bindings | Usually **no**; regenerated inside build directories | Never hand-edit; change schema or binding customizations |
+| **Application Code** | Software developers | **Yes** | Endpoints, mappers, domain, application services, client adapters, config |
 
-Quy tắc cơ bản: **mã sinh là sản phẩm của build**, không phải nơi định nghĩa nghiệp vụ. Nếu cần thay đổi cấu trúc XML, sửa XSD/WSDL và generate lại. Nếu cần thay đổi logic, sửa application service hoặc mapper. Nếu cần điều chỉnh kiểu Java sinh mã, cấu hình JAXB binding/version, không chỉnh từng file generated.
+Fundamental rule: **generated code is a build artifact**, not the place to define business rules. To change XML structure, update the XSD/WSDL and regenerate. To change logic, update application services or mappers. To adjust generated Java types, configure JAXB bindings/versions rather than editing individual generated files.
 
-### 2.1. Sơ đồ phụ thuộc mong muốn
+### 2.1. Desired Dependency Diagram
 
 ```mermaid
 flowchart TD
@@ -43,18 +43,18 @@ flowchart TD
     J --> M["SOAP mapper / adapter"]
     E["Spring-WS @Endpoint"] --> M
     M --> A["Application service / use case"]
-    A --> D["Domain model và rules"]
+    A --> D["Domain model and rules"]
     A --> P["Repository / gateway interface"]
     P --> I["Infrastructure implementation"]
     X["SOAP client adapter"] --> J
     X --> W["WebServiceTemplate + transport/security"]
 ```
 
-Mũi tên thể hiện quan hệ sử dụng trực tiếp hoặc chuỗi sinh mã, không phải bắt buộc mỗi ô là một module Maven riêng. Điều quan trọng: **domain không import generated JAXB class** và không phụ thuộc vào SOAP Envelope/WSDL.
+Arrows represent direct usage or code generation flow, not a mandate that every box be a separate Maven module. What matters: **the domain never imports generated JAXB classes** and has no dependency on SOAP Envelopes or WSDLs.
 
-## 3. Cấu trúc thư mục gợi ý cho một ứng dụng Spring-WS
+## 3. Recommended Directory Structure for a Spring-WS Application
 
-Bắt đầu từ một ứng dụng Spring Boot đơn module thường đủ cho bài học và các dịch vụ vừa. Ví dụ dùng Maven, Java 17+ và stack Spring/JAXB kiểu Jakarta; phiên bản dependency cần lựa chọn đồng bộ theo Spring Boot được tổ chức sử dụng:
+Starting from a single-module Spring Boot application is usually sufficient for this course and mid-sized services. The example uses Maven, Java 17+, and a Jakarta-based Spring/JAXB stack; dependency versions should be aligned with the Spring Boot release adopted by your organization:
 
 ```text
 partner-orders-soap/
@@ -94,7 +94,7 @@ partner-orders-soap/
 │   │           ├── orders/
 │   │           │   └── v1/
 │   │           │       ├── orders.xsd
-│   │           │       └── orders.wsdl      (nếu dùng WSDL tĩnh)
+│   │           │       └── orders.wsdl      (if using static WSDL)
 │   │           └── accounting/
 │   │               └── v1/
 │   │                   ├── accounting.wsdl
@@ -117,36 +117,36 @@ partner-orders-soap/
     └── ...
 ```
 
-Các file có hậu tố `(nếu dùng WSDL tĩnh)` chỉ minh họa lựa chọn; không nhất thiết vừa lưu WSDL tĩnh vừa cho Spring-WS sinh WSDL động cho cùng một địa chỉ. Thư mục `target/` chỉ xuất hiện sau build và thông thường phải được bỏ qua trong Git.
+Files marked `(if using static WSDL)` illustrate an option; you generally do not both store a static WSDL and have Spring-WS dynamically generate a WSDL for the same address. The `target/` directory appears only after building and should normally be ignored in Git.
 
-### 3.1. Ý nghĩa của từng thư mục
+### 3.1. Purpose of Each Directory
 
-| Thư mục | Nội dung và trách nhiệm | Tránh đặt |
+| Directory | Contents and Responsibilities | Keep Out |
 |---|---|---|
-| `resources/contracts/orders/v1/` | XSD/WSDL được quản lý như hợp đồng của dịch vụ công bố | Class Java, logic nghiệp vụ |
-| `resources/contracts/accounting/v1/` | WSDL/XSD của bên ngoài mà SOAP client cần gọi | File tự ý sửa rồi coi là hợp đồng chính thức của đối tác |
-| `target/generated-sources/jaxb/` | Java từ XJC/JAXB; build có thể xóa và tạo lại | Logic tự viết, annotation sửa tay |
-| `soap/endpoint/` | Nhận request SOAP, gọi use case, trả payload hoặc Fault | SQL, giao dịch nghiệp vụ dài, policy kiểm toán rải rác |
-| `soap/mapper/` | Chuyển JAXB DTO ↔ model application | HTTP call, repository, quyết định nghiệp vụ lớn |
-| `application/` | Use case, transaction boundary, orchestration và chính sách nghiệp vụ | Tham chiếu trực tiếp SOAP Envelope/`WebServiceTemplate` |
-| `domain/` | Khái niệm, quy tắc và trạng thái nghiệp vụ | Class JAXB generated, servlet, SOAP header |
-| `soap/client/` | Adapter gọi SOAP hệ thống ngoài, ánh xạ request/response, xử lý Fault | URL hard-code và mật khẩu trong source |
-| `config/` | Đăng ký Spring-WS endpoint, marshaller, HTTP message sender, security | Nghiệp vụ đơn hàng |
-| `test/resources/soap/` | XML request/response/Fault đại diện cho hợp đồng | Snapshot tùy tiện không qua schema review |
+| `resources/contracts/orders/v1/` | XSD/WSDL managed as the service's published contract | Java classes, business logic |
+| `resources/contracts/accounting/v1/` | External WSDL/XSD consumed by the SOAP client | Arbitrarily modified files treated as partner's official contract |
+| `target/generated-sources/jaxb/` | Java generated by XJC/JAXB; builds can wipe and recreate it | Hand-written logic, manually edited annotations |
+| `soap/endpoint/` | Receives SOAP requests, invokes use cases, returns payloads or Faults | SQL, long-running business transactions, scattered audit policies |
+| `soap/mapper/` | Converts JAXB DTOs ↔ application models | HTTP calls, repositories, major business decisions |
+| `application/` | Use cases, transaction boundaries, orchestration, and business policies | Direct references to SOAP Envelope/`WebServiceTemplate` |
+| `domain/` | Business concepts, rules, and state | Generated JAXB classes, servlets, SOAP headers |
+| `soap/client/` | Adapters calling external SOAP services, mapping requests/responses, handling Faults | Hardcoded URLs and passwords in source |
+| `config/` | Spring-WS endpoint, marshaller, HTTP message sender, and security setup | Order business logic |
+| `test/resources/soap/` | Representative request/response/Fault XMLs matching the contract | Arbitrary snapshots bypassing schema review |
 
-**Tên package không phải quy định bắt buộc của Spring-WS.** Điều cần giữ ổn định là chiều phụ thuộc và trách nhiệm. Dự án nhỏ có thể đặt `endpoint` ngay dưới package gốc; dự án lớn có thể phân chia theo năng lực nghiệp vụ, ví dụ `orders`, `billing`, `shipping`, mỗi năng lực có các adapter riêng.
+**Package names are not mandated by Spring-WS.** What must stay stable are dependency direction and responsibilities. Small projects can place `endpoint` directly under the root package; larger projects can slice by business capability, such as `orders`, `billing`, and `shipping`, each owning its adapters.
 
-## 4. Hợp đồng là nguồn sự thật: đặt XSD và WSDL ở đâu?
+## 4. Contracts as the Source of Truth: Where Do XSD and WSDL Live?
 
-Với **contract-first**, nên lưu XSD/WSDL trong `src/main/resources` hoặc module hợp đồng riêng để:
+In **contract-first**, store XSD/WSDL inside `src/main/resources` or a dedicated contract module so that:
 
-- Build có thể lấy schema tại một đường dẫn ổn định.
-- Spring-WS có thể đọc XSD và công bố WSDL.
-- Bộ kiểm thử có thể sử dụng đúng schema production.
-- Git hiển thị sự thay đổi hợp đồng trong code review.
-- Client của tổ chức khác có thể nhận đúng artifact đã được phê duyệt.
+- Builds load schemas from a deterministic path.
+- Spring-WS can read XSDs and publish WSDLs.
+- Test suites validate against the exact production schemas.
+- Git surfaces contract changes clearly during code reviews.
+- Consuming teams receive the exact approved artifacts.
 
-Ví dụ đơn giản cho `contracts/orders/v1/orders.xsd`:
+Simple example for `contracts/orders/v1/orders.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -174,34 +174,34 @@ Ví dụ đơn giản cho `contracts/orders/v1/orders.xsd`:
 </xs:schema>
 ```
 
-XSD này định nghĩa hai **phần tử toàn cục** với local name phù hợp quy ước `Request`/`Response`. Spring-WS có thể dùng nó để tạo WSDL 1.1 cho operation `GetOrder` thông qua `DefaultWsdl11Definition`.
+This XSD defines two **global elements** whose local names follow the `Request`/`Response` convention. Spring-WS can use it to derive a WSDL 1.1 with the `GetOrder` operation via `DefaultWsdl11Definition`.
 
-### 4.1. Namespace, version và package là ba khái niệm khác nhau
+### 4.1. Namespace, Version, and Package Are Three Distinct Concepts
 
-| Thành phần | Ví dụ | Vai trò |
+| Element | Example | Role |
 |---|---|---|
-| XML target namespace | `https://schemas.example.org/orders/v1` | Phân biệt QName trên dây; client/server dùng để định danh payload |
-| WSDL service/port/binding | `OrdersPort`/`OrdersService` | Công bố các operation và phương thức giao tiếp |
-| Java generated package | `com.example.orders.soap.generated.orders.v1` | Tổ chức mã Java ở phía build; có thể tùy chỉnh qua binding |
-| Folder chứa XSD | `contracts/orders/v1/` | Quản lý artifact trong repository |
+| XML target namespace | `https://schemas.example.org/orders/v1` | Distinguishes wire QNames; client/server use it to identify payloads |
+| WSDL service/port/binding | `OrdersPort`/`OrdersService` | Advertises operations and communication bindings |
+| Java generated package | `com.example.orders.soap.generated.orders.v1` | Organizes Java build artifacts; customizable via bindings |
+| XSD folder | `contracts/orders/v1/` | Organizes artifacts in the repository |
 
-Namespace và tên phần tử công khai là **một phần của giao thức**. Đổi tên package Java hoặc di chuyển code ứng dụng thường không buộc đối tác sửa SOAP request; đổi namespace có thể khiến `@PayloadRoot`, JAXB và client cũ không nhận ra message.
+Public namespaces and element names are **part of the wire protocol**. Renaming Java packages or relocating application code normally does not force partners to alter SOAP requests; changing namespaces can prevent `@PayloadRoot`, JAXB, and legacy clients from recognizing messages.
 
-Đừng suy diễn namespace mới chỉ vì đổi folder; phiên bản hợp đồng cần có quyết định và review riêng.
+Do not invent a new namespace just because a folder moved; contract versioning requires an explicit decision and review.
 
-### 4.2. WSDL tĩnh hay WSDL được sinh?
+### 4.2. Static WSDL or Generated WSDL?
 
-Hai cách đều có thể nằm trong quy trình contract-first:
+Both options fit comfortably within a contract-first workflow:
 
-**Cách A — XSD làm đầu vào, Spring-WS sinh WSDL 1.1.** Phù hợp với dịch vụ document/literal tương đối đơn giản, sử dụng naming convention `GetOrderRequest`/`GetOrderResponse`. Cần kiểm tra WSDL cuối cùng: tên operation, binding, SOAPAction, port và URL công bố.
+**Approach A — XSD as input, Spring-WS generates WSDL 1.1.** Well suited for relatively straightforward document/literal services using `GetOrderRequest`/`GetOrderResponse` naming conventions. Always inspect the final WSDL: operation names, bindings, SOAPAction, port, and exposed URL.
 
-**Cách B — quản lý WSDL tĩnh được đối tác phê duyệt.** Phù hợp khi WSDL, binding, header, policy, fault và endpoint cần giữ chính xác theo thỏa thuận. Có thể công bố WSDL tĩnh bằng `SimpleWsdl11Definition` và dùng cùng XSD để sinh JAXB.
+**Approach B — Maintain a partner-approved static WSDL.** Well suited when WSDL structure, bindings, headers, policies, faults, and endpoints must remain strictly as agreed. Expose the static WSDL via `SimpleWsdl11Definition` while generating JAXB classes from the same XSD.
 
-Không nên âm thầm thay một WSDL đã công bố bằng bản auto-generated có cấu trúc khác chỉ vì server Spring-WS vẫn khởi động bình thường. Chữ ký hợp đồng là những gì consumer thấy trên dây.
+Never silently replace a published WSDL with an auto-generated one of different structure simply because the Spring-WS server still starts up fine. The contract signature is what consumers observe on the wire.
 
-## 5. Mã JAXB được sinh đặt ở đâu và tạo thế nào?
+## 5. Where Is Generated JAXB Code Placed and How Is It Created?
 
-JAXB là cầu nối giữa XML contract và object Java. Quy trình điển hình:
+JAXB bridges XML contracts and Java objects. Typical pipeline:
 
 ```mermaid
 flowchart LR
@@ -212,11 +212,11 @@ flowchart LR
     J --> C["SOAP client marshalling"]
 ```
 
-**Quy ước quan trọng:** định nghĩa package generated riêng, ví dụ `com.example.orders.soap.generated.orders.v1`. Tránh đặt vào `domain` hoặc cùng package với endpoint; sau này khi sinh schema v2 có thể giữ song song v1/v2.
+**Important convention:** assign a dedicated generated package, e.g. `com.example.orders.soap.generated.orders.v1`. Avoid placing generated types in `domain` or alongside endpoints; later, when generating schema v2, v1 and v2 can coexist cleanly.
 
-### 5.1. Dependency nền tảng
+### 5.1. Foundational Dependencies
 
-Với Spring Boot sử dụng Spring-WS, `pom.xml` thường chứa starter:
+For Spring Boot using Spring-WS, `pom.xml` typically includes the starter:
 
 ```xml
 <dependencies>
@@ -233,11 +233,11 @@ Với Spring Boot sử dụng Spring-WS, `pom.xml` thường chứa starter:
 </dependencies>
 ```
 
-Đây là phần dependency minh họa, không phải `pom.xml` hoàn chỉnh. Project phải cấu hình Spring Boot parent hoặc dependency management, JDK, plugin build và phiên bản Spring-WS/JAXB tương thích. Với stack hiện đại dựa trên Jakarta, generated code phải dùng JAXB API/runtime Jakarta tương ứng; không trộn `javax.xml.bind.*` cũ với `jakarta.xml.bind.*` mới.
+This is an illustrative dependency snippet, not a complete `pom.xml`. The project must configure the Spring Boot parent or dependency management, JDK, build plugins, and compatible Spring-WS/JAXB versions. On modern Jakarta-based stacks, generated code must use Jakarta JAXB API/runtime; never mix legacy `javax.xml.bind.*` with modern `jakarta.xml.bind.*`.
 
-### 5.2. Sinh lớp từ XSD trong pha build
+### 5.2. Generating Classes from XSD During the Build Phase
 
-Một lựa chọn là dùng plugin XJC/JAXB hỗ trợ Maven. Ví dụ cấu trúc cấu hình sau dùng **`org.jvnet.jaxb:jaxb-maven-plugin`** của hệ sinh thái JAXB RI; phiên bản plugin cụ thể cần khóa theo JDK và stack JAXB của dự án:
+One option is a Maven XJC/JAXB plugin. The configuration example below shows **`org.jvnet.jaxb:jaxb-maven-plugin`** from the JAXB RI ecosystem; pin the concrete plugin version to match your project's JDK and JAXB stack:
 
 ```xml
 <plugin>
@@ -269,34 +269,34 @@ Một lựa chọn là dùng plugin XJC/JAXB hỗ trợ Maven. Ví dụ cấu tr
 </plugin>
 ```
 
-Đoạn này minh họa cách **chỉ đường đến schema, package và output**, không đảm bảo tương thích với mọi phiên bản plugin hoặc yêu cầu build của tổ chức. Cần xác minh plugin/version, JAXB dependencies, thông số generation và thư mục source root mà plugin thực sự đăng ký trong build. Các công cụ XJC khác như Gradle plugin có tên property và cách tổ chức tương ứng riêng.
+This snippet illustrates how to **specify schema paths, target package, and output directory**; it does not guarantee compatibility across every plugin release or organizational build policy. Verify the plugin/version, JAXB dependencies, generation flags, and source root registered in your build. Other XJC tools such as Gradle plugins have their own property names and conventions.
 
-Với Maven, lệnh phổ biến là:
+With Maven, common commands are:
 
 ```bash
 ./mvnw clean generate-sources
 ./mvnw test
 ```
 
-Trên Windows, dùng `mvnw.cmd` hoặc lệnh Maven mà môi trường dự án đã cấu hình. Không đặt generated Java trong `src/main/java` trừ khi tổ chức có quyết định rõ và quy trình chống sửa tay; cách phổ biến là sinh dưới `target/`, xóa được rồi tạo lại.
+On Windows, use `mvnw.cmd` or the Maven command configured in your environment. Do not generate Java files into `src/main/java` unless the organization explicitly decides to and enforces guards against manual edits; standard practice generates into `target/`, which can be cleaned and regenerated anytime.
 
-### 5.3. Đảm bảo build tái lập được
+### 5.3. Ensuring Reproducible Builds
 
-Để một máy CI sinh cùng model với máy lập trình viên:
+So a CI runner generates the exact same model as a developer's workstation:
 
-1. Pin version JDK, Maven/Gradle wrapper, JAXB/XJC plugin và dependencies phù hợp.
-2. Lưu XSD và binding file trong repository.
-3. Không chỉnh generated classes trực tiếp sau khi sinh.
-4. Đảm bảo build sạch có thể chạy `generate-sources` và `test` mà không cần file generated đã commit.
-5. Kiểm soát schema import/include từ nguồn đã được phép; không để build tải XSD “latest” qua URL biến động.
+1. Pin the JDK, Maven/Gradle wrapper, JAXB/XJC plugin, and related dependency versions.
+2. Store XSDs and binding files in the repository.
+3. Never hand-edit generated classes after generation.
+4. Ensure a clean build runs `generate-sources` and `test` without relying on committed generated files.
+5. Control schema imports/includes from trusted local sources; never let builds fetch "latest" XSDs from mutable URLs.
 
-Nếu công cụ sinh ra `JAXBElement<T>` thay cho class có `@XmlRootElement`, endpoint và SOAP client phải dùng `ObjectFactory`/adapter phù hợp. Đừng sửa class generated để “thêm” annotation bằng tay.
+If the tool generates `JAXBElement<T>` instead of a class annotated with `@XmlRootElement`, endpoints and SOAP clients must use `ObjectFactory`/appropriate adapters. Do not manually edit generated classes to "add" annotations.
 
-## 6. Endpoint: lớp chuyển ngữ SOAP sang lời gọi ứng dụng
+## 6. Endpoint: Translating SOAP into Application Calls
 
-Endpoint chịu trách nhiệm biên dịch payload công khai thành lời gọi use case. Nó nên nhỏ để các thay đổi về schema, SOAP version hoặc interceptor không làm nhiễm logic nghiệp vụ.
+The endpoint translates public payloads into use case invocations. It should stay thin so changes to schemas, SOAP versions, or interceptors never pollute business logic.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.orders.soap.endpoint;
@@ -336,19 +336,19 @@ public class OrderEndpoint {
 }
 ```
 
-Với hợp đồng XSD minh họa ở trên, `@PayloadRoot` nhận diện phần tử `{https://schemas.example.org/orders/v1}GetOrderRequest`. Tên method Java `getOrder` không quyết định tên phần tử SOAP. Code giả định XJC đã sinh `GetOrderRequest` và `GetOrderResponse` theo schema, có getter/setter mong muốn.
+With the illustrative XSD contract above, `@PayloadRoot` matches `{https://schemas.example.org/orders/v1}GetOrderRequest`. The Java method name `getOrder` does not dictate the SOAP element name. The code assumes XJC generated `GetOrderRequest` and `GetOrderResponse` from the schema with the expected getters/setters.
 
-Một endpoint nên làm rõ ba phần:
+An endpoint should make three responsibilities clear:
 
-- **Nhận:** Spring-WS chọn method theo payload QName, hệ thống đã kiểm tra xác thực/validation theo cấu hình.
-- **Điều phối:** chuyển dữ liệu XML thành input của application service, thực thi use case.
-- **Trả:** mapper tạo JAXB response hoặc exception resolver tạo SOAP Fault theo hợp đồng.
+- **Receive:** Spring-WS selects the method by payload QName after configured authentication/validation checks.
+- **Dispatch:** converts XML data into application service inputs and executes the use case.
+- **Respond:** mapper creates the JAXB response or an exception resolver builds a contract-compliant SOAP Fault.
 
-Không đặt query SQL, retry HTTP dài, logic tính giá, hoặc đọc chứng chỉ trực tiếp trong `OrderEndpoint`.
+Never put SQL queries, long HTTP retries, pricing rules, or certificate loading directly inside `OrderEndpoint`.
 
-### 6.1. Mapper tách hợp đồng khỏi domain
+### 6.1. Mapper Decoupling Contract from Domain
 
-Giả sử application service trả model:
+Suppose the application service returns a model:
 
 ```java
 package com.example.orders.domain;
@@ -357,7 +357,7 @@ public record OrderSnapshot(String id, String status) {
 }
 ```
 
-Mapper chuyển từ domain sang DTO sinh từ XSD:
+The mapper converts between domain models and XSD-generated DTOs:
 
 ```java
 package com.example.orders.soap.mapper;
@@ -378,17 +378,17 @@ public class OrderContractMapper {
 }
 ```
 
-Endpoint cùng mapper phụ thuộc vào JAXB generated types, nhưng `OrderSnapshot` không biết `GetOrderResponse` tồn tại. Khi có XSD v2, ứng dụng có thể thêm mapper cho v2 mà giữ model domain chung.
+The endpoint and mapper depend on generated JAXB types, while `OrderSnapshot` has no awareness that `GetOrderResponse` exists. When XSD v2 arrives, the app can add a v2 mapper while sharing the same domain model.
 
-### 6.2. Kiểm soát vòng đời request/response
+### 6.2. Controlling the Request/Response Lifecycle
 
-Một operation `GetOrder` là query. Nhưng các command như `SubmitOrder` cần xử lý idempotency khi client timeout, phân quyền và ranh giới transaction. Logic đó thuộc application service/gateway với backing store thích hợp; không nên giải quyết bằng cách sửa generated DTO hoặc thêm state tạm thời vào endpoint singleton.
+`GetOrder` is a query. Commands like `SubmitOrder`, however, need idempotency across client timeouts, authorization, and transaction boundaries. That logic belongs in application services/gateways with an appropriate backing store; never solve it by modifying generated DTOs or storing temporary state in a singleton endpoint.
 
-Việc tách tầng cũng giúp triển khai bảo vệ dữ liệu: endpoint có thể nhận payload nhưng application service phải kiểm tra caller có quyền đọc `orderId` đó. Một request XML đúng XSD chưa chứng minh người gọi có quyền.
+Layer separation also supports data protection: the endpoint receives the payload, while the application service verifies the caller is authorized to read that `orderId`. An XSD-valid XML request does not prove caller authorization.
 
-## 7. Application service và domain: giữ business logic độc lập SOAP
+## 7. Application Service and Domain: Keeping Business Logic SOAP-Independent
 
-`OrderQueryService` thuộc `application/`:
+`OrderQueryService` lives in `application/`:
 
 ```java
 package com.example.orders.application;
@@ -400,7 +400,7 @@ public interface OrderQueryService {
 }
 ```
 
-Implementation có thể truy vấn repository hoặc gọi hệ thống khác; khi không tìm thấy đơn, nó phát exception nghiệp vụ được chuyển thành Fault ở biên SOAP:
+The implementation queries a repository or calls another system; when an order is missing, it throws a business exception mapped to a Fault at the SOAP boundary:
 
 ```java
 package com.example.orders.application;
@@ -424,30 +424,30 @@ public class DefaultOrderQueryService implements OrderQueryService {
 }
 ```
 
-Trong ví dụ, `OrderGateway` là interface truy cập dữ liệu và `OrderNotFoundException` là exception nghiệp vụ do ứng dụng định nghĩa. Các lớp này chưa được trình bày đầy đủ, vì trọng tâm bài là **cấu trúc và chiều phụ thuộc**.
+In this example, `OrderGateway` is a data-access interface and `OrderNotFoundException` is an application-defined business exception. Their full definitions are omitted because the lesson focuses on **structure and dependency direction**.
 
-**Tại sao cần interface/gateway?** Application service có thể kiểm thử bằng giả lập gateway; thay DB bằng ERP hoặc queue không làm đổi SOAP contract. Repository adapter thuộc `infrastructure/` có thể dùng JPA, JDBC hoặc client hệ thống khác mà domain không cần biết chi tiết.
+**Why use an interface/gateway?** Application services can be tested with mock gateways; swapping a database for an ERP or queue never alters the SOAP contract. Repository adapters in `infrastructure/` can use JPA, JDBC, or external clients without the domain knowing implementation details.
 
-### 7.1. Đừng đưa exception Java thẳng ra hợp đồng
+### 7.1. Never Expose Raw Java Exceptions onto the Contract
 
-Consumer không hiểu `OrderNotFoundException` của Java. Spring-WS cần ánh xạ lỗi đó sang SOAP Fault có mã, reason và detail ổn định nếu hợp đồng quy định. Việc đổi tên exception Java không nên buộc đối tác cập nhật client.
+Consumers do not understand Java's `OrderNotFoundException`. Spring-WS must map that error to a SOAP Fault with stable fault codes, reasons, and details if specified by the contract. Renaming a Java exception must never force partners to update clients.
 
-Một bảng quy ước:
+A mapping convention table:
 
-| Lỗi nội bộ | Kết quả SOAP mong muốn | Nơi xử lý |
+| Internal Error | Expected SOAP Result | Where Handled |
 |---|---|---|
-| `OrderNotFoundException` | Fault nghiệp vụ `ORDER_NOT_FOUND` theo đặc tả | `soap/fault/` hoặc exception resolver |
-| XML sai schema | Fault request không hợp lệ | Schema validation interceptor/resolver |
-| Caller không có quyền | Fault authorization theo policy | Security layer và fault mapping |
-| DB timeout | Fault server thích hợp; không lộ chi tiết DB | Application/infrastructure + resolver |
+| `OrderNotFoundException` | Business fault `ORDER_NOT_FOUND` per spec | `soap/fault/` or exception resolver |
+| Schema-invalid XML | Invalid request fault | Schema validation interceptor/resolver |
+| Unauthorized caller | Authorization fault per policy | Security layer and fault mapping |
+| DB timeout | Appropriate server fault; hide DB details | Application/infrastructure + resolver |
 
-Trong Spring-WS có `SoapFaultMappingExceptionResolver` và các cách tùy biến `AbstractSoapFaultDefinitionExceptionResolver`. Đối với fault detail có kiểu và WSDL typed fault, phải thiết kế XSD/WSDL tương ứng; không chỉ ném exception Java rồi cho rằng client đã có hợp đồng lỗi.
+Spring-WS offers `SoapFaultMappingExceptionResolver` and customizable `AbstractSoapFaultDefinitionExceptionResolver`. For typed fault details and WSDL typed faults, design matching XSD/WSDL definitions; never just throw a Java exception and assume clients have an error contract.
 
-## 8. Đăng ký Spring-WS và công bố WSDL
+## 8. Registering Spring-WS and Exposing WSDLs
 
-Đặt cấu hình lớp giao thức trong `config/` hoặc `soap/config/`, độc lập với nghiệp vụ.
+Place protocol-layer configuration in `config/` or `soap/config/`, isolated from business logic.
 
-Ví dụ cấu hình Spring-WS dùng XSD ở `resources/contracts/orders/v1/orders.xsd`:
+Example Spring-WS configuration using XSD at `resources/contracts/orders/v1/orders.xsd`:
 
 ```java
 package com.example.orders.config;
@@ -495,36 +495,36 @@ public class SoapWebServiceConfiguration {
 }
 ```
 
-Khi ứng dụng lắng nghe tại root context path, cấu hình này thông thường công bố WSDL ở URL dạng `/ws/ordersV1.wsdl`. Endpoint của SOAP request là `/ws` (có thể khác theo reverse proxy và cấu hình môi trường). Thao tác `GetOrder` được suy ra từ tên phần tử `GetOrderRequest`/`GetOrderResponse` theo convention của WSDL generation.
+When listening at the root context path, this configuration typically exposes the WSDL at `/ws/ordersV1.wsdl`. The SOAP request endpoint is `/ws` (which may differ behind a reverse proxy or environment config). The `GetOrder` operation is derived from `GetOrderRequest`/`GetOrderResponse` element names per WSDL generation conventions.
 
-**Chú ý với Spring Boot:** các phiên bản starter web services có auto-configuration riêng. Nếu cấu hình explicit servlet như ví dụ, kiểm tra tránh đăng ký **hai `MessageDispatcherServlet`** cho cùng đường dẫn. Dự án có thể lựa chọn dùng hoàn toàn auto-configuration của Boot hoặc đăng ký thủ công; không cần làm đồng thời cả hai khi không có lý do.
+**Note for Spring Boot:** Web Services starter versions include their own auto-configuration. When explicitly registering a servlet as shown, verify you do not register **two `MessageDispatcherServlet` instances** on the same path. A project can rely entirely on Boot auto-configuration or register manually; do not do both without a clear reason.
 
-`setTransformWsdlLocations(true)` có thể chuyển địa chỉ trong WSDL theo request; với reverse proxy/API gateway, phải kiểm tra scheme HTTPS, host public và forwarded headers thực tế. WSDL công bố địa chỉ nội bộ dù SOAP endpoint vẫn chạy được sẽ làm client cấu hình sai.
+`setTransformWsdlLocations(true)` rewrites WSDL addresses based on incoming requests; behind a reverse proxy or API gateway, verify the actual HTTPS scheme, public host, and forwarded headers. A WSDL advertising internal hostnames misconfigures clients even when the SOAP endpoint itself works.
 
-### 8.1. Nhóm cấu hình theo trách nhiệm
+### 8.1. Grouping Configuration by Responsibility
 
-| Bean/cấu hình | Vai trò |
+| Bean / Config | Role |
 |---|---|
-| `MessageDispatcherServlet` | Đường vào SOAP qua HTTP |
-| `XsdSchema` | Nạp schema để tạo WSDL hoặc phục vụ validation |
-| `DefaultWsdl11Definition` / `SimpleWsdl11Definition` | Công bố WSDL sinh từ XSD hoặc WSDL tĩnh |
-| `EndpointInterceptor` / `PayloadValidatingInterceptor` | Cross-cutting concern, validation |
-| `SoapFaultMappingExceptionResolver` | Ánh xạ ngoại lệ sang Fault |
-| `Wss4jSecurityInterceptor` | Chính sách WS-Security mức thông điệp khi hợp đồng yêu cầu |
-| `WebServiceTemplate` + marshaller | Gọi SOAP bên ngoài ở client adapter |
+| `MessageDispatcherServlet` | HTTP entry point for SOAP |
+| `XsdSchema` | Loads schemas for WSDL generation or validation |
+| `DefaultWsdl11Definition` / `SimpleWsdl11Definition` | Exposes generated WSDL from XSD or static WSDL |
+| `EndpointInterceptor` / `PayloadValidatingInterceptor` | Cross-cutting concerns, validation |
+| `SoapFaultMappingExceptionResolver` | Maps exceptions to Faults |
+| `Wss4jSecurityInterceptor` | Message-level WS-Security policies when contract requires |
+| `WebServiceTemplate` + marshaller | Outbound SOAP calls inside client adapters |
 
-Không nên gom toàn bộ vào một class config hàng nghìn dòng. Có thể tách `SoapEndpointConfiguration`, `SoapSecurityConfiguration` và `SoapClientConfiguration` khi số lượng hợp đồng, chứng chỉ hoặc endpoint tăng lên. Đồng thời đừng tạo quá nhiều lớp cấu hình chỉ để bọc một dòng code; mức độ tách dựa theo trách nhiệm thực tế.
+Avoid cramming everything into a thousand-line configuration class. Split into `SoapEndpointConfiguration`, `SoapSecurityConfiguration`, and `SoapClientConfiguration` as contracts, certificates, or endpoints grow. Conversely, avoid creating excessive config classes just to wrap one line of code; split based on real responsibility.
 
-## 9. Tổ chức SOAP client gọi hệ thống khác
+## 9. Organizing SOAP Clients Calling External Systems
 
-Spring-WS hỗ trợ cả **server** và **client**. Một dịch vụ có thể vừa nhận SOAP từ ERP đối tác A, vừa gọi SOAP của ERP đối tác B. Nên tách:
+Spring-WS supports both **server** and **client** roles. A single service might receive SOAP from partner ERP A while calling SOAP on partner ERP B. Separate:
 
-- Hợp đồng do mình **công bố** (`orders/v1/orders.xsd`).
-- Hợp đồng do đối tác **sở hữu**, mình chỉ tiêu thụ (`accounting/v1/accounting.wsdl`, XSD liên quan).
-- Java JAXB generated packages theo từng hợp đồng.
-- Adapter cho từng hệ thống bên ngoài, có mapper và cấu hình endpoint/security riêng.
+- Contracts you **publish** (`orders/v1/orders.xsd`).
+- Contracts **owned by partners** that you merely consume (`accounting/v1/accounting.wsdl` and related XSDs).
+- Java JAXB generated packages per contract.
+- Adapters per external system, each with its own mappers and endpoint/security configs.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
@@ -537,9 +537,9 @@ flowchart LR
     X --> C
 ```
 
-Application service chỉ biết `AccountingGateway`, một interface theo ngôn ngữ nội bộ. SOAP adapter triển khai interface đó bằng `WebServiceTemplate`. Nếu sau này đổi SOAP thành REST hoặc thay đối tác, application service không bị buộc sửa.
+The application service knows only `AccountingGateway`, an interface expressed in internal domain terms. The SOAP adapter implements that interface using `WebServiceTemplate`. If SOAP later switches to REST or the partner changes, the application service requires no edits.
 
-### 9.1. Ví dụ cấu hình marshaller và client template
+### 9.1. Sample Marshaller and Client Template Configuration
 
 ```java
 package com.example.orders.config;
@@ -566,18 +566,18 @@ public class SoapClientConfiguration {
         WebServiceTemplate template = new WebServiceTemplate();
         template.setMarshaller(accountingMarshaller);
         template.setUnmarshaller(accountingMarshaller);
-        // URI cần lấy từ cấu hình môi trường trong ứng dụng thực tế.
+        // URI should come from environment configuration in real applications.
         template.setDefaultUri("https://accounting.example.org/ws");
         return template;
     }
 }
 ```
 
-Đây là **khung minh họa** cho JAXB client; endpoint URL là tên miền ví dụ và không phải dịch vụ có thật. Trong dự án thực, URL, timeout, truststore, credentials, SOAP version và policy WS-Security nên là cấu hình ngoại vi phù hợp. Nếu generated classes dùng `JAXBElement` cho root element, adapter phải tạo đúng phần tử bằng `ObjectFactory` trước khi `marshalSendAndReceive`.
+This is an **illustrative skeleton** for a JAXB client; the endpoint URL is an example domain, not a live service. In production projects, URLs, timeouts, truststores, credentials, SOAP versions, and WS-Security policies should be externalized properly. If generated classes use `JAXBElement` for the root element, the adapter must wrap elements using `ObjectFactory` before calling `marshalSendAndReceive`.
 
-### 9.2. Bố trí cấu hình môi trường
+### 9.2. Organizing Environment Configuration
 
-Ví dụ trong `application.yml`:
+Example in `application.yml`:
 
 ```yaml
 app:
@@ -588,27 +588,27 @@ app:
       read-timeout: 10s
 ```
 
-Các giá trị timeout chỉ mang tính minh họa; phải chọn từ SLA thực tế và chính sách retry. File config có thể tham chiếu biến môi trường hoặc secret manager. Không commit password, private key hoặc nội dung keystore bí mật vào repository. Việc cấu hình property chưa đồng nghĩa timeout đã tự được áp vào `WebServiceTemplate`; cần binding qua `@ConfigurationProperties` hoặc cơ chế Spring tương ứng và message sender thực sự sử dụng chúng.
+Timeout values are illustrative; choose them from actual SLAs and retry policies. Config files can reference environment variables or secret managers. Never commit passwords, private keys, or secret keystore contents to the repository. Declaring properties does not automatically apply timeouts to `WebServiceTemplate`; bind them via `@ConfigurationProperties` or an equivalent Spring mechanism and pass them to the message sender.
 
-### 9.3. SOAPAction, fault và retry
+### 9.3. SOAPAction, Faults, and Retries
 
-Một số hợp đồng SOAP 1.1 yêu cầu SOAPAction cụ thể. Với `WebServiceTemplate`, có thể cung cấp `SoapActionCallback` cho lời gọi `marshalSendAndReceive` theo binding đã được phê duyệt. Không tự đoán SOAPAction từ tên method Java.
+Some SOAP 1.1 contracts require a specific SOAPAction. With `WebServiceTemplate`, supply a `SoapActionCallback` on `marshalSendAndReceive` matching the approved binding. Never guess SOAPAction from Java method names.
 
-Client adapter cũng phải chuyển SOAP Fault và lỗi mạng thành các lỗi có ngữ nghĩa đối với ứng dụng. Phân biệt:
+Client adapters must also translate SOAP Faults and network failures into meaningful application-level errors. Distinguish:
 
-| Tình huống | Hướng xử lý client |
+| Situation | Client Handling Strategy |
 |---|---|
-| SOAP response hợp lệ | Unmarshal JAXB, map sang model nội bộ |
-| SOAP Fault nghiệp vụ | Đọc fault code/detail an toàn; map sang exception/result nghiệp vụ |
-| SOAP Fault phía server | Xem có thể retry theo hợp đồng và loại operation không |
-| Timeout sau command có side effect | Trạng thái có thể không xác định; dùng idempotency key/đối soát |
-| Chữ ký/chứng chỉ không hợp lệ | Không retry vô hạn; cảnh báo cấu hình/bảo mật |
+| Valid SOAP response | Unmarshal JAXB, map to internal model |
+| Business SOAP Fault | Safely extract fault code/detail; map to business exception/result |
+| Server-side SOAP Fault | Evaluate retryability based on contract and operation type |
+| Timeout after side-effect command | Outcome may be unknown; use idempotency keys/reconciliation |
+| Invalid signature/certificate | Do not retry indefinitely; raise configuration/security alert |
 
-Đừng để application service biết chi tiết `SoapFaultClientException` nếu boundary đã có adapter chuyển lỗi sang loại nội bộ ổn định.
+Do not let the application service depend on `SoapFaultClientException` details when the boundary adapter can translate errors into stable internal types.
 
-## 10. Chia module khi hợp đồng và client được tái sử dụng
+## 10. Splitting into Modules When Contracts and Clients Are Reused
 
-Cấu trúc đơn module giúp bắt đầu nhanh. Khi nhiều dịch vụ tiêu thụ chung hợp đồng hoặc nhóm server/client có vòng đời triển khai độc lập, cân nhắc tách:
+A single-module layout enables a fast start. When multiple services share contracts or server/client teams deploy on independent lifecycles, consider splitting:
 
 ```text
 partner-order-integration/
@@ -631,60 +631,60 @@ partner-order-integration/
         └── config/
 ```
 
-Có hai chiến lược phát hành contract artifact:
+There are two strategies for publishing contract artifacts:
 
-1. **Chỉ chia sẻ XSD/WSDL:** mỗi consumer sinh JAXB theo toolchain của mình. Phù hợp với tích hợp đa ngôn ngữ; bản thân contract không phụ thuộc Java.
-2. **Chia sẻ thêm Java generated binding artifact:** các ứng dụng Java dùng cùng version JAXB/model có thể tiêu thụ dependency đã sinh, nhưng phải kiểm soát tương thích Jakarta, runtime và versioning. Đối tác .NET không cần jar Java.
+1. **Share only XSD/WSDL:** each consumer generates JAXB using its own toolchain. Suitable for polyglot integrations; the contract itself has zero Java dependency.
+2. **Also share a generated Java binding artifact:** Java apps sharing the same JAXB/model versions can consume the pre-generated dependency, provided Jakarta compatibility, runtime, and versioning are tightly controlled. .NET partners do not need a Java JAR.
 
-Quy tắc phụ thuộc gợi ý:
+Recommended dependency rules:
 
 ```text
 SOAP server adapter ──> contract/bindings
 SOAP client adapter ──> external contract/bindings
-Application core  ──> domain
-SOAP adapters      ──> application ports
-Domain            ──> (không phụ thuộc JAXB/Spring-WS)
+Application core    ──> domain
+SOAP adapters       ──> application ports
+Domain              ──> (no dependency on JAXB/Spring-WS)
 ```
 
-Không tách module chỉ vì dự án có một XSD và một endpoint; chi phí phiên bản dependency, CI và phát hành có thể tăng mà chưa tạo lợi ích. **Nhu cầu tái sử dụng, ownership và chu kỳ phát hành** mới là căn cứ chính.
+Do not split modules simply because a project has one XSD and one endpoint; dependency versioning, CI, and release overhead increase before delivering value. **Reuse needs, ownership, and release cadences** are the real drivers.
 
-## 11. Sinh mã từ nhiều schema và quản lý phiên bản
+## 11. Generating Code from Multiple Schemas and Managing Versions
 
-Một ứng dụng có thể phải gọi API SOAP `accounting/v1`, `shipping/v2` và công bố `orders/v1`. Nếu chạy XJC chung với một package:
+A single application may call `accounting/v1` and `shipping/v2` SOAP APIs while exposing `orders/v1`. Running XJC into a single shared package causes problems:
 
-- Các class có tên trùng như `GetStatusRequest` dễ va chạm.
-- Tên type có thể bị ghi đè hoặc ánh xạ nhầm namespace.
-- Khó xác định class nào thuộc WSDL nào khi đối tác nâng version.
+- Duplicate class names like `GetStatusRequest` collide.
+- Type names overwrite each other or bind to wrong namespaces.
+- It becomes unclear which classes belong to which WSDL when partners upgrade versions.
 
-Tổ chức đầu vào và package theo **hợp đồng + phiên bản**:
+Organize inputs and packages by **contract + version**:
 
-| Hợp đồng | Input chính | Generated package gợi ý |
+| Contract | Primary Input | Suggested Generated Package |
 |---|---|---|
-| Orders v1 công bố | `contracts/orders/v1/orders.xsd` | `...generated.orders.v1` |
-| Accounting v1 tiêu thụ | `contracts/accounting/v1/accounting.wsdl` và XSD đi kèm | `...generated.accounting.v1` |
-| Shipping v2 tiêu thụ | `contracts/shipping/v2/shipping.wsdl` và XSD liên quan | `...generated.shipping.v2` |
+| Published Orders v1 | `contracts/orders/v1/orders.xsd` | `...generated.orders.v1` |
+| Consumed Accounting v1 | `contracts/accounting/v1/accounting.wsdl` and companion XSD | `...generated.accounting.v1` |
+| Consumed Shipping v2 | `contracts/shipping/v2/shipping.wsdl` and related XSDs | `...generated.shipping.v2` |
 
-Để tránh package bị trộn, cấu hình từng execution riêng, hoặc chia thành module contract riêng nếu plugin/build tool yêu cầu. Đảm bảo schema import/include được resolve đến artifact đáng tin cậy và build không phụ thuộc URL bất định.
+To prevent package collisions, configure separate plugin executions or split into separate contract modules if your plugin/build tool requires it. Ensure schema imports/includes resolve to trusted artifacts and builds never depend on unstable external URLs.
 
-**V1 và v2 có thể cùng chạy:** giữ cả hai package generated và endpoint mapping theo QName namespace khác nhau. Mapper v1/v2 chuyển về cùng application model nếu ngữ nghĩa nghiệp vụ cho phép. Việc xóa v1 chỉ nên thực hiện sau khi chính sách ngừng hỗ trợ và toàn bộ consumer đã được kiểm tra.
+**V1 and v2 can run side-by-side:** keep both generated packages and endpoint mappings keyed by distinct QName namespaces. V1 and v2 mappers can target the same application model when business semantics align. Retire v1 only after deprecation policy windows close and all consumers have migrated.
 
-## 12. Kiểm thử theo lớp và nơi đặt test
+## 12. Layered Testing and Where Tests Belong
 
-Một thư mục `test` tốt phản ánh các mức cam kết cần xác minh:
+A well-organized `test` directory mirrors the levels of guarantees you verify:
 
-| Loại kiểm thử | Đặt gần đâu? | Mục đích |
+| Test Type | Where to Place It | Purpose |
 |---|---|---|
-| XSD/WSDL contract validation | `src/test/resources/contracts` hoặc `src/test/java/.../contract` | Schema hợp lệ, QName, type, cardinality, WSDL nhất quán |
-| JAXB marshal/unmarshal | `.../soap/mapper` | XML ↔ generated DTO, namespace, field, decimal/timezone chính xác |
-| Endpoint integration | `.../soap/endpoint` | `@PayloadRoot` tìm đúng handler, response/Fault đúng SOAP |
-| Application unit/integration | `.../application` | Quy tắc nghiệp vụ, quyền, transaction, idempotency độc lập SOAP |
-| SOAP client contract | `.../soap/client` | Request gửi đúng XML/SOAPAction; response/Fault được hiểu đúng |
-| Security/infrastructure | `.../soap/security` hoặc integration tests | WS-Security, chứng chỉ, XML parser an toàn, timeout, proxy |
-| Interoperability | Bộ test giữa hệ thống/consumer | Client công nghệ khác đọc WSDL và thực sự gọi được service |
+| XSD/WSDL contract validation | `src/test/resources/contracts` or `src/test/java/.../contract` | Schema validity, QNames, types, cardinality, WSDL consistency |
+| JAXB marshal/unmarshal | `.../soap/mapper` | XML ↔ generated DTO, namespaces, fields, decimals/timezones |
+| Endpoint integration | `.../soap/endpoint` | `@PayloadRoot` routes correctly, SOAP responses/Faults conform |
+| Application unit/integration | `.../application` | Business rules, authorization, transactions, idempotency independent of SOAP |
+| SOAP client contract | `.../soap/client` | Outbound XML/SOAPAction correctness; response/Fault interpretation |
+| Security/infrastructure | `.../soap/security` or integration tests | WS-Security, certificates, secure XML parser, timeouts, proxies |
+| Interoperability | Cross-system/consumer test suite | Non-Spring clients parse WSDL and successfully invoke the service |
 
-### 12.1. Golden XML: ví dụ tối thiểu
+### 12.1. Golden XML: Minimal Example
 
-Trong `src/test/resources/soap/request/get-order-valid.xml`:
+In `src/test/resources/soap/request/get-order-valid.xml`:
 
 ```xml
 <ord:GetOrderRequest
@@ -693,7 +693,7 @@ Trong `src/test/resources/soap/request/get-order-valid.xml`:
 </ord:GetOrderRequest>
 ```
 
-Trong `src/test/resources/soap/response/get-order-valid.xml`:
+In `src/test/resources/soap/response/get-order-valid.xml`:
 
 ```xml
 <ord:GetOrderResponse
@@ -703,27 +703,27 @@ Trong `src/test/resources/soap/response/get-order-valid.xml`:
 </ord:GetOrderResponse>
 ```
 
-Các mẫu trên là **payload fragment**, thích hợp cho các test bằng `MockWebServiceClient`; một SOAP client ngoài framework sẽ gửi/nhận trong `Envelope/Body` đầy đủ. Khi so sánh XML, kiểm tra namespace URI, local name, thứ tự XSD và giá trị; tiền tố `ord`/`ns2` có thể khác mà XML tương đương.
+These samples are **payload fragments**, suited for `MockWebServiceClient` tests; external SOAP clients send/receive full `Envelope/Body` wrappers. When comparing XML, assert namespace URIs, local names, XSD ordering, and values; prefixes like `ord` or `ns2` can differ while XML remains equivalent.
 
-### 12.2. Spring-WS test ở đâu?
+### 12.2. Where Does Spring-WS Testing Fit?
 
-Với server, `MockWebServiceClient` có thể tạo client giả lập theo context Spring-WS, gửi request payload XML tới dispatcher và xác nhận response/Fault. Với outbound client, `MockWebServiceServer` gắn với `WebServiceTemplate` để kiểm tra request mà adapter phát ra rồi trả response XML mô phỏng.
+For the server, `MockWebServiceClient` creates a mock client wired to the Spring-WS context, sends XML request payloads to the dispatcher, and asserts responses/Faults. For outbound clients, `MockWebServiceServer` attaches to `WebServiceTemplate` to verify requests emitted by the adapter and return simulated XML responses.
 
-Một số ca test phải có:
+Essential test cases:
 
-1. Request hợp lệ đúng namespace → endpoint chạy và trả response đúng schema.
-2. Sai namespace/localPart → không được dispatch nhầm sang operation khác.
-3. Thiếu `orderId` hoặc sai XSD → nhận Fault validation hoặc rejection theo thiết kế.
-4. `OrderNotFoundException` → SOAP Fault có mã ổn định.
-5. SOAP client gặp timeout → application xử lý kết quả không xác định đúng chính sách, không retry command mù quáng.
-6. Client server qua reverse proxy → WSDL dùng địa chỉ public đúng.
-7. Chứng chỉ/WS-Security không hợp lệ → bị từ chối trước khi tạo side effect.
+1. Valid request with matching namespace → endpoint executes and returns schema-valid response.
+2. Wrong namespace/localPart → never misrouted to another operation.
+3. Missing `orderId` or XSD violation → receives validation Fault or rejection per design.
+4. `OrderNotFoundException` → SOAP Fault with a stable code.
+5. SOAP client timeout → application handles unknown outcome per policy without blindly retrying commands.
+6. Server behind reverse proxy → WSDL advertises the exact public address.
+7. Invalid certificate/WS-Security → rejected before producing side effects.
 
-Unit test endpoint chỉ bằng cách gọi `endpoint.getOrder(...)` có thể hữu ích để kiểm tra mapping nhưng không thay thế test thông điệp SOAP thực.
+Unit-testing an endpoint by directly calling `endpoint.getOrder(...)` helps verify mapping, yet never replaces real SOAP message dispatch tests.
 
-## 13. Chuẩn bị chỗ cho XML security, interceptor và chứng chỉ
+## 13. Preparing Space for XML Security, Interceptors, and Certificates
 
-Khi khởi tạo dự án, không cần triển khai mọi chính sách bảo mật ngay trong ví dụ học tập, nhưng **phải đặt ranh giới cấu hình đúng** để sau này thêm được:
+During project initialization, you do not need to implement every security policy immediately in a learning sample, yet **you must establish clean configuration boundaries** so they plug in cleanly later:
 
 ```text
 src/main/java/com/example/orders/
@@ -738,38 +738,38 @@ src/main/java/com/example/orders/
     └── SoapClientConfiguration.java
 ```
 
-Các trách nhiệm cần phân biệt:
+Responsibilities to separate:
 
-| Trách nhiệm | Thiết lập điển hình |
+| Responsibility | Typical Setup |
 |---|---|
-| XML parser security | Chặn DTD/external entities, XXE, giới hạn kích thước và độ sâu XML |
-| Schema validation | Validate payload bằng XSD đáng tin cậy, thường qua interceptor |
-| TLS/mTLS | Cấu hình HTTPS, certificate và truststore ở transport/server/client |
-| WS-Security | UsernameToken, signature, encryption và timestamp theo policy, có thể qua `Wss4jSecurityInterceptor` |
-| Authorization | Kiểm tra quyền actor/partner trên orderId trong application boundary |
-| Logging/audit | Correlation ID, loại operation, thời gian xử lý, lỗi; che payload chứa bí mật |
+| XML parser security | Disable DTD/external entities, XXE; enforce XML size and depth limits |
+| Schema validation | Validate payloads against trusted XSDs, usually via interceptor |
+| TLS/mTLS | HTTPS, certificates, and truststores on transport/server/client |
+| WS-Security | UsernameToken, signature, encryption, and timestamp per policy, e.g. via `Wss4jSecurityInterceptor` |
+| Authorization | Verify actor/partner permissions on `orderId` inside the application boundary |
+| Logging/audit | Correlation ID, operation name, latency, errors; mask secret-bearing payloads |
 
-Private key, password và tài liệu nhạy cảm không thuộc `resources/contracts/` hay generated sources. XSD/WSDL là hợp đồng cần quản lý nguồn; keystore bí mật phải được cấp phát qua secret manager hoặc môi trường vận hành được kiểm soát. Public certificate có thể được phân phối có chủ đích theo chính sách của tổ chức, nhưng không được đồng nhất public cert với private key.
+Private keys, passwords, and sensitive credentials do not belong in `resources/contracts/` or generated sources. XSD/WSDL are source-controlled contracts; secret keystores must be provisioned via a secret manager or controlled operational environments. Public certificates may be distributed intentionally per organizational policy, though public certs must never be conflated with private keys.
 
-**Bảo mật mức thông điệp và đường truyền là hai trách nhiệm khác nhau:** TLS bảo vệ kênh HTTP; WS-Security có thể bảo vệ các phần SOAP message theo yêu cầu khi thông điệp đi qua trung gian. Chọn cấu hình dựa vào policy thực của đối tác, không gắn interceptor rồi coi như đã đáp ứng mọi yêu cầu.
+**Message-level security and transport security are distinct responsibilities:** TLS protects the HTTP channel; WS-Security protects parts of the SOAP message as required when traversing intermediaries. Configure based on actual partner policies rather than attaching an interceptor and assuming all requirements are covered.
 
-## 14. Các lỗi tổ chức dự án thường gặp
+## 14. Common Project Organization Mistakes
 
-| Dấu hiệu | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 |---|---|---|
-| XSD nằm trong `target/` | Coi file được sinh là nguồn hợp đồng | Đưa XSD/WSDL nguồn vào `src/main/resources/contracts` hoặc module contract |
-| Code nghiệp vụ sửa trực tiếp class JAXB generated | Không tách DTO contract và domain | Dùng mapper sang application/domain model |
-| Client và server cùng dùng package `generated` không version | Schema khác nhau tạo class trùng tên | Package theo contract/version, tách execution hoặc module |
-| Endpoint truy vấn repository và tính giá trực tiếp | Endpoint gánh nghiệp vụ | Chuyển sang application service, để endpoint chỉ điều phối |
-| `WebServiceTemplate` xuất hiện trong domain | Phụ thuộc ngược vào giao thức | Tạo gateway interface + SOAP client adapter |
-| HTTP URL và mật khẩu hard-code | Không tách cấu hình môi trường | Externalize endpoint, timeout, TLS/WS-Security secrets |
-| File generated được commit rồi sửa tay | Build không tái lập, thay đổi bị ghi đè | Sinh mã trong build, pin plugin và schema |
-| Mất tương thích sau khi đổi namespace XSD | QName là thành phần hợp đồng | Version hóa namespace và test consumer |
-| Chỉ test method Java, chưa test SOAP | Thiếu kiểm tra XML/WSDL/dispatch | Dùng `MockWebServiceClient`/`MockWebServiceServer` và golden XML |
-| WSDL công bố URL nội bộ | Proxy/forwarded headers cấu hình chưa đúng | Kiểm tra WSDL từ phía client bên ngoài |
-| Một folder chứa cả schema công bố và schema do đối tác sở hữu | Không rõ ai được phép sửa | Phân tách `contracts/orders` và `contracts/accounting` |
+| XSD stored in `target/` | Treating generated files as contract sources | Move source XSD/WSDL to `src/main/resources/contracts` or contract module |
+| Business code edits generated JAXB classes | Contract DTOs and domain not separated | Introduce mapper to application/domain models |
+| Client and server share an unversioned `generated` package | Different schemas produce colliding class names | Package by contract/version; split executions or modules |
+| Endpoint queries repositories and calculates prices | Endpoint carries business logic | Move logic to application service; keep endpoint as coordinator |
+| `WebServiceTemplate` appears in domain | Reverse dependency on transport protocol | Introduce gateway interface + SOAP client adapter |
+| Hardcoded HTTP URLs and passwords | Environment config not separated | Externalize endpoints, timeouts, TLS/WS-Security secrets |
+| Generated files committed then hand-edited | Non-reproducible builds, overwritten changes | Generate during build; pin plugin and schemas |
+| Broken compatibility after changing XSD namespace | QName is part of the contract | Version namespaces and test consumers |
+| Only Java methods tested, no SOAP tests | Missing XML/WSDL/dispatch verification | Use `MockWebServiceClient`/`MockWebServiceServer` and golden XMLs |
+| WSDL exposes internal URLs | Proxy/forwarded headers misconfigured | Inspect WSDL from an external client perspective |
+| One folder holds both published and partner-owned schemas | Unclear edit ownership | Separate `contracts/orders` and `contracts/accounting` |
 
-## 15. Quy trình làm việc từ schema đến triển khai
+## 15. End-to-End Workflow from Schema to Deployment
 
 ```mermaid
 sequenceDiagram
@@ -779,94 +779,94 @@ sequenceDiagram
     participant S as Spring-WS server
     participant T as Contract tests
     participant P as Partner client
-    BA->>C: Thống nhất operation và XSD/WSDL
-    C->>B: Cung cấp schema version đã duyệt
-    B-->>S: Generated JAXB DTO
+    BA->>C: Agree on operations and XSD/WSDL
+    C->>B: Supply approved schema version
+    B-->>S: Generated JAXB DTOs
     S->>T: Endpoint + mapper + application logic
     T-->>S: Schema/XML/Fault/interop results
-    S-->>P: Công bố WSDL + endpoint
-    P->>S: SOAP request theo hợp đồng
+    S-->>P: Expose WSDL + endpoint
+    P->>S: Contract-compliant SOAP request
     S-->>P: SOAP response / Fault
 ```
 
-Một quy trình triển khai có thể áp dụng:
+An actionable implementation workflow:
 
-1. **Chốt phạm vi nghiệp vụ** và danh sách operation SOAP trước khi tạo project code.
-2. **Tạo folder contract theo service + version**; commit XSD và WSDL tĩnh khi có, kèm sample request/response/Fault.
-3. **Chọn toolchain đồng bộ:** JDK, Spring Boot, Spring-WS, JAXB/XJC, Maven/Gradle wrapper.
-4. **Cấu hình generate JAXB** vào thư mục build riêng, package rõ contract/version.
-5. **Viết endpoint và mapper** cho từng operation; business logic thuộc application service.
-6. **Đăng ký schema/WSDL và servlet** theo cách thống nhất với auto-configuration đang sử dụng.
-7. **Viết SOAP client adapter** khi cần gọi hệ thống ngoài; giữ WSDL/XSD của đối tác theo đúng phiên bản và policy.
-8. **Thêm schema validation, Fault mapping, XML security, transport security** và giới hạn tài nguyên theo yêu cầu.
-9. **Kiểm thử từ JAXB tới SOAP end-to-end**, có golden XML và kiểm thử liên thông.
-10. **Tự động hóa build sạch trong CI** và kiểm tra WSDL công bố từ môi trường giống production.
+1. **Lock business scope** and the SOAP operation list before creating project code.
+2. **Create contract folders by service + version**; commit XSDs and static WSDLs if any, along with sample requests/responses/Faults.
+3. **Select a synchronized toolchain:** JDK, Spring Boot, Spring-WS, JAXB/XJC, Maven/Gradle wrappers.
+4. **Configure JAXB generation** into a dedicated build directory with clear contract/version packages.
+5. **Write endpoints and mappers** per operation; keep business logic inside application services.
+6. **Register schemas/WSDLs and the servlet** consistently with your chosen auto-configuration approach.
+7. **Implement SOAP client adapters** when calling external systems; preserve partner WSDLs/XSDs at their exact versions and policies.
+8. **Add schema validation, Fault mapping, XML security, transport security**, and resource limits as required.
+9. **Test end-to-end from JAXB through SOAP**, including golden XMLs and interoperability checks.
+10. **Automate clean CI builds** and verify exposed WSDLs from a production-like environment.
 
-Khi bắt đầu bằng thư mục hợp đồng rõ ràng, mỗi lần schema thay đổi đều có điểm kiểm soát: review XSD/WSDL → generate lại DTO → mapper/endpoint/client cần thích nghi → chạy contract tests → thông báo phiên bản cho đối tác.
+Starting with a clean contract directory gives every schema change a controlled gate: review XSD/WSDL → regenerate DTOs → adapt mappers/endpoints/clients → run contract tests → notify partners of the new version.
 
-## 16. Khi nào nên thay đổi cấu trúc?
+## 16. When Should You Adjust the Structure?
 
-Không có một layout cố định đúng cho mọi dự án. Có thể dựa vào các dấu hiệu:
+No single rigid layout fits every project. Watch for these signals:
 
-| Tình huống | Điều chỉnh phù hợp |
+| Situation | Appropriate Adjustment |
 |---|---|
-| Một SOAP service nhỏ, một schema, một team | Một module Spring Boot với package `soap/application/domain` đủ rõ |
-| Nhiều SOAP operation cùng nghiệp vụ | Nhóm theo business capability, chia endpoint/mapper nếu cần |
-| Một XSD dùng bởi nhiều ứng dụng Java | Tạo contract artifact/version hoặc publication pipeline riêng |
-| Client .NET và Java đều sử dụng | Chia sẻ XSD/WSDL chuẩn, tránh biến generated Java jar thành nguồn hợp đồng duy nhất |
-| Nhiều hệ thống ngoài với WSDL khác nhau | Tách contract input, generated package và client adapter theo partner/version |
-| Cần giữ v1/v2 đồng thời | Giữ song song schema, generated binding, mapper và endpoint mapping theo QName |
-| Có yêu cầu WS-Security/chứng chỉ phức tạp | Tách security configuration và secrets management theo endpoint/partner |
+| Small SOAP service, one schema, one team | Single Spring Boot module with `soap/application/domain` packages is clear enough |
+| Multiple SOAP operations for one capability | Group by business capability; split endpoints/mappers as needed |
+| One XSD consumed by multiple Java apps | Create a versioned contract artifact or dedicated publication pipeline |
+| Both .NET and Java clients consume it | Share standard XSD/WSDL; avoid treating a generated Java JAR as the sole contract |
+| Multiple external systems with distinct WSDLs | Separate contract inputs, generated packages, and client adapters per partner/version |
+| Must run v1 and v2 simultaneously | Keep schemas, generated bindings, mappers, and QName-mapped endpoints side-by-side |
+| Complex WS-Security/certificate policies | Separate security configuration and secrets management per endpoint/partner |
 
-Các quyết định tách package hoặc module phải phục vụ **quản lý thay đổi, quyền sở hữu và kiểm thử**. Việc chia module quá sớm cũng tạo chi phí quản lý dependency và release.
+Decisions to split packages or modules must serve **change management, ownership, and testing**. Prematurely splitting modules adds dependency and release overhead without clear gains.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1 — Khởi tạo dự án
+### Exercise 1 — Initialize the Project
 
-Tạo ứng dụng Spring Boot có cấu trúc `partner-orders-soap`. Thêm `orders.xsd` ở `src/main/resources/contracts/orders/v1/` và cấu hình công cụ JAXB sinh class vào `target/generated-sources/jaxb`. Đảm bảo:
+Create a Spring Boot application structured like `partner-orders-soap`. Add `orders.xsd` under `src/main/resources/contracts/orders/v1/` and configure JAXB tooling to generate classes into `target/generated-sources/jaxb`. Verify:
 
-- Chạy build sạch vẫn generate đầy đủ Java classes.
-- Các file generated không bị sửa tay hoặc commit không chủ đích.
-- Tên package generated có `orders.v1` để tránh va chạm với hợp đồng khác.
-- Dự án có `OrderEndpoint`, `OrderContractMapper`, `OrderQueryService`, `OrderSnapshot` ở đúng tầng.
+- A clean build generates all Java classes completely.
+- Generated files are neither hand-edited nor accidentally committed.
+- The generated package includes `orders.v1` to avoid collisions with other contracts.
+- `OrderEndpoint`, `OrderContractMapper`, `OrderQueryService`, and `OrderSnapshot` sit in their proper layers.
 
-### Bài tập 2 — Thêm SOAP client
+### Exercise 2 — Add a SOAP Client
 
-Giả định đối tác cung cấp `accounting.wsdl` và XSD liên quan. Tạo thư mục `contracts/accounting/v1/` và một execution sinh JAXB riêng. Viết `AccountingGateway` và `AccountingSoapClient` dùng `WebServiceTemplate`. Mô tả:
+Assume a partner provides `accounting.wsdl` and companion XSDs. Create `contracts/accounting/v1/` and a separate JAXB generation execution. Implement `AccountingGateway` and `AccountingSoapClient` using `WebServiceTemplate`. Explain:
 
-1. Vì sao package JAXB của accounting không nên trộn với orders.
-2. Endpoint URI và timeout đặt ở đâu.
-3. Cách ánh xạ SOAP Fault của đối tác sang lỗi nội bộ.
-4. Cách đảm bảo application service không import `WebServiceTemplate`.
+1. Why the accounting JAXB package must not be mixed with orders.
+2. Where endpoint URI and timeouts are configured.
+3. How partner SOAP Faults map to internal errors.
+4. How you ensure the application service does not import `WebServiceTemplate`.
 
-### Bài tập 3 — Tạo bộ kiểm thử hợp đồng
+### Exercise 3 — Build a Contract Test Suite
 
-Viết test cho request `GetOrderRequest` đúng namespace, request sai namespace, thiếu `orderId` và đơn hàng không tồn tại. Dùng `MockWebServiceClient` để kiểm tra dispatch/response/Fault; dùng `MockWebServiceServer` nếu có outbound SOAP client. Chạy thêm một SOAP client độc lập truy cập WSDL để kiểm tra liên thông.
+Write tests for a valid `GetOrderRequest` with the right namespace, a wrong-namespace request, a missing `orderId`, and a nonexistent order. Use `MockWebServiceClient` to verify dispatch/response/Fault; use `MockWebServiceServer` if testing an outbound SOAP client. Run an external standalone SOAP client against the WSDL to verify interoperability.
 
-### Bài tập 4 — Nâng lên v2
+### Exercise 4 — Upgrade to v2
 
-Đối tác yêu cầu version mới có thêm thông tin vận chuyển. Hãy:
+A partner requests a new version adding shipping information. Do the following:
 
-1. Tạo `contracts/orders/v2/` và namespace phiên bản mới được thống nhất.
-2. Sinh JAXB package `orders.v2` song song với `orders.v1`.
-3. Viết mapper/endpoint v2 nhưng giữ `OrderQueryService` và domain chung nếu semantics tương thích.
-4. Kiểm tra consumer v1 vẫn gọi được trước thời điểm ngừng hỗ trợ.
-5. Xác định cách công bố WSDL v1/v2, lịch deprecation và test các thay đổi breaking.
+1. Create `contracts/orders/v2/` and an agreed new version namespace.
+2. Generate the `orders.v2` JAXB package alongside `orders.v1`.
+3. Write v2 mappers/endpoints while keeping `OrderQueryService` and the shared domain if semantics remain compatible.
+4. Verify v1 consumers continue working prior to end-of-support.
+5. Define how v1/v2 WSDLs are exposed, the deprecation schedule, and breaking-change tests.
 
-## 18. Checklist trước khi kết thúc khởi tạo
+## 18. Pre-Completion Initialization Checklist
 
-- [ ] Có XSD/WSDL nguồn theo hợp đồng và phiên bản, được lưu trong Git.
-- [ ] Có toolchain JAXB/XJC pin version, build sạch sinh mã thành công.
-- [ ] Generated Java ở thư mục build/package riêng, không chỉnh sửa bằng tay.
-- [ ] Endpoint chỉ xử lý SOAP boundary và gọi application service.
-- [ ] Mapper tách model JAXB khỏi domain.
-- [ ] SOAP client là outbound adapter, endpoint/timeout/cert lấy từ cấu hình thích hợp.
-- [ ] WSDL công bố đúng SOAP version, namespace, operation và URL mà đối tác cần.
-- [ ] Có chỗ cấu hình XML validation, SOAP Fault, interceptor và security theo policy.
-- [ ] Có golden XML và test server/client ở mức SOAP, không chỉ unit test method Java.
-- [ ] Có quy trình versioning, CI và compatibility check khi contract thay đổi.
+- [ ] Source XSD/WSDL organized by contract and version, committed in Git.
+- [ ] Version-pinned JAXB/XJC toolchain; clean build generates classes cleanly.
+- [ ] Generated Java lives in a separate build directory/package, never hand-edited.
+- [ ] Endpoints handle only the SOAP boundary and delegate to application services.
+- [ ] Mappers isolate JAXB models from the domain.
+- [ ] SOAP clients are outbound adapters reading endpoints/timeouts/certs from proper config.
+- [ ] Exposed WSDL matches the SOAP version, namespace, operations, and URL required by partners.
+- [ ] Clear places reserved for XML validation, SOAP Faults, interceptors, and policy-driven security.
+- [ ] Golden XMLs and SOAP-level server/client tests exist, not merely Java method unit tests.
+- [ ] Versioning, CI, and compatibility check processes established for contract changes.
 
 ---
 
-**Ghi nhớ:** Trong Spring Web Services theo hướng contract-first, **XSD/WSDL là hợp đồng được quản lý phiên bản**, **JAXB generated code là sản phẩm có thể tái tạo từ build**, còn **endpoint, mapper, application service, domain và SOAP client** là các lớp có trách nhiệm riêng. Tổ chức đúng ngay từ lúc khởi tạo giúp hợp đồng ổn định với đối tác, thay đổi kỹ thuật nội bộ dễ hơn, và tạo nền tảng rõ ràng cho SOAP Fault, interceptor, XML/WS-Security, chứng chỉ và kiểm thử tương thích ở các bước sau.
+**Key Takeaway:** In contract-first Spring Web Services, **XSD/WSDL are version-controlled contracts**, **generated JAXB code is a reproducible build artifact**, and **endpoints, mappers, application services, domain, and SOAP clients** are layers with clear boundaries. Getting organization right at initialization keeps partner contracts stable, makes internal technical changes easier, and lays a clean foundation for SOAP Faults, interceptors, XML/WS-Security, certificates, and compatibility testing in subsequent steps.

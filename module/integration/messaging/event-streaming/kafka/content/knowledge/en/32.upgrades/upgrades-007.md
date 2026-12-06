@@ -1,99 +1,99 @@
-# Canary, kiểm tra tương thích schema và theo dõi sau nâng cấp
+# Canary Rollouts, Schema Compatibility Checks, and Post-Upgrade Monitoring
 
-Nâng cấp Kafka là thay đổi có thể ảnh hưởng đồng thời đến broker, KRaft metadata, producer, consumer, schema, Kafka Connect và Kafka Streams. Một cluster khởi động thành công sau khi thay binary chưa có nghĩa hệ thống đã nâng cấp an toàn. Client có thể gặp lỗi protocol, consumer có thể rebalance liên tục, schema mới có thể không đọc được dữ liệu cũ, connector có thể dừng task và stream application có thể mất nhiều thời gian phục hồi state.
+A Kafka upgrade is a change that can simultaneously affect brokers, KRaft metadata, producers, consumers, schemas, Kafka Connect, and Kafka Streams. A cluster starting successfully after binary replacement does not mean the system has upgraded safely. Clients may hit protocol errors, consumers may rebalance continuously, new schemas may fail to read old data, connectors may halt tasks, and Streams applications may take a long time restoring state.
 
-Canary rollout giúp giới hạn phạm vi ảnh hưởng: triển khai thay đổi cho một broker, một nhóm client hoặc một phần traffic trước; quan sát hành vi thực tế; chỉ mở rộng khi các health gate đạt. Schema compatibility kiểm tra khả năng đọc/ghi giữa các phiên bản event trong thời gian producer và consumer cùng tồn tại. Post-upgrade monitoring xác nhận cluster đã ổn định và nghiệp vụ tiếp tục xử lý đúng.
+Canary rollouts limit blast radius: deploy the change to one broker, one group of clients, or a small fraction of traffic first; observe real behavior; and expand only when health gates pass. Schema compatibility checks verify read/write interoperability across schema versions while old and new producers and consumers coexist. Post-upgrade monitoring confirms the cluster has stabilized and business flows continue processing accurately.
 
-Bài này trình bày quy trình nâng cấp Kafka theo từng giai đoạn, tập trung vào canary, schema compatibility, rolling upgrade, KRaft feature level, tương thích client/connector/Streams, theo dõi sau nâng cấp và rollback.
+This guide presents a phased Kafka upgrade workflow focusing on canaries, schema compatibility, rolling upgrades, KRaft feature levels, client/connector/Streams compatibility, post-upgrade monitoring, and rollback.
 
-## 1. Phạm vi của một lần nâng cấp
+## 1. Scope of an Upgrade
 
-Một hệ thống Kafka có nhiều thành phần với vòng đời và khả năng tương thích khác nhau:
+A Kafka system has multiple components with distinct lifecycles and compatibility boundaries:
 
-| Thành phần | Nội dung cần kiểm tra |
+| Component | Items to Verify |
 |---|---|
-| Broker | Binary version, listener, protocol, config và log format |
-| KRaft | Controller quorum, metadata version/feature level, snapshot và voter membership |
-| Producer | Client library, serializer, compression, authentication và retry behavior |
-| Consumer | Client library, deserializer, group protocol, offset commit và rebalance |
-| Schema Registry | Schema version, compatibility mode, subject naming và schema references |
-| Kafka Connect | Worker version, connector plugin, converter, config/offset/status topics |
-| Kafka Streams | Client/library version, topology, state store, changelog và processing guarantee |
-| Hạ tầng | JVM, OS, container image, TLS, SASL, DNS, storage và monitoring agent |
-| Ứng dụng | Event contract, database migration, downstream API và business invariant |
+| Broker | Binary version, listeners, protocols, configs, and log format |
+| KRaft | Controller quorum, metadata version/feature levels, snapshots, and voter membership |
+| Producer | Client library, serializers, compression, authentication, and retry behavior |
+| Consumer | Client library, deserializers, group protocol, offset commits, and rebalances |
+| Schema Registry | Schema versions, compatibility modes, subject naming, and schema references |
+| Kafka Connect | Worker version, connector plugins, converters, config/offset/status topics |
+| Kafka Streams | Client/library version, topology, state stores, changelogs, and processing guarantees |
+| Infrastructure | JVM, OS, container images, TLS, SASL, DNS, storage, and monitoring agents |
+| Application | Event contracts, database migrations, downstream APIs, and business invariants |
 
-Không gom mọi thay đổi vào một lần triển khai nếu không thể xác định thành phần nào gây lỗi. Tách broker upgrade, schema evolution và application rollout thành các thay đổi có thể quan sát và kiểm soát riêng khi điều kiện cho phép.
+Do not bundle every change into one deployment if you cannot pinpoint which component caused a failure. Separate broker upgrades, schema evolution, and application rollouts into independently observable and controllable changes whenever feasible.
 
-## 2. Phân biệt compatibility trước khi chọn thứ tự nâng cấp
+## 2. Distinguish Compatibility Axes Before Choosing Upgrade Order
 
-Compatibility không phải một khái niệm duy nhất.
+Compatibility is not a single concept.
 
-**Broker protocol compatibility** quyết định broker mới và cũ có thể giao tiếp trong giai đoạn rolling upgrade hay không. Một số release có cơ chế giữ inter-broker protocol ở mức cũ trong khi binary đã được nâng cấp.
+**Broker protocol compatibility** determines whether new and old brokers can communicate during a rolling upgrade. Some releases provide a mechanism to hold the inter-broker protocol at an older level while binaries are upgraded.
 
-**Metadata compatibility** quyết định broker/controller có thể đọc và cập nhật metadata format nào. Với KRaft, metadata version hoặc feature level là một trục riêng với binary version.
+**Metadata compatibility** determines which metadata formats brokers/controllers can read and update. With KRaft, metadata version or feature level is a separate axis from binary version.
 
-**Client compatibility** quyết định client library cũ/mới có thể kết nối, xác thực và dùng API với broker hiện tại hay không.
+**Client compatibility** determines whether old/new client libraries can connect, authenticate, and call APIs against current brokers.
 
-**Schema compatibility** quyết định writer và reader có thể trao đổi record qua các phiên bản schema khác nhau hay không.
+**Schema compatibility** determines whether writers and readers can exchange records across different schema versions.
 
-**Application compatibility** bao gồm logic nghiệp vụ, database, connector, stream state và side effect. Schema hợp lệ vẫn có thể gây lỗi nếu ý nghĩa field thay đổi.
+**Application compatibility** covers business logic, databases, connectors, stream state, and side effects. A valid schema can still cause failures if field semantics change.
 
-| Trục tương thích | Câu hỏi cần trả lời |
+| Compatibility Axis | Question to Answer |
 |---|---|
-| Broker ↔ broker | Các version có hỗ trợ rolling upgrade theo thứ tự dự kiến không? |
-| Broker ↔ controller | KRaft role và metadata feature level có tương thích không? |
-| Client ↔ broker | Client version có hỗ trợ protocol, auth và API của broker không? |
-| Writer ↔ reader | Consumer cũ/mới đọc được record mới/cũ không? |
-| Connector ↔ cluster | Plugin và worker version có hỗ trợ API/config hiện tại không? |
-| State ↔ application | State/changelog có thể phục hồi bằng binary/topology mới không? |
+| Broker ↔ broker | Do versions support rolling upgrade in the planned sequence? |
+| Broker ↔ controller | Are KRaft roles and metadata feature levels compatible? |
+| Client ↔ broker | Does the client version support the broker's protocols, auth, and APIs? |
+| Writer ↔ reader | Can old/new consumers read new/old records? |
+| Connector ↔ cluster | Do plugin and worker versions support current APIs/configs? |
+| State ↔ application | Can state/changelogs be restored by the new binary/topology? |
 
-Trước khi lập kế hoạch, đọc upgrade guide và release notes của từng version nguồn/đích. Không tự suy luận rằng có thể bỏ qua một major/minor release hoặc downgrade binary sau khi metadata đã được nâng cấp.
+Before planning, read the upgrade guides and release notes for each source and target version. Never assume you can skip a major/minor release or downgrade binaries after metadata has been upgraded.
 
-## 3. Lập upgrade plan và inventory
+## 3. Building an Upgrade Plan and Inventory
 
-Upgrade plan cần có:
+An upgrade plan should contain:
 
-- Version hiện tại, version mục tiêu và đường nâng cấp được hỗ trợ.
-- Danh sách broker, controller, combined node và role của từng node.
-- Phiên bản Java/JVM, OS, container image và thư viện Kafka client.
-- Producer, consumer, Connect worker, connector plugin và Streams application đang chạy.
-- Topic quan trọng, replication factor, min.insync.replicas, retention và cleanup policy.
-- Schema subjects, schema types, compatibility mode và consumer nào còn dùng schema cũ.
-- Cấu hình broker/topic động, file cấu hình tĩnh, ACL, listener và certificate.
-- KRaft metadata version/feature level hiện tại và các feature đã bật.
-- RPO/RTO, maintenance window, owner, approver và kênh incident.
-- Canary cohort, metric baseline, health gate, stop condition và rollback/forward plan.
+- Current version, target version, and supported upgrade path.
+- List of brokers, controllers, combined nodes, and each node's role.
+- Java/JVM versions, OS, container images, and Kafka client libraries.
+- Running producers, consumers, Connect workers, connector plugins, and Streams applications.
+- Critical topics, replication factors, `min.insync.replicas`, retention, and cleanup policies.
+- Schema subjects, schema types, compatibility modes, and consumers still using old schemas.
+- Dynamic broker/topic configs, static config files, ACLs, listeners, and certificates.
+- Current KRaft metadata version/feature levels and enabled features.
+- RPO/RTO, maintenance window, owners, approvers, and incident channels.
+- Canary cohort, metric baseline, health gates, stop conditions, and rollback/forward plans.
 
-Tạo ma trận version:
+Create a version matrix:
 
-| Thành phần | Hiện tại | Mục tiêu | Đường nâng cấp | Owner |
+| Component | Current | Target | Upgrade Path | Owner |
 |---|---|---|---|---|
-| Kafka broker | Version đang chạy | Version đích | Theo upgrade guide | Platform |
-| KRaft metadata | Feature level hiện tại | Feature level dự kiến | Sau khi binary sẵn sàng | Platform |
-| Java client | Version hiện tại | Version đích | Kiểm tra client compatibility | Application |
-| Schema | Subject/version hiện tại | Schema mới | Compatibility test | Data owner |
-| Connect/plugin | Worker/plugin hiện tại | Worker/plugin đích | Kiểm tra plugin matrix | Integration |
-| Streams | Library/topology hiện tại | Library/topology đích | State restore test | Application |
+| Kafka broker | Running version | Target version | Per upgrade guide | Platform |
+| KRaft metadata | Current feature level | Planned feature level | After binaries are ready | Platform |
+| Java client | Current version | Target version | Check client compatibility | Application |
+| Schema | Current subject/version | New schema | Compatibility test | Data owner |
+| Connect/plugins | Current worker/plugin | Target worker/plugin | Check plugin matrix | Integration |
+| Streams | Current library/topology | Target library/topology | State restore test | Application |
 
-Không nâng cấp thư viện client, schema, broker và JVM cùng lúc nếu không cần thiết. Nếu sự cố xuất hiện, thay đổi theo từng lớp giúp xác định nguyên nhân nhanh hơn.
+Do not upgrade client libraries, schemas, brokers, and JVMs together unless necessary. Changing one layer at a time speeds up root-cause identification if an incident occurs.
 
-## 4. Baseline trước nâng cấp
+## 4. Pre-Upgrade Baseline
 
-Baseline là số liệu tham chiếu để phân biệt lỗi có sẵn với lỗi do upgrade.
+A baseline provides reference metrics to separate pre-existing issues from upgrade-induced regressions.
 
-### 4.1. Cluster baseline
+### 4.1. Cluster Baseline
 
-Ghi nhận:
+Record:
 
-- Broker API response và broker/controller membership.
-- Active controller, KRaft voter quorum, metadata replication lag.
-- Offline partition, under-replicated partition, ISR shrink/expand.
-- Produce/fetch request rate và p95/p99 request latency.
-- Request error, timeout, network processor idle và request handler idle.
-- CPU, heap, GC pause, disk usage, disk latency và network throughput.
-- Authentication/authorization failure.
+- Broker API responses and broker/controller membership.
+- Active controller, KRaft voter quorum, and metadata replication lag.
+- Offline partitions, under-replicated partitions, and ISR shrink/expand rates.
+- Produce/fetch request rates and p95/p99 request latencies.
+- Request errors, timeouts, network processor idle, and request handler idle.
+- CPU, heap, GC pauses, disk usage, disk latency, and network throughput.
+- Authentication/authorization failures.
 
-Ví dụ lệnh kiểm tra broker:
+Example broker check commands:
 
 ~~~bash
 kafka-broker-api-versions.sh \
@@ -101,7 +101,7 @@ kafka-broker-api-versions.sh \
   --command-config "$ADMIN_CFG"
 ~~~
 
-Kiểm tra topic và ISR:
+Check topics and ISR:
 
 ~~~bash
 kafka-topics.sh \
@@ -110,7 +110,7 @@ kafka-topics.sh \
   --describe --topic orders.events
 ~~~
 
-Với KRaft, kiểm tra quorum bằng CLI phù hợp với phiên bản đang chạy:
+For KRaft, check the quorum with the CLI matching the running version:
 
 ~~~bash
 kafka-metadata-quorum.sh \
@@ -124,105 +124,105 @@ kafka-metadata-quorum.sh \
   describe --replication
 ~~~
 
-### 4.2. Application baseline
+### 4.2. Application Baseline
 
-| Nhóm | Metric cần ghi |
+| Group | Metrics to Record |
 |---|---|
-| Producer | Send rate, error/retry rate, request latency, buffer available, batch size |
-| Consumer | Lag, records consumed, processing latency, commit failure, rebalance count |
-| Connect | Connector/task state, source/sink record rate, retry, DLQ và offset progress |
-| Streams | Task state, rebalance, state restore, commit latency, changelog lag |
-| Schema | Registration/compatibility error, registry latency, subject/version |
-| Business | Event accepted, event completed, duplicate, invalid event và end-to-end latency |
+| Producer | Send rate, error/retry rate, request latency, available buffer, batch size |
+| Consumer | Lag, records consumed, processing latency, commit failures, rebalance count |
+| Connect | Connector/task state, source/sink record rate, retries, DLQ, and offset progress |
+| Streams | Task state, rebalances, state restore, commit latency, changelog lag |
+| Schema | Registration/compatibility errors, registry latency, subjects/versions |
+| Business | Events accepted, events completed, duplicates, invalid events, and end-to-end latency |
 
-Baseline phải bao phủ giờ cao điểm và chu kỳ batch quan trọng. Nếu chỉ chụp số liệu lúc tải thấp, so sánh sau upgrade có thể gây kết luận sai.
+The baseline must cover peak hours and key batch cycles. Capturing numbers only during low traffic can lead to false conclusions after the upgrade.
 
-## 5. Canary rollout là gì?
+## 5. What Is a Canary Rollout?
 
-Canary là triển khai thay đổi lên một phạm vi nhỏ để kiểm tra hành vi thực tế trước khi mở rộng. Canary có thể áp dụng cho nhiều lớp:
+A canary deploys a change to a small scope to verify real-world behavior before expanding. Canaries can apply to multiple layers:
 
-- **Broker canary:** nâng cấp một broker trước, quan sát cluster và partition do broker đó phục vụ.
-- **Client canary:** nâng cấp một instance producer/consumer hoặc một nhóm ứng dụng nhỏ.
-- **Schema canary:** đăng ký schema mới và phát event thử nghiệm qua consumer đã được nâng cấp.
-- **Traffic canary:** chỉ gửi một tỷ lệ nhỏ traffic qua phiên bản ứng dụng mới.
-- **Connector/Streams canary:** nâng cấp một connector/task hoặc một ứng dụng stream ở môi trường/cụm thử nghiệm trước.
+- **Broker canary:** upgrade one broker first, observing the cluster and partitions served by that broker.
+- **Client canary:** upgrade one producer/consumer instance or a small application group.
+- **Schema canary:** register a new schema and emit test events consumed by upgraded consumers.
+- **Traffic canary:** route only a small percentage of traffic through the new application version.
+- **Connector/Streams canary:** upgrade one connector/task or one Streams app in a test environment/cluster first.
 
-Canary không có nghĩa là chạy hai writer không kiểm soát trên cùng dữ liệu. Nếu hai phiên bản ứng dụng cùng nhận traffic, cần bảo đảm event contract và side effect tương thích trong giai đoạn coexistence.
+A canary does not mean running two uncontrolled writers on the same data. If two application versions receive traffic simultaneously, ensure event contracts and side effects remain compatible during coexistence.
 
 ~~~mermaid
 flowchart TD
-    A[Inventory và baseline] --> B[Compatibility gates]
+    A[Inventory and baseline] --> B[Compatibility gates]
     B --> C[Staging rehearsal]
-    C --> D[Canary: một broker/client/cohort nhỏ]
-    D --> E{Health gates đạt?}
-    E -->|Không| F[Stop rollout và điều tra]
-    E -->|Có| G[Expand cohort]
-    G --> H{Metrics ổn định?}
-    H -->|Không| F
-    H -->|Có| I[Rollout toàn hệ thống]
+    C --> D[Canary: one broker/client/small cohort]
+    D --> E{Health gates pass?}
+    E -->|No| F[Stop rollout and investigate]
+    E -->|Yes| G[Expand cohort]
+    G --> H{Metrics stable?}
+    H -->|No| F
+    H -->|Yes| I[Full system rollout]
     I --> J[Post-upgrade observation]
-    J --> K[Đóng change khi đủ bằng chứng]
+    J --> K[Close change with sufficient evidence]
 ~~~
 
-## 6. Thiết kế cohort và health gate
+## 6. Designing Cohorts and Health Gates
 
-Chia rollout thành các cohort có thể nhận diện và rollback độc lập.
+Divide the rollout into independently identifiable and rollbackable cohorts.
 
-Ví dụ:
+Example:
 
-| Giai đoạn | Phạm vi minh họa | Điều kiện chuyển bước |
+| Stage | Illustrative Scope | Criteria to Advance |
 |---|---|---|
-| Staging | Cluster và ứng dụng thử nghiệm | Functional test, compatibility và recovery pass |
-| Canary | Một broker hoặc một instance ứng dụng | Không có lỗi mới, latency/lag trong ngưỡng |
-| Cohort 1 | Nhóm nhỏ broker/client hoặc 5% traffic | Metric ổn định qua một chu kỳ tải đại diện |
-| Cohort 2 | Khoảng 25% traffic | Không tăng lỗi, rebalance hoặc lag bất thường |
-| Cohort 3 | Khoảng 50% traffic | Cluster và nghiệp vụ vẫn đạt SLA |
-| General rollout | Phần còn lại | Có operator theo dõi và rollback plan sẵn sàng |
+| Staging | Test cluster and applications | Functional tests, compatibility, and recovery pass |
+| Canary | One broker or one application instance | No new errors; latency/lag within threshold |
+| Cohort 1 | Small group of brokers/clients or 5% traffic | Metrics stable across a representative load cycle |
+| Cohort 2 | ~25% traffic | No abnormal errors, rebalances, or lag increases |
+| Cohort 3 | ~50% traffic | Cluster and business flows still meet SLA |
+| General rollout | Remainder | Operators monitoring and rollback plan ready |
 
-Tỷ lệ trên chỉ là ví dụ. Chọn kích thước cohort theo số broker, partition placement, tải, khả năng cô lập và thời gian phát hiện lỗi.
+These percentages are examples. Choose cohort sizes based on broker count, partition placement, load, isolation capability, and fault detection time.
 
-Health gate phải có ngưỡng định lượng:
+Health gates must have quantitative thresholds:
 
-- Không có offline partition ngoài kế hoạch.
-- ISR đáp ứng min.insync.replicas của topic quan trọng.
-- KRaft quorum giữ majority và metadata replication không tăng lag bất thường.
-- Producer error/retry và p95/p99 latency không vượt ngưỡng.
-- Consumer lag không tăng liên tục; rebalance hoàn tất trong thời gian dự kiến.
-- Connect task và Streams task ở trạng thái RUNNING/đúng trạng thái mong muốn.
-- Schema registration và deserialization không phát sinh lỗi mới.
-- Business canary event đi qua đầy đủ producer → Kafka → consumer → downstream.
+- Zero unscheduled offline partitions.
+- ISR satisfies `min.insync.replicas` on critical topics.
+- KRaft quorum maintains majority and metadata replication lag does not spike abnormally.
+- Producer errors/retries and p95/p99 latencies stay within thresholds.
+- Consumer lag does not grow continuously; rebalances finish within expected bounds.
+- Connect tasks and Streams tasks remain in `RUNNING`/desired state.
+- Schema registration and deserialization produce no new errors.
+- Business canary events traverse the full producer → Kafka → consumer → downstream path.
 
-Không chuyển cohort chỉ vì đã hết thời gian chờ. Phải quan sát qua ít nhất một chu kỳ tải đại diện và xác nhận metric đạt.
+Do not advance to the next cohort merely because a timer expired. Observe across at least one representative load cycle and verify metrics pass.
 
-## 7. Kiểm tra tương thích schema
+## 7. Schema Compatibility Checks
 
-Schema là hợp đồng dữ liệu giữa producer và consumer. Trong một đợt rollout, phiên bản producer mới và consumer cũ có thể cùng hoạt động; dữ liệu đã ghi trước đó vẫn có thể được replay nhiều ngày hoặc nhiều tháng sau.
+A schema is the data contract between producers and consumers. During a rollout, new producer versions and old consumers may run concurrently; previously written data may still be replayed days or months later.
 
-Schema compatibility cần xét cả hai chiều:
+Schema compatibility must be evaluated in both directions:
 
-- Reader mới đọc dữ liệu do writer cũ tạo ra.
-- Reader cũ đọc dữ liệu do writer mới tạo ra.
+- New readers reading data produced by old writers.
+- Old readers reading data produced by new writers.
 
-Nếu topic có retention dài hoặc consumer có thể replay lịch sử, chỉ so sánh schema mới với schema gần nhất có thể chưa đủ. Cần xem xét compatibility với tất cả phiên bản schema còn có thể xuất hiện trong log.
+If a topic has long retention or consumers replay history, comparing the new schema only against the latest schema may be insufficient. Compatibility must be checked against all schema versions that may still exist in the log.
 
-### 7.1. Các compatibility mode phổ biến
+### 7.1. Common Compatibility Modes
 
-Các mode dưới đây là khái niệm thường dùng trong Schema Registry, ví dụ Confluent Schema Registry. Kafka broker không tự thực hiện mọi quy tắc schema này; cần xác định schema registry và serializer đang dùng.
+The modes below are concepts commonly used in Schema Registry, such as Confluent Schema Registry. Kafka brokers do not natively enforce all of these schema rules; identify the schema registry and serializers in use.
 
-| Mode | Ý nghĩa | Tình huống triển khai |
+| Mode | Meaning | Deployment Scenario |
 |---|---|---|
-| BACKWARD | Reader dùng schema mới đọc được dữ liệu theo schema trước | Thường nâng consumer trước producer |
-| FORWARD | Reader dùng schema cũ đọc được dữ liệu theo schema mới | Có thể cần producer mới trước consumer |
-| FULL | Hỗ trợ cả backward và forward giữa hai phiên bản | Khi producer/consumer cũ và mới cùng tồn tại |
-| BACKWARD_TRANSITIVE | Backward với tất cả phiên bản trước | Khi cần đọc dữ liệu lịch sử |
-| FORWARD_TRANSITIVE | Forward với tất cả phiên bản trước | Khi reader cũ còn có thể gặp dữ liệu mới |
-| FULL_TRANSITIVE | Backward và forward với tất cả phiên bản trước | Hợp đồng cần tương thích rộng qua nhiều đời schema |
+| `BACKWARD` | Readers with the new schema can read data written with the previous schema | Typically upgrade consumers before producers |
+| `FORWARD` | Readers with the old schema can read data written with the new schema | May allow new producers before consumers |
+| `FULL` | Supports both backward and forward compatibility between two versions | When old and new producers/consumers coexist |
+| `BACKWARD_TRANSITIVE` | Backward compatible with all prior versions | When historical data must be read |
+| `FORWARD_TRANSITIVE` | Forward compatible with all prior versions | When old readers may encounter new data |
+| `FULL_TRANSITIVE` | Backward and forward compatible with all prior versions | Contracts requiring broad compatibility across many schema generations |
 
-Tên mode, mặc định và phạm vi kiểm tra tùy sản phẩm/version. Không dựa vào default; đọc cấu hình compatibility thực tế của từng subject.
+Mode names, defaults, and check scopes vary by product/version. Never rely on defaults; read the actual compatibility configuration for each subject.
 
-### 7.2. Ví dụ thay đổi schema an toàn
+### 7.2. Example Safe Schema Change
 
-Schema Avro v1:
+Avro schema v1:
 
 ~~~json
 {
@@ -236,7 +236,7 @@ Schema Avro v1:
 }
 ~~~
 
-Schema v2 thêm field có default:
+Schema v2 adding a field with a default:
 
 ~~~json
 {
@@ -251,47 +251,47 @@ Schema v2 thêm field có default:
 }
 ~~~
 
-Với Avro, default cho field mới giúp reader mới xử lý record cũ không có field đó. Nhưng cần kiểm tra đúng schema type, union/default semantics và compatibility mode bằng công cụ thực tế trước khi đăng ký.
+In Avro, a default for a new field allows new readers to process old records lacking that field. Always verify the exact schema type, union/default semantics, and compatibility mode with real tools before registering.
 
-### 7.3. Những thay đổi schema cần thận trọng
+### 7.3. Schema Changes Requiring Caution
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 |---|---|
-| Thêm field bắt buộc không có default | Reader mới có thể không đọc record cũ |
-| Xóa field đang được consumer sử dụng | Consumer hoặc logic nghiệp vụ có thể lỗi |
-| Đổi field type | Có thể không tương thích hoặc làm thay đổi ý nghĩa |
-| Đổi enum symbol | Reader cũ có thể gặp symbol chưa biết |
-| Đổi unit/semantic, ví dụ cents thành dollars | Schema có thể hợp lệ nhưng dữ liệu sai nghiệp vụ |
-| Đổi subject naming strategy | Schema mới có thể được đăng ký ở subject khác |
-| Xóa schema version | Có thể phá reader/replay hoặc schema reference |
+| Adding a required field with no default | New readers may fail to read old records |
+| Deleting a field still used by consumers | Consumers or business logic may fail |
+| Changing a field type | May be incompatible or alter meaning |
+| Modifying enum symbols | Old readers may encounter unknown symbols |
+| Changing units/semantics, e.g. cents to dollars | Schema may validate while business data is wrong |
+| Changing subject naming strategy | New schema may register under a different subject |
+| Deleting a schema version | Can break readers/replays or schema references |
 
-Với Protobuf, tránh tái sử dụng field number đã xóa; dùng reserved cho field number/name nếu cần. Với JSON Schema, kiểm tra required, additionalProperties, default và validation rule. Quy tắc cụ thể khác nhau theo format; không áp dụng máy móc ví dụ Avro cho mọi schema.
+With Protobuf, avoid reusing deleted field numbers; use `reserved` for field numbers/names where needed. With JSON Schema, check `required`, `additionalProperties`, defaults, and validation rules. Exact rules differ by format; never apply Avro examples mechanically to every schema format.
 
-### 7.4. Transitive compatibility và retention
+### 7.4. Transitive Compatibility and Retention
 
-Giả sử topic giữ dữ liệu 90 ngày nhưng producer deploy schema mới mỗi tuần. Consumer mới có thể phải đọc record từ nhiều schema version. Nếu compatibility chỉ so với latest, một thay đổi có thể tương thích với phiên bản ngay trước nhưng không còn tương thích với dữ liệu cũ hơn.
+Suppose a topic retains 90 days of data while producers deploy a new schema every week. New consumers may need to read records from many schema versions. If compatibility is checked only against `latest`, a change might be compatible with the immediately preceding version while breaking compatibility with older data.
 
-Chọn transitive mode hoặc kiểm tra toàn bộ schema version còn được sử dụng khi:
+Choose transitive modes or test against all active schema versions when:
 
-- Consumer replay dữ liệu dài ngày.
-- Backfill hoặc reprocessing thường xuyên.
-- Nhiều ứng dụng nâng cấp không đồng thời.
-- Event được lưu trữ ngoài Kafka và có thể được nạp lại.
+- Consumers replay long-retention data.
+- Backfills or reprocessing occur frequently.
+- Multiple applications upgrade at different times.
+- Events are archived outside Kafka and can be re-ingested.
 
-## 8. Kiểm tra Schema Registry trước khi rollout
+## 8. Checking Schema Registry Before Rollout
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Xác định schema subject thực tế của topic và key/value.
-2. Kiểm tra naming strategy: TopicNameStrategy, RecordNameStrategy hoặc TopicRecordNameStrategy nếu nền tảng sử dụng.
-3. Đọc compatibility mode đang áp dụng ở global và subject level.
-4. Lấy schema version mới nhất và tất cả version còn cần hỗ trợ.
-5. Chạy compatibility check trong CI trước khi merge/deploy.
-6. Kiểm tra schema reference, serializer/deserializer và dependency.
-7. Đăng ký schema mới theo quy trình đã phê duyệt.
-8. Phát canary record và đọc bằng consumer version cũ/mới.
+1. Identify the actual schema subjects for the topic and key/value.
+2. Check the naming strategy: `TopicNameStrategy`, `RecordNameStrategy`, or `TopicRecordNameStrategy` if used by the platform.
+3. Read the active compatibility mode at global and subject levels.
+4. Retrieve the latest schema version and all versions still requiring support.
+5. Run compatibility checks in CI before merging/deploying.
+6. Check schema references, serializers/deserializers, and dependencies.
+7. Register the new schema via the approved process.
+8. Emit canary records and read them with both old and new consumer versions.
 
-Ví dụ gọi compatibility API của Schema Registry:
+Example calling the Schema Registry compatibility API:
 
 ~~~bash
 curl -X POST \
@@ -300,7 +300,7 @@ curl -X POST \
   "$SCHEMA_REGISTRY_URL/compatibility/subjects/orders-value/versions/latest"
 ~~~
 
-File compatibility-request.json chứa schema mới theo format mà registry yêu cầu, ví dụ:
+The `compatibility-request.json` file holds the new schema in the format required by the registry, for example:
 
 ~~~json
 {
@@ -309,365 +309,365 @@ File compatibility-request.json chứa schema mới theo format mà registry yê
 }
 ~~~
 
-API và content type cần khớp với Schema Registry đang dùng. Khi registry bật authentication, thêm cơ chế auth phù hợp và lấy secret từ secret manager; không ghi credential vào shell history hoặc tài liệu.
+APIs and content types must match the Schema Registry in use. When authentication is enabled on the registry, supply appropriate auth mechanisms and pull secrets from a secret manager; never write credentials into shell history or documentation.
 
-Kết quả compatibility pass chỉ xác nhận quy tắc schema của registry. Nó không chứng minh consumer xử lý đúng semantics, database migration tương thích hay mọi schema version lịch sử đều có thể deserialize. Vẫn phải chạy integration test và replay test.
+A passing compatibility check confirms only the registry's schema rules. It does not prove consumers handle semantics properly, database migrations are compatible, or every historical schema version can deserialize cleanly. Integration tests and replay tests are still mandatory.
 
-## 9. Thứ tự triển khai producer và consumer
+## 9. Deployment Order for Producers and Consumers
 
-Thứ tự phụ thuộc compatibility mode và khả năng coexistence.
+The order depends on compatibility mode and coexistence capability.
 
-### BACKWARD
+### `BACKWARD`
 
-Reader mới đọc được record cũ. Thường triển khai consumer mới trước, sau đó mới cho producer phát field/schema mới:
+New readers can read old records. Typically deploy new consumers first, then allow producers to emit new fields/schemas:
 
-1. Consumer mới được triển khai nhưng vẫn xử lý được record cũ.
-2. Xác minh canary consumer đọc record cũ và record mẫu.
-3. Hoàn tất rollout consumer mới cho mọi instance có thể nhận record của topic, hoặc cô lập routing để consumer cũ không nhận record mới.
-4. Chỉ sau đó mới cho producer phát field/schema mới.
-5. Theo dõi deserialization và business result; retire consumer cũ sau khi xác nhận không còn luồng nào cần version đó.
+1. New consumers deploy while still processing old records.
+2. Verify the canary consumer reads old records and sample records.
+3. Complete the rollout of new consumers across all instances receiving records from that topic, or isolate routing so old consumers never receive new records.
+4. Only then allow producers to emit the new field/schema.
+5. Monitor deserialization and business outcomes; retire old consumers once confirmed no flows require that version.
 
-### FORWARD
+### `FORWARD`
 
-Reader cũ đọc được record mới. Có thể cần producer phát schema mới trước khi consumer mới được rollout, nhưng phải kiểm tra toàn bộ consumer đang tồn tại và semantics:
+Old readers can read new records. It may be necessary for producers to emit the new schema before new consumers roll out, but all existing consumers and semantics must be verified:
 
-1. Xác nhận mọi consumer cũ đọc được record mới.
-2. Canary producer phát record schema mới.
-3. Theo dõi consumer cũ và downstream.
-4. Nâng consumer theo cohort.
-5. Retire reader cũ sau khi xác nhận.
+1. Confirm all old consumers can read new records.
+2. Canary producer emits new-schema records.
+3. Monitor old consumers and downstream systems.
+4. Upgrade consumers by cohort.
+5. Retire old readers after verification.
 
-### FULL
+### `FULL`
 
-Hai chiều tương thích giúp phiên bản cũ và mới cùng tồn tại dễ hơn, nhưng không loại bỏ yêu cầu kiểm tra semantics, transitive compatibility, field meaning và side effect.
+Bidirectional compatibility makes coexistence between old and new versions easier, though it does not eliminate the need to test semantics, transitive compatibility, field meanings, and side effects.
 
-Không dùng một thứ tự rollout cố định cho mọi schema. Hãy viết rõ writer/reader version nào tồn tại ở từng giai đoạn và kiểm tra từng cặp có thể gặp nhau.
+Never apply one fixed rollout order to all schemas. Explicitly document which writer/reader versions exist at each stage and test every pair that may interact.
 
-## 10. Canary cho schema và event contract
+## 10. Canary for Schemas and Event Contracts
 
-Một schema canary nên kiểm tra:
+A schema canary should verify:
 
-- Producer mới serialize thành công.
-- Schema ID/version được đăng ký và resolve đúng.
-- Consumer cũ đọc được event mới nếu compatibility yêu cầu.
-- Consumer mới đọc được record cũ trong log.
-- Field default, nullability, enum và nested record hoạt động đúng.
-- Event được ghi xuống database hoặc downstream đúng đơn vị/ngữ nghĩa.
-- Không tăng deserialization error, DLT hoặc invalid event.
+- New producer serializes successfully.
+- Schema ID/version registers and resolves properly.
+- Old consumers read new events if compatibility requires it.
+- New consumers read existing old records in the log.
+- Field defaults, nullability, enums, and nested records behave accurately.
+- Events persist to databases or downstream systems with correct units/semantics.
+- No increase in deserialization errors, DLT messages, or invalid events.
 
-Ví dụ rollout event OrderCreated:
+Example rollout for the `OrderCreated` event:
 
-| Bước | Producer | Consumer | Mục tiêu |
+| Step | Producer | Consumer | Goal |
 |---|---|---|---|
 | 0 | v1 | v1 | Baseline |
-| 1 | v1 | v2 canary | Consumer mới đọc dữ liệu cũ |
-| 2 | v1 | v2 toàn bộ | Không còn reader cũ trong đường nhận record mới |
-| 3 | v2 canary | v2 toàn bộ | Kiểm tra producer mới và business result |
-| 4 | v2 | v2 | Mở rộng producer sau khi health gate đạt |
+| 1 | v1 | v2 canary | New consumer reads legacy data |
+| 2 | v1 | v2 all | No old readers remain on the path receiving new records |
+| 3 | v2 canary | v2 all | Verify new producer and business results |
+| 4 | v2 | v2 | Expand producer after health gates pass |
 
-Nếu đã kiểm tra FULL compatibility, reader v1 có thể tiếp tục đọc record v2 trong giai đoạn coexistence; khi đó có thể giữ consumer v1 trong cohort canary để xác minh thực tế. Với BACKWARD-only, không để consumer v1 nhận record v2 nếu reader cũ không hỗ trợ schema mới. Có thể dùng topic canary/routing riêng, nhưng phải kiểm tra đúng subject/schema ID và semantics. Nếu không thể chạy consumer cũ song song hoặc route riêng, cần maintenance window và kế hoạch dừng/restart có kiểm soát.
+If `FULL` compatibility has been verified, v1 readers can continue reading v2 records during coexistence; in that case you may keep a v1 consumer in the canary cohort for live verification. With `BACKWARD`-only, never let v1 consumers receive v2 records if old readers do not support the new schema. Dedicated canary topics/routing can be used, provided subjects/schema IDs and semantics are properly tested. If old consumers cannot run concurrently or be isolated by routing, schedule a maintenance window and controlled stop/restart plan.
 
-## 11. Canary và rolling upgrade broker
+## 11. Broker Canaries and Rolling Upgrades
 
-Broker upgrade cần theo đúng upgrade guide của version nguồn/đích. Các release có thể thay đổi yêu cầu về Java runtime, inter-broker protocol, log message format và KRaft metadata.
+Broker upgrades must follow the source/target upgrade guide. Releases can alter requirements for Java runtime, inter-broker protocol, log message format, and KRaft metadata.
 
-Quy trình tổng quát:
+General procedure:
 
-1. Xác nhận cluster khỏe và không có maintenance/reassignment khác đang chạy.
-2. Chọn broker canary có blast radius thấp; kiểm tra partition leader/replica và rack placement.
-3. Xác nhận replica ISR ở broker khác đủ đáp ứng min ISR khi broker canary dừng.
-4. Lưu cấu hình hiện tại, package/image digest và trạng thái feature level.
-5. Nâng cấp một broker theo release guide.
-6. Khởi động broker, kiểm tra registration, listener, log và metrics.
-7. Chờ replica catch up, ISR ổn định và request latency trở về baseline.
-8. Theo dõi qua chu kỳ tải đại diện.
-9. Chỉ sau khi canary đạt health gate mới tiếp tục broker tiếp theo.
-10. Lặp lại cho đến hết broker/controller theo đúng thứ tự của release guide.
+1. Confirm the cluster is healthy with no other active maintenance or reassignments.
+2. Choose a canary broker with low blast radius; inspect partition leaders/replicas and rack placement.
+3. Confirm ISR replicas on other brokers satisfy min ISR while the canary broker stops.
+4. Save current configurations, package/image digests, and feature-level state.
+5. Upgrade one broker per the release guide.
+6. Start the broker; check registration, listeners, logs, and metrics.
+7. Wait for replicas to catch up, ISR to stabilize, and request latency to return to baseline.
+8. Monitor across a representative load cycle.
+9. Proceed to the next broker only after the canary passes health gates.
+10. Repeat through remaining brokers/controllers in the exact order specified by the release guide.
 
-Với topic replication factor 1, partition trên broker dừng có thể mất availability. Với broker kết hợp controller role, việc restart còn ảnh hưởng KRaft quorum; đánh giá voter majority trước khi thao tác.
+For topics with replication factor 1, partitions on a stopped broker will lose availability. For nodes combining broker and controller roles, restarts also affect the KRaft quorum; evaluate voter majority before acting.
 
-Không restart nhiều broker cùng lúc chỉ để rút ngắn thời gian. Không chạy reassignment hoặc preferred leader election đồng thời với rolling upgrade nếu chưa đánh giá tải và blast radius.
+Never restart multiple brokers simultaneously merely to save time. Never run reassignments or preferred leader elections concurrently with a rolling upgrade without assessing load and blast radius.
 
-## 12. Inter-broker protocol và log message format
+## 12. Inter-Broker Protocol and Log Message Format
 
-Một số đường nâng cấp Kafka hỗ trợ nâng binary trước nhưng tạm giữ inter-broker protocol ở mức cũ. Cách này cho phép broker mới giao tiếp với broker cũ trong rolling upgrade. Sau khi toàn bộ broker đã chạy version mới và xác minh ổn định, operator mới chuyển protocol/feature theo hướng dẫn.
+Some Kafka upgrade paths allow upgrading binaries first while temporarily keeping the inter-broker protocol at the old level. This lets new brokers communicate with old brokers during the rolling upgrade. After all brokers run the new version and stabilize, operators advance the protocol/features per instructions.
 
-Log message format cũng có thể có bước chuyển riêng. Không giả định binary version mới đồng nghĩa mọi record lập tức được ghi ở format mới.
+Log message format may also have a separate transition step. Do not assume a new binary version immediately writes every record in a new format.
 
-Nguyên tắc:
+Principles:
 
-- Kiểm tra release guide để biết có cần đặt inter-broker protocol version hay không.
-- Giữ protocol compatibility trong giai đoạn mixed-version nếu upgrade guide yêu cầu.
-- Không tự đặt giá trị protocol/format theo suy đoán.
-- Chỉ nâng protocol/format sau khi tất cả broker đạt điều kiện.
-- Kiểm tra consumer/client cũ có đọc được record format mới không.
-- Không downgrade protocol hoặc binary sau khi đã bật feature không tương thích nếu release guide không cho phép.
+- Check the release guide to see whether an inter-broker protocol version must be set.
+- Preserve protocol compatibility during the mixed-version phase if required by the upgrade guide.
+- Never guess protocol/format values.
+- Advance protocol/format only after all brokers meet prerequisites.
+- Verify whether old consumers/clients can read the new record format.
+- Never downgrade protocols or binaries after enabling incompatible features unless the release guide explicitly permits it.
 
-Các thuộc tính và cơ chế đã thay đổi qua các Kafka release. Với version hiện đại, feature level có thể thay thế hoặc mở rộng vai trò của một số cấu hình cũ; chỉ dùng tham số được tài liệu của đúng version hỗ trợ.
+Properties and mechanisms have evolved across Kafka releases. In modern versions, feature levels may replace or expand legacy configs; use only parameters documented for your exact version.
 
-## 13. KRaft metadata version và feature level
+## 13. KRaft Metadata Version and Feature Levels
 
-Trong KRaft, metadata log lưu trạng thái cluster và được replicate bởi controller quorum. Binary version và metadata version/feature level là hai khái niệm khác nhau.
+In KRaft, the metadata log stores cluster state and is replicated by the controller quorum. Binary version and metadata version/feature levels are two separate concepts.
 
-Một số upgrade path cho phép nâng binary trong khi giữ metadata feature level cũ để duy trì khả năng tương thích. Sau khi toàn bộ node cần thiết đã nâng cấp và cluster ổn định, operator có thể nâng metadata feature level theo hướng dẫn release.
+Some upgrade paths allow upgrading binaries while keeping the older metadata feature level to maintain compatibility. Once all required nodes are upgraded and the cluster stabilizes, operators can upgrade the metadata feature level per the release guide.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Ghi nhận controller voter set, active controller và metadata replication trước upgrade.
-- Giữ majority voter trong suốt quá trình.
-- Thực hiện controller/broker theo thứ tự được quy định cho version nguồn/đích; không áp dụng một thứ tự chung cho mọi release hoặc combined node.
-- Chỉ nâng metadata feature level khi toàn bộ node liên quan đã đáp ứng version requirement.
-- Hiểu rõ feature level nào có thể downgrade và feature nào không thể đảo ngược.
-- Có backup/restore plan cho metadata theo tài liệu KRaft; không tự copy live metadata directory.
-- Không chạy storage format hoặc sửa metadata file thủ công như một cách rollback.
+- Record the controller voter set, active controller, and metadata replication before upgrading.
+- Maintain voter majority throughout the process.
+- Process controllers/brokers in the order mandated for the source/target versions; do not apply one generic order to every release or combined node.
+- Upgrade metadata feature levels only once all relevant nodes meet version requirements.
+- Know which feature levels can downgrade and which are irreversible.
+- Have a metadata backup/restore plan per KRaft documentation; never manually copy live metadata directories.
+- Never run storage format or manually edit metadata files as a rollback method.
 
-Nâng metadata feature level có thể là điểm không thể quay lại binary cũ. Hãy xem bước này là commit point của upgrade, có phê duyệt riêng và chỉ thực hiện sau thời gian quan sát đủ dài.
+Upgrading the metadata feature level can be the point of no return to old binaries. Treat this step as the upgrade's commit point, requiring separate approval and execution only after a sufficient observation window.
 
-## 14. Nâng cấp Kafka client library
+## 14. Upgrading Kafka Client Libraries
 
-Client library thường có thể nâng độc lập với broker nếu version matrix cho phép. Nên canary từng ứng dụng:
+Client libraries can often be upgraded independently of brokers if the version matrix allows. Canary each application:
 
-1. Nâng một instance producer hoặc consumer.
-2. Giữ nguyên schema và business logic nếu có thể.
-3. Kiểm tra TLS/SASL, DNS, bootstrap và API compatibility.
-4. Theo dõi send/consume rate, request latency, retries và errors.
-5. Với consumer, theo dõi rebalance, commit, poll interval và lag.
-6. Mở rộng theo cohort.
-7. Sau khi ổn định, mới kết hợp thay đổi schema hoặc application logic khác.
+1. Upgrade one producer or consumer instance.
+2. Keep schemas and business logic unchanged if possible.
+3. Verify TLS/SASL, DNS, bootstrap, and API compatibility.
+4. Monitor send/consume rates, request latencies, retries, and errors.
+5. For consumers, monitor rebalances, commits, poll intervals, and lag.
+6. Expand by cohort.
+7. Once stable, introduce schema or other application logic changes separately.
 
-Kiểm tra các cấu hình có thể thay đổi hành vi:
+Inspect configurations that can alter behavior:
 
-- Producer idempotence, acks, retries, delivery timeout và max in-flight requests.
-- Compression type, batch size, linger và request size.
-- Consumer group protocol, session/heartbeat/poll timeout và partition assignment.
-- Deserializer, schema registry client và authentication.
-- Transactional ID và transaction timeout.
+- Producer idempotence, acks, retries, delivery timeouts, and max in-flight requests.
+- Compression type, batch size, linger, and request size.
+- Consumer group protocol, session/heartbeat/poll timeouts, and partition assignment.
+- Deserializers, Schema Registry client, and authentication.
+- Transactional ID and transaction timeouts.
 
-Không copy cấu hình từ client version cũ sang version mới mà không đọc release notes. Một số default hoặc behavior có thể đổi theo phiên bản.
+Never copy configs from an old client version to a new version without reading release notes. Defaults or behaviors may change between releases.
 
-## 15. Nâng cấp Kafka Connect và connector plugin
+## 15. Upgrading Kafka Connect and Connector Plugins
 
-Kafka Connect có worker version, converter, SMT và connector plugin; chúng có thể có compatibility matrix riêng.
+Kafka Connect comprises worker versions, converters, SMTs, and connector plugins; they can have separate compatibility matrices.
 
-Quy trình:
+Workflow:
 
-1. Inventory connector name, type, plugin version, task count và external system.
-2. Lưu connector config và trạng thái offset hiện tại theo quy trình bảo mật.
-3. Kiểm tra plugin có hỗ trợ worker version và Java runtime mục tiêu.
-4. Chạy test với topic mẫu và external system thử nghiệm.
-5. Nâng worker theo quy trình rolling của Connect deployment.
-6. Canary một connector ít rủi ro hoặc một task nếu connector hỗ trợ.
-7. Kiểm tra task state, source/sink record rate, retry, DLQ và external side effect.
-8. Mở rộng từng nhóm connector.
+1. Inventory connector names, types, plugin versions, task counts, and external systems.
+2. Save connector configs and current offset states following security procedures.
+3. Verify plugins support the target worker version and Java runtime.
+4. Test against sample topics and test external systems.
+5. Upgrade workers following the Connect deployment's rolling procedure.
+6. Canary a low-risk connector, or a single task if supported by the connector.
+7. Check task states, source/sink record rates, retries, DLQs, and external side effects.
+8. Expand group by group across connectors.
 
-Connector source có thể phát lại record nếu source offset hoặc task state bị reset. Connector sink có thể ghi trùng nếu external sink không idempotent. Kiểm tra behavior sau restart, không chỉ nhìn trạng thái RUNNING.
+Source connectors may replay records if source offsets or task states are reset. Sink connectors may write duplicates if external sinks are not idempotent. Verify behavior after restarts rather than checking `RUNNING` status alone.
 
-Không thay đổi đồng thời plugin, converter, schema và connector config nếu chưa có test chứng minh tương thích.
+Do not change plugins, converters, schemas, and connector configs simultaneously without tests proving compatibility.
 
-## 16. Nâng cấp Kafka Streams
+## 16. Upgrading Kafka Streams
 
-Kafka Streams version mới có thể thay đổi behavior của topology, state store, serialization hoặc processing guarantee.
+A newer Kafka Streams version can alter topology behavior, state stores, serialization, or processing guarantees.
 
-Trước upgrade:
+Before upgrading:
 
-- Kiểm tra compatibility giữa Streams library và broker/client.
-- Xác nhận application.id, internal topic naming và partition count.
-- Lưu cấu hình topology và state store.
-- Xác định changelog/repartition topic retention và replication.
-- Test restore state từ changelog ở môi trường tương đương production.
-- Kiểm tra rolling deployment, standby replica và rebalance behavior.
+- Check compatibility between the Streams library and brokers/clients.
+- Verify `application.id`, internal topic naming, and partition counts.
+- Save topology and state store configurations.
+- Verify changelog/repartition topic retention and replication.
+- Test state restoration from changelogs in a production-equivalent environment.
+- Check rolling deployment, standby replicas, and rebalance behavior.
 
-Trong canary:
+During canary:
 
-- Theo dõi state restore duration và changelog lag.
-- Theo dõi task migration, rebalance và commit latency.
-- Kiểm tra RocksDB/state store errors, disk usage và local state rebuild.
-- Đối chiếu output topic và business invariant.
-- Kiểm tra duplicate hoặc missing output sau restart.
+- Monitor state restore duration and changelog lag.
+- Monitor task migration, rebalances, and commit latency.
+- Check RocksDB/state store errors, disk usage, and local state rebuilds.
+- Cross-check output topics and business invariants.
+- Check for duplicate or missing outputs after restarts.
 
-Nếu topology thay đổi không tương thích với state cũ, cần versioned application ID hoặc migration/rebuild plan rõ ràng. Không xóa changelog/repartition topic để chữa lỗi state restore khi chưa xác định hậu quả.
+If topology changes are incompatible with existing state, use a versioned `application.id` or an explicit migration/rebuild plan. Never delete changelog/repartition topics to fix state restore errors without understanding the consequences.
 
-## 17. Theo dõi trong và sau nâng cấp
+## 17. Monitoring During and After Upgrade
 
-Quan sát theo ba lớp: cluster, client/integration và business.
+Observe across three layers: cluster, client/integration, and business.
 
-### 17.1. Broker và KRaft
+### 17.1. Brokers and KRaft
 
-| Metric/tín hiệu | Điều cần phát hiện |
+| Metric/Signal | What to Detect |
 |---|---|
-| Offline partitions | Partition không có leader |
-| Under-replicated partitions | Replica chưa theo kịp |
-| ISR shrink/expand | Replica liên tục rời/vào ISR |
-| Active controller changes | Controller election bất thường |
-| Metadata quorum lag | Controller voter không bắt kịp metadata |
-| Request latency p95/p99 | Broker xử lý chậm |
-| Request error/timeout | Client không thể hoàn tất request |
-| Request handler/network idle | Thread pool hoặc network processor bão hòa |
-| GC pause/heap | JVM pressure hoặc allocation tăng |
-| Disk latency/free space | I/O chậm hoặc nguy cơ đầy disk |
+| Offline partitions | Partitions with no leader |
+| Under-replicated partitions | Replicas lagging behind |
+| ISR shrink/expand | Replicas repeatedly leaving/rejoining ISR |
+| Active controller changes | Abnormal controller elections |
+| Metadata quorum lag | Controller voters failing to keep up with metadata |
+| Request latency p95/p99 | Slow broker processing |
+| Request errors/timeouts | Clients unable to complete requests |
+| Request handler/network idle | Thread pool or network processor saturation |
+| GC pauses/heap | JVM pressure or increased allocation |
+| Disk latency/free space | Slow I/O or risk of filling disks |
 
-### 17.2. Producer và consumer
+### 17.2. Producers and Consumers
 
 Producer:
 
-- Record send rate và byte rate.
+- Record send rate and byte rate.
 - Request latency p95/p99.
-- Error, retry, timeout và delivery failure.
-- Buffer available bytes và waiting threads.
-- Batch size, compression ratio và serialization error.
+- Errors, retries, timeouts, and delivery failures.
+- Buffer available bytes and waiting threads.
+- Batch size, compression ratio, and serialization errors.
 
 Consumer:
 
-- Lag theo group/topic/partition.
-- Records consumed và processing latency.
+- Lag by group/topic/partition.
+- Records consumed and processing latency.
 - Rebalance count/duration.
-- Commit failure và offset reset.
-- Deserialization error, skipped record và DLT rate.
-- Poll interval và thời gian xử lý mỗi batch.
+- Commit failures and offset resets.
+- Deserialization errors, skipped records, and DLT rate.
+- Poll interval and per-batch processing time.
 
-### 17.3. Connect, Streams và schema
+### 17.3. Connect, Streams, and Schemas
 
-| Thành phần | Theo dõi |
+| Component | Monitoring |
 |---|---|
-| Connect | Connector/task state, source/sink throughput, retry, DLQ, offset progress |
-| Streams | Task state, restore lag, rebalance, commit latency, state store error |
-| Schema Registry | Compatibility failure, registration rate, 4xx/5xx, request latency |
-| Application | Invalid event, duplicate, business failure và end-to-end latency |
+| Connect | Connector/task state, source/sink throughput, retries, DLQ, offset progress |
+| Streams | Task state, restore lag, rebalances, commit latency, state store errors |
+| Schema Registry | Compatibility failures, registration rate, 4xx/5xx, request latency |
+| Application | Invalid events, duplicates, business failures, and end-to-end latency |
 
-Không dựa vào một dashboard tổng. Cần drill-down tới broker, topic, partition, consumer group, connector và schema subject gây bất thường.
+Do not rely on a single overview dashboard. Drill down to the specific broker, topic, partition, consumer group, connector, or schema subject showing anomalies.
 
-## 18. Theo dõi theo baseline và canary event
+## 18. Monitoring via Baseline and Canary Events
 
-So sánh metric sau upgrade với baseline ở cùng khung tải, không chỉ so sánh một giá trị tức thời.
+Compare post-upgrade metrics against the baseline under the same load profile, rather than checking a single instantaneous number.
 
-Ví dụ:
+Example:
 
-| Metric | Baseline | Sau canary | Hành động |
+| Metric | Baseline | Post-Canary | Action |
 |---|---:|---:|---|
-| Producer p99 latency | 35 ms | 42 ms | Theo dõi nếu tăng nằm trong ngưỡng cho phép |
-| Produce error rate | 0,02% | 0,03% | Kiểm tra loại lỗi và xu hướng |
-| Consumer lag | 8.000 | 8.500 | Chấp nhận nếu lag ổn định và throughput bình thường |
-| Rebalance/min | 0,1 | 2,5 | Dừng rollout, kiểm tra group churn |
-| Deserialization failure | 0 | 12 | Dừng rollout schema/client, xác định schema/record lỗi |
+| Producer p99 latency | 35 ms | 42 ms | Monitor if increase stays within acceptable bounds |
+| Produce error rate | 0.02% | 0.03% | Inspect error types and trend |
+| Consumer lag | 8,000 | 8,500 | Acceptable if lag stabilizes and throughput is normal |
+| Rebalances/min | 0.1 | 2.5 | Halt rollout, investigate group churn |
+| Deserialization failures | 0 | 12 | Halt schema/client rollout, identify failing schema/record |
 
-Số liệu là ví dụ minh họa, không phải ngưỡng mặc định. Mỗi hệ thống phải đặt SLO và ngưỡng cảnh báo theo workload.
+Numbers are illustrative only, not default thresholds. Every system must set SLOs and alert thresholds based on its workload.
 
-Canary event nên có eventId duy nhất, version, timestamp và marker để truy vết. Gửi qua đúng serializer, topic, partition key và consumer path. Xác minh record được deserialize, xử lý và ghi downstream đúng một lần theo semantics ứng dụng.
+Canary events should carry a unique `eventId`, version, timestamp, and tracing marker. Send them through the real serializer, topic, partition key, and consumer path. Verify records are deserialized, processed, and written downstream once according to application semantics.
 
-## 19. Stop condition và rollback
+## 19. Stop Conditions and Rollback
 
-Dừng rollout khi có một trong các dấu hiệu:
+Halt the rollout if any of the following occur:
 
-- Offline partition hoặc ISR giảm dưới min ISR ngoài kế hoạch.
-- KRaft quorum mất majority hoặc metadata replication lag tăng liên tục.
-- Broker crash loop hoặc không register lại.
-- Producer timeout/error/retry tăng vượt ngưỡng.
-- Consumer rebalance liên tục, lag tăng nhanh hoặc commit failure.
-- Schema compatibility check fail hoặc deserialization error xuất hiện.
-- Connect task FAILED hoặc external side effect bị ghi trùng.
-- Streams state restore không hoàn tất hoặc output sai.
-- Business canary thất bại.
+- Offline partitions appear or ISR drops below min ISR unexpectedly.
+- KRaft quorum loses majority or metadata replication lag grows continuously.
+- A broker enters a crash loop or fails to re-register.
+- Producer timeouts/errors/retries exceed thresholds.
+- Consumers rebalance continuously, lag grows rapidly, or commits fail.
+- Schema compatibility checks fail or deserialization errors appear.
+- Connect tasks enter `FAILED` or external side effects write duplicates.
+- Streams state restoration fails to complete or outputs are incorrect.
+- The business canary fails.
 
-Rollback phải được quyết định theo loại thay đổi:
+Rollback must be chosen based on the type of change:
 
-| Thành phần | Khả năng rollback |
+| Component | Rollback Feasibility |
 |---|---|
-| Application client | Thường có thể redeploy binary cũ nếu broker/schema vẫn tương thích |
-| Schema | Không xóa schema version đã được ghi dữ liệu; ưu tiên deploy schema/consumer sửa tương thích |
-| Connector plugin | Có thể quay plugin/worker về version cũ nếu config/state tương thích |
-| Broker binary | Chỉ downgrade nếu upgrade guide cho phép và chưa vượt compatibility/metadata boundary |
-| Inter-broker protocol | Có thể giữ hoặc quay về mức cũ trong phạm vi release hỗ trợ |
-| KRaft metadata feature level | Có thể không downgrade được sau khi feature đã được nâng |
-| Data format/retention | Có thể không khôi phục record đã ghi/xóa theo format hoặc policy mới |
+| Application client | Usually possible to redeploy the old binary if brokers/schemas remain compatible |
+| Schema | Never delete schema versions already used in written data; prefer deploying compatible schema/consumer fixes |
+| Connector plugin | Can revert plugin/worker to old version if configs/state are compatible |
+| Broker binary | Downgrade only if the upgrade guide permits and compatibility/metadata boundaries were not crossed |
+| Inter-broker protocol | May hold or revert to an older level within release-supported limits |
+| KRaft metadata feature level | May not be downgradable after the feature is upgraded |
+| Data format/retention | Cannot recover records written/deleted under a new format or policy |
 
-Không coi downgrade binary là rollback mặc định. Sau khi metadata feature level được nâng, một số thay đổi có thể không tương thích với binary cũ. Khi đó cần forward fix hoặc restore theo quy trình chính thức.
+Do not assume binary downgrade is the default rollback. Once metadata feature levels are upgraded, some changes may be incompatible with older binaries. In that case, execute a forward fix or restore via official procedures.
 
-## 20. Quy trình rollback/forward recovery
+## 20. Rollback / Forward Recovery Workflow
 
-1. Dừng rollout và khóa việc mở rộng cohort.
-2. Ghi nhận version và trạng thái từng broker/client/schema.
-3. Xác định lớp gây lỗi từ metric/log và canary event.
-4. Fence hoặc cô lập thành phần gây side effect nếu cần.
-5. Nếu client/app lỗi, redeploy phiên bản ổn định đã được kiểm tra tương thích.
-6. Nếu schema lỗi, dừng producer phát schema mới; giữ schema version đã đăng ký và triển khai reader/writer tương thích.
-7. Nếu broker lỗi, dùng rollback binary chỉ khi upgrade guide cho phép; không sửa metadata hoặc format storage thủ công.
-8. Nếu đã qua metadata feature boundary, thực hiện forward fix hoặc recovery theo runbook của release.
-9. Xác minh cluster, consumer offset, data integrity và business flow.
-10. Ghi nhận nguyên nhân, RPO/RTO ảnh hưởng và điều kiện thử lại.
+1. Stop the rollout and freeze cohort expansion.
+2. Record versions and states of all brokers/clients/schemas.
+3. Identify the failing layer from metrics/logs and canary events.
+4. Fence or isolate components causing side effects if needed.
+5. If client/app failed, redeploy the last stable version verified as compatible.
+6. If schema failed, stop producers emitting the new schema; keep registered schema versions and deploy compatible readers/writers.
+7. If broker failed, roll back binaries only if permitted by the upgrade guide; never manually edit metadata or storage formats.
+8. If past a metadata feature boundary, execute a forward fix or recovery per the release runbook.
+9. Verify cluster health, consumer offsets, data integrity, and business flows.
+10. Document root cause, RPO/RTO impact, and retry criteria.
 
-Luôn giữ package/image cũ, config snapshot, schema version, connector config và bằng chứng baseline trong thời gian change window. Không lưu secret plaintext trong artifact rollback.
+Always keep old packages/images, config snapshots, schema versions, connector configs, and baseline evidence throughout the change window. Never store plaintext secrets inside rollback artifacts.
 
-## 21. Theo dõi sau khi hoàn tất upgrade
+## 21. Post-Upgrade Completion Monitoring
 
-Sau khi rollout toàn hệ thống, duy trì observation window đủ dài để bao phủ:
+After full-system rollout, maintain an observation window long enough to cover:
 
-- Ít nhất một chu kỳ tải cao điểm.
-- Batch job, scheduled producer và consumer.
-- Retention/compaction hoặc log cleaner cycle nếu thay đổi có ảnh hưởng.
-- Consumer restart/rebalance và replay test.
-- Connector polling/flush cycle.
-- Streams state recovery hoặc standby promotion.
-- Backup/restore hoặc DR replication nếu upgrade ảnh hưởng tới những thành phần đó.
+- At least one peak load cycle.
+- Batch jobs, scheduled producers, and consumers.
+- Retention/compaction or log cleaner cycles if affected by the change.
+- Consumer restarts/rebalances and replay tests.
+- Connector polling/flush cycles.
+- Streams state recovery or standby promotions.
+- Backup/restore or DR replication if affected by the upgrade.
 
-Trong observation window:
+During the observation window:
 
-1. So sánh metric với baseline.
-2. Kiểm tra error log và warning mới.
-3. Xác minh không có offline/under-replicated partition.
-4. Xác minh KRaft quorum và metadata replication ổn định.
-5. Xác minh schema subjects, compatibility mode và consumer deserialization.
-6. Kiểm tra producer/consumer throughput, lag và business completion.
-7. Kiểm tra Connect/Streams task và downstream side effect.
-8. Xác nhận alert vẫn hoạt động và không bị mute ngoài kế hoạch.
-9. Lưu version inventory cuối cùng và đóng change.
+1. Compare metrics against baseline.
+2. Check error logs and new warnings.
+3. Confirm zero offline/under-replicated partitions.
+4. Confirm KRaft quorum and metadata replication stability.
+5. Verify schema subjects, compatibility modes, and consumer deserialization.
+6. Check producer/consumer throughput, lag, and business completion.
+7. Check Connect/Streams tasks and downstream side effects.
+8. Confirm alerts still fire and were not left unexpectedly muted.
+9. Save final version inventory and close the change.
 
-Không đóng change ngay khi tất cả pod/process đã RUNNING. Chỉ đóng khi hệ thống đã qua observation window và business owner xác nhận.
+Do not close the change as soon as all pods/processes show `RUNNING`. Close only after the observation window completes and business owners confirm.
 
-## 22. Lab: canary schema và client upgrade
+## 22. Lab: Schema and Client Upgrade Canary
 
-Mục tiêu: triển khai schema v2 thêm field optional, canary consumer mới, canary producer mới và theo dõi metric trước khi mở rộng.
+Goal: deploy schema v2 adding an optional field, canary a new consumer, canary a new producer, and monitor metrics before expanding.
 
-### Bước 1: ghi baseline
+### Step 1: Record Baseline
 
-Ghi producer send rate/error, consumer lag, deserialization error, end-to-end latency và business completion. Lưu schema subject và compatibility mode hiện tại.
+Record producer send rate/errors, consumer lag, deserialization errors, end-to-end latency, and business completion. Save the current schema subject and compatibility mode.
 
-### Bước 2: tạo schema v2
+### Step 2: Create Schema v2
 
-Thêm field currency với default phù hợp. Chạy compatibility API/CI test. Nếu test fail, không đăng ký schema và xác định consumer/record nào chưa tương thích.
+Add a `currency` field with an appropriate default. Run the compatibility API/CI test. If the test fails, do not register the schema and determine which consumer/record is incompatible.
 
-### Bước 3: nâng consumer canary
+### Step 3: Upgrade Canary Consumer
 
-Triển khai một instance consumer mới nhưng chưa thay producer. Xác minh consumer mới đọc được record cũ, deserialize đúng và ghi downstream chính xác.
+Deploy one new consumer instance without changing producers yet. Verify the new consumer reads old records, deserializes cleanly, and writes downstream accurately.
 
-### Bước 4: hoàn tất rollout consumer
+### Step 4: Complete Consumer Rollout
 
-Với BACKWARD-only, nâng tất cả consumer có thể nhận record của topic lên version mới trước khi producer phát schema v2. Nếu dùng FULL và đã kiểm tra reader cũ đọc được record mới, có thể giữ một consumer cũ trong cohort canary để quan sát.
+For `BACKWARD`-only, upgrade all consumers that can receive records from that topic to the new version before producers emit schema v2. If using `FULL` and old readers have been verified to read new records, you may keep one old consumer in the canary cohort for observation.
 
-### Bước 5: nâng producer canary
+### Step 5: Upgrade Canary Producer
 
-Cho một producer instance phát schema v2. Xác minh consumer xử lý đúng, không tăng deserialization error/DLT và business result chính xác.
+Allow one producer instance to emit schema v2. Confirm consumers process cleanly, deserialization errors/DLT do not rise, and business outcomes are accurate.
 
-### Bước 6: mở rộng cohort và quan sát
+### Step 6: Expand Cohort and Observe
 
-Mở rộng producer theo nhóm sau mỗi health gate. Retire client cũ khi không còn dependency. Giữ schema version lịch sử và theo dõi qua observation window. Xác nhận business owner và đóng change.
+Expand producers in waves after each health gate. Retire old clients once no dependencies remain. Retain historical schema versions and monitor across the observation window. Obtain business owner sign-off and close the change.
 
-## 23. Lab: broker rolling upgrade trong staging
+## 23. Lab: Broker Rolling Upgrade in Staging
 
-1. Tạo staging cluster có topology gần production.
-2. Chạy workload producer/consumer đại diện và lưu baseline.
-3. Xác nhận version upgrade path, Java runtime, protocol và KRaft feature level.
-4. Chọn broker canary; kiểm tra replica ISR và controller voter majority.
-5. Nâng binary broker đầu tiên theo release guide.
-6. Kiểm tra broker registration, topic leader, ISR, request latency và client errors.
-7. Chờ metric ổn định qua chu kỳ tải đại diện.
-8. Tiếp tục từng broker theo thứ tự đã phê duyệt.
-9. Chỉ nâng inter-broker protocol/metadata feature level ở bước được release guide yêu cầu.
-10. Chạy producer/consumer/Connect/Streams regression và DR validation.
-11. Ghi thời gian, lỗi, metric và rollback boundary.
+1. Provision a staging cluster with a production-like topology.
+2. Run a representative producer/consumer workload and capture baseline.
+3. Verify the version upgrade path, Java runtime, protocol, and KRaft feature levels.
+4. Select a canary broker; check replica ISR and controller voter majority.
+5. Upgrade the first broker's binary per the release guide.
+6. Check broker registration, topic leaders, ISR, request latency, and client errors.
+7. Wait for metrics to stabilize across a representative load cycle.
+8. Proceed broker by broker in the approved order.
+9. Upgrade inter-broker protocol/metadata feature levels only at the step required by the release guide.
+10. Run producer/consumer/Connect/Streams regression and DR validation.
+11. Record timings, errors, metrics, and the rollback boundary.
 
-Không dùng lab này để thử downgrade sau metadata feature upgrade nếu chưa có môi trường disposable và quy trình chính thức cho đúng version.
+Do not use this lab to test downgrade after metadata feature upgrades unless you have a disposable environment and the official procedure for that exact version.
 
-## 24. Mẫu upgrade checklist
+## 24. Upgrade Checklist Template
 
 ~~~text
 CHANGE ID:
@@ -730,25 +730,25 @@ COMPLETED AT:
 FOLLOW-UP:
 ~~~
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-| Nội dung | Nguyên tắc |
+| Topic | Principle |
 |---|---|
-| Upgrade path | Theo đúng release guide của version nguồn và đích |
-| Canary | Thử phạm vi nhỏ, có metric và health gate trước khi mở rộng |
-| Schema | Kiểm tra reader/writer cũ-mới và dữ liệu lịch sử |
-| BACKWARD/FORWARD/FULL | Chọn theo thứ tự rollout và khả năng coexistence |
-| Transitive | Cân nhắc khi topic giữ dữ liệu lâu hoặc cần replay |
-| Broker | Rolling từng node, chờ ISR và quorum ổn định |
-| KRaft | Binary version và metadata feature level là hai trục riêng |
-| Client | Nâng từng cohort, theo dõi retry, lag và rebalance |
-| Connect/Streams | Kiểm tra plugin, offset, state restore và side effect |
-| Rollback | Biết rõ điểm không thể downgrade; chuẩn bị forward recovery |
-| Post-upgrade | Theo dõi cluster, integration và business qua observation window |
+| Upgrade path | Follow the exact release guide for source and target versions |
+| Canary | Test small scope with metrics and health gates before expanding |
+| Schema | Verify old/new readers and writers along with historical data |
+| `BACKWARD`/`FORWARD`/`FULL` | Choose based on rollout order and coexistence capability |
+| Transitive | Consider when topics retain data long-term or require replay |
+| Broker | Roll node by node, waiting for ISR and quorum to stabilize |
+| KRaft | Binary version and metadata feature level are two separate axes |
+| Client | Upgrade by cohort; monitor retries, lag, and rebalances |
+| Connect/Streams | Check plugins, offsets, state restoration, and side effects |
+| Rollback | Know the non-downgradable point; prepare forward recovery |
+| Post-upgrade | Monitor cluster, integrations, and business flows across an observation window |
 
-Canary, schema compatibility và post-upgrade monitoring phải là các cổng kiểm soát của cùng một quy trình. Nâng cấp chỉ được xem là hoàn tất khi broker/KRaft ổn định, client và connector tương thích, consumer đọc được dữ liệu cũ/mới theo hợp đồng, và luồng nghiệp vụ đạt SLO trong observation window.
+Canaries, schema compatibility, and post-upgrade monitoring must act as control gates in a single unified workflow. An upgrade is complete only when brokers/KRaft are stable, clients and connectors are compatible, consumers read old/new data per contract, and business flows meet SLOs across the observation window.
 
-## 26. Tài liệu tham khảo
+## 26. References
 
 - Apache Kafka – [Upgrade Guide](https://kafka.apache.org/documentation/#upgrade)
 - Apache Kafka – [KRaft](https://kafka.apache.org/documentation/#kraft)

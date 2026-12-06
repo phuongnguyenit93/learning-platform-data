@@ -1,158 +1,158 @@
-# Cấu hình thời gian chờ đăng nhập phù hợp với DataSource trong JDBC
+# Configuring appropriate login timeout with DataSource in JDBC
 
-## 1. Bối cảnh: chờ lấy kết nối không giống chờ chạy câu SQL
+## 1. Context: waiting for a connection is not the same as waiting for SQL to run
 
-Ứng dụng Java dùng **JDBC** thường lấy kết nối từ `javax.sql.DataSource` rồi tạo `PreparedStatement` để chạy câu SQL tham số hóa, đọc `ResultSet`, thực hiện CRUD hoặc bắt đầu transaction. Nếu database không phản hồi, đường mạng có vấn đề hoặc pool cạn kết nối, một lời gọi tưởng như đơn giản:
+Java applications using **JDBC** typically acquire a connection from `javax.sql.DataSource`, then create a `PreparedStatement` to run parameterized SQL, read a `ResultSet`, perform CRUD operations, or start a transaction. If the database is unresponsive, the network has issues, or the pool is exhausted, a seemingly simple call:
 
 ```java
 Connection connection = dataSource.getConnection();
 ```
 
-có thể mất nhiều thời gian hoặc thất bại. Trong một ứng dụng web, chờ quá lâu ở bước này có thể làm request vượt thời hạn, giữ worker thread và làm giảm năng lực phục vụ các request khác.
+can take a long time or fail. In a web application, waiting too long at this step can cause the request to exceed its deadline, hold worker threads, and reduce the capacity to serve other requests.
 
-JDBC cung cấp **login timeout** để giới hạn thời gian chờ trong quá trình **thiết lập kết nối tới cơ sở dữ liệu**, thông qua hai phương thức thuộc API của `DataSource`:
+JDBC provides **login timeout** to limit the wait time while **establishing a connection to the database**, through two methods on the `DataSource` API:
 
 ```java
 void setLoginTimeout(int seconds) throws SQLException;
 int getLoginTimeout() throws SQLException;
 ```
 
-Điểm cần nắm ngay: **login timeout không phải query timeout**. Nếu `getConnection()` trả về kết nối thành công rồi một truy vấn chạy 30 giây, cấu hình `setLoginTimeout(5)` không tự dừng truy vấn ở giây thứ 5.
+Key point to grasp right away: **login timeout is not query timeout**. If `getConnection()` returns a connection successfully and then a query runs for 30 seconds, `setLoginTimeout(5)` will not automatically stop the query at the 5th second.
 
-Bài thuộc chương **Timeout và hủy** của module **JDBC**. Phạm vi bao gồm driver, `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, SQL tham số hóa, thời hạn chờ, hủy thao tác và xử lý lỗi, hiệu năng bằng API JDBC chuẩn.
+This lesson belongs to the **Timeouts and Cancellation** chapter of the **JDBC** module. Its scope covers drivers, `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, parameterized SQL, wait timeouts, operation cancellation, error handling, and performance using standard JDBC APIs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Cấu hình `DataSource.setLoginTimeout(int)` và hiểu cách đọc `getLoginTimeout()`.
-2. Phân biệt thời gian chờ đăng nhập với **thời gian mượn kết nối từ pool**, thời gian thiết lập TCP/TLS, query timeout và network timeout.
-3. Đặt ngân sách thời gian hợp lý cho request mà không nhầm đơn vị giây và mili giây.
-4. Viết code JDBC quản lý tài nguyên, transaction và lỗi kết nối an toàn.
-5. Kiểm thử hành vi timeout thực tế trên **đúng DataSource, pool, driver và database** mà hệ thống sử dụng.
+1. Configure `DataSource.setLoginTimeout(int)` and understand how to read `getLoginTimeout()`.
+2. Distinguish login wait time from **pool connection borrow time**, TCP/TLS setup time, query timeout, and network timeout.
+3. Set a reasonable time budget for a request without confusing seconds and milliseconds.
+4. Write JDBC code that manages resources, transactions, and connection errors safely.
+5. Test actual timeout behavior on the **exact DataSource, pool, driver, and database** used by the system.
 
-> **Tư tưởng chính:** `setLoginTimeout` là một cơ chế cấu hình tiêu chuẩn JDBC, nhưng hiệu lực và phạm vi thực tế phụ thuộc implementation của `DataSource` và driver. Không chỉ đọc một giá trị cấu hình rồi kết luận mọi lần `getConnection()` sẽ kết thúc chính xác sau số giây đó.
+> **Core idea:** `setLoginTimeout` is a standard JDBC configuration mechanism, but its actual effect and scope depend on the `DataSource` and driver implementation. Do not simply read a configuration value and conclude that every `getConnection()` call will end after that exact number of seconds.
 
-## 2. DataSource login timeout là gì?
+## 2. What is DataSource login timeout?
 
-### 2.1. Phương thức chuẩn và đơn vị đo
+### 2.1. Standard methods and units
 
-`javax.sql.DataSource` có `setLoginTimeout(int seconds)` và `getLoginTimeout()`, kế thừa từ hợp đồng API dữ liệu JDBC. Ý nghĩa:
+`javax.sql.DataSource` has `setLoginTimeout(int seconds)` and `getLoginTimeout()`, inherited from the JDBC data API contract. Meaning:
 
-- `setLoginTimeout(seconds)`: đề nghị giới hạn thời gian chờ trong lúc DataSource cố thiết lập kết nối tới database.
-- `getLoginTimeout()`: đọc giá trị login timeout mà DataSource báo đang được cấu hình.
-- Đơn vị của cả hai là **giây** (*seconds*), không phải mili giây.
-- Giá trị `0` mang nghĩa dùng thời hạn chờ mặc định của hệ thống nếu có, nếu không có thì không có thời hạn chờ theo cơ chế login timeout đó. Trong một ứng dụng vận hành, **không nên coi 0 là lựa chọn an toàn** nếu hệ thống cần giới hạn thời gian thực tế.
-- Những giá trị âm không nên dùng khi chưa có hợp đồng rõ ràng của implementation. Ví dụ bài thực hành sẽ chỉ chấp nhận số giây dương.
+- `setLoginTimeout(seconds)`: proposes a wait-time limit while the DataSource attempts to establish a connection to the database.
+- `getLoginTimeout()`: reads the login timeout value that the DataSource reports as currently configured.
+- The unit of both is **seconds**, not milliseconds.
+- A value of `0` means using the system's default timeout if one exists, or having no timeout under that login timeout mechanism if none exists. In a production application, **do not treat 0 as a safe choice** if the system requires a practical time limit.
+- Negative values should not be used without a clear implementation contract. The practice examples will only accept positive numbers of seconds.
 
-Ví dụ:
+Example:
 
 ```java
-dataSource.setLoginTimeout(5); // 5 giây
+dataSource.setLoginTimeout(5); // 5 seconds
 int configuredSeconds = dataSource.getLoginTimeout();
 ```
 
-Đây là **cấu hình cho đối tượng DataSource**, không phải việc ngủ 5 giây hoặc một đồng hồ hẹn giờ mà Java tự khởi chạy trong code gọi.
+This is a **configuration on the DataSource object**, not a 5-second sleep or a timer that Java automatically starts in the calling code.
 
-### 2.2. Đặt cấu hình trước khi ứng dụng bắt đầu lấy connection
+### 2.2. Configure before the application starts acquiring connections
 
-Một trình tự khuyến nghị:
+A recommended sequence:
 
 ```text
-Tạo DataSource theo cấu hình ứng dụng
+Create DataSource from application configuration
           |
           v
-setLoginTimeout(5) và cấu hình driver/pool tương thích
+setLoginTimeout(5) and compatible driver/pool settings
           |
           v
-Kiểm tra getLoginTimeout(), chạy connectivity check có kiểm soát
+Check getLoginTimeout(), run a controlled connectivity check
           |
           v
-Đưa DataSource vào service/repository
+Inject DataSource into service/repository
           |
           v
-Service gọi getConnection() theo nhu cầu
+Service calls getConnection() as needed
 ```
 
-Nên cấu hình **một lần lúc khởi tạo** thay vì thay đổi login timeout trước mỗi request. Đối tượng `DataSource` thường được dùng chung giữa nhiều luồng, và việc thay cấu hình trong lúc ứng dụng hoạt động có thể tạo hiệu ứng không rõ ràng tùy driver/pool.
+Configure it **once at startup** rather than changing login timeout before every request. A `DataSource` object is typically shared across multiple threads, and changing configuration while the application is running can produce unclear effects depending on the driver/pool.
 
-Một số pool cần cấu hình thông qua **thuộc tính riêng và vòng đời khởi tạo riêng**. Việc gọi setter sau khi pool đã bắt đầu sử dụng có thể không tác động tới kết nối đang tồn tại hoặc không được hỗ trợ. Luôn kiểm tra tài liệu của implementation.
+Some pools require configuration via **their own properties and initialization lifecycle**. Calling the setter after the pool has started being used may not affect existing connections or may not be supported. Always check the implementation's documentation.
 
-### 2.3. API chuẩn không bảo đảm mọi implementation hỗ trợ đầy đủ
+### 2.3. A standard API does not guarantee full support by every implementation
 
-Lời gọi `setLoginTimeout` có thể ném `SQLException`, bao gồm `SQLFeatureNotSupportedException` nếu DataSource/driver không hỗ trợ tính năng tương ứng.
+Calling `setLoginTimeout` can throw `SQLException`, including `SQLFeatureNotSupportedException` if the DataSource/driver does not support the corresponding feature.
 
 ```java
 try {
     dataSource.setLoginTimeout(5);
 } catch (SQLFeatureNotSupportedException unsupported) {
-    // Quyết định rõ ràng: cấu hình cơ chế tương đương của driver/pool,
-    // hoặc báo lỗi khởi động. Không bỏ qua âm thầm.
+    // Make an explicit decision: configure the driver/pool's equivalent mechanism,
+    // or fail startup. Do not ignore silently.
 }
 ```
 
-Cần import `java.sql.SQLFeatureNotSupportedException` và bảo đảm `dataSource` đã được tạo. Một số implementation báo lỗi bằng kiểu `SQLException` khác; chương trình phải nhận biết và xử lý tương ứng.
+You need to import `java.sql.SQLFeatureNotSupportedException` and ensure `dataSource` has been created. Some implementations report errors with a different `SQLException` type; the program must recognize and handle it accordingly.
 
-**Không nên nuốt exception rồi ghi log “Đã bật login timeout”**. Việc cấu hình thất bại có thể khiến ứng dụng không có bất kỳ giới hạn chờ nào ở giai đoạn thiết lập kết nối.
+**Do not swallow the exception and log "Login timeout enabled".** A failed configuration can leave the application without any wait limit during the connection-establishment phase.
 
-## 3. Bản đồ các tầng timeout: chính xác thời gian nào đang được giới hạn?
+## 3. Map of timeout layers: what time is actually being limited?
 
-Một request đi từ ứng dụng đến DB có thể trải qua nhiều giai đoạn:
+A request traveling from the application to the DB can go through several stages:
 
 ```mermaid
 flowchart TD
-    A["Request / công việc Java"] --> B["DataSource.getConnection()"]
-    B --> C{"DataSource có pool?"}
-    C -->|Có| D["Chờ mượn connection có sẵn hoặc pool mở connection mới"]
-    C -->|Không| E["Thiết lập kết nối vật lý"]
+    A["Request / Java work"] --> B["DataSource.getConnection()"]
+    B --> C{"Does DataSource have a pool?"}
+    C -->|Yes| D["Wait to borrow an available connection or pool opens a new one"]
+    C -->|No| E["Establish physical connection"]
     D --> E
-    D --> F["Connection được cấp cho caller"]
+    D --> F["Connection granted to caller"]
     E --> F
     F --> G["PreparedStatement.executeQuery / executeUpdate"]
-    G --> H["Đọc ResultSet / truyền dữ liệu"]
-    H --> I["Commit hoặc rollback nếu có transaction"]
-    I --> J["Đóng / trả connection về pool"]
+    G --> H["Read ResultSet / transfer data"]
+    H --> I["Commit or rollback if in a transaction"]
+    I --> J["Close / return connection to pool"]
 ```
 
-Các khoảng chờ có thể liên quan những cấu hình hoàn toàn khác nhau:
+Different wait intervals can involve completely different configurations:
 
-| Cơ chế | Phạm vi thời gian | API/thuộc tính điển hình | Đơn vị thường gặp |
+| Mechanism | Time scope | Typical API/property | Common unit |
 |---|---|---|---|
-| **Login timeout** | Thiết lập kết nối tới DB do `DataSource` thực hiện | `DataSource.setLoginTimeout(int)` | **Giây** |
-| **Pool acquisition/borrow timeout** | Chờ một connection có thể sử dụng được từ pool | Thuộc tính **riêng của thư viện pool** | Thường **mili giây**, nhưng phải xem tài liệu |
-| **Driver connect timeout** | Kết nối mạng tới địa chỉ DB, tùy giai đoạn và driver | Thuộc tính của JDBC driver/URL/DataSource cụ thể | Tùy driver |
-| **Socket/read timeout** | Chờ đọc/ghi trên kết nối mạng đã có | Thuộc tính driver hoặc cấu hình socket | Tùy driver |
-| **Statement/query timeout** | Chờ lệnh SQL thực thi | `Statement.setQueryTimeout(int)` | **Giây** |
-| **Network timeout trên Connection** | Một số thao tác mạng của connection hiện hữu | `Connection.setNetworkTimeout(Executor, int)` | **Mili giây** |
-| **Kiểm tra kết nối còn sống** | Khoảng chờ cho phép xác minh `Connection` | `Connection.isValid(int timeout)` | **Giây** |
-| **Deadline request tổng thể** | Toàn bộ xử lý HTTP/công việc, gồm cả DB và tác vụ khác | Framework hoặc cơ chế deadline của ứng dụng | Tùy API |
+| **Login timeout** | Establishing a connection to the DB performed by `DataSource` | `DataSource.setLoginTimeout(int)` | **Seconds** |
+| **Pool acquisition/borrow timeout** | Waiting for a usable connection from the pool | Property **specific to the pool library** | Usually **milliseconds**, but check docs |
+| **Driver connect timeout** | Network connection to the DB address, depending on stage and driver | Property of the specific JDBC driver/URL/DataSource | Driver-dependent |
+| **Socket/read timeout** | Waiting to read/write on an existing network connection | Driver property or socket configuration | Driver-dependent |
+| **Statement/query timeout** | Waiting for an SQL command to execute | `Statement.setQueryTimeout(int)` | **Seconds** |
+| **Network timeout on Connection** | Certain network operations on an existing connection | `Connection.setNetworkTimeout(Executor, int)` | **Milliseconds** |
+| **Connection liveness check** | Allowed wait interval to verify `Connection` | `Connection.isValid(int timeout)` | **Seconds** |
+| **Overall request deadline** | Entire HTTP/job processing, including DB and other tasks | Framework or application deadline mechanism | API-dependent |
 
-**Đừng gộp tất cả thành một thông số gọi là “database timeout”.** Một hệ thống có thể có login timeout 5 giây nhưng vẫn chờ 20 giây mượn connection vì pool hết tài nguyên, hoặc lấy connection trong 2 mili giây nhưng một `SELECT` chạy 40 giây.
+**Do not lump everything into a single setting called "database timeout".** A system can have a 5-second login timeout and still wait 20 seconds to borrow a connection because the pool is exhausted, or obtain a connection in 2 milliseconds and then have a `SELECT` run for 40 seconds.
 
-### 3.1. Khi DataSource không có pool
+### 3.1. When DataSource does not have a pool
 
-Với một `DataSource` tạo kết nối vật lý mỗi lần gọi, `getConnection()` thường bao gồm quá trình tìm địa chỉ server, kết nối mạng, thương lượng giao thức/TLS và xác thực. Login timeout hướng đến quá trình thiết lập đó; các chi tiết riêng của DNS, socket, xác thực hoặc retry nội bộ có thể có giới hạn khác nhau.
+For a `DataSource` that creates a physical connection on every call, `getConnection()` typically includes resolving the server address, network connection, protocol/TLS negotiation, and authentication. Login timeout targets that setup process; individual details of DNS, socket, authentication, or internal retries may have different limits.
 
-`setLoginTimeout(5)` **không bảo đảm** mọi đoạn DNS/TCP/TLS trong mọi driver bị hủy đúng tại 5,000 giây. Đó là lý do cần cấu hình thêm timeout kết nối/mạng nếu driver hỗ trợ và kiểm thử bằng các tình huống hỏng mạng khác nhau.
+`setLoginTimeout(5)` **does not guarantee** that every DNS/TCP/TLS segment in every driver is aborted at exactly 5.000 seconds. That is why you should also configure connect/network timeouts if the driver supports them and test under various network failure scenarios.
 
-### 3.2. Khi DataSource là một connection pool
+### 3.2. When DataSource is a connection pool
 
-Với pool, `getConnection()` có thể:
+With a pool, `getConnection()` can:
 
-1. Trả một connection đã mở và còn hợp lệ.
-2. Chờ connection đang được mượn bởi request khác được trả về.
-3. Thử tạo connection vật lý mới khi pool cho phép mở rộng.
-4. Kiểm tra tính hợp lệ của connection trước khi cấp.
+1. Return an already open and still valid connection.
+2. Wait for a connection currently borrowed by another request to be returned.
+3. Attempt to create a new physical connection when the pool allows expansion.
+4. Validate the connection's health before handing it out.
 
-**Login timeout không đồng nghĩa thời gian chờ mượn connection từ pool.** Pool thường có thuộc tính riêng để giới hạn thời gian người gọi chờ khi không có connection khả dụng. Một số pool có thể ánh xạ hoặc bỏ qua `DataSource.setLoginTimeout`; không thể suy ra hành vi từ tên API chung.
+**Login timeout does not equal the wait time to borrow a connection from the pool.** Pools usually have their own property to limit how long a caller waits when no connection is available. Some pools may map or ignore `DataSource.setLoginTimeout`; behavior cannot be inferred from the generic API name.
 
-Nếu pool đã có sẵn connection, `getConnection()` có thể không thực hiện bước đăng nhập mới, nên login timeout hầu như không phải yếu tố chi phối thời gian gọi đó. Ngược lại, nếu pool phải tạo kết nối mới, phải quan sát mối quan hệ giữa timeout của pool và driver.
+If the pool already has an available connection, `getConnection()` may not perform a new login step, so login timeout is hardly the governing factor for that call's duration. Conversely, if the pool must create a new connection, you must observe the relationship between the pool's timeout and the driver's timeout.
 
-## 4. Cấu hình DataSource ở thời điểm khởi tạo
+## 4. Configuring DataSource at startup
 
-### 4.1. Ví dụ Java 17+ có thể tái sử dụng
+### 4.1. Reusable Java 17+ example
 
-`DataSource` là giao diện, không thể trực tiếp `new DataSource()`. Trong ứng dụng thực tế, đối tượng `DataSource` có thể được tạo bởi container/JNDI, framework, connection pool hoặc factory dành riêng cho JDBC driver.
+`DataSource` is an interface; you cannot directly write `new DataSource()`. In a real application, a `DataSource` object may be created by a container/JNDI, framework, connection pool, or a JDBC driver-specific factory.
 
-Đoạn mã sau **không phụ thuộc** vào một driver cụ thể: nhận DataSource đã được khởi tạo và cấu hình ngay trước khi đưa vào các repository.
+The following snippet **does not depend** on a specific driver: it takes an already-initialized DataSource and configures it right before passing it to repositories.
 
 ```java
 import javax.sql.DataSource;
@@ -163,8 +163,8 @@ public final class JdbcDataSourceSetup {
     private JdbcDataSourceSetup() {}
 
     /**
-     * Cấu hình thời gian chờ thiết lập kết nối.
-     * Yêu cầu của ứng dụng: một số giây dương.
+     * Configures the connection establishment wait time.
+     * Application requirement: a positive number of seconds.
      */
     public static DataSource configureLoginTimeout(
             DataSource dataSource,
@@ -174,23 +174,23 @@ public final class JdbcDataSourceSetup {
 
         if (loginTimeoutSeconds <= 0) {
             throw new IllegalArgumentException(
-                    "loginTimeoutSeconds phải lớn hơn 0");
+                    "loginTimeoutSeconds must be greater than 0");
         }
 
-        // Thực hiện trước khi các service bắt đầu mượn kết nối.
+        // Perform before services begin borrowing connections.
         dataSource.setLoginTimeout(loginTimeoutSeconds);
 
-        // Kiểm tra dữ liệu cấu hình mà implementation báo lại.
+        // Verify the configuration value reported back by the implementation.
         int reportedSeconds = dataSource.getLoginTimeout();
 
-        // Mismatch nên được quan sát và xử lý theo chính sách triển khai.
-        // reportedSeconds không tự chứng minh timeout được thực thi
-        // đúng trong mọi tình huống mất mạng.
+        // A mismatch should be observed and handled per deployment policy.
+        // reportedSeconds alone does not prove the timeout is enforced
+        // accurately in all network-loss scenarios.
         if (reportedSeconds != loginTimeoutSeconds) {
             throw new SQLException(
-                    "DataSource báo login timeout không khớp: yêu cầu "
-                    + loginTimeoutSeconds + " giây, thực tế "
-                    + reportedSeconds + " giây");
+                    "DataSource reported mismatched login timeout: requested "
+                    + loginTimeoutSeconds + " s, actual "
+                    + reportedSeconds + " s");
         }
 
         return dataSource;
@@ -198,54 +198,54 @@ public final class JdbcDataSourceSetup {
 }
 ```
 
-Code minh họa chọn chính sách **fail-fast** khi DataSource không nhận đúng giá trị cấu hình mà ứng dụng yêu cầu. Một ứng dụng khác có thể chấp nhận giá trị điều chỉnh của provider khi có tài liệu và thử nghiệm chứng minh phù hợp, nhưng phải làm điều đó có chủ đích.
+The example chooses a **fail-fast** policy when the DataSource does not accept the exact configuration value requested by the application. Another application might accept an adjusted value from a provider when documentation and testing prove it appropriate, but it must do so intentionally.
 
-Lưu ý: phương thức `getLoginTimeout()` giúp xác minh **giá trị được báo**, không phải một phép đo giới hạn thời gian chờ thực tế. Chỉ kiểm thử tích hợp với driver/DB và mạng thực tế mới quan sát được hành vi khi kết nối chậm hoặc thất bại.
+Note: `getLoginTimeout()` verifies **the reported value**, not a measurement of the actual wait limit. Only integration tests with the real driver/DB and network can observe behavior when connections are slow or fail.
 
-### 4.2. Cách đưa vào ứng dụng
+### 4.2. Wiring into the application
 
-Giả sử tầng cấu hình đã tạo được một DataSource bằng driver hoặc pool của dự án:
+Suppose the configuration layer has created a DataSource using the project's driver or pool:
 
 ```java
 DataSource raw = buildDataSourceFromConfiguration();
 
 DataSource configured = JdbcDataSourceSetup.configureLoginTimeout(
         raw,
-        5   // thời gian chờ đăng nhập do ứng dụng yêu cầu: 5 giây
+        5   // login timeout required by the application: 5 seconds
 );
 
 CustomerRepository repository = new CustomerRepository(configured);
 ```
 
-`buildDataSourceFromConfiguration()` là factory **do ứng dụng tự định nghĩa**, không phải API có sẵn của JDK. `CustomerRepository` được minh họa ở mục 5. Cách triển khai thực tế phải cung cấp URL, credentials và các thuộc tính driver/pool qua một hệ thống quản lý bí mật/cấu hình phù hợp.
+`buildDataSourceFromConfiguration()` is an **application-defined** factory, not a built-in JDK API. `CustomerRepository` is illustrated in section 5. A real implementation must supply the URL, credentials, and driver/pool properties through a proper secrets/configuration management system.
 
-Nếu `setLoginTimeout` ném `SQLException`, quá trình khởi tạo không nên coi cấu hình đã thành công. Trong môi trường cần đảm bảo SLA, có thể dừng khởi động với lỗi cấu hình rõ ràng thay vì âm thầm để DataSource chạy không giới hạn.
+If `setLoginTimeout` throws `SQLException`, initialization should not treat the configuration as successful. In environments where SLA compliance is required, you can halt startup with a clear configuration error rather than silently leaving the DataSource unbounded.
 
-### 4.3. Vì sao không cấu hình login timeout trong mỗi repository?
+### 4.3. Why not configure login timeout inside every repository?
 
-Một mẫu không nên dùng:
+An anti-pattern to avoid:
 
 ```java
 public Customer findCustomer(long id) throws SQLException {
-    dataSource.setLoginTimeout(5); // Không đặt lại trong mỗi request.
+    dataSource.setLoginTimeout(5); // Do not reset on every request.
     try (Connection connection = dataSource.getConnection()) {
         // ...
     }
 }
 ```
 
-Vấn đề:
+Problems:
 
-- DataSource có thể được chia sẻ giữa các request và luồng.
-- Thay đổi cấu hình động có thể bị từ chối hoặc có tác dụng không đồng đều.
-- Code nghiệp vụ bị gắn chặt với cấu hình hạ tầng, khó kiểm soát.
-- Nếu một request thay timeout thành 1 giây còn request khác thay thành 10 giây, hành vi có thể không còn rõ ràng.
+- The DataSource can be shared across requests and threads.
+- Dynamic configuration changes may be rejected or take effect unevenly.
+- Business code becomes tightly coupled to infrastructure configuration, making it hard to control.
+- If one request changes the timeout to 1 second while another changes it to 10 seconds, behavior can become unpredictable.
 
-Đúng hơn là cấu hình DataSource khi xây dựng dependency, sau đó repository chỉ **mượn kết nối** và tự đóng tài nguyên nó tạo.
+It is much better to configure the DataSource when wiring dependencies, after which repositories only **borrow connections** and close the resources they create.
 
-## 5. Phân biệt bằng ví dụ: login timeout 5 giây, query timeout 3 giây
+## 5. Distinguishing by example: 5-second login timeout, 3-second query timeout
 
-Giả sử ứng dụng cần tra tên khách hàng. DataSource đã được cấu hình login timeout **5 giây** trong quá trình khởi tạo. Mỗi statement lại có thời hạn thực thi riêng:
+Suppose the application needs to look up a customer's name. The DataSource was configured with a **5-second** login timeout during initialization. Each statement, however, has its own execution timeout:
 
 ```java
 import javax.sql.DataSource;
@@ -271,14 +271,14 @@ public final class CustomerRepository {
                 WHERE id = ?
                 """;
 
-        // Login timeout có hiệu lực ở giai đoạn lấy/thiết lập
-        // connection theo khả năng và cách triển khai DataSource.
+        // Login timeout applies during the connection acquisition/setup
+        // phase according to DataSource/driver capabilities and implementation.
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement =
                      connection.prepareStatement(sql)) {
             statement.setLong(1, customerId);
 
-            // Query timeout riêng: 3 giây.
+            // Separate query timeout: 3 seconds.
             statement.setQueryTimeout(3);
 
             try (ResultSet rs = statement.executeQuery()) {
@@ -293,96 +293,96 @@ public final class CustomerRepository {
 }
 ```
 
-Hai mốc thời gian có **phạm vi khác nhau**:
+The two time bounds have **different scopes**:
 
 ```text
 dataSource.getConnection()
-    |---- login/borrow/connect ----|   [vượt thời hạn ở đây
-                                       tùy DataSource/driver/pool]
+    |---- login/borrow/connect ----|   [expires here depending on
+                                       DataSource/driver/pool]
 
 connection.prepareStatement(...)
 statement.setQueryTimeout(3)
 statement.executeQuery()
-    |------ SQL execution --------|   [query timeout ở đây
-                                       theo hỗ trợ driver]
+    |------ SQL execution --------|   [query timeout here
+                                       per driver support]
 
 ResultSet processing
-    |------ đọc dữ liệu ----------|   [có thể cần giới hạn mạng/
-                                       ứng dụng riêng]
+    |------ reading data ----------|   [may need separate network/
+                                       application limits]
 
 connection.close() / pool return
 ```
 
-Một điểm quan trọng: `setQueryTimeout(3)` thường giới hạn **thời gian thực thi câu lệnh** theo driver, không phải một deadline bảo đảm bao trùm mọi bước xử lý từ khi tạo statement đến khi đọc toàn bộ `ResultSet`. Nó cũng không thay thế login timeout.
+An important point: `setQueryTimeout(3)` typically limits **statement execution time** per the driver, not a guaranteed deadline covering every step from creating the statement to reading the entire `ResultSet`. Nor does it replace login timeout.
 
-Nếu driver không hỗ trợ query timeout hoặc cơ chế hủy query, các phương thức tương ứng có thể ném `SQLException` hoặc không đạt hành vi mong muốn; phải kiểm thử với DB cụ thể.
+If the driver does not support query timeout or query cancellation, the corresponding methods may throw `SQLException` or fail to achieve the expected behavior; you must test against the specific DB.
 
-## 6. DriverManager.setLoginTimeout khác DataSource.setLoginTimeout
+## 6. DriverManager.setLoginTimeout vs DataSource.setLoginTimeout
 
-JDBC có một API khác dễ gây nhầm:
+JDBC has another API that is easy to confuse:
 
 ```java
 java.sql.DriverManager.setLoginTimeout(5);
 ```
 
-`DriverManager` là lớp quản lý thiết lập kết nối qua `DriverManager.getConnection(...)`; timeout của nó là cấu hình **toàn cục tĩnh** trên `DriverManager`. Trong khi đó:
+`DriverManager` is the class that manages connection establishment via `DriverManager.getConnection(...)`; its timeout is a **static global** setting on `DriverManager`. Meanwhile:
 
 ```java
 dataSource.setLoginTimeout(5);
 ```
 
-là yêu cầu cấu hình cho **đối tượng DataSource cụ thể**.
+is a configuration request for a **specific DataSource object**.
 
-| Tiêu chí | `DataSource.setLoginTimeout(...)` | `DriverManager.setLoginTimeout(...)` |
+| Criterion | `DataSource.setLoginTimeout(...)` | `DriverManager.setLoginTimeout(...)` |
 |---|---|---|
-| Đối tượng cấu hình | Một DataSource (và cơ chế triển khai phía sau) | `DriverManager` ở phạm vi lớp tĩnh |
-| Cách lấy connection tương ứng | `dataSource.getConnection()` | `DriverManager.getConnection(url, ...)` |
-| Phạm vi thường cần cân nhắc | Driver/pool/ứng dụng sở hữu DataSource đó | Những phần code dùng DriverManager trong cùng tiến trình |
-| Đơn vị | Giây | Giây |
-| Tính độc lập | Không giả định được gán tự động sang DriverManager | Không giả định cấu hình tác động tới mọi DataSource |
-| Thực hành nên chọn | Ưu tiên khi ứng dụng quản lý DB qua DataSource | Dùng khi code thật sự lấy kết nối qua DriverManager |
+| Configuration target | A DataSource (and the underlying implementation) | `DriverManager` at static class scope |
+| Corresponding connection call | `dataSource.getConnection()` | `DriverManager.getConnection(url, ...)` |
+| Scope usually affected | The driver/pool/application owning that DataSource | Code using `DriverManager` in the same process |
+| Unit | Seconds | Seconds |
+| Independence | Do not assume it propagates automatically to DriverManager | Do not assume it affects every DataSource |
+| Preferred practice | Preferred when the application manages DB via DataSource | Use when code genuinely acquires connections via DriverManager |
 
-**Không nên gọi `DriverManager.setLoginTimeout(5)` rồi kết luận rằng DataSource do connection pool tạo sẽ tuân thủ 5 giây.** Pool có thể dùng driver/cơ chế riêng và có thời hạn chờ mượn kết nối độc lập.
+**Do not call `DriverManager.setLoginTimeout(5)` and conclude that a DataSource created by a connection pool will obey 5 seconds.** A pool can use its own driver/mechanism and have an independent connection borrow timeout.
 
-Trong hệ thống nhiều DataSource (ví dụ DB nghiệp vụ và DB báo cáo), hai đối tượng có thể cần timeout khác nhau. Cấu hình trên từng DataSource hoặc cấu hình do từng pool quản lý phù hợp hơn việc thay một biến tĩnh ở `DriverManager` cho toàn ứng dụng.
+In a system with multiple DataSources (e.g., an operational DB and a reporting DB), the two objects may need different timeouts. Configuring each DataSource or letting each pool manage its configuration is more appropriate than changing a static variable on `DriverManager` for the entire application.
 
-## 7. Login timeout, connect timeout và network timeout phối hợp ra sao?
+## 7. How do login timeout, connect timeout, and network timeout work together?
 
-### 7.1. Timeout của JDBC driver là lớp cấu hình độc lập
+### 7.1. JDBC driver timeouts are an independent configuration layer
 
-Ngoài API chuẩn, nhiều JDBC driver cung cấp thuộc tính liên quan:
+Beyond the standard API, many JDBC drivers provide related properties:
 
-- **Connect timeout** cho một bước hoặc toàn bộ thiết lập kết nối mạng tới server, theo định nghĩa của driver.
-- **Socket/read timeout** giới hạn thời gian chờ dữ liệu từ server trên một kết nối đang sử dụng.
-- **SSL/TLS handshake timeout**, DNS, cơ chế failover hoặc danh sách nhiều host, khi driver hỗ trợ.
-- **Login/authentication timeout** do chính driver hoặc DataSource implementation định nghĩa.
+- **Connect timeout** for a single step or the entire network connection setup to the server, as defined by the driver.
+- **Socket/read timeout** limiting how long to wait for data from the server on an active connection.
+- **SSL/TLS handshake timeout**, DNS, failover mechanisms, or multi-host lists, when supported by the driver.
+- **Login/authentication timeout** defined by the driver or DataSource implementation itself.
 
-Tên thuộc tính, đơn vị, mặc định và mức hỗ trợ **khác nhau giữa driver và phiên bản**. Không truyền bừa số `5000` cho một thuộc tính chưa xác định là giây hay mili giây. Nếu hệ thống dùng nhiều host hoặc failover, một thời hạn có thể được áp dụng theo từng nỗ lực kết nối thay vì toàn bộ chuỗi, tùy driver.
+Property names, units, defaults, and support levels **vary across drivers and versions**. Never blindly pass `5000` to a property without verifying whether it expects seconds or milliseconds. If the system uses multiple hosts or failover, a timeout may apply per connection attempt rather than to the whole sequence, depending on the driver.
 
-Hãy lập bảng cấu hình riêng cho từng tổ hợp:
+Maintain a dedicated configuration table for each combination:
 
-| Thông tin cần ghi nhận | Ví dụ cách ghi |
+| Information to record | Example entry |
 |---|---|
-| Loại DataSource | Simple DataSource do driver cung cấp hay wrapper connection pool |
-| Tên thuộc tính | Tên chính xác từ tài liệu driver/pool |
-| Đơn vị | Giây, mili giây hoặc loại khác |
-| Giai đoạn áp dụng | Mượn pool, DNS/TCP/TLS, authentication, đọc socket |
-| Hành vi khi hết hạn | Kiểu exception, có hủy attempt không, có loại connection khỏi pool không |
-| Khả năng thay đổi sau khởi tạo | Có tác dụng ngay, cần khởi động lại pool hay không |
+| DataSource type | Driver-provided simple DataSource or connection pool wrapper |
+| Property name | Exact name from driver/pool documentation |
+| Unit | Seconds, milliseconds, or other |
+| Stage applied | Pool borrow, DNS/TCP/TLS, authentication, socket read |
+| Behavior on expiration | Exception type, whether attempt is aborted, whether connection is evicted from pool |
+| Modifiability after startup | Takes effect immediately, requires pool restart, or unsupported |
 
-Không nên cố đặt mọi timeout bằng nhau một cách máy móc; cấu hình phụ thuộc thứ tự xử lý, nguồn kết nối, khả năng fallback và deadline của nghiệp vụ.
+Do not mechanically set all timeouts to the same value; configuration depends on processing order, connection source, fallback capability, and business deadlines.
 
-### 7.2. Connection.setNetworkTimeout là API khác
+### 7.2. Connection.setNetworkTimeout is a different API
 
-JDBC 4.1 có:
+JDBC 4.1 provides:
 
 ```java
 connection.setNetworkTimeout(executor, 4_000);
 ```
 
-Phương thức này dùng **mili giây** và áp dụng cho các thao tác mạng trên **Connection đã tồn tại**, theo hỗ trợ của driver. Nó **không** cấu hình việc lấy Connection ban đầu qua `DataSource.getConnection()`. Khi một thao tác mạng vượt thời hạn, driver có thể đánh dấu connection không còn dùng được, nên tầng quản lý cần xử lý kết nối và transaction tương ứng.
+This method uses **milliseconds** and applies to network operations on an **already-existing Connection**, depending on driver support. It **does not** configure the initial acquisition of a Connection via `DataSource.getConnection()`. When a network operation exceeds the timeout, the driver may mark the connection unusable, so the management layer must handle the connection and transaction accordingly.
 
-Ví dụ chỉ minh họa kiểu đối số:
+Example illustrating argument types only:
 
 ```java
 import java.sql.Connection;
@@ -393,78 +393,78 @@ static void applyNetworkTimeout(
         Connection connection,
         Executor executor
 ) throws SQLException {
-    connection.setNetworkTimeout(executor, 4_000); // 4 giây
+    connection.setNetworkTimeout(executor, 4_000); // 4 seconds
 }
 ```
 
-Executor cần được quản lý bởi ứng dụng/pool; không tạo một thread pool mới cho **mỗi query** rồi bỏ quên. Một số driver không hỗ trợ `setNetworkTimeout` và có thể ném `SQLFeatureNotSupportedException`. Nếu Connection được pool quản lý, việc tự thay network timeout có thể ảnh hưởng tới các lần mượn sau hoặc va chạm cấu hình pool; cần tuân theo chính sách pool và khôi phục trạng thái nếu phù hợp.
+The Executor must be managed by the application/pool; do not create a new thread pool for **every query** and forget about it. Some drivers do not support `setNetworkTimeout` and may throw `SQLFeatureNotSupportedException`. If the Connection is managed by a pool, modifying network timeout yourself may affect subsequent borrows or clash with pool settings; follow the pool's policy and restore state when appropriate.
 
-### 7.3. Statement.cancel không phải login timeout
+### 7.3. Statement.cancel is not login timeout
 
-`Statement.cancel()` yêu cầu driver cố hủy việc thực thi một statement đang chạy; `setQueryTimeout(int)` có thể kích hoạt cơ chế hủy khi quá thời gian. Đây là cơ chế **sau khi đã có connection**, không dùng để giải quyết một lời gọi `getConnection()` đang chờ lấy kết nối.
+`Statement.cancel()` asks the driver to attempt canceling execution of a running statement; `setQueryTimeout(int)` can trigger cancellation when time expires. This is a mechanism **after a connection is already obtained**, not for resolving a `getConnection()` call waiting for a connection.
 
-Tương tự, hủy `Future` ở Java hoặc ngắt thread chờ không bảo đảm driver luôn hủy được tác vụ I/O hoặc hoàn tác tác động SQL đã thực hiện. Trong hệ thống nghiêm ngặt, cần kiểm thử cơ chế cancellation của driver và có chính sách dọn dẹp tài nguyên khi deadline tổng thể hết.
+Similarly, canceling a `Future` in Java or interrupting the waiting thread does not guarantee that the driver can always cancel the I/O operation or undo SQL effects already performed. In strict systems, test the driver's cancellation mechanism and have a resource-cleanup policy when the overall deadline expires.
 
-## 8. Chọn mức login timeout theo mục tiêu vận hành
+## 8. Choosing login timeout levels based on operational goals
 
-### 8.1. Bắt đầu từ ngân sách thời gian của request
+### 8.1. Start from the request's time budget
 
-Giả sử dịch vụ có thời hạn xử lý tổng thể **8 giây** cho một request. Các con số dưới đây chỉ là **ví dụ lập ngân sách**, không phải giá trị chuẩn cho mọi ứng dụng:
+Suppose a service has an overall processing deadline of **8 seconds** for a request. The numbers below are **budgeting examples only**, not standard values for every application:
 
-| Giai đoạn | Ngân sách dự kiến | Cơ chế quản lý |
+| Stage | Planned budget | Management mechanism |
 |---|---:|---|
-| Chờ mượn connection từ pool | 0,5 giây | Cấu hình timeout mượn connection của pool |
-| Thiết lập kết nối vật lý khi cần | 3 giây | DataSource login timeout + driver connect timeout được kiểm thử |
-| Thực thi query chính | 3 giây | `Statement.setQueryTimeout(3)` và hạn chế truy vấn |
-| Mapping/đọc kết quả, logic nghiệp vụ | 1 giây | Deadline của ứng dụng, kiểm soát kích thước dữ liệu |
-| Phần dự phòng, dọn dẹp, overhead | 0,5 giây | Deadline tổng và monitoring |
+| Waiting to borrow a connection from the pool | 0.5 seconds | Pool's connection borrow timeout setting |
+| Establishing a physical connection when needed | 3 seconds | Tested DataSource login timeout + driver connect timeout |
+| Executing main query | 3 seconds | `Statement.setQueryTimeout(3)` and query constraints |
+| Mapping/reading results, business logic | 1 second | Application deadline, data size control |
+| Buffer, cleanup, overhead | 0.5 seconds | Overall deadline and monitoring |
 
-**Không cộng các cột như thể mọi giai đoạn luôn độc lập và xảy ra liên tiếp.** Thời gian mượn pool có thể bao gồm bước mở connection vật lý; query timeout có thể không bao trùm toàn bộ thời gian đọc kết quả; một request có thể chạy nhiều câu SQL. Ngân sách trên là công cụ giúp đặt giới hạn, phải xác nhận bằng trace thực tế.
+**Do not add the columns as if every stage were always independent and sequential.** Pool borrow time can include opening a physical connection; query timeout may not cover the entire result-reading duration; a request may execute multiple SQL statements. The budget above is a tool for setting bounds and must be validated with real traces.
 
-Nếu deadline HTTP chỉ còn 1 giây, một connection attempt được phép chờ 5 giây là không hợp lý đối với request đó; cần cơ chế truyền deadline tới các lớp hoặc timeout ngắn hơn để không tiếp tục công việc đã quá hạn.
+If an HTTP deadline has only 1 second remaining, allowing a connection attempt to wait 5 seconds makes no sense for that request; you need a mechanism to propagate deadlines to lower layers or use shorter timeouts so you do not continue work that has already timed out.
 
-### 8.2. Các câu hỏi để chọn thời hạn hợp lý
+### 8.2. Questions for choosing reasonable limits
 
-1. **Database là local hay qua mạng?** Latency, DNS, TLS và topology ảnh hưởng thời gian thiết lập connection bình thường.
-2. **Có connection pool không?** Nếu có, thời gian chờ pool là phần rất quan trọng; cấu hình login timeout đơn lẻ là chưa đủ.
-3. **Connection mới được tạo thường xuyên không?** Pool ổn định có thể chủ yếu trả connection cũ, trong khi tác vụ batch hoặc cold start cần tạo nhiều connection mới.
-4. **SLA/request deadline là bao nhiêu?** Timeout phải cho phép dừng và báo lỗi trước khi các tầng trên từ bỏ request.
-5. **Có failover nhiều host không?** Driver có thể thử lần lượt nhiều địa chỉ; tổng thời gian và số attempt cần giới hạn.
-6. **Khi hạ tầng chập chờn, retry thế nào?** Một timeout quá ngắn cộng retry dồn dập có thể làm DB đang yếu càng quá tải.
-7. **Lỗi login có làm mất an toàn dữ liệu không?** Nếu việc kết nối thất bại trước khi có transaction, rủi ro khác với việc mất mạng ngay khi commit một câu ghi.
+1. **Is the database local or remote over a network?** Latency, DNS, TLS, and topology affect normal connection setup time.
+2. **Is there a connection pool?** If so, pool wait time is critical; configuring login timeout alone is not enough.
+3. **Are new connections created frequently?** A steady pool may mostly return existing connections, whereas batch jobs or cold starts may need to create many new connections.
+4. **What is the SLA/request deadline?** Timeouts must allow failing and reporting errors before upper layers abandon the request.
+5. **Is there multi-host failover?** The driver may try multiple addresses sequentially; total time and attempt count must be bounded.
+6. **When infrastructure is flaky, how does retry work?** A too-short timeout combined with aggressive retries can overload an already struggling DB even more.
+7. **Does a login error threaten data safety?** Failing to connect before any transaction carries different risks from losing the network right while committing a write.
 
-### 8.3. Một số lựa chọn thường gặp
+### 8.3. Common choices by context
 
-| Bối cảnh | Hướng lựa chọn |
+| Context | Direction to choose |
 |---|---|
-| API người dùng cần phản hồi nhanh | Login timeout hữu hạn; pool borrow timeout ngắn và phù hợp request deadline |
-| Job batch dài chạy nền | Có thể chờ kết nối lâu hơn API tương tác, nhưng vẫn cần giới hạn và retry/backoff |
-| Nhiều database có SLA khác nhau | Cấu hình mỗi DataSource/pool riêng; không dùng một timeout toàn cục |
-| Database thường phải khởi động lạnh | Có thể tăng ngân sách khởi tạo ở startup, nhưng giới hạn request runtime vẫn cần cân nhắc |
-| Hệ thống có failover | Kết hợp driver connect timeout, tổng deadline và số host/attempt thay vì chỉ tăng login timeout |
-| DB dùng kết nối qua proxy | Kiểm tra login timeout ở cả client/pool/proxy; độ trễ có thể nằm ở tầng khác |
+| User-facing API needing fast response | Finite login timeout; short pool borrow timeout aligned with request deadline |
+| Long-running background batch job | Can wait longer for a connection than an interactive API, but still needs limits and retry/backoff |
+| Multiple databases with different SLAs | Configure each DataSource/pool separately; avoid one global timeout |
+| Database that frequently cold-starts | May allow a larger startup initialization budget, while keeping runtime request limits strict |
+| System with failover | Combine driver connect timeout, overall deadline, and host/attempt limits instead of merely raising login timeout |
+| DB connected through a proxy | Check login timeout across client/pool/proxy; latency may live at another layer |
 
-Không có giá trị “luôn đúng” như 3, 5 hoặc 30 giây cho mọi dự án. Số cụ thể phải được đo trong môi trường tương đương production và điều chỉnh dựa trên quan sát (latency phân vị, failure rate, số thread chờ, độ bão hòa pool).
+There is no "always right" value like 3, 5, or 30 seconds for every project. Specific numbers must be measured in a production-like environment and tuned based on observations (percentile latency, failure rate, waiting thread count, pool saturation).
 
-## 9. Xử lý lỗi khi getConnection bị timeout
+## 9. Handling errors when getConnection times out
 
-### 9.1. Các exception có thể gặp
+### 9.1. Exceptions you may encounter
 
-`DataSource.getConnection()` có thể ném `SQLException`. Tùy driver/pool, nguyên nhân có thể được biểu diễn thành:
+`DataSource.getConnection()` can throw `SQLException`. Depending on the driver/pool, the cause may be represented as:
 
-| Exception hoặc tín hiệu | Cách hiểu | Lưu ý |
+| Exception or signal | Interpretation | Notes |
 |---|---|---|
-| `SQLTimeoutException` | Một thao tác JDBC vượt thời hạn chờ theo cơ chế liên quan | Có thể xuất hiện ở kết nối hoặc câu lệnh, không chỉ login |
-| `SQLTransientConnectionException` | Driver báo lỗi kết nối có tính tạm thời | Chỉ là tín hiệu phân loại; **không đủ** để chứng minh mọi retry an toàn |
-| `SQLNonTransientConnectionException` | Lỗi kết nối không kỳ vọng hết chỉ nhờ thử lại tức thì | Có thể là cấu hình, môi trường hoặc lỗi không tạm thời |
-| `SQLFeatureNotSupportedException` | Tính năng JDBC không được hỗ trợ | Có thể gặp khi cấu hình login/network/query timeout |
-| `SQLException` khác | Thông điệp, `SQLState` và vendor code do driver cung cấp | Không giả định một subclass cố định cho mọi timeout |
+| `SQLTimeoutException` | A JDBC operation exceeded its timeout under the relevant mechanism | Can occur on connection or statement, not only login |
+| `SQLTransientConnectionException` | Driver reports a transient connection error | Only a classification signal; **not enough** to prove every retry is safe |
+| `SQLNonTransientConnectionException` | Connection error not expected to resolve just by immediate retry | May be configuration, environment, or non-transient failure |
+| `SQLFeatureNotSupportedException` | JDBC feature is not supported | May occur when configuring login/network/query timeout |
+| Other `SQLException` | Message, `SQLState`, and vendor code provided by the driver | Do not assume a single fixed subclass for all timeouts |
 
-Các mã `SQLState` thường được xem cùng với kiểu exception và bối cảnh. Class `08` liên quan lỗi kết nối, nhưng timeout từ pool, DB hoặc driver có thể dùng mã khác hoặc trả `null`. Không viết logic chỉ kiểm tra `SQLState.startsWith("08")` rồi kết luận chắc chắn lỗi login timeout.
+`SQLState` codes are usually inspected alongside the exception type and context. Class `08` relates to connection errors, though timeouts from a pool, DB, or driver may use different codes or return `null`. Do not write logic that only checks `SQLState.startsWith("08")` and concludes with certainty that it was a login timeout.
 
-### 9.2. Ghi log thời gian lấy connection thực tế
+### 9.2. Logging actual connection acquisition time
 
-Để chẩn đoán, nên đo thời gian `getConnection()` riêng với thời gian SQL:
+For diagnosis, measure `getConnection()` duration separately from SQL duration:
 
 ```java
 import javax.sql.DataSource;
@@ -487,15 +487,15 @@ public final class ConnectionTiming {
                     System.nanoTime() - startedNanos);
 
             System.out.println(
-                    "Đã lấy connection trong " + elapsedMillis + " ms");
+                    "Acquired connection in " + elapsedMillis + " ms");
 
-            // Đã có connection, có thể kiểm tra có kiểm soát tại đây.
+            // Connection obtained; controlled checks can run here.
         } catch (SQLException failure) {
             long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(
                     System.nanoTime() - startedNanos);
 
             System.err.printf(
-                    "getConnection thất bại sau %d ms,"
+                    "getConnection failed after %d ms,"
                     + " SQLState=%s, vendorCode=%d%n",
                     elapsedMillis,
                     failure.getSQLState(),
@@ -507,39 +507,39 @@ public final class ConnectionTiming {
 }
 ```
 
-Đây là code học tập; môi trường production nên dùng logger/metrics thay vì `System.out` hoặc `System.err`, đồng thời không log URL chứa credentials, password hay thông tin truy cập nhạy cảm.
+This is educational code; production environments should use a logger/metrics rather than `System.out` or `System.err`, and must not log URLs containing credentials, passwords, or sensitive access information.
 
-**`System.nanoTime()`** phù hợp để đo khoảng thời gian đã trôi qua; không dùng `System.currentTimeMillis()` cho phép đo latency có độ tin cậy cao vì đồng hồ hệ thống có thể bị điều chỉnh.
+**`System.nanoTime()`** is appropriate for measuring elapsed intervals; do not use `System.currentTimeMillis()` for reliable latency measurement because the system wall clock can be adjusted.
 
-Nếu việc lấy connection mất 7 giây dù login timeout được báo là 5 giây, điều cần làm là **xác định giai đoạn nào đang chờ** (pool, DNS, network, retry driver, xác thực), không mặc định `DataSource.setLoginTimeout` bị Java bỏ qua trong mọi tình huống.
+If acquiring a connection takes 7 seconds even though login timeout is reported as 5 seconds, what you need to do is **identify which stage is waiting** (pool, DNS, network, driver retries, authentication), rather than assuming Java ignores `DataSource.setLoginTimeout` in all cases.
 
-### 9.3. Có nên retry khi timeout?
+### 9.3. Should you retry on timeout?
 
-Không nên retry trong một vòng lặp vô hạn:
+Do not retry in an infinite loop:
 
 ```java
-// Không nên: retry ngay liên tục gây áp lực lên DB/pool.
+// Avoid: immediate continuous retries put pressure on the DB/pool.
 while (true) {
     try {
         return dataSource.getConnection();
     } catch (SQLException ignored) {
-        // Tệ: nuốt mọi nguyên nhân.
+        // Bad: swallows every root cause.
     }
 }
 ```
 
-Nếu lỗi xảy ra **trước khi có connection và trước khi thực thi bất kỳ SQL nào**, có thể thử lấy lại connection sau một khoảng backoff, với số lần thử giới hạn và deadline tổng. Nhưng nếu một lớp service bắt đầu một transaction trước đó, hoặc lỗi xảy ra ở bước ghi/commit, cần kiểm tra trạng thái nghiệp vụ trước khi thực hiện lại toàn bộ công việc.
+If the failure occurs **before obtaining a connection and before executing any SQL**, you may retry acquiring a connection after a backoff, with a bounded number of attempts and an overall deadline. However, if a service layer had already started a transaction earlier, or the error happened during a write/commit step, you must verify business state before retrying the entire operation.
 
-Đối với mất kết nối ở thời điểm `COMMIT`, kết quả transaction có thể chưa rõ: retry thao tác tạo đơn hàng hoặc chuyển tiền mà không có idempotency có thể ghi trùng. Đừng đưa ra quyết định retry chỉ từ lớp exception là `SQLTransientException`.
+For connection loss at `COMMIT` time, the transaction outcome may be uncertain: retrying an order creation or funds transfer without idempotency can write duplicates. Do not base retry decisions solely on the exception class being `SQLTransientException`.
 
-## 10. Khi DataSource nằm trong một transaction
+## 10. When DataSource is used inside a transaction
 
-### 10.1. Login timeout chỉ có ý nghĩa khi cần lấy connection
+### 10.1. Login timeout only matters when acquiring a connection
 
-Một transaction JDBC tường minh thường có dạng:
+An explicit JDBC transaction typically looks like:
 
 ```text
-getConnection()  <-- login/borrow/connect timeout có thể phát sinh tại đây
+getConnection()  <-- login/borrow/connect timeout may happen here
       |
 setAutoCommit(false)
       |
@@ -552,104 +552,104 @@ commit()/rollback()
 close()
 ```
 
-Sau khi đã có `Connection`, `DataSource.setLoginTimeout` không phải “đồng hồ tổng” cho các `UPDATE` hoặc `COMMIT` trên connection đó. Để kiểm soát các bước tiếp theo, cần các cơ chế timeout khác, deadline ứng dụng và chính sách transaction phù hợp.
+Once a `Connection` is acquired, `DataSource.setLoginTimeout` is not a "master clock" for `UPDATE` or `COMMIT` calls on that connection. Controlling subsequent steps requires other timeout mechanisms, application deadlines, and appropriate transaction policies.
 
-### 10.2. Không giữ connection trong lúc chờ công việc ngoài DB
+### 10.2. Do not hold a connection while waiting on non-DB work
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
-    // Thời gian chờ HTTP chậm không bị giới hạn bởi login timeout.
+    // Slow HTTP wait is not bounded by login timeout.
     String remotePayload = callSlowRemoteService();
-    // Sau đó mới chạy SQL.
+    // Only then run SQL.
 }
 ```
 
-Đây là đoạn minh họa; `callSlowRemoteService()` do ứng dụng tự định nghĩa. Nếu không cần transaction đang mở để đọc dịch vụ khác, nên gọi và xác thực dữ liệu bên ngoài trước khi lấy connection. Việc giữ connection nhàn rỗi trong lúc chờ mạng bên ngoài làm tăng nguy cơ pool cạn, từ đó nhiều request khác lại bị block ở `getConnection()`.
+This is an illustration; `callSlowRemoteService()` is application-defined. Unless an open transaction is required while reading another service, call and validate external data before acquiring a connection. Holding an idle connection while waiting on external networks increases the risk of pool exhaustion, which in turn causes other requests to block at `getConnection()`.
 
-Khi thao tác DB nhiều bước phải nguyên tử, tầng điều phối transaction nên truyền **cùng một Connection** vào các repository; repository không tự mở kết nối mới hoặc thay timeout login trong mỗi bước.
+When multi-step DB operations must be atomic, the transaction orchestration layer should pass the **same Connection** into repositories; repositories should not open new connections on their own or change login timeout on each step.
 
-## 11. Lỗi cấu hình thường gặp
+## 11. Common configuration mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi `setLoginTimeout(5000)` là 5 giây | Thực tế là **5000 giây** theo đơn vị API | Truyền `5` khi muốn 5 giây |
-| Coi `setLoginTimeout(0)` luôn là “vô hạn” | Bỏ qua khả năng timeout mặc định của hệ thống | Hiểu giá trị 0 theo hợp đồng; chọn số dương khi cần giới hạn |
-| Cấu hình `DriverManager.setLoginTimeout` nhưng ứng dụng dùng pool DataSource | Có thể không tác động tới DataSource | Cấu hình đúng DataSource và pool |
-| Chỉ cấu hình login timeout, bỏ qua pool wait | Hết connection có thể khiến request chờ lâu | Đặt timeout mượn kết nối riêng theo API của pool |
-| Chỉ cấu hình query timeout để tránh treo khi lấy connection | `setQueryTimeout` chưa có hiệu lực trước khi tạo statement | Giới hạn bước lấy kết nối riêng |
-| Coi `getLoginTimeout() == 5` là đảm bảo stop ở đúng 5 giây | Driver/pool/network có hành vi khác | Đo thời gian thực và thử lỗi mạng |
-| Gọi `setLoginTimeout` ở mỗi request | Cấu hình chia sẻ có thể bị thay đổi đồng thời | Cấu hình một lần trước khi sử dụng |
-| Nuốt `SQLFeatureNotSupportedException` | Cơ chế timeout có thể chưa được cấu hình | Fail-fast hoặc cấu hình thay thế có kiểm chứng |
-| Quên đóng Connection khi thử kết nối | Rò rỉ connection, pool dễ cạn | Dùng `try-with-resources` |
-| Không đóng connection sau timeout ở query | Giữ connection ở trạng thái lỗi hoặc chiếm pool | Đóng/dọn theo hợp đồng driver và transaction |
-| Đọc nhầm đơn vị của driver connect timeout | Ngắn/quá dài ngoài dự kiến | Ghi rõ tên thuộc tính và đơn vị của từng driver |
-| Retry mọi SQLException liên tục | Tăng tải, làm trầm trọng outage | Phân loại lỗi, giới hạn retry và backoff |
-| Dùng timeout như cơ chế phân quyền | Không giải quyết lỗi credentials/quyền | Kiểm soát bí mật và quyền DB độc lập |
-| Kéo dài timeout để “giấu” query chậm | Query chậm và cạn tài nguyên vẫn còn | Phân tích SQL, index, pool, concurrency và trace |
+| Treating `setLoginTimeout(5000)` as 5 seconds | Actually **5000 seconds** per the API unit | Pass `5` when you want 5 seconds |
+| Treating `setLoginTimeout(0)` as always "infinite" | Overlooks potential system default timeouts | Understand `0` per the contract; pick a positive number when a limit is needed |
+| Configuring `DriverManager.setLoginTimeout` while using a pooled DataSource | May have no effect on the DataSource | Configure the actual DataSource and pool |
+| Only configuring login timeout, ignoring pool wait | Pool exhaustion can make requests wait a long time | Set a separate connection borrow timeout via the pool's API |
+| Only configuring query timeout to prevent hanging on connection acquisition | `setQueryTimeout` has no effect before a statement is created | Limit the connection acquisition step separately |
+| Treating `getLoginTimeout() == 5` as a guarantee of stopping at exactly 5 seconds | Driver/pool/network behave differently | Measure actual times and test network failures |
+| Calling `setLoginTimeout` on every request | Shared configuration can be mutated concurrently | Configure once before use |
+| Swallowing `SQLFeatureNotSupportedException` | Timeout mechanism may remain unconfigured | Fail-fast or use a verified alternative configuration |
+| Forgetting to close Connection when testing connectivity | Connection leak, easy pool exhaustion | Use `try-with-resources` |
+| Failing to close connection after query timeout | Leaves connection in a bad state or occupies the pool | Close/clean up per driver and transaction contracts |
+| Misreading driver connect timeout units | Unexpectedly short/long waits | Document each driver's exact property name and unit |
+| Retrying every SQLException continuously | Increases load, worsens outages | Classify errors, limit retries, and apply backoff |
+| Using timeout as an authorization mechanism | Does not solve credential/permission errors | Manage secrets and DB permissions independently |
+| Increasing timeouts to "hide" slow queries | Slow queries and resource exhaustion remain | Analyze SQL, indexes, pool, concurrency, and traces |
 
-Đặc biệt, một con số login timeout lớn hơn có thể khiến hệ thống giữ request thread lâu hơn chứ không khắc phục nguyên nhân DB quá tải. Cần xem lại giới hạn pool, số lượng request đồng thời, query chậm, cấu hình mạng và tình trạng server.
+In particular, a larger login timeout value can keep request threads held longer without solving the underlying DB overload. Review pool limits, concurrency, slow queries, network settings, and server health.
 
-## 12. Kiểm thử login timeout trên DataSource thực tế
+## 12. Testing login timeout against a real DataSource
 
-Không nên coi một bài unit test chỉ kiểm tra setter/getter là đủ. Cần **kiểm thử tích hợp** với loại DataSource, driver, connection pool và database tương ứng môi trường triển khai.
+A unit test checking only the setter/getter is not enough. You need **integration tests** with the exact DataSource type, driver, connection pool, and database matching your deployment environment.
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test matrix
 
-| Tình huống | Cách tạo điều kiện có kiểm soát | Điều quan sát |
+| Scenario | Controlled setup | What to observe |
 |---|---|---|
-| Cấu hình hợp lệ | `setLoginTimeout(5)` và `getLoginTimeout()` | Giá trị được báo, exception nếu không hỗ trợ |
-| Đường kết nối bình thường | DB sẵn sàng, cấu hình chuẩn | `getConnection()` nhanh hơn ngưỡng vận hành dự kiến |
-| Database không lắng nghe ở địa chỉ đích | Môi trường thử nghiệm với port không có service | Loại lỗi và thời gian; có thể từ chối ngay thay vì chờ đủ timeout |
-| Kết nối bị treo khi thiết lập mạng | Mô phỏng packet drop/firewall theo hạ tầng thử nghiệm | Giới hạn thực tế của login/connect timeout |
-| Xác thực thất bại | Credentials sai trong DB thử nghiệm | Lỗi quyền/xác thực; không coi là login timeout đơn thuần |
-| Pool cạn | Mượn hết connection trong môi trường test, yêu cầu thêm | Pool borrow timeout, không quy hết vào login timeout |
-| Kết nối sẵn trong pool | Pool có idle connection hợp lệ | Thời gian mượn rất ngắn, không cần login mới |
-| Pool mở connection vật lý mới | Tăng tải đến lúc pool tạo thêm connection | Tương tác pool timeout và driver connect/login timeout |
-| DB chậm trong query | `SELECT` có độ trễ kiểm soát | Query timeout khác login timeout |
-| `ResultSet` đọc lâu | Trả dữ liệu lớn hoặc mạng chậm | Cần đánh giá socket/network/deadline, không chỉ login timeout |
-| Cấu hình sau khi pool khởi động | Thử trong môi trường riêng | Setter có tác dụng, bị từ chối hoặc không ảnh hưởng tới connection cũ |
-| Driver không hỗ trợ setter | Dùng test double hoặc implementation phù hợp | Khởi tạo thất bại rõ ràng hoặc fallback có kiểm chứng |
-| Startup nhiều DataSource | Cấu hình khác nhau cho DB A và DB B | Mỗi DataSource nhận timeout dự kiến; không tác động chéo |
-| Mất kết nối quanh commit | Fault injection vào transaction thử nghiệm | Không retry ghi mù; có khả năng đối soát |
+| Valid configuration | `setLoginTimeout(5)` and `getLoginTimeout()` | Reported value, exception if unsupported |
+| Normal connection path | DB ready, standard configuration | `getConnection()` faster than expected operational threshold |
+| Database not listening at target address | Test environment with a port having no service | Error type and timing; may refuse immediately rather than waiting full timeout |
+| Connection hangs during network setup | Simulate packet drop/firewall in test infrastructure | Actual enforcement limit of login/connect timeout |
+| Authentication failure | Wrong credentials in test DB | Auth/permission error; do not treat merely as login timeout |
+| Pool exhausted | Borrow all connections in test env, request one more | Pool borrow timeout, do not attribute everything to login timeout |
+| Connection available in pool | Pool has valid idle connection | Borrow time is very short, no new login needed |
+| Pool opens a new physical connection | Increase load until pool creates another connection | Interaction between pool timeout and driver connect/login timeout |
+| Slow DB query | `SELECT` with controlled delay | Query timeout differs from login timeout |
+| Slow `ResultSet` read | Return large data or slow network | Evaluate socket/network/deadline, not just login timeout |
+| Configure after pool startup | Test in isolated environment | Whether setter takes effect, is rejected, or does not affect old connections |
+| Driver does not support setter | Use test double or appropriate implementation | Clear startup failure or verified fallback |
+| Startup with multiple DataSources | Different configurations for DB A and DB B | Each DataSource gets expected timeout; no cross-talk |
+| Connection loss around commit | Fault injection on test transaction | No blind write retries; reconciliation possible |
 
-**Không yêu cầu thời gian đo phải đúng 5,000 giây ± vài mili giây.** Scheduling, DNS, network, pool và driver khác nhau làm thời gian dao động; điều cần xác nhận là thời gian nằm trong giới hạn vận hành có chừa dung sai phù hợp và exception được phân loại/ghi nhận chính xác.
+**Do not require measured time to be 5.000 seconds ± a few milliseconds.** Scheduling, DNS, network, pool, and driver differences cause jitter; what must be verified is that duration stays within operational bounds with suitable tolerance and exceptions are classified/logged accurately.
 
-### 12.2. Unit test và integration test kiểm tra những gì?
+### 12.2. What do unit tests and integration tests check?
 
-- **Unit test:** xác nhận code truyền **số giây đúng**, cấu hình trước khi gọi repository, không nuốt exception từ setter, không log secrets và nhận biết khi `getLoginTimeout()` không khớp.
-- **Integration test:** xác nhận driver/pool thực hiện giới hạn chờ trong một tình huống kết nối chậm, pool cạn hoặc kết nối bị gián đoạn. Quan sát thời gian lấy connection, trạng thái pool, số thread chờ, loại `SQLException` và khả năng khôi phục sau đó.
-- **Load test:** đo khi số request đồng thời vượt khả năng cấp connection, bảo đảm không có retry storm và request timeout phù hợp.
+- **Unit tests:** verify code passes the **correct number of seconds**, configures before repositories are called, does not swallow setter exceptions, does not log secrets, and detects when `getLoginTimeout()` mismatches.
+- **Integration tests:** verify the driver/pool enforces wait bounds during slow connections, pool exhaustion, or interrupted connections. Observe connection acquisition time, pool state, waiting thread count, `SQLException` type, and subsequent recovery.
+- **Load tests:** measure when concurrent requests exceed connection capacity, ensuring no retry storms occur and request timeouts align.
 
-Không cố tình chặn mạng production để thử timeout. Dùng môi trường cô lập và công cụ fault injection được kiểm soát để không làm ảnh hưởng người dùng.
+Do not intentionally block production networks to test timeouts. Use isolated environments and controlled fault-injection tools so users are not affected.
 
-### 12.3. Ví dụ bài tập thực hành
+### 12.3. Hands-on exercise example
 
-Chuẩn bị một `DataSource` từ driver hoặc connection pool trong dự án:
+Prepare a `DataSource` from a driver or connection pool in your project:
 
-1. Gọi `JdbcDataSourceSetup.configureLoginTimeout(ds, 5)` ở bước startup và ghi nhận kết quả `getLoginTimeout()`.
-2. Viết một repository lấy kết nối qua `ds.getConnection()`, có `try-with-resources`, và một `PreparedStatement` dùng `setQueryTimeout(3)`.
-3. Đo riêng thời gian `getConnection()` và `executeQuery()` bằng `System.nanoTime()`; so sánh tình huống bình thường.
-4. Dùng môi trường DB thử nghiệm tạo tình huống kết nối bị từ chối ngay; quan sát tại sao lời gọi có thể thất bại **trước** 5 giây.
-5. Tạo tình huống mạng không phản hồi theo kịch bản an toàn; kiểm tra timeout thực tế và nhận diện giới hạn của setter.
-6. Nếu dùng pool, giữ hết connection và thử mượn thêm. Ghi nhận timeout của pool và phân biệt nó với login timeout.
-7. Thử một truy vấn chậm sau khi đã có connection: xác minh query timeout và login timeout **không phải cùng một cơ chế**.
-8. Kiểm tra lỗi khi driver không hỗ trợ một API timeout; xác định cách fail-fast hoặc phương án cấu hình driver được tài liệu hóa.
-9. Với một transaction thử nghiệm, quan sát việc rollback và đóng connection khi `SQLException` xảy ra; không giả định timeout ở giai đoạn commit đồng nghĩa rollback chắc chắn.
+1. Call `JdbcDataSourceSetup.configureLoginTimeout(ds, 5)` at startup and record `getLoginTimeout()`.
+2. Write a repository that acquires a connection via `ds.getConnection()`, using `try-with-resources`, and a `PreparedStatement` with `setQueryTimeout(3)`.
+3. Measure `getConnection()` and `executeQuery()` durations separately using `System.nanoTime()`; compare under normal conditions.
+4. Using a test DB environment, simulate an immediately refused connection; observe why the call can fail **before** 5 seconds.
+5. Create an unresponsive network scenario safely; check actual timeout and identify the setter's limits.
+6. If using a pool, hold all connections and try borrowing one more. Record the pool timeout and distinguish it from login timeout.
+7. Run a slow query after acquiring a connection: verify that query timeout and login timeout **are not the same mechanism**.
+8. Test the error when a driver does not support a timeout API; define fail-fast handling or a documented driver configuration alternative.
+9. In a test transaction, observe rollback and connection closing when `SQLException` occurs; do not assume a timeout during commit guarantees rollback.
 
-## 13. Checklist triển khai và kết luận
+## 13. Deployment checklist and conclusion
 
-Trước khi đưa cấu hình login timeout vào ứng dụng JDBC thật, hãy xác nhận:
+Before putting login timeout configuration into a real JDBC application, verify:
 
-- **Đúng API:** hệ thống dùng `DataSource` hay `DriverManager`? Với DataSource, cấu hình bằng `setLoginTimeout(int seconds)` tại đúng đối tượng có hiệu lực.
-- **Đúng đơn vị:** setter chuẩn dùng **giây**; không nhầm với mili giây của thuộc tính pool/driver hoặc `Connection.setNetworkTimeout(...)`.
-- **Đúng thời điểm:** cấu hình trước khi lấy connection và trước khi khởi động pool nếu implementation yêu cầu.
-- **Đúng phạm vi:** có timeout mượn pool, connect/socket timeout của driver, query timeout và deadline request riêng khi cần.
-- **Đúng khả năng hỗ trợ:** kiểm tra `SQLException`/`SQLFeatureNotSupportedException`, đọc `getLoginTimeout()`, sau đó kiểm thử tình huống thực.
-- **Đúng quản lý tài nguyên:** dùng `try-with-resources`, không giữ connection lâu hơn cần thiết, không bỏ sót rollback khi thao tác nhiều bước lỗi.
-- **Đúng chính sách lỗi:** phân biệt lỗi lấy connection trước SQL với lỗi mất kết nối sau khi đã gửi lệnh ghi hoặc lúc commit.
-- **Đúng khả năng quan sát:** đo latency, SQLState, vendor code, mức bão hòa pool và tình trạng retry; tuyệt đối không log credentials.
-- **Đúng yêu cầu nghiệp vụ:** timeout nên ngắn hơn ngân sách thời gian của request nhưng đủ cho hành vi kết nối bình thường của môi trường.
+- **Right API:** does the system use `DataSource` or `DriverManager`? For DataSource, configure via `setLoginTimeout(int seconds)` on the exact effective object.
+- **Right unit:** the standard setter uses **seconds**; do not confuse with milliseconds of pool/driver properties or `Connection.setNetworkTimeout(...)`.
+- **Right timing:** configure before acquiring connections and before starting the pool if the implementation requires it.
+- **Right scope:** set pool borrow timeout, driver connect/socket timeout, query timeout, and request deadline separately when needed.
+- **Right support checks:** check `SQLException`/`SQLFeatureNotSupportedException`, read `getLoginTimeout()`, then test real scenarios.
+- **Right resource management:** use `try-with-resources`, do not hold connections longer than needed, and do not skip rollback when multi-step operations fail.
+- **Right error policy:** distinguish pre-SQL connection acquisition failures from connection loss after sending writes or during commit.
+- **Right observability:** measure latency, SQLState, vendor code, pool saturation, and retry status; never log credentials.
+- **Right business fit:** timeouts should be shorter than the request time budget yet sufficient for normal connection behavior in the environment.
 
-**Ghi nhớ:** `DataSource.setLoginTimeout` là điểm bắt đầu chuẩn JDBC để giới hạn thời gian chờ **thiết lập kết nối**, nhưng không phải “công tắc timeout cho mọi thao tác database”. Cấu hình tốt luôn kết hợp đúng lớp timeout của **DataSource, connection pool, driver, statement và deadline ứng dụng**, sau đó xác nhận hành vi trên hệ thống triển khai thực tế.
+**Key takeaway:** `DataSource.setLoginTimeout` is the standard JDBC starting point to limit the wait time for **establishing a connection**, but it is not a "master timeout switch for all database operations". Good configuration always combines the right timeout layers across **DataSource, connection pool, driver, statement, and application deadline**, then verifies behavior in the actual deployment environment.

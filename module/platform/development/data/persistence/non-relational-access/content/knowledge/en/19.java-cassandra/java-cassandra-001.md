@@ -1,35 +1,35 @@
-# Khởi tạo CqlSession và cấu hình nút liên hệ với trung tâm dữ liệu
+# Initializing CqlSession and Configuring Contact Points and Datacenters
 
-Một dịch vụ Java triển khai trong trung tâm dữ liệu `dc1` cần đọc đơn hàng từ Apache Cassandra. Nhóm phát triển cấu hình một IP của node `dc2` làm điểm kết nối, bỏ qua `localDatacenter` rồi tạo một `CqlSession` mới mỗi lần có HTTP request. Trên máy cá nhân, ví dụ có thể chạy; trong cluster thật, ứng dụng có thể không khởi tạo được session, gặp độ trễ xuyên vùng, tăng số connection quá mức hoặc không đến được những địa chỉ node do Cassandra quảng bá.
+A Java service deployed in datacenter `dc1` needs to read orders from Apache Cassandra. The development team configures a single IP of a `dc2` node as the connection endpoint, omits `localDatacenter`, and creates a new `CqlSession` on every HTTP request. On a developer laptop, the example might run; in a real cluster, the application may fail to initialize the session, suffer cross-region latency, excessively spike connection counts, or fail to reach node addresses advertised by Cassandra.
 
-Để sử dụng Cassandra Java Driver an toàn, phải hiểu ba vấn đề **khác nhau nhưng liên quan**: **contact points** giúp driver *khám phá topology ban đầu*; **local datacenter** giúp driver *chọn node điều phối phù hợp*; và **CqlSession** là *đối tượng kết nối, metadata, routing và thực thi truy vấn sống lâu*, không phải một kết nối TCP được tạo cho mỗi lệnh.
+To use the Cassandra Java Driver safely, you must understand three **distinct yet related** concerns: **contact points** help the driver *discover the initial topology*; **local datacenter** helps the driver *select appropriate coordinator nodes*; and **CqlSession** is a *long-lived object for connections, metadata, routing, and query execution*, not a TCP connection created per command.
 
-Bài học thuộc chương **Java và Cassandra** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module khảo sát các mô hình document, key–value, wide-column và graph, thực hành Java với MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Bài này tập trung vào Cassandra Java Driver 4.x và các nguyên tắc cấu hình mà một ứng dụng thực tế phải kiểm chứng. Ví dụ dùng namespace `com.datastax.oss.driver.api` của driver 4.x; tọa độ thư viện, phiên bản và phương thức khởi tạo có thể phụ thuộc bản phân phối/phiên bản được dự án sử dụng.
+This lesson belongs to the **Java and Cassandra** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The module surveys document, key–value, wide-column, and graph models, practices Java with MongoDB, Redis, Cassandra, and Neo4j, and evaluates indexing, consistency, transactions, scaling, and error handling. This lesson focuses on Cassandra Java Driver 4.x and the configuration principles a production application must verify. Examples use the `com.datastax.oss.driver.api` namespace of driver 4.x; library coordinates, versions, and initialization methods may depend on the distribution/version used by the project.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vai trò của `CqlSession`, contact points, local datacenter, topology discovery, connection pools và token-aware routing.
-- Khởi tạo session bằng Java builder hoặc cấu hình `application.conf`, quản lý vòng đời trong Spring và không tạo session cho từng request.
-- Chọn contact points có thể truy cập từ nơi chạy ứng dụng và tên datacenter **đúng với topology của Cassandra**, bao gồm triển khai nhiều DC.
-- Cấu hình keyspace, xác thực và TLS, phân biệt yêu cầu bảo mật với lỗi discovery và query timeout.
-- Liên hệ local DC với replication factor, consistency level, dữ liệu được đọc và failover; tránh suy diễn rằng chỉ chọn contact point là đủ bảo đảm nhất quán.
-- Xây dựng checklist khởi tạo, observability và integration test cho các trường hợp sai DC, sai IP/port, advertised address không reachable, mất node, timeout và thay đổi topology.
+- Explain the roles of `CqlSession`, contact points, local datacenter, topology discovery, connection pools, and token-aware routing.
+- Initialize a session using the Java builder or `application.conf` configuration, manage its lifecycle in Spring, and avoid creating a session per request.
+- Choose contact points reachable from where the application runs and a datacenter name **matching Cassandra's topology**, including multi-DC deployments.
+- Configure keyspace, authentication, and TLS, distinguishing security requirements from discovery errors and query timeouts.
+- Relate local DC to replication factor, consistency level, data read, and failover; avoid inferring that merely picking a contact point is enough to guarantee consistency.
+- Build an initialization, observability, and integration testing checklist for wrong DC, wrong IP/port, unreachable advertised addresses, node loss, timeouts, and topology changes.
 
-## 1. Một CqlSession thực chất quản lý điều gì?
+## 1. What Does a CqlSession Actually Manage?
 
-`CqlSession` là API trung tâm của Cassandra Java Driver 4.x. Nó có nhiệm vụ phối hợp nhiều thành phần:
+`CqlSession` is the central API of Cassandra Java Driver 4.x. It coordinates multiple components:
 
 ```text
 Java application
   |
-  |  CqlSession (thường một instance lâu dài cho một cluster/config)
+  |  CqlSession (typically one long-lived instance per cluster/config)
   |
   +-- Configuration: contact points, local DC, auth, TLS, timeouts
-  +-- Control connection: khám phá nodes, topology, schema, metadata
-  +-- Load balancing / request routing: chọn coordinator phù hợp
-  +-- Pools and in-flight requests: tái dùng connections, quản lý tải
+  +-- Control connection: discover nodes, topology, schema, metadata
+  +-- Load balancing / request routing: select suitable coordinator
+  +-- Pools and in-flight requests: reuse connections, manage load
   +-- CQL execution: prepare, bind, execute, paging, async
-  +-- Metrics / events: theo dõi các lỗi và hoạt động
+  +-- Metrics / events: monitor errors and operations
   |
   v
 Cassandra cluster
@@ -37,14 +37,14 @@ Cassandra cluster
   +-- dc2: node D, E, F
 ```
 
-Một session **không tương đương** với một JDBC `Connection` hay một TCP socket. Nó có thể quản lý nhiều connection tới nhiều node, nhận metadata cluster, duy trì connection kiểm soát topology và phân tải truy vấn tùy chính sách driver.
+A session is **not equivalent** to a JDBC `Connection` or a single TCP socket. It can manage multiple connections to multiple nodes, receive cluster metadata, maintain a topology control connection, and distribute query load according to driver policies.
 
-**Nguyên tắc vòng đời:** tạo `CqlSession` có chi phí (discovery, handshake, authentication, schema, mở connections); nên **tái sử dụng** trong toàn bộ service hoặc trong một phạm vi cấu hình rõ ràng và đóng khi ứng dụng dừng. Driver thiết kế session để nhiều request/thread có thể gửi truy vấn đồng thời; không đồng nghĩa chia sẻ một statement có trạng thái mutable tùy ý giữa các thread.
+**Lifecycle principle:** creating a `CqlSession` is expensive (discovery, handshake, authentication, schema, opening connections); it should be **reused** across the entire service or within an explicit configuration scope and closed when the application shuts down. The driver designs the session so multiple requests/threads can send queries concurrently; this does not mean sharing a statement with arbitrary mutable state across threads.
 
-Một anti-pattern thường thấy:
+A common anti-pattern:
 
 ```java
-// SAI: mỗi lần xử lý HTTP request lại bootstrap cluster và tạo pool mới.
+// WRONG: bootstrapping the cluster and creating a new pool on every HTTP request.
 public String findStatus(String tenantId, java.util.UUID orderId) {
     try (var session = com.datastax.oss.driver.api.core.CqlSession
             .builder()
@@ -57,17 +57,17 @@ public String findStatus(String tenantId, java.util.UUID orderId) {
 }
 ```
 
-Mã minh họa anti-pattern và còn **không thực hiện truy vấn đơn hàng thật**. Nếu lặp trong mỗi request, session tạo lại nhiều lần sẽ làm tăng độ trễ, kết nối, metadata discovery và tài nguyên cho cả client lẫn cluster. Hướng đúng là tạo một session được quản lý vòng đời, chuẩn bị statement một lần và dùng lại.
+The code illustrates the anti-pattern and also **does not execute a real order query**. If repeated on every request, recreating the session increases latency, connections, metadata discovery, and resource usage for both client and cluster. The right approach is to create a lifecycle-managed session, prepare statements once, and reuse them.
 
-### CqlSession không tự tạo “giao dịch SQL”
+### CqlSession Does Not Automatically Create "SQL Transactions"
 
-Cassandra có mô hình phân tán và semantics riêng: `CqlSession.execute(...)` không mở một transaction quan hệ bao trùm mọi statement. Batch, conditional write/LWT, consistency level và idempotency phải được lựa chọn theo invariant. Đừng nhầm session lâu dài với một transaction lâu dài.
+Cassandra has a distributed model and its own semantics: `CqlSession.execute(...)` does not open a relational transaction spanning every statement. Batches, conditional writes/LWT, consistency levels, and idempotency must be chosen based on invariants. Do not confuse a long-lived session with a long-lived transaction.
 
-## 2. Contact points: điểm khởi đầu để khám phá, không phải danh sách cố định mọi coordinator
+## 2. Contact Points: Starting Points for Discovery, Not a Fixed List of All Coordinators
 
-**Contact point** là địa chỉ Cassandra node mà driver có thể kết nối khi khởi tạo và tìm hiểu cluster. Trong triển khai self-managed, đó thường là **host/IP + native protocol port** (mặc định thường `9042`, trừ khi deployment đổi port).
+A **contact point** is a Cassandra node address that the driver can connect to during initialization to learn about the cluster. In self-managed deployments, this is usually **host/IP + native protocol port** (commonly defaulting to `9042`, unless the deployment changes the port).
 
-Ví dụ:
+Example:
 
 ```text
 Cassandra cluster:
@@ -77,70 +77,70 @@ dc1                                    dc2
   10.1.0.12:9042  node B                10.2.0.12:9042  node E
   10.1.0.13:9042  node C                10.2.0.13:9042  node F
 
-App chạy gần dc1:
+App running near dc1:
   contact points = [10.1.0.11:9042, 10.1.0.12:9042]
   local datacenter = "dc1"
 ```
 
-Thông thường không cần khai báo **mọi node**. Chọn một vài contact point đáng tin và có thể truy cập để bootstrap; sau kết nối, driver khám phá các node còn lại qua metadata và duy trì thông tin topology. Điểm kết nối ban đầu **không có nghĩa** mọi truy vấn sau đó sẽ được gửi qua chính node đó.
+Normally you do not need to declare **every node**. Choose a few reliable and reachable contact points to bootstrap; after connecting, the driver discovers the remaining nodes through metadata and maintains topology information. The initial connection point **does not mean** all subsequent queries will be routed through that exact node.
 
-### Chọn contact points thế nào?
+### How to Choose Contact Points
 
-1. Ưu tiên vài node **có thể truy cập từ network của application**, thông thường thuộc local DC hoặc theo hướng dẫn của nhà cung cấp.
-2. Tránh chỉ dùng một IP dễ mất mà không có cơ chế DNS/discovery đáng tin.
-3. Không mặc định `localhost` trỏ tới Cassandra khi Java chạy trong Docker/Kubernetes: `localhost` là network namespace của chính process/container.
-4. Xác định đúng native CQL port; cổng inter-node gossip/management không thay thế port client CQL.
-5. Kiểm tra cả các node **được khám phá sau bootstrap**, không chỉ contact point ban đầu.
-6. Không dùng tên node/cụm dev cho production chỉ vì cú pháp URI giống nhau.
+1. Prefer a few nodes **reachable from the application's network**, typically belonging to the local DC or following the provider's guidance.
+2. Avoid relying on a single failure-prone IP without reliable DNS/discovery mechanisms.
+3. Do not assume `localhost` points to Cassandra when Java runs inside Docker/Kubernetes: `localhost` is the process/container's own network namespace.
+4. Specify the exact native CQL port; inter-node gossip/management ports do not substitute for the CQL client port.
+5. Verify the nodes **discovered after bootstrap**, not just the initial contact point.
+6. Do not use dev node/cluster names for production just because the URI syntax looks similar.
 
-### Bootstrap thành công nhưng query vẫn thất bại?
+### Bootstrap Succeeds, Yet Queries Still Fail?
 
-Có thể driver kết nối đến một seed qua NAT/load balancer, sau đó Cassandra trả metadata chứa **advertised client addresses** của các node mà application không thể truy cập. Khi đó control connection có thể hoạt động nhưng data connections đến các node được khám phá thất bại.
+The driver may connect to a seed through NAT/load balancer, after which Cassandra returns metadata containing **advertised client addresses** of nodes that the application cannot reach. In that case, the control connection may work while data connections to discovered nodes fail.
 
-Cần kiểm tra các địa chỉ mà driver **nhìn thấy** và cấu hình native transport/broadcast client address của Cassandra theo version/deployment. Trong Kubernetes, địa chỉ service, pod DNS, port và chính sách mạng phải phù hợp với cách driver khám phá topology. Một TCP check tới seed không đủ để chứng minh route từ ứng dụng tới toàn cluster.
+You must inspect the addresses the driver **sees** and configure Cassandra's native transport/broadcast client address according to the version/deployment. In Kubernetes, service addresses, pod DNS, ports, and network policies must align with how the driver discovers topology. A single TCP check to a seed is not enough to prove routing from the application to the whole cluster.
 
-**Không nên mặc định** che tất cả các node phía sau một load balancer TCP chung mà không xác minh driver vẫn có đúng nhận diện node/token, metadata và routing. Một proxy/managed service có thể cung cấp cách kết nối riêng; hãy theo tài liệu của hệ đó.
+**Do not assume** hiding all nodes behind a generic TCP load balancer works without verifying that the driver still obtains proper node/token identity, metadata, and routing. A proxy/managed service may provide its own connection mechanism; follow that system's documentation.
 
-## 3. Local datacenter là tên Cassandra DC, không phải vùng địa lý suy đoán
+## 3. Local Datacenter Is the Cassandra DC Name, Not a Guessed Geographic Region
 
-Cassandra phân node vào các datacenter logic, thường được cấu hình qua snitch và metadata cluster. Ví dụ `dc1`, `dc2`, `eu-west` là **tên do hệ thống Cassandra công bố**, không tự suy ra từ hostname, múi giờ, tên vùng cloud hay IP của ứng dụng.
+Cassandra assigns nodes to logical datacenters, typically configured via the snitch and cluster metadata. For example, `dc1`, `dc2`, `eu-west` are **names published by the Cassandra system**, not inferred from hostname, timezone, cloud region name, or application IP.
 
-Trong Java Driver 4.x, thuộc tính `localDatacenter` hoặc cấu hình tương ứng:
+In Java Driver 4.x, the `localDatacenter` property or equivalent configuration:
 
 ```text
 datastax-java-driver.basic.load-balancing-policy.local-datacenter
 ```
 
-là thông tin quan trọng để load-balancing policy phân biệt node local và remote. Với thiết lập contact points thủ công của driver 4.x, nên chỉ định **rõ ràng** local DC theo cluster thực tế; một số đường cấu hình yêu cầu giá trị này khi contact points được cung cấp rõ ràng.
+is critical information for the load-balancing policy to distinguish local and remote nodes. With driver 4.x manual contact points setup, you should specify the local DC **explicitly** matching the actual cluster; some configuration paths require this value when contact points are explicitly provided.
 
-### Sai local DC gây hậu quả gì?
+### What Are the Consequences of a Wrong Local DC?
 
-| Cấu hình | Nguy cơ |
+| Configuration | Risk |
 | --- | --- |
-| Đặt `localDatacenter="dc1"` trong khi Cassandra công bố `datacenter1` | Driver có thể không tìm được node local đủ điều kiện, bootstrap/request fail |
-| Đặt local DC trùng tên nhưng app thực ra triển khai ở xa | Độ trễ mạng, phí truyền dữ liệu và đường định tuyến có thể không đáp ứng SLO |
-| Chọn contact point ở `dc2` nhưng local DC là `dc1` | Có thể dùng seed để khám phá, nhưng cần kiểm tra node local có được phát hiện và reachable không; không nên lấy remote seed làm mặc định |
-| Tưởng local DC là `NetworkTopologyStrategy` replication DC duy nhất | Có thể đọc/ghi theo CL khác và nhận hành vi không như mong muốn; cần xem keyspace replication và query |
-| Dùng tên DC của cloud provider thay cho tên snitch thực tế | Không phù hợp metadata cluster, client có thể không gửi được request |
+| Setting `localDatacenter="dc1"` while Cassandra advertises `datacenter1` | The driver may find no eligible local nodes, causing bootstrap/requests to fail |
+| Setting a matching local DC name while the app is actually deployed far away | Network latency, data transfer costs, and routing paths may fail SLOs |
+| Picking a contact point in `dc2` while local DC is `dc1` | May use the seed for discovery, but must verify local nodes are discovered and reachable; do not use remote seeds as default |
+| Assuming local DC is the only `NetworkTopologyStrategy` replication DC | May read/write with a different CL and get unexpected behavior; must check keyspace replication and queries |
+| Using the cloud provider's region name instead of the actual snitch DC name | Mismatches cluster metadata; client may fail to send requests |
 
-**Local datacenter là khái niệm định tuyến của driver.** Nó không phải một tham số thay đổi replication factor, không tự tạo keyspace hoặc replica và không đảm bảo dữ liệu đã được nhân bản đủ. Phải kiểm tra thêm `NetworkTopologyStrategy`, consistency level và node placement.
+**Local datacenter is a driver routing concept.** It is not a parameter that changes the replication factor, creates keyspaces or replicas, or ensures data has been sufficiently replicated. You must also inspect `NetworkTopologyStrategy`, consistency level, and node placement.
 
-### Làm sao xác minh tên DC?
+### How to Verify the DC Name?
 
-Khi đã có đường quản trị/kiểm tra được cấp quyền, có thể hỏi cluster theo công cụ vận hành hoặc truy vấn metadata, ví dụ:
+When you have an authorized administrative/inspection path, you can query the cluster via operational tools or query metadata, for example:
 
 ```sql
 SELECT cluster_name, data_center, release_version
 FROM system.local;
 ```
 
-Kết quả trên `system.local` mô tả **node đang thực thi query**, không phải kết luận về mọi node trên cluster. Có thể xem topology từ metadata của driver hoặc công cụ quản trị cluster; không suy ra toàn bộ cluster chỉ từ một row local.
+The result from `system.local` describes **the node executing the query**, not a conclusion about every node in the cluster. You can inspect topology from driver metadata or cluster administration tools; do not infer the entire cluster from a single local row.
 
-**Không sửa tên DC trong ứng dụng chỉ để “cho kết nối được”** nếu cluster được cấu hình sai hoặc đặt nhầm node. Thay đổi topology và DC ở Cassandra là vấn đề vận hành dữ liệu, cần quy trình migration/replication phù hợp.
+**Do not change the DC name in the application just to "make it connect"** if the cluster is misconfigured or nodes are misplaced. Changing topology and DC in Cassandra is a data operations concern requiring proper migration/replication procedures.
 
-## 4. Khởi tạo CqlSession bằng Java builder
+## 4. Initializing CqlSession with the Java Builder
 
-Ví dụ Java Driver 4.x với hai contact points, local DC và keyspace **đã tồn tại**:
+A Java Driver 4.x example with two contact points, local DC, and an **already existing** keyspace:
 
 ```java
 import java.net.InetSocketAddress;
@@ -160,17 +160,17 @@ public final class CassandraSessionFactory {
 }
 ```
 
-Ở đây:
+Here:
 
-- `addContactPoint(...)` cung cấp một địa chỉ bootstrap. Nó không “chỉ định coordinator cho mọi query”.
-- `withLocalDatacenter("dc1")` cấu hình locality cho load balancing policy.
-- `withKeyspace(...)` xác định default keyspace dùng cho các câu CQL không ghi đầy đủ tên bảng; **keyspace phải tồn tại** trước khi session hoạt động đúng với thiết lập này.
-- `build()` có thể mất thời gian và throw exception nếu không discovery/auth/connect được. Không gọi nó liên tục trong request handler.
-- Driver tự quản lý các data connections và metadata sau bootstrap; không giữ array contact points làm danh sách node cố định để round-robin thủ công.
+- `addContactPoint(...)` provides a bootstrap address. It does not "designate a coordinator for every query".
+- `withLocalDatacenter("dc1")` configures locality for the load balancing policy.
+- `withKeyspace(...)` specifies the default keyspace used for CQL statements without a qualified table name; **the keyspace must exist** before the session works properly with this setting.
+- `build()` can take time and throw an exception if discovery/auth/connection fails. Do not call it repeatedly inside request handlers.
+- The driver manages data connections and metadata automatically after bootstrap; do not treat the contact points array as a fixed node list for manual round-robin.
 
-Lưu ý các IP và tên `orders_app` chỉ là ví dụ. Trong dự án, truyền các giá trị qua cấu hình deploy được kiểm soát, không hardcode địa chỉ nội bộ hoặc thông tin xác thực.
+Note that the IPs and the name `orders_app` are only examples. In a project, pass values through controlled deployment configuration; do not hardcode internal addresses or credentials.
 
-### Ví dụ chạy một lần rồi đóng session
+### Example Running Once and Closing the Session
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -196,15 +196,15 @@ public final class CassandraSmokeCheck {
 }
 ```
 
-Smoke check hữu ích cho môi trường thử, **không thay thế** kiểm thử truy vấn vào keyspace thực với quyền thật. Query `system.local` có thể chạy ở một coordinator được chọn; nó không đảm bảo các replica giữ dữ liệu nghiệp vụ đều khỏe.
+A smoke check is useful for test environments, **not a substitute** for testing queries against the real keyspace with real permissions. Querying `system.local` may run on a chosen coordinator; it does not guarantee that the replicas holding business data are healthy.
 
-### Có thể dùng addContactPoints?
+### Can You Use addContactPoints?
 
-Driver có cách nạp danh sách contact points bằng builder/config; dù dùng một hay nhiều lời gọi, phải chắc địa chỉ đã resolve đúng và local DC được khai báo phù hợp. Không tạo một session trên mỗi contact point với ý định “driver không làm được failover”; một session có thể khám phá và route đến nhiều node.
+The driver provides ways to load a list of contact points via builder/config; whether using one or multiple calls, ensure addresses resolve properly and the local DC is declared appropriately. Do not create one session per contact point under the assumption that "the driver cannot do failover"; a single session can discover and route to multiple nodes.
 
-## 5. Cấu hình trong application.conf và ưu tiên quản trị môi trường
+## 5. Configuration in application.conf and Environment Governance Priorities
 
-Với Java Driver 4.x, cấu hình HOCON dưới namespace `datastax-java-driver` có thể đặt contact points, local DC, request timeout và keyspace. Ví dụ file `application.conf` ở classpath:
+With Java Driver 4.x, HOCON configuration under the `datastax-java-driver` namespace can specify contact points, local DC, request timeout, and keyspace. Example `application.conf` on the classpath:
 
 ```hocon
 datastax-java-driver {
@@ -221,34 +221,34 @@ datastax-java-driver {
 }
 ```
 
-Khi ứng dụng dùng cấu hình mặc định mà không override bằng builder:
+When the application uses default configuration without overriding via the builder:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
 
 public final class ConfigDrivenSession {
     public static CqlSession open() {
-        // Driver đọc các nguồn cấu hình đã được cấu hình cho phiên bản đó.
+        // The driver reads configuration sources configured for that version.
         return CqlSession.builder().build();
     }
 }
 ```
 
-Trong ứng dụng thực, configuration loader có thể nhận dữ liệu từ `application.conf`, system properties, environment injection hoặc builder theo các cơ chế được driver/framework hỗ trợ. **Phải xác minh precedence** sau khi triển khai, không đoán rằng một giá trị trong HOCON luôn thắng một giá trị được đặt qua builder.
+In a real application, the configuration loader may read from `application.conf`, system properties, environment injection, or the builder according to mechanisms supported by the driver/framework. **You must verify precedence** after deployment; do not guess that a value in HOCON always beats a value set through the builder.
 
-Đặc biệt:
+Specifically:
 
-- Không khai báo cùng một option ở nhiều nguồn mà không biết nguồn nào có hiệu lực.
-- Không chép username/password hoặc private key vào Git; dùng secret manager/biến môi trường có quyền truy cập.
-- Không tự gán local DC giống nhau cho dev/staging/prod nếu cluster khác đặt tên.
-- Validate contact points/port/DC/keyspace bắt buộc trước khi bắt đầu nhận request.
-- Nếu dùng Spring Boot tự động cấu hình Cassandra, nên dùng **một tuyến cấu hình nhất quán**; tránh vừa để Boot tạo session vừa tạo thủ công một session khác không được quản lý.
+- Do not declare the same option in multiple sources without knowing which source takes effect.
+- Do not commit usernames/passwords or private keys into Git; use a secret manager or environment variables with proper access control.
+- Do not assign the same local DC to dev/staging/prod if different clusters use different names.
+- Validate required contact points/port/DC/keyspace before starting to serve requests.
+- If using Spring Boot Cassandra auto-configuration, use **one consistent configuration path**; avoid letting Boot create a session while manually creating another unmanaged session.
 
-### Driver config khác server config
+### Driver Config Differs from Server Config
 
-`basic.load-balancing-policy.local-datacenter` là tham số **Java Driver**, không phải cách chuyển node Cassandra từ `dc1` sang `dc2`. Server DC, replication và network broadcast addresses được quản lý ở phía Cassandra. Mọi thay đổi server topology phải có quy trình DBA/ops riêng.
+`basic.load-balancing-policy.local-datacenter` is a **Java Driver** parameter, not a way to move a Cassandra node from `dc1` to `dc2`. Server DC, replication, and network broadcast addresses are managed on the Cassandra side. Any server topology change requires a dedicated DBA/ops procedure.
 
-### Ví dụ dùng biến môi trường có validation
+### Example Using Environment Variables with Validation
 
 ```java
 import java.net.InetSocketAddress;
@@ -298,13 +298,13 @@ public final class EnvironmentCassandraFactory {
 }
 ```
 
-Ví dụ giới hạn mọi host dùng chung một port và giả định danh sách host không có cú pháp dấu phẩy phức tạp; trong production, chọn một parser/configuration schema cho endpoints hỗ trợ hostname, IPv4, IPv6 và per-host port nếu cần. `Objects` ở đây không cần thiết cho logic; production nên bỏ import không dùng, đồng thời bổ sung validation tên DC/secret và khả năng cấu hình TLS.
+The example restricts all hosts to sharing a single port and assumes the host list has no complex comma syntax; in production, choose an endpoint parser/configuration schema supporting hostnames, IPv4, IPv6, and per-host ports if needed. `Objects` here is unnecessary for the logic; production should remove unused imports and also add DC/secret validation and TLS configurability.
 
-**Quan trọng:** việc kiểm tra chuỗi cấu hình hợp lệ về cú pháp **không chứng minh** endpoint thực sự thuộc đúng cluster hoặc chứng chỉ TLS đáng tin. Cần một bước bootstrap/probe thực tế trên môi trường.
+**Important:** checking that configuration strings are syntactically valid **does not prove** the endpoint actually belongs to the right cluster or that the TLS certificate is trusted. An actual bootstrap/probe step in the environment is required.
 
-## 6. Contact point và local DC trong Spring Boot/Spring Data Cassandra
+## 6. Contact Points and Local DC in Spring Boot/Spring Data Cassandra
 
-Nhiều ứng dụng Java dùng Spring Boot để cấu hình tự động một `CqlSession` và tích hợp `CassandraTemplate` hoặc Cassandra repositories. Ví dụ ý tưởng với Spring Boot 3.x:
+Many Java applications use Spring Boot to auto-configure a `CqlSession` and integrate `CassandraTemplate` or Cassandra repositories. Conceptual example with Spring Boot 3.x:
 
 ```yaml
 spring:
@@ -319,9 +319,9 @@ spring:
       timeout: 3s
 ```
 
-Cấu trúc thuộc tính có thể đổi giữa major versions của Spring Boot/Spring Data. Ví dụ trên phù hợp kiểu cấu hình Spring Boot 3.x, nhưng **không trộn nguyên xi với Spring Boot 2.x**: cần kiểm tra tài liệu phiên bản dự án, đặc biệt prefix và các property được hỗ trợ. Với Spring Boot hiện đại, không hardcode mật khẩu trong `application.yml`; dùng secret/environment injection.
+Property structure can change across major versions of Spring Boot/Spring Data. The example above fits the Spring Boot 3.x style, but **do not mix it verbatim with Spring Boot 2.x**: verify your project's version documentation, especially property prefixes and supported keys. With modern Spring Boot, do not hardcode passwords in `application.yml`; use secret/environment injection.
 
-Khi Boot đã tạo session bean, service/repository nhận đối tượng đó qua dependency injection:
+Once Boot has created the session bean, services/repositories receive that object via dependency injection:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -347,9 +347,9 @@ public final class CassandraHealthRepository {
 }
 ```
 
-**Đừng** gọi `CqlSession.builder().build()` ngay bên trong từng repository method nếu Spring đã quản lý một session. Nếu muốn tự tạo bean thay vì autoconfiguration, cần bảo đảm bean được đóng khi context tắt và framework không tạo thêm session thứ hai ngoài ý muốn.
+**Do not** call `CqlSession.builder().build()` inside individual repository methods if Spring already manages a session. If you want to create the bean manually instead of using auto-configuration, ensure the bean is closed when the context shuts down and that the framework does not create a second unintended session.
 
-Ví dụ bean được quản lý vòng đời:
+Example lifecycle-managed bean:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -365,11 +365,11 @@ public class ExplicitCassandraBeans {
 }
 ```
 
-Hai ví dụ (Boot auto-config và explicit bean) là **hai phương án lựa chọn**, không phải yêu cầu bật cả hai cùng lúc. Khi có nhiều cluster Cassandra, mỗi session phải có cấu hình/định danh riêng, qualifier rõ và chính sách giới hạn tài nguyên. Không trộn cross-cluster access vào một session rồi kỳ vọng driver tự chọn cluster theo keyspace.
+The two examples (Boot auto-config and explicit bean) are **two alternative options**, not a requirement to enable both at once. When there are multiple Cassandra clusters, each session must have its own configuration/identifier, explicit qualifiers, and resource limit policy. Do not mix cross-cluster access into one session and expect the driver to automatically pick a cluster by keyspace.
 
-## 7. Keyspace, datacenter và replication: ba lớp cấu hình khác nhau
+## 7. Keyspace, Datacenter, and Replication: Three Different Configuration Layers
 
-Cassandra lưu replication strategy và replication factor **trong keyspace**. Một ví dụ schema ở môi trường thử:
+Cassandra stores replication strategy and replication factor **in the keyspace**. A schema example in a test environment:
 
 ```sql
 CREATE KEYSPACE orders_app
@@ -380,24 +380,24 @@ WITH replication = {
 };
 ```
 
-Ý nghĩa: mỗi datacenter `dc1` và `dc2` có replication factor 3 đối với keyspace này, nếu topology tương thích. Tùy thực tế, số node/replica và cách phân phối token quyết định độ sẵn sàng. Không áp dụng DDL trên production nếu chưa có kế hoạch capacity và quyền DBA.
+Meaning: each datacenter `dc1` and `dc2` has a replication factor of 3 for this keyspace, provided the topology is compatible. Depending on reality, the number of nodes/replicas and token distribution determine availability. Do not apply DDL in production without capacity planning and DBA authorization.
 
-So sánh:
+Comparison:
 
-| Khái niệm | Nơi cấu hình | Tác động |
+| Concept | Where Configured | Impact |
 | --- | --- | --- |
-| `contact-points` | Java driver | Các seed để bootstrap/discovery |
-| `local-datacenter` | Java driver | Node nào được xem là local để chọn coordinator và load balancing |
-| `NetworkTopologyStrategy` | Cassandra keyspace | Dữ liệu được nhân bản đến các DC nào và với replication factor nào |
-| `LOCAL_QUORUM` | CQL operation/driver profile | Yêu cầu số xác nhận từ replica trong local DC theo quy tắc CL |
-| `serial consistency` | LWT/conditional mutation | Phạm vi serial quorum cho Paxos/LWT |
-| `session-keyspace` | Java driver | Keyspace mặc định để resolve tên bảng không đủ qualifier |
+| `contact-points` | Java driver | Seeds for bootstrap/discovery |
+| `local-datacenter` | Java driver | Which nodes are considered local for coordinator selection and load balancing |
+| `NetworkTopologyStrategy` | Cassandra keyspace | Which DCs data is replicated to and with what replication factor |
+| `LOCAL_QUORUM` | CQL operation/driver profile | Required number of replica acknowledgments in the local DC per CL rules |
+| `serial consistency` | LWT/conditional mutation | Serial quorum scope for Paxos/LWT |
+| `session-keyspace` | Java driver | Default keyspace to resolve unqualified table names |
 
-**Chọn `localDatacenter="dc1"` không tạo RF=3 ở dc1.** Ngược lại, tạo keyspace có RF tại dc1 không tự điều hướng Java client tới node dc1 nếu driver cấu hình locality sai.
+**Choosing `localDatacenter="dc1"` does not create RF=3 in dc1.** Conversely, creating a keyspace with RF in dc1 does not automatically route the Java client to dc1 nodes if the driver's locality is misconfigured.
 
-### Consistency level không phải contact point
+### Consistency Level Is Not Contact Point
 
-Ví dụ statement:
+Statement example:
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -406,23 +406,23 @@ var bound = prepared.bind(tenantId, orderId)
     .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM);
 ```
 
-`LOCAL_QUORUM` có ý nghĩa dựa trên replica placement và local DC của coordinator. Việc contact point nằm ở `dc1` chỉ giúp bootstrap, **không tự làm mọi truy vấn có consistency LOCAL_QUORUM**. Chọn CL cần xét RF, failure mode, latency và nghiệp vụ.
+`LOCAL_QUORUM` derives its meaning from replica placement and the coordinator's local DC. Having a contact point in `dc1` only helps bootstrap; **it does not automatically make all queries have LOCAL_QUORUM consistency**. Choosing CL requires considering RF, failure modes, latency, and business requirements.
 
-Với RF=3 trong local DC, LOCAL_QUORUM thường cần hai replica local phản hồi. Nhưng đây không phải bảo đảm transaction giữa hai bảng, và không được tuyên bố mọi read/write là linearizable chỉ vì `R+W>RF` mà bỏ qua timestamps, consistency path, concurrent writes và topology.
+With RF=3 in the local DC, LOCAL_QUORUM typically requires two local replicas to respond. However, this is not a transaction guarantee across two tables, and you must not claim every read/write is linearizable merely because `R+W>RF` while ignoring timestamps, consistency paths, concurrent writes, and topology.
 
-### Khi ứng dụng chạy ở nhiều vùng
+### When the Application Runs in Multiple Regions
 
-Một hướng thường dùng là mỗi deployment service trong `dc1` có session configured `localDatacenter="dc1"`, deployment ở `dc2` dùng `dc2`. Mỗi deployment ưu tiên đường đọc/ghi local theo policy; nếu muốn failover sang vùng khác, cần **kế hoạch traffic routing và ứng dụng** rõ ràng, không chỉ đổi một biến môi trường.
+A common approach is for each service deployment in `dc1` to have a session configured with `localDatacenter="dc1"`, and deployments in `dc2` to use `dc2`. Each deployment prioritizes local read/write paths per policy; if failover to another region is desired, an explicit **traffic routing and application plan** is required, not just changing an environment variable.
 
-Việc client dùng LOCAL_QUORUM tại hai DC khác nhau có thể khiến hai nơi quan sát khác nhau khi replication liên DC bị chậm. Độ mới dữ liệu, yêu cầu phân giải xung đột và consistency cần được thiết kế cùng application semantics.
+Clients using LOCAL_QUORUM in two different DCs may observe different states when inter-DC replication lags. Data freshness, conflict resolution requirements, and consistency must be designed together with application semantics.
 
-## 8. Authentication và TLS: kết nối thành công phải đồng thời đúng danh tính
+## 8. Authentication and TLS: Successful Connection Must Also Match Identity
 
-Một contact point reachable chưa có nghĩa ứng dụng được quyền thực thi CQL. Cassandra có thể yêu cầu authentication, authorization và mã hóa transport.
+A reachable contact point does not mean the application is authorized to execute CQL. Cassandra may require authentication, authorization, and transport encryption.
 
-### Xác thực bằng credential từ nguồn an toàn
+### Authenticating with Credentials from a Secure Source
 
-Ví dụ thêm thông tin đăng nhập:
+Example adding login credentials:
 
 ```java
 import java.net.InetSocketAddress;
@@ -445,17 +445,17 @@ public final class AuthenticatedCassandraSession {
 }
 ```
 
-**Không ghi username/password vào log** hay gắn vào error message. Nếu dùng môi trường production, lấy secret từ cơ chế quản lý chuyên dụng, có chính sách rotation và quyền tối thiểu cho keyspace/bảng. Authentication thành công khác với authorization: tài khoản có thể đăng nhập nhưng không được SELECT/INSERT trên bảng.
+**Do not log usernames/passwords** or embed them in error messages. In production, retrieve secrets from a dedicated secrets manager, with a rotation policy and least-privilege permissions per keyspace/table. Authentication success differs from authorization: an account may log in yet lack SELECT/INSERT privileges on a table.
 
-### TLS bảo vệ kết nối client–database
+### TLS Protects the Client–Database Connection
 
-Nếu deployment yêu cầu TLS, client phải tin cậy CA/server certificate hợp lệ, kiểm tra hostname theo chính sách và cấu hình SSL context/truststore tương ứng. Đừng sửa lỗi bằng cách bật chế độ “trust all certificates” ngoài môi trường thử có kiểm soát; điều đó tạo nguy cơ kết nối tới endpoint giả mạo.
+If the deployment requires TLS, the client must trust a valid CA/server certificate, verify hostnames per policy, and configure the corresponding SSL context/truststore. Never fix errors by enabling "trust all certificates" outside controlled test environments; doing so creates the risk of connecting to a spoofed endpoint.
 
-Một ý tưởng API:
+An API concept:
 
 ```java
-// sslContext được tạo từ truststore/CA theo policy của tổ chức.
-// Không dùng trust-all hay bỏ qua hostname verification tùy tiện.
+// sslContext is built from truststore/CA according to organizational policy.
+// Do not use trust-all or bypass hostname verification arbitrarily.
 javax.net.ssl.SSLContext sslContext = createTrustedSslContext();
 
 try (var session = com.datastax.oss.driver.api.core.CqlSession
@@ -464,30 +464,30 @@ try (var session = com.datastax.oss.driver.api.core.CqlSession
         .withLocalDatacenter("dc1")
         .withSslContext(sslContext)
         .build()) {
-    // Sử dụng session...
+    // Use session...
 }
 ```
 
-Snippet cuối **có tính khái niệm**: `createTrustedSslContext()` là hàm placeholder được ứng dụng triển khai theo truststore/PKI và nhà cung cấp Cassandra; nó không phải method sẵn có trong Java. Cấu hình TLS thực tế cũng có thể thực hiện qua driver config thay vì builder.
+The final snippet is **conceptual**: `createTrustedSslContext()` is a placeholder method implemented by the application according to the truststore/PKI and Cassandra provider; it is not a built-in Java method. Actual TLS configuration can also be done via driver config instead of the builder.
 
-### Phân biệt các lỗi
+### Distinguishing Errors
 
-| Dấu hiệu | Nguyên nhân thường gặp | Không nên làm |
+| Symptom | Common Cause | What Not to Do |
 | --- | --- | --- |
-| Connection refused/timeout | Sai endpoint, firewall, native port, node không phục vụ | Đổi password liên tục |
-| SSL handshake/certificate failure | CA/truststore/hostname/TLS version sai | Bật trust-all trong production |
-| Authentication failed | Sai secret, cơ chế auth, account hết hạn | Retry vô hạn không đổi cấu hình |
-| Unauthorized query | Account thiếu quyền CQL trên keyspace/table | Dùng tài khoản admin làm mặc định |
-| No local node available | Local DC mismatch, topology/routing, node local unreachable | Tự chọn remote DC để “chữa cháy” mà chưa đánh giá dữ liệu |
-| Invalid query/keyspace | Schema/migration/keyspace sai | Coi là mất kết nối rồi retry mãi |
+| Connection refused/timeout | Wrong endpoint, firewall, native port, node not serving | Repeatedly rotate passwords |
+| SSL handshake/certificate failure | Wrong CA/truststore/hostname/TLS version | Enable trust-all in production |
+| Authentication failed | Wrong secret, auth mechanism, expired account | Retry infinitely without changing config |
+| Unauthorized query | Account lacks CQL permissions on keyspace/table | Use an admin account by default |
+| No local node available | Local DC mismatch, topology/routing, local node unreachable | Switch to a remote DC as a "quick fix" without evaluating data |
+| Invalid query/keyspace | Wrong schema/migration/keyspace | Treat as connection loss and retry forever |
 
-Quy tắc: phân loại lỗi theo **pha bootstrap/connect/auth/query và nguyên nhân gốc**, không chỉ theo một câu ngoại lệ chứa “timeout”.
+Rule: classify errors by **bootstrap/connect/auth/query phase and root cause**, not just by an exception message containing "timeout".
 
-## 9. Trường hợp managed Cassandra và secure-connect bundles
+## 9. Managed Cassandra and Secure-Connect Bundles
 
-Một số dịch vụ Cassandra được quản lý cung cấp **secure connect bundle**, proxy, endpoint hoặc cơ chế discovery không giống cluster self-managed. Với các môi trường đó, builder có thể dùng đường kết nối riêng theo nhà cung cấp thay vì một danh sách IP nội bộ.
+Some managed Cassandra services provide a **secure connect bundle**, proxy, endpoint, or discovery mechanism different from a self-managed cluster. For those environments, the builder may use a provider-specific connection path instead of an internal IP list.
 
-Ví dụ ý tưởng với driver hỗ trợ bundle:
+Conceptual example with a driver supporting bundles:
 
 ```java
 import java.nio.file.Path;
@@ -506,15 +506,15 @@ public final class ManagedCassandraSession {
 }
 ```
 
-Đây là **ví dụ cho deployment có hỗ trợ secure connect bundle theo driver/provider**; không phải mọi Apache Cassandra cluster hoặc dịch vụ tương thích CQL đều có bundle. Với mô hình này, bundle/provider có thể cung cấp thông tin contact/routing/DC/TLS cần thiết. **Không tự trộn** bundle và contact points/local DC tùy ý; phải dựa vào hợp đồng của provider.
+This is an **example for deployments supporting secure connect bundles per driver/provider**; not every Apache Cassandra cluster or CQL-compatible service has a bundle. In this model, the bundle/provider may supply the required contact/routing/DC/TLS information. **Do not arbitrarily mix** a bundle with contact points/local DC; follow the provider's contract.
 
-Quản lý bundle như một artifact nhạy cảm: quyền filesystem, rotation, cách mount vào container, phiên bản driver tương thích. Không commit bundle chứa tài liệu kết nối/khóa nhạy cảm lên repository công khai.
+Manage the bundle as a sensitive artifact: filesystem permissions, rotation, container mount strategy, compatible driver version. Do not commit bundles containing connection materials/sensitive keys to public repositories.
 
-## 10. PreparedStatement, routing key và session lifetime
+## 10. PreparedStatement, Routing Key, and Session Lifetime
 
-Một session được tạo đúng chỉ là phần đầu. Để route truy vấn hiệu quả, **schema và statement** cũng phải phù hợp query-first Cassandra.
+A properly created session is only the beginning. To route queries efficiently, **the schema and statements** must also fit query-first Cassandra design.
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE orders_app.orders_by_id (
@@ -527,7 +527,7 @@ CREATE TABLE orders_app.orders_by_id (
 );
 ```
 
-Repository Java:
+Java repository:
 
 ```java
 import java.util.UUID;
@@ -570,15 +570,15 @@ public final class CassandraOrderRepository {
 }
 ```
 
-Với prepared statement được bind đầy đủ **partition key** `tenant_id + order_id`, driver có thể tính routing key/token (khi metadata/schema phù hợp) và chọn coordinator có lợi cho đường truy cập. Không suy ra driver chỉ có thể gửi query tới contact point đã cấu hình.
+With a prepared statement fully binding the **partition key** `tenant_id + order_id`, the driver can compute the routing key/token (when metadata/schema allows) and pick a favorable coordinator for the access path. Do not infer that the driver can only send queries to the configured contact point.
 
-**Đừng tạo lại PreparedStatement cho mỗi HTTP request** nếu CQL shape ổn định. Giữ nó trong repository singleton/service scope phù hợp, còn BoundStatement tạo mới cho mỗi tập tham số. Driver có cơ chế cache và xử lý reprepare theo version, nhưng application vẫn nên tránh prepare lặp vô ích.
+**Do not recreate PreparedStatement on every HTTP request** if the CQL shape is stable. Keep it in an appropriate repository singleton/service scope, and create a new BoundStatement for each parameter set. The driver caches and handles re-preparing by version, yet the application should still avoid pointless repeated prepares.
 
-### CqlSession có thể dùng từ nhiều thread
+### CqlSession Can Be Used from Multiple Threads
 
-`CqlSession` được thiết kế cho hoạt động đồng thời. Tái sử dụng một session không có nghĩa mọi request chạy tuần tự. Ngược lại, cần giới hạn số request đang bay theo SLO/backpressure, đặt timeouts và tránh block event loop khi gọi `session.execute(...)` đồng bộ.
+`CqlSession` is designed for concurrent operation. Reusing one session does not mean all requests run sequentially. Conversely, you must bound in-flight requests per SLO/backpressure, set timeouts, and avoid blocking an event loop when calling synchronous `session.execute(...)`.
 
-Một method async minh họa:
+Illustrative async method:
 
 ```java
 import java.util.UUID;
@@ -600,15 +600,15 @@ public CompletionStage<OrderView> findAsync(
 }
 ```
 
-Đoạn code này là **method đặt bên trong repository có sẵn `session`, `findById` và `OrderView`**, không phải một class độc lập. Nếu có page tiếp theo, `AsyncResultSet` và driver có API fetch next page; không âm thầm coi `rs.one()` là toàn bộ dữ liệu của query nhiều hàng. Với `CompletionStage`, xử lý lỗi bất đồng bộ và deadline ở tầng gọi, không chỉ ở `try/catch` đồng bộ.
+This snippet is a **method placed inside the existing repository that has `session`, `findById`, and `OrderView`**, not a standalone class. If there are additional pages, `AsyncResultSet` and the driver provide APIs to fetch the next page; do not silently treat `rs.one()` as the entire dataset of a multi-row query. With `CompletionStage`, handle asynchronous errors and deadlines at the calling layer, not solely in a synchronous `try/catch`.
 
-### Prepared statement không sửa được query thiếu partition key
+### Prepared Statement Does Not Fix a Query Missing the Partition Key
 
-Một CQL `SELECT ... WHERE status=?` trên bảng `orders_by_id` có thể bị từ chối hoặc tốn quét nếu dùng filtering/index không phù hợp. Dù session khám phá đúng DC, query vẫn phải được thiết kế theo partition/clustering key và index thực tế.
+A CQL `SELECT ... WHERE status=?` on `orders_by_id` may be rejected or incur an expensive scan if using unsuitable filtering/indexing. Even if the session discovers the right DC, queries must still be designed around actual partition/clustering keys and indexes.
 
-## 11. Quan sát topology từ driver để xác minh cấu hình
+## 11. Inspecting Topology from the Driver to Verify Configuration
 
-Metadata của `CqlSession` cho phép kiểm tra cluster nodes mà driver đã phát hiện. Ví dụ:
+`CqlSession` metadata allows inspecting the cluster nodes the driver has discovered. Example:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -628,67 +628,67 @@ public final class CassandraTopologyInspector {
 }
 ```
 
-Trong production, sử dụng logger cấu trúc với giới hạn cardinality và không log endpoint/host ID ra response cho người dùng. Điều cần kiểm tra:
+In production, use structured logging with bounded cardinality and do not expose endpoints/host IDs in user-facing API responses. Things to verify:
 
-- Driver có khám phá được đúng số node và các DC dự kiến không?
-- Những node `dc1` có địa chỉ reachable từ application không?
-- State/connection errors có tập trung vào một node/host không?
-- Nếu một contact point chết nhưng các seed khác khỏe, bootstrap có tiếp tục được không?
-- Khi topology thay đổi, metadata được làm mới trong phạm vi thời gian hợp đồng không?
+- Did the driver discover the expected number of nodes and DCs?
+- Do `dc1` nodes have addresses reachable from the application?
+- Are state/connection errors concentrated on a single node/host?
+- If one contact point goes down while other seeds are healthy, can bootstrap still proceed?
+- When topology changes, is metadata refreshed within the contracted timeframe?
 
-**Một điểm rất quan trọng:** `getMetadata().getNodes()` chứa **topology mà driver đã biết**, không phải bằng chứng bất biến rằng mọi node đều sẵn sàng. Node có thể chuyển trạng thái ngay sau snapshot metadata. Sức khỏe query thực tế cần thêm metrics, query probes và logs.
+**A crucial point:** `getMetadata().getNodes()` contains **the topology known to the driver**, not immutable proof that every node is ready. A node can transition states right after the metadata snapshot. Actual query health requires additional metrics, query probes, and logs.
 
-### Readiness, liveness và startup
+### Readiness, Liveness, and Startup
 
-- **Startup:** cấu hình bắt buộc hợp lệ, session bootstrap tới cluster mục tiêu được; nếu app không thể phục vụ khi thiếu Cassandra, fail fast thay vì nhận request rồi trả lỗi hàng loạt.
-- **Readiness:** chỉ nhận tải khi instance có đường CQL cần thiết theo policy. Một probe quá phức tạp hoặc chạy query nặng liên tục có thể tự làm cluster quá tải.
-- **Liveness:** thường phản ánh process còn hoạt động; không restart vô hạn mọi instance khi toàn Cassandra cluster tạm mất kết nối.
-- **Degraded mode:** nếu Cassandra chỉ phục vụ lịch sử không quan trọng và API chính có nguồn khác, ứng dụng có thể degraded thay vì bị loại khỏi mọi traffic; phải định nghĩa theo từng endpoint.
+- **Startup:** required config is valid and the session bootstraps to the target cluster; if the app cannot serve without Cassandra, fail fast rather than accepting requests and returning mass errors.
+- **Readiness:** accept traffic only when the instance has the required CQL path per policy. An overly complex probe or running heavy queries continuously can overload the cluster itself.
+- **Liveness:** typically reflects whether the process is alive; do not endlessly restart every instance when the entire Cassandra cluster temporarily loses connectivity.
+- **Degraded mode:** if Cassandra only serves non-critical history and the main API has another source, the application can degrade rather than drop all traffic; this must be defined per endpoint.
 
-Ví dụ `system.local` chỉ phù hợp smoke test; readiness cho nghiệp vụ ghi có thể cần đánh giá quyền và khả năng thực thi lệnh thật trên keyspace đúng, nhưng không nên ghi dữ liệu rác trong mỗi health check.
+For example, `system.local` is only suitable for smoke tests; readiness for write workflows may need to evaluate permissions and the ability to execute real commands on the right keyspace, without writing junk data on every health check.
 
-## 12. Lỗi thường gặp khi bootstrap và định tuyến
+## 12. Common Bootstrap and Routing Errors
 
-| Triệu chứng | Nguyên nhân có khả năng | Chẩn đoán theo thứ tự |
+| Symptom | Likely Cause | Diagnostic Order |
 | --- | --- | --- |
-| `AllNodesFailedException` lúc build | Không contact point nào dùng được, TLS/auth/DC/config hoặc node startup lỗi | Xem **root cause cho từng node**, không kết luận cluster offline ngay |
-| `Connection refused` | Node không listen trên port, sai host/port, firewall | Kiểm tra từ cùng container/pod |
-| DNS resolution fail | FQDN/service name sai, không có DNS nội bộ | Resolver và namespace network của app |
-| TLS handshake fail | CA/truststore/hostname protocol sai | Cert chain, endpoint, SSL policy; không trust-all |
-| Authentication exception | Sai user/password/mechanism | Secret rotation và auth provider, không log secret |
-| No node in local DC | Tên DC sai, cluster metadata không khớp, node local chưa reachable | So local-datacenter với node metadata |
-| Query timeout nhưng bootstrap OK | Pool/queue, node overloaded, CL, index/query shape, replica lag | Tách pool wait, request/response và server timeout |
-| Có seed reachable nhưng node khác unreachable | Cassandra quảng bá địa chỉ private/NAT không đúng | Kiểm tra advertised addresses của từng node |
-| `InvalidQuery` hoặc keyspace not found | Schema/keyspace/migration hoặc quyền | Kiểm tra đúng keyspace và phiên bản schema |
-| Đọc được nhưng ghi lỗi | Quyền chỉ SELECT, consistency cao hơn khả năng replica | Authorization, RF, CL, replica health |
-| Lỗi khi DC khác mất | Client/consistency/replication thực tế khác policy | Kiểm tra LOCAL_* vs global CL, topology và cross-DC dependencies |
-| Mỗi request tạo nhiều connection | Session được xây mới liên tục | Quản lý singleton lifecycle, pool và concurrency |
+| `AllNodesFailedException` during build | No usable contact point, TLS/auth/DC/config or node startup error | Inspect **root cause per node**; do not immediately conclude cluster offline |
+| `Connection refused` | Node not listening on port, wrong host/port, firewall | Check from inside the same container/pod |
+| DNS resolution fail | Wrong FQDN/service name, missing internal DNS | Check app's resolver and network namespace |
+| TLS handshake fail | Wrong CA/truststore/hostname protocol | Check cert chain, endpoint, SSL policy; no trust-all |
+| Authentication exception | Wrong user/password/mechanism | Check secret rotation and auth provider; do not log secrets |
+| No node in local DC | Wrong DC name, mismatched cluster metadata, local node unreachable | Compare local-datacenter against node metadata |
+| Query timeout while bootstrap is OK | Pool/queue, overloaded node, CL, index/query shape, replica lag | Separate pool wait, request/response, and server timeout |
+| Seed reachable yet other nodes unreachable | Cassandra advertises wrong private/NAT addresses | Check advertised addresses of each node |
+| `InvalidQuery` or keyspace not found | Wrong schema/keyspace/migration or permissions | Verify exact keyspace and schema version |
+| Reads succeed while writes fail | SELECT-only permissions, consistency higher than replica capacity | Authorization, RF, CL, replica health |
+| Failures when another DC is down | Actual client/consistency/replication differs from policy | Check LOCAL_* vs global CL, topology, and cross-DC dependencies |
+| Many connections created per request | Session rebuilt continuously | Manage singleton lifecycle, pool, and concurrency |
 
-Khi `CqlSession.builder().build()` throw, **không** chỉ in `ex.getMessage()` và kết luận “IP sai”. Một exception tổng hợp có thể chứa nhiều lỗi riêng: một host DNS fail, một host từ chối auth, một host mismatch TLS. Phân loại theo operation phase và per-node cause.
+When `CqlSession.builder().build()` throws, **do not** just print `ex.getMessage()` and conclude "wrong IP". An aggregate exception can hold multiple distinct errors: one host DNS fails, one host rejects auth, one host mismatches TLS. Classify by operation phase and per-node cause.
 
-### Điều gì xảy ra nếu mọi contact point chết sau khi session đã hoạt động?
+### What Happens If All Contact Points Die After the Session Is Active?
 
-Sau bootstrap, driver đã có topology và những data connections riêng. Một contact point ban đầu chết **không nhất thiết** làm mọi truy vấn thất bại nếu các node khác còn phục vụ và load-balancing policy cho phép. Ngược lại, nếu không bootstrap được lúc startup vì mọi seed unavailable, driver có thể không đủ thông tin ban đầu để khám phá cluster.
+After bootstrap, the driver already has topology and its own data connections. An initial contact point dying **does not necessarily** fail all queries if other nodes are still serving and the load-balancing policy allows it. Conversely, if bootstrap fails at startup because all seeds are unavailable, the driver may lack sufficient initial information to discover the cluster.
 
-Không phải cứ thêm hàng chục contact point là sửa được application config sai. Tập seed nhỏ, đa dạng failure domain và có kiểm tra DNS/advertised address thường hữu ích hơn một danh sách quá lớn thiếu bảo trì.
+Adding dozens of contact points will not fix bad application config. A small set of seeds across diverse failure domains with verified DNS/advertised addresses is usually more useful than an oversized, unmaintained list.
 
-### Timeout phải được gắn đúng pha
+### Timeouts Must Be Attributed to the Right Phase
 
-Lỗi có thể xảy ra khi DNS, TCP connect, TLS, auth, schema/metadata init, lấy connection từ pool, chạy statement, chờ replica quorum hoặc nhận response. Timeout của **lệnh ghi** có thể xảy ra sau khi server đã áp dụng lệnh, tạo **unknown write outcome**; không tự động retry `counter += 1` hoặc thanh toán không idempotent chỉ vì mất phản hồi.
+Failures can occur during DNS, TCP connect, TLS, auth, schema/metadata init, acquiring a connection from the pool, executing the statement, waiting for replica quorum, or receiving the response. A **write command** timeout can happen after the server has already applied the command, creating an **unknown write outcome**; do not automatically retry `counter += 1` or non-idempotent payments solely due to a lost response.
 
-## 13. Tối ưu vận hành: pool, timeout, consistency và backpressure
+## 13. Operational Optimization: Pool, Timeout, Consistency, and Backpressure
 
-Một session sống lâu không có nghĩa có thể gửi request vô hạn. Connection pools, protocol stream IDs, coordinator load và executor threads đều có giới hạn. Những nguyên tắc nên áp dụng:
+A long-lived session does not mean unlimited requests can be sent. Connection pools, protocol stream IDs, coordinator load, and executor threads all have limits. Principles to apply:
 
-1. **Tái sử dụng session** và prepared statement; đừng tạo session trong vòng lặp.
-2. Dùng giới hạn in-flight requests, backpressure và timeouts theo tổng deadline của API.
-3. Đừng tăng connection pool hoặc timeout không giới hạn khi query thiếu partition key hoặc replica đang quá tải.
-4. Ưu tiên node local theo cấu hình đúng để giảm network round-trip và kiểm soát chi phí liên DC.
-5. Phân biệt driver-side timeout với server-side read/write timeout và unavailable response; retry policy phải hiểu idempotency.
-6. Ghi log/metrics theo loại query và DC/node group đã được chuẩn hóa; không dùng order ID, tenant ID như metric labels có cardinality vô hạn.
-7. Khi deployment có nhiều local DC, theo dõi remote network latency/replication lag và read consistency thay vì nhìn riêng JVM CPU.
+1. **Reuse the session** and prepared statements; do not create sessions in loops.
+2. Bound in-flight requests, apply backpressure, and set timeouts aligned with the overall API deadline.
+3. Do not raise connection pools or timeouts indefinitely when queries lack a partition key or replicas are overloaded.
+4. Prefer local nodes via proper configuration to reduce network round-trips and control cross-DC costs.
+5. Distinguish driver-side timeouts from server-side read/write timeouts and unavailable responses; retry policies must understand idempotency.
+6. Emit logs/metrics by normalized query type and DC/node group; do not use order ID or tenant ID as unbounded-cardinality metric labels.
+7. When deployments have multiple local DCs, monitor remote network latency/replication lag and read consistency rather than looking only at JVM CPU.
 
-### Consistency level ví dụ
+### Consistency Level Example
 
 ```java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -703,83 +703,83 @@ var stmt = SimpleStatement.builder(
     .build();
 ```
 
-Statement có cả partition key được bind và CL tường minh. Nhưng lựa chọn `LOCAL_QUORUM` phải dựa trên RF/schema/thời gian phản hồi mong muốn, không phải vì tên nó “an toàn hơn” trong mọi bối cảnh. Với LWT, cần phân biệt **regular CL** và **serial CL**; một session có local DC đúng không thay thế việc chọn LWT khi cần conditional update.
+The statement binds the entire partition key and specifies CL explicitly. However, choosing `LOCAL_QUORUM` must be based on RF/schema/desired response time, not because its name sounds "safer" in every context. With LWT, distinguish **regular CL** from **serial CL**; a session with the right local DC does not substitute for choosing LWT when conditional updates are needed.
 
-### Thận trọng với automatic retries
+### Caution with Automatic Retries
 
-Một request có thể được retry ở driver, repository, service và HTTP gateway. Nếu client không biết write đã commit hay chưa, gửi lại lệnh tăng counter/append event với ID mới có thể làm tác dụng phụ lặp. Dùng stable operation ID, conditional mutation, idempotent upsert và đối soát khi kết quả chưa rõ.
+A request can be retried at the driver, repository, service, and HTTP gateway layers. If the client does not know whether a write committed, resending a counter increment or event append with a new ID can duplicate side effects. Use stable operation IDs, conditional mutations, idempotent upserts, and reconciliation when outcomes are unknown.
 
-Đối với phép đọc thuần túy, retry có giới hạn thường dễ an toàn hơn, nhưng vẫn cần deadline và giới hạn request storm. Mỗi layer phải biết ai sở hữu retry policy.
+For pure reads, bounded retries are generally easier to make safe, yet still require deadlines and retry-storm limits. Every layer must know who owns the retry policy.
 
-## 14. Bài kiểm thử tích hợp: chứng minh đúng contact points và local DC
+## 14. Integration Testing: Proving Correct Contact Points and Local DC
 
-Unit test có thể kiểm tra việc parse cấu hình nhưng **không chứng minh** driver khám phá topology hoặc route query đúng. Cần một cluster Cassandra thật hoặc môi trường thử với nhiều node/DC khi muốn kiểm chứng locality và failover.
+Unit tests can verify configuration parsing but **cannot prove** the driver discovers topology or routes queries correctly. You need a real Cassandra cluster or multi-node/multi-DC test environment when verifying locality and failover.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Kịch bản | Cấu hình/tác động | Kỳ vọng |
+| Scenario | Setup / Action | Expected Outcome |
 | --- | --- | --- |
-| Bootstrap chuẩn | Hai seed `dc1` reachable, local DC `dc1` | Session mở, metadata chứa node/DC phù hợp |
-| Một seed unreachable | Một seed tắt, seed còn lại sống | Có đường bootstrap hoặc lỗi rõ nếu không đủ kết nối |
-| Mọi seed unreachable | Firewall/DNS hoặc node tắt | Fail fast có thời hạn, log per-node cause an toàn |
-| Local DC sai | Khai `dcX` nhưng cluster chỉ có `dc1`/`dc2` | Không âm thầm route sai mà không có bằng chứng |
-| Seed remote DC | Chỉ khai seed `dc2` nhưng local DC `dc1` | Kiểm tra discovery tới dc1 và latency; nhận diện sai topology |
-| Advertised address không reachable | Seed qua LB/NAT, node metadata trả IP private | Bootstrap có thể thành công nhưng query/node connections lỗi |
-| TLS sai CA | Client không tin certificate | Authentication/TLS được phân loại, không tắt verify |
-| Credential sai | Đổi mật khẩu test thành sai | AuthN lỗi, không retry vô hạn |
-| Account thiếu quyền | User read-only cố INSERT | AuthZ lỗi, không nhầm với mất cluster |
-| Keyspace chưa có | Khai default keyspace không tồn tại | Lỗi startup/query rõ, không tự tạo ở request |
-| RF/CL không khớp | RF=3, giảm node local, thử LOCAL_QUORUM | Ghi rõ availability, timeout và replica replies |
-| Node local mất giữa query | Fault injection trên cluster thử | Driver xử lý routing/topology, outcome phù hợp |
-| DC remote mất | App dùng local DC và LOCAL_* | Đánh giá khả năng phục vụ local, không suy đoán remote effect |
-| Ghi timeout sau khi gửi | Proxy chặn response | `UNKNOWN`; retry không phá invariant |
-| Nhiều HTTP request song song | Dùng chung một session | Không bootstrap mỗi request, đo pool/in-flight |
-| Redeploy/rotation | Thay secret/cert hoặc DNS node | Đường refresh/reconnect đúng policy, không lộ secret |
+| Standard bootstrap | Two reachable `dc1` seeds, local DC `dc1` | Session opens; metadata contains expected nodes/DCs |
+| One seed unreachable | One seed down, other seed alive | Bootstrap succeeds or clear error if insufficient connectivity |
+| All seeds unreachable | Firewall/DNS or nodes down | Bounded fail-fast; safely logs per-node causes |
+| Wrong local DC | Set `dcX` while cluster only has `dc1`/`dc2` | Does not silently misroute without evidence |
+| Remote DC seed | Declare only `dc2` seed while local DC is `dc1` | Verify discovery to dc1 and latency; detect wrong topology |
+| Unreachable advertised address | Seed behind LB/NAT, node metadata returns private IP | Bootstrap may succeed yet queries/node connections fail |
+| TLS wrong CA | Client does not trust certificate | Classified as auth/TLS error; verification not disabled |
+| Wrong credentials | Change test password to invalid | AuthN error; no infinite retries |
+| Account lacks permissions | Read-only user attempts INSERT | AuthZ error; not confused with cluster outage |
+| Missing keyspace | Declare nonexistent default keyspace | Clear startup/query error; not auto-created on request |
+| RF/CL mismatch | RF=3, take down local nodes, try LOCAL_QUORUM | Clearly records availability, timeout, and replica replies |
+| Local node lost mid-query | Fault injection on test cluster | Driver handles routing/topology; appropriate outcome |
+| Remote DC lost | App uses local DC and LOCAL_* | Evaluates local serving capability; does not guess remote effects |
+| Write timeout after send | Proxy drops response | `UNKNOWN`; retries do not violate invariants |
+| Concurrent HTTP requests | Share one session | No per-request bootstrap; measure pool/in-flight |
+| Redeploy/rotation | Rotate secret/cert or node DNS | Refresh/reconnect path obeys policy without leaking secrets |
 
-### Phép thử không cần production
+### Tests Without Production
 
-- Với test một node replica set? Cassandra **không** dùng replica set MongoDB; hãy dựng đúng cluster Cassandra/test environment tương ứng.
-- Với một Cassandra container, có thể test CQL Driver, prepared statements, keyspace và authentication đơn giản; **không** thể chứng minh DC routing/replica failover.
-- Muốn test hai DC cần topology thật hoặc môi trường giả lập có nhiều node với snitch/replication strategy phù hợp.
-- Test localDC mismatch nên xác minh exception và diagnostic, không chỉ nhìn log có chữ “dc”.
-- Thử fault injection trên hệ được phép; không ngắt node production dùng chung để lấy số đo.
+- Testing a one-node replica set? Cassandra **does not** use MongoDB replica sets; provision an appropriate Cassandra cluster/test environment.
+- With a single Cassandra container, you can test the CQL driver, prepared statements, keyspace, and basic authentication; it **cannot** prove DC routing/replica failover.
+- Testing two DCs requires real topology or a multi-node emulated environment with appropriate snitch/replication strategy.
+- LocalDC mismatch tests should assert the exception and diagnostics, not just check for the substring "dc" in logs.
+- Run fault injection on authorized systems; never take down shared production nodes to collect measurements.
 
-### Oracle và bằng chứng
+### Oracle and Evidence
 
-Ghi vào báo cáo: phiên bản Cassandra/driver/JVM, contact points **đã làm sạch**, local DC thực, các DC được discover, keyspace replication/RF, CL của statement, request timeout, TLS/auth profile, số node reachable, độ trễ P95/P99, lỗi bootstrap/per-node, traffic/node load và kết quả query sau failover.
+Record in the report: Cassandra/driver/JVM versions, **redacted** contact points, actual local DC, discovered DCs, keyspace replication/RF, statement CL, request timeout, TLS/auth profile, number of reachable nodes, P95/P99 latency, bootstrap/per-node errors, traffic/node load, and query outcomes after failover.
 
-Phân loại test thành:
+Classify test outcomes as:
 
-- **PASS:** metadata/routing/response và invariant phù hợp hợp đồng với bằng chứng.
-- **FAIL:** có vi phạm xác minh được, chẳng hạn lộ tenant khác, không chọn local DC khi policy yêu cầu hoặc retry write tạo tác dụng phụ trùng.
-- **INCONCLUSIVE:** fault injection không tạo đúng tình huống hoặc client timeout mà thiếu event/operation ID để biết server đã commit.
+- **PASS:** metadata/routing/responses and invariants match the contract with evidence.
+- **FAIL:** a verifiable violation occurs, such as cross-tenant leakage, failing to pick local DC when policy requires it, or write retries causing duplicate side effects.
+- **INCONCLUSIVE:** fault injection failed to reproduce the scenario or a client timeout occurred without an event/operation ID to determine whether the server committed.
 
-Không khẳng định cluster “high availability” chỉ vì kết nối thành công một lần từ IDE.
+Do not claim a cluster is "high availability" merely because connecting once from an IDE succeeded.
 
-## 15. Runbook xử lý sự cố khởi tạo CqlSession
+## 15. CqlSession Initialization Troubleshooting Runbook
 
-Khi service Java không vào trạng thái ready vì Cassandra:
+When a Java service fails to become ready because of Cassandra:
 
-1. **Đọc cấu hình đã được redacted:** deployment/profile, danh sách seed, port, local DC, keyspace, auth/TLS mode. Không log secret value.
-2. **Xác nhận network context:** container/pod/VM có DNS và TCP route tới ít nhất một seed không, và cổng đó có chạy native CQL?
-3. **Kiểm tra certificate/credential:** phân biệt TLS handshake, authn và authz; không dùng tài khoản admin để tắt lỗi tạm.
-4. **So tên DC thực:** metadata snitch/cluster có `dc1` hay `datacenter1`? local DC Java có khớp chính xác không?
-5. **Kiểm tra advertised addresses:** driver đã khám phá các node nào? IP/DNS của các node này có reachable từ app không?
-6. **Xác nhận keyspace/RF:** keyspace tồn tại, có replica trong DC mong muốn, consistency level không đòi số xác nhận bất khả thi?
-7. **Phân tích per-node cause:** `AllNodesFailedException` có thể gói nhiều lỗi khác nhau; xem cause không lộ secret.
-8. **Phân loại query vs session lỗi:** bootstrap tốt nhưng `SELECT` chậm có thể do query shape, pool wait, disk, compaction hay node overloaded.
-9. **Giới hạn retry và overload:** tránh nhiều pod cùng rebuild session liên tục với backoff bằng nhau; dùng jitter/circuit breaker khi cần.
-10. **Xác minh khắc phục bằng lệnh thật:** thực thi câu query có partition key và quyền đúng, theo consistency level của service; đo latency và metadata sau khôi phục.
+1. **Read redacted config:** deployment/profile, seed list, port, local DC, keyspace, auth/TLS mode. Never log secret values.
+2. **Verify network context:** do the container/pod/VM have DNS and a TCP route to at least one seed, and is native CQL running on that port?
+3. **Check certificates/credentials:** distinguish TLS handshake, authn, and authz; do not use an admin account to temporarily silence errors.
+4. **Compare actual DC name:** does snitch/cluster metadata report `dc1` or `datacenter1`? Does Java's local DC match exactly?
+5. **Inspect advertised addresses:** which nodes did the driver discover? Are those nodes' IPs/DNS reachable from the app?
+6. **Confirm keyspace/RF:** does the keyspace exist, have replicas in the desired DC, and is the consistency level not demanding an impossible number of acks?
+7. **Analyze per-node causes:** `AllNodesFailedException` may wrap multiple distinct errors; inspect causes without exposing secrets.
+8. **Separate query vs session errors:** healthy bootstrap with slow `SELECT`s may stem from query shape, pool wait, disk, compaction, or overloaded nodes.
+9. **Limit retries and overload:** prevent pods from continuously rebuilding sessions with identical backoff; use jitter/circuit breakers when needed.
+10. **Verify remediation with a real command:** execute a query with the proper partition key and permissions at the service's consistency level; measure post-recovery latency and metadata.
 
-### Không dùng contact points như một cơ chế “cân bằng tải thủ công”
+### Do Not Use Contact Points as "Manual Load Balancing"
 
-Một sai lầm là mở ba session, mỗi session trỏ tới một node, rồi round-robin theo ứng dụng. Điều này thường làm mất lợi ích của token-aware routing và cluster metadata, tăng connection overhead, gây sai lệch session lifecycle. Một `CqlSession` được cấu hình đúng có thể route nhiều request qua các coordinator được driver chọn.
+A common mistake is opening three sessions, each pointing to one node, and round-robining in application code. This usually forfeits token-aware routing and cluster metadata, increases connection overhead, and breaks session lifecycle management. A properly configured `CqlSession` can route requests across driver-selected coordinators.
 
-Nếu có yêu cầu hard isolation giữa nhiều cluster hoặc nhiều security identities, mở nhiều session **có chủ đích** và quản lý rõ resource/qualifier; không tạo một session cho mỗi node chỉ để “tăng HA”.
+If hard isolation is required between multiple clusters or security identities, open multiple sessions **intentionally** and manage resources/qualifiers explicitly; do not create one session per node just to "increase HA".
 
-## 16. Bài tập tổng hợp: dịch vụ đơn hàng Java chạy trên hai datacenter
+## 16. Capstone Exercise: Java Order Service Across Two Datacenters
 
-Một hệ thống có cluster Cassandra:
+A system has a Cassandra cluster:
 
 ```text
 dc-hcm:
@@ -797,33 +797,32 @@ Replication: NetworkTopologyStrategy
   dc-hcm: 3
   dc-sgp: 3
 
-Service A triển khai gần dc-hcm
-Service B triển khai gần dc-sgp
+Service A deployed near dc-hcm
+Service B deployed near dc-sgp
 ```
 
-Dịch vụ có API đọc đơn theo `(tenant_id,order_id)`, liệt kê lịch sử theo khách/tháng và ghi một event `OrderPaid`. Dữ liệu nguồn thanh toán có thể nằm trong MongoDB; Cassandra có thể là read model nhận event qua outbox. Phần Redis cache và Neo4j recommendation được đồng bộ sau.
+The service exposes APIs to read an order by `(tenant_id,order_id)`, list history by customer/month, and write an `OrderPaid` event. The authoritative payment data may reside in MongoDB; Cassandra may be a read model receiving events via an outbox. Redis cache and Neo4j recommendations are synchronized afterward.
 
-**Nhiệm vụ thực hành:**
+**Practical tasks:**
 
-1. Chọn hai contact points cho Service A và Service B; giải thích vì sao không nhất thiết liệt kê tất cả sáu node.
-2. Chọn đúng `localDatacenter` cho mỗi service, phân biệt với tên cloud region và với keyspace RF.
-3. Viết mã `CqlSession.builder()` cho Service A và biến thể `application.conf`/Spring Boot. Quản lý session như một singleton được đóng khi ứng dụng tắt.
-4. Dùng metadata `getNodes()` để kiểm tra mỗi DC và các địa chỉ được khám phá có thể truy cập.
-5. Tạo PreparedStatement đọc đơn theo partition key; chọn CL `LOCAL_ONE` hay `LOCAL_QUORUM` theo contract, không dựa vào tên CL đơn lẻ.
-6. Kiểm thử một seed chết trước bootstrap; giải thích khác biệt với một seed chết **sau** khi session đã discover toàn cluster.
-7. Cố tình khai local DC sai rồi phân tích lỗi. Thử contact points là địa chỉ LB có metadata trả IP private để phát hiện vấn đề advertised address.
-8. Thiết kế kiểm thử TLS, credential sai, thiếu keyspace, mất node local, mất DC remote và timeout khi request ghi đang bay.
-9. Giải thích vì sao contact points không phải coordinator cố định, tại sao session không phải transaction và tại sao nó không tự bảo đảm đồng bộ Redis/Neo4j.
-10. Đề xuất log/metrics và runbook an toàn, tránh in mật khẩu, token hoặc địa chỉ nhạy cảm ra API response.
+1. Choose two contact points for Service A and Service B; explain why listing all six nodes is not strictly necessary.
+2. Choose the right `localDatacenter` for each service, distinguishing it from cloud region names and keyspace RF.
+3. Write `CqlSession.builder()` code for Service A along with `application.conf`/Spring Boot variants. Manage the session as a singleton closed on application shutdown.
+4. Use `getNodes()` metadata to verify each DC and confirm discovered addresses are reachable.
+5. Create a PreparedStatement to read orders by partition key; choose `LOCAL_ONE` or `LOCAL_QUORUM` by contract, not by CL name alone.
+6. Test a seed dying before bootstrap; explain the difference from a seed dying **after** the session has discovered the full cluster.
+7. Intentionally configure a wrong local DC and analyze the error. Try contact points pointing to an LB whose metadata returns private IPs to uncover advertised address issues.
+8. Design tests for TLS, wrong credentials, missing keyspace, local node loss, remote DC loss, and in-flight write timeout.
+9. Explain why contact points are not fixed coordinators, why a session is not a transaction, and why it does not automatically guarantee Redis/Neo4j synchronization.
+10. Propose safe logs/metrics and a runbook, avoiding printing passwords, tokens, or sensitive addresses in API responses.
 
-**Gợi ý đối chiếu:**
+**Reference notes:**
 
-- Service A chọn seed từ `cas-hcm-*` và `localDatacenter="dc-hcm"`; Service B chọn `cas-sgp-*` và `"dc-sgp"`. Driver dùng chúng để bootstrap rồi khám phá topology, không mặc định mọi query đi qua seed.
-- Tạo một `CqlSession` sống lâu cho mỗi cấu hình cluster/identity và tái sử dụng PreparedStatement. Trong Spring, chọn auto-config hoặc bean tự tạo có lifecycle rõ ràng.
-- Keyspace `commerce` có RF=3 mỗi DC; `LOCAL_QUORUM` thường cần hai local replicas, khác với `localDatacenter` là nhãn định tuyến.
-- Nếu seed reachable nhưng node được discover không reachable, cần sửa network/advertised addresses/provider configuration, không chỉ thêm seed.
-- Một write timeout có thể để kết quả chưa xác định; eventId/idempotency và đối soát nguồn là cần thiết. Cassandra read model không thay thế transaction nguồn MongoDB.
-- Kiểm thử trên cluster nhiều node/DC để chứng minh bootstrap và locality; một node đủ kiểm tra CRUD cơ bản nhưng không chứng minh failover/replication.
+- Service A picks seeds from `cas-hcm-*` and `localDatacenter="dc-hcm"`; Service B picks `cas-sgp-*` and `"dc-sgp"`. The driver uses them to bootstrap and discover topology, not to send every query through the seeds by default.
+- Create one long-lived `CqlSession` per cluster/identity config and reuse PreparedStatements. In Spring, choose either auto-config or an explicit bean with a clear lifecycle.
+- Keyspace `commerce` has RF=3 per DC; `LOCAL_QUORUM` typically requires two local replicas, distinct from `localDatacenter` which is a routing label.
+- If seeds are reachable yet discovered nodes are not, fix network/advertised addresses/provider configuration, not just by adding more seeds.
+- A write timeout can leave an unknown outcome; eventId/idempotency and source reconciliation are required. A Cassandra read model does not replace MongoDB source transactions.
+- Test on a multi-node/multi-DC cluster to prove bootstrap and locality; a single node suffices for basic CRUD checks but does not prove failover/replication.
 
-**Điểm cần nhớ:** khởi tạo `CqlSession` đúng không chỉ là truyền IP và gọi `build()`. **Contact points phục vụ khám phá ban đầu; local datacenter định hướng lựa chọn node; keyspace replication/consistency quyết định bảo đảm dữ liệu; session giữ kết nối và metadata lâu dài.** Khi các lớp này được cấu hình và kiểm chứng đồng bộ với topology thật, ứng dụng Java mới có cơ sở truy cập Cassandra ổn định, hiệu quả và có thể chẩn đoán khi lỗi xảy ra.
-
+**Key takeaway:** initializing `CqlSession` properly is not just passing an IP and calling `build()`. **Contact points serve initial discovery; local datacenter guides node selection; keyspace replication/consistency governs data guarantees; the session holds long-lived connections and metadata.** Only when these layers are configured and verified against real topology does a Java application have a foundation for stable, efficient Cassandra access that can be diagnosed when failures occur.

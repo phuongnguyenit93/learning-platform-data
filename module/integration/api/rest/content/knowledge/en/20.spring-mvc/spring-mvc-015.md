@@ -1,55 +1,55 @@
-# Filter, HandlerInterceptor và ranh giới trách nhiệm
+# Filter, HandlerInterceptor, and Responsibility Boundaries
 
-## 1. Vì sao phải chọn đúng điểm mở rộng?
+## 1. Why Choose the Right Extension Point?
 
-Một REST API cần request ID, đo latency, phân quyền, lỗi chuẩn và audit. Đặt tất cả vào controller gây lặp; dồn vào một Filter/Interceptor dễ sai khi không khớp route, security từ chối hoặc xử lý async.
+A REST API needs request IDs, latency metrics, authorization, standardized errors, and auditing. Putting everything into controllers causes duplication; stuffing everything into a Filter or Interceptor breaks on unmatched routes, security rejections, or async processing.
 
-Hai cơ chế thường bị nhầm lẫn:
+Two commonly confused mechanisms:
 
-- **Servlet Filter** nằm ở tầng **Servlet container**, bao quanh một servlet request/response trước cả khi Spring MVC biết controller nào sẽ được gọi.
-- **HandlerInterceptor** nằm trong **Spring MVC HandlerMapping**, có thể quan sát handler đã được chọn và tham gia lifecycle trước/sau xử lý MVC.
-- **Controller/service, Spring Security, Bean Validation, ControllerAdvice** có ranh giới riêng; không phải điều gì cũng nên đặt vào một trong hai loại interceptor.
+- **Servlet Filter** lives at the **Servlet container** layer, wrapping a servlet request/response even before Spring MVC knows which controller will be called.
+- **HandlerInterceptor** lives inside **Spring MVC HandlerMapping**, observing the resolved handler and participating in pre/post MVC execution lifecycles.
+- **Controller/service, Spring Security, Bean Validation, and ControllerAdvice** each have clear boundaries; not every concern belongs in either interceptor mechanism.
 
-Bài thuộc chương **Spring MVC**, module **INTEGRATION_API_REST**, trong bối cảnh resource, URI, HTTP methods/status, OpenAPI, security, lỗi, cache, idempotency và Java/Spring. Trọng tâm là **ranh giới lifecycle và bảo mật**.
+This lesson belongs to the **Spring MVC** chapter of the **INTEGRATION_API_REST** module, in the context of resources, URIs, HTTP methods/statuses, OpenAPI, security, errors, caching, idempotency, and Java/Spring. Its focus is **lifecycle and security boundaries**.
 
-Sau bài học, bạn có thể giải thích thứ tự filter–dispatcher–interceptor, viết ví dụ Spring Boot 3, xử lý exception/async, đo metric không lộ PII và xây test chứng minh từng nhánh hoạt động đúng.
+After this lesson, you can explain the filter–dispatcher–interceptor ordering, write Spring Boot 3 examples, handle exceptions and async dispatches, emit metrics without leaking PII, and build tests proving each branch behaves accurately.
 
-## 2. Đường đi của một HTTP request
+## 2. Path of an HTTP Request
 
-Với Spring MVC trên Servlet stack, luồng xử lý đồng bộ được giản lược:
+In Spring MVC on the Servlet stack, the synchronous flow simplifies to:
 
 ~~~mermaid
 flowchart TD
     A["HTTP client"] --> B["Gateway / proxy"]
     B --> C["Servlet Filter chain"]
-    C --> S["Spring Security FilterChainProxy (nếu có)"]
+    C --> S["Spring Security FilterChainProxy (if present)"]
     S --> D["DispatcherServlet"]
-    D --> M["HandlerMapping chọn handler và interceptor"]
+    D --> M["HandlerMapping selects handler and interceptors"]
     M --> P["HandlerInterceptor.preHandle"]
     P --> H["HandlerAdapter: argument resolution, validation, controller"]
     H --> V["Service / domain / database"]
     V --> R["Return value handler / message converter"]
-    R --> Q["HandlerInterceptor.postHandle (khi thích hợp)"]
-    Q --> X["Render / hoàn tất MVC"]
+    R --> Q["HandlerInterceptor.postHandle (when applicable)"]
+    Q --> X["Render / complete MVC"]
     X --> Y["HandlerInterceptor.afterCompletion"]
-    Y --> Z["Filter chain quay về client"]
+    Y --> Z["Filter chain unwinds to client"]
 ~~~
 
-Sơ đồ là **happy path đồng bộ**, không áp dụng nguyên xi cho exception/async. Spring Security nằm trong servlet filter chain; thứ tự các filter phụ thuộc cấu hình.
+This diagram shows the **synchronous happy path**, not exception or async paths verbatim. Spring Security runs inside the servlet filter chain; exact filter ordering depends on configuration.
 
-### 2.1. Filter bao quanh toàn servlet pipeline
+### 2.1. Filters Wrap the Entire Servlet Pipeline
 
 ~~~text
-Filter A: trước
-  Filter B: trước
+Filter A: before
+  Filter B: before
     DispatcherServlet
-  Filter B: sau
-Filter A: sau
+  Filter B: after
+Filter A: after
 ~~~
 
-Filter có thể dừng request trước khi gọi phần tiếp theo của chain. Khi đó controller, HandlerInterceptor và các MVC exception resolver có thể không chạy. Filter được cấu hình phù hợp có thể thấy cả 401 từ security, 404 không có handler, static resources hoặc ERROR dispatch.
+A Filter can short-circuit the request before invoking the rest of the chain. When it does, controllers, `HandlerInterceptor`s, and MVC exception resolvers may never run. Properly ordered filters observe Security 401s, unmatched 404s, static resources, or `ERROR` dispatches.
 
-### 2.2. HandlerInterceptor tham gia sau khi chọn handler
+### 2.2. HandlerInterceptor Joins After Handler Selection
 
 ~~~text
 Interceptor A.preHandle
@@ -61,33 +61,33 @@ Interceptor B.afterCompletion
 Interceptor A.afterCompletion
 ~~~
 
-Trình tự trên đòi **mọi preHandle trả true** và xử lý đồng bộ. Interceptor thấy handler đã match (thường là HandlerMethod) và route pattern; Filter thông thường chưa biết handler này.
+This sequence requires **every `preHandle` to return `true`** and synchronous execution. Interceptors see the matched handler (usually `HandlerMethod`) and route pattern; ordinary Filters do not know this handler yet.
 
-## 3. Ma trận chọn điểm mở rộng
+## 3. Extension Point Selection Matrix
 
-| Nhu cầu | Nơi phù hợp | Lý do |
+| Need | Best Place | Reason |
 | --- | --- | --- |
-| Gắn **X-Request-ID** cho response, kể cả lỗi chặn sớm | **Filter** đặt đúng thứ tự | Bao quanh request trước MVC. |
-| MDC, trace context tại request thread | Filter + **tracing infrastructure** | Cleanup phải đúng và async cần propagation riêng. |
-| Đo latency theo **route template** và HandlerMethod | **HandlerInterceptor** hoặc framework metrics | Biết handler đã map, tránh dùng path chứa ID thật. |
-| Đọc annotation tùy chỉnh của controller | **HandlerInterceptor** | HandlerMethod đã có metadata. |
-| Xác thực JWT/OAuth2, entry point 401/403, CSRF | **Spring Security filter chain** | Có cơ chế bảo mật, exception handlers, method security. |
-| Quyền truy cập đơn hàng của tenant | **Service/domain** và method security | Phải đọc resource thật, path matching không đủ. |
-| Validate JSON/DTO | **Argument resolver, Bean Validation, controller** | Cần áp ràng buộc field/schema. |
-| Chuyển exception MVC thành Problem Details | **@RestControllerAdvice** | Gắn với MVC error handling. |
-| Lỗi phát sinh trước DispatcherServlet | **Security handlers / chuyên biệt Filter** | MVC ControllerAdvice có thể không chạy. |
-| Idempotency và race condition của POST | **Service + persistent storage nguyên tử** | Chỉ thấy header chưa chống lệnh chạy lặp. |
-| Quota/rate limit phân tán | **Gateway / limiter có shared state** | Local interceptor không chia sẻ trạng thái giữa instance. |
-| Audit thay đổi nghiệp vụ | **Domain/service** | Biết hành động thành công/rollback và quyền người dùng. |
-| Dữ liệu response dạng streaming | **Controller/service streaming**, log metadata tại Filter | Tránh buffer file lớn hoặc thay đổi body. |
+| Attach **`X-Request-ID`** to responses, including early rejections | Properly ordered **Filter** | Wraps requests before MVC. |
+| MDC, trace context on request thread | Filter + **tracing infrastructure** | Cleanup must be guaranteed, and async needs dedicated propagation. |
+| Measure latency by **route template** and `HandlerMethod` | **HandlerInterceptor** or framework metrics | Knows mapped handler; avoids paths containing real IDs. |
+| Inspect custom controller annotations | **HandlerInterceptor** | `HandlerMethod` metadata is available. |
+| JWT/OAuth2 auth, 401/403 entry points, CSRF | **Spring Security filter chain** | Provides security mechanisms, exception handlers, method security. |
+| Tenant access permissions for orders | **Service/domain** and method security | Must inspect actual resources; path matching is insufficient. |
+| Validate JSON/DTOs | **Argument resolver, Bean Validation, controller** | Enforces field/schema constraints. |
+| Translate MVC exceptions to Problem Details | **`@RestControllerAdvice`** | Tied to MVC error handling. |
+| Errors raised before `DispatcherServlet` | **Security handlers / dedicated Filter** | MVC `ControllerAdvice` may not run. |
+| Idempotency and POST race conditions | **Service + atomic persistent storage** | Reading a header alone does not stop duplicate execution. |
+| Distributed quotas/rate limits | **Gateway / shared-state limiter** | Local interceptors do not share state across instances. |
+| Business change audit trails | **Domain/service** | Knows whether actions committed/rolled back and caller permissions. |
+| Streaming response payloads | **Controller/service streaming**, log metadata in Filter | Avoids buffering large files or mutating bodies. |
 
-**Nguyên tắc:** Filter cho logic mức servlet; Interceptor khi cần biết handler MVC; Security, service, validator và exception handler cho trách nhiệm chuyên biệt. Không dùng “có thể đọc request” làm lý do duy nhất để đặt nghiệp vụ vào một điểm mở rộng.
+**Principle:** Filters for servlet-level concerns; Interceptors when MVC handler metadata is needed; Security, services, validators, and exception handlers for their specialized domains. Never use "can read the request" as the sole reason to put business logic in an extension hook.
 
-## 4. Servlet Filter: ví dụ Request ID an toàn
+## 4. Servlet Filter: Safe Request ID Example
 
-Spring cung cấp **OncePerRequestFilter**, thuận tiện để hạn chế gọi lặp trong một dispatch. Tuy nhiên, nó **không mặc nhiên bảo đảm chạy một lần cho toàn bộ vòng đời async/error**. Dispatcher types và các hook của lớp quyết định.
+Spring provides **`OncePerRequestFilter`**, convenient for avoiding repeated runs within a single dispatch. However, it **does not automatically guarantee once-per-entire-async/error-lifecycle** execution. Dispatcher types and class hooks govern behavior.
 
-### 4.1. Tạo hoặc chấp nhận X-Request-ID có giới hạn
+### 4.1. Generating or Accepting Bounded X-Request-ID
 
 ~~~java
 import java.io.IOException;
@@ -127,11 +127,11 @@ public final class RequestIdFilter extends OncePerRequestFilter {
 }
 ~~~
 
-**MDC phải được dọn trong finally**, kể cả khi controller ném exception, vì thread của container có thể được tái sử dụng. Whitelist ID tránh ký tự điều khiển và nhãn log không giới hạn. Đây là correlation ID, **không phải idempotency key, authentication token hoặc bằng chứng client đáng tin**. Với distributed tracing, chuẩn W3C Trace Context có ý nghĩa riêng.
+**MDC must be cleared in `finally`**, even when controllers throw exceptions, because container threads are reused. Allowlisting IDs prevents control characters and unbounded log labels. This is a correlation ID—**not an idempotency key, authentication token, or trusted client proof**. For distributed tracing, W3C Trace Context serves a distinct role.
 
-### 4.2. Đăng ký filter, không đăng ký trùng
+### 4.2. Registering Filters Without Duplicates
 
-Ví dụ dùng FilterRegistrationBean; không đồng thời thêm @Component trên RequestIdFilter:
+Example using `FilterRegistrationBean`; do not simultaneously annotate `RequestIdFilter` with `@Component`:
 
 ~~~java
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -152,21 +152,21 @@ class RequestFilterConfig {
 }
 ~~~
 
-Kiểm thử order với CORS/Security. Muốn 401/403 cũng có request ID, filter phải chạy **trước nơi security từ chối**. Gateway ID cần chính sách trust/propagation.
+Test ordering relative to CORS/Security. For 401/403 responses to also carry the request ID, the filter must run **before Security rejects**. Gateway-supplied IDs require explicit trust/propagation rules.
 
-### 4.3. Không tự đọc body trong Filter để log
+### 4.3. Never Read the Request Body in a Filter to Log It
 
-Đọc InputStream trong Filter có thể làm @RequestBody rỗng. **ContentCachingRequestWrapper** chỉ cache byte đã được đọc; cần giới hạn dung lượng và redaction. Response wrapper không được phá streaming/Content-Length. **Không log body thô chứa secrets/PII**.
+Reading `InputStream` in a Filter can leave `@RequestBody` empty. **`ContentCachingRequestWrapper`** only caches bytes once read; enforce size limits and redaction. Response wrappers must not break streaming or `Content-Length`. **Never log raw bodies containing secrets or PII.**
 
-## 5. HandlerInterceptor: theo dõi handler đã định tuyến
+## 5. HandlerInterceptor: Observing the Routed Handler
 
-Ba callback chính:
+Three main callbacks:
 
-- **preHandle(request, response, handler):** chạy trước handler; true tiếp tục, false kết thúc việc xử lý handler hiện tại.
-- **postHandle(request, response, handler, modelAndView):** chạy sau handler khi luồng đồng bộ đi tới điểm thích hợp, trước view rendering. Với @ResponseBody/ResponseEntity, body có thể đã được serialize/ghi, nên đừng định sửa JSON hoặc header bắt buộc tại đây.
-- **afterCompletion(request, response, handler, ex):** cleanup sau MVC cho interceptor có preHandle thành công. Tham số ex không phải sổ ghi đầy đủ các lỗi đã được HandlerExceptionResolver xử lý.
+- **`preHandle(request, response, handler)`:** runs before the handler; `true` continues, `false` stops processing the current handler.
+- **`postHandle(request, response, handler, modelAndView)`:** runs after the handler on synchronous paths at the appropriate point before view rendering. With `@ResponseBody`/`ResponseEntity`, the body may already be serialized/committed, so never plan to alter JSON or required headers here.
+- **`afterCompletion(request, response, handler, ex)`:** cleanup after MVC for interceptors whose `preHandle` succeeded. The `ex` argument is not a complete record of errors already handled by `HandlerExceptionResolver`.
 
-### 5.1. Đo thời lượng handler với route pattern
+### 5.1. Measuring Handler Duration by Route Pattern
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -218,9 +218,9 @@ public final class HandlerTimingInterceptor implements HandlerInterceptor {
 }
 ~~~
 
-Log **route template**, không log UUID thật. Thời lượng interceptor không bao gồm mọi filter/gateway/network.
+Log **route templates**, never raw UUIDs. Interceptor duration excludes outer filters, gateways, and network time.
 
-### 5.2. Đăng ký theo nhóm route
+### 5.2. Registering by Route Group
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -241,35 +241,35 @@ class MvcObservabilityConfig implements WebMvcConfigurer {
 }
 ~~~
 
-Kiểm tra context path, actuator và handler mappings khác. **Path pattern không phải ranh giới bảo mật**.
+Verify context paths, Actuator endpoints, and other handler mappings. **Path patterns are not security boundaries.**
 
-### 5.3. preHandle trả false có hệ quả gì?
+### 5.3. Consequences of Returning `false` from `preHandle`
 
-Nếu preHandle trả false, handler không chạy. Interceptor từ chối phải **tự thiết lập status/body** hoặc delegate cho cơ chế lỗi phù hợp. Nó không nhận afterCompletion cho chính mình khi preHandle chưa thành công; các interceptor trước nó đã chạy thành công có thể được callback cleanup. Trả false mà không set response dễ tạo **200 rỗng**, rất khó phát hiện.
+If `preHandle` returns `false`, the handler does not run. A rejecting interceptor must **set the status/body itself** or delegate to an error mechanism. It will not receive `afterCompletion` itself since its `preHandle` did not return `true`; earlier interceptors that already succeeded receive cleanup callbacks. Returning `false` without writing a response often produces an **empty 200**, which is hard to spot.
 
-Với lỗi nghiệp vụ và validation, nên để controller/service báo lỗi và @RestControllerAdvice biến thành Problem Details thay vì viết JSON lỗi thủ công trong nhiều interceptor.
+For business and validation errors, let controllers/services raise errors and `@RestControllerAdvice` emit Problem Details rather than writing JSON errors manually inside multiple interceptors.
 
-## 6. Exception, async và dispatch: khác happy path ra sao?
+## 6. Exceptions, Async, and Dispatches: How They Differ from the Happy Path
 
-| Tình huống | Filter | HandlerInterceptor | Điểm dễ sai |
+| Scenario | Filter | HandlerInterceptor | Common Pitfalls |
 | --- | --- | --- | --- |
-| Controller thành công đồng bộ | Chạy trước/sau chain. | preHandle → handler → postHandle → afterCompletion. | Latency hai lớp khác nhau. |
-| Security trả 401/403 trước MVC | Filter đứng trước security có thể quan sát. | Có thể **không chạy**. | Không dùng interceptor thay authentication entry point. |
-| Không có handler / 404 | Filter thường có thể chạy. | Không bảo đảm chọn được handler/controller. | Còn tùy resource mapping/error dispatch. |
-| Controller ném exception | Finally của filter vẫn chạy nếu stack quay về. | postHandle có thể bỏ, afterCompletion cho interceptor đủ điều kiện. | Resolver có thể đã xử lý lỗi, tham số ex không đầy đủ. |
-| preHandle trả false | Filter vẫn quay về. | Không gọi controller; callback khác happy path. | Phải set status/body đúng. |
-| Callable/DeferredResult/async | Có thể nhiều servlet dispatch. | Có thể có callback khi kết quả được dispatch tiếp. | Thread mới không tự có MDC. |
-| ERROR dispatch | Tùy filter registration. | Tùy HandlerMapping. | Không kỳ vọng một hook bắt hết lỗi container. |
+| Synchronous controller success | Runs before/after chain. | `preHandle` → handler → `postHandle` → `afterCompletion`. | Two layers measure different latencies. |
+| Security returns 401/403 before MVC | Filters ordered before security can observe. | May **not run**. | Never use interceptors as auth entry points. |
+| No matching handler / 404 | Filters typically run. | Controller interceptor not guaranteed. | Depends on resource mapping / error dispatch. |
+| Controller throws exception | Filter `finally` still runs as stack unwinds. | `postHandle` skipped; `afterCompletion` runs for eligible interceptors. | Resolver may handle error, leaving `ex` incomplete. |
+| `preHandle` returns `false` | Filter still unwinds. | Controller skipped; callbacks differ from happy path. | Must set status/body explicitly. |
+| `Callable`/`DeferredResult`/async | Multiple servlet dispatches possible. | Resumed dispatch callbacks occur. | New threads lack MDC automatically. |
+| `ERROR` dispatch | Depends on filter registration. | Depends on `HandlerMapping`. | Never expect one hook to catch all container errors. |
 
-### 6.1. OncePerRequestFilter không phải once-per-request-lifetime
+### 6.1. `OncePerRequestFilter` Is Not Once-Per-Request-Lifetime
 
-Servlet có **DispatcherType.REQUEST, ASYNC, ERROR**. OncePerRequestFilter có các hook **shouldNotFilterAsyncDispatch()**, **shouldNotFilterErrorDispatch()** và cơ chế đánh dấu đã lọc trong một dispatch. Dispatcher type thực sự áp dụng còn phụ thuộc filter registration.
+Servlets define **`DispatcherType.REQUEST`, `ASYNC`, and `ERROR`**. `OncePerRequestFilter` exposes **`shouldNotFilterAsyncDispatch()`**, **`shouldNotFilterErrorDispatch()`**, and per-dispatch filtering markers. Actual dispatch types handled also depend on filter registration.
 
-MDC chỉ tồn tại trên **thread hiện tại**. Callable/@Async cần **context propagation** và cleanup riêng; request attribute không tự truyền ThreadLocal.
+MDC lives only on **the current thread**. `Callable`/`@Async` requires explicit **context propagation** and cleanup; request attributes do not automatically propagate `ThreadLocal` state.
 
 ### 6.2. AsyncHandlerInterceptor
 
-Khi handler bắt đầu async, Spring MVC có thể gọi **AsyncHandlerInterceptor.afterConcurrentHandlingStarted(...)** thay vì postHandle/afterCompletion ở initial dispatch, rồi xử lý tiếp khi có result dispatch.
+When a handler starts async work, Spring MVC can invoke **`AsyncHandlerInterceptor.afterConcurrentHandlingStarted(...)`** instead of `postHandle`/`afterCompletion` on the initial dispatch, resuming when the result dispatch occurs.
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -283,27 +283,27 @@ public final class AsyncLifecycleInterceptor
             HttpServletRequest request,
             HttpServletResponse response,
             Object handler) {
-        // Initial dispatch kết thúc để chuyển sang async.
-        // Không coi đây là lúc HTTP request đã hoàn tất.
+        // Initial dispatch ends to transition to async.
+        // Do not treat this as HTTP request completion.
     }
 }
 ~~~
 
-Timing interceptor giữ start qua resumed dispatch; timeout/cancel cần xử lý riêng. Ưu tiên instrumentation async của Spring/Micrometer/OpenTelemetry cho latency end-to-end.
+A timing interceptor preserves the start timestamp across resumed dispatches; timeouts/cancellations need dedicated handling. Prefer Spring/Micrometer/OpenTelemetry async instrumentation for end-to-end latency.
 
-### 6.3. postHandle không phải nơi sửa JSON
+### 6.3. `postHandle` Is Not Where You Edit JSON
 
-Với @ResponseBody/ResponseEntity, response converter có thể đã ghi hoặc commit body khi postHandle chạy. Đừng thêm field JSON, sửa Content-Type/ETag hay đổi status sau cùng ở đây. Dùng **controller/ResponseEntity** cho contract, hoặc response advice đúng chức năng có test.
+With `@ResponseBody`/`ResponseEntity`, the message converter may already have written or committed the body before `postHandle` runs. Never add JSON fields, alter `Content-Type`/`ETag`, or change status codes here. Use **controllers/`ResponseEntity`** for contracts, or a properly scoped, tested response advice.
 
-### 6.4. Exception ngoài DispatcherServlet
+### 6.4. Exceptions Outside `DispatcherServlet`
 
-Lỗi auth trong security chain, HTTP parsing ở container, CORS preflight và gateway rejection có thể xảy ra **trước MVC exception resolver**. @RestControllerAdvice không tự bắt các lỗi này. Muốn trả Problem Details đồng nhất, cần security handlers và error writer ở filter/gateway theo cùng hợp đồng.
+Auth errors in the security chain, HTTP parsing errors in the container, CORS preflights, and gateway rejections can occur **before the MVC exception resolver**. `@RestControllerAdvice` does not catch these automatically. For uniform Problem Details, configure security handlers and filter/gateway error writers to match the same contract.
 
-## 7. Bảo mật thuộc Security và domain, không thuộc timing interceptor
+## 7. Security Belongs to Security and Domain, Not Timing Interceptors
 
-Không viết interceptor kiểu “nếu path bắt đầu /admin thì kiểm tra role” làm bảo vệ chính. Route mới, alternate handler mappings hoặc request bên ngoài MVC có thể bypass; interceptor cũng không xử lý đầy đủ token, session, CSRF và quyền sở hữu dữ liệu.
+Never write an interceptor checking "if path starts with `/admin`, check role" as primary protection. New routes, alternate handler mappings, or requests outside MVC can bypass it, and interceptors do not handle tokens, sessions, CSRF, and object ownership properly.
 
-### 7.1. Ví dụ Spring Security cho route
+### 7.1. Spring Security Route Example
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -332,9 +332,9 @@ class ApiSecurityConfig {
 }
 ~~~
 
-Đoạn này giả định OAuth2 Resource Server với JWT issuer/JWK đã cấu hình. Cần cấu hình **CORS, CSRF** theo client thật: API dùng Bearer header khác ứng dụng đăng nhập cookie/session, nơi CSRF protection có thể cần thiết. Không tắt CSRF toàn cục chỉ vì tên endpoint là REST.
+This snippet assumes an OAuth2 Resource Server with JWT issuer/JWK configured. Configure **CORS and CSRF** for real clients: Bearer-header APIs differ from cookie/session apps where CSRF protection is required. Never disable CSRF globally merely because endpoints are named REST.
 
-Security rule kiểm tra quyền cấp thao tác; service vẫn phải xác minh actor/tenant đối với từng order:
+Security rules enforce operation-level permissions; services must still verify actor/tenant on every order:
 
 ~~~java
 import java.util.UUID;
@@ -364,22 +364,22 @@ class OrdersController {
 }
 ~~~
 
-**findAuthorized** phải được triển khai kiểm tra resource/tenant thật. Không lấy tenant từ query do client tùy ý chọn. Có thể thêm @EnableMethodSecurity và @PreAuthorize cho các quy tắc thích hợp, nhưng quyền sở hữu object vẫn phải được áp trong domain/service.
+**`findAuthorized`** must enforce real resource/tenant permissions. Never read tenant from arbitrary client query params. You can add `@EnableMethodSecurity` and `@PreAuthorize` where fitting, while keeping object ownership inside domain/service logic.
 
-### 7.2. Phân loại lỗi HTTP
+### 7.2. HTTP Error Classification
 
-| Tình huống | Status | Lớp xử lý |
+| Scenario | Status | Handling Layer |
 | --- | --- | --- |
-| Thiếu hoặc sai Bearer token | **401** với WWW-Authenticate phù hợp | Security authentication entry point. |
-| Đã xác thực nhưng thiếu scope | **403** | Security access denied handler. |
-| Biết ID nhưng không có quyền sở hữu | **403** hoặc **404** theo chính sách che tồn tại | Service authorization + exception mapping. |
-| Resource theo ID không tồn tại | **404** | Service + MVC exception handler. |
-| Body JSON/validation sai | **400/422** theo contract | MVC argument validation + handler. |
-| Lỗi không mong đợi | **5xx** với nội dung an toàn | MVC/security/gateway error pipeline phù hợp. |
+| Missing or invalid Bearer token | **401** with matching `WWW-Authenticate` | Security authentication entry point. |
+| Authenticated but missing scope | **403** | Security access denied handler. |
+| Knows ID without ownership | **403** or **404** per existence-hiding policy | Service authorization + exception mapping. |
+| Resource ID does not exist | **404** | Service + MVC exception handler. |
+| Invalid JSON body/validation | **400/422** per contract | MVC argument validation + handler. |
+| Unexpected failure | **5xx** with safe body | Appropriate MVC/security/gateway error pipeline. |
 
-Request ID trong response giúp tra log nhưng không cấp quyền. Không để Filter tự biến 401 thành 200 hoặc log access token.
+Request IDs in responses aid log lookup without granting permissions. Never let a Filter turn 401 into 200 or log access tokens.
 
-## 8. Error handling: ControllerAdvice dành cho lỗi MVC
+## 8. Error Handling: ControllerAdvice Is for MVC Errors
 
 ~~~java
 import java.net.URI;
@@ -397,7 +397,7 @@ class OrdersProblemHandler {
     @ExceptionHandler(OrderNotFoundException.class)
     ResponseEntity<ProblemDetail> notFound() {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-                HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng.");
+                HttpStatus.NOT_FOUND, "Order not found.");
         problem.setTitle("Order not found");
         problem.setType(URI.create(
                 "https://api.example.com/problems/order-not-found"));
@@ -408,48 +408,48 @@ class OrdersProblemHandler {
 }
 ~~~
 
-@RestControllerAdvice dùng cho exception xảy ra trong pipeline MVC; security 401/403 trước MVC phải được xử lý bởi Spring Security handlers. Đừng cố gọi ControllerAdvice như một helper từ Filter, hoặc dựa hoàn toàn vào đối số exception ở afterCompletion: exception có thể đã được MVC resolver xử lý. Với thông tin nhạy cảm, body lỗi cần redaction, type/code ổn định và không lộ stack trace.
+`@RestControllerAdvice` handles exceptions inside the MVC pipeline; pre-MVC 401/403 security errors must be handled by Spring Security handlers. Never invoke `ControllerAdvice` as a helper from a Filter, nor rely solely on `afterCompletion`'s exception parameter—it may already have been consumed by an MVC resolver. For sensitive data, error bodies need redaction, stable `type`/`code`, and zero stack traces.
 
-## 9. Quan sát vận hành và contract HTTP
+## 9. Operational Observability and HTTP Contracts
 
-### 9.1. Correlation, tracing và latency không đồng nghĩa
+### 9.1. Correlation, Tracing, and Latency Are Not Synonyms
 
-- **X-Request-ID:** định danh liên kết log theo request; xác định whitelist và trust boundary.
-- **traceparent/span:** tracing phân tán theo W3C và OpenTelemetry/Micrometer, có context và sampling riêng.
-- **HTTP server latency:** thời gian toàn request tại server; **handler latency:** phạm vi MVC; **DB latency:** tầng truy vấn.
+- **`X-Request-ID`:** per-request log correlation identifier; define allowlists and trust boundaries.
+- **`traceparent`/span:** W3C and OpenTelemetry/Micrometer distributed tracing, with its own context and sampling.
+- **HTTP server latency:** total request duration at the server; **handler latency:** MVC scope; **DB latency:** query layer.
 
-Đừng gọi metric trong interceptor là request-total-time rồi tuyên bố nó bao gồm gateway, security, network và async queue. Khi dùng async, initial dispatch có thể kết thúc rất sớm so với response thật.
+Never label an interceptor metric `request-total-time` claiming it includes gateways, security, network, and async queues. Under async, the initial dispatch can finish long before the actual response.
 
-### 9.2. Labels và dữ liệu cá nhân
+### 9.2. Labels and Personal Data
 
-Nhãn tốt: method, **route template**, status family. Tránh UUID/email/token/query/body. Audit chính thức ghi **sự kiện nghiệp vụ đã commit** ở service với redaction/retention.
+Good labels: method, **route template**, status family. Avoid UUIDs, emails, tokens, queries, or bodies. Formal audits record **committed business events** in the service with redaction/retention.
 
-### 9.3. Những hành vi thuộc controller/service
+### 9.3. Behaviors Owned by Controller/Service
 
-**ETag, Cache-Control, Location, Content-Type, 201/202/204, idempotency và transaction** phụ thuộc resource/nghiệp vụ. Filter có thể thêm header kỹ thuật chung, nhưng không nên đổi status hoặc tự đoán đơn đã được tạo. Interceptor thời gian không biết service đã commit, rollback hay tạo side effect, nên không thay thế domain audit.
+**ETag, `Cache-Control`, `Location`, `Content-Type`, 201/202/204, idempotency, and transactions** depend on resources and business rules. Filters may add cross-cutting technical headers, yet must not change statuses or guess whether an order was created. Timing interceptors do not know if a service committed, rolled back, or triggered side effects, so they never replace domain auditing.
 
-## 10. Kiểm thử thực tế: success, failure và async
+## 10. Realistic Testing: Success, Failure, and Async
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| F01 | GET hợp lệ | Filter gắn X-Request-ID, interceptor đo route, body/status đúng. |
-| F02 | GET không token | Security trả 401, Filter trước security vẫn gắn request ID; service không gọi. |
-| F03 | Token thiếu scope | 403; không vào service. |
-| F04 | Token có scope nhưng order khác tenant | Service từ chối 403/404 theo policy. |
-| F05 | Controller ném OrderNotFoundException | ControllerAdvice trả 404 Problem Details; MDC được cleanup. |
-| F06 | URL không tồn tại | 404; Filter có thể chạy nhưng interceptor controller không được bảo đảm. |
-| F07 | Interceptor preHandle trả false | Handler không chạy; status/body và cleanup đúng. |
-| F08 | JSON sai/validation fail | 400/422 theo contract, không log body nhạy cảm. |
-| F09 | Callable/DeferredResult | Không đếm metric đôi; async context và timeout được xử lý. |
-| F10 | 401/5xx qua gateway | X-Request-ID an toàn, không chèn header hoặc lộ token. |
-| F11 | Client gửi ID chứa CR/LF hoặc quá dài | Filter tạo UUID mới. |
-| F12 | Body lớn/streaming | Không tự buffer toàn dữ liệu hoặc phá luồng stream. |
+| F01 | Valid GET | Filter sets `X-Request-ID`, interceptor logs route, status/body match. |
+| F02 | GET without token | Security returns 401, pre-security Filter still sets request ID; service not called. |
+| F03 | Token missing scope | 403; service not entered. |
+| F04 | Valid scope, cross-tenant order | Service rejects 403/404 per policy. |
+| F05 | Controller throws `OrderNotFoundException` | `ControllerAdvice` returns 404 Problem Details; MDC cleaned up. |
+| F06 | Non-existent URL | 404; Filter runs while controller interceptor is not guaranteed. |
+| F07 | Interceptor `preHandle` returns `false` | Handler skipped; explicit status/body and cleanup work. |
+| F08 | Bad JSON/validation failure | 400/422 per contract; sensitive body not logged. |
+| F09 | `Callable`/`DeferredResult` | Metrics not double-counted; async context and timeouts handled. |
+| F10 | 401/5xx via gateway | Safe `X-Request-ID`, no header injection or leaked tokens. |
+| F11 | Client sends ID with CR/LF or excess length | Filter issues fresh UUID. |
+| F12 | Large body / streaming | Never buffers entire payload or breaks streaming. |
 
-### 10.2. MockMvc có Security và Filter
+### 10.2. MockMvc with Security and Filters
 
-Ví dụ test tích hợp trong một context Spring Boot có RequestIdFilter và SecurityFilterChain đã trình bày:
+Integration test example in a Spring Boot context with `RequestIdFilter` and `SecurityFilterChain` shown earlier:
 
 ~~~java
 import java.util.UUID;
@@ -489,60 +489,60 @@ class RequestPipelineIT {
 }
 ~~~
 
-**Điều kiện chạy:** cần dependency **spring-security-test**, fixture/mock OrderQueryService trả OrderView cho ID khi được phép và security context/JWT test thích hợp. Test trên chưa chứng minh giao dịch DB hay quyền tenant. Bổ sung test JWT thiếu authority để kiểm 403; nếu tắt security ở test, không thể suy ra quy tắc bảo mật của production.
+**Run prerequisites:** requires `spring-security-test`, a fixture/mock `OrderQueryService` returning `OrderView` when authorized, and matching security context/test JWTs. This test does not prove DB transactions or tenant isolation. Add a JWT test lacking authority to verify 403; disabling security in tests invalidates inferences about production security rules.
 
-### 10.3. Kiểm tra thứ tự callback
+### 10.3. Verifying Callback Ordering
 
-Với interceptor test thu thập sự kiện trong một collector thread-safe:
+With a test interceptor recording events into a thread-safe collector:
 
 ~~~text
 GET /api/orders/123 (success, sync)
 expected: filter.before, interceptor.pre, controller,
-          interceptor.post (nếu có), interceptor.after, filter.after
+          interceptor.post (if present), interceptor.after, filter.after
 
 GET /api/orders/123 (security rejects)
 expected: filter.before, security.reject, filter.after
 not expected: interceptor.pre, controller
 ~~~
 
-Timing interceptor ở phần 5 không override postHandle nên cần collector khác nếu muốn test callback ấy. Với async, thử MockMvc **asyncStarted → asyncDispatch**, timeout và context propagation, bảo đảm không ghi hai metric cho một HTTP request.
+Section 5's timing interceptor does not override `postHandle`, so use another collector if testing that callback. For async, exercise MockMvc **`asyncStarted` → `asyncDispatch`**, timeouts, and context propagation, ensuring a single HTTP request does not emit duplicate metrics.
 
-**Không chỉ test happy path:** lỗi phổ biến là Filter có ID trên 200 nhưng không có trên 401, callback afterCompletion không chạy khi preHandle false, hoặc MDC rò sang request kế tiếp.
+**Do not test only happy paths:** common bugs include Filters adding IDs on 200 yet missing them on 401, `afterCompletion` not running when `preHandle` returns `false`, or MDC leaking into the next request.
 
-## 11. Các phản mẫu thường gặp
+## 11. Common Anti-Patterns
 
-| Phản mẫu | Tại sao sai? | Thiết kế đúng hơn |
+| Anti-Pattern | Why Is It Wrong? | Better Design |
 | --- | --- | --- |
-| HandlerInterceptor thay Spring Security | Handler mapping không bảo vệ mọi đường vào. | SecurityFilterChain + domain auth. |
-| Filter đọc raw body để log | Tiêu thụ stream, lộ PII, tăng RAM. | Metadata và redaction có giới hạn. |
-| preHandle false nhưng không set status | Client nhận 200 rỗng. | Trả status/body hợp đồng hoặc lỗi thích hợp. |
-| Mỗi filter/interceptor tự phát JSON lỗi | Response không nhất quán. | Schema Problem Details, xử lý ở đúng lớp. |
-| Thêm ETag/Location trong postHandle | Response có thể đã commit. | ResponseEntity/controller/service. |
-| Dùng URL có UUID làm metric label | Cardinality cao, lộ dữ liệu. | Route template. |
-| Đặt MDC nhưng không dùng finally | Rò context qua thread reuse. | Cleanup và async context propagation. |
-| Tin OncePerRequestFilter chạy duy nhất trên mọi dispatch | Sai với REQUEST/ASYNC/ERROR. | Kiểm tra hook và dispatcher types. |
-| Rate limiter bằng counter trong interceptor | Không đồng bộ giữa nhiều instance. | Shared-state limiter/gateway. |
-| Audit “order created” trước handler | Transaction có thể rollback. | Domain audit sau commit/outbox. |
+| `HandlerInterceptor` instead of Spring Security | Handler mapping does not guard all entry paths. | `SecurityFilterChain` + domain auth. |
+| Filter reading raw body to log | Consumes stream, leaks PII, spikes RAM. | Metadata and bounded redaction. |
+| `preHandle` returning `false` without setting status | Client gets empty 200. | Return contract status/body or proper error. |
+| Each filter/interceptor hand-crafting JSON errors | Inconsistent responses. | Problem Details schema, handled at the right layer. |
+| Adding `ETag`/`Location` in `postHandle` | Response may already be committed. | `ResponseEntity`/controller/service. |
+| URL with UUID as metric label | High cardinality, leaks data. | Route template. |
+| Setting MDC without `finally` | Leaks context across pooled threads. | `finally` cleanup and async context propagation. |
+| Assuming `OncePerRequestFilter` runs once across all dispatches | False across `REQUEST`/`ASYNC`/`ERROR`. | Check hooks and dispatcher types. |
+| Rate limiter using local counters in an interceptor | Not synchronized across instances. | Shared-state limiter/gateway. |
+| Auditing "order created" before handler finishes | Transaction may roll back. | Domain audit after commit/outbox. |
 
-## 12. Bài tập: phân chia trách nhiệm cho Orders API
+## 12. Exercise: Dividing Responsibilities for Orders API
 
-Một ứng dụng Spring Boot có **GET /api/orders/{id}**, **POST /api/orders**, **GET /public/health** và **GET /api/reports/{id}/download**. Dùng JWT Bearer, proxy và endpoint bất đồng bộ. Yêu cầu mọi response có request ID, đo p95 theo route, không log bí mật, trả lỗi chuẩn, tenant chỉ đọc đơn của mình và download không bị buffer.
+A Spring Boot application serves **`GET /api/orders/{id}`**, **`POST /api/orders`**, **`GET /public/health`**, and **`GET /api/reports/{id}/download`**. It uses JWT Bearer tokens, a proxy, and an async endpoint. Requirements: every response carries a request ID, p95 measured per route, no secrets logged, standardized errors, tenants read only their own orders, and downloads are never buffered.
 
-**Yêu cầu:** (1) Chọn nơi đặt request ID, timing, auth, tenant check và error mapping. (2) Mô tả đường đi khi thiếu JWT và khi controller ném exception. (3) Chỉ ra cách xử lý MDC/metric với Callable. (4) Đề xuất ba phép thử xác minh 401 có ID, quyền tenant và streaming. (5) Nêu chính sách CORS/preflight phù hợp.
+**Tasks:** (1) assign places for request ID, timing, auth, tenant checks, and error mapping. (2) Trace execution when JWT is missing and when the controller throws an exception. (3) Explain MDC/metric handling with `Callable`. (4) Propose three tests proving 401 keeps the ID, tenant isolation holds, and downloads stream. (5) Specify a matching CORS/preflight policy.
 
-**Hướng giải:** Filter trước security tạo ID; Spring Security kiểm Bearer/scope và CORS; service kiểm tenant; ControllerAdvice xử lý lỗi MVC, security handlers xử lý 401/403; timing theo route ở interceptor hoặc framework observations. Với async, dùng context propagation và callback đúng, không lấy thời gian initial dispatch làm toàn bộ latency. Test 401 còn X-Request-ID, tenant khác bị từ chối, và download stream không bị đọc vào RAM; CORS phải giới hạn origin/credentials và xử lý preflight trước khi auth chặn nhầm.
+**Solution guide:** pre-security Filter creates the ID; Spring Security checks Bearer/scopes and CORS; service checks tenant; `ControllerAdvice` handles MVC errors while security handlers handle 401/403; route timing lives in an interceptor or framework observations. For async, use context propagation and proper callbacks rather than taking initial dispatch time as total latency. Test that 401 retains `X-Request-ID`, cross-tenant requests are denied, and streaming downloads are not buffered into RAM; CORS must constrain origins/credentials and resolve preflight before auth blocks it.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Phân biệt **Filter ở Servlet layer** với **HandlerInterceptor ở MVC layer**.
-- [ ] Kiểm tra Filter order, URL pattern, dispatcher types và Spring Security chain trong context thật.
-- [ ] Request ID hợp lệ, không log secrets; MDC cleanup trong finally.
-- [ ] Interceptor đo theo route template, hiểu preHandle/postHandle/afterCompletion.
-- [ ] preHandle false không tạo 200 rỗng; cleanup interceptor trước đó đúng.
-- [ ] Async, ERROR dispatch, timeout và thread context được test; không mặc định once-per-lifetime.
-- [ ] Authentication/authorization thuộc Security và service/domain, không trông chờ interceptor.
-- [ ] Lỗi MVC dùng ControllerAdvice/ProblemDetail, lỗi security xử lý ở security layer.
-- [ ] ETag, Location, cache, idempotency, transaction và audit thuộc đúng tầng nghiệp vụ.
-- [ ] MockMvc/integration tests bao phủ 200, 401, 403, 404, exception, async và streaming.
+- [ ] Distinguish **Servlet-layer Filter** from **MVC-layer HandlerInterceptor**.
+- [ ] Verify Filter ordering, URL patterns, dispatcher types, and Spring Security chain in a real context.
+- [ ] Request IDs are validated, no secrets logged; MDC cleaned up in `finally`.
+- [ ] Interceptors measure by route template and understand `preHandle`/`postHandle`/`afterCompletion`.
+- [ ] `preHandle` returning `false` never leaves empty 200s; prior interceptors clean up properly.
+- [ ] Async, `ERROR` dispatches, timeouts, and thread context tested; never assume once-per-lifetime.
+- [ ] Authentication/authorization live in Security and service/domain, never in interceptors.
+- [ ] MVC errors use `ControllerAdvice`/`ProblemDetail`; security errors are handled at the security layer.
+- [ ] `ETag`, `Location`, caching, idempotency, transactions, and auditing sit in the proper business layers.
+- [ ] MockMvc/integration tests cover 200, 401, 403, 404, exceptions, async, and streaming.
 
-**Kết luận:** Filter bao quanh Servlet request; HandlerInterceptor tham gia vòng đời handler được Spring MVC lựa chọn. Chúng bổ sung cho nhau nhưng **không thay thế Spring Security, validation, ControllerAdvice hoặc service**. Khi ranh giới rõ, thứ tự và async được kiểm thử, REST API vừa quan sát được vừa giữ đúng hợp đồng bảo mật và dữ liệu.
+**Conclusion:** Filters wrap Servlet requests; `HandlerInterceptor`s join the lifecycle of handlers selected by Spring MVC. They complement each other, yet **never replace Spring Security, validation, `ControllerAdvice`, or services**. When boundaries are clear and ordering/async paths are tested, REST APIs remain observable while upholding their security and data contracts.

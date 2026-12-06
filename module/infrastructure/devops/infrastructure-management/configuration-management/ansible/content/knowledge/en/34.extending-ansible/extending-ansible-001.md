@@ -1,141 +1,141 @@
-# Đánh giá khi cần module hoặc plugin riêng thay cho nội dung sẵn có
+# Evaluating When to Build a Custom Module or Plugin Instead of Using Existing Content
 
-Ansible cung cấp nhiều cách tự động hóa: module có sẵn, playbook, roles, collections, template Jinja2, lookup, filter, inventory plugin và connection plugin. Khi gặp một hệ thống mới hoặc quy trình cấu hình đặc thù, phản xạ phổ biến là **viết ngay module Python hoặc plugin riêng**. Cách đó đôi khi cần thiết, nhưng thường tạo thêm một thành phần phải kiểm thử, phát hành, cập nhật bảo mật và hỗ trợ qua nhiều phiên bản Ansible.
+Ansible provides many ways to automate: built-in modules, playbooks, roles, collections, Jinja2 templates, lookups, filters, inventory plugins, and connection plugins. When encountering a new system or a specialized configuration workflow, a common reflex is to **immediately write a custom Python module or plugin**. That approach is sometimes necessary, but it often creates an extra component that must be tested, released, patched for security, and supported across multiple Ansible versions.
 
-Bài học thuộc chương **Mở rộng Ansible** trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**, nơi người học đã làm việc với inventory, kết nối, playbook, module, Jinja2, roles, collections, Vault và kiểm tra thay đổi trước khi chạy trên nhiều máy. Mục tiêu không chỉ là biết *cách* viết phần mở rộng mà quan trọng hơn là **đánh giá khi nào đáng viết**, khi nào nên tái sử dụng nội dung sẵn có và cách chứng minh quyết định kỹ thuật đó.
+This lesson belongs to the **Extending Ansible** chapter in the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE** module, where learners have already worked with inventory, connections, playbooks, modules, Jinja2, roles, collections, Vault, and pre-run change checks across multiple hosts. The goal is not only to know *how* to write an extension, but more importantly to **evaluate when it is worth writing**, when to reuse existing content, and how to justify that engineering decision.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **module**, **plugin**, **role**, **collection** và một đoạn task dùng module có sẵn.
-2. Ưu tiên tìm giải pháp **ansible.builtin**, collection phù hợp và mô hình playbook/role trước khi phát triển mới.
-3. Đánh giá yêu cầu về idempotency, check mode, diff, lỗi, bảo mật, hiệu năng, phạm vi tái sử dụng và chi phí bảo trì.
-4. Chọn đúng điểm mở rộng: module để quản lý trạng thái tài nguyên; filter/lookup/inventory/action/connection plugin cho những nhu cầu khác nhau.
-5. Thiết kế hợp đồng đầu vào/đầu ra, kiểm thử và đóng gói một phần mở rộng vào collection với ranh giới quyền rõ ràng.
+1. Distinguish between a **module**, **plugin**, **role**, **collection**, and a set of tasks using built-in modules.
+2. Prioritize looking for **ansible.builtin** solutions, suitable collections, and playbook/role patterns before building something new.
+3. Evaluate requirements for idempotency, check mode, diff, errors, security, performance, reuse scope, and maintenance cost.
+4. Choose the right extension point: modules to manage resource state; filter/lookup/inventory/action/connection plugins for their respective needs.
+5. Design an input/output contract, tests, and package an extension into a collection with clear permission boundaries.
 
-## 1. Nắm đúng công cụ trước khi quyết định mở rộng
+## 1. Know the right tool before deciding to extend
 
-Các thành phần Ansible có mục đích khác nhau:
+Ansible components serve different purposes:
 
-| Thành phần | Nó làm gì? | Khi nào ưu tiên? |
+| Component | What does it do? | When to prioritize it? |
 | --- | --- | --- |
-| **Playbook/task** | Điều phối các bước và điều kiện theo host | Quy trình có thể mô tả bằng module sẵn có |
-| **Role** | Đóng gói tasks, handlers, defaults, templates, files, meta | Cần tái sử dụng một quy trình cấu hình |
-| **Module** | Thực hiện một đơn vị thao tác/quản lý tài nguyên và trả kết quả JSON | Cần giao diện tài nguyên có trạng thái rõ ràng |
-| **Plugin** | Mở rộng một cơ chế của Ansible: filter, lookup, inventory, connection, callback, action... | Cần thay đổi cách Ansible lấy dữ liệu, kết nối, render hoặc điều phối |
-| **Collection** | Gói phân phối modules, plugins, roles, module_utils, tài liệu và tests | Cần chia sẻ, version hóa và phát hành nội dung Ansible |
-| **Jinja2 template** | Render dữ liệu thành văn bản theo biến | Chỉ cần tạo file cấu hình từ dữ liệu đã được chuẩn bị |
+| **Playbook/task** | Orchestrates steps and conditions per host | The workflow can be described using existing modules |
+| **Role** | Packages tasks, handlers, defaults, templates, files, and meta | You need to reuse a configuration workflow |
+| **Module** | Performs a unit of work/resource management and returns a JSON result | You need a clearly stateful resource interface |
+| **Plugin** | Extends an Ansible mechanism: filter, lookup, inventory, connection, callback, action, etc. | You need to change how Ansible retrieves data, connects, renders, or orchestrates |
+| **Collection** | Distribution package for modules, plugins, roles, module_utils, docs, and tests | You need to share, version, and release Ansible content |
+| **Jinja2 template** | Renders data into text using variables | You only need to generate a config file from prepared data |
 
-**Collection là phương tiện đóng gói**, không phải giải pháp thay thế module hoặc plugin. Một collection có thể chứa cả hai. Một role cũng không phải module: role thường gọi nhiều module để tiến hành các bước, còn module định nghĩa một thao tác với tham số và kết quả có cấu trúc.
+**A collection is a packaging mechanism**, not a replacement for a module or plugin. A collection can contain both. Similarly, a role is not a module: a role typically calls multiple modules to execute steps, whereas a module defines a single operation with structured parameters and results.
 
-### Module và plugin khác nhau về trách nhiệm
+### Modules and plugins differ in responsibility
 
-Module như **ansible.builtin.file**, **ansible.builtin.template**, **ansible.builtin.uri** thường được gọi từ task và có hợp đồng trạng thái **changed/failed**. Nhiều module thực thi trên managed node; khi dùng **hosts: localhost**, **connection: local** hoặc **delegate_to: localhost**, module chạy tại môi trường được chỉ định.
+Modules such as **ansible.builtin.file**, **ansible.builtin.template**, and **ansible.builtin.uri** are typically invoked from tasks and follow a **changed/failed** state contract. Many modules execute on the managed node; when using **hosts: localhost**, **connection: local**, or **delegate_to: localhost**, the module runs in the designated environment.
 
-Plugin có nhiều loại và vị trí thực thi:
+Plugins come in several types with different execution locations:
 
-- **Filter plugin** bổ sung hàm chuyển đổi giá trị trong Jinja2.
-- **Lookup plugin** lấy dữ liệu từ nguồn phục vụ quá trình template/biến, thường ở phía control node.
-- **Inventory plugin** biến nguồn dữ liệu thành host/group/vars.
-- **Connection plugin** xác định cách giao tiếp với đích.
-- **Callback plugin** xử lý events/output.
-- **Action plugin** chạy logic điều phối ở phía controller cho một task/module.
-- **Strategy plugin** điều chỉnh cách lập lịch task giữa các host.
+- **Filter plugins** add value transformation functions in Jinja2.
+- **Lookup plugins** fetch data from external sources for templating/variables, usually on the control node.
+- **Inventory plugins** turn a data source into hosts/groups/vars.
+- **Connection plugins** define how to communicate with a target.
+- **Callback plugins** handle events and output.
+- **Action plugins** run controller-side orchestration logic for a task/module.
+- **Strategy plugins** adjust how tasks are scheduled across hosts.
 
-Không nên tạo module mới chỉ để viết hoa chuỗi hay chuẩn hóa tên: đó là trường hợp có thể dùng **filter**. Ngược lại, không nên thực hiện thao tác ghi cấu hình hạ tầng trực tiếp trong filter; nó làm mờ mô hình **changed**, **check mode**, lỗi và quyền.
+You should not create a new module just to uppercase a string or normalize a name: that is a case for a **filter**. Conversely, you should not write infrastructure configuration changes directly inside a filter; doing so obscures the **changed**, **check mode**, error, and permission models.
 
-## 2. Cây quyết định: tái sử dụng trước, mở rộng sau
+## 2. Decision tree: reuse first, extend later
 
-Quy trình lựa chọn có thể biểu diễn như sau:
+The selection workflow can be represented as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Phát sinh nhu cầu tự động hóa] --> B{Module built-in hoặc collection đã xử lý được?}
-    B -- Có --> C[Dùng module phù hợp và kiểm thử]
-    B -- Chưa --> D{Có thể ghép an toàn bằng nhiều task/role?}
-    D -- Có --> E[Dùng playbook/role với idempotency và verify]
-    D -- Không --> F{Chỉ cần chuyển đổi dữ liệu hoặc nguồn biến?}
-    F -- Có --> G[Đánh giá filter/lookup/inventory plugin]
-    F -- Không --> H{Cần quản lý một tài nguyên có trạng thái?}
-    H -- Có --> I[Đánh giá custom module]
-    H -- Không --> J[Đánh giá action/connection/callback/strategy plugin]
-    I --> K[Thiết kế API, test, security, ownership]
+    A[Automation need arises] --> B{Can a built-in module or collection handle it?}
+    B -- Yes --> C[Use the right module and test]
+    B -- No --> D{Can it be safely composed with multiple tasks/roles?}
+    D -- Yes --> E[Use playbook/role with idempotency and verification]
+    D -- No --> F{Only need data transformation or a variable source?}
+    F -- Yes --> G[Evaluate filter/lookup/inventory plugin]
+    F -- No --> H{Need to manage a stateful resource?}
+    H -- Yes --> I[Evaluate custom module]
+    H -- No --> J[Evaluate action/connection/callback/strategy plugin]
+    I --> K[Design API, tests, security, ownership]
     G --> K
     J --> K
-    K --> L{Lợi ích vượt chi phí sở hữu?}
-    L -- Không --> M[Đơn giản hóa yêu cầu hoặc dùng giải pháp sẵn có]
-    L -- Có --> N[Phát triển và đóng gói collection]
+    K --> L{Do benefits outweigh ownership costs?}
+    L -- No --> M[Simplify requirement or use existing solution]
+    L -- Yes --> N[Develop and package into a collection]
 ~~~
 
-Nên đặt các câu hỏi theo thứ tự:
+Ask these questions in order:
 
-1. **Đã có module hỗ trợ tài nguyên chưa?** Tìm theo FQCN, ví dụ **ansible.builtin**, **ansible.posix**, collection của nhà cung cấp hoặc collection được tổ chức chấp nhận.
-2. **Vấn đề là một bước hay một quy trình?** Nếu chỉ cần kết hợp template → copy → restart → verify, role có thể đủ.
-3. **Yêu cầu có thực sự cần logic chạy trong Ansible engine không?** Nếu chỉ chuẩn hóa dữ liệu trong Jinja2, filter có thể phù hợp.
-4. **Có trạng thái mong muốn và trạng thái hiện tại không?** Nếu cần tạo/cập nhật/xóa một tài nguyên không được module hiện có hỗ trợ, custom module bắt đầu đáng cân nhắc.
-5. **Ai sẽ bảo trì thành phần mới trong hai năm tới?** Nếu không có chủ sở hữu, test và kế hoạch nâng phiên bản, tránh tạo phần mở rộng không thể vận hành.
+1. **Does a module already support this resource?** Search by FQCN, such as **ansible.builtin**, **ansible.posix**, vendor collections, or organization-approved collections.
+2. **Is the problem a single step or a workflow?** If it only combines template → copy → restart → verify, a role may be sufficient.
+3. **Does the requirement truly need logic running in the Ansible engine?** If it only normalizes data in Jinja2, a filter may fit.
+4. **Are there desired and current states?** If you need to create/update/delete a resource not supported by existing modules, a custom module becomes worth considering.
+5. **Who will maintain the new component over the next two years?** Without an owner, tests, and an upgrade plan, avoid creating an unmaintainable extension.
 
-**Đừng chọn công cụ theo sở thích ngôn ngữ lập trình.** Việc một API có thể gọi bằng Python không có nghĩa phải viết Python module. Đôi khi **ansible.builtin.uri** cùng một số assert và verify đã đáp ứng đầy đủ.
+**Do not choose tools based on programming language preference.** Just because an API can be called from Python does not mean you must write a Python module. Sometimes **ansible.builtin.uri** with a few assertions and verification tasks meets the need completely.
 
-## 3. Tìm nội dung sẵn có một cách có hệ thống
+## 3. Systematically searching for existing content
 
-Một quyết định tự viết chỉ đáng tin khi đã có bằng chứng đã rà những khả năng gần nhất.
+A decision to write custom code is only trustworthy when there is evidence that the closest existing options have been reviewed.
 
-### Bắt đầu từ ansible.builtin
+### Start with ansible.builtin
 
-Các ví dụ thường giải quyết được nhiều việc:
+Common examples that solve most tasks:
 
-| Nhu cầu | Nội dung có thể xem trước | Lý do |
+| Need | Content to check first | Reason |
 | --- | --- | --- |
-| Quản lý file/owner/mode | **ansible.builtin.file**, **copy**, **template** | Có trạng thái khai báo, mode và khả năng chạy lại |
-| Package/service | **ansible.builtin.package**, **service**, **systemd_service** | Tránh tự chạy shell kiểm tra thủ công |
-| Gọi HTTP API | **ansible.builtin.uri** | Có method, status, headers, JSON và TLS options |
-| Tải tài nguyên | **ansible.builtin.get_url** | Có checksum/validation theo module |
-| Phân tích metadata file | **ansible.builtin.stat** | Không cần tải cả file về controller |
-| Đọc/tìm dữ liệu biến | **lookup/query**, filter sẵn có | Tránh viết lookup/filter trùng lặp |
-| Kiểm tra chính sách | **ansible.builtin.assert**, **fail** | Trả FAIL rõ khi preflight không đạt |
-| Tổ chức quy trình | **include_tasks**, **import_role**, **roles** | Không cần module mới cho logic điều phối |
+| Manage files/owner/mode | **ansible.builtin.file**, **copy**, **template** | Declarative state, mode handling, and re-run capability |
+| Packages/services | **ansible.builtin.package**, **service**, **systemd_service** | Avoids manual shell checks |
+| Call an HTTP API | **ansible.builtin.uri** | Supports methods, status codes, headers, JSON, and TLS options |
+| Download artifacts | **ansible.builtin.get_url** | Built-in checksum and validation |
+| Inspect file metadata | **ansible.builtin.stat** | Avoids pulling entire files to the controller |
+| Read/query variable data | **lookup/query**, built-in filters | Avoids writing duplicate lookups/filters |
+| Enforce policies | **ansible.builtin.assert**, **fail** | Returns a clear FAIL when preflight checks fail |
+| Organize workflows | **include_tasks**, **import_role**, **roles** | No new module needed for orchestration logic |
 
-Ví dụ, một file cấu hình được quản lý bằng template Jinja2, kiểm tra cú pháp trước khi ghi và reload qua handler thường **không cần module Python riêng**.
+For example, a configuration file managed via a Jinja2 template, validated for syntax before writing, and reloaded via a handler generally **does not need a custom Python module**.
 
-### Tiếp theo là collections
+### Next, check collections
 
-Cân nhắc nội dung từ collection của vendor hoặc cộng đồng khi chúng có đầy đủ:
+Consider content from vendor or community collections when they meet these criteria:
 
-- Tài liệu và ví dụ dùng được cho **platform/API version** của bạn.
-- Phiên bản hỗ trợ **ansible-core/Python/SDK** mà runner đang sử dụng.
-- Hợp đồng **state, check mode, diff, idempotence, return values** phù hợp.
-- Chính sách hỗ trợ, issue handling, bảo mật và tốc độ sửa lỗi chấp nhận được.
-- License và nguồn phát hành được tổ chức phê duyệt.
-- Khả năng dùng FQCN ổn định và pin version trong dự án.
+- Documentation and examples applicable to your **platform/API version**.
+- Support for the **ansible-core/Python/SDK** versions used by the runner.
+- Suitable contracts for **state, check mode, diff, idempotence, and return values**.
+- Acceptable support policy, issue handling, security posture, and bug-fix cadence.
+- License and distribution source approved by your organization.
+- Ability to use a stable FQCN and pin versions in the project.
 
-Tra cứu trên môi trường đã chuẩn bị:
+Inspect your prepared environment:
 
 ~~~bash
 ansible-playbook --version
 ansible-galaxy collection list
 
-# Xem tham số và yêu cầu module built-in
+# View parameters and requirements of built-in modules
 ansible-doc -t module ansible.builtin.uri
 ansible-doc -t module ansible.builtin.template
 
-# Ví dụ: chỉ chạy khi collection tương ứng đã được cài
+# Example: run only when the corresponding collection is installed
 ansible-doc -t module community.general.some_module
 ~~~
 
-**community.general.some_module** là tên minh họa, không bảo đảm có module thật. Trong thực tế phải thay bằng **FQCN chính xác** đã xác minh trước khi dùng **ansible-doc**.
+**community.general.some_module** is an illustrative name and is not guaranteed to exist as a real module. In practice, replace it with a **verified exact FQCN** before running **ansible-doc**.
 
-**Không đánh giá dựa trên tên module một mình.** Một module có tên giống tài nguyên nhưng không hỗ trợ chức năng bạn cần — như xóa, pagination, check mode, một field API mới hoặc quyền cần thiết — thì chưa chắc là lựa chọn an toàn.
+**Do not judge by module name alone.** A module named similarly to a resource that lacks the capabilities you need—such as deletion, pagination, check mode, a new API field, or required permissions—may not be a safe choice.
 
-## 4. Những dấu hiệu cho thấy chưa cần viết phần mở rộng
+## 4. Signs you do not need to write an extension yet
 
-Trước khi tạo code mới, hãy kiểm tra các trường hợp sau.
+Before writing new code, check the following scenarios.
 
-### Chỉ cần gom task và biến thành một role
+### You only need to group tasks and variables into a role
 
-Nếu nhiều đội đang lặp:
+If multiple teams are repeating:
 
 ~~~yaml
-- name: Tạo thư mục cấu hình
+- name: Create configuration directory
   ansible.builtin.file:
     path: /etc/example-app
     state: directory
@@ -143,7 +143,7 @@ Nếu nhiều đội đang lặp:
     group: example-app
     mode: '0750'
 
-- name: Render file cấu hình
+- name: Render configuration file
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/example-app/app.conf
@@ -153,77 +153,77 @@ Nếu nhiều đội đang lặp:
   notify: Restart example app
 ~~~
 
-Đây là **chuỗi thao tác có sẵn**, nên đóng vào role **app_config** với defaults/argument_specs/handlers/test, chứ không phải viết module mới để tự tạo thư mục và render Jinja2.
+This is a **sequence of existing operations** and should be packaged into an **app_config** role with defaults/argument_specs/handlers/tests, rather than writing a new module to create directories and render Jinja2 templates.
 
-### Chỉ cần một phép biến đổi Jinja2 đơn giản
+### You only need a simple Jinja2 transformation
 
 ~~~jinja2
 {{ service_name | lower | trim | replace(' ', '-') }}
 ~~~
 
-Nếu quy tắc chuẩn hóa chỉ là những phép biến đổi hiển nhiên, dùng filter sẵn có sẽ dễ review hơn. Chỉ cân nhắc filter plugin riêng khi có **schema và nhiều trường hợp biên phức tạp**, được tái sử dụng rộng hoặc cần lỗi/validation nhất quán.
+If the normalization rule consists only of obvious transformations, built-in filters are easier to review. Only consider a custom filter plugin when there is a **complex schema and many edge cases**, wide reuse across projects, or a need for consistent errors/validation.
 
-### Chỉ cần gọi API một vài bước
+### You only need a few API calls
 
-Nếu API chỉ có một endpoint đọc và một endpoint cập nhật trạng thái, **ansible.builtin.uri** có thể đủ. Nếu sau đó cần xử lý pagination, resource diff phức tạp, error taxonomy, retry/backoff hay quan hệ tài nguyên lặp trong nhiều project, mức lợi ích của module riêng có thể tăng.
+If an API has only one read endpoint and one state-update endpoint, **ansible.builtin.uri** may be enough. If later you need pagination, complex resource diffing, an error taxonomy, retry/backoff, or recurring resource relationships across many projects, the value of a custom module increases.
 
-### Chỉ thiếu một lệnh shell
+### You are only missing a single shell command
 
-**ansible.builtin.command** hoặc **shell** có thể cần khi công cụ chuyên dụng không có module, nhưng cần giải thích:
+**ansible.builtin.command** or **shell** may be necessary when a specialized tool has no module, but you must account for:
 
-- Khi nào task được coi **changed**?
-- Có thể chạy lại mà không tạo thay đổi thừa không?
-- **check mode** sẽ báo gì?
-- Dữ liệu đầu vào có được tách argv/escape để tránh injection không?
-- Nếu command lỗi giữa chừng, hệ thống còn ở trạng thái nào?
-- Có thể dùng module có sẵn thay thế không?
+- When is the task considered **changed**?
+- Can it be re-run without causing unnecessary changes?
+- What will **check mode** report?
+- Are inputs separated into argv or properly escaped to prevent injection?
+- If the command fails mid-way, what state is the system left in?
+- Could an existing module be used instead?
 
-Lạm dụng **shell** để né việc tìm module tốt có thể làm playbook mất tính khai báo và khó kiểm chứng, nhưng **một command có guard rõ** vẫn tốt hơn việc vội tạo module không được bảo trì.
+Abusing **shell** to avoid finding a better module strips playbooks of declarativeness and testability, but **a command with clear guards** is still better than rushing to build an unmaintained module.
 
-## 5. Bảng đánh giá lợi ích và chi phí sở hữu
+## 5. Evaluating benefits versus ownership cost
 
-Một custom module hoặc plugin tạo ra một **API nội bộ**. API đó cần người dùng tin tưởng và nâng cấp được. Có thể đánh giá theo các tiêu chí sau:
+A custom module or plugin creates an **internal API**. Users need to trust that API and be able to upgrade it. You can evaluate it against these criteria:
 
-| Tiêu chí | Thiên về tái sử dụng | Thiên về custom |
+| Criterion | Favors reuse | Favors custom |
 | --- | --- | --- |
-| Mức lặp lại | Dùng trong một role nhỏ | Nhiều teams và nhiều playbook dùng |
-| Hỗ trợ từ module hiện có | Đáp ứng phần lớn use case | Thiếu thao tác cốt lõi, khó ghép an toàn |
-| Trạng thái tài nguyên | Dễ GET/compare/PUT bằng vài task | Phức tạp, cần reconcile nhất quán |
-| Giao diện API | Ổn định, tài liệu tốt | API độc quyền, có quy tắc bất biến riêng |
-| Check/diff/rollback | Các module sẵn có đáp ứng | Cần mô hình chuyên biệt và audit rõ |
-| Performance | Ít API calls, dữ liệu nhỏ | Nhiều bước lặp; một client tốt có thể giảm calls |
-| Security | Credential/permissions đã được quản lý | Cần abstraction để giảm lộ secret và rủi ro injection |
-| Testing/ownership | Không có đội bảo trì custom | Có owner, CI, versioning và hỗ trợ nâng cấp |
-| Tính tương thích | Có upstream active | Upstream không còn hỗ trợ platform bắt buộc |
+| Repetition level | Used in a single small role | Used across many teams and playbooks |
+| Existing module support | Covers most use cases | Missing core operations, hard to compose safely |
+| Resource state | Easy GET/compare/PUT in a few tasks | Complex, requires consistent reconciliation |
+| API surface | Stable, well-documented | Proprietary API with custom invariants |
+| Check/diff/rollback | Handled by existing modules | Needs specialized model and clear audit trail |
+| Performance | Few API calls, small data | Many loops; a dedicated client can reduce calls |
+| Security | Credentials/permissions already managed | Needs abstraction to reduce secret exposure and injection risk |
+| Testing/ownership | No team to maintain custom code | Dedicated owner, CI, versioning, and upgrade support |
+| Compatibility | Active upstream | Upstream dropped support for required platform |
 
-**Không có ngưỡng số học cố định** như “trên ba task phải viết module”. Ba task với GET/PUT/verify có thể rất rõ ràng; một task shell thiếu idempotence cũng có thể gây rủi ro lớn. Quyết định dựa trên **độ đúng, rủi ro, khả năng duy trì và chi phí vận hành thực tế**.
+**There is no fixed numeric threshold** like "more than three tasks requires a module." Three tasks for GET/PUT/verify can be very clear; a single shell task lacking idempotence can pose high risk. Base the decision on **correctness, risk, maintainability, and actual operational cost**.
 
-### Chi phí thường bị bỏ sót
+### Often overlooked costs
 
-- Viết tài liệu, ví dụ, argument spec, return values và changelog.
-- Test cho lỗi API, timeout, rate limit, SSL, phân quyền và dữ liệu không hợp lệ.
-- Kiểm tra idempotence, check mode, diff, trạng thái changed.
-- Nâng Python, ansible-core, SDK, collections và Execution Environment.
-- Sửa CVE/dependency, bảo đảm không xuất secrets ra log.
-- Quản lý package/namespace/FQCN và các version đã phát hành.
-- Hỗ trợ người dùng khi API vendor thay đổi.
+- Writing documentation, examples, argument specs, return values, and changelogs.
+- Testing for API errors, timeouts, rate limits, SSL, permissions, and invalid inputs.
+- Testing idempotency, check mode, diff, and changed status.
+- Upgrading Python, ansible-core, SDKs, collections, and Execution Environments.
+- Patching CVEs/dependencies and ensuring secrets never leak into logs.
+- Managing packages/namespaces/FQCNs and released versions.
+- Supporting users when the vendor API changes.
 
-Nếu dùng module có sẵn đã được hỗ trợ tốt, phần chi phí này chủ yếu nằm ở upstream và việc kiểm thử tích hợp của nhóm bạn.
+If you use a well-supported existing module, most of this cost stays upstream, leaving your team focused on integration testing.
 
-## 6. Ví dụ: trước khi viết module hãy thử uri và playbook
+## 6. Example: try uri and a playbook before writing a module
 
-Giả sử một **service catalog API nội bộ** có tài nguyên **entry**, mỗi entry có thuộc tính **tier** là **bronze/silver/gold**. API giả định:
+Suppose an **internal service catalog API** has an **entry** resource, where each entry has a **tier** attribute of **bronze/silver/gold**. Hypothetical API:
 
-- **GET /api/v1/entries/{name}** trả **200** và JSON chứa **tier**, hoặc **404** khi chưa tồn tại.
-- **PUT /api/v1/entries/{name}** với JSON **{"tier": "..."}** tạo/cập nhật entry, trả **200/201/204**.
-- HTTPS dùng chứng chỉ tin cậy; token bearer có quyền hạn chế.
-- PUT của API được thiết kế để đặt **trạng thái mong muốn**, không tạo bản ghi mới hoặc sự kiện phụ ngoài ý muốn mỗi lần gọi.
+- **GET /api/v1/entries/{name}** returns **200** and JSON containing **tier**, or **404** when it does not exist.
+- **PUT /api/v1/entries/{name}** with JSON **{"tier": "..."}** creates/updates the entry and returns **200/201/204**.
+- HTTPS uses a trusted certificate; bearer token has scoped permissions.
+- The API's PUT is designed to set the **desired state**, without creating new records or unintended side events on every call.
 
-Với hợp đồng đơn giản này, một playbook khai báo được trạng thái bằng module có sẵn:
+With this simple contract, a playbook can declare the state using built-in modules:
 
 ~~~yaml
 ---
-- name: Đồng bộ một entry thử nghiệm vào service catalog
+- name: Sync a test entry to the service catalog
   hosts: localhost
   connection: local
   gather_facts: false
@@ -234,17 +234,17 @@ Với hợp đồng đơn giản này, một playbook khai báo được trạng
     catalog_desired_tier: "silver"
 
   tasks:
-    - name: Kiểm tra đầu vào trước khi gọi API
+    - name: Validate inputs before calling the API
       ansible.builtin.assert:
         that:
           - catalog_entry_name is match('^[a-z0-9][a-z0-9-]{0,62}$')
           - catalog_desired_tier in ['bronze', 'silver', 'gold']
           - vault_catalog_api_token is defined
           - vault_catalog_api_token | length > 0
-        fail_msg: Đầu vào hoặc credential API không hợp lệ.
+        fail_msg: Invalid input or API credential.
       no_log: true
 
-    - name: Đọc entry hiện tại
+    - name: Read current entry
       ansible.builtin.uri:
         url: "{{ catalog_api_base }}/entries/{{ catalog_entry_name }}"
         method: GET
@@ -260,7 +260,7 @@ Với hợp đồng đơn giản này, một playbook khai báo được trạng
       changed_when: false
       no_log: true
 
-    - name: Chỉ PUT khi entry thiếu hoặc tier khác
+    - name: PUT only when entry is missing or tier differs
       ansible.builtin.uri:
         url: "{{ catalog_api_base }}/entries/{{ catalog_entry_name }}"
         method: PUT
@@ -280,7 +280,7 @@ Với hợp đồng đơn giản này, một playbook khai báo được trạng
         (catalog_current.json.tier | default('')) != catalog_desired_tier
       no_log: true
 
-    - name: Đọc lại entry sau thao tác
+    - name: Re-read entry after operation
       ansible.builtin.uri:
         url: "{{ catalog_api_base }}/entries/{{ catalog_entry_name }}"
         method: GET
@@ -294,44 +294,44 @@ Với hợp đồng đơn giản này, một playbook khai báo được trạng
       changed_when: false
       no_log: true
 
-    - name: Xác nhận trạng thái nghiệp vụ
+    - name: Confirm business state
       ansible.builtin.assert:
         that:
           - catalog_verified.json.tier | default('') == catalog_desired_tier
-        fail_msg: Catalog entry chưa ở trạng thái mong muốn.
+        fail_msg: Catalog entry is not in the desired state.
 ~~~
 
-**Đây là API giả định**, không phải endpoint có thể chạy công khai. Domain **example.invalid** được dùng để tránh nhầm với production. Biến **vault_catalog_api_token** phải được cấp bằng Vault hoặc secret manager, không lưu plaintext trong repository.
+**This is a hypothetical API**, not a publicly runnable endpoint. The **example.invalid** domain is used to avoid confusion with production. The **vault_catalog_api_token** variable must be provided via Vault or a secret manager, never stored in plaintext in the repository.
 
-### Những gì ví dụ giải quyết
+### What the example solves
 
-- Đọc trạng thái hiện tại trước khi ghi.
-- Không gọi PUT khi tier đã đúng; task PUT khi bỏ qua không gây thay đổi.
-- Truyền JSON có kiểu dữ liệu rõ.
-- Xác minh lại kết quả sau khi API trả thành công.
-- Dùng HTTPS và **validate_certs: true**, không in token hoặc body nhạy cảm vào log.
-- Chạy trên localhost, do đó môi trường thực thi và quyền network đến API được xác định rõ.
+- Reads the current state before writing.
+- Skips PUT when the tier already matches; a skipped PUT task reports no change.
+- Sends strongly typed JSON.
+- Verifies the result after the API returns success.
+- Uses HTTPS and **validate_certs: true**, without printing tokens or sensitive bodies to logs.
+- Runs on localhost, keeping the execution environment and network access to the API well-defined.
 
-### Những gì ví dụ chưa giải quyết hoàn toàn
+### What the example does not fully solve
 
-- **Check mode:** task **uri** không phải mô hình reconcile tài nguyên đầy đủ với hỗ trợ check mode của một module chuyên dụng. Cần thiết kế riêng phép đọc/dự đoán khi dùng **--check**, không giả định PUT sẽ được mô phỏng hoàn hảo.
-- **Race condition:** tài nguyên có thể bị thay đổi giữa GET và PUT; API có ETag/If-Match thì nên cân nhắc optimistic concurrency.
-- **Rate limit/retry:** API có thể trả 429, 5xx hoặc timeout; cần chính sách retry giới hạn và phân biệt lỗi có thể retry.
-- **Diff:** playbook chưa xuất một bản diff có cấu trúc và đã che các trường nhạy cảm.
-- **Bảo mật:** API có thể trả dữ liệu nhạy cảm; **no_log** che đầu ra task Ansible nhưng không giải quyết logging ở mọi tầng.
-- **Quy mô:** nếu nhiều role đều viết lại chuỗi GET/PUT/verify, code sẽ khó duy trì và chi phí gọi API có thể lớn.
-- **Tính đúng nghiệp vụ:** phải xác nhận PUT thật sự idempotent theo semantics của vendor. Không phải mọi PUT đều không có side effect.
+- **Check mode:** the **uri** task is not a full resource reconciliation model with native check-mode support like a dedicated module. You must explicitly design read/prediction logic for **--check**, without assuming PUT will be simulated cleanly.
+- **Race condition:** the resource could change between GET and PUT; if the API supports ETag/If-Match, consider optimistic concurrency.
+- **Rate limit/retry:** the API may return 429, 5xx, or timeouts; you need bounded retry policies and classification of retryable errors.
+- **Diff:** the playbook does not emit a structured diff with sensitive fields redacted.
+- **Security:** the API might return sensitive data; **no_log** hides Ansible task output, but does not solve logging at every layer.
+- **Scale:** if many roles duplicate the GET/PUT/verify sequence, the code becomes hard to maintain and API call volume can grow.
+- **Business correctness:** you must verify that PUT is truly idempotent under vendor semantics. Not every PUT is free of side effects.
 
-Nếu rủi ro trên xuất hiện lặp lại ở nhiều project, lúc ấy **custom resource module** có thể cung cấp một giao diện tốt hơn.
+If these risks recur across multiple projects, a **custom resource module** can provide a better interface.
 
-## 7. Khi nào custom module thực sự đáng đầu tư?
+## 7. When is a custom module truly worth the investment?
 
-**Custom module** phù hợp khi có một đơn vị thao tác với **trạng thái mong muốn** mà Ansible cần quản lý giống một resource.
+A **custom module** is appropriate when you have a unit of operation with a **desired state** that Ansible needs to manage as a resource.
 
-Ví dụ từ service catalog:
+Service catalog example:
 
 ~~~yaml
-- name: Đặt tier cho dịch vụ
+- name: Set service tier
   acme.ops.catalog_entry:
     name: example-app
     tier: silver
@@ -339,54 +339,54 @@ Ví dụ từ service catalog:
   register: catalog_change
 ~~~
 
-Đây là **FQCN minh họa cho module chưa tồn tại**. Nó cho thấy hợp đồng mong muốn sau khi đã phát triển, không phải code có thể chạy trước khi collection được cài.
+This is an **illustrative FQCN for a nonexistent module**. It shows the intended contract after development, not runnable code before the collection is installed.
 
-Module thực sự nên chịu trách nhiệm:
+A real module should take responsibility for:
 
-1. **Đọc trạng thái hiện tại** và phát hiện resource thiếu/tồn tại.
-2. **So sánh** với trạng thái mong muốn theo các quy tắc có cấu trúc.
-3. **Dự đoán thay đổi trong check mode** mà không thực hiện thao tác ghi.
-4. **Áp dụng thay đổi chỉ khi cần**; hỗ trợ retry hoặc concurrency an toàn.
-5. **Xác minh** trạng thái sau khi ghi, hoặc mô tả rõ giới hạn khi API bất đồng bộ.
-6. **Trả kết quả** gồm changed, thông tin an toàn để log và lỗi phân loại rõ ràng.
-7. **Không rò secret**, có validate TLS, timeout và xử lý lỗi.
-8. **Có tests** xác nhận chạy lại không đổi và failed_when/changed_when của bên gọi không cần đoán.
+1. **Reading current state** and detecting missing/existing resources.
+2. **Comparing** against the desired state using structured rules.
+3. **Predicting changes in check mode** without performing write operations.
+4. **Applying changes only when needed**; supporting safe retries or concurrency handling.
+5. **Verifying** state after writing, or clearly documenting limits when the API is asynchronous.
+6. **Returning results** containing changed, log-safe details, and clearly categorized errors.
+7. **Preventing secret leaks**, enforcing TLS validation, timeouts, and error handling.
+8. **Having tests** verifying idempotency on re-runs so callers do not need to guess `failed_when`/`changed_when`.
 
-### Các dấu hiệu nên xây module hơn role chứa uri
+### Signs to build a module rather than a role using uri
 
-- API có nhiều thao tác **present/absent/update**, field optional, patch semantics.
-- Nhiều playbook đều triển khai cùng quy tắc trạng thái và kiểm tra lỗi.
-- Đòi hỏi **idempotence/check mode/diff** thống nhất trên mọi lần gọi.
-- Cần xử lý pagination, async polling, ETag, retry/backoff, tính ổn định.
-- Kết quả cần chuẩn hóa để những task sau dùng được, không phải phân tích HTTP response thô.
-- Người dùng nghiệp vụ nên khai báo **state: present**, không tự viết các bước API thấp.
+- The API has multiple **present/absent/update** operations, optional fields, and patch semantics.
+- Multiple playbooks implement the same state rules and error checks.
+- Consistent **idempotence/check mode/diff** is required across all invocations.
+- Handling pagination, async polling, ETags, retry/backoff, and stability is needed.
+- Results need to be normalized for downstream tasks instead of parsing raw HTTP responses.
+- Business users should declare **state: present**, not write low-level API steps.
 
-Không nên tự viết module nếu vấn đề chỉ là **thiếu một option mới** trong module upstream có người bảo trì tích cực. Khi phù hợp, hãy mở issue/PR upstream để tránh duy trì một fork riêng lâu dài.
+Do not write a custom module if the only issue is **one missing option** in an actively maintained upstream module. When appropriate, open an upstream issue/PR to avoid maintaining a long-term private fork.
 
-## 8. Hợp đồng module: đầu vào, trạng thái, lỗi và đầu ra
+## 8. Module contract: inputs, state, errors, and outputs
 
-Trước khi code, viết một **module contract** để người dùng review:
+Before coding, draft a **module contract** for users to review:
 
-| Nhóm | Hợp đồng đề xuất |
+| Area | Proposed contract |
 | --- | --- |
 | FQCN | **acme.ops.catalog_entry** |
-| Resource identity | **name** bắt buộc, không được chứa ký tự gây sai URL/path |
-| Desired state | **state: present/absent**, **tier** khi present |
+| Resource identity | **name** required; must not contain characters that corrupt URLs/paths |
+| Desired state | **state: present/absent**, **tier** when present |
 | Endpoint/auth | **api_url**, **api_token**, **validate_certs**, **timeout** |
-| Secret | **api_token** có **no_log: true** trong argument spec |
-| Idempotence | Resource đã đúng → **changed: false** |
-| Check mode | Dự đoán cần tạo/sửa/xóa nhưng không gọi API ghi |
-| Diff | Trước/sau ở mức field không nhạy cảm, nếu hỗ trợ |
-| Errors | Không tìm thấy, không đủ quyền, sai schema, lỗi mạng, conflict |
-| Results | **changed**, id/name, trạng thái an toàn và metadata cần thiết |
-| Runtime | Chạy ở localhost/controller nếu dùng Python SDK/API local |
-| Tests | Tạo, sửa, xóa, chạy lại, lỗi 403/404/409/429/5xx, check mode |
+| Secrets | **api_token** has **no_log: true** in the argument spec |
+| Idempotence | Resource already matches → **changed: false** |
+| Check mode | Predicts create/update/delete without calling write APIs |
+| Diff | Before/after for non-sensitive fields, if supported |
+| Errors | Not found, insufficient permissions, invalid schema, network error, conflict |
+| Results | **changed**, id/name, safe state, and required metadata |
+| Runtime | Runs on localhost/controller when using local Python SDK/APIs |
+| Tests | Create, update, delete, re-run, 403/404/409/429/5xx errors, check mode |
 
-**Một module không chỉ là wrapper quanh một HTTP request.** Giá trị chính là hợp đồng tài nguyên, semantics ổn định, kiểm soát lỗi và hỗ trợ vận hành của Ansible.
+**A module is not just a wrapper around an HTTP request.** Its primary value lies in its resource contract, stable semantics, error handling, and operational support within Ansible.
 
-### Phác thảo logic reconcile
+### Sketching the reconcile logic
 
-Đoạn sau là **pseudocode thiết kế**, không phải module chạy được — các hàm **read_resource**, **apply_resource** và **remove_resource** phải được triển khai, test và kiểm soát API thật:
+The following is **design pseudocode**, not a runnable module—the **read_resource**, **apply_resource**, and **remove_resource** functions must be implemented, tested, and validated against the real API:
 
 ~~~python
 def reconcile(module):
@@ -416,11 +416,11 @@ def reconcile(module):
     module.exit_json(changed=True, resource=safe_summary(verified))
 ~~~
 
-**Không coi pseudocode là giải pháp hoàn chỉnh.** Trong module thật cần xử lý trường hợp resource đã absent trước khi xóa, lỗi HTTP/auth, callback API bất đồng bộ, timeout, JSON response, conflict và exception. Ngoài ra, khi API trả các trường nhạy cảm, **safe_summary** không được chứa token hoặc secret.
+**Do not treat pseudocode as a complete solution.** A real module must handle cases where the resource is already absent before deletion, HTTP/auth errors, async API callbacks, timeouts, JSON response parsing, conflicts, and exceptions. Additionally, if the API returns sensitive fields, **safe_summary** must not include tokens or secrets.
 
-### Sử dụng AnsibleModule đúng trách nhiệm
+### Using AnsibleModule responsibly
 
-Với module Python, **AnsibleModule** từ **ansible.module_utils.basic** hỗ trợ khai báo **argument_spec**, kiểm tra tham số, **supports_check_mode**, đọc **module.params** và trả kết quả bằng **exit_json/fail_json**. Ví dụ phần khởi tạo:
+For Python modules, **AnsibleModule** from **ansible.module_utils.basic** supports declaring **argument_spec**, validating parameters, **supports_check_mode**, reading **module.params**, and returning results via **exit_json/fail_json**. Initialization example:
 
 ~~~python
 from ansible.module_utils.basic import AnsibleModule
@@ -440,51 +440,51 @@ module = AnsibleModule(
 )
 ~~~
 
-Đây là **trích đoạn cấu hình argument spec**, chưa có **main()**, client hoặc logic reconcile nên **không phải module hoàn chỉnh để chạy**. Giá trị của nó là cho thấy schema và phân loại dữ liệu nhạy cảm được kiểm soát ngay từ giao diện.
+This is an **argument spec configuration snippet** without **main()**, an API client, or reconcile logic, so it is **not a complete runnable module**. Its value is demonstrating that schema and sensitive data classification are enforced right at the interface.
 
-Khi thêm **supports_check_mode=True**, module **phải thật sự không thực hiện ghi trong check mode**. Chỉ gắn cờ mà vẫn gọi API tạo/sửa/xóa là lỗi nghiêm trọng.
+When setting **supports_check_mode=True**, the module **must genuinely perform no writes in check mode**. Setting the flag while still calling create/update/delete APIs is a critical bug.
 
-## 9. Khi nào nên viết plugin thay vì module?
+## 9. When to write a plugin instead of a module?
 
-Plugin mở rộng cơ chế Ansible chứ không phải chỉ là một resource operation.
+Plugins extend Ansible's core mechanisms rather than implementing a single resource operation.
 
-| Loại plugin | Tình huống nên cân nhắc | Tránh dùng khi |
+| Plugin type | When to consider | When to avoid |
 | --- | --- | --- |
-| **Filter** | Chuẩn hóa, validate, chuyển đổi một giá trị Jinja2 | Cần gọi API ghi hay quản lý state |
-| **Test** | Kiểm tra một quy tắc điều kiện trong Jinja2 | Chỉ dùng so sánh built-in đơn giản |
-| **Lookup** | Đọc metadata/secret từ nguồn controller-side theo hợp đồng rõ | Định dùng lookup gây side effect hoặc lấy dataset lớn mỗi host |
-| **Inventory** | Nguồn CMDB/API động cấp host/group/vars | Danh sách host tĩnh nhỏ có thể dùng YAML inventory |
-| **Connection** | Giao thức quản trị đích đặc thù chưa được hỗ trợ | SSH/WinRM/network_cli/HTTPAPI sẵn có đã đáp ứng |
-| **Callback** | Xuất metrics/events theo schema audit của tổ chức | Chỉ cần stdout/debug bình thường |
-| **Action** | Logic controller-side trước/sau module, quản lý local file/transfer hoặc coordination | Task thông thường đã có module hỗ trợ |
-| **Strategy** | Lịch trình task giữa hosts có yêu cầu rất đặc thù | **serial**, **forks**, **throttle**, strategy có sẵn đáp ứng |
-| **Vars** | Nạp biến theo nguồn/quy tắc riêng với lifecycle phù hợp | Có thể dùng group_vars/host_vars/Vault hoặc lookup sẵn |
+| **Filter** | Normalize, validate, or transform a Jinja2 value | Needs to call write APIs or manage state |
+| **Test** | Check a conditional rule in Jinja2 | Simple built-in comparison is enough |
+| **Lookup** | Read controller-side metadata/secrets under a clear contract | Intended to cause side effects or fetch large datasets per host |
+| **Inventory** | Dynamic CMDB/API source providing hosts/groups/vars | Small static host list can use YAML inventory |
+| **Connection** | Specialized target management protocol not yet supported | Built-in SSH/WinRM/network_cli/HTTPAPI suffices |
+| **Callback** | Emit metrics/events matching an organization's audit schema | Normal stdout/debug output is enough |
+| **Action** | Controller-side logic before/after a module, local file transfer, or coordination | Standard tasks already have module support |
+| **Strategy** | Very specific task scheduling across hosts | **serial**, **forks**, **throttle**, or built-in strategies suffice |
+| **Vars** | Load variables from custom sources/rules with a fitting lifecycle | group_vars/host_vars/Vault or existing lookups work |
 
-**Đừng tự viết connection plugin** chỉ vì cần chuyển từ SSH sang một giao thức đang được hỗ trợ trong **ansible.netcommon** hoặc collection vendor. Connection plugin phải xử lý phiên, auth, transport, lỗi và an toàn, chi phí bảo trì thường lớn.
+**Do not write a custom connection plugin** just to switch from SSH to a protocol already supported in **ansible.netcommon** or a vendor collection. A connection plugin must manage sessions, auth, transport, errors, and security, carrying high maintenance costs.
 
-**Đừng tự viết callback plugin** chỉ để dump toàn bộ biến của mọi host. Nó dễ tạo log lớn và lộ credentials, đặc biệt trong AWX/Controller.
+**Do not write a callback plugin** just to dump all variables for every host. That easily bloats logs and exposes credentials, especially in AWX/Controller.
 
-### Phân biệt lookup và filter
+### Distinguishing lookup and filter
 
-- **Lookup:** đi ra một nguồn ngoài hoặc môi trường controller để **lấy dữ liệu**, ví dụ đọc file, truy vấn kho metadata, lấy giá trị được cho phép.
-- **Filter:** nhận giá trị đã có và **biến đổi/validate dữ liệu**, ví dụ chuẩn hóa slug hoặc kiểm tra định dạng.
+- **Lookup:** reaches out to an external source or the controller environment to **fetch data**, such as reading files, querying a metadata store, or retrieving allowed values.
+- **Filter:** takes an existing value and **transforms/validates data**, such as normalizing a slug or checking a format.
 
-Nhiều filter có thể hoạt động như hàm thuần, dễ test, không gây side effect. Một lookup gọi API có thể tốn mạng, có rate limit, cần cache và phân quyền. Cả hai đều có thể được đánh giá lặp trong Jinja2; vì vậy cần cân nhắc phạm vi và kích thước dữ liệu.
+Many filters act as pure functions, making them easy to test and free of side effects. A lookup calling an API can incur network overhead, hit rate limits, and require caching and permissions. Both can be evaluated repeatedly in Jinja2, so consider scope and data size carefully.
 
-## 10. Ví dụ filter plugin nhỏ nhưng có giá trị tái sử dụng
+## 10. Example of a small but high-value reusable filter plugin
 
-Giả sử nhiều role cần chuẩn hóa **service identifier** theo hợp đồng:
+Suppose multiple roles need to normalize a **service identifier** under a strict contract:
 
-- Chỉ nhận chuỗi.
-- Loại khoảng trắng ở hai đầu và chuyển về chữ thường.
-- Sau chuẩn hóa, chỉ cho phép chữ thường ASCII, số, dấu chấm, gạch ngang và gạch dưới.
-- Chiều dài 1–63 ký tự.
-- Ký tự đầu phải là chữ hoặc số.
-- Input không hợp lệ trả lỗi rõ ràng, không âm thầm thay thành tên tài nguyên khác.
+- Accepts strings only.
+- Trims leading/trailing whitespace and converts to lowercase.
+- After normalization, allows only lowercase ASCII letters, digits, dots, hyphens, and underscores.
+- Length between 1–63 characters.
+- First character must be a letter or digit.
+- Invalid input raises a clear error instead of silently turning into a different resource name.
 
-Nếu quy tắc này được dùng ở nhiều nơi, một **filter plugin** có unit tests giúp tránh sao chép biểu thức Jinja2 dài.
+If this rule is used in multiple places, a **filter plugin** with unit tests avoids duplicating long Jinja2 expressions.
 
-Cấu trúc collection minh họa:
+Illustrative collection layout:
 
 ~~~text
 ansible_collections/
@@ -535,10 +535,10 @@ class FilterModule:
         }
 ~~~
 
-Gọi bằng FQCN của collection:
+Invoking via the collection FQCN:
 
 ~~~yaml
-- name: Kiểm tra định danh dịch vụ
+- name: Verify service identifier
   hosts: localhost
   connection: local
   gather_facts: false
@@ -547,163 +547,163 @@ Gọi bằng FQCN của collection:
     service_name: " Example-App "
 
   tasks:
-    - name: Chuẩn hóa tên
+    - name: Normalize name
       ansible.builtin.set_fact:
         safe_service_id: "{{ service_name | acme.ops.normalize_service_id }}"
 
-    - name: Xác nhận kết quả mong đợi
+    - name: Confirm expected result
       ansible.builtin.assert:
         that:
           - safe_service_id == 'example-app'
 ~~~
 
-**acme.ops** là namespace/collection minh họa; filter chỉ hoạt động sau khi collection được xây/cài vào đường dẫn Ansible có thể tìm thấy. Code không thay đổi host hoặc gọi API, nên không cần tạo module hay đánh dấu **changed** cho một tài nguyên bên ngoài. **set_fact** dùng để giữ biến cho task sau, không có nghĩa filter là một module quản lý state.
+**acme.ops** is an illustrative namespace/collection; the filter works only after the collection is built/installed into a path discoverable by Ansible. The code does not modify hosts or call APIs, so it does not need a module or mark **changed** on an external resource. **set_fact** stores the variable for later tasks; it does not mean a filter is a state-management module.
 
-### Khi nào filter này cũng không cần thiết?
+### When is even this filter unnecessary?
 
-Nếu một role chỉ dùng **service_name | lower | trim** và không cần validation phức tạp, filter riêng tạo thêm dependency không cần thiết. Khi quy tắc có ảnh hưởng tới tên file, IAM resource hoặc DNS, việc có **một hợp đồng validation dùng chung và unit tests** mới tạo giá trị.
+If a role only uses **service_name | lower | trim** without complex validation, a custom filter adds an unnecessary dependency. When the rule affects filenames, IAM resources, or DNS, having **a shared validation contract and unit tests** delivers real value.
 
-**Chú ý:** **lower()** của Python có thể xử lý Unicode, nhưng regex cuối chỉ chấp nhận ASCII theo yêu cầu của ví dụ. Đây là thiết kế chủ động để không âm thầm đổi một identifier ngoài policy.
+**Note:** Python's **lower()** handles Unicode, but the final regex accepts only ASCII per the example's requirements. This is intentional so out-of-policy identifiers are not silently altered.
 
-## 11. Chọn inventory plugin, lookup hoặc action plugin đúng vấn đề
+## 11. Choosing the right inventory, lookup, or action plugin for the job
 
-### Trường hợp inventory động
+### Dynamic inventory cases
 
-Giả sử tổ chức lưu máy chủ trong CMDB. Một **inventory plugin** có thể:
+Suppose an organization stores hosts in a CMDB. An **inventory plugin** can:
 
-- Xác thực vào CMDB theo nguồn secret được cho phép.
-- Chỉ lấy hosts thuộc environment/site/tag mong muốn.
-- Tạo groups và hostvars theo schema đã định nghĩa.
-- Dùng cache/TTL hợp lý, xử lý pagination và rate limit.
-- Fail rõ khi API thiếu dữ liệu hoặc credential không hợp lệ.
+- Authenticate to the CMDB using an approved secret source.
+- Fetch only hosts matching the desired environment/site/tag.
+- Build groups and hostvars according to a defined schema.
+- Use reasonable caching/TTL, and handle pagination and rate limits.
+- Fail clearly when the API lacks data or credentials are invalid.
 
-Trước khi viết plugin, kiểm tra có collection inventory nào hỗ trợ chính CMDB/cloud đó, hoặc dùng **ansible.builtin.constructed** cùng inventory hiện có để xây group theo điều kiện. Nếu nguồn có thể export YAML ổn định trong CI, **inventory tĩnh được sinh có kiểm soát** đôi khi dễ vận hành hơn plugin động chạy mỗi lần.
+Before writing a plugin, check whether an existing inventory collection supports that CMDB/cloud, or use **ansible.builtin.constructed** alongside existing inventory to build conditional groups. If the source can export stable YAML in CI, a **controlled static inventory generation** is sometimes easier to operate than a dynamic plugin running on every execution.
 
-**Không để inventory plugin tự thay đổi tài nguyên CMDB** trong quá trình liệt kê hosts. Việc khám phá đích phải có semantics đọc, có thể kiểm chứng và không gây hiệu ứng phụ.
+**Never let an inventory plugin modify CMDB resources** while listing hosts. Target discovery must have read-only semantics, be verifiable, and cause no side effects.
 
-### Trường hợp lookup riêng
+### Custom lookup cases
 
-Một lookup có thể phù hợp khi dự án phải đọc một giá trị cấu hình từ kho metadata nội bộ không có integration chuẩn. Các yêu cầu quan trọng:
+A lookup may fit when a project must read a config value from an internal metadata store lacking a standard integration. Key requirements:
 
-- Input rõ kiểu, giới hạn số kết quả và thời gian chờ.
-- Không đưa secret vào log hoặc exception.
-- Cache có TTL khi được phép và hiểu nguy cơ dữ liệu cũ.
-- Không thực hiện thao tác ghi trong lúc render template.
-- Biết lookup được đánh giá **ở controller** và có thể lặp theo host/task.
+- Strongly typed inputs, bounded result counts, and timeouts.
+- Never leak secrets into logs or exceptions.
+- Cache with TTL when permitted and understand stale-data risks.
+- Perform no write operations during template rendering.
+- Understand that lookups evaluate **on the controller** and may repeat per host/task.
 
-Nếu chỉ đọc một khóa từ file YAML trong project, dùng lookup/filter sẵn có trước khi viết plugin.
+If you only need to read a key from a YAML file in the project, use built-in lookups/filters before writing a plugin.
 
-### Trường hợp action plugin
+### Action plugin cases
 
-**Action plugin** được thực thi ở phía controller và có thể điều phối logic hỗ trợ một action/module, chẳng hạn chuyển file, chuẩn bị dữ liệu hoặc thực hiện thao tác controller-side trước khi gọi module. Đây là mức mở rộng phức tạp: phải hiểu task context, connection, result handling và cơ chế Ansible plugins.
+An **action plugin** executes on the controller and can orchestrate supporting logic for an action/module—such as transferring files, preparing data, or performing controller-side operations before calling a module. This is a complex extension level: you must understand task context, connections, result handling, and Ansible plugin internals.
 
-Nếu yêu cầu chỉ là gọi một REST API qua localhost, **module với hosts: localhost** hoặc **ansible.builtin.uri** thường đơn giản và dễ kiểm tra hơn việc tạo action plugin.
+If the requirement is simply calling a REST API via localhost, **a module with hosts: localhost** or **ansible.builtin.uri** is usually simpler and easier to test than creating an action plugin.
 
-## 12. Vị trí thực thi, interpreter và phụ thuộc
+## 12. Execution location, interpreter, and dependencies
 
-Một trong những nguyên nhân custom extension lỗi là đặt code/SDK sai nơi.
+One common reason custom extensions fail is placing code or SDKs in the wrong location.
 
 ~~~mermaid
 flowchart LR
     A[Playbook + inventory] --> B[Control node / Execution Environment]
     B --> C[Filter, lookup, inventory, action plugins]
-    B --> D{Nơi chạy module}
+    B --> D{Where the module runs}
     D -->|Remote| E[Managed Linux/Windows/network target]
-    D -->|Local/delegated| F[Controller hoặc host delegate]
+    D -->|Local/delegated| F[Controller or delegated host]
     E --> G[State/OS/API]
     F --> G
 ~~~
 
-Điểm cần nhớ:
+Key points to remember:
 
-- **Filter/lookup/inventory/action plugins** thường làm việc ở phía controller/Ansible process. Chúng cần Python dependency trong **Execution Environment** hoặc virtual environment của controller.
-- **Module Python thông thường** có thể được chuyển sang managed node qua kết nối, nên máy đích cần Python interpreter và dependency phù hợp nếu module chạy từ xa.
-- Với **hosts: localhost**, **connection: local** hoặc **delegate_to: localhost**, module API có thể dùng SDK nằm trong EE/control node. Khi cần, kiểm tra **ansible_python_interpreter**.
-- Thiết bị mạng qua **network_cli** có mô hình plugin/module riêng; không giả định có Python trên router.
-- **module_utils** cho phép chia sẻ code giữa modules trong collection, nhưng không tự đặt dependency vào đúng interpreter; package cần được khai báo/cài tại nơi code thực thi.
+- **Filter/lookup/inventory/action plugins** typically run on the controller/Ansible process. They need Python dependencies in the **Execution Environment** or controller virtual environment.
+- **Standard Python modules** may be transferred to the managed node over the connection, so the target machine needs a compatible Python interpreter and dependencies if the module runs remotely.
+- With **hosts: localhost**, **connection: local**, or **delegate_to: localhost**, API modules can use SDKs inside the EE/control node. Check **ansible_python_interpreter** when needed.
+- Network devices via **network_cli** have their own plugin/module model; do not assume Python exists on a router.
+- **module_utils** lets modules share code within a collection, but it does not automatically place dependencies into the right interpreter; packages must be declared/installed where the code executes.
 
-### Ma trận dependency nên ghi trước khi phát triển
+### Dependency matrix to document before development
 
-| Thành phần | Nơi cần có | Ví dụ |
+| Component | Where it is needed | Example |
 | --- | --- | --- |
-| ansible-core và collection | Control node/EE | Module/plugin được phân giải theo FQCN |
-| Python library của filter/lookup | Control node/EE | JSON parser/SDK phù hợp |
-| Python library của module remote | Managed node | Module chạy qua SSH sử dụng SDK remote |
-| Python library của module local API | EE/controller | Module gọi REST/cloud API trên localhost |
-| Executable remote | Managed node | CLI mà module/command thực thi |
-| SSH credential/secret | Cấp theo phiên chạy và nơi sử dụng | Vault/secret manager/Controller credential |
+| ansible-core and collection | Control node/EE | Modules/plugins resolved by FQCN |
+| Filter/lookup Python libraries | Control node/EE | JSON parser / appropriate SDK |
+| Remote module Python libraries | Managed node | Module running over SSH using a remote SDK |
+| Local API module Python libraries | EE/controller | Module calling REST/cloud APIs on localhost |
+| Remote executables | Managed node | CLI invoked by a module/command |
+| SSH credentials/secrets | Provided per run where used | Vault/secret manager/Controller credentials |
 
-Bài học về **Execution Environment** đặc biệt liên quan ở đây: một custom plugin hoạt động trên laptop có thể lỗi ở CI nếu image không chứa collection hoặc Python SDK. Pin dependency, build image, kiểm tra import và integration test bằng **chính EE image** sẽ giúp tránh sai khác môi trường.
+The **Execution Environment** lesson is especially relevant here: a custom plugin working on a laptop may fail in CI if the image lacks the collection or Python SDK. Pinning dependencies, building the image, verifying imports, and running integration tests inside the **actual EE image** prevents environment drift.
 
-## 13. Idempotency, check mode và diff: tiêu chí chấp nhận tối thiểu
+## 13. Idempotency, check mode, and diff: minimum acceptance criteria
 
 ### Idempotency
 
-Một thao tác quản lý cấu hình nên hội tụ về trạng thái mong muốn:
+A configuration management operation should converge toward the desired state:
 
 ~~~text
-Lần 1: trạng thái hiện tại khác desired -> thay đổi, changed=true
-Lần 2: trạng thái hiện tại đã đúng -> không ghi nữa, changed=false
+Run 1: current state differs from desired -> apply change, changed=true
+Run 2: current state already matches -> no further writes, changed=false
 ~~~
 
-Không chỉ kiểm tra exit code bằng 0. Một API có thể trả HTTP 200 nhưng không áp dụng trạng thái, hoặc trả 202 vì tác vụ bất đồng bộ. Custom module cần hiểu semantics của tài nguyên và xác minh đủ để báo **changed** đúng.
+Do not rely solely on exit code 0. An API may return HTTP 200 without applying the state, or return 202 for an asynchronous job. Custom modules must understand resource semantics and verify enough to report **changed** accurately.
 
 ### Check mode
 
-Khi người dùng chạy:
+When a user runs:
 
 ~~~bash
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/site.yml --check
 ~~~
 
-Module hỗ trợ check mode phải **không thực hiện thay đổi** nhưng vẫn dự đoán được có cần thay đổi hay không theo dữ liệu có thể đọc. Nếu module không thể dự đoán an toàn, phải mô tả giới hạn và phản ánh đúng vào implementation/docs; không được báo PASS giả.
+A module supporting check mode must **make no changes** while still predicting whether changes are needed based on readable data. If the module cannot predict safely, it must document the limitation and reflect it accurately in implementation/docs; never report a false PASS.
 
-Đối với module có action ghi, bài test nên cố ý thiết lập trạng thái lệch và xác minh **không có API PUT/DELETE** trong check mode.
+For modules with write actions, tests should intentionally introduce state drift and verify **no PUT/DELETE API calls occur** during check mode.
 
-### Diff và dữ liệu nhạy cảm
+### Diff and sensitive data
 
-Một số module có thể xuất **diff** trước/sau để hỗ trợ review. Nếu thực hiện, nên:
+Some modules can emit a before/after **diff** to aid review. If implemented, you should:
 
-- Chỉ hiển thị field không nhạy cảm.
-- Tránh lộ token, password, private key, raw config.
-- Không đưa body chứa secrets vào **module.exit_json**, exception hoặc debug.
-- Phân biệt diff dự đoán trong check mode và diff của trạng thái đã áp dụng.
+- Display only non-sensitive fields.
+- Avoid exposing tokens, passwords, private keys, or raw configs.
+- Exclude bodies containing secrets from **module.exit_json**, exceptions, or debug output.
+- Distinguish between predicted diffs in check mode and diffs of applied state.
 
-**changed=true** không đồng nghĩa trạng thái đã được hậu kiểm thành công. Với resource có tính bất đồng bộ, cần trạng thái **pending**/polling phù hợp, có timeout và quy tắc FAIL rõ.
+**changed=true** does not mean post-change verification succeeded. For asynchronous resources, implement appropriate **pending**/polling states with timeouts and clear FAIL rules.
 
-## 14. Bảo mật trong custom module và plugin
+## 14. Security in custom modules and plugins
 
-Phần mở rộng là code được Ansible tải và thực thi với quyền của job tương ứng. Một module/plugin từ nguồn không tin cậy có thể đọc biến, credential hoặc thực hiện mạng/file I/O. Vì vậy, mức độ review phải tương xứng với quyền của runner.
+Extensions are code loaded and executed by Ansible with the privileges of the running job. A module/plugin from an untrusted source can read variables, credentials, or perform network/file I/O. Therefore, review rigor must match the runner's privilege level.
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Thư viện/plugin được tải từ nguồn không tin cậy | Pin collection/version, registry được duyệt, review code và provenance |
-| Token bị hiển thị | **no_log** cho argument spec và task; không return raw token |
-| TLS bị tắt để “sửa lỗi nhanh” | Xác thực certificate, cấu hình CA đúng |
-| Shell injection | Tránh shell, dùng API/library có tham số, validate dữ liệu |
-| Ghi nhầm cloud account/cluster | Preflight identity/context/inventory và giới hạn quyền |
-| Resource bị xóa ngoài ý muốn | Hợp đồng **state: absent**, owner/scope guard, check mode |
-| Dữ liệu ngoài quá lớn | Server-side filter, pagination, timeout, giới hạn input |
-| Module kiểm tra secret trong error | Che dữ liệu nhạy cảm trong fail_json/exception |
-| Retry tạo side effect trùng | Idempotency key, compare state, handling conflict |
-| Code trong collection bị sửa trái phép | Branch protection, review, artifact integrity |
+| Libraries/plugins loaded from untrusted sources | Pin collections/versions, use approved registries, review code and provenance |
+| Token exposed in output | **no_log** on argument spec and task; never return raw tokens |
+| TLS disabled as a "quick fix" | Validate certificates and configure proper CAs |
+| Shell injection | Avoid shell; use parameterized APIs/libraries and validate inputs |
+| Writing to wrong cloud account/cluster | Preflight identity/context/inventory checks and least-privilege permissions |
+| Unintended resource deletion | **state: absent** contract, owner/scope guards, check mode |
+| Oversized external payloads | Server-side filtering, pagination, timeouts, input bounds |
+| Secrets leaked in error messages | Redact sensitive data in fail_json/exceptions |
+| Retries causing duplicate side effects | Idempotency keys, state comparisons, conflict handling |
+| Unauthorized tampering with collection code | Branch protection, reviews, artifact integrity |
 
-### Chú ý riêng với lookup và filter
+### Special notes for lookups and filters
 
-Filter nên thiên về **hàm thuần**, không tạo side effect. Một filter gửi request ghi đến API ngay trong Jinja2 có thể chạy lại lúc render và không có cơ chế kiểm soát **changed/check mode** như task Ansible.
+Filters should behave as **pure functions** without side effects. A filter sending write requests to an API inside Jinja2 can execute repeatedly during rendering and lacks Ansible task controls like **changed/check mode**.
 
-Lookup đọc secrets cũng cần giới hạn cache và logging. **no_log** trên task sử dụng secret giúp giảm phát tán kết quả nhưng không thay thế kiểm soát mã lookup, quyền của controller hoặc nơi dữ liệu được lưu.
+Lookups reading secrets also require strict cache and logging limits. **no_log** on a task consuming a secret helps limit output exposure, but does not replace reviewing the lookup code, controller permissions, or where data is stored.
 
-### Không biến plugin thành đường vòng của cơ chế phê duyệt
+### Do not turn plugins into a bypass for approval gates
 
-Nếu production được bảo vệ bằng AWX/Controller workflow hoặc CI/CD gate, không được tạo action plugin tự gọi API production ở bước lint/syntax-check của PR. Dù playbook không có task deploy, **code plugin có side effect** có thể vi phạm ranh giới tin cậy.
+If production is protected by an AWX/Controller workflow or CI/CD gate, never build an action plugin that calls production APIs during a PR lint/syntax-check step. Even if a playbook has no deploy task, **plugin code with side effects** can violate trust boundaries.
 
-Phần mở rộng cần chịu cùng chính sách kiểm tra provenance, quyền và kết quả như mọi automation có khả năng thay đổi hệ thống.
+Extensions must be subject to the same provenance checks, permissions, and result verification as any automation capable of modifying systems.
 
-## 15. Cách tổ chức custom extension trong collection
+## 15. Organizing custom extensions in a collection
 
-Khi một custom module/plugin thật sự cần dùng lâu dài, nên đóng gói theo cấu trúc collection có namespace và version:
+When a custom module/plugin is truly needed long-term, package it in a namespaced, versioned collection structure:
 
 ~~~text
 ansible_collections/
@@ -728,217 +728,217 @@ ansible_collections/
             └── integration/
 ~~~
 
-**Một ví dụ cấu trúc**, không có nghĩa mọi project phải tạo đủ module/plugin. Chỉ tạo những thành phần được sử dụng; tránh plugin trống hoặc collection có quá nhiều API không được bảo trì.
+**This is an example structure**, not a requirement that every project create every module/plugin type. Create only the components actually used; avoid empty plugins or collections cluttered with unmaintained APIs.
 
-### Gói phát hành và version
+### Distribution package and versioning
 
-Tệp **galaxy.yml** mô tả metadata collection; nên định nghĩa namespace, name, version, authors, readme, description và license theo schema công cụ sử dụng. Cần:
+The **galaxy.yml** file describes collection metadata; define namespace, name, version, authors, readme, description, and license according to your tooling schema. You should:
 
-- Tuân thủ semantic versioning hoặc chính sách version nhất quán được công bố.
-- Document rõ tham số bắt buộc, default, secret và response của module.
-- Ghi changelog khi thay đổi behavior, đặc biệt **changed**, check mode và return values.
-- Có hướng dẫn nâng cấp và tương thích ansible-core/Python/API.
-- Giữ tests chạy trên ma trận môi trường thật mà tổ chức hỗ trợ.
+- Follow semantic versioning or a published consistent versioning policy.
+- Clearly document required parameters, defaults, secrets, and module responses.
+- Maintain a changelog when behavior changes, especially **changed**, check mode, and return values.
+- Provide upgrade guides and ansible-core/Python/API compatibility notes.
+- Keep tests running against the real environment matrix your organization supports.
 
-Ví dụ lệnh công cụ (chạy từ **thư mục gốc collection** phù hợp):
+Example tool commands (run from the appropriate **collection root directory**):
 
 ~~~bash
-# Đọc tài liệu của module sau khi collection được cài đúng đường dẫn
+# Read module documentation once the collection is installed in the right path
 ansible-doc -t module acme.ops.catalog_entry
 
-# Đọc tài liệu của filter custom
+# Read custom filter documentation
 ansible-doc -t filter acme.ops.normalize_service_id
 
-# Bộ lệnh kiểm thử thường dùng khi môi trường đã chuẩn bị
+# Common test commands once the environment is prepared
 ansible-test sanity
 ansible-test units
 ansible-test integration
 ~~~
 
-Các lệnh **ansible-test** yêu cầu cấu trúc và dependency kiểm thử phù hợp. Lệnh **integration** có thể cần dịch vụ giả, container hoặc lab an toàn. **Không chạy integration test có khả năng tạo/xóa tài nguyên thật trên production**.
+**ansible-test** commands require the proper collection layout and test dependencies. The **integration** command may require mock services, containers, or a safe lab. **Never run integration tests capable of creating/deleting real resources against production**.
 
-### Có nên gửi đóng góp upstream?
+### Should you contribute upstream?
 
-Nếu vấn đề là một bug hoặc option còn thiếu ở collection hiện được dùng rộng rãi, cân nhắc gửi issue/PR upstream thay vì copy nguyên một module và sửa trong fork. Điều đó giảm nợ kỹ thuật lâu dài. Tuy nhiên, với API nội bộ không thể công bố, collection nội bộ và quy trình release riêng thường hợp lý hơn.
+If the issue is a bug or missing option in a widely used collection, consider submitting an upstream issue/PR instead of copying a module into a private fork. That reduces long-term technical debt. However, for internal APIs that cannot be made public, an internal collection and private release process make more sense.
 
-## 16. Chiến lược kiểm thử phần mở rộng
+## 16. Testing strategy for extensions
 
-Một module/plugin tự phát triển cần test ở nhiều cấp, không chỉ chạy thử một task trên laptop.
+A custom module/plugin needs multi-level testing, not just a single task run on a laptop.
 
 ### Unit tests
 
-- Filter: đúng chuỗi, khoảng trắng, Unicode, số, kiểu sai và giá trị biên.
-- Module: compare desired/current với nhiều trạng thái, không gọi API ghi khi không cần.
-- HTTP client: lỗi mạng, timeout, 401/403, 404, 409, 429 và 5xx.
-- Secrets: token không xuất hiện trong response hoặc exception đã lọc.
-- Mapping: field trong JSON được chuyển đúng schema và không thiếu giá trị.
+- Filters: valid strings, whitespace, Unicode, numbers, invalid types, and edge cases.
+- Modules: comparing desired/current across states, ensuring no write API calls occur when unnecessary.
+- HTTP clients: network errors, timeouts, 401/403, 404, 409, 429, and 5xx.
+- Secrets: tokens do not appear in responses or sanitized exceptions.
+- Mapping: JSON fields map to the expected schema without missing values.
 
 ### Sanity checks
 
-**ansible-test sanity** kiểm tra nhiều quy tắc cấu trúc, tài liệu và coding standard mà Ansible mong đợi. Chạy theo bộ phiên bản công cụ phù hợp với collection, ghi lỗi rõ ràng để ngăn merge code chưa sẵn sàng.
+**ansible-test sanity** checks structural rules, documentation, and coding standards expected by Ansible. Run it against the tool versions matching the collection, surfacing clear errors to block unready code from merging.
 
 ### Integration tests
 
-Trong môi trường test có API giả hoặc sandbox:
+In a test environment with a mock API or sandbox:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Resource chưa có, state present | Tạo đúng và changed=true |
-| Resource đã đúng | Không ghi, changed=false |
-| Resource khác desired | Cập nhật một lần và changed=true |
-| Chạy lại sau thành công | changed=false |
-| Check mode khi thiếu resource | Dự đoán changed=true, không gọi API ghi |
-| State absent với resource đã thiếu | changed=false |
-| API trả 403 | fail_json rõ, không lộ token |
-| API trả 429 | Retry/backoff giới hạn hoặc FAIL theo hợp đồng |
-| API trả 202 async | Chờ/poll đến trạng thái đã định, có timeout |
-| Dữ liệu sai schema | Fail trước khi tác động |
-| Plugin filter nhận số hoặc input sai | Lỗi validation theo hợp đồng |
-| Version API khác | Fail rõ hoặc nhánh compatibility đã được test |
+| Resource absent, state present | Created properly and changed=true |
+| Resource already matches | No writes, changed=false |
+| Resource differs from desired | Updated once and changed=true |
+| Re-run after success | changed=false |
+| Check mode when resource missing | Predicts changed=true, no write API calls |
+| State absent when resource already missing | changed=false |
+| API returns 403 | Clear fail_json, no token leak |
+| API returns 429 | Bounded retry/backoff or FAIL per contract |
+| API returns 202 async | Polls until defined state, with timeout |
+| Invalid schema data | Fails before making changes |
+| Filter plugin receives number or invalid input | Validation error per contract |
+| Different API version | Clear failure or tested compatibility branch |
 
-Nếu tài nguyên nhạy cảm, cần canary trên phạm vi nhỏ, có inventory/credentials riêng, backup và rollback. Unit tests PASS **không chứng minh** một custom module an toàn trên mọi phiên bản hạ tầng thật.
+For sensitive resources, run a small-scope canary with separate inventory/credentials, backups, and rollback. Passing unit tests **does not prove** a custom module is safe across all real infrastructure versions.
 
-### Kiểm thử tính tương thích
+### Compatibility testing
 
-Ghi rõ ma trận:
+Document the matrix:
 
-- **ansible-core**, phiên bản collection.
-- Python bên controller/EE và Python bên managed node nếu module chạy remote.
-- SDK và API server version.
-- Linux/Windows/network OS được hỗ trợ.
-- Check mode/diff, async và parallelism nếu có.
-- Collection dependencies và thứ tự tải plugin.
+- **ansible-core** and collection versions.
+- Python on controller/EE and Python on managed nodes if the module runs remotely.
+- SDK and API server versions.
+- Supported Linux/Windows/network OS platforms.
+- Check mode/diff, async, and parallelism if applicable.
+- Collection dependencies and plugin load order.
 
-Không được khẳng định hỗ trợ nền tảng chưa có test/bằng chứng thực.
+Never claim support for a platform without actual tests or evidence.
 
-## 17. Đo hiệu quả trước và sau khi tạo custom extension
+## 17. Measuring impact before and after creating a custom extension
 
-Lợi ích của extension nên được chứng minh, không chỉ nhận xét “code gọn hơn”.
+An extension's value should be proven, not just claimed as "cleaner code."
 
-Giả sử role cũ có 5 task gọi API và module mới gói chúng thành 1 task. Cần đo:
+Suppose an old role had 5 API tasks and a new module consolidates them into 1 task. Measure:
 
-1. **Số request API thực tế** trong trạng thái no-change, create và update.
-2. **Thời gian** của một lượt chạy theo số host/resource tương đương.
-3. **Tính đúng của changed/no-change**, đặc biệt khi chạy lại.
-4. **Check mode** có dự đoán đúng và không thay đổi thật không?
-5. **Độ rõ của lỗi**: timeout/403/404/409/429 có được phân loại đúng không?
-6. **Khả năng quan sát**: operator biết resource nào bị thay và vì sao không?
-7. **Chi phí bảo trì**: thêm tests/CI/code review có bù được thời gian tiết kiệm ở các project không?
+1. **Actual API request count** for no-change, create, and update states.
+2. **Execution duration** for an equivalent number of hosts/resources.
+3. **Accuracy of changed/no-change**, especially on re-runs.
+4. **Check mode** predicting accurately without real side effects.
+5. **Error clarity**: are timeouts/403/404/409/429 properly classified?
+6. **Observability**: do operators know which resource changed and why?
+7. **Maintenance cost**: do added tests/CI/code reviews outweigh time saved across projects?
 
-Bảng so sánh minh họa:
+Illustrative comparison table:
 
-| Chỉ số | Dùng modules/role sẵn có | Dùng custom module |
+| Metric | Using existing modules/roles | Using a custom module |
 | --- | --- | --- |
-| Số dòng playbook | Cần đo | Cần đo |
-| Request API / resource | Cần đo | Cần đo |
-| Runtime trên 100 resources | Cần đo | Cần đo |
-| No-change report chính xác | Cần kiểm tra | Cần kiểm tra |
-| Check mode không side effect | Cần kiểm tra | Cần kiểm tra |
-| Test coverage | Theo project | Theo collection + project |
-| Owner bảo trì | Role owner + upstream | Collection owner |
-| Upgrade API/SDK | Theo module hiện có | Tự chịu trách nhiệm |
+| Playbook lines | Measure | Measure |
+| API requests / resource | Measure | Measure |
+| Runtime across 100 resources | Measure | Measure |
+| Accurate no-change reporting | Verify | Verify |
+| Side-effect-free check mode | Verify | Verify |
+| Test coverage | Per project | Per collection + project |
+| Maintenance owner | Role owner + upstream | Collection owner |
+| API/SDK upgrades | Tracked by existing module | Self-managed |
 
-Một module mới có thể giảm số dòng playbook nhưng làm tăng code Python và maintenance burden. **Tối ưu tổng chi phí vòng đời**, không chỉ tối ưu số dòng YAML.
+A new module may shrink playbook line counts while increasing Python code and maintenance burden. **Optimize total lifecycle cost**, not just YAML line count.
 
-## 18. Ví dụ lựa chọn trong những tình huống thực tế
+## 18. Decision examples in real-world scenarios
 
-### Tình huống A: triển khai cấu hình ứng dụng Linux
+### Scenario A: deploying a Linux application configuration
 
-**Yêu cầu:** tạo thư mục, render template, kiểm tra config, reload service nếu file thay đổi.
+**Requirement:** create a directory, render a template, validate the config, and reload a service if the file changed.
 
-**Lựa chọn:** **ansible.builtin.file + template + handler** trong role. Không cần custom module vì công việc đã được module sẵn có bao phủ và role tái sử dụng quy trình đủ tốt.
+**Choice:** **ansible.builtin.file + template + handler** inside a role. No custom module needed because existing modules cover the work and a role reuses the workflow effectively.
 
-### Tình huống B: API nội bộ đơn giản
+### Scenario B: simple internal API
 
-**Yêu cầu:** đặt một field của một entry, GET/PUT có semantics rõ và ít người dùng.
+**Requirement:** set one field on an entry with clear GET/PUT semantics and few consumers.
 
-**Lựa chọn:** dùng **ansible.builtin.uri** cùng preflight, so sánh trạng thái và verify. Chỉ nâng thành module nếu contract trở nên phức tạp hoặc được dùng rộng rãi.
+**Choice:** use **ansible.builtin.uri** with preflight checks, state comparison, and verification. Promote to a module only if the contract grows complex or sees widespread adoption.
 
-### Tình huống C: API nội bộ quản lý tài nguyên có quan hệ phức tạp
+### Scenario C: internal API managing resources with complex relationships
 
-**Yêu cầu:** resource có các trạng thái present/absent, nhiều loại field, tác vụ bất đồng bộ, pagination và concurrency.
+**Requirement:** resource has present/absent states, many field types, async jobs, pagination, and concurrency.
 
-**Lựa chọn:** cân nhắc **custom module** kèm **module_utils** cho API client; triển khai check mode, idempotence, lỗi và tests thành một contract dùng chung.
+**Choice:** consider a **custom module** paired with **module_utils** for the API client; implement check mode, idempotence, errors, and tests as a shared contract.
 
-### Tình huống D: chuẩn hóa định danh trên nhiều role
+### Scenario D: normalizing identifiers across multiple roles
 
-**Yêu cầu:** cùng một quy tắc validation phức tạp, nhiều trường hợp biên.
+**Requirement:** same complex validation rules with many edge cases.
 
-**Lựa chọn:** **filter plugin** có unit tests, dùng FQCN trong Jinja2. Nếu chỉ lower/trim đơn giản, dùng filter sẵn có.
+**Choice:** **filter plugin** with unit tests, invoked via FQCN in Jinja2. If only simple lower/trim is needed, use built-in filters.
 
-### Tình huống E: host inventory thay đổi theo CMDB
+### Scenario E: dynamic host inventory from a CMDB
 
-**Yêu cầu:** xây group từ CMDB theo environment/tag và hostvars, phải kiểm soát TTL/caching.
+**Requirement:** build groups from a CMDB by environment/tag and hostvars, with TTL/caching control.
 
-**Lựa chọn:** trước hết tìm **inventory plugin** sẵn có hoặc cách export inventory có kiểm soát; nếu thiếu hợp đồng truy cập cần thiết, cân nhắc custom inventory plugin.
+**Choice:** first look for an existing **inventory plugin** or controlled inventory export; if required access contracts are missing, consider a custom inventory plugin.
 
-### Tình huống F: network device dùng giao thức riêng
+### Scenario F: network device using a proprietary protocol
 
-**Yêu cầu:** thao tác CLI/transport đặc thù không được network_cli/HTTPAPI/NETCONF và vendor collection hỗ trợ.
+**Requirement:** specialized CLI/transport operations unsupported by network_cli/HTTPAPI/NETCONF or vendor collections.
 
-**Lựa chọn:** đánh giá sâu trước khi viết **connection plugin** hay action/module chuyên biệt. Chi phí xử lý prompt, timeout, authentication, host key, retry và tương thích firmware thường rất cao. Nếu có thể mở rộng vendor collection qua upstream, nên ưu tiên giải pháp đó.
+**Choice:** evaluate thoroughly before writing a **connection plugin** or specialized action/module. Handling prompts, timeouts, authentication, host keys, retries, and firmware compatibility is very expensive. If extending a vendor collection upstream is possible, prefer that route.
 
-### Tình huống G: CI cần gửi báo cáo audit
+### Scenario G: CI needs to send audit reports
 
-**Yêu cầu:** ghi một vài chỉ số sau run.
+**Requirement:** record a few metrics after a run.
 
-**Lựa chọn:** dùng callback/notification/logging hiện có nếu đủ. Chỉ tạo **callback plugin** khi thật sự cần schema events hoặc tích hợp logging chuẩn của tổ chức và có ràng buộc bảo vệ secrets.
+**Choice:** use existing callback/notification/logging plugins if sufficient. Only build a **callback plugin** when a custom event schema or standard corporate logging integration is truly required alongside strict secret-protection controls.
 
-## 19. Checklist ra quyết định trước khi viết code mới
+## 19. Decision checklist before writing new code
 
-Dùng checklist trong PR/thiết kế kỹ thuật:
+Use this checklist in PRs and technical designs:
 
-- [ ] Đã tìm **ansible.builtin** và collections phù hợp, xem **ansible-doc** chính xác?
-- [ ] Đã xác nhận module/plugin hiện có thiếu **chức năng cốt lõi**, không chỉ chưa biết cách cấu hình?
-- [ ] Đã thử phương án **role/playbook/uri/template/filters** trong lab?
-- [ ] Nhu cầu là **resource operation** hay là **cơ chế plugin** (filter, lookup, inventory, callback, connection, action)?
-- [ ] Có hợp đồng đầu vào, output, lỗi, **changed**, **check mode**, **diff** và secrets?
-- [ ] Đã xác định nơi code chạy: **controller/EE**, managed node hay delegate?
-- [ ] Dependency và quyền của runtime đã được thống nhất?
-- [ ] Module/plugin không thực hiện side effect trong ngữ cảnh không được phép?
-- [ ] Có tests cho no-change, update, failure, check mode, credential và timeout?
-- [ ] Có kế hoạch tích hợp CI/CD, review, versioning và migration?
-- [ ] Có chủ sở hữu chịu trách nhiệm khi API, Python hoặc ansible-core nâng phiên bản?
-- [ ] Lợi ích được chứng minh bằng tính đúng/khả năng tái sử dụng/hiệu năng, không chỉ giảm YAML?
+- [ ] Searched **ansible.builtin** and relevant collections, and checked exact **ansible-doc** output?
+- [ ] Confirmed existing modules/plugins lack **core functionality**, not just configuration knowledge?
+- [ ] Tested a **role/playbook/uri/template/filters** approach in a lab?
+- [ ] Is the need a **resource operation** or a **plugin mechanism** (filter, lookup, inventory, callback, connection, action)?
+- [ ] Defined contracts for inputs, outputs, errors, **changed**, **check mode**, **diff**, and secrets?
+- [ ] Identified where code executes: **controller/EE**, managed node, or delegated host?
+- [ ] Agreed on runtime dependencies and permissions?
+- [ ] Module/plugin performs no side effects in disallowed contexts?
+- [ ] Tests exist for no-change, update, failure, check mode, credentials, and timeouts?
+- [ ] Plan in place for CI/CD integration, reviews, versioning, and migration?
+- [ ] Designated owner responsible when APIs, Python, or ansible-core upgrade?
+- [ ] Benefits proven via correctness, reusability, or performance—not just fewer lines of YAML?
 
-Nếu nhiều câu trả lời còn là “chưa biết”, nên hoàn thành đánh giá và prototype nhỏ trước khi đưa custom extension vào production.
+If several answers are still "unknown," complete the evaluation and a small prototype before bringing a custom extension into production.
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-**Bài 1 — Phân loại công cụ.** Một nhóm cần: tạo file cấu hình, chuẩn hóa identifier, gọi API đọc một secret, lấy danh sách host từ CMDB và kết nối một thiết bị qua giao thức đặc thù. Với từng nhu cầu, hãy chọn **module có sẵn, role, filter, lookup, inventory hoặc connection plugin** và nêu một tiêu chí trước khi quyết định custom.
+**Exercise 1 — Tool classification.** A team needs to: create a config file, normalize an identifier, call an API to read a secret, pull a host list from a CMDB, and connect to a device over a proprietary protocol. For each need, pick **existing module, role, filter, lookup, inventory, or connection plugin** and state one criterion before deciding to go custom.
 
-**Bài 2 — Đánh giá API.** Dựa trên service catalog GET/PUT ở mục 6, hãy viết bảng current/desired/change cho ba tình huống: entry không tồn tại, tier khác, tier đã đúng. Giải thích tại sao chỉ nhận HTTP 200 chưa đủ coi là idempotent.
+**Exercise 2 — API evaluation.** Based on the GET/PUT service catalog in Section 6, write a current/desired/change table for three cases: entry absent, tier differs, and tier matches. Explain why receiving HTTP 200 alone does not prove idempotency.
 
-**Bài 3 — Check mode.** Một custom module có **supports_check_mode=True** nhưng vẫn gọi API PUT trước khi **exit_json**. Phân tích lỗi thiết kế và mô tả thứ tự logic cần sửa.
+**Exercise 3 — Check mode.** A custom module sets **supports_check_mode=True** but still calls a PUT API before **exit_json**. Analyze the design flaw and describe the corrected order of logic.
 
-**Bài 4 — Filter hay module?** Quy tắc đặt service ID gồm chữ ASCII, số, dấu chấm, gạch dưới và gạch ngang, tối đa 63 ký tự. Viết các testcase hợp lệ, không hợp lệ và lý do filter plugin là lựa chọn phù hợp hơn custom module.
+**Exercise 4 — Filter or module?** A service ID rule allows ASCII letters, digits, dots, underscores, and hyphens, up to 63 characters. Write valid and invalid test cases and explain why a filter plugin fits better than a custom module.
 
-**Bài 5 — Lookup performance.** Một lookup nội bộ được gọi trong template của 500 host, mỗi lần tải 2 MB JSON. Đề xuất cách giới hạn nguồn, cache có TTL hoặc tiền xử lý một lần; giải thích vì sao chỉ thêm **| length** không giảm payload ban đầu.
+**Exercise 5 — Lookup performance.** An internal lookup is called inside a template across 500 hosts, downloading 2 MB of JSON each time. Propose ways to scope the source, add TTL caching, or preprocess once; explain why adding **| length** does not shrink the initial payload.
 
-**Bài 6 — Ownership.** Một module nội bộ không có tests, author nghỉ việc, API vendor vừa thay version. Nêu các rủi ro và đề xuất tiêu chí nghiệm thu/duy trì trước khi cho phép production tiếp tục dùng nó.
+**Exercise 6 — Ownership.** An internal module lacks tests, its author left the company, and the vendor API just changed versions. List the risks and propose acceptance/maintenance criteria before allowing production to keep using it.
 
-**Bài 7 — Bảo mật.** Một module có tham số **api_token** và in toàn bộ response khi fail. Hãy chỉ ra rủi ro, cách dùng **no_log** trong argument spec, thông điệp **fail_json** đã lọc và giới hạn quyền API.
+**Exercise 7 — Security.** A module takes an **api_token** parameter and prints the full response on failure. Identify the risks, how to use **no_log** in the argument spec, a sanitized **fail_json** message, and API permission scoping.
 
-**Bài 8 — Upstream hay fork?** Collection vendor đang thiếu một field API, còn logic hiện tại đáp ứng tất cả yêu cầu khác. So sánh gửi PR upstream, dùng tạm uri và fork module; chỉ ra khi nào mỗi phương án hợp lý.
+**Exercise 8 — Upstream or fork?** A vendor collection is missing one API field, while current logic meets all other needs. Compare opening an upstream PR, temporarily using `uri`, and forking the module; specify when each option makes sense.
 
-**Bài 9 — Vị trí thực thi.** Một custom module gọi cloud SDK và chạy theo **hosts: app**. SDK chỉ được cài trong EE; job báo ModuleNotFoundError trên managed host. Giải thích nguyên nhân và các cách bố trí module/delegation/SDK an toàn.
+**Exercise 9 — Execution location.** A custom module uses a cloud SDK and targets **hosts: app**. The SDK is only installed in the EE; the job fails with `ModuleNotFoundError` on the managed host. Explain the cause and safe ways to structure the module/delegation/SDK.
 
-**Bài 10 — Kiểm thử module.** Thiết kế bộ test cho resource có **state: present/absent** với dữ liệu ban đầu chưa có, đã đúng, sai, lỗi 403, timeout, 409 conflict và check mode. Xác định expected **changed**, kết quả API và hành vi retry.
+**Exercise 10 — Module testing.** Design a test suite for a resource with **state: present/absent** covering initial absence, matching state, drift, 403 errors, timeouts, 409 conflicts, and check mode. Define expected **changed**, API calls, and retry behavior.
 
-**Bài 11 — Quyết định bằng dữ liệu.** Một role hiện có 6 task và 2 request API mỗi resource, còn module custom mới 1 task nhưng 4 request API. Hãy liệt kê những phép đo và tiêu chí bảo mật/khả năng bảo trì cần xem trước khi chọn cách triển khai.
+**Exercise 11 — Data-driven decision.** An existing role has 6 tasks and 2 API requests per resource, while a new custom module has 1 task but 4 API requests. List the measurements and security/maintainability criteria to inspect before choosing an implementation.
 
-**Bài 12 — Review thiết kế.** Viết một bản proposal ngắn cho custom inventory plugin: nguồn dữ liệu, auth, filter theo environment/site, phân trang, cache TTL, xử lý lỗi, schema hostvars, secret handling, tests, versioning và rollback khi API không hoạt động.
+**Exercise 12 — Design review.** Write a short proposal for a custom inventory plugin covering: data source, auth, environment/site filtering, pagination, TTL caching, error handling, hostvars schema, secret handling, tests, versioning, and fallback when the API is down.
 
-## 21. Nguyên tắc ghi nhớ
+## 21. Key takeaways
 
-- **Tìm module/collection sẵn có trước khi viết code mới.** Kiểm tra khả năng, phiên bản và mức hỗ trợ thực tế, không chỉ tên gọi.
-- **Role tái sử dụng quy trình; module quản lý tài nguyên; plugin mở rộng cơ chế của Ansible; collection đóng gói và phát hành chúng.**
-- **Đừng viết module chỉ để ghép vài task có sẵn** hoặc filter chỉ để lower/trim một chuỗi.
-- **Custom module đáng đầu tư** khi có trạng thái tài nguyên phức tạp, nhu cầu lặp lại và cần hợp đồng thống nhất về idempotency, check mode, diff, lỗi và bảo mật.
-- **Chọn plugin đúng loại:** filter cho chuyển đổi dữ liệu, lookup cho nguồn dữ liệu, inventory cho host/group, connection cho transport, callback cho events và action cho logic controller-side.
-- **Xác định nơi code thực thi** và cài dependency đúng controller/EE hoặc managed node.
-- **Không để phần mở rộng phá ranh giới tin cậy:** tránh secret leakage, TLS bypass, code không được review và side effects không được kiểm soát.
-- **Tính đến toàn bộ vòng đời:** tests, CI, documentation, versioning, owner, nâng Python/ansible-core/SDK và khả năng gửi đóng góp upstream.
-- **Quyết định dựa trên tính đúng, khả năng vận hành và bằng chứng**, không dựa trên số dòng YAML ít hơn.
+- **Search existing modules/collections before writing new code.** Verify capabilities, versions, and real support levels—not just names.
+- **Roles reuse workflows; modules manage resources; plugins extend Ansible mechanisms; collections package and distribute them.**
+- **Do not write a module just to combine a few existing tasks** or a filter just to lower/trim a single string.
+- **A custom module is worth the investment** when resource state is complex, needs repeat across teams, and requires a uniform contract for idempotency, check mode, diff, errors, and security.
+- **Pick the right plugin type:** filter for data transformation, lookup for data sources, inventory for hosts/groups, connection for transport, callback for events, and action for controller-side logic.
+- **Identify where code runs** and install dependencies on the right controller/EE or managed node.
+- **Never let extensions break trust boundaries:** prevent secret leakage, TLS bypasses, unreviewed code, and uncontrolled side effects.
+- **Account for the entire lifecycle:** tests, CI, documentation, versioning, ownership, Python/ansible-core/SDK upgrades, and upstream contribution opportunities.
+- **Decide based on correctness, operability, and evidence**, not on having fewer lines of YAML.
 
-Một phần mở rộng Ansible tốt không phải là phần mở rộng phức tạp nhất, mà là phần mở rộng **chỉ được tạo khi nội dung sẵn có không đáp ứng hợp đồng cần thiết**, được đóng gói và kiểm thử rõ ràng, giữ mô hình idempotent và có người bảo trì. Chính khả năng chọn đúng **module, plugin hay role** mới giúp tự động hóa cấu hình hạ tầng bền vững khi số lượng máy, môi trường và hệ thống tích hợp tăng lên.
+A good Ansible extension is not the most complex one, but one **created only when existing content cannot meet the required contract**, packaged and tested cleanly, kept idempotent, and backed by clear ownership. Knowing how to pick the right **module, plugin, or role** is what keeps infrastructure configuration automation sustainable as hosts, environments, and integrated systems scale.

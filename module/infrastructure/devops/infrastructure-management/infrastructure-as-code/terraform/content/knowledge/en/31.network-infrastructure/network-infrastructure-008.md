@@ -1,41 +1,41 @@
-# Thực hành thay đổi quy tắc kết nối với plan và bằng chứng kiểm tra
+# Practicing Connectivity Rule Changes with Plans and Verification Evidence
 
-Quy tắc kết nối quyết định workload nào được phép trao đổi dữ liệu, qua giao thức và cổng nào, từ nguồn đến đích nào. Một thay đổi nhỏ như mở thêm cổng quản trị, cho phép subnet mới truy cập database hoặc thay đổi route có thể làm dịch vụ mất kết nối hoặc mở rộng bề mặt tấn công. Vì vậy, thay đổi network infrastructure bằng Terraform cần có phạm vi rõ ràng, plan được review và bằng chứng xác minh sau triển khai.
+Connectivity rules determine which workloads are permitted to exchange data, over which protocols and ports, and from which source to which destination. A small change—such as opening an administrative port, allowing a new subnet to reach a database, or modifying a route—can break service connectivity or widen the attack surface. Therefore, changing network infrastructure with Terraform requires a clear scope, a reviewed plan, and post-deployment verification evidence.
 
-Terraform giúp mô tả quy tắc kết nối dưới dạng code, so sánh cấu hình với state và tạo plan thể hiện hành động dự kiến. Plan cho biết Terraform định thay đổi resource nào; nó không tự chứng minh rằng luồng mạng thực tế sẽ hoạt động hoặc bị chặn đúng như mong đợi. Sau apply, cần kiểm tra cả cấu hình control plane và hành vi data plane từ nguồn đến đích, lưu lại kết quả để người khác có thể review và truy vết.
+Terraform lets you express connectivity rules as code, compare configuration against state, and produce a plan showing intended actions. A plan shows which resources Terraform intends to modify; it does not prove actual network flows will work or be blocked as expected. After applying, verify both control-plane configuration and data-plane behavior from source to destination, recording results so others can review and audit them.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Xác định nguồn, đích, giao thức, cổng và hướng của một luồng kết nối.
-- Phân biệt security group, network ACL, firewall rule và route rule.
-- Chuyển yêu cầu kết nối thành Terraform configuration có phạm vi tối thiểu.
-- Đọc plan để phát hiện rule được thêm, sửa, xóa hoặc thay thế.
-- Nhận diện thay đổi có thể gây gián đoạn hoặc mở rộng quyền truy cập.
-- Triển khai thay đổi theo quy trình review, approval và saved plan.
-- Xác minh cấu hình sau apply và kiểm tra kết nối từ đúng nguồn.
-- Thu thập bằng chứng trước/sau, xử lý lỗi và chuẩn bị phương án rollback.
-- Phân biệt plan evidence, control-plane evidence và data-plane evidence.
+- Identify the source, destination, protocol, port, and direction of a connectivity flow.
+- Distinguish security groups, network ACLs, firewall rules, and route rules.
+- Translate a connectivity requirement into a least-privilege Terraform configuration.
+- Read plans to spot rules being added, modified, deleted, or replaced.
+- Recognize changes that could cause outages or widen access permissions.
+- Roll out changes following review, approval, and saved-plan workflows.
+- Verify configuration after apply and test connectivity from the right source.
+- Collect before/after evidence, troubleshoot failures, and prepare rollback plans.
+- Distinguish plan evidence, control-plane evidence, and data-plane evidence.
 
-## 1. Mô hình hóa một yêu cầu kết nối
+## 1. Modeling a Connectivity Request
 
-Trước khi sửa HCL, hãy mô tả luồng mạng bằng các thuộc tính cụ thể. Một yêu cầu như “cho application truy cập database” chưa đủ để triển khai an toàn. Cần biết workload nguồn, endpoint đích, giao thức, port, môi trường, lý do nghiệp vụ và thời hạn nếu đây là quyền tạm thời.
+Before editing HCL, describe the network flow using concrete attributes. A request like "let the application access the database" is insufficient for safe implementation. You must know the source workload, target endpoint, protocol, port, environment, business justification, and expiration if the access is temporary.
 
-Một mô tả luồng nên có:
+A flow specification should include:
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ |
+| Attribute | Question to answer | Example |
 | --- | --- | --- |
-| Source | Workload hoặc network nào khởi tạo kết nối? | Application security group. |
-| Destination | Kết nối đi đến service hoặc network nào? | Database security group. |
-| Direction | Ingress hay egress tại lớp đang cấu hình? | Ingress vào database. |
-| Protocol | TCP, UDP, ICMP hoặc protocol khác? | TCP. |
-| Port | Port hoặc port range nào cần thiết? | TCP/5432. |
-| Environment | Luồng thuộc dev, staging hay production? | Production. |
-| Purpose | Vì sao luồng này cần tồn tại? | Application đọc/ghi PostgreSQL. |
-| Owner | Ai chịu trách nhiệm về luồng? | Orders service team. |
-| Duration | Quyền lâu dài hay tạm thời? | Đến ngày kết thúc migration. |
-| Verification | Làm sao chứng minh luồng đúng? | Connection test từ application subnet. |
+| Source | Which workload or network initiates the connection? | Application security group. |
+| Destination | Which service or network does the connection target? | Database security group. |
+| Direction | Ingress or egress at the layer being configured? | Ingress at database. |
+| Protocol | TCP, UDP, ICMP, or another protocol? | TCP. |
+| Port | Which port or port range is needed? | TCP/5432. |
+| Environment | Does the flow belong to dev, staging, or production? | Production. |
+| Purpose | Why does this flow need to exist? | Application reads/writes PostgreSQL. |
+| Owner | Who is responsible for the flow? | Orders service team. |
+| Duration | Long-term or temporary permission? | Until migration completion date. |
+| Verification | How do we prove the flow is right? | Connection test from application subnet. |
 
-### Ví dụ yêu cầu cụ thể
+### Concrete Request Example
 
 ```text
 Flow ID: NET-042
@@ -52,63 +52,63 @@ Verification: TCP connection test from application runtime
 Negative check: unrelated workload cannot connect to database
 ```
 
-Mô tả này giúp reviewer xác nhận rule chỉ cho đúng workload cần thiết. Nếu yêu cầu chỉ ghi `0.0.0.0/0` hoặc “mở port 5432”, chưa đủ thông tin để biết nguồn nào sẽ được cấp quyền.
+This specification lets reviewers confirm the rule grants access only to the intended workload. If a request only states `0.0.0.0/0` or "open port 5432," there is not enough information to know which sources will be permitted.
 
-## 2. Phân biệt các lớp kiểm soát network
+## 2. Distinguishing Network Control Layers
 
-Một luồng kết nối có thể đi qua nhiều lớp. Cho phép ở một lớp không có nghĩa mọi lớp khác cũng cho phép.
+A connectivity flow may pass through multiple layers. Allowing traffic at one layer does not mean every other layer permits it.
 
-| Thành phần | Phạm vi | Đặc điểm | Câu hỏi khi review |
+| Component | Scope | Characteristics | Review question |
 | --- | --- | --- | --- |
-| Security group | Gắn với network interface/resource theo cloud provider. | Thường stateful; rule mô tả traffic được phép. | Workload nào được vào/ra resource? |
-| Network ACL | Gắn với subnet trong một số cloud. | Với AWS NACL, rule stateless và có thứ tự đánh giá. | Cả chiều đi và chiều về có được cho phép không? |
-| Firewall policy | Network boundary hoặc firewall service. | Có thể hỗ trợ stateful/stateless, rule priority và logging. | Rule có đúng zone, policy và thứ tự không? |
-| Route table | Quyết định next hop cho traffic. | Không thay thế kiểm soát firewall. | Destination có route đến gateway/network đúng không? |
-| DNS | Ánh xạ tên sang địa chỉ. | Không tự cấp quyền kết nối. | Client phân giải đúng endpoint không? |
-| Network policy trong cluster | Pod/workload boundary. | Tùy CNI và nền tảng. | Selector và namespace có khớp workload không? |
+| Security group | Attached to network interface/resource per cloud provider. | Usually stateful; rules describe permitted traffic. | Which workloads can enter/leave the resource? |
+| Network ACL | Attached to a subnet in some clouds. | In AWS, NACL rules are stateless and evaluated in order. | Are both outbound and return directions allowed? |
+| Firewall policy | Network boundary or firewall service. | May support stateful/stateless, rule priorities, and logging. | Is the rule in the right zone, policy, and order? |
+| Route table | Determines the next hop for traffic. | Does not replace firewall controls. | Does the destination have a route to the right gateway/network? |
+| DNS | Maps names to addresses. | Does not grant connectivity permissions itself. | Do clients resolve the right endpoint? |
+| Cluster network policy | Pod/workload boundary. | Depends on CNI and platform. | Do selectors and namespaces match the workload? |
 
-### Security group và network ACL
+### Security Groups and Network ACLs
 
-Security group AWS là stateful: nếu một kết nối được cho phép, traffic phản hồi của kết nối đó được xử lý theo trạng thái kết nối. Network ACL AWS là stateless: cần xem cả inbound và outbound rule, bao gồm ephemeral port cho traffic phản hồi nếu kiến trúc yêu cầu.
+AWS security groups are stateful: if a connection is allowed, return traffic for that connection is handled by connection state. AWS Network ACLs are stateless: inspect both inbound and outbound rules, including ephemeral ports for return traffic if the architecture requires them.
 
-Không áp dụng giả định stateful/stateless cho mọi firewall sản phẩm. Đọc hành vi của dịch vụ cụ thể và kiểm tra cả hai chiều của luồng.
+Do not apply stateful/stateless assumptions blindly across all firewall products. Read the behavior of the specific service and check both directions of the flow.
 
-### Route và firewall giải quyết hai vấn đề khác nhau
+### Routes and Firewalls Solve Different Problems
 
-Route table xác định traffic được chuyển đi đâu. Security group/firewall xác định traffic có được phép hay không. Một route tồn tại không có nghĩa firewall cho phép; một firewall rule cho phép cũng không tạo ra route còn thiếu.
+Route tables determine where traffic is forwarded. Security groups/firewalls determine whether traffic is allowed. An existing route does not mean the firewall allows traffic; an allowing firewall rule does not create a missing route.
 
-Khi kết nối không hoạt động, cần kiểm tra DNS, route, network policy, firewall, security group, NACL, endpoint listener và ứng dụng theo đúng đường đi.
+When connectivity fails, inspect DNS, routes, network policies, firewalls, security groups, NACLs, endpoint listeners, and applications along the actual path.
 
-## 3. Chọn rule theo nguyên tắc least privilege
+## 3. Choosing Rules by the Principle of Least Privilege
 
-Một rule an toàn nên cho phép đúng source, destination, protocol và port cần thiết. Hạn chế dùng CIDR rộng hoặc mở toàn bộ port nếu ứng dụng chỉ cần một luồng cụ thể.
+A secure rule should permit only the required source, destination, protocol, and port. Avoid broad CIDRs or opening all ports when an application needs a specific flow.
 
-Ưu tiên theo thứ tự:
+Prioritize in order:
 
-1. Tham chiếu identity của workload hoặc security group nguồn khi nền tảng hỗ trợ.
-2. Dùng subnet/CIDR hẹp đã được xác minh nếu không thể tham chiếu identity.
-3. Chỉ mở protocol và port cần thiết.
-4. Đặt description có mục đích và owner.
-5. Có thời hạn hoặc kế hoạch loại bỏ cho rule tạm thời.
-6. Xác minh không có rule khác đã cấp quyền rộng hơn khiến rule mới không còn tác dụng bảo vệ.
+1. Reference the source workload identity or security group when supported by the platform.
+2. Use a verified narrow subnet/CIDR if identity cannot be referenced.
+3. Open only the required protocol and port.
+4. Provide a description with purpose and owner.
+5. Set an expiration or removal plan for temporary rules.
+6. Verify no broader existing rule neutralizes the protection of the new rule.
 
-Ví dụ, database chỉ cần nhận kết nối TCP/5432 từ application security group. Tham chiếu security group thường bền vững hơn việc hard-code địa chỉ IP của từng instance, vì workload có thể scale hoặc thay IP.
+For example, a database only needs TCP/5432 connections from the application security group. Referencing a security group is usually more resilient than hardcoding individual instance IPs, because workloads can scale or change IPs.
 
-### Những cấu hình cần review đặc biệt
+### Configurations Requiring Special Review
 
-- `0.0.0.0/0` hoặc `::/0` cho ingress.
-- Mở SSH/RDP hoặc cổng quản trị từ Internet.
-- Mở toàn bộ port (`-1`, `0-65535`) không có lý do rõ ràng.
-- Egress unrestricted trên workload nhạy cảm.
-- Rule cho CIDR chồng lấn hoặc bao trùm nhiều network không liên quan.
-- Thay đổi rule dùng chung cho nhiều ứng dụng.
-- Xóa rule đang phục vụ health check, replication hoặc management plane.
+- `0.0.0.0/0` or `::/0` for ingress.
+- Opening SSH/RDP or administrative ports from the Internet.
+- Opening all ports (`-1`, `0-65535`) without clear justification.
+- Unrestricted egress on sensitive workloads.
+- Rules for overlapping CIDRs or covering many unrelated networks.
+- Modifying rules shared across multiple applications.
+- Deleting rules serving health checks, replication, or the management plane.
 
-Không phải mọi egress `0.0.0.0/0` đều tự động sai; có hệ thống cần outbound Internet qua NAT hoặc proxy. Tuy nhiên, phải hiểu đích thực tế, kiểm soát đường đi và giới hạn bằng firewall/proxy/DNS policy nếu cần.
+Not every `0.0.0.0/0` egress rule is automatically wrong; some systems need outbound Internet through NAT or a proxy. However, you must understand actual destinations, control the path, and restrict via firewall/proxy/DNS policies as needed.
 
-## 4. Quản lý security group bằng Terraform
+## 4. Managing Security Groups with Terraform
 
-Ví dụ dưới đây dùng AWS provider để minh họa. Tách security group resource khỏi rule resource giúp mỗi luồng kết nối có address và lifecycle riêng, thuận tiện review thay đổi.
+The examples below use the AWS provider for illustration. Separating security group resources from rule resources gives each connectivity flow its own address and lifecycle, making change reviews easier.
 
 ```hcl
 resource "aws_security_group" "application" {
@@ -145,11 +145,11 @@ resource "aws_vpc_security_group_ingress_rule" "database_from_application" {
 }
 ```
 
-Rule này cho phép nguồn thuộc application security group kết nối đến database security group trên TCP/5432. Tham chiếu resource tạo dependency trong Terraform graph: security group phải tồn tại trước khi rule được tạo.
+This rule permits sources belonging to the application security group to connect to the database security group on TCP/5432. Resource references build dependencies in the Terraform graph: security groups must exist before the rule is created.
 
-### Dùng CIDR khi cần thiết
+### Using CIDRs When Needed
 
-Nếu source không phải một security group có thể tham chiếu, có thể dùng CIDR đã được xác minh:
+If the source is not a referenceable security group, use a verified CIDR:
 
 ```hcl
 resource "aws_vpc_security_group_ingress_rule" "database_from_reporting_subnet" {
@@ -162,11 +162,11 @@ resource "aws_vpc_security_group_ingress_rule" "database_from_reporting_subnet" 
 }
 ```
 
-Biến `reporting_subnet_cidr` nên có type/validation phù hợp và được cấp từ nguồn cấu hình đáng tin. Tránh thay CIDR bằng `0.0.0.0/0` chỉ để xử lý lỗi kết nối.
+The `reporting_subnet_cidr` variable should have appropriate types/validations and come from a trusted configuration source. Avoid switching a CIDR to `0.0.0.0/0` merely to work around connection failures.
 
-### Egress rule
+### Egress Rules
 
-Nếu security group được cấu hình egress theo danh sách cụ thể, có thể mô tả đích database:
+If a security group uses an explicit egress allow-list, you can describe the database destination:
 
 ```hcl
 resource "aws_vpc_security_group_egress_rule" "application_to_database" {
@@ -179,15 +179,15 @@ resource "aws_vpc_security_group_egress_rule" "application_to_database" {
 }
 ```
 
-Hãy xem xét cả ingress và egress hiện có của security group. Một rule ingress mới không có tác dụng nếu source security group hoặc một network control khác chặn traffic; ngược lại, egress unrestricted có thể khiến một ingress rule hẹp không đủ thể hiện chính sách tổng thể.
+Inspect both existing ingress and egress on the security group. A new ingress rule has no effect if the source security group or another network control blocks traffic; conversely, unrestricted egress can mean a narrow ingress rule does not reflect the full policy.
 
-Lưu ý: AWS security group có default egress behavior phụ thuộc cách resource được tạo và quản lý. Khi chuyển từ inline rules hoặc thay đổi provider version, hãy đọc plan kỹ để tránh tạo hai nguồn quản lý cùng một rule hoặc vô tình xóa rule mặc định.
+Note: AWS security groups have default egress behavior depending on how resources are created and managed. When migrating from inline rules or upgrading provider versions, read the plan carefully to avoid creating two managers for the same rule or inadvertently deleting default rules.
 
-## 5. Quản lý network ACL và firewall rule
+## 5. Managing Network ACLs and Firewall Rules
 
-Network ACL AWS là stateless và rule được đánh giá theo thứ tự rule number. Khi thay đổi NACL, cần mô hình hóa cả chiều inbound và outbound.
+AWS Network ACLs are stateless and rules are evaluated by rule number. When modifying a NACL, model both inbound and outbound directions.
 
-Ví dụ minh họa một inbound rule cho phép TCP/443 từ CIDR nội bộ:
+Illustrative example of an inbound rule permitting TCP/443 from an internal CIDR:
 
 ```hcl
 resource "aws_network_acl_rule" "allow_https_from_internal" {
@@ -202,58 +202,58 @@ resource "aws_network_acl_rule" "allow_https_from_internal" {
 }
 ```
 
-Khi dùng NACL stateless, hãy kiểm tra rule outbound cho traffic phản hồi và ephemeral ports theo client/server behavior. Một rule inbound cho port 443 riêng lẻ có thể chưa đủ cho kết nối hoạt động.
+With stateless NACLs, check outbound rules for return traffic and ephemeral ports according to client/server behavior. A single inbound rule for port 443 may not suffice for connectivity to work.
 
-Với firewall policy khác, các thuộc tính cần review có thể gồm priority, source/destination zone, address group, service object, action, logging và default policy. Không dùng ví dụ HCL của AWS để suy ra schema của Azure Firewall, Google Cloud firewall hoặc thiết bị network của bên thứ ba.
+For other firewall policies, attributes to review may include priority, source/destination zones, address groups, service objects, actions, logging, and default policies. Do not use AWS HCL examples to assume the schema of Azure Firewall, Google Cloud firewalls, or third-party network appliances.
 
-## 6. Chuẩn bị trước khi thay đổi
+## 6. Preparing Before Making Changes
 
-Trước khi sửa Terraform, hãy xác định baseline và tác động của luồng hiện tại.
+Before modifying Terraform, establish a baseline and assess the impact on existing flows.
 
-Checklist baseline:
+Baseline checklist:
 
-- Workspace, account/project, region và VPC/VNet đúng.
-- Source và destination identity đã được xác minh.
-- Security group/firewall policy hiện tại đã được ghi nhận.
-- Port, protocol và direction đã được xác nhận với owner ứng dụng.
-- Route, DNS, endpoint và các lớp network liên quan đã được xác định.
-- Có bằng chứng kết nối hiện tại hoặc lỗi hiện tại.
-- Có change request, owner và thời gian triển khai.
-- Có phương án rollback và tiêu chí dừng.
+- Right workspace, account/project, region, and VPC/VNet.
+- Source and destination identities verified.
+- Current security group/firewall policy recorded.
+- Port, protocol, and direction confirmed with the application owner.
+- Routes, DNS, endpoints, and related network layers identified.
+- Evidence of current connectivity or current failure captured.
+- Change request, owner, and deployment window in place.
+- Rollback plan and stop criteria defined.
 
-### Bảng before-state
+### Before-State Table
 
 | Rule ID/Address | Source | Destination | Protocol/port | Action | Owner |
 | --- | --- | --- | --- | --- | --- |
 | `db-from-app` | `sg-orders-app` | `sg-orders-db` | TCP/5432 | Allow | Orders platform |
 | `db-from-reporting` | `10.40.8.0/24` | `sg-orders-db` | TCP/5432 | Allow | Data platform |
 
-Đây là dữ liệu minh họa. Bằng chứng thực tế cần dùng resource ID, rule ID hoặc address tương ứng trong môi trường triển khai.
+This is illustrative data. Real evidence must use the actual resource IDs, rule IDs, or addresses from the deployment environment.
 
-## 7. Tạo thay đổi nhỏ và có mục đích
+## 7. Making Small, Purposeful Changes
 
-Một pull request nên mô tả một mục tiêu kết nối chính hoặc một nhóm thay đổi có liên quan. Tránh trộn việc mở port database, đổi route Internet và tái cấu trúc toàn bộ security group trong cùng một change nếu không cần thiết.
+A pull request should describe one primary connectivity goal or a tightly related set of changes. Avoid mixing opening a database port, changing Internet routes, and refactoring all security groups in the same change unless necessary.
 
-Mỗi rule nên có:
+Each rule should have:
 
-- Terraform address ổn định.
-- Source/destination rõ ràng.
-- Protocol/port chính xác.
-- Description liên kết tới change/request ID.
-- Owner hoặc application tag nếu nền tảng hỗ trợ.
-- Test plan và bằng chứng xác minh dự kiến.
+- A stable Terraform address.
+- Clear source/destination.
+- Exact protocol/port.
+- A description linking to a change/request ID.
+- An owner or application tag if supported by the platform.
+- A test plan and expected verification evidence.
 
-Ví dụ biến hóa cấu hình theo environment:
+Example parameterizing configuration by environment:
 
 ```hcl
 variable "database_port" {
-  description = "TCP port của database"
+  description = "Database TCP port"
   type        = number
   default     = 5432
 
   validation {
     condition     = var.database_port >= 1 && var.database_port <= 65535
-    error_message = "database_port phải nằm trong khoảng TCP port hợp lệ."
+    error_message = "database_port must be within the valid TCP port range."
   }
 }
 
@@ -267,13 +267,13 @@ resource "aws_vpc_security_group_ingress_rule" "database_from_application" {
 }
 ```
 
-Nếu port là một phần cố định của service contract, không nhất thiết phải biến nó thành input tùy chỉnh. Biến hóa chỉ hữu ích khi consumer thật sự cần chọn giá trị và có validation phù hợp.
+If a port is a fixed part of the service contract, you do not have to turn it into a customizable input. Parameterization is useful only when consumers genuinely need to choose values and appropriate validations exist.
 
-## 8. Tạo và đọc Terraform plan
+## 8. Generating and Reading the Terraform Plan
 
-Plan là điểm kiểm tra trước apply. Nó cho biết Terraform dự định thêm, cập nhật, thay thế hoặc xóa resource dựa trên configuration, state và refresh data.
+The plan is the pre-apply checkpoint. It shows what Terraform intends to add, update, replace, or destroy based on configuration, state, and refreshed data.
 
-Ví dụ quy trình local/CI:
+Example local/CI workflow:
 
 ```bash
 terraform fmt -check
@@ -282,136 +282,136 @@ terraform plan -out=network-change.tfplan
 terraform show -no-color network-change.tfplan
 ```
 
-Các lệnh trên là ví dụ trong tài liệu, không phải thao tác đã thực hiện trên workspace này. Trong HCP Terraform/Enterprise, plan cũng có thể được tạo và review trong run UI/API theo workflow của workspace.
+These commands are documentation examples, not actions executed on this workspace. In HCP Terraform/Enterprise, plans can also be generated and reviewed in the run UI/API according to workspace workflows.
 
-### Cần đọc gì trong plan?
+### What to Read in the Plan?
 
-- Resource address nào được thêm?
-- Rule nào được xóa hoặc thay thế?
-- Security group ID hoặc network ACL ID có đúng không?
-- Source CIDR/security group reference có đúng không?
-- Protocol, from_port và to_port có đúng không?
-- Có rule nào bị mở rộng từ một CIDR hẹp sang CIDR rộng không?
-- Có thay đổi route, subnet association hoặc network gateway ngoài phạm vi không?
-- Có replacement làm gián đoạn kết nối không?
-- Có thay đổi ngoài ý muốn do provider/schema hoặc inline rule migration không?
+- Which resource addresses are added?
+- Which rules are deleted or replaced?
+- Are the security group ID or network ACL ID correct?
+- Are the source CIDR/security group reference correct?
+- Are `protocol`, `from_port`, and `to_port` right?
+- Is any rule widened from a narrow CIDR to a broad CIDR?
+- Are there out-of-scope changes to routes, subnet associations, or network gateways?
+- Are there replacements that could disrupt connectivity?
+- Are there unintended changes due to provider/schema behavior or inline rule migration?
 
-### Phân biệt update và replacement
+### Distinguishing Update vs. Replacement
 
-Một thay đổi rule có thể được provider biểu diễn thành add/delete riêng hoặc replacement tùy resource type và thuộc tính. Nếu plan cho thấy security group hoặc network resource bị replace, hãy đánh giá khả năng gián đoạn, thứ tự tạo/xóa và dependency của workload. Không chỉ dựa vào ký hiệu `~` hoặc `-/+`; đọc thuộc tính thay đổi và resource phụ thuộc.
+A rule change may be represented by the provider as separate add/delete actions or a replacement depending on resource type and attributes. If the plan shows a security group or network resource being replaced, assess downtime, creation/deletion order, and workload dependencies. Do not rely solely on `~` or `-/+` symbols; inspect the changed attributes and dependent resources.
 
-### Saved plan và review
+### Saved Plans and Review
 
-Nếu quy trình yêu cầu apply đúng plan đã review, lưu saved plan trong artifact store riêng tư và apply chính artifact đó. Plan file và JSON plan có thể chứa dữ liệu nhạy cảm; giới hạn quyền truy cập, thời hạn lưu và không đăng raw plan vào nơi công khai.
+If your workflow requires applying the exact reviewed plan, store the saved plan in a private artifact store and apply that artifact. Plan files and JSON plans can contain sensitive data; restrict access, set retention limits, and never post raw plans publicly.
 
-Nếu source, variables, provider context hoặc state thay đổi sau khi plan được tạo, cần tạo plan mới và review lại. Không apply một plan đã stale chỉ vì đã có approval trước đó.
+If source code, variables, provider context, or state change after the plan was generated, create a new plan and review it again. Never apply a stale plan solely because it had prior approval.
 
-## 9. Đọc plan theo góc nhìn của luồng kết nối
+## 9. Reading the Plan from the Connectivity Flow Perspective
 
-Không chỉ kiểm tra số resource `add/change/destroy`. Hãy chuyển diff thành câu trả lời cho yêu cầu mạng.
+Do not check only the `add/change/destroy` resource counts. Translate the diff into answers for the network request.
 
-Ví dụ bảng review:
+Example review table:
 
-| Hạng mục | Trước | Sau | Đánh giá |
+| Item | Before | After | Assessment |
 | --- | --- | --- | --- |
-| Source | `sg-orders-app` | `sg-orders-app` | Giữ nguyên workload nguồn. |
-| Destination | `sg-orders-db` | `sg-orders-db` | Đúng database boundary. |
-| Protocol | TCP | TCP | Không đổi. |
-| Port | Không có rule 5432 | TCP/5432 | Thêm đúng service port. |
-| CIDR | Không áp dụng | Không mở CIDR Internet | Không mở rộng nguồn. |
-| Rule description | Không có | `NET-042...` | Có change reference. |
+| Source | `sg-orders-app` | `sg-orders-app` | Keeps intended source workload. |
+| Destination | `sg-orders-db` | `sg-orders-db` | Right database boundary. |
+| Protocol | TCP | TCP | Unchanged. |
+| Port | No rule for 5432 | TCP/5432 | Adds exact service port. |
+| CIDR | Not applicable | No Internet CIDR opened | Does not widen sources. |
+| Rule description | None | `NET-042...` | Includes change reference. |
 
-Plan phải thể hiện đúng các giá trị này. Nếu plan hiển thị một CIDR khác hoặc rule có port range rộng hơn, dừng và điều tra trước khi apply.
+The plan must show these exact values. If the plan displays a different CIDR or a rule with a broader port range, stop and investigate before applying.
 
-### Các dấu hiệu cần dừng
+### Red Flags Requiring a Stop
 
-- `0.0.0.0/0` hoặc `::/0` xuất hiện mà không có approval cụ thể.
-- `protocol = "-1"` hoặc port range rộng không có lý do.
-- Resource bị replace nhưng chưa có maintenance plan.
-- Rule bị xóa có thể phục vụ health check hoặc traffic hiện tại.
-- Thay đổi áp dụng nhầm workspace/account/region.
-- Plan có nhiều thay đổi ngoài mục tiêu network request.
-- Plan không xác định được source/destination do giá trị unknown.
+- `0.0.0.0/0` or `::/0` appearing without explicit approval.
+- `protocol = "-1"` or broad port ranges without justification.
+- Resources being replaced without a maintenance plan.
+- Rules being deleted that may serve health checks or live traffic.
+- Changes targeting the wrong workspace/account/region.
+- Plan containing many changes unrelated to the network request.
+- Plan unable to determine source/destination due to unknown values.
 
-## 10. Thực hiện apply có kiểm soát
+## 10. Performing a Controlled Apply
 
-Chỉ apply khi plan được review, đúng workspace/state và đã đạt approval cần thiết.
+Apply only when the plan has been reviewed, targets the right workspace/state, and has received required approvals.
 
-Quy trình:
+Procedure:
 
-1. Xác nhận commit và workspace.
-2. Xác nhận provider account/region và backend state.
-3. Xác nhận plan artifact chưa stale.
-4. Kiểm tra review/approval và policy result.
-5. Kiểm tra không có run khác đang apply cùng state.
-6. Apply saved plan hoặc confirm run đã được review.
-7. Theo dõi diagnostics và trạng thái cuối.
-8. Ghi run ID, commit, actor và thời gian.
+1. Confirm commit and workspace.
+2. Confirm provider account/region and backend state.
+3. Confirm the plan artifact is not stale.
+4. Verify review/approval and policy checks.
+5. Confirm no other run is applying to the same state.
+6. Apply the saved plan or confirm the reviewed run.
+7. Monitor diagnostics and final status.
+8. Record run ID, commit, actor, and timestamp.
 
-Không dùng `-target` để triển khai một phần network change như cách thông thường nếu chưa đánh giá dependency graph và tác động. Targeted operations có thể bỏ qua thay đổi cần thiết khác hoặc để hệ thống ở trạng thái trung gian. Nếu buộc phải dùng cho tình huống recovery, ghi rõ lý do, scope và bước đưa cấu hình về trạng thái nhất quán.
+Do not routinely use `-target` to roll out part of a network change without evaluating the dependency graph and impact. Targeted operations can skip other necessary changes or leave the system in an intermediate state. If forced to use it for recovery, document the reason, scope, and steps to bring configuration back to consistency.
 
-Không tắt state locking để vượt qua lock contention. Dừng và xác minh run đang giữ lock trước khi tiếp tục.
+Do not disable state locking to bypass lock contention. Stop and inspect the run holding the lock before proceeding.
 
-## 11. Xác minh sau apply: control plane và data plane
+## 11. Post-Apply Verification: Control Plane and Data Plane
 
-Apply thành công chứng minh Terraform/provider đã hoàn thành thao tác theo run; nó không chứng minh ứng dụng thực sự kết nối được hoặc luồng ngoài ý muốn đã bị chặn.
+A successful apply proves Terraform/the provider completed the run's operations; it does not prove applications actually connect or unintended flows are blocked.
 
-### Control-plane verification
+### Control-Plane Verification
 
-Kiểm tra cấu hình đã được cloud/provider ghi nhận:
+Verify the configuration recorded by the cloud/provider:
 
-- Security group hoặc firewall rule tồn tại.
-- Rule ID và resource ID đúng.
-- Source/destination reference đúng.
-- Protocol và port đúng.
-- Rule priority/action đúng với firewall có thứ tự.
-- Route và subnet association đúng nếu thay đổi có liên quan.
-- Không có rule trùng hoặc rule cũ còn mở rộng quyền.
-- Terraform plan tiếp theo không đề xuất thay đổi ngoài ý muốn.
+- The security group or firewall rule exists.
+- Rule ID and resource ID are right.
+- Source/destination references are right.
+- Protocol and ports are right.
+- Rule priority/action matches ordered firewalls.
+- Routes and subnet associations are right if related changes occurred.
+- No duplicate rules or stale overly broad rules remain.
+- A subsequent Terraform plan proposes no unexpected changes.
 
-### Data-plane verification
+### Data-Plane Verification
 
-Kiểm tra kết nối từ đúng nguồn và tới đúng đích:
+Test connectivity from the right source to the right destination:
 
-- DNS phân giải đúng endpoint.
-- TCP handshake tới port dự kiến thành công.
-- Ứng dụng thực hiện health check hoặc request nghiệp vụ thành công.
-- Luồng không được phép bị từ chối theo chính sách.
-- Firewall/flow logs ghi nhận đúng source, destination, action và timestamp.
+- DNS resolves the expected endpoint.
+- TCP handshake to the expected port succeeds.
+- Application health checks or business requests succeed.
+- Unpermitted flows are rejected per policy.
+- Firewall/flow logs capture the expected source, destination, action, and timestamp.
 
-Kiểm tra data plane phải chạy từ network location đại diện cho workload thực tế. Một lệnh kiểm tra từ laptop hoặc runner ngoài VPC không chứng minh application subnet có cùng đường đi hoặc quyền truy cập.
+Data-plane checks must run from a network location representative of real workloads. A check from a laptop or a runner outside the VPC does not prove the application subnet shares the same path or permissions.
 
-### Positive và negative test
+### Positive and Negative Tests
 
-| Test | Kết quả mong đợi | Ý nghĩa |
+| Test | Expected result | Meaning |
 | --- | --- | --- |
-| Application workload kết nối database TCP/5432 | Thành công | Luồng được phép hoạt động. |
-| Workload không thuộc application security group kết nối database | Bị từ chối | Rule không mở rộng sang workload ngoài phạm vi. |
-| Application kết nối port không được cấp | Bị từ chối | Chỉ port cần thiết được cho phép. |
-| Health check từ load balancer | Thành công | Không làm hỏng luồng health check. |
+| Application workload connects to database TCP/5432 | Succeeds | Permitted flow works. |
+| Workload outside application security group connects to database | Denied | Rule does not expose access to out-of-scope workloads. |
+| Application connects to an unpermitted port | Denied | Only required ports are permitted. |
+| Health check from load balancer | Succeeds | Health-check flow was not broken. |
 
-Negative test cần được thực hiện an toàn, không tạo tải hoặc dò quét ngoài phạm vi được phép. Dùng workload test được phê duyệt và ghi nhận nguồn kiểm tra.
+Negative tests must be conducted safely without generating heavy load or scanning outside authorized scope. Use approved test workloads and log the test source.
 
-## 12. Thu thập bằng chứng kiểm tra
+## 12. Collecting Verification Evidence
 
-Bằng chứng nên cho reviewer thấy yêu cầu ban đầu, plan được duyệt, thay đổi thực tế và kết quả kiểm tra. Không chỉ chụp một màn hình “apply complete”.
+Evidence should show reviewers the original request, the approved plan, the actual change, and verification results—not just a screenshot saying "apply complete."
 
-Một bộ evidence tối thiểu:
+A minimal evidence package:
 
-1. Change request ID, mục đích và owner.
-2. Commit SHA hoặc configuration version.
-3. Workspace, account/project, region và resource address.
-4. Bảng rule trước và sau.
-5. Plan summary và plan artifact reference.
-6. Reviewer/approver và thời điểm phê duyệt.
-7. Apply run ID và trạng thái cuối.
-8. Control-plane evidence: rule ID, source, destination, protocol, port và action.
-9. Data-plane evidence: kết quả positive test và negative test.
-10. Log/flow evidence có timestamp và correlation reference nếu có.
-11. Kết quả plan sau apply hoặc drift check.
-12. Rollback procedure và người chịu trách nhiệm.
+1. Change request ID, purpose, and owner.
+2. Commit SHA or configuration version.
+3. Workspace, account/project, region, and resource addresses.
+4. Before and after rule table.
+5. Plan summary and plan artifact reference.
+6. Reviewer/approver and approval timestamp.
+7. Apply run ID and final status.
+8. Control-plane evidence: rule ID, source, destination, protocol, port, and action.
+9. Data-plane evidence: positive test and negative test results.
+10. Log/flow evidence with timestamps and correlation references if available.
+11. Post-apply plan or drift check result.
+12. Rollback procedure and responsible owner.
 
-### Mẫu evidence record
+### Sample Evidence Record
 
 ```text
 Change ID: NET-042
@@ -431,83 +431,83 @@ Logs: flow-log reference FL-2026-042
 Follow-up: no unexpected diff in post-apply plan
 ```
 
-Đây là mẫu dữ liệu minh họa. Trong thực tế, không ghi secret, token, private IP nhạy cảm hoặc thông tin có thể làm lộ topology nội bộ vào ticket công khai. Dùng kho evidence có quyền truy cập phù hợp.
+This is sample illustrative data. In practice, do not record secrets, tokens, sensitive private IPs, or details exposing internal topology in public tickets. Use an evidence repository with appropriate access controls.
 
-### Bằng chứng phải có thể truy vết
+### Evidence Must Be Traceable
 
-Ảnh chụp màn hình có thể hữu ích nhưng nên đi kèm dữ liệu có cấu trúc: run ID, timestamp, resource ID, test source, destination và kết quả. Bằng chứng cần chỉ ra đúng môi trường và đúng phiên bản cấu hình đã được apply.
+Screenshots can help, but they should accompany structured data: run ID, timestamp, resource ID, test source, destination, and result. Evidence must point to the exact environment and exact configuration version applied.
 
-## 13. Xử lý khi kết nối không hoạt động sau thay đổi
+## 13. Troubleshooting When Connectivity Fails After a Change
 
-Nếu apply thành công nhưng kết nối thất bại, không nên mở rộng CIDR hoặc port ngay lập tức. Hãy xác định lớp nào đang chặn.
+If apply succeeds yet connectivity fails, do not immediately widen CIDRs or ports. Identify which layer is blocking traffic.
 
-Quy trình điều tra:
+Investigation steps:
 
-1. Xác nhận client chạy trong đúng subnet/network và dùng đúng identity.
-2. Kiểm tra DNS và endpoint address.
-3. Kiểm tra route table, gateway, peering, transit gateway hoặc VPN path.
-4. Kiểm tra security group ingress/egress ở source và destination.
-5. Kiểm tra NACL inbound/outbound nếu sử dụng.
-6. Kiểm tra firewall policy, priority và default action.
-7. Kiểm tra endpoint listener, process và application health.
-8. Kiểm tra flow logs hoặc firewall logs để tìm accepted/rejected traffic.
-9. Đối chiếu rule ID và plan đã apply.
-10. Tạo change nhỏ tiếp theo nếu cần, có plan và approval mới.
+1. Confirm the client runs in the right subnet/network and uses the right identity.
+2. Check DNS and endpoint address.
+3. Check route tables, gateways, peering, transit gateways, or VPN paths.
+4. Check security group ingress/egress on both source and destination.
+5. Check NACL inbound/outbound if used.
+6. Check firewall policies, priorities, and default actions.
+7. Check endpoint listener, process, and application health.
+8. Inspect flow logs or firewall logs for accepted/rejected traffic.
+9. Cross-check rule IDs and the applied plan.
+10. Create a subsequent small change if needed, with a new plan and approval.
 
-### Ví dụ phân loại lỗi
+### Failure Classification Examples
 
-| Triệu chứng | Lớp có thể liên quan | Bằng chứng cần xem |
+| Symptom | Potentially involved layer | Evidence to inspect |
 | --- | --- | --- |
-| DNS name không resolve | DNS/private hosted zone/resolver | DNS query result và resolver logs. |
-| TCP timeout | Route, firewall, SG, NACL hoặc endpoint | Route path, flow logs và connection test. |
-| Connection refused | Endpoint listener hoặc service process | Listener/health status và application logs. |
-| Một chiều hoạt động, chiều khác lỗi | Stateless ACL/firewall hoặc asymmetric route | Inbound/outbound rule và route hai chiều. |
-| Chỉ một subnet bị lỗi | Subnet association, route table hoặc NACL | Subnet-to-route/NACL association. |
-| Plan sau apply lại muốn thay rule | Drift, provider normalization hoặc duplicate ownership | State, remote rule và provider diagnostics. |
+| DNS name fails to resolve | DNS/private hosted zone/resolver | DNS query output and resolver logs. |
+| TCP timeout | Route, firewall, SG, NACL, or endpoint | Route path, flow logs, and connection tests. |
+| Connection refused | Endpoint listener or service process | Listener/health status and application logs. |
+| Works one way, fails the other | Stateless ACL/firewall or asymmetric routing | Inbound/outbound rules and bidirectional routes. |
+| Only one subnet fails | Subnet association, route table, or NACL | Subnet-to-route/NACL associations. |
+| Post-apply plan wants to modify rule again | Drift, provider normalization, or duplicate ownership | State, remote rules, and provider diagnostics. |
 
-## 14. Rollback và phương án phục hồi
+## 14. Rollback and Recovery Plans
 
-Rollback network cần được chuẩn bị trước khi apply, nhất là khi rule ảnh hưởng database, management plane, VPN hoặc shared network.
+Network rollbacks should be prepared before apply, especially when rules affect databases, the management plane, VPNs, or shared networks.
 
-Một rollback plan nên có:
+A rollback plan should include:
 
-- Terraform commit trước thay đổi hoặc commit revert đã chuẩn bị.
-- Rule address và giá trị trước thay đổi.
-- Các resource phụ thuộc và thứ tự phục hồi.
-- Điều kiện kích hoạt rollback.
-- Người có quyền quyết định và thực hiện.
-- Cách xác minh kết nối trở lại trạng thái an toàn.
-- Bằng chứng và thời điểm rollback.
+- Prior Terraform commit or prepared revert commit.
+- Rule addresses and pre-change values.
+- Dependent resources and recovery order.
+- Rollback trigger conditions.
+- Who has authority to decide and execute.
+- How to verify connectivity returns to a safe state.
+- Evidence and timestamp of rollback.
 
-Nếu thay đổi chỉ thêm một rule mới, rollback có thể là loại bỏ rule đó qua HCL và tạo plan mới. Nếu thay đổi thay thế resource hoặc chuyển ownership rule, cần xem xét state mapping và remote configuration trước khi revert.
+If the change only added a new rule, rollback may simply remove that rule via HCL and generate a new plan. If the change replaced resources or shifted rule ownership, inspect state mapping and remote configuration before reverting.
 
-Không sửa trực tiếp cloud console rồi bỏ qua Terraform. Nếu cần thao tác khẩn cấp ngoài Terraform để khôi phục dịch vụ, ghi lại thay đổi, sau đó reconcile HCL/state và chạy plan để đưa nguồn sự thật về nhất quán.
+Do not edit the cloud console directly and ignore Terraform afterward. If emergency out-of-band console actions are needed to restore service, record the change, reconcile HCL/state, and run a plan to restore a consistent source of truth.
 
-### Không dùng state restore như rollback mặc định
+### Do Not Use State Restore as a Default Rollback
 
-Khôi phục state backup không tự khôi phục remote firewall/security group. State cũ có thể khiến Terraform hiểu sai remote object hiện tại. Ưu tiên revert configuration hoặc tạo migration có kiểm soát, rồi review plan trước khi apply.
+Restoring a state backup does not restore remote firewalls/security groups. Stale state can mislead Terraform about actual remote objects. Prefer reverting configuration or crafting a controlled migration, then review the plan before applying.
 
-## 15. Phát hiện drift và xử lý thay đổi ngoài Terraform
+## 15. Detecting Drift and Handling Out-of-Band Changes
 
-Network rule có thể bị sửa ngoài Terraform bởi console, automation khác hoặc hệ thống bảo mật. Khi đó configuration, state và remote infrastructure có thể không còn đồng nhất.
+Network rules can be modified outside Terraform via the console, other automation, or security systems. When that happens, configuration, state, and remote infrastructure diverge.
 
-Khi phát hiện drift:
+When drift is detected:
 
-1. Xác định rule nào thay đổi và ai thực hiện nếu audit log có dữ liệu.
-2. Đánh giá thay đổi là hợp lệ, khẩn cấp hay trái policy.
-3. Kiểm tra ảnh hưởng tới kết nối và security posture.
-4. Nếu thay đổi hợp lệ, cập nhật HCL theo change process.
-5. Nếu thay đổi trái policy, tạo kế hoạch khôi phục có review.
-6. Chạy plan để xem Terraform sẽ thay đổi remote rule như thế nào.
-7. Lưu evidence và owner của quyết định.
+1. Identify which rule changed and who performed it if audit logs hold records.
+2. Assess whether the change is valid, an emergency fix, or a policy violation.
+3. Evaluate the impact on connectivity and security posture.
+4. If the change is valid, update HCL through the change process.
+5. If the change violates policy, create a reviewed recovery plan.
+6. Run a plan to inspect how Terraform will modify remote rules.
+7. Store evidence and record the decision owner.
 
-Không tự động apply mọi drift mà chưa xác minh. Một rule được thêm ngoài Terraform có thể là hotfix hợp lệ hoặc là một lỗ hổng; cần hiểu bối cảnh trước khi reconcile.
+Do not automatically apply over all drift without verifying. A rule added outside Terraform might be a valid hotfix or a vulnerability; understand the context before reconciling.
 
-## 16. Tổ chức Terraform code cho network rules
+## 16. Organizing Terraform Code for Network Rules
 
-Khi số lượng rule tăng, cần tổ chức cấu hình để dễ tìm owner và review.
+As rule counts grow, organize configurations so owners and changes are easy to review.
 
-Một cấu trúc minh họa:
+Illustrative layout:
 
 ```text
 network/
@@ -522,17 +522,17 @@ network/
     └── network-rules.tftest.hcl
 ```
 
-Có thể tách module theo application boundary hoặc network domain. Tránh tạo một module quá tổng quát cho mọi rule nếu làm mất ngữ cảnh owner và mục đích của luồng.
+Modules can be split by application boundary or network domain. Avoid creating a single overly generic module for all rules if it obscures owner context and flow intent.
 
-### Quy ước đặt tên
+### Naming Conventions
 
-- Dùng tên thể hiện source và destination.
-- Gắn application/environment vào resource name hoặc tag.
-- Description tham chiếu change ID hoặc service purpose.
-- Dùng biến có type rõ cho CIDR, port và protocol.
-- Không để nhiều resource block cùng quản lý một remote rule.
+- Use names indicating source and destination.
+- Include application/environment in resource names or tags.
+- Reference change IDs or service purposes in descriptions.
+- Use strongly typed variables for CIDRs, ports, and protocols.
+- Never let multiple resource blocks manage the same remote rule.
 
-Ví dụ address:
+Example addresses:
 
 ```text
 aws_vpc_security_group_ingress_rule.database_from_application
@@ -540,11 +540,11 @@ aws_vpc_security_group_ingress_rule.database_from_reporting_subnet
 aws_vpc_security_group_egress_rule.application_to_database
 ```
 
-## 17. Kiểm thử rule trước khi triển khai
+## 17. Testing Rules Before Deployment
 
-Có thể dùng Terraform Test để xác minh module tạo đúng rule từ input. Test không thay thế kiểm tra network thật, nhưng giúp phát hiện sai source, port hoặc protocol trước apply.
+Terraform Test can verify that a module generates the right rules from inputs. Tests do not replace real network checks, but they catch wrong sources, ports, or protocols before apply.
 
-Ví dụ assertion trong `.tftest.hcl`:
+Example assertion in `.tftest.hcl`:
 
 ```hcl
 run "database_rule_uses_application_source" {
@@ -556,111 +556,111 @@ run "database_rule_uses_application_source" {
 
   assert {
     condition     = aws_vpc_security_group_ingress_rule.database_from_application.from_port == 5432
-    error_message = "Database ingress phải dùng TCP/5432."
+    error_message = "Database ingress must use TCP/5432."
   }
 
   assert {
     condition     = aws_vpc_security_group_ingress_rule.database_from_application.to_port == 5432
-    error_message = "Database ingress không được mở rộng port range."
+    error_message = "Database ingress must not widen the port range."
   }
 }
 ```
 
-Để kiểm tra nguồn, có thể assert `referenced_security_group_id` khớp security group của application. Nếu dùng mock provider, cung cấp giá trị xác định cho resource ID.
+To check the source, assert that `referenced_security_group_id` matches the application security group. When using mock providers, supply deterministic values for resource IDs.
 
-### Phân biệt test logic và test connectivity
+### Distinguishing Logic Tests from Connectivity Tests
 
-| Loại test | Chứng minh được | Không chứng minh được |
+| Test type | What it proves | What it does not prove |
 | --- | --- | --- |
-| Terraform Test/plan assertion | HCL tạo đúng source, port, protocol và rule address theo input. | Cloud đã áp dụng rule hoặc network path hoạt động. |
-| Control-plane query | Remote rule tồn tại với giá trị mong đợi. | Application thực sự kết nối được qua toàn bộ path. |
-| Data-plane connection test | Luồng từ vị trí test thực tế có thể hoạt động hoặc bị chặn. | Mọi workload/subnet khác đều có cùng hành vi. |
-| Flow/firewall logs | Có bằng chứng traffic được accept/deny tại điểm quan sát. | Các điểm mạng không có log cũng có cùng kết quả. |
+| Terraform Test/plan assertion | HCL generates expected source, port, protocol, and rule address from inputs. | Cloud applied the rule or the network path works. |
+| Control-plane query | Remote rule exists with expected values. | Application can actually connect across the full path. |
+| Data-plane connection test | Flow from the actual test location works or is blocked. | Other workloads/subnets behave identically. |
+| Flow/firewall logs | Evidence exists that traffic was accepted/denied at the observation point. | Unlogged network points share the same outcome. |
 
-## 18. An toàn khi thay đổi network trong production
+## 18. Safety When Changing Production Networks
 
-Network change có thể ảnh hưởng nhiều workload cùng dùng chung security group, route table hoặc firewall policy. Trước khi triển khai production:
+Network changes can affect multiple workloads sharing a security group, route table, or firewall policy. Before deploying to production:
 
-- Xác định tất cả consumer của resource dùng chung.
-- Xác nhận maintenance window nếu có nguy cơ gián đoạn.
-- Kiểm tra health check, monitoring, replication và management traffic.
-- Có owner từ application/network/security cùng review khi cần.
-- Ưu tiên thêm rule mới và xác minh trước khi xóa rule cũ nếu chiến lược chuyển đổi cho phép.
-- Dùng staged rollout theo môi trường hoặc subnet.
-- Có tiêu chí rollback rõ ràng.
-- Theo dõi logs và service metrics sau apply.
+- Identify all consumers of shared resources.
+- Confirm a maintenance window if disruption is possible.
+- Check health checks, monitoring, replication, and management traffic.
+- Have application/network/security owners co-review when needed.
+- Prefer adding new rules and verifying before removing old rules if the transition strategy allows.
+- Use staged rollouts by environment or subnet.
+- Define clear rollback criteria.
+- Monitor logs and service metrics after apply.
 
-Không phải mọi thay đổi đều nên dùng chiến lược add-before-remove. Rule cũ có thể quá rộng và cần thu hẹp ngay theo security policy; khi đó cần đánh giá rủi ro và phối hợp với owner trước khi triển khai.
+Not every change should use add-before-remove. An old rule may be overly broad and need immediate tightening under security policy; in that case, assess risk and coordinate with the owner before deploying.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Plan mở port rộng hơn yêu cầu | `from_port`/`to_port` hoặc protocol sai. | Đối chiếu flow request và sửa HCL trước apply. |
-| Rule ingress đúng nhưng app vẫn timeout | Route, egress, NACL, firewall hoặc endpoint chặn. | Kiểm tra toàn bộ network path và flow logs. |
-| Kết nối từ laptop được nhưng từ workload không được | Test source không đại diện cho subnet/security identity của workload. | Chạy test từ workload hoặc network location tương ứng. |
-| NACL cho phép chiều đi nhưng không có chiều về | NACL stateless hoặc ephemeral port chưa được cho phép. | Kiểm tra cả inbound/outbound và client port behavior. |
-| Plan xóa rule không mong muốn | Inline rule và standalone rule cùng quản lý, hoặc provider normalization. | Chọn một mô hình ownership và reconcile state/HCL. |
-| Rule thay đổi làm security group bị replace | Thuộc tính/resource behavior yêu cầu replacement. | Đánh giá downtime và dependency; tạo migration plan. |
-| Rule mới không có hiệu lực | Một lớp khác vẫn deny hoặc source/destination reference sai. | Kiểm tra control plane từng lớp và data-plane evidence. |
-| Apply thành công nhưng không có bằng chứng kết nối | Chỉ kiểm tra Terraform run status. | Bổ sung positive/negative connectivity tests và log references. |
-| Sau hotfix console, Terraform muốn revert | Remote drift chưa được phản ánh trong HCL/state. | Xác nhận hotfix, cập nhật code hoặc plan khôi phục có review. |
-| Rollback bằng state backup làm sai mapping | Nhầm state restore với remote configuration restore. | Reconcile HCL với remote state hiện tại và lập plan mới. |
+| Plan opens wider port than requested | Wrong `from_port`/`to_port` or protocol. | Cross-check flow request and fix HCL before apply. |
+| Ingress rule is right yet app times out | Route, egress, NACL, firewall, or endpoint blocks it. | Inspect full network path and flow logs. |
+| Works from laptop but fails from workload | Test source does not represent workload's subnet/security identity. | Run tests from the workload or corresponding network location. |
+| NACL allows outbound but not return | Stateless NACL or ephemeral ports not allowed. | Check both inbound/outbound and client port behavior. |
+| Plan deletes unintended rules | Inline and standalone rules both manage group, or provider normalization. | Pick one ownership model and reconcile state/HCL. |
+| Rule change replaces security group | Attribute/resource behavior requires replacement. | Assess downtime and dependencies; create migration plan. |
+| New rule has no effect | Another layer denies or source/destination reference is wrong. | Inspect control plane at every layer and data-plane evidence. |
+| Apply succeeds without connectivity evidence | Checked only Terraform run status. | Add positive/negative connectivity tests and log references. |
+| After console hotfix, Terraform wants to revert | Remote drift not reflected in HCL/state. | Confirm hotfix, update code, or plan reviewed restoration. |
+| Rollback via state backup breaks mapping | Confusing state restore with remote config restore. | Reconcile HCL with current remote state and create a new plan. |
 
-## 20. Quy trình thực hành end-to-end
+## 20. End-to-End Practice Workflow
 
-1. **Nhận yêu cầu:** xác định change ID, owner, mục đích và thời hạn.
-2. **Mô tả flow:** source, destination, direction, protocol, port và environment.
-3. **Xác định control points:** security group, NACL, firewall, route, DNS và network policy.
-4. **Thu thập baseline:** rule hiện tại, resource ID và kết quả kết nối trước thay đổi.
-5. **Sửa HCL:** thay đổi nhỏ, address rõ và description có change reference.
-6. **Chạy kiểm tra tĩnh/test:** format, validate và assertion cho rule quan trọng.
-7. **Tạo plan:** xác nhận workspace, account, region, source/destination và action.
-8. **Review:** kiểm tra CIDR, protocol, port range, replacement, destroy và resource ngoài phạm vi.
-9. **Approve:** owner network/security/application xác nhận theo policy.
-10. **Apply:** dùng plan đã review và theo dõi run.
-11. **Control-plane check:** xác nhận remote rule/route/firewall policy.
-12. **Data-plane check:** chạy positive và negative test từ network location đúng.
-13. **Lưu evidence:** plan, approval, run ID, rule ID, logs và test results.
-14. **Post-apply plan:** xác nhận không còn diff ngoài ý muốn.
-15. **Theo dõi và đóng change:** ghi variance, drift hoặc follow-up nếu có.
+1. **Receive request:** identify change ID, owner, purpose, and duration.
+2. **Describe flow:** source, destination, direction, protocol, port, and environment.
+3. **Identify control points:** security groups, NACLs, firewalls, routes, DNS, and network policies.
+4. **Gather baseline:** current rules, resource IDs, and pre-change connectivity results.
+5. **Edit HCL:** small change, clear addresses, and description with change reference.
+6. **Run static checks/tests:** format, validate, and assertions for critical rules.
+7. **Generate plan:** confirm workspace, account, region, source/destination, and actions.
+8. **Review:** check CIDRs, protocols, port ranges, replacements, destroys, and out-of-scope resources.
+9. **Approve:** network/security/application owners confirm per policy.
+10. **Apply:** apply the reviewed plan and monitor the run.
+11. **Control-plane check:** confirm remote rules/routes/firewall policies.
+12. **Data-plane check:** run positive and negative tests from the right network locations.
+13. **Store evidence:** plan, approval, run ID, rule ID, logs, and test results.
+14. **Post-apply plan:** confirm no unexpected diff remains.
+15. **Monitor and close change:** record variances, drift, or follow-ups if any.
 
-## 21. Checklist review trước và sau thay đổi
+## 21. Pre- and Post-Change Review Checklist
 
-**Yêu cầu và phạm vi**
+**Request and scope**
 
-- Source/destination có owner và identity rõ ràng không?
-- Protocol, port và direction có được xác nhận không?
-- Rule có giới hạn đúng CIDR hoặc workload identity không?
-- Môi trường/workspace/account/region có chính xác không?
-- Có resource dùng chung hoặc consumer bị ảnh hưởng không?
+- Do source/destination have clear owners and identities?
+- Are protocol, port, and direction confirmed?
+- Is the rule restricted to the right CIDR or workload identity?
+- Are environment/workspace/account/region accurate?
+- Are shared resources or consumers affected?
 
 **Terraform plan**
 
-- Plan có đúng rule address và action không?
-- Có port range hoặc CIDR rộng hơn yêu cầu không?
-- Có rule/resource bị xóa hoặc replace ngoài dự kiến không?
-- Có thay đổi route/NACL/firewall ngoài scope không?
-- Plan artifact có được bảo vệ và chưa stale không?
+- Does the plan show the expected rule addresses and actions?
+- Are any port ranges or CIDRs broader than requested?
+- Are any rules/resources unexpectedly deleted or replaced?
+- Are there out-of-scope route/NACL/firewall changes?
+- Is the plan artifact protected and not stale?
 
-**Triển khai và xác minh**
+**Deployment and verification**
 
-- Approval và change window đã đạt chưa?
-- Apply run có đúng commit và workspace không?
-- Remote rule có đúng source, destination, protocol và port không?
-- Positive test có thành công từ workload thực tế không?
-- Negative test có chứng minh luồng ngoài phạm vi bị chặn không?
-- Flow/firewall logs có timestamp và correlation reference không?
-- Post-apply plan có ổn định không?
+- Have approvals and the change window been met?
+- Does the apply run match the right commit and workspace?
+- Do remote rules match the expected source, destination, protocol, and port?
+- Did positive tests succeed from real workloads?
+- Did negative tests prove out-of-scope flows are blocked?
+- Do flow/firewall logs include timestamps and correlation references?
+- Is the post-apply plan stable?
 
-**Bằng chứng và phục hồi**
+**Evidence and recovery**
 
-- Có before/after rule table không?
-- Có plan, approver, run ID và commit reference không?
-- Có test result và log evidence không?
-- Có rollback procedure và owner không?
-- Có ghi nhận drift hoặc thay đổi ngoài Terraform không?
+- Is there a before/after rule table?
+- Are plan, approver, run ID, and commit references recorded?
+- Are test results and log evidence saved?
+- Are rollback procedure and owner defined?
+- Is any drift or out-of-band change documented?
 
-## Kết luận
+## Conclusion
 
-Thay đổi quy tắc kết nối bằng Terraform cần bắt đầu từ một flow được mô tả rõ, sau đó chuyển thành rule có source, destination, protocol, port và owner cụ thể. Plan giúp reviewer hiểu Terraform sẽ thêm, sửa, xóa hoặc thay thế thành phần nào; nó không chứng minh luồng mạng thực tế đã hoạt động đúng. Sau apply, hãy xác minh control plane và data plane bằng positive/negative tests từ đúng vị trí workload, lưu plan, approval, run ID, rule ID và log evidence. Quy trình có baseline, plan review, approval, verification và rollback giúp thay đổi network có thể truy vết, giảm nguy cơ gián đoạn và tránh mở quyền kết nối rộng hơn nhu cầu.
+Changing connectivity rules with Terraform must start from a clearly specified flow, then translate into rules with concrete sources, destinations, protocols, ports, and owners. The plan helps reviewers see which components Terraform will add, modify, delete, or replace; it does not prove real network flows operate properly. After applying, verify both the control plane and data plane using positive/negative tests from the actual workload location, and store the plan, approval, run ID, rule ID, and log evidence. A workflow built on baselines, plan reviews, approvals, verification, and rollback keeps network changes traceable, reduces outage risk, and avoids granting broader network permissions than needed.

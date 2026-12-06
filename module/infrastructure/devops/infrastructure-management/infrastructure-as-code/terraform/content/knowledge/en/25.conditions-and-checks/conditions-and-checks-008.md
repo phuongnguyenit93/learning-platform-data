@@ -1,91 +1,91 @@
-# Phân biệt kiểm tra trong cấu hình với kiểm thử tích hợp và chính sách tổ chức
+# Distinguishing In-Configuration Checks from Integration Tests and Organization Policies
 
-## Mục tiêu
+## Objectives
 
-Một cấu hình Terraform có thể đúng cú pháp nhưng vẫn tạo ra hạ tầng sai mục đích: môi trường production dùng loại máy không được phê duyệt, bucket thiếu mã hóa, subnet không thuộc vùng mạng mong muốn hoặc endpoint sau triển khai không phản hồi. Những rủi ro này cần nhiều lớp kiểm tra, bởi mỗi lớp trả lời một câu hỏi khác nhau.
+A Terraform configuration can be syntactically valid yet still provision infrastructure for the wrong purpose: production using an unapproved machine type, a bucket missing encryption, a subnet outside the intended network range, or a post-deployment endpoint failing to respond. These risks require multiple layers of checks because each layer answers a different question.
 
-Terraform cung cấp validation cho input, precondition và postcondition cho các điều kiện gắn với resource/data, cùng `check` block để quan sát các điều kiện vận hành. Terraform test và integration test kiểm tra hành vi của cấu hình trong môi trường thử nghiệm. Chính sách tổ chức như Sentinel, OPA hoặc policy gate trong CI/CD kiểm soát quy tắc áp dụng rộng cho nhiều repository và nhóm. Dùng đúng lớp giúp lỗi được phát hiện ở thời điểm phù hợp và tránh nhầm một cảnh báo với một cổng chặn triển khai.
+Terraform provides validation for inputs, preconditions and postconditions for conditions tied to resources/data, and `check` blocks to observe operational conditions. Terraform tests and integration tests verify configuration behavior in test environments. Organization policies such as Sentinel, OPA, or CI/CD policy gates enforce rules spanning multiple repositories and teams. Using the right layer surfaces errors at the right moment and avoids mistaking a warning for a deployment-blocking gate.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương `Điều kiện và kiểm tra`, bài này tập trung phân biệt kiểm tra nằm trong cấu hình Terraform với kiểm thử tích hợp và chính sách tổ chức, qua đó thiết kế quy trình kiểm soát nhiều lớp.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module guides hands-on infrastructure management with Terraform and HCL, from providers, resources, and modules to the `plan`/`apply` workflow and dependency graph, while helping you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployment. Within the `Conditions and Checks` chapter, this lesson focuses on distinguishing checks inside Terraform configurations from integration testing and organization policies, thereby designing a multi-layered control workflow.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Chọn đúng nơi đặt điều kiện: variable validation, precondition, postcondition hoặc `check` block.
-- Giải thích thời điểm chạy và mức độ chặn của từng loại condition.
-- Phân biệt kiểm tra cấu hình với kiểm thử Terraform và kiểm thử tích hợp trên hạ tầng thật.
-- Thiết kế Terraform tests cho plan và apply trong môi trường kiểm thử.
-- Dùng policy-as-code để thực thi quy tắc chung trên plan của nhiều nhóm.
-- Phân biệt cảnh báo, lỗi cấu hình và policy gate bắt buộc.
-- Kết hợp các lớp kiểm tra trong CI/CD mà không lặp lại hoặc bỏ sót trách nhiệm.
-- Đọc kết quả kiểm tra, xác định owner và xử lý lỗi theo đúng lớp.
+- Choose the right place for conditions: variable validation, precondition, postcondition, or `check` block.
+- Explain execution timing and blocking severity of each condition type.
+- Distinguish configuration checks from Terraform tests and integration tests on real infrastructure.
+- Design Terraform tests for plan and apply in test environments.
+- Use policy-as-code to enforce shared rules across plans from multiple teams.
+- Distinguish warnings, configuration errors, and mandatory policy gates.
+- Combine check layers in CI/CD without duplicating or omitting responsibilities.
+- Read check results, identify owners, and handle errors at the right layer.
 
-## Vì sao cần nhiều lớp kiểm tra?
+## Why Are Multiple Layers of Checks Needed?
 
-Không có một loại check duy nhất có thể xác minh mọi khía cạnh của hạ tầng. Ví dụ, một biến `environment` có thể nhận đúng giá trị `prod`, nhưng cấu hình vẫn có thể tạo bucket không bật mã hóa; resource có thể được tạo thành công nhưng ứng dụng không truy cập được; plan có thể hợp lệ nhưng vi phạm chính sách tổ chức cấm public IP.
+No single type of check can verify every aspect of infrastructure. For example, an `environment` variable may receive the valid value `prod`, yet the configuration might still create an unencrypted bucket; a resource might be created successfully, yet the application cannot be reached; a plan might be valid, yet violate an organization policy forbidding public IPs.
 
-Các lớp kiểm tra thường trả lời những câu hỏi sau:
+Check layers typically answer the following questions:
 
-| Lớp | Câu hỏi chính | Phạm vi |
+| Layer | Main Question | Scope |
 |---|---|---|
-| Input validation | Giá trị đầu vào có đúng kiểu và miền giá trị không? | Một biến hoặc tập input của module |
-| Preconditions | Điều kiện cần có trước khi Terraform thực hiện thao tác có thỏa mãn không? | Resource, data source hoặc biểu thức liên quan |
-| Postconditions | Kết quả đọc/tạo có đáp ứng điều kiện mong muốn không? | Resource hoặc data source sau khi có kết quả |
-| `check` block | Một điều kiện vận hành hoặc quan sát có đang đúng không? | Một assertion có thể phát cảnh báo trong plan/apply |
-| Terraform test | Cấu hình/module có cho kết quả như mong đợi trong test case không? | Một hoặc nhiều run trong test file |
-| Integration test | Hạ tầng và dịch vụ có hoạt động khi kết nối với thành phần thật không? | Một luồng qua nhiều thành phần |
-| Organization policy | Thay đổi có tuân thủ tiêu chuẩn chung của tổ chức không? | Nhiều module, repository, team hoặc workspace |
+| Input validation | Do input values have the right type and domain? | A single variable or set of module inputs |
+| Preconditions | Are prerequisites before Terraform performs an operation satisfied? | Resource, data source, or related expression |
+| Postconditions | Does the read/created result meet desired conditions? | Resource or data source once results arrive |
+| `check` block | Is an operational or observational condition currently true? | An assertion that can emit warnings during plan/apply |
+| Terraform test | Does the configuration/module produce expected results across test cases? | One or more runs in a test file |
+| Integration test | Do infrastructure and services work when connected to real components? | An end-to-end flow across multiple components |
+| Organization policy | Does the change comply with shared organization standards? | Multiple modules, repositories, teams, or workspaces |
 
-Các lớp có thể cùng kiểm tra một chủ đề nhưng phục vụ mục đích khác nhau. Ví dụ, variable validation xác nhận input `region` thuộc danh sách được hỗ trợ; policy-as-code có thể cấm một số region đối với production; integration test xác minh endpoint trong region đó thực sự phục vụ được yêu cầu.
+Layers can examine the same topic while serving different purposes. For instance, variable validation confirms that the `region` input belongs to supported options; policy-as-code can forbid certain regions for production; integration tests verify that endpoints in that region actually serve requests.
 
-## Kiểm tra trong cấu hình Terraform
+## Checks Inside Terraform Configuration
 
-### 1. Variable validation: kiểm tra giá trị đầu vào
+### 1. Variable Validation: Checking Input Values
 
-Variable validation phù hợp khi một input có miền giá trị hoặc định dạng rõ ràng. Ví dụ module chỉ cho phép ba môi trường:
+Variable validation fits when an input has a clear value domain or format. For example, a module allows only three environments:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai."
+  description = "Deployment environment."
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment phải là dev, staging hoặc prod."
+    error_message = "environment must be dev, staging, or prod."
   }
 }
 ```
 
-Ví dụ khác: kiểm tra CIDR có định dạng hợp lệ và không để danh sách subnet rỗng:
+Another example: checking that a CIDR has a valid format and a subnet list is non-empty:
 
 ```hcl
 variable "vpc_cidr" {
-  description = "CIDR block của VPC."
+  description = "VPC CIDR block."
   type        = string
 
   validation {
     condition     = can(cidrnetmask(var.vpc_cidr))
-    error_message = "vpc_cidr phải là một IPv4 CIDR hợp lệ."
+    error_message = "vpc_cidr must be a valid IPv4 CIDR."
   }
 }
 
 variable "private_subnet_cidrs" {
-  description = "Danh sách CIDR của private subnet."
+  description = "List of private subnet CIDRs."
   type        = list(string)
 
   validation {
     condition     = length(var.private_subnet_cidrs) >= 2
-    error_message = "Cần ít nhất hai private subnet CIDR."
+    error_message = "At least two private subnet CIDRs are required."
   }
 }
 ```
 
-Validation được đánh giá khi Terraform có đủ giá trị để kiểm tra. Nếu điều kiện sai, Terraform báo lỗi và dừng quy trình plan/apply trước khi thực hiện thay đổi resource phụ thuộc vào input đó. Đây là nơi phù hợp để kiểm tra miền giá trị, định dạng, giới hạn số lượng và các bất biến thuộc hợp đồng module.
+Validation is evaluated when Terraform has sufficient values to check. If the condition is false, Terraform reports an error and halts the plan/apply process before modifying resources that depend on that input. This is the right place to verify value domains, formats, count limits, and invariants belonging to the module contract.
 
-Không dùng variable validation để xác minh một dịch vụ bên ngoài đã hoạt động. Input `api_domain` có thể đúng định dạng nhưng endpoint vẫn có thể không phân giải DNS hoặc trả về HTTP 500. Việc kiểm tra hoạt động thật thuộc integration/health test.
+Do not use variable validation to verify that an external service is already operational. An `api_domain` input can have a valid format while the endpoint still fails DNS resolution or returns HTTP 500. Checking live operation belongs to integration/health tests.
 
-### 2. Preconditions: điều kiện phải đúng trước thao tác
+### 2. Preconditions: Conditions That Must Hold Before an Operation
 
-Precondition diễn tả điều kiện cần thỏa mãn trước khi Terraform tiếp tục thao tác với resource hoặc data source. Ví dụ, production không được dùng instance type thử nghiệm:
+A precondition expresses a condition that must be satisfied before Terraform proceeds with operations on a resource or data source. For example, production must not use an experimental instance type:
 
 ```hcl
 resource "aws_instance" "api" {
@@ -98,15 +98,15 @@ resource "aws_instance" "api" {
         var.environment != "prod" ||
         var.instance_type != "t2.micro"
       )
-      error_message = "Production không được dùng t2.micro cho API."
+      error_message = "Production cannot use t2.micro for API."
     }
   }
 }
 ```
 
-Precondition phù hợp với quy tắc phụ thuộc vào nhiều giá trị hoặc điều kiện của resource/module, chẳng hạn input phải tương thích với một tài nguyên khác. Khi điều kiện sai, Terraform báo lỗi và không tiếp tục thao tác resource tương ứng.
+Preconditions fit rules depending on multiple values or resource/module conditions, such as ensuring an input is compatible with another resource. When the condition is false, Terraform reports an error and does not proceed with the corresponding resource operation.
 
-Ví dụ kiểm tra data source phải tìm thấy một AMI phù hợp:
+Example checking that a data source found a suitable AMI:
 
 ```hcl
 data "aws_ami" "approved" {
@@ -121,17 +121,17 @@ data "aws_ami" "approved" {
   lifecycle {
     postcondition {
       condition     = self.architecture == "x86_64"
-      error_message = "AMI được chọn phải hỗ trợ kiến trúc x86_64."
+      error_message = "Selected AMI must support the x86_64 architecture."
     }
   }
 }
 ```
 
-Ví dụ dùng postcondition vì điều kiện kiểm tra thuộc tính trả về sau khi data source được đọc. Nếu cần kiểm tra điều kiện trước khi truy vấn, có thể đặt precondition phù hợp trong lifecycle của data source.
+The example uses a postcondition because the condition checks an attribute returned after the data source is read. If a condition needs to be checked before querying, place an appropriate precondition inside the data source's lifecycle.
 
-### 3. Postconditions: kiểm tra kết quả sau thao tác
+### 3. Postconditions: Checking Results After an Operation
 
-Postcondition kiểm tra kết quả mà resource hoặc data source trả về. Ví dụ, sau khi tạo bucket, xác minh ARN đã được provider trả về:
+Postconditions verify results returned by a resource or data source. For example, after creating a bucket, verify that the provider returned an ARN:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -140,19 +140,19 @@ resource "aws_s3_bucket" "logs" {
   lifecycle {
     postcondition {
       condition     = self.arn != ""
-      error_message = "Provider phải trả về ARN của bucket logs."
+      error_message = "Provider must return the ARN of the logs bucket."
     }
   }
 }
 ```
 
-Postcondition có thể kiểm tra thuộc tính của chính object qua `self` hoặc kết quả data source. Khi postcondition thất bại, Terraform báo lỗi và ngăn các resource phụ thuộc tiếp tục dựa trên kết quả không đạt yêu cầu. Cần hiểu rằng thao tác provider có thể đã xảy ra trước khi postcondition được đánh giá; nếu resource vừa được tạo, lỗi postcondition không nhất thiết có nghĩa resource đã được tự động xóa hoặc rollback.
+Postconditions can check attributes of the object itself via `self` or data source results. When a postcondition fails, Terraform reports an error and prevents dependent resources from continuing based on the unsatisfactory result. Understand that the provider operation may already have occurred before the postcondition was evaluated; if a resource was just created, a postcondition error does not mean the resource was automatically deleted or rolled back.
 
-Vì vậy, postcondition phù hợp để bảo vệ tính hợp lệ của kết quả và dependency downstream, nhưng không nên xem là giao dịch rollback toàn bộ hạ tầng.
+Thus, postconditions are suitable for protecting the validity of results and downstream dependencies, not as an all-or-nothing infrastructure rollback transaction.
 
-### 4. Check blocks: quan sát và cảnh báo
+### 4. Check Blocks: Observing and Warning
 
-`check` block cho phép khai báo assertion để quan sát điều kiện vận hành. Check blocks được hỗ trợ từ Terraform 1.5.0. Ví dụ kiểm tra một endpoint health:
+A `check` block lets you declare assertions to observe operational conditions. Check blocks are supported starting in Terraform 1.5.0. Example checking a health endpoint:
 
 ```hcl
 terraform {
@@ -171,31 +171,31 @@ check "api_health" {
 
   assert {
     condition     = data.http.api.status_code == 200
-    error_message = "API health endpoint không trả về HTTP 200."
+    error_message = "API health endpoint did not return HTTP 200."
   }
 }
 ```
 
-Check block chạy assertion trong quá trình plan/apply khi Terraform có thể đánh giá dữ liệu cần thiết. Nếu assertion thất bại, Terraform phát cảnh báo và tiếp tục quy trình; check block không phải cổng chặn tương đương variable validation, precondition hoặc postcondition.
+Check blocks evaluate assertions during plan/apply when Terraform can evaluate the necessary data. If an assertion fails, Terraform emits a warning and continues the workflow; a check block is not a blocking gate equivalent to variable validation, preconditions, or postconditions.
 
-Điều này hữu ích cho các điều kiện quan sát như endpoint health, trạng thái kết nối hoặc thông tin cần cảnh báo. Nếu tổ chức yêu cầu endpoint phải khỏe trước khi release, cần thêm CI gate hoặc integration test có hành vi thất bại rõ ràng; không dựa vào check warning như một policy bắt buộc.
+This is useful for observational conditions like endpoint health, connection status, or metrics needing warnings. If the organization requires an endpoint to be healthy before release, add a CI gate or integration test with explicit failure behavior; do not rely on check warnings as a mandatory policy.
 
-### So sánh bốn loại điều kiện trong cấu hình
+### Comparing the Four In-Configuration Condition Types
 
-| Cơ chế | Kiểm tra gì? | Thời điểm | Hành vi khi thất bại |
+| Mechanism | Checks What? | Timing | Behavior on Failure |
 |---|---|---|---|
-| Variable validation | Giá trị input | Khi giá trị đủ để đánh giá trong plan | Báo lỗi, chặn tiếp tục |
-| Precondition | Điều kiện trước thao tác resource/data | Trước thao tác liên quan | Báo lỗi, chặn thao tác liên quan |
-| Postcondition | Kết quả sau khi resource/data được đọc hoặc thao tác | Sau khi có kết quả | Báo lỗi, chặn dependency downstream; thao tác provider có thể đã xảy ra |
-| `check` assertion | Điều kiện quan sát/vận hành | Trong plan/apply khi đủ dữ liệu | Cảnh báo, tiếp tục quy trình |
+| Variable validation | Input values | When values are sufficient to evaluate in plan | Reports error, blocks continuation |
+| Precondition | Pre-operation resource/data conditions | Before related operation | Reports error, blocks related operation |
+| Postcondition | Results after resource/data is read or operated on | After results arrive | Reports error, blocks downstream dependencies; provider operation may have already happened |
+| `check` assertion | Observational/operational conditions | During plan/apply once sufficient data exists | Warns, continues workflow |
 
-Chọn cơ chế dựa trên ý nghĩa của điều kiện và hậu quả nếu nó sai. Một quy tắc bắt buộc không nên chỉ được viết thành `check` assertion nếu pipeline vẫn có thể apply khi assertion cảnh báo.
+Choose a mechanism based on the condition's meaning and the consequence of it being false. A mandatory rule should not be written solely as a `check` assertion if the pipeline can still apply when the assertion warns.
 
-## Terraform test: kiểm tra module và cấu hình bằng test case
+## Terraform Test: Checking Modules and Configurations with Test Cases
 
-Terraform test được giới thiệu từ Terraform 1.6.0, sử dụng các file có tên kết thúc bằng `.tftest.hcl` hoặc `.tftest.json`. Test file khai báo biến, các run và assertion để kiểm tra hành vi cấu hình.
+Terraform test was introduced in Terraform 1.6.0, using files ending in `.tftest.hcl` or `.tftest.json`. Test files declare variables, runs, and assertions to test configuration behavior.
 
-Ví dụ test một root module ở chế độ plan:
+Example testing a root module in plan mode:
 
 ```hcl
 run "dev_uses_expected_tags" {
@@ -207,44 +207,44 @@ run "dev_uses_expected_tags" {
 
   assert {
     condition     = aws_s3_bucket.logs.tags["Environment"] == "dev"
-    error_message = "Bucket logs phải có tag Environment=dev."
+    error_message = "Logs bucket must have tag Environment=dev."
   }
 }
 ```
 
-Test này xác minh cấu hình dự kiến tạo tag đúng trong plan. Nó không chứng minh bucket thật đã được tạo hoặc endpoint ứng dụng có thể truy cập.
+This test verifies that the configuration plans to create the right tag. It does not prove a real bucket was created or that an application endpoint is reachable.
 
-Chạy test:
+Running tests:
 
 ```shell
 terraform test
 ```
 
-Terraform test có thể chạy plan hoặc apply tùy `command` của từng run. Với test apply, Terraform có thể tạo tài nguyên thật trong môi trường thử nghiệm và cố gắng dọn dẹp sau test. Cần dùng account/project riêng, dữ liệu thử nghiệm, giới hạn chi phí và tránh chạy test apply trên state production.
+Terraform test can run plan or apply depending on each run's `command`. With apply tests, Terraform can create real resources in a test environment and attempt to clean them up afterward. Use separate accounts/projects, test data, and cost limits, and avoid running apply tests against production state.
 
-### Khi nào dùng Terraform test?
+### When to Use Terraform Test?
 
-- Kiểm tra module tạo đúng resource type và thuộc tính dự kiến.
-- Kiểm tra biến đầu vào và điều kiện validation.
-- Kiểm tra output có cấu trúc hoặc giá trị đúng.
-- Kiểm tra plan không tạo resource ngoài phạm vi.
-- Kiểm tra một số hành vi provider bằng test apply trong môi trường cô lập.
-- Bảo đảm refactor module không làm thay đổi hành vi quan trọng.
+- Verify that a module creates the right resource types and expected attributes.
+- Test input variables and validation conditions.
+- Verify outputs have the right structure or values.
+- Ensure plans do not create out-of-scope resources.
+- Test certain provider behaviors using apply tests in an isolated environment.
+- Ensure module refactors do not alter critical behavior.
 
-Terraform test phù hợp với test tự động gần cấu hình. Nó không thay thế kiểm thử end-to-end của ứng dụng, kiểm tra bảo mật chuyên sâu hoặc policy-as-code ở cấp tổ chức.
+Terraform test fits automated tests close to the configuration. It does not replace end-to-end application testing, deep security audits, or organization-level policy-as-code.
 
-## Integration test: kiểm tra nhiều thành phần hoạt động cùng nhau
+## Integration Tests: Checking Multiple Components Working Together
 
-Integration test kiểm tra hành vi khi các thành phần thực tế được kết nối. Sau khi Terraform tạo VPC, load balancer, compute và database, một test có thể xác minh:
+Integration tests verify behavior when real components are connected together. After Terraform creates a VPC, load balancer, compute, and database, a test can verify:
 
-- Ứng dụng truy cập được database qua network path dự kiến.
-- Endpoint health trả về HTTP 200.
-- DNS phân giải tới endpoint đúng.
-- Security group cho phép luồng cần thiết và chặn luồng không được phép.
-- IAM role cho phép ứng dụng truy cập đúng secret/object.
-- Backup/restore hoặc failover hoạt động theo yêu cầu.
+- The application reaches the database over the intended network path.
+- Health endpoints return HTTP 200.
+- DNS resolves to the right endpoint.
+- Security groups allow necessary traffic and block disallowed traffic.
+- IAM roles allow the application to access the right secrets/objects.
+- Backup/restore or failover works as required.
 
-Ví dụ pipeline sau khi apply môi trường test:
+Example pipeline after applying a test environment:
 
 ```shell
 terraform apply -auto-approve test.tfplan
@@ -252,31 +252,31 @@ terraform apply -auto-approve test.tfplan
 ./scripts/run-integration-tests.ps1 -Environment test
 ```
 
-Tên script chỉ là ví dụ minh họa. Integration test cần xác định rõ môi trường, endpoint, dữ liệu thử nghiệm, timeout, cleanup và cách xử lý nếu test thất bại.
+Script names are illustrative only. Integration tests need clearly defined environments, endpoints, test data, timeouts, cleanup, and failure-handling procedures.
 
-Integration test thường cần resource thật hoặc dịch vụ mô phỏng đủ gần với môi trường thật. Nó phát hiện lỗi mà static validation hoặc plan assertion không thể thấy, nhưng tốn thời gian và chi phí hơn, phụ thuộc network/credential và có thể không ổn định nếu môi trường dùng chung.
+Integration tests usually require real resources or services closely simulating production. They catch bugs static validation or plan assertions cannot see, but cost more time and money, depend on networks/credentials, and can be flaky in shared environments.
 
-### Kiểm thử không được tự động xóa dữ liệu quan trọng
+### Testing Must Not Automatically Delete Important Data
 
-Test apply có thể tạo tài nguyên và test cleanup có thể destroy chúng. Trước khi chạy, dùng account và state riêng, gắn tag test, giới hạn quyền và bảo đảm resource test không trỏ tới database hoặc bucket production. Có quy trình cleanup độc lập cho trường hợp test bị ngắt giữa chừng.
+Apply tests can create resources and test cleanup can destroy them. Before running, use isolated accounts and states, apply test tags, restrict permissions, and ensure test resources never point to production databases or buckets. Maintain an independent cleanup process in case a test is interrupted mid-run.
 
-## Chính sách tổ chức: policy-as-code
+## Organization Policies: Policy-as-Code
 
-Policy-as-code thực thi các quy tắc chung mà từng module riêng lẻ không nên tự quyết định. Ví dụ:
+Policy-as-code enforces shared rules that individual modules should not decide on their own. For example:
 
-- Production không được tạo resource public trừ ngoại lệ được duyệt.
-- Storage phải bật encryption và logging.
-- Resource phải có tag owner, cost center và environment.
-- Chỉ được triển khai ở region nằm trong danh sách được phê duyệt.
-- Instance type phải thuộc danh mục chuẩn.
-- Không được tắt backup hoặc audit logging cho tài nguyên quan trọng.
-- Thay đổi IAM không được cấp quyền wildcard ngoài ngoại lệ.
+- Production cannot create public resources without an approved exception.
+- Storage must have encryption and logging enabled.
+- Resources must have owner, cost center, and environment tags.
+- Deployments are allowed only in approved regions.
+- Instance types must belong to the standard catalog.
+- Backup or audit logging must not be disabled on critical resources.
+- IAM changes must not grant wildcard permissions outside approved exceptions.
 
-Policy có thể chạy trên plan JSON hoặc trong nền tảng thực thi Terraform. Một số hệ thống cung cấp policy framework như Sentinel; tổ chức khác dùng Open Policy Agent (OPA), Conftest hoặc công cụ policy tích hợp CI/CD. Công cụ và ngôn ngữ có thể khác nhau, nhưng nguyên tắc là kiểm tra kế hoạch thay đổi theo chuẩn dùng chung.
+Policies can run against plan JSON or inside a Terraform execution platform. Some platforms provide policy frameworks like Sentinel; other organizations use Open Policy Agent (OPA), Conftest, or CI/CD-integrated policy tools. Tools and languages may vary, yet the principle is checking change plans against shared standards.
 
-### Ví dụ chính sách bắt buộc tag
+### Example Mandatory Tag Policy
 
-Một policy kiểm tra resource plan có tag `Owner` và `Environment`:
+A policy checking that planned resources have `Owner` and `Environment` tags:
 
 ```rego
 package terraform.policy
@@ -286,7 +286,7 @@ deny contains msg if {
   rc.change.actions[_] == "create"
   tags := object.get(rc.change.after, "tags", {})
   not tags.Owner
-  msg := sprintf("%s thiếu tag Owner", [rc.address])
+  msg := sprintf("%s is missing tag Owner", [rc.address])
 }
 
 deny contains msg if {
@@ -294,51 +294,51 @@ deny contains msg if {
   rc.change.actions[_] == "create"
   tags := object.get(rc.change.after, "tags", {})
   not tags.Environment
-  msg := sprintf("%s thiếu tag Environment", [rc.address])
+  msg := sprintf("%s is missing tag Environment", [rc.address])
 }
 ```
 
-Đây là ví dụ minh họa Rego/OPA, cần điều chỉnh theo schema plan JSON và policy bundle của tổ chức. Trong thực tế, cần xử lý trường hợp tag được kế thừa, giá trị unknown trong plan, resource type không hỗ trợ tags và ngoại lệ đã phê duyệt.
+This is an illustrative Rego/OPA example and must be adapted to the organization's plan JSON schema and policy bundle. In practice, handle inherited tags, unknown values in plan, resource types that do not support tags, and approved exceptions.
 
-### Policy có thể advisory hoặc mandatory
+### Policies Can Be Advisory or Mandatory
 
-Một policy có thể chỉ cảnh báo để nhóm nhận biết rủi ro, hoặc là mandatory gate khiến pipeline/remote run thất bại nếu vi phạm. Hành vi phụ thuộc cấu hình enforcement của công cụ.
+A policy can merely warn teams of risks, or act as a mandatory gate causing the pipeline/remote run to fail on violation. Behavior depends on the tool's enforcement configuration.
 
-Policy tổ chức nên có:
+Organization policies should have:
 
-- Owner của policy và người chịu trách nhiệm cập nhật.
-- Phạm vi áp dụng: repository, workspace, project, account hoặc resource type.
-- Mức độ enforcement: advisory hay mandatory.
-- Cách khai báo exception, người phê duyệt và thời hạn hết hiệu lực.
-- Test case cho policy pass/fail và dữ liệu unknown.
-- Cơ chế versioning, rollout và thông báo thay đổi policy.
+- A policy owner and someone responsible for updates.
+- Applicability scope: repository, workspace, project, account, or resource type.
+- Enforcement level: advisory or mandatory.
+- How to declare exceptions, approvers, and expiration dates.
+- Test cases for policy pass/fail and unknown data.
+- Versioning, rollout, and policy-change notification mechanisms.
 
-Không nên đặt tất cả policy tổ chức trong từng module riêng lẻ. Điều đó gây lặp, khó cập nhật và có thể tạo các chuẩn khác nhau giữa các nhóm. Module vẫn nên cung cấp input/validation để có giao diện tốt; policy-as-code kiểm tra quy tắc dùng chung ở cấp rộng hơn.
+Do not place all organization policies inside every individual module. Doing so causes duplication, makes updates harder, and can create divergent standards across teams. Modules should still provide inputs/validation for a good interface; policy-as-code checks shared rules at a broader level.
 
-## Phân biệt bốn lớp: cấu hình, test, integration và policy
+## Distinguishing the Four Layers: Configuration, Test, Integration, and Policy
 
-| Tiêu chí | Kiểm tra trong HCL | Terraform test | Integration test | Organization policy |
+| Criterion | Checks in HCL | Terraform test | Integration test | Organization policy |
 |---|---|---|---|---|
-| Đối tượng | Input, điều kiện và thuộc tính resource | Hành vi cấu hình/module qua run/assertion | Hành vi dịch vụ và thành phần đã triển khai | Kế hoạch thay đổi theo chuẩn tổ chức |
-| Dữ liệu | Biến, biểu thức, provider/data source | Test variables, plan/state và provider | Endpoint, API, network, dữ liệu thật | Plan JSON hoặc run metadata |
-| Thời điểm | Plan/apply | Trong test job | Sau triển khai hoặc trên môi trường test | Trước apply hoặc trong policy gate |
-| Phạm vi | Gần resource/module | Một module/root module | Nhiều thành phần | Nhiều team/repository/workspace |
-| Thất bại | Lỗi hoặc cảnh báo tùy loại condition | Test run thất bại | Test pipeline thất bại | Advisory hoặc chặn tùy enforcement |
-| Chi phí | Thấp | Thấp đến trung bình; apply test có thể tốn tài nguyên | Trung bình đến cao | Tùy công cụ và quy mô policy |
+| Target | Inputs, conditions, and resource attributes | Configuration/module behavior via runs/assertions | Behavior of deployed services and components | Change plan against organization standards |
+| Data | Variables, expressions, provider/data sources | Test variables, plan/state, and providers | Live endpoints, APIs, networks, real data | Plan JSON or run metadata |
+| Timing | Plan/apply | In test job | Post-deployment or in test environment | Before apply or in policy gate |
+| Scope | Near resource/module | Single module/root module | Multiple components | Multiple teams/repositories/workspaces |
+| Failure | Error or warning depending on condition type | Test run fails | Test pipeline fails | Advisory or blocking depending on enforcement |
+| Cost | Low | Low to medium; apply tests can consume resources | Medium to high | Depends on tooling and policy scale |
 
-Ví dụ một thay đổi database:
+Example of a database change:
 
-1. Variable validation kiểm tra `storage_gb` là số hợp lệ và đạt giới hạn module.
-2. Precondition kiểm tra encryption được bật khi môi trường là production.
-3. Terraform test xác minh plan có `storage_encrypted = true`.
-4. Organization policy cấm database production không bật encryption hoặc thiếu backup tag.
-5. Integration test xác minh ứng dụng kết nối được database sau triển khai và migration chạy thành công.
+1. Variable validation checks that `storage_gb` is a valid number within module limits.
+2. Precondition checks that encryption is enabled when the environment is production.
+3. Terraform test verifies the plan contains `storage_encrypted = true`.
+4. Organization policy forbids production databases without encryption or missing backup tags.
+5. Integration test verifies the application connects to the database after deployment and migrations succeed.
 
-Mỗi lớp kiểm tra một phần của yêu cầu; kết hợp đúng cách sẽ giảm khoảng trống kiểm soát.
+Each layer checks one slice of the requirements; combining them properly reduces control gaps.
 
-## Thiết kế pipeline kiểm tra nhiều lớp
+## Designing a Multi-Layered Verification Pipeline
 
-Một pipeline Terraform có thể tổ chức theo thứ tự sau:
+A Terraform pipeline can be organized in the following order:
 
 ```text
 Pull request / commit
@@ -371,91 +371,91 @@ Integration / smoke tests
 Audit + report
 ```
 
-Sơ đồ là một cách tổ chức tham khảo. Variable validation, preconditions, postconditions và check assertions được Terraform đánh giá trong các giai đoạn plan/apply tương ứng khi dữ liệu đã sẵn sàng; chúng không phải một job tuần tự độc lập sau apply. Pipeline cần xử lý cảnh báo của check riêng với lỗi chặn. Integration test thường chạy sau apply khi endpoint và tài nguyên đã sẵn sàng.
+This diagram is a reference organization. Variable validation, preconditions, postconditions, and check assertions are evaluated by Terraform during the corresponding plan/apply stages once data is ready; they are not an independent sequential job after apply. Pipelines should handle check warnings separately from blocking errors. Integration tests typically run after apply once endpoints and resources are ready.
 
-### Gợi ý phân chia job
+### Suggested Job Separation
 
-| Job | Nội dung | Quyền cần có |
+| Job | Contents | Required Permissions |
 |---|---|---|
-| Static validation | fmt, init readonly, validate | Đọc source và tải provider/module; không cần quyền apply cloud |
-| Terraform tests | Chạy test plan; test apply chỉ trong account test | Plan tests có thể cần quyền đọc; apply tests cần quyền tạo resource test |
-| Plan and policy | Tạo plan, chuyển plan JSON cho policy engine | Quyền đọc state và refresh resource; policy engine không cần quyền ghi resource |
-| Apply | Áp dụng saved plan đã được duyệt | Quyền thay đổi resource và cập nhật state |
-| Integration | Gọi endpoint, API và dịch vụ sau triển khai | Credential test giới hạn phạm vi và quyền truy cập dịch vụ |
-| Scheduled checks | Kiểm tra health, drift hoặc policy định kỳ | Chỉ cấp quyền đọc nếu không có thao tác sửa |
+| Static validation | fmt, readonly init, validate | Read source and download providers/modules; no cloud apply permissions needed |
+| Terraform tests | Run plan tests; apply tests only in test account | Plan tests may need read permissions; apply tests need permissions to create test resources |
+| Plan and policy | Generate plan, pass plan JSON to policy engine | Read state and refresh resources; policy engine needs no resource write permissions |
+| Apply | Apply approved saved plan | Permissions to modify resources and update state |
+| Integration | Call endpoints, APIs, and services post-deployment | Scoped test credentials and service access permissions |
+| Scheduled checks | Periodic health, drift, or policy checks | Read-only permissions if no modifications occur |
 
-Tách job theo quyền giúp giảm blast radius. Một job chỉ kiểm tra policy không cần credential có quyền thay đổi hạ tầng; integration test chỉ cần quyền gọi dịch vụ và dữ liệu test.
+Separating jobs by permissions reduces blast radius. A job checking policies only does not need credentials capable of modifying infrastructure; integration tests only need permissions to call services and test data.
 
-## Xử lý unknown values trong plan
+## Handling Unknown Values in Plan
 
-Một số giá trị chỉ có sau apply, ví dụ ID của resource mới. Điều kiện dùng giá trị đó có thể chưa được Terraform đánh giá hoàn toàn ở thời điểm plan. Khi gặp unknown:
+Some values exist only after apply, such as the ID of a new resource. Conditions using those values may not be fully evaluated by Terraform at plan time. When encountering unknowns:
 
-- Xác định biểu thức phụ thuộc vào resource nào.
-- Kiểm tra điều kiện có thể được đánh giá sau khi provider trả kết quả không.
-- Dùng precondition cho điều kiện cần chặn trước thao tác khi có đủ dữ liệu.
-- Dùng postcondition để kiểm tra kết quả sau thao tác.
-- Dùng integration test hoặc policy gate khi cần xác minh điều kiện ở phạm vi rộng hơn.
-- Không thay unknown bằng giá trị giả chỉ để làm test pass.
+- Identify which resource the expression depends on.
+- Check whether the condition can be evaluated after the provider returns results.
+- Use preconditions for conditions that must block before an operation once sufficient data exists.
+- Use postconditions to check results after an operation.
+- Use integration tests or policy gates when verifying conditions across a wider scope.
+- Do not replace unknowns with fake values just to make tests pass.
 
-Policy engine cũng cần xử lý unknown trong plan JSON. Một policy mandatory nên định nghĩa rõ trường hợp chưa thể kết luận: fail closed, yêu cầu approval hoặc đưa vào trạng thái review tùy mức rủi ro. Không âm thầm bỏ qua thuộc tính unknown quan trọng.
+Policy engines must also handle unknowns in plan JSON. A mandatory policy should clearly define unresolved cases: fail closed, require approval, or route to review depending on risk level. Do not silently skip important unknown attributes.
 
-## Quản lý ngoại lệ chính sách
+## Managing Policy Exceptions
 
-Không phải mọi ngoại lệ đều là sai phạm. Một workload có thể cần public endpoint, một dịch vụ legacy có thể chưa hỗ trợ encryption theo chuẩn mới, hoặc một đợt migration có thời hạn cần dùng cấu hình tạm.
+Not every exception is a violation. A workload might need a public endpoint, a legacy service might not yet support the latest encryption standard, or a time-bounded migration might require a temporary configuration.
 
-Ngoại lệ nên có:
+Exceptions should include:
 
-- Resource address hoặc phạm vi policy được miễn.
-- Lý do nghiệp vụ và rủi ro đã đánh giá.
-- Owner và người phê duyệt.
-- Biện pháp bù trừ nếu có.
-- Thời điểm bắt đầu và hết hạn.
-- Ticket/record để audit.
-- Điều kiện đóng ngoại lệ và cách kiểm tra sau đó.
+- Resource address or scope exempted from the policy.
+- Business justification and assessed risk.
+- Owner and approver.
+- Compensating controls if any.
+- Start and expiration dates.
+- Ticket/record for auditing.
+- Criteria for closing the exception and how it is verified afterward.
 
-Tránh viết exception quá rộng như bỏ qua toàn bộ repository hoặc mọi resource cùng loại. Policy engine nên hỗ trợ ngoại lệ hẹp, có thời hạn và có thể truy vết.
+Avoid writing overly broad exceptions such as exempting an entire repository or every resource of a given type. Policy engines should support narrow, time-bound, traceable exceptions.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Remedies
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Remedy |
 |---|---|---|
-| Variable validation không bắt được lỗi endpoint | Validation chỉ kiểm tra input, không gọi kiểm tra dịch vụ thật | Dùng integration test hoặc health check sau triển khai |
-| Precondition thất bại trước khi tạo resource | Điều kiện đầu vào hoặc dependency không thỏa | Kiểm tra giá trị input, dependency và thông điệp lỗi |
-| Postcondition thất bại nhưng resource đã tồn tại | Provider action có thể đã xảy ra trước khi kiểm tra kết quả | Kiểm tra remote resource, xử lý remediation và dependency downstream |
-| `check` assertion thất bại nhưng pipeline vẫn tiếp tục | Check block phát cảnh báo, không phải hard gate | Thêm integration test hoặc CI policy gate bắt buộc nếu điều kiện phải chặn release |
-| Terraform test pass nhưng ứng dụng không hoạt động | Test chỉ xác minh plan/configuration, không kiểm tra luồng thật | Bổ sung integration test sau apply |
-| Integration test không ổn định | Phụ thuộc dịch vụ ngoài, thời gian khởi động hoặc dữ liệu dùng chung | Dùng test environment riêng, retry có giới hạn, health wait và cleanup |
-| Policy báo lỗi dù module hợp lệ | Rule tổ chức khác với contract module hoặc chưa xử lý unknown | Review policy input/schema, thống nhất owner và cập nhật test case |
-| Policy gate bị bypass thường xuyên | Enforcement hoặc quy trình exception quá lỏng | Chuyển policy quan trọng sang mandatory, giới hạn quyền bypass và audit |
-| Policy lặp lại ở nhiều module | Quy tắc tổ chức được triển khai cục bộ | Đưa quy tắc chung vào policy-as-code và giữ validation module cho input riêng |
-| Test apply để lại resource và phát sinh chi phí | Cleanup thất bại hoặc test bị ngắt | Gắn tag test, có janitor/cleanup job và kiểm tra resource tồn dư |
+| Variable validation fails to catch endpoint errors | Validation only checks inputs, not live service calls | Use integration tests or post-deployment health checks |
+| Precondition fails before creating resource | Input conditions or dependencies are unmet | Inspect input values, dependencies, and error message |
+| Postcondition fails yet resource already exists | Provider action occurred before checking results | Inspect remote resource, handle remediation and downstream dependencies |
+| `check` assertion fails yet pipeline continues | Check blocks emit warnings, not hard gates | Add integration tests or a mandatory CI policy gate if the condition must block release |
+| Terraform test passes yet application fails | Test only verified plan/configuration, not live flows | Add post-apply integration tests |
+| Integration tests are flaky | Dependence on external services, startup times, or shared data | Use dedicated test environments, bounded retries, health waits, and cleanup |
+| Policy fails despite valid module | Org rules differ from module contract or do not handle unknowns | Review policy input/schema, align owners, and update test cases |
+| Policy gates are frequently bypassed | Enforcement or exception process is too loose | Switch critical policies to mandatory, restrict bypass rights, and audit |
+| Policies duplicated across modules | Org rules implemented locally | Move shared rules to policy-as-code and keep module validation for module inputs |
+| Apply tests leave resources and incur costs | Cleanup failed or test was interrupted | Apply test tags, run a janitor/cleanup job, and check leftover resources |
 
-## Checklist chọn đúng lớp kiểm tra
+## Checklist for Choosing the Right Check Layer
 
-- [ ] Giá trị input có type constraint và validation phù hợp.
-- [ ] Điều kiện phải đúng trước thao tác được đặt trong precondition.
-- [ ] Kết quả sau khi đọc/tạo resource có postcondition khi cần.
-- [ ] Check block chỉ dùng cho assertion/quan sát phù hợp với hành vi cảnh báo.
-- [ ] Module có Terraform tests cho hành vi cấu hình quan trọng.
-- [ ] Luồng kết nối giữa nhiều dịch vụ có integration hoặc smoke test.
-- [ ] Quy tắc dùng chung được thực thi bằng policy-as-code.
-- [ ] Policy quan trọng có mức enforcement mandatory và quy trình exception.
-- [ ] Unknown values được xử lý rõ trong condition và policy.
-- [ ] Test apply chạy trong account/state riêng và có cleanup.
-- [ ] Credential mỗi job được giới hạn theo quyền cần thiết.
-- [ ] Kết quả, warning, failure và exception có owner cùng audit trail.
+- [ ] Input values have appropriate type constraints and validation.
+- [ ] Conditions that must hold before operations are placed in preconditions.
+- [ ] Results after reading/creating resources have postconditions when needed.
+- [ ] Check blocks are used only for assertions/observations suited to warning behavior.
+- [ ] Modules have Terraform tests for critical configuration behavior.
+- [ ] Multi-service connectivity flows have integration or smoke tests.
+- [ ] Shared rules are enforced via policy-as-code.
+- [ ] Critical policies have mandatory enforcement and an exception process.
+- [ ] Unknown values are handled clearly in conditions and policies.
+- [ ] Apply tests run in separate accounts/states and include cleanup.
+- [ ] Credentials for each job are scoped to required permissions.
+- [ ] Results, warnings, failures, and exceptions have owners and audit trails.
 
-## Bài tự kiểm tra
+## Self-Check Exercises
 
-1. Variable validation khác precondition ở mục đích nào?
-2. Postcondition có thể thất bại sau khi provider đã tạo resource không? Điều này ảnh hưởng gì tới remediation?
-3. Vì sao `check` block không phù hợp để làm hard gate cho một policy bắt buộc?
-4. Terraform test có thể kiểm tra những gì mà integration test không cần thiết phải kiểm tra?
-5. Vì sao integration test cần môi trường và dữ liệu riêng?
-6. Policy-as-code khác validation đặt trong từng module như thế nào?
-7. Khi một thuộc tính trong plan là unknown, policy engine nên xử lý ra sao?
-8. Một ngoại lệ policy cần có những thông tin gì để có thể audit và hết hạn?
+1. How does variable validation differ from a precondition in purpose?
+2. Can a postcondition fail after the provider has already created a resource? How does this affect remediation?
+3. Why is a `check` block unsuitable as a hard gate for a mandatory policy?
+4. What can Terraform tests check that integration tests do not necessarily need to check?
+5. Why do integration tests need separate environments and data?
+6. How does policy-as-code differ from validations placed inside individual modules?
+7. When an attribute in a plan is unknown, how should a policy engine handle it?
+8. What information should a policy exception contain to be auditable and time-bound?
 
-Bạn hoàn thành bài khi có thể nhận một yêu cầu kiểm soát hạ tầng, phân loại nó thành input/configuration condition, test hành vi, integration test hoặc policy tổ chức, rồi đặt check vào đúng thời điểm với hành vi pass/fail phù hợp.
+You have completed this lesson when you can take an infrastructure control requirement, classify it as an input/configuration condition, behavioral test, integration test, or organization policy, and place the check at the right stage with the proper pass/fail behavior.
 
-Trong module Terraform, hãy dùng validation và pre/postconditions để bảo vệ hợp đồng cùng kết quả của cấu hình; dùng `check` block để quan sát và cảnh báo; dùng Terraform test và integration test để xác minh hành vi; dùng policy-as-code để thực thi tiêu chuẩn chung. Mỗi lớp cần có owner, phạm vi và cách xử lý thất bại rõ ràng để pipeline kiểm soát được thay đổi mà không nhầm cảnh báo với điều kiện bắt buộc.
+In Terraform modules, use validation and pre/postconditions to protect configuration contracts and results; use `check` blocks to observe and warn; use Terraform tests and integration tests to verify behavior; and use policy-as-code to enforce shared standards. Each layer needs a clear owner, scope, and failure-handling path so pipelines control changes without confusing warnings for mandatory conditions.

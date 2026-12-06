@@ -1,29 +1,29 @@
-# Vai trò của module YAML và YAMLMapper
+# Role of the YAML Module and YAMLMapper
 
-Jackson thường được dùng để đọc và ghi JSON, nhưng mô hình dữ liệu của Jackson không giới hạn ở JSON text. Jackson được tổ chức thành các phần có trách nhiệm riêng: databind chuyển đổi giữa Java object và cấu trúc dữ liệu, core cung cấp API streaming, annotations mô tả quy tắc mapping, còn các module dataformat kết nối mô hình đó với những định dạng khác.
+Jackson is commonly used to read and write JSON, but Jackson's data model is not limited to JSON text. Jackson is organized into parts with separate responsibilities: databind converts between Java objects and data structures, core provides the streaming API, annotations describe mapping rules, and dataformat modules connect that model to other formats.
 
-Module YAML là phần mở rộng giúp Jackson đọc và ghi tài liệu YAML. Lớp YAMLMapper cung cấp API quen thuộc giống ObjectMapper nhưng làm việc với YAML thay vì JSON. Nhờ đó, ứng dụng có thể dùng cùng DTO, annotation, serializer, deserializer và Tree Model để xử lý cả hai định dạng, trong khi parser/generator của YAML chịu trách nhiệm cú pháp YAML.
+The YAML module is an extension that enables Jackson to read and write YAML documents. The YAMLMapper class provides a familiar API similar to ObjectMapper, but works with YAML instead of JSON. As a result, applications can use the same DTOs, annotations, serializers, deserializers, and Tree Model to process both formats, while the YAML parser/generator handles YAML syntax.
 
-Điều cần hiểu là YAMLMapper không biến YAML thành một mô hình Java hoàn toàn khác. Nó kết nối cú pháp YAML với data model mà Jackson databind hiểu. Một mapping YAML thường trở thành object, sequence trở thành array, scalar trở thành string/number/boolean/null theo quy tắc phân tích của parser. Từ đó Jackson bind dữ liệu vào POJO, record, Map, List hoặc JsonNode.
+What needs to be understood is that YAMLMapper does not turn YAML into a completely different Java model. It connects YAML syntax to the data model that Jackson databind understands. A YAML mapping typically becomes an object, a sequence becomes an array, and a scalar becomes a string/number/boolean/null according to the parser's resolution rules. From there, Jackson binds the data into POJOs, records, Maps, Lists, or JsonNodes.
 
-Module YAML phù hợp khi hệ thống cần đọc file cấu hình, manifest, tài liệu tích hợp hoặc payload YAML. Nếu cần bảo toàn comment, quote style, anchor, alias và cách trình bày nguyên bản khi chỉnh sửa file, cần đánh giá thêm công cụ xử lý YAML chuyên dụng; databind chủ yếu bảo toàn ý nghĩa dữ liệu theo model chứ không phải mọi chi tiết văn bản nguồn.
+The YAML module is suitable when a system needs to read configuration files, manifests, integration documents, or YAML payloads. If comments, quote styles, anchors, aliases, and original layout need to be preserved when editing a file, dedicated YAML processing tools should be evaluated; databind primarily preserves data semantics according to the model rather than every source text detail.
 
-## 1. Jackson được chia thành những phần nào?
+## 1. What parts is Jackson divided into?
 
-Để hiểu vai trò YAML module, trước hết cần phân biệt các thành phần chính:
+To understand the role of the YAML module, it is first necessary to distinguish the main components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| jackson-core | Streaming API, parser, generator và token |
-| jackson-annotations | Annotation mô tả cách serialize/deserialize |
-| jackson-databind | ObjectMapper, YAMLMapper integration, serializer/deserializer, Tree Model và data binding |
-| jackson-dataformat-yaml | Parser/generator YAML và YAMLMapper |
-| Các module datatype | Hỗ trợ kiểu Java bổ sung như Java Time, Optional |
-| Các module dataformat khác | Kết nối CSV, XML, CBOR, Smile và định dạng khác |
+| jackson-core | Streaming API, parser, generator, and tokens |
+| jackson-annotations | Annotations describing how to serialize/deserialize |
+| jackson-databind | ObjectMapper, YAMLMapper integration, serializer/deserializer, Tree Model, and data binding |
+| jackson-dataformat-yaml | YAML parser/generator and YAMLMapper |
+| Datatype modules | Support for additional Java types such as Java Time, Optional |
+| Other dataformat modules | Connects CSV, XML, CBOR, Smile, and other formats |
 
-Trong kiến trúc này, YAML module là adapter định dạng. Nó cung cấp cách đọc/ghi YAML cho Jackson, còn phần lớn quy tắc chuyển đổi Java object vẫn đến từ databind.
+In this architecture, the YAML module is a format adapter. It provides Jackson with a way to read/write YAML, while most Java object conversion rules still come from databind.
 
-Ví dụ, một DTO có @JsonProperty, @JsonIgnore, @JsonCreator hoặc custom serializer có thể được dùng với YAMLMapper. Annotation vẫn mô tả property Java; YAML parser/generator quyết định property đó được biểu diễn trong cú pháp YAML.
+For example, a DTO with @JsonProperty, @JsonIgnore, @JsonCreator, or a custom serializer can be used with YAMLMapper. Annotations still describe Java properties; the YAML parser/generator decides how that property is represented in YAML syntax.
 
 ~~~text
 Java DTO / record / Map / JsonNode
@@ -43,17 +43,17 @@ Java DTO / record / Map / JsonNode
        YAML text    YAML text
 ~~~
 
-YAMLMapper là lựa chọn thuận tiện khi ứng dụng chủ yếu cần API databind. YAMLFactory hữu ích khi muốn cấu hình hoặc dùng trực tiếp parser/generator ở mức thấp hơn.
+YAMLMapper is a convenient choice when an application primarily needs the databind API. YAMLFactory is useful when you want to configure or use the lower-level parser/generator directly.
 
-## 2. Module YAML và dependency cần có
+## 2. The YAML module and required dependencies
 
-Artifact phổ biến của Jackson YAML là jackson-dataformat-yaml, với package chính:
+The standard Jackson YAML artifact is jackson-dataformat-yaml, with the main package:
 
 ~~~java
 com.fasterxml.jackson.dataformat.yaml
 ~~~
 
-Trong Maven, dependency có dạng:
+In Maven, the dependency looks like:
 
 ~~~xml
 <dependency>
@@ -62,7 +62,7 @@ Trong Maven, dependency có dạng:
 </dependency>
 ~~~
 
-Trong Gradle Kotlin DSL:
+In Gradle Kotlin DSL:
 
 ~~~kotlin
 dependencies {
@@ -70,11 +70,11 @@ dependencies {
 }
 ~~~
 
-Đoạn khai báo không ghi version khi dự án quản lý version qua Jackson BOM hoặc dependency management. Nếu không dùng BOM, cần khai báo version phù hợp theo chính sách build của dự án.
+The declaration omits the version when the project manages versions via the Jackson BOM or dependency management. If a BOM is not used, an appropriate version must be declared according to the project's build policy.
 
-### 2.1. Đồng bộ version Jackson
+### 2.1. Aligning Jackson versions
 
-Jackson gồm nhiều artifact có quan hệ phụ thuộc. YAML module cần tương thích với core và databind được ứng dụng sử dụng. Nên quản lý chúng bằng BOM của release line tương ứng:
+Jackson consists of multiple interdependent artifacts. The YAML module must be compatible with the core and databind versions used by the application. They should be managed using the BOM of the corresponding release line:
 
 ~~~xml
 <dependencyManagement>
@@ -90,7 +90,7 @@ Jackson gồm nhiều artifact có quan hệ phụ thuộc. YAML module cần t�
 </dependencyManagement>
 ~~~
 
-Sau đó khai báo module mà không lặp version:
+Then declare the modules without repeating the version:
 
 ~~~xml
 <dependencies>
@@ -105,11 +105,11 @@ Sau đó khai báo module mà không lặp version:
 </dependencies>
 ~~~
 
-Không nên nâng riêng YAML module lên một version tùy ý trong khi core/databind vẫn ở release line khác. Hãy xem dependency tree để xác nhận version thực tế được resolve.
+You should not upgrade only the YAML module to an arbitrary version while core/databind remain on a different release line. Inspect the dependency tree to confirm the actual resolved versions.
 
-YAML module sử dụng thư viện parser YAML ở tầng dưới. Dependency graph cụ thể phụ thuộc phiên bản Jackson YAML module. Vì vậy, khi có security advisory liên quan YAML parser, cần kiểm tra cả dependency bắc cầu của YAML module chứ không chỉ các artifact có tiền tố jackson.
+The YAML module uses a lower-level YAML parser library. The specific dependency graph depends on the Jackson YAML module version. Therefore, when there is a security advisory related to the YAML parser, you must check the transitive dependencies of the YAML module as well, not just artifacts with the jackson prefix.
 
-### 2.2. Kiểm tra dependency đã resolve
+### 2.2. Checking resolved dependencies
 
 Maven:
 
@@ -125,20 +125,20 @@ Gradle:
     --configuration runtimeClasspath
 ~~~
 
-Nếu ứng dụng đóng gói fat JAR hoặc container, kiểm tra artifact cuối để xác nhận module và parser dependency thực sự có mặt.
+If the application packages a fat JAR or container, inspect the final artifact to confirm that the module and parser dependency are actually present.
 
-## 3. YAMLMapper là gì?
+## 3. What is YAMLMapper?
 
-YAMLMapper là lớp mapper chuyên dùng cho YAML, thuộc package com.fasterxml.jackson.dataformat.yaml. Nó cung cấp API databind quen thuộc:
+YAMLMapper is a specialized mapper class for YAML, belonging to the com.fasterxml.jackson.dataformat.yaml package. It provides the familiar databind API:
 
-- readValue() để đọc YAML thành Java type.
-- writeValueAsString() để ghi Java object thành YAML text.
-- readTree() để đọc YAML thành JsonNode.
-- treeToValue() để chuyển JsonNode thành Java type.
-- valueToTree() để chuyển Java value thành JsonNode.
-- readerFor() và writerFor() để tạo reader/writer theo kiểu cụ thể.
+- readValue() to read YAML into a Java type.
+- writeValueAsString() to write a Java object as YAML text.
+- readTree() to read YAML into a JsonNode.
+- treeToValue() to convert a JsonNode into a Java type.
+- valueToTree() to convert a Java value into a JsonNode.
+- readerFor() and writerFor() to create readers/writers for specific types.
 
-Ví dụ khởi tạo:
+Initialization example:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
@@ -146,7 +146,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 YAMLMapper yamlMapper = new YAMLMapper();
 ~~~
 
-Sau đó có thể dùng tương tự ObjectMapper:
+After that, it can be used similarly to ObjectMapper:
 
 ~~~java
 AppConfig config = yamlMapper.readValue(
@@ -157,32 +157,32 @@ AppConfig config = yamlMapper.readValue(
 String output = yamlMapper.writeValueAsString(config);
 ~~~
 
-YAMLMapper phù hợp khi phần lớn thao tác là binding giữa YAML và Java. Ứng dụng không cần tự đọc từng dòng hay tách key/value bằng String.
+YAMLMapper is suitable when most operations involve binding between YAML and Java. The application does not need to read line by line or split keys/values using String operations.
 
-### 3.1. Dùng ObjectMapper với YAMLFactory
+### 3.1. Using ObjectMapper with YAMLFactory
 
-Một cách khác là tạo ObjectMapper với YAMLFactory:
+Another way is to create an ObjectMapper with a YAMLFactory:
 
 ~~~java
 ObjectMapper yamlObjectMapper =
     new ObjectMapper(new YAMLFactory());
 ~~~
 
-Cách này cho thấy rõ trách nhiệm: ObjectMapper cung cấp databind, còn YAMLFactory cung cấp parser/generator YAML.
+This approach makes responsibilities clear: ObjectMapper provides databind, while YAMLFactory provides the YAML parser/generator.
 
-YAMLMapper là API chuyên biệt, thuận tiện và diễn đạt ý định rõ hơn. YAMLFactory hữu ích khi cần tự cấu hình factory hoặc dùng trực tiếp Streaming API.
+YAMLMapper is a specialized, convenient API that expresses intent more clearly. YAMLFactory is useful when you need to configure the factory yourself or use the Streaming API directly.
 
-Không tạo một ObjectMapper JSON rồi kỳ vọng nó tự đọc YAML. Mapper dùng JsonFactory mặc định để đọc JSON; muốn đọc YAML cần factory/mapper dành cho YAML.
+Do not create a JSON ObjectMapper and expect it to read YAML automatically. A mapper uses the default JsonFactory to read JSON; to read YAML, you need a factory/mapper dedicated to YAML.
 
-## 4. YAML và JSON khác nhau ở cú pháp
+## 4. How YAML and JSON differ in syntax
 
-YAML biểu diễn các cấu trúc dữ liệu phổ biến bằng cú pháp dễ đọc hơn:
+YAML represents common data structures with a more human-readable syntax:
 
-- Mapping tương tự object JSON.
-- Sequence tương tự array JSON.
-- Scalar tương tự string, number, boolean hoặc null.
-- Indentation thể hiện quan hệ lồng nhau.
-- Có thể dùng comment, block scalar, anchor và alias.
+- Mapping corresponds to a JSON object.
+- Sequence corresponds to a JSON array.
+- Scalar corresponds to a string, number, boolean, or null.
+- Indentation expresses nested relationships.
+- Comments, block scalars, anchors, and aliases can be used.
 
 JSON:
 
@@ -199,7 +199,7 @@ JSON:
 }
 ~~~
 
-YAML tương đương:
+Equivalent YAML:
 
 ~~~yaml
 server:
@@ -210,7 +210,7 @@ features:
   - export
 ~~~
 
-Cả hai có thể ánh xạ thành cùng một Java model:
+Both can map to the same Java model:
 
 ~~~java
 public record ServerConfig(String host, int port) {}
@@ -221,11 +221,11 @@ public record AppConfig(
 ) {}
 ~~~
 
-YAMLMapper xử lý cú pháp YAML rồi dùng databind để tạo AppConfig. Code nghiệp vụ có thể làm việc với Java object mà không cần quan tâm dữ liệu ban đầu đến từ JSON hay YAML.
+YAMLMapper handles the YAML syntax and then uses databind to create AppConfig. Business code can work with Java objects without caring whether the original data came from JSON or YAML.
 
-## 5. Đọc YAML thành POJO
+## 5. Reading YAML into a POJO
 
-Ví dụ file app-config.yaml:
+Example file app-config.yaml:
 
 ~~~yaml
 application:
@@ -258,7 +258,7 @@ public record AppConfig(
 ) {}
 ~~~
 
-Đọc file:
+Reading the file:
 
 ~~~java
 YAMLMapper mapper = new YAMLMapper();
@@ -269,13 +269,13 @@ AppConfig config = mapper.readValue(
 );
 ~~~
 
-Có thể đọc từ String:
+It can be read from a String:
 
 ~~~java
 AppConfig config = mapper.readValue(yamlText, AppConfig.class);
 ~~~
 
-Hoặc InputStream:
+Or an InputStream:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -283,11 +283,11 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Khi dùng InputStream, ứng dụng cần xác định ownership của stream. Ví dụ trên dùng try-with-resources để caller đóng stream sau khi đọc. Nếu parser/mapper được cấu hình đóng nguồn tự động, cần thống nhất ownership để tránh đóng hai lần hoặc đóng một stream mà caller còn cần dùng.
+When using InputStream, the application must define stream ownership. The example above uses try-with-resources so the caller closes the stream after reading. If the parser/mapper is configured to auto-close the source, ownership must be agreed upon to avoid closing twice or closing a stream that the caller still needs.
 
-### 5.1. Tên property phải khớp hợp đồng
+### 5.1. Property names must match the contract
 
-YAML key application, server, features phải tương ứng với property mà Jackson nhận diện trên DTO. Nếu Java field là applicationName nhưng YAML dùng application-name, có thể dùng @JsonProperty hoặc naming strategy.
+The YAML keys application, server, and features must correspond to the properties recognized by Jackson on the DTO. If the Java field is applicationName but YAML uses application-name, @JsonProperty or a naming strategy can be used.
 
 ~~~java
 public record ApplicationSettings(
@@ -296,11 +296,11 @@ public record ApplicationSettings(
 ) {}
 ~~~
 
-Nếu dự án dùng cùng DTO cho JSON và YAML, annotation Jackson giúp duy trì một contract mapping thống nhất. Tuy nhiên, tên property trên wire cần được test với cả hai mapper nếu hai định dạng có naming strategy khác nhau.
+If the project uses the same DTO for JSON and YAML, Jackson annotations help maintain a consistent mapping contract. However, property names on the wire must be tested with both mappers if the two formats have different naming strategies.
 
-## 6. Ghi Java object thành YAML
+## 6. Writing a Java object to YAML
 
-YAMLMapper có thể serialize POJO, record, Map và collection thành YAML.
+YAMLMapper can serialize POJOs, records, Maps, and collections to YAML.
 
 ~~~java
 AppConfig config = new AppConfig(
@@ -314,7 +314,7 @@ YAMLMapper mapper = new YAMLMapper();
 String yaml = mapper.writeValueAsString(config);
 ~~~
 
-YAML output có thể có dạng:
+The YAML output might look like:
 
 ~~~yaml
 application:
@@ -328,9 +328,9 @@ features:
 - "invoice-export"
 ~~~
 
-Cách trình bày cụ thể như quote, indentation hoặc document marker có thể phụ thuộc YAMLGenerator configuration và phiên bản module. Hợp đồng nên tập trung vào ý nghĩa dữ liệu trừ khi consumer yêu cầu định dạng văn bản chính xác.
+Exact presentation details such as quotes, indentation, or document markers may depend on YAMLGenerator configuration and module version. The contract should focus on data semantics unless consumers require exact textual formatting.
 
-Ghi ra file:
+Writing to a file:
 
 ~~~java
 try (Writer writer = Files.newBufferedWriter(
@@ -341,13 +341,13 @@ try (Writer writer = Files.newBufferedWriter(
 }
 ~~~
 
-YAMLMapper ghi qua generator của Jackson. Không cần tự nối chuỗi key/value hoặc tự thêm dấu cách để biểu diễn indentation.
+YAMLMapper writes through Jackson's generator. There is no need to manually concatenate key/value strings or add spaces to represent indentation.
 
-## 7. Dùng cùng annotation Jackson với YAMLMapper
+## 7. Using the same Jackson annotations with YAMLMapper
 
-Vì YAMLMapper dùng databind, nhiều annotation Jackson quen thuộc tiếp tục có tác dụng.
+Because YAMLMapper uses databind, many familiar Jackson annotations continue to take effect.
 
-Ví dụ:
+For example:
 
 ~~~java
 public class UserConfig {
@@ -365,32 +365,32 @@ public class UserConfig {
 }
 ~~~
 
-Khi serialize sang YAML:
+When serialized to YAML:
 
-- displayName được ghi theo tên display-name.
-- internalToken bị bỏ qua.
-- description null có thể không xuất hiện do NON_NULL.
+- displayName is written under the name display-name.
+- internalToken is ignored.
+- A null description may be omitted due to NON_NULL.
 
-Một số annotation thường dùng:
+Some commonly used annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| @JsonProperty | Đặt tên property |
-| @JsonIgnore | Bỏ property khỏi mapping |
-| @JsonInclude | Quy định điều kiện đưa property vào output |
-| @JsonCreator | Chọn constructor/factory để tạo object |
-| @JsonValue | Dùng một giá trị làm representation của object |
-| @JsonUnwrapped | Làm phẳng property của object con |
-| @JsonTypeInfo | Nhận diện subtype trong payload đa hình |
-| @JsonIdentityInfo | Biểu diễn identity và reference của object |
+| @JsonProperty | Sets the property name |
+| @JsonIgnore | Excludes the property from mapping |
+| @JsonInclude | Specifies the condition for including a property in output |
+| @JsonCreator | Selects the constructor/factory to create an object |
+| @JsonValue | Uses a single value as the representation of the object |
+| @JsonUnwrapped | Flattens properties of a child object |
+| @JsonTypeInfo | Identifies subtypes in polymorphic payloads |
+| @JsonIdentityInfo | Represents object identity and references |
 
-Các annotation này mô tả mapping, không phải cú pháp riêng của JSON. Dù vậy, output YAML vẫn có thể khác JSON về scalar style hoặc cách parser suy luận kiểu. Test theo YAML text thực tế nếu consumer phụ thuộc các chi tiết đó.
+These annotations describe mapping, not JSON-specific syntax. Nevertheless, YAML output can still differ from JSON in scalar style or how the parser infers types. Test against actual YAML text if consumers depend on those details.
 
-## 8. Cấu hình module bổ sung như JavaTimeModule
+## 8. Configuring additional modules like JavaTimeModule
 
-YAMLMapper hỗ trợ đăng ký module databind bổ sung giống ObjectMapper.
+YAMLMapper supports registering additional databind modules just like ObjectMapper.
 
-Ví dụ DTO có Instant và LocalDate:
+Example DTO with Instant and LocalDate:
 
 ~~~java
 public record DeploymentInfo(
@@ -400,7 +400,7 @@ public record DeploymentInfo(
 ) {}
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~java
 YAMLMapper mapper = new YAMLMapper();
@@ -409,7 +409,7 @@ mapper.registerModule(new JavaTimeModule());
 mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ~~~
 
-Serialize:
+Serialization:
 
 ~~~java
 DeploymentInfo info = new DeploymentInfo(
@@ -421,7 +421,7 @@ DeploymentInfo info = new DeploymentInfo(
 String yaml = mapper.writeValueAsString(info);
 ~~~
 
-Với cấu hình ghi date/time dưới dạng string, output có thể tương tự:
+With configuration to write dates/times as strings, the output might look like:
 
 ~~~yaml
 version: "2.4.0"
@@ -429,13 +429,13 @@ deployedAt: "2026-11-12T08:30:00Z"
 releaseDate: "2026-11-12"
 ~~~
 
-Cần thêm dependency Java Time module tương thích với Jackson release line. Đừng giả định YAML module tự cung cấp serializer cho mọi kiểu Java ngoài JDK cơ bản.
+A Java Time module dependency compatible with the Jackson release line must be added. Do not assume the YAML module automatically provides serializers for all Java types outside the basic JDK.
 
-Nếu ứng dụng đã có ObjectMapper được cấu hình module dùng chung, có thể xây dựng YAMLMapper với cấu hình tương ứng hoặc đăng ký các module cần thiết cho YAML mapper. Không nên sửa mapper dùng chung sau khi đã bắt đầu xử lý request.
+If the application already has an ObjectMapper configured with shared modules, you can build a YAMLMapper with the corresponding configuration or register the necessary modules for the YAML mapper. Do not mutate a shared mapper after request processing has started.
 
-## 9. YAML scalar và vấn đề suy luận kiểu
+## 9. YAML scalars and type inference issues
 
-YAML cho phép scalar không cần dấu quote:
+YAML allows scalars without quotes:
 
 ~~~yaml
 enabled: true
@@ -445,7 +445,7 @@ name: order-service
 description: null
 ~~~
 
-Parser có thể suy luận các scalar này thành boolean, number, string hoặc null. Một số giá trị văn bản dễ bị hiểu nhầm:
+The parser can infer these scalars as boolean, number, string, or null. Some text values are easily misinterpreted:
 
 ~~~yaml
 enabled: yes
@@ -455,9 +455,9 @@ code: 00123
 date: 2026-11-12
 ~~~
 
-Quy tắc implicit scalar resolution có thể phụ thuộc YAML specification và phiên bản parser bên dưới. Đặc biệt, các từ như yes/no/on/off, chuỗi có số 0 đầu hoặc chuỗi trông giống ngày có thể được diễn giải khác nhau giữa công cụ YAML.
+Implicit scalar resolution rules can depend on the YAML specification and the underlying parser version. In particular, words like yes/no/on/off, strings with leading zeros, or date-like strings can be interpreted differently across YAML tools.
 
-Nếu giá trị phải là string, hãy quote rõ:
+If a value must be a string, quote it explicitly:
 
 ~~~yaml
 enabled: "yes"
@@ -467,13 +467,13 @@ code: "00123"
 date: "2026-11-12"
 ~~~
 
-Nếu cần boolean hoặc number, dùng scalar có cú pháp không mơ hồ và kiểm thử bằng đúng YAMLMapper đang chạy production.
+If a boolean or number is needed, use an unambiguous scalar syntax and test with the exact YAMLMapper running in production.
 
-### 9.1. Identifier không nên bị hiểu thành number
+### 9.1. Identifiers should not be interpreted as numbers
 
-Mã bưu chính, mã tài khoản, mã sản phẩm hoặc version có thể chỉ chứa chữ số nhưng không phải đại lượng để tính toán.
+Postal codes, account codes, product codes, or versions may contain only digits, yet are not quantities for arithmetic.
 
-Ví dụ:
+For example:
 
 ~~~yaml
 postalCode: "00123"
@@ -481,17 +481,17 @@ accountCode: "0000456"
 productCode: "000100"
 ~~~
 
-Nếu bỏ quote, parser có thể hiểu scalar là số theo quy tắc của nó và làm mất số 0 đầu khi bind vào kiểu số. Hãy khai báo Java type là String và quote giá trị YAML.
+If quotes are omitted, the parser may interpret the scalar as a number according to its rules and drop leading zeros when binding to a numeric type. Declare the Java type as String and quote the YAML value.
 
-### 9.2. Date-like scalar
+### 9.2. Date-like scalars
 
-Một scalar như 2026-11-12 có thể được parser nhận diện như date hoặc timestamp tùy YAML version/parser configuration. Nếu contract yêu cầu string, quote nó. Nếu contract muốn LocalDate, kiểm tra JavaTimeModule và behavior của parser cụ thể.
+A scalar like 2026-11-12 may be recognized by the parser as a date or timestamp depending on the YAML version/parser configuration. If the contract requires a string, quote it. If the contract wants a LocalDate, verify JavaTimeModule and the specific parser's behavior.
 
-Không dựa vào việc một YAML editor tô màu scalar để kết luận Jackson sẽ bind kiểu gì.
+Do not rely on how a YAML editor syntax-highlights a scalar to conclude what type Jackson will bind.
 
-## 10. Null, missing và empty trong YAML
+## 10. Null, missing, and empty in YAML
 
-YAML có thể biểu diễn null theo nhiều cách:
+YAML can represent null in several ways:
 
 ~~~yaml
 a: null
@@ -499,15 +499,15 @@ b: ~
 c:
 ~~~
 
-Các dạng trên thường biểu diễn null theo quy tắc YAML. Property bị bỏ hoàn toàn lại là một trạng thái khác:
+These forms typically represent null according to YAML rules. A completely omitted property is a different state:
 
 ~~~yaml
 name: An
 ~~~
 
-Trong ví dụ này không có property description.
+In this example, the description property is absent.
 
-Giá trị rỗng cũng khác null:
+Empty values are also different from null:
 
 ~~~yaml
 description: ""
@@ -515,23 +515,23 @@ tags: []
 metadata: {}
 ~~~
 
-| YAML | Ý nghĩa |
+| YAML | Meaning |
 |---|---|
-| Không có key | Missing property |
+| Key absent | Missing property |
 | key: null | Explicit null |
 | key: ~ | Null shorthand |
-| key: | Thường là null scalar |
-| key: "" | String rỗng |
-| key: [] | Sequence rỗng |
-| key: {} | Mapping rỗng |
+| key: | Usually a null scalar |
+| key: "" | Empty string |
+| key: [] | Empty sequence |
+| key: {} | Empty mapping |
 
-Ý nghĩa cuối cùng trong Java còn phụ thuộc target type, constructor, default value, @JsonInclude và deserialization configuration.
+The final meaning in Java also depends on the target type, constructor, default value, @JsonInclude, and deserialization configuration.
 
-Với cấu hình cần phân biệt missing và null, không nên chỉ dựa vào một field Java nullable nếu cả hai trường hợp đều được bind thành null. Có thể dùng JsonNode, presence wrapper hoặc custom deserializer để giữ semantics cần thiết.
+For configurations that need to distinguish missing from null, do not rely solely on a nullable Java field if both cases bind to null. A JsonNode, presence wrapper, or custom deserializer can be used to preserve the required semantics.
 
-## 11. Đọc YAML thành JsonNode
+## 11. Reading YAML into JsonNode
 
-YAMLMapper có thể đọc YAML vào Jackson Tree Model:
+YAMLMapper can read YAML into Jackson's Tree Model:
 
 ~~~java
 String yaml = """
@@ -546,7 +546,7 @@ String yaml = """
 JsonNode root = mapper.readTree(yaml);
 ~~~
 
-Truy cập:
+Accessing values:
 
 ~~~java
 String host = root.path("server").path("host").asText();
@@ -555,7 +555,7 @@ int port = root.path("server").path("port").asInt();
 JsonNode features = root.path("features");
 ~~~
 
-Nếu cần sửa tree:
+If the tree needs to be modified:
 
 ~~~java
 ObjectNode object = (ObjectNode) root;
@@ -565,13 +565,13 @@ ArrayNode featureArray = (ArrayNode) object.path("features");
 featureArray.add("metrics");
 ~~~
 
-Tree Model phù hợp khi schema có phần động hoặc cần kiểm tra key trước khi bind DTO.
+The Tree Model is suitable when the schema has dynamic parts or when keys need to be inspected before binding to a DTO.
 
-### 11.1. Tree Model là model dữ liệu, không phải bản sao văn bản YAML
+### 11.1. The Tree Model is a data model, not a copy of the YAML text
 
-Khi đọc YAML thành JsonNode, ứng dụng làm việc với cấu trúc JSON-like của Jackson. Những chi tiết trình bày như comment, quote style, block scalar style, anchor/alias và indentation không được bảo đảm bảo toàn khi ghi lại.
+When reading YAML into a JsonNode, the application works with Jackson's JSON-like structure. Presentation details such as comments, quote styles, block scalar styles, anchors/aliases, and indentation are not guaranteed to be preserved when writing back.
 
-Ví dụ YAML:
+Example YAML:
 
 ~~~yaml
 # Endpoint used by internal health checks
@@ -579,28 +579,28 @@ health:
   url: 'https://service.example/health'
 ~~~
 
-Sau khi parse và ghi lại bằng YAMLMapper, comment hoặc kiểu quote có thể không còn giống nguồn. Nếu mục tiêu là chỉnh sửa file cấu hình của người dùng mà vẫn giữ comment và format, hãy chọn YAML parser/editor có khả năng round-trip syntax tree và giữ trivia/comment.
+After parsing and writing back with YAMLMapper, comments or quote styles may no longer match the source. If the goal is to edit user configuration files while keeping comments and formatting, choose a YAML parser/editor capable of round-tripping a syntax tree and preserving trivia/comments.
 
-### 11.2. Dùng valueToTree() với YAMLMapper
+### 11.2. Using valueToTree() with YAMLMapper
 
-valueToTree() tạo JsonNode từ Java value theo serializer của mapper. Node đó là Jackson Tree Model, không phải một đối tượng YAML-specific.
+valueToTree() creates a JsonNode from a Java value using the mapper's serializers. That node is a Jackson Tree Model, not a YAML-specific object.
 
 ~~~java
 ObjectNode tree = mapper.valueToTree(config);
 tree.put("generatedBy", "deployment-tool");
 ~~~
 
-Sau đó có thể ghi tree thành YAML:
+The tree can then be written as YAML:
 
 ~~~java
 String yaml = mapper.writeValueAsString(tree);
 ~~~
 
-Đây là cách tiện khi cần thêm metadata vào payload trước khi phát hành YAML.
+This is a convenient way when metadata needs to be added to a payload before emitting YAML.
 
-## 12. Streaming API qua YAMLFactory
+## 12. Streaming API via YAMLFactory
 
-Nếu cần đọc từng token thay vì bind toàn bộ document, có thể lấy factory của YAMLMapper:
+If you need to read token by token instead of binding the entire document, you can obtain the factory from YAMLMapper:
 
 ~~~java
 YAMLMapper mapper = new YAMLMapper();
@@ -610,30 +610,30 @@ try (JsonParser parser = factory.createParser(inputStream)) {
     JsonToken token;
 
     while ((token = parser.nextToken()) != null) {
-        // Xử lý token theo cấu trúc YAML đã được parser chuẩn hóa.
+        // Process tokens according to the YAML structure normalized by the parser.
     }
 }
 ~~~
 
-Dù nguồn là YAML, parser vẫn cung cấp JsonToken của Jackson. Các token như START_OBJECT, FIELD_NAME, VALUE_STRING, VALUE_NUMBER_INT, START_ARRAY và END_ARRAY cho phép tái sử dụng nhiều logic Streaming API.
+Even though the source is YAML, the parser still exposes Jackson's JsonToken. Tokens such as START_OBJECT, FIELD_NAME, VALUE_STRING, VALUE_NUMBER_INT, START_ARRAY, and END_ARRAY allow reusing much Streaming API logic.
 
-Điều này không có nghĩa mọi YAML syntax đều có token JSON tương ứng. YAML có tag, anchor, alias, comment và các biểu diễn đặc thù; parser phải chuyển chúng theo khả năng và quy tắc của module. Nếu ứng dụng phụ thuộc vào chi tiết YAML-specific, hãy kiểm tra API riêng của YAML module và version đang dùng.
+This does not mean every YAML syntax construct has a corresponding JSON token. YAML has tags, anchors, aliases, comments, and specific representations; the parser must translate them according to the module's capabilities and rules. If an application depends on YAML-specific details, check the dedicated API of the YAML module and the version in use.
 
-### 12.1. Khi nào dùng streaming?
+### 12.1. When to use streaming?
 
-Streaming phù hợp khi:
+Streaming is suitable when:
 
-- Tài liệu lớn và không cần giữ toàn bộ object tree.
-- Muốn xử lý record theo từng phần.
-- Cần kiểm soát thứ tự token.
-- Cần dừng sớm khi tìm thấy thông tin.
-- Muốn giảm bộ nhớ so với bind toàn bộ tài liệu.
+- The document is large and there is no need to keep the entire object tree.
+- You want to process records incrementally.
+- You need control over token ordering.
+- You need to stop early once target information is found.
+- You want to reduce memory compared to binding the entire document.
 
-Với file cấu hình nhỏ hoặc vừa, YAMLMapper.readValue() thường dễ hiểu và dễ bảo trì hơn.
+For small or medium configuration files, YAMLMapper.readValue() is usually easier to understand and maintain.
 
-## 13. YAML document, nhiều tài liệu và dấu phân cách
+## 13. YAML documents, multiple documents, and separators
 
-YAML cho phép một stream chứa nhiều document, thường được phân cách bằng marker:
+YAML allows a single stream to contain multiple documents, typically separated by markers:
 
 ~~~yaml
 ---
@@ -644,24 +644,24 @@ name: production
 port: 8443
 ~~~
 
-Một lần gọi readValue() thông thường được thiết kế để bind một root value. Nếu input có nhiều document, không nên giả định một lần readValue() sẽ tự trả về List của tất cả document.
+A normal readValue() call is designed to bind a single root value. If the input has multiple documents, do not assume a single readValue() call will automatically return a List of all documents.
 
-Nếu ứng dụng cần xử lý YAML stream nhiều document, hãy kiểm tra khả năng của phiên bản YAML module đang dùng và chọn API đọc sequence/MappingIterator hoặc parser loop phù hợp. Viết test với hai document, document cuối bị thiếu marker và trailing content để xác nhận behavior thực tế.
+If the application needs to process a multi-document YAML stream, check the capabilities of the YAML module version in use and choose an appropriate sequence/MappingIterator reading API or parser loop. Write tests with two documents, a truncated final document, and trailing content to verify actual behavior.
 
-Nếu contract chỉ cho phép một document, hãy từ chối hoặc phát hiện nội dung dư theo chính sách rõ ràng. Đừng âm thầm bỏ qua document thứ hai.
+If the contract allows only one document, reject or detect extra content according to a clear policy. Do not silently ignore a second document.
 
-## 14. YAMLMapper và YAMLFactory: chọn lớp nào?
+## 14. YAMLMapper and YAMLFactory: which class to choose?
 
-| Thành phần | Dùng khi | Ví dụ |
+| Component | Use when | Example |
 |---|---|---|
-| YAMLMapper | Binding POJO, record, Map, List và JsonNode | readValue(), writeValueAsString() |
-| YAMLFactory | Tạo parser/generator và cấu hình format layer | createParser(), createGenerator() |
-| JsonParser | Đọc token streaming từ YAML | nextToken(), getText() |
-| JsonGenerator | Ghi token theo streaming API | writeStartObject(), writeStringField() |
-| ObjectReader | Reader bất biến theo target type/configuration | readerFor(AppConfig.class) |
-| ObjectWriter | Writer bất biến theo source type/configuration | writerFor(AppConfig.class) |
+| YAMLMapper | Binding POJOs, records, Maps, Lists, and JsonNodes | readValue(), writeValueAsString() |
+| YAMLFactory | Creating parsers/generators and configuring the format layer | createParser(), createGenerator() |
+| JsonParser | Reading streaming tokens from YAML | nextToken(), getText() |
+| JsonGenerator | Writing tokens via the streaming API | writeStartObject(), writeStringField() |
+| ObjectReader | Immutable reader per target type/configuration | readerFor(AppConfig.class) |
+| ObjectWriter | Immutable writer per source type/configuration | writerFor(AppConfig.class) |
 
-Ví dụ ObjectReader:
+ObjectReader example:
 
 ~~~java
 ObjectReader reader = mapper.readerFor(AppConfig.class);
@@ -669,7 +669,7 @@ ObjectReader reader = mapper.readerFor(AppConfig.class);
 AppConfig config = reader.readValue(yamlText);
 ~~~
 
-Ví dụ ObjectWriter:
+ObjectWriter example:
 
 ~~~java
 ObjectWriter writer = mapper.writerFor(AppConfig.class);
@@ -677,13 +677,13 @@ ObjectWriter writer = mapper.writerFor(AppConfig.class);
 String yaml = writer.writeValueAsString(config);
 ~~~
 
-ObjectReader/ObjectWriter hữu ích khi cùng mapper phục vụ nhiều schema hoặc nhiều cấu hình serialization. Chúng giúp giữ cấu hình theo operation mà không phải thay đổi ObjectMapper dùng chung.
+ObjectReader/ObjectWriter are useful when the same mapper serves multiple schemas or multiple serialization configurations. They help keep per-operation configuration without modifying a shared ObjectMapper.
 
-## 15. Kiểm soát unknown property và validation
+## 15. Controlling unknown properties and validation
 
-YAMLMapper dùng cơ chế databind nên các feature như FAIL_ON_UNKNOWN_PROPERTIES vẫn có ý nghĩa.
+YAMLMapper uses the databind mechanism, so features like FAIL_ON_UNKNOWN_PROPERTIES remain meaningful.
 
-Ví dụ YAML có field mới:
+Example YAML with a new field:
 
 ~~~yaml
 server:
@@ -692,15 +692,15 @@ server:
   experimentalMode: true
 ~~~
 
-Nếu DTO ServerSettings không có experimentalMode, mapper strict có thể báo lỗi. Có thể cấu hình tolerant:
+If the ServerSettings DTO does not have experimentalMode, a strict mapper may report an error. Tolerant mode can be configured:
 
 ~~~java
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Nhưng không nên tắt globally chỉ để file cấu hình qua được. Với cấu hình điều khiển bảo mật, routing hoặc workflow, unknown property có thể là lỗi chính tả khiến ứng dụng chạy sai. Tùy hợp đồng, strict behavior thường hữu ích để phát hiện typo.
+However, you should not disable it globally just to let a configuration file pass. For configurations controlling security, routing, or workflows, an unknown property could be a typo causing the application to behave incorrectly. Depending on the contract, strict behavior is often useful to catch typos.
 
-Sau khi binding, vẫn cần validation:
+After binding, validation is still needed:
 
 ~~~java
 public record ServerSettings(
@@ -709,11 +709,11 @@ public record ServerSettings(
 ) {}
 ~~~
 
-Jackson đảm nhiệm parse và bind. Bean Validation kiểm tra ràng buộc field. Business validation kiểm tra quan hệ giữa các field, môi trường và chính sách vận hành.
+Jackson handles parsing and binding. Bean Validation checks field constraints. Business validation checks relationships between fields, environments, and operational policies.
 
-## 16. YAML anchors và aliases
+## 16. YAML anchors and aliases
 
-YAML hỗ trợ anchor và alias để tái sử dụng một node trong cùng tài liệu:
+YAML supports anchors and aliases to reuse a node within the same document:
 
 ~~~yaml
 defaults: &defaults
@@ -729,15 +729,15 @@ serviceB:
   endpoint: https://b.example
 ~~~
 
-Cú pháp merge key và mức hỗ trợ có thể phụ thuộc YAML version và parser implementation. Không nên giả định mọi YAML consumer đều hỗ trợ giống nhau.
+The merge key syntax and level of support can depend on the YAML version and parser implementation. Do not assume all YAML consumers support them identically.
 
-Khi YAMLMapper đọc tài liệu có anchor/alias, kết quả mapping phụ thuộc parser và cách module xử lý alias. Nếu ứng dụng dựa vào merge key hoặc alias, hãy tạo fixture kiểm thử với đúng phiên bản Jackson YAML module và parser dependency. Không dùng anchor như một cách thay thế schema hoặc reference model nếu các consumer khác không hỗ trợ.
+When YAMLMapper reads a document containing anchors/aliases, the mapping result depends on the parser and how the module handles aliases. If an application relies on merge keys or aliases, create test fixtures with the exact Jackson YAML module version and parser dependency. Do not use anchors as a substitute for a schema or reference model if other consumers do not support them.
 
-Nếu cần ghi YAML với anchor và alias có ý nghĩa định dạng, cần xác nhận YAMLGenerator có hỗ trợ đúng yêu cầu. Databind thông thường có thể ghi ra cấu trúc dữ liệu đã mở rộng thay vì tái tạo anchor/alias ban đầu.
+If you need to write YAML with anchors and aliases that carry formatting significance, verify that YAMLGenerator supports the exact requirement. Standard databind may write out the expanded data structure instead of reproducing the original anchors/aliases.
 
-## 17. Block scalar và multiline string
+## 17. Block scalars and multiline strings
 
-YAML có thể biểu diễn chuỗi nhiều dòng bằng literal block scalar hoặc folded block scalar.
+YAML can represent multiline strings using literal block scalars or folded block scalars.
 
 ~~~yaml
 literalText: |
@@ -751,30 +751,30 @@ foldedText: >
   be folded into text.
 ~~~
 
-Hai cách này có semantics khác nhau về newline và folding. Khi bind vào String, parser tạo giá trị chuỗi theo quy tắc YAML; khi ghi lại, generator có thể chọn style khác.
+These two forms have different semantics regarding newlines and folding. When binding to a String, the parser produces the string value according to YAML rules; when writing back, the generator may choose a different style.
 
-Nếu nội dung có ý nghĩa chính xác như script, certificate, template hoặc câu lệnh, hãy test giá trị String sau deserialize và tránh chỉ so sánh cách hiển thị trong file.
+If the content has exact meaning—such as a script, certificate, template, or command—test the String value after deserialization and avoid comparing only how it is displayed in the file.
 
-Không dùng block scalar cho dữ liệu cần giữ nguyên byte sequence nếu contract không định nghĩa encoding/line ending rõ ràng.
+Do not use block scalars for data that needs to preserve an exact byte sequence if the contract does not define encoding/line endings clearly.
 
-## 18. Security khi đọc YAML không tin cậy
+## 18. Security when reading untrusted YAML
 
-YAML là định dạng giàu tính năng hơn JSON. Tài liệu có thể có tag, alias, nesting sâu và scalar dài. Khi đọc input không tin cậy, cần quản lý parser version và giới hạn tài nguyên.
+YAML is a richer format than JSON. Documents can have tags, aliases, deep nesting, and long scalars. When reading untrusted input, it is necessary to manage parser versions and resource limits.
 
-Thực hành tốt:
+Good practices:
 
-- Dùng phiên bản Jackson YAML module và parser dependency đã được vá.
-- Theo dõi advisory của cả Jackson và YAML parser bắc cầu.
-- Không cho phép type metadata tùy ý quyết định class Java được khởi tạo.
-- Tránh bật default typing rộng trên dữ liệu bên ngoài.
-- Giới hạn kích thước request/file.
-- Giới hạn độ sâu nesting và độ dài token nếu version hỗ trợ.
-- Kiểm tra behavior của alias/merge key với parser cụ thể.
-- Không deserialize trực tiếp vào class tùy ý do payload lựa chọn.
-- Dùng DTO allowlist với target type rõ ràng.
-- Áp dụng timeout và giới hạn tài nguyên cho import lớn.
+- Use patched versions of the Jackson YAML module and parser dependency.
+- Monitor advisories for both Jackson and the transitive YAML parser.
+- Do not allow arbitrary type metadata to decide which Java class is instantiated.
+- Avoid enabling broad default typing on external data.
+- Limit request/file size.
+- Limit nesting depth and token length if the version supports it.
+- Verify alias/merge key behavior with the specific parser.
+- Do not deserialize directly into arbitrary classes chosen by the payload.
+- Use a DTO allowlist with explicit target types.
+- Apply timeouts and resource limits for large imports.
 
-Ví dụ cấu hình parser constraints ở các phiên bản hỗ trợ:
+Example of configuring parser constraints in supported versions:
 
 ~~~java
 StreamReadConstraints constraints =
@@ -791,15 +791,15 @@ YAMLFactory factory = YAMLFactory.builder()
 YAMLMapper mapper = new YAMLMapper(factory);
 ~~~
 
-API builder và constraint support phụ thuộc phiên bản Jackson. Nếu version của dự án không có API trên, hãy dùng cơ chế giới hạn được phiên bản đó hỗ trợ và giới hạn kích thước input ở tầng transport.
+The builder API and constraint support depend on the Jackson version. If the project's version lacks the above API, use the limiting mechanisms supported by that version and enforce input size limits at the transport layer.
 
-Không xem việc parser chấp nhận YAML là bằng chứng tài liệu an toàn. Cần kiểm soát kiểu đích, parser implementation và dữ liệu đầu vào.
+Do not treat the parser accepting YAML as proof that the document is safe. You must control target types, the parser implementation, and the input data.
 
-## 19. YAMLMapper không phải công cụ giữ nguyên source formatting
+## 19. YAMLMapper is not a tool for preserving source formatting
 
-Một hiểu nhầm phổ biến là parse file YAML vào POJO, thay một field rồi ghi lại sẽ giữ nguyên toàn bộ file.
+A common misconception is that parsing a YAML file into a POJO, changing one field, and writing it back will preserve the entire file.
 
-Ví dụ nguồn:
+Example source:
 
 ~~~yaml
 # Public endpoint
@@ -809,27 +809,27 @@ endpoint: 'https://api.example/v1'
 retries: 3
 ~~~
 
-Sau khi đọc thành POJO và serialize lại, comment có thể biến mất, quote style có thể đổi, indentation có thể khác và thứ tự field có thể phụ thuộc cấu trúc model/generator.
+After reading into a POJO and serializing back, comments may disappear, quote styles may change, indentation may differ, and field order may depend on the model/generator structure.
 
-Lý do là YAMLMapper làm việc ở mức data model. Nó chuyển cú pháp thành giá trị rồi ghi một representation mới.
+The reason is that YAMLMapper operates at the data model level. It converts syntax into values and then writes a new representation.
 
-Chọn công cụ theo mục tiêu:
+Choose the tool according to the goal:
 
-| Mục tiêu | Cách phù hợp |
+| Goal | Suitable approach |
 |---|---|
-| Đọc YAML thành cấu hình Java | YAMLMapper |
-| Ghi YAML từ DTO | YAMLMapper |
-| Kiểm tra key động | YAMLMapper + JsonNode |
-| Xử lý token tuần tự | YAMLFactory + JsonParser |
-| Chuyển đổi YAML sang JSON data model | YAMLMapper đọc tree, mapper JSON ghi tree |
-| Sửa file và giữ comment/format/anchor | YAML round-trip editor/parser chuyên dụng |
-| Thay một đoạn text đơn giản có format cố định | Text edit có kiểm tra, nếu không làm sai cú pháp |
+| Read YAML into Java configuration | YAMLMapper |
+| Write YAML from a DTO | YAMLMapper |
+| Inspect dynamic keys | YAMLMapper + JsonNode |
+| Process tokens sequentially | YAMLFactory + JsonParser |
+| Convert YAML to JSON data model | YAMLMapper reads tree, JSON mapper writes tree |
+| Edit file and keep comments/formatting/anchors | Dedicated round-trip YAML editor/parser |
+| Replace a simple text snippet with fixed format | Checked text edit, if it does not break syntax |
 
-Nếu file là cấu hình do con người duy trì và comment quan trọng, không nên round-trip qua POJO rồi ghi lại toàn bộ bằng YAMLMapper mà chưa xác nhận khả năng giữ source formatting.
+If a file is human-maintained configuration and comments matter, do not round-trip through a POJO and rewrite the entire file with YAMLMapper without confirming source formatting retention.
 
-## 20. Chuyển đổi YAML sang JSON và ngược lại
+## 20. Converting YAML to JSON and vice versa
 
-Vì YAMLMapper và ObjectMapper JSON cùng dùng JsonNode model, có thể chuyển một document YAML sang JSON mà không cần tạo DTO trung gian.
+Because YAMLMapper and the JSON ObjectMapper share the JsonNode model, a YAML document can be converted to JSON without creating an intermediate DTO.
 
 ~~~java
 YAMLMapper yamlMapper = new YAMLMapper();
@@ -842,7 +842,7 @@ String json = jsonMapper
     .writeValueAsString(tree);
 ~~~
 
-Chiều ngược lại:
+The reverse direction:
 
 ~~~java
 JsonNode tree = jsonMapper.readTree(jsonText);
@@ -850,32 +850,32 @@ JsonNode tree = jsonMapper.readTree(jsonText);
 String yaml = yamlMapper.writeValueAsString(tree);
 ~~~
 
-Quá trình này chuyển data model. Nó không bảo toàn comment, quote style, anchor, alias hoặc các chi tiết cú pháp YAML ban đầu. Những scalar có cách diễn giải khác nhau giữa YAML và JSON cũng cần được kiểm tra.
+This process converts the data model. It does not preserve comments, quote styles, anchors, aliases, or original YAML syntax details. Scalars that are interpreted differently between YAML and JSON also need to be checked.
 
-Nếu mục tiêu là migration cấu hình, hãy test các giá trị đặc biệt như ngày, chuỗi số 0 đầu, boolean-like string, null và multiline string.
+If the goal is configuration migration, test special values such as dates, strings with leading zeros, boolean-like strings, null, and multiline strings.
 
-## 21. Đọc và ghi qua Spring hoặc framework
+## 21. Reading and writing via Spring or a framework
 
-Nhiều framework tự cấu hình Jackson cho JSON nhưng không tự động bật YAML cho mọi endpoint. Việc có dependency jackson-dataformat-yaml không đồng nghĩa mọi HTTP request Content-Type YAML sẽ được chấp nhận.
+Many frameworks auto-configure Jackson for JSON but do not automatically enable YAML for all endpoints. Having the jackson-dataformat-yaml dependency does not mean every HTTP request with a YAML Content-Type will be accepted.
 
-Nếu ứng dụng cần nhận YAML qua HTTP:
+If the application needs to accept YAML over HTTP:
 
-- Cấu hình message converter/codec phù hợp.
-- Chỉ cho phép Content-Type mà API công bố.
-- Xác nhận mapper YAML dùng đúng modules và security settings.
-- Kiểm tra response Content-Type và charset.
-- Test request body thực tế qua framework adapter.
-- Không giả định ObjectMapper JSON hiện có sẽ tự đọc YAML.
+- Configure an appropriate message converter/codec.
+- Only allow Content-Types declared by the API.
+- Confirm the YAML mapper uses the right modules and security settings.
+- Verify response Content-Type and charset.
+- Test actual request bodies through the framework adapter.
+- Do not assume an existing JSON ObjectMapper will automatically read YAML.
 
-Với Spring MVC, việc thêm converter YAML phụ thuộc phiên bản Spring và cách cấu hình HttpMessageConverter. Hãy đăng ký converter sử dụng YAMLMapper/YAMLFactory theo đúng API của framework đang dùng. Với WebFlux, cần cấu hình codec tương ứng.
+With Spring MVC, adding a YAML converter depends on the Spring version and how HttpMessageConverter is configured. Register a converter using YAMLMapper/YAMLFactory according to the exact API of the framework in use. With WebFlux, configure the corresponding codec.
 
-Nếu YAML chỉ được dùng để đọc file cấu hình nội bộ, thường không cần mở endpoint HTTP nhận YAML.
+If YAML is only used to read internal configuration files, there is usually no need to expose an HTTP endpoint accepting YAML.
 
-## 22. Kiểm thử YAMLMapper
+## 22. Testing YAMLMapper
 
-Test nên kiểm tra cả binding và representation thực tế.
+Tests should verify both binding and actual representation.
 
-### 22.1. Đọc YAML thành POJO
+### 22.1. Reading YAML into a POJO
 
 ~~~java
 @Test
@@ -897,7 +897,7 @@ void readsYamlIntoConfig() throws Exception {
 }
 ~~~
 
-### 22.2. Ghi POJO thành YAML rồi đọc lại
+### 22.2. Writing a POJO to YAML and reading it back
 
 ~~~java
 @Test
@@ -912,9 +912,9 @@ void writesAndReadsConfig() throws Exception {
 }
 ~~~
 
-Round-trip hữu ích nhưng chưa đủ để kiểm tra contract. Cần fixture YAML cố định được review độc lập.
+Round-trip testing is useful, but not sufficient to test a contract. Fixed, independently reviewed YAML fixtures are needed.
 
-### 22.3. Test scalar có thể bị suy luận sai
+### 22.3. Testing scalars that might be mis-inferred
 
 ~~~java
 @Test
@@ -932,9 +932,9 @@ void keepsIdentifierAsString() throws Exception {
 }
 ~~~
 
-Test này bảo vệ identifier và text không bị hiểu thành số hoặc boolean.
+This test protects identifiers and text from being interpreted as numbers or booleans.
 
-### 22.4. Test null, missing và empty
+### 22.4. Testing null, missing, and empty
 
 ~~~java
 @Test
@@ -954,66 +954,65 @@ void distinguishesNullAndEmptyValues() throws Exception {
 }
 ~~~
 
-Bổ sung fixture thiếu key để xác nhận missing khác explicit null theo contract.
+Add a fixture with missing keys to confirm that missing differs from explicit null according to the contract.
 
-### 22.5. Test parser constraints và input sai
+### 22.5. Testing parser constraints and invalid input
 
-Nếu ứng dụng đặt giới hạn nesting, string hoặc number, hãy có test xác nhận payload vượt giới hạn bị từ chối. Bổ sung test malformed YAML, sai indentation, unknown property, sai scalar type và alias/merge key nếu ứng dụng sử dụng.
+If the application sets limits on nesting, strings, or numbers, include tests confirming that payloads exceeding the limits are rejected. Add tests for malformed YAML, incorrect indentation, unknown properties, wrong scalar types, and anchors/merge keys if the application uses them.
 
-Không assert thông báo lỗi nội bộ quá cụ thể nếu nó thay đổi theo parser version. Hãy kiểm tra lỗi được ánh xạ thành application error phù hợp.
+Do not assert overly specific internal error messages if they change across parser versions. Verify that errors are mapped to appropriate application errors.
 
-## 23. Lỗi thường gặp khi dùng YAMLMapper
+## 23. Common mistakes when using YAMLMapper
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| ObjectMapper JSON không đọc được YAML | Đang dùng JsonFactory mặc định | Dùng YAMLMapper hoặc ObjectMapper với YAMLFactory |
-| Thiếu YAML module lúc runtime | Chỉ khai báo dependency ở test hoặc module khác | Kiểm tra runtimeClasspath và artifact |
-| Jackson module lệch version | Không dùng BOM/constraints | Đồng bộ release line và kiểm tra dependency tree |
-| String yes/no bị bind thành boolean | Implicit scalar resolution | Quote string và test parser version |
-| Mã 00123 mất số 0 đầu | Identifier bị coi là number | Dùng String và quote YAML scalar |
-| Date-like text bị diễn giải khác | Scalar resolution và timezone semantics | Quote hoặc khai báo format/type rõ |
-| Comment biến mất sau khi ghi | Databind không bảo toàn source trivia | Dùng round-trip YAML editor |
-| Một lần readValue chỉ đọc một document | Nhầm YAML stream nhiều document với một root value | Dùng API sequence phù hợp hoặc giới hạn một document |
-| HTTP endpoint không nhận YAML | Framework chưa đăng ký YAML converter/codec | Cấu hình adapter theo framework |
-| Alias hoặc merge key khác behavior mong muốn | Parser/version/spec khác nhau | Test fixture với parser thực tế |
-| Payload YAML lớn gây tốn tài nguyên | Thiếu giới hạn request/parser | Đặt size, nesting, token và timeout limits |
-| Unknown key bị bỏ qua | Mapper tolerant ngoài ý muốn | Chọn strict/tolerant policy theo contract |
-| Ghi lại YAML làm đổi quote/indentation | Generator tạo representation mới | Không dùng YAMLMapper khi cần giữ nguyên format |
+| JSON ObjectMapper cannot read YAML | Using default JsonFactory | Use YAMLMapper or ObjectMapper with YAMLFactory |
+| YAML module missing at runtime | Dependency only declared in test or another module | Check runtimeClasspath and artifact |
+| Jackson module version mismatch | Not using BOM/constraints | Align release line and check dependency tree |
+| String yes/no bound as boolean | Implicit scalar resolution | Quote strings and test parser version |
+| Code 00123 loses leading zeros | Identifier treated as number | Use String and quote the YAML scalar |
+| Date-like text interpreted differently | Scalar resolution and timezone semantics | Quote or declare explicit format/type |
+| Comments disappear after writing | Databind does not preserve source trivia | Use a round-trip YAML editor |
+| Single readValue only reads one document | Confusing a multi-document YAML stream with a single root value | Use an appropriate sequence API or restrict to one document |
+| HTTP endpoint does not accept YAML | Framework has not registered a YAML converter/codec | Configure adapter per framework |
+| Alias or merge key behaves differently than expected | Differences across parsers/versions/specs | Test fixtures with the actual parser |
+| Large YAML payload consumes excessive resources | Missing request/parser limits | Set size, nesting, token, and timeout limits |
+| Unknown key silently ignored | Mapper unexpectedly tolerant | Choose strict/tolerant policy per contract |
+| Rewriting YAML changes quotes/indentation | Generator creates a new representation | Do not use YAMLMapper when original formatting must be kept |
 
-## 24. Quy trình chọn và sử dụng YAMLMapper
+## 24. Workflow for choosing and using YAMLMapper
 
-1. Xác định dữ liệu thực sự cần YAML hay JSON đã đủ.
-2. Thêm jackson-dataformat-yaml ở runtime.
-3. Đồng bộ Jackson core, databind và YAML module bằng BOM hoặc constraints.
-4. Chọn YAMLMapper cho databind hoặc YAMLFactory cho Streaming API.
-5. Đăng ký module cần thiết như JavaTimeModule.
-6. Xác định DTO và property naming theo hợp đồng.
-7. Quote rõ identifier và string dễ bị implicit scalar resolution.
-8. Quy định missing, null, empty, unknown property và nhiều document.
-9. Đọc/ghi bằng readValue(), writeValue(), readTree() hoặc Streaming API phù hợp.
-10. Kiểm tra YAML output theo ý nghĩa dữ liệu, không phụ thuộc whitespace nếu không cần.
-11. Đặt giới hạn input và dùng subtype allowlist khi deserialize dữ liệu không tin cậy.
-12. Nếu cần giữ comment, anchor hoặc style, chọn công cụ round-trip syntax-aware.
-13. Test bằng fixture YAML cố định với đúng mapper/parser production.
-14. Kiểm tra runtime artifact và security advisory của cả YAML parser dependency.
+1. Determine whether the data actually needs YAML or if JSON is sufficient.
+2. Add jackson-dataformat-yaml at runtime.
+3. Align Jackson core, databind, and YAML module versions via BOM or constraints.
+4. Choose YAMLMapper for databind or YAMLFactory for the Streaming API.
+5. Register required modules such as JavaTimeModule.
+6. Define DTOs and property naming according to the contract.
+7. Explicitly quote identifiers and strings prone to implicit scalar resolution.
+8. Specify rules for missing, null, empty, unknown properties, and multiple documents.
+9. Read/write using readValue(), writeValue(), readTree(), or the appropriate Streaming API.
+10. Verify YAML output by data semantics, without depending on whitespace unless required.
+11. Set input limits and use a subtype allowlist when deserializing untrusted data.
+12. If comments, anchors, or styles must be preserved, choose a syntax-aware round-trip tool.
+13. Test with fixed YAML fixtures using the exact production mapper/parser.
+14. Inspect runtime artifacts and security advisories for the YAML parser dependency as well.
 
-## 25. Nguyên tắc nên giữ
+## 25. Principles to maintain
 
-- YAML module là adapter định dạng cho hệ sinh thái Jackson.
-- YAMLMapper cung cấp databind API quen thuộc để đọc/ghi YAML.
-- YAMLFactory cung cấp parser/generator ở tầng streaming.
-- DTO và nhiều annotation Jackson có thể dùng lại giữa JSON và YAML.
-- Cấu trúc YAML mapping, sequence và scalar được ánh xạ vào data model Jackson.
-- Dùng đúng mapper/factory; ObjectMapper JSON mặc định không tự trở thành YAMLMapper.
-- Đồng bộ version YAML module với core/databind và theo dõi parser dependency bắc cầu.
-- Quote identifier và string dễ bị YAML implicit scalar resolution diễn giải khác.
-- Phân biệt missing, null, empty string, empty list và empty mapping.
-- Không giả định YAMLMapper giữ comment, quote style, anchor, alias hoặc indentation gốc.
-- Xác định rõ một document hay nhiều document trong một stream.
-- Cấu hình framework converter/codec nếu cần nhận YAML qua HTTP.
-- Giới hạn tài nguyên và kiểm soát polymorphic deserialization với input không tin cậy.
-- Dùng fixture và test với đúng version parser trong production.
-- Chọn YAML round-trip editor nếu yêu cầu là sửa source mà giữ nguyên cách trình bày.
+- The YAML module is a format adapter for the Jackson ecosystem.
+- YAMLMapper provides the familiar databind API for reading/writing YAML.
+- YAMLFactory provides the parser/generator at the streaming layer.
+- DTOs and many Jackson annotations can be reused between JSON and YAML.
+- YAML mappings, sequences, and scalars map into Jackson's data model.
+- Use the right mapper/factory; a default JSON ObjectMapper does not automatically become a YAMLMapper.
+- Align the YAML module version with core/databind and monitor transitive parser dependencies.
+- Quote identifiers and strings prone to different interpretation by YAML implicit scalar resolution.
+- Distinguish missing, null, empty string, empty list, and empty mapping.
+- Do not assume YAMLMapper preserves original comments, quote styles, anchors, aliases, or indentation.
+- Explicitly define whether a stream contains one document or multiple documents.
+- Configure framework converters/codecs if YAML needs to be accepted over HTTP.
+- Limit resources and control polymorphic deserialization for untrusted input.
+- Use fixtures and test with the exact parser version used in production.
+- Choose a round-trip YAML editor if the requirement is to edit source while keeping the original layout.
 
-YAML module mở rộng Jackson để ứng dụng đọc và ghi YAML bằng cùng mô hình databind đã dùng cho JSON. YAMLMapper là lựa chọn thuận tiện cho POJO, record, Map, collection và JsonNode; YAMLFactory cho phép làm việc ở mức parser/generator. Khi hiểu rõ scalar resolution, version dependency, giới hạn bảo toàn source formatting và chính sách bảo mật, ứng dụng có thể dùng YAML như một định dạng trao đổi hoặc cấu hình mà vẫn giữ được quy tắc mapping nhất quán.
-
+The YAML module extends Jackson so applications can read and write YAML using the same databind model used for JSON. YAMLMapper is a convenient choice for POJOs, records, Maps, collections, and JsonNodes; YAMLFactory enables working at the parser/generator level. By understanding scalar resolution, dependency versioning, source formatting preservation limits, and security policies, applications can use YAML as an exchange or configuration format while maintaining consistent mapping rules.

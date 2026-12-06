@@ -1,36 +1,36 @@
-# Ghi có điều kiện, so sánh rồi đổi và trường phiên bản
+# Conditional Writes, Compare-and-Set, and Version Fields
 
-## 1. Bài toán: hai người cùng sửa một dữ liệu
+## 1. The Problem: Two Writers Modifying the Same Data
 
-Trong các hệ NoSQL, một ứng dụng Java thường có nhiều HTTP request, consumer sự kiện hoặc tác vụ nền cùng đọc và sửa một thực thể. Nếu mỗi tác vụ **đọc → tính toán → ghi đè** mà không kiểm tra trạng thái đã đọc còn đúng hay không, cập nhật của một bên có thể bị mất.
+In NoSQL systems, a Java application often has multiple HTTP requests, event consumers, or background jobs concurrently reading and modifying the same entity. If each task performs **read → compute → overwrite** without checking whether the state it read is still valid, one writer's update can be lost.
 
-Giả sử sản phẩm `P-101` có tên “Áo xanh” và trường `version = 7`.
+Suppose product `P-101` has the name "Áo xanh" and field `version = 7`.
 
 ```text
-T0  A đọc: name="Áo xanh", version=7
-T1  B đọc: name="Áo xanh", version=7
-T2  A ghi: name="Áo navy"
-T3  B ghi: name="Áo đen"
-T4  Kho còn: name="Áo đen" — thay đổi của A bị ghi đè
+T0  A reads: name="Áo xanh", version=7
+T1  B reads: name="Áo xanh", version=7
+T2  A writes: name="Áo navy"
+T3  B writes: name="Áo đen"
+T4  Store has: name="Áo đen" — A's change was overwritten
 ```
 
-Nếu A và B đều thực hiện một thao tác **ghi không điều kiện**, kết quả cuối phụ thuộc thứ tự các lần ghi. Đây là một dạng **lost update**.
+If both A and B perform an **unconditional write**, the final result depends on the order of writes. This is a form of **lost update**.
 
-Bài học thuộc chương **Giao dịch và đồng thời** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Chủ đề trực tiếp là **ghi có điều kiện, so sánh rồi đổi (*compare-and-set*, CAS) và trường phiên bản** khi truy cập document, key–value, wide-column và graph bằng Java với MongoDB, Redis, Cassandra, Neo4j.
+This lesson belongs to the **Transactions and Concurrency** chapter of module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Its direct topic is **conditional writes, compare-and-set (CAS), and version fields** when accessing document, key–value, wide-column, and graph stores in Java with MongoDB, Redis, Cassandra, and Neo4j.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả các bước **optimistic concurrency control (OCC)** và sự khác biệt giữa CAS với ghi đè thông thường.
-2. Thiết kế trường `version` và xử lý `expectedVersion` mà không để thao tác đồng thời ghi lùi.
-3. Hiểu giới hạn nguyên tử và API của MongoDB conditional update, Redis Lua/`WATCH`, Cassandra LWT và Neo4j transaction.
-4. Phân biệt **không tìm thấy**, **xung đột**, **ghi thành công** và **kết quả chưa xác định** sau timeout.
-5. Xây dựng hợp đồng Java, chính sách retry/idempotency và kiểm thử race condition.
+1. Describe the steps of **optimistic concurrency control (OCC)** and the difference between CAS and ordinary overwrites.
+2. Design a `version` field and handle `expectedVersion` without letting concurrent operations overwrite backward.
+3. Understand the atomicity limits and APIs of MongoDB conditional updates, Redis Lua/`WATCH`, Cassandra LWT, and Neo4j transactions.
+4. Distinguish **not found**, **conflict**, **applied write**, and **indeterminate outcome** after a timeout.
+5. Build Java contracts, retry/idempotency policies, and race-condition tests.
 
-## 2. CAS giải quyết điều gì?
+## 2. What Does CAS Solve?
 
-**Compare-and-set** thực hiện một thay đổi **chỉ nếu giá trị hiện tại thỏa điều kiện đã biết** tại thời điểm hệ lưu trữ thực hiện thao tác.
+**Compare-and-set** applies a change **only if the current value satisfies a known condition** at the moment the storage engine executes the operation.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
 compareAndSet(key, expected, newValue):
@@ -41,46 +41,46 @@ compareAndSet(key, expected, newValue):
         return CONFLICT
 ```
 
-Phần **kiểm tra điều kiện và cập nhật** phải được thực hiện trong cùng một ranh giới nguyên tử thích hợp. Nếu Java gọi `get`, sau đó so sánh rồi gọi `set` riêng, một request khác có thể xen vào giữa hai bước.
+The **condition check and update** must execute within the same appropriate atomic boundary. If Java calls `get`, then compares, and then calls `set` separately, another request can interleave between the two steps.
 
-### 2.1. CAS theo giá trị và CAS theo phiên bản
+### 2.1. Value-Based CAS vs. Version-Based CAS
 
-Có hai dạng phổ biến:
+There are two common forms:
 
-- **So sánh giá trị:** chỉ thay `name` nếu hiện tại bằng “Áo xanh”.
-- **So sánh phiên bản:** chỉ thay tài liệu nếu `version == 7`, sau đó tăng `version` lên 8.
+- **Value comparison:** only change `name` if it currently equals "Áo xanh".
+- **Version comparison:** only change the document if `version == 7`, then increment `version` to 8.
 
-So sánh toàn bộ giá trị phức tạp khi thực thể có nhiều thuộc tính hoặc khi serialize khác nhau. **Trường phiên bản đơn điệu** thường dễ quản lý hơn vì đại diện cho một lần thay đổi trạng thái đã được chấp nhận.
+Comparing the entire value is cumbersome when an entity has many attributes or when serialization varies. A **monotonic version field** is usually easier to manage because it represents a single accepted state change.
 
 ```mermaid
 sequenceDiagram
     participant A as Client A
     participant B as Client B
-    participant DB as Kho dữ liệu
+    participant DB as Data store
     A->>DB: read(P-101) -> version 7
     B->>DB: read(P-101) -> version 7
     A->>DB: update WHERE version=7, SET version=8
     DB-->>A: APPLIED
     B->>DB: update WHERE version=7, SET version=8
-    DB-->>B: CONFLICT (đang là version 8)
+    DB-->>B: CONFLICT (currently version 8)
 ```
 
-Trong ví dụ, chỉ có **một** thao tác dùng cùng `expectedVersion=7` được áp dụng. Request còn lại phải tải lại trạng thái và quyết định tiếp theo theo **ý định nghiệp vụ**, không tự ghi đè.
+In this example, only **one** operation using the same `expectedVersion=7` is applied. The remaining request must reload the state and decide what to do next based on **business intent**, rather than overwriting blindly.
 
-### 2.2. Optimistic concurrency khác khóa bi quan
+### 2.2. Optimistic Concurrency Differs From Pessimistic Locking
 
-| Cách điều khiển đồng thời | Cơ chế | Điểm phù hợp | Đánh đổi |
+| Concurrency control approach | Mechanism | Best suited for | Trade-offs |
 | --- | --- | --- | --- |
-| **Optimistic (OCC/CAS)** | Cho phép đọc song song; khi ghi kiểm tra phiên bản | Ít xung đột, thao tác ngắn | Khi xung đột phải từ chối/tính lại |
-| **Pessimistic locking** | Giữ lock trước/trong khi đọc và sửa | Xung đột cao hoặc cần serialize công việc | Chờ khóa, deadlock, giảm concurrency |
-| **Atomic operation** | Dùng lệnh đơn như increment/append/conditional update | Bất biến biểu diễn được trong một lệnh | Không bao trùm tự động nhiều kho |
-| **Single-writer / queue** | Một luồng xử lý lần lượt cập nhật theo khóa | Có thể tuần tự hóa một nhóm lệnh | Cần phân vùng, xử lý backpressure và failover |
+| **Optimistic (OCC/CAS)** | Allows parallel reads; checks version on write | Low contention, short operations | On conflict, must reject or recompute |
+| **Pessimistic locking** | Holds a lock before/during read and modification | High contention or when work must be serialized | Lock wait, deadlocks, reduced concurrency |
+| **Atomic operation** | Uses a single command like increment/append/conditional update | Invariants expressible in one command | Does not automatically span multiple stores |
+| **Single-writer / queue** | One execution stream processes updates sequentially per key | Can serialize a group of commands | Requires partitioning, backpressure handling, and failover |
 
-CAS không phải là thuốc chữa cho mọi bài toán. Một lệnh tăng bộ đếm nguyên tử có thể đơn giản hơn đọc rồi CAS; một bất biến nhiều bản ghi có thể cần transaction hoặc thiết kế dữ liệu lại.
+CAS is not a cure-all for every problem. An atomic counter increment can be simpler than reading and running CAS; a multi-record invariant may require a transaction or data redesign.
 
-## 3. Vì sao chỉ “đọc trước khi ghi” chưa đủ?
+## 3. Why Just "Reading Before Writing" Is Not Enough
 
-Ví dụ Java dễ mắc lỗi:
+A mistake-prone Java example:
 
 ```java
 Product current = repository.findById("P-101");
@@ -89,19 +89,19 @@ if (current.version() == expectedVersion) {
 }
 ```
 
-Đây là **check-then-act race**:
+This is a **check-then-act race**:
 
-1. Java kiểm tra `version` tại thời điểm đọc.
-2. Một request khác cập nhật kho và tăng version.
-3. Java vẫn gọi `save` không điều kiện, ghi đè dữ liệu mới.
+1. Java checks `version` at read time.
+2. Another request updates the store and increments the version.
+3. Java still invokes an unconditional `save`, overwriting the newer data.
 
-Muốn đúng, **điều kiện phải đi cùng thao tác ghi được kho thực thi nguyên tử**, ví dụ `UPDATE ... IF version=?`, `updateOne` có filter version, Redis Lua script hoặc một transaction có khóa và kiểm tra tại vị trí phù hợp.
+To be correct, **the condition must accompany the write operation and be executed atomically by the store**, such as `UPDATE ... IF version=?`, `updateOne` with a version filter, a Redis Lua script, or a transaction with locking and checking in the right place.
 
-Ngay cả khi Java dùng `synchronized` quanh phương thức, điều đó chỉ phối hợp các luồng **trong cùng một JVM/đối tượng khóa**. Khi chạy 12 replica ứng dụng, mỗi JVM có khóa riêng; `synchronized` không tạo CAS phân tán.
+Even if Java places `synchronized` around the method, that only coordinates threads **within the same JVM/lock object**. When running 12 application replicas, each JVM has its own lock; `synchronized` does not create distributed CAS.
 
-## 4. Thiết kế trường `version` và các bất biến
+## 4. Designing the `version` Field and Invariants
 
-Một mẫu document/record nguồn:
+A source document/record sample:
 
 ```json
 {
@@ -112,40 +112,40 @@ Một mẫu document/record nguồn:
 }
 ```
 
-Quy tắc đề xuất:
+Recommended rules:
 
-- `version` được tạo cùng thực thể, ví dụ khởi tạo từ 0 hoặc 1 và **giữ thống nhất**.
-- Với mọi thay đổi cần bảo vệ, thao tác ghi thành công **tăng version đúng một lần** (hoặc theo quy tắc đơn điệu được công bố).
-- Client gửi `expectedVersion` là phiên bản đã đọc, không tự lấy phiên bản mới từ thời gian hệ thống.
-- Kho kiểm tra `version == expectedVersion` **khi cập nhật**.
-- Khi điều kiện sai, trả kết quả `CONFLICT`; không lặng lẽ ghi đè.
-- Không có đường ghi phụ nào bỏ qua quy tắc version, bao gồm script migration, job nền và consumer cập nhật.
-- Nếu cần idempotency cho cùng một yêu cầu, **`version` đơn thuần chưa đủ**; cần `operationId`/request ID với cách lưu kết quả bền vững.
+- `version` is created alongside the entity, e.g., initialized to 0 or 1 and **kept consistent**.
+- For every protected change, a successful write **increments version exactly once** (or follows a published monotonic rule).
+- The client sends `expectedVersion` as the version it read, rather than fabricating a new version from system time.
+- The store checks `version == expectedVersion` **at update time**.
+- When the condition fails, return `CONFLICT`; do not silently overwrite.
+- No secondary write path may bypass the version rule, including migration scripts, background jobs, and update consumers.
+- If idempotency is needed for the same request, **`version` alone is not enough**; an `operationId`/request ID with durable outcome storage is required.
 
-### 4.1. Cập nhật phiên bản nào?
+### 4.1. Which Version Should Be Updated?
 
-Có hai chiến lược:
+There are two strategies:
 
-**Phiên bản trên một aggregate:** mọi thay đổi được sở hữu bởi một thực thể/aggregate đều cạnh tranh cùng số phiên bản. Dễ phát hiện lost update, nhưng nếu các thuộc tính độc lập được sửa thường xuyên sẽ gây nhiều conflict.
+**Single version per aggregate:** Every change owned by an entity/aggregate competes on the same version number. Easy to detect lost updates, though frequently editing independent attributes can cause many conflicts.
 
-**Phiên bản trên từng nhóm thuộc tính:** ví dụ `profileVersion` và `inventoryVersion` riêng. Giảm xung đột giả nhưng đòi hỏi hiểu bất biến nào cần quan sát đồng thời. Nếu cập nhật giá phụ thuộc số lượng tồn kho, tách version tùy tiện có thể phá bất biến.
+**Version per attribute group:** For example, separate `profileVersion` and `inventoryVersion`. Reduces false conflicts, yet requires knowing which invariants must be observed together. If a price update depends on stock quantity, splitting versions arbitrarily can break the invariant.
 
-Chọn hạt phiên bản theo **ranh giới tính đúng đắn của nghiệp vụ**, không chỉ để giảm số xung đột.
+Choose version granularity based on **business correctness boundaries**, not solely to reduce conflict counts.
 
-### 4.2. Đừng dùng timestamp làm CAS mặc định
+### 4.2. Do Not Use Timestamps as the Default CAS Token
 
-`updatedAt` có thể hữu ích cho quan sát, nhưng nếu dùng làm dấu phiên bản:
+`updatedAt` can be useful for observability, but if used as a version stamp:
 
-- Hai lần ghi có thể trùng độ phân giải thời gian.
-- Nhiều node có thể lệch đồng hồ.
-- Các phép biến đổi timezone/precision giữa JSON, Java và kho có thể làm mất phần timestamp.
-- Timestamp từ client không tự nói lên thứ tự commit thực tế.
+- Two writes can collide within the same timestamp resolution.
+- Multiple nodes can experience clock skew.
+- Timezone/precision conversions across JSON, Java, and the store can truncate sub-precision bits.
+- A client-supplied timestamp does not reflect actual commit order.
 
-Version kiểu số nguyên tăng có quy tắc hoặc token opaque do nguồn sở hữu thường là lựa chọn an toàn hơn. Với version kiểu `long`, vẫn phải xét overflow về lâu dài và tránh tự reset version sau khi xóa/tạo lại cùng ID.
+A monotonically incremented integer version or a source-owned opaque token is usually safer. For a `long` version, you must still consider long-term overflow and avoid resetting the version after deleting/recreating the same ID.
 
-## 5. Hợp đồng Java: kết quả phải phân biệt rõ
+## 5. Java Contract: Outcomes Must Be Clearly Distinguished
 
-Thay vì `void save(Product p)` không nêu điều kiện, port có thể diễn đạt kết quả:
+Instead of `void save(Product p)` with no stated condition, a port can express the outcomes explicitly:
 
 ```java
 public record RenameCommand(
@@ -173,27 +173,27 @@ public interface ProductCommandPort {
 }
 ```
 
-`UNKNOWN` thể hiện **chưa xác minh được thao tác đã commit hay chưa** sau lỗi mạng/timeout. Đừng tự gán `UNKNOWN` thành `VERSION_CONFLICT` chỉ vì lần đọc sau thấy version khác; thay đổi đó có thể do **chính request vừa timeout** hoặc một người khác thực hiện.
+`UNKNOWN` indicates **it has not been verified whether the operation committed** after a network error/timeout. Do not automatically turn `UNKNOWN` into `VERSION_CONFLICT` merely because a subsequent read sees a different version; that change could have been performed by **the timed-out request itself** or by someone else.
 
-Khi cần biết chính xác request nào đã được áp dụng, port phải có hoặc phối hợp với cơ chế **lưu `operationId` và kết quả** đủ bền vững trong một ranh giới giao dịch thích hợp.
+When you need to know exactly which request was applied, the port must have or coordinate with a mechanism that **persists `operationId` and its result** durably within an appropriate transactional boundary.
 
-### 5.1. Controller và service nên xử lý xung đột thế nào?
+### 5.1. How Should Controllers and Services Handle Conflicts?
 
-- `APPLIED`: trả thành công kèm version mới.
-- `NOT_FOUND`: trả “không có thực thể”, nếu API cho phép tiết lộ thông tin đó.
-- `VERSION_CONFLICT`: trả xung đột (thường phù hợp `HTTP 409`), kèm hướng dẫn tải lại/merge.
-- `REJECTED`: điều kiện nghiệp vụ hoặc đầu vào không hợp lệ.
-- `UNKNOWN`: trạng thái cần xác minh/idempotency; không khẳng định “chưa ghi”.
+- `APPLIED`: return success with the new version.
+- `NOT_FOUND`: return "entity not found," if the API allows disclosing that information.
+- `VERSION_CONFLICT`: return conflict (typically `HTTP 409`), along with guidance to reload/merge.
+- `REJECTED`: invalid business condition or input.
+- `UNKNOWN`: state requiring verification/idempotency; do not assert "not written."
 
-Đối với REST, có thể dùng **ETag/If-Match** làm giao thức đồng thời ở lớp HTTP; adapter vẫn phải chuyển điều kiện đó thành CAS thực sự trong kho. Không thể chỉ kiểm tra `If-Match` trong controller rồi ghi vô điều kiện.
+For REST, **ETag/If-Match** can serve as the HTTP concurrency protocol; the adapter must still translate that condition into real CAS in the store. You cannot merely check `If-Match` in the controller and then perform an unconditional write.
 
-## 6. MongoDB: dùng filter phiên bản trong cùng thao tác update
+## 6. MongoDB: Putting the Version Filter Inside the Same Update Operation
 
-MongoDB có ngữ nghĩa cập nhật nguyên tử cho **một document**, giúp CAS trên các trường của document trở nên tương đối trực tiếp.
+MongoDB has atomic update semantics for **a single document**, making CAS on document fields relatively straightforward.
 
-### 6.1. Ví dụ Java Sync Driver
+### 6.1. Java Sync Driver Example
 
-Giả định collection `products` có `_id` duy nhất dạng String và trường `version` BSON Int64 luôn hiện diện.
+Assume the `products` collection has unique String `_id` values and an always-present BSON Int64 `version` field.
 
 ```java
 public RenameResult renameInMongo(
@@ -222,7 +222,7 @@ public RenameResult renameInMongo(
         );
     }
 
-    // Không match có thể vì thiếu ID hoặc phiên bản đã thay đổi.
+    // No match could mean missing ID or changed version.
     Document current = products.find(
         Filters.eq("_id", command.productId())
     ).first();
@@ -236,13 +236,13 @@ public RenameResult renameInMongo(
 }
 ```
 
-Điểm quan trọng: filter `_id` **và** `version` được server đánh giá như một phần thao tác cập nhật. Nếu A đã tăng version từ 7 lên 8 thì B mang `expectedVersion=7` không sửa được document đó.
+Key point: both the `_id` **and** `version` filters are evaluated by the server as part of the update operation. If A has already incremented version from 7 to 8, B carrying `expectedVersion=7` cannot modify that document.
 
-**Giới hạn của ví dụ:** đọc lại sau khi update không match dùng để phân loại lỗi nhưng trạng thái có thể tiếp tục thay đổi giữa hai thao tác. Đó là thông tin kiểm tra tại thời điểm đọc lại, không phải snapshot bất biến. Code chưa xử lý ngoại lệ driver, kết quả ghi không rõ, idempotency hay timeout; các phần này cần adapter sản xuất bổ sung.
+**Limitations of the example:** re-reading after a non-matching update is used to classify the failure, yet the state may continue changing between the two operations. That provides diagnostic information at re-read time, not an immutable snapshot. The code does not yet handle driver exceptions, unknown write outcomes, idempotency, or timeouts; production adapters must add those.
 
-### 6.2. Vì sao nên dùng `MatchedCount` chứ không chỉ `ModifiedCount`?
+### 6.2. Why Use `MatchedCount` Rather Than Only `ModifiedCount`?
 
-Với `updateOne`:
+With `updateOne`:
 
 ```java
 UpdateResult result = products.updateOne(
@@ -257,18 +257,18 @@ UpdateResult result = products.updateOne(
 );
 
 if (result.getMatchedCount() == 1L) {
-    // Điều kiện đã match và thao tác đã được xác nhận theo
-    // write concern; version được yêu cầu tăng.
+    // Condition matched and operation was acknowledged per
+    // write concern; version increment was requested.
 } else {
-    // Không match: cần phân biệt NOT_FOUND và CONFLICT.
+    // No match: must distinguish NOT_FOUND and CONFLICT.
 }
 ```
 
-`ModifiedCount` không phải lúc nào cũng là chỉ báo duy nhất có thể dùng để suy luận kết quả nghiệp vụ: một cập nhật đặt giá trị như cũ có thể match mà không thay dữ liệu nếu không tăng version; một số thao tác/điều kiện driver có ngữ nghĩa khác. Với CAS tăng version rõ ràng, `MatchedCount` diễn đạt điều kiện có được chấp nhận hay không.
+`ModifiedCount` is not always the sole indicator you can use to infer business outcome: an update setting fields to their existing values can match without modifying data if version is not incremented; certain operations/driver conditions also have distinct semantics. With explicit version-incrementing CAS, `MatchedCount` expresses whether the condition was accepted.
 
-### 6.3. Điều kiện theo trường thay vì version
+### 6.3. Field-Based Conditions Instead of Version
 
-Trong một số use case, có thể ghi có điều kiện trực tiếp:
+In some use cases, you can write conditionally directly:
 
 ```java
 UpdateResult result = products.updateOne(
@@ -280,30 +280,30 @@ UpdateResult result = products.updateOne(
 );
 ```
 
-Cách này hợp lý nếu chỉ cần chuyển trạng thái `PENDING -> APPROVED` và điều kiện đó đủ đại diện cho bất biến. Nếu trạng thái có thể trở về `PENDING` sau nhiều chuyển đổi, cần nghĩ đến **ABA problem** ở phần sau.
+This is sensible if you only need to transition `PENDING -> APPROVED` and that condition sufficiently represents the invariant. If the status can return to `PENDING` after multiple transitions, consider the **ABA problem** covered later.
 
-### 6.4. Ghi sản phẩm và outbox
+### 6.4. Writing the Product and Outbox
 
-Nếu sau khi đổi tên cần thông báo để Redis xóa cache hoặc Neo4j cập nhật projection, một transaction MongoDB có thể ghi **document nguồn và outbox event** cùng nhau. Cần kiểm tra version và ghi event trong cùng transaction, với triển khai MongoDB hỗ trợ transaction.
+If after renaming you must notify Redis to evict cache or Neo4j to update a projection, a MongoDB transaction can write **the source document and the outbox event** together. Both the version check and event write must occur in the same transaction on a MongoDB deployment supporting transactions.
 
-Không thay thế bằng:
+Do not replace it with:
 
 ```java
-// KHÔNG phải giao dịch nguyên tử xuyên hai hệ:
+// NOT an atomic transaction across two systems:
 products.updateOne(...);
 redis.del("product:" + id);
 neo4jProjection.updateName(...);
 ```
 
-Khi Redis hoặc Neo4j lỗi, MongoDB đã có thể commit. Sử dụng outbox/event và consumer idempotent nếu các bản sao chấp nhận đồng bộ bất đồng bộ.
+When Redis or Neo4j fails, MongoDB may already have committed. Use outbox/events and idempotent consumers if replicas accept asynchronous synchronization.
 
-## 7. Redis: CAS bằng Lua script hoặc WATCH/MULTI/EXEC
+## 7. Redis: CAS With Lua Scripts or WATCH/MULTI/EXEC
 
-Redis là hệ key–value; không có một thao tác `compareAndSet(key, expected, newValue)` tổng quát cho mọi cấu trúc dữ liệu và mọi bản triển khai. Hai hướng thường dùng là **Lua script** chạy nguyên tử ở server (trong phạm vi hỗ trợ) hoặc **optimistic transaction** với `WATCH`.
+Redis is a key–value store; there is no generic `compareAndSet(key, expected, newValue)` operation across every data structure and deployment. Two common approaches are **Lua scripts** running atomically on the server (within supported scope) or **optimistic transactions** with `WATCH`.
 
-### 7.1. Một script cập nhật Redis Hash theo version
+### 7.1. A Script Updating a Redis Hash by Version
 
-Giả định mỗi sản phẩm là một Hash tại `product:P-101`:
+Assume each product is a Hash at `product:P-101`:
 
 ```text
 HGETALL product:P-101
@@ -311,18 +311,18 @@ HGETALL product:P-101
   version  -> "7"
 ```
 
-Script Lua:
+Lua script:
 
 ```lua
--- KEYS[1] = key của product hash
--- ARGV[1] = expectedVersion dạng chuỗi
+-- KEYS[1] = product hash key
+-- ARGV[1] = expectedVersion as string
 -- ARGV[2] = newName
--- ARGV[3] = nextVersion dạng chuỗi
+-- ARGV[3] = nextVersion as string
 
 local current = redis.call('HGET', KEYS[1], 'version')
 
 if not current then
-    return -1 -- NOT_FOUND (hoặc hash chưa có version)
+    return -1 -- NOT_FOUND (or hash lacks version)
 end
 
 if current ~= ARGV[1] then
@@ -338,11 +338,11 @@ redis.call(
 return 1 -- APPLIED
 ```
 
-Một script Redis được xử lý nguyên tử đối với các lệnh khác trên instance thực thi, nhờ đó phần so sánh và ghi không bị một client khác xen vào giữa. Tuy nhiên, Redis Lua **không phải transaction có rollback tùy ý**: nếu script đã thực hiện vài lệnh ghi rồi gặp lỗi runtime ở lệnh sau, các tác dụng phụ trước đó có thể còn. Script trên cố ý thực hiện kiểm tra trước và ghi cả hai field trong **một lệnh HSET**.
+A Redis script executes atomically with respect to other commands on the executing instance, preventing another client from interleaving between comparison and write. However, Redis Lua **is not a transaction with arbitrary rollback**: if the script already executed some write commands and then hits a runtime error in a later command, earlier side effects may persist. The script above intentionally performs checks first and writes both fields in **a single HSET command**.
 
-### 7.2. Gọi Lua từ Lettuce
+### 7.2. Calling Lua From Lettuce
 
-Ví dụ API Lettuce đồng bộ (lược bỏ import, Redis connection đã được tạo tại bootstrap):
+Synchronous Lettuce API example (imports omitted, Redis connection created at bootstrap):
 
 ```java
 static WriteOutcome casRedisName(
@@ -370,44 +370,44 @@ static WriteOutcome casRedisName(
 }
 ```
 
-`CAS_SCRIPT` là chuỗi chứa script trên, do ứng dụng cung cấp. Dùng chuỗi version để so sánh và tạo nextVersion ở Java tránh phụ thuộc vào cách Lua xử lý số nguyên lớn; **tất cả writer phải lưu cùng một định dạng version dạng số nguyên thập phân chuẩn**. Nếu Hash có version không hợp lệ, cần phân loại như lỗi dữ liệu thay vì coi như một trường hợp xung đột bình thường.
+`CAS_SCRIPT` is a string containing the script above, supplied by the application. Comparing version strings and computing `nextVersion` in Java avoids relying on how Lua handles large integers; **all writers must store the exact same canonical decimal integer string format**. If a Hash has an invalid version, classify it as a data error rather than treating it as a normal conflict.
 
-**Redis Cluster:** script thao tác nhiều key có ràng buộc hash slot; ví dụ chỉ dùng **một** key. Nó không tạo CAS xuyên nhiều slot và không biến replication bất đồng bộ thành durability bảo đảm.
+**Redis Cluster:** scripts operating on multiple keys have hash-slot constraints; this example uses only **one** key. It does not create CAS across multiple slots and does not turn asynchronous replication into guaranteed durability.
 
-### 7.3. `WATCH`, `MULTI` và `EXEC`
+### 7.3. `WATCH`, `MULTI`, and `EXEC`
 
-Một cách khác:
+Another approach:
 
-1. Dùng một connection Redis **được cô lập cho đơn vị công việc**.
+1. Use a Redis connection **isolated to the unit of work**.
 2. `WATCH key`.
-3. Đọc `version`, so sánh với `expectedVersion`.
-4. Nếu khớp, `MULTI`; đưa các lệnh cập nhật vào transaction queue.
-5. `EXEC`; nếu key đã thay đổi trước `EXEC`, transaction bị hủy theo ngữ nghĩa `WATCH`.
-6. `UNWATCH` hoặc kết thúc ngữ cảnh khi cần; trả connection về pool theo hợp đồng.
+3. Read `version`, compare with `expectedVersion`.
+4. If matched, `MULTI`; enqueue update commands into the transaction queue.
+5. `EXEC`; if the key changed before `EXEC`, the transaction is aborted per `WATCH` semantics.
+6. `UNWATCH` or close the context as needed; return the connection to the pool per contract.
 
 ```text
 WATCH product:P-101
 HGET product:P-101 version   -> 7
 MULTI
 HSET product:P-101 name "Áo navy" version "8"
-EXEC                          -> thành công hoặc bị abort
+EXEC                          -> succeeds or aborted
 ```
 
-Không dùng chung connection `WATCH/MULTI/EXEC` cho các luồng khác rồi cho phép lệnh đan xen, vì transaction và trạng thái watch gắn với connection. `EXEC` trả kết quả/hủy giao dịch theo API; phải kiểm tra, không chỉ nhìn thấy lời gọi không ném exception là coi đã ghi. `WATCH` tự nó không có khả năng rollback giao dịch đa kho.
+Do not share a `WATCH/MULTI/EXEC` connection across threads allowing interleaved commands, because transaction and watch state are bound to the connection. `EXEC` returns results/cancellation per the API; you must check them rather than assuming a write succeeded merely because the call did not throw an exception. `WATCH` by itself cannot roll back multi-store transactions.
 
-### 7.4. Redis cache hay nguồn nghiệp vụ?
+### 7.4. Redis as Cache or System of Record?
 
-CAS trên Redis Hash có thể bảo vệ thay đổi **trong Redis**, nhưng nếu MongoDB mới là nguồn sự thật, việc cùng lúc CAS MongoDB và Redis không có giao dịch chung. Không nên để hai kho đều độc lập quyết định version chính thức.
+CAS on a Redis Hash can protect changes **inside Redis**, yet if MongoDB is the source of truth, performing CAS on MongoDB and Redis simultaneously has no shared transaction. Two stores should not independently decide the authoritative version.
 
-Nếu Redis là cache, thông thường sửa nguồn tại MongoDB rồi **invalidate/refresh cache** theo cơ chế phù hợp; version trong cache giúp ngăn việc ghi lùi của bản sao. Nếu Redis được chọn làm nguồn cho một bộ đếm hay trạng thái cụ thể, cần cân nhắc replication, failover, persistence và khả năng mất ghi sau ACK.
+If Redis is a cache, typically modify the source in MongoDB and then **invalidate/refresh the cache** via an appropriate mechanism; the version in the cache helps prevent stale replica overwrites. If Redis is chosen as the source for a specific counter or state, consider replication, failover, persistence, and the possibility of losing acknowledged writes.
 
-## 8. Cassandra: compare-and-set qua Lightweight Transaction (LWT)
+## 8. Cassandra: Compare-and-Set via Lightweight Transactions (LWT)
 
-Cassandra hỗ trợ thao tác có điều kiện trong CQL bằng `IF`, thường gọi là **Lightweight Transaction (LWT)**. Đây là cơ chế đồng thuận cho các điều kiện hỗ trợ, không giống lệnh ghi thường theo timestamp hoặc một transaction SQL đa bảng.
+Cassandra supports conditional operations in CQL via `IF`, commonly known as **Lightweight Transactions (LWT)**. This is a consensus mechanism for supported conditions, unlike regular timestamp-based writes or a multi-table SQL transaction.
 
-### 8.1. Schema và CQL
+### 8.1. Schema and CQL
 
-Giả sử bảng:
+Suppose the table is:
 
 ```sql
 CREATE TABLE product_by_id (
@@ -417,7 +417,7 @@ CREATE TABLE product_by_id (
 );
 ```
 
-Ghi có điều kiện:
+Conditional write:
 
 ```sql
 UPDATE product_by_id
@@ -426,7 +426,7 @@ WHERE product_id = 'P-101'
 IF version = 7;
 ```
 
-Nếu điều kiện `version = 7` đúng trong ranh giới LWT cho hàng/partition liên quan, cập nhật được áp dụng. Nếu không, server trả kết quả `[applied] = false`, không nên coi là thành công chỉ vì `execute` trả về `ResultSet`.
+If `version = 7` holds within the LWT boundary for the relevant row/partition, the update is applied. Otherwise, the server returns `[applied] = false`; do not treat it as success merely because `execute` returned a `ResultSet`.
 
 ### 8.2. Java Driver 4.x
 
@@ -456,18 +456,18 @@ if (row == null) {
 
 boolean applied = row.getBoolean("[applied]");
 if (applied) {
-    // Ghi đã được chấp nhận theo mức CL đã chọn.
+    // Write was accepted per chosen CL.
 } else {
-    // Điều kiện không thỏa; có thể phân tích các cột trả về
-    // theo schema/trình điều khiển để mô tả xung đột.
+    // Condition not met; returned columns may be inspected
+    // per schema/driver to describe the conflict.
 }
 ```
 
-Mức `LOCAL_SERIAL` áp dụng cho pha đồng thuận của thao tác điều kiện theo topology; `LOCAL_QUORUM` là consistency level thường cho ghi. Không chọn một cặp CL bằng cách sao chép máy móc: cần xét replication factor, datacenter, khả dụng, yêu cầu đúng đắn và chi phí thực tế. `CqlSession` phải được dùng chung, prepared statement nên được tái sử dụng.
+`LOCAL_SERIAL` applies to the consensus phase of the conditional operation per topology; `LOCAL_QUORUM` is the regular consistency level for the write. Do not copy a CL pair mechanically: evaluate replication factor, datacenters, availability, correctness requirements, and real cost. `CqlSession` must be shared, and prepared statements should be reused.
 
-### 8.3. Tạo mới có điều kiện
+### 8.3. Conditional Creation
 
-CAS để tạo đối tượng khi chưa tồn tại có thể dùng:
+CAS to create an object when absent can use:
 
 ```sql
 INSERT INTO product_by_id (product_id, name, version)
@@ -475,24 +475,24 @@ VALUES ('P-101', 'Áo xanh', 1)
 IF NOT EXISTS;
 ```
 
-Ứng dụng phải đọc `[applied]`. Khởi tạo phiên bản nên thống nhất với CAS cập nhật tiếp theo. Không tự diễn giải `UPDATE ... IF version = 0` như “tạo nếu chưa tồn tại”; điều kiện trên hàng chưa tồn tại có ngữ nghĩa khác.
+The application must read `[applied]`. Version initialization should align with subsequent update CAS. Do not interpret `UPDATE ... IF version = 0` as "create if absent"; conditions on non-existent rows have different semantics.
 
-### 8.4. LWT có chi phí và ranh giới
+### 8.4. LWT Has Overhead and Boundaries
 
-- LWT cần giao thức đồng thuận, có chi phí latency/throughput cao hơn ghi thường trong nhiều trường hợp.
-- Điều kiện áp dụng theo mô hình partition và khả năng CQL; **không tự tạo transaction ACID chung cho nhiều partition**.
-- Không trộn ghi thường không điều kiện với LWT trên cùng trạng thái phiên bản mà không có chiến lược được kiểm chứng: một đường ghi bỏ qua CAS có thể phá bất biến.
-- Timeout ở LWT cũng không chứng minh “không applied”; client có thể chưa nhận kết quả cuối. Cần retry/đối soát theo ID và trạng thái.
+- LWT requires a consensus protocol, incurring higher latency/throughput costs than regular writes in many cases.
+- Conditions apply within the partition model and CQL capabilities; **they do not create a general ACID transaction across multiple partitions**.
+- Do not mix regular unconditional writes with LWT on the same versioned state without a verified strategy: one write path bypassing CAS can break the invariant.
+- A timeout on an LWT does not prove "not applied"; the client may simply have missed the final result. You need retry/reconciliation by ID and state.
 
-### 8.5. Khi nào tránh dùng LWT?
+### 8.5. When to Avoid LWT?
 
-Nếu chỉ ghi một sự kiện bất biến theo `eventId` đã ổn định, có thể sử dụng thiết kế khóa và xử lý trùng phù hợp thay vì LWT cho mọi lần ghi. Nếu mọi request của một partition nóng đều CAS vào cùng một số version, thông lượng bị giới hạn bởi tranh chấp; cần xem lại ranh giới aggregate, sharding hoặc thuật toán thay vì chỉ thêm node.
+If only appending an immutable event under a stable `eventId`, key design and duplicate handling can be used instead of LWT on every write. If every request on a hot partition performs CAS on the same version number, throughput is bottlenecked by contention; revisit aggregate boundaries, sharding, or algorithms rather than merely adding nodes.
 
-## 9. Neo4j: điều kiện phiên bản trong Cypher và vấn đề locking
+## 9. Neo4j: Version Conditions in Cypher and Locking Concerns
 
-Neo4j có transaction ACID trong database và cho phép kiểm tra phiên bản trước khi cập nhật node. Tuy nhiên cần đặc biệt chú ý **lúc nào điều kiện được đánh giá so với lúc lock ghi được giữ**.
+Neo4j has ACID transactions within a database and allows checking a version before updating a node. However, pay close attention to **when the condition is evaluated relative to when the write lock is acquired**.
 
-### 9.1. Câu Cypher diễn đạt ý định
+### 9.1. Cypher Expressing the Intent
 
 ```cypher
 MATCH (p:Product {id: $productId})
@@ -502,13 +502,13 @@ SET p.name = $newName,
 RETURN p.id AS id, p.version AS version
 ```
 
-Đây là hình thức dễ đọc để mô tả “cập nhật node khi version khớp”. Nhưng **không nên mặc định chỉ đặt `WHERE` trước `SET` là đã chứng minh CAS tuyến tính hóa dưới mọi lịch sử cạnh tranh**: cách query planner đánh giá thuộc tính và thời điểm lấy lock có thể quan trọng. Khi ứng dụng cần ngăn lost update tuyệt đối, phải bảo đảm **khóa ghi được lấy trước lúc đọc/kiểm tra version cần bảo vệ**, hoặc dùng cách cập nhật/extension có hợp đồng nguyên tử được xác minh bằng kiểm thử cạnh tranh trên phiên bản Neo4j triển khai.
+This is a readable way to express "update node when version matches." However, **do not assume simply putting `WHERE` before `SET` proves linearizable CAS under all concurrent histories**: how the query planner evaluates properties and when locks are taken can matter. When an application must strictly prevent lost updates, ensure **the write lock is acquired before reading/checking the protected version**, or use an update/extension with an atomic contract verified by concurrency tests on the deployed Neo4j version.
 
-Một hướng là đặt việc **lấy lock, kiểm tra version và thay đổi node trong cùng transaction**, không tách thành hai transaction đọc/ghi.
+One approach is placing **lock acquisition, version check, and node modification in the same transaction**, rather than splitting into two read/write transactions.
 
-### 9.2. Ví dụ Java minh họa khóa trước khi so sánh
+### 9.2. Java Example Illustrating Locking Before Comparing
 
-Đoạn sau dùng một thuộc tính kỹ thuật `_casGuard` để tạo thao tác ghi lên node ngay trong transaction, từ đó yêu cầu lock trên node trước khi truy vấn version. Đây là chiến lược minh họa để **buộc việc đọc version ở statement sau diễn ra sau bước ghi giữ lock**, có chi phí write amplification; cần kiểm thử với Neo4j/version thực tế và không cho writer khác bỏ qua cùng quy tắc.
+The snippet below uses a technical property `_casGuard` to trigger a write operation on the node inside the transaction, thereby requesting a lock on the node before querying the version. This is an illustrative strategy to **force the version read in the later statement to occur after the lock-acquiring write**, at the cost of write amplification; it must be tested against the actual Neo4j version and no other writer may bypass the same rule.
 
 ```java
 public WriteOutcome renameInGraph(
@@ -521,7 +521,7 @@ public WriteOutcome renameInGraph(
 
     try (Session session = driver.session()) {
         return session.executeWrite(tx -> {
-            // Bước ghi này lấy write lock trên node, giữ trong transaction.
+            // This write step acquires a write lock on the node, held for the transaction.
             Result lock = tx.run(
                 "MATCH (p:Product {id: $id}) " +
                 "SET p._casGuard = coalesce(p._casGuard, 0) + 1 " +
@@ -548,7 +548,7 @@ public WriteOutcome renameInGraph(
             );
 
             if (!changed.hasNext()) {
-                // Không commit thay đổi _casGuard ở lần CAS thất bại.
+                // Do not commit the _casGuard change when CAS fails.
                 throw new VersionConflictException();
             }
             changed.consume();
@@ -560,11 +560,11 @@ public WriteOutcome renameInGraph(
 }
 ```
 
-`VersionConflictException` là exception **nghiệp vụ do dự án tự định nghĩa** (không phải lớp chuẩn của driver). Việc ném exception trong callback khiến transaction rollback, kể cả thay đổi `_casGuard` của bước khóa. Nếu chỉ `return VERSION_CONFLICT` mà không rollback, cập nhật `_casGuard` có thể bị commit không mong muốn.
+`VersionConflictException` is a **project-defined business exception** (not a standard driver class). Throwing an exception inside the callback rolls back the transaction, including the `_casGuard` modification from the locking step. Returning `VERSION_CONFLICT` without rolling back could unintentionally commit the `_casGuard` update.
 
-**Điều kiện quan trọng:** ví dụ giả định ràng buộc duy nhất cho `Product.id`, sự hiện diện của `version` hợp lệ và tất cả thao tác sửa cùng node đều tuân thủ chiến lược đồng thời phù hợp. Các chiến lược khác có thể dùng transaction/procedure có bảo đảm rõ ràng; tránh thêm khóa kỹ thuật nếu không cần vì làm tăng ghi và contention.
+**Important preconditions:** the example assumes a uniqueness constraint on `Product.id`, the presence of a valid `version`, and that all operations modifying the same node follow an appropriate concurrency strategy. Other strategies may use transactions/procedures with explicit guarantees; avoid adding technical lock properties unnecessarily since they increase writes and contention.
 
-### 9.3. Uniqueness constraint không thay thế CAS
+### 9.3. Uniqueness Constraints Do Not Replace CAS
 
 ```cypher
 CREATE CONSTRAINT product_id_unique IF NOT EXISTS
@@ -572,29 +572,29 @@ FOR (p:Product)
 REQUIRE p.id IS UNIQUE;
 ```
 
-Constraint này giúp bảo đảm một ID không được gán cho hai node sản phẩm khác nhau. Nhưng nó **không** tự bảo vệ điều kiện “chỉ sửa khi version = 7”. Uniqueness và CAS xử lý **hai vấn đề khác nhau**.
+This constraint ensures one ID cannot be assigned to two different product nodes. Yet it does **not** protect the condition "update only when version = 7." Uniqueness and CAS solve **two different problems**.
 
-### 9.4. Managed transaction callback có thể được retry
+### 9.4. Managed Transaction Callbacks Can Be Retried
 
-`executeWrite` có thể chạy callback lại khi gặp lỗi retryable theo cơ chế driver. Không gọi dịch vụ thanh toán, gửi email hoặc phát event ra broker trực tiếp trong callback nếu tác dụng phụ đó không idempotent.
+`executeWrite` may re-run the callback on retryable errors per driver mechanics. Do not call payment services, send emails, or emit events to a broker directly inside the callback if those side effects are not idempotent.
 
-Transaction Neo4j chỉ bao gồm thay đổi thuộc Neo4j; nó không rollback được MongoDB hoặc Redis đã commit.
+A Neo4j transaction only covers changes inside Neo4j; it cannot roll back committed MongoDB or Redis changes.
 
-## 10. Vấn đề ABA: giá trị quay về như cũ nhưng trạng thái đã đổi
+## 10. The ABA Problem: Value Returns to Old State While State Has Changed
 
-CAS chỉ so sánh **giá trị** có thể bỏ sót chuỗi thay đổi rồi quay về giá trị ban đầu (*ABA problem*).
+CAS that compares only **values** can miss a sequence of changes that returns to the original value (*ABA problem*).
 
 ```text
 T0: status = ACTIVE
-T1: A đọc status = ACTIVE
-T2: B đổi ACTIVE -> PAUSED
-T3: B đổi PAUSED -> ACTIVE
-T4: A chỉ so sánh status == ACTIVE và cập nhật thành ARCHIVED
+T1: A reads status = ACTIVE
+T2: B changes ACTIVE -> PAUSED
+T3: B changes PAUSED -> ACTIVE
+T4: A compares only status == ACTIVE and updates to ARCHIVED
 ```
 
-Tại T4, giá trị giống T1, nhưng đã có hai chuyển trạng thái có thể ảnh hưởng bất biến nghiệp vụ. Nếu A cần biết “chưa có thay đổi nào kể từ khi đọc”, so sánh riêng `status` không đủ.
+At T4, the value matches T1, yet two state transitions occurred that may affect business invariants. If A needs to know "nothing changed since I read," comparing `status` alone is insufficient.
 
-Dùng version:
+Using a version:
 
 ```text
 T0: (ACTIVE, version=7)
@@ -603,112 +603,112 @@ T3: (ACTIVE, version=9)
 T4: A expectedVersion=7 -> CONFLICT
 ```
 
-**Không reset version** khi giá trị quay lại trạng thái cũ. Nếu xóa rồi tạo lại bản ghi với cùng ID và reset version, cũng có thể tạo “ABA cấp thực thể”; có thể cần `generationId`/ID khác hoặc tombstone/logic tạo mới có điều kiện để nhận diện vòng đời mới.
+**Do not reset the version** when a value returns to an earlier state. Deleting and recreating a record with the same ID and resetting the version can also cause an "entity-level ABA"; you may need a `generationId`/different ID or tombstones/conditional creation logic to distinguish new lifecycles.
 
-Version phải tăng theo một thứ tự do nguồn quản lý. Nếu version gần giới hạn `long`, dùng chính sách xử lý overflow hoặc thay representation trước khi xảy ra sự cố; không âm thầm quay về 0.
+Versions must increase in a source-managed order. If a version approaches the `long` limit, apply an overflow policy or change representation before failure occurs; never silently wrap back to 0.
 
-## 11. Xung đột không đồng nghĩa lỗi hạ tầng
+## 11. Conflicts Are Not Infrastructure Failures
 
-Một CAS trả `VERSION_CONFLICT` là một **kết quả nghiệp vụ bình thường dưới cạnh tranh**, không nhất thiết là sự cố server.
+A CAS returning `VERSION_CONFLICT` is a **normal business outcome under contention**, not necessarily a server outage.
 
-| Tình huống | Kết quả đúng | Hướng xử lý |
+| Situation | Correct outcome | Handling direction |
 | --- | --- | --- |
-| `expectedVersion` khớp và kho xác nhận ghi | `APPLIED` | Trả version mới |
-| ID không tồn tại | `NOT_FOUND` | Báo không có thực thể, theo quyền truy cập |
-| Version khác | `VERSION_CONFLICT` | Tải lại, merge hoặc yêu cầu người dùng xác nhận |
-| Giá trị mới không hợp lệ | `REJECTED` | Trả validation/domain error |
-| Hết hạn chờ trước khi biết server đã ghi hay chưa | `UNKNOWN` | Đối soát/idempotency, không đoán |
-| Server từ chối vì tài nguyên không sẵn sàng | Lỗi hạ tầng có phân loại | Retry nếu an toàn, có giới hạn |
-| Một writer bỏ qua điều kiện version | **Vi phạm kiến trúc** | Khóa đường ghi, kiểm toán và sửa invariant |
+| `expectedVersion` matches and store acknowledges write | `APPLIED` | Return new version |
+| ID does not exist | `NOT_FOUND` | Report entity missing, per access permissions |
+| Version differs | `VERSION_CONFLICT` | Reload, merge, or ask user to confirm |
+| New value is invalid | `REJECTED` | Return validation/domain error |
+| Timed out before knowing if server wrote | `UNKNOWN` | Reconciliation/idempotency, do not guess |
+| Server rejects due to unavailable resources | Classified infrastructure error | Bounded retry if safe |
+| A writer bypasses the version check | **Architectural violation** | Lock down write paths, audit, and fix invariant |
 
-Đừng dùng chung một thông báo “save failed” cho `CONFLICT` và `UNKNOWN`. Client có thể chủ động xử lý conflict; với unknown, thao tác có thể đã thành công và retry bừa có thể tạo tác dụng phụ mới.
+Do not use a generic "save failed" message for both `CONFLICT` and `UNKNOWN`. Clients can actively handle conflicts; with unknown, the operation may already have succeeded and blind retries can produce duplicate side effects.
 
-### 11.1. Có nên tự retry khi conflict?
+### 11.1. Should Conflicts Be Automatically Retried?
 
-Với một phép tăng số đếm nguyên tử có tính kết hợp, có thể cân nhắc thuật toán retry có giới hạn. Nhưng với thao tác “đổi tên sản phẩm thành X” sau khi người khác vừa sửa tên, tự retry bằng cách lấy version mới và ghi X có thể **đè lên lựa chọn của người khác**.
+For an associative atomic counter increment, a bounded retry algorithm may be considered. However, for "rename product to X" after someone else just edited the name, automatically retrying by fetching the new version and writing X can **overwrite the other user's choice**.
 
-Đối với **ý định người dùng**, nên trả conflict để người dùng xem nội dung mới và quyết định merge/ghi tiếp. Với tác vụ có thể tái tính toán an toàn (ví dụ cập nhật giá từ quy tắc xác định), service có thể đọc lại và tính lại theo version mới, song phải có giới hạn lượt retry và ghi nhận contention.
+For **user intent**, return the conflict so the user can review the new content and decide to merge/overwrite. For tasks that can be safely recomputed (e.g., updating a price from deterministic rules), the service can re-read and recompute against the new version, though it must cap retry attempts and track contention.
 
-## 12. Timeout sau CAS: có thể đã ghi thành công
+## 12. Timeout After CAS: The Write May Have Succeeded
 
-Đây là tình huống dễ làm sai nhất:
+This is the easiest case to get wrong:
 
 ```text
-A gửi CAS expected=7, next=8, operationId=req-301
-Server áp dụng cập nhật version 8
-ACK bị mất vì mạng lỗi
-A nhận timeout
+A sends CAS expected=7, next=8, operationId=req-301
+Server applies update to version 8
+ACK is lost due to network failure
+A receives timeout
 ```
 
-Nếu A ngay lập tức retry CAS với `expected=7`, server trả `CONFLICT` vì đang ở version 8. Nhưng điều đó **không chứng minh một người khác đã thắng**: lần CAS đầu tiên của chính A có thể đã thành công.
+If A immediately retries CAS with `expected=7`, the server returns `CONFLICT` because it is now at version 8. Yet that **does not prove someone else won**: A's own first CAS attempt may have succeeded.
 
-### 12.1. Phân biệt bốn loại bằng chứng
+### 12.1. Distinguish Four Kinds of Evidence
 
-1. **Acknowledgment thành công:** ghi đã đạt mức xác nhận mà driver/kho công bố, có thể trả `APPLIED`.
-2. **Kết quả điều kiện không thỏa:** nếu nhận phản hồi có ý nghĩa từ kho, trả `VERSION_CONFLICT`.
-3. **Không gửi được lệnh và biết chắc server chưa nhận:** có thể phân loại lỗi không áp dụng theo khả năng chứng minh.
-4. **Mất kết nối khi lệnh có thể đã đến server:** trả `UNKNOWN` và tìm bằng chứng.
+1. **Successful acknowledgment:** the write reached the confirmation level published by driver/store; can return `APPLIED`.
+2. **Unmet condition result:** if a meaningful response was received from the store, return `VERSION_CONFLICT`.
+3. **Failed to send and known the server never received it:** can classify as unapplied error depending on provability.
+4. **Lost connection when the command may have reached the server:** return `UNKNOWN` and look for evidence.
 
-Version hiện tại bằng 8 và tên đã đổi thành X không phải lúc nào cũng xác định được **request nào** tạo ra nó, vì một request khác có thể ghi giá trị tương tự.
+Observing that the current version is 8 and the name changed to X does not always identify **which request** produced it, because another request could have written a similar value.
 
-### 12.2. Idempotency key và sổ kết quả
+### 12.2. Idempotency Keys and Outcome Ledgers
 
-Nếu lệnh nghiệp vụ cần khả năng retry chắc chắn, ghi lại `operationId` ổn định và kết quả đã commit **cùng ranh giới nguyên tử với cập nhật chính** khi kho hỗ trợ.
+If a business command requires reliable retryability, record a stable `operationId` and the committed result **within the same atomic boundary as the primary update** when the store supports it.
 
-Ví dụ thiết kế MongoDB:
+MongoDB design example:
 
 ```text
 Transaction:
-  1) Kiểm tra/tạo operation record với operationId duy nhất.
+  1) Check/create operation record with unique operationId.
   2) CAS update product expectedVersion.
-  3) Lưu outcome và resultingVersion của operation.
-  4) Commit toàn bộ.
+  3) Save outcome and resultingVersion of the operation.
+  4) Commit all.
 ```
 
-Bản ghi kết quả giúp request `req-301` đọc lại chính trạng thái của nó sau timeout. Để an toàn với hai request cùng `operationId`, cần unique index và chiến lược xử lý transaction/duplicate-key có kiểm soát. Không đơn thuần thêm field `operationId` vào DTO rồi gọi là idempotent.
+The outcome record allows request `req-301` to read back its exact status after a timeout. To be safe with two requests carrying the same `operationId`, you need a unique index and controlled transaction/duplicate-key handling. Simply adding an `operationId` field to a DTO does not make it idempotent.
 
-Với hệ không hỗ trợ transaction dễ dàng cho nhiều bản ghi, có thể đặt operation marker **cùng bản ghi/partition** nếu ngữ nghĩa lưu trữ cho phép; nếu không phải thiết kế workflow/đối soát rõ thay vì hứa exactly-once không có căn cứ.
+In stores that do not easily support multi-record transactions, an operation marker can be placed **in the same record/partition** if storage semantics allow; otherwise, design explicit workflows/reconciliation rather than promising unsubstantiated exactly-once behavior.
 
-### 12.3. Retry an toàn hơn là retry vô hạn
+### 12.3. Safe Retries Beat Infinite Retries
 
-Luồng gợi ý:
+Suggested flow:
 
 ```mermaid
 flowchart TD
-    Start["CAS request"] --> Result{"Đã nhận phản hồi?"}
+    Start["CAS request"] --> Result{"Response received?"}
     Result -->|Applied| Success["APPLIED + newVersion"]
     Result -->|Conflict| Conflict["VERSION_CONFLICT"]
     Result -->|Not found| Missing["NOT_FOUND"]
     Result -->|Timeout / transport| Unknown["UNKNOWN"]
-    Unknown --> Lookup["Tra operationId / bằng chứng trong nguồn"]
-    Lookup --> Known{"Xác minh được không?"}
-    Known -->|Đã áp dụng| Success
-    Known -->|Chưa áp dụng, có bằng chứng| Retry{"Retry an toàn?"}
-    Known -->|Chưa rõ| Pending["Giữ UNKNOWN / xử lý tiếp"]
+    Unknown --> Lookup["Lookup operationId / evidence in source"]
+    Lookup --> Known{"Verified?"}
+    Known -->|Already applied| Success
+    Known -->|Not applied, with evidence| Retry{"Safe to retry?"}
+    Known -->|Still unclear| Pending["Keep UNKNOWN / handle further"]
     Retry -->|Yes| Start
     Retry -->|No| Pending
 ```
 
-Không ép timeout thành `CONFLICT` hoặc `NOT_FOUND`. Thiết kế deadline, backoff, retry budget và theo dõi các thao tác `UNKNOWN` tồn đọng.
+Do not coerce timeouts into `CONFLICT` or `NOT_FOUND`. Design deadlines, backoff, retry budgets, and monitor lingering `UNKNOWN` operations.
 
-## 13. Đặt CAS vào đúng ranh giới giao dịch
+## 13. Placing CAS in the Right Transaction Boundary
 
-### 13.1. Một khóa/tài liệu khác nhiều khóa
+### 13.1. One Key/Document vs. Multiple Keys
 
-| Trường hợp | Cơ chế khả thi | Giới hạn |
+| Case | Viable mechanism | Limits |
 | --- | --- | --- |
-| Một tài liệu sản phẩm MongoDB | Conditional `updateOne`/`findOneAndUpdate` | Nguyên tử trong một document |
-| Redis Hash một key | Lua CAS hoặc `WATCH/MULTI/EXEC` | Một instance/slot theo hỗ trợ, replication/failover riêng |
-| Một hàng/partition Cassandra | LWT `IF` | Chi phí đồng thuận, không thành transaction đa partition |
-| Một node Neo4j | Transaction và locking/version phù hợp | Phải xác minh lock trước điều kiện; không xuyên kho |
-| Nhiều tài liệu cùng MongoDB | Transaction MongoDB + CAS điều kiện | Phụ thuộc topology/chi phí/giới hạn transaction |
-| Hai aggregate ở hai kho khác nhau | Workflow/saga, single-owner hoặc đổi ranh giới dữ liệu | Không có CAS nguyên tử xuyên các driver chỉ nhờ gọi tuần tự |
+| Single MongoDB product document | Conditional `updateOne`/`findOneAndUpdate` | Atomic within one document |
+| Single-key Redis Hash | Lua CAS or `WATCH/MULTI/EXEC` | Single instance/slot per support; separate replication/failover behavior |
+| Single Cassandra row/partition | LWT `IF` | Consensus cost; not a multi-partition transaction |
+| Single Neo4j node | Transaction and suitable locking/version | Must verify lock before condition; not cross-store |
+| Multiple documents in the same MongoDB | MongoDB transaction + conditional CAS | Depends on topology/cost/transaction limits |
+| Two aggregates in different stores | Workflow/saga, single-owner, or adjust data boundaries | No atomic CAS across drivers simply via sequential calls |
 
-Giả sử chuyển tồn kho từ kho A sang kho B, cần đồng thời trừ A và cộng B. Hai CAS độc lập có thể khiến A được trừ nhưng B không được cộng nếu request lỗi. Nếu bất biến bắt buộc “tổng số lượng không đổi” phải được giữ tức thời, nên đặt thay đổi trong một **ranh giới transaction phù hợp** hoặc thiết kế ledger/workflow với trạng thái bù và chính sách nhất quán được công bố.
+Suppose moving stock from warehouse A to warehouse B requires simultaneously decrementing A and incrementing B. Two independent CAS calls can decrement A without incrementing B if a request fails. If the invariant "total quantity stays constant" must hold instantaneously, place the changes within a **suitable transaction boundary** or design a ledger/workflow with compensating states and a documented consistency policy.
 
-### 13.2. Đổi sản phẩm và cập nhật cache
+### 13.2. Updating a Product and Refreshing Cache
 
-Ứng dụng có MongoDB làm nguồn sản phẩm, Redis làm cache và Neo4j làm projection gợi ý. Luồng có thể:
+An application uses MongoDB as the product source, Redis as cache, and Neo4j as a recommendation projection. A possible flow:
 
 ```mermaid
 sequenceDiagram
@@ -728,27 +728,27 @@ sequenceDiagram
     C-->>BUS: Ack after durable handling
 ```
 
-CAS trên MongoDB giúp không mất cập nhật ở **nguồn**. Consumer ở Redis/Neo4j vẫn cần **idempotency và điều kiện version** của bản sao để tránh sự kiện phiên bản 7 đến muộn ghi đè phiên bản 8.
+CAS in MongoDB prevents lost updates at the **source**. Consumers for Redis/Neo4j still need **idempotency and replica version conditions** so a late version-7 event does not overwrite version 8.
 
-Nếu cache chỉ chứa một value khó cập nhật có điều kiện, **invalidate key** rồi đọc lại từ nguồn có thể đơn giản hơn; nhưng cần xét race khi request đọc nguồn cũ rồi ghi lại cache sau một lần invalidate. TTL, version và tính nhất quán yêu cầu quyết định thiết kế.
+If a cache holds a single value that is hard to update conditionally, **invalidating the key** and re-reading from source may be simpler; however, consider races where a request reads stale source data and writes it to cache after an invalidation. TTLs, versions, and consistency requirements guide the design choice.
 
-## 14. Phân biệt CAS, idempotency và unique constraint
+## 14. Distinguishing CAS, Idempotency, and Unique Constraints
 
-Ba cơ chế giải quyết những câu hỏi khác nhau:
+These three mechanisms answer different questions:
 
-| Cơ chế | Câu hỏi chính | Ví dụ |
+| Mechanism | Primary question | Example |
 | --- | --- | --- |
-| **CAS/expectedVersion** | “Trạng thái có còn giống lúc tôi đọc không?” | Đổi tên chỉ nếu version 7 |
-| **Idempotency key** | “Đây có phải cùng một yêu cầu nghiệp vụ đã xử lý không?” | `req-301` gửi lại sau timeout |
-| **Unique constraint / IF NOT EXISTS** | “Có thể tạo hai thực thể với cùng định danh không?” | Chỉ có một sản phẩm `P-101` |
+| **CAS/expectedVersion** | "Is the state still the same as when I read it?" | Rename only if version is 7 |
+| **Idempotency key** | "Is this the same business request already processed?" | `req-301` resent after timeout |
+| **Unique constraint / IF NOT EXISTS** | "Can two entities be created with the same identifier?" | Only one product `P-101` |
 
-Một ứng dụng có thể cần **cả ba**. Ví dụ đặt hàng: unique ID ngăn hai bản ghi đơn hàng cùng ID; idempotency key ngăn người dùng bấm thanh toán hai lần tạo hai ý định khác nhau; CAS bảo vệ phiên bản trạng thái đơn khỏi cập nhật tranh chấp.
+An application may need **all three**. For order placement: a unique ID prevents two order records with the same ID; an idempotency key prevents double-clicking pay from creating two distinct intents; CAS protects the order's state version against conflicting updates.
 
-Không thay `operationId` bằng version: cùng một version cũ có thể được nhiều yêu cầu khác nhau sử dụng, và sau timeout một request không thể tự nhận diện kết quả của chính mình chỉ qua số version.
+Do not substitute `operationId` with `version`: the same old version may be used by different requests, and after a timeout a request cannot identify its own outcome solely from the version number.
 
-## 15. Thiết kế lỗi và transaction ở tầng Java adapter
+## 15. Designing Errors and Transactions at the Java Adapter Layer
 
-Tầng application service không nên phải bắt từng `MongoException`, lỗi Redis, lỗi Cassandra `WriteTimeout` và lỗi Neo4j rồi tự kết luận như nhau. Adapter nên phân loại:
+The application service layer should not have to catch individual `MongoException`, Redis errors, Cassandra `WriteTimeout`, and Neo4j errors and infer the same meaning. The adapter should classify outcomes:
 
 ```java
 public sealed interface ConditionalWriteResult {
@@ -763,20 +763,20 @@ public sealed interface ConditionalWriteResult {
 }
 ```
 
-`Conflict.observedVersion` chỉ nên có giá trị khi adapter **đọc được và xác minh** một phiên bản đáng tin, không suy đoán. Đọc version sau khi CAS thất bại có thể đã bị một writer khác cập nhật tiếp; UI nên coi nó là thông tin tham khảo để làm mới.
+`Conflict.observedVersion` should only be populated when the adapter **reads and verifies** a reliable version, never guessed. Reading the version after CAS fails may already observe further updates by another writer; the UI should treat it as advisory info for refreshing.
 
-Các nguyên tắc:
+Principles:
 
-- Validate ID, version và dữ liệu đầu vào trước khi gửi kho.
-- Không map **network timeout** sang conflict nếu thiếu kết quả điều kiện từ server.
-- Không coi Redis cache miss là CAS conflict trên nguồn MongoDB.
-- Không mở transaction bao gồm các HTTP request hoặc nghiệp vụ gọi bên ngoài một cách tùy tiện.
-- Không che mọi lỗi driver bằng `Optional.empty()`.
-- Phải đảm bảo event/side effect chỉ được tạo sau khi nguồn đã commit theo ý định; khi cần tin cậy hãy dùng outbox/workflow thích hợp.
+- Validate IDs, versions, and input data before sending to the store.
+- Do not map a **network timeout** to conflict without a conditional result from the server.
+- Do not treat a Redis cache miss as a CAS conflict on the MongoDB source.
+- Do not arbitrarily wrap HTTP requests or external calls inside a database transaction.
+- Do not swallow all driver errors into `Optional.empty()`.
+- Ensure events/side effects are created only after the source has committed per intent; use an appropriate outbox/workflow for reliability.
 
-### 15.1. HTTP ETag và `If-Match`
+### 15.1. HTTP ETag and `If-Match`
 
-Ở HTTP, có thể trả:
+Over HTTP, you can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -786,7 +786,7 @@ Content-Type: application/json
 {"id":"P-101","name":"Áo xanh","version":7}
 ```
 
-Client gửi:
+The client sends:
 
 ```http
 PATCH /products/P-101
@@ -796,68 +796,68 @@ Content-Type: application/json
 {"name":"Áo navy"}
 ```
 
-Controller parse ETag theo quy tắc API, chuyển thành `expectedVersion=7` rồi gọi port CAS. Nếu precondition `If-Match` không còn khớp, HTTP `412 Precondition Failed` là lựa chọn phù hợp theo semantics HTTP; nếu application API dùng version trong payload và không phải HTTP precondition thì `409 Conflict` có thể phù hợp. **Không chỉ kiểm tra ETag ở controller rồi viết vô điều kiện**, vì race có thể xảy ra sau kiểm tra.
+The controller parses the ETag per API rules, extracts `expectedVersion=7`, and calls the CAS port. If the `If-Match` precondition no longer matches, HTTP `412 Precondition Failed` fits HTTP semantics; if the application API passes version inside the payload rather than an HTTP precondition, `409 Conflict` may be appropriate. **Do not merely check ETag in the controller and then write unconditionally**, as a race can happen after the check.
 
-## 16. Hiệu năng và tranh chấp: tối ưu đúng nơi
+## 16. Performance and Contention: Optimizing in the Right Place
 
-Nếu nhiều client luôn CAS cùng một khóa nóng, thường sẽ có nhiều conflict:
+If many clients continuously CAS on the same hot key, many conflicts will occur:
 
 ```text
-100 requests cùng đọc version 7
-1 request có thể thắng CAS version 7 -> 8
-99 requests còn lại nhận conflict nếu tất cả cùng thử version 7
+100 requests concurrently read version 7
+1 request can win CAS version 7 -> 8
+99 remaining requests receive conflicts if all attempt version 7
 ```
 
-Thực tế có thể phức tạp do thứ tự, retry và concurrency, nhưng ví dụ cho thấy **tăng số thread không làm tăng số cập nhật thành công đồng thời trên cùng một version**.
+Real behavior can be complicated by ordering, retries, and concurrency, yet the example illustrates that **adding threads does not increase concurrent successful updates on the same version**.
 
-### 16.1. Các chiến lược giảm contention
+### 16.1. Strategies to Reduce Contention
 
-- **Thu nhỏ aggregate hợp lý:** nếu thay đổi độc lập, cân nhắc các nhóm version riêng có kiểm soát bất biến.
-- **Atomic increment:** với bộ đếm đơn giản, dùng một thao tác nguyên tử được engine hỗ trợ thay vì đọc + CAS vòng lặp.
-- **Hàng đợi theo khóa:** tuần tự hóa các lệnh có contention cao, chấp nhận độ trễ/hàng đợi và quản lý failover.
-- **Batch/gộp công việc:** tích lũy các thay đổi có thể gộp an toàn, giảm số lần cạnh tranh.
-- **Giới hạn retry:** exponential backoff với jitter, không cho mọi request retry cùng lúc.
-- **Đổi data model:** dùng event ledger, sharded counter hoặc phép hợp nhất có tính giao hoán khi nghiệp vụ phù hợp.
+- **Shrink aggregates sensibly:** if changes are independent, consider separate version groups with invariant controls.
+- **Atomic increment:** for simple counters, use an engine-supported atomic operation instead of a read + CAS loop.
+- **Per-key queues:** serialize high-contention commands, accepting queue latency and managing failover.
+- **Batching/coalescing:** accumulate safely mergeable changes to reduce contention frequency.
+- **Bounded retries:** exponential backoff with jitter so all requests do not retry simultaneously.
+- **Change the data model:** use event ledgers, sharded counters, or commutative merges where the domain allows.
 
-Không áp dụng sharding counter nếu yêu cầu đọc tổng tức thời với giao dịch mạnh mà chưa thiết kế cơ chế tổng hợp.
+Do not apply sharded counters if immediate strongly consistent totals are required without designing an aggregation mechanism.
 
-### 16.2. Các chỉ số nên đo
+### 16.2. Metrics to Measure
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `cas_attempts_total` | Lượng yêu cầu muốn sửa có điều kiện |
-| `cas_applied_total` | Số yêu cầu được xác nhận áp dụng |
-| `cas_conflict_total` | Tần suất tranh chấp hợp lệ |
-| `cas_unknown_total` | Số kết quả chưa xác minh sau timeout |
-| `cas_retry_total` | Retry có đang khuếch đại tải? |
-| P95/P99 CAS latency | Độ trễ khi gặp lock, LWT hay contention |
-| Hot-key/partition distribution | Khóa nào gây tranh chấp cao |
-| Outbox/projection lag | Bản sao có giữ thứ tự version không? |
+| `cas_attempts_total` | Volume of conditional modification requests |
+| `cas_applied_total` | Number of requests confirmed applied |
+| `cas_conflict_total` | Rate of legitimate contention |
+| `cas_unknown_total` | Count of unverified outcomes after timeout |
+| `cas_retry_total` | Are retries amplifying load? |
+| P95/P99 CAS latency | Latency under locks, LWT, or contention |
+| Hot-key/partition distribution | Which keys cause high contention |
+| Outbox/projection lag | Are replicas preserving version order? |
 
-Tỉ lệ conflict cao có thể là biểu hiện UI cho phép nhiều người sửa cùng một thực thể hoặc data model gom quá nhiều biến động vào một version. Không nên tự kết luận database “chậm”.
+A high conflict rate can indicate that the UI lets many users edit the same entity or the data model packs too many independent mutations under one version. Do not jump to concluding the database is "slow."
 
-## 17. Kiểm thử đồng thời: phải tạo race thật
+## 17. Testing Concurrency: Create Real Races
 
-Unit test chỉ kiểm tra một CAS đúng phiên bản chưa chứng minh tính đúng đắn khi hai client cạnh tranh. Với adapter, cần **integration/contract test trên kho thật** và thử các lịch sử cạnh tranh.
+Unit tests checking a single CAS with the right version do not prove correctness when two clients contend. For adapters, write **integration/contract tests against real stores** and exercise concurrent histories.
 
-### 17.1. Tối thiểu cần những ca nào?
+### 17.1. Minimum Test Cases Required
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Một CAS với version đúng | `APPLIED`; version tăng đúng quy tắc |
-| Một CAS với version sai | `CONFLICT`; dữ liệu không đổi |
-| Hai client cùng `expectedVersion=7` | Không thể cùng ghi thành công trên cùng thực thể theo hợp đồng CAS |
-| Nhiều client cùng tăng trạng thái qua CAS | Không lost update; conflict được phát hiện |
-| Một CAS sau giá trị A → B → A | Version phát hiện ABA |
-| MongoDB update không match | Không nhầm `NOT_FOUND` với `CONFLICT` |
-| Redis script khi Hash thiếu version | Trạng thái dữ liệu thiếu/hỏng được xử lý theo contract |
-| Cassandra LWT `[applied]=false` | Không báo thành công |
-| Neo4j cạnh tranh transaction | Lock và kiểm tra version ngăn ghi đè theo hợp đồng triển khai |
-| Timeout sau khi server đã commit | Không khẳng định thất bại; có cách tra operation ID |
-| Event v9 đến trước v8 | Projection không ghi lùi |
-| Version gần trần `long` | Không overflow hoặc quay vòng im lặng |
+| Single CAS with matching version | `APPLIED`; version increments per rule |
+| Single CAS with mismatched version | `CONFLICT`; data unchanged |
+| Two clients with same `expectedVersion=7` | Both cannot succeed on the same entity per CAS contract |
+| Multiple clients advancing state via CAS | No lost updates; conflicts detected |
+| CAS after values A → B → A | Version detects ABA |
+| MongoDB non-matching update | Do not confuse `NOT_FOUND` with `CONFLICT` |
+| Redis script when Hash lacks version | Missing/corrupt data state handled per contract |
+| Cassandra LWT `[applied]=false` | Not reported as success |
+| Neo4j transaction contention | Lock and version check prevent overwrites per deployment contract |
+| Timeout after server already committed | Do not declare failure; operation ID lookup exists |
+| Event v9 arrives before v8 | Projection does not overwrite backward |
+| Version near `long` ceiling | No silent overflow or wrap-around |
 
-### 17.2. Pseudocode chạy hai tác vụ đồng thời
+### 17.2. Pseudocode Running Two Concurrent Tasks
 
 ```java
 ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -887,59 +887,59 @@ long success = outcomes.stream()
     .filter(o -> o == WriteOutcome.APPLIED)
     .count();
 
-// Trong điều kiện hoạt động bình thường và cùng version 7:
-// success phải bằng 1; một yêu cầu còn lại phải không áp dụng.
+// Under normal operation and the same version 7:
+// success must equal 1; the other request must not apply.
 assertEquals(1L, success);
 
 executor.shutdown();
 ```
 
-Đây là cấu trúc kiểm thử minh họa; cần chuẩn bị dữ liệu `P-101` với version 7 và ứng dụng có adapter thật. Bởi vì các thread được hẹn xuất phát đồng thời không bảo đảm giao nhau đúng tại thao tác kho trong mọi lần chạy, nên lặp test, dùng failpoint/chaos testing khi có điều kiện và kiểm tra lịch sử ghi ở nhiều client.
+This is an illustrative test structure; you must prepare `P-101` at version 7 and wire a real adapter. Because releasing threads simultaneously does not guarantee database operations interleave on every run, repeat tests, use failpoint/chaos testing when available, and inspect write histories across multiple clients.
 
-Test ví dụ giả định không có lỗi hạ tầng. Nếu request timeout hoặc cluster failover, `UNKNOWN` có thể xuất hiện; khi đó phải đối soát trước khi kết luận vi phạm.
+The example test assumes no infrastructure errors. If a request times out or the cluster fails over, `UNKNOWN` can appear; in that case, reconcile before concluding a violation.
 
-### 17.3. Property-based và kiểm thử ranh giới
+### 17.3. Property-Based and Boundary Testing
 
-Với một khóa và mọi số `expectedVersion` hợp lệ, kiểm tra tính chất:
+For a key and any valid `expectedVersion`, check these properties:
 
-- Nếu CAS trả `APPLIED`, version sau cập nhật đúng `expectedVersion+1`, theo mức xác nhận và không có writer khác xen sau đó.
-- Không có hai CAS cùng phiên bản cũ được áp dụng thành công lên cùng thực thể trong một chuỗi cập nhật phù hợp.
-- Khi `CONFLICT`, thao tác thất bại không làm thay đổi trạng thái nghiệp vụ.
-- Retry cùng `operationId` không tạo ra **hai tác dụng nghiệp vụ** nếu hệ hứa idempotency.
-- Kết quả `UNKNOWN` không tự động bị coi như `FAILED`.
-- Consumer cập nhật bản sao không áp dụng sự kiện có version cũ hơn phiên bản đã ghi bền.
+- If CAS returns `APPLIED`, the post-update version equals `expectedVersion+1`, per confirmation level and assuming no subsequent writer interleaved.
+- No two CAS operations with the same old version succeed on the same entity in a valid update sequence.
+- On `CONFLICT`, the failed operation does not alter business state.
+- Retrying the same `operationId` does not produce **two business effects** if the system promises idempotency.
+- `UNKNOWN` outcomes are never automatically treated as `FAILED`.
+- Projection-updating consumers never apply an event with an older version than the durably persisted version.
 
-## 18. Bài tập tình huống
+## 18. Scenario Exercises
 
-### Bài tập A: hai quản trị viên sửa giá
+### Exercise A: Two Administrators Editing Price
 
-MongoDB đang có:
+MongoDB currently holds:
 
 ```json
 {"_id":"P-55","priceVnd":100000,"version":4}
 ```
 
-A và B đều đọc version 4. A muốn tăng giá thành 110.000 VND; B muốn giảm thành 95.000 VND.
+Both A and B read version 4. A wants to raise the price to 110,000 VND; B wants to lower it to 95,000 VND.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết filter update đảm bảo chỉ một người thắng version 4.
-2. Xác định outcome nếu A thành công, B thua.
-3. Vì sao không nên tự retry B bằng cách tải version 5 rồi ghi 95.000 VND không hỏi lại?
+1. Write an update filter ensuring only one wins version 4.
+2. Determine outcomes if A succeeds and B loses.
+3. Why should you not automatically retry B by loading version 5 and writing 95,000 VND without asking again?
 
-**Gợi ý:** filter `_id=P-55 AND version=4`; update giá và tăng version lên 5 trong cùng thao tác nguyên tử. B nhận `VERSION_CONFLICT`. Việc ghi lại giá của B với version mới là một **quyết định nghiệp vụ mới**, có thể ghi đè ý định vừa thành công của A.
+**Hint:** Filter `_id=P-55 AND version=4`; update price and increment version to 5 in the same atomic operation. B receives `VERSION_CONFLICT`. Re-writing B's price against the new version is a **new business decision** that would overwrite A's just-succeeded intent.
 
-### Bài tập B: Redis WATCH bị dùng chung
+### Exercise B: Shared Redis WATCH
 
-Hai thread A và B cùng dùng một `StatefulRedisConnection` Lettuce: A gọi `WATCH product:P-1`, B gọi `MULTI`, sau đó A thực hiện `EXEC`.
+Two threads A and B share one Lettuce `StatefulRedisConnection`: A calls `WATCH product:P-1`, B calls `MULTI`, then A calls `EXEC`.
 
-**Câu hỏi:** tại sao đây là thiết kế nguy hiểm? Có những cách nào sửa?
+**Question:** Why is this a dangerous design? How can it be fixed?
 
-**Gợi ý:** `WATCH`/`MULTI`/`EXEC` sử dụng trạng thái của connection; lệnh từ các luồng có thể đan xen sai ngữ cảnh. Dùng Lua script cho CAS trên một key hoặc dành connection riêng cho mỗi đơn vị transaction, mượn/trả đúng pool và giới hạn concurrency.
+**Hint:** `WATCH`/`MULTI`/`EXEC` use connection-level state; commands from different threads can interleave in the wrong context. Use a Lua script for single-key CAS or dedicate a separate connection per transaction unit, borrowing/returning cleanly from a pool and bounding concurrency.
 
-### Bài tập C: Cassandra có `IF version = 9`
+### Exercise C: Cassandra With `IF version = 9`
 
-Cassandra có một hàng `version = 10`. Java gọi:
+Cassandra has a row with `version = 10`. Java executes:
 
 ```sql
 UPDATE product_by_id
@@ -948,53 +948,53 @@ WHERE product_id = 'P-5'
 IF version = 9;
 ```
 
-Driver trả kết quả `[applied] = false`.
+The driver returns `[applied] = false`.
 
-**Câu hỏi:** `execute` không ném exception có nghĩa là ghi thành công không? Tác động lên dữ liệu là gì?
+**Question:** Does `execute` not throwing an exception mean the write succeeded? What is the impact on data?
 
-**Gợi ý:** không. LWT được xử lý nhưng điều kiện không thỏa. Trả `VERSION_CONFLICT` và không nói `APPLIED`. Cần đọc cờ `[applied]` thay vì coi mọi `ResultSet` trả về là đã commit.
+**Hint:** No. The LWT ran, yet the condition failed. Return `VERSION_CONFLICT` and do not report `APPLIED`. Always inspect the `[applied]` flag rather than treating any returned `ResultSet` as committed.
 
-### Bài tập D: Neo4j kiểm tra version trước khi lấy lock
+### Exercise D: Neo4j Checking Version Before Acquiring a Lock
 
-Một người viết câu `MATCH ... WHERE p.version=$expected SET ...` rồi khẳng định “transaction nào cũng an toàn tuyệt đối khi cạnh tranh”.
+Someone writes `MATCH ... WHERE p.version=$expected SET ...` and claims "every transaction is 100% safe under contention."
 
-**Câu hỏi:** cần kiểm chứng những điều gì trước khi tin tuyên bố đó?
+**Question:** What must be verified before trusting that claim?
 
-**Gợi ý:** xác định lúc query đánh giá version so với lúc lock ghi được lấy, mức isolation, các đường ghi khác, unique constraint trên ID và kiểm thử hai transaction tranh chấp. Có thể cần lock node trước khi đọc version/áp dụng cập nhật trong cùng transaction.
+**Hint:** Determine when the query evaluates `version` relative to when the write lock is acquired, the isolation level, other write paths, uniqueness constraints on IDs, and test two contending transactions. You may need to lock the node before reading version/applying updates within the same transaction.
 
-### Bài tập E: timeout sau khi thành công
+### Exercise E: Timeout After Success
 
-Một CAS `operationId=req-501` cập nhật version 11 → 12, server commit nhưng phản hồi bị mất. Client retry với expectedVersion 11 rồi nhận conflict.
+A CAS with `operationId=req-501` updates version 11 → 12; the server commits, yet the response is lost. The client retries with expectedVersion 11 and gets a conflict.
 
-**Câu hỏi:** conflict lần hai chứng minh điều gì? Làm sao quyết định phản hồi cuối cho người dùng?
+**Question:** What does the second conflict prove? How do you decide the final response to the user?
 
-**Gợi ý:** chỉ chứng minh trạng thái hiện tại không còn version 11 theo điều kiện, không chỉ ra ai thay đổi nó. Cần đọc **bản ghi kết quả gắn operationId** hoặc bằng chứng nguồn đáng tin cậy. Nếu xác nhận `req-501` đã áp dụng thì trả kết quả idempotent tương ứng; nếu chưa rõ thì giữ `UNKNOWN`.
+**Hint:** It proves only that the current state is no longer version 11 under the condition, not who changed it. Read **the outcome record tied to `operationId`** or trustworthy source evidence. If `req-501` is confirmed applied, return the corresponding idempotent outcome; if still unclear, keep `UNKNOWN`.
 
-## 19. Checklist khi thiết kế CAS trong Java
+## 19. Checklist for Designing CAS in Java
 
-Trước khi đưa một đường ghi có điều kiện vào production, hãy kiểm tra:
+Before shipping a conditional write path to production, check:
 
-1. **Ranh giới nguyên tử:** so sánh và đổi có nằm cùng thao tác/transaction của đúng kho không?
-2. **Nguồn sở hữu:** có đúng một nguồn quyết định version cho thực thể không?
-3. **Khởi tạo:** tạo mới có điều kiện thế nào, version ban đầu là bao nhiêu?
-4. **Xóa/tái tạo:** có ABA khi dùng lại ID hoặc reset version không?
-5. **Đường ghi phụ:** migration, job, admin tool, consumer có tuân thủ version không?
-6. **Phiên bản vượt miền:** có kiểm tra overflow và giới hạn dữ liệu không?
-7. **Xung đột:** application trả conflict hay tự hợp nhất? Có thể ghi đè ý định người khác không?
-8. **Timeout:** có phân biệt chưa áp dụng với kết quả chưa biết và có `operationId` không?
-9. **Idempotency:** retry cùng yêu cầu có thể tạo hai tác dụng nghiệp vụ không?
-10. **Hiệu năng:** contention, lock wait, LWT latency và hot partition đã được đo chưa?
-11. **Multi-store:** cache/projection có thể trễ; làm sao ngăn sự kiện version cũ ghi lùi?
-12. **Test:** có chạy thử hai client cạnh tranh và failover/transport timeout trong môi trường phù hợp không?
+1. **Atomicity boundary:** Do compare and set live in the same operation/transaction of the right store?
+2. **Authoritative source:** Is there a single source deciding the entity's version?
+3. **Initialization:** How is conditional creation handled, and what is the initial version?
+4. **Delete/recreate:** Can ABA occur when reusing IDs or resetting versions?
+5. **Secondary write paths:** Do migrations, jobs, admin tools, and consumers honor the version?
+6. **Version bounds:** Are overflow and data limits checked?
+7. **Conflicts:** Does the application return conflicts or auto-merge? Can it overwrite another user's intent?
+8. **Timeouts:** Are unapplied outcomes distinguished from unknown outcomes, and is an `operationId` present?
+9. **Idempotency:** Can retrying the same request create two business effects?
+10. **Performance:** Have contention, lock waits, LWT latency, and hot partitions been measured?
+11. **Multi-store:** Caches/projections can lag; how are stale-version events prevented from overwriting backward?
+12. **Tests:** Have two contending clients and failovers/transport timeouts been tested in a realistic environment?
 
-## 20. Ghi nhớ
+## 20. Takeaway
 
-- **CAS phải được thực hiện tại kho trong một ranh giới nguyên tử**, không phải Java đọc, so sánh rồi ghi thành ba lệnh rời rạc.
-- **Trường `version` giúp phát hiện thay đổi kể từ lần đọc**, tránh lost update và các biến thể ABA khi giữ tính đơn điệu.
-- **MongoDB**: kết hợp điều kiện `_id` và `version` trong `updateOne`/`findOneAndUpdate` của một document.
-- **Redis**: dùng Lua script hoặc `WATCH/MULTI/EXEC` đúng ranh giới connection/slot; không mặc định rollback script như SQL.
-- **Cassandra**: dùng LWT với `IF version = ?`, kiểm tra `[applied]`, chọn serial consistency phù hợp và chấp nhận chi phí đồng thuận.
-- **Neo4j**: đặt kiểm tra version cùng transaction và bảo đảm lấy lock đúng thời điểm; constraint duy nhất không tự thay thế CAS.
-- **CONFLICT khác UNKNOWN**: xung đột nghĩa là điều kiện không còn thỏa; timeout có thể xảy ra sau commit và đòi hỏi đối soát/idempotency.
-- **CAS, unique constraint và idempotency key bổ sung cho nhau**, không phải ba tên cho cùng một chức năng.
-- **CAS trong một kho không tạo giao dịch xuyên MongoDB, Redis, Cassandra và Neo4j.** Khi có bản sao, cần versioned event, outbox, consumer idempotent và mức nhất quán được công bố theo use case.
+- **CAS must execute inside the store within an atomic boundary**, not as three separate Java steps of read, compare, and write.
+- **A `version` field detects changes since the read**, preventing lost updates and ABA variants when monotonicity is preserved.
+- **MongoDB:** combine `_id` and `version` conditions in single-document `updateOne`/`findOneAndUpdate`.
+- **Redis:** use Lua scripts or `WATCH/MULTI/EXEC` respecting connection/slot boundaries; do not assume SQL-like script rollback.
+- **Cassandra:** use LWT with `IF version = ?`, inspect `[applied]`, pick suitable serial consistency, and account for consensus cost.
+- **Neo4j:** place version checks inside the transaction and ensure locks are acquired at the right time; uniqueness constraints do not replace CAS.
+- **CONFLICT differs from UNKNOWN:** conflict means the condition no longer holds; timeouts can happen after commit and require reconciliation/idempotency.
+- **CAS, unique constraints, and idempotency keys complement one another**, rather than being three names for the same feature.
+- **CAS in one store does not create transactions across MongoDB, Redis, Cassandra, and Neo4j.** When replicas exist, use versioned events, outbox, idempotent consumers, and declared consistency levels per use case.

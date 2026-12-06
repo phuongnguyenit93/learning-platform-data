@@ -1,58 +1,58 @@
-# Làm quen giao diện Browse, Search và Administration trong Nexus Repository
+# Getting Familiar with Browse, Search, and Administration in Nexus Repository
 
-## 1. Vì sao cần phân biệt ba khu vực này?
+## 1. Why Distinguish These Three Areas?
 
-Trong quá trình sử dụng **Sonatype Nexus Repository 3**, người mới thường bắt đầu từ giao diện web và tìm một tệp JAR, một npm package hoặc một Docker image. Khi tìm không thấy, họ có thể nghĩ rằng artifact chưa được publish, trong khi nguyên nhân thực sự là đang xem sai repository, dùng sai bộ lọc, tài khoản không có quyền đọc hoặc proxy chưa cache nội dung từ upstream.
+When working with **Sonatype Nexus Repository 3**, newcomers often start from the web UI to look for a JAR file, an npm package, or a Docker image. When they cannot find it, they may assume the artifact was never published, whereas the real cause is checking the wrong repository, using the wrong filter, lacking read permissions on the account, or the proxy not having cached the content from upstream yet.
 
-Giao diện Nexus giúp thực hiện ba công việc khác nhau:
+The Nexus UI supports three distinct jobs:
 
-- **Browse**: đi theo cấu trúc repository để xem component, asset và thông tin chi tiết của artifact.
-- **Search**: tra cứu component bằng tên, định dạng, phiên bản, repository hoặc các thuộc tính khác mà chỉ mục tìm kiếm hỗ trợ.
-- **Administration**: kiểm tra và quản trị repository, blob store, tài khoản, vai trò, lịch tác vụ, cleanup và các cấu hình hệ thống được cấp quyền.
+- **Browse**: navigate repository structure to inspect components, assets, and artifact details.
+- **Search**: look up components by name, format, version, repository, or other attributes supported by the search index.
+- **Administration**: inspect and manage repositories, blob stores, users, roles, scheduled tasks, cleanup, and system settings as authorized.
 
-Ba khu vực phục vụ các nhu cầu khác nhau trong chuỗi **build → publish → lưu trữ → kiểm tra → tiêu thụ → phát hành**. Browse và Search thường phục vụ nhu cầu điều tra hoặc tra cứu. Administration là nơi thay đổi cách dịch vụ hoạt động, nên đòi hỏi hiểu phạm vi và quyền trước khi thao tác.
+These three areas serve different needs across the **build → publish → store → verify → consume → release** lifecycle. Browse and Search typically support investigation or lookup. Administration is where you change how the service behaves, so it requires understanding scope and permissions before making changes.
 
-Bài thuộc chương **Quản trị ban đầu** của nội dung học về Nexus: từ làm quen giao diện, xác định hosted/proxy/group repository đến bước đầu vận hành Maven, npm, Docker registry, phân quyền và hỗ trợ CI/CD.
+This lesson belongs to the **Initial Administration** chapter of the Nexus curriculum: moving from UI familiarity and identifying hosted/proxy/group repositories to early operations for Maven, npm, Docker registries, authorization, and CI/CD support.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết chức năng của Browse, Search và Administration mà không nhầm chúng với đường dẫn repository dành cho client.
-2. Dùng Browse để xác định một component, xem các asset liên quan và kiểm tra repository đang chứa artifact.
-3. Dùng Search và bộ lọc phù hợp để tìm artifact khi chưa biết chính xác đường dẫn.
-4. Xác định nơi xem cấu hình repository, quyền, blob store, task và cleanup trong Administration.
-5. Phân tích tình huống “đã publish nhưng không thấy artifact” theo chứng cứ từ UI và client.
-6. Thực hiện một lượt kiểm tra ban đầu an toàn trước khi đưa Nexus cho các nhóm dùng chung.
+1. Recognize the roles of Browse, Search, and Administration without confusing them with client repository endpoints.
+2. Use Browse to locate a component, inspect its associated assets, and verify which repository holds the artifact.
+3. Use Search and appropriate filters to find an artifact when its exact path is unknown.
+4. Locate where repository configuration, permissions, blob stores, tasks, and cleanup policies appear in Administration.
+5. Analyze a "published but artifact not visible" situation using evidence from the UI and clients.
+6. Perform a safe initial inspection pass before opening Nexus to shared teams.
 
-> **Phạm vi giao diện:** tên menu, vị trí nút, bộ lọc và tính năng có thể khác giữa các phiên bản Nexus Repository 3, bản phân phối hoặc quyền tài khoản. Hãy đối chiếu với giao diện thực tế; nếu không thấy menu, kiểm tra quyền trước khi kết luận tính năng không tồn tại.
+> **UI Scope:** Menu names, button locations, filters, and features can differ across Nexus Repository 3 versions, editions, or account permissions. Cross-check against the live UI; if a menu is missing, check permissions before assuming a feature does not exist.
 
-## 2. Bản đồ tổng quan giao diện
+## 2. Overall UI Map
 
-Một Nexus Repository được triển khai thường có URL giao diện như:
+A deployed Nexus Repository typically has a UI URL such as:
 
 ~~~text
 https://nexus.example.internal/
 ~~~
 
-Đây là **URL minh họa**; người quản trị cần công bố hostname HTTPS thật. Ở môi trường thử nghiệm cài trực tiếp, giao diện có thể nằm ở cổng ứng dụng 8081, nhưng sau reverse proxy người dùng thường truy cập HTTPS 443.
+This is an **illustrative URL**; administrators should publish the real HTTPS hostname. In a direct-install lab environment, the UI may run on application port 8081, whereas behind a reverse proxy users usually connect over HTTPS 443.
 
-Khi mở trang web, các khu vực quan trọng thường gồm thanh điều hướng, mục tìm kiếm, vùng duyệt kho, menu quản trị và thông tin tài khoản đang đăng nhập. Trên một số phiên bản, Browse và Search nằm dưới vùng điều hướng dành cho người dùng; Administration nằm dưới biểu tượng quản trị hoặc mục riêng. Tên hiển thị chính xác nên được kiểm tra từ phiên bản đang sử dụng.
+When opening the web page, key areas typically include the navigation bar, search section, repository browsing area, administration menu, and currently signed-in account info. In some versions, Browse and Search sit under the user navigation area, while Administration sits under an administration icon or dedicated section. Exact labels should be checked on the running version.
 
-| Khu vực | Câu hỏi cần trả lời | Dữ liệu bạn thường thấy | Hành động điển hình |
+| Area | Question to Answer | Data You Usually See | Typical Actions |
 | --- | --- | --- | --- |
-| **Browse** | “Kho này hiện chứa những artifact nào?” | Danh sách repository, cây thư mục hoặc danh sách component/asset | Chọn kho, đi tới artifact, xem chi tiết, tải nếu có quyền |
-| **Search** | “Artifact có tên/phiên bản này nằm ở đâu?” | Kết quả phù hợp bộ lọc, repository, định dạng và metadata | Lọc, tìm component, mở chi tiết, đối chiếu phiên bản |
-| **Administration** | “Kho này được cấu hình và bảo vệ thế nào?” | Repository format/type, blob store, user, role, tasks, chính sách | Kiểm tra cấu hình; thay đổi nếu được ủy quyền |
-| **Account / Sign in** | “Tôi đang dùng danh tính nào?” | Tên người dùng, phiên đăng nhập, tùy chọn tài khoản | Xác định quyền và đổi tài khoản khi cần |
+| **Browse** | "What artifacts does this repository currently contain?" | Repository list, folder tree, or component/asset list | Select repo, navigate to artifact, inspect details, download if permitted |
+| **Search** | "Where is an artifact with this name/version located?" | Results matching filters, repository, format, and metadata | Filter, find component, open details, compare versions |
+| **Administration** | "How is this repository configured and protected?" | Repository format/type, blob store, users, roles, tasks, policies | Inspect config; modify if authorized |
+| **Account / Sign in** | "Which identity am I using?" | Username, login session, account options | Identify permissions and switch accounts when needed |
 
-Không nên coi một màn hình hiển thị trống là kết luận chắc chắn rằng Nexus không có dữ liệu. Một tài khoản chỉ có quyền đọc một repository có thể nhìn thấy ít nội dung hơn tài khoản quản trị.
+Never treat an empty screen as proof that Nexus has no data. An account with read permission on only one repository will see less content than an administrator account.
 
-### 2.1. Minh họa đường đi của dữ liệu và giao diện
+### 2.1. Data Flow and UI Overview
 
 ~~~mermaid
 flowchart LR
-    CI["CI/CD producer"] -->|"Publish Maven/npm hoặc push Docker"| H["Hosted repository"]
+    CI["CI/CD producer"] -->|"Publish Maven/npm or push Docker"| H["Hosted repository"]
     Client["Developer / build / deployment"] -->|"Resolve / pull"| G["Group repository"]
     G --> H
     G --> P["Proxy repository"]
@@ -61,57 +61,57 @@ flowchart LR
     P --> B
     H --> M["Metadata / index"]
     P --> M
-    UI1["Browse"] -->|"Duyệt nội dung kho"| M
-    UI2["Search"] -->|"Lọc / tìm kiếm"| M
-    UI3["Administration"] -->|"Xem và quản lý cấu hình"| A["Repository / security / tasks"]
+    UI1["Browse"] -->|"Browse repository contents"| M
+    UI2["Search"] -->|"Filter / search"| M
+    UI3["Administration"] -->|"View and manage settings"| A["Repository / security / tasks"]
 ~~~
 
-Sơ đồ mô tả luồng logic: nội dung package được lưu trong blob store và gắn metadata phục vụ hiển thị, tra cứu. Mô hình lưu trữ, cơ sở dữ liệu và chỉ mục tìm kiếm thực tế phụ thuộc phiên bản/kiến trúc. **Màn hình Search không phải blob store**, và sửa cấu hình trong Administration có thể ảnh hưởng tới mọi consumer.
+The diagram shows the logical flow: package contents are stored in blob stores and paired with metadata for display and lookup. Actual storage engines, databases, and search indexes depend on version/architecture. **The Search screen is not the blob store**, and changing settings in Administration can affect every consumer.
 
-## 3. Chuẩn bị một lượt tham quan an toàn
+## 3. Preparing a Safe Walkthrough
 
-Để học các thao tác, giả sử hệ thống thử nghiệm đã có các kho minh họa:
+To practice these steps, assume the test environment has the following illustrative repositories:
 
-| Tên repository | Format | Type | Mục đích |
+| Repository Name | Format | Type | Purpose |
 | --- | --- | --- | --- |
-| maven-releases | maven2 | hosted | Lưu bản phát hành Maven ổn định |
-| maven-snapshots | maven2 | hosted | Lưu các phiên bản Maven SNAPSHOT |
-| maven-central | maven2 | proxy | Cache gói từ Maven Central |
-| maven-public | maven2 | group | Điểm resolve dependency chung |
-| npm-hosted | npm | hosted | Package npm nội bộ |
-| npm-proxy | npm | proxy | Cache từ upstream npm |
-| npm-group | npm | group | Điểm tải npm thống nhất |
-| docker-hosted | docker | hosted | Image nội bộ được push lên |
-| docker-group | docker | group | Điểm pull image từ các thành viên |
+| maven-releases | maven2 | hosted | Stores stable Maven releases |
+| maven-snapshots | maven2 | hosted | Stores Maven SNAPSHOT versions |
+| maven-central | maven2 | proxy | Caches packages from Maven Central |
+| maven-public | maven2 | group | Unified dependency resolution endpoint |
+| npm-hosted | npm | hosted | Internal npm packages |
+| npm-proxy | npm | proxy | Caches from upstream npm |
+| npm-group | npm | group | Unified npm download endpoint |
+| docker-hosted | docker | hosted | Internally pushed Docker images |
+| docker-group | docker | group | Image pull endpoint across members |
 
-Không phải hệ thống nào cũng có đầy đủ các kho này. Nếu đang thực hành ở Nexus mới cài, hãy dùng những repository thực sự hiện có và ghi lại kho nào chưa được tạo.
+Not every system has all of these repositories. If you are practicing on a newly installed Nexus, use the repositories that actually exist and note which ones have not been created yet.
 
-**Tài khoản sử dụng:** ưu tiên một tài khoản đọc repository để thực hiện phần Browse/Search. Với phần Administration, chỉ quan sát bằng một tài khoản có quyền xem cấu hình phù hợp; các ví dụ tạo/xóa/sửa được trình bày để hiểu tác động, không yêu cầu thực hiện trên hệ thống đang phục vụ production.
+**Account to use:** prefer a repository read-only account for the Browse/Search sections. For Administration, observe only with an account granted appropriate view permissions; create/delete/edit examples are explained to illustrate impact and are not meant to be executed on a live production system.
 
-**Ghi chép trước khi bắt đầu:**
+**Notes to gather before starting:**
 
-- URL giao diện Nexus và phiên bản đang sử dụng nếu có thể xác định.
-- Tên tài khoản đang đăng nhập, các repository hiển thị được.
-- Một artifact đã biết có tọa độ hoặc tên chính xác, ví dụ Maven **com.example.platform:billing-client:1.4.0**.
-- Tên pipeline hoặc thời điểm publish nếu cần điều tra.
-- Endpoint Maven/npm/Docker client thực tế đang dùng; đừng suy từ tên menu UI.
+- Nexus UI URL and the running version, if identifiable.
+- Signed-in account name and visible repositories.
+- A known artifact with exact coordinates or name, e.g., Maven **com.example.platform:billing-client:1.4.0**.
+- Pipeline name or publish timestamp if investigating.
+- Actual endpoints used by Maven/npm/Docker clients; do not infer them from UI menu names.
 
-## 4. Browse: đi từ repository tới component và asset
+## 4. Browse: Navigating from Repository to Component and Asset
 
-### 4.1. Browse giải quyết bài toán gì?
+### 4.1. What Problem Does Browse Solve?
 
-**Browse** phù hợp khi bạn biết tên repository hoặc muốn quan sát nội dung đang có trong một kho cụ thể. Chẳng hạn, bạn muốn chứng minh pipeline đã upload thư viện Java vào **maven-releases**.
+**Browse** is suited when you know the repository name or want to inspect what currently lives in a specific repository—for instance, proving a pipeline uploaded a Java library into **maven-releases**.
 
-Quy trình thông thường:
+Typical workflow:
 
-1. Đăng nhập vào giao diện Nexus.
-2. Mở khu vực **Browse** hoặc danh sách repository có chức năng browse.
-3. Chọn repository cần xem, ví dụ **maven-releases**.
-4. Đi theo cấu trúc package hoặc mở component tương ứng.
-5. Xem các asset và metadata liên quan; dùng chức năng tải xuống nếu được cấp quyền.
-6. Đối chiếu phiên bản, đường dẫn, kích thước và định dạng với log CI.
+1. Sign in to the Nexus UI.
+2. Open the **Browse** area or repository list with browse capability.
+3. Select the target repository, e.g., **maven-releases**.
+4. Follow the package structure or open the corresponding component.
+5. View associated assets and metadata; download if authorized.
+6. Cross-check version, path, size, and format against CI logs.
 
-Trong Maven, tên đường dẫn thường phản ánh tọa độ của package:
+In Maven, path names generally reflect package coordinates:
 
 ~~~text
 com.example.platform:billing-client:1.4.0
@@ -123,100 +123,100 @@ com/example/platform/
       billing-client-1.4.0.jar
 ~~~
 
-Một repository Maven có thể còn chứa các checksum, metadata, sources và Javadoc tùy cách producer publish. Giao diện có thể hiển thị dưới dạng cây, danh sách asset hoặc panel chi tiết tùy phiên bản.
+A Maven repository may also contain checksums, metadata, sources, and Javadoc depending on how the producer published. Depending on version, the UI may display a tree, asset list, or detail panel.
 
-### 4.2. Component khác asset như thế nào?
+### 4.2. How Does a Component Differ from an Asset?
 
-Đây là phân biệt quan trọng khi đọc màn hình Browse:
+This is an important distinction when reading the Browse screen:
 
-| Khái niệm | Ý nghĩa | Ví dụ Maven |
+| Concept | Meaning | Maven Example |
 | --- | --- | --- |
-| **Component** | Một đơn vị package/phiên bản mà Nexus quản lý theo định dạng tương ứng | billing-client phiên bản 1.4.0 |
-| **Asset** | Một đối tượng nội dung cụ thể gắn với component hoặc đường dẫn trong repository | billing-client-1.4.0.jar hoặc POM |
-| **Repository** | Không gian lưu và truy xuất component/asset cùng chính sách định dạng | maven-releases |
-| **Blob store** | Nơi lưu byte nội dung được repository tham chiếu | File hoặc object lưu JAR/POM theo cấu hình hệ thống |
+| **Component** | A package/version unit managed by Nexus in its format | `billing-client` version `1.4.0` |
+| **Asset** | A specific content object attached to a component or path in a repository | `billing-client-1.4.0.jar` or POM |
+| **Repository** | Logical space storing and serving components/assets under a format policy | `maven-releases` |
+| **Blob store** | Physical/object location storing byte payloads referenced by repositories | File or object storage holding JAR/POM bytes |
 
-Một component có thể có nhiều asset. Với Maven, chỉ thấy JAR mà thiếu POM hoặc metadata cần thiết có thể làm consumer không resolve được như kỳ vọng. Với Docker, image, manifest, tag và layer có cách tổ chức khác Maven; không áp đặt mẫu thư mục JAR cho Docker.
+One component can have multiple assets. With Maven, seeing only a JAR without its POM or required metadata can prevent consumers from resolving it as expected. With Docker, images, manifests, tags, and layers are organized differently from Maven; do not apply JAR folder assumptions to Docker.
 
-Vì Nexus dùng metadata để mô tả package, cấu trúc hiển thị trong UI cũng không luôn tương đương cây thư mục vật lý trên blob store. **Không chỉnh trực tiếp file blob store** để tạo, đổi tên hoặc xóa artifact.
+Because Nexus uses metadata to describe packages, the tree shown in the UI does not always match a physical directory hierarchy on the blob store. **Never modify blob store files directly** to create, rename, or delete artifacts.
 
-### 4.3. Browse các kho hosted, proxy và group
+### 4.3. Browsing Hosted, Proxy, and Group Repositories
 
-Cùng một chức năng Browse có ý nghĩa khác nhau tùy repository:
+The same Browse feature means different things depending on repository type:
 
-- **Hosted:** xem những artifact đã được publish hoặc upload vào kho của tổ chức.
-- **Proxy:** xem các thành phần đã được Nexus tải/cache từ upstream, tùy cách hiển thị và quyền. Một gói tồn tại trên Maven Central hoặc npm registry không nhất thiết đã nằm trong proxy cache.
-- **Group:** điểm nhìn kết hợp các repository thành viên, thuận tiện cho client đọc. Thành phần hiển thị qua group và cách Browse có thể phụ thuộc chức năng/phiên bản; không suy ra group có bản sao vật lý độc lập của mọi asset.
+- **Hosted:** shows artifacts published or uploaded into the organization's repository.
+- **Proxy:** shows components that Nexus has already fetched/cached from upstream, depending on display mode and permissions. A package existing on Maven Central or the npm registry is not necessarily in the proxy cache yet.
+- **Group:** a combined view over member repositories, convenient for client reads. What appears via a group and how Browse behaves depend on version/features; do not assume a group holds an independent physical copy of every asset.
 
-Ví dụ: Maven Central có package **org.apache.commons:commons-lang3:3.14.0**, nhưng một proxy Nexus mới chưa từng được truy vấn có thể chưa có asset tương ứng trong cache. Client Maven tải qua **maven-public** lần đầu, Nexus proxy chuyển tiếp upstream và cache theo chính sách. Sau đó Browse proxy có thể cho thấy nội dung đã cache.
+Example: Maven Central hosts **org.apache.commons:commons-lang3:3.14.0**, yet a brand-new Nexus proxy that has never been queried will not yet have that asset in cache. When a Maven client resolves through **maven-public** for the first time, the Nexus proxy forwards upstream and caches per policy. Afterward, browsing the proxy shows the cached content.
 
-### 4.4. Thông tin nên ghi khi mở chi tiết artifact
+### 4.4. Details to Record When Inspecting an Artifact
 
-Đối với một bản release cần kiểm tra, thu thập những thông tin có sẵn:
+For a release under verification, collect the available fields:
 
-| Thuộc tính | Câu hỏi vận hành |
+| Attribute | Operational Question |
 | --- | --- |
-| Repository và format | Đúng kho Maven/npm/Docker dự kiến chưa? |
-| Component name/group/version | Có đúng tọa độ client khai báo không? |
-| Assets | Có POM/JAR, tarball hoặc manifest/layer cần thiết không? |
-| Asset path | Đường dẫn chính xác client sẽ tải là gì? |
-| Size / timestamps | Nội dung có độ lớn và thời gian phù hợp lần publish không? |
-| Checksum / digest | Có thể đối chiếu tính toàn vẹn theo cơ chế định dạng không? |
-| Download link | Endpoint có nằm dưới hostname, scheme và kho đúng không? |
+| Repository and format | Is it in the expected Maven/npm/Docker repo? |
+| Component name/group/version | Does it match the exact coordinates declared by the client? |
+| Assets | Are the required POM/JAR, tarball, or manifest/layers present? |
+| Asset path | What exact path will the client download? |
+| Size / timestamps | Do size and timestamp match the publish run? |
+| Checksum / digest | Can integrity be verified per format mechanism? |
+| Download link | Is the endpoint under the right hostname, scheme, and repository? |
 
-Không phải mọi trường đều xuất hiện trong UI ở mọi định dạng hoặc phiên bản. Khi cần bằng chứng xác thực cuối cùng, hãy kiểm tra trực tiếp với Maven/npm/Docker client và log pipeline.
+Not every field appears in the UI for every format or version. When definitive verification is needed, test directly with Maven/npm/Docker clients and pipeline logs.
 
-## 5. Search: tra cứu khi chưa biết vị trí artifact
+## 5. Search: Looking Up Artifacts When Location Is Unknown
 
-### 5.1. Khi nào dùng Search?
+### 5.1. When to Use Search?
 
-**Search** phù hợp nếu bạn biết tên, phiên bản hoặc một phần metadata nhưng không biết repository nào chứa package. Ví dụ, nhóm ứng dụng gửi thông tin:
+**Search** helps when you know a name, version, or piece of metadata but do not know which repository holds the package. For example, an application team reports:
 
 ~~~text
-Không resolve được:
+Cannot resolve:
 com.example.platform:billing-client:1.4.0
 ~~~
 
-Bạn có thể tìm theo **name = billing-client**, **group = com.example.platform**, **version = 1.4.0**, rồi giới hạn format hoặc repository nếu giao diện cung cấp bộ lọc tương ứng.
+You can search by **name = billing-client**, **group = com.example.platform**, **version = 1.4.0**, and narrow by format or repository if the UI provides those filters.
 
-Quy trình chung:
+General workflow:
 
-1. Mở **Search** từ khu vực điều hướng phù hợp.
-2. Chọn định dạng hoặc hình thức tìm kiếm nếu phiên bản UI yêu cầu.
-3. Nhập tên package hoặc các thuộc tính đã biết.
-4. Thêm bộ lọc **repository**, **group**, **version**, **format** nếu có.
-5. Mở kết quả phù hợp để kiểm tra component và asset.
-6. So sánh với endpoint và tọa độ client thực tế sử dụng.
+1. Open **Search** from the navigation area.
+2. Select the format or search mode if required by your UI version.
+3. Enter the package name or known attributes.
+4. Add **repository**, **group**, **version**, or **format** filters if available.
+5. Open the matching result to inspect the component and assets.
+6. Compare against the endpoint and coordinates the client actually uses.
 
-Bộ lọc mang tính định dạng: **groupId/artifactId** là khái niệm Maven; **scope/name** là khái niệm npm; **repository/image/tag** phục vụ cách nhận diện Docker. Tên trường trên màn hình Search có thể khác nhau. Nếu không có bộ lọc cần dùng, thử tìm đơn giản theo tên và mở chi tiết kết quả.
+Filters are format-specific: **groupId/artifactId** are Maven concepts; **scope/name** are npm concepts; **repository/image/tag** identify Docker images. Field names on the Search screen vary. If a specific filter is unavailable, run a simple search by name and open the result details.
 
-### 5.2. Browse và Search: lựa chọn đúng
+### 5.2. Browse vs. Search: Choosing the Right Tool
 
-| Tình huống | Khu vực ưu tiên | Vì sao? |
+| Situation | Preferred Area | Why? |
 | --- | --- | --- |
-| Biết chắc artifact ở maven-releases | Browse | Đi thẳng vào đúng repository và asset |
-| Chỉ biết tên billing-client | Search | Tìm trong tập repository/tập chỉ mục có quyền truy cập |
-| Muốn so sánh các phiên bản của một package | Search, rồi Browse chi tiết | Lọc tên trước, đối chiếu từng phiên bản |
-| Kiểm tra proxy đã cache một bản cụ thể chưa | Browse proxy và kiểm tra client | Search có thể không phản ánh ngay trạng thái upstream/cache |
-| Cần biết vì sao repo là hosted hay group | Administration | Đây là cấu hình, không phải thuộc tính tìm kiếm thuần túy |
-| Muốn thay cleanup policy | Administration | Là thay đổi cấu hình quản trị, không thực hiện qua Search |
+| Definitely know the artifact is in `maven-releases` | Browse | Goes straight to the right repository and asset |
+| Only know the name `billing-client` | Search | Searches across accessible repositories/indexes |
+| Want to compare versions of one package | Search, then Browse details | Filter by name first, compare each version |
+| Check if a proxy has cached a specific version | Browse proxy and test with client | Search may not immediately reflect upstream/cache state |
+| Need to know why a repo is hosted or group | Administration | Configuration property, not a pure search attribute |
+| Want to change a cleanup policy | Administration | Admin configuration change, not done through Search |
 
-**Ví dụ đối chiếu:** Search cho thấy **billing-client:1.4.0** ở **maven-releases**, nhưng consumer Maven báo 404. Lúc này Search đã trả lời được câu hỏi package có hiện trong chỉ mục; bạn vẫn phải kiểm tra consumer dùng URL **maven-public** nào, group có chứa **maven-releases** hay không, quyền đọc, sai tọa độ hoặc cache Maven cục bộ.
+**Cross-check example:** Search shows **billing-client:1.4.0** in **maven-releases**, yet a Maven consumer gets 404. Here Search confirmed the package is indexed; you still need to check which **maven-public** URL the consumer uses, whether the group includes **maven-releases**, read permissions, coordinate typos, or local Maven cache.
 
-### 5.3. Tìm kiếm không phải phép kiểm chứng cuối cùng
+### 5.3. Search Is Not the Final Proof
 
-Có bốn điểm cần cẩn trọng:
+Keep four caveats in mind:
 
-1. **Quyền:** người dùng chỉ thấy nội dung mà vai trò của họ cho phép; cùng từ khóa có thể cho kết quả khác nhau giữa hai tài khoản.
-2. **Tình trạng chỉ mục:** dữ liệu mới publish, thay đổi index hoặc tác vụ bảo trì có thể làm kết quả Search chưa phản ánh ngay những gì client tải được.
-3. **Phạm vi repository:** bộ lọc quá hẹp hoặc chọn nhầm hosted/proxy/group có thể che mất kết quả.
-4. **Tọa độ và định dạng:** tên gần giống chưa chắc là artifact đúng phiên bản, classifier, scope hoặc image digest mong muốn.
+1. **Permissions:** users only see content their roles permit; the same query can return different results for two accounts.
+2. **Index state:** newly published data, index updates, or maintenance tasks can delay Search visibility relative to what clients can download.
+3. **Repository scope:** overly narrow filters or selecting the wrong hosted/proxy/group repo can hide matches.
+4. **Coordinates and format:** similar names do not guarantee the desired version, classifier, scope, or image digest.
 
-Khi Search không thấy gói, đừng xóa hoặc tái publish ngay. Kiểm tra trạng thái CI, URL publish, repository đích, Browse, quyền và phép thử tải cụ thể trước khi kết luận artifact bị thiếu.
+When Search does not find a package, do not delete or republish right away. Check CI status, publish URL, target repository, Browse, permissions, and an explicit download test before concluding the artifact is missing.
 
-### 5.4. Ví dụ tra cứu qua REST API
+### 5.4. Example Lookup via REST API
 
-Ngoài UI, Nexus Repository 3 thường cung cấp REST API để tìm component và asset. Một ví dụ truy vấn minh họa:
+Beyond the UI, Nexus Repository 3 usually exposes a REST API to search components and assets. Illustrative query example:
 
 ~~~http
 GET /service/rest/v1/search?repository=maven-releases&group=com.example.platform&name=billing-client&version=1.4.0
@@ -224,93 +224,93 @@ Host: nexus.example.internal
 Accept: application/json
 ~~~
 
-API thực tế, tham số định dạng và yêu cầu xác thực cần đối chiếu với **API documentation** của bản Nexus đang chạy. Không coi giao diện Search và REST API có cùng tất cả bộ lọc hoặc cùng cách cập nhật chỉ mục.
+Actual API paths, format parameters, and authentication requirements must be checked against the **API documentation** of your running Nexus version. Do not assume the Search UI and REST API share identical filters or index update behavior.
 
-Phản hồi tìm kiếm có thể chứa danh sách item/asset và token phân trang. Khi viết automation, cần xử lý phân trang nếu có, giới hạn quyền của tài khoản dịch vụ và không ghi token đăng nhập vào log. Nếu muốn chỉ tải artifact, hãy dùng endpoint repository của Maven/npm/Docker thay vì tải tùy tiện qua API quản trị.
+Search responses may return item/asset arrays and a continuation token for pagination. When automating, handle pagination if present, restrict service account permissions, and never log authentication tokens. To download artifacts, use the Maven/npm/Docker repository endpoints rather than ad-hoc downloads through management APIs.
 
-## 6. Administration: bảng điều khiển cấu hình dịch vụ
+## 6. Administration: Service Configuration Console
 
-### 6.1. Mục đích và ranh giới
+### 6.1. Purpose and Boundaries
 
-**Administration** là nơi người có quyền quản trị xem và thay đổi cấu hình Nexus, chẳng hạn tạo repository, sửa policy, cấp quyền, lên lịch tác vụ hoặc kiểm tra blob store. Những thay đổi ở đây có thể ảnh hưởng đến tất cả pipeline và môi trường triển khai.
+**Administration** is where authorized administrators view and modify Nexus configuration—such as creating repositories, editing policies, granting permissions, scheduling tasks, or inspecting blob stores. Changes here can affect every pipeline and deployment environment.
 
-Trong lượt làm quen đầu tiên, hãy ưu tiên các thao tác **đọc và ghi chú**:
+During an initial walkthrough, prioritize **read-only inspection and note-taking**:
 
-- Xem danh sách repository, loại/định dạng và endpoint.
-- Kiểm tra repository nào trỏ tới blob store nào.
-- Quan sát nhóm người dùng và role, không cần mở secrets.
-- Xem các scheduled task và thời gian chạy gần nhất.
-- Xem cleanup policy nào được áp dụng cho repository nào.
-- Xác định vị trí cấu hình mạng, logging và thông tin hệ thống khi có quyền.
+- Review the repository list, types/formats, and endpoints.
+- Check which repository points to which blob store.
+- Observe user groups and roles without opening secrets.
+- Check scheduled tasks and their latest run times.
+- Check which cleanup policies apply to which repositories.
+- Locate network settings, logging, and system information when authorized.
 
-Các nhóm chức năng có thể hiển thị khác nhau theo phiên bản và license; người dùng thiếu privilege có thể không thấy toàn bộ.
+Feature groups may appear differently by version and license; users lacking privileges may not see everything.
 
-### 6.2. Repository configuration
+### 6.2. Repository Configuration
 
-Một đường điều hướng điển hình là vào Administration, chọn nhóm chức năng **Repository**, rồi mở danh sách **Repositories**. Tại đây, mỗi repository thường có thông tin:
+A typical navigation path is Administration, selecting the **Repository** section, and opening **Repositories**. Each repository usually lists:
 
-| Trường | Ý nghĩa với người vận hành |
+| Field | Operational Meaning |
 | --- | --- |
-| Name | Định danh repository xuất hiện trong URL |
-| Format | maven2, npm, docker... |
-| Type | hosted, proxy hoặc group |
-| Blob store | Vị trí logic lưu nội dung |
-| Online | Repository có ở trạng thái hoạt động theo cấu hình hay không |
-| Version/deployment policy | Ví dụ hosted Maven chấp nhận Release hay Snapshot và có cho redeploy không |
-| Remote storage URL | Với proxy: upstream mà Nexus lấy package |
-| Members / order | Với group: danh sách và thứ tự các repository thành viên |
-| Cleanup policy | Quy tắc dọn nội dung nếu đã gán |
-| Docker connector | Nếu là Docker: HTTP/HTTPS listener riêng theo cấu hình |
+| Name | Repository identifier appearing in URLs |
+| Format | maven2, npm, docker, etc. |
+| Type | hosted, proxy, or group |
+| Blob store | Logical location storing content |
+| Online | Whether the repository is active per configuration |
+| Version/deployment policy | E.g., whether Maven hosted accepts Release or Snapshot and allows redeploy |
+| Remote storage URL | For proxy: upstream source Nexus fetches from |
+| Members / order | For group: list and lookup order of member repositories |
+| Cleanup policy | Content retention/cleanup rules if assigned |
+| Docker connector | For Docker: dedicated HTTP/HTTPS listener if configured |
 
-Tùy format/type mà một số trường không áp dụng. Ví dụ **remote storage URL** không có ý nghĩa như nhau cho hosted và proxy; group chú trọng tập member, còn Maven hosted có version/deployment policy.
+Depending on format/type, some fields do not apply. For instance, **remote storage URL** does not apply to hosted repos the way it does to proxies; groups focus on member lists, while Maven hosted focuses on version/deployment policies.
 
-**Tình huống thường gặp:** một nhóm khai báo Maven mirror tới **maven-public** nhưng không tải được thư viện nội bộ dù thư viện có trong **maven-releases**. Cần kiểm tra **maven-public** có chứa **maven-releases** không, và tài khoản đọc có quyền cần thiết không. Cách sửa phụ thuộc kết quả kiểm tra; không nên sao chép JAR trực tiếp vào blob store.
+**Common scenario:** a team configures a Maven mirror to **maven-public** but cannot download an internal library even though it exists in **maven-releases**. Check whether **maven-public** includes **maven-releases** and whether the read account has required permissions. The fix depends on what you find; never copy JARs directly into a blob store.
 
-### 6.3. Blob stores: nơi lưu nội dung artifact
+### 6.3. Blob Stores: Where Artifact Content Lives
 
-Từ Administration, mục **Blob Stores** (thường trong nhóm Repository) cho phép xem các blob store đã cấu hình và dữ liệu/dung lượng mà giao diện công bố. Với một repository hosted, payload thực như JAR, tarball hoặc Docker layer được lưu theo cơ chế blob store.
+In Administration, **Blob Stores** (usually under Repository) displays configured blob stores and the metrics/usage reported by the UI. For a hosted repository, actual payloads like JARs, tarballs, or Docker layers are persisted according to the blob store mechanism.
 
-Một số nguyên tắc:
+Key principles:
 
-- Repository là lớp **logic và giao thức**; blob store là lớp **lưu nội dung**.
-- Hai repository có thể dùng cùng blob store nếu thiết kế cho phép, nhưng không được suy ra mỗi repository có một thư mục vật lý độc lập.
-- Việc xóa component khỏi repository và thu hồi dung lượng lưu trữ có thể qua các bước/tác vụ khác nhau.
-- Sao lưu và khôi phục Nexus phải tính tới tính nhất quán giữa blob store và metadata/database theo tài liệu của phiên bản triển khai.
+- Repository is the **logical and protocol** layer; blob store is the **content storage** layer.
+- Two repositories can share one blob store if the design allows, so never assume each repository maps to an isolated physical folder.
+- Deleting a component from a repository and reclaiming storage space may occur in separate steps/tasks.
+- Backing up and restoring Nexus must preserve consistency between blob stores and metadata/database per your version's documentation.
 
-Trong lượt làm quen UI, chỉ cần ghi lại kho nào dùng blob store nào và dấu hiệu tăng dung lượng. Không xóa file blob hoặc đổi vị trí lưu để “giải phóng nhanh” khi chưa có quy trình hỗ trợ.
+During the initial UI walkthrough, simply note which repository uses which blob store and monitor capacity trends. Never delete blob files or relocate storage manually for a "quick cleanup" without a supported procedure.
 
-### 6.4. Security: users, roles, privileges
+### 6.4. Security: Users, Roles, Privileges
 
-Khu vực **Security** trong Administration giúp người vận hành hiểu ai được làm gì. Nexus thường tổ chức quyền theo **privilege** và gộp vào **role**, sau đó cấp cho **user** hoặc danh tính tích hợp được hỗ trợ.
+The **Security** area in Administration helps operators understand who can do what. Nexus typically organizes permissions as **privileges** grouped into **roles**, which are then assigned to **users** or supported external identities.
 
-| Vai trò minh họa | Quyền cần thiết | Hành động không nên có |
+| Illustrative Role | Required Permissions | Actions It Should Not Have |
 | --- | --- | --- |
-| Maven consumer | Đọc/browse kho Maven được cấp | Tạo/xóa artifact |
-| CI publisher | Đọc dependency; publish vào hosted được giao | Ghi vào hosted của nhóm khác, thay cấu hình toàn hệ thống |
-| Release maintainer | Thao tác phát hành được ủy quyền | Quyền admin không cần thiết |
-| Nexus administrator | Cấu hình repository, bảo mật, bảo trì và backup | Dùng tài khoản admin làm credential cho build thông thường |
+| Maven consumer | Read/browse approved Maven repos | Create/delete artifacts |
+| CI publisher | Read dependencies; publish to assigned hosted repo | Write to other teams' hosted repos, change global settings |
+| Release maintainer | Authorized release operations | Unnecessary system admin privileges |
+| Nexus administrator | Repository config, security, maintenance, backups | Using `admin` as a routine build credential |
 
-Nexus có thể tích hợp hệ thống định danh theo cơ chế, phiên bản và cấu hình tổ chức hỗ trợ. Không giả định mọi tính năng SSO/LDAP đều có sẵn trong mọi môi trường.
+Nexus can integrate external identity providers depending on supported mechanisms, versions, and organizational configuration. Do not assume all SSO/LDAP features exist in every environment.
 
-Một thử nghiệm quyền có ý nghĩa là đăng nhập bằng hai tài khoản **consumer** và **publisher** trong môi trường thử nghiệm: consumer thấy/tải được gói đã cho phép, nhưng không thể publish hoặc thay chính sách repository. Không kết luận chỉ bằng việc nút “Upload” có hiển thị hay không; xác minh qua phép thử client thực tế và các log liên quan.
+A meaningful permission test is signing in with both **consumer** and **publisher** accounts in a test environment: the consumer sees/downloads allowed packages but cannot publish or alter repository policies. Do not draw conclusions solely from whether an "Upload" button appears; verify with real client tests and relevant logs.
 
-### 6.5. System, tasks, cleanup và tình trạng vận hành
+### 6.5. System, Tasks, Cleanup, and Operational Health
 
-Administration còn thường cung cấp khu vực **System**, **Tasks** và các cấu hình bảo trì. Tùy phiên bản, cleanup policy có thể đặt trong nhóm repository hoặc nơi cấu hình liên quan.
+Administration also typically provides **System**, **Tasks**, and maintenance settings. Depending on version, cleanup policies may sit under the repository group or related configuration areas.
 
-Các mục đáng kiểm tra khi tiếp nhận dịch vụ:
+Items worth checking during service handover:
 
-- Có những scheduled task nào, nhiệm vụ của từng task, lần chạy gần nhất và kết quả?
-- Repository nào được áp dụng **cleanup policy**, đặc biệt là snapshots, cache hoặc image cũ?
-- Có chính sách giữ release phục vụ rollback hay không?
-- Có thông tin phiên bản, log, cảnh báo dung lượng hoặc hệ thống giám sát ngoài UI không?
-- Ai sở hữu lịch bảo trì, backup và quy trình restore test?
+- Which scheduled tasks exist, what each task does, when it last ran, and its outcome?
+- Which repositories have **cleanup policies**, especially snapshots, caches, or old images?
+- Is there a retention policy protecting releases needed for rollback?
+- Where are version details, logs, capacity alerts, or external monitoring dashboards?
+- Who owns maintenance windows, backups, and restore test procedures?
 
-**Cảnh báo thực tế:** chính sách xóa/gỡ một package có thể làm hỏng build hoặc rollback của nhóm khác. Không chạy cleanup thủ công chỉ vì Browse thấy nhiều phiên bản; cần đánh giá consumer, chính sách retention và kế hoạch khôi phục trước.
+**Practical warning:** deleting/removing a package can break builds or rollbacks for other teams. Never run cleanup manually just because Browse shows many versions; evaluate consumers, retention policies, and recovery plans first.
 
-## 7. Bài thực hành có hướng dẫn: lần theo một Maven release
+## 7. Guided Walkthrough: Tracing a Maven Release
 
-**Bối cảnh:** một pipeline đã publish package có tọa độ:
+**Context:** a pipeline published a package with coordinates:
 
 ~~~text
 groupId    = com.example.platform
@@ -319,35 +319,35 @@ version    = 1.4.0
 target     = maven-releases
 ~~~
 
-Một nhóm khác cần biết package có tồn tại và có thể tải được qua **maven-public** hay không.
+Another team needs to know whether the package exists and can be downloaded via **maven-public**.
 
-### Bước A — Dùng Browse
+### Step A — Use Browse
 
-1. Vào Browse và chọn **maven-releases**.
-2. Tìm nhóm **com/example/platform/billing-client/1.4.0** hoặc component tương ứng.
-3. Ghi lại tên version, đường dẫn asset và sự hiện diện của POM/JAR.
-4. Nếu UI cung cấp checksum, đối chiếu với kết quả publish được lưu bởi CI.
-5. Ghi lại repo thực sự chứa artifact, không nhầm với group chỉ phục vụ điểm đọc.
+1. Open Browse and select **maven-releases**.
+2. Locate **com/example/platform/billing-client/1.4.0** or the matching component.
+3. Record the version, asset paths, and presence of POM/JAR.
+4. If the UI displays checksums, compare them against the publish output recorded by CI.
+5. Note the repository actually holding the artifact—do not confuse it with the group read endpoint.
 
-### Bước B — Dùng Search
+### Step B — Use Search
 
-1. Tìm **billing-client**, sau đó giới hạn **version = 1.4.0**.
-2. Nếu hỗ trợ, lọc **repository = maven-releases** và **group = com.example.platform**.
-3. Mở kết quả đúng, so khớp component và asset đã ghi từ Browse.
-4. Nếu Search không thấy nhưng Browse có, ghi nhận sự chênh lệch để điều tra chỉ mục/bộ lọc/quyền thay vì publish lại ngay.
+1. Search for **billing-client**, then narrow by **version = 1.4.0**.
+2. If supported, filter **repository = maven-releases** and **group = com.example.platform**.
+3. Open the matching result and match the component and assets recorded in Browse.
+4. If Search shows nothing while Browse shows it, log the discrepancy to investigate index/filter/permissions instead of republishing immediately.
 
-### Bước C — Xác minh cấu hình trong Administration
+### Step C — Verify Configuration in Administration
 
-Dùng tài khoản được phép **xem** thông tin cấu hình:
+Using an account authorized to **view** configuration:
 
-1. Kiểm tra **maven-releases** là hosted, format **maven2**, version policy phù hợp release.
-2. Kiểm tra **maven-public** là group maven2 và chứa **maven-releases**.
-3. Xác nhận tài khoản consumer được quyền tải qua group theo cơ chế của bản triển khai.
-4. Ghi lại URL công khai của group, tránh dùng URL giao diện hoặc trang REST API.
+1. Check that **maven-releases** is hosted, format **maven2**, with a release-appropriate version policy.
+2. Check that **maven-public** is a `maven2` group and contains **maven-releases**.
+3. Confirm the consumer account has permission to download via the group according to the deployment's security model.
+4. Record the group's published repository URL, avoiding UI or REST API URLs.
 
-### Bước D — Thử bằng Maven client
+### Step D — Test with a Maven Client
 
-Cấu hình mirror Maven trỏ tới group:
+Configure a Maven mirror pointing to the group:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -361,7 +361,7 @@ Cấu hình mirror Maven trỏ tới group:
 </settings>
 ~~~
 
-Trong một project consumer, khai báo dependency:
+In a consumer project, declare the dependency:
 
 ~~~xml
 <dependency>
@@ -371,146 +371,146 @@ Trong một project consumer, khai báo dependency:
 </dependency>
 ~~~
 
-Dùng Maven từ môi trường có mạng và quyền phù hợp để thực hiện build hoặc resolve dependency. Nếu repository không cho phép anonymous read, bổ sung thông tin server có ID khớp với mirror vào settings theo cơ chế secrets của môi trường; không đưa mật khẩu thật vào Git hoặc log.
+Run Maven from an environment with appropriate network access and permissions to build or resolve the dependency. If the repository disables anonymous read, add a `<server>` entry matching the mirror ID in settings using your environment's secret mechanism; never commit real passwords to Git or print them in logs.
 
-**Kết quả đạt:** Browse và Search xác định đúng artifact, Administration cho thấy group đọc chứa hosted phù hợp, và Maven consumer tải thành công theo tọa độ đã công bố. Nếu bước nào thất bại, giữ lại HTTP status, endpoint, tài khoản kiểm thử và log liên quan để điều tra.
+**Completion Outcome:** Browse and Search locate the right artifact, Administration confirms the read group includes the target hosted repo, and the Maven consumer downloads successfully using the published coordinates. If any step fails, capture the HTTP status, endpoint, test account, and relevant logs for investigation.
 
-## 8. Tìm npm package và Docker image từ giao diện
+## 8. Finding npm Packages and Docker Images from the UI
 
-Không áp dụng nguyên xi đường dẫn thư mục Maven cho các định dạng khác.
+Do not apply Maven directory layouts verbatim to other formats.
 
-### 8.1. npm: tên, scope, version và registry
+### 8.1. npm: Name, Scope, Version, and Registry
 
-Giả sử tổ chức phát hành:
+Suppose the organization publishes:
 
 ~~~text
 @company/ui-kit@2.3.1
 ~~~
 
-Thử trong Search bằng tên package hoặc scope nếu bộ lọc hỗ trợ, rồi mở component trong **npm-hosted**. Browse cho thấy các asset và metadata mà Nexus lưu cho package đó. Kiểm tra version **2.3.1** và repository **npm-hosted**.
+Try searching by package name or scope if filters support it, then open the component in **npm-hosted**. Browse displays the assets and metadata Nexus stores for that package. Verify version **2.3.1** and repository **npm-hosted**.
 
-Consumer npm thường cấu hình registry group:
+npm consumers typically configure the group registry:
 
 ~~~ini
 registry=https://nexus.example.internal/repository/npm-group/
 ~~~
 
-Producer publish vào hosted:
+Producers publish to hosted:
 
 ~~~bash
 npm publish --registry=https://nexus.example.internal/repository/npm-hosted/
 ~~~
 
-Lệnh publish cần danh tính và quyền phù hợp; đây là ví dụ minh họa endpoint, không phải yêu cầu phát hành package trên môi trường đang vận hành. Nếu UI thấy package nhưng `npm install` lỗi, phải so sánh registry URL, scope mapping, token, group members và phiên bản package chính xác.
+Publishing requires an appropriate identity and permissions; this is an endpoint illustration, not a directive to publish in a live environment. If the UI shows the package yet `npm install` fails, compare the registry URL, scope mapping, token, group members, and exact package version.
 
-### 8.2. Docker: repository, image, tag và digest
+### 8.2. Docker: Repository, Image, Tag, and Digest
 
-Giả sử pipeline đã push image:
+Suppose a pipeline pushed the image:
 
 ~~~text
 registry-push.example.internal/team/billing-api:1.2.3
 ~~~
 
-Trong Nexus, Docker **hosted** lưu image đã push; Docker **group** thường là điểm pull. Browse hoặc Search có thể hiển thị component/asset theo định dạng Docker và metadata phù hợp; cách biểu diễn manifest, layer và tag khác với Maven JAR.
+In Nexus, Docker **hosted** stores pushed images; Docker **group** typically serves pulls. Browse or Search can show Docker-format components/assets and relevant metadata; manifests, layers, and tags are represented differently from Maven JARs.
 
-Để kiểm chứng bằng Docker client, dùng đúng registry endpoint được cấu hình:
+To verify with a Docker client, use the configured registry endpoint:
 
 ~~~bash
 docker login registry-read.example.internal
 docker pull registry-read.example.internal/team/billing-api:1.2.3
 ~~~
 
-Docker Registry API sử dụng đường dẫn **/v2/** qua connector hoặc reverse proxy tương thích. Không dùng URL dạng **/repository/docker-hosted/** làm tên registry trong lệnh Docker theo cách Maven sử dụng. Cổng HTTP/HTTPS Docker connector, tên miền và chứng chỉ TLS phải được cấu hình theo kiến trúc thực tế.
+The Docker Registry API uses **/v2/** paths via a dedicated connector or compatible reverse proxy. Do not use a **/repository/docker-hosted/** URL as the registry name in Docker commands the way Maven does. Docker HTTP/HTTPS connector ports, domains, and TLS certificates must be configured per the actual architecture.
 
-Tag có thể thay đổi tùy chính sách; **digest** hỗ trợ xác định chính xác nội dung image. Nếu đang điều tra nhầm version, đối chiếu digest đã triển khai với thông tin CI và registry, không chỉ xem tên tag trong UI.
+Tags can be overwritten depending on policy; **digests** uniquely identify exact image content. If troubleshooting a suspected wrong version, compare the deployed digest against CI and registry records rather than looking only at tag names in the UI.
 
-## 9. Phân biệt sự cố “không thấy artifact” theo từng lớp
+## 9. Layer-by-Layer Triage for "Artifact Not Found"
 
-Một lỗi phổ biến là gộp mọi trường hợp thành “Nexus bị thiếu gói”. Hãy phân loại:
+A common mistake is lumping every failure into "Nexus is missing the package." Classify it instead:
 
-| Hiện tượng | Nơi bắt đầu kiểm tra | Câu hỏi kế tiếp |
+| Symptom | Where to Start Checking | Next Question |
 | --- | --- | --- |
-| Không vào được UI | Mạng, DNS, TLS, reverse proxy | Hostname/port public đã đúng? |
-| Vào UI được nhưng không thấy Browse/Search | Tài khoản, quyền, phiên bản UI | Người dùng có privilege cần thiết? |
-| Browse không thấy repository | Quyền hoặc danh sách kho | Tên repo có thực, có online và user có quyền? |
-| Search trống nhưng Browse có artifact | Bộ lọc, index, quyền, định dạng | Có lọc nhầm group/version hoặc dữ liệu Search chưa cập nhật? |
-| Search thấy nhưng Maven resolve 404 | Endpoint group, members, tọa độ | Consumer dùng đúng URL và version chưa? |
-| Proxy không thấy gói mới trên upstream | Cache, upstream, mạng hoặc chính sách proxy | Client đã yêu cầu đúng gói? Proxy có thể kết nối upstream? |
-| npm install được nhưng publish 403 | Hosted endpoint, token và quyền | Có đang cố publish qua group không? |
-| Docker UI thấy image nhưng pull 404 | Registry hostname, group member, tag/digest | Client có tới đúng Docker endpoint /v2/ không? |
-| CI báo 401 | Credentials hoặc token | Bí mật có hết hạn, sai ID/mapping không? |
-| CI báo 403 | Privilege trên repository | Tài khoản publisher có quyền ghi hosted đích không? |
-| Release upload báo 400/409 | Version/deployment policy hoặc xung đột | Có đang ghi đè bản release bất biến? |
+| Cannot open the UI | Network, DNS, TLS, reverse proxy | Are the public hostname/port right? |
+| UI loads, but Browse/Search missing | Account, permissions, UI version | Does the user hold the required privileges? |
+| Browse does not show the repository | Permissions or repo list | Does the repo exist, is it online, and does the user have access? |
+| Search is empty, but Browse shows artifact | Filters, index, permissions, format | Wrong group/version filter, or Search index lagging? |
+| Search finds it, but Maven resolve returns 404 | Group endpoint, members, coordinates | Is the consumer using the right URL and version? |
+| Proxy misses a new upstream package | Cache, upstream, network, or proxy policy | Did the client request the exact package? Can proxy reach upstream? |
+| `npm install` works, `publish` returns 403 | Hosted endpoint, token, permissions | Is it trying to publish to the group instead of hosted? |
+| Docker UI shows image, but pull returns 404 | Registry hostname, group member, tag/digest | Is the client hitting the right Docker `/v2/` endpoint? |
+| CI reports 401 | Credentials or token | Is the secret expired, wrong ID, or mis-mapped? |
+| CI reports 403 | Repository privileges | Does the publisher account have write access on target hosted? |
+| Release upload returns 400/409 | Version/deployment policy or conflict | Is it trying to overwrite an immutable release? |
 
-**Phép kiểm chứng quan trọng:** một gói **hiển thị trong UI** chưa bảo đảm mọi client đều tải được, bởi client còn phụ thuộc URL, quyền, metadata, group, network và giao thức. Ngược lại, Search không hiển thị chưa đủ chứng minh artifact đã mất khỏi hệ thống.
+**Key verification rule:** seeing a package **in the UI** does not guarantee every client can download it, because clients also depend on URLs, permissions, metadata, groups, networking, and protocols. Conversely, an empty Search result does not prove the artifact is gone.
 
-Khi đối chiếu log, ghi thời điểm, repository, group/name/version hoặc image:tag, loại request, trạng thái HTTP và pipeline run. Không chia sẻ header **Authorization**, token hay mật khẩu cùng log.
+When correlating logs, capture timestamp, repository, group/name/version or image:tag, request type, HTTP status, and pipeline run. Never share **Authorization** headers, tokens, or passwords alongside logs.
 
-## 10. Các thao tác quản trị cần thận trọng trong buổi làm quen
+## 10. Admin Actions Requiring Caution During Orientation
 
-Trong một buổi tham quan, thao tác quan sát giúp hiểu dịch vụ mà không ảnh hưởng dữ liệu. Một số nút trong Administration có tác dụng trực tiếp tới hệ thống:
+During an orientation tour, read-only observation builds understanding without risking data. Some controls in Administration directly impact the system:
 
-| Thao tác | Tác động tiềm năng | Cách tiếp cận khi học |
+| Action | Potential Impact | Learning Approach |
 | --- | --- | --- |
-| Tạo/sửa repository | Thay URL, group members, upstream hoặc publish policy | Ghi cấu hình đề xuất; thử trên môi trường lab |
-| Thay role/privilege | Người dùng hoặc CI mất hay có thêm quyền | Đánh giá theo nguyên tắc ít quyền nhất |
-| Xóa component/asset | Consumer hoặc deployment không còn tải được bản cũ | Xác minh retention và quyền sở hữu |
-| Bật cleanup policy / chạy task | Xóa nhiều artifact hoặc làm tăng tải hệ thống | Rà soát tiêu chí và lịch chạy, thử có kiểm soát |
-| Đổi blob store | Ảnh hưởng nơi lưu dữ liệu và backup/restore | Theo quy trình thay đổi hạ tầng phù hợp |
-| Thay proxy upstream | Kết quả resolve và cache có thể thay đổi | Kiểm tra upstream, chứng chỉ và tác động tới CI |
-| Đổi Docker connector | Client push/pull có thể mất kết nối | Ghi lại port, hostname, TLS, proxy và firewall |
-| Thay anonymous access | Thay khả năng tải của mọi client chưa đăng nhập | Xác định consumer, secrets và thử quyền |
+| Create/edit repository | Alters URLs, group members, upstream, or publish policy | Document proposed config; test in a lab |
+| Change role/privilege | Grants or revokes user/CI access | Evaluate under least-privilege principles |
+| Delete component/asset | Consumers or deployments lose old versions | Verify retention and ownership |
+| Enable cleanup policy / run task | Deletes many artifacts or increases load | Review criteria and schedule, test carefully |
+| Change blob store | Affects storage paths and backup/restore | Follow proper infrastructure change control |
+| Change proxy upstream | Alters resolution results and caching | Check upstream, certificates, and CI impact |
+| Change Docker connector | Push/pull clients can lose connectivity | Document port, hostname, TLS, proxy, and firewall |
+| Change anonymous access | Changes access for all unauthenticated clients | Identify consumers, secrets, and test permissions |
 
-Đặc biệt, **xóa component** và **xóa/cleanup blob** không phải giải pháp mặc định cho lỗi Search hoặc lỗi 404; quyết định xóa cần bằng chứng về nơi package đang được sử dụng.
+In particular, **deleting components** and **deleting/compacting blobs** are not default fixes for Search glitches or 404 errors; deletion requires evidence of where the package is used.
 
-## 11. Checklist kiểm tra ban đầu khi nhận bàn giao Nexus
+## 11. Initial Handover Checklist for Nexus
 
-Đây là bộ ghi chép gọn cho một người quản trị mới. Dùng các ô sau để lưu tình trạng và dẫn chứng từ giao diện thực tế:
+Here is a compact checklist for a new administrator. Use the fields to record current status and evidence from the live UI:
 
-| Hạng mục | Kết quả cần xác nhận |
+| Item | Verification Target |
 | --- | --- |
-| Truy cập giao diện | URL public, HTTPS/TLS, danh tính đăng nhập |
-| Các repository đang có | Name, format, type và vai trò |
+| UI access | Public URL, HTTPS/TLS, login identity |
+| Existing repositories | Name, format, type, and role |
 | Hosted/proxy/group | Group members, upstream, deployment policy |
-| Browse một release Maven | Có component và các asset cần thiết |
-| Search một package đã biết | Lọc đúng tên/phiên bản và mở chi tiết được |
-| Maven consumer | Resolve qua group endpoint thành công |
-| npm consumer/publisher (nếu có) | Registry đọc/ghi trỏ đúng group/hosted |
-| Docker consumer/publisher (nếu có) | Endpoint registry, connector/hostname, quyền pull/push |
-| Quản lý quyền | Consumer đọc, publisher ghi đúng kho, admin tách biệt |
-| Blob store | Kho nào đang sử dụng blob store nào, dấu hiệu dung lượng |
-| Cleanup và scheduled tasks | Policy đang áp dụng, lịch và kết quả chạy |
-| Backup/restore | Có quy trình và bằng chứng thử khôi phục |
-| Giám sát và hỗ trợ | Log/metrics/cảnh báo, nhóm liên hệ và thời gian xử lý |
+| Browse a Maven release | Component and required assets present |
+| Search a known package | Filter accurately by name/version and open details |
+| Maven consumer | Resolves successfully through group endpoint |
+| npm consumer/publisher (if applicable) | Read/write registries point to group/hosted properly |
+| Docker consumer/publisher (if applicable) | Registry endpoint, connector/hostname, pull/push rights |
+| Permission management | Consumer reads, publisher writes target repo, admin separated |
+| Blob store | Which repo uses which blob store, capacity trend |
+| Cleanup and scheduled tasks | Applied policies, schedule, and execution results |
+| Backup/restore | Documented procedure and restore test evidence |
+| Monitoring and support | Logs/metrics/alerts, owning team, and SLA |
 
-Checklist là hướng dẫn tiếp nhận dịch vụ, không thay thế tài liệu cấu hình thật. Khi hoàn tất, lưu các điểm chưa xác nhận thành hạng mục cần kiểm chứng với chủ sở hữu và bằng chứng cụ thể.
+A checklist guides service onboarding; it does not replace real configuration documentation. When finished, record unverified items as action items with owners and concrete evidence targets.
 
-## 12. Tình huống tổng hợp để tự luyện tập
+## 12. Comprehensive Practice Scenario
 
-**Bối cảnh:** nhóm Checkout báo không dùng được phiên bản **com.example.platform:billing-client:1.4.0**. Trên Nexus, nhóm Billing nói rằng pipeline đã publish thành công vào **maven-releases**. Một tài khoản người dùng nhìn thấy artifact trong Browse, nhưng tài khoản của Checkout tìm trên Search không ra kết quả. Checkout đang cấu hình Maven mirror tới **maven-public**.
+**Context:** The Checkout team reports they cannot consume **com.example.platform:billing-client:1.4.0**. On Nexus, the Billing team says their pipeline published successfully to **maven-releases**. One user account sees the artifact in Browse, while Checkout's account finds nothing in Search. Checkout has configured a Maven mirror pointing to **maven-public**.
 
-Hãy giải quyết theo trình tự:
+Investigate in order:
 
-1. **Đối chiếu danh tính:** hai người dùng có cùng quyền đọc các repository liên quan không? Checkout có thấy các repository khác bằng cùng tài khoản?
-2. **Kiểm tra Browse:** release **1.4.0** có thật trong **maven-releases**, bao gồm POM/JAR hoặc các asset cần thiết, với tọa độ chính xác không?
-3. **Kiểm tra Search:** người dùng có lọc sai repository, format, tên hoặc version? Có dấu hiệu Search chưa cập nhật dữ liệu không?
-4. **Kiểm tra Administration:** **maven-public** có chứa **maven-releases**? Repository có online và policy/privilege phù hợp không?
-5. **Kiểm tra consumer:** Maven settings đã dùng đúng URL group, server ID và credential chưa? Có log HTTP 401, 403 hay 404?
-6. **Kiểm chứng:** chạy resolve từ CI runner hoặc một môi trường sạch đại diện, ghi kết quả và phạm vi quyền thực tế.
+1. **Compare identities:** do both users hold the same read permissions on the relevant repositories? Can Checkout see other repositories with that same account?
+2. **Check Browse:** is release **1.4.0** really in **maven-releases**, including POM/JAR or required assets, with exact coordinates?
+3. **Check Search:** did the user filter by the wrong repository, format, name, or version? Are there signs Search has not updated yet?
+4. **Check Administration:** does **maven-public** contain **maven-releases**? Is the repository online with suitable policies and privileges?
+5. **Check consumer:** do Maven settings use the right group URL, server ID, and credentials? Are there HTTP 401, 403, or 404 logs?
+6. **Verify:** run dependency resolution from a CI runner or representative clean environment, recording results and effective permissions.
 
-**Kết quả mong muốn:** phân biệt được ít nhất ba giả thuyết: artifact thật sự thiếu, kết quả UI bị giới hạn bởi quyền/bộ lọc/chỉ mục, hoặc client đang truy cập sai group/endpoint. Chỉ đề xuất thay đổi cấu hình sau khi có bằng chứng.
+**Expected outcome:** separate at least three hypotheses—artifact genuinely missing, UI results constrained by permissions/filters/index, or client targeting the wrong group/endpoint. Propose configuration changes only after gathering evidence.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Khi đã biết tên repository và muốn xem chính xác một JAR, bạn ưu tiên Browse hay Search? Vì sao?
-2. Một Maven component có thể gồm những asset nào? Vì sao thiếu POM có thể làm consumer gặp vấn đề?
-3. Search trả về bản **1.4.0**, nhưng Maven vẫn báo 404: bạn cần kiểm tra thêm những thông tin nào?
-4. Những cấu hình nào cần tìm trong Administration để xác định **maven-public** hoạt động như group?
-5. Vì sao tài khoản CI publisher không nên dùng quyền admin khi chỉ cần upload artifact?
-6. Tại sao một gói trên upstream registry chưa chắc đã xuất hiện trong Browse của proxy repository?
-7. Làm thế nào phân biệt Docker registry endpoint với URL repository Maven/npm khi giao diện Nexus chỉ có một hostname chính?
-8. Vì sao không nên chạy cleanup hoặc xóa asset để khắc phục một kết quả Search trống?
+1. When you already know the repository name and want to inspect a specific JAR, do you prefer Browse or Search? Why?
+2. What assets can a Maven component contain? Why can a missing POM cause issues for consumers?
+3. Search returns version **1.4.0**, yet Maven still reports 404: what additional details should you check?
+4. Which settings in Administration verify that **maven-public** operates as a group?
+5. Why should a CI publisher account not hold admin privileges when it only needs to upload artifacts?
+6. Why might a package on an upstream registry not appear when browsing a proxy repository?
+7. How do you distinguish a Docker registry endpoint from Maven/npm repository URLs when Nexus shares a single primary hostname?
+8. Why should you never run cleanup or delete assets to fix an empty Search result?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bạn hoàn thành bài khi có thể **mở Browse để kiểm chứng một artifact**, **dùng Search với bộ lọc hợp lý**, **tìm đúng mục trong Administration để kiểm tra cấu hình và quyền**, sau đó xác minh bằng Maven/npm/Docker client trong bối cảnh thực tế. Khả năng liên kết các màn hình với đường đi artifact từ CI đến consumer là nền tảng để vận hành Nexus Repository như một dịch vụ dùng chung có kiểm soát.
+You have completed this lesson when you can **open Browse to verify an artifact**, **use Search with appropriate filters**, **locate the right Administration sections to check configuration and permissions**, and then verify via Maven/npm/Docker clients in a realistic context. Connecting UI screens to the artifact path from CI to consumer is the foundation for running Nexus Repository as a controlled shared service.

@@ -1,74 +1,74 @@
-# Dữ liệu nhị phân trong XML và chi phí biểu diễn base64
+# Binary Data in XML and the Cost of Base64 Representation
 
-## 1. Vì sao một SOAP service phải truyền dữ liệu nhị phân?
+## 1. Why Must a SOAP Service Transmit Binary Data?
 
-Trong các hệ thống doanh nghiệp, SOAP không chỉ truyền những trường văn bản như mã đơn hàng, trạng thái hay số tiền. Một operation có thể cần gửi **tệp PDF chứng từ, ảnh xác nhận giao hàng, dữ liệu quét, chữ ký số dưới dạng byte, bản lưu báo cáo hoặc một khối nhị phân**.
+In enterprise systems, SOAP does not only transmit text fields such as order IDs, statuses, or amounts. An operation may need to send **PDF document files, delivery confirmation photos, scanned data, digital signatures as bytes, report archives, or a binary blob**.
 
-XML được thiết kế như một ngôn ngữ đánh dấu dựa trên ký tự. Nếu nhét trực tiếp các byte tùy ý vào phần tử XML, ta có thể gặp byte không phải ký tự XML hợp lệ, chuỗi không đúng encoding, ký tự điều khiển và các dấu đặc biệt như `<` hay `&`. Vì thế, cách phổ biến là **mã hóa nhị phân thành các ký tự thuộc bảng chữ cái base64** rồi đặt trong một phần tử kiểu `xs:base64Binary`.
+XML is designed as a character-based markup language. If arbitrary bytes are stuffed directly into an XML element, you may encounter invalid XML characters, encoding mismatches, control characters, and special characters like `<` or `&`. Therefore, a common approach is to **encode binary into characters from the base64 alphabet** and place them inside an element of type `xs:base64Binary`.
 
-Điều này giúp dữ liệu đi qua XML parser và JAXB/OXM, nhưng không miễn phí: phần base64 thường dài hơn khoảng **33,33%** so với byte gốc, chưa kể XML Envelope, DOM, bản sao trong bộ nhớ và chi phí mã hóa/giải mã.
+This allows data to pass through XML parsers and JAXB/OXM, but it is not free: the base64 portion is typically about **33.33%** longer than the original bytes, not counting the XML Envelope, DOM, in-memory copies, and encoding/decoding CPU cost.
 
-Bài học thuộc chương **Tệp đính kèm** của module **SPRING_WEB_SERVICES**: phát triển dịch vụ SOAP theo hướng **contract-first** bằng XSD/WSDL, JAXB, Spring-WS endpoint/client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Trọng tâm ở đây là **biểu diễn nhị phân bằng base64 và những chi phí thực tế**, từ đó hiểu vì sao tồn tại MTOM/XOP và MIME attachments.
+This lesson belongs to the **Attachments** chapter of the **SPRING_WEB_SERVICES** module: developing **contract-first** SOAP services using XSD/WSDL, JAXB, Spring-WS endpoints/clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing. The focus here is **binary representation using base64 and its real-world costs**, from which you understand why MTOM/XOP and MIME attachments exist.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích tại sao byte bất kỳ không thể đặt nguyên xi làm text trong XML.
-2. Tính đúng số ký tự base64 từ số byte nhị phân bằng công thức `4 × ceil(n / 3)`.
-3. Phân biệt **giá trị nhị phân**, **ký tự base64 trong XML**, và **các MIME binary parts** ở tầng truyền tải.
-4. Thiết kế `xs:base64Binary` trong XSD và operation upload/download trong WSDL.
-5. Hiểu JAXB `byte[]`, `DataHandler` và tác động lên heap/streaming.
-6. Phân biệt **base64 inline**, **MTOM/XOP**, **SOAP with Attachments (SwA)** và cơ chế tải tệp ngoài SOAP.
-7. Cấu hình `Jaxb2Marshaller.setMtomEnabled(true)` đúng bối cảnh Spring-WS.
-8. Nhận diện API `MimeMessage`/`Attachment` cho MIME attachments thủ công, không nhầm nó với MTOM tự động.
-9. Thiết kế kiểm soát kích thước, content type, checksum, XML/WS-Security và chống file upload độc hại.
-10. Xây dựng benchmark, contract tests và interoperability tests thay vì suy hiệu năng chỉ từ kích thước đầu vào.
+1. Explain why arbitrary bytes cannot be placed verbatim as text in XML.
+2. Accurately calculate the number of base64 characters from the number of binary bytes using the formula `4 × ceil(n / 3)`.
+3. Distinguish between **binary values**, **base64 characters in XML**, and **MIME binary parts** at the transport layer.
+4. Design `xs:base64Binary` in XSD and upload/download operations in WSDL.
+5. Understand JAXB `byte[]`, `DataHandler`, and their impact on heap/streaming.
+6. Distinguish **inline base64**, **MTOM/XOP**, **SOAP with Attachments (SwA)**, and out-of-band file transfer mechanisms outside SOAP.
+7. Configure `Jaxb2Marshaller.setMtomEnabled(true)` properly in a Spring-WS context.
+8. Identify `MimeMessage`/`Attachment` APIs for manual MIME attachments, without confusing them with automatic MTOM.
+9. Design size limits, content type validation, checksums, XML/WS-Security, and protection against malicious file uploads.
+10. Build benchmarks, contract tests, and interoperability tests instead of inferring performance solely from input size.
 
-## 2. Phân biệt binary, base64 và XML
+## 2. Distinguishing Binary, Base64, and XML
 
-Giả sử người dùng muốn gửi đúng năm byte ASCII của chữ `Hello`:
+Suppose a user wants to send the exact five ASCII bytes of the word `Hello`:
 
 ```text
-Byte ở dạng hex: 48 65 6C 6C 6F
-Số byte:         5
-Base64:          SGVsbG8=
-Số ký tự base64: 8
+Bytes in hex:      48 65 6C 6C 6F
+Byte count:        5
+Base64:            SGVsbG8=
+Base64 characters: 8
 ```
 
-Trong XML:
+In XML:
 
 ```xml
 <doc:content
     xmlns:doc="urn:example:document:v1">SGVsbG8=</doc:content>
 ```
 
-**Bản thân dữ liệu file** vẫn là năm byte ban đầu. Chuỗi `SGVsbG8=` chỉ là **biểu diễn văn bản** của năm byte ấy. Bên nhận phải decode base64 để lấy byte chính xác.
+**The file data itself** is still the original five bytes. The string `SGVsbG8=` is only the **text representation** of those five bytes. The receiver must base64-decode it to recover the exact bytes.
 
-Một chuỗi base64 **không** cung cấp mã hóa bảo mật, chữ ký số, nén hay chứng minh file an toàn. Người xem XML vẫn có thể decode chuỗi nếu có quyền đọc SOAP message.
+A base64 string does **not** provide security encryption, digital signatures, compression, or proof that the file is safe. Anyone who can read the SOAP message XML can still decode the string.
 
-### 2.1. Tại sao không dùng XML CDATA để chứa file?
+### 2.1. Why Not Use XML CDATA to Hold Files?
 
-CDATA chỉ tránh phải escape một số ký tự XML, ví dụ `<` và `&`; nó vẫn bị ràng buộc bởi encoding và tập ký tự XML. Không thể nhét mọi byte nhị phân vào CDATA một cách nguyên vẹn. Hơn nữa, CDATA không cho phép chuỗi kết thúc `]]>` xuất hiện tùy tiện trong dữ liệu.
+CDATA only avoids escaping certain XML characters, such as `<` and `&`; it is still constrained by XML encoding and the allowed XML character set. Arbitrary binary bytes cannot be placed intact into CDATA. Furthermore, CDATA does not allow the closing sequence `]]>` to appear arbitrarily inside the data.
 
-Với file tùy ý, cần biểu diễn như base64/hex hoặc chuyển binary ra một định dạng đóng gói MIME/đường truyền khác.
+For arbitrary files, you need a representation like base64/hex or to move the binary into a separate MIME packaging/transport mechanism.
 
-### 2.2. Base64 khác hex
+### 2.2. Base64 vs. Hex
 
-| Biểu diễn | Số bit trên ký tự | Mức mở rộng cơ bản | Ghi chú |
+| Representation | Bits per character | Basic expansion overhead | Notes |
 | --- | --- | --- | --- |
-| Base64 | 6 | ~33,33% với dữ liệu lớn | Phổ biến trong `xs:base64Binary` |
-| Hex | 4 | 100% | Hai ký tự hex biểu diễn một byte |
-| MIME binary part | Binary octets | Không có overhead 4:3 do base64 | Vẫn có boundary và MIME headers |
-| Binary file ngoài SOAP | Binary octets | Phụ thuộc HTTP/storage protocol | Cần thêm URL, auth, lifecycle |
+| Base64 | 6 | ~33.33% for large data | Common in `xs:base64Binary` |
+| Hex | 4 | 100% | Two hex characters represent one byte |
+| MIME binary part | Binary octets | No 4:3 overhead from base64 | Still has boundaries and MIME headers |
+| External binary file outside SOAP | Binary octets | Depends on HTTP/storage protocol | Requires additional URL, auth, lifecycle |
 
-`xs:hexBinary` là kiểu XSD hợp lệ, nhưng khi phải truyền nhiều megabyte, hex làm dữ liệu văn bản dài gấp đôi nên thường không thích hợp.
+`xs:hexBinary` is a valid XSD type, but when transferring multiple megabytes, hex doubles the text length and is usually unsuitable.
 
-## 3. Base64 hoạt động như thế nào?
+## 3. How Does Base64 Work?
 
-Base64 lấy từng **nhóm ba byte** (24 bit), chia thành **bốn nhóm sáu bit**, rồi ánh xạ mỗi nhóm sang một ký tự trong bảng chữ cái base64. Nếu nhóm cuối thiếu byte, nó được bổ sung ký tự padding `=` để có tổng số ký tự là bội số của bốn.
+Base64 takes **groups of three bytes** (24 bits), splits them into **four 6-bit groups**, and maps each group to a character in the base64 alphabet. If the final group has fewer than three bytes, `=` padding characters are appended so that the total character count is a multiple of four.
 
-Ví dụ:
+Examples:
 
 ```text
 "ABC"    -> QUJD
@@ -77,59 +77,59 @@ Ví dụ:
 "Hello"  -> SGVsbG8=
 ```
 
-Với `ABC` có đúng ba byte nên mã hóa ra bốn ký tự. Với `AB` có hai byte nên ra bốn ký tự, một ký tự padding. Với `A` có một byte nên cũng ra bốn ký tự, hai ký tự padding.
+`ABC` has exactly three bytes, so it encodes to four characters. `AB` has two bytes, so it produces four characters with one padding character. `A` has one byte, so it also produces four characters with two padding characters.
 
-### 3.1. Công thức chính xác
+### 3.1. Exact Formula
 
-Gọi `n` là số byte dữ liệu đầu vào, với `n >= 0`.
+Let `n` be the number of input data bytes, with `n >= 0`.
 
 \[
 L_{\text{base64}}(n) = 4\left\lceil\frac{n}{3}\right\rceil
 \]
 
-Trong đó:
+Where:
 
-- `L_base64` là **số ký tự** base64, bao gồm padding nếu sử dụng dạng chuẩn có padding.
-- `ceil` làm tròn lên số nguyên.
-- Với một XML document dùng UTF-8 và các ký tự base64 ASCII thông thường, mỗi ký tự đó chiếm **một byte trên wire**, trước khi xét nén, line breaks và headers.
+- `L_base64` is the **number of base64 characters**, including padding when using the standard padded form.
+- `ceil` rounds up to the nearest integer.
+- For an XML document using UTF-8 and standard ASCII base64 characters, each character occupies **one byte on the wire**, before considering compression, line breaks, and headers.
 
-Độ tăng tuyệt đối là:
+The absolute increase is:
 
 \[
 \Delta(n) = 4\left\lceil\frac{n}{3}\right\rceil - n
 \]
 
-Tỷ lệ mở rộng đối với `n > 0`:
+The expansion ratio for `n > 0`:
 
 \[
 R(n) = \frac{L_{\text{base64}}(n)}{n}
 \]
 
-Khi `n` đủ lớn, `R(n)` tiến gần `4/3 ≈ 1,3333`, tương đương tăng khoảng **33,33%**.
+When `n` is sufficiently large, `R(n)` approaches `4/3 ≈ 1.3333`, corresponding to an increase of approximately **33.33%**.
 
-### 3.2. Bảng ví dụ tính chính xác
+### 3.2. Table of Exact Calculations
 
-| Dữ liệu gốc | Số byte `n` | Ký tự base64 `L(n)` | Phần tăng |
+| Original data | Byte count `n` | Base64 characters `L(n)` | Increase |
 | --- | ---: | ---: | ---: |
-| Rỗng | 0 | 0 | 0 |
-| 1 byte | 1 | 4 | +3 byte/ký tự |
-| 2 byte | 2 | 4 | +2 |
-| 3 byte | 3 | 4 | +1 |
-| 4 byte | 4 | 8 | +4 |
-| 1 KiB | 1.024 | 1.368 | +344 |
-| 100 KiB | 102.400 | 136.536 | +34.136 |
-| 1 MiB | 1.048.576 | 1.398.104 | +349.528 |
-| 10 MiB | 10.485.760 | 13.981.016 | +3.495.256 |
+| Empty | 0 | 0 | 0 |
+| 1 byte | 1 | 4 | +3 bytes/chars |
+| 2 bytes | 2 | 4 | +2 |
+| 3 bytes | 3 | 4 | +1 |
+| 4 bytes | 4 | 8 | +4 |
+| 1 KiB | 1,024 | 1,368 | +344 |
+| 100 KiB | 102,400 | 136,536 | +34,136 |
+| 1 MiB | 1,048,576 | 1,398,104 | +349,528 |
+| 10 MiB | 10,485,760 | 13,981,016 | +3,495,256 |
 
-**KiB = 1.024 byte**, **MiB = 1.048.576 byte**. Các giá trị ở cột thứ ba chưa tính XML tags, SOAP Envelope, HTTP headers, whitespace hoặc MIME packaging.
+**KiB = 1,024 bytes**, **MiB = 1,048,576 bytes**. The values in the third column do not include XML tags, SOAP Envelope, HTTP headers, whitespace, or MIME packaging.
 
-Với file rất nhỏ, tỷ lệ phần trăm có thể **cao hơn 33%** do padding: một byte thành bốn ký tự là tăng 300%. Vì vậy 33,33% là giới hạn tiệm cận cho dữ liệu lớn, không phải kết quả chính xác cho mọi kích thước.
+For very small files, the percentage increase can be **higher than 33%** due to padding: one byte becoming four characters is a 300% increase. Thus 33.33% is the asymptotic limit for large data, not the exact result for every size.
 
-## 4. Byte gốc và kích thước HTTP không hoàn toàn đồng nhất
+## 4. Raw Bytes and HTTP Size Are Not Completely Identical
 
-Không nên phát biểu một cách tuyệt đối rằng “request SOAP có base64 luôn lớn hơn đúng 33,33%”. Công thức ở mục 3 áp dụng cho **phần dữ liệu base64**, trong điều kiện không có wrapping hoặc chuyển mã khác.
+You should not make an absolute statement that "a SOAP request with base64 is always larger by exactly 33.33%". The formula in section 3 applies to the **base64 data portion**, assuming no extra wrapping or re-encoding.
 
-Một SOAP message thực còn có:
+A real SOAP message also contains:
 
 ```text
 HTTP request line + headers
@@ -143,30 +143,30 @@ SOAP Body
 HTTP framing / network transport
 ```
 
-Kích thước còn phụ thuộc:
+Size also depends on:
 
-- **Encoding XML:** UTF-8 giữ ký tự base64 ASCII ở một byte; các encoding khác có thể khác.
-- **Whitespace/line breaks:** một số serializer thêm xuống dòng hoặc khoảng trắng.
-- **HTTP compression:** nếu client, server và gateway thỏa thuận, nén có thể thay đổi số byte trên mạng. Base64 của dữ liệu vốn đã nén (JPEG/PDF/ZIP) không nhất thiết nhận lợi ích như XML text.
-- **TLS framing và giao thức HTTP:** có overhead riêng.
-- **SOAP Header security:** chữ ký/chứng chỉ làm Envelope dài thêm.
-- **MIME/MTOM:** binary tránh overhead base64 nhưng thêm MIME headers và boundaries.
+- **XML encoding:** UTF-8 keeps ASCII base64 characters at one byte each; other encodings may differ.
+- **Whitespace/line breaks:** some serializers insert line breaks or whitespace.
+- **HTTP compression:** if client, server, and gateway negotiate compression, the byte count on the wire changes. Base64 of already-compressed data (JPEG/PDF/ZIP) does not necessarily benefit as much as plain XML text.
+- **TLS framing and HTTP protocol:** introduce their own overhead.
+- **SOAP Header security:** signatures/certificates lengthen the Envelope.
+- **MIME/MTOM:** binary avoids base64 overhead but adds MIME headers and boundaries.
 
-Muốn so sánh công bằng, phải đo **HTTP entity bytes thật** và chi phí CPU/heap/latency trong cùng cấu hình, không chỉ đo `String.length()`.
+For a fair comparison, measure **actual HTTP entity bytes** and CPU/heap/latency costs under the same configuration, not just `String.length()`.
 
-### 4.1. Ví dụ dung lượng
+### 4.1. Size Example
 
-Một PDF 10 MiB thành **13.981.016 ký tự base64**. Chỉ phần dữ liệu này đã hơn file gốc 3.495.256 byte nếu biểu diễn UTF-8 không nén.
+A 10 MiB PDF becomes **13,981,016 base64 characters**. This data portion alone is 3,495,256 bytes larger than the original file when represented as uncompressed UTF-8.
 
-Nếu XML được giữ trong Java `String`, không thể dùng số byte mạng làm bằng chứng số byte heap chính xác: JVM có biểu diễn string và các bản sao/trung gian khác nhau. Dù vậy, khi cùng lúc có `byte[]` gốc, chuỗi base64, DOM nodes và body buffer, peak heap có thể lớn hơn đáng kể cả file gốc lẫn XML cuối cùng.
+If XML is held in a Java `String`, you cannot use network byte count as proof of exact heap byte count: the JVM has its own string representation and intermediate copies. Even so, when simultaneously holding the original `byte[]`, the base64 string, DOM nodes, and body buffers, peak heap can be significantly larger than both the original file and the final XML.
 
-## 5. Chi phí CPU, GC và bộ nhớ ở phía Java
+## 5. CPU, GC, and Memory Costs on the Java Side
 
-Với inline base64, đường đi thường có các bước:
+With inline base64, the processing path typically involves these steps:
 
 ```mermaid
 flowchart LR
-    A[File / InputStream] --> B[byte[] hoặc buffer]
+    A[File / InputStream] --> B[byte[] or buffer]
     B --> C[Base64 encode]
     C --> D[XML character content]
     D --> E[SOAP serialize]
@@ -176,21 +176,21 @@ flowchart LR
     H --> I[Binary validation/storage]
 ```
 
-Một số thư viện có thể gộp hoặc streaming vài bước, nhưng không nên mặc định mọi stack làm điều này.
+Some libraries may combine or stream several steps, but you should not assume every stack does so.
 
-### 5.1. Các vùng cấp phát dễ gặp
+### 5.1. Common Allocation Hotspots
 
-- `Files.readAllBytes(...)` đưa **toàn bộ file** vào `byte[]`.
-- `Base64.getEncoder().encodeToString(...)` tạo chuỗi ký tự base64.
-- JAXB marshalling có thể tạo buffer trung gian.
-- DOM-based SOAP message factories có thể giữ cấu trúc XML trong bộ nhớ.
-- Lớp transport có thể buffer payload để tính Content-Length hoặc retry.
-- Receiver lại parse XML và decode sang một `byte[]` mới.
-- File validation/antivirus có thể tạo bản sao hoặc spool ra disk.
+- `Files.readAllBytes(...)` loads the **entire file** into a `byte[]`.
+- `Base64.getEncoder().encodeToString(...)` allocates the base64 character string.
+- JAXB marshalling may create intermediate buffers.
+- DOM-based SOAP message factories may hold the XML structure in memory.
+- The transport layer may buffer the payload to compute `Content-Length` or support retries.
+- The receiver parses the XML again and decodes into a new `byte[]`.
+- File validation/antivirus scanning may create copies or spool to disk.
 
-Không có một công thức “peak heap = 1,33 × file size” áp dụng cho mọi hệ thống. Phải profile theo message factory, parser, MTOM support, HTTP client, concurrent requests và GC.
+There is no universal formula like "peak heap = 1.33 × file size" that applies to every system. You must profile based on message factory, parser, MTOM support, HTTP client, concurrent requests, and GC.
 
-### 5.2. Ví dụ Java Base64 dành cho dữ liệu nhỏ
+### 5.2. Java Base64 Example for Small Data
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -209,11 +209,11 @@ public final class Base64Example {
 }
 ```
 
-`java.util.Base64` **không** tự gắn MIME headers, không tạo SOAP Envelope và không validate một XSD. Nó chỉ chuyển đổi bytes ↔ base64.
+`java.util.Base64` does **not** attach MIME headers, build a SOAP Envelope, or validate an XSD. It only converts bytes ↔ base64.
 
-### 5.3. Không convert file lớn thành chuỗi chỉ để debug
+### 5.3. Do Not Convert Large Files to Strings Just for Debugging
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 String hugeLogLine =
@@ -223,11 +223,11 @@ String hugeLogLine =
 log.info("Request content={}", hugeLogLine);
 ```
 
-Đoạn trên vừa đọc toàn file vào memory, vừa tạo chuỗi dài, vừa có nguy cơ lộ dữ liệu nhị phân trong logs. Không log nguyên base64. Ghi những thông tin không nhạy cảm như byte count, content type đã xác thực, checksum hoặc correlation ID theo policy.
+This snippet reads the entire file into memory, builds a huge string, and risks leaking binary data into logs. Do not log raw base64. Log non-sensitive metadata such as byte count, verified content type, checksum, or correlation ID according to policy.
 
-## 6. Streaming base64 không hoàn toàn xóa overhead
+## 6. Streaming Base64 Does Not Completely Eliminate Overhead
 
-JDK hỗ trợ streaming encoder:
+The JDK supports a streaming encoder:
 
 ```java
 import java.io.InputStream;
@@ -246,20 +246,20 @@ public final class Base64Streams {
 }
 ```
 
-Đây là ví dụ **stream byte vào một Base64 text output**; không tự ghi XML tags, SOAP envelope hay xử lý SOAP message factory. Khi `encoded` được đóng, stream đích bên dưới cũng được đóng; **không** cắm thẳng đoạn code này vào một output stream của SOAP message đang được framework quản lý mà không hiểu lifecycle.
+This is an example of **streaming bytes into a Base64 text output**; it does not write XML tags, SOAP envelopes, or handle a SOAP message factory. When `encoded` is closed, the underlying destination stream is also closed; **do not** plug this snippet directly into a framework-managed SOAP message output stream without understanding its lifecycle.
 
-Streaming giúp tránh giữ toàn bộ file trong một `byte[]` và chuỗi base64 cùng lúc, nhưng:
+Streaming avoids holding the entire file in a `byte[]` and a base64 string simultaneously, however:
 
-- Kích thước base64 truyền trên wire vẫn gần 4/3 so với file.
-- Serializer XML phải xử lý đúng ký tự/namespace.
-- HTTP sender hoặc SAAJ/DOM pipeline có thể buffer về sau.
-- Muốn streaming end-to-end cần kiểm tra thực tế từng lớp và các interceptor/security steps.
+- The base64 size transmitted over the wire is still nearly 4/3 of the file size.
+- The XML serializer must properly handle characters and namespaces.
+- The HTTP sender or SAAJ/DOM pipeline may still buffer downstream.
+- End-to-end streaming requires checking each layer and all interceptor/security steps in practice.
 
-## 7. XSD: dùng xs:base64Binary cho hợp đồng nhị phân
+## 7. XSD: Using xs:base64Binary for Binary Contracts
 
-Với contract-first, một SOAP operation nên khai báo **rõ kiểu dữ liệu nhị phân** thay vì đặt file vào `xs:string` chung chung.
+In contract-first design, a SOAP operation should declare **explicit binary types** rather than placing files into a generic `xs:string`.
 
-Ví dụ `document-v1.xsd`:
+Example `document-v1.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -305,29 +305,29 @@ Ví dụ `document-v1.xsd`:
 </xs:schema>
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `content` phải biểu diễn **giá trị nhị phân** thông qua lexical form tương thích `xs:base64Binary` nếu đi dưới dạng XML text.
-2. `xs:maxLength value="10485760"` đặt giới hạn **10 MiB giá trị nhị phân sau decode** theo kiểu dữ liệu, không phải 10 triệu ký tự base64. Đối chiếu khả năng áp dụng facets của validator XSD đang dùng.
-3. `fileName` và `mediaType` là metadata client khai báo, **không phải thông tin đáng tin** để quyết định định dạng file hoặc đường dẫn lưu.
-4. `requestId` có thể dùng cho idempotency nếu operation định nghĩa đúng semantics; XSD không tự bảo đảm duy nhất.
-5. Schema vẫn cần được validate ở server; JAXB unmarshal thành công không mặc nhiên bật đầy đủ XSD validation.
+1. `content` must represent a **binary value** via an `xs:base64Binary`-compatible lexical form when sent as XML text.
+2. `xs:maxLength value="10485760"` sets a limit of **10 MiB for the decoded binary value** according to the datatype, not 10 million base64 characters. Verify how your XSD validator enforces facets.
+3. `fileName` and `mediaType` are client-declared metadata and are **not trustworthy** for determining the actual file format or storage path.
+4. `requestId` can be used for idempotency if the operation defines the appropriate semantics; XSD does not enforce uniqueness on its own.
+5. Schema validation still needs to run on the server; successful JAXB unmarshalling does not imply full XSD validation is enabled by default.
 
-### 7.1. Có nên khai báo maxLength trong XSD?
+### 7.1. Should You Declare maxLength in XSD?
 
-Có, nếu hợp đồng có giới hạn kích thước ổn định và mọi đối tác có thể tuân thủ. Nhưng server vẫn phải giới hạn **HTTP entity size, MIME part size, số lượng attachments, decoded bytes và disk/heap usage** trước hoặc trong khi parse. Không thể đợi decode xong một upload khổng lồ rồi mới nhìn vào `xs:maxLength`.
+Yes, if the contract has a stable size limit that all partners can follow. However, the server must still enforce limits on **HTTP entity size, MIME part size, attachment count, decoded bytes, and disk/heap usage** before or during parsing. You cannot wait until a gigantic upload is completely decoded before checking `xs:maxLength`.
 
-### 7.2. Không nhầm absent, empty và nil
+### 7.2. Do Not Confuse Absent, Empty, and Nil
 
-- `content` absent: không hợp lệ trong ví dụ vì `minOccurs` mặc định là 1.
-- `<content/>`: biểu diễn zero-length base64 value; có thể hợp lệ về schema nhưng **bị policy nghiệp vụ từ chối** nếu file phải có ít nhất một byte.
-- `<content xsi:nil="true"/>`: không hợp lệ trong ví dụ vì không khai báo `nillable="true"`.
+- `content` absent: invalid in this example because `minOccurs` defaults to 1.
+- `<content/>`: represents a zero-length base64 value; it may be schema-valid yet **rejected by business policy** if a file must contain at least one byte.
+- `<content xsi:nil="true"/>`: invalid in this example because `nillable="true"` is not declared.
 
-Contract và use case phải thống nhất có cho upload file rỗng hay không. Không mặc định “có element” nghĩa “file đã có dữ liệu”.
+The contract and use case must agree on whether empty file uploads are permitted. Never assume "element present" means "file has data".
 
-## 8. SOAP request inline base64 theo hợp đồng
+## 8. Contract-Compliant Inline Base64 SOAP Request
 
-Để thấy XML hợp lệ, giả sử payload nhị phân chỉ là năm byte `Hello`, với media type `application/octet-stream`:
+To see valid XML, suppose the binary payload is just the five bytes `Hello`, with media type `application/octet-stream`:
 
 ```xml
 <soapenv:Envelope
@@ -345,9 +345,9 @@ Contract và use case phải thống nhất có cho upload file rỗng hay khôn
 </soapenv:Envelope>
 ```
 
-Sau khi decode, file content là `Hello`. Đây là ví dụ nhỏ để đọc dễ; file PDF/JPEG/ZIP thực có các byte nhị phân khác và Base64 text dài hơn nhiều.
+After decoding, the file content is `Hello`. This is a small example for readability; real PDF/JPEG/ZIP files contain other binary bytes and much longer Base64 text.
 
-Một response minh họa:
+An illustrative response:
 
 ```xml
 <doc:UploadEvidenceResponse
@@ -358,13 +358,13 @@ Một response minh họa:
 </doc:UploadEvidenceResponse>
 ```
 
-`ACCEPTED` có thể chỉ là đã nhận để xử lý bất đồng bộ. Không tự hiểu là file an toàn, đã scan virus hoặc đã được lưu bền vững nếu contract không quy định.
+`ACCEPTED` may simply mean received for asynchronous processing. Do not assume it means the file is safe, virus-scanned, or durably stored unless the contract defines that.
 
-## 9. WSDL: không nhầm binary field với attachment binding
+## 9. WSDL: Do Not Confuse Binary Fields with Attachment Bindings
 
-XSD xác định element, WSDL xác định operation, message, binding, SOAPAction và Fault.
+XSD defines elements; WSDL defines operations, messages, bindings, SOAPAction, and Faults.
 
-Một fragment WSDL 1.1 document/literal:
+A WSDL 1.1 document/literal fragment:
 
 ```xml
 <wsdl:message name="UploadEvidenceInput">
@@ -385,88 +385,88 @@ Một fragment WSDL 1.1 document/literal:
 </wsdl:portType>
 ```
 
-Đây là **fragment**, không phải WSDL độc lập. WSDL đầy đủ phải có `definitions`, namespace `wsdl`, `tns=urn:example:document:v1`, `types` import XSD, `binding` với document/literal và `service`/`soap:address`.
+This is a **fragment**, not a standalone WSDL. A complete WSDL must include `definitions`, the `wsdl` namespace, `tns=urn:example:document:v1`, `types` importing the XSD, a document/literal `binding`, and `service`/`soap:address`.
 
-**Chỉ khai báo `xs:base64Binary` không tự chứng minh HTTP message sẽ dùng MTOM.** Bên gửi có thể inline base64 trong SOAP XML hoặc dùng wire-level optimization khi cả hai phía, SOAP message factory và binding/policy hỗ trợ. Nếu đối tác yêu cầu MIME/MTOM, phải công bố và kiểm thử điều đó ở binding/policy và integration contract.
+**Merely declaring `xs:base64Binary` does not prove that the HTTP message will use MTOM.** The sender may inline base64 in the SOAP XML or use wire-level optimization when both sides, the SOAP message factory, and the binding/policy support it. If a partner requires MIME/MTOM, this must be published and tested in the binding/policy and integration contract.
 
-## 10. JAXB/OXM: byte[] là mapping dễ gặp
+## 10. JAXB/OXM: byte[] Is the Most Common Mapping
 
-Trong JAXB, `xs:base64Binary` thường được biểu diễn bằng `byte[]` ở generated Java model (trừ khi binding/XML MIME metadata hoặc tùy biến generator cho ra kiểu khác).
+In JAXB, `xs:base64Binary` is typically represented as `byte[]` in the generated Java model (unless bindings, XML MIME metadata, or generator customizations produce another type).
 
 ```java
-// Mẫu mô phỏng một property do JAXB sinh:
-// Không sửa class generated từ XSD.
+// Simulated snippet of a JAXB-generated property:
+// Do not edit classes generated from XSD.
 private byte[] content;
 ```
 
-Ưu điểm:
+Advantages:
 
-- Dễ sử dụng API Java, lưu hoặc tính checksum.
-- JAXB tự lo chuyển đổi base64 khi marshal/unmarshal.
-- Ít code XML trực tiếp.
+- Easy to use in Java APIs, persist, or compute checksums.
+- JAXB handles base64 conversion automatically during marshalling/unmarshalling.
+- Minimal direct XML handling code.
 
-Đánh đổi:
+Trade-offs:
 
-- `byte[]` giữ toàn bộ nội dung file trong heap.
-- Nếu tạo `String` base64 thêm để log/inspect, lại tăng peak memory.
-- Với 50 requests upload 10 MiB cùng lúc, riêng các mảng byte có thể chiếm khoảng 500 MiB, chưa tính SOAP message/DOM/transport buffers và các bản sao.
+- `byte[]` holds the entire file content on the heap.
+- Creating an additional base64 `String` for logging or inspection increases peak memory even more.
+- With 50 concurrent 10 MiB upload requests, the byte arrays alone occupy around 500 MiB, not counting SOAP messages, DOM, transport buffers, and copies.
 
-Không nên hiểu rằng JAXB `byte[]` **tự bật MTOM**. Dù server nhận `byte[]`, SOAP message có thể vẫn chứa text base64 nếu chưa cấu hình optimization hoặc provider quyết định giữ inline.
+Do not assume that JAXB `byte[]` **automatically enables MTOM**. Even if the server receives `byte[]`, the SOAP message may still contain inline base64 text if optimization is not configured or the provider chooses to keep it inline.
 
-### 10.1. Khi nào byte[] vẫn hợp lý?
+### 10.1. When Is byte[] Still Reasonable?
 
-- File nhỏ và có giới hạn chặt.
-- Hệ thống cần lập tức phân tích toàn bộ byte trong một thuật toán.
-- Số concurrent uploads thấp và heap được đánh giá.
-- Contract và client stacks không hỗ trợ MIME/MTOM.
-- Chi phí triển khai streaming lớn hơn lợi ích thực tế.
+- Files are small and strictly bounded.
+- The system needs to inspect all bytes immediately in an algorithm.
+- Concurrent upload volume is low and heap usage has been evaluated.
+- The contract and client stacks do not support MIME/MTOM.
+- The implementation cost of streaming outweighs the practical benefit.
 
-Đừng dùng MTOM chỉ vì “binary luôn phải tách ra”; với vài chục byte, MIME boundaries có thể tốn nhiều hơn base64.
+Do not adopt MTOM simply because "binary must always be separated"; for a few dozen bytes, MIME boundaries can cost more than base64.
 
-## 11. Chi phí khi Base64 gặp DOM và SOAP Envelope
+## 11. Cost When Base64 Meets DOM and SOAP Envelope
 
-Với một upload 10 MiB, không nên chỉ so **10 MiB vs 13,33 MiB**. Một ứng dụng có thể đồng thời giữ:
+For a 10 MiB upload, do not compare only **10 MiB vs. 13.33 MiB**. An application may simultaneously hold:
 
 ```text
 Input file resource / FileDataSource
         |
         v
-JAXB byte[]                     ~10 MiB (nếu đã đọc hết)
+JAXB byte[]                     ~10 MiB (if read fully)
         |
         v
 Base64 XML characters            ~13.33 MiB UTF-8 wire
         |
         v
-SAAJ/DOM message buffer          phụ thuộc implementation
+SAAJ/DOM message buffer          implementation-dependent
         |
         v
-HTTP output buffer/TLS records   phụ thuộc sender/pool
+HTTP output buffer/TLS records   sender/pool-dependent
 ```
 
-Phía receiver có thể giữ SOAP XML rồi decode thành một `byte[]` khác. Khi hàng chục request đến đồng thời, memory pressure và GC pauses có thể đáng kể hơn phần overhead mạng.
+The receiver may buffer the SOAP XML and decode it into another `byte[]`. When dozens of requests arrive concurrently, memory pressure and GC pauses can matter more than network overhead.
 
-### 11.1. Đừng suy memory footprint từ String.length
+### 11.1. Do Not Infer Memory Footprint from String.length
 
-`String.length()` là số UTF-16 code units ở API Java, không phải số byte XML thực trên network. JVM có compact strings và cơ chế serialization riêng; DOM nodes còn giữ metadata/object overhead. Muốn đo hiệu quả, profile **heap live set, allocation rate, GC pauses và peak RSS** trong workload thật.
+`String.length()` returns UTF-16 code units in the Java API, not actual XML bytes on the network. The JVM uses compact strings and specific serialization paths; DOM nodes also carry metadata/object overhead. To measure effectively, profile **live heap set, allocation rate, GC pauses, and peak RSS** under realistic workloads.
 
-### 11.2. Attachment có thể cũng bị buffer
+### 11.2. Attachments Can Also Be Buffered
 
-Sử dụng MIME attachment không tự bảo đảm zero-copy hoặc O(1) memory. Một số SAAJ/HTTP implementations vẫn buffer để tính Content-Length, phục vụ retry hoặc serialize multipart. Các interceptor WS-Security phải đọc/ký/encrypt content cũng có thể làm tăng lưu trữ trung gian. Kiểm tra implementation và benchmark end-to-end.
+Using MIME attachments does not automatically guarantee zero-copy or O(1) memory. Some SAAJ/HTTP implementations still buffer to calculate `Content-Length`, support retries, or serialize multipart payloads. WS-Security interceptors that read/sign/encrypt content can also increase intermediate storage. Inspect your implementation and benchmark end-to-end.
 
-## 12. MTOM/XOP được thiết kế để giải quyết điều gì?
+## 12. What Were MTOM/XOP Designed to Solve?
 
-**MTOM (SOAP Message Transmission Optimization Mechanism)** mô tả cách tối ưu truyền giá trị nhị phân trong SOAP message, còn **XOP (XML-binary Optimized Packaging)** mô tả cách đóng gói XML Infoset với những binary parts tách ra.
+**MTOM (SOAP Message Transmission Optimization Mechanism)** describes how to optimize transmitting binary values in SOAP messages, while **XOP (XML-binary Optimized Packaging)** describes how to package an XML Infoset with extracted binary parts.
 
-Về **ngữ nghĩa XML**, application vẫn có một element `content` với giá trị `xs:base64Binary`. Về **wire format**, runtime có thể:
+In terms of **XML semantics**, the application still has a `content` element with an `xs:base64Binary` value. On the **wire format**, the runtime can:
 
-1. Đưa phần binary ra một MIME part theo dạng octets.
-2. Trong XML root part, thay phần text base64 bằng một liên kết `xop:Include` tới MIME Content-ID.
-3. Gửi `multipart/related` qua HTTP.
-4. Ở bên nhận, tái dựng **XML Infoset tương đương** hoặc cung cấp binary value trực tiếp theo API.
+1. Extract the binary portion into a MIME part as raw octets.
+2. In the XML root part, replace the base64 text with an `xop:Include` reference pointing to the MIME Content-ID.
+3. Send `multipart/related` over HTTP.
+4. On the receiving side, reconstruct the **equivalent XML Infoset** or expose the binary value directly via API.
 
 ```mermaid
 flowchart TD
-    A["SOAP Infoset: content có giá trị binary"] --> B{Wire serialization}
+    A["SOAP Infoset: content has binary value"] --> B{Wire serialization}
     B -->|Inline XML| C["content = Base64 characters"]
     B -->|MTOM/XOP| D["XML root part: xop:Include href=cid"]
     D --> E["MIME binary part: original octets"]
@@ -475,17 +475,17 @@ flowchart TD
     F --> G["Same logical xs:base64Binary content"]
 ```
 
-MTOM **không đổi nghĩa element** và không tự tạo một business operation khác. Nó là tối ưu hóa cách truyền tải, không phải cách đổi schema từ `xs:base64Binary` thành `xs:string`.
+MTOM **does not change element semantics** and does not create a different business operation. It is a transport serialization optimization, not a way to change the schema from `xs:base64Binary` to `xs:string`.
 
-### 12.1. Một giới hạn quan trọng của XOP
+### 12.1. An Important XOP Limitation
 
-XOP/MTOM tối ưu những nội dung tương ứng với **canonical lexical representation** của `xs:base64Binary` theo đặc tả. Các dạng lexical có whitespace không được tùy tiện thay đổi vì có thể làm khác XML Infoset. Runtime có thể giữ inline nếu không thể/tùy policy không muốn tối ưu.
+XOP/MTOM optimizes content that corresponds to the **canonical lexical representation** of `xs:base64Binary` per the specification. Lexical forms with arbitrary whitespace cannot be modified arbitrarily because doing so would alter the XML Infoset. The runtime may keep content inline if it cannot optimize or chooses not to per policy.
 
-**Không giả định bật MTOM nghĩa mọi trường base64 lập tức trở thành MIME part.** Kích thước dữ liệu, loại JAXB binding, provider, threshold và khả năng hỗ trợ của SOAP stack đều ảnh hưởng.
+**Do not assume enabling MTOM means every base64 field immediately becomes a MIME part.** Payload size, JAXB binding type, provider, thresholds, and SOAP stack support all affect the outcome.
 
-## 13. Hình dạng một MTOM/XOP multipart message
+## 13. Anatomy of an MTOM/XOP Multipart Message
 
-Một request SOAP 1.2 được tối ưu có thể được đóng gói như sau:
+An optimized SOAP 1.2 request can be packaged as follows:
 
 ```http
 POST /ws/documents HTTP/1.1
@@ -497,7 +497,7 @@ Content-Type: multipart/related;
   start-info="application/soap+xml"
 ```
 
-Body MIME minh họa (nội dung được xuống dòng để đọc; không phải literal byte-for-byte của một request trên mạng):
+Illustrative MIME body (line-wrapped for readability; not a literal byte-for-byte capture from the wire):
 
 ```text
 --MIME_BOUNDARY
@@ -531,67 +531,67 @@ Hello
 --MIME_BOUNDARY--
 ```
 
-Giá trị MIME binary part là đúng năm byte `Hello` (mẫu dễ đọc). Với file PDF/JPEG thật, phần sau MIME headers có thể chứa các byte không hiển thị được. Không dùng ví dụ này như một serializer MIME thủ công: headers/boundaries/CRLF/Content-ID phải do thư viện chuẩn tạo.
+The MIME binary part value is the exact five bytes `Hello` (a readable sample). For real PDF/JPEG files, the section after the MIME headers contains non-printable binary bytes. Do not use this example as a manual MIME serializer: headers, boundaries, CRLF, and Content-IDs must be generated by standard libraries.
 
-### 13.1. Ý nghĩa của Content-ID và cid URI
+### 13.1. Meaning of Content-ID and the cid URI
 
-- MIME part có `Content-ID: <evidence-1@example.invalid>`.
-- Trong XML root part, `xop:Include href="cid:evidence-1@example.invalid"` tham chiếu part ấy.
-- Receiver phải resolve đúng Content-ID, kiểm duplicates và các tham chiếu không có part.
-- Giá trị Content-ID thực có thể cần escaping theo quy tắc `cid:` URI khi chứa ký tự đặc biệt.
+- The MIME part carries `Content-ID: <evidence-1@example.invalid>`.
+- In the XML root part, `xop:Include href="cid:evidence-1@example.invalid"` references that part.
+- The receiver must resolve the Content-ID properly and check for duplicates or dangling references.
+- Actual Content-ID values may require escaping according to `cid:` URI rules if they contain special characters.
 
-Không tạo Content-ID từ tên file chưa kiểm tra hoặc suy rằng `cid:` là một HTTP URL cần fetch từ Internet. Nó là một **tham chiếu trong MIME package**, không phải một đường dẫn web bất kỳ.
+Do not construct a Content-ID from an unvalidated filename or assume `cid:` is an HTTP URL to fetch from the Internet. It is a **reference inside the MIME package**, not an arbitrary web link.
 
-### 13.2. XML literal có xop:Include khác Infoset tái dựng
+### 13.2. Literal XML with xop:Include Differs from the Reconstructed Infoset
 
-Nếu lấy riêng XML root part có `xop:Include` rồi đưa trực tiếp cho một XSD validator chỉ biết `content type=xs:base64Binary`, validator có thể báo sai kiểu. MTOM receiver phải xử lý XOP packaging/tái dựng dữ liệu đúng trước khi áp validation theo SOAP logical Infoset.
+If you take the XML root part containing `xop:Include` by itself and pass it directly to an XSD validator expecting `content type=xs:base64Binary`, the validator may report a type error. The MTOM receiver must process XOP packaging and reconstruct the data properly before validating against the logical SOAP Infoset.
 
-Đừng tự thay `<xop:Include .../>` bằng chuỗi `cid:...`: đó không phải nội dung base64 hợp lệ của file.
+Do not manually replace `<xop:Include .../>` with the string `cid:...`: that is not valid base64 file content.
 
-## 14. MTOM tối ưu cái gì và không tối ưu cái gì?
+## 14. What Does MTOM Optimize and What Does It Not?
 
-| Hạng mục | MTOM có giúp? | Giải thích |
+| Aspect | Does MTOM help? | Explanation |
 | --- | --- | --- |
-| Chi phí base64 cho binary lớn | Thường có | Gửi octets thay vì ký tự base64 ở MIME part |
-| Khả năng giữ logic `xs:base64Binary` | Có | Logical XML Infoset được bảo toàn |
-| SOAP header XML dài | Không trực tiếp | Header vẫn là XML, trừ tối ưu riêng hợp lệ |
-| Metadata `fileName`, `mediaType` | Không | Vẫn là XML text thông thường |
-| HTTP/TLS framing overhead | Không | Vẫn có transport overhead |
-| MIME headers/boundaries | Thêm overhead | Với file nhỏ có thể tốn hơn inline |
-| Heap/CPU end-to-end | Tùy stack | Nếu mọi layer vẫn buffer thì hiệu quả hạn chế |
-| Compression của file | Không tự động | MTOM không phải ZIP/GZIP |
-| Confidentiality/integrity | Không | Cần TLS/WS-Security và kiểm soát truy cập |
-| Antivirus/file type detection | Không | Cần kiểm tra binary thực |
-| Business idempotency | Không | Cần request ID/transaction/unique constraint |
+| Base64 overhead for large binary | Usually yes | Sends octets instead of base64 characters in a MIME part |
+| Preserving logical `xs:base64Binary` | Yes | Logical XML Infoset is preserved |
+| Long XML SOAP headers | Not directly | Headers remain XML unless separately and validly optimized |
+| Metadata `fileName`, `mediaType` | No | Still regular XML text |
+| HTTP/TLS framing overhead | No | Transport overhead remains |
+| MIME headers/boundaries | Adds overhead | For small files, may cost more than inline |
+| End-to-end heap/CPU | Stack-dependent | If every layer still buffers, benefit is limited |
+| File compression | Not automatic | MTOM is not ZIP/GZIP |
+| Confidentiality/integrity | No | Requires TLS/WS-Security and access control |
+| Antivirus/file type detection | No | Requires inspecting actual binary bytes |
+| Business idempotency | No | Requires request ID/transactions/unique constraints |
 
-**Lợi ích lớn nhất** là tránh chuyển binary lớn thành một khối ký tự base64 trên wire. Nhưng phải đo với SOAP stack, gateway và đối tác cụ thể. Một MTOM client không thể ép server không hỗ trợ XOP hiểu một MIME multipart response.
+**The biggest benefit** is avoiding converting large binaries into a block of base64 characters on the wire. However, you must measure with your specific SOAP stack, gateways, and partners. An MTOM client cannot force a server that lacks XOP support to understand a MIME multipart response.
 
-## 15. SOAP with Attachments (SwA) khác MTOM như thế nào?
+## 15. How Does SOAP with Attachments (SwA) Differ from MTOM?
 
-Cả hai đều có thể dùng MIME multipart, nhưng ý nghĩa ở tầng contract khác nhau.
+Both can use MIME multipart, but their meaning at the contract layer differs.
 
-| Tiêu chí | Inline base64 | MTOM/XOP | SOAP with Attachments thủ công |
+| Criterion | Inline base64 | MTOM/XOP | Manual SOAP with Attachments |
 | --- | --- | --- | --- |
-| Nội dung nhị phân trong XML Infoset | Có, dưới dạng base64 text | **Có về mặt logic**, nhưng tối ưu wire | Thường là liên kết/metadata tới part độc lập |
-| Wire format | Một SOAP XML | Multipart/related + XOP | Multipart/related + attachments |
-| XSD field | `xs:base64Binary` | Vẫn `xs:base64Binary` | Có thể dùng URI/`swaRef` hoặc mô hình riêng |
-| Mapping ứng dụng | `byte[]`/text | JAXB `byte[]`/`DataHandler` với MTOM | Application đọc `MimeMessage` attachments |
-| Hỗ trợ đối tác | SOAP XML thông thường | Phải hỗ trợ MTOM/XOP | Phải hỗ trợ SwA/protocol đã thỏa thuận |
-| Reference đến binary | Nội dung element | `xop:Include href="cid:..."` ở root part | Thường dùng `cid:...` theo contract |
-| Rủi ro | Base64 cost | MIME/XOP interoperability | CID mapping và business semantics riêng |
+| Binary content in XML Infoset | Yes, as base64 text | **Yes logically**, optimized on wire | Usually a link/metadata to an independent part |
+| Wire format | Single SOAP XML | Multipart/related + XOP | Multipart/related + attachments |
+| XSD field | `xs:base64Binary` | Still `xs:base64Binary` | May use URI/`swaRef` or custom model |
+| Application mapping | `byte[]`/text | JAXB `byte[]`/`DataHandler` with MTOM | Application reads `MimeMessage` attachments |
+| Partner support | Standard SOAP XML | Must support MTOM/XOP | Must support SwA/agreed protocol |
+| Reference to binary | Element content | `xop:Include href="cid:..."` in root part | Often uses `cid:...` per contract |
+| Risks | Base64 cost | MIME/XOP interoperability | Custom CID mapping and business semantics |
 
-### 15.1. Hai hiểu nhầm dễ gây lỗi
+### 15.1. Two Error-Prone Misconceptions
 
-- **Thêm MIME attachment thủ công ≠ đã bật MTOM**. Nếu JAXB Body vẫn chứa base64 và bạn cũng add file vào MimeMessage, có thể vô tình gửi **hai bản cùng dữ liệu**.
-- **Bật MTOM ≠ mọi attachment có thể được application tìm bằng một field CID do mình tự đặt**. Runtime MTOM quản lý XOP references và attachment parts theo binding; không đồng nhất với một SwA schema tùy biến.
+- **Adding a MIME attachment manually ≠ enabling MTOM.** If the JAXB Body still contains base64 and you also add the file to `MimeMessage`, you may accidentally send **two copies of the same data**.
+- **Enabling MTOM ≠ application code can look up every attachment via a custom CID field.** The MTOM runtime manages XOP references and attachment parts based on the binding; it is not equivalent to a custom SwA schema.
 
-Khi tích hợp, hãy xác nhận cụ thể bên đối tác nói tới MTOM/XOP, SwA, `swaRef` hay một cơ chế đặc thù. Tên “SOAP attachments” trong tài liệu đối tác đôi khi chưa đủ xác định wire protocol.
+During integration, clarify specifically whether the partner means MTOM/XOP, SwA, `swaRef`, or a proprietary mechanism. Simply calling it "SOAP attachments" in partner docs is often insufficient to identify the wire protocol.
 
-## 16. Spring-WS: cấu hình JAXB marshaller cho MTOM
+## 16. Spring-WS: Configuring the JAXB Marshaller for MTOM
 
-Spring Framework `Jaxb2Marshaller` có tùy chọn `setMtomEnabled(boolean)`; mặc định là `false`. Bật nó là **một phần** của việc hỗ trợ MTOM.
+Spring Framework's `Jaxb2Marshaller` provides `setMtomEnabled(boolean)`, which defaults to `false`. Enabling it is **one part** of supporting MTOM.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -634,27 +634,27 @@ public class DocumentSoapClientConfig {
 }
 ```
 
-Ví dụ dùng Spring-WS/Jakarta hiện đại và SAAJ message factory. Đây là **bộ khung**, chưa có HTTP sender, TLS/mTLS, WS-Security interceptor, timeouts, Fault resolver hoặc SOAPAction. Địa chỉ `example.invalid` chỉ dùng để minh họa.
+This example uses modern Spring-WS/Jakarta and the SAAJ message factory. It is a **skeleton**, without an HTTP sender, TLS/mTLS, WS-Security interceptor, timeouts, Fault resolver, or SOAPAction. The `example.invalid` address is for illustration only.
 
-### 16.1. Chỉ setMtomEnabled(true) đã đủ chưa?
+### 16.1. Is Calling setMtomEnabled(true) Alone Enough?
 
-Chưa chắc. Cần đồng thời kiểm:
+Not necessarily. You must also verify:
 
-1. JAXB model field có thể cung cấp binary cho MTOM (ví dụ `DataHandler` và metadata MIME phù hợp), không chỉ một giá trị text đã base64 hóa từ trước.
-2. Message factory thực sự hỗ trợ MIME/XOP packaging.
-3. HTTP sender không làm sai multipart headers/boundaries.
-4. Đối tác hỗ trợ MTOM/XOP và đúng SOAP version/binding.
-5. Kích thước file và provider optimization policy có kích hoạt MTOM hay vẫn inline.
-6. Security policy cho SOAP Body và attachment parts được thỏa thuận.
-7. Test **HTTP wire bytes**, không chỉ assert Java property `mtomEnabled=true`.
+1. The JAXB model field can supply binary data for MTOM (for example, `DataHandler` with appropriate MIME metadata), not a pre-base64-encoded text value.
+2. The message factory actually supports MIME/XOP packaging.
+3. The HTTP sender does not corrupt multipart headers/boundaries.
+4. The partner supports MTOM/XOP and the matching SOAP version/binding.
+5. File size and provider optimization policies actually trigger MTOM rather than keeping it inline.
+6. The security policy for the SOAP Body and attachment parts is agreed upon.
+7. Test **HTTP wire bytes**, not just asserting the Java property `mtomEnabled=true`.
 
-Không gửi base64 String cho một JAXB property đã khai báo là binary rồi mong runtime decode/re-encode tối ưu tự động.
+Do not pass a base64 String into a JAXB property declared as binary and expect the runtime to decode and re-encode it into an optimized attachment automatically.
 
-## 17. JAXB DataHandler so với byte[]
+## 17. JAXB DataHandler vs. byte[]
 
-Khi làm việc với binary lớn, JAXB có thể dùng `jakarta.activation.DataHandler` thay cho `byte[]` khi binding và MIME metadata cho phép. `DataHandler` giúp biểu diễn nội dung thông qua một data source, có khả năng mở stream thay vì bắt buộc giữ toàn bộ bytes trong một mảng.
+When working with large binaries, JAXB can use `jakarta.activation.DataHandler` instead of `byte[]` when bindings and MIME metadata allow. `DataHandler` represents content through a data source, enabling stream access rather than forcing all bytes into a single array.
 
-Một class JAXB thủ công *minh họa cơ chế annotation*:
+A manual JAXB class *illustrating the annotation mechanism*:
 
 ```java
 import jakarta.activation.DataHandler;
@@ -686,21 +686,21 @@ public class BinaryContent {
 }
 ```
 
-Class này chỉ minh họa annotation và type, **không phải generated class từ XSD mục 7** và không được dùng thay `UploadEvidenceRequest` mà không thay contract cho khớp. `@XmlMimeType` là thông tin binding/MIME giúp JAXB biết media type mong đợi; không tự làm file an toàn hoặc thay authorization.
+This class only demonstrates the annotation and type; it is **not the generated class from the XSD in section 7** and must not replace `UploadEvidenceRequest` without aligning the contract. `@XmlMimeType` is binding/MIME metadata that informs JAXB of the expected media type; it does not make a file safe or replace authorization.
 
-Với XJC, `xs:base64Binary` thường sinh `byte[]`, còn việc có ra `DataHandler` phụ thuộc schema XML MIME metadata/binding/toolchain. **Kiểm tra generated code thật** trước khi thiết kế bộ nhớ/streaming.
+With XJC, `xs:base64Binary` typically generates `byte[]`, while generating `DataHandler` depends on schema XML MIME metadata, binding customizations, and toolchain settings. **Inspect the actual generated code** before designing memory/streaming behavior.
 
-### 17.1. DataHandler cũng có lifecycle
+### 17.1. DataHandler Also Has a Lifecycle
 
-Một `DataHandler` có thể dựa trên `FileDataSource`, in-memory data source hoặc stream tự định nghĩa. Nguồn dữ liệu phải còn tồn tại đến khi SOAP message đã được serialize; một file tạm bị xóa quá sớm có thể làm MTOM serialization thất bại.
+A `DataHandler` may be backed by a `FileDataSource`, an in-memory data source, or a custom stream. The data source must remain alive until the SOAP message has been fully serialized; deleting a temporary file too early can cause MTOM serialization to fail.
 
-Không đưa một `InputStream` đã đọc hết vào DataHandler rồi kỳ vọng HTTP client tự rewind. Một số implementation có thể đọc lại source khi retry hoặc xác định kích thước; nguồn dữ liệu phải có chính sách mở stream và cleanup rõ ràng.
+Do not pass an already-consumed `InputStream` into a `DataHandler` and expect the HTTP client to rewind it automatically. Some implementations may re-read the source on retries or to determine size; the data source must have a clear stream-opening and cleanup policy.
 
-## 18. XML MIME content type: giúp hợp đồng dễ hiểu hơn
+## 18. XML MIME Content Type: Making the Contract Clearer
 
-W3C có tài liệu **Describing Media Content of Binary Data in XML**, mô tả annotation `xmime:expectedContentTypes` và metadata `xmime:contentType` cho binary elements.
+The W3C note **Describing Media Content of Binary Data in XML** defines the `xmime:expectedContentTypes` annotation and `xmime:contentType` metadata for binary elements.
 
-Một phần tử trong XSD có thể được khai báo:
+An element in XSD can be declared as:
 
 ```xml
 <xs:element
@@ -709,24 +709,24 @@ Một phần tử trong XSD có thể được khai báo:
     xmime:expectedContentTypes="application/pdf"/>
 ```
 
-Đoạn trên giả định `xs` được khai báo là `http://www.w3.org/2001/XMLSchema` và `xmime` được khai báo là `http://www.w3.org/2005/05/xmlmime`. Đây là **trích đoạn schema**, có thể đặt trong complex type của `UploadEvidenceRequest` khi thiết kế contract thực.
+This assumes `xs` is declared as `http://www.w3.org/2001/XMLSchema` and `xmime` as `http://www.w3.org/2005/05/xmlmime`. This is a **schema excerpt** that can be placed inside the complex type of `UploadEvidenceRequest` when designing a real contract.
 
-Lưu ý:
+Notes:
 
-- `xmime:expectedContentTypes` là một **schema annotation**, không phải bằng chứng payload có thực là PDF.
-- Không phải mọi XJC version, JAXB runtime hoặc .NET stack đều sinh cùng một property type từ annotation này.
-- Nếu XSD đã dùng `BinaryContentType` custom như mục 7, cần thay đúng phần declaration hoặc thêm annotation theo schema design đã kiểm chứng, không sao chép cùng lúc hai khai báo `content` trùng tên.
-- Có thể dùng một field metadata `mediaType` riêng trong contract nếu đó là yêu cầu nghiệp vụ; hãy thống nhất giá trị giữa XML metadata và MIME Content-Type.
+- `xmime:expectedContentTypes` is a **schema annotation**, not proof that the payload is actually a PDF.
+- Not every XJC version, JAXB runtime, or .NET stack generates the exact same property type from this annotation.
+- If the XSD already uses a custom `BinaryContentType` as in section 7, update the exact declaration or apply annotations according to your verified schema design—do not paste two duplicate `content` declarations.
+- You may keep a separate `mediaType` metadata field in the contract if required by business logic; keep values consistent between XML metadata and the MIME `Content-Type`.
 
-### 18.1. MIME Content-Type có thể bị giả mạo
+### 18.1. MIME Content-Type Can Be Spoofed
 
-Client có thể gửi `application/pdf` nhưng bytes thực là ZIP, HTML hoặc một executable. Server phải kiểm **magic bytes, cấu trúc file thực, media policy, malware scan và giới hạn parser**, không chỉ tin tên file, extension hoặc Content-Type do client khai.
+A client can declare `application/pdf` while sending actual bytes that are a ZIP, HTML, or executable. The server must check **magic bytes, actual file structure, media policy, malware scanning, and parser limits**, rather than trusting the client-supplied filename, extension, or `Content-Type`.
 
-Đặc biệt không render trực tiếp file upload lên browser với Content-Type do client tự khai mà không kiểm soát content sniffing, download headers và isolation.
+In particular, never render uploaded files directly in a browser using a client-declared `Content-Type` without controlling content sniffing, download headers, and isolation.
 
-## 19. Thêm MIME attachment thủ công với Spring-WS
+## 19. Adding Manual MIME Attachments with Spring-WS
 
-Spring-WS có interface `org.springframework.ws.mime.MimeMessage` với API:
+Spring-WS provides the `org.springframework.ws.mime.MimeMessage` interface with the API:
 
 ```java
 Attachment addAttachment(
@@ -735,9 +735,9 @@ Attachment addAttachment(
     String contentType);
 ```
 
-Ngoài ra còn có overload nhận `File` hoặc `jakarta.activation.DataHandler`.
+There are also overloads accepting `File` or `jakarta.activation.DataHandler`.
 
-Ví dụ một **request callback**:
+Example of a **request callback**:
 
 ```java
 import org.springframework.core.io.FileSystemResource;
@@ -766,30 +766,30 @@ public final class EvidenceAttachmentCallback {
 }
 ```
 
-Đây là **ví dụ attachment thủ công**, không tự chứng minh MTOM. Phần **SOAP Body phải theo contract** và phải chứa tham chiếu thích hợp đến Content-ID nếu dùng cơ chế SwA; nếu chỉ add MIME part mà Body không biết đến nó, bên nhận có thể không biết part đó phục vụ nghiệp vụ nào.
+This is a **manual attachment example** and does not imply MTOM. The **SOAP Body must follow the contract** and include an appropriate reference to the Content-ID if using an SwA mechanism; if you merely add a MIME part without the Body knowing about it, the receiver may have no idea which business context the part belongs to.
 
-### 19.1. InputStreamSource phải mở stream mới
+### 19.1. InputStreamSource Must Open a Fresh Stream
 
-Javadoc Spring-WS nêu rõ `MimeMessage.addAttachment(contentId, InputStreamSource, contentType)` có thể gọi `InputStreamSource.getInputStream()` **nhiều lần**.
+The Spring-WS Javadoc explicitly states that `MimeMessage.addAttachment(contentId, InputStreamSource, contentType)` may invoke `InputStreamSource.getInputStream()` **multiple times**.
 
-Do đó:
+Therefore:
 
-- `FileSystemResource` thường phù hợp nếu file có sẵn và còn tồn tại suốt thời gian gửi.
-- `ByteArrayResource` phù hợp với dữ liệu nhỏ đã có trong memory, nhưng không nên đọc trước file lớn chỉ để tạo nó.
-- Một `InputStreamResource` gắn với cùng một stream dùng một lần có thể không phù hợp nếu runtime đọc lại.
-- Nếu phải upload stream sinh động, thiết kế data source có thể tái tạo stream hoặc kiểm tra sender/provider hỗ trợ one-shot streaming và không retry ngầm.
+- `FileSystemResource` is usually suitable if the file already exists and remains available for the duration of sending.
+- `ByteArrayResource` suits small data already in memory, though you should not preload huge files just to construct it.
+- An `InputStreamResource` wrapping a single-use stream may fail if the runtime reads it more than once.
+- If you must upload dynamically generated streams, design a re-creatable data source or verify that the sender/provider supports one-shot streaming with no silent retries.
 
-### 19.2. Content-ID phải gắn với hợp đồng
+### 19.2. Content-ID Must Tie Back to the Contract
 
-Với SwA kiểu custom, Body có thể có `<doc:attachmentHref>cid:evidence-1@example.invalid</doc:attachmentHref>`. Nhưng **chỉ dùng mẫu này khi XSD/WSDL của đối tác thật sự mô tả nó**.
+In custom SwA designs, the Body might contain `<doc:attachmentHref>cid:evidence-1@example.invalid</doc:attachmentHref>`. However, **only use this pattern when the partner's XSD/WSDL explicitly specifies it**.
 
-MTOM `xop:Include` do framework quản lý không đồng nghĩa với việc ứng dụng phải tự viết `attachmentHref` vào request Body.
+Framework-managed MTOM `xop:Include` does not mean the application should manually write an `attachmentHref` into the request Body.
 
-## 20. Đọc MIME attachments phía server
+## 20. Reading MIME Attachments on the Server Side
 
-Khi handler cần xử lý attachments thủ công, có thể lấy `MimeMessage` từ Spring-WS `MessageContext` (trong vùng SOAP adapter), rồi tìm hoặc duyệt các parts.
+When a handler needs to process manual attachments, it can obtain `MimeMessage` from the Spring-WS `MessageContext` (within the SOAP adapter layer) and look up or iterate over parts.
 
-Ví dụ hướng dẫn:
+Illustrative example:
 
 ```java
 import java.io.IOException;
@@ -820,15 +820,15 @@ public final class EvidenceAttachmentReader {
 }
 ```
 
-`InvalidAttachmentException` là exception ứng dụng phải định nghĩa. Hàm trên chọn một part theo Content-ID, **chưa đủ để bảo đảm** không có duplicate IDs, content-type đúng, file size trong giới hạn hoặc binary thực hợp lệ.
+`InvalidAttachmentException` is an application-defined exception. This method fetches a part by Content-ID; it is **not sufficient on its own** to guarantee no duplicate IDs, valid content type, size within limits, or valid binary content.
 
-Với flow MTOM + JAXB, ứng dụng thường nhận binary thông qua JAXB property/`DataHandler`, không cần tự đọc MIME part bằng `getAttachment()`. Nếu dùng cả hai cơ chế, phải phân biệt rõ mỗi operation thuộc kiểu nào.
+In an MTOM + JAXB flow, the application normally receives binary data via the JAXB property/`DataHandler` without manually calling `getAttachment()`. If both mechanisms are used in the same service, clearly distinguish which style each operation uses.
 
-### 20.1. Đọc InputStream có giới hạn
+### 20.1. Reading InputStream with a Size Limit
 
-`Attachment.getInputStream()` cho phép đọc bytes. Luôn có giới hạn kích thước thực tế, **không chỉ tin `Attachment.getSize()`** hoặc HTTP Content-Length.
+`Attachment.getInputStream()` reads the bytes. Always enforce an actual byte limit, **never rely solely on `Attachment.getSize()`** or the HTTP `Content-Length`.
 
-Một helper copy có giới hạn:
+A bounded copy helper:
 
 ```java
 import java.io.IOException;
@@ -863,13 +863,13 @@ public final class LimitedBinaryCopy {
 }
 ```
 
-`AttachmentTooLargeException` là exception ứng dụng chưa được khai báo ở đây. Lớp gọi phải quản lý `try-with-resources` cho input/output streams theo ownership, rồi xóa file tạm/rollback transaction nếu thất bại.
+`AttachmentTooLargeException` is an application exception not declared here. The caller must manage `try-with-resources` for input/output streams according to ownership, and delete temporary files or roll back transactions on failure.
 
-**Đừng tiếp tục truyền request body** sau khi phát hiện vượt quota nếu HTTP parser cần drain hay đóng kết nối; xử lý theo policy và tránh để resource leak.
+**Do not continue buffering the request body** after detecting a quota violation if the HTTP parser needs to drain or close the connection; handle according to policy and avoid resource leaks.
 
-## 21. Tối ưu hóa lớn nhất đôi khi là không đưa file vào SOAP
+## 21. Sometimes the Biggest Optimization Is Keeping Files Out of SOAP
 
-Có những hệ thống nên tách **metadata/command** khỏi dữ liệu file:
+Some systems should separate **metadata/commands** from file data:
 
 ```mermaid
 sequenceDiagram
@@ -884,20 +884,20 @@ sequenceDiagram
     S-->>C: Accepted / Processing status
 ```
 
-Lợi ích tiềm năng:
+Potential benefits:
 
-- Không giữ file lớn bên trong SOAP message/DOM.
-- Có resumable/multipart upload hoặc direct-to-storage khi storage hỗ trợ.
-- SOAP vẫn điều phối quyền, metadata, trạng thái và xử lý nghiệp vụ.
-- Dễ đặt quota và vòng đời file riêng.
+- Large files are never held inside SOAP messages or DOM trees.
+- Enables resumable/multipart uploads or direct-to-storage transfers when storage supports them.
+- SOAP still orchestrates authorization, metadata, state, and business processing.
+- Simplifies applying separate quotas and file lifecycles.
 
-Nhưng cách này cũng **không miễn phí**: thêm luồng giao dịch, signed URL có thời hạn, quyền truy cập object, cleanup file chưa confirm, replay protection, consistency và audit.
+However, this approach is **not free either**: it adds multi-step transaction flows, expiring signed URLs, object access permissions, cleanup of unconfirmed files, replay protection, consistency handling, and auditing.
 
-Chỉ chọn phương án này nếu đối tác, bảo mật và hạ tầng cho phép. Khi WSDL đã ký kết yêu cầu MTOM, không tự đổi sang URL upload mà không version hợp đồng.
+Choose this option only if partners, security, and infrastructure permit it. When a signed WSDL requires MTOM, do not switch to URL-based upload without versioning the contract.
 
-## 22. Khi nào MTOM có lợi hơn base64 inline?
+## 22. When Does MTOM Outperform Inline Base64?
 
-Có thể hình dung:
+You can conceptualize it as:
 
 \[
 S_{\text{inline}} \approx E + 4\left\lceil n/3\right\rceil
@@ -907,147 +907,147 @@ S_{\text{inline}} \approx E + 4\left\lceil n/3\right\rceil
 S_{\text{MTOM}} \approx E' + n + H_{\text{MIME}}
 \]
 
-Trong đó:
+Where:
 
-- `E`: phần SOAP Envelope và metadata inline.
-- `E'`: XML root part có `xop:Include` thay base64 content.
-- `H_MIME`: MIME headers, boundaries, Content-ID và framing.
-- `n`: số byte nhị phân gốc.
+- `E`: inline SOAP Envelope and metadata.
+- `E'`: XML root part containing `xop:Include` instead of base64 content.
+- `H_MIME`: MIME headers, boundaries, Content-ID, and framing.
+- `n`: number of original binary bytes.
 
-Đây là **mô hình xấp xỉ không nén**. Khi file nhỏ, `H_MIME` có thể lớn hơn phần base64 tiết kiệm. Khi file lớn, khoản tiết kiệm gần `n/3` tăng tuyến tính theo `n`, còn overhead MIME thường nhỏ hơn nhiều.
+This is an **uncompressed approximation model**. For small files, `H_MIME` can exceed the base64 savings. For large files, the savings of roughly `n/3` grow linearly with `n`, whereas MIME overhead remains relatively small.
 
-### 22.1. Một ước lượng ngưỡng chỉ để học
+### 22.1. An Illustrative Threshold for Learning Only
 
-Giả sử tổng chi phí MIME/XOP thêm so với inline khoảng **2 KiB** và bỏ qua các khác biệt CPU, nén, security, memory:
+Suppose total extra MIME/XOP overhead compared to inline is about **2 KiB**, ignoring differences in CPU, compression, security, and memory:
 
 \[
-n/3 \gtrsim 2048 \Rightarrow n \gtrsim 6144\ \text{byte}
+n/3 \gtrsim 2048 \Rightarrow n \gtrsim 6144\ \text{bytes}
 \]
 
-Điều này gợi ý MTOM có thể tiết kiệm byte mạng khi file trên khoảng 6 KiB **trong mô hình tưởng tượng**.
+This suggests MTOM might save network bytes for files above roughly 6 KiB **in this hypothetical model**.
 
-**Không coi 6 KiB là threshold khuyến nghị của Spring-WS, JAXB hoặc W3C.** Ngưỡng thực phụ thuộc MIME headers, provider, batching, network RTT, TLS, compression, streaming, message security và memory.
+**Do not treat 6 KiB as an official threshold recommended by Spring-WS, JAXB, or W3C.** The real threshold depends on MIME headers, provider behavior, batching, network RTT, TLS, compression, streaming, message security, and memory.
 
-### 22.2. Nhỏ chưa chắc MTOM tốt, lớn chưa chắc streaming tốt
+### 22.2. Small Does Not Guarantee Inline Is Better, Large Does Not Guarantee Streaming Works
 
-Một file 1 KiB chỉ tốn thêm 344 ký tự base64, trong khi multipart boundaries/headers có thể xấp xỉ hoặc vượt mức đó. Một file 50 MiB có thể tiết kiệm đáng kể byte mạng khi MTOM, nhưng nếu SAAJ hoặc HTTP sender buffer toàn phần thì peak heap vẫn cao.
+A 1 KiB file only adds 344 base64 characters, while multipart boundaries/headers can match or exceed that. A 50 MiB file can save significant network bytes under MTOM, yet if SAAJ or the HTTP sender buffers the whole message, peak heap remains high.
 
-Kết luận phải dựa vào **benchmark end-to-end và hợp đồng đối tác**, không chỉ bật một flag.
+Decisions must be based on **end-to-end benchmarks and partner contracts**, not just flipping a flag.
 
-## 23. HTTP compression có xóa lợi thế của MTOM không?
+## 23. Does HTTP Compression Eliminate MTOM's Advantage?
 
-Một số lập luận cho rằng HTTP gzip có thể nén base64 xuống gần byte nhị phân gốc, nên không cần MTOM. Thực tế phức tạp hơn:
+Some argue that HTTP gzip can compress base64 down near the original binary byte count, making MTOM unnecessary. Reality is more nuanced:
 
-- Base64 tạo thêm ký tự có tính cấu trúc, compression có thể khôi phục một phần overhead.
-- File JPEG/PNG/ZIP/PDF thường **đã nén hoặc có vùng đã nén**, nên nén thêm không giống nén text thuần.
-- Compression tốn CPU và có thể tạo buffer.
-- SOAP intermediaries hoặc security policy có thể hạn chế transparent content compression.
-- Attachment binary có thể có `Content-Transfer-Encoding: binary` nhưng multipart package không mặc định được HTTP gzip.
+- Base64 introduces structured character patterns, so compression can recover part of the expansion overhead.
+- JPEG/PNG/ZIP/PDF files are often **already compressed or contain compressed segments**, so further compression behaves differently from compressing plain text.
+- Compression consumes CPU and may introduce buffering.
+- SOAP intermediaries or security policies may restrict transparent content compression.
+- Binary attachments may declare `Content-Transfer-Encoding: binary`, and multipart packages are not always HTTP-gzipped by default.
 
-Vì vậy, cần đo bốn phương án trong cùng test:
+Therefore, benchmark all four combinations in the same test suite:
 
-1. Inline base64, không HTTP compression.
-2. Inline base64, có compression nếu cả hai phía hỗ trợ.
-3. MTOM/XOP, không HTTP compression.
-4. MTOM/XOP, có compression nếu policy/stack cho phép.
+1. Inline base64, no HTTP compression.
+2. Inline base64, with compression if supported by both sides.
+3. MTOM/XOP, no HTTP compression.
+4. MTOM/XOP, with compression if allowed by policy and stack.
 
-Không tự bật compression cho dữ liệu nhạy cảm khi có rủi ro side-channel hoặc kết hợp attacker-controlled text với secret trong cùng compression context; đánh giá threat model.
+Do not blindly enable compression on sensitive data when side-channel risks exist or attacker-controlled text shares a compression context with secrets; evaluate the threat model.
 
-## 24. Bảo mật: file binary không trở nên an toàn vì nằm trong SOAP
+## 24. Security: Binary Files Do Not Become Safe Because They Are in SOAP
 
-### 24.1. Kiểm tra trước khi lưu hoặc xử lý
+### 24.1. Checks Before Storing or Processing
 
-Mỗi attachment cần chính sách rõ:
+Each attachment requires explicit policies:
 
-| Kiểm soát | Mục đích |
+| Control | Purpose |
 | --- | --- |
-| Quota tổng HTTP request | Chặn request body quá lớn trước khi tiêu tốn quá nhiều tài nguyên |
-| Giới hạn MIME parts/độ sâu | Chặn nhiều attachments và multipart complexity |
-| Giới hạn decoded bytes | Chặn payload lớn dù Content-Length bị thiếu hoặc giả |
-| Allowlist media type | Chỉ nhận loại file được phép theo hợp đồng |
-| File signature/magic bytes | Phát hiện Content-Type/extension không khớp |
-| Malware scanning | Giảm rủi ro file độc hại |
-| Safe storage key | Chống path traversal từ `fileName` |
-| SHA-256/length verification | Phát hiện hỏng hoặc nhầm nội dung |
-| Authorization | Chỉ caller hợp lệ mới được upload/download |
-| Retention/cleanup | Không giữ file tạm vô thời hạn |
-| Rate limiting/quota theo tenant | Chống làm cạn storage và xử lý |
+| Total HTTP request quota | Reject oversized request bodies before consuming excessive resources |
+| MIME part count/depth limit | Prevent attachment flooding and multipart complexity attacks |
+| Decoded byte limit | Block oversized payloads even when `Content-Length` is missing or spoofed |
+| Media type allowlist | Accept only file formats permitted by the contract |
+| File signature/magic bytes | Detect mismatched `Content-Type` or file extension |
+| Malware scanning | Reduce the risk of malicious files |
+| Safe storage key | Prevent path traversal via `fileName` |
+| SHA-256/length verification | Detect corruption or content mismatch |
+| Authorization | Only authorized callers may upload/download |
+| Retention/cleanup | Do not keep temporary files indefinitely |
+| Per-tenant rate limiting/quota | Prevent storage and processing exhaustion |
 
-`fileName="../../secret.txt"` không bao giờ được nối trực tiếp vào đường dẫn lưu file. Storage nên cấp object key do server quản lý; tên gốc chỉ là metadata đã lọc.
+`fileName="../../secret.txt"` must never be concatenated directly into a file storage path. Storage should assign a server-managed object key; the original name is only sanitized metadata.
 
-### 24.2. XML parser security vẫn quan trọng
+### 24.2. XML Parser Security Still Matters
 
-MTOM root part vẫn là XML. Server phải chống:
+The MTOM root part is still XML. The server must defend against:
 
-- DTD/external entities và XXE/SSRF.
-- Entity expansion gây cạn CPU/memory.
-- XML quá sâu, quá nhiều phần tử.
-- Namespace confusion và malformed MIME boundaries.
-- Duplicate/missing Content-ID và tham chiếu `cid:` sai.
+- DTDs/external entities and XXE/SSRF.
+- Entity expansion causing CPU/memory exhaustion.
+- Excessively deep XML or too many elements.
+- Namespace confusion and malformed MIME boundaries.
+- Duplicate/missing Content-IDs and invalid `cid:` references.
 
-Không vì binary part được gửi ngoài XML text mà tắt XML validation và parser hardening của SOAP Envelope.
+Never disable XML validation or SOAP Envelope parser hardening just because the binary part travels outside XML text.
 
-### 24.3. Giới hạn phải đặt ở nhiều tầng
+### 24.3. Limits Must Be Enforced at Multiple Layers
 
-`xs:maxLength` kiểm giá trị nhị phân theo schema nếu validation được áp dụng. Nó **không thay thế** reverse proxy request-size limits, servlet/container multipart quotas, heap limits, storage quotas hoặc streaming read limits.
+`xs:maxLength` checks the binary value per schema when validation is enabled. It **does not replace** reverse proxy request-size limits, servlet/container multipart quotas, heap limits, storage quotas, or streaming read limits.
 
-Nếu lỗi quá kích thước bị chặn ở gateway, client có thể nhận **HTTP 413** hoặc transport error mà không có SOAP Fault. Không mặc định mọi lỗi upload đều trả typed SOAP Fault.
+If an oversized request is blocked at the gateway, the client may receive **HTTP 413** or a transport error without a SOAP Fault. Do not assume every upload error returns a typed SOAP Fault.
 
-## 25. TLS, WS-Security và chữ ký lên attachments
+## 25. TLS, WS-Security, and Signing Attachments
 
-SOAP service có thể yêu cầu:
+A SOAP service may require:
 
-- HTTPS/TLS để bảo vệ transport.
-- mTLS để xác thực client workload.
-- WS-Security UsernameToken/X.509 signature/timestamp cho SOAP message.
-- Chính sách ký/mã hóa **binary attachment** nếu dữ liệu cần message-level integrity/confidentiality xuyên trung gian.
+- HTTPS/TLS for transport protection.
+- mTLS for client workload authentication.
+- WS-Security UsernameToken/X.509 signature/timestamp for the SOAP message.
+- Signing/encryption policies for **binary attachments** when data requires message-level integrity/confidentiality across intermediaries.
 
-**Không giả định chữ ký SOAP Body tự động bảo vệ mọi MIME part được thêm thủ công.** SOAP XML Signature, MTOM/XOP và WS-Security attachment security profiles có yêu cầu xử lý/canonicalization khác nhau, cần được cả hai phía hỗ trợ đúng.
+**Do not assume signing the SOAP Body automatically protects manually added MIME parts.** SOAP XML Signature, MTOM/XOP, and WS-Security attachment security profiles have distinct processing and canonicalization requirements that both sides must support correctly.
 
-### 25.1. Vấn đề ký và biến đổi XML
+### 25.1. Signing and XML Transformation Pitfalls
 
-Nếu SOAP Body đã ký mà một intermediary đổi XML prefix/whitespace theo cách ảnh hưởng canonicalization hoặc thay binary part/reference không phù hợp profile, verification có thể thất bại. Không tự sửa `xop:Include` hoặc reserialize SOAP message đã ký mà chưa kiểm tra WS-Security stack.
+If a SOAP Body is signed and an intermediary alters XML prefixes/whitespace in a way that breaks canonicalization, or modifies binary parts/references outside the profile, verification may fail. Do not manually alter `xop:Include` or re-serialize a signed SOAP message without checking your WS-Security stack.
 
-Đối với dữ liệu nhạy cảm:
+For sensitive data:
 
-1. Xác định chính xác **những phần nào phải được ký và mã hóa** theo policy.
-2. Dùng interceptor/stack chuẩn hỗ trợ profile đó, ví dụ tích hợp WSS4J khi phù hợp.
-3. Kiểm MIME attachment references và content integrity.
-4. Kiểm chứng client Java và đối tác (.NET/ESB) có cùng thuật toán và cách canonicalization.
-5. Không đưa private key, token, raw attachment hay full SOAP XML vào log.
+1. Define precisely **which parts must be signed and encrypted** per policy.
+2. Use a standard interceptor/stack that supports that profile, such as WSS4J integration where appropriate.
+3. Verify MIME attachment references and content integrity.
+4. Confirm the Java client and partner (.NET/ESB) agree on algorithms and canonicalization rules.
+5. Never write private keys, tokens, raw attachments, or full SOAP XML into logs.
 
-### 25.2. Transport authentication khác file authorization
+### 25.2. Transport Authentication Is Not File Authorization
 
-Một caller được mTLS xác thực và gửi SOAP đúng schema chưa mặc nhiên được tải file của tenant khác. Application service phải kiểm quyền trên document ID/owner/resource cụ thể; không chỉ tin `documentId` hoặc `tenantCode` trong SOAP Body/Header.
+A caller authenticated via mTLS sending schema-valid SOAP is not automatically authorized to download another tenant's file. The application service must verify permissions against the specific document ID, owner, or resource—never blindly trust `documentId` or `tenantCode` from the SOAP Body or Header.
 
-## 26. SOAP Fault và lỗi upload nhị phân
+## 26. SOAP Faults and Binary Upload Errors
 
-Một service cần phân biệt lỗi hợp đồng, nghiệp vụ, kỹ thuật và bảo mật:
+A service must distinguish contract, business, technical, and security errors:
 
-| Lỗi | Tầng phát hiện | Phản hồi gợi ý theo contract |
+| Error | Detection layer | Suggested contract response |
 | --- | --- | --- |
-| Text không phải base64 hợp lệ | XML/XSD/JAXB | SOAP Client/Sender Fault nếu xử lý SOAP được |
-| Base64 hợp lệ nhưng file rỗng không được phép | Business validation | Typed business Fault hoặc `REJECTED` |
-| File vượt `xs:maxLength` | XSD validation | Contract Fault nếu tới SOAP layer |
-| HTTP entity vượt gateway limit | Reverse proxy/HTTP | Có thể HTTP 413, không có SOAP Envelope |
-| MIME part thiếu/trùng Content-ID | MIME/XOP processing | Protocol/contract rejection, không xử lý nghiệp vụ |
-| Content-Type tự khai không khớp bytes | File policy | Typed business/security rejection |
-| File chứa malware | Security scan | Quarantine/rejected state theo workflow |
-| Attachment không được ký theo policy | WS-Security | Security rejection; không lưu file |
-| Storage unavailable | Infrastructure | Server/Receiver Fault hoặc async failure |
-| Timeout sau khi server đã lưu | Transport/unknown outcome | Client phải tra trạng thái theo request ID |
+| Non-base64 text | XML/XSD/JAXB | SOAP Client/Sender Fault if handled at SOAP layer |
+| Valid base64 but empty file disallowed | Business validation | Typed business Fault or `REJECTED` |
+| File exceeds `xs:maxLength` | XSD validation | Contract Fault if it reaches the SOAP layer |
+| HTTP entity exceeds gateway limit | Reverse proxy/HTTP | Possibly HTTP 413 with no SOAP Envelope |
+| Missing/duplicate MIME part Content-ID | MIME/XOP processing | Protocol/contract rejection, no business processing |
+| Declared Content-Type mismatches bytes | File policy | Typed business/security rejection |
+| File contains malware | Security scan | Quarantine/rejected state per workflow |
+| Attachment unsigned per policy | WS-Security | Security rejection; do not store file |
+| Storage unavailable | Infrastructure | Server/Receiver Fault or async failure |
+| Timeout after server saved the file | Transport/unknown outcome | Client must query status by request ID |
 
-Một client không nên retry tạo upload với `requestId` mới mỗi lần timeout: dữ liệu có thể đã được lưu, gây trùng chứng từ hoặc storage leak.
+A client should not retry an upload with a brand-new `requestId` on every timeout: the data may already have been persisted, causing duplicate documents or storage leaks.
 
-### 26.1. Fault detail phải có hợp đồng
+### 26.1. Fault Details Must Have a Contract
 
-Nếu muốn client đọc mã như `FILE_TOO_LARGE`, `CONTENT_TYPE_UNSUPPORTED` hay `CHECKSUM_MISMATCH`, nên công bố typed `ShipmentFaultDetail`/`DocumentFaultDetail` tương ứng trong XSD/WSDL thay vì đưa tên Java exception vào `faultstring`.
+If clients need to read codes such as `FILE_TOO_LARGE`, `CONTENT_TYPE_UNSUPPORTED`, or `CHECKSUM_MISMATCH`, publish a typed `ShipmentFaultDetail`/`DocumentFaultDetail` in the XSD/WSDL instead of placing Java exception names into `faultstring`.
 
-Trong WSDL request-response, có thể khai báo `wsdl:fault`/`soap:fault`; SOAP 1.1 và SOAP 1.2 dùng Fault formats khác. Khi lỗi xảy ra trước SOAP stack (TLS/gateway limit), không có gì bảo đảm client sẽ nhận typed Fault.
+In request-response WSDL operations, you can declare `wsdl:fault`/`soap:fault`; SOAP 1.1 and SOAP 1.2 use different Fault formats. When failures happen before the SOAP stack (TLS/gateway limits), there is no guarantee the client will receive a typed Fault.
 
-## 27. Kiểm thử đúng thứ: byte sau decode chứ không chỉ XML string
+## 27. Testing the Right Things: Decoded Bytes, Not Just XML Strings
 
-### 27.1. Unit test Base64
+### 27.1. Base64 Unit Test
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1078,186 +1078,186 @@ class Base64SizeTest {
 }
 ```
 
-Test này chứng minh đúng công thức và round-trip cho một dữ liệu nhỏ. Với kích thước lớn, dùng `long` để tránh overflow khi tính `n + 2`; không tạo một `byte[]` khổng lồ chỉ để test công thức.
+This test proves the formula and round-trip behavior on small data. For large sizes, use `long` to avoid overflow when computing `n + 2`; do not allocate a massive `byte[]` just to test the formula.
 
-### 27.2. Contract test với XSD
+### 27.2. Contract Tests with XSD
 
-Dùng các fixtures:
+Use fixtures such as:
 
-- `content = SGVsbG8=`: decode ra năm bytes.
-- Base64 không hợp lệ (ký tự ngoài bảng hoặc padding sai).
-- `<content/>`: zero-length binary theo policy.
-- XML sai thứ tự `xs:sequence`.
-- File name/mediaType rỗng.
-- Content > `xs:maxLength` khi đã decode.
-- QName sai namespace v1/v2.
-- Response `documentId` đúng schema.
+- `content = SGVsbG8=`: decodes to five bytes.
+- Invalid base64 (out-of-alphabet characters or malformed padding).
+- `<content/>`: zero-length binary per policy.
+- XML violating `xs:sequence` order.
+- Empty fileName/mediaType.
+- Content > `xs:maxLength` once decoded.
+- Wrong QName namespace (v1 vs. v2).
+- Schema-valid `documentId` in response.
 
-Nên kiểm **byte equality**, kích thước và checksum, không chỉ so text XML hay dùng string `contains("SGVsbG8=")`.
+Verify **byte equality**, length, and checksum, rather than just comparing XML text or asserting `contains("SGVsbG8=")`.
 
-### 27.3. MTOM wire test
+### 27.3. MTOM Wire Tests
 
-Không đủ để assert `marshaller.isMtomEnabled()` hoặc `content instanceof DataHandler`. Test qua HTTP/SOAP sender/receiver thật cần kiểm:
+Asserting `marshaller.isMtomEnabled()` or `content instanceof DataHandler` is not enough. Tests over an actual HTTP/SOAP sender and receiver should verify:
 
-1. HTTP `Content-Type` là `multipart/related` khi message được tối ưu.
-2. Root MIME part có `application/xop+xml` phù hợp binding.
-3. XML root part có đúng `xop:Include href="cid:..."`.
-4. MIME part có Content-ID khớp, byte count đúng.
-5. Bên nhận nhận đúng bytes gốc, bất kể có inline hoặc MTOM.
-6. Không gửi thừa một bản base64 inline **và** một bản MIME binary trùng.
-7. Chữ ký/security policy và SOAP Fault behavior hoạt động đúng.
-8. Client Java và stack đối tác có thể đọc cùng contract.
+1. HTTP `Content-Type` is `multipart/related` when the message is optimized.
+2. The root MIME part has `application/xop+xml` matching the binding.
+3. The XML root part contains the proper `xop:Include href="cid:..."`.
+4. The MIME part has a matching Content-ID and accurate byte count.
+5. The receiver obtains the exact original bytes regardless of inline or MTOM serialization.
+6. No duplicate inline base64 copy **and** MIME binary part are sent together.
+7. Signatures/security policies and SOAP Fault behavior work properly.
+8. Both the Java client and partner stacks can read the same contract.
 
-Lưu ý runtime được phép giữ inline cho payload nhỏ; test phải quy định rõ khi nào kỳ vọng MTOM thay vì giả định mọi file đều tối ưu.
+Note that runtimes are permitted to keep small payloads inline; tests must clearly specify when MTOM is expected instead of assuming every file is optimized.
 
-### 27.4. Kiểm thử attachment thủ công
+### 27.4. Testing Manual Attachments
 
-Nếu dùng `MimeMessage.addAttachment`, kiểm:
+When using `MimeMessage.addAttachment`, verify:
 
-- `getAttachment(contentId)` tìm đúng part, không nhầm ID với tên file.
-- `getAttachments()` có đúng số parts và không chứa part orphan.
-- `getContentType()` phù hợp policy và dữ liệu thực.
-- `getInputStream()` đọc đúng bytes.
-- InputStreamSource cung cấp **stream mới** nếu runtime đọc lại.
-- Duplicate/missing Content-ID bị xử lý.
-- Tệp tạm còn tồn tại đến khi gửi xong và được cleanup dù lỗi.
-- WS-Security protection cho attachment đúng profile nếu yêu cầu.
+- `getAttachment(contentId)` resolves the right part without confusing ID with filename.
+- `getAttachments()` contains the exact expected part count and no orphan parts.
+- `getContentType()` aligns with policy and actual data.
+- `getInputStream()` yields the exact bytes.
+- `InputStreamSource` supplies a **fresh stream** if the runtime reads it multiple times.
+- Duplicate/missing Content-IDs are handled properly.
+- Temporary files survive until transmission completes and are cleaned up even on error.
+- WS-Security protection on attachments matches the required profile if applicable.
 
-### 27.5. Test bảo mật
+### 27.5. Security Tests
 
-Kiểm tình huống:
+Test scenarios including:
 
-- Tệp zip bomb hoặc file được khai sai MIME type.
-- `fileName` có path traversal.
-- MIME multipart boundary sai hoặc nhiều parts bất thường.
-- XML chứa DTD/XXE.
-- Chữ ký WS-Security trên Body/attachment bị sửa.
-- Caller không có quyền trên document/tenant.
-- Upload size limit được áp dụng trước khi hết heap/disk.
-- Timeout sau commit không tạo tài liệu trùng nếu retry.
+- Zip bombs or files with spoofed MIME types.
+- Path traversal in `fileName`.
+- Malformed MIME multipart boundaries or abnormally high part counts.
+- XML containing DTD/XXE.
+- Tampered WS-Security signatures on the Body or attachment.
+- Unauthorized caller accessing another document/tenant.
+- Upload size limits enforced before exhausting heap or disk.
+- Timeouts after commit do not create duplicate documents on retry.
 
-## 28. Benchmark: so sánh inline và MTOM trong cùng điều kiện
+## 28. Benchmarking: Comparing Inline and MTOM Under Identical Conditions
 
-Một kế hoạch benchmark thực tế:
+A practical benchmark plan:
 
-| Biến số | Giá trị minh họa |
+| Variable | Illustrative values |
 | --- | --- |
-| Kích thước file | 1 KiB, 16 KiB, 256 KiB, 1 MiB, 8 MiB |
-| Dữ liệu | Random bytes, JPEG/PNG, PDF, text đã nén/chưa nén |
-| Cách truyền | Inline base64, MTOM/XOP |
-| SOAP version | SOAP 1.1 hoặc 1.2 theo binding |
-| Security | HTTPS, WS-Security bật/tắt theo profile được phép |
+| File size | 1 KiB, 16 KiB, 256 KiB, 1 MiB, 8 MiB |
+| Data | Random bytes, JPEG/PNG, PDF, compressed/uncompressed text |
+| Transmission mode | Inline base64, MTOM/XOP |
+| SOAP version | SOAP 1.1 or 1.2 per binding |
+| Security | HTTPS, WS-Security enabled/disabled per allowed profile |
 | Concurrency | 1, 5, 20 requests |
 | Metrics | HTTP entity bytes, p50/p95/p99, CPU, heap, GC, peak RSS |
-| Functional checks | Checksums, exact bytes, Fault, retry behavior |
+| Functional checks | Checksums, exact bytes, Faults, retry behavior |
 
-### 28.1. Đo đúng dữ liệu
+### 28.1. Measuring the Right Metrics
 
-- **File size**: số bytes gốc.
-- **Base64 characters**: `4 × ceil(n/3)`, không gồm XML tags.
-- **HTTP entity bytes**: SOAP XML hoặc multipart binary, trước/hoặc sau compression phải ghi rõ.
-- **Total bytes on wire**: cộng HTTP/TLS framing nếu tool đo được; không đồng nhất với entity bytes.
-- **Latency**: đo từ trước serialization đến khi nhận và xử lý response.
-- **Server heap**: đo peak concurrent memory, không chỉ trung bình.
-- **CPU/GC**: so lượng encode/decode/parse và đối tượng được cấp phát.
+- **File size**: original byte count.
+- **Base64 characters**: `4 × ceil(n/3)`, excluding XML tags.
+- **HTTP entity bytes**: SOAP XML or multipart binary, explicitly noting before or after compression.
+- **Total bytes on wire**: includes HTTP/TLS framing if measurable by your tooling; do not equate with entity bytes.
+- **Latency**: measured from before serialization until receiving and processing the response.
+- **Server heap**: measure peak concurrent memory, not just averages.
+- **CPU/GC**: compare encoding/decoding/parsing overhead and object allocation rates.
 
-Các số đo không thể so sánh nếu một đường dùng TLS+WS-Security mà đường kia tắt bảo mật để nhanh hơn. Đảm bảo cùng trust/authorization policy.
+Measurements are not comparable if one path uses TLS + WS-Security while the other disables security to run faster. Ensure identical trust and authorization policies.
 
-### 28.2. Không tối ưu hóa chỉ theo mạng
+### 28.2. Do Not Optimize Solely for Network Bytes
 
-Đôi khi MTOM giảm bytes gửi nhưng tăng thời gian MIME parsing ở receiver cũ. Đôi khi inline + gzip nhỏ hơn MTOM nếu dữ liệu dễ nén. Đôi khi SAAJ buffer làm heap thành nút thắt mặc dù network giảm. Quyết định production cần dựa trên **SLA, giới hạn phần cứng và tính tương thích với đối tác**.
+Sometimes MTOM reduces wire bytes but increases MIME parsing time on legacy receivers. Sometimes inline + gzip is smaller than MTOM for highly compressible data. Sometimes SAAJ buffering makes heap the bottleneck even when network traffic drops. Production decisions must rely on **SLAs, hardware limits, and partner interoperability**.
 
-## 29. Một quy trình triển khai file upload SOAP an toàn
+## 29. A Safe SOAP File Upload Implementation Workflow
 
-1. **Đọc WSDL/XSD và security policy**: xác nhận `xs:base64Binary`, SOAP version, MIME/MTOM/SwA requirements và Fault.
-2. **Chốt mô hình dữ liệu**: file size limit, media type allowlist, checksum, file name policy, retention, request ID.
-3. **Chọn wire format**: inline base64 cho file nhỏ; MTOM/XOP khi đối tác hỗ trợ và benchmark chứng minh lợi ích; SwA chỉ khi contract yêu cầu.
-4. **Sinh JAXB** từ XSD và xác định generated binary field là `byte[]` hay `DataHandler`.
-5. **Cấu hình Spring OXM**: bật `setMtomEnabled(true)` nếu dùng MTOM, message factory hỗ trợ MIME.
-6. **Cấu hình HTTP/TLS**: timeout, pooling, proxy, auth, truststore/mTLS certificate.
-7. **Cấu hình WS-Security**: xác nhận phần nào phải được ký/mã hóa; test attachment profile nếu cần.
-8. **Áp giới hạn đa tầng**: gateway/container, MIME part count, decoded bytes, disk quota, thread concurrency.
-9. **Kiểm dữ liệu thực**: format, checksum, malware, authorization, storage path safety.
-10. **Thiết kế transaction/idempotency**: upload cùng request ID không tạo đối tượng trùng sau timeout.
-11. **Tạo SOAP Fault/response** theo WSDL, phân biệt rejected/pending/accepted.
-12. **Kiểm thử XML, MIME, binary equality, security và interoperability** trên client stack thật.
-13. **Benchmark và quan sát**: entity bytes, CPU, heap, latency, số kết nối và lỗi upload.
-14. **Vận hành/cleanup**: file tạm, orphan MIME uploads, storage retention, credential/certificate rotation.
+1. **Review WSDL/XSD and security policy**: confirm `xs:base64Binary`, SOAP version, MIME/MTOM/SwA requirements, and Faults.
+2. **Finalize the data model**: file size limit, media type allowlist, checksum, filename policy, retention, and request ID.
+3. **Choose the wire format**: inline base64 for small files; MTOM/XOP when partners support it and benchmarks prove benefit; SwA only when the contract requires it.
+4. **Generate JAXB** from XSD and verify whether the generated binary field is `byte[]` or `DataHandler`.
+5. **Configure Spring OXM**: enable `setMtomEnabled(true)` if using MTOM and select a MIME-capable message factory.
+6. **Configure HTTP/TLS**: timeouts, connection pooling, proxy, authentication, truststore/mTLS certificates.
+7. **Configure WS-Security**: confirm which parts must be signed/encrypted; test attachment profiles if needed.
+8. **Enforce multi-layer limits**: gateway/container, MIME part count, decoded bytes, disk quota, thread concurrency.
+9. **Inspect actual data**: format, checksum, malware, authorization, storage path safety.
+10. **Design transactions/idempotency**: retrying with the same request ID does not create duplicate objects after a timeout.
+11. **Return SOAP Faults/responses** per WSDL, distinguishing rejected/pending/accepted states.
+12. **Test XML, MIME, binary equality, security, and interoperability** against real client stacks.
+13. **Benchmark and observe**: entity bytes, CPU, heap, latency, connection counts, and upload errors.
+14. **Operations/cleanup**: temporary files, orphan MIME uploads, storage retention, credential/certificate rotation.
 
-## 30. Bài tập thực hành
+## 30. Practice Exercises
 
-### Bài tập 1 — Tính overhead chính xác
+### Exercise 1 — Calculate Exact Overhead
 
-Tính `L(n)` và `Δ(n)` với `n = 0, 1, 2, 3, 4, 1024, 1048576`. Giải thích tại sao một file 1 byte tăng 300%, còn file lớn tiến gần tăng 33,33%.
+Compute `L(n)` and `Δ(n)` for `n = 0, 1, 2, 3, 4, 1024, 1048576`. Explain why a 1-byte file expands by 300%, whereas large files approach a 33.33% increase.
 
-### Bài tập 2 — Upload inline theo XSD
+### Exercise 2 — Inline Upload Against XSD
 
-Dùng XSD ở mục 7 và JAXB client gửi `Hello` bằng `xs:base64Binary`. Kiểm SOAP Body chứa `SGVsbG8=`, rồi ở server xác minh bytes sau decode là `48 65 6C 6C 6F`. Thử file rỗng và base64 sai padding.
+Using the XSD from section 7 and a JAXB client, send `Hello` via `xs:base64Binary`. Verify the SOAP Body contains `SGVsbG8=`, and on the server verify the decoded bytes are `48 65 6C 6C 6F`. Test an empty file and malformed base64 padding.
 
-### Bài tập 3 — Chuyển JAXB sang DataHandler/MTOM
+### Exercise 3 — Switch JAXB to DataHandler/MTOM
 
-Thiết kế binding/MIME annotation để model có `DataHandler` thay cho `byte[]` nếu toolchain hỗ trợ, bật `Jaxb2Marshaller.setMtomEnabled(true)` và gửi file 1 MiB. Ghi lại HTTP `Content-Type`/MIME parts; **không chỉ assert flag**.
+Design bindings/MIME annotations so the model uses `DataHandler` instead of `byte[]` if your toolchain supports it, enable `Jaxb2Marshaller.setMtomEnabled(true)`, and send a 1 MiB file. Capture the HTTP `Content-Type` and MIME parts; **do not merely assert the flag**.
 
-### Bài tập 4 — Phân biệt MTOM và attachment thủ công
+### Exercise 4 — Distinguish MTOM from Manual Attachments
 
-Tạo một `MimeMessage.addAttachment(...)` và một SOAP Body tham chiếu Content-ID theo một SwA contract tự thiết kế. So sánh với MTOM/XOP: ai tạo `xop:Include`, binary xuất hiện trong XML Infoset thế nào và khi nào body bị orphan/duplicate.
+Create a `MimeMessage.addAttachment(...)` call and a SOAP Body referencing the Content-ID using a custom SwA contract. Compare this with MTOM/XOP: who creates `xop:Include`, how the binary appears in the XML Infoset, and when the body can suffer from orphaned or duplicate parts.
 
-### Bài tập 5 — Kiểm giới hạn và an ninh
+### Exercise 5 — Test Limits and Security
 
-Tạo upload với media type giả, tên `../secret.txt`, file lớn hơn quota, MIME duplicate Content-ID và client không có quyền. Đảm bảo các request bị chặn mà không làm đầy heap/disk và không lộ dữ liệu trong Fault.
+Send uploads with a spoofed media type, filename `../secret.txt`, a file exceeding quota, duplicate MIME Content-IDs, and an unauthorized client. Ensure requests are blocked without exhausting heap/disk and without leaking sensitive data in Faults.
 
-### Bài tập 6 — Ký SOAP message có attachment
+### Exercise 6 — Sign a SOAP Message with Attachments
 
-Thiết lập WS-Security policy yêu cầu ký cả phần SOAP và binary attachment theo profile được hỗ trợ. Thử thay một byte attachment sau ký: xác minh receiver từ chối và không lưu file. So sánh với chỉ dùng TLS mà không có message-level signature.
+Configure a WS-Security policy requiring signatures on both the SOAP part and the binary attachment using a supported profile. Modify one byte of the attachment after signing: verify the receiver rejects it and does not store the file. Contrast this with using TLS alone without message-level signatures.
 
-### Bài tập 7 — Benchmark thực nghiệm
+### Exercise 7 — Empirical Benchmark
 
-Đo inline base64 và MTOM/XOP với file 1 KiB, 256 KiB, 1 MiB và 8 MiB. So entity bytes, p95, CPU, allocation rate và GC. Giải thích trường hợp MIME overhead làm file nhỏ kém hiệu quả hoặc DOM buffer làm MTOM chưa giảm heap.
+Measure inline base64 and MTOM/XOP with 1 KiB, 256 KiB, 1 MiB, and 8 MiB files. Compare entity bytes, p95, CPU, allocation rate, and GC. Explain cases where MIME overhead makes small files less efficient or DOM buffering prevents MTOM from reducing heap.
 
-## 31. Checklist trước khi phát hành
+## 31. Pre-Release Checklist
 
-- [ ] File content được khai báo là `xs:base64Binary` hoặc một binary contract tương đương đúng XSD/WSDL.
-- [ ] Đã hiểu base64 sizing `4 × ceil(n/3)`, padding và ảnh hưởng của XML encoding/compression.
-- [ ] Không để chuỗi base64 hoặc raw bytes nhạy cảm xuất hiện trong logs.
-- [ ] Có giới hạn HTTP request, MIME parts, decoded bytes, storage quota và concurrency.
-- [ ] Schema validation được bật đúng; `xs:maxLength` không là lớp bảo vệ duy nhất.
-- [ ] Chính sách absent/empty/nil và file 0 byte rõ ràng.
-- [ ] JAXB `byte[]` hoặc `DataHandler` khớp generated classes và kích thước dữ liệu.
-- [ ] Nếu dùng MTOM, `Jaxb2Marshaller.setMtomEnabled(true)`, SOAP message factory và HTTP sender đã được test.
-- [ ] Không coi việc add MIME attachment thủ công là đồng nghĩa MTOM.
-- [ ] MIME Content-ID/`cid:` references đúng, không thiếu/trùng/orphan.
-- [ ] `InputStreamSource` có thể mở stream mới nếu library đọc lại; tài nguyên giữ sống đến khi gửi xong.
-- [ ] MIME Content-Type, filename, extension và file contents được kiểm tra độc lập.
-- [ ] Dùng safe storage key, malware scan, checksum, cleanup và retention.
-- [ ] XOP logical Infoset được tái dựng và validate đúng thay vì coi `xop:Include` là base64 literal.
-- [ ] SOAP 1.1/1.2 binding và MTOM interoperability đã được test với đối tác.
-- [ ] TLS/mTLS và WS-Security ký/mã hóa đúng các phần theo policy, bao gồm attachments khi cần.
-- [ ] Authorization kiểm tra caller/resource, không tin documentId/tenant client tự khai.
-- [ ] Có SOAP Fault hoặc business rejection theo WSDL, phân biệt HTTP 413/transport error.
-- [ ] Timeout sau commit có idempotency key/status query và không tạo duplicate.
-- [ ] Có unit test Base64, XSD/contract test, MTOM wire test, MIME attachment test và security tests.
-- [ ] Benchmark ghi rõ bytes gốc, entity bytes, p95, CPU, heap/GC và concurrency.
-- [ ] Không tự dùng MTOM chỉ vì binary; quyết định dựa vào threshold/compatibility/SLA đã đo.
+- [ ] File content is declared as `xs:base64Binary` or an equivalent binary contract per XSD/WSDL.
+- [ ] Base64 sizing `4 × ceil(n/3)`, padding, and XML encoding/compression effects are understood.
+- [ ] Sensitive base64 strings or raw bytes never appear in logs.
+- [ ] Limits are enforced for HTTP requests, MIME parts, decoded bytes, storage quotas, and concurrency.
+- [ ] Schema validation is properly enabled; `xs:maxLength` is not the sole line of defense.
+- [ ] Absent/empty/nil and 0-byte file policies are clearly defined.
+- [ ] JAXB `byte[]` or `DataHandler` matches generated classes and expected payload sizes.
+- [ ] If using MTOM, `Jaxb2Marshaller.setMtomEnabled(true)`, the SOAP message factory, and the HTTP sender have been tested.
+- [ ] Manual MIME attachment addition is not treated as synonymous with MTOM.
+- [ ] MIME Content-ID/`cid:` references are accurate, with no missing, duplicate, or orphan parts.
+- [ ] `InputStreamSource` can open a fresh stream if the library re-reads; resources remain alive until transmission completes.
+- [ ] MIME `Content-Type`, filename, extension, and actual file contents are validated independently.
+- [ ] Safe storage keys, malware scanning, checksums, cleanup, and retention are in place.
+- [ ] The XOP logical Infoset is reconstructed and validated properly instead of treating `xop:Include` as literal base64.
+- [ ] SOAP 1.1/1.2 bindings and MTOM interoperability have been tested with partners.
+- [ ] TLS/mTLS and WS-Security sign/encrypt the required parts per policy, including attachments when needed.
+- [ ] Authorization checks caller/resource ownership rather than trusting client-supplied `documentId` or tenant values.
+- [ ] WSDL-defined SOAP Faults or business rejections are returned, distinct from HTTP 413/transport errors.
+- [ ] Timeouts after commit use an idempotency key/status query and do not create duplicates.
+- [ ] Unit tests cover Base64, XSD/contract, MTOM wire format, MIME attachments, and security.
+- [ ] Benchmarks document original bytes, entity bytes, p95, CPU, heap/GC, and concurrency.
+- [ ] MTOM is not enabled blindly just because data is binary; decisions rely on measured thresholds, compatibility, and SLAs.
 
-## 32. Tài liệu đối chiếu
+## 32. References
 
-- [W3C — XML Schema Datatypes](https://www.w3.org/TR/xmlschema-2/): các kiểu `xs:base64Binary`, `xs:hexBinary`, lexical/value space và facets.
-- [W3C — SOAP Message Transmission Optimization Mechanism (MTOM)](https://www.w3.org/TR/soap12-mtom/): tối ưu SOAP Infoset và wire format.
-- [W3C — XML-binary Optimized Packaging (XOP)](https://www.w3.org/TR/xop10/): `xop:Include`, MIME packaging và việc tái dựng Infoset.
-- [W3C — Describing Media Content of Binary Data in XML](https://www.w3.org/TR/xml-media-types/): `xmime:expectedContentTypes` và `xmime:contentType`.
-- [Spring Framework — Jaxb2Marshaller Javadoc](https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/oxm/jaxb/Jaxb2Marshaller.html): `setMtomEnabled`, JAXB/OXM và schema options.
-- [Spring Web Services — MimeMessage Javadoc](https://docs.spring.io/spring-ws/docs/4.0.6/api/org/springframework/ws/mime/MimeMessage.html): API thêm, tìm và duyệt attachments.
-- [Spring Web Services — Attachment Javadoc](https://docs.spring.io/spring-ws/docs/4.0.0-M2/api/org/springframework/ws/mime/Attachment.html): `getContentId`, `getContentType`, `getInputStream` và `getSize`.
-- [Spring Web Services — SaajSoapMessage Javadoc](https://docs.spring.io/spring-ws/docs/4.0.9/api/org/springframework/ws/soap/saaj/SaajSoapMessage.html): SOAP message implementation có MIME/XOP support.
-- [Microsoft — WCF Large Data and Streaming](https://learn.microsoft.com/en-us/dotnet/framework/wcf/feature-details/large-data-and-streaming): base64 overhead và cân nhắc streaming/MTOM đa nền tảng.
-- [OWASP — Unrestricted File Upload](https://owasp.org/www-community/vulnerabilities/Unrestricted_File_Upload): kiểm soát input file, nội dung và lưu trữ an toàn.
+- [W3C — XML Schema Datatypes](https://www.w3.org/TR/xmlschema-2/): `xs:base64Binary`, `xs:hexBinary`, lexical/value spaces, and facets.
+- [W3C — SOAP Message Transmission Optimization Mechanism (MTOM)](https://www.w3.org/TR/soap12-mtom/): optimizing SOAP Infoset and wire format.
+- [W3C — XML-binary Optimized Packaging (XOP)](https://www.w3.org/TR/xop10/): `xop:Include`, MIME packaging, and Infoset reconstruction.
+- [W3C — Describing Media Content of Binary Data in XML](https://www.w3.org/TR/xml-media-types/): `xmime:expectedContentTypes` and `xmime:contentType`.
+- [Spring Framework — Jaxb2Marshaller Javadoc](https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/oxm/jaxb/Jaxb2Marshaller.html): `setMtomEnabled`, JAXB/OXM, and schema options.
+- [Spring Web Services — MimeMessage Javadoc](https://docs.spring.io/spring-ws/docs/4.0.6/api/org/springframework/ws/mime/MimeMessage.html): APIs to add, find, and iterate attachments.
+- [Spring Web Services — Attachment Javadoc](https://docs.spring.io/spring-ws/docs/4.0.0-M2/api/org/springframework/ws/mime/Attachment.html): `getContentId`, `getContentType`, `getInputStream`, and `getSize`.
+- [Spring Web Services — SaajSoapMessage Javadoc](https://docs.spring.io/spring-ws/docs/4.0.9/api/org/springframework/ws/soap/saaj/SaajSoapMessage.html): SOAP message implementation with MIME/XOP support.
+- [Microsoft — WCF Large Data and Streaming](https://learn.microsoft.com/en-us/dotnet/framework/wcf/feature-details/large-data-and-streaming): base64 overhead and cross-platform streaming/MTOM considerations.
+- [OWASP — Unrestricted File Upload](https://owasp.org/www-community/vulnerabilities/Unrestricted_File_Upload): input file validation, content inspection, and safe storage.
 
-Các tài liệu trên hỗ trợ đối chiếu giao thức và API. Cấu hình thật phải phù hợp **phiên bản Spring-WS/JAXB/Jakarta, SOAP message factory, security profile và WSDL/MTOM policy của đối tác**. Bài tập nên dùng bản thử nghiệm/sandbox, không dùng file hoặc credential production.
+These references support protocol and API verification. Production configurations must match your **Spring-WS/JAXB/Jakarta versions, SOAP message factory, security profile, and partner WSDL/MTOM policies**. Exercises should use test/sandbox environments, never production files or credentials.
 
-## 33. Tổng kết
+## 33. Summary
 
-**Base64 giải quyết vấn đề đưa dữ liệu nhị phân vào XML bằng những ký tự hợp lệ, nhưng đánh đổi dung lượng gần 4/3 và có thể làm tăng chi phí CPU, heap, GC và latency.** Công thức chính xác là `4 × ceil(n/3)` ký tự cho `n` byte. Con số 33,33% là mức tăng tiệm cận của phần base64, **không phải số tăng chính xác của mọi HTTP SOAP message**.
+**Base64 solves embedding binary data in XML using valid characters, at the cost of roughly 4/3 payload expansion and potentially higher CPU, heap, GC, and latency overhead.** The exact formula is `4 × ceil(n/3)` characters for `n` bytes. The 33.33% figure is the asymptotic expansion of the base64 segment, **not the exact increase of every HTTP SOAP message**.
 
-Với file nhỏ, inline `xs:base64Binary` thường đơn giản và tương thích tốt. Với file lớn, **MTOM/XOP** cho phép tối ưu wire format bằng MIME binary parts nhưng vẫn bảo toàn giá trị XML logical Infoset. **SOAP with Attachments** thủ công là cơ chế khác, cần contract/Content-ID mapping riêng; không nên trộn hai cơ chế hoặc gửi trùng file.
+For small files, inline `xs:base64Binary` is typically simple and highly compatible. For large files, **MTOM/XOP** optimizes the wire format with MIME binary parts while preserving the logical XML Infoset. Manual **SOAP with Attachments** is a separate mechanism requiring its own contract/Content-ID mapping; do not mix the two or send duplicate files.
 
-Trong **Spring Web Services contract-first**, cần thiết kế XSD/WSDL đúng, chọn JAXB `byte[]` hay `DataHandler` theo dữ liệu, cấu hình `Jaxb2Marshaller.setMtomEnabled(true)` và message factory khi dùng MTOM, rồi **kiểm chứng multipart wire thực**. Cuối cùng, bảo mật XML, TLS/mTLS, WS-Security cho attachments, giới hạn kích thước, kiểm file độc hại, Fault, idempotency và interop với .NET/ESB quan trọng không kém khoản tiết kiệm base64. Mục tiêu là một SOAP integration **đúng hợp đồng, an toàn và có hiệu năng được đo**, không chỉ làm cho một file “gửi đi được”.
+In **contract-first Spring Web Services**, design the XSD/WSDL cleanly, choose JAXB `byte[]` or `DataHandler` based on payload characteristics, configure `Jaxb2Marshaller.setMtomEnabled(true)` and a suitable message factory when using MTOM, and **verify actual multipart wire output**. Finally, XML security, TLS/mTLS, WS-Security for attachments, size limits, malicious file checks, Faults, idempotency, and interoperability with .NET/ESB are just as critical as saving base64 bytes. The goal is a SOAP integration that is **contract-compliant, secure, and measured for performance**, not merely getting a file to "go through".

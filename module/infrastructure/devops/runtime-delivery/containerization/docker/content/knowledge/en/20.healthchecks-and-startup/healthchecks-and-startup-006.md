@@ -1,18 +1,18 @@
-# Chờ phụ thuộc và thử lại kết nối ở phía ứng dụng
+# Dependency waiting and application-side connection retries
 
-## 1. Khởi động đúng thứ tự chưa chắc hệ thống đã sẵn sàng
+## 1. Starting in the right order does not mean the system is ready
 
-Trong Docker, một ứng dụng web có thể phụ thuộc vào cơ sở dữ liệu, hàng đợi, bộ nhớ đệm hoặc API khác. Khi khởi động nhiều container cùng lúc, các tiến trình **không nhất thiết sẵn sàng phục vụ ngay sau khi container chuyển sang trạng thái running**.
+In Docker, a web application may depend on a database, message queue, cache, or another API. When multiple containers start concurrently, processes **are not necessarily ready to serve immediately after their containers enter the `running` state**.
 
-Ví dụ:
+Example:
 
-1. Docker khởi động container PostgreSQL.
-2. PostgreSQL cần thời gian mở dữ liệu, replay log, khôi phục sau sự cố hoặc nhận cấu hình.
-3. Docker khởi động container API.
-4. API thử kết nối database một lần, nhận `connection refused` rồi thoát.
-5. Một lúc sau database đã sẵn sàng, nhưng API đã thất bại dù toàn bộ hạ tầng vẫn hoạt động.
+1. Docker starts the PostgreSQL container.
+2. PostgreSQL needs time to open data files, replay logs, recover from an unclean shutdown, or load configuration.
+3. Docker starts the API container.
+4. The API tries to connect to the database once, hits `connection refused`, and exits.
+5. Moments later the database finishes initializing, yet the API has already failed even though the entire infrastructure is healthy.
 
-Thay đổi thứ tự chạy container **không loại bỏ hoàn toàn** sự cố này. Ngay cả khi API đã chạy được nhiều giờ, database vẫn có thể tái khởi động, bị chuyển leader, tạm mất mạng hoặc giới hạn kết nối. Ứng dụng cần **khả năng phục hồi kết nối tại runtime**, không chỉ một mẹo chờ lúc startup.
+Changing container startup order **does not completely eliminate** this failure mode. Even after the API has been running for hours, the database can still restart, undergo leader failover, suffer brief network interruptions, or hit connection limits. Applications need **runtime connection resilience**, not just a startup waiting trick.
 
 ```mermaid
 sequenceDiagram
@@ -21,108 +21,108 @@ sequenceDiagram
     participant O as Docker/Compose
     O->>D: Start container
     O->>A: Start container
-    A->>D: Kết nối / kiểm tra readiness
-    D-->>A: Chưa sẵn sàng (refused / 503)
-    A->>A: Giữ trạng thái chưa ready, backoff + jitter
-    A->>D: Thử lại với timeout
-    D-->>A: Chưa sẵn sàng
-    A->>A: Chờ có giới hạn
-    D->>D: Khởi tạo hoàn tất
-    A->>D: Thử lại
-    D-->>A: Thành công
-    A->>A: Khởi tạo tài nguyên và trở thành ready
+    A->>D: Connect / check readiness
+    D-->>A: Not ready yet (refused / 503)
+    A->>A: Stay unready, backoff + jitter
+    A->>D: Retry with timeout
+    D-->>A: Still not ready
+    A->>A: Bounded wait
+    D->>D: Initialization complete
+    A->>D: Retry
+    D-->>A: Success
+    A->>A: Initialize resources and become ready
 ```
 
-**Mục tiêu:** phân biệt container start, liveness, readiness và dependency readiness; thiết kế retry phía ứng dụng có thời hạn, phân loại lỗi và độ trễ phù hợp; hiểu vai trò `depends_on`/`HEALTHCHECK`; thực hành một dependency sẵn sàng chậm; đồng thời tránh các lỗi retry vô hạn, retry storm và ghi dữ liệu lặp.
+**Goal:** distinguish container start, liveness, readiness, and dependency readiness; design bounded application-side retries with error classification and sensible backoff; understand the role of `depends_on`/`HEALTHCHECK`; practice with a slow-readiness dependency; and avoid infinite retries, retry storms, and duplicate writes.
 
-## 2. Bốn trạng thái cần phân biệt
+## 2. Four states to distinguish
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ | Điều không bảo đảm |
+| Concept | Question to answer | Example | What is not guaranteed |
 |---|---|---|---|
-| **Container running** | Process chính đã chạy chưa? | `docker ps` báo `Up` | HTTP server hoặc database đã nhận request |
-| **Liveness** | Tiến trình có còn sống/đang tiến triển đủ để tiếp tục chạy không? | Endpoint `/live` trả 200 | Mọi dependency đã sẵn sàng |
-| **Readiness** | Instance này đã có thể phục vụ **loại request dự định** chưa? | `/ready` kiểm tra điều kiện nhận traffic | Sẽ luôn ready trong tương lai |
-| **Dependency readiness** | Service phụ thuộc đã đạt điều kiện cần cho use case chưa? | DB kết nối được, schema phù hợp, truy vấn tối thiểu thành công | Mọi thao tác nghiệp vụ tương lai đều thành công |
+| **Container running** | Has the main process started? | `docker ps` reports `Up` | HTTP server or database is accepting requests |
+| **Liveness** | Is the process alive and making enough progress to keep running? | `/live` endpoint returns 200 | All dependencies are ready |
+| **Readiness** | Can this instance serve the **intended request types** yet? | `/ready` checks traffic-serving prerequisites | It will remain ready forever |
+| **Dependency readiness** | Has the dependent service met the required conditions for this use case? | DB reachable, schema compatible, minimal query succeeds | Every future business operation will succeed |
 
-Docker Engine có trạng thái container như `created`, `running`, `exited`; nếu được cấu hình healthcheck, Engine còn quan sát trạng thái sức khỏe như `starting`, `healthy`, `unhealthy`. **Container có thể đang running nhưng unhealthy**.
+Docker Engine tracks container states such as `created`, `running`, and `exited`; when a healthcheck is configured, Engine also observes health states such as `starting`, `healthy`, and `unhealthy`. **A container can be `running` yet `unhealthy`**.
 
-Trong ứng dụng phân tán, readiness có thể **thay đổi theo thời gian**: lúc đầu chưa sẵn sàng, sau đó sẵn sàng, rồi tạm mất readiness khi phụ thuộc quan trọng bị gián đoạn. Thiết kế cần xác định điều kiện nào làm instance không nhận traffic, điều kiện nào thực sự cần khởi động lại process.
+In distributed applications, readiness can **change over time**: initially unready, then ready, then temporarily losing readiness when a critical dependency is disrupted. Your design must decide which conditions stop the instance from receiving traffic versus which genuinely warrant restarting the process.
 
-### 2.1. TCP mở chưa chắc nghiệp vụ đã sẵn sàng
+### 2.1. An open TCP port does not mean business readiness
 
-Giả sử database đã mở TCP port 5432. Một lệnh kiểm tra TCP có thể thành công, nhưng ứng dụng vẫn lỗi vì:
+Suppose a database has opened TCP port 5432. A TCP check may succeed, yet the application still fails because:
 
-- DB đang khôi phục, chưa cho phép ghi hoặc chưa hoàn tất quá trình chọn primary.
-- Tài khoản chưa được cấp quyền truy cập database/schema cần thiết.
-- Migration/schema mà phiên bản API mới yêu cầu chưa hoàn tất.
-- Connection pool khởi tạo được nhưng truy vấn đầu tiên thất bại.
-- Một endpoint phụ thuộc API khác vẫn trả `503 Service Unavailable`.
+- The DB is in recovery mode, not yet accepting writes or finishing primary election.
+- The account has not yet been granted permissions on the target database/schema.
+- Migrations/schema changes required by the new API version are incomplete.
+- Connection pools initialize, yet the first query fails.
+- A dependent HTTP endpoint still returns `503 Service Unavailable`.
 
-Do đó probe phải phù hợp **mức readiness của dependency**. Không nên coi việc `nc -z db 5432` thành công là bằng chứng đầy đủ rằng nghiệp vụ có thể xử lý.
+Therefore, probes must match the **dependency's actual readiness level**. Never treat a passing `nc -z db 5432` as full proof that business operations can proceed.
 
-### 2.2. Liveness không nên luôn phụ thuộc readiness của mọi dịch vụ khác
+### 2.2. Liveness should not always depend on every other service's readiness
 
-Nếu `/live` gọi database và chuyển sang thất bại mỗi khi database chậm, một hệ thống tự khởi động lại container theo liveness có thể tạo vòng lặp restart, gây thêm tải đúng lúc database đang gặp sự cố.
+If `/live` queries the database and fails whenever the database slows down, an orchestrator configured to restart on liveness failures can create restart loops, piling extra load onto the database right when it is struggling.
 
-Thông thường:
+Typically:
 
-- **Liveness:** đánh giá tiến trình có kẹt/hỏng cần khởi động lại không, nên tránh probe sâu và phụ thuộc mạng nếu không thực sự cần.
-- **Readiness:** đánh giá có thể phục vụ traffic của instance này không; có thể tính tới dependency **bắt buộc**.
-- **Startup check:** có thể chấp nhận thời gian khởi tạo ban đầu dài hơn, nhưng phải có ngưỡng thất bại và hành vi rõ ràng.
+- **Liveness:** evaluates whether the process is stuck/broken and needs restarting; avoid deep probes and network dependencies unless truly necessary.
+- **Readiness:** evaluates whether this instance should receive traffic; can include **mandatory** dependencies.
+- **Startup check:** allows a longer initial bootstrap window while enforcing a clear failure threshold and behavior.
 
-Không có một định nghĩa readiness đúng cho mọi ứng dụng: API chỉ đọc có thể còn phục vụ dù queue ngừng; chức năng thanh toán có thể phải ngừng nhận yêu cầu nếu DB không khả dụng.
+No single readiness definition fits every application: a read-only API might keep serving even if a queue is down, whereas a payment workflow may have to reject requests if the DB is unavailable.
 
-## 3. Ba cách “chờ phụ thuộc” và vai trò của từng cách
+## 3. Three ways to "wait for dependencies" and each one's role
 
-### 3.1. Trì hoãn bằng thời gian cố định
+### 3.1. Fixed-duration sleep delays
 
 ```bash
-# Ví dụ chống chỉ định khi dùng làm cơ chế chính.
+# Anti-pattern when used as the primary mechanism.
 sh -c 'sleep 10; exec ./app'
 ```
 
-`sleep 10` không biết dependency đã ready chưa. Trên máy nhanh có thể lãng phí 10 giây; trên máy chậm, database có thể cần 30 giây và ứng dụng vẫn lỗi. Đây không phải kiểm tra trạng thái.
+`sleep 10` has no idea whether the dependency is actually ready. On fast machines it wastes 10 seconds; on slow machines the database might need 30 seconds and the app still crashes. This is not a state check.
 
-### 3.2. Chờ từ entrypoint/script
+### 3.2. Waiting in an entrypoint/wrapper script
 
-Một script kiểu `wait-for-it` hoặc vòng lặp kiểm tra TCP trước khi chạy process có thể giúp một số workflow đơn giản. Nhưng:
+A `wait-for-it` script or TCP-polling loop before launching the main process can help some simple workflows. However:
 
-- TCP connect không chứng minh schema, quyền hoặc nghiệp vụ đã sẵn sàng.
-- Nếu chỉ chạy **một lần trước khi start**, lỗi mất kết nối sau này vẫn chưa được xử lý.
-- Script chờ vô hạn có thể che lỗi cấu hình vĩnh viễn.
-- Script không dùng `exec` có thể ảnh hưởng signal forwarding, shutdown và việc container exit.
+- TCP connect does not prove schemas, permissions, or business readiness.
+- If executed **only once before startup**, post-startup disconnects remain unhandled.
+- An unbounded wait script can mask permanent configuration errors indefinitely.
+- Scripts that omit `exec` break signal forwarding, graceful shutdown, and container exit codes.
 
-Có thể dùng script chờ như biện pháp **bổ trợ**, không thay thế logic chịu lỗi tại ứng dụng.
+Wait scripts can serve as a **supplementary** helper, never a replacement for application-level fault tolerance.
 
-### 3.3. Retry và quản lý readiness ở chính ứng dụng
+### 3.3. Application-level retries and readiness management
 
-Cách bền vững hơn là để ứng dụng biết **dependency nào bắt buộc**, phép kiểm tra nào đủ ý nghĩa, timeout nào phù hợp, lỗi nào có thể thử lại và khi nào nên báo readiness false hoặc kết thúc startup với mã lỗi rõ ràng.
+A more durable approach is having the application know **which dependencies are mandatory**, what check is meaningful, what timeouts apply, which errors are retryable, and when to report readiness false or exit startup with a clear error code.
 
-Ví dụ một API có thể:
+For example, an API can:
 
-1. Đọc cấu hình và kiểm tra tính hợp lệ, **fail fast** nếu thiếu secret/URL hoặc sai cú pháp.
-2. Bắt đầu khởi tạo connection pool.
-3. Thử kết nối DB có **timeout cho mỗi lần thử**.
-4. Nếu lỗi tạm thời, thử lại với **exponential backoff + jitter** và một **deadline tổng**.
-5. Khi kết nối và kiểm tra điều kiện sẵn sàng thành công, bật readiness.
-6. Nếu đến deadline vẫn không sẵn sàng, ghi lý do và kết thúc với mã lỗi khác 0 hoặc tiếp tục ở trạng thái không ready theo kiến trúc đã chọn.
-7. Trong runtime, xử lý mất kết nối bằng cơ chế reconnect, pool validation và retry phù hợp cho từng loại operation.
+1. Read and validate configuration, **failing fast** if secrets/URLs are missing or malformed.
+2. Begin initializing connection pools.
+3. Attempt DB connection with a **per-attempt timeout**.
+4. On transient errors, retry using **exponential backoff + jitter** within an **overall deadline**.
+5. Once connected and readiness criteria pass, mark readiness true.
+6. If still unready at the deadline, log the cause and either exit non-zero or remain running with readiness false per the chosen architecture.
+7. At runtime, handle dropped connections using reconnects, pool validation, and operation-appropriate retries.
 
-Hai hành vi ở bước 6 đều có thể hợp lý: một batch job không thể làm việc nếu thiếu DB có thể exit; một API có thể vẫn nghe `/live`, báo `/ready = 503` và chờ phụ thuộc quay lại. Quyết định phụ thuộc SLO, orchestration, traffic và giới hạn thời gian khởi động.
+Both options in step 6 can make sense: a batch job that cannot function without the DB may exit; an API may keep `/live` up, return `/ready = 503`, and wait for the dependency to return. Decide based on SLOs, orchestration, traffic patterns, and startup budgets.
 
-## 4. Docker `HEALTHCHECK` và Compose `depends_on` giải quyết phần nào?
+## 4. Which parts do Docker `HEALTHCHECK` and Compose `depends_on` solve?
 
-Dockerfile cho phép khai báo healthcheck; Docker Compose cũng cho phép khai báo trong service:
+Dockerfiles support declaring healthchecks, and Docker Compose supports configuring them per service:
 
 ```dockerfile
-# Chỉ là cú pháp minh họa; image phải có công cụ check thật sự.
+# Illustrative syntax only; the image must contain the actual check tool.
 HEALTHCHECK --interval=5s --timeout=2s --start-period=15s --retries=3 \
   CMD /app/check-ready || exit 1
 ```
 
-Engine chạy probe theo lịch và cập nhật trạng thái `starting`/`healthy`/`unhealthy` theo kết quả. `start-period` cung cấp khoảng dung thứ cho những thất bại khởi động sớm theo ngữ nghĩa healthcheck; **không phải lệnh buộc Docker trì hoãn chạy process**.
+Engine runs the probe on schedule and updates `starting`/`healthy`/`unhealthy` based on the outcome. `start-period` grants tolerance for early startup failures under healthcheck rules; it **does not force Docker to delay starting the process**.
 
-Compose có thể chờ dependency healthy khi **tạo/khởi động các service được phụ thuộc**:
+Compose can wait for a dependency to become healthy before **creating/starting dependent services**:
 
 ```yaml
 services:
@@ -142,141 +142,141 @@ services:
       start_period: 15s
 ```
 
-Đây là **ví dụ cấu trúc**, không thể chạy nguyên văn vì các image và đường dẫn `/app/check-db-ready` chỉ là placeholder.
+This is a **structural example**, not runnable verbatim because the images and `/app/check-db-ready` are placeholders.
 
-### 4.1. `service_started` và `service_healthy`
+### 4.1. `service_started` vs `service_healthy`
 
-| Cơ chế | Khi nào dependency được coi là đạt điều kiện? | Giới hạn quan trọng |
+| Mechanism | When is the dependency considered satisfied? | Key limitation |
 |---|---|---|
-| `depends_on` dạng ngắn | Service phụ thuộc đã được start theo thứ tự Compose | Không bảo đảm đã đáp ứng readiness của ứng dụng |
-| `condition: service_started` | Container dependency đã được start | Không chứng minh port/truy vấn đã ready |
-| `condition: service_healthy` | Dependency có healthcheck và được đánh dấu healthy | Chỉ là điều kiện tại thời điểm chờ; có thể mất healthy về sau |
-| Retry phía ứng dụng | Theo kết quả kiểm tra/kết nối thực và policy ứng dụng | Phải tự thiết kế timeout, backoff, error handling |
+| Short-form `depends_on` | Dependent service started per Compose ordering | Does not guarantee application readiness |
+| `condition: service_started` | Dependency container has started | Does not prove port/queries are ready |
+| `condition: service_healthy` | Dependency has a healthcheck and reached `healthy` | Holds only at the startup check moment; can lose health later |
+| Application-side retry | Based on live connection/check results and app policy | Must implement timeouts, backoff, and error handling yourself |
 
-`depends_on` không phải hệ thống phục hồi kết nối trong runtime. Sau khi API đã khởi động, database có thể tái khởi động hoặc chuyển leader; API vẫn phải biết phát hiện kết nối hỏng và tái kết nối.
+`depends_on` is not a runtime connection-recovery system. After the API starts, the database can still restart or fail over; the API must still detect stale connections and reconnect.
 
-### 4.2. `unhealthy` không đồng nghĩa Docker Engine tự restart
+### 4.2. `unhealthy` does not mean Docker Engine auto-restarts
 
-Đối với container Docker thông thường, healthcheck báo `unhealthy` **không tự động khiến Docker Engine khởi động lại container**. Các restart policy như `on-failure`, `always`, `unless-stopped` chủ yếu phản ứng theo **vòng đời process/container**, không phải chuyển trạng thái healthcheck một cách tổng quát.
+For standard Docker containers, a healthcheck reporting `unhealthy` **does not automatically cause Docker Engine to restart the container**. Restart policies such as `on-failure`, `always`, and `unless-stopped` respond primarily to **process/container lifecycle exits**, not general healthcheck transitions.
 
-Một orchestrator có thể có hành vi khác, nhưng phải kiểm tra cơ chế thật của nền tảng. Không xây thiết kế dựa trên giả định “healthcheck thất bại thì Docker sẽ tự chữa bằng restart”.
+An orchestrator may behave differently, so always verify your platform's actual mechanics. Never design around the assumption that "if the healthcheck fails, Docker will heal it by restarting."
 
-### 4.3. Vấn đề ngay cả khi `service_healthy` hoạt động
+### 4.3. Races still exist even when `service_healthy` works
 
-Giả sử Compose đợi DB healthy rồi mới start API. Ngay sau đó DB bị restart, mạng gián đoạn hoặc credential bị rotate. Tại thời điểm API mở kết nối, DB lại không dùng được. Đây là một **race condition không tránh hết bằng thứ tự khởi động**.
+Suppose Compose waits for the DB to turn healthy and then starts the API. Immediately afterward, the DB restarts, the network glitches, or credentials rotate. When the API opens its connection, the DB is unavailable again. This is a **race condition that startup ordering alone cannot eliminate**.
 
-Do vậy **Compose gate và application retry có thể phối hợp, nhưng không thay thế nhau**:
+Hence **Compose gating and application retries complement each other without replacing one another**:
 
-- Gate giúp giảm lỗi ban đầu và làm pipeline dễ đọc.
-- Retry giúp chịu các sự cố tạm thời cả ở startup lẫn runtime.
-- Readiness giúp hệ thống phân phối traffic biết instance có thể phục vụ hay không.
+- Gating reduces initial startup errors and keeps pipelines cleaner.
+- Retries absorb transient glitches at both startup and runtime.
+- Readiness informs traffic routers whether an instance can serve.
 
-## 5. Phân loại lỗi: khi nào nên thử lại?
+## 5. Classifying errors: when should you retry?
 
-Một chính sách retry tốt không bắt mọi exception rồi ngủ vô hạn. Phân loại đúng giúp tránh tăng tải vô ích hoặc che lỗi cấu hình.
+A sound retry policy does not catch every exception and sleep blindly. Proper classification prevents wasted load or masking config bugs.
 
-| Hiện tượng | Đánh giá ban đầu | Hành vi khuyến nghị |
+| Symptom | Initial assessment | Recommended behavior |
 |---|---|---|
-| `Connection refused` khi dependency đang boot | Có thể tạm thời | Retry có backoff và giới hạn tổng |
-| Timeout kết nối/đọc | Có thể tạm thời, cần điều tra tải | Retry giới hạn; xem timeout và concurrency |
-| DNS chưa có bản ghi lúc service mới start | Có thể tạm thời trong môi trường discovery | Retry có deadline; kiểm tra hostname/network |
-| HTTP `503`/`502`/`504` | Thường là lỗi phụ thuộc tạm thời | Retry có giới hạn; tôn trọng `Retry-After` nếu được cung cấp |
-| HTTP `429 Too Many Requests` | Bị rate limit | Backoff và `Retry-After`, giảm tốc độ request |
-| HTTP `500` | Có thể tạm thời nhưng cũng có thể là bug | Retry có kiểm soát; xem contract/idempotency và log |
-| HTTP `400`/`404` do sai endpoint | Thường là lỗi client hoặc cấu hình | Fail fast hoặc sửa cấu hình, không retry mù quáng |
-| HTTP `401`/`403` | Authentication/authorization | Làm mới credential theo cơ chế được hỗ trợ hoặc báo lỗi; không lặp vô hạn |
-| TLS certificate invalid | Sai trust/hostname hoặc hết hạn chứng chỉ | Fail fast và sửa trust/cert; không tắt xác minh TLS |
-| Database schema version không tương thích | Lỗi triển khai/migration | Không lặp kết nối như thể network sẽ tự sửa schema |
-| Hết connection pool, lỗi quá tải | Có thể tạm thời nhưng retry tăng tải | Hạn chế concurrency, backoff, circuit breaker |
-| Dữ liệu không tồn tại thật sự | Lỗi nghiệp vụ/đầu vào | Không retry trừ khi contract quy định eventual consistency |
+| `Connection refused` while dependency boots | Likely transient | Retry with backoff and overall limit |
+| Connect/read timeout | Possibly transient; inspect load | Bounded retry; check timeouts and concurrency |
+| DNS missing record right as service starts | Possibly transient in service discovery | Retry with deadline; check hostname/network |
+| HTTP `503`/`502`/`504` | Usually transient dependency error | Bounded retry; honor `Retry-After` when provided |
+| HTTP `429 Too Many Requests` | Rate limited | Backoff and honor `Retry-After`, reduce request rate |
+| HTTP `500` | May be transient or a bug | Controlled retry; check contract/idempotency and logs |
+| HTTP `400`/`404` from wrong endpoint | Usually client or configuration bug | Fail fast or fix config; do not retry blindly |
+| HTTP `401`/`403` | Authentication/authorization | Refresh credentials via supported flow or fail; never loop endlessly |
+| TLS certificate invalid | Trust/hostname mismatch or expired cert | Fail fast and fix trust/certs; never disable TLS verification |
+| Incompatible DB schema version | Deployment/migration mismatch | Do not keep reconnecting expecting the network to fix the schema |
+| Exhausted connection pool / overload | Transient yet retries amplify load | Limit concurrency, backoff, circuit breaker |
+| Resource genuinely does not exist | Business/input error | Do not retry unless contract specifies eventual consistency |
 
-**Lưu ý:** bảng trên là hướng dẫn khởi đầu. Ví dụ DNS `NXDOMAIN` do gõ sai tên service sẽ **không tự biến mất nhờ retry**; HTTP 404 có thể là trạng thái tạm trong một API eventual consistency đặc thù. Phải dựa vào contract của dependency.
+**Note:** the table above is a starting guide. For example, DNS `NXDOMAIN` caused by a typo in a service name will **never disappear via retries**; HTTP 404 might be temporary in a specific eventual-consistency API. Always follow the dependency's contract.
 
-### 5.1. Truy vấn kiểm tra readiness khác request nghiệp vụ
+### 5.1. Readiness queries differ from business requests
 
-Phép thử `SELECT 1` có thể xác nhận DB trả lời truy vấn tối thiểu; nó chưa chắc bảo đảm database ở đúng role, schema migration hoàn tất hoặc giao dịch nghiệp vụ thành công. Readiness nên phản ánh điều kiện cần thiết **và đủ thực dụng** cho kiểu traffic sẽ nhận, tránh một probe quá nặng làm DB chịu thêm tải.
+A `SELECT 1` check confirms the DB answers a minimal query; it does not guarantee the DB is in the right role, migrations completed, or business transactions will succeed. Readiness should reflect conditions necessary **and practical** for the traffic being served, avoiding heavy probes that strain the DB.
 
-Một số operation trong runtime không an toàn nếu tự động retry:
+Some runtime operations are unsafe to retry automatically:
 
-- **GET/read-only** thường dễ retry hơn, nhưng vẫn phải quan tâm stale data, rate limit và timeout.
-- **POST chuyển tiền hoặc tạo đơn hàng** có thể đã được server thực thi dù client bị timeout. Gửi lại mù quáng sẽ tạo giao dịch trùng.
-- **Transaction database** có thể yêu cầu rollback và tạo transaction mới theo contract.
+- **GET/read-only** operations are usually safer to retry, though stale reads, rate limits, and timeouts still matter.
+- **POST money transfers or order creations** might already have executed on the server even though the client timed out. Blind retries create duplicate transactions.
+- **Database transactions** may require rolling back and starting a fresh transaction per contract.
 
-Với request có tác dụng phụ, cần **idempotency key**, unique constraint, transactional outbox hoặc cơ chế deduplication phù hợp trước khi tự động retry. Retry một **kết nối lúc startup** và retry một **giao dịch đã phát đi** là hai vấn đề an toàn dữ liệu khác nhau.
+For mutating requests, require **idempotency keys**, unique constraints, transactional outboxes, or deduplication before retrying automatically. Retrying a **startup connection** and retrying an **already-dispatched transaction** have very different data-safety implications.
 
-## 6. Thiết kế retry có giới hạn: timeout, backoff và jitter
+## 6. Designing bounded retries: timeout, backoff, and jitter
 
-### 6.1. Timeout cho từng attempt
+### 6.1. Per-attempt timeout
 
-Nếu một lần kết nối có thể treo hàng phút, việc thiết kế backoff bên ngoài không giúp ứng dụng khởi động đúng hạn. Mỗi attempt cần giới hạn thích hợp:
+If a single connect call can hang for minutes, outer backoff logic will not help the app start on time. Each attempt needs sensible bounds:
 
-- **Connect timeout:** thời gian chờ thiết lập kết nối.
-- **Read/response timeout:** thời gian chờ dependency trả lời.
-- **Operation timeout:** giới hạn thời gian xử lý toàn bộ một operation nếu client/library hỗ trợ.
+- **Connect timeout:** max wait to establish the connection.
+- **Read/response timeout:** max wait for the dependency to respond.
+- **Operation timeout:** max total duration for the operation when supported by the client/library.
 
-Các timeout cần tính đến DNS lookup, TLS handshake, connection pool và toàn bộ request lifecycle. API client/library khác nhau có semantics timeout khác nhau; không nên mặc định một thông số `timeout=2` bao phủ mọi bước.
+Timeouts must account for DNS lookup, TLS handshake, connection pooling, and the full request lifecycle. Different client libraries define `timeout` differently; never assume a single `timeout=2` covers every phase.
 
 ### 6.2. Exponential backoff
 
-Thay vì thử mỗi vài mili-giây và làm dependency đang phục hồi càng quá tải, tăng khoảng chờ:
+Instead of polling every few milliseconds and hammering a recovering dependency, increase the delay:
 
 \[
 d_n=\min(d_{\max},\,d_0\cdot 2^{n-1})
 \]
 
-Với `d0 = 0,5 s` và `dmax = 4 s`:
+With `d0 = 0.5 s` and `dmax = 4 s`:
 
-| Lần thất bại | Thời gian chờ cơ sở có trần |
+| Failure count | Capped base wait time |
 |---|---:|
-| 1 | 0,5 s |
+| 1 | 0.5 s |
 | 2 | 1 s |
 | 3 | 2 s |
 | 4 | 4 s |
-| 5 trở đi | 4 s |
+| 5 onward | 4 s |
 
-Tăng dần và có trần sẽ giảm mật độ request khi dependency chưa sẵn sàng. Tuy nhiên, nếu hàng trăm container **khởi động đồng thời và chờ đúng cùng các mốc 0,5/1/2/4 giây**, chúng có thể tạo **retry storm**.
+Growing with a cap lowers request density while the dependency initializes. However, if hundreds of containers **start simultaneously and wait at identical 0.5/1/2/4-second marks**, they can still trigger a **retry storm**.
 
-### 6.3. Jitter để tránh đồng bộ retry
+### 6.3. Jitter to prevent synchronized retries
 
-Một cách phổ biến là **full jitter**: lấy thời gian chờ ngẫu nhiên trong khoảng từ 0 đến giá trị backoff cơ sở:
+A common approach is **full jitter**: pick a random wait between 0 and the base backoff ceiling:
 
 \[
 \text{sleep}_n \sim U(0,\,d_n)
 \]
 
-Nhờ đó các instance không cùng thử lại đúng một thời điểm. Đối với hệ thống thật, có thể dùng bounded jitter với mức chờ tối thiểu để tránh một chuỗi retry quá dày, và cân nhắc `Retry-After`/rate limit của server.
+This spreads retry timestamps across instances. In real systems, you can use bounded jitter with a minimum floor to avoid overly tight bursts, while honoring server `Retry-After` headers and rate limits.
 
-### 6.4. Deadline tổng và retry budget
+### 6.4. Overall deadline and retry budget
 
-Không nên chỉ viết `while true` rồi đợi vô hạn. Hãy đặt một **deadline tổng** cho startup (ví dụ 40 giây trong lab), ngoài timeout của từng attempt.
+Never write `while true` and wait forever. Enforce an **overall deadline** for startup (e.g., 40 seconds in the lab), in addition to per-attempt timeouts.
 
-Hết deadline thì ứng dụng phải có hành vi xác định:
+Upon reaching the deadline, the application must behave deterministically:
 
-- Log rõ dependency, lỗi cuối và thời gian đã dùng.
-- Kết thúc với mã lỗi khác 0 để quy trình điều phối nhận diện thất bại; **hoặc**
-- Duy trì process với readiness false và tiếp tục nền theo chính sách đã định.
+- Log the dependency, last error, and elapsed duration clearly.
+- Exit with a non-zero code so orchestration recognizes startup failure; **or**
+- Stay running with readiness false and continue background attempts per defined policy.
 
-Khi tải lớn, còn cần retry budget để ngăn hàng chục tầng microservices cùng nhân số request. Một request từ người dùng không nên bị retry ở quá nhiều tầng khác nhau cho cùng một lỗi.
+At high load, also enforce a retry budget so dozens of microservice tiers do not multiply requests down the stack. A single user request should not be retried independently at every layer for the same fault.
 
-### 6.5. Dùng đồng hồ monotonic
+### 6.5. Use a monotonic clock
 
-Đo deadline bằng thời gian **monotonic** thay vì thời gian lịch có thể được đồng bộ lại bởi NTP. Một lần đồng hồ hệ thống nhảy không nên làm retry chạy vô hạn hoặc kết thúc quá sớm.
+Measure deadlines using **monotonic** time rather than wall-clock time, which NTP adjustments can shift. A system clock jump should never cause retries to spin forever or abort early.
 
-## 7. Thực hành: dependency mở cổng trước, trở thành ready sau
+## 7. Lab: dependency opens port first, becomes ready later
 
-Lab tạo hai service Python bằng thư viện chuẩn, không cần database thật, không cần Internet ở runtime và không cần thư viện `requests`. Một HTTP server **khởi động ngay nhưng trả 503 cho `/ready` trong 12 giây đầu**, còn client liên tục thử lại với timeout, exponential backoff và jitter.
+This lab builds two Python services using the standard library, requiring no real database, no runtime Internet access, and no `requests` package. An HTTP server **starts immediately yet returns 503 on `/ready` for the first 12 seconds**, while the client retries with timeouts, exponential backoff, and jitter.
 
-Mục đích:
+Goals:
 
-1. Chứng minh **process running chưa đồng nghĩa readiness**.
-2. Quan sát Compose `depends_on: service_started` không chờ readiness.
-3. Xác minh application-side retry vượt qua giai đoạn dependency chưa sẵn sàng.
-4. So sánh kết quả với `condition: service_healthy`.
-5. Đọc trạng thái healthcheck và log để phân biệt lỗi mạng với HTTP 503.
+1. Prove **process running does not mean readiness**.
+2. Observe that Compose `depends_on: service_started` does not wait for readiness.
+3. Verify application-side retries ride out the dependency's unready window.
+4. Compare results against `condition: service_healthy`.
+5. Read healthcheck status and logs to distinguish network errors from HTTP 503.
 
-Cần Docker Engine, plugin `docker compose` và quyền pull image Python nếu chưa có. Các bước chỉ sử dụng tài nguyên lab. Trước khi chạy, kiểm tra thư mục project và tên project Compose để không ảnh hưởng ứng dụng khác.
+Requires Docker Engine, the `docker compose` plugin, and permission to pull the Python image if not cached. Steps use lab resources only. Check the project directory and Compose project name beforehand so you do not affect other apps.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory layout
 
 ```text
 retry-lab/
@@ -286,9 +286,9 @@ retry-lab/
 └── compose.yaml
 ```
 
-Không cần khai báo `ports:`: cả hai service giao tiếp bằng tên `dependency` trên network mặc định của Compose. Container client chỉ là **bài kiểm tra startup một lần**, không phải một HTTP server production.
+No `ports:` declaration is needed: both services talk via the DNS name `dependency` on Compose's default network. The `client` container is a **one-shot startup test**, not a production HTTP server.
 
-### 7.2. Dockerfile dùng chung
+### 7.2. Shared Dockerfile
 
 ```dockerfile
 FROM python:3.13-alpine
@@ -298,11 +298,11 @@ RUN addgroup -S app && adduser -S -G app app
 USER app
 ```
 
-Image dùng Python để phục vụ HTTP và gọi HTTP; service command được chọn trong Compose. User không phải root có thể mở port 8080. Tag base image dùng trong lab để dễ thực hành; production nên pin digest đã xác minh và có quy trình cập nhật image.
+The image uses Python to serve and call HTTP; service commands are set in Compose. A non-root user can open port 8080. Base image tags are used in the lab for simplicity; production should pin verified digests and follow an image update policy.
 
-### 7.3. Dependency: liveness có ngay, readiness đến trễ
+### 7.3. Dependency: immediate liveness, delayed readiness
 
-Nội dung `dependency.py`:
+Contents of `dependency.py`:
 
 ```python
 import os
@@ -339,11 +339,11 @@ print(
 ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ```
 
-Server luôn mở TCP port 8080 từ sớm và có endpoint `/live` trả HTTP 200. Nhưng `/ready` trả HTTP 503 cho tới khi đã trôi qua ít nhất `READY_AFTER_SECONDS` giây theo đồng hồ monotonic. Như vậy thí nghiệm cố ý tạo tình huống **“TCP kết nối thành công nhưng dependency chưa ready”**.
+The server opens TCP port 8080 right away and returns HTTP 200 on `/live`. Yet `/ready` returns HTTP 503 until at least `READY_AFTER_SECONDS` seconds have elapsed on the monotonic clock. Thus the experiment intentionally creates **"TCP connect succeeds while dependency is not yet ready."**
 
-### 7.4. Client: retry có deadline, exponential backoff và jitter
+### 7.4. Client: retry with deadline, exponential backoff, and jitter
 
-Nội dung `client.py`:
+Contents of `client.py`:
 
 ```python
 import os
@@ -396,8 +396,8 @@ while True:
         reason = f"HTTP {exc.code}"
 
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        # Lab: giới hạn tổng bằng deadline.
-        # Production: phân loại thêm DNS/TLS/config để fail fast.
+        # Lab: bounded overall by deadline.
+        # Production: classify DNS/TLS/config errors to fail fast.
         reason = f"{type(exc).__name__}: {exc}"
 
     remaining = deadline - time.monotonic()
@@ -414,18 +414,18 @@ while True:
     time.sleep(pause)
 ```
 
-Giải thích các chi tiết quan trọng:
+Key details explained:
 
-- `urlopen(..., timeout=min(2.0, remaining))` giới hạn thời gian chờ cho từng HTTP request trong ví dụ; với production cần xem semantics timeout thực của HTTP/DB client.
-- HTTP 503 được coi là lỗi tạm thời. HTTP 401/403/404 không bị retry vô hạn; chúng đi đến nhánh thất bại rõ ràng.
-- `time.monotonic()` xác định **deadline tổng**; không có vòng chờ vô hạn.
-- `ceiling` tăng theo exponential backoff nhưng không vượt 4 giây.
-- `random.uniform` thêm jitter; `max(0.1, ...)` tạo mức chờ tối thiểu để tránh spin quá sát.
-- Mã thoát **0** nghĩa là client xác nhận dependency ready; **1** nghĩa là hết thời hạn; **2** nghĩa là lỗi không được xem là tạm thời.
+- `urlopen(..., timeout=min(2.0, remaining))` caps each HTTP request attempt in the example; in production check real timeout semantics of your HTTP/DB client.
+- HTTP 503 is treated as transient. HTTP 401/403/404 are not retried forever; they exit via the permanent failure branch.
+- `time.monotonic()` enforces the **overall deadline**; there is no infinite wait loop.
+- `ceiling` grows exponentially capped at 4 seconds.
+- `random.uniform` adds jitter; `max(0.1, ...)` imposes a minimum floor to prevent tight spinning.
+- Exit code **0** means the client verified the dependency is ready; **1** means the deadline expired; **2** means a non-transient error occurred.
 
-Đây là **client minh họa startup**, không phải HTTP client production hoàn chỉnh. Với hệ thống thật còn cần xử lý `Retry-After`, TLS/certificate, phân loại DNS, logging/metrics, retry budget, cancellation/shutdown và connection pooling.
+This is an **illustrative startup client**, not a complete production HTTP client. Production systems also need `Retry-After` handling, TLS/cert validation, DNS classification, logging/metrics, retry budgets, cancellation/shutdown handling, and connection pooling.
 
-### 7.5. Compose: cố ý chỉ chờ container được start
+### 7.5. Compose: intentionally wait only for container start
 
 File `compose.yaml`:
 
@@ -458,18 +458,18 @@ services:
         condition: service_started
 ```
 
-Ở đây:
+Here:
 
-1. Compose tạo network chung cho project; client tìm dependency bằng DNS name `dependency` và port nội bộ `8080`.
-2. `service_started` đảm bảo điều kiện start container, **không đợi `/ready` trả 200**.
-3. Probe healthcheck gọi `/ready` **bên trong container dependency**. Khi HTTP 503, Python ném `HTTPError` nên lệnh trả exit code khác 0; khi HTTP 200, probe thành công.
-4. `start_period` giúp xử lý các thất bại ban đầu theo chính sách healthcheck; nó không cấm client chạy trong thời gian đó.
-5. Client tự retry các lỗi `connection refused` nếu server chưa mở cổng và `HTTP 503` nếu server mở cổng nhưng chưa ready.
-6. Không dùng `ports:` vì kết nối chỉ cần diễn ra giữa các service trong network Compose.
+1. Compose creates a shared network for the project; `client` resolves `dependency` via DNS name `dependency` and internal port `8080`.
+2. `service_started` ensures container start ordering, **without waiting for `/ready` to return 200**.
+3. The healthcheck probe calls `/ready` **inside the `dependency` container**. On HTTP 503, Python raises `HTTPError` so the command exits non-zero; on HTTP 200, the probe succeeds.
+4. `start_period` governs early failures under healthcheck rules; it does not stop `client` from running during that time.
+5. `client` retries `connection refused` if the server has not opened its port yet, and `HTTP 503` once the port is open yet unready.
+6. No `ports:` is needed since communication stays on the Compose network.
 
-### 7.6. Chạy và quan sát
+### 7.6. Run and observe
 
-Tại thư mục `retry-lab`:
+Inside `retry-lab`:
 
 ```bash
 docker compose config
@@ -478,41 +478,41 @@ docker compose ps -a
 docker compose logs client dependency
 ```
 
-Kỳ vọng:
+Expected behavior:
 
-- Ngay sau khi chạy, dependency container có thể ở `starting`; `/ready` chưa chấp nhận request.
-- Client có các dòng `Attempt N: HTTP 503` hoặc lỗi kết nối tạm thời, với thời gian retry khác nhau do jitter.
-- Sau khoảng 12 giây từ khi dependency process chạy, `/ready` bắt đầu trả 200 và client in `Dependency ready after attempt N`.
-- Client **kết thúc exit code 0** vì đây là chương trình kiểm tra startup một lần; dependency server vẫn chạy. Container client không tự trở thành một service web duy trì lâu dài.
+- Right after launch, `dependency` may show `starting`; `/ready` is not ready yet.
+- `client` logs lines like `Attempt N: HTTP 503` or transient connection errors, with varying retry pauses from jitter.
+- Roughly 12 seconds after the `dependency` process starts, `/ready` returns 200 and `client` logs `Dependency ready after attempt N`.
+- `client` **exits with code 0** because it is a one-shot startup check; the `dependency` server stays running. The `client` container is not a long-lived web service.
 
-Kiểm tra health và exit code bằng:
+Check health and exit code with:
 
 ```bash
 docker compose ps -a
 
-# Lấy container ID dependency trong project Compose này.
+# Get the dependency container ID in this Compose project.
 docker compose ps -q dependency
 
-# Với POSIX shell:
+# In a POSIX shell:
 docker inspect "$(docker compose ps -q dependency)" \
   --format 'Health={{.State.Health.Status}}'
 
 docker compose logs --tail=50 client dependency
 ```
 
-Nếu client chạy quá sớm so với việc tạo DNS hoặc dependency server mở port, nó có thể ghi lỗi kết nối trong vài lần đầu; đó là hành vi mà retry được thiết kế để xử lý. Nếu client bị timeout hoặc thất bại vĩnh viễn, đọc log và kiểm tra network, endpoint, listener và trạng thái dependency.
+If `client` runs before DNS or the dependency's listener comes up, it logs connection errors on its first attempts; that is exactly what retries handle. If `client` times out or exits permanently, inspect logs, network, endpoint, listener, and dependency state.
 
-**Dọn tài nguyên lab:**
+**Clean up lab resources:**
 
 ```bash
 docker compose down
 ```
 
-Chỉ chạy trong đúng thư mục/project lab. Lệnh này dừng/xóa container và network thuộc project Compose; nó không cần xóa image Python/BuildKit cache hoặc dùng `docker system prune`.
+Run only in the exact lab directory/project. This stops/removes containers and networks belonging to the Compose project; there is no need to delete Python images/BuildKit cache or run `docker system prune`.
 
-## 8. Thay `service_started` bằng `service_healthy` có cần retry nữa không?
+## 8. If `service_started` is replaced with `service_healthy`, are retries still needed?
 
-Để so sánh, thay phần `depends_on` của service `client` thành:
+To compare, change `client`'s `depends_on` block to:
 
 ```yaml
     depends_on:
@@ -520,7 +520,7 @@ Chỉ chạy trong đúng thư mục/project lab. Lệnh này dừng/xóa contai
         condition: service_healthy
 ```
 
-Sau đó tạo lại các container lab bằng Compose theo quy trình quản lý project, chẳng hạn dừng lab, kiểm tra cấu hình rồi chạy lại:
+Then recreate the lab containers via Compose following standard project workflow—stopping the lab, validating config, and starting again:
 
 ```bash
 docker compose config
@@ -529,262 +529,262 @@ docker compose ps -a
 docker compose logs client dependency
 ```
 
-Với `service_healthy`, Compose đợi dependency đạt trạng thái healthy từ healthcheck trước khi khởi động client. Trong thí nghiệm, client **có thể thành công ngay lần thử đầu tiên**, vì `/ready` đã trả 200.
+With `service_healthy`, Compose waits for `dependency` to report `healthy` from its healthcheck before starting `client`. In this experiment, `client` **may succeed on its very first attempt**, because `/ready` already returns 200.
 
-Tuy nhiên ứng dụng vẫn nên giữ retry vì:
+Yet applications must still keep retries because:
 
-- Dependency có thể mất kết nối ngay sau khi Compose kiểm tra healthy.
-- Mạng Docker, DNS, connection pool hoặc backend thực có thể gián đoạn sau startup.
-- Trong production, một dịch vụ có thể chạy ngoài cùng project Compose hoặc qua registry/service discovery.
-- Một dependency có thể báo healthy nhưng thao tác nghiệp vụ cụ thể vẫn lỗi.
-- Instance có thể được scale/recreate ở thời điểm khác với lần start đầu tiên.
+- The dependency can drop connections right after Compose confirms healthy.
+- Docker networking, DNS, connection pools, or the real backend can glitch after startup.
+- In production, a service may run outside the same Compose project or behind registries/service discovery.
+- A dependency can report healthy while specific business operations still fail.
+- Instances may be scaled/recreated at different times from initial startup.
 
-**Không bỏ retry chỉ vì `depends_on: service_healthy` đã hoạt động trong lab.** Gate hỗ trợ startup, còn retry xử lý trạng thái động.
+**Never remove retries just because `depends_on: service_healthy` worked in a lab.** Gates help startup, while retries handle dynamic runtime failures.
 
-## 9. Tránh nhầm healthcheck với chính sách restart
+## 9. Avoid confusing healthchecks with restart policies
 
-| Tình huống | Kết quả thường gặp trên Docker Engine thông thường | Thiết kế cần có |
+| Scenario | Typical result on standard Docker Engine | Required design |
 |---|---|---|
-| Process đang running, healthcheck thất bại | Trạng thái container có thể là `unhealthy` nhưng process vẫn chạy | Quan sát/alert và điều phối traffic theo nền tảng |
-| Process thoát mã lỗi khác 0, có `--restart=on-failure` | Docker có thể khởi động lại theo policy | Sửa nguyên nhân gốc, tránh crash loop |
-| Process không lỗi nhưng phụ thuộc mất kết nối | Không có bảo đảm Docker tự restart | Retry/reconnect ở ứng dụng, readiness false khi cần |
-| `depends_on: service_healthy` đã được thỏa mãn, sau đó DB down | Điều kiện start trước đó không tự xử lý mọi lỗi runtime | Application resilience và cơ chế phục hồi riêng |
+| Process running, healthcheck fails | Container status becomes `unhealthy` while process stays running | Observability/alerting and platform-level traffic routing |
+| Process exits non-zero with `--restart=on-failure` | Docker may restart per policy | Fix root cause, prevent crash loops |
+| Process healthy yet dependency disconnects | No guarantee Docker auto-restarts | App-level retry/reconnect, readiness false when needed |
+| `depends_on: service_healthy` passed, then DB goes down | Startup condition does not handle subsequent runtime faults | Application resilience and separate recovery mechanisms |
 
-Một restart policy không phải chiến lược thay thế toàn bộ retry. Restart liên tục có thể:
+A restart policy does not replace retries. Repeated restarts can:
 
-- Làm tăng tải kết nối tới dependency đang phục hồi.
-- Mất trạng thái trong memory hoặc công việc đang xử lý.
-- Tạo **crash loop** và làm debug khó hơn.
-- Gây thêm latency, mất request nếu không có routing/readiness thích hợp.
+- Spike connection storms against a recovering dependency.
+- Discard in-memory state or in-flight work.
+- Create **crash loops** and hinder debugging.
+- Add latency and drop requests if routing/readiness is absent.
 
-Nếu process không thể chạy có ý nghĩa khi thiếu dependency, fail fast **sau deadline có giới hạn** có thể hợp lý. Nếu có thể phục hồi mà không khởi động lại, trạng thái not-ready và retry nền thường hữu ích hơn. Quyết định này phải phù hợp với kiến trúc và hành vi scheduler/traffic controller thực.
+If a process truly cannot do meaningful work without a dependency, failing fast **after a bounded deadline** may be appropriate. If it can recover without restarting, staying not-ready with background retries is usually better. This choice must align with your architecture and real scheduler/traffic controller behavior.
 
-## 10. Startup và runtime: hai vòng đời retry khác nhau
+## 10. Startup and runtime: two distinct retry lifecycles
 
 ### 10.1. Startup
 
-Khi khởi động:
+At startup:
 
-- Kiểm tra cấu hình, secret và endpoint trước.
-- Khởi tạo pool/client với giới hạn thời gian.
-- Xác nhận dependency **bắt buộc** sẵn sàng ở mức ứng dụng cần.
-- Chỉ báo readiness true khi instance đủ điều kiện nhận traffic.
+- Validate configuration, secrets, and endpoints first.
+- Initialize pools/clients with bounded timeouts.
+- Confirm **mandatory** dependencies are ready at the level the app needs.
+- Report readiness true only when the instance is eligible for traffic.
 
-Không cần giữ mọi dependency tùy chọn làm **nút chặn startup**. Ví dụ analytics không bắt buộc có thể hoạt động theo chế độ degraded; nhưng DB để ghi đơn hàng có thể là dependency cốt lõi.
+Do not let optional dependencies act as **startup blockers**. For example, optional analytics can run in degraded mode, whereas an order-writing DB may be a core dependency.
 
 ### 10.2. Runtime
 
-Khi ứng dụng đã chạy:
+Once the application is running:
 
-- Kết nối TCP có thể bị đóng khi backend restart hoặc cân bằng tải chuyển endpoint.
-- DNS/service discovery có thể trả IP mới; client không được giữ một kết nối đã hỏng vô hạn.
-- Connection pool cần phân loại lỗi stale connection, tạo kết nối mới và áp dụng timeout.
-- Nếu dependency quan trọng không khả dụng, ứng dụng có thể chuyển readiness false hoặc từ chối một số request.
-- Các request có side effect phải dùng idempotency/deduplication khi retry.
+- TCP connections can drop when backends restart or load balancers shift endpoints.
+- DNS/service discovery can return new IPs; clients must not cling to broken connections forever.
+- Connection pools must detect stale connections, open fresh ones, and enforce timeouts.
+- When critical dependencies are unavailable, the app can flip readiness false or reject certain requests.
+- Requests with side effects must use idempotency/deduplication when retried.
 
-Đừng giả định “kết nối được một lần là cả đời container sẽ dùng được”. Đây là nguyên nhân khiến ứng dụng vẫn lỗi sau rolling restart dù Compose startup hoàn toàn đúng.
+Never assume "connected once means connected for the container's entire life." That assumption causes applications to keep failing after rolling restarts even when Compose startup worked cleanly.
 
-### 10.3. Shutdown và cancellation
+### 10.3. Shutdown and cancellation
 
-Khi Docker gửi `SIGTERM` để dừng container, ứng dụng nên:
+When Docker sends `SIGTERM` to stop a container, the application should:
 
-1. Ngừng nhận công việc mới hoặc chuyển readiness false.
-2. Hủy vòng retry đang chờ, không để sleep chặn shutdown.
-3. Đóng pool/kết nối, hoàn tất hoặc rollback tác vụ theo chính sách.
-4. Thoát trong `stop_grace_period`/thời gian dừng đã cấu hình.
+1. Stop accepting new work or flip readiness false.
+2. Cancel pending retry sleeps so waiting does not block shutdown.
+3. Close pools/connections and finish or roll back work per policy.
+4. Exit within the configured `stop_grace_period`/stop timeout.
 
-Trong Python hoặc các ngôn ngữ khác, các vòng retry dài hạn ở production cần xử lý cancellation token/signal rõ ràng; ví dụ client.py là một bài kiểm thử kết thúc sau khi success hoặc deadline, chưa triển khai đầy đủ graceful shutdown.
+In Python and other languages, long-running production retry loops must honor cancellation tokens/signals; `client.py` in our lab exits on success or deadline and does not implement full graceful shutdown.
 
-## 11. Tránh retry storm và lỗi dây chuyền
+## 11. Avoiding retry storms and cascading failures
 
-Khi database hoặc API quan trọng phục hồi, hàng trăm container có thể cùng retry. Nếu mọi service đều dùng vòng `sleep 1` không jitter, dependency dễ bị “dội” ngay lúc vừa đứng dậy.
+When a critical database or API recovers, hundreds of containers may retry at once. If every service runs an unjittered `sleep 1` loop, the dependency can be overwhelmed the moment it comes back up.
 
-Các lớp bảo vệ:
+Protective layers:
 
-| Cơ chế | Vấn đề được xử lý | Lưu ý |
+| Mechanism | Problem addressed | Notes |
 |---|---|---|
-| **Exponential backoff** | Giảm tần suất thử lại khi lỗi kéo dài | Có trần và deadline |
-| **Jitter** | Phân tán thời điểm retry của nhiều instance | Không bảo đảm tự xử lý overload |
-| **Connect/read timeout** | Không để mỗi attempt treo quá lâu | Cần tính cả DNS/TLS/pool |
-| **Retry budget** | Giới hạn số request phụ do retry | Kiểm soát ở đúng tầng |
-| **Circuit breaker** | Tạm ngừng request tới dependency đang lỗi liên tục | Cần probe/half-open và tránh chặn phục hồi |
-| **Bulkhead/concurrency limit** | Không cho dependency lỗi kéo kiệt thread/connection pool | Cân bằng throughput và timeout |
-| **Rate limit / Retry-After** | Tôn trọng khả năng phục vụ của backend | Không retry 429 liên tục |
-| **Metrics + alerts** | Biết hệ thống đang tự phục hồi hay mắc kẹt | Tránh alert vì một lần retry bình thường |
+| **Exponential backoff** | Lowers retry frequency during prolonged outages | Use a cap and deadline |
+| **Jitter** | Spreads retry timing across many instances | Does not fix overload alone |
+| **Connect/read timeouts** | Prevents each attempt from hanging indefinitely | Must cover DNS/TLS/pool |
+| **Retry budget** | Caps extra load generated by retries | Enforce at the right layer |
+| **Circuit breaker** | Pauses requests to consistently failing dependencies | Needs half-open probes so recovery isn't blocked |
+| **Bulkhead/concurrency limit** | Stops a broken dependency from exhausting threads/pools | Balances throughput and timeouts |
+| **Rate limit / `Retry-After`** | Respects backend serving capacity | Do not hammer 429 responses |
+| **Metrics + alerts** | Shows whether the system is recovering or stuck | Avoid noisy alerts on normal transient retries |
 
-Một hệ thống có thể có retry ở client HTTP, service API, service trung gian và database driver. Nếu mỗi tầng đều thử lại ba lần không kiểm soát, số lần gọi xuống backend có thể tăng theo cấp số nhân. Chọn **nơi chịu trách nhiệm retry** và giới hạn mức retry xuyên tầng.
+A system may have retries in the HTTP client, API service, middleware, and database driver. If every tier retries three times unchecked, backend calls multiply exponentially. Pick **where retries belong** and bound cross-tier amplification.
 
-### 11.1. Dấu hiệu cần giảm tải thay vì chỉ tăng retry
+### 11.1. Signs you must shed load rather than increase retries
 
-- Error `too many connections` hoặc pool exhaustion tăng cùng số client.
-- Dependency đang CPU-throttled hoặc hết memory.
-- Queue tăng nhanh dù retry vẫn tiếp tục.
-- Số lượng request lỗi 429/503 tăng sau khi từng nhóm container được restart.
+- `too many connections` or pool exhaustion errors rise with client count.
+- Dependency is CPU-throttled or running out of memory.
+- Queues grow rapidly even as retries continue.
+- HTTP 429/503 counts spike after container groups restart.
 
-Giải pháp có thể là giảm concurrency, điều chỉnh pool, mở rộng backend, phân tán startup, xử lý bottleneck hoặc bật circuit breaker; **tăng số lần retry** không mặc nhiên giải quyết sự cố.
+Fixes include reducing concurrency, tuning pools, scaling the backend, staggering startups, resolving bottlenecks, or enabling circuit breakers; **raising retry counts** does not automatically cure overload.
 
-## 12. Readiness và dependency trong hệ thống có nhiều dịch vụ
+## 12. Readiness and dependencies in multi-service architectures
 
-Giả sử API có ba dependency:
+Suppose an API has three dependencies:
 
-| Dependency | Có bắt buộc để phục vụ mọi request? | Hành vi startup gợi ý |
+| Dependency | Mandatory for every request? | Suggested startup behavior |
 |---|---|---|
-| Database đặt hàng | Có với thao tác ghi/đọc đơn hàng | Chờ kết nối/truy vấn tối thiểu và migration đã được quản lý |
-| Redis cache | Có thể không, nếu API có fallback | Không nhất thiết chặn toàn bộ startup; có degraded mode có kiểm soát |
-| Analytics API | Có thể không | Retry nền/queue bất đồng bộ; không làm mọi request chính bị treo |
+| Orders database | Yes for order reads/writes | Wait for connection/minimal query and managed migrations |
+| Redis cache | Possibly not, if API has a fallback | Need not block full startup; allow controlled degraded mode |
+| Analytics API | Usually not | Background/async queue retries; never block primary requests |
 
-Không nên viết `/ready` theo kiểu tất cả dịch vụ bên ngoài phải luôn trả 200 mới coi API sống, vì một hệ thống có thể có những chức năng vẫn vận hành an toàn khi một dependency phụ bị lỗi.
+Do not write `/ready` so that every external service must return 200 before the API is considered alive, as systems can often serve core functions safely when auxiliary dependencies fail.
 
-### 12.1. Migration và leader election không phải chỉ là kết nối TCP
+### 12.1. Migrations and leader election are more than TCP connect
 
-Trong rollout nhiều replica, nếu **mỗi replica API tự chạy migration schema** ngay khi DB kết nối được, có thể xảy ra tranh chấp, lock hoặc lỗi migration lặp. Thay vào đó:
+In multi-replica rollouts, if **every API replica runs schema migrations** as soon as the DB connects, races, locks, or duplicate migration errors can happen. Instead:
 
-- Tách migration thành job/bước triển khai được kiểm soát.
-- Dùng công cụ migration bảo đảm khóa/versioning phù hợp.
-- App kiểm tra schema/version cần thiết khi readiness.
-- Chỉ bật traffic sau khi phiên bản ứng dụng tương thích với dữ liệu hiện tại.
+- Separate migrations into a controlled job or deploy step.
+- Use migration tools enforcing proper locking/versioning.
+- Have the app verify required schema/version in readiness.
+- Enable traffic only once app versions match current data schemas.
 
-Nếu dependency là database với read/write roles, probe phải nhận biết instance có khả năng thực hiện operation cần thiết — một replica read-only có thể healthy cho đọc nhưng **không đủ readiness cho ghi**.
+If the dependency is a database with read/write roles, checks must verify the instance can perform the required operations—a read-only replica may be healthy for reads yet **unready for writes**.
 
-### 12.2. Có nên tự động retry auth/TLS?
+### 12.2. Should auth/TLS errors be retried automatically?
 
-Lỗi xác thực hoặc trust thường là lỗi cấu hình, quyền hoặc chuỗi chứng chỉ. Không cố “chữa” bằng cách tắt certificate verification hoặc retry liên tục với mật khẩu sai. Nếu hệ thống có refresh token/rotation chính thức, thực hiện theo contract và giới hạn số lần; nếu không, báo lỗi có ngữ cảnh và không log secret.
+Authentication or trust failures usually stem from misconfiguration, missing permissions, or certificate chains. Never "fix" them by disabling certificate verification or looping endlessly with invalid passwords. If the system supports formal token refresh/rotation, follow that contract with bounded retries; otherwise fail with clear context and without logging secrets.
 
-## 13. Quan sát hệ thống khi dependency chưa ready
+## 13. Observing the system when a dependency is not ready
 
-### 13.1. Đọc container health và log
+### 13.1. Reading container health and logs
 
 ```bash
 docker compose ps -a
 docker compose logs --tail=100 dependency client
 docker compose ps -q dependency
 
-# Thực hiện khi container dependency còn tồn tại:
+# Run while the dependency container still exists:
 docker inspect "$(docker compose ps -q dependency)" \
   --format '{{json .State.Health}}'
 ```
 
-`State.Health.Log` (khi có) chứa thông tin kết quả các lần probe, exit code và output giới hạn. Tránh để probe in credential, URL có token hoặc dữ liệu người dùng. Docker health status không thay thế application metrics, nhưng hữu ích để tìm giai đoạn startup bị kẹt.
+`State.Health.Log` (when present) records probe results, exit codes, and capped output. Avoid letting probes print credentials, tokenized URLs, or user data. Docker health status does not replace app metrics, yet helps pinpoint where startup stalled.
 
-### 13.2. Metric và log tối thiểu nên có
+### 13.2. Minimum recommended metrics and logs
 
-| Nhóm dữ liệu | Ví dụ | Mục đích |
+| Data group | Example | Purpose |
 |---|---|---|
-| Startup latency | `dependency_ready_duration_seconds` | Đo thời gian từ start đến readiness |
-| Retry count | `dependency_connect_retry_total` | Biết tần suất dependency chưa sẵn sàng |
-| Retry classification | `error_type`, HTTP status, DNS/timeout | Phân biệt lỗi tạm với lỗi cấu hình |
-| Client timeout | p95 connect/read latency | Phát hiện nghẽn hoặc backend quá tải |
-| Readiness state | ready/unready transitions | Theo dõi instance có nên nhận traffic |
-| Circuit breaker / pool | open/half-open, active connections | Đánh giá khả năng chịu tải và phục hồi |
-| Business errors | tỷ lệ 5xx/timeout ở endpoint quan trọng | Đo tác động người dùng, không chỉ tình trạng process |
+| Startup latency | `dependency_ready_duration_seconds` | Measure time from start to readiness |
+| Retry count | `dependency_connect_retry_total` | Track how often dependencies are unready |
+| Retry classification | `error_type`, HTTP status, DNS/timeout | Separate transient glitches from config errors |
+| Client timeout | p95 connect/read latency | Detect bottlenecks or backend overload |
+| Readiness state | ready/unready transitions | Track instance eligibility for traffic |
+| Circuit breaker / pool | open/half-open, active connections | Assess resilience and recovery capacity |
+| Business errors | 5xx/timeout rate on critical endpoints | Measure user impact, not just process status |
 
-Tránh log toàn bộ URL có chứa secret, chuỗi kết nối với password, response body nhạy cảm hoặc token auth. Với nhiều replica, log retry có thể rất lớn; dùng structured logs có giới hạn, sampling khi phù hợp và alert theo mức ảnh hưởng thực tế.
+Avoid logging full URLs containing secrets, connection strings with passwords, sensitive response bodies, or auth tokens. Across many replicas, retry logs can grow huge; use bounded structured logs, sampling where appropriate, and alerts tuned to real user impact.
 
-## 14. Quy trình chẩn đoán khi ứng dụng vẫn không kết nối được
+## 14. Diagnostic workflow when the app still cannot connect
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng báo dependency chưa sẵn sàng"] --> B{"Cấu hình host/port/auth hợp lệ?"}
-    B -->|"Không"| C["Fail fast; sửa config/secret/endpoint"]
-    B -->|"Có"| D{"DNS giải được tên service?"}
-    D -->|"Không"| E["Kiểm tra Compose network, service name, DNS"]
-    D -->|"Có"| F{"TCP connect được?"}
-    F -->|"Không"| G["Listener, port, startup, firewall, backoff"]
-    F -->|"Có"| H{"Readiness/operation thành công?"}
-    H -->|"Không"| I["DB recovery/schema/role, 503/429, auth"]
-    H -->|"Có"| J["Bật readiness, tiếp tục xử lý"]
+    A["App reports dependency unready"] --> B{"Is host/port/auth config valid?"}
+    B -->|"No"| C["Fail fast; fix config/secret/endpoint"]
+    B -->|"Yes"| D{"Does DNS resolve service name?"}
+    D -->|"No"| E["Check Compose network, service name, DNS"]
+    D -->|"Yes"| F{"Does TCP connect succeed?"}
+    F -->|"No"| G["Listener, port, startup, firewall, backoff"]
+    F -->|"Yes"| H{"Does readiness/operation succeed?"}
+    H -->|"No"| I["DB recovery/schema/role, 503/429, auth"]
+    H -->|"Yes"| J["Mark ready and continue serving"]
 ```
 
-### 14.1. Các lệnh quan sát
+### 14.1. Observation commands
 
 ```bash
-# Xem Engine và trạng thái service.
+# Check Engine and service status.
 docker context show
 docker compose ps -a
 docker compose logs --tail=100
 
-# Xem mạng container của project.
+# Inspect project container networks.
 docker network ls
 docker compose ps -q dependency
 
-# Probe trực tiếp trong service dependency khi container đang chạy:
+# Probe directly inside dependency while container is running:
 docker compose exec dependency \
   python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/live', timeout=2).read().decode())"
 ```
 
-Đối với healthcheck `/ready` lúc chưa sẵn sàng, Python `urlopen` sẽ báo `HTTPError 503`; đây có thể là hành vi mong đợi trong thời gian khởi tạo. Không kết luận lỗi mạng chỉ vì exit code khác 0 của probe.
+For `/ready` before initialization completes, Python `urlopen` raises `HTTPError 503`; that is expected during startup. Do not assume a network failure solely because a probe exits non-zero.
 
-Khi kiểm tra kết nối **từ container client**, dùng hostname `dependency` và port nội bộ `8080`; `127.0.0.1` trong client là loopback của client, không phải dependency.
+When testing connectivity **from the client container**, use hostname `dependency` and internal port `8080`; `127.0.0.1` inside `client` is `client`'s own loopback, not `dependency`'s.
 
-### 14.2. Bảng lỗi thường gặp
+### 14.2. Common error table
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `connection refused` ngay sau startup | Process DB/API chưa mở listener | Retry giới hạn; kiểm tra logs và port |
-| TCP đã kết nối nhưng HTTP `503` | Service mở cổng trước khi sẵn sàng | Dùng readiness probe và retry 503 có backoff |
-| Compose `depends_on` mà API vẫn lỗi | Chỉ chờ `service_started` hoặc race sau healthcheck | Dùng gate phù hợp và retry trong app |
-| Container `healthy` nhưng query thật thất bại | Probe quá nông, schema/role/backend chưa sẵn | Thiết kế probe theo điều kiện nghiệp vụ |
-| Container `unhealthy` nhưng vẫn running | Docker Engine không tự restart khi chỉ unhealthy | Xác minh health và chính sách vận hành |
-| Lúc startup ổn, vài giờ sau lỗi | Dependency reconnect/failover/DNS đổi | Runtime reconnect, pool validation, readiness |
-| Chờ bằng `sleep 30` vẫn lỗi ở CI | Thời gian boot thay đổi | Chờ theo điều kiện có deadline |
-| Client retry vô hạn với HTTP `401` | Sai credential/permission | Fail fast hoặc refresh auth có kiểm soát |
-| TLS lỗi nhưng code retry liên tục | Sai trust/hostname hoặc chứng chỉ hết hạn | Sửa certificate/CA; không bỏ TLS verification |
-| DNS không tìm thấy `db` | Sai tên service, khác Docker network | `docker compose ps`, network inspect và config |
-| Thay tag image DB nhưng app vẫn fail | Thay image không sửa schema/compatibility tự động | Kiểm tra migration/version và rollback |
-| Nhiều pod/container retry gây quá tải | Thiếu jitter/rate limit, quá nhiều tầng retry | Backoff + jitter + retry budget + concurrency limit |
-| App exit ngay khi dependency down | Retry deadline quá ngắn hoặc không phân loại lỗi | Điều chỉnh policy theo RPO/RTO/SLO, xem log |
-| App treo không báo lỗi | Kết nối không có timeout hoặc vòng retry vô hạn | Per-attempt timeout + global deadline |
-| Client timeout rồi tạo đơn hàng trùng | Retry operation có tác dụng phụ không idempotent | Idempotency key, dedupe và transaction semantics |
-| Healthcheck liên tục gọi DB làm DB chậm | Probe quá nặng/tần suất quá cao | Giảm chi phí probe, cân đối interval và timeout |
-| API readiness liên tục dao động | Dependency chập chờn, probe không có hysteresis | Xác định ngưỡng/chính sách và theo dõi tác động |
+| `connection refused` right after startup | DB/API process hasn't opened listener yet | Bounded retry; inspect logs and port |
+| TCP connects yet HTTP `503` | Service opened port before becoming ready | Use readiness probe and backoff retries on 503 |
+| Compose `depends_on` used yet API still fails | Waited only on `service_started` or post-healthcheck race | Use appropriate gate plus app-side retries |
+| Container `healthy` yet real queries fail | Probe too shallow; schema/role/backend unready | Design probe matching business prerequisites |
+| Container `unhealthy` yet stays running | Docker Engine does not auto-restart on unhealthy alone | Verify health and operational policy |
+| Fine at startup, fails hours later | Dependency reconnect/failover/DNS change | Runtime reconnects, pool validation, readiness |
+| `sleep 30` still fails in CI | Boot times fluctuate | Condition-based wait with deadline |
+| Client retries infinitely on HTTP `401` | Wrong credentials/permissions | Fail fast or controlled auth refresh |
+| TLS error while code keeps retrying | Trust/hostname mismatch or expired cert | Fix certs/CA; never disable TLS verification |
+| DNS cannot resolve `db` | Wrong service name or mismatched Docker network | Check `docker compose ps`, network inspect, config |
+| Updated DB image tag yet app still fails | Image swap didn't handle schema/compatibility automatically | Check migrations/versions and rollback plan |
+| Many pods/containers retrying cause overload | Missing jitter/rate limits, multi-layer retries | Backoff + jitter + retry budget + concurrency limits |
+| App exits immediately when dependency is down | Retry deadline too short or missing error classification | Tune policy to RPO/RTO/SLO, inspect logs |
+| App hangs silently without errors | Connections lack timeouts or infinite retry loop | Per-attempt timeout + global deadline |
+| Client timeout causes duplicate orders | Retrying non-idempotent mutating operations | Idempotency keys, deduplication, transaction semantics |
+| Healthcheck querying DB slows DB down | Probe too heavy or interval too short | Reduce probe cost, balance interval and timeout |
+| API readiness flaps continuously | Flaky dependency, probe lacks hysteresis | Set thresholds/policies and track impact |
 
-## 15. Mẫu checklist triển khai
+## 15. Deployment checklist template
 
-Trước khi phát hành dịch vụ Docker có dependency:
+Before releasing a Docker service with dependencies:
 
-1. Liệt kê dependency **bắt buộc** và **tùy chọn**; định nghĩa readiness theo từng chức năng.
-2. Xác định thứ tự khởi động chỉ là một phần của bài toán, không coi `depends_on` là cơ chế phục hồi kết nối.
-3. Thiết lập connect/read timeout và **startup deadline tổng** rõ ràng.
-4. Phân loại lỗi **tạm thời** và **vĩnh viễn**; không retry auth/config/schema sai vô hạn.
-5. Dùng exponential backoff có **jitter và trần thời gian chờ**; cân nhắc `Retry-After`.
-6. Đặt giới hạn retry, rate limit/concurrency và cảnh báo chống retry storm.
-7. Xác định việc hết deadline làm process exit hay để readiness false; cấu hình restart policy theo quyết định đó.
-8. Healthcheck và readiness phải có ý nghĩa, không quá nặng, không log secret.
-9. Phân biệt restart service với mất kết nối sau khi app đã ready; hỗ trợ reconnect và connection pool.
-10. Với thao tác ghi, xác minh retry có idempotency/transaction semantics.
-11. Kiểm thử tình huống dependency khởi động chậm, mất mạng, restart, failover và DNS đổi.
-12. Kiểm tra graceful shutdown để vòng retry không làm chậm quá trình dừng container.
-13. Xác minh `docker compose config` và quan sát health/log/metrics trên môi trường gần production.
-14. Có runbook điều tra và rollback khi thay đổi timeout, pool, retry policy hoặc migration.
+1. List **mandatory** vs **optional** dependencies; define readiness per capability.
+2. Treat startup ordering as only part of the problem; never rely on `depends_on` for connection recovery.
+3. Configure connect/read timeouts and an explicit **overall startup deadline**.
+4. Classify **transient** vs **permanent** errors; never retry invalid auth/config/schemas forever.
+5. Use exponential backoff with **jitter and a wait cap**; honor `Retry-After`.
+6. Enforce retry limits, rate/concurrency limits, and alerts against retry storms.
+7. Decide whether hitting the deadline exits the process or leaves readiness false; align restart policies accordingly.
+8. Keep healthchecks and readiness meaningful, lightweight, and secret-free in logs.
+9. Distinguish service startup from mid-run disconnects; support reconnects and pool validation.
+10. For write operations, ensure retries preserve idempotency/transaction semantics.
+11. Test slow dependency startup, network drops, restarts, failovers, and DNS changes.
+12. Test graceful shutdown so retry sleeps do not stall container termination.
+13. Verify `docker compose config` and observe health/logs/metrics in a production-like environment.
+14. Maintain investigation and rollback runbooks for timeout, pool, retry-policy, or migration changes.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao container database báo `running` chưa đủ để API có thể truy vấn thành công?
-2. Liveness và readiness khác nhau thế nào? Khi nào dependency mất kết nối chỉ nên ảnh hưởng readiness?
-3. `depends_on: service_started` và `condition: service_healthy` khác nhau ở thời điểm cho service phụ thuộc start ra sao?
-4. Vì sao ngay cả khi dùng `service_healthy`, ứng dụng vẫn phải có retry/reconnect riêng?
-5. Docker Engine có mặc nhiên restart container chỉ vì healthcheck chuyển sang `unhealthy` không?
-6. `sleep 10` có vấn đề gì khi boot time thay đổi giữa laptop và CI?
-7. Một TCP port mở nhưng DB schema chưa migration xong: kiểm tra TCP có đủ làm readiness không?
-8. Vì sao HTTP 503 thường có thể retry, trong khi 401/403 cần cách xử lý khác?
-9. Timeout cho từng attempt khác deadline tổng thế nào?
-10. Tính bốn khoảng backoff đầu với `d0=0,5s`, `dmax=4s` và công thức nhân đôi.
-11. Jitter giải quyết rủi ro nào khi 100 container cùng khởi động?
-12. Client thấy HTTP 503 rồi thử lại thành công sau 12 giây: điều đó chứng minh gì về startup order và application retry?
-13. Vì sao không nên retry mù quáng một request thanh toán đã timeout?
-14. Nếu dependency đang mất kết nối nhưng API vẫn có chức năng read-only khả dụng, readiness nên được thiết kế thế nào?
-15. Nếu có 3 tầng service đều retry 3 lần, vì sao có nguy cơ tăng đột biến request xuống backend?
-16. Khi app có connection pool, điều gì cần làm sau khi DB failover hoặc network gián đoạn?
-17. Vì sao một startup loop cần tôn trọng SIGTERM và cancellation?
-18. Khi healthcheck đã healthy nhưng thao tác nghiệp vụ vẫn lỗi, nên kiểm tra những tầng nào?
+1. Why is a database container reporting `running` not enough for the API to query it successfully?
+2. How do liveness and readiness differ? When should a disconnected dependency affect readiness only?
+3. How do `depends_on: service_started` and `condition: service_healthy` differ in when dependent services start?
+4. Why does an application still need its own retry/reconnect logic even when using `service_healthy`?
+5. Does Docker Engine automatically restart a container merely because its healthcheck turns `unhealthy`?
+6. What goes wrong with `sleep 10` when boot times vary between laptops and CI?
+7. A TCP port is open while DB schema migrations are still running: is a TCP check sufficient for readiness?
+8. Why is HTTP 503 usually retryable, whereas 401/403 requires different handling?
+9. How does a per-attempt timeout differ from an overall deadline?
+10. Compute the first four backoff waits with `d0=0.5s`, `dmax=4s`, and doubling.
+11. What risk does jitter mitigate when 100 containers start together?
+12. A client encounters HTTP 503 and then succeeds on retry after 12 seconds: what does that prove about startup ordering and application retries?
+13. Why shouldn't you blindly retry a payment request that timed out?
+14. If a dependency disconnects yet the API still serves read-only functionality, how should readiness behave?
+15. If three service layers each retry 3 times, why does backend load risk exploding?
+16. When using connection pools, what must happen after a DB failover or network blip?
+17. Why must startup retry loops respect `SIGTERM` and cancellation?
+18. When healthcheck is `healthy` yet business operations still fail, which layers should you inspect?
 
-### Gợi ý đối chiếu
+### Reference answers
 
-- **Câu 1–4:** Process running không đồng nghĩa ready. Compose gate giúp startup nhưng không bảo vệ các kết nối/runtime thay đổi về sau; application retry vẫn cần thiết.
-- **Câu 5–7:** Docker Engine không tự restart vì unhealthy theo mặc định; sleep cố định không kiểm tra trạng thái, TCP mở chưa chứng minh schema/role hoặc nghiệp vụ.
-- **Câu 8–11:** Retry theo lỗi tạm, timeout từng lần + deadline tổng; backoff 0,5/1/2/4 giây và jitter tránh hàng loạt client thử lại cùng lúc.
-- **Câu 12–13:** Dependency có thể mở port trước readiness và client phục hồi nếu có retry. Request ghi cần idempotency để tránh thực hiện trùng.
-- **Câu 14–16:** Readiness phản ánh chức năng cốt lõi, không chặn vô ích; retry nhiều tầng có thể khuếch đại tải; connection pool phải xử lý stale connections.
-- **Câu 17–18:** Retry cần được hủy khi shutdown; health probe chỉ đánh giá điều kiện được đo, không bảo đảm mọi operation thực tế.
+- **Questions 1–4:** Process running does not mean ready. Compose gating aids startup yet cannot protect subsequent runtime changes; app-side retries remain essential.
+- **Questions 5–7:** Docker Engine does not auto-restart on unhealthy by default; fixed `sleep` does not check state; an open TCP port does not prove schema/roles or business readiness.
+- **Questions 8–11:** Retry transient errors only; combine per-attempt timeouts with an overall deadline; backoff 0.5/1/2/4s plus jitter keeps fleets from retrying in lockstep.
+- **Questions 12–13:** Dependencies may open ports before readiness, and clients recover if they retry. Mutating requests require idempotency to avoid duplicates.
+- **Questions 14–16:** Readiness should reflect core capabilities without blocking needlessly; multi-tier retries amplify load; connection pools must clear stale connections.
+- **Questions 17–18:** Retries must cancel cleanly on shutdown; health probes verify only what they measure, not every real operation.
 
-**Kết luận:** Chờ dependency không nên dừng ở việc xếp thứ tự container hoặc ngủ một khoảng cố định. Docker `HEALTHCHECK` và Compose `depends_on` giúp **quan sát và điều phối khởi động**, còn ứng dụng phải tự **phân loại lỗi, thử lại có timeout/backoff/jitter, quản lý readiness và tái kết nối khi runtime thay đổi**. Phối hợp đúng các cơ chế này giúp giảm lỗi khởi động do race condition, tránh quá tải khi dependency phục hồi và xây dựng dịch vụ Docker có thể triển khai, kiểm thử và vận hành ổn định hơn.
+**Conclusion:** Waiting on dependencies should not stop at container ordering or fixed sleeps. Docker `HEALTHCHECK` and Compose `depends_on` provide **startup observation and ordering**, while applications themselves must **classify errors, retry with timeouts/backoff/jitter, manage readiness, and reconnect across runtime changes**. Combining these mechanisms cleanly reduces startup race failures, prevents overload when dependencies recover, and builds Docker services that deploy, test, and run reliably.

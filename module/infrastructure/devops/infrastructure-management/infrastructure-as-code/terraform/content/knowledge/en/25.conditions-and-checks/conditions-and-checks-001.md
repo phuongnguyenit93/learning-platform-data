@@ -1,45 +1,45 @@
-# Phân biệt fmt, validate, validation, precondition, postcondition và check
+# Distinguishing fmt, validate, validation, precondition, postcondition, and check
 
-## 1. Vì sao Terraform có nhiều lớp kiểm tra?
+## 1. Why Does Terraform Have Multiple Layers of Checks?
 
-Một cấu hình Terraform cần được kiểm tra ở nhiều thời điểm. Trước khi triển khai, nhóm cần bảo đảm HCL được định dạng nhất quán và cấu hình hợp lệ. Khi người dùng truyền input, cần xác minh dữ liệu đáp ứng các quy tắc của module. Khi Terraform chuẩn bị tạo hoặc đọc resource, cần kiểm tra các giả định về những đối tượng liên quan. Sau khi resource được tạo hoặc đọc, cần xác nhận kết quả đáp ứng điều kiện mong đợi. Ngoài ra, có những điều kiện về sức khỏe hệ thống chỉ có thể đánh giá sau khi các thao tác chính hoàn tất.
+A Terraform configuration needs to be checked at multiple stages. Before deployment, the team needs to ensure that HCL is formatted consistently and the configuration is valid. When users pass inputs, data must be verified against module rules. When Terraform prepares to create or read a resource, assumptions about related objects need to be checked. After a resource is created or read, the result must be confirmed to meet expected conditions. Additionally, there are system health conditions that can only be evaluated after the main operations finish.
 
-Terraform cung cấp các công cụ và cơ chế khác nhau cho từng lớp:
+Terraform provides different tools and mechanisms for each layer:
 
-- `terraform fmt`: chuẩn hóa định dạng tệp HCL.
-- `terraform validate`: kiểm tra cú pháp và tính nhất quán nội bộ của cấu hình.
-- `validation` trong variable block: kiểm tra giá trị đầu vào theo quy tắc do module định nghĩa.
-- `precondition`: kiểm tra giả định trước khi Terraform thực hiện thao tác liên quan đến resource hoặc data source.
-- `postcondition`: kiểm tra kết quả sau khi resource được tạo/cập nhật hoặc data source được đọc.
-- `check` block: đánh giá các điều kiện giám sát ở cấp hệ thống; assertion thất bại tạo cảnh báo nhưng không chặn toàn bộ plan/apply.
+- `terraform fmt`: standardizes HCL file formatting.
+- `terraform validate`: checks the syntax and internal consistency of the configuration.
+- `validation` in a variable block: checks input values against rules defined by the module.
+- `precondition`: checks assumptions before Terraform performs an operation on a resource or data source.
+- `postcondition`: checks results after a resource is created/updated or a data source is read.
+- `check` block: evaluates system-level monitoring conditions; a failed assertion produces a warning without blocking the entire plan/apply.
 
-Các cơ chế này không thay thế lẫn nhau. Chọn đúng lớp kiểm tra giúp lỗi xuất hiện gần nguyên nhân, thông báo dễ hiểu và giảm nguy cơ triển khai cấu hình sai.
+These mechanisms do not replace one another. Choosing the right check layer helps errors surface close to their root cause, makes messages easier to understand, and reduces the risk of deploying misconfigured infrastructure.
 
-## 2. Bảng phân biệt nhanh
+## 2. Quick Comparison Table
 
-| Cơ chế | Đối tượng kiểm tra | Thời điểm chính | Khi thất bại |
+| Mechanism | Target Checked | Primary Timing | On Failure |
 |---|---|---|---|
-| `terraform fmt` | Cách trình bày HCL | Khi format hoặc kiểm tra CI | Lệnh báo tệp cần format; không đánh giá logic |
-| `terraform validate` | Cú pháp, tham chiếu và cấu trúc cấu hình | Sau khi init dependencies | Lệnh trả lỗi validation cấu hình |
-| Variable `validation` | Giá trị input variable | Khi giá trị biến đã có thể đánh giá | Báo lỗi và ngăn tiếp tục plan/apply liên quan |
-| `precondition` | Giả định cần đúng trước thao tác | Trước khi tạo/cập nhật resource hoặc đọc data source | Báo lỗi và chặn thao tác liên quan |
-| `postcondition` | Kết quả sau thao tác/đọc dữ liệu | Sau khi resource được xử lý hoặc data source được đọc | Báo lỗi; các thao tác phụ thuộc có thể bị chặn |
-| `check` block | Điều kiện quan sát/đánh giá ở cấp hệ thống | Trong quá trình plan/apply, thường ở cuối chu kỳ kiểm tra | Cảnh báo; Terraform vẫn tiếp tục |
+| `terraform fmt` | HCL formatting | During formatting or CI checks | Command reports files needing formatting; does not evaluate logic |
+| `terraform validate` | Syntax, references, and configuration structure | After initializing dependencies | Command returns configuration validation errors |
+| Variable `validation` | Input variable values | When variable values can be evaluated | Reports an error and prevents the related plan/apply from continuing |
+| `precondition` | Assumptions that must hold before an operation | Before creating/updating a resource or reading a data source | Reports an error and blocks the related operation |
+| `postcondition` | Results after an operation or data read | After the resource is processed or data source is read | Reports an error; dependent operations may be blocked |
+| `check` block | System-level observation/evaluation conditions | During plan/apply, typically at the end of the check cycle | Warning; Terraform continues |
 
-Cần nhớ:
+Remember:
 
-- `fmt` quan tâm đến hình thức.
-- `validate` quan tâm đến tính hợp lệ của cấu hình.
-- Variable validation quan tâm đến input.
-- Preconditions quan tâm đến giả định trước thao tác.
-- Postconditions quan tâm đến kết quả sau thao tác.
-- Check blocks quan tâm đến điều kiện giám sát rộng hơn và không phải cổng chặn triển khai.
+- `fmt` cares about formatting.
+- `validate` cares about configuration validity.
+- Variable validation cares about inputs.
+- Preconditions care about assumptions before an operation.
+- Postconditions care about results after an operation.
+- Check blocks care about broader monitoring conditions and are not a deployment-blocking gate.
 
-## 3. terraform fmt: chuẩn hóa cách viết HCL
+## 3. terraform fmt: Standardizing HCL Formatting
 
-`terraform fmt` định dạng tệp Terraform theo quy tắc chuẩn của Terraform. Lệnh có thể sắp xếp khoảng trắng, căn chỉnh dấu bằng và trình bày block nhất quán.
+`terraform fmt` formats Terraform files according to Terraform's standard style conventions. The command can organize whitespace, align equals signs, and present blocks consistently.
 
-Ví dụ trước khi format:
+Example before formatting:
 
 ~~~hcl
 resource "aws_instance" "web" {
@@ -49,13 +49,13 @@ tags={Name="web"}
 }
 ~~~
 
-Sau khi chạy:
+After running:
 
 ~~~bash
 terraform fmt
 ~~~
 
-HCL được trình bày nhất quán hơn:
+The HCL is presented more consistently:
 
 ~~~hcl
 resource "aws_instance" "web" {
@@ -68,9 +68,9 @@ resource "aws_instance" "web" {
 }
 ~~~
 
-Lệnh format không chứng minh cấu hình đúng về mặt nghiệp vụ. Một resource có thể được format hoàn hảo nhưng vẫn mở cổng mạng sai, dùng sai CIDR hoặc tham chiếu nhầm subnet.
+The format command does not prove that a configuration is functionally correct. A resource can be formatted perfectly and still open the wrong network port, use the wrong CIDR, or reference the wrong subnet.
 
-### Các tùy chọn thường dùng
+### Common Options
 
 ~~~bash
 terraform fmt
@@ -80,71 +80,71 @@ terraform fmt -check -recursive
 terraform fmt -diff
 ~~~
 
-- Không có `-check`: định dạng và ghi lại tệp nếu cần.
-- `-recursive`: đi qua các thư mục con.
-- `-check`: chỉ kiểm tra; trả trạng thái không thành công nếu có tệp cần format.
-- `-diff`: hiển thị khác biệt định dạng.
+- Without `-check`: formats and rewrites files if needed.
+- `-recursive`: traverses subdirectories.
+- `-check`: checks only; returns a non-zero exit status if any files need formatting.
+- `-diff`: displays formatting diffs.
 
-Trong CI, thường dùng:
+In CI, this is commonly used:
 
 ~~~bash
 terraform fmt -check -recursive
 ~~~
 
-Như vậy pipeline có thể yêu cầu contributor format trước khi merge mà không tự sửa working tree của họ.
+This allows the pipeline to require contributors to format before merging without modifying their working tree automatically.
 
-## 4. terraform validate: kiểm tra cấu hình có hợp lệ không?
+## 4. terraform validate: Checking Configuration Validity
 
-`terraform validate` kiểm tra cấu hình Terraform về cú pháp, cấu trúc và tính nhất quán nội bộ. Lệnh có thể phát hiện:
+`terraform validate` checks a Terraform configuration for syntax, structure, and internal consistency. The command can detect:
 
-- HCL không hợp lệ.
-- Resource hoặc data source có tham chiếu sai.
-- Thuộc tính không tồn tại trong schema provider đã cài.
-- Argument có kiểu dữ liệu không phù hợp.
-- Block hoặc argument không được hỗ trợ.
-- Một số lỗi cấu trúc giữa các thành phần cấu hình.
+- Invalid HCL.
+- Resources or data sources with invalid references.
+- Attributes that do not exist in the installed provider schema.
+- Arguments with mismatched data types.
+- Unsupported blocks or arguments.
+- Certain structural errors between configuration components.
 
-Ví dụ:
+Example:
 
 ~~~bash
 terraform init
 terraform validate
 ~~~
 
-Terraform cần provider và module dependencies đã được cài để hiểu schema cấu hình. Trong job kiểm tra tĩnh không cần kết nối backend, có thể dùng:
+Terraform needs provider and module dependencies installed to understand the configuration schema. In static check jobs that do not need a backend connection, you can use:
 
 ~~~bash
 terraform init -backend=false
 terraform validate
 ~~~
 
-`-backend=false` bỏ qua khởi tạo backend; nó không có nghĩa bỏ qua việc tải provider/module cần cho validate.
+`-backend=false` skips backend initialization; it does not mean skipping downloading the providers/modules needed for validation.
 
-### validate không làm gì?
+### What Does validate Not Do?
 
-`terraform validate` không:
+`terraform validate` does not:
 
-- Tạo hoặc thay đổi hạ tầng.
-- Xác minh credential có quyền tạo resource trên cloud.
-- Đảm bảo API cloud đang hoạt động.
-- Đọc toàn bộ trạng thái thực tế để xác nhận cấu hình đúng.
-- Chứng minh giá trị runtime của mọi input variable là hợp lệ.
-- Thay thế `terraform plan` hoặc review plan.
+- Create or modify infrastructure.
+- Verify that credentials have permission to create cloud resources.
+- Guarantee that cloud APIs are operational.
+- Read full live state to confirm the configuration is correct.
+- Prove that runtime values of every input variable are valid.
+- Replace `terraform plan` or plan review.
 
-Ví dụ, cấu hình có thể validate thành công nhưng khi plan sẽ lỗi do CIDR không phù hợp với VPC hiện có hoặc credential không có quyền đọc resource. Đây là những vấn đề cần đánh giá ở bước có dữ liệu runtime và tương tác provider.
+For example, a configuration can pass validation yet fail during plan because a CIDR is incompatible with an existing VPC or credentials lack permission to read a resource. These are issues that need to be evaluated at a step with runtime data and provider interaction.
 
-## 5. Phân biệt validate command và validation block
+## 5. Distinguishing the validate Command and the validation Block
 
-Hai từ gần giống nhau nhưng là hai cơ chế khác nhau:
+The two terms look similar, but they are two different mechanisms:
 
-- `terraform validate` là lệnh CLI kiểm tra cấu trúc và tính hợp lệ của cấu hình.
-- `validation` là block bên trong khai báo input variable để kiểm tra giá trị được truyền vào.
+- `terraform validate` is a CLI command that checks the structure and validity of a configuration.
+- `validation` is a block inside an input variable declaration to check the value passed into it.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 
   validation {
@@ -152,85 +152,85 @@ variable "environment" {
       ["dev", "staging", "prod"],
       var.environment
     )
-    error_message = "environment phải là dev, staging hoặc prod."
+    error_message = "environment must be dev, staging, or prod."
   }
 }
 ~~~
 
-Lệnh `terraform validate` có thể kiểm tra cấu trúc block và expression. Nhưng việc xác định giá trị `var.environment` thực tế có thuộc danh sách hay không cần có giá trị input trong quá trình plan/apply.
+The `terraform validate` command can check the block structure and expression. However, determining whether the actual value of `var.environment` belongs to the list requires input values during plan/apply.
 
-Nếu người dùng truyền:
+If a user passes:
 
 ~~~hcl
 environment = "production"
 ~~~
 
-thì validation thất bại vì `production` không nằm trong danh sách được cho phép. Thông báo lỗi giải thích các giá trị hợp lệ.
+the validation fails because `production` is not in the allowed list. The error message explains the valid values.
 
-## 6. Variable validation: bảo vệ giao diện input
+## 6. Variable validation: Protecting the Input Interface
 
-Input variables là giao diện giữa module và người gọi. Nếu module nhận giá trị không hợp lệ, Terraform có thể tạo resource sai hoặc chỉ phát hiện lỗi sau khi gọi API.
+Input variables are the interface between a module and its callers. If a module receives invalid values, Terraform might create misconfigured resources or only detect the error after calling an API.
 
-Variable validation giúp thể hiện các quy tắc ngay tại nơi khai báo biến.
+Variable validation helps express rules right where variables are declared.
 
-Ví dụ kiểm tra CIDR IPv4:
+Example checking an IPv4 CIDR:
 
 ~~~hcl
 variable "vpc_cidr" {
-  description = "Dải CIDR IPv4 của VPC"
+  description = "IPv4 CIDR range of the VPC"
   type        = string
 
   validation {
     condition     = can(cidrnetmask(var.vpc_cidr))
-    error_message = "vpc_cidr phải là CIDR IPv4 hợp lệ."
+    error_message = "vpc_cidr must be a valid IPv4 CIDR."
   }
 }
 ~~~
 
-Hàm `cidrnetmask` sẽ báo lỗi nếu chuỗi không phải CIDR IPv4 hợp lệ; `can` chuyển lỗi đánh giá thành kết quả boolean để dùng trong điều kiện.
+The `cidrnetmask` function raises an error if the string is not a valid IPv4 CIDR; `can` turns an evaluation error into a boolean result for use in the condition.
 
-Ví dụ giới hạn số lượng subnet:
+Example limiting the number of subnets:
 
 ~~~hcl
 variable "subnet_cidrs" {
-  description = "Danh sách CIDR subnet"
+  description = "List of subnet CIDRs"
   type        = list(string)
 
   validation {
     condition = length(var.subnet_cidrs) >= 1 && length(var.subnet_cidrs) <= 6
-    error_message = "Cần khai báo từ 1 đến 6 subnet CIDR."
+    error_message = "Between 1 and 6 subnet CIDRs must be declared."
   }
 
   validation {
     condition = alltrue([
       for cidr in var.subnet_cidrs : can(cidrnetmask(cidr))
     ])
-    error_message = "Mọi phần tử của subnet_cidrs phải là CIDR IPv4 hợp lệ."
+    error_message = "Every element of subnet_cidrs must be a valid IPv4 CIDR."
   }
 }
 ~~~
 
-Một variable có thể có nhiều validation block nếu mỗi điều kiện kiểm tra một quy tắc riêng. Tách điều kiện giúp thông báo lỗi dễ hiểu và bảo trì.
+A variable can have multiple validation blocks if each condition checks a separate rule. Separating conditions makes error messages easier to understand and maintain.
 
-### Validation nên kiểm tra điều gì?
+### What Should Validation Check?
 
-- Tập giá trị cho phép.
-- Độ dài tên.
-- Định dạng CIDR, hostname hoặc mã định danh.
-- Giới hạn số lượng.
-- Cấu trúc object.
-- Quan hệ giữa các thuộc tính trong cùng input.
-- Giá trị không được để trống nếu module yêu cầu.
+- Allowed sets of values.
+- Name lengths.
+- CIDR, hostname, or identifier formats.
+- Count limits.
+- Object structure.
+- Relationships between attributes within the same input.
+- Non-empty values if required by the module.
 
-Không nên lặp lại toàn bộ logic provider trong validation. Hãy kiểm tra quy tắc mà module có thể xác định từ input, còn những điều kiện phụ thuộc trạng thái cloud nên được kiểm tra bằng precondition, data source hoặc plan.
+Do not duplicate all provider logic inside validation. Check rules that the module can determine from inputs, while conditions depending on cloud state should be checked via preconditions, data sources, or plan.
 
-## 7. Kiểu dữ liệu và nullable cũng là lớp bảo vệ input
+## 7. Data Types and nullable Are Also Input Protection Layers
 
-Type constraint kiểm tra hình dạng và kiểu của giá trị:
+Type constraints check the shape and type of a value:
 
 ~~~hcl
 variable "instance_config" {
-  description = "Cấu hình máy chủ ứng dụng"
+  description = "Application server configuration"
   type = object({
     instance_type = string
     subnet_id     = string
@@ -239,11 +239,11 @@ variable "instance_config" {
 }
 ~~~
 
-Terraform kiểm tra object được truyền có các thuộc tính và kiểu tương thích. Điều này khác với validation nghiệp vụ: một chuỗi có thể đúng kiểu nhưng không phải giá trị được phép.
+Terraform checks that the passed object has compatible attributes and types. This differs from domain validation: a string can have the right type yet not be an allowed value.
 
-Ví dụ, `instance_type = "unknown.large"` vẫn là string hợp lệ về kiểu nhưng có thể không phải instance type tồn tại ở region đã chọn.
+For example, `instance_type = "unknown.large"` is still a valid string in type, but it might not be an existing instance type in the chosen region.
 
-Có thể dùng `nullable = false` để không chấp nhận giá trị null:
+You can use `nullable = false` to disallow null values:
 
 ~~~hcl
 variable "environment" {
@@ -252,29 +252,29 @@ variable "environment" {
 }
 ~~~
 
-Nếu biến có default, cần cân nhắc default có thực sự an toàn cho mọi môi trường hay không. Với giá trị quan trọng như CIDR, account hoặc production deletion policy, yêu cầu caller truyền tường minh thường giúp tránh cấu hình ngoài ý muốn.
+If a variable has a default, consider whether that default is truly safe for every environment. For critical values like CIDR, account, or production deletion policy, requiring callers to pass them explicitly often helps avoid unintended configurations.
 
-## 8. Khi nào validation được đánh giá?
+## 8. When Is validation Evaluated?
 
-Terraform đánh giá variable validation khi giá trị input đã có thể xác định. Giá trị có thể đến từ:
+Terraform evaluates variable validation when the input value can be determined. Values can come from:
 
-- Default trong variable block.
-- Tệp `.tfvars` hoặc `.auto.tfvars`.
-- Đối số `-var` hoặc `-var-file`.
-- Biến môi trường `TF_VAR_...`.
-- Giá trị được module cha truyền vào child module.
+- Defaults in the variable block.
+- `.tfvars` or `.auto.tfvars` files.
+- `-var` or `-var-file` arguments.
+- `TF_VAR_...` environment variables.
+- Values passed by a parent module into a child module.
 
-Nếu biểu thức validation phụ thuộc giá trị chưa biết ở thời điểm plan, Terraform có thể trì hoãn việc đánh giá cho đến khi giá trị trở nên xác định.
+If a validation expression depends on a value that is unknown at plan time, Terraform may defer evaluation until the value becomes known.
 
-Validation thất bại là lỗi, vì module không thể tiếp tục an toàn với input không thỏa mãn hợp đồng đã công bố.
+A failed validation is an error, because the module cannot safely continue with inputs that violate its published contract.
 
-Từ Terraform 1.9, variable validation có thể tham chiếu thêm các đối tượng cấu hình khác trong một số trường hợp, thay vì chỉ biến đang được khai báo. Tuy nhiên, khi viết module dùng cho nhiều phiên bản CLI, cần bảo đảm `required_version` phù hợp với cú pháp và khả năng thực sự sử dụng.
+Starting with Terraform 1.9, variable validation can also reference other configuration objects in certain cases, rather than only the variable being declared. However, when writing modules used across multiple CLI versions, make sure `required_version` matches the syntax and capabilities actually used.
 
-## 9. Precondition: kiểm tra giả định trước thao tác
+## 9. Precondition: Checking Assumptions Before an Operation
 
-Precondition diễn đạt một điều kiện phải đúng trước khi Terraform thực hiện thao tác với resource hoặc data source. Nó thường nằm trong block `lifecycle`.
+A precondition expresses a condition that must be true before Terraform performs an operation on a resource or data source. It typically lives inside a `lifecycle` block.
 
-Ví dụ, một instance chỉ được phép triển khai khi AMI được chọn có kiến trúc x86_64:
+For example, an instance is only allowed to deploy if the selected AMI has the x86_64 architecture:
 
 ~~~hcl
 data "aws_ami" "selected" {
@@ -294,29 +294,29 @@ resource "aws_instance" "web" {
   lifecycle {
     precondition {
       condition     = data.aws_ami.selected.architecture == "x86_64"
-      error_message = "AMI phải hỗ trợ kiến trúc x86_64."
+      error_message = "AMI must support the x86_64 architecture."
     }
   }
 }
 ~~~
 
-Precondition được đánh giá trước khi Terraform thực hiện thao tác tương ứng trên resource. Nếu điều kiện sai, Terraform báo lỗi và không thực hiện thao tác đó.
+The precondition is evaluated before Terraform executes the corresponding operation on the resource. If the condition is false, Terraform reports an error and does not perform that operation.
 
-Precondition phù hợp khi điều kiện cần kiểm tra phụ thuộc nhiều hơn một input variable, chẳng hạn:
+Preconditions fit well when the condition to check depends on more than a single input variable, such as:
 
-- Data source trả về đối tượng có trạng thái phù hợp.
-- Một subnet thuộc đúng VPC.
-- Kích thước volume đáp ứng giới hạn của workload.
-- Một feature chỉ được bật khi môi trường hỗ trợ.
-- Một resource phụ thuộc vào đầu vào đã tồn tại và đáp ứng yêu cầu.
+- A data source returns an object in an appropriate state.
+- A subnet belongs to the right VPC.
+- A volume size meets the workload's constraints.
+- A feature is only enabled when the environment supports it.
+- An input-dependent resource already exists and meets requirements.
 
-Không dùng precondition để thay thế mọi variable validation. Nếu điều kiện chỉ liên quan đến input của một biến, đặt validation trong variable block thường giúp thông báo gần nơi khai báo và tái sử dụng hơn.
+Do not use preconditions to replace all variable validations. If a condition only concerns a single variable's input, placing validation in the variable block usually keeps the message closer to the declaration and makes it more reusable.
 
-## 10. Postcondition: kiểm tra kết quả sau thao tác
+## 10. Postcondition: Checking Results After an Operation
 
-Postcondition kiểm tra một điều kiện sau khi Terraform tạo/cập nhật resource hoặc đọc data source. Trong resource postcondition, `self` đại diện cho các thuộc tính của chính resource đó.
+A postcondition checks a condition after Terraform creates/updates a resource or reads a data source. In a resource postcondition, `self` represents the attributes of that resource itself.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 resource "aws_instance" "web" {
@@ -326,29 +326,29 @@ resource "aws_instance" "web" {
   lifecycle {
     postcondition {
       condition     = self.id != ""
-      error_message = "Provider phải trả về instance ID sau khi tạo."
+      error_message = "Provider must return an instance ID after creation."
     }
   }
 }
 ~~~
 
-Điều kiện được kiểm tra sau thao tác. Nếu postcondition thất bại, Terraform báo lỗi và có thể chặn các resource phụ thuộc tiếp tục thực hiện.
+The condition is checked after the operation. If the postcondition fails, Terraform reports an error and can block dependent resources from proceeding.
 
-Cần hiểu một điểm quan trọng: postcondition thất bại không tự động rollback thao tác cloud đã xảy ra. Ví dụ, instance có thể đã được tạo thành công nhưng kết quả không thỏa mãn điều kiện. Nhóm cần điều tra trạng thái thực tế và xử lý theo quy trình phù hợp.
+An important point to understand: a failed postcondition does not automatically roll back the cloud operation that already occurred. For example, the instance may have already been created successfully, yet the result fails the condition. The team needs to investigate the actual state and handle it according to the appropriate procedure.
 
-Postcondition phù hợp để xác nhận:
+Postconditions are suitable for confirming:
 
-- Provider trả về thuộc tính quan trọng.
-- Data source đọc được đối tượng đúng loại hoặc trạng thái.
-- Resource sau khi tạo có cấu hình đầu ra mong muốn.
-- Một thuộc tính quan trọng của resource không rỗng hoặc nằm trong phạm vi hợp lệ.
-- Output được công bố chỉ khi một điều kiện liên quan đã đạt.
+- The provider returned an important attribute.
+- A data source read an object of the right type or state.
+- A resource has the desired output configuration after creation.
+- A key attribute of a resource is non-empty or within a valid range.
+- An output is published only when a related condition is met.
 
-## 11. Precondition và postcondition trong data source
+## 11. Preconditions and Postconditions in Data Sources
 
-Data source đọc thông tin từ đối tượng đã tồn tại. Có thể dùng postcondition để xác nhận kết quả đọc đúng giả định.
+A data source reads information from an existing object. A postcondition can be used to confirm that the read result matches assumptions.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 data "aws_ami" "selected" {
@@ -363,58 +363,58 @@ data "aws_ami" "selected" {
   lifecycle {
     postcondition {
       condition     = self.architecture == "x86_64"
-      error_message = "AMI được truy vấn phải có kiến trúc x86_64."
+      error_message = "Queried AMI must have the x86_64 architecture."
     }
   }
 }
 ~~~
 
-Nếu data source trả về AMI không đúng kiến trúc, Terraform báo lỗi trước khi resource sử dụng dữ liệu đó tiếp tục.
+If the data source returns an AMI with the wrong architecture, Terraform reports an error before resources using that data proceed.
 
-Có thể dùng precondition trên data source để kiểm tra giả định trước khi đọc, nhưng cần tránh kiểm tra một điều kiện đã được bảo đảm bởi chính cách truy vấn. Chọn điều kiện có giá trị thực tế đối với module.
+You can use a precondition on a data source to check assumptions before reading, but avoid checking a condition already guaranteed by the query itself. Choose conditions that provide real value to the module.
 
-## 12. Preconditions và postconditions trong output
+## 12. Preconditions and Postconditions in Outputs
 
-Output block có thể có precondition để bảo vệ dữ liệu được công bố cho module gọi hoặc người dùng.
+An output block can have a precondition to protect the data exposed to a calling module or user.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 output "application_endpoint" {
-  description = "DNS endpoint của load balancer"
+  description = "DNS endpoint of the load balancer"
 
   value = aws_lb.application.dns_name
 
   precondition {
     condition     = aws_lb.application.zone_id != ""
-    error_message = "Không công bố endpoint khi load balancer chưa có zone ID."
+    error_message = "Cannot publish endpoint when the load balancer does not have a zone ID."
   }
 }
 ~~~
 
-Output precondition được đánh giá khi Terraform tính output. Nếu điều kiện sai, output không được coi là hợp lệ và Terraform báo lỗi.
+An output precondition is evaluated when Terraform computes the output. If the condition is false, the output is not considered valid and Terraform reports an error.
 
-Điều này hữu ích khi output là hợp đồng giữa các module hoặc giữa các root module. Tuy nhiên, output precondition không thay thế health check của ứng dụng. Có DNS name không chứng minh service đang phục vụ request thành công.
+This is useful when outputs form a contract between modules or between root modules. However, an output precondition does not replace application health checks. Having a DNS name does not prove the service is successfully serving requests.
 
-## 13. Khi điều kiện còn unknown
+## 13. When a Condition Is Still Unknown
 
-Trong Terraform, một số giá trị chỉ biết sau khi resource được tạo hoặc sau khi provider đọc dữ liệu. Khi điều kiện chứa giá trị chưa xác định tại plan time, Terraform có thể trì hoãn đánh giá.
+In Terraform, some values are only known after a resource is created or after a provider reads data. When a condition contains a value that is unknown at plan time, Terraform may defer evaluation.
 
-Ví dụ, `self.id` chỉ có sau khi provider tạo resource. Terraform không thể xác định postcondition này trong giai đoạn lập kế hoạch nếu ID chưa biết.
+For example, `self.id` is only available after the provider creates the resource. Terraform cannot determine this postcondition during the planning phase if the ID is not yet known.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Known:** Terraform có thể đánh giá điều kiện ngay.
-- **Unknown:** Terraform chưa có đủ dữ liệu; điều kiện được trì hoãn đến khi giá trị xuất hiện.
-- **False:** điều kiện đã được đánh giá và không đạt; Terraform xử lý theo semantics của cơ chế tương ứng.
+- **Known:** Terraform can evaluate the condition immediately.
+- **Unknown:** Terraform does not yet have enough data; the condition is deferred until the value appears.
+- **False:** the condition was evaluated and failed; Terraform handles it according to the semantics of the corresponding mechanism.
 
-Không nên viết điều kiện dựa trên giả định mọi giá trị đều biết ở plan time. Hãy thiết kế thông báo lỗi để người vận hành hiểu điều kiện nào chưa đạt, thay vì đưa ra thông báo mơ hồ.
+Do not write conditions assuming every value is known at plan time. Design error messages so operators understand which condition failed rather than showing vague messages.
 
-## 14. Check block: giám sát điều kiện ở cấp hệ thống
+## 14. Check Block: Monitoring System-Level Conditions
 
-Check block được thiết kế cho các assertion mang tính giám sát hoặc kiểm tra rộng hơn một resource cụ thể. Một check có thể chứa một hoặc nhiều assertion và có thể dùng data source để lấy thông tin cần kiểm tra.
+The check block is designed for monitoring-oriented assertions or checks broader than a single specific resource. A check can contain one or more assertions and can use a data source to fetch the information needed for checking.
 
-Ví dụ kiểm tra endpoint HTTP:
+Example checking an HTTP endpoint:
 
 ~~~hcl
 check "application_health" {
@@ -424,87 +424,87 @@ check "application_health" {
 
   assert {
     condition     = data.http.application.status_code == 200
-    error_message = "Application health endpoint không trả về HTTP 200."
+    error_message = "Application health endpoint did not return HTTP 200."
   }
 }
 ~~~
 
-Trong ví dụ, data source HTTP đọc endpoint và assertion kiểm tra status code.
+In the example, the HTTP data source reads the endpoint and the assertion checks the status code.
 
-Cần khai báo provider và dependency phù hợp trong cấu hình. Ví dụ chỉ minh họa cách tổ chức check; endpoint, quyền truy cập và khả năng network phải phù hợp với môi trường thực tế.
+Appropriate providers and dependencies must be declared in the configuration. The example only illustrates how to structure a check; the endpoint, access permissions, and network reachability must match the real environment.
 
-### Check thất bại không chặn apply
+### A Failed Check Does Not Block Apply
 
-Đây là khác biệt quan trọng nhất so với variable validation, precondition và postcondition.
+This is the most important difference compared to variable validation, preconditions, and postconditions.
 
-Khi assertion trong check block thất bại, Terraform tạo cảnh báo nhưng tiếp tục plan/apply. Check phù hợp để quan sát tình trạng hệ thống, phát hiện vấn đề và cung cấp tín hiệu cho người vận hành. Nó không nên là cơ chế duy nhất để ngăn một thao tác nguy hiểm.
+When an assertion in a check block fails, Terraform emits a warning but continues the plan/apply. Checks are suitable for observing system health, detecting issues, and providing signals to operators. They should not be the sole mechanism to prevent a dangerous operation.
 
-Nếu một điều kiện bắt buộc phải đúng trước khi tạo resource, hãy dùng validation hoặc precondition phù hợp. Nếu phải đúng sau khi tạo resource và trước khi các thao tác phụ thuộc tiếp tục, hãy cân nhắc postcondition.
+If a condition must be true before creating a resource, use an appropriate validation or precondition. If it must be true after creating a resource and before dependent operations continue, consider a postcondition.
 
-## 15. Check block có thể kiểm tra điều gì?
+## 15. What Can a Check Block Verify?
 
-Check block hữu ích cho những điều kiện không gắn trực tiếp với một resource lifecycle duy nhất:
+Check blocks are useful for conditions not tied directly to a single resource lifecycle:
 
-- Endpoint ứng dụng trả HTTP status mong đợi.
-- Một dịch vụ bên ngoài có thể truy cập.
-- DNS record phân giải được.
-- Một API health endpoint phản hồi.
-- Một tài nguyên dùng chung vẫn đáp ứng điều kiện vận hành.
-- Một dependency ngoài Terraform có trạng thái mong đợi.
+- An application endpoint returns the expected HTTP status.
+- An external service is reachable.
+- A DNS record resolves.
+- An API health endpoint responds.
+- A shared resource still meets operational requirements.
+- An external dependency outside Terraform is in the expected state.
 
-Check block không thay thế hệ thống monitoring chuyên dụng. Check chỉ chạy khi Terraform thực hiện các hoạt động liên quan; nó không tự trở thành một daemon liên tục giám sát service giữa hai lần chạy.
+A check block does not replace a dedicated monitoring system. Checks only run when Terraform performs related operations; they do not turn into a continuous daemon monitoring the service between runs.
 
-Nếu cần theo dõi liên tục, hãy dùng monitoring/alerting platform. Terraform check có thể bổ sung một số xác minh khi plan/apply, nhưng không thay thế uptime monitoring, synthetic tests hoặc telemetry.
+If continuous monitoring is required, use a monitoring/alerting platform. Terraform checks can supplement verification during plan/apply, but they do not replace uptime monitoring, synthetic tests, or telemetry.
 
-## 16. So sánh mức độ chặn khi điều kiện thất bại
+## 16. Comparing Blocking Severity When Conditions Fail
 
-| Cơ chế | Thông báo | Chặn thao tác? | Phạm vi tác động |
+| Mechanism | Notification | Blocks Operation? | Scope of Impact |
 |---|---|---|---|
-| Variable validation | Error | Có | Input hoặc module sử dụng giá trị không hợp lệ |
-| Resource/data precondition | Error | Có | Thao tác liên quan đến đối tượng đó |
-| Resource/data postcondition | Error | Có thể chặn các thao tác phụ thuộc tiếp theo | Kết quả resource/data không đạt |
-| Output precondition | Error | Output không được coi là hợp lệ | Consumer cần output đó |
-| Check assertion | Warning | Không chặn toàn bộ plan/apply | Tín hiệu giám sát và cảnh báo |
+| Variable validation | Error | Yes | Input or module using the invalid value |
+| Resource/data precondition | Error | Yes | Operation related to that object |
+| Resource/data postcondition | Error | Can block subsequent dependent operations | Resource/data result failed |
+| Output precondition | Error | Output is not considered valid | Consumers requiring that output |
+| Check assertion | Warning | Does not block the entire plan/apply | Monitoring and warning signal |
 
-Một postcondition thất bại không có nghĩa Terraform tự đảo ngược thay đổi đã xảy ra. Một check thất bại cũng không có nghĩa deployment bị rollback. Cần hiểu rõ hậu quả thực tế và có runbook xử lý.
+A failed postcondition does not mean Terraform automatically reverses changes that already happened. A failed check does not mean the deployment is rolled back either. Understand the actual consequences and maintain a remediation runbook.
 
-## 17. Đặt kiểm tra ở đúng lớp
+## 17. Placing Checks at the Right Layer
 
-Một cách chọn nhanh:
+A quick way to choose:
 
-- Giá trị input có đúng định dạng và nằm trong danh sách cho phép không? Dùng variable validation.
-- Cấu hình HCL có cú pháp và tham chiếu hợp lệ không? Dùng `terraform validate`.
-- Tệp có theo chuẩn format không? Dùng `terraform fmt`.
-- Một giả định phải đúng trước khi tạo resource không? Dùng precondition.
-- Provider trả về resource có đáp ứng điều kiện sau thao tác không? Dùng postcondition.
-- Muốn kiểm tra endpoint hoặc điều kiện vận hành rộng hơn mà không chặn apply? Dùng check block.
+- Does an input value have the right format and belong to an allowed list? Use variable validation.
+- Does the HCL configuration have valid syntax and references? Use `terraform validate`.
+- Do the files follow standard formatting? Use `terraform fmt`.
+- Must an assumption be true before creating a resource? Use a precondition.
+- Does the resource returned by the provider meet a condition after the operation? Use a postcondition.
+- Do you want to check an endpoint or broader operational condition without blocking apply? Use a check block.
 
-Tránh đặt mọi điều kiện trong check block chỉ vì cú pháp ngắn. Nếu điều kiện là guardrail bắt buộc, check không đủ mạnh vì chỉ phát cảnh báo.
+Avoid putting every condition in a check block just because the syntax is short. If a condition is a mandatory guardrail, a check is not strong enough because it only emits a warning.
 
-Ngược lại, không nên đặt mọi tín hiệu sức khỏe dịch vụ thành postcondition của resource. Điều đó có thể làm vòng đời resource bị gắn với một hệ thống bên ngoài vốn không được Terraform kiểm soát.
+Conversely, do not turn every service health signal into a resource postcondition. Doing so can couple a resource's lifecycle to an external system that Terraform does not control.
 
-## 18. Ví dụ kết hợp nhiều lớp kiểm tra
+## 18. Example Combining Multiple Check Layers
 
-Một module triển khai ứng dụng có thể kết hợp các cơ chế:
+An application deployment module can combine these mechanisms:
 
 ~~~hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment phải là dev, staging hoặc prod."
+    error_message = "environment must be dev, staging, or prod."
   }
 }
 
 variable "instance_type" {
-  description = "Loại EC2 instance"
+  description = "EC2 instance type"
   type        = string
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]*\\.[a-z0-9]+$", var.instance_type))
-    error_message = "instance_type phải có định dạng loại instance hợp lệ."
+    error_message = "instance_type must have a valid instance type format."
   }
 }
 
@@ -520,7 +520,7 @@ data "aws_ami" "selected" {
   lifecycle {
     postcondition {
       condition     = self.architecture == "x86_64"
-      error_message = "AMI được chọn phải hỗ trợ x86_64."
+      error_message = "Selected AMI must support x86_64."
     }
   }
 }
@@ -536,132 +536,132 @@ resource "aws_instance" "web" {
   lifecycle {
     precondition {
       condition     = var.environment != "prod" || var.instance_type != "t3.nano"
-      error_message = "Production không được dùng instance type t3.nano."
+      error_message = "Production cannot use the t3.nano instance type."
     }
 
     postcondition {
       condition     = self.id != ""
-      error_message = "Provider phải trả về instance ID."
+      error_message = "Provider must return an instance ID."
     }
   }
 }
 
 output "instance_id" {
-  description = "ID của instance ứng dụng"
+  description = "ID of the application instance"
   value       = aws_instance.web.id
 
   precondition {
     condition     = aws_instance.web.id != ""
-    error_message = "Không thể công bố instance ID rỗng."
+    error_message = "Cannot publish an empty instance ID."
   }
 }
 ~~~
 
-Ví dụ thể hiện:
+The example demonstrates:
 
-1. Variable validation kiểm tra môi trường và định dạng input.
-2. Data source postcondition xác nhận AMI đúng kiến trúc.
-3. Resource precondition chặn một cấu hình instance không được phép ở production.
-4. Resource postcondition kiểm tra provider trả về instance ID.
-5. Output precondition bảo vệ giá trị được công bố.
+1. Variable validation checks the environment and input format.
+2. Data source postcondition confirms the AMI has the right architecture.
+3. Resource precondition blocks a disallowed instance configuration in production.
+4. Resource postcondition checks that the provider returned an instance ID.
+5. Output precondition protects the published value.
 
-Trong module thực tế, cần dùng danh sách instance type được tổ chức cho phép và kiểm tra khả năng tồn tại theo region. Regex chỉ kiểm tra hình thức tên; nó không chứng minh loại instance thực sự tồn tại hoặc được phép sử dụng.
+In a real module, use an organization-approved list of instance types and verify availability by region. A regex only checks the name format; it does not prove that the instance type actually exists or is permitted for use.
 
-## 19. Thiết kế error_message hữu ích
+## 19. Designing Useful error_message Values
 
-Thông báo lỗi là một phần của giao diện module. Một thông báo tốt cần nói rõ:
+Error messages are part of the module interface. A good message should clearly state:
 
-- Điều kiện nào không đạt.
-- Giá trị hoặc quy tắc nào được mong đợi.
-- Người dùng cần sửa ở đâu.
-- Có giới hạn hoặc lựa chọn hợp lệ nào.
+- Which condition failed.
+- Which value or rule is expected.
+- Where the user needs to make a fix.
+- Any valid limits or choices.
 
-Ví dụ chưa tốt:
+Poor example:
 
 ~~~hcl
 error_message = "Invalid input."
 ~~~
 
-Thông báo tốt hơn:
+Better message:
 
 ~~~hcl
-error_message = "environment phải là một trong các giá trị: dev, staging, prod."
+error_message = "environment must be one of: dev, staging, prod."
 ~~~
 
-Với precondition:
+For a precondition:
 
 ~~~hcl
-error_message = "Subnet được chọn phải thuộc VPC do module network cung cấp."
+error_message = "Selected subnet must belong to the VPC provided by the network module."
 ~~~
 
-Với postcondition:
+For a postcondition:
 
 ~~~hcl
-error_message = "Load balancer phải trả về DNS name sau khi tạo."
+error_message = "Load balancer must return a DNS name after creation."
 ~~~
 
-Với check:
+For a check:
 
 ~~~hcl
-error_message = "Health endpoint không trả HTTP 200; hãy kiểm tra trạng thái ứng dụng và đường truyền."
+error_message = "Health endpoint did not return HTTP 200; check application status and network path."
 ~~~
 
-Không đưa access key, token, password, private endpoint nhạy cảm hoặc nội dung state vào error_message. Thông báo có thể xuất hiện trong terminal, CI log hoặc hệ thống quan sát.
+Do not include access keys, tokens, passwords, sensitive private endpoints, or state contents in `error_message`. Messages can appear in terminals, CI logs, or observability systems.
 
-## 20. Kết hợp các kiểm tra trong CI/CD
+## 20. Combining Checks in CI/CD
 
-Một pipeline Terraform có thể chia kiểm tra theo giai đoạn:
+A Terraform pipeline can divide checks by stage:
 
 ~~~mermaid
 flowchart TD
     A["Pull request"] --> B["terraform fmt -check"]
     B --> C["terraform init -backend=false"]
     C --> D["terraform validate"]
-    D --> E["Plan với input test"]
+    D --> E["Plan with test inputs"]
     E --> F["Variable validation / preconditions"]
     F --> G["Review plan"]
-    G --> H["Apply sau approval"]
+    G --> H["Apply after approval"]
     H --> I["Postconditions"]
-    I --> J["Check assertions và cảnh báo"]
+    I --> J["Check assertions and warnings"]
 ~~~
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Format check bảo đảm HCL nhất quán.
-2. Init cài provider/module cần thiết mà không cấu hình backend nếu job chỉ kiểm tra tĩnh.
-3. Validate phát hiện lỗi cấu trúc.
-4. Plan đánh giá input và các điều kiện có thể xác định.
-5. Review xác nhận thay đổi resource.
-6. Apply chỉ chạy sau approval theo chính sách môi trường.
-7. Postconditions kiểm tra kết quả resource/data.
-8. Check blocks cung cấp cảnh báo cho điều kiện vận hành.
+1. Format check ensures consistent HCL.
+2. Init installs required providers/modules without configuring a backend if the job is static-only.
+3. Validate detects structural errors.
+4. Plan evaluates inputs and determinable conditions.
+5. Review confirms resource changes.
+6. Apply runs only after approval per environment policy.
+7. Postconditions check resource/data results.
+8. Check blocks provide warnings for operational conditions.
 
-Không phải mọi check đều chạy đúng thứ tự như một bước độc lập trong pipeline. Terraform đánh giá custom conditions trong quá trình plan/apply theo dữ liệu sẵn có; sơ đồ chỉ mô tả cách phân lớp trách nhiệm.
+Not every check runs in strict sequence as a separate pipeline step. Terraform evaluates custom conditions during plan/apply as data becomes available; the diagram only illustrates the separation of responsibilities.
 
-CI cần giữ output và log phù hợp để reviewer đọc được cảnh báo. Nếu check thất bại nhưng apply vẫn hoàn tất, pipeline hoặc hệ thống giám sát cần có chính sách xử lý cảnh báo phù hợp với mức rủi ro.
+CI needs to retain appropriate outputs and logs so reviewers can see warnings. If a check fails while apply still completes, the pipeline or monitoring system should have a policy for handling warnings commensurate with the risk level.
 
-## 21. Kiểm tra khi giá trị chỉ có sau apply
+## 21. Checking Values Only Available After Apply
 
-Một số thuộc tính như ID, endpoint hoặc địa chỉ IP chỉ có sau khi resource được tạo. Khi đó:
+Some attributes such as IDs, endpoints, or IP addresses are only available after a resource is created. In those cases:
 
-- Variable validation không phù hợp nếu cần kiểm tra thuộc tính runtime của resource.
-- Precondition có thể chưa đánh giá được trước thao tác nếu phụ thuộc giá trị unknown.
-- Postcondition phù hợp để kiểm tra thuộc tính sau khi provider trả kết quả.
-- Check block có thể thực hiện xác minh bổ sung ở cấp hệ thống.
+- Variable validation is unsuitable if you need to check a resource's runtime attribute.
+- A precondition might not be evaluable before the operation if it depends on an unknown value.
+- A postcondition is suitable for checking an attribute after the provider returns the result.
+- A check block can perform additional system-level verification.
 
-Ví dụ, Terraform có thể tạo load balancer và nhận DNS name sau apply. Postcondition có thể xác nhận DNS name không rỗng; check block có thể truy cập endpoint để xác minh service trả phản hồi.
+For example, Terraform can create a load balancer and receive a DNS name after apply. A postcondition can confirm the DNS name is non-empty; a check block can reach the endpoint to verify the service responds.
 
-Hai kiểm tra này khác nhau: DNS name tồn tại không đảm bảo service khỏe mạnh. Hãy đặt từng điều kiện ở lớp phản ánh đúng ý nghĩa của nó.
+These two checks are different: a DNS name existing does not guarantee the service is healthy. Place each condition at the layer that reflects its true meaning.
 
-## 22. Tránh lạm dụng lifecycle ignore_changes
+## 22. Avoiding Misuse of lifecycle ignore_changes
 
-`ignore_changes` là lifecycle meta-argument để Terraform bỏ qua thay đổi của một số thuộc tính trong quá trình lập kế hoạch cập nhật. Nó không phải một cơ chế kiểm tra.
+`ignore_changes` is a lifecycle meta-argument telling Terraform to ignore changes to certain attributes when planning updates. It is not a checking mechanism.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 resource "aws_autoscaling_group" "app" {
-  # Các thuộc tính cấu hình khác
+  # Other configuration attributes
 
   lifecycle {
     ignore_changes = [
@@ -671,64 +671,64 @@ resource "aws_autoscaling_group" "app" {
 }
 ~~~
 
-Ví dụ này có thể phù hợp nếu một autoscaling controller bên ngoài được giao quyền điều chỉnh `desired_capacity`. Nhưng nó cũng làm Terraform không còn chủ động điều chỉnh thuộc tính đó theo thay đổi cấu hình.
+This example can be appropriate if an external autoscaling controller is given authority to adjust `desired_capacity`. However, it also prevents Terraform from actively adjusting that attribute when the configuration changes.
 
-Không dùng `ignore_changes` để che drift chưa hiểu. Hãy xác định controller nào sở hữu thuộc tính, vì sao giá trị thay đổi và ai chịu trách nhiệm khôi phục nếu controller hoạt động sai.
+Do not use `ignore_changes` to hide poorly understood drift. Identify which controller owns the attribute, why the value changes, and who is responsible for restoring it if the controller misbehaves.
 
-Precondition, postcondition và check có thể bổ sung các guardrail hoặc tín hiệu, nhưng không làm mất tác động của ignore_changes. Thiết kế ownership phải rõ ràng.
+Preconditions, postconditions, and checks can add guardrails or signals, but they do not undo the effect of `ignore_changes`. Ownership design must be clear.
 
-## 23. Các lỗi thường gặp khi dùng conditions
+## 23. Common Mistakes When Using Conditions
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 |---|---|---|
-| Nhầm fmt với validate | HCL đẹp nhưng cấu hình vẫn sai | Chạy cả format check và validate |
-| Nghĩ validate kiểm tra cloud API | Bỏ sót lỗi credential, quyền hoặc resource thực tế | Dùng plan và kiểm tra trong môi trường phù hợp |
-| Dùng validation để kiểm tra thuộc tính runtime | Không có đủ dữ liệu input | Dùng precondition/postcondition hoặc check |
-| Đặt guardrail bắt buộc trong check | Assertion chỉ cảnh báo, apply vẫn tiếp tục | Dùng validation hoặc precondition |
-| Nghĩ postcondition rollback resource | Resource có thể đã được tạo trước khi lỗi xuất hiện | Có runbook điều tra và phục hồi |
-| Thông báo lỗi quá chung chung | Người dùng không biết sửa gì | Viết error_message cụ thể |
-| Dùng regex thay cho kiểm tra API | Chuỗi đúng hình thức nhưng giá trị không tồn tại | Kết hợp data source/provider hoặc policy |
-| Check health endpoint trong mọi plan mà không cân nhắc mạng | Plan phụ thuộc endpoint bên ngoài và có thể cảnh báo do outage | Thiết kế timeout, endpoint và ngữ cảnh chạy phù hợp |
-| Dùng ignore_changes để che drift | Mất khả năng quản lý thuộc tính ngoài băng | Xác định controller và ownership rõ ràng |
-| Lặp cùng một điều kiện ở nhiều lớp | Tăng độ phức tạp và thông báo mâu thuẫn | Đặt điều kiện ở lớp gần nhất với dữ liệu cần kiểm tra |
+| Confusing fmt with validate | Clean HCL but invalid configuration | Run both format check and validate |
+| Thinking validate checks cloud APIs | Misses credential, permission, or real resource errors | Use plan and test in an appropriate environment |
+| Using validation to check runtime attributes | Insufficient input data available | Use precondition/postcondition or check |
+| Putting a mandatory guardrail in a check | Assertion only warns; apply continues | Use validation or precondition |
+| Thinking postcondition rolls back resources | Resource may already be created before error appears | Have an investigation and recovery runbook |
+| Overly generic error messages | Users do not know what to fix | Write specific error_message values |
+| Using regex instead of API checks | String matches format but value does not exist | Combine data source/provider or policy |
+| Checking health endpoints in every plan without network consideration | Plan depends on external endpoint and may warn due to outage | Design appropriate timeouts, endpoints, and execution context |
+| Using ignore_changes to mask drift | Loss of management over out-of-band attributes | Clarify controller and ownership clearly |
+| Repeating the same condition across multiple layers | Increases complexity and conflicting messages | Place the condition at the layer closest to the data being checked |
 
-## 24. Checklist thiết kế điều kiện
+## 24. Condition Design Checklist
 
-Trước khi thêm một điều kiện, hãy tự hỏi:
+Before adding a condition, ask yourself:
 
-**Đối tượng nào cần được kiểm tra?**
+**What needs to be checked?**
 
-- Định dạng HCL?
-- Cấu trúc cấu hình?
-- Giá trị input?
-- Giả định trước thao tác?
-- Kết quả sau thao tác?
-- Tình trạng hệ thống bên ngoài?
+- HCL formatting?
+- Configuration structure?
+- Input values?
+- Pre-operation assumptions?
+- Post-operation results?
+- External system status?
 
-**Điều kiện cần được đánh giá khi nào?**
+**When should the condition be evaluated?**
 
-- Trước plan?
-- Khi input đã có giá trị?
-- Trước khi resource được tạo?
-- Sau khi provider trả kết quả?
-- Sau khi các thao tác chính hoàn tất?
+- Before plan?
+- Once inputs have values?
+- Before the resource is created?
+- After the provider returns a result?
+- After main operations finish?
 
-**Nếu thất bại thì phải làm gì?**
+**What should happen on failure?**
 
-- Báo lỗi và dừng?
-- Chặn một resource và các dependency liên quan?
-- Cảnh báo để người vận hành xử lý?
-- Có cần rollback thủ công hoặc quy trình phục hồi?
+- Report an error and stop?
+- Block a resource and related dependencies?
+- Warn so operators can handle it?
+- Is manual rollback or a recovery procedure needed?
 
-**Thông báo có đủ rõ không?**
+**Is the message clear enough?**
 
-- Nêu điều kiện cụ thể.
-- Nêu giá trị hợp lệ hoặc trạng thái mong đợi.
-- Không tiết lộ secret.
-- Chỉ ra vị trí cấu hình cần sửa.
+- States the specific condition.
+- States valid values or expected state.
+- Does not leak secrets.
+- Points to the configuration location to fix.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-`terraform fmt` chuẩn hóa cách trình bày HCL; `terraform validate` kiểm tra cấu trúc và tính nhất quán của cấu hình. Variable `validation` kiểm tra input theo quy tắc module. `precondition` xác nhận giả định trước thao tác; `postcondition` xác nhận kết quả sau thao tác hoặc sau khi đọc data source. `check` block đánh giá điều kiện giám sát rộng hơn và chỉ phát cảnh báo khi assertion thất bại, nên không dùng nó làm guardrail bắt buộc.
+`terraform fmt` standardizes HCL formatting; `terraform validate` checks configuration structure and consistency. Variable `validation` checks inputs against module rules. `precondition` confirms assumptions before an operation; `postcondition` confirms results after an operation or after reading a data source. A `check` block evaluates broader monitoring conditions and only emits warnings when assertions fail, so do not use it as a mandatory guardrail.
 
-Hãy đặt điều kiện ở lớp gần nhất với dữ liệu và thời điểm cần kiểm tra. Kết hợp format, validate, plan, custom conditions, review và monitoring phù hợp giúp cấu hình Terraform dễ hiểu, an toàn và có thể vận hành. Luôn nhớ rằng postcondition thất bại không tự rollback thay đổi cloud, còn check thất bại không tự chặn apply.
+Place conditions at the layer closest to the data and timing being checked. Combining formatting, validate, plan, custom conditions, reviews, and appropriate monitoring keeps Terraform configurations understandable, safe, and operable. Always remember that a failed postcondition does not automatically roll back cloud changes, and a failed check does not automatically block apply.

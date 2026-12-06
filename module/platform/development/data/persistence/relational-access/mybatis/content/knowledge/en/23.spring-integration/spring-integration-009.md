@@ -1,28 +1,28 @@
-# Quyền quản lý commit, rollback và close trong môi trường Spring
+# Ownership of commit, rollback, and close in a Spring Environment
 
-Khi dùng MyBatis-Spring qua mapper bean hoặc `SqlSessionTemplate`, application code không tự gọi `commit()`, `rollback()` và `close()` trên session. Service xác định ranh giới công việc bằng cơ chế giao dịch Spring; transaction manager quyết định giao dịch của connection; MyBatis-Spring quản lý vòng đời session theo ranh giới đó.
+When using MyBatis-Spring via mapper beans or `SqlSessionTemplate`, application code does not call `commit()`, `rollback()`, or `close()` on the session directly. The service defines the unit of work via Spring's transaction mechanisms; the transaction manager governs the connection's transaction; MyBatis-Spring manages session lifecycle according to that boundary.
 
-Quy tắc này áp dụng cả khi phương thức hiện tại không có `@Transactional`: `SqlSessionTemplate` vẫn là đối tượng do cơ chế tích hợp quản lý, không trở thành session thủ công chỉ vì không có giao dịch bao ngoài.
+This rule holds even when the current method has no `@Transactional`: `SqlSessionTemplate` remains managed by the integration layer, and does not become a manual session merely because there is no enclosing transaction.
 
-Muốn kiểm soát giao dịch bằng mã trong Spring, hãy dùng API giao dịch Spring như `TransactionTemplate`, thay vì vượt xuống connection hoặc session để commit riêng.
+If you want programmatic transaction control in Spring, use Spring's transaction API such as `TransactionTemplate` instead of dropping down to the connection or session to commit directly.
 
-## 1. Xác định ai sở hữu tài nguyên
+## 1. Determining Who Owns Each Resource
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary Responsibility |
 |---|---|
-| Service/application use case | Xác định những thao tác phải thành công hoặc thất bại cùng nhau |
-| Proxy `@Transactional` hoặc `TransactionTemplate` | Thiết lập, tham gia và hoàn tất ranh giới giao dịch theo chính sách |
-| Transaction manager | Quản lý commit/rollback của tài nguyên giao dịch, ví dụ connection JDBC |
-| MyBatis-Spring | Gắn session với giao dịch, đồng bộ executor và giải phóng session |
-| `SqlSessionTemplate` | Điều phối lời gọi mapper và lấy session phù hợp |
-| Mapper | Thực thi hợp đồng SQL, tham số và ánh xạ kết quả |
-| Connection pool | Quản lý việc cấp và thu hồi connection vật lý theo cấu hình |
+| Service / application use case | Defines which operations must succeed or fail together |
+| `@Transactional` proxy or `TransactionTemplate` | Establishes, joins, and completes the transaction boundary per policy |
+| Transaction manager | Manages commit/rollback of the transaction resource, such as a JDBC connection |
+| MyBatis-Spring | Binds sessions to transactions, synchronizes executors, and releases sessions |
+| `SqlSessionTemplate` | Coordinates mapper calls and obtains the appropriate session |
+| Mapper | Executes the SQL, parameter, and result mapping contract |
+| Connection pool | Manages lending and reclaiming physical connections per configuration |
 
-Một quy tắc dễ áp dụng là: **thành phần sở hữu vòng đời sẽ quyết định cách kết thúc tài nguyên**. Service dùng mapper bean không sở hữu session mà mapper đang dùng, nên không tự đóng hoặc commit session đó.
+A simple rule to apply is: **the component that owns a resource's lifecycle decides how it ends**. A service using mapper beans does not own the session used by the mapper, so it never closes or commits that session directly.
 
-## 2. So sánh MyBatis thuần và MyBatis-Spring
+## 2. Comparing Plain MyBatis and MyBatis-Spring
 
-Trong MyBatis thuần, code tự mở session có thể sở hữu việc hoàn tất nó:
+In plain MyBatis, code that opens a session manually can own completing it:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -33,9 +33,9 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Trong cách dùng này, application code đã chủ động chọn mô hình quản lý session thủ công. Nó phải bảo đảm rollback, xử lý lỗi và giải phóng tài nguyên phù hợp.
+In this style, application code explicitly chose manual session management. It must handle rollback, errors, and resource release appropriately.
 
-Trong MyBatis-Spring, cách dùng điển hình là:
+In MyBatis-Spring, typical usage looks like:
 
 ```java
 @org.springframework.stereotype.Service
@@ -55,13 +55,13 @@ public class ProductService {
 }
 ```
 
-Không có lời gọi commit hay close trong service. Annotation và transaction manager quyết định việc hoàn tất; MyBatis-Spring quản lý session được mapper sử dụng.
+There are no commit or close calls in the service. The annotation and transaction manager determine completion; MyBatis-Spring manages the session used by the mapper.
 
-Không trộn hai mô hình một cách ngẫu nhiên trong cùng ca sử dụng. Việc tự mở session từ một factory tích hợp Spring còn có thể lấy connection đang liên quan đến giao dịch tùy cấu hình, nhưng không đồng nghĩa application code đã có toàn bộ cơ chế quản lý session như mapper qua template. Đây là lý do cần thống nhất mô hình thay vì đoán session tự mở là hoàn toàn độc lập hoặc tự động tương đương session được template quản lý.
+Do not mix the two models arbitrarily within the same use case. Manually opening a session from a Spring-integrated factory can still pick up a connection tied to the transaction depending on configuration, yet that does not mean application code gets the full session management provided to mappers via the template. That is why the model should stay unified rather than guessing that a manually opened session is completely independent or automatically equivalent to a template-managed session.
 
-## 3. Các thao tác bị từ chối trên SqlSessionTemplate
+## 3. Operations Rejected on SqlSessionTemplate
 
-Không viết:
+Do not write:
 
 ```java
 sqlSessionTemplate.commit();
@@ -73,58 +73,58 @@ sqlSessionTemplate.rollback(true);
 sqlSessionTemplate.close();
 ```
 
-Các phương thức quản lý giao dịch và đóng session này của `SqlSessionTemplate` không dành cho application code. Template từ chối bằng `UnsupportedOperationException`.
+These transaction-management and session-closing methods on `SqlSessionTemplate` are not meant for application code. The template rejects them with `UnsupportedOperationException`.
 
-Không dùng template trong `try-with-resources` để đóng sau mỗi request:
+Do not wrap the template in `try-with-resources` to close it after each request:
 
 ```java
-// Không dùng mẫu này cho bean SqlSessionTemplate.
+// Do not use this pattern for a SqlSessionTemplate bean.
 try (org.mybatis.spring.SqlSessionTemplate session = sqlSessionTemplate) {
     session.insert("someStatement", parameter);
 }
 ```
 
-Template thường là bean dùng chung. Nó điều phối session bên dưới theo từng ngữ cảnh, chứ không phải một session request mà bên gọi cần đóng.
+The template is normally a shared bean. It coordinates underlying sessions per context rather than being a per-request session for callers to close.
 
-Đặc biệt, thêm `force=true` không tạo quyền commit hoặc rollback thủ công. Tham số đó không vượt qua quyền sở hữu giao dịch của Spring.
+In particular, passing `force=true` does not grant manual commit or rollback authority. That parameter does not override Spring's transaction ownership.
 
-## 4. Framework vẫn cần đồng bộ SqlSession trước khi giao dịch kết thúc
+## 4. The Framework Still Synchronizes SqlSession Before Transaction Completion
 
-Có thể quan sát log hoặc stack trace cho thấy MyBatis-Spring gọi thao tác hoàn tất trên `SqlSession` thực tế. Điều đó không mâu thuẫn với việc application code bị cấm gọi các API tương ứng trên template.
+Logs or stack traces may show MyBatis-Spring invoking completion operations on the underlying `SqlSession`. That does not contradict forbidding application code from calling the corresponding APIs on the template.
 
-Cần phân biệt hai lớp:
+Distinguish two layers:
 
-1. **Hoàn tất công việc MyBatis:** flush batch nếu cần, xử lý trạng thái executor/cache và đồng bộ session.
-2. **Hoàn tất giao dịch JDBC:** commit hoặc rollback connection do transaction manager quản lý.
+1. **Completing MyBatis work:** flushing batches if needed, handling executor/cache state, and synchronizing the session.
+2. **Completing the JDBC transaction:** committing or rolling back the connection governed by the transaction manager.
 
-Với cấu hình tích hợp thông thường, session dùng cơ chế `SpringManagedTransaction`. Khi connection đã thuộc giao dịch Spring, MyBatis không tự commit vật lý connection thay cho transaction manager.
+In standard integrated configuration, sessions use `SpringManagedTransaction`. When a connection belongs to a Spring transaction, MyBatis does not physically commit the connection on behalf of the transaction manager.
 
 ```mermaid
 sequenceDiagram
-    participant Caller as Bên gọi
-    participant Proxy as Proxy giao dịch
+    participant Caller as Caller
+    participant Proxy as Transaction Proxy
     participant Service as Service
-    participant MyBatis as Mapper và session do Spring quản lý
-    participant Manager as Transaction manager
+    participant MyBatis as Spring-Managed Mapper and Session
+    participant Manager as Transaction Manager
     participant DB as Database
-    Caller->>Proxy: gọi nghiệp vụ
-    Proxy->>Manager: bắt đầu hoặc tham gia giao dịch
-    Proxy->>Service: thực thi
-    Service->>MyBatis: thao tác dữ liệu
-    MyBatis->>DB: SQL hoặc batch chờ thực thi
-    Service-->>Proxy: kết thúc bình thường
-    Proxy->>MyBatis: đồng bộ session theo vòng đời giao dịch
-    Note over MyBatis: có thể flush công việc còn chờ
-    Proxy->>Manager: hoàn tất giao dịch nếu sở hữu ranh giới ngoài
+    Caller->>Proxy: invoke business method
+    Proxy->>Manager: begin or join transaction
+    Proxy->>Service: execute
+    Service->>MyBatis: data operation
+    MyBatis->>DB: SQL or queued batch work
+    Service-->>Proxy: normal completion
+    Proxy->>MyBatis: synchronize session with transaction lifecycle
+    Note over MyBatis: may flush pending work
+    Proxy->>Manager: complete transaction if owning outer boundary
     Manager->>DB: commit connection
-    Proxy-->>Caller: trả kết quả
+    Proxy-->>Caller: return result
 ```
 
-Nếu phương thức chỉ tham gia một giao dịch ngoài bằng `REQUIRED`, nó không tự commit vật lý ngay khi kết thúc. Bước commit thuộc về ranh giới ngoài cùng đang sở hữu giao dịch.
+If a method only joins an outer transaction via `REQUIRED`, it does not physically commit immediately when returning. Commit belongs to the outermost boundary that owns the transaction.
 
-## 5. Một giao dịch nghiệp vụ không nên commit ở từng mapper
+## 5. A Business Transaction Should Not Commit Per Mapper
 
-Ví dụ tạo sản phẩm và bản ghi audit cần nguyên tử:
+Example creating a product and an audit record atomically:
 
 ```java
 @org.springframework.stereotype.Service
@@ -148,22 +148,22 @@ public class ProductRegistrationService {
 }
 ```
 
-Giả định các mapper được scan qua template/factory dùng đúng datasource giao dịch và các bảng hỗ trợ giao dịch.
+Assume the mappers are scanned through a template/factory using the right transactional data source and the tables support transactions.
 
-Nếu insert audit thất bại với exception runtime truyền ra ngoài, Spring rollback cả insert sản phẩm theo quy tắc mặc định. Nếu repository tự commit ngay sau insert sản phẩm, tính nguyên tử mong muốn đã bị phá vỡ.
+If inserting the audit fails with a runtime exception propagating outward, Spring rolls back the product insert as well under default rules. If a repository committed immediately after inserting the product, the intended atomicity would already be broken.
 
-Ranh giới đúng nằm ở service vì service biết hai thao tác thuộc cùng một đơn vị nghiệp vụ. Mapper không cần biết ai sẽ gọi tiếp nó và không nên tự chốt một phần công việc của bên gọi.
+The right boundary sits at the service because the service knows both operations belong to the same business unit. A mapper does not need to know who will call it next and should not finalize part of the caller's work on its own.
 
-## 6. Điều kiện cấu hình để Spring thực sự quản lý được giao dịch
+## 6. Configuration Conditions for Spring to Actually Manage Transactions
 
-Các quan hệ phải nhất quán:
+The wiring must be consistent:
 
 ```text
 Mapper -> SqlSessionTemplate -> SqlSessionFactory -> DataSource
-@Transactional -> Transaction manager -> cùng tài nguyên DataSource
+@Transactional -> Transaction manager -> same DataSource resource
 ```
 
-Một cấu hình Java rút gọn cho phần template/transaction manager:
+A concise Java configuration for the template and transaction manager:
 
 ```java
 @org.springframework.context.annotation.Configuration
@@ -189,13 +189,13 @@ public class TransactionConfig {
 }
 ```
 
-Ví dụ giả định `SqlSessionFactory` đã được tạo bằng cơ chế MyBatis-Spring thích hợp, dùng cùng `DataSource`, và mapper XML/annotation đã được nạp. Nếu ứng dụng có các bean tương ứng được tự động cấu hình đúng, hãy tái sử dụng thay vì đăng ký trùng.
+The example assumes `SqlSessionFactory` has already been created via the appropriate MyBatis-Spring mechanism using the same `DataSource`, and that mapper XML or annotations are loaded. If the application already has matching auto-configured beans, reuse them rather than registering duplicates.
 
-Với nhiều datasource hoặc factory, thêm tên bean và qualifier rõ ràng. Hai pool có cùng URL JDBC không đủ chứng minh chúng cùng thuộc một giao dịch. Một transaction manager JDBC cục bộ cũng không tự tạo giao dịch nguyên tử bao trùm hai datasource độc lập.
+With multiple data sources or factories, add explicit bean names and qualifiers. Two pools sharing the same JDBC URL do not prove they belong to the same transaction. Nor does a single local JDBC transaction manager automatically create an atomic transaction spanning two independent data sources.
 
-## 7. Ngoài giao dịch Spring thì ai commit và close?
+## 7. Outside Spring Transactions, Who Commits and Closes?
 
-Xét phương thức không chạy trong transaction Spring:
+Consider a method running without a Spring transaction:
 
 ```java
 public void registerWithoutTransaction(long id, String name) {
@@ -204,34 +204,34 @@ public void registerWithoutTransaction(long id, String name) {
 }
 ```
 
-Mỗi lời gọi qua template thường sử dụng session ngắn riêng. Template thực hiện thao tác, hoàn tất session phù hợp rồi giải phóng nó. Khi connection có auto-commit hoặc không có giao dịch Spring, MyBatis-Spring xử lý việc hoàn tất thao tác theo chế độ của connection.
+Each call through the template typically uses its own short-lived session. The template executes the operation, completes the session appropriately, and releases it. When the connection uses auto-commit or no Spring transaction is active, MyBatis-Spring handles completing the operation according to the connection's mode.
 
-Ứng dụng không cần và cũng không được gọi `sqlSessionTemplate.commit()` sau đó. Nhưng hai thao tác không tự trở thành một đơn vị nguyên tử: insert sản phẩm có thể đã được lưu khi insert audit thất bại.
+The application neither needs nor is allowed to call `sqlSessionTemplate.commit()` afterward. Still, the two operations do not automatically become an atomic unit: the product insert may already be persisted when the audit insert fails.
 
-| Cách gọi | Quyền hoàn tất | Tính nguyên tử của nhiều mapper call |
+| Call Style | Completion Authority | Atomicity Across Multiple Mapper Calls |
 |---|---|---|
-| Mapper trong transaction Spring | Transaction manager và cơ chế đồng bộ MyBatis-Spring | Có theo ranh giới giao dịch đã cấu hình |
-| Mapper ngoài transaction Spring | Template quản lý vòng đời từng thao tác | Không tự gộp nhiều lời gọi |
-| Session thủ công ngoài mô hình template | Code sở hữu session phải quản lý đúng | Do cách quản lý thủ công quyết định |
+| Mapper inside a Spring transaction | Transaction manager and MyBatis-Spring synchronization | Yes, per configured transaction boundary |
+| Mapper outside a Spring transaction | Template manages per-operation lifecycle | Does not automatically group multiple calls |
+| Manual session outside template model | Code owning the session must manage it properly | Determined by manual management |
 
-Không dùng việc phương thức có hay không có annotation làm bằng chứng duy nhất. Nó có thể tham gia transaction của bên gọi, hoặc annotation có thể chưa có hiệu lực do lời gọi không đi qua proxy.
+Do not use the presence or absence of an annotation on a single method as sole proof. It may join a caller's transaction, or its annotation may not take effect because the call bypassed the proxy.
 
-## 8. Rollback được yêu cầu bằng hợp đồng lỗi, không bằng session.rollback()
+## 8. Rollback Is Requested via Error Contracts, Not session.rollback()
 
-### 8.1. Truyền exception cần rollback ra ngoài
+### 8.1. Propagate Exceptions That Require Rollback
 
 ```java
 @Transactional(transactionManager = "appTransactionManager")
 public void register(long id, String name) {
     products.insert(id, name);
     audits.insert(id, "CREATED");
-    // Exception runtime không bị nuốt sẽ được Spring xử lý theo mặc định.
+    // Unswallowed runtime exceptions are handled by Spring defaults.
 }
 ```
 
-Spring mặc định rollback với `RuntimeException` và `Error`. Các exception truy cập dữ liệu đã được MyBatis-Spring dịch sang hệ thống `DataAccessException` cũng thuộc nhóm runtime.
+Spring rolls back by default on `RuntimeException` and `Error`. Data access exceptions translated by MyBatis-Spring into the `DataAccessException` hierarchy also belong to the runtime group.
 
-### 8.2. Checked exception cần quy tắc phù hợp
+### 8.2. Checked Exceptions Need Appropriate Rules
 
 ```java
 @Transactional(
@@ -242,16 +242,16 @@ public void importProducts() throws ImportRejectedException {
     products.insert(101L, "Keyboard");
 
     if (violatesImportPolicy()) {
-        throw new ImportRejectedException("Dữ liệu không đáp ứng chính sách");
+        throw new ImportRejectedException("Data violates import policy");
     }
 }
 ```
 
-Ví dụ giả định `ImportRejectedException` là checked exception và các thành phần minh họa đã được định nghĩa. `rollbackFor` biểu đạt rằng thất bại đó phải hủy thay đổi dữ liệu.
+The example assumes `ImportRejectedException` is a checked exception and the illustrative components are already defined. `rollbackFor` declares that this failure must undo data changes.
 
-Không chuyển một lỗi runtime thành checked exception rồi quên điều chỉnh quy tắc rollback; điều đó có thể thay đổi kết quả commit theo chính sách giao dịch.
+Do not convert a runtime error into a checked exception and forget to adjust rollback rules; doing so can change commit behavior under the transaction policy.
 
-### 8.3. Nuốt exception không tương đương rollback thành công
+### 8.3. Swallowing Exceptions Is Not Equivalent to Successful Rollback
 
 ```java
 @Transactional(transactionManager = "appTransactionManager")
@@ -260,19 +260,19 @@ public void incorrectRegister(long id, String name) {
     try {
         audits.insert(id, "CREATED");
     } catch (RuntimeException ex) {
-        log.warn("Không ghi được audit", ex);
-        // Phương thức vẫn trả về bình thường.
+        log.warn("Failed to write audit", ex);
+        // Method still returns normally.
     }
 }
 ```
 
-Đoạn này không có một hợp đồng thất bại rõ ràng. Tùy nguồn lỗi và trạng thái transaction, nó có thể dẫn đến commit phần còn lại, lỗi lúc hoàn tất hoặc rollback-only đã được đặt từ một thành phần khác.
+This snippet lacks a clear failure contract. Depending on the error source and transaction state, it can result in committing the remaining work, failing at completion, or a rollback-only state already set by another component.
 
-Nếu nghiệp vụ yêu cầu hủy toàn bộ, thông thường hãy ném lại exception hoặc một exception nghiệp vụ runtime có giữ nguyên nguyên nhân. Đừng giả định chỉ cần ghi log là Spring sẽ biết phải hủy giao dịch.
+If business logic requires undoing everything, usually rethrow the exception or throw a business runtime exception preserving the original cause. Do not assume logging alone tells Spring to cancel the transaction.
 
-## 9. TransactionTemplate cho nhu cầu điều khiển bằng mã
+## 9. TransactionTemplate for Programmatic Control
 
-Nếu cần ranh giới giao dịch tường minh, dùng API của Spring:
+When an explicit programmatic transaction boundary is needed, use Spring's API:
 
 ```java
 @org.springframework.stereotype.Service
@@ -304,118 +304,118 @@ public class ProgrammaticRegistrationService {
 }
 ```
 
-Callback kết thúc thành công thì Spring hoàn tất theo chính sách; exception runtime truyền ra làm rollback theo cơ chế transaction template. Mapper vẫn dùng template/session do MyBatis-Spring quản lý.
+When the callback returns normally, Spring completes according to policy; runtime exceptions propagating out trigger rollback via the transaction template mechanism. Mappers still use templates and sessions managed by MyBatis-Spring.
 
-`TransactionTemplate` mặc định có thể tham gia giao dịch đang tồn tại, nên không phải mọi callback đều tạo một commit vật lý mới. Nếu callback chỉ tham gia transaction ngoài, quyền quyết định cuối cùng vẫn thuộc ranh giới ngoài.
+`TransactionTemplate` by default can join an existing transaction, so not every callback triggers a fresh physical commit. When the callback merely joins an outer transaction, final authority still belongs to the outer boundary.
 
-Khi thực sự muốn đánh dấu rollback mà không ném exception, có thể dùng `status.setRollbackOnly()` trong callback. Cần thiết kế kết quả trả về để bên gọi hiểu thao tác không được commit; một giá trị thành công thông thường sau rollback sẽ làm hợp đồng API khó hiểu.
+When you genuinely need to mark rollback without throwing an exception, you can call `status.setRollbackOnly()` inside the callback. Design the return value so callers understand the operation was not committed; returning a normal success value after rollback makes the API contract confusing.
 
-Trong một transaction chung, rollback-only không có nghĩa “chỉ bỏ câu lệnh cuối”. Nó đánh dấu giao dịch liên quan không được commit theo chính sách đang dùng.
+Within a shared transaction, rollback-only does not mean "undo only the last statement." It marks the entire associated transaction so it cannot commit under the active policy.
 
-## 10. Không vượt xuống connection để commit hoặc close
+## 10. Do Not Drop Down to the Connection to Commit or Close
 
-Các cách sau có thể phá vỡ quyền sở hữu tài nguyên:
+The following practices can break resource ownership:
 
 ```java
-// Không điều khiển thủ công connection thuộc giao dịch Spring.
+// Do not manually control a connection belonging to a Spring transaction.
 sqlSessionTemplate.getConnection().commit();
 sqlSessionTemplate.getConnection().rollback();
 sqlSessionTemplate.getConnection().close();
 ```
 
-Lấy connection từ template để giữ sử dụng sau lời gọi còn không phải cách thiết lập một vòng đời JDBC rõ ràng: session thực tế có thể được template giải phóng theo ngữ cảnh của lời gọi.
+Obtaining a connection from the template to retain across calls is also not a sound JDBC lifecycle design: the underlying session may be released by the template based on the call's context.
 
-Không dùng `setAutoCommit(true)` để ép một phần công việc hoàn tất sớm. Nó có thể làm giao dịch của Spring không còn đúng với trạng thái connection mà framework kỳ vọng.
+Do not call `setAutoCommit(true)` to force part of the work to complete early. That can leave Spring's transaction out of sync with the connection state the framework expects.
 
-Nếu cần phối hợp MyBatis với JDBC, ưu tiên `JdbcTemplate` trên cùng datasource giao dịch. Khi cần API thấp hơn, phải dùng cơ chế quản lý tài nguyên Spring đúng hợp đồng, chẳng hạn `DataSourceUtils`, và không tự commit/rollback tài nguyên đang do Spring quản lý.
+If you need to combine MyBatis with JDBC, prefer `JdbcTemplate` on the same transactional data source. When lower-level APIs are required, use Spring's resource management contract, such as `DataSourceUtils`, and never manually commit or roll back a Spring-managed resource.
 
-`Connection.close()` đối với pool thường là trả connection về pool chứ không nhất thiết đóng socket vật lý. Nhưng application code vẫn không có quyền trả sớm một connection mà transaction manager còn đang sử dụng.
+With a pool, `Connection.close()` usually returns the connection to the pool rather than closing the physical socket. Even so, application code has no authority to return a connection early while the transaction manager is still using it.
 
-## 11. Flush batch khác commit
+## 11. Flushing a Batch Differs from Committing
 
-Trong BATCH executor:
+With the `BATCH` executor:
 
 ```java
 batchSqlSessionTemplate.flushStatements();
 ```
 
-làm các lệnh đang chờ được gửi thực thi. Nó tạo điểm phát hiện lỗi và giúp quản lý phần dữ liệu còn chờ phía executor/driver, nhưng không kết thúc transaction Spring.
+sends queued statements to be executed. It establishes an error-detection checkpoint and helps manage pending data at the executor/driver level, but it does not end the Spring transaction.
 
-Ví dụ:
+Example:
 
 ```text
 BEGIN
-  Insert 500 dòng -> flush thành công
-  Insert 500 dòng -> flush thành công
-  Insert nhóm sau -> lỗi
+  Insert 500 rows -> flush succeeds
+  Insert 500 rows -> flush succeeds
+  Insert next group -> fails
 ROLLBACK
 ```
 
-Các DML có tính giao dịch của hai nhóm đã flush vẫn thuộc cùng rollback nếu chưa có commit riêng.
+Transactional DML from both previously flushed groups is still rolled back together if no separate commit occurred.
 
-Nếu muốn giữ các nhóm đã hoàn tất khi nhóm sau thất bại, phải thiết kế mỗi nhóm là một transaction riêng. Không thể tạo hành vi đó chỉ bằng cách flush nhiều lần hoặc tự gọi commit trên template.
+If completed groups must remain persisted when a later group fails, each group must be designed as its own transaction. You cannot achieve that behavior merely by flushing repeatedly or trying to call commit on the template.
 
-Lỗi cũng có thể xuất hiện khi proxy đang hoàn tất transaction sau khi thân service đã trả về. Bên gọi chỉ nên công bố thành công sau khi lời gọi giao dịch mà nó phụ thuộc đã hoàn tất.
+Errors can also appear while the proxy is completing the transaction after the service method body returns. Callers should announce success only after the transactional call they depend on has completed.
 
-## 12. Propagation quyết định ranh giới quyền sở hữu
+## 12. Propagation Defines Ownership Boundaries
 
-| Propagation hoặc tình huống | Hệ quả với commit/rollback |
+| Propagation or Situation | Effect on Commit/Rollback |
 |---|---|
-| `REQUIRED`, chưa có transaction | Tạo transaction mới theo manager được chọn |
-| `REQUIRED`, đã có transaction phù hợp | Tham gia; phương thức trong không tự commit độc lập |
-| `REQUIRES_NEW` | Transaction trong độc lập; commit của nó không bị hủy bởi rollback transaction ngoài |
-| `NESTED` khi manager hỗ trợ | Thường dựa vào savepoint JDBC; không tương đương một session độc lập |
-| Không có transaction đang hoạt động | Các thao tác template được hoàn tất theo vòng đời riêng |
+| `REQUIRED`, no active transaction | Creates a new transaction under the selected manager |
+| `REQUIRED`, matching transaction active | Joins it; inner method does not commit independently |
+| `REQUIRES_NEW` | Independent inner transaction; its commit is not undone by outer rollback |
+| `NESTED` when supported by manager | Usually based on JDBC savepoints; not equivalent to an independent session |
+| No active transaction | Template operations complete under their own per-call lifecycle |
 
-Không dùng `REQUIRES_NEW` chỉ để “có chỗ gọi commit”. Đây là quyết định làm thay đổi tính nguyên tử, thời điểm dữ liệu trở nên bền vững và nhu cầu connection.
+Do not use `REQUIRES_NEW` merely to "have somewhere to call commit." It is a decision that alters atomicity, when data becomes durable, and connection demand.
 
-Với `NESTED`, rollback về savepoint không có nghĩa mọi trạng thái Java, local cache hoặc batch đang chờ cũng tự trở về đúng như một session riêng. Khi phối hợp MyBatis, cần kiểm chứng hành vi cụ thể và tránh giả định savepoint là cơ chế sao lưu toàn bộ session.
+With `NESTED`, rolling back to a savepoint does not mean every Java object state, local cache entry, or pending batch automatically reverts cleanly like a separate session. When integrating with MyBatis, verify exact behavior and avoid treating savepoints as full session snapshots.
 
-Một giao dịch JDBC thông thường gắn với luồng hiện tại. Đưa mapper call sang `@Async`, `CompletableFuture` hoặc một luồng khác không tự chuyển quyền quản lý transaction từ luồng gốc sang đó.
+A standard JDBC transaction is bound to the current thread. Moving a mapper call to `@Async`, `CompletableFuture`, or another thread does not transfer transaction ownership from the parent thread.
 
-## 13. `readOnly=true` không phải chế độ chạy thử rồi rollback
+## 13. `readOnly=true` Is Not a Dry-Run-Then-Rollback Mode
 
 ```java
 @Transactional(readOnly = true)
 public void previewImport() {
-    // Không dùng thuộc tính readOnly để thay cho chiến lược rollback.
+    // Do not use the readOnly attribute as a substitute for a rollback strategy.
 }
 ```
 
-Thuộc tính read-only có thể là gợi ý hoặc được thực thi chặt hơn tùy manager, driver và cơ sở dữ liệu. Nó không mặc định yêu cầu rollback khi phương thức kết thúc.
+The read-only attribute can act as a hint or be enforced more strictly depending on the manager, driver, and database. It does not by default require a rollback when the method returns.
 
-Nếu muốn chạy một giao dịch rồi chủ động hủy theo hợp đồng thử nghiệm, hãy dùng cơ chế rollback rõ ràng hoặc thiết kế quy trình preview chỉ đọc. Không dựa vào tên “read-only” để bảo đảm dữ liệu ghi thử sẽ biến mất.
+If you need to run a transaction and deliberately cancel it for a dry-run contract, use an explicit rollback mechanism or design a truly read-only preview workflow. Do not rely on the name "read-only" to guarantee test writes will disappear.
 
-Tương tự, `readOnly` trên cấu hình cache MyBatis là khái niệm khác: nó liên quan đến chính sách chia sẻ/sao chép đối tượng cache, không sở hữu commit hay rollback của connection.
+Similarly, `readOnly` in MyBatis cache configuration is a different concept: it governs sharing versus copying cached objects, not connection commit or rollback ownership.
 
-## 14. Kiểm thử đúng quyền quản lý
+## 14. Verifying Ownership Properly with Tests
 
-Một kiểm thử tích hợp có ý nghĩa nên kiểm tra:
+A meaningful integration test should verify:
 
-1. Hai mapper ghi thành công trong một service và dữ liệu tồn tại sau khi lời gọi hoàn tất.
-2. Mapper thứ hai thất bại, dữ liệu của mapper thứ nhất không còn sau rollback.
-3. Checked exception được cấu hình rollback đúng theo hợp đồng.
-4. Phương thức ngoài transaction không tự có tính nguyên tử cho nhiều mapper call.
-5. Một service `REQUIRED` tham gia transaction ngoài không commit riêng khi kết thúc.
-6. Nếu dùng `REQUIRES_NEW`, dữ liệu transaction trong tồn tại theo chính sách độc lập đã chọn.
+1. Two mappers write successfully in one service and data exists after the call completes.
+2. When the second mapper fails, data from the first mapper is gone after rollback.
+3. Checked exceptions configured for rollback behave according to contract.
+4. Methods outside a transaction do not automatically gain atomicity across multiple mapper calls.
+5. A `REQUIRED` service joining an outer transaction does not commit independently upon returning.
+6. When using `REQUIRES_NEW`, inner transaction data persists according to the chosen independent policy.
 
-Nên đọc lại dữ liệu từ một transaction/connection mới sau khi lời gọi cần kiểm tra đã hoàn tất. Nếu chính test có `@Transactional`, service có thể đang tham gia transaction test và chưa có commit thật. Hãy chủ động kiểm soát ranh giới đó thay vì để việc tự rollback của test che khuất hành vi service.
+Read data back from a fresh transaction/connection after the tested call finishes. If the test itself carries `@Transactional`, the service may join the test transaction and never perform a real commit. Actively control that boundary rather than letting test auto-rollback hide service behavior.
 
-Mock mapper có thể kiểm tra trình tự hoặc quy tắc nghiệp vụ, nhưng không chứng minh transaction manager thực sự commit/rollback đúng connection.
+Mocking mappers can check call sequences or business rules, but does not prove the transaction manager actually commits or rolls back the right connection.
 
-## 15. Chẩn đoán theo triệu chứng
+## 15. Diagnosing by Symptom
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| `UnsupportedOperationException` khi commit/close | Application code đang gọi API bị cấm trên `SqlSessionTemplate` |
-| Có sản phẩm nhưng không có audit sau lỗi | Thiếu transaction thật, chọn sai manager hoặc đường gọi ngoài tài nguyên được quản lý |
-| Không có rollback khi gọi phương thức nội bộ | Self-invocation không đi qua proxy trong mô hình Spring thông thường |
-| Lỗi chỉ xuất hiện khi service đã chạy xong thân phương thức | Lỗi flush/commit trong bước hoàn tất transaction |
-| Báo rollback-only hoặc lỗi hoàn tất dù đã bắt exception | Một phần giao dịch đã bị đánh dấu không được commit; bắt lỗi không xóa trạng thái đó |
-| Connection bị đóng hoặc trở về pool quá sớm | Code tự close connection/session mà Spring còn sở hữu |
-| Hết connection khi dùng transaction lồng độc lập | Transaction ngoài vẫn giữ connection trong lúc `REQUIRES_NEW` cần connection khác |
-| Flush thành công nhưng dữ liệu biến mất sau lỗi | Flush chưa commit; rollback chung vẫn có hiệu lực |
+| `UnsupportedOperationException` on commit/close | Application code is calling forbidden APIs on `SqlSessionTemplate` |
+| Product exists without audit after error | Missing real transaction, wrong manager, or call path outside managed resource |
+| No rollback on internal method call | Self-invocation bypasses proxy in standard Spring model |
+| Error appears only after service body finishes | Flush/commit failure during transaction completion |
+| Rollback-only or completion error despite caught exception | Part of the transaction was marked non-committable; catching does not clear it |
+| Connection closed or returned to pool too early | Code manually closed a connection/session still owned by Spring |
+| Connection exhaustion with nested independent transactions | Outer transaction holds a connection while `REQUIRES_NEW` needs another |
+| Flush succeeded, yet data vanishes after error | Flush is not commit; shared rollback still applies |
 
-Khi lỗi kết nối xảy ra quanh thời điểm commit, ứng dụng còn cần phân biệt “chắc chắn rollback” với “chưa xác định được kết quả commit”. Không phát lại mù một nghiệp vụ có thể đã được lưu; thiết kế chạy lại cần dựa trên khóa định danh, tính idempotent và đối chiếu trạng thái phù hợp.
+When a connection error occurs around commit time, the application must also distinguish "definitely rolled back" from "commit outcome unknown." Do not blindly replay a business operation that might already have been saved; retry design should rely on correlation keys, idempotency, and proper state reconciliation.
 
-Trong môi trường Spring, service sở hữu quyết định nghiệp vụ về ranh giới giao dịch, còn framework sở hữu thao tác hoàn tất tài nguyên. Giữ ranh giới này nhất quán giúp nhiều mapper phối hợp đúng, rollback có thể dự đoán và session được giải phóng theo đúng vòng đời.
+In a Spring environment, the service owns the business decision about transaction boundaries, while the framework owns completing resources. Keeping this boundary consistent allows multiple mappers to coordinate cleanly, makes rollback predictable, and ensures sessions are released per lifecycle rules.

@@ -1,74 +1,74 @@
-# Phân biệt lệnh, sự kiện và dữ liệu yêu cầu–phản hồi trong ActiveMQ
+# Distinguishing Commands, Events, and Request–Reply Data in ActiveMQ
 
-> **Phạm vi bài học:** Apache ActiveMQ Classic và ActiveMQ Artemis; thiết kế tương tác bất đồng bộ bằng queue, topic, định tuyến và JMS. Trọng tâm là **ý nghĩa của thông điệp**: lệnh (command), sự kiện (event) và yêu cầu–phản hồi (request–reply). Các ví dụ Java dùng **Jakarta Messaging/JMS với ActiveMQ Artemis**; nguyên tắc thiết kế cũng áp dụng cho ActiveMQ Classic.
+> **Lesson Scope:** Apache ActiveMQ Classic and ActiveMQ Artemis; designing asynchronous interactions with queues, topics, routing, and JMS. The focus is on **message semantics**: commands, events, and request–reply. Java examples use **Jakarta Messaging/JMS with ActiveMQ Artemis**; the design principles also apply to ActiveMQ Classic.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhìn vào một yêu cầu nghiệp vụ để nhận ra đó là **lệnh**, **sự kiện** hay **truy vấn dữ liệu có phản hồi**.
-2. Giải thích vì sao command thường dùng queue; event thường cần topic hoặc nhiều subscription; request–reply cần địa chỉ trả lời và mã liên kết.
-3. Thiết kế contract thông điệp, định danh, correlation ID, idempotency key, acknowledgment và xử lý lỗi cho từng kiểu.
-4. Mô tả cách ActiveMQ Classic và Artemis biểu diễn các mô hình này, kể cả **anycast/multicast** của Artemis.
-5. Xây dựng producer/consumer JMS cơ bản và tránh hiểu sai về timeout, gửi lặp, transaction, redelivery và DLQ.
+1. Look at a business requirement and identify whether it is a **command**, an **event**, or a **data query with a reply**.
+2. Explain why commands usually use queues; events usually need topics or multiple subscriptions; and request–reply needs a reply address and correlation ID.
+3. Design message contracts, identifiers, correlation IDs, idempotency keys, acknowledgments, and error handling for each type.
+4. Describe how ActiveMQ Classic and Artemis represent these patterns, including Artemis's **anycast/multicast**.
+5. Build basic JMS producers/consumers and avoid misconceptions about timeouts, duplicate sends, transactions, redelivery, and DLQs.
 
-**Bài toán xuyên suốt:** Một hệ thống thương mại điện tử có dịch vụ Đơn hàng, Thanh toán, Kho hàng và Thông báo. Khi khách xác nhận đơn, hệ thống cần yêu cầu thu tiền, thông báo cho các dịch vụ liên quan khi tiền đã thu thành công, và cho phép giao diện hỏi trạng thái thanh toán.
+**End-to-end problem:** An e-commerce system has Order, Payment, Inventory, and Notification services. When a customer confirms an order, the system needs to request payment capture, notify relevant services once funds are captured, and let the UI query payment status.
 
-## 2. Trước hết: ý nghĩa nghiệp vụ khác với kênh vận chuyển
+## 2. First: Business Semantics Differ from the Transport Channel
 
-Message broker nhận thông điệp từ producer rồi chuyển đến consumer theo địa chỉ và chính sách định tuyến. Nhưng broker **không tự suy ra** thông điệp có ý nghĩa nghiệp vụ gì chỉ nhờ nó nằm trong queue hay topic.
+A message broker receives messages from producers and delivers them to consumers based on addresses and routing policies. However, the broker **does not automatically infer** a message's business semantics merely from being in a queue or topic.
 
-- **Command (lệnh):** “Hãy thực hiện hành động X.” Người gửi muốn một bên có trách nhiệm xử lý.
-- **Event (sự kiện):** “X đã xảy ra.” Người phát công bố một sự thật để các bên quan tâm tự phản ứng.
-- **Request–reply (yêu cầu–phản hồi):** “Hãy cung cấp thông tin/kết quả cho yêu cầu này.” Người gửi cần ghép một phản hồi với yêu cầu trước đó. Đây là **mẫu trao đổi**, có thể chứa truy vấn chỉ đọc hoặc một lệnh cần kết quả.
+- **Command:** “Please perform action X.” The sender wants one responsible party to handle it.
+- **Event:** “X has happened.” The publisher announces a fact so interested parties can react independently.
+- **Request–reply:** “Please return information/results for this request.” The sender must match a reply to a prior request. This is an **exchange pattern**, which may carry a read-only query or a command expecting a result.
 
-Ví dụ:
+Examples:
 
-| Thông điệp | Cách đọc | Bản chất |
+| Message | How to Read It | Nature |
 |---|---|---|
-| `CapturePayment` | “Hãy thu tiền cho payment P” | Command |
-| `PaymentCaptured` | “Payment P đã được thu thành công” | Event |
-| `GetPaymentStatus` | “Trạng thái của payment P là gì?” | Request truy vấn |
-| `PaymentStatusResult` | “Payment P đang ở trạng thái CAPTURED” | Reply dữ liệu |
-| `CapturePayment` kèm `replyTo` | “Hãy thu tiền, rồi báo kết quả cho tôi” | **Command** dùng mẫu request–reply |
+| `CapturePayment` | “Capture funds for payment P” | Command |
+| `PaymentCaptured` | “Payment P was captured successfully” | Event |
+| `GetPaymentStatus` | “What is the status of payment P?” | Query request |
+| `PaymentStatusResult` | “Payment P is in status CAPTURED” | Data reply |
+| `CapturePayment` with `replyTo` | “Capture funds, then report the result to me” | **Command** using request–reply pattern |
 
-Điểm dễ nhầm: phản hồi không biến command thành event. Tương tự, một event có payload JSON rất nhiều trường vẫn là **sự kiện**, không phải “dữ liệu yêu cầu–phản hồi”. Phân loại dựa vào **ý định của người gửi và cam kết của người nhận**, không dựa vào cú pháp JSON, header hay tên destination.
+A common pitfall: returning a reply does not turn a command into an event. Likewise, an event with a large JSON payload containing many fields is still an **event**, not “request–reply data”. Classification depends on the **sender's intent and the receiver's commitment**, not on JSON syntax, headers, or destination names.
 
-### 2.1. Queue và topic truyền đạt điều gì?
+### 2.1. What Do Queues and Topics Convey?
 
-- **Queue / point-to-point:** Một message thường được trao cho **một consumer** trong nhóm cùng nhận ở queue ấy; nhiều consumer giúp chia tải. Nếu consumer lỗi, broker có thể phát lại theo chính sách giao nhận.
-- **Topic / publish–subscribe:** Một lần publish có thể được nhiều **subscription độc lập** nhận. Mỗi subscription sở hữu tiến trình xử lý, trạng thái acknowledgment và backlog riêng nếu được cấu hình bền vững.
-- **JMS** cung cấp API message, producer, consumer, destination, session/context, acknowledgment, transaction, `JMSReplyTo` và `JMSCorrelationID`. JMS là giao diện; chi tiết lưu trữ, routing, redelivery và DLQ vẫn do broker cùng cấu hình quyết định.
+- **Queue / point-to-point:** Each message is typically delivered to **one consumer** among those reading that queue; multiple consumers share load. On consumer error, the broker may redeliver per delivery policy.
+- **Topic / publish–subscribe:** One publish can be received by multiple **independent subscriptions**. Each subscription has its own processing progress, acknowledgment state, and backlog if configured durably.
+- **JMS** provides APIs for messages, producers, consumers, destinations, sessions/contexts, acknowledgments, transactions, `JMSReplyTo`, and `JMSCorrelationID`. JMS is an interface; storage, routing, redelivery, and DLQ details remain governed by the broker and its configuration.
 
-Trong **ActiveMQ Classic**, JMS queue và topic là hai loại destination quen thuộc; consumer cạnh tranh trên queue, còn subscriber độc lập nghe topic. Trong **ActiveMQ Artemis**, một **address** có thể định tuyến **anycast** (đưa message tới một queue phù hợp, thường phục vụ work queue) hoặc **multicast** (chuyển tới nhiều queue/subscription gắn với address). JMS Queue thường ánh xạ vào cách dùng anycast; JMS Topic thường ánh xạ vào multicast. Cần kiểm tra cấu hình broker, vì cùng một tên address có thể có nhiều loại routing và việc tự tạo destination không phải lúc nào cũng được bật.
+In **ActiveMQ Classic**, JMS queues and topics are the two familiar destination types; consumers compete on queues, while independent subscribers listen to topics. In **ActiveMQ Artemis**, an **address** can route **anycast** (delivering messages to one suitable queue, typically for work queues) or **multicast** (forwarding to multiple queues/subscriptions bound to the address). A JMS Queue usually maps to anycast usage; a JMS Topic usually maps to multicast. Always check broker configuration, because one address name can support multiple routing types and destination auto-creation is not always enabled.
 
-> **Quy tắc thiết kế:** Chọn command/event/request–reply theo ngữ nghĩa trước, rồi mới chọn queue/topic, subscription và routing để hiện thực mục tiêu giao nhận.
+> **Design rule:** Choose command/event/request–reply by semantics first, then pick queues/topics, subscriptions, and routing to achieve the desired delivery behavior.
 
-## 3. Command: yêu cầu một bên chịu trách nhiệm thực hiện
+## 3. Command: Requesting One Responsible Party to Act
 
-Một **lệnh** diễn tả ý định thay đổi trạng thái hoặc thực hiện tác vụ. Tên nên ở dạng mệnh lệnh: `ReserveInventory`, `CapturePayment`, `SendReceipt`, `GenerateInvoice`.
+A **command** expresses intent to change state or perform a task. Names should be imperative: `ReserveInventory`, `CapturePayment`, `SendReceipt`, `GenerateInvoice`.
 
-### 3.1. Đặc trưng
+### 3.1. Characteristics
 
-- **Có chủ sở hữu hành vi:** Dịch vụ Thanh toán chịu trách nhiệm thực hiện `CapturePayment`; người gửi không được tự giả định việc xử lý đã thành công sau khi gửi message.
-- **Một lần xử lý logic:** Với queue và nhiều worker, mỗi thông điệp được phân phối cho một worker tại một thời điểm; nhưng lỗi và redelivery có thể khiến **một lệnh được thực thi thử nhiều lần**.
-- **Có thể từ chối:** Lệnh có thể thất bại vì quy tắc nghiệp vụ (thẻ bị từ chối), thiếu dữ liệu, hoặc lỗi hạ tầng. Lỗi nghiệp vụ nên có trạng thái/kết quả rõ ràng; lỗi tạm thời có thể retry.
-- **Cần idempotency:** Hai lần nhận `CapturePayment` với cùng `commandId` không được tạo hai lần thu tiền.
-- **Có thể bất đồng bộ hoàn toàn:** Người gửi đưa lệnh vào queue và theo dõi kết quả bằng event hoặc truy vấn về sau; không nhất thiết phải đợi reply ngay.
+- **Has a behavioral owner:** The Payment service is responsible for executing `CapturePayment`; the sender must never assume processing succeeded immediately after sending the message.
+- **Single logical execution:** With a queue and multiple workers, each message is dispatched to one worker at a time; however, errors and redelivery can cause **one command to be attempted multiple times**.
+- **Can be rejected:** A command can fail due to business rules (card declined), missing data, or infrastructure errors. Business failures should yield an explicit status/outcome; transient failures can be retried.
+- **Requires idempotency:** Receiving `CapturePayment` twice with the same `commandId` must never charge the customer twice.
+- **Can be fully asynchronous:** The sender places the command into a queue and tracks the result via events or later queries; it does not have to wait for an immediate reply.
 
-Ví dụ hợp lý:
+Sensible example:
 
 ```text
 Order Service ── CapturePayment ──> queue: payments.capture.commands
                                             │
                                    Payment Worker A/B
                                             │
-                               kết quả nghiệp vụ ở phía Payment
+                               business outcome inside Payment
 ```
 
-Queue có hai worker A/B để chia tải; **không có nghĩa cả A và B phải cùng thu tiền**. Nếu lệnh cần gửi riêng cho nhiều đơn vị độc lập, hãy tạo các lệnh riêng cho từng đơn vị hoặc dùng sự kiện để chúng tự quyết định công việc của mình.
+The queue has two workers A/B to share load; **that does not mean both A and B should capture the payment**. If a command must go separately to multiple independent units, issue distinct commands for each unit or emit an event so they decide their own work.
 
-### 3.2. Contract mẫu của command
+### 3.2. Sample Command Contract
 
 ```json
 {
@@ -88,48 +88,48 @@ Queue có hai worker A/B để chia tải; **không có nghĩa cả A và B ph�
 }
 ```
 
-Ý nghĩa các trường:
+Field meanings:
 
-- `commandId` là **khóa idempotency nghiệp vụ**. Một lệnh được gửi lại phải giữ nguyên định danh này.
-- `messageId` định danh lần thông điệp/contract được phát. Không nên dựa duy nhất vào mã message do broker phát để chống lặp nghiệp vụ.
-- `correlationId` nối các bước của cùng luồng checkout; `causationId` chỉ ra hành động/sự kiện trực tiếp tạo lệnh.
-- `schemaVersion` giúp consumer kiểm soát tương thích khi payload thay đổi.
-- `amountMinor` (đơn vị tiền nhỏ nhất của mô hình dữ liệu) tránh sai số dấu phẩy động; cần quy ước rõ cho từng loại tiền.
+- `commandId` is the **business idempotency key**. A retried command must keep this exact identifier.
+- `messageId` identifies a specific message/contract transmission. Do not rely solely on broker-assigned message IDs for business deduplication.
+- `correlationId` ties together steps of the same checkout flow; `causationId` points to the action/event that directly triggered the command.
+- `schemaVersion` helps consumers manage compatibility as payloads evolve.
+- `amountMinor` (the smallest currency unit in the data model) avoids floating-point rounding errors; define conventions clearly per currency.
 
-**Không** nhúng thông tin thẻ ngân hàng, token bí mật hoặc dữ liệu cá nhân không cần thiết vào payload và log.
+**Do not** embed bank card numbers, secret tokens, or unnecessary personal data in payloads and logs.
 
-### 3.3. Acknowledgment không đồng nghĩa thành công nghiệp vụ
+### 3.3. Acknowledgment Does Not Equal Business Success
 
-Broker acknowledgment thường xác nhận **message đã được ứng dụng nhận/xử lý ở mức phiên giao nhận**, không phải “người dùng đã thanh toán thành công”. Dịch vụ phải ghi kết quả nghiệp vụ bền vững, sau đó mới hoàn tất acknowledgment/commit nhận message.
+Broker acknowledgment usually confirms **the message was received/handled at the delivery session level**, not “the user paid successfully”. The service must durably record the business outcome before completing message acknowledgment/commit.
 
-Nếu consumer crash giữa lúc gọi cổng thanh toán và lúc ack, broker có thể redeliver. Hệ thống thanh toán phải sử dụng idempotency key đến cả adapter/cổng thanh toán (nếu API hỗ trợ) và lưu trạng thái xử lý theo `commandId`. Đây là cách ngăn “thu tiền hai lần” trong thực tế.
+If a consumer crashes between calling the payment gateway and acking, the broker may redeliver. The payment system must pass an idempotency key to the payment adapter/gateway (if the API supports it) and persist processing status keyed by `commandId`. That is how you prevent “double charging” in production.
 
-## 4. Event: công bố một sự thật đã xảy ra
+## 4. Event: Publishing a Fact That Happened
 
-Một **sự kiện** mô tả thay đổi trạng thái đã được xác nhận: `OrderPlaced`, `PaymentCaptured`, `InventoryReserved`, `PaymentCaptureFailed`. Event thường đặt tên ở **thì quá khứ**, mang tính sự thật, không ra lệnh cho subscriber.
+An **event** describes a confirmed state change: `OrderPlaced`, `PaymentCaptured`, `InventoryReserved`, `PaymentCaptureFailed`. Events are typically named in the **past tense**, stating facts rather than commanding subscribers.
 
-### 4.1. Đặc trưng
+### 4.1. Characteristics
 
-- **Producer không cần biết toàn bộ subscriber:** Thanh toán phát `PaymentCaptured`, còn Kho hàng, Giao vận, Báo cáo và Thông báo chọn xử lý theo nhu cầu.
-- **Một event có thể có nhiều phản ứng độc lập:** Đặt lịch giao hàng, gửi hóa đơn, cập nhật báo cáo. Các bên không cần cùng hoàn thành đồng thời.
-- **Sự kiện nên là sự thật bất biến:** Không sửa nội dung `PaymentCaptured` sau khi phát. Nếu có nghiệp vụ hoàn tiền, phát `PaymentRefunded` hoặc event phù hợp, không “hủy” event cũ bằng cách thay payload.
-- **Không đảm bảo mọi subscriber đều nhận nếu cấu hình subscription không phù hợp:** Topic subscription không bền vững có thể bỏ lỡ message lúc offline. Muốn nhận lại sau downtime cần subscription/queue bền vững được thiết lập đúng, message còn trong thời hạn lưu giữ và chính sách broker cho phép.
+- **Producer does not need to know all subscribers:** Payment publishes `PaymentCaptured`, while Inventory, Shipping, Reporting, and Notification react as needed.
+- **One event can trigger multiple independent reactions:** Scheduling delivery, sending an invoice, updating analytics. Parties do not need to finish simultaneously.
+- **Events should be immutable facts:** Never edit `PaymentCaptured` after publishing. If a refund happens, emit `PaymentRefunded` or an appropriate event rather than “canceling” the old event by mutating its payload.
+- **Delivery to every subscriber is not guaranteed without proper subscription setup:** Non-durable topic subscriptions can miss messages while offline. Surviving downtime requires properly configured durable subscriptions/queues, messages still within retention, and supportive broker policy.
 
-Ví dụ:
+Example:
 
 ```text
 Payment Service
       │ PaymentCaptured
       ▼
 topic: payments.events
-      ├── durable subscription fulfillment ──> Fulfillment
+      ├── durable subscription fulfillment  ──> Fulfillment
       ├── durable subscription notification ──> Notification
       └── durable subscription analytics    ──> Analytics
 ```
 
-Mỗi subscription là một luồng nhận **riêng**: Fulfillment xử lý chậm không nên chặn trực tiếp Notification, nhưng backlog, tài nguyên broker và chính sách dispatch vẫn cần được theo dõi.
+Each subscription is a **separate** receiving stream: slow Fulfillment processing should not directly block Notification, though backlog, broker resources, and dispatch policies still need monitoring.
 
-### 4.2. Contract mẫu của event
+### 4.2. Sample Event Contract
 
 ```json
 {
@@ -150,23 +150,23 @@ Mỗi subscription là một luồng nhận **riêng**: Fulfillment xử lý ch�
 }
 ```
 
-`eventId` cho phép mỗi subscriber deduplicate độc lập; `aggregateId` và `aggregateVersion` giúp phát hiện thứ tự hoặc bản cập nhật cũ của cùng thực thể. Event có thể chứa dữ liệu cần thiết cho subscriber, nhưng không nên là bản sao toàn bộ bảng dữ liệu. Nếu cần dữ liệu lớn, cân nhắc tham chiếu đến nguồn có phân quyền và quy định rõ vòng đời dữ liệu.
+`eventId` lets each subscriber deduplicate independently; `aggregateId` and `aggregateVersion` help detect ordering issues or stale updates for the same entity. An event may include data needed by subscribers, but should not mirror entire database tables. If large data is needed, consider referencing an authorized source with clear data lifecycles.
 
-**Event được đặt tên như một lệnh là dấu hiệu sai mô hình.** Chẳng hạn `SendWelcomeEmailEvent` đang chỉ định hành động cho một người nhận cụ thể; nếu mục tiêu là giao việc cho Notification Service thì `SendWelcomeEmail` là command hợp lý hơn. Nếu sự thật là người dùng đã đăng ký, hãy phát `UserRegistered` và để Notification tự chọn chính sách gửi thư.
+**An event named like a command is a modeling smell.** For instance, `SendWelcomeEmailEvent` dictates an action to one specific recipient; if the goal is assigning work to Notification Service, `SendWelcomeEmail` is a more sensible command. If the fact is that a user registered, emit `UserRegistered` and let Notification decide its own email policy.
 
-### 4.3. Có được dùng queue cho event?
+### 4.3. Can a Queue Be Used for Events?
 
-Có. Trong Artemis, event phát tới multicast address rồi tới **các queue subscription**; mỗi consumer tiếp tục đọc từ queue của subscription đó. Một pipeline event chỉ có một subscriber cũng có thể sử dụng queue nếu bạn quản lý rõ trách nhiệm và retention. Vì vậy “event = topic” là **mẫu triển khai phổ biến**, không phải định nghĩa ngữ nghĩa bất biến.
+Yes. In Artemis, events published to a multicast address flow into **subscription queues**; each consumer reads from its subscription's queue. An event pipeline with a single subscriber can also use a queue if ownership and retention are clearly managed. Thus “event = topic” is a **common implementation pattern**, not an immutable semantic definition.
 
-## 5. Request–reply: yêu cầu dữ liệu hoặc kết quả, rồi ghép phản hồi
+## 5. Request–Reply: Requesting Data or Results and Matching Replies
 
-**Request–reply** là mô hình trao đổi hai chiều: bên yêu cầu gửi message có thông tin nơi nhận phản hồi; bên phục vụ trả một message tương ứng. Đó có thể là:
+**Request–reply** is a two-way exchange pattern: the requester sends a message specifying where to reply; the responder sends back a corresponding message. This can be:
 
-1. **Query không làm thay đổi trạng thái:** `GetPaymentStatus` → `PaymentStatusResult`.
-2. **Command có kết quả sớm:** `ValidateCoupon` hoặc `CapturePayment` → kết quả xác nhận, tùy yêu cầu nghiệp vụ.
-3. **Tác vụ mất nhiều thời gian:** nên cân nhắc trả `Accepted`/`jobId` sớm, sau đó cập nhật tiến độ qua event và/hoặc query, thay vì giữ một request chờ quá lâu.
+1. **Read-only query:** `GetPaymentStatus` → `PaymentStatusResult`.
+2. **Command with fast result:** `ValidateCoupon` or `CapturePayment` → confirmation result, depending on business needs.
+3. **Long-running task:** consider returning `Accepted`/`jobId` early, then delivering progress via events and/or queries instead of blocking a request for too long.
 
-Ví dụ:
+Example:
 
 ```text
 Web/API ── GetPaymentStatus ──> queue: payments.status.requests
@@ -177,15 +177,15 @@ Web/API <── PaymentStatusResult <──────────┘
           correlationId=R1
 ```
 
-### 5.1. Ba chi tiết không được bỏ qua
+### 5.1. Three Details You Must Not Overlook
 
-- **`JMSReplyTo`:** địa chỉ destination mà phía nhận cần gửi phản hồi. Có thể là temporary queue cho vòng đời yêu cầu ngắn hoặc reply queue quản lý riêng cho client lâu dài.
-- **`JMSCorrelationID`:** mã dùng để ghép reply với request. Đơn giản nhất là client sinh một UUID cho mỗi request rồi server **sao chép nguyên mã đó** sang reply. Một quy ước khác là dùng `JMSMessageID` của request; hai bên phải thống nhất một quy ước duy nhất.
-- **Timeout và kết quả đến trễ:** nếu hết thời gian chờ, client chỉ biết **chưa nhận được kết quả**, không có bằng chứng rằng server không xử lý. Phải quyết định cách retry, tra cứu trạng thái và bỏ qua late reply.
+- **`JMSReplyTo`:** destination address where the receiver should send the reply. This can be a temporary queue for short-lived requests or a dedicated managed reply queue for long-lived clients.
+- **`JMSCorrelationID`:** identifier used to match replies to requests. Simplest is for the client to generate a UUID per request and have the server **copy that exact ID** onto the reply. Another convention uses the request's `JMSMessageID`; both sides must agree on a single convention.
+- **Timeouts and late replies:** if the wait times out, the client only knows **it has not received a result yet**, not that the server never processed the request. Decide how to retry, check status, and discard late replies.
 
-**Temporary queue** thường gắn với kết nối của requester; requester disconnect thì reply đến sau có thể không còn nơi nhận. Không chọn temporary queue làm nơi giữ kết quả của công việc kéo dài nhiều phút/giờ.
+**Temporary queues** are normally tied to the requester's connection; if the requester disconnects, late replies may have nowhere to land. Do not choose a temporary queue to receive results of tasks lasting minutes or hours.
 
-### 5.2. Reply cũng cần contract
+### 5.2. Replies Need a Contract Too
 
 ```json
 {
@@ -212,33 +212,33 @@ Web/API <── PaymentStatusResult <──────────┘
 }
 ```
 
-`requestId` trong payload dùng để truy vết nghiệp vụ; `JMSCorrelationID` trong JMS header dùng để ghép message trong đường vận chuyển. Hai mã có thể cùng giá trị nếu contract quy định như vậy. Với lỗi, trả mã lỗi ổn định như `PAYMENT_NOT_FOUND` hoặc `VALIDATION_FAILED`; không trả stack trace hay chi tiết nhạy cảm cho caller.
+`requestId` in the payload serves business tracing; `JMSCorrelationID` in the JMS header pairs transport messages. Both can hold the same value if the contract specifies so. For errors, return stable error codes like `PAYMENT_NOT_FOUND` or `VALIDATION_FAILED`; never return stack traces or sensitive internal details to callers.
 
-### 5.3. Vì sao không dùng request–reply cho mọi thứ?
+### 5.3. Why Not Use Request–Reply for Everything?
 
-Request–reply qua broker vẫn tạo **phụ thuộc thời gian**: caller phải đợi responder đủ nhanh. Nếu responder chậm, backlog tăng, timeout xuất hiện và caller có thể retry khi thao tác cũ vẫn chạy. Dùng event bất đồng bộ khi nhiều hệ thống chỉ cần biết kết quả cuối cùng; dùng request–reply khi caller thực sự cần dữ liệu/kết quả trong một thời hạn đã cam kết.
+Request–reply over a broker still creates **temporal coupling**: the caller must wait for a fast enough responder. If the responder slows down, backlogs grow, timeouts trigger, and callers may retry while earlier work is still running. Use asynchronous events when multiple systems simply need final outcomes; use request–reply when the caller truly needs data or a result within a committed SLA.
 
-## 6. Bảng so sánh: chọn mẫu nào?
+## 6. Comparison Table: Which Pattern Should You Choose?
 
-| Tiêu chí | Command | Event | Request–reply |
+| Criterion | Command | Event | Request–Reply |
 |---|---|---|---|
-| Ý định | Yêu cầu làm việc | Thông báo việc đã xảy ra | Hỏi dữ liệu hoặc cần kết quả |
-| Tên điển hình | `ReserveInventory` | `InventoryReserved` | `GetInventory` → `InventoryResult` |
-| Chủ sở hữu | Một dịch vụ chịu trách nhiệm hành động | Nguồn phát xác nhận sự thật; nhiều subscriber tùy chọn | Một responder hoặc nhóm responder cho một request |
-| Destination thường dùng | Queue chia tải | Topic/multicast + subscription bền vững | Request queue + reply destination |
-| Kết quả kỳ vọng | Hoàn tất hoặc từ chối nghiệp vụ, thường qua event/trạng thái | Không bắt buộc có phản hồi cho producer | Reply được ghép bằng correlation ID |
-| Lỗi thường gặp | Thực hiện lặp tạo tác dụng phụ | Bỏ lỡ event, xử lý trùng, lệch thứ tự | Timeout, reply đến trễ, ghép nhầm |
-| Phòng vệ | Idempotency, ack/transaction, redelivery policy | Durable subscription, inbox dedup, versioned schema | Timeout, request ID, correlation, xử lý retry an toàn |
+| Intent | Request work to be done | Announce something happened | Ask for data or a result |
+| Typical name | `ReserveInventory` | `InventoryReserved` | `GetInventory` → `InventoryResult` |
+| Ownership | One service responsible for the action | Publisher confirms the fact; multiple optional subscribers | One responder or responder group per request |
+| Typical destination | Load-sharing queue | Topic/multicast + durable subscriptions | Request queue + reply destination |
+| Expected outcome | Business completion or rejection, often via event/status | No reply required back to producer | Reply matched via correlation ID |
+| Common failures | Repeated execution causing duplicate side effects | Missed events, duplicates, out-of-order delivery | Timeouts, late replies, mismatched correlation |
+| Safeguards | Idempotency, ack/transaction, redelivery policy | Durable subscriptions, inbox dedup, versioned schema | Timeouts, request ID, correlation, safe retry handling |
 
-**Tình huống quyết định nhanh:**
+**Quick decision scenarios:**
 
-- “Đề nghị dịch vụ Kho giữ 3 sản phẩm”: `ReserveInventory` → **command**.
-- “Kho đã giữ 3 sản phẩm”: `InventoryReserved` → **event**.
-- “Kho còn bao nhiêu sản phẩm của SKU A?”: `GetAvailableStock` → **request–reply/query**.
-- “Tạo hóa đơn rồi cho tôi biết mã hóa đơn”: bản chất vẫn là **command**; nếu trả ngay, thêm **request–reply**, nếu xử lý lâu, phát event `InvoiceCreated` kèm mã hóa đơn.
-- “Khi một đơn hàng được tạo, các dịch vụ tự quyết định hành động tiếp theo”: `OrderPlaced` → **event**.
+- “Ask Warehouse to reserve 3 items”: `ReserveInventory` → **command**.
+- “Warehouse reserved 3 items”: `InventoryReserved` → **event**.
+- “How many units of SKU A are left in stock?”: `GetAvailableStock` → **request–reply/query**.
+- “Create an invoice and tell me the invoice ID”: inherently a **command**; if immediate, pair with **request–reply**, if slow, emit an `InvoiceCreated` event carrying the invoice ID.
+- “When an order is placed, services decide their own follow-up actions”: `OrderPlaced` → **event**.
 
-## 7. Thiết kế luồng thanh toán hoàn chỉnh
+## 7. Designing a Complete Payment Flow
 
 ```mermaid
 flowchart LR
@@ -254,30 +254,30 @@ flowchart LR
     PQ -->|"<b>Reply</b><br/>PaymentStatusResult"| UI
 ```
 
-Luồng khuyến nghị:
+Recommended flow:
 
-1. Order Service tạo `CapturePayment` với `commandId` bất biến và gửi tới command queue. Bản ghi nghiệp vụ chỉ nên đánh dấu `PAYMENT_PENDING`, chưa đánh dấu đã thu tiền.
-2. Payment Service nhận command, kiểm tra idempotency, thực hiện nghiệp vụ với cổng thanh toán, lưu trạng thái và sự kiện dự kiến phát. Chỉ ack khi đã đạt điểm bền vững theo thiết kế.
-3. Payment Service phát `PaymentCaptured` sau khi trạng thái đã được lưu. Dùng **transactional outbox** nếu cần tránh mất event giữa commit DB và gửi broker.
-4. Fulfillment, Notification và Analytics có subscriber riêng. Mỗi bên lưu `eventId` đã xử lý khi cần chống lặp và tự quản lý retry/poison message.
-5. Web/API hỏi `GetPaymentStatus` khi cần hiển thị, với timeout và correlation ID. Nếu query lỗi, UI không kết luận giao dịch chưa diễn ra; có thể hiển thị trạng thái chưa xác định và thử lại.
+1. Order Service creates `CapturePayment` with an immutable `commandId` and sends it to the command queue. Its business record should only mark `PAYMENT_PENDING`, not already paid.
+2. Payment Service receives the command, checks idempotency, interacts with the payment gateway, and stores the status plus intended event. It acks only once the designed durability point is reached.
+3. Payment Service emits `PaymentCaptured` after the state is saved. Use a **transactional outbox** if you must prevent losing events between DB commit and broker send.
+4. Fulfillment, Notification, and Analytics each have their own subscriber. Each records processed `eventId`s when deduplication is needed and manages its own retries/poison messages.
+5. Web/API queries `GetPaymentStatus` when displaying status, with timeout and correlation ID. If the query fails, the UI must not conclude the transaction never ran; it can show an indeterminate status and retry.
 
-Nếu thất bại nghiệp vụ, Payment Service lưu trạng thái `DECLINED` và phát event như `PaymentCaptureDeclined` (nếu contract có), thay vì cứ để broker retry một lỗi không thể tự hồi phục. Nếu lỗi hạ tầng tạm thời, có thể rollback message để redelivery có kiểm soát.
+On business failure, Payment Service records `DECLINED` and emits an event like `PaymentCaptureDeclined` (if part of the contract), rather than letting the broker keep retrying an unrecoverable business rejection. On transient infrastructure failure, it can roll back the message for controlled redelivery.
 
-### 7.1. Ai là nguồn sự thật?
+### 7.1. Who Is the Source of Truth?
 
-- **Payment DB** là nguồn sự thật về kết quả thanh toán.
-- **Event** là bản ghi một sự kiện có ý nghĩa đã xác nhận, giúp dịch vụ khác cập nhật bản sao cục bộ.
-- **Query reply** là câu trả lời cho trạng thái ở thời điểm xử lý; không phải cam kết mọi dịch vụ khác đã cập nhật xong.
-- **Broker** chịu trách nhiệm chuyển/lưu message theo cấu hình; broker không thay thế transaction nghiệp vụ hay cơ sở dữ liệu chuyên biệt.
+- **Payment DB** is the source of truth for payment outcomes.
+- **Events** record confirmed, meaningful facts so other services can update local copies.
+- **Query replies** answer status at processing time; they do not guarantee every other service has finished updating.
+- **The broker** delivers/stores messages per configuration; it does not replace business transactions or dedicated databases.
 
-## 8. Thực hành Java JMS với ActiveMQ Artemis
+## 8. Hands-On Java JMS with ActiveMQ Artemis
 
-Ví dụ dưới đây dùng **Jakarta Messaging** (`jakarta.jms.*`) và client Artemis (`org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`). Chọn phiên bản `artemis-jakarta-client` tương thích với môi trường broker của bạn. Nếu dự án dùng **ActiveMQ Classic** với JMS cũ, package thường là `javax.jms.*` và implementation connection factory khác; **không trộn `javax.jms` và `jakarta.jms` trong cùng ví dụ**.
+The examples below use **Jakarta Messaging** (`jakarta.jms.*`) and the Artemis client (`org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory`). Pick an `artemis-jakarta-client` version compatible with your broker environment. If your project uses **ActiveMQ Classic** with legacy JMS, packages are typically `javax.jms.*` with a different connection factory implementation; **never mix `javax.jms` and `jakarta.jms` in the same example**.
 
-Giả định có Artemis broker đang chạy, cho phép client kết nối và đã cấu hình các destination cần thiết (hoặc bật cơ chế auto-create phù hợp). Đặt biến môi trường `BROKER_URL`, `BROKER_USER` và `BROKER_PASSWORD` cho cấu hình thực; ví dụ mặc định URL `tcp://localhost:61616` chỉ để chạy thử trong môi trường tin cậy. Không hardcode tài khoản vào source.
+Assumes a running Artemis broker allowing client connections with the needed destinations configured (or appropriate auto-create enabled). Set `BROKER_URL`, `BROKER_USER`, and `BROKER_PASSWORD` environment variables for real config; the default `tcp://localhost:61616` is only for testing in trusted environments. Never hardcode credentials in source code.
 
-### 8.1. Producer gửi command vào queue
+### 8.1. Producer Sending a Command to a Queue
 
 ```java
 import jakarta.jms.DeliveryMode;
@@ -326,9 +326,9 @@ public final class CapturePaymentProducer {
 }
 ```
 
-`DeliveryMode.PERSISTENT` yêu cầu broker lưu message bền vững theo cơ chế và cấu hình của broker; nó **không** bảo đảm tác dụng phụ nghiệp vụ được thực hiện chính xác một lần. Với lỗi gửi không rõ kết quả, retry phải **giữ cùng `commandId`**; tạo UUID mới cho mỗi lần retry sẽ phá cơ chế chống lặp.
+`DeliveryMode.PERSISTENT` asks the broker to persist the message according to broker mechanisms and settings; it **does not** guarantee business side effects execute exactly once. On ambiguous send failures, retries must **keep the same `commandId`**; generating a new UUID on every retry breaks deduplication.
 
-### 8.2. Consumer xử lý command trong JMS transaction
+### 8.2. Consumer Processing a Command in a JMS Transaction
 
 ```java
 import jakarta.jms.JMSConsumer;
@@ -369,13 +369,13 @@ public final class CapturePaymentConsumer {
 
                     String body = ((TextMessage) incoming).getText();
 
-                    // Minh họa: thay bằng nghiệp vụ thực tế có
-                    // kiểm tra idempotency + ghi DB bền vững.
+                    // Illustration: replace with real business logic featuring
+                    // idempotency checks + durable DB writes.
                     handleCommandIdempotently(body);
 
-                    context.commit(); // Hoàn tất tiêu thụ message
+                    context.commit(); // Complete message consumption
                 } catch (Exception failure) {
-                    context.rollback(); // Cho phép broker redeliver
+                    context.rollback(); // Allow broker to redeliver
                     System.err.println(failure.getMessage());
                 }
             }
@@ -383,20 +383,20 @@ public final class CapturePaymentConsumer {
     }
 
     private static void handleCommandIdempotently(String body) {
-        // Demo quan sát message; KHÔNG phải triển khai
-        // idempotency thanh toán thực tế.
+        // Demo to observe messages; NOT a real payment
+        // idempotency implementation.
         System.out.println("Received: " + body);
     }
 }
 ```
 
-Ở mode `SESSION_TRANSACTED`, `commit()` và `rollback()` điều khiển **JMS transaction** của phiên. Code minh họa chưa triển khai DB/idempotency; thay `handleCommandIdempotently` bằng xử lý nghiệp vụ có cơ chế chống lặp thật trước khi dùng trong sản xuất.
+In `SESSION_TRANSACTED` mode, `commit()` and `rollback()` control the session's **JMS transaction**. The sample code does not yet implement DB/idempotency; replace `handleCommandIdempotently` with real deduplicated business handling before production use.
 
-**Giới hạn quan trọng:** JMS transaction và transaction của SQL database **không tự động là một transaction nguyên tử**. Nếu lưu DB thành công nhưng process crash trước JMS commit, message có thể được giao lại. Dùng **inbox/idempotency** phía consumer; nếu vừa thay đổi DB vừa phải xuất event, dùng **outbox** để tránh mất event. Không kết luận “exactly once” chỉ vì dùng `SESSION_TRANSACTED`.
+**Important limitation:** a JMS transaction and a SQL database transaction **do not automatically form a single atomic transaction**. If the DB write succeeds and the process crashes before JMS commit, the message may be redelivered. Use **inbox/idempotency** on the consumer; if you both mutate the DB and emit events, use an **outbox** to avoid losing events. Never claim “exactly once” merely because `SESSION_TRANSACTED` is used.
 
-### 8.3. Producer công bố event tới topic
+### 8.3. Producer Publishing an Event to a Topic
 
-Khi kết quả đã được xác nhận và được phép phát event (ví dụ sau khi outbox ghi nhận), publish sang topic:
+Once the result is confirmed and emitting an event is permitted (for instance after outbox recording), publish to the topic:
 
 ```java
 import jakarta.jms.DeliveryMode;
@@ -404,7 +404,7 @@ import jakarta.jms.JMSContext;
 import jakarta.jms.Topic;
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 
-// Ví dụ đặt trong hàm publishEvent(...)
+// Example placed inside a publishEvent(...) method
 ActiveMQConnectionFactory factory =
     new ActiveMQConnectionFactory(url, user, password);
 
@@ -419,11 +419,11 @@ try (JMSContext context = factory.createContext()) {
 }
 ```
 
-Đoạn này là **fragment**: `url`, `user`, `password` do hàm gọi cung cấp. Mỗi service quan tâm phải tạo subscription phù hợp. Đừng dựa vào một consumer topic thông thường để lưu event trong thời gian consumer offline.
+This is a **fragment**: `url`, `user`, and `password` are supplied by the caller. Each interested service must establish an appropriate subscription. Never rely on a standard non-durable topic consumer to hold events while offline.
 
-### 8.4. Request–reply với temporary queue và correlation ID
+### 8.4. Request–Reply with Temporary Queue and Correlation ID
 
-Phía requester:
+Requester side:
 
 ```java
 import jakarta.jms.*;
@@ -431,7 +431,7 @@ import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 
 import java.util.UUID;
 
-// Fragment: url, user và password được cấu hình từ môi trường.
+// Fragment: url, user, and password are configured from the environment.
 ActiveMQConnectionFactory factory =
     new ActiveMQConnectionFactory(url, user, password);
 
@@ -460,7 +460,7 @@ try (JMSContext context = factory.createContext()) {
 }
 ```
 
-Phía responder (fragment trong vòng nhận request, dùng `context` và `request` đã có):
+Responder side (fragment inside a request-receiving loop, using existing `context` and `request`):
 
 ```java
 Destination replyTo = request.getJMSReplyTo();
@@ -476,120 +476,120 @@ if (replyTo != null && correlationId != null) {
 }
 ```
 
-Responder phải lấy trạng thái **thực** từ nguồn dữ liệu, thay cho `CAPTURED` hardcode trong minh họa. Đối với nhiều request song song cùng dùng chung reply queue, cần dispatcher/map correlation ID và xử lý reply trễ, không chỉ `receive()` tuần tự trên một consumer. Mọi địa chỉ reply cũng cần được kiểm soát bằng broker authorization; không tin tưởng mù quáng địa chỉ do client không xác thực cung cấp.
+The responder must fetch the **actual** status from the data source rather than the hardcoded `CAPTURED` in the illustration. For concurrent requests sharing a reply queue, use a correlation-ID dispatcher/map and handle late replies, rather than sequential `receive()` calls on one consumer. All reply destinations must also be governed by broker authorization; never blindly trust destinations supplied by unauthenticated clients.
 
-## 9. Bảo đảm giao nhận: ack, transaction, redelivery và DLQ
+## 9. Delivery Guarantees: Ack, Transaction, Redelivery, and DLQ
 
-Lựa chọn ngữ nghĩa thông điệp phải đi cùng thiết kế lỗi. Cả command, event và request–reply đều có thể gặp mất kết nối, timeout, tiêu thụ lặp và thứ tự không như kỳ vọng.
+Message semantic choices must pair with failure design. Commands, events, and request–reply can all experience disconnects, timeouts, duplicate consumption, and unexpected ordering.
 
-| Cơ chế | Điều nó giúp làm | Điều nó **không** tự bảo đảm |
+| Mechanism | What It Helps Achieve | What It Does **Not** Guarantee on Its Own |
 |---|---|---|
-| Persistent delivery | Broker có thể giữ message qua sự cố theo cấu hình persistence | Business side effect chỉ chạy một lần |
-| Acknowledgment | Broker biết thời điểm có thể hoàn tất việc giao message | Nghiệp vụ thành công nếu ack quá sớm |
-| JMS local transaction | Commit/rollback thao tác JMS trong session/context | Tự động commit nguyên tử với database bên ngoài |
-| Redelivery | Cho consumer cơ hội xử lý lại lỗi tạm thời | Retry là vô hạn hoặc không tạo tác dụng phụ lặp |
-| DLQ (dead-letter queue) | Cô lập poison message sau số lần thử/quy tắc nhất định | Tự sửa nguyên nhân nghiệp vụ hoặc tự replay an toàn |
-| Durable topic subscription | Giữ backlog cho subscriber được cấu hình phù hợp | Lưu mãi mãi bất chấp TTL, quota hoặc chính sách xóa |
+| Persistent delivery | Broker can retain messages across crashes per persistence config | Business side effects execute only once |
+| Acknowledgment | Broker knows when delivery can be finalized | Business success if acked too early |
+| JMS local transaction | Commit/rollback JMS operations inside the session/context | Automatic atomic commit with external databases |
+| Redelivery | Gives consumers another chance on transient failures | Infinite retries or absence of duplicate side effects |
+| DLQ (dead-letter queue) | Isolates poison messages after set attempt limits/rules | Automatic root-cause repair or safe automatic replay |
+| Durable topic subscription | Retains backlog for properly configured subscribers | Infinite retention regardless of TTL, quotas, or purge rules |
 
-### 9.1. Quy trình xử lý thất bại được khuyến nghị
+### 9.1. Recommended Failure-Handling Procedure
 
-1. **Lỗi tạm thời** (mạng, dependency gián đoạn): rollback/nack theo API và cấu hình broker; dùng delay/backoff, giới hạn số lần delivery để tránh vòng lặp nóng.
-2. **Lỗi nghiệp vụ hợp lệ** (`INSUFFICIENT_STOCK`, `CARD_DECLINED`): ghi trạng thái từ chối và phát event/kết quả nghiệp vụ phù hợp; không tiếp tục retry cùng đầu vào như lỗi tạm thời.
-3. **Poison message** (schema sai, dữ liệu không giải mã): quan sát lỗi, chuyển DLQ theo cấu hình, cảnh báo người vận hành. Khi replay phải giữ ID chống lặp và sửa nguyên nhân gốc.
-4. **Consumer crash sau tác dụng phụ nhưng trước ack**: redelivery có thể xảy ra. Dùng bảng inbox với khóa duy nhất trên (`consumerName`, `messageId/eventId/commandId`) hoặc cơ chế idempotency phù hợp.
-5. **Producer mất kết nối sau khi gửi**: trạng thái gửi có thể không rõ. Retry với cùng business ID, không mặc định gửi lại là một yêu cầu mới.
+1. **Transient errors** (network, intermittent dependency): rollback/nack per API and broker settings; use delay/backoff and cap delivery attempts to prevent hot loops.
+2. **Valid business errors** (`INSUFFICIENT_STOCK`, `CARD_DECLINED`): record the rejection status and emit an appropriate business event/result; do not keep retrying the same input as a transient failure.
+3. **Poison messages** (bad schema, unparseable data): log error details, route to DLQ per configuration, and alert operators. When replaying, preserve deduplication IDs and fix the root cause.
+4. **Consumer crashes after side effect but before ack**: redelivery may happen. Use an inbox table with a unique key on (`consumerName`, `messageId/eventId/commandId`) or equivalent idempotency mechanism.
+5. **Producer disconnects after sending**: delivery outcome may be unknown. Retry with the same business ID; never treat a retry as a brand-new request by default.
 
-Ở ActiveMQ Classic và Artemis, tên DLQ, độ trễ redelivery, số lần thử, TTL, expiry và dead-letter address/policy **phụ thuộc cấu hình**. Không dựa vào giá trị mặc định mà chưa kiểm tra môi trường. Theo dõi queue depth, tuổi message lâu nhất, redelivery count, DLQ growth, số consumer đang hoạt động và latency xử lý.
+In ActiveMQ Classic and Artemis, DLQ names, redelivery delays, attempt limits, TTL, expiry, and dead-letter addresses/policies **depend on configuration**. Never rely on defaults without inspecting your environment. Monitor queue depth, oldest message age, redelivery counts, DLQ growth, active consumer count, and processing latency.
 
-### 9.2. Outbox và inbox cho tính nhất quán
+### 9.2. Outbox and Inbox for Consistency
 
-Mô hình **outbox**:
+**Outbox** pattern:
 
 ```text
 BEGIN DATABASE TRANSACTION
-  cập nhật Payment = CAPTURED
+  update Payment = CAPTURED
   insert outbox(eventId="evt-...", type="PaymentCaptured", payload=...)
 COMMIT DATABASE
 
 Outbox Publisher:
-  đọc bản ghi outbox chưa gửi
-  publish event lên broker
-  đánh dấu đã gửi / lưu checkpoint
+  read unpublished outbox records
+  publish event to broker
+  mark sent / save checkpoint
 ```
 
-Nếu publisher crash sau publish nhưng trước đánh dấu gửi, event có thể bị phát lại. Vì thế mỗi subscriber cần **inbox/dedup** theo `eventId`. Outbox giải quyết nguy cơ *DB đã commit nhưng event chưa được gửi*; inbox giải quyết nguy cơ *cùng event được xử lý nhiều lần*. Hai cơ chế bổ sung nhau, không làm mọi thành phần phân tán trở thành một transaction chung.
+If the publisher crashes after publishing but before marking sent, the event may be republished. Therefore each subscriber needs **inbox/dedup** keyed by `eventId`. Outbox mitigates *DB committed but event never sent*; inbox mitigates *same event processed multiple times*. The two patterns complement each other without turning distributed components into a single shared transaction.
 
-### 9.3. Thứ tự và khả năng song song
+### 9.3. Ordering and Parallelism
 
-Một queue có nhiều consumer thường tối ưu throughput nhưng không mặc định giữ thứ tự **xử lý hoàn tất** giữa các worker. Nếu nghiệp vụ cần `PaymentAuthorized` trước `PaymentCaptured` theo cùng `paymentId`, hãy xét gộp các bước phụ thuộc vào cùng owner, dùng version/sequence để chặn event cũ, hoặc dùng **message grouping** như `JMSXGroupID` khi broker/client hỗ trợ và đã kiểm tra hành vi failover. Đừng dựa vào thời gian máy phát event làm thứ tự tuyệt đối.
+A queue with multiple consumers optimizes throughput but does not preserve **processing completion order** across workers by default. If business logic requires `PaymentAuthorized` before `PaymentCaptured` for the same `paymentId`, consider keeping dependent steps with the same owner, using version/sequence numbers to reject stale events, or using **message grouping** such as `JMSXGroupID` when supported by broker/client and verified under failover. Never rely on event-emitting machine timestamps for absolute ordering.
 
-## 10. Bảo mật và vận hành theo từng loại message
+## 10. Security and Operations by Message Type
 
-**Bảo mật:** Bật xác thực producer/consumer; cấp quyền tối thiểu theo destination (producer chỉ gửi vào queue/topic cần thiết, consumer chỉ đọc subscription được phép). Dùng TLS khi truyền qua mạng không tin cậy; bảo vệ credential bằng cơ chế secret management. Kiểm soát kích thước message, quota, TTL và quyền tạo queue/topic/temporary queue. Không ghi dữ liệu nhạy cảm trong payload, header, log hoặc DLQ mà chưa có chính sách bảo vệ.
+**Security:** Enable authentication for producers/consumers; grant least-privilege per destination (producers only send to required queues/topics, consumers only read permitted subscriptions). Use TLS over untrusted networks; protect credentials via secret management. Control message size limits, quotas, TTL, and permissions to create queues/topics/temporary queues. Never store sensitive data in payloads, headers, logs, or DLQs without protection policies.
 
-**Khả năng quan sát:** Ghi `commandId`, `eventId`, `requestId`, `correlationId`, `causationId`, destination, attempt count và trạng thái xử lý vào structured log/tracing; tránh log bí mật. Theo dõi riêng:
+**Observability:** Include `commandId`, `eventId`, `requestId`, `correlationId`, `causationId`, destination, attempt count, and processing status in structured logs/tracing; avoid logging secrets. Track separately:
 
-- **Command:** hàng chờ lệnh, thời gian từ enqueue đến commit, số lệnh từ chối nghiệp vụ, retry và DLQ.
-- **Event:** độ trễ của **từng subscription**, lag, số event bị xử lý lặp hoặc out-of-order.
-- **Request–reply:** tỉ lệ timeout, latency theo percentile, late reply, số pending request và mức dùng reply queue.
+- **Command:** command queue depth, enqueue-to-commit duration, business rejection count, retries, and DLQ.
+- **Event:** **per-subscription** latency, lag, duplicate-handled count, and out-of-order count.
+- **Request–reply:** timeout rate, percentile latency, late replies, pending request count, and reply queue usage.
 
-**Thay đổi schema:** Thêm trường theo kiểu tương thích ngược, cân nhắc trường optional và version. Consumer nên nhận diện event/command type và version; không âm thầm coi payload không hiểu là thành công. Khi thay hành vi nghiệp vụ lớn, có thể cần version contract mới hoặc quá trình chuyển đổi producer/consumer có kiểm soát.
+**Schema evolution:** Add fields in backward-compatible ways, considering optional fields and versions. Consumers should inspect event/command type and version; never silently treat unrecognized payloads as success. When changing major business behavior, introduce a new contract version or perform a controlled producer/consumer rollout.
 
-**Khởi động và khôi phục:** Trước khi đưa workload vào production, diễn tập consumer restart, broker restart, mất mạng, producer gửi trùng, event đến lệch thứ tự, DLQ replay và requester timeout sau khi server đã hoàn tất.
+**Startup and recovery:** Before going live in production, rehearse consumer restarts, broker restarts, network drops, duplicate producer sends, out-of-order events, DLQ replays, and requester timeouts occurring after server completion.
 
-## 11. Các phản ví dụ thường gặp và cách sửa
+## 11. Common Anti-Patterns and Fixes
 
-| Thiết kế dễ sai | Vấn đề | Cách sửa |
+| Error-Prone Design | Problem | Fix |
 |---|---|---|
-| Publish `ChargeCustomer` lên topic để tất cả subscriber “nhận lệnh” | Nhiều bên có thể tạo cùng tác dụng phụ | Một command queue thuộc Payment Service |
-| Publish `PaymentCaptured` lên queue chia tải duy nhất cho cả Kho và Thông báo | Chỉ một phía nhận mỗi event | Topic/multicast với subscription riêng cho từng phía |
-| Coi `send()` thành công là “đơn đã thanh toán” | Gửi vào broker khác với thực thi nghiệp vụ | Chờ event/trạng thái đã commit |
-| Mỗi retry `CapturePayment` sinh commandId mới | Không thể nhận diện yêu cầu trùng | Giữ business idempotency key |
-| Dùng topic subscription không bền vững cho audit bắt buộc | Subscriber offline có thể mất event | Durable subscription, retention và kiểm tra backlog |
-| Request timeout ⇒ gửi lại lệnh thu tiền như giao dịch mới | Thao tác cũ có thể đã thành công | Truy vấn trạng thái + retry có idempotency key |
-| Gửi event ngay trước khi DB commit | Consumer nhìn thấy sự thật chưa được xác nhận | Transactional outbox |
-| ACK trước khi DB ghi xong | Crash làm mất việc cần làm | Commit dữ liệu/idempotency trước khi ack đúng quy trình |
-| Redelivery không giới hạn mọi lỗi | Poison message khiến queue tắc | Phân loại lỗi, backoff, DLQ và quy trình replay |
-| Cho mọi client tạo/gửi vào mọi destination | Rủi ro giả mạo event, đọc trộm reply | AuthN/AuthZ theo producer/consumer và destination |
+| Publishing `ChargeCustomer` to a topic so every subscriber “receives the command” | Multiple parties may trigger the same side effect | One command queue owned by Payment Service |
+| Publishing `PaymentCaptured` to one shared work queue for both Inventory and Notification | Only one side receives each event | Topic/multicast with separate subscriptions per party |
+| Treating `send()` success as “order is paid” | Sending to the broker differs from business execution | Wait for committed event/status |
+| Generating a new commandId on every `CapturePayment` retry | Cannot recognize duplicate requests | Preserve the business idempotency key |
+| Using non-durable topic subscriptions for mandatory auditing | Offline subscribers can lose events | Durable subscriptions, retention, and backlog monitoring |
+| Request timeout ⇒ resend charge command as a brand-new transaction | Previous operation may already have succeeded | Query status + retry with idempotency key |
+| Sending events right before DB commit | Consumers see unconfirmed facts | Transactional outbox |
+| ACKing before DB write finishes | Crash loses required work | Commit data/idempotency before proper ack |
+| Unlimited redelivery for all errors | Poison messages stall the queue | Classify errors, backoff, DLQ, and replay procedure |
+| Letting any client create/send to any destination | Risk of spoofed events and snooped replies | AuthN/AuthZ per producer/consumer and destination |
 
-## 12. Bài tập thực hành có thể tự kiểm chứng
+## 12. Self-Verifiable Hands-On Exercises
 
-Hãy dùng một broker Artemis thử nghiệm, ba service giả lập và công cụ quan sát queue/topic của broker:
+Use a test Artemis broker, three mock services, and the broker's queue/topic inspection tool:
 
-1. **Command:** chạy hai instance `CapturePaymentConsumer` cùng nghe `payments.capture.commands`; gửi một command. Kiểm tra một instance nhận message, sau đó mô phỏng lỗi trước commit để quan sát redelivery. Bổ sung storage idempotency để cùng `commandId` không tạo tác dụng phụ hai lần.
-2. **Event:** tạo hai subscriber độc lập cho `payments.events`, ví dụ `fulfillment` và `notification`. Publish `PaymentCaptured`; xác nhận mỗi subscriber nhận bản dành cho mình. Cho một subscriber offline, phát event, khởi động lại để kiểm tra cấu hình durable subscription.
-3. **Request–reply:** gửi `GetPaymentStatus` với `JMSReplyTo` và `JMSCorrelationID`. Cố ý để responder trả sau timeout: kiểm tra caller không coi timeout là kết quả `NOT_FOUND`.
-4. **DLQ:** gửi message có schema không hợp lệ và cấu hình redelivery hữu hạn; quan sát DLQ, nguyên nhân lỗi và thử replay sau khi sửa consumer.
-5. **Quan sát:** thu thập queue depth, redelivery count, độ trễ, correlation ID trong log; xác định nơi nghẽn khi consumer xử lý chậm.
+1. **Command:** run two `CapturePaymentConsumer` instances listening on `payments.capture.commands`; send one command. Verify one instance receives the message, then simulate an error before commit to observe redelivery. Add idempotency storage so the same `commandId` never triggers duplicate side effects.
+2. **Event:** create two independent subscribers on `payments.events`, such as `fulfillment` and `notification`. Publish `PaymentCaptured`; verify each receives its own copy. Take one subscriber offline, publish an event, and restart it to verify durable subscription settings.
+3. **Request–reply:** send `GetPaymentStatus` with `JMSReplyTo` and `JMSCorrelationID`. Intentionally delay the responder past timeout: verify the caller does not treat timeout as `NOT_FOUND`.
+4. **DLQ:** send a message with an invalid schema and configure finite redelivery; observe the DLQ, error cause, and test replay after fixing the consumer.
+5. **Observability:** collect queue depth, redelivery count, latency, and correlation IDs in logs; pinpoint bottlenecks when a consumer slows down.
 
-**Tiêu chí hoàn thành:** Bạn giải thích được message đang dùng là command/event/query vì **ý nghĩa nghiệp vụ**; destination phù hợp với số bên cần nhận; mỗi đường lỗi có chiến lược timeout, retry, idempotency và theo dõi; sau broker/consumer restart vẫn có thể kiểm chứng kết quả bằng dữ liệu bền vững.
+**Completion criteria:** You can explain why a message is a command, event, or query based on **business semantics**; the destination fits the number of intended recipients; each failure path has timeout, retry, idempotency, and monitoring coverage; and after a broker/consumer restart, outcomes can be verified against durable data.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Một service phát `OrderPlaced`, rồi 3 service muốn nhận để thực hiện công việc khác nhau. Dùng một queue chung có đúng không?
+**Question 1.** One service emits `OrderPlaced`, and 3 services need it to perform different tasks. Is using one shared queue right?
 
-**Giải đáp:** Không phù hợp nếu cả 3 đều phải biết event, vì các consumer trên cùng queue cạnh tranh nhau. Hãy dùng topic/multicast và các subscription độc lập, hoặc triển khai fan-out tương đương.
+**Answer:** No, not if all 3 must learn about the event, because consumers on the same queue compete with each other. Use a topic/multicast with independent subscriptions, or an equivalent fan-out setup.
 
-**Câu 2.** Client gửi `CapturePayment`, 3 giây sau request–reply timeout. Có được tạo một `CapturePayment` mới với ID mới không?
+**Question 2.** A client sends `CapturePayment`, and 3 seconds later request–reply times out. May it create a new `CapturePayment` with a new ID?
 
-**Giải đáp:** Không thể kết luận command cũ thất bại chỉ vì timeout. Nên hỏi trạng thái theo `paymentId`/`commandId`, và nếu cần retry thì giữ idempotency key để tránh thu tiền trùng.
+**Answer:** You cannot conclude the previous command failed solely from a timeout. Query status by `paymentId`/`commandId`, and if retrying, keep the idempotency key to avoid double charging.
 
-**Câu 3.** Consumer dùng `SESSION_TRANSACTED`, cập nhật SQL thành công nhưng crash trước JMS commit. Message có thể đến lại không?
+**Question 3.** A consumer uses `SESSION_TRANSACTED`, updates SQL successfully, then crashes before JMS commit. Can the message arrive again?
 
-**Giải đáp:** Có. JMS transaction không tự động commit nguyên tử với SQL. Consumer cần idempotency/inbox hoặc thiết kế transaction phân tán có chủ đích; outbox hỗ trợ phát event đáng tin cậy.
+**Answer:** Yes. A JMS transaction does not automatically commit atomically with SQL. The consumer needs idempotency/inbox or deliberate distributed transaction design; outbox supports reliable event emission.
 
-**Câu 4.** Một `PaymentCaptured` event có trường `amountMinor` và `currency`. Như vậy nó có phải “dữ liệu phản hồi” không?
+**Question 4.** A `PaymentCaptured` event contains `amountMinor` and `currency`. Does that make it “reply data”?
 
-**Giải đáp:** Không. Những trường đó là payload của sự thật đã xảy ra. Reply là message trả cho một request cụ thể, thường liên kết bằng `JMSCorrelationID`.
+**Answer:** No. Those fields are the payload of a fact that occurred. A reply is a message returned for a specific request, typically linked via `JMSCorrelationID`.
 
-**Câu 5.** Dùng topic là đủ để bảo đảm mọi service nhận lại event khi offline?
+**Question 5.** Is using a topic enough to guarantee every service receives events when offline?
 
-**Giải đáp:** Chưa đủ. Phải xét durable subscription, thời gian tồn tại message, broker persistence, resource quota và retention/recovery policy.
+**Answer:** Not enough. You must verify durable subscriptions, message TTL, broker persistence, resource quotas, and retention/recovery policies.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- **Command** là lời yêu cầu thực hiện tác vụ, có một owner chịu trách nhiệm, thường tới queue và phải chống lặp tác dụng phụ.
-- **Event** là sự thật đã xảy ra, thường fan-out qua topic/multicast tới nhiều subscription độc lập; subscriber tự chịu trách nhiệm xử lý và deduplicate.
-- **Request–reply** là cách trao đổi cần câu trả lời được ghép với request qua `replyTo` và correlation ID; bản thân request có thể là query hoặc command.
-- **Queue/topic là cơ chế định tuyến**, không phải định nghĩa ý nghĩa message. ActiveMQ Classic dùng destination queue/topic; Artemis còn có mô hình address + anycast/multicast + queue/subscription.
-- Độ tin cậy đến từ **thiết kế nghiệp vụ và vận hành cùng nhau**: persistence, acknowledgment, transaction, outbox/inbox, redelivery/DLQ, timeout, bảo mật và quan sát hệ thống.
+- **Command** is a request to perform a task, with one responsible owner, usually sent to a queue and guarded against duplicate side effects.
+- **Event** is a fact that happened, usually fanned out via topic/multicast to multiple independent subscriptions; subscribers handle their own processing and deduplication.
+- **Request–reply** is an exchange expecting an answer matched via `replyTo` and correlation ID; the request itself may be a query or a command.
+- **Queues/topics are routing mechanisms**, not definitions of message semantics. ActiveMQ Classic uses queue/topic destinations; Artemis also models address + anycast/multicast + queue/subscription.
+- Reliability comes from **business and operational design together**: persistence, acknowledgment, transactions, outbox/inbox, redelivery/DLQ, timeouts, security, and system observability.

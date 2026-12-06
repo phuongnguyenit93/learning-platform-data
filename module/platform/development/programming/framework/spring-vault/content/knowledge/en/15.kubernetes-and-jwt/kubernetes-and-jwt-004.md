@@ -1,28 +1,28 @@
-# Role, namespace Kubernetes và tên ServiceAccount được cho phép
+# Roles, Kubernetes Namespaces, and Allowed ServiceAccount Names
 
-Khi một ứng dụng Java chạy trong Kubernetes truy cập HashiCorp Vault qua **Spring Vault**, câu hỏi đầu tiên không phải là “client gửi tên role nào?”, mà là **“danh tính Kubernetes nào thực sự được Vault cho phép dùng role đó?”**. Nếu một Vault role cấp quyền đọc dữ liệu thanh toán nhưng cho phép mọi ServiceAccount thuộc mọi namespace đăng nhập, việc bảo vệ secret bằng policy ở phía Vault chưa đủ chặt: bất kỳ workload nào có JWT được chấp nhận cũng có thể xin token mang policy đó.
+When a Java application running in Kubernetes accesses HashiCorp Vault via **Spring Vault**, the first question is not "which role name does the client send?", but rather **"which Kubernetes identity is actually permitted by Vault to use that role?"**. If a Vault role grants permission to read billing data while allowing every ServiceAccount in every namespace to log in, Vault-side policy protection alone is not tight enough: any workload with an accepted JWT can obtain a token carrying that policy.
 
-Bài học thuộc chương **Kubernetes và JWT** của mô-đun **SPRING_VAULT**. Trọng tâm là cấu hình **Vault Kubernetes authentication role**, giới hạn **tên ServiceAccount** và **namespace Kubernetes**, kết hợp **audience**, **Vault policy** và danh tính thực tế của Pod. Từ ranh giới này, `VaultTemplate` mới truy cập KV secrets, Transit encryption hoặc PKI theo quyền đã cấp; vòng đời Vault token và secret lease vẫn được quản lý riêng.
+This lesson belongs to the **Kubernetes and JWT** chapter of the **SPRING_VAULT** module. Its focus is configuring the **Vault Kubernetes authentication role**, restricting **ServiceAccount names** and **Kubernetes namespaces**, and combining **audience**, **Vault policy**, and the Pod's actual identity. Only from within this boundary does `VaultTemplate` access KV secrets, Transit encryption, or PKI per granted permissions; the Vault token lifecycle and secret leases are still managed separately.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Kubernetes ServiceAccount, namespace, JWT, Vault auth role, Vault policy và Vault token.
-2. Viết role dùng `bound_service_account_names` và `bound_service_account_namespaces` theo nguyên tắc quyền tối thiểu.
-3. Dự đoán chính xác Pod nào đăng nhập được role, kể cả khi trùng tên ServiceAccount nhưng khác namespace.
-4. Hiểu tác động của `audience`, namespace label selector, ký tự `*` và Vault identity alias.
-5. Cấu hình Pod và Spring Vault khớp với Vault role; kiểm tra lỗi 403 ở bước login và bước đọc KV.
-6. Thiết kế bài kiểm thử xác nhận các trường hợp được phép/từ chối, theo dõi lỗi và thay đổi role một cách an toàn.
+1. Distinguish between Kubernetes ServiceAccount, namespace, JWT, Vault auth role, Vault policy, and Vault token.
+2. Write roles using `bound_service_account_names` and `bound_service_account_namespaces` following the principle of least privilege.
+3. Predict accurately which Pods can log in to a role, even when ServiceAccount names match across different namespaces.
+4. Understand the effects of `audience`, namespace label selectors, the `*` wildcard, and Vault identity aliases.
+5. Configure Pods and Spring Vault to match the Vault role; verify 403 errors at login vs. KV read steps.
+6. Design tests validating allowed/denied cases, monitor failures, and safely modify roles.
 
-## 1. Ai kiểm tra điều gì?
+## 1. Who Checks What?
 
-Một hệ thống điển hình có bốn thành phần:
+A typical system has four components:
 
-| Thành phần | Đại diện cho | Trách nhiệm |
+| Component | Represents | Responsibility |
 | --- | --- | --- |
-| **Kubernetes ServiceAccount** | Danh tính workload, ví dụ `apps-prod/orders-api`. | Kubernetes cấp JWT cho Pod chạy bằng SA đó. |
-| **Kubernetes TokenReview** | API xác thực danh tính JWT. | Cho Vault biết JWT có hợp lệ, gắn với SA/namespace dự kiến và có audience phù hợp hay không. |
-| **Vault Kubernetes auth role** | Quy tắc *ai được đăng nhập* một role. | Kiểm tra SA name, namespace và audience; xác định chính sách/TTL của Vault token sẽ cấp. |
-| **Vault policy** | Quy tắc *token sau đăng nhập được làm gì*. | Cho phép/từ chối endpoint của Vault: đọc KV v2, Transit, PKI, v.v. |
+| **Kubernetes ServiceAccount** | Workload identity, e.g., `apps-prod/orders-api`. | Kubernetes issues a JWT to Pods running with that SA. |
+| **Kubernetes TokenReview** | API that validates JWT identity. | Tells Vault whether the JWT is valid, bound to the expected SA/namespace, and carries a matching audience. |
+| **Vault Kubernetes auth role** | Rules for *who may log in* to a role. | Checks SA name, namespace, and audience; determines the policies/TTL of the Vault token to issue. |
+| **Vault policy** | Rules for *what the post-login token may do*. | Allows/denies Vault endpoints: reading KV v2, Transit, PKI, etc. |
 
 ```mermaid
 flowchart LR
@@ -30,70 +30,70 @@ flowchart LR
     J --> L["Spring Vault: role=orders-prod-read"]
     L --> A["Vault auth/kubernetes/login"]
     A --> R["Kubernetes TokenReview"]
-    R --> B{"Vault role:<br/>SA, namespace,<br/>audience khớp?"}
-    B -->|Không| N["403: từ chối login"]
-    B -->|Có| V["Vault token mang policy orders-prod-read"]
-    V --> Q["VaultTemplate gọi KV/Transit/PKI"]
-    Q --> C{"Policy cho phép<br/>đúng API path?"}
-    C -->|Có| Y["Thực thi thao tác"]
-    C -->|Không| X["403: từ chối thao tác"]
+    R --> B{"Vault role:<br/>SA, namespace,<br/>audience match?"}
+    B -->|No| N["403: deny login"]
+    B -->|Yes| V["Vault token with policy orders-prod-read"]
+    V --> Q["VaultTemplate calls KV/Transit/PKI"]
+    Q --> C{"Policy allows<br/>exact API path?"}
+    C -->|Yes| Y["Execute operation"]
+    C -->|No| X["403: deny operation"]
 ```
 
-Vai trò của từng lớp không thay thế được nhau:
+Each layer's role cannot replace another:
 
-- **Kubernetes RBAC** kiểm soát quyền SA khi gọi *Kubernetes API*, chẳng hạn đọc ConfigMap hoặc gọi `TokenReview`. RBAC **không** tự cấp quyền đọc secret trong Vault.
-- **Vault role** ràng buộc *danh tính Kubernetes nào* được nhận một Vault token cụ thể.
-- **Vault policy** kiểm soát *quyền của Vault token* sau khi xác thực; ứng dụng không được chọn policy tùy ý khi gửi `role`.
-- **Kubernetes namespace** (`apps-prod`) khác với **Vault Enterprise namespace** (nếu tổ chức dùng Vault Enterprise). Trường `bound_service_account_namespaces` luôn nói về *namespace của ServiceAccount trong Kubernetes*, không phải header `X-Vault-Namespace` của Vault.
+- **Kubernetes RBAC** controls SA permissions when calling the *Kubernetes API*, such as reading a ConfigMap or calling `TokenReview`. RBAC does **not** automatically grant permission to read secrets in Vault.
+- **Vault role** binds *which Kubernetes identity* may receive a particular Vault token.
+- **Vault policy** controls the *permissions of the Vault token* after authentication; the application cannot pick arbitrary policies when sending `role`.
+- **Kubernetes namespace** (`apps-prod`) is different from a **Vault Enterprise namespace** (if the organization uses Vault Enterprise). The `bound_service_account_namespaces` field always refers to the *Kubernetes ServiceAccount's namespace*, not Vault's `X-Vault-Namespace` header.
 
-## 2. ServiceAccount có cùng tên ở hai namespace là hai danh tính khác nhau
+## 2. ServiceAccounts with the Same Name in Two Namespaces Are Two Different Identities
 
-Trong Kubernetes, ServiceAccount là tài nguyên **có namespace**. Hai object sau là hai danh tính riêng dù tên giống nhau:
+In Kubernetes, a ServiceAccount is a **namespaced** resource. The following two objects are two separate identities even though their names match:
 
 ```text
 system:serviceaccount:apps-prod:orders-api
 system:serviceaccount:apps-staging:orders-api
 ```
 
-Trong JWT của Pod, claim `sub` thường có dạng trên. Thông tin namespace và SA còn xuất hiện trong metadata của token hoặc kết quả TokenReview. Vault Kubernetes auth kiểm tra danh tính thực tế do token chứng minh, **không tin** vào tên namespace mà Java gửi dưới dạng string bất kỳ.
+In a Pod's JWT, the `sub` claim usually takes this form. Namespace and SA info also appear in token metadata or TokenReview responses. Vault Kubernetes auth verifies the actual identity proven by the token and **does not trust** an arbitrary namespace string sent by Java.
 
-Ví dụ về ba Pod:
+Example with three Pods:
 
-| Pod | Namespace | `serviceAccountName` | Danh tính SA |
+| Pod | Namespace | `serviceAccountName` | SA Identity |
 | --- | --- | --- | --- |
 | `orders-prod-...` | `apps-prod` | `orders-api` | `apps-prod/orders-api` |
 | `orders-staging-...` | `apps-staging` | `orders-api` | `apps-staging/orders-api` |
 | `report-prod-...` | `apps-prod` | `report-api` | `apps-prod/report-api` |
 
-Nếu role chỉ cho phép `orders-api` trong `apps-prod`, Pod đầu tiên có thể được đăng nhập (nếu các điều kiện khác hợp lệ), còn **cả hai Pod sau đều bị từ chối**. Chỉ giới hạn `bound_service_account_names=orders-api` mà mở mọi namespace sẽ làm cả staging có cơ hội nhận token của role production.
+If a role only allows `orders-api` in `apps-prod`, the first Pod can log in (if other conditions hold), whereas **both of the other Pods are rejected**. Restricting only `bound_service_account_names=orders-api` while opening all namespaces gives staging a chance to obtain a production role token.
 
-**Tên Vault role không phải danh tính Kubernetes.** Role `orders-prod-read` là tên tài nguyên trong Vault; JWT không chứa role này. Client gửi role khi login, nhưng Vault vẫn phải tự xác minh các ràng buộc bằng JWT hợp lệ.
+**A Vault role name is not a Kubernetes identity.** The role `orders-prod-read` is a resource name in Vault; the JWT does not contain this role. The client sends the role at login, while Vault still verifies all constraints independently using a valid JWT.
 
-## 3. Logic cấp quyền của Kubernetes auth role
+## 3. Authorization Logic of a Kubernetes Auth Role
 
-Hai trường chính là:
+The two primary fields are:
 
-- `bound_service_account_names`: danh sách **tên ServiceAccount** được phép dùng role; bắt buộc cấu hình khi tạo role.
-- `bound_service_account_namespaces`: danh sách **namespace Kubernetes** được phép; có thể dùng `bound_service_account_namespace_selector` để xét namespace theo nhãn thay cho danh sách cố định.
+- `bound_service_account_names`: list of **ServiceAccount names** allowed to use the role; required when creating a role.
+- `bound_service_account_namespaces`: list of allowed **Kubernetes namespaces**; `bound_service_account_namespace_selector` can be used to match namespaces by labels instead of a fixed list.
 
-Trường `audience` giới hạn claim `aud` của JWT. Một mô hình dễ nhớ:
+The `audience` field restricts the JWT's `aud` claim. An easy-to-remember model:
 
 ```text
-Login thành công khi:
-  JWT hợp lệ qua TokenReview
-  AND tên ServiceAccount khớp bound_service_account_names
-  AND namespace khớp (danh sách cho phép OR namespace selector)
-  AND audience hợp lệ với cấu hình role
-  AND auth method / reviewer / TLS / network hoạt động
+Login succeeds when:
+  JWT is valid via TokenReview
+  AND ServiceAccount name matches bound_service_account_names
+  AND namespace matches (allowed list OR namespace selector)
+  AND audience matches role configuration
+  AND auth method / reviewer / TLS / network are working
 
-Sau login:
-  Vault token chỉ làm được thao tác policy của nó cho phép.
+After login:
+  Vault token can only perform actions permitted by its policy.
 ```
 
-Với role chỉ sử dụng danh sách namespace:
+For a role using only a namespace list:
 
 ```hcl
-# Ký pháp minh họa (không phải cú pháp file policy HCL)
+# Illustrative notation (not HCL policy file syntax)
 serviceAccountAllowed = name in ["orders-api"]
 namespaceAllowed      = namespace in ["apps-prod"]
 audienceAllowed       = jwt.aud contains "vault"
@@ -101,11 +101,11 @@ allowLogin            = validJwt && serviceAccountAllowed
                       && namespaceAllowed && audienceAllowed
 ```
 
-Không nhầm **AND giữa tên SA và namespace** với **OR khi kết hợp danh sách namespace và selector**. Trong các phiên bản Vault hỗ trợ `bound_service_account_namespace_selector`, việc đặt cả hai có nghĩa namespace thỏa **một trong hai** điều kiện cũng được; đây là điểm cần xem xét kỹ khi cấu hình quyền.
+Do not confuse **AND between SA name and namespace** with **OR when combining a namespace list and selector**. In Vault versions supporting `bound_service_account_namespace_selector`, setting both means a namespace satisfying **either** condition is allowed; this must be examined carefully when configuring access.
 
-### Ma trận với role production
+### Matrix for a Production Role
 
-Giả sử role `orders-prod-read` có:
+Suppose the `orders-prod-read` role has:
 
 ```yaml
 bound_service_account_names:
@@ -117,35 +117,35 @@ token_policies:
   - orders-prod-read
 ```
 
-Đây là cách biểu diễn **các giá trị logic** để đọc dễ dàng; YAML trên không phải manifest Kubernetes hoặc file cấu hình Vault nạp trực tiếp.
+This represents **logical values** for readability; the YAML above is not a Kubernetes manifest or a Vault config file loaded directly.
 
-| Namespace | ServiceAccount | JWT audience | Login vào `orders-prod-read` |
+| Namespace | ServiceAccount | JWT audience | Login to `orders-prod-read` |
 | --- | --- | --- | --- |
-| `apps-prod` | `orders-api` | `vault` | **Cho phép** nếu JWT/TokenReview hợp lệ. |
-| `apps-staging` | `orders-api` | `vault` | **Từ chối**: namespace sai. |
-| `apps-prod` | `report-api` | `vault` | **Từ chối**: tên ServiceAccount sai. |
-| `apps-staging` | `report-api` | `vault` | **Từ chối**: cả tên và namespace sai. |
-| `apps-prod` | `orders-api` | `other-service` | **Từ chối**: audience không khớp. |
-| `apps-prod` | `orders-api` | `vault` nhưng JWT hết hạn/bị thu hồi | **Từ chối**: JWT không hợp lệ dù tên và namespace đúng. |
+| `apps-prod` | `orders-api` | `vault` | **Allowed** if JWT/TokenReview is valid. |
+| `apps-staging` | `orders-api` | `vault` | **Denied**: wrong namespace. |
+| `apps-prod` | `report-api` | `vault` | **Denied**: wrong ServiceAccount name. |
+| `apps-staging` | `report-api` | `vault` | **Denied**: both name and namespace are wrong. |
+| `apps-prod` | `orders-api` | `other-service` | **Denied**: audience mismatch. |
+| `apps-prod` | `orders-api` | `vault` but JWT expired/revoked | **Denied**: invalid JWT despite matching name and namespace. |
 
-Điểm cốt lõi: **thành công khi login** chỉ cho biết Vault xác thực danh tính hợp lệ và chấp nhận các bound constraints. Một yêu cầu đọc `kv/data/...` vẫn có thể nhận `403 permission denied` nếu Vault policy không cấp quyền.
+Key point: **login success** only indicates that Vault verified a valid identity and accepted the bound constraints. A request to read `kv/data/...` can still receive `403 permission denied` if the Vault policy does not grant permission.
 
-## 4. Cấu hình hoàn chỉnh một role theo nguyên tắc ít quyền nhất
+## 4. Complete Least-Privilege Role Configuration
 
-**Tình huống thực hành:** ứng dụng `orders-api` chạy ở namespace `apps-prod`, cần đọc duy nhất cấu hình `kv/prod/orders/config` từ secrets engine KV v2. Vault Kubernetes auth được mount ở `auth/kubernetes`. Mọi lệnh Vault được chạy bởi operator đã đăng nhập với quyền phù hợp; ứng dụng Java không có quyền tạo role hoặc sửa policy.
+**Lab scenario:** the `orders-api` application runs in the `apps-prod` namespace and needs to read only the `kv/prod/orders/config` configuration from the KV v2 secrets engine. Vault Kubernetes auth is mounted at `auth/kubernetes`. All Vault commands are run by an operator logged in with appropriate privileges; the Java application has no permission to create roles or edit policies.
 
-### 4.1. Chuẩn bị các tài nguyên Kubernetes
+### 4.1. Prepare Kubernetes Resources
 
-Tạo namespace và ServiceAccount chuyên dụng:
+Create a dedicated namespace and ServiceAccount:
 
 ```bash
 kubectl create namespace apps-prod
 kubectl -n apps-prod create serviceaccount orders-api
 ```
 
-Các lệnh `create` dùng cho sandbox chưa có tài nguyên; trong môi trường quản trị bằng GitOps, tạo manifest và áp dụng qua pipeline được cấp quyền. Nếu namespace/SA đã tồn tại thì kiểm tra và dùng đúng đối tượng, tránh tạo trùng.
+The `create` commands are for a sandbox where resources do not yet exist; in a GitOps-managed environment, create manifests and apply them via an authorized pipeline. If the namespace/SA already exists, inspect and reuse the exact object to avoid duplicates.
 
-Pod `orders-api` sử dụng ServiceAccount đó và khai báo projected JWT dành riêng cho Vault:
+The `orders-api` Pod uses that ServiceAccount and declares a projected JWT dedicated to Vault:
 
 ```yaml
 apiVersion: apps/v1
@@ -187,17 +187,17 @@ spec:
                   expirationSeconds: 3600
 ```
 
-Trong ví dụ, URL và image là **placeholder** của môi trường triển khai; cần thay bằng Vault endpoint có TLS hợp lệ và image thật. Kubernetes API sẽ cấp JWT cho **ServiceAccount mà Pod dùng**, không phải cho tên Vault role. File token được mount tại `/var/run/secrets/vault/jwt`; ứng dụng phải đọc file đó khi đăng nhập.
+In this example, the URL and image are deployment environment **placeholders**; replace them with a Vault endpoint with valid TLS and a real image. The Kubernetes API issues the JWT for the **ServiceAccount used by the Pod**, not for the Vault role name. The token file is mounted at `/var/run/secrets/vault/jwt`; the application must read that file when logging in.
 
-### 4.2. Cấu hình Kubernetes auth và TokenReview
+### 4.2. Configure Kubernetes Auth and TokenReview
 
-Operator bật auth method nếu chưa có:
+An operator enables the auth method if it is not yet enabled:
 
 ```bash
 vault auth enable -path=kubernetes kubernetes
 ```
 
-Vault cần thông tin Kubernetes API, CA và danh tính có quyền gọi `TokenReview`. Nếu Vault chạy **trong Kubernetes** bằng SA riêng `vault/vault-auth`, một cách là:
+Vault needs the Kubernetes API info, CA, and an identity permitted to call `TokenReview`. If Vault runs **inside Kubernetes** with a dedicated `vault/vault-auth` SA, one way is:
 
 ```bash
 kubectl create clusterrolebinding vault-auth-token-review \
@@ -208,13 +208,13 @@ vault write auth/kubernetes/config \
   kubernetes_host="https://kubernetes.default.svc:443"
 ```
 
-Giả định Pod Vault thực sự chạy bằng SA `vault-auth` ở namespace `vault`, có local SA token và CA được mount; Vault phiên bản hỗ trợ có thể dùng credential cục bộ và đọc lại token reviewer sau rotation. Nếu Vault **ở ngoài cluster**, operator phải cấu hình đường kết nối, xác thực CA và cách cung cấp reviewer token phù hợp. Đối với cấu hình dùng reviewer riêng, **Pod `orders-api` không cần** Kubernetes RBAC `system:auth-delegator`.
+This assumes the Vault Pod actually runs with the `vault-auth` SA in the `vault` namespace and has a local SA token and CA mounted; supported Vault versions can use the local credential and re-read the reviewer token after rotation. If Vault is **outside the cluster**, operators must configure connectivity, CA verification, and an appropriate reviewer token provider. In a setup using a dedicated reviewer, the **`orders-api` Pod does not need** Kubernetes RBAC `system:auth-delegator`.
 
-Không chạy lệnh `vault auth enable` hoặc `clusterrolebinding` lần hai nếu tài nguyên đã tồn tại; kiểm tra bằng `vault auth list` và `kubectl get clusterrolebinding` trước khi áp dụng trong môi trường chung. Quyền reviewer phục vụ **kiểm tra JWT**, không cho ứng dụng thêm quyền KV trong Vault.
+Do not run `vault auth enable` or `clusterrolebinding` a second time if the resources already exist; check with `vault auth list` and `kubectl get clusterrolebinding` before applying in a shared environment. The reviewer permission is for **verifying JWTs**, not for giving the application extra KV permissions in Vault.
 
-### 4.3. Tạo secret và policy
+### 4.3. Create the Secret and Policy
 
-Bật KV v2 nếu mount `kv` chưa tồn tại và tạo dữ liệu thử nghiệm:
+Enable KV v2 if the `kv` mount does not exist yet and create test data:
 
 ```bash
 vault secrets enable -path=kv kv-v2
@@ -224,9 +224,9 @@ vault kv put -mount=kv prod/orders/config \
   mode="readonly"
 ```
 
-Hai giá trị trên là **dữ liệu giả**. Không đưa mật khẩu thật vào command line có lịch sử shell hoặc log của CI.
+The two values above are **dummy data**. Never pass real passwords on a command line that enters shell history or CI logs.
 
-Lưu `orders-prod-read.hcl` để tạo policy:
+Save `orders-prod-read.hcl` to create the policy:
 
 ```hcl
 path "kv/data/prod/orders/config" {
@@ -234,15 +234,15 @@ path "kv/data/prod/orders/config" {
 }
 ```
 
-Nạp policy:
+Write the policy:
 
 ```bash
 vault policy write orders-prod-read orders-prod-read.hcl
 ```
 
-KV v2 có endpoint đọc dữ liệu `kv/data/prod/orders/config`. Đường dẫn này khác cách CLI hiển thị `kv/prod/orders/config`; quyền đọc metadata/listing nằm ở API path khác và **không tự được cấp** bởi policy chỉ đọc data này.
+KV v2 has the data-read endpoint `kv/data/prod/orders/config`. This path differs from the CLI display `kv/prod/orders/config`; metadata/listing permissions reside at a different API path and are **not automatically granted** by this data read-only policy.
 
-### 4.4. Tạo Vault Kubernetes role
+### 4.4. Create the Vault Kubernetes Role
 
 ```bash
 vault write auth/kubernetes/role/orders-prod-read \
@@ -255,27 +255,27 @@ vault write auth/kubernetes/role/orders-prod-read \
   token_max_ttl="1h"
 ```
 
-Kiểm tra kết quả:
+Verify the result:
 
 ```bash
 vault read auth/kubernetes/role/orders-prod-read
 vault policy read orders-prod-read
 ```
 
-| Tham số | Ý nghĩa | Lưu ý bảo mật |
+| Parameter | Meaning | Security note |
 | --- | --- | --- |
-| `bound_service_account_names` | Chỉ SA tên `orders-api`. | Không cấp `*` nếu chỉ một workload cần sử dụng. |
-| `bound_service_account_namespaces` | Chỉ namespace `apps-prod`. | Ngăn SA trùng tên trong staging nhận role production. |
-| `audience` | JWT phải có audience `vault` phù hợp. | Dùng projected token tường minh để kiểm soát audience. |
-| `token_policies` | Policy gắn lên Vault token sau login. | Chỉ cấp đường dẫn cần thiết; không gắn policy quản trị. |
-| `token_no_default_policy` | Không tự thêm Vault `default` policy. | Đây là lựa chọn chặt chẽ của ví dụ; nếu ứng dụng cần endpoint do `default` cấp, hãy cấp có chủ đích. |
-| `token_ttl`, `token_max_ttl` | TTL khởi tạo và trần renew theo role. | TTL thực tế còn chịu giới hạn mount/system; không phải TTL của SA JWT. |
+| `bound_service_account_names` | Only SA named `orders-api`. | Do not grant `*` if only one workload needs access. |
+| `bound_service_account_namespaces` | Only the `apps-prod` namespace. | Prevents an identically named SA in staging from obtaining the production role. |
+| `audience` | JWT must have a matching `vault` audience. | Use an explicit projected token to control audience. |
+| `token_policies` | Policy attached to the Vault token after login. | Grant only required paths; never attach admin policies. |
+| `token_no_default_policy` | Do not automatically attach Vault's `default` policy. | This is a strict choice in the example; if the app needs endpoints granted by `default`, grant them intentionally. |
+| `token_ttl`, `token_max_ttl` | Initial TTL and renewal ceiling per role. | Actual TTL is also subject to mount/system limits; this is not the SA JWT's TTL. |
 
-Vault role thực tế là đối tượng quản trị phía server. Tham số `role=orders-prod-read` mà Spring Vault gửi khi login **không thể tự bỏ qua** ràng buộc trên.
+The actual Vault role is a server-side administrative object. The `role=orders-prod-read` parameter sent by Spring Vault at login **cannot bypass** the constraints above.
 
-## 5. Spring Vault sử dụng role như thế nào?
+## 5. How Does Spring Vault Use the Role?
 
-Trong `KubernetesAuthentication`, Java cần **tên role**, đường dẫn **auth mount** và JWT được đọc từ ServiceAccount token file. Ví dụ Spring Vault 4.1.x với `spring-vault-core`:
+In `KubernetesAuthentication`, Java needs the **role name**, the **auth mount** path, and the JWT read from the ServiceAccount token file. Spring Vault 4.1.x example with `spring-vault-core`:
 
 ```java
 import java.net.URI;
@@ -318,9 +318,9 @@ public class VaultKubernetesConfiguration extends AbstractVaultConfiguration {
 }
 ```
 
-`path("kubernetes")` là tên auth mount trong Vault (`auth/kubernetes`), **không** phải đường dẫn đến namespace Kubernetes. `role("orders-prod-read")` chọn role cần đăng nhập; `jwtSupplier(...)` lấy JWT thực sự của Pod. Spring Vault đọc credential mới khi phát sinh login, thích hợp với projected token được kubelet xoay vòng. Nếu dùng Spring Vault phiên bản cũ hơn, kiểm tra overload constructor phù hợp với `RestOperations`/`RestClient`.
+`path("kubernetes")` is the auth mount name in Vault (`auth/kubernetes`), **not** a path to a Kubernetes namespace. `role("orders-prod-read")` selects the role to log in to; `jwtSupplier(...)` retrieves the Pod's actual JWT. Spring Vault reads the updated credential whenever login occurs, fitting projected tokens rotated by the kubelet. If using an older Spring Vault version, check the appropriate constructor overload taking `RestOperations`/`RestClient`.
 
-Sau khi đăng nhập, `VaultTemplate`/`VaultOperations` gửi **Vault token** để đọc KV v2:
+After logging in, `VaultTemplate`/`VaultOperations` sends the **Vault token** to read KV v2:
 
 ```java
 import java.util.Map;
@@ -352,11 +352,11 @@ public class OrdersConfigReader {
 }
 ```
 
-Giả sử ứng dụng đã có session manager do `AbstractVaultConfiguration` cung cấp; không cần tự thêm `X-Vault-Token` vào request. Đăng nhập thành công **không đủ** để bảo đảm đọc KV thành công; việc đọc vẫn phải khớp `kv/data/prod/orders/config` trong policy.
+This assumes the application already has the session manager provided by `AbstractVaultConfiguration`; there is no need to manually add `X-Vault-Token` to requests. Login success is **not enough** to guarantee KV read success; the read must still match `kv/data/prod/orders/config` in the policy.
 
-### Biến thể Spring Cloud Vault
+### Spring Cloud Vault Variant
 
-Nếu dự án dùng **Spring Cloud Vault** thay vì đăng ký bean `AbstractVaultConfiguration` thủ công:
+If the project uses **Spring Cloud Vault** instead of manually registering `AbstractVaultConfiguration` beans:
 
 ```yaml
 spring:
@@ -370,11 +370,11 @@ spring:
         service-account-token-file: /var/run/secrets/vault/jwt
 ```
 
-Các thuộc tính này chỉ cấu hình client; nếu Vault chưa có role và policy tương ứng, thay đổi YAML ở Java **không tạo ra** chúng. Chọn một cách cấu hình ứng dụng phù hợp stack hiện có để tránh bean auth/session trùng nhau.
+These properties only configure the client; if Vault does not yet have the corresponding role and policy, changing YAML in Java **will not create** them. Choose one application configuration approach that fits your existing stack to avoid duplicate auth/session beans.
 
-## 6. Khi cần nhiều namespace hoặc nhiều ServiceAccount
+## 6. When Multiple Namespaces or Multiple ServiceAccounts Are Needed
 
-Vault role có thể chấp nhận **danh sách** SA và namespace. Ví dụ hai ServiceAccount `orders-api` và `orders-worker` trong hai namespace `apps-prod-a` và `apps-prod-b`:
+A Vault role can accept **lists** of SAs and namespaces. For example, two ServiceAccounts `orders-api` and `orders-worker` in two namespaces `apps-prod-a` and `apps-prod-b`:
 
 ```bash
 vault write auth/kubernetes/role/orders-shared \
@@ -384,23 +384,23 @@ vault write auth/kubernetes/role/orders-shared \
   token_policies="orders-shared"
 ```
 
-**Điểm dễ bỏ sót:** hai danh sách này được xét **độc lập**. Role phía trên cho phép tối đa **bốn cặp** kết hợp, không chỉ các cặp mà người vận hành hình dung:
+**Easy to miss:** these two lists are evaluated **independently**. The role above permits up to **four combinations**, not only the specific pairs an operator might have in mind:
 
 | Namespace | `orders-api` | `orders-worker` |
 | --- | --- | --- |
-| `apps-prod-a` | Được xét cho login | Được xét cho login |
-| `apps-prod-b` | Được xét cho login | Được xét cho login |
+| `apps-prod-a` | Considered for login | Considered for login |
+| `apps-prod-b` | Considered for login | Considered for login |
 
-Nếu ý định chỉ cho phép **`apps-prod-a/orders-api`** và **`apps-prod-b/orders-worker`**, cần tạo **hai role riêng** với từng cặp namespace–SA hoặc thiết kế cơ chế ràng buộc khác. Một role gồm danh sách A và danh sách B không tự biểu diễn quan hệ ghép cặp 1–1.
+If the intent is to allow only **`apps-prod-a/orders-api`** and **`apps-prod-b/orders-worker`**, create **two separate roles** for each namespace–SA pair or design another binding mechanism. A single role with list A and list B does not automatically express a 1-to-1 pairing.
 
-### Wildcard `*` và rủi ro mở rộng phạm vi
+### Wildcard `*` and Scope Expansion Risks
 
-`bound_service_account_names="*"` có nghĩa **mọi tên SA** trong các namespace đủ điều kiện; `bound_service_account_namespaces="*"` mở rộng sang **mọi namespace** đối với các SA name đủ điều kiện. Tránh cấu hình wildcard trong môi trường production trừ khi có lý do đặc biệt và policy đi kèm được thiết kế rất hạn chế; không nên cố mở cả hai chiều thành mọi workload. API và plugin có kiểm tra giá trị ràng buộc khi tạo role, nhưng kể cả cấu hình wildcard được chấp nhận ở một chiều thì tác động quyền vẫn phải được đánh giá.
+`bound_service_account_names="*"` means **every SA name** within eligible namespaces; `bound_service_account_namespaces="*"` opens **every namespace** for eligible SA names. Avoid wildcards in production unless there is a specific reason and the attached policy is tightly scoped; never open both dimensions to every workload. The API and plugin validate binding values on role creation, yet even if a single-sided wildcard is accepted, its permission impact must still be evaluated.
 
-Ví dụ:
+Example:
 
 ```bash
-# DỄ MỞ RỘNG QUYỀN: mọi SA tên "orders-api" ở mọi namespace
+# OVER-BROAD PERMISSIONS: any SA named "orders-api" in any namespace
 vault write auth/kubernetes/role/orders-all-namespaces \
   bound_service_account_names="orders-api" \
   bound_service_account_namespaces="*" \
@@ -408,11 +408,11 @@ vault write auth/kubernetes/role/orders-all-namespaces \
   token_policies="orders-read"
 ```
 
-Nếu `apps-staging/orders-api` sở hữu JWT hợp lệ `aud=vault`, nó có thể xin token của role này. Cùng tên ServiceAccount ở hai namespace không có nghĩa hai workload được tin cậy như nhau.
+If `apps-staging/orders-api` holds a valid JWT with `aud=vault`, it can obtain a token for this role. Having the same ServiceAccount name in two namespaces does not mean the two workloads are equally trusted.
 
-## 7. Namespace label selector: linh hoạt nhưng phải hiểu phép OR
+## 7. Namespace Label Selector: Flexible, but Understand the OR Rule
 
-Ở các phiên bản Vault hỗ trợ (tính năng `bound_service_account_namespace_selector` được đưa vào Vault 1.16+), role có thể chọn namespace theo **nhãn của chính namespace** thay vì liệt kê tên. Ví dụ, chỉ cho phép namespace có cả hai nhãn `environment=staging` và `team=orders`:
+In supported Vault versions (`bound_service_account_namespace_selector` was introduced in Vault 1.16+), a role can select namespaces by **labels on the namespace itself** instead of listing names. For example, allowing only namespaces carrying both labels `environment=staging` and `team=orders`:
 
 ```bash
 kubectl label namespace apps-staging \
@@ -426,13 +426,13 @@ vault write auth/kubernetes/role/orders-staging \
   token_policies="orders-staging-read"
 ```
 
-Role trên chỉ xét các Pod có **ServiceAccount tên `orders-api`** trong namespace mang nhãn phù hợp. Đây là **namespace label selector**, không phải selector label của Pod, Deployment hoặc ServiceAccount. Trong API Kubernetes auth của Vault, dạng `matchExpressions` hiện **chưa được hỗ trợ** cho selector này; ví dụ sử dụng `matchLabels` là dạng phù hợp.
+The role above only considers Pods with **ServiceAccount name `orders-api`** in namespaces carrying matching labels. This is a **namespace label selector**, not a Pod, Deployment, or ServiceAccount label selector. In Vault's Kubernetes auth API, `matchExpressions` is currently **not supported** for this selector; using `matchLabels` as shown in the example is the supported form.
 
-Để selector hoạt động, **Vault cần quyền đọc các namespace** từ Kubernetes API nhằm kiểm tra nhãn. Quyền này thuộc danh tính Vault dùng để tra cứu Kubernetes, không nhất thiết là SA của ứng dụng. Operator phải kiểm tra khả năng đọc namespace, cấu hình reviewer và RBAC phù hợp với phiên bản plugin/Vault đang dùng.
+For the selector to work, **Vault needs permission to read namespaces** from the Kubernetes API in order to inspect labels. This permission belongs to the identity Vault uses to query Kubernetes, not necessarily the application's SA. Operators must verify namespace read capability, reviewer configuration, and RBAC matching the plugin/Vault version in use.
 
-### Cảnh báo OR khi vừa dùng selector vừa dùng danh sách tĩnh
+### OR Warning When Combining Selector and Static List
 
-Nếu đặt:
+If you set:
 
 ```text
 bound_service_account_namespaces = ["apps-prod"]
@@ -440,110 +440,110 @@ bound_service_account_namespace_selector =
   {"matchLabels":{"environment":"staging","team":"orders"}}
 ```
 
-Vault chấp nhận namespace nếu:
+Vault accepts a namespace if:
 
 ```text
 namespace == "apps-prod"
 OR
-namespace có đồng thời label environment=staging và team=orders
+namespace has both labels environment=staging and team=orders
 ```
 
-Do đó role sẽ có thể cho phép **cả namespace production được liệt kê lẫn các namespace staging khớp nhãn**. Không dùng hai trường này với suy nghĩ “namespace phải vừa có tên trong danh sách, vừa mang nhãn” (AND). Nếu cần quyền chặt và dễ audit, **liệt kê namespace cố định** hoặc tách role thường đơn giản hơn selector.
+Therefore, the role can allow **both the listed production namespace and any staging namespaces matching the labels**. Do not set both fields thinking "the namespace must both appear in the list AND carry the labels" (AND). When strict, easily auditable permissions are required, **listing fixed namespaces** or splitting roles is usually simpler than using a selector.
 
-Tính an toàn của selector còn phụ thuộc vào **ai có quyền tạo namespace hoặc sửa nhãn namespace**. Một tài khoản có thể gắn nhãn `team=orders` lên namespace không đáng tin có thể đưa workload của namespace đó vào phạm vi role. Cần hạn chế RBAC sửa namespace label, kiểm soát admission policy và xem label như một phần của chính sách phân quyền.
+Selector safety also depends on **who has permission to create namespaces or edit namespace labels**. An account able to add the label `team=orders` onto an untrusted namespace could bring that namespace's workloads into the role's scope. Restrict RBAC for modifying namespace labels, enforce admission policies, and treat labels as part of your authorization policy.
 
-## 8. Identity alias, tên SA và UID khi đối tượng bị tạo lại
+## 8. Identity Aliases, SA Names, and UIDs When Objects Are Recreated
 
-Một Kubernetes ServiceAccount có cả **tên** (ví dụ `orders-api`) lẫn **UID** do Kubernetes sinh. Nếu xóa ServiceAccount rồi tạo lại cùng tên ở cùng namespace, UID mới khác UID cũ. Điều này ảnh hưởng đến Vault **identity alias**:
+A Kubernetes ServiceAccount has both a **name** (e.g., `orders-api`) and a Kubernetes-generated **UID**. If a ServiceAccount is deleted and recreated with the same name in the same namespace, the new UID differs from the old UID. This affects Vault **identity aliases**:
 
-- Mặc định, `alias_name_source="serviceaccount_uid"`. Vault dùng UID SA làm alias, là lựa chọn được khuyến nghị vì tránh nhầm danh tính sau khi SA bị xóa và tạo lại.
-- Có thể chọn `alias_name_source="serviceaccount_name"` để alias dựa vào tên và namespace (ví dụ `apps-prod/orders-api`). Cách này làm tên alias ổn định hơn nhưng có **rủi ro chiếm lại danh tính** nếu ai đó xóa/tạo lại được SA cùng tên; chỉ dùng khi tổ chức kiểm soát chặt vòng đời SA và đã chấp nhận rủi ro.
+- By default, `alias_name_source="serviceaccount_uid"`. Vault uses the SA UID as the alias, which is recommended because it prevents identity confusion after an SA is deleted and recreated.
+- You can choose `alias_name_source="serviceaccount_name"` to base the alias on name and namespace (e.g., `apps-prod/orders-api`). This makes the alias name more stable, but carries a **risk of identity takeover** if someone can delete/recreate an SA with the same name; use it only when your organization strictly controls the SA lifecycle and accepts the risk.
 
-Alias là một phần của **Vault Identity**; nó không thay thế `bound_service_account_names`, `bound_service_account_namespaces` hoặc JWT TokenReview. Việc role cho phép một SA name không chứng minh UID SA giống đối tượng trong lần triển khai trước. Với hệ thống nhạy cảm, cần phân quyền Kubernetes cho các hành động tạo, sửa, xóa ServiceAccount và quản lý identity alias trong Vault.
+An alias is part of **Vault Identity**; it does not replace `bound_service_account_names`, `bound_service_account_namespaces`, or JWT TokenReview. The fact that a role permits an SA name does not prove the SA UID matches the object from a previous deployment. For sensitive systems, control Kubernetes permissions for creating, editing, and deleting ServiceAccounts, and manage identity aliases in Vault.
 
-## 9. Vòng đời token và tác động của việc sửa role
+## 9. Token Lifecycle and Impact of Modifying a Role
 
-Ba lớp thời hạn cần được nhìn nhận riêng:
+Three expiration layers must be viewed separately:
 
-| Lớp | Người cấp / quản lý | Hệ quả với role/namespace |
+| Layer | Issuer / manager | Consequence for role/namespace |
 | --- | --- | --- |
-| **Kubernetes SA JWT** | API server cấp theo TokenRequest, kubelet làm mới projected token. | JWT chứng minh SA/namespace ở **thời điểm xác thực**; hết hạn hoặc bị thu hồi thì login mới không được chấp nhận. |
-| **Vault token** | Vault cấp sau login, Spring Vault session manager có thể renew/re-login. | Mang policy/TTL riêng; sửa role chặt hơn ảnh hưởng login tiếp theo nhưng **không tự động thu hồi toàn bộ token đã cấp trước đó**. |
-| **Secret lease** | KV/dynamic secrets/PKI/Transit tùy engine; lease manager nếu ứng dụng sử dụng. | Có vòng đời riêng; role Kubernetes auth không thay thế logic revoke/renew lease. |
+| **Kubernetes SA JWT** | Issued by API server per TokenRequest; kubelet refreshes projected token. | The JWT proves SA/namespace at **authentication time**; once expired or revoked, new logins are rejected. |
+| **Vault token** | Issued by Vault after login; Spring Vault session manager can renew/re-login. | Carries its own policy/TTL; tightening a role affects future logins but **does not automatically revoke all previously issued tokens**. |
+| **Secret lease** | KV/dynamic secrets/PKI/Transit depending on engine; lease manager if used by the app. | Has its own lifecycle; Kubernetes auth roles do not replace lease revoke/renew logic. |
 
-Nếu vừa phát hiện role cho phép nhầm `apps-staging` vào quyền production, chỉnh `bound_service_account_namespaces` về `apps-prod` là cần thiết, nhưng **chưa đủ** để thu hồi quyền từ các Vault token đã được cấp trước khi sửa. Trong sự cố thực tế phải đánh giá token còn sống và có thể cần revoke token/lease liên quan theo quy trình vận hành Vault. Đừng xóa ngẫu nhiên toàn bộ auth mount vì thao tác đó có phạm vi ảnh hưởng lớn.
+If you discover a role mistakenly allowed `apps-staging` into production permissions, tightening `bound_service_account_namespaces` back to `apps-prod` is necessary, yet **not sufficient** to revoke access from Vault tokens already issued before the edit. In a real incident, assess active tokens and revoke related tokens/leases per Vault operational procedures. Do not delete the entire auth mount indiscriminately, as that has a broad blast radius.
 
-Ứng dụng Spring Vault cũng có thể giữ Vault token đang hoạt động sau khi SA JWT đổi. `KubernetesAuthentication` chỉ cung cấp JWT khi cần đăng nhập Vault; không nên ép mỗi lần gọi `VaultTemplate` đều login mới. Nếu JWT bị thu hồi, các lần login mới phải fail, trong khi Vault token cũ có thể còn hiệu lực theo chính sách riêng.
+A Spring Vault application can also keep an active Vault token after the SA JWT changes. `KubernetesAuthentication` only supplies the JWT when Vault login is required; do not force a new login on every `VaultTemplate` call. If a JWT is revoked, new logins will fail, while an old Vault token may remain valid according to its own policy.
 
-## 10. Lỗi thường gặp và cách định vị đúng lớp
+## 10. Common Errors and Locating the Exact Layer
 
-| Biểu hiện | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| `auth/kubernetes/login` trả 403 với Pod staging | Role chỉ bound namespace production. | Xem `bound_service_account_namespaces` và namespace thực tế của Pod. |
-| Pod production không login được dù tên SA đúng | `serviceAccountName` Pod khác dự kiến; namespace sai; JWT audience không khớp. | Xem Pod spec, Vault role và cấu hình projected token. |
-| Login đồng loạt lỗi sau khi role được sửa | Thay danh sách bound names/namespaces, thay audience hoặc xóa role. | Đối chiếu thay đổi cấu hình role và audit/login errors. |
-| Login đồng loạt lỗi nhưng role không thay đổi | Vault reviewer JWT hết hạn, thiếu RBAC TokenReview, lỗi TLS/network tới Kubernetes API. | Kiểm tra `auth/kubernetes/config`, danh tính reviewer và kết nối Vault → API server. |
-| Login thành công nhưng đọc KV nhận 403 | Policy thiếu `read` trên `kv/data/prod/orders/config` hoặc đường dẫn sai. | Xem `vault policy read` và đường dẫn API thực; khác lỗi login. |
-| Selector namespace bị lỗi hoặc không khớp | Vault không đọc được namespace, selector sai cú pháp, gắn nhãn lên Pod thay vì namespace. | Xem RBAC quyền đọc namespace, `kubectl get namespace --show-labels`, cú pháp `matchLabels`. |
-| Sau khi tạo lại SA cùng tên, Identity khác trước | UID SA đổi, Vault alias mặc định dùng UID. | So SA UID và cấu hình `alias_name_source`; không tự ý gộp identity. |
-| Java nhận lỗi thiếu JWT file | Pod tắt automount nhưng quên projected volume, mountPath sai. | Kiểm tra `volumeMounts` và đường dẫn file trong container mà không in nội dung JWT. |
+| `auth/kubernetes/login` returns 403 for a staging Pod | Role only binds the production namespace. | Check `bound_service_account_namespaces` and the Pod's actual namespace. |
+| Production Pod cannot log in despite right SA name | Pod `serviceAccountName` differs from expected; wrong namespace; JWT audience mismatch. | Check Pod spec, Vault role, and projected token configuration. |
+| Logins fail across Pods right after editing the role | Bound names/namespaces list changed, audience changed, or role deleted. | Compare role config changes and audit/login errors. |
+| Logins fail across Pods even though role did not change | Vault reviewer JWT expired, missing TokenReview RBAC, TLS/network error to Kubernetes API. | Check `auth/kubernetes/config`, reviewer identity, and Vault → API server connectivity. |
+| Login succeeds but KV read gets 403 | Policy lacks `read` on `kv/data/prod/orders/config` or wrong path. | Check `vault policy read` and actual API path; distinct from login failure. |
+| Namespace selector errors or does not match | Vault cannot read namespaces, selector syntax invalid, labels put on Pod instead of namespace. | Check RBAC namespace read permission, `kubectl get namespace --show-labels`, and `matchLabels` syntax. |
+| After recreating SA with same name, Identity differs | SA UID changed; Vault alias uses UID by default. | Compare SA UID and `alias_name_source` setting; do not merge identities blindly. |
+| Java reports missing JWT file | Pod disabled automount but forgot projected volume, or wrong mountPath. | Inspect `volumeMounts` and file path inside container without printing JWT contents. |
 
-Một vài lệnh quan sát không cần in credential:
+A few observation commands that do not print credentials:
 
 ```bash
-# Danh tính SA và namespace thực tế của Pod
+# Actual SA identity and namespace of the Pod
 kubectl -n apps-prod get pod -l app=orders-api \
   -o custom-columns=NAME:.metadata.name,NAMESPACE:.metadata.namespace,SA:.spec.serviceAccountName
 
-# Kiểm tra ServiceAccount cùng UID hiện tại
+# Inspect ServiceAccount and its current UID
 kubectl -n apps-prod get serviceaccount orders-api \
   -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
 
-# Kiểm tra các namespace và nhãn
+# Inspect namespaces and labels
 kubectl get namespace --show-labels
 
-# Đọc lại ràng buộc role và policy Vault (cần quyền quản trị tương ứng)
+# Read back the Vault role bindings and policy (requires corresponding admin privileges)
 vault read auth/kubernetes/role/orders-prod-read
 vault policy read orders-prod-read
 ```
 
-Đừng giải mã JWT bằng website ngẫu nhiên, ghi JWT vào log hoặc dán token thật vào ticket. Có thể xem trạng thái file token **tồn tại và đọc được** bằng lệnh `test -r` trong Pod hoặc thông qua health diagnostic riêng. Khi dùng Vault audit device, cần giới hạn quyền truy cập log audit và cấu hình bảo vệ các trường nhạy cảm.
+Never decode JWTs on random websites, write JWTs into logs, or paste real tokens into tickets. You can check whether the token file **exists and is readable** using `test -r` inside the Pod or via a dedicated health diagnostic. When enabling a Vault audit device, restrict access to audit logs and configure masking/protection for sensitive fields.
 
-## 11. Kiểm thử phân quyền theo ma trận
+## 11. Matrix-Based Authorization Testing
 
-Trong sandbox có Vault Kubernetes auth hoạt động, hãy tạo các workload thử nghiệm bằng **ServiceAccount và namespace tương ứng**. Mọi trường hợp đều dùng JWT còn hiệu lực do Kubernetes cấp, tránh tạo JWT giả rồi xem lỗi chữ ký là bằng chứng role ràng buộc đúng.
+In a sandbox with working Vault Kubernetes auth, create test workloads using the **corresponding ServiceAccounts and namespaces**. Every case should use a valid Kubernetes-issued JWT; avoid forging fake JWTs and mistaking signature errors for proof that role bindings work.
 
-1. **Đúng cả SA và namespace:** `apps-prod/orders-api` với audience `vault` login `orders-prod-read` thành công, đọc được `kv/prod/orders/config`.
-2. **Đúng SA, sai namespace:** `apps-staging/orders-api` cùng audience bị từ chối **ngay ở login**.
-3. **Sai SA, đúng namespace:** `apps-prod/report-api` bị từ chối ở login.
-4. **Đúng SA, đúng namespace, sai audience:** token `aud=other-service` bị từ chối do role yêu cầu `vault`.
-5. **Tên SA giống nhưng UID khác sau khi tái tạo:** kiểm tra role vẫn bound theo tên/namespace và Vault Identity alias mặc định phản ánh UID mới; đồng thời đánh giá điều kiện cấp phép từ Kubernetes.
-6. **Sai policy:** SA hợp lệ login thành công nhưng thử đọc `kv/prod/payments/config` hoặc ghi `kv/prod/orders/config` phải bị từ chối.
-7. **Role danh sách nhiều namespace:** chứng minh tính **tổ hợp chéo** bằng cách login bằng từng tên SA tại từng namespace được liệt kê; nếu tổ hợp nào không mong muốn, tách role.
-8. **Namespace selector:** gắn/gỡ label trên namespace sandbox, xác minh phạm vi thay đổi; nếu thêm cả danh sách tĩnh, chứng minh điều kiện **OR**.
-9. **Sửa role khi có Vault token sống:** quan sát login mới bị từ chối với namespace vừa gỡ; xác minh riêng cách token Vault đã phát hành được xử lý theo quy trình revoke/TTL.
+1. **Both SA and namespace match:** `apps-prod/orders-api` with audience `vault` logs into `orders-prod-read` successfully and reads `kv/prod/orders/config`.
+2. **Matching SA, wrong namespace:** `apps-staging/orders-api` with the same audience is rejected **right at login**.
+3. **Wrong SA, matching namespace:** `apps-prod/report-api` is rejected at login.
+4. **Matching SA and namespace, wrong audience:** token with `aud=other-service` is rejected because the role requires `vault`.
+5. **Same SA name, different UID after recreation:** verify the role still binds by name/namespace and the default Vault Identity alias reflects the new UID; also evaluate Kubernetes issuance conditions.
+6. **Wrong policy:** a valid SA logs in successfully, then attempts to read `kv/prod/payments/config` or write `kv/prod/orders/config`, and must be denied.
+7. **Multi-namespace list role:** demonstrate the **cross-product** behavior by logging in with each SA name in each listed namespace; if any combination is unintended, split the role.
+8. **Namespace selector:** add/remove labels on a sandbox namespace and verify scope changes; if a static list is also configured, demonstrate the **OR** behavior.
+9. **Editing a role while Vault tokens are alive:** observe that new logins fail for the removed namespace; verify separately how already-issued Vault tokens are handled under revoke/TTL procedures.
 
-Tiêu chí đạt là: mỗi trường hợp thất bại **đúng lớp kiểm soát** (TokenReview/role hoặc policy), không có credential trong log, và workload bình thường tiếp tục hoạt động khi SA JWT/projected token xoay vòng và session manager cần đăng nhập lại.
+Acceptance criteria: every failure happens at the **exact control layer** (TokenReview/role or policy), no credentials appear in logs, and normal workloads continue operating when SA JWTs/projected tokens rotate and the session manager re-authenticates.
 
-## 12. Checklist vận hành và tài liệu tham khảo
+## 12. Operational Checklist and References
 
-Trước khi đưa role vào production:
+Before taking a role to production:
 
-- Dùng **ServiceAccount chuyên dụng cho từng workload**, đặt namespace cụ thể; tránh dùng `default` SA khi không cần.
-- Mỗi role chỉ cho phép SA và namespace thực sự cần; ưu tiên các role tách biệt giữa production và staging.
-- Ràng buộc `audience` rõ ràng, dùng projected JWT dành cho Vault và supplier đọc lại token khi login.
-- Cấp policy ít quyền nhất, kiểm soát `token_ttl`, `token_max_ttl` và quyết định có cần Vault `default` policy hay không.
-- Với namespace selector, kiểm soát quyền sửa label/namespace, cấu hình quyền đọc namespace của Vault và nhớ quy tắc **OR**.
-- Giữ `alias_name_source=serviceaccount_uid` mặc định nếu không có yêu cầu và biện pháp giảm thiểu rủi ro khi dùng tên.
-- Theo dõi login fail/success, TokenReview, phiên Vault và lỗi API KV; cấm log JWT, Vault token và giá trị secret.
-- Khi sửa role hoặc khi SA bị xóa/tạo lại, kiểm tra cả **token Vault đã phát hành** và lease cần revoke.
+- Use a **dedicated ServiceAccount per workload** in a specific namespace; avoid the `default` SA when unnecessary.
+- Allow only the SAs and namespaces each role genuinely needs; prefer separate roles between production and staging.
+- Bind `audience` explicitly, use a projected JWT dedicated to Vault, and use a supplier that re-reads the token at login.
+- Grant least-privilege policies, control `token_ttl` and `token_max_ttl`, and decide intentionally whether Vault's `default` policy is needed.
+- With namespace selectors, restrict permissions to edit labels/namespaces, grant Vault namespace read access, and remember the **OR** rule.
+- Keep the default `alias_name_source=serviceaccount_uid` unless you have a requirement and mitigations for name-based aliases.
+- Monitor login failures/successes, TokenReview, Vault sessions, and KV API errors; forbid logging JWTs, Vault tokens, and secret values.
+- When editing a role or when an SA is deleted/recreated, check both **already-issued Vault tokens** and leases that may need revocation.
 
-**Nguồn chính thức để đối chiếu cấu hình theo phiên bản đang dùng:**
+**Official sources to cross-check configuration for your version:**
 
-- [HashiCorp Vault — Kubernetes auth method](https://developer.hashicorp.com/vault/docs/auth/kubernetes): `TokenReview`, reviewer JWT, cấu hình role.
-- [HashiCorp Vault — Kubernetes auth API](https://developer.hashicorp.com/vault/api-docs/auth/kubernetes): `bound_service_account_names`, `bound_service_account_namespaces`, namespace selector, audience, identity alias và các thuộc tính Vault token.
-- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `KubernetesAuthentication`, `KubernetesAuthenticationOptions` và kết nối Vault.
+- [HashiCorp Vault — Kubernetes auth method](https://developer.hashicorp.com/vault/docs/auth/kubernetes): `TokenReview`, reviewer JWT, role configuration.
+- [HashiCorp Vault — Kubernetes auth API](https://developer.hashicorp.com/vault/api-docs/auth/kubernetes): `bound_service_account_names`, `bound_service_account_namespaces`, namespace selector, audience, identity alias, and Vault token attributes.
+- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `KubernetesAuthentication`, `KubernetesAuthenticationOptions`, and Vault connectivity.
 - [Spring Vault — KubernetesAuthenticationOptions API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/KubernetesAuthenticationOptions.html): role, auth mount path, JWT supplier.
-- [Spring Cloud Vault — Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): cấu hình role và token file qua `spring.cloud.vault.kubernetes`.
-- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) và [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/): namespace, ServiceAccount, projected JWT và audience.
-- [Kubernetes — RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): kiểm soát quyền tạo/sửa ServiceAccount, namespace và quyền gọi Kubernetes API.
+- [Spring Cloud Vault — Authentication](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): configuring role and token file via `spring.cloud.vault.kubernetes`.
+- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) and [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/): namespaces, ServiceAccounts, projected JWTs, and audience.
+- [Kubernetes — RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): controlling permissions to create/edit ServiceAccounts, namespaces, and Kubernetes API calls.

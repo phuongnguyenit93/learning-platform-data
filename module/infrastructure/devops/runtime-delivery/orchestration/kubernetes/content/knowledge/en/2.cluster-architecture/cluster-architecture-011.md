@@ -1,67 +1,67 @@
-# Khác biệt node Linux, Windows và kiến trúc CPU khi lựa chọn workload
+# Linux vs. Windows Nodes and CPU Architecture Differences When Placing Workloads
 
-Trong một cụm Kubernetes, các worker node có thể khác nhau về **hệ điều hành (OS)**, **kiến trúc CPU**, tài nguyên và các thành phần hỗ trợ. Một workload chạy tốt trên Linux x86-64 chưa chắc chạy được trên Linux ARM64, càng không thể mặc nhiên dùng cùng container image để chạy trên Windows. Tuy nhiên, Kubernetes vẫn cung cấp một API nhất quán để khai báo, lập lịch và quan sát những workload này.
+In a Kubernetes cluster, worker nodes can differ in **operating system (OS)**, **CPU architecture**, resources, and supporting components. A workload running smoothly on Linux x86-64 will not necessarily run on Linux ARM64, and certainly cannot implicitly reuse the exact same container image to run on Windows. Yet Kubernetes still provides a consistent API to declare, schedule, and observe these workloads.
 
-Bài học thuộc chương **Kiến trúc cụm** trong lộ trình điều phối Kubernetes: từ Pod, Deployment, Service tới networking, lưu trữ, scheduling, RBAC và autoscaling. Trọng tâm là lựa chọn node phù hợp với workload, hiểu ranh giới giữa **trạng thái mong muốn** và **trạng thái thực tế**, và triển khai/khắc phục sự cố an toàn.
+This lesson belongs to the **Cluster Architecture** chapter of the Kubernetes orchestration path: from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling. Its focus is selecting appropriate nodes for workloads, understanding the boundary between **desired state** and **actual state**, and deploying/troubleshooting safely.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt vai trò, khả năng tương thích và giới hạn của **Linux node** và **Windows node**.
-- Giải thích **amd64**, **arm64** và việc lựa chọn đúng biến thể container image.
-- Sử dụng nhãn **kubernetes.io/os**, **kubernetes.io/arch** với **nodeSelector**, **nodeAffinity**, taints và tolerations.
-- Biết khi nào dùng một Deployment đa kiến trúc và khi nào phải tách workload thành các node pool/Deployment riêng.
-- Kiểm tra manifest, quan sát Pod được gán node, phân tích lỗi image, scheduling, Windows host và native dependency.
+- Distinguish the roles, compatibility, and limits of **Linux nodes** and **Windows nodes**.
+- Explain **amd64**, **arm64**, and selecting the matching container image variant.
+- Use **kubernetes.io/os** and **kubernetes.io/arch** labels with **nodeSelector**, **nodeAffinity**, taints, and tolerations.
+- Know when to use a single multi-architecture Deployment and when to split workloads into separate node pools or Deployments.
+- Inspect manifests, observe Pod node placement, and analyze image, scheduling, Windows host, and native dependency errors.
 
-## 2. Hai chiều tương thích độc lập: OS và CPU architecture
+## 2. Two independent compatibility dimensions: OS and CPU architecture
 
-Một container image có **platform** được biểu diễn bằng hệ điều hành và kiến trúc CPU:
+A container image has a **platform** defined by operating system and CPU architecture:
 
 ~~~text
 platform = OS / architecture
 
-Ví dụ: linux/amd64
-       linux/arm64
-       windows/amd64
+Examples: linux/amd64
+          linux/arm64
+          windows/amd64
 ~~~
 
-**OS** quyết định kernel và các API hệ thống mà tiến trình sử dụng. **Architecture** quyết định bộ lệnh máy mà chương trình nhị phân thực thi. Dù **amd64** và **arm64** đều là kiến trúc 64 bit, chúng không có cùng tập lệnh.
+**OS** determines the kernel and system APIs a process uses. **Architecture** determines the machine instruction set the compiled binary executes. Even though both **amd64** and **arm64** are 64-bit architectures, they do not share the same instruction set.
 
-| Platform node | Ví dụ workload phù hợp | Điều cần xác nhận |
+| Node platform | Suitable workload example | What to verify |
 | --- | --- | --- |
-| **linux/amd64** | Linux container cho máy chủ x86-64 | Image, runtime, thư viện và driver Linux x86-64 |
-| **linux/arm64** | Linux container cho AArch64 | Image có biến thể ARM64; native library, JIT và SIMD phù hợp |
-| **windows/amd64** | Windows container trên Windows worker được hỗ trợ | Windows base image, phiên bản host và runtime tương thích |
-| **windows/arm64** | Không nên giả định được hỗ trợ rộng rãi | Chỉ dùng khi đã xác minh Kubernetes distribution, Windows host, runtime và image cụ thể |
+| **linux/amd64** | Linux containers for x86-64 servers | Linux x86-64 images, runtime, libraries, and drivers |
+| **linux/arm64** | Linux containers for AArch64 | Image publishes an ARM64 variant; compatible native libraries, JIT, and SIMD |
+| **windows/amd64** | Windows containers on supported Windows workers | Windows base image, matching host OS version, and compatible runtime |
+| **windows/arm64** | Do not assume broad support | Use only after verifying the exact Kubernetes distribution, Windows host, runtime, and image |
 
-Một Linux container không chạy trực tiếp trên Windows worker, và một Windows container không chạy trực tiếp trên Linux worker trong mô hình node Kubernetes thông thường. Tương tự, một binary được biên dịch cho ARM64 không thể chạy trực tiếp trên AMD64 chỉ nhờ sửa label hoặc manifest Kubernetes.
+A Linux container cannot run directly on a Windows worker, and a Windows container cannot run directly on a Linux worker in the standard Kubernetes node model. Likewise, a binary compiled for ARM64 cannot run natively on AMD64 simply by changing a label or Kubernetes manifest.
 
-### CPU architecture khác với CPU capacity
+### CPU architecture vs. CPU capacity
 
-Nhãn **kubernetes.io/arch: arm64** nói về tập lệnh. Trong khi đó, các trường **resources.requests.cpu: 500m**, **resources.limits.cpu** và **node.status.allocatable.cpu** nói về lượng tài nguyên xử lý. Node có đúng architecture nhưng không đủ CPU vẫn không thể đáp ứng một Pod; ngược lại, node rất nhiều CPU nhưng sai architecture cũng không giúp binary hoạt động.
+The label **kubernetes.io/arch: arm64** specifies the instruction set. Meanwhile, **resources.requests.cpu: 500m**, **resources.limits.cpu**, and **node.status.allocatable.cpu** describe compute capacity. A node with the right architecture but insufficient CPU still cannot host the Pod; conversely, a node with abundant CPU but the wrong architecture will not let the binary execute.
 
-## 3. Linux node và Windows node khác nhau ở đâu?
+## 3. How do Linux nodes and Windows nodes differ?
 
-Kube-apiserver tiếp nhận các khai báo Kubernetes API; scheduler lựa chọn node; kubelet trên node làm việc với container runtime để thực thi Pod. Các thành phần này dùng chung mô hình trạng thái mong muốn, nhưng việc thực thi container phụ thuộc hệ điều hành.
+kube-apiserver accepts Kubernetes API declarations; the scheduler chooses nodes; kubelet on each node works with the container runtime to execute Pods. These components share the desired-state model, yet container execution depends on the OS.
 
-| Khía cạnh | Linux worker | Windows worker |
+| Aspect | Linux worker | Windows worker |
 | --- | --- | --- |
 | Kernel | Linux kernel | Windows kernel |
-| Cơ chế container thường gặp | Linux namespaces, cgroups, cơ chế bảo mật kernel | Windows container isolation qua các thành phần container của Windows |
-| Container image | Image platform **linux/...** | Image platform **windows/...** |
-| Lệnh, đường dẫn | ELF binary, shell Linux, **/** | Executable/DLL Windows, **C:\**, cmd/PowerShell tùy image |
-| User và quyền tiến trình | UID/GID, Linux capabilities, seccomp, AppArmor/SELinux tùy cấu hình | Windows account, Windows security options, có thể dùng gMSA |
-| Host networking | CNI và dataplane hỗ trợ Linux | CNI và tính năng dataplane phải hỗ trợ Windows |
-| Volume | Driver CSI, filesystem, mount kiểu Linux | Driver CSI và các kiểu mount phải hỗ trợ Windows |
-| Agent/DaemonSet | Có thể dùng agent phụ thuộc **/proc**, cgroups, eBPF, iptables | Cần phiên bản agent được phát triển cho Windows, tránh phụ thuộc Linux-only |
-| Khả năng Kubernetes | Nhiều tính năng phát triển và hỗ trợ trước trên Linux | Một số field/tính năng có giới hạn theo phiên bản và runtime |
+| Typical isolation primitives | Linux namespaces, cgroups, kernel security modules | Windows container isolation via Windows container components |
+| Container images | **linux/...** platform images | **windows/...** platform images |
+| Commands, paths | ELF binaries, Linux shells, **/** | Windows executables/DLLs, **C:\**, cmd/PowerShell depending on image |
+| Users and process privileges | UID/GID, Linux capabilities, seccomp, AppArmor/SELinux per config | Windows accounts, Windows security options, optionally gMSA |
+| Host networking | Linux-capable CNI and dataplane | CNI and dataplane features must support Windows |
+| Storage | Linux CSI drivers, filesystems, and mounts | CSI drivers and mount types must support Windows |
+| System agents/DaemonSets | Can use agents relying on **/proc**, cgroups, eBPF, iptables | Need Windows-built agent variants; avoid Linux-only assumptions |
+| Kubernetes features | Most features ship and mature first on Linux | Certain fields/features have version and runtime limitations |
 
-Trong cụm có Windows worker, **control plane thường chạy trên Linux**; Windows dùng làm node thực thi Windows Pod khi bản phân phối Kubernetes hỗ trợ. Windows kubelet vẫn trao đổi trạng thái Pod/Node với Kubernetes API như kubelet Linux.
+In clusters with Windows workers, **the control plane typically runs on Linux**; Windows serves as worker nodes executing Windows Pods where supported by the Kubernetes distribution. Windows kubelet still exchanges Pod/Node status with the Kubernetes API just like Linux kubelet.
 
 ~~~mermaid
 flowchart LR
-    API["Kubernetes API và control plane"] --> S["kube-scheduler"]
+    API["Kubernetes API and control plane"] --> S["kube-scheduler"]
     S --> L1["Linux pool: amd64"]
     S --> L2["Linux pool: arm64"]
     S --> W["Windows pool: amd64"]
@@ -70,53 +70,53 @@ flowchart LR
     W --> P3["Windows amd64 Pod"]
 ~~~
 
-Sơ đồ chỉ ra khả năng đặt Pod theo platform. Scheduler thực tế còn xét requests, taints, affinity và các điều kiện khác, chứ không chỉ hai nhãn OS/architecture.
+The diagram highlights platform-based placement. In reality, the scheduler also evaluates requests, taints, affinity, and other constraints—not solely OS/architecture labels.
 
-### 3.1. Một số yêu cầu riêng của Windows node
+### 3.1. Specific requirements of Windows nodes
 
-- **Tương thích Windows base image và host:** Windows container thường chạy theo process isolation và yêu cầu tương thích giữa phiên bản Windows trên host và phiên bản image. Tag như **ltsc2022** phải được kiểm tra với Windows Server host cụ thể.
-- **Security context:** các thiết lập Linux như UID/GID, capabilities và seccomp không có cùng semantics trên Windows. Windows dùng cơ chế danh tính và các tùy chọn **windowsOptions** tương ứng.
-- **Agent hệ thống:** DaemonSet dùng binary Linux hoặc phụ thuộc kernel Linux không thể hoạt động trên Windows chỉ bằng thay **nodeSelector**. Cần image/agent Windows đúng loại.
-- **Networking, storage:** mức hỗ trợ NetworkPolicy, CNI, CSI và volume phụ thuộc plugin, bản phân phối và phiên bản đang dùng. Cần kiểm tra riêng, không mặc định mọi tính năng Linux hoạt động giống trên Windows.
-- **HostProcess container:** là loại container đặc thù cho tác vụ liên quan host Windows, có quyền nhạy cảm. Đây không phải bản sao trực tiếp của Linux privileged container.
+- **Windows base image and host compatibility:** Windows containers commonly run under process isolation and require version compatibility between the Windows host OS and container base image. Tags like **ltsc2022** must be checked against your specific Windows Server host build.
+- **Security context:** Linux settings like UID/GID, capabilities, and seccomp do not have identical semantics on Windows. Windows uses Windows identity models and corresponding **windowsOptions** fields.
+- **System agents:** DaemonSets relying on Linux binaries or Linux kernel features cannot work on Windows merely by altering **nodeSelector**. Dedicated Windows-native images/agents are needed.
+- **Networking and storage:** support for NetworkPolicy, CNI, CSI, and volume types depends on plugins, distribution, and version. Verify independently rather than assuming Linux parity on Windows.
+- **HostProcess containers:** specialized containers for Windows host-level tasks carrying elevated privileges. They are not a one-to-one equivalent of Linux privileged containers.
 
-Các giới hạn Windows thay đổi theo phiên bản Kubernetes và nhà cung cấp cluster. Khi thiết kế production, hãy xác minh ma trận hỗ trợ **Kubernetes version + Windows Server version + container runtime + CNI/CSI + image**.
+Windows limitations evolve across Kubernetes releases and cluster providers. For production designs, verify the exact compatibility matrix across **Kubernetes version + Windows Server version + container runtime + CNI/CSI + image**.
 
-## 4. amd64 và arm64 ảnh hưởng ứng dụng như thế nào?
+## 4. How do amd64 and arm64 affect applications?
 
-**amd64** là tên Kubernetes/OCI dùng cho x86-64, còn **arm64** chỉ AArch64. Một số công cụ hệ điều hành có thể báo **x86_64** hoặc **aarch64**; khi viết nodeSelector, cần dùng chính xác nhãn Kubernetes là **amd64** hoặc **arm64**.
+**amd64** is the Kubernetes/OCI name for x86-64, while **arm64** denotes AArch64. Some OS tools report **x86_64** or **aarch64**; when writing nodeSelector rules, use the exact Kubernetes labels **amd64** or **arm64**.
 
-| Loại ứng dụng | Khả năng chuyển kiến trúc | Rủi ro cần xác minh |
+| Application type | Cross-architecture portability | Risks to verify |
 | --- | --- | --- |
-| Go, Rust, C/C++ | Biên dịch cho target tương ứng | Native libraries, CGO, SIMD, build flags, toolchain |
-| Java | Bytecode có tính di động | JDK/JRE image, JNI, native agents, thư viện native |
-| Node.js, Python | Mã nguồn thường dùng lại | Native package, runtime và wheel/binary theo architecture |
-| .NET hiện đại | Có thể hỗ trợ đa nền tảng | Runtime image và dependency; Windows API nếu có |
-| .NET Framework truyền thống | Thường phụ thuộc Windows | Windows image và Windows worker |
-| ML, mã hóa, media processing | Tùy pipeline và môi trường | SIMD, accelerator/GPU, driver, hiệu năng thực tế |
+| Go, Rust, C/C++ | Compiled per target architecture | Native libraries, CGO, SIMD, build flags, toolchains |
+| Java | Bytecode is portable | JDK/JRE base image, JNI, native agents, native libraries |
+| Node.js, Python | Source code is often reusable | Native packages, runtimes, and architecture-specific wheels/binaries |
+| Modern .NET | Can support multi-platform targets | Runtime images and dependencies; Windows APIs if used |
+| Legacy .NET Framework | Typically tied to Windows | Windows images and Windows workers |
+| ML, cryptography, media processing | Pipeline and environment dependent | SIMD instructions, GPU/accelerators, drivers, real-world throughput |
 
-Không nên chọn ARM64 chỉ vì kỳ vọng giảm chi phí mà chưa benchmark và thử build image. Các ứng dụng sử dụng native dependency, driver, bộ lệnh SIMD hay binary tải sẵn cần kiểm thử theo từng target.
+Never pick ARM64 purely expecting cost savings without benchmarking and testing builds. Applications using native dependencies, drivers, custom SIMD instructions, or prebuilt binaries must be tested for each target.
 
-## 5. Container image phải khớp OS và CPU
+## 5. Container images must match OS and CPU
 
-OCI registry có thể phát hành một image tag với nhiều biến thể platform thông qua **image index/manifest list**:
+An OCI registry can publish a single image tag covering multiple platform variants via an **image index / manifest list**:
 
 ~~~text
 registry.example.com/team/api:1.4.0
-  ├── linux/amd64   -> manifest và layers cho x86-64
-  ├── linux/arm64   -> manifest và layers cho ARM64
-  └── windows/amd64 -> manifest/layers Windows nếu có build tương ứng
+  ├── linux/amd64   -> manifest and layers for x86-64
+  ├── linux/arm64   -> manifest and layers for ARM64
+  └── windows/amd64 -> Windows manifest/layers if built and included
 ~~~
 
-Khi kubelet yêu cầu runtime kéo image, container runtime chọn biến thể phù hợp với platform của node nếu registry có cung cấp. **Image tag đa kiến trúc không có nghĩa hỗ trợ cả Linux và Windows**: nhiều image chỉ công bố Linux amd64/arm64. Nếu thiếu biến thể phù hợp, quá trình pull hoặc tạo container có thể thất bại.
+When kubelet instructs the runtime to pull an image, the container runtime selects the variant matching the node's platform if published in the registry. **A multi-architecture image tag does not imply both Linux and Windows are supported**: many images only ship Linux amd64/arm64. If a matching variant is absent, pulling or creating the container can fail.
 
-Kiểm tra các platform được công bố bằng Docker Buildx khi có quyền truy cập registry:
+Inspect published platforms with Docker Buildx when you have registry access:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.4.0
 ~~~
 
-Ví dụ xây dựng image đa kiến trúc **Linux** với builder tương thích và đã đăng nhập registry:
+Example building a multi-architecture **Linux** image with a compatible builder logged into a registry:
 
 ~~~bash
 docker buildx build \
@@ -125,20 +125,20 @@ docker buildx build \
   --push .
 ~~~
 
-Lệnh minh họa dùng cú pháp xuống dòng của Bash. Dockerfile, base image và dependencies phải build được cho cả hai target; một số builder cần worker khác kiến trúc hoặc công cụ cross-compilation/emulation. Xây dựng Windows image thường đòi môi trường build Windows phù hợp; không thể mặc nhiên thêm **windows/amd64** vào lệnh trên rồi có image đúng.
+This example uses Bash line continuations. The Dockerfile, base image, and dependencies must build cleanly for both targets; builders may need native multi-arch workers or cross-compilation/emulation. Building Windows images generally requires a suitable Windows build environment; you cannot simply append **windows/amd64** to the command above and expect a valid Windows image.
 
-Trong production, nên dùng version bất biến hoặc **digest**. Nếu pin digest đa kiến trúc, cần biết đang pin **index digest** (giữ khả năng chọn các platform trong index) hay **manifest digest** riêng một architecture.
+In production, use immutable versions or **digests**. When pinning a multi-arch digest, distinguish whether you are pinning the **index digest** (retaining platform selection across the index) or a single-architecture **manifest digest**.
 
-## 6. Kubernetes đặt Pod lên đúng node bằng cách nào?
+## 6. How does Kubernetes place Pods onto the right node?
 
-Mỗi node thông thường có nhãn chuẩn:
+Every node normally carries standard labels:
 
 ~~~yaml
 kubernetes.io/os: linux
 kubernetes.io/arch: amd64
 ~~~
 
-Có thể xem nhãn và điều kiện của node bằng:
+Inspect node labels and conditions with:
 
 ~~~bash
 kubectl get nodes -L kubernetes.io/os,kubernetes.io/arch
@@ -147,7 +147,7 @@ kubectl describe node <ten-node>
 
 ### 6.1. nodeSelector
 
-Ví dụ Pod chỉ được xét trên **Linux amd64 node**:
+Example Pod constrained strictly to **Linux amd64 nodes**:
 
 ~~~yaml
 apiVersion: v1
@@ -170,13 +170,13 @@ spec:
           memory: 64Mi
 ~~~
 
-**nodeSelector** yêu cầu **AND** giữa hai nhãn: node phải là Linux và amd64. Nếu chỉ yêu cầu Linux, có thể bỏ nhãn architecture, nhưng cần bảo đảm image và mọi dependency hỗ trợ **tất cả architecture Linux** mà scheduler có thể chọn.
+**nodeSelector** enforces an **AND** across both labels: the node must be Linux and amd64. If you only require Linux, you can omit the architecture label, provided the image and all dependencies support **every Linux architecture** the scheduler might select.
 
-Nếu không có node phù hợp, lệnh tạo Pod vẫn có thể được kube-apiserver chấp nhận, còn Pod sẽ **Pending** vì scheduler không tìm được nơi chạy. API write thành công không đồng nghĩa container đã chạy.
+If no eligible node exists, kube-apiserver can still accept the Pod creation request, while the Pod stays **Pending** because the scheduler cannot place it. API write success does not mean the container ran.
 
-### 6.2. nodeAffinity cho nhiều architecture
+### 6.2. nodeAffinity for multiple architectures
 
-Với image Linux hỗ trợ cả amd64 và arm64, có thể dùng affinity:
+With a Linux image supporting both amd64 and arm64, you can use affinity:
 
 ~~~yaml
 affinity:
@@ -192,11 +192,11 @@ affinity:
               values: ["amd64", "arm64"]
 ~~~
 
-Đây là đoạn cấu hình đặt dưới **Pod spec.affinity**. Các **matchExpressions** trong một **nodeSelectorTerm** kết hợp bằng AND; nhiều terms kết hợp bằng OR. Tùy chọn **requiredDuringSchedulingIgnoredDuringExecution** là ràng buộc bắt buộc lúc scheduling. Tùy chọn **preferredDuringSchedulingIgnoredDuringExecution** là ưu tiên mềm.
+This snippet sits under **Pod `spec.affinity`**. Multiple **matchExpressions** inside one **nodeSelectorTerm** combine with AND; multiple terms combine with OR. **requiredDuringSchedulingIgnoredDuringExecution** is a hard constraint at scheduling time. **preferredDuringSchedulingIgnoredDuringExecution** is a soft preference.
 
-### 6.3. spec.os.name không tự thay thế scheduling constraint
+### 6.3. spec.os.name does not replace scheduling constraints
 
-Pod có thể khai báo OS đích:
+A Pod can declare its target OS:
 
 ~~~yaml
 spec:
@@ -206,17 +206,17 @@ spec:
     kubernetes.io/os: windows
 ~~~
 
-**spec.os.name** mô tả OS dự kiến, có ý nghĩa đối với validation và xử lý phù hợp theo nền tảng. Để scheduler lựa chọn đúng OS, vẫn nên khai báo **nodeSelector** hoặc **nodeAffinity** theo **kubernetes.io/os**. Không dựa vào mỗi **spec.os.name** để chọn node.
+**spec.os.name** identifies the intended OS for API validation and platform-appropriate handling. To make the scheduler pick the right OS, still specify **nodeSelector** or **nodeAffinity** on **kubernetes.io/os**. Never rely solely on **spec.os.name** for node selection.
 
-### 6.4. Taints và tolerations
+### 6.4. Taints and tolerations
 
-Ví dụ quản trị viên đặt taint tùy biến cho Windows node pool:
+Suppose an administrator places a custom taint on a Windows node pool:
 
 ~~~text
 os=windows:NoSchedule
 ~~~
 
-Pod muốn chạy trên pool đó có thể cần:
+A Pod intended for that pool may need:
 
 ~~~yaml
 nodeSelector:
@@ -229,13 +229,13 @@ tolerations:
     effect: NoSchedule
 ~~~
 
-**Toleration cho phép Pod vượt qua taint; nó không tự chọn Windows node.** Taint **os=windows** chỉ là ví dụ về quy ước của cluster, không phải taint mặc định bắt buộc trong mọi cluster.
+**A toleration lets a Pod bypass a taint; it does not by itself select Windows nodes.** The taint **os=windows** is only an illustrative cluster convention, not a mandatory default taint in every cluster.
 
-## 7. Hai manifest Deployment minh họa
+## 7. Two illustrative Deployment manifests
 
-Những manifest dưới đây dùng namespace **os-arch-lab**, chỉ chạy trên cluster thử nghiệm đã chuẩn bị. Trong production cần điều chỉnh image/version, resource requests, chính sách bảo mật và các điều kiện môi trường.
+These manifests use namespace **os-arch-lab**; run only on a prepared test cluster. In production, adjust images/versions, resource requests, security policies, and environment constraints.
 
-### 7.1. Linux Deployment hỗ trợ amd64/arm64
+### 7.1. Linux Deployment supporting amd64/arm64
 
 File **linux-web.yaml**:
 
@@ -272,7 +272,7 @@ spec:
               memory: 128Mi
 ~~~
 
-Deployment trên không khóa CPU architecture. Scheduler có thể chọn node Linux amd64 hoặc arm64 nếu đáp ứng các ràng buộc khác. **Trước khi dùng đa kiến trúc**, cần kiểm tra image tag cụ thể và mọi dependency có biến thể hỗ trợ. Nếu chỉ muốn ARM64, thay **nodeSelector** trong Pod template bằng:
+This Deployment does not lock the CPU architecture. The scheduler may choose either Linux amd64 or arm64 nodes if other constraints pass. **Before running multi-arch**, verify the exact image tag and all dependencies have matching variants. If you want strictly ARM64, update **nodeSelector** in the Pod template to:
 
 ~~~yaml
 nodeSelector:
@@ -280,9 +280,9 @@ nodeSelector:
   kubernetes.io/arch: arm64
 ~~~
 
-Khi thay Pod template, Deployment sẽ tạo Pod mới theo chiến lược rollout; Pod đang chạy không được “di chuyển” trực tiếp từ CPU amd64 sang ARM64.
+When changing the Pod template, Deployment rolls out new Pods per update strategy; running Pods are never "migrated" live from amd64 to ARM64 CPUs.
 
-### 7.2. Windows Deployment, chỉ áp dụng khi có Windows worker phù hợp
+### 7.2. Windows Deployment, applied only when suitable Windows workers exist
 
 File **windows-diagnostics.yaml**:
 
@@ -318,52 +318,52 @@ spec:
               memory: 256Mi
 ~~~
 
-Image **Windows Server Core ltsc2022** được chọn chỉ để minh họa lệnh cmd trong container Windows. Trước khi triển khai, phải kiểm tra **Windows Server host build, tính tương thích base image, kubelet/containerd và chính sách của cluster**. Nếu host không tương thích với tag **ltsc2022**, cần chọn base image/host đúng ma trận hỗ trợ. Vòng lặp ping là ví dụ kiểm tra tiến trình, không phải workload production. Nếu Windows pool có taint, bổ sung toleration phù hợp.
+The **Windows Server Core ltsc2022** image is chosen solely to illustrate running `cmd.exe` inside a Windows container. Before deploying, check **Windows Server host build, base image compatibility, kubelet/containerd, and cluster policies**. If the host is incompatible with tag **ltsc2022**, choose a base image/host pair matching the support matrix. The ping loop merely keeps a test process alive and is not a production workload. If the Windows pool uses taints, add matching tolerations.
 
-**Không gộp Linux container và Windows container vào cùng một Pod.** Tất cả container trong một Pod chạy trên **cùng một node** và phụ thuộc môi trường kernel của node đó. Nếu hệ thống gồm dịch vụ Windows và sidecar/agent Linux, hãy thiết kế thành những Pod/Deployment riêng và kết nối qua Kubernetes Service hoặc một cơ chế truyền thông phù hợp.
+**Never mix Linux containers and Windows containers inside the same Pod.** All containers in a Pod run on **the same node** and share that node's kernel environment. If a system combines a Windows service and a Linux sidecar/agent, split them into separate Pods/Deployments and communicate over a Kubernetes Service or suitable network mechanism.
 
-## 8. Networking, storage, security và autoscaling cũng ảnh hưởng lựa chọn
+## 8. Networking, storage, security, and autoscaling also shape placement
 
-Chọn node đúng nhãn mới là **điều kiện cần**. Workload còn phụ thuộc khả năng của hệ sinh thái quanh node.
+Picking the right node labels is only **necessary, not sufficient**. Workloads also rely on ecosystem support around the node.
 
-| Hạng mục | Câu hỏi kiểm tra | Hệ quả |
+| Area | Verification question | Impact |
 | --- | --- | --- |
-| CNI/NetworkPolicy | Plugin có hỗ trợ OS đó và tính năng mạng cần dùng không? | Pod có thể chạy nhưng traffic/policy hoạt động khác dự kiến |
-| CSI/volume | CSI driver, filesystem, access mode và mount path có hỗ trợ không? | Pod có thể kẹt ở bước gắn volume |
-| Security context | Các tùy chọn Linux/Windows có phù hợp runtime không? | Pod bị từ chối hoặc container không thể khởi động |
-| DaemonSet/agent | Logging, metrics, tracing và security agent có image đúng OS/arch không? | Node có thể thiếu giám sát/bảo vệ |
-| CPU/memory | Requests/limits có phù hợp tài nguyên khả dụng không? | Pod Pending hoặc thiếu tài nguyên |
-| Node provisioning | Node pool mới có đúng nhãn, taint và phiên bản OS không? | Autoscaler có thể không cấp được node phù hợp |
-| Availability/rollout | Có đủ node cùng platform để đáp ứng replica, disruption và surge? | Deployment không đạt số replicas Ready mong muốn |
+| CNI/NetworkPolicy | Does the plugin support that OS and required networking features? | Pods may run while traffic/policies behave unexpectedly |
+| CSI/volumes | Are the CSI driver, filesystem, access mode, and mount paths supported? | Pods can stall at volume mounting |
+| Security context | Are Linux/Windows security options valid for the runtime? | Pods get rejected or containers fail to start |
+| DaemonSets/agents | Do logging, metrics, tracing, and security agents have matching OS/arch images? | Nodes may lack monitoring or security coverage |
+| CPU/memory | Do requests/limits fit available node capacity? | Pods stay Pending or suffer resource shortages |
+| Node provisioning | Do new node pools carry expected labels, taints, and OS versions? | Autoscalers may fail to add eligible nodes |
+| Availability/rollouts | Are there enough nodes of the same platform for replicas, disruption, and surge? | Deployment fails to reach desired Ready replicas |
 
-### Phân chia node pool theo platform
+### Separating node pools by platform
 
-Một kiến trúc thường gặp:
+A typical cluster layout:
 
 ~~~text
 Cluster
 ├── linux-amd64-pool
 ├── linux-arm64-pool
-└── windows-amd64-pool  (nếu distribution hỗ trợ)
+└── windows-amd64-pool  (if supported by distribution)
 ~~~
 
-Nên dùng nhãn chuẩn **kubernetes.io/os**, **kubernetes.io/arch** để ràng buộc platform và nhãn do tổ chức quản lý để mô tả mục đích node pool. Các taint riêng có thể giúp cô lập pool đặc thù, nhưng phải kết hợp đúng selector/toleration.
+Use the standard **kubernetes.io/os** and **kubernetes.io/arch** labels for platform constraints and organization-managed labels for pool roles. Custom taints can isolate specialized pools, paired cleanly with selectors and tolerations.
 
-### HPA và Cluster Autoscaler làm những việc khác nhau
+### HPA and Cluster Autoscaler do different jobs
 
-**HPA** có thể tăng **spec.replicas** theo metrics, nhưng không bảo đảm Pod mới có nơi chạy. Khi pod chỉ cho phép **windows/amd64** mà cluster không còn capacity Windows, Pod vẫn Pending dù HPA tăng replicas. Cơ chế cấp phát node (như Cluster Autoscaler hoặc công cụ tương đương) cần biết **node pool template, nhãn, taint, giới hạn và loại instance** mới quyết định có thể thêm node phù hợp hay không.
+**HPA** can raise **spec.replicas** based on metrics, yet cannot ensure new Pods have places to run. When a Pod requires **windows/amd64** and the cluster has zero spare Windows capacity, new Pods remain Pending even as HPA raises replicas. Node provisioning (such as Cluster Autoscaler or equivalent) needs accurate **node pool templates, labels, taints, limits, and instance types** to determine whether eligible nodes can be added.
 
-Khi một pool scale về 0, việc mô tả nhãn/taint của node mẫu đặc biệt quan trọng để Pod Pending có thể kích hoạt cấp phát đúng loại node. Autoscaling cũng không tự tạo image đa kiến trúc hoặc sửa xung đột Windows host/base image.
+When a pool scales to zero, accurate labels/taints on the template node are crucial so a Pending Pod triggers provisioning the right node type. Autoscaling also will not build multi-arch images or resolve Windows host/base-image mismatches.
 
-### Rollout an toàn trong cụm đa nền tảng
+### Safe rollouts in multi-platform clusters
 
-Trước khi nâng image, xác minh image mới có các platform cần thiết. Với ứng dụng chạy cả amd64 và arm64, thử canary theo từng architecture, theo dõi Ready replicas và lỗi native dependency. Khi cần kiểm soát resource requests, rollout hoặc SLO khác nhau theo architecture, có thể tách thành **hai Deployment**. Với Windows/Linux, sự khác nhau về Pod template và image thường khiến việc tách Deployment là lựa chọn rõ ràng.
+Before bumping an image, verify the new image publishes all required platforms. For apps running on both amd64 and arm64, canary per architecture first, watching Ready replicas and native dependency errors. When resource requests, rollout pace, or SLOs differ by architecture, split into **two Deployments**. Between Windows and Linux, differences in Pod templates and images usually make separate Deployments the clearest design.
 
-## 9. Lab thực hành: kiểm tra node và quan sát kết quả scheduling
+## 9. Hands-on lab: inspecting nodes and observing scheduling results
 
-**Điều kiện:** Có cluster thử nghiệm, kubectl, quyền xem node và quyền tạo Deployment trong namespace lab. Các bước Windows chỉ thực hiện khi có Windows worker và phiên bản image tương thích. Không thêm/xóa taint trên production node chỉ để làm lab.
+**Prerequisites:** A test cluster, kubectl, permissions to inspect nodes, and permissions to create Deployments in the lab namespace. Perform Windows steps only if compatible Windows workers and images exist. Never add or remove taints on production nodes just for lab exercises.
 
-### Bước 1 — Xem context và nền tảng node
+### Step 1 — Inspect context and node platforms
 
 ~~~bash
 kubectl config current-context
@@ -371,9 +371,9 @@ kubectl get nodes -o wide
 kubectl get nodes -L kubernetes.io/os,kubernetes.io/arch
 ~~~
 
-Ghi lại node thuộc nhóm **linux/amd64**, **linux/arm64**, **windows/amd64**. Nếu cluster chỉ có Linux amd64, vẫn có thể phân tích YAML ARM64/Windows nhưng không kỳ vọng các Pod đó chạy được.
+Note which nodes belong to **linux/amd64**, **linux/arm64**, and **windows/amd64**. If your cluster has only Linux amd64 nodes, you can still study the ARM64/Windows YAML without expecting those Pods to run.
 
-### Bước 2 — Tạo namespace thử nghiệm
+### Step 2 — Create a test namespace
 
 ~~~bash
 kubectl auth can-i create namespaces
@@ -381,9 +381,9 @@ kubectl create namespace os-arch-lab
 kubectl auth can-i create deployments -n os-arch-lab
 ~~~
 
-Nếu không có quyền tạo namespace, dùng namespace được cấp riêng và cập nhật **metadata.namespace** trong manifest. Nếu namespace đã tồn tại, kiểm tra xem đó có phải môi trường lab của bạn không.
+If you lack permission to create namespaces, use an assigned namespace and update **metadata.namespace** in the manifests. If the namespace already exists, verify it is strictly your lab space.
 
-### Bước 3 — Kiểm tra manifest và triển khai Linux
+### Step 3 — Validate and deploy the Linux manifest
 
 ~~~bash
 kubectl apply --dry-run=server -f linux-web.yaml
@@ -392,9 +392,9 @@ kubectl -n os-arch-lab get deployments,pods -o wide
 kubectl -n os-arch-lab rollout status deployment/linux-web --timeout=120s
 ~~~
 
-**--dry-run=server** cho phép API server xử lý phép thử mà không lưu kết quả; nó không chứng minh node đã có capacity. Nếu rollout chưa hoàn tất, xem sự kiện thay vì áp dụng lại liên tục.
+**--dry-run=server** lets the API server validate the request without persisting it; it does not verify node capacity. If the rollout stalls, inspect events rather than re-applying repeatedly.
 
-### Bước 4 — Kiểm tra node thực tế và lỗi scheduling
+### Step 4 — Verify placed nodes and scheduling errors
 
 ~~~bash
 kubectl -n os-arch-lab get pods -o wide
@@ -402,18 +402,18 @@ kubectl -n os-arch-lab describe deployment linux-web
 kubectl -n os-arch-lab get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Đối chiếu cột **NODE** của mỗi Pod với nhãn OS/arch ở bước 1. Khi Pod Pending, chạy **kubectl -n os-arch-lab describe pod <ten-pod>** để xem scheduler events; khi Pod được gán node nhưng không khởi động, kiểm tra image và kubelet/runtime events.
+Cross-check each Pod's **NODE** column against the OS/arch labels from Step 1. When a Pod stays Pending, run **kubectl -n os-arch-lab describe pod <ten-pod>** to read scheduler events; when a Pod is bound yet fails to start, inspect image and kubelet/runtime events.
 
-### Bước 5 — Thử ARM64 hoặc Windows nếu có node hỗ trợ
+### Step 5 — Test ARM64 or Windows if supported nodes exist
 
-Thay nodeSelector Linux thành **linux/arm64** như mục 7.1 và áp dụng lại:
+Change the Linux nodeSelector to **linux/arm64** as in section 7.1 and reapply:
 
 ~~~bash
 kubectl apply -f linux-web.yaml
 kubectl -n os-arch-lab rollout status deployment/linux-web --timeout=120s
 ~~~
 
-Nếu muốn thử Windows và đã xác minh host/image compatibility:
+If you want to test Windows and have verified host/image compatibility:
 
 ~~~bash
 kubectl apply --dry-run=server -f windows-diagnostics.yaml
@@ -421,33 +421,33 @@ kubectl apply -f windows-diagnostics.yaml
 kubectl -n os-arch-lab get pods -o wide
 ~~~
 
-Không ép Windows image sang Linux node khi không tìm được Windows worker. Sửa đúng điều kiện môi trường hoặc dừng thử nghiệm.
+Never force a Windows image onto a Linux node when no Windows worker is available. Adjust environment prerequisites or skip that step.
 
-### Bước 6 — Dọn workload do bài lab tạo
+### Step 6 — Clean up lab workloads
 
 ~~~bash
 kubectl -n os-arch-lab delete deployment linux-web --ignore-not-found
 kubectl -n os-arch-lab delete deployment windows-diagnostics --ignore-not-found
 ~~~
 
-Chỉ xóa toàn bộ namespace nếu chắc chắn đã tạo riêng cho bài lab và namespace không chứa tài nguyên của người khác.
+Only delete the entire namespace if you created it exclusively for this lab and it contains no resources belonging to others.
 
-## 10. Khắc phục sự cố theo tầng
+## 10. Troubleshooting by layer
 
-Nên xác định lần lượt: **API có chấp nhận object không? → scheduler có gán node không? → runtime có kéo và tạo container không? → ứng dụng có Ready không?**
+Check sequentially: **Did the API accept the object? → Did the scheduler assign a node? → Did the runtime pull and start the container? → Is the app Ready?**
 
-| Triệu chứng | Khả năng liên quan | Hướng kiểm tra |
+| Symptom | Likely cause | Inspection path |
 | --- | --- | --- |
-| Pod Pending, báo node selector/affinity không khớp | Không có node OS/arch tương thích | So Pod spec và nhãn node |
-| Pending, untolerated taint | Pool có taint nhưng Pod chưa được phép | Xem taints của node và tolerations của Pod |
-| Pending, insufficient cpu/memory | Node phù hợp không đủ tài nguyên | Kiểm tra requests, allocatable và node autoscaling |
-| ImagePullBackOff/ErrImagePull | Image tag, registry, quyền hoặc thiếu platform manifest | Pod events; kiểm tra image index và pull credentials |
-| **exec format error** | Binary/entrypoint sai CPU architecture hoặc OS | Kiểm tra build target, image platform và native dependency |
-| Windows container không tạo được | Host Windows và base image không tương thích, runtime/cấu hình lỗi | Kiểm tra Windows build, tag image, kubelet/containerd events |
-| CrashLoopBackOff | Ứng dụng thoát, command/path/native dependency lỗi | Log, exit code, config và runtime |
-| Running nhưng không Ready | Readiness, mạng hoặc dependency lỗi | Pod conditions, logs, events, Service endpoints |
+| Pod Pending, reporting node selector/affinity mismatch | No node with compatible OS/arch | Compare Pod spec against node labels |
+| Pending, untolerated taint | Pool carries a taint the Pod lacks toleration for | Check node taints and Pod tolerations |
+| Pending, insufficient cpu/memory | Matching nodes lack capacity | Check requests, allocatable, and node autoscaling |
+| ImagePullBackOff/ErrImagePull | Image tag, registry, auth, or missing platform manifest | Pod events; inspect image index and pull credentials |
+| **exec format error** | Binary/entrypoint built for wrong CPU architecture or OS | Check build target, image platform, and native dependencies |
+| Windows container creation fails | Windows host and base image incompatible, runtime/config error | Check Windows build, image tag, kubelet/containerd events |
+| CrashLoopBackOff | App exiting, command/path/native dependency bug | Logs, exit code, config, and runtime |
+| Running yet not Ready | Readiness, networking, or dependency failure | Pod conditions, logs, events, Service endpoints |
 
-Lệnh kiểm tra hữu ích:
+Useful inspection commands:
 
 ~~~bash
 kubectl -n os-arch-lab get pods -o wide
@@ -456,65 +456,65 @@ kubectl -n os-arch-lab logs <ten-pod> --all-containers=true --previous
 kubectl get nodes -L kubernetes.io/os,kubernetes.io/arch
 ~~~
 
-**--previous** chỉ có dữ liệu nếu container từng chạy và có phiên bản trước đó; với image chưa pull được thường phải đọc **Events** thay vì logs.
+**--previous** only yields data if the container ran previously; when images fail to pull, inspect **Events** instead of logs.
 
-### Tình huống 1: Pod ARM64 Pending
+### Scenario 1: ARM64 Pod Pending
 
-Pod yêu cầu **kubernetes.io/arch=arm64** nhưng node ARM64 chưa tồn tại, đang thiếu tài nguyên hoặc bị taint. Đọc scheduler events trước khi nghi ngờ binary. Nếu có công cụ cấp phát node, kiểm tra node pool template/taint/giới hạn.
+The Pod requires **kubernetes.io/arch=arm64**, yet ARM64 nodes do not exist, lack resources, or carry taints. Read scheduler events before suspecting the binary. If using a node provisioner, check pool templates, taints, and scaling limits.
 
-### Tình huống 2: Pod chạy trên ARM64 báo exec format error
+### Scenario 2: Pod scheduled on ARM64 fails with exec format error
 
-Scheduler đã gán node, nhưng entrypoint hoặc một native library được build cho amd64. Kiểm tra OCI image index, target trong Dockerfile/build pipeline và toàn bộ binary native; sửa lại build và phát hành image phù hợp.
+The scheduler assigned a node, yet the entrypoint or a native library was compiled for amd64. Inspect the OCI image index, Dockerfile/build pipeline targets, and all native binaries; fix the build and publish a matching image.
 
-### Tình huống 3: Windows Pod được gán node nhưng không tạo container
+### Scenario 3: Windows Pod assigned to a node fails container creation
 
-Kiểm tra base image Windows **ltsc...** với host OS build, container runtime, Windows-specific security context, command, mount paths và events của kubelet. Không thể xử lý bằng cách đổi nhãn Windows thành Linux.
+Verify the Windows **ltsc...** base image against the host OS build, container runtime, Windows-specific security context, command, mount paths, and kubelet events. You cannot solve it by relabeling Windows as Linux.
 
-## 11. Quy trình ra quyết định lựa chọn platform
+## 11. Platform selection decision flow
 
 ~~~mermaid
 flowchart TD
-    A["Workload phụ thuộc Windows API/runtime?"] -->|Có| W["Chọn Windows worker phù hợp và Windows image"]
-    A -->|Không| B["Ứng dụng và dependency chạy Linux?"]
-    B -->|Chưa chắc| T["Kiểm thử runtime/native dependencies"]
-    B -->|Có| C{"Image hỗ trợ architecture nào?"}
+    A["Does workload depend on Windows APIs/runtime?"] -->|Yes| W["Pick matching Windows workers and Windows image"]
+    A -->|No| B["Do app and dependencies run on Linux?"]
+    B -->|Unsure| T["Test runtime/native dependencies"]
+    B -->|Yes| C{"Which architectures does the image support?"}
     C -->|amd64| X["Linux amd64 pool"]
-    C -->|amd64 + arm64| M["Benchmark và chọn Linux pool phù hợp"]
-    W --> D["Kiểm tra CNI, CSI, security, capacity, rollout"]
+    C -->|amd64 + arm64| M["Benchmark and select suitable Linux pools"]
+    W --> D["Verify CNI, CSI, security, capacity, rollout"]
     X --> D
     M --> D
     T --> D
 ~~~
 
-Ví dụ:
+Examples:
 
-- **API Java với dependency thuần Java:** chọn Linux nếu runtime/agent phù hợp; xây dựng image Linux amd64/arm64, kiểm tra JNI và benchmark rồi mới cho phép hai pool.
-- **Ứng dụng .NET Framework phụ thuộc Windows DLL:** xây dựng Windows image đúng phiên bản, bố trí trên Windows worker và kiểm tra network/storage plugin trước khi mở traffic.
-- **Job xử lý media dùng SIMD đặc thù:** đo hiệu năng và xác minh native binary/accelerator trước khi di chuyển từ amd64 sang arm64; architecture ảnh hưởng cả tính đúng đắn lẫn tốc độ.
+- **Java API with pure Java dependencies:** choose Linux if runtime/agents support it; build Linux amd64/arm64 images, verify JNI and benchmark before allowing both pools.
+- **.NET Framework app tied to Windows DLLs:** build a version-matched Windows image, place on Windows workers, and verify network/storage plugins before routing traffic.
+- **Media-processing Job using custom SIMD:** measure throughput and verify native binaries/accelerators before migrating from amd64 to arm64; architecture affects both correctness and speed.
 
-Khi đã tương thích, tiếp tục tối ưu giá thành, tài nguyên và HA. Việc cluster có hai loại CPU không tự tạo lợi ích nếu CI/CD không phát hành image tương ứng hoặc workload bị khóa bởi dependency.
+Once compatibility is proven, optimize cost, resources, and HA. Having two CPU architectures in a cluster provides no benefit if CI/CD does not publish matching images or workloads remain pinned by dependencies.
 
-## 12. Những nhầm lẫn phổ biến
+## 12. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “amd64 và arm64 đều 64 bit, một binary chạy được cả hai” | Cần build binary/image đúng tập lệnh hoặc dùng cơ chế tương thích riêng đã được kiểm chứng |
-| “Image đa kiến trúc chắc chắn có Windows” | Xem OCI image index; có thể chỉ có linux/amd64 và linux/arm64 |
-| “spec.os.name tự làm scheduler chọn đúng node” | Dùng nodeSelector/nodeAffinity để đặt yêu cầu OS rõ ràng |
-| “Có toleration là đủ để chọn Windows pool” | Toleration cho phép qua taint; selector/affinity mới ràng buộc platform |
-| “kubectl apply thành công tức Pod chạy được” | Kube-apiserver ghi trạng thái mong muốn; scheduler/kubelet/runtime còn phải thực thi |
-| “HPA tăng replica thì tự có node ARM64/Windows” | Phải có node pool và cơ chế cấp phát node tương thích |
-| “Windows container và Linux sidecar có thể ở chung một Pod” | Các container trong cùng Pod chạy trên cùng node/kernel; tách thành Pod riêng |
-| “Image chạy tốt trên Linux x86-64 thì ARM64 chỉ là đổi nhãn” | Cần manifest ARM64 và kiểm tra runtime/native dependency |
+| "amd64 and arm64 are both 64-bit, so one binary runs on both" | Build binaries/images for the exact instruction set or use a verified compatibility mechanism |
+| "A multi-arch image definitely includes Windows" | Check the OCI image index; it may only contain linux/amd64 and linux/arm64 |
+| "spec.os.name alone makes the scheduler pick the right node" | Use nodeSelector/nodeAffinity to enforce OS placement explicitly |
+| "Having a toleration is enough to select the Windows pool" | Tolerations allow passing taints; selectors/affinity constrain the platform |
+| "kubectl apply succeeding means Pods are running" | kube-apiserver persists desired state; scheduler/kubelet/runtime still have to execute it |
+| "HPA increasing replicas automatically provisions ARM64/Windows nodes" | Compatible node pools and node provisioning must exist |
+| "Windows container and Linux sidecar can share one Pod" | Containers in the same Pod share one node and kernel; separate into distinct Pods |
+| "An image running fine on Linux x86-64 only needs a label swap for ARM64" | An ARM64 manifest and verification of runtime/native dependencies are required |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Một Pod cần image **linux/amd64** nhưng scheduler gán vào **linux/arm64** vì manifest không có nodeSelector. Những lớp nào có thể báo lỗi, và cách phòng ngừa là gì?
-2. Khác biệt giữa **kubernetes.io/arch: arm64** và **resources.requests.cpu: 500m** là gì?
-3. Vì sao **spec.os.name: windows** chưa phải là cách đầy đủ để đặt một Pod lên Windows worker?
-4. Khi Windows Pod báo lỗi tạo container dù được gán đúng node, cần xác minh những loại tương thích nào?
-5. Tại sao HPA không tự giải quyết tình trạng thiếu node ARM64 hoặc Windows?
-6. Khi chuyển một ứng dụng Java từ Linux amd64 sang ARM64, cần kiểm tra những thành phần nào ngoài source code?
-7. Vì sao hai dịch vụ Linux và Windows nên chạy thành các Deployment/Pod riêng?
+1. A Pod requires a **linux/amd64** image, yet the scheduler places it on **linux/arm64** because the manifest omitted nodeSelector. Which layers can report errors, and how do you prevent this?
+2. What is the difference between **kubernetes.io/arch: arm64** and **resources.requests.cpu: 500m**?
+3. Why is **spec.os.name: windows** insufficient on its own to place a Pod onto Windows workers?
+4. When a Windows Pod fails container creation despite landing on the right node, which compatibility dimensions must be verified?
+5. Why does HPA not solve a shortage of ARM64 or Windows nodes on its own?
+6. When migrating a Java application from Linux amd64 to ARM64, what components beyond source code need checking?
+7. Why should Linux and Windows services run as separate Deployments/Pods?
 
-**Ghi nhớ:** Kubernetes thống nhất API và mô hình desired state, nhưng khả năng chạy workload phụ thuộc **OS, kiến trúc CPU, image, runtime, CNI/CSI, tài nguyên và chính sách đặt Pod**. Hãy kiểm tra platform của node, manifest image và sự kiện thực tế của Pod để lựa chọn nền tảng và khắc phục sự cố an toàn.
+**Remember:** Kubernetes unifies the API and desired-state model, yet workload execution depends on **OS, CPU architecture, images, runtimes, CNI/CSI, resources, and Pod placement policies**. Always verify node platforms, image manifests, and real Pod events to pick platforms and troubleshoot safely.

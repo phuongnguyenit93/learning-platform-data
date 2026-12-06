@@ -1,31 +1,31 @@
-# Service không selector cùng quản lý endpoint ngoài Pod
+# Selectorless Services and Managing Non-Pod Endpoints
 
-Một ứng dụng Java trong Kubernetes cần gọi **dịch vụ thanh toán cũ** còn chạy trên máy ảo của trung tâm dữ liệu. Đội vận hành muốn ứng dụng dùng một tên ổn định, chẳng hạn **legacy-payment.integration.svc**, thay vì hard-code địa chỉ máy ảo ở nhiều Deployment. Dịch vụ bên ngoài không có Pod và cũng không được quản lý bằng Deployment của Kubernetes. Có thể dùng **Service không có selector** cùng **EndpointSlice được quản lý thủ công hoặc bằng controller riêng** để kết nối từ tên Service nội bộ tới địa chỉ backend thực tế.
+A Java application inside Kubernetes needs to call a **legacy payment service** still running on data center virtual machines. Operations wants the application to use a stable name, such as **legacy-payment.integration.svc**, instead of hardcoding VM addresses across multiple Deployments. The external service has no Pods and is not managed by a Kubernetes Deployment. You can use a **selectorless Service** paired with **EndpointSlices managed manually or by a dedicated controller** to bridge the internal Service name to the actual backend addresses.
 
-Đây là một mô hình hợp lệ, nhưng có trách nhiệm vận hành quan trọng: **Kubernetes không tự khám phá, cập nhật địa chỉ hay kiểm tra sức khỏe của backend bên ngoài chỉ vì Service tồn tại**. Nếu backend đổi IP, ngừng phục vụ hoặc mất đường mạng, người quản lý EndpointSlice phải phát hiện và cập nhật đúng. Nếu khai báo sai endpoint, Service có thể vẫn phân giải DNS bình thường nhưng các request đến backend bị timeout.
+This is a valid pattern, yet it carries an important operational responsibility: **Kubernetes does not automatically discover, update addresses for, or health-check external backends simply because a Service exists**. If a backend changes IP, stops serving, or loses network reachability, whoever manages the EndpointSlice must detect and update it accurately. If an endpoint is misconfigured, the Service can still resolve in DNS while requests time out.
 
-Bài thuộc chương **Service và DNS** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nội dung nối Service, Pod, Deployment, mạng và DNS với khả năng tích hợp hệ thống bên ngoài cluster, RBAC, quan sát, vận hành an toàn và quản lý **trạng thái mong muốn**.
+This lesson belongs to the **Services and DNS** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. It connects Services, Pods, Deployments, networking, and DNS to external cluster integrations, RBAC, observability, safe operations, and **desired state** management.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một **Service có selector** được Kubernetes tự quản lý endpoints còn một **Service không có selector** thì không.
-- Thiết kế Service **type: ClusterIP** không khai báo **spec.selector**, đồng thời tạo **EndpointSlice** chỉ tới IP/port của backend thực tế.
-- Phân biệt **Service port**, **targetPort**, **EndpointSlice port**, **Pod port** và trách nhiệm định tuyến của Service dataplane.
-- Nêu vai trò của hai nhãn **kubernetes.io/service-name** và **endpointslice.kubernetes.io/managed-by** trên EndpointSlice.
-- Hiểu vì sao **ClusterIP và DNS nội bộ** vẫn dùng được dù endpoint là máy ảo/thiết bị bên ngoài Kubernetes, nếu đường mạng cho phép.
-- Phân biệt mô hình này với **ExternalName**, headless Service, Service có selector và NodePort/LoadBalancer.
-- Kiểm tra quy tắc địa chỉ EndpointSlice: đúng IP family, không lấy loopback/link-local hoặc ClusterIP của Service khác làm backend.
-- Hiểu rằng **conditions.ready** do bên quản lý EndpointSlice cập nhật, không phải kubelet tự kiểm tra một VM ngoài cluster.
-- Thiết kế health check, bổ sung/gỡ endpoint, IP rotation, failover và rollback mà không gây stale endpoint.
-- Thực hành với backend Pod mô phỏng để thấy selectorless forwarding, sau đó chuyển nguyên tắc sang backend bên ngoài Pod trong mạng được phép.
-- Chẩn đoán DNS đúng nhưng kết nối hỏng, sai port, thiếu route/firewall, stale endpoint, sai labels hoặc EndpointSlice bị controller quản lý nhầm.
-- Giới hạn quyền RBAC, kiểm soát egress/TLS và tránh biến EndpointSlice thành đường truy cập nội bộ trái phép.
+- Explain why Kubernetes automatically manages endpoints for a **selector-based Service** while leaving a **selectorless Service** unmanaged.
+- Design a **type: ClusterIP** Service omitting **spec.selector**, alongside an **EndpointSlice** pointing to the real backend IP and port.
+- Distinguish **Service port**, **targetPort**, **EndpointSlice port**, **Pod port**, and Service dataplane routing responsibilities.
+- Explain the roles of the two labels **kubernetes.io/service-name** and **endpointslice.kubernetes.io/managed-by** on EndpointSlices.
+- Understand why **ClusterIP and internal DNS** still work even when endpoints are VMs or appliances outside Kubernetes, provided networking permits.
+- Contrast this pattern with **ExternalName**, headless Services, selector-based Services, and NodePort/LoadBalancer.
+- Validate EndpointSlice address rules: matching IP family, never using loopback/link-local addresses or another Service's ClusterIP as a backend.
+- Understand that **conditions.ready** is maintained by whoever manages the EndpointSlice—kubelet does not probe external VMs.
+- Design health checks, adding/removing endpoints, IP rotation, failover, and rollback without leaving stale endpoints.
+- Practice with a simulated Pod backend to observe selectorless forwarding, then apply the pattern to non-Pod backends on authorized networks.
+- Diagnose working DNS with failing connections, wrong ports, missing routes/firewalls, stale endpoints, wrong labels, or EndpointSlice controller conflicts.
+- Restrict RBAC permissions, control egress/TLS, and prevent EndpointSlices from becoming an unauthorized internal pivot path.
 
-## 2. Service bình thường có selector hoạt động thế nào?
+## 2. How Does a Standard Selector-Based Service Work?
 
-Khi Deployment tạo Pod, Pod nhận labels. Một **Service có selector** như sau:
+When a Deployment creates Pods, those Pods receive labels. A **selector-based Service** looks like:
 
 ~~~yaml
 apiVersion: v1
@@ -44,32 +44,32 @@ spec:
       targetPort: http
 ~~~
 
-Nếu Pod template mang label **app.kubernetes.io/name: orders-api**, các controller tương ứng có thể tạo/cập nhật **EndpointSlice** phản ánh các Pod được chọn và port backend. Khi Pod mới xuất hiện, bị xóa hoặc thay trạng thái readiness, dữ liệu endpoint được đối soát theo quy tắc của Kubernetes.
+When the Pod template carries the label **app.kubernetes.io/name: orders-api**, the corresponding controller creates and updates **EndpointSlices** reflecting selected Pods and backend ports. As Pods appear, are deleted, or change readiness, endpoint data reconciles under Kubernetes rules.
 
 ~~~mermaid
 flowchart TD
-    D["Deployment tạo Pod"] --> P["Pod labels + readiness + Pod IP"]
-    P --> S["Service có selector"]
-    S --> C["EndpointSlice controller chọn Pod khớp"]
-    C --> ES["EndpointSlice được quản lý tự động"]
+    D["Deployment creates Pods"] --> P["Pod labels + readiness + Pod IP"]
+    P --> S["Selector-based Service"]
+    S --> C["EndpointSlice controller picks matching Pods"]
+    C --> ES["Automatically managed EndpointSlice"]
     ES --> DP["Service dataplane"]
     DNS["Service DNS -> ClusterIP"] --> DP
     DP --> P
 ~~~
 
-Một số điểm quan trọng:
+Key points:
 
-- Service **spec.selector** là **Pod label selector**, không phải Node label selector.
-- Controller dùng dữ liệu Pod và Service để quản lý EndpointSlice theo các điều kiện phù hợp.
-- **Ready Pod** là tín hiệu backend có thể phục vụ; Pod Running chưa chắc Ready.
-- Service DNS thường trỏ tới **ClusterIP** với Service có ClusterIP, còn dataplane chuyển lưu lượng đến endpoint.
-- Nếu không có Pod khớp selector, Service có thể tồn tại nhưng không có Ready backend để nhận traffic.
+- Service **spec.selector** is a **Pod label selector**, not a Node label selector.
+- The controller uses Pod and Service metadata to maintain EndpointSlices per appropriate conditions.
+- **Ready Pod** signals that a backend can serve; a Running Pod is not automatically Ready.
+- Service DNS usually points to **ClusterIP** for ClusterIP Services, and the dataplane forwards traffic to endpoints.
+- If zero Pods match the selector, the Service can still exist with zero Ready backends to serve traffic.
 
-Với backend trên máy ảo/thiết bị ở ngoài Kubernetes, **không có Pod để selector chọn**. Đây là lý do cần mô hình khác.
+For backends on VMs or appliances outside Kubernetes, **there are no Pods for a selector to match**. That is why a different pattern is needed.
 
-## 3. Service không selector là gì?
+## 3. What Is a Selectorless Service?
 
-Một Service không selector vẫn là một **Service API object** bình thường, có thể có ClusterIP, cổng và DNS, nhưng **không yêu cầu controller tự liệt kê Pods theo selector để tạo EndpointSlice**.
+A selectorless Service is still a normal **Service API object** with a ClusterIP, ports, and DNS, except **it does not ask the controller to list Pods by selector to build EndpointSlices**.
 
 ~~~yaml
 apiVersion: v1
@@ -86,47 +86,47 @@ spec:
       targetPort: 8080
 ~~~
 
-Đặc điểm quan trọng: **không có trường spec.selector** trong manifest này.
+Defining feature: **there is no `spec.selector` field** in this manifest.
 
-Kubernetes có thể cấp **ClusterIP** và DNS cho **legacy-payment.integration.svc**. Nhưng nếu không có EndpointSlice được quản lý riêng, client vẫn không có backend tương ứng để nhận request. Để Service hoạt động như cầu nối tới VM, phải tạo một hoặc nhiều EndpointSlice phù hợp.
+Kubernetes allocates a **ClusterIP** and DNS name for **legacy-payment.integration.svc**. However, without a separately managed EndpointSlice, clients have no backend to handle requests. To make the Service bridge to VMs, you must create one or more matching EndpointSlices.
 
 ~~~mermaid
 flowchart LR
-    A["Pod ứng dụng Java"] --> B["legacy-payment.integration.svc:80"]
-    B --> CIP["ClusterIP của Service"]
+    A["Java app Pod"] --> B["legacy-payment.integration.svc:80"]
+    B --> CIP["Service ClusterIP"]
     CIP --> DP["Service proxy / dataplane"]
-    ES["EndpointSlice thủ công: 10.50.20.10:8080"] --> DP
+    ES["Manual EndpointSlice: 10.50.20.10:8080"] --> DP
     DP --> VM["VM legacy-payment 10.50.20.10:8080"]
 ~~~
 
-**10.50.20.10** trong hình là địa chỉ private dùng để mô tả kiến trúc. Nó không phải IP đã được xác minh của môi trường người học. Chỉ sử dụng backend IP thật do đội mạng cung cấp khi triển khai.
+**10.50.20.10** in the diagram is a private address illustrating architecture; it is not a verified IP in your environment. Always use real backend IPs supplied by your network team during deployment.
 
-### 3.1. Không selector không phải selector khớp tất cả Pod
+### 3.1. No Selector Does Not Mean "Match All Pods"
 
-Một Service **không selector** không có nghĩa Kubernetes chọn mọi Pod trong namespace. Ngược lại, controller **không tự tìm Pod backend bằng nhãn** cho Service đó.
+A **selectorless** Service does not tell Kubernetes to select every Pod in the namespace. On the contrary, the controller **does not look up any Pod backends by label** for that Service.
 
-| Kiểu Service | Ai xác định tập backend? | EndpointSlice tự theo Pod readiness? |
+| Service Pattern | Who Determines the Backend Set? | Do EndpointSlices Auto-Track Pod Readiness? |
 | --- | --- | --- |
-| **Có selector** | Controller từ Pod labels | Thường có, theo controller/EndpointSlice semantics |
-| **Không selector** | Người vận hành hoặc controller riêng tạo EndpointSlice | **Không**, bên quản lý phải tự cập nhật |
-| **ExternalName** | DNS alias qua CNAME, không dùng EndpointSlice để proxy như ClusterIP | Không |
-| **Headless có selector** | DNS/EndpointSlices theo Pods được chọn | Có cơ chế riêng cho headless discovery |
-| **Headless không selector** | EndpointSlice do người dùng/controller riêng quản lý | Không tự khám phá backend ngoài |
+| **With selector** | Controller from Pod labels | Normally yes, per controller/EndpointSlice semantics |
+| **Selectorless** | Operator or custom controller creating EndpointSlices | **No**; the manager must update them |
+| **ExternalName** | DNS CNAME alias; does not use EndpointSlices to proxy like ClusterIP | No |
+| **Selector-based Headless** | DNS/EndpointSlices from matched Pods | Has headless discovery semantics |
+| **Selectorless Headless** | EndpointSlices managed by user/custom controller | Does not auto-discover external backends |
 
-Đừng để một Service không selector bị hiểu thành cách “mở toàn bộ Pod của namespace”. Chính việc thiếu selector là tín hiệu cần **quản lý endpoints độc lập**.
+Never think of a selectorless Service as a way to "expose every Pod in the namespace." The very absence of a selector signals **independent endpoint management**.
 
-### 3.2. Các tình huống sử dụng hợp lý
+### 3.2. Valid Use Cases
 
-- Chuyển dần từ máy ảo/bare metal sang Kubernetes: ứng dụng trong cluster gọi hệ thống legacy qua tên Service ổn định.
-- Kết nối một hệ thống nội bộ ngoài cluster nhưng được phép truy cập qua VPC, VPN, peering hoặc mạng riêng.
-- Dùng cùng tên Service cho một backend đang ở VM trong giai đoạn đầu, rồi chuyển tới Pod-backed implementation bằng một kế hoạch migration đã đánh giá.
-- Định nghĩa một tập backend cụ thể không thể hoặc không nên được chọn bằng Pod labels.
+- Phased migration from VMs/bare metal to Kubernetes: in-cluster apps call legacy systems through a stable Service name.
+- Connecting to an internal off-cluster system reachable over VPC, VPN, peering, or private network.
+- Keeping a single Service name backed by VMs initially, then migrating to a Pod-backed implementation under an approved cutover plan.
+- Defining an explicit backend set that cannot or should not be selected by Pod labels.
 
-**Không phù hợp** nếu chỉ muốn alias tên DNS tới một hostname đã được quản lý độc lập mà không cần Service proxy; trong trường hợp đó **ExternalName** hoặc cấu hình client/proxy có thể phù hợp hơn, tùy TLS, SNI và yêu cầu bảo mật.
+**Not suitable** when you merely want a DNS alias to an independently managed hostname without Service proxying; in that case **ExternalName** or client/proxy configuration may fit better, subject to TLS, SNI, and security needs.
 
-## 4. EndpointSlice thủ công nối Service tới backend như thế nào?
+## 4. How Manual EndpointSlices Connect a Service to Backends
 
-**EndpointSlice** là tài nguyên API thuộc **discovery.k8s.io/v1**. Khi quản lý thủ công cho một Service không selector, bạn khai báo backend IP và cổng mà dataplane sẽ sử dụng.
+**EndpointSlice** is an API resource in **discovery.k8s.io/v1**. When managing one manually for a selectorless Service, you declare the backend IPs and port used by the dataplane.
 
 ~~~yaml
 apiVersion: discovery.k8s.io/v1
@@ -153,23 +153,23 @@ endpoints:
       ready: true
 ~~~
 
-Đọc ý nghĩa từng phần:
+Field breakdown:
 
-| Trường | Chức năng |
+| Field | Function |
 | --- | --- |
-| **metadata.namespace** | EndpointSlice cùng namespace với Service mà nó hỗ trợ |
-| **metadata.labels["kubernetes.io/service-name"]** | Liên kết EndpointSlice với Service theo tên |
-| **metadata.labels["endpointslice.kubernetes.io/managed-by"]** | Chỉ rõ thành phần quản lý slice này; dùng giá trị riêng không giả danh controller Kubernetes |
-| **addressType: IPv4** | Endpoints chứa địa chỉ IPv4; dùng IPv6 với địa chỉ và family phù hợp |
-| **ports[].name** | Tương ứng tên Service port cần route, ví dụ **http** |
-| **ports[].protocol** | Giao thức của backend endpoint, ở ví dụ là TCP |
-| **ports[].port** | **Cổng thực trên backend**, ở đây 8080 |
-| **endpoints[].addresses** | Danh sách địa chỉ endpoint tương ứng family |
-| **endpoints[].conditions.ready** | Trạng thái sẵn sàng do người/controller quản lý xác nhận; **không có health check tự động cho VM** |
+| **metadata.namespace** | EndpointSlice lives in the same namespace as its Service |
+| **metadata.labels["kubernetes.io/service-name"]** | Links the EndpointSlice to the Service by name |
+| **metadata.labels["endpointslice.kubernetes.io/managed-by"]** | Identifies who manages this slice; use your own value without impersonating Kubernetes controllers |
+| **addressType: IPv4** | Endpoints hold IPv4 addresses; use `IPv6` with matching addresses and family |
+| **ports[].name** | Matches the Service port name to route, e.g., **http** |
+| **ports[].protocol** | Backend endpoint protocol, here TCP |
+| **ports[].port** | **Actual port on the backend**, here 8080 |
+| **endpoints[].addresses** | List of endpoint addresses matching `addressType` |
+| **endpoints[].conditions.ready** | Readiness asserted by the operator/controller; **no automatic health check runs against VMs** |
 
-### 4.1. Hai nhãn bắt buộc phải hiểu rõ
+### 4.1. Two Required Labels to Understand
 
-Để Service xác định EndpointSlices liên quan, sử dụng đúng:
+To link EndpointSlices to a Service, set accurately:
 
 ~~~yaml
 metadata:
@@ -178,16 +178,16 @@ metadata:
     endpointslice.kubernetes.io/managed-by: platform-integration-controller
 ~~~
 
-- **kubernetes.io/service-name** phải khớp **metadata.name của Service**.
-- **endpointslice.kubernetes.io/managed-by** nên ghi một định danh riêng của đơn vị/controller quản lý endpoint ngoài. Không dùng nhãn của Kubernetes EndpointSlice controller mặc định để tự nhận mình là một slice do controller chuẩn quản lý.
-- EndpointSlice và Service phải ở **cùng namespace**.
-- Tên EndpointSlice có thể khác tên Service; mối liên kết không phải là “tên hai object phải bằng nhau”, mà là label service-name.
+- **kubernetes.io/service-name** must match the **Service's `metadata.name`**.
+- **endpointslice.kubernetes.io/managed-by** should identify your team or custom external-endpoint controller. Never impersonate the built-in Kubernetes EndpointSlice controller's `managed-by` value.
+- EndpointSlice and Service must be in the **same namespace**.
+- The EndpointSlice's `metadata.name` can differ from the Service name; the link is via the `service-name` label, not identical object names.
 
-Nếu viết nhầm **service-name** hoặc đặt EndpointSlice ở namespace khác, Service sẽ không nhận được endpoints như bạn kỳ vọng.
+Misspelling **service-name** or putting the EndpointSlice in another namespace prevents the Service from seeing the endpoints.
 
-### 4.2. Service port và EndpointSlice port
+### 4.2. Service Port vs. EndpointSlice Port
 
-Ví dụ:
+Example:
 
 ~~~yaml
 # Service
@@ -206,28 +206,28 @@ ports:
     port: 8080
 ~~~
 
-Khi client gọi **legacy-payment.integration.svc:80**, dataplane chuyển tới **10.50.20.10:8080** hoặc backend tương ứng.
+When clients call **legacy-payment.integration.svc:80**, the dataplane forwards to **10.50.20.10:8080** or another matching backend.
 
-**Phân biệt nguồn thông tin:** với Service có selector, controller có thể suy cổng endpoint từ **targetPort** và khai báo Pod. Với **Service không selector**, chính **EndpointSlice.ports[].port** là cổng backend được quản lý trực tiếp; không có Pod controller nào tự suy và sửa sai giá trị đó từ bên ngoài.
+**Distinguish the source of truth:** for selector-based Services, the controller derives endpoint ports from **targetPort** and Pod definitions. For **selectorless Services**, **`EndpointSlice.ports[].port`** directly specifies the backend port; no Pod controller inspects or corrects mismatches automatically.
 
-Giữ **Service port name/protocol** tương ứng đúng với EndpointSlice ports để tránh mismatch. Với nhiều ports như **http**, **grpc** hoặc **metrics**, phải quản lý từng cổng và protocol đúng, không mặc định có một port chung cho mọi backend.
+Keep **Service port name/protocol** consistent with EndpointSlice ports to avoid mismatches. For multiple ports such as **http**, **grpc**, or **metrics**, manage each port and protocol explicitly without assuming one port fits all backends.
 
-### 4.3. Không dùng ClusterIP của Service khác làm endpoint
+### 4.3. Never Use Another Service's ClusterIP as an Endpoint
 
-Một EndpointSlice thủ công cần trỏ tới **địa chỉ endpoint thật có thể route được**, không phải một virtual IP của Kubernetes Service khác. Không sử dụng:
+A manual EndpointSlice must point to **real, routable backend addresses**, not virtual IPs of other Kubernetes Services. Never use:
 
-- **Loopback** như 127.0.0.1 hoặc ::1 làm backend cho toàn cluster.
-- **Link-local** như 169.254.0.0/16 hoặc IPv6 link-local.
-- **ClusterIP của một Service Kubernetes khác** để lồng Service ảo vào Service ảo.
-- Địa chỉ chưa được xác minh là backend thật.
+- **Loopback** addresses like `127.0.0.1` or `::1` as cluster-wide backends.
+- **Link-local** ranges like `169.254.0.0/16` or IPv6 link-local.
+- **Another Kubernetes Service's ClusterIP** to nest virtual Services inside virtual Services.
+- Unverified addresses not confirmed as real backends.
 
-Kube-proxy và những Service dataplanes không hỗ trợ mọi kiểu virtual IP làm endpoint đích. Đặc biệt, **ClusterIP của một Service khác không phải IP backend phù hợp để khai báo thủ công**.
+kube-proxy and Service dataplanes do not support arbitrary virtual IPs as backend destinations. In particular, **another Service's ClusterIP is not a valid manual backend endpoint**.
 
-Nếu muốn gọi Service B trong cluster, thường nên gọi trực tiếp **DNS/ClusterIP Service B** hoặc điều chỉnh client/proxy hợp lý, thay vì tự tạo một tầng EndpointSlice trỏ tới ClusterIP của B.
+To call Service B inside the cluster, call **Service B's DNS/ClusterIP** directly or configure a proper proxy rather than pointing an EndpointSlice at Service B's ClusterIP.
 
-### 4.4. IPv4, IPv6 và FQDN
+### 4.4. IPv4, IPv6, and FQDN
 
-**addressType** phải khớp kiểu địa chỉ:
+**addressType** must match the address family:
 
 ~~~yaml
 addressType: IPv4
@@ -235,80 +235,80 @@ endpoints:
   - addresses: ["10.50.20.10"]
 ~~~
 
-Với IPv6 phải có địa chỉ IPv6 hợp lệ và cấu hình Service/IP families/dataplane tương thích. Dual-stack có thể cần nhiều EndpointSlices theo từng **addressType**, không khai báo địa chỉ IPv4 lẫn IPv6 tùy tiện trong một slice.
+IPv6 requires valid IPv6 addresses and compatible Service/IP family/dataplane setup. Dual-stack setups use separate EndpointSlices per **addressType** rather than mixing IPv4 and IPv6 addresses randomly inside one slice.
 
-EndpointSlice API có khái niệm **addressType: FQDN** trong những ngữ cảnh được hỗ trợ, nhưng **đừng giả định kube-proxy sẽ phân giải và dùng hostname FQDN làm destination của Service**. Đối với Service proxy tới backend ngoài, dùng **IP endpoints thực, có controller cập nhật khi DNS/IP thay đổi**, hoặc chọn **ExternalName/proxy DNS-aware** nếu đó mới là kiến trúc phù hợp.
+The EndpointSlice API includes **`addressType: FQDN`** in supported contexts, yet **never assume kube-proxy will resolve and route to FQDN destinations for a Service**. To proxy a Service to off-cluster backends, use **real IP endpoints kept updated by a controller when DNS/IPs change**, or use **ExternalName / a DNS-aware proxy** where appropriate.
 
-## 5. DNS, ClusterIP và đường đi thực tế
+## 5. DNS, ClusterIP, and the Real Data Path
 
-Một **selectorless ClusterIP Service** vẫn có tên DNS như Service khác:
+A **selectorless ClusterIP Service** still has a normal Service DNS name:
 
 ~~~text
 legacy-payment.integration.svc
 legacy-payment.integration.svc.cluster.local
 ~~~
 
-**cluster.local** là domain thường gặp, không phải giá trị bắt buộc. Khi ở trong Pod, resolver có thể dùng search domains để cho phép tên ngắn hoặc tên cùng namespace; khi truy cập cross-namespace, dùng tên đầy đủ hơn.
+**cluster.local** is a common domain, not mandatory. Inside a Pod, the resolver uses search domains for short or same-namespace names; across namespaces, use a fuller name.
 
-Với Service type ClusterIP có IPv4 ClusterIP:
+For a ClusterIP Service with an IPv4 ClusterIP:
 
 ~~~text
-DNS legacy-payment.integration.svc -> ClusterIP của legacy-payment
+DNS legacy-payment.integration.svc -> ClusterIP of legacy-payment
 Client TCP :80 -> Service dataplane -> EndpointSlice IP :8080
 ~~~
 
-### 5.1. DNS không trả về IP máy ảo trong trường hợp ClusterIP thông thường
+### 5.1. DNS Does Not Return VM IPs for a Standard ClusterIP Service
 
-Với Service không headless và có ClusterIP, truy vấn DNS Service thông thường trả **ClusterIP** (hoặc IPs phù hợp trong dual-stack), **không nhất thiết trả các địa chỉ EndpointSlice trực tiếp**.
+For a non-headless Service with a ClusterIP, Service DNS normally returns the **ClusterIP** (or dual-stack IPs), **not the EndpointSlice backend addresses directly**.
 
-Vì vậy:
+Therefore:
 
 ~~~bash
 nslookup legacy-payment.integration.svc.cluster.local
 ~~~
 
-chỉ giúp xác nhận **tên DNS Service phân giải được**. Nó **không chứng minh** endpoint 10.50.20.10 thực sự reachable.
+confirms only that **the Service DNS name resolves**. It **does not prove** endpoint `10.50.20.10` is actually reachable.
 
-Cần thử thêm TCP/HTTP/gRPC request, đọc EndpointSlice và xác minh đường mạng từ cluster tới backend.
+Always test TCP/HTTP/gRPC requests, inspect EndpointSlices, and verify network reachability from the cluster to the backend.
 
-### 5.2. Service không selector vẫn có một điểm truy cập ổn định
+### 5.2. A Selectorless Service Still Provides a Stable Access Point
 
-Khi IP VM thay đổi từ **10.50.20.10** sang **10.50.20.12**, bạn có thể cập nhật EndpointSlice mà giữ nguyên:
+When a VM's IP changes from **10.50.20.10** to **10.50.20.12**, you can update the EndpointSlice while keeping unchanged:
 
 - Service name.
 - Service ClusterIP.
 - Service port.
-- DNS name được ứng dụng sử dụng.
+- DNS name used by applications.
 
-Đây chính là lợi ích: **client không phải đổi cấu hình endpoint riêng lẻ khi backend được quản lý lại**. Nhưng việc cập nhật IP trong EndpointSlice **không tự diễn ra**; cần người vận hành hoặc controller.
+This is the key benefit: **clients do not change individual endpoint configs when backends change**. However, updating EndpointSlice IPs **does not happen automatically**; an operator or controller must perform it.
 
-### 5.3. Đường đi response và SNAT
+### 5.3. Return Traffic Path and SNAT
 
-Lưu lượng Pod → ClusterIP → VM qua Service dataplane có thể bị NAT theo cấu hình Kubernetes và CNI. Backend VM phải có:
+Traffic flowing `Pod → ClusterIP → VM` through the Service dataplane may undergo NAT depending on Kubernetes and CNI config. The backend VM must have:
 
-- Route nhận packet tới địa chỉ đích thực của nó.
-- Firewall cho nguồn phù hợp (Pod CIDR/node IP/SNAT address tùy kiến trúc).
-- Đường return traffic hợp lệ về đúng nguồn được nhìn thấy.
+- Reachability for packets to its actual listening address.
+- Firewall rules allowing the observed source (Pod CIDR, node IP, or SNAT IP depending on architecture).
+- Valid return routing back to that observed source.
 
-Không suy rằng VM luôn thấy **Pod IP gốc**; có thể thấy node IP hoặc địa chỉ sau NAT. Nếu hệ thống cần kiểm soát bằng source CIDR hoặc audit chính xác, phải kiểm thử trên đường mạng thật và xem chính sách CNI/SNAT.
+Never assume the VM always sees the **original Pod IP**; it may see a node IP or SNAT address. If firewalls or audit logs depend on source CIDRs, verify with packet captures, flow logs, backend access logs, and CNI documentation in the real environment.
 
-## 6. Ai quản lý readiness và vòng đời endpoint ngoài?
+## 6. Who Manages Readiness and External Endpoint Lifecycles?
 
-Đây là điểm khác biệt lớn nhất giữa Service có selector và không selector.
+This is the biggest difference between selector-based and selectorless Services.
 
-**Với Pod-backed Service có selector**, Pod readiness và EndpointSlice được Kubernetes controller phối hợp. **Với backend VM ngoài cluster**, Kubernetes không có kubelet theo dõi process trên VM để tự biết backend đang khỏe.
+**With selector-based Pod Services**, Kubernetes controllers coordinate Pod readiness and EndpointSlices. **With external VM backends**, Kubernetes has no kubelet monitoring processes on the VM to know whether it is healthy.
 
 ~~~mermaid
 flowchart LR
-    M["Platform team / external endpoint controller"] --> HC["Kiểm tra IP, port, health, auth"]
+    M["Platform team / external endpoint controller"] --> HC["Check IP, port, health, auth"]
     HC --> ES["EndpointSlice addresses + ready"]
     ES --> K["Service dataplane"]
-    C["Pod client"] --> S["Service ClusterIP"]
+    C["Client Pod"] --> S["Service ClusterIP"]
     S --> K
     K --> V["Backend VM"]
 ~~~
 
-### 6.1. ready: true là một khẳng định, không phải phép đo
+### 6.1. `ready: true` Is an Assertion, Not a Measurement
 
 ~~~yaml
 endpoints:
@@ -317,60 +317,60 @@ endpoints:
       ready: true
 ~~~
 
-**ready: true** có nghĩa bên quản lý EndpointSlice **đang công bố endpoint đó đủ điều kiện để nhận traffic**. Nó không làm Kubernetes tự gửi HTTP GET tới VM để xác nhận.
+**`ready: true`** tells Kubernetes that the EndpointSlice manager **asserts this endpoint is eligible to receive traffic**. It does not cause Kubernetes to send HTTP GET probes to the VM.
 
-Nếu VM hỏng nhưng EndpointSlice vẫn để **ready: true**, dataplane vẫn có thể cố chuyển request đến endpoint không phục vụ, gây timeout hoặc lỗi ứng dụng.
+If the VM crashes while EndpointSlice still says **`ready: true`**, the dataplane continues forwarding requests to a dead endpoint, causing timeouts or errors.
 
-Vì vậy cần thiết kế **health checking và automation** độc lập:
+Therefore, implement independent **health checking and automation**:
 
-1. Kiểm tra TCP/HTTP/gRPC đúng cổng và đúng đường mạng.
-2. Phân biệt lỗi tạm thời với lỗi kéo dài bằng timeout, ngưỡng failure/success và hysteresis.
-3. Khi backend không thể phục vụ, đưa endpoint ra khỏi danh sách phục vụ hoặc đặt trạng thái phù hợp.
-4. Khôi phục endpoint khi kiểm tra đủ điều kiện.
-5. Ghi logs/metrics/Events về thay đổi và bảo vệ tránh flapping.
-6. Giữ quyền **patch/update EndpointSlice** cho controller/nhóm phụ trách, không cho bất kỳ workload nào tự sửa.
+1. Probe TCP/HTTP/gRPC on the actual port over the real network path.
+2. Distinguish transient blips from real outages using timeouts, failure/success thresholds, and hysteresis.
+3. When a backend fails health checks, remove it from serving endpoints or mark it unready appropriately.
+4. Restore the endpoint once checks recover consistently.
+5. Emit logs/metrics/Events on transitions and guard against flapping.
+6. Restrict **EndpointSlice patch/update** permissions to the dedicated controller/team, never arbitrary workloads.
 
-### 6.2. conditions.ready, serving và terminating
+### 6.2. `conditions.ready`, `serving`, and `terminating`
 
-EndpointSlice có các condition như **ready**, **serving** và **terminating** để mô tả khả năng phục vụ và quá trình rút endpoint theo semantics Kubernetes.
+EndpointSlices include `ready`, `serving`, and `terminating` conditions to represent serving capability and draining under Kubernetes semantics.
 
-Với backend ngoài cluster:
+For off-cluster backends:
 
-- Bên quản lý phải tự phản ánh health/draining lifecycle theo chính sách.
-- Khi chuẩn bị bảo trì VM, cần ngừng nhận traffic mới trước khi tắt backend nếu hệ thống hỗ trợ.
-- Không tự suy mọi proxy/dataplane sử dụng tất cả condition giống hệt ở mọi phiên bản; cần kiểm chứng cơ chế Service routing đang chạy.
+- The manager must reflect health and draining lifecycles according to policy.
+- Before VM maintenance, stop sending new traffic prior to shutting down the backend where supported.
+- Never assume every proxy/dataplane interprets all conditions identically across versions; verify your cluster's Service routing behavior.
 
-Ở lab đơn giản, ta dùng **ready: true** cho endpoint khỏe và có thể thử **ready: false** để hiểu hậu quả. Trong production, tránh sửa thủ công lặp đi lặp lại và thiếu audit; sử dụng reconciler hoặc automation có kiểm soát.
+In a simple lab, we set **`ready: true`** for a healthy endpoint and optionally test **`ready: false`** to see the effect. In production, avoid repeated un-audited manual edits; use a reconciler or controlled automation.
 
-### 6.3. Đổi IP và kết nối đang mở
+### 6.3. IP Changes and Open Connections
 
-Cập nhật EndpointSlice từ IP cũ sang IP mới làm dataplane hội tụ theo trạng thái mới. Nhưng:
+Updating an EndpointSlice from an old IP to a new IP converges the dataplane toward the new state. However:
 
-- Các kết nối TCP đã được thiết lập có thể vẫn gắn với đích cũ theo conntrack/proxy cho đến khi kết nối kết thúc.
-- Không bảo đảm tất cả clients chuyển sang backend mới ngay cùng một thời điểm.
-- Nếu backend cũ bị tắt đột ngột, request đang chạy có thể lỗi.
-- DNS Service có thể không đổi vì ClusterIP giữ nguyên; không dùng DNS TTL để suy thời gian toàn bộ data path cập nhật.
+- Established TCP connections may stay pinned to the old destination via conntrack/proxy until closed.
+- There is no guarantee all clients switch to the new backend instantaneously.
+- Abruptly shutting down the old backend can break in-flight requests.
+- Service DNS does not change because ClusterIP remains constant; never use DNS TTL to estimate data-path convergence.
 
-Nên phối hợp **draining**, health checks, traffic monitoring và thời gian chờ hợp lý khi thay hệ thống bên ngoài.
+Coordinate **draining**, health checks, traffic monitoring, and appropriate grace periods during external backend replacements.
 
-### 6.4. Không có chủ thể quản lý endpoint là một rủi ro vận hành
+### 6.4. Having No Endpoint Owner Is an Operational Hazard
 
-Nếu EndpointSlice được tạo một lần bởi một người rồi bỏ quên, mô hình rất dễ trở thành nợ kỹ thuật. Cần có:
+An EndpointSlice created once by hand and forgotten quickly becomes technical debt. You need:
 
-- **Owner rõ ràng** và nguồn desired state (GitOps hoặc inventory ngoài).
-- Quy trình **IP rotation**, thêm/gỡ backend và phê duyệt thay đổi.
-- Health checker hoặc controller có lịch kiểm tra.
-- Metrics/alert khi không có backend Ready hoặc khi các địa chỉ không reachable.
-- Quy tắc rollback và cleanup tài nguyên thủ công.
-- RBAC phân quyền Service và EndpointSlice phù hợp.
+- A **clear owner** and desired-state source (GitOps or external inventory).
+- Procedures for **IP rotation**, adding/removing backends, and change approval.
+- A scheduled health checker or controller.
+- Metrics/alerts when zero Ready backends remain or addresses become unreachable.
+- Rollback and manual resource cleanup procedures.
+- Appropriate RBAC separating Service and EndpointSlice permissions.
 
-**Service abstraction chỉ ổn định nếu thông tin endpoint phía sau nó được duy trì đúng.**
+**The Service abstraction is only as reliable as the endpoint data behind it.**
 
-## 7. So sánh với ExternalName và các cách tích hợp khác
+## 7. Comparing Against ExternalName and Other Integration Patterns
 
-Không phải mọi backend ngoài Kubernetes đều cần Service không selector. Hãy chọn dựa trên **đích là IP hay hostname**, **client có xử lý DNS/TLS đúng không** và **có cần Service dataplane chuyển tiếp traffic không**.
+Not every off-cluster backend needs a selectorless Service. Choose based on **whether the target is an IP or hostname**, **whether clients handle DNS/TLS properly**, and **whether you need the Service dataplane to forward traffic**.
 
-### 7.1. ExternalName là DNS alias
+### 7.1. ExternalName Is a DNS Alias
 
 ~~~yaml
 apiVersion: v1
@@ -383,24 +383,24 @@ spec:
   externalName: payments.internal.example.com
 ~~~
 
-Một **ExternalName Service** làm DNS trong cluster cung cấp alias kiểu CNAME tới hostname được khai báo (theo semantics DNS của cluster). Nó **không** tạo ClusterIP hay yêu cầu EndpointSlice để proxy tới IP backend như selectorless ClusterIP.
+An **ExternalName Service** tells cluster DNS to return a CNAME alias to the declared hostname (per cluster DNS semantics). It **does not** allocate a ClusterIP or use EndpointSlices to proxy to backend IPs like selectorless ClusterIP.
 
-Ví dụ một Java application gọi **legacy-payment-dns.integration.svc**: DNS có thể dẫn tới hostname **payments.internal.example.com**, rồi resolver/client tự kết nối tới địa chỉ mà hostname đó trả về.
+For example, when a Java app calls **legacy-payment-dns.integration.svc**, DNS returns **payments.internal.example.com**, and the resolver/client connects directly to the IP returned for that hostname.
 
-Những điều phải kiểm tra:
+Verify:
 
-- DNS từ **Pod** có phân giải được hostname externalName không?
-- NetworkPolicy/egress/firewall có cho phép Pod đi trực tiếp tới IP thực không?
-- Nếu dùng **HTTPS**, client gửi **Host header** và **TLS SNI** cho tên nào? Backend certificate có chứa tên đó không?
-- Có cần fixed Service ClusterIP cho các clients vốn không hỗ trợ CNAME hoặc không đổi Host/SNI không?
-- DNS TTL/IP rotation có được client, JVM DNS cache và resolver xử lý phù hợp không?
+- Can **Pods** resolve the `externalName` hostname via DNS?
+- Do NetworkPolicy/egress/firewalls allow Pods to reach the resolved IP directly?
+- With **HTTPS**, which **`Host` header** and **TLS SNI** does the client send? Does the backend certificate cover that name?
+- Do legacy clients lacking CNAME support or unable to adjust Host/SNI require a fixed ClusterIP?
+- Do clients, JVM DNS caches, and resolvers handle DNS TTLs and IP rotation properly?
 
-**ExternalName không phải transparent HTTP/TLS reverse proxy.** Khi gọi alias khác tên chứng chỉ của backend, TLS hostname verification hoặc virtual hosting có thể thất bại. Không tắt TLS validation để “sửa” mismatch; thiết kế client và proxy đúng tên.
+**ExternalName is not a transparent HTTP/TLS reverse proxy.** Calling an alias that differs from the backend's certificate name causes TLS hostname verification or virtual hosting failures. Never disable TLS validation to "fix" the mismatch; align client and proxy names properly.
 
 ### 7.2. Selectorless ClusterIP + EndpointSlice
 
 ~~~yaml
-# Service không selector
+# Selectorless Service
 spec:
   type: ClusterIP
   ports:
@@ -409,26 +409,26 @@ spec:
       targetPort: 8443
 ~~~
 
-EndpointSlice thủ công có thể trỏ tới IP/port cụ thể. Service vẫn cấp **ClusterIP** và dataplane chuyển các kết nối phù hợp. Nhưng **kết nối TCP tới 8443 không tự thay TLS Host/SNI**.
+Manual EndpointSlices can point to specific IPs and ports. The Service allocates a **ClusterIP** and the dataplane forwards connections. However, **TCP forwarding to 8443 still does not rewrite TLS Host/SNI**.
 
-Nếu ứng dụng Java sử dụng **https://legacy-payment.integration.svc** nhưng backend TLS certificate chỉ hợp lệ cho **payments.internal.example.com**, hostname verification có thể thất bại. Giải pháp là thiết kế đúng tên chứng chỉ/client/proxy, không dùng selectorless Service để âm thầm bỏ qua kiểm tra TLS.
+If the Java app calls **https://legacy-payment.integration.svc** while the backend's TLS certificate is issued only for **payments.internal.example.com**, hostname verification still fails. Solve this with proper certificates, client config, or an L7 proxy—never use selectorless Services to silently bypass TLS checks.
 
-### 7.3. Bảng chọn giải pháp
+### 7.3. Solution Selection Table
 
-| Nhu cầu | Cân nhắc | Điều cần kiểm chứng |
+| Requirement | Option to Consider | What Must Be Verified |
 | --- | --- | --- |
-| Alias một hostname đã có DNS | ExternalName | Client DNS behavior, HTTP Host, TLS SNI/certificate |
-| Một tập IP ngoài cluster cần tên Service nội bộ | Selectorless ClusterIP + EndpointSlice | IP reachability, manual health/rotation |
-| HTTP routing, path rewrite, TLS termination | Reverse proxy/Gateway/Ingress phù hợp | Controller, certificates, routes, auth |
-| Backend là Pods có nhãn ổn định | Service có selector | Readiness/EndpointSlice controller tự quản |
-| Backend cần khám phá từng địa chỉ trực tiếp | Headless Service, service discovery phù hợp | DNS semantics và clients chịu trách nhiệm cân bằng |
-| Dữ liệu stateful kết nối từ Java tới DB managed | Provider DNS hoặc Service/Proxy theo kiến trúc | TLS hostname, IP failover, connection pool |
+| Alias an existing DNS hostname | `ExternalName` | Client DNS handling, HTTP `Host`, TLS SNI/certificate |
+| Off-cluster IP set needing internal Service name | Selectorless ClusterIP + EndpointSlice | IP reachability, manual health/rotation |
+| HTTP routing, path rewrite, TLS termination | Reverse proxy / Gateway / Ingress | Controller, certificates, routes, auth |
+| Backends are Pods with stable labels | Selector-based Service | Readiness / automatic EndpointSlice controller |
+| Backends need direct per-member discovery | Headless Service + discovery | DNS semantics and client-side load balancing |
+| Stateful connection from Java to managed DB | Provider DNS or Service/Proxy per architecture | TLS hostname, IP failover, connection pools |
 
-Một Service không selector **không tự tạo thêm các tính năng** của reverse proxy như circuit breaking, retries, TLS termination, HTTP authentication hoặc health-based failover. Những chức năng đó thuộc ứng dụng, proxy/controller hay thành phần ngoại vi thích hợp.
+A selectorless Service **does not add reverse proxy features** such as circuit breaking, retries, TLS termination, HTTP auth, or health-based failover. Those belong to the application, proxy/controller, or appropriate external component.
 
-## 8. Headless Service không selector khác ClusterIP như thế nào?
+## 8. How Selectorless Headless Differs from Selectorless ClusterIP
 
-Có thể gặp một Service không selector và **clusterIP: None**:
+You may encounter a selectorless Service with **clusterIP: None**:
 
 ~~~yaml
 apiVersion: v1
@@ -444,48 +444,48 @@ spec:
       targetPort: 8080
 ~~~
 
-Với **headless Service**, DNS có thể trả các địa chỉ endpoints liên quan thay vì một ClusterIP duy nhất (theo cấu hình DNS và điều kiện endpoint). Client có thể kết nối trực tiếp tới backend IP và tự thực hiện logic chọn endpoint.
+With a **headless Service**, DNS returns the associated endpoint addresses directly instead of a single ClusterIP (subject to DNS config and endpoint conditions). Clients connect directly to backend IPs and implement endpoint selection themselves.
 
-So sánh:
+Comparison:
 
-| Đặc tính | Selectorless **ClusterIP** | Selectorless **headless** |
+| Characteristic | Selectorless **ClusterIP** | Selectorless **Headless** |
 | --- | --- | --- |
-| Service ClusterIP | Có | Không (**clusterIP: None**) |
-| DNS thông thường | Trả ClusterIP | Có thể trả endpoint addresses |
-| Proxy/lựa chọn backend | Service dataplane | Client/DNS discovery tham gia trực tiếp |
-| Quản lý endpoint | EndpointSlice thủ công/controller riêng | EndpointSlice thủ công/controller riêng |
-| Cần route tới backend ngoài? | Có, từ đường dataplane phù hợp | Có, từ client Pod tới backend |
-| Khi backend đổi IP | Update EndpointSlice | Update EndpointSlice, xét thêm DNS/client caching |
-| Tình huống ưu tiên | Muốn tên và ClusterIP ổn định | Muốn clients thấy tập endpoint trực tiếp |
+| Service ClusterIP | Yes | No (**clusterIP: None**) |
+| Standard DNS response | Returns ClusterIP | Can return endpoint addresses |
+| Proxy / backend selection | Service dataplane | Client / DNS discovery participates directly |
+| Endpoint management | Manual EndpointSlice / custom controller | Manual EndpointSlice / custom controller |
+| Needs routes to off-cluster backends? | Yes, from dataplane path | Yes, from client Pods to backends |
+| When backend IP changes | Update EndpointSlice | Update EndpointSlice, plus account for DNS/client caching |
+| Preferred when | Want stable name and ClusterIP VIP | Want clients to see endpoint set directly |
 
-**Chỉ dùng headless nếu client hiểu cách chọn và phục hồi endpoint**. Một số thư viện Java chỉ chọn địa chỉ đầu tiên của DNS answer, cache DNS lâu hoặc không xử lý IP hỏng tốt. Với legacy TCP service, ClusterIP selectorless thường dễ giấu biến động IP hơn, nhưng vẫn cần health management.
+**Use headless only when clients know how to pick and fail over across endpoints.** Some Java libraries grab only the first DNS answer, cache DNS indefinitely, or handle dead IPs poorly. For legacy TCP services, selectorless ClusterIP hides IP churn more cleanly, while still requiring health management.
 
-## 9. Những gì không hoạt động như Pod-backed Service
+## 9. What Behaves Differently from Pod-Backed Services
 
-### 9.1. kubectl port-forward service không selector có thể bị từ chối
+### 9.1. `kubectl port-forward service` on Selectorless Services Can Be Rejected
 
-Đây là điểm rất quan trọng trong quá trình debugging:
+This is a critical debugging detail:
 
 ~~~bash
 kubectl -n integration port-forward service/legacy-payment 8080:80
 ~~~
 
-Với **Service không có selector và endpoints không được ánh xạ từ Pod do Kubernetes quản lý**, lệnh **kubectl port-forward service/...** không phải phương án truy cập backend đáng tin cậy và có thể bị API server từ chối.
+For **selectorless Services whose endpoints are not mapped from Kubernetes Pods**, **`kubectl port-forward service/...`** is not a reliable access method and can be rejected by the API server.
 
-Lý do bảo mật: API server **không được dùng như một proxy tùy ý tới các IP bên ngoài mà người gọi có thể không được phép truy cập**. Việc port-forward một Service thông thường thường cần tìm được Pod tương ứng để forward, còn selectorless Service không có Pod selector phục vụ bước đó.
+Security reason: the API server **must not act as an arbitrary proxy to external IPs callers may not be authorized to reach**. Forwarding to a normal Service locates a backing Pod to tunnel into, whereas a selectorless Service has no Pod selector for that step.
 
-Thay vì cố “sửa” bằng cách thêm selector giả:
+Instead of "fixing" it by adding a dummy selector:
 
-- Dùng một **Pod client chẩn đoán** trong namespace được phép, có RBAC và NetworkPolicy phù hợp.
-- Thử **Service DNS/ClusterIP** từ chính Pod client.
-- Kiểm tra routing/firewall trên đường thực tế tới VM.
-- Nếu mục đích là kiểm tra app chạy trong Pod lab, có thể port-forward **trực tiếp Pod** bằng quyền được cấp, nhưng đó là đường khác với Service selectorless.
+- Run a **diagnostic client Pod** in an authorized namespace with proper RBAC and NetworkPolicy.
+- Test **Service DNS/ClusterIP** from that client Pod.
+- Verify routing/firewalls along the real path to the VM.
+- If testing an app inside a lab Pod, port-forward **directly to that Pod** if permitted, recognizing it is a separate path from the selectorless Service.
 
-### 9.2. Không dựa vào đối tượng Endpoints cũ để chứng minh EndpointSlice đúng
+### 9.2. Do Not Rely on Legacy `Endpoints` to Prove EndpointSlice Is Right
 
-Kubernetes có cả API **Endpoints** truyền thống và **EndpointSlice**. EndpointSlice là mô hình khuyến nghị để quản lý tập endpoints, hỗ trợ quy mô và metadata tốt hơn.
+Kubernetes has both the legacy **`Endpoints`** API and **`EndpointSlice`**. EndpointSlice is the recommended model for managing endpoint sets with better scale and metadata.
 
-Nếu bạn tạo **EndpointSlice thủ công** cho một selectorless Service, đừng mặc định **kubectl get endpoints** sẽ hiển thị cùng danh sách một cách chính xác. Hãy kiểm tra đúng EndpointSlices:
+If you create a **manual EndpointSlice** for a selectorless Service, never assume **`kubectl get endpoints`** displays the same list accurately. Always inspect EndpointSlices directly:
 
 ~~~bash
 kubectl -n integration get endpointslices \
@@ -495,218 +495,218 @@ kubectl -n integration get endpointslices \
   -l 'kubernetes.io/service-name=legacy-payment' -o yaml
 ~~~
 
-Không tạo đồng thời legacy Endpoints và EndpointSlice thủ công với cùng backend theo cách thiếu kiểm soát vì có thể gây dữ liệu trùng/mâu thuẫn tùy cơ chế mirroring và dataplane. Tổ chức cần xác định **một nguồn quản lý endpoints chính thức**.
+Never maintain both legacy `Endpoints` and manual `EndpointSlices` for the same backend haphazardly, as mirroring and dataplane behavior can produce duplicates or conflicts. Pick **one authoritative endpoint source**.
 
-### 9.3. Không tự có readiness như Pod
+### 9.3. No Automatic Pod-Style Readiness
 
-Backend ở VM không có **Pod.status.conditions** để Kubernetes tự cập nhật. Không có readinessProbe do kubelet thực thi đối với máy ảo đó. Đặt **conditions.ready: true** trong EndpointSlice chỉ phản ánh quyết định của bên quản lý.
+VM backends have no **`Pod.status.conditions`** updated by Kubernetes, and kubelet runs no `readinessProbe` against the VM. Setting **`conditions.ready: true`** in an EndpointSlice merely reflects the manager's assertion.
 
-Nếu VM sống nhưng API hỏng vì database, TCP connect có thể vẫn thành công nhưng request nghiệp vụ lỗi. Một health checker phù hợp cần đo đúng khả năng phục vụ (ví dụ HTTP readiness) chứ không chỉ mở được socket.
+If the VM is up yet its API fails due to a database outage, a TCP connect probe still succeeds while business requests fail. A proper health checker must verify actual serving readiness (e.g., HTTP readiness) rather than just opening a socket.
 
-### 9.4. Không tự gán đúng node topology
+### 9.4. No Automatic Node Topology Assignment
 
-Với external endpoints, những field như **nodeName**, **zone**, topology hints hoặc locality có thể không có/không tương đương vị trí của Pod trong cluster. Không áp dụng máy móc **externalTrafficPolicy: Local**, topology-aware routing hoặc giả định local endpoint cho IP của máy ảo.
+For external endpoints, fields like **`nodeName`**, **`zone`**, topology hints, or locality may be absent or meaningless relative to cluster nodes. Never blindly enable **`externalTrafficPolicy: Local`**, topology-aware routing, or assume local-node affinity for VM IPs.
 
-Nếu cần traffic locality giữa các vùng, phải thiết kế và kiểm chứng với network architecture và CNI/dataplane, không chỉ thêm một field nodeName giả.
+If cross-zone locality is required, design and test it against your network architecture and CNI/dataplane instead of inserting fake `nodeName` values.
 
-## 10. Mạng tới backend ngoài Kubernetes
+## 10. Networking to Off-Cluster Backends
 
-Service proxy có thể biết **10.50.20.10:8080**, nhưng packet vẫn cần đến được VM.
+The Service proxy may know **`10.50.20.10:8080`**, yet packets still have to reach the VM.
 
 ~~~mermaid
 flowchart LR
-    P["Pod Java trong cluster"] --> C["Service DNS / ClusterIP"]
+    P["In-cluster Java Pod"] --> C["Service DNS / ClusterIP"]
     C --> D["Kubernetes dataplane / NAT"]
     D --> R["CNI egress / node route / peering / VPN"]
-    R --> F["Firewall / security group của VM"]
+    R --> F["VM firewall / security group"]
     F --> V["Backend 10.50.20.10:8080"]
     V --> R
     R --> P
 ~~~
 
-Sơ đồ logic không cam kết request và response đi cùng từng hop theo đúng thứ tự ở mọi cluster. Điều cần nhớ là **routing hai chiều, NAT và ACL thực** quyết định kết quả.
+This logical diagram does not require requests and responses to traverse every hop in exact order on every cluster. The takeaway is that **bidirectional routing, NAT, and real ACLs** govern connectivity.
 
-### 10.1. Những giả định cần xác minh
+### 10.1. Assumptions to Verify
 
-1. **VM IP có thật và còn được gán cho backend?** Không sử dụng địa chỉ test/documentation như endpoint production.
-2. **Node/CNI có route tới subnet VM không?** Có VPC peering, VPN, Direct Connect/ExpressRoute hoặc tuyến nội bộ hợp lệ?
-3. **Firewall phía VM cho phép IP nguồn nào?** Source có thể là Pod IP, Node IP hoặc SNAT IP.
-4. **Backend đang listen trên đúng port?** Service port 80 không có nghĩa VM nghe 80 khi EndpointSlice port 8080.
-5. **NetworkPolicy hoặc policy egress có ảnh hưởng không?** CNI có thực thi cho luồng này và dùng IP nguồn/đích nào?
-6. **Return path có hợp lệ?** TCP SYN có thể tới VM nhưng reply không quay được về cluster nếu thiếu route.
-7. **TLS certificate và SNI có đúng với hostname mà ứng dụng dùng?**
-8. **DNS Service và EndpointSlice có đồng bộ theo desired state không?**
+1. **Is the VM IP real and still assigned to the backend?** Never use test/documentation addresses in production endpoints.
+2. **Do Nodes/CNI have routes to the VM subnet?** Are VPC peering, VPN, Direct Connect/ExpressRoute, or internal routes valid?
+3. **Which source IPs does the VM firewall allow?** Observed sources may be Pod IPs, Node IPs, or SNAT IPs.
+4. **Is the backend listening on the right port?** Service port 80 does not mean the VM listens on 80 when EndpointSlice port is 8080.
+5. **Do NetworkPolicies or egress policies apply?** Does the CNI enforce them on this flow and against which source/destination IPs?
+6. **Is the return path valid?** A TCP SYN can reach the VM while replies drop if return routes back to the cluster are missing.
+7. **Do TLS certificates and SNI match the hostname the app calls?**
+8. **Are Service DNS and EndpointSlices synced with desired state?**
 
-**Kubernetes Service abstraction không thay thế cấu hình mạng vật lý/cloud để đi tới backend ngoài cluster.**
+**Kubernetes Service abstraction does not replace physical or cloud networking to reach external backends.**
 
-### 10.2. Source IP và firewall
+### 10.2. Source IP and Firewalls
 
-Một firewall có thể được cấu hình chỉ cho nguồn **Pod CIDR**, nhưng mạng đi ra lại SNAT thành **Node IP** hoặc egress gateway IP. Ngược lại, một mạng riêng có thể giữ Pod IP nếu có routing đầy đủ.
+A firewall might allow only **Pod CIDR**, while outbound traffic is SNATed to a **Node IP** or egress gateway IP. Conversely, a private network with full Pod routing might preserve Pod IPs.
 
-Đừng đoán IP nguồn từ Service YAML. Dùng packet captures, flow logs, backend access logs và tài liệu CNI để xác nhận trong môi trường thực.
+Never guess source IPs from Service YAML. Verify using packet captures, flow logs, backend access logs, and CNI docs in the real environment.
 
-Nếu backend cần whitelist, ưu tiên **egress gateway hoặc NAT IP ổn định** theo chính sách của nền tảng hơn việc whitelist mọi Node IP biến động, khi giải pháp đó phù hợp.
+When backends require IP allowlisting, prefer a **stable egress gateway or NAT IP** per platform policy over allowlisting dynamic Node IPs where appropriate.
 
-### 10.3. Có cần mở truy cập Internet không?
+### 10.3. Does This Require Internet Access?
 
-Không. Một trường hợp sử dụng rất phổ biến là tích hợp **máy ảo private trong mạng doanh nghiệp**. Service trong cluster có thể proxy qua private network, hoàn toàn không cấp public IP và không lộ NodePort.
+No. A very common use case is integrating **private VMs on a corporate network**. A cluster Service can proxy across private networks without any public IPs or NodePorts.
 
-Nếu backend ngoài nằm trên Internet, cần đánh giá outbound firewall/egress policy, TLS, hostname verification và security monitoring. Đừng dùng selectorless Service để âm thầm bypass chính sách truy cập ngoài.
+If the external backend lives on the Internet, evaluate outbound firewalls/egress policies, TLS, hostname verification, and security monitoring. Never use a selectorless Service to silently bypass outbound access controls.
 
-## 11. Bảo mật: EndpointSlice có thể định tuyến tới địa chỉ nhạy cảm
+## 11. Security: EndpointSlices Can Route to Sensitive Addresses
 
-Quyền sửa **EndpointSlice** rất đáng chú ý. Với selectorless Service, người có quyền cập nhật endpoint IP có thể khiến workload gọi một đích khác trong mạng, ngay cả khi **Service name không đổi**.
+Permission to edit **EndpointSlices** is security-sensitive. On a selectorless Service, anyone allowed to update endpoint IPs can redirect workload traffic to a different network target, even while the **Service name stays identical**.
 
-Ví dụ một API đáng tin cậy gọi **legacy-payment.integration.svc**. Nếu kẻ có quyền sửa EndpointSlice thay IP thành một hệ thống nội bộ không được phép, traffic có thể bị gửi sai đích hoặc rò rỉ dữ liệu nghiệp vụ.
+For example, a trusted API calls **legacy-payment.integration.svc**. If someone authorized to edit EndpointSlices swaps the IP to a restricted internal system, traffic gets sent to the wrong target or leaks sensitive business data.
 
-### 11.1. RBAC tối thiểu
+### 11.1. Least-Privilege RBAC
 
-Đội ngũ hoặc controller thực sự quản lý endpoint có thể cần quyền:
+Teams or controllers actually managing endpoints typically need:
 
-- **get/list/watch** EndpointSlices trong namespace liên quan.
-- **create/patch/update** EndpointSlices cụ thể theo mô hình reconciler.
-- Quyền đọc Service và các đối tượng quan sát cần thiết.
+- **`get/list/watch`** on EndpointSlices in the relevant namespace.
+- **`create/patch/update`** on specific EndpointSlices per reconciler design.
+- Read access to Services and required observability objects.
 
-Không tự động cấp:
+Never automatically grant:
 
-- **cluster-admin** cho controller chỉ sửa endpoint trong một namespace.
-- Quyền sửa **services/endpointslices** toàn cluster nếu chỉ quản lý một integration.
-- Quyền sửa EndpointSlice cho mọi application Service vì tiện dùng chung.
+- **`cluster-admin`** to a controller managing endpoints in one namespace.
+- Cluster-wide **`services/endpointslices`** write permissions when managing a single integration.
+- EndpointSlice write access across all app Services out of convenience.
 
-RBAC đối với một số thao tác có thể giới hạn bằng **resourceNames** theo verb và schema API, nhưng **create** thường không thể bị giới hạn bằng resourceNames như một patch theo tên. Nếu cần giới hạn chặt, kết hợp namespace isolation, admission policy và service account riêng.
+RBAC supports **`resourceNames`** on certain verbs per API schema, though **`create`** generally cannot be constrained by `resourceNames` the way named `patch` can. For tight isolation, combine namespace boundaries, admission policies, and dedicated ServiceAccounts.
 
-### 11.2. Phân tách quyền quản lý Service và endpoint
+### 11.2. Separating Service Ownership from Endpoint Ownership
 
-Một mô hình tốt:
+A sound division of duties:
 
-- **Application team** quản lý client app và contract Service name/port.
-- **Platform/integration team** quản lý tập backend IP, health checks, TLS routing và EndpointSlice.
-- **Security/network team** phê duyệt destination CIDRs, egress rules và audit.
-- **GitOps/controller** đối soát theo một nguồn desired state được version.
+- **Application team** owns client apps and the Service name/port contract.
+- **Platform/integration team** manages the backend IP set, health checks, TLS routing, and EndpointSlices.
+- **Security/network team** approves destination CIDRs, egress rules, and audits.
+- **GitOps/controller** reconciles from a versioned desired-state source.
 
-Tách quyền này tránh trường hợp app team vô tình sửa backend của hệ thống nhạy cảm khi chỉ định thay image Java.
+Separating permissions prevents an app team from accidentally altering sensitive backend targets when merely updating a Java container image.
 
-### 11.3. Admission, allowlist và kiểm tra endpoint
+### 11.3. Admission Control, Allowlists, and Endpoint Validation
 
-Với các integration quan trọng, cân nhắc:
+For critical integrations, consider:
 
-- Admission policy giới hạn **destination CIDR**, namespace, Service name, labels và người quản lý.
-- Validation ngăn **loopback/link-local**, **ClusterIP của Service khác**, sai addressType và sai port.
-- Chỉ cho phép kết nối tới subnet được network team phê duyệt.
-- Chứng chỉ TLS mTLS giữa client và backend khi phù hợp.
-- Logging/audit cho mọi thay đổi EndpointSlice.
-- Controller tránh ghi đè EndpointSlice không thuộc quyền quản lý của mình.
+- Admission policies restricting **destination CIDRs**, namespaces, Service names, labels, and managers.
+- Validation blocking **loopback/link-local**, **other Services' ClusterIPs**, mismatched `addressType`, and invalid ports.
+- Restricting connections to network-approved subnets only.
+- TLS/mTLS between clients and backends where appropriate.
+- Audit logging on every EndpointSlice write.
+- Controllers refusing to overwrite EndpointSlices they do not own.
 
-**EndpointSlice không phải cơ chế bảo mật thay TLS/mTLS hoặc authorization của backend**. Nó chỉ mô tả nơi chuyển packet, không xác minh identity ứng dụng đích.
+**EndpointSlice is not a security control replacing backend TLS/mTLS or authorization.** It tells the network where to send packets; it does not verify the destination app's identity.
 
-## 12. Quản lý nhiều backend và thay đổi có kiểm soát
+## 12. Managing Multiple Backends and Controlled Changes
 
-Giả sử legacy API có hai VM:
+Suppose the legacy API runs on two VMs:
 
 ~~~text
 10.50.20.10:8080  primary
 10.50.20.11:8080  secondary
 ~~~
 
-Có thể khai báo hai endpoints trong một EndpointSlice như phần 4, hoặc nhiều EndpointSlices do controller quản lý khi tập endpoints lớn. Service dataplane sẽ biết các endpoint phù hợp, nhưng **không có bảo đảm ứng dụng luôn dùng primary trước rồi mới secondary** chỉ vì thứ tự khai báo.
+You can list both endpoints in one EndpointSlice as in Section 4, or across multiple EndpointSlices managed by a controller at scale. The Service dataplane sees all eligible endpoints, yet **there is no guarantee apps always hit primary before secondary** solely based on declaration order.
 
-### 12.1. Không dùng thứ tự endpoints làm độ ưu tiên
+### 12.1. Do Not Treat Endpoint Order as Priority
 
-EndpointSlice không phải cấu hình “primary/backup với ưu tiên 1/2” của application-level load balancer. Nếu nghiệp vụ yêu cầu:
+EndpointSlice is not an application-level load balancer's "primary/backup priority 1/2" config. If business rules require:
 
-- Chỉ gọi primary trừ khi health fail.
-- Giữ sticky session.
-- Circuit breaker.
-- Retry có jitter, bounded timeout.
-- Kiểm tra transaction idempotency.
+- Calling primary exclusively unless it fails health checks,
+- Sticky sessions,
+- Circuit breaking,
+- Bounded retries with jitter,
+- Transaction idempotency checks,
 
-thì phải triển khai ở tầng ứng dụng, proxy hoặc controller health quản lý tập Ready endpoints. Thứ tự địa chỉ YAML không tự quyết định thuật toán ưu tiên kết nối.
+implement those in the application, an L7 proxy, or a health controller updating Ready endpoints. YAML address ordering does not dictate connection priority.
 
-### 12.2. Quản lý rollover IP
+### 12.2. Managing IP Rollovers
 
-Quy trình thực tế:
+Practical workflow:
 
-1. Provision backend mới và kiểm tra mạng, TLS, schema/contract API.
-2. Thêm endpoint mới hoặc thay endpoint cũ theo kế hoạch được review.
-3. Quan sát tỷ lệ kết nối, lỗi HTTP, latency và backend health.
-4. Tạm ngừng đưa kết nối mới tới backend cũ khi cần drain.
-5. Đợi kết nối cũ hoặc các transaction hoàn tất trong giới hạn đã định.
-6. Gỡ endpoint cũ, giữ rollback window khi phù hợp.
-7. Ghi lại Git revision, EndpointSlice change và kết quả xác minh.
+1. Provision the new backend and verify networking, TLS, and API contract/schema.
+2. Add the new endpoint or swap the old one per reviewed change plan.
+3. Monitor connection ratios, HTTP errors, latency, and backend health.
+4. Stop sending new connections to the old backend when draining.
+5. Wait for existing connections or in-flight transactions to finish within bounded limits.
+6. Remove the old endpoint, keeping a rollback window where appropriate.
+7. Record the Git revision, EndpointSlice change, and verification results.
 
-Nếu chỉ sửa trực tiếp IP và tắt backend cũ ngay, các kết nối giữ lâu hoặc conntrack entries có thể còn sử dụng đích cũ, gây lỗi ngắn hạn.
+Immediately overwriting the IP and powering down the old VM breaks long-lived connections or conntrack flows still pointing to the old IP.
 
-### 12.3. Dùng controller/reconciler khi endpoints thay đổi thường xuyên
+### 12.3. Use a Controller/Reconciler When Endpoints Change Frequently
 
-Nếu backend đến từ CMDB, registry, service discovery, health monitor hoặc cloud API, một controller có thể:
+If backends come from a CMDB, registry, service discovery, health monitor, or cloud API, a controller can:
 
 ~~~mermaid
 flowchart TD
     INV["Source of truth: CMDB / registry / desired config"] --> R["Reconciler"]
     HC["Health checker"] --> R
-    R --> V["Validate IP, ports, ownership, limits"]
-    V --> ES["Apply EndpointSlice do mình quản lý"]
+    R --> V["Validate IPs, ports, ownership, limits"]
+    V --> ES["Apply owned EndpointSlices"]
     ES --> DP["Service dataplane"]
     DP --> B["External backends"]
-    ES --> OBS["Metrics / audit / alert"]
+    ES --> OBS["Metrics / audit / alerts"]
 ~~~
 
-Một reconciler cần:
+A reconciler should:
 
-- Không quản lý những EndpointSlices không mang **managed-by** của mình.
-- Duy trì trạng thái mong muốn idempotent khi chạy lại.
-- Có timeout, retry/backoff và tránh health flapping.
-- Tạo/sửa/xóa theo thứ tự an toàn, không để Service không có backend ngoài ý muốn.
-- Thực thi API update với optimistic concurrency/SSA ownership phù hợp.
-- Tránh endpoint IP bất hợp lệ hoặc bên ngoài allowlist.
-- Dừng hoặc fail safe khi inventory không đáng tin cậy, tránh xóa hàng loạt endpoints chỉ do một lần registry timeout.
+- Never touch EndpointSlices lacking its own **`managed-by`** label.
+- Maintain desired state idempotently across runs.
+- Use timeouts, retries/backoff, and anti-flapping hysteresis.
+- Sequence creates/updates/deletes safely without accidentally leaving the Service with zero backends.
+- Apply API updates using optimistic concurrency or Server-Side Apply ownership.
+- Reject invalid or non-allowlisted endpoint IPs.
+- Fail safe when inventory is unreliable—never wipe all endpoints because of a single registry timeout.
 
-### 12.4. OwnerReference và dọn dẹp
+### 12.4. OwnerReference and Cleanup
 
-Có thể chọn đặt **ownerReferences** tới Service khi vòng đời EndpointSlice phải gắn với Service, nhưng cần đảm bảo UID, namespace, GC behavior và controller ownership đúng. Với EndpointSlice tạo thủ công không có ownerReferences, **xóa Service có thể để lại EndpointSlice mồ côi**.
+You may set **`ownerReferences`** pointing to the Service when the EndpointSlice lifecycle should follow the Service, ensuring accurate UID, namespace, GC behavior, and controller ownership. For manually created EndpointSlices without `ownerReferences`, **deleting the Service can leave orphaned EndpointSlices behind**.
 
-Đừng giả định Garbage Collector sẽ dọn mọi EndpointSlice thủ công chỉ vì label service-name trỏ tới một Service đã bị xóa. Lab sẽ **xóa EndpointSlice riêng**, rồi mới xóa Service.
+Never assume the Garbage Collector cleans up manual EndpointSlices merely because `service-name` references a deleted Service. In the lab, **delete the EndpointSlice explicitly**, then delete the Service.
 
-## 13. Thông tin nào Kubernetes sẽ không tự suy từ backend ngoài?
+## 13. What Kubernetes Does Not Infer from Off-Cluster Backends
 
-| Thuộc tính | Pod-backed Service có selector | Selectorless Service + manual EndpointSlice |
+| Attribute | Selector-Based Pod Service | Selectorless Service + Manual EndpointSlice |
 | --- | --- | --- |
-| Địa chỉ backend | Pod IP được controller quan sát | Địa chỉ được khai báo/đối soát thủ công |
-| Tình trạng Ready | Từ Pod/EndpointSlice controller theo semantics | Bên quản lý tự xác định và cập nhật |
-| Cổng đích | Suy từ Service targetPort + Pod port thích hợp | EndpointSlice port phải khai báo đúng |
-| Pod lifecycle | Deployment/ReplicaSet/StatefulSet theo dõi | VM/bare metal không do các controller này quản lý |
-| NodeName/topology | Có thể lấy từ Pod/Node | Không được tự suy nếu là backend ngoài |
-| Thay Pod IP | Controller cập nhật endpoints | Phải cập nhật IP khi backend đổi |
-| DNS tên Service | Có với Service phù hợp | Có với Service phù hợp |
-| ClusterIP proxy path | Có | Có, nếu dataplane và endpoint IP hợp lệ |
-| Liveness/readiness probes | Kubelet chạy trên Pod | Không có kubelet kiểm tra VM từ Service |
-| kubectl port-forward service | Thường có thể tìm Pod khi selector phù hợp | Không nên dùng, có thể bị từ chối |
-| Network reachability | CNI tới Pod IP | Cần routing/firewall/NAT tới external IP |
-| TLS identity | Ứng dụng/proxy quản lý | Vẫn do ứng dụng/proxy quản lý |
-| Change audit | Pod/Service/controller history | Cần audit cả EndpointSlice và inventory nguồn |
+| Backend address | Pod IP observed by controller | Manually declared or externally reconciled IP |
+| Ready status | Derived from Pod/EndpointSlice controller semantics | Determined and updated by the manager |
+| Target port | Resolved from Service `targetPort` + Pod port | `EndpointSlice` port must be explicitly right |
+| Pod lifecycle | Tracked by Deployment/ReplicaSet/StatefulSet | VMs/bare metal are outside those controllers |
+| NodeName / topology | Derived from Pod/Node | Cannot be inferred automatically for off-cluster backends |
+| Pod IP change | Controller updates endpoints | Must update IP when backend changes |
+| Service DNS name | Provided for matching Service | Provided for matching Service |
+| ClusterIP proxy path | Works | Works if dataplane and endpoint IPs are valid |
+| Liveness/readiness probes | Kubelet runs them against Pods | Kubelet runs no probes against external VMs |
+| `kubectl port-forward service` | Usually finds backing Pod via selector | Unreliable; may be rejected by API server |
+| Network reachability | CNI to Pod IP | Requires routing/firewalls/NAT to external IP |
+| TLS identity | Managed by app/proxy | Still managed by app/proxy |
+| Change audit | Pod/Service/controller history | Audit both EndpointSlices and source inventory |
 
-Một endpoint có **addressType IPv4, ready true, port 8080** hoàn toàn có thể sai về mặt nghiệp vụ nếu server là database khác hoặc đang chạy API không tương thích. Kubernetes không tự xác minh giao thức hay hợp đồng ứng dụng đằng sau IP đó.
+An endpoint showing **`addressType IPv4, ready true, port 8080`** can still be functionally wrong if the server is a different database or an incompatible API. Kubernetes does not verify the protocol or application contract behind that IP.
 
-## 14. Lab an toàn: Service không selector + EndpointSlice thủ công
+## 14. Safe Lab: Selectorless Service + Manual EndpointSlice
 
-Lab chia làm hai giai đoạn:
+The lab has two stages:
 
-1. **Mô phỏng backend bằng một Pod đơn lẻ** để có IP thực, endpoint HTTP sẵn sàng và đường mạng test được. Pod này **không được Service chọn bằng selector**; chỉ có **EndpointSlice thủ công** liên kết Pod IP với Service. Điều này chứng minh cơ chế của selectorless Service mà không đòi hỏi máy ảo bên ngoài.
-2. **Áp dụng nguyên tắc với backend ngoài Kubernetes**: thay IP/port EndpointSlice bằng địa chỉ của VM/API được cấp phép và có route. Giai đoạn này là phần tích hợp thực tế nhưng chỉ thực hiện nếu có tài nguyên ngoài cluster phù hợp; không dùng địa chỉ tùy tiện.
+1. **Simulate a backend with a standalone Pod** to get a real IP, a ready HTTP endpoint, and a testable network path. This Pod is **not selected by any Service selector**; only a **manual EndpointSlice** links its Pod IP to the Service. This proves selectorless mechanics without needing an external VM.
+2. **Apply the pattern to an off-Pod backend**: swap the EndpointSlice IP/port to a real authorized VM/API address with routing. This stage is real-world integration and should only be run when an approved off-cluster target exists—never use random addresses.
 
-**Lưu ý trung thực:** backend Pod ở giai đoạn 1 **không phải endpoint ngoài Pod**. Nó chỉ là **giả lập một IP backend** để minh họa dataplane, vì một lab có thể chạy độc lập không thể giả định người học có sẵn VM và đường VPN. Chính khả năng thay IP Pod mô phỏng bằng IP máy ảo ở giai đoạn 2 là điều cần học.
+**Honest note:** the Pod in Stage 1 **is not an off-cluster endpoint**. It simply **simulates a backend IP** to demonstrate the dataplane, since a self-contained lab cannot assume every learner has an external VM and VPN. Knowing how to swap that simulated Pod IP for a real VM IP in Stage 2 is the core takeaway.
 
-### 14.1. Yêu cầu và an toàn
+### 14.1. Prerequisites and Safety
 
-- Cluster thử nghiệm hoặc namespace riêng được cấp quyền; không sử dụng production.
-- kubectl đã kết nối đúng context, quyền tạo Namespace/Pod/Service/EndpointSlice trong namespace lab.
-- Cluster có IPv4 Pod network và image **python:3.12-alpine**, **busybox:1.36** có thể kéo. Nếu chỉ IPv6, cần điều chỉnh EndpointSlice addressType và IP tương ứng.
-- Không tạo NodePort, LoadBalancer hoặc Ingress; Service chỉ là **ClusterIP**.
-- Không sửa kube-proxy/CNI, Node labels, taints, firewall, DNS hoặc EndpointSlices của ứng dụng khác.
-- Backend mô phỏng không chứa credentials, không cần service account token, dùng tài nguyên nhỏ, có readinessProbe và health endpoint.
-- Xóa rõ EndpointSlice thủ công sau bài vì nó không mặc định được Garbage Collector dọn theo Service.
+- A test cluster or authorized dedicated namespace; never production.
+- `kubectl` pointing to the right context, with permissions to create Namespace/Pod/Service/EndpointSlice in the lab namespace.
+- Cluster with IPv4 Pod networking and ability to pull **`python:3.12-alpine`** and **`busybox:1.36`**. On IPv6-only clusters, adjust EndpointSlice `addressType` and IPs accordingly.
+- Do not create NodePort, LoadBalancer, or Ingress; Service is **ClusterIP** only.
+- Do not modify kube-proxy/CNI, Node labels, taints, firewalls, DNS, or other apps' EndpointSlices.
+- The simulated backend holds no credentials, needs no ServiceAccount token, uses minimal resources, and includes `readinessProbe` and health endpoints.
+- Explicitly delete the manual EndpointSlice afterward because Garbage Collector will not auto-clean it with the Service.
 
-### 14.2. Bước 1 — Xác minh context và namespace
+### 14.2. Step 1 — Verify Context and Namespace
 
 ~~~bash
 kubectl config current-context
@@ -718,11 +718,11 @@ kubectl auth can-i create endpointslices.discovery.k8s.io -n bridge-lab
 kubectl auth can-i patch endpointslices.discovery.k8s.io -n bridge-lab
 ~~~
 
-Nếu namespace **bridge-lab** đã tồn tại, xác nhận nó do bạn sở hữu/dành riêng cho lab. Nếu không có quyền tạo namespace, dùng namespace được cấp và thay đồng bộ **metadata.namespace**, **DNS name** và mọi lệnh **-n** bên dưới.
+If **`bridge-lab`** already exists, confirm you own it and it is dedicated to this lab. If you lack namespace creation permission, use an assigned namespace and update **`metadata.namespace`**, **DNS names**, and all **`-n`** flags consistently.
 
-**Không yêu cầu quyền cluster-admin** chỉ để chạy bài. Nếu tài khoản không có quyền EndpointSlice trong lab, cần được cấp quyền namespace phù hợp hoặc bỏ qua phần apply thực tế; đừng tự cấp quyền rộng hơn chính sách của tổ chức.
+**No `cluster-admin` permission is required** for this lab. If your account lacks EndpointSlice permissions in the lab, request namespace-scoped permission or skip the live apply steps; never grant yourself broader permissions than organizational policy permits.
 
-### 14.3. Bước 2 — Lưu file backend-and-service.yaml
+### 14.3. Step 2 — Save `backend-and-service.yaml`
 
 ~~~yaml
 apiVersion: v1
@@ -819,15 +819,15 @@ spec:
       targetPort: 8080
 ~~~
 
-Quan sát quan trọng:
+Key observations:
 
-- Pod **backend-sim** có label **lab-role**, nhưng Service **không có spec.selector**.
-- Container lắng nghe thực sự tại **0.0.0.0:8080** trong Pod.
-- Service có **port: 80** và **targetPort: 8080** nhưng **không tự sinh EndpointSlice** cho backend-sim.
-- Không có secrets hoặc traffic công khai. Security context hạn chế các khả năng không cần thiết.
-- Pod mô phỏng không được quản lý bởi Deployment; nếu Pod bị tạo lại với IP khác, EndpointSlice thủ công **không tự cập nhật**. Đây là một minh họa trực tiếp rủi ro stale endpoints.
+- Pod **`backend-sim`** has label **`lab-role`**, while the Service **has no `spec.selector`**.
+- The container actually listens on **0.0.0.0:8080** inside the Pod.
+- The Service has **port: 80** and **targetPort: 8080**, yet **generates no EndpointSlice** for `backend-sim`.
+- No secrets or public exposure; `securityContext` drops unnecessary privileges.
+- The simulated Pod is not managed by a Deployment; if deleted and recreated with a new IP, the manual EndpointSlice **will not auto-update**—directly illustrating the stale-endpoint risk.
 
-### 14.4. Bước 3 — Apply và kiểm tra Service chưa có endpoint
+### 14.4. Step 3 — Apply and Confirm the Service Has No Endpoints Yet
 
 ~~~bash
 kubectl apply --dry-run=server -f backend-and-service.yaml
@@ -840,24 +840,24 @@ kubectl -n bridge-lab get endpointslices \
   -l 'kubernetes.io/service-name=legacy-bridge'
 ~~~
 
-Ở bước này, Service đã có ClusterIP và Pod backend-sim đang Ready. **Nhưng Service không có selector, nên chưa có EndpointSlice do controller tự tạo từ Pod**. Lệnh cuối thường không liệt kê slice nào liên quan tới Service.
+At this stage, the Service has a ClusterIP and `backend-sim` is Ready. **Because the Service has no selector, no EndpointSlice was auto-created from the Pod.** The last command normally lists no slices for this Service.
 
-Nếu namespace có slice lạ xuất hiện với service-name này, dừng trước khi áp dụng. Có thể có controller hoặc người khác cùng sở hữu tài nguyên; không ghi đè/làm sạch khi chưa xác minh.
+If unexpected slices appear for this service name in the namespace, stop before applying. Another controller or user may own that name; do not overwrite or delete without checking.
 
-### 14.5. Bước 4 — Đọc Pod IP mô phỏng backend
+### 14.5. Step 4 — Read the Simulated Backend Pod IP
 
 ~~~bash
 kubectl -n bridge-lab get pod backend-sim \
   -o jsonpath='{.status.podIP}{"\n"}'
 ~~~
 
-Giả sử lệnh trả **10.244.1.23**. Đây chỉ là ví dụ. Hãy ghi lại **IP thật** để điền vào EndpointSlice ở bước tiếp theo.
+Suppose it returns **10.244.1.23** (illustrative only). Record the **actual IP** to place into the EndpointSlice next.
 
-Đừng dùng **ClusterIP của Service legacy-bridge** làm endpoint. Endpoint phải là **Pod IP thật** của backend mô phỏng hoặc **IP của VM thật** trong phương án production.
+Never use the **ClusterIP of `legacy-bridge`** as an endpoint. The endpoint must be the **actual Pod IP** of the simulated backend—or the **real VM IP** in production.
 
-### 14.6. Bước 5 — Lưu EndpointSlice thủ công
+### 14.6. Step 5 — Save the Manual EndpointSlice
 
-Lưu vào **legacy-bridge-endpointslice.yaml**:
+Save as **`legacy-bridge-endpointslice.yaml`**:
 
 ~~~yaml
 apiVersion: discovery.k8s.io/v1
@@ -880,23 +880,23 @@ endpoints:
       ready: true
 ~~~
 
-**Quan trọng: thay 10.244.1.23 bằng Pod IP thật từ bước 4 trước khi apply.** Địa chỉ ví dụ có thể hợp lệ về định dạng nhưng không tồn tại trong cluster của bạn, khiến Service trỏ sai đích.
+**Important: replace `10.244.1.23` with your actual Pod IP from Step 4 before applying.** The example address is syntactically valid yet does not exist in your cluster, which would point the Service nowhere.
 
-Hai labels là chủ chốt:
+Two key labels:
 
-- **kubernetes.io/service-name: legacy-bridge** liên kết slice với Service.
-- **endpointslice.kubernetes.io/managed-by: lab-manual-endpoints** cho biết đây là slice được lab quản lý; giá trị label hợp lệ, không giả danh controller hệ thống.
+- **`kubernetes.io/service-name: legacy-bridge`** links the slice to the Service.
+- **`endpointslice.kubernetes.io/managed-by: lab-manual-endpoints`** marks this slice as lab-managed—a valid label value that does not impersonate system controllers.
 
-Tương ứng ports:
+Port correspondence:
 
 ~~~text
-Pod client -> Service legacy-bridge:80
+Client Pod -> Service legacy-bridge:80
              -> EndpointSlice backend PodIP:8080
 ~~~
 
-Để ý rằng **cổng 8080 được khai báo trực tiếp trong EndpointSlice**, không được tự sinh từ một Pod selector.
+Notice that **port 8080 is declared directly inside the EndpointSlice**, rather than derived from a Pod selector.
 
-### 14.7. Bước 6 — Xác thực và apply EndpointSlice
+### 14.7. Step 6 — Validate and Apply the EndpointSlice
 
 ~~~bash
 kubectl apply --dry-run=server -f legacy-bridge-endpointslice.yaml
@@ -906,18 +906,18 @@ kubectl -n bridge-lab get endpointslices \
   -l 'kubernetes.io/service-name=legacy-bridge' -o wide
 ~~~
 
-Đối chiếu:
+Verify:
 
-- **addressType: IPv4** khớp Pod IP.
-- **endpoints[].addresses[0]** là IP thật của backend-sim.
-- **ports[].name: http** khớp Service port name.
-- **ports[].protocol: TCP** và **ports[].port: 8080** đúng HTTP server.
-- **conditions.ready: true** do bạn đặt thủ công.
-- Namespace/labels đúng.
+- **`addressType: IPv4`** matches the Pod IP.
+- **`endpoints[].addresses[0]`** matches the real IP of `backend-sim`.
+- **`ports[].name: http`** matches the Service port name.
+- **`ports[].protocol: TCP`** and **`ports[].port: 8080`** match the HTTP server.
+- **`conditions.ready: true`** was set manually by you.
+- Namespace and labels are exact.
 
-**Apply thành công không chứng minh đường forwarding hoạt động**. Phải tạo một client trong cluster để thử.
+**Apply succeeding does not prove forwarding works.** Create an in-cluster client to test.
 
-### 14.8. Bước 7 — Lưu file bridge-client.yaml
+### 14.8. Step 7 — Save `bridge-client.yaml`
 
 ~~~yaml
 apiVersion: v1
@@ -957,9 +957,9 @@ spec:
           drop: ["ALL"]
 ~~~
 
-Nếu cluster không dùng DNS domain **cluster.local**, đổi hostname trong command thành **legacy-bridge.bridge-lab.svc** hoặc domain thực của cluster. Tránh nhầm lỗi DNS domain với lỗi EndpointSlice.
+If your cluster uses a DNS domain other than **cluster.local**, change the hostname in the command to **legacy-bridge.bridge-lab.svc** or your cluster's actual domain. Do not mistake a DNS domain mismatch for an EndpointSlice failure.
 
-Chạy client:
+Run the client:
 
 ~~~bash
 kubectl apply --dry-run=server -f bridge-client.yaml
@@ -970,13 +970,13 @@ kubectl -n bridge-lab wait \
 kubectl -n bridge-lab logs pod/bridge-client
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- **nslookup** trả địa chỉ ClusterIP của Service.
-- **wget** qua Service:80 nhận JSON có **"message": "external backend simulator"**.
-- Không cần Service selector khớp nhãn của backend Pod vì **EndpointSlice đã được quản lý thủ công**.
+- **`nslookup`** returns the Service's ClusterIP.
+- **`wget`** through `Service:80` returns JSON containing **`"message": "external backend simulator"`**.
+- No Service selector matching the backend Pod's labels is needed because the **EndpointSlice is manually managed**.
 
-Nếu Pod client chưa hoàn tất, xem:
+If the client Pod fails to finish, inspect:
 
 ~~~bash
 kubectl -n bridge-lab get pods -o wide
@@ -984,11 +984,11 @@ kubectl -n bridge-lab describe pod bridge-client
 kubectl -n bridge-lab get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Phân biệt image pull/quota, DNS failure, NetworkPolicy và lỗi endpoint. **kubectl wait** chỉ đợi điều kiện, không thay logs/Events trong chẩn đoán.
+Separate image-pull/quota issues, DNS failures, NetworkPolicies, and endpoint errors. **`kubectl wait`** only waits for a condition; it does not replace logs and Events in diagnosis.
 
-### 14.9. Bước 8 — Kiểm chứng EndpointSlice không tự biết backend hỏng
+### 14.9. Step 8 — Prove EndpointSlice Does Not Auto-Detect Backend Failure
 
-Một thí nghiệm tùy chọn trong **namespace lab**: giả lập tình trạng endpoint không sẵn sàng **mà không cần tắt Pod**, bằng cách đổi condition thủ công:
+Optional experiment inside the **lab namespace**: simulate an unready endpoint **without stopping the Pod** by manually flipping the condition:
 
 ~~~bash
 kubectl -n bridge-lab patch endpointslice legacy-bridge-manual \
@@ -999,9 +999,9 @@ kubectl -n bridge-lab get endpointslice legacy-bridge-manual \
   -o jsonpath='{.endpoints[0].conditions.ready}{"\n"}'
 ~~~
 
-Dữ liệu EndpointSlice giờ thông báo endpoint **không Ready**. Service dataplane bình thường sẽ không chọn endpoint này cho traffic mới khi không có publishNotReadyAddresses đặc biệt.
+EndpointSlice now reports the endpoint **not Ready**. Standard Service dataplanes will stop choosing it for new traffic unless `publishNotReadyAddresses` overrides it.
 
-Nếu muốn xác minh bằng client mới, xóa **đúng Pod client lab** rồi tạo lại:
+To test with a fresh client, delete **only the lab client Pod** and recreate it:
 
 ~~~bash
 kubectl -n bridge-lab delete pod bridge-client --wait=true
@@ -1010,11 +1010,11 @@ kubectl -n bridge-lab get pod bridge-client -w
 kubectl -n bridge-lab logs pod/bridge-client
 ~~~
 
-Kỳ vọng request có thể thất bại vì Service **không có Ready endpoint**, dù Pod backend-sim vẫn đang chạy. Dừng lệnh watch bằng **Ctrl+C** khi đã thấy kết quả; việc dừng watch không xóa Pod.
+Expected: the request fails because the Service has **no Ready endpoints**, even though `backend-sim` is still running. Stop watching with **Ctrl+C** once observed; stopping `watch` does not delete the Pod.
 
-**Đây là minh họa có chủ đích:** condition EndpointSlice do bên quản lý đặt có thể tách rời sức khỏe thật của backend. Một hệ thống production cần health controller chính xác để điều kiện này không bị sai.
+**Intentional takeaway:** manually managed EndpointSlice conditions can diverge from actual backend health. Production systems need an accurate health controller to keep this condition honest.
 
-Khôi phục condition rồi tạo client mới nếu muốn:
+Restore the condition and re-run the client if desired:
 
 ~~~bash
 kubectl -n bridge-lab patch endpointslice legacy-bridge-manual \
@@ -1029,22 +1029,22 @@ kubectl -n bridge-lab wait \
 kubectl -n bridge-lab logs pod/bridge-client
 ~~~
 
-Nếu có GitOps hoặc reconciler quản lý EndpointSlice, đừng patch thủ công vì nó có thể bị ghi đè hoặc xung đột ownership. Lab giả định chính bạn là người quản lý thủ công.
+If GitOps or a reconciler manages EndpointSlices, avoid manual patching because it can be overwritten or conflict with ownership. The lab assumes you are the manual manager.
 
-### 14.10. Bước 9 — Đối chiếu với kết nối trực tiếp tới Pod IP
+### 14.10. Step 9 — Compare Against Direct Pod IP Connection
 
-Để xác nhận forwarding từ Service, có thể thử truy cập backend Pod IP trực tiếp từ một Pod debug có công cụ HTTP (nếu quyền và CNI cho phép). Tuy nhiên, **truy cập PodIP:8080 trực tiếp không chứng minh selectorless Service đang hoạt động**; kiểm tra quan trọng vẫn là **legacy-bridge.bridge-lab.svc:80**.
+To confirm Service forwarding, you can optionally reach the backend Pod IP directly from an authorized debug Pod with HTTP tools. However, **reaching `PodIP:8080` directly does not prove the selectorless Service works**; the key test remains **`legacy-bridge.bridge-lab.svc:80`**.
 
-Sự khác biệt:
+The difference:
 
 ~~~text
-Trực tiếp:  Pod client -> PodIP:8080
-Qua Service: Pod client -> ClusterIP:80 -> EndpointSlice -> PodIP:8080
+Direct:      Client Pod -> PodIP:8080
+Via Service: Client Pod -> ClusterIP:80 -> EndpointSlice -> PodIP:8080
 ~~~
 
-Nếu đường trực tiếp thành công nhưng qua Service thất bại, ưu tiên kiểm tra Service/EndpointSlice labels/ports/dataplane. Nếu cả hai thất bại, cần xem Pod process, NetworkPolicy hoặc Pod network.
+If direct works while Service fails, focus on Service/EndpointSlice labels, ports, and dataplane. If both fail, inspect the Pod process, NetworkPolicy, or Pod network.
 
-### 14.11. Bước 10 — Dọn lab
+### 14.11. Step 10 — Clean Up Lab
 
 ~~~bash
 kubectl -n bridge-lab delete pod bridge-client --ignore-not-found
@@ -1053,18 +1053,18 @@ kubectl -n bridge-lab delete service legacy-bridge --ignore-not-found
 kubectl -n bridge-lab delete pod backend-sim --ignore-not-found
 ~~~
 
-**Xóa EndpointSlice thủ công một cách tường minh.** Không mặc định việc xóa Service sẽ tự dọn slice nếu nó không có ownerReference phù hợp.
+**Explicitly delete the manual EndpointSlice.** Never assume deleting the Service cleans up the slice without an appropriate `ownerReference`.
 
-Chỉ xóa namespace **bridge-lab** khi do bạn tạo riêng và đã xác minh không có tài nguyên người khác. Không xóa những EndpointSlices lạ xuất hiện trong namespace chung.
+Delete **`bridge-lab`** only if you created it exclusively and verified it holds no one else's resources. Never delete unfamiliar EndpointSlices in shared namespaces.
 
-## 15. Từ lab tới backend máy ảo ngoài Pod
+## 15. From Lab to Real Off-Pod VM Backends
 
-Giai đoạn trên dùng **Pod IP** chỉ để mô phỏng một backend reachable. Trong ứng dụng thực tế, **Service không selector** sẽ trỏ tới **IP của VM/bare-metal/API ngoài cluster**, không phải Pod được chọn bởi Kubernetes.
+Stage 1 above used a **Pod IP** purely to simulate a reachable backend. In production, a **selectorless Service** points to **off-cluster VM/bare-metal/API IPs**, not Kubernetes Pods.
 
-Ví dụ kiến trúc:
+Architectural example:
 
 ~~~text
-Java Deployment trong cluster
+In-cluster Java Deployment
     |
     v
 legacy-payment.integration.svc:80 (ClusterIP)
@@ -1075,27 +1075,27 @@ EndpointSlice:
   10.50.20.11:8080  ready
     |
     v
-Hai VM trong subnet riêng qua VPN/peering
+Two VMs in private subnet via VPN/peering
 ~~~
 
-### 15.1. Quy trình chuyển sang endpoint ngoài thực
+### 15.1. Workflow for Switching to Real External Endpoints
 
-**Chỉ làm khi đội mạng xác nhận một backend ngoài cluster đã được cấp phép, đã có route và tài khoản kiểm thử.** Không tùy tiện khai báo địa chỉ private của bên khác để “test”.
+**Proceed only once the network team confirms an external backend is authorized, routed, and testable.** Never plug in someone else's private IPs just to "test."
 
-1. Lấy IP/port thật của backend, giao thức TCP/UDP và hostname/certificate nếu TLS.
-2. Kiểm tra đường mạng từ namespace/Pod client đến backend **theo policy được phép**, không sửa firewall trên production chỉ để thử.
-3. Tạo selectorless Service tại namespace tích hợp hoặc dùng Service có sẵn theo nguồn desired state.
-4. Tạo EndpointSlice với **addressType** và **ports[].port** đúng; thay địa chỉ Pod mô phỏng bằng IP backend thật.
-5. Đưa đúng trạng thái **ready**, tốt nhất qua health controller hoặc quy trình kiểm tra độc lập.
-6. Kiểm tra từ client trong cluster: DNS Service → ClusterIP → endpoint → response nghiệp vụ.
-7. Bật monitoring và cảnh báo endpoint health, latency, timeouts, IP drift.
-8. Ghi lại ownership, nguồn inventory và kế hoạch rollback khi backend đổi IP.
+1. Obtain the backend's real IPs/ports, TCP/UDP protocol, and TLS hostname/certificate.
+2. Verify network reachability from client namespace/Pods to the backend **under allowed policies** without opening production firewalls ad-hoc.
+3. Create the selectorless Service in the integration namespace (or use existing Service from desired-state repo).
+4. Create the EndpointSlice with accurate **`addressType`** and **`ports[].port`**, replacing simulated Pod IPs with real backend IPs.
+5. Set **`ready`** accurately, ideally via a health controller or independent probe workflow.
+6. Verify from an in-cluster client: Service DNS → ClusterIP → endpoint → business response.
+7. Enable monitoring and alerts for endpoint health, latency, timeouts, and IP drift.
+8. Document ownership, inventory source, and rollback steps when backends change IPs.
 
-Nếu backend là HTTPS, không đơn thuần dùng **wget HTTP** của lab. Dùng client TLS đúng, tin cậy CA phù hợp, kiểm tra hostname/SNI và auth; không dùng **-k/--insecure** làm biện pháp thường trực.
+If the backend uses HTTPS, do not test merely with lab HTTP **`wget`**. Use a proper TLS client, trust the right CA, and verify hostname/SNI and auth—never rely on **`-k/--insecure`** permanently.
 
-### 15.2. Khi backend đổi IP
+### 15.2. When the Backend Changes IP
 
-Giả sử VM mới có IP **10.50.20.12**:
+Suppose a new VM has IP **10.50.20.12**:
 
 ~~~yaml
 endpoints:
@@ -1104,43 +1104,43 @@ endpoints:
       ready: true
 ~~~
 
-Đây là **đoạn trong EndpointSlice**, không phải YAML độc lập. Khi sửa, phải giữ metadata service-name/managed-by, addressType, port và các endpoints khác theo thiết kế. Đảm bảo backend mới đã được xác minh trước khi gỡ backend cũ.
+This is an **EndpointSlice snippet**, not standalone YAML. When editing, keep `service-name`/`managed-by` metadata, `addressType`, ports, and other endpoints intact. Verify the new backend before removing the old one.
 
-**Không sửa Service ClusterIP** chỉ để đổi IP backend. Mục đích của abstraction là giữ tên/ClusterIP của Service ổn định trong khi tập endpoints thay đổi.
+**Never modify the Service ClusterIP** just to change a backend IP. The entire purpose of the abstraction is keeping the Service name and ClusterIP constant while endpoints change.
 
-### 15.3. Nếu VM chỉ có hostname và IP thay đổi thường xuyên
+### 15.3. If the VM Only Has a Hostname with Frequently Changing IPs
 
-Giải pháp chỉ lưu IP thủ công có thể dễ stale. Chọn một trong các hướng:
+Storing static IPs manually risks stale endpoints. Choose one of:
 
-- **ExternalName** khi client có thể dùng DNS và TLS hostname đúng.
-- Một **reconciler DNS-to-IP** có trách nhiệm resolve, health check và cập nhật EndpointSlice, chú ý TTL và nhiều IP.
-- **Proxy/Gateway DNS-aware** được quản lý tập trung.
-- Kết nối trực tiếp hostname của backend trong ứng dụng nếu không cần Kubernetes Service abstraction.
+- **`ExternalName`** if clients support DNS and matching TLS hostnames.
+- A **DNS-to-IP reconciler** that resolves DNS, runs health checks, and updates EndpointSlices while handling TTLs and multiple IPs.
+- A centrally managed **DNS-aware Proxy/Gateway**.
+- Connecting directly to the backend hostname inside the app if no Kubernetes Service abstraction is needed.
 
-Cần phân biệt “service name trong Kubernetes ổn định” với “IP endpoint ổn định”. Chúng không tự trở thành cùng một thứ.
+Distinguish "a stable Kubernetes Service name" from "a stable endpoint IP." One does not create the other.
 
-## 16. Chẩn đoán khi Service DNS phân giải nhưng request timeout
+## 16. Diagnosing When Service DNS Resolves Yet Requests Time Out
 
-Làm từ trong ra ngoài, tránh thử sửa CNI hoặc firewall khi lỗi thật là EndpointSlice rỗng.
+Diagnose from inside out; avoid modifying CNI or firewalls when the root cause is an empty EndpointSlice.
 
-### 16.1. Đọc Service và xác nhận không selector
+### 16.1. Read the Service and Confirm Selectorless Configuration
 
 ~~~bash
 kubectl -n integration get service legacy-payment -o yaml
 kubectl -n integration describe service legacy-payment
 ~~~
 
-Kiểm tra:
+Verify:
 
-- **spec.type** là ClusterIP hoặc loại chủ đích khác.
-- **spec.selector** không tồn tại khi đúng mô hình selectorless.
-- **spec.ports[].name/port/protocol/targetPort** đúng.
-- ClusterIP được cấp và namespace đúng.
-- Có controller hoặc GitOps nào đang thêm selector ngoài ý muốn không?
+- **`spec.type`** is ClusterIP (or another intended type).
+- **`spec.selector`** is absent when following the selectorless pattern.
+- **`spec.ports[].name/port/protocol/targetPort`** are accurate.
+- ClusterIP is allocated and namespace is right.
+- No controller or GitOps sync accidentally added a selector.
 
-Nếu lỡ thêm selector, controller có thể bắt đầu tự tạo các EndpointSlices cho Pod khớp, làm tập backend khác dự kiến. Không sửa selector trong production khi chưa hiểu ownership và tác động lên traffic.
+If a selector was accidentally added, the controller may start generating EndpointSlices from matching Pods, changing the backend set unexpectedly. Never edit selectors in production without checking ownership and traffic impact.
 
-### 16.2. Đọc EndpointSlice liên kết thật
+### 16.2. Inspect Linked EndpointSlices
 
 ~~~bash
 kubectl -n integration get endpointslices \
@@ -1149,308 +1149,308 @@ kubectl -n integration get endpointslices \
 kubectl -n integration get endpointslice legacy-payment-backends-1 -o yaml
 ~~~
 
-Kiểm tra:
+Check:
 
-- Cùng namespace và **service-name label** khớp.
-- Có **managed-by** của đúng bên quản lý.
-- **addressType** khớp IP addresses.
-- **ports[].name/protocol/port** khớp mục đích Service.
-- Endpoints đúng IP backend thật, không bị stale/loopback/link-local/ClusterIP.
-- **conditions.ready** phản ánh backend có thể phục vụ.
-- Nếu nhiều EndpointSlices, có endpoint trùng, lỗi hoặc stale bị sót không?
+- Same namespace and matching **`service-name` label**.
+- **`managed-by`** matches the legitimate manager.
+- **`addressType`** matches endpoint IP formats.
+- **`ports[].name/protocol/port`** match Service expectations.
+- Endpoints hold real backend IPs—not stale, loopback, link-local, or ClusterIPs.
+- **`conditions.ready`** reflects actual serving state.
+- Across multiple EndpointSlices, no duplicate, invalid, or orphaned stale endpoints remain.
 
-### 16.3. So DNS với đường dataplane
+### 16.3. Compare DNS Against the Dataplane Path
 
-Từ Pod client được phép:
+From an authorized client Pod:
 
 ~~~text
 nslookup legacy-payment.integration.svc
-GET/TCP tới legacy-payment.integration.svc:80
-GET/TCP trực tiếp tới 10.50.20.10:8080 (nếu policy cho phép)
+GET/TCP to legacy-payment.integration.svc:80
+GET/TCP directly to 10.50.20.10:8080 (if policy permits)
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- **DNS không phân giải:** kiểm tra CoreDNS/search domains, Service name/namespace và DNS policy.
-- **DNS có ClusterIP nhưng ClusterIP request lỗi:** kiểm tra EndpointSlice, CNI/Service proxy và backend.
-- **ClusterIP lỗi nhưng direct IP thành công:** nghi Service/EndpointSlice mapping hoặc dataplane.
-- **Direct IP cũng lỗi:** nghi route/firewall/VM listener/backend health, nhưng còn phải xem nguồn/kênh test và NAT.
-- **Kết nối TCP được nhưng HTTP/TLS lỗi:** nghi protocol, host/SNI, auth hoặc application contract.
+- **DNS fails to resolve:** check CoreDNS/search domains, Service name/namespace, and DNS policy.
+- **DNS returns ClusterIP yet ClusterIP request fails:** check EndpointSlice, CNI/Service proxy, and backends.
+- **ClusterIP fails while direct IP succeeds:** suspect Service/EndpointSlice mapping or dataplane.
+- **Direct IP also fails:** suspect routing, firewalls, VM listener, or backend health—checking source/test location and NAT as well.
+- **TCP connects yet HTTP/TLS fails:** suspect protocol, Host/SNI, auth, or application contract.
 
-### 16.4. Kubernetes chỉ thấy mong muốn, không thấy hết trạng thái VM
+### 16.4. Kubernetes Sees Desired State, Not Full VM Health
 
-Kubernetes API có thể hiển thị một EndpointSlice hoàn toàn hợp lệ trong khi VM đã tắt. Vì vậy ngoài lệnh kubectl, cần:
+The Kubernetes API can display a completely valid EndpointSlice even when the VM is powered off. Beyond `kubectl`, check:
 
-- Backend monitoring/logs từ máy ảo.
-- Firewall/VPC flow logs, packet captures khi được phép.
-- Health checks thực sự từ mạng có cùng đường đi với client.
-- Latency/error rate tại Java client và backend.
-- Audit thay đổi IP, firewall, chứng chỉ và endpoint controller.
+- Backend VM monitoring and logs.
+- Firewall/VPC flow logs and packet captures where permitted.
+- Real health checks executed from networks sharing the client's path.
+- Latency/error rates in the Java client and backend.
+- Audit trails for IP, firewall, certificate, and endpoint-controller changes.
 
-Không xác định nguyên nhân bằng một lệnh **kubectl get svc** duy nhất.
+Never diagnose solely from a single **`kubectl get svc`** output.
 
-## 17. Kịch bản migration: từ VM sang Pod-backed Service
+## 17. Migration Scenario: From VM to Pod-Backed Service
 
-Một doanh nghiệp đang đưa một ứng dụng thanh toán legacy từ VM lên Kubernetes, nhưng muốn giữ hostname **legacy-payment.integration.svc** ổn định cho các client Java.
+An enterprise is migrating a legacy payment app from VMs onto Kubernetes while keeping **`legacy-payment.integration.svc`** stable for Java clients.
 
-### 17.1. Giai đoạn A — Backend VM ngoài cluster
+### 17.1. Phase A — Off-Cluster VM Backends
 
 ~~~text
-Service legacy-payment (không selector)
+Service legacy-payment (selectorless)
   -> EndpointSlice managed-by integration-controller
      -> VM 10.50.20.10:8080
      -> VM 10.50.20.11:8080
 ~~~
 
-Application pods sử dụng **Service DNS:80** và không cần biết địa chỉ VM.
+Application Pods call **`Service DNS:80`** without knowing VM addresses.
 
-Tại giai đoạn này cần health checker/endpoint controller hoặc runbook quản lý VM IP, permissions và firewall. Không nên để một file YAML với IP cũ tồn tại vô thời hạn không ai chịu trách nhiệm.
+During this phase, maintain a health checker/endpoint controller or runbook for VM IPs, permissions, and firewalls. Never leave an unowned YAML file of static IPs sitting around indefinitely.
 
-### 17.2. Giai đoạn B — Canary tới backend mới
+### 17.2. Phase B — Canarying the New Backend
 
-Có thể tạo một Deployment mới trong cluster và một Service khác **payment-v2** có selector để kiểm tra hành vi và dữ liệu. Đừng cập nhật EndpointSlice production ngay khi chỉ mới build image thành công.
+Create a new in-cluster Deployment and a separate selector-based Service **`payment-v2`** to test behavior and data compatibility. Never point production EndpointSlices to the new backend solely because the container image built cleanly.
 
-Kiểm tra:
+Verify:
 
-- New backend có tương thích API contract, timeout và lỗi trả về?
-- Java client có idempotency key khi retry transaction?
-- Cùng một request gửi tới VM và Pod có thể tạo giao dịch trùng không?
-- DB schema, token, mTLS và network policies có tương thích?
-- Nếu dùng canary theo tỷ lệ hoặc routing HTTP, có nên để reverse proxy/Gateway quyết định thay vì EndpointSlice thuần IP?
+- Does the new backend match API contracts, timeouts, and error responses?
+- Do Java clients use idempotency keys when retrying transactions?
+- Could sending the same request to both VM and Pod create duplicate transactions?
+- Are DB schemas, tokens, mTLS, and NetworkPolicies compatible?
+- If percentage-based canarying or HTTP routing is needed, should an L7 reverse proxy/Gateway manage traffic split instead of raw EndpointSlice IPs?
 
-**EndpointSlice không phải công cụ định tuyến canary theo phần trăm có bảo đảm.** Dataplane không nhất thiết chia chính xác 10% connections đến backend mới chỉ vì có thêm một địa chỉ vào danh sách.
+**EndpointSlice is not a guaranteed percentage-based canary router.** Adding one address to the list does not force the dataplane to route an exact 10% of connections to the new backend.
 
-### 17.3. Giai đoạn C — Chuyển hoàn toàn sang Pod-backed Service
+### 17.3. Phase C — Full Cutover to Pod-Backed Service
 
-Khi các clients và hệ thống dữ liệu đã tương thích, có thể chuyển Service contract sang **Service có selector** trỏ Deployment mới theo một kế hoạch rollout riêng.
+Once clients and data stores are ready, migrate the Service contract to a **selector-based Service** targeting the new Deployment under an explicit rollout plan.
 
-Hệ quả cần quản lý:
+Consequences to manage:
 
-- Khi thêm selector vào Service, controller có thể bắt đầu tạo EndpointSlices do nó quản lý.
-- EndpointSlices thủ công cũ **không tự biến mất** chỉ vì Service có selector mới.
-- Nếu để đồng thời các slices cũ và mới, dataplane có thể có tập backend hỗn hợp **khác mong muốn**.
-- Phải có kế hoạch chuyển traffic, drain VM và xóa EndpointSlices thủ công đúng thời điểm.
-- Tránh làm Service không có Ready endpoints ngoài ý muốn.
-- Khi rollback, cần hiểu nguồn endpoint nào được khôi phục; không tự giả định xóa selector sẽ tái tạo dữ liệu manual cũ.
+- Adding a selector to the Service causes the controller to start creating controller-managed EndpointSlices.
+- Old manual EndpointSlices **do not disappear automatically** when a selector is added.
+- Leaving both old manual slices and new controller slices active can mix VM and Pod backends **unintentionally**.
+- Plan traffic shifting, VM draining, and exact timing for deleting manual EndpointSlices.
+- Avoid accidentally leaving the Service with zero Ready endpoints.
+- For rollback, know which endpoint source gets restored; never assume removing the selector regenerates deleted manual slices.
 
-Một phương án khác là giữ hai Services và thay đổi định tuyến ở tầng proxy/Gateway có canary/rollback rõ ràng; không nhất thiết biến một Service duy nhất qua nhiều loại ownership nếu rủi ro cao.
+Alternatively, keep two Services and switch routing at a proxy/Gateway with clean canary and rollback controls, rather than mutating a single Service across ownership models if risk is high.
 
-### 17.4. Ghi lại nguồn desired state
+### 17.4. Update Desired State
 
-Sau migration, hãy cập nhật GitOps/Helm/controller ownership và dọn backend inventory cũ. Không để đồng thời một reconciler external-endpoints và một controller Pod-backed cùng sửa các slices trỏ tới Service mà không có ranh giới sở hữu rõ ràng.
+After migration, update GitOps/Helm/controller ownership and retire the legacy backend inventory. Never leave both an external-endpoint reconciler and a Pod-backed controller editing slices for the same Service without clear ownership boundaries.
 
-## 18. NodePort và LoadBalancer với Service không selector
+## 18. NodePort and LoadBalancer with Selectorless Services
 
-Service không selector **không bị giới hạn về mặt khái niệm ở ClusterIP**. Tùy API/dataplane và nền tảng, một NodePort hoặc LoadBalancer Service có thể sử dụng backend EndpointSlice do người dùng quản lý. Nhưng đây là **bề mặt mạng lớn hơn** và cần kiểm chứng thêm.
+Selectorless Services **are not conceptually limited to ClusterIP**. Depending on API/dataplane and platform, a NodePort or LoadBalancer Service can use manually managed EndpointSlices. However, that creates a **much larger network exposure** requiring extra verification.
 
 ~~~mermaid
 flowchart LR
-    EX["Client bên ngoài"] --> LB["LoadBalancer / NodePort entrypoint"]
+    EX["External client"] --> LB["LoadBalancer / NodePort entrypoint"]
     LB --> S["Selectorless Service"]
     ES["Manual EndpointSlice: backend VM IP"] --> S
-    S --> VM["Backend VM qua mạng được cấp phép"]
+    S --> VM["Backend VM via authorized network"]
 ~~~
 
-Những câu hỏi bắt buộc:
+Mandatory questions:
 
-- Backend VM ngoài cluster có route/return path phù hợp khi entrypoint là NodePort/LoadBalancer không?
-- LB/controller có health checking nào; nó kiểm tra node, Service hay backend thực?
-- **externalTrafficPolicy: Local** có semantics phù hợp với external endpoints không có Pod nodeName? Không tự giả định endpoint ngoài VM là local trên node nào.
-- Source IP sau NAT/proxy có được backend firewall cho phép?
-- Có cần TLS termination, authentication, rate limit và WAF?
-- Việc phơi backend legacy tới ngoài cluster có được security phê duyệt không?
+- Does the external VM have valid routing and return paths when traffic enters via NodePort/LoadBalancer?
+- How does the LB/controller run health checks—against nodes, the Service, or the actual backend?
+- Does **`externalTrafficPolicy: Local`** make sense when external endpoints lack a Pod `nodeName`? Never assume an off-cluster VM is "local" to any node.
+- Are post-NAT/proxy source IPs allowed by the backend's firewall?
+- Are TLS termination, authentication, rate limiting, and WAF required?
+- Has security approved exposing the legacy backend outside the cluster?
 
-**Bài lab chỉ tạo ClusterIP.** Đừng đổi thành NodePort/LoadBalancer để “thử cho dễ truy cập” nếu cluster nối mạng public hoặc chưa có security policy.
+**The lab uses ClusterIP only.** Never switch to NodePort/LoadBalancer just to "make testing easier" on public clusters or without security policies.
 
-## 19. Bảng tình huống và cách khắc phục
+## 19. Troubleshooting Scenarios and Remedies
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh/hành động |
+| Symptom | Common Cause | Verification / Action |
 | --- | --- | --- |
-| DNS Service đúng nhưng TCP timeout | Endpoint stale, thiếu route/firewall, backend không listen | EndpointSlice IP/port, thử direct path được phép, flow logs |
-| Service không có EndpointSlice | Chưa tạo slice thủ công hoặc sai service-name/namespace | Tìm theo nhãn kubernetes.io/service-name |
-| EndpointSlice tồn tại nhưng Service không dùng | service-name sai, port name/protocol không tương ứng, dataplane chưa hội tụ | So Service và EndpointSlice YAML |
-| EndpointSlice ready=true nhưng VM đã chết | Health không được cập nhật | Health check ngoài Kubernetes, sửa readiness hoặc gỡ endpoint |
-| Backend healthy nhưng endpoint ready=false | Controller/manual trạng thái stale | Kiểm tra health source và reconciler |
-| Endpoint IP là ClusterIP của Service khác | Dùng virtual IP không được hỗ trợ làm endpoint | Trỏ IP backend thật hoặc gọi Service kia trực tiếp |
-| Endpoint IP là 127.0.0.1/169.254.x.x | Địa chỉ không phù hợp cho endpoint chung | Sửa sang IP routeable được cấp phép |
-| IPv4 backend nhưng addressType IPv6 | Không khớp family | Khai báo family/địa chỉ đúng |
-| Sử dụng hostname FQDN trong EndpointSlice để kube-proxy proxy | Dataplane không resolve hostname theo kỳ vọng | Dùng IP và controller update hoặc ExternalName/proxy |
-| Client gọi port 8080 của Service thay vì port 80 | Nhầm backend port với Service port | Gọi DNS Service:80, ES backend:8080 |
-| TCP connect được nhưng HTTP 404 | Sai path/Host hoặc backend khác hợp đồng | Kiểm tra URL, request headers, backend logs |
-| HTTPS lỗi hostname verification | Service alias không khớp certificate/SNI | Thiết kế hostname hoặc proxy TLS đúng |
-| Từ VM gọi được nhưng từ Pod không | CNI egress/routing, source SNAT, NetworkPolicy | Test từ Pod client, flow logs, firewall |
-| Từ Pod gọi trực tiếp IP được nhưng qua ClusterIP lỗi | Service/EndpointSlice mapping hoặc dataplane | Service ports, labels, conditions, CNI |
-| kubectl port-forward service thất bại | Service không selector không map tới Pod | Dùng Pod client, không biến API server thành proxy |
-| kubectl get endpoints rỗng nhưng EndpointSlice có dữ liệu | Đang dùng EndpointSlice thủ công, Endpoints API khác | Đọc EndpointSlices theo service-name |
-| Client Java chỉ thấy một backend | Long-lived connections, pooling, DNS/affinity | Metrics từng backend, connection pool, retry |
-| Traffic vẫn tới VM cũ sau thay IP | Conntrack/long-lived TCP, stale slice khác | So mọi EndpointSlices, drain, connection lifecycle |
-| Cùng Service vừa có VM vừa có Pod mới ngoài ý muốn | Manual slices còn lại sau khi thêm Service selector | Rà ownership/labels, kế hoạch migration |
-| Health checker liên tục thay ready true/false | Timeout sát ngưỡng, phụ thuộc chập chờn | Backoff, hysteresis, health budget, alert |
-| Xóa Service rồi EndpointSlice vẫn còn | Slice thủ công không có ownerRef/cleanup policy | Xóa slice cụ thể và cập nhật automation |
-| Không có quyền patch EndpointSlice | RBAC/Admission policy | Dùng ServiceAccount đúng namespace và quyền tối thiểu |
-| Service có backend ngoài nhưng chưa bảo mật | IP ngoài allowlist, thiếu TLS/auth | Xác thực destination, TLS, egress policies, audit |
-| HPA tăng Pods nhưng VM quá tải | Service proxy không giới hạn năng lực backend | Rate limit, circuit breaker, pool sizing, load test |
-| Một IP backend ngoài đổi liên tục | DNS rotation/cloud lifecycle nhưng slice tĩnh | ExternalName/proxy hoặc reconciler tự cập nhật IP |
+| Service DNS resolves yet TCP times out | Stale endpoint, missing route/firewall, backend not listening | Check EndpointSlice IP/port, test permitted direct path, flow logs |
+| Service has no EndpointSlices | Manual slice uncreated or wrong `service-name`/namespace | Filter by `kubernetes.io/service-name` label |
+| EndpointSlice exists yet Service ignores it | Wrong `service-name`, port name/protocol mismatch, dataplane sync lag | Compare Service and EndpointSlice YAML |
+| EndpointSlice `ready=true` yet VM is dead | Health status not updated | Run off-cluster health checks, update readiness or remove endpoint |
+| Backend healthy yet endpoint `ready=false` | Stale manual/controller state | Check health source and reconciler |
+| Endpoint IP is another Service's ClusterIP | Unsupported virtual IP used as backend | Point to real backend IP or call the other Service directly |
+| Endpoint IP is `127.0.0.1` or `169.254.x.x` | Address unsuitable for shared cluster endpoints | Replace with approved routable IP |
+| IPv4 backend yet `addressType: IPv6` | Family mismatch | Align `addressType` and addresses |
+| FQDN placed in EndpointSlice for kube-proxy | Dataplane does not resolve FQDN targets as expected | Use IP endpoints with a reconciler, or ExternalName/proxy |
+| Client calls Service port 8080 instead of 80 | Confused backend port with Service port | Call Service DNS:80; keep ES backend:8080 |
+| TCP connects yet returns HTTP 404 | Wrong path, Host header, or backend contract | Check URL, request headers, backend logs |
+| HTTPS fails hostname verification | Service alias mismatches certificate/SNI | Align TLS hostnames or use an L7 TLS proxy |
+| Reachable from VM yet fails from Pod | CNI egress/routing, source SNAT, NetworkPolicy | Test from client Pod, inspect flow logs and firewalls |
+| Direct IP works from Pod yet ClusterIP fails | Service/EndpointSlice mapping or dataplane | Check Service ports, labels, conditions, CNI |
+| `kubectl port-forward service` fails | Selectorless Service maps to no Pod | Use a client Pod; do not use API server as a proxy |
+| `kubectl get endpoints` empty while EndpointSlice populated | Using manual EndpointSlices; legacy Endpoints API differs | Read EndpointSlices by `service-name` |
+| Java client hits only one backend | Long-lived connections, pooling, DNS/affinity | Check per-backend metrics, pool settings, retries |
+| Traffic still hits old VM after IP change | Conntrack/long-lived TCP, another stale slice | Inspect all EndpointSlices, drain, manage connection lifecycle |
+| Service mixes VM and new Pod backends unexpectedly | Manual slices left behind after adding Service selector | Audit ownership/labels and migration plan |
+| Health checker flaps `ready` true/false constantly | Tight timeouts or flaky dependency | Add backoff, hysteresis, health budgets, and alerts |
+| Deleted Service yet EndpointSlice remains | Manual slice lacks `ownerReference`/cleanup policy | Delete specific slice and fix automation |
+| `Forbidden` when patching EndpointSlice | RBAC/Admission policy | Use namespace-scoped ServiceAccount with minimal permissions |
+| Service reaches external backend without security | Unapproved external IP, missing TLS/auth | Enforce destination allowlists, TLS, egress policies, audits |
+| HPA scales Pods up and overloads VM | Service proxy does not rate-limit backend capacity | Add rate limits, circuit breakers, pool caps, load tests |
+| External backend IP rotates frequently | DNS rotation/cloud lifecycle with static slice | Switch to ExternalName/proxy or IP-updating reconciler |
 
-### 19.1. Tránh sửa những thứ không liên quan
+### 19.1. Avoid Unrelated Edits
 
-Một số phản ứng không giải quyết nguyên nhân:
+Counterproductive reactions to avoid:
 
-- **Tăng replicas Deployment Java** khi backend VM không reachable: có thể tạo nhiều request lỗi hơn.
-- **Tăng CPU/memory limit của client** khi IP trong EndpointSlice đã stale.
-- **Mở toàn bộ egress ra Internet** khi chỉ thiếu route tới một subnet private.
-- **Gắn selector giả vào Service** chỉ để port-forward: có thể đổi tập endpoints và gây mất traffic.
-- **Đặt mọi endpoint ready=true** để “có backend”: có thể gửi traffic tới máy đã chết.
-- **Tắt TLS certificate verification** khi hostname không phù hợp: tạo lỗ hổng bảo mật.
-- **Xóa toàn bộ EndpointSlices namespace** để reset: có thể phá nhiều Services khác.
+- **Scaling up Java client replicas** when the backend VM is unreachable: only generates more failing requests.
+- **Bumping client CPU/memory limits** when the EndpointSlice IP is stale.
+- **Opening Internet-wide egress** when only a route to a private subnet is missing.
+- **Adding a dummy selector to the Service** just to make `port-forward` work: alters endpoints and drops traffic.
+- **Setting every endpoint `ready=true`** to "have backends": sends traffic to dead hosts.
+- **Disabling TLS certificate verification** on hostname mismatches: introduces security vulnerabilities.
+- **Deleting all EndpointSlices in the namespace** to reset: breaks unrelated Services.
 
-Hãy đọc đúng **một Service và các EndpointSlices do mình sở hữu**, xác định tầng lỗi rồi thay đổi hẹp nhất có thể.
+Inspect **the exact Service and owned EndpointSlices**, isolate the failing layer, and make the smallest targeted change.
 
-## 20. Quan sát và runbook vận hành backend ngoài
+## 20. Observability and Operational Runbook for External Backends
 
-Một selectorless Service vận hành lâu dài cần thông tin từ cả Kubernetes lẫn hệ thống ngoài:
+Long-lived selectorless Services require telemetry from both Kubernetes and external systems:
 
-| Tầng | Tín hiệu nên có |
+| Layer | Recommended Signals |
 | --- | --- |
-| Service | Tên, namespace, ClusterIP, ports, thay đổi spec và ownership |
-| EndpointSlice | Danh sách địa chỉ, ports, conditions, managed-by, thời điểm update |
-| Controller/health monitor | Kết quả health, số backend reachable, failed checks, reconcile errors |
-| Client app | Request rate, error rate, timeout, latency, circuit breaker state |
-| Backend VM | Listener, process, logs, CPU/memory, saturation, TLS cert |
-| Mạng | VPC/VPN routes, firewall drops, SNAT source IP, TCP resets, RTT |
-| Bảo mật | Audit EndpointSlice writes, allowlist changes, auth/TLS failures |
+| Service | Name, namespace, ClusterIP, ports, spec changes, and ownership |
+| EndpointSlice | Address list, ports, conditions, `managed-by`, update timestamps |
+| Controller / health monitor | Health check results, reachable backend count, failed checks, reconcile errors |
+| Client app | Request rate, error rate, timeouts, latency, circuit-breaker state |
+| Backend VM | Listener, process health, logs, CPU/memory, saturation, TLS certificates |
+| Network | VPC/VPN routes, firewall drops, SNAT source IP, TCP resets, RTT |
+| Security | Audit logs of EndpointSlice writes, allowlist changes, auth/TLS failures |
 
-### 20.1. Những cảnh báo hữu ích
+### 20.1. Useful Alerts
 
-Cân nhắc cảnh báo khi:
+Consider alerting when:
 
-- Service không selector **không có EndpointSlice hợp lệ**.
-- Số endpoints **ready** xuống 0 hoặc dưới mức tối thiểu.
-- Backend latency/error rate vượt ngưỡng hợp đồng SLO.
-- EndpointSlice địa chỉ khác inventory/source of truth.
-- Reconciler không đối soát thành công trong một khoảng thời gian.
-- Endpoint IP thay sang CIDR chưa phê duyệt.
-- Chứng chỉ backend gần hết hạn.
-- DNS/ClusterIP thành công nhưng request nghiệp vụ thất bại kéo dài.
+- A selectorless Service has **no valid EndpointSlices**.
+- **`ready` endpoint count** drops to 0 or below minimum threshold.
+- Backend latency or error rate breaches SLOs.
+- EndpointSlice addresses drift from inventory/source of truth.
+- The reconciler fails to reconcile within expected intervals.
+- Endpoint IPs shift into unapproved CIDRs.
+- Backend TLS certificates approach expiration.
+- DNS/ClusterIP succeeds while business requests fail continuously.
 
-**Không chỉ monitor Pod Ready** vì backend là VM không có Pod status trong cluster.
+**Never monitor Pod Ready alone**, because external VM backends have no Pod status in the cluster.
 
-### 20.2. Runbook tóm tắt khi backend ngoài không phản hồi
+### 20.2. Summary Runbook When an External Backend Stops Responding
 
-1. Xác nhận context, namespace, Service name và thời điểm lỗi.
-2. Đọc Service không selector và EndpointSlices theo **kubernetes.io/service-name**.
-3. Kiểm tra IP/port/conditions/managed-by/owner của các slices.
-4. Thử từ Pod client trong namespace theo chính sách được phép.
-5. Kiểm tra DNS Service, direct backend IP và TLS/app contract theo từng tầng.
-6. Xác minh backend VM và flow logs từ đội mạng.
-7. Nếu IP lỗi, cập nhật inventory/source of truth rồi reconcile EndpointSlice, không patch ngoài GitOps tùy tiện.
-8. Nếu cần drain, gỡ Ready endpoint theo kế hoạch và theo dõi kết nối còn tồn tại.
-9. Xác minh response từ client Java, logs và error rate đã khôi phục.
-10. Ghi lại nguyên nhân, thay đổi và cách ngăn stale endpoint tái diễn.
+1. Confirm context, namespace, Service name, and failure start time.
+2. Inspect the selectorless Service and EndpointSlices matching **`kubernetes.io/service-name`**.
+3. Verify slice IPs, ports, conditions, `managed-by`, and owner.
+4. Test from an authorized client Pod inside the namespace.
+5. Check Service DNS, direct backend IP, and TLS/app contract layer by layer.
+6. Verify backend VM health and flow logs with the network team.
+7. If an IP is wrong, update the inventory/source of truth and reconcile EndpointSlices cleanly rather than ad-hoc live patching outside GitOps.
+8. When draining, unmark Ready endpoints per plan and monitor remaining connections.
+9. Verify Java client responses, logs, and error rates recover.
+10. Document root cause, changes, and safeguards against stale endpoints.
 
-### 20.3. Java client cần bảo vệ gì?
+### 20.3. Protections Needed in the Java Client
 
-Dù Service cung cấp một tên ổn định, Java client vẫn cần:
+Even with a stable Service name, the Java client still needs:
 
-- **Connect timeout** và **read/request timeout** hợp lý, không đợi vô hạn.
-- Retry **có giới hạn** cho lỗi tạm thời, có backoff và jitter.
-- Circuit breaker để tránh làm quá tải VM đang suy giảm.
-- Connection pool với giới hạn, idle/keepalive phù hợp.
-- Idempotency cho request có side effects (thanh toán, gửi thông báo, ghi dữ liệu).
-- TLS hostname verification và trust store chuẩn.
-- Metrics với label Service/operation thay vì log token hoặc dữ liệu nhạy cảm.
-- Xử lý failover mà không tạo giao dịch trùng hoặc gây bão retry khi không còn endpoint Ready.
+- Bounded **connect timeouts** and **read/request timeouts**, never waiting indefinitely.
+- **Bounded retries** on transient failures with exponential backoff and jitter.
+- Circuit breakers to avoid overwhelming a degraded VM.
+- Bounded connection pools with proper idle/keep-alive lifetimes.
+- Idempotency for side-effecting requests (payments, notifications, writes).
+- Standard TLS hostname verification and trust stores.
+- Metrics labeled by Service/operation without logging tokens or sensitive payloads.
+- Safe failover that neither duplicates transactions nor triggers retry storms when zero Ready endpoints remain.
 
-Kubernetes Service không tự cung cấp những bảo vệ ở tầng ứng dụng đó.
+Kubernetes Services do not supply these application-layer protections automatically.
 
-## 21. Checklist trước khi phát hành selectorless Service
+## 21. Pre-Release Checklist for Selectorless Services
 
-### Cấu trúc API
+### API Structure
 
-- [ ] Service **thật sự không có spec.selector** và có tên/namespace đúng.
-- [ ] Service type, ClusterIP, **ports[].name/port/targetPort/protocol** đúng contract.
-- [ ] EndpointSlice có **kubernetes.io/service-name** trùng tên Service.
-- [ ] EndpointSlice có **endpointslice.kubernetes.io/managed-by** riêng và owner rõ ràng.
-- [ ] EndpointSlice cùng namespace và địa chỉ **addressType** phù hợp.
-- [ ] Endpoints dùng **IP backend thật**, không loopback/link-local/ClusterIP Service khác.
-- [ ] EndpointSlice ports.name/protocol/port đúng listener.
-- [ ] Không có stale/trùng EndpointSlices ngoài ý muốn.
+- [ ] Service **genuinely omits `spec.selector`** and has the right name/namespace.
+- [ ] Service type, ClusterIP, and **`ports[].name/port/targetPort/protocol`** match the contract.
+- [ ] EndpointSlice has **`kubernetes.io/service-name`** matching the Service name.
+- [ ] EndpointSlice has its own **`endpointslice.kubernetes.io/managed-by`** and clear owner.
+- [ ] EndpointSlice shares the Service's namespace and uses the right **`addressType`**.
+- [ ] Endpoints use **real backend IPs**—no loopback, link-local, or other Services' ClusterIPs.
+- [ ] EndpointSlice `ports.name/protocol/port` match the real listener.
+- [ ] No unintended stale or duplicate EndpointSlices exist.
 
-### Mạng và an toàn
+### Networking and Security
 
-- [ ] Node/CNI có route đến subnet backend ngoài và đường về hoạt động.
-- [ ] Firewall/VPN/peering cho đúng nguồn đích và source IP sau NAT.
-- [ ] Egress NetworkPolicy có tác dụng theo CNI; không giả định tự bảo vệ đủ.
-- [ ] TLS/SNI/hostname và authentication được kiểm chứng.
-- [ ] Quyền sửa EndpointSlices/Services được giới hạn bằng RBAC và admission.
-- [ ] Backend IP thuộc allowlist được phê duyệt, không dùng endpoint ngoài ý muốn.
+- [ ] Nodes/CNI have routes to the external backend subnet and return paths work.
+- [ ] Firewalls/VPN/peering allow traffic for the right sources, destinations, and post-NAT source IPs.
+- [ ] Egress NetworkPolicy works as expected under the CNI; no unverified security assumptions.
+- [ ] TLS/SNI/hostname and authentication verified end-to-end.
+- [ ] Write permissions for EndpointSlices/Services restricted by RBAC and admission policies.
+- [ ] Backend IPs belong to approved allowlists, preventing unintended destinations.
 
-### Vận hành và thay đổi
+### Operations and Change Management
 
-- [ ] Health checker/controller xác định **ready** và xử lý VM outage.
-- [ ] Có cơ chế thay IP, gỡ/thêm endpoint và chống flapping.
-- [ ] Có nguồn desired state, review, audit, monitoring và owner chịu trách nhiệm.
-- [ ] Client ứng dụng có timeout/retry/backoff/circuit breaker phù hợp.
-- [ ] Có kế hoạch drain và rollback khi endpoint thay.
-- [ ] Đã thử DNS/ClusterIP **từ Pod client**, không chỉ kubectl get Service.
-- [ ] Không phụ thuộc vào **kubectl port-forward service** với backend ngoài.
-- [ ] Có cảnh báo khi không còn Ready endpoints hoặc VM không reachable.
-- [ ] Đã xác định cleanup/ownerReference của EndpointSlice thủ công.
-- [ ] Khi chuyển sang Pod-backed Service, đã xử lý đồng thời manual và auto endpoints.
+- [ ] Health checker/controller maintains **`ready`** and handles VM outages.
+- [ ] IP rotation, adding/removing endpoints, and anti-flapping mechanisms exist.
+- [ ] Desired-state source, code review, audit, monitoring, and accountable owner exist.
+- [ ] Client apps implement timeouts, retries, backoff, and circuit breakers.
+- [ ] Draining and rollback plans exist for endpoint changes.
+- [ ] Tested DNS/ClusterIP **from a client Pod**, not merely `kubectl get service`.
+- [ ] Not relying on **`kubectl port-forward service`** for external backends.
+- [ ] Alerts configured for zero Ready endpoints or unreachable VMs.
+- [ ] Manual EndpointSlice cleanup/`ownerReference` policy defined.
+- [ ] Migration plan to Pod-backed Services accounts for manual vs. automatic endpoints.
 
-## 22. Những hiểu lầm thường gặp
+## 22. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Không selector nghĩa Service chọn mọi Pod” | Không tự chọn Pod; cần EndpointSlice quản lý riêng |
-| “Có ClusterIP/DNS là có backend khỏe” | Phải có endpoints hợp lệ và đường mạng |
-| “EndpointSlice được tạo thủ công rồi Kubernetes tự health check VM” | Ready/IP do bên quản lý tự cập nhật |
-| “Service port và endpoint port bắt buộc bằng nhau” | Có thể Service:80 → endpoint:8080 |
-| “targetPort tự làm Kubernetes tìm port VM” | EndpointSlice.ports[].port khai báo port backend trực tiếp |
-| “EndpointSlice chỉ cần trùng tên Service” | Cần label **kubernetes.io/service-name** và namespace đúng |
-| “managed-by có thể giả danh controller chuẩn” | Dùng label riêng phản ánh quyền sở hữu thực |
-| “ClusterIP của Service B là endpoint hợp lệ cho Service A” | Không dùng Service virtual IP làm backend |
-| “IP backend có thể là 127.0.0.1 để trỏ cùng node” | Loopback không phù hợp làm endpoint chung |
-| “Kube-proxy tự resolve EndpointSlice FQDN như hostname” | Không giả định hỗ trợ FQDN routing; dùng IP hoặc DNS-aware solution |
-| “Service DNS thường trả VM IP trực tiếp” | Selectorless ClusterIP DNS thông thường trả ClusterIP |
-| “ExternalName giống ClusterIP+EndpointSlice” | ExternalName là DNS alias, không cùng proxy path |
-| “kubectl port-forward service hoạt động với mọi Service” | Selectorless Service không có Pod mapping, API server có thể từ chối |
-| “kubectl get endpoints là nguồn duy nhất” | Phải đọc EndpointSlices |
-| “Đổi IP VM thì Kubernetes sẽ tự update slice” | Cần controller/runbook riêng |
-| “ready=true nghĩa VM chắc chắn khỏe” | Chỉ là trạng thái được khai báo |
-| “Đổi EndpointSlice không ảnh hưởng kết nối cũ” | Conntrack/keepalive có thể còn dùng backend cũ |
-| “Service proxy cung cấp circuit breaker và HTTP retry” | Ứng dụng/proxy cấp cao phải đảm trách |
-| “NetworkPolicy bảo đảm mọi IP VM bị chặn theo mặc định” | Phụ thuộc CNI/policy/egress và NAT |
-| “Đổi selector để chuyển migration sẽ xóa các slice thủ công” | Slice thủ công cần được quản lý/xóa đúng chủ thể |
-| “Xóa Service sẽ xóa mọi EndpointSlice thủ công” | Không chắc nếu không có ownerReference/cleanup policy |
-| “Thêm VM endpoint vào slice tạo tỷ lệ canary cố định” | EndpointSlice không phải công cụ canary phần trăm |
+| "Selectorless means the Service selects all Pods" | It selects zero Pods; EndpointSlices must be managed separately |
+| "Having ClusterIP/DNS means healthy backends exist" | Valid endpoints and network reachability are still required |
+| "Once a manual EndpointSlice is created, Kubernetes health-checks the VM" | Readiness and IPs must be updated by the manager |
+| "Service port and endpoint port must match" | Service:80 can forward to endpoint:8080 |
+| "`targetPort` makes Kubernetes discover the VM port" | `EndpointSlice.ports[].port` declares the backend port directly |
+| "EndpointSlice only needs the same name as the Service" | Requires the **`kubernetes.io/service-name`** label and matching namespace |
+| "`managed-by` can mimic the built-in controller" | Use a distinct label reflecting real ownership |
+| "Service B's ClusterIP is a valid endpoint for Service A" | Never use Service virtual IPs as backend endpoints |
+| "Backend IP can be `127.0.0.1` to hit the same node" | Loopback is invalid for shared cluster endpoints |
+| "kube-proxy resolves EndpointSlice FQDNs like hostnames" | Never assume FQDN routing; use IPs or DNS-aware proxies |
+| "Service DNS normally returns VM IPs directly" | Selectorless ClusterIP DNS normally returns ClusterIP |
+| "ExternalName is identical to ClusterIP+EndpointSlice" | ExternalName is a DNS alias with no Service proxy path |
+| "`kubectl port-forward service` works for every Service" | Selectorless Services lack Pod mappings; API server may reject it |
+| "`kubectl get endpoints` is the sole source of truth" | Always inspect EndpointSlices |
+| "Changing VM IP makes Kubernetes auto-update the slice" | Requires a custom controller or runbook |
+| "`ready=true` proves the VM is healthy" | It is merely a declared condition |
+| "Updating EndpointSlice breaks no old connections" | Conntrack/keep-alive may stay pinned to old backends |
+| "Service proxy provides circuit breaking and HTTP retries" | Application or L7 proxy must implement these |
+| "NetworkPolicy blocks all VM IPs by default" | Depends on CNI enforcement, egress rules, and NAT |
+| "Adding a selector for migration deletes manual slices" | Manual slices must be explicitly managed/deleted |
+| "Deleting the Service deletes all manual EndpointSlices" | Not guaranteed without `ownerReference` or cleanup logic |
+| "Adding a VM endpoint creates a fixed canary split" | EndpointSlice is not a percentage canary router |
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Khi nào bạn cần **Service không có selector** thay vì Service Pod-backed có selector?
-2. Service không selector còn có ClusterIP và DNS nội bộ không?
-3. Vì sao Service không selector không tự chọn Pod dù trong namespace có các Pod đang Ready?
-4. Hai label nào trên EndpointSlice giúp liên kết Service và xác định bên quản lý?
-5. Nếu Service tên **legacy-payment** có port 80 và VM nghe 8080, giá trị nào phải có trong **EndpointSlice.ports[].port**?
-6. Nếu khai báo nhầm **addressType: IPv6** cho IPv4 backend, vấn đề gì xảy ra?
-7. Vì sao không nên dùng **ClusterIP của Service khác** làm địa chỉ endpoint?
-8. **conditions.ready: true** của external endpoint có được kubelet tự đo không?
-9. Khi VM tắt nhưng slice vẫn ready=true, client có thể gặp tình huống gì?
-10. Vì sao phải kiểm tra đường mạng hai chiều và SNAT/source IP?
-11. DNS của selectorless ClusterIP Service thông thường trả ClusterIP hay IP VM?
-12. **ExternalName** khác selectorless ClusterIP + EndpointSlice ở đâu?
-13. Khi gọi HTTPS qua alias Service, vì sao TLS hostname/SNI có thể lỗi?
-14. Vì sao **kubectl port-forward service** không phải cách kiểm tra đáng tin cậy với external endpoint?
-15. Lab dùng Pod backend mô phỏng có phải tình huống endpoint ngoài Kubernetes thật không? Phần nào là mô phỏng?
-16. Khi backend-sim Pod được tạo lại với Pod IP mới, EndpointSlice thủ công có tự cập nhật không?
-17. Nếu Service DNS phân giải nhưng request timeout, những tầng nào cần kiểm tra theo thứ tự?
-18. Nếu IP trực tiếp reachable nhưng Service ClusterIP không, cần kiểm tra labels/ports/conditions nào?
-19. Vì sao quyền **update EndpointSlice** nhạy cảm về mặt bảo mật?
-20. Làm thế nào một health controller cập nhật EndpointSlice mà không gây flapping liên tục?
-21. Khi thay từ hai VM cũ sang Pod backend mới, vì sao cần xóa manual slices có kiểm soát?
-22. Với headless Service không selector, DNS/client responsibility khác ClusterIP thế nào?
-23. Có nên dùng EndpointSlice thuần để bảo đảm gửi 10% request tới canary không? Vì sao?
-24. Nếu backend VM đổi IP theo DNS thường xuyên, giải pháp nào phù hợp hơn một danh sách IP thủ công bỏ quên?
-25. Để vận hành integration dài hạn, bạn sẽ giám sát những tín hiệu Kubernetes, backend và network nào?
+1. When do you need a **selectorless Service** instead of a selector-based Pod Service?
+2. Does a selectorless Service still get a ClusterIP and internal DNS?
+3. Why does a selectorless Service ignore Ready Pods in the same namespace?
+4. Which two labels on an EndpointSlice link it to a Service and identify its manager?
+5. If Service **`legacy-payment`** exposes port 80 and the VM listens on 8080, what value must appear in **`EndpointSlice.ports[].port`**?
+6. What goes wrong if **`addressType: IPv6`** is set for an IPv4 backend?
+7. Why should you never use **another Service's ClusterIP** as an endpoint address?
+8. Does kubelet automatically measure **`conditions.ready: true`** for an external endpoint?
+9. When a VM shuts down while its slice still says `ready=true`, what do clients experience?
+10. Why must you check bidirectional routing and SNAT/source IPs?
+11. Does DNS for a selectorless ClusterIP Service normally return the ClusterIP or the VM IPs?
+12. How does **`ExternalName`** differ from selectorless ClusterIP + EndpointSlice?
+13. When calling HTTPS via a Service alias, why can TLS hostname/SNI fail?
+14. Why is **`kubectl port-forward service`** not a reliable test for external endpoints?
+15. Is the lab using a simulated Pod backend a true off-cluster endpoint? Which part is simulated?
+16. If `backend-sim` Pod is recreated with a new Pod IP, does the manual EndpointSlice auto-update?
+17. When Service DNS resolves yet requests time out, in what order should you check layers?
+18. If direct IP works while Service ClusterIP fails, which labels/ports/conditions should you inspect?
+19. Why are **`EndpointSlice` update** permissions security-sensitive?
+20. How can a health controller update EndpointSlices without causing constant flapping?
+21. When migrating from two legacy VMs to new Pod backends, why must manual slices be deleted in a controlled manner?
+22. With a selectorless headless Service, how do DNS and client responsibilities differ from ClusterIP?
+23. Should you use plain EndpointSlices to guarantee sending 10% of requests to a canary? Why or why not?
+24. If a backend VM's IP changes frequently in DNS, what is better than an unmaintained manual IP list?
+25. For long-term integration operations, which Kubernetes, backend, and network signals should you monitor?
 
-**Ghi nhớ:** **Service không selector giữ một tên/ClusterIP ổn định nhưng không tự tìm Pod hoặc backend.** Bạn phải tạo và quản lý **EndpointSlice** với đúng nhãn **kubernetes.io/service-name**, **endpointslice.kubernetes.io/managed-by**, địa chỉ IP và cổng backend. Khi backend ở ngoài Kubernetes, **readiness, IP rotation, health check, routing/firewall, TLS và bảo mật** là trách nhiệm của controller hoặc đội vận hành tích hợp. Hãy kiểm chứng bằng **Pod client qua Service DNS/ClusterIP**, đối chiếu EndpointSlice với trạng thái thật của VM và quản lý thay đổi theo nguồn desired state, thay vì chỉ dựa vào việc Service đã được apply thành công.
+**Key Takeaways:** **A selectorless Service maintains a stable name and ClusterIP without discovering Pods or external backends on its own.** You must create and manage **EndpointSlices** with accurate **`kubernetes.io/service-name`**, **`endpointslice.kubernetes.io/managed-by`**, backend IPs, and backend ports. When backends live outside Kubernetes, **readiness, IP rotation, health checking, routing/firewalls, TLS, and security** become the responsibility of your custom controller or integration team. Always verify **from a client Pod via Service DNS/ClusterIP**, cross-check EndpointSlices against actual VM health, and manage changes through desired-state sources rather than assuming a successful `kubectl apply` of the Service is enough.

@@ -1,16 +1,16 @@
-# Hiểu state là ánh xạ cấu hình tới tài nguyên thực tế
+# Understanding state as a mapping from configuration to real resources
 
-**Chương: Terraform State**
+**Chapter: Terraform State**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Để quản lý hạ tầng an toàn, Terraform cần biết mỗi resource instance trong cấu hình tương ứng với đối tượng nào đang tồn tại trên nền tảng cloud hoặc hệ thống bên ngoài. Terraform State lưu giữ mối liên hệ đó, cùng các thuộc tính mà Terraform cần để lập kế hoạch cho những lần thay đổi tiếp theo.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL, from providers, resources, and modules to the plan/apply workflow and the dependency graph. To manage infrastructure safely, Terraform needs to know which existing object on the cloud platform or external system corresponds to each resource instance in the configuration. Terraform State stores that relationship, along with the attributes Terraform needs to plan subsequent changes.
 
-State là một phần trung tâm của vòng đời Terraform. Nếu hiểu state như một ánh xạ giữa địa chỉ resource trong cấu hình và định danh đối tượng thực tế, người vận hành sẽ hiểu vì sao state phải được bảo vệ, vì sao nhiều lần apply cần khóa state, vì sao thay đổi ngoài Terraform tạo drift và vì sao các thao tác state cần được thực hiện thận trọng.
+State is a central part of the Terraform lifecycle. By understanding state as a mapping between a resource address in the configuration and a real-world object identifier, operators will understand why state must be protected, why multiple applies require state locking, why changes made outside Terraform create drift, and why state operations must be performed carefully.
 
-## 1. Terraform State là gì?
+## 1. What is Terraform State?
 
-Terraform State là dữ liệu Terraform duy trì để ghi nhớ những tài nguyên mà một cấu hình đang quản lý. State liên kết địa chỉ của từng resource instance trong cấu hình với định danh của đối tượng tương ứng ở hệ thống đích, đồng thời lưu các thuộc tính và metadata cần thiết cho quá trình lập kế hoạch.
+Terraform State is the data Terraform maintains to keep track of the resources a configuration is managing. State links the address of each resource instance in the configuration to the identifier of the corresponding object in the target system, while also storing the attributes and metadata required for the planning process.
 
-Ví dụ, cấu hình có resource:
+For example, the configuration has a resource:
 
 ~~~hcl
 resource "aws_vpc" "application" {
@@ -18,41 +18,41 @@ resource "aws_vpc" "application" {
 }
 ~~~
 
-Địa chỉ logic của resource trong root module là **aws_vpc.application**. Sau khi Terraform tạo VPC, provider trả về một định danh thực tế, chẳng hạn VPC ID. State lưu binding giữa địa chỉ **aws_vpc.application** và ID đó. Trong lần plan tiếp theo, Terraform dùng binding để biết cần đọc hoặc cập nhật VPC nào thay vì tạo một VPC mới không liên quan.
+The logical address of the resource in the root module is **aws_vpc.application**. After Terraform creates the VPC, the provider returns a real-world identifier, such as a VPC ID. State stores the binding between the address **aws_vpc.application** and that ID. During the next plan, Terraform uses the binding to know which VPC to read or update instead of creating an unrelated new VPC.
 
-State không phải bản sao đầy đủ của cấu hình HCL và cũng không phải cơ sở dữ liệu live của cloud. Nó là dữ liệu quản lý mà Terraform dùng để theo dõi các đối tượng đã được gắn với resource instance và những giá trị liên quan.
+State is neither a complete copy of the HCL configuration nor a live database of the cloud. It is management data that Terraform uses to track the objects attached to resource instances and their related values.
 
-## 2. State ánh xạ địa chỉ cấu hình tới đối tượng thực tế
+## 2. State maps configuration addresses to real-world objects
 
-Có thể hình dung quan hệ cơ bản như sau:
+The basic relationship can be visualized as follows:
 
 ~~~text
-Cấu hình HCL
+HCL Configuration
 resource "aws_vpc" "application"
           |
           v
-Địa chỉ resource
+Resource Address
 aws_vpc.application
           |
           v
 Terraform State
-binding + thuộc tính + metadata
+binding + attributes + metadata
           |
           v
-Đối tượng thực tế
+Real-world Object
 VPC ID: vpc-...
 ~~~
 
-Trong đó:
+Where:
 
-- **Địa chỉ resource** xác định vị trí của một resource hoặc instance trong cấu hình Terraform.
-- **Binding** liên kết địa chỉ đó với một đối tượng cụ thể do provider quản lý.
-- **Định danh thực tế** thường là ID do API hoặc dịch vụ đích cấp.
-- **Thuộc tính và metadata** giúp Terraform so sánh trạng thái đã biết với cấu hình và dữ liệu đọc được từ provider.
+- **Resource address** identifies the location of a resource or instance in the Terraform configuration.
+- **Binding** links that address to a specific object managed by the provider.
+- **Real-world identifier** is usually an ID issued by the target API or service.
+- **Attributes and metadata** help Terraform compare the known state against the configuration and the data read from the provider.
 
-Một resource block có thể tạo ra nhiều instance thông qua **count** hoặc **for_each**. Khi đó, state cần ghi nhận binding riêng cho từng instance.
+A single resource block can create multiple instances via **count** or **for_each**. In that case, state needs to record a separate binding for each instance.
 
-Ví dụ:
+For example:
 
 ~~~hcl
 resource "aws_subnet" "application" {
@@ -66,40 +66,40 @@ resource "aws_subnet" "application" {
 }
 ~~~
 
-Các địa chỉ instance tương ứng:
+The corresponding instance addresses are:
 
 ~~~text
 aws_subnet.application["app_a"]
 aws_subnet.application["app_b"]
 ~~~
 
-Mỗi địa chỉ có binding riêng tới một subnet ID. Nhờ đó, Terraform biết subnet nào thuộc khóa app_a và subnet nào thuộc khóa app_b. Nếu một khóa bị bỏ khỏi cấu hình, Terraform có thể xác định chính xác instance nào không còn được mong muốn.
+Each address has its own binding to a subnet ID. Thanks to that, Terraform knows which subnet belongs to the key `app_a` and which subnet belongs to the key `app_b`. If a key is removed from the configuration, Terraform can determine exactly which instance is no longer desired.
 
-## 3. State lưu những thông tin nào?
+## 3. What information does state store?
 
-Tùy phiên bản Terraform và provider, state có thể chứa:
+Depending on the Terraform and provider version, state may contain:
 
-- Địa chỉ resource và module instance.
-- Định danh của đối tượng từ provider, ví dụ VPC ID, instance ID hoặc database identifier.
-- Các thuộc tính đã đọc hoặc đã ghi nhận của resource.
-- Metadata phục vụ quản lý instance và provider.
-- Thông tin liên quan đến dependency và cách Terraform theo dõi resource.
+- Resource and module instance addresses.
+- Object identifiers from the provider, such as VPC ID, instance ID, or database identifier.
+- Read or recorded attributes of the resource.
+- Metadata used for managing instances and providers.
+- Information related to dependencies and how Terraform tracks resources.
 - Root module outputs.
-- Thông tin định danh và phiên bản của state snapshot.
+- Identification and version information of the state snapshot.
 
-State thường có metadata như **lineage** và **serial**. Lineage giúp nhận diện lịch sử của một state; serial tăng theo các lần cập nhật state. Những giá trị này giúp Terraform và backend nhận biết các snapshot khác nhau, đồng thời hỗ trợ phát hiện một số tình huống ghi đè hoặc sử dụng state không đúng phiên bản.
+State typically has metadata such as **lineage** and **serial**. Lineage helps identify the history of a state; serial increments with updates to the state. These values help Terraform and the backend distinguish different snapshots, while helping detect certain overwrite situations or the use of an incorrect state version.
 
-State có thể chứa nhiều thông tin hơn những gì người dùng nhìn thấy trong một lệnh plan. Một thuộc tính sensitive được che trong CLI vẫn có thể được lưu trong state. Vì vậy, cần xem state như dữ liệu nhạy cảm nếu cấu hình hoặc provider có xử lý credential, token, password hay dữ liệu nội bộ.
+State can contain more information than what a user sees in a plan command. An attribute marked sensitive and masked in the CLI may still be stored in state. Therefore, state should be treated as sensitive data if the configuration or provider handles credentials, tokens, passwords, or internal data.
 
-## 4. State tham gia vào quy trình plan và apply như thế nào?
+## 4. How does state participate in the plan and apply workflow?
 
-Khi chạy Terraform, state giúp Terraform trả lời ba câu hỏi:
+When running Terraform, state helps Terraform answer three questions:
 
-1. Cấu hình hiện tại mong muốn những resource nào?
-2. Terraform đang theo dõi những đối tượng nào trong state?
-3. Provider đọc được trạng thái thực tế nào từ hệ thống đích?
+1. What resources does the current configuration desire?
+2. What objects is Terraform tracking in state?
+3. What real-world state does the provider read from the target system?
 
-Một quy trình khái quát:
+A high-level workflow:
 
 ~~~mermaid
 flowchart TD
@@ -113,85 +113,85 @@ flowchart TD
     H --> I[Updated state]
 ~~~
 
-Ở giai đoạn plan, Terraform thường refresh các resource đang được quản lý bằng cách yêu cầu provider đọc trạng thái thực tế. Terraform so sánh thông tin đã đọc với cấu hình và state để tính ra những thay đổi cần thiết.
+During the plan phase, Terraform typically refreshes managed resources by asking the provider to read their real-world state. Terraform compares the read data with the configuration and state to compute the required changes.
 
-Khi apply, provider thực hiện các thao tác tạo, cập nhật, thay thế hoặc xóa theo execution plan. Sau khi thao tác hoàn tất, Terraform cập nhật state để phản ánh binding và thuộc tính mới.
+During apply, the provider performs create, update, replace, or delete operations according to the execution plan. After the operations complete, Terraform updates the state to reflect the new bindings and attributes.
 
-State vì vậy là một phần của vòng lặp quản lý: cấu hình mô tả trạng thái mong muốn, provider đọc và thay đổi hệ thống đích, còn state lưu mối liên hệ và dữ liệu Terraform cần cho lần chạy sau.
+State is therefore part of the management loop: the configuration describes the desired state, the provider reads and modifies the target system, and state stores the relationships and data Terraform needs for the next run.
 
-## 5. State không phải trạng thái live tức thời
+## 5. State is not an instantaneous live status
 
-State lưu snapshot thông tin mà Terraform đã ghi nhận ở lần thao tác trước. Một người hoặc hệ thống khác có thể thay đổi tài nguyên trực tiếp qua console, API hoặc công cụ khác mà không cập nhật state của Terraform.
+State stores a snapshot of the information Terraform recorded during the previous operation. Another person or system may modify resources directly through the console, API, or another tool without updating Terraform's state.
 
-Ví dụ:
+For example:
 
-- Terraform ghi nhận VPC có CIDR **10.100.0.0/16**.
-- Một quản trị viên thay đổi tag của VPC ngoài Terraform.
-- State chưa phản ánh tag mới cho đến khi Terraform đọc lại tài nguyên và cập nhật snapshot.
+- Terraform records a VPC with CIDR **10.100.0.0/16**.
+- An administrator changes a tag on the VPC outside Terraform.
+- State does not reflect the new tag until Terraform re-reads the resource and updates the snapshot.
 
-Vì vậy, state có thể chưa phản ánh đầy đủ trạng thái hiện tại của hệ thống đích. Lệnh plan mặc định thường refresh trước khi tính thay đổi, nhưng nếu sử dụng **-refresh=false** hoặc dữ liệu không đọc được do lỗi provider/API, Terraform có thể lập kế hoạch dựa trên thông tin chưa được cập nhật.
+Therefore, state may not fully reflect the current status of the target system. The default plan command typically refreshes before calculating changes, but if **-refresh=false** is used or data cannot be read due to a provider/API error, Terraform may plan based on outdated information.
 
-Không nên hiểu state là bằng chứng tuyệt đối rằng hạ tầng thực tế đang giống hệt snapshot. Cần xem state cùng với kết quả refresh, plan và các hệ thống quan sát bên ngoài.
+State should not be treated as absolute proof that the real infrastructure is identical to the snapshot. State should be examined together with refresh results, plans, and external observability systems.
 
-## 6. Refresh và phát hiện drift
+## 6. Refresh and drift detection
 
-**Refresh** là quá trình Terraform yêu cầu provider đọc lại các đối tượng đang được quản lý và cập nhật thông tin state theo kết quả đọc được.
+**Refresh** is the process where Terraform asks the provider to re-read managed objects and update state information based on the retrieved results.
 
-**Drift** xảy ra khi trạng thái thực tế của tài nguyên khác với trạng thái mà cấu hình Terraform mong muốn. Drift có thể xuất hiện do:
+**Drift** occurs when the actual state of a resource differs from the state desired by the Terraform configuration. Drift can arise due to:
 
-- Thay đổi trực tiếp qua cloud console hoặc API.
-- Một pipeline khác thay đổi tài nguyên.
-- Một dịch vụ bên ngoài tự điều chỉnh thuộc tính.
-- Một thay đổi thủ công trong quá trình xử lý sự cố.
-- Tài nguyên bị xóa hoặc sửa ngoài Terraform.
+- Direct changes through the cloud console or API.
+- Another pipeline modifying the resource.
+- An external service automatically adjusting attributes.
+- A manual change during incident response.
+- A resource being deleted or modified outside Terraform.
 
-Ví dụ, cấu hình mong muốn tag **Environment=production**, nhưng một người thay đổi tag thành **staging** trên console. Trong lần plan tiếp theo, Terraform refresh có thể phát hiện khác biệt và đề xuất cập nhật tag trở lại theo cấu hình.
+For example, the configuration desires the tag **Environment=production**, but someone changes the tag to **staging** in the console. During the next plan, Terraform refresh can detect the difference and propose updating the tag back to match the configuration.
 
-Các chế độ plan liên quan:
+Related plan modes:
 
 ~~~bash
 terraform plan
 terraform plan -refresh-only
 ~~~
 
-Lệnh **terraform plan** thông thường refresh các resource rồi tính thay đổi để đưa hệ thống về gần cấu hình mong muốn. **terraform plan -refresh-only** tạo kế hoạch chỉ cập nhật state theo trạng thái thực tế đã đọc, không đề xuất thay đổi hạ tầng để khớp cấu hình.
+The regular **terraform plan** command refreshes resources and then computes changes to bring the system closer to the desired configuration. **terraform plan -refresh-only** creates a plan that only updates state to match the observed real-world state, without proposing infrastructure changes to match the configuration.
 
-Nếu muốn ghi nhận trạng thái thực tế vào state, có thể review rồi chạy:
+If you want to record the actual state into state, you can review and then run:
 
 ~~~bash
 terraform apply -refresh-only
 ~~~
 
-Refresh-only hữu ích khi tổ chức quyết định chấp nhận một thay đổi ngoài Terraform và muốn cập nhật state để phản ánh thực tế. Tuy nhiên, sau đó cần xem lại HCL: nếu cấu hình vẫn mô tả giá trị cũ, lần plan thông thường tiếp theo có thể đề xuất đưa tài nguyên trở về giá trị cũ.
+Refresh-only is useful when the organization decides to accept an out-of-band change and wants to update state to reflect reality. However, the HCL should be reviewed afterward: if the configuration still describes the old value, the next regular plan may propose reverting the resource back to the old value.
 
-Không dùng refresh-only như cách tự động chấp nhận mọi thay đổi ngoài băng. Trước khi ghi state, hãy xác định thay đổi có hợp lệ, có được phê duyệt và có cần cập nhật cấu hình hay không.
+Do not use refresh-only as a way to automatically accept every out-of-band change. Before writing to state, determine whether the change is valid, approved, and whether the configuration needs to be updated.
 
-## 7. Quan hệ giữa resource address và state
+## 7. Relationship between resource address and state
 
-Resource address là tên định danh mà Terraform sử dụng để tham chiếu một resource instance. Một số dạng địa chỉ thường gặp:
+A resource address is the identifier Terraform uses to reference a resource instance. Some common address forms:
 
-| Loại | Ví dụ |
+| Type | Example |
 |---|---|
-| Resource trong root module | **aws_vpc.main** |
-| Resource có count | **aws_instance.worker[0]** |
-| Resource có for_each | **aws_subnet.private["app_a"]** |
-| Resource trong module | **module.network.aws_vpc.main** |
-| Module có for_each | **module.region["ap-southeast-1"]** |
-| Resource trong module instance | **module.region["ap-southeast-1"].aws_vpc.main** |
+| Resource in root module | **aws_vpc.main** |
+| Resource with count | **aws_instance.worker[0]** |
+| Resource with for_each | **aws_subnet.private["app_a"]** |
+| Resource in a module | **module.network.aws_vpc.main** |
+| Module with for_each | **module.region["ap-southeast-1"]** |
+| Resource in a module instance | **module.region["ap-southeast-1"].aws_vpc.main** |
 
-Địa chỉ là danh tính ở phía Terraform; ID là danh tính do hệ thống đích cấp. Hai giá trị có mục đích khác nhau.
+The address is the identity on Terraform's side; the ID is the identity issued by the target system. The two values serve different purposes.
 
-Ví dụ:
+For example:
 
 ~~~text
-Địa chỉ Terraform:
+Terraform address:
 module.network.aws_vpc.main
 
-ID từ AWS:
+AWS ID:
 vpc-0123456789abcdef0
 ~~~
 
-Nếu đổi tên resource từ **aws_vpc.main** thành **aws_vpc.application** mà không thông báo cho Terraform, địa chỉ mới có thể được xem là một resource mới, còn địa chỉ cũ có thể bị xóa. Khi chỉ đổi địa chỉ nhưng vẫn muốn quản lý cùng một đối tượng, có thể khai báo **moved block**:
+If a resource is renamed from **aws_vpc.main** to **aws_vpc.application** without informing Terraform, the new address may be treated as a new resource, while the old address may be deleted. When only changing the address while wanting to continue managing the same object, a **moved block** can be declared:
 
 ~~~hcl
 moved {
@@ -200,23 +200,23 @@ moved {
 }
 ~~~
 
-Moved block cho Terraform biết binding cần được chuyển từ địa chỉ cũ sang địa chỉ mới. Hãy kiểm tra plan để xác nhận thao tác là chuyển địa chỉ state, không phải destroy/create ngoài ý muốn.
+A moved block tells Terraform that the binding should be moved from the old address to the new address. Check the plan to confirm the operation is a state address move rather than an unintended destroy/create.
 
-## 8. State file và state snapshot
+## 8. State file and state snapshot
 
-Với local backend, Terraform thường lưu state trong file **terraform.tfstate** ở thư mục làm việc. Tùy thao tác, Terraform cũng có thể tạo file backup như **terraform.tfstate.backup**.
+With the local backend, Terraform typically stores state in the **terraform.tfstate** file in the working directory. Depending on the operation, Terraform may also create a backup file such as **terraform.tfstate.backup**.
 
-State file có định dạng JSON, nhưng không nên sửa trực tiếp bằng text editor. Cấu trúc state là dữ liệu nội bộ mà Terraform và provider cần hiểu đúng; một thay đổi thủ công sai có thể làm mất binding, hỏng thuộc tính hoặc khiến Terraform đưa ra plan không an toàn.
+The state file is in JSON format, but it should not be edited directly with a text editor. State structure is internal data that Terraform and providers need to parse accurately; an incorrect manual change can break bindings, corrupt attributes, or cause Terraform to produce unsafe plans.
 
-Với remote backend, state được lưu ở hệ thống lưu trữ từ xa thay vì chỉ nằm trên máy chạy lệnh. Backend có thể cung cấp versioning, encryption, access control và state locking tùy dịch vụ và cấu hình.
+With a remote backend, state is stored in a remote storage system rather than only on the machine running the command. A backend can provide versioning, encryption, access control, and state locking depending on the service and configuration.
 
-Dù dùng local hay remote backend, state cần được xem là tài sản quan trọng. Mất state không nhất thiết làm mất ngay tài nguyên cloud, nhưng Terraform có thể mất khả năng biết những đối tượng nào đang thuộc quyền quản lý của cấu hình.
+Whether using a local or remote backend, state must be treated as an important asset. Losing state does not necessarily destroy cloud resources immediately, but Terraform can lose the ability to know which objects are under the configuration's management.
 
-## 9. Một state tương ứng với một phạm vi quản lý
+## 9. One state corresponds to one management scope
 
-State đại diện cho tập tài nguyên mà một root module và backend/workspace đang quản lý. Một state quá lớn có thể khiến plan/apply phức tạp và tăng phạm vi ảnh hưởng của lỗi. Chia state thành nhiều stack có thể giúp tách ownership và quyền triển khai.
+State represents the set of resources managed by a root module and backend/workspace. An overly large state can make plan/apply complex and increase the blast radius of errors. Splitting state into multiple stacks can help separate ownership and deployment permissions.
 
-Ví dụ:
+For example:
 
 ~~~text
 network stack
@@ -229,15 +229,15 @@ data stack
   └── database, storage, backup policy
 ~~~
 
-Các stack có thể chia sẻ một số dữ liệu qua output hoặc cơ chế tích hợp phù hợp. Cần xác định rõ stack nào sở hữu từng tài nguyên để tránh hai state cùng quản lý một đối tượng.
+Stacks can share certain data through outputs or appropriate integration mechanisms. It is necessary to clearly define which stack owns each resource to avoid having two states manage the same object.
 
-Không nên khai báo cùng một đối tượng thực tế trong hai state độc lập rồi để cả hai stack cùng apply. Điều đó có thể gây xung đột, ghi đè hoặc thay đổi ngoài dự kiến.
+Do not declare the same real-world object in two independent states and have both stacks apply against it. That can cause conflicts, overwrites, or unexpected changes.
 
-## 10. Workspace và nhiều state
+## 10. Workspaces and multiple states
 
-Terraform CLI workspace cho phép một cấu hình làm việc với nhiều state riêng biệt. Mỗi workspace có state riêng trong cùng backend, giúp tách trạng thái của các môi trường hoặc biến thể triển khai khi cấu trúc phù hợp.
+Terraform CLI workspaces allow a single configuration to work with multiple separate states. Each workspace has its own state within the same backend, helping separate the state of environments or deployment variants when the structure is appropriate.
 
-Ví dụ:
+For example:
 
 ~~~bash
 terraform workspace list
@@ -246,57 +246,57 @@ terraform workspace new staging
 terraform workspace select production
 ~~~
 
-Trong local backend, các workspace thường được lưu ở các vị trí state riêng dưới thư mục **.terraform**. Remote backend có quy tắc lưu state theo workspace tùy loại backend.
+In the local backend, workspaces are typically stored in separate state locations under the **.terraform** directory. Remote backends have workspace-based state storage rules depending on the backend type.
 
-Workspace không phải ranh giới bảo mật hoàn chỉnh. Người có quyền truy cập backend có thể có quyền truy cập nhiều workspace; các credential và quyền cloud cũng cần được tách theo môi trường. Với môi trường production có yêu cầu phân quyền, vòng đời và vận hành độc lập, có thể dùng root module, backend hoặc tài khoản tách biệt thay vì dựa hoàn toàn vào workspace.
+Workspaces are not a complete security boundary. Anyone with access to the backend may have access to multiple workspaces; credentials and cloud permissions also need to be separated by environment. For production environments with strict access control, lifecycle, and independent operations requirements, separate root modules, backends, or accounts can be used instead of relying solely on workspaces.
 
-Trước khi chạy plan/apply, luôn xác nhận workspace hiện tại:
+Before running plan/apply, always confirm the current workspace:
 
 ~~~bash
 terraform workspace show
 terraform state list
 ~~~
 
-Một thao tác đúng ở staging có thể gây hậu quả nghiêm trọng nếu vô tình chạy trong production.
+An operation that is safe in staging can have serious consequences if accidentally run in production.
 
-## 11. Các lệnh đọc state cơ bản
+## 11. Basic commands for reading state
 
-Terraform cung cấp các lệnh để quan sát state mà không cần mở và chỉnh sửa file JSON trực tiếp.
+Terraform provides commands to inspect state without having to open and edit the JSON file directly.
 
-Liệt kê các resource instance đang được state theo dõi:
+List the resource instances currently tracked by state:
 
 ~~~bash
 terraform state list
 ~~~
 
-Hiển thị chi tiết một địa chỉ:
+Display details of a specific address:
 
 ~~~bash
 terraform state show aws_vpc.application
 ~~~
 
-Hiển thị thông tin state hoặc cấu hình theo góc nhìn Terraform:
+Display state or configuration information from Terraform's perspective:
 
 ~~~bash
 terraform show
 terraform show -json
 ~~~
 
-Các lệnh này hữu ích khi kiểm tra binding, địa chỉ và thuộc tính đã ghi nhận. Tuy nhiên, output có thể chứa thông tin nhạy cảm. Không gửi kết quả state hoặc JSON state vào log công khai, ticket hay kênh chat có quyền truy cập rộng.
+These commands are useful when checking recorded bindings, addresses, and attributes. However, the output may contain sensitive information. Do not send state results or state JSON to public logs, tickets, or widely accessible chat channels.
 
-## 12. Các thao tác thay đổi binding trong state
+## 12. Operations that modify bindings in state
 
-Một số lệnh **terraform state** thay đổi cách Terraform theo dõi đối tượng. Chúng không giống thao tác tạo hoặc xóa tài nguyên qua provider.
+Certain **terraform state** commands alter how Terraform tracks objects. They are not the same as creating or deleting resources via a provider.
 
-| Lệnh | Mục đích | Tác động |
+| Command | Purpose | Impact |
 |---|---|---|
-| **terraform state mv** | Chuyển địa chỉ resource trong state | Giữ binding với địa chỉ mới nếu thao tác đúng |
-| **terraform state rm** | Bỏ địa chỉ khỏi state | Terraform ngừng theo dõi; đối tượng thực tế không tự bị xóa |
-| **terraform import** | Gắn đối tượng hiện có vào địa chỉ resource | Thêm binding để Terraform quản lý từ cấu hình |
-| **terraform state show** | Xem chi tiết một instance | Chỉ đọc |
-| **terraform state list** | Liệt kê địa chỉ | Chỉ đọc |
+| **terraform state mv** | Move a resource address in state | Keeps the binding under the new address if executed properly |
+| **terraform state rm** | Remove an address from state | Terraform stops tracking it; the real-world object is not automatically deleted |
+| **terraform import** | Attach an existing object to a resource address | Adds a binding so Terraform can manage it from configuration |
+| **terraform state show** | View details of an instance | Read-only |
+| **terraform state list** | List addresses | Read-only |
 
-Ví dụ:
+For example:
 
 ~~~bash
 terraform state mv aws_vpc.main aws_vpc.application
@@ -304,92 +304,92 @@ terraform state rm aws_instance.legacy
 terraform import aws_vpc.shared vpc-0123456789abcdef0
 ~~~
 
-Các lệnh thay đổi state cần được thực hiện trong đúng backend và workspace, sau khi đã kiểm tra địa chỉ, sao lưu và phối hợp với những người đang vận hành cùng state.
+Commands that modify state must be executed in the correct backend and workspace, after verifying the addresses, taking a backup, and coordinating with others operating on the same state.
 
-**terraform state rm** không xóa tài nguyên trên cloud. Sau khi bỏ binding, nếu cấu hình vẫn khai báo resource đó, lần plan sau có thể đề xuất tạo một đối tượng mới. Nếu mục tiêu là ngừng quản lý mà giữ đối tượng, cần cập nhật cấu hình và ownership rõ ràng.
+**terraform state rm** does not delete resources in the cloud. After removing the binding, if the configuration still declares that resource, the next plan may propose creating a new object. If the goal is to stop managing the resource while keeping the object, update the configuration and clarify ownership.
 
-**terraform import** tạo binding cho đối tượng hiện có nhưng không tự sinh đầy đủ cấu hình HCL. Người vận hành vẫn cần viết resource block phù hợp và review plan để tránh Terraform thay đổi hoặc thay thế đối tượng sau khi import.
+**terraform import** creates a binding for an existing object but does not automatically generate the complete HCL configuration. The operator still needs to write an appropriate resource block and review the plan to prevent Terraform from modifying or replacing the object after import.
 
-## 13. State locking bảo vệ các lần ghi đồng thời
+## 13. State locking protects against concurrent writes
 
-Khi nhiều người hoặc pipeline cùng thao tác trên một state, hai lần apply có thể đọc cùng một snapshot rồi cố ghi các kết quả khác nhau. State locking giúp ngăn các thao tác ghi đồng thời trên cùng state khi backend hỗ trợ và locking được cấu hình đúng.
+When multiple people or pipelines operate on the same state, two applies could read the same snapshot and then attempt to write different results. State locking helps prevent concurrent write operations on the same state when the backend supports it and locking is properly configured.
 
-Quy trình tổng quát:
+General flow:
 
-1. Terraform yêu cầu backend khóa state trước thao tác cần ghi.
-2. Backend cấp khóa nếu state chưa bị một thao tác khác giữ.
-3. Terraform thực hiện plan/apply và cập nhật state.
-4. Terraform giải phóng khóa sau khi hoàn tất.
+1. Terraform asks the backend to lock the state before a write operation.
+2. The backend grants the lock if the state is not already held by another operation.
+3. Terraform performs plan/apply and updates state.
+4. Terraform releases the lock upon completion.
 
-State locking bảo vệ tính nhất quán của state. Nó không khóa tài nguyên cloud khỏi các thay đổi trực tiếp qua console hoặc API và cũng không giới hạn mọi request API trong tài khoản.
+State locking protects state consistency. It does not lock cloud resources against direct changes via the console or API, nor does it restrict all API requests in the account.
 
-Nếu gặp lỗi state lock, hãy xác minh có một tiến trình Terraform khác đang chạy hay không. Không xóa lock hoặc dùng **force-unlock** chỉ để bỏ qua cảnh báo. Chỉ dùng force-unlock khi đã xác nhận khóa bị bỏ lại do tiến trình kết thúc bất thường và chắc chắn không còn thao tác đang chạy với state đó.
+If you encounter a state lock error, verify whether another Terraform process is actively running. Do not delete the lock or use **force-unlock** merely to bypass the warning. Only use force-unlock after confirming the lock was left behind by an abnormally terminated process and making sure no operation is still running against that state.
 
-## 14. Bảo vệ state như dữ liệu nhạy cảm
+## 14. Protecting state as sensitive data
 
-State có thể chứa password, token, connection string, private endpoint hoặc thuộc tính nhạy cảm do provider trả về. Thuộc tính **sensitive** chủ yếu giúp che dữ liệu trong các đầu ra hiển thị được hỗ trợ; nó không bảo đảm bí mật bị loại khỏi state.
+State can contain passwords, tokens, connection strings, private endpoints, or sensitive attributes returned by providers. The **sensitive** attribute primarily helps mask data in supported display outputs; it does not ensure secrets are excluded from state.
 
-Các biện pháp cần áp dụng:
+Measures to apply:
 
-- Dùng remote backend có mã hóa lưu trữ và truyền tải theo khả năng dịch vụ.
-- Giới hạn quyền đọc/ghi state theo nguyên tắc quyền tối thiểu.
-- Bật state locking nếu backend hỗ trợ.
-- Bật versioning hoặc cơ chế backup và kiểm soát quyền truy cập các phiên bản cũ.
-- Theo dõi audit log của backend.
-- Không commit state, state backup hoặc plan artifact vào repository.
-- Không in state JSON hoặc output nhạy cảm vào log CI/CD.
-- Bảo vệ credential dùng để truy cập backend.
+- Use a remote backend with encryption at rest and in transit according to service capabilities.
+- Restrict read/write permissions to state following the principle of least privilege.
+- Enable state locking if supported by the backend.
+- Enable versioning or backup mechanisms and control access to older versions.
+- Monitor backend audit logs.
+- Do not commit state, state backups, or plan artifacts to the repository.
+- Do not print state JSON or sensitive outputs into CI/CD logs.
+- Protect the credentials used to access the backend.
 
-Nếu dùng local backend, file state thường nằm trên máy làm việc và có thể chứa dữ liệu nhạy cảm ở dạng có thể đọc được. Cần bảo vệ thiết bị, quyền file và bản backup; với nhóm làm việc, remote backend thường phù hợp hơn vì có thể tập trung quyền truy cập và locking.
+If using the local backend, the state file resides on the workstation and may contain sensitive data in readable form. Protect the device, file permissions, and backup copies; for teams, a remote backend is generally more suitable because access control and locking can be centralized.
 
-## 15. Khôi phục khi state bị mất hoặc sai
+## 15. Recovering when state is lost or corrupted
 
-Mất state không đồng nghĩa tài nguyên thực tế tự động bị xóa. Tuy nhiên, Terraform có thể không còn binding để biết tài nguyên nào thuộc cấu hình. Nếu chạy apply trong tình huống này, Terraform có nguy cơ đề xuất tạo lại tài nguyên.
+Losing state does not mean real-world resources are automatically deleted. However, Terraform may no longer have bindings to know which resources belong to the configuration. If apply is run in this situation, Terraform risks proposing to recreate resources.
 
-Quy trình khôi phục nên gồm:
+A recovery procedure should include:
 
-1. Dừng các pipeline và thao tác ghi state liên quan.
-2. Xác định backend, workspace và snapshot gần nhất còn hợp lệ.
-3. Kiểm tra versioning, backup và lịch sử thay đổi.
-4. Khôi phục snapshot theo cơ chế được backend hỗ trợ.
-5. Kiểm tra lineage, serial và nội dung state sau khôi phục.
-6. Chạy plan để đối chiếu state với cấu hình và tài nguyên thực tế.
-7. Chỉ tiếp tục apply sau khi đã xác nhận binding và tác động.
+1. Stop related pipelines and state-writing operations.
+2. Identify the correct backend, workspace, and most recent valid snapshot.
+3. Check versioning, backups, and change history.
+4. Restore the snapshot using the mechanism supported by the backend.
+5. Verify lineage, serial, and state contents after restoration.
+6. Run plan to reconcile state against configuration and real-world resources.
+7. Only proceed with apply after confirming bindings and impacts.
 
-Nếu không còn snapshot phù hợp, có thể cần import lại các tài nguyên hiện có. Đây là công việc cần kiểm kê đầy đủ và thực hiện theo từng nhóm để tránh gắn nhầm resource address hoặc bỏ sót đối tượng.
+If no suitable snapshot remains, it may be necessary to re-import existing resources. This requires a complete inventory and should be executed in groups to avoid binding the wrong resource address or missing objects.
 
-Không ghi đè state bằng một file không rõ nguồn gốc hoặc state của workspace khác. Trước mọi thao tác phục hồi, hãy bảo đảm có bản sao của state hiện tại để có thể quay lại nếu chọn nhầm snapshot.
+Do not overwrite state with a file of unknown origin or a state from another workspace. Before any recovery operation, ensure a copy of the current state is saved so you can revert if the wrong snapshot is chosen.
 
-## 16. Những lỗi thường gặp khi hiểu và vận hành state
+## 16. Common mistakes when understanding and operating state
 
-| Lỗi | Hậu quả có thể xảy ra | Cách xử lý |
+| Mistake | Possible consequence | Remediation |
 |---|---|---|
-| Nghĩ state là cấu hình HCL | Nhầm lẫn giữa trạng thái mong muốn và dữ liệu theo dõi | Phân biệt configuration, state và hạ tầng thực tế |
-| Cho rằng state luôn phản ánh live infrastructure | Bỏ qua thay đổi ngoài băng hoặc snapshot cũ | Refresh và review plan |
-| Xóa file state để “làm sạch” | Mất binding, plan có thể đề xuất tạo lại tài nguyên | Khôi phục backup hoặc import đúng đối tượng |
-| Sửa JSON state bằng tay | Có thể làm hỏng cấu trúc hoặc binding | Dùng lệnh state chuyên dụng và review |
-| Dùng chung một state cho hai stack độc lập | Xung đột ownership và dependency | Tách state theo ranh giới quản lý |
-| Hai state cùng quản lý một đối tượng | Các lần apply có thể ghi đè lẫn nhau | Chỉ định một state sở hữu resource |
-| Commit state vào Git | Lộ dữ liệu nhạy cảm và lịch sử state | Dùng backend an toàn và ignore đúng file |
-| Dùng state rm nghĩ rằng resource đã bị xóa | Đối tượng vẫn tồn tại ngoài cloud | Phân biệt bỏ binding với thao tác destroy |
-| Force-unlock khi apply vẫn đang chạy | Hai tiến trình có thể cùng ghi state | Xác minh tiến trình trước khi giải phóng lock |
-| Chọn nhầm workspace | Thay đổi sai môi trường | Xác nhận workspace và backend trước plan/apply |
+| Thinking state is the HCL configuration | Confusion between desired state and tracking data | Distinguish configuration, state, and real infrastructure |
+| Assuming state always reflects live infrastructure | Overlooking out-of-band changes or stale snapshots | Refresh and review plan |
+| Deleting the state file to "clean up" | Lost bindings; plan may propose recreating resources | Restore from backup or import the proper objects |
+| Manually editing state JSON | Can corrupt structure or bindings | Use dedicated state commands and review |
+| Sharing one state across two independent stacks | Ownership and dependency conflicts | Separate state along management boundaries |
+| Two states managing the same object | Applies may overwrite each other | Designate one state to own the resource |
+| Committing state to Git | Exposure of sensitive data and state history | Use a secure backend and ignore the right files |
+| Using state rm thinking the resource was deleted | Object still exists in the cloud | Distinguish removing a binding from a destroy operation |
+| Using force-unlock while apply is still running | Two processes may write to state simultaneously | Verify active processes before releasing the lock |
+| Selecting the wrong workspace | Changes applied to the wrong environment | Confirm workspace and backend before plan/apply |
 
-## 17. Quy trình làm việc an toàn với state
+## 17. Safe workflow for working with state
 
-Trước khi thay đổi hạ tầng, có thể áp dụng quy trình:
+Before modifying infrastructure, the following workflow can be applied:
 
-1. Xác nhận thư mục root module, backend và workspace.
-2. Xác nhận state đang được dùng và có locking phù hợp.
-3. Kiểm tra state bằng **terraform state list** hoặc **terraform state show** khi cần.
-4. Chạy plan để refresh và so sánh cấu hình với trạng thái thực tế.
-5. Phân tích drift, replacement, destroy và các thay đổi không mong muốn.
-6. Review plan trước apply; bảo vệ saved plan nếu dùng quy trình phê duyệt.
-7. Apply và để Terraform cập nhật state.
-8. Xác minh resource và state sau thao tác.
-9. Bảo đảm state snapshot và log được lưu theo chính sách bảo mật.
+1. Confirm the root module directory, backend, and workspace.
+2. Confirm which state is being used and that appropriate locking is active.
+3. Inspect state with **terraform state list** or **terraform state show** when needed.
+4. Run plan to refresh and compare configuration with real-world state.
+5. Analyze drift, replacements, destroys, and unexpected changes.
+6. Review the plan before apply; protect saved plans if using an approval workflow.
+7. Apply and let Terraform update state.
+8. Verify resources and state after the operation.
+9. Ensure state snapshots and logs are stored according to security policies.
 
-Các lệnh cơ bản:
+Basic commands:
 
 ~~~bash
 terraform init
@@ -400,10 +400,10 @@ terraform apply
 terraform state list
 ~~~
 
-Các lệnh trên minh họa trình tự thao tác, không phải chuỗi lệnh để chạy mù quáng trên production. Trong môi trường thực tế, cần có biến đầu vào, quyền truy cập, review plan và approval phù hợp trước apply.
+The commands above illustrate the operational sequence, not a command chain to run blindly in production. In real-world environments, proper input variables, access permissions, plan review, and approval are required before apply.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Terraform State lưu binding giữa resource address trong cấu hình và đối tượng thực tế mà provider quản lý, cùng các thuộc tính và metadata cần cho việc lập kế hoạch. Terraform dùng state kết hợp với cấu hình và dữ liệu refresh từ provider để xác định cần tạo, cập nhật, thay thế hay xóa tài nguyên.
+Terraform State stores bindings between resource addresses in configuration and real-world objects managed by providers, along with attributes and metadata needed for planning. Terraform uses state combined with configuration and refreshed data from providers to determine whether to create, update, replace, or delete resources.
 
-State không phải bản sao live tức thời của hạ tầng và cũng không phải nơi lưu cấu hình mong muốn. Nó cần được bảo vệ như dữ liệu nhạy cảm, có backend và locking phù hợp, được sao lưu và khôi phục có kiểm soát. Hiểu rõ địa chỉ resource, binding, refresh, drift và các lệnh state giúp người vận hành duy trì quyền quản lý chính xác và giảm nguy cơ thay đổi hạ tầng ngoài ý muốn.
+State is neither an instantaneous live copy of infrastructure nor a place to store desired configuration. It must be protected as sensitive data, backed by an appropriate backend and locking, and backed up and restored in a controlled manner. Understanding resource addresses, bindings, refresh, drift, and state commands helps operators maintain accurate management control and reduce the risk of unintended infrastructure changes.

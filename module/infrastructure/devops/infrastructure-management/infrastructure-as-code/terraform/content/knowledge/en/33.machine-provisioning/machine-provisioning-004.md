@@ -1,50 +1,50 @@
-# Nhận diện rủi ro đưa bí mật vào user data và template
+# Identifying Risks of Putting Secrets into User Data and Templates
 
-Terraform thường truyền cấu hình khởi động tới máy ảo hoặc dịch vụ khi tạo hạ tầng. Trên AWS, dữ liệu này có thể nằm trong user data; Azure có custom data hoặc extension settings; Google Cloud có startup script và metadata. Template giúp tạo cấu hình theo môi trường hoặc instance, nhưng khi được render, toàn bộ kết quả trở thành dữ liệu đầu vào cho provider và API của nền tảng.
+Terraform frequently passes startup configuration to virtual machines or services when provisioning infrastructure. On AWS, this data may reside in user data; Azure has custom data or extension settings; Google Cloud has startup scripts and metadata. Templates help generate per-environment or per-instance configurations, but once rendered, the entire output becomes input data sent to the provider and platform APIs.
 
-Nếu chèn password, API token, private key hoặc credential vào user data hay template, bí mật có thể xuất hiện trong mã nguồn, file variables, kết quả render, plan, Terraform state, API request, metadata của máy, cloud-init log, process arguments hoặc log bootstrap. Đánh dấu biến là `sensitive` chỉ che một số cách hiển thị; nó không tự loại giá trị khỏi state, plan hay dữ liệu đã gửi tới cloud.
+If passwords, API tokens, private keys, or credentials are injected into user data or templates, secrets can appear in source code, variable files, rendered output, plans, Terraform state, API requests, machine metadata, cloud-init logs, process arguments, or bootstrap logs. Marking a variable as `sensitive` only masks certain display outputs; it does not automatically exclude the value from state, plans, or data sent to the cloud.
 
-Nguyên tắc an toàn là **không dùng user data hoặc template làm kênh phân phối secret lâu dài**. Hãy truyền cấu hình không nhạy cảm và secret reference; cấp danh tính cho workload; để ứng dụng hoặc bootstrap agent lấy secret trực tiếp từ secret manager khi chạy. Nếu hệ thống cũ buộc phải truyền bí mật khi provisioning, cần đánh giá toàn bộ nơi lưu trữ, giới hạn quyền, rút ngắn thời gian tồn tại và có quy trình rotation.
+The security principle is: **do not use user data or templates as a distribution channel for long-lived secrets**. Pass non-sensitive configuration and secret references; grant an identity to the workload; and let the application or bootstrap agent fetch secrets directly from a secret manager at runtime. If a legacy system forces passing a secret during provisioning, audit every storage location, limit permissions, shorten lifetimes, and establish a rotation process.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, bài thuộc chương **Khởi tạo và cấu hình máy**. Nội dung giải thích user data, cloud-init và template; các đường rò rỉ từ Terraform tới nền tảng; cách dùng template an toàn; workload identity và secret manager; bảo vệ state/plan/log; cùng quy trình đánh giá và xử lý khi bí mật bị lộ.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this lesson belongs to the **Machine Provisioning** chapter. It covers user data, cloud-init, and templates; leakage paths from Terraform to the platform; safe template usage; workload identity and secret managers; protecting state/plans/logs; and procedures for assessing and responding when secrets are exposed.
 
-## 1. User data và template được dùng để làm gì?
+## 1. What Are User Data and Templates Used For?
 
-User data là dữ liệu cấu hình hoặc script được cung cấp cho compute instance khi khởi tạo. Nền tảng hoặc agent bên trong máy có thể đọc dữ liệu này để cài package, tạo file cấu hình, đăng ký dịch vụ, thiết lập monitoring hoặc chạy tác vụ bootstrap.
+User data is configuration data or a script supplied to a compute instance upon initialization. The platform or an in-machine agent can read this data to install packages, create configuration files, register services, set up monitoring, or run bootstrap tasks.
 
-Template là mẫu văn bản có placeholder. Terraform có thể render template bằng hàm `templatefile` hoặc tạo chuỗi trực tiếp trong HCL. Kết quả render thường được truyền tới thuộc tính resource như user data, custom data, startup script hoặc extension configuration.
+A template is a text pattern containing placeholders. Terraform can render templates via `templatefile` or construct strings directly in HCL. The rendered output is commonly passed to resource attributes such as user data, custom data, startup scripts, or extension configurations.
 
-Mục đích phù hợp thường gồm cài package và agent, thiết lập endpoint hoặc region không nhạy cảm, ghi cấu hình ứng dụng không chứa credential, đăng ký service theo môi trường, kích hoạt script lấy secret bằng workload identity, hoặc truyền secret identifier để workload tự truy cập.
+Appropriate purposes include installing packages and agents, setting non-sensitive endpoints or regions, writing credential-free application configuration, registering environment-specific services, triggering scripts that fetch secrets via workload identity, or passing a secret identifier for the workload to access on its own.
 
-Những dữ liệu không nên đặt trực tiếp vào user data/template gồm database password, API key, bearer token, SSH private key, cloud access key, service principal secret, certificate private key, password quản trị và credential của hệ thống bên ngoài.
+Data that should never be placed directly into user data or templates includes database passwords, API keys, bearer tokens, SSH private keys, cloud access keys, service principal secrets, certificate private keys, administrative passwords, and external system credentials.
 
-### 1.1. User data không phải secret store
+### 1.1. User Data Is Not a Secret Store
 
-User data thường được lưu hoặc chuyển qua control plane của cloud và có thể được truy cập bởi principal có quyền đọc cấu hình instance. Tùy nền tảng, dữ liệu còn có thể được cung cấp cho máy qua metadata service, cloud-init hoặc agent khởi tạo.
+User data is commonly stored in or transmitted through the cloud control plane and can be accessed by principals with permission to inspect instance configuration. Depending on the platform, the data may also be exposed to the machine via metadata services, cloud-init, or initialization agents.
 
-Do đó, user data cần được xem là dữ liệu cấu hình có thể bị đọc bởi thành phần vận hành phù hợp, không phải vùng lưu bí mật được bảo vệ như secret manager. Không nên giả định dữ liệu chỉ tồn tại vài giây khi máy boot. Nền tảng, metadata, image, snapshot, log và backup có thể giữ lại bản sao.
+Therefore, user data should be treated as configuration data readable by authorized operational components—not a protected secret storage area like a secret manager. Do not assume the data exists only for a few seconds at boot. Platforms, metadata, images, snapshots, logs, and backups can retain copies.
 
-### 1.2. Template không làm dữ liệu an toàn hơn
+### 1.2. Templates Do Not Make Data Safer
 
-Template chỉ thay placeholder bằng giá trị. File template có thể không chứa password, nhưng nếu Terraform render password vào đó thì kết quả vẫn là secret.
+Templates simply replace placeholders with values. A template file may contain no passwords, yet if Terraform renders a password into it, the output is still a secret.
 
-Cần đánh giá ba lớp: template source trong repository, giá trị input Terraform sử dụng, và rendered output truyền cho provider hoặc hệ thống bên ngoài. Bảo vệ source template là cần thiết nhưng chưa đủ; rủi ro thường xuất hiện ở rendered output.
+You must evaluate three layers: the template source in the repository, the input values Terraform uses, and the rendered output passed to providers or external systems. Securing the template source is necessary but insufficient; risk typically materializes in the rendered output.
 
-## 2. Luồng dữ liệu và các điểm có thể rò rỉ
+## 2. Data Flow and Potential Leakage Points
 
-Khi Terraform đưa user data lên cloud, dữ liệu đi qua nhiều thành phần. Mỗi điểm có thể tạo thêm bản sao hoặc bề mặt truy cập.
+When Terraform sends user data to the cloud, data traverses multiple components. Each point can create additional copies or exposure surfaces.
 
 ```mermaid
 flowchart TD
     A["HCL, tfvars, environment"]
     B["Terraform expression / templatefile"]
     C["Rendered user data"]
-    D["Plan và saved plan"]
+    D["Plan and saved plan"]
     E["Terraform state"]
     F["Provider API request"]
     G["Cloud control plane / instance metadata"]
-    H["cloud-init hoặc startup agent"]
-    I["Bootstrap logs và file trên máy"]
+    H["cloud-init or startup agent"]
+    I["Bootstrap logs and files on machine"]
     J["Application process"]
     A --> B --> C
     C --> D
@@ -53,41 +53,41 @@ flowchart TD
     H --> J
 ```
 
-Sơ đồ thể hiện vị trí cần đánh giá, không khẳng định mọi provider hoặc cloud lưu dữ liệu theo cùng một cách. Hành vi cụ thể phụ thuộc schema provider, API, nền tảng và cấu hình logging.
+This diagram shows areas that require evaluation; it does not claim every provider or cloud stores data in the exact same way. Specific behavior depends on provider schemas, APIs, platforms, and logging configurations.
 
-### 2.1. Repository và file biến
+### 2.1. Repositories and Variable Files
 
-Secret có thể bị commit trong `terraform.tfvars`, `*.auto.tfvars`, YAML/JSON được đọc bằng `file` hoặc `yamldecode`, template có giá trị mặc định, shell script nhúng trong HCL hoặc file generated khi build.
+Secrets can be committed in `terraform.tfvars`, `*.auto.tfvars`, YAML/JSON files read via `file` or `yamldecode`, templates with default values, shell scripts embedded in HCL, or build-generated files.
 
-Thêm file vào `.gitignore` chỉ ngăn một số file chưa được track được commit trong tương lai. Nó không xóa giá trị đã có trong Git history, pull request, cache hoặc artifact.
+Adding files to `.gitignore` only prevents untracked files from being committed in the future. It does not erase values already present in Git history, pull requests, caches, or artifacts.
 
-### 2.2. Plan và saved plan
+### 2.2. Plans and Saved Plans
 
-Terraform plan có thể chứa input và giá trị đã render. Saved plan cần được xem là dữ liệu nhạy cảm vì nó có thể mang theo giá trị cấu hình, kể cả khi CLI che chúng trên màn hình.
+Terraform plans can contain inputs and rendered values. Saved plans must be treated as sensitive data because they can carry configuration values, even when the CLI masks them on screen.
 
-Không đưa plan file hoặc JSON plan lên issue công khai, chat, artifact không giới hạn quyền hoặc log pipeline. Nếu cần review plan, dùng kho artifact có access control, retention và provenance phù hợp.
+Do not post plan files or plan JSON to public issues, chat, unrestricted artifacts, or pipeline logs. If plans must be reviewed, use an artifact store with appropriate access controls, retention, and provenance.
 
-### 2.3. Terraform state
+### 2.3. Terraform State
 
-Provider có thể lưu giá trị user data hoặc rendered configuration vào state theo schema resource. Khi đó, người có quyền đọc state có thể lấy secret đã được nội suy vào dữ liệu.
+Providers may store user data or rendered configuration values in state per the resource schema. In that case, anyone with permission to read state can extract secrets interpolated into that data.
 
-`sensitive = true` không bảo đảm giá trị không xuất hiện trong state. State local, remote backend, state version, backup và state download đều cần được xem là dữ liệu nhạy cảm.
+`sensitive = true` does not guarantee a value is absent from state. Local state, remote backends, state versions, backups, and state downloads must all be treated as sensitive data.
 
-### 2.4. Cloud control plane và metadata
+### 2.4. Cloud Control Plane and Metadata
 
-Tùy nền tảng, user data hoặc startup metadata có thể được đọc qua API quản trị, console, metadata endpoint hoặc công cụ vận hành. Principal có quyền mô tả instance hoặc truy cập metadata có thể có khả năng đọc dữ liệu bootstrap.
+Depending on the platform, user data or startup metadata may be readable via management APIs, consoles, metadata endpoints, or operational tools. Principals with permissions to describe instances or access metadata may be able to read bootstrap data.
 
-Metadata service cũng cần được bảo vệ. Cấu hình không an toàn có thể tạo điều kiện cho workload bị xâm nhập lấy thông tin hoặc token mà nó không nên có. Dùng cơ chế bảo vệ metadata phù hợp nền tảng và chỉ cấp quyền identity cần thiết.
+Metadata services must also be protected. Insecure configurations can allow a compromised workload to obtain information or tokens it should not have. Apply platform-appropriate metadata protections and grant only necessary identity permissions.
 
-### 2.5. cloud-init, startup script và log
+### 2.5. cloud-init, Startup Scripts, and Logs
 
-Bootstrap script có thể ghi nội dung nhạy cảm ra log cloud-init, startup service, console output, file cấu hình, shell history, process arguments, log package manager, crash dump hoặc diagnostic bundle.
+Bootstrap scripts can write sensitive content to cloud-init logs, startup services, console output, configuration files, shell history, process arguments, package manager logs, crash dumps, or diagnostic bundles.
 
-Ngay cả khi script xóa file sau khi chạy, log hoặc bản sao đã gửi tới hệ thống quan sát có thể vẫn còn. Không in secret ra stdout/stderr và không bật shell tracing khi xử lý credential.
+Even if a script deletes a file after running, logs or copies already shipped to observability systems may persist. Never print secrets to stdout/stderr and never enable shell tracing while handling credentials.
 
-## 3. Rủi ro khi nội suy secret trực tiếp vào user data
+## 3. Risks of Interpolating Secrets Directly into User Data
 
-Ví dụ dưới đây minh họa cách làm không an toàn:
+The example below illustrates an unsafe practice:
 
 ```hcl
 variable "database_password" {
@@ -109,13 +109,13 @@ resource "aws_instance" "application" {
 }
 ```
 
-Dù biến được đánh dấu `sensitive`, Terraform vẫn phải tạo giá trị user data để gửi tới provider. Nếu resource schema lưu thuộc tính này, state có thể giữ rendered content; saved plan cũng có thể chứa giá trị. Cloud control plane và máy instance có thể lưu thêm bản sao.
+Even though the variable is marked `sensitive`, Terraform must still construct the user data value to send to the provider. If the resource schema stores this attribute, state may retain the rendered content; saved plans may also contain the value. The cloud control plane and the instance itself may retain additional copies.
 
-Người có quyền đọc state hoặc plan có thể lấy password; người có quyền đọc user data qua API hoặc console có thể xem nội dung; file trên máy có thể bị đọc bởi process có quyền phù hợp; cloud-init log hoặc console output có thể ghi lại nội dung. Khi password đổi, Terraform có thể cập nhật user data hoặc thay thế instance tùy resource/provider behavior.
+Anyone with permission to read state or plans can extract the password; anyone with permission to read user data via API or console can view the content; files on the machine can be read by processes with sufficient privileges; cloud-init logs or console output may record the content. When the password changes, Terraform may update user data or replace the instance depending on resource/provider behavior.
 
-Không nên dựa vào việc biến được mask trong terminal để kết luận secret đã được bảo vệ.
+Do not rely on terminal masking to conclude that a secret is protected.
 
-### 3.1. Cùng rủi ro khi dùng templatefile
+### 3.1. Same Risk When Using `templatefile`
 
 Template source:
 
@@ -126,7 +126,7 @@ DATABASE_PASSWORD=`D`{database_password}
 EOF
 ```
 
-Terraform render template:
+Terraform rendering the template:
 
 ```hcl
 locals {
@@ -146,32 +146,32 @@ resource "aws_instance" "application" {
 }
 ```
 
-Tách template ra file giúp source code dễ đọc và tái sử dụng, nhưng không thay đổi rủi ro của rendered output. Giá trị password vẫn đi qua Terraform và được đưa vào user data.
+Extracting the template into a file improves source readability and reusability, but it does not change the risk of the rendered output. The password still flows through Terraform and lands in user data.
 
-### 3.2. Rủi ro từ shell và quoting
+### 3.2. Shell and Quoting Risks
 
-Nếu secret chứa dấu nháy, ký tự xuống dòng, ký tự dollar, backtick hoặc chuỗi có ý nghĩa với shell, nội suy trực tiếp có thể gây lỗi hoặc command injection.
+If a secret contains quotes, newlines, dollar signs, backticks, or shell-significant characters, direct interpolation can cause syntax errors or command injection.
 
-Không tự ghép shell command từ input chưa được kiểm soát. Dùng định dạng cấu hình phù hợp, quoting đúng và validation cho dữ liệu không nhạy cảm. Quoting tốt chỉ xử lý cú pháp; nó không giải quyết vấn đề secret bị lưu trong state, plan hoặc metadata.
+Do not assemble shell commands manually from uncontrolled inputs. Use appropriate configuration formats, proper quoting, and validation for non-sensitive data. Proper quoting only addresses syntax; it does not solve secrets being stored in state, plans, or metadata.
 
-## 4. Các cách đưa secret vào template cần tránh
+## 4. Patterns to Avoid When Passing Secrets into Templates
 
-| Cách làm | Rủi ro |
+| Practice | Risk |
 |---|---|
-| Nội suy biến password vào heredoc | Secret nằm trong rendered user data |
-| Đọc secret bằng data source rồi đưa vào template | Giá trị data source có thể nằm trong state/plan và rendered output |
-| Đọc secret từ file bằng `file` | Secret đi qua Terraform expression và có thể vào plan/state |
-| Truyền secret qua `templatefile` vars | Template render thành chuỗi chứa secret |
-| Dùng `local-exec` để ghi secret vào file | Secret có thể xuất hiện trong command, process list, log và filesystem |
-| Dùng `remote-exec` để gửi password qua SSH | Secret đi qua command/channel và có thể vào log |
-| Ghi secret vào `user_data` rồi xóa file | Metadata, state hoặc log vẫn có thể giữ bản sao |
-| Đưa secret vào environment variable rồi dump env | Log hoặc diagnostic output có thể làm lộ giá trị |
-| Dùng output sensitive để chuyển secret sang module khác | Giá trị vẫn có thể tồn tại trong state |
-| Lưu secret trong image hoặc snapshot | Bản sao tiếp tục tồn tại sau khi instance thay đổi |
+| Interpolating a password variable into a heredoc | Secret ends up in rendered user data |
+| Reading a secret via a data source and putting it in a template | Data source values can enter state/plans and rendered output |
+| Reading a secret from a file via `file` | Secret flows through Terraform expressions and can enter plans/state |
+| Passing a secret via `templatefile` vars | Template renders into a string containing the secret |
+| Using `local-exec` to write a secret to a file | Secret can appear in commands, process lists, logs, and filesystems |
+| Using `remote-exec` to send a password over SSH | Secret traverses commands/channels and can enter logs |
+| Writing a secret in `user_data` and then deleting the file | Metadata, state, or logs may still retain copies |
+| Putting a secret in an environment variable and dumping env | Logs or diagnostic output can expose the value |
+| Using a sensitive output to pass a secret to another module | Value can still exist in state |
+| Storing secrets in images or snapshots | Copies persist after instances change |
 
-### 4.1. Data source không tự làm secret an toàn
+### 4.1. Data Sources Do Not Automatically Make Secrets Safe
 
-Ví dụ data source đọc secret từ AWS Secrets Manager:
+Example of a data source reading a secret from AWS Secrets Manager:
 
 ```hcl
 data "aws_secretsmanager_secret_version" "database" {
@@ -179,19 +179,19 @@ data "aws_secretsmanager_secret_version" "database" {
 }
 ```
 
-Nếu sau đó tham chiếu `secret_string` trong user data, giá trị đã đi qua Terraform. Data source có thể đưa giá trị vào state; việc đánh dấu output là sensitive không tự loại bỏ dữ liệu đó.
+If `secret_string` is subsequently referenced in user data, the value has passed through Terraform. Data sources can write values into state; marking outputs as sensitive does not automatically strip that data.
 
-Nếu workload có thể đọc secret bằng IAM role, chỉ truyền ARN hoặc secret identifier vào cấu hình runtime.
+If the workload can read the secret using an IAM role, pass only the ARN or secret identifier into the runtime configuration.
 
-### 4.2. Provisioner không phải secret delivery system
+### 4.2. Provisioners Are Not a Secret Delivery System
 
-`local-exec` và `remote-exec` phục vụ một số tác vụ provision, không phải cơ chế quản lý secret. Secret truyền qua command line, script, SSH hoặc environment có thể lộ trong process list, shell history, logs và file tạm.
+`local-exec` and `remote-exec` serve specific provisioning tasks, not secret management. Secrets passed via command lines, scripts, SSH, or environment variables can leak in process lists, shell history, logs, and temporary files.
 
-Ưu tiên cloud-init chỉ cài agent hoặc cấu hình không nhạy cảm; để agent/workload lấy secret bằng identity. Nếu cần công cụ cấu hình chuyên biệt, dùng secret integration của công cụ đó với quyền và audit phù hợp.
+Prefer cloud-init to install only agents or non-sensitive configuration; let agents or workloads retrieve secrets via their identity. If a dedicated configuration management tool is needed, use that tool's secret integration with proper access controls and auditing.
 
-## 5. Dùng template cho cấu hình không nhạy cảm
+## 5. Using Templates for Non-Sensitive Configuration
 
-Template vẫn hữu ích khi nội dung chỉ chứa cấu hình không nhạy cảm. Có thể truyền tên môi trường, endpoint, port, region và secret reference.
+Templates remain useful when content consists solely of non-sensitive configuration. You can pass environment names, endpoints, ports, regions, and secret references.
 
 Template file:
 
@@ -237,37 +237,37 @@ resource "aws_instance" "application" {
 }
 ```
 
-Ví dụ chỉ truyền identifier của secret và thông tin cấu hình không nhạy cảm. Instance profile cần gắn IAM role với quyền đọc đúng secret. Ứng dụng hoặc bootstrap service dùng AWS SDK để lấy secret khi cần.
+This example passes only the secret identifier and non-sensitive configuration information. The instance profile must attach an IAM role with permission to read that exact secret. The application or bootstrap service uses the AWS SDK to fetch the secret when needed.
 
-Nếu dùng nền tảng khác, chọn resource/identity tương đương: Managed Identity trên Azure, service account/workload identity trên Google Cloud hoặc cơ chế identity được hỗ trợ.
+On other platforms, choose the equivalent resource/identity: Managed Identity on Azure, service account/workload identity on Google Cloud, or the supported identity mechanism.
 
-### 5.1. Giới hạn quyền của bootstrap identity
+### 5.1. Scoping Bootstrap Identity Permissions
 
-Role của instance chỉ nên đọc secret cần thiết. Không cấp quyền list/read toàn bộ secret store nếu workload chỉ cần một secret.
+An instance role should only read the specific secrets it requires. Do not grant list/read permissions across the entire secret store if the workload only needs a single secret.
 
-Tách role theo application, môi trường và nhiệm vụ. Instance development không nên dùng identity có thể đọc secret production.
+Separate roles by application, environment, and function. A development instance should not hold an identity capable of reading production secrets.
 
-### 5.2. Tránh ghi secret ra file lâu dài
+### 5.2. Avoid Writing Long-Lived Secrets to Files
 
-Nếu ứng dụng có thể đọc secret trực tiếp từ secret manager, hãy để SDK lấy secret và giữ trong memory theo nhu cầu. Nếu buộc phải dùng file, chỉ tạo file trong runtime với quyền owner-only; không đưa nội dung vào image, snapshot hoặc backup không cần thiết; không log nội dung; xóa file theo vòng đời phù hợp; xác định cách reload khi rotation; giới hạn quyền đọc file và host.
+If the application can read secrets directly from the secret manager, let the SDK fetch secrets and hold them in memory as needed. If a file is strictly required, create it only at runtime with owner-only permissions; keep its contents out of images, snapshots, and unnecessary backups; never log its contents; delete the file according to lifecycle needs; define how reloads happen upon rotation; and restrict access to both the file and the host.
 
-Xóa file không thay thế rotation nếu secret đã bị lộ hoặc xuất hiện trong log.
+Deleting a file does not replace rotation if the secret has already been exposed or appeared in logs.
 
-## 6. Workload identity và secret manager lúc runtime
+## 6. Workload Identity and Runtime Secret Managers
 
-Mô hình được ưu tiên là Terraform tạo network, compute, role/policy và secret reference; secret value được quản lý bởi secret manager hoặc quy trình bảo mật riêng. Khi máy khởi động, workload dùng identity do nền tảng cấp để lấy credential ngắn hạn và đọc secret.
+The preferred pattern is for Terraform to create networking, compute, roles/policies, and secret references; secret values are managed by a secret manager or a separate security workflow. When the machine starts, the workload uses its platform-assigned identity to obtain short-lived credentials and read the secret.
 
 ```mermaid
 flowchart TD
     A["Terraform"]
-    B["Tạo instance và workload identity"]
-    C["Cấp quyền đọc một secret cụ thể"]
-    D["User data chứa secret reference"]
-    E["Workload khởi động"]
+    B["Create instance and workload identity"]
+    C["Grant read access to a specific secret"]
+    D["User data contains secret reference"]
+    E["Workload starts"]
     F["Metadata / identity endpoint"]
-    G["Credential ngắn hạn"]
+    G["Short-lived credentials"]
     H["Secret manager"]
-    I["Ứng dụng dùng secret trong runtime"]
+    I["Application uses secret at runtime"]
     A --> B
     A --> C
     A --> D
@@ -276,11 +276,11 @@ flowchart TD
     E --> G --> H --> I
 ```
 
-Terraform không cần đọc secret value trong luồng này. Nó chỉ quản lý quyền và thông tin tham chiếu; workload xác thực trực tiếp với secret manager.
+Terraform does not need to read the secret value in this flow. It manages only permissions and references; the workload authenticates directly with the secret manager.
 
-### 6.1. Ví dụ với AWS instance profile
+### 6.1. Example with an AWS Instance Profile
 
-Một role có thể được tạo với policy chỉ đọc một secret:
+A role can be created with a policy scoped to reading a single secret:
 
 ```hcl
 resource "aws_iam_role" "application" {
@@ -322,25 +322,25 @@ resource "aws_iam_instance_profile" "application" {
 }
 ```
 
-Đây là ví dụ rút gọn về identity và quyền. Cần cấu hình trust, encryption key permissions nếu secret dùng KMS customer-managed key, logging và resource lifecycle phù hợp môi trường.
+This is a condensed example of identity and permissions. Configure trust relationships, encryption key permissions if the secret uses a KMS customer-managed key, logging, and resource lifecycles suited to your environment.
 
 ### 6.2. Azure Managed Identity
 
-Với Azure, gắn system-assigned hoặc user-assigned Managed Identity cho compute resource. Cấp role phù hợp trên đúng Key Vault hoặc secret scope. User data chỉ truyền tên vault/secret hoặc URI không chứa secret value.
+On Azure, attach a system-assigned or user-assigned Managed Identity to the compute resource. Grant the appropriate role on the exact Key Vault or secret scope. Pass only the vault/secret name or URI—never secret values—in custom data.
 
-Ứng dụng dùng Azure SDK và DefaultAzureCredential hoặc cơ chế identity tương ứng để lấy token và đọc secret. Không đưa client secret vào custom data hay extension settings.
+The application uses the Azure SDK and `DefaultAzureCredential` or the equivalent identity mechanism to obtain a token and read the secret. Do not place client secrets into custom data or extension settings.
 
-### 6.3. Google Cloud service account
+### 6.3. Google Cloud Service Account
 
-Với Google Cloud, gắn service account phù hợp cho VM hoặc workload. Cấp quyền Secret Manager Secret Accessor trên secret cụ thể. Startup script truyền secret resource name; ứng dụng dùng ADC và Google client library để đọc secret.
+On Google Cloud, attach an appropriate service account to the VM or workload. Grant the Secret Manager Secret Accessor role on the specific secret. The startup script passes the secret resource name; the application uses ADC and Google client libraries to read the secret.
 
-Không lưu service account key JSON trong startup script, metadata hoặc image.
+Do not store service account key JSON inside startup scripts, metadata, or images.
 
-## 7. Terraform sensitive, ephemeral và write-only: giới hạn cần hiểu
+## 7. Terraform `sensitive`, `ephemeral`, and Write-Only: Limitations to Understand
 
-Terraform có các tính năng giúp giảm hiển thị hoặc giảm lưu trữ một số giá trị nhạy cảm. Chúng hữu ích nhưng không biến user data thành secret store.
+Terraform offers features that reduce display exposure or storage of certain sensitive values. They are helpful, but they do not turn user data into a secret store.
 
-### 7.1. Sensitive chỉ che hiển thị
+### 7.1. `sensitive` Only Masks Display
 
 ```hcl
 variable "bootstrap_password" {
@@ -349,76 +349,76 @@ variable "bootstrap_password" {
 }
 ```
 
-`sensitive = true` giúp Terraform che giá trị trong một số output CLI và giao diện. Nhưng khi giá trị được gán vào argument resource thông thường, provider có thể ghi nó vào state. Saved plan cũng có thể chứa giá trị.
+`sensitive = true` causes Terraform to mask values in certain CLI outputs and interfaces. However, when assigned to a standard resource argument, the provider may write it into state. Saved plans can also contain the value.
 
-Sensitive không đồng nghĩa với việc không lưu trong state, không có trong saved plan, không gửi tới cloud API, không xuất hiện trong user data/metadata hoặc không xuất hiện trong cloud-init log.
+`sensitive` does not mean omitted from state, absent from saved plans, withheld from cloud APIs, omitted from user data/metadata, or absent from cloud-init logs.
 
-### 7.2. Ephemeral value không ngăn cloud lưu user data
+### 7.2. Ephemeral Values Do Not Stop the Cloud from Storing User Data
 
-Terraform hỗ trợ ephemeral values và ephemeral resources trong các ngữ cảnh được phép. Chúng có thể tránh lưu giá trị tạm thời trong state/plan của Terraform.
+Terraform supports ephemeral values and ephemeral resources in permitted contexts. They can avoid persisting temporary values inside Terraform state or plans.
 
-Tuy nhiên, nếu ephemeral value được gửi tới API dưới dạng user data, custom data hoặc startup metadata, nền tảng đích vẫn có thể lưu giá trị đó. Ephemeral chỉ xử lý cách Terraform quản lý giá trị; nó không thay đổi hành vi lưu trữ của cloud resource.
+However, if an ephemeral value is sent to an API as user data, custom data, or startup metadata, the target platform may still retain that value. Ephemeral governs only how Terraform handles the value; it does not alter cloud resource retention behavior.
 
-### 7.3. Write-only argument cũng không giải quyết retention phía cloud
+### 7.3. Write-Only Arguments Do Not Solve Cloud-Side Retention Either
 
-Write-only argument, khi provider hỗ trợ, có thể gửi giá trị tới resource mà không đọc ngược giá trị đó vào state. Điều này giảm một bề mặt lưu trữ trong Terraform.
+Write-only arguments, when supported by a provider, send a value to a resource without reading it back into state. This eliminates one storage surface inside Terraform.
 
-Nhưng nếu argument đại diện cho user data mà cloud control plane giữ lại, secret vẫn có thể tồn tại ở phía cloud. Phải kiểm tra resource schema, API behavior và khả năng đọc lại user data trước khi quyết định.
+Still, if the argument represents user data retained by the cloud control plane, the secret can persist on the cloud side. Always check resource schemas, API behavior, and whether user data can be read back before deciding.
 
-### 7.4. Bảng so sánh
+### 7.4. Comparison Table
 
-| Cơ chế | Tác dụng | Có giải quyết secret trong user data không? |
+| Mechanism | Effect | Solves Secrets in User Data? |
 |---|---|---|
-| `sensitive = true` | Che một số hiển thị của Terraform | Không |
-| Ephemeral value | Giảm lưu giá trị trong state/plan ở ngữ cảnh được phép | Không, cloud vẫn có thể lưu |
-| Write-only argument | Provider không đọc ngược giá trị vào state theo schema | Không, cloud vẫn có thể lưu |
-| Secret reference | Chỉ truyền vị trí/tên secret | Có thể tránh đưa secret value vào user data |
-| Workload identity | Cấp credential ngắn hạn cho workload | Hướng ưu tiên để workload lấy secret runtime |
+| `sensitive = true` | Masks certain Terraform outputs | No |
+| Ephemeral value | Reduces storage in state/plans in permitted contexts | No, cloud may still store it |
+| Write-only argument | Provider does not read value back into state per schema | No, cloud may still store it |
+| Secret reference | Passes only the secret's location/name | Yes, avoids putting secret values into user data |
+| Workload identity | Issues short-lived credentials to workload | Preferred approach for runtime secret retrieval |
 
-## 8. Bảo vệ state, plan, backend và artifact
+## 8. Protecting State, Plans, Backends, and Artifacts
 
-Vì user data có thể chứa rendered content, cần bảo vệ Terraform artifacts như dữ liệu nhạy cảm ngay cả khi module không chủ ý truyền secret.
+Because user data may contain rendered content, protect Terraform artifacts as sensitive data even when modules do not intentionally pass secrets.
 
-- Dùng remote backend có encryption at rest, TLS và access control.
-- Giới hạn quyền đọc state theo workspace, environment và team.
-- Bảo vệ state versions và backup.
-- Không commit state, saved plan hoặc plan JSON.
-- Hạn chế quyền đọc artifact pipeline.
-- Dùng retention phù hợp cho plan và logs.
-- Không gửi plan/state vào chat, ticket hoặc kho công khai.
-- Kiểm tra provider debug logs trước khi bật ở production.
-- Không dùng output để in user data đã render.
-- Tách quyền Terraform execution khỏi workload identity.
+- Use a remote backend with encryption at rest, TLS, and access controls.
+- Restrict state read access by workspace, environment, and team.
+- Protect state versions and backups.
+- Never commit state, saved plans, or plan JSON.
+- Restrict access to pipeline artifacts.
+- Set appropriate retention policies for plans and logs.
+- Never send plans/state to chat, tickets, or public repositories.
+- Review provider debug logging settings before enabling them in production.
+- Never use outputs to print rendered user data.
+- Separate Terraform execution permissions from workload identities.
 
-Nếu secret từng được đưa vào state, cần xử lý state history và backup theo quy trình incident. Xóa giá trị khỏi cấu hình hiện tại không tự loại nó khỏi state version cũ.
+If a secret was ever placed in state, handle state history and backups under your incident process. Removing the value from current configuration does not remove it from older state versions.
 
-## 9. Bảo vệ cloud-init và startup script trên máy
+## 9. Protecting cloud-init and Startup Scripts on the Machine
 
-Ngay cả khi user data không chứa secret, script bootstrap vẫn có thể tạo ra rủi ro nếu không được kiểm soát.
+Even when user data contains no secrets, bootstrap scripts can introduce risks if left uncontrolled.
 
-### 9.1. Không bật debug output khi xử lý credential
+### 9.1. Do Not Enable Debug Output When Handling Credentials
 
-Tránh `set -x` trong đoạn script có thể đọc token/password. Không dùng `echo`, `cat` hoặc lệnh debug để in secret. Không chuyển secret qua command-line argument nếu process list có thể hiển thị.
+Avoid `set -x` in script sections that might read tokens or passwords. Do not use `echo`, `cat`, or debug commands to print secrets. Do not pass secrets via command-line arguments if process lists could expose them.
 
-Nếu SDK hoặc CLI có debug mode, chỉ bật trong môi trường test và loại bỏ dữ liệu nhạy cảm trước khi chia sẻ log.
+If an SDK or CLI has a debug mode, enable it only in test environments and scrub sensitive data before sharing logs.
 
-### 9.2. Bảo vệ file và permission
+### 9.2. Protecting Files and Permissions
 
-Nếu bootstrap phải tạo file cấu hình, tạo thư mục với quyền tối thiểu; đặt owner/group phù hợp; dùng mode hạn chế, ví dụ `0600` cho file chứa secret; không đặt secret trong web root hoặc thư mục dùng chung; không đưa file vào image/snapshot nếu không cần; đặt chính sách cleanup và rotation.
+If bootstrap must create a configuration file, create directories with minimal permissions; set appropriate owner/group; use restrictive modes such as `0600` for files containing secrets; never place secrets in a web root or shared directory; omit the files from images/snapshots if unnecessary; and enforce cleanup and rotation policies.
 
-Permission trên file chỉ giới hạn truy cập trong guest OS; nó không bảo vệ state, plan, cloud metadata hoặc backup bên ngoài máy.
+File permissions only restrict access inside the guest OS; they do not protect state, plans, cloud metadata, or backups outside the machine.
 
-### 9.3. Bảo vệ metadata endpoint
+### 9.3. Protecting the Metadata Endpoint
 
-Cấu hình metadata service theo khuyến nghị nền tảng. Với AWS, cân nhắc bắt buộc IMDSv2 và giới hạn hop limit phù hợp workload. Trên nền tảng khác, áp dụng cơ chế bảo vệ metadata/identity endpoint tương ứng.
+Configure the metadata service per platform recommendations. On AWS, consider requiring IMDSv2 and scoping the hop limit to match the workload. On other platforms, apply equivalent metadata/identity endpoint protections.
 
-Chỉ cấp instance hoặc pod identity quyền cần thiết. Không cho workload không tin cậy truy cập token của workload khác thông qua proxy, shared network namespace hoặc cấu hình host sai.
+Grant instance or pod identities only the permissions they need. Do not allow untrusted workloads to access another workload's tokens through proxies, shared network namespaces, or misconfigured hosts.
 
-## 10. Quản lý thay đổi và vòng đời user data
+## 10. Managing User Data Changes and Lifecycle
 
-Thay đổi user data có thể kích hoạt hành vi khác nhau tùy resource và provider: cập nhật metadata, reboot hoặc thay thế instance. Cần đọc tài liệu resource cụ thể và xem plan trước khi apply.
+Changing user data can trigger different behaviors depending on the resource and provider: metadata updates, reboots, or instance replacements. Read the specific resource documentation and inspect plans before applying.
 
-Ví dụ AWS EC2:
+AWS EC2 example:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -430,104 +430,104 @@ resource "aws_instance" "application" {
 }
 ```
 
-Việc chọn replacement hay cập nhật tại chỗ là quyết định vận hành. Nếu thay đổi user data có thể thay instance, hãy kiểm tra Auto Scaling Group hoặc rollout, health check, capacity dự phòng, volume data lifecycle, maintenance window và rollback.
+Choosing between replacement and in-place update is an operational decision. If changing user data may replace an instance, verify Auto Scaling Group or rollout settings, health checks, spare capacity, volume data lifecycles, maintenance windows, and rollback plans.
 
-Không nên cố giữ secret trong user data để tránh restart. Hãy thiết kế ứng dụng có khả năng refresh credential và rollout an toàn.
+Do not try to keep secrets in user data just to avoid restarts. Design applications to refresh credentials and roll out safely.
 
-## 11. Xử lý khi phát hiện secret đã bị đưa vào user data/template
+## 11. Responding When a Secret Is Found in User Data or Templates
 
-Nếu phát hiện secret từng được nội suy vào user data, hãy xem đó là sự cố lộ credential tiềm tàng, kể cả khi chưa có bằng chứng bị truy cập.
+If you discover a secret was ever interpolated into user data, treat it as a potential credential exposure incident even without evidence of unauthorized access.
 
-1. **Ngăn phát tán thêm:** dừng pipeline hoặc apply tiếp tục render secret.
-2. **Xác định secret:** loại credential, owner, hệ thống đích và quyền mà nó cấp.
-3. **Rotate/revoke:** vô hiệu hóa credential cũ và tạo giá trị mới.
-4. **Chuyển sang runtime retrieval:** dùng workload identity và secret manager.
-5. **Xác định bản sao:** repository history, plan, state versions, backend backup, cloud metadata, console output, cloud-init logs và artifact.
-6. **Giới hạn truy cập:** bảo vệ hoặc thu hồi quyền truy cập các bản sao có chứa secret.
-7. **Kiểm tra audit:** tìm API access, secret retrieval, instance access và hoạt động bất thường.
-8. **Cập nhật resource:** loại secret khỏi user data và triển khai theo rollout đã review.
-9. **Lưu bằng chứng:** ghi thời gian, phạm vi, hành động rotate và người chịu trách nhiệm.
-10. **Rà soát nguyên nhân:** kiểm tra module, template, pipeline và review rule để ngăn tái diễn.
+1. **Stop further spread:** halt pipelines or applies that continue rendering the secret.
+2. **Identify the secret:** credential type, owner, target systems, and granted permissions.
+3. **Rotate/revoke:** invalidate the old credential and generate a new value.
+4. **Switch to runtime retrieval:** adopt workload identity and a secret manager.
+5. **Identify copies:** repository history, plans, state versions, backend backups, cloud metadata, console output, cloud-init logs, and artifacts.
+6. **Restrict access:** secure or revoke access to copies containing the secret.
+7. **Check audit logs:** search for API access, secret retrievals, instance access, and anomalous activity.
+8. **Update resources:** remove the secret from user data and deploy through a reviewed rollout.
+9. **Record evidence:** log timestamps, scope, rotation actions, and responsible owners.
+10. **Review root cause:** examine modules, templates, pipelines, and review rules to prevent recurrence.
 
-Không chỉ xóa secret khỏi file template rồi kết thúc. Giá trị cũ vẫn cần được rotate nếu đã đi qua hệ thống hoặc log có thể truy cập.
+Do not simply delete the secret from the template file and consider the issue closed. The old value must still be rotated if it passed through accessible systems or logs.
 
-## 12. Kiểm tra tự động để ngăn secret đi vào user data
+## 12. Automated Checks to Prevent Secrets from Entering User Data
 
-### 12.1. Kiểm tra source code và template
+### 12.1. Checking Source Code and Templates
 
-Dùng secret scanning cho HCL, tfvars, template `.tftpl`, shell script, cloud-init YAML, file JSON/YAML dùng làm user data, pipeline configuration và generated files trước khi đóng gói artifact.
+Use secret scanning across HCL, `.tfvars`, `.tftpl` templates, shell scripts, cloud-init YAML, JSON/YAML files used as user data, pipeline configs, and generated files before packaging artifacts.
 
-Pattern matching có thể phát hiện token hoặc private key phổ biến nhưng không chứng minh source an toàn. Secret scanning cần kết hợp với kiểm tra luồng dữ liệu.
+Pattern matching can catch common tokens or private keys, but it does not prove source code is safe. Secret scanning should be paired with data-flow inspection.
 
-### 12.2. Kiểm tra plan
+### 12.2. Checking Plans
 
-Nếu pipeline có policy-as-code, có thể kiểm tra các thuộc tính user data/custom data/startup script theo provider schema và quy tắc tổ chức. Tránh đưa plan JSON chứa dữ liệu nhạy cảm vào log của policy engine.
+If your pipeline uses policy-as-code, inspect user data, custom data, and startup script attributes according to provider schemas and organizational rules. Avoid printing plan JSON containing sensitive data into policy engine logs.
 
-Policy nên chặn hoặc yêu cầu review khi user data chứa chuỗi trông giống credential, template nhận input nhạy cảm, resource được cấp identity quá rộng, workload không có secret retrieval path hoặc user data bị thay đổi ngoài quy trình review.
+Policies should block or require review when user data contains credential-like strings, templates accept sensitive inputs, resources are granted overly broad identities, workloads lack a secret retrieval path, or user data is modified outside the review workflow.
 
-### 12.3. Không dựa hoàn toàn vào tên biến
+### 12.3. Do Not Rely Solely on Variable Names
 
-Tên như `password`, `token` hoặc `secret` giúp phát hiện nhưng secret có thể được đặt tên khác hoặc encode. Cần kiểm tra cả nguồn dữ liệu và đích sử dụng.
+Names like `password`, `token`, or `secret` help detection, but secrets can be named differently or encoded. Inspect both data sources and consumption targets.
 
-Đánh giá data flow từ variable/data source tới resource argument đáng tin cậy hơn chỉ tìm chuỗi tên biến.
+Evaluating data flow from variables/data sources into resource arguments is more reliable than simple variable-name string matching.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Remediation
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Biến được mask nhưng secret vẫn trong state | Nhầm sensitive với không lưu trữ | Loại secret khỏi user data và bảo vệ state history |
-| Secret xuất hiện trong plan artifact | Terraform render secret vào resource argument | Chuyển sang secret reference và runtime identity |
-| Secret lộ trong cloud-init log | Script in biến hoặc chạy shell trace | Bỏ debug output, rotate secret và kiểm tra log |
-| Template source sạch nhưng rendered content có secret | Placeholder được truyền secret value | Thay input bằng secret identifier |
-| Secret còn sau khi xóa khỏi template | Cloud metadata, state version hoặc backup giữ bản sao | Kiểm kê bản sao, giới hạn truy cập và rotate |
-| Instance thay thế khi user data đổi | Provider/resource lifecycle yêu cầu replacement | Review plan, dùng rollout và health check |
-| Workload không đọc được secret runtime | Identity trust hoặc IAM scope sai | Kiểm tra identity, audience, role và secret resource |
-| Workload đọc được quá nhiều secret | Policy dùng wildcard hoặc identity dùng chung | Tách identity và giới hạn secret scope |
-| File secret có permission quá rộng | Bootstrap tạo file với mode mặc định | Dùng owner/group và mode hạn chế, kiểm tra cleanup |
-| Plan policy không phát hiện secret | Chỉ kiểm tra tên biến hoặc pattern đơn giản | Bổ sung data-flow analysis và secret scanning |
-| Rotation làm ứng dụng mất kết nối | Workload không refresh credential | Thiết kế refresh, overlap hoặc rolling restart |
-| Secret vẫn nằm trong Git history | Chỉ xóa file ở commit mới | Rotate secret và xử lý repository history theo incident process |
+| Variable masked but secret remains in state | Confusing `sensitive` with non-storage | Remove secret from user data and protect state history |
+| Secret appears in plan artifact | Terraform renders secret into resource argument | Switch to secret references and runtime identity |
+| Secret exposed in cloud-init logs | Script prints variables or runs shell tracing | Remove debug output, rotate secret, inspect logs |
+| Template source is clean but rendered content has secret | Placeholder was passed a secret value | Replace input with a secret identifier |
+| Secret persists after removal from template | Cloud metadata, state versions, or backups retain copies | Inventory copies, restrict access, and rotate |
+| Instance replaced when user data changes | Provider/resource lifecycle requires replacement | Review plan, use rolling updates and health checks |
+| Workload cannot read secret at runtime | Identity trust or IAM scope misconfigured | Check identity, audience, role, and secret resource |
+| Workload can read too many secrets | Policy uses wildcards or shared identity | Separate identities and narrow secret scope |
+| Secret file has overly broad permissions | Bootstrap created file with default mode | Use restricted owner/group and mode; verify cleanup |
+| Plan policy fails to catch secret | Only checks variable names or simple patterns | Add data-flow analysis and secret scanning |
+| Rotation breaks application connectivity | Workload does not refresh credentials | Design refresh, overlap, or rolling restarts |
+| Secret remains in Git history | File only removed in a newer commit | Rotate secret and remediate repository history per incident process |
 
-## 14. Quy trình thiết kế user data/template an toàn
+## 14. Secure User Data and Template Design Workflow
 
-1. **Liệt kê dữ liệu cần bootstrap:** phân biệt cấu hình công khai, metadata nội bộ và secret.
-2. **Xác định đích lưu trữ:** user data, metadata, file guest OS, log, state, plan và artifact.
-3. **Loại secret value:** thay bằng secret identifier hoặc workload identity.
-4. **Thiết kế identity:** cấp role/service account riêng cho workload.
-5. **Giới hạn quyền:** chỉ đọc secret cần thiết, đúng môi trường.
-6. **Viết template:** chỉ nhận biến không nhạy cảm và secret reference.
-7. **Kiểm tra quoting:** tránh shell injection, debug output và command argument leakage.
-8. **Kiểm tra Terraform state/plan:** đánh giá provider schema và resource behavior.
-9. **Kiểm tra cloud behavior:** xác minh API/metadata có lưu user data và ai có thể đọc.
-10. **Thêm policy/scanning:** kiểm tra HCL, template, rendered output và plan.
-11. **Kiểm thử bootstrap:** xác nhận workload lấy secret runtime và không log value.
-12. **Kiểm thử rotation:** xác nhận ứng dụng refresh credential không cần đưa secret vào user data.
-13. **Review rollout:** đánh giá instance replacement, availability và rollback.
-14. **Theo dõi và audit:** ghi nhận truy cập metadata, secret manager, state và pipeline.
+1. **Inventory bootstrap data:** classify public configuration, internal metadata, and secrets.
+2. **Identify storage targets:** user data, metadata, guest OS files, logs, state, plans, and artifacts.
+3. **Eliminate secret values:** replace with secret identifiers or workload identity.
+4. **Design identity:** assign a dedicated role/service account to the workload.
+5. **Scope permissions:** allow reading only required secrets for the specific environment.
+6. **Author templates:** accept only non-sensitive variables and secret references.
+7. **Check quoting:** prevent shell injection, debug output, and command-argument leakage.
+8. **Check Terraform state/plans:** assess provider schema and resource behavior.
+9. **Check cloud behavior:** verify whether APIs/metadata store user data and who can read it.
+10. **Add policy/scanning:** scan HCL, templates, rendered output, and plans.
+11. **Test bootstrap:** confirm the workload fetches secrets at runtime without logging values.
+12. **Test rotation:** confirm the application refreshes credentials without embedding secrets in user data.
+13. **Review rollout:** evaluate instance replacement, availability, and rollback.
+14. **Monitor and audit:** log access to metadata, secret managers, state, and pipelines.
 
 ## Checklist
 
-- [ ] Đã phân loại dữ liệu user data thành cấu hình không nhạy cảm và secret.
-- [ ] Không hard-code password, token, private key hoặc access key trong HCL/template.
-- [ ] Không truyền secret value qua `templatefile`, heredoc hoặc user data.
-- [ ] Không đọc secret bằng data source chỉ để nội suy vào bootstrap.
-- [ ] Không dùng `local-exec`/`remote-exec` làm kênh phân phối secret.
-- [ ] Đã đánh giá rendered output, plan, state và provider schema.
-- [ ] Không nhầm `sensitive` với không lưu trữ.
-- [ ] Đã hiểu ephemeral/write-only không ngăn cloud lưu user data.
-- [ ] User data chỉ chứa cấu hình không nhạy cảm và secret reference khi cần.
-- [ ] Workload có identity riêng và quyền đọc secret tối thiểu.
-- [ ] Secret được lấy từ secret manager lúc runtime.
-- [ ] Bootstrap script không in secret và không bật shell tracing khi xử lý credential.
-- [ ] File runtime có owner/group và permission hạn chế nếu buộc phải tạo.
-- [ ] Metadata endpoint được bảo vệ theo khuyến nghị nền tảng.
-- [ ] State, plan, logs, artifacts và backup có access control phù hợp.
-- [ ] Có quy trình rotation, revoke và xử lý bản sao khi secret bị lộ.
-- [ ] Đã đánh giá instance replacement và rollout khi user data đổi.
-- [ ] Có secret scanning và policy kiểm tra user data/template.
-- [ ] Đã kiểm thử runtime retrieval và rotation trong môi trường cô lập.
+- [ ] Classified user data into non-sensitive configuration and secrets.
+- [ ] No hardcoded passwords, tokens, private keys, or access keys in HCL/templates.
+- [ ] No secret values passed via `templatefile`, heredocs, or user data.
+- [ ] No secrets read via data sources solely to interpolate into bootstrap.
+- [ ] `local-exec`/`remote-exec` are not used as secret distribution channels.
+- [ ] Evaluated rendered output, plans, state, and provider schemas.
+- [ ] `sensitive` is not confused with non-storage.
+- [ ] Understood that ephemeral/write-only does not prevent cloud-side user data retention.
+- [ ] User data contains only non-sensitive configuration and secret references when needed.
+- [ ] Workload has a dedicated identity and least-privilege secret read permissions.
+- [ ] Secrets are fetched from a secret manager at runtime.
+- [ ] Bootstrap scripts do not print secrets or enable shell tracing while handling credentials.
+- [ ] Runtime files use restricted owner/group and permissions if creation is unavoidable.
+- [ ] Metadata endpoints are protected per platform recommendations.
+- [ ] State, plans, logs, artifacts, and backups have proper access controls.
+- [ ] Rotation, revocation, and copy-remediation procedures exist for exposed secrets.
+- [ ] Evaluated instance replacement and rollout impacts when user data changes.
+- [ ] Secret scanning and policies inspect user data/templates.
+- [ ] Runtime retrieval and rotation tested in an isolated environment.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform: Manage Sensitive Data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data)
 - [Terraform: Ephemeral Values](https://developer.hashicorp.com/terraform/language/manage-sensitive-data/ephemeral)

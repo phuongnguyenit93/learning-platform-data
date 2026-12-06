@@ -1,39 +1,39 @@
-# Theo dõi độ trễ truy vấn và phân bố thời gian thực thi
+# Monitoring Query Latency and Execution Time Distribution
 
-Một ứng dụng Java có thể ghi log rằng câu `SELECT` chạy trong 20 ms nhưng người dùng vẫn phải chờ 800 ms để nhận dữ liệu. Ngược lại, hệ thống có thời gian phản hồi **trung bình** chỉ 35 ms nhưng cứ 100 yêu cầu lại có vài yêu cầu mất hơn 2 giây. Hai trường hợp này cho thấy việc chỉ nhìn một con số “thời gian query” hoặc một giá trị trung bình là chưa đủ để giám sát **JDBC** trong môi trường vận hành.
+A Java application may log that a `SELECT` statement ran in 20 ms, yet users still wait 800 ms to receive their data. Conversely, a system may show an **average** response time of only 35 ms, yet every 100 requests a few take over 2 seconds. These two scenarios illustrate why looking at a single “query time” number or a single average is insufficient for monitoring **JDBC** in production.
 
-Trong chương **Giám sát vận hành**, bài này hướng dẫn theo dõi **độ trễ truy vấn**, đo các giai đoạn JDBC qua `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`, rồi phân tích **phân bố thời gian thực thi** bằng histogram và percentile (p50, p95, p99). Bên cạnh SQL tham số hóa, quản lý transaction và connection pool, bạn sẽ học cách xác định độ trễ thực sự nằm ở DBMS, mạng, thời gian chờ pool, tải `ResultSet`, ánh xạ dữ liệu hay `commit()`.
+In the **Operational Monitoring** chapter, this lesson covers tracking **query latency**, measuring JDBC phases across `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`, and analyzing **execution time distributions** using histograms and percentiles (p50, p95, p99). Alongside parameterized SQL, transaction management, and connection pooling, you will learn how to pinpoint whether latency actually originates in the DBMS, network, pool wait, `ResultSet` fetching, data mapping, or `commit()`.
 
-> **Nguyên tắc cốt lõi:** Đo **từ góc nhìn ứng dụng lẫn DBMS**, theo **từng thao tác nghiệp vụ ổn định** và theo **phân bố**, không chỉ một giá trị trung bình. `executeQuery()` trả về không đồng nghĩa toàn bộ `ResultSet` đã được đọc xong; `executeUpdate()` thành công trong transaction chưa đồng nghĩa `commit()` đã hoàn tất.
+> **Core principle:** Measure **from both the application and DBMS perspectives**, by **stable business operation**, and as a **distribution**, not just an average. `executeQuery()` returning does not mean the entire `ResultSet` has been read; `executeUpdate()` succeeding inside a transaction does not mean `commit()` has completed.
 
-## 1. “Độ trễ truy vấn” có thể chỉ những khoảng thời gian khác nhau
+## 1. “Query Latency” Can Refer to Different Time Intervals
 
-Một yêu cầu truy vấn JDBC có thể trải qua:
+A JDBC query request can pass through several stages:
 
 ```mermaid
 flowchart LR
-    A[Request đến service] --> B[Chờ / mượn Connection]
-    B --> C[Chuẩn bị Statement]
+    A[Request arrives at service] --> B[Wait / borrow Connection]
+    B --> C[Prepare Statement]
     C --> D[executeQuery / executeUpdate]
-    D --> E[Đọc ResultSet / ánh xạ]
-    E --> F[Commit nếu có ghi]
-    F --> G[Đóng tài nguyên / trả Connection]
-    G --> H[Trả kết quả]
+    D --> E[Read ResultSet / map rows]
+    E --> F[Commit if writing]
+    F --> G[Close resources / return Connection]
+    G --> H[Return result]
 ```
 
-| Khoảng đo | Bắt đầu / kết thúc | Dùng để trả lời |
+| Measured interval | Start / end | Answers |
 | --- | --- | --- |
-| **Acquisition latency** | Trước `DataSource.getConnection()` đến khi có `Connection` hoặc lỗi. | Request có đang chờ pool cấp kết nối hay tạo/kiểm tra kết nối vật lý không? |
-| **Prepare latency** | Trước `connection.prepareStatement(sql)` đến khi nhận statement. | Có chi phí chuẩn bị tại driver/DBMS, tương tác mạng hay bộ đệm statement không? |
-| **Execute latency** | Trước `executeQuery()`/`executeUpdate()` đến khi phương thức trả về hoặc ném lỗi. | Driver mất bao lâu cho bước thực thi ban đầu? |
-| **Consume/iteration latency** | Sau `executeQuery()` đến khi đọc hết các hàng cần lấy bằng `rs.next()` và getter. | Độ trễ nằm ở fetch tiếp, truyền dữ liệu, giải mã, mapping hay xử lý hàng? |
-| **Commit latency** | Trước `Connection.commit()` đến khi trả về hoặc lỗi. | Giao dịch ghi tốn bao lâu để được xác nhận? |
-| **Connection hold time** | Khi được cấp `Connection` đến khi gọi `close()`/trả pool. | Request chiếm tài nguyên pool bao lâu? |
-| **Operation/endpoint latency** | Bắt đầu đến hoàn thành toàn use case hoặc request. | Người dùng/job chờ bao lâu, gồm cả mọi bước ngoài JDBC? |
+| **Acquisition latency** | Before `DataSource.getConnection()` until a `Connection` is returned or an error occurs. | Is the request waiting on the pool or creating/validating a physical connection? |
+| **Prepare latency** | Before `connection.prepareStatement(sql)` until the statement is obtained. | Is there preparation overhead at the driver/DBMS, network round-trip, or statement cache behavior? |
+| **Execute latency** | Before `executeQuery()`/`executeUpdate()` until the method returns or throws. | How long did the driver take for the initial execution step? |
+| **Consume/iteration latency** | After `executeQuery()` until all needed rows are read via `rs.next()` and getters. | Is latency in subsequent fetches, data transfer, decoding, mapping, or row processing? |
+| **Commit latency** | Before `Connection.commit()` until it returns or throws. | How long does a write transaction take to be confirmed? |
+| **Connection hold time** | From `Connection` acquisition until `close()`/pool return. | How long does the request occupy a pool resource? |
+| **Operation/endpoint latency** | From start to finish of the entire use case or request. | How long does the user/job wait, including all non-JDBC steps? |
 
-Các khoảng trên có thể **lồng nhau**, không nên cộng bất kỳ số đo nào thành “total”. Chẳng hạn connection hold time có thể bao gồm prepare, execute, đọc `ResultSet`, commit, xử lý Java và đóng tài nguyên. Nếu đã đo `consume` thì đừng cộng riêng thời gian từng lần `next()` khi các số đó cùng nằm trong `consume`.
+These intervals can **overlap**, so you must not sum arbitrary metrics into a “total”. For example, connection hold time may include prepare, execute, reading `ResultSet`, commit, Java processing, and closing resources. If you already measure `consume`, do not separately add per-`next()` timings that are already part of `consume`.
 
-### ExecuteQuery không phải thời gian tải hết kết quả
+### ExecuteQuery Is Not Total Result Retrieval Time
 
 ```java
 long t0 = System.nanoTime();
@@ -49,13 +49,13 @@ System.out.println("executeQuery ns: " + (t1 - t0));
 System.out.println("read-and-consume ns: " + (t2 - t1));
 ```
 
-Đây là **đoạn minh họa** nằm trong ngữ cảnh có `ps` và hàm `consume`, cần đóng `ResultSet` và `PreparedStatement` bằng `try-with-resources` khi triển khai. Tùy driver, một phần lớn dữ liệu có thể được buffer trong `executeQuery()` hoặc chỉ được lấy khi `rs.next()` chạy. Vì vậy không khẳng định `t1-t0` luôn là “thời gian DBMS thực thi SQL” và `t2-t1` chỉ là chi phí Java.
+This is an **illustrative snippet** assuming `ps` and `consume` exist in scope; `ResultSet` and `PreparedStatement` must be closed via `try-with-resources` in real code. Depending on the driver, a large portion of rows may be buffered during `executeQuery()` or fetched only as `rs.next()` runs. Therefore, never assume `t1-t0` is always “DBMS SQL execution time” and `t2-t1` is purely Java overhead.
 
-Với một câu `SELECT` trả một triệu hàng, tổng thời gian đọc kết quả và bytes truyền có thể chiếm phần lớn hơn việc DBMS tìm hàng đầu tiên. Khi tăng `fetchSize` hoặc thay đổi cách stream, sự phân chia giữa các khoảng đo cũng có thể đổi dù tổng thời gian gần như không đổi.
+For a `SELECT` returning one million rows, total result reading and bytes transferred can dominate the time the DBMS spent finding the first row. Changing `fetchSize` or streaming mode can shift time between phases even while total duration stays nearly constant.
 
-## 2. Đo bằng đồng hồ đơn điệu, không dùng đồng hồ lịch
+## 2. Measure with a Monotonic Clock, Not a Wall Clock
 
-Đối với **thời lượng trong cùng tiến trình**, dùng `System.nanoTime()` để lấy chênh lệch:
+For **durations within the same process**, use `System.nanoTime()` to compute elapsed deltas:
 
 ```java
 long started = System.nanoTime();
@@ -67,60 +67,60 @@ try {
 }
 ```
 
-`runDatabaseOperation` và `recordDuration` là các hàm do ứng dụng cung cấp. `nanoTime()` không dùng để xác định ngày/giờ theo lịch hay so trực tiếp mốc timestamp giữa **hai máy**. Chỉ lấy **hiệu giữa hai lần gọi** cùng nguồn đồng hồ. Trong hệ thống metrics, nên chuẩn hóa đơn vị rõ ràng, chẳng hạn histogram duration theo **giây** hoặc phép đo gốc bằng **nanosecond** để thư viện chuyển đổi.
+`runDatabaseOperation` and `recordDuration` are application-supplied methods. `nanoTime()` must not be used to determine calendar date/time or directly compare timestamps across **two machines**. Only take the **difference between two calls** from the same clock source. In metrics systems, standardize units explicitly—for example, duration histograms in **seconds** or raw measurements in **nanoseconds** converted by the library.
 
-**Luôn đo cả đường lỗi** bằng `finally` hoặc một wrapper tương đương. Nếu chỉ ghi metric khi `executeQuery` thành công, những truy vấn timeout, deadlock và kết nối lỗi sẽ **biến mất khỏi dữ liệu độ trễ**, làm p95/p99 nhìn đẹp hơn thực tế.
+**Always measure error paths as well** using `finally` or an equivalent wrapper. If metrics are only recorded when `executeQuery` succeeds, timed-out, deadlocked, and connection-failed queries **vanish from latency data**, making p95/p99 look better than reality.
 
-### Ba đại lượng khác nhau
+### Three Distinct Quantities
 
-| Đại lượng | Đơn vị hay dùng | Ý nghĩa |
+| Quantity | Common units | Meaning |
 | --- | --- | --- |
-| **Latency/duration** | ms, s | Thời gian mỗi thao tác. |
-| **Throughput** | request/s, query/s | Số thao tác hoàn tất trong một khoảng thời gian. |
-| **Concurrency** | Số connection đang mượn, transaction đang mở | Số công việc cùng chiếm tài nguyên. |
+| **Latency/duration** | ms, s | Time per operation. |
+| **Throughput** | requests/s, queries/s | Completed operations per unit time. |
+| **Concurrency** | Borrowed connections, open transactions | Work items simultaneously occupying resources. |
 
-Ba đại lượng tác động lẫn nhau: DBMS bão hòa khi concurrency lớn có thể làm latency tăng dù throughput không tăng; một pool quá nhỏ có thể làm **thời gian chờ mượn** tăng trong khi DB vẫn chưa bão hòa. Để chẩn đoán, phải nhìn các đại lượng này **cùng nhau**.
+These three quantities influence one another: DBMS saturation at high concurrency can drive latency up without increasing throughput; an undersized pool can spike **borrow wait time** even while the DB itself is not saturated. Diagnosis requires viewing them **together**.
 
-## 3. Trung bình, percentile và histogram: đọc phân bố cho đúng
+## 3. Averages, Percentiles, and Histograms: Reading Distributions Correctly
 
-Độ trễ của truy vấn trong thực tế thường có **đuôi dài** (*long tail*). Một số ít giao dịch bị chờ khóa, tải trang dữ liệu lớn hoặc GC có thể kéo p99 lên rất cao dù đa số request nhanh.
+Real-world query latency typically has a **long tail**. A small fraction of transactions waiting on locks, fetching large pages, or hitting GC pauses can push p99 very high even when most requests are fast.
 
-| Chỉ số | Cách hiểu | Hạn chế |
+| Metric | Interpretation | Limitation |
 | --- | --- | --- |
-| **Count** | Số phép đo trong cửa sổ. | Không cho biết nhanh/chậm. |
-| **Mean** | Tổng duration chia số phép đo. | Một vài outlier làm lệch; che trải nghiệm ở đuôi. |
-| **Median/p50** | Khoảng 50% mẫu có độ trễ không lớn hơn mức này (theo ước lượng percentile). | Không thể hiện nhóm chậm nhất. |
-| **p90/p95** | Khoảng 90%/95% mẫu nằm dưới ngưỡng. | Cần đủ mẫu, đúng cửa sổ và nhãn metric để diễn giải. |
-| **p99** | Khoảng 99% mẫu có độ trễ không lớn hơn mức p99. | Dao động mạnh với mẫu ít và dễ bị ảnh hưởng bởi burst. |
-| **Maximum** | Giá trị lớn nhất trong cửa sổ. | Nhạy với một sự cố đơn lẻ, không phản ánh tần suất. |
-| **Histogram** | Đếm số thao tác nằm trong các khoảng duration. | Độ chính xác percentile phụ thuộc cách chọn bucket và số mẫu. |
+| **Count** | Number of measurements in the window. | Does not tell whether operations were fast or slow. |
+| **Mean** | Sum of durations divided by count. | Skewed by a few outliers; hides tail user experience. |
+| **Median/p50** | Roughly 50% of samples have latency at or below this value (per percentile estimation). | Does not reveal the slowest tail. |
+| **p90/p95** | Roughly 90%/95% of samples fall below the threshold. | Requires sufficient samples, right window, and clean labels to interpret. |
+| **p99** | Roughly 99% of samples have latency at or below p99. | Volatile on low sample counts and sensitive to bursts. |
+| **Maximum** | Largest value observed in the window. | Sensitive to a single outlier; does not show frequency. |
+| **Histogram** | Counts operations falling into duration intervals. | Percentile accuracy depends on bucket choices and sample count. |
 
-Ví dụ 10 phép đo đã sắp xếp (ms):
+Example of 10 sorted measurements (ms):
 
 ```text
 10, 11, 12, 13, 14, 15, 18, 25, 70, 200
 ```
 
-Trung bình là `38,8 ms`, lớn hơn nhiều so với **trung vị theo cách lấy trung bình hai giá trị giữa** là `(14 + 15) / 2 = 14,5 ms`. Theo **quy ước nearest-rank** (`rank = ceil(p × N)`), `p50 = 14 ms`, `p90 = 70 ms`, `p95 = 200 ms` và `p99 = 200 ms`. Sự khác biệt nhỏ giữa trung vị `14,5 ms` và p50 nearest-rank `14 ms` đến từ **cách định nghĩa/ước lượng phân vị**, không phải dữ liệu mâu thuẫn. Đây chỉ là ví dụ minh họa: **10 mẫu là quá ít để ước lượng p99 ổn định**, và các thư viện có thể dùng phương pháp nội suy/ước lượng khác nhau nên không nhất thiết cho đúng các con số nearest-rank này.
+The mean is `38.8 ms`, much higher than the **median computed as the average of the two middle values**, `(14 + 15) / 2 = 14.5 ms`. Under the **nearest-rank convention** (`rank = ceil(p × N)`), `p50 = 14 ms`, `p90 = 70 ms`, `p95 = 200 ms`, and `p99 = 200 ms`. The minor difference between median `14.5 ms` and nearest-rank p50 `14 ms` stems from **percentile definition/estimation rules**, not contradictory data. This is purely illustrative: **10 samples are far too few for a stable p99 estimate**, and different libraries use different interpolation/estimation methods so they will not necessarily match nearest-rank exactly.
 
-Nếu phần lớn truy vấn nhanh nhưng một số rất chậm, chỉ công bố “độ trễ trung bình 38,8 ms” sẽ bỏ qua mức ảnh hưởng ở phía đuôi phân bố. Ngược lại, nhìn p99 mà không xem count/rate có thể tạo cảnh báo sai khi cửa sổ chỉ có vài phép đo.
+When most queries are fast but a few are very slow, reporting only “mean latency 38.8 ms” hides the tail impact. Conversely, alerting on p99 without checking count/rate can fire false alarms when a window only contains a handful of measurements.
 
-### Histogram và percentiles qua nhiều instance
+### Histograms and Percentiles Across Multiple Instances
 
-Một histogram có thể dùng các mốc bucket theo giây:
+A histogram might use bucket boundaries in seconds:
 
 ```text
 0.005, 0.010, 0.025, 0.050, 0.100,
 0.250, 0.500, 1.000, 2.000, +Inf
 ```
 
-Với định dạng histogram tích lũy kiểu Prometheus, bucket `le="0.100"` đếm **tất cả** phép đo `<= 0,100 s`, không phải riêng các phép đo từ `0,050` đến `0,100 s`. Chọn bucket dày hơn gần **ngưỡng SLO** và thưa hơn ở vùng ít quan tâm; mốc không đủ chi tiết có thể làm p95/p99 ước lượng thô.
+In Prometheus-style cumulative histograms, bucket `le="0.100"` counts **all** observations `<= 0.100 s`, not only those between `0.050` and `0.100 s`. Place finer buckets near **SLO thresholds** and coarser ones in less critical regions; coarse boundaries yield coarse p95/p99 estimates.
 
-**Không lấy trung bình các p95 của từng replica** rồi gọi đó là p95 toàn hệ thống. Percentile không cộng gộp theo cách đó, đặc biệt khi mỗi replica có số request khác nhau. Muốn có ước lượng toàn dịch vụ, gộp **histogram buckets** cùng định nghĩa hoặc dùng hệ thống tổng hợp phân bố hỗ trợ, rồi tính percentile trên dữ liệu đã gộp.
+**Never average per-replica p95 values** and call the result the service-wide p95. Percentiles do not aggregate that way, especially when replicas handle different request volumes. To estimate service-wide percentiles, merge **compatible histogram buckets** or use a backend supporting distribution aggregation, then compute percentiles on the merged data.
 
-## 4. Nhãn metric: nhận diện câu SQL mà không làm nổ cardinality
+## 4. Metric Labels: Identifying SQL Without Exploding Cardinality
 
-Một dashboard chỉ có “JDBC query duration” cho toàn bộ ứng dụng sẽ che khuất việc một query báo cáo chậm trong khi truy vấn theo khóa chính vẫn nhanh. Nên gắn metric với **định danh thao tác ổn định**:
+A dashboard with only a single “JDBC query duration” for the entire application hides a slow reporting query behind fast primary-key lookups. Attach metrics to **stable operation identifiers**:
 
 ```text
 operation="orders.find_by_id"
@@ -129,24 +129,24 @@ operation="orders.update_status"
 operation="payments.insert_batch"
 ```
 
-Các nhãn thường có ích:
+Commonly useful labels:
 
-| Nhãn | Ví dụ | Lưu ý |
+| Label | Example | Notes |
 | --- | --- | --- |
-| `operation` | `orders.find_by_id` | Giá trị cố định trong mã; tránh SQL text thô. |
-| `phase` | `pool_acquire`, `execute`, `consume`, `commit`, `hold` | Có định nghĩa ranh giới đo thống nhất. |
-| `outcome` | `success`, `error`, `timeout` | Số lượng trạng thái nhỏ, rõ ràng. |
-| `db_role` | `primary`, `replica` | Hữu ích khi đọc và ghi đến các endpoint khác nhau. |
-| `db_system` | `postgresql`, `mysql`, `mssql` | Tùy hệ thống giám sát; giữ số giá trị có giới hạn. |
-| `service` / `instance` | Dịch vụ, pod/host do hệ telemetry gắn. | Dùng label hạ tầng chuẩn; cân nhắc chi phí cardinality. |
+| `operation` | `orders.find_by_id` | Constant in code; avoid raw SQL text. |
+| `phase` | `pool_acquire`, `execute`, `consume`, `commit`, `hold` | Use consistent measurement boundaries. |
+| `outcome` | `success`, `error`, `timeout` | Small, clear set of states. |
+| `db_role` | `primary`, `replica` | Useful when reads and writes hit different endpoints. |
+| `db_system` | `postgresql`, `mysql`, `mssql` | Optional per monitoring setup; keep values bounded. |
+| `service` / `instance` | Service, pod/host attached by telemetry system. | Use standard infrastructure labels; watch cardinality cost. |
 
-**Không đặt** `user_id`, `order_id`, `request_id`, câu SQL đã nội suy tham số, số điện thoại hoặc token vào **metric labels**. Mỗi giá trị mới có thể tạo một time series mới, gây tăng bộ nhớ/chi phí hệ giám sát và rò rỉ dữ liệu. Correlation ID thuộc về **trace/log có chính sách truy cập và lấy mẫu**, không phải chiều histogram được tạo cho từng yêu cầu.
+**Never put** `user_id`, `order_id`, `request_id`, SQL with interpolated parameters, phone numbers, or tokens into **metric labels**. Each distinct value can create a new time series, increasing monitoring memory/cost and leaking sensitive data. Correlation IDs belong in **traces/logs with access controls and sampling**, not per-request histogram dimensions.
 
-Khi cần phân biệt truy vấn, dùng tên thao tác hoặc **SQL fingerprint đã chuẩn hóa** do một thành phần quan sát phù hợp tạo ra; không tự ghi toàn bộ giá trị bind của `PreparedStatement`. Dù SQL có tham số `?`, tên bảng/column và nội dung truy vấn vẫn có thể tiết lộ cấu trúc nội bộ, nên cần kiểm soát cả query text trong trace/log.
+When queries must be distinguished, use an operation name or a **normalized SQL fingerprint** produced by an appropriate observability component; never log raw `PreparedStatement` bind values. Even with `?` placeholders, table/column names and query text can reveal internal structure, so control query text in traces/logs as well.
 
-## 5. Ví dụ Java: phân rã độ trễ một truy vấn JDBC
+## 5. Java Example: Breaking Down Latency for a JDBC Query
 
-Giả sử bảng:
+Suppose we have a table:
 
 ```sql
 CREATE TABLE orders (
@@ -156,7 +156,7 @@ CREATE TABLE orders (
 );
 ```
 
-Ví dụ sau là lớp Java hoàn chỉnh sử dụng `DataSource` được cấu hình sẵn và một giao diện `DurationSink` đơn giản. Nó đo `pool_acquire`, `prepare`, `execute`, `consume`, `connection_hold` và `operation_total`, bao gồm đường lỗi. Lớp **không phụ thuộc trực tiếp** vào một thư viện metrics; production có thể cài đặt `DurationSink` bằng Micrometer, OpenTelemetry hoặc công cụ telemetry đã chọn.
+The following example is a complete Java class using a pre-configured `DataSource` and a simple `DurationSink` interface. It records `pool_acquire`, `prepare`, `execute`, `consume`, `connection_hold`, and `operation_total`, including error paths. The class **does not depend directly** on a specific metrics library; production code can implement `DurationSink` with Micrometer, OpenTelemetry, or the chosen telemetry stack.
 
 ```java
 import java.math.BigDecimal;
@@ -174,7 +174,7 @@ public final class OrderLatencyRepository {
     private final DurationSink metrics;
 
     public interface DurationSink {
-        // Nên là phép ghi metric nhẹ và không ném exception.
+        // Should be lightweight and never throw exceptions.
         void record(String operation, String phase,
                     String outcome, long nanoseconds);
     }
@@ -215,7 +215,7 @@ public final class OrderLatencyRepository {
             throw failure;
         }
 
-        // Thời điểm connection đã được cấp, trước prepare/execute.
+        // Timestamp after connection is granted, before prepare/execute.
         long holdStart = System.nanoTime();
         try (Connection connection = acquired) {
             String sql = "SELECT id, status, total_amount "
@@ -272,7 +272,7 @@ public final class OrderLatencyRepository {
                 }
             }
         } finally {
-            // finally này chạy sau khi try-with-resources gọi close().
+            // This finally runs after try-with-resources calls close().
             long finished = System.nanoTime();
             metrics.record(OP, "connection_hold", operationOutcome,
                     finished - holdStart);
@@ -283,7 +283,7 @@ public final class OrderLatencyRepository {
 }
 ```
 
-Đoạn gọi từ service, nơi `dataSource` và `durationSink` đã được cấu hình:
+Service-layer invocation where `dataSource` and `durationSink` are already configured:
 
 ```java
 OrderLatencyRepository repository =
@@ -293,26 +293,26 @@ Optional<OrderLatencyRepository.OrderView> order =
         repository.findById(101L);
 ```
 
-### Hiểu chính xác phạm vi của ví dụ
+### Understanding the Exact Scope of This Example
 
-1. `pool_acquire` bao gồm thời gian chờ pool, kiểm tra connection hoặc mở kết nối vật lý nếu cần; **không chỉ** là thời gian xếp hàng.
-2. `prepare` và `execute` được ghi riêng. Khi `executeQuery()` trả nhanh, `consume` vẫn có thể chậm do fetch/giải mã.
-3. `consume` trong ví dụ chỉ đọc **tối đa một hàng** vì truy vấn theo khóa chính `orders.id`; không áp kết quả này cho truy vấn scan nhiều hàng mà không sửa vòng lặp.
-4. `connection_hold` bao trùm cả thao tác chuẩn bị, thực thi, ánh xạ và `close()`; `operation_total` còn gồm thời gian mượn connection. Hai metric này **lồng nhau**, không cộng vào nhau.
-5. `operationOutcome` phản ánh thao tác đọc thành công hay phát sinh lỗi mà mã quan sát được. Để nhận diện `timeout` thay vì `error`, ứng dụng có thể phân loại `SQLTimeoutException` tại điểm biên theo policy; không dựa duy nhất vào thông điệp lỗi.
-6. Ví dụ coi `DurationSink.record` là **không chặn và không ném exception**. Nếu code ghi metric dùng I/O đồng bộ hoặc ném lỗi, nó có thể làm chậm/đổi kết quả truy vấn. Trong production, adapter telemetry cần nhẹ, tách khỏi đường quan trọng và có xử lý lỗi riêng.
-7. Thời gian `connection_hold` đo từ sau khi trả về từ `getConnection()` đến sau `close()`, không nhất thiết trùng chính xác bộ đếm của pool (pool có quy tắc tính riêng). Với trường hợp đóng connection ném lỗi sau khi logic SQL đã thành công, `operationOutcome` của ví dụ vẫn có thể là `success`; nếu ứng dụng yêu cầu phân loại riêng lỗi lúc close/reset pool, hãy bổ sung nhãn hoặc wrapper giám sát tài nguyên phù hợp.
+1. `pool_acquire` includes pool waiting, connection validation, or opening a physical connection if needed; it is **not solely** queue time.
+2. `prepare` and `execute` are recorded separately. Even when `executeQuery()` returns quickly, `consume` can still be slow due to fetching/decoding.
+3. `consume` in this example reads **at most one row** because it queries by primary key `orders.id`; do not generalize this directly to multi-row scans without adapting the loop.
+4. `connection_hold` spans preparation, execution, mapping, and `close()`; `operation_total` also includes acquiring the connection. These two metrics **overlap**—do not add them together.
+5. `operationOutcome` reflects whether the read succeeded or threw an exception observed by the code. To distinguish `timeout` from `error`, the application can classify `SQLTimeoutException` at the boundary per policy; do not rely solely on error message text.
+6. The example assumes `DurationSink.record` is **non-blocking and exception-free**. If metric recording performs synchronous I/O or throws, it can slow down or alter the query outcome. In production, telemetry adapters must be lightweight, off the critical path, and handle their own errors.
+7. `connection_hold` is measured from after `getConnection()` returns until after `close()`, which may not match the pool's internal counter (pools have their own timing rules). If closing the connection throws after SQL logic succeeded, `operationOutcome` in this example may still be `success`; if your application needs separate classification for close/reset failures, add appropriate labels or resource wrappers.
 
-Để có thông tin DBMS, thường cần **đối chiếu metric bên ứng dụng** với slow-query log, execution plan, wait events và số liệu từ DB tương ứng. Ví dụ `execute` tăng không đủ để suy ra “DB chạy SQL lâu”: còn có mạng, fetch ban đầu, driver và điều phối thread.
+For DBMS-side insight, **correlate application metrics** with slow-query logs, execution plans, wait events, and DB statistics. For instance, rising `execute` time alone does not prove “the DB ran SQL slowly”: network, initial row fetching, driver work, and thread scheduling are also involved.
 
-## 6. Ghi, batch và commit: không chỉ đo executeUpdate
+## 6. Writes, Batches, and Commits: Don't Measure Only executeUpdate
 
-Với ghi dữ liệu, một statement có thể hoàn thành nhưng `commit()` mới là giai đoạn quyết định transaction có được xác nhận không. Nếu đặt `autoCommit(false)`, đo cả `executeUpdate`/`executeBatch`, `commit` và thời gian giữ connection.
+For write operations, a statement may finish while `commit()` is the stage that determines whether the transaction is actually confirmed. When `autoCommit(false)` is used, measure `executeUpdate`/`executeBatch`, `commit`, and connection hold time as well.
 
-Ví dụ **đo commit trên một transaction do caller sở hữu**:
+Example **measuring commit on a caller-owned transaction**:
 
 ```java
-// Caller đã mở transaction; chưa có commit ở bước trước.
+// Caller already started the transaction; no prior commit.
 long commitStarted = System.nanoTime();
 String commitOutcome = "error";
 try {
@@ -325,23 +325,23 @@ try {
 }
 ```
 
-Đây là đoạn thân phương thức; `connection` và `durationSink` đã được cấp. Nếu `commit()` ném `SQLException` do mất kết nối/timeout, việc ghi metric `error` là **đúng kết quả quan sát từ Java**, nhưng **không có nghĩa transaction chắc chắn rollback**. Kết quả commit có thể chưa rõ; cần idempotency và đối soát theo thiết kế nghiệp vụ. Tương tự, `BatchUpdateException.getUpdateCounts()` chỉ báo số đếm từng lệnh theo driver, **không xác nhận chúng đã commit**.
+This is a method body snippet; `connection` and `durationSink` are already supplied. If `commit()` throws `SQLException` due to connection loss/timeout, recording `error` **accurately reflects what Java observed**, yet **does not prove the transaction rolled back**. The commit outcome may be indeterminate; idempotency and reconciliation are required by business design. Likewise, `BatchUpdateException.getUpdateCounts()` only reports driver-level statement counts and **does not confirm they committed**.
 
-Khi đo lệnh batch, nên theo dõi thêm **số statement trong batch**, số hàng được báo tác động (nếu biết), tỷ lệ lỗi, độ trễ mỗi batch và độ trễ commit. Không đưa số lượng hàng cụ thể của mỗi batch làm label độ phân giải vô hạn; có thể dùng histogram batch-size hoặc nhóm giới hạn (ví dụ `1–100`, `101–500`, `>500`) nếu cần.
+When measuring batches, also track **statement count in the batch**, reported affected rows (if known), error rate, per-batch latency, and commit latency. Never use the exact row count of every batch as an unbounded label; use a batch-size histogram or bounded buckets (e.g., `1–100`, `101–500`, `>500`) if needed.
 
-### Ranh giới quan trọng
+### Important Boundaries
 
-| Loại tác vụ | Nên có metric nào? |
+| Task type | Which metrics should you capture? |
 | --- | --- |
-| `SELECT` theo khóa chính | Acquire, execute, consume, total và outcome. |
-| Báo cáo trả hàng chục nghìn dòng | Acquire, execute, consume toàn `ResultSet`, rows returned, bytes nếu đo được, hold time. |
-| `UPDATE` một hàng | Execute, row count, commit nếu caller mở transaction, lock wait và total. |
-| `executeBatch()` | Batch size, execute duration, outcome, update counts và transaction commit. |
-| Đọc/ghi `BLOB` hoặc `CLOB` | Thời gian stream, byte truyền, thời gian giữ connection; tránh gom toàn nội dung vào metric. |
+| Primary-key `SELECT` | Acquire, execute, consume, total, and outcome. |
+| Report returning tens of thousands of rows | Acquire, execute, full `ResultSet` consume, rows returned, bytes if measurable, hold time. |
+| Single-row `UPDATE` | Execute, row count, commit if caller owns transaction, lock wait, and total. |
+| `executeBatch()` | Batch size, execute duration, outcome, update counts, and transaction commit. |
+| Reading/writing `BLOB` or `CLOB` | Stream duration, bytes transferred, connection hold time; avoid stuffing payloads into metrics. |
 
-## 7. Từ DurationSink đến histogram và dashboard
+## 7. From DurationSink to Histograms and Dashboards
 
-Trong production, `DurationSink` nên ghi dữ liệu vào timer/histogram có **tên metric thống nhất và nhãn ít giá trị**. Chẳng hạn một bộ metric theo quy ước riêng của dịch vụ:
+In production, `DurationSink` should record into timers/histograms with **consistent metric names and low-cardinality labels**. For example, a service-defined metric convention:
 
 ```text
 jdbc_phase_duration_seconds_bucket{operation="orders.find_by_id",phase="execute",outcome="success",le="0.025"}  ...
@@ -349,7 +349,7 @@ jdbc_phase_duration_seconds_count{operation="orders.find_by_id",phase="execute",
 jdbc_phase_duration_seconds_sum{operation="orders.find_by_id",phase="execute",outcome="success"}               ...
 ```
 
-Đây là **tên minh họa**, không phải tên tự động của JDBC, Micrometer hay OpenTelemetry. Hãy chọn một chuẩn telemetry phù hợp và giữ cách quy đổi đơn vị nhất quán. Với histogram kiểu Prometheus, có thể tham khảo công thức truy vấn sau sau khi đã xác định metric thực tế:
+These are **illustrative names**, not automatic names from JDBC, Micrometer, or OpenTelemetry. Pick a consistent telemetry standard and unit conversion. With Prometheus-style histograms, once actual metric names are verified, you can query along these lines:
 
 ```promql
 histogram_quantile(
@@ -360,74 +360,74 @@ histogram_quantile(
 )
 ```
 
-Truy vấn trên ước lượng p95 theo `operation` và `phase` từ **các bucket cùng ranh giới** trong cửa sổ 5 phút; vì cộng qua `outcome` nên sẽ gồm cả lỗi/timeout nếu được ghi vào histogram. Khi phân tích độ trễ **chỉ của thành công**, phải lọc `outcome="success"` rõ ràng và theo dõi **error rate** riêng; tuyệt đối không bỏ lỗi khỏi tổng thể giám sát.
+This query estimates p95 by `operation` and `phase` across **matching bucket boundaries** over a 5-minute window; summing over `outcome` includes errors/timeouts if recorded in the histogram. When analyzing latency **for successes only**, filter explicitly on `outcome="success"` and track **error rate** separately; never drop errors from overall monitoring.
 
-Để đo tỷ lệ truy vấn vượt một ngưỡng SLO, histogram có bucket đúng ngưỡng sẽ hữu ích hơn một percentile đơn lẻ. Chẳng hạn nếu ngưỡng là 200 ms, có thể tính:
+To measure the proportion of queries exceeding an SLO threshold, a histogram with a bucket matching that threshold is more informative than a single percentile. For example, if the threshold is 200 ms:
 
 \[
-\text{Tỉ lệ quá ngưỡng}
-= 1 - \frac{\text{số phép đo }\leq 0{,}2s}{\text{tổng số phép đo}}
+\text{Exceedance ratio}
+= 1 - \frac{\text{measurements }\le 0.2\text{ s}}{\text{total measurements}}
 \]
 
-Khi dùng counter tăng dần, áp dụng phép tính trên **mức tăng/rate cùng một cửa sổ**, không lấy tỉ số các giá trị tích lũy kể từ lúc service chạy rồi coi đó là tỷ lệ của 5 phút gần nhất. Ngoài latency histogram, dashboard nên có count/throughput, error rate, timeout, retry, số connection active/idle/pending và DB wait events.
+When using monotonic counters, compute the ratio from **deltas/rates over the same window**, rather than dividing cumulative totals since process start and presenting that as the last 5 minutes' rate. Beyond latency histograms, dashboards should display count/throughput, error rate, timeouts, retries, pool active/idle/pending counts, and DB wait events.
 
-## 8. Thiết kế dashboard theo câu hỏi vận hành
+## 8. Designing Dashboards Around Operational Questions
 
-Một dashboard hữu ích không cần hàng chục biểu đồ giống nhau. Nó nên cho phép đi từ **người dùng chậm** đến **nguyên nhân có thể kiểm chứng**:
+A useful dashboard does not need dozens of identical charts. It should lead from **slow user experience** to **verifiable root causes**:
 
-| Nhóm biểu đồ | Điều cần thấy |
+| Chart group | What to look for |
 | --- | --- |
-| **Endpoint latency p50/p95/p99** | Request nào chậm, có biến động ở đuôi hay chỉ trung bình? |
-| **JDBC operation latency p50/p95/p99** | DAO/SQL template nào tăng độ trễ theo thời gian? |
-| **Phase breakdown** | `pool_acquire`, `execute`, `consume`, `commit`, `connection_hold` thay đổi thế nào? |
-| **Traffic + error rate** | Số request/query mỗi giây, lỗi SQL, timeout, deadlock, retry. |
-| **Connection pool** | Active, idle, pending, acquisition timeout, hold time; có cạn pool không? |
+| **Endpoint latency p50/p95/p99** | Which requests are slow; is it tail degradation or average shift? |
+| **JDBC operation latency p50/p95/p99** | Which DAO/SQL template is slowing down over time? |
+| **Phase breakdown** | How are `pool_acquire`, `execute`, `consume`, `commit`, and `connection_hold` changing? |
+| **Traffic + error rate** | Requests/queries per second, SQL errors, timeouts, deadlocks, retries. |
+| **Connection pool** | Active, idle, pending, acquisition timeouts, hold time; is the pool exhausting? |
 | **DBMS** | CPU, I/O, lock waits, active sessions, slow queries, transaction duration, plan regressions. |
-| **Kích thước kết quả** | Rows returned, bytes/LOB khi có thể đo, số trang/fetch, batch size. |
+| **Result size** | Rows returned, bytes/LOBs where measurable, page/fetch counts, batch sizes. |
 
-Không cần vẽ `p99` cho mọi kết hợp nhãn nếu số lượng mẫu quá ít. Với những thao tác có lưu lượng thấp, hiển thị **số lượng mẫu và thời gian từng slow trace** có thể hữu ích hơn một p99 thay đổi mạnh theo từng request. Dashboard cần ghi rõ cửa sổ, đơn vị thời gian và môi trường (prod/staging).
+Do not plot `p99` for every label combination if sample counts are tiny. For low-volume operations, showing **sample counts and individual slow trace durations** is often more useful than a p99 jumping wildly on every request. Dashboards should clearly state window size, time units, and environment (prod/staging).
 
-### Ví dụ phân tích bốn kiểu tăng độ trễ
+### Example Analysis of Four Latency Spike Patterns
 
-| Quan sát | Giả thuyết hợp lý | Bằng chứng cần kiểm tra |
+| Observation | Plausible hypothesis | Evidence to verify |
 | --- | --- | --- |
-| `pool_acquire` p99 tăng, `execute` ổn định. | Pool bị giữ hết hoặc có leak/long transaction. | Pool pending, hold time, số connection, thread/stack trace; DB còn tải rảnh không. |
-| `execute` tăng trên một query, pool vẫn ổn. | Query plan, khóa, I/O hoặc mạng/driver ở pha execute. | DB slow query, plan, lock waits, wait events, lượng tải. |
-| `consume` tăng, số hàng/bytes trả về tăng. | Tải nhiều dữ liệu, fetch/giải mã/mapping chậm. | Rows returned, bytes mạng, fetch size, heap/GC, profiler. |
-| `commit` tăng khi nhiều giao dịch ghi chạy đồng thời. | Log flush, contention hoặc đồng bộ giữa transaction. | DB transaction log/WAL, I/O latency, lock waits, số transaction/s. |
+| `pool_acquire` p99 rises, `execute` flat. | Pool is exhausted or has a leak/long transaction. | Pool pending, hold time, connection count, threads/stack traces; whether DB is idle. |
+| `execute` rises for one query, pool healthy. | Query plan, locks, I/O, or network/driver in execute phase. | DB slow query, plan, lock waits, wait events, load level. |
+| `consume` rises, rows/bytes returned increase. | Large data transfer, slow fetch/decoding/mapping. | Rows returned, network bytes, fetch size, heap/GC, profiler. |
+| `commit` rises under concurrent writes. | Log flush, contention, or cross-transaction synchronization. | DB transaction log/WAL, I/O latency, lock waits, transactions/s. |
 
-Đây là **giả thuyết để điều tra**, không phải chẩn đoán chắc chắn từ duy nhất một metric. Ví dụ `execute` tăng khi socket chậm cũng có thể trông giống query SQL chậm ở góc nhìn ứng dụng.
+These are **investigation hypotheses**, not definitive diagnoses from a single metric. For instance, rising `execute` during socket slowness can look just like slow SQL from the application's viewpoint.
 
-## 9. SLO và cảnh báo: đo cái người dùng thật sự chịu
+## 9. SLOs and Alerts: Measure What Users Actually Experience
 
-Một SLO minh họa:
+An illustrative SLO:
 
-> Trong cửa sổ đánh giá, ít nhất 99% lượt `orders.find_by_id` **thành công** có thời gian **toàn operation** không quá 200 ms, và tỷ lệ lỗi được theo dõi bằng SLI riêng.
+> Over the evaluation window, at least 99% of **successful** `orders.find_by_id` calls complete **end-to-end operation** within 200 ms, while error rate is tracked by a separate SLI.
 
-Đây chỉ là **ví dụ**, không phải ngưỡng JDBC chung. Ngưỡng phù hợp phải theo yêu cầu dịch vụ, dữ liệu thực và ngân sách latency của endpoint. Không nên đặt SLO chỉ trên `executeQuery()` nếu người dùng cần cả dữ liệu đã được lấy và chuyển thành đối tượng.
+This is only an **example**, not a universal JDBC threshold. Proper thresholds depend on service requirements, real data volumes, and endpoint latency budgets. Do not define an SLO solely on `executeQuery()` if users wait for the entire result set to be fetched and mapped into objects.
 
-Một chiến lược cảnh báo cân bằng:
+A balanced alerting strategy:
 
-1. **Theo dõi latency kèm error rate:** truy vấn timeout hoặc lỗi không được vô hình trong biểu đồ.
-2. **Tính đủ mẫu:** không cảnh báo p99 ở một thao tác chỉ có một request trong 5 phút mà không có điều kiện về số mẫu.
-3. **Cửa sổ ngắn và dài:** phát hiện sự cố đột ngột, đồng thời giảm nhiễu từ spike vài giây.
-4. **Ngưỡng người dùng quan tâm:** có thể cảnh báo tỷ lệ request vượt 200 ms cùng error budget, rồi dùng `phase` để điều tra.
-5. **Liên hệ với DBMS:** cảnh báo DB CPU 100% có ý nghĩa khác với cảnh báo người dùng chậm; không dùng một chỉ số thay thế toàn bộ.
-6. **Có đường giảm tải:** rate limiting, giảm đồng thời của job, tối ưu truy vấn, điều chỉnh pool có bằng chứng hoặc rollback release nếu plan regress.
+1. **Pair latency with error rate:** timed-out or failing queries must never vanish from charts.
+2. **Require sufficient samples:** do not alert on p99 for an operation with only one request in 5 minutes without a minimum sample condition.
+3. **Use short and long windows:** catch sudden incidents while dampening brief multi-second spikes.
+4. **Alert on user-facing impact:** alert on the rate of requests exceeding 200 ms alongside error budget burn, then use `phase` to investigate.
+5. **Correlate with DBMS:** a 100% DB CPU alert means something different from slow users; do not use one metric as a proxy for everything.
+6. **Have mitigation paths:** rate limiting, reducing job concurrency, query tuning, evidence-based pool adjustments, or release rollback on plan regression.
 
-Đừng nâng `maximumPoolSize` chỉ vì `pool_acquire` tăng mà không kiểm tra DB đang bão hòa hay giữ connection quá lâu. Một pool lớn hơn có thể đẩy thêm truy vấn vào DB, làm `execute` và p99 tệ hơn.
+Never increase `maximumPoolSize` just because `pool_acquire` rose without checking if the DB is saturated or connections are held too long. A larger pool can push more queries into the DB, making `execute` and p99 worse.
 
-## 10. Slow query logs, traces và thông tin từ DBMS
+## 10. Slow Query Logs, Traces, and DBMS Signals
 
-Các phép đo từ Java nên được liên kết với công cụ phía database để trả lời câu hỏi **“DBMS đã thực thi điều gì?”**:
+Java-side measurements should be linked with database-side tooling to answer **“what did the DBMS actually execute?”**:
 
-- **Slow-query log hoặc thống kê truy vấn:** giúp tìm mẫu SQL chậm, tần suất, thời lượng thực thi và thay đổi theo thời gian; tùy DBMS, log có thể ghi execution time khác với thời gian phía ứng dụng.
-- **Execution plan:** cho biết scan/index, join, sort và chi phí ước lượng/thực tế nếu DBMS hỗ trợ. Kiểm tra plan trong môi trường có dữ liệu và thống kê gần production.
-- **Wait events/lock monitoring:** giúp tách chậm do chờ khóa, I/O, log flush hay contention.
-- **Distributed tracing:** nối endpoint → service → operation JDBC → các dịch vụ khác bằng trace/span; thời gian của các span lồng nhau không nên cộng tùy tiện.
-- **GC và runtime metrics:** nhiều object mapping hoặc pause GC có thể làm `consume` và end-to-end latency tăng ngay khi SQL không chậm.
+- **Slow-query logs or query statistics:** identify slow SQL patterns, frequency, execution time, and regressions; depending on the DBMS, logged execution time may differ from application-observed time.
+- **Execution plans:** show scans/indexes, joins, sorts, and estimated vs. actual costs where supported. Check plans in environments with production-like data and statistics.
+- **Wait events/lock monitoring:** separate slowness caused by lock waits, I/O, log flushes, or contention.
+- **Distributed tracing:** link endpoint → service → JDBC operation → downstream services via traces/spans; nested span durations must not be summed arbitrarily.
+- **GC and runtime metrics:** heavy object mapping or GC pauses can inflate `consume` and end-to-end latency even when SQL is fast.
 
-### Ví dụ “slow log” được kiểm soát thông tin
+### Example of an Information-Controlled “Slow Log”
 
 ```text
 service=orders-api
@@ -435,80 +435,80 @@ operation=orders.find_by_id
 phase=execute
 duration_ms=950
 outcome=timeout
-sql_state=<mã đã phân loại nếu có>
-trace_id=<ID trace phục vụ đối chiếu>
+sql_state=<classified code if available>
+trace_id=<trace ID for correlation>
 ```
 
-Ở đây `trace_id` thuộc **log/trace**, không phải nhãn histogram; các giá trị giữa dấu `<...>` là placeholder minh họa. Không đưa email, token, số thẻ, câu SQL đã thay dấu `?` bằng dữ liệu thực vào log. Nếu có chính sách lưu query text, phải khử/giảm thông tin nhạy cảm và áp dụng kiểm soát truy cập.
+Here `trace_id` belongs in **logs/traces**, not histogram labels; `<...>` entries are illustrative placeholders. Never log emails, tokens, card numbers, or SQL with `?` replaced by real values. If query text is stored under policy, scrub sensitive details and enforce access controls.
 
-**Sampling:** trace chi tiết cho mọi query ở hệ thống lớn có thể đắt. Có thể lấy mẫu có điều kiện cho lỗi, timeout, truy vấn vượt ngưỡng, kết hợp metrics tổng hợp cho toàn bộ lượng truy vấn. Nếu chỉ lấy mẫu trace chậm, **không dùng tập trace đó để tính percentile toàn bộ traffic**: phân bố đã bị thiên lệch bởi quy tắc lấy mẫu.
+**Sampling:** detailed tracing for every query at scale can be expensive. Conditional sampling can capture errors, timeouts, and queries exceeding a threshold, paired with aggregate metrics covering all traffic. If you sample only slow traces, **never compute traffic-wide percentiles from that trace sample**: the distribution is biased by the sampling rule.
 
-## 11. Mối liên hệ giữa timeout, retry và phân bố latency
+## 11. How Timeouts, Retries, and Latency Distributions Interact
 
-Timeout là một phần của quan sát vận hành, nhưng có nhiều loại:
+Timeouts are part of operational observability, and they come in distinct forms:
 
-| Timeout | Vùng ảnh hưởng | Điều phải ghi nhận |
+| Timeout | Scope affected | What to record |
 | --- | --- | --- |
-| Chờ pool cấp connection | Trước khi có connection để chạy SQL. | `pool_acquire` duration, lỗi lấy connection, số pending. |
-| `PreparedStatement.setQueryTimeout` | Thực thi statement theo khả năng driver. | `execute`/`consume` đang ở pha nào khi lỗi, SQLState, kết nối có còn dùng được không. |
-| Network/socket timeout | Driver chờ mạng hoặc phản hồi DB. | Lỗi mạng, thời điểm mất kết nối, tính chắc chắn của kết quả commit. |
-| Transaction/lock timeout DBMS | Transaction chờ khóa hoặc vượt ranh giới DB quy định. | Wait event, transaction rollback status, mã lỗi và phạm vi transaction. |
-| Request deadline/gateway timeout | Toàn bộ request HTTP hoặc RPC. | Tổng latency, các SQL và bước bên ngoài, khả năng backend vẫn đang chạy. |
+| Pool connection wait | Before obtaining a connection to run SQL. | `pool_acquire` duration, acquisition errors, pending count. |
+| `PreparedStatement.setQueryTimeout` | Statement execution as supported by driver. | Whether `execute`/`consume` failed, SQLState, whether connection remains usable. |
+| Network/socket timeout | Driver waiting on network or DB response. | Network error, disconnect point, commit outcome certainty. |
+| DBMS transaction/lock timeout | Transaction waiting on locks or exceeding DB bounds. | Wait event, rollback status, error code, transaction scope. |
+| Request deadline/gateway timeout | Entire HTTP or RPC request. | Total latency, SQL and external steps, whether backend work continues running. |
 
-`setQueryTimeout(5)` **không bảo đảm** mọi driver sẽ hủy truy vấn chính xác ở 5 giây, và cũng không tự giới hạn tổng thời gian mượn connection, đọc stream, commit hoặc retry. Khi `Statement.cancel()` hay timeout xảy ra, driver có thể chỉ **cố gắng hủy**; không được suy ra transaction chắc chắn rollback.
+`setQueryTimeout(5)` **does not guarantee** every driver cancels a query at exactly 5 seconds, nor does it bound total connection hold time, streaming reads, commit, or retries. When `Statement.cancel()` or a timeout occurs, the driver may only **attempt cancellation**; you must not infer that the transaction definitely rolled back.
 
-Khi một thao tác ghi timeout sau khi `commit()` được gửi, **kết quả có thể chưa xác định**. Metric nên phân biệt `commit_error` với `business_failed`; hệ thống cần idempotency key và đối soát trên nguồn nhất quán trước khi retry mù quáng. Nếu retry tạo thêm các lần chạy SQL, nên đo cả **số attempt** và **thời gian tổng của một yêu cầu logic**: tổng latency người dùng có thể lớn hơn rất nhiều dù p95 từng attempt còn thấp.
+When a write operation times out after `commit()` is sent, **the outcome may be indeterminate**. Metrics should distinguish `commit_error` from `business_failed`; the system needs idempotency keys and authoritative reconciliation before retrying. If retries issue additional SQL runs, track both **attempt count** and **total logical request duration**: end-to-end user latency can be far larger even when single-attempt p95 stays low.
 
-## 12. Những sai lầm phổ biến khi theo dõi query latency
+## 12. Common Mistakes When Monitoring Query Latency
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đo `executeQuery()` cho một báo cáo hàng triệu dòng. | Bỏ thời gian `ResultSet.next()`/fetch/mapper. | Đo tiêu thụ kết quả đến mốc cần thiết. |
-| Chỉ báo trung bình mà không có phân bố. | Che giấu tail latency, timeout và lock waits. | Histogram, p50/p95/p99, count và error rate. |
-| Lấy trung bình p95 của nhiều pod. | Sai về toán học khi phân bố và traffic khác nhau. | Gộp bucket tương thích rồi tính percentile. |
-| Tạo nhãn metric theo `user_id` hoặc SQL chứa tham số. | Cardinality khổng lồ, chi phí cao, rủi ro lộ dữ liệu. | Operation/fingerprint có số giá trị hữu hạn. |
-| Bỏ các phép đo lỗi/timeout. | Dashboard giả tạo ấn tượng tất cả đều nhanh. | Ghi duration mọi outcome; phân tích thành công và lỗi riêng. |
-| Dùng timestamp đồng hồ lịch tính elapsed time. | NTP/clock adjustment gây thời lượng sai. | Dùng `System.nanoTime()` hoặc timer của metrics SDK. |
-| Cộng `execute`, `hold` và `total` để có latency endpoint. | Đếm trùng vì các pha lồng nhau. | Xác định chính xác ranh giới đo. |
-| Coi `pool_acquire` là thời gian DB chạy SQL. | Chẩn đoán nhầm pool với query chậm. | Đo acquisition riêng, đối chiếu pool metrics. |
-| Dùng trace slow-query có sampling để tính p99 traffic. | Phân bố bị lệch vì chỉ lưu truy vấn chậm. | Tính từ histogram toàn bộ hoặc sampling được hiệu chỉnh. |
-| Coi timeout `commit` là rollback. | Có thể retry ghi hai lần. | Idempotency, đối soát, phân loại outcome chưa rõ. |
-| Ghi metrics bằng I/O đồng bộ cho mỗi hàng. | Chính telemetry làm chậm ứng dụng. | Timer/histogram nhẹ, ghi theo operation, không theo từng cell. |
-| Gán cùng ngưỡng p99 cho mọi truy vấn. | Báo động nhiễu hoặc bỏ sót báo cáo/job chậm. | SLO theo loại thao tác và kỳ vọng nghiệp vụ. |
+| Measuring only `executeQuery()` on a million-row report. | Omits `ResultSet.next()`/fetch/mapper time. | Measure result consumption up to the required boundary. |
+| Reporting only the mean without a distribution. | Hides tail latency, timeouts, and lock waits. | Use histograms, p50/p95/p99, count, and error rate. |
+| Averaging per-pod p95 values. | Mathematically invalid when distributions and traffic differ. | Merge compatible buckets first, then compute percentiles. |
+| Using `user_id` or parameterized SQL in metric labels. | Huge cardinality, high cost, data-leak risk. | Use bounded operation names or fingerprints. |
+| Dropping failed/timed-out measurements. | Dashboard creates false impression everything is fast. | Record durations for all outcomes; analyze success and error separately. |
+| Using wall-clock timestamps to compute elapsed time. | NTP/clock adjustments skew durations. | Use `System.nanoTime()` or metrics SDK timers. |
+| Summing `execute`, `hold`, and `total` for endpoint latency. | Double-counts overlapping phases. | Define exact measurement boundaries. |
+| Treating `pool_acquire` as DB SQL execution time. | Confuses pool starvation with slow queries. | Measure acquisition separately and correlate pool metrics. |
+| Computing traffic p99 from sampled slow-query traces. | Distribution biased toward slow requests only. | Compute from full histograms or properly weighted sampling. |
+| Assuming a `commit` timeout means rollback. | Can retry a write twice. | Idempotency, reconciliation, and indeterminate outcome classification. |
+| Writing metrics with synchronous I/O per row. | Telemetry itself slows down the app. | Lightweight timers/histograms recorded per operation, not per cell. |
+| Applying one p99 threshold to every query. | Noisy alerts or missed slow reports/jobs. | Per-operation SLOs aligned with business expectations. |
 
-## 13. Bài tập thực hành: đọc dashboard JDBC
+## 13. Practice Exercise: Reading a JDBC Dashboard
 
-Một dịch vụ Java dùng `DataSource` có pool và gọi `PreparedStatement` để lấy lịch sử đơn hàng. Sau một lần triển khai, hệ thống ghi được các số liệu **giả định** trong cùng cửa sổ 5 phút:
+A Java service uses a pooled `DataSource` and `PreparedStatement` to retrieve order history. After a deployment, the system records these **hypothetical** metrics over the same 5-minute window:
 
-| Chỉ số | Trước triển khai | Sau triển khai |
+| Metric | Before deploy | After deploy |
 | --- | ---: | ---: |
 | `orders.list_recent` p50 operation total | 65 ms | 70 ms |
 | `orders.list_recent` p95 operation total | 180 ms | 510 ms |
-| `orders.list_recent` p99 operation total | 320 ms | 1.900 ms |
+| `orders.list_recent` p99 operation total | 320 ms | 1,900 ms |
 | `pool_acquire` p95 | 8 ms | 12 ms |
 | `execute` p95 | 55 ms | 62 ms |
 | `consume` p95 | 95 ms | 440 ms |
-| Số hàng trả về trung bình | 100 | 2.000 |
-| Tỷ lệ lỗi/timeout | 0,1% | 0,4% |
+| Average rows returned | 100 | 2,000 |
+| Error/timeout rate | 0.1% | 0.4% |
 
-Hãy trả lời:
+Answer the following:
 
-1. Có hợp lý khi kết luận DBMS thực thi SQL chậm hơn gấp 10 lần chỉ vì p99 total tăng mạnh không? Vì sao?
-2. Pha nào thay đổi rõ nhất? Ba giả thuyết nên kiểm tra là gì?
-3. Tại sao không được cộng các giá trị p95 `acquire`, `execute` và `consume` để suy ra p95 total?
-4. Nếu mỗi pod xuất một p95 khác nhau, có thể lấy trung bình các p95 đó để ra p95 toàn dịch vụ không?
-5. Vì sao p99 cần xem kèm số mẫu và error rate? Một số lỗi timeout bị bỏ khỏi metric sẽ gây sai lệch thế nào?
-6. Nếu request `orders.list_recent` chạy lại hai lần sau timeout, cần thêm chỉ số nào để phân biệt latency từng attempt với thời gian người dùng thật sự chờ?
-7. Những nhãn nào an toàn hơn cho histogram: `operation`/`phase`/`outcome` hay `order_id`/`user_id`? Vì sao?
+1. Is it reasonable to conclude the DBMS is executing SQL 10× slower just because p99 total jumped sharply? Why?
+2. Which phase changed most noticeably? What are three hypotheses worth checking?
+3. Why cannot you sum the p95 values of `acquire`, `execute`, and `consume` to derive total p95?
+4. If each pod exports a different p95, can you average those p95 values to get the service-wide p95?
+5. Why must p99 be read alongside sample count and error rate? How would omitting timeout failures distort the metrics?
+6. If `orders.list_recent` retries twice after a timeout, what additional metrics are needed to separate per-attempt latency from actual user wait time?
+7. Which labels are safer for a histogram: `operation`/`phase`/`outcome` or `order_id`/`user_id`? Why?
 
-**Đáp án định hướng:**
+**Suggested Answers:**
 
-1. **Không.** p99 total gồm nhiều giai đoạn; `execute` p95 chỉ tăng nhẹ, trong khi số hàng trả về và `consume` tăng rõ rệt. Cần xem DB plan/network/mapper trước khi quy trách nhiệm cho DBMS.
-2. `consume`. Kiểm tra số hàng/cột được chọn, fetch/bytes mạng, chi phí giải mã/DTO/GC và việc giữ `ResultSet` lâu.
-3. Percentile của các giai đoạn có thể xảy ra trên **các request khác nhau**, và các khoảng cũng có thể lồng nhau. Không cộng percentile để suy percentile tổng.
-4. Không. Phải gộp các histogram tương thích (hoặc dữ liệu phân bố có trọng số/đúng thuật toán) rồi mới ước lượng p95 toàn dịch vụ.
-5. p99 kém ổn định khi ít mẫu; bỏ phép đo lỗi làm phân bố nhìn nhanh hơn thực tế và che giấu vấn đề nghiêm trọng.
-6. Đo **attempt count**, thời gian tổng **logical request** (gồm retry/backoff), và tỷ lệ hoàn thành thành công sau retry.
-7. Dùng `operation`/`phase`/`outcome` vì có số giá trị giới hạn; `order_id`/`user_id` có cardinality cao và có thể nhạy cảm.
+1. **No.** Total p99 spans multiple phases; `execute` p95 increased only slightly, while average rows returned and `consume` jumped substantially. Check DB plans, network, and mappers before blaming DBMS SQL execution.
+2. `consume`. Inspect row/column count selected, network fetches/bytes, decoding/DTO/GC overhead, and holding `ResultSet` open long.
+3. Stage percentiles may come from **different requests**, and intervals can also overlap. Never sum percentiles to infer a total percentile.
+4. No. Merge compatible histograms (or properly weighted/merged distribution summaries) first, then estimate the service-wide p95.
+5. p99 is unstable at low sample counts; omitting errors makes the distribution appear faster than reality and conceals severe issues.
+6. Measure **attempt count**, total **logical request** duration (including retries/backoff), and post-retry success completion rate.
+7. Use `operation`/`phase`/`outcome` because they have bounded values; `order_id`/`user_id` cause high cardinality and may expose sensitive data.
 
-**Ghi nhớ:** Muốn giám sát **JDBC** chính xác, hãy đo **acquire → prepare → execute → consume → commit → release** theo ranh giới có định nghĩa, đặt tên thao tác ổn định, thu thập histogram và theo dõi **p50/p95/p99 cùng count, error rate và throughput**. Đừng đồng nhất `executeQuery()` với toàn bộ thời gian đọc kết quả, đừng cộng các percentile, đừng đưa định danh người dùng vào nhãn metric, và luôn đối chiếu độ trễ phía ứng dụng với plan, wait events và metric phía DBMS trước khi tối ưu.
+**Key Takeaway:** To monitor **JDBC** accurately, measure **acquire → prepare → execute → consume → commit → release** along well-defined boundaries, assign stable operation names, collect histograms, and track **p50/p95/p99 alongside count, error rate, and throughput**. Never equate `executeQuery()` with total result-reading time, never sum percentiles, never place user identifiers in metric labels, and always cross-check application latency against DBMS plans, wait events, and metrics before optimizing.

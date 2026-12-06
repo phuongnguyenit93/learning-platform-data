@@ -1,208 +1,208 @@
-# Khi nào cần vượt phạm vi một tiến trình
+# When to Go Beyond a Single Process
 
-> **Chương:** Xử lý phân tán  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp; sử dụng Java Collections và Stream API, phân biệt batch, streaming và xử lý phân tán, đồng thời quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Distributed Processing  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while managing state, time windows, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **giới hạn của một tiến trình (process)**, **một JVM**, **một máy (node)** và **một cụm nhiều máy**, không nhầm đa luồng với phân tán.
-2. Phân biệt yêu cầu **xử lý dữ liệu lớn hơn heap** với yêu cầu **năng lực xử lý vượt quá một máy**; biết khi nào streaming I/O, external sort hoặc nâng cấp cấu hình máy đã đủ.
-3. Xây dựng **tiêu chí định lượng** để quyết định vượt phạm vi một tiến trình dựa trên throughput, thời hạn hoàn thành, state cardinality, bộ nhớ, độ trễ, khả năng phục hồi và chi phí.
-4. Trình bày **partitioning, shuffle, local combine, merge, data locality, hot key và skew** trong group-by, join, sort, Top-K và tổng hợp cửa sổ.
-5. Dùng **Java 17 Collections/Stream API** xây một phép tổng hợp tuần tự làm oracle và mô phỏng **partial aggregation → merge**; giải thích phần gì cần hệ thống phân tán thật.
-6. Nhận diện những rủi ro về **duplicate delivery, nguồn không nhất quán, UPDATE/DELETE, checkpoint, rebalancing và sink idempotency** khi chạy qua nhiều tiến trình.
-7. Thiết kế **batch/micro-batch/streaming** có state và backpressure, phân biệt đơn vị xử lý, partition và cửa sổ event time.
-8. Lập kế hoạch benchmark/rollout theo từng giai đoạn và kiểm chứng **count, sum, key, version, nguồn và kết quả đầu ra** trước khi kết luận cần scale-out.
+1. Explain the **limits of a single process**, **a single JVM**, **a single machine (node)**, and **a multi-node cluster**, without confusing multithreading with distribution.
+2. Distinguish the requirement to **process data larger than the heap** from the requirement for **processing capacity exceeding a single machine**; know when streaming I/O, external sort, or vertical scaling is sufficient.
+3. Establish **quantitative criteria** for deciding when to go beyond a single process based on throughput, completion deadline, state cardinality, memory, latency, recoverability, and cost.
+4. Explain **partitioning, shuffle, local combine, merge, data locality, hot keys, and skew** in group-by, join, sort, Top-K, and window aggregations.
+5. Use **Java 17 Collections/Stream API** to build a sequential aggregation as an oracle and simulate **partial aggregation → merge**; explain which parts require a real distributed system.
+6. Identify risks around **duplicate delivery, inconsistent sources, UPDATE/DELETE, checkpoints, rebalancing, and sink idempotency** when running across multiple processes.
+7. Design **batch/micro-batch/streaming** pipelines with state and backpressure, distinguishing processing units, partitions, and event-time windows.
+8. Plan phased benchmarking/rollout and verify **count, sum, keys, versions, sources, and output results** before concluding that scale-out is necessary.
 
-## 2. Bài toán nền: một tiến trình có thực sự không đủ?
+## 2. The Core Problem: Is a Single Process Truly Insufficient?
 
-Giả sử hệ DATA_PROCESSING xử lý một snapshot gồm các bản ghi sự kiện thanh toán. Công việc:
+Suppose a DATA_PROCESSING system processes a snapshot of payment event records. The job includes:
 
-- Validate schema, chuẩn hóa thời gian và mã tiền tệ.
-- Lọc những sự kiện `CAPTURED` hợp lệ.
-- Dedup theo `eventId` hoặc business key/version đã chốt trong hợp đồng.
-- Tính `count`/`sum(amountVnd)` theo tài khoản và phút xảy ra sự kiện.
-- Join thông tin tham chiếu theo phiên bản xác định, ghi báo cáo có thể đối soát.
-- Công bố kết quả sau khi xử lý xong hoặc cập nhật theo cửa sổ streaming.
+- Validating schemas, normalizing timestamps and currency codes.
+- Filtering valid `CAPTURED` events.
+- Deduplicating by `eventId` or by the business key/version defined in the contract.
+- Computing `count`/`sum(amountVnd)` by account and event minute.
+- Joining reference data at a deterministic version and writing reconcilable reports.
+- Publishing results after processing completes or updating them by streaming window.
 
-Một ngày dữ liệu có thể lên tới **120 GiB** trong khi JVM có heap **512 MiB**. Từ hai con số này **chưa thể kết luận phải xây cụm máy**.
+One day of data can reach **120 GiB** while the JVM has a **512 MiB** heap. From these two numbers alone, **you cannot conclude that a cluster must be built**.
 
-Nếu chỉ lọc và ghi lại từng bản ghi:
+If you only filter and write out each record:
 
 ~~~text
 BufferedReader -> validate -> map/filter -> BufferedWriter
 ~~~
 
-ta có thể xử lý tập dữ liệu **lớn hơn heap nhiều lần** chỉ bằng một tiến trình, miễn là giới hạn độ dài record, queue, buffer và các trạng thái khác. Nếu cần tổng theo 100 khóa đã biết, map tích lũy có thể vẫn rất nhỏ. Nếu cần sort một file 120 GiB, có thể dùng **external merge sort** với chunk trên đĩa, chứ không cần nạp tất cả vào RAM.
+you can process a dataset **many times larger than the heap** with a single process, as long as record lengths, queues, buffers, and other state are bounded. If you need totals across 100 known keys, the accumulator map can still remain very small. If you need to sort a 120 GiB file, you can use **external merge sort** with on-disk chunks rather than loading everything into RAM.
 
-Ngược lại, một nguồn chỉ vài GiB cũng có thể cần nhiều worker khi:
+Conversely, a source of only a few GiB may still require multiple workers when:
 
-- Độ trễ yêu cầu quá thấp so với năng lực một node.
-- CPU/IOPS/network của một máy không đáp ứng throughput đỉnh.
-- Phải duy trì dịch vụ khi một máy mất điện hoặc cập nhật.
-- Số lượng keyed state, timer và join buffers vượt khả năng một node.
-- Dữ liệu đến ở nhiều vùng hoặc có yêu cầu cô lập tài nguyên/lưu trú dữ liệu.
+- Latency requirements are too low for a single node's capacity.
+- A single machine's CPU/IOPS/network cannot sustain peak throughput.
+- Service continuity must be maintained when a machine loses power or undergoes updates.
+- The volume of keyed state, timers, and join buffers exceeds a single node's capacity.
+- Data arrives across multiple regions or has resource-isolation / data-residency requirements.
 
-**Câu hỏi thiết kế đúng không phải “file to hay nhỏ?”, mà là: “Năng lực và rủi ro của một tiến trình/máy có đủ cho hợp đồng và SLA tại tải thực, kể cả khi lỗi và phục hồi hay không?”**
+**The right design question is not "Is the file large or small?", but rather: "Are the capacity and risk profile of a single process/machine sufficient for the contract and SLA under real load, including failures and recovery?"**
 
-## 3. Phân biệt một tiến trình, đa luồng, nhiều tiến trình và nhiều máy
+## 3. Distinguishing Single Process, Multithreading, Multiple Processes, and Multiple Machines
 
-### 3.1. Các cấp độ thực thi
+### 3.1. Execution Levels
 
-| Kiểu triển khai | Bộ nhớ và trạng thái | Lợi ích | Giới hạn quan trọng |
+| Deployment Model | Memory and State | Benefits | Key Limitations |
 | --- | --- | --- | --- |
-| **Một JVM, một luồng** | Một heap/state trong tiến trình | Đơn giản, thứ tự rõ | Một luồng không dùng hết CPU |
-| **Một JVM, nhiều luồng** | Nhiều luồng chung heap | Tận dụng nhiều core, chồng lấp I/O | Race, contention, GC, RAM máy |
-| **Nhiều JVM cùng máy** | Heap riêng, giao tiếp qua IPC/file/network | Cô lập lỗi tiến trình, chia vai trò | Cùng chia CPU/RAM/disk/network máy |
-| **Nhiều máy / distributed cluster** | Bộ nhớ riêng từng máy, trao đổi qua mạng | Mở rộng tổng tài nguyên và miền lỗi | Shuffle, serialization, failure, consistency |
-| **Dịch vụ managed phân tán** | State/compute do nền tảng quản lý | Bớt vận hành hạ tầng | Ràng buộc engine/chi phí/SLA, không tự bảo đảm ngữ nghĩa |
+| **Single JVM, single thread** | One heap/state inside the process | Simple, clear ordering | One thread cannot utilize all CPU cores |
+| **Single JVM, multiple threads** | Multiple threads sharing a heap | Utilizes multiple cores, overlaps I/O | Races, contention, GC, machine RAM |
+| **Multiple JVMs on one machine** | Separate heaps, communicating via IPC/files/network | Process crash isolation, role separation | Share the same machine's CPU/RAM/disk/network |
+| **Multiple machines / distributed cluster** | Separate memory per machine, exchanging over network | Scales total resources and fault domains | Shuffle, serialization, failures, consistency |
+| **Managed distributed service** | State/compute managed by the platform | Reduces infrastructure operations | Engine/cost/SLA constraints; does not automatically guarantee semantics |
 
-**Tiến trình (process)** có không gian địa chỉ riêng. Các thread trong cùng JVM có thể thấy chung object, nên cần đồng bộ khi sửa state. Hai JVM không thể trực tiếp dùng chung một `HashMap` trong heap như hai thread; chúng cần giao thức IPC/network hoặc kho dữ liệu chung.
+A **process** has its own address space. Threads within the same JVM can see shared objects, so synchronization is required when mutating state. Two JVMs cannot directly share an in-heap `HashMap` the way two threads can; they require IPC/network protocols or a shared store.
 
-**Phân tán** không chỉ là `parallelStream()`. Java Stream API là API xử lý trong một JVM, dù nó có thể sử dụng ForkJoinPool trên nhiều core. Nó không tự cung cấp **source partition ownership, network shuffle, checkpoint bền vững, watermark, service discovery, rebalancing hoặc transactional sink**.
+**Distributed** does not mean `parallelStream()`. The Java Stream API is an in-JVM processing API, even though it can use `ForkJoinPool` across multiple cores. It does not by itself provide **source partition ownership, network shuffle, durable checkpoints, watermarks, service discovery, rebalancing, or transactional sinks**.
 
-### 3.2. Ba loại ranh giới cần tách
+### 3.2. Three Boundaries to Separate
 
-1. **Ranh giới tính toán:** một phép transform/aggregate chạy trong một task, thread hoặc process.
-2. **Ranh giới dữ liệu:** partition, shard, file chunk hoặc một tập khóa do worker sở hữu.
-3. **Ranh giới commit nghiệp vụ:** snapshot/run, checkpoint/epoch hoặc transaction mà consumer được phép coi là hoàn thành.
+1. **Compute boundary:** a transform/aggregate running inside a task, thread, or process.
+2. **Data boundary:** a partition, shard, file chunk, or key set owned by a worker.
+3. **Business commit boundary:** a snapshot/run, checkpoint/epoch, or transaction that downstream consumers are permitted to treat as complete.
 
-Ba ranh giới này **không bắt buộc trùng nhau**. Một file đầu vào có thể được chia thành 100 partitions, xử lý trên 8 worker, rồi kết quả chỉ được công bố sau khi **toàn bộ 100 partitions** hoàn thành và đối soát.
+These three boundaries **do not have to coincide**. An input file may be split into 100 partitions, processed across 8 workers, and the result published only after **all 100 partitions** complete and reconcile.
 
-### 3.3. Một node có thể vẫn đủ trong nhiều bài toán lớn
+### 3.3. A Single Node Can Still Suffice for Many Large Problems
 
-- Chỉ lọc/map/projection: đọc tuần tự và ghi tuần tự, bộ nhớ gần theo kích thước buffer/record.
-- Count/sum toàn tập: accumulator `O(1)` ngoài I/O.
-- Group-by có ít khóa: `Map<Key,Summary>` với bộ nhớ tăng theo số khóa `K`, không theo số dòng `N`.
-- Group-by có nhiều khóa nhưng nguồn đã sort: quét nhóm và flush khi khóa đổi.
-- Sort không vừa heap: **external merge sort** với spill và merge theo run.
-- Distinct lớn: sort/partition theo ID hoặc dùng store trên đĩa khi cần exact result.
-- Batch SLA không gấp: chấp nhận chạy lâu hơn để tránh complexity phân tán.
+- Filter/map/projection only: sequential read and sequential write, memory bounded roughly by buffer/record size.
+- Global count/sum: `O(1)` accumulator aside from I/O.
+- Group-by with few keys: `Map<Key,Summary>` with memory growing by number of keys `K`, not number of rows `N`.
+- Group-by with many keys when the source is already sorted: scan groups and flush when the key changes.
+- Sort larger than heap: **external merge sort** with spill and run merging.
+- Large distinct: sort/partition by ID or use an on-disk store when exact results are required.
+- Relaxed batch SLA: accept longer runtime to avoid distributed complexity.
 
-Một thuật toán không giữ toàn bộ input **không có nghĩa mọi loại state của nó đều nhỏ**. Exact distinct qua hàng tỷ ID, hai phía join lớn hoặc nhiều session-window chưa chốt vẫn có thể cần bộ nhớ/disk đáng kể.
+Just because an algorithm does not retain the entire input **does not mean all forms of its state are small**. Exact distinct over billions of IDs, large two-sided joins, or many unclosed session windows can still require substantial memory or disk.
 
-## 4. Trước khi scale-out: tối ưu một tiến trình có bằng chứng
+## 4. Before Scaling Out: Optimize a Single Process with Evidence
 
-### 4.1. Đặt oracle và hợp đồng dữ liệu
+### 4.1. Establish an Oracle and Data Contract
 
-Một baseline tuần tự nên xác định:
+A sequential baseline should specify:
 
-- **Grain:** một bản ghi là một sự kiện, một payment hay một revision?
-- **Bộ lọc:** CAPTURED/FAILED, currency, quality policy, row errors.
-- **Khóa tổng hợp:** `(tenantId, accountId, minuteStartUtc)` hay `accountId`; khóa quyết định **kết quả nghiệp vụ**, không chỉ việc chia worker.
-- **Số học:** VND nguyên và `Math.addExact`; nhiều currency phải tách theo currency hoặc chuẩn hóa có rate/version.
-- **Dedup:** `eventId` hoặc `paymentId+revision`, phạm vi uniqueness/horizon.
-- **Thời gian:** event time/UTC, processing time, window/late policy.
-- **Output:** delta, upsert total hay snapshot replacement; version/cut rõ ràng.
-- **Kiểm chứng:** count/sum theo từng khóa và toàn bộ, input/output checksums khi phù hợp.
+- **Grain:** is one record an event, a payment, or a revision?
+- **Filters:** CAPTURED/FAILED, currency, quality policy, row errors.
+- **Aggregation key:** `(tenantId, accountId, minuteStartUtc)` or `accountId`; the key determines **business results**, not just worker assignment.
+- **Arithmetic:** integer VND and `Math.addExact`; multiple currencies must be separated by currency or normalized with a rate/version.
+- **Dedup:** `eventId` or `paymentId+revision`, uniqueness scope/horizon.
+- **Time:** event time/UTC, processing time, window/late policy.
+- **Output:** delta, total upsert, or snapshot replacement; explicit version/cut.
+- **Verification:** count/sum per key and overall, input/output checksums where appropriate.
 
-Nếu baseline còn sai, tăng worker làm lỗi khó tái hiện hơn và có thể nhân tác động sai.
+If the baseline is wrong, adding workers makes bugs harder to reproduce and can multiply the impact of errors.
 
-### 4.2. Tìm bottleneck thực trước
+### 4.2. Find the Real Bottleneck First
 
-| Tín hiệu | Điều cần kiểm tra trước khi scale-out |
+| Signal | What to Check Before Scaling Out |
 | --- | --- |
-| Heap OOM khi đọc file | Có gọi `Files.readAllLines`, `toList` hoặc `groupingBy` giữ toàn record không? |
-| Heap tăng theo thời gian | Số khóa, ID dedup, session state, queue và cache có TTL/spill không? |
-| CPU một core 100% | Có thể pipeline task/parallelize tính toán thuần trong cùng JVM không? |
-| Disk đọc chậm | Throughput vật lý, nén, small-file overhead, pattern đọc, external sort |
-| DB/API chậm | Throttle, batch I/O, connection pool, cache, số lookup và sink SLA |
-| GC pause lớn | Object churn, chunk size, queue, string parsing, heap sizing |
-| Một key quá nóng | Cardinality/skew; chia worker có giúp không hay chỉ dời bottleneck? |
-| Chạy lỗi khi retry | Input snapshot/offset, checkpoint, output staging/idempotency |
-| Muốn chịu lỗi máy | Một node không thể tự sống sót khi host mất; xem HA/multi-node |
-| Độ trễ đỉnh vượt SLA | Queueing, event rate burst, p95/p99 sink/network, backpressure |
+| Heap OOM when reading files | Are you calling `Files.readAllLines`, `toList`, or `groupingBy` retaining all records? |
+| Heap growing over time | Do keys, dedup IDs, session state, queues, and caches have TTL or spill? |
+| One CPU core at 100% | Can pure computation be pipelined or parallelized within the same JVM? |
+| Slow disk reads | Physical throughput, compression, small-file overhead, read pattern, external sort |
+| Slow DB/API | Throttling, batch I/O, connection pool, caching, lookup count, and sink SLA |
+| Large GC pauses | Object churn, chunk size, queues, string parsing, heap sizing |
+| One very hot key | Cardinality/skew; will adding workers help or just move the bottleneck? |
+| Failures on retry | Input snapshot/offset, checkpoints, output staging/idempotency |
+| Need machine fault tolerance | One node cannot survive host loss alone; consider HA/multi-node |
+| Peak latency exceeds SLA | Queueing, event rate bursts, p95/p99 sink/network latency, backpressure |
 
-Thay một `List` toàn tập bằng **đọc tăng dần** hoặc đổi `groupingBy(key)` giữ `List<Event>` thành `groupingBy(key, counting())` có thể giảm nhiều RAM mà chưa cần thêm máy. Nhưng nếu cardinality `K` vẫn lớn hơn khả năng bộ nhớ, cần **external sort, hash partition/spill hoặc state store**.
+Replacing a full-dataset `List` with **incremental reading**, or changing `groupingBy(key)` keeping `List<Event>` to `groupingBy(key, counting())`, can drastically cut RAM without adding machines. However, if cardinality `K` still exceeds memory capacity, you need **external sort, hash partitioning/spill, or a state store**.
 
-### 4.3. Scale-up khác scale-out
+### 4.3. Scale-Up vs. Scale-Out
 
-- **Scale-up:** thêm RAM/CPU/SSD hoặc nâng cấp cấu hình một node. Đơn giản hơn nếu workload phù hợp, nhưng có giới hạn phần cứng và vẫn là một miền lỗi.
-- **Scale-out:** thêm node/worker để phân phối input, state và compute. Có thể mở rộng năng lực tổng, nhưng tạo thêm network shuffle, coordination và failure modes.
+- **Scale-up:** add RAM/CPU/SSD or upgrade a single node's hardware. Simpler if the workload fits, though constrained by hardware limits and still a single fault domain.
+- **Scale-out:** add nodes/workers to distribute input, state, and compute. Can scale total capacity, but introduces network shuffle, coordination, and new failure modes.
 
-Cần so **giá/hiệu năng/sự phức tạp**, không suy scale-out luôn tiết kiệm hơn. Có workload được xử lý nhanh hơn trên một máy có NVMe và đủ RAM so với một cluster phải liên tục truyền dữ liệu qua mạng.
+Compare **price/performance/complexity**, rather than assuming scale-out is always cheaper. Some workloads finish faster on a single machine with NVMe and sufficient RAM than on a cluster constantly shipping data over the network.
 
-### 4.4. Khi nào nhiều thread là đủ?
+### 4.4. When Are Multiple Threads Enough?
 
-Một JVM có thể xử lý nhiều file chunks hoặc partition độc lập bằng `ExecutorService`, `ForkJoinPool` hoặc pipeline có bounded queues. Khi dùng nhiều thread:
+One JVM can process multiple independent file chunks or partitions using `ExecutorService`, `ForkJoinPool`, or pipelines with bounded queues. When using multiple threads:
 
-- Không cho các worker cùng sửa `HashMap` mutable thiếu đồng bộ.
-- Ưu tiên **local accumulator rồi merge** khi phép toán kết hợp được.
-- Nếu shared state cần atomic per-key, dùng `ConcurrentHashMap.merge/compute` hoặc keyed owner.
-- Giới hạn số task, chunk và queue in-flight.
-- Benchmark **heap/RSS/GC/lock contention** khi tăng parallelism.
+- Do not allow workers to concurrently mutate an unsynchronized mutable `HashMap`.
+- Prefer **local accumulators followed by merge** when operations are associative.
+- If shared state requires per-key atomicity, use `ConcurrentHashMap.merge/compute` or keyed ownership.
+- Bound the number of in-flight tasks, chunks, and queues.
+- Benchmark **heap/RSS/GC/lock contention** as parallelism increases.
 
-Nhiều thread vẫn **chia chung heap và CPU/RAM/disk của một node**; nó không tạo HA khi host chết.
+Multiple threads still **share the heap and CPU/RAM/disk of a single node**; they do not provide HA when a host dies.
 
-## 5. Những tín hiệu thật sự thúc đẩy việc vượt phạm vi một tiến trình
+## 5. Real Signals That Justify Going Beyond a Single Process
 
-### 5.1. Năng lực xử lý không đạt thời hạn
+### 5.1. Throughput Cannot Meet the Deadline
 
-Với batch hữu hạn, định lượng:
+For a bounded batch job, quantify:
 
 \[
 R_\text{required}=
 \frac{D_\text{input}}{T_\text{budget}},
 \]
 
-trong đó \(D_\text{input}\) là lượng dữ liệu cần quét/xử lý và \(T_\text{budget}\) là **thời hạn tối đa**.
+where \(D_\text{input}\) is the volume of data to scan/process and \(T_\text{budget}\) is the **maximum time budget**.
 
-Nếu một máy đã tối ưu, khi chạy đủ tải chỉ đạt \(R_\text{single}\), và:
+If an optimized single machine under full load sustains only \(R_\text{single}\), and:
 
 \[
 R_\text{single}<R_\text{required},
 \]
 
-thì cần xem tăng tài nguyên, đổi thuật toán hoặc phân tán. Nhưng trước khi tăng worker phải xác định **bottleneck nào có thể song song hóa**: CPU parse, I/O nguồn, shuffle, state backend hay sink.
+then you must consider adding resources, changing algorithms, or distributing. Before adding workers, however, identify **which bottleneck is actually parallelizable**: CPU parsing, source I/O, shuffle, state backend, or sink.
 
-### 5.2. Dữ liệu và state vượt tài nguyên khả dụng
+### 5.2. Data and State Exceed Available Resources
 
-Có ít nhất ba kiểu áp lực:
+There are at least three types of pressure:
 
-1. **Dataset lớn** nhưng xử lý tuyến tính theo từng record: thường có thể streaming I/O.
-2. **State lớn** như exact distinct, map theo hàng chục triệu khóa, window/join/dedup horizon: cần spill/state store hoặc nhiều node.
-3. **In-flight quá lớn** vì queue, fan-out, nhiều tasks/partitions: cần backpressure, giới hạn concurrency và tối ưu memory, không mặc định cần thêm node.
+1. **Large dataset** processed linearly record-by-record: often handled with streaming I/O.
+2. **Large state** such as exact distinct, maps across tens of millions of keys, window/join/dedup horizons: requires spill/state stores or multiple nodes.
+3. **Excessive in-flight volume** from queues, fan-out, or too many tasks/partitions: requires backpressure, concurrency limits, and memory optimization, not more nodes by default.
 
-Một dataset **2 TiB** có thể chạy batch trên một máy nếu thời hạn rộng, I/O cho phép và thuật toán/đĩa đủ. Ngược lại một state có **hàng chục GiB cập nhật ngẫu nhiên với SLA rất thấp** có thể buộc phân phối state dù dữ liệu nguồn của một giờ không lớn.
+A **2 TiB** dataset can run as a batch job on one machine if the deadline is generous, I/O permits, and the algorithm/disk suffice. Conversely, state with **tens of GiB of random updates under a very strict SLA** may force state distribution even if a single hour's raw input is small.
 
-### 5.3. Cần chịu lỗi máy, không chỉ lỗi task
+### 5.3. Need Host Fault Tolerance, Not Just Task Retry
 
-Một process có thể restart khi lỗi, đọc lại immutable source và ghi output version mới. Nhưng nếu chỉ có **một máy**, lỗi host, disk hoặc mạng có thể làm dịch vụ ngừng tới khi máy được phục hồi.
+A process can restart on failure, re-read an immutable source, and write a new output version. But with only **one machine**, a host, disk, or network failure halts the service until the machine recovers.
 
-Cụm nhiều máy có thể hỗ trợ HA/failover, song **không tự đồng nghĩa không mất dữ liệu**. Cần replicated source/log, checkpoint durable bên ngoài node, coordinator/leader election, ownership fencing và khả năng khôi phục worker.
+A multi-node cluster can support HA/failover, yet **does not automatically mean zero data loss**. It requires a replicated source/log, durable checkpoints outside the node, coordinator/leader election, ownership fencing, and worker recovery.
 
-Tách nhiều JVM trên **cùng máy** giúp cô lập crash process nhưng không bảo vệ khi máy vật lý không còn hoạt động.
+Running multiple JVMs on the **same machine** isolates process crashes but does not protect against the physical machine going down.
 
-### 5.4. Nguồn hoặc nơi dùng kết quả đã phân tán
+### 5.4. Sources or Consumers Are Already Distributed
 
-Khi dữ liệu ở nhiều partitions/brokers/địa điểm, tính toán gần nơi dữ liệu nằm có thể giảm việc tập trung toàn bộ bytes về một máy. Nhưng phân tán theo địa lý cũng làm tăng **network latency/cost**, đòi hỏi chính sách quyền truy cập, vùng dữ liệu và đồng nhất version.
+When data resides across multiple partitions/brokers/locations, computing near where the data lives can avoid pulling all bytes onto one machine. However, geographic distribution also increases **network latency/cost** and requires access-control policies, data-residency compliance, and version alignment.
 
-Một hệ thống có **source partitioned** không bắt buộc phải có một worker cho mỗi partition; workers có thể xử lý nhiều partition. Quy hoạch theo **throughput, state, skew và failure domain**, không theo số partition đơn thuần.
+A system with a **partitioned source** does not have to run one worker per partition; workers can handle multiple partitions. Plan around **throughput, state, skew, and failure domains**, not partition count alone.
 
-### 5.5. Nguồn streaming cần đáp ứng đỉnh và phục hồi backlog
+### 5.5. Streaming Sources Must Handle Peaks and Backlog Recovery
 
-Nếu event stream đến **liên tục** và SLA yêu cầu độ trễ p99 thấp, một worker duy nhất phải đồng thời:
+If an event stream arrives **continuously** and the SLA demands low p99 latency, a single worker must simultaneously:
 
-- Theo kịp lưu lượng trung bình và **peak burst**.
-- Duy trì keyed/window state.
-- Commit nguồn và sink.
-- Phục hồi backlog sau một sự cố mà không trễ vô hạn.
+- Keep up with average traffic and **peak bursts**.
+- Maintain keyed/window state.
+- Commit source and sink progress.
+- Catch up on backlog after an outage without unbounded lag.
 
-Khi tốc độ đến bền vững cao hơn tốc độ phục vụ, hàng đợi tăng theo thời gian; nếu state/compute có thể chia theo khóa và sink chịu được tải, nhiều worker có thể cải thiện năng lực.
+When the sustained arrival rate exceeds the service rate, queues grow over time; if state/compute can be partitioned by key and the sink handles the load, multiple workers can increase capacity.
 
-Nếu bottleneck là một **hot key**, một DB row bị lock hoặc endpoint có QPS cố định, thêm node có thể không giúp.
+If the bottleneck is a **hot key**, a locked DB row, or a fixed-QPS endpoint, adding nodes may not help.
 
-### 5.6. Cần cô lập tài nguyên và tổ chức vận hành
+### 5.6. Resource Isolation and Operational Organization
 
-Một tiến trình chạy nhiều pipeline có thể có **GC pause**, crash hoặc memory leak làm ảnh hưởng tất cả. Tách thành nhiều process hoặc dịch vụ giúp cô lập một phần, dù chưa cần cluster. Mở rộng thành nhiều node có thể cần khi tải và failure isolation yêu cầu, với đổi lại là vận hành, quan sát và giao thức phối hợp phức tạp.
+A single process running many pipelines can suffer a **GC pause**, crash, or memory leak that affects everything. Splitting into multiple processes or services provides partial isolation even before needing a cluster. Scaling out to multiple nodes may be warranted when load and failure isolation demand it, at the cost of operations, observability, and coordination protocols.
 
-## 6. Định lượng sơ bộ: bao nhiêu máy mới đủ?
+## 6. Rough Sizing: How Many Machines Are Enough?
 
-### 6.1. Ví dụ giả định về throughput
+### 6.1. Illustrative Throughput Example
 
-Một batch **600 GiB** phải hoàn tất trong **30 phút**, chỉ xét lưu lượng đọc/quét nguồn để thấy giới hạn dưới.
+A **600 GiB** batch must complete within **30 minutes**, looking solely at source read/scan throughput to find a lower bound.
 
 \[
 R_\text{required}
@@ -210,132 +210,132 @@ R_\text{required}
 \approx341.3\ \mathrm{MiB/s}.
 \]
 
-Giả sử benchmark cho thấy **một worker** xử lý bền vững ở **80 MiB/s** sau khi bao gồm parse/filter/aggregate nhưng chưa cộng phần chi phí shuffle phát sinh khi phân tán. Nếu chạy một worker:
+Suppose benchmarking shows **one worker** sustains **80 MiB/s** including parsing/filtering/aggregation, before adding shuffle overhead introduced by distribution. Running one worker takes:
 
 \[
 T_\text{single}
 =\frac{600\times1024}{80}
-=7680\ \mathrm{s}=128\ \mathrm{phút}.
+=7680\ \mathrm{s}=128\ \mathrm{minutes}.
 \]
 
-Về **năng lực thô**, số worker tối thiểu ước tính:
+In **raw capacity**, the estimated minimum number of workers is:
 
 \[
 P_\text{ideal}=
 \left\lceil\frac{341.3}{80}\right\rceil=5.
 \]
 
-Nhưng lấy đúng **5 worker** là con số ở điều kiện lý tưởng, **không phải dự báo đảm bảo 30 phút**. Năm worker có tổng năng lực lý thuyết 400 MiB/s, phần dư cho coordination, skew, shuffle và sink có thể không đủ.
+However, picking exactly **5 workers** is an ideal-condition number, **not a guarantee of finishing in 30 minutes**. Five workers have a theoretical aggregate capacity of 400 MiB/s, leaving too little margin for coordination, skew, shuffle, and sink overhead.
 
-Sáu worker đạt lý thuyết \(6\times80=480\) MiB/s, thời gian đọc/compute lý tưởng:
+Six workers yield a theoretical \(6\times80=480\) MiB/s, with an ideal read/compute time of:
 
 \[
 T_\text{ideal,6}
 =\frac{600\times1024}{480}
-=1280\ \mathrm{s}\approx21.3\ \mathrm{phút}.
+=1280\ \mathrm{s}\approx21.3\ \mathrm{minutes}.
 \]
 
-Thực tế vẫn có thể vượt **30 phút** nếu mạng, shuffle, nguồn, sink hoặc stragglers chậm. Các số này đều là **giả định minh họa**, không phải benchmark của hạ tầng cụ thể.
+In practice, it can still exceed **30 minutes** if the network, shuffle, source, sink, or stragglers are slow. These numbers are **illustrative assumptions**, not benchmarks of any specific infrastructure.
 
-### 6.2. Amdahl và phần việc tuần tự
+### 6.2. Amdahl's Law and Sequential Fractions
 
-Nếu tỷ lệ công việc có thể song song là \(p\), giới hạn tăng tốc lý tưởng theo luật Amdahl:
+If the parallelizable fraction of work is \(p\), the ideal speedup limit by Amdahl's law is:
 
 \[
 S(P)=\frac{1}{(1-p)+p/P}.
 \]
 
-Với \(p=0.9\) và \(P=8\), mức tăng tốc lý tưởng chỉ:
+With \(p=0.9\) and \(P=8\), the ideal speedup is only:
 
 \[
 S(8)=\frac{1}{0.1+0.9/8}\approx4.71,
 \]
 
-trước khi tính thêm network/shuffle và scheduling. Công thức này là **mô hình** để nhắc rằng nhiều node không làm công việc tuần tự, sink đơn lẻ hoặc transaction commit chạy nhanh vô hạn.
+before accounting for network/shuffle and scheduling overhead. This formula is a **model** reminding us that adding nodes does not make sequential work, a single sink, or transaction commits run arbitrarily fast.
 
-Một nghẽn **giữ trên coordinator** hoặc một hot key bắt buộc xử lý tuần tự có thể khiến throughput thực tăng ít hơn nhiều.
+A bottleneck **held on the coordinator** or a hot key forced into sequential processing can cause actual throughput to scale far less.
 
-### 6.3. Khi nguồn và sink có giới hạn chung
+### 6.3. When Source and Sink Share a Fixed Limit
 
-Nếu object storage, DB hoặc endpoint chỉ cấp tổng băng thông nhất định, thêm 20 worker không tự vượt giới hạn **tài nguyên chung** đó. Thậm chí tăng worker có thể:
+If object storage, a DB, or an endpoint grants only a fixed total bandwidth, adding 20 workers will not bypass that **shared resource limit**. In fact, adding workers can:
 
-- Tạo thêm request/throttle/429/timeout.
-- Tăng disk seek và random I/O.
-- Gây lock contention trên hàng kết quả.
-- Đẩy dữ liệu qua network shuffle nhiều lần.
-- Tăng retry và áp lực checkpoint.
+- Generate more requests/throttling/429s/timeouts.
+- Increase disk seeks and random I/O.
+- Cause lock contention on result rows.
+- Push data across network shuffle multiple times.
+- Increase retries and checkpoint pressure.
 
-Cần lập **bottleneck budget** cho cả nguồn, compute, mạng, state backend và sink. Throughput toàn pipeline bị giới hạn bởi **nút thắt chậm nhất** trong điều kiện có queue/backpressure ổn định.
+Build a **bottleneck budget** covering source, compute, network, state backend, and sink. Overall pipeline throughput is bounded by the **slowest bottleneck** under stable queueing/backpressure.
 
-### 6.4. Không dùng duy nhất tốc độ trung bình
+### 6.4. Never Rely Solely on Average Rate
 
-Với streaming, ngoài `records/s` trung bình còn cần:
+For streaming, beyond average `records/s`, you also need:
 
-- Peak/burst, backlog catch-up time.
+- Peak/burst rates and backlog catch-up time.
 - p95/p99 **event-to-output latency**.
-- Queue depth và số request in-flight.
-- Watermark lag, late events và state retention.
-- Recovery time khi mất node và khả năng vẫn đáp ứng SLA.
-- Hot-key rate, partition skew và tốc độ sink.
+- Queue depth and in-flight request count.
+- Watermark lag, late events, and state retention.
+- Recovery time on node loss and whether SLAs still hold.
+- Hot-key rate, partition skew, and sink speed.
 
-Một hệ đạt throughput trung bình nhưng p99 latency cao hoặc mất kết quả khi restart **chưa đạt** hợp đồng xử lý dữ liệu.
+A system that meets average throughput but suffers high p99 latency or loses results on restart **has not met** its data processing contract.
 
-## 7. Chi phí mới khi phân tán: không còn bộ nhớ chung
+## 7. New Costs When Distributing: No More Shared Memory
 
-### 7.1. Từ vòng lặp trong JVM thành đường dữ liệu liên node
+### 7.1. From an In-JVM Loop to an Inter-Node Data Path
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn có snapshot/offset"] --> R["Đọc và chuẩn hóa"]
+    S["Source with snapshot/offset"] --> R["Read and normalize"]
     R --> P["Partition + local combine"]
-    P --> X["Shuffle / exchange qua mạng"]
+    P --> X["Network shuffle / exchange"]
     X --> K["Keyed reduce / join / windows"]
-    K --> V["Đối soát theo key và source cut"]
-    V --> O["Sink versioned / commit"]
+    K --> V["Reconcile by key and source cut"]
+    V --> O["Versioned sink / commit"]
     K -. "Checkpoint state" .-> C["Durable state store"]
 ~~~
 
-Nếu tính tổng theo account trên một JVM, cập nhật `Map` thường chỉ thao tác trong heap. Khi dữ liệu nằm ở các worker khác nhau, các đóng góp cùng key phải:
+When summing by account in a single JVM, updating a `Map` is usually an in-heap operation. When data lives across different workers, contributions for the same key must either:
 
-1. Được **định tuyến** về cùng nơi để tổng hợp; hoặc
-2. Được tính **partial summaries** rồi truyền qua mạng tới bước merge cuối.
+1. Be **routed** to the same place to be aggregated; or
+2. Be computed into **partial summaries** and sent over the network to a final merge step.
 
-Đây là **data exchange/shuffle**. Nó có chi phí encode/serialize, truyền mạng, ghi/đọc spill, sắp xếp, quản lý buffer, retry và checkpoint.
+This is **data exchange/shuffle**. It incurs encoding/serialization, network transfer, spill writes/reads, sorting, buffer management, retries, and checkpoints.
 
-### 7.2. Partitioning theo khóa
+### 7.2. Key Partitioning
 
-Một quy tắc đơn giản về mặt khái niệm:
+A simple conceptual rule:
 
 \[
 partition(key)=\operatorname{floorMod}(hash(key),P).
 \]
 
-Ưu điểm của **hash partition**: các event cùng key thường đến cùng partition, thuận lợi cho keyed state. Nhưng:
+The benefit of **hash partitioning** is that events with the same key land in the same partition, facilitating keyed state. However:
 
-- Phải dùng **hash/serialization/partitioner version nhất quán**, không tạo kết quả khác nhau ở các worker.
-- Thay \(P\) có thể đổi partition owner của nhiều key; cần cơ chế **state rescaling**.
-- Hash partition không bảo đảm **số event đồng đều**, nhất là khi một key rất nóng.
-- Với join, hai phía phải có **khóa join tương thích**, hoặc cần shuffle/broadcast/lookup theo kế hoạch.
+- You must use a **consistent hash/serialization/partitioner version**, so workers do not compute different destinations.
+- Changing \(P\) can change the partition owner of many keys; a **state rescaling** mechanism is needed.
+- Hash partitioning does not guarantee **uniform event counts**, especially when one key is very hot.
+- For joins, both sides must share **compatible join keys**, or require planned shuffle/broadcast/lookup.
 
-Nếu key là `(tenantId,accountId,minuteStartUtc)`, thì partitioner theo **accountId đơn lẻ** vẫn có thể giữ mọi phút của một account cùng nơi, nhưng làm tăng hot-key risk. Ngược lại partition theo **window** mà quên tenant có thể gây sai ngữ nghĩa khi join/state.
+If the key is `(tenantId,accountId,minuteStartUtc)`, partitioning by **`accountId` alone** still keeps all minutes of an account together, though it increases hot-key risk. Conversely, partitioning by **window** while omitting tenant can break semantics during joins or stateful processing.
 
-### 7.3. Key skew và hot key
+### 7.3. Key Skew and Hot Keys
 
-Ví dụ có 100 workers nhưng 80% event thuộc tài khoản A. Nếu tất cả event A phải đến **một owner duy nhất**, tối đa một worker chịu phần lớn công việc, 99 worker còn lại có thể nhàn.
+Suppose there are 100 workers, yet 80% of events belong to account A. If all of A's events must go to **a single owner**, at most one worker bears most of the work while the other 99 may sit idle.
 
-Khắc phục có điều kiện:
+Conditional mitigations:
 
-- **Local combine** các `count/sum` trước khi shuffle, giảm số message A.
-- **Two-stage aggregation:** tạm chia A thành subkeys/shards rồi merge cuối.
-- **Batch I/O** khi sink là bottleneck.
-- Đo `recordsPerPartition`, max/median load, latency và kích thước state.
-- Với join/dedup/UPDATE, kiểm tra tính đúng khi chia một khóa thành nhiều nhánh.
+- **Local combine** for `count/sum` before shuffle, reducing the number of messages for A.
+- **Two-stage aggregation:** temporarily split A into subkeys/shards, then perform a final merge.
+- **Batch I/O** when the sink is the bottleneck.
+- Measure `recordsPerPartition`, max/median load, latency, and state size.
+- For joins/dedup/UPDATEs, verify correctness when splitting a key across branches.
 
-Cần tránh “salting” tùy ý nếu nó khiến eventId xuất hiện ở hai nhánh và bị cộng đôi hoặc khiến business revision mất thứ tự.
+Avoid arbitrary "salting" if it causes an `eventId` to appear in two branches and get double-counted, or causes business revisions to lose ordering.
 
-### 7.4. Local combine không phải final output
+### 7.4. Local Combine Is Not Final Output
 
-Giả sử ba source partitions có:
+Suppose three source partitions contain:
 
 ~~~text
 Partition 0: A (count=2, sum=140000)
@@ -343,93 +343,93 @@ Partition 1: A (count=1, sum=50000)
 Partition 2: B (count=3, sum=100000)
 ~~~
 
-Nếu A là cùng một account, output cuối phải **gộp A=(3,190000)**. Không được phát hai partial A như hai dòng “tổng tài khoản” rồi để consumer cộng cả hai cùng một bản tổng thay thế.
+If A is the same account, the final output must **merge A=(3,190000)**. You must not emit the two partial A entries as two separate "account total" rows and let a consumer add both under a replacement total.
 
-Tổng bộ phận là **partial state**; nó chỉ thành **kết quả cuối** sau merge theo khóa và đối soát nguồn, phù hợp output mode.
+A partial summary is **partial state**; it only becomes a **final result** after merging by key and reconciling against the source, matching the output mode.
 
-### 7.5. Mạng không miễn phí; data locality quan trọng
+### 7.5. The Network Is Not Free; Data Locality Matters
 
-Các câu hỏi cần định lượng:
+Questions to quantify:
 
-- Mỗi event phải truyền bao nhiêu byte qua mạng, sau nén/serialization?
-- Có thể **filter, project, pre-aggregate** ngay tại source partition trước khi shuffle?
-- Có phải broadcast dimension lớn tới mọi worker không?
-- Join hai dataset lớn có thể co-partition theo cùng key không?
-- Có phải shuffle lại sau từng phép join/sort/group-by không?
-- Disk spill và network bandwidth giới hạn ra sao?
+- How many bytes must each event transfer over the network after compression/serialization?
+- Can you **filter, project, and pre-aggregate** at the source partition before shuffling?
+- Do you have to broadcast a large dimension to every worker?
+- Can joining two large datasets be co-partitioned on the same key?
+- Must you re-shuffle after every join/sort/group-by?
+- What are the disk spill and network bandwidth limits?
 
-Đôi khi đặt **compute gần data** và dùng local combine mang lại lợi ích lớn hơn tăng CPU cores. Một join sai thiết kế có thể biến job phân tán thành bài toán truyền hàng trăm GiB qua mạng không cần thiết.
+Placing **compute near data** and using local combine often yields greater gains than adding CPU cores. A poorly designed join can turn a distributed job into an unnecessary transfer of hundreds of GiB across the network.
 
-## 8. Phép toán nào dễ hay khó phân tán?
+## 8. Which Operations Are Easy or Hard to Distribute?
 
-| Công đoạn | Có thể tách độc lập? | Điều kiện/đánh đổi |
+| Stage | Independently Splittable? | Conditions / Trade-offs |
 | --- | --- | --- |
-| Parse, validate, normalize | Thường có | Schema/rule version nhất quán ở mọi worker |
-| Filter/map/projection | Thường có | Chú ý side effect, clock/timezone, error policy |
-| Sum/count toàn tập | Có | Local combine rồi merge với phép toán phù hợp |
-| Sum/count theo key | Có | Shuffle/co-partition, xử lý hot key |
-| Average | Có | Merge **(sum,count)**; không trung bình các average |
-| Min/max append-only | Có | Combine min/max, xử lý tie policy nếu có metadata |
-| Exact distinct | Có thể | Partition/sort theo ID hoặc state bền vững; cross-partition duplicate |
-| Sort toàn cục | Không chỉ sort từng worker | Range partition, external sort, k-way merge và global order |
-| Top-K | Có thể local shortlist | Cần global merge, tie-boundary có thể vượt K |
-| Join fact lớn/dimension nhỏ | Có | Broadcast dimension nếu vừa bộ nhớ và version thống nhất |
-| Join hai dataset lớn | Có thể | Shuffle/sort-merge/hash join, skew, key cardinality |
-| Stream–stream join | Stateful | Giữ state hai phía, event time/window/TTL, checkpoint |
-| Session window | Stateful | Phiên có thể merge do late event, output retract/upsert |
-| UPDATE/DELETE aggregate | Stateful | Before/after, retract, chuyển khóa, revision ordering |
-| Dedup chính xác | Stateful | ID uniqueness, retention và source replay horizon |
-| File ghi kết quả | Có thể xuất nhiều parts | Manifest/publish atomically theo run, không công bố part dở |
+| Parse, validate, normalize | Usually yes | Consistent schema/rule version across all workers |
+| Filter/map/projection | Usually yes | Watch side effects, clock/timezone, error policy |
+| Global sum/count | Yes | Local combine then merge with an appropriate operator |
+| Keyed sum/count | Yes | Shuffle/co-partition, handle hot keys |
+| Average | Yes | Merge **(sum,count)**; never average the averages |
+| Append-only min/max | Yes | Combine min/max; define tie policy if metadata exists |
+| Exact distinct | Possible | Partition/sort by ID or durable state; cross-partition duplicates |
+| Global sort | Not just per-worker sort | Range partition, external sort, k-way merge, and global order |
+| Top-K | Local shortlist possible | Needs global merge; tie boundaries may exceed K |
+| Large fact / small dimension join | Yes | Broadcast dimension if it fits memory and versions align |
+| Two large datasets join | Possible | Shuffle/sort-merge/hash join, skew, key cardinality |
+| Stream–stream join | Stateful | Retain state on both sides, event time/window/TTL, checkpoint |
+| Session window | Stateful | Sessions may merge due to late events; retract/upsert output |
+| UPDATE/DELETE aggregate | Stateful | Before/after images, retractions, key moves, revision ordering |
+| Exact dedup | Stateful | ID uniqueness, retention, and source replay horizon |
+| Result file writing | Can output multiple parts | Atomic manifest/publish per run; never expose partial parts |
 
-**Khả năng phân tán phụ thuộc vào đại số của phép tính và trạng thái cần giữ**, không chỉ việc pipeline có nhiều `map` hay một `Stream`.
+**Distributability depends on the algebra of the computation and the state required**, not merely on whether a pipeline has many `map` steps or uses a `Stream`.
 
-### 8.1. Associative combiner và phép bình quân
+### 8.1. Associative Combiners and Averages
 
-Với `Summary(count,sum)`:
+For `Summary(count,sum)`:
 
 \[
 (c_1,s_1)\oplus(c_2,s_2)=(c_1+c_2,s_1+s_2).
 \]
 
-Đây là phép merge phù hợp cho các partition có đóng góp **không trùng**, cùng tiền tệ/rule version và không overflow.
+This is a valid merge for partitions with **disjoint** contributions, identical currency/rule versions, and no overflow.
 
-Với average, ví dụ:
+For average, for example:
 
 ~~~text
 Worker 1: (sum=300, count=2) -> avg=150
 Worker 2: (sum=100, count=1) -> avg=100
 
-Sai: (150+100)/2=125
-Đúng: (300+100)/(2+1)=133.333...
+Wrong: (150+100)/2=125
+Right: (300+100)/(2+1)=133.333...
 ~~~
 
-Phải merge `(sum,count)` trước rồi mới chia. Với phép số thực, thứ tự merge có thể thay đổi sai số; nếu yêu cầu kết quả tái lập **bit-for-bit**, cần hợp đồng số học và thứ tự/giao thức gộp phù hợp.
+You must merge `(sum,count)` first and divide afterward. With floating-point numbers, merge order can change rounding error; if **bit-for-bit** reproducibility is required, use an appropriate arithmetic contract and merge ordering/protocol.
 
-### 8.2. Global sort khác local sort
+### 8.2. Global Sort Differs from Local Sort
 
-Nếu một worker sort các số `[9,1]` thành `[1,9]` và worker khác sort `[8,2]` thành `[2,8]`, nối hai output thành `[1,9,2,8]` **không được sắp tăng toàn cục**. Cần k-way merge sau khi local sorting, hoặc range partitioning bảo đảm các partition có thứ tự không chồng nhau rồi ghép theo range.
+If one worker sorts `[9,1]` into `[1,9]` and another sorts `[8,2]` into `[2,8]`, concatenating the two outputs into `[1,9,2,8]` **is not globally sorted**. You need a k-way merge after local sorting, or range partitioning ensuring non-overlapping ordered partitions concatenated by range.
 
-Nếu output phân trang cần thứ tự ổn định, comparator phải có **tie-breaker xác định**; nếu không, cùng một bản ghi có thể đổi vị trí khi worker/retry thay đổi.
+If paginated output requires stable ordering, the comparator must have a **deterministic tie-breaker**; otherwise, the same record can shift positions when workers or retries change.
 
-## 9. Java 17: oracle tuần tự và mô phỏng phân hoạch–gộp
+## 9. Java 17: Sequential Oracle and Partition–Merge Simulation
 
-### 9.1. Phạm vi chương trình
+### 9.1. Program Scope
 
-Đây là ví dụ **Java 17 chạy trong một JVM** để dạy phép phân rã kết quả:
+This is a **Java 17 example running in a single JVM** to teach result decomposition:
 
 1. Validate input.
-2. Bỏ sự kiện `FAILED`.
-3. Dedup CAPTURED theo `eventId` **duy nhất toàn nguồn**.
-4. Tính `count/sum` tuần tự làm oracle.
-5. Chia các CAPTURED canonical thành **ba source partitions** theo vị trí mô phỏng; tính local summaries, merge về kết quả cuối.
-6. Chia theo **owner của `accountId`** bằng phép hash ổn định trong cùng chương trình; mỗi owner giữ summary riêng.
-7. So mọi kết quả với oracle và bảng kỳ vọng.
+2. Drop `FAILED` events.
+3. Deduplicate CAPTURED events by **globally unique `eventId`**.
+4. Compute `count/sum` sequentially as an oracle.
+5. Split canonical CAPTURED events into **three simulated source partitions** by position; compute local summaries and merge into the final result.
+6. Partition by **`accountId` owner** using a stable hash within the same program; each owner keeps its own summary.
+7. Compare all results against the oracle and expected table.
 
-**Đây không phải framework phân tán:** không có network, host khác, broker offsets, checkpoint hay fault tolerance. Danh sách hữu hạn và dedup in-memory chỉ phục vụ demo; production phải xử lý source snapshot, dedup state, partition ownership và output commit bằng hạ tầng phù hợp.
+**This is not a distributed framework:** there is no network, no remote hosts, no broker offsets, no checkpoints, and no fault tolerance. Finite lists and in-memory dedup are for demonstration only; production must handle source snapshots, dedup state, partition ownership, and output commits using appropriate infrastructure.
 
-### 9.2. Input và kết quả dự kiến
+### 9.2. Input and Expected Output
 
-Tập gồm 11 deliveries:
+A set of 11 deliveries:
 
 ~~~text
 E01 A CAPTURED 100000
@@ -441,22 +441,22 @@ E06 C CAPTURED  20000
 E07 A CAPTURED  50000
 E08 B CAPTURED  10000
 E09 C CAPTURED  10000
-E03 A CAPTURED  40000  <- delivery lặp
-E10 A FAILED    20000  <- không tính KPI
+E03 A CAPTURED  40000  <- duplicate delivery
+E10 A FAILED    20000  <- excluded from KPI
 ~~~
 
-Tổng hợp đúng:
+Correct aggregation:
 
 | Account | count | totalVnd |
 | --- | ---: | ---: |
 | A | 3 | 190000 |
 | B | 3 | 100000 |
 | C | 3 | 120000 |
-| **Tổng** | **9** | **410000** |
+| **Total** | **9** | **410000** |
 
-Với `11` deliveries, có `1` FAILED, `1` duplicate và `9` CAPTURED phân biệt. Nếu cùng eventId nhưng payload khác, ví dụ **fail** thay vì tự xem đó là UPDATE hợp lệ.
+Out of `11` deliveries, there is `1` FAILED, `1` duplicate, and `9` distinct CAPTURED events. If the same `eventId` arrives with a different payload, the example **fails** rather than automatically treating it as a valid UPDATE.
 
-### 9.3. Chương trình Java 17 hoàn chỉnh
+### 9.3. Complete Java 17 Program
 
 ~~~java
 import java.time.Instant;
@@ -504,7 +504,7 @@ public class DistributedDecisionExample {
     static List<Event> canonicalCaptured(
         List<Event> deliveries
     ) {
-        // Oracle hữu hạn: state toàn bộ ID nằm trong một JVM.
+        // Finite oracle: all ID state resides in one JVM.
         Map<String, Event> unique = new LinkedHashMap<>();
 
         for (Event event : deliveries) {
@@ -539,8 +539,8 @@ public class DistributedDecisionExample {
         return Map.copyOf(result);
     }
 
-    // Source partitions: mỗi worker có map cục bộ.
-    // Cùng account có thể thuộc NHIỀU partition.
+    // Source partitions: each worker has a local map.
+    // The same account can appear in MULTIPLE partitions.
     static Map<String, Summary> localCombineThenMerge(
         List<Event> canonical, int partitionCount
     ) {
@@ -560,7 +560,7 @@ public class DistributedDecisionExample {
         for (int i = 0; i < canonical.size(); i++) {
             Event event = canonical.get(i);
 
-            // Minh họa source partition theo vị trí.
+            // Illustrates source partitioning by position.
             int sourcePartition = i % partitionCount;
             localMaps.get(sourcePartition).merge(
                 event.accountId(),
@@ -569,7 +569,7 @@ public class DistributedDecisionExample {
             );
         }
 
-        // Trong cluster thật, bước này cần shuffle/exchange.
+        // In a real cluster, this step requires shuffle/exchange.
         Map<String, Summary> finalTotals = new HashMap<>();
         for (Map<String, Summary> local : localMaps) {
             for (var entry : local.entrySet()) {
@@ -583,8 +583,8 @@ public class DistributedDecisionExample {
         return Map.copyOf(finalTotals);
     }
 
-    // Mô phỏng keyed owners: mọi event của cùng account
-    // vào cùng owner (nhưng tất cả vẫn ở một JVM demo).
+    // Simulates keyed owners: all events for the same account
+    // go to the same owner (still within a single demo JVM).
     static Map<String, Summary> keyedOwners(
         List<Event> canonical, int ownerCount
     ) {
@@ -614,7 +614,7 @@ public class DistributedDecisionExample {
         Map<String, Summary> result = new HashMap<>();
         for (Map<String, Summary> oneOwner : owners) {
             for (var entry : oneOwner.entrySet()) {
-                // Các owner không trùng logical account.
+                // Owners do not overlap on logical accounts.
                 if (result.putIfAbsent(
                         entry.getKey(), entry.getValue()
                     ) != null) {
@@ -647,7 +647,7 @@ public class DistributedDecisionExample {
                 Instant.parse("2026-11-29T10:03:05Z"), 10_000),
             new Event("E09", "C", Kind.CAPTURED,
                 Instant.parse("2026-11-29T10:03:10Z"), 10_000),
-            // Bản giao lặp: cùng eventId và payload.
+            // Duplicate delivery: same eventId and payload.
             new Event("E03", "A", Kind.CAPTURED,
                 Instant.parse("2026-11-29T10:01:00Z"), 40_000),
             new Event("E10", "A", Kind.FAILED,
@@ -719,14 +719,14 @@ public class DistributedDecisionExample {
 }
 ~~~
 
-Chạy sau khi lưu thành `DistributedDecisionExample.java`:
+Run after saving as `DistributedDecisionExample.java`:
 
 ~~~text
 javac DistributedDecisionExample.java
 java DistributedDecisionExample
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
 ~~~text
 deliveries=11 filtered=1 duplicate=1 accepted=9
@@ -737,65 +737,65 @@ count=9 totalVnd=410000
 ORACLE=PASS PARTIAL_MERGE=PASS KEY_OWNER=PASS
 ~~~
 
-### 9.4. Ba phép tính đang chứng minh điều gì?
+### 9.4. What Do the Three Computations Prove?
 
-- `sequential`: oracle với `Map` trên một JVM, tính theo cùng canonical events.
-- `localCombineThenMerge`: nguồn chia vào ba vùng xử lý giả lập; vì cùng account có thể ở **nhiều vùng**, phải merge partial summaries theo key. Trong cluster thật đây là **shuffle/network exchange**.
-- `keyedOwners`: chuyển mỗi event sang đúng một owner của account; owner cập nhật state của key đó. Trong cluster thật cần định tuyến, checkpoint, rescaling, fencing và xử lý lỗi.
-- `Summary.merge`: count/sum cộng chính xác trên những đóng góp **không trùng** và **cùng contract**.
-- Ba phương án cùng ra A/B/C và grand total vì dữ liệu đã được chuẩn hóa/dedup **trước khi mô phỏng phân phối**.
+- `sequential`: oracle using a `Map` in a single JVM, computed over the same canonical events.
+- `localCombineThenMerge`: source split into three simulated processing regions; because the same account can appear in **multiple regions**, partial summaries must be merged by key. In a real cluster this is **shuffle/network exchange**.
+- `keyedOwners`: routes every event to exactly one owner for that account; the owner updates state for that key. In a real cluster this requires routing, checkpoints, rescaling, fencing, and failure handling.
+- `Summary.merge`: count/sum add accurately over **non-duplicate** contributions under the **same contract**.
+- All three approaches produce A/B/C and the grand total because the data was normalized and deduplicated **before simulating distribution**.
 
-`List<Event>` và `LinkedHashMap` chứa toàn bộ input ở ví dụ vì đây là **tập nhỏ để học**. Không được kéo chúng vào một consumer vô hạn rồi gọi đó là giải pháp memory-bounded/distributed.
+`List<Event>` and `LinkedHashMap` hold the entire input in the example because it is a **small learning dataset**. Do not pull them into an unbounded consumer and call it a memory-bounded or distributed solution.
 
-### 9.5. Mô phỏng không chứng minh tốc độ hoặc chịu lỗi
+### 9.5. Simulation Does Not Prove Speed or Fault Tolerance
 
-Ví dụ không thực sự chạy song song, không tạo máy phụ, không truyền bytes qua mạng, không khôi phục khi process crash. Vì vậy nó chỉ chứng minh **phép phân rã/hợp nhất về mặt logic**. Muốn đánh giá một hệ phân tán thật phải đo nguồn/sink/network, state size, failure recovery, partition skew và thông lượng khi thay đổi số worker.
+The example does not actually run in parallel, does not create additional machines, does not transfer bytes over a network, and does not recover from process crashes. Thus it proves only **logical decomposition and merging**. Evaluating a real distributed system requires measuring source/sink/network, state size, failure recovery, partition skew, and throughput as worker count changes.
 
-Đặc biệt, dedup toàn cục bằng `LinkedHashMap<eventId,Event>` trong ví dụ **không có cận bộ nhớ** khi số ID tăng không giới hạn. Production có thể dedup tại nguồn/state store hoặc phân vùng theo định danh phù hợp, đồng thời xử lý business revision và replay horizon.
+In particular, global dedup via `LinkedHashMap<eventId,Event>` in the example is **unbounded in memory** as the number of IDs grows indefinitely. Production systems can deduplicate at the source/state store or partition by an appropriate identifier while also handling business revisions and the replay horizon.
 
 
-## 10. Từ mô phỏng tới một hệ phân tán có khả năng vận hành
+## 10. From Simulation to an Operable Distributed System
 
-### 10.1. Những thành phần vượt khỏi Java Collections
+### 10.1. Components Beyond Java Collections
 
 ~~~mermaid
 flowchart LR
-    I["Nguồn / broker / snapshot"] --> D["Source partitions"]
+    I["Source / broker / snapshot"] --> D["Source partitions"]
     D --> M["Workers: parse/filter/map + local combine"]
     M --> S["Shuffle / keyed ownership"]
     S --> A["Workers: aggregate/join/window"]
-    A --> V["Đối soát + versioned sink"]
+    A --> V["Reconciliation + versioned sink"]
     A -. "Checkpoint" .-> C["Durable state store"]
     D -. "Source progress" .-> C
 ~~~
 
-Một hệ xử lý phân tán thường cần các thành phần:
+A distributed processing system typically requires:
 
-- **Source snapshot/offset:** định danh chính xác tập dữ liệu và tiến trình đọc.
-- **Partition plan:** quy tắc chia theo offset/file hoặc key, phiên bản hash và chính sách skew.
-- **Scheduler/coordinator:** giao task, theo dõi worker, retry và chọn attempt được commit.
-- **Compute workers:** chạy parse/filter/map/aggregation trên các vùng dữ liệu.
-- **Exchange/shuffle:** đưa partial data cùng khóa về nơi hợp nhất, có network buffer và spill.
-- **Durable state/checkpoint:** cần cho dedup/window/join, event time và rescaling.
-- **Sink protocol:** chỉ publish output đã hoàn tất hoặc upsert/retract đúng version.
-- **Monitoring:** đo tốc độ, tài nguyên, lag, lỗi và đối soát.
+- **Source snapshot/offset:** exact identification of the dataset and read progress.
+- **Partition plan:** splitting rules by offset/file or key, hash version, and skew policy.
+- **Scheduler/coordinator:** assigns tasks, monitors workers, retries, and selects committed attempts.
+- **Compute workers:** execute parse/filter/map/aggregation over data partitions.
+- **Exchange/shuffle:** routes partial data for the same key to the merge point, with network buffers and spill.
+- **Durable state/checkpoint:** needed for dedup/windows/joins, event time, and rescaling.
+- **Sink protocol:** publishes only completed output or upserts/retracts at the right version.
+- **Monitoring:** measures throughput, resources, lag, errors, and reconciliation.
 
-Không phải mọi job đều cần đủ mọi thành phần. Một batch stateless map-only có thể dùng các task độc lập ghi file partition và một manifest cuối. Stateful streaming join/window đòi hỏi keyed state, timer và checkpoint nhiều hơn.
+Not every job needs every component. A stateless map-only batch job can use independent tasks writing partition files and a final manifest. Stateful streaming joins/windows require keyed state, timers, and checkpoints far more heavily.
 
-### 10.2. Shared-nothing không có nghĩa không cần nhất quán
+### 10.2. Shared-Nothing Does Not Mean No Consistency Needed
 
-Workers có heap riêng nhưng phải thống nhất:
+Workers have separate heaps, yet must agree on:
 
-1. Cùng **source cut** và xác nhận đầy đủ source partitions.
-2. Cùng schema, normalize/filter policy, currency, event-time và rule version.
-3. Cùng dedup/business revision semantics.
-4. Chỉ merge các partial summaries **không chứa đóng góp trùng** và thuộc cùng hợp đồng.
-5. Một source partition có retry chỉ được chấp nhận **một committed attempt**.
-6. Output có version/manifest rõ ràng để consumer không đọc lẫn dữ liệu chưa commit.
+1. The same **source cut** and verified full coverage of source partitions.
+2. The same schema, normalization/filter policy, currency, event-time, and rule version.
+3. The same dedup/business revision semantics.
+4. Merging only partial summaries that **contain no duplicate contributions** and belong to the same contract.
+5. Accepting **only one committed attempt** for a retried source partition.
+6. Explicit output version/manifest so consumers do not read partially committed data.
 
-Không nên chuyển một `HashMap` dùng chung thành một hàng database dùng chung được mọi worker cộng tiền không transaction; đó chỉ dời race condition từ JVM sang DB.
+Do not turn a shared `HashMap` into a shared database row incremented by every worker without transactions; that merely moves the race condition from the JVM to the DB.
 
-### 10.3. Batch map-only và commit marker
+### 10.3. Map-Only Batch and Commit Markers
 
 ~~~text
 snapshot S100:
@@ -809,192 +809,192 @@ Coordinator:
   publish manifest R42 referencing all 3 parts
 ~~~
 
-Nếu worker B fail sau khi ghi tệp nhưng trước khi nhận ACK, retry không được khiến manifest tham chiếu **cả output cũ và mới** của cùng source partition. Cần attempt/epoch key, kiểm tra content và điều kiện publish.
+If worker B fails after writing its file but before receiving the ACK, a retry must not cause the manifest to reference **both the old and new outputs** for the same source partition. An attempt/epoch key, content checks, and conditional publishing are needed.
 
-Rename nguyên tử **một file** không tự bảo đảm transaction của ba files hoặc giữa file và database. Manifest/commit marker là cơ chế phổ biến để consumer chỉ thấy **một tập file hoàn chỉnh**; chi tiết phụ thuộc hệ thống lưu trữ.
+Atomically renaming **a single file** does not make three files—or a file and a database—transactional together. A manifest/commit marker is a common pattern so consumers see only **one complete set of files**; specifics depend on the storage system.
 
-### 10.4. Với reduce, partial state không phải output cuối
+### 10.4. With Reduce, Partial State Is Not Final Output
 
 ~~~text
 Worker 0: A=(count=2, sum=140000), C=(1,90000)
 Worker 1: A=(1,50000), B=(1,60000)
 Worker 2: B=(2,40000), C=(2,30000)
 
-Merge theo account:
+Merge by account:
   A=(3,190000)
   B=(3,100000)
   C=(3,120000)
 ~~~
 
-Mỗi partial result cần gắn đúng source partition, attempt, snapshot/rule version. Nếu một worker gửi lại partial của cùng nguồn, merge cả hai sẽ **nhân bản tiền**. Giai đoạn reduce phải biết cái nào là partial và cái nào là final.
+Each partial result must be tagged with its source partition, attempt, and snapshot/rule version. If a worker resends a partial from the same source, merging both will **double the money**. The reduce stage must know which records are partial and which are final.
 
-### 10.5. Giao thức đầu ra ảnh hưởng tính đúng
+### 10.5. Output Protocol Affects Correctness
 
-| Kiểu output | Ý nghĩa | Bảo vệ cần thiết |
+| Output Type | Meaning | Protections Needed |
 | --- | --- | --- |
-| Partition files | Tệp kết quả bất biến | Manifest đủ part, checksum, attempt |
-| Snapshot replacement | Toàn bộ báo cáo phiên bản mới | Chỉ hiện một phiên bản hoàn chỉnh |
-| Keyed upsert | `key → (count,sum,revision)` | Không ghi đè bằng stale revision |
-| Delta/changelog | `changeId → +amount` | Không áp dụng cùng delta lần hai |
-| DB transaction | Nhiều ghi cùng commit | Isolation/atomicity đúng phạm vi |
-| HTTP/API sink | Side effect ngoài hệ thống | Idempotency key và timeout policy |
+| Partition files | Immutable result files | Manifest with all parts, checksums, attempts |
+| Snapshot replacement | Entire report at a new version | Expose only one complete version at a time |
+| Keyed upsert | `key → (count,sum,revision)` | Never overwrite with a stale revision |
+| Delta/changelog | `changeId → +amount` | Never apply the same delta twice |
+| DB transaction | Multiple writes committed together | Isolation/atomicity at the right scope |
+| HTTP/API sink | External side effect | Idempotency key and timeout policy |
 
-Với report tiền thu, consumer **không được cộng hai lần tổng thay thế** như thể đó là hai khoản thu. Nếu dùng delta, phải có ID bền vững cho mỗi thay đổi.
+For revenue reports, consumers **must not add two replacement totals together** as though they were two separate revenues. When using deltas, every change needs a durable ID.
 
-## 11. Phép xử lý nào thực sự dễ chia trên nhiều máy?
+## 11. Which Operations Are Truly Easy to Split Across Machines?
 
-### 11.1. Stateless map/filter: thường dễ phân hoạch
+### 11.1. Stateless Map/Filter: Usually Easy to Partition
 
-Parse, validate, normalize, filter và projection từng bản ghi có thể xử lý ở các source partitions độc lập. Dù vậy cần:
+Per-record parsing, validation, normalization, filtering, and projection can run across independent source partitions. Even so, you must:
 
-- Pin cùng **schema/rule/timezone**.
-- Không dựa vào `System.currentTimeMillis()` thay cho event time khi tính KPI lịch sử.
-- Giới hạn record size, số record sai và quarantine policy.
-- Tránh side effect không có idempotency ở API/sink.
-- Nếu tra reference dữ liệu, pin snapshot version hoặc dùng temporal/as-of join.
+- Pin the same **schema/rule/timezone**.
+- Never rely on `System.currentTimeMillis()` instead of event time when computing historical KPIs.
+- Bound record size, invalid record counts, and quarantine policies.
+- Avoid non-idempotent side effects at APIs/sinks.
+- When looking up reference data, pin a snapshot version or use temporal/as-of joins.
 
-Một hàm Java tên `map` vẫn có thể **stateful** nếu nó cập nhật cache dùng chung hoặc gọi lookup latest luôn thay đổi.
+A Java function named `map` can still be **stateful** if it mutates a shared cache or calls a constantly changing latest lookup.
 
-### 11.2. Group-by: có thể phân hoạch, nhưng state phụ thuộc cardinality
+### 11.2. Group-By: Partitionable, but State Depends on Cardinality
 
-Nếu cần tính `(count,sum)` cho mỗi `GroupKey`:
+To compute `(count,sum)` per `GroupKey`:
 
-- **Local combine** các dòng cùng khóa trước khi shuffle.
-- **Keyed owner** nhận mọi đóng góp có key đó để gộp.
-- Với dataset lớn, bộ nhớ một worker phụ thuộc số khóa/window còn mở của worker, không chỉ số input rows.
-- Nếu một khóa chiếm 80% records, hash partition chưa chắc cân bằng tải.
-- Với nguồn đã sort theo khóa, quét một lượt và flush có thể dùng ít state hơn hash map; quá trình sort có thể cần external memory.
+- **Local combine** rows with the same key before shuffling.
+- A **keyed owner** receives all contributions for that key to merge them.
+- For large datasets, a worker's memory depends on the number of open keys/windows on that worker, not just input row count.
+- If one key accounts for 80% of records, hash partitioning alone will not balance load.
+- If the source is already sorted by key, a single-pass scan and flush can use far less state than a hash map; sorting itself may require external memory.
 
-Hệ phân tán có thể chia state giữa nhiều nodes, nhưng tổng metadata, replication, checkpoint và network exchange lại lớn hơn một JVM tối ưu.
+A distributed system can split state across nodes, yet total metadata, replication, checkpoints, and network exchange can exceed those of an optimized single JVM.
 
-### 11.3. Join lớn: broadcast hay shuffle?
+### 11.3. Large Joins: Broadcast or Shuffle?
 
-Với **fact lớn, dimension nhỏ**, có thể broadcast dimension đã pin version tới các workers rồi stream fact. Nhưng broadcast có chi phí bộ nhớ xấp xỉ `P × size(dimension)` trên P workers.
+For **large fact, small dimension**, you can broadcast the version-pinned dimension to all workers and stream the fact table. However, broadcasting carries a memory cost of roughly `P × size(dimension)` across P workers.
 
-Với **hai dataset lớn**, cân nhắc hash-partition theo join key hoặc sort-merge join. Điều kiện:
+For **two large datasets**, consider hash partitioning by join key or sort-merge join. Conditions:
 
-1. Các bên dùng cùng canonical key và normalization.
-2. Không nhân bản fact do dimension có nhiều hàng matching ngoài hợp đồng.
-3. Với temporal join, dùng `effectiveFrom/effectiveTo` hoặc as-of version đúng event time.
-4. Mọi partition giữ đủ dữ liệu chờ trong join window/TTL nếu xử lý streaming.
-5. Có chính sách unmatched/late events và độ trễ phát kết quả.
+1. Both sides use the same canonical key and normalization.
+2. Do not multiply fact rows due to unexpected multiple matching dimension rows.
+3. For temporal joins, use `effectiveFrom/effectiveTo` or the as-of version at event time.
+4. Every partition retains sufficient waiting data within the join window/TTL when streaming.
+5. Define policies for unmatched/late events and result emission latency.
 
-Một join hoàn toàn thread-safe vẫn có thể **nhân đôi tổng tiền** nếu dimension không bảo đảm quan hệ 1:1 tại thời điểm cần tra.
+A completely thread-safe join can still **double total revenue** if the dimension does not guarantee a 1:1 relationship at the lookup time.
 
-### 11.4. Exact distinct không thể cộng số distinct cục bộ
+### 11.4. Exact Distinct Cannot Sum Local Distinct Counts
 
 ~~~text
 Partition 0 IDs: {E1,E2} -> countDistinct=2
 Partition 1 IDs: {E2,E3} -> countDistinct=2
 
-Sai: 2+2=4
-Đúng: distinct global {E1,E2,E3}=3
+Wrong: 2+2=4
+Right: global distinct {E1,E2,E3}=3
 ~~~
 
-Cần dedup/global aggregation theo eventId, external sort, partition theo ID hoặc state store bền vững. Approximate distinct như HyperLogLog chỉ phù hợp khi nghiệp vụ **chấp nhận sai số**. Bloom filter có false positive và không thể tùy tiện dùng để loại khoản thu hợp lệ đòi chính xác tuyệt đối.
+This requires global dedup/aggregation by `eventId`, external sort, partitioning by ID, or a durable state store. Approximate distinct algorithms like HyperLogLog are suitable only when the business **accepts error bounds**. Bloom filters have false positives and must never be used to drop valid revenue items requiring exactness.
 
-Nếu eventId lặp với payload khác, có thể đó là conflict hoặc revision. Không được xem mọi ID lặp là bản duplicate giống hệt.
+If an `eventId` repeats with a different payload, it may be a conflict or revision. Do not treat every repeated ID as an identical duplicate.
 
-### 11.5. Sort và Top-K phải có bước toàn cục
+### 11.5. Sort and Top-K Require a Global Step
 
-Nếu worker 1 sort `[9,1]` thành `[1,9]` và worker 2 sort `[8,2]` thành `[2,8]`, chỉ nối hai list cho `[1,9,2,8]` — **chưa phải sorted toàn cục**. Cần k-way merge hoặc range partition đủ điều kiện.
+If worker 1 sorts `[9,1]` to `[1,9]` and worker 2 sorts `[8,2]` to `[2,8]`, simply concatenating the two lists gives `[1,9,2,8]`—**not globally sorted**. A k-way merge or properly ordered range partitioning is required.
 
-Với Top-K đúng K hàng và comparator toàn phần, local Top-K rồi global merge có thể đúng cho bài toán append-only. Nhưng nếu cần **mọi hàng đồng điểm tại ngưỡng K**, số output có thể lớn hơn K; nếu có UPDATE/DELETE, chỉ giữ heap K có thể không đủ tìm ứng viên thay thế.
+For exact Top-K with a total comparator, local Top-K followed by a global merge can be correct for append-only inputs. However, if **all tied rows at the Kth threshold** are required, output count may exceed K; if UPDATE/DELETE occurs, keeping only a heap of size K may fail to recover replacement candidates.
 
-Phép merge cũng phải giữ đúng tie-breaker, source revision và phạm vi ranking. Không suy một local sort/Top-K là final nếu chưa hợp nhất toàn nguồn.
+Merging must also preserve tie-breakers, source revisions, and ranking scope. Never treat a local sort/Top-K as final without merging across the entire source.
 
-## 12. Streaming phân tán: event time và keyed state
+## 12. Distributed Streaming: Event Time and Keyed State
 
-### 12.1. Batch hữu hạn khác stream chưa có điểm kết thúc
+### 12.1. Bounded Batch Differs from Unbounded Streams
 
-Batch snapshot có danh tính nguồn và mốc hết rõ ràng. Stream event liên tục cần:
+A batch snapshot has a well-defined source identity and end boundary. Continuous event streams require:
 
-- Offset của từng source partition.
-- Dedup IDs và event/business revisions.
+- Offsets per source partition.
+- Dedup IDs and event/business revisions.
 - Keyed aggregate/join/window state.
-- Watermark, timer và late-event policy.
-- Checkpoint state cùng source progress.
-- Sink có idempotent output/transaction phù hợp.
-- Rebalance khi workers/nodes thay đổi.
+- Watermarks, timers, and late-event policies.
+- Checkpointing state together with source progress.
+- Sinks with appropriate idempotent output or transactions.
+- Rebalancing when workers/nodes change.
 
-`parallelStream` không cung cấp những thứ đó, dù có thể xử lý một nguồn trong cùng JVM bằng nhiều core.
+`parallelStream` provides none of these, even though it can process a source inside one JVM using multiple cores.
 
-### 12.2. Event time không phải giờ task chạy
+### 12.2. Event Time Is Not Task Execution Time
 
-Payment xảy ra `10:00:55Z` nhưng nhận ở worker lúc 10:03 vẫn thuộc phút **10:00 UTC** nếu KPI tính theo thời điểm nghiệp vụ. Rebalance, retry hoặc network lag **không được** chuyển nó sang phút 10:03.
+A payment occurring at `10:00:55Z` but arriving at a worker at 10:03 still belongs to minute **10:00 UTC** if KPIs are measured by business occurrence time. Rebalancing, retries, or network lag **must not** move it to minute 10:03.
 
-Nếu KPI cần đo “consumer xử lý bao nhiêu record trong phút này”, processing time có thể phù hợp. Mỗi hợp đồng phải nói rõ clock được dùng, không chuyển đổi ngầm.
+If a KPI measures "how many records the consumer processed in this minute," processing time may be appropriate. Every contract must explicitly state which clock is used and never switch silently.
 
-### 12.3. Watermark và state retention
+### 12.3. Watermarks and State Retention
 
-Watermark biểu thị tiến triển event time theo chính sách của engine; nó giúp kích hoạt timer/window và dọn state. Nhưng watermark **không chứng minh tuyệt đối** không còn event cũ đến.
+A watermark represents event-time progress according to engine policy; it triggers timers/windows and cleans up state. Yet a watermark **does not strictly prove** no older events can arrive.
 
-Cần làm rõ:
+Specify clearly:
 
-- Lateness horizon và retention của keyed/window state.
-- Dedup retention so với replay horizon.
-- Window output là **early**, **on-time**, **late correction** hay final-only.
-- Khi state đã evict, event đến sau được correction/backfill/quarantine hay từ chối theo hợp đồng.
-- Idle source partitions có ảnh hưởng watermark toàn hệ không.
-- Timers và state được restore như thế nào sau worker crash.
+- Lateness horizon and keyed/window state retention.
+- Dedup retention relative to replay horizon.
+- Whether window output is **early**, **on-time**, **late correction**, or final-only.
+- When state is already evicted, whether later events trigger correction/backfill/quarantine or are rejected by contract.
+- Whether idle source partitions hold back the global watermark.
+- How timers and state are restored after a worker crash.
 
-Kết thúc một **micro-batch** không có nghĩa cửa sổ event-time đã đóng. Một micro-batch có thể chứa events thuộc nhiều phút; một window có thể nhận dữ liệu từ nhiều micro-batches.
+Ending a **micro-batch** does not mean an event-time window has closed. One micro-batch can contain events from many minutes; one window can receive data across many micro-batches.
 
-### 12.4. Session window có thể gộp hai phiên cũ
+### 12.4. Session Windows Can Merge Two Old Sessions
 
-Với session inactivity gap 5 phút và quy tắc bài toán tách phiên khi khoảng cách **bằng hoặc lớn hơn** 5 phút:
+With a 5-minute session inactivity gap and a rule splitting sessions when the gap is **greater than or equal to** 5 minutes:
 
 ~~~text
-A: 10:00 -> 10:03       (phiên A1)
-A: 10:08 -> 10:11       (phiên A2)
+A: 10:00 -> 10:03       (session A1)
+A: 10:08 -> 10:11       (session A2)
 ~~~
 
-Nếu event muộn A/10:06 tới sau:
+If a late event `A/10:06` arrives later:
 
 ~~~text
 A: 10:00 -> 10:03 -> 10:06 -> 10:08 -> 10:11
-                => một phiên hợp nhất
+                => one merged session
 ~~~
 
-Streaming engine cần mergeable session state. Nếu A1/A2 đã được xuất bản tạm, phải **retract/supersede** hai phiên cũ và upsert phiên mới. Một local `SUM` độc lập mỗi worker không tự xử lý session IDs, timer và output revision.
+A streaming engine needs mergeable session state. If A1/A2 were already provisionally published, the two old sessions must be **retracted/superseded** and the new session upserted. An independent local `SUM` on each worker cannot manage session IDs, timers, and output revisions by itself.
 
-Quy tắc **đúng bằng gap** có thể khác giữa các hệ thống; phải chốt bằng contract và test của engine đang sử dụng.
+Exact-boundary gap rules (**strictly greater** vs. **greater than or equal**) can vary across systems; lock this down with contracts and tests for the engine in use.
 
-### 12.5. Rescaling phải chuyển state cùng ownership
+### 12.5. Rescaling Must Migrate State Along with Ownership
 
-Khi tăng từ 4 lên 12 workers, hash owner có thể thay đổi. Cần:
+When scaling from 4 to 12 workers, hash ownership can change. You must:
 
-1. Chốt source/state tại một checkpoint/epoch hợp lệ.
-2. Chuyển/khôi phục keyed state, timers và dedup metadata.
-3. Gắn ownership epoch/fencing token để writer cũ không tiếp tục publish.
-4. Tiếp tục từ source progress tương thích state.
-5. Đối soát output theo key và revision sau rebalance.
+1. Align source/state at a valid checkpoint/epoch.
+2. Transfer/restore keyed state, timers, and dedup metadata.
+3. Attach an ownership epoch/fencing token so old writers can no longer publish.
+4. Resume from source progress consistent with the state.
+5. Reconcile outputs by key and revision after rebalancing.
 
-Nếu router chỉ gửi event mới tới worker mới với state rỗng, một key có thể **bị tách thành hai accumulator**, gây thiếu/nhân kết quả.
+If a router simply sends new events to a new worker starting with empty state, a key can **split into two accumulators**, causing missing or multiplied results.
 
-## 13. Chịu lỗi: thêm node chưa tự bảo đảm HA
+## 13. Fault Tolerance: Adding Nodes Does Not Guarantee HA
 
-### 13.1. Failure modes
+### 13.1. Failure Modes
 
-| Sự cố | Tình huống | Nguy cơ |
+| Incident | Scenario | Risk |
 | --- | --- | --- |
-| Worker crash | Chết giữa chunk | Mất partial hoặc retry trùng |
-| Host failure | Cả node/disk biến mất | Local state không còn |
-| Network partition | Mất liên lạc coordinator | Split-brain, hai owners cùng ghi |
-| Straggler | Một partition chậm bất thường | Cả run bị kéo dài |
-| Duplicate attempt | Retry cũ và mới đều ghi output | Double-count |
-| State/offset mismatch | State cũ, offset mới | Mất sự kiện |
-| Sink timeout sau commit | Client tưởng thất bại | Replay tạo double effect |
-| Reference drift | Workers dùng dimension versions khác | Báo cáo không tái lập |
-| Partial publish | Chỉ 9/10 partitions hoàn tất | Consumer thấy snapshot thiếu |
+| Worker crash | Dies mid-chunk | Lost partial or duplicate retry |
+| Host failure | Entire node/disk disappears | Local state is gone |
+| Network partition | Loses contact with coordinator | Split-brain, two owners writing |
+| Straggler | One partition is unusually slow | Entire run is delayed |
+| Duplicate attempt | Both old and new retries write output | Double-count |
+| State/offset mismatch | Old state, new offset | Lost events |
+| Sink timeout after commit | Client assumes failure | Replay creates double effect |
+| Reference drift | Workers use different dimension versions | Non-reproducible reports |
+| Partial publish | Only 9/10 partitions finish | Consumers see an incomplete snapshot |
 
-Một cụm có nhiều worker không tự bảo vệ dữ liệu. Cần replicated source/log, checkpoint nằm ở durable storage ngoài node, coordinator/ownership recovery và sink có commit protocol.
+A multi-worker cluster does not automatically protect data. You need a replicated source/log, checkpoints on durable off-node storage, coordinator/ownership recovery, and a sink with a commit protocol.
 
-### 13.2. Ba phạm vi cần khôi phục nhất quán
+### 13.2. Three Scopes Requiring Consistent Recovery
 
 ~~~text
 SOURCE:
-  topic/partition/offset hoặc snapshot/position
+  topic/partition/offset or snapshot/position
 
 PROCESSING STATE:
   dedup marker, payment revision, keyed count/sum,
@@ -1004,45 +1004,45 @@ SINK:
   outputKey, revision/epoch, transaction/manifest
 ~~~
 
-Nếu sau khi cộng E01 và ghi output mà worker crash trước khi commit offset, broker có thể giao lại E01. Nếu sink chỉ nhận lệnh “cộng thêm” mà không có idempotency, sẽ cộng hai lần.
+If a worker adds E01 and writes output, then crashes before committing the offset, the broker may redeliver E01. If the sink only accepts an "add more" command without idempotency, it will add twice.
 
-Ngược lại, nếu ghi marker đã thấy E01 trước khi cộng, crash rồi replay có thể bỏ E01 và **mất đóng góp**. Chỉ checkpoint một biến tổng trong heap không đủ giải quyết hai hướng lỗi này.
+Conversely, if the "seen E01" marker is recorded before adding, crashing and replaying can skip E01 and **lose its contribution**. Checkpointing a total variable in the heap alone is insufficient to prevent both failure directions.
 
-### 13.3. Exactly-once phải chỉ rõ phạm vi
+### 13.3. Exactly-Once Must State Its Scope
 
-| Thuật ngữ | Ý nghĩa trong thiết kế |
+| Term | Design Meaning |
 | --- | --- |
-| At-most-once | Có thể mất event khi lỗi |
-| At-least-once | Có thể nhận/áp dụng lại event, phải dedup/idempotent |
-| Exactly-once state processing | State và source progress được khôi phục nhất quán theo cơ chế engine |
-| Exactly-once effect ở sink | Consumer chỉ thấy hiệu ứng được phép một lần theo giao thức output |
+| At-most-once | Events may be lost on failure |
+| At-least-once | Events may be redelivered/reapplied; requires dedup/idempotency |
+| Exactly-once state processing | State and source progress recover consistently per engine mechanism |
+| Exactly-once effect at sink | Consumers observe permitted effects only once per output protocol |
 
-Không được suy **exactly-once end-to-end** chỉ vì một engine có checkpoint, một database có `UPSERT` hoặc Java có `ConcurrentHashMap.merge`.
+Do not infer **end-to-end exactly-once** merely because an engine has checkpoints, a database supports `UPSERT`, or Java has `ConcurrentHashMap.merge`.
 
-### 13.4. Retry và commit winner
+### 13.4. Retries and Commit Winner
 
 ~~~text
 runId=R42, sourceSnapshot=S100, ruleVersion=v7
 
-attempt-1 của part-002:
-  ghi staging/R42/part-002-attempt1
-  mất kết nối trước commit
+attempt-1 of part-002:
+  writes staging/R42/part-002-attempt1
+  loses connection before commit
 
-attempt-2 của part-002:
-  xử lý lại cùng source partition
-  ghi staging/R42/part-002-attempt2
+attempt-2 of part-002:
+  reprocesses the same source partition
+  writes staging/R42/part-002-attempt2
 
 coordinator:
-  chỉ chấp nhận một committed attempt cho part-002
-  verify row count, digest, version
-  publish manifest R42 sau khi đủ mọi part
+  accepts only one committed attempt for part-002
+  verifies row count, digest, version
+  publishes manifest R42 once all parts are present
 ~~~
 
-Nếu attempt cũ hoàn thành muộn, cần **fencing/commit winner** để nó không thay output mới đã chốt. Log “worker xử lý xong” chưa phải bằng chứng sink đã commit bền vững.
+If an old attempt finishes late, **fencing/commit winner** selection is needed so it cannot replace a newly finalized output. A log saying "worker finished" is not proof that the sink durably committed.
 
-### 13.5. UPDATE/DELETE là bài toán nhiều state
+### 13.5. UPDATE/DELETE Is a Multi-State Problem
 
-Một payment P1 trước ở **A/10:00, 100000 VND**, sau correction chuyển sang **B/10:01, 80000 VND**:
+A payment P1 originally at **A/10:00, 100000 VND**, after correction moves to **B/10:01, 80000 VND**:
 
 ~~~text
 Retract A/10:00:
@@ -1054,33 +1054,33 @@ Apply B/10:01:
     sum   += 80000
 ~~~
 
-Nếu hai keyed owners khác nhau thực hiện hai lệnh, chúng không mặc nhiên là **một giao dịch**. Phải có before/after, revision ordering, state/changelog/transaction và output publish bảo vệ khỏi trạng thái nửa cập nhật.
+If two different keyed owners execute the two commands, they are not automatically **a single transaction**. You need before/after images, revision ordering, state/changelog/transactions, and output publishing that protects against half-updated states.
 
-Phân tán làm bài toán consistency **rõ ràng và khó hơn**; nó không tự giải quyết business correction.
+Distribution makes consistency **more explicit and harder**; it does not solve business corrections on its own.
 
-## 14. Backpressure và giới hạn tài nguyên toàn cụm
+## 14. Backpressure and Cluster-Wide Resource Limits
 
-### 14.1. Tăng worker không làm mất nghẽn sink
+### 14.1. Adding Workers Does Not Remove a Sink Bottleneck
 
-Nguồn tạo bền vững **12000 events/giây**, sink chỉ xử lý **9000 events/giây**. Backlog tăng:
+The source sustainably produces **12000 events/second**, while the sink handles only **9000 events/second**. Backlog grows at:
 
 \[
-12000-9000=3000\ \text{events/giây}.
+12000-9000=3000\ \text{events/second}.
 \]
 
-Sau một phút, backlog thêm **180000 events** nếu không điều tiết. Thêm worker chỉ giúp nếu nút thắt **có thể song song hóa**; một sink QPS giới hạn vẫn là bottleneck.
+After one minute, the backlog grows by **180000 events** without throttling. Adding workers helps only if the bottleneck **is parallelizable**; a QPS-limited sink remains the bottleneck.
 
-### 14.2. Ngân sách memory trên mỗi worker
+### 14.2. Memory Budget per Worker
 
-Một worker có thể giữ:
+A worker can hold:
 
-- Input/shuffle queues và network buffers.
-- Chunk đang parse/transform, output fan-out.
-- Local partial maps hoặc keyed/window state.
-- Dedup IDs, join buffers và timers.
-- Sink client retries, serialization và checkpoint.
+- Input/shuffle queues and network buffers.
+- Chunks being parsed/transformed and output fan-out.
+- Local partial maps or keyed/window state.
+- Dedup IDs, join buffers, and timers.
+- Sink client retries, serialization, and checkpoints.
 
-Mô hình:
+Model:
 
 \[
 M_\text{worker}\approx M_\text{runtime}
@@ -1088,155 +1088,155 @@ M_\text{worker}\approx M_\text{runtime}
 +M_\text{network buffers}+M_\text{checkpoint}.
 \]
 
-Cần đo **heap, RSS, off-heap và disk spill** trên từng worker. Tổng state cluster có thể lớn hơn một tiến trình vì replication, metadata và nhiều output buffers.
+Measure **heap, RSS, off-heap, and disk spill** on every worker. Total cluster state can exceed that of a single process because of replication, metadata, and multiple output buffers.
 
-Queue giới hạn **số bản ghi** không giới hạn byte nếu payload không có cận kích thước. Cần thêm byte quota, per-record limit và in-flight policy.
+A queue bounded by **record count** does not bound bytes if payloads have no size limit. Add byte quotas, per-record limits, and in-flight policies.
 
-### 14.3. Kỹ thuật điều tiết
+### 14.3. Throttling Techniques
 
-- Dùng **bounded queues** và pull/pause nguồn khi downstream chậm.
-- Giới hạn **in-flight chunks/micro-batches**, network requests và DB connections.
-- Đưa backlog sang **broker/spool bền vững** khi producer không thể dừng.
-- Retry với backoff và dead-letter/quarantine theo hợp đồng, không retry vô hạn.
-- Dùng local combine để giảm shuffle khi phép tính cho phép.
-- Theo dõi input/output rate, source lag, p99, queue/state bytes, checkpoint latency và hot keys.
-- Không âm thầm bỏ event CAPTURED hợp lệ để giữ RAM dưới ngưỡng.
+- Use **bounded queues** and pull/pause the source when downstream slows down.
+- Bound **in-flight chunks/micro-batches**, network requests, and DB connections.
+- Offload backlog to a **durable broker/spool** when producers cannot stop.
+- Retry with backoff and dead-letter/quarantine per contract, never indefinitely.
+- Use local combine to reduce shuffle when the computation allows.
+- Monitor input/output rates, source lag, p99, queue/state bytes, checkpoint latency, and hot keys.
+- Never silently drop valid CAPTURED events just to keep RAM under a threshold.
 
-### 14.4. Stragglers và skew
+### 14.4. Stragglers and Skew
 
-Một job có 20 partitions, 19 partitions xong sau một phút còn partition cuối mất 30 phút. Tổng job có thể bị **kẹt 30 phút**, dù nhiều worker khác nhàn.
+A job has 20 partitions; 19 finish in one minute while the last partition takes 30 minutes. The whole job can be **stuck for 30 minutes**, even while many workers sit idle.
 
-Hãy đo:
+Measure:
 
-- Rows/bytes theo partition và max/median ratio.
-- Key skew/hot-key load.
-- Stage duration, retry attempts, spill và GC.
+- Rows/bytes per partition and max/median ratio.
+- Key skew / hot-key load.
+- Stage duration, retry attempts, spill, and GC.
 - Network shuffle, disk read/write, sink throttling.
 
-Nếu partition cuối bị nghẽn bởi một key tuần tự hoặc một lookup sink chậm, chỉ thêm node compute có thể không giúp.
+If the last partition is bottlenecked by a sequential key or a slow sink lookup, merely adding compute nodes may not help.
 
 
-## 15. Chi phí và vận hành: một cụm nhanh hơn chưa chắc là lựa chọn tốt hơn
+## 15. Cost and Operations: A Faster Cluster Is Not Always Better
 
-### 15.1. Chi phí của việc vượt phạm vi một node
+### 15.1. The Cost of Going Beyond a Single Node
 
-Một cụm có thể đáp ứng SLA nhưng phát sinh thêm:
+A cluster may meet the SLA while incurring additional costs:
 
-- CPU, RAM, disk và số worker/nodes.
-- Network shuffle, cross-zone/cross-region transfer và egress.
-- Disk spill, checkpoint, replicated state và retention.
-- Scheduler/coordinator, service discovery và giám sát.
-- Retry, backfill và chạy lại khi lỗi.
-- Công sức phát triển, bảo trì, on-call, nâng version và điều tra sự cố.
+- CPU, RAM, disk, and worker/node count.
+- Network shuffle, cross-zone/cross-region transfer, and egress.
+- Disk spill, checkpoints, replicated state, and retention.
+- Scheduler/coordinator, service discovery, and monitoring.
+- Retries, backfills, and reruns on failure.
+- Engineering, maintenance, on-call, version upgrades, and incident investigation effort.
 
-Nên so **chi phí mỗi GiB hoặc triệu event xử lý đúng**, **chi phí mỗi report được đối soát** và **SLA thực sự đạt được**. Không chỉ so số node hoặc peak throughput của một stage.
+Compare **cost per GiB or million correctly processed events**, **cost per reconciled report**, and **the SLA actually achieved**. Do not compare only node counts or peak throughput of a single stage.
 
-Nếu một JVM trên một máy có NVMe và nhiều RAM xử lý batch 40 phút trong khi SLA là 3 giờ, một cluster 20 node chạy 8 phút có thể **tốn chi phí và độ phức tạp cao hơn mà không tạo giá trị cần thiết**.
+If a single JVM on a machine with NVMe and ample RAM finishes a batch job in 40 minutes while the SLA is 3 hours, a 20-node cluster finishing in 8 minutes may **cost more in money and complexity without delivering needed value**.
 
-### 15.2. Bảo mật khi dữ liệu đi qua nhiều worker
+### 15.2. Security When Data Traverses Multiple Workers
 
-DATA_PROCESSING có thể xử lý dữ liệu tài chính và định danh người dùng. Khi phân tán:
+DATA_PROCESSING may handle financial data and user identifiers. When distributed:
 
-- Mỗi worker được cấp **quyền tối thiểu** vào source/sink/state.
-- **Shuffle và spill** có thể chứa payload, before image hoặc ID; cần access control, mã hóa và retention.
-- Logs/metrics không mặc định lưu nguyên payload hoặc định danh nhạy cảm.
-- Partition key và source routing phải giữ đúng **tenant/namespace**.
-- State/checkpoint có thể chứa ID dedup và lịch sử; phải bảo vệ như dữ liệu nghiệp vụ.
-- Chuyển dữ liệu giữa vùng địa lý phải theo chính sách **data residency** và giới hạn chi phí.
-- Worker bị thu hồi quyền hoặc mất ownership không được tiếp tục công bố output cũ.
+- Grant each worker **least-privilege** access to source/sink/state.
+- **Shuffle and spill** may contain payloads, before-images, or IDs; enforce access control, encryption, and retention.
+- Logs/metrics must not by default store raw payloads or sensitive identifiers.
+- Partition keys and source routing must preserve **tenant/namespace** isolation.
+- State/checkpoints may contain dedup IDs and history; protect them like business data.
+- Cross-region data transfer must obey **data residency** policies and cost limits.
+- A worker whose permissions are revoked or that loses ownership must not continue publishing stale outputs.
 
-Khi mở rộng cluster, **bề mặt truy cập và số bản sao trung gian** thường tăng. Đưa yêu cầu bảo vệ dữ liệu vào capacity/architecture review, không đợi đến lúc triển khai.
+Scaling out a cluster typically expands the **access surface and number of intermediate copies**. Bring data-protection requirements into capacity/architecture reviews rather than waiting until deployment.
 
-### 15.3. Các metric nên có trước scale-out
+### 15.3. Metrics to Have Before Scaling Out
 
-| Nhóm | Chỉ số | Câu hỏi trả lời |
+| Category | Metrics | Question Answered |
 | --- | --- | --- |
-| Input | Snapshot/offset, bytes, records | Có xử lý đủ nguồn không? |
-| Throughput | Records/s, MiB/s từng stage | Giai đoạn nào đang nghẽn? |
-| Compute | CPU %, task duration, GC | Một node đã tận dụng đúng tài nguyên chưa? |
-| Memory | Peak heap, RSS, state bytes | Điều gì tăng theo N, K, window? |
-| Shuffle | Bytes read/write, spill, retries | Chi phí phân tán lớn không? |
-| Skew | Max/median partition load, hot keys | Tải có cân bằng không? |
-| Sink | Commit latency, QPS, throttle, errors | Sink có là bottleneck chung không? |
-| Latency | p50/p95/p99 event-to-output | Có đáp ứng SLA tail không? |
-| Stream | Watermark lag, late/too-late rate | Event-time completeness thế nào? |
-| Backpressure | Queue depth, in-flight bytes, source lag | Backlog có tăng mãi không? |
-| Recovery | Checkpoint duration/size, RTO, failed attempts | Có phục hồi khi node mất không? |
-| Correctness | Count/sum by key, dedup, mismatch | Tăng tốc có làm sai KPI không? |
-| Version | Source cut, rule/schema/ref, output revision | Có thể tái lập không? |
+| Input | Snapshot/offset, bytes, records | Was the entire source processed? |
+| Throughput | Records/s, MiB/s per stage | Which stage is bottlenecked? |
+| Compute | CPU %, task duration, GC | Has one node properly utilized its resources? |
+| Memory | Peak heap, RSS, state bytes | What grows with N, K, and window? |
+| Shuffle | Bytes read/write, spill, retries | Is distribution overhead large? |
+| Skew | Max/median partition load, hot keys | Is the load balanced? |
+| Sink | Commit latency, QPS, throttling, errors | Is the sink the shared bottleneck? |
+| Latency | p50/p95/p99 event-to-output | Is the tail SLA met? |
+| Stream | Watermark lag, late/too-late rate | How is event-time completeness? |
+| Backpressure | Queue depth, in-flight bytes, source lag | Is backlog growing indefinitely? |
+| Recovery | Checkpoint duration/size, RTO, failed attempts | Can it recover if a node is lost? |
+| Correctness | Count/sum by key, dedup, mismatches | Did speedup break KPIs? |
+| Version | Source cut, rule/schema/ref, output revision | Is it reproducible? |
 
-Nếu tăng từ 2 lên 8 workers mà `sinkThrottle` tăng, `p99Latency` xấu đi và `reconciliationMismatch` không về 0, chưa thể gọi đó là scale-out thành công.
+If scaling from 2 to 8 workers increases `sinkThrottle`, degrades `p99Latency`, and leaves `reconciliationMismatch` nonzero, it cannot be called a successful scale-out.
 
-## 16. Quyết định kiến trúc theo bằng chứng
+## 16. Evidence-Based Architectural Decisions
 
-### 16.1. Cây quyết định
+### 16.1. Decision Tree
 
 ~~~mermaid
 flowchart TB
-    A["Chốt hợp đồng + đo workload/SLA"] --> B{"Một process có đúng kết quả?"}
-    B -->|Không| C["Sửa contract/dedup/oracle"]
-    B -->|Có| D{"Đạt throughput, latency, RTO/HA?"}
-    D -->|Có| E["Giữ process đơn; monitoring + headroom"]
-    D -->|Không| F{"Cải thiện được trong một node?"}
-    F -->|Có| G["Streaming I/O, external sort, tune/scale-up"]
-    F -->|Không| H{"State/compute có thể partition đúng?"}
-    H -->|Không| I["Đổi thuật toán, sink hoặc SLA"]
-    H -->|Có| J["POC distributed + fault tests"]
+    A["Lock contract + measure workload/SLA"] --> B{"Does one process give right result?"}
+    B -->|No| C["Fix contract/dedup/oracle"]
+    B -->|Yes| D{"Meets throughput, latency, RTO/HA?"}
+    D -->|Yes| E["Keep single process; monitoring + headroom"]
+    D -->|No| F{"Can one node be improved?"}
+    F -->|Yes| G["Streaming I/O, external sort, tune/scale-up"]
+    F -->|No| H{"Can state/compute partition cleanly?"}
+    H -->|No| I["Change algorithm, sink, or SLA"]
+    H -->|Yes| J["Distributed POC + fault tests"]
     G --> D
-    J --> K{"Correctness + SLA + cost đạt?"}
-    K -->|Không| I
-    K -->|Có| L["Rollout theo giai đoạn, có đối soát"]
+    J --> K{"Correctness + SLA + cost met?"}
+    K -->|No| I
+    K -->|Yes| L["Phased rollout with reconciliation"]
 ~~~
 
-Cây này là **khung xem xét**, không thay thế việc lựa chọn nền tảng. Nếu bắt buộc có HA qua lỗi host, một process dù đủ nhanh có thể vẫn không đáp ứng RTO; cần đa miền lỗi và durable state/source thực.
+This tree is a **review framework**, not a substitute for platform selection. If HA across host failures is mandatory, even a fast single process may fail RTO; you need multiple fault domains and durable source/state.
 
-### 16.2. Ma trận lựa chọn
+### 16.2. Selection Matrix
 
-| Tình huống | Ưu tiên đánh giá | Khi nào mở rộng |
+| Scenario | Evaluate First | When to Scale Out |
 | --- | --- | --- |
-| File lớn hơn heap, transform stateless | Streaming I/O một process | CPU/I/O/SLA không đạt |
-| Count/sum ít group keys | Accumulator trên JVM | State/throughput vượt budget |
-| Sort lớn hơn RAM, batch SLA rộng | External merge sort | Disk/I/O/finish time quá mức |
-| Một core cao, các core khác nhàn | Multi-thread/local combine | Cần nhiều tài nguyên hơn một host |
-| Một service crash làm ảnh hưởng service khác | Tách process/service | Nếu lỗi host cũng phải chịu |
-| HA chống host failure bắt buộc | Nhiều nodes + replicated source/state | Cần failover và fencing tests |
-| Streaming keyed state lớn | Distributed keyed-state engine | State, source lag và latency cần chia |
-| Join hai tập dữ liệu lớn | Co-partition/sort-merge/hash join | Network shuffle/metadata phải được tính |
-| Sink QPS thấp/tuần tự | Tối ưu sink và backpressure | Thêm compute không xử lý bottleneck |
-| Một account chiếm 80% event | Local combine, hai tầng merge có điều kiện | Chỉ shard nếu giữ đúng semantics |
-| Nhiều vùng dữ liệu | Data locality + residency | Scale-out giữa vùng phải được phê duyệt |
+| File larger than heap, stateless transform | Single-process streaming I/O | CPU/I/O/SLA not met |
+| Count/sum with few group keys | In-JVM accumulator | State/throughput exceeds budget |
+| Sort larger than RAM, generous batch SLA | External merge sort | Disk/I/O/completion time excessive |
+| One core maxed, other cores idle | Multi-thread/local combine | Needs more resources than one host |
+| One service crash affects other services | Separate processes/services | Also required if host failure must be tolerated |
+| Mandatory HA against host failure | Multiple nodes + replicated source/state | Requires failover and fencing tests |
+| Large streaming keyed state | Distributed keyed-state engine | State, source lag, and latency must be split |
+| Joining two large datasets | Co-partition/sort-merge/hash join | Network shuffle/metadata must be budgeted |
+| Low/sequential sink QPS | Optimize sink and backpressure | Adding compute does not fix bottleneck |
+| One account is 80% of events | Local combine, conditional two-stage merge | Shard only if semantics remain intact |
+| Multiple data regions | Data locality + residency | Cross-region scale-out must be approved |
 
-### 16.3. Quy trình thử nghiệm theo giai đoạn
+### 16.3. Phased Experimentation Process
 
-1. **Chốt input và kết quả đúng.** Dùng source snapshot/manifest cố định, định nghĩa dedup, event time, join/reference version, output mode.
-2. **Viết oracle một process.** Đối soát `count/sum` theo từng khóa và toàn tập; kiểm tra overflow và bản dữ liệu lỗi.
-3. **Benchmark tuần tự.** Đo records/s, MiB/s, CPU, heap/RSS, GC, source/sink I/O và thời gian hoàn tất.
-4. **Tối ưu thuật toán cục bộ.** Dùng streaming I/O, giới hạn buffer, external sort, pre-aggregation, bounded queue, batch writer.
-5. **Thử nhiều thread trong một host.** Local maps/collector có combiner đúng, benchmark 1/2/4/8 threads và memory peak.
-6. **Tính capacity gap.** So năng lực thực với deadline, streaming peak, RTO, HA và headroom.
-7. **POC nhiều workers** ở stage có thể chia đúng theo input/key; đo network shuffle, spill, skew và sink throttling.
-8. **Tiêm lỗi:** crash, mất host, task duplicate, network partition, sink timeout, rebalancing và late/correction event.
-9. **So kết quả với oracle** trên cùng source cut và rule version, kiểm tra đầy đủ partitions/revisions.
-10. **Rollout có khả năng rollback**, metric cảnh báo và kế hoạch backfill/recompute.
+1. **Lock input and expected results.** Use a fixed source snapshot/manifest, define dedup, event time, join/reference versions, and output mode.
+2. **Write a single-process oracle.** Reconcile `count/sum` per key and overall; check overflow and invalid records.
+3. **Benchmark sequentially.** Measure records/s, MiB/s, CPU, heap/RSS, GC, source/sink I/O, and completion time.
+4. **Optimize local algorithms.** Use streaming I/O, bounded buffers, external sort, pre-aggregation, bounded queues, and batch writers.
+5. **Test multithreading on one host.** Local maps/collectors with valid combiners; benchmark 1/2/4/8 threads and peak memory.
+6. **Compute the capacity gap.** Compare actual capacity against deadlines, streaming peaks, RTO, HA, and headroom.
+7. **POC multiple workers** on stages cleanly splittable by input/key; measure network shuffle, spill, skew, and sink throttling.
+8. **Inject faults:** crashes, host loss, duplicate tasks, network partitions, sink timeouts, rebalancing, and late/correction events.
+9. **Compare results against the oracle** on the same source cut and rule version, verifying full partition/revision coverage.
+10. **Roll out with rollback capability**, alerting metrics, and a backfill/recompute plan.
 
-**Go/no-go không nên chỉ dựa vào thời gian chạy:** tính đúng, SLA, khả năng phục hồi và chi phí vận hành phải đồng thời thỏa thuận.
+**Go/no-go should not rely solely on runtime:** correctness, SLA, recoverability, and operational cost must all be satisfied together.
 
-## 17. Kiểm thử và đối soát
+## 17. Testing and Reconciliation
 
-### 17.1. Các bất biến quan trọng
+### 17.1. Key Invariants
 
-**Bất biến 1 — Không mất/nhân đầu vào.** Mỗi input hợp lệ sau dedup phải đóng góp đúng một lần vào tập kết quả cuối, theo event/business contract.
+**Invariant 1 — No lost or duplicated inputs.** Every valid input after dedup must contribute exactly once to the final result set, per the event/business contract.
 
-**Bất biến 2 — Count của tập mẫu.**
+**Invariant 2 — Sample dataset counts.**
 
 \[
 11\ \text{deliveries}
 =1\ \text{FAILED}
 +1\ \text{duplicate}
-+9\ \text{CAPTURED phân biệt}.
++9\ \text{distinct CAPTURED}.
 \]
 
-**Bất biến 3 — Tổng của tập mẫu.**
+**Invariant 3 — Sample dataset sum.**
 
 \[
 \sum_{\text{accepted}}amountVnd
@@ -1244,51 +1244,51 @@ Cây này là **khung xem xét**, không thay thế việc lựa chọn nền t�
 =410000.
 \]
 
-**Bất biến 4 — Đúng theo từng tài khoản.** A=(3,190000), B=(3,100000), C=(3,120000). Chỉ so tổng 410000 **không phát hiện** lỗi chuyển đóng góp giữa A và B.
+**Invariant 4 — Per-account accuracy.** A=(3,190000), B=(3,100000), C=(3,120000). Comparing only the grand total 410000 **fails to catch** misattributed contributions between A and B.
 
-**Bất biến 5 — Không phụ thuộc số workers/partitions.** Với cùng source cut và phép combine chính xác, `P=1,2,3,7` phải cho cùng logical map. Nếu một số phép xử lý phụ thuộc order thì phải có comparator/serialization/ordering contract.
+**Invariant 5 — Invariance to worker/partition count.** Given the same source cut and valid combiners, `P=1,2,3,7` must produce the same logical map. If any processing step depends on order, it must have an explicit comparator/serialization/ordering contract.
 
-**Bất biến 6 — Partial và final không trộn.** Một local sum của account không được công bố như final nếu cùng account còn ở các source partitions khác.
+**Invariant 6 — Partial and final never mixed.** A local account sum must not be published as final if the same account also appears in other source partitions.
 
-**Bất biến 7 — Chỉ một committed attempt mỗi input partition.** Retry task không làm nhân bản đóng góp ở merge.
+**Invariant 7 — Only one committed attempt per input partition.** Task retries must not duplicate contributions during merge.
 
-**Bất biến 8 — Cùng schema/rule/reference version.** Một report không trộn các normalization và reference versions khác nhau ngoài temporal policy đã chốt.
+**Invariant 8 — Consistent schema/rule/reference versions.** One report must not mix different normalization and reference versions outside an agreed temporal policy.
 
-**Bất biến 9 — Source/state/sink recovery nhất quán.** Crash rồi replay không làm mất hoặc cộng lại event.
+**Invariant 9 — Consistent source/state/sink recovery.** Crashing and replaying must not lose or double-add events.
 
-**Bất biến 10 — Đúng event time/window.** Worker nào xử lý, micro-batch nào nhận không được tự chuyển event sang window khác.
+**Invariant 10 — Correct event time/window.** Which worker processes an event or which micro-batch receives it must never shift the event into a different window.
 
-**Bất biến 11 — Một owner hợp lệ sau rebalancing.** Không có hai writers cùng công bố final state cho cùng key/epoch trừ khi protocol giải quyết đúng.
+**Invariant 11 — Single valid owner after rebalancing.** Two writers must never concurrently publish final state for the same key/epoch unless the protocol resolves it safely.
 
-**Bất biến 12 — Bảo toàn tài nguyên/SLA.** Peak memory, shuffle/spill, queue/state bytes, lag và recovery time nằm trong ngân sách vận hành đã chốt.
+**Invariant 12 — Resource/SLA preservation.** Peak memory, shuffle/spill, queue/state bytes, lag, and recovery time remain within the agreed operational budget.
 
-### 17.2. Ma trận kiểm thử
+### 17.2. Test Matrix
 
-| Tình huống | Kỳ vọng | Lỗi cần bắt |
+| Scenario | Expected Outcome | Bug to Catch |
 | --- | --- | --- |
-| 11 deliveries của ví dụ | 9 accepted, 1 duplicate, 1 FAILED | Đếm sai |
-| A/B/C trong ví dụ | A=190000, B=100000, C=120000 | Sai group key |
-| Partition count 1,2,3,7 | Cùng kết quả oracle | Merge/partition sai |
-| Cùng account ở nhiều source partitions | Một total cuối theo key | Hai partial cùng được coi final |
-| Cùng eventId qua nhiều partitions | Dedup đúng phạm vi | Dedup chỉ local |
-| EventId lặp nhưng payload khác | Conflict/revision policy | Im lặng bỏ hoặc cộng sai |
-| Worker crash trước commit | Retry đúng một partition | Mất output |
-| Hai attempts hoàn tất cùng task | Chỉ một attempt thắng | Double-count |
-| Sink timeout sau khi commit | Retry idempotent | Double-apply |
-| Một worker quá chậm | Phát hiện straggler/skew | Chờ mãi không rõ lý do |
-| Account nóng chiếm 80% | Giới hạn state/latency | Tưởng hash chia đều |
-| Rebalance khi còn keyed state | Restore/migrate đúng | Reset state |
-| Network split gây hai owners | Fencing hoặc commit protocol | Hai final writers |
-| Input snapshot thay đổi giữa run | Pin source/fail rõ | Trộn hai source cuts |
-| Dimension có hai hàng cùng key | Validate hoặc temporal join đúng | Fan-out nhân tiền |
-| UPDATE đổi account/window | Rút cũ, thêm mới và revision | Nửa cập nhật |
-| Late event sau window đã công bố | Correction/backfill đúng policy | Gán sai processing minute |
-| Producer nhanh hơn sink | Backpressure và lag theo dõi | Queue tăng vô hạn |
-| Nhiều tệp đầu ra | Manifest đầy đủ parts/checksums | Publish tệp dở |
-| Tổng `long` vượt miền | Fail/kiểu số đúng | Wrap tiền |
-| POC nhanh hơn nhưng sum sai | Không go-live | Tối ưu không đúng |
+| 11 sample deliveries | 9 accepted, 1 duplicate, 1 FAILED | Miscounting |
+| A/B/C in example | A=190000, B=100000, C=120000 | Wrong group key |
+| Partition counts 1,2,3,7 | Matches oracle | Broken merge/partitioning |
+| Same account across source partitions | One final total per key | Two partials both treated as final |
+| Same `eventId` across partitions | Deduped at proper scope | Local-only dedup |
+| Repeated `eventId` with different payload | Conflict/revision policy | Silently dropped or mis-added |
+| Worker crash before commit | Clean retry of one partition | Missing output |
+| Two attempts finish for same task | Only one attempt wins | Double-count |
+| Sink timeout after commit | Idempotent retry | Double-apply |
+| One very slow worker | Detect straggler/skew | Stalling without explanation |
+| Hot account with 80% of events | Bounded state/latency | Assuming hash balances evenly |
+| Rebalance with active keyed state | Proper restore/migration | Resetting state |
+| Network split causing two owners | Fencing or commit protocol | Two final writers |
+| Input snapshot changes mid-run | Pin source / fail explicitly | Mixing two source cuts |
+| Dimension has two rows per key | Validate or temporal join properly | Fan-out multiplying money |
+| UPDATE changes account/window | Retract old, apply new, and track revision | Half-updated state |
+| Late event after window published | Correction/backfill per policy | Assigned to processing minute |
+| Producer faster than sink | Backpressure and monitored lag | Unbounded queue growth |
+| Multiple output files | Manifest with all parts/checksums | Publishing incomplete files |
+| `long` sum overflows range | Fail / use proper numeric type | Wrapping money |
+| POC faster but wrong sum | No go-live | Invalid optimization |
 
-### 17.3. Đối soát số liệu minh họa
+### 17.3. Illustrative Reconciliation
 
 ~~~text
 INPUT:
@@ -1313,95 +1313,95 @@ KEY_OWNER:
     same per-account map as reference
 ~~~
 
-**Đối soát theo group** quan trọng hơn chỉ kiểm tra grand total. Nếu hệ gửi thiếu 10000 cho A và thừa 10000 cho B, tổng tiền toàn tập vẫn đúng nhưng báo cáo khách hàng sai.
+**Per-group reconciliation** matters more than checking only the grand total. If the system undercounts A by 10000 and overcounts B by 10000, the overall total still matches while customer reports are wrong.
 
-### 17.4. Kiểm thử chịu lỗi có thứ tự cụ thể
+### 17.4. Concrete Fault-Tolerance Testing Sequence
 
-Một bài test end-to-end để đánh giá POC cluster:
+An end-to-end test to evaluate a cluster POC:
 
-1. Dùng **source snapshot S1** bất biến và một phiên bản quy tắc v1.
-2. Tạo baseline tuần tự với `count/sum` theo từng key.
-3. Chạy cluster P workers, output vào staging theo run/epoch.
-4. Giết worker **sau khi ghi partial** nhưng trước khi coordinator nhận commit; cho retry và xác minh chỉ một attempt được chấp nhận.
-5. Giả lập sink timeout **sau commit**; replay không nhân hiệu ứng.
-6. Rebalance keyed state khi còn windows/session chưa chốt; kiểm tra timers và watermark/late policy.
-7. Gửi UPDATE đổi account và một event muộn; kiểm tra retract/upsert revisions.
-8. So toàn bộ final map với baseline trên cùng source cut.
-9. Chỉ publish manifest khi đủ partitions và kiểm tra checksum/count.
-10. Đo completion time, restore time, shuffle bytes, peak RSS và chi phí; lặp với P khác.
+1. Use an immutable **source snapshot S1** and a single rule version v1.
+2. Generate a sequential baseline with per-key `count/sum`.
+3. Run the P-worker cluster, writing output to run/epoch staging.
+4. Kill a worker **after it writes its partial** but before the coordinator receives the commit; let it retry and verify only one attempt is accepted.
+5. Simulate a sink timeout **after commit**; verify replay does not duplicate the effect.
+6. Rebalance keyed state while windows/sessions remain open; verify timers and watermark/late policies.
+7. Send an UPDATE changing an account and a late event; verify retract/upsert revisions.
+8. Compare the entire final map against the baseline on the same source cut.
+9. Publish the manifest only when all partitions are present and checksums/counts pass.
+10. Measure completion time, restore time, shuffle bytes, peak RSS, and cost; repeat with different P.
 
-Test chỉ chạy trên vài dòng đẹp và kiểm tra “job finished” **không đủ** để kết luận cluster xử lý tài chính an toàn.
+Testing only on a few clean rows and checking "job finished" **is insufficient** to conclude a cluster processes financial data safely.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — File lớn hơn heap.** Tệp 120 GiB cần lọc CAPTURED rồi ghi ra tệp mới, heap 512 MiB. Có bắt buộc phân tán?
+**Exercise 1 — File larger than heap.** A 120 GiB file needs CAPTURED records filtered and written to a new file with a 512 MiB heap. Is distribution mandatory?
 
-**Đáp án:** Không. Nếu phép xử lý stateless, có thể đọc/ghi từng bản ghi hoặc chunk giới hạn bộ nhớ. Chỉ phân tán khi throughput, latency, fault tolerance hoặc yêu cầu khác thực sự không đạt.
+**Answer:** No. If processing is stateless, you can read/write record-by-record or in memory-bounded chunks. Distribute only when throughput, latency, fault tolerance, or other requirements genuinely cannot be met.
 
-**Bài 2 — Thời gian đọc lý tưởng.** Batch 600 GiB, một worker benchmark bền vững 80 MiB/s. Một worker mất khoảng bao nhiêu phút, giả sử các yếu tố khác không đổi?
+**Exercise 2 — Ideal read time.** A 600 GiB batch where one worker sustainably benchmarks at 80 MiB/s. Roughly how many minutes does one worker take, holding other factors constant?
 
-**Đáp án:** \(600\times1024/80=7680\) giây, tức **128 phút**.
+**Answer:** \(600\times1024/80=7680\) seconds, or **128 minutes**.
 
-**Bài 3 — Deadline.** Batch đó phải hoàn tất trong 30 phút. Throughput tối thiểu theo dữ liệu đầu vào là bao nhiêu?
+**Exercise 3 — Deadline.** That batch must finish in 30 minutes. What is the minimum input throughput required?
 
-**Đáp án:** \(\frac{600\times1024}{1800}\approx341.3\) MiB/s. Đây chưa cộng shuffle/network/sink overhead.
+**Answer:** \(\frac{600\times1024}{1800}\approx341.3\) MiB/s. This does not yet include shuffle/network/sink overhead.
 
-**Bài 4 — Tăng worker.** Nguồn 12000 events/s nhưng sink tối đa 9000 events/s. Thêm 20 compute workers có đủ để không tích backlog không?
+**Exercise 4 — Adding workers.** Source produces 12000 events/s while the sink maxes out at 9000 events/s. Is adding 20 compute workers enough to avoid building a backlog?
 
-**Đáp án:** Không nếu sink không tăng năng lực. Backlog vẫn tăng khoảng **3000 events/s**; cần điều tiết và giải quyết sink bottleneck.
+**Answer:** No, if the sink capacity does not increase. Backlog still grows by roughly **3000 events/s**; throttling and addressing the sink bottleneck are needed.
 
-**Bài 5 — Partial A.** P0 cho A=(2,140000), P1 cho A=(1,50000). Kết quả cuối?
+**Exercise 5 — Partial A.** P0 produces A=(2,140000), P1 produces A=(1,50000). What is the final result?
 
-**Đáp án:** A=(3,190000), giả sử đóng góp không trùng và cùng source cut/contract.
+**Answer:** A=(3,190000), assuming disjoint contributions and the same source cut/contract.
 
-**Bài 6 — Distinct phân tán.** P0 có ID {E1,E2}, P1 có {E2,E3}. Vì sao 2+2 không là global distinct?
+**Exercise 6 — Distributed distinct.** P0 has IDs {E1,E2}, P1 has {E2,E3}. Why is 2+2 not the global distinct count?
 
-**Đáp án:** E2 xuất hiện ở hai partition. Global distinct là **3**, phải dedup/merge theo ID.
+**Answer:** E2 appears in both partitions. Global distinct is **3**; you must dedup/merge by ID.
 
-**Bài 7 — Bốn JVM trên một host.** Có chịu được việc host chết hoàn toàn không?
+**Exercise 7 — Four JVMs on one host.** Can this survive total host failure?
 
-**Đáp án:** Không. Nhiều process trên một máy có thể cô lập lỗi process nhưng vẫn cùng một failure domain của host.
+**Answer:** No. Multiple processes on one machine isolate process crashes, yet still share the same host failure domain.
 
-**Bài 8 — Parallel Stream.** `payments.parallelStream().collect(...)` có đồng nghĩa job chạy qua nhiều máy?
+**Exercise 8 — Parallel Stream.** Does `payments.parallelStream().collect(...)` mean the job runs across multiple machines?
 
-**Đáp án:** Không. Java Stream API chạy trong JVM hiện tại; không tự có network shuffle, checkpoint hoặc distributed state.
+**Answer:** No. The Java Stream API runs inside the current JVM; it does not provide network shuffle, checkpoints, or distributed state.
 
-**Bài 9 — Hot key.** 80% event cùng một account, hash theo account qua 100 workers. Vì sao vẫn có thể chậm?
+**Exercise 9 — Hot key.** 80% of events share one account, hash-partitioned by account across 100 workers. Why can it still be slow?
 
-**Đáp án:** Cùng account được định tuyến tới một worker, tạo điểm nóng. Có thể dùng local combine/two-stage aggregation khi phép toán cho phép, nhưng phải bảo vệ dedup và kết quả cuối.
+**Answer:** The same account routes to a single worker, creating a hotspot. Local combine/two-stage aggregation can help when the operation allows, provided dedup and final results are protected.
 
-**Bài 10 — Global sort.** Hai worker trả [1,9] và [2,8]. Ghép nối có là thứ tự toàn cục không?
+**Exercise 10 — Global sort.** Two workers return [1,9] and [2,8]. Does concatenating them produce global order?
 
-**Đáp án:** Không. [1,9,2,8] chưa sort toàn cục; cần k-way merge hoặc range partition với bảo đảm thứ tự.
+**Answer:** No. [1,9,2,8] is not globally sorted; k-way merge or order-preserving range partitioning is needed.
 
-**Bài 11 — Trung bình.** Worker 1 có sum=300, count=2; worker 2 sum=100, count=1. Trung bình đúng?
+**Exercise 11 — Average.** Worker 1 has sum=300, count=2; worker 2 has sum=100, count=1. What is the true average?
 
-**Đáp án:** \(400/3\approx133.33\), không lấy trung bình hai average địa phương.
+**Answer:** \(400/3\approx133.33\); never average the two local averages.
 
-**Bài 12 — Retry.** Worker ghi partial output thành công nhưng crash trước commit. Retry phải tránh gì?
+**Exercise 12 — Retry.** A worker writes partial output successfully but crashes before commit. What must retry avoid?
 
-**Đáp án:** Tránh chấp nhận **cả hai attempts** cho cùng partition. Cần attempt/epoch ownership, idempotency và commit winner.
+**Answer:** Avoid accepting **both attempts** for the same partition. Attempt/epoch ownership, idempotency, and commit winner selection are required.
 
-**Bài 13 — Event muộn.** Payment xảy ra 10:00 nhưng tới worker 10:03. KPI tính theo phút phát sinh thuộc nhóm nào?
+**Exercise 13 — Late event.** A payment occurred at 10:00 but reaches a worker at 10:03. Which group does a KPI by occurrence minute assign it to?
 
-**Đáp án:** **10:00 UTC** theo event time, nếu sự kiện hợp lệ và late policy cho phép.
+**Answer:** **10:00 UTC** by event time, if the event is valid and permitted by the late policy.
 
-**Bài 14 — CDC đổi khóa.** P1 từ A/10:00 100000 sang B/10:01 80000. Chỉ thêm 80000 vào B đã đúng chưa?
+**Exercise 14 — CDC key change.** P1 moves from A/10:00 100000 to B/10:01 80000. Is merely adding 80000 to B correct?
 
-**Đáp án:** Chưa. Phải rút 100000/count khỏi A, thêm 80000/count vào B, có revision/commit nhất quán.
+**Answer:** No. You must retract 100000/count from A and add 80000/count to B with consistent revisions/commits.
 
-**Bài 15 — Shuffle tốn kém.** CPU workers nhàn nhưng network và disk spill đều cao. Có nên tăng node CPU vô hạn?
+**Exercise 15 — Expensive shuffle.** Worker CPU is idle while network and disk spill are high. Should you scale out CPU nodes indefinitely?
 
-**Đáp án:** Không. Cần xem local combine, giảm payload trước shuffle, co-partition join, skew và băng thông mạng/đĩa.
+**Answer:** No. Examine local combine, reducing payload before shuffle, co-partitioned joins, skew, and network/disk bandwidth.
 
-**Bài 16 — Khi nào không cần cluster?** Một JVM hoàn tất job trong 10 phút, SLA cho phép 60 phút, có immutable snapshot để chạy lại và RTO cho phép. Có bằng chứng bắt buộc scale-out chưa?
+**Exercise 16 — When is a cluster unnecessary?** A single JVM finishes the job in 10 minutes, the SLA allows 60 minutes, an immutable snapshot allows reruns, and RTO is met. Is there evidence forcing scale-out?
 
-**Đáp án:** Chưa. Có thể giữ một JVM nếu fault model, RTO, tài nguyên và chi phí đều đáp ứng; theo dõi tăng trưởng để quyết định sau.
+**Answer:** Not yet. Keep a single JVM if fault model, RTO, resources, and cost are all satisfied; monitor growth to revisit later.
 
-**Bài 17 — Oracle.** Tập mẫu có 11 deliveries, một FAILED, một CAPTURED trùng. Nêu count/sum đúng.
+**Exercise 17 — Oracle.** The sample dataset has 11 deliveries, one FAILED, one duplicate CAPTURED. State the correct counts and sums.
 
-**Đáp án:** **9** CAPTURED phân biệt, A=(3,190000), B=(3,100000), C=(3,120000), grand total **410000 VND**.
+**Answer:** **9** distinct CAPTURED events, A=(3,190000), B=(3,100000), C=(3,120000), grand total **410000 VND**.
 
 ---
 
-**Ghi nhớ:** **Vượt phạm vi một tiến trình** là quyết định dựa trên **khả năng đáp ứng SLA, tài nguyên, chịu lỗi và chi phí**, không phải phản xạ khi tệp lớn hơn heap. Hãy làm cho phép xử lý **đúng trên một JVM** trước; thử streaming I/O, external sort, local combine, bounded state/queue hoặc scale-up nếu đủ. Chỉ scale-out khi có bằng chứng rằng cần phân phối compute/state hoặc nhiều failure domains, và phép tính có thể phân hoạch/gộp **mà không mất, nhân hoặc đổi nghĩa dữ liệu**. Khi triển khai nhiều node, cần quản lý **source cut, partition ownership, shuffle, hot key, watermark/state, checkpoint, replay, sink idempotency, đối soát và publish** xuyên toàn pipeline.
+**Key Takeaway:** **Going beyond a single process** is a decision driven by **SLA compliance, resources, fault tolerance, and cost**, not a knee-jerk reaction when a file exceeds the heap. Get the processing **right in a single JVM** first; try streaming I/O, external sort, local combine, bounded state/queues, or vertical scaling if sufficient. Scale out only with evidence that compute/state must be distributed or multiple fault domains are needed, and that the computation can be partitioned and merged **without losing, duplicating, or altering data semantics**. Across multiple nodes, manage **source cuts, partition ownership, shuffle, hot keys, watermarks/state, checkpoints, replay, sink idempotency, reconciliation, and publication** end-to-end across the pipeline.

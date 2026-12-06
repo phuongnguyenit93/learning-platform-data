@@ -1,100 +1,100 @@
-# Grace period và xử lý sự kiện đến trễ
+# Grace Periods and Handling Late-Arriving Events
 
-Trong hệ thống event streaming, thứ tự record được xử lý không phải lúc nào cũng trùng với thứ tự sự kiện xảy ra trong nghiệp vụ. Network delay, retry, consumer lag, nhiều partition và các nguồn dữ liệu khác nhau có thể khiến event cũ đến sau event mới. Kafka Streams xử lý tình huống này bằng event-time, stream-time và **grace period** của window/join.
+In event streaming systems, the order in which records are processed does not always match the order in which events occurred in business reality. Network delays, retries, consumer lag, multiple partitions, and diverse data sources can cause older events to arrive after newer events. Kafka Streams handles this using event-time, stream-time, and window/join **grace periods**.
 
-Grace period xác định khoảng thời gian bổ sung sau khi window kết thúc mà Kafka Streams vẫn chấp nhận record đến không đúng thứ tự để cập nhật kết quả. Grace không làm consumer chờ một khoảng thời gian cố định trước khi xử lý record; nó kéo dài thời điểm window được xem là đóng. Muốn dùng đúng, cần phân biệt event-time với processing-time, out-of-order với late, grace với retention, và biết cách xử lý record đã đến sau grace.
+A grace period defines the extra time after a window ends during which Kafka Streams still accepts out-of-order records to update results. Grace does not make a consumer wait a fixed wall-clock duration before processing records; it extends the point at which a window is considered closed. Using it properly requires distinguishing event-time from processing-time, out-of-order from late, grace from retention, and knowing how to handle records arriving after grace expires.
 
-## 1. Vì sao event có thể đến trễ?
+## 1. Why Can Events Arrive Late?
 
-Giả sử một đơn hàng phát ra hai event:
+Suppose an order emits two events:
 
-- `OrderCreated` xảy ra lúc 10:00.
-- `PaymentAuthorized` xảy ra lúc 10:02.
+- `OrderCreated` occurs at 10:00.
+- `PaymentAuthorized` occurs at 10:02.
 
-Do network hoặc retry, consumer có thể nhận `PaymentAuthorized` lúc 10:03 nhưng chỉ nhận `OrderCreated` lúc 10:07. Nếu chỉ dựa vào thời điểm nhận record, hệ thống có thể kết luận sai rằng payment xảy ra trước khi order được tạo.
+Due to network issues or retries, a consumer may receive `PaymentAuthorized` at 10:03 yet only receive `OrderCreated` at 10:07. Relying solely on record arrival time would wrongly conclude that payment happened before the order was created.
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Producer retry sau timeout hoặc mất kết nối.
-- Một partition có tốc độ ghi/đọc chậm hơn partition khác.
-- Consumer bị pause, rebalance hoặc xử lý một record lâu.
-- Connector CDC đọc transaction log trễ so với database commit.
-- Event đi qua nhiều service, queue hoặc retry topic.
-- Đồng hồ máy chủ lệch nhau hoặc timestamp nghiệp vụ được tạo sai.
-- Batch/buffer khiến record cũ được publish sau record mới.
+- Producer retries after timeouts or lost connections.
+- One partition reading/writing slower than another partition.
+- Consumers paused, rebalancing, or stalled on a slow record.
+- CDC connectors reading transaction logs behind database commits.
+- Events passing through multiple services, queues, or retry topics.
+- Skewed server clocks or incorrectly generated business timestamps.
+- Batching/buffering causing older records to be published after newer ones.
 
-Đối với phép tổng hợp theo thời gian, nếu một event đến sau khi kết quả window đã được xem là hoàn tất, Kafka Streams cần một quy tắc để quyết định có còn cập nhật kết quả hay không. Grace period chính là một phần của quy tắc đó.
+For time-based aggregations, if an event arrives after a window's result was already treated as complete, Kafka Streams needs a rule to decide whether to update the result. The grace period is part of that rule.
 
-## 2. Event-time, processing-time và stream-time
+## 2. Event-Time, Processing-Time, and Stream-Time
 
-Ba khái niệm thời gian này không giống nhau:
+These three time concepts are distinct:
 
-| Loại thời gian | Ý nghĩa | Ví dụ |
+| Time Type | Meaning | Example |
 |---|---|---|
-| Event-time | Thời điểm sự kiện thực sự xảy ra theo dữ liệu nghiệp vụ | `occurredAt=10:02` trong payload |
-| Processing-time | Thời điểm ứng dụng thực tế xử lý record | Consumer xử lý record lúc 10:07 |
-| Stream-time | Mốc thời gian tiến triển theo timestamp của record mà Kafka Streams đã quan sát trong task | Task đã thấy record có timestamp lớn nhất là 10:08 |
+| Event-time | When the event actually happened according to business data | `occurredAt=10:02` in payload |
+| Processing-time | When the application actually processes the record | Consumer processes record at 10:07 |
+| Stream-time | Time progression driven by record timestamps Kafka Streams has observed in a task | Task has seen a max record timestamp of 10:08 |
 
-Kafka Streams dùng timestamp của record để điều khiển window và join. Timestamp này được cung cấp qua `TimestampExtractor`; mặc định thường lấy Kafka record timestamp. Nếu producer dùng `CreateTime`, timestamp thường do producer gắn; nếu topic dùng `LogAppendTime`, broker gắn thời điểm append. Cả hai đều có thể khác event-time nghiệp vụ.
+Kafka Streams uses record timestamps to drive windows and joins. These timestamps are supplied via `TimestampExtractor`, which by default reads the Kafka record timestamp. If producers use `CreateTime`, timestamps are typically set by producers; if topics use `LogAppendTime`, brokers attach append times. Both can differ from business event-time.
 
-Stream-time là khái niệm logic của xử lý stream, không phải đồng hồ wall-clock. Nó tiến lên khi task xử lý record có timestamp lớn hơn mốc trước đó. Nếu không có record mới, stream-time có thể đứng yên dù thời gian thực vẫn trôi qua.
+Stream-time is a logical stream-processing concept, not a wall-clock timer. It advances when a task processes a record with a higher timestamp than before. Without new records, stream-time stands still even while real time continues passing.
 
-Với task xử lý nhiều input partition, timestamp từ các partition có thể ảnh hưởng tới stream-time chung của task. Một partition có event timestamp tiến nhanh có thể làm window của task tiến tới thời điểm đóng, trong khi partition khác còn event cũ chưa được đọc.
+For tasks processing multiple input partitions, timestamps from one partition can affect the task's shared stream-time. A partition with rapidly advancing timestamps can push the task's windows to close while another partition still holds unread older events.
 
-## 3. Out-of-order và late event khác nhau thế nào?
+## 3. How Do Out-of-Order and Late Events Differ?
 
-**Out-of-order event** là event có event-time nhỏ hơn một event khác đã được xử lý trước đó. Nó chưa chắc bị loại bỏ. Nếu window liên quan vẫn còn trong grace period, Kafka Streams vẫn có thể chấp nhận event đó.
+An **out-of-order event** is an event whose event-time is earlier than another event already processed. It is not necessarily discarded. If the corresponding window is still within its grace period, Kafka Streams can still accept it.
 
-**Late event** trong ngữ cảnh windowed operation là event đến khi stream-time đã vượt qua thời điểm window kết thúc cộng grace period. Khi window đã đóng theo stream-time, record không còn được dùng để cập nhật window đó và có thể bị drop khỏi nhánh windowed operation.
+A **late event** in windowed operations is an event arriving once stream-time has passed the window end plus grace period. When the window closes per stream-time, the record can no longer update that window and may be dropped from the windowed operator branch.
 
-Ví dụ window 5 phút từ 10:00 đến 10:05, grace 1 phút:
+Example 5-minute window from 10:00 to 10:05, 1-minute grace:
 
-- Event timestamp 10:04 đến khi stream-time là 10:05:30: có thể vẫn được chấp nhận.
-- Event timestamp 10:03 đến khi stream-time đã tiến qua 10:06: window tương ứng đã hết grace, event quá trễ cho window đó.
+- Event timestamp 10:04 arriving when stream-time is 10:05:30: can still be accepted.
+- Event timestamp 10:03 arriving when stream-time has passed 10:06: the window's grace has expired; the event is too late for that window.
 
-Điểm quyết định là stream-time, không chỉ thời gian hiện tại trên máy. Một record có timestamp nhỏ hơn stream-time có thể là out-of-order nhưng vẫn nằm trong grace; một record đến sau wall-clock lâu chưa chắc đã late nếu stream-time chưa tiến đủ.
+The deciding factor is stream-time, not merely the machine's current wall clock. A record with a timestamp lower than stream-time is out-of-order yet still within grace; a record arriving long after wall-clock time is not necessarily late if stream-time has not advanced far enough.
 
-## 4. Grace period hoạt động như thế nào?
+## 4. How Does the Grace Period Work?
 
-Với một window có thời điểm kết thúc là `windowEnd`, grace period cho phép record đến muộn trong khoảng sau `windowEnd`. Window chỉ được xem là đóng khi stream-time tiến qua ranh giới `windowEnd + grace` theo semantics của windowed operator.
+For a window ending at `windowEnd`, the grace period permits late-arriving records for an interval past `windowEnd`. A window is only considered closed once stream-time crosses the `windowEnd + grace` boundary according to the windowed operator's semantics.
 
 ```text
 Window:       10:00 ---------------- 10:05
                                       |
-                                      +---- Grace 1 phút ----+
-                                                            10:06
+                                      +---- 1 min Grace ----+
+                                                           10:06
 
 Stream-time: 10:04       10:05:30       10:06:30
                |             |              |
-               |             |              +-- Window đã đóng
-               |             +-- Event trong grace có thể được nhận
-               +-- Window vẫn đang mở
+               |             |              +-- Window closed
+               |             +-- Events within grace can be accepted
+               +-- Window still open
 ```
 
-Grace không phải thời gian sleep của consumer. Kafka Streams vẫn xử lý record ngay khi fetch được; grace chỉ quyết định window state còn nhận update hay đã đóng.
+Grace is not a consumer sleep duration. Kafka Streams still processes records immediately upon fetching them; grace solely governs whether window state accepts updates or has closed.
 
-Grace period được cấu hình theo từng window/join operation. Hai phép toán trong cùng topology có thể có grace khác nhau vì độ trễ và yêu cầu nghiệp vụ khác nhau.
+Grace periods are configured per window/join operation. Two operations within the same topology can have different grace periods due to differing latencies and business requirements.
 
-## 5. Ví dụ tính kết quả với window và grace
+## 5. Example Calculating Results with Windows and Grace
 
-Giả sử ứng dụng đếm số đơn hàng theo key trong các tumbling window 5 phút, grace 1 phút. Window đầu tiên là `[10:00, 10:05)`.
+Suppose an application counts orders by key in 5-minute tumbling windows with a 1-minute grace. The first window is `[10:00, 10:05)`.
 
-| Thứ tự xử lý | Event-time của record | Stream-time sau khi xử lý | Kết quả |
+| Processing Order | Record Event-Time | Stream-Time After Processing | Outcome |
 |---:|---|---|---|
-| 1 | 10:01 | 10:01 | Cập nhật window 10:00–10:05 |
-| 2 | 10:04 | 10:04 | Cập nhật cùng window |
-| 3 | 10:05:30 | 10:05:30 | Window trước vẫn còn grace |
-| 4 | 10:03 | 10:05:30 | Out-of-order nhưng vẫn được chấp nhận trong grace |
-| 5 | 10:06:30 | 10:06:30 | Stream-time tiến qua mốc đóng window 10:06 |
-| 6 | 10:02 | 10:06:30 | Quá trễ cho window 10:00–10:05; không cập nhật window đó |
+| 1 | 10:01 | 10:01 | Updates window 10:00–10:05 |
+| 2 | 10:04 | 10:04 | Updates same window |
+| 3 | 10:05:30 | 10:05:30 | Previous window still within grace |
+| 4 | 10:03 | 10:05:30 | Out-of-order yet accepted within grace |
+| 5 | 10:06:30 | 10:06:30 | Stream-time passes window closure mark 10:06 |
+| 6 | 10:02 | 10:06:30 | Too late for window 10:00–10:05; does not update it |
 
-Record ở bước 4 đến sau record có timestamp 10:05:30 nhưng vẫn được chấp nhận vì window chưa đóng. Record ở bước 6 có timestamp thuộc window cũ nhưng được xử lý sau khi stream-time đã vượt grace, nên không còn được tính vào kết quả window đó.
+Record 4 arrives after the 10:05:30 record yet is still accepted because the window has not closed. Record 6 carries a timestamp inside the old window but is processed after stream-time exceeded grace, so it is excluded from that window's result.
 
-Đây là ví dụ minh họa cho tumbling window. Với hopping, session và join window, ranh giới window và cách record thuộc một hay nhiều window sẽ khác.
+This example illustrates tumbling windows. For hopping, session, and join windows, window boundaries and how records map to one or more windows differ.
 
-## 6. Cấu hình grace cho TimeWindows
+## 6. Configuring Grace for `TimeWindows`
 
-Với Kafka Streams DSL hiện đại, có thể khai báo size và grace trực tiếp bằng `TimeWindows.ofSizeAndGrace()`:
+In the modern Kafka Streams DSL, size and grace can be declared directly with `TimeWindows.ofSizeAndGrace()`:
 
 ```java
 KTable<Windowed<String>, Long> orderCounts = orders
@@ -105,19 +105,19 @@ KTable<Windowed<String>, Long> orderCounts = orders
         .count(Materialized.as("orders-count-by-window"));
 ```
 
-Trong ví dụ:
+In this example:
 
-- Window size là 5 phút.
-- Grace là 1 phút sau khi window kết thúc.
-- Record đến trong grace có thể cập nhật aggregate.
-- Record đến sau khi window đóng bị loại khỏi aggregate đó.
-- Kết quả là `KTable` có key dạng `Windowed<String>` vì mỗi key có nhiều window.
+- Window size is 5 minutes.
+- Grace is 1 minute after window end.
+- Records arriving within grace can update the aggregate.
+- Records arriving after window closure are excluded from that aggregate.
+- The result is a `KTable` keyed by `Windowed<String>` because each key spans multiple windows.
 
-Các API window thay đổi qua phiên bản Kafka Streams. Với version cũ, có thể gặp API builder khác hoặc API no-grace riêng. Hãy dùng Javadoc đúng dependency; không trộn ví dụ `TimeWindows` của version cũ với API mới.
+Window APIs evolved across Kafka Streams versions. Older releases used different builder APIs or separate no-grace methods. Use the Javadoc matching your exact dependency; do not mix legacy `TimeWindows` examples with modern APIs.
 
-### Tumbling window
+### Tumbling Windows
 
-Tumbling window có các khoảng liên tiếp, không chồng lấn. Mỗi event timestamp thuộc một window theo ranh giới kích thước.
+Tumbling windows are contiguous, non-overlapping intervals. Each event timestamp maps to one window based on size boundaries.
 
 ```text
 10:00       10:05       10:10       10:15
@@ -125,13 +125,13 @@ Tumbling window có các khoảng liên tiếp, không chồng lấn. Mỗi even
    Window 1    Window 2    Window 3
 ```
 
-Grace được tính sau khi từng window kết thúc. Event có timestamp 10:04 có thể thuộc Window 1, nhưng nếu đến sau khi stream-time đã đóng Window 1 thì nó không cập nhật aggregate của Window 1.
+Grace is measured after each window ends. An event at 10:04 belongs to Window 1, yet if it arrives after stream-time has closed Window 1, it does not update Window 1's aggregate.
 
-### Hopping window
+### Hopping Windows
 
-Hopping window có kích thước và bước trượt (advance) riêng, nên một event có thể thuộc nhiều window. Grace được áp dụng cho từng window mà event thuộc về. Một event có thể còn hợp lệ cho window mới hơn nhưng đã quá trễ cho window cũ hơn.
+Hopping windows have separate size and advance parameters, so one event can belong to multiple windows. Grace applies independently to each window the event belongs to. An event may still be valid for a newer window while already too late for an older window.
 
-Ví dụ window size 10 phút, advance 5 phút:
+Example 10-minute window size, 5-minute advance:
 
 ```text
 10:00             10:10
@@ -142,13 +142,13 @@ Ví dụ window size 10 phút, advance 5 phút:
                 |-----------------|
 ```
 
-Khi xử lý late event, không nên nghĩ một record chỉ có một window nếu đang dùng hopping window.
+When handling late events, do not assume a record maps to only one window when using hopping windows.
 
-## 7. Grace cho KStream-KStream join
+## 7. Grace for KStream-KStream Joins
 
-KStream-KStream join ghép hai record có cùng key khi timestamp của chúng thỏa điều kiện join window. Grace cho phép các record đến không đúng thứ tự trong một khoảng sau khi join window kết thúc.
+A KStream-KStream join pairs two records with the same key when their timestamps satisfy the join window condition. Grace allows out-of-order records to participate for a period after the join window closes.
 
-Ví dụ:
+Example:
 
 ```java
 KStream<String, OrderPlaced> orders = builder.stream(
@@ -169,55 +169,55 @@ KStream<String, OrderPayment> joined = orders.join(
         StreamJoined.with(Serdes.String(), orderSerde, paymentSerde));
 ```
 
-Ở đây:
+Here:
 
-- Join window cho phép hai event cùng key có timestamp chênh lệch tối đa theo cấu hình 5 phút.
-- Grace 1 phút cho phép xử lý record đến trễ trong khoảng window còn mở.
-- Hai input vẫn phải co-partition để record cùng key được xử lý trong cùng task.
-- Record ngoài time difference hoặc đến sau grace không tạo cặp join cho window tương ứng.
+- The join window allows two events with the same key to have timestamps differing by up to 5 minutes.
+- A 1-minute grace permits late records while the window remains open.
+- Both inputs must still be co-partitioned so same-key records execute in the same task.
+- Records outside the time difference or arriving past grace do not produce join matches for that window.
 
-Grace không mở rộng khoảng cách nghiệp vụ giữa hai event. Nếu order lúc 10:00 và payment lúc 10:20, grace 1 phút không biến chúng thành cặp hợp lệ trong join window 5 phút. Grace xử lý thứ tự đến; join window xử lý khoảng cách event-time.
+Grace does not extend the business time distance between two events. If an order occurs at 10:00 and payment at 10:20, a 1-minute grace does not make them a valid match in a 5-minute join window. Grace handles arrival order; the join window handles event-time separation.
 
-### Left/outer join và thời điểm phát kết quả không khớp
+### Left/Outer Joins and Unmatched Emission Timing
 
-Với left/outer KStream join, kết quả unmatched cần chờ đủ thời gian để phía còn lại có cơ hội đến. Grace ảnh hưởng thời điểm window được đóng và khi nào kết quả unmatched có thể được phát ra. Nếu tăng grace, kết quả cuối có thể được phát muộn hơn, đổi lại có thêm cơ hội ghép record đến trễ.
+In left/outer KStream joins, unmatched results must wait long enough to give the opposite side a chance to arrive. Grace affects when windows close and when unmatched results can be emitted. Increasing grace delays unmatched emissions in exchange for giving late records more time to pair.
 
-Không dùng grace quá dài nếu downstream cần kết quả nhanh. Cần cân bằng giữa độ trễ event thực tế và thời gian chờ kết luận một event không có đối tác.
+Do not set overly long grace if downstream consumers need fast responses. Balance actual event delays against how long the system waits before declaring an event unmatched.
 
-## 8. Grace cho SessionWindows
+## 8. Grace for `SessionWindows`
 
-Session window nhóm các event của cùng key thành một phiên dựa trên inactivity gap. Nếu giữa hai event không có khoảng im lặng vượt quá gap, chúng có thể thuộc cùng session. Khi một event đến trễ, nó có thể nối hoặc mở rộng một session đã tồn tại; thậm chí có thể hợp nhất hai session trước đó.
+Session windows group same-key events into a session based on an inactivity gap. If no idle period between two events exceeds the gap, they belong to the same session. When a late event arrives, it can bridge or extend an existing session—even merging two earlier sessions.
 
-Với API Kafka Streams mới có hỗ trợ, có thể cấu hình session inactivity gap và grace bằng API tương ứng, ví dụ `SessionWindows.ofInactivityGapAndGrace(...)`. Tên API và khả năng có mặt phụ thuộc Kafka Streams version.
+In Kafka Streams versions that support it, inactivity gap and grace can be configured using APIs such as `SessionWindows.ofInactivityGapAndGrace(...)`. Exact API names and availability depend on the Kafka Streams version.
 
-Ví dụ logic:
+Logic example:
 
 ```text
-Inactivity gap = 10 phút
-Grace          = 6 phút
+Inactivity gap = 10 minutes
+Grace          = 6 minutes
 
 Event A: 10:00
-Event B: 10:08  -> cùng session với A
-Event X: 10:12  -> record khác làm stream-time tiến lên
-Event D: 10:11  -> đến out-of-order; session A-B vẫn trong grace
-Event C: 10:20  -> cách D 9 phút, có thể nối vào cùng session
+Event B: 10:08  -> same session as A
+Event X: 10:12  -> another record advances stream-time
+Event D: 10:11  -> arrives out-of-order; session A-B still within grace
+Event C: 10:20  -> 9 minutes after D, can extend the same session
 ```
 
-Session window có ranh giới động vì event mới có thể mở rộng hoặc hợp nhất phiên. Do đó, không áp dụng máy móc phép tính `windowEnd` cố định như tumbling window; hãy kiểm tra session close/grace semantics của API đang dùng.
+Session windows have dynamic boundaries because new events can extend or merge sessions. Therefore, do not mechanically apply fixed `windowEnd` math like tumbling windows; verify session close/grace semantics for your API version.
 
-## 9. Grace period và retention của state store
+## 9. Grace Period vs. State Store Retention
 
-Grace quyết định tới khi nào windowed operation chấp nhận late event. Retention quyết định dữ liệu window state được giữ trong store bao lâu để phục vụ xử lý và truy vấn.
+Grace dictates how long a windowed operation accepts late events. Retention dictates how long window state stays in the store for processing and queries.
 
-Hai khái niệm liên quan nhưng không giống nhau:
+These two concepts are related yet distinct:
 
-| Thuộc tính | Mục đích | Nếu đặt quá thấp |
+| Property | Purpose | If Set Too Low |
 |---|---|---|
-| Grace period | Xác định thời gian cho phép event đến trễ sau window end | Event đến sau ranh giới bị loại khỏi window |
-| Window store retention | Giữ state/window data trong store | State cần thiết có thể hết hạn hoặc cấu hình không hợp lệ |
-| Changelog retention | Giữ dữ liệu phục hồi state store trong Kafka | Có thể ảnh hưởng khả năng restore state nếu retention không phù hợp |
+| Grace period | Defines accepted lateness after window end | Records arriving past boundary are dropped from window |
+| Window store retention | Keeps state/window data in the store | Needed state can expire or configuration becomes invalid |
+| Changelog retention | Keeps state store recovery data in Kafka | Can impair state restoration if retention is inadequate |
 
-Với window store, retention cần đủ lớn để bao phủ window size cộng grace theo yêu cầu của Kafka Streams. Có thể cấu hình retention rõ ràng qua `Materialized.withRetention(...)`:
+For window stores, retention must cover at least window size plus grace per Kafka Streams requirements. You can configure retention explicitly via `Materialized.withRetention(...)`:
 
 ```java
 KTable<Windowed<String>, Long> counts = orders
@@ -230,13 +230,13 @@ KTable<Windowed<String>, Long> counts = orders
                 .withRetention(Duration.ofHours(1)));
 ```
 
-Retention một giờ trong ví dụ chỉ để minh họa. Không nên tăng retention vô hạn để “bù” cho grace nhỏ; state lớn làm tăng disk, changelog traffic và thời gian restore. Chọn retention theo yêu cầu truy vấn, thời gian phục hồi và semantics của store.
+One-hour retention in this snippet is illustrative only. Do not set unlimited retention to "compensate" for a small grace period; large state increases disk usage, changelog traffic, and restore times. Choose retention based on query requirements, recovery time, and store semantics.
 
-## 10. TimestampExtractor quyết định event-time
+## 10. `TimestampExtractor` Determines Event-Time
 
-Grace chỉ có ý nghĩa nếu timestamp đầu vào đúng. Nếu producer gửi timestamp là thời gian publish thay vì thời gian nghiệp vụ, Kafka Streams sẽ tính window theo publish time và có thể không nhận ra event thực sự đến trễ.
+Grace is meaningful only when input timestamps are accurate. If producers send publish time instead of business time, Kafka Streams computes windows by publish time and may fail to recognize genuinely late events.
 
-Ví dụ event có trường `occurredAt`:
+Example event with an `occurredAt` field:
 
 ```java
 public final class OrderTimestampExtractor implements TimestampExtractor {
@@ -249,13 +249,13 @@ public final class OrderTimestampExtractor implements TimestampExtractor {
             return event.occurredAt().toEpochMilli();
         }
 
-        // Chính sách fallback phải được chọn rõ ràng theo data contract.
+        // Fallback policy must be chosen explicitly per data contract.
         return record.timestamp();
     }
 }
 ```
 
-Cấu hình:
+Configuration:
 
 ```java
 props.put(
@@ -263,92 +263,92 @@ props.put(
         OrderTimestampExtractor.class.getName());
 ```
 
-Fallback về Kafka record timestamp chỉ là lựa chọn minh họa. Nếu timestamp nghiệp vụ bắt buộc phải có, có thể từ chối/quarantine record thiếu hoặc sai timestamp thay vì fallback âm thầm. Không dùng `Instant.now()` cho event lỗi vì mỗi lần retry có thể tạo timestamp mới và làm record cũ trông như event mới.
+Falling back to the Kafka record timestamp is an illustrative choice only. If business timestamps are mandatory, reject or quarantine records with missing/invalid timestamps rather than falling back silently. Do not use `Instant.now()` for bad events, as every retry generates a new timestamp and makes old records look brand new.
 
-Các quy tắc nên thống nhất:
+Rules to standardize:
 
-- Ghi timestamp ở UTC hoặc có timezone rõ ràng.
-- Quy định độ chính xác (milliseconds, microseconds) và cách chuyển đổi.
-- Kiểm tra timestamp âm, null, quá xa trong tương lai hoặc quá cũ.
-- Không dùng timestamp từ client không tin cậy nếu có thể giả mạo window.
-- Giữ riêng `occurredAt`, `publishedAt` và thời điểm broker append nếu nghiệp vụ cần phân tích latency.
+- Record timestamps in UTC or with explicit timezones.
+- Define precision (milliseconds, microseconds) and conversion rules.
+- Validate negative, null, far-future, or overly stale timestamps.
+- Do not trust untrusted client timestamps if clients could spoof windows.
+- Keep `occurredAt`, `publishedAt`, and broker append time separate if latency analysis is required.
 
-## 11. Stream-time có thể tiến nhanh hơn một partition
+## 11. Stream-Time Can Advance Faster Than One Partition
 
-Trong task có nhiều input partition, record timestamp mới từ một partition có thể làm stream-time tiến lên. Nếu một partition khác đang bị lag hoặc tạm thời không có dữ liệu, event cũ đến từ partition đó có thể bị xem là late khi cuối cùng được xử lý.
+In a task with multiple input partitions, newer timestamps from one partition can advance stream-time. If another partition lags or temporarily has no data, older events from that partition may be treated as late once finally processed.
 
-Ví dụ:
+Example:
 
-- Partition 0 đã phát event timestamp 11:00.
-- Partition 1 còn record timestamp 10:45 nhưng bị trễ do consumer/network.
-- Task xử lý record 11:00 trước, stream-time tiến lên.
-- Khi record 10:45 được đọc, một số window của nó có thể đã qua grace.
+- Partition 0 has emitted an event timestamped 11:00.
+- Partition 1 holds a record timestamped 10:45 delayed by consumer/network lag.
+- The task processes the 11:00 record first, advancing stream-time.
+- When the 10:45 record is read, some of its windows may already be past grace.
 
-Đây là lý do cần thiết kế partitioning, producer timestamp và consumer throughput hợp lý. Nếu event cùng entity cần thứ tự, nên dùng key ổn định để các event của entity đi cùng partition; tuy nhiên, nhiều input topic của join vẫn cần co-partitioning và có thể chịu ảnh hưởng từ partition khác trong cùng task.
+This is why proper partitioning, producer timestamps, and consumer throughput matter. If events for the same entity require ordering, use stable keys so an entity's events land in the same partition; however, multi-input joins still require co-partitioning and can be affected by other partitions in the same task.
 
-### `max.task.idle.ms` và chờ input partition
+### `max.task.idle.ms` and Waiting on Input Partitions
 
-Kafka Streams có cấu hình `max.task.idle.ms` trong các version hỗ trợ để task có thể chờ một khoảng khi một input partition tạm thời không có record, nhằm giảm nguy cơ xử lý dữ liệu từ input khác quá sớm. Cấu hình này có thể cải thiện tính đồng bộ của nhiều input nhưng tăng latency.
+In supported versions, Kafka Streams provides `max.task.idle.ms` so a task can wait briefly when an input partition temporarily lacks records, reducing the risk of prematurely processing records from another input. This setting can improve multi-input alignment at the cost of increased latency.
 
-`max.task.idle.ms` không thay thế grace period:
+`max.task.idle.ms` does not replace the grace period:
 
-- Grace quyết định window/join còn chấp nhận late record hay không.
-- `max.task.idle.ms` ảnh hưởng cách task chờ dữ liệu input khi phối hợp nhiều partition.
-- Cả hai cần được chọn theo latency, skew và độ trễ thực tế.
+- Grace decides whether windows/joins still accept late records.
+- `max.task.idle.ms` governs how long a task waits for input data when coordinating multiple partitions.
+- Both must be chosen based on latency, skew, and real delays.
 
-Không tăng `max.task.idle.ms` vô hạn để che giấu partition bị lag. Cần xử lý nguyên nhân gốc như broker/network, partition skew hoặc consumer throughput.
+Do not set `max.task.idle.ms` infinitely high to hide a lagging partition. Address root causes such as broker/network issues, partition skew, or consumer throughput.
 
-## 12. Chọn grace period bao nhiêu là hợp lý?
+## 12. How Large Should the Grace Period Be?
 
-Grace nên dựa trên phân bố event lateness thực tế, không chọn theo cảm tính. Có thể đo:
+Grace should be grounded in observed event lateness distributions, not guesswork. You can measure:
 
 ```text
 lateness = processing_time - event_time
 ```
 
-Đây là chỉ số quan sát đơn giản; nó không hoàn toàn bằng độ trễ stream-time so với event-time nhưng giúp hiểu phân bố trễ end-to-end. Nên đo theo từng source, partition, event type và thời điểm tải cao.
+This is a simple observability signal; it does not exactly equal stream-time lag relative to event-time, yet it illuminates end-to-end delay distributions. Measure by source, partition, event type, and peak traffic periods.
 
-Một cách chọn:
+One selection process:
 
-1. Thu thập lateness trong điều kiện bình thường và lúc có sự cố.
-2. Tính p50, p95, p99 và maximum có ý nghĩa vận hành.
-3. Xác định mức late mà nghiệp vụ còn muốn chấp nhận.
-4. Chọn grace bao phủ mục tiêu lateness, có thêm biên cho biến động.
-5. Ước lượng chi phí state store, retention, changelog và thời gian phát kết quả.
-6. Chạy thử với event replay/out-of-order và xác nhận tỷ lệ late drop.
-7. Theo dõi sau triển khai và điều chỉnh nếu phân bố thay đổi.
+1. Collect lateness during normal operation and during incidents.
+2. Compute p50, p95, p99, and operationally meaningful maxima.
+3. Determine the lateness level the business wants to accommodate.
+4. Pick a grace covering the target lateness plus margin for variance.
+5. Estimate state store, retention, changelog, and result-emission latency costs.
+6. Test with replayed/out-of-order events and confirm late-drop rates.
+7. Monitor post-deployment and adjust if distributions shift.
 
-Ví dụ:
+Example:
 
-| Phân bố lateness | Grace tham khảo | Đánh đổi |
+| Lateness Distribution | Reference Grace | Trade-off |
 |---|---|---|
-| Hầu hết dưới 2 giây, p99 dưới 10 giây | Vài chục giây | Kết quả nhanh, ít state hơn |
-| p99 khoảng 2 phút | 2–3 phút tùy SLA | Chấp nhận phần lớn event chậm, kết quả window muộn hơn |
-| Có batch/retry trễ 30 phút | Có thể cần hàng chục phút hoặc chiến lược backfill | State và độ trễ tăng đáng kể; nên cân nhắc pipeline sửa sai riêng |
+| Mostly under 2s, p99 under 10s | Tens of seconds | Fast results, smaller state |
+| p99 around 2 minutes | 2–3 minutes per SLA | Accepts most delayed events, delayed window results |
+| Batch/retries delayed 30 minutes | May need tens of minutes or backfill strategy | State and latency rise sharply; consider separate correction pipeline |
 
-Các con số chỉ minh họa. Grace lớn không giải quyết được event bị mất nhiều giờ/ngày hoặc timestamp sai; những trường hợp đó cần replay/backfill hoặc quy trình correction.
+Numbers are illustrative only. Large grace cannot solve events delayed by hours/days or bad timestamps; those cases require replay/backfill or correction workflows.
 
-## 13. Độ trễ kết quả và chi phí của grace lớn
+## 13. Result Latency and Costs of Large Grace Periods
 
-Grace càng lớn, Kafka Streams giữ window có khả năng nhận late event lâu hơn. Điều này ảnh hưởng:
+The larger the grace, the longer Kafka Streams keeps windows eligible for late events. This affects:
 
-- State store giữ nhiều window hơn.
-- Changelog topic phát sinh thêm dữ liệu và retention cần phù hợp.
-- Kết quả cuối của window có thể được xác nhận muộn hơn.
-- Outer/left join có thể chờ lâu hơn trước khi phát unmatched result.
-- Suppression tới khi window đóng sẽ giữ kết quả lâu hơn.
-- Restore/rebalance có thể mất nhiều thời gian hơn khi state lớn.
+- State stores retain more open windows.
+- Changelog topics generate more data and require matching retention.
+- Final window results are confirmed later.
+- Outer/left joins wait longer before emitting unmatched results.
+- Suppression until window close holds results longer.
+- Restore/rebalances take longer with larger state.
 
-Không nên đặt grace rất lớn chỉ để tránh mất event. Nếu event có thể trễ nhiều giờ nhưng phần lớn kết quả cần có trong vài giây, hãy tách luồng:
+Do not set huge grace periods solely to avoid dropping events. If events can arrive hours late while most results are needed in seconds, split the pipeline:
 
-- Luồng realtime dùng grace ngắn để đáp ứng SLA.
-- Luồng reconciliation/backfill xử lý dữ liệu quá trễ và phát correction/upsert.
+- A real-time stream using short grace to meet SLAs.
+- A reconciliation/backfill stream processing severely delayed data and emitting corrections/upserts.
 
-Thiết kế này giúp kết quả realtime nhanh, đồng thời vẫn có cơ chế sửa sai cho dữ liệu đến muộn vượt SLA.
+This design keeps real-time results fast while preserving a correction mechanism for SLA-exceeding late data.
 
-## 14. Suppression và kết quả cuối window
+## 14. Suppression and Final Window Results
 
-Với aggregation, `KTable` có thể phát update mỗi khi state thay đổi. Nếu downstream chỉ cần kết quả cuối khi window đóng, có thể dùng `Suppressed.untilWindowCloses(...)` trong topology phù hợp:
+With aggregations, `KTable` can emit an update whenever state changes. If downstream only needs the final result once a window closes, `Suppressed.untilWindowCloses(...)` can be used in matching topologies:
 
 ```java
 KTable<Windowed<String>, Long> finalCounts = counts.suppress(
@@ -356,134 +356,134 @@ KTable<Windowed<String>, Long> finalCounts = counts.suppress(
                 Suppressed.BufferConfig.unbounded()));
 ```
 
-Suppression giữ kết quả cho tới khi window đóng theo stream-time/grace semantics. Nếu grace dài, kết quả cuối cũng bị trì hoãn tương ứng.
+Suppression holds results until the window closes per stream-time/grace semantics. If grace is long, final results are delayed accordingly.
 
-`BufferConfig.unbounded()` trong ví dụ không giới hạn bộ nhớ buffer và có rủi ro tăng memory. Trong production, cân nhắc buffer có giới hạn, spill-to-disk nếu API/version hỗ trợ, và policy khi buffer đầy. Suppression là cơ chế phát kết quả cuối, không phải cách phát hiện mọi event late hoặc chuyển chúng sang DLT.
+`BufferConfig.unbounded()` in this snippet has no buffer memory limit and risks memory growth. In production, consider bounded buffers, spill-to-disk if supported by your API/version, and full-buffer policies. Suppression controls final emission timing; it is not a mechanism to catch all late events or forward them to a DLT.
 
-## 15. Làm gì với event đến sau grace?
+## 15. What to Do with Events Arriving After Grace?
 
-Khi record quá trễ cho một windowed operation, Kafka Streams không tự động tạo một DLT record nghiệp vụ cho mọi late event. Record có thể bị bỏ qua ở phép toán window/join tương ứng; nhánh topology khác trước phép toán vẫn có thể xử lý record tùy cách khai báo.
+When a record is too late for a windowed operation, Kafka Streams does not automatically create a business DLT record for every late event. The record may be ignored by that window/join operator; other branches earlier in the topology can still process the record depending on topology structure.
 
-Có một số chiến lược:
+Several strategies exist:
 
-### Chấp nhận drop có quan sát
+### Accept Drops with Observability
 
-Nếu nghiệp vụ cho phép bỏ qua event quá trễ, hãy đo số lượng và tỷ lệ late record, log metadata cần thiết và cảnh báo khi vượt ngưỡng. Không log toàn bộ payload nhạy cảm.
+If business rules permit discarding overly late events, measure late record counts and ratios, log essential metadata, and alert above thresholds. Never log full sensitive payloads.
 
-### Lưu raw event trước window operation
+### Persist Raw Events Before Window Operations
 
-Có thể ghi một bản raw/audit stream sang topic lưu trữ trước khi thực hiện windowed aggregation. Topic này tạo nguồn cho backfill và điều tra. Cần retention, ACL và chi phí storage phù hợp.
+Write a raw/audit stream copy to an archival topic before windowed aggregation. This topic provides a source for backfills and investigations. Provision suitable retention, ACLs, and storage costs.
 
-### Tách nhánh kiểm tra lateness
+### Branch Out Lateness Checks
 
-Nếu cần chuyển late event sang topic riêng, phải xây dựng logic phân loại theo cùng timestamp/window semantics trước khi window operation, chẳng hạn Processor API có state/stream-time awareness. Cần bảo đảm logic phân loại khớp với window thực tế; chỉ so sánh với `Instant.now()` sẽ không tương đương stream-time.
+To route late events to a separate topic, build classification logic matching the exact timestamp/window semantics prior to the window operator—for example, a Processor API node with state/stream-time awareness. Ensure the classification logic mirrors actual windows; comparing against `Instant.now()` is not equivalent to stream-time.
 
-### Correction hoặc backfill
+### Correction or Backfill
 
-Với event đến muộn nhưng quan trọng về nghiệp vụ, chạy một luồng sửa sai riêng: đọc raw event, tính lại kết quả hoặc phát correction event/upsert. Downstream cần idempotency/version để correction không ghi đè kết quả mới hơn.
+For late yet business-critical events, run a separate remediation pipeline: read raw events, recompute results, or emit correction/upsert events. Downstream must support idempotency/versioning so corrections do not overwrite newer results.
 
-### Rebuild state
+### State Rebuild
 
-Nếu cần tính lại lịch sử lớn, có thể tạo một Kafka Streams application với `application.id` riêng để rebuild state/output từ nguồn lưu trữ. Cần ghi output sang topic mới hoặc có cơ chế cutover; tránh chạy đồng thời hai application cùng ghi vào một topic nghiệp vụ mà không có quy tắc hợp nhất.
+For large historical recalculations, run a Kafka Streams application with a distinct `application.id` to rebuild state/output from archival storage. Write output to a new topic or coordinate a cutover; avoid running two applications writing concurrently into the same business topic without merge rules.
 
-## 16. Replay không tự làm event hết late
+## 16. Replay Does Not Automatically Make Events Non-Late
 
-Replay một event cũ vào cùng topology không đảm bảo nó được chấp nhận. Nếu stream-time đã tiến xa hơn window end + grace, event replay vẫn có thể quá trễ.
+Replaying an old event into the same topology does not guarantee acceptance. If stream-time has already moved past `windowEnd + grace`, replayed events remain too late.
 
-Khi cần replay/backfill:
+When replaying/backfilling:
 
-- Xác định replay dùng cùng `application.id` hay một application ID riêng.
-- Xác định state store/changelog cũ có được dùng lại hay cần rebuild.
-- Xác định output topic có bị ghi duplicate hay không.
-- Giữ event ID và source position ổn định để downstream deduplicate.
-- Nếu cần tính lại theo lịch sử, dùng topic/output riêng rồi đối soát và cutover.
-- Không reset offset production chỉ để thử replay mà chưa có kế hoạch khôi phục state và output.
+- Decide whether replay uses the same `application.id` or a separate one.
+- Decide whether old state stores/changelogs are reused or rebuilt.
+- Determine whether output topics will receive duplicates.
+- Keep event IDs and source positions stable so downstream can deduplicate.
+- For historical recalculations, use a separate topic/output, reconcile, and cut over.
+- Never reset production offsets just to test a replay without a state and output recovery plan.
 
-Một cách phổ biến là chạy backfill với `application.id` mới và output topic mới, sau đó đối soát/cutover. Cách này tách state của lần tính lại khỏi ứng dụng realtime hiện tại.
+A common pattern runs backfills with a new `application.id` and new output topic, then reconciles and cuts over. This isolates recalculation state from the live real-time application.
 
-## 17. Phân biệt grace, window size, retention và retry
+## 17. Distinguishing Grace, Window Size, Retention, and Retry
 
-| Khái niệm | Câu hỏi trả lời | Không có nghĩa là |
+| Concept | Question Answered | Does Not Mean |
 |---|---|---|
-| Window size | Hai event có thể được gom/join trong khoảng event-time nào? | Thời gian consumer chờ trước khi xử lý |
-| Grace period | Sau khi window kết thúc, còn chấp nhận event đến trễ bao lâu theo stream-time? | Kéo dài khoảng cách event-time giữa hai record |
-| State store retention | Giữ state/window data trong bao lâu? | Cho phép event đến muộn vô hạn |
-| Retry/backoff | Khi xử lý lỗi, thử lại sau bao lâu và bao nhiêu lần? | Làm timestamp event cũ trở thành mới |
-| `max.task.idle.ms` | Task có thể chờ input partition khác bao lâu để đồng bộ xử lý? | Thay thế grace hoặc sửa partition skew |
+| Window size | Within what event-time span can two events be grouped/joined? | How long a consumer waits before processing |
+| Grace period | How long after window end are late events accepted per stream-time? | Extending the event-time distance between two records |
+| State store retention | How long are state/window data retained? | Allowing infinitely late events |
+| Retry/backoff | After a processing error, how long and how often to retry? | Making an old event timestamp new |
+| `max.task.idle.ms` | How long a task waits for another input partition to align processing? | Replacing grace or fixing partition skew |
 
-Ví dụ: window size 5 phút, grace 1 phút, retry 10 lần. Nếu record có event-time thuộc window đã đóng, retry consumer 10 lần không làm window mở lại. Muốn xử lý event đó, cần backfill/correction hoặc tăng grace trong một lần triển khai được kiểm soát.
+Example: 5-minute window, 1-minute grace, 10 retries. If a record's event-time falls in a closed window, retrying the consumer 10 times will not reopen that window. Processing that event requires backfill/correction or raising grace in a controlled deployment.
 
-## 18. Theo dõi late event và stream-time
+## 18. Monitoring Late Events and Stream-Time
 
-Các metric nên quan sát:
+Metrics to observe:
 
-| Metric/đại lượng | Mục đích |
+| Metric/Signal | Purpose |
 |---|---|
-| Event-time lateness p50/p95/p99 | Hiểu độ trễ event so với thời điểm xử lý |
-| Dropped/late records | Đo record bị loại do quá grace hoặc lỗi liên quan |
-| Stream-time theo task | Xác định task đang tiến tới mốc event-time nào |
-| Input partition lag | Tìm partition chậm làm tăng out-of-order |
-| Processing rate và process latency | Phát hiện processor chậm hoặc downstream nghẽn |
-| Window store size/changelog traffic | Đánh giá chi phí state khi tăng grace |
-| Join unmatched/late result | Phát hiện event hai phía đến lệch thời gian |
-| Suppression buffer size | Theo dõi lượng kết quả chờ window đóng |
+| Event-time lateness p50/p95/p99 | Understand event delay relative to processing time |
+| Dropped/late records | Measure records excluded due to grace or related errors |
+| Stream-time per task | Identify how far event-time has progressed per task |
+| Input partition lag | Detect slow partitions increasing out-of-order arrivals |
+| Processing rate and latency | Detect slow processors or downstream bottlenecks |
+| Window store size/changelog traffic | Assess state cost when increasing grace |
+| Join unmatched/late results | Detect asymmetric arrival delays between two streams |
+| Suppression buffer size | Monitor results awaiting window closure |
 
-Tên metric Kafka Streams thay đổi theo version và scope sensor. Hãy kiểm tra metric catalog của đúng Kafka Streams release và exporter. Không gắn dashboard vào một tên metric tự đoán; có thể bổ sung application metric để ghi nhận `eventTime`, `processingTime`, `taskId`, topic/partition và quyết định chấp nhận/loại.
+Exact Kafka Streams metric names vary by version and sensor scope. Check the metric catalog for your exact release and exporter. Do not anchor dashboards on guessed metric names; add application metrics recording `eventTime`, `processingTime`, `taskId`, topic/partition, and accept/drop decisions.
 
-Log nên có event ID, event timestamp, record timestamp, topic, partition, offset, task/application ID và loại xử lý. Tránh dùng event ID/customer ID làm metric label có cardinality cao.
+Logs should contain event ID, event timestamp, record timestamp, topic, partition, offset, task/application ID, and disposition. Avoid high-cardinality metric labels like event ID or customer ID.
 
-## 19. Lỗi thường gặp
+## 19. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Event cũ không cập nhật aggregate | Stream-time đã vượt window end + grace | Kiểm tra stream-time và grace; dùng correction/backfill nếu event quan trọng |
-| Grace tăng nhưng vẫn có event bị drop | Timestamp sai, event trễ vượt grace mới hoặc task stream-time tiến nhanh | Kiểm tra TimestampExtractor, lateness distribution và partition skew |
-| Consumer lag thấp nhưng kết quả window vẫn muộn | Grace dài hoặc suppression chờ window đóng | Xem window/grace/suppression và SLA kết quả |
-| Window không bao giờ đóng | Không có record mới làm stream-time tiến lên | Hiểu stream-time không phải wall-clock; nếu cần phát theo thời gian thực, cân nhắc wall-clock punctuation hoặc logic riêng |
-| Event từ partition chậm bị late | Partition khác trong task tiến stream-time trước | Kiểm tra partition lag/skew, keying và `max.task.idle.ms` |
-| Tăng grace làm disk/memory tăng | Nhiều window được giữ lâu hơn | Sizing store/retention, giới hạn grace theo p99 và tách backfill |
-| Join không có cặp dù cùng key | Event-time chênh quá join window | Kiểm tra timestamp, join window và grace riêng biệt |
-| Outer join phát unmatched quá muộn | Grace dài hoặc stream-time chưa tiến tới mốc đóng | Đánh giá latency và stream-time progression |
-| Replay event vẫn bị drop | Replay dùng state/stream-time đã tiến | Dùng application ID/state mới hoặc quy trình backfill |
-| Dữ liệu sai do fallback timestamp hiện tại | Event cũ bị biến thành event mới | Dùng timestamp nghiệp vụ hợp lệ hoặc quarantine timestamp lỗi |
+| Old event fails to update aggregate | Stream-time passed `windowEnd + grace` | Check stream-time and grace; use correction/backfill if critical |
+| Events still dropped after raising grace | Bad timestamps, delays beyond new grace, or task stream-time advancing fast | Check `TimestampExtractor`, lateness distribution, and partition skew |
+| Consumer lag is low yet window outputs are delayed | Long grace or suppression waiting for window close | Review window/grace/suppression and output SLAs |
+| Windows never close | No new records advancing stream-time | Understand stream-time is not wall-clock; consider wall-clock punctuation or custom logic if real-time emission is needed |
+| Events from slow partition marked late | Another partition in the task advanced stream-time first | Inspect partition lag/skew, keying, and `max.task.idle.ms` |
+| Raising grace spikes disk/memory | More windows retained longer | Size store/retention, cap grace near p99, and split backfills |
+| Join produces no pairs despite matching keys | Event-time difference exceeds join window | Inspect timestamps, join window, and grace separately |
+| Outer join emits unmatched too late | Long grace or stream-time not reaching closure mark | Evaluate latency and stream-time progression |
+| Replayed events still dropped | Replay runs against already-advanced state/stream-time | Use new application ID/state or backfill workflow |
+| Data corrupted by falling back to current time | Old events turned into new events | Use valid business timestamps or quarantine bad timestamps |
 
-## 20. Checklist chọn grace và xử lý late event
+## 20. Checklist for Choosing Grace and Handling Late Events
 
-**Timestamp và partition:**
+**Timestamps and Partitions:**
 
-- Xác định timestamp nào là event-time và ai tạo nó.
-- Dùng UTC/timezone rõ ràng và chuẩn hóa độ chính xác.
-- Kiểm tra timestamp null, âm, quá cũ hoặc tương lai bất thường.
-- Giữ key ổn định để event cùng entity đi cùng partition.
-- Theo dõi partition lag và skew giữa các input.
+- Define which timestamp is event-time and who generates it.
+- Use explicit UTC/timezones and standardize precision.
+- Validate null, negative, overly old, or anomalous future timestamps.
+- Keep keys stable so events for the same entity hit the same partition.
+- Monitor partition lag and skew across inputs.
 
-**Window và grace:**
+**Windows and Grace:**
 
-- Chọn window size theo khoảng thời gian nghiệp vụ.
-- Đo lateness p95/p99 trước khi chọn grace.
-- Cấu hình grace rõ ràng cho từng window/join.
-- Nhớ grace xử lý thứ tự đến, không mở rộng join time difference.
-- Đặt state store retention đủ bao phủ window và grace.
-- Đánh giá suppression và độ trễ phát kết quả cuối.
+- Choose window size according to business time intervals.
+- Measure p95/p99 lateness before choosing grace.
+- Explicitly configure grace for every window/join.
+- Remember grace handles arrival order, not expanding join time differences.
+- Set state store retention to cover window plus grace.
+- Evaluate suppression and final-result emission latency.
 
-**Late-event policy:**
+**Late-Event Policy:**
 
-- Quyết định event quá grace được drop, audit, DLT/quarantine hay correction.
-- Giữ raw event nếu cần khả năng backfill.
-- Không giả định retry sẽ làm event cũ hợp lệ trở lại.
-- Dùng application ID/state/output riêng cho lịch sử rebuild khi phù hợp.
-- Bảo đảm downstream idempotent và xử lý correction theo version.
+- Decide whether post-grace events are dropped, audited, quarantined/DLT, or corrected.
+- Retain raw events if backfill capability is required.
+- Never assume retries make old events valid again.
+- Use isolated application IDs/state/outputs for historical rebuilds when appropriate.
+- Ensure downstream consumers are idempotent and handle versioned corrections.
 
-**Vận hành:**
+**Operations:**
 
-- Theo dõi lateness, late/drop count, stream-time và partition lag.
-- Theo dõi state store, changelog, suppression buffer và restore time.
-- Kiểm thử out-of-order, late trong grace, late ngoài grace và idle partition.
-- Kiểm thử replay/rebuild và đối soát kết quả với nguồn.
-- Xác minh API/metric theo đúng Kafka Streams version.
+- Monitor lateness, late/drop counts, stream-time, and partition lag.
+- Monitor state stores, changelogs, suppression buffers, and restore times.
+- Test out-of-order, late-within-grace, late-past-grace, and idle-partition scenarios.
+- Test replay/rebuilds and reconcile outputs against sources.
+- Verify APIs/metrics against your exact Kafka Streams version.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Event-time mô tả lúc nghiệp vụ xảy ra; processing-time là lúc ứng dụng xử lý; stream-time tiến theo timestamp record mà task quan sát. Out-of-order event chưa chắc bị drop: nếu window còn trong grace, event vẫn có thể cập nhật kết quả. Event chỉ quá trễ cho window khi stream-time đã vượt ranh giới window end cộng grace.
+Event-time describes when a business event occurred; processing-time is when the application processed it; stream-time advances with record timestamps observed by a task. Out-of-order events are not automatically dropped: as long as the window remains within grace, they can update results. Events become too late for a window only after stream-time crosses the `windowEnd + grace` boundary.
 
-Grace period không phải thời gian chờ trước khi xử lý và cũng không mở rộng khoảng cách timestamp của join. Window size xác định event nào có thể thuộc cùng window/join; grace cho phép event đến trễ; retention giữ state; retry xử lý lỗi thực thi. Chọn grace dựa trên phân bố lateness và SLA, đồng thời sizing state store/changelog. Với event vượt grace, cần policy rõ ràng như drop có quan sát, lưu raw, correction hoặc backfill; replay trên state đã tiến không tự làm event cũ được chấp nhận. Thiết kế timestamp, partitioning, window, grace và late-event policy cùng nhau giúp kết quả Kafka Streams đúng hơn khi dữ liệu đến không theo thứ tự.
+A grace period is not a pre-processing wait timer, nor does it widen join timestamp distances. Window size determines which events belong to a window/join; grace permits delayed events; retention preserves state; retries handle execution failures. Choose grace based on lateness distributions and SLAs while sizing state stores and changelogs accordingly. For post-grace events, establish clear policies—observable drops, raw archival, corrections, or backfills; replaying onto already-advanced state will not automatically accept old events. Designing timestamps, partitioning, windows, grace, and late-event policies together ensures Kafka Streams delivers accurate results under out-of-order delivery.

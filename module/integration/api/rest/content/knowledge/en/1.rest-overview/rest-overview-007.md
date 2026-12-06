@@ -1,63 +1,63 @@
-# So sánh REST với SOAP, GraphQL, gRPC và tích hợp bằng sự kiện
+# Comparing REST with SOAP, GraphQL, gRPC, and Event-Driven Integration
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Tổng quan** của module **INTEGRATION_API_REST**, bài học này đặt REST cạnh SOAP, GraphQL, gRPC và tích hợp bằng sự kiện để giải thích mỗi cách tiếp cận giải quyết bài toán nào, trao đổi dữ liệu ra sao và kéo theo những đánh đổi gì.
+In the **Overview** chapter of the **INTEGRATION_API_REST** module, this lesson places REST alongside SOAP, GraphQL, gRPC, and event-driven integration to explain which problem each approach solves, how they exchange data, and what trade-offs they entail.
 
-Module tập trung vào thiết kế REST API dựa trên resource, URI, phương thức và mã trạng thái HTTP, với hợp đồng dữ liệu rõ ràng. Việc so sánh giúp bạn hiểu khi nào thiết kế theo tài nguyên phù hợp, khi nào cần một mô hình bổ sung, và cách đặt REST trong một hệ thống Java/Spring hoặc công nghệ tương đương. Các vấn đề phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử được nhắc đến ở mức định hướng; bài này không triển khai chi tiết từng công nghệ.
+The module focuses on REST API design based on resources, URIs, HTTP methods and status codes, with clear data contracts. Comparing these styles helps you understand when resource-based design fits, when a complementary model is needed, and how to position REST inside a Java/Spring system or equivalent technology. Pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing are touched upon for orientation; this lesson does not dive into detailed implementation of every technology.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phong cách kiến trúc, giao thức thông điệp, ngôn ngữ truy vấn, khung RPC và mô hình tích hợp.
-- So sánh cùng một nghiệp vụ bằng REST, SOAP, GraphQL, gRPC và sự kiện.
-- Giải thích tác động của đồng bộ, bất đồng bộ, timeout, retry và nhất quán dữ liệu.
-- Chọn một tổ hợp phù hợp với người dùng API và yêu cầu nghiệp vụ, thay vì chọn theo tên công nghệ.
+- Distinguish an architectural style, a messaging protocol, a query language, an RPC framework, and an integration model.
+- Compare the same business flow using REST, SOAP, GraphQL, gRPC, and events.
+- Explain the impact of synchronous, asynchronous, timeouts, retries, and data consistency.
+- Choose a combination suited to API consumers and business requirements, rather than choosing by technology name.
 
-## 1. Đang so sánh những khái niệm ở các tầng khác nhau
+## 1. Comparing concepts at different layers
 
-Năm cách gọi này không phải năm giao thức có thể thay thế trực tiếp cho nhau trong mọi hoàn cảnh.
+These five terms are not five protocols directly interchangeable in every situation.
 
-| Cách tiếp cận | Bản chất | Trọng tâm của hợp đồng |
+| Approach | Nature | Focus of the contract |
 | --- | --- | --- |
-| REST | Phong cách kiến trúc cho hệ thống phân tán | Tài nguyên, biểu diễn và giao diện tương tác thống nhất |
-| SOAP | Giao thức trao đổi thông điệp có cấu trúc bằng XML | Envelope, header tùy chọn, body và lỗi SOAP |
-| GraphQL | Ngôn ngữ truy vấn API và quy tắc thực thi trên schema có kiểu | Các field mà client yêu cầu, các kiểu dữ liệu và các operation |
-| gRPC | Khung giao tiếp theo mô hình Remote Procedure Call | Service, phương thức, kiểu request và response |
-| Tích hợp bằng sự kiện | Mô hình cộng tác thông qua các thông báo về sự việc đã xảy ra | Ý nghĩa sự kiện, schema, cách phát và cách tiêu thụ |
+| REST | Architectural style for distributed systems | Resources, representations, and uniform interaction interface |
+| SOAP | XML-based structured message-exchange protocol | Envelope, optional header, body, and SOAP Faults |
+| GraphQL | API query language and execution rules over a typed schema | Fields requested by clients, data types, and operations |
+| gRPC | Remote Procedure Call communication framework | Services, methods, request and response types |
+| Event-driven integration | Collaboration model via notifications about things that happened | Event meaning, schema, publishing, and consumption |
 
-REST thường được áp dụng trên HTTP. SOAP có thể dùng HTTP làm cơ chế vận chuyển nhưng không chỉ giới hạn ở HTTP. GraphQL thường được phục vụ qua HTTP và có thể có cơ chế riêng cho subscription. gRPC thường dùng HTTP/2 và Protocol Buffers. Tích hợp sự kiện thường dùng broker hoặc nền tảng log, nhưng sự kiện cũng có thể được chuyển qua webhook HTTP.
+REST is typically applied over HTTP. SOAP can use HTTP as a transport mechanism but is not restricted to HTTP. GraphQL is usually served over HTTP and may use separate mechanisms for subscriptions. gRPC typically uses HTTP/2 and Protocol Buffers. Event integration often uses brokers or log platforms, though events can also be delivered via HTTP webhooks.
 
-Vì các khái niệm nằm ở các tầng khác nhau, một hệ thống có thể đồng thời cung cấp REST API, gọi một service bằng gRPC và phát sự kiện. Một subscription GraphQL cũng có thể lấy dữ liệu từ luồng sự kiện phía sau; nó không tự trở thành một hàng đợi bền vững chỉ vì có dữ liệu đẩy tới client.
+Because these concepts operate at different layers, a system can simultaneously expose a REST API, call a service via gRPC, and emit events. A GraphQL subscription can also draw data from an underlying event stream; it does not turn into a durable queue merely because data is pushed to clients.
 
-Điểm cần so sánh là **đơn vị tương tác, hợp đồng, vòng đời xử lý và cách vận hành** của từng lựa chọn.
+What matters for comparison is the **unit of interaction, contract, processing lifecycle, and operational model** of each option.
 
-## 2. Dùng cùng một nghiệp vụ để so sánh
+## 2. Using the same business domain to compare
 
-Giả sử hệ thống bán hàng cần thực hiện bốn việc:
+Suppose a sales system needs to perform four tasks:
 
-1. Tạo đơn hàng gồm mã sản phẩm và số lượng.
-2. Đọc trạng thái đơn hàng.
-3. Trao đổi với dịch vụ tồn kho.
-4. Cho dịch vụ thông báo và phân tích biết rằng đơn hàng đã được tạo.
+1. Create an order consisting of product IDs and quantities.
+2. Read order status.
+3. Communicate with the inventory service.
+4. Let the notification and analytics services know that an order was created.
 
-Đơn `ord-123` có thể ở trạng thái `PENDING` sau khi được tạo. Điều đó chỉ nói đơn hàng đã tồn tại và đang chờ các bước tiếp theo; chưa có nghĩa đã thanh toán, giữ hàng hoặc giao hàng thành công.
+Order `ord-123` may enter `PENDING` status after creation. That only states the order exists and awaits subsequent steps; it does not mean payment, inventory reservation, or delivery succeeded.
 
-Trong tất cả các cách tiếp cận, hợp đồng vẫn phải trả lời những câu hỏi chung:
+Across all approaches, the contract must still answer common questions:
 
-- Ai được tạo và đọc đơn hàng này?
-- `quantity` có phải số nguyên dương không?
-- Tạo đơn xong có bảo đảm giữ hàng ngay không?
-- Client phải làm gì nếu không nhận được phản hồi?
-- Gửi lại yêu cầu có tạo trùng đơn không?
-- Định dạng dữ liệu thay đổi thì các bên cũ có tiếp tục hoạt động không?
+- Who is permitted to create and read this order?
+- Must `quantity` be a positive integer?
+- Does creating an order guarantee immediate inventory reservation?
+- What must the client do if no response arrives?
+- Will resending the request create a duplicate order?
+- If the data format changes, will existing consumers continue working?
 
-Không công nghệ nào tự trả lời đầy đủ các câu hỏi đó chỉ bằng việc được lựa chọn.
+No technology answers these questions completely just by being chosen.
 
-## 3. REST: tương tác với tài nguyên qua ngữ nghĩa HTTP
+## 3. REST: interacting with resources via HTTP semantics
 
-### 3.1. Cách thể hiện nghiệp vụ
+### 3.1. How business logic is expressed
 
-Với thiết kế theo tài nguyên trên HTTP, client có thể tạo đơn bằng:
+With a resource-oriented design over HTTP, a client can create an order via:
 
 ```http
 POST /orders HTTP/1.1
@@ -72,7 +72,7 @@ Accept: application/json
 }
 ```
 
-Nếu tài nguyên đơn hàng đã được tạo, server trả:
+If the order resource was created, the server returns:
 
 ```http
 HTTP/1.1 201 Created
@@ -85,27 +85,27 @@ Content-Type: application/json
 }
 ```
 
-Client đọc lại bằng `GET /orders/ord-123`. URI định danh tài nguyên, còn phương thức và mã trạng thái HTTP góp phần diễn đạt yêu cầu và kết quả.
+The client reads it back with `GET /orders/ord-123`. URIs identify resources, while HTTP methods and status codes help express requests and outcomes.
 
-Một API không trở thành REST chỉ vì có URI dạng danh từ và trả JSON. REST còn có các ràng buộc client–server, stateless, cache, uniform interface, layered system và code on demand tùy chọn. Uniform interface bao gồm cả hypermedia dẫn dắt các tương tác tiếp theo. Ví dụ đơn giản trên minh họa cách thiết kế tài nguyên, chưa chứng minh toàn bộ hệ thống tuân thủ mọi ràng buộc REST.
+An API does not become REST simply by having noun-based URIs and returning JSON. REST also includes client–server, stateless, cache, uniform interface, layered system, and optional code-on-demand constraints. Uniform interface includes hypermedia guiding subsequent interactions. The simple example above illustrates resource design, without proving the entire system obeys all REST constraints.
 
-### 3.2. Thế mạnh và chi phí
+### 3.2. Strengths and costs
 
-REST trên HTTP cho phép tận dụng ngữ nghĩa chuẩn của phương thức, mã trạng thái, header, cache có điều kiện và các lớp trung gian. Hợp đồng HTTP dễ được quan sát qua công cụ thông dụng và có thể mô tả bằng OpenAPI.
+REST over HTTP enables leveraging standard semantics of methods, status codes, headers, conditional caching, and intermediary layers. HTTP contracts are easily inspected with common tools and can be described with OpenAPI.
 
-Chi phí nằm ở việc mô hình hóa tài nguyên và thống nhất quy ước: phân trang, lọc dữ liệu, biểu diễn lỗi, chuyển trạng thái và idempotency. Những việc này không tự xuất hiện khi thêm `@RestController` trong Spring.
+The cost lies in modeling resources and standardizing conventions: pagination, filtering, error representations, state transitions, and idempotency. None of these appear automatically when adding `@RestController` in Spring.
 
-Một màn hình cần thông tin từ nhiều tài nguyên có thể phải gọi nhiều endpoint, hoặc cần một endpoint tổng hợp phù hợp. Đây là quyết định thiết kế, không phải bằng chứng REST luôn gây nhiều lượt gọi. REST không cấm server trả biểu diễn tổng hợp hoặc hỗ trợ chọn field theo hợp đồng.
+A screen needing data from multiple resources might call several endpoints, or use an appropriate composite endpoint. That is a design decision, not proof that REST always causes excessive round trips. REST does not prohibit a server from returning composite representations or supporting field selection per contract.
 
-Cache cũng không tự động đúng cho mọi tài nguyên. Dữ liệu đơn hàng thường gắn với quyền truy cập; khả năng lưu và tái sử dụng response phải được công bố phù hợp, thay vì suy ra chỉ từ phương thức `GET`.
+Caching is also not automatically right for every resource. Order data is usually tied to access permissions; reusability of responses must be declared appropriately rather than inferred solely from the `GET` method.
 
-## 4. SOAP: trao đổi thông điệp XML theo hợp đồng
+## 4. SOAP: contract-based XML message exchange
 
-### 4.1. Envelope và thao tác nghiệp vụ
+### 4.1. Envelope and business operations
 
-SOAP định nghĩa một envelope XML. Header là phần tùy chọn cho thông tin mở rộng; body mang nội dung cần xử lý hoặc một SOAP Fault. SOAP không bắt buộc mọi tương tác phải được hiểu như một lời gọi hàm; nó cũng hỗ trợ cách tổ chức thông điệp theo tài liệu.
+SOAP defines an XML envelope. The header is optional for extension metadata; the body carries the payload to process or a SOAP Fault. SOAP does not force every interaction to be treated like a function call; it also supports document-style message organization.
 
-Ví dụ request SOAP 1.2 trên HTTP, với body do hợp đồng nghiệp vụ quy định:
+Example of a SOAP 1.2 request over HTTP, with the body defined by a business contract:
 
 ```http
 POST /OrderService HTTP/1.1
@@ -125,29 +125,29 @@ Content-Type: application/soap+xml; charset=utf-8; action="urn:orders:CreateOrde
 </soap:Envelope>
 ```
 
-Namespace của envelope và media type trong ví dụ thuộc SOAP 1.2; không nên trộn tùy tiện với envelope hoặc quy ước header của SOAP 1.1. Tên `CreateOrderRequest`, namespace `urn:orders` và cấu trúc `Item` là phần hợp đồng ví dụ, không do SOAP tự quy định.
+The envelope namespace and media type in the example belong to SOAP 1.2; do not arbitrarily mix them with SOAP 1.1 envelopes or header conventions. The name `CreateOrderRequest`, namespace `urn:orders`, and `Item` structure belong to the example contract, not defined by SOAP itself.
 
-SOAP service thường dùng WSDL để mô tả service, operation, message và binding; XML Schema có thể mô tả các cấu trúc dữ liệu liên quan. Công cụ có thể dựa trên hợp đồng đó để sinh mã phía client và server.
+SOAP services commonly use WSDL to describe services, operations, messages, and bindings; XML Schema can describe the associated data structures. Tooling can generate client and server code from that contract.
 
-### 4.2. Thế mạnh và chi phí
+### 4.2. Strengths and costs
 
-SOAP đáng cân nhắc khi đối tác đã có hợp đồng WSDL, các kiểu dữ liệu XML và bộ công cụ tích hợp tương ứng. Một tổ chức có thể đang phụ thuộc vào các tiêu chuẩn mở rộng thuộc họ WS-* cho yêu cầu cụ thể.
+SOAP is worth considering when a partner already has WSDL contracts, XML data types, and corresponding integration tooling. An organization may rely on extension standards in the WS-* family for specific requirements.
 
-Các khả năng như bảo mật ở mức thông điệp, truyền tin tin cậy hoặc phối hợp giao dịch thuộc các tiêu chuẩn và cấu hình bổ sung. Dùng SOAP cơ bản không tự bảo đảm các khả năng đó.
+Capabilities such as message-level security, reliable messaging, or transaction coordination belong to additional standards and configurations. Using basic SOAP does not automatically guarantee them.
 
-Chi phí thường nằm ở việc quản lý XML, namespace, schema, binding và khả năng tương thích của các extension. Envelope và XML có thể làm payload lớn hơn một số biểu diễn khác cho cùng dữ liệu, nhưng kết luận hiệu năng cần đo trên thông điệp và hạ tầng thực tế.
+Costs typically involve managing XML, namespaces, schemas, bindings, and extension compatibility. Envelopes and XML can produce larger payloads than some other representations for the same data, though performance conclusions require measuring actual messages and infrastructure.
 
-SOAP có cơ chế Fault riêng. Khi vận chuyển qua HTTP, cần phân biệt lỗi HTTP, lỗi phân tích envelope và lỗi nghiệp vụ trong thông điệp. Chỉ kiểm tra xem client có nhận được một XML hay không chưa đủ xác định lời gọi thành công.
+SOAP has its own Fault mechanism. When transported over HTTP, you must distinguish HTTP errors, envelope parsing errors, and business errors inside the message. Checking only whether the client received an XML response is not enough to determine the call succeeded.
 
-Trong hệ sinh thái Java, có thể triển khai hoặc tiêu thụ SOAP bằng các công cụ phù hợp, chẳng hạn Spring Web Services hoặc một bộ công cụ hỗ trợ WSDL. Việc chọn công cụ phải theo đúng binding và yêu cầu của đối tác.
+In the Java ecosystem, SOAP can be implemented or consumed with appropriate tooling, such as Spring Web Services or a WSDL-capable toolkit. Tool selection must align with the partner's exact bindings and requirements.
 
-## 5. GraphQL: client chọn dữ liệu trên một schema có kiểu
+## 5. GraphQL: client selects data over a typed schema
 
-### 5.1. Schema và tập field được yêu cầu
+### 5.1. Schema and requested field sets
 
-GraphQL cho phép client mô tả hình dạng dữ liệu cần lấy từ schema mà server công bố. Nó không phải ngôn ngữ truy vấn trực tiếp mọi database, và client chỉ được truy cập những field được schema cùng logic thực thi cho phép.
+GraphQL lets clients describe the shape of data to retrieve from a schema published by the server. It is not a direct query language for arbitrary databases, and clients can only access fields permitted by the schema and execution logic.
 
-Ví dụ operation đọc đơn hàng:
+Example operation to read an order:
 
 ```graphql
 query OrderDetail($id: ID!) {
@@ -162,7 +162,7 @@ query OrderDetail($id: ID!) {
 }
 ```
 
-Variables tương ứng:
+Corresponding variables:
 
 ```json
 {
@@ -170,7 +170,7 @@ Variables tương ứng:
 }
 ```
 
-Server có thể trả:
+The server may return:
 
 ```json
 {
@@ -186,11 +186,11 @@ Server có thể trả:
 }
 ```
 
-Một màn hình khác có thể chỉ chọn `id` và `status`. Điều đó giúp giảm dữ liệu không cần thiết so với một response cố định chứa nhiều field. Tuy nhiên, client chọn ít field không tự bảo đảm server truy vấn database ít hơn; resolver và lớp truy cập dữ liệu vẫn phải được thiết kế phù hợp.
+Another screen might select only `id` and `status`. This reduces unneeded payload compared to a fixed response containing many fields. However, a client selecting fewer fields does not automatically ensure the server queries the database less; resolvers and data-access layers still need proper design.
 
-### 5.2. Thay đổi dữ liệu, lỗi và cache
+### 5.2. Mutations, errors, and caching
 
-GraphQL phân biệt query, mutation và subscription. Ví dụ mutation, giả sử schema đã định nghĩa input và field tương ứng:
+GraphQL distinguishes queries, mutations, and subscriptions. Example mutation, assuming the schema defines the corresponding input and fields:
 
 ```graphql
 mutation CreateOrder($input: CreateOrderInput!) {
@@ -201,25 +201,25 @@ mutation CreateOrder($input: CreateOrderInput!) {
 }
 ```
 
-Mutation không tự tạo transaction bao trùm mọi service, không tự chống tạo trùng khi retry và không bảo đảm mọi side effect được rollback nếu một bước thất bại. Những điều đó thuộc triển khai và hợp đồng nghiệp vụ.
+A mutation does not automatically create a transaction spanning multiple services, does not prevent duplicates on retry, and does not guarantee all side effects roll back if one step fails. Those belong to implementation and business contracts.
 
-Một GraphQL server có thể tổng hợp dữ liệu từ database, REST API hoặc các service khác. Nếu mỗi đơn hoặc mỗi item làm phát sinh thêm một truy vấn riêng, server có thể gặp vấn đề N+1: một truy vấn ban đầu kéo theo nhiều truy vấn con. Batching và thiết kế resolver giúp xử lý vấn đề này, nhưng GraphQL không tự loại bỏ nó.
+A GraphQL server can aggregate data from databases, REST APIs, or other services. If each order or item triggers a separate query, the server can hit the N+1 problem: one initial query triggers many sub-queries. Batching and resolver design address this, though GraphQL does not eliminate it automatically.
 
-Khi dùng HTTP, nhiều triển khai cung cấp một endpoint như `/graphql`. Đường dẫn này là quy ước triển khai, không phải yếu tố duy nhất định nghĩa GraphQL. Query có thể được vận chuyển bằng `GET` theo hợp đồng hỗ trợ; không thể suy ra mọi GraphQL operation đều bắt buộc dùng `POST` hoặc không thể cache.
+Over HTTP, many implementations expose a single endpoint such as `/graphql`. That path is an implementation convention, not the sole defining feature of GraphQL. Queries can be transported via `GET` under supporting contracts; one cannot assume every GraphQL operation must use `POST` or is uncacheable.
 
-So với `GET` trên các URI tài nguyên ổn định, cache dùng chung có thể cần thêm thiết kế cho operation, variables, danh tính người gọi và định dạng vận chuyển. Client cũng có thể có cache riêng dựa trên định danh dữ liệu.
+Compared to `GET` over stable resource URIs, shared caching may need extra design around operations, variables, caller identity, and transport format. Clients can also maintain private caches keyed by data identifiers.
 
-Response GraphQL có thể chứa cả `data` và `errors` khi có kết quả một phần. Client cần xem nội dung này cùng mã HTTP; không nên mặc định mọi response `200` đều có đủ dữ liệu, hoặc mọi lỗi GraphQL đều luôn được trả bằng `200`.
+A GraphQL response can contain both `data` and `errors` for partial results. Clients must inspect this content alongside HTTP status codes; do not assume every `200` response has complete data, or that every GraphQL error is always returned with `200`.
 
-GraphQL phù hợp với các giao diện cần nhiều hình dạng dữ liệu và thường xuyên thay đổi cách tổng hợp. Đổi lại, server phải quản lý chi phí truy vấn, phân quyền theo đối tượng hoặc field, quan sát resolver và tiến hóa schema. Trong Java/Spring, Spring for GraphQL là một lựa chọn để tích hợp mô hình này với ứng dụng.
+GraphQL suits UIs needing varied data shapes and frequent changes in aggregation. In return, the server must manage query cost, object- or field-level authorization, resolver observability, and schema evolution. In Java/Spring, Spring for GraphQL is one option for integrating this model into applications.
 
-## 6. gRPC: gọi service với hợp đồng có kiểu
+## 6. gRPC: calling services with typed contracts
 
-### 6.1. Service và message
+### 6.1. Services and messages
 
-gRPC tổ chức API thành service và các phương thức từ xa. Cách dùng phổ biến là định nghĩa hợp đồng bằng Protocol Buffers rồi sinh mã client/server cho những ngôn ngữ được hỗ trợ.
+gRPC organizes APIs into services and remote methods. The common usage defines contracts in Protocol Buffers and generates client/server code for supported languages.
 
-Một hợp đồng minh họa:
+An illustrative contract:
 
 ```proto
 syntax = "proto3";
@@ -251,37 +251,37 @@ message Order {
 }
 ```
 
-Client gọi `OrderService.GetOrder` với một `GetOrderRequest`, rồi nhận một `Order`. Cách nhìn của client là gọi phương thức có kiểu, thay vì tự chọn phương thức HTTP để tương tác với URI tài nguyên.
+The client calls `OrderService.GetOrder` with a `GetOrderRequest` and receives an `Order`. From the client's perspective, it is invoking a typed method rather than picking HTTP methods to interact with resource URIs.
 
-Các số `1`, `2`, `3` là field number trong hợp đồng Protocol Buffers. Chúng tham gia định danh field trên wire; không thể đổi hoặc tái sử dụng tùy tiện chỉ vì tên field đã thay đổi. Hợp đồng có kiểu cũng chưa bảo đảm `quantity` dương: quy tắc nghiệp vụ đó vẫn cần validation.
+The numbers `1`, `2`, `3` are field numbers in the Protocol Buffers contract. They identify fields on the wire; they cannot be arbitrarily changed or reused just because a field name changed. Typed contracts also do not guarantee `quantity` is positive: that business rule still requires validation.
 
-Trong Java, mã được sinh cung cấp stub và các lớp message. Tên phương thức Java cụ thể tuân theo quy tắc của bộ sinh mã; ứng dụng không gọi trực tiếp một biểu thức Java tên `OrderService.GetOrder` chỉ vì hợp đồng dùng cách viết đó.
+In Java, generated code provides stubs and message classes. Concrete Java method names follow the code generator's rules; an application does not literally invoke a Java expression named `OrderService.GetOrder` just because the contract uses that syntax.
 
-### 6.2. Streaming, deadline và môi trường client
+### 6.2. Streaming, deadlines, and client environments
 
-gRPC hỗ trợ unary RPC, server streaming, client streaming và bidirectional streaming. Các phương thức trong ví dụ trên là unary: một request, một response. Không phải mỗi service gRPC đều sử dụng streaming.
+gRPC supports unary RPC, server streaming, client streaming, and bidirectional streaming. The methods in the example above are unary: one request, one response. Not every gRPC service uses streaming.
 
-HTTP/2 và biểu diễn Protocol Buffers thường tạo điều kiện thuận lợi cho giao tiếp có kiểu và truyền dữ liệu hiệu quả. Điều đó không đủ để khẳng định gRPC luôn nhanh hơn REST: thời gian nghiệp vụ, số lượt gọi, kích thước payload, mạng và cách quản lý kết nối đều ảnh hưởng kết quả.
+HTTP/2 and Protocol Buffers representations often favor typed communication and efficient data transfer. That alone is not enough to assert gRPC is always faster than REST: business execution time, call counts, payload size, network, and connection management all affect results.
 
-gRPC có status của RPC như `NOT_FOUND` hoặc `DEADLINE_EXCEEDED`. Client cần hiểu status đó theo cơ chế gRPC, thay vì ánh xạ máy móc mỗi lỗi thành một mã HTTP tương ứng.
+gRPC has RPC statuses like `NOT_FOUND` or `DEADLINE_EXCEEDED`. Clients must interpret those statuses via gRPC mechanisms rather than mechanically mapping every error to an HTTP status code.
 
-Một deadline cho biết client sẵn sàng chờ đến lúc nào. Nếu deadline hết hạn, không thể mặc định server chắc chắn chưa tạo đơn hoặc đã rollback. Lời gọi từ xa có thể đã tạo side effect trước khi client biết kết quả; hợp đồng idempotency vẫn cần thiết cho thao tác có thể được gửi lại.
+A deadline states how long the client is willing to wait. If a deadline expires, you cannot assume the server definitely did not create the order or rolled back. The remote call may have caused side effects before the client learned the result; an idempotency contract is still required for retryable operations.
 
-Native gRPC không được gọi từ mọi trình duyệt theo cùng cách với một request HTTP thông thường bằng `fetch`. Khi phục vụ trình duyệt, có thể cần gRPC-Web, gateway hoặc một API thích ứng phù hợp. Các lựa chọn đó có khả năng và chi phí riêng; phải xem nhu cầu client trước khi chọn giao diện công khai.
+Native gRPC cannot be called from every browser in the same manner as a standard HTTP request using `fetch`. When serving browsers, gRPC-Web, a gateway, or an adaptation API may be needed. Those options carry their own capabilities and costs; evaluate client needs before choosing a public interface.
 
-gRPC đáng cân nhắc cho giao tiếp giữa các service cần schema có kiểu, code generation hoặc streaming. Đổi lại, các bên phải quản lý bộ sinh mã, tương thích schema, deadline, status và hạ tầng hỗ trợ giao thức.
+gRPC is worth considering for inter-service communication needing typed schemas, code generation, or streaming. In exchange, teams must manage code generators, schema compatibility, deadlines, statuses, and protocol-supporting infrastructure.
 
-## 7. Tích hợp bằng sự kiện: công bố một sự việc đã xảy ra
+## 7. Event-driven integration: publishing facts that happened
 
-### 7.1. Phân biệt command và event
+### 7.1. Distinguish commands from events
 
-**Command** yêu cầu một bên thực hiện công việc, ví dụ `CreateOrder`. **Event** thông báo một sự việc đã xảy ra, ví dụ `OrderCreated`.
+A **command** requests a party to perform work, e.g., `CreateOrder`. An **event** announces a fact that already happened, e.g., `OrderCreated`.
 
-Tên gọi có thể là dấu hiệu, nhưng ý nghĩa hợp đồng mới quyết định. Một message tên `OrderCreated` được phát trước khi tạo đơn, với mong muốn consumer tạo đơn giúp mình, thực chất đang mang vai trò command dù tên ở thì quá khứ.
+Naming can be a clue, but contract meaning decides. A message named `OrderCreated` emitted before creating an order, expecting a consumer to create the order on its behalf, is actually acting as a command despite its past-tense name.
 
-Cả command và event đều có thể đi qua message broker. Vì vậy, dùng queue hoặc xử lý bất đồng bộ chưa đủ để kết luận hệ thống đang tích hợp bằng sự kiện.
+Both commands and events can travel through a message broker. Thus, using a queue or asynchronous processing is not enough to conclude a system uses event-driven integration.
 
-Ví dụ một event sau khi đơn đã được tạo:
+Example of an event after an order has been created:
 
 ```json
 {
@@ -301,165 +301,165 @@ Ví dụ một event sau khi đơn đã được tạo:
 }
 ```
 
-Cấu trúc này là envelope ví dụ do hệ thống tự định nghĩa, không phải một chuẩn sự kiện bắt buộc. `eventVersion` là phiên bản schema của loại event trong hợp đồng này, không phải số lần đơn hàng đã thay đổi. `eventId` nhận diện một sự kiện, không tự tạo cơ chế chống thực thi lặp ở consumer.
+This structure is an illustrative custom envelope, not a mandatory event standard. `eventVersion` is the schema version of the event type in this contract, not the number of times the order has changed. `eventId` identifies a specific event; it does not automatically create duplicate-execution protection in consumers.
 
-`OrderCreated` không có nghĩa `OrderPaid`, `StockReserved` hay `OrderDelivered`. Tên và tài liệu sự kiện phải xác định rõ sự thật nào đã được xác nhận.
+`OrderCreated` does not mean `OrderPaid`, `StockReserved`, or `OrderDelivered`. Event names and documentation must precisely state which fact has been confirmed.
 
-### 7.2. Nhiều consumer và nhất quán cuối cùng
+### 7.2. Multiple consumers and eventual consistency
 
-Sau khi đơn được lưu, dịch vụ đơn hàng phát sự kiện. Dịch vụ thông báo có thể gửi thông báo; dịch vụ phân tích cập nhật báo cáo. Producer không nhất thiết phải chờ cả hai consumer xử lý xong để trả kết quả tạo đơn cho client.
+After the order is saved, the order service emits the event. The notification service can send alerts; the analytics service updates reports. The producer does not necessarily wait for both consumers to finish before returning the order-creation result to the client.
 
-Ưu điểm là giảm phụ thuộc về thời điểm hoạt động và cho phép thêm các consumer độc lập, nếu cơ chế phân phối và lưu giữ hỗ trợ. Tuy nhiên, các bên vẫn phụ thuộc vào ý nghĩa và schema của sự kiện.
+The benefit is reducing temporal coupling and enabling independent consumers to be added, provided delivery and retention mechanisms support it. However, parties still depend on the meaning and schema of the event.
 
-Dữ liệu ở consumer có thể chậm hơn dữ liệu của dịch vụ đơn hàng. Đây là một trường hợp **eventual consistency**: các bản sao hoặc projection được cập nhật sau, theo các điều kiện xử lý và phục hồi đã thiết kế. Không có bảo đảm hệ thống sẽ hội tụ chỉ bằng cách gọi nó là eventual consistency; còn cần xử lý lỗi và bảo đảm sự kiện có thể được xử lý lại khi cần.
+Data in consumers may lag behind data in the order service. This is a case of **eventual consistency**: replicas or projections update later under designed processing and recovery conditions. Calling it eventual consistency does not guarantee the system will converge; error handling and ensuring events can be reprocessed when needed are still required.
 
-Tích hợp bằng sự kiện cũng không thay thế mọi API đọc. Ứng dụng có thể vẫn dùng REST hoặc GraphQL để đọc một projection do consumer xây dựng. Khi đó, hợp đồng cần nói rõ mức độ trễ mà người dùng có thể quan sát.
+Event-driven integration also does not replace all read APIs. An application may still use REST or GraphQL to read a projection built by a consumer. In that case, the contract must state the observable staleness window users may encounter.
 
-### 7.3. Delivery, thứ tự và chống xử lý trùng
+### 7.3. Delivery, ordering, and duplicate handling
 
-Không nên mặc định một broker bất kỳ bảo đảm mọi sự kiện được xử lý đúng một lần hoặc giữ nguyên thứ tự toàn cục.
+Do not assume an arbitrary broker guarantees every event is processed exactly once or preserves global ordering.
 
-- Với cơ chế phân phối ít nhất một lần, cùng event có thể đến consumer nhiều lần.
-- Thứ tự có thể chỉ được bảo đảm trong một phạm vi như partition hoặc khóa; phạm vi cụ thể phụ thuộc hệ thống và cấu hình.
-- Retry có thể kéo dài thời gian hoàn tất, còn một sự kiện lỗi liên tục có thể cần cơ chế cách ly và xử lý lại có kiểm soát.
-- Khả năng phát lại phụ thuộc thời gian lưu, cách lưu và quyền truy cập; không phải mọi queue đều là một log cho phép đọc lại tùy ý.
+- Under at-least-once delivery, the same event can reach a consumer multiple times.
+- Ordering may only be guaranteed within a scope such as a partition or key; exact scope depends on the system and configuration.
+- Retries can lengthen completion time, while persistently failing events may need isolation and controlled reprocessing.
+- Replayability depends on retention duration, storage, and access rights; not every queue is a log permitting arbitrary re-reads.
 
-Consumer có thể dùng `eventId` để nhận biết sự kiện đã xử lý. Việc ghi dấu đã xử lý và cập nhật dữ liệu cục bộ cần phối hợp phù hợp, chẳng hạn trong cùng transaction cục bộ khi có thể. Nếu ghi dấu trước rồi ứng dụng chết trước khi cập nhật dữ liệu, lần nhận lại có thể bị bỏ qua sai.
+Consumers can use `eventId` to recognize already-processed events. Recording the processed marker and updating local data must be coordinated properly, such as in the same local transaction when possible. If the marker is recorded first and the application crashes before updating data, redelivery could be erroneously skipped.
 
-Với side effect bên ngoài như gửi thông báo qua một nhà cung cấp khác, một transaction database cục bộ chưa đủ bao trùm tất cả. Cần xem khả năng idempotency của bên nhận hoặc cách đối soát kết quả. Một nhãn “exactly once” trên một thành phần không tự bảo đảm toàn bộ quy trình nghiệp vụ chỉ gây tác động đúng một lần.
+For external side effects such as sending notifications through a third-party provider, a local database transaction cannot cover everything. Examine recipient idempotency or result reconciliation. An "exactly once" label on one component does not guarantee the entire business workflow produces effects only once.
 
-### 7.4. Tránh khoảng trống giữa lưu đơn và phát sự kiện
+### 7.4. Avoiding gaps between saving the order and publishing the event
 
-Nếu ứng dụng làm hai việc độc lập:
+If the application does two independent steps:
 
 ```text
-1. Lưu đơn hàng vào database.
-2. Gửi OrderCreated tới broker.
+1. Save order to database.
+2. Send OrderCreated to broker.
 ```
 
-ứng dụng có thể dừng sau bước 1. Đơn đã có nhưng các consumer không nhận được sự kiện. Nếu gửi trước rồi transaction lưu đơn thất bại, consumer có thể nhận một sự kiện không phản ánh dữ liệu đã commit.
+the application might crash after step 1. The order exists, yet consumers never receive the event. If it sends first and then the order-saving transaction fails, consumers may receive an event not reflecting committed data.
 
-Một cách xử lý là **transactional outbox**:
+One way to address this is the **transactional outbox**:
 
-1. Ghi đơn hàng và bản ghi outbox trong cùng transaction cục bộ.
-2. Một tiến trình đọc outbox đã commit và phát sự kiện.
-3. Tiến trình quản lý trạng thái phát và retry khi cần.
+1. Write the order and an outbox record within the same local transaction.
+2. A relay process reads committed outbox records and publishes events.
+3. The process manages publish state and retries as needed.
 
-Outbox giúp nối việc lưu trạng thái với ý định phát sự kiện, nhưng tiến trình phát vẫn có thể gửi lặp. Consumer vẫn phải xử lý duplicate phù hợp. Outbox cũng không tự hoàn tất các bước giữ hàng, thanh toán hoặc giao hàng; những quy trình đó có hợp đồng và cơ chế điều phối riêng.
+An outbox bridges saving state with the intent to emit events, yet the relay process can still publish duplicates. Consumers must still handle duplicates appropriately. An outbox also does not automatically complete inventory reservation, payment, or delivery; those workflows have their own contracts and coordination mechanisms.
 
-## 8. Bảng so sánh theo các câu hỏi thiết kế
+## 8. Comparison tables by design question
 
-### 8.1. Hợp đồng và trải nghiệm client
+### 8.1. Contracts and client experience
 
-| Tiêu chí | REST trên HTTP | SOAP | GraphQL | gRPC | Sự kiện |
+| Criterion | REST over HTTP | SOAP | GraphQL | gRPC | Events |
 | --- | --- | --- | --- | --- | --- |
-| Đơn vị chính | Tài nguyên và biểu diễn | Thông điệp và operation theo hợp đồng | Field và operation trên schema | Phương thức của service | Sự việc đã xảy ra |
-| Hợp đồng thường dùng | OpenAPI cho phần HTTP | WSDL và XML Schema | GraphQL schema | File `.proto` | Schema payload và hợp đồng kênh phân phối |
-| Cách nhận kết quả phổ biến | HTTP response; có thể theo dõi tác vụ | Response hoặc mẫu trao đổi đã quy định | Kết quả query/mutation; subscription theo cơ chế hỗ trợ | Response unary hoặc stream | Consumer xử lý độc lập; không có response nghiệp vụ tức thời mặc định |
-| Ai chọn hình dạng dữ liệu? | Server định nghĩa biểu diễn; có thể hỗ trợ chọn field | Hợp đồng message định nghĩa | Client chọn các field được schema cho phép | Kiểu message trong hợp đồng | Producer và hợp đồng sự kiện định nghĩa |
-| Phù hợp với trình duyệt | Thường thuận tiện qua HTTP | Có thể gọi nhưng cần xử lý SOAP và các ràng buộc trình duyệt | Thường thuận tiện qua HTTP client | Thường cần lớp thích ứng cho native gRPC | Thường cần API, webhook hoặc kênh đẩy phù hợp |
+| Primary unit | Resources and representations | Messages and operations per contract | Fields and operations over a schema | Service methods | Facts that happened |
+| Common contract | OpenAPI for the HTTP portion | WSDL and XML Schema | GraphQL schema | `.proto` files | Payload schemas and channel contracts |
+| Common way to receive results | HTTP response; optional job tracking | Response or defined exchange pattern | Query/mutation results; subscriptions via supported transport | Unary response or stream | Consumers process independently; no default immediate business response |
+| Who chooses data shape? | Server defines representations; may support field selection | Message contract defines it | Client selects fields allowed by schema | Message types in contract | Producer and event contract define it |
+| Browser suitability | Usually convenient over HTTP | Callable but requires handling SOAP and browser constraints | Usually convenient via HTTP client | Usually requires adaptation layer for native gRPC | Usually requires suitable API, webhook, or push channel |
 
-OpenAPI không phải bằng chứng tuân thủ REST; nó cũng mô tả được HTTP API theo kiểu RPC. Schema sự kiện có thể dùng JSON Schema, Avro hoặc Protocol Buffers; hợp đồng như AsyncAPI có thể mô tả thêm kênh và message. Công cụ mô tả hợp đồng không thay thế quy định về ý nghĩa nghiệp vụ, quyền truy cập và hành vi khi lỗi.
+OpenAPI is not proof of REST conformance; it can also describe RPC-style HTTP APIs. Event schemas can use JSON Schema, Avro, or Protocol Buffers; contracts like AsyncAPI can additionally describe channels and messages. Contract-description tools do not substitute for specifying business semantics, access permissions, and failure behavior.
 
-### 8.2. Hiệu năng, lỗi và vận hành
+### 8.2. Performance, errors, and operations
 
-| Câu hỏi | Điều cần đánh giá |
+| Question | What to evaluate |
 | --- | --- |
-| Lựa chọn nào có ít lượt gọi hơn? | So sánh theo đúng màn hình hoặc luồng nghiệp vụ. REST có thể có endpoint tổng hợp; GraphQL vẫn có thể gọi nhiều nguồn ở phía server; RPC có thể quá nhỏ lẻ. |
-| Lựa chọn nào truyền ít dữ liệu hơn? | Đo payload thực tế, biểu diễn, compression và field cần dùng. JSON, XML hay nhị phân không tự quyết định toàn bộ độ trễ. |
-| Lựa chọn nào cache tốt hơn? | REST dùng HTTP có thể tận dụng cache chuẩn khi hợp đồng cho phép; các cách khác có thể cache ở client, ứng dụng hoặc lớp vận chuyển thích hợp. |
-| Có thể gửi lại khi timeout không? | Xem tính idempotent và cơ chế chống trùng của thao tác. HTTP request, SOAP call, GraphQL mutation, gRPC call và event handler đều có thể gây side effect lặp. |
-| Dữ liệu có nhất quán ngay không? | Xem transaction, replica, cache và luồng cập nhật. Đồng bộ không tự bảo đảm nhất quán xuyên nhiều service; bất đồng bộ cần mô tả độ trễ và cách hội tụ. |
-| Cần theo dõi những gì? | API cần latency, lỗi và tracing. Sự kiện cần thêm độ trễ consumer, số message tồn, retry, duplicate và khả năng xử lý lại. |
+| Which option has fewer calls? | Compare for the exact screen or business flow. REST can have composite endpoints; GraphQL can still make multiple backend calls; RPC can be overly chatty. |
+| Which option transfers less data? | Measure real payloads, representations, compression, and needed fields. JSON, XML, or binary does not single-handedly determine total latency. |
+| Which option caches better? | REST over HTTP can leverage standard caching when the contract allows; others can cache at the client, application, or suitable transport layer. |
+| Can you retry on timeout? | Check idempotency and duplicate-protection mechanisms of the operation. HTTP requests, SOAP calls, GraphQL mutations, gRPC calls, and event handlers can all cause repeated side effects. |
+| Is data immediately consistent? | Check transactions, replicas, caches, and update flows. Synchronous does not automatically guarantee cross-service consistency; asynchronous requires specifying lag and convergence. |
+| What needs monitoring? | APIs need latency, errors, and tracing. Events additionally need consumer lag, message backlog, retries, duplicates, and reprocessing capability. |
 
-Một gRPC unary call vẫn là chờ phản hồi dù client sử dụng API lập trình bất đồng bộ. Một REST endpoint trả `202 Accepted` có thể khởi động công việc chạy sau. Cần phân biệt **cách chương trình chờ I/O** với **mô hình nghiệp vụ yêu cầu–phản hồi hay xử lý tách thời điểm**.
+A gRPC unary call still awaits a response even if the client uses an asynchronous programming API. A REST endpoint returning `202 Accepted` can initiate deferred background work. Distinguish **how a program awaits I/O** from **whether the business model is request–response or decoupled in time**.
 
-## 9. Lựa chọn theo ràng buộc thực tế
+## 9. Choosing under real-world constraints
 
-| Bối cảnh | Cách tiếp cận đáng cân nhắc | Đánh đổi cần chấp nhận hoặc kiểm chứng |
+| Context | Approach worth considering | Trade-offs to accept or verify |
 | --- | --- | --- |
-| API đơn hàng cho nhiều ứng dụng và bên tích hợp | REST trên HTTP | Cần thiết kế tài nguyên, HTTP semantics và quy ước nhất quán |
-| Đối tác bắt buộc một hợp đồng WSDL hiện có | SOAP hoặc adapter SOAP | Cần tương thích binding, schema và extension mà đối tác sử dụng |
-| Nhiều màn hình cần các tập field và dữ liệu tổng hợp khác nhau | GraphQL | Cần quản lý resolver, chi phí truy vấn, cache và phân quyền chi tiết |
-| Service nội bộ cần hợp đồng có kiểu, code generation hoặc streaming | gRPC | Cần hạ tầng và client phù hợp, quản lý schema, deadline và retry |
-| Nhiều bên cần phản ứng độc lập khi đơn đã được tạo | Sự kiện | Cần quản lý độ trễ, delivery, duplicate, thứ tự và tiến hóa schema |
+| Order API for multiple apps and integrators | REST over HTTP | Must design resources, HTTP semantics, and consistent conventions |
+| Partner mandates an existing WSDL contract | SOAP or SOAP adapter | Must maintain compatibility with partner bindings, schemas, and extensions |
+| Multiple screens need varied field sets and aggregated data | GraphQL | Must manage resolvers, query cost, caching, and granular authorization |
+| Internal services need typed contracts, codegen, or streaming | gRPC | Needs compatible infrastructure and clients, schema management, deadlines, and retries |
+| Multiple parties need to react independently when an order is created | Events | Must manage lag, delivery, duplicates, ordering, and schema evolution |
 
-Đây là gợi ý dựa trên đặc điểm bài toán, không phải quy tắc “API công khai phải REST” hoặc “service nội bộ phải gRPC”. Hệ thống hiện hữu, kỹ năng đội ngũ và hệ sinh thái đối tác có thể làm thay đổi lựa chọn.
+These are recommendations grounded in problem characteristics, not rules saying "public APIs must be REST" or "internal services must be gRPC." Existing systems, team skills, and partner ecosystems can shift the choice.
 
-Đừng thay một phản hồi bắt buộc bằng sự kiện chỉ để gọi hệ thống là bất đồng bộ. Nếu người dùng cần biết ngay việc giữ hàng đã thành công hay chưa, hợp đồng phải xác định rõ thời điểm có kết quả. Có thể chờ một bước đồng bộ, hoặc tạo một tác vụ và cho phép theo dõi; một thông báo “đã nhận yêu cầu” không được trình bày như “đã giữ hàng thành công”.
+Do not replace a required response with an event merely to call the system asynchronous. If the user must know immediately whether inventory reservation succeeded, the contract must clearly specify when that result is available. You can wait on a synchronous step, or create a trackable job; an announcement saying "request received" must not be presented as "inventory reserved successfully."
 
-Tương tự, nếu API trả `201 Created` cho đơn hàng nhưng tồn kho đang xử lý sau, tài liệu phải mô tả chính xác trạng thái `PENDING`. Nếu trả `202 Accepted` để tiếp tục xử lý, cần nói rõ cách client theo dõi kết quả cuối cùng và lỗi.
+Similarly, if the API returns `201 Created` for an order while inventory is processed later, documentation must accurately describe the `PENDING` state. If returning `202 Accepted` for continued processing, state clearly how clients track the final outcome and errors.
 
-## 10. Phối hợp nhiều cách tiếp cận trong một hệ thống
+## 10. Combining multiple approaches in one system
 
-Một kiến trúc minh họa có thể như sau:
+An illustrative architecture could look like this:
 
 ```mermaid
 flowchart LR
-    Client["Ứng dụng khách"] -->|REST hoặc GraphQL| API["API và điều phối"]
-    Partner["Đối tác"] -->|SOAP| Adapter["Adapter đối tác"]
+    Client["Client app"] -->|REST or GraphQL| API["API & orchestration"]
+    Partner["Partner"] -->|SOAP| Adapter["Partner adapter"]
     Adapter --> API
-    API -->|gRPC| Inventory["Dịch vụ tồn kho"]
-    API --> Store[("Đơn hàng và outbox")]
-    Store --> Publisher["Tiến trình phát outbox"]
+    API -->|gRPC| Inventory["Inventory service"]
+    API --> Store[("Orders & outbox")]
+    Store --> Publisher["Outbox publisher"]
     Publisher -->|OrderCreated| Broker["Broker"]
-    Broker --> Notify["Dịch vụ thông báo"]
-    Broker --> Analytics["Dịch vụ phân tích"]
+    Broker --> Notify["Notification service"]
+    Broker --> Analytics["Analytics service"]
 ```
 
-Sơ đồ thể hiện các ranh giới giao tiếp, không quy định mọi bước diễn ra trong một transaction. Luồng có thể được thiết kế như sau:
+The diagram shows communication boundaries; it does not mandate all steps run inside a single transaction. The flow can be designed as follows:
 
-1. Client gửi yêu cầu tạo đơn và nhận kết quả theo hợp đồng REST hoặc GraphQL.
-2. Lớp nghiệp vụ xác thực yêu cầu, kiểm tra quyền và phối hợp việc tạo đơn. Nếu có gọi tồn kho, hợp đồng phải nói rõ kết quả nào được chờ.
-3. Đơn và outbox được ghi trong transaction cục bộ phù hợp.
-4. Tiến trình phát outbox gửi `OrderCreated` đến broker.
-5. Thông báo và phân tích xử lý theo khả năng của từng consumer.
+1. The client submits an order-creation request and receives a result per the REST or GraphQL contract.
+2. The business layer authenticates the request, checks authorization, and coordinates order creation. If inventory is called, the contract must clarify which outcome is awaited.
+3. The order and outbox record are written in an appropriate local transaction.
+4. The outbox publisher sends `OrderCreated` to the broker.
+5. Notification and analytics process according to each consumer's capabilities.
 
-Adapter SOAP chuyển đổi hợp đồng của đối tác sang mô hình nghiệp vụ phía trong. Nó không nên chỉ đổi XML thành JSON mà làm mất ý nghĩa lỗi, định danh hoặc quy tắc gửi lại của hợp đồng gốc.
+The SOAP adapter translates the partner's contract to the internal business model. It should not merely convert XML to JSON while stripping error meanings, identifiers, or retry rules from the original contract.
 
-Trong ứng dụng Java/Spring, các lớp tiếp nhận HTTP, SOAP, GraphQL, gRPC hoặc message listener có thể gọi chung một lớp nghiệp vụ. Logic như “đơn đã giao không được hủy” cần được bảo vệ ở nơi thực thi nghiệp vụ phù hợp, thay vì chỉ có trong một controller rồi bị bỏ qua khi yêu cầu đến từ listener.
+In a Java/Spring application, HTTP, SOAP, GraphQL, gRPC handlers, or message listeners can invoke a shared business layer. Logic like "shipped orders cannot be canceled" must be protected in the appropriate business execution layer, rather than residing only in one controller and getting bypassed when requests arrive via a listener.
 
-Giữ nhiều giao diện cũng có chi phí: thêm hợp đồng, bộ công cụ, quan sát và kiểm thử. Chỉ nên thêm một giao diện khi nó đáp ứng một nhu cầu cụ thể, chẳng hạn tương thích đối tác, tổng hợp dữ liệu cho giao diện hoặc phân phối sự kiện tới nhiều consumer.
+Maintaining multiple interfaces also carries costs: extra contracts, tooling, observability, and testing. Add an interface only when it meets a concrete need, such as partner compatibility, UI data aggregation, or event distribution to multiple consumers.
 
-## 11. Các tiêu chí cần kiểm tra với mọi lựa chọn
+## 11. Criteria to check for every option
 
-### 11.1. Hợp đồng dữ liệu và tiến hóa
+### 11.1. Data contracts and evolution
 
-Một field có cùng tên chưa chắc mang cùng nghĩa giữa các giao diện. Cần xác định đơn vị, giá trị hợp lệ, khả năng thiếu hoặc rỗng và định danh. Ví dụ, `status: PENDING` phải có nghĩa nhất quán khi xuất hiện trong REST response, gRPC message và sự kiện.
+A field with the same name does not necessarily carry the same meaning across interfaces. Define units, valid values, optionality or nullability, and identifiers. For instance, `status: PENDING` must share consistent meaning across REST responses, gRPC messages, and events.
 
-Thay đổi schema cần được đánh giá từ góc nhìn consumer hiện có. Việc GraphQL cho phép thêm field, Protocol Buffers dùng field number hoặc XML có schema không làm mọi thay đổi trở nên tương thích. Đổi kiểu, đổi ý nghĩa, xóa field hay đổi hành vi lỗi đều có thể phá vỡ client.
+Schema changes must be evaluated from existing consumers' perspectives. GraphQL allowing field additions, Protocol Buffers using field numbers, or XML having schemas does not make every change compatible. Changing types, changing semantics, removing fields, or changing error behavior can still break clients.
 
-Với sự kiện được lưu giữ, consumer mới còn có thể phải đọc payload cũ. Chiến lược phiên bản vì vậy cần xem cả dữ liệu đã phát trong quá khứ, không chỉ producer và consumer đang chạy.
+For retained events, new consumers might also have to read old payloads. Versioning strategies must therefore consider historical published data, not just currently running producers and consumers.
 
-### 11.2. Xác thực, phân quyền và dữ liệu
+### 11.2. Authentication, authorization, and data
 
-Mọi cách tiếp cận đều cần xác định danh tính và quyền thực hiện nghiệp vụ. Một GraphQL resolver không được trả đơn của người khác chỉ vì client biết ID; gRPC service cũng không được tin mọi caller chỉ vì nằm trong mạng nội bộ.
+Every approach must verify identity and permission to perform business actions. A GraphQL resolver must not return another person's order just because the client knows the ID; a gRPC service must not trust every caller simply because it sits on an internal network.
 
-Với sự kiện, cần quản lý quyền phát và đọc kênh, cùng dữ liệu được đưa vào message. Consumer có thể lưu hoặc phát lại payload lâu hơn một request HTTP; nên truyền dữ liệu phù hợp với mục đích tích hợp và chính sách của hệ thống.
+For events, control publish and read permissions on channels as well as what data enters messages. Consumers may store or replay payloads longer than an HTTP request; include data appropriate to integration needs and system policies.
 
-SOAP có hỗ trợ extension hoặc gRPC có cơ chế truyền metadata không đồng nghĩa phân quyền nghiệp vụ đã được triển khai. Cơ chế truyền thông tin xác thực và quyết định người gọi được làm gì là hai phần cần phối hợp.
+SOAP supporting extensions or gRPC having metadata transport mechanisms does not mean business authorization is implemented. Mechanisms for passing credentials and deciding what a caller may do are two parts that must work together.
 
-### 11.3. Kiểm thử đúng ranh giới
+### 11.3. Testing at the right boundaries
 
-| Giao diện | Những điều kiểm thử hợp đồng cần bao quát |
+| Interface | What contract tests should cover |
 | --- | --- |
-| REST trên HTTP | Phương thức, URI, status, header, schema và quyền với tài nguyên |
-| SOAP | Namespace, schema XML, message hoặc operation, Fault và binding cần hỗ trợ |
-| GraphQL | Validation operation, field được phép, dữ liệu một phần, lỗi và quyền truy cập |
-| gRPC | Message, RPC status, deadline, tương thích và hành vi stream nếu có |
-| Sự kiện | Schema, ý nghĩa thời điểm phát, duplicate, retry, thứ tự trong phạm vi đã cam kết và xử lý payload cũ |
+| REST over HTTP | Methods, URIs, statuses, headers, schemas, and resource permissions |
+| SOAP | Namespaces, XML schemas, messages or operations, Faults, and supported bindings |
+| GraphQL | Operation validation, allowed fields, partial data, errors, and access permissions |
+| gRPC | Messages, RPC statuses, deadlines, compatibility, and stream behavior if applicable |
+| Events | Schemas, emission-point semantics, duplicates, retries, ordering within promised scope, and handling old payloads |
 
-Ngoài contract test, cần kiểm thử các bất biến nghiệp vụ như không tạo trùng đơn khi thực hiện cơ chế retry đã cam kết. Một schema hợp lệ không chứng minh quy trình nghiệp vụ đúng.
+Beyond contract tests, test business invariants such as not creating duplicate orders when exercising the promised retry mechanism. A valid schema does not prove the business workflow is correct.
 
-## 12. Cách tự đánh giá một quyết định tích hợp
+## 12. How to self-evaluate an integration decision
 
-Trước khi chọn, hãy viết câu trả lời ngắn cho những câu hỏi sau:
+Before choosing, write brief answers to the following questions:
 
-1. **Ai là consumer?** Trình duyệt, ứng dụng di động, service nội bộ hay đối tác có hợp đồng sẵn?
-2. **Client cần điều gì?** Đọc tài nguyên, chọn hình dạng dữ liệu, gọi thao tác có kiểu hay nhận thông báo về một sự việc?
-3. **Khi nào có kết quả cuối cùng?** Trong response hiện tại, qua API theo dõi hay sau khi consumer xử lý?
-4. **Khi mất kết nối thì sao?** Bên nào biết công việc đã thực thi, có được gửi lại và có cơ chế chống trùng nào?
-5. **Dữ liệu có thể trễ bao lâu?** Có cần đọc ngay trạng thái vừa ghi từ nguồn có thẩm quyền không?
-6. **Đội ngũ vận hành được không?** Có đủ công cụ, quan sát, kiểm thử hợp đồng và quy trình thay đổi schema không?
+1. **Who is the consumer?** Browsers, mobile apps, internal services, or partners with existing contracts?
+2. **What does the client need?** Read resources, pick data shapes, invoke typed operations, or receive notifications about an occurrence?
+3. **When is the final outcome ready?** In the current response, via a tracking API, or after consumers process it?
+4. **What happens if connectivity drops?** Which side knows whether work executed, can it be retried, and what deduplication exists?
+5. **How stale can data be?** Is immediately reading newly written state from the authoritative source required?
+6. **Can the team operate it?** Are tooling, observability, contract tests, and schema-change processes ready?
 
-Ví dụ, yêu cầu “ứng dụng đọc trạng thái đơn, đối tác dùng WSDL, phân tích nhận đơn mới” không cần một công nghệ duy nhất thay thế tất cả. REST có thể phục vụ việc đọc đơn, SOAP đáp ứng hợp đồng đối tác, còn sự kiện phân phối sự thật `OrderCreated` cho phân tích. Chất lượng thiết kế nằm ở các ranh giới và cam kết rõ ràng giữa chúng.
+For example, a requirement saying "app reads order status, partner uses WSDL, analytics receives new orders" does not need a single technology replacing everything. REST can serve order reads, SOAP fulfills the partner contract, and events distribute the `OrderCreated` fact to analytics. Design quality lies in clear boundaries and explicit guarantees among them.

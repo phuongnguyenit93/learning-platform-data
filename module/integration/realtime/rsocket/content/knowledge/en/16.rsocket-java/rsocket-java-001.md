@@ -1,67 +1,67 @@
-# Các thành phần rsocket-core, rsocket-transport-netty và rsocket-test
+# rsocket-core, rsocket-transport-netty, and rsocket-test Components
 
-## Bối cảnh: RSocket Java được chia thành các module theo trách nhiệm
+## Context: RSocket Java Is Divided into Modules by Responsibility
 
-RSocket Java là implementation Java của giao thức RSocket. Giao thức này cho phép hai peer trao đổi thông điệp bất đồng bộ trên một kết nối, hỗ trợ request-response, fire-and-forget, request-stream và request-channel. Trong ứng dụng Java, thư viện được chia thành nhiều artifact để tách phần giao thức, phần vận chuyển dữ liệu và công cụ phục vụ kiểm thử.
+RSocket Java is the Java implementation of the RSocket protocol. This protocol allows two peers to exchange messages asynchronously over a single connection, supporting request-response, fire-and-forget, request-stream, and request-channel. In Java applications, the library is divided into multiple artifacts to separate the protocol layer, the data transport layer, and testing utilities.
 
-Ba module thường gặp là:
+The three commonly used modules are:
 
-- **rsocket-core:** cung cấp API và phần xử lý cốt lõi của giao thức RSocket, gồm các interaction model, payload, frame, metadata, keepalive, resume, lease và SPI cho transport.
-- **rsocket-transport-netty:** cung cấp transport dựa trên Netty để chạy RSocket qua TCP hoặc WebSocket.
-- **rsocket-test:** cung cấp tiện ích và fixture phục vụ kiểm thử các thành phần RSocket.
+- **rsocket-core:** provides the API and core processing of the RSocket protocol, including interaction models, payload, frames, metadata, keepalive, resume, lease, and the SPI for transports.
+- **rsocket-transport-netty:** provides a Netty-based transport to run RSocket over TCP or WebSocket.
+- **rsocket-test:** provides utilities and fixtures for testing RSocket components.
 
-Có thể hình dung luồng phụ thuộc như sau:
+The dependency flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java"] --> B["rsocket-core"]
+    A["Java Application"] --> B["rsocket-core"]
     A --> C["rsocket-transport-netty"]
     B --> C
-    D["Bộ kiểm thử"] --> B
+    D["Test Suite"] --> B
     D --> E["rsocket-test"]
     D --> F["reactor-test / StepVerifier"]
-    C --> G["TCP hoặc WebSocket"]
+    C --> G["TCP or WebSocket"]
 ~~~
 
-Trong ứng dụng chạy thật, core định nghĩa cách trao đổi và xử lý tương tác; Netty kết nối các peer qua mạng. Khi viết test, rsocket-test bổ sung fixture để mô phỏng hoặc kiểm tra các thành phần giao thức mà không cần dựng mọi tình huống bằng một server mạng hoàn chỉnh.
+In a production application, core defines how interactions are exchanged and processed; Netty connects peers over the network. When writing tests, rsocket-test adds fixtures to simulate or verify protocol components without having to spin up a full network server for every scenario.
 
-Bài này giải thích vai trò của từng artifact, cách khai báo dependency, cách kết hợp chúng trong một ứng dụng Java và cách chọn mức kiểm thử phù hợp.
+This lesson explains the role of each artifact, how to declare dependencies, how to combine them in a Java application, and how to choose the appropriate testing level.
 
-## 1. rsocket-core: API và giao thức cốt lõi
+## 1. rsocket-core: Core API and Protocol
 
-rsocket-core là phần trung tâm của RSocket Java. Module này định nghĩa các contract mà ứng dụng sử dụng để gửi hoặc xử lý tương tác. Nó không buộc ứng dụng phải dùng một transport cụ thể; transport được cung cấp qua các module bổ sung.
+rsocket-core is the central part of RSocket Java. This module defines the contracts that applications use to send or handle interactions. It does not force the application to use a specific transport; transports are provided via additional modules.
 
-### Các API quan trọng
+### Key APIs
 
-| API hoặc nhóm package | Vai trò |
+| API or package group | Role |
 |---|---|
-| io.rsocket.RSocket | Contract cho các interaction model và trạng thái kết nối |
-| io.rsocket.SocketAcceptor | Tiếp nhận SETUP và tạo RSocket xử lý request từ peer |
-| io.rsocket.Payload | Đại diện cho data và metadata của một payload |
-| io.rsocket.util.DefaultPayload | Tạo payload từ chuỗi, byte array, ByteBuffer hoặc ByteBuf |
-| io.rsocket.core.RSocketConnector | Cấu hình và thiết lập kết nối phía client |
-| io.rsocket.core.RSocketServer | Cấu hình và khởi động server RSocket |
-| io.rsocket.exceptions | Các exception gắn với lỗi giao thức và lỗi ứng dụng |
-| io.rsocket.metadata | Codec cho metadata, routing, authentication và composite metadata |
-| io.rsocket.plugins | Interceptor cho transport, connection và request |
-| io.rsocket.resume, io.rsocket.lease | Các thành phần hỗ trợ resume session và lease |
+| io.rsocket.RSocket | Contract for interaction models and connection state |
+| io.rsocket.SocketAcceptor | Accepts SETUP and creates an RSocket to handle requests from the peer |
+| io.rsocket.Payload | Represents the data and metadata of a payload |
+| io.rsocket.util.DefaultPayload | Creates payloads from strings, byte arrays, ByteBuffer, or ByteBuf |
+| io.rsocket.core.RSocketConnector | Configures and establishes client-side connections |
+| io.rsocket.core.RSocketServer | Configures and starts an RSocket server |
+| io.rsocket.exceptions | Exceptions tied to protocol errors and application errors |
+| io.rsocket.metadata | Codecs for metadata, routing, authentication, and composite metadata |
+| io.rsocket.plugins | Interceptors for transport, connection, and requests |
+| io.rsocket.resume, io.rsocket.lease | Components supporting session resumption and leasing |
 
-Contract RSocket có thể được dùng ở cả hai phía. Client thường giữ một RSocket để gọi server; server tạo một RSocket responder để xử lý các request nhận được. Vì RSocket là giao thức hai chiều, peer ở phía server cũng có thể gửi request về client nếu client đã cấu hình responder phù hợp.
+The RSocket contract can be used on both sides. The client typically holds an RSocket to call the server; the server creates a responder RSocket to handle incoming requests. Because RSocket is a bidirectional protocol, the server-side peer can also send requests back to the client if the client has configured an appropriate responder.
 
-### Bốn interaction model
+### Four Interaction Models
 
-Các phương thức của RSocket biểu diễn trực tiếp hình dạng dữ liệu của tương tác:
+The methods of RSocket directly represent the data shape of each interaction:
 
-| Phương thức | Kiểu trả về | Ý nghĩa |
+| Method | Return type | Meaning |
 |---|---|---|
-| requestResponse(Payload) | Mono<Payload> | Một request và tối đa một response |
-| fireAndForget(Payload) | Mono<Void> | Gửi một request không yêu cầu response nghiệp vụ |
-| requestStream(Payload) | Flux<Payload> | Một request mở ra nhiều response |
-| requestChannel(Publisher<Payload>) | Flux<Payload> | Hai phía có thể trao đổi nhiều payload |
+| requestResponse(Payload) | Mono<Payload> | One request and at most one response |
+| fireAndForget(Payload) | Mono<Void> | Sends a request without requiring a business response |
+| requestStream(Payload) | Flux<Payload> | One request opens a stream of multiple responses |
+| requestChannel(Publisher<Payload>) | Flux<Payload> | Both sides can exchange multiple payloads |
 
-Các phương thức trả về Reactor publisher. Việc subscribe mới kích hoạt quá trình trao đổi dữ liệu. Vì vậy, code sử dụng core thường nối các thao tác bằng Mono và Flux thay vì tự quản lý thread chờ I/O.
+These methods return Reactor publishers. Subscribing triggers the actual data exchange. Therefore, code using core typically chains operations with Mono and Flux rather than managing I/O waiting threads manually.
 
-Ví dụ, một client request-response:
+For example, a request-response client call:
 
 ~~~java
 Mono<Payload> response = socket.requestResponse(
@@ -69,7 +69,7 @@ Mono<Payload> response = socket.requestResponse(
 );
 ~~~
 
-Ví dụ một client request-stream:
+Example of a request-stream client call:
 
 ~~~java
 Flux<Payload> readings = socket.requestStream(
@@ -77,13 +77,13 @@ Flux<Payload> readings = socket.requestStream(
 );
 ~~~
 
-Payload là đối tượng mang nội dung giao thức. Data có thể là JSON, CBOR, protobuf hoặc định dạng riêng do ứng dụng thỏa thuận. Metadata có thể mang routing, authentication, tracing hoặc thông tin phụ trợ. Hai peer cần thống nhất MIME type và cách mã hóa payload.
+Payload is the object carrying protocol content. Data can be JSON, CBOR, protobuf, or a custom format agreed upon by the application. Metadata can carry routing, authentication, tracing, or auxiliary information. Both peers must agree on MIME types and how payloads are encoded.
 
-### RSocketConnector và RSocketServer
+### RSocketConnector and RSocketServer
 
-RSocketConnector là điểm vào phổ biến để tạo kết nối client. Nó nhận một ClientTransport và trả về Mono<RSocket>. Ngoài thiết lập kết nối, connector còn cho phép cấu hình data MIME type, metadata MIME type, SETUP payload, keepalive, interceptor, resume và lease.
+RSocketConnector is the common entry point for creating a client connection. It takes a ClientTransport and returns a Mono<RSocket>. Beyond establishing the connection, the connector also allows configuring data MIME type, metadata MIME type, SETUP payload, keepalive, interceptors, resume, and lease.
 
-RSocketServer khởi động server với một SocketAcceptor và một ServerTransport. SocketAcceptor xử lý thông tin SETUP của kết nối mới và tạo responder RSocket cho peer đó.
+RSocketServer starts a server with a SocketAcceptor and a ServerTransport. SocketAcceptor processes the SETUP information of a new connection and creates a responder RSocket for that peer.
 
 ~~~java
 Mono<RSocket> connection = RSocketConnector.create()
@@ -98,51 +98,51 @@ Mono<Closeable> server = RSocketServer
     .bind(serverTransport);
 ~~~
 
-Các đoạn mã trên minh họa API và có thể cần điều chỉnh kiểu handle theo transport cụ thể. Connector và server đều thuộc core; transport thực tế được truyền từ module khác.
+The snippets above illustrate the API and may need handle type adjustments depending on the specific transport. Both connector and server belong to core; the actual transport is passed in from another module.
 
-### Payload và quản lý bộ nhớ
+### Payload and Memory Management
 
-Payload trong RSocket Java có liên quan đến reference counting của Netty. Điều này đặc biệt quan trọng khi làm việc với ByteBuf hoặc bật chế độ zero-copy.
+Payload in RSocket Java is tied to Netty reference counting. This is especially important when working with ByteBuf or enabling zero-copy mode.
 
-- Với PayloadDecoder.DEFAULT, data và metadata được sao chép khỏi frame đầu vào. Cách này dễ quản lý bộ nhớ hơn.
-- Với PayloadDecoder.ZERO_COPY, data và metadata là các retained slice của ByteBuf nền. Ứng dụng phải quản lý vòng đời và release payload đúng lúc sau khi xử lý xong.
-- Không giữ ByteBuf hoặc slice trong một tác vụ bất đồng bộ sau khi payload đã được giải phóng.
-- Nếu cần dùng dữ liệu lâu hơn vòng đời payload, hãy sao chép sang kiểu dữ liệu do ứng dụng sở hữu.
+- With PayloadDecoder.DEFAULT, data and metadata are copied out of the incoming frame. This approach makes memory management easier.
+- With PayloadDecoder.ZERO_COPY, data and metadata are retained slices of the underlying ByteBuf. The application must manage the lifecycle and release the payload promptly after processing completes.
+- Do not hold onto a ByteBuf or slice in an asynchronous task after the payload has been released.
+- If data needs to be used longer than the payload lifecycle, copy it into an application-owned data type.
 
-Không nên bật zero-copy chỉ vì muốn tăng tốc. Hãy đo hiệu năng trước, sau đó kiểm tra kỹ ownership và leak khi bật chế độ này.
+Do not enable zero-copy solely out of a desire for speed. Measure performance first, then thoroughly inspect ownership and leaks when enabling this mode.
 
-## 2. rsocket-transport-netty: vận chuyển qua TCP và WebSocket
+## 2. rsocket-transport-netty: Transport over TCP and WebSocket
 
-Core định nghĩa các interface transport như ClientTransport và ServerTransport. rsocket-transport-netty triển khai các interface đó bằng Netty và cung cấp các adapter để kết nối qua TCP hoặc WebSocket.
+Core defines transport interfaces such as ClientTransport and ServerTransport. rsocket-transport-netty implements those interfaces using Netty and provides adapters to connect over TCP or WebSocket.
 
-Các lớp thường gặp:
+Commonly used classes:
 
-| Lớp | Vai trò |
+| Class | Role |
 |---|---|
-| TcpClientTransport | Client mở kết nối RSocket qua TCP |
-| TcpServerTransport | Server lắng nghe RSocket qua TCP |
-| WebsocketClientTransport | Client kết nối RSocket qua WebSocket |
-| WebsocketServerTransport | Server nhận RSocket qua WebSocket |
+| TcpClientTransport | Client opens an RSocket connection over TCP |
+| TcpServerTransport | Server listens for RSocket over TCP |
+| WebsocketClientTransport | Client connects to RSocket over WebSocket |
+| WebsocketServerTransport | Server accepts RSocket over WebSocket |
 
-Transport chịu trách nhiệm kết nối byte stream và chuyển dữ liệu thành các frame cho core. Nó không quyết định nghiệp vụ như tra cứu thiết bị, tạo đơn hàng hoặc xử lý telemetry.
+The transport is responsible for connecting byte streams and converting data into frames for core. It does not decide business logic such as looking up devices, creating orders, or processing telemetry.
 
-### Khi nào dùng TCP?
+### When to Use TCP?
 
-TCP phù hợp với giao tiếp service-to-service hoặc client/server mà hai phía có thể sử dụng một kết nối TCP trực tiếp. Ví dụ, các service Java trong cùng mạng nội bộ có thể dùng TCP để trao đổi stream dữ liệu và command.
+TCP is suitable for service-to-service or client/server communication where both sides can use a direct TCP connection. For example, Java services within the same internal network can use TCP to exchange data streams and commands.
 
-Ưu điểm của TCP transport:
+Advantages of the TCP transport:
 
-- Kết nối trực tiếp, không cần lớp HTTP/WebSocket trung gian.
-- Phù hợp cho giao tiếp giữa các backend có quyền kiểm soát cả hai đầu.
-- Có thể dùng các cấu hình keepalive, giới hạn frame và fragmentation của RSocket.
+- Direct connection without an intermediate HTTP/WebSocket layer.
+- Suitable for communication between backends where you control both ends.
+- Can use RSocket's keepalive, frame limit, and fragmentation configurations.
 
-Cần thiết kế TLS, xác thực, phân quyền mạng và chính sách kết nối phù hợp với môi trường triển khai. Không nên để một endpoint TCP RSocket công khai mà không có kiểm soát truy cập.
+You must design TLS, authentication, network authorization, and connection policies suited to the deployment environment. Do not expose a public RSocket TCP endpoint without access controls.
 
-### Khi nào dùng WebSocket?
+### When to Use WebSocket?
 
-WebSocket phù hợp khi client cần kết nối qua hạ tầng web, reverse proxy hoặc môi trường trình duyệt hỗ trợ WebSocket. RSocket vẫn giữ các interaction model ở tầng giao thức; WebSocket chỉ là transport mang frame.
+WebSocket is suitable when clients need to connect through web infrastructure, reverse proxies, or browser environments that support WebSocket. RSocket still preserves its interaction models at the protocol layer; WebSocket is merely the transport carrying frames.
 
-Ví dụ khởi tạo client WebSocket:
+Example of initializing a WebSocket client:
 
 ~~~java
 ClientTransport transport = WebsocketClientTransport.create(
@@ -152,11 +152,11 @@ ClientTransport transport = WebsocketClientTransport.create(
 Mono<RSocket> socket = RSocketConnector.connectWith(transport);
 ~~~
 
-Địa chỉ URI và đường dẫn phải khớp với endpoint server. Khi triển khai thực tế qua TLS, dùng WSS và cấu hình proxy/load balancer cho WebSocket upgrade, timeout và giới hạn kết nối.
+The URI and path must match the server endpoint. For real deployments over TLS, use WSS and configure the proxy/load balancer for WebSocket upgrade, timeouts, and connection limits.
 
-### Ví dụ TCP client/server tối giản
+### Minimal TCP Client/Server Example
 
-Server tạo responder xử lý request-response:
+The server creates a responder to handle request-response:
 
 ~~~java
 RSocket responder = new RSocket() {
@@ -177,7 +177,7 @@ Closeable server = RSocketServer
     .block();
 ~~~
 
-Client kết nối và gửi request:
+The client connects and sends a request:
 
 ~~~java
 RSocket client = RSocketConnector
@@ -200,39 +200,39 @@ try {
 }
 ~~~
 
-Ví dụ minh họa cách nối core với Netty TCP transport. Trong ứng dụng thật, hãy quản lý server handle ở lifecycle của ứng dụng, đặt timeout cho các thao tác đồng bộ trong mã khởi động, cấu hình MIME type và xử lý lỗi khi kết nối hoặc request thất bại.
+The example illustrates wiring core to the Netty TCP transport. In a real application, manage the server handle in the application lifecycle, set timeouts for synchronous operations in startup code, configure MIME types, and handle errors when connections or requests fail.
 
-Phương thức requestResponse trả về Mono nên không nên gọi block() trên event loop hoặc trong controller reactive. block() trong ví dụ chỉ nhằm làm rõ trình tự của chương trình demo đồng bộ; ứng dụng reactive nên compose publisher và để runtime quản lý subscription.
+Since requestResponse returns a Mono, you should not call block() on an event loop or inside a reactive controller. block() in the example only clarifies the sequence of a synchronous demo program; reactive applications should compose publishers and let the runtime manage subscriptions.
 
-## 3. rsocket-test: tiện ích kiểm thử RSocket
+## 3. rsocket-test: RSocket Testing Utilities
 
-rsocket-test là artifact phục vụ kiểm thử, không phải dependency cần thiết cho ứng dụng production. Module này cung cấp các tiện ích và fixture cho dự án RSocket, giúp kiểm tra hành vi của các thành phần giao thức mà không phải tự xây dựng mọi test double hoặc transport giả.
+rsocket-test is a testing artifact, not a dependency needed for production applications. This module provides utilities and fixtures for RSocket projects, helping verify the behavior of protocol components without having to build every test double or mock transport from scratch.
 
-Có thể dùng rsocket-test để hỗ trợ các nhóm kiểm thử như:
+You can use rsocket-test to support testing categories such as:
 
-- Kiểm tra logic responder và requester với peer giả lập.
-- Mô phỏng các tương tác RSocket trong những tình huống có kiểm soát.
-- Kiểm tra luồng request, response, cancellation và lỗi.
-- Hỗ trợ kiểm thử các thành phần core mà không phải mở cổng mạng thật cho từng test.
+- Verifying responder and requester logic with a simulated peer.
+- Simulating RSocket interactions in controlled scenarios.
+- Verifying request, response, cancellation, and error flows.
+- Supporting tests of core components without opening real network ports for every test.
 
-Tên lớp và API fixture cụ thể phụ thuộc phiên bản artifact. Hãy mở Javadoc hoặc xem nội dung artifact đúng phiên bản đang khai báo trước khi dùng một helper cụ thể. Không nên sao chép ví dụ từ một phiên bản cũ nếu package hoặc constructor đã thay đổi.
+Specific class names and fixture APIs depend on the artifact version. Open the Javadoc or inspect the declared version's artifact contents before using a specific helper. Do not copy examples from an older version if packages or constructors have changed.
 
-### Phân biệt rsocket-test với reactor-test
+### Distinguishing rsocket-test from reactor-test
 
-Hai dependency này phục vụ các mục tiêu khác nhau:
+These two dependencies serve different purposes:
 
-| Dependency | Mục đích |
+| Dependency | Purpose |
 |---|---|
-| rsocket-test | Fixture và tiện ích dành riêng cho kiểm thử RSocket |
-| reactor-test | Công cụ kiểm tra publisher Reactor, nổi bật là StepVerifier và virtual time |
-| JUnit Jupiter | Test runner và assertion cho test Java |
-| Mockito hoặc AssertJ | Mock và assertion bổ sung nếu dự án cần |
+| rsocket-test | Fixtures and utilities specific to testing RSocket |
+| reactor-test | Tools for testing Reactor publishers, notably StepVerifier and virtual time |
+| JUnit Jupiter | Test runner and assertions for Java tests |
+| Mockito or AssertJ | Additional mocking and assertions if needed by the project |
 
-StepVerifier thuộc reactor-test, không thuộc rsocket-test. Nếu test dùng StepVerifier, hãy khai báo reactor-test rõ ràng thay vì dựa vào dependency bắc cầu.
+StepVerifier belongs to reactor-test, not rsocket-test. If a test uses StepVerifier, declare reactor-test explicitly rather than relying on transitive dependencies.
 
-### Kiểm tra publisher bằng StepVerifier
+### Testing Publishers with StepVerifier
 
-Ví dụ sau kiểm tra một responder giả lập trả đúng response. Nó kiểm tra contract RSocket và Reactor mà không mở kết nối mạng:
+The following example tests a mock responder returning the expected response. It verifies the RSocket and Reactor contract without opening a network connection:
 
 ~~~java
 @Test
@@ -265,24 +265,24 @@ void respondsToRequestResponse() {
 }
 ~~~
 
-Đây là unit test cho contract và luồng tín hiệu. Nó chưa kiểm tra frame encoding, TCP, WebSocket, SETUP, metadata hoặc hành vi reconnect. Những phần đó cần integration test với transport thật hoặc fixture phù hợp.
+This is a unit test for the contract and signal flow. It does not yet test frame encoding, TCP, WebSocket, SETUP, metadata, or reconnect behavior. Those parts require integration tests with a real transport or suitable fixtures.
 
-### Chọn test ở đúng tầng
+### Choosing Tests at the Right Layer
 
-| Tầng kiểm thử | Công cụ phù hợp | Điều cần xác nhận |
+| Testing layer | Appropriate tools | What to verify |
 |---|---|---|
-| Logic nghiệp vụ | JUnit, Mockito, StepVerifier | Mapping payload, xử lý lỗi và kết quả |
-| Contract RSocket | rsocket-test, stub hoặc fixture | Interaction model, demand, cancellation |
-| Transport integration | rsocket-transport-netty và server/client loopback | SETUP, frame, kết nối TCP/WebSocket |
-| Kiểm thử tải | Test harness và công cụ đo tải | Throughput, latency, concurrency, buffer và backpressure |
+| Business logic | JUnit, Mockito, StepVerifier | Payload mapping, error handling, and results |
+| RSocket contract | rsocket-test, stubs, or fixtures | Interaction models, demand, cancellation |
+| Transport integration | rsocket-transport-netty and loopback server/client | SETUP, frames, TCP/WebSocket connections |
+| Load testing | Test harness and load measurement tools | Throughput, latency, concurrency, buffers, and backpressure |
 
-Không nên dùng một unit test để kết luận transport hoạt động đúng. Ngược lại, không cần dựng TCP server thật cho mọi phép kiểm tra một hàm chuyển đổi payload.
+Do not use a unit test to conclude that the transport works properly. Conversely, there is no need to spin up a real TCP server for every check of a payload transformation function.
 
-## 4. Khai báo dependency trong Maven và Gradle
+## 4. Declaring Dependencies in Maven and Gradle
 
-Các artifact có cùng group ID là io.rsocket. Nên giữ phiên bản các module RSocket đồng nhất để tránh xung đột API và dependency.
+The artifacts share the group ID io.rsocket. Keep RSocket module versions consistent to avoid API and dependency conflicts.
 
-Ví dụ dưới đây dùng phiên bản 1.1.5 làm mốc minh họa. Khi triển khai, hãy chọn phiên bản phát hành tương thích với Spring Boot, Reactor và Netty mà ứng dụng đang sử dụng. Tránh trộn release và snapshot trong cùng runtime.
+The examples below use version 1.1.5 as an illustrative baseline. In real deployments, choose a release version compatible with the Spring Boot, Reactor, and Netty versions your application uses. Avoid mixing releases and snapshots in the same runtime.
 
 ### Maven
 
@@ -313,7 +313,7 @@ Ví dụ dưới đây dùng phiên bản 1.1.5 làm mốc minh họa. Khi tri�
 </dependencies>
 ~~~
 
-Trong dự án thực tế, có thể thay các phiên bản lặp lại bằng property hoặc import BOM nếu dự án đã quản lý dependency theo BOM. Các thư viện test như JUnit Jupiter và reactor-test cần được khai báo theo dependency management của dự án.
+In a real project, you can replace repeated versions with a property or import a BOM if the project already manages dependencies via a BOM. Test libraries such as JUnit Jupiter and reactor-test should be declared according to the project's dependency management.
 
 ### Gradle Kotlin DSL
 
@@ -329,31 +329,31 @@ dependencies {
 }
 ~~~
 
-Nếu dự án dùng Spring Boot, hãy kiểm tra xem spring-boot-starter-rsocket đã cung cấp core và transport phù hợp hay chưa. Tránh thêm một phiên bản RSocket khác đè lên phiên bản mà Spring Boot đang quản lý nếu chưa kiểm tra compatibility.
+If the project uses Spring Boot, check whether spring-boot-starter-rsocket already provides the appropriate core and transport. Avoid adding a different RSocket version that overrides the version managed by Spring Boot without checking compatibility.
 
-### Module nào nên xuất hiện ở từng classpath?
+### Which Modules Should Appear on Each Classpath?
 
 | Module | Runtime application | Test classpath |
 |---|---:|---:|
-| rsocket-core | Có | Có |
-| rsocket-transport-netty | Có nếu chạy Netty TCP/WebSocket | Có khi test transport Netty |
-| rsocket-test | Không | Có |
-| reactor-test | Không | Có khi kiểm tra Mono/Flux bằng StepVerifier |
+| rsocket-core | Yes | Yes |
+| rsocket-transport-netty | Yes if running Netty TCP/WebSocket | Yes when testing Netty transport |
+| rsocket-test | No | Yes |
+| reactor-test | No | Yes when testing Mono/Flux with StepVerifier |
 
-Một ứng dụng chỉ dùng RSocket API qua transport khác có thể không cần rsocket-transport-netty. Ngược lại, ứng dụng dùng TCP hoặc WebSocket Netty cần transport-netty ở runtime.
+An application that only uses the RSocket API over a different transport may not need rsocket-transport-netty. Conversely, an application using Netty TCP or WebSocket requires transport-netty at runtime.
 
-## 5. Cách ba module phối hợp trong một ứng dụng
+## 5. How the Three Modules Work Together in an Application
 
-Một luồng khởi tạo và xử lý request-response thường diễn ra như sau:
+An initialization and request-response processing flow typically proceeds as follows:
 
-1. Ứng dụng tạo responder RSocket và đăng ký với SocketAcceptor.
-2. RSocketServer trong core nhận SocketAcceptor.
-3. TcpServerTransport hoặc WebsocketServerTransport trong Netty mở endpoint.
-4. Client tạo TcpClientTransport hoặc WebsocketClientTransport.
-5. RSocketConnector trong core thực hiện SETUP và tạo RSocket client.
-6. Client gọi interaction model; core tạo và xử lý frame qua transport.
-7. Server responder nhận payload, chạy logic và trả publisher response.
-8. Khi ứng dụng đóng, client và server handle được dispose đúng vòng đời.
+1. The application creates an RSocket responder and registers it with a SocketAcceptor.
+2. RSocketServer in core receives the SocketAcceptor.
+3. TcpServerTransport or WebsocketServerTransport in Netty opens the endpoint.
+4. The client creates a TcpClientTransport or WebsocketClientTransport.
+5. RSocketConnector in core performs SETUP and creates the client RSocket.
+6. The client invokes an interaction model; core creates and processes frames over the transport.
+7. The server responder receives the payload, executes logic, and returns a response publisher.
+8. When the application shuts down, the client and server handles are disposed according to their lifecycle.
 
 ~~~mermaid
 sequenceDiagram
@@ -361,54 +361,54 @@ sequenceDiagram
     participant Core as rsocket-core
     participant Netty as rsocket-transport-netty
     participant Peer as Remote Peer
-    App->>Core: Tạo RSocketServer / RSocketConnector
-    Core->>Netty: bind hoặc connect transport
-    Netty->>Peer: TCP hoặc WebSocket
+    App->>Core: Create RSocketServer / RSocketConnector
+    Core->>Netty: bind or connect transport
+    Netty->>Peer: TCP or WebSocket
     Peer-->>Core: SETUP / request frames
-    Core-->>App: Gọi responder RSocket
-    App-->>Core: Mono hoặc Flux response
-    Core->>Netty: Encode và gửi frame
+    Core-->>App: Invoke responder RSocket
+    App-->>Core: Mono or Flux response
+    Core->>Netty: Encode and send frames
     Netty->>Peer: Response payload
 ~~~
 
-rsocket-test không nằm trên đường xử lý production. Nó tham gia ở giai đoạn phát triển và kiểm thử, giúp kiểm tra hành vi core hoặc xây dựng test fixture.
+rsocket-test is not on the production execution path. It participates during development and testing, helping verify core behavior or build test fixtures.
 
-## 6. Lỗi thường gặp khi sử dụng các module
+## 6. Common Mistakes When Using These Modules
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Resolution |
 |---|---|---|
-| Chỉ thêm rsocket-core nhưng lại gọi TCP transport | Không có lớp triển khai TCP client/server | Thêm rsocket-transport-netty |
-| Đưa rsocket-test vào runtime | Classpath production có dependency chỉ dành cho test | Dùng test scope hoặc testImplementation |
-| Dùng rsocket-test thay cho reactor-test | Thiếu StepVerifier hoặc test publisher cần thiết | Khai báo reactor-test riêng |
-| Dùng version khác nhau giữa các artifact | Có thể gặp lỗi binary compatibility hoặc dependency conflict | Đồng bộ version hoặc dùng BOM |
-| Cho rằng core tự mở socket | Không có transport thực thi | Truyền ClientTransport/ServerTransport vào connector/server |
-| Dùng WebSocket nhưng quên endpoint path | Client không kết nối được server | Đồng bộ URI và cấu hình WebSocket endpoint |
-| Gọi block() trên event loop | Làm nghẽn các request khác | Compose Mono/Flux và chỉ block ở ranh giới demo hoặc ứng dụng imperative |
-| Bỏ qua payload ownership | Có thể rò rỉ ByteBuf hoặc giải phóng quá sớm | Theo dõi reference count và release đúng lúc |
-| Bật ZERO_COPY nhưng không quản lý buffer | Rò rỉ bộ nhớ hoặc lỗi truy cập buffer đã release | Chỉ dùng khi hiểu ownership và đã kiểm thử leak |
-| Chỉ unit test responder rồi kết luận transport tốt | Bỏ sót lỗi frame, SETUP, network và lifecycle | Bổ sung integration test với Netty |
-| Đóng RSocket client nhưng quên server handle | Server listener có thể vẫn chạy | Dispose cả client và server trong lifecycle tương ứng |
+| Adding only rsocket-core while calling TCP transport | No TCP client/server implementation classes available | Add rsocket-transport-netty |
+| Putting rsocket-test on runtime | Production classpath contains test-only dependencies | Use test scope or testImplementation |
+| Using rsocket-test instead of reactor-test | Missing StepVerifier or required publisher test tools | Declare reactor-test separately |
+| Using different versions across artifacts | Potential binary compatibility or dependency conflicts | Align versions or use a BOM |
+| Assuming core opens sockets by itself | No executing transport | Pass ClientTransport/ServerTransport to connector/server |
+| Using WebSocket but forgetting the endpoint path | Client cannot connect to server | Align the URI and WebSocket endpoint configuration |
+| Calling block() on an event loop | Blocks other requests | Compose Mono/Flux and only block at demo or imperative app boundaries |
+| Ignoring payload ownership | Potential ByteBuf leaks or premature release | Track reference counts and release at the right time |
+| Enabling ZERO_COPY without managing buffers | Memory leaks or accessing released buffers | Only use when ownership is understood and leak-tested |
+| Only unit testing responder and concluding transport works | Misses frame, SETUP, network, and lifecycle bugs | Add integration tests with Netty |
+| Closing client RSocket but forgetting server handle | Server listener may remain running | Dispose both client and server in their respective lifecycles |
 
-## 7. Lộ trình học và thực hành
+## 7. Learning and Practice Path
 
-Có thể học các module theo trình tự sau:
+You can learn the modules in the following sequence:
 
-1. **Bắt đầu với rsocket-core:** đọc contract RSocket, Payload, SocketAcceptor, RSocketConnector và RSocketServer.
-2. **Thêm rsocket-transport-netty:** dựng server TCP và client TCP, sau đó thử chuyển sang WebSocket.
-3. **Kiểm tra payload:** trao đổi data và metadata, thống nhất MIME type và quản lý buffer.
-4. **Thử các interaction model:** request-response, fire-and-forget, request-stream và request-channel.
-5. **Thêm kiểm thử:** dùng rsocket-test cho fixture RSocket, reactor-test cho publisher và Netty loopback cho transport integration.
-6. **Mở rộng vận hành:** kiểm tra keepalive, timeout, cancellation, resume, lease, giới hạn payload và logging frame.
+1. **Start with rsocket-core:** read the contracts of RSocket, Payload, SocketAcceptor, RSocketConnector, and RSocketServer.
+2. **Add rsocket-transport-netty:** build a TCP server and TCP client, then try switching to WebSocket.
+3. **Inspect payloads:** exchange data and metadata, agree on MIME types, and manage buffers.
+4. **Try the interaction models:** request-response, fire-and-forget, request-stream, and request-channel.
+5. **Add tests:** use rsocket-test for RSocket fixtures, reactor-test for publishers, and Netty loopback for transport integration.
+6. **Expand operational readiness:** verify keepalive, timeouts, cancellation, resume, lease, payload limits, and frame logging.
 
-Khi debug, có thể bật logger frame của RSocket ở mức phù hợp để quan sát các frame trao đổi. Trong production, cần kiểm soát mức log vì payload hoặc metadata có thể chứa thông tin nhạy cảm.
+When debugging, you can enable the RSocket frame logger at an appropriate level to observe exchanged frames. In production, control log levels carefully because payloads or metadata may contain sensitive information.
 
-## Kết luận
+## Conclusion
 
-Ba module có trách nhiệm bổ sung cho nhau. rsocket-core cung cấp contract và xử lý giao thức; rsocket-transport-netty đưa frame qua TCP hoặc WebSocket; rsocket-test hỗ trợ xây dựng kiểm thử cho các thành phần RSocket.
+The three modules have complementary responsibilities. rsocket-core provides the contracts and protocol processing; rsocket-transport-netty sends frames over TCP or WebSocket; rsocket-test assists in building tests for RSocket components.
 
-Hãy bắt đầu với core để hiểu API và interaction model, thêm Netty khi cần kết nối mạng, và đặt test utilities trong test classpath. Giữ phiên bản artifact nhất quán, quản lý Payload đúng vòng đời và kết hợp unit test với integration test. Khi ranh giới giữa protocol, transport và test rõ ràng, ứng dụng RSocket Java sẽ dễ cấu hình, kiểm thử và vận hành hơn.
+Start with core to understand the API and interaction models, add Netty when network connectivity is needed, and keep test utilities on the test classpath. Keep artifact versions consistent, manage Payload lifecycles properly, and combine unit tests with integration tests. When the boundaries between protocol, transport, and tests are clear, Java RSocket applications become easier to configure, test, and operate.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Java source repository](https://github.com/rsocket/rsocket-java)
 - [rsocket-core 1.1.5 API](https://javadoc.io/doc/io.rsocket/rsocket-core/1.1.5/index.html)

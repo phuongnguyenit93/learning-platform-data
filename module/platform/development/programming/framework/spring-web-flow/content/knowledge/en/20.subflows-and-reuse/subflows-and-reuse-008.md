@@ -1,12 +1,12 @@
-# Chọn flow con bằng biểu thức và kiểm soát tập lựa chọn
+# Selecting Child Flows with Expressions and Controlling Allowed Choices
 
-Subflow giúp tách một phần hành trình web thành flow độc lập để nhiều flow cha có thể tái sử dụng. Trong trường hợp đơn giản, flow cha luôn gọi cùng một flow con, chẳng hạn mọi đơn hàng đều đi qua flow `payment`. Nhưng có những hành trình cần chọn flow con theo dữ liệu hoặc lựa chọn của người dùng: giao hàng tận nơi hay nhận tại cửa hàng, thanh toán bằng chuyển khoản hay ví điện tử, xác minh cá nhân hay doanh nghiệp.
+Subflows let you split part of a web journey into an independent flow so multiple parent flows can reuse it. In simple cases, the parent flow always calls the same child flow—for example, every order goes through the `payment` flow. However, some journeys need to select a child flow based on data or user choices: home delivery vs. in-store pickup, bank transfer vs. e-wallet payment, or individual vs. business verification.
 
-Spring Web Flow cho phép thuộc tính `subflow` của `subflow-state` nhận một biểu thức. Biểu thức được đánh giá khi flow đi vào state và phải trả về ID của flow con cần khởi chạy. Cơ chế này tạo ra khả năng điều phối linh hoạt, nhưng cũng đòi hỏi ứng dụng kiểm soát tập flow được phép gọi. Một lựa chọn do trình duyệt gửi lên không được trở thành quyền gọi tùy ý bất kỳ flow nào trong registry.
+Spring Web Flow allows the `subflow` attribute of `subflow-state` to accept an expression. The expression is evaluated when the flow enters the state and must return the ID of the child flow to launch. This mechanism enables flexible orchestration, while also requiring the application to control the set of allowed target flows. A choice submitted by the browser must never become permission to invoke any arbitrary flow in the registry.
 
-## 1. Subflow cố định và subflow được chọn động
+## 1. Static Subflow vs. Dynamically Selected Subflow
 
-Với subflow cố định, flow cha chỉ định trực tiếp flow ID trong định nghĩa:
+With a static subflow, the parent flow specifies the flow ID directly in its definition:
 
 ```xml
 <subflow-state id="payOrder" subflow="payment">
@@ -16,9 +16,9 @@ Với subflow cố định, flow cha chỉ định trực tiếp flow ID trong �
 </subflow-state>
 ```
 
-Mỗi lần flow đi vào `payOrder`, Spring Web Flow khởi chạy flow có ID `payment`. Cách này phù hợp khi quy trình con không thay đổi theo dữ liệu.
+Every time the flow enters `payOrder`, Spring Web Flow launches the flow with ID `payment`. This fits when the sub-process does not vary with data.
 
-Với subflow động, thuộc tính `subflow` là biểu thức trả về flow ID:
+With a dynamic subflow, the `subflow` attribute is an expression returning a flow ID:
 
 ```xml
 <subflow-state id="runFulfillment"
@@ -29,38 +29,38 @@ Với subflow động, thuộc tính `subflow` là biểu thức trả về flow
 </subflow-state>
 ```
 
-Ở ví dụ này, `flowScope.fulfillmentFlowId` được đánh giá khi state `runFulfillment` được thực thi. Nếu giá trị là `fulfillment/delivery`, flow đó được gọi; nếu là `fulfillment/pickup`, flow nhận hàng tại cửa hàng được gọi. Các ID phải tương ứng với flow definition đã đăng ký trong `FlowDefinitionRegistry`.
+In this example, `flowScope.fulfillmentFlowId` is evaluated when state `runFulfillment` executes. If its value is `fulfillment/delivery`, that flow is invoked; if it is `fulfillment/pickup`, the in-store pickup flow is invoked. The IDs must correspond to flow definitions registered in `FlowDefinitionRegistry`.
 
-Điểm quan trọng là biểu thức trả về một ID đã được ứng dụng lựa chọn và kiểm soát. Thuộc tính `subflow` không phải nơi để ghép chuỗi tùy ý từ request hoặc nhận nguyên một biểu thức do người dùng nhập.
+The crucial point is that the expression returns an ID chosen and validated by the application. The `subflow` attribute is not a place to concatenate arbitrary request strings or accept raw user-supplied expressions.
 
-## 2. Kiến trúc chọn flow con
+## 2. Architecture for Selecting a Child Flow
 
-Một thiết kế dễ kiểm soát chia quá trình thành bốn bước:
+A controllable design divides the process into four steps:
 
-1. **Cung cấp lựa chọn:** flow tải các phương án phù hợp với đơn hàng và người dùng hiện tại.
-2. **Nhận lựa chọn nghiệp vụ:** view gửi một mã lựa chọn như `DELIVERY` hoặc `PICKUP`, không gửi flow ID tùy ý.
-3. **Kiểm tra và ánh xạ:** service xác minh phương án vẫn được phép dùng, sau đó ánh xạ mã lựa chọn sang flow ID cố định trong allow-list.
-4. **Khởi chạy subflow:** flow cha lưu flow ID đã được kiểm tra vào scope và chuyển đến `subflow-state` có biểu thức động.
+1. **Provide options:** the flow loads options appropriate for the current order and user.
+2. **Receive a business choice:** the view submits an option code such as `DELIVERY` or `PICKUP`, not an arbitrary flow ID.
+3. **Validate and map:** a service verifies the option is still permitted, then maps the option code to a fixed flow ID in an allow-list.
+4. **Launch the subflow:** the parent flow stores the verified flow ID in scope and transitions to the `subflow-state` using the dynamic expression.
 
 ```mermaid
 flowchart TD
-    A[Hiển thị các phương án hợp lệ] --> B[Người dùng chọn mã phương án]
-    B --> C{Validation và policy hợp lệ?}
-    C -- Không --> D[Thêm message và ở lại view]
+    A[Display valid options] --> B[User selects option code]
+    B --> C{Validation and policy valid?}
+    C -- No --> D[Add message and stay on view]
     D --> B
-    C -- Có --> E[Ánh xạ mã sang flow ID trong allow-list]
-    E --> F[Lưu flow ID đã kiểm tra vào flowScope]
-    F --> G[subflow-state đánh giá biểu thức]
-    G --> H[Flow con tương ứng được khởi chạy]
+    C -- Yes --> E[Map code to flow ID in allow-list]
+    E --> F[Save verified flow ID into flowScope]
+    F --> G[subflow-state evaluates expression]
+    G --> H[Corresponding child flow launches]
 ```
 
-Flow cha chịu trách nhiệm điều phối. Service hoặc một selector chuyên trách chịu trách nhiệm xác định lựa chọn có hợp lệ và được phép trong ngữ cảnh hiện tại hay không. Flow con thực hiện quy trình chuyên biệt của nó.
+The parent flow is responsible for orchestration. A service or dedicated selector is responsible for deciding whether the choice is valid and authorized in the current context. The child flow executes its specialized workflow.
 
-## 3. Cung cấp danh sách lựa chọn cho view
+## 3. Providing the Option List to the View
 
-Danh sách lựa chọn nên được tính từ dữ liệu nghiệp vụ và quyền của người dùng. Ví dụ, một đơn hàng có thể chỉ được giao tận nơi nếu địa chỉ nằm trong khu vực phục vụ; phương án nhận tại cửa hàng chỉ xuất hiện khi cửa hàng còn khả năng tiếp nhận.
+The option list should be computed from business data and user permissions. For example, an order may allow home delivery only if the address lies within the service area; in-store pickup appears only when the store still has capacity.
 
-Flow có thể tải danh sách khi vào view-state:
+The flow can load the list when entering the view-state:
 
 ```xml
 <view-state id="chooseFulfillment" model="fulfillmentForm">
@@ -73,13 +73,13 @@ Flow có thể tải danh sách khi vào view-state:
 </view-state>
 ```
 
-`fulfillmentOptions` là dữ liệu dành cho view, ví dụ danh sách các đối tượng có `code` và `label`. View hiển thị mã `DELIVERY` với nhãn “Giao tận nơi” và mã `PICKUP` với nhãn “Nhận tại cửa hàng”. Không cần gửi tên flow nội bộ trong option của form.
+`fulfillmentOptions` is view-oriented data, such as a list of objects with `code` and `label`. The view displays code `DELIVERY` with label "Home Delivery" and code `PICKUP` with label "In-Store Pickup". There is no need to put internal flow names into form option values.
 
-Danh sách có thể thay đổi theo đơn hàng, quốc gia, tenant, vai trò, feature flag hoặc trạng thái tồn kho. Không nên tạo một danh sách tĩnh ở giao diện rồi giả định rằng mọi phương án luôn khả dụng. Service phải tính lại tính khả dụng khi xử lý lựa chọn vì trạng thái có thể thay đổi giữa lúc hiển thị và lúc người dùng gửi form.
+The list can vary by order, country, tenant, role, feature flag, or inventory state. Do not hardcode a static list in the UI and assume every option is always available. The service must recompute availability when processing the choice because state may change between rendering and form submission.
 
-## 4. Ánh xạ lựa chọn sang flow ID được phép
+## 4. Mapping Choices to Allowed Flow IDs
 
-Giả sử form gửi `fulfillmentChoice`. Một selector phía server ánh xạ mã này sang các flow ID cố định:
+Suppose the form submits `fulfillmentChoice`. A server-side selector maps this code to fixed flow IDs:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -111,15 +111,15 @@ public class FulfillmentFlowSelector {
 }
 ```
 
-Đây là ví dụ minh họa; `FulfillmentService.isOptionAvailable` cần kiểm tra cả mã lựa chọn, đơn hàng, người dùng hiện tại và chính sách truy cập của ứng dụng. Nếu người dùng không có quyền chọn một phương án, selector phải từ chối ngay cả khi mã đó tồn tại trong switch.
+This is an illustrative example; `FulfillmentService.isOptionAvailable` must verify the option code, order, current user, and application access policy. If the user lacks permission to pick an option, the selector must reject it even if that code exists in the `switch`.
 
-Flow ID được giữ trong code phía server. Người dùng chỉ gửi một mã lựa chọn thuộc giao ước của form. Ngay cả khi request bị sửa thành `ADMIN`, `internal/report` hoặc một ID flow khác, selector vẫn từ chối vì không có ánh xạ hợp lệ. Việc một flow có trong registry không đồng nghĩa mọi người dùng đều được phép khởi chạy flow đó.
+Flow IDs stay inside server-side code. The user only submits an option code belonging to the form contract. Even if the request is tampered to send `ADMIN`, `internal/report`, or another flow ID, the selector rejects it because no valid mapping exists. A flow existing in the registry does not mean every user is allowed to launch it.
 
-Trong hệ thống lớn, allow-list có thể được biểu diễn bằng cấu hình hoặc enum thay vì switch. Dù chọn cách nào, cần bảo đảm danh sách có thể kiểm tra, review và kiểm thử được. Tránh tạo flow ID bằng cách nối chuỗi từ dữ liệu không tin cậy, chẳng hạn `"fulfillment/" + request.getParameter("type")`.
+In larger systems, the allow-list can be represented via configuration or an enum instead of a `switch`. Whichever approach you choose, ensure the list is inspectable, reviewable, and testable. Avoid constructing flow IDs by concatenating untrusted data, such as `"fulfillment/" + request.getParameter("type")`.
 
-## 5. Gán kết quả selector vào flow scope
+## 5. Storing the Selector Result in Flow Scope
 
-Sau khi nhận lựa chọn, flow gọi selector để nhận flow ID hợp lệ và lưu vào `flowScope`. Sau đó, `subflow-state` sử dụng biểu thức đó:
+After receiving the selection, the flow calls the selector to get a valid flow ID and stores it in `flowScope`. Then `subflow-state` evaluates that expression:
 
 ```xml
 <action-state id="resolveFulfillment">
@@ -138,15 +138,15 @@ Sau khi nhận lựa chọn, flow gọi selector để nhận flow ID hợp lệ
 </subflow-state>
 ```
 
-Khi flow đi vào `resolveFulfillment`, biểu thức gọi bean `fulfillmentFlowSelector`. Giá trị trả về được lưu trong `flowScope.fulfillmentFlowId`. State kế tiếp đánh giá thuộc tính `subflow` và khởi chạy flow tương ứng.
+When the flow enters `resolveFulfillment`, the expression invokes the `fulfillmentFlowSelector` bean. The returned value is saved in `flowScope.fulfillmentFlowId`. The next state evaluates the `subflow` attribute and launches the corresponding flow.
 
-Trong XML thực tế, biểu thức có thể được viết trên một dòng; xuống dòng ở ví dụ chỉ nhằm dễ đọc. Tên bean phải có trong Spring application context mà flow sử dụng. Tên property của form phải khớp model và binding trong view-state.
+In real XML, the expression can be written on a single line; line wrapping here is only for readability. The bean name must exist in the Spring application context used by the flow. Form property names must match the model and binding in the view-state.
 
-Không nên lưu lựa chọn chưa được kiểm tra vào biến dùng trực tiếp bởi `subflow-state`. Nếu cần lưu mã người dùng chọn để hiển thị lại form, hãy lưu nó riêng như `fulfillmentChoice`; chỉ `fulfillmentFlowId` mới là kết quả ánh xạ từ selector đã kiểm tra.
+Do not store an unvalidated selection into the variable read directly by `subflow-state`. If you need to keep the user-selected code to re-render the form, store it separately as `fulfillmentChoice`; only `fulfillmentFlowId` should hold the validated selector output.
 
-## 6. Validation trước khi chuyển sang action-state
+## 6. Validation Before Moving to action-state
 
-Form validator kiểm tra dữ liệu cơ bản và xác nhận lựa chọn thuộc tập phương án đang hiển thị. Ví dụ:
+The form validator checks basic data and confirms a choice belongs to the displayed options. Example:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -165,20 +165,20 @@ public class FulfillmentFormValidator {
                     .error()
                     .source("fulfillmentChoice")
                     .code("fulfillment.choice.required")
-                    .defaultText("Vui lòng chọn phương thức nhận hàng.")
+                    .defaultText("Please select a fulfillment method.")
                     .build());
         }
     }
 }
 ```
 
-Validator giúp phản hồi nhanh cho người dùng khi chưa chọn phương án. Tuy nhiên, kiểm tra không rỗng chưa đủ để bảo vệ việc chọn subflow. Selector vẫn phải kiểm tra allow-list và tính khả dụng theo ngữ cảnh hiện tại. Form có thể được gửi trực tiếp mà không đi qua giao diện hoặc dữ liệu có thể thay đổi sau validation.
+A validator gives fast feedback when the user has not chosen an option. However, a non-empty check is not enough to protect subflow selection. The selector must still enforce the allow-list and current availability. Forms can be posted directly without going through the UI, or data can change after validation.
 
-Nếu muốn kiểm tra mã lựa chọn ngay trong validator, có thể gọi service để xác nhận nó thuộc tập phương án hiện hành. Dù vậy, service được gọi ở thời điểm ánh xạ vẫn phải kiểm tra lại trước khi trả flow ID. Đây là bước bảo vệ cuối cùng trước khi flow cha chuyển sang state gọi subflow.
+If you want to validate the option code directly in the validator, it can call the service to verify it belongs to the active set. Even so, the service called during mapping must check again before returning the flow ID. This serves as the final safeguard before the parent flow moves to the subflow-calling state.
 
-## 7. Truyền input và nhận kết quả từ subflow
+## 7. Passing Inputs and Receiving Results from the Subflow
 
-Subflow thường cần dữ liệu từ flow cha, ví dụ `orderId`, `customerId` hoặc một context gọn. Dùng các phần tử `input` của `subflow-state` để ánh xạ dữ liệu vào flow con:
+A subflow typically needs data from the parent flow, such as `orderId`, `customerId`, or a compact context. Use `input` elements on `subflow-state` to map data into the child flow:
 
 ```xml
 <subflow-state id="runFulfillment"
@@ -190,101 +190,101 @@ Subflow thường cần dữ liệu từ flow cha, ví dụ `orderId`, `customer
 </subflow-state>
 ```
 
-Flow con khai báo các input tương ứng trong `input` mapping của nó hoặc sử dụng input mapping theo cấu hình flow. Hợp đồng input nên ổn định và nhỏ gọn: truyền ID hoặc dữ liệu cần thiết, rồi để service của flow con tải trạng thái mới nhất từ nguồn dữ liệu nghiệp vụ.
+The child flow declares matching inputs in its input mappings or per flow configuration. The input contract should be stable and compact: pass IDs or essential data, and let the child flow's services load the latest state from business data sources.
 
-Flow con kết thúc bằng một `end-state` có ID biểu thị kết quả. ID này trở thành event trả về cho flow cha, vì vậy transition `on="completed"` hoặc `on="cancelled"` phải khớp với end-state của flow con được chọn. Nếu nhiều subflow có thể được chọn động, chúng nên tuân thủ cùng một giao ước event và input. Khi hợp đồng không giống nhau, flow cha phải phân biệt kết quả theo từng loại hoặc chuẩn hóa chúng qua một lớp điều phối.
+The child flow ends at an `end-state` whose ID represents the outcome. That ID becomes the event returned to the parent flow, so transitions `on="completed"` or `on="cancelled"` must match the end-states of the selected child flow. When multiple subflows can be chosen dynamically, they should adhere to the same event and input contract. When contracts differ, the parent flow must handle outcomes per type or normalize them through an orchestration layer.
 
-Nếu cần trả dữ liệu kết quả như mã vận đơn hoặc mã điểm nhận hàng, hãy khai báo output ở flow con và ánh xạ output trong `subflow-state` theo cấu hình của phiên bản Spring Web Flow đang dùng. Chỉ trả các giá trị mà flow cha thực sự cần; tránh chia sẻ toàn bộ object graph giữa hai flow.
+If result data such as a tracking number or pickup location ID needs to be returned, declare outputs in the child flow and map outputs in `subflow-state` according to your Spring Web Flow version's configuration. Return only values the parent flow actually needs; avoid sharing entire object graphs between two flows.
 
-## 8. Kiểm soát tập flow có thể được gọi
+## 8. Controlling the Set of Callable Flows
 
-Allow-list cần được xác định ở phía server. Một số tiêu chí kiểm soát thường gặp:
+The allow-list must be defined on the server side. Common control criteria include:
 
-| Tiêu chí | Câu hỏi cần kiểm tra |
-|---|---|
-| Registry | Flow ID có được đăng ký và có thể khởi chạy trong môi trường hiện tại không? |
-| Phân quyền | Người dùng hiện tại có quyền dùng phương án này không? |
-| Ngữ cảnh nghiệp vụ | Phương án có áp dụng cho đơn hàng, tài khoản hoặc tenant hiện tại không? |
-| Trạng thái | Tồn kho, khu vực phục vụ hoặc feature flag còn cho phép lựa chọn không? |
-| Hợp đồng | Subflow có nhận đúng input và trả các event mà flow cha xử lý không? |
-| Vận hành | Flow có được bật trong môi trường hiện tại hay đang bị vô hiệu hóa? |
+| Criterion | Question to Check |
+| --- | --- |
+| Registry | Is the flow ID registered and launchable in the current environment? |
+| Authorization | Does the current user have permission to use this option? |
+| Business context | Does the option apply to the current order, account, or tenant? |
+| State | Do inventory, service area, or feature flags still permit this choice? |
+| Contract | Does the subflow accept the required inputs and return events the parent handles? |
+| Operations | Is the flow enabled in the current environment or disabled? |
 
-Flow registry chỉ xác định flow definition nào có thể được tìm thấy. Nó không tự thay thế authorization. Ứng dụng cần một policy hoặc service kiểm tra quyền trước khi chọn flow ID.
+The flow registry only determines which flow definitions can be looked up. It does not replace authorization. The application needs a policy or service that verifies permissions before choosing a flow ID.
 
-Không nên:
+Avoid:
 
-- Nhận trực tiếp `subflowId` từ query parameter, hidden field hoặc JSON request rồi đưa vào thuộc tính `subflow`.
-- Cho người dùng gửi một biểu thức EL hoặc tên bean để framework đánh giá.
-- Dùng đường dẫn file do client cung cấp để tìm flow definition.
-- Coi việc flow ID tồn tại trong registry là bằng chứng người dùng có quyền gọi flow đó.
-- Để flow con tự quyết định quyền truy cập mà không kiểm tra lại các tài nguyên và hành động nghiệp vụ mà nó thao tác.
+- Taking `subflowId` straight from a query parameter, hidden field, or JSON payload and feeding it to the `subflow` attribute.
+- Letting users submit an EL expression or bean name for the framework to evaluate.
+- Using a client-supplied file path to locate a flow definition.
+- Treating a flow ID's presence in the registry as proof the user is allowed to launch it.
+- Letting the child flow skip re-checking permissions on the business resources and actions it performs.
 
-Ngay cả khi flow cha đã kiểm tra quyền, flow con vẫn cần bảo vệ các thao tác quan trọng của chính nó. Một flow con có thể được gọi từ nhiều flow cha hoặc từ entry point khác; không nên dựa vào một đường đi duy nhất để bảo đảm an toàn.
+Even when the parent flow checks authorization, the child flow must still protect its own critical operations. A child flow may be invoked from multiple parent flows or other entry points; never rely on a single caller path for safety.
 
-## 9. Xử lý lựa chọn không hợp lệ và flow không tồn tại
+## 9. Handling Invalid Choices and Missing Flows
 
-Có hai nhóm lỗi cần phân biệt:
+Distinguish two categories of failures:
 
-**Lựa chọn không hợp lệ hoặc không được phép:** selector không ánh xạ được mã lựa chọn, hoặc phương án không còn khả dụng. Đây là kết quả có thể dự kiến. Ứng dụng có thể thêm message vào `MessageContext`, quay lại view chọn phương án và tải lại danh sách hợp lệ.
+**Invalid or unauthorized choice:** the selector cannot map the option code, or the option is no longer available. This is an expected outcome. The application can add a message to `MessageContext`, return to the option selection view, and reload the valid list.
 
-**Flow ID không được đăng ký hoặc flow không thể khởi chạy:** đây thường là lỗi cấu hình hoặc triển khai. Nếu allow-list tham chiếu đến ID không có trong registry, flow có thể thất bại khi khởi chạy subflow. Cần phát hiện lỗi này trong kiểm thử cấu hình và ghi log đủ thông tin để vận hành chẩn đoán.
+**Unregistered flow ID or unlaunchable flow:** this is typically a configuration or deployment bug. If the allow-list references an ID missing from the registry, the flow will fail when launching the subflow. Catch this in configuration tests and log enough detail for operations to diagnose.
 
-Không nên xử lý cả hai nhóm bằng cách bắt mọi exception rồi chuyển người dùng sang một flow mặc định. Làm vậy có thể che lỗi cấu hình và vô tình đưa người dùng sang quy trình không phù hợp. Với lựa chọn bị từ chối, hiển thị thông báo và yêu cầu chọn lại; với lỗi cấu hình, sử dụng exception handling và thông báo lỗi phù hợp.
+Do not handle both categories by catching all exceptions and sending the user to a default flow. Doing so hides configuration errors and may silently send the user into an inappropriate workflow. For rejected selections, show a message and ask the user to choose again; for configuration errors, use proper exception handling and error reporting.
 
-Nếu danh sách lựa chọn thay đổi trong lúc người dùng đang ở form, khi họ gửi request selector cần tính lại khả năng sử dụng. Ví dụ, điểm nhận hàng vừa đóng hoặc dịch vụ giao hàng vừa bị tạm dừng. Người dùng nên được quay lại bước chọn với danh sách đã cập nhật.
+If the option list changes while the user is on the form, the selector must recompute availability when the request arrives. For instance, a pickup location may have just closed or delivery service may have been paused. Send the user back to the selection step with an updated list.
 
-## 10. Scope, trạng thái và dữ liệu dùng chung
+## 10. Scopes, State, and Shared Data
 
-`flowScope` phù hợp để giữ dữ liệu điều phối trong flow cha, như mã lựa chọn và flow ID đã được selector xác nhận. `viewScope` phù hợp với danh sách lựa chọn chỉ cần trong view hiện tại. Dữ liệu của subflow thuộc execution riêng của flow con và nên có vòng đời độc lập.
+`flowScope` is suitable for holding orchestration data in the parent flow, such as the choice code and the selector-verified flow ID. `viewScope` fits option lists needed only on the active view. Subflow data belongs to the child flow's own execution and should have an independent lifecycle.
 
-Ví dụ phân chia:
+Example allocation:
 
-| Dữ liệu | Scope gợi ý | Lý do |
-|---|---|---|
-| `fulfillmentOptions` | `viewScope` | Danh sách hiển thị ở màn hình chọn phương án |
-| `fulfillmentChoice` | `flowScope` hoặc model form theo vòng đời cần thiết | Giữ lựa chọn để flow cha tiếp tục hoặc hiển thị lại |
-| `fulfillmentFlowId` | `flowScope` | ID đã được selector ánh xạ và kiểm tra |
-| `orderId` | `flowScope` | Định danh nghiệp vụ được truyền cho subflow |
-| Trạng thái nội bộ của giao hàng | Scope thuộc flow con hoặc database | Không cần đưa toàn bộ trạng thái chuyên biệt vào flow cha |
+| Data | Suggested Scope | Reason |
+| --- | --- | --- |
+| `fulfillmentOptions` | `viewScope` | List displayed on the option selection screen |
+| `fulfillmentChoice` | `flowScope` or form model per required lifecycle | Preserves choice so parent can proceed or re-render |
+| `fulfillmentFlowId` | `flowScope` | ID mapped and verified by the selector |
+| `orderId` | `flowScope` | Business identifier passed to the subflow |
+| Internal fulfillment state | Child flow's scope or database | No need to expose specialized state into the parent flow |
 
-Không lưu object request/response, transaction, connection hoặc tài nguyên có vòng đời ngắn vào scope của flow. Hãy giữ ID và dữ liệu tối thiểu; flow con gọi service để tải dữ liệu hiện hành. Khi flow con hoàn tất, flow cha nhận event và các output đã được khai báo theo hợp đồng.
+Do not store request/response objects, transactions, connections, or short-lived resources in flow scope. Keep IDs and minimal data; let the child flow call services to load current state. When the child flow completes, the parent receives the event and contractually declared outputs.
 
-## 11. Kiểm thử lựa chọn subflow động
+## 11. Testing Dynamic Subflow Selection
 
-Kiểm thử cần xác minh cả ánh xạ lẫn quyền gọi. Một số trường hợp quan trọng:
+Tests must verify both mapping and authorization. Key test cases include:
 
-1. Mã `DELIVERY` được ánh xạ đến đúng flow ID `fulfillment/delivery`.
-2. Mã `PICKUP` được ánh xạ đến đúng flow ID `fulfillment/pickup`.
-3. Mã không nằm trong allow-list bị từ chối.
-4. Mã hợp lệ về cú pháp nhưng không khả dụng cho đơn hàng hiện tại bị từ chối.
-5. Người dùng không có quyền không thể gọi flow chỉ dành cho nhóm khác.
-6. Flow ID trong allow-list đều tồn tại trong registry của môi trường triển khai.
-7. Subflow nhận đủ input bắt buộc và trả về event mà flow cha có transition tương ứng.
-8. Nếu phương án ngừng khả dụng giữa lúc hiển thị form và lúc submit, selector từ chối và flow đưa người dùng về bước chọn lại.
-9. Request gửi trực tiếp một flow ID hoặc biểu thức giả mạo không thể thay đổi kết quả ánh xạ.
+1. Code `DELIVERY` maps to the exact flow ID `fulfillment/delivery`.
+2. Code `PICKUP` maps to the exact flow ID `fulfillment/pickup`.
+3. Codes outside the allow-list are rejected.
+4. Syntactically valid codes unavailable for the current order are rejected.
+5. Users without permission cannot launch flows restricted to another group.
+6. Every flow ID in the allow-list exists in the deployed environment's registry.
+7. Each subflow receives required inputs and returns events for which the parent has transitions.
+8. If an option becomes unavailable between rendering and submission, the selector rejects it and the flow returns the user to re-select.
+9. Requests directly submitting a forged flow ID or expression cannot alter the mapped outcome.
 
-Nên có unit test cho selector để kiểm tra toàn bộ allow-list và policy, cùng kiểm thử tích hợp khởi chạy flow cha với từng lựa chọn. Kiểm thử tích hợp xác minh biểu thức `subflow` thực sự đánh giá đúng ID và flow registry tìm được definition mong muốn.
+Write unit tests for the selector covering the entire allow-list and policy, alongside integration tests launching the parent flow for each option. Integration tests confirm the `subflow` expression actually evaluates to the right ID and the flow registry resolves the expected definition.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-- **Đưa raw flow ID từ request vào `subflow`:** người dùng có thể thử gọi flow khác trong registry. Hãy nhận mã lựa chọn nghiệp vụ và ánh xạ bằng allow-list phía server.
-- **Chỉ kiểm tra danh sách ở giao diện:** request có thể bị sửa hoặc trạng thái có thể thay đổi. Hãy xác minh lại trong selector/service trước khi gọi subflow.
-- **Lẫn mã lựa chọn với flow ID:** mã như `DELIVERY` là giao ước của form; `fulfillment/delivery` là ID nội bộ. Giữ hai giá trị riêng.
-- **Allow-list chứa flow ID không tồn tại:** lỗi chỉ xuất hiện khi người dùng chọn nhánh đó. Kiểm tra registry bằng integration test hoặc kiểm tra cấu hình khi khởi động.
-- **Các subflow trả event không thống nhất:** flow cha không biết xử lý kết quả. Chuẩn hóa event hoặc phân nhánh tường minh.
-- **Truyền quá nhiều dữ liệu qua input:** flow cha và con phụ thuộc chặt vào nhau. Ưu tiên truyền ID và hợp đồng nhỏ gọn.
-- **Coi registry là cơ chế phân quyền:** registry chỉ quản lý định nghĩa flow. Authorization phải được kiểm tra bằng policy/service.
-- **Dùng một fallback chung cho mọi lỗi:** lỗi lựa chọn và lỗi cấu hình bị trộn lẫn. Phân loại và xử lý riêng.
+- **Feeding raw flow IDs from requests into `subflow`:** users could probe or launch other flows in the registry. Accept business option codes and map via a server-side allow-list.
+- **Checking the list only in the UI:** requests can be forged or state can change. Re-verify inside the selector/service before launching the subflow.
+- **Conflating option codes with flow IDs:** a code like `DELIVERY` is part of the form contract; `fulfillment/delivery` is an internal ID. Keep them separate.
+- **Allow-list contains a nonexistent flow ID:** failure surfaces only when a user chooses that branch. Verify the registry in integration tests or startup checks.
+- **Dynamically chosen subflows return inconsistent events:** the parent flow cannot handle results uniformly. Standardize events or branch explicitly.
+- **Passing too much data via inputs:** parent and child become tightly coupled. Prefer passing IDs and compact contracts.
+- **Treating the registry as an authorization mechanism:** the registry only manages flow definitions. Authorization must be enforced by policies/services.
+- **Using one generic fallback for all errors:** selection rejections and configuration bugs get mixed together. Classify and handle them separately.
 
-## 13. Nguyên tắc áp dụng
+## 13. Guidelines for Application
 
-1. Dùng biểu thức trong thuộc tính `subflow` khi flow ID cần được quyết định lúc chạy.
-2. Giữ mã lựa chọn do người dùng gửi riêng với flow ID nội bộ.
-3. Cung cấp danh sách phương án dựa trên ngữ cảnh và quyền hiện tại.
-4. Ánh xạ lựa chọn sang một tập flow ID allow-list ở phía server.
-5. Kiểm tra lại tính khả dụng và authorization ngay trước khi khởi chạy subflow.
-6. Lưu flow ID đã xác nhận vào scope phù hợp rồi mới chuyển đến `subflow-state`.
-7. Chuẩn hóa input, output và end-state event giữa các subflow có thể được chọn động.
-8. Kiểm thử mã lạ, phương án hết hiệu lực, quyền truy cập, registry và từng nhánh subflow.
+1. Use an expression in the `subflow` attribute when the flow ID must be decided at runtime.
+2. Keep user-submitted option codes separate from internal flow IDs.
+3. Provide option lists based on current context and permissions.
+4. Map selections through a server-side allow-list of flow IDs.
+5. Re-verify availability and authorization right before launching the subflow.
+6. Store the verified flow ID in the appropriate scope before transitioning to `subflow-state`.
+7. Standardize inputs, outputs, and end-state events across dynamically selectable subflows.
+8. Test unknown codes, expired options, access permissions, registry entries, and every subflow branch.
 
-Biểu thức giúp `subflow-state` chọn flow con theo ngữ cảnh chạy, còn allow-list và policy bảo đảm flow cha chỉ khởi chạy những quy trình đã được ứng dụng cho phép. Khi tách mã lựa chọn khỏi flow ID, xác minh lại điều kiện ở server và giữ hợp đồng input/event ổn định, ứng dụng có thể tái sử dụng nhiều subflow mà vẫn kiểm soát được hành trình và quyền truy cập.
+Expressions allow `subflow-state` to select a child flow dynamically based on runtime context, while allow-lists and policies ensure the parent flow only launches workflows authorized by the application. By separating option codes from flow IDs, re-validating conditions on the server, and keeping input/event contracts consistent, applications can reuse multiple subflows while maintaining control over navigation and access permissions.

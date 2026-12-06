@@ -1,31 +1,31 @@
-# Bài toán dual write giữa cơ sở dữ liệu và Kafka
+# The Dual-Write Problem Between Databases and Kafka
 
-## Mục tiêu
+## Objectives
 
-Một service nghiệp vụ thường phải cập nhật cơ sở dữ liệu và phát event lên Kafka trong cùng một thao tác. Ví dụ, khi tạo đơn hàng, service vừa ghi đơn hàng vào database vừa phát event `OrderCreated` để inventory, payment hoặc notification xử lý tiếp.
+A business service often must update a database and emit an event to Kafka in the same operation. For example, when creating an order, the service both persists the order in the database and emits an `OrderCreated` event so inventory, payment, or notification services can react.
 
-Nếu hai thao tác này không cùng một transaction nguyên tử, hệ thống có thể rơi vào trạng thái database đã thay đổi nhưng Kafka không có event, hoặc Kafka đã có event trong khi database rollback. Đây là bài toán dual write.
+If these two operations are not part of a single atomic transaction, the system can end up with the database updated while Kafka has no event, or Kafka having an event while the database rolled back. This is the dual-write problem.
 
-Bài học này giải thích các failure window của dual write, giới hạn của transaction thông thường, cách transactional outbox giải quyết tính nhất quán giữa database và event stream, cùng các yêu cầu về CDC, idempotency, ordering và vận hành.
+This lesson explains the failure windows of dual-write, limitations of ordinary transactions, how the transactional outbox solves consistency between the database and the event stream, as well as requirements for CDC, idempotency, ordering, and operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện các trạng thái không nhất quán khi ghi database và Kafka riêng rẽ.
-- Giải thích vì sao transaction của database không tự động bao trùm Kafka.
-- Thiết kế transactional outbox để lưu business change và event trong cùng DB transaction.
-- Phân biệt CDC-based outbox publisher với polling publisher.
-- Xử lý duplicate, ordering, retry và replay ở consumer.
-- Theo dõi outbox backlog, CDC lag và rủi ro WAL/binlog retention.
-- Xây dựng quy trình kiểm chứng và phục hồi khi một thành phần gặp sự cố.
+- Identify inconsistent states when writing to a database and Kafka separately.
+- Explain why a database transaction does not automatically span Kafka.
+- Design a transactional outbox to persist business changes and events in the same DB transaction.
+- Distinguish a CDC-based outbox publisher from a polling publisher.
+- Handle duplicates, ordering, retries, and replays on the consumer side.
+- Monitor outbox backlog, CDC lag, and WAL/binlog retention risks.
+- Build verification and recovery workflows when a component fails.
 
-## 1. Dual write là gì?
+## 1. What Is Dual Write?
 
-Dual write xuất hiện khi một thao tác nghiệp vụ cần ghi vào hai hệ thống độc lập. Trường hợp phổ biến là:
+Dual write occurs when a business operation must write to two independent systems. The common case is:
 
-1. Ghi dữ liệu nghiệp vụ vào database.
-2. Gửi event mô tả thay đổi đó tới Kafka.
+1. Writing business data to a database.
+2. Sending an event describing that change to Kafka.
 
-Ví dụ service tạo đơn hàng:
+Order creation service example:
 
 ```java
 public Order createOrder(CreateOrderCommand command) {
@@ -41,17 +41,17 @@ public Order createOrder(CreateOrderCommand command) {
 }
 ```
 
-Đoạn code nhìn đơn giản nhưng database và Kafka có hai cơ chế commit độc lập. `@Transactional` trên method chỉ quản lý transaction của transaction manager được cấu hình; nó không tự biến database transaction và Kafka produce thành một transaction phân tán nguyên tử.
+The code looks straightforward, yet the database and Kafka have two independent commit mechanisms. `@Transactional` on a method only manages the transaction of the configured transaction manager; it does not automatically turn a database transaction and a Kafka produce operation into a single atomic distributed transaction.
 
-Nếu database commit thành công nhưng process dừng trước khi Kafka nhận event, đơn hàng tồn tại nhưng các service downstream không biết đơn hàng đã được tạo. Nếu Kafka nhận event trước rồi database rollback, consumer có thể xử lý một đơn hàng không tồn tại.
+If the database commit succeeds but the process terminates before Kafka receives the event, the order exists while downstream services remain unaware it was created. If Kafka receives the event first and the database rolls back, consumers may act on a non-existent order.
 
-Đây không phải lỗi riêng của Kafka. Bất kỳ lần ghi đồng bộ vào hai hệ thống độc lập nào cũng có thể gặp failure window tương tự.
+This is not a Kafka-specific bug. Any synchronous write across two independent systems can hit a similar failure window.
 
-## 2. Hai failure window của dual write
+## 2. Two Failure Windows of Dual Write
 
-### 2.1. Ghi database trước, sau đó publish Kafka
+### 2.1. Write to Database First, Then Publish to Kafka
 
-Trình tự:
+Sequence:
 
 ```mermaid
 sequenceDiagram
@@ -60,21 +60,21 @@ sequenceDiagram
     participant K as Kafka
     S->>DB: INSERT order
     DB-->>S: COMMIT OK
-    Note over S: Process crash hoặc network failure
+    Note over S: Process crash or network failure
     S-xK: Publish OrderCreated
 ```
 
-Kết quả:
+Result:
 
-- Database có đơn hàng.
-- Kafka không có event.
-- Consumer không nhận được thông tin để thực hiện bước tiếp theo.
+- The database has the order.
+- Kafka lacks the event.
+- Consumers never receive the trigger to execute subsequent steps.
 
-Nếu service retry toàn bộ request, có thể tạo đơn hàng thứ hai nếu không có idempotency key. Nếu không retry, event bị thiếu vĩnh viễn trừ khi có cơ chế reconciliation hoặc phát lại.
+If the service retries the entire request, it may create a duplicate order unless an idempotency key is enforced. If it does not retry, the event is permanently lost unless there is reconciliation or replay.
 
-### 2.2. Publish Kafka trước, sau đó ghi database
+### 2.2. Publish to Kafka First, Then Write to Database
 
-Trình tự:
+Sequence:
 
 ```mermaid
 sequenceDiagram
@@ -87,34 +87,34 @@ sequenceDiagram
     DB--xS: ROLLBACK / connection failure
 ```
 
-Kết quả:
+Result:
 
-- Kafka có event.
-- Database không có đơn hàng đã commit.
-- Consumer có thể gửi email, giữ hàng hoặc tạo tác vụ cho một đơn hàng không tồn tại.
+- Kafka has the event.
+- The database has no committed order.
+- Consumers may send emails, reserve stock, or create work for a non-existent order.
 
-Một số hệ thống cố gắng bù trừ bằng event `OrderCancelled` hoặc `OrderCreationFailed`. Đây là compensation theo nghiệp vụ, không phải rollback nguyên tử của Kafka record. Consumer có thể đã nhìn thấy event đầu tiên trước khi compensation tới.
+Some systems attempt compensation via an `OrderCancelled` or `OrderCreationFailed` event. That is business-level compensation, not an atomic rollback of the Kafka record. Consumers may already have observed the first event before compensation arrives.
 
-### 2.3. Ma trận failure
+### 2.3. Failure Matrix
 
-| Thứ tự thao tác | Sự cố | Trạng thái có thể xảy ra | Hệ quả |
+| Operation order | Failure | Possible resulting state | Consequence |
 |---|---|---|---|
-| DB rồi Kafka | DB commit, process crash trước publish | DB có, Kafka thiếu | Mất event |
-| DB rồi Kafka | Kafka timeout sau khi broker có thể đã append | DB có, kết quả publish không rõ | Retry có thể tạo duplicate |
-| Kafka rồi DB | Kafka ACK, DB rollback | Kafka có, DB thiếu | Event mồ côi/phantom event |
-| Kafka rồi DB | Kafka timeout, DB chưa chạy | Kết quả Kafka không rõ | Retry có thể duplicate |
-| Cả hai trong một method | Process chết giữa hai commit | Một hệ thống commit, hệ thống kia không | Không có atomicity chung |
-| Cả hai đều thành công | Client mất response và retry request | Có thể tạo hai lần nghiệp vụ | Duplicate nếu thiếu idempotency |
+| DB then Kafka | DB commits, process crashes before publish | DB has row, Kafka lacks event | Lost event |
+| DB then Kafka | Kafka times out after broker may have appended | DB has row, publish outcome unknown | Retrying can create duplicates |
+| Kafka then DB | Kafka ACK, DB rolls back | Kafka has event, DB lacks row | Orphan/phantom event |
+| Kafka then DB | Kafka times out, DB has not run | Kafka outcome unknown | Retrying can duplicate |
+| Both in one method | Process dies between the two commits | One system commits, the other does not | No shared atomicity |
+| Both succeed | Client loses response and retries request | Business action may execute twice | Duplicate if lacking idempotency |
 
-### 2.4. Timeout không đồng nghĩa thao tác thất bại
+### 2.4. Timeout Does Not Mean Failure
 
-Nếu producer gửi record nhưng timeout trước khi nhận acknowledgement, ứng dụng không thể luôn biết broker đã append record hay chưa. Tương tự, database connection có thể mất sau khi server commit nhưng trước khi client nhận kết quả.
+If a producer sends a record and times out before receiving an acknowledgement, the application cannot always tell whether the broker appended the record. Likewise, a database connection may drop after the server committed but before the client received the result.
 
-Do đó, retry một thao tác có kết quả không xác định phải được thiết kế idempotent. Không được giả định timeout đồng nghĩa không có side effect.
+Therefore, retrying an operation with an uncertain outcome must be designed to be idempotent. Never assume a timeout means zero side effects.
 
-## 3. Vì sao transaction thông thường không giải quyết được?
+## 3. Why Do Ordinary Transactions Not Solve This?
 
-Database transaction bảo vệ các thay đổi nằm trong cùng database transaction. Ví dụ:
+A database transaction protects changes within that same database transaction. For example:
 
 ```sql
 BEGIN;
@@ -129,11 +129,11 @@ WHERE customer_id = 'cus-2001';
 COMMIT;
 ```
 
-Hai thay đổi trên cùng database có thể commit hoặc rollback cùng nhau. Kafka produce không tự tham gia transaction đó.
+Both changes on the same database commit or roll back together. A Kafka produce does not automatically participate in that transaction.
 
-### 3.1. `@Transactional` không tự tạo distributed transaction
+### 3.1. `@Transactional` Does Not Automatically Create a Distributed Transaction
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -145,33 +145,33 @@ public void createOrder(CreateOrderCommand command) {
 }
 ```
 
-`@Transactional` thường mở transaction với database transaction manager. `KafkaTemplate.send()` là thao tác bất đồng bộ tới Kafka. Nếu không chờ kết quả gửi, method có thể commit database trong khi send vẫn đang thất bại. Kể cả khi chờ future, vẫn tồn tại khoảng thời gian giữa hai hệ thống commit.
+`@Transactional` usually opens a transaction with the database transaction manager. `KafkaTemplate.send()` is an asynchronous operation to Kafka. Without awaiting the send result, the method can commit the database while the send is still failing. Even when awaiting the future, a gap still exists between the two systems' commits.
 
-Spring có thể phối hợp thứ tự commit giữa database transaction manager và Kafka transaction manager thông qua transaction synchronization trong một số cấu hình. Cơ chế này không tương đương một distributed XA transaction với atomic commit cho cả hai resource; crash trong commit sequence vẫn có thể tạo trạng thái lệch.
+Spring can coordinate commit ordering between a database transaction manager and a Kafka transaction manager via transaction synchronization in certain configurations. That mechanism is not equivalent to a distributed XA transaction with atomic commit across both resources; crashes during the commit sequence can still leave divergent state.
 
-Một biến thể thường gặp là dùng `@TransactionalEventListener(phase = AFTER_COMMIT)` để chỉ publish sau khi DB transaction commit. Cách này tránh gửi event khi DB rollback, nhưng vẫn có failure window: process có thể chết sau DB commit và trước khi listener publish xong. Nếu listener chạy bất đồng bộ, lỗi publish còn cần retry và durable storage riêng. After-commit callback hữu ích cho side effect không critical hoặc có cơ chế reconciliation; nó không thay thế outbox khi event phải được phát bền vững.
+A common variant uses `@TransactionalEventListener(phase = AFTER_COMMIT)` to publish only after the DB transaction commits. This avoids emitting events on DB rollback, yet still leaves a failure window: the process can die after DB commit and before the listener finishes publishing. If the listener runs asynchronously, publish errors also need dedicated retries and durable storage. After-commit callbacks are useful for non-critical side effects or when reconciliation exists; they do not replace an outbox when events must be emitted durably.
 
-### 3.2. Kafka transaction bảo vệ phạm vi Kafka
+### 3.2. Kafka Transactions Protect Kafka Scope
 
-Kafka transaction có thể kết hợp ghi nhiều Kafka records và commit consumer offsets trong một Kafka transaction. Nó hữu ích cho consume-transform-produce trong Kafka.
+Kafka transactions can atomically combine writing multiple Kafka records and committing consumer offsets within a Kafka transaction. They are useful for consume-transform-produce pipelines inside Kafka.
 
-Kafka transaction không tự bao gồm transaction của PostgreSQL, MySQL hoặc một database bất kỳ. Nếu service cập nhật DB rồi gửi Kafka, Kafka transaction không thể rollback DB đã commit. Nếu cập nhật DB sau Kafka commit, database vẫn có thể thất bại độc lập.
+A Kafka transaction does not automatically include PostgreSQL, MySQL, or any external database transaction. If a service updates the DB and then sends to Kafka, the Kafka transaction cannot roll back a committed DB change. If it updates the DB after a Kafka commit, the database can still fail independently.
 
-### 3.3. Two-phase commit/XA
+### 3.3. Two-Phase Commit / XA
 
-Về lý thuyết, distributed transaction coordinator với XA/2PC có thể điều phối nhiều resource manager. Trong hệ thống event streaming, cách này thường làm tăng coupling, thời gian giữ lock, operational complexity và yêu cầu tương thích driver/resource. Kafka producer transaction cũng không phải một XA resource manager tổng quát để tham gia mọi database transaction.
+In theory, a distributed transaction coordinator using XA/2PC can coordinate multiple resource managers. In event streaming architectures, this often increases coupling, lock hold times, operational complexity, and driver/resource compatibility demands. Nor is a Kafka producer transaction a general-purpose XA resource manager capable of joining any database transaction.
 
-Vì vậy, nhiều hệ thống chọn transactional outbox: ghi business data và ý định phát event vào cùng một database transaction, sau đó chuyển event ra Kafka bằng một tiến trình riêng.
+Therefore, many systems adopt the transactional outbox: persist business data and the intent to emit an event in the same database transaction, then hand off forwarding to Kafka via a separate process.
 
-## 4. Transactional outbox pattern
+## 4. Transactional Outbox Pattern
 
-Outbox là một bảng trong cùng database với dữ liệu nghiệp vụ. Trong một DB transaction, service:
+The outbox is a table in the same database as the business data. Within one DB transaction, the service:
 
-1. Ghi hoặc cập nhật business row.
-2. Ghi một outbox row mô tả event cần phát.
-3. Commit cả hai thay đổi cùng nhau.
+1. Writes or updates the business row.
+2. Writes an outbox row describing the event to emit.
+3. Commits both changes together.
 
-Một publisher riêng đọc outbox và gửi event tới Kafka. Publisher có thể dùng CDC để đọc transaction log hoặc polling để truy vấn bảng.
+A separate publisher reads the outbox and sends events to Kafka. The publisher can use CDC to read the transaction log or polling to query the table.
 
 ```mermaid
 flowchart TD
@@ -186,13 +186,13 @@ flowchart TD
     H --> I[Downstream consumers]
 ```
 
-Điểm quan trọng: business change và outbox event intent được commit trong cùng database transaction. Nếu transaction rollback, cả order row và outbox row đều không tồn tại. Nếu transaction commit, cả hai đều tồn tại để publisher có thể chuyển event đi sau đó.
+Key point: the business change and the outbox event intent are committed in the same database transaction. If the transaction rolls back, neither the order row nor the outbox row exists. If it commits, both exist so the publisher can forward the event afterward.
 
-Outbox không làm database và Kafka thành một transaction duy nhất. Nó chuyển bài toán từ “hai lần ghi độc lập trong request” thành “một DB commit bền vững, sau đó chuyển event có thể retry”. Đây là nền tảng để đạt eventual consistency với semantics thường là at-least-once.
+The outbox does not turn the database and Kafka into one unified transaction. It transforms the problem from "two independent writes inside a request" into "one durable DB commit, followed by retryable event forwarding." This is the foundation for eventual consistency, typically with at-least-once semantics.
 
-## 5. Thiết kế bảng outbox
+## 5. Designing the Outbox Table
 
-Một schema tổng quát theo PostgreSQL:
+A general PostgreSQL schema:
 
 ```sql
 CREATE TABLE outbox_event (
@@ -213,45 +213,45 @@ CREATE INDEX idx_outbox_occurred_at
     ON outbox_event (occurred_at);
 ```
 
-Ý nghĩa:
+Column roles:
 
-| Cột | Vai trò |
+| Column | Role |
 |---|---|
-| `id` | Event ID duy nhất, dùng để deduplicate và truy vết |
-| `aggregatetype` | Loại aggregate/domain entity, ví dụ `Order` |
-| `aggregateid` | ID entity, thường được dùng làm Kafka key |
-| `type` | Event type, ví dụ `OrderCreated` hoặc `OrderCancelled` |
-| `payload` | Nội dung event đã serialize hoặc JSON |
-| `occurred_at` | Thời điểm event được tạo trong transaction |
-| `aggregate_version` | Version/sequence của entity để kiểm tra thứ tự |
-| `headers` | Metadata bổ sung như correlation ID, trace context hoặc schema version |
+| `id` | Unique event ID, used for deduplication and tracing |
+| `aggregatetype` | Aggregate/domain entity type, e.g., `Order` |
+| `aggregateid` | Entity ID, typically used as the Kafka key |
+| `type` | Event type, e.g., `OrderCreated` or `OrderCancelled` |
+| `payload` | Serialized or JSON event content |
+| `occurred_at` | Timestamp when the event was created in the transaction |
+| `aggregate_version` | Entity version/sequence to check ordering |
+| `headers` | Additional metadata such as correlation ID, trace context, or schema version |
 
-Tên cột trong ví dụ tương thích với cách đặt tên thường dùng của Debezium Outbox Event Router, nhưng schema thực tế có thể tùy chỉnh bằng connector configuration. Kiểm tra cấu hình SMT theo đúng phiên bản Debezium.
+The column names in the example follow the common convention of Debezium's Outbox Event Router, though actual schemas can be customized via connector configuration. Verify SMT settings against your exact Debezium version.
 
-### 5.1. Event ID phải ổn định
+### 5.1. Event ID Must Be Stable
 
-Tạo event ID một lần khi tạo outbox row và giữ nguyên ID đó trong mọi lần publish/retry. Không tạo UUID mới mỗi lần publisher đọc lại row; nếu làm vậy, consumer không thể nhận ra hai lần publish là cùng một event.
+Generate the event ID once when creating the outbox row and preserve that same ID across all publish/retry attempts. Never generate a new UUID each time the publisher re-reads the row; doing so prevents consumers from recognizing two publishes as the same event.
 
-Event ID có thể là UUID hoặc ID duy nhất khác. Nó không thay thế aggregate ID:
+The event ID can be a UUID or another unique identifier. It does not replace the aggregate ID:
 
-- Event ID nhận diện một lần phát sinh event.
-- Aggregate ID nhận diện entity mà event mô tả.
-- Aggregate version xác định thứ tự event của entity nếu domain cần.
+- Event ID identifies one event occurrence.
+- Aggregate ID identifies the entity described by the event.
+- Aggregate version defines event order for the entity if the domain requires it.
 
-### 5.2. Payload là snapshot hay reference?
+### 5.2. Should Payload Be a Snapshot or Reference?
 
-Outbox có thể lưu:
+The outbox can store:
 
-- Event payload bất biến chứa dữ liệu consumer cần.
-- Một tập field tối thiểu và reference để consumer tra cứu thêm.
+- An immutable event payload containing the data consumers need.
+- A minimal set of fields plus a reference for consumers to look up more details.
 
-Snapshot event giúp consumer không phải đọc lại database nguồn và giữ được dữ liệu tại thời điểm event được tạo. Reference giảm payload nhưng consumer có thể đọc trạng thái mới hơn, không còn giống snapshot lúc event được tạo.
+Snapshot events avoid having consumers query back to the source database and preserve data as of when the event was created. References shrink payloads, but consumers may read newer state that no longer matches the snapshot at event creation time.
 
-Không nên phát toàn bộ database entity một cách máy móc. Chỉ đưa vào event các field thuộc public contract, cần thiết cho consumer và được phép chia sẻ. Tránh đưa password, token, dữ liệu cá nhân không cần thiết hoặc field nội bộ.
+Do not mechanically dump entire database entities. Include only fields belonging to the public contract that consumers need and are authorized to receive. Avoid passwords, tokens, unnecessary personal data, or internal fields.
 
-## 6. Ghi business data và outbox trong cùng transaction
+## 6. Writing Business Data and Outbox in the Same Transaction
 
-Ví dụ service Java dùng Spring và JPA:
+Java service example using Spring and JPA:
 
 ```java
 @Service
@@ -293,13 +293,13 @@ public class OrderApplicationService {
 }
 ```
 
-Trong ví dụ, `OrderRepository` và `OutboxEventRepository` phải tham gia cùng transaction manager và cùng database transaction. Nếu một lệnh insert thất bại, transaction rollback cả hai. Không gọi Kafka trong method này; publisher độc lập sẽ đọc outbox sau commit.
+In this example, `OrderRepository` and `OutboxEventRepository` must participate in the same transaction manager and the same database transaction. If either insert fails, the transaction rolls back both. Do not call Kafka inside this method; an independent publisher reads the outbox after commit.
 
-Nếu ID của order được database sinh khi insert, JPA có thể cần flush để lấy ID trước khi tạo outbox event. Điều này vẫn nằm trong cùng transaction; flush không đồng nghĩa commit.
+If the order ID is generated by the database upon insert, JPA may need to flush to retrieve the ID before building the outbox event. This remains within the same transaction; flushing does not commit.
 
-Không bắt exception ghi outbox rồi tiếp tục commit business row. Nếu không ghi được outbox, transaction nghiệp vụ phải rollback để tránh tạo trạng thái “đã cập nhật DB nhưng không có event intent”.
+Never catch an outbox write exception and proceed to commit the business row. If writing the outbox fails, the business transaction must roll back to prevent an inconsistent state of "DB updated without event intent."
 
-### 6.1. Ví dụ transaction SQL
+### 6.1. SQL Transaction Example
 
 ```sql
 BEGIN;
@@ -328,11 +328,11 @@ VALUES (
 COMMIT;
 ```
 
-Nếu insert outbox thất bại, rollback transaction sẽ loại bỏ cả insert order. Nếu commit thành công, CDC/publisher có thể quan sát outbox row.
+If inserting into the outbox fails, rolling back the transaction discards the order insert too. If the commit succeeds, CDC/publishers can observe the outbox row.
 
-## 7. Phát outbox bằng CDC
+## 7. Publishing the Outbox via CDC
 
-Change Data Capture (CDC) đọc các thay đổi đã commit từ transaction log của database, ví dụ PostgreSQL WAL hoặc MySQL binlog. CDC connector chuyển change record thành Kafka record. Với outbox, Debezium thường được dùng cùng Outbox Event Router SMT để biến row outbox thành domain event.
+Change Data Capture (CDC) reads committed changes from the database transaction log, such as PostgreSQL WAL or MySQL binlog. The CDC connector turns change records into Kafka records. For outbox, Debezium is commonly paired with the Outbox Event Router SMT to transform outbox rows into domain events.
 
 ```mermaid
 flowchart LR
@@ -344,20 +344,20 @@ flowchart LR
     F --> G[Consumer groups]
 ```
 
-Luồng hoạt động:
+Workflow:
 
-1. Service commit business row và outbox row.
-2. Database ghi transaction vào WAL/binlog.
-3. Debezium đọc transaction log và nhận biết thay đổi đã commit.
-4. Outbox Event Router lấy event ID, aggregate key, event type và payload từ outbox row.
-5. Connector phát event vào Kafka topic tương ứng.
-6. Connector lưu source offset để tiếp tục sau restart.
+1. Service commits both the business row and the outbox row.
+2. Database writes the transaction to WAL/binlog.
+3. Debezium reads the transaction log and detects committed changes.
+4. Outbox Event Router extracts event ID, aggregate key, event type, and payload from the outbox row.
+5. Connector emits the event to the target Kafka topic.
+6. Connector persists source offsets so it can resume after restarts.
 
-CDC tránh việc publisher phải polling bảng liên tục. Nó tận dụng log database và có thể giữ thứ tự thay đổi theo luồng transaction log. Tuy nhiên, CDC connector vẫn cần monitoring, storage cho source offsets và chính sách retention của transaction log.
+CDC avoids continuously polling the table. It leverages the database log and can preserve change order along the transaction log stream. However, the CDC connector still requires monitoring, storage for source offsets, and transaction log retention policies.
 
-### 7.1. Ví dụ cấu hình Outbox Event Router
+### 7.1. Outbox Event Router Configuration Example
 
-Phần SMT trong Debezium connector configuration có thể có dạng:
+The SMT section in a Debezium connector configuration can look like:
 
 ```properties
 transforms=outbox
@@ -372,51 +372,51 @@ transforms.outbox.table.field.event.timestamp=occurred_at
 transforms.outbox.route.by.field=aggregatetype
 ```
 
-Ví dụ này minh họa các field mapping chính. Tên property, default topic replacement, cách đặt headers và cách xử lý payload phụ thuộc phiên bản Debezium. Cần đối chiếu schema bảng và tài liệu Outbox Event Router của phiên bản đang triển khai trước khi áp dụng.
+This example illustrates key field mappings. Property names, default topic replacements, header placement, and payload handling vary by Debezium version. Cross-check your table schema and Outbox Event Router documentation for your deployed version before applying.
 
-Source connector vẫn cần cấu hình database-specific như hostname, database name, replication slot/publication hoặc binlog, table include list, topic prefix, credentials và offset storage. Không sao chép một cấu hình PostgreSQL sang MySQL hoặc ngược lại.
+The source connector still requires database-specific settings such as hostname, database name, replication slot/publication or binlog, table include list, topic prefix, credentials, and offset storage. Do not copy a PostgreSQL configuration to MySQL or vice versa.
 
-### 7.2. PostgreSQL và WAL
+### 7.2. PostgreSQL and WAL
 
-Với PostgreSQL, Debezium thường đọc logical replication stream từ WAL thông qua logical replication slot và output plugin phù hợp. Cần:
+With PostgreSQL, Debezium typically reads a logical replication stream from WAL via a logical replication slot and appropriate output plugin. Ensure:
 
-- Bật các tham số logical replication theo yêu cầu của Debezium.
-- Tạo replication user có quyền cần thiết.
-- Cấu hình publication/table include list.
-- Đặt replication slot name ổn định.
-- Theo dõi WAL retained bytes và replication slot lag.
+- Logical replication parameters are enabled per Debezium requirements.
+- A replication user is created with required privileges.
+- Publication and table include list are configured.
+- A stable replication slot name is chosen.
+- Retained WAL bytes and replication slot lag are monitored.
 
-Nếu connector ngừng đọc lâu, replication slot có thể giữ WAL lại và làm dung lượng disk tăng. Đặt retention/monitoring và quy trình xử lý slot theo hướng dẫn của database; không xóa slot đang được connector dùng chỉ để giải phóng disk nếu chưa đánh giá hậu quả.
+If the connector stops reading for a long time, the replication slot can retain WAL and cause disk usage to grow. Set retention/monitoring and slot-handling procedures per database guidance; do not drop an active connector's slot just to reclaim disk without assessing the consequences.
 
-### 7.3. MySQL và binlog
+### 7.3. MySQL and Binlog
 
-Với MySQL, Debezium đọc binary log. Cần:
+With MySQL, Debezium reads the binary log. Ensure:
 
-- Bật binary logging và cấu hình row-based logging theo yêu cầu connector.
-- Đặt server ID duy nhất cho connector.
-- Cấp quyền replication và đọc metadata cần thiết.
-- Giữ binlog đủ lâu để connector có thể phục hồi sau downtime.
-- Theo dõi binlog expiration và connector lag.
+- Binary logging is enabled with row-based logging configured as required by the connector.
+- A unique server ID is configured for the connector.
+- Necessary replication and metadata read privileges are granted.
+- Binlogs are retained long enough for the connector to recover after downtime.
+- Binlog expiration and connector lag are monitored.
 
-Nếu binlog bị xóa trước khi connector bắt kịp, connector có thể không tiếp tục từ offset cũ và cần snapshot/resnapshot hoặc quy trình phục hồi theo database/connector version.
+If binlogs are deleted before the connector catches up, the connector may be unable to resume from its old offset and require a snapshot/resnapshot or recovery procedure per the database/connector version.
 
-### 7.4. Snapshot và replay
+### 7.4. Snapshots and Replay
 
-Khi connector khởi tạo lần đầu, Debezium có thể snapshot dữ liệu theo cấu hình. Với outbox table, snapshot có thể đọc các row đang tồn tại và phát chúng như record ban đầu, tùy snapshot mode và connector behavior.
+When a connector initializes for the first time, Debezium may snapshot data per configuration. For an outbox table, a snapshot can read existing rows and emit them as initial records depending on snapshot mode and connector behavior.
 
-Nếu outbox rows cũ vẫn còn khi snapshot chạy, consumer có thể nhận lại event đã phát trước đó. Vì vậy:
+If older outbox rows still exist when a snapshot runs, consumers may receive previously emitted events again. Therefore:
 
-- Dùng event ID ổn định.
-- Thiết kế consumer idempotent.
-- Xác định snapshot mode và offset state trước khi khởi động lại connector.
-- Không truncate outbox table tùy tiện trong lúc connector đang snapshot hoặc đọc log.
-- Lưu retention/cleanup policy phù hợp với connector lag và khả năng replay.
+- Use stable event IDs.
+- Design consumers to be idempotent.
+- Verify snapshot mode and offset state before restarting connectors.
+- Do not arbitrarily truncate the outbox table while the connector is snapshotting or reading logs.
+- Keep retention/cleanup policies aligned with connector lag and replay needs.
 
-## 8. Phát outbox bằng polling publisher
+## 8. Publishing the Outbox via a Polling Publisher
 
-Không phải hệ thống nào cũng triển khai CDC. Một worker có thể truy vấn bảng outbox định kỳ, publish record chưa xử lý và cập nhật trạng thái.
+Not every system deploys CDC. A worker can periodically query the outbox table, publish unprocessed records, and update their status.
 
-Ví dụ schema polling có thể bổ sung:
+Polling schemas can add:
 
 ```sql
 ALTER TABLE outbox_event
@@ -429,7 +429,7 @@ CREATE INDEX idx_outbox_pending
     WHERE published_at IS NULL;
 ```
 
-Một poller có thể chọn batch bằng row locking:
+A poller can pick a batch using row locking:
 
 ```sql
 BEGIN;
@@ -441,64 +441,64 @@ ORDER BY occurred_at, id
 LIMIT 100
 FOR UPDATE SKIP LOCKED;
 
--- Publisher gửi các row được chọn tới Kafka.
--- Sau khi nhận acknowledgement, cập nhật published_at.
+-- Publisher sends selected rows to Kafka.
+-- After receiving acknowledgement, update published_at.
 
 COMMIT;
 ```
 
-Đây là skeleton minh họa, không phải transaction implementation hoàn chỉnh. Không nên giữ database row locks trong thời gian network publish dài nếu tải lớn; thiết kế lease/claim state, batch size, lock timeout và retry phù hợp để tránh khóa bảng và giảm throughput.
+This is an illustrative skeleton, not a complete production transaction implementation. Avoid holding database row locks across long network publishes under heavy load; design lease/claim states, batch sizes, lock timeouts, and retries appropriately to avoid table locking and throughput drops.
 
-### 8.1. Publish rồi đánh dấu
+### 8.1. Publish Then Mark
 
-Trình tự:
+Sequence:
 
-1. Đọc/claim row pending.
-2. Publish Kafka và chờ acknowledgement.
-3. Đánh dấu row `published_at`.
+1. Read/claim pending rows.
+2. Publish to Kafka and await acknowledgement.
+3. Mark rows with `published_at`.
 
-Nếu Kafka publish thành công nhưng process crash trước khi update `published_at`, lần poll sau sẽ gửi lại row. Kết quả là duplicate.
+If Kafka publish succeeds yet the process crashes before updating `published_at`, the next poll will resend the row. The result is a duplicate.
 
-### 8.2. Đánh dấu rồi publish
+### 8.2. Mark Then Publish
 
-Nếu đánh dấu `published_at` trước khi gửi Kafka:
+If `published_at` is marked before sending to Kafka:
 
-1. DB đánh dấu row đã publish.
-2. Process crash trước khi Kafka nhận record.
-3. Lần poll sau bỏ qua row.
+1. DB marks the row as published.
+2. Process crashes before Kafka receives the record.
+3. Subsequent polls skip the row.
 
-Kết quả là mất event. Vì vậy, polling publisher thường chọn publish trước rồi mark sau, chấp nhận duplicate và dùng consumer idempotency.
+The result is a lost event. Hence, polling publishers typically publish first and mark afterward, accepting duplicates and relying on consumer idempotency.
 
-### 8.3. Claim và lease
+### 8.3. Claims and Leases
 
-Với nhiều poller, cần cơ chế claim row để hai worker không cùng xử lý một batch. Có thể dùng `FOR UPDATE SKIP LOCKED`, trạng thái `PROCESSING` cùng `locked_until`, hoặc lease có timeout. Nếu worker chết, lease hết hạn để worker khác tiếp tục.
+With multiple pollers, a claim mechanism is needed so two workers do not process the same batch concurrently. You can use `FOR UPDATE SKIP LOCKED`, a `PROCESSING` status with `locked_until`, or a timed lease. If a worker dies, the lease expires so another worker can take over.
 
-Claim không loại bỏ duplicate ở ranh giới Kafka ACK và DB mark. Nó chỉ tránh nhiều worker chủ động lấy cùng row trong cùng thời điểm. Event ID vẫn cần ổn định để consumer deduplicate.
+Claims do not eliminate duplicates at the boundary between Kafka ACK and DB marking. They only prevent multiple workers from actively picking up the same row simultaneously. Event IDs still must be stable for consumer deduplication.
 
-## 9. CDC hay polling?
+## 9. CDC or Polling?
 
-| Tiêu chí | CDC (ví dụ Debezium) | Polling publisher |
+| Criterion | CDC (e.g., Debezium) | Polling publisher |
 |---|---|---|
-| Cách đọc | Đọc WAL/binlog transaction log | Query outbox table theo chu kỳ |
-| Độ trễ | Thường thấp, gần realtime | Phụ thuộc poll interval và batch |
-| Tải database | Đọc log tuần tự; cần quản lý replication slot/binlog | Query/index/row lock tạo tải lên bảng |
-| Vận hành | Cần Connect, plugin, DB log retention và slot/binlog monitoring | Cần worker, claim/lease, retry và cleanup |
-| Ordering | Có thể giữ thứ tự log/partition theo connector và key | Phải chủ động sắp xếp và tuần tự hóa theo aggregate |
-| Duplicate | Có thể phát lại sau restart hoặc offset uncertainty | Có thể duplicate giữa Kafka ACK và DB mark |
-| Cleanup | Cần phối hợp retention với CDC progress/snapshot | Có thể xóa/archive sau khi mark và hết replay window |
-| Phù hợp | Hệ thống có CDC platform, cần throughput/latency tốt | Workload nhỏ/vừa, muốn ít thành phần hoặc không thể dùng CDC |
+| Read mechanism | Reads WAL/binlog transaction log | Periodically queries outbox table |
+| Latency | Usually low, near real-time | Depends on poll interval and batch |
+| Database load | Sequential log reads; requires managing replication slots/binlogs | Queries/indexes/row locks place load on table |
+| Operations | Requires Connect, plugins, DB log retention, and slot/binlog monitoring | Requires workers, claim/lease, retries, and cleanup |
+| Ordering | Can preserve log/partition order per connector and key | Must explicitly sort and serialize per aggregate |
+| Duplicates | Can re-emit after restarts or offset uncertainty | Can duplicate between Kafka ACK and DB mark |
+| Cleanup | Must coordinate retention with CDC progress/snapshots | Can delete/archive after marking and replay window |
+| Best fit | Systems with a CDC platform needing high throughput/low latency | Small/medium workloads wanting fewer components or unable to use CDC |
 
-Không có lựa chọn đúng cho mọi hệ thống. Chọn theo năng lực vận hành, tải outbox, độ trễ yêu cầu, loại database và khả năng hỗ trợ CDC.
+No single choice fits every system. Choose based on operational capability, outbox load, latency targets, database engine, and CDC support.
 
-## 10. Idempotency ở consumer
+## 10. Consumer Idempotency
 
-Outbox đảm bảo business change và event intent được lưu nguyên tử trong database. Nó không đảm bảo event chỉ được publish đúng một lần. CDC hoặc polling publisher có thể phát lại sau restart, timeout hoặc khi commit offset chưa rõ.
+Outbox guarantees business changes and event intent are persisted atomically in the database. It does not guarantee events are published strictly once. CDC or polling publishers can re-emit after restarts, timeouts, or uncertain offset commits.
 
-Consumer cần có khả năng nhận cùng event nhiều lần mà không tạo side effect trùng.
+Consumers must be able to receive the same event multiple times without producing duplicate side effects.
 
-### 10.1. Inbox/deduplication table
+### 10.1. Inbox / Deduplication Table
 
-Một consumer có thể lưu event ID đã xử lý trong cùng transaction với business update:
+A consumer can store processed event IDs in the same transaction as its business update:
 
 ```sql
 CREATE TABLE processed_event (
@@ -525,25 +525,25 @@ public void handle(OrderCreated event) {
 }
 ```
 
-`insertIfAbsent` cần được triển khai bằng unique constraint/upsert hoặc xử lý duplicate-key theo database. Việc insert inbox row và business side effect phải nằm trong cùng transaction. Nếu side effect rollback, inbox insert cũng rollback để lần giao lại có thể thử lại.
+`insertIfAbsent` must be implemented using a unique constraint/upsert or database-level duplicate-key handling. Inserting the inbox row and executing the business side effect must share the same transaction. If the side effect rolls back, the inbox insert rolls back too so redelivery can retry.
 
-Nếu consumer gọi API bên ngoài không tham gia database transaction, truyền event ID/idempotency key sang API đích hoặc dùng một outbox/inbox tiếp theo. Chỉ lưu event ID rồi gọi API ngoài vẫn có thể tạo trạng thái lệch giữa inbox và API.
+If the consumer calls an external API that cannot join the database transaction, pass the event ID/idempotency key to the target API or use a downstream outbox/inbox. Merely saving the event ID and then calling an external API can still leave the inbox and API out of sync.
 
-### 10.2. Idempotency không phải bỏ qua mọi duplicate
+### 10.2. Idempotency Does Not Ignore All Duplicates
 
-Deduplicate theo event ID giúp loại bỏ cùng một event được gửi lại. Nó không giải quyết hai event khác nhau nhưng cùng yêu cầu nghiệp vụ, ví dụ hai lệnh thanh toán giống nhau có event ID khác nhau. Domain vẫn cần business key, unique constraint và validation phù hợp.
+Deduplicating by event ID eliminates redeliveries of the same event. It does not resolve two distinct events carrying identical business requests, such as two duplicate payment commands with different event IDs. The domain still needs business keys, unique constraints, and proper validation.
 
-## 11. Ordering theo aggregate
+## 11. Per-Aggregate Ordering
 
-Kafka chỉ đảm bảo thứ tự trong một partition. Để giữ thứ tự event của cùng một aggregate:
+Kafka only guarantees ordering within a single partition. To preserve event order for a single aggregate:
 
-- Dùng `aggregateid` làm Kafka key.
-- Đảm bảo mọi event của cùng aggregate được route vào cùng topic/partition.
-- Không thay key strategy giữa các phiên bản nếu chưa có migration plan.
-- Có thể đưa `aggregate_version`/sequence vào payload.
-- Consumer kiểm tra version tăng đơn điệu và phát hiện gap hoặc event đến trễ.
+- Use `aggregateid` as the Kafka key.
+- Route all events for the same aggregate to the same topic/partition.
+- Do not change key strategies across versions without a migration plan.
+- Optionally include `aggregate_version`/sequence in payloads.
+- Consumers verify monotonically increasing versions and detect gaps or out-of-order arrivals.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -561,154 +561,154 @@ Ví dụ:
 }
 ```
 
-Nếu event version 4 tới trước version 3 do nhiều publisher hoặc retry, consumer có thể phát hiện gap và trì hoãn/đưa vào buffer thay vì áp dụng sai thứ tự. Cách xử lý phụ thuộc domain: có hệ thống chỉ cần trạng thái mới nhất, có hệ thống phải xử lý mọi transition.
+If version 4 arrives before version 3 due to multiple publishers or retries, consumers can detect the gap and defer/buffer rather than applying changes out of order. Handling depends on the domain: some systems only need latest state, while others must process every transition.
 
-Thay đổi số partition của topic có thể làm key hash map sang partition khác; các event cũ và mới của cùng aggregate có thể nằm ở hai partition trong giai đoạn chuyển đổi. Nếu ordering là yêu cầu cứng, cần lập kế hoạch partition expansion và consumer migration cẩn thận.
+Changing a topic's partition count can cause keys to hash to different partitions; older and newer events for the same aggregate may split across two partitions during transition. When strict ordering is mandatory, plan partition expansions and consumer migrations carefully.
 
-## 12. Transactional outbox không tự tạo exactly-once end-to-end
+## 12. Transactional Outbox Does Not Automatically Create End-to-End Exactly-Once
 
-Outbox giải quyết atomicity giữa business state và event intent trong một database. Các chặng tiếp theo vẫn có thể retry:
+Outbox solves atomicity between business state and event intent within one database. Subsequent hops can still retry:
 
-1. DB commit business row + outbox row.
-2. CDC/poller publish event vào Kafka.
-3. Consumer nhận event.
-4. Consumer ghi database hoặc gọi dịch vụ khác.
+1. DB commits business row + outbox row.
+2. CDC/poller publishes event to Kafka.
+3. Consumer receives event.
+4. Consumer writes to its database or calls another service.
 
-Crash ở bất kỳ ranh giới nào cũng có thể tạo delivery lại. Vì vậy, mô hình thường là at-least-once + idempotent processing.
+A crash at any boundary can cause redelivery. Thus, the practical model is at-least-once + idempotent processing.
 
-Kafka transactions có thể giúp producer ghi nhiều topic và commit consumer offsets nguyên tử trong Kafka. Nó không làm side effect database bên ngoài trở thành một phần của cùng transaction nếu không có distributed transaction coordinator tương thích.
+Kafka transactions can help producers write multiple topics and commit consumer offsets atomically within Kafka. They do not bring external database side effects into the same transaction without a compatible distributed transaction coordinator.
 
-Không quảng cáo “exactly-once” chỉ vì đã dùng outbox. Hãy mô tả rõ guarantee ở từng boundary:
+Never advertise "exactly-once" just because an outbox is used. Clearly describe guarantees at each boundary:
 
-| Boundary | Guarantee cần thiết kế |
+| Boundary | Guarantee to design for |
 |---|---|
-| Business DB → outbox row | Atomic trong cùng DB transaction |
-| Outbox/CDC → Kafka | Có thể at-least-once; event ID ổn định |
-| Kafka → consumer | Consumer group có thể nhận lại sau crash/rebalance |
-| Consumer → DB | Inbox/dedup và business update cùng transaction |
-| Consumer → external API | Idempotency key hoặc cơ chế dedup ở hệ thống đích |
+| Business DB → outbox row | Atomic within the same DB transaction |
+| Outbox/CDC → Kafka | Effectively at-least-once; stable event ID |
+| Kafka → consumer | Consumer group may redeliver after crashes/rebalances |
+| Consumer → DB | Inbox/dedup and business update in same transaction |
+| Consumer → external API | Idempotency key or dedup mechanism on target system |
 
-## 13. Retention, cleanup và bảo vệ dữ liệu outbox
+## 13. Outbox Retention, Cleanup, and Data Protection
 
-Outbox table tăng liên tục nếu không cleanup. Cần chính sách:
+The outbox table grows continuously without cleanup. Establish policies:
 
-- Xác định thời gian giữ record đã publish theo replay/audit requirement.
-- Archive hoặc partition table nếu volume lớn.
-- Không xóa record pending chỉ vì quá cũ; đưa vào alert/quarantine và điều tra.
-- Phối hợp cleanup với CDC snapshot và transaction log progress.
-- Giữ event ID/source metadata đủ lâu để điều tra duplicate.
-- Redact hoặc tránh lưu secret/PII không cần thiết trong payload.
+- Define how long published records are kept for replay/auditing.
+- Archive or partition the table under high volume.
+- Do not delete pending records simply because they are old; alert/quarantine and investigate.
+- Coordinate cleanup with CDC snapshots and transaction log progress.
+- Retain event IDs/source metadata long enough to investigate duplicates.
+- Redact or avoid storing unnecessary secrets/PII in payloads.
 
-Với CDC, không dựa vào `published_at` của bảng nếu publisher không cập nhật cột đó. CDC đọc database log và quản lý offset riêng; cleanup row là quyết định retention, không phải bằng chứng chắc chắn event đã tới consumer. Phải hiểu connector snapshot/offset và database log semantics trước khi xóa dữ liệu.
+With CDC, do not rely on a `published_at` table column if the publisher never updates it. CDC reads the database log and tracks its own offsets; deleting rows is a retention decision, not proof that consumers received events. Understand connector snapshot/offset and database log semantics before purging data.
 
-Với polling, chỉ cleanup row sau khi đã mark thành công, hết thời gian replay cần thiết và có cơ chế archive/backup nếu audit yêu cầu. Không xóa row khi publisher vẫn có thể đang xử lý hoặc lease chưa hết hạn.
+With polling, only clean up rows after confirmed marking, once the required replay window has elapsed, and with archival/backup if auditing requires it. Never delete rows while a publisher might still be processing them or before leases expire.
 
-## 14. Monitoring và troubleshooting
+## 14. Monitoring and Troubleshooting
 
-Theo dõi cả database, publisher/CDC, Kafka và consumer:
+Monitor the database, publisher/CDC, Kafka, and consumers:
 
-| Nhóm | Chỉ số cần quan sát | Ý nghĩa |
+| Area | Metrics to watch | Meaning |
 |---|---|---|
-| Outbox table | Pending row count, oldest pending age, table size | Mức backlog và tốc độ phình bảng |
-| Polling publisher | Poll duration, batch size, publish success/failure, retry count | Sức khỏe publisher |
-| CDC connector | Connector/task status, source lag, offset commit, restart count | Khả năng đọc transaction log |
-| Database log | PostgreSQL retained WAL/slot lag hoặc MySQL binlog availability | Rủi ro đầy disk hoặc mất log cần thiết |
-| Kafka | Produce errors, topic availability, ISR, broker latency | Khả năng nhận event |
-| Consumer | Consumer lag, processing errors, duplicate count, inbox conflicts | Khả năng tiêu thụ event |
-| Business reconciliation | DB entity vs event count/consumer state | Phát hiện sai lệch nghiệp vụ |
+| Outbox table | Pending row count, oldest pending age, table size | Backlog depth and table growth rate |
+| Polling publisher | Poll duration, batch size, publish success/failure, retry count | Publisher health |
+| CDC connector | Connector/task status, source lag, offset commits, restart count | Ability to read the transaction log |
+| Database log | PostgreSQL retained WAL/slot lag or MySQL binlog availability | Disk exhaustion or missing-log risk |
+| Kafka | Produce errors, topic availability, ISR, broker latency | Event ingestion health |
+| Consumer | Consumer lag, processing errors, duplicate count, inbox conflicts | Event consumption health |
+| Business reconciliation | DB entities vs. event counts/consumer state | Detecting business discrepancies |
 
-Alert nên có ngưỡng theo SLO:
+Alerts should have SLO-based thresholds:
 
-- Tuổi của outbox event pending vượt thời gian cho phép.
-- Pending row count tăng liên tục thay vì giảm.
-- CDC connector/task FAILED hoặc source lag tăng nhanh.
-- WAL retained bytes/replication slot lag hoặc binlog sắp hết retention.
-- Kafka produce error hoặc internal topic/target topic không khả dụng.
-- Consumer lag hoặc DLT tăng đột biến.
-- Tỷ lệ duplicate/inbox conflict vượt baseline.
+- Age of oldest pending outbox event exceeds allowable delay.
+- Pending row count grows steadily rather than draining.
+- CDC connector/task is `FAILED` or source lag climbs rapidly.
+- WAL retained bytes/replication slot lag or binlog approaches retention limits.
+- Kafka produce errors or internal/target topic unavailability.
+- Consumer lag or DLT rates spike.
+- Duplicate/inbox conflict rate exceeds baseline.
 
-Không dùng event ID, customer ID hoặc exception message làm metric label có cardinality không giới hạn. Dùng connector, topic, event type và environment làm dimension có kiểm soát.
+Do not use event IDs, customer IDs, or exception messages as unbounded-cardinality metric labels. Use controlled dimensions like connector, topic, event type, and environment.
 
-### 14.1. DB có outbox row nhưng Kafka không có event
+### 14.1. DB Has Outbox Row, but Kafka Has No Event
 
-Kiểm tra:
+Check:
 
-1. Outbox row đã commit hay còn nằm trong transaction chưa commit?
-2. CDC connector/poller có đang RUNNING không?
-3. Connector có include đúng schema/table không?
-4. Source offset có tiến không?
-5. Database WAL/binlog còn giữ đoạn log connector cần không?
-6. Connector có lỗi permission, serialization, SMT hoặc topic authorization không?
-7. Kafka target topic có tồn tại và đủ partition/ISR không?
+1. Did the outbox row commit, or is it still in an uncommitted transaction?
+2. Is the CDC connector/poller `RUNNING`?
+3. Does the connector include the right schema/table?
+4. Are source offsets advancing?
+5. Does database WAL/binlog still hold the log segment the connector needs?
+6. Does the connector have permission, serialization, SMT, or topic authorization errors?
+7. Does the Kafka target topic exist with sufficient partitions/ISR?
 
-### 14.2. Kafka có duplicate event
+### 14.2. Kafka Has Duplicate Events
 
-Kiểm tra:
+Check:
 
-- Connector restart hoặc offset commit có làm replay không?
-- Snapshot có đọc lại outbox row cũ không?
-- Poller publish thành công nhưng crash trước khi mark row không?
-- Producer retry có kết quả ACK không xác định không?
-- Event ID có ổn định qua mọi lần publish không?
-- Consumer có inbox/unique constraint đúng không?
+- Did connector restarts or offset commits trigger replays?
+- Did a snapshot re-read older outbox rows?
+- Did the poller publish successfully but crash before marking the row?
+- Did producer retries occur with uncertain ACK outcomes?
+- Is the event ID stable across all publish attempts?
+- Does the consumer have a proper inbox/unique constraint?
 
-### 14.3. Outbox backlog tăng
+### 14.3. Outbox Backlog Is Growing
 
-- Kiểm tra DB transaction insert outbox có tăng bất thường không.
-- Kiểm tra publisher/connector throughput và source lag.
-- Kiểm tra Kafka throttling, broker availability và authorization.
-- Kiểm tra payload size, serialization errors và record bị poison.
-- Tăng task/parallelism chỉ khi connector và database source hỗ trợ; tránh gây thêm tải lên DB.
-- Nếu WAL/binlog sắp đầy, xử lý connector recovery và storage capacity theo runbook database.
+- Check whether DB transactions inserting outbox rows surged abnormally.
+- Check publisher/connector throughput and source lag.
+- Check Kafka throttling, broker availability, and authorization.
+- Check payload sizes, serialization errors, and poison records.
+- Increase tasks/parallelism only if the connector and source database support it; avoid overloading the DB.
+- If WAL/binlog is filling up, follow the database runbook for connector recovery and storage capacity.
 
-## 15. Bài thực hành và tự kiểm tra
+## 15. Practice Labs and Self-Check
 
-### Thực hành A — Tái hiện dual write
+### Lab A — Reproduce Dual Write
 
-1. Viết service tạo order và publish Kafka trực tiếp.
-2. Thử DB commit rồi cố tình dừng process trước khi publish.
-3. Kiểm tra order tồn tại nhưng topic không có event.
-4. Đảo thứ tự: publish Kafka trước rồi cố tình rollback DB.
-5. Kiểm tra consumer có thể nhận event cho order không tồn tại.
-6. Ghi lại hai failure window và giải thích vì sao retry request có thể tạo duplicate.
+1. Write a service that creates an order and publishes to Kafka directly.
+2. Commit the DB and intentionally kill the process before publishing.
+3. Verify the order exists while the topic has no event.
+4. Reverse the order: publish to Kafka first, then intentionally roll back the DB.
+5. Verify consumers can receive an event for a non-existent order.
+6. Document both failure windows and explain why retrying the request can create duplicates.
 
-### Thực hành B — Triển khai transactional outbox
+### Lab B — Implement Transactional Outbox
 
-1. Tạo `orders` và `outbox_event` trong cùng database.
-2. Viết service `@Transactional` insert order và outbox row.
-3. Cố tình làm insert outbox thất bại; xác nhận order cũng rollback.
-4. Commit transaction thành công; xác nhận cả hai row tồn tại.
-5. Dùng CDC connector hoặc polling publisher chuyển outbox event vào Kafka.
-6. Kiểm tra Kafka key là aggregate ID và payload có event ID ổn định.
+1. Create `orders` and `outbox_event` in the same database.
+2. Write a `@Transactional` service inserting both the order and outbox row.
+3. Intentionally fail the outbox insert; verify the order rolls back too.
+4. Commit successfully; verify both rows exist.
+5. Use a CDC connector or polling publisher to forward the outbox event to Kafka.
+6. Verify the Kafka key is the aggregate ID and payload contains a stable event ID.
 
-### Thực hành C — Kiểm tra duplicate và idempotency
+### Lab C — Test Duplicates and Idempotency
 
-1. Cho publisher gửi một event thành công rồi dừng trước khi commit offset/mark published.
-2. Khởi động lại publisher và quan sát event có thể xuất hiện lần hai.
-3. Viết consumer inbox table có unique key `(consumer_name, event_id)`.
-4. Gửi lại cùng event và xác nhận business side effect chỉ xảy ra một lần.
-5. Thử hai event ID khác nhau nhưng cùng business command để xác định domain constraint cần có.
+1. Have the publisher send an event successfully, then stop before committing offset/marking published.
+2. Restart the publisher and observe the event may appear a second time.
+3. Create a consumer inbox table with unique key `(consumer_name, event_id)`.
+4. Send the same event twice and verify the business side effect executes only once.
+5. Try two different event IDs for the same business command to identify necessary domain constraints.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Dual write là gì và vì sao ghi database rồi publish Kafka có thể mất event?
-2. Vì sao publish Kafka trước rồi ghi database có thể tạo phantom event?
-3. `@Transactional` với database có tự quản lý Kafka produce trong cùng transaction không?
-4. Kafka transaction bảo vệ những thao tác nào?
-5. Transactional outbox ghi những dữ liệu nào trong cùng DB transaction?
-6. Vì sao outbox vẫn có thể phát duplicate?
-7. CDC đọc dữ liệu từ WAL/binlog khác polling publisher như thế nào?
-8. Vì sao event ID phải ổn định qua các lần retry?
-9. Consumer inbox cần commit cùng business side effect vì sao?
-10. Vì sao aggregate ID thường được dùng làm Kafka key?
-11. WAL/binlog retention có thể gây rủi ro gì khi CDC connector ngừng lâu?
-12. Tại sao dùng outbox không đồng nghĩa exactly-once end-to-end?
+1. What is dual write, and why can writing to the DB then publishing to Kafka lose events?
+2. Why can publishing to Kafka before writing to the DB create phantom events?
+3. Does `@Transactional` on a database automatically manage Kafka produces in the same transaction?
+4. Which operations do Kafka transactions protect?
+5. Which data does transactional outbox write inside the same DB transaction?
+6. Why can an outbox still emit duplicates?
+7. How does CDC reading from WAL/binlog differ from a polling publisher?
+8. Why must the event ID stay stable across retries?
+9. Why must the consumer inbox commit in the same transaction as business side effects?
+10. Why is the aggregate ID commonly used as the Kafka key?
+11. What risks does WAL/binlog retention pose when a CDC connector stops for a long time?
+12. Why does using an outbox not equal end-to-end exactly-once?
 
-## Kết luận
+## Conclusion
 
-Dual write trực tiếp giữa database và Kafka tạo ra failure window vì hai hệ thống commit độc lập. Transactional outbox giải quyết phần atomicity quan trọng nhất bằng cách ghi business state và event intent trong cùng database transaction, sau đó dùng CDC hoặc polling publisher chuyển event sang Kafka. Publisher vẫn có thể phát lại, nên event ID phải ổn định và consumer cần idempotency/inbox. Thiết kế production còn phải quản lý ordering theo aggregate, WAL/binlog retention, outbox cleanup, connector lag và quy trình reconciliation.
+Direct dual writes between a database and Kafka create failure windows because the two systems commit independently. The transactional outbox resolves the most critical atomicity step by persisting business state and event intent in the same database transaction, then using CDC or a polling publisher to forward events to Kafka. Publishers can still re-emit, so event IDs must remain stable and consumers need idempotency/inboxes. Production designs must also manage per-aggregate ordering, WAL/binlog retention, outbox cleanup, connector lag, and reconciliation workflows.
 
-## Tài liệu tham khảo
+## References
 
 - [Debezium — Outbox Event Router](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html)
 - [Debezium — PostgreSQL connector](https://debezium.io/documentation/reference/stable/connectors/postgresql.html)

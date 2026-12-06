@@ -1,76 +1,76 @@
-# Ghim phiên bản mới, lưu bằng chứng kiểm tra và chuẩn bị quay lại phiên bản cũ
+# Pinning new versions, archiving test evidence, and preparing rollback
 
-Nâng cấp Ansible không kết thúc ở việc thay `ansible-core` hoặc cài một phiên bản collection mới. Với một hệ thống đang cấu hình hàng chục hay hàng trăm máy, người vận hành còn phải trả lời được ba câu hỏi: **Chính xác phiên bản nào đã được phát hành? Bằng chứng nào chứng minh tổ hợp đó đã được kiểm tra? Nếu có sự cố, làm thế nào để quay lại mà không khiến trạng thái hạ tầng tệ hơn?**
+Upgrading Ansible does not end with swapping `ansible-core` or installing a new collection version. For a system configuring dozens or hundreds of machines, operators must also answer three questions: **Exactly which versions were released? What evidence proves that combination was tested? If an incident occurs, how do we roll back without making infrastructure state worse?**
 
-Ví dụ, một nhóm nâng Execution Environment (EE) của AWX/Automation Controller và collection quản lý Nginx. Job thử nghiệm thành công, nhưng một host production không khởi động lại được dịch vụ do cấu hình mới không tương thích. Đổi EE về bản cũ có thể giúp chạy lại playbook trước đây, nhưng **không tự hoàn nguyên file đã được template mới ghi lên host**. Nếu bản nâng cấp còn chạy database migration, việc rollback công cụ có thể không xử lý được schema hoặc dữ liệu đã biến đổi.
+For example, a team upgrades the AWX/Automation Controller Execution Environment (EE) and an Nginx management collection. Test jobs pass, yet a production host fails to restart the service due to an incompatible new config. Switching the EE back to the old version lets you re-run the legacy playbook, yet **does not automatically revert the file written by the new template on the host**. If the upgrade also ran a database migration, rolling back the tooling may not handle the altered schema or data.
 
-Bài học thuộc chương **Nâng cấp** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Chúng ta sử dụng kiến thức inventory, playbook, module, Jinja2, roles, collections, Ansible Vault và kiểm tra thay đổi để xây dựng quy trình **pin phiên bản → tạo ứng viên → thu thập bằng chứng → phê duyệt → canary/rollout → quyết định giữ hay quay lại**. Nội dung tập trung vào khả năng tái lập và phục hồi; không phải hướng dẫn tự động cập nhật lên mọi bản mới nhất.
+This lesson belongs to the **Upgrades** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. We apply skills from inventory, playbooks, modules, Jinja2, roles, collections, Ansible Vault, and change checking to build a workflow of **pin versions → build candidate → gather evidence → approve → canary/rollout → decide keep or roll back**. The focus is reproducibility and recoverability, not blindly auto-updating everything to latest.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Ghim phiên bản của `ansible-core`, collections, Python SDK, EE image và revision playbook/role thành một **tổ hợp phát hành được xác định**.
-- Phân biệt **tag**, **version**, **commit SHA**, **artifact digest** và tác dụng của từng cách định danh.
-- Lưu bằng chứng lint, syntax, kiểm thử Molecule/integration, inventory scope, idempotency, canary và xác minh ứng dụng.
-- Thiết kế bản ghi nâng cấp có thể truy vết từ yêu cầu thay đổi đến artifact thực chạy.
-- Viết runbook rollback cả **môi trường thực thi** lẫn **cấu hình đã đổi trên managed hosts**.
-- Nhận biết các trường hợp không thể rollback bằng cách chạy lại role cũ: migration, dữ liệu đã ghi, rotating credentials, cloud resource đã thay thế.
-- Áp dụng cổng quyết định, khóa triển khai, môi trường staging và cách xử lý lần chạy lỗi giữa chừng.
+- Pin versions of `ansible-core`, collections, Python SDKs, EE image, and playbook/role revisions into a **well-defined release bundle**.
+- Distinguish **tag**, **version**, **commit SHA**, and **artifact digest**, and explain the role of each identifier.
+- Archive evidence for lint, syntax, Molecule/integration tests, inventory scope, idempotency, canary, and application verification.
+- Design upgrade records traceable from change request to running artifacts.
+- Write rollback runbooks covering both the **execution environment** and **modified configs on managed hosts**.
+- Recognize cases that cannot be rolled back by re-running an old role: migrations, written data, rotated credentials, replaced cloud resources.
+- Apply decision gates, deployment locks, staging validation, and mid-run failure handling.
 
-## 1. Vì sao “đã pin” và “đã test” phải đi cùng nhau?
+## 1. Why must "pinned" and "tested" go hand in hand?
 
-Một cấu hình có thể được ghim chặt vào phiên bản **không tương thích**. Ngược lại, một bài kiểm thử có thể chạy thành công trên môi trường chứa `latest`, nhưng khi phát hành thì `latest` đã trỏ sang một artifact khác. Cần kết nối **định danh bất biến** với **bằng chứng của chính định danh ấy**.
+A configuration can be tightly pinned to an **incompatible** set of versions. Conversely, a test suite may pass in an environment containing `latest`, only for `latest` to point to a different artifact by release time. You must link **immutable identifiers** to **evidence from those exact identifiers**.
 
 ```mermaid
 flowchart TD
-    A["Mã playbook/role tại commit được duyệt"] --> M["Release manifest"]
-    B["ansible-core + collections + Python SDK đã pin"] --> M
-    C["EE image theo digest bất biến"] --> M
-    D["Inventory + biến cấu hình theo môi trường"] --> M
+    A["Playbook/role code at approved commit"] --> M["Release manifest"]
+    B["Pinned ansible-core + collections + Python SDK"] --> M
+    C["EE image by immutable digest"] --> M
+    D["Environment-specific inventory + config vars"] --> M
     M --> T["Lint, syntax, Molecule, integration"]
-    T --> E["Evidence package: phiên bản, kết quả, timestamp"]
-    E --> G{"Có đạt tiêu chí và được phê duyệt?"}
-    G -->|Không| R["Giữ phiên bản đang vận hành"]
-    G -->|Có| K["Canary và rollout có giám sát"]
-    K --> H{"Health, idempotency, drift đạt?"}
-    H -->|Có| S["Ghi nhận phiên bản đang chạy"]
-    H -->|Không| X["Dừng rollout, đánh giá rollback"]
+    T --> E["Evidence package: versions, outcomes, timestamps"]
+    E --> G{"Meets criteria and approved?"}
+    G -->|No| R["Keep currently running version"]
+    G -->|Yes| K["Monitored canary and rollout"]
+    K --> H{"Health, idempotency, drift acceptable?"}
+    H -->|Yes| S["Record running version"]
+    H -->|No| X["Stop rollout, assess rollback"]
 ```
 
-| Khái niệm | Ý nghĩa | Giới hạn |
+| Concept | Meaning | Limitation |
 | --- | --- | --- |
-| **Pin version** | Yêu cầu một phiên bản cụ thể của package/collection | Registry hoặc nguồn phân phối cần được bảo vệ; version không tự chứng minh artifact đáng tin |
-| **Commit SHA** | Gắn mã nguồn với một commit Git cụ thể | Không tự khóa EE hoặc dependencies tải ở runtime |
-| **Image digest** | Xác định nội dung của OCI/container image cụ thể | Không chứng minh playbook, inventory và secret được cấp lúc chạy là giống nhau |
-| **Evidence** | Chứng cứ kiểm tra trên một tổ hợp đã xác định | Chỉ có giá trị với phạm vi scenario, môi trường và thời điểm đã thực sự kiểm thử |
-| **Rollback plan** | Hướng xử lý khi nâng cấp không đạt | Không mặc nhiên có thể đảo mọi side effect hay dữ liệu đã thay đổi |
+| **Pin version** | Requests a specific package/collection version | Registry or distribution source must be secured; version alone does not prove artifact trustworthiness |
+| **Commit SHA** | Binds source code to a specific Git commit | Does not automatically lock EE or runtime-fetched dependencies |
+| **Image digest** | Identifies exact contents of an OCI/container image | Does not prove playbooks, inventory, and secrets supplied at runtime are identical |
+| **Evidence** | Verification proof for a defined combination | Valid only for the scenarios, environment, and time actually tested |
+| **Rollback plan** | Remediation steps when an upgrade fails | Cannot automatically reverse every side effect or altered data |
 
-**Điểm kiểm soát trọng yếu:** bản build được kiểm thử ở staging nên là **cùng digest artifact** được chạy ở production. Nếu mỗi môi trường tự build lại từ cùng một tag nhưng khác thời điểm, hai lần chạy có thể dùng các dependencies khác nhau.
+**Critical control point:** the build tested in staging should be the **exact same artifact digest** run in production. If each environment rebuilds from the same tag at different times, two runs may end up with different dependencies.
 
-## 2. Những thành phần cần được ghim
+## 2. Components that must be pinned
 
-### 2.1. Tổ hợp phiên bản của một đợt nâng cấp
+### 2.1. Version bundle of an upgrade
 
-Giả sử tổ chức đang phát hành một nhóm role cấu hình web server. Hồ sơ của bản ứng viên có thể gồm:
+Suppose an organization is releasing a set of web-server configuration roles. A candidate release record might include:
 
 ```text
 Release: config-web-r27
-Source revision: Git commit đã được review
-Controller runtime: Python + ansible-core đã xác định
+Source revision: reviewed Git commit
+Controller runtime: defined Python + ansible-core
 Collections: community.general, ansible.posix, ...
-Python SDK: các package cần cho plugins được dùng
-Execution Environment: OCI image theo digest
-Role vars: profile ứng dụng, package list, service config
-Inventory: tên môi trường, tập host và thời điểm đồng bộ
-Target matrix: Ubuntu 22.04/24.04 hoặc các OS đã hỗ trợ
-Evidence: kết quả CI, staging, canary và thời điểm kiểm tra
-Rollback reference: release trước đã xác minh còn sẵn
+Python SDK: packages required by plugins in use
+Execution Environment: OCI image by digest
+Role vars: application profile, package list, service config
+Inventory: environment name, host set, and sync timestamp
+Target matrix: Ubuntu 22.04/24.04 or supported OSes
+Evidence: CI, staging, canary results and test timestamps
+Rollback reference: verified previous release still available
 ```
 
-Các mục trên có **chủ sở hữu khác nhau**: Git chứa playbook và vai trò; manifest quản lý dependencies; registry lưu EE; inventory/source có thể do SCM hoặc cloud quản lý; secrets được phát hành qua Ansible Vault/secret manager. Không cần đưa tất cả vào một file duy nhất, nhưng phải có **bản ghi phát hành liên kết chúng**.
+These items have **different owners**: Git holds playbooks and roles; manifests manage dependencies; registries store EEs; inventory/sources may live in SCM or cloud; secrets are issued through Ansible Vault/secret managers. They do not all have to live in one file, yet a **release record must link them together**.
 
-### 2.2. Ghim `ansible-core` và công cụ Python
+### 2.2. Pinning `ansible-core` and Python tooling
 
-Ví dụ file dependency dành cho **controller/CI test**:
+Example dependency file for **controller/CI testing**:
 
 **`requirements-test.txt`**
 
@@ -80,18 +80,18 @@ ansible-lint==25.4.0
 molecule==25.3.1
 ```
 
-Các số phiên bản chỉ minh họa **cú pháp exact pin**, **không phải** khuyến nghị phiên bản hiện hành hoặc lời khẳng định ba package này tương thích với nhau. Khi triển khai thật, hãy chọn phiên bản có thật, còn được hỗ trợ và đã kiểm thử trong cùng Python runtime.
+Version numbers only illustrate **exact-pin syntax**, **not** current recommendations or a claim that these three packages are mutually compatible. In real deployments, choose real, supported versions tested together in the same Python runtime.
 
-Điều quan trọng:
+Key points:
 
-- `==` chỉ định exact Python package version, khác với để trống version hoặc một dải `>=`.
-- Một file chỉ ghim **top-level packages** chưa chắc khóa mọi dependency gián tiếp. Khi cần tái lập nghiêm ngặt, dùng lock/constraints có kiểm soát và kiểm tra integrity của artifacts theo hệ thống quản lý Python của tổ chức.
-- Nếu EE được build từ file dependency khác với CI test, kết quả CI không phản ánh chính xác runtime production.
-- Không chạy `pip install --upgrade ...` trực tiếp trên production controller để xem có lỗi không; build một môi trường ứng viên cô lập trước.
+- `==` specifies an exact Python package version, unlike leaving versions unpinned or using a `>=` range.
+- A file pinning only **top-level packages** may not lock all transitive dependencies. Where strict reproducibility is required, use controlled lock/constraint files and verify artifact integrity per your organization's Python tooling.
+- If the EE builds from a different dependency file than CI tests, CI outcomes do not accurately reflect production runtime.
+- Never run `pip install --upgrade ...` directly on a production controller to see if it breaks; build an isolated candidate environment first.
 
-### 2.3. Ghim collections trong `requirements.yml`
+### 2.3. Pinning collections in `requirements.yml`
 
-Ví dụ:
+Example:
 
 **`collections/requirements.yml`**
 
@@ -104,9 +104,9 @@ collections:
     version: "2.0.0"
 ```
 
-Đây cũng là các **giá trị minh họa định dạng**. Không sao chép chúng thành phiên bản production trước khi kiểm tra availability, `requires_ansible`, tài liệu module và phạm vi hỗ trợ.
+These are likewise **format-illustrative values**. Never copy them into production without verifying availability, `requires_ansible`, module docs, and support scope.
 
-Cài vào root riêng:
+Install into a dedicated root:
 
 ```bash
 ansible-galaxy collection install \
@@ -116,55 +116,55 @@ ansible-galaxy collection install \
 ansible-galaxy collection list -p ./.ansible/collections
 ```
 
-Trong Ansible, collection cần được tìm ở cấu trúc `ansible_collections/<namespace>/<collection>` dưới collection search root. Vì vậy sau khi cài phải kiểm tra `collections_path`, `ANSIBLE_COLLECTIONS_PATH` và file `ansible.cfg` hiệu lực; **cài thành công vào một đường dẫn không chứng minh Job Template hoặc CI dùng đường dẫn đó**.
+In Ansible, collections must appear under `ansible_collections/<namespace>/<collection>` within a collection search root. After installing, verify `collections_path`, `ANSIBLE_COLLECTIONS_PATH`, and the effective `ansible.cfg`; **succeeding in installing into one path does not prove Job Templates or CI use that path**.
 
-Với production, nên lưu các artifact collection đã được tổ chức kiểm tra trong nguồn được kiểm soát. Exact version trong manifest giảm tính biến động nhưng **không tự giải quyết rủi ro registry hoặc artifact bị thay đổi/thay thế bởi nguồn không tin cậy**.
+For production, store organization-vetted collection artifacts in controlled sources. Exact versions in manifests reduce variability, yet **do not by themselves mitigate compromised registries or untrusted artifact substitution**.
 
-### 2.4. Ghim Python SDK của module và plugin
+### 2.4. Pinning Python SDKs for modules and plugins
 
-Collection có thể cần thư viện Python ngoài Ansible:
+Collections may require Python libraries external to Ansible:
 
-| Module/plugin | Phụ thuộc có thể cần | Nơi kiểm tra |
+| Module/plugin | Potential dependencies | Where to check |
 | --- | --- | --- |
-| Cloud AWS module hoặc inventory plugin | `boto3`, `botocore` và phụ thuộc liên quan | Python của controller/EE khi thực thi tại đó |
-| Filter `json_query` hoặc plugin tương tự | `jmespath` theo tài liệu plugin | Controller/EE |
-| Module Linux thực thi qua SSH | Python/interpreter và các library trên managed host | Máy đích |
-| Network connection plugin | Collections và transport SDK theo nền tảng | Controller/EE |
+| AWS cloud modules or inventory plugins | `boto3`, `botocore`, and related deps | Controller/EE Python when executing there |
+| `json_query` filter or similar plugins | `jmespath` per plugin docs | Controller/EE |
+| Linux modules executing over SSH | Python/interpreter and libraries on managed host | Target machine |
+| Network connection plugins | Collections and platform transport SDKs | Controller/EE |
 
-Nếu library cần trên managed node, việc pin trong EE **không tự cài nó lên managed node**. Phải ghi rõ **nơi thực thi** của module và lựa chọn tương thích theo từng môi trường.
+If a library is needed on a managed node, pinning it in the EE **does not install it onto the managed node**. Clearly record **where each module executes** and pick compatible packages per environment.
 
-### 2.5. Ghim EE theo digest, không dựa vào tag mutable
+### 2.5. Pinning EEs by digest, not mutable tags
 
-Ví dụ tham chiếu khái niệm:
+Conceptual reference example:
 
 ```text
 registry.example.org/platform/ansible-ee:release-r27
-registry.example.org/platform/ansible-ee@sha256:<digest_64_ky_tu_hex>
+registry.example.org/platform/ansible-ee@sha256:<64_hex_char_digest>
 ```
 
-Dòng thứ nhất là tag dễ đọc, **có thể trỏ sang image khác nếu registry cho phép sửa tag**. Dòng thứ hai đại diện cho tham chiếu theo **digest nội dung**. Trong vận hành thật, thay placeholder bằng SHA-256 digest hợp lệ do registry trả về và kiểm tra quyền truy xuất image.
+The first line is a human-readable tag that **can point to a different image if the registry allows tag overwrites**. The second line represents a **content-addressable digest** reference. In real operations, replace the placeholder with the valid SHA-256 digest returned by the registry and verify image pull permissions.
 
-Trong AWX/Automation Controller, Job Template được gán EE cụ thể. Cần xác minh tag/digest của **EE mà job thực sự sử dụng**, bao gồm job staging và production; việc một image mới đã được push lên registry không tự đổi mọi Job Template.
+In AWX/Automation Controller, Job Templates are bound to specific EEs. Verify the tag/digest of the **EE actually used by jobs**, covering both staging and production; pushing a new image to a registry does not automatically update every Job Template.
 
-### 2.6. Ghim mã nguồn và inventory
+### 2.6. Pinning source code and inventory
 
-Khi phát hành, ghi nhận:
+At release time, record:
 
 ```bash
-# Từ repository đã được checkout cho release
+# From the repository checked out for the release
 git rev-parse HEAD
 git status --porcelain
 ```
 
-`git rev-parse HEAD` lấy commit hiện tại; `git status --porcelain` giúp xác nhận có thay đổi chưa commit. Lý tưởng là artifact được build từ **commit đã review và workspace sạch**. Không dùng một nhánh có thể tiến lên như `main` làm định danh duy nhất cho bản rollback.
+`git rev-parse HEAD` retrieves the current commit; `git status --porcelain` verifies there are no uncommitted changes. Ideally, artifacts are built from a **reviewed commit and clean workspace**. Never use a moving branch like `main` as the sole identifier for rollback.
 
-Inventory có thể là dữ liệu động, nhất là khi autoscaling tạo máy không thông qua mỗi lần deploy. Không nhất thiết phải lưu bản sao đầy đủ chứa thông tin nhạy cảm vào artifact công khai. Cần ít nhất lưu **inventory source/version, thời điểm sync, environment, host scope được phép và số lượng host thực** để xác định đợt triển khai đã hướng tới đâu.
+Inventory can be dynamic, especially when autoscaling creates hosts outside deployments. You do not need to save a full copy containing sensitive metadata into public artifacts. Record at least **inventory source/version, sync timestamp, environment, approved host scope, and actual host count** to trace what the deployment targeted.
 
-## 3. Xây dựng một release manifest có thể kiểm tra
+## 3. Creating an auditable release manifest
 
-Release manifest là bản ghi mô tả chính xác *thứ được yêu cầu triển khai*. Có thể lưu cùng pipeline hoặc trong hệ thống quản lý phát hành đã được bảo vệ.
+A release manifest is a record describing exactly *what is requested for deployment*. It can live alongside the pipeline or inside a protected release-management system.
 
-**Ví dụ minh họa `release-record.yml`:**
+**Illustrative example `release-record.yml`:**
 
 ```yaml
 ---
@@ -201,30 +201,30 @@ rollback:
   runbook: "RUNBOOK-UPGRADE-ROLLBACK"
 ```
 
-Manifest trên là **hợp đồng minh họa của nhóm**, không phải schema mặc định mà Ansible, AWX hoặc GitHub Actions tự nhận diện. Các giá trị `example`, digest giả và host count phải được thay bằng dữ liệu từ hệ thống thực; không được ghi `passed` hay `successful` khi chưa có kết quả thực.
+This manifest is a **team-defined contract example**, not a default schema recognized natively by Ansible, AWX, or GitHub Actions. Replace `example` values, dummy digests, and host counts with real system data; never mark `passed` or `successful` before real checks run.
 
-**Đừng đưa secrets vào manifest**: không lưu Vault password, private key, bearer token, cloud API key hay nội dung nhạy cảm của `hostvars`. Nếu cần truy xuất một bí mật cụ thể, lưu **tên hoặc phiên bản của secret trong secret manager** và kiểm soát quyền đọc ở nơi cấp phát.
+**Keep secrets out of the manifest**: never store Vault passwords, private keys, bearer tokens, cloud API keys, or sensitive `hostvars` contents. If a specific secret must be referenced, store the **secret's name or version in a secret manager** and enforce read access controls where issued.
 
-### Bản ứng viên và bản được phê duyệt
+### Candidate vs. approved release
 
-Cần phân biệt:
+Distinguish:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| **Candidate** | Đã build một tổ hợp phiên bản mới, chưa đủ bằng chứng |
-| **Tested** | Đã qua bộ kiểm tra đã định nghĩa, trên phạm vi cụ thể |
-| **Approved** | Được phép triển khai theo môi trường/phạm vi/cửa sổ đã phê duyệt |
-| **Canary passed** | Phần nhỏ môi trường thực đạt tiêu chí quan sát |
-| **Rolled out** | Toàn bộ scope được triển khai và xác minh |
-| **Rolled back / Partially recovered** | Đã khôi phục hoặc vẫn còn trạng thái cần xử lý |
+| **Candidate** | New version bundle built, lacking full evidence |
+| **Tested** | Passed defined checks within a specific scope |
+| **Approved** | Cleared for deployment in an approved environment/scope/window |
+| **Canary passed** | Small slice of real environment met observation criteria |
+| **Rolled out** | Full scope deployed and verified |
+| **Rolled back / Partially recovered** | Restored or still has remaining state to remediate |
 
-Chỉ thay nhãn `status` trong manifest không làm quy trình trở nên an toàn. Pipeline cần chặn khi thiếu bằng chứng, approval hoặc release identity không khớp. Việc duyệt phải gắn với **artifact/digest, revision và phạm vi cụ thể**, không phải chấp thuận một tên tag có thể thay đổi nội dung.
+Changing only a `status` label in a manifest does not make a workflow safe. Pipelines must block when evidence, approvals, or release identities do not match. Approvals must bind to a **specific artifact/digest, revision, and scope**, not a mutable tag name whose contents can shift.
 
-## 4. Ghim phiên bản trong Execution Environment
+## 4. Pinning versions inside Execution Environments
 
-Đối với controller hoặc AWX chạy bằng EE, môi trường thực thi phải được build có kiểm soát. `ansible-builder` cung cấp một cách mô tả dependencies trong `execution-environment.yml` và tạo OCI image.
+For controllers or AWX running via EEs, the execution environment must be built under change control. `ansible-builder` provides a way to describe dependencies in `execution-environment.yml` and produce an OCI image.
 
-**Ví dụ `execution-environment.yml` theo mô hình định nghĩa EE version 3:**
+**Example `execution-environment.yml` following EE definition version 3:**
 
 ```yaml
 ---
@@ -243,7 +243,7 @@ dependencies:
   python: "requirements-runtime.txt"
 ```
 
-**Ví dụ `requirements-runtime.txt`:**
+**Example `requirements-runtime.txt`:**
 
 ```text
 boto3==1.35.25
@@ -251,20 +251,20 @@ botocore==1.35.25
 jmespath==1.0.1
 ```
 
-Tất cả versions và base image ở ví dụ chỉ để minh họa cách pin, **không phải bộ đã được xác minh tương thích**. `REPLACE_WITH_VALID_DIGEST` phải được thay bằng digest hợp lệ, base image phải có quyền pull, và các dependencies phải đáp ứng requirements của collection/module được chọn. Không dùng ví dụ nguyên trạng để build sản phẩm.
+All versions and the base image in this example merely illustrate pinning syntax, **not a verified compatible set**. Replace `REPLACE_WITH_VALID_DIGEST` with a valid digest, ensure pull access to the base image, and verify dependencies satisfy the chosen collections/modules. Never build production images verbatim from examples.
 
-Với builder/EE version khác, tham số YAML hoặc các tên file có thể khác: hãy đối chiếu tài liệu `ansible-builder` của phiên bản tổ chức dùng.
+Across different builder/EE versions, YAML parameters or filenames may vary: consult `ansible-builder` docs for your organization's version.
 
-Quy trình khái niệm:
+Conceptual workflow:
 
 ```bash
-# Build trong môi trường build được phê duyệt
+# Build in an approved build environment
 ansible-builder build \
   -f execution-environment.yml \
   -t registry.example.org/platform/ansible-ee:release-r27
 
-# Kiểm tra versions trong đúng image candidate
-# Cách chạy phụ thuộc container runtime và chính sách runner
+# Verify versions inside the candidate image itself
+# Exact command depends on container runtime and runner policy
 podman run --rm registry.example.org/platform/ansible-ee:release-r27 \
   ansible --version
 
@@ -272,45 +272,45 @@ podman run --rm registry.example.org/platform/ansible-ee:release-r27 \
   ansible-galaxy collection list
 ```
 
-Việc `podman run ... ansible --version` có chạy trực tiếp được hay không phụ thuộc **entrypoint/command cấu hình của EE**; một số image cần chỉ rõ entrypoint hoặc dùng cách inspect được pipeline hỗ trợ. Ý chính là **thực hiện kiểm tra trong chính image dự kiến triển khai**, không chỉ trên máy build.
+Whether `podman run ... ansible --version` executes directly depends on the **EE's configured entrypoint/command**; some images require overriding the entrypoint or using pipeline-supported inspection methods. The key idea is **inspecting inside the exact image planned for deployment**, not only on the build host.
 
-Sau khi push image, lấy digest thực từ registry/container runtime theo cơ chế được phê duyệt, **ghi vào manifest**, rồi dùng chính digest đó khi tạo job staging và production. Nếu thay đổi bất kỳ dependency nào, build tạo ứng viên mới và cần bằng chứng mới; không ghi đè một bản đã được phê duyệt bằng tag cũ.
+After pushing the image, capture the real digest from the registry/container runtime via approved mechanisms, **record it in the manifest**, and reference that exact digest when launching staging and production jobs. If any dependency changes, build a new candidate requiring fresh evidence; never overwrite an approved build under an old tag.
 
-### Chỉ exact pin top-level chưa chắc khóa mọi byte
+### Exact-pinning top-level items alone may not lock every byte
 
-Ngay cả khi danh sách trên đã ghi `==`, vẫn cần suy nghĩ về:
+Even with `==` in the files above, consider:
 
-- Python transitive dependencies chưa được khóa.
-- Base image thay đổi nếu chỉ dùng tag.
-- OS packages hoặc repository được tải ở build time.
-- Nguồn Galaxy có thể không được mirror/provenance kiểm soát.
-- Thư viện tải thêm **khi job chạy** do playbook gọi `pip`/`apt` với `latest`.
-- Inventory, `extra_vars`, API hoặc secrets thay đổi giữa staging và production.
+- Unlocked Python transitive dependencies.
+- Base image changes if referenced only by tag.
+- OS packages or repositories fetched at build time.
+- Galaxy sources lacking mirror/provenance controls.
+- Libraries downloaded **at job runtime** if playbooks invoke `pip`/`apt` with `latest`.
+- Inventory, `extra_vars`, APIs, or secrets differing between staging and production.
 
-Vì vậy “reproducible enough” cần được định nghĩa bằng artifact digest, lock/constraints, kiểm soát nguồn và bằng chứng thực thi. Ghim là **cơ chế giảm biến động**, không phải bảo đảm mọi yếu tố bên ngoài bất biến.
+Thus "reproducible enough" should be defined via artifact digests, lock/constraints, source controls, and execution evidence. Pinning **reduces variance**, rather than guaranteeing every external factor stays immutable.
 
-## 5. Lưu bằng chứng kiểm tra: từ một dòng log đến quyết định phát hành
+## 5. Archiving test evidence: from a log line to a release decision
 
-Một thay đổi chỉ nên được công nhận đã kiểm tra nếu có thể truy vấn lại **kiểm tra nào đã chạy, trên phiên bản nào, ở đâu, lúc nào, ai chịu trách nhiệm và kết quả thực tế ra sao**.
+A change should only be considered tested if you can trace **which tests ran, on which versions, where, when, who was accountable, and what actually happened**.
 
-### 5.1. Phân loại bằng chứng cần lưu
+### 5.1. Categories of evidence to retain
 
-| Lớp kiểm tra | Bằng chứng | Ý nghĩa |
+| Verification layer | Evidence | Meaning |
 | --- | --- | --- |
-| **Build/provenance** | Commit, dependency manifest, EE digest, builder version | Định danh mã và môi trường thực thi |
-| **Static checks** | YAML/syntax, `ansible-lint`, policy checks | Phát hiện lỗi cú pháp và quy ước trước khi kết nối host |
-| **Collection/API** | `ansible-doc`, versions collection, requirements đã duyệt | Xác minh plugin được phân giải và option tồn tại |
-| **Functional lab** | Molecule converge/idempotence/verify, tests từng OS | Kiểm chứng role trên nền tảng đại diện |
-| **Staging** | Kết quả playbook, diff có kiểm soát, health check, version ứng dụng | Quan sát tác động thực ở môi trường thử |
-| **Canary** | Host scope, thời điểm, readiness/metrics, release thực tế | Dấu hiệu an toàn trước rollout |
-| **Production rollout** | Batch outcome, host final state, lỗi/rollback | Ghi nhận kết quả thực thay vì chỉ exit code |
-| **Approval** | Reviewer, quyết định, thay đổi đã duyệt, thời điểm | Chứng minh quyền và phạm vi được phê duyệt |
+| **Build/provenance** | Commit, dependency manifest, EE digest, builder version | Identifies code and execution environment |
+| **Static checks** | YAML/syntax, `ansible-lint`, policy checks | Catches syntax and convention issues before touching hosts |
+| **Collection/API** | `ansible-doc`, collection versions, approved requirements | Confirms plugins resolve and options exist |
+| **Functional lab** | Molecule converge/idempotence/verify, per-OS tests | Validates roles on representative platforms |
+| **Staging** | Playbook results, controlled diffs, health checks, app version | Observes real effects in test environment |
+| **Canary** | Host scope, timestamps, readiness/metrics, actual release | Safety signal prior to rollout |
+| **Production rollout** | Batch outcomes, final host state, failures/rollbacks | Captures real state rather than exit codes alone |
+| **Approval** | Reviewer, decision, approved changes, timestamp | Proves authorization and approved scope |
 
-Không phải tổ chức nào cũng cần lưu mọi stdout đầy đủ. Với dữ liệu nhạy cảm, **bản tóm tắt có kiểm chứng và artifact được bảo vệ** có thể an toàn hơn một file log thô chứa token, đường dẫn nội bộ, IP hoặc output module.
+Not every organization needs to archive full raw stdout. For sensitive data, **verifiable summaries and access-controlled artifacts** can be safer than raw logs containing tokens, internal paths, IPs, or module outputs.
 
-### 5.2. Dữ liệu tối thiểu cho mỗi test run
+### 5.2. Minimum data for each test run
 
-Ví dụ một bản ghi **không chứa bí mật**:
+Example **secret-free record**:
 
 ```yaml
 ---
@@ -330,222 +330,222 @@ checks:
 artifact_sha256: "REPLACE_WITH_TEST_LOG_DIGEST"
 ```
 
-Các timestamp/result **chỉ là mẫu minh họa cấu trúc**, không phải test đã được thực hiện. Trong pipeline thật phải sinh giá trị từ job, đối chiếu exit status và bằng chứng thực tế trước khi đánh dấu `passed`.
+Timestamps/results here **only illustrate schema structure**, not executed tests. In real pipelines, populate values from actual jobs and verify exit status and real outputs before marking `passed`.
 
-`artifact_sha256` cho phép nhận diện một file bằng chứng cụ thể nhưng **không tự xác nhận ai đã tạo file hoặc nội dung đó đáng tin**. Kết hợp với lưu trữ có kiểm soát truy cập, thời gian giữ, nhật ký sửa đổi và provenance/signature khi chính sách yêu cầu.
+`artifact_sha256` identifies a specific evidence file, yet **does not by itself verify who generated it or that its contents are trustworthy**. Pair it with access-controlled storage, retention periods, audit logs, and provenance/signatures where policy requires.
 
-### 5.3. Lưu đủ log nhưng không rò rỉ credentials
+### 5.3. Keep enough logs without leaking credentials
 
-Một log có thể chứa:
+Logs can contain:
 
-- `stdout`/`stderr` của module hoặc các biến từ `debug`.
-- Diff của file render Jinja2, gồm cả file chứa secret.
-- Địa chỉ nội bộ, hostnames, user names hoặc dữ liệu CMDB.
-- Kết quả gọi API cloud hoặc hệ thống secret.
+- Module `stdout`/`stderr` or variables from `debug`.
+- Diffs of Jinja2-rendered files, including secret-bearing files.
+- Internal addresses, hostnames, usernames, or CMDB data.
+- Responses from cloud APIs or secret managers.
 
-Trước khi lưu artifact, cần phân loại dữ liệu và thiết lập quyền đọc. Dùng `no_log: true` cho task liên quan bí mật và `diff: false` đối với file cấu hình nhạy cảm. **Ansible Vault chỉ mã hóa dữ liệu lúc lưu trữ**, không tự ngăn secret bị in ra log sau khi giải mã. Không hiển thị toàn bộ `hostvars` hoặc biến môi trường của runner để làm bằng chứng.
+Before archiving artifacts, classify data and set read permissions. Use `no_log: true` on secret-handling tasks and `diff: false` on sensitive config files. **Ansible Vault encrypts data at rest only**; it does not prevent decrypted secrets from printing to logs. Never dump full `hostvars` or runner environment variables as evidence.
 
-Lưu tối thiểu: exit code, những task đạt/trượt, thời điểm, commit/EE digest, nhóm host và bản tóm tắt đã được làm sạch. Khi cần log sâu để điều tra, dùng kênh nội bộ có quyền hạn và thời hạn lưu giữ phù hợp.
+Archive at minimum: exit codes, passing/failing tasks, timestamps, commit/EE digest, host group, and sanitized summaries. When deep logs are needed for debugging, store them in restricted internal channels with appropriate retention limits.
 
-## 6. Bằng chứng nào thực sự chứng minh upgrade an toàn?
+## 6. What evidence actually proves an upgrade is safe?
 
-Không phép kiểm nào đơn lẻ đủ cho mọi loại nâng cấp. Mỗi lớp kiểm tra có giới hạn:
+No single check suffices for every upgrade. Each testing layer has boundaries:
 
-| Công cụ/phương pháp | Xác minh được | Không tự chứng minh |
+| Tool/method | What it verifies | What it does NOT prove alone |
 | --- | --- | --- |
-| `ansible --version` | Core, Python và config của phiên đang chạy | Collection/role đúng nghiệp vụ |
-| `ansible-galaxy collection list` | Collection xuất hiện ở một search root | API, runtime và EE production đúng |
-| `ansible-doc -t module` | Module FQCN và options nhận diện được | Module chạy đúng trên host/API |
-| `--syntax-check` | Cú pháp, một số lỗi parse/resolution | Hành vi runtime và tất cả dynamic includes |
-| `ansible-lint` | Quy tắc/anti-pattern tĩnh | Security hoặc correctness toàn diện |
-| `--check --diff` | Dự kiến thay đổi ở các module có hỗ trợ | Mô phỏng hoàn chỉnh, không làm lộ secret |
-| Molecule | Kết quả scenario theo platform đã chọn | Mọi OS, production topology và dữ liệu thật |
-| Staging integration | Hành vi trên môi trường thử phù hợp | Tác động với lưu lượng và dữ liệu production |
-| Canary | Hành vi trên một phần hệ thống thật | Mọi batch hoặc trường hợp ít gặp |
-| Production health gate | Trạng thái thực sau triển khai | Mọi tác động dài hạn hoặc dữ liệu không thể đảo |
+| `ansible --version` | Core, Python, and config of running session | Collection/role business correctness |
+| `ansible-galaxy collection list` | Collection present in a search root | APIs, runtime, and production EE match |
+| `ansible-doc -t module` | Module FQCN and options resolve | Module runs properly against host/API |
+| `--syntax-check` | Syntax, some parse/resolution errors | Runtime behavior and all dynamic includes |
+| `ansible-lint` | Static rules/anti-patterns | Comprehensive security or correctness |
+| `--check --diff` | Predicted changes on supporting modules | Full simulation without secret leakage |
+| Molecule | Scenario results on selected platforms | All OSes, production topology, and real data |
+| Staging integration | Behavior in suitable test environment | Impact under production traffic and data |
+| Canary | Behavior on part of the live system | All batches or rare edge cases |
+| Production health gate | Actual post-deployment state | Long-term impacts or irreversible data |
 
-**Ví dụ:** `molecule test` cho role web trên Ubuntu 24.04 có thể đạt, nhưng nếu inventory production còn Ubuntu 20.04 hoặc Rocky Linux 9, phải có bằng chứng tương ứng hoặc **giảm phạm vi phát hành**. Đừng ghi “supports all Linux” khi thực tế chỉ test một image.
+**Example:** `molecule test` for a web role on Ubuntu 24.04 may pass, yet if production inventory also includes Ubuntu 20.04 or Rocky Linux 9, you need matching evidence or **a narrowed release scope**. Never claim "supports all Linux" after testing only one image.
 
-### Hai phép thử đặc biệt quan trọng
+### Two especially important tests
 
-**Idempotency:** chạy role hai lần cùng đầu vào và môi trường; kiểm tra lần hai không thay đổi ngoài hợp đồng đã định. Một task dùng `shell` với timestamp có thể báo `changed` mỗi lần, khiến việc rerun/rollback khó kiểm soát.
+**Idempotency:** run the role twice with identical inputs and environment; verify the second run makes no changes outside the defined contract. A `shell` task embedding timestamps can report `changed` on every run, complicating reruns and rollbacks.
 
-**Tương đương nghiệp vụ:** kết quả cuối phải đáp ứng service health, version, file permissions, connectivity, dữ liệu và chỉ số ứng dụng. `changed: false` không chứng minh ứng dụng hoạt động; một playbook không làm gì cũng có thể idempotent.
+**Business equivalence:** final state must satisfy service health, version, file permissions, connectivity, data, and application metrics. `changed: false` does not prove the application works; a no-op playbook can also be idempotent.
 
-## 7. Quy trình tạo bằng chứng trong CI
+## 7. Building evidence pipelines in CI
 
-Tùy hệ thống CI, có thể tách thành các phase:
+Depending on the CI platform, split into phases:
 
 ```mermaid
 flowchart TD
-    A["Candidate manifest + commit"] --> B["Build EE có pin dependencies"]
-    B --> C["Ghi digest và version thực tế"]
+    A["Candidate manifest + commit"] --> B["Build EE with pinned dependencies"]
+    B --> C["Record actual digest and versions"]
     C --> D["Lint / ansible-doc / syntax"]
     D --> E["Molecule / test matrix"]
     E --> F["Staging integration"]
-    F --> G{"Tất cả quality gates đạt?"}
-    G -->|Không| X["Lưu evidence thất bại, không phát hành"]
-    G -->|Có| H["Gắn evidence với artifact digest"]
-    H --> I["Review + approval production"]
-    I --> J["Canary bằng đúng artifact"]
-    J --> K{"Canary đạt?"}
-    K -->|Không| R["Dừng và chạy runbook xử lý"]
-    K -->|Có| L["Rollout từng batch + audit"]
+    F --> G{"All quality gates passed?"}
+    G -->|No| X["Archive failed evidence, do not release"]
+    G -->|Yes| H["Bind evidence to artifact digest"]
+    H --> I["Review + production approval"]
+    I --> J["Canary with exact artifact"]
+    J --> K{"Canary passes?"}
+    K -->|No| R["Stop and run recovery runbook"]
+    K -->|Yes| L["Batch rollout + audit"]
 ```
 
-Ví dụ lệnh trong một job test đã được cấu hình đúng dependencies:
+Example commands in a CI test job properly configured with dependencies:
 
 ```bash
-# In thông tin không nhạy cảm về bản đang dùng
+# Print non-sensitive info about running versions
 ansible --version
 ansible-galaxy collection list
 
-# Kiểm tra module dùng thật trong role
+# Verify actual modules used by the role
 ansible-doc -t module community.general.ini_file
 
-# Xác minh cú pháp và phạm vi lab
+# Verify syntax and lab scope
 ansible-playbook -i inventories/lab/hosts.yml site.yml --syntax-check
 ansible-playbook -i inventories/lab/hosts.yml site.yml --list-hosts
 
-# Test role trên platform lab đã được chuẩn bị
+# Test role on prepared lab platform
 molecule test -s default
 ```
 
-Lệnh là khung quy trình. Nó chỉ chạy khi repository có đúng playbook, inventory và Molecule scenario, cùng các collections/driver cần thiết. **Không được giả định kết quả xanh khi chưa chạy thật**. CI nên fail ngay khi một lệnh bắt buộc thất bại, và không tự chuyển trạng thái `approved` khi một test đã bị skip.
+These commands outline a workflow. They run only when the repository contains the matching playbooks, inventories, Molecule scenarios, and required collections/drivers. **Never assume a green outcome without running them.** CI should fail immediately if any mandatory command fails, and never auto-promote to `approved` when a test is skipped.
 
-### Khóa artifact đã được kiểm thử
+### Lock the tested artifact
 
-Trong một pipeline thực tế:
+In a real pipeline:
 
-1. **Build một lần** từ commit được duyệt.
-2. **Ghi digest** của EE và mã nguồn/artifact liên quan.
-3. **Kiểm thử chính artifact ấy** trong staging.
-4. **Promote artifact theo digest** sang môi trường được phép, thay vì build lại từ tag.
-5. **Kiểm tra digest trước khi launch** production.
+1. **Build once** from the approved commit.
+2. **Record the digest** of the EE and related source/artifacts.
+3. **Test that exact artifact** in staging.
+4. **Promote the artifact by digest** to authorized environments rather than rebuilding from tags.
+5. **Verify the digest before launching** production.
 
-Nếu một người cập nhật `requirements.yml` hoặc Docker base image giữa bước test và triển khai, đó là **một candidate mới**. Không dùng bằng chứng của candidate cũ để phê duyệt candidate mới.
+If someone updates `requirements.yml` or the Docker base image between testing and deployment, that creates **a new candidate**. Never reuse the old candidate's evidence to approve the new candidate.
 
-## 8. Quản lý bằng chứng qua các lần chạy lại
+## 8. Managing evidence across reruns
 
-Khi job lỗi rồi được rerun, cần giữ cả **lần chạy đầu** và **lần chạy lại**, không ghi đè lịch sử để chỉ còn trạng thái cuối `passed`.
+When a failed job is rerun, retain both the **initial run** and the **rerun**, rather than overwriting history to show only the final `passed` status.
 
-Ví dụ timeline:
+Example timeline:
 
-| Run | Release/digest | Kết quả | Diễn giải |
+| Run | Release/digest | Outcome | Interpretation |
 | --- | --- | --- | --- |
-| `CI-902`, attempt 1 | `config-web-r27`, digest D | Failed ở verify HTTP | Chưa đủ bằng chứng |
-| `CI-902`, attempt 2 | `config-web-r27`, digest D | Passed sau khi sửa network test | Cần ghi rõ lý do và thay đổi môi trường |
-| `CI-903`, attempt 1 | `config-web-r27b`, digest E | Passed | Đây là artifact khác, cần evidence riêng |
+| `CI-902`, attempt 1 | `config-web-r27`, digest D | Failed on HTTP verify | Insufficient evidence |
+| `CI-902`, attempt 2 | `config-web-r27`, digest D | Passed after fixing test network | Must document reason and environment change |
+| `CI-903`, attempt 1 | `config-web-r27b`, digest E | Passed | Distinct artifact; requires its own evidence |
 
-Đừng ghi nhận hai digest khác nhau như một lần kiểm thử duy nhất. Tương tự, nếu job rerun nhưng đã đọc lại secret/host inventory mới hoặc tag image mutable, **đầu vào vận hành có thể khác** dù commit workflow không đổi.
+Do not record two different digests as a single test pass. Similarly, if a job reruns yet fetches updated secrets/dynamic inventory or a mutable image tag, **runtime inputs may differ** even if the workflow commit did not change.
 
-### Bằng chứng cho rollback cũng phải được chuẩn bị trước
+### Rollback evidence must also be prepared in advance
 
-Trước khi đưa bản `r27` vào production, cần chứng minh:
+Before promoting `r27` to production, prove:
 
-- Artifact **`r26` còn tồn tại** và có thể pull/chạy được.
-- Playbook/role `r26` có thể đọc inventory và secrets của môi trường hiện tại.
-- Cấu hình/tệp do `r27` ghi có thể được `r26` tạo lại hoặc có bản backup phù hợp.
-- Không có migration không tương thích đã xảy ra hoặc có runbook khôi phục dữ liệu riêng.
-- Người có quyền thực hiện rollback, cổng phê duyệt và cách chiếm khóa triển khai đã rõ.
+- Artifact **`r26` still exists** and can be pulled/executed.
+- Playbooks/roles in `r26` can read the current environment's inventory and secrets.
+- Configs/files written by `r27` can be recreated by `r26` or have verified backups.
+- No incompatible migrations occurred, or a dedicated data-recovery runbook exists.
+- Rollback authorization, approval gates, and deployment locking mechanisms are clear.
 
-Nếu không kiểm tra các điều kiện này, “rollback bằng cách đổi lại tag cũ” chỉ là một **giả định**, không phải phương án phục hồi đã được xác minh.
+Without verifying these prerequisites, "rolling back by switching back to the old tag" is merely an **assumption**, not a verified recovery plan.
 
-## 9. Hai lớp rollback phải tách riêng
+## 9. Two rollback layers that must stay separate
 
-Đây là điểm cốt lõi nhất của bài học.
+This is the core insight of the lesson.
 
-### Lớp A — Rollback bộ công cụ thực thi
+### Layer A — Rolling back execution tooling
 
-Hành động có thể gồm:
+Actions may include:
 
-- Chuyển Job Template từ EE digest ứng viên về EE digest cũ.
-- Chạy lại Project revision/collection manifest trước đó.
-- Khôi phục cấu hình controller/CI workflow tương thích.
-- Giữ nguyên các điều kiện credential, inventory và mạng đã được xác thực.
+- Switching the Job Template from the candidate EE digest back to the old EE digest.
+- Re-running the prior Project revision/collection manifest.
+- Restoring compatible controller/CI workflow settings.
+- Preserving validated credential, inventory, and network paths.
 
-Điều đó giúp **khôi phục khả năng chạy bộ Ansible cũ**, nhưng không xóa mọi thay đổi mà bộ mới đã tạo.
+This **restores the ability to run the old Ansible tooling**, yet does not erase changes the new tooling already made.
 
-### Lớp B — Rollback trạng thái trên managed hosts hoặc API
+### Layer B — Rolling back state on managed hosts or APIs
 
-Hành động có thể gồm:
+Actions may include:
 
-- Triển khai lại template/config cũ, sau đó validate cú pháp và restart/reload an toàn.
-- Đổi symlink ứng dụng sang release trước nếu artifact còn sẵn.
-- Khôi phục một bản backup có thể kiểm chứng của tệp hoặc cơ sở dữ liệu, nếu cần.
-- Revert cloud resource/cluster workload theo owner và IaC được giao.
-- Phục hồi thành viên load balancer/health của từng node theo trạng thái thực tế.
+- Re-deploying old templates/configs, then validating syntax and safely restarting/reloading.
+- Switching application symlinks back to the previous release if artifacts remain available.
+- Restoring verifiable backups of files or databases if needed.
+- Reverting cloud resources/cluster workloads via assigned owners and IaC.
+- Restoring load balancer membership/node health per actual state.
 
-Một playbook `r26` **không tự biết** `r27` đã chỉnh gì nếu cấu hình đó không thuộc phần state mà `r26` quản lý. Vì vậy phải xác định **bộ công cụ cũ có đủ khả năng đưa trạng thái thực về mục tiêu được duyệt không**.
+An `r26` playbook **does not automatically know** what `r27` changed if those settings lie outside the state `r26` manages. Therefore confirm **whether the old tooling can bring actual state back to the approved target**.
 
 ```mermaid
 flowchart TD
-    A["Upgrade r27 gặp sự cố"] --> B["Khóa triển khai, dừng rollout mới"]
-    B --> C["Xác định trạng thái host/app/schema thực tế"]
-    C --> D{"Có thay đổi dữ liệu hoặc API không đảo được?"}
-    D -->|Có| E["Incident/runbook phục hồi dữ liệu chuyên biệt"]
-    D -->|Không| F["Khôi phục artifact/config r26 phù hợp"]
-    E --> G["Xác minh dữ liệu và tính tương thích"]
+    A["Upgrade r27 hits incident"] --> B["Lock deployments, halt new rollouts"]
+    B --> C["Determine actual host/app/schema state"]
+    C --> D{"Irreversible data or API changes?"}
+    D -->|Yes| E["Dedicated data-recovery incident/runbook"]
+    D -->|No| F["Restore appropriate r26 artifacts/configs"]
+    E --> G["Verify data and compatibility"]
     F --> G
-    G --> H["Chạy EE/playbook tương thích dưới phê duyệt"]
+    G --> H["Run compatible EE/playbook under approval"]
     H --> I["Health + version + inventory verification"]
-    I --> J{"Toàn bộ scope đã ổn định?"}
-    J -->|Không| K["Giữ incident, không tự đóng thay đổi"]
-    J -->|Có| L["Ghi nhận rollback và mở lại traffic có kiểm soát"]
+    I --> J{"Full scope stable?"}
+    J -->|No| K["Keep incident open, do not auto-close change"]
+    J -->|Yes| L["Record rollback and restore traffic safely"]
 ```
 
-**Không cố rollback mù** trước khi hiểu hệ thống đang ở trạng thái gì. Ví dụ, nếu một phần host đã nhận config mới, một phần vẫn cũ và một phần đang `drain`, phải xác minh từng host và trạng thái load balancer trước khi gọi một lệnh “restore all”.
+**Never roll back blindly** before understanding the system's current state. For example, if some hosts received the new config, some still hold the old one, and some are draining, verify every host and load-balancer member before issuing a blanket "restore all".
 
-## 10. Phân loại tác động: dễ đảo, có điều kiện và khó đảo
+## 10. Classifying impacts: reversible, conditional, and hard to reverse
 
-| Thao tác nâng cấp | Khả năng khôi phục | Điều kiện cần trước khi triển khai |
+| Upgrade operation | Recoverability | Prerequisites before deployment |
 | --- | --- | --- |
-| Thay file cấu hình do role sở hữu | Thường có thể ghi lại bản cũ | Template cũ, backup và kiểm tra cú pháp/service |
-| Đổi symlink tới artifact phiên bản | Thường có thể chuyển lại | Bản cũ còn trên máy/registry, dữ liệu tương thích |
-| Cài package version mới | Phụ thuộc package manager/repository | Bản package cũ còn sẵn, có thể downgrade và không phá dependency |
-| Restart/reload service | Không phải rollback nội dung | Health check và phương án khôi phục cấu hình |
-| Đổi firewall/routing/network | Có thể làm mất kênh quản trị | OOB access, timer/rollback tự động khi hợp lệ |
-| Xoay SSH key/credential | Cần kế hoạch cấp lại quyền | Đường truy cập dự phòng, kiểm tra key mới/cũ |
-| Thay VM/container | Có thể mất state cục bộ | Image, artifact, persistent volume và inventory mới |
-| Database schema migration | Có thể khó hoặc không đảo được | Backup, kiểm tra phục hồi, chiến lược expand-contract |
-| Xóa dữ liệu/tài nguyên | Có thể không hoàn tác nếu thiếu backup | Quy trình phê duyệt và recovery riêng |
+| Replace role-owned config file | Usually rewritable with old version | Old template, backup, syntax/service checks |
+| Switch symlink to versioned artifact | Usually switchable back | Old artifact still on host/registry, data compatible |
+| Install new package version | Depends on package manager/repo | Old package still available, downgradable without breaking deps |
+| Restart/reload service | Not a content rollback | Health checks and config restoration path |
+| Modify firewall/routing/network | Can sever management channel | OOB access, auto-rollback timers where supported |
+| Rotate SSH keys/credentials | Requires re-provisioning plan | Backup access path, verify old/new keys |
+| Replace VM/container | Can lose local state | Images, artifacts, persistent volumes, updated inventory |
+| Database schema migration | May be difficult or irreversible | Backups, restore drills, expand-contract strategy |
+| Delete data/resources | May be unrecoverable without backups | Approval workflow and dedicated recovery |
 
-Không dùng câu “Ansible idempotent nên rollback được” để suy ra khả năng đảo ngược. **Idempotency** nghĩa là lặp lại cùng trạng thái mong muốn không gây thay đổi ngoài ý định; **reversibility** nghĩa là có thể quay về trạng thái trước. Hai thuộc tính khác nhau.
+Never extrapolate "Ansible is idempotent, therefore it can roll back." **Idempotency** means reapplying the same desired state causes no unintended changes; **reversibility** means you can return to a prior state. They are distinct properties.
 
-## 11. Xây dựng runbook rollback thực tế
+## 11. Writing a practical rollback runbook
 
-Một runbook tốt phải được đọc và thực thi được bởi người không phải tác giả playbook, trong điều kiện sự cố đang diễn ra.
+A good runbook must be readable and executable by someone other than the playbook author during an active incident.
 
-### 11.1. Mẫu runbook
+### 11.1. Runbook template
 
-**Tên:** `Rollback Ansible configuration release r27 → r26`.
+**Name:** `Rollback Ansible configuration release r27 → r26`.
 
-**Điều kiện kích hoạt:** canary fail, health dưới ngưỡng, error rate vượt ngưỡng hoặc phát hiện cấu hình không tương thích. Ngưỡng cụ thể do đội dịch vụ xác định trước.
+**Trigger conditions:** canary fails, health drops below threshold, error rate exceeds limit, or incompatible config is detected. Specific thresholds are pre-agreed by the service team.
 
-**Đầu vào phải xác minh:** release hiện tại, target release `r26`, image digest đã duyệt, Git commit, inventory/group chính xác, trạng thái từng host, backup/config cũ, quyền CI/AWX và người ra quyết định.
+**Inputs to verify:** current release, target release `r26`, approved image digest, Git commit, exact inventory/group, per-host state, backups/old configs, CI/AWX permissions, and decision maker.
 
-**Trình tự:**
+**Sequence:**
 
-1. Dừng **đợt rollout mới** và giữ/chiếm khóa triển khai theo quy trình incident.
-2. Đọc job history, tập host đã xử lý, service health, LB members và tình trạng dữ liệu.
-3. Phân loại lỗi: chỉ ở EE, ở config/role, ở dữ liệu hay ở hạ tầng ngoài phạm vi Ansible.
-4. Xác minh artifact `r26` và cách chạy có thể truy cập, không dùng `latest` hoặc một đường dẫn mơ hồ.
-5. Xác nhận rollback không làm mất dữ liệu/migration hoặc ảnh hưởng hệ thống khác; nếu có thì chuyển sang runbook phục hồi riêng.
-6. Phê duyệt thay đổi khẩn cấp theo chính sách; giới hạn **inventory và `--limit`**.
-7. Khôi phục cấu hình/artifact từng host hoặc theo batch nhỏ, xác minh service và release sau mỗi batch.
-8. Xác minh toàn nhóm và đường truy cập của người dùng, không chỉ exit code.
-9. Ghi rõ host nào đã phục hồi, host nào còn lỗi, artifact dùng và người chịu trách nhiệm.
-10. Đóng incident/đợt nâng cấp **chỉ khi hậu điều kiện thực tế đạt**.
+1. Halt **new rollout waves** and acquire/hold the deployment lock per incident procedure.
+2. Inspect job history, affected hosts, service health, LB members, and data state.
+3. Classify the failure: EE-only, config/role, data, or infrastructure outside Ansible scope.
+4. Confirm `r26` artifacts and execution paths are accessible, without using `latest` or ambiguous paths.
+5. Confirm rollback will not destroy data/migrations or impact sibling systems; if it would, switch to a dedicated recovery runbook.
+6. Obtain emergency change approval per policy; constrain **inventory and `--limit`**.
+7. Restore configs/artifacts host by host or in small batches, verifying services and release version after each batch.
+8. Verify the whole group and user access paths, not just exit codes.
+9. Document which hosts recovered, which still fail, artifacts used, and owners.
+10. Close the incident/upgrade **only when real post-conditions hold**.
 
-Runbook phải chỉ ra đường quản trị dự phòng khi SSH/WinRM/network bị mất. Nếu task nâng cấp tác động firewall hoặc network device, không giả định có thể kết nối lại bằng chính playbook vừa làm đứt kết nối.
+Runbooks must specify fallback management channels when SSH/WinRM/network access breaks. If an upgrade task modifies firewalls or network devices, never assume you can reconnect with the very playbook that severed access.
 
-### 11.2. Ví dụ playbook xác minh bản phục hồi
+### 11.2. Example playbook verifying the restored release
 
-**`verify-release.yml`** — ví dụ cho ứng dụng demo cung cấp hai endpoint HTTP:
+**`verify-release.yml`** — example for a demo application exposing two HTTP endpoints:
 
 ```yaml
 ---
-- name: Kiểm tra release và readiness trên host được chọn
+- name: Verify release and readiness on selected hosts
   hosts: app
   gather_facts: false
   serial: 1
@@ -554,14 +554,14 @@ Runbook phải chỉ ra đường quản trị dự phòng khi SSH/WinRM/network
     expected_release: "{{ lookup('ansible.builtin.env', 'EXPECTED_RELEASE') }}"
 
   pre_tasks:
-    - name: Chỉ cho phép release ID theo định dạng đã duyệt
+    - name: Allow only release IDs matching approved format
       ansible.builtin.assert:
         that:
           - expected_release is match('^config-web-r[0-9]+$')
-        fail_msg: "EXPECTED_RELEASE không có định dạng được phép."
+        fail_msg: "EXPECTED_RELEASE does not match approved format."
 
   tasks:
-    - name: Kiểm tra HTTP readiness tại host
+    - name: Check HTTP readiness on host
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/ready
         status_code: 200
@@ -571,26 +571,26 @@ Runbook phải chỉ ra đường quản trị dự phòng khi SSH/WinRM/network
       delay: 3
       until: readiness.status | default(0) == 200
 
-    - name: Đọc release ID của ứng dụng
+    - name: Read application release ID
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/version
         return_content: true
         status_code: 200
       register: version_response
 
-    - name: Xác nhận host thật sự phục vụ release mong muốn
+    - name: Confirm host actually serves requested release
       ansible.builtin.assert:
         that:
           - version_response.json.release == expected_release
-        fail_msg: "Host chưa chạy release được yêu cầu."
+        fail_msg: "Host is not running the requested release."
 ```
 
-Ví dụ giả định `GET /version` trả JSON dạng `{"release":"config-web-r26"}` và `GET /ready` trả 200 khi ứng dụng khỏe. Đây là **giao diện demo**, không phải endpoint mặc định của Ansible hay mọi ứng dụng. Playbook kiểm tra giả định module `uri` chạy trên managed host Linux có Python, và cổng 8080 có thể truy cập qua loopback. Khi ứng dụng thật không có endpoint này, thay bằng cơ chế xác minh được hệ thống cung cấp.
+This example assumes `GET /version` returns JSON like `{"release":"config-web-r26"}` and `GET /ready` returns 200 when healthy. That is a **demo interface**, not a built-in endpoint of Ansible or every app. The verification playbook assumes `uri` runs on a Linux managed host with Python and port 8080 reachable on loopback. Where real apps lack these endpoints, substitute system-native checks.
 
-Lệnh minh họa dùng qua runner/EE được phép:
+Illustrative command via an authorized runner/EE:
 
 ```bash
-# Ví dụ minh họa; không thực thi ngoài quy trình rollback được duyệt
+# Illustrative example; do not run outside an approved rollback procedure
 EXPECTED_RELEASE=config-web-r26 \
 ansible-playbook \
   -i inventories/prod/hosts.yml \
@@ -598,21 +598,21 @@ ansible-playbook \
   --limit app-canary
 ```
 
-**Quan trọng:** đây là playbook **verify** không thực hiện rollback. Rollback là một playbook/role hoặc runbook riêng đã được kiểm thử, có điều kiện và approval. Không che bước restore phức tạp bằng một lệnh giả “ansible-playbook rollback.yml” khi chưa thiết kế nội dung và bảo đảm quyền/trạng thái.
+**Important:** this is a **verification** playbook; it performs no rollback. Rollback requires its own tested playbook/role or runbook with preconditions and approvals. Never mask complex restoration behind a mock `ansible-playbook rollback.yml` command without designing its logic, permissions, and state safety.
 
-### 11.3. Khi rollback cần restore file
+### 11.3. When rollback must restore files
 
-Giả sử role sử dụng `ansible.builtin.template` cho `/etc/example-app/app.conf`. Phương án rollback có thể là:
+Suppose a role uses `ansible.builtin.template` for `/etc/example-app/app.conf`. Rollback might look like:
 
 ```yaml
 ---
-- name: Khôi phục template phiên bản đã duyệt trên máy lab
+- name: Restore approved template version on lab hosts
   hosts: app_lab
   become: true
   serial: 1
 
   tasks:
-    - name: Đặt cấu hình app từ template r26 trong repository đã pin
+    - name: Place app config from r26 template in pinned repository
       ansible.builtin.template:
         src: app-r26.conf.j2
         dest: /etc/example-app/app.conf
@@ -629,13 +629,13 @@ Giả sử role sử dụng `ansible.builtin.template` cho `/etc/example-app/app
         state: reloaded
 ```
 
-Đoạn này chỉ là **mẫu cho lab giả định**: script `/usr/local/bin/check-example-config` và service `example-app` phải thực sự tồn tại, hỗ trợ kiểm tra/reload. Trên production, dùng trình kiểm tra cú pháp có thật của dịch vụ; nếu không có, không đưa nguyên lệnh `validate` này vào playbook. Bản template `app-r26.conf.j2` phải là **mã đã phê duyệt**, không bị sửa khi rollback.
+This snippet is a **hypothetical lab pattern**: `/usr/local/bin/check-example-config` and service `example-app` must genuinely exist and support checking/reloading. In production, use your service's real syntax validator; if none exists, do not copy this `validate` command verbatim. The `app-r26.conf.j2` template must be **approved code**, unmodified during rollback.
 
-`validate` giúp kiểm tra tệp tạm trước khi thay thế tại đích theo khả năng module, nhưng **không chứng minh service hoặc toàn cụm hoạt động**. Cần thêm health/version checks, tình trạng dữ liệu và load balancer.
+`validate` checks the temporary file before replacing the target per module capability, yet **does not prove the service or whole cluster works**. Add health/version checks, data checks, and load balancer verification.
 
-## 12. Điều gì xảy ra nếu rollback bị chặn bởi migration?
+## 12. What happens when rollback is blocked by a migration?
 
-Ví dụ một bản nâng cấp đổi định dạng file cấu hình và đồng thời migrate database schema từ `schema-1` lên `schema-2`. Sau upgrade:
+Suppose an upgrade changes config file formats while migrating the database schema from `schema-1` to `schema-2`. Post-upgrade:
 
 ```text
 app01: release r27, schema-2
@@ -643,254 +643,254 @@ app02: release r27, schema-2
 app03: release r26, schema-2
 ```
 
-Nếu release `r26` **không đọc được schema-2**, chỉ đổi EE/playbook về `r26` có thể khiến dịch vụ ngừng hoạt động trên tất cả host. Lúc này cần xét:
+If release `r26` **cannot read `schema-2`**, simply switching EE/playbooks back to `r26` can bring the service down across all hosts. At that point, assess:
 
-- Có chiến lược **expand-contract** cho schema để cả hai release đọc được trong giai đoạn chuyển đổi không?
-- Có backup được kiểm tra restore không?
-- Migration có hỗ trợ đảo ngược mà không mất dữ liệu mới phát sinh không?
-- Dữ liệu mới đã được ghi trong thời gian `r27` hoạt động sẽ xử lý thế nào?
-- Có cần roll **forward** một bản sửa lỗi tương thích thay vì roll back không?
+- Is there an **expand-contract** schema strategy allowing both releases to operate during transition?
+- Is there a backup tested for restoration?
+- Does the migration support reversal without losing newly written data?
+- How will data written while `r27` was live be handled?
+- Should you roll **forward** with a compatible patch fix instead of rolling back?
 
-Đối với hệ thống trạng thái lớn, lựa chọn an toàn có thể là **fix forward** với patch có kiểm soát, hoặc phục hồi dữ liệu có đánh giá RPO/RTO. Ansible không tự biến một migration không đảo được thành thao tác idempotent/rollback.
+For large stateful systems, the safer option may be **fix forward** via a controlled patch, or data recovery evaluated against RPO/RTO. Ansible cannot turn an irreversible migration into an idempotent/rollbackable step.
 
-## 13. Rollback sau một lần chạy dở dang
+## 13. Rolling back after an interrupted run
 
-Một lỗi giữa chừng thường tạo ra trạng thái không đồng nhất:
+Mid-run failures often leave inconsistent state:
 
-| Host | Trước nâng cấp | Khi job r27 thất bại |
+| Host | Before upgrade | When `r27` job failed |
 | --- | --- | --- |
 | `app01` | r26 | r27, healthy |
 | `app02` | r26 | r27, healthy |
-| `app03` | r26 | r27, service fail |
-| `app04` | r26 | Chưa xử lý, vẫn r26 |
+| `app03` | r26 | r27, service failed |
+| `app04` | r26 | Unprocessed, still r26 |
 
-Không thể chỉ dựa vào trạng thái job `failed` để kết luận tất cả host còn r26. Cần thu thập **version trên từng host** và health, đồng thời cân nhắc những side effects đã thực hiện.
+You cannot rely solely on job status `failed` to assume all hosts remained on `r26`. Gather **per-host versions** and health, accounting for side effects already executed.
 
-### Lựa chọn xử lý
+### Remediation options
 
-| Tình hình thực tế | Lựa chọn có thể xem xét |
+| Actual situation | Options to consider |
 | --- | --- |
-| Lỗi chỉ do mạng tạm thời, role idempotent và release r27 vẫn được duyệt | Rerun có khóa/kiểm tra hiện trạng và giới hạn host phù hợp |
-| r27 làm hỏng cấu hình nhưng r26 còn tương thích | Rollback file/artifact và chạy verify theo batch |
-| r27 thay schema không tương thích với r26 | Chuyển sang runbook dữ liệu hoặc fix forward |
-| r27 đã thay credential và khóa cũ bị thu hồi | Đánh giá đường truy cập khẩn cấp trước khi chạy role cũ |
-| r27 đã thay VM/cloud resource | Cần owner IaC/backup/inventory mới, không chỉ đổi collection |
+| Transient network glitch, idempotent role, `r27` still approved | Rerun with locking/state checks and targeted host limits |
+| `r27` broke config yet `r26` remains compatible | Roll back files/artifacts and verify in batches |
+| `r27` altered schema incompatibly with `r26` | Switch to data runbook or fix forward |
+| `r27` rotated credentials and old keys were revoked | Verify emergency access path before running old role |
+| `r27` replaced VMs/cloud resources | Involve IaC/backup/updated inventory owners, not just swapping collections |
 
-**Không xóa job history rồi chạy lại cho sạch log.** Giữ bằng chứng lần lỗi và quá trình phục hồi, để biết host nào đã nhận thay đổi và giúp tránh chạy trùng thao tác không idempotent.
+**Never delete job history and rerun just to clean up logs.** Preserve evidence of the failure and recovery process so you know which hosts received changes and avoid re-running non-idempotent steps blindly.
 
-## 14. Approval, khóa triển khai và quyền thực thi
+## 14. Approvals, deployment locks, and execution permissions
 
-Một runbook rollback chỉ có ích nếu trong sự cố nhóm **thật sự có quyền** chạy đúng artifact và không bị một rollout khác ghi đè.
+A rollback runbook helps only if during an incident the team **actually has permission** to run the right artifact without another rollout overwriting it.
 
-### Các điều kiện tối thiểu
+### Minimum requirements
 
-1. Chỉ một quy trình được phép thay đổi **cùng nhóm host/tài nguyên** tại một thời điểm, thông qua deployment lock hoặc cơ chế điều phối chung.
-2. Có người/nhóm chịu trách nhiệm quyết định rollback; quy tắc break-glass nếu có phải được kiểm soát và ghi log.
-3. Job rollback sử dụng **project revision và EE digest cụ thể**, không tự pull bản `latest` hoặc branch đã tiến lên.
-4. Machine credential, Vault credential và inventory được cấp đúng môi trường; không đưa mật khẩu vào extra vars/log.
-5. `--limit` và inventory scope được kiểm tra trước khi chạy, ưu tiên canary hoặc host đang lỗi theo runbook.
-6. Nếu job nâng cấp bị hủy đột ngột, cần kiểm tra trạng thái thực tế trước khi cho job khác chạy; khóa được giải phóng **không chứng minh** hệ thống khỏe.
+1. Only one workflow may mutate **the same host/resource group** at a time, enforced via deployment locks or shared orchestration.
+2. Clear owner/team authorized to trigger rollback; any break-glass rules must be controlled and logged.
+3. Rollback jobs pin **specific project revisions and EE digests**, never pulling `latest` or advancing branches.
+4. Machine credentials, Vault credentials, and inventories are properly scoped per environment; never pass passwords via extra vars/logs.
+5. `--limit` and inventory scope are verified before execution, prioritizing canaries or failing hosts per runbook.
+6. If an upgrade job is aborted mid-flight, inspect actual state before permitting another job; a released lock **does not prove** system health.
 
-### Cổng phê duyệt cần nhìn thấy gì?
+### What must the approval gate see?
 
-| Trường | Giá trị kỳ vọng |
+| Field | Expected value |
 | --- | --- |
-| Change ID | Dấu vết yêu cầu nâng cấp/rollback |
-| Candidate release + digest | Bản dự định triển khai, không phải tag mutable |
-| Previous release + digest | Bản có thể khôi phục |
-| Test evidence | Suite, platform, kết quả, artifact ID |
-| Host scope | Nhóm, số host, canary, môi trường |
-| Runtime risk | Package changes, service reload, network, migration |
-| Recovery criteria | Điều kiện quyết định rollback/fix forward |
-| Approver + timestamp | Quyền và cửa sổ thay đổi |
+| Change ID | Upgrade/rollback request trace |
+| Candidate release + digest | Artifact planned for deployment, not a mutable tag |
+| Previous release + digest | Recoverable artifact |
+| Test evidence | Suite, platforms, outcomes, artifact IDs |
+| Host scope | Groups, host count, canary, environment |
+| Runtime risk | Package changes, service reloads, network, migrations |
+| Recovery criteria | Conditions triggering rollback/fix forward |
+| Approver + timestamp | Authority and change window |
 
-Approval không nên chỉ là một comment “OK” trên Git mà job có thể bỏ qua. CI/AWX cần có cơ chế kỹ thuật chặn job production cho đến khi approval hợp lệ, còn runner/credentials phải được giới hạn để không thể đi vòng qua cổng.
+Approval should not just be an "OK" comment on Git that jobs can bypass. CI/AWX must enforce technical controls blocking production jobs until valid approval exists, and restrict runners/credentials so gates cannot be circumvented.
 
-## 15. Một kế hoạch nâng cấp có rollback được kiểm thử
+## 15. An upgrade plan with tested rollback
 
-### Giai đoạn A — Chuẩn bị
+### Phase A — Preparation
 
-1. **Khảo sát bản đang chạy**: EE digest, Git commit, Ansible core, collections, Python SDK, target OS/API, inventory source.
-2. **Đánh giá yêu cầu tương thích**: metadata `requires_ansible`, API module, Python phiên bản, hỗ trợ OS/thiết bị; lưu các điểm không chắc chắn.
-3. **Lưu bản cũ**: xác minh artifact/EE/playbook/role đã pin còn truy xuất được, backup cấu hình/dữ liệu và cách restore khi cần.
-4. **Định nghĩa health criteria**: bản phát hành thực tế, endpoint, service state, error rate, số host healthy, SLA phù hợp.
-5. **Build ứng viên** từ manifest mới, pin base image/dependencies; ghi digest.
-6. **Chạy CI và test matrix**; lưu log đã làm sạch, versions, kết quả và người phê duyệt.
+1. **Survey running versions**: EE digest, Git commit, `ansible-core`, collections, Python SDK, target OS/API, inventory source.
+2. **Assess compatibility**: `requires_ansible` metadata, module APIs, Python versions, OS/device support; document uncertainties.
+3. **Preserve old release**: confirm pinned old artifacts/EE/playbooks/roles remain fetchable, plus config/data backups and restore procedures.
+4. **Define health criteria**: actual release version, endpoints, service state, error rates, healthy host counts, matching SLAs.
+5. **Build candidate** from new manifest, pin base image/dependencies; record digest.
+6. **Run CI and test matrix**; store sanitized logs, versions, results, and approvers.
 
-### Giai đoạn B — Thực thi
+### Phase B — Execution
 
-1. Xác nhận không có incident hoặc deployment khác đang tác động cùng scope.
-2. Chốt artifact digest, host scope và version được phê duyệt.
-3. Đưa ứng viên vào **staging** và xác minh, không rebuild từ tag sau đó.
-4. Lấy approval production; chiếm khóa triển khai.
-5. Triển khai **canary**, kiểm tra application version, readiness, metrics và trạng thái thực.
-6. Mở rộng theo `serial`/batch; dừng nếu health gate không đạt.
-7. Ghi nhận kết quả mọi host và phiên bản thực, kể cả host bị skip/unreachable.
+1. Confirm no active incident or competing deployment targets the same scope.
+2. Lock approved artifact digest, host scope, and versions.
+3. Deploy candidate to **staging** and verify, without rebuilding from tags afterward.
+4. Obtain production approval; acquire deployment lock.
+5. Deploy **canary**, verify app version, readiness, metrics, and actual state.
+6. Expand via `serial`/batches; halt if health gates fail.
+7. Record outcomes for every host and actual version, including skipped/unreachable hosts.
 
-### Giai đoạn C — Đóng thay đổi hoặc khôi phục
+### Phase C — Close change or recover
 
-- **Nếu đạt:** đánh dấu release đã phát hành, lưu evidence, metadata và đường rollback.
-- **Nếu lỗi:** dừng rollout; xem side effects, quyết định rollback hay fix forward, chạy runbook được duyệt.
-- **Nếu chưa phục hồi hoàn toàn:** trạng thái là **partial/incident open**, không đánh dấu completed chỉ vì playbook rollback trả exit code 0.
+- **If successful:** mark release deployed, archive evidence, metadata, and rollback references.
+- **If failed:** halt rollout; assess side effects, choose rollback or fix forward, run approved runbook.
+- **If partially recovered:** status remains **partial/incident open**; never close merely because a rollback playbook returned exit code 0.
 
 ```mermaid
 flowchart TD
     A["Baseline + backup r26"] --> B["Candidate + manifest r27"]
     B --> C["CI / staging evidence"]
     C --> D{"Approve?"}
-    D -->|Không| X["Tiếp tục dùng r26"]
-    D -->|Có| E["Lock + canary"]
-    E --> F{"Health đạt?"}
-    F -->|Không| R["Phân loại tác động, rollback/fix forward"]
-    F -->|Có| G["Batch rollout"]
-    G --> H{"Toàn bộ scope đạt?"}
-    H -->|Không| R
-    H -->|Có| I["Lưu release record và audit"]
-    R --> J["Kiểm tra lại phiên bản, dữ liệu và health"]
-    J --> K{"Đã phục hồi?"}
-    K -->|Không| L["Giữ incident, điều tra tiếp"]
-    K -->|Có| M["Ghi nhận kết quả phục hồi"]
+    D -->|No| X["Continue using r26"]
+    D -->|Yes| E["Lock + canary"]
+    E --> F{"Health acceptable?"}
+    F -->|No| R["Classify impact, rollback/fix forward"]
+    F -->|Yes| G["Batch rollout"]
+    G --> H{"Full scope healthy?"}
+    H -->|No| R
+    H -->|Yes| I["Archive release record and audit"]
+    R --> J["Re-verify version, data, and health"]
+    J --> K{"Recovered?"}
+    K -->|No| L["Keep incident open, continue investigation"]
+    K -->|Yes| M["Record recovery outcome"]
 ```
 
-## 16. Cách kiểm thử khả năng quay lại mà không đụng production
+## 16. Testing recoverability without touching production
 
-Một **rollback drill** được thực hiện trên môi trường lab/staging có thể cho thấy các giả định sai trước khi cần dùng trong sự cố thật.
+A **rollback drill** in lab/staging exposes flawed assumptions before you rely on them during a real incident.
 
-### Bài tập diễn tập trên hai release giả định
+### Drill exercise across two hypothetical releases
 
-Giả sử role tạo file cấu hình cho dịch vụ demo. Bản r26 viết:
+Suppose a role creates a config file for a demo service. Release `r26` writes:
 
 ```ini
 [app]
 mode=stable
 ```
 
-Bản r27 viết:
+Release `r27` writes:
 
 ```ini
 [app]
 mode=optimized
 ```
 
-Diễn tập:
+Drill steps:
 
-1. Tạo VM hoặc container test cô lập với cùng OS và quyền như môi trường mục tiêu.
-2. Dùng **EE/playbook r26** cấu hình file; ghi nhận checksum, mode và health giả lập.
-3. Dùng **EE/playbook r27** thực hiện upgrade; xác minh file đổi theo hợp đồng.
-4. Kích hoạt điều kiện rollback giả định, chặn các job khác trên cùng test host.
-5. Dùng **EE/playbook r26 đã pin** khôi phục file; kiểm tra mode/content.
-6. Chạy lại playbook r26 để quan sát idempotency.
-7. Xác minh dịch vụ đáp ứng đúng hậu điều kiện; lưu bằng chứng rằng đường quay lại đã được thử nghiệm.
+1. Provision an isolated test VM or container matching target OS and permissions.
+2. Run **EE/playbook `r26`** to configure the file; record checksum, mode, and simulated health.
+3. Run **EE/playbook `r27`** to upgrade; verify the file updated per contract.
+4. Trigger a simulated rollback condition; block other jobs on the test host.
+5. Run **pinned EE/playbook `r26`** to restore the file; verify mode/content.
+6. Re-run playbook `r26` to observe idempotency.
+7. Verify the service meets all post-conditions; archive evidence that the return path was exercised.
 
-Không cần tạo thêm role/EE thật ngay trong bài này. Các bước mô tả **thiết kế diễn tập**, không phải kết quả đã thực thi. Với dịch vụ thật, file nội dung đúng chỉ là một tiêu chí; còn cần kiểm tra service reload, phiên bản thực, dependency và dữ liệu.
+You do not need to create real roles/EEs right inside this reading exercise. These steps describe the **drill design**, not already-executed results. For real services, correct file contents are just one check; also verify service reloads, live versions, dependencies, and data.
 
-### Bằng chứng của rollback drill
+### Rollback drill evidence
 
-| Điểm kiểm tra | Dữ liệu nên ghi |
+| Checkpoint | Data to record |
 | --- | --- |
-| Baseline r26 | Git revision, EE digest, trạng thái file/service |
-| Candidate r27 | Revision/digest, thay đổi dự kiến |
-| Sau upgrade | Trạng thái thực và check results |
-| Sau rollback | Trạng thái r26, health và idempotency |
-| Lỗi phát sinh | Task fail, quyền, dependency hoặc thời gian khôi phục |
-| Giới hạn diễn tập | Chỉ test một OS? Không có lưu lượng? Không có DB? |
+| Baseline `r26` | Git revision, EE digest, file/service state |
+| Candidate `r27` | Revision/digest, expected changes |
+| Post-upgrade | Actual state and check results |
+| Post-rollback | `r26` state, health, and idempotency |
+| Issues found | Failed tasks, permissions, dependencies, or recovery time |
+| Drill limitations | Single OS tested? No traffic? No DB? |
 
-Một rollback drill trên **file tĩnh** không chứng minh rằng database migration production rollback được. Cần diễn tập riêng cho các side effects đúng bản chất hệ thống.
+A rollback drill on a **static file** does not prove a production database migration can roll back. Rehearse side effects matching your system's real nature separately.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Appropriate practice |
 | --- | --- | --- |
-| Cài `ansible-core` và collections bản mới nhất tại thời điểm chạy | Hai job cùng source có thể dùng bản khác nhau | Pin versions và lock dependencies trong EE |
-| Ghim Git branch `main` thay vì commit | Branch tiến lên, khó tái tạo rollback | Ghi commit SHA đã duyệt |
-| Chỉ lưu tên EE tag, không lưu digest | Tag có thể bị thay image | Dùng digest khi xét artifact thực thi |
-| CI test trên laptop, production dùng EE khác | Evidence không đại diện cho production | Test trong đúng candidate EE |
-| Lưu mỗi trạng thái “passed” | Không biết test nào chạy, phạm vi nào | Lưu run ID, revisions, environment, checks, timestamps |
-| Chỉ lưu full stdout không kiểm duyệt | Dễ lộ secrets/host metadata | Lưu tối thiểu và kiểm soát log/artifact |
-| Không giữ EE và package cũ | Không có artifact để quay lại | Xác minh retention và quyền pull trước rollout |
-| Cho rằng đổi EE cũ sẽ đảo config mới | File/DB/service vẫn mang trạng thái mới | Có runbook rollback state riêng |
-| Không kiểm tra migration | Release cũ có thể không đọc được dữ liệu mới | Expand-contract, backup, restore drill hoặc fix forward |
-| Rerun job cũ khi bản mới hơn đã deploy | Có thể vô tình downgrade | Kiểm tra release hiện tại và approval riêng |
-| Bỏ qua job fail giữa chừng | Host có trạng thái hỗn hợp | Xác minh từng host, audit, xử lý partial rollout |
-| `--check` đạt nên không cần canary | Check mode không mô phỏng mọi module | Có integration và canary thật |
-| Bỏ qua host `UNREACHABLE` nhưng đóng thay đổi | Không bảo đảm toàn bộ scope đạt | Xem host scope và health thực |
-| Bật `--diff` cho secret config | Có thể ghi plaintext vào log | `diff: false`, `no_log`, bảo vệ artifacts |
-| Không khóa deploy trong lúc rollback | Job khác có thể ghi đè kết quả phục hồi | Dùng mutex/điều phối chung và incident gate |
-| Dùng `latest` cho package trên managed host | Cấu hình có thể đổi giữa hai lần chạy | Pin phiên bản package/artifact khi hợp đồng cần |
+| Installing latest `ansible-core` and collections at runtime | Two jobs from the same source use different versions | Pin versions and lock dependencies inside the EE |
+| Pinning Git branch `main` instead of a commit | Branch advances, hindering reproducible rollback | Record the approved commit SHA |
+| Recording only the EE tag without digest | Tag can be overwritten with a different image | Use digests when identifying execution artifacts |
+| CI tests on laptop while production uses a different EE | Evidence does not represent production | Test inside the exact candidate EE |
+| Saving only `"passed"` status | Unknown which tests ran or what scope | Save run ID, revisions, environment, checks, timestamps |
+| Archiving full unredacted stdout | Risks exposing secrets/host metadata | Store minimal sanitized artifacts and restrict access |
+| Deleting old EE and packages | No artifacts left to revert to | Verify retention and pull access before rollout |
+| Assuming reverting EE undoes new configs | Files/DB/services retain new state | Maintain dedicated state-rollback runbooks |
+| Ignoring migrations | Old release may fail to read new data | Expand-contract, backups, restore drills, or fix forward |
+| Rerunning old job after newer version deployed | Can accidentally downgrade systems | Check active release and require explicit approval |
+| Ignoring mid-flight job failures | Hosts remain in mixed state | Verify per-host state, audit, handle partial rollouts |
+| Skipping canary because `--check` passed | Check mode does not simulate all modules | Require real integration and canary runs |
+| Closing change despite `UNREACHABLE` hosts | Full scope not confirmed healthy | Review host scope and live health |
+| Enabling `--diff` on secret configs | Can write plaintext into logs | Set `diff: false`, `no_log`, protect artifacts |
+| Not locking deployments during rollback | Competing job overwrites recovery | Use mutexes/shared orchestration and incident gates |
+| Using `latest` for packages on managed hosts | Config drifts between runs | Pin package/artifact versions when contract demands |
 
-## 18. Tình huống thực hành
+## 18. Practice scenarios
 
-**Tình huống 1 — Có pin version nhưng build không tái lập.** Nhóm ghi `ansible-core==...`, `community.general` exact version, nhưng base EE dùng tag `latest`. Có thể khẳng định hai lần build sẽ giống nhau không?
+**Scenario 1 — Versions pinned yet build non-reproducible.** A team pins `ansible-core==...` and exact `community.general`, yet the EE base uses tag `latest`. Can you guarantee two builds produce identical environments?
 
-> **Gợi ý:** Không. Base image có thể thay đổi; dependencies gián tiếp và OS packages cũng có thể khác. Cần pin base digest và kiểm soát dependency source/lock, sau đó dùng chính image digest đã kiểm thử.
+> **Hint:** No. Base images can change; transitive dependencies and OS packages can also differ. Pin the base digest, control dependency sources/locks, and use the exact tested image digest.
 
-**Tình huống 2 — Bằng chứng không gắn artifact.** Staging kiểm thử EE digest A, production được chạy với EE digest B có cùng tên tag. Phê duyệt staging còn đủ không?
+**Scenario 2 — Evidence unlinked from artifact.** Staging tested EE digest A, while production ran EE digest B under the same tag name. Is staging approval sufficient?
 
-> **Gợi ý:** Không. Đây là hai artifact khác nhau; phải chứng minh B tương đương theo cơ chế kiểm soát artifact hoặc kiểm thử lại B theo quality gates của tổ chức.
+> **Hint:** No. These are two distinct artifacts; either verify B's equivalence via controlled artifact promotion or retest B through organizational quality gates.
 
-**Tình huống 3 — Rollback chỉ đổi EE.** Bản mới ghi tệp Nginx không tương thích rồi job lỗi. Sau đó Job Template đổi về EE cũ nhưng Nginx vẫn không start. Vì sao?
+**Scenario 3 — Rollback changed only EE.** The new release wrote an incompatible Nginx config and failed. The Job Template reverted to the old EE, yet Nginx still fails to start. Why?
 
-> **Gợi ý:** Đổi EE chỉ đổi môi trường chạy Ansible, không tự restore file trên host. Cần chạy role/template cũ hoặc restore backup, validate cấu hình, khởi chạy lại service và kiểm tra health.
+> **Hint:** Switching the EE changes only Ansible's execution runtime, without restoring host files. Run the old role/template or restore backups, validate config, restart the service, and verify health.
 
-**Tình huống 4 — Database migration.** Release r27 migrate DB schema khiến r26 không thể đọc được. Có nên tự rollback code và role trước không?
+**Scenario 4 — Database migration.** Release `r27` migrated the DB schema such that `r26` cannot read it. Should you immediately roll back code and roles first?
 
-> **Gợi ý:** Không thể mặc định. Cần đánh giá migration, dữ liệu được ghi sau nâng cấp, backup/restore và chiến lược fix forward hoặc expand-contract; tránh tự đảo khi chưa có đường khôi phục an toàn.
+> **Hint:** Not by default. Assess the migration, post-upgrade writes, backup/restore options, and fix-forward or expand-contract strategies; avoid reverting blindly without a safe recovery path.
 
-**Tình huống 5 — Rerun sau lỗi mạng.** Một job canary lỗi vì SSH timeout, nhưng đã có một phần task chạy trước khi mất kết nối. Nhấn rerun có đủ không?
+**Scenario 5 — Rerun after network failure.** A canary job failed with an SSH timeout after completing several tasks. Is clicking rerun sufficient?
 
-> **Gợi ý:** Chưa. Phải kiểm tra release/file/service thực tế, những task không idempotent và lock; sau đó rerun cùng artifact hoặc phục hồi theo runbook được duyệt.
+> **Hint:** No. Check actual release/file/service state, non-idempotent tasks, and locks; only then rerun with the same artifact or recover per approved runbook.
 
-**Tình huống 6 — Evidence có secrets.** CI lưu toàn bộ `ansible-playbook --diff` để làm chứng cứ, trong đó task render file chứa DB password. Cần thay đổi gì?
+**Scenario 6 — Evidence contains secrets.** CI archives full `ansible-playbook --diff` output as evidence, including a task rendering a DB password file. What must change?
 
-> **Gợi ý:** Không lưu secret dạng plaintext. Giới hạn `--diff` hoặc đặt `diff: false`, `no_log: true` với task nhạy cảm, hạn chế quyền log và lưu các bằng chứng khác không chứa giá trị bí mật.
+> **Hint:** Never store plaintext secrets. Restrict `--diff` or set `diff: false` and `no_log: true` on sensitive tasks, tighten log permissions, and keep secret-free evidence instead.
 
-**Tình huống 7 — Collection cũ không còn trên registry.** Runbook ghi “cài lại collection 9.x” nhưng registry đã xóa artifact. Đã chuẩn bị rollback đủ chưa?
+**Scenario 7 — Old collection missing from registry.** A runbook states "reinstall collection 9.x", yet the registry deleted that artifact. Is rollback adequately prepared?
 
-> **Gợi ý:** Chưa. Cần bảo đảm có thể truy xuất exact artifact đã phê duyệt từ nguồn retention/mirror hoặc giữ EE digest cũ đã kiểm tra trước deployment.
+> **Hint:** No. Ensure approved exact artifacts remain retrievable via retention/mirrors or keep the tested old EE digest before deploying.
 
-**Tình huống 8 — Ubuntu canary đạt, Rocky lỗi.** CI chỉ test Ubuntu, trong khi inventory production có cả Rocky Linux. Có nên tiếp tục batch Rocky không?
+**Scenario 8 — Ubuntu canary passes, Rocky fails.** CI tested only Ubuntu, while production inventory includes Rocky Linux. Should the Rocky batch proceed?
 
-> **Gợi ý:** Không nếu chưa có bằng chứng tương thích. Cần test OS target phù hợp hoặc thu hẹp phạm vi nâng cấp, xem package names, Python và service handling.
+> **Hint:** Not without compatibility evidence. Test on the matching target OS or narrow upgrade scope, checking package names, Python, and service handling.
 
-**Tình huống 9 — Đổi tag EE trong AWX.** Nhóm push image mới với tag cũ; Job Template chỉ ghi tag đó. Làm sao biết job chạy artifact nào?
+**Scenario 9 — Overwritten EE tag in AWX.** The team pushes a new image under an old tag; Job Templates reference only that tag. How do you know which artifact a job ran?
 
-> **Gợi ý:** Xem image digest thực dùng khi job thực thi, registry resolution và record job. Tốt hơn là gắn artifact bất biến/digest và lưu trong release manifest để tránh mơ hồ.
+> **Hint:** Check the actual image digest resolved at job execution, registry resolution, and job records. Better yet, bind immutable artifact digests and store them in release manifests to remove ambiguity.
 
-**Tình huống 10 — Rollback canary thành công.** Test rollback trên một VM không có dữ liệu DB và không có LB. Có thể công bố rollback production đã được chứng minh hoàn toàn?
+**Scenario 10 — Canary rollback succeeds.** Rollback was tested on one VM lacking a DB or load balancer. Can production rollback be declared fully proven?
 
-> **Gợi ý:** Không. Đó chỉ là bằng chứng ở phạm vi một VM/role. Cần kiểm thử hoặc lập runbook riêng cho migration, nhiều host, LB, credentials và các phụ thuộc production.
+> **Hint:** No. That only proves single-VM/role scope. Test or prepare dedicated runbooks for migrations, multi-host clusters, LBs, credentials, and production dependencies.
 
-## 19. Checklist kết thúc trước khi phê duyệt nâng cấp
+## 19. Final checklist before approving an upgrade
 
-| Hạng mục | Tiêu chí đạt |
+| Item | Pass criterion |
 | --- | --- |
-| Source revision | Commit playbook/role đã review, workspace sạch |
-| `ansible-core` | Exact version được kiểm tra trong đúng EE |
-| Collections | FQCN, exact versions, metadata hỗ trợ và nguồn đáng tin |
-| Python/SDK | Dependency đủ và ở đúng nơi plugin/module chạy |
-| EE | Image digest bất biến, có quyền pull và retention |
-| Inventory | Environment/source/host scope được xác nhận, không chọn nhầm host |
-| Test evidence | Lint/syntax/Molecule/integration có run ID, kết quả thật |
-| Test matrix | OS/API và phiên bản đích trong phạm vi đã hỗ trợ |
-| Security | Không có secrets trong manifest, diff, logs, artifacts |
-| Staging | Chạy trên đúng artifact ứng viên và xác minh trạng thái thực |
-| Approval | Người phê duyệt thấy candidate/digest, scope và rủi ro |
-| Deploy lock | Không có job khác sửa cùng tài nguyên trong khi rollout/rollback |
-| Canary | Readiness, release version, errors và metrics đạt |
-| Previous release | EE/playbook/config/backup trước còn dùng được |
-| Rollback drill | Có bằng chứng khôi phục tương ứng với những tác động quan trọng |
-| Side effects | Migration, credential rotation, xóa dữ liệu đã có phương án |
-| Audit | Kết quả từng batch, từng host, trạng thái partial và recovery được ghi lại |
+| Source revision | Reviewed playbook/role commit, clean workspace |
+| `ansible-core` | Exact version verified inside the target EE |
+| Collections | FQCNs, exact versions, compatible metadata, trusted sources |
+| Python/SDK | Dependencies complete and located where plugins/modules run |
+| EE | Immutable image digest, verified pull access and retention |
+| Inventory | Environment/source/host scope confirmed, no wrong hosts targeted |
+| Test evidence | Lint/syntax/Molecule/integration have run IDs and real outcomes |
+| Test matrix | Target OSes/APIs and versions within supported ranges |
+| Security | Zero secrets in manifests, diffs, logs, or artifacts |
+| Staging | Tested on exact candidate artifact and real state verified |
+| Approval | Approver sees candidate/digest, scope, and risks |
+| Deploy lock | No competing job modifies the same resources during rollout/rollback |
+| Canary | Readiness, release version, errors, and metrics pass |
+| Previous release | Prior EE/playbooks/configs/backups remain usable |
+| Rollback drill | Recovery evidence covers critical impact types |
+| Side effects | Plans exist for migrations, credential rotations, deletions |
+| Audit | Batch outcomes, per-host states, partial states, and recovery recorded |
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-1. **Ghim một tổ hợp phiên bản, không chỉ một package.** `ansible-core`, collection, SDK, EE, Git revision và target matrix đều ảnh hưởng kết quả.
-2. **Bản đã kiểm thử phải là bản được phát hành.** Commit và image digest giúp liên kết bằng chứng với đúng mã/artifact.
-3. **Lưu bằng chứng kiểm tra có ngữ cảnh:** test gì, ở đâu, trên phiên bản nào, kết quả nào và có giới hạn gì; không tự ghi `passed` khi chưa chạy.
-4. **Bảo vệ dữ liệu trong evidence:** Ansible Vault không tự bảo vệ runtime logs; xử lý `no_log`, `--diff`, quyền artifact và secrets đúng cách.
-5. **Tách rollback runtime khỏi rollback trạng thái.** Đổi EE về bản cũ không tự hoàn nguyên file, service, DB, cloud resource hoặc credentials.
-6. **Idempotency không đồng nghĩa reversibility.** Các thay đổi khó đảo phải có backup, runbook, fix-forward strategy hoặc quyết định không nâng cấp.
-7. **Thử đường quay lại trước production.** Giữ exact artifact cũ, diễn tập rollback phù hợp và xác nhận người vận hành có quyền thực hiện.
-8. **Không đóng sự cố khi hệ thống còn partial.** Dùng health, version, host scope và audit làm tiêu chí quyết định, không chỉ exit code của job.
+1. **Pin a version bundle, not just one package.** `ansible-core`, collections, SDKs, EE, Git revision, and target matrix all shape outcomes.
+2. **What gets tested must be what gets released.** Commits and image digests tie evidence directly to exact code/artifacts.
+3. **Archive test evidence with context:** what ran, where, on which versions, results, and limitations; never mark `passed` without running.
+4. **Protect data in evidence:** Ansible Vault does not automatically guard runtime logs; handle `no_log`, `--diff`, artifact permissions, and secrets properly.
+5. **Separate runtime rollback from state rollback.** Switching back to the old EE does not automatically undo altered files, services, DBs, cloud resources, or credentials.
+6. **Idempotency does not imply reversibility.** Hard-to-reverse changes require backups, runbooks, fix-forward strategies, or deciding not to upgrade.
+7. **Rehearse the return path before production.** Retain exact old artifacts, run relevant rollback drills, and confirm operators hold execution rights.
+8. **Never close an incident while state remains partial.** Judge by health, versions, host scope, and audits—not job exit code alone.
 
-Tài liệu tham khảo: [Ansible — Installing collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_installing.html), [Ansible — Using collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_using_playbooks.html), [Ansible Builder — Execution environment definition](https://ansible.readthedocs.io/projects/builder/en/stable/definition/), [Ansible — Playbook check and diff mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html), [Ansible — Error handling](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html), [Ansible — Testing strategies](https://docs.ansible.com/ansible/latest/reference_appendices/test_strategies.html), [Ansible Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html).
+References: [Ansible — Installing collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_installing.html), [Ansible — Using collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_using_playbooks.html), [Ansible Builder — Execution environment definition](https://ansible.readthedocs.io/projects/builder/en/stable/definition/), [Ansible — Playbook check and diff mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html), [Ansible — Error handling](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html), [Ansible — Testing strategies](https://docs.ansible.com/ansible/latest/reference_appendices/test_strategies.html), [Ansible Vault](https://docs.ansible.com/ansible/latest/vault_guide/index.html).

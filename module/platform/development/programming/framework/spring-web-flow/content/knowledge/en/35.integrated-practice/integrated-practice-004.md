@@ -1,91 +1,91 @@
-# Tái sử dụng một subflow xác nhận ở nhiều hành trình
+# Reusing a Confirmation Subflow Across Multiple Journeys
 
-## 1. Bài toán thực hành tổng hợp
+## 1. Integrated Practice Problem
 
-Trong **Spring Web Flow (SWF)**, chúng ta có thể mô hình hóa một hành trình web nhiều bước bằng `view-state`, `action-state`, `event` và `transition` thay vì viết rải rác logic điều hướng trong nhiều controller. Khi một ứng dụng có nhiều quy trình, một số bước tương tác có thể lặp lại. Ví dụ:
+In **Spring Web Flow (SWF)**, we can model a multi-step web journey using `view-state`, `action-state`, `event`, and `transition` rather than scattering navigation logic across controllers. When an application has multiple workflows, certain interactive steps repeat. For example:
 
-- Khách hàng **đặt hàng**: kiểm tra giỏ hàng → hỏi xác nhận → tạo đơn hàng.
-- Khách hàng **đặt lịch**: chọn khung giờ → hỏi xác nhận → tạo lịch hẹn.
-- Nhân viên **gửi yêu cầu phê duyệt**: rà soát nội dung → hỏi xác nhận → gửi yêu cầu.
+- Customers **placing an order**: review cart → ask for confirmation → create order.
+- Customers **booking an appointment**: choose time slot → ask for confirmation → create booking.
+- Employees **submitting an approval request**: review details → ask for confirmation → submit request.
 
-Cả ba đều cần màn hình “Bạn có chắc muốn tiếp tục không?”, nhưng phần nghiệp vụ sau khi đồng ý rất khác nhau. Sao chép nguyên `view-state` xác nhận vào từng flow khiến giao diện, cách xử lý nút và quy tắc điều hướng dễ bị lệch khi cập nhật.
+All three need a "Are you sure you want to continue?" screen, while the business logic after confirmation differs completely. Copying the confirmation `view-state` into each flow causes UI, button handling, and navigation rules to drift out of sync during updates.
 
-**Mục tiêu bài này:** tạo **một subflow xác nhận** có giao diện và hợp đồng input/outcome ổn định, rồi gọi lại từ **hai root flow độc lập** là `checkout` và `booking`. Mỗi root flow tự thực hiện service nghiệp vụ sau khi subflow trả về kết quả `approved`.
+**Goal of this exercise:** build **one confirmation subflow** with a stable UI and input/outcome contract, then invoke it from **two independent root flows**: `checkout` and `booking`. Each root flow executes its own business service after the subflow returns the `approved` outcome.
 
-Khi hoàn thành, bạn cần:
+Upon completion, you should be able to:
 
-1. Phân biệt **subflow tái sử dụng** và **root flow điều phối nghiệp vụ**.
-2. Khai báo input cho subflow, truyền dữ liệu từ hai caller, trả outcome qua `end-state`.
-3. Xử lý hai hướng **đồng ý** và **quay lại** ở từng caller mà không trộn dữ liệu.
-4. Render form xác nhận và gửi event về **continuation URL** đúng execution.
-5. Kiểm thử hai luồng, validation, session, lỗi service và yêu cầu xác nhận bị gửi lặp.
+1. Distinguish between a **reusable subflow** and a **business-orchestrating root flow**.
+2. Declare inputs for the subflow, pass data from two callers, and return outcomes via `end-state`s.
+3. Handle both **approve** and **go back** paths in each caller without mixing data.
+4. Render the confirmation form and submit events to the **continuation URL** of the right execution.
+5. Test both flows, validation, sessions, service failures, and duplicate confirmation requests.
 
-Các ví dụ dùng cú pháp XML Spring Web Flow truyền thống và Spring MVC/JSP để minh họa. Tên bean, địa chỉ view, cấu hình security và phiên bản thư viện cần điều chỉnh cho dự án thật. Bài tập tập trung vào thiết kế flow; không coi các đoạn cấu hình rời rạc là ứng dụng đã triển khai hoàn chỉnh.
+Examples use traditional Spring Web Flow XML syntax and Spring MVC/JSP for illustration. Bean names, view paths, security configuration, and library versions must be adapted to your real project. This exercise focuses on flow design; do not treat isolated configuration snippets as a fully deployed application.
 
-## 2. Tại sao dùng subflow thay vì copy một view-state?
+## 2. Why Use a Subflow Instead of Copying a view-state?
 
-Giả sử mỗi root flow tự có state `confirm`:
+Suppose each root flow has its own `confirm` state:
 
 ```text
 checkout: reviewCart -> confirm -> orderComplete
 booking:  reviewSlot -> confirm -> bookingComplete
 ```
 
-Ban đầu cả hai màn hình giống nhau. Nhưng sau đó nhóm thiết kế cần sửa thông điệp, cách hiện chi tiết, nút “Không, quay lại” và quy tắc xử lý sự kiện. Nếu sao chép, mỗi lần cập nhật phải chỉnh nhiều flow và nhiều view.
+Initially both screens look identical. Later, the design team needs to update the prompt text, detail formatting, the "No, go back" button, and event-handling rules. If copied, every change requires editing multiple flows and multiple views.
 
-**Subflow** là một **flow definition có thể được gọi từ flow khác** qua `<subflow-state>`. Nó có giao diện input/output rõ ràng, có các state và transition của riêng nó, rồi trả về caller bằng **outcome** từ `end-state`.
+A **subflow** is a **flow definition that can be invoked from another flow** via `<subflow-state>`. It exposes an explicit input/output interface, has its own states and transitions, and returns an **outcome** to the caller via an `end-state`.
 
-| Thiết kế | Lợi thế | Hạn chế |
+| Design | Advantage | Limitation |
 | --- | --- | --- |
-| Copy state xác nhận ở từng flow | Dễ làm ban đầu; mỗi nơi tự chỉnh | Trùng logic, khó bảo trì và kiểm thử đồng nhất |
-| Chỉ dùng chung một JSP | Tái sử dụng giao diện | Event, state và nhánh điều hướng vẫn phải lặp lại |
-| **Subflow xác nhận dùng chung** | Tái sử dụng cả bước tương tác và hợp đồng outcome | Phải thiết kế input/output và scope cẩn thận |
-| Service chung xử lý toàn bộ nghiệp vụ | Có thể giảm một số mã | Dễ trộn logic đặt hàng, đặt lịch và quyền truy cập |
+| Copy confirmation state in every flow | Quick at first; customized locally | Duplicated logic; hard to maintain and test consistently |
+| Share only a single JSP | Reuses presentation | Events, states, and navigation branches must still be repeated |
+| **Shared confirmation subflow** | Reuses both the interaction step and outcome contract | Input/output and scope boundaries must be designed carefully |
+| Single shared service handling all domains | May reduce some boilerplate | Easily mixes ordering, booking, and authorization logic |
 
-**Ranh giới thiết kế đề xuất:** subflow chỉ nhận nội dung để hỏi và trả **quyết định của người dùng**. Root flow mới quyết định hành động nghiệp vụ sau khi được xác nhận. Không đưa `orderService.placeOrder(...)` hay `bookingService.reserve(...)` vào subflow dùng chung.
+**Recommended design boundary:** the subflow only receives content to display in the prompt and returns **the user's decision**. The root flow decides which business action to execute once confirmed. Never place `orderService.placeOrder(...)` or `bookingService.reserve(...)` inside the shared subflow.
 
-## 3. Thiết kế hợp đồng trước khi viết XML
+## 3. Designing the Contract Before Writing XML
 
-Một subflow dùng lại tốt cần trả lời ba câu hỏi: **caller gửi gì, subflow xử lý gì, caller nhận kết quả nào?**
+A well-designed reusable subflow answers three questions: **what does the caller send, what does the subflow handle, and what result does the caller receive?**
 
-### 3.1. Input
+### 3.1. Inputs
 
-Ta thiết kế flow dùng chung có ID `sharedConfirmation` với hai input:
+We design a shared flow with ID `sharedConfirmation` and two inputs:
 
-| Input | Ý nghĩa | Checkout truyền | Booking truyền |
+| Input | Purpose | Checkout Passes | Booking Passes |
 | --- | --- | --- | --- |
-| `title` | Câu hỏi/hành động cần xác nhận | “Xác nhận đặt hàng?” | “Xác nhận đặt lịch?” |
-| `summary` | Tóm tắt thông tin để người dùng kiểm tra | Mô tả giỏ hàng đã được chuẩn bị | Mô tả khung giờ đã chọn |
+| `title` | Question/action needing confirmation | "Confirm order?" | "Confirm booking?" |
+| `summary` | Summary details for the user to inspect | Prepared cart description | Selected time slot description |
 
-Hai giá trị này dùng **để hiển thị**, không phải nguồn dữ liệu đáng tin để ghi giao dịch. Nếu `summary` đến từ dữ liệu người dùng hoặc từ service, view cần HTML-escape. Ở bước ghi, root service phải truy vấn/kiểm tra lại bản ghi thực tế thay vì tin rằng chuỗi summary chứa thông tin chính xác.
+These two values are **for display only**, not a trusted data source for committing transactions. If `summary` originates from user input or a service, the view must HTML-escape it. At the write step, the root service must re-query and verify the actual record rather than trusting that the summary string holds accurate data.
 
-### 3.2. Event bên trong subflow
+### 3.2. Events Inside the Subflow
 
-Subflow nhận hai event HTTP thông dụng:
+The subflow accepts two standard HTTP events:
 
-- `approve`: người dùng đồng ý; đi đến end-state `approved`.
-- `decline`: người dùng không đồng ý; đi đến end-state `declined`.
+- `approve`: user agrees; transitions to end-state `approved`.
+- `decline`: user disagrees; transitions to end-state `declined`.
 
-Tên event có thể khác tên outcome. Chẳng hạn event `approve` là thao tác người dùng gửi, còn `approved` là **kết quả** mà subflow trả về caller. Đặt hai nhóm tên rõ ràng giúp người đọc không nhầm input với output.
+Event names can differ from outcome names. For instance, `approve` is the action submitted by the user, while `approved` is the **outcome** the subflow returns to the caller. Distinguishing the two naming groups prevents readers from confusing inputs with outputs.
 
-### 3.3. Outcome trả về caller
+### 3.3. Outcomes Returned to the Caller
 
-Subflow có hai end-state:
+The subflow defines two end-states:
 
 ```text
-approved  -> caller thực hiện thao tác nghiệp vụ đã được kiểm tra
-declined  -> caller quay về màn hình xem lại/chỉnh sửa
+approved  -> caller executes the validated business operation
+declined  -> caller returns to its review/edit screen
 ```
 
-Trong Spring Web Flow, **ID của end-state ở subflow là event outcome** để `<transition on="...">` trên `<subflow-state>` của caller xử lý. Với trường hợp chỉ cần hai nhánh, không nhất thiết khai báo thêm biến kết quả boolean. Nếu cần trả dữ liệu cụ thể, có thể khai báo `<output>` ở end-state; bài này không cần dữ liệu output bổ sung.
+In Spring Web Flow, **the ID of a subflow's end-state becomes the outcome event** matched by `<transition on="...">` on the caller's `<subflow-state>`. When only two branches are needed, an extra boolean result variable is unnecessary. If specific data must be returned, `<output>` can be declared on the end-state; this exercise requires no extra output data.
 
-### 3.4. Những gì *không* truyền vào subflow
+### 3.4. What *Not* to Pass into the Subflow
 
-Không cho subflow nhận `serviceClass`, tên phương thức cần gọi, URL đích tùy ý hoặc biểu thức EL do client cung cấp để “thực thi sau khi xác nhận”. Thiết kế ấy khiến flow dùng chung thành một bộ thực thi nghiệp vụ tùy ý, khó kiểm soát quyền và khó kiểm thử.
+Never pass a `serviceClass`, target method name, arbitrary redirect URL, or client-supplied EL expression into the subflow to "execute after confirmation". That design turns the shared flow into an arbitrary business-command executor that is hard to authorize and hard to test.
 
-Hãy để **flow cha giữ business ID và chọn service cụ thể**. Subflow chỉ trả `approved` hoặc `declined`; caller sử dụng outcome theo transition được khai báo sẵn.
+Let **the parent flow retain the business ID and choose the concrete service**. The subflow only returns `approved` or `declined`; the caller reacts to the outcome through predeclared transitions.
 
-## 4. Sơ đồ hai hành trình gọi chung một subflow
+## 4. Diagram of Two Journeys Calling One Shared Subflow
 
 ```mermaid
 flowchart TD
@@ -100,13 +100,13 @@ flowchart TD
     NO --> BR["Booking caller: reviewSlot"]
 ```
 
-Sơ đồ cho thấy **cùng definition** `sharedConfirmation` được gọi bởi hai nơi khác nhau, nhưng mỗi lần gọi thuộc **root execution/conversation của caller tương ứng**. Người đặt hàng và người đặt lịch không chia sẻ một form hay một biến scope toàn cục chỉ vì cùng dùng một subflow.
+The diagram shows the **same definition** `sharedConfirmation` invoked from two different callers, while each invocation belongs to **the corresponding caller's root execution/conversation**. A shopper placing an order and a user booking an appointment never share a form or global scope variable just because they use the same subflow.
 
-**Điểm thực thi quan trọng:** khi root gọi `<subflow-state>`, subflow tham gia vào execution của hành trình đó. Nó không yêu cầu mở một HTTP session mới, và không được hiểu mỗi lần gọi subflow sẽ tạo một root execution độc lập.
+**Important execution point:** when a root flow invokes `<subflow-state>`, the subflow participates in that journey's execution. It does not require opening a new HTTP session, and calling a subflow does not create an independent root execution.
 
-## 5. Xây dựng subflow dùng chung
+## 5. Building the Shared Subflow
 
-Giả sử flow definition dùng chung được đăng ký với ID `sharedConfirmation`. File `shared-confirmation-flow.xml`:
+Assume the shared flow definition is registered under ID `sharedConfirmation`. File `shared-confirmation-flow.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -116,11 +116,11 @@ Giả sử flow definition dùng chung được đăng ký với ID `sharedConfi
         http://www.springframework.org/schema/webflow
         http://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Input được caller truyền vào khi gọi subflow. -->
+    <!-- Inputs passed by the caller when invoking the subflow. -->
     <input name="title" required="true" />
     <input name="summary" required="true" />
 
-    <!-- Không ghi đơn hàng/đặt lịch ở đây. -->
+    <!-- Do not persist orders or bookings here. -->
     <view-state id="ask"
                 view="shared/confirmation">
         <transition on="approve"
@@ -134,39 +134,39 @@ Giả sử flow definition dùng chung được đăng ký với ID `sharedConfi
                     validate="false" />
     </view-state>
 
-    <!-- End-state ID trở thành outcome cho subflow-state ở caller. -->
+    <!-- End-state ID becomes the outcome for the caller's subflow-state. -->
     <end-state id="approved" />
     <end-state id="declined" />
 </flow>
 ```
 
-### 5.1. Giải thích các dòng chính
+### 5.1. Explaining the Key Lines
 
-1. `<input name="title" .../>` và `<input name="summary" .../>` định nghĩa **hợp đồng dữ liệu đầu vào** mà caller phải truyền. Với cấu hình Web Flow hỗ trợ input required, thiếu input cần được phát hiện sớm.
-2. `view="shared/confirmation"` là tên view do view resolver tích hợp xử lý. Đường dẫn JSP vật lý có thể khác tùy cấu hình; tên view không tự quyết định security hay mapping HTTP.
-3. Hai `<transition>` nhận event `approve` và `decline` từ form.
-4. `bind="false" validate="false"` thể hiện bước chỉ hỏi quyết định, **không bind một form model nghiệp vụ**. Đây không phải biện pháp vô hiệu hóa authorization hay CSRF.
-5. Hai `end-state` kết thúc **subflow** và gửi outcome về caller. Không có lệnh gọi service ghi dữ liệu tại đây.
+1. `<input name="title" .../>` and `<input name="summary" .../>` define the **input data contract** that callers must supply. With Web Flow configured to enforce required inputs, missing inputs are caught early.
+2. `view="shared/confirmation"` is the logical view name resolved by the integrated view resolver. The physical JSP path may vary with configuration; the view name alone does not determine security or HTTP mappings.
+3. The two `<transition>` elements handle `approve` and `decline` events from the form.
+4. `bind="false" validate="false"` indicates this step only captures a decision and **does not bind a business form model**. It does not disable authorization or CSRF checks.
+5. Both `end-state`s terminate the **subflow** and return an outcome to the caller. No persistence service is invoked here.
 
-Các input của subflow được dùng trong flow context của lần gọi hiện tại, không phải biến singleton chia sẻ giữa các root flow. Đối với ứng dụng thực, có thể bổ sung validation cho kiểu/kích thước thông điệp hoặc thay chuỗi tùy ý bằng `messageKey` và dữ liệu để nội địa hóa.
+Subflow inputs live within the flow context of the current invocation, not as singleton variables shared across root flows. In a real application, you can add type/length validation for messages or replace raw strings with a `messageKey` and parameters for localization.
 
-### 5.2. Vì sao không chọn `confirm` làm luôn ID của state đích?
+### 5.2. Why Not Use `confirm` as the Target State ID Too?
 
-Trong Web Flow:
+In Web Flow:
 
 ```xml
 <transition on="approve" to="approved" />
 ```
 
-`approve` là **tên event** do view gửi. `approved` là **ID của end-state** và trở thành outcome mà caller xử lý. Hai giá trị không cần trùng nhau. Điều quan trọng là **đúng hợp đồng**: nếu caller lắng nghe `on="confirmed"` nhưng subflow chỉ có end-state `approved`, đường xử lý sẽ không khớp.
+`approve` is the **event name** sent by the view. `approved` is the **end-state ID** that becomes the outcome handled by the caller. The two names do not have to match. What matters is **matching the contract**: if the caller listens for `on="confirmed"` while the subflow only defines `approved`, the transition will not match.
 
-### 5.3. Đây chưa phải quyết định nghiệp vụ đáng tin
+### 5.3. This Is Not Yet a Trusted Business Decision
 
-Một client có thể tự gửi tham số `_eventId=approve` mà không bấm nút. Vì vậy, outcome `approved` chỉ chứng tỏ execution đi qua nhánh Web Flow tương ứng; service ở caller vẫn phải kiểm tra quyền, tình trạng đối tượng, dữ liệu hợp lệ và chống gửi lặp.
+A client can manually send `_eventId=approve` without clicking the button. Thus, the `approved` outcome only proves the execution traversed that Web Flow branch; the caller's service must still verify permissions, target entity state, data validity, and duplicate protection.
 
-## 6. Caller thứ nhất: checkout
+## 6. First Caller: checkout
 
-Root flow `checkout` có một màn hình xem lại đơn hàng và một `subflow-state` gọi `sharedConfirmation`. Khi nhận `approved`, **caller** mới gọi `orderService.placeOrder(...)`.
+The root flow `checkout` has an order review screen and a `subflow-state` calling `sharedConfirmation`. Only upon receiving `approved` does **the caller** invoke `orderService.placeOrder(...)`.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -192,7 +192,7 @@ Root flow `checkout` có một màn hình xem lại đơn hàng và một `subfl
     <subflow-state id="confirmOrder"
                    subflow="sharedConfirmation">
         <input name="title"
-               value="'Xác nhận đặt hàng?'" />
+               value="'Confirm order?'" />
         <input name="summary"
                value="flowScope.cartSummary" />
 
@@ -211,40 +211,40 @@ Root flow `checkout` có một màn hình xem lại đơn hàng và một `subfl
 </flow>
 ```
 
-Ví dụ giả định flow registry đã có ID `checkout`, bean `cartService`/`orderService`, view `checkout/review` và route `/checkout/success`. Để xây thành ứng dụng thực, cần thêm xử lý đầu vào không hợp lệ, trạng thái lỗi service, xác thực, CSRF, view lỗi và lưu kết quả theo business ID. Không coi `cartId` từ query string là đáng tin; service phải kiểm tra giỏ hàng thuộc người dùng hiện tại.
+The example assumes the flow registry contains `checkout`, the `cartService`/`orderService` beans exist, view `checkout/review` exists, and route `/checkout/success` is mapped. To build a production application, add handling for invalid inputs, service error states, authentication, CSRF, error views, and business-ID result lookup. Never trust `cartId` from a query string; the service must verify the cart belongs to the current user.
 
-### 6.1. Các bước xảy ra khi người dùng xác nhận đơn
+### 6.1. Steps When the User Confirms an Order
 
-1. Request khởi chạy `checkout`. Flow lấy `cartId`, chuẩn bị `cartSummary` cho trang xem lại.
-2. Trên `reviewCart`, người dùng phát event `askConfirmation`.
-3. Caller vào `confirmOrder`, truyền `title` và `summary` tới `sharedConfirmation`.
-4. Subflow hiển thị view `ask` và chờ event.
-5. Người dùng phát event `approve`; subflow đi tới `approved` rồi trả outcome **approved** cho caller.
-6. Transition `on="approved"` của caller chạy `orderService.placeOrder(...)`, sau đó tới `completed`.
-7. Caller redirect sang trang kết quả nghiệp vụ.
+1. A request launches `checkout`. The flow captures `cartId` and prepares `cartSummary` for the review screen.
+2. On `reviewCart`, the user submits the `askConfirmation` event.
+3. The caller enters `confirmOrder`, passing `title` and `summary` to `sharedConfirmation`.
+4. The subflow renders view `ask` and waits for an event.
+5. The user submits `approve`; the subflow transitions to `approved` and returns the **approved** outcome to the caller.
+6. The caller's `on="approved"` transition runs `orderService.placeOrder(...)` and proceeds to `completed`.
+7. The caller redirects to the business confirmation page.
 
-Nếu người dùng phát `decline` ở bước 5, caller nhận outcome `declined` và trở về `reviewCart`; **không gọi** `orderService.placeOrder(...)`.
+If the user submits `decline` at step 5, the caller receives `declined` and returns to `reviewCart`; `orderService.placeOrder(...)` is **never called**.
 
-### 6.2. Side effect thuộc caller, không thuộc shared subflow
+### 6.2. Side Effects Belong to the Caller, Not the Shared Subflow
 
-Đây là nguyên tắc quan trọng nhất trong bài:
+This is the central rule of the exercise:
 
 ```text
 sharedConfirmation:
-  Hiển thị câu hỏi -> nhận quyết định -> trả approved/declined
+  Display prompt -> capture decision -> return approved/declined
 
 checkout:
-  Nhận approved -> kiểm tra dữ liệu/quyền -> đặt hàng
+  Receive approved -> validate data/permissions -> place order
 
 booking:
-  Nhận approved -> kiểm tra dữ liệu/quyền -> đặt lịch
+  Receive approved -> validate data/permissions -> reserve slot
 ```
 
-Không để subflow hỏi người dùng rồi tự đọc `cartId`, `slotId` hoặc gọi service tùy điều kiện. Làm vậy khiến subflow biết quá nhiều về caller, phá ranh giới tái sử dụng và làm kiểm thử khó xác định nơi tạo side effect.
+Do not let the subflow prompt the user and then read `cartId`, `slotId`, or conditionally call services itself. Doing so couples the subflow to callers, breaks reusability boundaries, and makes tests unclear about where side effects occur.
 
-## 7. Caller thứ hai: booking
+## 7. Second Caller: booking
 
-Root flow đặt lịch dùng lại **cùng ID subflow và cùng tên input/outcome** nhưng có logic nghiệp vụ khác:
+The booking root flow reuses **the exact same subflow ID and input/outcome names** while executing different business logic:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -270,7 +270,7 @@ Root flow đặt lịch dùng lại **cùng ID subflow và cùng tên input/outc
     <subflow-state id="confirmBooking"
                    subflow="sharedConfirmation">
         <input name="title"
-               value="'Xác nhận đặt lịch?'" />
+               value="'Confirm booking?'" />
         <input name="summary"
                value="flowScope.slotSummary" />
 
@@ -289,23 +289,23 @@ Root flow đặt lịch dùng lại **cùng ID subflow và cùng tên input/outc
 </flow>
 ```
 
-So sánh hai caller:
+Comparing the two callers:
 
-| Điểm chung | Checkout | Booking |
+| Shared Aspect | Checkout | Booking |
 | --- | --- | --- |
-| Subflow được gọi | `sharedConfirmation` | `sharedConfirmation` |
-| Input `title` | “Xác nhận đặt hàng?” | “Xác nhận đặt lịch?” |
+| Invoked subflow | `sharedConfirmation` | `sharedConfirmation` |
+| Input `title` | "Confirm order?" | "Confirm booking?" |
 | Input `summary` | `flowScope.cartSummary` | `flowScope.slotSummary` |
-| Outcome đồng ý | `approved` | `approved` |
-| Service sau đồng ý | `orderService.placeOrder(cartId)` | `bookingService.reserve(slotId)` |
-| Outcome từ chối | `declined` | `declined` |
-| State khi từ chối | `reviewCart` | `reviewSlot` |
+| Approval outcome | `approved` | `approved` |
+| Service after approval | `orderService.placeOrder(cartId)` | `bookingService.reserve(slotId)` |
+| Decline outcome | `declined` | `declined` |
+| State on decline | `reviewCart` | `reviewSlot` |
 
-Hai root flow **không cần biết** subflow đang có mấy view-state hoặc dùng JSP nào để xác nhận. Chúng chỉ phụ thuộc vào hợp đồng input/outcome được thiết kế. Khi UI xác nhận đổi nút từ “Đồng ý” thành “Tiến hành”, ta có thể sửa nhãn ở view chung mà không phải sửa hai root flow, miễn event ID vẫn là `approve`.
+The two root flows **do not need to know** how many view-states the subflow contains or which JSP it renders for confirmation. They depend solely on the designed input/outcome contract. If the confirmation UI changes its button label from "Confirm" to "Proceed", you can edit the shared view without touching either root flow, provided the event ID remains `approve`.
 
-## 8. Đăng ký ba flow trong cùng registry
+## 8. Registering All Three Flows in the Same Registry
 
-Để `<subflow-state subflow="sharedConfirmation">` hoạt động, ID subflow phải được registry nhận diện. Ví dụ XML namespace tích hợp với Spring MVC/Web Flow:
+For `<subflow-state subflow="sharedConfirmation">` to work, the subflow ID must be registered in the registry. XML namespace integration example with Spring MVC/Web Flow:
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
@@ -326,19 +326,19 @@ Hai root flow **không cần biết** subflow đang có mấy view-state hoặc 
                        flow-registry="flowRegistry" />
 ```
 
-Ở ứng dụng XML truyền thống còn cần `FlowHandlerMapping`, `FlowHandlerAdapter` và view resolver phù hợp. Những thành phần ấy phải được khai báo theo phiên bản Spring MVC/SWF và namespace của dự án.
+Traditional XML applications also need `FlowHandlerMapping`, `FlowHandlerAdapter`, and an appropriate view resolver. Declare those components according to your project's Spring MVC/SWF version and XML namespaces.
 
-**Lưu ý về bảo mật route:** registry có thể biết flow `sharedConfirmation`, nhưng không nên mặc định chỉ vì nó là subflow thì người dùng **không thể** thử truy cập trực tiếp bằng URL. Hãy thiết kế routing/FlowHandler và kiểm soát truy cập thích hợp; đồng thời khai báo input cần thiết để tránh flow bị khởi chạy mà thiếu ngữ cảnh.
+**Route security note:** the registry knows about `sharedConfirmation`, so never assume that simply being a subflow prevents users from attempting to hit it directly by URL. Design routing/`FlowHandler` and access controls properly, and declare required inputs so the flow cannot launch without context.
 
-### 8.1. Lỗi thường thấy khi đăng ký subflow
+### 8.1. Common Mistake When Registering a Subflow
 
-Nếu caller viết:
+If a caller writes:
 
 ```xml
 <subflow-state id="confirmOrder" subflow="confirmCommon">
 ```
 
-nhưng registry chỉ có flow ID `sharedConfirmation`, framework không thể tự tìm definition tên khác. Cần thống nhất:
+while the registry only defines flow ID `sharedConfirmation`, the framework cannot guess a differently named definition. Keep them aligned:
 
 ```text
 Flow registry ID: sharedConfirmation
@@ -347,11 +347,11 @@ Input contract:   title, summary
 Outcomes:         approved, declined
 ```
 
-Tên file vật lý và flow ID có thể khác, nhưng cấu hình phải ánh xạ đúng. Đừng suy luận ID chỉ từ tên file nếu registry khai báo tường minh.
+Physical filenames and flow IDs may differ, but the configuration must map them accurately. Never assume an ID solely from a filename when the registry declares IDs explicitly.
 
-## 9. Viết JSP xác nhận dùng chung
+## 9. Writing the Shared Confirmation JSP
 
-Trong tích hợp Web Flow + Spring MVC + JSP, view của subflow có thể nhận các input `title` và `summary` trong model/scope của flow, tùy cấu hình view resolver. Đoạn JSP minh họa:
+In Web Flow + Spring MVC + JSP integration, the subflow's view can access inputs `title` and `summary` in the flow's model/scope depending on view resolver setup. Illustrative JSP:
 
 ```jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
@@ -366,292 +366,292 @@ Trong tích hợp Web Flow + Spring MVC + JSP, view của subflow có thể nh�
     </p>
 
     <form method="post" action="${flowExecutionUrl}">
-        <!-- Bổ sung CSRF token nếu ứng dụng bật Spring Security. -->
+        <!-- Add a CSRF token if Spring Security is enabled. -->
         <button type="submit"
                 name="_eventId_decline"
                 value="decline">
-            Không, quay lại
+            No, go back
         </button>
 
         <button type="submit"
                 name="_eventId_approve"
                 value="approve">
-            Đồng ý
+            Approve
         </button>
     </form>
 </section>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `c:out` escape nội dung khi xuất vào phần tử HTML, tránh hiển thị HTML không đáng tin dưới dạng markup.
-- `flowExecutionUrl` là **URL tiếp tục execution** do Web Flow cung cấp trong ngữ cảnh view phù hợp. Không dùng start URL `/checkout` hay `/booking` ở form này.
-- Tên nút `_eventId_approve` và `_eventId_decline` phát event vào **state `ask` của subflow**.
-- Subflow trả outcome; JSP không quyết định gọi service nào hay chuyển tới URL kết thúc nào.
+- `c:out` escapes text when writing into HTML elements, preventing untrusted content from rendering as active markup.
+- `flowExecutionUrl` is the **execution continuation URL** supplied by Web Flow in a properly integrated view context. Never point this form at start URLs like `/checkout` or `/booking`.
+- Button names `_eventId_approve` and `_eventId_decline` send events to the **subflow's `ask` state**.
+- The subflow returns an outcome; the JSP never decides which service to call or which final URL to redirect to.
 
-Tùy cách tích hợp view, biến input có thể cần được expose tường minh dưới tên thuộc model hoặc truy cập qua scope thích hợp. Nếu `title` hay `summary` không xuất hiện trong JSP, hãy kiểm tra input đã vào flow scope chưa và cấu hình view resolver, thay vì tự sao chép dữ liệu sang HTTP session dùng chung.
+Depending on your view integration, input variables may need to be explicitly exposed in the model or accessed via the appropriate scope. If `title` or `summary` fails to appear in the JSP, check whether the input entered flow scope and check your view resolver configuration instead of copying data into a shared HTTP session attribute.
 
-### 9.1. Cũng có thể dùng `_eventId` theo giá trị
+### 9.1. Using `_eventId` by Value Is Also Possible
 
-Thay vì hậu tố tên nút:
+Instead of button name suffixes:
 
 ```html
 <button type="submit" name="_eventId" value="decline">
-    Không, quay lại
+    No, go back
 </button>
 <button type="submit" name="_eventId" value="approve">
-    Đồng ý
+    Approve
 </button>
 ```
 
-Trong các tích hợp HTTP Web Flow hỗ trợ quy ước này, framework lấy event ID từ `value`. Hai cách gửi event đều hợp lệ khi được cấu hình tương ứng, nhưng **không nên trộn** nhiều dấu hiệu event trái ngược trong cùng request.
+In Web Flow HTTP integrations supporting this convention, the framework reads the event ID from `value`. Both styles are valid when configured accordingly, but **do not mix** conflicting event markers in the same request.
 
-### 9.2. Kiểm tra quyền truy cập và CSRF
+### 9.2. Access Control and CSRF Checks
 
-CSRF token cần được đưa vào form bằng cơ chế thích hợp của Spring Security và view engine. Một form có các nút chính xác nhưng thiếu CSRF token có thể nhận 403 trước khi request đến Web Flow.
+A CSRF token must be included in the form using the appropriate Spring Security and view-engine mechanism. A form with valid event buttons but missing a CSRF token will receive HTTP 403 before reaching Web Flow.
 
-Thông điệp trong `summary` cũng không được dùng thay cho authorization. Khi người dùng đồng ý đặt hàng, service vẫn phải kiểm tra rằng `cartId` thực sự thuộc người dùng và giá/tồn kho chưa thay đổi; khi đồng ý đặt lịch, service phải kiểm tra slot còn hợp lệ và chưa bị đặt bởi người khác.
+The text in `summary` must also never replace authorization checks. When the user approves an order, the service must still verify that `cartId` belongs to the current user and that prices/inventory have not changed; when approving a booking, the service must verify the slot is still valid and unclaimed.
 
-## 10. Scope, execution và input/output khi gọi subflow
+## 10. Scopes, Execution, and Input/Output When Calling a Subflow
 
-Subflow là một phần của hành trình nhiều bước. Các scope giúp tránh nhầm dữ liệu:
+A subflow is part of a multi-step journey. Scopes keep data from colliding:
 
-| Scope | Cách dùng trong ví dụ | Rủi ro khi hiểu sai |
+| Scope | Usage in This Example | Risk If Misunderstood |
 | --- | --- | --- |
-| `requestScope` | Dữ liệu tạm của một request/event | Không giữ được qua nhiều bước nếu chỉ ở request |
-| `viewScope` | Dữ liệu phục vụ view-state đang hiển thị | Rời view-state có thể làm mất dữ liệu |
-| `flowScope` của caller | `cartId`/`slotId` và tóm tắt cho từng root flow | Không tự động trở thành `flowScope` của subflow |
-| `flowScope` của subflow | `title`, `summary` được khai báo qua input | Không phải biến dùng chung giữa checkout và booking |
-| `conversationScope` | Ngữ cảnh chung của root flow và các subflow thuộc cùng conversation | Không phải HTTP session scope toàn cục giữa mọi root flow |
-| HTTP session | Có thể chứa nhiều execution của một trình duyệt | Form dùng chung ở session có thể bị nhiều tab ghi đè |
+| `requestScope` | Transient data for one request/event | Does not survive across steps if left only in request scope |
+| `viewScope` | Data supporting the currently displayed view-state | Leaving the view-state drops the data |
+| Caller's `flowScope` | `cartId`/`slotId` and summary per root flow | Does not automatically become the subflow's `flowScope` |
+| Subflow's `flowScope` | `title`, `summary` declared as inputs | Not shared globally between checkout and booking |
+| `conversationScope` | Shared context across root flow and subflows in one conversation | Not a global HTTP session scope across all root flows |
+| HTTP session | May hold multiple executions for one browser | Forms stored directly in session can be overwritten across tabs |
 
-Một khai báo như:
+A declaration such as:
 
 ```xml
 <input name="summary" value="flowScope.cartSummary" />
 ```
 
-nằm bên trong `<subflow-state>` của caller sẽ **đọc dữ liệu từ caller** và chuyển nó sang input tương ứng của subflow. Trong subflow, `summary` thuộc ngữ cảnh của lần gọi ấy.
+inside the caller's `<subflow-state>` **reads from the caller** and binds the value to the subflow's input. Inside the subflow, `summary` belongs to that specific invocation's context.
 
-### 10.1. Khi nào cần `<output>`?
+### 10.1. When Is `<output>` Needed?
 
-Ở thiết kế hiện tại, chỉ cần outcome `approved` hoặc `declined`, vì root flow đã có `cartId`/`slotId` và quyết định đúng service. Nếu subflow còn cho phép người dùng chọn một phương án, chẳng hạn lý do không tiếp tục, ta có thể trả thêm dữ liệu bằng `<output>` trên end-state:
+In the current design, only the `approved` or `declined` outcome is needed because the root flow already holds `cartId`/`slotId` and picks the right service. If the subflow also lets the user select an option—such as a decline reason—you can return extra data via `<output>` on the end-state:
 
 ```xml
-<!-- Phần mở rộng minh họa: nếu subflow có declineReason hợp lệ. -->
+<!-- Illustrative extension: if the subflow captures a valid declineReason. -->
 <end-state id="declined">
     <output name="declineReason"
             value="flowScope.declineReason" />
 </end-state>
 ```
 
-Caller nhận output theo cơ chế input/output của subflow (ví dụ sử dụng attribute của outcome event khi xử lý transition). Chỉ thêm output nếu caller thật sự cần; không biến một câu hỏi xác nhận đơn giản thành object graph lớn.
+The caller receives outputs via the subflow input/output contract (for example, accessing outcome event attributes during transition handling). Only add outputs when the caller truly needs them; do not turn a simple confirmation prompt into a large object graph.
 
-### 10.2. Hợp đồng giúp tránh phụ thuộc ngầm
+### 10.2. Contracts Prevent Hidden Coupling
 
-Thiết kế xấu:
+Bad design:
 
 ```text
-Subflow sharedConfirmation đọc trực tiếp:
+Subflow sharedConfirmation directly reads:
   conversationScope.cartId
   conversationScope.bookingSlot
   sessionScope.currentUserOrder
 
-Rồi tự suy ra caller là checkout hay booking.
+And infers whether the caller is checkout or booking.
 ```
 
-Thiết kế tốt:
+Good design:
 
 ```text
-Caller truyền title + summary.
-Subflow trả approved / declined.
-Caller tự xử lý business ID và service của mình.
+Caller passes title + summary.
+Subflow returns approved / declined.
+Caller handles its own business ID and service.
 ```
 
-Thiết kế tốt dễ kiểm thử độc lập và giảm nguy cơ subflow bị phụ thuộc vào những biến không có ở hành trình khác.
+The good design is easy to unit-test in isolation and prevents the subflow from depending on variables absent in other journeys.
 
-## 11. Chú ý khi xử lý lỗi và thao tác nghiệp vụ
+## 11. Notes on Error Handling and Business Operations
 
-### 11.1. Confirm không đồng nghĩa chắc chắn được phép ghi dữ liệu
+### 11.1. Confirming Does Not Automatically Authorize Data Writes
 
-Event `approve` là tín hiệu từ client; một người dùng có thể tự gửi POST có `_eventId=approve`. Flow chỉ là lớp điều hướng. **Authorization và kiểm tra nghiệp vụ phải nằm trong service** được caller gọi.
+The `approve` event is a client signal; a user can manually POST `_eventId=approve`. The flow is only the navigation layer. **Authorization and business validation must live in the service** invoked by the caller.
 
-Ví dụ `orderService.placeOrder(cartId)` cần:
+For example, `orderService.placeOrder(cartId)` must:
 
-- Xác định giỏ hàng thuộc người dùng đang đăng nhập.
-- Đọc lại giá, tồn kho, trạng thái thanh toán và các điều kiện hiện hành.
-- Ghi một giao dịch hợp lệ trong transaction phù hợp.
-- Trả kết quả có business ID để người dùng truy cập về sau.
+- Verify the cart belongs to the currently authenticated user.
+- Re-read current prices, inventory, payment status, and eligibility rules.
+- Persist a valid transaction within an appropriate transaction boundary.
+- Return a result containing the business ID for subsequent user lookup.
 
-Tương tự `bookingService.reserve(slotId)` cần xác minh khung giờ chưa bị giữ bởi một giao dịch cạnh tranh và áp dụng ràng buộc chống đặt trùng.
+Similarly, `bookingService.reserve(slotId)` must verify the slot has not been claimed by a concurrent transaction and enforce double-booking constraints.
 
-### 11.2. Giải quyết request lặp
+### 11.2. Handling Duplicate Requests
 
-Một form xác nhận có thể bị gửi hai lần do double-click, retry mạng hoặc hai tab nhân bản cùng continuation URL. Dù repository có cơ chế quản lý execution, **không dùng nó làm biện pháp duy nhất chống lặp ghi database**.
+A confirmation form can be submitted twice due to double-clicks, network retries, or two tabs duplicating the same continuation URL. Even though the repository manages execution keys, **do not rely on it as the sole guard against duplicate database writes**.
 
-Các biện pháp nghiệp vụ thường gặp:
+Common business safeguards include:
 
-1. Idempotency key gắn với thao tác dự kiến, lưu và kiểm tra tại service.
-2. Unique constraint hoặc trạng thái chuyển một lần trong database.
-3. Transaction/locking thích hợp khi hai request tranh chấp cùng một slot/order.
-4. Trả cùng kết quả nghiệp vụ cho retry hợp lệ thay vì tạo bản ghi mới.
+1. An idempotency key tied to the intended operation, persisted and checked in the service.
+2. Unique constraints or single-transition status checks in the database.
+3. Appropriate transaction isolation/locking when two requests contend for the same slot or order.
+4. Returning the same business result on valid retries instead of inserting a second record.
 
-Subflow dùng chung không nên chứa cơ chế chống trùng riêng cho đơn hàng hoặc lịch hẹn; **mỗi service** quyết định invariant phù hợp.
+The shared subflow should never contain order- or booking-specific deduplication logic; **each service** enforces its own invariants.
 
-### 11.3. Service ném exception thì sao?
+### 11.3. What If the Service Throws an Exception?
 
-Trong XML caller, `<evaluate>` của transition `approved` có thể ném exception nếu service thất bại. Đừng mặc định exception sẽ tự đổi thành outcome `declined`, vì `declined` có nghĩa **người dùng từ chối**, không phải service lỗi.
+In the caller XML, `<evaluate>` inside the `approved` transition can throw an exception if the service fails. Never let an exception fall back into a `declined` outcome, because `declined` means **the user said no**, not that the service failed.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Tình huống | Ý nghĩa | Hướng xử lý |
+| Situation | Meaning | Handling |
 | --- | --- | --- |
-| `declined` | Người dùng không đồng ý | Quay về màn hình trước, chưa ghi nghiệp vụ |
-| `approved`, service thành công | Được xác nhận và lưu thành công | Điều hướng tới trang kết quả |
-| `approved`, service lỗi validation nghiệp vụ | Người dùng đồng ý nhưng dữ liệu đã thay đổi/không hợp lệ | Hiển thị thông báo và cho chọn lại hoặc sửa |
-| `approved`, lỗi hạ tầng | DB/API bị lỗi hoặc timeout | Xử lý exception, retry an toàn và khôi phục theo chính sách |
+| `declined` | User did not agree | Return to previous screen, no business write occurred |
+| `approved`, service succeeds | Confirmed and saved successfully | Navigate to result page |
+| `approved`, business validation error | User agreed, but data changed/became invalid | Show message and let user re-select or edit |
+| `approved`, infrastructure failure | DB/API failure or timeout | Handle exception, retry safely, and recover per policy |
 
-Có thể thiết kế action-state/error state, exception handler hoặc cơ chế xử lý kết quả service rõ ràng ở caller. Đừng dùng nhãn “Không đồng ý” để che giấu lỗi hệ thống.
+Design explicit action/error states, exception handlers, or structured service-result handling in the caller. Never mask system errors under a "Declined" label.
 
-### 11.4. Khi nào không nên dùng subflow?
+### 11.4. When Should You *Not* Use a Subflow?
 
-Nếu hai bước chỉ giống màu sắc/nút bấm nhưng có semantics rất khác (một bước yêu cầu ký điện tử, một bước yêu cầu xác minh OTP hoặc phê duyệt nhiều cấp), **không nên ép chung vào subflow hai nút đơn giản**. Khi nghiệp vụ có thêm form binding, validation, xác thực danh tính hay deadline, hợp đồng và state machine cần được thiết kế riêng hoặc trừu tượng hóa ở đúng mức.
+If two steps merely share colors/buttons while having very different semantics (one requires an electronic signature, another requires OTP verification or multi-level approval), **do not force them into a simple two-button subflow**. When business rules introduce distinct form binding, validation, identity verification, or deadlines, design separate contracts and state machines or abstract at the right level.
 
-## 12. Kiểm thử subflow độc lập
+## 12. Testing the Subflow in Isolation
 
-Trước khi kiểm thử hai caller, nên kiểm tra hợp đồng của `sharedConfirmation`:
+Before testing both callers, verify the contract of `sharedConfirmation`:
 
-| Ca thử | Input | Event | Kỳ vọng |
+| Test Case | Input | Event | Expected Result |
 | --- | --- | --- | --- |
-| Hiển thị xác nhận | `title` và `summary` hợp lệ | Chưa có | Vào view-state `ask`, hiển thị đúng dữ liệu |
-| Đồng ý | Hai input hợp lệ | `approve` | Kết thúc subflow với outcome `approved` |
-| Từ chối | Hai input hợp lệ | `decline` | Kết thúc subflow với outcome `declined` |
-| Thiếu input bắt buộc | Thiếu `title` hoặc `summary` | — | Lỗi đầu vào được phát hiện theo cấu hình input |
-| Event không hợp lệ | Input hợp lệ | `unknown` | Không chuyển tới `approved` trái phép |
-| Dữ liệu có HTML | `summary` chứa chuỗi `<script>` (minh họa) | Chưa có | View escape; không thực thi mã HTML/JS |
-| Nhiều lần launch | Dữ liệu từ hai caller khác nhau | Hai event độc lập | Không trộn dữ liệu giữa hai execution |
+| Display confirmation | Valid `title` and `summary` | None yet | Enters view-state `ask`, renders expected data |
+| Approve | Both inputs valid | `approve` | Ends subflow with outcome `approved` |
+| Decline | Both inputs valid | `decline` | Ends subflow with outcome `declined` |
+| Missing required input | Missing `title` or `summary` | — | Input error caught per input configuration |
+| Invalid event | Valid inputs | `unknown` | Does not illegally transition to `approved` |
+| Input containing HTML | `summary` contains `<script>` string (illustrative) | None yet | View escapes it; HTML/JS is not executed |
+| Multiple launches | Data from two distinct callers | Two independent events | No cross-talk between executions |
 
-### 12.1. Pseudocode kiểm thử flow-level
+### 12.1. Flow-Level Test Pseudocode
 
 ```text
 launchFlow("sharedConfirmation", {
-    title: "Xác nhận đặt hàng?",
-    summary: "2 sản phẩm, giao tại Hà Nội"
+    title: "Confirm order?",
+    summary: "2 items, delivery in Hanoi"
 })
 assertCurrentState("ask")
-assertRenderedTitle("Xác nhận đặt hàng?")
+assertRenderedTitle("Confirm order?")
 
 signalEvent("approve")
 assertFlowEndedWith("approved")
 
 launchFlow("sharedConfirmation", {
-    title: "Xác nhận đặt lịch?",
-    summary: "Ngày 15/12, 09:00"
+    title: "Confirm booking?",
+    summary: "Dec 15, 09:00"
 })
 signalEvent("decline")
 assertFlowEndedWith("declined")
 ```
 
-Đây là **pseudocode mô tả mục tiêu test**, không phải API có thể chạy nguyên văn. Với phiên bản Spring Web Flow phù hợp, có thể dùng test support cho flow execution và mock external context, nhưng cần điều chỉnh tên lớp/method theo thư viện thực tế.
+This is **pseudocode describing test goals**, not a runnable API verbatim. With an appropriate Spring Web Flow version, use its flow execution test support and mock external contexts, adapting class and method names to the actual library.
 
-## 13. Kiểm thử tích hợp hai caller
+## 13. Integration Testing Both Callers
 
-Kiểm thử subflow riêng **chưa chứng minh caller gọi đúng service**. Cần thêm các kịch bản từ start URL của checkout và booking, duy trì **HTTP session và execution key** qua nhiều request, quan sát kết quả.
+Testing the subflow alone **does not prove the callers invoke the right services**. Add scenarios starting from the `checkout` and `booking` entry URLs, preserving **HTTP session and execution keys** across requests, and asserting outcomes.
 
-### 13.1. Ma trận kiểm thử caller
+### 13.1. Caller Test Matrix
 
-| Kịch bản | Checkout | Booking |
+| Scenario | Checkout | Booking |
 | --- | --- | --- |
-| Bắt đầu flow | Nhận `cartId` hợp lệ | Nhận `slotId` hợp lệ |
-| Vào subflow | Truyền title/summary của giỏ hàng | Truyền title/summary của lịch hẹn |
-| Người dùng từ chối | Trở về `reviewCart` | Trở về `reviewSlot` |
-| Sau từ chối | `orderService.placeOrder` **không được gọi** | `bookingService.reserve` **không được gọi** |
-| Người dùng đồng ý | Gọi `orderService.placeOrder` theo hợp đồng | Gọi `bookingService.reserve` theo hợp đồng |
-| Kết quả | Tạo một `orderId` | Tạo một `bookingId` |
-| Service báo lỗi | Hiển thị/khôi phục checkout theo thiết kế | Hiển thị/khôi phục booking theo thiết kế |
-| Gửi lặp | Không tạo hai đơn ngoài ý muốn | Không giữ chỗ hai lần ngoài ý muốn |
+| Start flow | Accepts valid `cartId` | Accepts valid `slotId` |
+| Enter subflow | Passes cart title/summary | Passes slot title/summary |
+| User declines | Returns to `reviewCart` | Returns to `reviewSlot` |
+| After decline | `orderService.placeOrder` **not called** | `bookingService.reserve` **not called** |
+| User approves | Calls `orderService.placeOrder` per contract | Calls `bookingService.reserve` per contract |
+| Outcome | Creates one `orderId` | Creates one `bookingId` |
+| Service error | Displays/recovers checkout per design | Displays/recovers booking per design |
+| Duplicate submit | Does not create two unintended orders | Does not reserve twice unintentionally |
 
-### 13.2. Chuỗi request của một test HTTP
+### 13.2. HTTP Test Request Sequence
 
 ```text
 1. GET /checkout?cartId=...
-   -> start root flow, giữ session/cookie.
+   -> start root flow, retain session/cookie.
 
-2. Lấy continuation URL từ view reviewCart.
-   POST URL đó + _eventId=askConfirmation.
+2. Extract continuation URL from reviewCart view.
+   POST that URL + _eventId=askConfirmation.
 
-3. Lấy continuation URL từ view shared/confirmation.
-   Kiểm tra title/summary phù hợp với cart.
+3. Extract continuation URL from shared/confirmation view.
+   Verify title/summary match the cart.
 
-4a. POST URL đó + _eventId=decline.
-    -> reviewCart; orderService chưa được gọi.
+4a. POST that URL + _eventId=decline.
+    -> reviewCart; orderService has not been called.
 
-4b. Ở một execution/test độc lập, POST URL đó + _eventId=approve.
-    -> checkout completed; gọi orderService đúng một lần.
+4b. In an independent execution/test, POST that URL + _eventId=approve.
+    -> checkout completed; orderService called exactly once.
 ```
 
-Lặp lại cho `/booking?slotId=...` và xác minh service đặt lịch. **Không hardcode** key như `e1s1`; continuation URL thực tế có thể thay đổi khi flow tạm dừng, tùy repository và redirect policy.
+Repeat for `/booking?slotId=...` and verify the booking service. **Never hardcode** keys like `e1s1`; actual continuation URLs can change across pauses depending on repository and redirect policies.
 
-Nếu dùng `MockMvc`, tái sử dụng `MockHttpSession` xuyên các request. Với browser/Playwright, duy trì cookie jar trong cùng BrowserContext. Khi có Spring Security, test cần xử lý CSRF và đăng nhập đúng; nếu request bị chặn trước khi vào flow, đó không phải lỗi subflow.
+When using `MockMvc`, reuse `MockHttpSession` across requests. With a browser/Playwright, retain the cookie jar within the same `BrowserContext`. When Spring Security is enabled, tests must provide valid CSRF tokens and authentication; if a request is blocked before reaching the flow, that is not a subflow bug.
 
-### 13.3. Kiểm tra tách biệt dữ liệu giữa các flow
+### 13.3. Verifying Data Isolation Between Flows
 
-Trong một HTTP session, thử:
+Within a single HTTP session, test:
 
-1. Mở hai **start URL** riêng của `checkout` và `booking`.
-2. Đưa checkout tới confirmation với câu hỏi về đơn hàng.
-3. Đưa booking tới confirmation với câu hỏi về lịch hẹn.
-4. Quay lại checkout: nội dung vẫn phải là đơn hàng, không bị thay bởi booking.
-5. Từ chối booking và đồng ý checkout: chỉ service đơn hàng chạy.
+1. Open the two separate **start URLs** for `checkout` and `booking`.
+2. Advance `checkout` to confirmation with an order question.
+3. Advance `booking` to confirmation with an appointment question.
+4. Return to `checkout`: its prompt must still describe the order, unaffected by `booking`.
+5. Decline `booking` and approve `checkout`: only the order service executes.
 
-Nếu kết quả bị trộn, hãy kiểm tra việc vô tình lưu `title`/`summary` vào HTTP session attribute chung, bean singleton có mutable state hoặc dùng cùng **execution key** do nhân bản tab. Dữ liệu subflow nên thuộc từng execution/conversation, không dùng cache biến toàn cục.
+If results mix, check for accidental storage of `title`/`summary` in a shared HTTP session attribute, a singleton bean with mutable state, or reusing the same **execution key** via duplicated tabs. Subflow data must belong to each execution/conversation, never a global variable cache.
 
-## 14. Những lỗi dễ gặp và hướng chẩn đoán
+## 14. Common Mistakes and Diagnostics
 
-| Hiện tượng | Nguyên nhân khả dĩ | Bước kiểm tra |
+| Symptom | Possible Cause | Diagnostic Step |
 | --- | --- | --- |
-| Caller không vào được xác nhận | ID trong `subflow="..."` không khớp registry | Kiểm tra flow ID và đường dẫn definition |
-| View xác nhận rỗng title/summary | Caller thiếu `<input>`, tên input khác, view không expose scope đúng | Kiểm tra hợp đồng input và model của view |
-| Bấm Đồng ý nhưng không đến caller | Subflow end-state `approved` không khớp `on` của caller | So khớp chính xác outcome event |
-| Bấm Từ chối vẫn tạo đơn | Side effect đặt ở subflow hoặc trước khi nhận outcome | Di chuyển thao tác ghi vào nhánh approved của caller |
-| Bấm nút nhưng flow khởi chạy lại | Form action trỏ start URL, thiếu execution key | Dùng `flowExecutionUrl` của view-state hiện hành |
-| Event không được nhận | Tên nút không khớp `_eventId_approve` / `_eventId_decline` | Kiểm tra HTTP form payload |
-| Submit bị 403 | CSRF token hoặc auth context không hợp lệ | Kiểm tra Spring Security filter và form |
-| Service chạy hai lần | Double click, retry hoặc execution/snapshot cũ | Bổ sung idempotency/ràng buộc database |
-| Checkout và booking lẫn thông điệp | Biến mutable toàn cục hoặc HTTP session dùng chung | Đưa input về scope riêng của mỗi subflow call |
-| Đã xác nhận nhưng service thất bại | Không có nhánh xử lý exception hoặc lỗi nghiệp vụ | Thiết kế state phục hồi riêng ở caller |
-| Browser Back làm hiện xác nhận cũ | Snapshot/history và URL cũ còn được dùng | Kiểm tra retention, event back và dữ liệu nghiệp vụ |
-| Subflow được mở trực tiếp ngoài dự kiến | Routing/authorization chưa giới hạn entry point | Kiểm tra mapping, security và required inputs |
+| Caller never enters confirmation | `subflow="..."` ID does not match registry | Check flow ID and definition path |
+| Confirmation view has blank title/summary | Caller missing `<input>`, mismatched input name, or scope not exposed | Inspect input contract and view model |
+| Approve clicked but caller never proceeds | Subflow end-state `approved` does not match caller's `on` | Match outcome event names exactly |
+| Decline still creates an order | Side effect placed inside subflow or before outcome handling | Move write call into caller's `approved` branch |
+| Button click restarts the flow | Form action points to start URL, missing execution key | Use `flowExecutionUrl` of the active view-state |
+| Event not recognized | Button name doesn't match `_eventId_approve` / `_eventId_decline` | Inspect HTTP form payload |
+| Submit returns 403 | Invalid CSRF token or auth context | Check Spring Security filters and form |
+| Service executes twice | Double-click, retry, or stale execution/snapshot | Add idempotency/database constraints |
+| Checkout and booking mix prompts | Global mutable state or shared HTTP session key | Scope inputs to each subflow call |
+| Approved, yet service failed | Missing exception or business-error branch | Design explicit recovery state in caller |
+| Browser Back shows stale prompt | Snapshot/history and old URL still accepted | Review retention, back events, and business checks |
+| Subflow opened directly unexpectedly | Routing/authorization does not restrict entry points | Verify mappings, security, and required inputs |
 
-### 14.1. Quy trình debug theo tầng
+### 14.1. Layered Debugging Procedure
 
-Khi có lỗi, kiểm tra theo thứ tự:
+When troubleshooting, check in order:
 
 ```text
-1. Root route và flow ID có đúng không?
-2. Caller có tới subflow-state không?
-3. Registry có tìm được sharedConfirmation không?
-4. title/summary có được truyền qua input không?
-5. View có render đúng câu hỏi và continuation URL không?
-6. Request POST có event approve/decline và session/key hợp lệ không?
-7. Subflow tới end-state approved/declined nào?
-8. Caller có transition on outcome tương ứng không?
-9. Service của đúng caller có chạy, validate và trả kết quả không?
+1. Are the root route and flow ID correct?
+2. Does the caller reach the subflow-state?
+3. Can the registry locate sharedConfirmation?
+4. Are title/summary passed via input mappings?
+5. Does the view render the right prompt and continuation URL?
+6. Does the POST carry approve/decline and a valid session/execution key?
+7. Which subflow end-state (approved/declined) is reached?
+8. Does the caller have a transition matching that outcome?
+9. Does the caller's service run, validate, and return a result?
 ```
 
-Tránh ghi nguyên cookie phiên, execution key, dữ liệu khách hàng hoặc thông tin thanh toán vào log. Dùng correlation ID và thông tin state/event không nhạy cảm để kiểm tra.
+Avoid logging raw session cookies, execution keys, customer details, or payment data. Use correlation IDs and non-sensitive state/event names for tracing.
 
-## 15. Bài tập mở rộng
+## 15. Extended Exercises
 
-### Bài 1 — Thêm caller thứ ba
+### Exercise 1 — Add a Third Caller
 
-Tạo flow `submitApplication` để người dùng xem lại hồ sơ rồi xác nhận gửi. Dùng lại `sharedConfirmation`:
+Create a `submitApplication` flow where users review an application and confirm submission. Reuse `sharedConfirmation`:
 
 ```xml
 <subflow-state id="confirmSubmit"
                subflow="sharedConfirmation">
     <input name="title"
-           value="'Xác nhận gửi hồ sơ?'" />
+           value="'Confirm application submission?'" />
     <input name="summary"
            value="flowScope.applicationSummary" />
 
@@ -666,63 +666,63 @@ Tạo flow `submitApplication` để người dùng xem lại hồ sơ rồi xá
 </subflow-state>
 ```
 
-**Câu hỏi:** có cần sửa subflow dùng chung không? **Đáp án:** không, nếu caller thứ ba chỉ cần input `title`/`summary` và hai outcome `approved`/`declined`. Cần đăng ký root flow `submitApplication`, chuẩn bị dữ liệu và service ở caller.
+**Question:** Do you need to modify the shared subflow? **Answer:** No, as long as the third caller only needs `title`/`summary` inputs and the `approved`/`declined` outcomes. You only register the `submitApplication` root flow and prepare the caller's data and service.
 
-### Bài 2 — Sai outcome
+### Exercise 2 — Mismatched Outcome
 
-Subflow có:
+The subflow defines:
 
 ```xml
 <end-state id="approved" />
 ```
 
-Caller lại viết:
+Yet the caller writes:
 
 ```xml
 <transition on="confirm" to="completed" />
 ```
 
-**Câu hỏi:** vì sao đường đi không khớp? **Đáp án:** event mà caller nhận từ subflow được xác định bởi `end-state` ID `approved`, không phải event `approve` mà nút bên trong subflow gửi và cũng không phải nhãn “confirm” do lập trình viên tự đặt. Cần `on="approved"` ở caller.
+**Question:** Why doesn't the transition match? **Answer:** The event delivered to the caller is determined by the `end-state` ID `approved`, not by the internal `approve` button event nor a developer-invented `"confirm"` label. The caller needs `on="approved"`.
 
-### Bài 3 — Nơi đặt lệnh ghi database
+### Exercise 3 — Where to Put Database Writes
 
-Một lập trình viên đề xuất truyền `operation="placeOrder"` vào subflow rồi để subflow tự chọn `orderService` hoặc `bookingService`.
+A developer proposes passing `operation="placeOrder"` into the subflow and letting the subflow pick `orderService` or `bookingService`.
 
-**Yêu cầu:** giải thích tại sao đây là mở rộng không tốt cho subflow xác nhận đơn giản. **Định hướng:** tăng coupling, làm subflow phụ thuộc nghiệp vụ, khó phân quyền và kiểm thử; client có thể tìm cách tác động tên operation nếu thiết kế sơ hở. Giữ service ở caller và chỉ trả outcome.
+**Task:** Explain why this is a poor extension for a simple confirmation subflow. **Guidance:** It increases coupling, ties the subflow to domain logic, complicates authorization and testing, and exposes an operation selector that clients might tamper with if poorly guarded. Keep services in callers and return outcomes only.
 
-### Bài 4 — Back/Refresh và dữ liệu cũ
+### Exercise 4 — Back/Refresh and Stale Data
 
-Người dùng mở trang xác nhận, để lâu; trong thời gian ấy slot đặt lịch đã có người khác đặt. Sau đó họ bấm Đồng ý.
+A user opens the confirmation page and leaves it idle; meanwhile, someone else books the appointment slot. Then the first user clicks Approve.
 
-**Câu hỏi:** snapshot và summary cũ có bảo đảm đặt lịch thành công không? **Đáp án:** không. `bookingService.reserve(...)` phải kiểm tra slot còn trống ngay khi xử lý, sử dụng transaction/ràng buộc thích hợp. Nếu thất bại, caller phải trả lỗi nghiệp vụ và hướng người dùng chọn slot khác.
+**Question:** Do the cached snapshot and old summary guarantee booking success? **Answer:** No. `bookingService.reserve(...)` must verify slot availability at execution time using proper transactions/constraints. On failure, the caller must report a business error and guide the user to choose another slot.
 
-### Bài 5 — Thiết kế test chống lặp
+### Exercise 5 — Designing a Deduplication Test
 
-Trong checkout, hai POST event `approve` được gửi gần đồng thời từ hai tab có cùng continuation URL.
+During checkout, two `approve` POST requests arrive nearly simultaneously from two tabs sharing the same continuation URL.
 
-**Yêu cầu:** xác nhận không có hai đơn cùng được tạo từ một yêu cầu đặt hàng. **Gợi ý:** kiểm thử service idempotency/unique constraint dưới race condition, đồng thời xác minh repository xử lý concurrency theo chính sách. Không lấy việc subflow `end-state` được gọi một lần trong một test đơn lẻ làm bằng chứng chống lặp.
+**Task:** Verify that two orders are never created from one checkout intent. **Hint:** Test service idempotency/unique constraints under race conditions, and verify repository concurrency policy. Never treat a single test showing the subflow `end-state` reached once as proof of deduplication.
 
-## 16. Tiêu chí hoàn thành bài thực hành
+## 16. Practice Completion Criteria
 
-Có thể xem bài thực hành đạt yêu cầu khi:
+Consider the exercise complete when:
 
-- [ ] Registry nhận diện ba flow `sharedConfirmation`, `checkout`, `booking`.
-- [ ] Subflow nhận input `title` và `summary` với tên/kiểu được thống nhất.
-- [ ] View xác nhận hiện đúng nội dung và escape dữ liệu người dùng.
-- [ ] Form dùng continuation URL hợp lệ và gửi event `approve` hoặc `decline`.
-- [ ] End-state `approved`/`declined` ánh xạ đúng về transition ở cả hai caller.
-- [ ] Nhánh `declined` không gọi service đặt hàng hoặc đặt lịch.
-- [ ] Nhánh `approved` chỉ gọi **service tương ứng với caller**.
-- [ ] Service kiểm tra quyền, điều kiện nghiệp vụ và chống duplicate request.
-- [ ] Kiểm thử session/key, hai root flow cùng session, lỗi validation và service lỗi.
-- [ ] Dữ liệu cần tồn tại sau khi flow end được lưu bằng business ID, không phụ thuộc continuation URL.
+- [ ] The registry resolves all three flows: `sharedConfirmation`, `checkout`, and `booking`.
+- [ ] The subflow accepts `title` and `summary` inputs with agreed names/types.
+- [ ] The confirmation view renders accurate content and escapes user data.
+- [ ] The form uses a valid continuation URL and sends `approve` or `decline`.
+- [ ] `approved`/`declined` end-states map cleanly to transitions in both callers.
+- [ ] The `declined` branch never invokes order or booking services.
+- [ ] The `approved` branch invokes only **the service matching that caller**.
+- [ ] Services enforce authorization, business rules, and duplicate-request protection.
+- [ ] Tests cover sessions/keys, two root flows in one session, validation errors, and service failures.
+- [ ] Data needed after the flow ends is stored under a business ID rather than tied to continuation URLs.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Subflow** là một flow definition có thể tái sử dụng qua `<subflow-state>`, không chỉ là một JSP dùng chung.
-- Hợp đồng rõ ràng gồm **input `title`/`summary`** và **outcome `approved`/`declined`**. Caller không cần biết state nội bộ của subflow.
-- **ID của end-state** trong subflow quyết định event outcome mà caller nhận. Event gửi bởi nút bên trong subflow là một khái niệm riêng.
-- Logic tạo đơn, đặt lịch và kiểm tra quyền **thuộc root flow/service của từng caller**, không nằm trong shared confirmation subflow.
-- Mỗi lần gọi subflow tham gia vào **execution của hành trình đang chạy**; scope dữ liệu cần được thiết kế để nhiều tab/flow không trộn lẫn.
-- Kiểm thử không chỉ nút Đồng ý/Từ chối mà cả **continuation URL, session, event, lỗi nghiệp vụ, retry và idempotency**.
-- **Tái sử dụng tốt là tái sử dụng đúng phần tương đồng**, trong khi vẫn giữ ranh giới giữa điều hướng và nghiệp vụ riêng của từng hành trình.
+- A **subflow** is a reusable flow definition invoked via `<subflow-state>`, not merely a shared JSP.
+- A clean contract consists of **`title`/`summary` inputs** and **`approved`/`declined` outcomes**. Callers do not need to know the subflow's internal states.
+- **The `end-state` ID** inside the subflow determines the outcome event received by the caller. Internal button events are a separate concept.
+- Creating orders, reserving slots, and checking permissions **belong to each caller's root flow/service**, never inside the shared confirmation subflow.
+- Each subflow invocation participates in the **active journey's execution**; data scopes must ensure multiple tabs or flows never collide.
+- Test not only the Approve/Decline buttons, but also **continuation URLs, sessions, events, business errors, retries, and idempotency**.
+- **Good reuse shares only genuine commonality** while preserving boundaries between navigation and each journey's domain logic.

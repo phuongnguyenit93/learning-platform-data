@@ -1,35 +1,35 @@
-# Theo dõi trạng thái, nhật ký và lỗi từng bước
+# Monitoring Status, Logs, and Step-Level Errors
 
-## 1. Vì sao cần theo dõi Scaffolder task?
+## 1. Why Monitor Scaffolder Tasks?
 
-Trong module **DEVOPS_BACKSTAGE**, Software Templates cung cấp golden paths để lập trình viên tạo service, website, thư viện, API hoặc tài nguyên hạ tầng. Một lần chạy template có thể gồm nhiều bước: lấy skeleton, render file, tạo repository, cấu hình CI, mở pull request, đăng ký Component vào Software Catalog và triển khai lên môi trường thử nghiệm.
+In the **DEVOPS_BACKSTAGE** module, Software Templates provide golden paths for developers to create services, websites, libraries, APIs, or infrastructure resources. A single template run can involve multiple steps: fetching a skeleton, rendering files, creating a repository, configuring CI, opening a pull request, registering the Component in the Software Catalog, and deploying to a test environment.
 
-Các bước này có thể gọi nhiều hệ thống ngoài và mất từ vài giây tới vài phút. Nếu chỉ hiển thị một thông báo “đang tạo” hoặc “thất bại”, người dùng không biết:
+These steps may call multiple external systems and take anywhere from a few seconds to several minutes. If the interface only shows a generic "creating" or "failed" message, users cannot tell:
 
-- Task đang chờ worker hay đang chạy?
-- Bước nào đã hoàn thành, bước nào đang thực thi?
-- Action nào tạo ra lỗi đầu tiên?
-- Các bước sau có bị bỏ qua không?
-- Có thể hủy hoặc retry an toàn không?
-- Repository hoặc tài nguyên ngoài nào đã được tạo trước khi task thất bại?
+- Is the task waiting for a worker or actively running?
+- Which steps have finished, and which step is currently executing?
+- Which action produced the first error?
+- Were subsequent steps skipped?
+- Can it be safely cancelled or retried?
+- Which repositories or external resources were already created before the task failed?
 
-Scaffolder quản lý mỗi lần chạy template như một **task độc lập** có ID riêng. Backend lưu trạng thái task và các sự kiện phát sinh trong quá trình thực thi; frontend theo dõi tiến độ, log từng step và kết quả cuối cùng.
+Scaffolder manages each template execution as an **independent task** with its own ID. The backend persists task state and events emitted during execution; the frontend tracks progress, per-step logs, and final outputs.
 
-Bài học này hướng dẫn cách đọc task lifecycle, theo dõi step status, xem log trực tiếp và lịch sử sự kiện, chẩn đoán lỗi, hủy/retry task, bật recovery khi worker gặp sự cố và thiết kế action có thể phục hồi an toàn.
+This lesson explains how to read the task lifecycle, monitor step statuses, inspect live logs and event history, diagnose failures, cancel/retry tasks, enable recovery when workers encounter issues, and design actions that can recover safely.
 
-## 2. Kiến trúc thực thi và theo dõi task
+## 2. Task Execution and Monitoring Architecture
 
-Luồng cơ bản:
+Basic flow:
 
 ~~~mermaid
 flowchart TD
-    USER["Người dùng chọn Template<br/>và gửi parameters"]
+    USER["User selects Template<br/>and submits parameters"]
     FRONT["Scaffolder Frontend"]
     API["Scaffolder Backend API"]
     BROKER["Task Broker / Task Store"]
     WORKER["Task Worker"]
-    ACTIONS["Actions theo thứ tự<br/>fetch / publish / register / deploy"]
-    EVENTS["Task events và step logs"]
+    ACTIONS["Sequential actions<br/>fetch / publish / register / deploy"]
+    EVENTS["Task events and step logs"]
     UI["Task Page / Task List"]
     EXT["Git provider / Catalog / Cloud"]
 
@@ -42,67 +42,67 @@ flowchart TD
     UI --> FRONT
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Scaffolder Frontend | Thu thập parameters, gửi yêu cầu tạo task và hiển thị tiến độ |
-| Scaffolder Backend | Kiểm tra template, parameters, permissions và tạo task |
-| Task Broker | Lưu/đọc task, phân phối task cho worker, ghi event và xử lý cancel/retry |
-| Task Worker | Claim task và chạy các step/action theo thứ tự |
-| Template Action | Thực hiện một công việc cụ thể như fetch file, publish repository hoặc gọi API |
-| Task Event | Ghi nhận log, trạng thái step, completion, cancellation hoặc recovery |
-| Task Page | Hiển thị task status, step progress, log và output cho người dùng |
+| Scaffolder Frontend | Collects parameters, sends task creation requests, and renders progress |
+| Scaffolder Backend | Validates templates, parameters, and permissions, and creates tasks |
+| Task Broker | Stores/reads tasks, dispatches tasks to workers, records events, and handles cancel/retry |
+| Task Worker | Claims tasks and runs steps/actions sequentially |
+| Template Action | Performs a specific task such as fetching files, publishing a repository, or calling an API |
+| Task Event | Records logs, step state changes, completion, cancellation, or recovery |
+| Task Page | Displays task status, step progress, logs, and outputs to users |
 
-Một task có ID duy nhất. ID này được trả về khi Scaffolder tạo task thành công; người dùng có thể mở lại trang chi tiết để xem task và log sau khi rời khỏi trang tạo template.
+Every task has a unique ID. This ID is returned when Scaffolder creates the task successfully; users can reopen the details page to inspect the task and logs after leaving the template creation page.
 
-## 3. Vòng đời của task và step
+## 3. Task and Step Lifecycle
 
-Task có trạng thái tổng thể; mỗi step cũng có trạng thái riêng. Không nên nhầm trạng thái task với trạng thái của một step.
+A task has an overall status; each step also has its own status. Do not confuse the task status with the status of an individual step.
 
-### 3.1. Trạng thái task
+### 3.1. Task Status
 
-Các trạng thái thường gặp:
+Common statuses:
 
-| Trạng thái | Ý nghĩa | Điều cần kiểm tra |
+| Status | Meaning | What to Check |
 | --- | --- | --- |
-| `open` | Task đã được tạo và đang chờ worker claim hoặc đã được đưa lại hàng đợi sau recovery | Worker có hoạt động và có nhận task không? |
-| `processing` | Worker đã claim task và đang thực thi | Step hiện tại, log mới nhất và heartbeat |
-| `completed` | Task đã hoàn thành thành công | Output links, repository và Catalog registration |
-| `failed` | Một step thất bại và task kết thúc theo luồng lỗi | Step đầu tiên lỗi, exception và side effects đã xảy ra |
-| `cancelled` | Task đã nhận yêu cầu hủy và kết thúc | Step nào đã chạy trước khi hủy? |
+| `open` | Task created and waiting to be claimed by a worker, or re-queued after recovery | Is a worker running and picking up tasks? |
+| `processing` | A worker has claimed the task and is executing it | Current step, latest logs, and heartbeat |
+| `completed` | Task finished successfully | Output links, repository, and Catalog registration |
+| `failed` | A step failed and the task ended along the error path | First failed step, exception, and side effects already created |
+| `cancelled` | Task received a cancel request and stopped | Which steps ran before cancellation? |
 
-Schema trạng thái Scaffolder cũng có giá trị `skipped`; giá trị này thường có ý nghĩa rõ nhất ở cấp step, khi điều kiện `if` không thỏa hoặc step không được chạy sau một lỗi trước đó.
+The Scaffolder status schema also includes `skipped`; this value is most meaningful at the step level when an `if` condition is unmet or a step does not run following an earlier error.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> open: Task được tạo
-    open --> processing: Worker claim
-    processing --> completed: Tất cả step cần thiết thành công
-    processing --> failed: Step lỗi
-    processing --> cancelled: Nhận yêu cầu hủy
-    processing --> open: Recovery sau worker crash / stale heartbeat
+    [*] --> open: Task created
+    open --> processing: Worker claims
+    processing --> completed: All required steps succeed
+    processing --> failed: Step fails
+    processing --> cancelled: Cancel requested
+    processing --> open: Recovery after worker crash / stale heartbeat
     completed --> [*]
     failed --> [*]
     cancelled --> [*]
 ~~~
 
-Sơ đồ mô tả luồng thường gặp. Task recovery có thể đưa task đang `processing` trở lại `open` khi heartbeat đã stale và tính năng recovery được bật.
+This diagram illustrates the typical flow. Task recovery can move a `processing` task back to `open` when its heartbeat becomes stale and recovery is enabled.
 
-### 3.2. Trạng thái step
+### 3.2. Step Status
 
-Mỗi step có `id`, `name`, action và trạng thái thực thi:
+Each step has an `id`, `name`, `action`, and execution status:
 
-| Trạng thái step | Ý nghĩa |
+| Step Status | Meaning |
 | --- | --- |
-| `open` | Step chưa được thực thi |
-| `processing` | Action của step đang chạy |
-| `completed` | Action hoàn thành |
-| `failed` | Action phát sinh lỗi |
-| `cancelled` | Action bị hủy |
-| `skipped` | Step không được chạy do điều kiện hoặc luồng lỗi |
+| `open` | Step has not executed yet |
+| `processing` | The step's action is currently running |
+| `completed` | Action finished |
+| `failed` | Action threw an error |
+| `cancelled` | Action was cancelled |
+| `skipped` | Step did not run due to a condition or error flow |
 
-Ví dụ một template tạo service:
+Example service creation template:
 
 ~~~yaml
 steps:
@@ -126,19 +126,19 @@ steps:
       catalogInfoPath: /catalog-info.yaml
 ~~~
 
-Task detail có thể hiển thị:
+Task details may display:
 
-| Step ID | Step name | Status | Log |
+| Step ID | Step Name | Status | Log |
 | --- | --- | --- | --- |
-| `fetch` | Fetch service skeleton | completed | Đã tải skeleton và render file |
-| `publish` | Publish repository | processing | Đang tạo repository trên GitHub |
-| `register` | Register in Catalog | open | Chờ step publish hoàn tất |
+| `fetch` | Fetch service skeleton | completed | Fetched skeleton and rendered files |
+| `publish` | Publish repository | processing | Creating repository on GitHub |
+| `register` | Register in Catalog | open | Waiting for publish step to complete |
 
-Nếu step `publish` thất bại, step `register` thường bị bỏ qua vì không có output hợp lệ từ step trước.
+If `publish` fails, `register` is typically skipped because it lacks valid output from the preceding step.
 
-### 3.3. Step có điều kiện
+### 3.3. Conditional Steps
 
-Trường `if` trong `spec.steps` có thể quyết định step có được chạy hay không:
+The `if` field in `spec.steps` determines whether a step runs:
 
 ~~~yaml
 steps:
@@ -150,54 +150,54 @@ steps:
       environment: staging
 ~~~
 
-Nếu điều kiện không thỏa, step được đánh dấu `skipped`. Khi đọc log, hãy phân biệt step bị skip do điều kiện với step bị skip vì một step trước đó thất bại.
+If the condition is not met, the step is marked `skipped`. When reading logs, distinguish a step skipped due to a condition from a step skipped because an earlier step failed.
 
-## 4. Theo dõi task trong giao diện Backstage
+## 4. Monitoring Tasks in the Backstage UI
 
-### 4.1. Trang tạo template
+### 4.1. Template Creation Page
 
-Người dùng truy cập `/create`, chọn Template, nhập parameters, xem lại dữ liệu và nhấn Create. Sau khi backend tạo task, frontend nhận task ID và chuyển sang trang theo dõi task.
+Users visit `/create`, select a Template, enter parameters, review the summary, and click Create. Once the backend creates the task, the frontend receives the task ID and transitions to the task tracking page.
 
-Trang task thường hiển thị:
+The task page typically displays:
 
-- Trạng thái tổng thể.
-- Các step theo thứ tự khai báo.
-- Step đang chạy và thời gian bắt đầu/kết thúc.
-- Log của từng step.
-- Nút Cancel khi task còn có thể hủy.
-- Output links khi task hoàn tất, ví dụ repository hoặc Catalog entity.
+- Overall status.
+- Steps in declared order.
+- Currently running step and start/end timestamps.
+- Logs for each step.
+- Cancel button while the task can still be cancelled.
+- Output links when the task completes, such as repository or Catalog entity links.
 
-Nếu task thất bại, chọn step lỗi để xem log liên quan. Hãy tìm **lỗi đầu tiên làm task thất bại**; các step sau bị skip có thể chỉ là hậu quả.
+If the task fails, select the failed step to inspect its logs. Look for the **first error that caused the task to fail**; subsequent skipped steps are usually just consequences.
 
 ### 4.2. Task List
 
-Từ trang Create, mở menu ngữ cảnh ở góc phải phía trên và chọn **Task List** để xem những lần chạy template trước đây. Mỗi lần chạy có task ID riêng, ngay cả khi người dùng chọn cùng một Template và nhập cùng parameters.
+From the Create page, open the top-right context menu and choose **Task List** to view previous template runs. Each run has a unique task ID, even when the user picks the same Template and enters the same parameters.
 
-Task List giúp:
+Task List helps to:
 
-- Tìm task theo người tạo hoặc trạng thái trong phạm vi quyền được cấp.
-- Mở lại task đã hoàn thành/thất bại.
-- Xem log và output của một lần chạy cũ.
-- Chọn Start Over để khởi chạy một task mới từ đầu với parameters được điền sẵn.
+- Filter tasks by creator or status within granted permissions.
+- Reopen completed or failed tasks.
+- Inspect logs and outputs from past runs.
+- Choose Start Over to launch a new task from the beginning with pre-filled parameters.
 
-**Start Over** khác với **Retry**. Start Over tạo một execution mới; Retry gọi lại task cũ theo cơ chế retry của Scaffolder.
+**Start Over** differs from **Retry**. Start Over creates a new execution; Retry re-runs the existing task using Scaffolder's retry mechanism.
 
-### 4.3. Frontend hook theo dõi event stream
+### 4.3. Frontend Hook for Streaming Events
 
-`@backstage/plugin-scaffolder-react` cung cấp hook `useTaskEventStream(taskId)`. Hook trả về trạng thái tổng hợp để giao diện render:
+`@backstage/plugin-scaffolder-react` provides the `useTaskEventStream(taskId)` hook. It returns aggregated state for rendering the UI:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `loading` | Đang tải trạng thái ban đầu hoặc kết nối stream |
-| `error` | Lỗi khi lấy/stream task events |
-| `task` | Task metadata và trạng thái tổng thể |
-| `steps` | Step state được nhóm theo step ID |
-| `stepLogs` | Các dòng log theo từng step ID |
-| `completed` | Task đã kết thúc thành công |
-| `cancelled` | Task đã bị hủy |
-| `output` | Output cuối cùng của task nếu có |
+| `loading` | Loading initial state or connecting to the stream |
+| `error` | Error fetching or streaming task events |
+| `task` | Task metadata and overall status |
+| `steps` | Step states grouped by step ID |
+| `stepLogs` | Log lines grouped by step ID |
+| `completed` | Whether the task finished successfully |
+| `cancelled` | Whether the task was cancelled |
+| `output` | Final task outputs if available |
 
-Ví dụ component:
+Component example:
 
 ~~~tsx
 import { useTaskEventStream } from '@backstage/plugin-scaffolder-react';
@@ -234,38 +234,38 @@ export function TaskProgress({ taskId }: { taskId: string }) {
 }
 ~~~
 
-Các component `Progress` và `ErrorPanel` là UI minh họa, có thể thay bằng component của ứng dụng. Trong giao diện production, cần xử lý cả trường hợp chưa có task metadata, stream reconnect và task đã kết thúc trước khi người dùng mở trang.
+`Progress` and `ErrorPanel` are illustrative UI components and can be replaced with your application's components. In production UIs, also handle missing task metadata, stream reconnects, and tasks that finished before the user opened the page.
 
-## 5. Task API: truy vấn trạng thái và sự kiện
+## 5. Task API: Querying Status and Events
 
-Các endpoint dưới đây thuộc Scaffolder backend. Base URL thường là:
+The endpoints below belong to the Scaffolder backend. The base URL is typically:
 
 ~~~text
 {backend.baseUrl}/api/scaffolder
 ~~~
 
-Trong môi trường local, URL thường bắt đầu bằng `http://localhost:7007/api/scaffolder`. Reverse proxy hoặc backend base URL của tổ chức có thể thay đổi đường dẫn.
+In local environments, URLs usually start with `http://localhost:7007/api/scaffolder`. Reverse proxies or organizational backend base URLs may alter the path.
 
-### 5.1. Các endpoint chính
+### 5.1. Core Endpoints
 
-| Method | Endpoint | Mục đích |
+| Method | Endpoint | Purpose |
 | --- | --- | --- |
-| POST | `/v2/tasks` | Tạo task từ Template và parameters |
-| GET | `/v2/tasks` | Liệt kê task |
-| GET | `/v2/tasks/:taskId` | Lấy metadata và trạng thái task |
-| GET | `/v2/tasks/:taskId/eventstream` | Nhận sự kiện/log trực tiếp bằng SSE |
-| GET | `/v2/tasks/:taskId/events` | Lấy snapshot event đã ghi |
-| POST | `/v2/tasks/:taskId/cancel` | Gửi tín hiệu hủy task |
-| POST | `/v2/tasks/:taskId/retry` | Retry task đã thất bại |
+| POST | `/v2/tasks` | Create a task from a Template and parameters |
+| GET | `/v2/tasks` | List tasks |
+| GET | `/v2/tasks/:taskId` | Retrieve task metadata and status |
+| GET | `/v2/tasks/:taskId/eventstream` | Receive live events/logs via SSE |
+| GET | `/v2/tasks/:taskId/events` | Fetch a snapshot of recorded events |
+| POST | `/v2/tasks/:taskId/cancel` | Send a cancellation signal to the task |
+| POST | `/v2/tasks/:taskId/retry` | Retry a failed task |
 
-Ví dụ lấy trạng thái:
+Example checking status:
 
 ~~~http
 GET /api/scaffolder/v2/tasks/9e82d7b0-4e6a-4c4d-9e8b-7f1d9c1f42a1
 Authorization: Bearer <BACKSTAGE_TOKEN>
 ~~~
 
-Task response thường có các trường:
+A task response typically contains:
 
 ~~~json
 {
@@ -282,46 +282,46 @@ Task response thường có các trường:
 }
 ~~~
 
-Đây là response rút gọn để minh họa cấu trúc; nội dung `spec` thực tế chứa các bước, parameters và metadata của template.
+This is an abbreviated response illustrating the structure; actual `spec` contents include steps, parameters, and template metadata.
 
-### 5.2. Liệt kê task và lọc
+### 5.2. Listing and Filtering Tasks
 
-Task API v2 hỗ trợ lọc theo người tạo và trạng thái, cùng phân trang:
+Task API v2 supports filtering by creator and status, along with pagination:
 
 ~~~http
 GET /api/scaffolder/v2/tasks?createdBy=user:default/jane-doe&status=failed&limit=20&offset=0
 Authorization: Bearer <BACKSTAGE_TOKEN>
 ~~~
 
-Các query parameter thường dùng:
+Common query parameters:
 
-| Parameter | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `createdBy` | EntityRef của người tạo |
-| `status` | Một hoặc nhiều trạng thái cần lọc |
-| `limit` | Số task tối đa trong một trang |
-| `offset` | Số bản ghi bỏ qua |
-| `order` | Thứ tự sắp xếp theo field được API hỗ trợ |
+| `createdBy` | Creator's EntityRef |
+| `status` | One or more statuses to filter |
+| `limit` | Maximum tasks per page |
+| `offset` | Number of records to skip |
+| `order` | Sort order on API-supported fields |
 
-Frontend cũng có `ScaffolderApi.listTasks` với `filterByOwnership: 'owned' | 'all'`, `limit` và `offset`. Kết quả thực tế còn bị giới hạn bởi Permission Framework; filter `all` không có nghĩa người dùng mặc nhiên được xem task của mọi người.
+The frontend also provides `ScaffolderApi.listTasks` with `filterByOwnership: 'owned' | 'all'`, `limit`, and `offset`. Actual results remain constrained by the Permission Framework; filtering by `all` does not mean a user can automatically see everyone else's tasks.
 
-### 5.3. Snapshot events và event stream
+### 5.3. Snapshot Events and Event Stream
 
-Hai endpoint cung cấp hai cách lấy log:
+Two endpoints provide two ways to retrieve logs:
 
-- **Event stream:** giữ kết nối SSE để nhận event mới khi task đang chạy.
-- **Events snapshot:** trả về danh sách event đã có tại thời điểm truy vấn.
+- **Event stream:** keeps an SSE connection open to receive new events while the task runs.
+- **Events snapshot:** returns the list of events recorded at the moment of the query.
 
-Ví dụ lấy event snapshot:
+Example fetching an event snapshot:
 
 ~~~http
 GET /api/scaffolder/v2/tasks/9e82d7b0-4e6a-4c4d-9e8b-7f1d9c1f42a1/events?after=12
 Authorization: Bearer <BACKSTAGE_TOKEN>
 ~~~
 
-`after` là event ID dùng để lấy sự kiện sau một mốc đã biết, hữu ích khi client cần tiếp tục đọc sau khi reconnect hoặc phân trang theo tiến trình sự kiện.
+`after` is an event ID used to fetch events following a known checkpoint, which is helpful when a client resumes reading after reconnecting or paginates through event history.
 
-Event có cấu trúc khái quát:
+General event structure:
 
 ~~~json
 {
@@ -337,28 +337,28 @@ Event có cấu trúc khái quát:
 }
 ~~~
 
-Các loại event được dùng trong task stream gồm:
+Event types used in the task stream include:
 
-| Event type | Ý nghĩa |
+| Event Type | Meaning |
 | --- | --- |
-| `log` | Có log hoặc thay đổi trạng thái liên quan tới step |
-| `completion` | Task phát event hoàn tất |
-| `cancelled` | Task bị hủy |
-| `recovered` | Task được khôi phục sau sự cố worker khi recovery được bật |
+| `log` | Log message or step-related status change |
+| `completion` | Task emitted a completion event |
+| `cancelled` | Task was cancelled |
+| `recovered` | Task was recovered after a worker incident when recovery is enabled |
 
-Không phải mọi event đều có đủ `stepId` hoặc `status`; hai trường này là optional trong event body.
+Not every event includes both `stepId` and `status`; both fields are optional in the event body.
 
-### 5.4. SSE và long polling
+### 5.4. SSE and Long Polling
 
-Frontend mặc định có thể sử dụng EventStream để nhận log liên tục. Nếu kết nối SSE bị proxy hoặc mạng đóng sớm, Scaffolder có tùy chọn long polling làm phương án thay thế.
+By default, the frontend can use `EventStream` to receive logs continuously. If SSE connections are closed prematurely by proxies or networks, Scaffolder offers long polling as an alternative.
 
-Tài liệu frontend hiện hành hướng dẫn đăng ký `ScaffolderClient` với `useLongPollingLogs: true` trong `packages/app/src/apis.ts` khi gặp lỗi event stream đóng sớm. Tùy phiên bản Backstage, import `ScaffolderClient` có thể nằm ở `@backstage/plugin-scaffolder` hoặc đã được chuyển sang `@backstage/plugin-scaffolder-common`; hãy dùng API đúng với package đang cài.
+Current frontend docs describe registering `ScaffolderClient` with `useLongPollingLogs: true` in `packages/app/src/apis.ts` when encountering premature event stream disconnections. Depending on your Backstage version, `ScaffolderClient` may be imported from `@backstage/plugin-scaffolder` or moved to `@backstage/plugin-scaffolder-common`; use the API matching your installed packages.
 
-## 6. Ghi log trong custom action
+## 6. Logging Inside Custom Actions
 
-Custom action nhận `ctx.logger` là LoggerService để ghi thông tin trong quá trình thực thi. Những log này giúp người dùng và đội Platform biết action đang làm gì.
+Custom actions receive `ctx.logger` as a `LoggerService` to log progress during execution. These logs help users and Platform teams understand what an action is doing.
 
-Ví dụ:
+Example:
 
 ~~~ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -391,18 +391,18 @@ export const createRepositoryCheckAction = () =>
   });
 ~~~
 
-`checkRepository` là hàm nghiệp vụ minh họa cần được triển khai. Ví dụ thể hiện cách log các mốc có ích và để lỗi được truyền về task engine. Không log raw request, token hoặc nội dung secret để tìm lỗi.
+`checkRepository` is an illustrative domain function that must be implemented. The example shows logging useful milestones and letting errors propagate to the task engine. Never log raw requests, tokens, or secret contents when debugging.
 
-### 6.1. Viết log có ích
+### 6.1. Writing Useful Logs
 
-Một log tốt nên trả lời được:
+Good logs answer:
 
-- Action đang thực hiện công việc gì?
-- Đang thao tác trên resource nào (dùng ID/slug không nhạy cảm)?
-- Kết quả thành công hay thất bại?
-- Nếu lỗi, bước kiểm tra tiếp theo là gì?
+- What work is the action currently doing?
+- Which resource is being acted upon (using non-sensitive IDs/slugs)?
+- Did it succeed or fail?
+- If it failed, what should be checked next?
 
-Ví dụ:
+Example:
 
 ~~~ts
 ctx.logger.info('Creating repository', {
@@ -415,18 +415,18 @@ ctx.logger.info('Repository created', {
 });
 ~~~
 
-Không ghi:
+Do not log:
 
-- Access token, refresh token, password hoặc API key.
-- Secret value được truyền qua `environment.secrets`.
-- Toàn bộ headers hoặc request body có thể chứa credential.
-- Nội dung file cấu hình có private key hoặc thông tin kết nối.
+- Access tokens, refresh tokens, passwords, or API keys.
+- Secret values passed via `environment.secrets`.
+- Full headers or request bodies that might contain credentials.
+- Configuration file contents containing private keys or connection credentials.
 
-Backstage tự động mask secrets trong Scaffolder logs và secrets chỉ khả dụng cho backend actions, không gửi về frontend. Tuy nhiên, masking không thay thế việc thiết kế log an toàn: custom action không nên tự ghép secret vào message, error hoặc URL.
+Backstage automatically masks secrets in Scaffolder logs, and secrets are available only to backend actions and never sent to the frontend. However, masking does not replace safe log design: custom actions must not interpolate secrets into messages, errors, or URLs.
 
-### 6.2. Không nuốt lỗi
+### 6.2. Do Not Swallow Errors
 
-Khi action gặp lỗi, cần ném lỗi để task engine đánh dấu step là failed:
+When an action encounters a failure, throw an error so the task engine marks the step `failed`:
 
 ~~~ts
 try {
@@ -437,30 +437,30 @@ try {
 }
 ~~~
 
-Ví dụ trên cố ý trả thông báo đã làm sạch. Trong thực tế, có thể wrap lỗi với nguyên nhân kỹ thuật không nhạy cảm và giữ cause để backend log/monitoring điều tra. Không chỉ log lỗi rồi return bình thường; nếu return thành công, Scaffolder có thể đánh dấu step completed dù công việc chưa hoàn tất.
+The example intentionally throws a sanitized message. In practice, you can wrap errors with non-sensitive technical causes and preserve causes for backend log/monitoring investigation. Never just log an error and return normally; returning normally causes Scaffolder to mark the step `completed` even though the work failed.
 
-### 6.3. Phân biệt task log và backend log
+### 6.3. Distinguishing Task Logs and Backend Logs
 
-| Nơi ghi | Mục đích | Người xem |
+| Log Destination | Purpose | Audience |
 | --- | --- | --- |
-| Task event/log | Tiến độ và thông báo liên quan trực tiếp tới từng step | Người chạy template và người có quyền đọc task |
-| Backend application log | Stack trace, lỗi database, lỗi worker, integration và hạ tầng | Đội vận hành/platform |
-| Audit event | Ai tạo, xem, hủy, retry hoặc stream task; khi nào và kết quả | Security/Compliance/Platform |
-| Log hệ thống ngoài | Request và trạng thái từ Git provider, cloud, CI/CD | Đội sở hữu hệ thống ngoài |
+| Task events/logs | Step-specific progress and notifications | Template runner and users permitted to read the task |
+| Backend application logs | Stack traces, database errors, worker errors, integrations, and infrastructure | Operations/platform team |
+| Audit events | Who created, viewed, cancelled, retried, or streamed tasks; when and with what outcome | Security/Compliance/Platform |
+| External system logs | Requests and states in Git providers, cloud, CI/CD | Owners of the external systems |
 
-Task log không thay thế backend log hoặc audit log. Khi điều tra sự cố production, cần ghép task ID, step ID và timestamp giữa các nguồn log.
+Task logs do not replace backend logs or audit logs. When investigating production incidents, correlate task ID, step ID, and timestamps across all log sources.
 
-## 7. Khi một step thất bại
+## 7. When a Step Fails
 
-Theo mặc định, khi một step lỗi:
+By default, when a step errors:
 
-1. Scaffolder ghi log và đánh dấu step là `failed`.
-2. Task được đánh dấu `failed`.
-3. Các step tiếp theo không chạy và thường hiển thị `skipped`.
-4. Người dùng có thể mở step lỗi để xem log.
-5. Người vận hành xác định nguyên nhân trước khi retry hoặc Start Over.
+1. Scaffolder logs the error and marks the step `failed`.
+2. The task is marked `failed`.
+3. Subsequent steps do not run and usually show `skipped`.
+4. Users can open the failed step to inspect logs.
+5. Operators identify the root cause before retrying or using Start Over.
 
-Ví dụ:
+Example:
 
 ~~~text
 Task: nodejs-service
@@ -472,11 +472,11 @@ register    skipped
 notify      skipped
 ~~~
 
-Nếu `publish` lỗi vì repository đã tồn tại, step `register` không có repository URL hợp lệ để đăng ký. Việc nó bị skip không phải lỗi độc lập thứ hai.
+If `publish` fails because the repository already exists, `register` lacks a valid repository URL to register. Its `skipped` status is not a second independent error.
 
-### 7.1. Chạy cleanup sau lỗi
+### 7.1. Running Cleanup After Errors
 
-Template có thể dùng status check functions `failure()` và `always()` trong trường `if` để chạy cleanup hoặc audit step sau khi có lỗi:
+Templates can use the status check functions `failure()` and `always()` in the `if` field to run cleanup or audit steps after a failure:
 
 ~~~yaml
 steps:
@@ -507,41 +507,41 @@ steps:
       message: 'Scaffolder workflow reached its final stage'
 ~~~
 
-`failure()` chỉ chạy step khi một step trước đó thất bại; `always()` chạy bất kể các step trước thành công hay thất bại. Dùng cleanup để xử lý tài nguyên đã tạo dở, nhưng cleanup cũng có thể thất bại và cần log riêng.
+`failure()` runs a step only when an earlier step failed; `always()` runs regardless of whether earlier steps succeeded or failed. Use cleanup to handle partially created resources, keeping in mind that cleanup itself can fail and needs dedicated logging.
 
-Không đặt một bước cleanup có tính phá hủy ở `always()` nếu nó có thể xóa tài nguyên đã tạo thành công. Hãy thiết kế điều kiện và kiểm tra trạng thái resource trước khi thực hiện.
+Do not place a destructive cleanup step under `always()` if it could delete resources created by a successful run. Design conditions carefully and verify resource state before acting.
 
-### 7.2. Chẩn đoán theo step
+### 7.2. Step-by-Step Diagnosis
 
-Khi thấy step failed:
+When seeing a `failed` step:
 
-1. Xác định `stepId` và action ID.
-2. Tìm log đầu tiên có thông báo lỗi, không chỉ xem dòng cuối.
-3. Đọc input đã truyền cho action nhưng tránh hiển thị secret.
-4. Kiểm tra output của step trước nếu action hiện tại phụ thuộc vào output đó.
-5. Đối chiếu backend logs tại cùng timestamp và task ID.
-6. Kiểm tra hệ thống ngoài: Git provider, Catalog, cloud API, registry hoặc deployment platform.
-7. Xác định side effect đã xảy ra trước khi chọn retry hay Start Over.
+1. Identify the `stepId` and action ID.
+2. Look for the first log entry with an error message, not just the final line.
+3. Review inputs passed to the action without exposing secrets.
+4. Check outputs from preceding steps if the current action depends on them.
+5. Cross-reference backend logs at the same timestamp and task ID.
+6. Check external systems: Git provider, Catalog, cloud APIs, registries, or deployment platforms.
+7. Assess side effects that already occurred before choosing Retry or Start Over.
 
-## 8. Hủy task và giới hạn của cancellation
+## 8. Cancelling Tasks and Limitations of Cancellation
 
-Người dùng có thể chọn Cancel trên trang task hoặc gọi:
+Users can click Cancel on the task page or call:
 
 ~~~http
 POST /api/scaffolder/v2/tasks/{taskId}/cancel
 Authorization: Bearer <BACKSTAGE_TOKEN>
 ~~~
 
-Backend gửi tín hiệu hủy tới Task Broker. Khi task bị hủy:
+The backend sends a cancel signal to the Task Broker. When a task is cancelled:
 
-- Các step tiếp theo sẽ không được thực thi theo luồng bình thường.
-- Step đang chạy chỉ dừng ngay nếu action hỗ trợ cancellation.
-- Nếu action đang gọi API ngoài nhưng không truyền abort signal hoặc không có cơ chế dừng, request ngoài có thể tiếp tục.
-- Một side effect đã hoàn thành trước lúc hủy không tự động được rollback.
+- Subsequent steps will not be executed in the normal flow.
+- The currently running step stops immediately only if the action supports cancellation.
+- If an action is calling an external API without passing an abort signal or lacking stop handling, the external request may continue.
+- Side effects already completed before cancellation are not automatically rolled back.
 
-### 8.1. Hỗ trợ cancellation trong custom action
+### 8.1. Supporting Cancellation in Custom Actions
 
-Action context có `signal?: AbortSignal`. Custom action nên truyền signal tới API/fetch hoặc thư viện hỗ trợ cancellation:
+The action context provides `signal?: AbortSignal`. Custom actions should pass the signal to APIs/`fetch` or libraries supporting cancellation:
 
 ~~~ts
 async handler(ctx) {
@@ -560,37 +560,37 @@ async handler(ctx) {
 }
 ~~~
 
-Nếu thư viện ngoài không hỗ trợ AbortSignal, action cần có timeout, kiểm tra trạng thái và cơ chế cleanup phù hợp. Không nên hứa rằng Cancel sẽ đảo ngược thao tác đã gửi tới GitHub, cloud hoặc hệ thống triển khai.
+If an external library does not accept `AbortSignal`, the action needs timeouts, state checks, and proper cleanup mechanisms. Never promise that Cancel reverses operations already delivered to GitHub, cloud providers, or deployment systems.
 
-## 9. Retry, Start Over và task recovery
+## 9. Retry, Start Over, and Task Recovery
 
-Ba cơ chế có mục đích khác nhau:
+These three mechanisms serve distinct purposes:
 
-| Cơ chế | Hành vi | Dùng khi |
+| Mechanism | Behavior | When to Use |
 | --- | --- | --- |
-| Retry | Tiếp tục chạy lại task đã lỗi theo cơ chế retry của backend | Lỗi tạm thời hoặc đã khắc phục nguyên nhân |
-| Start Over | Tạo một task execution mới từ đầu, parameters cũ được điền sẵn và có thể chỉnh | Muốn chạy lại toàn bộ workflow hoặc đổi input |
-| Task Recovery | Backend tự khôi phục task bị worker crash/timeout khi cấu hình bật | Cần tăng khả năng tiếp tục task sau sự cố hạ tầng |
+| Retry | Re-runs a failed task per backend retry behavior | Transient failures or after root cause is fixed |
+| Start Over | Creates a new task execution from scratch with previous parameters pre-filled and editable | Wanting to re-run the entire workflow or modify inputs |
+| Task Recovery | Backend automatically recovers tasks affected by worker crash/timeout when configured | Improving task resilience across infrastructure incidents |
 
-### 9.1. Retry không luôn có cùng semantics
+### 9.1. Retry Does Not Always Share Identical Semantics
 
-Scaffolder API có endpoint:
+The Scaffolder API provides the endpoint:
 
 ~~~http
 POST /api/scaffolder/v2/tasks/{taskId}/retry
 Authorization: Bearer <BACKSTAGE_TOKEN>
 ~~~
 
-API trả task ID cho execution được retry. Tài liệu API mô tả retry bắt đầu task lại từ điểm thất bại. Tuy nhiên, hành vi cụ thể phụ thuộc task recovery:
+The API returns a task ID for the retried execution. API docs describe retry as restarting the task from the point of failure. However, exact behavior depends on task recovery:
 
-- Khi task recovery được bật, các step đã hoàn thành được bỏ qua; Scaffolder tiếp tục từ step chưa hoàn tất và khôi phục step outputs.
-- Khi task recovery tắt (mặc định), retry chạy lại các step theo hành vi cũ; secrets bị xóa khi task được claim và các step có thể chạy lại từ đầu.
+- When task recovery is enabled, completed steps are skipped; Scaffolder resumes from the incomplete step and restores step outputs.
+- When task recovery is disabled (default), retry re-runs steps under legacy behavior; secrets are cleared when the task is claimed and steps may execute again from the start.
 
-Do đó, trước khi retry task đã publish repository hoặc tạo cloud resource, phải kiểm tra xem lần chạy trước đã tạo side effect nào. Retry không thay thế việc xác minh trạng thái resource bên ngoài.
+Therefore, before retrying a task that published a repository or provisioned cloud resources, check which side effects the prior run already created. Retry is not a substitute for verifying external resource state.
 
-### 9.2. Task recovery
+### 9.2. Task Recovery
 
-Cấu hình cơ bản:
+Basic configuration:
 
 ~~~yaml
 scaffolder:
@@ -599,19 +599,19 @@ scaffolder:
     staleTimeout: { seconds: 30 }
 ~~~
 
-Khi bật recovery:
+When recovery is enabled:
 
-- Task ở trạng thái `processing` nhưng heartbeat stale có thể được đưa về `open`.
-- Secrets được giữ tới khi task đạt trạng thái kết thúc (`completed` hoặc `failed`).
-- Các step đã hoàn thành được bỏ qua khi tiếp tục.
-- Step outputs đã hoàn tất được phục hồi để các step sau dùng lại.
-- Event `recovered` có thể được phát để UI biết task đã được khôi phục.
+- Tasks in `processing` with a stale heartbeat can be returned to `open`.
+- Secrets are retained until the task reaches a terminal state (`completed` or `failed`).
+- Completed steps are skipped upon resumption.
+- Outputs from completed steps are restored for subsequent steps.
+- A `recovered` event may be emitted so the UI knows the task was recovered.
 
-`lastHeartbeatAt` trên task giúp nhận biết thời điểm worker gần nhất báo heartbeat. Nếu task ở `processing` quá lâu mà heartbeat không đổi, hãy kiểm tra worker, database, process và recovery configuration trước khi kết luận action bị treo.
+`lastHeartbeatAt` on a task helps identify when a worker last reported a heartbeat. If a task stays in `processing` too long without heartbeat updates, inspect workers, database, processes, and recovery configuration before concluding an action is hung.
 
-### 9.3. Workspace serialization là cấu hình riêng
+### 9.3. Workspace Serialization Is Configured Separately
 
-Bật `taskRecovery.enabled` không tự động lưu toàn bộ filesystem workspace. Nếu task tạo file trong workspace và cần giữ file đó sau khi worker restart, phải cài workspace provider và cấu hình riêng:
+Enabling `taskRecovery.enabled` does not automatically persist the entire workspace filesystem. If a task creates files in the workspace and needs them preserved after a worker restart, install and configure a workspace provider separately:
 
 ~~~yaml
 scaffolder:
@@ -623,14 +623,14 @@ scaffolder:
       name: acme-scaffolder-workspaces
 ~~~
 
-Provider phải được cài và đăng ký trong backend. Các lựa chọn được tài liệu hóa gồm:
+The provider must be installed and registered in the backend. Documented options include:
 
-| Provider | Đặc điểm |
+| Provider | Characteristics |
 | --- | --- |
-| `database` | Lưu workspace vào database; giới hạn 50 MB và phù hợp development, không khuyến nghị production |
-| `gcpBucket` | Lưu workspace trong Google Cloud Storage; cần cấu hình workload identity và bucket |
+| `database` | Stores workspaces in the database; 50 MB limit, suitable for development, not recommended for production |
+| `gcpBucket` | Stores workspaces in Google Cloud Storage; requires workload identity and bucket configuration |
 
-Ví dụ cài module GCP:
+Example installing the GCP module:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-gcp
@@ -641,21 +641,21 @@ yarn --cwd packages/backend add @backstage/plugin-scaffolder-backend-module-gcp
 backend.add(import('@backstage/plugin-scaffolder-backend-module-gcp'));
 ~~~
 
-Không cấu hình `workspaceProvider` nếu chưa cài và đăng ký module tương ứng; backend có thể từ chối provider chưa được đăng ký.
+Do not configure `workspaceProvider` without installing and registering its corresponding module; the backend may reject unregistered providers.
 
-### 9.4. Thiết kế action idempotent
+### 9.4. Designing Idempotent Actions
 
-Khi task có thể retry hoặc recovery, một action có thể được gọi lại dù lần gọi trước đã tạo side effect. Ví dụ action tạo repository có thể tạo thành công ở Git provider, nhưng worker crash trước khi Scaffolder ghi nhận step hoàn tất.
+When tasks can be retried or recovered, an action may be invoked again even if the previous call already produced a side effect. For example, a repository creation action may succeed at the Git provider before the worker crashes prior to Scaffolder recording step completion.
 
-Action nên:
+Actions should:
 
-- Kiểm tra resource đã tồn tại trước khi tạo.
-- Dùng idempotency key hoặc external operation ID nếu API hỗ trợ.
-- Lưu/checkpoint kết quả của side effect đã hoàn tất.
-- Nếu resource đã tồn tại và thuộc đúng task, trả lại kết quả hiện có thay vì tạo trùng.
-- Không xóa resource đã tồn tại trước task nếu không chứng minh được task sở hữu nó.
+- Check whether the resource already exists before creating it.
+- Use idempotency keys or external operation IDs if supported by the API.
+- Checkpoint results of completed side effects.
+- If the resource already exists and belongs to the right task, return the existing result instead of creating a duplicate.
+- Never delete resources that existed prior to the task without proving the task owns them.
 
-Ví dụ dùng checkpoint:
+Example using a checkpoint:
 
 ~~~ts
 const repository = await ctx.checkpoint({
@@ -670,68 +670,68 @@ const repository = await ctx.checkpoint({
 ctx.output('repositoryUrl', repository.url);
 ~~~
 
-Checkpoint lưu kết quả thành công theo key trong phạm vi task. Nếu task được phục hồi và key đã hoàn thành, callback có thể được bỏ qua và giá trị đã lưu được trả lại. Khi thay đổi kiểu output hoặc semantics của checkpoint, hãy đổi key version như `createRepository.v2`.
+Checkpoints persist successful results by key within the task's scope. If the task is recovered and the key has already completed, the callback can be skipped and the stored value returned. When changing the output type or semantics of a checkpoint, bump the key version, such as `createRepository.v2`.
 
-## 10. Quyền đọc, hủy và retry task
+## 10. Permissions to Read, Cancel, and Retry Tasks
 
-Task logs có thể chứa thông tin về repository, tên resource và trạng thái triển khai. Vì vậy, không phải mọi user đều được phép xem tất cả task.
+Task logs can contain information about repositories, resource names, and deployment status. Thus, not every user should be allowed to view all tasks.
 
-Scaffolder tích hợp Permission Framework với các permission chính:
+Scaffolder integrates with the Permission Framework via these core permissions:
 
-| Permission | Mục đích |
+| Permission | Purpose |
 | --- | --- |
-| `scaffolder.task.read` | Đọc task và log/sự kiện của task |
-| `scaffolder.task.cancel` | Hủy task |
-| `scaffolder.task.create` | Tạo task mới và được dùng trong kiểm tra retry |
+| `scaffolder.task.read` | Read tasks and task logs/events |
+| `scaffolder.task.cancel` | Cancel tasks |
+| `scaffolder.task.create` | Create new tasks and used during retry checks |
 
-Các permission exports này hiện được cung cấp qua alpha entry point `@backstage/plugin-scaffolder-common/alpha`; hãy đối chiếu package/version đang cài trước khi import. Plugin kiểm tra quyền ở backend, còn policy quyết định user nào được đọc, tạo hoặc hủy task.
+These permission exports are currently provided through the alpha entry point `@backstage/plugin-scaffolder-common/alpha`; check your installed package/version before importing. The plugin enforces permissions on the backend, while the policy decides which users can read, create, or cancel tasks.
 
-Backend kiểm tra task-level authorization theo principal và policy:
+The backend enforces task-level authorization by principal and policy:
 
-- GET task và đọc event stream cần quyền đọc task.
-- Cancel cần quyền cancel và quyền đọc task.
-- Retry cần quyền tạo task và quyền đọc task gốc.
-- List task có thể lọc theo ownership conditions để người dùng chỉ nhìn thấy task được phép.
+- `GET` task and reading event streams require task read permission.
+- Cancel requires cancel permission and task read permission.
+- Retry requires task create permission and read permission on the original task.
+- Listing tasks can be filtered by ownership conditions so users see only permitted tasks.
 
-Ví dụ policy có thể cho phép user đọc/hủy task do chính họ tạo; nhóm Platform có quyền xem tất cả task; một nhóm operator được retry task thuộc service mà họ quản lý. Hãy định nghĩa các quy tắc này trong Permission Policy thay vì chỉ ẩn nút Cancel/Retry ở frontend.
+For example, a policy can allow users to read/cancel tasks they created; the Platform team can view all tasks; an operations group can retry tasks belonging to services they manage. Define these rules in the Permission Policy instead of merely hiding Cancel/Retry buttons in the frontend.
 
-## 11. Audit events và khả năng truy vết
+## 11. Audit Events and Traceability
 
-Task logs mô tả tiến trình bên trong workflow; Audit Events ghi nhận hoạt động truy cập và thao tác với Scaffolder.
+Task logs describe progress inside a workflow; Audit Events record access and operations performed on Scaffolder.
 
-Scaffolder backend phát audit event với `eventId: task` và `actionType` tương ứng:
+The Scaffolder backend emits audit events with `eventId: task` and corresponding `actionType`:
 
-| actionType | Hoạt động |
+| actionType | Activity |
 | --- | --- |
-| `create` | Tạo task |
-| `list` | Liệt kê task |
-| `get` | Xem task |
-| `cancel` | Hủy task |
+| `create` | Create task |
+| `list` | List tasks |
+| `get` | View task |
+| `cancel` | Cancel task |
 | `retry` | Retry task |
-| `stream` | Mở task event stream |
-| `events` | Đọc snapshot event |
-| `dry-run` | Chạy dry-run task |
-| `stale-cancel` | Hệ thống tự động hủy task stale |
-| `execute` | Bắt đầu/kết thúc thực thi task thật; không phát sinh cho dry-run |
+| `stream` | Open task event stream |
+| `events` | Read event snapshot |
+| `dry-run` | Run dry-run task |
+| `stale-cancel` | System automatically cancels stale task |
+| `execute` | Start/end real task execution; not emitted for dry-runs |
 
-Với audit event của dry-run, metadata có `meta.isDryLog: true` để phân biệt với execution thật.
+For dry-run audit events, metadata includes `meta.isDryLog: true` to distinguish them from real executions.
 
-Để điều tra một lần chạy:
+To investigate a run:
 
-1. Lấy task ID từ UI/API.
-2. Xem task metadata và `createdAt`.
-3. Xem step status và event log.
-4. Ghi lại step ID, event ID và timestamp có lỗi.
-5. Tìm audit event create/execute/cancel/retry cùng task ID.
-6. Đối chiếu backend log và log của hệ thống ngoài.
+1. Obtain the task ID from the UI/API.
+2. Inspect task metadata and `createdAt`.
+3. Inspect step statuses and event logs.
+4. Note the failing `stepId`, `eventId`, and timestamp.
+5. Locate `create`/`execute`/`cancel`/`retry` audit events sharing the task ID.
+6. Correlate backend logs and external system logs.
 
-Không nên dùng task log làm audit trail bất biến duy nhất. Nếu tổ chức cần lưu lịch sử dài hạn, hãy chuyển audit events và log vận hành sang hệ thống observability/SIEM phù hợp với chính sách retention.
+Do not treat task logs as the sole immutable audit trail. If your organization requires long-term history, forward audit events and operational logs to an observability/SIEM system aligned with retention policies.
 
-## 12. Bảo vệ secrets trong log và task details
+## 12. Protecting Secrets in Logs and Task Details
 
-Scaffolder hỗ trợ secret parameters và `scaffolder.defaultEnvironment.secrets`. Secrets chỉ được cung cấp cho backend actions, không hiển thị trong frontend form. Backstage tự động mask secrets trong task logs.
+Scaffolder supports secret parameters and `scaffolder.defaultEnvironment.secrets`. Secrets are supplied only to backend actions and never displayed in frontend forms. Backstage automatically masks secrets in task logs.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 scaffolder:
@@ -741,7 +741,7 @@ scaffolder:
       REGISTRY_TOKEN: ${REGISTRY_TOKEN}
 ~~~
 
-Action có thể dùng:
+Actions can consume them:
 
 ~~~yaml
 steps:
@@ -752,114 +752,114 @@ steps:
       token: ${{ environment.secrets.REGISTRY_TOKEN }}
 ~~~
 
-Quy tắc:
+Rules:
 
-- Không log secret dù hệ thống có masking.
-- Không đưa secret vào output, URL, error message hoặc generated file.
-- Không đưa raw parameters chứa secret vào audit event.
-- Chỉ truyền secret tới action thực sự cần.
-- Hạn chế người có quyền đọc task và event logs.
-- Khi bật task recovery, hiểu rõ secrets được giữ tới terminal state; bảo vệ database/workspace và giới hạn quyền vận hành tương ứng.
+- Never log secrets even though masking exists.
+- Never put secrets into outputs, URLs, error messages, or generated files.
+- Never put raw parameters containing secrets into audit events.
+- Pass secrets only to actions that genuinely need them.
+- Restrict who holds permission to read tasks and event logs.
+- When task recovery is enabled, recognize that secrets persist until terminal state; secure databases/workspaces and restrict operator access accordingly.
 
-## 13. Troubleshooting theo triệu chứng
+## 13. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | What to Check |
 | --- | --- | --- |
-| Task ở `open` quá lâu | Worker chưa claim, worker dừng hoặc concurrency limit | Kiểm tra worker logs, process và queue |
-| Task ở `processing` nhưng không có log mới | Action đang chờ API ngoài, worker treo hoặc stream bị đứt | Kiểm tra heartbeat, backend logs và hệ thống ngoài |
-| Task báo failed ở step publish | Token thiếu quyền, repo đã tồn tại, branch/ruleset hoặc API lỗi | Mở log step publish và kiểm tra Git provider |
-| Step sau bị skipped | Step trước failed hoặc điều kiện `if` không thỏa | Kiểm tra lỗi đầu tiên và step condition |
-| Cancel không dừng action ngay | Action không hỗ trợ AbortSignal hoặc request ngoài đã gửi | Kiểm tra `ctx.signal` và trạng thái resource ngoài |
-| Retry tạo repository trùng | Action không idempotent hoặc task recovery chưa bật | Kiểm tra side effect và idempotency/checkpoint |
-| Task không được phục hồi | `taskRecovery.enabled` chưa bật, heartbeat chưa stale hoặc workspace provider sai | Kiểm tra config, worker và module provider |
-| Task recovery bỏ qua step đã hoàn tất | Đây là hành vi mong đợi khi recovery bật | Kiểm tra step outputs và checkpoint |
-| Task không có workspace file sau restart | Recovery bật nhưng workspace serialization chưa bật | Cài và cấu hình workspace provider |
-| Event stream đóng sớm | Proxy/network đóng SSE | Kiểm tra EventStream; cân nhắc `useLongPollingLogs: true` |
-| Không xem được task/log | Thiếu `scaffolder.task.read` hoặc task-level condition không thỏa | Kiểm tra identity và Permission Policy |
-| Không hủy được task | Thiếu `task.cancel` hoặc task không còn ở trạng thái có thể hủy | Kiểm tra permission và task status |
-| Không retry được task | Thiếu `task.create` hoặc không có quyền đọc task gốc | Kiểm tra policy và ownership |
-| Task hoàn tất nhưng repository không thấy | Output link sai hoặc publish action trả URL khác | Kiểm tra output và Git provider |
-| Log không có nội dung action | Custom action không dùng `ctx.logger` | Bổ sung log theo các mốc nghiệp vụ |
-| Lỗi chỉ thấy ở backend log | Exception bị wrap/không được ghi vào task log | Giữ lỗi có thông báo an toàn và đối chiếu task ID |
+| Task stays `open` too long | Worker has not claimed task, worker stopped, or concurrency limit | Check worker logs, processes, and queue |
+| Task `processing` with no new logs | Action waiting on external API, hung worker, or broken stream | Check heartbeat, backend logs, and external systems |
+| Task reports `failed` at publish step | Token lacks permissions, repo already exists, branch/ruleset, or API error | Open publish step logs and check Git provider |
+| Subsequent step is `skipped` | Earlier step failed or `if` condition unmet | Check the first error and step condition |
+| Cancel does not stop action immediately | Action lacks `AbortSignal` support or external request already sent | Check `ctx.signal` and external resource state |
+| Retry creates duplicate repository | Action is not idempotent or task recovery disabled | Check side effects and idempotency/checkpoints |
+| Task does not recover | `taskRecovery.enabled` off, heartbeat not stale, or bad workspace provider | Check config, worker, and provider module |
+| Task recovery skips completed steps | Expected behavior when recovery is enabled | Check step outputs and checkpoints |
+| Task loses workspace files after restart | Recovery enabled without workspace serialization | Install and configure a workspace provider |
+| Event stream closes prematurely | Proxy/network closing SSE | Check EventStream; consider `useLongPollingLogs: true` |
+| Cannot view task/logs | Missing `scaffolder.task.read` or task-level condition unmet | Check identity and Permission Policy |
+| Cannot cancel task | Missing `task.cancel` or task no longer in a cancellable state | Check permissions and task status |
+| Cannot retry task | Missing `task.create` or no read permission on original task | Check policy and ownership |
+| Task completed but repository missing | Wrong output link or publish action returned different URL | Check outputs and Git provider |
+| Logs lack action details | Custom action does not use `ctx.logger` | Add logging at key domain milestones |
+| Error visible only in backend logs | Exception wrapped/not logged to task logs | Throw sanitized safe errors and correlate by task ID |
 
-### 13.1. Event stream đóng sớm
+### 13.1. Event Stream Closes Prematurely
 
-Nếu trang task không cập nhật log nhưng task vẫn chạy:
+If the task page stops updating logs while the task is still running:
 
-1. Mở Developer Tools → Network.
-2. Tìm request `/api/scaffolder/v2/tasks/{taskId}/eventstream`.
-3. Kiểm tra response có `Content-Type: text/event-stream` không.
-4. Kiểm tra reverse proxy/load balancer có timeout hoặc buffering SSE không.
-5. Xem backend logs khi client disconnect.
-6. Nếu cần, cấu hình Scaffolder client dùng long polling thay cho EventStream.
+1. Open Developer Tools -> Network.
+2. Locate the `/api/scaffolder/v2/tasks/{taskId}/eventstream` request.
+3. Check whether the response has `Content-Type: text/event-stream`.
+4. Check whether reverse proxies/load balancers time out or buffer SSE.
+5. Inspect backend logs when the client disconnects.
+6. If necessary, configure the Scaffolder client to use long polling instead of EventStream.
 
-Không kết luận task thất bại chỉ vì browser mất kết nối. Có thể tải lại trang Task Page hoặc lấy task/event snapshot qua API.
+Do not conclude a task failed simply because the browser lost connection. You can reload the Task Page or fetch the task/event snapshot via API.
 
-### 13.2. Task stale
+### 13.2. Stale Tasks
 
-Nếu task ở `processing` nhưng heartbeat không đổi:
+If a task stays in `processing` without heartbeat updates:
 
-1. Xác định worker nào đã claim task.
-2. Kiểm tra log worker tại thời điểm `lastHeartbeatAt`.
-3. Kiểm tra API ngoài có request bị treo hoặc timeout không.
-4. Nếu recovery bật, xác minh `staleTimeout` và workspace provider.
-5. Nếu recovery tắt, đánh giá side effect trước khi hủy hoặc tạo task mới.
+1. Identify which worker claimed the task.
+2. Check worker logs around `lastHeartbeatAt`.
+3. Check external APIs for hung requests or timeouts.
+4. If recovery is enabled, verify `staleTimeout` and workspace provider.
+5. If recovery is disabled, evaluate side effects before cancelling or starting a new task.
 
-Không tự động xóa task chỉ vì không có log mới; một action có thể đang chờ một thao tác ngoài kéo dài.
+Do not delete a task automatically just because there are no new logs; an action might be waiting on a long-running external operation.
 
-## 14. Checklist vận hành cho DEVOPS_BACKSTAGE
+## 14. Operational Checklist for DEVOPS_BACKSTAGE
 
-### Theo dõi tiến độ
+### Progress Tracking
 
-- [ ] Mỗi lần chạy có task ID được lưu và có thể truy cập lại.
-- [ ] Task List lọc theo ownership/status phù hợp.
-- [ ] Task detail hiển thị status, step và log.
-- [ ] Event stream hoặc long polling hoạt động sau reload/reconnect.
-- [ ] Có thể phân biệt step failed, skipped và cancelled.
-- [ ] Output links được kiểm tra sau khi task completed.
+- [ ] Every run has a persisted task ID that can be revisited.
+- [ ] Task List filters appropriately by ownership/status.
+- [ ] Task details show statuses, steps, and logs.
+- [ ] Event stream or long polling works after reload/reconnect.
+- [ ] `failed`, `skipped`, and `cancelled` steps are clearly distinguishable.
+- [ ] Output links are verified after the task becomes `completed`.
 
-### Xử lý lỗi và phục hồi
+### Error Handling and Recovery
 
-- [ ] Custom actions log các mốc nghiệp vụ có ích.
-- [ ] Error message đủ rõ nhưng không lộ secret.
-- [ ] Cleanup step dùng `failure()` hoặc `always()` đúng mục đích.
-- [ ] Custom actions hỗ trợ AbortSignal khi có thể.
-- [ ] Side effects được thiết kế idempotent.
-- [ ] Checkpoint được dùng cho thao tác tốn kém hoặc tạo resource.
-- [ ] Task recovery được kiểm thử khi worker restart.
-- [ ] Workspace provider được cấu hình riêng nếu cần giữ file sau restart.
+- [ ] Custom actions log helpful business milestones.
+- [ ] Error messages are clear without exposing secrets.
+- [ ] Cleanup steps use `failure()` or `always()` appropriately.
+- [ ] Custom actions support `AbortSignal` where possible.
+- [ ] Side effects are designed to be idempotent.
+- [ ] Checkpoints are used for expensive or resource-creating operations.
+- [ ] Task recovery is tested across worker restarts.
+- [ ] Workspace provider is configured separately if files must survive restarts.
 
-### Bảo mật và audit
+### Security and Auditing
 
-- [ ] Task read/cancel/create permissions được cấu hình.
-- [ ] Task-level ownership conditions được kiểm thử.
-- [ ] Secrets không xuất hiện trong task logs, outputs hoặc audit events.
-- [ ] Audit events được gửi tới nơi lưu trữ phù hợp.
-- [ ] Log retention và backup phù hợp yêu cầu vận hành.
-- [ ] Task ID, step ID và timestamp được dùng để liên kết log giữa các hệ thống.
+- [ ] Task read/cancel/create permissions are configured.
+- [ ] Task-level ownership conditions are tested.
+- [ ] Secrets do not appear in task logs, outputs, or audit events.
+- [ ] Audit events are forwarded to appropriate storage.
+- [ ] Log retention and backups meet operational requirements.
+- [ ] Task ID, step ID, and timestamps are used to correlate logs across systems.
 
-## 15. Bài thực hành định hướng
+## 15. Guided Hands-On Exercise
 
-Xây một template `nodejs-service` cho DEVOPS_BACKSTAGE với các step fetch skeleton, publish repository, register Catalog và deploy staging.
+Build a `nodejs-service` template for DEVOPS_BACKSTAGE with steps to fetch a skeleton, publish a repository, register in the Catalog, and deploy to staging.
 
-1. Tạo template có step ID ổn định và tên step dễ hiểu.
-2. Chạy task và quan sát trạng thái `open`, `processing`, `completed`.
-3. Thêm custom action ghi log bằng `ctx.logger` ở các mốc bắt đầu, thành công và lỗi.
-4. Làm cho step publish thất bại trong môi trường thử nghiệm; xác định step nào failed và step nào skipped.
-5. Thêm cleanup step với `if: ${{ failure() }}` để xử lý tài nguyên tạo dở.
-6. Hủy một task đang chạy và kiểm tra custom action có phản ứng với `ctx.signal`.
-7. Mở Task List, truy vấn task bằng API v2 và tải snapshot events.
-8. Kiểm tra event stream; thử long polling nếu môi trường test đóng SSE sớm.
-9. Retry một task đã lỗi sau khi xác minh side effect của lần chạy trước.
-10. Bật `scaffolder.taskRecovery.enabled` trong môi trường staging và mô phỏng worker restart.
-11. Thêm checkpoint cho action tạo resource để tránh tạo trùng sau recovery.
-12. Cấu hình task permissions để người dùng chỉ đọc/hủy task thuộc phạm vi được phép.
-13. Đối chiếu task logs, backend logs và audit events bằng task ID.
-14. Xác minh không có token hoặc secret xuất hiện trong log và output.
+1. Create a template with stable step IDs and clear step names.
+2. Run the task and observe `open`, `processing`, and `completed` statuses.
+3. Add a custom action that logs with `ctx.logger` at start, success, and error milestones.
+4. Force the publish step to fail in a test environment; identify which step is `failed` and which steps are `skipped`.
+5. Add a cleanup step with `if: ${{ failure() }}` to handle partially created resources.
+6. Cancel a running task and verify the custom action responds to `ctx.signal`.
+7. Open Task List, query the task via API v2, and fetch an event snapshot.
+8. Test the event stream; try long polling if the test environment closes SSE early.
+9. Retry a failed task after verifying side effects from the previous run.
+10. Enable `scaffolder.taskRecovery.enabled` in staging and simulate a worker restart.
+11. Add a checkpoint to the resource-creation action to avoid duplicates after recovery.
+12. Configure task permissions so users can only read/cancel tasks within their allowed scope.
+13. Correlate task logs, backend logs, and audit events by task ID.
+14. Verify no tokens or secrets appear in logs or outputs.
 
-**Kết quả mong đợi:** người học có thể theo dõi task và step status, đọc event/log, xác định nguyên nhân lỗi đầu tiên, sử dụng cancel/retry/recovery đúng cách, xây custom action có log và cancellation support, đồng thời bảo vệ task history và secrets trong DEVOPS_BACKSTAGE.
+**Expected Outcome:** Learners can monitor task and step statuses, read events/logs, identify the root cause of the first failure, use cancel/retry/recovery properly, build custom actions with logging and cancellation support, and protect task history and secrets in DEVOPS_BACKSTAGE.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Software Templates](https://backstage.io/docs/features/software-templates/)
 - [Backstage – Tasks API](https://backstage.io/docs/next/features/software-templates/api/tasks/)

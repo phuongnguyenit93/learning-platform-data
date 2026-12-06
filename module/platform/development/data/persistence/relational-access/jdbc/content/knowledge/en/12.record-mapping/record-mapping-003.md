@@ -1,36 +1,36 @@
-# Ánh xạ hàng kết quả vào đối tượng miền nghiệp vụ
+# Mapping Result Rows into Domain Objects
 
-## 1. Từ hàng dữ liệu SQL đến đối tượng Java
+## 1. From SQL data rows to Java objects
 
-Khi dùng **JDBC**, câu lệnh SQL trả về `ResultSet`: một tập các hàng có cột và kiểu dữ liệu theo cơ sở dữ liệu. Trong khi đó, mã nghiệp vụ của ứng dụng Java thường làm việc với các đối tượng như `SalesOrder`, `Customer` hoặc `OrderItem`. **Ánh xạ bản ghi (record mapping)** là quá trình đọc các cột từ một hàng `ResultSet`, chuyển chúng sang kiểu Java phù hợp và tạo một đối tượng thể hiện dữ liệu hoặc quy tắc của miền nghiệp vụ.
+When using **JDBC**, SQL statements return a `ResultSet`: a set of rows with database-defined columns and data types. Meanwhile, Java application business logic typically operates on objects such as `SalesOrder`, `Customer`, or `OrderItem`. **Record mapping** is the process of reading columns from a `ResultSet` row, converting them to appropriate Java types, and constructing an object that represents the data or rules of the domain.
 
-Ví dụ: hàng SQL có `id = 1001`, `total_amount = 240.50`, `status = 'PAID'` sẽ được chuyển thành một đối tượng `SalesOrder` có `id` kiểu `long`, `totalAmount` kiểu `BigDecimal` và `status` kiểu enum `OrderStatus`.
+For example, a SQL row with `id = 1001`, `total_amount = 240.50`, and `status = 'PAID'` is converted into a `SalesOrder` object with `id` of type `long`, `totalAmount` of type `BigDecimal`, and `status` of enum type `OrderStatus`.
 
-Một cách tổ chức thường gặp:
+A common structure:
 
 ```mermaid
 flowchart LR
     A["SQL SELECT"] --> B["JDBC PreparedStatement"]
-    B --> C["ResultSet: các hàng/cột"]
-    C --> D["Hàm mapRow(ResultSet)"]
-    D --> E["Đối tượng miền nghiệp vụ"]
-    E --> F["Dịch vụ nghiệp vụ"]
+    B --> C["ResultSet: rows/columns"]
+    C --> D["mapRow(ResultSet) function"]
+    D --> E["Domain object"]
+    E --> F["Business service"]
 ```
 
-Việc ánh xạ cần giải quyết nhiều hơn thao tác gọi `getString()`:
+Mapping must address more than simply calling `getString()`:
 
-- Đọc đúng cột và kiểu dữ liệu, tránh mất độ chính xác khi chuyển đổi.
-- Xử lý `NULL` từ SQL và các thuộc tính bắt buộc trong mô hình Java.
-- Biến giá trị lưu trữ như chuỗi `'PAID'` thành khái niệm nghiệp vụ như `OrderStatus.PAID`.
-- Tạo đối tượng hợp lệ theo các bất biến (invariants) của miền nghiệp vụ.
-- Xử lý trường hợp một đối tượng được tạo từ nhiều hàng của kết quả `JOIN`.
-- Giữ trách nhiệm JDBC tại tầng truy cập dữ liệu để mã nghiệp vụ không phụ thuộc trực tiếp vào `ResultSet`.
+- Reading the right columns and data types, avoiding precision loss during conversion.
+- Handling SQL `NULL` values alongside required properties in the Java model.
+- Turning stored values like the string `'PAID'` into domain concepts like `OrderStatus.PAID`.
+- Constructing valid objects that satisfy domain invariants.
+- Handling cases where a single object is assembled from multiple `JOIN` result rows.
+- Keeping JDBC responsibilities within the data access layer so business code does not depend directly on `ResultSet`.
 
-Trong bài, ta dùng các API JDBC chuẩn như `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`. Các ví dụ Java dùng `record` (Java 17+) để thể hiện đối tượng bất biến; nếu dùng phiên bản Java cũ hơn, có thể thay bằng lớp có constructor và getter.
+In this article, we use standard JDBC APIs such as `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`. The Java examples use `record` (Java 17+) to represent immutable objects; on older Java versions, you can substitute classes with constructors and getters.
 
-## 2. Tạo ví dụ dữ liệu và mô hình nghiệp vụ
+## 2. Creating sample data and a domain model
 
-Giả sử ứng dụng có bảng đơn hàng:
+Suppose the application has an orders table:
 
 ```sql
 CREATE TABLE sales_orders (
@@ -44,14 +44,14 @@ CREATE TABLE sales_orders (
 );
 ```
 
-Ví dụ hàng dữ liệu:
+Sample data rows:
 
 | id | customer_id | total_amount | status | created_at | note | assigned_user_id |
 |---|---|---|---|---|---|---|
 | 1001 | 21 | 240.50 | `PAID` | `2026-11-10 14:20:00` | `Giao giờ hành chính` | `8` |
 | 1002 | 21 | 90.00 | `NEW` | `2026-11-11 08:05:00` | `NULL` | `NULL` |
 
-Trong Java, định nghĩa kiểu trạng thái và đối tượng đơn hàng:
+In Java, define the status type and the order object:
 
 ```java
 import java.math.BigDecimal;
@@ -88,19 +88,19 @@ record SalesOrder(
 }
 ```
 
-Các lựa chọn trong mô hình có chủ đích:
+The model choices are intentional:
 
-- `BigDecimal` giữ số tiền ở dạng thập phân chính xác; `double` có thể tạo sai số dấu phẩy động.
-- `OrderStatus` giới hạn trạng thái vào các giá trị nghiệp vụ được phép dùng.
-- `LocalDateTime` phù hợp để minh họa cột SQL `TIMESTAMP` *không chứa thông tin múi giờ*. Nếu cơ sở dữ liệu lưu thời điểm tuyệt đối hoặc `TIMESTAMP WITH TIME ZONE`, cần thống nhất cách dùng `Instant`/`OffsetDateTime` và múi giờ với driver.
-- `note` và `assignedUserId` có thể bằng `null` vì hai cột SQL tương ứng cho phép `NULL`. `Long` được sử dụng thay cho `long` đối với ID không bắt buộc.
-- Constructor của `record` kiểm tra tính hợp lệ; đối tượng không được tạo ra với tổng tiền âm hoặc trạng thái thiếu.
+- `BigDecimal` preserves monetary amounts as exact decimals; `double` can introduce floating-point rounding errors.
+- `OrderStatus` restricts statuses to valid business values.
+- `LocalDateTime` fits an illustration of a SQL `TIMESTAMP` column *without timezone information*. If the database stores absolute instants or `TIMESTAMP WITH TIME ZONE`, standardize on `Instant`/`OffsetDateTime` and timezone handling with the driver.
+- `note` and `assignedUserId` may be `null` because their corresponding SQL columns allow `NULL`. `Long` is used instead of `long` for an optional ID.
+- The `record` constructor validates constraints; an object cannot be created with a negative total or a missing status.
 
-Đây là **mô hình nghiệp vụ đơn giản**, độc lập với tên cột của JDBC. Với ứng dụng phức tạp, có thể dùng các value object như `OrderId`, `Money`, hoặc phương thức factory của domain để kiểm tra quy tắc sâu hơn.
+This is a **simple domain model**, independent of JDBC column names. In complex applications, value objects such as `OrderId`, `Money`, or domain factory methods can enforce deeper rules.
 
-## 3. Đọc một hàng từ `ResultSet`
+## 3. Reading a row from `ResultSet`
 
-Một câu truy vấn chọn những cột cần thiết và gán bí danh rõ ràng:
+A query selects the required columns and assigns explicit aliases:
 
 ```sql
 SELECT o.id AS order_id,
@@ -114,9 +114,9 @@ FROM sales_orders o
 WHERE o.id = ?;
 ```
 
-`AS order_id` giúp đặt tên cột kết quả ổn định, đặc biệt hữu ích khi sau này `JOIN` sang bảng khác cũng có cột `id`.
+`AS order_id` gives the result column a stable label, which is especially helpful when later `JOIN`ing another table that also has an `id` column.
 
-Đây là hàm ánh xạ **đúng một hàng hiện tại**:
+Here is the mapping function for **exactly one current row**:
 
 ```java
 import java.sql.ResultSet;
@@ -135,7 +135,7 @@ final class OrderRowMapping {
         Timestamp createdTimestamp = rs.getTimestamp("created_at");
         String note = rs.getString("note");
 
-        // Đọc cột BIGINT có thể NULL: gọi wasNull() ngay sau getLong().
+        // Reading nullable BIGINT column: call wasNull() immediately after getLong().
         long assignedRaw = rs.getLong("assigned_user_id");
         Long assignedUserId = rs.wasNull() ? null : assignedRaw;
 
@@ -168,13 +168,13 @@ final class OrderRowMapping {
 }
 ```
 
-**Hàm `mapOrder` không gọi `rs.next()`.** Nó giả định con trỏ `ResultSet` đang đứng tại một hàng hợp lệ. Vòng lặp duyệt các hàng thuộc trách nhiệm của repository, nhờ đó một hàm ánh xạ có thể tái sử dụng cho truy vấn một bản ghi, truy vấn danh sách và kết quả `JOIN`.
+**`mapOrder` does not call `rs.next()`.** It assumes the `ResultSet` cursor is positioned on a valid row. Iterating over rows is the repository's responsibility, allowing a single mapping function to be reused across single-record queries, list queries, and `JOIN` results.
 
-Các cột `id` và `customer_id` được khai báo `NOT NULL`. Ở ví dụ này, constructor kiểm tra chúng là số dương. Nếu cấu trúc thực tế cho phép ID bằng 0 hoặc dạng ID khác, quy tắc kiểm tra phải theo hợp đồng dữ liệu thực tế.
+The `id` and `customer_id` columns are declared `NOT NULL`. In this example, the constructor checks that they are positive. If an actual schema allows an ID of 0 or another ID format, validation rules must follow the real data contract.
 
-## 4. Viết repository với `DataSource` và `PreparedStatement`
+## 4. Writing a repository with `DataSource` and `PreparedStatement`
 
-Một repository đảm nhận truy vấn và duyệt `ResultSet`; đối tượng `SalesOrder` không biết đến kết nối, câu lệnh SQL hoặc tên cột. Ví dụ:
+A repository handles querying and `ResultSet` iteration; `SalesOrder` knows nothing about connections, SQL statements, or column names. Example:
 
 ```java
 import javax.sql.DataSource;
@@ -237,39 +237,39 @@ final class OrderRepository {
 }
 ```
 
-Từ một hàng SQL, `findById` trả về `Optional<SalesOrder>`; nếu không có hàng, phương thức trả `Optional.empty()`. `findByCustomerId` dùng `while (rs.next())` để thêm lần lượt các đối tượng vào danh sách, nên kết quả trống được biểu diễn bằng danh sách rỗng.
+From a SQL row, `findById` returns `Optional<SalesOrder>`; if no row exists, it returns `Optional.empty()`. `findByCustomerId` uses `while (rs.next())` to add objects sequentially to the list, so no matches yield an empty list.
 
-Lưu ý:
+Notes:
 
-1. `rs.next()` di chuyển con trỏ từ vị trí trước hàng đầu tiên sang hàng kế tiếp. Không đọc cột trước khi gọi `next()` thành công.
-2. `PreparedStatement#setLong` truyền tham số SQL theo kiểu dữ liệu; không nối chuỗi chứa giá trị đầu vào vào câu SQL.
-3. `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` khi hoàn tất hoặc phát sinh lỗi. Nếu `DataSource` quản lý pool, `Connection.close()` thường trả kết nối về pool.
-4. Truy vấn chỉ liệt kê cột cần đọc thay vì phụ thuộc `SELECT *`. Việc đổi thứ tự cột trong bảng vì thế ít ảnh hưởng hơn.
-5. Nếu sử dụng nhiều lệnh phải cùng tham gia một transaction, repository cần nhận hoặc cùng sử dụng **một `Connection`** do tầng điều phối transaction quản lý; không thể rollback đồng thời các thao tác chạy trên hai kết nối độc lập.
+1. `rs.next()` moves the cursor from before the first row to the next row. Never read columns before `next()` succeeds.
+2. `PreparedStatement#setLong` binds SQL parameters safely by type; never concatenate input values into SQL strings.
+3. `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` on completion or error. If `DataSource` manages a pool, `Connection.close()` usually returns the connection to the pool.
+4. Queries list only required columns rather than relying on `SELECT *`, reducing impact when table column order changes.
+5. If multiple statements must participate in the same transaction, the repository must accept or share **a single `Connection`** managed by the transaction coordinator; operations running on two independent connections cannot be rolled back together.
 
-## 5. Bảng đối chiếu kiểu dữ liệu và xử lý `NULL`
+## 5. Data type reference table and `NULL` handling
 
-| Kiểu cột SQL | Cách đọc thường dùng trong JDBC | Kiểu Java gợi ý | Điều cần chú ý |
+| SQL column type | Typical JDBC read call | Recommended Java type | Points to note |
 |---|---|---|---|
-| `BIGINT NOT NULL` | `rs.getLong("id")` | `long` | `getLong()` trả `0` khi giá trị SQL là `NULL`; phải biết ràng buộc cột. |
-| `BIGINT NULL` | `getLong()`, rồi `wasNull()` | `Long` | Không nhầm `NULL` với giá trị số `0`. |
-| `VARCHAR` | `rs.getString("name")` | `String` | Trả `null` nếu SQL là `NULL`. |
-| `DECIMAL(p,s)` | `rs.getBigDecimal("amount")` | `BigDecimal` | Tránh đi qua `double` cho dữ liệu tài chính. |
-| `INTEGER` | `rs.getInt("quantity")` | `int` hoặc `Integer` | Với cột có thể null, kiểm tra `wasNull()`. |
-| `DATE` | `rs.getDate("due_date")` | `LocalDate` qua `toLocalDate()` | Kiểm tra null trước khi chuyển. |
-| `TIMESTAMP` | `rs.getTimestamp("created_at")` | `LocalDateTime` qua `toLocalDateTime()` | Cần quy ước timezone thống nhất với hệ quản trị/driver. |
-| `BOOLEAN` | `rs.getBoolean("active")` | `boolean` hoặc `Boolean` | Kiểm tra `wasNull()` nếu cột nullable. |
+| `BIGINT NOT NULL` | `rs.getLong("id")` | `long` | `getLong()` returns `0` on SQL `NULL`; know the column constraint. |
+| `BIGINT NULL` | `getLong()`, then `wasNull()` | `Long` | Do not confuse `NULL` with numeric `0`. |
+| `VARCHAR` | `rs.getString("name")` | `String` | Returns `null` if SQL is `NULL`. |
+| `DECIMAL(p,s)` | `rs.getBigDecimal("amount")` | `BigDecimal` | Avoid going through `double` for financial data. |
+| `INTEGER` | `rs.getInt("quantity")` | `int` or `Integer` | For nullable columns, check `wasNull()`. |
+| `DATE` | `rs.getDate("due_date")` | `LocalDate` via `toLocalDate()` | Check for null before converting. |
+| `TIMESTAMP` | `rs.getTimestamp("created_at")` | `LocalDateTime` via `toLocalDateTime()` | Agree on a timezone convention with the DBMS/driver. |
+| `BOOLEAN` | `rs.getBoolean("active")` | `boolean` or `Boolean` | Check `wasNull()` if the column is nullable. |
 
-Ví dụ xử lý `BIGINT NULL`:
+Example handling `BIGINT NULL`:
 
 ```java
 long value = rs.getLong("assigned_user_id");
 Long assignedUserId = rs.wasNull() ? null : value;
 ```
 
-`wasNull()` cho biết **cột vừa đọc gần nhất** có giá trị SQL `NULL` hay không. Vì vậy, đừng chèn một lời gọi `getString()`, `getInt()` hoặc đọc cột khác vào giữa `getLong()` và `wasNull()`. Một cách khác là dùng `rs.getObject("assigned_user_id", Long.class)` nếu driver hỗ trợ ánh xạ kiểu đó đúng như mong đợi; nên kiểm chứng với driver/hệ quản trị thực tế.
+`wasNull()` indicates whether **the most recently read column** had SQL `NULL`. Therefore, do not insert a `getString()`, `getInt()`, or any other column read between `getLong()` and `wasNull()`. Another option is `rs.getObject("assigned_user_id", Long.class)` if the driver supports that type mapping as expected; verify this with your actual driver/DBMS.
 
-Ví dụ chuyển `DATE` an toàn:
+Example safely converting `DATE`:
 
 ```java
 java.sql.Date sqlDate = rs.getDate("due_date");
@@ -277,40 +277,40 @@ java.time.LocalDate dueDate =
         sqlDate == null ? null : sqlDate.toLocalDate();
 ```
 
-Hàm `getTimestamp()` trả về `java.sql.Timestamp` hoặc `null`. Trong ví dụ `OrderRowMapping`, ta kiểm tra null trước khi gọi `toLocalDateTime()`. Nếu cột thời gian thể hiện thời điểm toàn cầu, hãy chọn một quy ước múi giờ và áp dụng xuyên suốt tầng JDBC, domain và API. `LocalDateTime` bản thân nó không mang offset hay thông tin múi giờ.
+`getTimestamp()` returns `java.sql.Timestamp` or `null`. In `OrderRowMapping`, we check for null before calling `toLocalDateTime()`. If a timestamp column represents a global instant, choose a timezone convention and apply it consistently across the JDBC, domain, and API layers. `LocalDateTime` itself carries no offset or timezone information.
 
-## 6. Trách nhiệm của mapper và bất biến miền nghiệp vụ
+## 6. Mapper responsibilities and domain invariants
 
-Có hai kiểu mô hình mà ứng dụng thường cần:
+Applications commonly need two kinds of models:
 
-- **Đối tượng đọc dữ liệu (read model/DTO):** hình dạng gần với kết quả SQL, hữu ích cho danh sách hoặc báo cáo. Có thể chỉ gồm `id`, `status` và `totalAmount` mà không cần toàn bộ dữ liệu.
-- **Đối tượng miền nghiệp vụ (domain object):** thể hiện khái niệm có ý nghĩa nghiệp vụ và các bất biến. Ví dụ `SalesOrder` từ chối tổng tiền âm hoặc trạng thái không hợp lệ.
+- **Read model / DTO:** shaped close to SQL results, useful for lists or reports. It might contain only `id`, `status`, and `totalAmount` without loading full data.
+- **Domain object:** represents a meaningful business concept and its invariants. For example, `SalesOrder` rejects negative totals or invalid statuses.
 
-Mapper là nơi chuyển **biểu diễn lưu trữ** sang **biểu diễn miền**. Nó nên chịu trách nhiệm đọc cột, chuyển kiểu, xác định null và gọi constructor/factory. Quyết định như “đơn hàng thanh toán thành công thì gửi email” hoặc “có được hủy đơn không” thuộc tầng nghiệp vụ, không nên thực thi trong mapper.
+A mapper translates **storage representation** into **domain representation**. It should be responsible for reading columns, converting types, checking nulls, and calling constructors/factories. Decisions such as "send an email when an order is paid" or "can this order be cancelled" belong in the business layer, not inside the mapper.
 
-Khi cột `status` chứa `'UNKNOWN_VALUE'`, `OrderStatus.valueOf(...)` ném `IllegalArgumentException`. Ví dụ ánh xạ ở trên chuyển lỗi này thành `SQLException` có thông tin cột và nguyên nhân gốc, để tầng truy cập dữ liệu báo rằng dữ liệu đọc từ database không phù hợp với mô hình. Mã thực tế có thể dùng exception chuyên biệt cho lỗi ánh xạ; điều quan trọng là **không âm thầm đổi giá trị lạ thành trạng thái mặc định**.
+When the `status` column contains `'UNKNOWN_VALUE'`, `OrderStatus.valueOf(...)` throws `IllegalArgumentException`. The mapping example above converts this into a `SQLException` containing the column details and root cause, so the data access layer reports that database data does not match the model. Production code can use a dedicated mapping exception; what matters is **not silently turning unknown values into a default status**.
 
-Tương tự, nếu một cột `NOT NULL` bất ngờ trả null do dữ liệu bẩn, thay đổi schema hoặc truy vấn sai, nên phát hiện lỗi sớm thay vì tạo đối tượng sai. Tùy chính sách ứng dụng, các trường hợp phục hồi dữ liệu cũ có thể cần một read model riêng với quy tắc chấp nhận dữ liệu yếu hơn.
+Similarly, if a `NOT NULL` column unexpectedly returns null due to dirty data, schema drift, or a faulty query, detect the failure early instead of building an invalid object. Depending on application policy, legacy data recovery cases may require a separate read model with looser acceptance rules.
 
-**Mẫu hàm mapper nên được giữ đơn giản:**
+**Mapper function structure should stay simple:**
 
 ```java
 static DomainType mapRow(ResultSet rs) throws SQLException {
-    // 1. Đọc các cột từ hàng hiện tại.
-    // 2. Xử lý NULL và chuyển kiểu.
-    // 3. Tạo và trả đối tượng miền nghiệp vụ hợp lệ.
-    // Không gọi next(), không tự mở Connection, không ghi dữ liệu.
-    throw new UnsupportedOperationException("Minh họa cấu trúc");
+    // 1. Read columns from the current row.
+    // 2. Handle NULLs and convert types.
+    // 3. Construct and return a valid domain object.
+    // Do not call next(), open Connections, or write data.
+    throw new UnsupportedOperationException("Structure illustration");
 }
 ```
 
-Đoạn trên chỉ mô tả cấu trúc; `OrderRowMapping.mapOrder` ở mục 3 là ví dụ có triển khai đầy đủ.
+The snippet above only illustrates structure; `OrderRowMapping.mapOrder` in section 3 is a complete implementation.
 
-## 7. Khi một đối tượng được ánh xạ từ nhiều hàng `JOIN`
+## 7. When an object is mapped from multiple `JOIN` rows
 
-Một hàng `ResultSet` thường ánh xạ thành một đối tượng khi truy vấn đọc một bảng. Nhưng `JOIN` quan hệ **một-nhiều** làm lặp thông tin của đối tượng cha trên nhiều hàng.
+One `ResultSet` row usually maps to one object when querying a single table. However, a **one-to-many** `JOIN` repeats the parent object's data across multiple rows.
 
-Giả sử thêm bảng chi tiết đơn hàng:
+Suppose an order items table is added:
 
 ```sql
 CREATE TABLE order_items (
@@ -324,16 +324,16 @@ CREATE TABLE order_items (
 );
 ```
 
-Một đơn hàng `1001` có hai chi tiết sẽ trả hai hàng khi `JOIN`:
+Order `1001` with two items returns two rows when `JOIN`ed:
 
 | order_id | status | item_id | sku | quantity |
 |---|---|---|---|---|
 | 1001 | PAID | 501 | KEYBOARD | 1 |
 | 1001 | PAID | 502 | MOUSE | 2 |
 
-Nếu gọi `mapOrder(rs)` rồi thêm vào danh sách sau mỗi `rs.next()`, ứng dụng sẽ tạo **hai đối tượng `SalesOrder` cùng ID 1001**. Cách đó không mô tả đúng quan hệ một đơn hàng có nhiều chi tiết.
+If you call `mapOrder(rs)` and add to a list on every `rs.next()`, the application creates **two `SalesOrder` objects with the same ID 1001**. That does not accurately represent one order having multiple items.
 
-Ta có thể giữ `SalesOrder` làm đối tượng đơn hàng, đồng thời tạo cấu trúc chứa các chi tiết:
+We can keep `SalesOrder` as the order object while introducing a structure holding its items:
 
 ```java
 import java.math.BigDecimal;
@@ -367,7 +367,7 @@ record OrderDetails(SalesOrder order, List<OrderItem> items) {
 }
 ```
 
-Truy vấn dùng `LEFT JOIN` để **giữ cả đơn hàng chưa có chi tiết**:
+The query uses `LEFT JOIN` to **keep orders that have no items yet**:
 
 ```sql
 SELECT o.id AS order_id,
@@ -387,13 +387,13 @@ WHERE o.customer_id = ?
 ORDER BY o.id, i.id;
 ```
 
-Mỗi hàng mang thông tin cha và tối đa một item. Khi không có item, các cột của `i` là `NULL`. Đoạn sau ghép các hàng có cùng `order_id` thành **một** `OrderDetails`:
+Each row carries parent data and at most one item. When there is no item, the columns from `i` are `NULL`. The following code merges rows with the same `order_id` into **one** `OrderDetails`:
 
 ```java
-// Bổ sung import:
+// Additional imports:
 // java.util.Map, java.util.LinkedHashMap, java.util.ArrayList,
 // java.util.List, java.math.BigDecimal
-// và thêm phương thức/lớp hỗ trợ sau vào OrderRepository.
+// and add the following method/helper class to OrderRepository.
 
 List<OrderDetails> findDetailsByCustomerId(long customerId)
         throws SQLException {
@@ -457,65 +457,65 @@ private static final class OrderBuilder {
 }
 ```
 
-Ở đoạn trên:
+In the snippet above:
 
-1. `LinkedHashMap` dùng khóa `order_id` nên thông tin cha chỉ được khởi tạo một lần cho mỗi đơn hàng; đồng thời giữ thứ tự duyệt.
-2. `rs.getLong("item_id")` rồi `rs.wasNull()` phân biệt hàng `LEFT JOIN` không có item với hàng có item thực.
-3. Mỗi item được thêm vào đối tượng gom tương ứng. Danh sách chi tiết cuối cùng bất biến nhờ `List.copyOf` trong `OrderDetails`.
-4. Phương thức trả danh sách rỗng khi không có đơn hàng; đơn hàng chưa có item vẫn xuất hiện với `items` rỗng.
+1. `LinkedHashMap` keyed by `order_id` ensures parent data is initialized only once per order while preserving iteration order.
+2. `rs.getLong("item_id")` followed by `rs.wasNull()` distinguishes a `LEFT JOIN` row with no item from a row with an actual item.
+3. Each item is added to the corresponding builder. The final item list is immutable thanks to `List.copyOf` in `OrderDetails`.
+4. The method returns an empty list when no orders exist; an order without items still appears with an empty `items` list.
 
-**Đừng suy ra rằng mọi `JOIN` đều có thể ánh xạ bằng một đối tượng trên mỗi hàng.** Nếu truy vấn nối thêm hai quan hệ một-nhiều khác nhau, số hàng có thể nhân lên; khi đó cần khử trùng lặp con theo ID hoặc chia truy vấn phù hợp. Với tập kết quả lớn, gom vào `Map` có chi phí bộ nhớ tỷ lệ với số đối tượng được giữ.
+**Do not conclude that every `JOIN` can be mapped one-object-per-row.** If a query joins two separate one-to-many relationships, row counts can multiply; in that case, deduplicate child records by ID or split the queries appropriately. For large result sets, grouping into a `Map` incurs memory cost proportional to the number of retained objects.
 
-## 8. Các lỗi ánh xạ thường gặp
+## 8. Common mapping errors
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Error | Cause | Fix |
 |---|---|---|
-| `SQLException: Column ... not found` | Tên nhãn cột khác tên dùng trong `get...("...")`. | Dùng alias rõ ràng và thống nhất với mapper. |
-| Đọc sai `id` khi `JOIN` | Nhiều bảng đều có cột `id`, truy vấn dùng `SELECT *`. | `SELECT o.id AS order_id, i.id AS item_id` và đọc bằng alias. |
-| `NULL` bị hiểu là số `0` hoặc `false` | Đọc cột nullable bằng `getLong/getInt/getBoolean` mà không kiểm tra. | Gọi `wasNull()` ngay sau lần đọc. |
-| Sai số tiền | Dùng `double` cho `DECIMAL`. | Dùng `BigDecimal` xuyên suốt đường đọc và xử lý tiền. |
-| `NullPointerException` ở cột thời gian | Gọi `toLocalDateTime()` trên `getTimestamp()` trả null. | Kiểm tra null trước khi chuyển kiểu, xác định cột bắt buộc. |
-| Danh sách bị thiếu hàng | Chỉ dùng một `if (rs.next())` trong truy vấn nhiều hàng. | Dùng `while (rs.next())` cho danh sách. |
-| Trùng đối tượng cha | Quan hệ một-nhiều làm lặp hàng cha. | Gom theo khóa cha, thêm các bản ghi con vào danh sách. |
-| Enum không hợp lệ | Giá trị DB không nằm trong enum Java. | Kiểm tra và báo lỗi ánh xạ có nguyên nhân; quản lý migration dữ liệu. |
-| Không thể truy cập kết quả sau khi trả về | `ResultSet` đã bị đóng cùng `Connection`. | Ánh xạ thành đối tượng Java trước khi đóng tài nguyên. |
-| Nhiều truy vấn nhỏ gây chậm | Lặp qua các cha rồi query chi tiết riêng cho từng cha (N+1). | Cân nhắc `JOIN` kèm gom dữ liệu hoặc đọc các con theo tập ID. |
+| `SQLException: Column ... not found` | Column label differs from name used in `get...("...")`. | Use explicit aliases aligned with the mapper. |
+| Reading wrong `id` in a `JOIN` | Multiple tables have `id`, query uses `SELECT *`. | `SELECT o.id AS order_id, i.id AS item_id` and read by alias. |
+| `NULL` treated as `0` or `false` | Reading nullable column with `getLong/getInt/getBoolean` without checking. | Call `wasNull()` right after the read. |
+| Inaccurate money values | Using `double` for `DECIMAL`. | Use `BigDecimal` end-to-end across reading and money math. |
+| `NullPointerException` on timestamp column | Calling `toLocalDateTime()` when `getTimestamp()` returns null. | Check for null before converting, identify required columns. |
+| List missing rows | Using a single `if (rs.next())` in a multi-row query. | Use `while (rs.next())` for lists. |
+| Duplicate parent objects | One-to-many relationship repeats parent rows. | Group by parent key, append child records to a list. |
+| Invalid enum | DB value is not in the Java enum. | Validate and throw a clear mapping error; manage data migrations. |
+| Cannot access result after return | `ResultSet` was closed alongside `Connection`. | Map into Java objects before closing resources. |
+| Many small queries causing slowness | Looping over parents and querying details per parent (N+1). | Consider `JOIN` with grouping or fetching children by ID set. |
 
-Một lỗi khó nhận ra là **trộn dữ liệu hạ tầng vào đối tượng miền**, ví dụ lưu trực tiếp `ResultSet`, `Connection` hoặc tên cột SQL trong `SalesOrder`. `ResultSet` gắn với vòng đời kết nối và con trỏ, nên không phù hợp đưa ra ngoài repository. Hàm mapper cần trả về đối tượng đã đọc đủ dữ liệu cho mục đích sử dụng.
+A subtle mistake is **leaking infrastructure concerns into domain objects**, such as storing `ResultSet`, `Connection`, or SQL column names inside `SalesOrder`. `ResultSet` is tied to connection and cursor lifecycles and should not leave the repository. The mapper function should return an object holding all data needed for its use case.
 
-## 9. Hiệu năng và quyết định thiết kế
+## 9. Performance and design decisions
 
-**Ánh xạ thủ công** qua `ResultSet` cho phép kiểm soát kiểu dữ liệu, truy vấn và bất biến, nhưng đòi hỏi duy trì đồng bộ SQL với code mapping. Có thể dùng một hàm ánh xạ tập trung như `OrderRowMapping.mapOrder` để tránh lặp logic đọc cùng các cột ở nhiều repository.
+**Manual mapping** over `ResultSet` gives tight control over types, queries, and invariants, while requiring SQL and mapping code to stay synchronized. A centralized mapping function like `OrderRowMapping.mapOrder` avoids duplicating column-reading logic across repositories.
 
-Một số nguyên tắc:
+Some principles:
 
-- **Chọn đúng dữ liệu:** chỉ `SELECT` các cột cần dùng; với danh sách tóm tắt, cân nhắc read model nhỏ thay vì luôn dựng aggregate đầy đủ.
-- **Giới hạn số hàng:** phân trang các tập dữ liệu lớn; `getFetchSize()`/`setFetchSize()` là gợi ý với driver và cần kiểm chứng hành vi thực tế.
-- **Tránh N+1:** thay vì lấy 100 đơn hàng rồi chạy 100 truy vấn item, cân nhắc một truy vấn `JOIN` hoặc hai truy vấn theo tập ID và ghép trong Java.
-- **Chú ý kích thước `JOIN`:** một đơn hàng có nhiều item tạo nhiều hàng và lặp các cột cha. Tập dữ liệu lớn có thể khiến phương án truy vấn tách nhóm hiệu quả hơn.
-- **Bảo toàn bất biến:** luôn dùng constructor/factory thích hợp. Không bypass kiểm tra domain chỉ để ép dữ liệu không hợp lệ vào đối tượng.
-- **Tổ chức lỗi:** `SQLException` phản ánh truy cập DB/đọc dữ liệu; lỗi ánh xạ hoặc quy tắc nghiệp vụ cần thông báo rõ nguyên nhân và được xử lý tại tầng phù hợp. Không log dữ liệu cá nhân nhạy cảm khi tạo thông điệp lỗi.
+- **Select the right data:** only `SELECT` needed columns; for summary lists, consider a small read model instead of always building full aggregates.
+- **Bound row counts:** paginate large datasets; `getFetchSize()`/`setFetchSize()` is a hint to the driver whose behavior must be verified in practice.
+- **Avoid N+1:** instead of fetching 100 orders and running 100 item queries, consider one `JOIN` query or two queries by ID set merged in Java.
+- **Watch `JOIN` size:** an order with many items produces many rows repeating parent columns. Large datasets may make grouped separate queries more efficient.
+- **Preserve invariants:** always use appropriate constructors/factories. Do not bypass domain validation just to force invalid data into objects.
+- **Structure errors:** `SQLException` reflects DB access/reading failures; mapping or domain rule violations should report clear causes and be handled at the appropriate layer. Avoid logging sensitive personal data in error messages.
 
-**Khi nào dùng mapper tự viết?** Khi ứng dụng dùng JDBC thuần, mô hình không quá phức tạp và cần kiểm soát chi tiết ánh xạ. Khi hệ thống lớn, có thể cân nhắc thư viện ánh xạ hoặc ORM, nhưng dù dùng công cụ nào vẫn phải hiểu các vấn đề tương tự: null, kiểu dữ liệu, quan hệ nhiều hàng, tính hợp lệ của domain và chi phí truy vấn.
+**When to use a hand-written mapper?** When using plain JDBC, the model is reasonably sized, and fine-grained mapping control is desired. As a system grows, you may consider mapping libraries or an ORM, yet regardless of tool you must still understand the same fundamentals: nulls, types, multi-row relationships, domain validity, and query cost.
 
-## 10. Thực hành tự kiểm chứng
+## 10. Verification exercises
 
-Trên cơ sở dữ liệu thử nghiệm, có thể làm theo các bước:
+On a test database, follow these steps:
 
-1. Tạo `sales_orders` với hai hàng như bảng ví dụ, một hàng có `note` và `assigned_user_id` bằng `NULL`. Đọc bằng `findById()`; kiểm tra các trường bắt buộc, giá trị `BigDecimal` và `Long` nullable.
-2. Truy vấn ID không tồn tại; xác nhận `Optional.empty()`. Truy vấn theo `customer_id = 21`; xác nhận danh sách gồm hai phần tử, đúng thứ tự `ORDER BY`.
-3. Thêm hai `order_items` cho đơn hàng `1001`, không thêm item cho đơn hàng `1002`. Gọi `findDetailsByCustomerId(21)`; xác nhận có hai `OrderDetails`, với số item lần lượt là 2 và 0.
-4. Cố tình thêm dữ liệu `status` không có trong `OrderStatus` tại môi trường thử nghiệm; kiểm tra mapper báo lỗi rõ thay vì tạo trạng thái mặc định.
-5. Thử nullable `assigned_user_id`; xác nhận `NULL` không bị biến thành ID `0`. Sau đó thử alias sai tên để quan sát lỗi truy cập cột trong JDBC.
+1. Create `sales_orders` with two rows like the sample table, one row having `note` and `assigned_user_id` set to `NULL`. Read with `findById()`; verify required fields, `BigDecimal` values, and nullable `Long`.
+2. Query a non-existent ID; verify `Optional.empty()`. Query by `customer_id = 21`; verify a two-element list in the exact `ORDER BY` sequence.
+3. Insert two `order_items` for order `1001`, and zero items for order `1002`. Call `findDetailsByCustomerId(21)`; verify two `OrderDetails` objects with item counts of 2 and 0 respectively.
+4. Intentionally insert a `status` value not present in `OrderStatus` in your test environment; verify the mapper fails clearly rather than falling back to a default status.
+5. Test nullable `assigned_user_id`; confirm `NULL` does not turn into ID `0`. Then try a mismatched alias to observe the JDBC column-lookup error.
 
-### Tự đánh giá
+### Self-assessment
 
-- Vì sao vòng lặp `rs.next()` nên nằm ngoài hàm `mapOrder`?
-- Nếu cột `assigned_user_id` trả `NULL`, tại sao `getLong()` là chưa đủ?
-- Vì sao `BigDecimal` phù hợp hơn `double` cho `DECIMAL(14, 2)`?
-- Tại sao `LEFT JOIN` có thể tạo nhiều hàng cho một đơn hàng nhưng vẫn cần dựng đúng **một** đối tượng cha?
-- Quy tắc xác thực trạng thái đơn hàng nên nằm trong domain hay trong code SQL? Mapper có trách nhiệm gì khi dữ liệu không hợp lệ?
+- Why should the `rs.next()` loop live outside `mapOrder`?
+- If `assigned_user_id` returns `NULL`, why is `getLong()` alone insufficient?
+- Why is `BigDecimal` better suited than `double` for `DECIMAL(14, 2)`?
+- Why can a `LEFT JOIN` produce multiple rows for one order while still requiring **one** parent object?
+- Should order status validation live in the domain or in SQL code? What is the mapper's responsibility when data is invalid?
 
-### Ghi nhớ
+### Key takeaway
 
-Trong JDBC, `ResultSet` là biểu diễn dữ liệu ở tầng truy cập cơ sở dữ liệu; **đối tượng miền nghiệp vụ là biểu diễn mà ứng dụng dùng để giải quyết bài toán nghiệp vụ**. Một mapper tốt đọc đúng hàng, chuyển đúng kiểu, xử lý `NULL`, xây dựng đối tượng hợp lệ và để repository kiểm soát truy vấn, vòng đời kết nối và duyệt kết quả. Khi truy vấn có quan hệ một-nhiều, cần chủ động gom nhiều hàng thành cấu trúc đối tượng phù hợp thay vì giả định mỗi hàng SQL luôn tương ứng một đối tượng cha.
+In JDBC, `ResultSet` is the data representation at the database access layer; **the domain object is the representation the application uses to solve business problems**. A good mapper reads the right row, converts types accurately, handles `NULL`s, constructs valid objects, and leaves query control, connection lifecycle, and result iteration to the repository. When a query involves a one-to-many relationship, intentionally group multiple rows into an appropriate object structure instead of assuming every SQL row always corresponds to one parent object.

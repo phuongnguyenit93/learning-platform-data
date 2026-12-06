@@ -1,61 +1,61 @@
-# Đồng bộ dữ liệu ban đầu rồi tiếp nối thay đổi mà không bỏ sót
+# Initial Data Sync Followed by Continuous Change Capture Without Gaps
 
-## 1. Bài toán: sao chép 20 triệu bản ghi trong khi người dùng vẫn ghi dữ liệu
+## 1. Problem Statement: Copying 20 Million Records While Users Keep Writing
 
-Một ứng dụng Java quản lý đơn hàng sử dụng **MongoDB** làm nguồn dữ liệu có thẩm quyền. Đội phát triển muốn dựng một **read model tìm kiếm** trên Elasticsearch/OpenSearch để tìm đơn theo trạng thái, khách hàng và từ khóa. Kho nguồn có hàng triệu tài liệu; việc sao chép lần đầu mất nhiều giờ. Trong khoảng đó, người dùng vẫn tạo, sửa, hủy và xóa đơn.
+A Java order-management application uses **MongoDB** as its authoritative data source. The engineering team wants to build a **search read model** on Elasticsearch/OpenSearch to search orders by status, customer, and keywords. The source store holds millions of documents; the initial copy takes several hours. Meanwhile, users continue creating, updating, cancelling, and deleting orders.
 
-Nếu chỉ thực hiện:
+If you merely do:
 
 ~~~text
-1. Query toàn bộ MongoDB.
-2. Ghi tất cả vào search index.
-3. Bật change stream / CDC.
+1. Query all of MongoDB.
+2. Write everything into the search index.
+3. Turn on change stream / CDC.
 ~~~
 
-thì một đơn được tạo **sau khi máy quét đã đi qua vị trí của nó nhưng trước khi CDC bắt đầu** có thể không được chuyển sang search index. Một đơn đã xóa có thể bị một bản snapshot cũ ghi lại, dẫn tới **hồi sinh dữ liệu**.
+then an order created **after the scanner already passed its position yet before CDC started** may never reach the search index. A deleted order may be written back by an old snapshot, causing **data resurrection**.
 
-Đây là vấn đề **đồng bộ ban đầu (initial load / backfill / snapshot) và tiếp nối thay đổi (change data capture, CDC) không tạo khoảng trống**. Nó khác với bài toán đơn giản “đọc 100 documents rồi insert sang kho khác”.
+This is the problem of **initial load / backfill / snapshot and continuous change data capture (CDC) without creating gaps**. It differs from the simple task of "reading 100 documents and inserting them into another store".
 
-Trong chương **Thay đổi và đồng bộ** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, người học đã có bối cảnh truy cập các mô hình NoSQL document, key–value, wide-column và graph bằng Java, đặc biệt MongoDB, Redis, Cassandra, Neo4j. Bài này kết nối các driver với nguyên lý **đúng dữ liệu, đúng thứ tự, có thể khôi phục và quan sát được** khi chuyển dữ liệu sang một kho dẫn xuất.
+In the **Change and Data Synchronization** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, learners already have context on accessing NoSQL document, key–value, wide-column, and graph models in Java—especially MongoDB, Redis, Cassandra, and Neo4j. This lesson connects those drivers to principles of **data accuracy, ordering, recoverability, and observability** when copying data into a derived store.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-- Giải thích tại sao **snapshot trước rồi mới bật CDC** có thể bỏ sót writes và vì sao CDC trước khi backfill cần buffer/retention phù hợp.
-- Thiết kế mốc đồng bộ `W0`, source checkpoint, replay window và ranh giới cắt chuyển `Wcut`.
-- Phân biệt **at-least-once**, **không bỏ sót**, **không ghi lùi revision** và **exactly-once end-to-end**.
-- Triển khai phiên bản đơn điệu, idempotent projection và tombstone để chống dữ liệu cũ ghi đè dữ liệu mới.
-- Dùng MongoDB change streams, resume token và Java driver ở các điểm phù hợp; hiểu giới hạn của `fullDocument=UPDATE_LOOKUP`.
-- So sánh snapshot + CDC với outbox, Debezium/Kafka, Cassandra CDC, Neo4j CDC và change streams/feeds của các kho khác.
-- Xây quy trình chạy lại sau crash, chống lỗ hổng checkpoint, phát hiện sự kiện xóa và cutover không mất writes.
-- Viết test theo dòng thời gian cạnh tranh và có tiêu chí **GO/NO-GO** trước khi đổi read routing.
+- Explain why **snapshot first, CDC afterward** can miss writes, and why CDC before backfill requires appropriate buffering/retention.
+- Design sync boundary `W0`, source checkpoints, replay windows, and cutover frontier `Wcut`.
+- Distinguish **at-least-once**, **zero missed changes**, **no revision regression**, and **end-to-end exactly-once**.
+- Implement monotonic revisions, idempotent projections, and tombstones so stale data never overwrites newer data.
+- Apply MongoDB change streams, resume tokens, and the Java driver appropriately; understand the limits of `fullDocument=UPDATE_LOOKUP`.
+- Compare snapshot + CDC against outboxes, Debezium/Kafka, Cassandra CDC, Neo4j CDC, and change streams/feeds of other stores.
+- Build crash-recovery procedures, checkpoint-gap defenses, delete detection, and zero-lost-write cutovers.
+- Write concurrent timeline tests and **GO/NO-GO** criteria before switching read routing.
 
-> **Bất biến quan trọng:** Sau khi backfill và catch-up tới một ranh giới nguồn đã xác minh, mọi thay đổi có thẩm quyền trong phạm vi ấy phải **được phản ánh đúng hoặc được ghi nhận là ngoại lệ cần sửa**, kể cả **INSERT, UPDATE, REPLACE và DELETE**. Kết quả đồng bộ không được chỉ dựa vào “hai kho có cùng số documents”.
+> **Key invariant:** After backfill and catch-up reach a verified source boundary, every authoritative change within that scope must **be reflected accurately or logged as an explicit exception for repair**, including **INSERT, UPDATE, REPLACE, and DELETE**. Sync verification must never rely solely on "both stores have the same document count".
 
-## 2. Phân biệt snapshot, change stream, event log và read model
+## 2. Distinguishing Snapshots, Change Streams, Event Logs, and Read Models
 
-### 2.1. Các thành phần
+### 2.1. Components
 
-| Thành phần | Vai trò | Điều không tự bảo đảm |
+| Component | Role | What It Does Not Guarantee By Itself |
 |---|---|---|
-| **Source of truth** | Quyết định trạng thái có thẩm quyền của mỗi entity | Không tự đồng bộ các read models |
-| **Initial snapshot** | Liệt kê trạng thái nền tại một giai đoạn | Không tự bao phủ writes phát sinh sau mốc |
-| **CDC/change stream** | Phát sinh các thay đổi từ nguồn và vị trí có thể tiếp tục | Không mặc định giữ sự kiện vô hạn hay toàn cục một thứ tự |
-| **Durable buffer/log** | Giữ các thay đổi khi snapshot đang chạy và cho replay | Không thay tính đúng của event schema |
-| **Projector/indexer** | Áp dụng snapshot/delta sang kho đích | Không tự biết event mới/cũ nếu thiếu revision |
-| **Checkpoint** | Vị trí nguồn đã xử lý bền vững | Không phải trạng thái đích nếu lưu sai thứ tự |
-| **Read routing/alias** | Xác định kho đích đang phục vụ người dùng | Không tự bắt kịp lag hoặc sửa dữ liệu |
+| **Source of truth** | Decides authoritative state for each entity | Does not automatically sync read models |
+| **Initial snapshot** | Enumerates baseline state during a phase | Does not cover writes arriving after its cut |
+| **CDC/change stream** | Emits source changes and resumable positions | Does not retain events infinitely or enforce global order by default |
+| **Durable buffer/log** | Holds changes while snapshot runs and supports replay | Does not validate event schema correctness |
+| **Projector/indexer** | Applies snapshots/deltas to destination store | Cannot tell newer/older events apart without revisions |
+| **Checkpoint** | Durably processed source position | Does not reflect destination state if saved out of order |
+| **Read routing/alias** | Determines which target serves users | Does not catch up lag or repair corrupted data |
 
-### 2.2. Kiến trúc mẫu
+### 2.2. Sample Architecture
 
 ~~~mermaid
 flowchart LR
     API["Java Order Service"]
-    SRC[("MongoDB Orders\nnguồn có thẩm quyền")]
-    SNAP["Snapshot reader\nphân trang ổn định"]
+    SRC[("MongoDB Orders\nauthoritative source")]
+    SNAP["Snapshot reader\nstable pagination"]
     CDC["Change stream / Outbox\nsource cursor"]
-    LOG[("Durable change log\nretention đủ dài")]
+    LOG[("Durable change log\nsufficient retention")]
     APPLY["Java Projector\nrevision guard + delete"]
     DST[("Search index v2\nread model")]
     READ["Search API\nread alias"]
@@ -65,9 +65,9 @@ flowchart LR
     APPLY --> DST --> READ
 ~~~
 
-Ở đây pipeline **snapshot** và pipeline **thay đổi** có thể chạy chồng nhau. Điều quan trọng là hai luồng phải cùng quy tắc áp dụng **document ID, source revision, deletes và idempotency** để một snapshot cũ không ghi đè một event mới.
+Here the **snapshot** pipeline and **change** pipeline can overlap. Crucially, both paths must share rules for **document ID, source revision, deletes, and idempotency** so an old snapshot never overwrites a newer event.
 
-### 2.3. Một event ví dụ
+### 2.3. An Example Event
 
 ~~~json
 {
@@ -87,13 +87,13 @@ flowchart LR
 }
 ~~~
 
-Các giá trị chỉ minh họa. `sourceRevision` phải do **nguồn nghiệp vụ phát hành** theo quy tắc đơn điệu cho mỗi aggregate (hoặc nguồn có quy tắc ordering tương đương); không lấy thời điểm consumer xử lý làm source revision.
+Values are illustrative. `sourceRevision` must be **issued by the business source** monotonically per aggregate (or by equivalent source ordering rules); never use consumer processing time as `sourceRevision`.
 
-Nếu một event chỉ chứa delta (như `INCREMENT` hoặc `ADD_TAG`), không được áp dụng thuật toán “giữ revision lớn nhất” một cách máy móc: thiếu revision trung gian có thể làm thiếu tác động. Phải xác định rõ event **full-state snapshot** hay **delta**.
+If an event holds only a delta (such as `INCREMENT` or `ADD_TAG`), never blindly apply "keep highest revision": missing an intermediate revision drops an effect. Explicitly specify whether events are **full-state snapshots** or **deltas**.
 
-## 3. Ba cuộc đua dữ liệu làm snapshot–CDC bị sai
+## 3. Three Data Races That Break Snapshot–CDC Sync
 
-### 3.1. Cuộc đua A: bắt đầu CDC quá muộn
+### 3.1. Race A: Starting CDC Too Late
 
 ~~~mermaid
 sequenceDiagram
@@ -101,85 +101,85 @@ sequenceDiagram
     participant B as Snapshot reader
     participant C as CDC consumer
     participant D as Destination
-    B->>S: Quét các trang snapshot
-    S-->>B: Trang chứa Order A
-    S->>S: Tạo Order B (sau vùng đã quét)
-    B->>D: Ghi Order A, ... vào đích
-    Note over S,C: Snapshot đã kết thúc mới mở CDC
-    C->>S: Start change stream từ hiện tại
-    Note over D: Order B có thể bị bỏ sót vĩnh viễn
+    B->>S: Scan snapshot pages
+    S-->>B: Page containing Order A
+    S->>S: Create Order B (behind scanned region)
+    B->>D: Write Order A, ... to destination
+    Note over S,C: CDC opens only after snapshot ends
+    C->>S: Start change stream from now
+    Note over D: Order B can be missed forever
 ~~~
 
-Hệ thống có thể chạy hoàn toàn không exception, số record chênh ít và không ai phát hiện ngay. Không được xem “snapshot job thành công, rồi CDC job thành công” là bằng chứng **không có khoảng trống**.
+The system can run with zero exceptions, nearly matching record counts, and nobody notices immediately. Never treat "snapshot job succeeded, then CDC job succeeded" as proof of **zero gaps**.
 
-### 3.2. Cuộc đua B: bản sao cũ đến sau thay đổi mới
+### 3.2. Race B: Stale Copy Arrives After Newer Change
 
 ~~~text
 t0: Source O-108 rev 41 = PENDING.
-t1: Snapshot reader lấy rev 41, gửi chậm.
-t2: Source commit rev 42 = PAID.
-t3: CDC event rev 42 áp dụng vào đích.
-t4: Snapshot rev 41 mới tới đích và ghi đè.
+t1: Snapshot reader fetches rev 41, sends slowly.
+t2: Source commits rev 42 = PAID.
+t3: CDC event rev 42 applies to destination.
+t4: Snapshot rev 41 arrives at destination and overwrites.
 
-Kết quả sai nếu không có revision guard:
+Wrong outcome without revision guard:
     Destination rev 41 = PENDING.
 ~~~
 
-Không thể khắc phục cuộc đua B chỉ bằng việc “bắt đầu CDC trước” nếu snapshot và live events còn có thể ghi chung một đích. Chúng phải có **cùng quy tắc phân xử phiên bản** hoặc một protocol tách pha/backfill/catch-up chặt chẽ.
+Race B cannot be solved merely by "starting CDC first" if snapshot and live events can both write to the same destination. They must share **version arbitration rules** or a strict phase-separated backfill/catch-up protocol.
 
-### 3.3. Cuộc đua C: xóa trong lúc quét
+### 3.3. Race C: Deletion During Scan
 
 ~~~text
-t0: Snapshot đã lấy O-108 rev 41.
-t1: Source DELETE O-108 ở rev 42.
-t2: CDC xử lý DELETE ở đích.
-t3: Snapshot cũ rev 41 ghi lại O-108.
+t0: Snapshot already read O-108 rev 41.
+t1: Source DELETEs O-108 at rev 42.
+t2: CDC processes DELETE at destination.
+t3: Stale snapshot rev 41 writes O-108 back.
 ~~~
 
-Nếu không có **tombstone/version của DELETE**, một item đã bị xóa có thể “hồi sinh”. Thêm nữa, với delete ở nguồn, việc GET hiện tại trả “không tồn tại” không luôn cho biết **revision của lần xóa**; thiết kế cần lưu dấu vết xóa đủ lâu theo replay horizon.
+Without a **tombstone/DELETE version**, a deleted item can "resurrect". Furthermore, for source deletes, a current GET returning "not found" does not always tell you **which revision performed the deletion**; designs must retain deletion traces across the replay horizon.
 
-### 3.4. Bảng phân loại các vấn đề
+### 3.4. Issue Classification Table
 
-| Dấu hiệu | Nguyên nhân điển hình | Cách bảo vệ |
+| Symptom | Typical Cause | Safeguard |
 |---|---|---|
-| Đơn mới thiếu ở đích | CDC bắt đầu sau khoảng snapshot | Capture-before-snapshot / snapshot watermark nhất quán |
-| Trạng thái đích đi lùi | Snapshot/retry cũ ghi sau event mới | Source revision guard hoặc merge đúng semantics |
-| Đơn đã xóa tái xuất hiện | DELETE không có tombstone/version guard | Durable deletion protocol |
-| Trùng entity ở đích | Random ID mỗi lần replay | Stable destination ID và idempotent mutation |
-| Snapshot đã đầy đủ nhưng đích vẫn lag | Consumer chưa tới checkpoint | Kiểm tra source/target watermarks và DLQ |
-| Count bằng nhau nhưng dữ liệu khác | Một item thiếu, một item thừa, version sai | Reconciliation theo ID, version, hash, deletes |
-| CDC ngừng sau nhiều ngày | Resume token/offset hết retention | Phát hiện gap, tái snapshot theo protocol |
+| New orders missing at destination | CDC started after snapshot gap | Capture-before-snapshot / consistent snapshot watermark |
+| Destination state regressed | Stale snapshot/retry wrote after newer event | Source revision guard or semantics-preserving merge |
+| Deleted orders reappear | `DELETE` lacks tombstone/version guard | Durable deletion protocol |
+| Duplicate entities at destination | Random ID per replay | Stable destination ID and idempotent mutations |
+| Snapshot complete yet destination lags | Consumer hasn't reached checkpoint | Inspect source/target watermarks and DLQ |
+| Equal counts yet different data | One item missing, one extra, wrong version | Reconcile by ID, version, hash, deletes |
+| CDC stops after days | Resume token/offset exceeded retention | Detect gap, re-snapshot per protocol |
 
-**Mục tiêu của quy trình đúng là loại bỏ cả A, B và C**, không chỉ sửa một thời điểm khởi động.
+**The goal of a proper protocol is eliminating A, B, and C together**, not just patching startup timing.
 
-## 4. Ngữ nghĩa của “không bỏ sót”
+## 4. Semantics of "Zero Missed Changes"
 
-### 4.1. Không bỏ sót không có nghĩa chỉ xử lý mỗi thay đổi một lần
+### 4.1. Zero Missed Changes Does Not Mean Processing Each Change Only Once
 
-Với broker/CDC thực tế, mô hình **at-least-once + idempotency** thường thích hợp:
+With real brokers/CDC, **at-least-once + idempotency** usually fits:
 
 ~~~text
-Change E được phát hiện
-  -> consumer ghi vào kho đích
-  -> consumer chết trước khi checkpoint
-  -> E được phát lại
-  -> projector xử lý E an toàn như duplicate
+Change E is detected
+  -> consumer writes to destination store
+  -> consumer dies before checkpoint
+  -> E is replayed
+  -> projector safely handles E as duplicate
 ~~~
 
-Sự kiện có thể được **giao và thử áp dụng nhiều lần**, nhưng mục tiêu là trạng thái cuối ở đích **đúng một phiên bản nghiệp vụ**, không nhân đôi side effects. “Exactly-once” cần định nghĩa **ranh giới cụ thể**: một broker có thể có cơ chế transaction cho một số flows, nhưng không tự tạo một commit atomically chung cho MongoDB, Redis, Cassandra, Neo4j và search store.
+An event can be **delivered and attempted multiple times**, yet the goal at the destination is **the exact single business version**, with zero duplicated side effects. "Exactly-once" must state its **concrete boundary**: a broker can offer transaction mechanics for certain flows, yet never automatically gives one atomic commit spanning MongoDB, Redis, Cassandra, Neo4j, and search stores.
 
-### 4.2. Bốn tiêu chí riêng biệt
+### 4.2. Four Distinct Criteria
 
-1. **Coverage (không bỏ sót):** các thay đổi trong ranh giới nguồn được chuyển hoặc ghi nhận ngoại lệ.
-2. **Ordering/version correctness:** event cũ không ghi đè event mới; deltas không bị mất chuỗi.
-3. **At-least-once recoverability:** crash/restart không khiến một sự kiện đã nhận biến mất trước khi đích ghi thành công.
-4. **Visibility/freshness:** sau khi đích nhận write, người đọc có thấy ngay không, và lag nằm trong SLO hay không.
+1. **Coverage (no misses):** changes within the source boundary are propagated or logged as exceptions.
+2. **Ordering/version correctness:** stale events never overwrite newer ones; deltas never lose sequence continuity.
+3. **At-least-once recoverability:** crashes/restarts do not drop a received event before destination writes succeed.
+4. **Visibility/freshness:** after the destination acknowledges a write, can readers see it immediately, and is lag within SLO?
 
-Một Elasticsearch Bulk API trả success nhưng search chưa refresh là vấn đề **visibility**, không tự chứng minh lỗi coverage. Ngược lại, một event bị mất từ ranh giới snapshot/CDC không thể sửa chỉ bằng `refresh=true`.
+An Elasticsearch Bulk API returning success before search refreshes is a **visibility** concern, not automatically a coverage bug. Conversely, an event lost across a snapshot/CDC gap cannot be cured by `refresh=true`.
 
-### 4.3. Các bất biến của read model
+### 4.3. Read Model Invariants
 
-Một hợp đồng có thể viết:
+A contract might read:
 
 ~~~text
 For every entity (tenantId, id):
@@ -192,33 +192,33 @@ For every entity (tenantId, id):
       subject to explicit and audited exceptions.
 ~~~
 
-Với nhiều partitions/shards, `W` có thể là **vector checkpoints**, không phải một số toàn cục. Không so mốc LSN/offset của hai partitions như những số thuộc cùng một trật tự tổng quát.
+Across multiple partitions/shards, `W` may be a **vector of checkpoints**, not one global scalar. Never compare LSNs/offsets across two partitions as if they shared one total order.
 
-## 5. Hai chiến lược đồng bộ ban đầu thường gặp
+## 5. Two Common Initial Sync Strategies
 
-### 5.1. Chiến lược A — Chụp snapshot nhất quán tại W0 rồi phát CDC từ W0
+### 5.1. Strategy A — Take a Consistent Snapshot at W0, Then Emit CDC from W0
 
 ~~~text
 Source logical timeline:
-      --- trước W0 ---|W0|--- thay đổi sau W0 --->
+      --- before W0 ---|W0|--- changes after W0 --->
 
 Initial snapshot:
-      đọc trạng thái tại đúng W0
+      read state at exact W0
 
 CDC:
-      replay tất cả thay đổi sau W0
+      replay all changes after W0
 
 Destination:
       snapshot(W0) + CDC(>W0)
 ~~~
 
-Đây là hình mẫu dễ suy luận nhất: có một **consistent snapshot tại một mốc commit** và một change log có thể đọc từ **cùng mốc ấy**. Nhưng nó chỉ đúng nếu cơ chế snapshot và cursor CDC của sản phẩm bảo đảm **mốc liên kết**. Một timestamp lấy từ đồng hồ Java và một câu `find()` thông thường không tự tạo snapshot tại cùng mốc.
+This is the cleanest model to reason about: one **consistent snapshot at a commit point** and a change log readable from **that same point**. Yet it works only if the product's snapshot mechanism and CDC cursor guarantee a **linked boundary**. A Java wall-clock timestamp paired with an ordinary `find()` does not form a snapshot at the same boundary.
 
-Các công nghệ CDC connector có snapshot mode và handoff protocol riêng (ví dụ connector Debezium cho một số nguồn). Không được suy luận rằng tất cả MongoDB/Cassandra/Neo4j drivers hỗ trợ một transaction snapshot kéo dài nhiều giờ và tự gắn chặt vào log cursor.
+CDC connector technologies have specific snapshot modes and handoff protocols (e.g., Debezium connectors for supported sources). Never assume all MongoDB/Cassandra/Neo4j drivers support multi-hour snapshot transactions tightly bound to log cursors.
 
-### 5.2. Chiến lược B — Bắt thay đổi trước, rồi quét nguồn, sau đó replay phần chồng lấp
+### 5.2. Strategy B — Capture Changes First, Scan Source Next, Then Replay Overlap
 
-Một phương án ứng dụng thường dễ triển khai hơn là **capture-before-scan**:
+An application-level option often easier to deploy is **capture-before-scan**:
 
 ~~~mermaid
 sequenceDiagram
@@ -227,70 +227,70 @@ sequenceDiagram
     participant L as Durable log
     participant B as Snapshot backfill
     participant D as Destination v2
-    C->>S: Đăng ký change feed từ mốc W0 hợp lệ
-    S-->>C: Stream/offset đã sẵn sàng
-    C->>L: Persist thay đổi ngay từ W0
-    Note over C,L: Retention và checkpoint hoạt động
-    B->>S: Quét các entities theo khóa ổn định
-    S-->>B: Các rows từ nhiều thời điểm
-    B->>D: Apply snapshot có sourceRevision
-    L->>D: Replay changes sau W0 (kể cả DELETE)
-    Note over D: Version guard bảo vệ overlap
+    C->>S: Register change feed from valid boundary W0
+    S-->>C: Stream/offset ready
+    C->>L: Persist changes starting from W0
+    Note over C,L: Retention and checkpoint active
+    B->>S: Scan entities by stable key
+    S-->>B: Rows from varying moments in time
+    B->>D: Apply snapshot with sourceRevision
+    L->>D: Replay changes after W0 (including DELETE)
+    Note over D: Version guard protects overlap
 ~~~
 
-Khi chọn B, điều kiện quan trọng:
+When choosing B, critical conditions apply:
 
-- Capture/stream phải **thực sự hoạt động hoặc mốc có thể replay đã được chốt bền vững trước khi scan bắt đầu**. Chỉ khởi tạo một đối tượng Java `MongoChangeStreamCursor` mà không bảo đảm stream/offset hợp lệ thì chưa đủ để kết luận.
-- Nguồn và change log phải **bao phủ mọi mutation liên quan**, kể cả xóa và đổi khóa/identity. Nếu có bảng phụ hoặc thao tác ngoài CDC scope, bản sao vẫn thiếu dữ liệu.
-- Snapshot scan cần **bao phủ toàn tập khóa hợp lệ**: duyệt keyset theo ID bất biến, tránh `skip` trên tập đang thay đổi và cần kế hoạch cho bản ghi có khóa thay đổi.
-- **Backfill và replay không được ghi không điều kiện ngược phiên bản**. Dù snapshot đọc sau khi event 50 đã commit, phần apply có thể tới trước/sau event 49 theo mạng.
-- Durable CDC buffer phải đủ capacity/retention cho thời gian backfill cộng lag và thời gian khôi phục; nếu bị mất các thay đổi trước khi chúng được replay, **không thể tuyên bố không gap**.
+- Capture/stream must **actually be running or have its replayable position durably locked before scanning begins**. Merely instantiating a Java `MongoChangeStreamCursor` without securing a valid stream/offset is insufficient.
+- Source and change log must **cover all relevant mutations**, including deletes and key/identity renames. If secondary tables or out-of-band updates bypass CDC, copies will still miss data.
+- Snapshot scan must **cover the entire valid keyset**: iterate keyset by immutable ID, avoid `skip` on mutating sets, and plan for records whose keys can change.
+- **Backfill and replay must never overwrite versions unconditionally.** Even if snapshot reads after event 50 committed, its apply may race ahead of or behind event 49 over the network.
+- Durable CDC buffer must have capacity/retention covering backfill time plus lag and recovery time; if changes are lost before replay, **you cannot claim zero gaps**.
 
-Ưu điểm: không buộc khóa mọi hoạt động ghi trong vài giờ. Đánh đổi: phải có log bền, cơ chế phiên bản/tombstone, một khoảng chồng lấp và bước catch-up có thể kiểm toán.
+Advantage: avoids locking writes for hours. Trade-off: requires a durable log, versioning/tombstones, an overlap window, and an auditable catch-up step.
 
-### 5.3. Vì sao “scan trước rồi tìm max(updatedAt)” không đủ?
+### 5.3. Why "Scan First, Then Find `max(updatedAt)`" Fails
 
-Một triển khai sai:
+A flawed implementation:
 
 ~~~text
-Scan tất cả rows;
-SELECT max(updatedAt) từ kết quả;
+Scan all rows;
+SELECT max(updatedAt) from results;
 CDC WHERE changedAt > maxUpdatedAt.
 ~~~
 
-Vấn đề:
+Problems:
 
-1. Đồng hồ từ nhiều writers có thể lệch, timestamp trùng nhau.
-2. `updatedAt` không nhất thiết được cập nhật trên mọi thao tác nghiệp vụ.
-3. DELETE có thể không còn row để đọc timestamp.
-4. Một row có `updatedAt` rất lớn nhưng được scan sớm có thể đẩy mốc vượt qua các mutations khác.
-5. Nếu lấy dấu `>` thay vì `>=`, events cùng timestamp có thể bị bỏ sót; đổi dấu cũng không giải quyết gap không có ordering.
+1. Clocks across multiple writers skew; timestamps collide.
+2. `updatedAt` is not guaranteed to update on every business operation.
+3. `DELETE` removes the row, leaving no timestamp to read.
+4. A row with a far-future/high `updatedAt` scanned early pushes the watermark past other mutations.
+5. Using `>` instead of `>=` skips same-timestamp events; switching to `>=` still does not fix unordered gaps.
 
-Dùng **log position, resume token, transaction commit marker hoặc protocol source-specific** làm mốc replay; timestamp có thể giúp quan sát nhưng không thay thế bảo đảm capture.
+Use **log positions, resume tokens, transaction commit markers, or source-specific protocols** as replay boundaries; timestamps aid observability, not capture guarantees.
 
-### 5.4. Không cần freeze writes nếu protocol đúng, nhưng phải định nghĩa giới hạn
+### 5.4. You Don't Have to Freeze Writes Under the Right Protocol—Just Define Limits
 
-Đôi khi nguồn không cung cấp change log có thể replay hoặc retention quá ngắn. Khi đó có ba lựa chọn có thể trung thực:
+Sometimes a source lacks replayable change logs or retention is too short. Three honest options then remain:
 
-| Phương án | Đánh đổi | Điều kiện |
+| Option | Trade-off | Precondition |
 |---|---|---|
-| Capture-before-scan + replay | Thêm log/consumer, không cần dừng toàn bộ writes | Log giữ đủ lâu, version/tombstone đúng |
-| Consistent snapshot + CDC handoff do connector hỗ trợ | Protocol rõ ràng hơn, cần tính năng/phiên bản tương thích | Nguồn và connector hỗ trợ thật |
-| Tạm dừng writes/dual writes có kiểm soát khi chuyển | Có ảnh hưởng availability hoặc phức tạp triển khai | Chấp nhận maintenance window hoặc routing policy |
+| Capture-before-scan + replay | Adds log/consumer; avoids halting all writes | Log retained long enough; accurate versions/tombstones |
+| Connector-supported consistent snapshot + CDC handoff | Cleaner protocol; needs compatible feature/version | Source and connector truly support it |
+| Controlled write pause / dual-write during cutover | Availability impact or deployment complexity | Acceptable maintenance window or routing policy |
 
-Không quảng bá “zero downtime và zero missing writes” nếu thực tế chỉ chạy một lần full scan rồi bắt đầu change stream ở cuối.
+Never advertise "zero downtime and zero missed writes" when you actually just ran a single full scan and started a change stream at the end.
 
-## 6. Watermarks, replay horizon và checkpoints
+## 6. Watermarks, Replay Horizons, and Checkpoints
 
-### 6.1. Ba mốc có ý nghĩa khác nhau
+### 6.1. Three Distinct Marks
 
-| Mốc | Nghĩa | Ví dụ |
+| Mark | Meaning | Example |
 |---|---|---|
-| `W0` | Vị trí nguồn mà CDC bắt đầu bao phủ trước snapshot | Resume token/LSN/offset hợp lệ |
-| `WscanEnd` | Khi job quét nguồn đã hoàn tất | Thời điểm quan sát, **không** tự là commit position |
-| `Wcut` | Source change frontier target phải áp dụng xong trước cutover | Offset vector hoặc mốc commit đã được xác nhận |
+| `W0` | Source position covered by CDC before snapshot | Valid resume token/LSN/offset |
+| `WscanEnd` | When the source scan job completed | Observation timestamp; **not** automatically a commit position |
+| `Wcut` | Source change frontier target must finish applying before cutover | Offset vector or verified commit position |
 
-Nếu broker có 8 partitions, `Wcut` có thể là:
+With an 8-partition broker, `Wcut` might be:
 
 ~~~json
 {
@@ -303,11 +303,11 @@ Nếu broker có 8 partitions, `Wcut` có thể là:
 }
 ~~~
 
-Chỉ hiển thị 3 partitions cho ngắn; thực tế phải ghi đầy đủ phạm vi. **Không so offset 1201 của partition 0 với offset 1510 của partition 2** để kết luận partition 0 “đi sau”.
+Only 3 partitions are shown for brevity; real records must include the full partition range. **Never compare partition 0's offset 1201 against partition 2's offset 1510** to conclude partition 0 is "behind".
 
-### 6.2. Checkpoint phải chỉ đến vùng đã áp dụng bền vững
+### 6.2. Checkpoints Must Point to Durably Applied Regions
 
-Đường xử lý an toàn cơ bản:
+Basic safe pipeline:
 
 ~~~text
 Read CDC event E
@@ -317,11 +317,11 @@ Read CDC event E
   -> Persist/commit checkpoint covering E
 ~~~
 
-Nếu checkpoint được lưu **trước** khi đích ghi, crash tạo lỗ hổng vĩnh viễn. Nếu đích ghi rồi worker chết trước checkpoint, E có thể được replay: đó là lý do bắt buộc **idempotency**.
+Saving the checkpoint **before** destination writes creates permanent holes on crashes. Writing destination then dying before checkpoint replays E: that is why **idempotency** is mandatory.
 
-### 6.3. Unordered workers cần “contiguous ack frontier”
+### 6.3. Unordered Workers Need a "Contiguous Ack Frontier"
 
-Giả sử một partition chứa offsets:
+Suppose one partition has offsets:
 
 ~~~text
 100: APPLIED
@@ -331,13 +331,13 @@ Giả sử một partition chứa offsets:
 104: APPLIED
 ~~~
 
-Checkpoint an toàn theo prefix là **101**, không phải 104. Có thể giữ ack bitmap/ledger của 103–104, nhưng không “commit offset mới nhất đã thấy” khi 102 chưa được giải quyết.
+The safe prefix checkpoint is **101**, not 104. You can track 103–104 in an ack bitmap/ledger, yet never "commit the highest seen offset" while 102 remains unresolved.
 
-Nếu commit của broker đại diện **offset tiếp theo sẽ được đọc**, cần chuyển quy ước cho đúng (ví dụ commit 102 nghĩa là 0..101 đã xử lý). Phải định nghĩa rõ “last processed” vs “next to process”, tránh lỗi off-by-one.
+If broker commits represent the **next offset to read**, convert conventions consistently (e.g., committing 102 means 0..101 are processed). Define "last processed" vs. "next to process" clearly to prevent off-by-one bugs.
 
-### 6.4. Backfill checkpoint khác CDC checkpoint
+### 6.4. Backfill Checkpoints Differ from CDC Checkpoints
 
-Một bảng trạng thái job có thể có:
+A job status record might look like:
 
 ~~~json
 {
@@ -359,11 +359,11 @@ Một bảng trạng thái job có thể có:
 }
 ~~~
 
-Chuỗi `opaque-source-position-W0` chỉ là **ký hiệu minh họa**, không phải resume token có thể dùng trực tiếp. Không serialize một MongoDB resume token thành chuỗi tự chế rồi chờ MongoDB hiểu lại; giữ cấu trúc BSON/offset và quy tắc bảo vệ token đúng theo driver.
+Strings like `opaque-source-position-W0` are purely **illustrative placeholders**, not directly usable resume tokens. Never serialize a MongoDB resume token into a homemade string and expect MongoDB to parse it back; preserve BSON/offset structure and driver protection rules.
 
-**Snapshot cursor và CDC cursor phải được checkpoint riêng**: backfill đã quét xong không có nghĩa CDC đã áp dụng xong. Đồng thời, replay CDC có thể đã tiến rất xa trong khi backfill còn chưa hoàn tất.
+**Snapshot cursors and CDC cursors must be checkpointed separately**: finishing the backfill scan does not mean CDC finished applying. Conversely, CDC replay may advance far ahead while backfill is still running.
 
-### 6.5. Retention budget của source log
+### 6.5. Source Log Retention Budget
 
 ~~~text
 Required replay horizon >
@@ -373,39 +373,39 @@ Required replay horizon >
   + operational recovery margin
 ~~~
 
-Đây là bất đẳng thức lập kế hoạch, không phải công thức bảo đảm tuyệt đối. Nếu change stream dựa trên oplog và oplog churn trong giờ cao điểm làm token hết hiệu lực trước khi snapshot xong, phải tăng capacity/retention hoặc **persist sự kiện vào một durable buffer riêng** ngay khi capture. Consumer bị mất khoảng log không thể giải quyết bằng retry cùng resume token vô hạn.
+This is a planning inequality, not an absolute guarantee formula. If change streams rely on the oplog and peak-hour churn invalidates the token before the snapshot completes, increase capacity/retention or **persist events into a separate durable buffer** as soon as captured. Lost log segments cannot be cured by retrying the same resume token forever.
 
-### 6.6. Metadata nào cần giữ để khôi phục?
+### 6.6. Metadata Worth Retaining for Recovery
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| Job/generation ID | Tránh ghi nhầm index cũ/mới |
-| Source namespace & schema version | Phân biệt collection/table/topic |
-| Source resume position/partition offsets | Tiếp tục không gap |
-| Last completed snapshot key/chunk | Restart backfill an toàn |
-| Applied revision/fingerprint của mỗi entity | Chặn stale/duplicate |
-| Tombstone/version của deletes | Ngăn hồi sinh |
-| Pending failures/DLQ references | Không che dữ liệu bị lỗi |
-| Mapping/transformer version | Bảo đảm replay dùng cùng semantics |
+| Job/generation ID | Prevents cross-writing old/new indexes |
+| Source namespace & schema version | Identifies collection/table/topic |
+| Source resume position/partition offsets | Resumes without gaps |
+| Last completed snapshot key/chunk | Safe backfill restart |
+| Applied revision/fingerprint per entity | Blocks stale/duplicate writes |
+| Delete tombstones/versions | Prevents resurrection |
+| Pending failures/DLQ references | Avoids hiding failing data |
+| Mapping/transformer version | Ensures replays use consistent semantics |
 
-Các checkpoint có thể chứa token nhạy cảm hoặc định danh nội bộ; cần phân quyền/mã hóa và tránh đưa toàn bộ vào application logs.
+Checkpoints can contain sensitive tokens or internal identifiers; restrict permissions/encrypt and avoid dumping entire records into application logs.
 
-## 7. Đặt stable identity và source revision trước khi bắt đầu copy
+## 7. Establish Stable Identities and Source Revisions Before Copying
 
-### 7.1. ID đích phải cố định qua mọi lần chạy
+### 7.1. Destination IDs Must Stay Fixed Across Runs
 
 ~~~text
 source business key: (tenantId="t01", orderId="O-108")
 destination ID:    encode("t01", "O-108")
 ~~~
 
-Hàm encode phải tránh collision giữa các thành phần. Đừng dùng nối chuỗi đơn giản nếu dữ liệu có ký tự phân cách không được escape; có thể dùng **length-prefix**, canonical encoding hoặc một hash có tên miền/đầu vào chuẩn hóa.
+Encoding must prevent collisions across components. Never use naive string concatenation if data can contain unescaped delimiters; use **length-prefixing**, canonical encoding, or a domain-separated hash on normalized inputs.
 
-Nếu mỗi retry sinh một UUID mới, không có khả năng xác định event nào thay thế bản nào và khó đối soát dữ liệu.
+Generating a new UUID per retry makes it impossible to tell which event replaces which record and breaks reconciliation.
 
-### 7.2. Revision phải được tăng trong transaction nguồn hợp lệ
+### 7.2. Revisions Must Increment Inside Valid Source Transactions
 
-Ví dụ document:
+Document example:
 
 ~~~json
 {
@@ -417,28 +417,28 @@ Ví dụ document:
 }
 ~~~
 
-Khi đổi status:
+When changing status:
 
 ~~~text
 WHERE _id = ... AND revision = 42
 SET status = SHIPPED, revision = 43
 ~~~
 
-Một **conditional update** ở nguồn bảo đảm hai writers không cùng tự nhận revision 43 với payload khác nhau. Nếu có outbox, bản thay đổi và event tương ứng cần được ghi trong **cùng ranh giới transaction phù hợp** hoặc dùng CDC từ mutation có thẩm quyền.
+A **conditional update** at the source ensures two writers cannot both claim revision 43 with different payloads. If using an outbox, the state mutation and event must be written within **the same appropriate transaction boundary** or via CDC from authoritative mutations.
 
-### 7.3. Không dùng phiên bản search engine làm phiên bản nguồn
+### 7.3. Never Use Search Engine Versions as Source Versions
 
-| Loại | Tác dụng | Có ổn định qua rebuild index? |
+| Type | Purpose | Stable Across Index Rebuilds? |
 |---|---|---|
-| `sourceRevision` | Thứ tự nghiệp vụ theo aggregate | Có, nếu nguồn phát hành bền vững |
-| Elasticsearch `_seq_no/_primary_term` | OCC trong một physical index | Không chuyển nguyên giá trị sang index mới |
-| MongoDB change-stream resume token | Vị trí trong stream | Không là revision business của mọi entity |
-| Kafka offset | Vị trí trong một partition | Không tự là revision đa entity/partition |
-| Timestamp Java `System.currentTimeMillis` | Quan sát thời gian | Không bảo đảm thứ tự commit |
+| `sourceRevision` | Business order per aggregate | Yes, if durably issued by source |
+| Elasticsearch `_seq_no/_primary_term` | OCC within one physical index | Does not carry over verbatim to a new index |
+| MongoDB change-stream resume token | Position in stream | Not a per-entity business revision |
+| Kafka offset | Position in one partition | Not a cross-entity/cross-partition revision |
+| Java timestamp `System.currentTimeMillis` | Time observation | Does not guarantee commit order |
 
-Trong trường hợp không thể sửa schema nguồn để có revision, có thể dùng một **ordering token do CDC/source cung cấp** cùng protocol single-writer/per-key đã kiểm chứng hoặc tái hydrate từ current source state. Nhưng việc so sánh token opaque như số tăng không phải lúc nào hợp lệ; cần đọc đúng tính chất của connector.
+If the source schema cannot be altered to carry a revision, you can use a **source/CDC-provided ordering token** with a proven single-writer/per-key protocol or re-hydrate from current source state. Yet comparing opaque tokens as increasing numbers is not always valid; check connector properties carefully.
 
-### 7.4. Một revision mới hơn không tự cho phép áp dụng delta có gap
+### 7.4. A Newer Revision Does Not Automatically Permit Applying Gapped Deltas
 
 ~~~text
 rev 42: SET status=PAID (full snapshot)
@@ -446,21 +446,21 @@ rev 43: ADD_TAG priority (delta)
 rev 44: SET status=SHIPPED (delta)
 ~~~
 
-Nếu projector chỉ thấy rev 42 rồi rev 44, việc “chọn revision 44 vì lớn hơn” có thể bỏ mất tag từ rev 43. Có ba hướng:
+If the projector sees rev 42 and then rev 44, "picking revision 44 because it's higher" drops the tag from rev 43. Three paths:
 
-1. Chỉ phát **full snapshots** cho read model và áp latest-state có revision guard.
-2. Giữ per-key event sequence, phát hiện gaps và replay đủ delta.
-3. Khi gap xảy ra, lấy **canonical current state** từ nguồn và rebuild document theo revision tại thời điểm đọc.
+1. Emit only **full snapshots** for read models and apply latest-state with revision guards.
+2. Preserve per-key event sequences, detect gaps, and replay all deltas.
+3. On a gap, fetch **canonical current state** from the source and rebuild the document at the read-time revision.
 
-Chọn một hướng và kiểm thử trước khi chạy backfill.
+Choose one path and test it before running backfill.
 
-## 8. DELETE, tombstone và thao tác đổi định danh
+## 8. `DELETE`, Tombstones, and Identity Changes
 
-### 8.1. Vì sao xóa khó hơn upsert?
+### 8.1. Why Are Deletes Harder Than Upserts?
 
-Với UPSERT, snapshot mới thường chứa `revision`. Với DELETE vật lý, không còn document nguồn để đọc version của thao tác xóa. Nếu consumer cũ phát lại một UPSERT trước đó sau khi tombstone ở đích đã hết hạn, dữ liệu có thể tái xuất hiện.
+With `UPSERT`, the new snapshot usually carries `revision`. With physical `DELETE`, no source document remains from which to read the delete's version. If an older consumer replays a prior `UPSERT` after the destination's tombstone expired, data can reappear.
 
-Một hợp đồng event:
+Event contract:
 
 ~~~json
 {
@@ -473,7 +473,7 @@ Một hợp đồng event:
 }
 ~~~
 
-Projector có thể lưu trạng thái:
+The projector can store state:
 
 ~~~json
 {
@@ -484,48 +484,48 @@ Projector có thể lưu trạng thái:
 }
 ~~~
 
-và đảm bảo query người dùng lọc `deleted=false`. Một hệ khác có thể xóa physical index document nhưng giữ tombstone ở **durable source/ledger** đủ lâu để chống replay; quyết định phụ thuộc search/index semantics, privacy policy và retention.
+and ensure user queries filter `deleted=false`. Another design physically deletes the index document while keeping a tombstone in a **durable source/ledger** long enough to block replays; the choice depends on search/index semantics, privacy policies, and retention.
 
-### 8.2. “Đổi ID” thường là delete cũ + insert mới
+### 8.2. "Renaming an ID" Is Often Old Delete + New Insert
 
-Nếu nguồn cho phép đổi business key dùng làm destination ID (ví dụ chuyển order sang tenant khác theo policy), một mutation có thể:
+If the source allows changing a business key used as destination ID (e.g., transferring an order to another tenant per policy), one mutation effectively does:
 
 ~~~text
 DELETE old destination ID
 UPSERT new destination ID
 ~~~
 
-Nếu CDC chỉ thấy document sau đổi mà không có old key, old destination ID có thể tồn tại vĩnh viễn. Cần capture đủ **before key / change semantics**, hoặc không cho đổi khóa chính và dùng một ID ổn định bất biến tách khỏi dữ liệu nghiệp vụ.
+If CDC sees only the post-change document without the old key, the old destination ID can linger forever. Capture sufficient **before-key / change semantics**, or forbid mutating primary keys by using an immutable technical ID separate from business attributes.
 
-### 8.3. TTL và hard delete cũng là thay đổi cần bắt
+### 8.3. TTL and Hard Deletes Are Also Changes That Must Be Captured
 
-Tài liệu có TTL có thể biến mất mà không đi qua Java application service. Nếu hệ đích phải phản ánh xóa, phải kiểm tra **CDC có phát được sự kiện delete từ TTL/compaction hay không** trong sản phẩm cụ thể; nếu không, cần tombstone/retention reconciliation hoặc cơ chế xóa tương ứng ở đích.
+TTL-bound documents can vanish without passing through the Java application service. If destinations must reflect those deletions, verify **whether CDC emits delete events for TTL/compaction** in your exact product; if not, use tombstone/retention reconciliation or matching TTL rules at the destination.
 
-Với dữ liệu cần xóa theo quy định, tombstone có thể vẫn chứa metadata; phải thiết kế cho phép giữ dấu phiên bản tối thiểu mà không vi phạm chính sách xóa và lưu giữ.
+For privacy-mandated deletions, tombstones may still carry metadata; design minimal version markers that satisfy deletion and retention policies without violating privacy rules.
 
-### 8.4. Test DELETE giữa backfill và catch-up
+### 8.4. Testing `DELETE` Between Backfill and Catch-Up
 
 ~~~text
 Given:
-    Source A rev10 tồn tại, snapshot reader lấy rev10.
+    Source A rev10 exists; snapshot reader fetches rev10.
 When:
-    Source DELETE A rev11, CDC capture event.
-    CDC delete áp dụng trước bản snapshot rev10.
-    Snapshot rev10 đến đích sau.
+    Source DELETEs A rev11; CDC captures event.
+    CDC delete applies before snapshot rev10.
+    Snapshot rev10 arrives at destination afterward.
 Then:
-    A không được hiển thị như active.
-    Destination/ledger vẫn biết rev11 thắng rev10.
+    A must NOT appear as active.
+    Destination/ledger still knows rev11 beats rev10.
 ~~~
 
-Chỉ kiểm tra rằng event delete được gửi thành công là chưa đủ; test phải cố tình đảo thứ tự **apply** của snapshot và CDC.
+Verifying that the delete event was merely sent is insufficient; tests must intentionally invert the **apply** order of snapshot and CDC.
 
-## 9. MongoDB Change Streams trong Java: theo dõi thay đổi có thể tiếp tục
+## 9. MongoDB Change Streams in Java: Resumable Change Tracking
 
-### 9.1. Change stream cung cấp những gì?
+### 9.1. What Do Change Streams Provide?
 
-MongoDB Change Streams theo dõi thay đổi trong collection/database/deployment theo phạm vi được hỗ trợ và có sự kiện như `insert`, `update`, `replace`, `delete`. Với replica set/sharded cluster được cấu hình phù hợp, Java Sync Driver hỗ trợ `watch()` và `resumeAfter(...)`.
+MongoDB Change Streams monitor changes on a collection/database/deployment within supported scopes, emitting events like `insert`, `update`, `replace`, and `delete`. On a properly configured replica set/sharded cluster, the Java Sync Driver supports `watch()` and `resumeAfter(...)`.
 
-Một change event có thể có cấu trúc:
+Change event shape:
 
 ~~~json
 {
@@ -539,22 +539,22 @@ Một change event có thể có cấu trúc:
 }
 ~~~
 
-JSON chỉ minh họa. **Resume token là opaque**: không tự tạo `_data` hoặc giả định thứ tự số học từ nội dung token. Với sharding, phải dùng ordering/stream semantics được MongoDB đảm bảo đúng scope, không tự phát minh một global integer offset.
+JSON is illustrative. **Resume tokens are opaque**: never construct `_data` yourself or assume arithmetic ordering from token contents. Under sharding, rely on MongoDB's scoped stream ordering semantics rather than inventing a global integer offset.
 
-### 9.2. `fullDocument=UPDATE_LOOKUP` không phải after-image tại đúng event
+### 9.2. `fullDocument=UPDATE_LOOKUP` Is Not the After-Image of That Exact Event
 
-Với `update`, `ChangeStreamDocument.getFullDocument()` có thể null nếu không bật chế độ phù hợp. `FullDocument.UPDATE_LOOKUP` yêu cầu server lookup bản hiện hành sau update, nhưng nếu một mutation khác đã diễn ra thì full document được lookup **có thể mới hơn trạng thái lúc sự kiện phát sinh**, hoặc không còn tồn tại nếu đã bị xóa.
+On `update`, `ChangeStreamDocument.getFullDocument()` can be null unless the right mode is enabled. `FullDocument.UPDATE_LOOKUP` tells the server to look up the current document after the update, yet if another mutation occurred meanwhile, the looked-up document **may be newer than the state at event time**, or absent if already deleted.
 
-Vì vậy:
+Therefore:
 
-- Không gán cứng source revision của event 41 vào full document lookup đã mang revision 42.
-- Nếu cần after-image đúng sự kiện, kiểm tra MongoDB **pre/post images** theo phiên bản, tùy chọn bật, retention và chi phí.
-- Với current-state projection, có thể hydrate từ nguồn theo key và áp full snapshot mới nhất có revision guard.
-- Với `delete`, dùng `documentKey` và tombstone/version protocol, không chờ `fullDocument` còn tài liệu.
+- Never pin event 41's source revision onto a lookup document already carrying revision 42.
+- If event-accurate after-images are needed, inspect MongoDB **pre/post images** per version, enablement options, retention, and cost.
+- For current-state projections, you can hydrate from source by key and apply the latest full snapshot with a revision guard.
+- For `delete`, use `documentKey` and tombstone/version protocols rather than expecting a document in `fullDocument`.
 
-### 9.3. Java code: capture sang durable journal
+### 9.3. Java Code: Capturing to a Durable Journal
 
-Ví dụ **MongoDB Java Sync Driver**. Mọi event được persist bền vững trước khi checkpoint nhảy qua token của event ấy.
+Example using **MongoDB Java Sync Driver**. Every event is durably persisted before the checkpoint advances past its token.
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -569,8 +569,8 @@ import java.util.concurrent.TimeUnit;
 
 public final class MongoChangeCapture {
     public interface DurableJournal {
-        // Phải persist event/position bền vững:
-        // checkpoint không được đi trước event đã durable.
+        // Must persist event/position durably:
+        // checkpoint must never advance ahead of durable events.
         void appendThenCheckpoint(
                 ChangeStreamDocument<Document> event
         ) throws Exception;
@@ -602,8 +602,8 @@ public final class MongoChangeCapture {
         try (MongoChangeStreamCursor<
                 ChangeStreamDocument<Document>> cursor =
                      stream.cursor()) {
-            // W0 phải được thiết lập/ghi nhận hợp lệ
-            // TRƯỚC khi snapshot reader bắt đầu.
+            // W0 must be established/recorded validly
+            // BEFORE the snapshot reader begins.
             while (!Thread.currentThread().isInterrupted()) {
                 ChangeStreamDocument<Document> event =
                         cursor.tryNext();
@@ -617,25 +617,25 @@ public final class MongoChangeCapture {
 }
 ~~~
 
-**Đây chỉ là capture worker**, không tự thiết lập `W0`. Khi chưa có persisted token, ứng dụng phải dùng giao thức khởi động stream được MongoDB/connector hỗ trợ, xác nhận đã có **vị trí replay hợp lệ trước snapshot**. Tùy version/driver, có cơ chế post-batch resume token sau empty batch; phải kiểm tra API cụ thể và thử trên server. Không sinh token từ giờ Java hoặc ObjectId tự đoán.
+**This is only a capture worker**; it does not establish `W0` by itself. When no persisted token exists yet, the app must use a MongoDB/connector-supported startup protocol verifying a **valid replay position before scanning**. Depending on version/driver, post-batch resume tokens exist after empty batches; check the exact API and test against the server. Never fabricate tokens from the Java clock or guessed `ObjectId`s.
 
-`appendThenCheckpoint` an toàn chỉ nếu journal triển khai **durable append và checkpoint atomic hoặc checkpoint sau khi append đã bền**. Interface không tự tạo transaction. Append thành công rồi crash trước checkpoint có thể làm replay trùng—consumer phải idempotent; checkpoint trước append sẽ làm mất event.
+`appendThenCheckpoint` is safe only if the journal implements **atomic durable append + checkpoint, or checkpoints strictly after durable append**. The interface itself creates no transaction. Crashing after append before checkpoint produces replay duplicates—consumers must be idempotent; checkpointing before append loses events.
 
-### 9.4. Không để cursor nhàn rỗi suốt thời gian scan
+### 9.4. Never Leave a Cursor Sitting Idle Throughout the Scan
 
-Sai:
+Wrong:
 
 ~~~text
-Mở change stream cursor.
-Để nó nhàn rỗi 6 giờ trong khi quét toàn bộ source.
-Sau đó mới bắt đầu đọc events.
+Open change stream cursor.
+Leave it idle for 6 hours while scanning the entire source.
+Start reading events afterward.
 ~~~
 
-Cursor đang mở **không phải durable infinite buffer**. Event history còn phụ thuộc oplog/log retention, liveness và resume validity. Phải có capture loop **thực sự chạy và persist events** vào journal trước khi scan; hoặc dùng mechanism source/connector bảo đảm replay liên tục từ W0 trong cả khoảng quét.
+An open cursor **is not a durable infinite buffer**. Event history still depends on oplog/log retention, liveness, and resume validity. You must run an **actively consuming capture loop persisting events** to a journal before scanning, or use a source/connector mechanism guaranteeing continuous replay from `W0` across the entire scan.
 
-Đo `CDC capture rate`, bytes/backlog của journal, oldest unapplied event age, snapshot pages/minute, retention horizon và thời gian catch-up. Nếu backlog tăng vô hạn, chỉ thêm vòng `while(true)` không giải quyết; phải mở rộng buffering/capacity, giảm thời gian scan hoặc thay đổi kế hoạch.
+Measure `CDC capture rate`, journal bytes/backlog, oldest unapplied event age, snapshot pages/minute, retention horizon, and catch-up duration. If the backlog grows unboundedly, adding another `while(true)` loop fixes nothing; scale buffering/capacity, speed up scans, or revise the plan.
 
-### 9.5. Resume sau restart và token hết hạn
+### 9.5. Resuming After Restart and Expired Tokens
 
 ~~~text
 Crash:
@@ -644,24 +644,24 @@ Crash:
 
 Restart:
   stream.resumeAfter(T)
-  capture từ sau T
+  capture after T
 ~~~
 
-Nếu worker chết **trước khi** checkpoint token T nhưng đã persist E, resume từ token cũ phát lại E là duplicate có thể chấp nhận nếu journal/projector idempotent. Nếu checkpoint T được ghi **trước khi** E durable, E bị bỏ sót.
+If a worker dies **before** checkpointing T after persisting E, resuming from the older token replays E as an acceptable duplicate provided the journal/projector is idempotent. If checkpoint T was written **before** E became durable, E is lost.
 
-Khi resume token không còn trong oplog/history hoặc stream bị `invalidate` khiến `resumeAfter` không phù hợp, không retry vô hạn. Một số ngữ cảnh có thể dùng `startAfter` nếu được hỗ trợ, nhưng phải xác định phạm vi và consistency. Nếu không chứng minh được continuity: **đánh dấu GAP_DETECTED, dừng cutover và resnapshot/reconcile**.
+When the resume token is no longer in the oplog/history or the stream hits `invalidate` making `resumeAfter` unsuitable, never retry forever. In some contexts `startAfter` works if supported, yet scope and consistency must still be checked. If continuity cannot be proven: **mark `GAP_DETECTED`, block cutover, and re-snapshot/reconcile**.
 
-### 9.6. Pre/post images và trường dữ liệu bị xóa
+### 9.6. Pre/Post Images and Removed Fields
 
-Một `updateDescription.updatedFields` không phải full snapshot. Nó có thể chỉ chứa vài fields; thay đổi có thể còn mang `removedFields` hoặc metadata khác. Nếu projection cần document đầy đủ, phải có after-image đúng, apply delta đúng sequence hoặc hydrate canonical source có guard.
+`updateDescription.updatedFields` is not a full snapshot. It may hold only a few fields, and changes may also carry `removedFields` or other metadata. When projections need full documents, obtain an accurate after-image, apply deltas in strict order, or hydrate the canonical source with guards.
 
-Mọi event phải qua schema transformer versioned: MongoDB `ObjectId`, `Date`, `Decimal128`, null/missing và nested arrays có semantics không trùng với Redis, Neo4j, Cassandra hay search index. Không sao chép secrets/PII chỉ vì chúng có trong BSON.
+Every event must pass through a versioned schema transformer: MongoDB `ObjectId`, `Date`, `Decimal128`, null/missing fields, and nested arrays have semantics distinct from Redis, Neo4j, Cassandra, or search indexes. Never copy secrets/PII merely because they existed in BSON.
 
-## 10. Snapshot reader trong Java: quét theo khóa ổn định
+## 10. Snapshot Reader in Java: Scanning by Stable Keys
 
-### 10.1. Keyset scan với `_id` bất biến
+### 10.1. Keyset Scan on Immutable `_id`
 
-Ví dụ collection có `_id` kiểu **String, bất biến, index phù hợp**. Thay vì dùng `skip` lớn:
+Example collection with an immutable, properly indexed **String `_id`**. Instead of large `skip`s:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -699,8 +699,8 @@ public final class OrderSnapshotReader {
                 break;
             }
 
-            // Trong ứng dụng thực: durable sink phải
-            // apply version guard và commit checkpoint.
+            // In real applications: durable sink must
+            // apply version guard and commit checkpoint.
             durableSink.accept(page);
             lastId = page.get(page.size() - 1)
                     .getString("_id");
@@ -709,61 +709,61 @@ public final class OrderSnapshotReader {
 }
 ~~~
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Nhiều lần `find()` thông thường **không tạo một consistent snapshot tại cùng transaction timestamp**. Mẫu này chỉ phục vụ **capture-before-scan + replay overlap**.
-- Document được insert với `_id` nhỏ hơn `lastId` sau khi scan đi qua có thể không được quét. **CDC từ W0 phải capture insert đó**.
-- Nếu `_id` có nhiều kiểu hoặc thay đổi được, thứ tự so sánh và pagination có thể không thỏa giả định; cần codec và keyspace khác.
-- Nếu `durableSink.accept(page)` thực ra chỉ enqueue vào RAM rồi return, việc nâng `lastId` có thể làm mất trang sau crash. Lưu **last durable page checkpoint** sau khi ghi đích có acknowledgement đúng.
-- Khi restart và scan lại một trang, projector cần idempotent. Một `Consumer` không khai báo checked exception; production nên dùng interface xử lý exception/cancellation và backpressure.
+- Multiple ordinary `find()` queries **do not form a consistent snapshot at the same transaction timestamp**. This pattern serves **capture-before-scan + replay overlap** only.
+- A document inserted with an `_id` smaller than `lastId` after the scan passed may not be scanned. **CDC from `W0` must capture that insert**.
+- If `_id` spans mixed types or can mutate, comparison order and pagination assumptions break; use a different codec and keyspace.
+- If `durableSink.accept(page)` merely enqueues into RAM and returns, advancing `lastId` loses pages on a crash. Save the **last durable page checkpoint** only after destination writes acknowledge durability.
+- When restarting and re-scanning a page, the projector must be idempotent. A `Consumer` declares no checked exceptions; production code should handle exceptions, cancellation, and backpressure.
 
-### 10.2. Vì sao `skip/limit` gây lỗ hổng?
+### 10.2. Why Does `skip/limit` Create Holes?
 
 ~~~text
 Page 1: skip 0, limit 100
 Page 2: skip 100, limit 100
 ~~~
 
-Nếu một document trước vị trí 100 bị xóa giữa hai trang, dãy bị dịch và một document có thể bị bỏ qua. Insert mới ở đầu có thể khiến một document bị lặp. `skip` lớn còn gây chi phí duyệt bỏ qua nhiều records.
+If a document before position 100 is deleted between pages, offsets shift and a document gets skipped. New inserts near the front cause documents to repeat. Large `skip` values also incur heavy scan overhead.
 
-Keyset scan giảm lệch do vị trí, **không tự tạo consistent snapshot**. Coverage đúng phụ thuộc log replay từ W0 và phương pháp định danh source.
+Keyset scans reduce positional drift, yet **do not themselves create a consistent snapshot**. True coverage depends on log replay from `W0` and source identification.
 
-### 10.3. Chia dải quét song song
+### 10.3. Splitting Scan Ranges in Parallel
 
 ~~~text
-Partition 0: ID trong [A, G)
-Partition 1: ID trong [G, N)
-Partition 2: ID trong [N, U)
-Partition 3: ID trong [U, +infinity)
+Partition 0: ID in [A, G)
+Partition 1: ID in [G, N)
+Partition 2: ID in [N, U)
+Partition 3: ID in [U, +infinity)
 ~~~
 
-Mỗi dải có `lastScannedKey` và trạng thái riêng. Các dải phải bao phủ toàn keyspace **không gap** theo đúng collation/encoding. Chia theo hashed routing key không tự tương thích với range trên `_id`.
+Each range tracks its own `lastScannedKey` and status. Ranges must partition the entire keyspace **with zero gaps** under the exact collation/encoding. Splitting by hashed routing keys does not automatically align with ranges on `_id`.
 
-Một cutover chỉ được xem xét khi **mọi snapshot partitions** đã hoàn tất và được xác minh. Các mốc CDC vẫn là trạng thái độc lập.
+Cutover may be considered only when **all snapshot partitions** have completed and been verified. CDC positions remain independent state.
 
-### 10.4. Không kéo dài transaction snapshot vô hạn
+### 10.4. Do Not Stretch Snapshot Transactions Indefinitely
 
-Một số kho hỗ trợ snapshot isolation hoặc transaction consistent reads, nhưng quét nhiều giờ trong **một transaction** có thể vượt thời gian tối đa, giữ tài nguyên/old versions và ảnh hưởng hoạt động. Với MongoDB cần xác minh read concern, session/transaction lifetime, cursor behavior, sharding và phiên bản server.
+Some stores support snapshot isolation or consistent transactional reads, yet scanning for hours inside **one transaction** can exceed time limits, pin resources/old versions, and degrade operations. In MongoDB, verify read concerns, session/transaction lifetimes, cursor behavior, sharding, and server versions.
 
-Không coi `ClientSession` có `ReadConcern.SNAPSHOT` là một công thức phổ quát để bootstrap hàng trăm triệu documents. Hãy dùng protocol snapshot–CDC handoff thực sự được hỗ trợ hoặc capture-before-scan có overlap.
+Do not treat `ClientSession` with `ReadConcern.SNAPSHOT` as a universal recipe to bootstrap hundreds of millions of documents. Use truly supported snapshot–CDC handoff protocols or capture-before-scan with overlap.
 
-## 11. Replay overlap: dữ liệu cũ không được thắng dữ liệu mới
+## 11. Replay Overlap: Older Data Must Never Beat Newer Data
 
-### 11.1. Phân xử theo source revision
+### 11.1. Arbitrating by Source Revision
 
-Giả sử target có `sourceRevision=42`:
+Suppose target currently holds `sourceRevision=42`:
 
-| Mutation đến | Hành động với full-state snapshot |
+| Incoming Mutation | Action for Full-State Snapshot |
 |---|---|
-| `revision=43` | Có thể áp dụng nếu payload đúng schema/authorization |
-| `revision=42`, cùng fingerprint | Duplicate có thể no-op |
-| `revision=42`, payload khác | Integrity conflict, quarantine/điều tra |
-| `revision=41` | Skip stale, không ghi lùi |
-| `revision=50`, bỏ qua 44–49 | Có thể áp dụng **nếu 50 là full state**; nếu delta phải xử lý gap |
+| `revision=43` | Apply if payload passes schema/authorization |
+| `revision=42`, same fingerprint | Duplicate; can no-op |
+| `revision=42`, different payload | Integrity conflict; quarantine/investigate |
+| `revision=41` | Skip stale; never regress |
+| `revision=50`, skipping 44–49 | Can apply **if 50 is full state**; if delta, handle gap |
 
-Không dùng timestamp của máy indexer để chọn winner. Nếu source có nhiều writers, revision phải được gán bằng một cơ chế atomic/serialized theo aggregate.
+Never use the indexer machine's timestamp to pick winners. If the source has multiple writers, revisions must be assigned atomically/serially per aggregate.
 
-### 11.2. Bộ quyết định Java thuần
+### 11.2. Pure Java Policy Evaluator
 
 ~~~java
 import java.util.Objects;
@@ -799,13 +799,13 @@ public final class ProjectionRevisionPolicy {
 }
 ~~~
 
-**Cảnh báo:** Hàm này là policy, **không phải OCC atomically**. Nếu hai consumers cùng đọc revision 41, một xử lý rev43 và một xử lý rev42, cả hai có thể quyết định `APPLY_NEWER`; write chậm hơn có thể ghi lùi nếu target không hỗ trợ conditional/versioned writes.
+**Warning:** this method is policy, **not atomic OCC**. If two consumers both read revision 41—one handling rev43 and one handling rev42—both may decide `APPLY_NEWER`; the slower write can regress state if the target lacks conditional/versioned writes.
 
-### 11.3. Đưa điều kiện xuống server đích
+### 11.3. Push the Condition Down to the Destination Server
 
-Với destination là Elasticsearch/OpenSearch, một full-state projection có thể dùng **external source version** theo API/version được hỗ trợ, hoặc **GET current revision + conditional `_seq_no/_primary_term`** kèm retry có hạn mức. Với một MongoDB destination có thể dùng conditional update/filter và unique ID; với DynamoDB dùng `ConditionExpression`, và với Neo4j dùng transaction/condition trong một Cypher statement.
+When the destination is Elasticsearch/OpenSearch, a full-state projection can use **external source versioning** per supported API/version, or **GET current revision + conditional `_seq_no/_primary_term`** with budgeted retries. A MongoDB destination can use conditional update filters and unique IDs; DynamoDB uses `ConditionExpression`; Neo4j uses transactions/predicates within a single Cypher statement.
 
-Một pseudo-operation:
+A pseudo-operation:
 
 ~~~text
 APPLY_ATOMICALLY_IF(
@@ -821,11 +821,11 @@ ELSE:
     reject stale mutation
 ~~~
 
-**Không phải mọi kho có primitive như trên với cùng API**. Adapter phải chứng minh việc *so version và ghi state* cùng trong một ranh giới atomic phù hợp. “Java đọc trước rồi ghi sau” mà không có server guard vẫn race.
+**Not every store offers this primitive with the same API.** Each adapter must prove *comparing version and writing state* happen in one matching atomic boundary. "Java reads first and writes second" without a server guard still races.
 
-### 11.4. Trường hợp target dùng MongoDB conditional replace
+### 11.4. Example Using MongoDB Conditional Replace as Target
 
-Một cách đưa guard vào filter:
+Putting the guard in the filter:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -862,9 +862,9 @@ public final class VersionGuardedMongoProjection {
                         lt("sourceRevision", sourceRevision),
                         exists("sourceRevision", false)));
 
-        // Có thể tạo nếu chưa tồn tại. Nếu cùng _id đã tồn tại
-        // nhưng không thỏa guard, upsert có thể gây E11000.
-        // Khi đó phải readback để phân loại stale/duplicate.
+        // May insert if absent. If the same _id exists
+        // yet fails the guard, upsert can raise E11000.
+        // Read back on E11000 to classify stale/duplicate.
         target.replaceOne(
                 guardedFilter,
                 replacement,
@@ -873,105 +873,105 @@ public final class VersionGuardedMongoProjection {
 }
 ~~~
 
-Yêu cầu để mẫu an toàn:
+Requirements for this pattern to be safe:
 
-- **Unique `_id`** ở target, không tái sử dụng ID cho entity khác.
-- Mọi projector (snapshot, CDC, repair) phải dùng **cùng guard**. Nếu một path dùng unconditional replace, toàn hệ vẫn có thể ghi lùi.
-- Nếu một document đã có revision bằng/cao hơn, conditional filter không match; với `upsert(true)`, server có thể cố insert và nhận **duplicate key**. Adapter phải đọc lại với consistency phù hợp để phân loại **stale, duplicate hoặc integrity conflict**; không coi mọi E11000 là thành công và không retry vô hạn.
-- Với revision 1 khi target có document thiếu sourceRevision, filter cho phép migration có kiểm soát; không để nguồn cũ với schema thiếu revision tùy tiện ghi đè.
-- **Tombstone phải là document lưu revision** hoặc một ledger version bền vững: xóa physical document không kèm marker khiến old snapshot có thể insert lại.
-- Ví dụ chưa triển khai toàn bộ retry/transaction, checksum hay chunking; nó minh họa *atomic server-side guard*.
+- **Unique `_id`** at the target, never reusing IDs for different entities.
+- Every projector (snapshot, CDC, repair) must use **the same guard**. If any path executes an unconditional replace, the whole system can regress.
+- If a document already exists with an equal/higher revision, the conditional filter fails to match; with `upsert(true)`, the server attempts an insert and raises a **duplicate key** error. The adapter must read back with proper consistency to classify **stale, duplicate, or integrity conflict**; never treat every E11000 as success and never retry endlessly.
+- For revision 1 when the target holds a legacy document lacking `sourceRevision`, the filter permits controlled migration; do not let legacy schema writes lacking revisions overwrite arbitrarily.
+- **Tombstones must be documents storing revisions** or durable version ledgers: physically deleting documents without markers lets old snapshots re-insert them.
+- This example omits full retry/transactions, checksums, and chunking; it illustrates the *atomic server-side guard*.
 
-### 11.5. Fingerprint phải tính từ canonical payload
+### 11.5. Fingerprints Must Compute Over Canonical Payloads
 
-Hai messages có cùng revision và cùng ý nghĩa nhưng JSON khác thứ tự fields, timezone format hoặc Decimal scale có thể tạo byte hash khác. Nếu dùng fingerprint:
+Two messages with identical revision and semantics yet differing JSON field orders, timezone formats, or Decimal scales can yield different byte hashes. When using fingerprints:
 
-1. Chốt một canonical data representation: field order, types, normalization, null/missing.
-2. Hash chính xác những fields có ý nghĩa cho projection.
-3. Gắn schema/transformer version vào fingerprint khi phù hợp.
-4. Nếu hash giống nhưng sourceRevision khác, không suy rằng có thể bỏ qua revision và checkpoint.
+1. Lock down a canonical data representation: field order, types, normalization, null/missing.
+2. Hash precisely the fields meaningful to the projection.
+3. Include schema/transformer version in the fingerprint where appropriate.
+4. If hashes match yet `sourceRevision` differs, never conclude you can ignore revisions and checkpoints.
 
-Không dùng `hashCode()` của Java object làm fingerprint bền xuyên các ngôn ngữ hoặc deployment.
+Never use Java's `Object.hashCode()` as a durable cross-language or cross-deployment fingerprint.
 
-## 12. Source-to-destination snapshot protocol theo pha
+## 12. Phased Source-to-Destination Snapshot Protocol
 
-### 12.1. Giao thức trạng thái đề xuất
+### 12.1. Recommended State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PREPARED
-    PREPARED --> CAPTURING: W0 hợp lệ + journal durable
-    CAPTURING --> SCANNING: snapshot partitions bắt đầu
-    SCANNING --> CATCHING_UP: mọi partition scan complete
-    CATCHING_UP --> VERIFYING: applied frontier đạt Wcut
-    VERIFYING --> READY: consistency/quality tests PASS
-    VERIFYING --> REPAIRING: gaps/mismatch/DLQ
-    REPAIRING --> CATCHING_UP: repair and replay
-    READY --> CUTOVER: change read routing
-    CUTOVER --> MONITORING: live projection tiếp tục
-    MONITORING --> FINISHED: rollback window qua
-    CAPTURING --> BLOCKED: history gap
-    SCANNING --> BLOCKED: source coverage unknown
-    CATCHING_UP --> BLOCKED: resume unavailable
+    PREPARED --> CAPTURING: Valid W0 + durable journal
+    CAPTURING --> SCANNING: Snapshot partitions start
+    SCANNING --> CATCHING_UP: All partition scans complete
+    CATCHING_UP --> VERIFYING: Applied frontier reaches Wcut
+    VERIFYING --> READY: Consistency/quality tests PASS
+    VERIFYING --> REPAIRING: Gaps/mismatches/DLQ
+    REPAIRING --> CATCHING_UP: Repair and replay
+    READY --> CUTOVER: Switch read routing
+    CUTOVER --> MONITORING: Live projection continues
+    MONITORING --> FINISHED: Rollback window elapsed
+    CAPTURING --> BLOCKED: History gap
+    SCANNING --> BLOCKED: Source coverage unknown
+    CATCHING_UP --> BLOCKED: Resume unavailable
 ~~~
 
-Các trạng thái cần được lưu bền vững như metadata job/target generation, không chỉ là một boolean trong Java process. Một job restart phải biết index/schema đời nào, token/offset nào và các partitions scan nào đã hoàn thành.
+States must be durably persisted as job/target-generation metadata, not merely a boolean inside a Java process. A restarted job must know which index/schema generation, which tokens/offsets, and which snapshot partitions have finished.
 
-### 12.2. Pha PREPARED
+### 12.2. `PREPARED` Phase
 
-- Chọn **target physical index/table mới, trống hoặc generation cô lập**; tránh để records cũ không có tombstone lọt sang kết quả.
-- Xác định source owner, stable ID codec, source revision, delete policy, schema mapping và fields được phép sao chép.
-- Đặt mục tiêu size/time/capacity và retention cho snapshot, change log, retries.
-- Chuẩn bị log/error budget, quyền đọc/ghi, TLS, metrics, DLQ và restore strategy.
-- Tạo migration run ID, locks/ownership để hai deploy jobs không cùng switch target.
+- Provision a **new, empty physical target index/table or isolated generation**; avoid stale records lacking tombstones leaking into results.
+- Define source owner, stable ID codec, source revision, delete policy, schema mapping, and allowed fields.
+- Set size/time/capacity targets and retention for snapshots, change logs, and retries.
+- Prepare log/error budgets, read/write permissions, TLS, metrics, DLQs, and restore strategies.
+- Create migration run IDs and locks/ownership so two deployment jobs never switch targets simultaneously.
 
-### 12.3. Pha CAPTURING
+### 12.3. `CAPTURING` Phase
 
-- Khởi động CDC với **vị trí source-replay hợp lệ** và persistence protocol đúng sản phẩm.
-- Xác nhận journal đang nhận event và checkpoints không tiến trước durable writes.
-- Ghi mốc `W0` cùng namespace/connector version.
-- **Chỉ sau đó** mới khởi động snapshot scan.
+- Start CDC at a **valid source-replayable position** with the product's persistence protocol.
+- Verify the journal is receiving events and checkpoints do not advance before durable writes.
+- Record `W0` alongside namespace/connector version.
+- **Only after that**, start the snapshot scan.
 
-Nếu chưa có cách tạo W0 an toàn, đánh dấu **BLOCKED** chứ không đoán bằng `Instant.now()`.
+If no safe `W0` can be established, mark **`BLOCKED`** rather than guessing with `Instant.now()`.
 
-### 12.4. Pha SCANNING
+### 12.4. `SCANNING` Phase
 
-- Đọc source theo một tập partitions/key ranges có coverage kiểm chứng.
-- Áp full-state snapshot với source revision và target version guard.
-- Checkpoint từng page/chunk **sau khi thành công bền vững**.
-- Cho CDC capture chạy liên tục vào durable log; có thể áp live events song song nếu guard cùng semantics.
-- Theo dõi backlog/retention, checksum/sample, tốc độ quét và failures.
+- Read the source across partitions/key ranges with verifiable coverage.
+- Apply full-state snapshots with source revisions and target version guards.
+- Checkpoint each page/chunk **after durable success**.
+- Keep CDC capture running continuously into the durable log; live events can apply concurrently if guards share identical semantics.
+- Monitor backlog/retention, checksums/samples, scan rate, and failures.
 
-Một page quét xong nhưng chứa item bị bỏ qua do mapping lỗi **không được đánh dấu hoàn tất im lặng**. Phải retry/quarantine với policy và giữ con trỏ đủ để repair.
+A scanned page containing skipped items due to mapping errors **must never be silently marked complete**. Retry/quarantine per policy and keep cursors able to repair.
 
-### 12.5. Pha CATCHING_UP
+### 12.5. `CATCHING_UP` Phase
 
-- Replay từ W0, kể cả sự kiện từng đến trong lúc snapshot scan.
-- Dùng per-aggregate revision + duplicate/delete policy khi apply.
-- Retry transient failures có backoff; quarantine permanent schema errors và báo chưa đủ điều kiện cutover nếu có ảnh hưởng dữ liệu.
-- Bắt kịp tới `Wcut` đã xác định và đủ tất cả partitions.
-- Sau đó **tiếp tục live CDC**, không đóng log rồi chuyển alias trong khi source vẫn phát sinh thay đổi.
+- Replay from `W0`, including events emitted during the snapshot scan.
+- Use per-aggregate revisions + duplicate/delete policies during apply.
+- Retry transient failures with backoff; quarantine permanent schema errors and block cutover readiness if data accuracy is affected.
+- Catch up to the defined `Wcut` across all partitions.
+- Then **continue live CDC**, never shutting down the log when switching aliases while the source keeps changing.
 
-Không kết thúc CDC consumer ngay khi đạt Wcut; nếu đích được đưa vào phục vụ nhưng không còn nhận live changes, nó sẽ lại lạc hậu.
+Never terminate the CDC consumer right upon reaching `Wcut`; once the destination begins serving live reads without live updates, it goes stale immediately.
 
-### 12.6. Pha VERIFYING và CUTOVER
+### 12.6. `VERIFYING` and `CUTOVER` Phases
 
-Kiểm tra count/diff theo tenant buckets, sample revisions, delete tombstones, query correctness, security filters, lag, error rate và khả năng rollback. Khi PASS, chuyển read routing/alias theo phương thức atomic phù hợp **ở lớp routing**.
+Check counts/diffs per tenant bucket, sample revisions, delete tombstones, query correctness, security filters, lag, error rates, and rollback readiness. Once `PASS`, switch read routing/aliases via the engine's appropriate atomic operation **at the routing layer**.
 
-**Atomic alias switch không atomic với CDC writes in-flight**. Live consumer phải tiếp tục ghi target mới hoặc dùng dual-target/checkpoint protocol; một write đã route tới target cũ trước switch không tự được phát lại vào target mới.
+**An atomic alias switch is not atomic with in-flight CDC writes.** Live consumers must keep writing to the new target or use a dual-target/checkpoint protocol; a write routed to the old target before the switch does not automatically replay onto the new target.
 
-### 12.7. Pha MONITORING và rollback
+### 12.7. `MONITORING` and Rollback Phase
 
-- Theo dõi freshness, data mismatch và source→target lag ít nhất qua cửa sổ traffic có ý nghĩa.
-- Giữ target cũ nếu cần rollback, nhưng phải biết target cũ còn được cập nhật không.
-- Không rollback sang target cũ đã bỏ lỡ writes mà không catch-up/reconcile trước.
-- Sau khi hết rollback window, retire target cũ theo retention/privacy policy; dọn credentials/compute.
+- Monitor freshness, data mismatches, and source→target lag across a meaningful traffic window.
+- Keep the old target if rollback is needed, while tracking whether the old target is still receiving updates.
+- Never roll back to an old target that missed writes without catching up/reconciling first.
+- Once the rollback window expires, retire the old target per retention/privacy policies and clean up credentials/compute.
 
-## 13. Outbox và Debezium/Kafka: giữ thay đổi qua nhiều lần chạy
+## 13. Outbox and Debezium/Kafka: Preserving Changes Across Runs
 
-### 13.1. Outbox tốt hơn dual-write HTTP không nguyên tử
+### 13.1. Outbox Beats Non-Atomic HTTP Dual-Writes
 
-Một thiết kế thường gặp:
+A common design:
 
 ~~~mermaid
 flowchart LR
@@ -989,9 +989,9 @@ flowchart LR
     BUS --> CACHE
 ~~~
 
-Một cập nhật Order tăng revision và ghi outbox event trong **cùng transaction nguồn khi được hỗ trợ đúng scope**. Nếu Java chết sau commit nhưng trước khi gọi search, outbox còn nguyên để CDC phát lại. Không được ghi Order và outbox bằng hai requests tách rời rồi tuyên bố “transactional outbox”.
+An Order update increments the revision and inserts an outbox event in **the same source transaction where properly supported**. If Java dies after commit before calling search, the outbox remains for CDC to emit. Never write Order and outbox in two separate requests and call it a "transactional outbox".
 
-Ví dụ event:
+Event example:
 
 ~~~json
 {
@@ -1009,156 +1009,156 @@ Ví dụ event:
 }
 ~~~
 
-Outbox **không tự tạo snapshot hiện trạng**: nếu log chỉ giữ 30 ngày mà nguồn có 3 năm dữ liệu, rebuild cần initial backfill từ nguồn cộng replay từ W0. Một `eventId` chống phát lại cùng event, còn source revision dùng để tránh ghi lùi của aggregate.
+An outbox **does not automatically provide a current-state snapshot**: if the log keeps 30 days while the source holds 3 years of data, rebuilding still requires initial source backfill plus replay from `W0`. `eventId` guards against replaying the same event, while `sourceRevision` guards against aggregate regression.
 
-### 13.2. Debezium snapshot là protocol của connector
+### 13.2. Debezium Snapshots Are Connector Protocols
 
-Các connector Debezium có chế độ initial snapshot rồi chuyển sang streaming; một số connector/phiên bản hỗ trợ incremental snapshots với chunking, signaling và cơ chế xử lý xung đột snapshot–stream. Tính năng và cách chốt source offset **khác nhau theo DB/connector/version**.
+Debezium connectors support initial snapshot modes before streaming; some connectors/versions support incremental snapshots with chunking, signaling, and snapshot–stream conflict handling. Capabilities and how source offsets lock down **vary by DB/connector/version**.
 
 ~~~text
 Initial snapshot:
-    snapshot-read records từ trạng thái nền.
+    snapshot-read records from baseline state.
 
 Streaming:
-    create / update / delete sau source checkpoint.
+    create / update / delete after source checkpoint.
 
 Downstream:
-    apply theo stable ID, source revision, delete policy.
+    apply by stable ID, source revision, delete policy.
 ~~~
 
-Không tự suy rằng mọi connector trả cùng opcode `r/c/u/d`, cùng schema envelope, hay bảo đảm thứ tự toàn cầu giữa topics/partitions. Đặc biệt, khi snapshot record cũ va chạm streaming update mới của cùng key, phải dùng **protocol connector được hỗ trợ** và downstream version arbitration đúng ngữ nghĩa.
+Never assume every connector emits the same `r/c/u/d` opcodes, identical schema envelopes, or global ordering across topics/partitions. In particular, when stale snapshot records collide with newer streaming updates of the same key, rely on **supported connector protocols** and semantically accurate downstream version arbitration.
 
-### 13.3. Source connector offset và sink consumer offset không giống nhau
+### 13.3. Source Connector Offsets and Sink Consumer Offsets Are Different
 
 ~~~text
 Connector:
-    nguồn đã capture/produce tới DB position W9.
+    captured/produced source up to DB position W9.
 
 Sink consumer:
-    đã apply bền vững tới Kafka partition offset K3.
+    durably applied up to Kafka partition offset K3.
 
 Search index:
-    có applied sourceRevision trên từng document.
+    holds applied sourceRevision per document.
 ~~~
 
-Kafka connector RUNNING không chứng minh Elasticsearch/Neo4j đã bắt kịp W9. Kafka offset **không tự là business revision** của mọi aggregate. Một broker có thể phát lại record sau rebalance/crash; mỗi sink cần idempotency và checkpoint riêng.
+A Kafka connector showing `RUNNING` does not prove Elasticsearch/Neo4j caught up to `W9`. Kafka offsets **are not business revisions** for aggregates. Brokers can replay records after rebalances/crashes; each sink needs its own idempotency and checkpoints.
 
-DLQ/quarantine giúp phân loại poison records, nhưng nếu vẫn có document quan trọng chưa áp được thì không thể coi target đã **đủ dữ liệu** chỉ vì consumer đã chuyển qua offset lớn hơn.
+DLQs/quarantines help isolate poison records, yet if critical documents remain unapplied, the target cannot be deemed **complete** merely because the consumer moved to a higher offset.
 
-### 13.4. Transactional outbox theo từng kho
+### 13.4. Transactional Outbox Varies by Store
 
-MongoDB có thể ghi Order và outbox trong transaction khi thiết kế đúng ranh giới và server hỗ trợ. Cassandra, Redis và Neo4j có transaction/batch semantics khác nhau; cần thiết kế outbox hoặc event log **phù hợp với atomicity của nguồn**, không chuyển nguyên một transaction SQL sang một kho không hỗ trợ.
+MongoDB can write Order and outbox inside a transaction when boundaries and server topology support it. Cassandra, Redis, and Neo4j have distinct transaction/batch semantics; design outboxes or event logs **matching the source's real atomicity**, rather than porting SQL transactions directly onto stores that lack them.
 
-Với hệ đã ingest events vào Kafka trước khi tạo read models, một **durable event log** có thể là nguồn rebuild, miễn là retained data đủ full-state/sequence, bao gồm DELETE, và có checkpoint đúng. Nếu log thiếu một phần lịch sử, vẫn phải scan current authoritative state cùng capture changes.
+When events already ingest into Kafka prior to building read models, a **durable event log** can serve as the rebuild source, provided retained data covers full states/sequences including `DELETE`, with proper checkpoints. If the log misses earlier history, you must still scan current authoritative state alongside change capture.
 
-## 14. Khả năng bắt thay đổi khác nhau giữa MongoDB, Redis, Cassandra, Neo4j
+## 14. Change-Capture Capabilities Differ Across MongoDB, Redis, Cassandra, and Neo4j
 
 ### 14.1. MongoDB
 
-MongoDB Change Streams theo dõi các mutation trên replica set/sharded cluster đủ điều kiện, cung cấp resume token và event types có phạm vi. Initial scan có thể dùng keyset theo `_id` bất biến hoặc connector snapshot đã được hỗ trợ, kết hợp replay overlap.
+MongoDB Change Streams observe mutations on eligible replica sets/sharded clusters, providing resume tokens and scoped event types. Initial scans can use keysets over immutable `_id` or supported connector snapshots combined with replay overlap.
 
-Cần lưu ý oplog retention, stream invalidate, `fullDocument UPDATE_LOOKUP` không luôn là after-image đúng commit event, pre/post images theo version, xóa/TTL và writes phát sinh ngoài Java service. Nếu chỉ nhận domain events từ API chính mà scripts/admin jobs vẫn sửa collection, projection có thể bị thiếu.
+Watch out for oplog retention, stream invalidation, `fullDocument UPDATE_LOOKUP` not always matching the event-commit after-image, pre/post images per version, deletes/TTLs, and writes bypassing the Java service. If you rely solely on domain events from the main API while admin scripts/jobs update the collection directly, projections will drift.
 
 ### 14.2. Redis
 
-Redis Streams có entries và consumer groups để dùng làm event log khi ứng dụng **chủ động ghi XADD** và cấu hình persistence/retention/recovery đúng:
+Redis Streams offers entries and consumer groups for event logs when applications **explicitly call `XADD`** with proper persistence/retention/recovery:
 
 ~~~redis
 XADD order-events * tenant t01 orderId O-108 revision 42 status PAID
 ~~~
 
-Nhưng lệnh `SET order:t01:O-108 ...` **không tự phát sự kiện vào Stream**. Hai lệnh `SET` và `XADD` rời nhau có thể bị crash ở giữa; muốn kết hợp trong một phạm vi nguyên tử phải dùng cơ chế Redis được hỗ trợ (ví dụ script/transaction cùng slot trong Redis Cluster) và hiểu failure semantics. `MULTI/EXEC` không có rollback cho mọi runtime command error như SQL transaction.
+However, `SET order:t01:O-108 ...` **does not automatically emit an event to a Stream**. Two separate `SET` and `XADD` commands can crash in between; combining them atomically requires supported Redis mechanisms (e.g., Lua script/transaction on the same slot in Redis Cluster) and understanding failure semantics. `MULTI/EXEC` does not roll back every runtime command error like SQL transactions.
 
-**Redis keyspace notifications** phục vụ Pub/Sub/vấn đề invalidation phù hợp, không mặc định có durable replay và retention. Nếu subscriber offline, thông báo có thể mất. Không dùng notifications đơn độc làm CDC để chứng minh “không bỏ sót”.
+**Redis keyspace notifications** serve Pub/Sub/invalidation use cases, lacking default durable replay and retention. If a subscriber is offline, notifications are lost. Never rely on notifications alone as CDC to claim "zero misses".
 
-Nếu Redis chỉ là cache, thường nên rebuild từ nguồn nghiệp vụ và dùng change events của nguồn để invalidate; không nên dựng source of truth từ một cache vốn có thể eviction.
+When Redis is strictly a cache, rebuild from the business source and invalidate via source change events; never build a source of truth out of an evictable cache.
 
 ### 14.3. Cassandra
 
-Apache Cassandra có khả năng CDC dựa trên commit log theo phiên bản/cấu hình, nhưng cần agent/connector/processor để tiêu thụ và quản lý retention, lỗi, checkpoint. Không có một lệnh CQL `SELECT tất cả` kết hợp một timestamp Java thành snapshot + CDC protocol.
+Apache Cassandra offers commitlog-based CDC per version/configuration, requiring an agent/connector/processor to consume and manage retention, errors, and checkpoints. There is no single `SELECT all` CQL command paired with a Java timestamp that forms a snapshot + CDC protocol.
 
-Vấn đề đặc trưng:
+Typical considerations:
 
-- Partition-based distribution, data changes có thể nằm ở nhiều nodes; không giả định một global ordering integer đơn giản.
-- Timestamp reconciliation/last-write-wins, tombstones và TTL ảnh hưởng nghĩa của update/delete.
-- Logged CQL BATCH không tự tạo snapshot cursor atomically với CDC offset.
-- Nếu schema không lưu source revision/event ID, việc phân xử replay trở nên khó.
-- Full table scan trong Cassandra có thể nặng; cần cách export/snapshot/backfill phù hợp hạ tầng.
+- Partition-based distribution means mutations span multiple nodes; never assume one simple global integer order.
+- Timestamp reconciliation/last-write-wins, tombstones, and TTLs shape the meaning of updates/deletes.
+- Logged CQL `BATCH` does not atomically tie a snapshot cursor to a CDC offset.
+- If schemas lack stored source revisions/event IDs, replay arbitration becomes hard.
+- Full-table scans in Cassandra can be heavy; use infrastructure-appropriate export/snapshot/backfill methods.
 
-Nếu source sử dụng Cassandra và ứng dụng cần rebuild search, cân nhắc thiết kế domain event log từ đường ghi hoặc CDC pipeline có chứng cứ về deletes/TTL và replay; có periodic reconciliation để phát hiện dữ liệu thiếu.
+When Cassandra is the source and search rebuilds are needed, consider designing a domain event log on the write path or a CDC pipeline proving deletes/TTL and replay coverage, backed by periodic reconciliation to catch missing rows.
 
 ### 14.4. Neo4j
 
-Neo4j CDC/transaction change capabilities phụ thuộc sản phẩm, phiên bản và môi trường. Khi dựng projection từ graph:
+Neo4j CDC/transaction change capabilities depend on product, version, and environment. When building projections from a graph:
 
-1. Xác định node/relationship types, property changes và DELETE phải theo dõi.
-2. Dùng CDC cursor/change identifier **của API nguồn**, không tính thứ tự bằng đồng hồ Java.
-3. Quét graph ban đầu theo key/range ổn định, có checkpoint; `UNWIND` không bảo đảm thứ tự rows.
-4. Nếu relationship bị xóa, xóa/đánh dấu projection tương ứng, không chỉ upsert nodes còn hiện hữu.
-5. Một thay đổi một cạnh có thể tác động hàng loạt kết quả multi-hop; phải tính fan-out/recompute scope.
+1. Identify which node/relationship types, property edits, and `DELETE`s must be tracked.
+2. Use **the source API's CDC cursor/change identifier**, never computing order with the Java clock.
+3. Scan the initial graph by stable keys/ranges with checkpoints; `UNWIND` does not guarantee row order.
+4. When relationships are deleted, remove/mark corresponding projections rather than only upserting surviving nodes.
+5. One edge change can impact many multi-hop results; size fan-out/recompute scope accordingly.
 
-Nếu Neo4j chỉ là read projection từ MongoDB, CDC phù hợp có thể đến **domain events của MongoDB**; không cần giả định Neo4j là nguồn chính cho mọi property.
+If Neo4j is purely a read projection from MongoDB, CDC should come from **MongoDB's domain events**; never assume Neo4j is the primary source for every attribute.
 
-### 14.5. Ma trận khả năng
+### 14.5. Capability Matrix
 
-| Nguồn | Thay đổi có thể theo dõi bằng | Hạn chế cần kiểm chứng |
+| Source | Track Changes Via | Limitations to Verify |
 |---|---|---|
-| MongoDB | Change Streams/outbox | Resume token/oplog, UPDATE_LOOKUP, deletes |
-| Redis | Chủ động XADD Streams/outbox | Keyspace Pub/Sub không durable replay |
-| Cassandra | Commit-log CDC/connector hoặc domain events | Tombstone/TTL, ordering theo partition, retention |
-| Neo4j | CDC/transaction changes theo version | Relationship deletes, graph fan-out, cursor |
+| MongoDB | Change Streams/outbox | Resume tokens/oplog, `UPDATE_LOOKUP`, deletes |
+| Redis | Explicit `XADD` Streams/outbox | Keyspace Pub/Sub lacks durable replay |
+| Cassandra | Commitlog CDC/connector or domain events | Tombstones/TTL, per-partition order, retention |
+| Neo4j | Version-appropriate CDC/transaction changes | Relationship deletes, graph fan-out, cursors |
 | DynamoDB | DynamoDB Streams | Retention, shard sequencing, scan+stream overlap |
-| Search index | Upstream event log và versioned projection | Reindex/alias, stale writes, NRT refresh |
+| Search index | Upstream event log and versioned projections | Reindex/aliases, stale writes, NRT refresh |
 
-Không tạo một interface chung `getChangesAfter(timestamp)` rồi giả định mọi kho có thể thực hiện với cùng bảo đảm. Adapter phải tôn trọng **source-specific checkpoint/ordering**.
+Never build a generic `getChangesAfter(timestamp)` interface assuming every store satisfies it with identical guarantees. Adapters must respect **source-specific checkpoints/ordering**.
 
-## 15. DynamoDB Streams và search reindex: hai lưu ý bổ sung
+## 15. DynamoDB Streams and Search Reindexing: Two Additional Notes
 
-### 15.1. DynamoDB Streams và nguồn có retention ngắn
+### 15.1. DynamoDB Streams and Short-Retention Sources
 
-Khi bảng DynamoDB là nguồn, `DynamoDB Streams` có stream records từ các thay đổi theo **stream view type** được cấu hình. Một giới hạn vận hành phổ biến là **thời gian giữ records 24 giờ**, cần đối chiếu tính năng/Region/version hiện hành trước khi thiết kế.
+When a DynamoDB table is the source, `DynamoDB Streams` emits stream records per its configured **stream view type**. A standard operational limit is **24-hour record retention**; check current features/Regions/versions before designing.
 
-- Một `Scan` trên bảng đang có writes **không phải snapshot transaction nhất quán của toàn bảng**.
-- Stream records có sequence/ordering theo shard; không giả định một total-order offset toàn bảng.
-- Tùy view type, event có keys, old/new image; phải chọn đủ để phục vụ update/delete.
-- Nếu backfill kéo dài hơn log retention và không có durable capture/buffer, initial load có nguy cơ bỏ sót những events trước đó.
-- Parallel Scan có thể nhanh hơn nhưng mọi segments cần checkpoint/verify hoàn chỉnh.
+- A `Scan` on a table receiving writes **is not a table-wide transactionally consistent snapshot**.
+- Stream records carry per-shard sequences/order; never assume a table-wide total-order offset.
+- Depending on view type, events carry keys and old/new images; choose enough data for updates and deletes.
+- If backfill runs longer than log retention without durable capture/buffering, initial loading risks losing earlier events.
+- Parallel Scans speed up scanning, yet all segments must be checkpointed/verified completely.
 
-Do đó vẫn dùng nguyên tắc **start capturing before scan**, hoặc mechanism export/snapshot có handoff được dịch vụ hỗ trợ, rồi replay changes cùng source version/tombstone.
+Hence apply the same rule: **start capturing before scanning**, or use a service-supported export/snapshot handoff, then replay changes with source versions/tombstones.
 
-### 15.2. Kho tìm kiếm là target, không tự là nguồn chính
+### 15.2. Search Stores Are Targets, Not Sources of Truth
 
 ~~~text
 MongoDB canonical + CDC
-   -> indexer version-aware
+   -> version-aware indexer
    -> Elasticsearch/OpenSearch orders-v2
    -> refresh / search visibility
    -> read alias cutover
 ~~~
 
-`_reindex` nội bộ từ `orders-v1` sang `orders-v2` có thể sao chép document **đã sai/stale/missing** từ v1. Nếu cần khôi phục đúng read model, phải dựa vào canonical source/CDC hoặc một source log đủ để rebuild. Trường hợp v1 đã sai không được giải bằng cách nhân đôi v1.
+Internal `_reindex` from `orders-v1` to `orders-v2` can copy **already wrong/stale/missing** documents from v1. To restore a clean read model, rebuild from the canonical source/CDC or a complete source log. If v1 was corrupted, cloning v1 fixes nothing.
 
-Elasticsearch/OpenSearch có cơ chế optimistic concurrency, external versioning hoặc target-specific guard tùy phiên bản. **Một write thành công không đồng nghĩa `_search` đã thấy ngay**, vì refresh visibility và CDC lag là hai lớp khác nhau.
+Elasticsearch/OpenSearch supports optimistic concurrency, external versioning, or target-specific guards by version. **A write succeeding does not mean `_search` sees it immediately**, as refresh visibility and CDC lag are two distinct layers.
 
-### 15.3. Alias cutover không bảo vệ in-flight writes
+### 15.3. Alias Cutovers Do Not Protect In-Flight Writes
 
-Giả sử một indexer request A đã resolve write alias tới v1, rồi read alias chuyển sang v2 trong lúc A vẫn đang chạy. Nếu A thành công ở v1 sau switch, v2 **không tự được áp dụng A**.
+Suppose an indexer request A resolved a write alias to v1, and then the read alias switches to v2 while A is still in flight. If A lands on v1 after the switch, v2 **does not automatically receive A**.
 
-Các lựa chọn:
+Options:
 
-- Duy trì **dual-target projection** có checkpoint riêng trong cửa sổ cutover.
-- Drain các requests in-flight theo một barrier có thể chứng minh.
-- Cho indexer ghi physical v2 từ trước read cutover, replay từ source tới Wcut và tiếp tục live.
+- Maintain **dual-target projections** with separate checkpoints across the cutover window.
+- Drain in-flight requests behind a provable barrier.
+- Write directly to physical v2 well before the read cutover, replay from source up to `Wcut`, and continue live.
 
-**Atomic alias update** chỉ thay routing metadata theo semantics engine, không commit đồng thời cùng source DB, Kafka và tất cả in-flight writes.
+An **atomic alias update** only swaps routing metadata per engine semantics; it does not commit atomically with the source DB, Kafka, and in-flight writes.
 
-### 15.4. Giao dịch đa region / đa chủ cần protocol khác
+### 15.4. Multi-Region / Multi-Master Writes Need a Different Protocol
 
-Nếu có nhiều nguồn được phép ghi cùng entity ở các regions khác nhau, một cursor CDC duy nhất không cho biết bản nào thắng về mặt nghiệp vụ. Cần thiết kế ownership per key, conflict resolution, vector/version protocol hoặc domain transaction routing. Không dùng thời điểm message đến Region B làm “source revision” mặc định.
+If multiple sources can write the same entity across different regions, a single CDC cursor cannot tell which copy wins business-wise. Design per-key ownership, conflict resolution, vector/version protocols, or domain transaction routing. Never treat arrival time at Region B as a default "source revision".
 
-## 16. Điểm commit checkpoint: ba chuỗi thất bại thường gặp
+## 16. Checkpoint Commit Timing: Three Common Failure Sequences
 
-### 16.1. Checkpoint trước ghi đích: mất dữ liệu
+### 16.1. Checkpoint Before Destination Write: Data Loss
 
 ~~~mermaid
 sequenceDiagram
@@ -1168,13 +1168,13 @@ sequenceDiagram
     C->>K: Commit source position E
     K-->>C: ACK
     Note over C: Process crash
-    Note over D: Event E chưa áp dụng
-    Note over C,K: Restart từ sau E
+    Note over D: Event E unapplied
+    Note over C,K: Restarts after E
 ~~~
 
-Đây là lỗi nghiêm trọng: source position đã nhảy qua E nhưng target chưa ghi. Không thể sửa chỉ bằng cách tăng số lần retry, vì consumer **không còn biết cần retry E** nếu không lưu pending event.
+This is a critical bug: source position jumped past E without writing the target. Increasing retry counts cannot fix it because the consumer **no longer knows to retry E** unless pending work was persisted.
 
-### 16.2. Ghi đích trước checkpoint: duplicate an toàn nếu idempotent
+### 16.2. Write Destination Before Checkpoint: Safe Duplicate If Idempotent
 
 ~~~mermaid
 sequenceDiagram
@@ -1183,15 +1183,15 @@ sequenceDiagram
     participant K as Checkpoint store
     C->>D: Apply event E (version guard)
     D-->>C: ACK
-    Note over C: Process crash trước checkpoint
-    Note over K: Position vẫn trước E
-    C->>D: Replay E sau restart
-    D-->>C: Duplicate/no-op an toàn
+    Note over C: Process crash before checkpoint
+    Note over K: Position still before E
+    C->>D: Replay E after restart
+    D-->>C: Safe duplicate/no-op
 ~~~
 
-Đây là mẫu **at-least-once**: duplicate sẽ xảy ra trong một số lỗi và phải là trường hợp dự kiến. Với `INCR` hoặc append không có event ID ledger, không thể gọi nó an toàn.
+This is the **at-least-once** pattern: duplicates occur on certain failures and must be expected. On unguarded `INCR` or appends lacking an event ID ledger, this would not be safe.
 
-### 16.3. Consumer song song không được nhảy qua lỗ hổng
+### 16.3. Parallel Consumers Must Never Jump Over Holes
 
 ~~~text
 Source partition:
@@ -1204,13 +1204,13 @@ Safe last-processed frontier: 101
 Unsafe: 103
 ~~~
 
-Một hệ có thể lưu ack bitmap/ledger cho 103, nhưng không commit “last processed 103” khi 102 chưa được xử lý/quarantine theo policy. Nếu Kafka commit offset nghĩa là **next to read**, commit 102 đại diện 100..101 đã hoàn tất; phải định nghĩa thống nhất để tránh off-by-one.
+A system can record an ack bitmap/ledger for 103, yet never commit "last processed 103" while 102 is not handled/quarantined per policy. If Kafka committed offsets mean **next to read**, committing 102 represents 100..101 complete; standardize conventions to avoid off-by-one bugs.
 
-### 16.4. Có cần transaction giữa target và checkpoint?
+### 16.4. Do We Need a Transaction Between Target and Checkpoint?
 
-Nếu target và checkpoint thuộc cùng transactional system, một atomic commit có thể giúp đơn giản hóa. Khi target là Elasticsearch/Redis/Neo4j mà checkpoint nằm ở Kafka/MongoDB khác, không mặc định có transaction chung.
+If target and checkpoint reside in the same transactional system, an atomic commit simplifies things. When the target is Elasticsearch/Redis/Neo4j and checkpoints live in Kafka/another MongoDB, there is no default shared transaction.
 
-Protocol đơn giản đáng tin cậy thường là:
+A simple reliable protocol is:
 
 ~~~text
 Idempotent apply at target
@@ -1219,11 +1219,11 @@ Idempotent apply at target
   -> on restart replay uncommitted events safely
 ~~~
 
-Những errors không thể xử lý như schema mismatch, ACL conflict hoặc corrupted data phải có DLQ/quarantine và **được tính trong cutover readiness**, không chỉ lọc đi để consumer lag đẹp hơn.
+Unprocessable errors such as schema mismatches, ACL conflicts, or corrupt data need DLQs/quarantine and **must count toward cutover readiness**, rather than being filtered out to make consumer lag look clean.
 
-## 17. Java: mô hình job state, checkpoint và ranh giới trách nhiệm
+## 17. Java: Modeling Job State, Checkpoints, and Responsibility Boundaries
 
-### 17.1. Interface tránh trộn source token với ID nghiệp vụ
+### 17.1. Interfaces Avoiding Mixing Source Tokens with Business IDs
 
 ~~~java
 public record SyncJobId(String value) {}
@@ -1250,9 +1250,9 @@ public record VersionedSnapshot(
 ) {}
 ~~~
 
-Khi đưa vào source code Java, các `public` top-level types ở trên cần tách thành file riêng hoặc đặt nested trong cùng một class. Đây là **hợp đồng minh họa**, không phải project biên dịch nguyên một file.
+In Java source files, separate `public` top-level types into their own files or nest them in one class. This is an **illustrative contract**, not a single-file compilable project.
 
-### 17.2. Một điểm áp dụng chung cho backfill và CDC
+### 17.2. One Shared Apply Seam for Both Backfill and CDC
 
 ~~~java
 public interface VersionedProjection {
@@ -1269,14 +1269,14 @@ public interface VersionedProjection {
 }
 ~~~
 
-Adapter phải có logic thực hiện **compare-and-write atomically** ở target. Cả snapshot reader và CDC consumer gọi cùng interface/algorithm thay vì mỗi bên tự dùng `index/unconditional replace` khác nhau.
+Adapters must implement **atomic compare-and-write** at the target. Both snapshot readers and CDC consumers call this same interface/algorithm instead of each running separate unconditional `index/replace` calls.
 
-### 17.3. Phân biệt source checkpoint và snapshot checkpoint
+### 17.3. Separating Source Checkpoints from Snapshot Checkpoints
 
 ~~~java
 public interface SyncCheckpointStore {
-    // Source position là opaque. Mỗi connector có codec
-    // riêng: BSON resume token, Kafka partitions/offsets, ...
+    // Source position is opaque. Each connector uses its
+    // own codec: BSON resume token, Kafka partitions/offsets, ...
     byte[] lastDurableSourceCursor(SyncJobId job);
 
     void recordSourceCursorAfterApply(
@@ -1297,9 +1297,9 @@ public interface SyncCheckpointStore {
 }
 ~~~
 
-Đây là interface **conceptual**. Không định dạng tất cả source cursors thành `String` tự chế; nếu serialized `byte[]` chứa BSON/token nội bộ, phải giữ version/namespace, bảo vệ tính toàn vẹn và kiểm tra compatibility lúc resume. Các API `record...AfterApply` phải lưu bền, có single-owner/compare-and-set hoặc fencing cho job generation để một worker cũ không ghi checkpoint mới lên trạng thái của worker đang chạy.
+This interface is **conceptual**. Do not turn all source cursors into homemade `String`s; when `byte[]` serializes internal BSON/tokens, preserve version/namespace, protect integrity, and check compatibility on resume. `record...AfterApply` APIs must persist durably with single-owner/CAS or job-generation fencing so an old worker cannot overwrite a running worker's checkpoints.
 
-### 17.4. Điều phối không được đánh dấu READY chỉ vì task hết lỗi
+### 17.4. Orchestration Must Never Mark READY Merely Because Tasks Stopped Erroring
 
 ~~~java
 public record ReadinessEvidence(
@@ -1323,31 +1323,31 @@ public record ReadinessEvidence(
 }
 ~~~
 
-Một boolean chỉ là kết quả tổng hợp của các **bằng chứng được đo**, không tự chứng minh data coverage. Trong production, mỗi field cần checkpoint, timestamp, error budget, sample/diff hoặc audit record; các tiêu chí “đầy đủ” phải định nghĩa theo mục tiêu nghiệp vụ.
+A boolean only summarizes **measured evidence**; it does not prove data coverage by itself. In production, each field needs checkpoints, timestamps, error budgets, samples/diffs, or audit records; "complete" criteria must match business objectives.
 
-### 17.5. Java lifecycle của client
+### 17.5. Java Client Lifecycle
 
-MongoDB `MongoClient`, Cassandra `CqlSession`, Neo4j `Driver`, Redis client/search HTTP client thường nên được quản lý ở application scope theo contract từng SDK. Nhưng các cursor/transactions/sessions có thể **không thread-safe** và phải có vòng đời riêng:
+MongoDB `MongoClient`, Cassandra `CqlSession`, Neo4j `Driver`, and Redis/search HTTP clients should generally be managed at application scope per SDK contract. However, cursors/transactions/sessions may be **not thread-safe** and need explicit lifecycles:
 
-- MongoDB change stream cursor chạy trên một capture loop được kiểm soát; không chia sẻ cursor giữa nhiều threads.
-- Java source scan dùng cursors và page bounds, đóng tài nguyên khi lỗi/cancel.
-- Neo4j driver dùng chung nhưng session/transaction thường ngắn hạn theo operation.
-- Redis pipeline không vô tình thay đổi flush mode của shared connection đang phục vụ nhiều requests.
-- Consumer Kafka/connector giữ source assignment, heartbeat, rebalance và commit offsets đúng thứ tự.
+- MongoDB change stream cursors run in a controlled capture loop; never share one cursor across threads.
+- Java source scans use bounded cursors/pages and close resources on errors/cancellation.
+- Neo4j drivers are shared while sessions/transactions stay short-lived per operation.
+- Redis pipelines must not inadvertently alter flush modes on a shared connection serving other requests.
+- Kafka/connector consumers manage partition assignments, heartbeats, rebalances, and ordered offset commits.
 
-Không dùng unbounded futures/queues hoặc tạo MongoDB client mới cho mỗi CDC event; cần pooling/backpressure, cancellation, retries và metrics.
+Never use unbounded futures/queues or create a new MongoDB client per CDC event; use pooling/backpressure, cancellation, retries, and metrics.
 
-## 18. So sánh ba chiến lược khi không có source revision
+## 18. Comparing Three Strategies When Source Revisions Are Absent
 
-### 18.1. Giữ một writer theo key
+### 18.1. Keeping One Writer per Key
 
-Nếu nguồn không phát hành sourceRevision, một lựa chọn có kiểm soát là **serialize mọi mutation của cùng key** qua một log/partition và một writer tại một thời điểm, kèm fencing khi rebalance. Nhưng vẫn phải xử lý backfill overlap: snapshot cũ có thể đến sau các events. Có thể chỉ replay CDC **sau khi** backfill hoàn tất trong target generation riêng để tránh cạnh tranh, và dùng checkpoint chính xác từ W0.
+If the source does not issue `sourceRevision`, a controlled option is **serializing all mutations for the same key** through one log/partition and one writer at a time, with fencing on rebalances. Yet backfill overlap still needs handling: stale snapshots can arrive after events. You can replay CDC **only after** backfill finishes into an isolated target generation to avoid contention, using an exact checkpoint from `W0`.
 
-Chiến lược này đòi nhiều giả định về ordering, resharding, crash recovery và delete; không tự tương đương source revision bền.
+This strategy relies on strong assumptions around ordering, resharding, crash recovery, and deletes; it is not equivalent to durable source revisions.
 
-### 18.2. Re-hydrate current source state
+### 18.2. Re-Hydrating Current Source State
 
-Với một event bất kỳ, projector có thể đọc authoritative state mới nhất:
+On any event, the projector reads the latest authoritative state:
 
 ~~~text
 On notification for key K:
@@ -1358,25 +1358,25 @@ On notification for key K:
       delete/mark tombstone according to policy
 ~~~
 
-Để tránh ghi lùi giữa hai parallel hydrate requests, cần version/conditional compare hoặc serial writer/fencing. Không coi “mỗi lần đều GET current” là đủ nếu request A đọc rev41 rồi chậm, request B đọc rev42 và apply trước.
+To stop two concurrent hydrate requests from regressing state, add version/conditional comparisons or serial writers/fencing. Never assume "always GET current" suffices if request A reads rev41 slowly while request B reads rev42 and applies first.
 
-### 18.3. Periodic full reconciliation
+### 18.3. Periodic Full Reconciliation
 
-Nếu không có CDC feed đáng tin cậy, có thể chạy full diff định kỳ và sửa projection từ nguồn. Điều này giảm nguy cơ lệch dữ liệu nhưng **không cho bảo đảm không bỏ sót realtime**, đặc biệt với delete+recreate giữa hai lần scan. Phải công bố freshness/correctness SLA phù hợp và không tuyên bố “zero gap” khi thiếu log/revision.
+Without a reliable CDC feed, periodic full diffs can repair projections from the source. This reduces drift yet **cannot guarantee zero missed real-time changes**, particularly delete+recreate between scans. Publish matching freshness/correctness SLAs and never claim "zero gap" without logs/revisions.
 
-| Phương án | Bảo đảm phù hợp | Giới hạn |
+| Option | Appropriate Guarantee | Limitation |
 |---|---|---|
-| Source revision + CDC log | Mạnh khi có coverage và compare-and-write đúng | Chi phí version/schema/ledger |
-| Per-key ordered single writer | Có thể đảm bảo chuỗi xử lý trong scope đã khóa | Fencing/rebalance và backfill overlap phức tạp |
-| Hydrate current source | Tốt cho current-state read model | N+1 reads, races, deletes và throughput |
-| Periodic reconciliation | Phát hiện/sửa lệch eventual | Không thay CDC gap-free và tức thời |
+| Source revision + CDC log | Strong when coverage and compare-and-write hold | Version/schema/ledger overhead |
+| Per-key ordered single writer | Preserves processing sequence within locked scope | Complex fencing/rebalance and backfill overlap |
+| Hydrate current source | Good for current-state read models | N+1 reads, races, deletes, and throughput |
+| Periodic reconciliation | Detects/heals eventual drift | Cannot replace gap-free real-time CDC |
 
-## 19. Kiểm chứng kết quả: đừng chỉ đếm số documents
+## 19. Verifying Results: Never Just Count Documents
 
-### 19.1. Count bằng nhau vẫn có thể sai
+### 19.1. Equal Counts Can Still Be Wrong
 
 ~~~text
-Source ở watermark Wcut:
+Source at watermark Wcut:
     {A rev10, B rev20, C rev30}
 
 Destination:
@@ -1385,36 +1385,36 @@ Destination:
 Count source = 3
 Count destination = 3
 
-Nhưng:
-    B bị stale
-    C bị thiếu
-    D là orphan (đã xóa/ngoài phạm vi)
+Yet:
+    B is stale
+    C is missing
+    D is orphan (deleted/out of scope)
 ~~~
 
-Tổng record count là một chỉ số cần thiết nhưng **không đủ**. Cần so theo stable ID, source revision, trường dữ liệu có ý nghĩa và trạng thái delete.
+Total record count is a necessary signal, yet **insufficient**. Compare stable IDs, source revisions, meaningful fields, and deletion status.
 
-### 19.2. Ba cấp xác minh
+### 19.2. Three Levels of Verification
 
-| Cấp | Bằng chứng | Điều vẫn chưa chắc chắn |
+| Level | Evidence | What Remains Unproven |
 |---|---|---|
-| Hạ tầng | CDC healthy, queues không mất, consumer không lỗi | Logic mapping có thể vẫn sai |
-| Coverage | Mọi snapshot partitions complete và applied offsets đạt Wcut | Có thể map nhầm fields/ID hoặc thiếu delete |
-| Correctness | ID/revision/hash diff, DELETE tests, query & ACL validation | Một bộ sample có thể bỏ sót trường hợp hiếm |
+| Infrastructure | CDC healthy, queues lossless, consumer error-free | Mapping logic might still be broken |
+| Coverage | All snapshot partitions complete and applied offsets reach `Wcut` | Fields/IDs might map wrong or deletes be missing |
+| Correctness | ID/revision/hash diff, `DELETE` tests, query & ACL validation | Sampling might miss rare edge cases |
 
-Với hệ quan trọng, có thể xây kiểm chứng **theo từng partition/bucket** toàn bộ keys hoặc kiểm kê hash Merkle-like, không chỉ lấy sample. Nếu hash khác, drill down theo range. Phải định nghĩa canonicalization/hashes để tránh khác byte nhưng cùng nghĩa dữ liệu.
+For critical systems, build verification **per partition/bucket** covering all keys or Merkle-like hash audits rather than sampling alone. If hashes differ, drill down by range. Define canonicalization/hashes strictly so byte differences never cause false positives on semantically identical data.
 
-### 19.3. So sánh tại cùng một ranh giới thời gian
+### 19.3. Comparing at a Common Time Boundary
 
-Khi source vẫn ghi liên tục, đọc source giờ T1 và đích giờ T2 rồi so trực tiếp có thể kết luận sai vì sự kiện mới đang đến. Có thể:
+When the source keeps writing continuously, reading source at T1 and destination at T2 for direct comparison can flag false drift from newer events. You can:
 
-- So tại một source watermark/changelog frontier đã biết.
-- Dùng cùng snapshot consistency với target checkpoint tương ứng khi công nghệ hỗ trợ.
-- Dùng per-key latest revision và chấp nhận bounded-lag window có bằng chứng.
-- Tạm chặn một phạm vi writes trong cửa sổ rất ngắn để đối soát nếu business cho phép.
+- Compare at a known source watermark/changelog frontier.
+- Use matched snapshot consistency with target checkpoints where supported.
+- Compare per-key latest revisions while allowing a bounded-lag grace window with evidence.
+- Briefly gate writes on a narrow scope for reconciliation if business rules permit.
 
-Không kết luận “thiếu” chỉ vì vừa tạo entity và search chưa refresh khi SLA cho phép eventual consistency.
+Never declare "missing" right after entity creation before search refreshes when the SLA specifies eventual consistency.
 
-### 19.4. Mẫu bản ghi đối soát
+### 19.4. Sample Reconciliation Record
 
 ~~~json
 {
@@ -1431,46 +1431,46 @@ Không kết luận “thiếu” chỉ vì vừa tạo entity và search chưa 
 }
 ~~~
 
-Các số là minh họa. Từ đó có thể lập danh sách repair theo ID và chỉ chuyển pha READY khi những sự cố thuộc hard gate được giải quyết. Không in toàn bộ PII trong error logs; dùng ID/hash đã được bảo vệ.
+Numbers are illustrative. From here, build a repair list by ID and advance to `READY` only after resolving hard-gate issues. Never print raw PII in error logs; use protected IDs/hashes.
 
-### 19.5. Kiểm tra truy vấn nghiệp vụ
+### 19.5. Business Query Verification
 
-Với search target, test:
+For a search target, test:
 
-1. Tìm order theo ID, status, date range và tenant.
-2. Search tiếng Việt (có dấu/không dấu, sai chính tả) nếu có mapping/analyzer tương ứng.
-3. Facet/aggregation đếm đúng không có duplicate.
-4. Pagination ổn định và tie-breaker ID.
-5. Kết quả không còn entity đã DELETE.
-6. Source revision của sample documents không thấp hơn mốc kỳ vọng.
-7. Quyền của các tenants/roles không bị ảnh hưởng bởi trường mới/mapping mới.
-8. Query p95/p99 và error rate đạt SLA dưới tải thực.
+1. Finding orders by ID, status, date range, and tenant.
+2. Vietnamese search (diacritics/accentless, typos) if corresponding mappings/analyzers apply.
+3. Facets/aggregations counting accurately without duplicates.
+4. Stable pagination and ID tie-breakers.
+5. Zero `DELETE`d entities appearing in results.
+6. Sampled documents holding `sourceRevision` no lower than expected marks.
+7. Tenant/role permissions unaffected by new fields/mappings.
+8. Query p95/p99 and error rates meeting SLA under realistic load.
 
-Backfill đủ bytes không có nghĩa business query đúng nếu target mapping/ACL sai.
+Having enough backfilled bytes does not mean business queries work if target mappings/ACLs are broken.
 
-## 20. Đo tiến độ, backlog, source history và freshness
+## 20. Measuring Progress, Backlog, Source History, and Freshness
 
-### 20.1. Nhóm metric cần có
+### 20.1. Essential Metric Groups
 
-| Metric | Mục tiêu |
+| Metric | Purpose |
 |---|---|
-| Snapshot partitions done/total | Biết coverage của scan |
-| Snapshot rows read/written/rejected | Phát hiện mất dữ liệu/poison records |
-| CDC captured offset/position | Nguồn đã được capture tới đâu |
-| CDC durable journal bytes/lag | Có buffer đầy/chậm hơn source không |
-| CDC applied frontier per partition | Đích đã áp dụng tới đâu |
-| Source→target visibility lag p95/p99 | Đáp ứng độ mới dữ liệu |
-| Retryable/permanent/unknown outcomes | Không che lỗi schema hoặc mất ACK |
-| Stale/duplicate/integrity conflicts | Phân loại hợp lệ vs dữ liệu sai |
-| Deletes/tombstones applied and verified | Không hồi sinh entity |
-| Reconciliation stale/missing/orphan rates | Đo correctness |
-| Oplog/log history headroom | Có đủ thời gian để resume không |
-| Index write/query p95/p99, 429, pool/CPU/disk | Tránh backfill làm mất SLA production |
-| Applied checkpoint vs read alias generation | Không switch sang target chưa bắt kịp |
+| Snapshot partitions done/total | Tracks scan coverage |
+| Snapshot rows read/written/rejected | Detects data loss/poison records |
+| CDC captured offset/position | How far source has been captured |
+| CDC durable journal bytes/lag | Whether buffer is filling or trailing source |
+| CDC applied frontier per partition | How far destination has applied |
+| Source→target visibility lag p95/p99 | Meets data freshness |
+| Retryable/permanent/unknown outcomes | Avoids hiding schema errors or lost ACKs |
+| Stale/duplicate/integrity conflicts | Separates normal replays from corrupt data |
+| Deletes/tombstones applied and verified | Ensures no entity resurrection |
+| Reconciliation stale/missing/orphan rates | Measures correctness |
+| Oplog/log history headroom | Time left to resume safely |
+| Index write/query p95/p99, 429, pool/CPU/disk | Prevents backfill from breaking production SLAs |
+| Applied checkpoint vs. read alias generation | Prevents switching to an uncaught-up target |
 
-Không tạo metric label chứa raw `orderId`, email, full resume token hoặc query text. Dùng job generation, partition bucket, operation type và outcome code đã chuẩn hóa để tránh rò dữ liệu/cardinality không kiểm soát.
+Never put raw `orderId`, email, full resume tokens, or query text into metric labels. Use job generation, partition bucket, operation type, and normalized outcome codes to avoid leaks and unbounded cardinality.
 
-### 20.2. Freshness có nhiều mốc
+### 20.2. Freshness Has Multiple Milestones
 
 ~~~text
 Source commit at:          09:10:00.000
@@ -1483,11 +1483,11 @@ Apply lag:                 ~3.0 s
 Search visibility lag:     ~3.6 s
 ~~~
 
-Ví dụ chỉ minh họa. Nếu lấy timestamp từ nhiều máy với đồng hồ không đồng bộ, phép trừ có thể sai; cần đồng bộ time source, xác định semantics của source commit timestamp và kết hợp với positional lag/checkpoints. Một số API không cho phép đo từng mốc chính xác—trình bày đo được gì và ước lượng được gì.
+Illustrative example only. Subtracting timestamps from machines with unsynchronized clocks can mislead; synchronize time sources, verify source commit timestamp semantics, and pair with positional lag/checkpoints. Some APIs do not expose exact timings for every step—state clearly what is measured vs. estimated.
 
-### 20.3. Snapshot throughput không phải tốc độ catch-up
+### 20.3. Snapshot Throughput Is Not Catch-Up Speed
 
-Nếu source thay đổi 10.000 events/s, CDC projector chỉ áp được 8.000 events/s thì sau khi quét xong, backlog **vẫn tiếp tục tăng**. Không thể đạt cutover chỉ bằng chờ lâu hơn.
+If the source mutates at 10,000 events/s while the CDC projector applies at 8,000 events/s, once scanning ends the backlog **keeps growing**. You can never reach cutover merely by waiting longer.
 
 ~~~text
 Source change rate       = 10,000 events/s
@@ -1495,73 +1495,73 @@ Target apply capacity    =  8,000 events/s
 Backlog growth           =  2,000 events/s
 ~~~
 
-Để catch-up, projector cần áp dụng nhanh hơn tốc độ source trong khoảng đủ dài, hoặc giảm tải nguồn/thay đổi scope/capacity. Đo thêm throughput hữu ích **sau dedup/errors**, không chỉ requests/s.
+To catch up, the projector must sustain higher throughput than the source long enough, or you must shed load/adjust scope/capacity. Also measure useful throughput **after dedup/errors**, not raw requests/s.
 
-### 20.4. Alert cần phân biệt lỗi đúng và lỗi nguy hiểm
+### 20.4. Alerts Must Separate Normal Recovery from Dangerous Failures
 
-Một duplicate/stale event bị bỏ qua do revision guard có thể là **hành vi bảo vệ đúng**. Nhưng:
+A duplicate/stale event skipped by a revision guard may be **correct defensive behavior**. In contrast:
 
 ~~~text
 ALERT: history headroom < recovery margin
-    -> nguy cơ không resume được CDC.
+    -> risk of losing CDC resume capability.
 
 ALERT: integrity conflicts same revision/diff payload
-    -> nguy cơ source bug/mapping drift.
+    -> risk of source bug/mapping drift.
 
-ALERT: applied frontier không tiến dù capture tăng
-    -> DLQ, throttle, pending offset gap.
+ALERT: applied frontier stalled while capture climbs
+    -> DLQ, throttling, pending offset gap.
 
-ALERT: deletes missing sau Wcut
-    -> nguy cơ dữ liệu đã xóa hồi sinh.
+ALERT: deletes missing after Wcut
+    -> risk of resurrecting deleted data.
 
-ALERT: read alias v2 nhưng projector vẫn chỉ ghi v1
-    -> cutover mất live changes.
+ALERT: read alias v2 while projector still writes v1
+    -> cutover dropping live changes.
 ~~~
 
-Không đặt mục tiêu “tất cả retry/duplicate phải bằng 0” khi at-least-once có replay bình thường.
+Never target "all retries/duplicates must be zero" when at-least-once legitimately replays.
 
-## 21. Runbook: CDC cursor không resume được
+## 21. Runbook: CDC Cursor Cannot Resume
 
-### 21.1. Triệu chứng
+### 21.1. Symptoms
 
 ~~~text
-Snapshot tiến tới 90%.
-CDC consumer tạm ngừng 36 giờ vì hỏng worker.
-Source log history chỉ giữ đủ một khoảng ngắn hơn.
-Resume từ checkpoint cũ bị từ chối.
+Snapshot reaches 90%.
+CDC consumer pauses 36 hours due to broken worker.
+Source log history only retains a shorter window.
+Resume from old checkpoint is rejected.
 ~~~
 
-Nếu ứng dụng chỉ catch exception rồi gọi `watch()` từ hiện tại, **khoảng 36 giờ bị mất** và snapshot cũ không thể tái tạo các INSERT/DELETE trong đó.
+If the app merely catches the exception and calls `watch()` from now, **36 hours of changes are lost** and the old snapshot cannot reconstruct INSERTs/DELETEs within that gap.
 
-### 21.2. Các bước xử lý
+### 21.2. Remediation Steps
 
-1. **Đánh dấu target NOT_READY/GAP_DETECTED**, không chuyển read routing sang nó.
-2. Ghi lại job/generation, source namespace, last durable token/offset và thời gian downtime (không in raw secret tokens).
-3. Kiểm tra source log retention, tình trạng journal durable, DLQ và kết quả capture trước khi mất kết nối.
-4. Xác định có **một nguồn replay khác** đáng tin cậy như outbox/Kafka retention dài hơn không.
-5. Nếu không thể chứng minh continuity, **tái thiết lập W0 hợp lệ và resnapshot/rebuild/repair** theo protocol, không silently nhảy tới now.
-6. Đảm bảo target generation mới hoặc reset có kiểm soát, tránh orphan documents từ lần build cũ.
-7. Test insert/update/delete qua cửa sổ recovery và so source revisions.
-8. Chỉ cho phép cutover khi snapshot/CDC/reconciliation cùng PASS và live consumer healthy.
+1. **Mark target `NOT_READY`/`GAP_DETECTED`**; block switching read routing onto it.
+2. Record job/generation, source namespace, last durable token/offset, and downtime duration (without printing raw secret tokens).
+3. Inspect source log retention, durable journal health, DLQs, and capture progress before disconnect.
+4. Check if **another reliable replay source** exists, such as an outbox or longer-retention Kafka topic.
+5. If continuity cannot be proven, **re-establish a valid `W0` and re-snapshot/rebuild/repair** per protocol; never silently jump to now.
+6. Provision a fresh target generation or perform a controlled reset to avoid orphan documents from the aborted run.
+7. Test insert/update/delete across the recovery window and verify against source revisions.
+8. Permit cutover only once snapshot/CDC/reconciliation all `PASS` and the live consumer is healthy.
 
-### 21.3. Không làm gì?
+### 21.3. What Not to Do
 
-Không:
+Never:
 
 ~~~text
 Set lastAppliedPosition = currentTimestamp.
-Delete error logs và ghi “success”.
-Xóa đích rồi chạy scan một lần không CDC.
-Chạy lại INSERT với random IDs.
-Chỉ so count và bỏ qua DELETE.
-Chuyển alias vì đã đến hạn release dù CDC gap chưa sửa.
+Delete error logs and mark "success".
+Wipe destination and run a one-off scan without CDC.
+Re-run INSERT with random IDs.
+Check counts only and ignore DELETEs.
+Switch alias because release deadline arrived despite unfixed CDC gap.
 ~~~
 
-Nếu SLA bắt buộc availability và không thể hoàn tất rebuild trong thời gian mong muốn, có thể giữ đường đọc cũ/degraded mode có thông báo, nhưng không coi kết quả bị thiếu là chính xác.
+If SLAs mandate availability and rebuilding takes too long, keep the old read path or a clearly communicated degraded mode rather than serving incomplete data as accurate.
 
-## 22. Runbook: sau cutover, search trả trạng thái cũ
+## 22. Runbook: After Cutover, Search Returns Stale State
 
-### 22.1. Dữ liệu kiểm tra
+### 22.1. Diagnostic Evidence
 
 ~~~text
 MongoDB source:
@@ -1577,61 +1577,61 @@ Read alias:
     orders-search-read -> v2
 ~~~
 
-Cần phân biệt:
+Distinguish among:
 
-- Backfill từ rev49 đã ghi đè CDC rev52 ở v2.
-- CDC không subscribe đúng collection/tenant.
-- Source event rev50–52 được buffer nhưng target projector chưa xử lý.
-- Event bị mapping rejection trong v2, DLQ còn pending.
-- Read alias đã đổi nhưng live writer vẫn chỉ ghi v1.
-- Search chưa refresh sau khi target mutation vừa được ack.
+- Backfill rev49 overwrote CDC rev52 in v2.
+- CDC subscribed to the wrong collection/tenant.
+- Source events rev50–52 are buffered yet unprocessed by the target projector.
+- Events hit mapping rejections in v2 and sit pending in the DLQ.
+- Read alias switched while the live writer still targets only v1.
+- Search simply hasn't refreshed right after target mutation ACK.
 
-### 22.2. Chuỗi điều tra
+### 22.2. Investigation Sequence
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện stale search"]
-    B["Xác nhận tenant, ID, query và read alias"]
-    C["Đọc source revision và deleted state"]
-    D["Đọc physical target revision / get-by-ID"]
-    E{"Target đã đúng revision?"}
-    R["Kiểm tra NRT refresh / query / ACL"]
-    F["Kiểm tra CDC capture + applied offsets\nDLQ + retry + target write path"]
-    G["Repair từ canonical source\nqua guard cùng semantics"]
-    H["Reconcile partition và kiểm tra SLO"]
+    A["Detect stale search"]
+    B["Confirm tenant, ID, query, and read alias"]
+    C["Read source revision and deleted state"]
+    D["Read physical target revision / get-by-ID"]
+    E{"Does target have right revision?"}
+    R["Check NRT refresh / query / ACL"]
+    F["Check CDC capture + applied offsets\nDLQ + retries + target write path"]
+    G["Repair from canonical source\nvia same guard semantics"]
+    H["Reconcile partition and verify SLO"]
     A --> B --> C --> D --> E
-    E -->|"Có"| R
-    E -->|"Không"| F --> G --> H
+    E -->|"Yes"| R
+    E -->|"No"| F --> G --> H
 ~~~
 
-Đừng sửa thủ công một document bằng unconditional update khi chưa biết bao nhiêu entities khác cũng bị stale. Nếu sửa khẩn từ source, vẫn dùng stable ID, full-state payload, revision/tombstone guard và tiếp tục đối soát hàng loạt.
+Never manually patch one document with an unconditional update without knowing how many other entities are stale. Even during emergency repairs from source, use stable IDs, full-state payloads, revision/tombstone guards, and follow up with bulk reconciliation.
 
-### 22.3. Rollback cần source completeness
+### 22.3. Rollback Needs Source Completeness
 
-Nếu v2 đã nhận các updates sau cutover nhưng v1 đã dừng cập nhật, rollback read alias về v1 có thể trả dữ liệu **còn cũ hơn**. Trước rollback:
+If v2 received updates post-cutover while v1 stopped updating, rolling back the read alias to v1 serves **even staler** data. Before rolling back:
 
-- Xác định v1 còn dual-target consumer hay replay path không.
-- Catch-up v1 từ log/source tới watermark phù hợp nếu cần.
-- Kiểm tra schema reader/app compatibility và data deletion policy.
-- Ghi rõ degraded read semantics nếu buộc rollback khi chưa đủ dữ liệu.
+- Check whether v1 still has a dual-target consumer or replay path.
+- Catch v1 up from logs/source to the appropriate watermark if needed.
+- Verify reader/app schema compatibility and data deletion policies.
+- Explicitly document degraded read semantics if forced to roll back incomplete.
 
-**Đổi alias không phải rollback dữ liệu**. Rollback phải có kế hoạch cho source replay, live writers và đối soát.
+**Switching an alias is not rolling back data.** Rollback requires a plan for source replay, live writers, and reconciliation.
 
-## 23. Java MongoDB: ghi business state và outbox cùng transaction
+## 23. Java MongoDB: Writing Business State and Outbox in One Transaction
 
-### 23.1. Vì sao cần cùng ranh giới commit?
+### 23.1. Why Share the Commit Boundary?
 
-Sai:
+Wrong:
 
 ~~~text
-Update Order rev42 -> rev43 thành công.
-Java process crash.
-Insert Outbox OrderChanged rev43 chưa chạy.
+Update Order rev42 -> rev43 succeeds.
+Java process crashes.
+Insert Outbox OrderChanged rev43 never runs.
 ~~~
 
-Khi nguồn không có CDC khác theo dõi mutation này, read models không biết order đã đổi. Với MongoDB deployment hỗ trợ transactions, có thể đặt **Order update** và **Outbox insert** trong cùng một transaction.
+If no external CDC watches this mutation, read models never learn the order changed. On MongoDB deployments supporting transactions, place the **Order update** and **Outbox insert** in the same transaction.
 
-### 23.2. Ví dụ Java Sync Driver
+### 23.2. Java Sync Driver Example
 
 ~~~java
 import com.mongodb.MongoException;
@@ -1674,8 +1674,8 @@ public final class MongoOrderOutboxWriter {
                 expectedRevision, 1);
         String stableId = tenantId + "|" + orderId;
 
-        // Event ID phải được cấp ổn định từ request/job,
-        // không sinh lại trong transaction retry callback.
+        // Event ID must be stably provided by the request/job,
+        // never regenerated inside the transaction retry callback.
         Document event = new Document("_id", stableEventId)
                 .append("aggregateId", stableId)
                 .append("tenantId", tenantId)
@@ -1713,70 +1713,70 @@ public final class MongoOrderOutboxWriter {
 }
 ~~~
 
-**Lưu ý bắt buộc trước khi dùng:**
+**Mandatory notes before use:**
 
-- Code là minh họa ranh giới transaction; production phải cấu hình transaction options/write concern/read concern, timeout, retry theo deployment. MongoDB transactions có yêu cầu môi trường và giới hạn vận hành.
-- `tenantId` và `orderId` phải được validate/encode để `stableId` không collision; không tin tenant do HTTP client tự gửi.
-- `stableEventId` được tạo **trước khi chạy** và không thay đổi qua retry. Outbox phải có unique ID/constraint phù hợp.
-- Mẫu dùng một event chỉ có status, **chưa là full-state snapshot**. Consumer có thể hydrate current source hoặc source event schema phải chứa tất cả fields cần cho read model.
-- `withTransaction` có thể retry callback/commit theo driver behavior. Không gửi email, publish HTTP hoặc tăng external counter bên trong callback vì side effects ấy không rollback theo MongoDB.
-- Nếu commit xảy ra nhưng Java nhận unknown commit outcome/network error, phải đối soát source bằng ID, revision, event/request ID trước khi khởi tạo một mutation khác. Không tự chuyển status hai lần.
-- `Instant.now()` trong event chỉ dành cho audit; ordering dựa trên `revision` và source log position. Timestamp này được tạo một lần trước callback, tránh biến đổi giữa retries.
+- Code illustrates transaction boundaries; production must configure transaction options, write/read concerns, timeouts, and retries per deployment. MongoDB transactions carry environment requirements and operational limits.
+- `tenantId` and `orderId` must be validated/encoded so `stableId` cannot collide; never trust tenant values sent raw by HTTP clients.
+- `stableEventId` is created **before execution** and stays invariant across retries. Outbox needs appropriate unique IDs/constraints.
+- The snippet writes an event containing only `status`, **not a full-state snapshot**. Consumers must hydrate current source or the source event schema must include all fields needed by read models.
+- `withTransaction` can retry callbacks/commits per driver behavior. Never send emails, call external HTTP APIs, or increment external counters inside the callback, as those side effects do not roll back with MongoDB.
+- If commit occurred yet Java sees an unknown commit outcome/network error, reconcile source by ID, revision, and event/request ID before initiating another mutation. Never transition status twice.
+- `Instant.now()` inside the event is purely for auditing; ordering relies on `revision` and source log positions. Compute this timestamp once before the callback so it does not shift across retries.
 
-### 23.3. Khi nào không dùng transaction đa document?
+### 23.3. When Not to Use Multi-Document Transactions
 
-Nếu source update và event marker được gói trong một aggregate document theo mô hình hiện có, có thể có một cách atomically update trong một document mà không cần transaction hai collections. Nếu nguồn không hỗ trợ transaction phù hợp, phải chọn một protocol khác (ví dụ log là entry point có durable event IDs), không giả vờ hai operations rời nhau đã atomic.
+If source updates and event markers are embedded in one aggregate document under your model, single-document atomic updates may suffice without two-collection transactions. If the source lacks suitable transactions, choose a different protocol (such as making a durable log with event IDs the entry point), never pretending two separate operations are atomic.
 
-Không cho một business API commit thành công khi invariant nghiệp vụ yêu cầu outbox có event mà transaction đã thất bại. Nếu một state transition bị conflict, consumer không được phát sự kiện tương ứng.
+Never return business API success when policy requires an outbox event and the transaction failed. If a state transition hits a conflict, consumers must never emit the corresponding event.
 
-## 24. Ma trận kiểm thử bắt buộc cho snapshot–CDC handoff
+## 24. Mandatory Test Matrix for Snapshot–CDC Handoffs
 
-### 24.1. Race conditions
+### 24.1. Race Conditions
 
-| Trường hợp | Cách tạo | Kết quả đúng |
+| Case | How to Induce | Right Result |
 |---|---|---|
-| INSERT giữa hai pages snapshot | Scan qua vùng ID rồi insert ID đã qua | CDC từ W0 đưa item vào đích |
-| UPDATE sau khi snapshot đọc | Delay snapshot write, apply CDC revision mới trước | Snapshot cũ không ghi lùi |
-| DELETE sau khi snapshot đọc | Delay snapshot, apply CDC delete trước | Tombstone revision cao hơn bảo vệ |
-| UPDATE lookup tới revision mới | CDC event 41 nhưng lookup state 42 | Không gắn nhầm metadata revision 41 vào payload 42 |
-| UPDATE và DELETE cùng key | Delete đến sau update, rồi retry update | Entity không hồi sinh |
-| DELETE rồi RECREATE cùng business key | Nguồn có policy re-create | Revision/identity generation xử lý đúng, không reset version sai |
-| Đổi key/tenant | Source có old/new key | Old projection được dọn; new projection đúng quyền |
-| Full snapshot rev50 sau rev41 | Bỏ qua rev42–49 có chủ ý | Đích đúng rev50 nếu full-state |
-| Delta rev50 thiếu rev49 | Inject gap | Không âm thầm bỏ mất delta, hydrate/replay |
-| Backfill và live events cùng apply | Nhiều workers/batches | Version guard của target phân xử atomic |
+| `INSERT` between snapshot pages | Scan past an ID range, then insert an already-passed ID | CDC from `W0` delivers item to destination |
+| `UPDATE` after snapshot read | Delay snapshot write; apply newer CDC revision first | Old snapshot does not regress |
+| `DELETE` after snapshot read | Delay snapshot; apply CDC delete first | Higher-revision tombstone protects |
+| `UPDATE` lookup sees newer revision | CDC event 41 yet lookup returns state 42 | Never attach rev 41 metadata to payload 42 |
+| `UPDATE` and `DELETE` on same key | Delete arrives after update, then update retries | Entity not resurrected |
+| `DELETE` then `RECREATE` on same business key | Source permits recreation policy | Revision/identity generation handles properly without bad version reset |
+| Key/tenant change | Source has old/new keys | Old projection cleaned; new projection has right permissions |
+| Full snapshot rev50 after rev41 | Intentional skip of rev42–49 | Target ends at rev50 if full-state |
+| Delta rev50 missing rev49 | Inject gap | Never silently drop delta; hydrate/replay |
+| Backfill and live events apply concurrently | Multiple workers/batches | Target version guard arbitrates atomically |
 
-### 24.2. Crash/restart và retention
+### 24.2. Crash/Restart and Retention
 
-| Trường hợp | Cách tạo | Kết quả đúng |
+| Case | How to Induce | Right Result |
 |---|---|---|
-| Crash sau journal append, trước token checkpoint | Kill capture worker | Replay duplicate, không mất event |
-| Crash sau checkpoint trước append | Fault injection vào journal implementation | Test phát hiện protocol sai; không dùng production |
-| Crash sau target write trước sink checkpoint | Kill projector | Replay duplicate an toàn |
-| Crash giữa snapshot page | Kill reader sau một nửa page | Page được retry, không mất/nhân đôi state |
-| CDC buffer đầy | Dừng target, tăng source writes | Backpressure/alert, không mất capture |
-| Source oplog/stream expired | Dừng capture quá retention | GAP_DETECTED, bắt buộc resnapshot/reconcile |
-| Broker rebalance | Di chuyển partition assignment | Fencing/checkpoint không nhảy lùi hoặc vượt gap |
-| Consumer 102 lỗi, 103 đã ACK | Chạy parallel workers | Last contiguous checkpoint chỉ tới 101 |
-| DLQ có record quan trọng | Inject mapping/schema error | Cutover bị chặn hoặc có exception được duyệt |
-| Target unavailable nhiều giờ | Tắt target test | Capture vẫn persist/log trong retention budget |
+| Crash after journal append, before token checkpoint | Kill capture worker | Duplicate replay, zero lost events |
+| Crash after checkpoint before append | Fault-inject journal implementation | Test catches broken protocol; never run on prod |
+| Crash after target write before sink checkpoint | Kill projector | Safe duplicate replay |
+| Crash mid-snapshot page | Kill reader mid-page | Page retried without losing/duplicating state |
+| CDC buffer full | Stop target, ramp up source writes | Backpressure/alert; zero dropped capture |
+| Source oplog/stream expired | Stop capture past retention | `GAP_DETECTED`; requires resnapshot/reconcile |
+| Broker rebalance | Reassign partition ownership | Fencing/checkpoint neither regresses nor jumps gaps |
+| Consumer 102 fails, 103 ACKed | Run parallel workers | Last contiguous checkpoint stops at 101 |
+| DLQ holds critical record | Inject mapping/schema error | Cutover blocked or approved exception logged |
+| Target unavailable for hours | Shut down test target | Capture persists/logs within retention budget |
 
-### 24.3. Chất lượng dữ liệu và cutover
+### 24.3. Data Quality and Cutover
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Source/target cùng count nhưng khác IDs | Reconciliation phát hiện missing/orphan |
-| Target revision thấp hơn nguồn | Báo stale và sửa đúng theo source |
-| Tombstone bị compact/expire quá sớm | Replay cũ không hồi sinh item |
-| Alias chuyển trong lúc write in-flight | Target mới vẫn bắt kịp sự kiện đó |
-| Live writer chỉ ghi v1 sau cutover | Health/cutover gate phát hiện |
-| Rollback về v1 đã dừng cập nhật | Chặn hoặc catch-up v1 trước |
-| Search vừa index nhưng chưa refresh | Phân biệt visibility lag với missing CDC event |
-| Test tenant boundary | Không truy cập chéo tenants qua IDs, index, result |
-| Bản ghi cũ có null/missing/Decimal128 | Mapping đúng, không mất precision |
-| Source không có version với delta events | Không hứa monotonic correctness nếu chưa có protocol |
+| Source/target equal counts yet different IDs | Reconciliation detects missing/orphan |
+| Target revision below source | Reports stale and repairs accurately from source |
+| Tombstone compacted/expired too early | Old replay does not resurrect item |
+| Alias switches during in-flight write | New target still catches up that event |
+| Live writer still targets only v1 post-cutover | Health/cutover gate catches it |
+| Rollback to un-updated v1 | Blocked or v1 caught up first |
+| Search indexed yet unrefreshed | Distinguish visibility lag from missing CDC event |
+| Cross-tenant boundary test | Zero cross-tenant access via IDs, indexes, or results |
+| Legacy records with null/missing/`Decimal128` | Mapped accurately without precision loss |
+| Unversioned source with delta events | Never promise monotonic correctness without protocol |
 
-### 24.4. Unit test cho revision policy
+### 24.4. Unit Tests for Revision Policy
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1813,329 +1813,329 @@ public final class ProjectionRevisionPolicyTest {
 }
 ~~~
 
-Test này chỉ kiểm tra **quy tắc thuần**, không chứng minh atomicity khi nhiều writers đồng thời. Integration test phải dùng **server thực** với conditional update/version guard rồi cố tình đảo thứ tự requests.
+This tests **pure rules** only; it does not prove atomicity across concurrent writers. Integration tests must hit a **real server** with conditional updates/version guards and deliberately invert request arrival order.
 
-### 24.5. Integration test timeline
+### 24.5. Integration Test Timeline
 
 ~~~text
-T0: Khởi động CDC capture với W0 hợp lệ, journal durable.
-T1: Bắt đầu snapshot scan.
-T2: Snapshot đọc O-108 revision 41, tạm giữ write.
-T3: Source commit O-108 revision 42.
-T4: CDC event 42 được lưu và apply vào target.
-T5: Snapshot rev41 mới được gửi vào target.
-T6: Source DELETE O-108 revision 43.
-T7: CDC delete 43 apply và checkpoint.
-T8: Worker crash/restart, replay event 42.
+T0: Start CDC capture at valid W0, journal durable.
+T1: Start snapshot scan.
+T2: Snapshot reads O-108 revision 41, holds write.
+T3: Source commits O-108 revision 42.
+T4: CDC event 42 persists and applies to target.
+T5: Snapshot rev41 arrives at target.
+T6: Source DELETEs O-108 revision 43.
+T7: CDC delete 43 applies and checkpoints.
+T8: Worker crashes/restarts, replays event 42.
 T9: Verify target tombstone rev43, no active result.
-T10: Checkpoint phủ đúng mọi source events tới Wcut.
+T10: Checkpoint covers all source events up to Wcut.
 ~~~
 
-Đây là test quan trọng hơn một benchmark chỉ so số lượng hàng, vì nó đánh vào **ba cuộc đua** giữa snapshot, stream và delete.
+This test matters more than a row-count benchmark because it directly exercises **all three races** across snapshot, stream, and delete.
 
-### 24.6. Hạn chế của môi trường test
+### 24.6. Test Environment Limitations
 
-MongoDB local replica set có thể thử change streams/resume/cursors, nhưng không tái hiện mọi đặc tính production oplog churn, sharded change streams, failover, network partitions, source load và tài nguyên. Dùng staging cô lập hoặc test cluster có phiên bản/topology tương đương, giới hạn chi phí và dữ liệu không nhạy cảm.
+A local MongoDB replica set can exercise change streams/resumes/cursors, yet does not reproduce production oplog churn, sharded change streams, failovers, network partitions, source load, and resource limits. Use isolated staging or test clusters matching production versions/topologies, bounded costs, and non-sensitive data.
 
-Không xóa oplog, dừng replica set hoặc làm nghẽn production chỉ để thử nghiệm bài học.
+Never wipe oplogs, stop replica sets, or overload production merely to run learning experiments.
 
-## 25. Những anti-pattern thường làm mất dữ liệu khi đồng bộ
+## 25. Anti-Patterns That Commonly Lose Data During Synchronization
 
-| Anti-pattern | Lỗi tiềm ẩn | Thiết kế thay thế |
+| Anti-Pattern | Latent Bug | Alternative Design |
 |---|---|---|
-| Scan xong mới bật CDC từ hiện tại | INSERT/UPDATE/DELETE giữa hai pha bị bỏ sót | Capture từ W0 hợp lệ trước snapshot hoặc consistent handoff |
-| Lấy `Instant.now()` làm log cursor | Clock skew/trùng thời gian/không cùng commit order | Source resume token/LSN/offset do nguồn cấp |
-| Mở cursor nhưng không consume trong lúc scan | Oplog/stream record hết retention | Durable capture buffer hoặc chứng cứ replay horizon |
-| Dùng `skip` pagination trên tập đang sửa | Dịch vị trí, bỏ sót/trùng records | Keyset/partitioned scan cộng replay overlap |
-| Backfill ghi không điều kiện | Snapshot cũ ghi đè event mới | Source revision guard cho cả hai paths |
-| Chỉ xem update/insert, bỏ qua DELETE | Orphan/hồi sinh records | Tombstone, old key, durable delete event |
-| Dùng UPDATE_LOOKUP như after-image của event | Event 41 mang payload đã ở revision 42 | Đọc đúng revision hoặc hydrate current state có guard |
-| Dùng Kafka offset làm business revision | Offset chỉ có nghĩa trong một partition | Source aggregate revision / connector-specific semantics |
-| Commit checkpoint trước write đích | Crash tạo lỗ hổng không replay | Apply → ACK → checkpoint, idempotent |
-| Commit max offset đã hoàn tất | Bỏ qua offset thấp đang retry | Contiguous ack frontier hoặc ledger |
-| Chỉ đo count source/target | Cùng count vẫn stale/missing/orphan | So ID/revision/hash/deletes theo partition |
-| Dùng random ID cho mỗi retry | Duplicate documents và không reconcile | Stable ID codec |
-| Chỉ lưu event ID, không có revision | Replay cũ có thể ghi lùi | Revision/conditional update hoặc serial writer protocol |
-| Chỉ lưu revision, event là delta | Bỏ qua gaps làm mất tác động | Replay đầy đủ delta/ledger hoặc full snapshot |
-| Bắt duplicate key rồi coi success | Cùng key nhưng payload sai | So fingerprint/nguồn, integrity conflict |
-| Dùng keyspace notifications như durable CDC | Subscriber offline mất Pub/Sub messages | Redis Streams/outbox/durable change log |
-| Coi Cassandra CQL BATCH là source CDC | Batch không tạo replayable log API | CDC connector/application events và tombstone policy |
-| Coi CDC connector RUNNING là target READY | Sink consumer có thể lag/mapping lỗi | Check target-applied watermarks và data diff |
-| Ghi cùng target từ snapshot và CDC với hai codecs | Different IDs/schema/versions, conflict | Một versioned projection contract dùng chung |
-| Xóa target tombstone quá sớm | Old UPSERT replay hồi sinh item | Giữ deletion ledger theo replay horizon |
-| Đổi read alias và dừng live stream | Đích không cập nhật sau cutover | Target writer path + checkpoint xuyên cutover |
-| Rollback sang v1 bị bỏ đói CDC | Đọc dữ liệu còn stale hơn | Catch-up v1/dual-target hoặc degraded contract |
-| Retry toàn bộ bulk không phân loại item errors | Duplicate/poison loops hoặc mất item | Per-item/unknown outcome với retry budget |
-| Ghi raw resume token, PII vào metrics | Rò thông tin và tag cardinality cao | Opaque secure checkpoint store, redacted metrics |
-| Dừng snapshot khi có một error rồi xóa v1 ngay | Mất khả năng khôi phục | BLOCKED, repair/backfill lại, giữ rollback window |
+| Scan first, then turn on CDC from now | `INSERT`/`UPDATE`/`DELETE` between phases lost | Capture from valid `W0` before snapshot or consistent handoff |
+| Use `Instant.now()` as log cursor | Clock skew/collisions/mismatched commit order | Source-issued resume token/LSN/offset |
+| Open cursor yet don't consume during scan | Oplog/stream records expire past retention | Durable capture buffer or verified replay horizon |
+| Use `skip` pagination on mutating sets | Positional shifts skip/duplicate records | Keyset/partitioned scan plus replay overlap |
+| Unconditional backfill writes | Stale snapshots overwrite newer events | Source revision guard on both paths |
+| Watch updates/inserts only, ignore `DELETE` | Orphan/resurrected records | Tombstones, old keys, durable delete events |
+| Treat `UPDATE_LOOKUP` as event after-image | Event 41 carries payload already at rev 42 | Read exact revision or hydrate current state with guards |
+| Treat Kafka offsets as business revisions | Offsets are per-partition only | Source aggregate revision / connector semantics |
+| Commit checkpoint before destination write | Crash leaves un-replayed gap | Apply → ACK → checkpoint, idempotently |
+| Commit highest completed offset | Skips lower retrying offset | Contiguous ack frontier or ledger |
+| Check source/target counts only | Equal counts hide stale/missing/orphans | Reconcile IDs/revisions/hashes/deletes per partition |
+| Generate random ID per retry | Duplicate documents and failed reconciliation | Stable ID codec |
+| Store event ID only without revision | Stale replay can regress state | Revision/conditional update or serial writer protocol |
+| Store revision only for delta events | Gaps silently drop effects | Complete delta replay/ledger or full snapshots |
+| Catch duplicate key and mark success | Same key with wrong payload | Check fingerprint/source; raise integrity conflict |
+| Treat keyspace notifications as durable CDC | Offline subscribers miss Pub/Sub messages | Redis Streams/outbox/durable change log |
+| Treat Cassandra CQL `BATCH` as CDC source | Batches lack replayable log APIs | CDC connector/app events and tombstone policies |
+| Equate CDC connector `RUNNING` with target `READY` | Sink consumer may lag or fail mapping | Verify target-applied watermarks and data diffs |
+| Snapshot and CDC use two different codecs | Different IDs/schemas/versions, conflicts | Shared versioned projection contract |
+| Purge target tombstones too early | Late `UPSERT` replay resurrects item | Keep deletion ledger across replay horizon |
+| Switch read alias and stop live stream | Destination stops updating post-cutover | Maintain target writer path + checkpoints across cutover |
+| Roll back to CDC-starved v1 | Serves even staler data | Catch up v1/dual-target or documented degraded contract |
+| Retry whole bulk without checking per-item errors | Duplicate/poison loops or lost items | Per-item/unknown-outcome handling with retry budget |
+| Log raw resume tokens/PII into metrics | Leaks data and blows up label cardinality | Secure opaque checkpoint store, redacted metrics |
+| Abort snapshot on error and delete v1 immediately | Loses recoverability | `BLOCKED`, repair/re-backfill, preserve rollback window |
 
-## 26. Sáu tình huống thực tế để chọn protocol
+## 26. Six Practical Scenarios for Choosing a Protocol
 
-### 26.1. Case A — MongoDB sang search cho 20 triệu orders
+### 26.1. Case A — MongoDB to Search for 20 Million Orders
 
-**Yêu cầu:** MongoDB là nguồn; search index v2 phải có dữ liệu chính xác, chấp nhận freshness cuối cùng 10–20 giây và không ngừng writes.
+**Requirement:** MongoDB is source; search index v2 needs accurate data, tolerates 10–20s eventual freshness, and cannot pause writes.
 
-**Thiết kế:**
+**Design:**
 
-1. Tạo index v2 riêng, schema/mapping được kiểm thử.
-2. Bắt change stream trước scan, persist events vào journal hoặc dùng outbox/connector có source position hợp lệ.
-3. Quét MongoDB theo `_id` bất biến thành snapshot có revision.
-4. Replay từ W0, bao gồm DELETE, với version guard ở v2.
-5. Checkpoint từng partition và so ID/revision/deletes tới Wcut.
-6. Canary queries/ACL rồi switch read alias; giữ indexer ghi v2.
+1. Create isolated index v2 with tested schema/mappings.
+2. Start change stream capture before scan, persisting events to a journal or using a source-positioned outbox/connector.
+3. Keyset-scan MongoDB by immutable `_id` into versioned snapshots.
+4. Replay from `W0`, including `DELETE`s, with version guards on v2.
+5. Checkpoint per partition and compare IDs/revisions/deletes up to `Wcut`.
+6. Run canary queries/ACLs then switch read alias; keep indexer writing to v2.
 
-**Lý do:** Không thể dừng người dùng trong nhiều giờ; capture-before-scan giải quyết khoảng trống, revision guard giải quyết overlap.
+**Why:** Cannot stop users for hours; capture-before-scan prevents gaps, revision guards prevent overlaps.
 
-### 26.2. Case B — Redis cache 500.000 sessions
+### 26.2. Case B — Redis Cache for 500,000 Sessions
 
-**Yêu cầu:** Redis chỉ là cache; nguồn dữ liệu session có thể tái tạo từ một session service hoặc token validator.
+**Requirement:** Redis is purely a cache; session data can be reconstructed from a session service or token validator.
 
-**Thiết kế hợp lý:** Rebuild/cold-warm cache có rate limit, TTL và nguồn có thẩm quyền. Nếu cần invalidation, dùng source events; không cần copy mọi cache entry và làm CDC trên Redis chỉ để phục hồi nội dung vốn có thể hết hạn.
+**Reasonable design:** Rate-limited lazy/cold-warm cache, TTLs, and authoritative source. If invalidation is needed, use source events; do not copy every cache entry or build CDC on Redis solely to recover ephemeral data.
 
-**Lý do:** Cache thường cho phép miss/rebuild; chi phí xây một replay protocol nghiêm ngặt có thể vượt giá trị, trong khi expired sessions phải được xử lý đúng.
+**Why:** Caches tolerate misses/rebuilds; strict replay protocols often cost more than their value here, provided expired sessions are verified properly.
 
-### 26.3. Case C — Cassandra telemetry sang OLAP
+### 26.3. Case C — Cassandra Telemetry to OLAP
 
-**Yêu cầu:** hàng trăm nghìn events/s, báo cáo theo giờ, late arrivals và correction.
+**Requirement:** hundreds of thousands of events/s, hourly reports, late arrivals, and corrections.
 
-**Thiết kế:** Ingest events vào durable stream có stable IDs và event times, dùng bulk snapshot/import cho dữ liệu nền; stream changes cho raw/rollup; dedup fact identity và kế hoạch recompute late windows. Khi dùng Cassandra CDC, kiểm chứng connector và TTL/tombstone semantics.
+**Design:** Ingest events into a durable stream with stable IDs and event times, bulk snapshot/import baseline data, stream changes into raw/rollups, deduplicate fact identities, and plan late-window recomputations. When using Cassandra CDC, verify connector and TTL/tombstone semantics.
 
-**Lý do:** Một `SELECT` chạy hàng giờ không cung cấp log position tự nhiên; muốn no-gap cần event log/CDC contract rõ. Dữ liệu đến muộn có thể thay đổi aggregate đã tính.
+**Why:** Multi-hour `SELECT` scans lack natural log positions; zero-gap guarantees need explicit event log/CDC contracts. Late data can alter already-computed aggregates.
 
-### 26.4. Case D — Neo4j graph dẫn xuất từ MongoDB
+### 26.4. Case D — Neo4j Graph Derived from MongoDB
 
-**Yêu cầu:** tạo graph nodes/relationships cho các khách hàng và đơn hàng; một order có thể bị hủy/xóa.
+**Requirement:** build graph nodes/relationships for customers and orders; orders can be cancelled/deleted.
 
-**Thiết kế:** Domain events của MongoDB với `OrderChanged/OrderDeleted`, graph projector idempotent, uniqueness constraints và causal/revision policy. Snapshot tạo nodes trước, edges theo phase/khả năng transaction; replay DELETE/relationship changes.
+**Design:** MongoDB domain events `OrderChanged`/`OrderDeleted`, idempotent graph projector, uniqueness constraints, and causal/revision policies. Snapshot creates nodes first, then edges per phase/transaction capability; replay `DELETE`/relationship mutations.
 
-**Lý do:** Graph là projection, không cần Neo4j làm source CDC thứ hai cho cùng trạng thái; thay đổi quan hệ và deletes phải có xử lý riêng. Lệnh `UNWIND` không bảo đảm order của rows.
+**Why:** The graph is a projection—no need to turn Neo4j into a second CDC source for the same state; relationship updates and deletes need explicit handling. `UNWIND` does not guarantee row ordering.
 
-### 26.5. Case E — Initial load dài hơn CDC retention
+### 26.5. Case E — Initial Load Takes Longer Than CDC Retention
 
-**Yêu cầu:** scan dữ liệu mất ba ngày, source change log chỉ giữ một ngày.
+**Requirement:** scanning takes three days while source change log retains only one day.
 
-**Thiết kế:** Bắt capture trước scan và **ghi vào durable journal với retention đủ dài** hoặc tăng source history/đổi sang connector snapshot có proof, giảm scan duration/parallelize; nếu không thể, công bố không có phương án no-gap và chọn maintenance window/architecture khác.
+**Design:** Capture before scan and **write to a durable journal with sufficient retention**, or increase source history/switch to a provable connector snapshot, parallelize/shorten scan duration; if impossible, state plainly that no zero-gap option exists and choose a maintenance window or different architecture.
 
-**Lý do:** Resume token không còn lịch sử thay đổi thì không thể “retry cho đến khi đủ”. Cần resnapshot nếu đã xuất hiện gap.
+**Why:** Once resume tokens lose history, "retry until complete" never works. A gap forces re-snapshotting.
 
-### 26.6. Case F — Cutover search nhưng vẫn có request ghi vào index cũ
+### 26.6. Case F — Search Cutover While Writes Still Hit Old Index
 
-**Yêu cầu:** switch từ v1 sang v2; có asynchronous indexing requests chưa hoàn thành.
+**Requirement:** switch v1 → v2 while async indexing requests remain in flight.
 
-**Thiết kế:** Duy trì v2 live projection và replay watermark, drain/dual-target theo protocol, xác minh v2 catch-up sau những writes in-flight, rồi chuyển read routing. Rollback v1 chỉ khi v1 cũng được cập nhật hoặc có replay path.
+**Design:** Keep v2 live projection and replay watermarks active, drain/dual-target per protocol, confirm v2 catches up past in-flight writes, then switch read routing. Roll back to v1 only if v1 kept receiving updates or has a replay path.
 
-**Lý do:** Alias switch atomically ở metadata không làm writes cũ tự di chuyển giữa indices.
+**Why:** Atomic metadata alias switches do not magically migrate in-flight writes across indexes.
 
-### 26.7. Bảng quyết định ngắn
+### 26.7. Quick Decision Matrix
 
-| Bài toán | Source of truth | Bootstrap path | Continuation |
+| Problem | Source of Truth | Bootstrap Path | Continuation |
 |---|---|---|---|
-| Orders → Search | MongoDB | Keyset scan + W0 capture | Change streams/outbox + revision guard |
+| Orders → Search | MongoDB | Keyset scan + `W0` capture | Change streams/outbox + revision guard |
 | Redis cache | Session/Domain Service | Lazy warm/rebuild | TTL/invalidation events |
 | Cassandra → OLAP | Event ingest/Cassandra | Partitioned bulk snapshot | Durable stream/verified CDC + dedup |
 | Orders → Graph | MongoDB | Node/edge backfill | Domain events, graph upsert/delete |
 | Search index upgrade | Canonical DB | New index from source | CDC catch-up + alias cutover |
 | Archive/Data lake | Canonical DB/log | Snapshot/export with manifest | Incremental files/log offsets + reconciliation |
 
-Không áp dụng một lựa chọn mặc định cho mọi dữ liệu. Đầu tiên phải xác định **ai là authority**, có log replay nào và người dùng chấp nhận freshness bao nhiêu.
+Never force one default choice onto every dataset. First determine **who is authoritative**, which replayable logs exist, and what freshness users accept.
 
-## 27. Bài tập tình huống và đáp án định hướng
+## 27. Scenario Exercises and Guided Answers
 
-### Bài tập 1 — Khoảng trống giữa scan và stream
+### Exercise 1 — Gap Between Scan and Stream
 
-Job scan MongoDB từ 09:00 tới 10:00; Java gọi `watch()` lần đầu lúc 10:01. Order O-108 được tạo lúc 09:30 sau khi vùng ID của nó đã được quét. Có thể mất order không?
+A job scans MongoDB from 09:00 to 10:00; Java calls `watch()` for the first time at 10:01. Order O-108 is created at 09:30 in an ID range already scanned. Can the order be lost?
 
-**Đáp án:** Có. Snapshot có thể không thấy; CDC khởi động quá muộn không phát sự kiện cũ. Chọn W0 hợp lệ và bắt capture trước scan, hoặc một connector snapshot + streaming có handoff được chứng minh.
+**Answer:** Yes. The snapshot missed it, and CDC started too late to emit past events. Lock in a valid `W0` and start capturing before the scan, or use a proven connector snapshot + streaming handoff.
 
-### Bài tập 2 — Cursor đã mở nhưng không ai đọc
+### Exercise 2 — Cursor Opened Yet Unread
 
-Worker mở change stream cursor trước scan, nhưng để nó nhàn rỗi 8 giờ; oplog chỉ còn lịch sử 2 giờ. Có bảo đảm không bỏ sót?
+A worker opens a change stream cursor before scanning, leaves it idle for 8 hours, and the oplog retains only 2 hours. Are zero misses guaranteed?
 
-**Đáp án:** Không. Cursor không phải durable buffer. Cần capture thực sự và persist events trong lúc scan hoặc một replay horizon bảo đảm vượt toàn bộ cửa sổ phục hồi.
+**Answer:** No. A cursor is not a durable buffer. You must actively capture and persist events during the scan, or ensure the replay horizon exceeds the entire recovery window.
 
-### Bài tập 3 — Snapshot và CDC tranh chấp
+### Exercise 3 — Snapshot and CDC Contention
 
-CDC rev42 đã ghi trạng thái PAID vào search; snapshot rev41 đến muộn rồi ghi PENDING. Sửa bằng `refresh=true`?
+CDC rev42 wrote `PAID` to search; snapshot rev41 arrives late and writes `PENDING`. Can `refresh=true` fix it?
 
-**Đáp án:** Không. Refresh chỉ tác động visibility của search. Cần revision guard/atomic compare-and-write hoặc một handoff protocol không cho snapshot cũ ghi sau sự kiện mới.
+**Answer:** No. Refresh affects only search visibility. You need revision guards/atomic compare-and-writes or a handoff protocol preventing stale snapshots from writing after newer events.
 
-### Bài tập 4 — Xóa rồi hồi sinh
+### Exercise 4 — Delete Followed by Resurrection
 
-Source DELETE ở revision 43, snapshot UPSERT revision 41 đến sau. Nếu target đã xóa vật lý document mà không còn tombstone, điều gì xảy ra?
+Source deletes at revision 43; snapshot `UPSERT` revision 41 arrives afterward. If the target physically deleted the document without leaving a tombstone, what happens?
 
-**Đáp án:** UPSERT cũ có thể tạo document lại. Dùng tombstone/source deletion revision bền hoặc một ledger/rebuild protocol kiểm tra authoritative current state.
+**Answer:** The stale `UPSERT` recreates the document. Retain durable tombstones/source deletion revisions or use a ledger/rebuild protocol verifying authoritative current state.
 
-### Bài tập 5 — Checkpoint trước apply
+### Exercise 5 — Checkpoint Before Apply
 
-Consumer commit Kafka offset 102 rồi process chết trước khi ghi search document của offset 102. Có thể mất event?
+A consumer commits Kafka offset 102 and crashes before writing offset 102's search document. Can the event be lost?
 
-**Đáp án:** Có, nếu commit đại diện vị trí sau event chưa áp dụng. Phải apply/ACK rồi checkpoint; replay duplicate phải an toàn.
+**Answer:** Yes, if the commit advances past an unapplied event. Apply/ACK first, then checkpoint; make duplicate replays safe.
 
-### Bài tập 6 — Checkpoint sau apply
+### Exercise 6 — Checkpoint After Apply
 
-Consumer ghi search thành công, chưa commit offset thì chết. Restart phát lại cùng event. Có sai không?
+A consumer writes search successfully and dies before committing the offset. Restart replays the same event. Is this wrong?
 
-**Đáp án:** Đây là duplicate thường gặp của at-least-once. Không sai nếu áp dụng idempotent/source revision guard và kết quả cuối vẫn đúng; không được nhân đôi counter hoặc email.
+**Answer:** This is a normal at-least-once duplicate. Not wrong if applied idempotently with source revision guards and final state stays accurate; never duplicate counters or emails.
 
-### Bài tập 7 — Offset có lỗ
+### Exercise 7 — Offset with a Hole
 
-Offsets 100,101,103 thành công, 102 đang retry. Có thể checkpoint 103 để đuổi kịp không?
+Offsets 100, 101, 103 succeed; 102 is retrying. Can we checkpoint 103 to keep up?
 
-**Đáp án:** Không với contiguous frontier. Last processed an toàn là 101 (hoặc next-to-read 102 theo quy ước), dù có thể giữ ack của 103 riêng.
+**Answer:** Not under a contiguous frontier. Safe last-processed is 101 (or next-to-read 102 per convention), though 103's ack can be tracked separately.
 
-### Bài tập 8 — Count bằng nhau
+### Exercise 8 — Equal Counts
 
-Source có A,B,C; destination có A,B,D. Cùng count là 3. Có thể cutover?
+Source has `{A,B,C}`; destination has `{A,B,D}`. Both count 3. Safe to cut over?
 
-**Đáp án:** Không. Cần diff theo stable IDs, revisions và deleted state, không chỉ count. C có thể thiếu, D là orphan.
+**Answer:** No. Diff by stable IDs, revisions, and deleted status—not counts alone. C may be missing and D an orphan.
 
-### Bài tập 9 — CDC UPDATE_LOOKUP
+### Exercise 9 — CDC `UPDATE_LOOKUP`
 
-Change event revision 41 được nhận nhưng `UPDATE_LOOKUP` trả document revision 42. Có được đóng gói payload rev42 thành sự kiện rev41?
+Change event revision 41 arrives, yet `UPDATE_LOOKUP` returns document revision 42. May you package rev42's payload as event rev41?
 
-**Đáp án:** Không. Lookup có thể nhìn thấy state mới hơn. Phải dùng after-image đúng revision hoặc hydrate current-state rồi gắn revision từ payload và guard.
+**Answer:** No. Lookup can observe a newer state. Use exact-revision after-images or hydrate current-state while binding the payload's actual revision and guarding.
 
-### Bài tập 10 — MongoDB resume token không còn
+### Exercise 10 — MongoDB Resume Token Gone
 
-Sau một tuần outage, MongoDB báo token cũ không resume được. Java tự gọi watch từ thời điểm hiện tại và tiếp tục. Có còn no-gap không?
+After a week-long outage, MongoDB rejects the old token. Java simply opens `watch()` from now and continues. Can zero gaps still be claimed?
 
-**Đáp án:** Không thể khẳng định. Có thể đã bỏ sót cả INSERT và DELETE. Đánh dấu gap, tìm durable replay source khác hoặc resnapshot/reconcile từ mốc an toàn.
+**Answer:** Cannot be claimed. Both `INSERT`s and `DELETE`s may have been skipped. Mark gap, look for another durable replay source, or resnapshot/reconcile from a safe mark.
 
-### Bài tập 11 — Outbox rời giao dịch
+### Exercise 11 — Outbox Outside Transaction
 
-Java ghi Order revision 18 thành công rồi process chết trước khi thêm outbox event. Có phải transactional outbox?
+Java writes Order revision 18 successfully and crashes before inserting the outbox event. Is this transactional outbox?
 
-**Đáp án:** Không. Hai writes rời có crash gap. Cần cùng atomic transaction/single aggregate update hoặc một protocol đồng bộ sự kiện khác.
+**Answer:** No. Two separate writes leave a crash gap. Place both in one atomic transaction/single-aggregate update or choose another sync protocol.
 
-### Bài tập 12 — SourceRevision và Kafka offset
+### Exercise 12 — `SourceRevision` vs. Kafka Offset
 
-Order O-108 có sourceRevision=51 và Kafka offset=500. Order O-109 có sourceRevision=7 và offset=501. Có thể kết luận O-109 “mới hơn” O-108?
+Order O-108 has `sourceRevision=51` and Kafka offset 500. Order O-109 has `sourceRevision=7` and offset 501. Can you conclude O-109 is "newer" than O-108?
 
-**Đáp án:** Không. Offset biểu diễn vị trí topic-partition; revisions chỉ có nghĩa theo aggregate. Không so số revision giữa các orders để quyết định business order.
+**Answer:** No. Offsets order topic-partition positions; revisions are per-aggregate only. Never compare revision numbers across different orders to determine business order.
 
-### Bài tập 13 — Delta event bị mất
+### Exercise 13 — Lost Delta Event
 
-Các events: rev10 `ADD_TAG A`, rev11 `ADD_TAG B`. Consumer chỉ nhận rev11 và đặt appliedRevision=11. Có đúng không?
+Events: rev10 `ADD_TAG A`, rev11 `ADD_TAG B`. Consumer receives only rev11 and sets `appliedRevision=11`. Is this right?
 
-**Đáp án:** Không nếu events là delta độc lập: thiếu tag A. Cần replay rev10, phát hiện gap hoặc hydrate full-state snapshot nguồn.
+**Answer:** No if events are independent deltas: tag A is missing. Replay rev10, detect the gap, or hydrate the authoritative full-state snapshot.
 
-### Bài tập 14 — Redis keyspace notification
+### Exercise 14 — Redis Keyspace Notifications
 
-Ứng dụng muốn migrate cache Redis bằng cách scan keys lúc 9 giờ rồi subscribe keyspace notifications sau scan. Có bảo đảm không bỏ sót key changes không?
+An app wants to migrate a Redis cache by scanning keys at 9 AM and subscribing to keyspace notifications afterward. Does that guarantee zero missed key changes?
 
-**Đáp án:** Không. Notifications dạng Pub/Sub không có durable replay. Khi Redis là cache, thường nên rebuild từ source và dùng invalidation events đúng; nếu cần log thực, thiết kế Redis Streams/outbox với atomic write phù hợp.
+**Answer:** No. Pub/Sub notifications have no durable replay. When Redis is a cache, rebuild from source and rely on proper invalidation; if a real log is needed, design Redis Streams/outboxes with appropriate atomic writes.
 
-### Bài tập 15 — Cassandra TTL
+### Exercise 15 — Cassandra TTL
 
-Raw telemetry trong Cassandra hết TTL. Search/OLAP projection giữ dữ liệu vĩnh viễn vì không có delete event. Có thể coi CDC đã đủ?
+Raw telemetry in Cassandra hits TTL. Search/OLAP projections hold data forever because no delete event arrived. Is CDC enough?
 
-**Đáp án:** Không. TTL/tombstone/retention khác kho đích; phải có lifecycle tương ứng, CDC support đúng hoặc reconciliation theo retention policy. Không tự suy rằng TTL sinh một event giống CQL DELETE trong mọi connector.
+**Answer:** No. TTL/tombstones/retention vary by target; configure matching lifecycles, verified CDC support, or retention reconciliation. Never assume TTL emits an event identical to CQL `DELETE` in every connector.
 
-### Bài tập 16 — Graph relationship đổi
+### Exercise 16 — Graph Relationship Changes
 
-Neo4j đang dẫn xuất quan hệ `Customer-[:OWNS]->Device`. Nguồn xóa relationship, nhưng projector chỉ xử lý node property updates. Hậu quả?
+Neo4j derives `Customer-[:OWNS]->Device`. Source deletes the relationship, yet the projector handles only node property updates. Consequence?
 
-**Đáp án:** Cạnh cũ còn tồn tại gây query traversal sai. Event schema và projector phải xử lý relationship create/update/delete cũng như node deletes/fan-out liên quan.
+**Answer:** Stale edges remain, corrupting graph traversals. Event schemas and projectors must handle relationship creates/updates/deletes as well as node deletes and related fan-outs.
 
-### Bài tập 17 — Journal không đủ dung lượng
-
-Snapshot dự kiến 30 giờ; durable buffer chỉ chịu 8 giờ peak change volume. Có thể bắt scan production?
-
-**Đáp án:** Chưa đủ điều kiện. Tăng retention/capacity, cải tiến scan/chunking hoặc chọn protocol khác; nếu buffer overflow thì không có no-gap guarantee.
-
-### Bài tập 18 — Cutover trước catch-up
-
-Snapshot done 100%, CDC mới áp được 65% backlog. Đội sản phẩm muốn đổi alias vì đã hết giờ triển khai. Được không?
-
-**Đáp án:** Không theo hợp đồng đầy đủ. Cần đạt Wcut của mọi partitions, verify dữ liệu và giữ live consumer healthy. Snapshot completion không bằng target readiness.
-
-### Bài tập 19 — Unknown outcome của target write
-
-Indexer gửi external-versioned UPSERT revision 40, server có thể đã áp dụng nhưng response timeout. Có được báo event đã failed hoàn toàn rồi sinh new ID để retry?
-
-**Đáp án:** Không. Giữ stable ID, đọc/reconcile revision/fingerprint ở target hoặc retry an toàn theo versioning policy. Không thay ID và không coi timeout chắc chắn rollback.
-
-### Bài tập 20 — Chọn protocol khi không thể tạo W0
-
-Nguồn không hỗ trợ log replay/snapshot consistency, chỉ có full scan đang thay đổi. Có thể cam kết tuyệt đối không bỏ sót?
-
-**Đáp án:** Không. Cần tạo durable event trail, giới hạn/dừng writes có kiểm soát, hoặc chấp nhận eventual reconciliation với SLO minh bạch; không bịa bảo đảm từ timestamps.
-
-## 28. Checklist production trước khi bắt đầu đồng bộ lần đầu
-
-1. **Authority:** Đã biết nguồn có thẩm quyền theo entity/field và business key bất biến?
-2. **Scope:** Những collections/tables/relationships/tenants cần copy được liệt kê đủ?
-3. **Deletes:** INSERT/UPDATE/REPLACE/DELETE/TTL/key rename đều có protocol theo dõi?
-4. **W0:** Có source resume position hợp lệ **trước snapshot** hoặc consistent snapshot–CDC handoff được kiểm chứng?
-5. **Capture:** CDC thực sự ghi vào durable journal/log, không chỉ mở cursor rồi để nhàn rỗi?
-6. **Retention:** Source oplog/stream và durable buffer có replay horizon đủ cho snapshot, outage và catch-up?
-7. **Snapshot coverage:** Quét đủ key ranges/segments, dùng immutable keys và pagination an toàn?
-8. **Source revision:** Bản snapshot và change event có revision/ordering protocol đơn điệu đúng entity?
-9. **Delta gaps:** Có phân biệt full snapshots với deltas và phát hiện chuỗi sự kiện thiếu?
-10. **Stable IDs:** Destination IDs được encode ổn định, không collision và không sinh lại khi retry?
-11. **Tombstones:** Deletes giữ revision/ledger đủ để chặn hồi sinh, kể cả sau reindex/replay muộn?
-12. **Version guard:** Backfill, CDC và repair dùng **cùng** atomic compare-and-write rules?
-13. **No-op/integrity:** Duplicate cùng revision được phân loại, payload khác cùng revision không silently ghi đè?
-14. **Source connector:** Resume token/offset được bảo vệ, versioned, checkpoint đúng scope?
-15. **Consumer ack:** Đã apply/ACK đích bền vững trước checkpoint và xử lý unknown outcomes?
-16. **Partitions:** Checkpoint theo từng source partition/shard và chỉ tiến qua contiguous ACK frontier?
-17. **Isolation:** Nhiều workers/batches có thể chạy chồng không phá ordering/version semantics?
-18. **Error handling:** Retry/backoff có hạn mức; DLQ/quarantine và permanent errors không bị bỏ quên?
-19. **Checkpoint ownership:** Fencing job generation, restart không cho worker cũ ghi đè checkpoint mới?
-20. **Schema:** Có mapping/codec cho ObjectId/Date/Decimal128/null/nested fields và schema evolution?
-21. **Security:** Source và target có tenant ACL, TLS, secrets, network isolation và data minimization?
-22. **Privacy:** Delete/retention/anonymization được áp dụng ở tất cả projections/archives theo policy?
-23. **Capacity:** Target apply throughput lớn hơn incoming change rate để catch-up, backlog/bytes bounded?
-24. **Monitoring:** Có capture lag, apply lag, history headroom, stale/duplicate/delete metrics và p99?
-25. **Verification:** Count + ID/revision/hash/delete diff, query correctness, ACL và sample theo skew?
-26. **Cutover gate:** Snapshot complete, applied ≥ Wcut, no blocking DLQ, live writer path target mới healthy?
-27. **In-flight writes:** Alias/read-routing switch có drain/dual-target/replay protection?
-28. **Rollback:** Target cũ còn live/catch-up được, reader schema và quyền có compatibility?
-29. **Fault tests:** Đã thử crash giữa journal append/checkpoint, lost ACK, expired token, delete-overlap và out-of-order?
-30. **Operations:** Có owner/runbook cho GAP_DETECTED, rollback, resnapshot, remediation và retirement?
-
-## 29. Tài liệu chính thức cần đối chiếu theo phiên bản
-
-Các quy tắc CDC, offset, retention và client thay đổi theo sản phẩm, phiên bản và deployment. Khi triển khai thật, đối chiếu:
-
-- [MongoDB Change Streams](https://www.mongodb.com/docs/manual/changeStreams/) — phạm vi change event, resume tokens, operation types và server requirements.
-- [MongoDB Java Sync Driver — Watch for Changes](https://www.mongodb.com/docs/drivers/java/sync/current/usage-examples/watch/) — `watch()`, resume options và mẫu client.
-- [MongoDB Change Streams with Document Pre- and Post-Images](https://www.mongodb.com/docs/manual/changeStreams/#change-streams-with-document-pre--and-post-images) — điều kiện và giới hạn after-images.
-- [MongoDB Transactions](https://www.mongodb.com/docs/manual/core/transactions/) — session, atomic write với outbox và các giới hạn.
-- [Debezium Documentation](https://debezium.io/documentation/reference/stable/) — snapshot modes, change event envelopes, incremental snapshots và connectors theo nguồn.
-- [Apache Kafka Documentation](https://kafka.apache.org/documentation/) — topic partitions, offsets, consumer groups, transactional behavior và retention.
-- [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/) — durable event stream data type/consumer groups và lifecycle.
-- [Redis Keyspace Notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/) — Pub/Sub không có replay durable như change log.
-- [Apache Cassandra CDC](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/cdc.html) — thiết lập CDC, commit log và vận hành theo phiên bản.
-- [Neo4j CDC](https://neo4j.com/docs/cdc/current/) — change identifiers, source transaction changes và API trong phiên bản được hỗ trợ.
-- [AWS DynamoDB Streams](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html) — stream view types, sequence/shards và retention.
-- [Elasticsearch Reindex API](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-reindex.html) — reindex, conflicts/tasks và giới hạn nguồn–đích.
-- [Elasticsearch Aliases](https://www.elastic.co/guide/en/elasticsearch/reference/current/aliases.html) — cutover read/write routing.
-
-Không xem một URL tài liệu là bằng chứng implementation đã có bảo đảm. Source connector version, cluster topology, transactions, oplog/stream retention, serializer và SDK dependency **phải được kiểm thử trong môi trường phù hợp**.
-
-## 30. Kết luận: “snapshot + CDC” là một giao thức khôi phục, không phải hai lệnh gọi
-
-Muốn đồng bộ dữ liệu ban đầu rồi tiếp nối thay đổi **mà không bỏ sót**, phải xử lý đồng thời ba điều:
+### Exercise 17 — Insufficient Journal Capacity
+
+Snapshot takes ~30 hours; durable buffer holds 8 hours of peak change volume. Ready to scan production?
+
+**Answer:** Not yet. Increase retention/capacity, speed up scanning/chunking, or pick another protocol; buffer overflow breaks zero-gap guarantees.
+
+### Exercise 18 — Cutover Before Catch-Up
+
+Snapshot is 100% done; CDC applied 65% of backlog. Product wants to switch the alias because the deployment window is ending. Allowed?
+
+**Answer:** Not under a complete contract. You must reach `Wcut` across all partitions, verify data, and keep live consumers healthy. Snapshot completion does not equal target readiness.
+
+### Exercise 19 — Unknown Outcome on Target Write
+
+Indexer sends external-versioned `UPSERT` revision 40; server may have applied it, yet the response timed out. May you mark the event failed and generate a new ID to retry?
+
+**Answer:** No. Keep the stable ID, read/reconcile target revision/fingerprint, or retry safely per versioning policy. Never rotate IDs and never assume timeouts rolled back.
+
+### Exercise 20 — Choosing a Protocol Without `W0`
+
+The source supports neither log replay nor snapshot consistency, offering only a full scan under live writes. Can you promise zero misses?
+
+**Answer:** No. Establish a durable event trail, apply controlled write throttling/pauses, or accept eventual reconciliation with transparent SLAs—never fabricate guarantees from timestamps.
+
+## 28. Production Checklist Before Running Initial Sync
+
+1. **Authority:** identified authoritative source per entity/field and immutable business keys?
+2. **Scope:** enumerated all collections/tables/relationships/tenants to copy?
+3. **Deletes:** protocols covering `INSERT`/`UPDATE`/`REPLACE`/`DELETE`/TTL/key renames?
+4. **`W0`:** valid source resume position **before snapshot** or verified consistent snapshot–CDC handoff?
+5. **Capture:** CDC actively persisting into a durable journal/log, not sitting idle in an unread cursor?
+6. **Retention:** source oplog/stream and durable buffer have replay horizons covering snapshot, outages, and catch-up?
+7. **Snapshot coverage:** scanning complete key ranges/segments via immutable keys and safe pagination?
+8. **Source revisions:** snapshots and change events carry monotonic per-entity revisions/ordering?
+9. **Delta gaps:** distinguished full snapshots from deltas and caught missing sequences?
+10. **Stable IDs:** destination IDs encoded deterministically without collisions or regeneration on retries?
+11. **Tombstones:** deletes retain versions/ledgers long enough to block late-replay resurrection?
+12. **Version guards:** backfill, CDC, and repair share **identical** atomic compare-and-write rules?
+13. **No-op/integrity:** duplicate revisions classified properly; differing payloads at same revision never silently overwrite?
+14. **Source connector:** resume tokens/offsets secured, versioned, and checkpointed in exact scope?
+15. **Consumer acks:** target durably applied/ACKed before checkpoint, with unknown outcomes handled?
+16. **Partitions:** per-partition/per-shard checkpoints advancing strictly across contiguous ACK frontiers?
+17. **Isolation:** overlapping workers/batches preserve ordering/version semantics?
+18. **Error handling:** bounded retries/backoff; DLQs/quarantine and permanent errors never forgotten?
+19. **Checkpoint ownership:** job-generation fencing prevents old workers from overwriting newer checkpoints?
+20. **Schema:** mappings/codecs for `ObjectId`/`Date`/`Decimal128`/null/nested fields and schema evolution?
+21. **Security:** source and target enforce tenant ACLs, TLS, secrets, network isolation, and data minimization?
+22. **Privacy:** deletes/retention/anonymization applied across all projections/archives per policy?
+23. **Capacity:** target apply throughput exceeds incoming change rate for catch-up, with bounded queues/bytes?
+24. **Monitoring:** capture lag, apply lag, history headroom, stale/duplicate/delete metrics, and p99?
+25. **Verification:** count + ID/revision/hash/delete diffs, query correctness, ACLs, and skew-aware sampling?
+26. **Cutover gate:** snapshot complete, applied `>= Wcut`, zero blocking DLQ items, live writer healthy on new target?
+27. **In-flight writes:** alias/read-routing switch backed by drain/dual-target/replay protection?
+28. **Rollback:** old target kept live/catch-up-capable, with compatible reader schemas and permissions?
+29. **Fault tests:** tested crashes between journal append/checkpoint, lost ACKs, expired tokens, delete-overlaps, and out-of-order?
+30. **Operations:** owners/runbooks ready for `GAP_DETECTED`, rollback, resnapshot, remediation, and retirement?
+
+## 29. Official References to Verify by Version
+
+CDC rules, offsets, retention, and clients vary across products, versions, and deployments. In real implementations, consult:
+
+- [MongoDB Change Streams](https://www.mongodb.com/docs/manual/changeStreams/) — change event scope, resume tokens, operation types, and server requirements.
+- [MongoDB Java Sync Driver — Watch for Changes](https://www.mongodb.com/docs/drivers/java/sync/current/usage-examples/watch/) — `watch()`, resume options, and client examples.
+- [MongoDB Change Streams with Document Pre- and Post-Images](https://www.mongodb.com/docs/manual/changeStreams/#change-streams-with-document-pre--and-post-images) — after-image preconditions and limits.
+- [MongoDB Transactions](https://www.mongodb.com/docs/manual/core/transactions/) — sessions, atomic writes with outboxes, and limitations.
+- [Debezium Documentation](https://debezium.io/documentation/reference/stable/) — snapshot modes, change event envelopes, incremental snapshots, and source connectors.
+- [Apache Kafka Documentation](https://kafka.apache.org/documentation/) — topic partitions, offsets, consumer groups, transactional behavior, and retention.
+- [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/) — durable event stream data type/consumer groups and lifecycle.
+- [Redis Keyspace Notifications](https://redis.io/docs/latest/develop/pubsub/keyspace-notifications/) — Pub/Sub without durable replay like change logs.
+- [Apache Cassandra CDC](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/cdc.html) — CDC setup, commit log, and version-specific operations.
+- [Neo4j CDC](https://neo4j.com/docs/cdc/current/) — change identifiers, source transaction changes, and supported APIs.
+- [AWS DynamoDB Streams](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html) — stream view types, sequences/shards, and retention.
+- [Elasticsearch Reindex API](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-reindex.html) — reindexing, conflicts/tasks, and source–destination limits.
+- [Elasticsearch Aliases](https://www.elastic.co/guide/en/elasticsearch/reference/current/aliases.html) — read/write routing cutovers.
+
+Never treat a documentation URL as proof your implementation holds those guarantees. Source connector versions, cluster topologies, transactions, oplog/stream retention, serializers, and SDK dependencies **must all be tested in an appropriate environment**.
+
+## 30. Conclusion: "Snapshot + CDC" Is a Recovery Protocol, Not Two API Calls
+
+To synchronize initial data and seamlessly continue with changes **without missing anything**, three requirements must hold together:
 
 ~~~text
 1. COVERAGE:
-   Source changes được capture từ W0 hợp lệ
-   trước khi bắt đầu scan hoặc nối trực tiếp
-   bằng consistent snapshot–CDC handoff.
+   Source changes are captured from a valid W0
+   before scanning begins, or bridged directly
+   via a consistent snapshot–CDC handoff.
 
 2. ORDERING / CORRECTNESS:
-   Snapshot và CDC cùng dùng stable IDs,
-   source revisions, version guard, tombstone.
-   Bản cũ không thắng bản mới; delta không mất gap.
+   Snapshot and CDC share stable IDs,
+   source revisions, version guards, and tombstones.
+   Stale never beats newer; deltas never drop gaps.
 
 3. RECOVERY / CUTOVER:
-   Event bền vững trước checkpoint,
-   crash có thể replay duplicate an toàn,
-   scan/catch-up/verify đều hoàn tất tới Wcut,
-   live projection vẫn tiếp tục sau đổi read routing.
+   Events are durable before checkpoints,
+   crashes replay duplicates safely,
+   scan/catch-up/verify all complete to Wcut,
+   and live projection continues after switching read routing.
 ~~~
 
-MongoDB Change Streams, outbox/Debezium, Redis Streams, Cassandra CDC, Neo4j CDC hay DynamoDB Streams đều là **những cơ chế khác nhau** để thu nhận thay đổi; không cơ chế nào tự biến một full scan bất đồng bộ thành snapshot nguyên tử trên mọi kho. Trong ứng dụng Java, thiết kế đáng tin cậy bắt đầu từ **source authority, stable identity và source position**, rồi dùng **durable capture, versioned apply, checkpoints, reconciliation và runbook** để có thể khôi phục sau lỗi.
+MongoDB Change Streams, outboxes/Debezium, Redis Streams, Cassandra CDC, Neo4j CDC, and DynamoDB Streams are **distinct mechanisms** for capturing changes; none turns an asynchronous full scan into an atomic snapshot across every store. In Java applications, reliable design starts from **source authority, stable identities, and source positions**, then combines **durable capture, versioned apply, checkpoints, reconciliation, and runbooks** to recover cleanly from failures.
 
-**Dấu hiệu sẵn sàng cutover không phải “đã quét hết” mà là “đã chứng minh bao phủ dữ liệu và thay đổi tới một mốc nguồn xác định, không còn lỗi chặn, và tiếp tục nhận thay đổi mới”.** Đó là khác biệt giữa một script import chạy được và một hệ thống đồng bộ có thể vận hành lâu dài.
+**Cutover readiness is not "the scan finished"—it is "proven data and change coverage up to a verified source boundary, zero blocking errors, and continuous ingestion of new changes."** That is what separates a one-off import script from a sync system fit for long-term operations.

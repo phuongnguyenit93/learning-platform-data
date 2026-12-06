@@ -1,52 +1,52 @@
-# Vai trò của lớp xử lý luồng, lớp annotation và lớp ánh xạ
+# Roles of the Streaming Layer, Annotation Layer, and Mapping Layer
 
-Jackson được tổ chức thành nhiều thành phần phối hợp với nhau. Khi làm việc với JSON, bạn thường thấy ba nhóm chính: **lớp xử lý luồng** trong `jackson-core`, **lớp annotation** trong `jackson-annotations` và **lớp ánh xạ dữ liệu** trong `jackson-databind`.
+Jackson is organized into multiple cooperating components. When working with JSON, you typically encounter three main layers: the **streaming layer** in `jackson-core`, the **annotation layer** in `jackson-annotations`, and the **data-binding (mapping) layer** in `jackson-databind`.
 
-Ba nhóm này giải quyết ba câu hỏi khác nhau:
+These three layers address three different questions:
 
-- Dữ liệu JSON được đọc và ghi như thế nào ở mức cấu trúc và token?
-- Có thể khai báo quy tắc ánh xạ giữa JSON và Java ở đâu?
-- Làm thế nào để biến các token JSON thành object Java và ngược lại?
+- How is JSON data read and written at the structural and token level?
+- Where can mapping rules between JSON and Java be declared?
+- How are JSON tokens converted into Java objects and vice versa?
 
-Hiểu được ranh giới trách nhiệm của từng lớp giúp bạn chọn đúng API, biết nơi cần cấu hình khi kết quả JSON không như mong đợi và tránh nhầm lẫn giữa việc phân tích cú pháp với việc ánh xạ object.
+Understanding the responsibility boundaries of each layer helps you choose the right API, know where to configure settings when JSON output is not as expected, and avoid confusing syntax parsing with object mapping.
 
-## 1. Bức tranh kiến trúc tổng thể
+## 1. Overall Architectural Picture
 
-Trong Jackson, ba thành phần thường gặp có quan hệ bổ trợ:
+In Jackson, the three common components have a complementary relationship:
 
 ```text
-                 Ứng dụng Java
-                       │
-                       ▼
-              jackson-databind
-           ObjectMapper / ObjectReader
-           ObjectWriter / JsonNode
-                       │
-          sử dụng parser và generator
-                       ▼
-                jackson-core
-          JsonFactory / JsonParser
-                JsonGenerator
-                       │
-             đọc hoặc ghi JSON
-                       ▼
-                 JSON input/output
+                  Java Application
+                         │
+                         ▼
+                jackson-databind
+             ObjectMapper / ObjectReader
+             ObjectWriter / JsonNode
+                         │
+            uses parser and generator
+                         ▼
+                  jackson-core
+            JsonFactory / JsonParser
+                  JsonGenerator
+                         │
+              reads or writes JSON
+                         ▼
+                   JSON input/output
 
-  jackson-annotations cung cấp metadata
-  để databind hiểu quy tắc ánh xạ
+  jackson-annotations provides metadata
+  for databind to understand mapping rules
 ```
 
-Có thể hình dung `jackson-core` là nền tảng xử lý JSON ở mức luồng, `jackson-annotations` là nơi khai báo metadata cho mô hình Java, còn `jackson-databind` là lớp kết nối dữ liệu JSON với kiểu Java. Trong cách sử dụng thông thường, ứng dụng gọi API của databind; databind dựa vào core để đọc hoặc ghi JSON và sử dụng annotation khi xác định cách ánh xạ.
+You can think of `jackson-core` as the foundation for stream-level JSON processing, `jackson-annotations` as the place to declare metadata for Java models, and `jackson-databind` as the layer connecting JSON data to Java types. In typical usage, the application calls databind APIs; databind relies on core to read or write JSON and uses annotations when determining how to map data.
 
-Đây là cách phân chia trách nhiệm, không phải ba bước bắt buộc mà lập trình viên phải tự gọi lần lượt trong mọi chương trình. Nếu dùng `ObjectMapper`, phần lớn công việc phối hợp giữa các thành phần đã được thư viện thực hiện.
+This is a separation of responsibilities, not three mandatory steps that a developer must manually invoke sequentially in every program. When using `ObjectMapper`, most of the coordination between components is already handled by the library.
 
-## 2. Lớp xử lý luồng: jackson-core
+## 2. The Streaming Layer: jackson-core
 
-`jackson-core` cung cấp nền tảng đọc và ghi JSON. Nó tập trung vào cú pháp và cấu trúc JSON, không cần biết dữ liệu đó đại diện cho `Order`, `Customer` hay một kiểu nghiệp vụ cụ thể nào.
+`jackson-core` provides the foundation for reading and writing JSON. It focuses on JSON syntax and structure without needing to know whether that data represents an `Order`, a `Customer`, or any specific business type.
 
-### 2.1. Đọc JSON thành các token
+### 2.1. Reading JSON into Tokens
 
-Khi đọc JSON, parser phân tích nội dung đầu vào và cung cấp một chuỗi token. Ví dụ, với JSON:
+When reading JSON, a parser analyzes the input content and provides a sequence of tokens. For example, given the JSON:
 
 ```json
 {
@@ -56,7 +56,7 @@ Khi đọc JSON, parser phân tích nội dung đầu vào và cung cấp một 
 }
 ```
 
-Parser có thể lần lượt phát ra các token tương ứng như:
+The parser can sequentially emit corresponding tokens such as:
 
 ```text
 START_OBJECT
@@ -72,13 +72,13 @@ END_ARRAY
 END_OBJECT
 ```
 
-Các token mô tả cấu trúc JSON: bắt đầu/kết thúc object hoặc array, tên trường và giá trị string, number, boolean hay null. `JsonParser` là API đọc theo kiểu streaming: chương trình có thể xử lý từng token khi đọc đến nó.
+Tokens describe JSON structure: the start/end of an object or array, field names, and string, number, boolean, or null values. `JsonParser` is a streaming read API: the program can process each token as it is read.
 
-### 2.2. Ghi JSON bằng generator
+### 2.2. Writing JSON with a Generator
 
-Ở chiều ghi, `JsonGenerator` cung cấp các thao tác phát ra cấu trúc JSON. Chương trình chủ động ghi bắt đầu object, tên trường, giá trị và kết thúc object. Generator đảm nhiệm việc tạo cú pháp JSON hợp lệ theo chuỗi thao tác được gọi.
+On the write side, `JsonGenerator` provides operations to emit JSON structure. The program explicitly writes the object start, field names, values, and object end. The generator is responsible for producing valid JSON syntax according to the sequence of operations invoked.
 
-Ví dụ minh họa cách ghi một object JSON:
+An example illustrating how to write a JSON object:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -103,28 +103,28 @@ public class CoreWriteExample {
 }
 ```
 
-Kết quả là một object JSON có hai trường `id` và `paid`. Ví dụ này làm việc trực tiếp với cú pháp JSON; không có class `Order` nào được Jackson tự động tạo hoặc đọc.
+The result is a JSON object with two fields, `id` and `paid`. This example works directly with JSON syntax; no `Order` class is automatically created or read by Jackson.
 
-### 2.3. Khi nào dùng streaming API?
+### 2.3. When to Use the Streaming API?
 
-Streaming API phù hợp khi:
+The Streaming API is suitable when:
 
-- Tệp hoặc payload JSON rất lớn và không muốn giữ toàn bộ cấu trúc trong bộ nhớ.
-- Chỉ cần đọc một vài trường trong một luồng dữ liệu.
-- Cần kiểm soát thứ tự đọc/ghi và cách xử lý từng phần tử.
-- Đang xây dựng một thành phần xử lý dữ liệu ở mức thấp hoặc định dạng tùy biến.
+- The JSON file or payload is very large and you do not want to hold the entire structure in memory.
+- You only need to read a few fields from a data stream.
+- You need control over the read/write order and how each element is processed.
+- You are building a low-level data processing component or a custom format.
 
-Vì chương trình tự điều khiển việc đi qua token, streaming có thể tiết kiệm bộ nhớ và cho phép xử lý sớm từng phần dữ liệu. Đổi lại, code phải tự quản lý trạng thái parser/generator và cấu trúc lồng nhau. Với payload nghiệp vụ thông thường, cách làm này có thể dài dòng hơn cần thiết.
+Because the program controls token traversal itself, streaming can save memory and allow early processing of partial data. In return, the code must manually manage parser/generator state and nested structures. For typical business payloads, this approach can be more verbose than necessary.
 
-## 3. Lớp annotation: jackson-annotations
+## 3. The Annotation Layer: jackson-annotations
 
-`jackson-annotations` cung cấp các annotation để mô tả cách một thuộc tính hoặc kiểu Java liên hệ với JSON. Annotation là metadata gắn với class, constructor, method hoặc field. Bản thân annotation không đọc JSON, không tạo object và cũng không tự ghi JSON.
+`jackson-annotations` provides annotations to describe how a Java property or type relates to JSON. Annotations are metadata attached to a class, constructor, method, or field. Annotations themselves do not read JSON, create objects, or write JSON on their own.
 
-Thành phần thực hiện việc diễn giải metadata trong luồng ánh xạ thông thường là databind. Nói cách khác, annotation khai báo quy tắc; `ObjectMapper` và các cơ chế introspection của Jackson sử dụng quy tắc đó khi serialize hoặc deserialize.
+The component that interprets metadata in the standard mapping flow is databind. In other words, annotations declare the rules; `ObjectMapper` and Jackson's introspection mechanisms use those rules when serializing or deserializing.
 
-### 3.1. Điều khiển tên thuộc tính với JsonProperty
+### 3.1. Controlling Property Names with JsonProperty
 
-Tên thuộc tính Java và tên trường trong hợp đồng JSON không nhất thiết phải giống nhau. `@JsonProperty` cho phép chỉ định tên JSON cần dùng.
+Java property names and field names in a JSON contract do not necessarily have to match. `@JsonProperty` lets you specify the JSON name to use.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -135,11 +135,11 @@ public record Customer(
 ) {}
 ```
 
-Với quy tắc trên, thuộc tính `id` được biểu diễn bằng tên `customer_id` trong JSON. Khi đọc JSON, Jackson databind cũng dựa vào metadata này để ánh xạ trường `customer_id` về thành phần `id` của record.
+With the rule above, the `id` property is represented by the name `customer_id` in JSON. When reading JSON, Jackson databind also relies on this metadata to map the `customer_id` field back to the `id` component of the record.
 
-### 3.2. Bỏ qua thuộc tính với JsonIgnore
+### 3.2. Ignoring Properties with JsonIgnore
 
-`@JsonIgnore` đánh dấu một thuộc tính cần được bỏ qua theo quy tắc xử lý của Jackson. Ví dụ:
+`@JsonIgnore` marks a property to be ignored according to Jackson's processing rules. For example:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -150,38 +150,38 @@ public class Account {
     @JsonIgnore
     private String internalNote;
 
-    // Constructor, getter và setter được lược bỏ để tập trung vào annotation.
+    // Constructor, getters, and setters are omitted to focus on the annotation.
 }
 ```
 
-Trong mô hình phù hợp với cách introspection đang dùng, `internalNote` sẽ không được đưa vào biểu diễn JSON và cũng không được bind theo thuộc tính bị bỏ qua. Khi áp dụng cho class thật, cần xem xét vị trí annotation trên field, getter, setter hoặc constructor parameter và cách Jackson gộp các property đó.
+In a model consistent with the introspection rules in use, `internalNote` will not be included in the JSON representation and will not be bound as an ignored property. When applying this to a real class, you need to consider the annotation placement on the field, getter, setter, or constructor parameter, and how Jackson merges those properties.
 
-### 3.3. Một số annotation thường gặp
+### 3.3. Common Annotations
 
-| Annotation | Mục đích thường dùng |
+| Annotation | Common Purpose |
 | --- | --- |
-| `@JsonProperty` | Chỉ định tên thuộc tính JSON hoặc khai báo property có tên cụ thể. |
-| `@JsonIgnore` | Bỏ qua một thuộc tính trong quá trình xử lý JSON. |
-| `@JsonAlias` | Khai báo thêm các tên có thể nhận khi deserialize. |
-| `@JsonCreator` | Chỉ định constructor hoặc factory method dùng để tạo object khi deserialize. |
-| `@JsonFormat` | Tùy chỉnh cách biểu diễn/đọc một số kiểu dữ liệu, chẳng hạn định dạng ngày giờ. |
-| `@JsonInclude` | Quy định điều kiện đưa thuộc tính vào JSON khi serialize. |
-| `@JsonPropertyOrder` | Gợi ý thứ tự thuộc tính khi ghi JSON. |
-| `@JsonTypeInfo` | Mô tả cách đưa thông tin kiểu vào JSON cho một số mô hình đa hình. |
+| `@JsonProperty` | Specifies the JSON property name or declares a property with a specific name. |
+| `@JsonIgnore` | Ignores a property during JSON processing. |
+| `@JsonAlias` | Declares additional accepted names during deserialization. |
+| `@JsonCreator` | Specifies the constructor or factory method used to create an object during deserialization. |
+| `@JsonFormat` | Customizes how certain data types are represented/parsed, such as date/time formats. |
+| `@JsonInclude` | Specifies conditions for including a property in JSON during serialization. |
+| `@JsonPropertyOrder` | Hints at property ordering when writing JSON. |
+| `@JsonTypeInfo` | Describes how type information is included in JSON for certain polymorphic models. |
 
-Không phải annotation nào cũng có cùng tác động ở hai chiều. Có annotation chủ yếu ảnh hưởng đến serialization, có annotation chủ yếu ảnh hưởng đến deserialization, và có annotation liên quan đến cả hai. Cần đọc đúng mục đích của từng annotation thay vì giả định mọi annotation đều chỉ đổi tên field.
+Not every annotation has the same effect in both directions. Some annotations primarily affect serialization, some primarily affect deserialization, and some apply to both. You need to understand the exact purpose of each annotation rather than assuming every annotation merely renames a field.
 
-Annotation giúp quy tắc ánh xạ nằm gần mô hình Java, dễ đọc và thuận tiện khi quy tắc thuộc về chính kiểu dữ liệu đó. Nếu một kiểu cần nhiều cách biểu diễn JSON khác nhau tùy API hoặc ngữ cảnh, cấu hình qua `ObjectMapper`, mix-in hoặc serializer/deserializer riêng có thể phù hợp hơn việc gắn một quy tắc cố định vào class.
+Annotations keep mapping rules close to the Java model, making them easy to read and convenient when the rules belong to that data type itself. If a type requires different JSON representations depending on the API or context, configuring via `ObjectMapper`, mix-ins, or custom serializers/deserializers may be more appropriate than hardcoding a single rule onto the class.
 
-## 4. Lớp ánh xạ: jackson-databind
+## 4. The Mapping Layer: jackson-databind
 
-`jackson-databind` cung cấp cơ chế ánh xạ giữa cấu trúc JSON và kiểu Java. Đây là lớp mà phần lớn ứng dụng sử dụng trực tiếp khi muốn làm việc với object thay vì tự thao tác từng token.
+`jackson-databind` provides the mapping mechanism between JSON structures and Java types. This is the layer most applications use directly when they want to work with objects instead of manipulating tokens manually.
 
-API quen thuộc nhất là `ObjectMapper`. Nó phối hợp việc đọc JSON, xác định kiểu đích, tạo object, đọc thuộc tính và chuyển object thành JSON. Trong quá trình đó, databind sử dụng parser/generator từ core và metadata từ annotations khi có.
+The most familiar API is `ObjectMapper`. It coordinates reading JSON, determining target types, instantiating objects, reading properties, and converting objects into JSON. During this process, databind uses the parser/generator from core and metadata from annotations when present.
 
-### 4.1. ObjectMapper: ánh xạ hai chiều
+### 4.1. ObjectMapper: Bidirectional Mapping
 
-Ví dụ, ứng dụng có DTO:
+For example, an application has a DTO:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -195,7 +195,7 @@ public record Order(
 ) {}
 ```
 
-Ứng dụng có thể chuyển đổi object và JSON như sau:
+The application can convert between objects and JSON as follows:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -206,10 +206,10 @@ public class DatabindExample {
 
         Order order = new Order("DH-1001", new BigDecimal("129.50"), true);
 
-        // Object Java -> JSON
+        // Java object -> JSON
         String json = mapper.writeValueAsString(order);
 
-        // JSON -> object Java
+        // JSON -> Java object
         Order restored = mapper.readValue(json, Order.class);
 
         System.out.println(json);
@@ -218,13 +218,13 @@ public class DatabindExample {
 }
 ```
 
-Khi `writeValueAsString` được gọi, databind tìm các property cần ghi, áp dụng metadata liên quan rồi yêu cầu cơ chế ghi JSON tạo kết quả. Khi `readValue` được gọi, databind đọc cấu trúc JSON, tìm cách tạo `Order`, ánh xạ `order_id` vào `id` và chuyển các giá trị sang kiểu Java tương ứng.
+When `writeValueAsString` is called, databind discovers the properties to write, applies relevant metadata, and instructs the JSON writing mechanism to produce the output. When `readValue` is called, databind reads the JSON structure, determines how to instantiate `Order`, maps `order_id` to `id`, and converts values to the corresponding Java types.
 
-Đây là lý do bạn không cần tự viết chuỗi JSON hay duyệt từng token trong tình huống thông thường. Databind cung cấp lớp trừu tượng làm việc ở mức object.
+This is why you do not need to manually write JSON strings or iterate over tokens in normal scenarios. Databind provides an abstraction layer for working at the object level.
 
-### 4.2. Object tree với JsonNode
+### 4.2. Object Tree with JsonNode
 
-Không phải lúc nào cấu trúc JSON cũng cố định hoặc đã có class Java tương ứng. Databind còn cung cấp tree model, cho phép đọc JSON thành cây node:
+JSON structures are not always fixed or already backed by a corresponding Java class. Databind also provides a tree model, allowing JSON to be read into a tree of nodes:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -251,13 +251,13 @@ public class TreeExample {
 }
 ```
 
-`JsonNode` hữu ích khi cần kiểm tra trường tồn tại hay không, duyệt cấu trúc động hoặc chỉ lấy một phần dữ liệu mà chưa muốn định nghĩa DTO. Tree model thuận tiện hơn streaming khi cần truy cập nhiều lần hoặc đi lại trong cấu trúc, nhưng thường phải giữ cây dữ liệu trong bộ nhớ.
+`JsonNode` is useful when you need to check whether a field exists, traverse dynamic structures, or extract only a subset of data without defining a DTO yet. The tree model is more convenient than streaming when multiple accesses or navigation across the structure are needed, though it typically requires holding the data tree in memory.
 
-### 4.3. Kiểu generic và JavaType
+### 4.3. Generic Types and JavaType
 
-Khi đọc một kiểu cụ thể, `Order.class` đủ để chỉ định kiểu đích. Với collection có generic như `List<Order>`, chỉ truyền `List.class` sẽ không giữ được đầy đủ thông tin kiểu phần tử do type erasure của Java.
+When reading a concrete type, `Order.class` is sufficient to specify the target type. For generic collections such as `List<Order>`, passing only `List.class` does not preserve element type information due to Java type erasure.
 
-Databind cung cấp `TypeReference` hoặc `JavaType` để mô tả kiểu generic:
+Databind provides `TypeReference` or `JavaType` to describe generic types:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -273,84 +273,84 @@ List<Order> orders = mapper.readValue(
 );
 ```
 
-Nhờ thông tin kiểu đầy đủ, databind có thể ánh xạ mỗi phần tử trong JSON array thành một `Order` thay vì chỉ tạo các map hoặc object không xác định kiểu.
+With full type information, databind can map each element in the JSON array into an `Order` instead of creating maps or untyped objects.
 
-## 5. Ba lớp phối hợp trong một lần deserialize
+## 5. How the Three Layers Cooperate During Deserialization
 
-Giả sử ứng dụng nhận JSON và muốn tạo `Customer` có annotation `@JsonProperty("customer_id")`.
+Suppose an application receives JSON and wants to create a `Customer` annotated with `@JsonProperty("customer_id")`.
 
 ```text
 JSON input
    │
    ▼
 jackson-core
-JsonParser đọc cấu trúc và phát token
+JsonParser reads structure and emits tokens
    │
    ▼
 jackson-databind
-Xác định kiểu Customer và quy tắc tạo object
+Determines Customer type and object creation rules
    │
-   ├── đọc metadata từ jackson-annotations
+   ├── reads metadata from jackson-annotations
    │      @JsonProperty("customer_id")
    │
-   ├── ánh xạ token vào property tương ứng
+   ├── maps tokens to corresponding properties
    │
    ▼
 Customer object
 ```
 
-Ở chiều serialize, luồng trách nhiệm đi theo hướng ngược lại:
+In the serialization direction, the flow of responsibilities goes in reverse:
 
 ```text
 Customer object
    │
    ▼
 jackson-databind
-Xác định property cần ghi và áp dụng annotation
+Determines properties to write and applies annotations
    │
    ▼
 jackson-core
-JsonGenerator ghi cấu trúc JSON
+JsonGenerator writes JSON structure
    │
    ▼
 JSON output
 ```
 
-Điểm quan trọng là annotation không thay parser, generator hoặc databind. Annotation chỉ mô tả metadata. Core xử lý cấu trúc JSON. Databind kết nối cấu trúc đó với object Java.
+The key point is that annotations do not replace the parser, generator, or databind. Annotations only describe metadata. Core handles JSON structure. Databind connects that structure to Java objects.
 
-## 6. Chọn lớp nào cho từng nhu cầu?
+## 6. Which Layer to Choose for Each Need?
 
-| Nhu cầu | Thành phần phù hợp | Lý do |
+| Need | Suitable Component | Reason |
 | --- | --- | --- |
-| Đọc JSON lớn theo từng phần tử | `jackson-core` | Streaming parser cho phép xử lý token tuần tự. |
-| Ghi JSON thủ công theo từng trường | `jackson-core` | Generator cho phép kiểm soát trực tiếp cấu trúc được ghi. |
-| Đổi tên trường JSON của DTO | `jackson-annotations` kết hợp databind | Annotation khai báo tên; databind diễn giải khi ánh xạ. |
-| Chuyển JSON thành DTO | `jackson-databind` | Databind thực hiện object mapping. |
-| Chuyển DTO thành JSON | `jackson-databind` | Databind chọn property và ghi qua core. |
-| Đọc JSON chưa có mô hình cố định | Tree model của databind hoặc streaming core | Chọn tree nếu cần truy cập cấu trúc; chọn streaming nếu muốn xử lý tuần tự, tiết kiệm bộ nhớ. |
-| Tạo nhiều cách biểu diễn cho cùng một kiểu | Cấu hình databind, mix-in hoặc serializer/deserializer | Quy tắc có thể phụ thuộc ngữ cảnh thay vì cố định trong annotation của class. |
+| Reading large JSON element by element | `jackson-core` | Streaming parser enables sequential token processing. |
+| Writing JSON manually field by field | `jackson-core` | Generator allows direct control over the structure being written. |
+| Renaming a DTO's JSON field | `jackson-annotations` combined with databind | Annotations declare the name; databind interprets it during mapping. |
+| Converting JSON to a DTO | `jackson-databind` | Databind performs object mapping. |
+| Converting a DTO to JSON | `jackson-databind` | Databind selects properties and writes via core. |
+| Reading JSON without a fixed model | Databind tree model or core streaming | Choose tree if structural access is needed; choose streaming for sequential, memory-efficient processing. |
+| Creating multiple representations for the same type | Databind config, mix-ins, or serializers/deserializers | Rules can depend on context rather than being fixed in class annotations. |
 
-Trong ứng dụng Spring Boot Web thông thường, bạn thường khai báo DTO và để HTTP message converter sử dụng `ObjectMapper` đã được cấu hình. Bạn chỉ cần làm việc trực tiếp với core khi có nhu cầu kiểm soát ở mức token hoặc xử lý luồng lớn; chỉ thêm annotation khi muốn mô tả quy tắc ánh xạ phù hợp với mô hình.
+In a typical Spring Boot Web application, you usually declare DTOs and let HTTP message converters use a configured `ObjectMapper`. You only need to work directly with core when token-level control or large-stream processing is required; only add annotations when you want to describe mapping rules that belong with the model.
 
-## 7. Phân biệt lỗi theo đúng lớp chịu trách nhiệm
+## 7. Distinguishing Errors by the Responsible Layer
 
-Việc hiểu kiến trúc cũng giúp khoanh vùng lỗi:
+Understanding the architecture also helps isolate errors:
 
-- **Lỗi cú pháp JSON:** nội dung đầu vào không phải JSON hợp lệ, chẳng hạn thiếu dấu phẩy hoặc đóng ngoặc sai. Đây là lỗi ở quá trình parse của core.
-- **Lỗi ánh xạ kiểu:** JSON hợp lệ nhưng giá trị không thể chuyển sang kiểu Java mong đợi, chẳng hạn một chuỗi không thể chuyển thành số. Lỗi phát sinh trong quá trình databind chuyển đổi giá trị.
-- **Sai tên thuộc tính:** JSON dùng tên khác với property mà databind đang nhận diện. Kiểm tra annotation, naming strategy và cấu hình property discovery.
-- **Không tạo được object:** kiểu Java không có constructor/factory phù hợp hoặc metadata tạo object chưa đúng. Kiểm tra constructor, record, `@JsonCreator` và cấu hình liên quan.
-- **JSON đầu ra thiếu hoặc thừa trường:** kiểm tra annotation như `@JsonIgnore`, `@JsonInclude`, getter/field được nhận diện và cấu hình serialization.
+- **JSON syntax errors:** the input content is not valid JSON, such as a missing comma or mismatched brackets. This is an error during core's parsing phase.
+- **Type mapping errors:** JSON is valid, but a value cannot be converted to the expected Java type, such as a string that cannot be parsed as a number. The error occurs while databind converts the value.
+- **Wrong property name:** JSON uses a different name than the property databind recognizes. Check annotations, naming strategies, and property discovery configuration.
+- **Cannot instantiate object:** the Java type lacks a suitable constructor/factory or object-creation metadata is incorrect. Check constructors, records, `@JsonCreator`, and related settings.
+- **Missing or extra fields in output JSON:** check annotations such as `@JsonIgnore`, `@JsonInclude`, recognized getters/fields, and serialization configuration.
 
-Không nên mặc định mọi lỗi liên quan đến JSON đều là lỗi của annotation hoặc `ObjectMapper`. Hãy xác định lỗi xảy ra khi parser đọc cú pháp, khi databind chuyển đổi kiểu hay khi metadata khiến property được diễn giải khác mong đợi.
+Do not assume every JSON-related error is an annotation or `ObjectMapper` bug. Determine whether the error occurred when the parser read syntax, when databind converted types, or when metadata caused properties to be interpreted differently than expected.
 
-## 8. Những điều cần nhớ khi sử dụng ba lớp
+## 8. Key Takeaways When Using the Three Layers
 
-1. `jackson-core` xử lý JSON ở mức luồng: parser đọc token, generator ghi token.
-2. `jackson-annotations` cung cấp metadata để mô tả quy tắc ánh xạ trên kiểu Java.
-3. `jackson-databind` ánh xạ giữa JSON và object Java; `ObjectMapper` là API cấp cao phổ biến.
-4. Databind sử dụng core để đọc/ghi JSON và có thể diễn giải annotation trong quá trình ánh xạ.
-5. Streaming cho phép kiểm soát và xử lý tuần tự; tree model cho phép truy cập cấu trúc JSON linh hoạt; object binding phù hợp với DTO có kiểu rõ ràng.
-6. Chọn đúng lớp theo nhu cầu giúp code dễ hiểu và giúp xác định đúng nơi cần điều tra khi có lỗi.
+1. `jackson-core` processes JSON at the stream level: the parser reads tokens, and the generator writes tokens.
+2. `jackson-annotations` provides metadata to describe mapping rules on Java types.
+3. `jackson-databind` maps between JSON and Java objects; `ObjectMapper` is the common high-level API.
+4. Databind uses core to read/write JSON and can interpret annotations during the mapping process.
+5. Streaming provides fine-grained control and sequential processing; the tree model enables flexible JSON structure access; object binding fits DTOs with well-defined types.
+6. Choosing the right layer for the job makes code easier to understand and helps pinpoint where to investigate when errors occur.
 
-Khi nhìn thấy một đoạn code dùng `ObjectMapper`, hãy hiểu rằng ứng dụng đang sử dụng lớp ánh xạ cấp cao. Khi thấy `JsonParser` hoặc `JsonGenerator`, đó là thao tác trực tiếp ở lớp xử lý luồng. Khi thấy `@JsonProperty` hay `@JsonIgnore`, đó là metadata khai báo cách databind nên diễn giải mô hình Java trong quá trình trao đổi dữ liệu.
+When you see code using `ObjectMapper`, understand that the application is using the high-level mapping layer. When you see `JsonParser` or `JsonGenerator`, that is direct manipulation at the streaming layer. When you see `@JsonProperty` or `@JsonIgnore`, that is metadata declaring how databind should interpret the Java model during data exchange.

@@ -1,132 +1,132 @@
-# Xử lý rollback thất bại vì schema, cấu hình hoặc bí mật không còn tương thích
+# Handling Failed Rollbacks Due to Incompatible Schema, Configuration, or Secrets
 
-> **Chương: Sự cố và chẩn đoán.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này hướng dẫn xử lý tình huống đã quyết định quay về release cũ nhưng phiên bản cũ không còn chạy an toàn vì database schema, runtime configuration hoặc secret/credential đã thay đổi.
+> **Chapter: Incident and Diagnostics.** In module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk level; practice traffic shifting, health checks, release observation, ensuring data compatibility, and rolling back on Kubernetes or cloud. This article guides recovery when a decision is made to revert to a previous release yet the old version can no longer run safely because database schemas, runtime configuration, or secrets/credentials have changed.
 
-## 1. Vì sao rollback có thể thất bại?
+## 1. Why Can a Rollback Fail?
 
-Rollback thường được hiểu là đưa ứng dụng về image hoặc function version trước đó. Nhưng một release làm thay đổi nhiều trạng thái cùng lúc:
+Rollback is often understood as reverting an application to its prior image or function version. However, a release alters multiple states simultaneously:
 
 - Binary/image/function version.
-- Database schema, dữ liệu và migration state.
-- Runtime configuration, feature flag và endpoint.
-- Secret version, credential rotation và trạng thái revocation.
-- IAM/RBAC permission, certificate và trust policy.
-- Queue/event schema, checkpoint và side effect.
+- Database schema, data, and migration state.
+- Runtime configuration, feature flags, and endpoints.
+- Secret versions, credential rotations, and revocation states.
+- IAM/RBAC permissions, certificates, and trust policies.
+- Queue/event schemas, checkpoints, and side effects.
 
-Việc đổi image về bản cũ không tự khôi phục những trạng thái này. Một ứng dụng cũ có thể không đọc được cột mới, không hiểu enum mới, thiếu config key, gọi endpoint đã bị bỏ hoặc không thể xác thực bằng credential cũ đã bị revoke.
+Reverting the image alone does not restore these states. An old application binary may fail to read new columns, fail to parse new enums, lack new config keys, call retired endpoints, or fail authentication with revoked old credentials.
 
-Ví dụ:
+Example:
 
-1. Release v3.2 thêm cột payment_state_v2 và bắt đầu ghi trạng thái mới.
-2. Secret database credential cũ bị thu hồi sau rotation.
-3. Config cũ trỏ tới endpoint đã ngừng hoạt động.
-4. Release v3.2 phát hiện lỗi nghiệp vụ; operator chuyển traffic về v3.1.
-5. v3.1 khởi động nhưng không thể đọc dữ liệu mới, không xác thực được database hoặc gọi nhầm endpoint.
+1. Release v3.2 adds column `payment_state_v2` and begins writing the new state.
+2. Old database secret credentials are revoked following rotation.
+3. Old config points to an endpoint that has been decommissioned.
+4. Release v3.2 exhibits a business bug; the operator routes traffic back to v3.1.
+5. v3.1 starts up yet cannot parse new data, cannot authenticate to the database, or calls the wrong endpoint.
 
-Đây không còn là thao tác đổi image đơn thuần. Cần xác định trạng thái nào đã thay đổi, trạng thái nào có thể đảo ngược, và cách khôi phục dịch vụ mà không làm mất hoặc nhân đôi dữ liệu.
+This is no longer a simple image swap. You must determine which states changed, which are reversible, and how to restore service without losing or duplicating data.
 
-## 2. Phân biệt bốn loại rollback
+## 2. Distinguishing Four Types of Rollback
 
-| Loại | Đối tượng được đưa về | Ví dụ | Giới hạn |
+| Type | What Is Reverted | Example | Limitations |
 | --- | --- | --- | --- |
-| Application rollback | Binary/image/function version | v3.2 → v3.1 | Không tự khôi phục schema, config hoặc secret |
-| Configuration rollback | Config revision/feature flag | config-42 → config-41 | Revision cũ có thể tham chiếu endpoint/secret không còn hợp lệ |
-| Traffic rollback | Route/Service selector/alias | Green → Blue | Chỉ đổi nơi nhận request mới; không đảo side effect |
-| Data/schema recovery | Schema/data state | Restore snapshot, forward migration hoặc repair | Có thể mất dữ liệu mới, cần kiểm soát consistency và downtime |
+| Application rollback | Binary/image/function version | v3.2 → v3.1 | Does not automatically restore schema, config, or secrets |
+| Configuration rollback | Config revision/feature flags | config-42 → config-41 | Old revision may reference invalid endpoints/secrets |
+| Traffic rollback | Routes/Service selectors/aliases | Green → Blue | Changes only where new requests go; does not undo side effects |
+| Data/schema recovery | Schema/data state | Snapshot restore, forward migration, or repair | May lose recent data; requires consistency and downtime control |
 
-Secret rollback là một trường hợp riêng của secret lifecycle. Secret value cũ có thể đã hết hạn, bị rotate hoặc bị revoke vì lý do bảo mật. Không được khôi phục credential đã bị thu hồi chỉ để làm ứng dụng cũ chạy lại. Khi đó cần cấp credential mới hợp lệ, cập nhật reference/config và xác minh runtime identity.
+Secret rollback is a distinct lifecycle case. Old secret values may be expired, rotated, or revoked for security reasons. Never reinstate a revoked credential merely to make an old application run again. Instead, issue a valid new credential, update references/config, and verify runtime identity.
 
-Một lần recovery có thể kết hợp nhiều loại hành động, nhưng phải phân biệt rõ mỗi hành động tác động tới lớp nào.
+A recovery effort may combine multiple actions, but you must keep clear which layer each action modifies.
 
-## 3. Phân loại nguyên nhân trước khi thay đổi
+## 3. Classifying the Cause Before Making Changes
 
-Khi rollback thất bại, thu thập lỗi cụ thể và phân loại:
+When rollback fails, capture exact errors and classify:
 
-### 3.1. Schema hoặc dữ liệu không tương thích
+### 3.1. Incompatible Schema or Data
 
-- column/table/type does not exist.
-- Enum/state mới không được binary cũ nhận diện.
-- Constraint hoặc index mới làm query cũ lỗi.
-- Binary cũ đọc sai semantics của field đã đổi.
-- Migration đã drop/rename field cũ.
-- Event hoặc message backlog mang schema mới.
-- Data format trên disk không được phiên bản cũ hỗ trợ.
+- `column/table/type does not exist`.
+- New enum/state unrecognized by old binary.
+- New constraint or index breaks old queries.
+- Old binary misinterprets semantics of modified fields.
+- Migration dropped/renamed old fields.
+- Event or message backlog carries the new schema.
+- On-disk data format unsupported by old version.
 
-### 3.2. Configuration không tương thích
+### 3.2. Incompatible Configuration
 
-- Thiếu key mới bắt buộc.
-- Key bị đổi tên hoặc đổi kiểu.
-- Endpoint, hostname, port hoặc TLS mode đã thay.
-- Feature flag đã bật behavior tạo dữ liệu mới.
-- Config cũ trỏ tới service/region đã ngừng.
-- Runtime không reload config như kỳ vọng.
-- Config revision bị rollback nhưng secret reference không còn active.
+- Missing new required keys.
+- Keys renamed or changed types.
+- Endpoints, hostnames, ports, or TLS modes changed.
+- Feature flags enabled behavior writing new data.
+- Old config points to retired services/regions.
+- Runtime fails to reload config as expected.
+- Config revision rolled back while its secret reference is no longer active.
 
-### 3.3. Secret/credential không tương thích
+### 3.3. Incompatible Secrets/Credentials
 
-- Password/token cũ đã rotate hoặc revoke.
-- Certificate hết hạn hoặc trust chain đã thay.
-- KMS key/policy không cho phép decrypt.
-- Workload identity/role trust policy đã đổi.
-- Secret version cũ bị disabled hoặc deleted.
-- Ứng dụng cũ dùng authentication method đã ngừng hỗ trợ.
-- Connection pool vẫn giữ credential cũ sau rotation.
+- Old passwords/tokens rotated or revoked.
+- Certificates expired or trust chains changed.
+- KMS keys/policies deny decryption.
+- Workload identity/role trust policies changed.
+- Old secret versions disabled or deleted.
+- Old application uses deprecated authentication methods.
+- Connection pools retain old credentials post-rotation.
 
-### 3.4. Lỗi khác bị nhầm là rollback incompatibility
+### 3.4. Other Errors Mistaken for Rollback Incompatibility
 
-- Route chưa hội tụ hoặc connection cũ chưa drain.
-- Pod cũ chưa Ready hoặc image pull thất bại.
-- DNS/CDN cache còn state cũ.
-- IAM permission bị thiếu do policy rollout.
-- Downstream outage độc lập với release.
+- Routes have not converged or old connections have not drained.
+- Old Pods are not Ready or fail image pulls.
+- DNS/CDN caches still hold old state.
+- Missing IAM permissions from policy rollouts.
+- Independent downstream outages.
 
-Không thay database schema hoặc rotate secret lần nữa trước khi có bằng chứng rằng đó là nguyên nhân. Ghi lại error message, release ID, config revision, secret reference/version metadata, request/trace ID và thời điểm bắt đầu lỗi.
+Do not alter database schemas or rotate secrets again without evidence showing they are the blocker. Record exact error messages, release IDs, config revisions, secret reference/version metadata, request/trace IDs, and error start times.
 
-## 4. Nguyên tắc xử lý: ổn định dịch vụ trước, bảo toàn dữ liệu và credential
+## 4. Handling Principles: Stabilize Service First, Preserve Data and Credentials
 
-Thứ tự ưu tiên khi rollback không tương thích:
+Priority order when rollback hits incompatibility:
 
-1. Ngăn mở rộng tác động: dừng promotion, pause rollout hoặc giảm traffic tới candidate.
-2. Xác định request/job nào đang chạy và trạng thái dữ liệu có thể đã ghi.
-3. Bảo toàn log, audit, database transaction và queue/checkpoint cần điều tra.
-4. Xác định phiên bản cũ có thể chạy với schema/config/secret hiện tại không.
-5. Chọn một recovery path được hỗ trợ: forward-fix, compatibility adapter, config repair, credential reissue hoặc data restore có kiểm soát.
-6. Chỉ route traffic về phiên bản cũ khi mọi dependency bắt buộc đã tương thích.
-7. Đối soát dữ liệu, side effect và backlog sau khi dịch vụ phục hồi.
+1. Prevent impact expansion: halt promotion, pause rollout, or reduce candidate traffic.
+2. Identify in-flight requests/jobs and what data may have been written.
+3. Preserve logs, audit records, database transactions, and queues/checkpoints needed for investigation.
+4. Determine whether the old version can run against current schema/config/secrets.
+5. Select a supported recovery path: forward-fix, compatibility adapter, config repair, credential reissue, or controlled data restore.
+6. Route traffic back to the old version only when all mandatory dependencies are compatible.
+7. Reconcile data, side effects, and backlogs once service recovers.
 
-Không route-back mù chỉ vì image cũ đã có sẵn. Không xóa dữ liệu mới hoặc khôi phục credential bị thu hồi để làm cho trạng thái giống hệt trước release.
+Never route back blindly just because the old image exists. Never delete new data or reinstate revoked credentials just to make state look identical to pre-release.
 
-## 5. Decision tree: chọn recovery path
+## 5. Decision Tree: Choosing a Recovery Path
 
 ~~~text
-Rollback về release cũ thất bại
+Rollback to old release failed
               |
               v
-   Dịch vụ có đang bị ảnh hưởng?
+    Is service currently impacted?
         /              \
-      Có                Không
-      |                  |
- Pause/contain       Giữ trạng thái an toàn,
- candidate traffic   thu thập bằng chứng
-      |
-      v
- Xác định blocker chính
-      |
-  +---+------------------+-------------------+
-  |                      |                   |
- Schema/data          Config              Secret/identity
-  |                      |                   |
-  v                      v                   v
- Cũ đọc được          Revision cũ         Credential cũ
- state hiện tại?      còn hợp lệ?          còn active?
-  |                      |                   |
- +--+--+              +--+--+             +--+--+
- |     |              |     |             |     |
-Có    Không           Có   Không          Có   Không
- |      |              |     |             |     |
-Route  Forward-fix/   Restore config     Reissue/rotate
-back   adapter/repair + validate          credential
-        hoặc restore                         |
+      Yes               No
+       |                 |
+  Pause/contain      Keep safe state,
+  candidate traffic  collect evidence
+       |
+       v
+  Identify primary blocker
+       |
+   +---+------------------+-------------------+
+   |                      |                   |
+ Schema/data           Config            Secret/identity
+   |                      |                   |
+   v                      v                   v
+ Can old read         Old revision        Old credential
+ current state?       still valid?        still active?
+   |                      |                   |
+  +--+--+              +--+--+             +--+--+
+  |     |              |     |             |     |
+ Yes    No            Yes    No           Yes    No
+  |      |             |      |            |      |
+Route  Forward-fix/  Restore config     Reissue/rotate
+back   adapter/repair + validate         credential
+        or restore                           |
   |                                           |
   +--------------------+----------------------+
                        |
@@ -134,266 +134,266 @@ back   adapter/repair + validate          credential
          Compatibility + health + business gate
                        |
                        v
-              Route/promote có kiểm soát
+              Controlled route/promote
                        |
                        v
-             Reconcile dữ liệu và audit
+             Reconcile data and audit
 ~~~
 
-Decision tree là khung phân loại. Nếu có nhiều blocker cùng lúc, phải giải quyết tất cả; một nhánh pass không bù được nhánh khác fail.
+This decision tree is a triage framework. If multiple blockers exist simultaneously, resolve all of them; passing one branch does not offset another failing branch.
 
-## 6. Schema đã thay đổi: xác định mức độ đảo ngược
+## 6. Changed Schema: Determining Reversibility
 
-Không phải mọi database migration đều có thể rollback bằng cách chạy migration ngược.
+Not all database migrations can be rolled back by running a down migration.
 
-### 6.1. Thay đổi additive
+### 6.1. Additive Changes
 
-Ví dụ:
+Examples:
 
-- Thêm nullable column.
-- Thêm table mới.
-- Thêm index không phá query cũ.
-- Thêm field optional vào event.
+- Adding nullable columns.
+- Adding new tables.
+- Adding indexes that do not break old queries.
+- Adding optional fields to events.
 
-Nếu binary cũ bỏ qua các field mới và schema cũ vẫn tồn tại, application rollback có thể an toàn. Tuy vậy, phải kiểm tra constraint, trigger, default, index lock và query planner; một thay đổi “chỉ thêm cột” vẫn có thể làm write/query cũ bị ảnh hưởng.
+If the old binary ignores new fields and the old schema remains intact, application rollback may be safe. Still check constraints, triggers, defaults, index locks, and query planners; an "additive-only" change can still disrupt old writes/queries.
 
-### 6.2. Thay đổi destructive
+### 6.2. Destructive Changes
 
-Ví dụ:
+Examples:
 
-- Drop hoặc rename column mà binary cũ còn dùng.
-- Đổi kiểu dữ liệu không thể đọc ngược.
-- Thay enum và ghi giá trị mới.
-- Gộp hoặc tách bảng rồi xóa cấu trúc cũ.
-- Thay encoding/on-disk format.
-- Xóa dữ liệu hoặc thay semantics.
+- Dropping or renaming columns still used by the old binary.
+- Changing data types irreversibly.
+- Modifying enums and writing new values.
+- Merging or splitting tables and dropping old structures.
+- Changing encodings/on-disk formats.
+- Deleting data or altering semantics.
 
-Sau khi thay đổi destructive đã được áp dụng hoặc dữ liệu mới đã được ghi, rollback binary cũ có thể không an toàn. Có thể cần roll-forward, compatibility view/adapter, backfill hoặc restore có kiểm soát.
+Once destructive changes are applied or new data is written, rolling back the old binary may be unsafe. You may need roll-forward, compatibility views/adapters, backfills, or controlled restores.
 
-### 6.3. Phân biệt schema rollback và data rollback
+### 6.3. Distinguishing Schema Rollback from Data Rollback
 
-Schema rollback thay cấu trúc database; data rollback thay nội dung dữ liệu. Hai việc này khác nhau.
+Schema rollback alters database structure; data rollback alters data contents. They are distinct.
 
-- Có thể thêm lại một column nhưng không khôi phục được giá trị đã bị xóa.
-- Có thể restore snapshot cũ nhưng mất giao dịch hợp lệ phát sinh sau snapshot.
-- Có thể chuyển traffic về binary cũ nhưng binary đó vẫn đọc state mới.
-- Có thể reverse một migration cấu trúc nhưng không reverse được side effect bên ngoài.
+- You can re-add a dropped column, yet cannot recover deleted values.
+- You can restore an old snapshot, yet lose valid transactions committed after that snapshot.
+- You can shift traffic back to the old binary, yet that binary still reads the new state.
+- You can reverse a structural migration, yet cannot reverse external side effects.
 
-Không chạy down migration chỉ vì deployment rollback. Trước tiên xác định migration có reversible không, dữ liệu nào đã được ghi và có thể mất những gì.
+Never run a down migration solely because a deployment rolled back. First establish whether the migration is reversible, what data was written, and what could be lost.
 
-## 7. Dùng expand-migrate-contract để giữ đường rollback
+## 7. Using Expand-Migrate-Contract to Preserve Rollback Paths
 
-Một cách giảm rủi ro là tách thay đổi schema thành nhiều release:
+One way to lower risk is splitting schema changes across multiple releases:
 
-1. **Expand:** thêm cấu trúc mới theo hướng additive, giữ cấu trúc cũ.
-2. **Compatible application:** phát hành code có thể đọc/ghi theo quy tắc chuyển tiếp.
-3. **Migrate:** backfill dữ liệu theo batch, có checkpoint và đối soát.
-4. **Switch:** chuyển read/write path hoặc feature flag sau khi dữ liệu đã sẵn sàng.
-5. **Observe:** giữ cấu trúc cũ trong rollback window.
-6. **Contract:** chỉ xóa cấu trúc cũ khi không còn binary/consumer nào cần và rollback window đã kết thúc.
+1. **Expand:** add new structures additively while retaining old structures.
+2. **Compatible application:** release code that reads/writes under transition rules.
+3. **Migrate:** backfill data in batches, with checkpoints and reconciliation.
+4. **Switch:** flip read/write paths or feature flags once data is ready.
+5. **Observe:** retain old structures across the rollback window.
+6. **Contract:** drop old structures only once no binaries/consumers depend on them and the rollback window has closed.
 
-### 7.1. Ví dụ đổi tên cột
+### 7.1. Column Rename Example
 
-Giả sử orders.customer_name cần đổi thành orders.customer_display_name.
+Suppose `orders.customer_name` needs renaming to `orders.customer_display_name`.
 
-Không nên:
+Avoid:
 
-1. Rename cột ngay.
-2. Deploy code mới.
-3. Khi lỗi, rollback code cũ và phát hiện cột customer_name không còn.
+1. Renaming the column immediately.
+2. Deploying new code.
+3. On error, rolling back old code and discovering `customer_name` no longer exists.
 
-Quy trình an toàn hơn:
+Safer workflow:
 
-1. Thêm customer_display_name, giữ customer_name.
-2. Deploy code tương thích, đọc cột mới nếu có và fallback cột cũ.
-3. Dual-write trong thời gian chuyển đổi nếu cần, bảo đảm transaction consistency.
-4. Backfill dữ liệu cũ sang cột mới và đối soát.
-5. Chuyển toàn bộ read path sang cột mới.
-6. Giữ cột cũ trong rollback window.
-7. Sau khi xác nhận không còn code cũ, ngừng dual-write và drop cột cũ trong release riêng.
+1. Add `customer_display_name`, keeping `customer_name`.
+2. Deploy compatible code reading the new column if present and falling back to the old column.
+3. Dual-write during transition if needed, ensuring transactional consistency.
+4. Backfill old data into the new column and reconcile.
+5. Switch all read paths to the new column.
+6. Keep the old column through the rollback window.
+7. After confirming zero old code remains, stop dual-writing and drop the old column in a separate release.
 
-### 7.2. Không dual-write tùy tiện
+### 7.2. Do Not Dual-Write Arbitrarily
 
-Dual-write có thể tạo dữ liệu lệch nếu một lần ghi thành công ở cột mới nhưng thất bại ở cột cũ. Dùng transaction khi cùng database hỗ trợ, hoặc outbox/reconciliation khi phải đồng bộ qua nhiều hệ thống. Ghi lại nguồn dữ liệu có thẩm quyền và cách xử lý conflict.
+Dual-writes can cause data divergence if one write succeeds on the new column yet fails on the old column. Use transactions when supported in the same database, or outbox/reconciliation across multiple systems. Document the authoritative source of truth and conflict resolution rules.
 
-## 8. Rollback thất bại vì enum hoặc state mới
+## 8. Rollback Failing Due to New Enums or States
 
-Ví dụ version mới ghi order_status = READY_FOR_PICKUP, nhưng version cũ chỉ biết:
+Suppose the new version writes `order_status = READY_FOR_PICKUP`, while the old version recognizes only:
 
-PENDING, PAID, PACKING, SHIPPED, CANCELLED.
+`PENDING, PAID, PACKING, SHIPPED, CANCELLED`.
 
-Nếu route traffic về binary cũ, code có thể:
+If traffic routes back to the old binary, code may:
 
-- Throw exception khi parse enum.
-- Map giá trị mới thành null/default sai.
-- Bỏ qua đơn hàng.
-- Chuyển state sai khi update.
-- Gây lỗi báo cáo hoặc downstream event.
+- Throw exceptions parsing the enum.
+- Map the new value to null or an incorrect default.
+- Skip orders.
+- Corrupt state transitions on updates.
+- Break reports or downstream events.
 
 Recovery options:
 
-- Roll-forward một bản tương thích hiểu cả enum cũ và mới.
-- Dùng adapter/view ánh xạ state mới sang representation cũ nếu semantics không mất.
-- Chặn ghi state mới trong thời gian chuyển đổi nếu nghiệp vụ cho phép.
-- Repair dữ liệu có kiểm soát sau khi xác định state machine và audit.
+- Roll forward a compatible build understanding both old and new enums.
+- Use an adapter/view mapping new states to old representations if semantics are preserved.
+- Block writing the new state during transition if business rules permit.
+- Perform controlled data repair after verifying the state machine and audit trail.
 
-Không map tự động READY_FOR_PICKUP thành SHIPPED chỉ để code cũ chạy; hai trạng thái có thể mang ý nghĩa nghiệp vụ khác nhau.
+Never automatically map `READY_FOR_PICKUP` to `SHIPPED` just to keep old code running; those two states can carry distinct business meanings.
 
-## 9. Configuration rollback: revision cũ có còn đúng?
+## 9. Configuration Rollback: Is the Old Revision Still Valid?
 
-Config thường được thay cùng release nhưng có lifecycle riêng. Trước khi khôi phục config:
+Configs frequently change alongside releases yet follow independent lifecycles. Before restoring config:
 
-- Kiểm tra schema/type/range của từng key.
-- Xác minh endpoint/hostname vẫn tồn tại.
-- Kiểm tra TLS mode, CA bundle và certificate.
-- Xác minh region, tenant và namespace.
-- Kiểm tra feature flag và rollout cohort.
-- Xác minh config reload/restart semantics.
-- Kiểm tra secret reference/version mà config trỏ tới.
+- Check schema/type/range of every key.
+- Verify endpoints/hostnames still exist.
+- Check TLS modes, CA bundles, and certificates.
+- Verify regions, tenants, and namespaces.
+- Check feature flags and rollout cohorts.
+- Verify config reload/restart semantics.
+- Check secret references/versions pointed to by the config.
 
-### 9.1. Config revision không phải snapshot của toàn bộ hệ thống
+### 9.1. Config Revisions Are Not Full-System Snapshots
 
-Một config revision cũ có thể chứa:
+An old config revision may contain:
 
-- URL của database endpoint đã đổi.
-- Feature flag đã bị xóa.
-- Secret reference đã bị revoke.
-- Certificate path không còn mount.
-- Queue/topic đã được migrate.
-- Schema version cũ không còn được consumer hỗ trợ.
+- Database endpoint URLs that changed.
+- Feature flags that were deleted.
+- Secret references that were revoked.
+- Certificate paths no longer mounted.
+- Queues/topics that were migrated.
+- Old schema versions no longer supported by consumers.
 
-Khôi phục revision cũ chỉ là một thao tác trên config store. Cần validate dependency và runtime behavior trước khi áp dụng.
+Restoring an old revision merely writes to the config store. Validate dependencies and runtime behavior before applying.
 
-### 9.2. Tạo recovery config revision
+### 9.2. Creating a Recovery Config Revision
 
-Nếu config cũ tham chiếu secret đã bị thu hồi, tạo một revision mới kết hợp:
+If old config references a revoked secret, create a new revision combining:
 
-- Các setting ứng dụng đã được xác minh từ config cũ.
-- Endpoint/feature setting còn hợp lệ.
-- Secret reference trỏ tới credential mới đang active.
-- Config schema tương thích với binary được chọn.
+- Verified application settings from the old config.
+- Valid endpoint/feature settings.
+- Secret references pointing to newly active credentials.
+- Config schema compatible with the chosen binary.
 
-Không sửa lịch sử hoặc tái kích hoạt secret đã bị revoke. Recovery revision mới phải có owner, lý do và audit record riêng.
+Do not edit history or reactivate revoked secrets. The new recovery revision needs its own owner, rationale, and audit record.
 
-## 10. Secret rotation và revocation: không khôi phục credential đã bị thu hồi
+## 10. Secret Rotation and Revocation: Never Reinstate Revoked Credentials
 
-Secret có lifecycle riêng:
+Secrets follow their own lifecycle:
 
-- **Active:** được phép sử dụng.
-- **Rotating:** credential mới đã được cấp, hai credential có thể cùng hợp lệ trong khoảng overlap nếu chính sách cho phép.
-- **Expired:** hết hạn theo thời gian.
-- **Revoked:** bị thu hồi; không được sử dụng lại.
-- **Disabled/Deleted:** không còn được cung cấp theo trạng thái của secret manager.
+- **Active:** permitted for use.
+- **Rotating:** new credential issued; both credentials may be valid during an overlap window if policy allows.
+- **Expired:** past validity timeframe.
+- **Revoked:** withdrawn; must not be reused.
+- **Disabled/Deleted:** no longer served per secret manager state.
 
-Một rollback không thể biến credential revoked thành hợp lệ. Nếu credential bị thu hồi vì nghi ngờ lộ lọt, việc khôi phục nó có thể tái mở đường truy cập trái phép.
+A rollback cannot turn a revoked credential valid again. If a credential was revoked due to suspected compromise, reinstating it reopens unauthorized access.
 
-### 10.1. Phân biệt rotation và compromise
+### 10.1. Distinguishing Rotation from Compromise
 
-**Rotation định kỳ:**
+**Routine rotation:**
 
-1. Cấp credential mới.
-2. Cho phép overlap ngắn nếu policy hỗ trợ.
-3. Cập nhật secret reference hoặc version.
-4. Reload/restart workload theo cơ chế an toàn.
-5. Xác minh connection mới dùng credential mới.
-6. Thu hồi credential cũ sau khi không còn consumer sử dụng.
+1. Issue new credential.
+2. Allow short overlap if policy supports it.
+3. Update secret reference or version.
+4. Reload/restart workloads safely.
+5. Verify new connections use the new credential.
+6. Revoke old credential once zero consumers use it.
 
-**Credential bị compromise:**
+**Compromised credential:**
 
-1. Revoke credential bị ảnh hưởng theo incident policy.
-2. Cấp credential mới từ nguồn tin cậy.
-3. Cập nhật secret manager và workload identity.
-4. Xác minh mọi replica/region đã dùng credential mới.
-5. Đóng connection pool hoặc session còn dùng credential cũ.
-6. Kiểm tra access log và dấu hiệu sử dụng trái phép.
+1. Revoke affected credential per incident policy.
+2. Issue new credential from a trusted source.
+3. Update secret manager and workload identity.
+4. Verify all replicas/regions use the new credential.
+5. Close connection pools or sessions holding the old credential.
+6. Audit access logs for signs of unauthorized use.
 
-Không duy trì overlap với credential bị compromise chỉ để tránh gián đoạn. Containment bảo mật có thể cần ưu tiên hơn khả năng rollback ứng dụng cũ.
+Never maintain overlap with a compromised credential merely to avoid disruption. Security containment may override rolling back the old application.
 
-### 10.2. Connection pool có thể giữ credential cũ
+### 10.2. Connection Pools Can Hold Old Credentials
 
-Ứng dụng có thể đã đọc secret mới nhưng connection pool vẫn giữ connection được tạo bằng credential cũ. Ngược lại, một Pod chưa reload vẫn cố mở connection bằng credential cũ.
+Applications may read the new secret while connection pools keep open connections established with the old credential. Conversely, un-reloaded Pods still attempt opening connections with the old credential.
 
-Kiểm tra:
+Check:
 
-- Secret version thực tế được mount/resolve.
-- Environment variable có cần restart Pod mới nhận giá trị không.
+- Actual mounted/resolved secret version.
+- Whether environment variables require Pod restarts to pick up new values.
 - Projected volume refresh semantics.
-- SDK/secret cache TTL.
-- Connection pool max lifetime và reconnect behavior.
-- Database audit log cho identity/credential đang kết nối.
+- SDK/secret cache TTLs.
+- Connection pool max lifetimes and reconnect behavior.
+- Database audit logs for connecting identities/credentials.
 
-Không log secret value để chứng minh version. Ghi metadata version ID hoặc fingerprint an toàn nếu nền tảng hỗ trợ.
+Do not log secret values to prove versions. Record version ID metadata or safe fingerprints if supported by the platform.
 
-## 11. Recovery khi schema, config và secret cùng thay đổi
+## 11. Recovery When Schema, Config, and Secrets Change Together
 
-Trong thực tế có thể gặp nhiều blocker đồng thời. Ví dụ:
+In practice, multiple blockers can occur simultaneously. For instance:
 
-- Binary cũ không đọc được enum mới.
-- Config cũ trỏ tới endpoint đã decommission.
-- Secret cũ đã revoke.
+- Old binary cannot read a new enum.
+- Old config points to a decommissioned endpoint.
+- Old secret is revoked.
 
-Một kế hoạch phục hồi nên:
+A recovery plan should:
 
-1. Giữ candidate không nhận thêm traffic hoặc giảm exposure.
-2. Xác định dữ liệu đã được ghi bởi candidate và event đang chờ.
-3. Tạo config recovery revision từ setting tương thích.
-4. Cấp credential mới hợp lệ và cập nhật secret reference.
-5. Chọn binary có thể đọc schema/state hiện tại: phiên bản cũ có adapter, bản hotfix hoặc forward-fix.
-6. Test trên snapshot/clone hoặc staging có schema tương đương.
-7. Xác minh quyền, connection, health và business flow.
-8. Chuyển traffic từng bước và quan sát.
-9. Đối soát dữ liệu, side effect và backlog.
+1. Keep candidate from taking more traffic or reduce exposure.
+2. Identify data written by candidate and pending events.
+3. Build a recovery config revision from compatible settings.
+4. Issue valid new credentials and update secret references.
+5. Select a binary able to read current schema/state: old version with adapter, hotfix, or forward-fix.
+6. Test on a snapshot/clone or staging environment with matching schema.
+7. Verify permissions, connections, health, and business flows.
+8. Shift traffic incrementally and observe.
+9. Reconcile data, side effects, and backlogs.
 
-Nếu không tồn tại binary nào có thể chạy an toàn với schema/state hiện tại, cần forward-fix hoặc restore dữ liệu theo kế hoạch đã phê duyệt. Không ép binary cũ chạy trên state mà nó không hiểu.
+If no binary can run safely against current schema/state, execute a forward-fix or approved data restore. Never force an old binary onto state it cannot comprehend.
 
-## 12. Khi nào nên forward-fix thay vì rollback?
+## 12. When to Forward-Fix Instead of Rolling Back?
 
-| Điều kiện | Hướng xử lý ưu tiên |
+| Condition | Preferred Approach |
 | --- | --- |
-| Binary mới lỗi nhưng schema/config/secret vẫn tương thích với bản cũ | Application rollback có thể phù hợp |
-| Schema additive, code cũ bỏ qua phần mới | Có thể rollback sau khi test |
-| Schema destructive hoặc dữ liệu mới không đọc được bởi code cũ | Forward-fix/adapter/data repair |
-| Config mới có key bắt buộc nhưng config cũ thiếu | Recovery config revision hoặc hotfix tương thích |
-| Secret cũ đã revoke/compromise | Cấp credential mới; không khôi phục secret cũ |
-| Endpoint cũ đã decommission | Dùng endpoint hợp lệ hoặc forward-fix |
-| Queue chứa event schema mới | Consumer tương thích, transform/replay có kiểm soát hoặc roll-forward |
-| Side effect đã phát ra bên ngoài | Reconciliation/compensation, không chỉ đổi image |
-| Không rõ dữ liệu đã ghi tới đâu | Pause, bảo toàn bằng chứng và đối soát trước khi đổi trạng thái |
+| New binary fails while schema/config/secrets remain old-compatible | Application rollback may fit |
+| Additive schema, old code ignores additions | Rollback viable after testing |
+| Destructive schema or new data unreadable by old code | Forward-fix/adapter/data repair |
+| New config requires new key missing from old config | Recovery config revision or compatible hotfix |
+| Old secret revoked/compromised | Issue new credential; never restore old secret |
+| Old endpoint decommissioned | Use valid endpoint or forward-fix |
+| Queue holds new-schema events | Compatible consumer, controlled transform/replay, or roll-forward |
+| External side effects already emitted | Reconciliation/compensation, not image swap alone |
+| Unclear how far data writes progressed | Pause, preserve evidence, and reconcile before changing state |
 
-Forward-fix thường phù hợp khi trạng thái dữ liệu đã tiến về phía trước và không thể đảo an toàn. Một bản hotfix nhỏ có thể giữ schema/config hiện tại, khôi phục hành vi đúng và giảm rủi ro hơn việc quay về binary cũ.
+Forward-fix is generally favored when data state has moved forward and cannot be safely reversed. A small hotfix preserves current schema/config, restores correct behavior, and lowers risk compared to reverting the binary.
 
-## 13. Data restore: chỉ dùng khi hiểu rõ mất mát và consistency
+## 13. Data Restore: Use Only When Loss and Consistency Are Understood
 
-Restore backup có thể khôi phục dữ liệu về thời điểm trước release, nhưng cũng có thể xóa các giao dịch hợp lệ phát sinh sau thời điểm đó.
+Restoring backups reverts data to a pre-release point, yet also deletes valid transactions committed after that point.
 
-Trước restore:
+Before restoring:
 
-- Xác định recovery point và RPO.
-- Xác định thời gian phục hồi và RTO.
-- Xác định dữ liệu nào đã commit sau backup.
-- Xác định side effect ngoài database: payment, email, message, webhook.
-- Cô lập writer để không tiếp tục thay đổi trong lúc restore.
-- Kiểm tra snapshot/backup consistency.
-- Có kế hoạch replay giao dịch hợp lệ nếu cần.
-- Đối soát số lượng và invariant sau restore.
+- Determine recovery point and RPO.
+- Determine recovery duration and RTO.
+- Identify all data committed after the backup.
+- Identify external side effects: payments, emails, messages, webhooks.
+- Isolate writers so nothing modifies state during restore.
+- Verify snapshot/backup consistency.
+- Plan replay of valid transactions if needed.
+- Reconcile counts and invariants post-restore.
 
-Không restore riêng một bảng hoặc một node nếu quan hệ transaction/replication không cho phép. Với distributed database hoặc consensus store, dùng quy trình restore chính thức và đảm bảo các member cũ không thể ghi đồng thời.
+Do not restore a single table or node if transactional/replication boundaries forbid it. For distributed databases or consensus stores, follow official restore procedures and ensure old members cannot write concurrently.
 
-### 13.1. Restore và replay
+### 13.1. Restore and Replay
 
-Nếu restore về thời điểm T0 nhưng có giao dịch hợp lệ từ T0 tới T1, cần xác định:
+If restoring to `T0` while valid transactions occurred between `T0` and `T1`, determine:
 
-- Giao dịch nào đã commit.
-- Giao dịch nào đã phát event.
-- Event nào còn trong queue/stream.
-- Side effect nào đã hoàn tất ở hệ thống ngoài.
-- Cách replay mà không tạo duplicate.
+- Which transactions committed.
+- Which transactions emitted events.
+- Which events remain in queues/streams.
+- Which side effects completed in external systems.
+- How to replay without creating duplicates.
 
-Dùng idempotency key, ledger và reconciliation để phân biệt transaction cần phát lại với transaction đã hoàn tất.
+Use idempotency keys, ledgers, and reconciliation to separate transactions needing replay from already completed ones.
 
-## 14. Kubernetes: kiểm tra và phục hồi có kiểm soát
+## 14. Kubernetes: Controlled Inspection and Recovery
 
-### 14.1. Xác định workload, image và config
+### 14.1. Identifying Workloads, Images, and Configs
 
 ~~~bash
 kubectl get deployment orders-api -n production -o yaml
@@ -402,9 +402,9 @@ kubectl get pods -n production -l app=orders-api -o wide
 kubectl describe deployment orders-api -n production
 ~~~
 
-Đối chiếu image digest, Pod template, release label, config reference và ServiceAccount. Không dựa riêng vào revision number; revision history không lưu toàn bộ state bên ngoài Deployment.
+Verify image digests, Pod templates, release labels, config references, and ServiceAccounts. Do not rely solely on revision numbers; revision history does not capture all external state outside the Deployment.
 
-### 14.2. Kiểm tra Secret reference mà không in secret value
+### 14.2. Checking Secret References Without Printing Secret Values
 
 ~~~bash
 kubectl get pod <pod-name> -n production -o jsonpath='{.spec.containers[*].env[*].valueFrom.secretKeyRef.name}'
@@ -412,202 +412,202 @@ kubectl get pod <pod-name> -n production -o jsonpath='{.spec.volumes[*].secret.s
 kubectl describe pod <pod-name> -n production
 ~~~
 
-Các lệnh trên hiển thị tên Secret reference và event, không đọc value. Không dùng kubectl get secret -o yaml để chép credential vào terminal log hoặc incident ticket.
+These commands display Secret reference names and events without reading values. Never use `kubectl get secret -o yaml` to copy credentials into terminal logs or incident tickets.
 
-Kubernetes Secret object không tự thể hiện toàn bộ lifecycle của credential trong external secret manager. Nếu dùng External Secrets, CSI driver hoặc workload identity, kiểm tra trạng thái/version qua hệ thống quản lý tương ứng.
+Kubernetes Secret objects do not automatically show full credential lifecycles in external secret managers. When using External Secrets, CSI drivers, or workload identity, inspect state/version via the corresponding management system.
 
-### 14.3. Tạo recovery revision thay vì khôi phục secret cũ
+### 14.3. Creating a Recovery Revision Instead of Restoring Old Secrets
 
-Quy trình khái quát:
+Conceptual workflow:
 
-1. Cấp credential mới trong secret manager.
-2. Cập nhật ExternalSecret/Secret reference theo quy trình được quản lý.
-3. Tạo config revision mới trỏ tới secret reference mới.
-4. Rollout workload có kiểm soát để mọi Pod nhận config/credential hợp lệ.
-5. Xác minh connection mới và database audit identity.
-6. Chỉ sau đó route traffic tới workload đã kiểm tra.
+1. Issue a new credential in the secret manager.
+2. Update the `ExternalSecret`/Secret reference via managed workflow.
+3. Create a new config revision pointing to the new secret reference.
+4. Roll out the workload in a controlled manner so all Pods receive valid config/credentials.
+5. Verify new connections and database audit identities.
+6. Only then route traffic to the verified workload.
 
-Không lưu credential thật trong manifest Git, patch command hoặc bài học/runbook.
+Never store real credentials in Git manifests, patch commands, or lessons/runbooks.
 
-### 14.4. Rollout undo không phục hồi dependency state
+### 14.4. `rollout undo` Does Not Restore Dependency State
 
-kubectl rollout undo deployment/orders-api chỉ khôi phục Pod template revision theo lịch sử Deployment. Nó không:
+`kubectl rollout undo deployment/orders-api` only restores the Pod template revision from Deployment history. It does not:
 
-- Reverse database migration.
-- Khôi phục ConfigMap/Secret đã thay.
-- Revoke credential mới hoặc kích hoạt credential cũ.
-- Khôi phục queue message/checkpoint.
-- Hoàn tác side effect bên ngoài.
-- Đổi Gateway/Ingress nếu route được quản lý riêng.
+- Reverse database migrations.
+- Restore modified ConfigMaps/Secrets.
+- Revoke new credentials or reactivate old credentials.
+- Restore queue messages/checkpoints.
+- Undo external side effects.
+- Update Gateway/Ingress routes if managed separately.
 
-Chỉ dùng rollout undo khi target revision còn tương thích với schema, config, secret, IAM và event contract hiện tại. Nếu không, deploy một hotfix/recovery revision có các tham chiếu đã được xác minh.
+Only use `rollout undo` when the target revision remains compatible with current schemas, configs, secrets, IAM, and event contracts. Otherwise, deploy a hotfix/recovery revision with verified references.
 
-## 15. Blue-Green và Canary khi rollback không còn tương thích
+## 15. Blue-Green and Canary When Rollback Is No Longer Compatible
 
 ### 15.1. Blue-Green
 
-Giữ Blue không đảm bảo Blue còn là rollback target hợp lệ. Trong thời gian Green chạy:
+Retaining Blue does not guarantee Blue remains a valid rollback target. While Green runs:
 
-- Green có thể ghi schema mới.
-- Config shared có thể đã thay.
-- Secret của Blue có thể bị revoke.
-- Worker Green có thể đã xử lý queue hoặc side effect.
+- Green may write a new schema.
+- Shared configs may change.
+- Blue's secrets may be revoked.
+- Green workers may process queues or side effects.
 
-Trước route-back, kiểm tra Blue có đọc được dữ liệu mới và dùng được credential/config hiện tại không. Nếu không, giữ Blue làm bằng chứng hoặc fallback có điều kiện nhưng dùng forward-fix/adapter để khôi phục traffic.
+Before routing back, verify Blue can read new data and use current credentials/configs. If not, retain Blue as evidence or conditional fallback while using forward-fix/adapters to restore traffic.
 
 ### 15.2. Canary
 
-Canary có thể phát hiện regression sớm khi chỉ một phần traffic tới candidate. Nhưng ngay cả 5% traffic cũng có thể ghi dữ liệu mới hoặc phát event schema mới.
+Canary catches regressions early while only part of traffic hits the candidate. Yet even 5% traffic can write new data or publish new event schemas.
 
-Khi abort:
+On abort:
 
-- Dừng tăng weight.
-- Xác định candidate đã ghi những state nào.
-- Kiểm tra stable có đọc được state đó không.
-- Đối soát event và side effect.
-- Chỉ route về stable khi compatibility gate pass.
+- Stop raising weight.
+- Determine what state the candidate wrote.
+- Verify whether stable can read that state.
+- Reconcile events and side effects.
+- Route back to stable only when compatibility gates pass.
 
-Không giả định exposure nhỏ đồng nghĩa dữ liệu không bị thay đổi.
+Never assume small exposure means zero data mutation.
 
-## 16. Runbook điều tra và khắc phục
+## 16. Investigation and Remediation Runbook
 
-### Giai đoạn A — Containment
+### Phase A — Containment
 
-1. Dừng promotion/traffic increase.
-2. Pause hoặc giảm candidate traffic theo policy.
-3. Giữ các workload và log cần thiết để điều tra.
-4. Không xóa queue, database record, Secret metadata hoặc release history.
-5. Ghi incident ID, thời điểm, release ID và người điều phối.
+1. Stop promotion/traffic increases.
+2. Pause or reduce candidate traffic per policy.
+3. Retain workloads and logs required for investigation.
+4. Do not delete queues, database records, Secret metadata, or release history.
+5. Record incident ID, timestamp, release ID, and coordinator.
 
-### Giai đoạn B — Chẩn đoán
+### Phase B — Diagnostics
 
-1. Xác định lỗi là schema/data, config, secret/IAM hay routing.
-2. Ghi exact error và request/trace ID.
-3. Xác định release mới đã ghi dữ liệu hoặc side effect gì.
-4. Kiểm tra migration history và schema hiện tại.
-5. Kiểm tra config revision, key/type và endpoint.
-6. Kiểm tra secret reference/version/status mà không lộ value.
-7. Xác định binary cũ có thể chạy với trạng thái hiện tại không.
+1. Identify whether the failure is schema/data, config, secret/IAM, or routing.
+2. Record exact errors and request/trace IDs.
+3. Determine what data or side effects the new release wrote.
+4. Check migration history and current schema.
+5. Check config revisions, key/types, and endpoints.
+6. Check secret references/versions/statuses without exposing values.
+7. Determine whether the old binary can run against current state.
 
-### Giai đoạn C — Chọn recovery path
+### Phase C — Selecting a Recovery Path
 
-1. Nếu chỉ lỗi binary và mọi dependency tương thích: application/traffic rollback.
-2. Nếu config sai: tạo recovery config revision đã validate.
-3. Nếu credential cũ revoked: reissue/rotate và cập nhật identity/reference.
-4. Nếu schema additive: có thể dùng bản cũ sau compatibility test.
-5. Nếu schema/data không tương thích: forward-fix, adapter hoặc data repair.
-6. Nếu cần restore: xác định RPO/RTO, writer isolation và replay plan.
+1. If binary-only defect and all dependencies are compatible: application/traffic rollback.
+2. If wrong config: create a validated recovery config revision.
+3. If old credential revoked: reissue/rotate and update identity/references.
+4. If additive schema: old build may work after compatibility tests.
+5. If incompatible schema/data: forward-fix, adapter, or data repair.
+6. If restore is required: define RPO/RTO, writer isolation, and replay plan.
 
-### Giai đoạn D — Verify và resume
+### Phase D — Verify and Resume
 
-1. Test trên staging/clone có schema và config tương đương.
-2. Xác minh identity/permission và kết nối dependency.
-3. Chạy smoke test và business transaction an toàn.
-4. Đối soát dữ liệu và side effect.
-5. Chuyển traffic theo từng bước.
-6. Quan sát error, latency, queue age, retry và business outcome.
-7. Ghi recovery revision và audit trail.
+1. Test on staging/clone with matching schema and config.
+2. Verify identity/permissions and dependency connections.
+3. Run smoke tests and safe business transactions.
+4. Reconcile data and side effects.
+5. Shift traffic incrementally.
+6. Monitor errors, latency, queue age, retries, and business outcomes.
+7. Record recovery revision and audit trail.
 
-## 17. Ví dụ quyết định theo ba blocker
+## 17. Decision Examples Across Three Blockers
 
-| Blocker | Bằng chứng | Recovery action | Không nên làm |
+| Blocker | Evidence | Recovery Action | What Not to Do |
 | --- | --- | --- | --- |
-| Schema | Binary cũ lỗi enum READY_FOR_PICKUP | Forward-fix parser hoặc adapter; giữ schema tương thích | Ép map enum sang trạng thái khác |
-| Config | Revision cũ trỏ endpoint decommission | Tạo recovery config revision với endpoint active | Khôi phục nguyên xi config cũ |
-| Secret | Credential cũ bị revoke | Cấp credential mới, update reference, reload connection pool | Re-enable credential revoked |
-| Schema + config | Column mới và endpoint cũ không còn | Compatibility hotfix + recovery config | Chỉ rollout undo Deployment |
-| Config + secret | Config cũ trỏ secret version đã revoke | Giữ setting hợp lệ, tạo reference mới | Ghi secret value vào YAML |
-| Cả ba | Binary cũ không đọc state, config sai và credential cũ revoked | Contain, forward-fix/adapter, recovery config và credential mới | Route-back mù hoặc restore không có replay plan |
+| Schema | Old binary fails on enum `READY_FOR_PICKUP` | Forward-fix parser or adapter; preserve compatible schema | Force-map enum to another status |
+| Config | Old revision points to decommissioned endpoint | Create recovery config revision with active endpoint | Restore old config verbatim |
+| Secret | Old credential revoked | Issue new credential, update reference, reload connection pools | Re-enable revoked credential |
+| Schema + config | New column and old endpoint gone | Compatibility hotfix + recovery config | Only run Deployment `rollout undo` |
+| Config + secret | Old config points to revoked secret version | Keep valid settings, create new reference | Put secret values in YAML |
+| All three | Old binary cannot read state, wrong config, and revoked credential | Contain, forward-fix/adapter, recovery config, and new credential | Blind route-back or restore without replay plan |
 
-## 18. Bài thực hành: rollback sau migration database
+## 18. Practice Exercise: Rollback After Database Migration
 
-### Bối cảnh
+### Context
 
-Release orders-api v3.2 đã:
+Release `orders-api` v3.2:
 
-- Thêm enum READY_FOR_PICKUP.
-- Bắt đầu ghi giá trị mới cho một số đơn hàng.
-- Đổi config từ ORDERS_DB_URL sang ORDERS_PRIMARY_URL.
-- Rotate database credential; credential cũ đã bị revoke.
+- Added enum `READY_FOR_PICKUP`.
+- Began writing the new value on some orders.
+- Changed config from `ORDERS_DB_URL` to `ORDERS_PRIMARY_URL`.
+- Rotated database credentials; the old credential was revoked.
 
-Sau release, tỷ lệ lỗi API tăng. Nhóm muốn quay về v3.1.
+Post-release, API error rate rises. The team wants to revert to v3.1.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định vì sao kubectl rollout undo có thể không khôi phục dịch vụ.
-2. Xác định dữ liệu nào khiến v3.1 không tương thích.
-3. Xử lý config cũ và secret cũ như thế nào?
-4. Chọn forward-fix hay data restore.
-5. Nêu các gate trước khi route traffic về backend phục hồi.
+1. Explain why `kubectl rollout undo` may fail to restore service.
+2. Identify which data makes v3.1 incompatible.
+3. How should old config and old secrets be handled?
+4. Choose between forward-fix and data restore.
+5. List gates required before routing traffic to the recovered backend.
 
-### Gợi ý lời giải
+### Solution Hints
 
-Rollout undo chỉ đổi Pod template về image v3.1. v3.1 có thể không parse được READY_FOR_PICKUP, config cũ dùng key/endpoint không còn và credential cũ đã revoke. Không re-enable credential cũ. Trước tiên pause candidate traffic và xác định số đơn đã ghi state mới.
+`rollout undo` only reverts the Pod template to image v3.1. v3.1 may fail to parse `READY_FOR_PICKUP`, old config uses an obsolete key/endpoint, and the old credential is revoked. Do not re-enable the old credential. First pause candidate traffic and determine how many orders carry the new state.
 
-Ưu tiên forward-fix hoặc adapter giúp ứng dụng xử lý enum mới và dùng config revision mới trỏ tới credential active. Nếu có thể chứng minh state mới chưa được ghi hoặc v3.1 có compatibility adapter, mới cân nhắc route-back. Data restore chỉ dùng khi có quyết định chấp nhận mất/đối soát giao dịch sau recovery point và có replay plan. Trước cutover, kiểm tra DB connection, read/write, state transition, idempotency, queue backlog, business transaction và audit.
+Prefer a forward-fix or adapter enabling the app to handle the new enum with a new config revision pointing to active credentials. Only consider route-back if you can prove no new state was written or v3.1 includes a compatibility adapter. Data restore is used only upon deciding to accept/reconcile transactions after the recovery point with a replay plan. Prior to cutover, verify DB connections, reads/writes, state transitions, idempotency, queue backlogs, business transactions, and auditing.
 
-## 19. Bài thực hành: credential bị compromise trong lúc rollback
+## 19. Practice Exercise: Compromised Credential During Rollback
 
-### Bối cảnh
+### Context
 
-Release mới thay đổi authentication sang credential version 12. Trong quá trình incident, security team xác định credential version 11 đã bị lộ và revoke. Operator muốn khôi phục config revision trước release, vốn tham chiếu version 11.
+A new release switches authentication to credential version 12. During the incident, the security team determines credential version 11 was leaked and revokes it. An operator wants to restore the pre-release config revision, which references version 11.
 
-### Nhiệm vụ
+### Tasks
 
-1. Có được phép bật lại version 11 để rollback không?
-2. Làm sao khôi phục ứng dụng cũ mà vẫn giữ revocation?
-3. Cần xử lý connection pool và replica chưa reload thế nào?
-4. Cần bằng chứng gì để xác nhận credential mới đã có hiệu lực?
+1. Is it permissible to re-enable version 11 to roll back?
+2. How do you restore the old application while preserving the revocation?
+3. How should connection pools and un-reloaded replicas be handled?
+4. What evidence proves the new credential is in effect?
 
-### Gợi ý lời giải
+### Solution Hints
 
-Không re-enable version 11. Giữ revocation và xử lý như security incident. Cấp credential mới từ secret manager, tạo recovery config revision giữ các setting ứng dụng cũ nhưng tham chiếu credential active mới. Rollout/reload mọi replica, đóng connection pool cũ theo graceful procedure, xác minh database audit cho thấy identity/credential mới được sử dụng. Kiểm tra mọi region/worker/cronjob và thu hồi session cũ. Sau đó mới cho traffic quay về binary cũ nếu schema và event state cũng tương thích.
+Do not re-enable version 11. Keep the revocation and treat it as a security incident. Issue a new credential from the secret manager, create a recovery config revision preserving old app settings while referencing the newly active credential. Roll out/reload all replicas, close old connection pools gracefully, and verify database audit logs confirm the new identity/credential is used. Check all regions/workers/cronjobs and revoke old sessions. Only then shift traffic back to the old binary if schema and event state are also compatible.
 
-## 20. Checklist trước khi xác nhận rollback thành công
+## 20. Checklist Before Confirming Rollback Success
 
-### Application và schema
+### Application and Schema
 
-- [ ] Binary target có thể đọc schema/state hiện tại.
-- [ ] Enum, field, constraint và event contract tương thích.
-- [ ] Migration có thể đảo ngược hoặc đã có forward-fix/adapter.
-- [ ] Không có data loss ngoài kế hoạch.
-- [ ] Queue/stream backlog và checkpoint được xử lý.
+- [ ] Target binary can read current schema/state.
+- [ ] Enums, fields, constraints, and event contracts are compatible.
+- [ ] Migrations are reversible or forward-fix/adapter is in place.
+- [ ] No unplanned data loss occurred.
+- [ ] Queue/stream backlogs and checkpoints are handled.
 
 ### Configuration
 
-- [ ] Config revision được xác minh theo từng key.
-- [ ] Endpoint, region, TLS và feature flag còn hợp lệ.
-- [ ] Config schema tương thích với binary target.
-- [ ] Recovery config revision được lưu và audit.
+- [ ] Config revision verified key by key.
+- [ ] Endpoints, regions, TLS, and feature flags remain valid.
+- [ ] Config schema is compatible with target binary.
+- [ ] Recovery config revision is saved and audited.
 
-### Secret và identity
+### Secrets and Identity
 
-- [ ] Không khôi phục credential đã revoked/compromised.
-- [ ] Secret reference trỏ tới version active.
-- [ ] Runtime identity có đúng permission.
-- [ ] Replica/worker/region đã reload credential.
-- [ ] Connection pool/session cũ đã được xử lý.
-- [ ] Secret value không xuất hiện trong log, manifest hoặc ticket.
+- [ ] No revoked/compromised credentials reinstated.
+- [ ] Secret references point to active versions.
+- [ ] Runtime identity holds proper permissions.
+- [ ] All replicas/workers/regions reloaded credentials.
+- [ ] Old connection pools/sessions handled.
+- [ ] Secret values do not appear in logs, manifests, or tickets.
 
-### Traffic và business
+### Traffic and Business
 
-- [ ] Route/selector/alias trỏ tới backend đã xác minh.
-- [ ] Readiness, dependency health và smoke test đạt.
-- [ ] Business transaction và state transition đúng.
-- [ ] Idempotency/reconciliation ngăn duplicate side effect.
-- [ ] Queue age/retry/DLQ và data integrity đạt.
-- [ ] Có rollback window và owner quan sát.
+- [ ] Routes/selectors/aliases point to verified backends.
+- [ ] Readiness, dependency health, and smoke tests pass.
+- [ ] Business transactions and state transitions are accurate.
+- [ ] Idempotency/reconciliation prevents duplicate side effects.
+- [ ] Queue age/retries/DLQ and data integrity pass.
+- [ ] Rollback window and monitoring owner are assigned.
 
-### Audit và recovery
+### Audit and Recovery
 
-- [ ] Lưu release ID, image digest, schema version và config revision.
-- [ ] Ghi secret reference/version metadata, không ghi secret value.
-- [ ] Ghi lý do chọn rollback/forward-fix/restore.
-- [ ] Backup/PITR và replay plan có bằng chứng.
-- [ ] Incident timeline và quyết định được lưu.
+- [ ] Save release ID, image digest, schema version, and config revision.
+- [ ] Record secret reference/version metadata without recording secret values.
+- [ ] Record rationale for choosing rollback/forward-fix/restore.
+- [ ] Backup/PITR and replay plans have evidence.
+- [ ] Incident timeline and decisions are stored.
 
-## Ghi nhớ
+## Key Takeaways
 
-Rollback ứng dụng không đồng nghĩa rollback toàn bộ hệ thống. Binary cũ chỉ chạy an toàn nếu schema/data, config, secret, IAM, event contract và downstream vẫn tương thích. Khi rollback thất bại, hãy dừng promotion, bảo toàn dữ liệu và bằng chứng, phân loại blocker rồi chọn forward-fix, adapter, recovery config, credential reissue hoặc data restore có kiểm soát.
+Rolling back an application does not mean rolling back the entire system. An old binary runs safely only when schemas/data, configs, secrets, IAM, event contracts, and downstream systems remain compatible. When rollback fails, halt promotion, preserve data and evidence, classify blockers, and choose forward-fix, adapters, recovery configs, credential reissuance, or controlled data restores.
 
-Không khôi phục credential đã bị revoke hoặc compromise. Không chạy down migration hay restore snapshot chỉ vì image cũ không khởi động. Kiểm tra dữ liệu mới đã ghi, event backlog, side effect và khả năng đọc của phiên bản mục tiêu. Chỉ route traffic sau khi health, compatibility và business gate đạt; ghi lại recovery revision, audit và giới hạn rollback còn lại.
+Never reinstate revoked or compromised credentials. Never run destructive down migrations or snapshot restores merely because an old image fails to boot. Inspect newly written data, event backlogs, side effects, and target version readability. Route traffic only after health, compatibility, and business gates pass; record recovery revisions, audits, and remaining rollback limits.

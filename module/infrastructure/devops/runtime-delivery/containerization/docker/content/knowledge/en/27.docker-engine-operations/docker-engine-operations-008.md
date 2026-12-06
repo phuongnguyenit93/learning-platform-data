@@ -1,94 +1,94 @@
-# Xoay vòng nhật ký và ngăn đĩa đầy do container
+# Log Rotation and Preventing Container-Driven Disk Exhaustion
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích luồng **stdout/stderr → Docker logging driver → nơi lưu/nhận nhật ký** và phân biệt với log ứng dụng tự ghi trong filesystem.
-- Nêu nguyên nhân vì sao `json-file` mặc định có thể làm đĩa Docker host đầy, và cách `local` hoặc `json-file` với `max-size`/`max-file` giúp giới hạn dữ liệu được giữ tại chỗ.
-- Lựa chọn logging driver phù hợp giữa `json-file`, `local`, `journald` và dịch vụ log tập trung dựa trên yêu cầu vận hành, retention, chi phí, tích hợp và tính tương thích.
-- Cấu hình **mặc định daemon**, **từng container** và **từng service Docker Compose**; hiểu thay đổi mặc định chỉ áp dụng cho container tạo mới.
-- Sử dụng `docker info`, `docker inspect`, `docker logs`, `docker system df`, `docker ps --size` và dữ liệu filesystem/monitoring để tìm nguồn chiếm đĩa.
-- Phân biệt rotation theo **kích thước/số file**, retention theo **thời gian**, giới hạn **buffer non-blocking** và retention của hệ thống lưu log ở xa.
-- Thực hành tạo một lượng log **có giới hạn**, quan sát hai driver `json-file` và `local`, kiểm tra việc mất log cũ sau rotation và dọn đúng container lab.
-- Xử lý sự cố ổ đĩa gần đầy theo runbook an toàn, tránh xóa trực tiếp tệp log Docker đang mở hoặc dùng các lệnh `prune` có thể xóa dữ liệu cần giữ.
-- Thiết kế ngân sách dung lượng, cảnh báo, chính sách quyền truy cập và lưu trữ nhật ký cho môi trường production.
+- Explain the flow **stdout/stderr → Docker logging driver → log destination/storage** and distinguish it from application logs written directly to the filesystem.
+- Explain why default `json-file` can fill the Docker host disk, and how `local` or `json-file` with `max-size`/`max-file` caps locally retained log data.
+- Choose an appropriate logging driver among `json-file`, `local`, `journald`, and centralized log services based on operational, retention, cost, integration, and compatibility needs.
+- Configure **daemon defaults**, **per-container**, and **per-Compose-service** logging; understand that default changes apply only to newly created containers.
+- Use `docker info`, `docker inspect`, `docker logs`, `docker system df`, `docker ps --size`, and filesystem/monitoring telemetry to locate disk consumers.
+- Distinguish **size/file-count** rotation from **time-based** retention, **non-blocking buffer** limits, and remote log backend retention.
+- Practice generating a **bounded** amount of logs, observing both `json-file` and `local` drivers, verifying older log eviction after rotation, and cleaning up only lab containers.
+- Follow a safe runbook when disk is nearly full, avoiding direct deletion of open Docker log files or broad `prune` commands that could destroy retained data.
+- Design storage budgets, alerts, access policies, and log retention for production environments.
 
-## 1. Tình huống: dịch vụ vẫn chạy nhưng Docker host hết chỗ trống
+## 1. Scenario: Services Are Running Yet the Docker Host Runs Out of Space
 
-Giả sử một dịch vụ liên tục ghi access log, debug trace hoặc stack trace vào stdout với tốc độ lớn. Trong Docker Engine rootful trên Linux, daemon có thể ghi lại những dòng đó vào các file thuộc vùng dữ liệu Docker.
+Suppose a service continuously writes access logs, debug traces, or stack traces to stdout at high speed. On rootful Docker Engine on Linux, the daemon can write those lines into files inside Docker's data area.
 
-Nếu driver là **`json-file` không cấu hình rotation**, dung lượng file có thể tăng mà không có giới hạn kích thước mặc định. Hệ thống có thể gặp:
+If the driver is **`json-file` without configured rotation**, file size can grow without any default size limit. The system may suffer:
 
-- Pull/build image bị lỗi `no space left on device`.
-- Không tạo được container, network metadata hoặc file tạm.
-- Logging driver không ghi được log mới; ứng dụng có thể bị chặn trên stdout/stderr nếu dùng blocking delivery.
-- Các dịch vụ cùng host chịu ảnh hưởng vì chia sẻ filesystem/partition.
-- Người vận hành mất khả năng xem đầy đủ log khi sự cố xảy ra.
+- Image pulls/builds failing with `no space left on device`.
+- Inability to create containers, network metadata, or temporary files.
+- Logging driver failing to write new logs; the app may block on stdout/stderr if using blocking delivery.
+- Co-located services on the host failing because they share the filesystem/partition.
+- Operators losing full log visibility right when an incident strikes.
 
-### Một phép ước lượng
+### A Quick Estimate
 
-Nếu một container tạo **10 MiB log mỗi phút**, trong 24 giờ nó tạo khoảng **14.400 MiB (14,06 GiB)** trước khi tính metadata, nén hay overhead. Với nhiều replica, tổng có thể tăng nhanh hơn.
+If a container emits **10 MiB of logs per minute**, over 24 hours it produces roughly **14,400 MiB (14.06 GiB)** before accounting for metadata, compression, or overhead. Across multiple replicas, the total rises even faster.
 
-Nhưng cần phân biệt **lượng log phát sinh** và **lượng log còn giữ trên local disk**. Log rotation giới hạn số byte giữ lại, không làm ứng dụng tự ngừng in log. Sự cố sẽ quay lại nếu nguồn tạo log hoặc các vùng lưu trữ khác không được quản trị.
+However, distinguish **log generation rate** from **logs retained on local disk**. Log rotation caps retained bytes; it does not stop the application from printing logs. Incidents will recur if the log source or other storage areas are not managed.
 
-**Câu hỏi trọng tâm:** Bản ghi nằm ở đâu, được giữ bao lâu, ai xoay vòng, và làm sao kiểm chứng thực tế?
+**Central questions:** Where do log records live, how long are they kept, who rotates them, and how do we verify this in practice?
 
-## 2. Mô hình đường đi của một dòng log
+## 2. Path Model of a Log Line
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng<br/>stdout / stderr"] --> PIPE["Docker/container runtime<br/>log stream"]
+    APP["Application<br/>stdout / stderr"] --> PIPE["Docker/container runtime<br/>log stream"]
     PIPE --> DRIVER{"Logging driver"}
-    DRIVER --> JSON["json-file<br/>file JSON trên Docker host"]
-    DRIVER --> LOCAL["local<br/>file format tối ưu + rotation"]
+    DRIVER --> JSON["json-file<br/>JSON files on Docker host"]
+    DRIVER --> LOCAL["local<br/>optimized internal format + rotation"]
     DRIVER --> JOURNAL["journald/syslog<br/>host logging service"]
-    DRIVER --> REMOTE["fluentd / gelf / cloud...<br/>log backend ở xa"]
-    JSON --> CLI["docker logs<br/>nếu driver cho phép đọc"]
+    DRIVER --> REMOTE["fluentd / gelf / cloud...<br/>remote log backend"]
+    JSON --> CLI["docker logs<br/>if driver allows reading"]
     LOCAL --> CLI
     JOURNAL --> CLI
-    REMOTE -.-> CACHE["Dual logging cache<br/>nếu cần và được bật"]
+    REMOTE -.-> CACHE["Dual logging cache<br/>if needed and enabled"]
     CACHE --> CLI
 ~~~
 
-Docker Engine quản lý các **logging drivers** ở mức container. Khi app ghi dòng log vào stdout/stderr, driver nhận dòng đó; cách lưu, xoay vòng, truy vấn và chịu lỗi phụ thuộc loại driver và cấu hình thực tế.
+Docker Engine manages **logging drivers** at the container level. When an app writes a line to stdout/stderr, the driver receives it; how it is stored, rotated, queried, and handles failures depends on the specific driver and configuration.
 
-**Không có nghĩa tất cả container đều dùng `json-file`:** daemon có driver mặc định, nhưng từng container hoặc Compose service có thể override. Cũng không có nghĩa mọi driver giữ log ở `/var/lib/docker/containers`.
+**Not every container uses `json-file`:** the daemon has a default driver, yet individual containers or Compose services can override it. Nor do all drivers keep logs under `/var/lib/docker/containers`.
 
-Một đường đi khác hoàn toàn:
+A completely separate path:
 
 ~~~text
-Ứng dụng -> /var/log/app/app.log
+Application -> /var/log/app/app.log
                         |
-                        +-- writable layer container
-                        +-- volume / bind mount nếu cấu hình
+                        +-- container writable layer
+                        +-- volume / bind mount if configured
 ~~~
 
-Nếu app **chỉ ghi file nội bộ**, Docker logging driver **không tự thu file đó**. Khi troubleshooting, phải tìm đúng đường đi của log trước khi chỉnh driver.
+If an app **writes only to internal files**, the Docker logging driver **does not capture that file automatically**. When troubleshooting, trace the exact log path before tuning the driver.
 
-## 3. “Đĩa Docker đầy” có thể do nhiều loại dữ liệu
+## 3. "Docker Disk Full" Can Stem from Multiple Data Types
 
-| Loại dữ liệu | Ví dụ | Cơ chế quản lý |
+| Data type | Examples | Management mechanism |
 | --- | --- | --- |
-| **Container stdout/stderr logs** | `json-file`, `local`, dual logging cache. | Log driver rotation, cache options, collector. |
-| **Application file logs** | `/var/log/app/error.log` trong writable layer/volume. | Ứng dụng, logrotate/sidecar hoặc quy trình quản lý file tương ứng. |
-| **Container writable layer** | Cache, temporary downloads, core dump, report files. | Thiết kế ghi dữ liệu, cleanup, container lifecycle. |
-| **Named/anonymous volumes** | Database files, uploads, persistent log folder. | Backup, retention, app housekeeping, volume lifecycle. |
-| **Image layers** | Base images và release versions. | Image inventory/retention; xóa đúng unused artifacts. |
-| **Build cache** | BuildKit cache, build layers, cache mounts. | Cache quotas, builder GC, CI housekeeping. |
-| **Daemon/system logs** | `dockerd` logs, journal của host. | Chính sách journald/syslog/OS, không do container log opts kiểm soát trực tiếp. |
-| **Overlay/writable filesystem ngoài Docker** | Data, temporary backup, host application logs. | Disk tooling/OS và storage management. |
+| **Container stdout/stderr logs** | `json-file`, `local`, dual logging cache | Log driver rotation, cache options, collectors |
+| **Application file logs** | `/var/log/app/error.log` in writable layer/volume | Application, logrotate/sidecar, or file-management workflow |
+| **Container writable layer** | Caches, temporary downloads, core dumps, report files | Write design, cleanup, container lifecycle |
+| **Named/anonymous volumes** | Database files, uploads, persistent log folders | Backups, retention, app housekeeping, volume lifecycle |
+| **Image layers** | Base images and release versions | Image inventory/retention; remove verified unused artifacts |
+| **Build cache** | BuildKit cache, build layers, cache mounts | Cache quotas, builder GC, CI housekeeping |
+| **Daemon/system logs** | `dockerd` logs, host journal | journald/syslog/OS policies, not directly controlled by container log opts |
+| **Overlay/writable filesystems outside Docker** | Data, temp backups, host application logs | OS disk tools and storage management |
 
-**Một lệnh `docker system df` không phải toàn bộ bản đồ dung lượng**: nó hữu ích cho images, containers, local volumes và build cache theo cách Engine tính toán, nhưng **không thay thế đo logging files, host filesystem và bind mounts**.
+**One `docker system df` command is not the whole capacity map:** it covers images, containers, local volumes, and build cache per Engine accounting, yet **does not replace measuring log files, host filesystems, and bind mounts**.
 
-## 4. Docker nên nhận log từ stdout và stderr
+## 4. Docker Should Receive Logs via stdout and stderr
 
-Khuyến nghị phổ biến khi container hóa:
+Standard containerization recommendations:
 
-- **stdout:** sự kiện ứng dụng, access log, thông tin vận hành có cấu trúc.
-- **stderr:** lỗi hoặc cảnh báo theo quy ước của ứng dụng; không phụ thuộc mọi framework dùng severity giống nhau.
-- Mỗi dòng chứa timestamp, severity, service/request/trace identifiers khi phù hợp.
-- Không dùng Docker container writable layer làm kho log dài hạn theo mặc định.
+- **stdout:** application events, access logs, structured operational telemetry.
+- **stderr:** errors or warnings per application convention; do not assume all frameworks map severities identically.
+- Each line includes timestamp, severity, and service/request/trace identifiers where appropriate.
+- Never use the container writable layer as a long-term log store by default.
 
 ~~~python
 import json
@@ -105,39 +105,39 @@ print(json.dumps({
 print("Database connection failed", file=sys.stderr, flush=True)
 ~~~
 
-Hai stream giúp Docker Engine và log collectors nhận log mà không phải đọc file ngẫu nhiên bên trong image. Tuy nhiên, **stdout/stderr không tự có retention**. Việc giới hạn log tại Docker host vẫn cần cấu hình driver hoặc log backend.
+These two streams let Docker Engine and log collectors ingest logs without hunting for arbitrary files inside images. Still, **stdout/stderr do not provide retention by themselves**. Capping logs on the Docker host still requires configuring the driver or log backend.
 
-### Tránh logging không cần thiết
+### Avoid Unnecessary Logging
 
-Không ghi toàn bộ request/response payload, access token, cookie, passwords, secret, thông tin cá nhân hoặc header `Authorization` vào log. Thêm rate limiting/sampling ở ứng dụng đối với log debug tần suất cao và sửa crash-loop tạo stack trace liên tục.
+Never log full request/response payloads, access tokens, cookies, passwords, secrets, personal data, or `Authorization` headers. Add rate limiting/sampling in the app for high-frequency debug logs and fix crash loops generating endless stack traces.
 
-## 5. Các logging drivers quan trọng
+## 5. Key Logging Drivers
 
-| Driver | Nơi nhận log | Có lưu tại chỗ? | Cách xử lý tăng dung lượng |
+| Driver | Log destination | Stored locally? | How disk growth is handled |
 | --- | --- | --- | --- |
-| `json-file` | File JSON do Docker quản lý. | Có. | Cần `max-size` + `max-file` để xoay vòng. |
-| `local` | File format nội bộ tối ưu cho Docker. | Có. | Rotation + compression mặc định; có thể cấu hình quota riêng. |
-| `journald` | Host systemd journal. | Thường tại host theo journal settings. | Dùng chính sách `journald.conf`/`journalctl` và disk quotas của journal. |
-| `syslog` | Host/remote syslog tùy cấu hình. | Tùy syslog destination. | Giới hạn tại syslog collector/host. |
-| `fluentd`/`gelf` | Remote collector. | Có thể có dual logging cache. | Quản trị collector, network outage và cache. |
-| `awslogs`/`gcplogs`/`splunk` | Dịch vụ log ngoài theo driver. | Có thể có cache phụ thuộc driver/Engine. | Retention/quota/chi phí trên dịch vụ đích. |
-| `none` | Không lưu log qua Docker driver. | Không có bản đọc qua `docker logs`. | Tránh lưu log nhưng mất kênh quan sát mặc định. |
+| `json-file` | Docker-managed JSON files | Yes | Requires `max-size` + `max-file` to rotate |
+| `local` | Docker's optimized internal file format | Yes | Default rotation + compression; custom quotas supported |
+| `journald` | Host systemd journal | Usually on host per journal settings | Managed via `journald.conf`/`journalctl` policies and journal quotas |
+| `syslog` | Host/remote syslog per configuration | Depends on syslog destination | Managed at the syslog collector/host |
+| `fluentd`/`gelf` | Remote collector | May keep dual logging cache | Manage collector, network outages, and cache |
+| `awslogs`/`gcplogs`/`splunk` | External logging service per driver | May cache depending on driver/Engine | Retention/quotas/costs on destination service |
+| `none` | Discards logs via Docker driver | Nothing readable via `docker logs` | Avoids log storage yet loses default visibility |
 
-Danh sách chính xác phụ thuộc Docker Engine version, OS, plugin và backend. Không coi mọi driver đều có cùng tùy chọn `max-size`, `max-file` hoặc hỗ trợ `docker logs`.
+Exact availability depends on Docker Engine version, OS, plugins, and backends. Never assume every driver shares `max-size`, `max-file`, or `docker logs` support.
 
-### Chọn theo nhu cầu
+### Choosing by Requirement
 
-- **Host standalone/nhóm ứng dụng nhỏ:** cân nhắc `local` với quota phù hợp; Docker Docs khuyến nghị `local` cho nhiều tình huống ngoài Kubernetes do rotation mặc định.
-- **Ứng dụng/kênh có tooling yêu cầu JSON Docker files:** dùng `json-file` nhưng cấu hình giới hạn.
-- **Hệ thống dùng journald:** tích hợp journal và đặt quotas trong journal.
-- **Production cần retention dài, tra cứu nhiều host:** log backend tập trung, quyền truy cập, retention và xử lý outage riêng.
-- **Kubernetes:** kiểm tra yêu cầu container runtime/log collector và lý do tương thích `json-file`; không tự thay driver trên node cluster.
+- **Standalone hosts / small app stacks:** consider `local` with suitable quotas; Docker Docs recommend `local` for many non-Kubernetes setups due to built-in default rotation.
+- **Tooling requiring Docker JSON files:** use `json-file` with explicit limits configured.
+- **Systems standardized on journald:** integrate with journald and set journal disk quotas.
+- **Production needing long retention and multi-host search:** centralized log backend with access control, retention, and outage handling.
+- **Kubernetes:** verify container runtime/log collector requirements and `json-file` compatibility; never arbitrarily swap drivers on cluster nodes.
 
-## 6. `json-file`: vì sao mặc định có rủi ro đầy đĩa?
+## 6. `json-file`: Why Does the Default Risk Filling the Disk?
 
-Docker Engine sử dụng `json-file` làm default logging driver vì lý do tương thích ngược và nhiều tích hợp.
+Docker Engine uses `json-file` as its default logging driver for backward compatibility and broad integration support.
 
-Một dòng log có thể được lưu như:
+A log line may be stored like:
 
 ~~~json
 {
@@ -147,9 +147,9 @@ Một dòng log có thể được lưu như:
 }
 ~~~
 
-Đây là **hình thức minh họa** của một record, không phải script tạo file. Trong file `json-file` thực tế, mỗi dòng thường là một JSON object.
+This is an **illustrative representation** of one record, not a file-creation script. In real `json-file` logs, each line is normally one JSON object.
 
-### Hai option xoay vòng
+### Two Rotation Options
 
 ~~~bash
 docker run --rm \
@@ -159,23 +159,23 @@ docker run --rm \
   alpine:3.21 echo hello
 ~~~
 
-| Option | Ý nghĩa | Default theo tài liệu |
+| Option | Meaning | Documented default |
 | --- | --- | --- |
-| `max-size` | Kích thước tối đa của một log file trước khi rotate. | `-1`, không giới hạn. |
-| `max-file` | Số file log có thể giữ; file cũ nhất bị bỏ khi vượt. | `1`. Chỉ hữu hiệu khi có `max-size`. |
-| `compress` | Nén các file log đã rotate khi hỗ trợ. | `false` đối với `json-file`. |
+| `max-size` | Maximum size of a single log file before rotation | `-1` (unlimited) |
+| `max-file` | Maximum number of log files kept; oldest dropped when exceeded | `1`; effective only when `max-size` is set |
+| `compress` | Compress rotated log files when supported | `false` for `json-file` |
 
-**Điểm dễ quên:** Đặt `max-file=3` nhưng **không đặt `max-size`** chưa bật rotation. `max-file` chỉ có ý nghĩa khi `max-size` dương và được áp dụng.
+**Easy-to-miss detail:** Setting `max-file=3` **without `max-size`** does not enable rotation. `max-file` takes effect only when `max-size` is positive and active.
 
-### Không hiểu quota quá cứng
+### Do Not Treat Quotas as Rigid Byte Guarantees
 
-Nếu đặt `max-size=10m`, `max-file=3`, hãy coi đó là ngân sách xấp xỉ **30 MiB dữ liệu log trên mỗi container** cộng metadata, overhead, quá trình rotation và các nguồn lưu trữ khác. Không sử dụng phép nhân này làm cam kết filesystem sẽ luôn thấp hơn đúng 30 MiB đến byte cuối cùng.
+If you set `max-size=10m` and `max-file=3`, treat it as a budget of roughly **30 MiB of log data per container** plus metadata, overhead, rotation transitions, and other storage consumers. Never treat that multiplication as a guarantee that filesystem usage stays strictly below 30 MiB to the last byte.
 
-Nguồn: [Docker Docs — JSON-file logging driver](https://docs.docker.com/engine/logging/drivers/json-file/).
+Source: [Docker Docs — JSON-file logging driver](https://docs.docker.com/engine/logging/drivers/json-file/).
 
-## 7. `local`: driver có rotation và compression mặc định
+## 7. `local`: Driver with Default Rotation and Compression
 
-Driver `local` ghi log theo format riêng của Docker, được thiết kế giảm overhead và hỗ trợ rotation:
+The `local` driver writes logs in Docker's custom format designed to lower overhead and support built-in rotation:
 
 ~~~bash
 docker run --rm \
@@ -183,17 +183,17 @@ docker run --rm \
   alpine:3.21 echo hello
 ~~~
 
-Giá trị mặc định được Docker Docs mô tả:
+Defaults described by Docker Docs:
 
-| Option | Giá trị mặc định | Ý nghĩa |
+| Option | Default value | Meaning |
 | --- | --- | --- |
-| `max-size` | `20m` | Kích thước trước khi xoay vòng. |
-| `max-file` | `5` | Giữ tối đa năm file log. |
-| `compress` | `true` | Nén file đã rotate. |
+| `max-size` | `20m` | Size threshold before rotating |
+| `max-file` | `5` | Retain up to five log files |
+| `compress` | `true` | Compress rotated files |
 
-Với mặc định này, Docker Docs thường mô tả ngân sách khoảng **100 MB dữ liệu log trước nén trên mỗi container**, không có nghĩa hệ thống bảo đảm đúng con số đó đến từng byte.
+With these defaults, Docker Docs describe an approximate budget of **100 MB of uncompressed log data per container**, not a byte-exact guarantee.
 
-Muốn retention ngắn hơn:
+For shorter retention:
 
 ~~~bash
 docker run --rm \
@@ -203,27 +203,27 @@ docker run --rm \
   alpine:3.21 echo hello
 ~~~
 
-**Không tự mở file `local` bằng trình đọc JSON**: format này không phải `json-file`. Dùng `docker logs` hoặc hệ thống API được hỗ trợ. Docker daemon quản lý các file này; tác động thủ công có thể làm hỏng cơ chế đọc/xoay vòng.
+**Do not open `local` files with a JSON reader:** this format is not `json-file`. Use `docker logs` or supported APIs. The Docker daemon manages these files; manual manipulation can break reading/rotation.
 
-Nguồn: [Docker Docs — Local file logging driver](https://docs.docker.com/engine/logging/drivers/local/).
+Source: [Docker Docs — Local file logging driver](https://docs.docker.com/engine/logging/drivers/local/).
 
-## 8. `local` và `json-file`: so sánh theo câu hỏi vận hành
+## 8. `local` vs. `json-file`: Operational Comparison
 
-| Tiêu chí | `json-file` | `local` |
+| Criterion | `json-file` | `local` |
 | --- | --- | --- |
-| Format | JSON text mỗi record. | Binary/custom format tối ưu của Docker. |
-| Default của Engine thông thường | Thường là driver mặc định. | Phải chọn hoặc đặt làm daemon default. |
-| Rotation mặc định | **Không** khi `max-size=-1`. | **Có** theo `20m` và `5`. |
-| Nén file đã rotate | Có option `compress`, mặc định false. | Có option `compress`, mặc định true. |
-| `docker logs` | Đọc được. | Đọc được. |
-| Dùng chương trình ngoài đọc file driver | Không nên sửa/đọc trực tiếp để quản lý. | Không xem như JSON, không tác động thủ công. |
-| Khi nào dùng | Cần tương thích tooling, Kubernetes integration hoặc policy hiện có. | Muốn rotation an toàn/ít overhead trên Engine thông thường. |
+| Format | JSON text per record | Docker-optimized binary/custom format |
+| Typical Engine default | Usually the default driver | Must be selected or set as daemon default |
+| Default rotation | **No** when `max-size=-1` | **Yes**, `20m` and `5` |
+| Compresses rotated files | Optional `compress`, default false | Optional `compress`, default true |
+| `docker logs` | Readable | Readable |
+| External tools reading driver files | Should not edit/read directly for management | Not JSON; never modify manually |
+| When to use | Tooling compatibility, Kubernetes integration, or existing policy | Safe default rotation and lower overhead on standard Engines |
 
-Không đổi driver chỉ vì `local` “tốt hơn mọi nơi”. Ví dụ collector cũ tự đọc cấu trúc `json-file` (không phải cách tích hợp khuyến nghị lâu dài) có thể không hiểu `local`. Quy trình chuyển đổi cần kiểm tra cách thu log của hạ tầng.
+Do not switch drivers merely because `local` "sounds better everywhere." An older collector parsing `json-file` directly (though not ideal long-term) may fail to parse `local`. Migration plans must verify how your infrastructure ingests logs.
 
-## 9. Cấu hình mặc định của daemon: `daemon.json`
+## 9. Daemon Defaults: `daemon.json`
 
-Nếu **được phép quản trị Docker Engine** và đã chuẩn bị kế hoạch thay đổi, có thể đặt logging driver mặc định:
+If **authorized to administer Docker Engine** with an approved change plan, you can set the default logging driver:
 
 ~~~json
 {
@@ -236,7 +236,7 @@ Nếu **được phép quản trị Docker Engine** và đã chuẩn bị kế h
 }
 ~~~
 
-Hoặc nếu cần giữ `json-file`:
+Or if keeping `json-file`:
 
 ~~~json
 {
@@ -248,7 +248,7 @@ Hoặc nếu cần giữ `json-file`:
 }
 ~~~
 
-**Cú pháp quan trọng:** Trong `daemon.json`, các giá trị `log-opts` phải biểu diễn dưới dạng **chuỗi JSON**, kể cả số `"3"` và boolean `"true"`. Đừng dùng:
+**Important syntax:** In `daemon.json`, `log-opts` values must be **JSON strings**, including numbers like `"3"` and booleans like `"true"`. Never write:
 
 ~~~json
 {
@@ -259,41 +259,41 @@ Hoặc nếu cần giữ `json-file`:
 }
 ~~~
 
-Đoạn cuối là **phản ví dụ cho kiểu dữ liệu** của log-opts, không phải một cấu hình daemon hợp lệ để triển khai.
+This last snippet is a **type anti-example** for `log-opts`, not a valid daemon configuration to deploy.
 
-### Không ghi đè cả `daemon.json` của hệ thống
+### Do Not Overwrite the Entire System `daemon.json`
 
-Một daemon đang hoạt động có thể có `hosts`, `data-root`, registry mirrors, insecure registries (nếu được kiểm soát), runtimes, cgroups và nhiều cấu hình khác. **Chỉ merge cặp trường `log-driver`/`log-opts` phù hợp vào cấu hình hiện hữu**, validate và review, không copy/paste một JSON nhỏ lên toàn bộ file để xóa các setting vận hành khác.
+A live daemon may already have `hosts`, `data-root`, registry mirrors, insecure registries (if controlled), runtimes, cgroups, and other settings. **Merge only the approved `log-driver`/`log-opts` fields into the existing configuration**, validate, and review—never paste a minimal JSON over the whole file and wipe operational settings.
 
-## 10. `daemon.json` nằm ở đâu và có hiệu lực thế nào?
+## 10. Where Does `daemon.json` Live and How Does It Take Effect?
 
-| Môi trường | Vị trí/cách cấu hình phổ biến |
+| Environment | Common config location/method |
 | --- | --- |
-| Docker Engine rootful Linux | `/etc/docker/daemon.json`. |
-| Docker Engine Linux rootless | `~/.config/docker/daemon.json`, có thể thay bằng `XDG_CONFIG_HOME/docker/daemon.json`. |
-| Docker Engine trên Windows | `C:\ProgramData\docker\config\daemon.json` đối với setup phù hợp. |
-| Docker Desktop | Docker Desktop → **Settings → Docker Engine**, theo giao diện/phiên bản. |
-| Remote Docker context | Cấu hình trên **daemon remote**, không phải máy đang chạy Docker CLI. |
+| Rootful Linux Docker Engine | `/etc/docker/daemon.json` |
+| Rootless Linux Docker Engine | `~/.config/docker/daemon.json`, or `$XDG_CONFIG_HOME/docker/daemon.json` |
+| Docker Engine on Windows | `C:\ProgramData\docker\config\daemon.json` for matching setups |
+| Docker Desktop | Docker Desktop → **Settings → Docker Engine**, per UI/version |
+| Remote Docker context | Configured on the **remote daemon**, not the laptop running Docker CLI |
 
-Daemon có thể dùng `--config-file` hoặc flags khác và không nhất thiết lấy file ở đường dẫn mặc định. Một setting đồng thời xuất hiện dưới dạng startup flag và file config có thể gây xung đột, khiến daemon từ chối khởi động.
+The daemon may use `--config-file` or other flags rather than the default path. Setting the same option in both startup flags and the config file can cause conflicts, preventing the daemon from starting.
 
-### Quy trình thay đổi production
+### Production Change Workflow
 
-1. Xác định chính xác Docker context, host/VM, daemon và chính sách restart.
-2. Lấy **backup cấu hình** bằng quy trình quản trị được phép.
-3. Review JSON, quyền truy cập file và xung đột startup flags.
-4. **Lập maintenance window**: restart daemon có thể ảnh hưởng container/clients, tùy cấu hình như live-restore/restart policies.
-5. Triển khai và restart Docker bằng hệ thống service manager hoặc Docker Desktop được quản trị.
-6. Kiểm tra `docker info` và container **được tạo mới**.
-7. Lên kế hoạch **recreate container cũ** để nhận default mới; không coi daemon restart là đủ.
+1. Confirm the exact Docker context, host/VM, daemon, and restart policy.
+2. Take a **config backup** via an authorized administration workflow.
+3. Review JSON syntax, file permissions, and startup flag conflicts.
+4. **Schedule a maintenance window:** restarting the daemon can disrupt containers/clients depending on `live-restore`/restart policies.
+5. Deploy and restart Docker via the managed service manager or Docker Desktop.
+6. Verify `docker info` and a **newly created** container.
+7. Schedule **recreating existing containers** to adopt the new defaults; do not treat a daemon restart alone as sufficient.
 
-**Không thực hiện sửa `daemon.json` hoặc `systemctl restart docker` trên production như một bước lab.** Bài lab chính chỉ dùng per-container overrides, không thay đổi daemon toàn cục.
+**Never edit `daemon.json` or run `systemctl restart docker` in production as a lab step.** The main lab in this lesson uses only per-container overrides without altering global daemon settings.
 
-Nguồn: [Docker Docs — Daemon configuration overview](https://docs.docker.com/engine/daemon/), [Configure logging drivers](https://docs.docker.com/engine/logging/configure/).
+Sources: [Docker Docs — Daemon configuration overview](https://docs.docker.com/engine/daemon/), [Configure logging drivers](https://docs.docker.com/engine/logging/configure/).
 
-## 11. Cấu hình log theo từng container bằng `docker run`
+## 11. Per-Container Log Configuration via `docker run`
 
-Khi muốn thử một chính sách mà không đổi daemon:
+To test a policy without altering the daemon:
 
 ~~~bash
 docker run --rm \
@@ -309,19 +309,19 @@ docker run --rm \
   alpine:3.21 echo hello-local
 ~~~
 
-**Lưu ý:** Những container `--rm` đã bị xóa sau khi hoàn thành, nên không còn để kiểm tra `HostConfig.LogConfig`. Trong lab chính sẽ dùng `--name` **không `--rm` ngay** để xem metadata, sau đó mới dọn.
+**Note:** `--rm` containers are removed immediately upon exit, leaving nothing behind to inspect `HostConfig.LogConfig`. In the main lab, we will use `--name` **without immediate `--rm`** to inspect metadata before cleaning up.
 
-### Cấu hình có thể thay đổi theo container
+### Configuration Can Vary Per Container
 
-- Container A dùng `json-file` với max-size 5m.
-- Container B dùng `local` với max-size 20m.
-- Container C dùng remote driver và local cache được giới hạn.
+- Container A uses `json-file` with `max-size` 5m.
+- Container B uses `local` with `max-size` 20m.
+- Container C uses a remote driver with bounded local cache.
 
-Không lấy daemon default làm kết luận về từng container; luôn inspect container cụ thể. Nếu dùng Compose, `logging` trong service có thể override daemon default.
+Never assume a container uses the daemon default without inspecting that container. In Compose, service-level `logging` overrides the daemon default.
 
-## 12. Cấu hình trong Docker Compose
+## 12. Configuration in Docker Compose
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
@@ -342,55 +342,55 @@ services:
         max-file: "5"
 ~~~
 
-Đây là **mẫu cấu hình service**, không phải lab chạy ngay vì image ví dụ không tồn tại. Compose `logging.driver` và `logging.options` được dùng để cấu hình log driver khi Docker Engine tạo container.
+This is a **service configuration pattern**, not an immediately runnable lab because the example images do not exist. Compose `logging.driver` and `logging.options` configure the log driver when Docker Engine creates the containers.
 
-### Vì sao nên viết ngay trong Compose file?
+### Why Define Logging Directly in the Compose File?
 
-- Chính sách **có thể review cùng source** và được triển khai nhất quán.
-- Worker gây log nhiều có thể có retention khác API.
-- Không phụ thuộc cấu hình daemon default trừ phần chủ ý kế thừa.
-- Khi gặp sự cố, có thể tra cấu hình kỳ vọng từ repo và so với runtime.
+- The policy **can be reviewed alongside source code** and deployed consistently.
+- A noisy worker can have different retention than the API.
+- It does not depend silently on daemon defaults unless intentionally inherited.
+- During incidents, expected configuration can be checked in Git and compared against runtime.
 
-**Chú ý kiểu dữ liệu:** Viết `max-file: "3"` thay vì số trần và `max-size: "10m"` để đi qua implementation/daemon nhất quán.
+**Type note:** Write `max-file: "3"` as a quoted string rather than a bare number, and `max-size: "10m"`, for consistent handling across Compose and the daemon.
 
-### Cảnh báo khác nhau giữa `config` và runtime
+### Caution: Difference Between `config` and Runtime
 
 ~~~bash
 docker compose config
 docker compose ps -a
 ~~~
 
-`docker compose config` chỉ chứng minh file đã được parse/merge. Nó **không bảo đảm daemon hỗ trợ driver, đã tạo container đúng settings hoặc backend remote có retention**.
+`docker compose config` only proves the YAML parsed/merged cleanly. It **does not guarantee the daemon supports the driver, containers were created with those settings, or remote backends enforce retention**.
 
-Nguồn: [Docker Docs — Compose container spec: logging](https://docs.docker.com/reference/compose-file/container-spec/#logging).
+Source: [Docker Docs — Compose container spec: logging](https://docs.docker.com/reference/compose-file/container-spec/#logging).
 
-## 13. Thay đổi mặc định chỉ áp dụng cho container được tạo mới
+## 13. Default Changes Apply Only to Newly Created Containers
 
-Đây là **điểm vận hành bắt buộc phải nhớ**:
+This is a **mandatory operational rule**:
 
 ~~~text
-T0: Tạo container A bằng json-file không rotation
-T1: Thay daemon default thành local, restart daemon
-T2: Container A vẫn giữ LogConfig lúc được tạo
-T3: Tạo container B mới -> nhận daemon default mới
-T4: Recreate A với cấu hình mới -> A mới nhận LogConfig mới
+T0: Create container A with unrotated json-file
+T1: Change daemon default to local, restart daemon
+T2: Container A still retains the LogConfig from creation
+T3: Create new container B -> inherits the new daemon default
+T4: Recreate A with new config -> A now receives the new LogConfig
 ~~~
 
-Docker Docs nói rõ cấu hình log driver/options mặc định **không áp hồi tố** lên container đã tạo. Ngay cả khi container A được `docker start` hoặc daemon được restart, container A chưa tự chuyển sang driver mới.
+Docker Docs state clearly that default log driver/options **do not apply retroactively** to existing containers. Even after `docker start` on container A or a daemon restart, container A does not switch drivers on its own.
 
-**Trong Compose:** Sau khi đổi `logging` trong service, chạy `docker compose up -d` trong quy trình rollout để Compose tạo lại container khi cần, sau đó inspect đúng **ID mới**. Khi muốn chủ động bảo đảm recreate trong lab, có thể dùng:
+**In Compose:** After updating `logging` on a service, run `docker compose up -d` per your rollout procedure so Compose recreates the container when needed, then inspect the **new container ID**. When forcing recreation intentionally in a lab, you can use:
 
 ~~~bash
 docker compose up -d --force-recreate
 ~~~
 
-**Không chạy `--force-recreate` không kiểm soát trên production**: recreate gây ngắt dịch vụ, ảnh hưởng ephemeral state và cần plan drain/rollback. Named volumes được quản lý riêng, nhưng container writable layer sẽ được thay thế.
+**Never run `--force-recreate` recklessly in production:** recreation disrupts service, wipes ephemeral state, and requires a drain/rollback plan. Named volumes persist separately, yet the container writable layer is replaced.
 
-**`docker update` không phải cách tổng quát để thay log driver/rotation của một container đã tồn tại.** Đổi chính sách logging cần tạo lại container với cấu hình phù hợp.
+**`docker update` is not a general way to change the log driver/rotation of an existing container.** Changing logging policy requires recreating the container with the desired configuration.
 
-## 14. Xem daemon default và thực tế theo container
+## 14. Checking Daemon Defaults vs. Actual Per-Container Settings
 
-### Xem Docker Engine đang dùng
+### Check Active Docker Engine
 
 ~~~bash
 docker context show
@@ -398,9 +398,9 @@ docker info --format 'Engine={{.Name}} LoggingDriver={{.LoggingDriver}}'
 docker version
 ~~~
 
-Lệnh `docker info` cho biết default driver của **daemon hiện tại**, không chứng minh mọi container đều dùng driver đó.
+`docker info` reports the **current daemon's** default driver; it does not prove every container uses that driver.
 
-### Xem container đã tạo
+### Inspect an Existing Container
 
 ~~~bash
 docker inspect \
@@ -408,91 +408,91 @@ docker inspect \
   CONTAINER_NAME
 ~~~
 
-Ví dụ giá trị:
+Example output:
 
 ~~~text
 Driver=json-file Options={"max-file":"3","max-size":"10m"}
 ~~~
 
-Thay `CONTAINER_NAME` bằng **tên/ID container thật** bạn sở hữu; các option có thể có thứ tự khác. Nếu hiện `Driver=local` và options không có `max-size`, driver vẫn có **default riêng** theo Docker docs, không được kết luận “local unlimited”.
+Replace `CONTAINER_NAME` with a **real container name/ID** you own; option keys may appear in another order. If `Driver=local` shows no `max-size` in options, the driver still enforces its **own built-in defaults** per Docker docs—do not conclude `local` is unlimited.
 
-### Xem nguồn log path
+### Check Log File Path
 
 ~~~bash
 docker inspect --format 'LogPath={{.LogPath}}' CONTAINER_NAME
 ~~~
 
-`LogPath` có thể trả về đường dẫn có ý nghĩa với driver file-based hoặc rỗng/khác tùy driver/backend. **Đừng cố mở hoặc xóa file đó**; Docker daemon phải quản lý nó. Với Docker Desktop, đường dẫn thuộc Linux VM chứ không nhất thiết là file bạn sửa từ macOS/Windows.
+`LogPath` returns a path for file-based drivers, or may be empty/different depending on driver/backend. **Do not try to open or delete that file**; the Docker daemon must manage it. On Docker Desktop, the path belongs inside the Linux VM rather than directly on macOS/Windows.
 
-## 15. Đọc log bằng Docker CLI một cách có kiểm soát
+## 15. Reading Logs via Docker CLI with Control
 
 ~~~bash
-# Chỉ xem 20 dòng mới nhất.
+# Read only the latest 20 lines.
 docker logs --tail 20 CONTAINER_NAME
 
-# Đọc từ 10 phút gần đây, có timestamp.
+# Read from the past 10 minutes with timestamps.
 docker logs --since 10m --timestamps --tail 100 CONTAINER_NAME
 
-# Theo dõi log mới, thoát bằng Ctrl+C.
+# Follow new logs; exit with Ctrl+C.
 docker logs --follow --tail 20 CONTAINER_NAME
 ~~~
 
-**Không chạy `docker logs CONTAINER_NAME` không giới hạn trên một container đã tích lũy log khổng lồ**, đặc biệt khi đang xử lý incident. Nó có thể truyền rất nhiều dữ liệu qua API/terminal. Dùng `--tail`, `--since`, `--until` và `--timestamps` cho mục tiêu điều tra.
+**Never run unbounded `docker logs CONTAINER_NAME` on a container with massive accumulated logs**, especially during an incident. It can stream huge volumes across the API/terminal. Always use `--tail`, `--since`, `--until`, and `--timestamps` during investigation.
 
-Lệnh `docker logs` đọc được `json-file`, `local` và `journald` trong cấu hình được hỗ trợ; với remote drivers có thể cần **dual logging cache**. Nếu driver `none` hoặc cache/driver không hỗ trợ đọc, kết quả có thể rỗng hoặc báo lỗi. Không kết luận ứng dụng “không hề phát log” từ một lệnh thất bại.
+`docker logs` reads `json-file`, `local`, and `journald` in supported setups; remote drivers may require **dual logging cache**. With `none` or unsupported drivers/caches, output may be empty or error out. Never conclude the app "produced no logs" solely because a command failed.
 
-### Docker logs không phải hệ thống audit lâu dài
+### `docker logs` Is Not a Long-Term Audit System
 
-Rotation loại bỏ log cũ theo cấu hình. Khi cần forensic retention, compliance hoặc tìm kiếm tập trung, phải có hệ thống thu thập/lưu trữ phù hợp; `docker logs` không thể lấy lại các bản ghi đã bị rotation xóa khỏi local store.
+Rotation discards old logs per configuration. When forensic retention, compliance, or centralized search is required, use an appropriate log collection/storage system; `docker logs` cannot retrieve records already rotated out of the local store.
 
-## 16. Rotation là giới hạn dung lượng, không đồng nghĩa retention theo thời gian
+## 16. Rotation Is a Size Cap, Not Time-Based Retention
 
-Với `max-size=5m` và `max-file=3`:
+With `max-size=5m` and `max-file=3`:
 
 ~~~text
-log phát sinh
+logs emitted
     |
     v
-active.log đạt ngưỡng -> rotated.1
+active.log reaches threshold -> rotated.1
     |
     v
-active.log lại đạt ngưỡng -> rotated.2
+active.log reaches threshold again -> rotated.2
     |
     v
-tiếp tục -> file cũ nhất bị loại khi vượt số file cho phép
+continues -> oldest file discarded when file count exceeds limit
 ~~~
 
-Đây là sơ đồ **nguyên lý**, không phải tên file nội bộ thực sự của Docker. Không dùng tên `rotated.1` để truy cập trực tiếp disk.
+This is a **conceptual diagram**, not Docker's exact internal filenames. Never reference `rotated.1` to access files directly on disk.
 
-### Trường hợp hay bị bỏ qua
+### Frequently Overlooked Cases
 
-Container ghi **rất nhiều log**: giới hạn 15 MiB có thể chỉ giữ vài phút.
+A **high-volume** container: a 15 MiB budget may hold only a few minutes of logs.
 
-Container ghi **rất ít log**: 15 MiB có thể lưu log trong nhiều tuần, tùy lifecycle.
+A **low-volume** container: 15 MiB may retain weeks of logs, depending on lifecycle.
 
-Do đó `max-size`/`max-file` chủ yếu đặt ngân sách **dung lượng**, không đảm bảo “giữ đúng 7 ngày”. Nếu bắt buộc retention theo ngày/tháng và khả năng truy xuất, dùng log backend có chính sách time-based retention và xác nhận dữ liệu đã tới đích.
+Hence `max-size`/`max-file` primarily enforce a **disk budget**, not a "keep exactly 7 days" guarantee. If strict day/month retention and searchability are required, use a log backend with time-based retention and verify delivery.
 
-Nén log đã rotate giảm mức chiếm chỗ trung bình nhưng có CPU/disk overhead và không làm log được giữ vô hạn.
+Compressing rotated logs lowers average disk footprint at the cost of CPU/disk overhead, and still does not retain logs forever.
 
-## 17. Logging remote: giảm áp lực tại host nhưng thêm phụ thuộc
+## 17. Remote Logging: Relieving Host Pressure While Adding Dependencies
 
-Một driver gửi log tới collector có thể mang lại:
+A driver forwarding logs to a collector can provide:
 
-- Tìm kiếm log nhiều container/host.
-- Thời hạn lưu trữ theo ngày, dung lượng hoặc tier.
-- Phân quyền truy cập, truy vấn, alerting và dashboards.
-- Hỗ trợ audit/incident response.
+- Multi-container/multi-host log search.
+- Retention by days, size, or storage tier.
+- Access control, querying, alerting, and dashboards.
+- Audit and incident-response support.
 
-Nhưng cần giải quyết:
+Yet you must handle:
 
-- Collector unavailable hoặc network partition.
-- Authentication/certificates và credential rotation.
-- Kế hoạch backpressure, retry và buffer.
-- Dung lượng cache **ở host**, nếu bật.
-- Retention/cost/exfiltration risk ở đích.
-- Tính đầy đủ khi collector mất kết nối hoặc log bị drop.
+- Collector unavailability or network partitions.
+- Authentication/certificates and credential rotation.
+- Backpressure, retries, and buffering plans.
+- **Host-side** cache usage, if enabled.
+- Retention/cost/exfiltration risks at the destination.
+- Completeness during collector outages or dropped records.
 
-### Mẫu service minh họa
+### Illustrative Service Example
 
 ~~~yaml
 services:
@@ -505,24 +505,24 @@ services:
         tag: "api.demo"
 ~~~
 
-Đây là **minh họa driver**, không chạy trên host chưa có collector `fluentd`. `127.0.0.1` trong log-driver configuration thường được Docker daemon xử lý phía host daemon, **không phải loopback của container app**. Remote driver và phiên bản Engine quyết định chính xác connection/buffering/availability behavior.
+This is a **driver illustration**; do not run on a host without a `fluentd` collector. `127.0.0.1` in log-driver config is normally resolved by the Docker daemon on the **daemon host**, not inside the app container's loopback. Exact connection, buffering, and availability behavior depend on the remote driver and Engine version.
 
-**Đừng chuyển sang remote log driver với hy vọng local disk luôn bằng 0**: Docker có thể tạo cache cho `docker logs`, còn collector/host journal vẫn có dung lượng cần quản lý.
+**Do not switch to a remote log driver expecting local disk usage to stay zero:** Docker may keep a cache for `docker logs`, and collectors/host journals also consume managed space.
 
-## 18. Dual logging cache khi dùng remote driver
+## 18. Dual Logging Cache When Using Remote Drivers
 
-Docker Engine có cơ chế **dual logging**: nếu driver không hỗ trợ đọc log trực tiếp qua `docker logs`, Engine có thể dùng một local cache theo cơ chế `local` để đáp ứng nhu cầu tra cứu.
+Docker Engine provides **dual logging**: when a driver does not support reading logs directly via `docker logs`, the Engine can maintain a local cache using the `local` format so `docker logs` still works.
 
-Theo Docker Docs, cache thường được bật mặc định khi cần, với mức mặc định:
+Per Docker Docs, this cache is usually enabled by default when needed, with defaults:
 
-| Option cache | Default | Ý nghĩa |
+| Cache option | Default | Meaning |
 | --- | --- | --- |
-| `cache-disabled` | `false` | Có local cache nếu phù hợp. |
-| `cache-max-size` | `20m` | Kích thước trước rotation. |
-| `cache-max-file` | `5` | Số file cache được giữ. |
-| `cache-compress` | `true` | Nén file đã rotate. |
+| `cache-disabled` | `false` | Enables local cache when applicable |
+| `cache-max-size` | `20m` | Size before rotation |
+| `cache-max-file` | `5` | Number of cache files retained |
+| `cache-compress` | `true` | Compress rotated cache files |
 
-Ví dụ cấu hình minh họa khi đã có **remote driver/collector thực**:
+Illustrative configuration when running an actual **remote driver/collector**:
 
 ~~~text
 --log-opt cache-max-size=5m
@@ -530,42 +530,42 @@ Ví dụ cấu hình minh họa khi đã có **remote driver/collector thực**:
 --log-opt cache-compress=true
 ~~~
 
-**Không tự gắn các option cache lên `json-file`/`local` và giả định chúng tạo dual cache thứ hai.** Dual logging được dùng khi driver không hỗ trợ đọc, không thay thế native read của `json-file`/`local`/`journald`.
+**Do not attach cache options to `json-file`/`local` assuming they create a second dual cache.** Dual logging applies when a driver lacks native read support, rather than replacing native reads on `json-file`/`local`/`journald`.
 
-### Caveat quan trọng
+### Critical Caveat
 
-Docker Docs nêu rằng dual logging cache có thể không ghi được bản sao nếu **remote logging write bị lỗi**; cache không phải hàng đợi bảo đảm at-least-once. Cơ chế ring buffer/khả năng ghi local còn có giới hạn và có thể mất log trong một số tình huống.
+Docker Docs note that the dual logging cache may fail to record copies if the **remote logging write fails**; the cache is not a guaranteed at-least-once queue. Ring-buffer/local-write mechanics have limits and can lose logs under certain conditions.
 
-Nếu muốn **đảm bảo nhận log**, phải xác định delivery semantics của hệ thống log tập trung, retry/ack, buffer trên disk và chính sách khi mất kết nối; không suy ra từ sự tồn tại của dual logging cache.
+To **guarantee log delivery**, evaluate the centralized logging system's delivery semantics, retries/acks, disk buffering, and outage policies—never infer durability merely from dual logging cache existing.
 
-Nguồn: [Docker Docs — Use docker logs with remote logging drivers](https://docs.docker.com/engine/logging/dual-logging/).
+Source: [Docker Docs — Use docker logs with remote logging drivers](https://docs.docker.com/engine/logging/dual-logging/).
 
-## 19. `journald`: quota được quản lý ở tầng journal
+## 19. `journald`: Quotas Are Managed at the Journal Layer
 
-Trên một Linux host dùng systemd:
+On a Linux host using systemd:
 
 ~~~bash
-# Chỉ đọc tổng dung lượng journal.
+# Read-only check of total journal disk usage.
 journalctl --disk-usage
 ~~~
 
-Container có driver `journald` gửi log đến host journal, nơi có chính sách kích thước/retention riêng. Các khóa cấu hình thường liên quan gồm `SystemMaxUse`, `SystemKeepFree`, `RuntimeMaxUse` và thời hạn retention theo chính sách của systemd/journald.
+Containers using the `journald` driver send logs to the host journal, which enforces its own size/retention rules. Relevant settings typically include `SystemMaxUse`, `SystemKeepFree`, `RuntimeMaxUse`, and retention periods per systemd/journald configuration.
 
-**Phải hiểu ngữ cảnh:**
+**Understand the context:**
 
-- Không có `journald` trên mọi môi trường/host.
-- Journal có thể lưu persistent hoặc volatile; disk usage nhìn thấy khác.
-- Những chương trình khác ngoài Docker cũng ghi vào journal.
-- Docker `max-size`/`max-file` của `json-file` **không phải** chính sách retention của journald.
+- `journald` is not present on every host/environment.
+- Journals can be persistent or volatile; observed disk usage differs.
+- Non-Docker services also write to the same journal.
+- Docker's `json-file` `max-size`/`max-file` **are not** `journald` retention settings.
 
-**Không dùng `journalctl --vacuum-*` trên host production như một lệnh dọn lab.** Vacuum/xóa journal có thể làm mất bằng chứng điều tra của nhiều hệ thống khác; phải theo runbook/admin policy.
+**Never run `journalctl --vacuum-*` on a production host as a casual lab cleanup.** Vacuuming journals can destroy forensic evidence for other host services; follow admin runbooks and policies.
 
-## 20. Blocking và non-blocking: tradeoff throughput và mất log
+## 20. Blocking vs. Non-Blocking: Tradeoff Between Throughput and Log Loss
 
-Docker Engine hỗ trợ hai chế độ delivery từ container stdout/stderr tới logging driver:
+Docker Engine supports two delivery modes from container stdout/stderr to the logging driver:
 
-- **Blocking (default):** dòng log được chuyển trực tiếp; driver chậm có thể tạo backpressure khiến ứng dụng ghi stdout/stderr bị chặn.
-- **Non-blocking:** dùng một buffer trung gian giới hạn; nếu buffer đầy, **log mới có thể bị drop** thay vì làm ứng dụng block.
+- **Blocking (default):** log lines are delivered synchronously; a slow driver can exert backpressure, blocking the application when writing to stdout/stderr.
+- **Non-blocking:** uses a bounded intermediate buffer; if the buffer fills, **new logs can be dropped** rather than blocking the application.
 
 ~~~bash
 docker run --rm \
@@ -575,22 +575,22 @@ docker run --rm \
   alpine:3.21 echo hello
 ~~~
 
-`max-buffer-size` mặc định được Docker Docs mô tả là `1m` khi dùng non-blocking. Buffer này là **bộ nhớ trung gian**, không phải retention quota của driver và không thay `max-size/max-file`.
+`max-buffer-size` defaults to `1m` in non-blocking mode per Docker Docs. This buffer is **intermediate RAM**, not the driver's disk retention quota and not a replacement for `max-size`/`max-file`.
 
-| Câu hỏi | Blocking | Non-blocking |
+| Question | Blocking | Non-blocking |
 | --- | --- | --- |
-| Driver bị chậm? | App có thể bị chặn khi ghi log. | App thường ít bị tác động bởi log backpressure. |
-| Buffer đầy? | Không có buffer trung gian kiểu non-blocking. | Có thể drop bản ghi mới. |
-| Phù hợp? | Ưu tiên đầy đủ log, có kiểm soát throughput/driver. | Ưu tiên không chặn ứng dụng, có thể chấp nhận mất một số log. |
-| Có bảo đảm mọi log? | Không tự bảo đảm toàn chuỗi đích bền vững. | **Không**: có nguy cơ mất log rõ ràng. |
+| Slow driver? | App may block on log writes | App is largely shielded from log backpressure |
+| Buffer full? | No non-blocking intermediate buffer | New log records may be dropped |
+| Best suited for? | Prioritizing complete logs with controlled throughput/driver | Prioritizing non-blocking app execution when some log loss is acceptable |
+| Guarantees every log? | Does not guarantee the whole downstream pipeline | **No**: explicit risk of dropping logs |
 
-**Không dùng non-blocking như giải pháp duy nhất cho audit log bắt buộc.** Nếu mất log ảnh hưởng điều tra tuân thủ, cân nhắc transactional audit/event store, durable queue, backpressure được giám sát và cơ chế giao nhận có xác nhận.
+**Do not rely solely on non-blocking mode for mandatory audit logs.** If log loss violates compliance or investigations, use transactional audit/event stores, durable queues, monitored backpressure, and acknowledged delivery.
 
-Nguồn: [Docker Docs — Configure logging drivers: delivery mode](https://docs.docker.com/engine/logging/configure/#configure-the-delivery-mode-of-log-messages-from-container-to-log-driver).
+Source: [Docker Docs — Configure logging drivers: delivery mode](https://docs.docker.com/engine/logging/configure/#configure-the-delivery-mode-of-log-messages-from-container-to-log-driver).
 
-## 21. File logs do ứng dụng ghi: rotation Docker có thể không kiểm soát
+## 21. Application-Written File Logs: Docker Rotation May Have No Control
 
-Ứng dụng có thể ghi:
+An application may write directly to:
 
 ~~~text
 /app/logs/service.log
@@ -598,130 +598,130 @@ Nguồn: [Docker Docs — Configure logging drivers: delivery mode](https://docs
 /data/access-2026-11-30.log
 ~~~
 
-Nếu những file đó nằm trong container writable layer hoặc named volume, thay đổi `max-size/max-file` của Docker stdout driver **không làm chúng tự rotate**.
+If those files live inside the container writable layer or a named volume, tuning `max-size`/`max-file` on the Docker stdout driver **will not rotate them**.
 
-### Các mô hình hợp lệ
+### Valid Patterns
 
-1. Cấu hình app ghi stdout/stderr, để Docker logging driver quản lý; đơn giản với container ephemeral.
-2. Nếu app bắt buộc ghi file, dùng rotation của **chính ứng dụng** hoặc cơ chế logging collector/sidecar được quản lý, giới hạn dung lượng file/retention.
-3. Dùng volume/bind mount khi cần dữ liệu tồn tại qua recreate, nhưng phải có owner/backup/cleanup rõ ràng.
-4. Với audit records không được mất, dùng một durable audit sink thích hợp thay vì chỉ file log container.
+1. Configure apps to write to stdout/stderr and let the Docker logging driver manage them; clean for ephemeral containers.
+2. If the app must write files, use **application-level rotation** or a managed logging collector/sidecar capping file size and retention.
+3. Use volumes/bind mounts when logs must survive recreation, with clear owners, backups, and cleanup.
+4. For unlosable audit records, write to a durable audit sink rather than container log files alone.
 
-**Ví dụ không khuyến nghị:**
+**Not recommended:**
 
 ~~~dockerfile
 CMD ["sh", "-c", "myapp > /var/log/app.log 2>&1"]
 ~~~
 
-Tùy image, command này có thể biến toàn bộ stdout/stderr thành file trong writable layer; `docker logs` không nhìn thấy dòng đó, còn file vẫn tăng dung lượng. Không dùng khi chưa có chiến lược file rotation và retention.
+Depending on the image, this redirects all stdout/stderr into a file inside the writable layer; `docker logs` sees nothing while the file grows unchecked. Never use this pattern without an explicit file rotation and retention strategy.
 
-## 22. Tránh tự xoay vòng các file log Docker ở cấp filesystem
+## 22. Avoid Rotating Docker Log Files Manually at the Filesystem Level
 
-Với `json-file`, Docker Docs cảnh báo các file log của driver chỉ nên được **Docker daemon** quản lý; công cụ ngoài can thiệp có thể gây lỗi.
+For `json-file`, Docker Docs warn that driver log files must be managed solely by the **Docker daemon**; external tools touching them can cause errors.
 
-Những hành động rủi ro:
+Risky actions:
 
 ~~~text
-# KHÔNG CHẠY như runbook chuẩn:
+# DO NOT RUN as a standard runbook:
 rm -f /var/lib/docker/containers/*/*-json.log
 truncate -s 0 /var/lib/docker/containers/CONTAINER_ID/*-json.log
 logrotate -f /var/lib/docker/containers/*/*-json.log
 ~~~
 
-Tại sao?
+Why?
 
-- Daemon có thể đang giữ file descriptor hoặc vị trí ghi.
-- Xóa file đang mở chưa chắc giải phóng dung lượng ngay; có thể tạo log mất đồng bộ.
-- Docker Desktop/rootless/custom data-root không đặt file ở path ví dụ.
-- External rotation có thể đụng cơ chế rotation của Docker.
-- Xóa trực tiếp làm mất bằng chứng và vi phạm retention/audit policy.
+- The daemon may hold open file descriptors and write offsets.
+- Deleting an open file may not free disk space immediately and can desynchronize logging.
+- Docker Desktop, rootless mode, and custom `data-root` setups do not place files at the example path.
+- External rotation can race with Docker's own rotation mechanism.
+- Direct deletion destroys evidence and violates retention/audit policies.
 
-**Cách bền vững:** Cấu hình logging driver rotation rồi recreate container theo kế hoạch; với sự cố tức thời, tìm nguồn chiếm disk và xử lý theo runbook đã phê duyệt, bảo toàn evidence trước hành động làm mất dữ liệu.
+**Sustainable approach:** configure logging driver rotation and recreate containers per plan; during an urgent disk incident, identify the consumer and act via an approved runbook while preserving evidence before destructive steps.
 
-## 23. Bảo mật dữ liệu log và chi phí phát sinh
+## 23. Log Data Security and Cost Controls
 
-Một log pipeline phải có:
+A log pipeline must enforce:
 
-- **Data minimization:** không in secrets, authentication headers, mật khẩu, full user payload hoặc dữ liệu nhạy cảm không cần.
-- **Structured logs:** timestamp, level, event key, correlation/trace ID; giảm dòng đa nghĩa.
-- **Access control:** người xem log thường có thể đọc thông tin nghiệp vụ; không công khai dashboard hoặc mounted log directory.
-- **Encryption and transport security:** dùng TLS/authentication với remote collector.
-- **Retention and deletion policy:** theo luật/hợp đồng và yêu cầu forensic; không giữ dữ liệu vô hạn.
-- **Cost controls:** số byte/giây, replication, index/search retention và alert thresholds.
+- **Data minimization:** never print secrets, auth headers, passwords, full user payloads, or unnecessary sensitive data.
+- **Structured logs:** timestamps, levels, event keys, correlation/trace IDs; avoid ambiguous free-text dumps.
+- **Access control:** log viewers often see business data; never expose dashboards or mounted log directories publicly.
+- **Encryption and transport security:** use TLS/authentication with remote collectors.
+- **Retention and deletion policy:** aligned with legal/contractual/forensic requirements; never retain indefinitely by accident.
+- **Cost controls:** bytes/sec budgets, replication, index/search retention, and alert thresholds.
 
-Nếu ứng dụng ghi 1 KB cho mỗi request ở 10.000 request/giây, log throughput có thể lớn hơn nhiều so với phép tính dung lượng ở lab. Muốn giảm disk pressure, phải xử lý cả **số lượng/sự lặp log ở nguồn** và độ dài mỗi record, không chỉ tăng quota.
+If an app logs 1 KB per request at 10,000 requests/sec, log throughput easily dwarfs lab calculations. Relieving disk pressure requires controlling **volume/repetition at the source** and record size—not just raising quotas.
 
-**Không thêm `--log-opt env=...` hoặc labels có secrets** vào metadata log; nhiều log drivers có thể đưa giá trị env/labels được chỉ định vào record log.
+**Never pass secrets via `--log-opt env=...` or container labels** into log metadata; many log drivers embed specified env/label values into every log record.
 
-## 24. Tính ngân sách dung lượng trước khi đặt quota
+## 24. Calculate a Disk Budget Before Setting Quotas
 
-Với logging driver file-based có rotation theo kích thước, một ước lượng:
+For file-based logging drivers using size rotation, a baseline estimate is:
 
 \[
 B_{\text{logs}} \approx N_{\text{containers}}\times \text{max-size}\times \text{max-file}
 \]
 
-Trong đó:
+Where:
 
-- `N_containers`: số container **có thể cùng tồn tại ở thời điểm cao điểm**, bao gồm replicas, jobs và containers cũ chờ dọn.
-- `max-size`: ngưỡng xoay vòng một log file.
-- `max-file`: số file tối đa mà driver giữ cho một container.
+- `N_containers`: peak number of **concurrently existing containers**, including replicas, jobs, and old containers awaiting cleanup.
+- `max-size`: rotation threshold per log file.
+- `max-file`: maximum files retained per container by the driver.
 
-### Ví dụ planning
+### Planning Example
 
-Bạn dự kiến tối đa **40 containers**, mỗi container đặt `max-size=10m`, `max-file=3`:
+You expect up to **40 containers**, each configured with `max-size=10m` and `max-file=3`:
 
 ~~~text
 40 containers x 10 MiB/file x 3 files
-    = 1.200 MiB (~1,17 GiB) log budget
+    = 1,200 MiB (~1.17 GiB) log budget
 ~~~
 
-Đây là **ước lượng dữ liệu log được giữ**, chưa tính:
+This is an **estimate of retained log data**, excluding:
 
-- Filesystem metadata, transient rotation/recompression và driver overhead.
-- Docker daemon logs, file logs ứng dụng, volumes, images, writable layers.
+- Filesystem metadata, transient rotation/recompression spikes, and driver overhead.
+- Docker daemon logs, application file logs, volumes, images, writable layers.
 - BuildKit cache, image pulls, temporary files, host journal.
-- Dual logging cache và các log collectors riêng nếu dùng.
-- Lượng container bùng lên trong rollout, orphaned stopped containers.
+- Dual logging caches and separate log collectors if used.
+- Extra containers spun up during rollouts and orphaned stopped containers.
 
-**Không dùng 100% disk để phân bổ log budget.** Cần một phần headroom cho ứng dụng, build/deploy, dự phòng incident và nhu cầu tăng đột biến.
+**Never allocate 100% of disk to the log budget.** Leave headroom for apps, builds/deploys, incident headroom, and traffic spikes.
 
-### Bảng kế hoạch nhỏ
+### Small Planning Table
 
-| Workload | Số container cao điểm | Rotation/local budget | Ưu tiên |
+| Workload | Peak containers | Rotation/local budget | Priority |
 | --- | ---: | --- | --- |
-| Web/API | 12 | 10m × 3/file | Lưu đủ debug gần đây; long-term ở collector. |
-| Background workers | 20 | 5m × 3/file | Giảm per-job spam, giữ correlation IDs. |
-| Batch jobs | 8 | 2m × 2/file | Giữ job status ở hệ thống điều phối. |
-| Audit events | Theo throughput | Bản sao local có giới hạn **không phải nguồn duy nhất** | Đảm bảo lưu bền, kiểm toán được. |
+| Web/API | 12 | 10m × 3 files | Keep recent debug context; long-term in collector |
+| Background workers | 20 | 5m × 3 files | Reduce per-job spam, keep correlation IDs |
+| Batch jobs | 8 | 2m × 2 files | Track job status in orchestrator |
+| Audit events | By throughput | Bounded local copy **never the sole source** | Ensure durable, auditable persistence |
 
-Các giá trị là **ví dụ sizing** chứ không phải SLA cho mọi workload. Điều chỉnh theo log bytes/second, mean time to detect và mục tiêu điều tra.
+Values are **sizing examples**, not universal SLAs. Adjust by log bytes/sec, mean time to detect, and investigation needs.
 
-## 25. Phân biệt tốc độ phát log và thời gian log còn được giữ
+## 25. Distinguish Log Generation Rate from Retained Time Window
 
-Nếu ứng dụng ghi 1 MiB/giây và bạn dành 30 MiB local:
+If an app writes 1 MiB/sec and you allocate 30 MiB locally:
 
 ~~~text
-Retention xấp xỉ = 30 MiB / 1 MiB/s = 30 giây
+Approximate retention = 30 MiB / 1 MiB/s = 30 seconds
 ~~~
 
-Trong khi một ứng dụng ghi 1 MiB/giờ có thể giữ khoảng 30 giờ cùng quota. Vì vậy tăng `max-file` để “giữ 7 ngày” có thể thất bại nếu log rate tăng mạnh khi incident.
+Meanwhile, an app writing 1 MiB/hour retains roughly 30 hours under the same quota. Raising `max-file` hoping to "keep 7 days" fails whenever log rate spikes during an incident.
 
-### Đặt mục tiêu theo hai trục
+### Set Targets Along Two Axes
 
-| Mục tiêu | Công cụ phù hợp |
+| Goal | Appropriate mechanism |
 | --- | --- |
-| Ngăn file logs local tăng vô hạn | `local` hoặc `json-file` rotation. |
-| Giữ logs điều tra trên host trong một ngân sách | Kích thước × số file, kiểm chứng headroom. |
-| Giữ logs 30/90 ngày phục vụ truy vấn | Backend có retention time-based và lưu bền. |
-| Bảo vệ ứng dụng khi logger chậm | Cân nhắc non-blocking **chấp nhận log loss**, hoặc backend có backpressure đúng hợp đồng. |
-| Giảm tổng logs phát sinh | Giảm debug noise, sampling, structured logs, sửa lỗi lặp. |
+| Prevent local log files from growing unbounded | `local` or `json-file` rotation |
+| Keep investigative logs on host within a disk budget | Size × file count, verified against headroom |
+| Retain logs 30/90 days for querying | Durable backend with time-based retention |
+| Protect app when logger slows down | Consider non-blocking **accepting log loss**, or a backend with explicit backpressure contracts |
+| Reduce total emitted logs | Cut debug noise, sample, use structured logs, fix tight error loops |
 
-**Chỉ số `docker logs --tail 50` hiển thị tốt hôm nay không bảo đảm có thể điều tra lỗi của tuần trước.** Phải thử truy xuất theo khoảng thời gian tương ứng với mục tiêu retention.
+**Seeing `docker logs --tail 50` work today does not guarantee you can investigate last week's outage.** Test retrieval across your target retention window.
 
-## 26. Chẩn đoán dung lượng: lệnh đọc-only nên chạy trước
+## 26. Capacity Diagnostics: Read-Only Commands to Run First
 
-### 26.1. Docker context và Engine
+### 26.1. Docker Context and Engine
 
 ~~~bash
 docker context show
@@ -729,9 +729,9 @@ docker info --format 'Engine={{.Name}} Driver={{.LoggingDriver}} DockerRootDir={
 docker version
 ~~~
 
-`DockerRootDir` là dữ liệu hữu ích để xác định Docker data-root. Trên Docker Desktop, root thường nằm trong Linux VM; đường dẫn này không tự là filesystem trực tiếp trên laptop.
+`DockerRootDir` identifies the Docker `data-root`. On Docker Desktop, that root normally resides inside the Linux VM rather than directly on the laptop's host filesystem.
 
-### 26.2. Docker resources
+### 26.2. Docker Resources
 
 ~~~bash
 docker system df
@@ -739,9 +739,9 @@ docker system df -v
 docker ps -a --size
 ~~~
 
-Các kết quả giúp phát hiện image cache, writable layers, volumes và build cache theo phạm vi công cụ. **Không mặc nhiên kết luận container có SIZE nhỏ nghĩa logfile Docker cũng nhỏ**, vì `docker ps --size` mô tả writable layer chứ không phải tổng log driver files và mounts.
+These reveal image caches, writable layers, volumes, and build cache within tool scope. **Never assume a container with a small `SIZE` has a small Docker log file**, because `docker ps --size` measures the writable layer rather than total log driver files and mounts.
 
-### 26.3. Container cụ thể
+### 26.3. Specific Container
 
 ~~~bash
 docker inspect \
@@ -755,94 +755,94 @@ docker inspect \
 docker logs --since 5m --tail 30 --timestamps CONTAINER_NAME
 ~~~
 
-### 26.4. Host filesystem
+### 26.4. Host Filesystem
 
-Trên **Linux host của daemon** khi bạn có quyền đọc thích hợp:
+On the **Linux daemon host** when you have read permissions:
 
 ~~~bash
 df -h
 df -i
 ~~~
 
-`df -h` cho biết block usage; `df -i` hỗ trợ phân biệt hết inode với hết byte. Nếu lỗi `no space left on device` nhưng disk bytes còn, có thể filesystem hết inode hoặc quota riêng.
+`df -h` shows block usage; `df -i` distinguishes inode exhaustion from byte exhaustion. If `no space left on device` occurs while bytes remain, the filesystem may be out of inodes or hitting quotas.
 
-**Không lấy `du -sh /var/lib/docker` làm điều kiện duy nhất**: path có thể khác, containerd image store hoặc volumes có layout khác, host có bind mounts, và Docker Desktop dùng VM disk. Nếu cần `du` trên data-root, phải hiểu chi phí quét, quyền và tránh can thiệp dữ liệu đang hoạt động.
+**Never rely solely on `du -sh /var/lib/docker`:** the path may differ, the containerd image store or volumes use other layouts, the host may have bind mounts, and Docker Desktop uses a VM disk. If running `du` on `data-root`, account for scan I/O, permissions, and avoiding interference with live data.
 
-## 27. Quan sát log growth theo thời gian
+## 27. Tracking Log Growth Over Time
 
-Một lần đo `docker inspect` chỉ cho biết driver/options, **không cho biết log rate**. Muốn phát hiện tăng nhanh:
+A single `docker inspect` shows driver/options, **not log rate**. To catch rapid growth:
 
-1. Lưu timestamp và số byte logs nhận được từ backend/collector theo container/service.
-2. Theo dõi filesystem disk free/inodes trên host Docker.
-3. Theo dõi event/metric log drop khi dùng non-blocking hoặc remote collector.
-4. Quan sát số lần rotation, CPU/disk overhead và tăng đột biến log sau deploy.
-5. Ghép log volume với lỗi ứng dụng, restart count, 5xx, queue retries và traffic.
+1. Record timestamps and log bytes ingested by the backend/collector per container/service.
+2. Track host filesystem free disk/inodes on the Docker host.
+3. Track log drop events/metrics when using non-blocking mode or remote collectors.
+4. Monitor rotation counts, CPU/disk overhead, and post-deploy log spikes.
+5. Correlate log volume with app errors, restart counts, 5xx rates, queue retries, and traffic.
 
-### Metrics có ích
+### Useful Metrics
 
-| Metric | Ý nghĩa | Dấu hiệu đáng chú ý |
+| Metric | Meaning | Notable signal |
 | --- | --- | --- |
-| Disk free bytes/percent | Headroom host filesystem. | Free giảm nhanh, sát ngưỡng vận hành. |
-| Inodes free | Khả năng tạo files mới. | 0 inode dù còn disk blocks. |
-| Log bytes/second by service | Tốc độ phát log. | Bùng nổ sau một lỗi/deploy. |
-| Logging errors/dropped records | Rủi ro mất sự kiện. | Remote outage, buffer overflow. |
-| Container restart count | Crash-loop có thể tạo log lặp. | Tăng cùng log volume. |
-| Build cache/image disk usage | Ngăn nhầm logs với cache. | CI builds tăng đột biến. |
-| Volume filesystem usage | Data lớn trong named volume. | DB/uploads làm đầy volume partition. |
+| Disk free bytes/percent | Host filesystem headroom | Free space dropping quickly near operational threshold |
+| Free inodes | Capacity to create new files | 0 inodes despite free disk blocks |
+| Log bytes/sec by service | Log emission rate | Surge after an error or deploy |
+| Logging errors/dropped records | Risk of lost events | Remote outage or buffer overflow |
+| Container restart count | Crash loops can spam repeated logs | Rising alongside log volume |
+| Build cache/image disk usage | Avoid mistaking cache for logs | Sharp rise in CI builds |
+| Volume filesystem usage | Heavy data in named volumes | DB/uploads filling volume partition |
 
-Không có một lệnh Docker CLI duy nhất cung cấp toàn bộ metric này cho mọi driver. Cần host telemetry, collector và inventory tùy môi trường.
+No single Docker CLI command provides all these metrics for every driver. Combine host telemetry, collectors, and inventories per environment.
 
-## 28. Runbook khi filesystem gần đầy
+## 28. Runbook When the Filesystem Is Nearly Full
 
-**Ưu tiên:** Giữ dịch vụ quan trọng và dữ liệu; tránh làm mất bằng chứng cần điều tra.
+**Priority:** Preserve critical services and data; avoid destroying investigative evidence.
 
 ~~~mermaid
 flowchart TD
-    A["Alert disk free thấp"] --> B["Xác định đúng host/partition/context"]
-    B --> C{"Nguồn tiêu thụ chính?"}
-    C -->|"Docker stdout log"| D["Inspect driver, opts, rate, owner"]
-    C -->|"App file / volume"| E["Kiểm tra app retention, backup, ownership"]
-    C -->|"Image/build cache"| F["Inventory unused artifacts, review cleanup"]
-    C -->|"Host journal / khác"| G["OS/runbook tương ứng"]
-    D --> H["Giảm log rate/stop source theo SLO"]
-    H --> I["Plan recreate với rotation/collector"]
-    E --> J["Cleanup theo chủ sở hữu dữ liệu"]
-    F --> K["Prune có chọn lọc khi được duyệt"]
+    A["Low free disk alert"] --> B["Confirm right host/partition/context"]
+    B --> C{"Primary consumer?"}
+    C -->|"Docker stdout logs"| D["Inspect driver, opts, rate, owner"]
+    C -->|"App files / volumes"| E["Check app retention, backups, ownership"]
+    C -->|"Images / build cache"| F["Inventory unused artifacts, review cleanup"]
+    C -->|"Host journal / other"| G["Matching OS/runbook"]
+    D --> H["Reduce log rate / stop source per SLO"]
+    H --> I["Plan recreate with rotation/collector"]
+    E --> J["Clean per data owner"]
+    F --> K["Selective prune once approved"]
     G --> L["OS admin triage"]
-    I --> M["Verify disk free, logs, app health"]
+    I --> M["Verify free disk, logs, app health"]
     J --> M
     K --> M
     L --> M
 ~~~
 
-### Thứ tự hợp lý
+### Logical Sequence
 
-1. Xác nhận `docker context show`, host, mount và filesystem thực đầy.
-2. Thu thập mức free disk/inodes, Engine info, danh sách containers và thời gian xảy ra.
-3. Phân loại nguồn: stdout log, file log app, named volume, image/cache, host journal.
-4. Xác định workload/owner; giảm log rate tại nguồn (debug off, sửa retry loop) khi được phê duyệt.
-5. Nếu cần disk khẩn cấp, chọn cleanup **được kiểm soát với dữ liệu ít rủi ro**, không mặc định `system prune`.
-6. Triển khai rotation/quota cho **container mới** và kế hoạch recreate cho container cũ.
-7. Kiểm tra lại `df`, log delivery, container health và khả năng truy vấn.
-8. Lập postmortem và alert thresholds để tránh tái diễn.
+1. Confirm `docker context show`, host, mount, and which filesystem is actually full.
+2. Collect free disk/inodes, Engine info, container list, and incident start time.
+3. Classify the source: stdout logs, app file logs, named volumes, images/cache, host journal.
+4. Identify workload/owner; cut log rate at the source (disable debug, fix retry loops) when approved.
+5. For emergency space relief, pick **controlled cleanup on low-risk data**, never blind `system prune`.
+6. Enforce rotation/quotas for **new containers** and plan recreating existing containers.
+7. Re-verify `df`, log delivery, container health, and queryability.
+8. Conduct a postmortem and tune alert thresholds to prevent recurrence.
 
-### Vì sao không “xóa mọi log rồi xong”?
+### Why Not "Delete All Logs and Call It Done"?
 
-Làm vậy có thể mất bằng chứng incident, không xử lý log rate, tạo lỗi với open file descriptors và gây gián đoạn logger. Nếu production đã full 100%, cần người có quyền vận hành quyết định biện pháp phù hợp với filesystem/daemon/runtime **trong một runbook an toàn**.
+That destroys incident evidence, fails to fix the log rate, risks open file-descriptor issues, and disrupts loggers. If production hits 100% full, authorized operators must choose filesystem/daemon/runtime actions **within a safe runbook**.
 
-## 29. Dọn build cache và image khác với xử lý log rotation
+## 29. Cleaning Build Cache and Images Differs from Log Rotation
 
-Docker có các lệnh:
+Docker provides read-only commands:
 
 ~~~bash
-# Chỉ đọc dung lượng theo nhóm tài nguyên.
+# Read-only space breakdown by resource group.
 docker system df -v
 
-# Chỉ đọc cache usage theo builder được chọn nếu hỗ trợ.
+# Read-only cache usage for the selected builder if supported.
 docker buildx du
 ~~~
 
-Lệnh dọn **có thể xóa tài nguyên**:
+Cleanup commands that **can delete resources**:
 
 ~~~text
 docker image prune
@@ -854,53 +854,53 @@ docker system prune
 docker system prune --volumes
 ~~~
 
-Những lệnh này **không phải giải pháp xoay vòng stdout log**. Chúng có phạm vi ảnh hưởng khác nhau: images không còn dùng, build cache, stopped containers, unused volumes...
+These commands **are not stdout log rotation solutions**. They target different scopes: unused images, build cache, stopped containers, unused volumes, etc.
 
-### Rủi ro của prune
+### Prune Risks
 
-- Stopped container có thể chứa dữ liệu tạm cần điều tra hoặc thông tin release.
-- Build cache cần cho CI, xóa có thể làm build chậm/tốn băng thông.
-- Volume có thể chứa dữ liệu quan trọng, kể cả khi không còn container gắn vào.
-- Image chưa được gắn container có thể vẫn là artifact phục vụ rollback.
-- Prune trên remote Docker Engine có thể ảnh hưởng các dự án khác.
+- Stopped containers may hold temporary diagnostic data or release context.
+- Build cache speeds CI; deleting it slows builds and spikes bandwidth.
+- Volumes may hold critical data even with zero attached containers.
+- Unattached images may be rollback artifacts.
+- Pruning a remote Docker Engine can impact other projects.
 
-**Không chạy bất cứ lệnh `prune` nào trong lab này.** Nếu phải dọn production, dùng inventory, owner approval, backup/retention và các filter/phạm vi đã kiểm tra.
+**Do not run any `prune` commands in this lab.** When production cleanup is unavoidable, require inventories, owner approval, backups/retention, and verified filters/scopes.
 
-Nguồn: [Docker Docs — Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/).
+Source: [Docker Docs — Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/).
 
-## 30. Trường hợp Docker Desktop, rootless và remote daemon
+## 30. Docker Desktop, Rootless, and Remote Daemon Cases
 
-| Môi trường | Điều cần nhớ khi log làm đầy đĩa |
+| Environment | Key point when logs fill the disk |
 | --- | --- |
-| Docker Engine native Linux | Data-root có thể là `/var/lib/docker` nhưng có thể tùy chỉnh; filesystem khác có thể chứa volumes/bind mounts. |
-| Docker Desktop macOS/Windows | Linux VM/disk image chứa nhiều dữ liệu Engine; disk host và disk VM có thể biểu hiện khác nhau. |
-| Docker rootless | Data-root và daemon config nằm trong không gian user; không mặc định dùng rootful paths. |
-| Remote context | `docker logs`, `docker info` và `docker system df` hỏi **remote Engine**. |
-| Windows containers | Log driver/filesystem/path và khả năng driver có thể khác Linux. |
-| Rootful host systemd | `dockerd` logs và `journald` có thể dùng storage riêng cần policy của OS. |
+| Native Linux Docker Engine | `data-root` may be `/var/lib/docker` or customized; other filesystems may hold volumes/bind mounts |
+| Docker Desktop macOS/Windows | Linux VM/disk image stores Engine data; host disk and VM disk behave differently |
+| Rootless Docker | `data-root` and daemon config live in user space; do not assume rootful paths |
+| Remote context | `docker logs`, `docker info`, and `docker system df` query the **remote Engine** |
+| Windows containers | Log drivers/filesystems/paths and driver support differ from Linux |
+| Rootful systemd host | `dockerd` logs and `journald` use separate storage governed by OS policy |
 
-### Một cách hỏi đúng
+### Asking the Right Question
 
-**Sai:** “Máy laptop của tôi còn 100 GB, tại sao Docker báo disk full?”
+**Wrong:** "My laptop has 100 GB free, why does Docker report disk full?"
 
-**Đúng:** “Docker daemon hiện điều khiển host/VM nào, partition nào đầy, và logs/image/volume/build cache chiếm bao nhiêu trong vùng dữ liệu đó?”
+**Right:** "Which host/VM is the Docker daemon controlling, which partition is full, and how much do logs/images/volumes/build cache consume inside that storage area?"
 
-Không thay đổi kích thước Docker Desktop disk image hay đường dẫn data-root trên production để xử lý incident trước khi có backup và tài liệu migration tương thích.
+Never resize the Docker Desktop disk image or move `data-root` in production during an incident without backups and compatible migration docs.
 
-## 31. Lab an toàn: điều kiện, quy mô và giới hạn
+## 31. Safe Lab: Conditions, Scale, and Limits
 
-Lab tiếp theo tạo **hai container one-shot**, mỗi container in khoảng 5.000 dòng log dài dưới 1 KiB/dòng; lượng log **phát sinh** vào khoảng vài MiB/container và được driver xoay vòng với ngưỡng 1 MiB × 3 file.
+The following lab creates **two one-shot containers**, each printing 5,000 log lines under 1 KiB per line; **emitted** log volume is only a few MiB per container and is rotated by the driver at 1 MiB × 3 files.
 
-Mục tiêu là **quan sát**, không làm đầy đĩa.
+The goal is **observation**, not filling the disk.
 
-### Điều kiện
+### Prerequisites
 
-- Docker Engine local/lab ở **Linux container mode**, không phải production.
-- Có quyền pull `python:3.12-alpine` hoặc image đã có trong cache.
-- Có ít nhất vài trăm MiB disk trống để pull image, quản lý metadata và quay vòng log.
-- Docker Engine hỗ trợ `json-file` và `local` driver/options trong tài liệu.
-- Hai tên `log008-json` và `log008-local` không thuộc container khác.
-- Không đang dùng remote context hoặc host phục vụ workload nhạy cảm.
+- Local/lab Docker Engine in **Linux container mode**, not production.
+- Permission to pull `python:3.12-alpine` (or image already cached).
+- At least a few hundred MiB free disk for image pull, metadata, and log rotation.
+- Docker Engine supporting `json-file` and `local` drivers/options per documentation.
+- Names `log008-json` and `log008-local` do not belong to other containers.
+- Not pointing to a remote context or host serving sensitive workloads.
 
 ~~~bash
 docker context show
@@ -909,15 +909,15 @@ docker ps -a --filter name=log008-
 docker image ls python
 ~~~
 
-Nếu thấy tên lab đã tồn tại, **không xóa ngay**; xác minh ownership hoặc đổi prefix tên container trong mọi lệnh.
+If the lab names already exist, **do not delete them immediately**; verify ownership or rename the container prefix across all commands.
 
-### Vì sao không dùng stress/fork bomb?
+### Why Avoid Stress Loops or Fork Bombs?
 
-Mỗi container chỉ in **5.000 dòng cố định** rồi exit. Không có while-true, không đụng host files, không mount `docker.sock`, không làm giả log nhạy cảm, không tạo named volumes. Điều này đủ để vượt ngưỡng rotation 1m mà vẫn có phạm vi rõ.
+Each container prints a **fixed 5,000 lines** and exits. No `while True`, no touching host files, no `docker.sock` mount, no fake sensitive logs, and no named volumes. That is enough to exceed the `1m` rotation threshold within clear bounds.
 
-## 32. Lab A — `json-file` với rotation có giới hạn
+## 32. Lab A — `json-file` with Bounded Rotation
 
-Trong Bash/Zsh:
+In Bash/Zsh:
 
 ~~~bash
 docker run -d --name log008-json \
@@ -928,24 +928,24 @@ docker run -d --name log008-json \
   python -u -c 'import sys; sys.stdout.writelines(f"lab=json seq={i:05d} " + "J"*900 + "\n" for i in range(5000))'
 ~~~
 
-Nếu dùng Windows PowerShell, viết lệnh Docker thành **một dòng**, giữ nguyên đoạn Python trong single quotes:
+In Windows PowerShell, keep the Docker command on **one line**, preserving the Python snippet inside single quotes:
 
 ~~~powershell
 docker run -d --name log008-json --log-driver=json-file --log-opt max-size=1m --log-opt max-file=3 python:3.12-alpine python -u -c 'import sys; sys.stdout.writelines(f"lab=json seq={i:05d} " + "J"*900 + "\n" for i in range(5000))'
 ~~~
 
-Lưu ý: Cách PowerShell truyền quotes cho external executables có thể khác Bash theo phiên bản/shell. Nếu Python báo `SyntaxError`, hãy xác minh/điều chỉnh quoting ở môi trường lab thay vì cố sửa policy Docker hoặc đổi sang `--privileged`.
+Note: PowerShell quote-passing to external executables can differ from Bash depending on shell version. If Python raises `SyntaxError`, fix quoting in your lab shell rather than altering Docker policy or adding `--privileged`.
 
-### Bước 1 — Đợi process one-shot hoàn tất
+### Step 1 — Wait for the One-Shot Process to Finish
 
 ~~~bash
 docker wait log008-json
 docker ps -a --filter name=log008-json
 ~~~
 
-`docker wait` trả exit status của process. Với code demo đúng, dự kiến `0`. Container ở `Exited (0)` là **kết quả bình thường của one-shot**, không phải lỗi.
+`docker wait` returns the process exit status. With valid demo code, expect `0`. `Exited (0)` is the **expected outcome of a one-shot container**, not an error.
 
-### Bước 2 — Xem cấu hình logging thực
+### Step 2 — Inspect Actual Logging Configuration
 
 ~~~bash
 docker inspect \
@@ -953,33 +953,33 @@ docker inspect \
   log008-json
 ~~~
 
-Kỳ vọng có:
+Expected output:
 
 ~~~text
 Driver=json-file Options={"max-file":"3","max-size":"1m"}
 ~~~
 
-Thứ tự key có thể khác. Nếu runtime từ chối option, đừng xem kết quả `docker run` như PASS.
+Key order may differ. If the runtime rejects options, do not treat `docker run` as PASS.
 
-### Bước 3 — Đọc vài log gần nhất
+### Step 3 — Read the Latest Few Lines
 
 ~~~bash
 docker logs --tail 5 --timestamps log008-json
 ~~~
 
-Mỗi record gồm `lab=json seq=...` cùng chuỗi `J`. **Đừng chạy `docker logs` không có `--tail`**: các record rất dài và lab cố ý tạo nhiều dòng.
+Each record contains `lab=json seq=...` plus `J` padding. **Do not run `docker logs` without `--tail`**: lines are long and the lab intentionally prints thousands of lines.
 
-### Bước 4 — Đọc đường dẫn, không sửa file
+### Step 4 — Read Log Path Without Editing the File
 
 ~~~bash
 docker inspect --format 'LogPath={{.LogPath}}' log008-json
 ~~~
 
-Kết quả trên rootful Linux thông thường có thể trỏ tới vùng quản lý của daemon. **Không dùng `rm`, `truncate` hoặc mở và sửa file log bên trong data-root**. Container có rotation đang được Docker quản lý.
+On standard rootful Linux this may point into the daemon-managed area. **Never run `rm`, `truncate`, or edit log files under `data-root`.** Docker manages the container's rotation.
 
-## 33. Lab B — driver `local` có quota tương đương
+## 33. Lab B — `local` Driver with Equivalent Quotas
 
-Trong Bash/Zsh:
+In Bash/Zsh:
 
 ~~~bash
 docker run -d --name log008-local \
@@ -990,13 +990,13 @@ docker run -d --name log008-local \
   python -u -c 'import sys; sys.stdout.writelines(f"lab=local seq={i:05d} " + "L"*900 + "\n" for i in range(5000))'
 ~~~
 
-PowerShell một dòng:
+Single-line PowerShell:
 
 ~~~powershell
 docker run -d --name log008-local --log-driver=local --log-opt max-size=1m --log-opt max-file=3 python:3.12-alpine python -u -c 'import sys; sys.stdout.writelines(f"lab=local seq={i:05d} " + "L"*900 + "\n" for i in range(5000))'
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 docker wait log008-local
@@ -1006,58 +1006,58 @@ docker inspect \
 docker logs --tail 5 --timestamps log008-local
 ~~~
 
-**Quan sát mong đợi:** `Driver=local`, options `1m`/`3`, `docker logs` vẫn đọc được những dòng được giữ lại.
+**Expected observation:** `Driver=local`, options `1m`/`3`, and `docker logs` still reads retained lines.
 
-**Không thử đọc bằng `cat`/`jq` đường dẫn driver local.** Format không phải JSON lines và Docker daemon là bên quản lý.
+**Do not try reading the `local` driver path with `cat`/`jq`.** Its format is not JSON lines, and the Docker daemon owns it.
 
-### Vì sao log phát sinh lớn hơn quota nhưng container vẫn exit 0?
+### Why Did the Container Exit 0 Even Though Logs Exceeded the Quota?
 
-Driver rotation **xóa bớt lịch sử cũ**, không làm chương trình mất quyền in log mới. Vì vậy ứng dụng vẫn có thể hoàn thành 5.000 lần `writelines` trong khi storage chỉ giữ một phần những record gần nhất.
+Driver rotation **discards older history** rather than blocking the app from printing new logs. Thus the app completes all 5,000 `writelines` while storage retains only the most recent portion.
 
-## 34. Lab C — đối chiếu retention và phát hiện log cũ đã bị xoay vòng
+## 34. Lab C — Comparing Retention and Observing Rotated-Out Logs
 
-### Kiểm tra phân biệt
+### Comparative Check
 
 ~~~bash
 docker logs --tail 3 log008-json
 docker logs --tail 3 log008-local
 ~~~
 
-Bạn có thể xem được các dòng cuối. Cần phân tích kỹ hơn:
+You can read the final lines. Look closer:
 
-- Log đầu tiên `seq=00000` **có thể không còn** sau khi tạo trên 4 MiB log và quota giữ dưới ngưỡng tương ứng.
-- Với `json-file` và `local`, file format/nén khác, nên **số dòng còn lại không nhất thiết bằng nhau**.
-- Một record log dài, metadata và thời điểm rotate có thể ảnh hưởng ngưỡng.
-- `docker logs --tail 3` là phép kiểm chứng đọc log, **không phải đo chính xác số byte trên filesystem**.
+- The earliest entry `seq=00000` **may no longer exist** after emitting over 4 MiB of logs under a smaller retention cap.
+- Between `json-file` and `local`, file formats and compression differ, so **the exact number of retained lines need not match**.
+- Long records, metadata, and rotation boundaries affect thresholds.
+- `docker logs --tail 3` verifies log readability, **not exact byte counts on the filesystem**.
 
-### Bảng kết quả người học tự điền
+### Learner Self-Recorded Results Table
 
-| Chỉ tiêu | `log008-json` | `log008-local` |
+| Metric | `log008-json` | `log008-local` |
 | --- | --- | --- |
-| Driver thực tế | Sau `inspect` | Sau `inspect` |
-| `max-size` | Sau `inspect` | Sau `inspect` |
-| `max-file` | Sau `inspect` | Sau `inspect` |
-| `docker wait` exit code | Theo runtime | Theo runtime |
-| `docker logs --tail 3` hoạt động? | Có/không + lỗi | Có/không + lỗi |
-| Log cũ nhất còn nhìn thấy (nếu cần) | Điều tra có giới hạn | Điều tra có giới hạn |
-| Bài học | Quota/format/behavior | Quota/format/behavior |
+| Actual driver | Per `inspect` | Per `inspect` |
+| `max-size` | Per `inspect` | Per `inspect` |
+| `max-file` | Per `inspect` | Per `inspect` |
+| `docker wait` exit code | Per runtime | Per runtime |
+| `docker logs --tail 3` works? | Yes/no + error | Yes/no + error |
+| Oldest visible log (if checked) | Bounded inspection | Bounded inspection |
+| Takeaway | Quota/format/behavior | Quota/format/behavior |
 
-Không đưa sẵn chính xác số dòng retained: phụ thuộc implementation, timestamp/record size, compression và phiên bản Docker.
+Exact retained line counts are omitted intentionally: they depend on implementation, timestamps/record sizes, compression, and Docker version.
 
-### Không tạo thêm dữ liệu bằng cách chạy lại không kiểm soát
+### Avoid Creating Extra Data with Uncontrolled Re-Runs
 
-Mỗi lần `docker run --name ...` với tên đang tồn tại sẽ báo xung đột. **Không xoá container chỉ để chạy lại** nếu đó không phải container của lab do bạn tạo. Dùng tên mới hoặc dọn có xác minh.
+Re-running `docker run --name ...` with an existing name fails with a conflict. **Do not delete containers just to re-run** unless they are lab containers you created. Use a new name or clean up intentionally.
 
-## 35. Lab D — Compose quản lý rotation theo service
+## 35. Lab D — Compose Managing Per-Service Rotation
 
-Tạo thư mục lab **riêng** mà bạn sở hữu:
+Create a **dedicated** lab directory you own:
 
 ~~~text
 log008-compose-lab/
 └── compose.yaml
 ~~~
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ~~~yaml
 name: log008demo
@@ -1081,15 +1081,15 @@ services:
         max-file: "3"
 ~~~
 
-**Điểm thiết kế:**
+**Design choices:**
 
-- One-shot producer chạy xong thì exit, không tự restart.
-- Log tối đa khoảng vài MiB phát sinh do số dòng cố định.
-- `local` giữ log theo quota driver, không theo thời gian.
-- Không có port, volume, host mount, secret hay dependency bên ngoài.
-- Các options là **strings** để tránh sai khác kiểu dữ liệu.
+- One-shot `producer` exits on completion without auto-restarting.
+- Emitted logs stay within a few MiB due to fixed iteration count.
+- `local` retains logs by driver quota, not time.
+- Zero ports, volumes, host mounts, secrets, or external dependencies.
+- Options are **strings** to avoid type mismatches.
 
-### Kiểm tra và chạy
+### Validate and Run
 
 ~~~bash
 docker compose config
@@ -1098,34 +1098,34 @@ docker compose ps -a
 docker compose logs --tail 5 producer
 ~~~
 
-Nếu vừa start, container có thể còn running. Đợi tới lúc one-shot hoàn thành bằng cách quan sát `docker compose ps -a` thay vì tạo vòng lặp không giới hạn. Lấy container ID, kể cả exited container:
+Right after start, the container may still be running. Wait for the one-shot to finish by checking `docker compose ps -a` instead of running an infinite loop. Retrieve the container ID, including exited containers:
 
 ~~~bash
 docker compose ps -a -q producer
 ~~~
 
-Trong Bash:
+In Bash:
 
 ~~~bash
 cid=$(docker compose ps -a -q producer)
 docker inspect --format 'Driver={{.HostConfig.LogConfig.Type}} Options={{json .HostConfig.LogConfig.Config}}' "$cid"
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $cid = docker compose ps -a -q producer
 docker inspect --format 'Driver={{.HostConfig.LogConfig.Type}} Options={{json .HostConfig.LogConfig.Config}}' $cid
 ~~~
 
-Kỳ vọng driver `local` và `max-size=1m`, `max-file=3` trong container thực. Nếu `docker compose config` pass nhưng Docker Engine không hỗ trợ driver/options, `up` vẫn có thể fail — phải xem error runtime.
+Expected: driver `local` with `max-size=1m` and `max-file=3` on the actual container. Even if `docker compose config` passes, `up` can still fail if the Engine rejects the driver/options—always check runtime errors.
 
-## 36. Lab E — minh họa thay đổi cấu hình và recreate
+## 36. Lab E — Demonstrating Config Changes and Recreation
 
-Trong **thư mục Compose lab**, thử đổi:
+Inside the **Compose lab directory**, update the `logging` block:
 
 ~~~yaml
-# Đoạn logging cần thay trong compose.yaml, KHÔNG phải toàn bộ file.
+# Logging snippet to update in compose.yaml, NOT the entire file.
 logging:
   driver: json-file
   options:
@@ -1133,23 +1133,23 @@ logging:
     max-file: "2"
 ~~~
 
-**Quan trọng:** Giữ nguyên indentation của field `logging` dưới `services.producer`. Đoạn trên là snippet.
+**Important:** Keep the exact indentation of `logging` under `services.producer`. This is a snippet only.
 
-### Bước 1 — Kiểm tra model đã thay
+### Step 1 — Inspect the Updated Model
 
 ~~~bash
 docker compose config
 ~~~
 
-### Bước 2 — Inspect container cũ trước recreate
+### Step 2 — Inspect the Old Container Before Recreating
 
 ~~~bash
 docker compose ps -a -q producer
 ~~~
 
-Lấy ID và inspect `HostConfig.LogConfig`, lưu giá trị. Nếu chưa recreate, container vẫn có thể giữ `local` cũ dù Compose YAML đã đổi.
+Record the ID and inspect `HostConfig.LogConfig`. Before recreation, the container still holds the old `local` config even though Compose YAML changed.
 
-### Bước 3 — Chủ động recreate trong lab
+### Step 3 — Intentionally Recreate in the Lab
 
 ~~~bash
 docker compose up -d --force-recreate
@@ -1157,28 +1157,28 @@ docker compose ps -a
 docker compose logs --tail 5 producer
 ~~~
 
-Lấy ID mới và inspect:
+Get the new ID and inspect:
 
 ~~~bash
 docker compose ps -a -q producer
 ~~~
 
-Kỳ vọng container mới có `json-file` với quota `1m`/`2`. **Không cần sửa daemon default** trong lab để chứng minh cấu hình log là thuộc tính được chốt lúc container được tạo.
+Expect the new container to show `json-file` with `1m`/`2` quotas. **No daemon default edit was needed** in the lab to prove log configuration is locked in when a container is created.
 
-**Không ngoại suy:** Recreate production có thể làm gián đoạn request, job đang chạy hoặc mất dữ liệu writable layer. Lab producer không có state lâu dài nên có thể recreate; production cần kế hoạch.
+**Do not extrapolate blindly:** recreating production containers can drop requests, kill running jobs, or lose writable-layer data. The lab `producer` is stateless; production requires a rollout plan.
 
-## 37. Lab F — thử phân biệt file log nội bộ và stdout
+## 37. Lab F — Distinguishing Internal File Logs from stdout
 
-Chạy một container one-shot không mount gì từ host:
+Run a one-shot container with no host mounts:
 
 ~~~bash
 docker run --rm alpine:3.21 sh -c \
   'echo "file-only" > /tmp/file.log; echo "stdout-visible"; wc -c /tmp/file.log'
 ~~~
 
-`docker logs` của một container tương tự **chỉ thấy nội dung đi qua stdout/stderr**, chẳng hạn `stdout-visible` và kết quả `wc -c`. Dòng `file-only` đã ghi vào `/tmp/file.log` không tự xuất hiện trong Docker logging driver.
+`docker logs` on such a container **sees only output sent to stdout/stderr**, such as `stdout-visible` and the `wc -c` output. The `file-only` line written to `/tmp/file.log` does not appear in the Docker logging driver.
 
-Nếu muốn inspect log sau khi container kết thúc, bỏ `--rm`, thêm tên lab và dọn đúng container sau khi đọc:
+To inspect logs after exit, omit `--rm`, pass a lab name, and remove that container afterward:
 
 ~~~bash
 docker run --name log008-file alpine:3.21 sh -c \
@@ -1188,352 +1188,352 @@ docker logs --tail 5 log008-file
 docker rm log008-file
 ~~~
 
-Không dùng container có production data để thử; ví dụ này chỉ tạo file tạm trong writable layer của container lab.
+Never test on a container holding production data; this example only writes a temporary file inside a lab container's writable layer.
 
-## 38. Lab G — dọn đúng tài nguyên đã tạo
+## 38. Lab G — Cleaning Up Only Lab-Created Resources
 
-**Chỉ dọn khi đã xác minh những container/project sau thuộc lab này.** Kiểm tra:
+**Clean up only after confirming these containers/projects belong to this lab.** Check:
 
 ~~~bash
 docker ps -a --filter name=log008-
 docker ps -a --filter label=com.docker.compose.project=log008demo
 ~~~
 
-Nếu `log008-json` và `log008-local` là đúng hai container bạn vừa tạo, dọn:
+Once `log008-json` and `log008-local` are confirmed as the two containers you created, remove them:
 
 ~~~bash
 docker rm log008-json log008-local
 ~~~
 
-Vì hai container đã chạy xong, thông thường có thể xóa bằng `docker rm`; nếu chúng vẫn chạy, **không dùng `-f` tùy tiện** mà hãy chờ process one-shot hoàn tất và kiểm tra.
+Since both containers already exited, `docker rm` suffices; if still running, **do not pass `-f` casually**—wait for the one-shot process to finish and verify.
 
-Trong thư mục `log008-compose-lab`:
+Inside `log008-compose-lab`:
 
 ~~~bash
 docker compose ps -a
 docker compose down
 ~~~
 
-Nếu trước đó đã tạo `log008-file`, bạn đã xóa đúng container ở mục 37. Kiểm tra các container lab còn lại:
+If you created `log008-file` earlier, you removed it in Section 37. Double-check for any remaining lab containers:
 
 ~~~bash
 docker ps -a --filter name=log008-
 docker ps -a --filter label=com.docker.compose.project=log008demo
 ~~~
 
-### Những thứ không tự xóa
+### What NOT to Delete Automatically
 
-- Image `python:3.12-alpine`, `alpine:3.21` có thể đang được dùng bởi dự án khác.
-- Named volumes/data của project khác.
-- Docker daemon config hoặc log files thuộc các container không phải lab.
-- Build cache của user khác.
+- Images `python:3.12-alpine` and `alpine:3.21`, which other projects may share.
+- Named volumes/data belonging to other projects.
+- Docker daemon config or log files belonging to non-lab containers.
+- Other users' build cache.
 
-**Không dùng** `docker system prune -a --volumes` trong bài thực hành. Cleanup đúng container giúp daemon tự quản lý/xóa dữ liệu log gắn với lifecycle của **container đã xóa**, thay vì can thiệp trực tiếp vào file bên dưới data-root.
+**Never run `docker system prune -a --volumes` during the lab.** Removing only the lab containers lets the daemon manage and delete log data tied to those **removed containers** cleanly, without touching files inside `data-root`.
 
-## 39. Case study: access log làm full host sau một đợt retry
+## 39. Case Study: Access Logs Fill Host After a Retry Storm
 
-Một API chạy dưới Docker Compose. Sau khi upstream chậm, client retry nhiều lần và API in một dòng dài cho mỗi request. Host có 30 replicas và daemon default `json-file` chưa bật rotation.
+An API runs under Docker Compose. When an upstream slows down, clients retry aggressively and the API prints a long line per request. The host runs 30 replicas with the default unrotated `json-file` driver.
 
-### Triệu chứng
+### Symptoms
 
 ~~~text
-03:00  API error rate tăng
-03:05  Log volume tăng mạnh
-03:30  Free disk giảm nhanh
-04:00  Pull image mới lỗi: no space left on device
-04:05  Một số container không tạo được file tạm
+03:00  API error rate spikes
+03:05  Log volume surges
+03:30  Free disk drops fast
+04:00  New image pull fails: no space left on device
+04:05  Several containers fail creating temp files
 ~~~
 
-### Sai lầm thường gặp
+### Common Mistakes
 
-- Chỉ tăng disk nhưng không giảm retry storm/log spam.
-- Chỉnh `daemon.json`, restart daemon và nghĩ mọi container cũ đã có quota.
-- Dùng `rm -f` xóa trực tiếp `*-json.log` đang được daemon quản lý.
-- Chạy `docker system prune -a --volumes` mà chưa kiểm kê DB/rollback artifacts.
-- Bật `mode=non-blocking` mà không theo dõi nguy cơ mất log.
+- Expanding the disk without curbing retry storms or log spam.
+- Editing `daemon.json`, restarting the daemon, and assuming old containers now have quotas.
+- Running `rm -f` directly on daemon-managed `*-json.log` files.
+- Running `docker system prune -a --volumes` without inventorying DB/rollback artifacts.
+- Enabling `mode=non-blocking` without monitoring log-loss risk.
 
-### Cách xử lý có kiểm soát
+### Controlled Response
 
-1. Xác nhận đúng host/partition và phân biệt stdout logs với writable layers/volumes.
-2. Ghi nhận các container có log rate tăng, trạng thái errors/restarts và thời điểm upstream sự cố.
-3. Giảm log debug trùng lặp, giới hạn client retry/backoff nếu được phép.
-4. Áp dụng cấu hình `local` hoặc `json-file` rotation theo policy **trên container được tạo mới**.
-5. Recreate các service theo rollout plan; xác nhận `HostConfig.LogConfig` của container mới.
-6. Đặt alert cho disk headroom và log bytes/sec; gửi log quan trọng về backend có retention.
-7. Hậu kiểm capacity: không chỉ tăng đĩa mà phải tính N × quota và tốc độ phát.
+1. Confirm the exact host/partition and separate stdout logs from writable layers/volumes.
+2. Identify containers with spiking log rates, error/restart statuses, and upstream incident timing.
+3. Reduce duplicate debug logs and cap client retries/backoff where permitted.
+4. Apply `local` or rotated `json-file` policy **for newly created containers**.
+5. Recreate services per rollout plan; verify `HostConfig.LogConfig` on new containers.
+6. Alert on disk headroom and log bytes/sec; ship important logs to a retention-backed backend.
+7. Post-incident capacity check: calculate `N × quota` and emission rates rather than just enlarging the disk.
 
-**Tiêu chí thành công:** Host không tiếp tục mất disk vô hạn do driver, ứng dụng đáp ứng SLO, error retry storm được khắc phục, các log cần điều tra còn được giữ theo chính sách.
+**Success criteria:** the host no longer suffers unbounded driver log growth, the app meets SLOs, the retry storm is mitigated, and investigative logs are retained per policy.
 
-## 40. Case study: log collector từ xa ngừng hoạt động
+## 40. Case Study: Remote Log Collector Goes Down
 
-Một đội chuyển từ `json-file` sang remote logging driver để giảm local disk usage. Sau đó collector mất kết nối.
+A team switches from `json-file` to a remote logging driver to save local disk. Later, the collector loses connectivity.
 
-Tùy driver/mode/runtime:
+Depending on driver/mode/runtime:
 
-- Ứng dụng có thể **bị block khi ghi stdout/stderr** nếu driver không nhận kịp.
-- Với `mode=non-blocking`, ứng dụng có thể tiếp tục nhưng **log mới bị drop** khi buffer đầy.
-- Docker dual logging cache **không phải đảm bảo log vẫn được lưu** nếu remote write fail.
-- Collector có thể tích tụ backlog/chi phí hoặc bỏ record sau khi phục hồi.
+- The app may **block writing to stdout/stderr** if the driver cannot keep up.
+- With `mode=non-blocking`, the app keeps running yet **new logs are dropped** once the buffer fills.
+- Docker's dual logging cache **does not guarantee logs survive** when remote writes fail.
+- The collector may face a backlog/cost spike or drop records upon recovery.
 
-### Hai loại “thành công” khác nhau
+### Two Different Definitions of "Success"
 
-| Điều cần đo | Kết quả mong muốn |
+| What to measure | Desired outcome |
 | --- | --- |
-| Ứng dụng availability | Request/job không bị đình trệ ngoài mức chấp nhận. |
-| Logging completeness | Audit/debug events được nhận và xác minh theo mức bảo đảm đã cam kết. |
+| Application availability | Requests/jobs do not stall beyond acceptable limits |
+| Logging completeness | Audit/debug events are delivered and verified per committed guarantees |
 
-Nếu dùng non-blocking để ưu tiên latency của API, phải thừa nhận tradeoff **có thể mất log**. Với giao dịch có nghĩa vụ ghi dấu kiểm toán, thiết kế event/audit store bền vững, không chỉ dựa vào một log driver best-effort.
+If you pick non-blocking mode to protect API latency, explicitly accept the **log-loss** tradeoff. For transactions with mandatory audit trails, use durable event/audit stores rather than relying solely on a best-effort log driver.
 
-### Điều cần kiểm tra trong incident
+### What to Check During the Incident
 
-1. Error logs của Docker daemon/driver và collector.
-2. Network/TLS/auth/quota của remote destination.
-3. Số bản ghi gửi/nhận/dropped nếu hệ thống có metrics.
-4. Log readback bằng `docker logs` có phải từ cache và chỉ chứa log gần đây?
-5. Backpressure có liên quan tăng latency ứng dụng không?
-6. Chính sách retry/buffer/backfill có thực sự phù hợp yêu cầu dữ liệu không?
+1. Error logs from Docker daemon/driver and the collector.
+2. Network/TLS/auth/quotas at the remote destination.
+3. Sent/received/dropped record counts if metrics exist.
+4. Whether `docker logs` readback comes only from cache and holds only recent lines.
+5. Whether backpressure correlates with application latency spikes.
+6. Whether retry/buffer/backfill policies truly meet data requirements.
 
-Không tắt authentication hoặc ghi logs ra Internet không mã hóa để “khôi phục nhanh” collector.
+Never disable authentication or ship unencrypted logs over the Internet to "quickly restore" a collector.
 
-## 41. Case study: file logs ứng dụng tăng nhưng Docker log driver đã có rotation
+## 41. Case Study: App Log Files Grow Despite Docker Log Driver Rotation
 
-Một image chạy:
-
-~~~text
-app -> stdout: một vài dòng startup
-app -> /data/app.log: hàng nghìn dòng mỗi phút
-~~~
-
-Container dùng `local` với `max-size=10m`, `max-file=3`. `docker logs` vẫn ngắn, nhưng volume `/data` tiếp tục phình ra.
-
-### Vì sao?
-
-Docker logging driver chỉ nhận stdout/stderr **được container runtime đưa tới nó**. File `/data/app.log` là dữ liệu của volume; Docker `max-size` không làm rotate file đó.
-
-### Giải pháp
-
-- Nếu phù hợp, cấu hình app ghi log ra stdout/stderr và để Docker/collector quản lý.
-- Nếu ứng dụng bắt buộc ghi file, dùng rotation/retention ở **đúng owner**: app/agent/volume manager, với chính sách giữ dữ liệu.
-- Nếu dùng log shipper tail file, kiểm soát file rotation, inode handles, checkpoint và việc đọc sau rotate.
-- Đo dung lượng đúng volume/partition; không kết luận từ `docker system df` hoặc `docker logs` đơn lẻ.
-- Bảo vệ audit log, tránh xóa file không có backup hoặc quyền được cấp.
-
-**Bài học:** Một cấu hình `local` đúng không thể sửa mọi vấn đề disk do container; phải phân biệt **container stream logs** với **application data**.
-
-## 42. Case study: đổi daemon default nhưng lỗi vẫn lặp trên container cũ
-
-Trước một incident:
+An image runs:
 
 ~~~text
-web-1: LogConfig json-file, không có max-size
-web-2: LogConfig json-file, không có max-size
+app -> stdout: a few startup lines
+app -> /data/app.log: thousands of lines per minute
 ~~~
 
-Nhóm vận hành đổi daemon default sang `local` và restart daemon. Khi kiểm tra `docker info`, `LoggingDriver=local` nhưng `web-1`, `web-2` vẫn giữ `json-file`.
+The container uses `local` with `max-size=10m`, `max-file=3`. `docker logs` stays tiny, yet the `/data` volume keeps swelling.
 
-### Nguyên nhân
+### Why?
 
-**Logging config được chốt khi container được tạo.** Driver default mới chỉ dành cho container mới (hoặc những container cũ đã được recreate).
+The Docker logging driver receives only stdout/stderr **routed by the container runtime**. `/data/app.log` lives inside the volume; Docker's `max-size` never rotates that file.
 
-### Cách giải quyết
+### Resolution
 
-1. Thu thập baseline `docker inspect .HostConfig.LogConfig` của các container.
-2. Xem Compose/CI có `logging.driver` override daemon default không.
-3. Lập kế hoạch recreate service một cách có kiểm soát: readiness, drain, persistent state, restart/rollback.
-4. Sau rollout, đối chiếu container ID mới và LogConfig.
-5. Theo dõi disk growth và log retrieval thực; không chỉ tin `docker info`.
+- Where suitable, configure the app to log to stdout/stderr and let Docker/collectors manage it.
+- If the app must write files, enforce rotation/retention at the **right owner**: app, agent, or volume manager with a clear retention policy.
+- If a log shipper tails the file, handle file rotation, inode handles, checkpoints, and post-rotation reads properly.
+- Measure usage on the actual volume/partition; never rely solely on `docker system df` or `docker logs`.
+- Protect audit logs; avoid deleting files without backups or authorization.
 
-**Không dùng `docker restart web-1` hoặc restart daemon thay cho recreate.** Nó dừng và khởi động lại **cùng container** với LogConfig đã được tạo trước đó.
+**Lesson:** A valid `local` config cannot fix every container disk issue; distinguish **container stream logs** from **application data**.
 
-## 43. Quy trình thay đổi chính sách logging trong production
+## 42. Case Study: Daemon Default Changed Yet Old Containers Keep Failing
 
-Một thay đổi logging policy có thể ảnh hưởng **dữ liệu quan sát**, **tốc độ ứng dụng**, **hệ thống collector** và **khả năng phục hồi**. Nên review như một deployment change:
+Before an incident:
 
-| Giai đoạn | Việc cần làm | Bằng chứng |
+~~~text
+web-1: LogConfig json-file, no max-size
+web-2: LogConfig json-file, no max-size
+~~~
+
+The ops team updates the daemon default to `local` and restarts the daemon. `docker info` shows `LoggingDriver=local`, yet `web-1` and `web-2` still use `json-file`.
+
+### Root Cause
+
+**Logging configuration is fixed at container creation time.** The new default applies only to newly created (or recreated) containers.
+
+### Resolution
+
+1. Capture a baseline of `docker inspect .HostConfig.LogConfig` across containers.
+2. Check whether Compose/CI sets a `logging.driver` overriding the daemon default.
+3. Plan controlled service recreation: readiness, draining, persistent state, restart/rollback.
+4. Post-rollout, verify the new container IDs and `LogConfig`.
+5. Monitor disk growth and actual log retrieval; never trust `docker info` alone.
+
+**Never use `docker restart web-1` or restart the daemon instead of recreating.** That stops and restarts the **exact same container** with its original `LogConfig`.
+
+## 43. Workflow for Changing Logging Policy in Production
+
+Changing logging policy impacts **observability data**, **application speed**, **collector pipelines**, and **recoverability**. Review it like a deployment change:
+
+| Phase | Actions | Evidence |
 | --- | --- | --- |
-| **Discovery** | Liệt kê driver/options hiện tại theo container, xác định top talkers. | Docker inspect, log rate, free disk. |
-| **Design** | Chọn local quota, retention remote, blocking/non-blocking, backup/audit. | Capacity calculation, policy review. |
-| **Compatibility** | Kiểm tra collector, Kubernetes/Compose integration, Docker Engine version. | Lab runbook/test results. |
-| **Preflight** | Kiểm tra host data-root, disk free/inodes, logs nhạy cảm, rollback. | Change approval/backup. |
-| **Deployment** | Thay daemon default hoặc Compose service logging, có kế hoạch recreate. | Versioned config, new container IDs. |
-| **Verification** | Inspect LogConfig, đọc log qua driver/collector, kiểm tra app health. | Evidence theo digest/release. |
-| **Monitoring** | Alert disk, log drops, collector lag, service errors. | Dashboard và log retention reports. |
-| **Follow-up** | Xác nhận container cũ đã được migrate, tránh config drift. | Inventory trạng thái sau rollout. |
+| **Discovery** | List current drivers/options per container; identify top talkers | `docker inspect`, log rates, free disk |
+| **Design** | Choose local quotas, remote retention, blocking/non-blocking, backups/audit | Capacity math, policy review |
+| **Compatibility** | Verify collectors, Kubernetes/Compose integration, Docker Engine version | Lab runbook/test results |
+| **Preflight** | Check host `data-root`, free disk/inodes, sensitive logs, rollback | Change approval/backups |
+| **Deployment** | Update daemon default or Compose service logging; plan recreation | Versioned config, new container IDs |
+| **Verification** | Inspect `LogConfig`, read logs via driver/collector, check app health | Evidence by digest/release |
+| **Monitoring** | Alert on disk, log drops, collector lag, service errors | Dashboards and log retention reports |
+| **Follow-up** | Confirm old containers migrated; prevent config drift | Post-rollout state inventory |
 
-### Vì sao có thể phải chia giai đoạn?
+### Why Stage the Rollout?
 
-Một host có hàng trăm containers không thể recreate tất cả không có kiểm soát. Hãy chuyển từng service/nhóm host, theo dõi log loss, disk pressure và availability rồi mới mở rộng. Với workloads stateful, cần kiểm soát dữ liệu trong volumes/writable layer và backup trước thao tác có tính phá hủy.
+A host with hundreds of containers cannot recreate everything uncontrollably at once. Roll out by service or host group, monitor log loss, disk pressure, and availability, then expand. For stateful workloads, safeguard volume/writable-layer data and take backups before destructive recreation.
 
-### Cảnh báo tương thích
+### Compatibility Warning
 
-Một số hệ thống giám sát kỳ vọng `json-file` hoặc một đường log cụ thể. Chuyển sang `local` có thể phá collector đọc trực tiếp file cũ. Phương án bền vững là tích hợp qua API/driver được Docker hỗ trợ hoặc một logging pipeline được kiểm thử, không sửa file log nội bộ của Docker.
+Some monitoring agents expect `json-file` or a specific log path. Switching to `local` can break collectors reading raw old files directly. The durable path is integrating via Docker-supported APIs/drivers or a tested logging pipeline, never parsing Docker's internal log files manually.
 
-## 44. Bảng troubleshooting
+## 44. Troubleshooting Table
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Hành động/bằng chứng |
+| Symptom | Hypothesis to check | Action/evidence |
 | --- | --- | --- |
-| Docker host báo `no space left on device` | Block space hoặc inodes hết. | `df -h`, `df -i`, đúng daemon/data-root. |
-| `docker system df` báo ít nhưng disk vẫn đầy | Logs, host journal, bind mount, filesystem khác không được tính đủ. | Đo đúng filesystem, driver path, host monitoring. |
-| Container `json-file` không ngừng tăng log | Thiếu `max-size`, default unlimited. | Inspect `HostConfig.LogConfig`, recreate có rotation. |
-| Đã đặt `max-file=3` nhưng vẫn tăng | Không có `max-size` dương nên không rotate. | Kiểm tra cả hai options. |
-| Đã đổi `daemon.json` nhưng container cũ vẫn không rotate | Config mặc định không áp hồi tố. | Inspect ID/LogConfig; plan recreate. |
-| `docker info` hiển thị `local` nhưng container dùng `json-file` | Per-container/Compose override hoặc container cũ. | Inspect container, Compose config. |
-| `docker logs` trả rất nhiều dữ liệu | Mặc định in toàn bộ retained logs. | Dùng `--tail`, `--since`, `--until`. |
-| `docker logs` trống với `none` | Driver bỏ log. | Chọn driver phù hợp khi tạo container; không có log cũ để lấy lại. |
-| `docker logs` lỗi với remote driver | Driver không hỗ trợ read hoặc dual cache tắt. | Đọc collector, xem cache configuration. |
-| Dual logging cache trống khi remote lỗi | Cache không bảo đảm ghi khi remote write thất bại. | Đọc daemon/driver error và delivery policy. |
-| `mode=non-blocking` nhưng log mất dòng | Buffer đầy, log bị drop. | Đo log drop/throughput, tăng khả năng xử lý hoặc chọn semantics khác. |
-| `mode=blocking` làm app chậm | Driver/network/log backend tạo backpressure. | Xem latency, driver errors, collector, thay thiết kế có kiểm soát. |
-| Log của app nằm trong `/data/app.log` | Không đi qua stdout/stderr. | Kiểm tra app config, volume/file rotation. |
-| `local` log không phải JSON | Driver dùng custom format. | Dùng `docker logs`, không parse file trực tiếp. |
-| Log vẫn lớn sau giảm `max-size` trong Compose | Container chưa recreate hoặc override sai. | `docker compose config`, IDs, inspect LogConfig mới. |
-| `journald` chiếm dung lượng | Journal retention không được cấu hình phù hợp. | `journalctl --disk-usage`, OS policy. |
-| Đĩa đã full khi xoay vòng | Đã không còn headroom, có overhead và write errors. | Incident runbook/controlled cleanup, mở rộng storage theo approval. |
-| Xóa file Docker log nhưng disk free không tăng | File còn được daemon mở; inode/storage semantics. | Không tiếp tục xóa; OS admin xử lý theo runbook. |
-| Image build lỗi `no space left on device` | Build cache/images/logs/volumes cùng filesystem. | `docker system df -v` và host disk metrics. |
-| Log file chứa secrets | App log payload/env/labels nhạy cảm. | Incident response, token rotation, redaction và access review. |
-| Cleanup xóa mất database volume | Dùng prune/down -v không kiểm soát. | Stop cleanup, recovery từ backup; tránh prune chung. |
-| Linux Docker host còn chỗ nhưng Desktop báo thiếu | Disk image/VM quota không giống host free. | Docker Desktop backend/disk settings, không tự xóa file VM. |
-| Một container đột ngột log hàng MB/giây | Crash-loop/retry storm/verbosity tăng. | Application errors, restart count, traffic, rate control. |
+| Docker host reports `no space left on device` | Block space or inodes exhausted | `df -h`, `df -i`, right daemon/`data-root` |
+| `docker system df` is low yet disk stays full | Logs, host journal, bind mounts, other filesystems undercounted | Measure right filesystem, driver path, host monitoring |
+| `json-file` container grows logs endlessly | Missing `max-size`; unlimited default | Inspect `HostConfig.LogConfig`, recreate with rotation |
+| `max-file=3` set yet logs keep growing | No positive `max-size`, so rotation never triggers | Verify both options |
+| `daemon.json` changed yet old containers do not rotate | Default config does not apply retroactively | Inspect ID/`LogConfig`; plan recreation |
+| `docker info` shows `local` yet container uses `json-file` | Per-container/Compose override or pre-existing container | Inspect container, Compose config |
+| `docker logs` dumps huge output | Prints all retained logs by default | Use `--tail`, `--since`, `--until` |
+| `docker logs` empty with `none` | Driver discards logs | Choose another driver at container creation; old logs unrecoverable |
+| `docker logs` errors with remote driver | Driver lacks read support or dual cache disabled | Read collector, inspect cache settings |
+| Dual logging cache empty during remote outage | Cache does not guarantee writes when remote write fails | Check daemon/driver errors and delivery policy |
+| `mode=non-blocking` drops lines | Buffer filled, logs dropped | Measure drops/throughput, scale capacity or change semantics |
+| `mode=blocking` slows down app | Driver/network/log backend creates backpressure | Check latency, driver errors, collector; adjust design safely |
+| App logs sit in `/data/app.log` | Not flowing through stdout/stderr | Inspect app config, volume/file rotation |
+| `local` logs are not JSON | Driver uses custom format | Use `docker logs`; never parse files directly |
+| Logs stay large after lowering `max-size` in Compose | Container not recreated or wrong override | `docker compose config`, IDs, inspect new `LogConfig` |
+| `journald` consumes heavy disk | Journal retention misconfigured | `journalctl --disk-usage`, OS policy |
+| Disk already full during rotation | Zero headroom left, overhead and write errors | Incident runbook/controlled cleanup, expand storage with approval |
+| Deleted Docker log file yet free disk did not rise | File still held open by daemon; inode/storage semantics | Stop deleting; OS admin handles per runbook |
+| Image build fails with `no space left on device` | Build cache/images/logs/volumes share filesystem | `docker system df -v` and host disk metrics |
+| Log files contain secrets | App logs sensitive payloads/env/labels | Incident response, token rotation, redaction, and access review |
+| Cleanup deleted database volume | Uncontrolled `prune`/`down -v` | Halt cleanup, restore from backups; avoid broad prunes |
+| Linux Docker host has space yet Desktop reports full | VM disk image/quota differs from host free space | Docker Desktop backend/disk settings; never delete VM file manually |
+| Container suddenly logs MB/sec | Crash loop/retry storm/raised verbosity | App errors, restart counts, traffic, rate control |
 
-### Quy trình quyết định ngắn
+### Short Decision Workflow
 
-1. Xác định **đúng filesystem, daemon, container và owner**.
-2. Phân loại logs vs application files vs images/cache/volumes.
-3. Xem `LogConfig`, driver defaults và container recreation history.
-4. Đánh giá khả năng giữ log, mức mất log chấp nhận, collector retention.
-5. Giảm log rate tại nguồn, đặt quota/retention đúng nơi, điều phối thay đổi.
-6. Xác minh bằng runtime inspect, log readback và disk metrics sau rollout.
+1. Confirm the **exact filesystem, daemon, container, and owner**.
+2. Separate logs from application files and images/cache/volumes.
+3. Inspect `LogConfig`, driver defaults, and container recreation history.
+4. Assess log retention needs, acceptable loss, and collector retention.
+5. Cut log rate at the source, apply quotas/retention in the right place, coordinate changes.
+6. Verify via runtime inspect, log readback, and post-rollout disk metrics.
 
-## 45. Câu hỏi tự kiểm tra
+## 45. Self-Check Questions
 
-**Câu 1.** Vì sao `json-file` mặc định có thể làm host hết đĩa?
+**Q1.** Why can default `json-file` fill up the host disk?
 
-*Gợi ý:* `max-size` mặc định không giới hạn; không có rotation nếu không cấu hình.
+*Hint:* `max-size` defaults to unlimited; no rotation occurs unless configured.
 
-**Câu 2.** Đặt `max-file=3` mà không đặt `max-size` có giới hạn logfile `json-file` không?
+**Q2.** Does setting `max-file=3` without `max-size` cap `json-file` log size?
 
-*Gợi ý:* Không; `max-file` chỉ hữu hiệu khi có `max-size` dương.
+*Hint:* No; `max-file` takes effect only when a positive `max-size` is set.
 
-**Câu 3.** Driver `local` có mặc định rotate không?
+**Q3.** Does the `local` driver rotate by default?
 
-*Gợi ý:* Có; Docker Docs mô tả `20m` × `5`, nén file đã rotate.
+*Hint:* Yes; Docker Docs describe `20m` × `5` with compression on rotated files.
 
-**Câu 4.** `docker logs` có thể đọc driver `local` không?
+**Q4.** Can `docker logs` read the `local` driver?
 
-*Gợi ý:* Có với Engine hỗ trợ; không cần đọc file nội bộ.
+*Hint:* Yes on supported Engines; no need to read internal files directly.
 
-**Câu 5.** Thay `log-driver` trong daemon.json rồi restart daemon có đổi driver của container cũ?
+**Q5.** Does changing `log-driver` in `daemon.json` and restarting the daemon change existing containers' drivers?
 
-*Gợi ý:* Không. Phải recreate container để nhận cấu hình mới.
+*Hint:* No. Existing containers must be recreated to adopt the new configuration.
 
-**Câu 6.** Các giá trị `max-file` trong `daemon.json` nên có kiểu JSON gì?
+**Q6.** What JSON type must `max-file` values use in `daemon.json`?
 
-*Gợi ý:* String, ví dụ `"3"`.
+*Hint:* String, such as `"3"`.
 
-**Câu 7.** Tại sao `docker system df` không nên dùng làm bằng chứng duy nhất cho vấn đề log?
+**Q7.** Why should `docker system df` never be the sole evidence for log issues?
 
-*Gợi ý:* Không phản ánh đầy đủ mọi stdout driver logs, bind mounts, host journal và filesystem.
+*Hint:* It does not fully reflect all stdout driver logs, bind mounts, host journals, and OS filesystems.
 
-**Câu 8.** App chỉ ghi `/data/error.log`; `max-size` của Docker driver có xoay vòng file đó không?
+**Q8.** An app writes only to `/data/error.log`; will Docker driver `max-size` rotate that file?
 
-*Gợi ý:* Không. File logs có lifecycle và owner riêng.
+*Hint:* No. Application file logs have their own lifecycle and owner.
 
-**Câu 9.** Có nên dùng `rm -f` trực tiếp trên `*-json.log` đang được daemon quản lý?
+**Q9.** Should you run `rm -f` directly on daemon-managed `*-json.log` files?
 
-*Gợi ý:* Không. Dễ gây lỗi logger, mất evidence và rủi ro file descriptors.
+*Hint:* No. Risks logger errors, evidence loss, and open file descriptor issues.
 
-**Câu 10.** `max-size=10m` và `max-file=3` có bảo đảm logs được giữ đúng 7 ngày không?
+**Q10.** Do `max-size=10m` and `max-file=3` guarantee logs are kept for 7 days?
 
-*Gợi ý:* Không. Rotation theo size/number, retention theo thời gian còn phụ thuộc log rate.
+*Hint:* No. Size/file-count rotation caps space; time retention depends on log emission rate.
 
-**Câu 11.** Khi dùng remote driver, vì sao `docker logs` đôi khi vẫn đọc được?
+**Q11.** When using a remote driver, why does `docker logs` sometimes still work?
 
-*Gợi ý:* Docker có thể dùng dual logging local cache nếu driver không hỗ trợ đọc trực tiếp.
+*Hint:* Docker can use dual logging local cache if the driver does not support direct reads.
 
-**Câu 12.** Dual logging cache có bảo đảm không mất log nếu collector lỗi không?
+**Q12.** Does dual logging cache guarantee zero log loss if the collector fails?
 
-*Gợi ý:* Không. Cần xem remote write failure và buffering limitations.
+*Hint:* No. Account for remote write failures and buffer limits.
 
-**Câu 13.** `mode=non-blocking` giải quyết được điều gì và đánh đổi gì?
+**Q13.** What does `mode=non-blocking` solve and what does it trade off?
 
-*Gợi ý:* Giảm việc app bị block do logger chậm, đổi lại buffer đầy có thể drop log.
+*Hint:* Prevents app blocking caused by slow loggers, at the cost of dropping logs when the buffer fills.
 
-**Câu 14.** `docker info .LoggingDriver` và `docker inspect .HostConfig.LogConfig.Type` trả cùng một ý nghĩa?
+**Q14.** Do `docker info .LoggingDriver` and `docker inspect .HostConfig.LogConfig.Type` mean the same thing?
 
-*Gợi ý:* Không. Một cái là daemon default, cái kia là cấu hình của container cụ thể.
+*Hint:* No. One is the daemon default; the other is a specific container's configuration.
 
-**Câu 15.** Khi dùng Docker Desktop trên macOS, file log Docker nhất thiết nằm trực tiếp ở `/var/lib/docker` của macOS?
+**Q15.** When running Docker Desktop on macOS, do Docker log files sit directly in macOS `/var/lib/docker`?
 
-*Gợi ý:* Không. Linux container runtime thường nằm trong VM/backend của Desktop.
+*Hint:* No. The Linux container runtime resides inside Desktop's VM/backend.
 
-**Câu 16.** `df -h` báo còn block trống nhưng daemon vẫn báo hết chỗ. Có thể kiểm tra gì?
+**Q16.** `df -h` shows free blocks yet the daemon reports out of space. What should you check?
 
-*Gợi ý:* Inodes (`df -i`), quota, partition/data-root khác và runtime storage limits.
+*Hint:* Inodes (`df -i`), quotas, other partitions/`data-root`, and runtime storage limits.
 
-**Câu 17.** Bài lab tạo 5.000 log records nhưng chỉ đọc được một phần. Đây có chắc là lỗi ứng dụng?
+**Q17.** The lab produces 5,000 log records yet only part of them can be read back. Is that necessarily an app bug?
 
-*Gợi ý:* Không. Rotation cố ý bỏ log cũ khi vượt local retention.
+*Hint:* No. Rotation intentionally drops older logs once local retention limits are reached.
 
-**Câu 18.** Vì sao không chạy `docker system prune --volumes` theo phản xạ khi disk alert?
+**Q18.** Why never run `docker system prune --volumes` reflexively on a disk alert?
 
-*Gợi ý:* Có thể xóa dữ liệu/rollback artifacts ngoài phạm vi, không sửa được nguyên nhân log rate.
+*Hint:* It can wipe unrelated data/rollback artifacts without fixing the underlying log rate.
 
-## 46. Checklist triển khai và vận hành logging an toàn
+## 46. Safe Logging Deployment and Operations Checklist
 
-- [ ] Xác định rõ Docker context/daemon, Engine version và `DockerRootDir`.
-- [ ] Biết app ghi stdout/stderr hay file nội bộ/volume/bind mount.
-- [ ] Mỗi container có logging driver và options được kiểm tra bằng `docker inspect`.
-- [ ] Nếu dùng `json-file`, cấu hình `max-size` dương và `max-file` phù hợp.
-- [ ] Nếu dùng `local`, hiểu default rotation/compression và có quota theo workload.
-- [ ] Không dùng mặc định `json-file` unlimited trên host có dịch vụ log-heavy mà không có capacity plan.
-- [ ] Tất cả `log-opts` trong `daemon.json` dùng string JSON.
-- [ ] Cấu hình Compose `logging.driver/options` rõ ràng khi cần khác daemon default.
-- [ ] Biết daemon default thay đổi chỉ có hiệu lực với container tạo mới.
-- [ ] Có quy trình recreate/rollout an toàn và kiểm tra ID/LogConfig mới.
-- [ ] Không can thiệp thủ công vào log files Docker do daemon quản lý.
-- [ ] Không dùng `docker logs` không giới hạn khi đang xử lý container có log rất lớn.
-- [ ] App log rate được đo và giới hạn; không log secrets/tokens/payload nhạy cảm.
-- [ ] Có structured logs, timestamp, severity và correlation IDs phù hợp.
-- [ ] Có budget theo N containers × max-size × max-file, cộng headroom và storage khác.
-- [ ] Đo free disk/inodes, log bytes/sec, log dropped, collector errors và restart loops.
-- [ ] Log retention theo thời gian được thực hiện ở backend hỗ trợ, không giả định rotation tương đương.
-- [ ] Remote logger có TLS/auth, retry/outage policy và local cache budget phù hợp.
-- [ ] Blocking/non-blocking được chọn theo mức chấp nhận latency và log loss.
-- [ ] Với audit events bắt buộc, có durable storage/ack semantics ngoài best-effort stdout.
-- [ ] Build cache, images, volumes và application file logs có owner/cleanup policies riêng.
-- [ ] Không chạy `prune`/`down -v`/`system prune --volumes` nếu chưa kiểm kê, backup, phê duyệt.
-- [ ] Docker Desktop/rootless/remote/Windows backend được đánh giá đúng filesystem và tool compatibility.
-- [ ] Test rotation trên local/staging với log volume có giới hạn trước rollout.
-- [ ] Xác minh log vẫn truy xuất được từ `docker logs`/collector sau đổi driver.
-- [ ] Alert disk free sớm, trước khi đạt 100% hoặc hết inode.
-- [ ] Có runbook incident bảo toàn evidence và phân loại đúng nguồn đầy đĩa.
-- [ ] Sau incident, lưu nguyên nhân, thay đổi policy và kiểm chứng chống tái diễn.
+- [ ] Confirm Docker context/daemon, Engine version, and `DockerRootDir`.
+- [ ] Know whether the app writes to stdout/stderr or internal files/volumes/bind mounts.
+- [ ] Verify every container's logging driver and options via `docker inspect`.
+- [ ] If using `json-file`, set a positive `max-size` and appropriate `max-file`.
+- [ ] If using `local`, understand default rotation/compression and set workload-appropriate quotas.
+- [ ] Never run unlimited default `json-file` on log-heavy hosts without a capacity plan.
+- [ ] Ensure all `log-opts` in `daemon.json` are JSON strings.
+- [ ] Set Compose `logging.driver`/`options` explicitly when overriding daemon defaults.
+- [ ] Remember daemon default changes apply only to newly created containers.
+- [ ] Maintain safe recreation/rollout procedures and verify new IDs/`LogConfig`.
+- [ ] Never manually modify Docker daemon-managed log files.
+- [ ] Never run unbounded `docker logs` on containers with massive logs.
+- [ ] Measure and cap app log rates; never log secrets/tokens/sensitive payloads.
+- [ ] Enforce structured logs, timestamps, severities, and correlation IDs.
+- [ ] Budget `N containers × max-size × max-file`, plus headroom and other storage.
+- [ ] Monitor free disk/inodes, log bytes/sec, dropped logs, collector errors, and restart loops.
+- [ ] Enforce time-based log retention in supporting backends rather than assuming rotation equals days.
+- [ ] Secure remote loggers with TLS/auth, retry/outage policies, and bounded local cache.
+- [ ] Choose blocking vs. non-blocking based on latency vs. log-loss tolerance.
+- [ ] For mandatory audit events, provide durable storage/ack semantics beyond best-effort stdout.
+- [ ] Maintain separate owner/cleanup policies for build cache, images, volumes, and app file logs.
+- [ ] Never run `prune`/`down -v`/`system prune --volumes` without inventory, backups, and approval.
+- [ ] Evaluate Docker Desktop/rootless/remote/Windows backends for filesystem and tool compatibility.
+- [ ] Test rotation in local/staging with bounded log volumes before rollout.
+- [ ] Verify log retrieval from `docker logs`/collectors after changing drivers.
+- [ ] Alert on low free disk early, well before hitting 100% or inode exhaustion.
+- [ ] Maintain an incident runbook that preserves evidence and isolates the true disk consumer.
+- [ ] Post-incident, document root cause, policy updates, and recurrence verification.
 
-## 47. Tổng kết
+## 47. Summary
 
-**Xoay vòng nhật ký là một kiểm soát vận hành thiết yếu cho Docker Engine.** Khi container ghi nhiều stdout/stderr, `json-file` mặc định không có giới hạn kích thước sẽ tạo nguy cơ đầy disk. Hai hướng phổ biến là dùng `json-file` với `max-size`/`max-file` hoặc chuyển sang `local` có rotation và compression mặc định.
+**Log rotation is an essential operational control for Docker Engine.** When containers write heavily to stdout/stderr, default `json-file` without size limits creates a serious disk-exhaustion risk. Two common remedies are configuring `json-file` with `max-size`/`max-file` or switching to `local`, which enables rotation and compression by default.
 
-Tuy nhiên, điều quan trọng không chỉ là chọn một driver: **phải xác nhận đúng Docker daemon, container thực, tốc độ phát log, storage backend và chính sách retention**. Thay đổi default ở `daemon.json` chỉ áp dụng cho containers được tạo mới. Trong Compose, `logging` nằm trên service và thay đổi cần được triển khai bằng recreate có kiểm soát.
+However, picking a driver is only part of the job: **always confirm the right Docker daemon, actual containers, log emission rates, storage backends, and retention requirements**. Changing defaults in `daemon.json` applies only to newly created containers. In Compose, `logging` belongs on each service and changes roll out through controlled container recreation.
 
-**Không đồng nhất** Docker stdout log với file log trong volume, images/build cache hoặc host journal. Khi disk alert, hãy xác định nguồn bằng `docker info`, `docker inspect`, `docker system df`, `df` và telemetry, rồi xử lý đúng tầng. Tránh xóa trực tiếp file log Docker đang mở hoặc dọn volumes không kiểm soát.
+**Never equate** Docker stdout logs with volume log files, images/build cache, or the host journal. When a disk alert fires, pinpoint the source using `docker info`, `docker inspect`, `docker system df`, `df`, and telemetry, then act on the right layer. Never delete open Docker log files directly or prune volumes recklessly.
 
-Quy trình đáng nhớ: **quan sát nguồn log → đặt retention/quota → triển khai cho container mới → kiểm tra LogConfig → thử log retrieval → đo disk headroom → giám sát log loss và incident signals**. Với production cần lưu nhật ký dài hạn hoặc có nghĩa vụ audit, bổ sung log backend bền vững, phân quyền, truy xuất, thời gian lưu và đánh giá rủi ro mất log.
+A workflow worth remembering: **observe log sources → set retention/quotas → roll out to new containers → inspect `LogConfig` → test log retrieval → measure disk headroom → monitor log loss and incident signals**. For production requiring long-term retention or audit guarantees, add a durable centralized log backend with access control, queryability, retention policies, and log-loss risk assessment.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Configure logging drivers](https://docs.docker.com/engine/logging/configure/): driver mặc định, `daemon.json`, override container và blocking/non-blocking.
-- [Docker Docs — JSON File logging driver](https://docs.docker.com/engine/logging/drivers/json-file/): `max-size`, `max-file`, `compress` và cảnh báo không chỉnh sửa file bằng công cụ ngoài.
-- [Docker Docs — Local file logging driver](https://docs.docker.com/engine/logging/drivers/local/): rotation mặc định `20m`/`5` và compression.
-- [Docker Docs — Use docker logs with remote logging drivers](https://docs.docker.com/engine/logging/dual-logging/): dual logging cache, quota, `cache-disabled` và giới hạn khi remote failures.
-- [Docker Docs — View container logs](https://docs.docker.com/engine/logging/): stdout/stderr và sự khác biệt khi ứng dụng ghi file.
+- [Docker Docs — Configure logging drivers](https://docs.docker.com/engine/logging/configure/): default drivers, `daemon.json`, container overrides, and blocking/non-blocking modes.
+- [Docker Docs — JSON File logging driver](https://docs.docker.com/engine/logging/drivers/json-file/): `max-size`, `max-file`, `compress`, and warnings against external file edits.
+- [Docker Docs — Local file logging driver](https://docs.docker.com/engine/logging/drivers/local/): default `20m`/`5` rotation and compression.
+- [Docker Docs — Use docker logs with remote logging drivers](https://docs.docker.com/engine/logging/dual-logging/): dual logging cache, quotas, `cache-disabled`, and remote-failure limitations.
+- [Docker Docs — View container logs](https://docs.docker.com/engine/logging/): stdout/stderr and differences when apps write files.
 - [Docker Docs — docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/): `--tail`, `--since`, `--follow`, `--timestamps`.
-- [Docker Docs — Docker daemon configuration overview](https://docs.docker.com/engine/daemon/): các vị trí `daemon.json`, rootless/Windows và xung đột flag.
-- [Docker Docs — Compose container specification: logging](https://docs.docker.com/reference/compose-file/container-spec/#logging): `logging.driver` và `logging.options`.
-- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): `HostConfig.LogConfig`, `LogPath` và metadata container.
-- [Docker Docs — docker system df](https://docs.docker.com/reference/cli/docker/system/df/): phân tích dung lượng image, container, volume và build cache.
-- [Docker Docs — Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/): phạm vi cleanup và rủi ro ảnh hưởng dữ liệu.
-- [Docker Docs — Linux post-installation logging configuration](https://docs.docker.com/engine/install/linux-postinstall/): các lựa chọn giảm nguy cơ log làm cạn đĩa.
-- [Docker Docs — Docker Desktop Engine settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): cấu hình Engine trong Docker Desktop.
-- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): đường dẫn daemon, dữ liệu và giới hạn của rootless Engine.
-- [systemd documentation — journald.conf](https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html): `SystemMaxUse`, `RuntimeMaxUse` và chính sách journal storage.
+- [Docker Docs — Docker daemon configuration overview](https://docs.docker.com/engine/daemon/): `daemon.json` locations, rootless/Windows, and flag conflicts.
+- [Docker Docs — Compose container specification: logging](https://docs.docker.com/reference/compose-file/container-spec/#logging): `logging.driver` and `logging.options`.
+- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): `HostConfig.LogConfig`, `LogPath`, and container metadata.
+- [Docker Docs — docker system df](https://docs.docker.com/reference/cli/docker/system/df/): analyzing image, container, volume, and build cache space.
+- [Docker Docs — Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/): cleanup scopes and data-loss risks.
+- [Docker Docs — Linux post-installation logging configuration](https://docs.docker.com/engine/install/linux-postinstall/): options to reduce disk exhaustion from logs.
+- [Docker Docs — Docker Desktop Engine settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): configuring Engine in Docker Desktop.
+- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): daemon paths, data, and limits of rootless Engine.
+- [systemd documentation — journald.conf](https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html): `SystemMaxUse`, `RuntimeMaxUse`, and journal storage policies.

@@ -1,71 +1,71 @@
-# Xác nhận hoàn tất Canary và thu hồi phiên bản đối chứng
+# Confirming Canary Completion and Retiring the Control Version
 
-Một đợt Canary chỉ hoàn tất khi phiên bản mới đã nhận toàn bộ lưu lượng dự kiến, đáp ứng các tiêu chí vận hành và nghiệp vụ trong khoảng quan sát đã thống nhất, đồng thời các đường đi còn lại tới phiên bản đối chứng đã được xử lý. Sau đó, đội vận hành mới thu hồi phiên bản đối chứng theo kế hoạch giữ khả năng rollback.
+A Canary rollout is complete only when the new version receives all planned traffic, satisfies operational and business criteria over the agreed observation window, and all remaining paths to the control version have been handled. Only then does the operations team retire the control version according to the rollback-retention plan.
 
-Bài học này thuộc chương **Triển khai Canary** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Nội dung hướng dẫn cách xác nhận bản Canary đủ điều kiện trở thành phiên bản ổn định, kiểm tra traffic đã hội tụ, xử lý kết nối và tác vụ còn gắn với bản đối chứng, bảo toàn khả năng phục hồi rồi thu hồi tài nguyên cũ an toàn trên Kubernetes hoặc cloud.
+This lesson belongs to the **Canary Deployment** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. It explains how to confirm a Canary meets criteria to become the stable version, verify traffic convergence, handle lingering connections and tasks tied to control, preserve recovery capability, and safely retire old resources on Kubernetes or cloud.
 
-## 1. Phân biệt hoàn tất Canary, promote và thu hồi phiên bản đối chứng
+## 1. Distinguishing Canary completion, promote, and control retirement
 
-Trong một đợt Canary, có hai phiên bản cùng tồn tại:
+During a Canary rollout, two versions coexist:
 
-- **Phiên bản đối chứng (control/stable):** bản đang phục vụ phần lớn lưu lượng và cung cấp baseline để so sánh.
-- **Phiên bản Canary (candidate):** bản mới nhận một phần lưu lượng hoặc một cohort được chọn để đánh giá.
+- **Control/stable version:** the version serving the majority of traffic and providing the comparison baseline.
+- **Canary (candidate) version:** the new version receiving a slice of traffic or selected cohort for evaluation.
 
-Khi Canary đạt 100% lưu lượng, điều đó có nghĩa router đã đặt phiên bản mới làm backend phục vụ chính theo cấu hình. Đây là bước **promote**. Đợt phát hành vẫn cần thời gian ổn định sau promote và xác minh các đường đi khác như worker, webhook, callback hoặc kết nối dài.
+When Canary reaches 100% traffic, the router has set the new version as the primary serving backend in configuration. This is the **promote** step. The release still requires a post-promote stabilization period and verification across non-HTTP paths like workers, webhooks, callbacks, or long-lived connections.
 
-**Thu hồi phiên bản đối chứng** là bước ngừng phục vụ và giải phóng tài nguyên của bản cũ sau khi không còn nhu cầu dùng nó làm control hoặc rollback trực tiếp. Thu hồi không đồng nghĩa xóa ngay image, manifest, cấu hình và thông tin release. Những thành phần này cần được lưu theo thời hạn rollback và chính sách lưu trữ của tổ chức.
+**Retiring the control version** stops service and releases compute resources of the old version once it is no longer needed as a control baseline or hot rollback target. Retirement does not mean immediately deleting images, manifests, configs, and release metadata. Retain those artifacts according to your rollback window and organizational retention policy.
 
-| Giai đoạn | Trạng thái traffic | Việc cần chứng minh |
+| Stage | Traffic state | What must be proven |
 | --- | --- | --- |
-| Canary | Stable nhận phần lớn, Canary nhận một phần | Bản mới có tín hiệu đủ tốt trên phạm vi thử nghiệm |
-| Promote | Tăng dần hoặc chuyển Canary lên 100% | Bản mới đáp ứng SLO và luồng nghiệp vụ ở quy mô production |
-| Stabilize | Canary là backend chính; control được giữ làm dự phòng | Không còn lỗi mới, traffic đã hội tụ và dữ liệu nhất quán |
-| Retire control | Control không còn nhận traffic hoặc tác vụ | Không còn kết nối, consumer hay phụ thuộc cần bản cũ; rollback vẫn có đường thực hiện |
-| Close release | Release mới được ghi nhận là ổn định | Hồ sơ, dashboard, runbook và cấu hình mong muốn đã cập nhật |
+| Canary | Stable takes majority, Canary takes a slice | New version shows healthy signals in test scope |
+| Promote | Ramp or shift Canary to 100% | New version meets SLOs and business flows at full production scale |
+| Stabilize | Canary is primary backend; control kept as fallback | No new bugs, traffic converged, and data consistent |
+| Retire control | Control receives zero traffic or tasks | No connections, consumers, or dependencies need old version; rollback path still exists |
+| Close release | New release recorded as stable | Records, dashboards, runbooks, and desired config updated |
 
-Không nên gộp các giai đoạn này thành một thao tác. Việc đổi weight sang 100% có thể hoàn thành trong vài giây, trong khi connection draining, quan sát lỗi hiếm và đối soát dữ liệu có thể cần lâu hơn.
+Do not collapse these stages into a single action. Flipping weight to 100% takes seconds, whereas connection draining, catching rare bugs, and data reconciliation can take far longer.
 
-## 2. Xác định tiêu chí hoàn tất trước khi promote
+## 2. Defining completion criteria before promoting
 
-Trước khi bắt đầu Canary, nhóm cần thống nhất điều kiện để tăng tỷ lệ, promote, dừng hoặc rollback. Tiêu chí không nên được đặt sau khi đã nhìn thấy kết quả vì khi đó quyết định dễ bị ảnh hưởng bởi áp lực hoàn thành phát hành.
+Before starting Canary, agree on conditions to ramp, promote, hold, or roll back. Criteria should not be invented after viewing results, when release-completion pressure can bias decisions.
 
-Một bộ tiêu chí promote nên bao gồm:
+A promotion criteria set should cover:
 
-1. **Đủ phạm vi:** các endpoint, luồng nghiệp vụ, tenant hoặc cohort quan trọng đã được thử nghiệm; không chỉ có một endpoint health trả về thành công.
-2. **Đủ mẫu:** số request, người dùng hoặc giao dịch tối thiểu đã đạt yêu cầu của kế hoạch; các luồng ít xảy ra nhưng quan trọng đã được kiểm tra riêng.
-3. **Đạt SLO:** tỷ lệ lỗi, latency, availability và các chỉ số tài nguyên nằm trong ngưỡng đã thống nhất so với baseline.
-4. **Đúng nghiệp vụ:** kết quả tạo đơn, tính phí, thanh toán, cập nhật trạng thái và các tác vụ liên quan chính xác.
-5. **Dữ liệu an toàn:** không có sai lệch chưa giải thích, ghi trùng, mất dữ liệu, lỗi constraint hoặc backlog event bất thường.
-6. **Có thể phục hồi:** artifact, cấu hình, migration và runbook rollback còn truy xuất được; phiên bản đối chứng có thể tiếp tục đọc trạng thái dữ liệu hiện tại hoặc đã có phương án roll forward.
-7. **Có người xác nhận:** chủ dịch vụ và người chịu trách nhiệm phát hành đã xem bằng chứng và ghi nhận quyết định.
+1. **Sufficient coverage:** key endpoints, business flows, tenants, or cohorts were exercised—not merely a health endpoint returning 200.
+2. **Sufficient samples:** minimum requests, users, or transactions met the plan; rare yet critical paths were checked separately.
+3. **SLOs met:** error rates, latency, availability, and resource metrics stayed within agreed thresholds relative to baseline.
+4. **Business correctness:** order creation, fee calculation, payments, state transitions, and related actions are accurate.
+5. **Data safety:** no unexplained discrepancies, duplicate writes, data loss, constraint errors, or abnormal event backlogs.
+6. **Recoverability:** artifacts, configs, migrations, and rollback runbooks remain accessible; control can still read current data state or a roll-forward plan exists.
+7. **Sign-off:** service owner and release owner reviewed evidence and recorded approval.
 
-| Chỉ số | Ví dụ điều kiện promote | Bằng chứng |
+| Metric | Example promote condition | Evidence |
 | --- | --- | --- |
-| HTTP 5xx / timeout | Không vượt ngưỡng so với stable và SLO | Dashboard phân theo release/backend |
-| Latency p95/p99 | Không tăng quá mức cho phép trong cửa sổ đo | Histogram theo phiên bản và endpoint |
-| Giao dịch nghiệp vụ | Không có lỗi nghiêm trọng; tỷ lệ thành công đạt mục tiêu | Đối soát đơn, thanh toán hoặc giao dịch mẫu |
-| Queue và worker | Lag, retry và dead-letter trong giới hạn | Metric broker và kết quả consumer |
-| Tài nguyên | CPU/RAM, throttling, restart và connection pool đủ capacity | Dashboard Pod/node và log |
-| Dữ liệu | Bản ghi, trạng thái và event nhất quán | Truy vấn đối soát hoặc báo cáo kiểm tra |
+| HTTP 5xx / timeouts | Within margin vs. stable and SLO | Dashboards segmented by release/backend |
+| p95/p99 latency | No regression past limit in window | Histograms by version and endpoint |
+| Business transactions | Zero critical errors; target success rate met | Order, payment, or sample transaction reconciliation |
+| Queues and workers | Lag, retries, and dead-letters within bounds | Broker metrics and consumer results |
+| Resources | CPU/RAM, throttling, restarts, pools have capacity | Pod/node dashboards and logs |
+| Data | Records, states, and events consistent | Reconciliation queries or audit reports |
 
-Ngưỡng cụ thể phải lấy từ SLO và mức độ quan trọng của dịch vụ. Một lỗi nghiêm trọng như sai số tiền, lộ dữ liệu hoặc mất giao dịch có thể là điều kiện dừng ngay dù tỷ lệ lỗi tổng vẫn thấp. Với lưu lượng ít, cần tăng thời gian quan sát hoặc dùng kiểm thử nghiệp vụ bổ sung thay vì kết luận từ vài request thành công.
+Specific thresholds must derive from the service's SLOs and criticality. A severe error like miscalculated money, data exposure, or lost transactions can stop rollout immediately even when overall error rate looks low. Under low traffic, extend observation or run supplemental business tests rather than concluding from a few successful requests.
 
-## 3. Promote Canary lên 100% lưu lượng
+## 3. Promoting Canary to 100% traffic
 
-Promote có thể diễn ra theo từng nấc hoặc bằng một lần chuyển cuối, tùy chiến lược đã chọn. Nếu các giai đoạn trước đã dùng weight, bước cuối thường đưa toàn bộ traffic tới Canary và đặt control về 0.
+Promotion can occur in steps or via a final cutover depending on strategy. If prior stages used weights, the final step sends 100% of traffic to Canary and sets control to 0.
 
-Ví dụ lộ trình minh họa:
+Illustrative progression example:
 
-| Chặng | Stable/control | Canary/candidate | Điều kiện đi tiếp |
+| Stage | Stable/control | Canary/candidate | Condition to proceed |
 | --- | ---: | ---: | --- |
-| Thử nghiệm đầu | 95% | 5% | Route đúng, không có lỗi nghiêm trọng |
-| Mở rộng | 75% | 25% | Đủ mẫu và chỉ số vận hành đạt |
-| Gần hoàn tất | 25% | 75% | Luồng nghiệp vụ, dữ liệu và capacity đạt |
-| Promote | 0% | 100% | Chủ dịch vụ xác nhận và route đã hội tụ |
+| Initial trial | 95% | 5% | Routing accurate, zero critical errors |
+| Expansion | 75% | 25% | Sufficient samples and operational metrics pass |
+| Near completion | 25% | 75% | Business flows, data, and capacity pass |
+| Promote | 0% | 100% | Service owner approves and routes converge |
 
-Không bắt buộc phải dùng các tỷ lệ trên. Một số hệ thống cần bước 1%, 10%, 50%; hệ thống khác dùng cohort nội bộ rồi mới chuyển toàn bộ. Mỗi bước cần có thời gian quan sát và điều kiện quyết định riêng.
+These exact ratios are not mandatory. Some systems use 1%, 10%, 50%; others test an internal cohort before full cutover. Each step needs its own observation window and decision criteria.
 
-Ví dụ `HTTPRoute` của Gateway API khi promote:
+Example Gateway API `HTTPRoute` when promoting:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -92,9 +92,9 @@ spec:
           weight: 100
 ```
 
-Đây là cấu hình minh họa. Gateway, listener, controller và hai Service phải tồn tại; controller phải hỗ trợ weighted backend. `weight: 0` loại backend stable khỏi phần phân phối mới theo semantics của Gateway API, nhưng không tự đóng các kết nối đã được thiết lập trước đó.
+This is an illustrative configuration. Gateway, listener, controller, and both Services must exist, and the controller must support weighted backends. `weight: 0` removes the stable backend from new distribution per Gateway API semantics, yet it does not close previously established connections.
 
-Sau khi cập nhật route, kiểm tra trạng thái resource và quan sát traffic thực:
+After updating the route, inspect resource status and observe real traffic:
 
 ```bash
 kubectl get httproute checkout-route -n checkout -o yaml
@@ -103,122 +103,122 @@ kubectl get pods -n checkout -l app=checkout-api -L release
 kubectl get endpointslice -n checkout
 ```
 
-Trạng thái route được controller chấp nhận chỉ chứng minh cấu hình đã được xử lý ở lớp điều khiển. Cần xác nhận data plane đã nhận cấu hình và request mới thực sự tới phiên bản Canary từ các điểm vào, zone và đường truy cập quan trọng.
+Route acceptance by the controller proves only that the control plane processed the config. Confirm the data plane received the update and new requests actually reach Canary across all key entry points, zones, and paths.
 
-Nếu dùng ingress controller, cloud load balancer hoặc service mesh, thao tác promote sẽ khác. Hãy thay đổi đúng nguồn cấu hình được quản lý, kiểm tra trạng thái áp dụng và không coi lệnh ghi cấu hình thành công là bằng chứng traffic đã chuyển hoàn toàn.
+If using an ingress controller, cloud load balancer, or service mesh, promotion commands differ. Update the managed source of truth, check rollout status, and never treat a config-apply command succeeding as proof that all traffic has shifted.
 
-## 4. Xác minh không còn traffic mới tới phiên bản đối chứng
+## 4. Verifying zero new traffic reaches the control version
 
-Sau promote, phiên bản đối chứng có thể vẫn nhận traffic ngoài dự kiến từ một route bị bỏ sót, client nội bộ, hostname cũ hoặc rule riêng. Cần xác minh theo toàn bộ request path.
+Post-promote, control may still receive unexpected traffic from an overlooked route, internal clients, legacy hostnames, or custom rules. Verify across all request paths.
 
-Kiểm tra các đường vào sau:
+Inspect these entry points:
 
-- Public API, internal API, host/path phụ và endpoint dành cho quản trị.
-- Gateway, Ingress, load balancer, reverse proxy và service mesh ở mọi cluster/region.
-- Callback, webhook, scheduled task và client tích hợp gọi trực tiếp địa chỉ cũ.
-- Sticky session, cookie affinity, DNS cache và connection pool của client.
-- Consumer, worker hoặc scheduler chạy cùng release cũ nhưng không đi qua HTTP router.
+- Public APIs, internal APIs, secondary hosts/paths, and admin endpoints.
+- Gateways, Ingresses, load balancers, reverse proxies, and service meshes across all clusters/regions.
+- Callbacks, webhooks, scheduled tasks, and integrations calling old addresses directly.
+- Sticky sessions, cookie affinity, DNS caches, and client connection pools.
+- Consumers, workers, or schedulers running on the old release outside HTTP routers.
 
-### Dùng telemetry để chứng minh traffic đã chuyển
+### Using telemetry to prove traffic cutover
 
-Metric và log nên có nhãn ổn định như `service`, `release`, `version`, `slot`, `backend` hoặc `cluster`. Theo dõi tối thiểu:
+Metrics and logs need stable labels such as `service`, `release`, `version`, `slot`, `backend`, or `cluster`. Verify at minimum:
 
-| Bằng chứng | Cách diễn giải |
+| Evidence | Interpretation |
 | --- | --- |
-| Request counter theo release | Phiên bản đối chứng không còn nhận request mới trong khoảng quan sát |
-| Access log tại gateway/proxy | Backend được chọn cho từng request và route |
-| Connection count | Số kết nối đang mở tới phiên bản cũ giảm về 0 hoặc mức đã giải thích |
-| Endpoint/target health | Backend cũ không còn nằm trong tập nhận request mới |
-| Queue consumer identity | Consumer cũ đã dừng hoặc được thay thế đúng cách |
-| Synthetic test | Request qua từng hostname/path quan trọng đi tới release mới |
+| Request counter by release | Control receives zero new requests over the observation interval |
+| Gateway/proxy access logs | Backend chosen per request and route |
+| Connection count | Open connections to old version drop to 0 or an explained baseline |
+| Endpoint/target health | Old backend removed from active serving pool |
+| Queue consumer identity | Old consumers stopped or replaced cleanly |
+| Synthetic tests | Requests across key hostnames/paths land on new release |
 
-Không kết luận “không còn traffic” chỉ từ một khoảng metric bằng 0 nếu telemetry có thể mất mẫu, label bị đổi hoặc một route không được instrument. Kết hợp log tại điểm định tuyến, metric tại ứng dụng và kiểm tra synthetic từ các đường vào khác nhau.
+Do not conclude "zero traffic" from a flat zero metric if telemetry could be dropping samples, labels changed, or a route lacks instrumentation. Combine router-level logs, app-level metrics, and synthetic checks across entry points.
 
-Một số request có thể còn xuất hiện trong log phiên bản cũ sau khi weight đã về 0 do kết nối được thiết lập trước promote. Phân biệt request mới với request đang tiếp tục trên kết nối cũ bằng timestamp, connection ID, upstream selection hoặc log lifecycle.
+Some requests may still appear in old-version logs after weight hits 0 due to connections opened prior to promotion. Distinguish new requests from lingering traffic on old connections using timestamps, connection IDs, upstream selection, or connection lifecycle logs.
 
-## 5. Drain kết nối và xử lý session còn gắn với control
+## 5. Draining connections and handling sessions pinned to control
 
-Thay đổi route chủ yếu ảnh hưởng đến kết nối mới. Kết nối đang mở có thể tiếp tục sử dụng backend cũ cho tới khi hoàn tất hoặc bị đóng. Các trường hợp cần kiểm tra gồm:
+Route updates primarily govern new connections. Active connections can keep hitting the old backend until completed or closed. Cases to check:
 
-- HTTP keep-alive và HTTP/2 multiplexing.
-- WebSocket và gRPC streaming.
-- Request dài, upload/download hoặc tác vụ đồng bộ.
-- Session lưu trong memory của Pod.
-- Sticky session, cookie affinity và token được phát hành bởi phiên bản cũ.
-- Client có DNS cache hoặc connection pool giữ endpoint cũ.
+- HTTP keep-alive and HTTP/2 multiplexing.
+- WebSockets and gRPC streaming.
+- Long-lived requests, uploads/downloads, or synchronous tasks.
+- In-memory Pod sessions.
+- Sticky sessions, cookie affinity, and tokens issued by the old version.
+- Clients caching DNS or pooling connections to old endpoints.
 
-Trước khi thu hồi control, xác định thời gian tối đa của request và kết nối, timeout tại load balancer/proxy/client, chính sách drain và cách client reconnect. Không dừng Pod cũ chỉ vì route đã chuyển. Nếu đóng kết nối quá sớm, người dùng có thể gặp reset hoặc mất phiên giữa chừng.
+Before retiring control, identify maximum request/connection lifetimes, load balancer/proxy/client timeouts, draining policies, and client reconnect behavior. Never terminate old Pods merely because routes flipped. Closing connections prematurely causes client resets or mid-flow session loss.
 
-Với session, xác nhận phiên bản mới có thể xác minh token và đọc session do bản cũ tạo. Nếu session nằm trong bộ nhớ của Pod cũ, cần chuyển sang kho dùng chung, migrate trạng thái hoặc chờ phiên hết hạn theo chính sách đã thông báo. Thu hồi Pod không được làm mất giỏ hàng, trạng thái thanh toán hoặc dữ liệu nghiệp vụ đang chờ ghi.
+For sessions, confirm the new version validates tokens and reads sessions created by the old version. If sessions live in old Pod memory, move to a shared store, migrate state, or wait for session expiration per communicated policy. Pod retirement must never drop carts, payment states, or pending business writes.
 
-Với cloud load balancer, dùng cơ chế deregistration delay/connection draining nếu được hỗ trợ. Với reverse proxy, reload graceful và theo dõi worker cũ. Với Kubernetes, phối hợp readiness, `preStop`, `terminationGracePeriodSeconds` và thời gian drain của ingress/controller. Mỗi nền tảng có semantics khác nhau; phải diễn tập trên đúng implementation.
+On cloud load balancers, use deregistration delay/connection draining where supported. On reverse proxies, perform graceful reloads and track old workers. On Kubernetes, coordinate readiness, `preStop`, `terminationGracePeriodSeconds`, and ingress/controller drain timers. Semantics vary per platform; rehearse on your actual implementation.
 
-## 6. Thu hồi worker, scheduler và các thành phần nền
+## 6. Retiring workers, schedulers, and background components
 
-Đổi HTTP traffic sang Canary không tự chuyển các tác vụ nền. Nếu phiên bản đối chứng còn worker hoặc scheduler chạy, nó có thể tiếp tục ghi dữ liệu, phát event hoặc xử lý job sau khi API đã promote.
+Shifting HTTP traffic to Canary does not automatically migrate background jobs. If control still runs workers or schedulers, it can continue writing data, emitting events, or processing jobs after API promotion.
 
-Trước khi dừng thành phần nền cũ:
+Before halting old background components:
 
-1. Xác định producer và consumer đang chạy theo release nào.
-2. Đảm bảo consumer mới có thể đọc message tồn đọng được tạo bởi phiên bản cũ.
-3. Dừng nhận job mới ở worker cũ và chờ job đang chạy hoàn tất hoặc checkpoint an toàn.
-4. Kiểm tra retry, visibility timeout, dead-letter queue và idempotency để tránh xử lý lặp.
-5. Chuyển scheduler/cron sang một owner duy nhất; dùng leader election hoặc distributed lock nếu phù hợp.
-6. Xác minh queue lag, số job đang chạy và kết quả nghiệp vụ trước khi scale worker cũ về 0.
+1. Identify which release each producer and consumer runs.
+2. Ensure new consumers can parse backlogged messages created by the old version.
+3. Stop old workers from picking up new jobs; wait for active jobs to finish or checkpoint safely.
+4. Verify retries, visibility timeouts, dead-letter queues, and idempotency to avoid duplicate execution.
+5. Hand off schedulers/crons to a single owner; use leader election or distributed locks if suitable.
+6. Check queue lag, running jobs, and business outcomes before scaling old workers to 0.
 
-Không để hai scheduler cùng phát một tác vụ định kỳ chỉ vì cả hai Deployment còn tồn tại. Nếu cần giữ worker cũ để rollback, có thể tắt quyền nhận job hoặc scale về 0 nhưng vẫn giữ manifest và image để khởi động lại khi cần.
+Never let two schedulers fire the same periodic job simultaneously simply because both Deployments still exist. If keeping old workers for rollback, disable job-pickup permissions or scale to 0 while preserving manifests and images for rapid restart.
 
-## 7. Đối soát dữ liệu và kết thúc thay đổi tương thích
+## 7. Reconciling data and concluding compatible changes
 
-Canary và control thường dùng chung database, cache hoặc message broker. Trong giai đoạn hai phiên bản cùng hoạt động, dữ liệu phải tương thích với cả hai. Sau khi promote, cần xác minh những thay đổi do Canary thực hiện và quyết định khi nào có thể loại bỏ cấu trúc cũ.
+Canary and control often share databases, caches, or message brokers. While both coexist, data must remain bidirectionally compatible. After promotion, verify mutations made by Canary and decide when old structures can be removed.
 
-Các bước đối soát có thể gồm:
+Reconciliation steps may include:
 
-- So sánh số bản ghi, tổng tiền, trạng thái đơn hoặc các chỉ số nghiệp vụ quan trọng trước và sau promote.
-- Kiểm tra bản ghi mới, bản ghi được cập nhật, dữ liệu null và các trường hợp biên.
-- Đối chiếu event đã phát với event đã xử lý; kiểm tra message tồn đọng và dead-letter queue.
-- Xác minh cache, search index, object/file và session không còn phụ thuộc định dạng cũ.
-- Kiểm tra tác vụ retry và giao dịch được xử lý gần thời điểm chuyển traffic.
-- Ghi nhận sai lệch, người chịu trách nhiệm và cách sửa trước khi đóng release.
+- Comparing record counts, monetary totals, order statuses, or key business totals pre- and post-promote.
+- Inspecting newly created records, updated rows, null values, and edge cases.
+- Matching emitted events against processed events; inspecting backlogs and dead-letter queues.
+- Verifying caches, search indices, objects/files, and sessions no longer depend on old formats.
+- Checking retried tasks and transactions processed around cutover time.
+- Logging discrepancies, owners, and fixes before closing the release.
 
-Nếu đã dùng mẫu **expand → migrate → contract**, chỉ thực hiện contract sau khi:
+If following the **expand → migrate → contract** pattern, execute `contract` only after:
 
-1. Không còn Pod, worker, job hoặc consumer nào cần schema cũ.
-2. Backfill đã hoàn tất và kết quả đối soát đạt.
-3. Hết cửa sổ rollback cần hỗ trợ phiên bản cũ.
-4. Chủ dữ liệu chấp thuận việc loại bỏ cấu trúc cũ.
-5. Có backup và phương án phục hồi phù hợp với thay đổi phá hủy.
+1. No Pods, workers, jobs, or consumers still rely on the old schema.
+2. Backfills are complete and reconciliation passes.
+3. The rollback window requiring old-version support has expired.
+4. Data owners approve dropping old structures.
+5. Backups and recovery procedures appropriate for destructive changes are ready.
 
-Không xóa cột, field, event version hoặc cache format cũ ngay sau khi Canary đạt 100%. Promote traffic không tự chứng minh mọi consumer đã ngừng sử dụng hợp đồng cũ.
+Never drop old columns, fields, event versions, or cache formats immediately when Canary hits 100%. Promoting HTTP traffic does not prove every consumer has stopped using the old contract.
 
-## 8. Xác định thời hạn giữ khả năng rollback
+## 8. Determining rollback retention window
 
-Trước khi thu hồi control, đội vận hành cần quyết định mức độ sẵn sàng rollback mong muốn và thời gian phải giữ phiên bản cũ. Thời hạn này phụ thuộc RTO, RPO, độ phức tạp của dữ liệu, tốc độ phát hiện lỗi và yêu cầu nghiệp vụ.
+Before retiring control, decide the required rollback readiness and how long the old version must stay available. This window depends on RTO, RPO, data complexity, bug-detection latency, and business rules.
 
-Có thể chọn một trong các cách giữ sau:
+Retention options:
 
-| Cách giữ | Mức sẵn sàng | Chi phí / giới hạn |
+| Retention option | Readiness level | Cost / limitations |
 | --- | --- | --- |
-| Giữ control chạy nhưng không nhận traffic | Cao; có thể chuyển route lại nhanh | Tốn compute và cần tránh worker cũ tiếp tục ghi |
-| Giữ Deployment/VM nhưng scale về 0 hoặc stop | Cần thời gian khởi động lại và warm-up | Tiết kiệm compute; phải bảo đảm image, config, secret và capacity còn sẵn |
-| Chỉ giữ artifact, manifest và cấu hình bất biến | Phải triển khai lại trước khi rollback | Chi phí thấp hơn; RTO thường dài hơn và phụ thuộc registry/hạ tầng |
+| Keep control running without traffic | High; can shift routes back rapidly | Costs compute and requires blocking old workers from writing |
+| Keep Deployment/VM scaled to 0 or stopped | Needs startup and warm-up time | Saves compute; must ensure images, configs, secrets, and capacity stay available |
+| Retain only immutable artifacts, manifests, and configs | Requires redeployment before rollback | Lowest cost; longer RTO and dependent on registry/infra availability |
 
-Hồ sơ rollback cần giữ:
+Rollback record items to preserve:
 
-- Image/artifact theo digest hoặc định danh bất biến.
-- Manifest, Helm chart, cấu hình và phiên bản IaC/GitOps đã dùng.
-- Tham chiếu tới Secret/ConfigMap và key cần thiết; không lưu secret thô trong hồ sơ.
-- Phiên bản schema, migration, feature flag và event contract.
-- Cách dựng lại target/backend pool, route và các phụ thuộc.
-- Hướng dẫn kiểm tra sau rollback và giới hạn tương thích dữ liệu.
+- Images/artifacts by digest or immutable identifier.
+- Manifests, Helm charts, configs, and IaC/GitOps revisions used.
+- References to required Secrets/ConfigMaps and keys; never store raw secrets in release records.
+- Schema versions, migrations, feature flags, and event contracts.
+- Instructions to rebuild target/backend pools, routes, and dependencies.
+- Post-rollback verification steps and data compatibility boundaries.
 
-Thời hạn giữ control phải dài hơn khoảng thời gian cần để phát hiện lỗi tiềm ẩn theo đặc điểm dịch vụ. Nếu một lỗi đối soát chỉ xuất hiện sau kỳ chốt ngày, việc xóa artifact hoặc schema cũ ngay sau một giờ quan sát có thể làm rollback không còn khả thi.
+Control retention must outlast the time required to surface latent bugs for that service. If a reconciliation error only appears at end-of-day settlement, deleting old artifacts or schemas after one hour of observation can make rollback impossible.
 
-## 9. Thu hồi phiên bản đối chứng trên Kubernetes
+## 9. Retiring the control version on Kubernetes
 
-Giả sử `checkout-stable` phục vụ `v1`, `checkout-canary` phục vụ `v2`, cả hai chạy trong namespace `checkout`. Sau khi route đã promote và các điều kiện drain/đối soát đạt, nhóm có thể dừng workload đối chứng.
+Suppose `checkout-stable` serves `v1` and `checkout-canary` serves `v2`, both in namespace `checkout`. Once routes are promoted and drain/reconciliation checks pass, the team can stop the control workload.
 
-### Kiểm tra trước khi scale down
+### Checks before scaling down
 
 ```bash
 kubectl get httproute checkout-route -n checkout -o yaml
@@ -227,11 +227,11 @@ kubectl get endpointslice -n checkout
 kubectl get deployment checkout-stable checkout-canary -n checkout
 ```
 
-Xác nhận route ưu tiên Canary, không còn request mới tới stable và các kết nối/job cũ đã được xử lý. Kiểm tra lại tên Deployment và label theo manifest thực tế.
+Confirm routes favor Canary, zero new requests hit stable, and lingering connections/jobs are resolved. Double-check Deployment names and labels against your actual manifests.
 
-### Scale workload đối chứng về 0
+### Scaling control workload to 0
 
-Nếu quyết định giữ manifest và cấu hình để có thể khởi động lại trong cửa sổ rollback:
+If preserving manifests and configs for restart within the rollback window:
 
 ```bash
 kubectl scale deployment/checkout-stable -n checkout --replicas=0
@@ -239,116 +239,116 @@ kubectl rollout status deployment/checkout-stable -n checkout
 kubectl get pods -n checkout -l release=stable
 ```
 
-Scale về 0 chỉ phù hợp sau khi worker, scheduler và mọi side effect của release cũ đã được dừng hoặc chuyển giao. Nếu Deployment chứa cả API lẫn worker có lifecycle khác nhau, cần tách quy trình thu hồi theo workload.
+Scaling to 0 is safe only after workers, schedulers, and all side effects of the old release have been halted or handed over. If one Deployment runs both APIs and workers with differing lifecycles, separate retirement steps per workload.
 
-Không xóa Deployment ngay nếu còn cần rollback nhanh. Trong thời gian giữ, có thể cần duy trì một số replica standby nếu RTO yêu cầu khởi động gần như tức thì. Nếu dùng GitOps, cập nhật desired state trong repository/nguồn cấu hình được quản lý; lệnh `kubectl scale` trực tiếp có thể bị reconciler ghi đè.
+Do not delete the Deployment immediately if fast rollback may still be needed. During retention, keeping standby replicas may be necessary if RTO demands near-instant recovery. With GitOps, update desired state in the managed config repository; direct `kubectl scale` commands can be overwritten by the reconciler.
 
-### Xóa workload sau khi hết cửa sổ rollback
+### Deleting workloads after the rollback window expires
 
-Khi thời hạn giữ đã kết thúc và người chịu trách nhiệm đã xác nhận không cần khởi động lại control, có thể xóa Deployment hoặc target group cũ theo quy trình quản lý hạ tầng. Trước khi xóa, bảo đảm không còn Service selector, route, HPA, PDB, NetworkPolicy, monitor, alert hoặc automation tham chiếu nhầm workload đó. Lưu release record và artifact theo chính sách lưu trữ.
+Once the retention period ends and accountable owners confirm control restart is unnecessary, delete the old Deployment or target group via standard infra workflows. Before deleting, confirm no Service selectors, routes, HPAs, PDBs, NetworkPolicies, monitors, alerts, or automations still reference it. Archive release records and artifacts per retention policy.
 
-Không xóa namespace dùng chung, Service chính, Secret dùng chung, PVC hoặc database chỉ vì đang thu hồi một phiên bản ứng dụng. Chỉ xóa tài nguyên được xác định là riêng của phiên bản đối chứng và đã xác minh không còn phụ thuộc.
+Never delete shared namespaces, primary Services, shared Secrets, PVCs, or databases just because one application version is retiring. Delete only resources verified as exclusive to the control version with zero remaining dependencies.
 
-## 10. Thu hồi control trên load balancer, proxy và cloud
+## 10. Retiring control on load balancers, proxies, and cloud
 
-Với load balancer, bỏ backend cũ khỏi listener/target group sau khi traffic mới đã ổn định, connection draining hoàn tất và không còn route nào tham chiếu. Có thể giữ target group rỗng hoặc cấu hình cũ trong thời hạn rollback nếu nền tảng và chi phí cho phép.
+For load balancers, detach old backends from listeners/target groups after new traffic stabilizes, connection draining finishes, and no routes reference them. Empty target groups or old configs may be kept during the rollback window if platform limits and cost allow.
 
-Với reverse proxy, loại upstream cũ khỏi cấu hình mong muốn sau khi worker cũ đã drain. Kiểm tra và reload tất cả proxy instance; xác nhận không còn kết nối hoặc upstream selection tới địa chỉ cũ.
+For reverse proxies, remove old upstreams from desired config after old workers finish draining. Validate and reload all proxy instances; confirm zero connections or upstream selections hit old addresses.
 
-Với service mesh hoặc Gateway, gỡ destination/subset và policy cũ sau khi route không còn tham chiếu. Xác minh control plane và data plane đã hội tụ, rồi mới dọn workload cũ.
+For service meshes or Gateways, remove old destinations/subsets and policies once routes no longer reference them. Verify control plane and data plane convergence before cleaning up old workloads.
 
-Với VM hoặc server cloud, stop/disable instance cũ trước khi terminate. Kiểm tra health check, autoscaling group, startup automation, monitoring và backup policy để tránh instance cũ tự khởi động hoặc bị xóa ngoài kế hoạch.
+For VMs or cloud servers, stop/disable old instances prior to termination. Inspect health checks, autoscaling groups, startup scripts, monitoring, and backup policies so old instances do not auto-respawn or trigger unintended deletions.
 
-Trước khi xóa backend cũ, kiểm tra DNS, certificate, firewall/security group, IAM role, secret và quyền truy cập. Tài nguyên có thể được dùng chung với phiên bản mới; việc thu hồi nhầm có thể làm gián đoạn cả release vừa promote.
+Before deleting old backends, audit DNS, certificates, firewalls/security groups, IAM roles, secrets, and permissions. Resources may be shared with the new version; accidental removal can disrupt the newly promoted release.
 
-## 11. Cập nhật hồ sơ release và vận hành sau promote
+## 11. Updating release records and operations post-promote
 
-Khi Canary đã trở thành phiên bản ổn định, cập nhật nguồn cấu hình và hồ sơ để các nhóm khác không tiếp tục xem release cũ là stable.
+Once Canary becomes the stable version, update configuration sources and records so other teams stop treating the old release as stable.
 
-Các việc cần hoàn tất:
+Tasks to complete:
 
-- Đánh dấu release mới là stable/current trong hệ thống quản lý release.
-- Cập nhật GitOps/IaC, image digest, chart, manifest và cấu hình mong muốn.
-- Cập nhật dashboard, alert, SLO và nhãn phiên bản mặc định.
-- Cập nhật runbook, hướng dẫn rollback, danh sách dependency và người trực.
-- Ghi lại tỷ lệ cuối, thời gian promote, thời gian quan sát và thời điểm control ngừng phục vụ.
-- Lưu kết quả đối soát, quyết định promote, người xác nhận và các ngoại lệ còn tồn tại.
-- Tạo công việc riêng cho contract migration hoặc dọn feature flag nếu còn phụ thuộc.
+- Mark the new release as stable/current in the release management system.
+- Update GitOps/IaC, image digests, charts, manifests, and desired state.
+- Update dashboards, alerts, SLOs, and default version labels.
+- Update runbooks, rollback guides, dependency lists, and on-call ownership.
+- Log final ratios, promote timestamp, observation duration, and control retirement timestamp.
+- Store reconciliation results, promote decision, approvers, and any open exceptions.
+- Track follow-up tasks for contract migrations or feature flag cleanup if dependencies remain.
 
-Không xóa metric hoặc dashboard của release cũ ngay khi thu hồi workload. Dữ liệu lịch sử giúp so sánh hiệu năng, điều tra sự cố và chứng minh thời điểm control ngừng nhận traffic.
+Do not delete metrics or dashboards of the old release right when retiring workloads. Historical data supports performance comparisons, incident forensics, and proving when control stopped taking traffic.
 
-## 12. Các lỗi thường gặp khi kết thúc Canary
+## 12. Common mistakes when closing Canary
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chuyển weight sang 100% rồi tuyên bố hoàn tất ngay | Chưa biết data plane, kết nối và tác vụ đã hội tụ chưa | Kiểm tra traffic thực, connection drain và thời gian ổn định |
-| Xóa control ngay sau promote | Mất đường rollback nhanh khi lỗi tiềm ẩn xuất hiện | Đặt rollback window và giữ artifact/cấu hình bất biến |
-| Chỉ kiểm tra HTTP request | Worker, webhook hoặc scheduler cũ vẫn tiếp tục ghi | Kiểm kê và xác minh riêng từng loại workload |
-| Không đối soát dữ liệu | Sai lệch hoặc giao dịch trùng tồn tại sau phát hành | Chạy truy vấn đối soát và kiểm tra queue/event |
-| Contract schema quá sớm | Bản cũ không thể đọc dữ liệu nếu cần rollback | Tách contract thành change riêng sau cửa sổ tương thích |
-| Chỉ cập nhật live route, bỏ qua GitOps | Reconciler có thể đưa route về cấu hình cũ | Cập nhật nguồn desired state và xác nhận reconciliation |
-| Xóa tài nguyên dùng chung | Phiên bản mới mất secret, volume, service hoặc policy | Kiểm tra owner và dependency trước khi xóa |
-| Không ghi lại quyết định | Ca trực sau không biết release nào là stable và cách rollback | Cập nhật release record, runbook và dashboard |
+| Setting weight to 100% and declaring completion immediately | Unknown whether data plane, connections, and jobs converged | Check real traffic, connection draining, and stabilization time |
+| Deleting control right after promote | Lose fast rollback path if latent bugs emerge | Enforce a rollback window and keep immutable artifacts/configs |
+| Checking only HTTP requests | Old workers, webhooks, or schedulers keep mutating data | Inventory and verify every workload type separately |
+| Skipping data reconciliation | Drift or duplicate transactions persist post-release | Run reconciliation queries and inspect queues/events |
+| Contracting schema too early | Old version cannot read data on rollback | Separate schema contraction into a later change post-compatibility window |
+| Updating only live routes, skipping GitOps | Reconciler reverts routes to old config | Update desired state source and confirm reconciliation |
+| Deleting shared resources | New version loses secrets, volumes, services, or policies | Audit ownership and dependencies before deleting |
+| Failing to record decisions | Next on-call shift doesn't know which release is stable or how to roll back | Update release records, runbooks, and dashboards |
 
-## 13. Thực hành: promote Canary và thu hồi control
+## 13. Practice: promoting Canary and retiring control
 
-**Bối cảnh:** `checkout-api:v1` là stable/control và `checkout-api:v2` là Canary. Gateway API đang chia 25% traffic cho `v2` và 75% cho `v1`. Hai phiên bản dùng chung database tương thích; hệ thống có API, worker xử lý đơn và scheduler định kỳ.
+**Scenario:** `checkout-api:v1` is stable/control and `checkout-api:v2` is Canary. Gateway API splits 25% traffic to `v2` and 75% to `v1`. Both versions share a compatible database; the system runs APIs, order-processing workers, and a periodic scheduler.
 
-### Phần A — Xác nhận đủ điều kiện promote
+### Part A — Confirming promote eligibility
 
-1. Kiểm tra số request, cohort, endpoint và thời gian quan sát so với kế hoạch.
-2. So sánh 5xx, timeout, p95/p99, CPU/RAM và restart giữa hai release.
-3. Đối soát kết quả tạo đơn, phí, trạng thái thanh toán và event.
-4. Kiểm tra worker, queue lag, retry, dead-letter và scheduler.
-5. Ghi nhận quyết định promote cùng người xác nhận và bằng chứng.
+1. Verify request counts, cohorts, endpoints, and observation duration against the plan.
+2. Compare 5xx, timeouts, p95/p99, CPU/RAM, and restarts across both releases.
+3. Reconcile order creation, fees, payment states, and events.
+4. Inspect workers, queue lag, retries, dead-letters, and schedulers.
+5. Record the promote decision with approver and evidence.
 
-### Phần B — Promote lên 100%
+### Part B — Promoting to 100%
 
-1. Cập nhật route để stable/control có weight 0 và Canary/candidate có weight 100.
-2. Kiểm tra trạng thái route, Gateway và backend health.
-3. Gửi synthetic request qua public hostname, internal hostname và các path quan trọng.
-4. Quan sát traffic theo release từ nhiều điểm vào; xác minh request mới tới `v2`.
-5. Bắt đầu cửa sổ ổn định sau promote và tiếp tục theo dõi SLO.
+1. Update the route so stable/control has weight 0 and Canary/candidate has weight 100.
+2. Inspect route status, Gateway, and backend health.
+3. Send synthetic requests via public hostnames, internal hostnames, and key paths.
+4. Observe traffic by release across entry points; confirm new requests land on `v2`.
+5. Start the post-promote stabilization window and continue monitoring SLOs.
 
-### Phần C — Drain và thu hồi control
+### Part C — Draining and retiring control
 
-1. Xác minh không còn traffic mới tới `v1`; phân biệt request cũ trên kết nối đang mở.
-2. Drain HTTP/WebSocket/gRPC, session affinity và connection pool theo thời gian đã định.
-3. Dừng nhận job mới ở worker `v1`; chờ job đang chạy hoàn tất hoặc checkpoint.
-4. Chuyển scheduler sang owner mới và xác minh không có job trùng.
-5. Đối soát dữ liệu/event lần cuối.
-6. Scale control về 0 nhưng giữ manifest/artifact trong rollback window.
+1. Verify zero new traffic reaches `v1`; distinguish old requests on persistent connections.
+2. Drain HTTP/WebSocket/gRPC, session affinity, and connection pools per configured timeouts.
+3. Stop `v1` workers from accepting new jobs; wait for running jobs to finish or checkpoint.
+4. Transfer scheduler ownership and confirm zero duplicate jobs.
+5. Run final data/event reconciliation.
+6. Scale control to 0 while preserving manifests/artifacts for the rollback window.
 
-### Phần D — Đóng release
+### Part D — Closing the release
 
-Sau khi hết rollback window, xác nhận không có sự cố tiềm ẩn, dữ liệu đã ổn định và contract migration được phê duyệt. Dọn workload/tài nguyên riêng của control theo quy trình; cập nhật release record, GitOps, dashboard và runbook.
+Once the rollback window expires, confirm zero latent incidents, stable data, and approved contract migrations. Clean up control-exclusive workloads/resources per workflow; update release records, GitOps, dashboards, and runbooks.
 
-### Phiếu ghi kết quả
+### Result sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Required evidence |
 | --- | --- |
-| Quyết định promote | SLO, sample size, luồng nghiệp vụ, người xác nhận |
-| Route cuối | Stable 0%, Canary 100%, trạng thái controller và thời điểm hội tụ |
-| Traffic control | Thời điểm request mới cuối cùng tới control; log/metric xác nhận |
-| Kết nối và session | Thời gian drain, số kết nối còn lại, session được xử lý |
-| Worker/scheduler | Consumer cũ dừng, job đang chạy, queue và scheduler owner |
-| Đối soát dữ liệu | Số bản ghi/giao dịch/event, sai lệch và cách xử lý |
-| Rollback window | Thời hạn, artifact/config được giữ, RTO dự kiến |
-| Thu hồi | Workload scale down/xóa, tài nguyên giữ lại và thời điểm |
-| Hồ sơ release | Release stable, GitOps, dashboard, alert và runbook đã cập nhật |
+| Promote decision | SLOs, sample size, business flows, approver |
+| Final route | Stable 0%, Canary 100%, controller status, convergence timestamp |
+| Control traffic | Timestamp of last new request to control; confirming logs/metrics |
+| Connections and sessions | Drain duration, remaining connections, handled sessions |
+| Workers/schedulers | Old consumers stopped, in-flight jobs, queues, and scheduler owner |
+| Data reconciliation | Record/transaction/event counts, discrepancies, and resolution |
+| Rollback window | Duration, retained artifacts/configs, expected RTO |
+| Retirement | Scaled-down/deleted workloads, retained resources, timestamps |
+| Release record | Updated stable release, GitOps, dashboards, alerts, and runbooks |
 
-## 14. Tiêu chí hoàn thành bài thực hành
+## 14. Lab completion criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Phân biệt promote Canary, giai đoạn ổn định và thu hồi phiên bản đối chứng.
-2. Xây dựng tiêu chí promote dựa trên SLO, số mẫu, dữ liệu và kết quả nghiệp vụ.
-3. Chuyển Canary lên 100% và xác minh cấu hình lẫn traffic thực đã hội tụ.
-4. Chứng minh không còn traffic mới tới control qua mọi route và điểm vào quan trọng.
-5. Drain kết nối, session, worker, scheduler và queue trước khi dừng workload cũ.
-6. Đối soát dữ liệu và xác định thời điểm an toàn để contract schema.
-7. Chọn cách giữ rollback phù hợp RTO, thời hạn phục hồi và chi phí.
-8. Thu hồi workload cũ mà không xóa nhầm tài nguyên dùng chung.
-9. Cập nhật release record, GitOps, dashboard, alert và runbook sau promote.
+1. Distinguish Canary promote, stabilization phase, and control retirement.
+2. Build promote criteria grounded in SLOs, sample sizes, data, and business outcomes.
+3. Shift Canary to 100% and verify both configuration and actual traffic convergence.
+4. Prove zero new traffic reaches control across all critical routes and entry points.
+5. Drain connections, sessions, workers, schedulers, and queues before stopping old workloads.
+6. Reconcile data and determine when schema contraction is safe.
+7. Select a rollback retention approach suited to RTO, recovery window, and cost.
+8. Retire old workloads without deleting shared resources by mistake.
+9. Update release records, GitOps, dashboards, alerts, and runbooks post-promote.
 
-Một đợt Canary chỉ thực sự khép lại khi phiên bản mới đã được xác nhận là stable, traffic và tác vụ đã chuyển hoàn toàn, dữ liệu được đối soát và phiên bản đối chứng được thu hồi theo thời hạn rollback đã thống nhất. Giữ lại bằng chứng của từng bước giúp ca trực tiếp theo biết chính xác release nào đang phục vụ và có thể phục hồi bằng cách nào.
+A Canary rollout truly closes only when the new version is verified stable, all traffic and background tasks have shifted, data is reconciled, and the control version is retired per the agreed rollback window. Preserving step-by-step evidence ensures the next on-call engineer knows precisely which release is serving and how to recover.

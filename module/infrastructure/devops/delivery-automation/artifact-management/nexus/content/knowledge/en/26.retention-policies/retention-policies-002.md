@@ -1,267 +1,267 @@
-# Kiểm tra khả năng cleanup theo edition và phiên bản
+# Checking Cleanup Capabilities by Edition and Version
 
-> **Chương:** Chính sách lưu giữ. **Học phần:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý và phân phối artifact trong chuỗi build/phát hành, bao gồm hosted/proxy/group repository, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Retention Policies. **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage and distribute artifacts across build/release pipelines, including hosted/proxy/group repositories, Maven, npm, Docker registry, retention policies, access control, CI/CD, backup, and troubleshooting.
 
-## 1. Bài toán: có menu cleanup chưa có nghĩa mọi tính năng đều dùng được
+## 1. Problem: Seeing a Cleanup Menu Does Not Mean Every Feature Is Available
 
-Một đội platform muốn tự động xóa SNAPSHOT cũ, package không còn được tải và các version phát hành vượt số lượng cần giữ. Ở Nexus của họ, quản trị viên thấy Cleanup Policies nhưng không thấy lựa chọn giữ lại N version. Một môi trường khác có cùng policy name nhưng không có nút preview hoặc không hỗ trợ tiêu chí cần cho định dạng Docker.
+A platform team wants to automatically delete old SNAPSHOTs, packages no longer downloaded, and release versions exceeding the number to retain. In their Nexus instance, administrators see Cleanup Policies but cannot find the option to retain N versions. Another environment has the same policy name but lacks a preview button or does not support a criterion needed for the Docker format.
 
-Cleanup trong Nexus phụ thuộc nhiều điều kiện cùng lúc:
+Cleanup in Nexus depends on multiple conditions simultaneously:
 
-- Edition/license và entitlement đang áp dụng.
-- Nexus Repository version và giao diện đang dùng (Classic UI hay Nexus One UI).
-- Data Store (OrientDB, H2 hay PostgreSQL).
-- Format của repository và tiêu chí cleanup được format hỗ trợ.
-- Repository type (hosted/proxy), tag/manifest và metadata hiện có.
-- Task thực thi cleanup, task dọn asset không còn dùng và compact blob store.
+- Edition/license and active entitlements.
+- Nexus Repository version and active UI (Classic UI vs. Nexus One UI).
+- Data Store (OrientDB, H2, or PostgreSQL).
+- Repository format and cleanup criteria supported by that format.
+- Repository type (hosted/proxy), tags/manifests, and existing metadata.
+- Tasks executing cleanup, cleaning unused assets, and compacting blob stores.
 
-Vì vậy, trước khi thiết kế retention policy, cần lập ma trận khả năng theo từng instance thay vì suy luận từ một nút trên UI. Bài này tập trung vào cách kiểm tra edition/version, phân biệt tiêu chí có sẵn, hiểu tác động của soft-delete/hard-delete và xác nhận policy trước khi chạy production.
+Therefore, before designing a retention policy, build a capability matrix for each instance instead of inferring from a single UI button. This lesson focuses on checking edition/version, distinguishing available criteria, understanding the impact of soft-delete/hard-delete, and validating policies before running in production.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định Cleanup Policies có được cấp quyền theo edition/license hay không.
-2. Kiểm tra phiên bản Nexus, loại database và UI để xác định feature availability.
-3. Phân biệt Component Age, Component Usage, Release Type, Retain Select Versions và Asset Name Matcher.
-4. Xác định format nào hỗ trợ từng tiêu chí, gồm khác biệt mốc 3.70 và 3.95.
-5. Giải thích vòng đời soft-delete, cleanup unused asset blobs và compact blob store.
-6. Dùng preview, CSV và kiểm thử để giảm nguy cơ xóa nhầm.
-7. Nhận diện advisory lỗi cleanup cũ và biết khi nào cần dừng task.
+1. Determine whether Cleanup Policies are entitled under the edition/license.
+2. Check Nexus version, database type, and UI to determine feature availability.
+3. Distinguish Component Age, Component Usage, Release Type, Retain Select Versions, and Asset Name Matcher.
+4. Identify which formats support each criterion, including differences at the 3.70 and 3.95 milestones.
+5. Explain the lifecycle of soft delete, cleanup unused asset blobs, and compact blob store.
+6. Use preview, CSVs, and testing to reduce the risk of accidental deletion.
+7. Recognize legacy cleanup bug advisories and know when to stop tasks.
 
-Thông tin phiên bản trong bài được đối chiếu với tài liệu Sonatype hiện hành tại ngày 30/11/2026. UI, edition và release cụ thể của instance phải được xác minh trước khi triển khai.
+Version information in this lesson is cross-referenced against current Sonatype documentation as of November 30, 2026. The specific UI, edition, and release of your instance must be verified prior to deployment.
 
-## 2. Kiểm tra edition/license trước khi thiết kế
+## 2. Checking Edition/License Before Designing
 
-Tài liệu Sonatype hiện hành liệt kê Cleanup Policies cho các entitlement Nexus Repository Pro, Pro+, Enterprise và Sonatype Cloud; Self-Hosted được hỗ trợ trong các edition có license tương ứng. Cleanup Policies API cũng ghi rõ chỉ có trong licensed Nexus Repository entitlements. Do đó, không được mặc định Nexus Repository Community Edition có đầy đủ Cleanup Policies chỉ vì instance có task bảo trì hoặc một số chức năng cleanup cũ.
+Current Sonatype documentation lists Cleanup Policies under Nexus Repository Pro, Pro+, Enterprise, and Sonatype Cloud entitlements; Self-Hosted is supported in correspondingly licensed editions. The Cleanup Policies API also specifies it is only available in licensed Nexus Repository entitlements. Therefore, do not assume Nexus Repository Community Edition has full Cleanup Policies simply because the instance has maintenance tasks or some legacy cleanup features.
 
-| Edition/deployment | Khả năng Cleanup Policies theo tài liệu hiện hành | Việc cần xác minh |
+| Edition/Deployment | Cleanup Policies Capability per Current Docs | What to Verify |
 | --- | --- | --- |
-| Community Edition (self-hosted) | Không được liệt kê trong entitlement Cleanup Policies | Kiểm tra license/feature entitlement; không giả định API/policy UI Pro khả dụng |
-| Nexus Repository Pro | Có Cleanup Policies khi license hợp lệ | Kiểm tra trạng thái license và database nếu dùng Retain Select Versions |
-| Nexus Repository Pro+ | Có Cleanup Policies | Kiểm tra license/feature theo phiên bản; Pro+ không tự bỏ điều kiện database của từng tính năng |
-| Nexus Repository Enterprise | Có Cleanup Policies | Xác nhận tenant/self-hosted entitlement và trách nhiệm vận hành |
-| Sonatype Cloud | Có Cleanup Policies theo entitlement Cloud | Một số thao tác compact blob store được Sonatype quản lý tự động |
+| Community Edition (self-hosted) | Not listed in Cleanup Policies entitlement | Check license/feature entitlement; do not assume Pro API/policy UI is available |
+| Nexus Repository Pro | Includes Cleanup Policies with a valid license | Check license status and database if using Retain Select Versions |
+| Nexus Repository Pro+ | Includes Cleanup Policies | Check license/features by version; Pro+ does not automatically waive per-feature database requirements |
+| Nexus Repository Enterprise | Includes Cleanup Policies | Confirm tenant/self-hosted entitlement and operational responsibilities |
+| Sonatype Cloud | Includes Cleanup Policies per Cloud entitlement | Some compact blob store operations are managed automatically by Sonatype |
 
-Edition trả lời câu hỏi instance có entitlement hay không; edition không tự xác nhận mọi cleanup criterion đều dùng được. Ví dụ, Retain Select Versions còn yêu cầu Nexus Repository Pro và PostgreSQL. Cần kiểm tra điều kiện riêng của tính năng đó.
+Edition answers whether the instance has the entitlement; edition does not automatically confirm every cleanup criterion is usable. For example, Retain Select Versions also requires Nexus Repository Pro and PostgreSQL. Check the specific prerequisites for each feature.
 
-Tài liệu tham khảo:
+References:
 
 - [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html)
 - [Sonatype — Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html)
 - [Sonatype — Cleanup Policies API](https://help.sonatype.com/en/cleanup-policies-api.html)
 
-## 3. Lập inventory phiên bản, UI và database
+## 3. Building an Inventory of Version, UI, and Database
 
-Trước khi tạo policy, lập một bản ghi cho mỗi Nexus instance:
+Before creating policies, compile a record for each Nexus instance:
 
-| Thuộc tính | Cách kiểm tra | Lưu lại |
+| Attribute | How to Check | What to Record |
 | --- | --- | --- |
-| Nexus version/build | System Information/About hoặc endpoint/version theo instance | Version đầy đủ, build number |
-| Edition/license | License Management/Administration và thông tin subscription | Community/Pro/Pro+/Enterprise, trạng thái license |
-| Deployment | Self-hosted, SAGE hoặc Sonatype Cloud | Owner vận hành và feature boundary |
-| UI | Classic UI hay Nexus One UI | UI được dùng để cấu hình |
-| Database | Data Store menu, cấu hình nexus.properties và cấu hình JDBC | OrientDB/H2/PostgreSQL |
+| Nexus version/build | System Information/About or instance version endpoint | Full version, build number |
+| Edition/license | License Management/Administration and subscription info | Community/Pro/Pro+/Enterprise, license status |
+| Deployment | Self-hosted, SAGE, or Sonatype Cloud | Operations owner and feature boundaries |
+| UI | Classic UI or Nexus One UI | UI used for configuration |
+| Database | Data Store menu, nexus.properties config, and JDBC config | OrientDB/H2/PostgreSQL |
 | Repository format | Repositories view | Maven/npm/Docker/Raw/PyPI/... |
-| Repository type | Hosted, proxy hoặc group | Policy gắn vào repository nào |
-| Blob store | Repository/blob store settings | Blob store và storage backend |
-| Retention owner | Catalog/runbook | Người duyệt và người vận hành |
+| Repository type | Hosted, proxy, or group | Which repository the policy attaches to |
+| Blob store | Repository/blob store settings | Blob store and storage backend |
+| Retention owner | Catalog/runbook | Approver and operator |
 
-### 3.1. Kiểm tra database
+### 3.1. Checking the Database
 
-Với các bản Nexus có Data Store mới, tài liệu hỗ trợ Sonatype hướng dẫn kiểm tra file cấu hình data directory:
+For Nexus releases with the new Data Store, Sonatype support documentation guides checking the data directory configuration file:
 
 ```properties
 nexus.datastore.enabled=true
 ```
 
-Khi thuộc tính này hiện diện, instance dùng H2 hoặc PostgreSQL thay cho OrientDB. Để phân biệt PostgreSQL, kiểm tra file cấu hình store của Nexus có PostgreSQL JDBC URL theo hướng dẫn Sonatype; nếu không có, có thể là H2. Có thể xác nhận từ Administration → Repository → Data Store nếu menu này xuất hiện.
+When this property is present, the instance uses H2 or PostgreSQL instead of OrientDB. To identify PostgreSQL, check the Nexus store configuration file for a PostgreSQL JDBC URL per Sonatype instructions; if absent, it may be H2. You can confirm via Administration → Repository → Data Store if that menu appears.
 
-Đường dẫn cấu hình có thể khác theo cách cài đặt/container/volume. Không sửa các file cấu hình này chỉ để thử nhận diện database; chỉ đọc và đối chiếu với hướng dẫn đúng phiên bản.
+Configuration paths may vary by installation/container/volume method. Do not edit these configuration files just to probe the database; only read and cross-reference against documentation for the exact version.
 
-### 3.2. Kiểm tra UI
+### 3.2. Checking the UI
 
-| Phiên bản/UI | Điều cần biết |
+| Version/UI | What You Need to Know |
 | --- | --- |
-| Trước 3.95 | Không có các lựa chọn mới gắn policy vào repository cụ thể và Retain Select Versions trong New UI |
-| 3.95 trở lên, Nexus One UI | Có các lựa chọn mới để áp policy vào selected repositories và giữ số version theo điều kiện hỗ trợ |
-| Classic UI | Có màn hình tạo policy/preview kiểu cũ; một số format mới của Retain Select Versions yêu cầu chuyển sang Nexus One UI |
+| Before 3.95 | Lacks new options to assign policies to specific repositories and Retain Select Versions in New UI |
+| 3.95 and later, Nexus One UI | Includes new options to apply policies to selected repositories and retain version counts under supported conditions |
+| Classic UI | Has the legacy policy creation/preview screen; some newer formats for Retain Select Versions require switching to Nexus One UI |
 
-Mốc 3.95 là mốc giao diện/khả năng mới cho selected repositories và Retain Select Versions với các format bổ sung; nó không có nghĩa mọi format, database hay edition đều tự động đủ điều kiện.
+The 3.95 milestone is a UI/capability milestone for selected repositories and Retain Select Versions with additional formats; it does not mean every format, database, or edition is automatically eligible.
 
-## 4. Feature matrix: tiêu chí nào hỗ trợ theo format?
+## 4. Feature Matrix: Which Criteria Are Supported by Format?
 
-Cleanup criterion được quyết định theo format. Tài liệu Sonatype liệt kê các tiêu chí chính:
+Cleanup criteria are determined by format. Sonatype documentation lists the main criteria:
 
 | Format | Component Age | Component Usage | Release Type | Retain Select Versions | Asset Name Matcher |
 | --- | --- | --- | --- | --- | --- |
-| Maven | Có | Có | Có | Có | Có |
-| Docker | Có | Có | Không | Có¹ | Có |
-| npm | Có | Có | Có | Có² | Có |
-| NuGet | Có | Có | Có | Có² | Có |
-| PyPI | Có | Có | Có | Có² | Có |
-| Go | Có | Có | Có | Có² | Có |
-| Helm | Có | Có | Có | Có² | Có |
-| APT | Có | Có | Có | Có² | Có |
-| YUM | Có | Có | Có | Có² | Có |
-| Raw | Có | Có | Không | Không | Có |
-| OCI | Có | Có | Có | Không | Không |
-| Hugging Face | Không | Không | Không | Không | Không |
-| Bower | Có³ | Có³ | Không | Không | Có³ |
+| Maven | Yes | Yes | Yes | Yes | Yes |
+| Docker | Yes | Yes | No | Yes¹ | Yes |
+| npm | Yes | Yes | Yes | Yes² | Yes |
+| NuGet | Yes | Yes | Yes | Yes² | Yes |
+| PyPI | Yes | Yes | Yes | Yes² | Yes |
+| Go | Yes | Yes | Yes | Yes² | Yes |
+| Helm | Yes | Yes | Yes | Yes² | Yes |
+| APT | Yes | Yes | Yes | Yes² | Yes |
+| YUM | Yes | Yes | Yes | Yes² | Yes |
+| Raw | Yes | Yes | No | No | Yes |
+| OCI | Yes | Yes | Yes | No | No |
+| Hugging Face | No | No | No | No | No |
+| Bower | Yes³ | Yes³ | No | No | Yes³ |
 
-Ghi chú về bảng:
+Table notes:
 
-1. Retain Select Versions cho Docker và Maven được hỗ trợ trên Classic UI. Docker cleanup chỉ đánh giá tagged manifests.
-2. Các format bổ sung này được thêm từ 3.95; tùy format, sử dụng Nexus One UI và PostgreSQL.
-3. Bower cleanup áp dụng cho proxy repositories.
+1. Retain Select Versions for Docker and Maven is supported on Classic UI. Docker cleanup only evaluates tagged manifests.
+2. These additional formats were added in 3.95; depending on format, they use Nexus One UI and PostgreSQL.
+3. Bower cleanup applies to proxy repositories.
 
-Bảng trên là phần trích chọn để minh họa các format thường gặp; danh sách đầy đủ và thay đổi theo phiên bản phải đối chiếu bảng Cleanup Criteria by Format trên trang Sonatype. Một ô không hỗ trợ không thể được thay thế bằng cách nhập một tên criterion tương tự trong task.
+The table above is a selected excerpt illustrating common formats; the complete list and version-specific changes must be checked against the Cleanup Criteria by Format table on Sonatype's documentation site. An unsupported cell cannot be worked around by entering a similar criterion name in a task.
 
-### 4.1. Mốc phiên bản quan trọng
+### 4.1. Key Version Milestones
 
-| Mốc | Khả năng được bổ sung | Điều kiện còn lại |
+| Milestone | Added Capability | Remaining Prerequisites |
 | --- | --- | --- |
-| 3.70 | Retain Select Versions cho Maven và Docker | Nexus Repository Pro + PostgreSQL |
-| 3.95 | Retain Select Versions mở rộng cho npm, APT, PyPI, Go, Helm, NuGet, Pub, RubyGems, Swift, Terraform, YUM | PostgreSQL và Nexus One UI; vẫn cần edition/license phù hợp |
-| 3.95 | Áp Cleanup Policy vào một tập repository được chọn trong Nexus One UI | Cần dùng New UI và kiểm tra format/repository |
+| 3.70 | Retain Select Versions for Maven and Docker | Nexus Repository Pro + PostgreSQL |
+| 3.95 | Retain Select Versions expanded to npm, APT, PyPI, Go, Helm, NuGet, Pub, RubyGems, Swift, Terraform, YUM | PostgreSQL and Nexus One UI; still requires appropriate edition/license |
+| 3.95 | Apply Cleanup Policy to a selected set of repositories in Nexus One UI | Requires using New UI and checking format/repository |
 
-Với Maven, số version được so sánh theo version number và lựa chọn Releases; với Docker, tuổi của manifest được dùng để sắp xếp. Các format mới áp dụng quy tắc chuẩn hóa riêng: npm theo SemVer; PyPI theo PEP 440; NuGet theo quy tắc version NuGet; YUM theo RPM version comparison; Go/Helm/Terraform theo quy tắc tương ứng được Sonatype công bố.
+For Maven, version counts are compared by version number and the Releases selection; for Docker, manifest age is used for sorting. Newer formats apply their own normalization rules: npm per SemVer; PyPI per PEP 440; NuGet per NuGet versioning rules; YUM per RPM version comparison; Go/Helm/Terraform per the respective rules published by Sonatype.
 
-Không tự so sánh version bằng sort chuỗi trong script ngoài rồi cho rằng kết quả giống Nexus. Ví dụ thứ tự lexicographic có thể đặt 10.0.0 trước/sau 2.0.0 sai với numeric/semantic ordering.
+Do not compare versions using string sorting in external scripts and assume the result matches Nexus. For instance, lexicographic order may place 10.0.0 before/after 2.0.0 contrary to numeric/semantic ordering.
 
-## 5. Hiểu từng cleanup criterion
+## 5. Understanding Each Cleanup Criterion
 
-Cleanup policy chỉ chọn component thỏa **tất cả** tiêu chí được cấu hình trong policy. Nếu thêm nhiều điều kiện, tập component đủ điều kiện sẽ bị thu hẹp theo phép AND; nhiều policy cùng gắn vào một repository có thể chồng lấn.
+A cleanup policy only selects components satisfying **all** criteria configured in the policy. Adding more conditions narrows the eligible component set using AND logic; multiple policies assigned to the same repository can overlap.
 
 ### 5.1. Component Age (Days)
 
-Tiêu chí này dựa trên tuổi component:
+This criterion is based on component age:
 
-- Hosted repository: tính theo thời điểm component được upload hoặc cập nhật.
-- Proxy repository: tính theo thời điểm component được download lần đầu vào cache.
+- Hosted repository: calculated from when the component was uploaded or updated.
+- Proxy repository: calculated from when the component was first downloaded into the cache.
 
-Ví dụ policy chỉ chọn component có tuổi trên 180 ngày. Điều này không có nghĩa “không ai dùng trong 180 ngày”; component vừa được upload nhưng không có lượt download vẫn có thể bị chọn khi đủ tuổi.
+For example, a policy selects only components older than 180 days. This does not mean "nobody has used it in 180 days"; a recently uploaded component with zero downloads can still be selected once it reaches the age threshold.
 
 ### 5.2. Component Usage (Days)
 
-Tiêu chí này dựa trên thời gian kể từ lần tải gần nhất. Component chưa bao giờ được download dùng thời điểm publish/update làm mốc.
+This criterion is based on the time since the last download. Components never downloaded use the publish/update timestamp as the baseline.
 
-Ví dụ policy chọn component không được tải trong 90 ngày. Hãy cân nhắc package hiếm khi dùng nhưng phải có sẵn để rollback, build legacy hoặc khôi phục disaster recovery. Lượt download là tín hiệu sử dụng, không phải bằng chứng rằng artifact không còn quan trọng.
+For example, a policy selects components not downloaded in 90 days. Consider rarely used packages that must remain available for rollbacks, legacy builds, or disaster recovery. Download count is a usage signal, not proof that an artifact is no longer important.
 
 ### 5.3. Release Type
 
-Tách pre-release khỏi release chính thức. Cách nhận diện khác nhau theo format:
+Separates pre-releases from official releases. Detection differs by format:
 
-| Format | Ví dụ nhận diện pre-release theo tài liệu |
+| Format | Documented Pre-Release Detection Example |
 | --- | --- |
-| Maven | Version chứa SNAPSHOT |
-| npm | Version SemVer có dấu gạch nối cho prerelease |
-| YUM | RPM header property release chứa alpha, beta, rc, pre, prerelease hoặc snapshot |
-| Format khác | Xem đúng cleanup criteria theo format |
+| Maven | Version contains SNAPSHOT |
+| npm | SemVer version with a hyphen for prerelease |
+| YUM | RPM header release property contains alpha, beta, rc, pre, prerelease, or snapshot |
+| Other formats | Check the format-specific cleanup criteria |
 
-Không áp dụng một regex chung cho mọi package format. Tag Docker, version Maven và prerelease NuGet có semantics khác nhau.
+Do not apply a single generic regex across all package formats. Docker tags, Maven versions, and NuGet prereleases have different semantics.
 
 ### 5.4. Retain Select Versions
 
-Cho phép giữ lại N version mới nhất của mỗi component thay vì chỉ dựa trên tuổi hoặc download activity. Ví dụ giữ 10 version mới nhất của package Maven Releases. Với Docker, quy tắc dùng age của manifest; không áp dụng số version theo kiểu so sánh SemVer.
+Allows retaining the N most recent versions of each component instead of relying solely on age or download activity. For example, keeping the 10 latest versions of Maven Releases packages. For Docker, the rule uses manifest age; SemVer-style version count comparison is not applied.
 
-Điều kiện bắt buộc theo tài liệu Sonatype:
+Mandatory requirements per Sonatype documentation:
 
 - Nexus Repository Pro.
 - PostgreSQL database.
-- Format/version có hỗ trợ criterion.
-- Với các format bổ sung từ 3.95, dùng Nexus One UI.
+- Format/version supporting the criterion.
+- For formats added in 3.95, use Nexus One UI.
 
-Nếu không thấy checkbox Number of Versions, kiểm tra đủ bốn điều kiện này trước khi kết luận UI lỗi.
+If the Number of Versions checkbox does not appear, check all four conditions before concluding the UI is broken.
 
 ### 5.5. Asset Name Matcher
 
-Đây là criterion dựa trên component name, namespace hoặc repository path. Hỗ trợ regex khác nhau giữa database legacy OrientDB và môi trường H2/PostgreSQL.
+This criterion is based on component name, namespace, or repository path. Regex support differs between legacy OrientDB databases and H2/PostgreSQL environments.
 
-**OrientDB:** dùng cú pháp regular expression kiểu Lucene; không tương thích trực tiếp với Perl PCRE hoặc Java Pattern. Khi không có wildcard, biểu thức có thể phải khớp toàn bộ tên.
+**OrientDB:** uses Lucene-style regular expression syntax; not directly compatible with Perl PCRE or Java Pattern. Without wildcards, the expression may need to match the entire name.
 
-**H2/PostgreSQL:** dùng Java regular expressions; có thể match một phần component path. Khi migrate sang PostgreSQL, Sonatype khuyến nghị điều chỉnh matcher để bao gồm dấu slash đầu path. Policy cũ có thể match khác hoặc xóa nhiều asset hơn sau migration nếu không được rà soát.
+**H2/PostgreSQL:** uses Java regular expressions; can match a substring of the component path. When migrating to PostgreSQL, Sonatype recommends adjusting matchers to include a leading slash in the path. Legacy policies may match differently or delete more assets after migration if not reviewed.
 
-Trước migration database hoặc chuyển regex, chạy test trên path đại diện và preview policy. Không đưa một regex từ OrientDB sang H2/PostgreSQL mà không xác minh.
+Before database migration or regex changes, run tests on representative paths and preview the policy. Do not carry over an OrientDB regex to H2/PostgreSQL without verification.
 
-## 6. Vòng đời cleanup: soft-delete khác với giải phóng dung lượng
+## 6. Cleanup Lifecycle: Soft Delete vs. Reclaiming Storage
 
-Cleanup không diễn ra trong một thao tác duy nhất:
+Cleanup does not happen in a single operation:
 
 ```mermaid
 flowchart TD
-    A["Cleanup Policy gắn vào repository"] --> B["Preview / review candidates"]
+    A["Cleanup Policy assigned to repository"] --> B["Preview / review candidates"]
     B --> C["Admin - Cleanup repositories using associated policies"]
-    C --> D["Component bị soft-delete"]
+    C --> D["Component soft-deleted"]
     D --> E["Admin - Cleanup unused asset blobs"]
-    E --> F["Blob được đánh dấu không còn dùng"]
+    E --> F["Blob marked as unused"]
     F --> G["Admin - Compact blob store"]
-    G --> H["Blob bị hard-delete / reclaim space"]
+    G --> H["Blob hard-deleted / space reclaimed"]
 ```
 
-### 6.1. Cleanup repositories using associated policies
+### 6.1. Cleanup Repositories Using Associated Policies
 
-Task này áp cleanup policy được gắn vào repository và soft-delete component thỏa điều kiện. Component không còn hiển thị trong UI nhưng blob vẫn chiếm dung lượng vật lý. Soft-delete giúp có cơ hội phục hồi khi xóa nhầm trước khi compact.
+This task applies cleanup policies assigned to repositories and soft-deletes qualifying components. Components no longer appear in the UI, but blobs still occupy physical storage. Soft delete provides a recovery window in case of accidental deletion prior to compaction.
 
-Trang Sonatype ghi cleanup service task được Nexus tự tạo và tự thêm lại sau restart nếu bị xóa; không cần tạo thủ công task trùng tên. Mặc định theo tài liệu hiện hành, cleanup service chạy mỗi giờ; kiểm tra schedule thực tế trên instance.
+Sonatype's documentation notes that the cleanup service task is automatically created by Nexus and re-added upon restart if deleted; there is no need to manually create a duplicate task. By default in current documentation, the cleanup service runs hourly; verify the actual schedule on your instance.
 
-### 6.2. Cleanup unused asset blobs
+### 6.2. Cleanup Unused Asset Blobs
 
-Task theo format dọn các asset blob không còn được component sử dụng sau quá trình component cleanup. Nexus tạo task cho từng format khi repository format tương ứng được thêm; mặc định các task chạy theo chu kỳ ngắn (tài liệu ghi mỗi 30 phút). Có delay property để tránh soft-delete file vẫn đang upload:
+Format-specific tasks clean up asset blobs no longer used by components after component cleanup. Nexus creates a task per format when a repository of that format is added; by default, these tasks run on a short interval (documented as every 30 minutes). Delay properties exist to avoid soft-deleting files still being uploaded:
 
 ```properties
 nexus.assetBlobCleanupTask.blobCreatedDelayHour=1
 nexus.assetBlobCleanupTask.blobCreatedDelayMinute=60
 ```
 
-Kiểm tra đúng tên property và đơn vị theo version; không thêm property mẫu vào production chỉ vì thấy trong tài liệu. Giá trị delay phải đủ để không đánh dấu blob đang upload hoặc mới tạo là unused.
+Verify exact property names and units for your version; do not add sample properties to production simply because they appear in documentation. The delay value must be large enough to avoid marking actively uploading or newly created blobs as unused.
 
-### 6.3. Compact blob store
+### 6.3. Compact Blob Store
 
-Task Admin - Compact blob store giải phóng dung lượng bằng cách hard-delete blob đã soft-delete. Đây là bước có tác động lâu dài: sau khi compact, việc phục hồi component không còn đơn giản như trước đó.
+The Admin - Compact blob store task frees space by hard-deleting soft-deleted blobs. This is a permanent step: after compaction, component recovery is no longer straightforward.
 
-- Lên lịch compact vào giờ thấp tải.
-- Chạy cho từng blob store cần reclaim.
-- Bảo đảm backup có thể khôi phục và đã được kiểm tra.
-- Tránh compact cùng lúc với task bảo trì xung đột hoặc migration.
-- Với Nexus Cloud, compact task được quản lý và lên lịch tự động; tài liệu ghi blob soft-delete phải đủ 3 ngày mới được compact, sau đó storage nền có thể giữ dữ liệu tối đa 45 ngày trước khi xóa vĩnh viễn.
-- Với Nexus Repository 3.80 trở lên, compact task có thuộc tính Blobs Older Than để giữ blob đã xóa mềm thêm một số ngày trước khi xóa vĩnh viễn; mặc định 0 ngày.
+- Schedule compaction during off-peak hours.
+- Run for each blob store needing reclamation.
+- Ensure backups are restorable and tested.
+- Avoid running compaction simultaneously with conflicting maintenance tasks or migrations.
+- In Nexus Cloud, the compact task is managed and scheduled automatically; documentation notes soft-deleted blobs must be at least 3 days old before compaction, after which underlying storage may retain data for up to 45 days before permanent deletion.
+- In Nexus Repository 3.80 and later, the compact task includes a Blobs Older Than property to hold soft-deleted blobs for an extra number of days before permanent deletion; default is 0 days.
 
-Đừng đo dung lượng được giải phóng ngay sau policy run. Component có thể đã soft-delete nhưng blob vẫn tồn tại đến khi unused blob cleanup và compact hoàn tất; object storage còn có thể có lifecycle/version retention riêng.
+Do not measure reclaimed space immediately after a policy run. Components may be soft-deleted while blobs remain until unused blob cleanup and compaction finish; object storage may also have its own lifecycle/version retention.
 
-## 7. Preview, CSV và kiểm soát trước khi chạy
+## 7. Preview, CSV, and Pre-Run Controls
 
-Sonatype khuyến nghị preview kết quả trước khi chạy cleanup trên production. Preview cho biết component nào sẽ được đánh dấu cleanup tại thời điểm truy vấn.
+Sonatype recommends previewing results before running cleanup in production. Preview indicates which components will be marked for cleanup at the time of the query.
 
-### 7.1. Preview không phải cam kết danh sách sẽ bị xóa
+### 7.1. Preview Is Not a Guarantee of the Final Deletion List
 
-Preview là snapshot tại một thời điểm:
+Preview is a point-in-time snapshot:
 
-- Component mới được publish sau preview có thể thay đổi tập kết quả.
-- Component được download sau preview có thể không còn thỏa Component Usage.
-- Component được thay/update trong khi chờ task có thể có tuổi khác.
-- Số lượng là gần đúng; kết quả thực tế có thể chênh lệch do thay đổi đồng thời.
+- Newly published components after the preview can change the result set.
+- Components downloaded after the preview may no longer satisfy Component Usage.
+- Components replaced/updated while waiting for the task may have a different age.
+- Counts are approximate; actual results may differ due to concurrent changes.
 
-Tài liệu ghi preview có timeout một phút để giảm ảnh hưởng hiệu năng. Với PostgreSQL, có thể tạo CSV chứa namespace, name, version và path; thời gian sinh phụ thuộc kích thước repository. Không coi preview là audit record đủ để thay thế backup hoặc phê duyệt.
+Documentation states preview has a one-minute timeout to reduce performance impact. With PostgreSQL, you can generate a CSV containing namespace, name, version, and path; generation time depends on repository size. Do not treat preview as a sufficient audit record to replace backups or approvals.
 
-### 7.2. Quy trình phê duyệt
+### 7.2. Approval Workflow
 
-Trước khi bật task:
+Before enabling the task:
 
-1. Xác nhận edition/license, version, database, UI và format support.
-2. Liệt kê repository được áp policy.
-3. Kiểm tra criteria được ghép theo AND và các policy khác đang chồng lấn.
-4. Tạo preview/CSV cho từng repository.
-5. Phân loại candidate: SNAPSHOT/prerelease, proxy cache cũ, package release, package legacy/rollback.
-6. Đối chiếu catalog owner và release support window.
-7. Lưu preview, ngày chạy, policy version, reviewer và lý do.
-8. Chỉ bật schedule sau khi owner dữ liệu phê duyệt.
+1. Confirm edition/license, version, database, UI, and format support.
+2. List target repositories for the policy.
+3. Verify criteria combined via AND and any other overlapping policies.
+4. Generate preview/CSV for each repository.
+5. Classify candidates: SNAPSHOT/prerelease, old proxy cache, release packages, legacy/rollback packages.
+6. Cross-reference the owner catalog and release support windows.
+7. Record the preview, run date, policy version, reviewer, and rationale.
+8. Only enable the schedule after data owner approval.
 
-Đối với release stable, cân nhắc giữ theo version N và thời gian support lâu hơn. Với snapshot hoặc cache proxy, có thể đặt tuổi/usage ngắn hơn nhưng phải bảo đảm pipeline còn tải được dependency khi cần.
+For stable releases, consider retaining N versions and longer support durations. For snapshots or proxy caches, shorter age/usage thresholds may be used while ensuring pipelines can still fetch dependencies when needed.
 
-## 8. API và quyền quản lý Cleanup Policies
+## 8. API and Permissions for Managing Cleanup Policies
 
-Cleanup Policies API có từ Nexus Repository 3.70.0 theo tài liệu hiện hành và chỉ dùng trong licensed Nexus Repository entitlements. Quyền đọc cần nexus:settings.read; quản trị policy cần quyền settings edit tương ứng.
+The Cleanup Policies API has been available since Nexus Repository 3.70.0 per current documentation and is only usable under licensed Nexus Repository entitlements. Read access requires nexus:settings.read; policy administration requires the corresponding settings edit permission.
 
-Endpoint thường dùng:
+Common endpoints:
 
 ```text
 GET    /service/rest/v1/cleanup-policies
@@ -271,9 +271,9 @@ PUT    /service/rest/v1/cleanup-policies/{name}
 DELETE /service/rest/v1/cleanup-policies/{name}
 ```
 
-Gán policy vào repository được thực hiện thông qua Repositories API. Do đó, tạo policy thành công chưa có nghĩa policy đã được áp vào repository.
+Assigning a policy to a repository is performed via the Repositories API. Therefore, successfully creating a policy does not mean the policy has been applied to any repository.
 
-Ví dụ liệt kê policy:
+Example listing policies:
 
 ```bash
 curl --fail-with-body --silent --show-error \
@@ -282,133 +282,133 @@ curl --fail-with-body --silent --show-error \
   "$NEXUS_URL/service/rest/v1/cleanup-policies"
 ```
 
-Trước khi POST/PUT, lấy schema từ OpenAPI/Swagger theo đúng instance. Không suy đoán field format, criteria ID hay regex syntax từ ví dụ của release khác. Không chạy DELETE policy trong automation nếu chưa xác định repository nào đang sử dụng policy đó.
+Before POST/PUT, retrieve the schema from OpenAPI/Swagger for your exact instance. Do not guess field formats, criteria IDs, or regex syntax from examples of other releases. Do not run DELETE policy in automation without checking which repositories are currently using that policy.
 
-### 8.1. Quyền tối thiểu
+### 8.1. Least Privilege
 
-| Hoạt động | Quyền/nhóm quyền cần kiểm tra |
+| Activity | Permissions/Privilege Groups to Check |
 | --- | --- |
-| Tạo/sửa cleanup policy | Administrator/settings permissions (ví dụ nexus:* theo tài liệu) |
-| Đọc policy qua API | nexus:settings.read |
-| Gán policy vào repository | Repository admin edit privilege cho format/repository |
-| Sửa task cleanup | nx-tasks-update hoặc nx-tasks-all theo tài liệu Tasks |
-| Theo dõi tác vụ | Quyền xem task/log tương ứng trên instance |
+| Create/edit cleanup policy | Administrator/settings permissions (e.g., nexus:* per docs) |
+| Read policy via API | nexus:settings.read |
+| Assign policy to repository | Repository admin edit privilege for the format/repository |
+| Modify cleanup tasks | nx-tasks-update or nx-tasks-all per Tasks documentation |
+| Monitor jobs | Corresponding task/log view permissions on the instance |
 
-Chia tách người tạo policy, repository owner và người duyệt dữ liệu bị xóa. Automation dùng service account riêng; không cấp administrator cho job chỉ cần đọc preview.
+Separate the policy creator, repository owner, and deletion approver. Automation should use a dedicated service account; do not grant administrator privileges to a job that only needs to read previews.
 
-## 9. Advisory về lỗi cleanup lịch sử: kiểm tra database và version
+## 9. Historical Cleanup Bug Advisory: Checking Database and Version
 
-Sonatype công bố Critical Cleanup Policy Bug Advisory về lỗi có thể khiến cleanup policy vô tình xóa binary trong một số triển khai dùng H2 hoặc PostgreSQL. Phạm vi bị ảnh hưởng phải thỏa **đồng thời tất cả** điều kiện:
+Sonatype published a Critical Cleanup Policy Bug Advisory regarding an issue that could cause cleanup policies to unintentionally delete binaries in certain deployments using H2 or PostgreSQL. Affected scope requires satisfying **all** conditions simultaneously:
 
-- Nexus Repository phiên bản 3.31.0 đến 3.41.0.
-- Deployment dùng H2 hoặc PostgreSQL (migrate rõ ràng hoặc cài mới với database đó).
-- Một hoặc nhiều repository đã được gắn Cleanup Policy.
-- Policy có tiêu chí Component Age hoặc Component Usage.
+- Nexus Repository versions 3.31.0 through 3.41.0.
+- Deployment uses H2 or PostgreSQL (either explicitly migrated or newly installed with that database).
+- One or more repositories have a Cleanup Policy assigned.
+- The policy uses Component Age or Component Usage criteria.
 
-Sonatype cho biết lỗi đã được sửa trong 3.41.1. Advisory hướng dẫn instance nằm trong phạm vi ảnh hưởng phải disable Cleanup Service task; nếu dùng File/Azure Blob Store thì disable Compact Blob Store task; nếu dùng S3/Azure lifecycle rule ở storage side thì disable các rule liên quan và giữ nguyên backup media hiện có.
+Sonatype stated the bug was fixed in 3.41.1. The advisory instructs affected instances to disable the Cleanup Service task; if using File/Azure Blob Stores, disable the Compact Blob Store task; if using S3/Azure storage-side lifecycle rules, disable the related rules and preserve existing backup media.
 
-Đối với deployment H2/PostgreSQL có cleanup policy cần đánh giá theo advisory, không tự tạo policy mới hoặc tiếp tục chạy task trước khi xác nhận version/fix path với tài liệu hỗ trợ Sonatype. Advisory này nhắm vào range 3.31.0–3.41.0; không suy rộng rằng mọi Nexus mới đều mắc cùng lỗi. Tuy nhiên, mọi bản nâng cấp vẫn cần kiểm tra release note và regression test trước khi bật cleanup.
+H2/PostgreSQL deployments with cleanup policies must be evaluated against the advisory; do not create new policies or continue running tasks before confirming the version/fix path with Sonatype support documentation. This advisory targets the 3.31.0–3.41.0 range; do not extrapolate that all newer Nexus releases share the same bug. However, every upgrade still requires checking release notes and regression testing before enabling cleanup.
 
-### 9.1. Checklist nhận diện
+### 9.1. Identification Checklist
 
-1. Ghi đầy đủ Nexus version/build.
-2. Xác định OrientDB, H2 hay PostgreSQL.
-3. Inventory repository có cleanup policy.
-4. Inventory policy dùng Component Age hoặc Component Usage.
-5. Nếu version nằm trong 3.31.0–3.41.0 và DB là H2/PostgreSQL, đối chiếu tất cả điều kiện trong advisory ngay.
-6. Nếu bị ảnh hưởng, làm theo hướng dẫn disable task và preservation backup của Sonatype; không tự chạy compact để thử khôi phục dung lượng.
-7. Sau upgrade/fix, xác minh backup/restore, policy preview và các task trước khi bật lại.
+1. Record the full Nexus version/build.
+2. Identify OrientDB, H2, or PostgreSQL.
+3. Inventory repositories with cleanup policies.
+4. Inventory policies using Component Age or Component Usage.
+5. If the version is within 3.31.0–3.41.0 and DB is H2/PostgreSQL, cross-check all advisory conditions immediately.
+6. If affected, follow Sonatype's instructions to disable tasks and preserve backups; do not run compaction on your own to try reclaiming space.
+7. After upgrading/fixing, verify backup/restore, policy previews, and tasks before re-enabling.
 
-Tài liệu tham khảo: [Sonatype — Critical Cleanup Policy Bug Advisory](https://help.sonatype.com/en/critical-cleanup-policy-bug-advisory.html).
+Reference: [Sonatype — Critical Cleanup Policy Bug Advisory](https://help.sonatype.com/en/critical-cleanup-policy-bug-advisory.html).
 
-## 10. Khác biệt replication, migration và storage
+## 10. Replication, Migration, and Storage Differences
 
 ### 10.1. Content Replication
 
-Cleanup policy chỉ chạy trên instance mà task được thực thi. Content Replication không tự replicate deletion sang remote repository. Nếu có nhiều Nexus instance/remote, mỗi nơi cần policy/retention phù hợp và được quản lý riêng. Không giả định xóa ở nguồn sẽ xóa ở đích hoặc ngược lại.
+Cleanup policies only run on the instance where the task executes. Content Replication does not automatically replicate deletions to remote repositories. If you have multiple Nexus instances/remotes, each requires appropriate policies/retention managed independently. Do not assume deletion at the source deletes at the destination or vice versa.
 
-### 10.2. Migration OrientDB sang PostgreSQL
+### 10.2. OrientDB to PostgreSQL Migration
 
-Khi migrate database, rà lại Asset Name Matcher:
+When migrating databases, review Asset Name Matchers:
 
-- OrientDB dùng Lucene regex syntax.
-- H2/PostgreSQL dùng Java regex.
-- Dấu slash đầu path có thể cần thiết để matcher PostgreSQL khớp đúng.
-- Preview lại từng policy trước khi bật cleanup task trên database mới.
+- OrientDB uses Lucene regex syntax.
+- H2/PostgreSQL uses Java regex.
+- A leading slash in the path may be required for PostgreSQL matchers to match properly.
+- Re-preview every policy before enabling cleanup tasks on the new database.
 
-Đồng thời xác nhận tiêu chí Retain Select Versions chỉ xuất hiện khi edition/license, PostgreSQL, version và UI thỏa điều kiện.
+Also confirm that the Retain Select Versions criterion only appears when edition/license, PostgreSQL, version, and UI requirements are met.
 
-### 10.3. Blob store và lifecycle rule
+### 10.3. Blob Stores and Lifecycle Rules
 
-Nexus có blob store riêng để lưu component/asset bytes. Không xóa hoặc đổi file trực tiếp trong blob store bằng filesystem/object storage API; dùng Nexus task/API được hỗ trợ. Nếu dùng S3/Azure lifecycle rule, tránh để rule storage-side xóa blob mà Nexus metadata vẫn tham chiếu. Đối chiếu cleanup, compact và lifecycle rule để không tạo double deletion ngoài ý muốn.
+Nexus has dedicated blob stores for storing component/asset bytes. Do not delete or modify files directly inside a blob store using filesystem/object storage APIs; use supported Nexus tasks/APIs. If using S3/Azure lifecycle rules, avoid letting storage-side rules delete blobs still referenced by Nexus metadata. Align cleanup, compaction, and lifecycle rules to prevent unintended double deletion.
 
-## 11. Ma trận quyết định trước khi bật policy
+## 11. Decision Matrix Before Enabling a Policy
 
-| Câu hỏi | Nếu câu trả lời là Không | Hành động |
+| Question | If Answer Is No | Action |
 | --- | --- | --- |
-| Edition/license có Cleanup Policies? | Không có entitlement | Dừng thiết kế policy/API; kiểm tra feature/contract với Sonatype |
-| Nexus version hỗ trợ API/UI cần dùng? | Version cũ | Đối chiếu tài liệu phiên bản, lập kế hoạch nâng cấp |
-| Database thỏa điều kiện Retain Select Versions? | Không phải PostgreSQL | Dùng criterion khác; không hiển thị N versions bằng script sort tự chế |
-| Format có hỗ trợ criterion? | Không | Thiết kế retention thủ công phù hợp format hoặc giữ nguyên |
-| Regex đã được preview trên database hiện tại? | Chưa | Không bật policy; kiểm tra syntax và path |
-| Policy preview đã được owner duyệt? | Chưa | Không schedule task |
-| Backup/restore đã kiểm chứng? | Chưa | Hoãn hard-delete/compact |
-| Task cleanup và compact có lịch không xung đột? | Chưa | Điều chỉnh maintenance window |
-| Storage-side lifecycle rule đã đối chiếu? | Chưa | Không cho phép hard-delete đồng thời |
+| Does edition/license include Cleanup Policies? | No entitlement | Stop policy/API design; check feature/contract with Sonatype |
+| Does Nexus version support required API/UI? | Older version | Check version docs, plan upgrade |
+| Does database meet Retain Select Versions requirements? | Not PostgreSQL | Use other criteria; do not emulate N versions with custom sort scripts |
+| Does format support the criterion? | No | Design format-appropriate manual retention or keep as-is |
+| Has the regex been previewed on the current database? | Not yet | Do not enable policy; verify syntax and paths |
+| Has policy preview been approved by the owner? | Not yet | Do not schedule task |
+| Has backup/restore been verified? | Not yet | Postpone hard delete/compaction |
+| Do cleanup and compact tasks have non-conflicting schedules? | Not yet | Adjust maintenance windows |
+| Have storage-side lifecycle rules been cross-checked? | Not yet | Do not allow simultaneous hard deletions |
 
-## 12. Bài thực hành: kiểm tra Retain Select Versions và cleanup trên hai instance
+## 12. Lab Exercise: Checking Retain Select Versions and Cleanup Across Two Instances
 
-**Bối cảnh lab:** Có hai Nexus self-hosted instance:
+**Lab Context:** Two self-hosted Nexus instances exist:
 
-- Instance A: Nexus Repository Community Edition, OrientDB, một Maven hosted và một Docker hosted.
-- Instance B: Nexus Repository Pro, PostgreSQL, Nexus Repository 3.95 trở lên, Nexus One UI, Maven/npm/Docker hosted.
+- Instance A: Nexus Repository Community Edition, OrientDB, one Maven hosted and one Docker hosted.
+- Instance B: Nexus Repository Pro, PostgreSQL, Nexus Repository 3.95 or later, Nexus One UI, Maven/npm/Docker hosted.
 
-Mục tiêu là xác định criterion nào sử dụng được, kiểm tra policy preview và làm rõ khác biệt giữa soft-delete và giải phóng dung lượng.
+The goal is to determine which criteria can be used, inspect policy previews, and clarify the difference between soft delete and storage reclamation.
 
-### Thực hiện
+### Execution
 
-1. **Inventory A/B:** ghi edition/license, version/build, UI, database, repository format/type và blob store.
-2. **Kiểm tra entitlement:** đối chiếu trang Cleanup Policies và Edition/Feature Availability; xác nhận policy/API có nằm trong license của từng instance.
-3. **Kiểm tra database:** xác nhận OrientDB và PostgreSQL bằng UI/config đọc-only.
-4. **Kiểm tra Retain Select Versions:** xác định Instance A không đáp ứng entitlement; Instance B thỏa điều kiện Pro + PostgreSQL + version/UI phù hợp.
-5. **Kiểm tra format:** đối chiếu Maven/Docker từ 3.70 và npm/PyPI/NuGet/Go/Helm/Apt/YUM từ 3.95; ghi rõ format có/không hỗ trợ.
-6. **Tạo policy lab:** policy Maven releases giữ N version và age criterion cho package test.
-7. **Gán policy:** áp policy đúng repository qua UI hoặc API được hỗ trợ.
-8. **Preview:** tạo preview/CSV, lưu danh sách component/path và nhờ owner duyệt.
-9. **Soft-delete test:** chạy Cleanup Service trong môi trường lab; xác minh component không hiển thị nhưng blob store chưa giảm dung lượng tương ứng.
-10. **Unused blob test:** chạy task cleanup unused asset blobs và xác minh asset orphan được xử lý.
-11. **Compact test:** sau khi có backup được xác minh, chạy compact task trên blob store test; đo dung lượng trước/sau.
-12. **Regex test:** với instance PostgreSQL, kiểm tra Asset Name Matcher có leading slash và preview kết quả.
-13. **Replication test:** xác nhận cleanup trên instance A không tự xóa component trên instance B.
-14. **Advisory check:** kiểm tra version 3.31.0–3.41.0 + H2/PostgreSQL + Age/Usage để nhận diện phạm vi bug lịch sử.
-15. **Runbook:** ghi edition/version/database/format matrix, policy owner, task schedule, backup proof và rollback/recovery steps.
+1. **Inventory A/B:** record edition/license, version/build, UI, database, repository format/type, and blob store.
+2. **Check entitlement:** cross-reference the Cleanup Policies and Edition/Feature Availability pages; confirm whether policies/APIs are included in each instance's license.
+3. **Check database:** confirm OrientDB and PostgreSQL via read-only UI/config inspection.
+4. **Check Retain Select Versions:** determine that Instance A does not meet entitlement; Instance B satisfies Pro + PostgreSQL + compatible version/UI.
+5. **Check formats:** cross-reference Maven/Docker from 3.70 and npm/PyPI/NuGet/Go/Helm/Apt/YUM from 3.95; document supported/unsupported formats.
+6. **Create lab policy:** Maven releases policy retaining N versions and an age criterion for test packages.
+7. **Assign policy:** apply the policy to the target repository via supported UI or API.
+8. **Preview:** generate preview/CSV, save the component/path list, and obtain owner review.
+9. **Soft-delete test:** run Cleanup Service in the lab environment; verify components no longer appear while the blob store has not reduced proportionally in size.
+10. **Unused blob test:** run the cleanup unused asset blobs task and verify orphan assets are processed.
+11. **Compact test:** after having a verified backup, run the compact task on the test blob store; measure before/after usage.
+12. **Regex test:** on the PostgreSQL instance, test an Asset Name Matcher with a leading slash and preview results.
+13. **Replication test:** confirm cleanup on instance A does not automatically delete components on instance B.
+14. **Advisory check:** check for versions 3.31.0–3.41.0 + H2/PostgreSQL + Age/Usage to identify legacy bug scope.
+15. **Runbook:** record edition/version/database/format matrix, policy owner, task schedule, backup proof, and rollback/recovery steps.
 
-### Phiếu nghiệm thu
+### Acceptance Sheet
 
-| Mã | Điều kiện PASS | Bằng chứng |
+| Code | PASS Condition | Evidence |
 | --- | --- | --- |
-| RET-VER-01 | Inventory edition/license đầy đủ | Screenshot/license record |
-| RET-VER-02 | Ghi đúng Nexus version và UI | Version/build + UI name |
-| RET-VER-03 | Xác định đúng database | Data Store/config evidence |
-| RET-VER-04 | Retain Select Versions có/không có theo đúng điều kiện | Feature matrix |
-| RET-VER-05 | Format support matrix được đối chiếu | Cleanup criteria table |
-| RET-VER-06 | Policy chỉ áp cho repository được chọn | Repository configuration |
-| RET-VER-07 | Preview/CSV được owner duyệt | CSV/report + approval |
-| RET-VER-08 | Phân biệt soft-delete với compact | Component/blob store evidence |
-| RET-VER-09 | Asset Name Matcher phù hợp database | Regex tests và preview |
-| RET-VER-10 | Advisory lịch sử đã được kiểm tra | Version/DB/policy assessment |
-| RET-VER-11 | Replication không bị giả định xóa đồng bộ | Test hai instance |
-| RET-VER-12 | Có backup/restore và runbook trước hard-delete | Restore evidence + runbook |
+| RET-VER-01 | Complete edition/license inventory | Screenshot/license record |
+| RET-VER-02 | Accurate Nexus version and UI recorded | Version/build + UI name |
+| RET-VER-03 | Correct database identified | Data Store/config evidence |
+| RET-VER-04 | Retain Select Versions availability matches prerequisites | Feature matrix |
+| RET-VER-05 | Format support matrix cross-referenced | Cleanup criteria table |
+| RET-VER-06 | Policy applied only to selected repositories | Repository configuration |
+| RET-VER-07 | Preview/CSV approved by owner | CSV/report + approval |
+| RET-VER-08 | Soft delete distinguished from compaction | Component/blob store evidence |
+| RET-VER-09 | Asset Name Matcher suitable for database | Regex tests and preview |
+| RET-VER-10 | Historical advisory checked | Version/DB/policy assessment |
+| RET-VER-11 | Replication not assumed to sync deletions | Two-instance test |
+| RET-VER-12 | Backup/restore and runbook in place before hard delete | Restore evidence + runbook |
 
-**Câu hỏi tự kiểm tra:** Cleanup Policies có phải tính năng mặc định cho mọi edition không? Vì sao Retain Select Versions yêu cầu PostgreSQL và Pro? Mốc 3.70 và 3.95 khác nhau ở điểm nào? Vì sao cùng một cleanup policy có thể match khác sau migration OrientDB sang PostgreSQL? Component Age khác Component Usage ra sao ở hosted và proxy? Vì sao preview không phải cam kết cuối cùng? Soft-delete có giải phóng dung lượng ngay không? Compact blob store có vai trò gì? Cleanup có replicate deletion sang remote không? Những điều kiện nào xác định phạm vi Critical Cleanup Policy Bug Advisory?
+**Self-Check Questions:** Are Cleanup Policies a default feature for every edition? Why does Retain Select Versions require PostgreSQL and Pro? How do the 3.70 and 3.95 milestones differ? Why can the same cleanup policy match differently after migrating from OrientDB to PostgreSQL? How do Component Age and Component Usage differ between hosted and proxy? Why is preview not a final guarantee? Does soft delete free storage immediately? What role does compact blob store play? Does cleanup replicate deletions to remotes? Which conditions define the scope of the Critical Cleanup Policy Bug Advisory?
 
-Người học đạt yêu cầu khi có thể đưa ra quyết định bật/tắt cleanup dựa trên edition, version, database và format; giải thích rõ từng criterion; preview và duyệt candidate; xác minh soft-delete/compact; đồng thời chứng minh không thuộc phạm vi advisory lỗi xóa nhầm trước khi triển khai production.
+Learners pass when they can decide whether to enable/disable cleanup based on edition, version, database, and format; clearly explain each criterion; preview and approve candidates; verify soft delete/compaction; and prove the deployment is outside the accidental-deletion bug advisory scope before production rollout.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
-- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): edition, policy workflow, preview, soft-delete, compact, cleanup criteria và format support.
-- [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): task cleanup service, unused asset blobs và compact blob store.
-- [Sonatype — Cleanup Policies API](https://help.sonatype.com/en/cleanup-policies-api.html): version, entitlement và REST API quản lý policy.
-- [Sonatype — Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): edition và feature availability.
-- [Sonatype — Critical Cleanup Policy Bug Advisory](https://help.sonatype.com/en/critical-cleanup-policy-bug-advisory.html): phạm vi Nexus 3.31.0–3.41.0 dùng H2/PostgreSQL với Component Age/Usage.
-- [Sonatype — Storage Guide](https://help.sonatype.com/en/storage-guide.html): quan hệ repository, blob store và storage backend.
+- [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): editions, policy workflow, preview, soft delete, compaction, cleanup criteria, and format support.
+- [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): cleanup service, unused asset blobs, and compact blob store tasks.
+- [Sonatype — Cleanup Policies API](https://help.sonatype.com/en/cleanup-policies-api.html): versions, entitlements, and REST API for policy management.
+- [Sonatype — Nexus Repository Editions and Feature Availability](https://help.sonatype.com/en/nexus-repository-tiers-and-feature-availability.html): editions and feature availability.
+- [Sonatype — Critical Cleanup Policy Bug Advisory](https://help.sonatype.com/en/critical-cleanup-policy-bug-advisory.html): scope of Nexus 3.31.0–3.41.0 using H2/PostgreSQL with Component Age/Usage.
+- [Sonatype — Storage Guide](https://help.sonatype.com/en/storage-guide.html): repository, blob store, and storage backend relationships.

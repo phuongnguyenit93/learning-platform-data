@@ -1,38 +1,38 @@
-# ActionCallback và thiết lập header ở phía máy khách
+# ActionCallback and Client-Side Header Configuration
 
-## 1. Bài toán: SOAP client cần gửi thông tin định tuyến ở cấp thông điệp
+## 1. The Problem: A SOAP Client Needs to Send Message-Level Routing Information
 
-Trong một hệ thống tích hợp đơn hàng, ứng dụng Java gửi `GetOrderRequest` tới dịch vụ SOAP của đối tác. Ngoài payload trong `soap:Body`, một số hợp đồng yêu cầu thông điệp mang **WS-Addressing Message Addressing Properties (MAPs)** trong `soap:Header`:
+In an order integration system, a Java application sends `GetOrderRequest` to a partner's SOAP service. Beyond the payload in `soap:Body`, some contracts require the message to carry **WS-Addressing Message Addressing Properties (MAPs)** in `soap:Header`:
 
-- `wsa:Action` — thông điệp mô tả hành động gì;
-- `wsa:To` — đích logic của thông điệp;
-- `wsa:MessageID` — định danh thông điệp để tương quan;
-- `wsa:ReplyTo` — nơi phản hồi có thể được gửi;
-- `wsa:FaultTo` — nơi Fault có thể được gửi;
-- tùy profile, `wsa:From`, reference parameters và các trường khác.
+- `wsa:Action` — what action the message describes;
+- `wsa:To` — the logical destination of the message;
+- `wsa:MessageID` — message identifier for correlation;
+- `wsa:ReplyTo` — where responses can be sent;
+- `wsa:FaultTo` — where Faults can be sent;
+- depending on profile, `wsa:From`, reference parameters, and other fields.
 
-Trong **Spring Web Services (Spring-WS)**, class **`org.springframework.ws.soap.addressing.client.ActionCallback`** giúp client tạo những WS-Addressing headers này theo một phiên bản addressing được lựa chọn. Nó thường được truyền vào `WebServiceTemplate.marshalSendAndReceive(...)` hoặc các API callback tương ứng.
+In **Spring Web Services (Spring-WS)**, the class **`org.springframework.ws.soap.addressing.client.ActionCallback`** helps clients generate these WS-Addressing headers for a chosen addressing version. It is typically passed to `WebServiceTemplate.marshalSendAndReceive(...)` or corresponding callback APIs.
 
-Nếu client chỉ thêm HTTP `SOAPAction` nhưng đối tác yêu cầu `wsa:Action` trong SOAP Header, request có thể bị từ chối với lỗi thiếu WS-Addressing header hoặc không được định tuyến như mong muốn. Ngược lại, chỉ có `wsa:Action` cũng **không mặc nhiên** thiết lập đúng HTTP SOAPAction hoặc bảo đảm server hỗ trợ đúng SOAP binding.
+If a client adds only HTTP `SOAPAction` while the partner requires `wsa:Action` in the SOAP Header, the request may be rejected for a missing WS-Addressing header or fail to route as intended. Conversely, sending only `wsa:Action` does **not automatically** set the right HTTP `SOAPAction` or guarantee the server supports the same SOAP binding.
 
-Bài thuộc chương **WS-Addressing** của module `SPRING_WEB_SERVICES`. Chúng ta đặt việc thiết lập header trong toàn bộ hành trình **contract-first**: XSD/WSDL → JAXB → Spring-WS SOAP client → endpoint/routing → SOAP Fault → XML/WS-Security và kiểm thử tương thích doanh nghiệp. Trọng tâm là **`ActionCallback` và cách đưa addressing headers vào request ở phía máy khách**, không phải tự triển khai trọn vẹn một SOAP broker hay asynchronous message bus.
+This lesson belongs to the **WS-Addressing** chapter of the `SPRING_WEB_SERVICES` module. We place header configuration within the full **contract-first** journey: XSD/WSDL → JAXB → Spring-WS SOAP client → endpoint/routing → SOAP Fault → XML/WS-Security and enterprise interoperability testing. The focus is on **`ActionCallback` and adding addressing headers to client-side requests**, rather than building a complete SOAP broker or asynchronous message bus from scratch.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **WS-Addressing Action** với **HTTP SOAPAction**, payload QName và URL HTTP.
-2. Dùng `ActionCallback` với `WebServiceTemplate` để tạo `wsa:Action`, `To` và `MessageID`.
-3. Lựa chọn WS-Addressing version 1.0 hoặc August 2004 theo hợp đồng, tránh trộn namespace.
-4. Cấu hình `ReplyTo`, `FaultTo`, `From` thông qua `EndpointReference` khi có nhu cầu thực.
-5. Kết hợp `ActionCallback` với `SoapActionCallback` và SOAP Header nghiệp vụ trong **một** `WebServiceMessageCallback`.
-6. Hiểu giới hạn của `MessageID`, `ReplyTo` và `FaultTo` đối với tương quan, bất đồng bộ và bảo mật.
-7. Kiểm thử header bằng QName/XPath với `MockWebServiceServer`, sau đó kiểm tra HTTP/TLS và WSDL thực tế.
-8. Chẩn đoán lỗi thiếu/mâu thuẫn action, sai namespace, routing, WS-Security và SOAP Fault.
+1. Distinguish **WS-Addressing Action** from **HTTP SOAPAction**, payload QName, and HTTP URL.
+2. Use `ActionCallback` with `WebServiceTemplate` to produce `wsa:Action`, `To`, and `MessageID`.
+3. Select WS-Addressing version 1.0 or August 2004 per contract, avoiding mixed namespaces.
+4. Configure `ReplyTo`, `FaultTo`, and `From` using `EndpointReference` when genuinely required.
+5. Compose `ActionCallback` with `SoapActionCallback` and business SOAP Headers in a **single** `WebServiceMessageCallback`.
+6. Understand the limits of `MessageID`, `ReplyTo`, and `FaultTo` regarding correlation, asynchrony, and security.
+7. Test headers using QName/XPath with `MockWebServiceServer`, followed by real HTTP/TLS and WSDL verification.
+8. Diagnose missing/conflicting actions, wrong namespaces, routing errors, WS-Security failures, and SOAP Faults.
 
-## 2. WS-Addressing nằm ở đâu trong SOAP request?
+## 2. Where Does WS-Addressing Live in a SOAP Request?
 
-Một SOAP 1.1 request minh họa:
+An illustrative SOAP 1.1 request:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -69,26 +69,26 @@ SOAPAction: "urn:example:orders:v1:GetOrder"
 </soap:Envelope>
 ```
 
-XML đã được trình bày xuống dòng để dễ đọc. Serializer có thể chọn prefix khác và có thể bổ sung/bỏ một số header tùy cấu hình, addressing version và profile. Ví dụ này **không tuyên bố `ActionCallback` luôn phát ra đúng mọi dòng trên**; cần xem request thực tế bằng test.
+The XML is wrapped across lines for readability. A serializer may pick different prefixes and include or omit certain headers depending on configuration, addressing version, and profile. This example **does not claim `ActionCallback` always emits every line shown above**; inspect actual wire requests via tests.
 
-### 2.1. Mỗi định danh trả lời một câu hỏi
+### 2.1. Each Identifier Answers One Question
 
-| Tín hiệu | Nằm ở đâu? | Câu hỏi nó trả lời |
+| Signal | Where does it live? | Question it answers |
 | --- | --- | --- |
-| URL HTTP `https://partner.example.org/ws/orders` | Transport connection | Client thực sự mở kết nối tới máy chủ/path nào? |
-| HTTP `SOAPAction` (SOAP 1.1) | HTTP request header | SOAP/HTTP binding khai báo action gì? |
-| `wsa:Action` | SOAP Header | Hành động message-level theo WS-Addressing là gì? |
-| `wsa:To` | SOAP Header | Địa chỉ đích logic của message là gì? |
-| `wsa:MessageID` | SOAP Header | Message này có định danh gì để tham chiếu? |
-| `wsa:ReplyTo` | SOAP Header | Reply endpoint reference theo addressing policy là gì? |
-| `wsa:FaultTo` | SOAP Header | Fault endpoint reference theo addressing policy là gì? |
-| `ord:GetOrderRequest` | SOAP Body | Payload request có QName gì? |
+| HTTP URL `https://partner.example.org/ws/orders` | Transport connection | Which host/path does the client physically connect to? |
+| HTTP `SOAPAction` (SOAP 1.1) | HTTP request header | What action does the SOAP/HTTP binding declare? |
+| `wsa:Action` | SOAP Header | What is the message-level action under WS-Addressing? |
+| `wsa:To` | SOAP Header | What is the logical destination address of the message? |
+| `wsa:MessageID` | SOAP Header | What identifier does this message carry for referencing? |
+| `wsa:ReplyTo` | SOAP Header | What is the reply endpoint reference per addressing policy? |
+| `wsa:FaultTo` | SOAP Header | What is the fault endpoint reference per addressing policy? |
+| `ord:GetOrderRequest` | SOAP Body | What is the request payload's QName? |
 
-HTTP `SOAPAction` **không** phải một child của `soap:Header`. `wsa:Action` **không** phải tên của Java method. `wsa:To` **không** tự mở socket tới URL được ghi trong header; message sender gửi request tới URI transport mà `WebServiceTemplate` được cấu hình.
+HTTP `SOAPAction` is **not** a child of `soap:Header`. `wsa:Action` is **not** a Java method name. `wsa:To` does **not** automatically open a socket to the header URL; the message sender transmits the request to the transport URI configured on `WebServiceTemplate`.
 
-### 2.2. SOAP Header block phải nhận diện bằng QName
+### 2.2. SOAP Header Blocks Must Be Identified by QName
 
-Trong WS-Addressing 1.0:
+In WS-Addressing 1.0:
 
 ```text
 {http://www.w3.org/2005/08/addressing}Action
@@ -99,7 +99,7 @@ Trong WS-Addressing 1.0:
 {http://www.w3.org/2005/08/addressing}From
 ```
 
-`wsa` là prefix tùy chọn. XML sau biểu diễn **cùng QName** như `<wsa:Action>`:
+`wsa` is an arbitrary prefix. The following XML represents the **exact same QName** as `<wsa:Action>`:
 
 ```xml
 <x:Action xmlns:x="http://www.w3.org/2005/08/addressing">
@@ -107,9 +107,9 @@ Trong WS-Addressing 1.0:
 </x:Action>
 ```
 
-Một phần tử `<Action>` không namespace hoặc `<a:Action xmlns:a="urn:vendor:custom">` **không phải** WS-Addressing 1.0 Action, dù local name giống nhau.
+An unnamespaced `<Action>` element or `<a:Action xmlns:a="urn:vendor:custom">` is **not** a WS-Addressing 1.0 Action, even though the local name matches.
 
-### 2.3. Action URI là **giá trị**, không phải QName của block
+### 2.3. Action URI Is the **Value**, Not the Block's QName
 
 ```xml
 <wsa:Action
@@ -118,24 +118,24 @@ Một phần tử `<Action>` không namespace hoặc `<a:Action xmlns:a="urn:ven
 </wsa:Action>
 ```
 
-Có hai tầng cần kiểm tra:
+Two layers must be checked:
 
-- QName của element: `{http://www.w3.org/2005/08/addressing}Action`.
-- Giá trị Action: `urn:example:orders:v1:GetOrder`.
+- The element's QName: `{http://www.w3.org/2005/08/addressing}Action`.
+- The Action value: `urn:example:orders:v1:GetOrder`.
 
-Không dùng nội dung text của Action để suy rằng namespace của element đúng. Một header giả mạo có cùng text nhưng namespace khác vẫn là một block khác.
+Do not infer from matching text content that the element's namespace is right. A spoofed header with the same text under a different namespace is still a different block.
 
-## 3. `ActionCallback` thực hiện công việc gì?
+## 3. What Does `ActionCallback` Do?
 
-Class:
+The class:
 
 ```java
 org.springframework.ws.soap.addressing.client.ActionCallback
 ```
 
-là một triển khai **`WebServiceMessageCallback`**. Spring-WS gọi callback khi message đã được tạo và trước khi gửi ra transport. `ActionCallback` dùng WS-Addressing version để bổ sung các addressing properties vào SOAP message.
+is an implementation of **`WebServiceMessageCallback`**. Spring-WS invokes the callback after the message is created and before it is sent over transport. `ActionCallback` uses an addressing version to populate addressing properties on the SOAP message.
 
-Theo API Spring-WS 4.x, những constructor hữu ích:
+In the Spring-WS 4.x API, useful constructors include:
 
 ```java
 new ActionCallback(String action)
@@ -144,56 +144,56 @@ new ActionCallback(URI action, AddressingVersion version)
 new ActionCallback(URI action, AddressingVersion version, URI to)
 ```
 
-Với constructor chỉ có action, version mặc định là **`Addressing10`**, và `To` lấy từ connection URI theo hành vi API. Dùng `URI` thay `String` giúp dễ kiểm tra giá trị URI và tránh checked exception `URISyntaxException` của một số constructor nhận `String`.
+With constructors taking only action, the default version is **`Addressing10`**, and `To` comes from the connection URI per API behavior. Passing `URI` rather than `String` validates URI syntax early and avoids the checked `URISyntaxException` on certain `String` constructors.
 
-### 3.1. MessageID cũng được tạo
+### 3.1. `MessageID` Is Also Generated
 
-`ActionCallback` có **`MessageIdStrategy`** để tạo `wsa:MessageID`; mặc định là chiến lược UUID (`UuidMessageIdStrategy` trong Spring-WS). Điều này giúp tạo định danh message-level, nhưng:
+`ActionCallback` uses a **`MessageIdStrategy`** to generate `wsa:MessageID`; by default this is a UUID strategy (`UuidMessageIdStrategy` in Spring-WS). This creates message-level identifiers, but:
 
-- Không đồng nghĩa một business transaction ID.
-- Không tự ngăn gửi trùng operation có side effect.
-- Không tự bật replay protection trên server.
-- Không chứng minh danh tính caller.
-- Không bảo đảm client tự xác nhận `RelatesTo` khi nhận response, nếu ứng dụng không có kiểm tra phù hợp.
+- It is not equivalent to a business transaction ID.
+- It does not automatically prevent duplicate submissions of side-effecting operations.
+- It does not automatically turn on replay protection on the server.
+- It does not prove caller identity.
+- It does not guarantee the client checks `RelatesTo` on responses unless the application adds appropriate checks.
 
-Với hệ thống có `PayOrder` hay `CancelOrder`, vẫn cần idempotency key do contract/ứng dụng thiết kế.
+For systems with `PayOrder` or `CancelOrder`, an application/contract-designed idempotency key is still required.
 
-### 3.2. Những điểm cấu hình quan trọng
+### 3.2. Key Configuration Points
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| `new ActionCallback(URI action)` | Chọn Action và dùng version mặc định |
-| `new ActionCallback(action, version)` | Chọn phiên bản WS-Addressing |
-| `new ActionCallback(action, version, to)` | Đặt To logic có chủ đích |
-| `setReplyTo(EndpointReference)` | Đặt địa chỉ tham chiếu nhận reply |
-| `setFaultTo(EndpointReference)` | Đặt địa chỉ tham chiếu nhận Fault |
-| `setFrom(EndpointReference)` | Đặt From nếu profile yêu cầu |
-| `setMessageIdStrategy(MessageIdStrategy)` | Thay chiến lược sinh MessageID |
-| `setShouldInitializeTo(boolean)` | Kiểm soát khởi tạo To trên những phiên bản API có hỗ trợ |
-| `doWithMessage(WebServiceMessage)` | Callback thực sự ghi addressing headers |
+| `new ActionCallback(URI action)` | Sets Action using the default version |
+| `new ActionCallback(action, version)` | Selects WS-Addressing version |
+| `new ActionCallback(action, version, to)` | Sets an explicit logical `To` |
+| `setReplyTo(EndpointReference)` | Sets the endpoint reference receiving replies |
+| `setFaultTo(EndpointReference)` | Sets the endpoint reference receiving Faults |
+| `setFrom(EndpointReference)` | Sets `From` if required by profile |
+| `setMessageIdStrategy(MessageIdStrategy)` | Overrides MessageID generation strategy |
+| `setShouldInitializeTo(boolean)` | Controls `To` initialization on API versions that support it |
+| `doWithMessage(WebServiceMessage)` | Callback method that actually writes addressing headers |
 
-Không cần đặt mọi property chỉ vì API có setter. **Bên gửi và bên nhận phải thống nhất message exchange pattern, WS-Addressing version và security policy** trước khi đặt `ReplyTo`/`FaultTo` tới một URL bất kỳ.
+Do not set every property just because setters exist. **Sender and receiver must agree on the message exchange pattern, WS-Addressing version, and security policy** before setting `ReplyTo`/`FaultTo` to any URL.
 
-### 3.3. Phân biệt hai callback tên tương tự
+### 3.3. Distinguishing Two Similarly Named Callbacks
 
 ```java
 // WS-Addressing Action: SOAP Header <wsa:Action>
 import org.springframework.ws.soap.addressing.client.ActionCallback;
 
-// SOAPAction của SOAP/HTTP binding
+// SOAPAction of the SOAP/HTTP binding
 import org.springframework.ws.soap.client.core.SoapActionCallback;
 ```
 
-| Callback | Kết quả chính |
+| Callback | Primary effect |
 | --- | --- |
-| `ActionCallback` | Bổ sung WS-Addressing headers vào SOAP message |
-| `SoapActionCallback` | Thiết lập giá trị SOAPAction theo SOAP binding |
+| `ActionCallback` | Adds WS-Addressing headers to the SOAP message |
+| `SoapActionCallback` | Sets the `SOAPAction` value per SOAP binding |
 
-**`ActionCallback` không nên được coi là alias của `SoapActionCallback`.** Hai action có thể mang cùng URI trong một profile, nhưng tồn tại ở **hai vị trí khác nhau** và có thể được server kiểm tra bằng cơ chế khác nhau.
+**`ActionCallback` must not be treated as an alias for `SoapActionCallback`.** Both actions may carry the same URI in a given profile, yet they live in **two different places** and may be checked by different server mechanisms.
 
-## 4. Ví dụ tối thiểu với `WebServiceTemplate`
+## 4. Minimal Example with `WebServiceTemplate`
 
-Giả sử dự án đã có `WebServiceTemplate` với JAXB marshaller/unmarshaller phù hợp và `ObjectFactory` do XJC sinh từ XSD đơn hàng:
+Suppose the project already has a `WebServiceTemplate` with a matching JAXB marshaller/unmarshaller and an `ObjectFactory` generated by XJC from the orders XSD:
 
 ```java
 import java.net.URI;
@@ -228,15 +228,15 @@ public final class OrdersSoapGateway {
 }
 ```
 
-Đây là code minh họa **phần gửi**:
+This illustrates the **sending side**:
 
-- `GetOrderRequestType` và `ObjectFactory` là JAXB-generated types giả định; import chúng từ package thực tế của dự án.
-- `template` đã cấu hình default URI, SOAP message factory, JAXB context và HTTP sender phù hợp.
-- `ACTION` là URI ví dụ, cần đối chiếu WS-Addressing metadata/profile của đối tác.
-- Response trả `Object` trong ví dụ; production cần kiểm tra JAXB root QName và chuyển sang response model đúng contract.
-- `ActionCallback` sẽ thêm addressing metadata **trước khi gửi**, nhưng không tự tạo HTTP authentication, WS-Security token hoặc client certificate.
+- `GetOrderRequestType` and `ObjectFactory` are assumed JAXB-generated types; import them from your project's actual package.
+- `template` already has default URI, SOAP message factory, JAXB context, and HTTP sender configured.
+- `ACTION` is an example URI; check it against the partner's WS-Addressing metadata/profile.
+- The example returns `Object`; production code should inspect the JAXB root QName and convert to a contractual response model.
+- `ActionCallback` adds addressing metadata **before sending**, yet does not configure HTTP authentication, WS-Security tokens, or client certificates.
 
-Nếu cần chỉ định URL cụ thể tại lúc gọi:
+When specifying a concrete URL at call time:
 
 ```java
 Object result = template.marshalSendAndReceive(
@@ -248,11 +248,11 @@ Object result = template.marshalSendAndReceive(
 );
 ```
 
-Đây là mảnh code giả định `template`/`root` đã được tạo. Với constructor mặc định, `To` thường lấy từ **connection URI** của lời gọi này. Nếu một reverse proxy yêu cầu `To` logic khác URI HTTP thực, cần xem mục 6.
+This snippet assumes `template` and `root` are already created. With the default constructor, `To` is normally taken from this call's **connection URI**. If a reverse proxy requires a logical `To` different from the physical HTTP URI, see Section 6.
 
-## 5. Quan sát SOAP Header do `ActionCallback` tạo
+## 5. Inspecting SOAP Headers Generated by `ActionCallback`
 
-Ở WS-Addressing 1.0, một message có thể mang:
+In WS-Addressing 1.0, a message might carry:
 
 ```xml
 <soap:Header
@@ -270,29 +270,29 @@ Object result = template.marshalSendAndReceive(
 </soap:Header>
 ```
 
-Đây là **mẫu header minh họa**, không phải snapshot cố định của serializer. Spring-WS có thể thêm `ReplyTo` mặc định, thay prefix/namespace placement, có thể dùng thuộc tính SOAP phù hợp version; MessageID được sinh nên khác nhau giữa các lần gửi.
+This is an **illustrative header sample**, not a fixed serializer snapshot. Spring-WS may also add default `ReplyTo`, vary prefix/namespace placement, or use SOAP-version-appropriate attributes; generated `MessageID` values will differ across invocations.
 
-### 5.1. Không assert raw XML byte-for-byte
+### 5.1. Do Not Assert Raw XML Byte-for-Byte
 
-Hai message có thể semantically tương đương dù:
+Two messages can be semantically identical even when:
 
-- `wsa` được viết thành `a`;
-- khai báo `xmlns` nằm ở `Envelope` thay vì `Header`;
-- header blocks xuất hiện theo thứ tự khác;
-- MessageID chứa UUID khác;
-- XML whitespace/attribute ordering khác.
+- `wsa` is written as `a`;
+- `xmlns` declarations sit on `Envelope` instead of `Header`;
+- header blocks appear in a different order;
+- `MessageID` holds a different UUID;
+- XML whitespace or attribute ordering differs.
 
-Vì vậy test nên dựa vào **QName, namespace-aware XPath, các giá trị contract và số lượng block**, không so chuỗi toàn Envelope byte-for-byte.
+Therefore, write tests against **QNames, namespace-aware XPath, contractual values, and block cardinality**, not byte-for-byte Envelope string comparisons.
 
-### 5.2. `mustUnderstand` thuộc SOAP namespace, không thuộc WSA QName
+### 5.2. `mustUnderstand` Belongs to the SOAP Namespace, Not the WSA QName
 
-`wsa:Action soap:mustUnderstand="1"` là header block `Action` với thuộc tính `mustUnderstand` trong SOAP Envelope namespace. Khi node được nhắm tới không hiểu một header bắt buộc, SOAP processing có thể tạo `MustUnderstand` Fault theo version.
+`wsa:Action soap:mustUnderstand="1"` is an `Action` header block carrying a `mustUnderstand` attribute in the SOAP Envelope namespace. When a targeted node does not understand a mandatory header, SOAP processing can raise a `MustUnderstand` Fault per version.
 
-`mustUnderstand` **không** tự kiểm chứng rằng URI action đúng operation hay caller có quyền; server vẫn phải xác thực action/profile, payload và authorization theo contract.
+`mustUnderstand` does **not** prove the action URI matches an operation or that the caller is authorized; the server must still validate action/profile, payload, and authorization per contract.
 
-## 6. Thiết lập `To`: địa chỉ logic và địa chỉ HTTP có thể khác
+## 6. Setting `To`: Logical Address and HTTP Address Can Differ
 
-`wsa:To` là **địa chỉ đích ở cấp thông điệp**. Trong trường hợp đơn giản, nó trùng URI mà `WebServiceTemplate` đang kết nối. Tuy nhiên một hệ thống lớn có thể có:
+`wsa:To` is the **message-level destination address**. In simple setups, it matches the URI `WebServiceTemplate` connects to. In larger systems, however, you may have:
 
 ```text
 Client HTTP transport URI:
@@ -302,9 +302,9 @@ Logical WS-Addressing To:
     urn:partner:orders:service:v1
 ```
 
-Nếu đối tác công bố một logical `To` riêng trong profile, gửi giá trị transport URL vào `To` có thể khiến WS-Addressing validator của server báo destination mismatch. Ngược lại, tự đặt `To` thành một URN khi server kỳ vọng HTTP endpoint URL cũng có thể bị từ chối.
+If the partner publishes a separate logical `To` in its profile, sending the transport URL in `To` can cause the server's WS-Addressing validator to report a destination mismatch. Conversely, inventing a URN for `To` when the server expects the HTTP endpoint URL can also be rejected.
 
-### 6.1. Constructor có tham số `To`
+### 6.1. Constructor Accepting `To`
 
 ```java
 import java.net.URI;
@@ -327,14 +327,14 @@ Object result = webServiceTemplate.marshalSendAndReceive(
 );
 ```
 
-Đoạn này là **mảnh code trong một client method**; `webServiceTemplate`/`requestRoot` cần được khai báo ở code gọi. Nó minh họa hai đường dẫn độc lập:
+This is a **snippet inside a client method**; `webServiceTemplate` and `requestRoot` must be defined by the caller. It shows two independent paths:
 
-- `marshalSendAndReceive(transportUri, ...)` quyết định **nơi client kết nối thực tế**.
-- Constructor `ActionCallback(..., to)` quyết định **nội dung header `wsa:To`**.
+- `marshalSendAndReceive(transportUri, ...)` decides **where the client physically connects**.
+- `ActionCallback(..., to)` decides **the contents of the `wsa:To` header**.
 
-Thực tế `To` có thể là một HTTP(S) URI cũng như một URI logic, tùy phiên bản WS-Addressing và thỏa thuận. **Không tự chọn một URI chỉ vì “nhìn hợp lý”**; xác nhận chính xác policy của đối tác.
+In practice `To` may be an HTTP(S) URI or a logical URI, depending on WS-Addressing version and agreement. **Never pick a URI just because it “looks reasonable”**; confirm the partner's exact policy.
 
-### 6.2. Khi không có tham số `To`
+### 6.2. When `To` Is Omitted
 
 ```java
 ActionCallback addressing = new ActionCallback(
@@ -342,42 +342,42 @@ ActionCallback addressing = new ActionCallback(
 );
 ```
 
-Theo API thông dụng của Spring-WS, callback mặc định sử dụng **connection URI** làm `To`. Khi request đi qua gateway, connection URI mà client nhìn thấy có thể khác địa chỉ nội bộ nơi endpoint xử lý. Điều này không mặc định sai — chỉ sai nếu partner contract yêu cầu một `To` khác.
+In the standard Spring-WS API, the callback defaults `To` to the **connection URI**. When requests go through a gateway, the client-visible connection URI may differ from the internal endpoint address. That is not inherently wrong—it is only wrong if the partner contract demands a different `To`.
 
-### 6.3. `setShouldInitializeTo(false)` và phiên bản API
+### 6.3. `setShouldInitializeTo(false)` and API Versions
 
-Một số Spring-WS 4.x có `ActionCallback.setShouldInitializeTo(boolean)` để điều khiển việc tự khởi tạo `To`. Đây là API dành cho những tích hợp có nhu cầu đặc thù, **không phải giải pháp mặc định** cho mọi lỗi destination.
+Some Spring-WS 4.x releases expose `ActionCallback.setShouldInitializeTo(boolean)` to control automatic `To` initialization. This API serves specialized integrations, **not as a blanket fix** for destination errors.
 
-Trước khi thay đổi:
+Before changing it:
 
-1. Kiểm tra version Spring-WS ứng dụng đang dùng và API có hỗ trợ setter không.
-2. Kiểm tra message có thực sự cần `wsa:To` theo profile không.
-3. Tránh để header thiếu mà server yêu cầu, hoặc tạo hai `To` bằng hai callback.
-4. Test XML wire-level và Fault khi header thiếu/mâu thuẫn.
+1. Check your Spring-WS version and confirm whether the setter exists.
+2. Verify whether the message genuinely needs `wsa:To` under the profile.
+3. Avoid leaving a server-required header missing or emitting two `To` headers from two callbacks.
+4. Test wire-level XML and Faults for missing or conflicting headers.
 
-### 6.4. `To` không thay thế DNS hay URL của HTTP sender
+### 6.4. `To` Does Not Replace DNS or the HTTP Sender URL
 
-Đổi `wsa:To` **không** khắc phục:
+Changing `wsa:To` will **not** fix:
 
-- DNS không phân giải được transport host;
-- TLS server certificate không khớp hostname;
-- HTTP 404 do servlet mapping hoặc proxy rewrite;
-- HTTP 502/504 từ gateway;
-- mTLS hoặc HTTP authentication thất bại.
+- Unresolvable transport host DNS;
+- TLS server certificate hostname mismatches;
+- HTTP 404 from servlet mappings or proxy rewrites;
+- HTTP 502/504 from gateways;
+- mTLS or HTTP authentication failures.
 
-Những lỗi này nằm ở transport/security trước hoặc ngoài WS-Addressing message routing.
+Those failures occur at transport/security ahead of or outside WS-Addressing message routing.
 
-## 7. Thiết lập `ReplyTo`, `FaultTo` và `From` bằng `EndpointReference`
+## 7. Setting `ReplyTo`, `FaultTo`, and `From` Using `EndpointReference`
 
-WS-Addressing mô tả địa chỉ nhận message bằng **Endpoint Reference (EPR)**, chứ không chỉ một string URL. Trong Spring-WS:
+WS-Addressing describes message-receiving endpoints using an **Endpoint Reference (EPR)** rather than a bare URL string. In Spring-WS:
 
 ```java
 org.springframework.ws.soap.addressing.core.EndpointReference
 ```
 
-Một EPR đơn giản có thể tạo từ `URI`.
+A simple EPR can be constructed from a `URI`.
 
-### 7.1. Ví dụ cấu hình
+### 7.1. Configuration Example
 
 ```java
 import java.net.URI;
@@ -401,15 +401,15 @@ callback.setFrom(new EndpointReference(
 ));
 ```
 
-**Đây là ví dụ metadata, không phải một hệ thống bất đồng bộ đã hoàn chỉnh.** Những địa chỉ `client.example.org` là giả định. Nếu gửi như vậy tới một đối tác mà không có thỏa thuận về out-of-band reply, server có thể:
+**This is a metadata example, not a complete asynchronous system.** The `client.example.org` addresses are hypothetical. If sent to a partner without an out-of-band reply agreement, the server may:
 
-- Từ chối vì message exchange pattern không phù hợp.
-- Bỏ qua hoặc xử lý theo addressing policy.
-- Cố gửi response tới `ReplyTo`, trong khi client chưa vận hành một SOAP callback endpoint có thể nhận/xác thực message.
+- Reject it due to an incompatible message exchange pattern.
+- Ignore or process it per addressing policy.
+- Attempt to send responses to `ReplyTo` while the client has no live SOAP callback endpoint able to receive and authenticate messages.
 
-### 7.2. `ReplyTo` không tự khởi chạy HTTP listener
+### 7.2. `ReplyTo` Does Not Launch an HTTP Listener
 
-Thiết lập:
+Setting:
 
 ```java
 callback.setReplyTo(new EndpointReference(
@@ -417,28 +417,28 @@ callback.setReplyTo(new EndpointReference(
 ));
 ```
 
-**không** tự:
+does **not** automatically:
 
-- Tạo Spring-WS `@Endpoint` ở phía client.
-- Mở HTTP port hoặc đăng ký servlet.
-- Cấp TLS certificate hay cấu hình trust.
-- Lưu correlation state.
-- Thực thi transaction callback.
-- Làm `marshalSendAndReceive` chờ bất kỳ response nào gửi tới URL khác.
+- Create a client-side Spring-WS `@Endpoint`.
+- Open an HTTP port or register a servlet.
+- Provision TLS certificates or trust configuration.
+- Persist correlation state.
+- Execute callback transactions.
+- Make `marshalSendAndReceive` wait for a response posted to another URL.
 
-Nếu cần asynchronous/callback response, phải thiết kế **hai đường trao đổi**: request gửi đi và SOAP message nhận tại callback endpoint. Hệ thống còn cần authn/authz, WS-Security, routing, queueing/retry, timeout/correlation và monitoring.
+If asynchronous/callback responses are needed, design **two exchange paths**: outbound requests and inbound SOAP messages at the callback endpoint. The system also needs authentication/authorization, WS-Security, routing, queueing/retries, timeout/correlation handling, and monitoring.
 
-### 7.3. Anonymous ReplyTo trong WS-Addressing 1.0
+### 7.3. Anonymous `ReplyTo` in WS-Addressing 1.0
 
-Giá trị anonymous endpoint URI tiêu biểu:
+Typical anonymous endpoint URI:
 
 ```text
 http://www.w3.org/2005/08/addressing/anonymous
 ```
 
-Nó biểu diễn một special addressing endpoint cho reply trong message exchange pattern phù hợp, **không phải một URL mạng mà người dùng mở trình duyệt**.
+It represents a special addressing endpoint for replies in a compatible message exchange pattern, **not a network URL a user opens in a browser**.
 
-Ví dụ header:
+Example header:
 
 ```xml
 <wsa:ReplyTo
@@ -449,40 +449,40 @@ Ví dụ header:
 </wsa:ReplyTo>
 ```
 
-Nếu client gọi `marshalSendAndReceive` đồng bộ và profile đối tác kỳ vọng reply trên **HTTP response của request hiện tại**, anonymous reply thường là lựa chọn tương thích. Tuy vậy, không ép thêm `ReplyTo` một cách thủ công nếu callback/version đã có quy tắc mặc định phù hợp; kiểm tra request thực tế trước.
+When a client calls `marshalSendAndReceive` synchronously and the partner profile expects replies on the **current request's HTTP response**, an anonymous reply is usually compatible. Still, do not manually force `ReplyTo` if the callback/version defaults already handle it properly; inspect the actual wire request first.
 
-### 7.4. `FaultTo` định tuyến Fault, không biến Fault thành success
+### 7.4. `FaultTo` Routes Faults; It Does Not Turn Faults into Success
 
-Một `FaultTo` non-anonymous có thể yêu cầu đối tác gửi Fault tới một endpoint khác nơi nhận normal reply. Điều này làm phức tạp client:
+A non-anonymous `FaultTo` can instruct a partner to send Faults to a different endpoint than normal replies. This complicates the client:
 
-- Callback endpoint phải nhận diện đó là SOAP Fault và kiểm tra `RelatesTo`.
-- Không thể chỉ dựa vào `SoapFaultClientException` từ request đồng bộ để xử lý mọi Fault out-of-band.
-- Phải có nơi lưu trạng thái pending request và chính sách hết hạn.
-- Không được tin Fault callback chỉ vì nó mang đúng MessageID/transaction ID.
+- The callback endpoint must recognize SOAP Faults and verify `RelatesTo`.
+- You cannot rely solely on `SoapFaultClientException` from synchronous calls to catch all out-of-band Faults.
+- Pending request state and expiration policies must be persisted.
+- Never trust a Fault callback solely because it carries the expected MessageID or transaction ID.
 
-Nếu không có yêu cầu thực sự từ hợp đồng, **không chủ động đặt một `FaultTo` công khai** chỉ để thử tính năng.
+Unless genuinely required by contract, **do not expose and set a public `FaultTo`** just to experiment with the feature.
 
-### 7.5. `EndpointReference` có thể chứa reference parameters
+### 7.5. `EndpointReference` May Contain Reference Parameters
 
-Ngoài URI, EPR ở các version/profile có thể bao gồm **reference parameters**. Một đối tác có thể sử dụng chúng để định danh endpoint/resource logic. Khi đó:
+Beyond a URI, EPRs in certain versions/profiles can include **reference parameters**. A partner may use them to identify a logical endpoint/resource. When required:
 
-1. Đọc chính xác WSDL/addressing metadata của đối tác.
-2. Dùng EPR schema/namespace đúng version.
-3. Không chèn các reference parameters tùy ý bằng chuỗi XML không an toàn.
-4. Đảm bảo những trường ảnh hưởng định tuyến/ủy quyền được bảo vệ theo security policy.
+1. Read the partner's exact WSDL/addressing metadata.
+2. Use the version-appropriate EPR schema/namespace.
+3. Never inject arbitrary reference parameters via unescaped XML strings.
+4. Ensure any fields affecting routing/authorization are protected per security policy.
 
-Với bài học này, constructor `new EndpointReference(URI)` là ví dụ đủ để hiểu các trường địa chỉ cơ bản. Các reference parameters phức tạp cần kiểm thử riêng với đối tác.
+For this lesson, `new EndpointReference(URI)` suffices to understand basic addressing fields. Complex reference parameters require dedicated testing with the partner.
 
-## 8. WS-Addressing 1.0 và phiên bản August 2004: đừng trộn namespace
+## 8. WS-Addressing 1.0 vs. August 2004: Do Not Mix Namespaces
 
-Spring-WS hỗ trợ abstraction `AddressingVersion` với các implementation như `Addressing10` và `Addressing200408`.
+Spring-WS provides the `AddressingVersion` abstraction with implementations such as `Addressing10` and `Addressing200408`.
 
-| Phiên bản | XML namespace của MAPs | Ghi chú |
+| Version | MAPs XML namespace | Notes |
 | --- | --- | --- |
-| WS-Addressing 1.0 | `http://www.w3.org/2005/08/addressing` | W3C Recommendation, thường gặp ở tích hợp hiện đại |
-| WS-Addressing August 2004 | `http://schemas.xmlsoap.org/ws/2004/08/addressing` | Phiên bản submission cũ, một số stack legacy còn sử dụng |
+| WS-Addressing 1.0 | `http://www.w3.org/2005/08/addressing` | W3C Recommendation, common in modern integrations |
+| WS-Addressing August 2004 | `http://schemas.xmlsoap.org/ws/2004/08/addressing` | Older submission version, still found in legacy stacks |
 
-### 8.1. Chỉ định version trong callback
+### 8.1. Selecting the Version in the Callback
 
 ```java
 import java.net.URI;
@@ -499,37 +499,37 @@ ActionCallback legacy =
     new ActionCallback(action, new Addressing200408());
 ```
 
-**Không sử dụng đồng thời `modern` và `legacy` để ghi addressing headers vào cùng một request.** Việc này dễ tạo trùng `Action`/`To`/`MessageID` với hai namespace và vi phạm chính sách WS-Addressing của server.
+**Never apply both `modern` and `legacy` to write addressing headers onto the same request.** Doing so easily creates duplicate `Action`/`To`/`MessageID` blocks across two namespaces and violates the server's WS-Addressing policy.
 
-### 8.2. Namespace khác thì QName khác
+### 8.2. Different Namespace Means Different QName
 
 ```text
 {http://www.w3.org/2005/08/addressing}Action
 {http://schemas.xmlsoap.org/ws/2004/08/addressing}Action
 ```
 
-Hai QName **khác nhau** dù local name `Action` và text action URI có thể giống hệt. Server chỉ hiểu version 1.0 có thể xem header 2004 như extension không được hỗ trợ hoặc tạo Fault.
+These are **two different QNames**, even though the local name `Action` and the action URI text may be identical. A server supporting only version 1.0 may treat 2004 headers as unsupported extensions or raise a Fault.
 
-Không thay đơn thuần prefix `wsa` thành `wsa04` nếu namespace URI không đổi: prefix chỉ là cách trình bày. Muốn đổi version phải chọn **đúng AddressingVersion và các semantics tương ứng**.
+Do not simply rename prefix `wsa` to `wsa04` while keeping the same namespace URI: prefixes are purely syntactic. To switch versions, select the **matching `AddressingVersion` and corresponding semantics**.
 
-### 8.3. Anonymous address cũng phụ thuộc version
+### 8.3. The Anonymous Address Also Depends on Version
 
-WS-Addressing 1.0 và phiên bản 2004 có những URI đặc biệt khác nhau cho anonymous, faulting và endpoint concepts. Không copy `http://www.w3.org/2005/08/addressing/anonymous` vào một request 2004 mà không kiểm tra profile.
+WS-Addressing 1.0 and 2004 use different special URIs for anonymous, faulting, and endpoint concepts. Never copy `http://www.w3.org/2005/08/addressing/anonymous` into a 2004 request without checking the profile.
 
-### 8.4. SOAP 1.1/1.2 không đồng nghĩa WS-Addressing 2004/1.0
+### 8.4. SOAP 1.1/1.2 Is Independent of WS-Addressing 2004/1.0
 
-Đây là **hai trục phiên bản khác nhau**:
+These are **two independent version axes**:
 
-| Trục | Quyết định |
+| Axis | Controls |
 | --- | --- |
 | SOAP version | Envelope namespace, media type, Fault XML, processing rules |
-| WS-Addressing version | QName namespace và semantics của MAPs/Endpoint References |
+| WS-Addressing version | QName namespace and semantics of MAPs/Endpoint References |
 
-Ví dụ một service có thể dùng SOAP 1.1 + WS-Addressing 1.0. Không suy WS-Addressing version từ SOAP version; đọc WSDL/policy và kiểm thử phía đối tác.
+For instance, a service may combine SOAP 1.1 + WS-Addressing 1.0. Never infer the WS-Addressing version from the SOAP version; read the WSDL/policy and test against the partner.
 
-## 9. `MessageID`, `RelatesTo` và correlation
+## 9. `MessageID`, `RelatesTo`, and Correlation
 
-Một request dùng WS-Addressing có thể có:
+A request using WS-Addressing may include:
 
 ```xml
 <wsa:MessageID
@@ -538,7 +538,7 @@ Một request dùng WS-Addressing có thể có:
 </wsa:MessageID>
 ```
 
-Response tương ứng có thể chứa:
+The matching response may contain:
 
 ```xml
 <wsa:RelatesTo
@@ -547,43 +547,43 @@ Response tương ứng có thể chứa:
 </wsa:RelatesTo>
 ```
 
-Ý nghĩa cơ bản: response **tham chiếu lại MessageID** của request. Đây là cơ sở cho correlation ở tầng message-level, đặc biệt khi replies/faults đến qua kênh khác.
+The basic meaning: the response **references the request's MessageID**. This underpins message-level correlation, especially when replies/faults return on a separate channel.
 
-### 9.1. Sinh MessageID: mặc định và tùy chỉnh
+### 9.1. Generating `MessageID`: Default and Custom
 
-Theo API Spring-WS, `ActionCallback` có:
+Per the Spring-WS API, `ActionCallback` provides:
 
 ```java
 callback.getMessageIdStrategy();
 callback.setMessageIdStrategy(customStrategy);
 ```
 
-`customStrategy` phải là một `MessageIdStrategy` phù hợp và được khai báo trong ứng dụng. Mặc định Spring-WS sử dụng chiến lược UUID. Đừng cố tạo MessageID bằng cách dùng một hằng `urn:uuid:fixed` cho mọi request; như vậy gây trùng correlation và có thể làm hỏng các cơ chế chống replay/deduplication.
+`customStrategy` must be a suitable `MessageIdStrategy` declared in the application. By default Spring-WS uses a UUID strategy. Never hardcode a constant `urn:uuid:fixed` for all requests; that breaks correlation uniqueness and can break replay/deduplication mechanisms.
 
-### 9.2. MessageID không phải business idempotency key
+### 9.2. `MessageID` Is Not a Business Idempotency Key
 
-Một client retry `CancelOrderRequest` với **MessageID mới** vẫn có thể đang yêu cầu cùng một hành động nghiệp vụ. Ngược lại, gửi lại nguyên MessageID không tự bảo đảm server sẽ bỏ qua một giao dịch trùng nếu server không thiết kế deduplication.
+A client retrying `CancelOrderRequest` with a **new MessageID** can still be requesting the same business action. Conversely, resending the exact same MessageID does not guarantee the server will skip a duplicate transaction unless the server implements deduplication.
 
-Để tránh side effect:
+To prevent duplicate side effects:
 
-- Dùng idempotency/transaction ID được công bố trong business contract (Body hoặc header nghiệp vụ).
-- Server lưu và kiểm tra trạng thái xử lý theo key.
-- Client tra cứu trạng thái nếu timeout sau khi gửi request.
-- WS-A MessageID vẫn có thể được lưu để tương quan message/transport logs.
+- Use the idempotency/transaction ID declared in the business contract (Body or business header).
+- Have the server persist and check processing status by that key.
+- Have the client query status if a request times out after transmission.
+- WS-A `MessageID` can still be logged for message/transport correlation.
 
-### 9.3. Cần thực sự kiểm tra `RelatesTo` nếu contract yêu cầu
+### 9.3. Explicitly Verify `RelatesTo` When Required by Contract
 
-Chỉ gọi `new ActionCallback(...)` trên request **không chứng minh** response sẽ có `RelatesTo` đúng hoặc client tự xác minh nó. Nếu tích hợp có correlation bắt buộc, hãy viết:
+Merely calling `new ActionCallback(...)` on the request **does not prove** the response carries a valid `RelatesTo` or that the client checks it. If the integration mandates correlation, write tests and code to:
 
-1. Test response có `wsa:RelatesTo` theo **đúng namespace WS-A version**.
-2. Test giá trị `RelatesTo` bằng `MessageID` của request đã gửi.
-3. Test khi thiếu/sai/trùng `RelatesTo`.
-4. Test response/Fault đến qua callback endpoint nếu dùng out-of-band.
-5. Không coi `RelatesTo` là bằng chứng authentication: người gửi còn phải được xác thực và thông điệp phải có integrity protection theo policy.
+1. Verify the response contains `wsa:RelatesTo` in the **correct WS-A version namespace**.
+2. Verify `RelatesTo` matches the sent request's `MessageID`.
+3. Handle missing, mismatched, or duplicate `RelatesTo`.
+4. Test responses/Faults arriving at the callback endpoint if out-of-band.
+5. Never treat `RelatesTo` as authentication proof: the sender must still be authenticated and messages integrity-protected per policy.
 
-### 9.4. Correlation ID nghiệp vụ có thể cùng tồn tại với MessageID
+### 9.4. Business Correlation ID Can Coexist with `MessageID`
 
-Ví dụ:
+Example:
 
 ```xml
 <soap:Header
@@ -595,21 +595,21 @@ Ví dụ:
 </soap:Header>
 ```
 
-`wsa:MessageID` được dùng theo WS-Addressing; `meta:CorrelationId` là header nghiệp vụ/tracing do hai bên tự quy định. Chúng không tự đồng bộ nhau, và không nên hoán đổi mà không có quy tắc công khai.
+`wsa:MessageID` follows WS-Addressing; `meta:CorrelationId` is an application/tracing header agreed upon by both sides. They do not stay synchronized automatically and must not be swapped without an explicit rule.
 
-## 10. WSDL/XSD và nguồn giá trị `Action` trong thiết kế contract-first
+## 10. WSDL/XSD and Where `Action` Values Come From in Contract-First Design
 
-Trong tích hợp Spring-WS theo hướng **contract-first**, đừng tự đặt Action bằng tên method Java. Hãy xác định từ:
+In **contract-first** Spring-WS integrations, never invent Action values from Java method names. Obtain them from:
 
-1. WSDL và SOAP binding được công bố;
-2. WS-Addressing WSDL metadata, policy hoặc profile tích hợp;
-3. Tài liệu đối tác quy định addressing version và các giá trị `Action`/`To`;
-4. Request mẫu được hai bên xác nhận;
-5. Bộ interoperability tests chạy trên đúng endpoint môi trường dự kiến.
+1. Published WSDL and SOAP bindings;
+2. WS-Addressing WSDL metadata, policies, or integration profiles;
+3. Partner documentation specifying addressing version and `Action`/`To` values;
+4. Sample requests confirmed by both parties;
+5. Interoperability tests executed against the target environment's endpoint.
 
-### 10.1. XSD định nghĩa request và response element
+### 10.1. XSD Defines Request and Response Elements
 
-Giả sử `orders.xsd`:
+Suppose `orders.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -639,7 +639,7 @@ Giả sử `orders.xsd`:
 </xs:schema>
 ```
 
-XSD này định nghĩa **QName của SOAP Body elements**, không tự định nghĩa mọi WS-Addressing Action URI. Ví dụ:
+This XSD defines the **QNames of SOAP Body elements**, not all WS-Addressing Action URIs. For example:
 
 ```text
 Body request QName:
@@ -648,26 +648,26 @@ Body request QName:
 Body response QName:
   {urn:example:orders:v1}GetOrderResponse
 
-WS-Addressing request Action (do contract/profile chọn):
+WS-Addressing request Action (chosen by contract/profile):
   urn:example:orders:v1:GetOrder
 
-WS-Addressing response Action (do contract/profile chọn):
+WS-Addressing response Action (chosen by contract/profile):
   urn:example:orders:v1:GetOrderResponse
 ```
 
-Các URI Action ở đây là **quy ước ví dụ**, không có hàm tự suy bắt buộc từ `localPart` của XSD.
+The Action URIs here are **illustrative conventions**, not mandatory derivations from the XSD `localPart`.
 
-### 10.2. WSDL 1.1: SOAPAction và WS-Addressing Action metadata
+### 10.2. WSDL 1.1: `SOAPAction` vs. WS-Addressing Action Metadata
 
-Một trích đoạn WSDL 1.1 với addressing metadata có thể viết:
+A WSDL 1.1 excerpt with addressing metadata might read:
 
 ```xml
-<!-- Trích đoạn: giả định đã khai báo:
+<!-- Excerpt: assumes declarations for:
      xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
      xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
      xmlns:wsam="http://www.w3.org/2007/05/addressing/metadata"
      xmlns:tns="urn:example:orders:v1"
-     và đã import XSD cùng các wsdl:message tương ứng. -->
+     plus imported XSD and matching wsdl:message definitions. -->
 
 <wsdl:portType name="OrdersPortType">
     <wsdl:operation name="GetOrder">
@@ -698,28 +698,28 @@ Một trích đoạn WSDL 1.1 với addressing metadata có thể viết:
 </wsdl:binding>
 ```
 
-Đây **không phải WSDL chạy độc lập**: còn thiếu `wsdl:definitions`, `types`, `messages`, `service/port` và các chi tiết binding liên quan. Trích đoạn có mục đích phân biệt:
+This is **not a standalone runnable WSDL**: it omits `wsdl:definitions`, `types`, `messages`, `service/port`, and related binding details. The excerpt highlights the difference between:
 
 - `soap:operation/@soapAction`: SOAP 1.1 HTTP binding action.
-- `wsam:Action`: WS-Addressing Action metadata trên input/output message.
+- `wsam:Action`: WS-Addressing Action metadata on input/output messages.
 
-Hai thuộc tính trong ví dụ cùng dùng URI `GetOrder` ở chiều input, nhưng **đó là lựa chọn hợp đồng**, không phải một thuộc tính tự động đồng bộ với thuộc tính còn lại. Một profile có thể dùng URI khác hoặc mô tả action theo cách metadata/binding khác.
+Both attributes use the `GetOrder` URI on input in this example, yet **that is a contract choice**, not one property automatically synchronizing the other. Another profile may use different URIs or express action metadata differently.
 
-### 10.3. Có WSDL không đồng nghĩa WS-Addressing đã bật
+### 10.3. Having a WSDL Does Not Mean WS-Addressing Is Enabled
 
-`DefaultWsdl11Definition` có thể tạo WSDL 1.1 từ XSD trong Spring-WS. Điều đó **không tự bảo đảm**:
+`DefaultWsdl11Definition` can generate WSDL 1.1 from XSD in Spring-WS. That **does not automatically guarantee**:
 
-- WSDL có WS-Addressing metadata cho mọi operation;
-- Server đăng ký WS-Addressing `EndpointMapping`;
-- Client tự thêm `wsa:Action`;
-- `ReplyTo`, `FaultTo`, `RelatesTo` được kiểm tra như profile yêu cầu;
-- Header được ký và authenticated theo WS-Security.
+- The WSDL contains WS-Addressing metadata for every operation;
+- The server registers a WS-Addressing `EndpointMapping`;
+- The client automatically adds `wsa:Action`;
+- `ReplyTo`, `FaultTo`, and `RelatesTo` are enforced as required by profile;
+- Headers are signed and authenticated per WS-Security.
 
-Cần cấu hình và test độc lập. Đặc biệt, nếu client được sinh mã bằng JAX-WS `wsimport` hay công cụ khác, **mã sinh và runtime addressing behavior có thể khác Spring-WS `WebServiceTemplate`**.
+Configure and test each piece independently. In particular, if clients are generated via JAX-WS `wsimport` or another tool, **generated code and runtime addressing behavior may differ from Spring-WS `WebServiceTemplate`**.
 
-### 10.4. Hợp đồng reply/fault action cũng quan trọng
+### 10.4. Reply and Fault Actions Matter Too
 
-Một profile có thể yêu cầu:
+A profile may specify:
 
 ```text
 Request Action:
@@ -729,14 +729,14 @@ Normal response Action:
   urn:example:orders:v1:GetOrderResponse
 
 Fault Action:
-  URI theo WS-Addressing default fault hoặc fault contract
+  URI per WS-Addressing default fault or fault contract
 ```
 
-Client không nên chỉ kiểm tra `wsa:Action` của request rồi bỏ qua action/`RelatesTo` của response nếu profile bắt buộc. Tuy nhiên **`ActionCallback` trên request không tự biến `WebServiceTemplate` thành một response-addressing-policy validator đầy đủ**.
+Clients should not verify only the request `wsa:Action` while ignoring response action/`RelatesTo` if required by profile. However, **`ActionCallback` on the request does not turn `WebServiceTemplate` into a full response-addressing-policy validator**.
 
-## 11. Tạo `WebServiceTemplate` và JAXB client cho ví dụ
+## 11. Creating `WebServiceTemplate` and JAXB Client for the Example
 
-Một cấu hình Spring sử dụng `Jaxb2Marshaller`:
+A Spring configuration using `Jaxb2Marshaller`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -769,19 +769,19 @@ public class OrdersSoapClientConfiguration {
 }
 ```
 
-`org.example.orders.jaxb` và URL chỉ là ví dụ. Ứng dụng cần:
+`org.example.orders.jaxb` and the URL are examples. The application needs:
 
-- Spring-WS/OXM và JAXB runtime tương thích phiên bản Spring/Java.
-- JAXB model sinh từ đúng XSD/WSDL contract; project hiện đại có thể dùng `jakarta.xml.bind`, stack cũ có thể dùng `javax.xml.bind`.
-- SOAP message factory đúng SOAP version.
-- HTTP sender với TLS/mTLS, timeout và authentication phù hợp.
-- WS-Security/ClientInterceptor khi policy yêu cầu.
+- Spring-WS/OXM and JAXB runtime matching the Spring/Java versions.
+- JAXB models generated from the exact XSD/WSDL contract; modern projects may use `jakarta.xml.bind`, while older stacks may use `javax.xml.bind`.
+- A SOAP message factory matching the SOAP version.
+- An HTTP sender with appropriate TLS/mTLS, timeouts, and authentication.
+- WS-Security/`ClientInterceptor` beans when required by policy.
 
-**`ActionCallback` không thay thế những cấu hình này.** Nó chỉ can thiệp SOAP message ở thời điểm callback được gọi.
+**`ActionCallback` does not replace any of this configuration.** It acts on the SOAP message only when the callback runs.
 
-### 11.1. Tại sao phải dùng `ObjectFactory`/`JAXBElement`?
+### 11.1. Why Use `ObjectFactory`/`JAXBElement`?
 
-Giả sử XJC sinh `GetOrderRequestType` từ named complex type và global element `GetOrderRequest`. Class named type có thể không có `@XmlRootElement`. Cần:
+Suppose XJC generates `GetOrderRequestType` from a named complex type and global element `GetOrderRequest`. The named type class may lack `@XmlRootElement`. You need:
 
 ```java
 GetOrderRequestType value = new GetOrderRequestType();
@@ -791,11 +791,11 @@ JAXBElement<GetOrderRequestType> requestRoot =
     new ObjectFactory().createGetOrderRequest(value);
 ```
 
-`requestRoot` mang **QName của global element**, giúp SOAP Body đúng contract. Dùng `ActionCallback` không thể “sửa” JAXB root sai: WS-A header và XML Body là hai phần khác nhau.
+`requestRoot` carries the **global element's QName**, keeping the SOAP Body faithful to the contract. `ActionCallback` cannot “fix” a wrong JAXB root: WS-A headers and the XML Body are separate parts.
 
-### 11.2. Kiểm tra response JAXB
+### 11.2. Inspecting the JAXB Response
 
-Kết quả từ `marshalSendAndReceive` có thể là `JAXBElement<GetOrderResponseType>` hoặc class có `@XmlRootElement` trực tiếp, tùy generator. Đừng cast mù:
+The return value of `marshalSendAndReceive` may be a `JAXBElement<GetOrderResponseType>` or a class directly annotated with `@XmlRootElement`, depending on the generator. Never cast blindly:
 
 ```java
 Object response = template.marshalSendAndReceive(
@@ -814,17 +814,17 @@ if (response instanceof JAXBElement<?> wrapped) {
 }
 ```
 
-Đoạn trên là **mảnh code**, cần khai báo `template`, `requestRoot`, `addressingCallback` và import `QName`/`JAXBElement`. Khi client nhận SOAP Fault, thông thường Fault resolver xử lý trước bước JAXB response; khi nhận response không đúng QName, có thể phát sinh mapping error thay vì SOAP Fault.
+This is a **code fragment** requiring `template`, `requestRoot`, `addressingCallback`, and imports for `QName`/`JAXBElement`. When the client receives a SOAP Fault, fault resolvers normally run before JAXB response unmarshalling; an unexpected response QName can raise a mapping error rather than a SOAP Fault.
 
-## 12. Kết hợp `ActionCallback`, `SoapActionCallback` và SOAP Header nghiệp vụ
+## 12. Combining `ActionCallback`, `SoapActionCallback`, and Business SOAP Headers
 
-Một điểm tích hợp thực tế: đối tác yêu cầu **cả** WS-Addressing headers, SOAPAction transport và một header `meta:CorrelationId` do ứng dụng định nghĩa.
+A practical integration case: a partner requires **all three**—WS-Addressing headers, transport `SOAPAction`, and an application-defined `meta:CorrelationId` header.
 
-Nếu `marshalSendAndReceive(...)` chỉ cho truyền một `WebServiceMessageCallback`, ta có thể **gom các hành động vào một callback** thay vì cố truyền ba callback qua ba overload.
+Since `marshalSendAndReceive(...)` accepts only one `WebServiceMessageCallback`, you can **compose all steps into a single callback** rather than searching for a three-callback overload.
 
-### 12.1. XSD cho header nghiệp vụ
+### 12.1. XSD for the Business Header
 
-Ví dụ schema `meta.xsd`:
+Example `meta.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -847,9 +847,9 @@ Ví dụ schema `meta.xsd`:
 </xs:schema>
 ```
 
-XJC có thể sinh `org.example.meta.jaxb.ObjectFactory.createCorrelationId(String)` hoặc factory/root binding tương ứng. Không được chỉ marshal một `String` nếu root QName chưa được xác định.
+XJC can generate `org.example.meta.jaxb.ObjectFactory.createCorrelationId(String)` or a matching factory/root binding. Never marshal a raw `String` without a defined root QName.
 
-### 12.2. Một callback tổng hợp
+### 12.2. A Composed Callback
 
 ```java
 import java.net.URI;
@@ -900,10 +900,10 @@ public final class OrdersMessageCallbacks {
             // 1. WS-Addressing Action/To/MessageID...
             addressing.doWithMessage(message);
 
-            // 2. SOAPAction tại SOAP/HTTP binding.
+            // 2. SOAPAction at the SOAP/HTTP binding.
             bindingAction.doWithMessage(message);
 
-            // 3. Thêm header nghiệp vụ đúng global element QName.
+            // 3. Add business header with the global element QName.
             metadataMarshaller.marshal(
                 metaFactory.createCorrelationId(correlationId),
                 soap.getSoapHeader().getResult()
@@ -913,17 +913,17 @@ public final class OrdersMessageCallbacks {
 }
 ```
 
-Đây là một lớp minh họa **composition ở client**; muốn dùng thật phải đăng ký `metadataMarshaller` chứa JAXB classes từ `meta.xsd`. Trong một generator/version khác, factory method có thể nhận type khác `String` hoặc sinh class root khác; điều chỉnh theo generated API thực tế.
+This illustrates **client-side composition**; in production, register `metadataMarshaller` with the JAXB classes generated from `meta.xsd`. In another generator/version, the factory method might take a different type or produce a different root class; adapt to your generated API.
 
-**Điểm cần bảo đảm:**
+**Points to ensure:**
 
-1. Cả `ActionCallback` và `SoapActionCallback` đều sử dụng Action URI từ **hợp đồng**. Trong ví dụ chúng giống nhau, nhưng một profile khác có thể đòi hai URI khác.
-2. Mỗi request nên dùng **một lần** addressing setup. Không gọi thêm một callback khác cũng ghi `wsa:Action`/`To` gây trùng.
-3. `CorrelationId` được kiểm tra trước khi marshal. JAXB/XSD validation trên wire vẫn cần nếu contract bắt buộc.
-4. Callback được gọi trước transport send; nó **không** cấu hình HTTP auth, TLS/mTLS hoặc WS-Security thay cho các thành phần chuyên trách.
-5. Nếu SOAP message được ký, cần sắp xếp **tạo tất cả headers cần bảo vệ trước khi ký**, tránh sửa vùng ký sau WS-Security processing.
+1. Both `ActionCallback` and `SoapActionCallback` take Action URIs from the **contract**. Here they match, while another profile might require two different URIs.
+2. Each request should run addressing setup **once**. Never call a second callback that also writes `wsa:Action`/`To`, causing duplicates.
+3. `CorrelationId` is validated before marshalling. Wire-level JAXB/XSD validation is still needed when mandated by contract.
+4. Callbacks execute before transport send; they do **not** configure HTTP auth, TLS/mTLS, or WS-Security in place of dedicated components.
+5. If the SOAP message is signed, order processing so **all protected headers are created before signing**, avoiding edits to signed regions after WS-Security processing.
 
-### 12.3. Gửi bằng callback tổng hợp
+### 12.3. Sending with the Composed Callback
 
 ```java
 WebServiceMessageCallback callback =
@@ -936,59 +936,59 @@ Object response = webServiceTemplate.marshalSendAndReceive(
 );
 ```
 
-`ordersMessageCallbacks`, `webServiceTemplate` và `requestRoot` ở đây là đối tượng ứng dụng đã cấu hình. `marshalSendAndReceive` sử dụng SOAP callback để can thiệp vào **message hiện tại**, không phải một callback để nhận asynchronous `ReplyTo`.
+`ordersMessageCallbacks`, `webServiceTemplate`, and `requestRoot` are pre-configured application objects. `marshalSendAndReceive` uses the SOAP callback to customize the **current outbound message**, not as an asynchronous callback for receiving `ReplyTo`.
 
-### 12.4. Một số lỗi khi compose
+### 12.4. Common Composition Pitfalls
 
-| Cách làm | Vấn đề |
+| Mistake | Problem |
 | --- | --- |
-| Gọi hai `ActionCallback` khác nhau trên một message | Có thể tạo trùng WS-Addressing MAPs và MessageID |
-| Thêm header sau khi XML signature đã tạo | Có thể phá integrity và vi phạm signed-parts policy |
-| Chỉ dùng `SoapActionCallback` | Không bảo đảm có `wsa:Action` |
-| Chỉ dùng `ActionCallback` | Không bảo đảm HTTP SOAPAction phù hợp binding |
-| Viết `meta:CorrelationId` bằng nối XML không escape | Rủi ro XML injection/invalid XML |
-| Marshal meta header nhưng quên JAXB context của namespace meta | Lỗi chuyển đổi dữ liệu trước khi gửi |
-| Dùng chung một MessageID cố định cho mọi lần gọi | Mất unique correlation và có nguy cơ replay/dedup conflict |
-| Tự thêm `wsa:ReplyTo` lẫn `ActionCallback.setReplyTo` | Có thể tạo duplicate header block |
+| Calling two `ActionCallback` instances on one message | Can duplicate WS-Addressing MAPs and `MessageID` |
+| Adding headers after XML signature creation | Breaks integrity and violates signed-parts policy |
+| Using only `SoapActionCallback` | Does not guarantee `wsa:Action` |
+| Using only `ActionCallback` | Does not guarantee HTTP `SOAPAction` satisfies binding |
+| Building `meta:CorrelationId` via unescaped XML string concatenation | Risk of XML injection / malformed XML |
+| Marshalling meta header without its namespace in JAXB context | Conversion error before sending |
+| Sharing one fixed `MessageID` across all calls | Breaks correlation uniqueness and risks replay/dedup conflicts |
+| Manually adding `wsa:ReplyTo` alongside `ActionCallback.setReplyTo` | Can emit duplicate header blocks |
 
-## 13. Vì sao không nên tự viết toàn bộ WS-Addressing XML khi đã có `ActionCallback`?
+## 13. Why Not Hand-Write All WS-Addressing XML When `ActionCallback` Exists?
 
-Tự ghép:
+Manually concatenating:
 
 ```java
 String xml = "<wsa:Action>" + userAction + "</wsa:Action>";
 ```
 
-có nhiều rủi ro:
+carries many hazards:
 
-- Chưa định nghĩa namespace `wsa` hoặc dùng nhầm version.
-- Không escape giá trị XML.
-- Bỏ quên `MessageID`, `To` hoặc default EPR semantics.
-- Dùng sai `mustUnderstand`/SOAP namespace.
-- Sinh duplicate header nếu một interceptor khác cũng thêm WS-A.
-- Không hỗ trợ reference parameters và profile phức tạp.
+- Missing `wsa` namespace declaration or wrong version.
+- Unescaped XML values.
+- Missing `MessageID`, `To`, or default EPR semantics.
+- Wrong `mustUnderstand` attribute or SOAP namespace.
+- Duplicate headers if an interceptor also adds WS-A.
+- No support for reference parameters or complex profiles.
 
-Sử dụng `ActionCallback` để sinh **MAPs chuẩn mà thư viện hỗ trợ**, sau đó kiểm chứng bằng test. Khi cần header nghiệp vụ không thuộc WS-A, dùng JAXB/`SoapHeader` API phù hợp thay vì sửa chuỗi WS-A của framework.
+Use `ActionCallback` to emit **standard library-supported MAPs**, then verify with tests. When adding non-WS-A business headers, use JAXB or `SoapHeader` APIs rather than patching the framework's WS-A strings.
 
-### 13.1. Trường hợp vẫn phải dùng XML thấp hơn
+### 13.1. When Lower-Level XML Is Still Necessary
 
-Một số đối tác có extension SOAP Header riêng hoặc policy không được `ActionCallback` hỗ trợ trực tiếp. Khi đó:
+Some partners define custom SOAP Header extensions or policies not directly covered by `ActionCallback`. In that case:
 
-1. Định nghĩa XSD/WSDL hoặc profile cho extension.
-2. Dùng API namespace-aware/JAXB/DOM/StAX an toàn.
-3. Không thay đổi các MAPs mà callback đã tạo trừ khi có lý do và test cụ thể.
-4. Test XML canonicalization/signature và WS-Security interoperability.
-5. Không để giá trị header do client bên ngoài gửi điều khiển tùy ý đường mạng.
+1. Define an XSD/WSDL or profile for the extension.
+2. Use safe namespace-aware/JAXB/DOM/StAX APIs.
+3. Do not mutate MAPs created by the callback without explicit reason and tests.
+4. Test XML canonicalization/signatures and WS-Security interoperability.
+5. Never let externally supplied header values drive arbitrary network destinations.
 
-### 13.2. Bảo vệ trước duplicate headers
+### 13.2. Guarding Against Duplicate Headers
 
-Một SOAP message có thể vô tình chứa hai block `{http://www.w3.org/2005/08/addressing}Action` nếu code tự thêm thủ công rồi `ActionCallback` thêm lần nữa. Đối tác có thể báo `InvalidAddressingHeader` hoặc lỗi processing. Khi debug, kiểm tra **cardinality theo QName**, không chỉ tìm “có ít nhất một Action”.
+A SOAP message can accidentally end up with two `{http://www.w3.org/2005/08/addressing}Action` blocks if manual code adds one and `ActionCallback` adds another. Partners may return `InvalidAddressingHeader` or fail processing. When debugging, check **cardinality per QName**, not just “at least one Action exists.”
 
-## 14. WS-Addressing và SOAP server routing không phải một bước tự động
+## 14. WS-Addressing and SOAP Server Routing Are Not a Single Automatic Step
 
-Phía server Spring-WS có những `EndpointMapping` phù hợp WS-Addressing khi được cấu hình. Phía client `ActionCallback` giúp tạo addressing metadata, nhưng **không tự buộc mọi server** phải định tuyến theo `wsa:Action`.
+On the server side, Spring-WS provides WS-Addressing `EndpointMapping` implementations when configured. On the client side, `ActionCallback` generates addressing metadata, yet **cannot force every server** to route by `wsa:Action`.
 
-Ví dụ:
+Example:
 
 ```text
 Request:
@@ -997,74 +997,74 @@ Request:
   SOAPAction = urn:example:orders:v1:GetOrder
 ```
 
-Một hệ thống có thể:
+A server might:
 
-- Chọn endpoint theo **Body root QName**;
-- Chọn endpoint theo **WS-Addressing Action**;
-- Chọn endpoint theo **SOAPAction**;
-- Hoặc áp dụng một policy kiểm tra **tất cả tín hiệu phải nhất quán**.
+- Select the endpoint by **Body root QName**;
+- Select the endpoint by **WS-Addressing Action**;
+- Select the endpoint by **SOAPAction**;
+- Or enforce a policy requiring **all signals to agree**.
 
-Hành vi phụ thuộc mappings, precedence và validation của server. **Chỉ gắn `@PayloadRoot` và một annotation action không nhất thiết tạo phép AND tự động**. Không dùng Action URI do client tự khai để thay thế authorization nghiệp vụ.
+Behavior depends on server mappings, precedence, and validation. **Merely putting `@PayloadRoot` and an action annotation together does not necessarily create an automatic logical AND.** Never let a client-asserted Action URI replace business authorization.
 
-### 14.1. Bảng invariant để đối tác thống nhất
+### 14.1. Invariant Table to Agree Upon with Partners
 
-| Body root QName | WS-A Action | SOAPAction | Chính sách ví dụ |
+| Body root QName | WS-A Action | SOAPAction | Example policy |
 | --- | --- | --- | --- |
-| `GetOrderRequest` v1 | `GetOrder` | `GetOrder` | Chấp nhận sau xác thực/validation |
-| `CancelOrderRequest` v1 | `CancelOrder` | `CancelOrder` | Chấp nhận sau xác thực/validation |
-| `GetOrderRequest` v1 | `CancelOrder` | `GetOrder` | Từ chối mismatch |
-| `GetOrderRequest` v1 | Thiếu | `GetOrder` | Từ chối nếu WS-A bắt buộc |
-| QName không biết | `GetOrder` | `GetOrder` | Từ chối payload không đúng contract |
+| `GetOrderRequest` v1 | `GetOrder` | `GetOrder` | Accept after authentication/validation |
+| `CancelOrderRequest` v1 | `CancelOrder` | `CancelOrder` | Accept after authentication/validation |
+| `GetOrderRequest` v1 | `CancelOrder` | `GetOrder` | Reject mismatch |
+| `GetOrderRequest` v1 | Missing | `GetOrder` | Reject if WS-A is mandatory |
+| Unknown QName | `GetOrder` | `GetOrder` | Reject non-contractual payload |
 
-`GetOrder`/`CancelOrder` trong bảng là cách rút gọn các action URI ví dụ; trong cấu hình thực tế so **giá trị URI đầy đủ**, không chỉ hậu tố.
+`GetOrder`/`CancelOrder` in the table are abbreviations of the sample action URIs; real configurations must compare the **full URI values**, not just suffixes.
 
-### 14.2. Từ chối vì action mismatch không phải transport failure
+### 14.2. Rejection Due to Action Mismatch Is Not a Transport Failure
 
-Nếu server trả SOAP Fault như `InvalidAddressingHeader` hoặc Fault ứng dụng báo action mismatch, client cần kiểm tra `wsa:Action`, addressing namespace, `To`, WSDL/policy và body QName. Không đổi DNS, TLS truststore hoặc tăng timeout để khắc phục sai Action URI.
+If the server returns a SOAP Fault such as `InvalidAddressingHeader` or an application fault citing action mismatch, check `wsa:Action`, addressing namespace, `To`, WSDL/policy, and Body QName. Never tweak DNS, TLS truststores, or timeouts to fix a wrong Action URI.
 
-## 15. Đồng bộ và bất đồng bộ: giới hạn của `marshalSendAndReceive`
+## 15. Synchronous vs. Asynchronous: Limits of `marshalSendAndReceive`
 
-### 15.1. Trường hợp đồng bộ thông thường
+### 15.1. Standard Synchronous Case
 
 ```mermaid
 sequenceDiagram
     participant C as Spring-WS Client
     participant S as SOAP Server
     C->>S: HTTP POST + wsa:Action/MessageID/ReplyTo anonymous
-    S-->>C: HTTP response + SOAP response hoặc Fault
-    Note over C: WebServiceTemplate đọc response trên kết nối hiện tại
+    S-->>C: HTTP response + SOAP response or Fault
+    Note over C: WebServiceTemplate reads response on current connection
 ```
 
-Khi `ReplyTo` không được đặt hoặc dùng anonymous theo profile, response thường về trên đường HTTP response gắn với request. `WebServiceTemplate.marshalSendAndReceive` phù hợp với cách gọi này.
+When `ReplyTo` is omitted or set to anonymous per profile, the response normally arrives on the HTTP response tied to the request. `WebServiceTemplate.marshalSendAndReceive` fits this call model.
 
-### 15.2. Trường hợp out-of-band reply
+### 15.2. Out-of-Band Reply Case
 
 ```mermaid
 sequenceDiagram
     participant C as Spring-WS Client (sender)
     participant S as SOAP Server
     participant R as Client SOAP Callback Endpoint
-    C->>S: SOAP request với ReplyTo=https://client/callback
-    S-->>C: HTTP acknowledgement/transport response tùy profile
-    S->>R: SOAP response gửi riêng + RelatesTo
+    C->>S: SOAP request with ReplyTo=https://client/callback
+    S-->>C: HTTP acknowledgement/transport response per profile
+    S->>R: Separate SOAP response + RelatesTo
     R-->>S: Transport acknowledgement
-    Note over C,R: Hệ thống cần state store để tương quan hai trao đổi
+    Note over C,R: System needs a state store to correlate the two exchanges
 ```
 
-Để triển khai out-of-band reply, ngoài `ActionCallback` cần:
+Implementing out-of-band replies requires, beyond `ActionCallback`:
 
-1. Định nghĩa message exchange pattern và response Action theo WSDL/policy.
-2. Vận hành endpoint có thể nhận SOAP reply/Fault tại `ReplyTo`/`FaultTo`.
-3. Xác thực nguồn gửi, kiểm tra WS-Security signature/trust và TLS.
-4. Dùng `MessageID`/`RelatesTo` liên kết request với callback.
-5. Lưu trạng thái pending/expired/duplicate và cơ chế retry/deduplication.
-6. Quan sát timeout/tắc nghẽn và quản lý giao dịch nghiệp vụ.
+1. Defining the message exchange pattern and response Action per WSDL/policy.
+2. Running an endpoint capable of receiving SOAP replies/Faults at `ReplyTo`/`FaultTo`.
+3. Authenticating the sender and verifying WS-Security signatures/trust and TLS.
+4. Using `MessageID`/`RelatesTo` to correlate requests with callbacks.
+5. Storing pending/expired/duplicate state plus retry/deduplication mechanisms.
+6. Monitoring timeouts/backpressure and managing business transaction state.
 
-**`ActionCallback.setReplyTo(...)` không tự tạo tất cả các bước trên.** Đặt `ReplyTo` non-anonymous cho một client chỉ biết chờ synchronous response có thể khiến tích hợp hoạt động sai.
+**`ActionCallback.setReplyTo(...)` does not build any of the steps above.** Setting a non-anonymous `ReplyTo` in a client that only waits synchronously will cause the integration to misbehave.
 
-## 16. WS-Security, TLS và những rủi ro khi thêm addressing headers
+## 16. WS-Security, TLS, and Risks When Adding Addressing Headers
 
-WS-Addressing giải quyết **định danh/địa chỉ hóa thông điệp**; bản thân nó **không phải cơ chế authentication hay authorization**. Một caller không được xác thực vẫn có thể gửi XML trông như:
+WS-Addressing solves **message identification and addressing**; by itself it is **neither authentication nor authorization**. An unauthenticated caller can still send XML looking like:
 
 ```xml
 <wsa:Action xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -1072,84 +1072,84 @@ WS-Addressing giải quyết **định danh/địa chỉ hóa thông điệp**; 
 </wsa:Action>
 ```
 
-Header đúng QName và Action URI chỉ cho biết điều caller **khai báo**, không chứng minh caller được quyền hủy đơn.
+Valid QNames and Action URIs show only what the caller **claims**, not that the caller is authorized to cancel orders.
 
-### 16.1. Phân tầng bảo mật
+### 16.1. Security Layering
 
-| Lớp | Bảo vệ điều gì? | WS-A có tự làm không? |
+| Layer | What it protects | Does WS-A do this automatically? |
 | --- | --- | --- |
-| TLS/HTTPS | Bí mật và integrity của kết nối tới server theo trust/hostname | Không |
-| mTLS | Xác thực client certificate ở transport | Không |
-| HTTP authentication | Identity tại HTTP/gateway | Không |
-| WS-Security Signature | Integrity/authenticity của những XML parts được ký theo policy | Không |
-| WS-Security Timestamp | Tính hợp lệ theo thời gian/replay policy | Không |
-| Business authorization | Caller có quyền thực hiện operation trên resource không? | Không |
-| WS-Addressing | Địa chỉ, action, correlation giữa messages | Có, trong phạm vi MAPs |
+| TLS/HTTPS | Confidentiality and integrity of the connection to the server via trust/hostname | No |
+| mTLS | Transport-level client certificate authentication | No |
+| HTTP authentication | Identity at HTTP/gateway | No |
+| WS-Security Signature | Integrity/authenticity of signed XML parts per policy | No |
+| WS-Security Timestamp | Freshness per time/replay policy | No |
+| Business authorization | Is the caller allowed to perform the operation on the resource? | No |
+| WS-Addressing | Addressing, action, inter-message correlation | Yes, within MAP scope |
 
-Nếu security policy yêu cầu WS-A `Action`/`To`/`MessageID` được bảo vệ, phải cấu hình XML Signature **bao phủ đúng header elements**. Không tự giả định một chữ ký trên SOAP Body cũng bảo vệ toàn bộ SOAP Header hoặc HTTP SOAPAction.
+If security policy requires protecting WS-A `Action`/`To`/`MessageID`, configure XML Signature to **cover those exact header elements**. Never assume signing the SOAP Body also protects all SOAP Headers or HTTP `SOAPAction`.
 
-### 16.2. Thứ tự callback và WS-Security signing
+### 16.2. Callback Ordering and WS-Security Signing
 
-Một luồng hợp lý ở phía gửi:
+A sound outbound processing order:
 
 ```text
 JAXB marshal SOAP Body
-    -> Tạo WS-Addressing MAPs
-    -> Thêm header nghiệp vụ
-    -> Hoàn tất những biến đổi XML cần thiết
-    -> WS-Security signing/encryption theo policy
-    -> Gửi SOAP/HTTP(S)
+    -> Populate WS-Addressing MAPs
+    -> Add business headers
+    -> Finish any required XML transforms
+    -> WS-Security signing/encryption per policy
+    -> Send SOAP/HTTP(S)
 ```
 
-Đây là **mục tiêu xử lý logic**, không phải thứ tự mặc định bảo đảm của mọi `ClientInterceptor`. Khi cấu hình interceptors và callbacks, phải test SOAP message cuối cùng; nếu code sửa `wsa:To` hoặc `wsa:Action` **sau khi ký**, chữ ký có thể không còn hợp lệ.
+This is a **logical processing goal**, not a guaranteed default order across all `ClientInterceptor` beans. Test the final serialized SOAP message; if code alters `wsa:To` or `wsa:Action` **after signing**, the signature will break.
 
-Tại chiều nhận, phải verify signature/trust/timestamp theo policy **trước khi tin** vào addressing information dùng cho business authorization hoặc callback processing.
+On the inbound path, verify signatures/trust/timestamps per policy **before trusting** addressing fields for business authorization or callback dispatch.
 
-### 16.3. ReplyTo/FaultTo có thể gây server-side request forgery
+### 16.3. `ReplyTo`/`FaultTo` Can Cause Server-Side Request Forgery
 
-Nếu một SOAP server tin tuyệt đối vào `wsa:ReplyTo`/`FaultTo` từ khách ngoài và tự gửi outbound HTTP tới địa chỉ đó, kẻ tấn công có thể tìm cách điều hướng kết nối tới mạng nội bộ hoặc endpoint không được phép.
+If a SOAP server blindly trusts `wsa:ReplyTo`/`FaultTo` from external clients and sends outbound HTTP requests to that address, an attacker can steer connections toward internal networks or unauthorized endpoints.
 
-Vì vậy cả client lẫn server cần:
+Therefore both client and server should:
 
-- Chỉ sử dụng callback addresses **đã được phê duyệt/allowlist**.
-- Xác thực/trust bên gửi request và bên nhận callback.
-- Chặn địa chỉ loopback, link-local, metadata endpoints và mạng nội bộ không được phép ở tầng outbound policy.
-- Giới hạn scheme, hostname, port, DNS rebinding và redirect policy phù hợp.
-- Kiểm tra chữ ký/security policy trên các header ảnh hưởng định tuyến.
-- Có quota/rate limiting, timeout và logging an toàn.
+- Use only **approved/allowlisted** callback addresses.
+- Authenticate and establish trust for both request senders and callback receivers.
+- Block loopback, link-local, metadata endpoints, and disallowed internal ranges in outbound policy.
+- Restrict schemes, hostnames, ports, DNS rebinding, and redirects.
+- Verify signatures/security policies on routing-sensitive headers.
+- Enforce quotas/rate limiting, timeouts, and safe logging.
 
-Không để một chuỗi `ReplyTo` lấy thẳng từ user input quyết định destination mạng của tổ chức.
+Never let a raw `ReplyTo` string from user input dictate the organization's outbound network destinations.
 
-### 16.4. MessageID không chứng minh request chưa phát lại
+### 16.4. `MessageID` Does Not Prove a Request Was Not Replayed
 
-Một `MessageID` dạng UUID có thể giúp correlation, nhưng chống replay cần server-side state/timestamp/signature/nonce và policy xử lý duplicate. Nếu chỉ so UUID mà không có nguồn tin cậy và thời hạn, message có thể bị gửi lại.
+A UUID `MessageID` helps correlation, whereas replay protection requires server-side state, timestamps, signatures, nonces, and duplicate policies. Comparing UUIDs without a trusted source and expiration window still permits replay.
 
-Một business `idempotencyKey` cũng cần xác thực người sở hữu key và nội dung giao dịch, không chỉ thấy chuỗi giống nhau rồi coi là an toàn.
+A business `idempotencyKey` also requires verifying the key owner and transaction content—not blindly trusting matching strings.
 
-### 16.5. Header có `mustUnderstand` nhưng phía server không hỗ trợ
+### 16.5. Header Marked `mustUnderstand` When Server Lacks Support
 
-Nếu server không hiểu/không cấu hình WS-Addressing nhưng nhận `wsa:Action soap:mustUnderstand="1"` nhắm tới node đó, một SOAP `MustUnderstand` Fault là phản ứng có thể gặp theo giao thức.
+If a server does not understand or configure WS-Addressing yet receives `wsa:Action soap:mustUnderstand="1"` targeted at it, a SOAP `MustUnderstand` Fault is the protocol-compliant response.
 
-Không khắc phục bằng cách bỏ `mustUnderstand` tùy tiện trước khi đọc profile: server có thể vẫn cần addressing để route operation. Hãy xác minh server mapping/WS-A policy và version tương thích.
+Do not remove `mustUnderstand` arbitrarily before reading the profile: the server may actually rely on addressing to route operations. Verify server mapping/WS-A policy and compatible versions.
 
-## 17. Kiểm thử client bằng `MockWebServiceServer`
+## 17. Testing the Client with `MockWebServiceServer`
 
-`MockWebServiceServer` ở package `org.springframework.ws.test.client` mô phỏng phía nhận cho `WebServiceTemplate`, giúp kiểm tra **SOAP request thực sự được tạo** mà không cần mở HTTP socket tới đối tác.
+`MockWebServiceServer` in `org.springframework.ws.test.client` simulates the receiving side for `WebServiceTemplate`, letting you inspect the **actual generated SOAP request** without opening an HTTP socket to a partner.
 
-Mục tiêu quan trọng của bài này là test:
+Key goals for this lesson's tests:
 
-- Request payload root QName đúng XSD.
-- Có `wsa:Action` theo đúng namespace WS-Addressing version.
-- `wsa:Action` mang giá trị URI contract.
-- `wsa:To` đúng địa chỉ logic/connection URI dự kiến.
-- `wsa:MessageID` tồn tại đúng một lần và không cố định ngoài ý muốn.
-- Có/không có `wsa:ReplyTo`/`FaultTo` theo profile.
-- HTTP SOAPAction được thiết lập riêng khi binding yêu cầu.
-- Callback nghiệp vụ `meta:CorrelationId` không ghi đè các MAPs.
+- Request payload root QName matches XSD.
+- `wsa:Action` exists in the exact WS-Addressing version namespace.
+- `wsa:Action` holds the contractual URI value.
+- `wsa:To` matches the expected logical or connection URI.
+- `wsa:MessageID` appears once and is not accidentally fixed.
+- `wsa:ReplyTo`/`FaultTo` presence/absence matches the profile.
+- HTTP `SOAPAction` is set independently when required by binding.
+- Business callback `meta:CorrelationId` does not overwrite MAPs.
 
-### 17.1. Dùng `soapHeader(QName)` và custom matcher cho giá trị WS-A
+### 17.1. Using `soapHeader(QName)` and a Custom Matcher for WS-A Values
 
-Ví dụ JUnit 5, với `WebServiceTemplate` đã cấu hình và helper gửi `GetOrder` như mục 4:
+JUnit 5 example using a configured `WebServiceTemplate` and the `GetOrder` helper from Section 4:
 
 ```java
 import java.util.Iterator;
@@ -1276,17 +1276,17 @@ class WsAddressingClientTest {
 }
 ```
 
-**Điều kiện để chạy test:** cần `spring-ws-test`, JUnit, Jakarta/legacy JAXB stack đúng phiên bản, generated classes và `TestSoapClientFactory` do dự án định nghĩa. Ví dụ giả định `TestSoapClientFactory.createTemplate(URL)` trả template với SOAP 1.1 message factory, JAXB marshaller/unmarshaller và URL đúng; `OrdersSoapGateway` là class minh họa mục 4.
+**Prerequisites to run the test:** requires `spring-ws-test`, JUnit, the right Jakarta/legacy JAXB stack version, generated classes, and a project-defined `TestSoapClientFactory`. The example assumes `TestSoapClientFactory.createTemplate(URL)` returns a template with a SOAP 1.1 message factory, JAXB marshaller/unmarshaller, and right URL; `OrdersSoapGateway` is the class from Section 4.
 
-`MockWebServiceServer` **không dùng HTTP/TLS thực**, nên test trên xác nhận cấu trúc message và callback, không xác nhận certificate, proxy hoặc DNS.
+`MockWebServiceServer` **does not use real HTTP/TLS**, so the test validates message structure and callbacks, not certificates, proxies, or DNS.
 
-**Quan trọng:** `RequestMatchers.xpath(...)` của Spring-WS kiểm tra **payload source**, không tự đánh giá trên toàn SOAP Envelope. Vì thế các XPath `/env:Envelope/env:Header/wsa:Action` dùng trực tiếp với matcher này sẽ **không** kiểm tra header như mong muốn. Ví dụ trên dùng `soapHeader(QName)` và custom `RequestMatcher` duyệt `SoapHeaderElement`; nếu muốn dùng XPath cho header, hãy chạy một parser namespace-aware trên **toàn Envelope** trong custom matcher, không phải payload.
+**Important:** Spring-WS's `RequestMatchers.xpath(...)` evaluates against the **payload source**, not the entire SOAP Envelope. Thus an XPath like `/env:Envelope/env:Header/wsa:Action` passed directly to that matcher will **not** inspect headers as intended. The example uses `soapHeader(QName)` plus a custom `RequestMatcher` iterating `SoapHeaderElement`; if you want XPath on headers, run a namespace-aware parser over the **full Envelope** inside a custom matcher rather than the payload matcher.
 
-`textOf(...)` ở đây chỉ giải mã những WS-A header blocks đơn giản **do chính client test tạo**; trong code production, nếu phải parse XML không tin cậy, cần bảo vệ transformer/parser trước XXE/external entity access và giới hạn tài nguyên.
+`textOf(...)` here decodes simple WS-A header blocks **generated by the test client itself**; in production code parsing untrusted XML, harden transformers/parsers against XXE/external entity access and enforce resource limits.
 
-### 17.2. Kiểm tra SOAPAction riêng
+### 17.2. Checking `SOAPAction` Separately
 
-Vì HTTP SOAPAction và WS-A Action khác nhau, có thể bổ sung một custom `RequestMatcher`:
+Because HTTP `SOAPAction` and WS-A Action are distinct, add a custom `RequestMatcher`:
 
 ```java
 import org.springframework.ws.soap.SoapMessage;
@@ -1304,13 +1304,13 @@ server.expect((uri, message) -> {
 }).andRespond(withPayload(response));
 ```
 
-Đây là **đoạn matcher dùng ở một test riêng** có biến `server`/`response` được khai báo. Muốn test callback tổng hợp, phải gửi request bằng `OrdersMessageCallbacks.getOrder(...)` hoặc phương thức client sử dụng callback đó — **không dùng lại `OrdersSoapGateway` chỉ có `ActionCallback` của mục 4 rồi kỳ vọng SOAPAction tự được đặt**.
+This is a **matcher snippet for a separate test** where `server` and `response` are declared. To test the composed callback, invoke `OrdersMessageCallbacks.getOrder(...)` or the client method using it—**do not reuse `OrdersSoapGateway` with only `ActionCallback` from Section 4 and expect `SOAPAction` to be set automatically**.
 
-Tùy SOAP version/message implementation, representation của SOAPAction (ví dụ HTTP quoting) có thể được normalize. Phải kiểm tra giá trị API trả về và wire header trong integration test khi profile yêu cầu matching chặt.
+Depending on SOAP version/message implementation, `SOAPAction` representation (such as HTTP quoting) may be normalized. Verify both the API return value and the wire header in integration tests when strict matching is required.
 
-### 17.3. Kiểm tra namespace của phiên bản 2004
+### 17.3. Checking the 2004 Version Namespace
 
-Nếu client dùng `new Addressing200408()`, thay QName namespace của custom matcher:
+If the client uses `new Addressing200408()`, switch the QName namespace in the custom matcher:
 
 ```java
 String wsA2004 = "http://schemas.xmlsoap.org/ws/2004/08/addressing";
@@ -1318,39 +1318,39 @@ QName action2004 = new QName(wsA2004, "Action");
 QName messageId2004 = new QName(wsA2004, "MessageID");
 ```
 
-Sau đó xác minh `Action` và `MessageID` thuộc đúng namespace 2004. Một test âm tính có thể assert **không** có `{http://www.w3.org/2005/08/addressing}Action` trong cùng request legacy. Nếu viết XPath để kiểm tra toàn Envelope, dùng một **custom matcher có toàn SOAP XML**, không dùng `RequestMatchers.xpath` payload-only.
+Then verify `Action` and `MessageID` use the 2004 namespace. A negative test can assert `{http://www.w3.org/2005/08/addressing}Action` is **absent** in the legacy request. If writing XPath across the full Envelope, use a **custom matcher inspecting the complete SOAP XML**, not payload-only `RequestMatchers.xpath`.
 
-### 17.4. Không assert MessageID bằng một giá trị UUID cố định
+### 17.4. Never Assert `MessageID` Against a Hardcoded UUID
 
-Nếu code không cấu hình custom `MessageIdStrategy`, MessageID được sinh. Nên test:
+Without a custom `MessageIdStrategy`, `MessageID` is generated dynamically. Assert:
 
-- Tồn tại đúng một `wsa:MessageID` theo QName version.
-- Giá trị có định dạng URI hợp lệ theo profile.
-- Hai lần gửi request riêng có định danh khác nhau trong điều kiện bình thường.
+- Exactly one `wsa:MessageID` exists with the version QName.
+- The value is a valid URI per profile.
+- Two separate invocations produce distinct identifiers under normal conditions.
 
-Không viết:
+Do not write:
 
 ```java
-// Anti-pattern: UUID do callback sinh sẽ thay đổi.
+// Anti-pattern: UUID generated by callback changes on every call.
 assertEquals("urn:uuid:550e8400-e29b-41d4-a716-446655440000",
              actualMessageId);
 ```
 
-Nếu cần giá trị cố định để test `RelatesTo`, chỉ dùng **test-specific MessageIdStrategy** hoặc capture request MessageID rồi dựng response; không đưa chiến lược trả ID cố định vào production.
+If you need a deterministic value to test `RelatesTo`, use a **test-only `MessageIdStrategy`** or capture the request `MessageID` and construct the response dynamically; never ship a constant-ID strategy to production.
 
-### 17.5. Assert không có duplicate Action
+### 17.5. Assert No Duplicate Action
 
-Một XPath:
+An XPath:
 
 ```xpath
 count(/env:Envelope/env:Header/wsa:Action)
 ```
 
-phải trả **1** nếu profile yêu cầu một `wsa:Action`. Khi thêm nhiều callbacks/interceptors, test cardinality quan trọng ngang với test “có Action”.
+must evaluate to **1** when the profile expects a single `wsa:Action`. When combining multiple callbacks/interceptors, cardinality checks are just as important as checking “Action is present.”
 
-### 17.6. Test `ReplyTo` và `FaultTo`
+### 17.6. Testing `ReplyTo` and `FaultTo`
 
-Nếu client được cấu hình EPR không anonymous, kiểm tra cấu trúc:
+When configuring a non-anonymous EPR on the client, verify the structure:
 
 ```xml
 <wsa:ReplyTo xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -1360,45 +1360,45 @@ Nếu client được cấu hình EPR không anonymous, kiểm tra cấu trúc:
 </wsa:ReplyTo>
 ```
 
-Trong test, có thể dùng XPath `/env:Envelope/env:Header/wsa:ReplyTo/wsa:Address` trên **toàn SOAP Envelope** trong custom matcher, hoặc duyệt `SoapHeaderElement` và unmarshal EPR đúng schema. Làm tương tự cho `FaultTo`. Với EPR có reference parameters, cần kiểm tra namespace và nội dung theo profile.
+In tests, run XPath `/env:Envelope/env:Header/wsa:ReplyTo/wsa:Address` over the **full SOAP Envelope** in a custom matcher, or inspect `SoapHeaderElement` and unmarshal the EPR per schema. Do the same for `FaultTo`. For EPRs with reference parameters, verify namespaces and contents per profile.
 
-### 17.7. Test response `RelatesTo`
+### 17.7. Testing Response `RelatesTo`
 
-Một test tương quan chuyên sâu:
+A thorough correlation test:
 
-1. Capture request MessageID mà callback tạo.
-2. Cho mock response mang `wsa:RelatesTo` với giá trị tương ứng.
-3. Xác minh client code xử lý correlation nếu hợp đồng yêu cầu.
-4. Gửi response có `RelatesTo` sai, thiếu, trùng và assert behavior fail/flag.
+1. Capture the request `MessageID` created by the callback.
+2. Have the mock response return `wsa:RelatesTo` with that value.
+3. Verify client code enforces correlation if required by contract.
+4. Send responses with wrong, missing, or duplicate `RelatesTo` and assert failure/flagging behavior.
 
-**Chỉ có `ActionCallback` không tự bảo đảm bước 3–4.** Khi xây dựng client adapter, có thể cần custom `ClientInterceptor`, response extractor hoặc cơ chế xử lý async riêng.
+**`ActionCallback` alone does not guarantee steps 3–4.** When building a client adapter, you may need a custom `ClientInterceptor`, response extractor, or dedicated async handler.
 
-## 18. Kiểm thử HTTP/SOAP integration với đối tác
+## 18. HTTP/SOAP Integration Testing with Partners
 
-Một test mock qua `MockWebServiceServer` có thể pass trong khi môi trường thật vẫn lỗi. Cần các ca:
+A `MockWebServiceServer` test can pass while the live environment still fails. Cover these cases:
 
-| Ca | Đầu vào | Điều xác minh |
+| Case | Input | What is verified |
 | --- | --- | --- |
-| T01 | SOAP 1.1 + WS-A 1.0 + Action đúng | Server nhận và route đúng |
-| T02 | HTTP SOAPAction đúng, thiếu `wsa:Action` | Server chấp nhận hay báo thiếu header theo profile |
-| T03 | `wsa:Action` sai nhưng Body đúng | Không vô tình gọi nhầm operation |
-| T04 | `wsa:To` khác endpoint policy | Fault/behavior destination mismatch rõ ràng |
-| T05 | Header WS-A 2004 tới service yêu cầu 1.0 | Nhận diện version mismatch |
-| T06 | Trùng hai `wsa:Action` | Không chấp nhận mapping mơ hồ |
-| T07 | `ReplyTo` anonymous | Response qua HTTP theo message exchange pattern |
-| T08 | `ReplyTo` non-anonymous | Callback endpoint thực sự nhận, xác thực, correlate |
-| T09 | `FaultTo` non-anonymous | Fault đến đúng endpoint theo contract, không mất sự kiện |
-| T10 | Response `RelatesTo` sai | Client/callback consumer nhận diện mismatch |
-| T11 | HTTP 401/403 trước SOAP | Không gán lỗi nhầm cho WS-A |
-| T12 | TLS/mTLS certificate sai | Xác nhận thất bại ở transport, không có SOAP Fault bắt buộc |
-| T13 | WS-Security signature thiếu/sai trên WS-A headers | Security policy phát hiện và từ chối |
-| T14 | Proxy đổi host/path | `To` được chọn đúng logic/transport URI theo contract |
-| T15 | SOAP 1.2 với WS-A 1.0 | Message factory, Content-Type và Fault handling đúng |
-| T16 | Timeout sau request `CancelOrder` | Không retry side effect nếu thiếu idempotency |
+| T01 | SOAP 1.1 + WS-A 1.0 + valid Action | Server accepts and routes properly |
+| T02 | Valid HTTP `SOAPAction`, missing `wsa:Action` | Server accepts or reports missing header per profile |
+| T03 | Wrong `wsa:Action` with valid Body | Does not invoke wrong operation |
+| T04 | `wsa:To` violates endpoint policy | Clear destination mismatch Fault/behavior |
+| T05 | WS-A 2004 header to 1.0-only service | Version mismatch detected |
+| T06 | Two duplicate `wsa:Action` headers | Ambiguous mapping rejected |
+| T07 | Anonymous `ReplyTo` | Response returns over HTTP per MEP |
+| T08 | Non-anonymous `ReplyTo` | Callback endpoint receives, authenticates, correlates |
+| T09 | Non-anonymous `FaultTo` | Fault reaches expected endpoint per contract without loss |
+| T10 | Wrong response `RelatesTo` | Client/callback consumer detects mismatch |
+| T11 | HTTP 401/403 before SOAP | Not misattributed to WS-A |
+| T12 | Bad TLS/mTLS certificate | Fails at transport; no SOAP Fault required |
+| T13 | Missing/invalid WS-Security signature on WS-A headers | Security policy detects and rejects |
+| T14 | Proxy rewrites host/path | `To` chosen properly as logical vs. transport URI |
+| T15 | SOAP 1.2 with WS-A 1.0 | Correct message factory, Content-Type, and Fault handling |
+| T16 | Timeout after `CancelOrder` request | Does not blindly retry side effect without idempotency |
 
-### 18.1. Gửi SOAP 1.1 bằng curl để quan sát headers
+### 18.1. Sending SOAP 1.1 with `curl` to Inspect Headers
 
-Lưu `get-order-with-addressing.xml`:
+Save `get-order-with-addressing.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1425,7 +1425,7 @@ Lưu `get-order-with-addressing.xml`:
 </soap:Envelope>
 ```
 
-Gửi đến server **sandbox/local đã có WS-Addressing support**:
+Send to a **sandbox/local server with WS-Addressing support enabled**:
 
 ```bash
 curl -i -X POST "http://localhost:8080/ws" \
@@ -1434,23 +1434,23 @@ curl -i -X POST "http://localhost:8080/ws" \
   --data-binary @get-order-with-addressing.xml
 ```
 
-`localhost:8080` là ví dụ, không phải service có sẵn. Lệnh dùng cú pháp Bash; ở Windows PowerShell có thể dùng `curl.exe` và chỉnh cách quote/tiếp dòng.
+`localhost:8080` is an example, not a pre-running service. The command uses Bash syntax; in Windows PowerShell use `curl.exe` and adjust quoting/line continuation.
 
-**Không dùng request XML có MessageID cố định để test replay/deduplication production**. XML này chỉ minh họa cấu trúc; mỗi message thực tế nên có định danh thích hợp và được bảo vệ theo policy.
+**Never use XML with a static `MessageID` to test production replay/deduplication.** This XML illustrates structure only; real messages should use fresh identifiers and comply with security policies.
 
-### 18.2. Đối chiếu client Spring-WS với curl
+### 18.2. Comparing the Spring-WS Client Against `curl`
 
-`curl` giúp thấy HTTP status/body và xác minh server có phản hồi cho **một message thủ công**. Nhưng `ActionCallback` trong Java có thể sinh header với thứ tự/prefix/default EPR khác. Để kiểm tra client thật:
+`curl` reveals HTTP status/body and confirms the server handles a **manual message**. However, `ActionCallback` in Java may emit different header ordering, prefixes, or default EPRs. To inspect the real client:
 
-1. Dùng test logger/wire tap có **redaction** ở sandbox.
-2. So QName, value, version, cardinality và Content-Type.
-3. Không yêu cầu prefix hoặc thứ tự attribute giống file XML mẫu.
-4. Xác minh Action URI và To được chọn từ cùng contract.
-5. Kiểm tra callback và server-side routing thực sự.
+1. Use a sandbox test logger/wire tap with **redaction**.
+2. Compare QNames, values, versions, cardinality, and `Content-Type`.
+3. Do not require prefixes or attribute ordering to match the sample XML file.
+4. Verify Action URI and `To` come from the same contract.
+5. Verify callbacks and actual server-side routing.
 
-### 18.3. SOAP 1.2 cần request riêng
+### 18.3. SOAP 1.2 Requires Its Own Request Format
 
-Khi kiểm thử SOAP 1.2, thay:
+When testing SOAP 1.2, update:
 
 ```text
 Envelope namespace:
@@ -1460,84 +1460,84 @@ HTTP Content-Type:
     application/soap+xml; charset=utf-8
 ```
 
-và xử lý action theo SOAP 1.2 binding/profile. Không chỉ đổi Content-Type trên SOAP 1.1 XML rồi coi là test SOAP 1.2 hợp lệ.
+and handle actions per SOAP 1.2 binding/profile. Never change only `Content-Type` on SOAP 1.1 XML and treat it as a valid SOAP 1.2 test.
 
-### 18.4. WSDL public và TLS public URL
+### 18.4. Public WSDL vs. Public TLS URL
 
-Nếu WSDL công bố `soap:address` là HTTP internal host thay vì public HTTPS endpoint, `ActionCallback` mặc định có thể đặt `To` khác với mong đợi, hoặc `WebServiceTemplate` kết nối sai URL. Kiểm tra:
+If a WSDL publishes an internal HTTP `soap:address` instead of the public HTTPS endpoint, default `ActionCallback` may set `To` unexpectedly or `WebServiceTemplate` may connect to the wrong URL. Check:
 
-- Public WSDL mà đối tác thực sự tải;
-- `soap:address`/transport URI dùng khi gửi;
-- Logical `wsa:To` do profile quy định;
-- TLS certificate SAN/hostname và trust;
+- The public WSDL the partner actually downloads;
+- `soap:address`/transport URI used for sending;
+- Logical `wsa:To` mandated by the profile;
+- TLS certificate SAN/hostname and trust;
 - Reverse proxy rewrite/forwarded headers;
-- WS-Addressing endpoint mapping ở server.
+- Server WS-Addressing endpoint mapping.
 
-**Không sửa XSD namespace** để chữa sai transport hostname hay `wsa:To`; đó là các vấn đề khác tầng.
+**Do not edit XSD namespaces** to fix a wrong transport hostname or `wsa:To`; those belong to different layers.
 
-## 19. Chẩn đoán lỗi khi dùng `ActionCallback`
+## 19. Troubleshooting `ActionCallback` Issues
 
-### 19.1. Bảng tình huống thường gặp
+### 19.1. Common Scenarios Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely cause | What to inspect |
 | --- | --- | --- |
-| Server báo thiếu `wsa:Action` | Client chỉ dùng `SoapActionCallback` | Thêm `ActionCallback`, kiểm tra SOAP Header QName |
-| Server báo action không được hỗ trợ | URI Action sai profile/operation | Đối chiếu WSDL metadata/partner contract |
-| Có `wsa:Action` nhưng QName namespace sai | Chọn WS-A 2004 thay cho 1.0 hoặc ngược lại | Kiểm tra `AddressingVersion` thực tế |
-| Server báo invalid addressing header | Trùng MAPs, sai To/Action/EPR hoặc profile | Kiểm tra toàn bộ Header, cardinality, QName |
-| HTTP SOAPAction đúng, server vẫn route sai | Server định tuyến theo WS-A hoặc Body root | Test các mapping và invariant Action/Body |
-| WSA Action đúng, HTTP SOAPAction sai | Chỉ cấu hình ActionCallback | Cấu hình SoapActionCallback/binding nếu cần |
-| `wsa:To` là gateway URL, server đòi logical URI | Callback mặc định dùng connection URI | Truyền `To` rõ qua constructor theo hợp đồng |
-| `To` khác transport URI nên kết nối thất bại? | Nhầm hai lớp địa chỉ | DNS/TLS phụ thuộc transport URL, không trực tiếp phụ thuộc To |
-| `MessageID` thiếu | Callback không chạy hoặc message không phải SOAP | Kiểm tra đúng overload, message factory, callback path |
-| Hai `MessageID` trên một request | Hai callbacks hoặc code tự thêm cùng field | Chỉ một owner WS-A headers |
-| Response `RelatesTo` không khớp | Server/profile/client correlation sai | Capture request MessageID, kiểm tra response |
-| ReplyTo non-anonymous nhưng client chờ mãi | Chưa có async callback endpoint/workflow | Thiết kế callback receiver, correlation và ACK |
-| Server cố gửi Fault tới URL không đạt | FaultTo sai hoặc network/security chặn | Kiểm tra approved callback endpoint, TLS/trust/routing |
-| SOAP `MustUnderstand` Fault | Node không hỗ trợ MAPs bắt buộc | WS-A config, header role/namespace/version |
-| SOAP `VersionMismatch` Fault | SOAP 1.1/1.2 không khớp | Message factory, Envelope namespace, Content-Type |
-| JAXB unexpected element | Body root QName/schema sai | Kiểm tra `ObjectFactory`/`JAXBElement`, XSD |
-| TLS handshake failure | Certificate/truststore/SNI/mTLS không đúng | Sửa TLS, không thay `wsa:Action` |
-| HTTP 404 | Transport URL/servlet mapping sai | Kiểm tra public WSDL `soap:address` |
-| HTTP 502/504 | Gateway/upstream không khả dụng | Proxy logs, sender timeout, retry budget |
-| SOAP Fault `InvalidAddressingHeader` sau thêm header nghiệp vụ | Duplicate, namespace hoặc header processing conflict | Test composed callback và XML wire-level |
-| WS-Security signature không hợp lệ | Header bị sửa sau signing hoặc coverage không đúng | Kiểm tra interceptor order/signed parts |
-| Người dùng gửi ReplyTo tùy ý | Rủi ro SSRF/open relay nếu server tin ngay | Allowlist destinations, authn/authz, outbound policy |
-| Log có request ID nhưng không có MessageID | Correlation nghiệp vụ và WS-A bị nhầm | Dùng hai định danh riêng, đối chiếu theo contract |
-| Mock test pass, production fail | Mock không bao phủ DNS/TLS/proxy và server mapping thực | HTTP/TLS integration + partner interoperability |
+| Server reports missing `wsa:Action` | Client used only `SoapActionCallback` | Add `ActionCallback`; inspect SOAP Header QName |
+| Server reports unsupported action | Wrong Action URI for profile/operation | Compare WSDL metadata and partner contract |
+| `wsa:Action` present, wrong QName namespace | Selected WS-A 2004 instead of 1.0 or vice versa | Verify actual `AddressingVersion` |
+| Server reports invalid addressing header | Duplicate MAPs, wrong `To`/Action/EPR or profile | Inspect all Headers, cardinality, QNames |
+| HTTP `SOAPAction` right, server misroutes | Server routes by WS-A or Body root | Test mappings and Action/Body invariant |
+| WS-A Action right, HTTP `SOAPAction` wrong | Configured only `ActionCallback` | Add `SoapActionCallback`/binding if required |
+| `wsa:To` is gateway URL, server wants logical URI | Default callback took connection URI | Pass explicit `To` to constructor per contract |
+| `To` differs from transport URI causing connection error? | Confusing the two address layers | DNS/TLS depend on transport URL, not directly `To` |
+| `MessageID` missing | Callback did not run or message is not SOAP | Check overload, message factory, callback path |
+| Two `MessageID` headers on one request | Two callbacks or manual code adding same field | Keep a single owner for WS-A headers |
+| Response `RelatesTo` mismatches | Broken server/profile/client correlation | Capture request MessageID; inspect response |
+| Non-anonymous `ReplyTo`, client hangs | Missing async callback endpoint/workflow | Build callback receiver, correlation, and ACK |
+| Server fails sending Fault to URL | Wrong `FaultTo` or network/security block | Check approved callback endpoint, TLS/trust/routing |
+| SOAP `MustUnderstand` Fault | Node lacks support for mandatory MAPs | WS-A config, header role/namespace/version |
+| SOAP `VersionMismatch` Fault | SOAP 1.1/1.2 mismatch | Message factory, Envelope namespace, Content-Type |
+| JAXB unexpected element | Wrong Body root QName/schema | Check `ObjectFactory`/`JAXBElement`, XSD |
+| TLS handshake failure | Bad certificate/truststore/SNI/mTLS | Fix TLS, do not alter `wsa:Action` |
+| HTTP 404 | Wrong transport URL/servlet mapping | Check public WSDL `soap:address` |
+| HTTP 502/504 | Gateway/upstream unavailable | Proxy logs, sender timeouts, retry budget |
+| `InvalidAddressingHeader` Fault after adding business header | Duplicate, namespace, or header processing conflict | Test composed callback and wire-level XML |
+| Invalid WS-Security signature | Header altered post-signing or bad coverage | Check interceptor order / signed parts |
+| User supplies arbitrary `ReplyTo` | SSRF/open relay risk if server trusts blindly | Destination allowlist, authn/authz, outbound policy |
+| Logs have request ID but no `MessageID` | Conflated business correlation and WS-A | Keep two distinct IDs; correlate per contract |
+| Mock tests pass, production fails | Mocks skip DNS/TLS/proxy and real server mapping | HTTP/TLS integration + partner interop tests |
 
-### 19.2. Đọc lỗi theo tầng
+### 19.2. Layer-by-Layer Fault Isolation
 
-Một cách điều tra đúng:
+A sound investigation order:
 
 ```text
-1. Có HTTP/TLS connection tới đúng URI không?
+1. Is there an HTTP/TLS connection to the right URI?
        no -> DNS/TLS/proxy/HTTP sender
        yes
-2. SOAP version, Envelope namespace đúng không?
+2. Are SOAP version and Envelope namespace right?
        no -> message factory/binding
        yes
-3. SOAP Header có WS-A Action đúng QName/value/version?
+3. Does SOAP Header have WS-A Action with right QName/value/version?
        no -> ActionCallback/version/contract
        yes
-4. To/MessageID/ReplyTo/FaultTo đúng profile/cardinality?
+4. Are To/MessageID/ReplyTo/FaultTo compliant with profile/cardinality?
        no -> callback composition/EPR policy
        yes
-5. Body payload QName/schema đúng?
+5. Are Body payload QName and schema valid?
        no -> JAXB/XSD
        yes
-6. Có SOAP Fault không? Fault code/detail là gì?
-       yes -> phân loại protocol/security/business
+6. Is there a SOAP Fault? What are its fault code/detail?
+       yes -> classify protocol/security/business
        no
-7. Response JAXB + RelatesTo + transaction state đúng?
+7. Are JAXB response + RelatesTo + transaction state valid?
        no -> response mapping/correlation/outcome
 ```
 
-Không nên cố sửa mọi lỗi bằng `ActionCallback`; nhiều lỗi phát sinh hoàn toàn ở HTTP/TLS, JAXB hoặc nghiệp vụ đối tác.
+Do not try to fix every error in `ActionCallback`; many issues originate entirely in HTTP/TLS, JAXB, or partner business logic.
 
-### 19.3. Phân biệt bốn chuỗi URI dễ nhầm
+### 19.3. Distinguishing Four Easily Confused URIs
 
-Ví dụ một ứng dụng có:
+Suppose an application has:
 
 ```text
 Transport URI:
@@ -1553,11 +1553,11 @@ SOAPAction:
   urn:example:orders:v1:GetOrder
 ```
 
-Chỉ WS-A Action và HTTP SOAPAction **tình cờ được chọn bằng nhau** trong hợp đồng ví dụ. `To` xác định destination logic, còn transport URI quyết định nơi client mở kết nối. So sánh sai hai URI này có thể tạo báo lỗi “action không hợp lệ” giả hoặc dẫn đến cấu hình không liên quan.
+Only WS-A Action and HTTP `SOAPAction` **happen to match** in this sample contract. `To` specifies the logical destination, while transport URI determines where the client connects. Comparing the wrong pair can trigger false “invalid action” complaints or misdirected config changes.
 
-### 19.4. Correlation log an toàn
+### 19.4. Safe Correlation Logging
 
-Một mẫu log metadata:
+Sample metadata log format:
 
 ```text
 requestId=req-42
@@ -1571,31 +1571,31 @@ outcome=SOAP_RESPONSE
 durationMs=85
 ```
 
-Đây là định dạng minh họa do ứng dụng có thể tự thiết kế, không phải log tự phát từ Spring-WS. Tránh log raw SOAP Header có `wsse:Security`, bearer token, password, chữ ký, dữ liệu cá nhân hoặc private key.
+This is an application-designed illustrative format, not automatic Spring-WS output. Avoid logging raw SOAP Headers containing `wsse:Security`, bearer tokens, passwords, signatures, personal data, or private keys.
 
-`MessageID` có thể có cardinality rất cao; đừng đưa ID riêng của từng request thành metrics label. Với logs, validate/truncate giá trị đến từ đối tác trước khi sử dụng.
+`MessageID` has very high cardinality; never turn per-request IDs into metric labels. For logs, validate/truncate partner-supplied values before writing.
 
-## 20. Bài thực hành có đáp án
+## 20. Practice Exercises with Answers
 
-### Bài 1. SOAPAction khác WS-Addressing Action ở điểm nào?
+### Exercise 1. How Does `SOAPAction` Differ from WS-Addressing Action?
 
-Client đã gọi:
+A client called:
 
 ```java
 new SoapActionCallback("urn:example:orders:v1:GetOrder");
 ```
 
-Server lại báo thiếu WS-Addressing `Action`.
+Yet the server reports missing WS-Addressing `Action`.
 
-**Đáp án:** `SoapActionCallback` đặt action ở SOAP/HTTP binding, không tự tạo `wsa:Action` trong SOAP Header. Cần dùng `org.springframework.ws.soap.addressing.client.ActionCallback` và xác minh namespace/version của header theo contract.
+**Answer:** `SoapActionCallback` sets the action at the SOAP/HTTP binding; it does not emit `wsa:Action` in the SOAP Header. Use `org.springframework.ws.soap.addressing.client.ActionCallback` and verify header namespace/version per contract.
 
-### Bài 2. Callback nào có tên gần giống?
+### Exercise 2. Which Callback Has a Similar Name?
 
-Đề bài yêu cầu import class để thêm `wsa:Action`.
+The task requires importing the class that adds `wsa:Action`.
 
-**Đáp án:** Import `org.springframework.ws.soap.addressing.client.ActionCallback`, **không** phải `org.springframework.ws.soap.client.core.SoapActionCallback`.
+**Answer:** Import `org.springframework.ws.soap.addressing.client.ActionCallback`, **not** `org.springframework.ws.soap.client.core.SoapActionCallback`.
 
-### Bài 3. Constructor mặc định chọn version nào?
+### Exercise 3. Which Version Does the Default Constructor Pick?
 
 ```java
 new ActionCallback(
@@ -1603,9 +1603,9 @@ new ActionCallback(
 );
 ```
 
-**Đáp án:** Theo API Spring-WS phổ biến, constructor này dùng `Addressing10` (WS-Addressing 1.0) và `To` theo connection URI khi không chỉ định giá trị khác. Nên test message thực tế của phiên bản đang dùng.
+**Answer:** In the standard Spring-WS API, this constructor uses `Addressing10` (WS-Addressing 1.0) and sets `To` from the connection URI unless overridden. Verify the actual wire message in your version.
 
-### Bài 4. Đổi prefix có làm action sai không?
+### Exercise 4. Does Changing the Prefix Invalidate the Action?
 
 XML A:
 
@@ -1625,11 +1625,11 @@ XML B:
 </x:Action>
 ```
 
-**Đáp án:** Không. Cả hai có cùng QName `{http://www.w3.org/2005/08/addressing}Action` và cùng giá trị. Prefix là cách viết XML, không phải danh tính contract.
+**Answer:** No. Both share the exact QName `{http://www.w3.org/2005/08/addressing}Action` and value. Prefixes are XML syntax, not contractual identity.
 
-### Bài 5. Hai namespace Action khác nhau
+### Exercise 5. Two Different Action Namespaces
 
-Client gửi:
+A client sends:
 
 ```xml
 <wsa:Action
@@ -1638,35 +1638,35 @@ Client gửi:
 </wsa:Action>
 ```
 
-Server yêu cầu WS-Addressing 1.0.
+The server requires WS-Addressing 1.0.
 
-**Đáp án:** QName của header thuộc **phiên bản 2004**, không phải namespace `http://www.w3.org/2005/08/addressing`. Cần dùng `Addressing10` đúng contract, không chỉ đổi prefix hay giữ nguyên local name.
+**Answer:** The header QName belongs to the **2004 version**, not `http://www.w3.org/2005/08/addressing`. Configure `Addressing10` per contract rather than renaming prefixes or relying on local names.
 
-### Bài 6. `To` có bắt buộc là HTTP URI không?
+### Exercise 6. Must `To` Always Be an HTTP URI?
 
-Đối tác yêu cầu `wsa:To=urn:partner:orders:service:v1` nhưng client kết nối tới HTTPS gateway.
+A partner requires `wsa:To=urn:partner:orders:service:v1`, while the client connects to an HTTPS gateway.
 
-**Đáp án:** `To` là địa chỉ logic theo WS-Addressing contract và có thể khác transport URI nếu profile cho phép. Dùng constructor `ActionCallback(action, version, logicalTo)`, giữ URI kết nối thực trong `marshalSendAndReceive(transportUri, ...)`. Kiểm tra partner profile, không suy bừa.
+**Answer:** `To` is the logical address per WS-Addressing contract and can differ from the transport URI if permitted by profile. Use `ActionCallback(action, version, logicalTo)` and keep the real transport URL in `marshalSendAndReceive(transportUri, ...)`. Check partner profile rather than guessing.
 
-### Bài 7. Chỉ đổi `wsa:To` có sửa được TLS handshake failure không?
+### Exercise 7. Can Changing `wsa:To` Alone Fix a TLS Handshake Failure?
 
-**Đáp án:** Không. TLS dùng host/certificate của **transport connection**, không phải giá trị To. Kiểm tra CA/truststore, hostname/SAN, SNI, mTLS và endpoint URI thực tế.
+**Answer:** No. TLS checks the host/certificate of the **transport connection**, not `To`. Inspect CA/truststore, hostname/SAN, SNI, mTLS, and the real endpoint URI.
 
-### Bài 8. WS-A MessageID có tự có không?
+### Exercise 8. Is a WS-A `MessageID` Created Automatically?
 
-Client sử dụng `ActionCallback` mặc định.
+A client uses the default `ActionCallback`.
 
-**Đáp án:** API có `MessageIdStrategy` mặc định dựa trên UUID, dùng để tạo MessageID. Test nên xác minh block tồn tại đúng QName và không trùng giữa requests, không hard-code một UUID. Đây không phải business idempotency key.
+**Answer:** The API includes a default UUID-based `MessageIdStrategy` to generate `MessageID`. Tests should verify the block exists with the right QName and differs across calls—never hardcode a UUID. It is not a business idempotency key.
 
-### Bài 9. Dùng chung một MessageID cho mọi giao dịch
+### Exercise 9. Reusing One `MessageID` for Every Transaction
 
-Một lập trình viên tạo custom strategy luôn trả `urn:uuid:fixed`.
+A developer writes a custom strategy always returning `urn:uuid:fixed`.
 
-**Đáp án:** Sai với yêu cầu tương quan và có thể gây trùng message identity/replay confusion. Nếu cần idempotency, dùng key nghiệp vụ riêng; không đặt MessageID cố định trên mọi request production.
+**Answer:** Violates correlation requirements and causes message identity collisions / replay confusion. Use a separate business key for idempotency; never emit a constant `MessageID` across production requests.
 
-### Bài 10. `ReplyTo` non-anonymous
+### Exercise 10. Non-Anonymous `ReplyTo`
 
-Client đặt:
+A client sets:
 
 ```java
 callback.setReplyTo(new EndpointReference(
@@ -1674,160 +1674,160 @@ callback.setReplyTo(new EndpointReference(
 ));
 ```
 
-và chờ `marshalSendAndReceive` tự nhận response ở URL đó.
+and expects `marshalSendAndReceive` to receive the response at that URL automatically.
 
-**Đáp án:** `setReplyTo` chỉ ghi metadata addressing. Cần **một SOAP callback receiver thực sự**, cơ chế xác thực, correlation, state store và quy tắc async exchange. `marshalSendAndReceive` đồng bộ không tự mở listener tại ReplyTo.
+**Answer:** `setReplyTo` only writes addressing metadata. You need a **real SOAP callback receiver**, authentication, correlation, state storage, and async exchange rules. Synchronous `marshalSendAndReceive` does not start a listener at `ReplyTo`.
 
-### Bài 11. `FaultTo` có nghĩa mọi Fault thành `SoapFaultClientException` ở caller?
+### Exercise 11. Does `FaultTo` Mean Every Fault Becomes `SoapFaultClientException` at the Caller?
 
-**Đáp án:** Không. Fault có thể được gửi out-of-band tới EPR khác theo profile. Khi đó phải xử lý ở callback receiver và correlation state; synchronous caller có thể chỉ nhận transport acknowledgement hoặc timeout tùy message exchange pattern.
+**Answer:** No. Faults may be dispatched out-of-band to another EPR per profile. They must then be handled at the callback receiver and correlation store; a synchronous caller may receive only a transport acknowledgement or time out depending on the MEP.
 
-### Bài 12. MessageID và RelatesTo
+### Exercise 12. `MessageID` and `RelatesTo`
 
-Request có:
+Request has:
 
 ```text
 wsa:MessageID = urn:uuid:550e8400-e29b-41d4-a716-446655440001
 ```
 
-Response có:
+Response has:
 
 ```text
 wsa:RelatesTo = urn:uuid:550e8400-e29b-41d4-a716-446655440009
 ```
 
-**Đáp án:** Response tham chiếu một ID khác, nên không khớp request này theo quy tắc tương quan thông thường. Nếu contract yêu cầu correlation chặt, client/callback receiver phải từ chối/đánh dấu mismatch. Chỉ gửi bằng `ActionCallback` không chứng minh bước kiểm tra đã được tự động thực thi.
+**Answer:** The response references a different ID, so it does not match this request under normal correlation rules. If the contract mandates strict correlation, the client/callback receiver must reject or flag the mismatch. Sending via `ActionCallback` does not prove automatic verification.
 
-### Bài 13. Trộn hai ActionCallback
+### Exercise 13. Mixing Two `ActionCallback` Instances
 
-Client tạo một `ActionCallback` version 2004 và một `ActionCallback` version 1.0 rồi gọi cả hai trên cùng SOAP message.
+A client creates a 2004 `ActionCallback` and a 1.0 `ActionCallback` and applies both to one SOAP message.
 
-**Đáp án:** Có thể tạo các WS-A blocks trùng hoặc khác namespace/version trong cùng request, dẫn tới ambiguity/Fault. Nên có một owner cho addressing setup và chọn đúng version theo contract.
+**Answer:** Produces duplicate or cross-version WS-A blocks in the same request, causing ambiguity/Faults. Keep a single owner for addressing setup and choose one contractual version.
 
-### Bài 14. Kết hợp header nghiệp vụ
+### Exercise 14. Composing Business Headers
 
-Đối tác yêu cầu `wsa:Action`, SOAPAction và `meta:CorrelationId`.
+A partner requires `wsa:Action`, `SOAPAction`, and `meta:CorrelationId`.
 
-**Đáp án:** Dùng một `WebServiceMessageCallback` tổng hợp gọi `ActionCallback.doWithMessage`, `SoapActionCallback.doWithMessage` và JAXB marshalling global header element vào `SoapHeader.getResult()`. Kiểm tra QName, cardinality, escaping/validation và security ordering.
+**Answer:** Use one composed `WebServiceMessageCallback` invoking `ActionCallback.doWithMessage`, `SoapActionCallback.doWithMessage`, and JAXB marshalling of the global header element into `SoapHeader.getResult()`. Verify QNames, cardinality, escaping/validation, and security ordering.
 
-### Bài 15. Header đúng, Body QName sai
+### Exercise 15. Right Header, Wrong Body QName
 
-`wsa:Action=GetOrder` nhưng payload root là `{urn:example:orders:v2}GetOrderRequest`, trong khi server chỉ hỗ trợ v1.
+`wsa:Action=GetOrder` while the payload root is `{urn:example:orders:v2}GetOrderRequest` and the server supports only v1.
 
-**Đáp án:** WS-A Action không sửa XML Body/QName. Cần đồng bộ XSD/WSDL/JAXB version; server phải validate payload và policy định tuyến. Không tự coi request hợp lệ chỉ vì Action URI trùng.
+**Answer:** WS-A Action does not transform the XML Body/QName. Align XSD/WSDL/JAXB versions; the server must validate payloads and routing policy. Never treat matching Action URIs as making an invalid request valid.
 
-### Bài 16. Mâu thuẫn giữa Action và Body
+### Exercise 16. Conflict Between Action and Body
 
-Body là `GetOrderRequest` nhưng `wsa:Action` là `CancelOrder`.
+The Body is `GetOrderRequest`, yet `wsa:Action` is `CancelOrder`.
 
-**Đáp án:** Đây là mismatch contract có thể gây route sai khi server định tuyến theo WS-A Action. Nếu service yêu cầu nhất quán, phải từ chối trước side effect; test xác minh `OrderService.cancel(...)` không được gọi.
+**Answer:** This is a contract mismatch that can misroute when the server routes by WS-A Action. Services requiring consistency must reject before side effects; tests should verify `OrderService.cancel(...)` is never called.
 
-### Bài 17. Có chữ ký XML nghĩa là mọi header được bảo vệ?
+### Exercise 17. Does an XML Signature Mean All Headers Are Protected?
 
-Server xác minh một chữ ký chỉ bảo vệ SOAP Body, còn `wsa:To` và `ReplyTo` chưa nằm trong signed parts.
+The server verifies a signature covering only the SOAP Body, leaving `wsa:To` and `ReplyTo` outside signed parts.
 
-**Đáp án:** Không thể suy tất cả addressing headers đã được bảo vệ. Nếu policy dùng những trường này để routing/callback, phải kiểm tra signed-parts coverage, identity/trust và chống giả mạo theo yêu cầu bảo mật.
+**Answer:** You cannot assume all addressing headers are protected. If policies use those fields for routing/callbacks, enforce signed-parts coverage, identity/trust, and anti-tampering per security requirements.
 
-### Bài 18. Vì sao tự gửi `ReplyTo` từ user input là nguy hiểm?
+### Exercise 18. Why Is Passing User Input Directly into `ReplyTo` Dangerous?
 
-Một API nhận `replyToUrl` do người dùng gửi và chuyển nguyên vào WS-Addressing EPR để đối tác gửi callback.
+An API accepts a user-supplied `replyToUrl` and copies it verbatim into a WS-Addressing EPR for partner callbacks.
 
-**Đáp án:** Có nguy cơ dẫn hướng response hoặc server-side requests tới địa chỉ không được phép (SSRF/open relay). Phải dùng allowlist endpoint, authorization, HTTPS/trust, outbound restrictions và callback authentication.
+**Answer:** Risks redirecting responses or server-side requests to unauthorized targets (SSRF/open relay). Enforce endpoint allowlists, authorization, HTTPS/trust, outbound restrictions, and callback authentication.
 
-### Bài 19. SOAP 1.2 và WS-A 1.0
+### Exercise 19. SOAP 1.2 and WS-A 1.0
 
-Client dùng SOAP 1.2 Envelope và WS-Addressing 1.0. Có hợp lệ về mặt khái niệm không?
+A client uses SOAP 1.2 Envelopes with WS-Addressing 1.0. Is this conceptually valid?
 
-**Đáp án:** Có thể hợp lệ nếu WSDL/binding/profile hỗ trợ. SOAP version và WS-Addressing version là hai trục độc lập; cần đúng SOAP 1.2 Envelope/Content-Type, WS-A QName 1.0 và policy của đối tác.
+**Answer:** Valid whenever supported by WSDL/binding/profile. SOAP version and WS-Addressing version are independent axes; ensure matching SOAP 1.2 Envelope/`Content-Type`, 1.0 WS-A QNames, and partner policy.
 
-### Bài 20. Test nào không cần network thật?
+### Exercise 20. Which Test Needs No Real Network?
 
-Yêu cầu xác minh `wsa:Action` đúng URI, `wsa:To` đúng và có một `MessageID`.
+You need to verify `wsa:Action` has the right URI, `wsa:To` matches, and one `MessageID` is present.
 
-**Đáp án:** Dùng `MockWebServiceServer` với `RequestMatchers.soapHeader(QName)` và custom `RequestMatcher` duyệt `SoapHeaderElement` để kiểm tra URI/cardinality. `RequestMatchers.xpath` chuẩn chỉ đọc payload, nên muốn kiểm tra Header bằng XPath phải cấp **toàn Envelope** cho một custom parser. Không cần HTTP socket để xác nhận SOAP Header được tạo, nhưng vẫn cần HTTP/TLS integration test cho production.
+**Answer:** Use `MockWebServiceServer` with `RequestMatchers.soapHeader(QName)` and a custom `RequestMatcher` iterating `SoapHeaderElement` to verify URIs and cardinality. Standard `RequestMatchers.xpath` reads only the payload, so header XPath checks require passing the **full Envelope** to a custom parser. No HTTP socket is required to verify SOAP Header generation, though HTTP/TLS integration tests remain essential for production.
 
-## 21. Checklist triển khai `ActionCallback` trong hệ thống doanh nghiệp
+## 21. Enterprise Checklist for Deploying `ActionCallback`
 
-| Nhóm kiểm tra | Câu hỏi cần xác nhận |
+| Check group | Question to confirm |
 | --- | --- |
-| Contract | WSDL/XSD và addressing metadata/profile thực tế có công bố Action input/output không? |
-| WS-A version | Dùng `Addressing10` hay `Addressing200408`? QName namespace đúng? |
-| SOAP version | SOAP 1.1/1.2 Envelope, media type và message factory nhất quán? |
-| Payload | Root QName request từ JAXB `ObjectFactory`/`JAXBElement` có đúng XSD không? |
-| Action | `ActionCallback` nhận URI Action **chính xác**, không suy từ method name? |
-| SOAPAction | Có cần `SoapActionCallback` riêng theo binding hay không? Hai URI phải quan hệ thế nào? |
-| To | Default connection URI có đúng logical To đối tác yêu cầu? |
-| MessageID | Có một ID phù hợp mỗi message, không cố định giữa requests? |
-| ReplyTo | Đồng bộ anonymous hay callback non-anonymous? Có endpoint nhận thực sự không? |
-| FaultTo | Fault được nhận ở đâu, có routing/correlation và xử lý hết hạn không? |
-| From | Nếu profile yêu cầu, EPR có identity/address phù hợp? |
-| Headers nghiệp vụ | Có JAXB/schema riêng, đúng QName và cardinality không? |
-| Duplicate | Có tránh việc nhiều callbacks cùng thêm Action/To/MessageID không? |
-| Interceptors | Thứ tự tạo Header, ký/mã hóa, logging và gửi đã được test trên wire? |
-| Security | Signed parts có bao phủ WS-A MAPs cần bảo vệ? Có TLS/mTLS/WS-Security đúng policy? |
-| SSRF | ReplyTo/FaultTo và reference parameters có bị dùng để điều khiển outbound bất hợp pháp không? |
-| Authorization | Có kiểm tra quyền theo caller/resource, không tin duy nhất Action URI không? |
-| Correlation | Response/Fault `RelatesTo` có được kiểm tra nếu contract bắt buộc? |
-| Retry | MessageID khác business idempotency key; có cách tránh giao dịch trùng không? |
-| Logging | Log metadata an toàn, không ghi raw `wsse:Security`/PII/credentials? |
-| Mock tests | Có test Action QName/value, To, MessageID count, version, header nghiệp vụ không? |
-| HTTP tests | Có test routing, proxy, TLS, HTTP SOAPAction, SOAP Fault và async callback thực tế không? |
-| Interoperability | Đã thử với partner stack và WSDL/policy họ thực sự triển khai không? |
+| Contract | Do real WSDL/XSD and addressing metadata/profile publish input/output Actions? |
+| WS-A version | `Addressing10` or `Addressing200408`? Are QName namespaces right? |
+| SOAP version | Are SOAP 1.1/1.2 Envelope, media type, and message factory consistent? |
+| Payload | Does request root QName from JAXB `ObjectFactory`/`JAXBElement` match XSD? |
+| Action | Does `ActionCallback` receive the **exact** Action URI rather than inferring from method names? |
+| SOAPAction | Is a separate `SoapActionCallback` required by binding, and how must the two URIs relate? |
+| To | Does default connection URI match the partner's required logical `To`? |
+| MessageID | Is there one valid ID per message, never constant across requests? |
+| ReplyTo | Synchronous anonymous or non-anonymous callback? Is a real receiver endpoint deployed? |
+| FaultTo | Where are Faults received, with routing, correlation, and expiration handled? |
+| From | If required by profile, does the EPR have the right identity/address? |
+| Business headers | Do they have their own XSD/JAXB, right QName, and right cardinality? |
+| Duplicates | Are multiple callbacks prevented from writing `Action`/`To`/`MessageID` twice? |
+| Interceptors | Is the order of header creation, signing/encryption, logging, and sending tested on the wire? |
+| Security | Do signed parts cover critical WS-A MAPs? Do TLS/mTLS/WS-Security match policy? |
+| SSRF | Can `ReplyTo`/`FaultTo` or reference parameters trigger unauthorized outbound calls? |
+| Authorization | Are permissions checked by caller/resource rather than trusting Action URI alone? |
+| Correlation | Are response/Fault `RelatesTo` values verified when required by contract? |
+| Retries | Is `MessageID` distinct from business idempotency key, with duplicate transaction protection? |
+| Logging | Does metadata logging scrub raw `wsse:Security`/PII/credentials? |
+| Mock tests | Do tests verify Action QName/value, `To`, `MessageID` count, version, and business headers? |
+| HTTP tests | Are routing, proxies, TLS, HTTP `SOAPAction`, SOAP Faults, and async callbacks tested for real? |
+| Interoperability | Tested against the partner's actual stack and deployed WSDL/policy? |
 
-### 21.1. Thứ tự thực hiện khi thêm WS-Addressing vào client cũ
+### 21.1. Rollout Order When Adding WS-Addressing to an Existing Client
 
-Một kế hoạch triển khai ít rủi ro:
+A low-risk rollout plan:
 
-1. **Chốt contract:** xác định WS-A version, request/response/fault Action URIs, logical `To` và yêu cầu `ReplyTo`.
-2. **Chọn cấu hình client:** chuẩn hóa `WebServiceTemplate`, JAXB model, SOAP version và transport URI.
-3. **Thêm `ActionCallback` duy nhất:** chưa thêm các headers khác để dễ quan sát.
-4. **Viết mock tests:** xác minh đúng QName, URI, MessageID và không duplicate.
-5. **Kết hợp SOAPAction và header nghiệp vụ:** dùng callback tổng hợp, kiểm tra callback order và WS-Security.
-6. **Chạy integration test trên sandbox:** dùng HTTP/TLS thật, server mapping thật và Fault path.
-7. **Chạy negative tests:** Action sai, To sai, namespace legacy, missing/duplicate headers, security violation.
-8. **Hoàn thiện monitoring:** log correlation, loại lỗi và latency, không lộ XML nhạy cảm.
-9. **Kiểm tra side effect:** timeout sau gửi không gây retry trùng `PayOrder`/`CancelOrder`.
-10. **Khóa regression suite:** chạy lại khi thay WSDL, Spring-WS, JAXB, HTTP sender hoặc security library.
+1. **Lock the contract:** confirm WS-A version, request/response/fault Action URIs, logical `To`, and `ReplyTo` rules.
+2. **Stabilize client config:** standardize `WebServiceTemplate`, JAXB models, SOAP version, and transport URI.
+3. **Add one `ActionCallback`:** avoid adding extra headers initially so behavior is easy to inspect.
+4. **Write mock tests:** verify QNames, URIs, `MessageID`, and zero duplicates.
+5. **Combine `SOAPAction` and business headers:** use a composed callback; test callback order and WS-Security.
+6. **Run sandbox integration tests:** test real HTTP/TLS, real server mapping, and Fault paths.
+7. **Run negative tests:** wrong Action, wrong `To`, legacy namespace, missing/duplicate headers, security violations.
+8. **Complete monitoring:** log correlation, error categories, and latency without leaking sensitive XML.
+9. **Verify side effects:** post-send timeouts must not trigger duplicate `PayOrder`/`CancelOrder` retries.
+10. **Lock regression suite:** re-run whenever updating WSDL, Spring-WS, JAXB, HTTP senders, or security libraries.
 
-### 21.2. Một tiêu chí nghiệm thu tối thiểu
+### 21.2. Minimum Acceptance Criteria
 
-Không chỉ kiểm tra “SOAP request được gửi thành công”. Nghiệm thu nên trả lời được:
+Do not check only whether “a SOAP request succeeded.” Acceptance should answer:
 
 ```text
-Request đã gửi:
-  đúng SOAP version?
-  đúng Body QName/XSD?
-  đúng WS-A version, Action, To?
-  có một MessageID?
-  đúng SOAPAction binding?
-  đúng security và header nghiệp vụ?
+Outbound request:
+  right SOAP version?
+  right Body QName/XSD?
+  right WS-A version, Action, To?
+  exactly one MessageID?
+  right SOAPAction binding?
+  right security and business headers?
 
-Response/Fault đã nhận:
-  đúng response Action/RelatesTo theo profile?
-  đúng JAXB response/Fault schema?
-  đúng authentication/integrity policy?
-  lỗi/timeout có được phân loại?
-  outcome chưa rõ có workflow tra cứu/idempotency?
+Inbound response/Fault:
+  right response Action/RelatesTo per profile?
+  right JAXB response/Fault schema?
+  right authentication/integrity policy?
+  errors/timeouts properly classified?
+  unknown outcomes handled by lookup/idempotency workflow?
 ```
 
-Nếu chưa xác minh những điều này, một happy-path test với `marshalSendAndReceive` vẫn chưa chứng minh service tương thích doanh nghiệp.
+Without verifying these points, a single happy-path `marshalSendAndReceive` test does not prove enterprise readiness.
 
-## 22. Tổng kết
+## 22. Summary
 
-- `ActionCallback` của Spring-WS là **`WebServiceMessageCallback` phía client** dùng để bổ sung WS-Addressing metadata vào SOAP message.
-- `wsa:Action` là **SOAP Header block**, khác **HTTP `SOAPAction`**, payload QName và URI transport. `SoapActionCallback` chỉ đặt SOAPAction theo binding.
-- Callback mặc định với một Action URI dùng **WS-Addressing 1.0**, có thể lấy `To` từ connection URI và tạo `MessageID` bằng chiến lược UUID.
-- Constructor có version và `To` giúp client phù hợp profile khi logical destination khác URI HTTP gateway.
-- `ReplyTo`/`FaultTo`/`From` có thể được cấu hình bằng `EndpointReference`, nhưng **không tự tạo asynchronous callback server, security hay correlation workflow**.
-- WS-A 1.0 và WS-A August 2004 dùng **QName namespaces khác nhau**. Prefix XML không quyết định QName; đừng trộn hai phiên bản.
-- `MessageID`/`RelatesTo` hỗ trợ correlation, **không tự tạo authentication, replay protection hoặc business idempotency**.
-- Muốn thêm cả WS-A, SOAPAction và header nghiệp vụ, có thể **compose một WebServiceMessageCallback** và dùng JAXB cho extension headers.
-- Server có thể định tuyến theo payload QName, SOAPAction, WS-A Action hoặc kiểm tra kết hợp. **ActionCallback không tự bảo đảm các tín hiệu nhất quán**.
-- Nếu WS-Security yêu cầu, phải kiểm tra chữ ký bao phủ các headers ảnh hưởng routing và tránh chỉnh XML sau signing. ReplyTo/FaultTo có thể tạo rủi ro SSRF nếu không kiểm soát destinations.
-- **`MockWebServiceServer` xác minh được headers/message.** `RequestMatchers.xpath` đọc payload, nên để assert WS-Addressing Header hãy dùng `soapHeader(QName)` và custom header matcher hoặc parser toàn Envelope.
-- Kiểm thử production vẫn cần HTTP/TLS, WS-Security, WSDL, SOAP Fault, timeout, asynchronous callback và khả năng tương thích với đối tác.
+- Spring-WS `ActionCallback` is a **client-side `WebServiceMessageCallback`** for adding WS-Addressing metadata to SOAP messages.
+- `wsa:Action` is a **SOAP Header block**, distinct from **HTTP `SOAPAction`**, payload QName, and transport URI. `SoapActionCallback` sets only binding-level `SOAPAction`.
+- The single-Action-URI default callback uses **WS-Addressing 1.0**, can derive `To` from the connection URI, and generates `MessageID` using a UUID strategy.
+- Constructors taking version and `To` align clients with profiles where logical destinations differ from HTTP gateway URIs.
+- `ReplyTo`/`FaultTo`/`From` can be set via `EndpointReference`, yet **do not automatically build an asynchronous callback server, security, or correlation workflow**.
+- WS-A 1.0 and WS-A August 2004 use **different QName namespaces**. XML prefixes do not determine QNames; never mix the two versions.
+- `MessageID`/`RelatesTo` support correlation, yet **do not provide authentication, replay protection, or business idempotency**.
+- To send WS-A, `SOAPAction`, and business headers together, **compose a single `WebServiceMessageCallback`** and use JAXB for extension headers.
+- Servers may route by payload QName, `SOAPAction`, WS-A Action, or combined checks. **`ActionCallback` does not guarantee all signals stay consistent.**
+- When WS-Security requires it, ensure signatures cover routing-sensitive headers and avoid altering XML post-signing. `ReplyTo`/`FaultTo` create SSRF risks unless destinations are restricted.
+- **`MockWebServiceServer` can verify headers/messages.** Because `RequestMatchers.xpath` reads only the payload, assert WS-Addressing Headers via `soapHeader(QName)` and a custom header matcher or full-Envelope parser.
+- Production readiness still requires testing HTTP/TLS, WS-Security, WSDLs, SOAP Faults, timeouts, asynchronous callbacks, and partner interoperability.
 
-Mô hình tư duy:
+Mental model:
 
 ```text
 XSD/WSDL + WS-Addressing profile
@@ -1839,29 +1839,29 @@ JAXB request root -> WebServiceTemplate
    |      -> wsa:Action
    |      -> wsa:To
    |      -> wsa:MessageID
-   |      -> ReplyTo/FaultTo/From khi cấu hình
+   |      -> ReplyTo/FaultTo/From when configured
    |
-   +-- SoapActionCallback (nếu binding yêu cầu)
+   +-- SoapActionCallback (if required by binding)
    |      -> SOAPAction
    |
    +-- Custom/JAXB header callback
    |      -> CorrelationId / metadata contract
    |
-   +-- WS-Security (khi policy yêu cầu)
+   +-- WS-Security (when required by policy)
    |
    v
 HTTP(S) sender -> SOAP server routing/validation
    |
    v
-Normal SOAP response hoặc SOAP Fault / callback
+Normal SOAP response or SOAP Fault / callback
    |
    v
-JAXB + fault processing + correlation + nghiệp vụ
+JAXB + fault processing + correlation + business logic
 ```
 
-**Điểm cốt lõi:** `ActionCallback` làm cho SOAP message mang đúng **ý nghĩa định tuyến theo WS-Addressing**. Một client đáng tin cậy vẫn phải xác nhận **toàn bộ hợp đồng, bảo mật, phản hồi và khả năng phục hồi** — không chỉ việc có `wsa:Action` trên wire.
+**Core point:** `ActionCallback` equips a SOAP message with proper **WS-Addressing routing semantics**. A reliable client must still verify the **entire contract, security, responses, and recovery behavior**—not merely the presence of `wsa:Action` on the wire.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring-WS 4.1.4 — ActionCallback API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/addressing/client/ActionCallback.html).
 - [Spring-WS 4.1.4 — EndpointReference API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/addressing/core/EndpointReference.html).

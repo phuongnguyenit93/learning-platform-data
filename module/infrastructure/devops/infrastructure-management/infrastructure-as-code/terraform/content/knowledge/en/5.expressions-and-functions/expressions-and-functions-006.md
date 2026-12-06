@@ -1,27 +1,27 @@
-# Dùng lookup, try, can và coalesce đúng mục đích
+# Using lookup, try, can, and coalesce Properly
 
-## 1. Vì sao cần các hàm xử lý giá trị?
+## 1. Why Do We Need Value-Handling Functions?
 
-Cấu hình Terraform thường nhận dữ liệu từ biến đầu vào, module khác, tệp JSON hoặc YAML, và thông tin do provider truy vấn. Dữ liệu có thể thiếu khóa, có giá trị `null`, chứa chuỗi rỗng hoặc có hình dạng không đúng như cấu hình mong đợi. Nếu tham chiếu trực tiếp đến một thuộc tính không tồn tại hoặc chuyển đổi một giá trị sai kiểu, Terraform có thể báo lỗi khi đánh giá cấu hình.
+Terraform configurations often receive data from input variables, other modules, JSON or YAML files, and information queried by providers. Data may be missing keys, have `null` values, contain empty strings, or have a shape different from what the configuration expects. If you directly reference a non-existent attribute or convert an incompatible value, Terraform can raise an error when evaluating the configuration.
 
-Terraform cung cấp nhiều hàm để xử lý các trường hợp đó. Bốn hàm `lookup`, `try`, `can` và `coalesce` thường xuất hiện trong cấu hình module, nhưng chúng giải quyết những vấn đề khác nhau:
+Terraform provides several functions to handle these cases. The four functions `lookup`, `try`, `can`, and `coalesce` commonly appear in module configurations, but they solve different problems:
 
-- `lookup` lấy giá trị theo khóa của map và có thể trả về giá trị mặc định khi khóa không tồn tại.
-- `try` lần lượt đánh giá các biểu thức và trả về biểu thức đầu tiên không phát sinh lỗi.
-- `can` kiểm tra một biểu thức có thể được đánh giá thành công hay không, kết quả là `true` hoặc `false`.
-- `coalesce` chọn giá trị đầu tiên không phải `null` và không phải chuỗi rỗng.
+- `lookup` retrieves a value by map key and can return a default value when the key does not exist.
+- `try` evaluates expressions in order and returns the first expression that does not produce an error.
+- `can` checks whether an expression can be evaluated successfully, returning `true` or `false`.
+- `coalesce` selects the first value that is neither `null` nor an empty string.
 
-Chọn đúng hàm giúp cấu hình thể hiện rõ ý định, xử lý dữ liệu thiếu có kiểm soát và tránh che giấu lỗi. Các hàm này không thay thế việc khai báo kiểu dữ liệu, validation, `terraform plan` hoặc kiểm tra tác động lên hạ tầng.
+Choosing the right function makes configuration intent clear, handles missing data in a controlled way, and avoids hiding errors. These functions do not replace data type declarations, validation, `terraform plan`, or reviewing infrastructure impact.
 
-## 2. `lookup`: lấy giá trị theo khóa của map
+## 2. `lookup`: Retrieving a Value by Map Key
 
-`lookup(map, key, default)` tìm một khóa trong map. Nếu khóa tồn tại, hàm trả về giá trị tương ứng; nếu khóa không tồn tại, hàm trả về giá trị mặc định được truyền vào tham số thứ ba.
+`lookup(map, key, default)` searches for a key in a map. If the key exists, the function returns the corresponding value; if the key does not exist, it returns the default value passed as the third argument.
 
-Ví dụ, module nhận các thẻ quản lý từ người gọi nhưng vẫn cần một giá trị mặc định cho môi trường:
+For example, a module receives management tags from the caller but still needs a default value for the environment:
 
 ```hcl
 variable "tags" {
-  description = "Các thẻ quản lý tài nguyên"
+  description = "Resource management tags"
   type        = map(string)
   default     = {}
 }
@@ -32,11 +32,11 @@ locals {
 }
 ```
 
-Nếu `var.tags` không có khóa `Environment`, `local.environment` nhận giá trị `development`. Nếu khóa tồn tại với giá trị `production`, kết quả là `production`. Tham số mặc định phải tương thích về kiểu với các giá trị có thể trả về.
+If `var.tags` does not have an `Environment` key, `local.environment` receives `development`. If the key exists with the value `production`, the result is `production`. The default argument must be type-compatible with the values that can be returned.
 
-### 2.1. Dùng lookup với map lồng nhau
+### 2.1. Using lookup with Nested Maps
 
-Map có thể chứa map khác. Có thể gọi `lookup` theo từng cấp để cung cấp mặc định ở mỗi cấp:
+A map can contain other maps. You can call `lookup` at each level to provide defaults at each level:
 
 ```hcl
 variable "service_settings" {
@@ -51,13 +51,13 @@ locals {
 }
 ```
 
-Nếu không có khóa `api`, `api_settings` nhận map rỗng. Hai lần tra cứu tiếp theo có thể dùng map đó để lấy vùng và tier mặc định. Cách viết tách từng cấp giúp người đọc thấy rõ dữ liệu nào có thể vắng mặt.
+If there is no `api` key, `api_settings` receives an empty map. The next two lookups can use that map to obtain the default region and tier. Writing it level by level helps readers see which data might be absent.
 
-### 2.2. Lookup xử lý khóa thiếu, không tự thay thế giá trị rỗng
+### 2.2. Lookup Handles Missing Keys, Not Empty Values
 
-`lookup` chỉ dùng giá trị mặc định khi khóa không tồn tại. Nếu khóa tồn tại và có giá trị chuỗi rỗng `""`, hàm trả về chuỗi rỗng. Nếu khóa tồn tại nhưng giá trị là `null`, kết quả là `null` nếu kiểu dữ liệu cho phép giá trị đó. Vì vậy, `lookup` không phải hàm chọn giá trị đầu tiên có nội dung.
+`lookup` only uses the default value when the key does not exist. If the key exists and has an empty string value `""`, the function returns the empty string. If the key exists with value `null`, the result is `null` if the data type allows it. Therefore, `lookup` is not a function for choosing the first non-empty value.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -69,13 +69,13 @@ locals {
 }
 ```
 
-`local.environment` vẫn là chuỗi rỗng vì khóa đã tồn tại. Nếu mục tiêu là bỏ qua cả `null` lẫn chuỗi rỗng, hãy cân nhắc `coalesce` sau khi lấy giá trị.
+`local.environment` remains an empty string because the key already exists. If the goal is to skip both `null` and empty strings, consider `coalesce` after retrieving the value.
 
-## 3. `try`: chọn biểu thức đầu tiên không lỗi
+## 3. `try`: Selecting the First Expression Without Error
 
-`try(expr1, expr2, ...)` đánh giá các biểu thức từ trái sang phải và trả về kết quả của biểu thức đầu tiên không phát sinh lỗi. Nếu tất cả biểu thức đều lỗi, Terraform báo lỗi. Hàm thường hữu ích khi chuẩn hóa dữ liệu đầu vào có thể thiếu thuộc tính hoặc có kiểu chưa đồng nhất.
+`try(expr1, expr2, ...)` evaluates expressions from left to right and returns the result of the first expression that does not produce an error. If all expressions fail, Terraform raises an error. This function is often useful when normalizing input data that may lack attributes or have inconsistent types.
 
-Ví dụ, một tệp YAML được giải mã có thể không chứa thuộc tính `app.name`:
+For example, a decoded YAML file might not contain the `app.name` attribute:
 
 ```hcl
 locals {
@@ -93,11 +93,11 @@ locals {
 }
 ```
 
-Nếu đường dẫn `local.raw_config.app.name` không tồn tại hoặc không thể chuyển thành chuỗi, Terraform thử biểu thức tiếp theo và dùng `practice-app`. Cách này hữu ích khi dữ liệu đến từ nguồn ngoài và cấu trúc có thể thay đổi.
+If the path `local.raw_config.app.name` does not exist or cannot be converted to a string, Terraform tries the next expression and uses `practice-app`. This approach is useful when data comes from external sources and the structure can vary.
 
-### 3.1. Dùng try để chuẩn hóa dữ liệu lồng nhau
+### 3.1. Using try to Normalize Nested Data
 
-Giả sử tệp cấu hình có thể thiếu `network.subnets` hoặc `tags`. Ta có thể chuẩn hóa các thuộc tính trước khi truyền chúng vào resource:
+Suppose a configuration file might lack `network.subnets` or `tags`. We can normalize the attributes before passing them into resources:
 
 ```hcl
 locals {
@@ -127,37 +127,37 @@ locals {
 }
 ```
 
-`try` xử lý lỗi khi truy cập các thuộc tính lồng nhau hoặc khi chuyển đổi kiểu. Các giá trị dự phòng ở đây là lựa chọn minh họa; trong module thực tế, cần chọn mặc định phù hợp với chính sách mạng và bảo mật. Nếu thiếu CIDR phải là lỗi cấu hình, hãy để Terraform báo lỗi hoặc dùng validation thay vì tự động đưa vào một mạng mặc định.
+`try` handles errors when accessing nested attributes or performing type conversions. The fallback values here are illustrative choices; in a real module, choose defaults matching your network and security policies. If a missing CIDR should be a configuration error, let Terraform fail or use validation instead of silently injecting a default network.
 
-### 3.2. Try không phải cách bỏ qua mọi lỗi
+### 3.2. Try Is Not a Way to Ignore All Errors
 
-`try` chủ yếu bắt các lỗi phát sinh khi Terraform đánh giá biểu thức, chẳng hạn thuộc tính không tồn tại, chỉ số không hợp lệ hoặc chuyển đổi kiểu thất bại. Nó không làm cho một tham chiếu sai về mặt cú pháp hay một lỗi tĩnh trong cấu hình trở nên hợp lệ. Những lỗi Terraform có thể phát hiện trước khi đánh giá biểu thức vẫn được báo.
+`try` primarily catches errors produced when Terraform evaluates expressions, such as non-existent attributes, invalid indices, or failed type conversions. It does not make a syntactically invalid reference or static configuration error valid. Errors Terraform can detect before expression evaluation are still reported.
 
-Không nên bọc toàn bộ cấu hình trong một chuỗi `try` dài hoặc dùng `try` để che mọi lỗi bằng giá trị mặc định. Làm như vậy có thể biến lỗi chính tả tên thuộc tính, dữ liệu sai hoặc thay đổi cấu trúc ngoài dự kiến thành một cấu hình có vẻ hợp lệ. Hãy giới hạn `try` ở những điểm dữ liệu thực sự có thể thiếu hoặc không đồng nhất, thường là bước chuẩn hóa đầu vào trong `locals`.
+Do not wrap an entire configuration in a long `try` chain or use `try` to mask every error with a default value. Doing so can turn attribute name typos, bad data, or unexpected structural changes into a configuration that appears valid. Limit `try` to places where data can genuinely be missing or inconsistent, typically at the input normalization step in `locals`.
 
-## 4. `can`: kiểm tra biểu thức có hợp lệ hay không
+## 4. `can`: Checking Whether an Expression Is Valid
 
-`can(expression)` thử đánh giá biểu thức. Nếu biểu thức không phát sinh lỗi, kết quả là `true`; nếu có lỗi khi đánh giá, kết quả là `false`. Hàm không trả về giá trị của biểu thức, mà chỉ trả về một giá trị boolean.
+`can(expression)` attempts to evaluate the expression. If the expression produces no error, the result is `true`; if an evaluation error occurs, the result is `false`. The function does not return the value of the expression, only a boolean value.
 
-Một trường hợp dùng phổ biến là kiểm tra đầu vào trong khối `validation` của biến. Ví dụ, `cidrhost` sẽ báo lỗi nếu chuỗi truyền vào không phải CIDR hợp lệ; dùng `can` giúp biến kết quả thành điều kiện đúng/sai:
+A common use case is validating inputs in a variable `validation` block. For example, `cidrhost` fails if the input string is not a valid CIDR; using `can` turns the result into a true/false condition:
 
 ```hcl
 variable "network_cidr" {
-  description = "Dải địa chỉ của mạng ảo"
+  description = "Address range of the virtual network"
   type        = string
 
   validation {
     condition     = can(cidrhost(var.network_cidr, 0))
-    error_message = "network_cidr phải là một dải CIDR hợp lệ, ví dụ 10.20.0.0/16."
+    error_message = "network_cidr must be a valid CIDR range, e.g., 10.20.0.0/16."
   }
 }
 ```
 
-Nếu biểu thức `cidrhost(var.network_cidr, 0)` có thể được đánh giá, điều kiện hợp lệ. Nếu chuỗi sai định dạng, `can` trả về `false` và Terraform hiển thị thông báo trong `error_message`.
+If the expression `cidrhost(var.network_cidr, 0)` can be evaluated, the condition passes. If the string is malformed, `can` returns `false` and Terraform displays the message in `error_message`.
 
-### 4.1. Kiểm tra định dạng bằng can và regex
+### 4.1. Checking Formats with can and regex
 
-`regex` báo lỗi khi mẫu không khớp chuỗi. Có thể dùng `can(regex(...))` để biến việc khớp mẫu thành điều kiện boolean:
+`regex` raises an error when the pattern does not match the string. You can use `can(regex(...))` to turn pattern matching into a boolean condition:
 
 ```hcl
 variable "environment_name" {
@@ -165,16 +165,16 @@ variable "environment_name" {
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]*$", var.environment_name))
-    error_message = "environment_name phải bắt đầu bằng chữ thường và chỉ chứa chữ thường, số hoặc dấu gạch ngang."
+    error_message = "environment_name must start with a lowercase letter and contain only lowercase letters, numbers, or hyphens."
   }
 }
 ```
 
-Kiểm tra bằng regex phù hợp với quy tắc tên đơn giản. Với dữ liệu có cấu trúc như CIDR, ngày tháng hoặc biểu thức số, nên dùng hàm chuyên biệt nếu Terraform cung cấp, vì biểu thức chính quy không nhất thiết xác nhận đầy đủ ý nghĩa của dữ liệu.
+Checking with regex suits simple naming rules. For structured data like CIDRs, dates, or numeric expressions, use specialized functions if Terraform provides them, because regular expressions do not necessarily validate the full semantics of the data.
 
-### 4.2. Can và try khác nhau như thế nào?
+### 4.2. How Do can and try Differ?
 
-Hai hàm đều có thể liên quan đến biểu thức có khả năng lỗi, nhưng kết quả phục vụ mục đích khác nhau. `can` trả lời câu hỏi “biểu thức này có đánh giá được không?” và thường được dùng trong validation. `try` trả về giá trị của biểu thức đầu tiên đánh giá thành công và thường được dùng để chuẩn hóa dữ liệu.
+Both functions can involve expressions that might error, but their results serve different purposes. `can` answers "can this expression be evaluated?" and is commonly used in validation. `try` returns the value of the first expression that evaluates successfully and is commonly used to normalize data.
 
 ```hcl
 locals {
@@ -183,13 +183,13 @@ locals {
 }
 ```
 
-`has_custom_name` là boolean; `app_name` là giá trị chuỗi. Nếu cần giá trị để cấu hình resource, `can` một mình không cung cấp giá trị đó.
+`has_custom_name` is a boolean; `app_name` is a string value. If you need a value to configure a resource, `can` alone does not supply that value.
 
-## 5. `coalesce`: chọn giá trị đầu tiên không null hoặc rỗng
+## 5. `coalesce`: Selecting the First Non-Null and Non-Empty Value
 
-`coalesce(value1, value2, ...)` trả về đối số đầu tiên không phải `null` và không phải chuỗi rỗng `""`. Hàm báo lỗi nếu tất cả đối số đều là `null` hoặc chuỗi rỗng. Các đối số cần có kiểu tương thích để Terraform chuyển đổi về một kiểu chung.
+`coalesce(value1, value2, ...)` returns the first argument that is neither `null` nor an empty string `""`. The function raises an error if all arguments are `null` or empty strings. Arguments need compatible types so Terraform can convert them to a common type.
 
-Ví dụ, tên môi trường có thể được lấy từ cấu hình riêng, biến môi trường hoặc giá trị mặc định:
+For example, an environment name might come from a custom setting, an environment variable, or a default value:
 
 ```hcl
 variable "project_name" {
@@ -212,19 +212,19 @@ locals {
 }
 ```
 
-Nếu `project_name` là `null`, Terraform xét `environment_name`. Nếu giá trị đó là chuỗi rỗng, Terraform tiếp tục và dùng `practice`. Nếu `project_name` có nội dung, giá trị đó được chọn.
+If `project_name` is `null`, Terraform checks `environment_name`. If that value is an empty string, Terraform continues and uses `practice`. If `project_name` has content, that value is chosen.
 
-### 5.1. Coalesce không kiểm tra mọi dạng rỗng
+### 5.1. Coalesce Does Not Check Every Form of Emptiness
 
-`coalesce` bỏ qua `null` và chuỗi rỗng. Nó không xem các giá trị sau là rỗng:
+`coalesce` skips `null` and empty strings. It does not treat the following values as empty:
 
-- Số `0` là một số hợp lệ.
-- Boolean `false` là một giá trị hợp lệ.
-- List rỗng `[]` vẫn là một list có giá trị.
-- Map rỗng `{}` vẫn là một map có giá trị.
-- Chuỗi chỉ chứa khoảng trắng như `"   "` không phải chuỗi rỗng.
+- The number `0` is a valid number.
+- The boolean `false` is a valid value.
+- An empty list `[]` is still a valid list value.
+- An empty map `{}` is still a valid map value.
+- A whitespace-only string like `"   "` is not an empty string.
 
-Nếu cần bỏ qua list rỗng, dùng `coalescelist`, hàm chọn list đầu tiên có ít nhất một phần tử:
+If you need to skip empty lists, use `coalescelist`, which selects the first list with at least one element:
 
 ```hcl
 locals {
@@ -235,7 +235,7 @@ locals {
 }
 ```
 
-Nếu cần xử lý chuỗi chỉ có khoảng trắng, hãy chuẩn hóa có chủ đích, ví dụ `trimspace` trước khi đưa vào `coalesce`:
+If you need to handle whitespace-only strings, normalize intentionally, such as calling `trimspace` before passing into `coalesce`:
 
 ```hcl
 locals {
@@ -246,22 +246,22 @@ locals {
 }
 ```
 
-Biểu thức điều kiện chuyển `null` thành chuỗi rỗng trước khi gọi `trimspace`. Nhờ đó, cả giá trị null, chuỗi rỗng và chuỗi chỉ chứa khoảng trắng đều dẫn đến `platform-team`.
+The conditional expression converts `null` into an empty string before calling `trimspace`. As a result, null, empty strings, and whitespace-only strings all lead to `platform-team`.
 
-## 6. So sánh đúng mục đích của bốn hàm
+## 6. Comparing the Proper Purposes of the Four Functions
 
-| Hàm | Câu hỏi mà hàm giải quyết | Kết quả | Trường hợp sử dụng phù hợp |
+| Function | Question the Function Answers | Result | Suitable Use Case |
 | --- | --- | --- | --- |
-| `lookup` | Khóa này có trong map không? | Giá trị theo khóa hoặc mặc định nếu thiếu khóa | Đọc cấu hình theo tên khóa |
-| `try` | Biểu thức nào trong danh sách có thể đánh giá thành công đầu tiên? | Giá trị của biểu thức thành công đầu tiên | Chuẩn hóa dữ liệu lồng nhau hoặc dữ liệu bên ngoài |
-| `can` | Biểu thức này có đánh giá được không? | `true` hoặc `false` | Validation cho CIDR, regex hoặc thuộc tính có thể thiếu |
-| `coalesce` | Giá trị nào đầu tiên không null và không phải chuỗi rỗng? | Giá trị được chọn | Chọn tên, vùng hoặc nhãn dự phòng |
+| `lookup` | Is this key in the map? | Value for key or default if key is missing | Reading configuration by key name |
+| `try` | Which expression in the list evaluates successfully first? | Value of the first successful expression | Normalizing nested data or external data |
+| `can` | Can this expression be evaluated? | `true` or `false` | Validation for CIDR, regex, or optional attributes |
+| `coalesce` | Which value is the first non-null and non-empty string? | Selected value | Choosing fallback name, region, or label |
 
-Một cách ghi nhớ ngắn gọn: `lookup` xử lý khóa thiếu; `try` xử lý biểu thức có thể lỗi; `can` kiểm tra khả năng đánh giá; `coalesce` chọn giá trị có nội dung theo quy tắc null/chuỗi rỗng.
+A concise way to remember: `lookup` handles missing keys; `try` handles potentially failing expressions; `can` checks evaluability; `coalesce` selects a non-empty value following null/empty-string rules.
 
-## 7. Kết hợp các hàm trong một module Terraform
+## 7. Combining the Functions in a Terraform Module
 
-Trong một module thực tế, các hàm có thể được dùng ở những bước khác nhau. Ví dụ, module nhận map thẻ, dữ liệu cấu hình đã giải mã và một số biến tùy chọn:
+In a real module, these functions can be used at different steps. For example, a module receives a tag map, decoded configuration data, and some optional variables:
 
 ```hcl
 variable "tags" {
@@ -280,24 +280,24 @@ variable "network_cidr" {
 
   validation {
     condition     = can(cidrhost(var.network_cidr, 0))
-    error_message = "network_cidr phải là CIDR hợp lệ."
+    error_message = "network_cidr must be a valid CIDR."
   }
 }
 
 locals {
   raw_config = yamldecode(file("${path.module}/environment.yaml"))
 
-  # try chuẩn hóa các thuộc tính có thể thiếu hoặc sai kiểu.
+  # try normalizes attributes that may be missing or mistyped.
   raw_app_name = try(tostring(local.raw_config.app.name), null)
 
-  # coalesce chọn tên đầu tiên có giá trị.
+  # coalesce selects the first name with a value.
   effective_name = coalesce(
     var.project_name,
     local.raw_app_name,
     "practice"
   )
 
-  # lookup dùng giá trị mặc định khi khóa thẻ không tồn tại.
+  # lookup uses a default value when the tag key does not exist.
   environment = lookup(var.tags, "Environment", "development")
   owner       = lookup(var.tags, "Owner", "platform-team")
 }
@@ -313,32 +313,32 @@ resource "aws_vpc" "main" {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `can` kiểm tra CIDR trong validation và tạo thông báo rõ nếu đầu vào sai.
-2. `try` đọc `app.name` từ YAML, chuyển thành chuỗi và trả về `null` nếu thuộc tính thiếu hoặc không thể chuyển đổi.
-3. `coalesce` chọn tên từ biến, dữ liệu YAML hoặc giá trị mặc định.
-4. `lookup` lấy thẻ `Environment` và `Owner`, dùng giá trị dự phòng khi khóa không tồn tại.
+1. `can` validates the CIDR in validation and produces a clear message if the input is wrong.
+2. `try` reads `app.name` from YAML, converts it to a string, and returns `null` if the attribute is missing or cannot be converted.
+3. `coalesce` selects the name from the variable, YAML data, or default value.
+4. `lookup` retrieves the `Environment` and `Owner` tags, using fallback values when keys do not exist.
 
-Ví dụ minh họa các vai trò khác nhau của từng hàm. Khi triển khai thực tế, cần kiểm tra định dạng và quyền truy cập của tệp cấu hình, phiên bản provider, và chính sách bảo mật của VPC. Giá trị mặc định phải phù hợp với mục tiêu môi trường; không dùng fallback để che một trường bắt buộc đang thiếu.
+The example illustrates the different roles of each function. In real deployments, verify the configuration file's format and permissions, provider versions, and VPC security policies. Default values must suit the target environment; do not use fallbacks to hide a missing required field.
 
-## 8. Những lỗi thường gặp và cách tránh
+## 8. Common Mistakes and How to Avoid Them
 
-| Lỗi hoặc cách dùng sai | Vì sao có vấn đề | Cách xử lý |
+| Mistake or Misuse | Why It Is Problematic | How to Handle |
 | --- | --- | --- |
-| Dùng `lookup` để thay chuỗi rỗng | Giá trị rỗng vẫn được trả về nếu khóa tồn tại | Kết hợp `coalesce` nếu cần bỏ qua `null` và `""` |
-| Dùng `try` cho mọi tham chiếu | Có thể che lỗi chính tả hoặc thay đổi cấu trúc ngoài dự kiến | Giới hạn `try` ở bước chuẩn hóa dữ liệu có thể thiếu |
-| Dùng `can` để lấy giá trị dự phòng | `can` chỉ trả về boolean | Dùng `try` để nhận giá trị hoặc `coalesce` để chọn giá trị không null/rỗng |
-| Dùng `coalesce` cho list rỗng | List rỗng không bị coi là chuỗi rỗng | Dùng `coalescelist` hoặc kiểm tra `length` |
-| Cho rằng `coalesce` bỏ qua `false` hoặc `0` | Đây là các giá trị hợp lệ, không bị bỏ qua | Viết điều kiện riêng nếu chính sách cần xem chúng là chưa được cung cấp |
-| Dùng fallback cho CIDR, quyền hoặc kích thước máy chủ bắt buộc | Cấu hình sai có thể được triển khai âm thầm | Dùng validation và thông báo lỗi thay vì mặc định tùy tiện |
-| Gộp nhiều lớp `try` lồng nhau | Khó biết lỗi nào đang bị bỏ qua | Chuẩn hóa từng thuộc tính trong `locals` có tên rõ ràng |
+| Using `lookup` to replace empty strings | An empty value is still returned if the key exists | Combine with `coalesce` if both `null` and `""` must be skipped |
+| Using `try` for every reference | Can hide typos or unexpected structural changes | Limit `try` to normalizing data that can legitimately be missing |
+| Using `can` to get a fallback value | `can` only returns a boolean | Use `try` to get a value or `coalesce` to select a non-null/non-empty value |
+| Using `coalesce` on empty lists | An empty list is not treated as an empty string | Use `coalescelist` or check `length` |
+| Assuming `coalesce` skips `false` or `0` | These are valid values and are not skipped | Write a separate condition if policy treats them as unset |
+| Using fallbacks for required CIDRs, permissions, or instance sizes | Misconfigurations may be deployed silently | Use validation and error messages instead of arbitrary defaults |
+| Nesting multiple `try` layers | Hard to tell which error is being ignored | Normalize each attribute in clearly named `locals` |
 
-Đặc biệt, không nên xem bốn hàm này là cơ chế xử lý lỗi tổng quát. Nếu dữ liệu bắt buộc phải có, hãy để validation báo lỗi. Nếu một khóa tùy chọn có mặc định rõ ràng, dùng `lookup`. Nếu đường dẫn dữ liệu có thể thiếu hoặc cần chuyển đổi an toàn, dùng `try`. Nếu cần kiểm tra biểu thức, dùng `can`. Nếu cần chọn giữa các giá trị chuỗi có thể null hoặc rỗng, dùng `coalesce`.
+In particular, do not treat these four functions as a general error-handling mechanism. If required data must be present, let validation raise an error. If an optional key has an explicit default, use `lookup`. If a data path might be missing or needs safe conversion, use `try`. If you need to test an expression, use `can`. If you need to choose among string values that may be null or empty, use `coalesce`.
 
-## 9. Kiểm tra cấu hình sau khi áp dụng các hàm
+## 9. Checking Configuration After Applying the Functions
 
-Sau khi thêm biểu thức và hàm, hãy định dạng và xác thực cấu hình:
+After adding expressions and functions, format and validate the configuration:
 
 ```bash
 terraform fmt -check
@@ -347,15 +347,15 @@ terraform validate
 terraform plan
 ```
 
-`terraform validate` kiểm tra cú pháp và tính nhất quán của cấu hình. `terraform plan` đánh giá biểu thức với các giá trị đầu vào của môi trường và cho biết thay đổi dự kiến. Hãy xem lại các giá trị đã được chuẩn hóa và các mặc định được chọn, đặc biệt là tên tài nguyên, CIDR, vùng triển khai, thẻ và quyền truy cập.
+`terraform validate` checks syntax and configuration consistency. `terraform plan` evaluates expressions with environment inputs and shows expected changes. Review the normalized values and selected defaults, especially resource names, CIDRs, deployment regions, tags, and access permissions.
 
-Khi cần quan sát một giá trị hoặc kiểu dữ liệu trong quá trình gỡ lỗi, có thể dùng `terraform console`:
+When you need to inspect a value or data type during debugging, you can use `terraform console`:
 
 ```bash
 terraform console
 ```
 
-Ví dụ biểu thức có thể kiểm tra trong console:
+Example expressions to test in the console:
 
 ```hcl
 lookup(tomap({ Environment = "test" }), "Environment", "dev")
@@ -365,10 +365,10 @@ can(cidrhost("10.20.0.0/16", 0))
 coalesce(null, "", "practice")
 ```
 
-Các kết quả giúp xác nhận hành vi từng hàm với trường hợp bình thường và trường hợp thiếu dữ liệu. Nên kiểm tra thêm các tình huống biên như khóa không tồn tại, giá trị null, chuỗi rỗng, dữ liệu sai kiểu và mọi biểu thức dự phòng đều thất bại.
+The results verify each function's behavior for normal and missing-data cases. You should also test edge cases such as non-existent keys, null values, empty strings, mistyped data, and cases where all fallback expressions fail.
 
-## 10. Kết luận
+## 10. Conclusion
 
-`lookup`, `try`, `can` và `coalesce` đều giúp cấu hình Terraform xử lý dữ liệu linh hoạt, nhưng mỗi hàm có một trách nhiệm riêng. `lookup` tra cứu map và thay thế khóa không tồn tại; `try` trả về biểu thức đầu tiên không lỗi; `can` kiểm tra biểu thức có thể đánh giá; `coalesce` chọn giá trị đầu tiên không null và không phải chuỗi rỗng.
+`lookup`, `try`, `can`, and `coalesce` all help Terraform configurations handle data flexibly, but each function has a distinct responsibility. `lookup` looks up map entries and substitutes for non-existent keys; `try` returns the first expression without error; `can` tests whether an expression can be evaluated; `coalesce` selects the first value that is not null and not an empty string.
 
-Khi dùng đúng mục đích, các hàm này làm cho module dễ sử dụng và có khả năng xử lý đầu vào tùy chọn tốt hơn. Hãy kết hợp chúng với type constraints, validation và xem xét `terraform plan`; tránh đặt giá trị mặc định cho dữ liệu bắt buộc hoặc dùng xử lý lỗi để che giấu cấu hình sai.
+When used for their intended purposes, these functions make modules easier to use and better at handling optional inputs. Combine them with type constraints, validation, and reviewing `terraform plan`; avoid setting defaults for required data or using error handling to conceal invalid configurations.

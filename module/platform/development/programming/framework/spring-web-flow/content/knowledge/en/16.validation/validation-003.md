@@ -1,18 +1,18 @@
-# Ràng buộc trên trường, đối tượng và dữ liệu lồng nhau trong Spring Web Flow
+# Field, Object, and Nested Data Constraints in Spring Web Flow
 
-Trong một biểu mẫu nhiều bước, dữ liệu không chỉ sai ở một ô nhập. Một địa chỉ email có thể sai định dạng; một đối tượng đặt lịch có thể không thỏa mãn quy tắc “nếu chọn giao tại nhà thì phải có địa chỉ”; một danh sách người tham gia có thể chứa một phần tử thiếu họ tên. Các lỗi này có **phạm vi khác nhau**, nên cần xác định ràng buộc ở cấp trường, cấp đối tượng hay cấp dữ liệu lồng nhau, rồi hiển thị thông báo đúng bước của **Spring Web Flow (SWF)**.
+In a multi-step form, invalid data is not limited to a single input box. An email address may be malformed; a booking object may violate the rule "if home delivery is chosen, an address is required"; a list of attendees may contain an entry missing a full name. These errors have **different scopes**, so you need to define constraints at the field level, object level, or nested data level, and then display messages at the right step of **Spring Web Flow (SWF)**.
 
-Bài thuộc chương **Kiểm tra dữ liệu** của module **SPRING_WEB_FLOW**. SWF mô hình hóa hành trình web qua **state, event, transition và subflow**, giữ bản nháp qua nhiều màn hình bằng các scope phù hợp, đồng thời phối hợp với Spring MVC để thực hiện **form binding** và **validation**. Trong bài này, ta thiết kế một mô hình dữ liệu thực tế, khai báo ràng buộc với Bean Validation, chỉ kiểm tra những điều kiện cần thiết ở từng bước, kiểm tra toàn bộ lần cuối trước khi ghi dữ liệu và kiểm thử cả lỗi có cấu trúc lồng nhau.
+This lesson belongs to the **Data Validation** chapter of the **SPRING_WEB_FLOW** module. SWF models a web journey through **states, events, transitions, and subflows**, preserving a draft across screens using appropriate scopes while collaborating with Spring MVC for **form binding** and **validation**. In this lesson, we design a realistic data model, declare constraints with Bean Validation, validate only the rules needed at each step, perform a final full validation before saving data, and test nested structure errors as well.
 
-## 1. Ba phạm vi của một ràng buộc
+## 1. Three scopes of a constraint
 
-Hãy xét biểu mẫu đặt lịch tư vấn:
+Consider a consultation booking form:
 
-- Bước **contact**: nhập họ tên và email.
-- Bước **delivery**: chọn hình thức nhận tài liệu (gửi tới địa chỉ hoặc nhận tại điểm hẹn), ngày dự kiến và thông tin liên quan.
-- Bước **review**: xem lại, quay về sửa hoặc xác nhận gửi yêu cầu.
+- **contact** step: enter full name and email.
+- **delivery** step: choose the document delivery method (ship to an address or pick up at a location), requested date, and related details.
+- **review** step: review, go back to edit, or confirm submission.
 
-Mô hình dữ liệu:
+Data model:
 
 ```text
 BookingDraft
@@ -28,54 +28,54 @@ BookingDraft
         └── city
 ```
 
-Ba phạm vi cần phân biệt:
+Three scopes to distinguish:
 
-| Phạm vi | Câu hỏi được trả lời | Ví dụ |
+| Scope | Question answered | Example |
 |---|---|---|
-| **Trường (field/property)** | Giá trị riêng của trường có hợp lệ không? | `email` đúng định dạng, `fullName` không rỗng, ngày ở tương lai |
-| **Đối tượng (object/class)** | Nhiều trường của **cùng đối tượng** có nhất quán không? | Chọn `DELIVERY` thì phải có địa chỉ; chọn `PICKUP` thì phải có điểm nhận |
-| **Dữ liệu lồng nhau (nested/graph)** | Đã kiểm tra đúng các đối tượng con trong toàn bộ bản nháp chưa? | `contact.email`, `delivery.address.city` và từng phần tử của danh sách người tham gia |
+| **Field (field/property)** | Is the field's individual value valid? | `email` matches format, `fullName` is non-empty, date is in the future |
+| **Object (object/class)** | Are multiple fields on the **same object** consistent? | Choosing `DELIVERY` requires an address; choosing `PICKUP` requires a pickup point |
+| **Nested data (nested/graph)** | Have child objects throughout the draft been properly validated? | `contact.email`, `delivery.address.city`, and each element in an attendees list |
 
-Khi một trường không hợp lệ, nên gắn lỗi với **property path** cụ thể để người dùng biết phải sửa ở đâu. Một quy tắc bao trùm nhiều trường có thể tạo lỗi cấp đối tượng hoặc chủ động gắn vào trường phù hợp. Trong mô hình lồng nhau, đường dẫn tới trường là một phần quan trọng của hợp đồng giữa **validator**, **SWF message context** và **view**.
+When a field is invalid, attach the error to a specific **property path** so the user knows where to fix it. A rule spanning multiple fields can produce an object-level error or intentionally attach to an appropriate field. In a nested model, field paths are a crucial part of the contract between the **validator**, **SWF message context**, and **view**.
 
-## 2. Phân biệt chuyển đổi kiểu, binding và validation
+## 2. Distinguishing type conversion, binding, and validation
 
-Trước khi ràng buộc nghiệp vụ được kiểm tra, dữ liệu từ HTTP phải được đưa vào model.
+Before business constraints are checked, data from HTTP must be placed into the model.
 
 ```mermaid
 flowchart LR
-    A["HTTP POST\n_eventId_next + fields"] --> B["Binder của view-state"]
-    B --> C{"Chuyển đổi kiểu thành công?"}
-    C -->|"Không"| E["Thông báo lỗi binding/conversion"]
-    C -->|"Có"| D["Validation theo bước"]
-    D --> F{"Ràng buộc hợp lệ?"}
-    F -->|"Không"| G["Lỗi gắn field/object"]
-    F -->|"Có"| H["Transition tới state tiếp theo"]
-    E --> I["Render lại view hiện tại"]
+    A["HTTP POST\n_eventId_next + fields"] --> B["view-state binder"]
+    B --> C{"Type conversion succeeds?"}
+    C -->|"No"| E["Binding/conversion error message"]
+    C -->|"Yes"| D["Step validation"]
+    D --> F{"Constraints valid?"}
+    F -->|"No"| G["Errors attached to field/object"]
+    F -->|"Yes"| H["Transition to next state"]
+    E --> I["Re-render current view"]
     G --> I
 ```
 
-Ví dụ `requestedDate=not-a-date` không thể chuyển thành `LocalDate`; đây là lỗi **conversion/binding**. Giá trị `requestedDate=2020-01-01` có thể chuyển sang `LocalDate` thành công nhưng vi phạm quy tắc **ngày phải trong tương lai**.
+For example, `requestedDate=not-a-date` cannot be converted to `LocalDate`; that is a **conversion/binding** error. A value of `requestedDate=2020-01-01` converts to `LocalDate` successfully, yet violates the rule that **the date must be in the future**.
 
-Một trường hợp khác: request tự thêm `adminApproved=true` dù biểu mẫu không có ô đó. Đây là vấn đề **trường được phép bind và kiểm soát quyền**, không thể giải quyết bằng annotation `@NotNull` hay `@Email`. SWF có thể dùng `<binder>` để giới hạn các property được phép thay đổi theo từng view-state; service vẫn phải kiểm tra quyền khi lưu.
+Another case: a request injects `adminApproved=true` even though the form has no such input. This is an issue of **bindable fields and authorization**, which cannot be solved with `@NotNull` or `@Email`. SWF can use `<binder>` to restrict which properties can be modified per view-state; the service must still check permissions when saving.
 
-| Tầng | Ví dụ lỗi | Cách xử lý |
+| Layer | Example error | How to handle |
 |---|---|---|
-| Binding/conversion | `requestedDate=abc` | Báo lỗi kiểu dữ liệu, giữ view |
-| Field validation | `contact.email=abc` | Báo lỗi định dạng ngay cạnh email |
-| Object validation | Chọn `DELIVERY` nhưng không có `address.street` | Báo lỗi có ngữ cảnh, ưu tiên chỉ ra trường cần sửa |
-| Nested validation | `contact.email` của object con không hợp lệ | Đưa lỗi về đúng đường dẫn thuộc tính |
-| Authorization/business | Người dùng không có quyền chọn một điểm nhận | Kiểm tra ở service, trả lỗi nghiệp vụ an toàn |
+| Binding/conversion | `requestedDate=abc` | Report data-type error, stay on view |
+| Field validation | `contact.email=abc` | Report format error next to email |
+| Object validation | Chose `DELIVERY` without `address.street` | Report contextual error, preferably pointing to the field to fix |
+| Nested validation | `contact.email` of child object is invalid | Route error to the exact property path |
+| Authorization/business | User is not authorized to choose a pickup point | Check in service, return safe business error |
 
-**Đừng cho rằng binding thành công đồng nghĩa dữ liệu hợp lệ**, và cũng đừng cho rằng validation ở view-state có thể thay thế kiểm tra quyền hoặc bất biến nghiệp vụ trước khi lưu.
+**Do not assume successful binding means valid data**, and do not assume view-state validation can replace authorization checks or business invariants before saving.
 
-## 3. Dựng model nhiều bước có đối tượng lồng nhau
+## 3. Building a multi-step model with nested objects
 
-Ví dụ sử dụng **Jakarta Bean Validation** (`jakarta.validation.*`), phù hợp với hệ sinh thái Jakarta tương ứng. Với dự án sử dụng Bean Validation 2.x / Spring cũ hơn, package có thể là `javax.validation.*`. Hãy dùng **một hệ API đồng nhất**, phù hợp phiên bản Spring Framework, Spring Web Flow, Bean Validation provider và servlet API của dự án.
+The examples use **Jakarta Bean Validation** (`jakarta.validation.*`), suited to the corresponding Jakarta ecosystem. For projects using Bean Validation 2.x / older Spring, the package may be `javax.validation.*`. Use **one consistent API family** matching your project's Spring Framework, Spring Web Flow, Bean Validation provider, and servlet API versions.
 
-### 3.1. Nhóm ràng buộc theo bước
+### 3.1. Step-based constraint groups
 
-Trong một biểu mẫu nhiều bước, nếu tất cả quy tắc đều chạy ngay ở `contact`, người dùng sẽ bị chặn vì chưa nhập địa chỉ ở bước sau. Ta định nghĩa **validation groups**:
+In a multi-step form, if every rule ran at `contact`, the user would be blocked because they have not yet entered an address from a later step. We define **validation groups**:
 
 ```java
 package com.example.booking.validation;
@@ -88,9 +88,9 @@ public final class ValidationSteps {
 }
 ```
 
-`ContactStep` dành cho bước thông tin liên hệ, `DeliveryStep` dành cho bước phương thức nhận tài liệu. Đây là các **marker interfaces** do ứng dụng định nghĩa; bản thân chúng không tự được SWF chạy. Ta cần cấu hình một validator để gọi đúng group ở từng state.
+`ContactStep` is for the contact info step, and `DeliveryStep` is for the delivery method step. These are application-defined **marker interfaces**; SWF does not invoke them automatically on its own. We need to configure a validator to invoke the right group at each state.
 
-### 3.2. Model gốc BookingDraft
+### 3.2. Root model BookingDraft
 
 ```java
 package com.example.booking;
@@ -120,13 +120,13 @@ public class BookingDraft implements Serializable {
 }
 ```
 
-Hai đối tượng con được khởi tạo sẵn, giúp binder đi theo đường dẫn như `contact.email` hoặc `delivery.address.street`. `@Valid` có vai trò **kích hoạt kiểm tra lan truyền xuống object con**. Chỉ đặt `@Email` trong `ContactData` mà không có cơ chế cascading thì việc validate **chỉ model gốc** có thể không kiểm tra email.
+Both child objects are pre-initialized, allowing the binder to traverse paths like `contact.email` or `delivery.address.street`. `@Valid` **triggers cascading validation down into child objects**. Placing `@Email` inside `ContactData` without cascading means validating **only the root model** may skip email checks.
 
-`@NotNull` có nhiệm vụ khác: yêu cầu đối tượng con tồn tại. **`@Valid` không coi `null` là lỗi**; một giá trị `null` sẽ không được đi sâu để validate. Vì vậy, nếu một object con là bắt buộc, hãy quy định rõ `@NotNull` ở group thích hợp.
+`@NotNull` serves a different purpose: requiring the child object to exist. **`@Valid` does not treat `null` as an error**; a `null` value is simply not traversed for validation. Therefore, if a child object is required, explicitly add `@NotNull` on the appropriate group.
 
-`Serializable` hữu ích khi cấu hình session/execution repository cần serialization. Không giữ Spring service, DB connection, request/response hoặc dữ liệu tải lên lớn bên trong draft.
+`Serializable` is useful when session/execution repository configurations require serialization. Do not store Spring services, DB connections, request/response objects, or large uploaded payloads inside the draft.
 
-### 3.3. Các ràng buộc trên ContactData
+### 3.3. Constraints on ContactData
 
 ```java
 package com.example.booking;
@@ -169,16 +169,16 @@ public class ContactData implements Serializable {
 }
 ```
 
-Các annotation khác nhau giải quyết các yêu cầu khác nhau:
+Different annotations address different requirements:
 
-- `@NotBlank` từ chối `null` và chuỗi chỉ gồm khoảng trắng; phù hợp với trường `String` bắt buộc.
-- `@Size(max = 80)` giới hạn độ dài; nó **không** tự yêu cầu chuỗi phải có nội dung.
-- `@Email` kiểm tra định dạng theo quy tắc của Bean Validation provider; nó **không** bảo đảm địa chỉ email tồn tại hoặc đã được xác minh.
-- `message = "{...}"` trỏ đến mã thông báo có thể quốc tế hóa; validator trả về lỗi mà view có thể hiển thị theo ngôn ngữ.
+- `@NotBlank` rejects `null` and whitespace-only strings; suited for required `String` fields.
+- `@Size(max = 80)` limits length; it does **not** require the string to have content.
+- `@Email` checks format per the Bean Validation provider's rules; it does **not** guarantee the email address exists or is verified.
+- `message = "{...}"` points to an internationalizable message key; the validator returns errors that the view can render in the active locale.
 
-Với hai annotation `@NotBlank` và `@Email`, một email rỗng nên được xử lý chủ yếu bởi `@NotBlank`; một email có nội dung nhưng sai định dạng sẽ vi phạm `@Email`.
+With both `@NotBlank` and `@Email`, an empty email should primarily be handled by `@NotBlank`; a non-empty but malformed email violates `@Email`.
 
-### 3.4. Mô hình nhận tài liệu
+### 3.4. Delivery model
 
 ```java
 package com.example.booking;
@@ -258,21 +258,21 @@ public class Address implements Serializable {
 }
 ```
 
-Ở ví dụ này, trường địa chỉ có ràng buộc độ dài nhưng **không mặc định luôn bắt buộc**: người dùng chọn `PICKUP` có thể không cần địa chỉ giao hàng. Quy tắc điều kiện “DELIVERY cần địa chỉ, PICKUP cần điểm nhận” thuộc cấp **đối tượng**, được cài đặt tiếp theo.
+In this example, address fields have length constraints but are **not unconditionally required**: a user choosing `PICKUP` might not need a shipping address. The conditional rule "DELIVERY requires an address, PICKUP requires a pickup point" belongs at the **object** level, implemented next.
 
-Lưu ý về ngày giờ: `@Future` yêu cầu ngày nằm **sau thời điểm hiện tại** theo clock/provider. Nếu nghiệp vụ cho phép cả ngày hôm nay, có thể cân nhắc `@FutureOrPresent`. Cần kiểm thử có kiểm soát clock và múi giờ khi nghiệp vụ phụ thuộc địa phương.
+Note on dates/times: `@Future` requires a date **after the current instant** according to the clock/provider. If business rules allow today as well, consider `@FutureOrPresent`. Test with controlled clocks and time zones when logic depends on locality.
 
-## 4. Ràng buộc cấp đối tượng: kiểm tra quan hệ giữa nhiều trường
+## 4. Object-level constraints: validating relationships across multiple fields
 
-Một trường có thể hợp lệ khi xét riêng nhưng tổng thể lại sai. Ví dụ:
+A field may be valid in isolation while the whole object is invalid. Examples:
 
-- `mode = DELIVERY`, `address.street = null`: không biết gửi tài liệu đến đâu.
-- `mode = PICKUP`, `pickupPointId = null`: chưa biết điểm nhận.
-- `mode = PICKUP`, `address.street = null`: hoàn toàn hợp lệ nếu chỉ nhận tại quầy.
+- `mode = DELIVERY`, `address.street = null`: nowhere to deliver the documents.
+- `mode = PICKUP`, `pickupPointId = null`: no pickup point selected yet.
+- `mode = PICKUP`, `address.street = null`: completely valid if picking up at a counter.
 
-Không nên ép `@NotBlank` lên `address.street` cho mọi trường hợp rồi chặn người nhận tại quầy. Thay vào đó, tạo **custom class-level constraint**.
+Do not force `@NotBlank` onto `address.street` in all cases and block counter pickups. Instead, create a **custom class-level constraint**.
 
-### 4.1. Định nghĩa annotation @ValidDelivery
+### 4.1. Defining the @ValidDelivery annotation
 
 ```java
 package com.example.booking;
@@ -294,9 +294,9 @@ public @interface ValidDelivery {
 }
 ```
 
-Annotation đặt trên **class `DeliveryData`** vì nó đọc nhiều field để đưa ra một quyết định. Các phần `groups` và `payload` tuân theo hợp đồng của Bean Validation; không tự đổi chữ ký khi tạo constraint.
+The annotation sits on **class `DeliveryData`** because it reads multiple fields to make a single decision. `groups` and `payload` follow the Bean Validation contract; do not alter their signatures when creating a constraint.
 
-### 4.2. Tạo ConstraintValidator
+### 4.2. Creating the ConstraintValidator
 
 ```java
 package com.example.booking;
@@ -313,7 +313,7 @@ public class DeliveryDataConstraintValidator
             ConstraintValidatorContext context) {
 
         if (value == null || value.getMode() == null) {
-            // @NotNull của mode xử lý trường hợp mode chưa được chọn.
+            // @NotNull on mode handles the case where mode is not chosen yet.
             return true;
         }
 
@@ -351,45 +351,45 @@ public class DeliveryDataConstraintValidator
 }
 ```
 
-Hai lời gọi `addPropertyNode(...)` gắn lỗi vào **thuộc tính phù hợp**, dù quy tắc được kiểm tra ở cấp đối tượng. Với đường dẫn validate từ `BookingDraft`, vi phạm của `address.street` sẽ mang property path tương ứng `delivery.address.street`; ở trường hợp PICKUP, path tương ứng `delivery.pickupPointId`.
+The two `addPropertyNode(...)` calls attach the error to the **right property**, even though the rule is evaluated at the object level. When validating from `BookingDraft`, a violation on `address.street` carries property path `delivery.address.street`; for PICKUP, the path is `delivery.pickupPointId`.
 
-**Nếu bỏ `addPropertyNode(...)`**, một vi phạm class-level thường được gắn với path của đối tượng `delivery` thay vì một ô nhập cụ thể. Đây vẫn là một lỗi hợp lệ và có thể hiển thị ở khu vực thông báo chung. Chọn nơi đặt lỗi dựa trên khả năng người dùng sửa được trường nào, không gắn bừa một lỗi nghiệp vụ vào `email` hoặc một trường không liên quan.
+**If you omit `addPropertyNode(...)`**, a class-level violation typically attaches to the `delivery` object path instead of a specific input field. That is still a valid error and can be shown in a general message area. Choose where to attach errors based on which field the user can fix—never arbitrarily attach a business error to `email` or an unrelated field.
 
-### 4.3. Quy tắc nhiều trường có nên đặt ở entity?
+### 4.3. Should multi-field rules live on entities?
 
-Với form nhiều bước, có hai dạng kiểm tra:
+With multi-step forms, there are two kinds of checks:
 
-1. **Ràng buộc đầu vào của bản nháp**: dữ liệu đang nhập có nhất quán và đủ để chuyển bước không?
-2. **Bất biến nghiệp vụ khi ghi**: người dùng có quyền dùng điểm nhận này không, lịch có còn trống không, trạng thái yêu cầu có còn cho phép lưu không?
+1. **Draft input constraints**: is the entered data consistent and sufficient to advance to the next step?
+2. **Write-time business invariants**: is the user allowed to use this pickup point, is the slot still open, does the request state still allow saving?
 
-Custom constraint trong draft giúp tạo thông báo sớm và rõ ràng. Service vẫn cần kiểm tra lại các điều kiện nghiệp vụ tại lúc thực thi giao dịch. Không dựa vào validation của giao diện để bảo đảm quyền, tính toàn vẹn hoặc chống request giả mạo.
+Custom constraints on the draft provide early, clear feedback. The service still needs to re-verify business conditions at transaction execution time. Never rely on UI validation to guarantee permissions, integrity, or protection against forged requests.
 
-## 5. Validation lồng nhau: @Valid là mắt xích cần thiết
+## 5. Nested validation: @Valid is the essential link
 
-Khi ứng dụng gọi:
+When the application calls:
 
 ```java
 Set<ConstraintViolation<BookingDraft>> violations =
         validator.validate(draft, ValidationSteps.ContactStep.class);
 ```
 
-Bean Validation bắt đầu từ **`BookingDraft`**. Nhờ `@Valid` trên `contact`, nó đi tiếp tới `ContactData` và áp dụng những constraint thuộc group `ContactStep`. Lỗi email xuất hiện với path **`contact.email`**.
+Bean Validation starts at **`BookingDraft`**. Because of `@Valid` on `contact`, it descends into `ContactData` and applies constraints in the `ContactStep` group. An email error appears with path **`contact.email`**.
 
-Tương tự:
+Similarly:
 
 ```java
 Set<ConstraintViolation<BookingDraft>> violations =
         validator.validate(draft, ValidationSteps.DeliveryStep.class);
 ```
 
-`@Valid` trên `delivery` đưa quá trình kiểm tra xuống `DeliveryData`. `@Valid` trên `address` tiếp tục kiểm tra `Address`. Class-level `@ValidDelivery` có thể phát hiện quy tắc phụ thuộc `mode`.
+`@Valid` on `delivery` carries validation down into `DeliveryData`. `@Valid` on `address` continues checking `Address`. The class-level `@ValidDelivery` detects rules dependent on `mode`.
 
 ```mermaid
 flowchart TD
     A["validator.validate(BookingDraft, DeliveryStep)"] --> B["BookingDraft"]
     B -->|"@Valid"| C["DeliveryData"]
     C --> D["mode / requestedDate / pickupPointId"]
-    C --> E["@ValidDelivery: quy tắc nhiều field"]
+    C --> E["@ValidDelivery: multi-field rules"]
     C -->|"@Valid"| F["Address"]
     F --> G["street / city"]
     E --> H["ConstraintViolation path"]
@@ -397,17 +397,17 @@ flowchart TD
     G --> H
 ```
 
-Một số lưu ý:
+Key notes:
 
-- `@Valid` là **cascading**. Nó không thay thế `@NotNull`, `@NotBlank` hay class-level constraint.
-- Nếu property lồng nhau là `null`, cascading không đi sâu; cần `@NotNull` khi bản thân object con là bắt buộc.
-- Nếu khai báo `@Valid` ở `DeliveryData.address` nhưng quên ở `BookingDraft.delivery`, việc validate từ root có thể không bao giờ đến địa chỉ.
-- Mỗi constraint được khai báo với group nào thì chỉ chạy khi group đó được chọn (hoặc được bao gồm qua cơ chế nhóm/hierarchy).
-- `@Valid` trên quan hệ lồng nhau truyền group đang dùng xuống object con theo quy tắc của Bean Validation. Nếu cần đổi group khi cascade, có thể nghiên cứu `@ConvertGroup` trong trường hợp thực sự có lý do thiết kế.
+- `@Valid` is **cascading**. It does not replace `@NotNull`, `@NotBlank`, or class-level constraints.
+- If a nested property is `null`, cascading does not descend; add `@NotNull` when the child object itself is required.
+- If `@Valid` is placed on `DeliveryData.address` but forgotten on `BookingDraft.delivery`, validating from the root may never reach the address.
+- Each constraint runs only when its declared group is selected (or included via group inheritance/hierarchy).
+- `@Valid` on nested associations propagates the active group down to child objects according to Bean Validation rules. If you need to switch groups during cascade, examine `@ConvertGroup` when a clear design reason exists.
 
-### 5.1. Ràng buộc trên danh sách đối tượng con
+### 5.1. Constraints on lists of child objects
 
-Khi flow cho phép đăng ký nhiều người tham gia:
+When a flow allows registering multiple attendees:
 
 ```java
 import jakarta.validation.Valid;
@@ -420,36 +420,36 @@ public class BookingDraft {
     private List<@Valid AttendeeData> attendees =
             new ArrayList<>();
 
-    // Các field và getter/setter khác...
+    // Other fields and getters/setters...
 }
 ```
 
-Nếu `AttendeeData` có `@NotBlank(groups = DeliveryStep.class)` trên `name`, lỗi của một phần tử sẽ mang path chứa chỉ số phần tử, ví dụ gần với **`attendees[0].name`** tùy provider và cách biểu diễn `PropertyPath`. Khi đưa vào Spring form binding, cần đối chiếu **tên field thực tế được binder nhận** và cách view hiển thị lỗi để không trỏ nhầm hàng.
+If `AttendeeData` has `@NotBlank(groups = DeliveryStep.class)` on `name`, an element error carries a path containing the element index, such as **`attendees[0].name`** depending on the provider and `PropertyPath` representation. When integrating with Spring form binding, match the **actual field names accepted by the binder** and how the view renders errors so you do not point to the wrong row.
 
-`@Size(min=1)` bảo đảm danh sách có phần tử, còn `@Valid` kiểm tra **từng đối tượng con**. Hai mục đích này khác nhau. Với list mutable được bind từ request, cần giới hạn kích thước/số phần tử, kiểm soát chỉ số, tránh để client tạo mảng quá lớn hoặc dùng index không hợp lệ.
+`@Size(min=1)` ensures the list has elements, whereas `@Valid` validates **each child object**. Those two purposes are distinct. For mutable lists bound from requests, limit list size/element count and control indices to avoid letting clients submit huge arrays or invalid indices.
 
-### 5.2. Lồng nhau nhiều tầng và vòng tham chiếu
+### 5.2. Deep nesting and cyclic references
 
-Mô hình có thể sâu hơn một cấp, nhưng càng sâu càng khó xác định đường dẫn và vòng đời. Nếu object graph có tham chiếu vòng, hãy thiết kế rõ ranh giới dữ liệu và dùng khả năng kiểm soát chu trình của Bean Validation provider phù hợp; đừng đưa cả graph entity JPA vào flow scope chỉ để tiện bind.
+Models can go deeper than one level, but deeper nesting makes paths and lifecycles harder to manage. If an object graph contains cyclic references, design clear data boundaries and rely on the Bean Validation provider's cycle handling; do not place an entire JPA entity graph into flow scope just for binding convenience.
 
-Một **draft/DTO nhỏ, có cấu trúc** thường giúp kiểm thử và bảo vệ đầu vào dễ hơn một entity với nhiều quan hệ hai chiều.
+A **small, structured draft/DTO** is generally much easier to test and validate safely than an entity with many bidirectional associations.
 
-## 6. Vì sao cần validation theo từng bước?
+## 6. Why is step-by-step validation needed?
 
-Giả sử người dùng mới nhập họ tên và email ở `contact`. Địa chỉ và ngày nhận dự kiến còn trống vì họ chưa tới bước `delivery`. Nếu validate toàn bộ ràng buộc vào lúc bấm `next` ở `contact`, người dùng có thể bị báo lỗi `delivery.requestedDate` mặc dù ô ngày còn chưa xuất hiện.
+Suppose the user has only entered full name and email at `contact`. Address and requested date are still empty because they have not reached `delivery`. If all constraints ran when clicking `next` at `contact`, the user could get an error on `delivery.requestedDate` even though the date field has not appeared yet.
 
-Với groups đã định nghĩa, ta có thể chủ động:
+With defined groups, we can explicitly choose:
 
-| View-state / thao tác | Group hoặc quy tắc cần chạy | Không cần chặn bởi |
+| View-state / action | Group or rules to run | Should not be blocked by |
 |---|---|---|
-| `contact` + `next` | `ContactStep` | Dữ liệu thuộc `DeliveryStep` |
-| `delivery` + `next` | `DeliveryStep` | Việc chưa xác nhận cuối cùng |
-| `delivery` + `back` | Thường bỏ binding/validation để điều hướng | Các trường delivery còn dang dở |
-| `review` + `confirm` | Kiểm tra lại **cả ContactStep và DeliveryStep**, cộng bất biến nghiệp vụ | Không bỏ qua dữ liệu đã nhập ở bước trước |
+| `contact` + `next` | `ContactStep` | Data belonging to `DeliveryStep` |
+| `delivery` + `next` | `DeliveryStep` | Lack of final confirmation |
+| `delivery` + `back` | Usually skip binding/validation for navigation | Incomplete delivery fields |
+| `review` + `confirm` | Revalidate **both ContactStep and DeliveryStep**, plus business invariants | Do not skip data entered in earlier steps |
 
-Lưu ý rằng **Bean Validation groups không tự được kích hoạt chỉ vì chúng có tên giống tên state**. SWF phải được cấu hình với validator/hook hoặc hành động rõ ràng để chọn group tại đúng bước. Tránh giả định chỉ thêm `groups=...` lên annotation là flow sẽ tự suy ra group từ URL.
+Note that **Bean Validation groups do not activate automatically just because they match state names**. SWF must be configured with a validator/hook or explicit action to pick the group at the right step. Do not assume adding `groups=...` to annotations makes the flow infer groups from the URL.
 
-### 6.1. Ví dụ view-state với binder whitelist
+### 6.1. Example view-state with binder whitelist
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -508,21 +508,21 @@ Lưu ý rằng **Bean Validation groups không tự được kích hoạt chỉ 
 </flow>
 ```
 
-Ở đây `<binder>` giới hạn property được phép cập nhật **theo view**. Người dùng ở `contact` không được dùng request của bước này để sửa `delivery.mode` hoặc các field nội bộ ngoài whitelist.
+Here `<binder>` limits which properties can be updated **per view**. A user on `contact` cannot use that step's request to modify `delivery.mode` or internal fields outside the whitelist.
 
-Tuy nhiên, XML này chỉ minh họa **phạm vi binding và transition**. Để thực thi các group `ContactStep`/`DeliveryStep`, cần đăng ký cơ chế validation tương thích với phiên bản SWF. Ngoài ra, `confirm` được cấu hình `bind="false" validate="false"`, nên **service phải kiểm tra toàn bộ draft trước khi lưu**; không được dựa vào giả định rằng `confirm` sẽ tự chạy validation của view `review`.
+However, this XML only illustrates **binding scope and transitions**. To execute the `ContactStep`/`DeliveryStep` groups, register a validation mechanism compatible with your SWF version. In addition, `confirm` is configured with `bind="false" validate="false"`, so **the service must validate the entire draft before saving**; never rely on assuming `confirm` will automatically run `review` view validation.
 
-### 6.2. Bẫy của required binding
+### 6.2. The required binding trap
 
-`required="true"` trong `<binder>` là ràng buộc ở **giai đoạn binding**. Nó không thay thế các quy tắc như chuỗi sau khi trim không được rỗng, email phải đúng định dạng hoặc một trường chỉ bắt buộc khi `mode=DELIVERY`.
+`required="true"` inside `<binder>` is a **binding-stage** constraint. It does not replace rules such as non-blank strings after trimming, valid email format, or fields required only when `mode=DELIVERY`.
 
-Đặc biệt với trường điều kiện `delivery.pickupPointId` và `delivery.address.street`, ta không đặt cả hai thành required ở binder vì chỉ **một** trong hai cần thiết tùy `mode`. Custom object-level validator mới có đủ ngữ cảnh để quyết định.
+Specifically for conditional fields `delivery.pickupPointId` and `delivery.address.street`, we do not mark both as required in the binder because only **one** of them is needed depending on `mode`. Only a custom object-level validator has enough context to decide.
 
-## 7. Nối Bean Validation với MessageContext của Spring Web Flow
+## 7. Connecting Bean Validation to Spring Web Flow's MessageContext
 
-Bean Validation trả về tập `ConstraintViolation`. SWF cần phản ánh lỗi tới **`MessageContext`** để view có thể hiển thị và việc chuyển state có thể bị chặn khi thích hợp.
+Bean Validation returns a set of `ConstraintViolation`s. SWF needs to reflect errors into **`MessageContext`** so the view can display them and state transitions can be blocked when appropriate.
 
-Một adapter được Spring quản lý có thể kiểm tra group và chuyển vi phạm thành message:
+A Spring-managed adapter can validate a group and convert violations into messages:
 
 ```java
 package com.example.booking.validation;
@@ -594,29 +594,29 @@ public class BookingDraftValidator {
 }
 ```
 
-Đoạn code minh họa **cầu nối giữa các group Bean Validation và SWF `MessageContext`**. Cần bảo đảm thư viện đã cung cấp Bean Validation provider, `Validator` được đăng ký thành bean có thể inject, và validator của model thực sự được SWF **tìm thấy và gọi theo state**. Spring Web Flow hỗ trợ các cơ chế validation theo quy ước/tên state và validator bean; chi tiết nhận diện phương thức/bean có thể phụ thuộc phiên bản và cấu hình. Khi tích hợp, hãy kiểm tra bằng test thực rằng event `next` đi qua `validateContact` hoặc `validateDelivery`, thay vì cho rằng annotation `@Component` tự tạo ra đầy đủ kết nối.
+This snippet illustrates **the bridge between Bean Validation groups and SWF `MessageContext`**. Ensure the project provides a Bean Validation provider, `Validator` is registered as an injectable bean, and SWF actually **discovers and invokes the model validator per state**. Spring Web Flow supports convention/state-name validation and validator beans; method/bean discovery details can depend on version and configuration. When integrating, verify with real tests that `next` passes through `validateContact` or `validateDelivery`, rather than assuming `@Component` automatically creates the full wiring.
 
-Nếu hệ thống không dùng cơ chế bean validator theo quy ước, có thể viết validation tường minh trong model theo `ValidationContext` hoặc cấu hình một action/hook gọi adapter ở đúng thời điểm, với hợp đồng “có lỗi thì không cho chuyển tiếp”. Tránh gọi hai cơ chế cùng lúc mà không kiểm soát, vì cùng một vi phạm có thể xuất hiện hai lần.
+If the system does not use convention-based bean validators, you can write explicit validation on the model using `ValidationContext` or configure an action/hook calling the adapter at the right time, with the contract "if errors exist, do not advance". Avoid invoking two mechanisms simultaneously without control, since the same violation could appear twice.
 
-### 7.1. Field path lồng nhau được chuyển ra sao?
+### 7.1. How are nested field paths mapped?
 
-Với email sai, `ConstraintViolation#getPropertyPath()` cho kết quả tương ứng `contact.email`. Adapter gọi:
+For an invalid email, `ConstraintViolation#getPropertyPath()` yields `contact.email`. The adapter builds:
 
 ```java
 new MessageBuilder()
     .error()
     .source("contact.email")
-    .defaultText("Địa chỉ email không hợp lệ")
+    .defaultText("Invalid email address")
     .build();
 ```
 
-Với phương thức nhận tài liệu là `DELIVERY` nhưng thiếu tên đường, lỗi class-level đã thêm property nodes sẽ tạo đường dẫn tương ứng `delivery.address.street`.
+When the delivery method is `DELIVERY` without a street name, the class-level error with added property nodes creates the path `delivery.address.street`.
 
-Với một constraint cấp đối tượng **không tạo property node**, path có thể ở mức object như `delivery`. Ứng dụng phải quyết định trình bày ở khu vực chung của bước đó, thay vì mong form tag của field `delivery.address.street` tự biết hiển thị lỗi.
+For an object-level constraint **that creates no property node**, the path may stay at the object level such as `delivery`. The application must choose to render it in a general area for that step, rather than expecting the `delivery.address.street` input tag to automatically display it.
 
-### 7.2. Message code và i18n
+### 7.2. Message codes and i18n
 
-Có thể đặt resource bundle:
+You can define resource bundles:
 
 ```properties
 # ValidationMessages_vi.properties
@@ -640,11 +640,11 @@ booking.delivery.address.street.required=Please enter a delivery street.
 booking.delivery.pickupPoint.required=Please select a pickup point.
 ```
 
-Bean Validation provider cần biết cách tra message bundle theo cấu hình. Spring MVC/SWF cũng có thể sử dụng `MessageSource` và locale resolver riêng. Khi chuyển thông báo qua `getMessage()` như trong ví dụ, câu đã được Bean Validation nội suy trước; nếu dự án muốn giữ **message code** để SWF resolve theo locale khi render, cần thiết kế adapter giữ lại template/code và cấu hình resolver thống nhất. Không thể mặc định hai hệ message sử dụng chung một nguồn hoặc locale chỉ vì file có tên giống nhau.
+The Bean Validation provider needs to know how to resolve the message bundle per configuration. Spring MVC/SWF may also use its own `MessageSource` and locale resolver. When forwarding `getMessage()` as in the example, the string has already been interpolated by Bean Validation; if the project needs to preserve **message codes** so SWF resolves them by locale at render time, design the adapter to retain the template/code and unify resolver configuration. Do not assume both message systems share a single source or locale just because files share similar names.
 
-## 8. Hiển thị field error, object error và lỗi lồng nhau trong view
+## 8. Displaying field errors, object errors, and nested errors in the view
 
-Form của bước liên hệ có thể dùng Spring MVC form tags:
+The contact step form can use Spring MVC form tags:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -654,7 +654,7 @@ Form của bước liên hệ có thể dùng Spring MVC form tags:
            action="${flowExecutionUrl}"
            modelAttribute="bookingDraft">
 
-    <label for="fullName">Họ tên</label>
+    <label for="fullName">Full name</label>
     <form:input id="fullName" path="contact.fullName"/>
     <form:errors path="contact.fullName"
                  cssClass="field-error"/>
@@ -665,46 +665,46 @@ Form của bước liên hệ có thể dùng Spring MVC form tags:
                  cssClass="field-error"/>
 
     <button type="submit" name="_eventId_next">
-        Tiếp tục
+        Continue
     </button>
 </form:form>
 ```
 
-Đường dẫn ở **view** phải nhất quán với đường dẫn mà **binder** và **validator** sử dụng: `contact.email`. Với input lồng nhau `delivery.address.street`, `path` cũng phải dùng đúng tên thuộc tính theo model.
+Paths in the **view** must match the paths used by the **binder** and **validator**: `contact.email`. For nested input `delivery.address.street`, `path` must also match the exact property path on the model.
 
-Điều kiện quan trọng: `MessageContext` và lỗi form do Spring MVC renderer sử dụng phải được **tích hợp phù hợp**. Ví dụ `<form:errors>` không có nghĩa bất cứ message nào bạn thêm vào context sẽ tự được mọi view engine hiển thị. Nếu dùng Thymeleaf hoặc renderer tùy biến, cách lấy lỗi sẽ khác; cần có integration test để xác nhận source/property path dẫn đến đúng HTML.
+Important condition: `MessageContext` and form errors used by the Spring MVC renderer must be **properly integrated**. For example, `<form:errors>` does not mean any message added to the context is automatically rendered by every view engine. With Thymeleaf or custom renderers, error retrieval differs; write integration tests to confirm `source`/property path maps to the right HTML.
 
-### Thông báo cấp đối tượng
+### Object-level messages
 
-Một quy tắc “ngày bắt đầu phải trước ngày kết thúc” có thể không chỉ ra một trường duy nhất. Trong trường hợp đó, có thể đặt lỗi cấp đối tượng và hiển thị trong vùng tổng hợp của màn hình:
+A rule like "start date must be before end date" may not point to a single field. In that case, place an object-level error and display it in the screen's summary area:
 
 ```html
 <div class="form-summary" role="alert">
-  Ngày kết thúc phải sau ngày bắt đầu.
+  End date must be after start date.
 </div>
 ```
 
-Nếu đã chỉ ra lỗi cụ thể ở `delivery.address.street`, hiển thị ngay bên input đó sẽ hữu ích hơn. Với nhiều lỗi, có thể có một summary liên kết đến field; nên tránh hiển thị trùng câu chữ liên tục gây khó đọc.
+When a specific error is identified on `delivery.address.street`, displaying it right next to that input is much more helpful. With multiple errors, you can show a summary linking to fields; avoid repeating identical error sentences back-to-back where it hurts readability.
 
-### Accessibility và dữ liệu nhạy cảm
+### Accessibility and sensitive data
 
-Trường sai nên có label rõ ràng, thông báo gắn với input qua `aria-describedby`, trạng thái `aria-invalid="true"` khi thích hợp và nội dung dễ hiểu không phụ thuộc màu sắc. Khi hiển thị thông báo, escape nội dung có nguồn từ người dùng để giảm nguy cơ XSS.
+Invalid fields should have clear labels, messages linked to inputs via `aria-describedby`, `aria-invalid="true"` where appropriate, and understandable text that does not rely solely on color. When rendering messages, escape any user-sourced content to mitigate XSS risks.
 
-Không đưa stack trace, SQL query, token, dữ liệu riêng tư hoặc giá trị bí mật vào `ConstraintViolation` hay thông báo giao diện.
+Never include stack traces, SQL queries, tokens, private data, or secret values inside `ConstraintViolation`s or UI messages.
 
-## 9. Kiểm tra toàn bộ draft khi xác nhận
+## 9. Validating the entire draft on confirmation
 
-Validation theo bước giúp phản hồi nhanh, nhưng **không đủ** để bảo đảm dữ liệu vẫn hợp lệ tại thời điểm lưu. Người dùng có thể giữ nhiều tab, gửi lại request cũ hoặc dữ liệu nghiệp vụ có thể đã thay đổi.
+Step-by-step validation gives fast feedback, but is **not enough** to guarantee data remains valid at save time. Users can keep multiple tabs open, replay old requests, or business state may have changed.
 
-Khi `review` phát event `confirm`, service nên:
+When `review` fires the `confirm` event, the service should:
 
-1. Kiểm tra lại ràng buộc trường và đối tượng với **tất cả group cần thiết**.
-2. Xác thực danh tính hiện tại và quyền đối với điểm nhận/dịch vụ.
-3. Kiểm tra dữ liệu mới nhất từ hệ thống (ví dụ điểm nhận còn hoạt động hay lịch còn trống).
-4. Chuẩn hóa dữ liệu, ánh xạ sang entity và ghi trong giao dịch phù hợp.
-5. Bảo vệ khỏi thao tác xác nhận lặp bằng idempotency key hoặc ràng buộc duy nhất phù hợp.
+1. Revalidate field and object constraints across **all required groups**.
+2. Verify the current caller's identity and authorization for the pickup point/service.
+3. Check the latest system state (for example, whether the pickup point is active or the slot is still available).
+4. Normalize data, map to entities, and persist within an appropriate transaction.
+5. Guard against duplicate confirmations using an idempotency key or appropriate unique constraint.
 
-Ví dụ phác thảo tầng service:
+Example service-layer outline:
 
 ```java
 @Transactional
@@ -728,70 +728,70 @@ public Long save(BookingDraft draft) {
 }
 ```
 
-Các phương thức `ensureCallerCanUseSelectedServiceAndPickupPoint`, `mapAllowedFieldsToEntity` và exception là **mã minh họa hợp đồng nghiệp vụ**, cần được triển khai theo ứng dụng thực. Flow phải có nhánh xử lý lỗi đã thiết kế để đưa người dùng trở lại bước thích hợp mà không làm mất draft. Nếu service ném exception, **SWF không tự động tạo event `failure` trong mọi trường hợp**; cần action trả kết quả nghiệp vụ hoặc exception handler phù hợp.
+Methods `ensureCallerCanUseSelectedServiceAndPickupPoint`, `mapAllowedFieldsToEntity`, and the exception are **illustrative business-contract code** that must be implemented for the actual application. The flow must have a designed error-handling branch to return the user to the proper step without losing the draft. If the service throws an exception, **SWF does not automatically generate a `failure` event in every case**; use an action returning a business outcome or an appropriate exception handler.
 
-Cũng cần lưu ý `validate(draft, ContactStep.class, DeliveryStep.class)` chỉ chạy các nhóm được nêu; constraint chỉ ở group `Default` sẽ **không tự động** được chạy nếu group đó không được bao gồm theo quy tắc Bean Validation. Hãy thiết kế group và điểm kiểm tra cuối sao cho mọi bất biến bắt buộc đều được xét.
+Also note that `validate(draft, ContactStep.class, DeliveryStep.class)` runs only the listed groups; constraints only in the `Default` group will **not automatically** execute if `Default` is not included under Bean Validation rules. Design groups and final checks so every mandatory invariant is covered.
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-### 10.1. Quên @Valid trên một cấp
+### 10.1. Forgetting @Valid at one level
 
-Có `@Email` ở `ContactData.email` nhưng thiếu `@Valid` trên `BookingDraft.contact` thì validate model gốc có thể không đi đến email. Hãy kiểm tra đường cascade từ root tới mọi object cần validation.
+Having `@Email` on `ContactData.email` while missing `@Valid` on `BookingDraft.contact` means validating the root model may never reach the email field. Verify the cascade path from the root to every object needing validation.
 
-### 10.2. Đặt @NotBlank lên một object hoặc enum
+### 10.2. Putting @NotBlank on an object or enum
 
-`@NotBlank` dành cho chuỗi ký tự. Với `DeliveryMode` hoặc đối tượng lồng nhau, dùng `@NotNull` khi muốn yêu cầu sự hiện diện. Với danh sách, cân nhắc `@NotEmpty` hoặc `@Size(min=...)` theo ngữ nghĩa.
+`@NotBlank` is for character strings. For `DeliveryMode` or nested objects, use `@NotNull` to require presence. For collections, consider `@NotEmpty` or `@Size(min=...)` according to semantics.
 
-### 10.3. Chạy toàn bộ constraint khi người dùng mới ở bước đầu
+### 10.3. Running all constraints on the first step
 
-Điều này tạo lỗi của các trường chưa được hiển thị và làm người dùng mắc kẹt ở `contact`. Dùng state-specific validation hoặc groups có kiểm soát, rồi chạy tất cả kiểm tra cần thiết trước khi lưu.
+This produces errors for fields not yet displayed and traps the user at `contact`. Use state-specific validation or controlled groups, and run all required checks before saving.
 
-### 10.4. Đặt tất cả thông báo thành lỗi toàn màn hình
+### 10.4. Turning every message into a page-wide error
 
-Nếu `contact.email` sai, message nên giữ property path để hiển thị sát email. Lỗi toàn màn hình phù hợp với quy tắc toàn form hoặc lỗi nghiệp vụ không gắn một field cụ thể.
+If `contact.email` is wrong, the message should retain its property path so it renders next to email. Page-wide errors suit whole-form rules or business errors not tied to a single field.
 
-### 10.5. Gắn lỗi class-level vào trường bất kỳ
+### 10.5. Attaching a class-level error to an arbitrary field
 
-Ràng buộc phụ thuộc hai trường có thể tạo lỗi chung hoặc chỉ rõ trường thực sự cần sửa. Không gắn lỗi “không chọn điểm nhận” vào `contact.email` chỉ vì ô email có sẵn.
+A rule depending on two fields can produce a general error or point to the field actually needing edits. Do not attach "pickup point not selected" to `contact.email` just because the email box happens to exist.
 
-### 10.6. Tưởng @Valid tự bắt buộc object khác null
+### 10.6. Assuming @Valid enforces non-null
 
-Cascading không thể đi sâu vào một tham chiếu `null`. Nếu `delivery` phải tồn tại, thêm `@NotNull` theo group thích hợp; nếu có thể null, code object-level validator phải xử lý null an toàn.
+Cascading cannot descend into a `null` reference. If `delivery` must exist, add `@NotNull` for the appropriate group; if it can be `null`, object-level validator code must handle `null` safely.
 
-### 10.7. Tin rằng dữ liệu hợp lệ vì người dùng đã qua các bước
+### 10.7. Trusting data because the user completed earlier steps
 
-Request có thể bị sửa, trạng thái phiên thay đổi, hoặc quy tắc nghiệp vụ đổi. Kiểm tra lại trên server trước khi commit và kiểm soát quyền với dữ liệu được lấy từ người dùng đã xác thực.
+Requests can be tampered with, session state can change, or business rules can update. Revalidate on the server before committing and verify permissions against the authenticated user.
 
-### 10.8. Tạo validator có side effect
+### 10.8. Creating validators with side effects
 
-Validation nên **quan sát và báo lỗi**, không ghi database, không chỉnh draft ở những cách khó dự đoán và không gửi email/thanh toán. Side effect đặt ở service/action đúng thời điểm để có giao dịch, rollback và khả năng kiểm thử.
+Validation should **inspect and report errors**, not write to the database, mutate the draft in unpredictable ways, or send emails/payments. Place side effects in services/actions at the proper step for transaction, rollback, and testability support.
 
-### 10.9. Không giới hạn danh sách lồng nhau
+### 10.9. Leaving nested lists unbounded
 
-Với `List<@Valid AttendeeData>`, hãy hạn chế số phần tử và trường có thể bind. Không cho client gửi hàng nghìn index hoặc làm phát sinh object graph quá lớn qua binder.
+For `List<@Valid AttendeeData>`, limit element counts and bindable fields. Do not allow clients to send thousands of indices or inflate huge object graphs via the binder.
 
-## 11. Kiểm thử field, object và nested constraints
+## 11. Testing field, object, and nested constraints
 
-Một bộ test tốt cần xác nhận **nội dung lỗi, property path và group được chọn**, ngoài việc kiểm tra có lỗi hay không.
+A good test suite verifies **error content, property path, and selected group**, in addition to whether an error exists.
 
-| Test | Đầu vào | Kỳ vọng |
+| Test | Input | Expectation |
 |---|---|---|
-| T01 | `contact.email=""` | Có lỗi `contact.email` thuộc `ContactStep` |
-| T02 | `contact.email="abc"` | Có lỗi định dạng email tại `contact.email` |
-| T03 | `contact.email` đúng, delivery trống, validate ContactStep | ContactStep PASS; delivery chưa bị bắt lỗi |
-| T04 | `delivery.mode=DELIVERY`, street trống | Lỗi `delivery.address.street` |
-| T05 | `delivery.mode=PICKUP`, pickupPointId trống | Lỗi `delivery.pickupPointId` |
-| T06 | PICKUP hợp lệ, address trống | Không phát lỗi bắt buộc street từ quy tắc DELIVERY |
-| T07 | `delivery.requestedDate` là ngày quá khứ | Lỗi field `delivery.requestedDate` |
-| T08 | `delivery=null` trong group DeliveryStep | Lỗi `delivery` do `@NotNull` |
-| T09 | Nested `attendees[0].name` rỗng | Lỗi đúng phần tử và trường tương ứng |
-| T10 | POST `next` từ contact với email sai | SWF ở lại contact, hiển thị lỗi, giữ họ tên |
-| T11 | POST `back` ở delivery chưa hoàn chỉnh | Quay về contact nếu transition tắt binding/validation |
-| T12 | Xác nhận sau khi dữ liệu nghiệp vụ đổi | Service từ chối có kiểm soát, không tạo bản ghi sai |
+| T01 | `contact.email=""` | `contact.email` error in `ContactStep` |
+| T02 | `contact.email="abc"` | Email format error at `contact.email` |
+| T03 | Valid `contact.email`, empty delivery, validate ContactStep | ContactStep PASS; delivery errors not triggered |
+| T04 | `delivery.mode=DELIVERY`, empty street | `delivery.address.street` error |
+| T05 | `delivery.mode=PICKUP`, empty pickupPointId | `delivery.pickupPointId` error |
+| T06 | Valid PICKUP, empty address | No required street error from DELIVERY rule |
+| T07 | `delivery.requestedDate` in the past | `delivery.requestedDate` field error |
+| T08 | `delivery=null` in DeliveryStep group | `delivery` error from `@NotNull` |
+| T09 | Nested `attendees[0].name` empty | Error on the right element and field |
+| T10 | POST `next` from contact with invalid email | SWF stays at contact, shows error, preserves full name |
+| T11 | POST `back` on incomplete delivery | Returns to contact if transition skips binding/validation |
+| T12 | Confirm after business data changed | Service rejects cleanly without creating a bad record |
 
-### 11.1. Unit test Bean Validation
+### 11.1. Bean Validation unit tests
 
-Ví dụ dùng JUnit 5 với Bean Validation provider đã được cấu hình:
+Example using JUnit 5 with a configured Bean Validation provider:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -841,79 +841,78 @@ class BookingDraftValidationTest {
 }
 ```
 
-Test trên minh họa hành vi validator, chưa mô phỏng binding/request của SWF. Để kiểm tra đúng event/state, cần thêm **flow execution test**; để chứng minh view hiển thị thông báo bên input đúng và session giữ draft, cần **HTTP integration test** qua Spring MVC.
+The test above illustrates validator behavior without simulating SWF binding/requests. To verify exact events/states, add **flow execution tests**; to prove the view shows messages beside the right inputs and session retains the draft, add **HTTP integration tests** through Spring MVC.
 
-Ở dự án thực, nên quản lý vòng đời `ValidatorFactory` hợp lý (ví dụ tạo dùng chung trong test fixture và đóng khi teardown), kiểm soát `ClockProvider` khi kiểm thử thời gian và xác nhận Bean Validation provider được cung cấp bởi dependency phù hợp.
+In real projects, manage `ValidatorFactory` lifecycles cleanly (e.g., shared in a test fixture and closed on teardown), control `ClockProvider` when testing dates/times, and confirm the Bean Validation provider is supplied by the proper dependency.
 
-### 11.2. Kiểm thử có đi qua flow
+### 11.2. Testing through the flow
 
-Một test chỉ gọi `beanValidator.validate(draft, ...)` **không chứng minh** SWF đã gọi validator khi người dùng nhấn `next`. Hãy bổ sung các kịch bản:
+A test calling only `beanValidator.validate(draft, ...)` **does not prove** SWF invokes the validator when the user clicks `next`. Add scenarios:
 
-1. Bắt đầu flow tại `contact`, gửi email sai qua request parameters; xác nhận vẫn ở `contact`, có lỗi source `contact.email`.
-2. Sửa email rồi `next`; xác nhận sang `delivery`, giá trị `contact` vẫn còn.
-3. Chọn `DELIVERY` nhưng bỏ trống street; `next` phải ở lại `delivery`, lỗi gắn với `delivery.address.street`.
-4. Nhấn `back`; không bị validation của bước delivery còn dang dở chặn, các giá trị đã nhập vẫn còn trong flow scope.
-5. Chọn `PICKUP` và điểm nhận hợp lệ; không xuất hiện lỗi street không cần thiết.
-6. Ở `review`, xác nhận khi trạng thái hệ thống thay đổi; service từ chối an toàn, không tự động coi đó là lỗi của một field tùy ý.
+1. Start the flow at `contact`, submit invalid email via request parameters; confirm flow stays at `contact` with an error sourced at `contact.email`.
+2. Fix email then `next`; confirm transition to `delivery`, with `contact` values preserved.
+3. Choose `DELIVERY` leaving street blank; `next` stays at `delivery` with error attached to `delivery.address.street`.
+4. Click `back`; not blocked by incomplete delivery validation, and entered values remain in flow scope.
+5. Choose `PICKUP` with valid pickup point; no spurious street error appears.
+6. At `review`, confirm when system state changes; service rejects safely without misattributing it to an arbitrary field error.
 
-### 11.3. Kiểm thử qua HTTP
+### 11.3. Testing over HTTP
 
-Với `MockMvc` hoặc môi trường servlet tích hợp đầy đủ:
+With `MockMvc` or a full servlet container environment:
 
-- Gửi `_eventId_next` cùng dữ liệu form tới **flow execution URL do SWF sinh ra**, không hardcode execution key.
-- Giữ session/cookie và CSRF token nếu security yêu cầu.
-- Kiểm tra form field path, thông báo sau render, dữ liệu không bị xóa và state chuyển đúng.
-- Thử request thêm field ngoài whitelist để phát hiện over-posting.
-- Nếu dùng JSP với `MockMvc`, nhớ rằng MockMvc có thể chỉ kiểm tra forward đến JSP mà không render hoàn chỉnh HTML; dùng môi trường phù hợp khi cần xác nhận HTML thực tế.
+- Submit `_eventId_next` with form data to the **SWF-generated flow execution URL**, without hardcoding execution keys.
+- Preserve session/cookies and CSRF tokens if security requires them.
+- Verify form field paths, rendered messages, non-cleared inputs, and correct state transitions.
+- Attempt requests with extra non-whitelisted fields to catch over-posting.
+- If using JSP with `MockMvc`, remember `MockMvc` may only verify forwarding to the JSP without rendering full HTML; use an appropriate runtime when verifying actual rendered HTML.
 
-## 12. Bài tập thực hành mở rộng
+## 12. Extended practice exercise
 
-Xây dựng flow **đăng ký khóa học** gồm ba bước:
+Build a **course enrollment** flow with three steps:
 
-- **student**: họ tên, email, số điện thoại.
-- **course**: hình thức tham gia `ONLINE` hoặc `OFFLINE`; nếu OFFLINE phải chọn cơ sở; nếu ONLINE phải cung cấp email liên hệ.
-- **review**: tổng hợp dữ liệu và xác nhận.
+- **student**: full name, email, phone number.
+- **course**: participation mode `ONLINE` or `OFFLINE`; if OFFLINE, must select a campus; if ONLINE, must provide a contact email.
+- **review**: summary and confirmation.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo một `EnrollmentDraft` với hai object con `StudentData` và `CourseSelection`.
-2. Đặt field constraint cho họ tên, email, số điện thoại và ngày bắt đầu học.
-3. Tạo class-level constraint để kiểm tra phụ thuộc vào `ONLINE/OFFLINE`.
-4. Thêm `@Valid` ở các cấp cần thiết; chủ động thử bỏ một `@Valid` để quan sát khác biệt.
-5. Chia validation theo bước bằng groups hoặc cơ chế state-specific SWF phù hợp.
-6. Gắn thông báo đến đường dẫn `student.email` hoặc `course.campusId` khi biết trường nào cần sửa.
-7. Cấu hình binder whitelist theo từng view-state.
-8. Kiểm tra lại toàn bộ draft và quyền nghiệp vụ trong service trước khi lưu.
-9. Viết ít nhất ba unit test validator, hai flow tests và một đường đi HTTP thành công có một ca lỗi.
+1. Create an `EnrollmentDraft` with two child objects `StudentData` and `CourseSelection`.
+2. Add field constraints for full name, email, phone number, and start date.
+3. Create a class-level constraint to validate dependencies on `ONLINE/OFFLINE`.
+4. Add `@Valid` at all required levels; try removing one `@Valid` deliberately to observe the difference.
+5. Split validation by step using groups or an appropriate SWF state-specific mechanism.
+6. Attach messages to paths like `student.email` or `course.campusId` when the field to fix is known.
+7. Configure a binder whitelist per view-state.
+8. Revalidate the entire draft and business permissions in the service before saving.
+9. Write at least three validator unit tests, two flow tests, and one HTTP happy path with one error case.
 
-### Câu hỏi ôn tập
+### Review questions
 
-**1. Vì sao `@NotNull` trên `BookingDraft.contact` không thay thế được `@Valid`?** Vì `@NotNull` chỉ kiểm tra tham chiếu có tồn tại; `@Valid` mới chỉ dẫn Bean Validation kiểm tra tiếp các ràng buộc của `ContactData`.
+**1. Why can't `@NotNull` on `BookingDraft.contact` replace `@Valid`?** Because `@NotNull` only checks whether the reference exists; `@Valid` instructs Bean Validation to cascade into `ContactData` constraints.
 
-**2. Khi nào dùng ràng buộc cấp đối tượng?** Khi tính hợp lệ phụ thuộc quan hệ giữa nhiều trường, ví dụ `DELIVERY` bắt buộc có địa chỉ còn `PICKUP` cần điểm nhận.
+**2. When should you use an object-level constraint?** When validity depends on relationships across multiple fields, such as `DELIVERY` requiring an address while `PICKUP` requires a pickup point.
 
-**3. Tại sao không kiểm tra DeliveryStep ngay từ contact?** Vì người dùng chưa có cơ hội nhập dữ liệu ở bước delivery; mỗi view-state nên kiểm tra những ràng buộc phù hợp thời điểm đó.
+**3. Why not validate `DeliveryStep` right at `contact`?** Because the user has not yet had a chance to enter delivery-step data; each view-state should validate the constraints appropriate to that step.
 
-**4. Làm sao để lỗi từ class-level constraint hiện ở trường `delivery.address.street`?** Dùng API `ConstraintValidatorContext` tạo property nodes tương ứng, rồi giữ nguyên property path khi chuyển lỗi sang message/view.
+**4. How do you make an error from a class-level constraint appear on `delivery.address.street`?** Use the `ConstraintValidatorContext` API to add the corresponding property nodes, then preserve the property path when forwarding the error to message/view.
 
-**5. `@Valid` có kiểm tra object con `null` như lỗi không?** Không. Nếu object con bắt buộc, khai báo thêm `@NotNull`.
+**5. Does `@Valid` treat a `null` child object as an error?** No. If the child object is required, also declare `@NotNull`.
 
-**6. Có thể kết thúc việc kiểm tra dữ liệu chỉ tại bước review không?** Không nên. Mỗi bước cần phản hồi sớm để người dùng sửa, nhưng service vẫn phải kiểm tra lại toàn bộ dữ liệu và bất biến nghiệp vụ tại thời điểm lưu.
+**6. Can data validation be performed only at the `review` step?** It should not. Each step needs early feedback so the user can correct mistakes, and the service must still revalidate all data and business invariants at save time.
 
-## 13. Checklist áp dụng trong dự án
+## 13. Project application checklist
 
-- [ ] Draft là DTO phù hợp cho form nhiều bước, không expose entity nội bộ.
-- [ ] Ràng buộc field chọn đúng loại (`@NotBlank`, `@Email`, `@NotNull`, `@Size`, `@Future`).
-- [ ] Quan hệ nhiều field được kiểm tra bằng quy tắc object-level rõ ràng.
-- [ ] `@Valid` được đặt ở đủ các cạnh của object graph cần kiểm tra.
-- [ ] Object con bắt buộc có ràng buộc null riêng nếu cần.
-- [ ] Group validation được áp dụng đúng state và có bước kiểm tra toàn bộ trước lưu.
-- [ ] `<binder>` chỉ cho phép cập nhật các trường của view-state hiện tại.
-- [ ] Error source/property path trùng với field path thực tế của form.
-- [ ] Thông báo lỗi được quốc tế hóa và hiển thị đúng vị trí.
-- [ ] Điều hướng `back`/`cancel` không bị validation không cần thiết chặn.
-- [ ] Service kiểm tra quyền, nghiệp vụ và dữ liệu mới nhất trước khi ghi.
-- [ ] Test bao phủ field, object, nested path, conversion, scope, HTTP binding và hành vi lưu.
+- [ ] The draft is a DTO suitable for multi-step forms without exposing internal entities.
+- [ ] Field constraints use the right types (`@NotBlank`, `@Email`, `@NotNull`, `@Size`, `@Future`).
+- [ ] Multi-field relationships are checked via clear object-level rules.
+- [ ] `@Valid` is placed on every edge of the object graph requiring validation.
+- [ ] Required child objects declare separate null checks if needed.
+- [ ] Validation groups apply per state, with full validation before saving.
+- [ ] `<binder>` restricts updates to fields belonging to the current view-state.
+- [ ] Error sources/property paths match actual form field paths.
+- [ ] Error messages are internationalized and rendered in the proper locations.
+- [ ] `back`/`cancel` navigation is not blocked by unnecessary validation.
+- [ ] The service verifies permissions, business rules, and fresh data before persisting.
+- [ ] Tests cover field, object, nested paths, conversion, scope, HTTP binding, and save behavior.
 
-**Ghi nhớ:** Ràng buộc **trên trường** kiểm tra từng giá trị; ràng buộc **trên đối tượng** kiểm tra các quan hệ giữa nhiều trường; `@Valid` dẫn quá trình validation đi qua **dữ liệu lồng nhau**. Khi kết hợp chúng với group theo bước, binder của view-state và `MessageContext` của Spring Web Flow, người dùng nhận được lỗi đúng lúc và đúng nơi, còn service giữ trách nhiệm cuối cùng đối với dữ liệu nghiệp vụ.
-
+**Remember:** **Field** constraints validate individual values; **object** constraints validate relationships across multiple fields; `@Valid` propagates validation through **nested data**. Combining them with per-step groups, view-state binders, and Spring Web Flow's `MessageContext` gives users errors at the right time and place, while the service retains final responsibility for business data.

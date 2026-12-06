@@ -1,25 +1,25 @@
-# Kiểm tra POM, JAR, sources và Javadoc sau khi xuất bản lên Nexus Repository
+# Verifying POM, JAR, Sources, and Javadoc After Publishing to Nexus Repository
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chuỗi build và phát hành, lệnh `mvn deploy` báo **BUILD SUCCESS** chỉ là bước đầu. Đội DevOps cần biết chính xác những gì đã được ghi vào **Sonatype Nexus Repository**, bản tải qua repository của người dùng có đúng phiên bản và byte hay không, và liệu Maven consumer có thể sử dụng được artifact đó. Bài học thuộc chương **Kho Maven**, hướng dẫn quy trình xác minh **POM, JAR chính, sources JAR và Javadoc JAR sau khi publish**.
+In a build and release pipeline, seeing `mvn deploy` report **BUILD SUCCESS** is only the first step. DevOps teams need to know exactly what was written into **Sonatype Nexus Repository**, whether downloads through user-facing repositories match the expected version and bytes, and whether Maven consumers can actually resolve and use the artifact. This lesson in the **Maven Repositories** chapter walks through verifying **the POM, main JAR, sources JAR, and Javadoc JAR after publishing**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định bộ tệp bắt buộc theo GAV, packaging và tiêu chuẩn release.
-2. Xem từng asset qua Nexus Browse, Search và REST Search API; phân biệt component với asset.
-3. Dùng HTTP GET kiểm tra byte, SHA-256 và nội dung thực của POM/JAR/sources/Javadoc.
-4. Kiểm tra bằng Maven từ local repository sạch qua đường đọc Group, tách biệt với đích publish Hosted.
-5. Đọc metadata SNAPSHOT và xây bước xác minh tự động trước khi chuyển artifact tới các môi trường tiếp theo.
-6. Chẩn đoán lỗi thiếu classifier, thiếu quyền, sai Group members, corrupt file hoặc lỗi metadata/cache.
+1. Identify the required file set based on GAV, packaging, and release standards.
+2. Inspect each asset through Nexus Browse, Search, and the REST Search API; distinguish components from assets.
+3. Use HTTP GET to verify bytes, SHA-256 hashes, and actual contents of POM/JAR/sources/Javadoc files.
+4. Test with Maven from a clean local repository through the Group read path, separate from the Hosted publish target.
+5. Read SNAPSHOT metadata and build an automated verification gate before promoting artifacts to downstream environments.
+6. Diagnose missing classifiers, missing permissions, misconfigured Group members, corrupt files, or metadata/cache issues.
 
-Trong mô hình quản lý artifact, **Hosted** là nơi CI ghi bản phát hành; **Proxy** cache Maven Central hoặc upstream khác; **Group** gom những nguồn được phép để developer/CI tải qua một URL. Quy trình kiểm tra cần xác nhận **cả Hosted và Group**, cùng với quyền truy cập, chính sách retention, backup và khả năng truy vết bản build.
+In the artifact management model, **Hosted** is where CI writes releases; **Proxy** caches Maven Central or other upstreams; **Group** aggregates approved sources so developers/CI download from a single URL. Verification procedures must cover **both Hosted and Group**, along with access control, retention policies, backups, and build traceability.
 
-> **Phân biệt phạm vi:** đủ file và checksum khớp giúp xác minh xuất bản và phân phối đúng byte. Điều đó chưa bảo đảm phần mềm an toàn hoặc chức năng đúng; chất lượng mã cần test report, scan bảo mật, SBOM, ký số hoặc provenance khi tổ chức yêu cầu.
+> **Scope distinction:** having all files present with matching checksums verifies publishing and byte-accurate distribution. It does not guarantee the software is secure or functionally sound; code quality requires test reports, security scans, SBOMs, signatures, or provenance when required by your organization.
 
-## 2. Lập danh mục artifact kỳ vọng trước khi kiểm tra
+## 2. Building an Expected Artifact Inventory Before Verification
 
-Giả sử dự án publish thư viện Java:
+Suppose a project publishes a Java library:
 
 ```text
 groupId    = com.acme.billing
@@ -28,36 +28,36 @@ version    = 2.7.4
 packaging  = jar
 ```
 
-Hai endpoint minh họa:
+Two illustrative endpoints:
 
 ```text
 Publish: https://nexus.example.internal/repository/maven-releases/
 Consume: https://nexus.example.internal/repository/maven-public/
 ```
 
-Theo chính sách phát hành ví dụ, thư viện phải có:
+Under an example release policy, the library must include:
 
-| Asset | Classifier | Extension | Mục đích | Yêu cầu |
+| Asset | Classifier | Extension | Purpose | Requirement |
 |---|---|---|---|---|
-| `invoice-client-2.7.4.pom` | Không | `pom` | Metadata Maven, tọa độ, dependency graph | Bắt buộc |
-| `invoice-client-2.7.4.jar` | Không | `jar` | Class và resource dùng lúc biên dịch/chạy | Bắt buộc với `packaging=jar` |
-| `invoice-client-2.7.4-sources.jar` | `sources` | `jar` | Mã nguồn cho IDE, debug và tra cứu | Nếu release policy yêu cầu |
-| `invoice-client-2.7.4-javadoc.jar` | `javadoc` | `jar` | Tài liệu Java API HTML đã đóng gói | Nếu release policy yêu cầu |
+| `invoice-client-2.7.4.pom` | None | `pom` | Maven metadata, coordinates, dependency graph | Mandatory |
+| `invoice-client-2.7.4.jar` | None | `jar` | Classes and resources for compile/runtime | Mandatory for `packaging=jar` |
+| `invoice-client-2.7.4-sources.jar` | `sources` | `jar` | Source code for IDE navigation and debugging | If required by release policy |
+| `invoice-client-2.7.4-javadoc.jar` | `javadoc` | `jar` | Packaged HTML Java API documentation | If required by release policy |
 
-`sources` và `javadoc` là **classifier**, trong khi cả hai tệp đều có **extension `jar`**. Cùng với POM và JAR chính, chúng thuộc **một GAV**: `com.acme.billing:invoice-client:2.7.4`. Trong Nexus, [component Maven được nhận diện theo GAV](https://help.sonatype.com/en/nexus-repository-component-definitions.html), còn POM, JAR và các tệp đính kèm là **nhiều asset**. Một dòng kết quả Search ở cấp component không thể thay thế việc kiểm kê từng asset.
+`sources` and `javadoc` are **classifiers**, while both files still have **extension `jar`**. Along with the POM and main JAR, they share **one GAV**: `com.acme.billing:invoice-client:2.7.4`. In Nexus, [Maven components are identified by GAV](https://help.sonatype.com/en/nexus-repository-component-definitions.html), while the POM, JAR, and attachments are **multiple assets**. A component-level Search result row does not replace inspecting individual assets.
 
-**Không yêu cầu JAR chính cho mọi module.** Parent POM hoặc BOM có `packaging=pom` thường chỉ xuất bản POM; WAR, ZIP và các package đặc thù có tập asset khác. Bộ kiểm thử phải đọc **packaging** và quy định của chính dự án thay vì chỉ đếm tệp.
+**Do not demand a main JAR for every module.** Parent POMs or BOMs with `packaging=pom` usually publish only a POM; WAR, ZIP, and specialized packages have different asset sets. Verification checks must read the **packaging** and project rules rather than simply counting files.
 
-### Chuyển GAVCE thành đường dẫn Maven
+### Converting GAVCE into Maven paths
 
 Maven Repository Layout:
 
 ```text
-<groupId đổi dấu chấm thành />/<artifactId>/<version>/
+<groupId with dots replaced by />/<artifactId>/<version>/
     <artifactId>-<version>[-<classifier>].<extension>
 ```
 
-Với release `2.7.4`, đường dẫn tương ứng:
+For release `2.7.4`, the corresponding layout is:
 
 ```text
 com/acme/billing/invoice-client/2.7.4/
@@ -67,13 +67,13 @@ com/acme/billing/invoice-client/2.7.4/
 └── invoice-client-2.7.4-javadoc.jar
 ```
 
-URL tải tệp từ Hosted:
+File download URL from Hosted:
 
 ```text
 https://nexus.example.internal/repository/maven-releases/com/acme/billing/invoice-client/2.7.4/invoice-client-2.7.4-sources.jar
 ```
 
-Chỉ đổi `maven-releases` thành `maven-public` nếu Group được cấu hình để đọc artifact từ Hosted này. Không tự suy rằng Group đã có member hoặc quyền đọc chỉ vì Hosted tồn tại.
+Only swap `maven-releases` for `maven-public` if the Group is configured to read from this Hosted repo. Never assume the Group already includes the member or read permission merely because the Hosted repo exists.
 
 ```mermaid
 flowchart LR
@@ -85,58 +85,58 @@ flowchart LR
     P --> U["Maven Central / upstream"]
 ```
 
-## 3. Thu thập bằng chứng từ job publish
+## 3. Collecting Evidence from the Publish Job
 
-Trước khi mở UI, xác nhận CI thật sự publish đúng bản dự kiến:
+Before opening the UI, confirm CI actually published the intended build:
 
-| Cần ghi | Nguồn | Điều có thể phát hiện |
+| What to record | Source | What it catches |
 |---|---|---|
-| `groupId`, `artifactId`, `version`, `packaging` | POM/effective POM của chính job | Publish nhầm module hoặc version |
-| Target Hosted | `distributionManagement` và Maven deploy log | Ghi vào snapshots thay vì releases hoặc URL khác |
-| Bốn file cần publish | Log tạo artifact, danh sách file ở `target/` | Sources/Javadoc chưa được tạo hoặc attach |
-| CI job ID, Git commit | Thông tin phiên build | Khó truy vết bản publish |
-| SHA-256 gốc | Manifest từ **file CI thực sự upload** | File tải về sai hoặc bị thay đổi sau publish |
-| Build/test result | Build log, test report | Build không kiểm thử hoặc bỏ qua lỗi Javadoc |
+| `groupId`, `artifactId`, `version`, `packaging` | POM/effective POM of the exact job | Publishing the wrong module or version |
+| Target Hosted | `distributionManagement` and Maven deploy logs | Writing to snapshots instead of releases or a wrong URL |
+| Four expected files | Artifact packaging logs, file list in `target/` | Sources/Javadoc not generated or not attached |
+| CI job ID, Git commit | Build run metadata | Poor publish traceability |
+| Original SHA-256 | Manifest generated from **files CI actually uploaded** | Downloaded file altered or mismatched after publish |
+| Build/test outcome | Build log, test report | Build skipped tests or ignored Javadoc errors |
 
-Trên máy producer, một cách kiểm tra tệp đã tạo:
+On the producer host, one way to inspect generated files:
 
 ```bash
 mvn -B clean verify
 find target -maxdepth 1 -type f -name 'invoice-client-2.7.4*' -print
 ```
 
-Chạy trong đúng module Maven; `verify` tạo/kiểm tra artifact theo lifecycle nhưng **không tự upload lên Nexus**. Publish thực tế thường chạy `mvn deploy` và cần cấu hình `distributionManagement`/server credentials. Nếu sources/Javadoc không hiện trong `target/`, cần kiểm tra plugin producer trước khi quy trách nhiệm cho Nexus.
+Run inside the target Maven module; `verify` builds/checks artifacts per lifecycle yet **does not upload to Nexus**. Actual publishing typically runs `mvn deploy` and requires `distributionManagement` and server credentials. If sources/Javadoc do not appear in `target/`, check producer plugins before blaming Nexus.
 
-Apache Maven xác nhận [Source Plugin `jar-no-fork`](https://maven.apache.org/plugins/maven-source-plugin/jar-no-fork-mojo.html) mặc định tạo classifier `sources` và attach artifact; [Javadoc Plugin `jar`](https://maven.apache.org/plugins/maven-javadoc-plugin/jar-mojo.html) mặc định classifier `javadoc` và attach artifact. Chỉ tạo file trong `target/` nhưng không attach trước phase `deploy` có thể làm Nexus không nhận được classifier đó.
+Apache Maven confirms that [Source Plugin `jar-no-fork`](https://maven.apache.org/plugins/maven-source-plugin/jar-no-fork-mojo.html) defaults to classifier `sources` and attaches the artifact; [Javadoc Plugin `jar`](https://maven.apache.org/plugins/maven-javadoc-plugin/jar-mojo.html) defaults to classifier `javadoc` and attaches the artifact. Generating files in `target/` without attaching them prior to the `deploy` phase will prevent Nexus from receiving those classifiers.
 
-## 4. Kiểm tra trực tiếp trong giao diện Nexus
+## 4. Inspecting Directly in the Nexus UI
 
-Tùy bản Nexus Repository, đường dẫn menu Browse, Repositories và Search có thể khác nhau. Trên **đúng instance**:
+Depending on the Nexus Repository version, Browse, Repositories, and Search menu paths may differ. On the **target instance**:
 
-1. Chọn repository **Hosted** dùng để publish, ví dụ `maven-releases`; kiểm tra format `maven2` và online.
-2. Duyệt `com/acme/billing/invoice-client/2.7.4/` trong Browse, hoặc Search theo group, artifact và version.
-3. Mở **component** theo GAV rồi xem danh sách **assets** thực sự thuộc component đó.
-4. Đối chiếu từng asset `.pom`, `.jar`, `-sources.jar`, `-javadoc.jar` với tiêu chuẩn release.
-5. Kiểm tra `path`, `downloadUrl`, `size` và checksum nếu UI/API trả về; lưu báo cáo asset nào thiếu.
-6. Mở Group mà ứng dụng sẽ dùng; kiểm tra member và thử đọc những file tương tự.
-7. Lưu bằng chứng về repository, GAV, Nexus build, người kiểm tra và thời điểm, nhưng không ghi lại password hoặc token.
+1. Select the **Hosted** repository used for publishing, such as `maven-releases`; verify format `maven2` and online status.
+2. Navigate to `com/acme/billing/invoice-client/2.7.4/` in Browse, or Search by group, artifact, and version.
+3. Open the **component** by GAV and inspect the list of **assets** belonging to it.
+4. Check `.pom`, `.jar`, `-sources.jar`, and `-javadoc.jar` against your release standard.
+5. Check `path`, `downloadUrl`, `size`, and checksum if exposed by UI/API; record any missing assets.
+6. Open the Group used by applications; inspect members and test reading the same files.
+7. Save evidence capturing repository, GAV, Nexus build, verifier, and timestamp—never storing passwords or tokens.
 
-Không nhầm “có một **component**” với “chỉ có một **file**”, hoặc “có GAV” với “đủ cả bốn file”. Nếu không tìm thấy ở Group nhưng Hosted có đủ asset, hướng điều tra là **Group members, thứ tự, quyền và metadata/cache**.
+Do not confuse "one **component** exists" with "only one **file** exists," or "GAV exists" with "all four files are present." If assets are missing from the Group yet complete in Hosted, investigate **Group members, order, permissions, and metadata/cache**.
 
-Không sửa trực tiếp blob store/database để thêm nguồn hoặc tài liệu. Nếu artifact thiếu, quay về producer/plugin hoặc thực hiện sửa phát hành theo quy trình đã duyệt; một release bất biến có thể yêu cầu **version mới**.
+Never edit the blob store or database directly to add sources or docs. If an artifact is missing, fix the producer/plugin or follow an approved release remediation process; immutable releases typically require cutting a **new version**.
 
-## 5. Kiểm kê asset bằng Nexus REST Search API
+## 5. Inventorying Assets with the Nexus REST Search API
 
-Trên Nexus Repository 3 hỗ trợ Search API, thông thường có:
+On Nexus Repository 3 versions supporting the Search API, endpoints typically include:
 
 ```text
 GET /service/rest/v1/search
 GET /service/rest/v1/search/assets
 ```
 
-Theo [Sonatype Search API](https://help.sonatype.com/en/search-api.html), endpoint thứ nhất tìm **component**, endpoint thứ hai tìm **asset**, thường có trường `path`, `downloadUrl`, `checksum`. Cả hai hỗ trợ phân trang, nên phải xem `continuationToken` trước khi khẳng định không có file.
+Per [Sonatype Search API](https://help.sonatype.com/en/search-api.html), the first searches **components**, while the second searches **assets**, returning fields such as `path`, `downloadUrl`, and `checksum`. Both are paginated, so inspect `continuationToken` before concluding a file is absent.
 
-### Truy vấn theo Hosted và GAV
+### Querying by Hosted repository and GAV
 
 ```bash
 export NEXUS_URL='https://nexus.example.internal'
@@ -152,9 +152,9 @@ curl --fail --silent --show-error \
   jq -r '.items[] | [.path, (.checksum.sha256 // "n/a"), .downloadUrl] | @tsv'
 ```
 
-`curl --user "$NEXUS_READ_USER"` với chỉ username sẽ yêu cầu password tương tác khi chạy từ terminal thích hợp. Trong CI, dùng secret manager và cơ chế credential không tương tác được phê duyệt; **không viết mật khẩu vào query string, shell history hoặc log**.
+`curl --user "$NEXUS_READ_USER"` with only a username prompts interactively for a password in an interactive terminal. In CI, use a secret manager and an approved non-interactive credential mechanism; **never put passwords in query strings, shell history, or logs**.
 
-Ví dụ bốn path dự kiến (chỉ minh họa):
+Example of four expected paths (illustrative only):
 
 ```text
 com/acme/billing/invoice-client/2.7.4/invoice-client-2.7.4.pom
@@ -163,7 +163,7 @@ com/acme/billing/invoice-client/2.7.4/invoice-client-2.7.4-sources.jar
 com/acme/billing/invoice-client/2.7.4/invoice-client-2.7.4-javadoc.jar
 ```
 
-Response tổng quát:
+Generic response structure:
 
 ```json
 {
@@ -180,13 +180,13 @@ Response tổng quát:
 }
 ```
 
-Đây là **mẫu rút gọn**, không phải response thực tế. Nếu `continuationToken` khác `null`, tiếp tục gọi cùng endpoint với token cho tới hết. Lọc thêm GAV, path hoặc classifier trong client khi cần và đối chiếu API/Swagger trên **đúng bản Nexus**: một số chi tiết Search thay đổi theo release.
+This is an **abbreviated sample**, not a live response. If `continuationToken` is non-null, keep querying the endpoint with that token until exhausted. Filter further by GAV, path, or classifier on the client if needed, and verify against Swagger/API docs on your **exact Nexus version**, as Search details vary by release.
 
-Mỗi GAV có thể có thêm file signature hoặc checksum, nên **đếm chính xác bốn asset** không phải tiêu chí tổng quát. Đúng hơn là **bốn loại bắt buộc phải hiện diện** theo chính sách dự án.
+A GAV may also include signature or checksum files, so **counting exactly four assets** is not a universal check. Rather, check that **all project-required asset types are present**.
 
-## 6. Tải artifact bằng HTTP GET để xác minh truy cập
+## 6. Downloading Artifacts via HTTP GET to Verify Access
 
-API/Search cho thấy metadata; cần một lượt tải **byte thực** từ Hosted:
+API/Search shows metadata; perform an actual **byte download** from Hosted:
 
 ```bash
 mkdir -p verify-maven-release
@@ -209,13 +209,13 @@ do
 done
 ```
 
-Đây là kiểm thử dành cho một dự án **yêu cầu cả bốn file**. Với BOM POM-only hoặc dự án không cam kết sources/Javadoc, điều chỉnh danh sách. Để kiểm tra trải nghiệm developer, thử lại URL qua `maven-public` từ mạng và danh tính **chỉ có quyền read**.
+This check assumes a project **requiring all four files**. Adjust the list for POM-only BOMs or projects not publishing sources/Javadoc. To validate the developer experience, repeat the URL check through `maven-public` from a **read-only** identity and network path.
 
-`401` có thể là chưa xác thực; `403` thường là thiếu quyền; `404` có thể là sai GAV/path, thiếu file, sai Group member hoặc lỗi route/proxy. Trước khi đánh giá tệp thiếu, so cùng đường dẫn trên Hosted và Group, và kiểm tra bằng đúng tài khoản. Đừng kết luận dựa riêng vào `curl -I` (HEAD); **GET lưu file** cung cấp bằng chứng rõ hơn về khả năng truy xuất và nội dung.
+`401` may mean unauthenticated; `403` usually means missing permissions; `404` may mean wrong GAV/path, missing file, wrong Group member, or routing/proxy error. Before concluding a file is missing, compare the same path on Hosted and Group using the proper account. Do not rely solely on `curl -I` (HEAD); **saving the file via GET** gives stronger proof of availability and content.
 
-## 7. Đối chiếu checksum với bản CI đã publish
+## 7. Comparing Checksums Against the CI-Published Build
 
-Sau khi tải:
+After downloading:
 
 ```bash
 sha256sum invoice-client-2.7.4.pom
@@ -224,20 +224,20 @@ sha256sum invoice-client-2.7.4-sources.jar
 sha256sum invoice-client-2.7.4-javadoc.jar
 ```
 
-Trên macOS có thể dùng `shasum -a 256 file.jar`; trên Windows dùng `Get-FileHash -Algorithm SHA256 file.jar`. So SHA-256 tải từ Nexus với **digest do CI tạo từ file đã upload**, hoặc kiểm tra nhất quán với checksum API. Lưu chính xác thuật toán dùng để so sánh. Nếu checksum từ Nexus chỉ có SHA-1, việc khớp SHA-1 **chưa phải bằng chứng nguồn gốc tin cậy**; dùng SHA-256 và chữ ký/attestation theo yêu cầu bảo mật.
+On macOS use `shasum -a 256 file.jar`; on Windows use `Get-FileHash -Algorithm SHA256 file.jar`. Compare the SHA-256 downloaded from Nexus against the **digest computed by CI from the uploaded files**, or check consistency with the Search API checksum. Record the exact algorithm used. If Nexus only exposes SHA-1, a SHA-1 match **is not strong proof of trusted provenance**; use SHA-256 and signatures/attestations as required by security policies.
 
-| So sánh | Kết luận được phép | Giới hạn |
+| Comparison | Valid conclusion | Limitation |
 |---|---|---|
-| File CI vs file tải từ Hosted | Byte được lưu/truyền đúng theo nguồn CI đã ghi | Không chứng minh CI hay source đáng tin cậy |
-| File tải vs checksum Search API | Asset response nhất quán với metadata Nexus | Không thay chữ ký độc lập |
-| Hosted vs Group | Group trả đúng bytes của Hosted tại thời điểm kiểm tra | Group có thể có member khác chứa cùng GAV |
-| Hash release cũ vs mới trên cùng GAVCE | Phát hiện version bị thay bytes | Cần lưu digest phiên trước an toàn |
+| CI file vs. Hosted download | Bytes were stored/served accurately matching CI's record | Does not prove CI or source code is trustworthy |
+| Downloaded file vs. Search API checksum | Asset response matches Nexus metadata | Does not replace independent cryptographic signatures |
+| Hosted vs. Group | Group currently returns exact bytes from Hosted | Group might have another member with the same GAV |
+| Old vs. new release hash on same GAVCE | Detects silent byte overwrites on a version | Requires securely storing prior digests |
 
-Nếu hash không khớp, kiểm tra lại GAV, classifier, repository, pipeline đã **rebuild** tệp sau lúc tạo manifest hay chưa, Group member priority và deployment policy. Hai build riêng từ cùng mã nguồn **không nhất thiết byte-identical** nếu timestamp, archive order hoặc build environment khác nhau. Đừng tự sửa file production để cho khớp.
+If hashes mismatch, re-check GAV, classifier, repository, whether the pipeline **rebuilt** files after generating the manifest, Group member priority, and deployment policy. Two separate builds from identical source **are not guaranteed to be byte-identical** if timestamps, archive entry ordering, or build environments differ. Never alter production files to force a match.
 
-## 8. Kiểm tra POM đã publish
+## 8. Inspecting the Published POM
 
-Tệp `.pom` là **Maven Project Object Model** ở dạng XML. Ví dụ rút gọn:
+The `.pom` file is the **Maven Project Object Model** in XML format. Abbreviated example:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -256,26 +256,26 @@ Tệp `.pom` là **Maven Project Object Model** ở dạng XML. Ví dụ rút g�
 </project>
 ```
 
-Version dependency chỉ mang tính **minh họa**. Các tiêu chí kiểm tra:
+Dependency versions are **illustrative only**. Verification criteria:
 
-1. Nội dung thực sự là **XML Maven hợp lệ**, không phải trang HTML `401/403` hoặc error proxy lưu với tên `.pom`.
-2. Effective `groupId`, `artifactId` và `version` đúng bản phát hành. POM có thể **kế thừa** groupId/version từ parent nên không nhất thiết khai báo đủ ba tag trực tiếp.
-3. `packaging` khớp loại project; ví dụ `pom` cho BOM/parent, `jar` cho thư viện.
-4. Dependency, exclusions, optional flags, parent/BOM và thuộc tính phát hành phù hợp với source/tag đã publish.
-5. Parent POM hoặc dependency bắc cầu cần thiết có thể tải bằng Maven consumer, kể cả khi network/role đi qua Nexus Group.
-6. POM không chứa secret hoặc đường dẫn nội bộ không được phép công bố.
+1. Content is genuinely **valid Maven XML**, not a `401/403` HTML page or proxy error saved as `.pom`.
+2. Effective `groupId`, `artifactId`, and `version` match the release. A POM can **inherit** `groupId`/`version` from its parent, so all three tags may not appear directly.
+3. `packaging` matches project type—e.g., `pom` for BOM/parent, `jar` for libraries.
+4. Dependencies, exclusions, optional flags, parent/BOM, and release properties match the published source/tag.
+5. Required parent POMs or transitive dependencies can be resolved by a Maven consumer over the Nexus Group network/role path.
+6. The POM leaks no secrets or internal restricted paths.
 
-Chỉ xem POM từ nhánh Git hiện tại **chưa đủ**, vì file ở nhánh main có thể đã thay đổi sau release. Hãy xem **POM tải từ Nexus** và đối chiếu với project model của đúng CI job.
+Inspecting the POM on the current Git branch **is insufficient**, since `main` may have moved after the release. Inspect the **POM downloaded from Nexus** and compare it with the exact CI job's project model.
 
-## 9. Kiểm tra JAR chính
+## 9. Inspecting the Main JAR
 
-JAR là archive ZIP có thể chứa Java bytecode, resources, `META-INF/MANIFEST.MF` và metadata build. Dùng tiện ích `jar` đi kèm JDK:
+A JAR is a ZIP archive containing Java bytecode, resources, `META-INF/MANIFEST.MF`, and build metadata. Use the JDK's `jar` tool:
 
 ```bash
 jar tf invoice-client-2.7.4.jar
 ```
 
-Đầu ra **minh họa**:
+**Illustrative** output:
 
 ```text
 META-INF/
@@ -285,25 +285,25 @@ com/acme/billing/InvoiceRequest.class
 com/acme/billing/InvoiceResponse.class
 ```
 
-**Các câu hỏi cần trả lời:**
+**Questions to answer:**
 
-- Archive có mở và liệt kê được không? Nếu `jar tf` lỗi, kiểm tra checksum, cấu trúc ZIP và khả năng file tải về thật ra là HTML error page.
-- Những class và resource công khai quan trọng của thư viện có hiện diện không? Nếu project chỉ sinh JAR vài byte hoặc rỗng ngoài dự kiến, phải kiểm tra Maven Jar Plugin và build lifecycle.
-- Có vô tình đóng gói `.env`, private key, credentials hoặc source nội bộ nhạy cảm không? Cần quy tắc kiểm tra trước publish.
-- Có manifest attribute, `module-info.class`, service provider configuration hoặc multi-release layout khi dự án yêu cầu không? **Không bắt buộc mọi library JAR có `Main-Class`**.
-- Một consumer thật có thể import class và resolve dependency transitive không? File mở được không thay thế kiểm thử compile/test.
+- Does the archive open and list cleanly? If `jar tf` fails, check the checksum, ZIP structure, and whether the downloaded file is actually an HTML error page.
+- Are the library's key public classes and resources present? If the project emitted a tiny or unexpectedly empty JAR, check Maven Jar Plugin and build lifecycle config.
+- Were `.env` files, private keys, credentials, or sensitive internal sources accidentally packaged? Enforce pre-publish checks.
+- Are manifest attributes, `module-info.class`, service provider configs, or multi-release layouts present when required by the project? **Not every library JAR requires `Main-Class`**.
+- Can a real consumer import classes and resolve transitive dependencies? Opening the archive does not replace compile/test checks.
 
-Có thể kiểm tra tính hợp lệ của ZIP bằng `unzip -t invoice-client-2.7.4.jar` nếu máy có `unzip`. Thực hiện mọi thao tác trên **file tải xuống**, không sửa archive nằm trong Nexus.
+You can also validate ZIP integrity with `unzip -t invoice-client-2.7.4.jar` if `unzip` is installed. Run all inspections on **downloaded copies**, never modifying archives inside Nexus.
 
-## 10. Kiểm tra sources JAR
+## 10. Inspecting the Sources JAR
 
-Source JAR mang classifier `sources`, thường chứa `.java`, các tài nguyên mã nguồn hoặc mã sinh tự động:
+The sources JAR carries classifier `sources` and typically contains `.java` files, source resources, or generated source code:
 
 ```bash
 jar tf invoice-client-2.7.4-sources.jar
 ```
 
-Ví dụ:
+Example:
 
 ```text
 META-INF/
@@ -313,11 +313,11 @@ com/acme/billing/InvoiceRequest.java
 com/acme/billing/InvoiceResponse.java
 ```
 
-Với dự án Kotlin/Scala, tệp nguồn có thể mang phần mở rộng `.kt`/`.scala`; không đặt tiêu chí “phải có `.java`” cho mọi thư viện JVM. Xác minh sources thực sự đại diện cho **đúng commit/version** của JAR chính, không chứa secret, không nhầm test sources với main sources và IDE có thể tải source artifact qua Group.
+In Kotlin/Scala projects, source files may use `.kt`/`.scala` extensions; do not hardcode a rule requiring `.java` for every JVM library. Verify sources represent the **exact commit/version** of the main JAR, contain no secrets, do not mix test sources with main sources, and can be fetched by IDEs through the Group.
 
-### Tạo sources JAR nếu publisher chưa làm
+### Generating a sources JAR if the producer does not
 
-Tại project Maven producer, một cấu hình tiêu biểu dùng Maven Source Plugin:
+In a producer Maven project, a standard setup uses the Maven Source Plugin:
 
 ```xml
 <build>
@@ -340,19 +340,19 @@ Tại project Maven producer, một cấu hình tiêu biểu dùng Maven Source 
 </build>
 ```
 
-Mục tiêu `jar-no-fork` đóng gói và **attach** source archive; classifier mặc định là `sources`. Bind vào `verify` giúp attached artifact có sẵn trước `deploy`. Version plugin ở ví dụ dựa trên [tài liệu chính thức](https://maven.apache.org/plugins/maven-source-plugin/jar-no-fork-mojo.html); với dự án cụ thể, hãy dùng phiên bản plugin được phê duyệt và tương thích toolchain.
+The `jar-no-fork` goal packages and **attaches** the source archive; the default classifier is `sources`. Binding to `verify` ensures the attached artifact exists before `deploy`. The plugin version in this example is based on [official documentation](https://maven.apache.org/plugins/maven-source-plugin/jar-no-fork-mojo.html); for real projects, use an approved version compatible with your toolchain.
 
-**Một lỗi rất thường gặp:** job chạy `mvn deploy` xong mới chạy `mvn source:jar`. Lệnh thứ hai có thể tạo file ở local build directory nhưng không làm file đó xuất hiện tự động trong Nexus. Cần tổ chức mục tiêu attach **trước deploy** hoặc dùng cách deploy attached artifacts được hỗ trợ, đúng chính sách bất biến release.
+**A very common mistake:** running `mvn deploy` first and `mvn source:jar` afterward. The second command generates the file in the local build directory without uploading it to Nexus. Bind attachment **before deploy** or use supported attached-artifact deployment workflows while respecting release immutability policies.
 
-## 11. Kiểm tra Javadoc JAR
+## 11. Inspecting the Javadoc JAR
 
-Javadoc JAR mang classifier `javadoc` và lưu các trang HTML API được Javadoc Tool sinh ra:
+The Javadoc JAR carries classifier `javadoc` and stores API HTML pages generated by the Javadoc Tool:
 
 ```bash
 jar tf invoice-client-2.7.4-javadoc.jar
 ```
 
-Ví dụ một phần cấu trúc:
+Partial example structure:
 
 ```text
 index.html
@@ -361,16 +361,16 @@ com/acme/billing/InvoiceClient.html
 com/acme/billing/package-summary.html
 ```
 
-Tên file trang có thể thay đổi theo JDK, phiên bản Javadoc Plugin và cấu hình build; kiểm tra **có HTML và trang của API trọng yếu**, không áp đặt tuyệt đối tất cả đường dẫn trên. Cần xem:
+Page filenames can vary by JDK, Javadoc Plugin version, and build config; verify **HTML files and key public API pages exist**, without requiring every exact path above. Check:
 
-1. Archive mở được, không phải file placeholder hoặc HTML báo lỗi.
-2. Có trang Javadoc cho package/class thuộc public API đã cam kết.
-3. Nội dung là của đúng phiên bản/commit đã publish, không phải tài liệu cũ.
-4. Không vô tình công bố tài liệu chứa thông tin bí mật hoặc API nội bộ bị hạn chế.
-5. Không bỏ qua lỗi tạo Javadoc chỉ để qua pipeline; những cảnh báo được phép phải theo policy.
-6. IDE và người dùng có quyền read có thể tải `:jar:javadoc` qua Maven Group.
+1. Archive opens cleanly and is not an empty placeholder or HTML error page.
+2. Javadoc pages exist for committed public API packages/classes.
+3. Content reflects the exact published version/commit, not stale documentation.
+4. No confidential comments or restricted internal APIs were inadvertently published.
+5. Javadoc failures were not silently ignored just to pass the pipeline; any suppressed warnings must comply with policy.
+6. IDEs and read-authorized users can fetch `:jar:javadoc` through the Maven Group.
 
-### Gắn Javadoc vào lifecycle Maven
+### Attaching Javadoc in the Maven lifecycle
 
 ```xml
 <build>
@@ -393,11 +393,11 @@ Tên file trang có thể thay đổi theo JDK, phiên bản Javadoc Plugin và 
 </build>
 ```
 
-Theo [Maven Javadoc Plugin `javadoc:jar`](https://maven.apache.org/plugins/maven-javadoc-plugin/jar-mojo.html), classifier mặc định là `javadoc` và `attach=true`. Chọn phiên bản plugin phù hợp JDK/Maven, cấu hình doclint và scope của public API. Nếu Javadoc không có trong Hosted, kiểm tra **log producer + file đính kèm + phase deploy** trước khi điều tra Group.
+Per [Maven Javadoc Plugin `javadoc:jar`](https://maven.apache.org/plugins/maven-javadoc-plugin/jar-mojo.html), default classifier is `javadoc` and `attach=true`. Choose a plugin version compatible with your JDK/Maven and configure doclint and public API scope. If Javadoc is missing in Hosted, inspect **producer logs + attached files + deploy phase** before investigating Group.
 
-## 12. Kiểm thử bằng Maven client thật qua Group
+## 12. Testing with a Real Maven Client via Group
 
-HTTP GET đúng byte chưa chứng minh Maven consumer resolve đúng **GAV + type/classifier**. Tạo file Maven settings dùng **Group** của Nexus:
+Byte-exact HTTP GET does not prove Maven consumers resolve **GAV + type/classifier** cleanly. Create a Maven settings file pointing to the Nexus **Group**:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -411,20 +411,20 @@ HTTP GET đúng byte chưa chứng minh Maven consumer resolve đúng **GAV + ty
 </settings>
 ```
 
-Khi Group yêu cầu xác thực, tạo cấu hình server có `id` khớp `nexus-mirror` và cung cấp mật khẩu/token từ nơi quản lý secrets. File XML trên chỉ là ví dụ, không chứa thông tin đăng nhập. Một tổ chức có nhiều repository cần rà soát `mirrorOf=*` và quy tắc ngoại lệ riêng.
+If the Group requires authentication, add a server entry matching `id` `nexus-mirror` with password/token supplied from secrets management. The XML above is an example only and contains no credentials. Organizations with multiple repositories should review `mirrorOf=*` and exclusions carefully.
 
-### 12.1. Test JAR chính, POM, sources và Javadoc
+### 12.1. Testing main JAR, POM, sources, and Javadoc
 
-Theo [Maven Dependency Plugin](https://maven.apache.org/plugins/maven-dependency-plugin/get-mojo.html), mục tiêu `dependency:get` nhận:
+Per [Maven Dependency Plugin](https://maven.apache.org/plugins/maven-dependency-plugin/get-mojo.html), `dependency:get` accepts:
 
 ```text
 groupId:artifactId:version[:packaging[:classifier]]
 ```
 
-Với thư viện ví dụ:
+For the example library:
 
 ```bash
-# Thư mục .m2-verify phải mới/chưa có artifact đã cache.
+# .m2-verify must be fresh / free of pre-cached artifacts.
 mvn -s ./settings-verify.xml -U \
   -Dmaven.repo.local=./.m2-verify \
   org.apache.maven.plugins:maven-dependency-plugin:3.11.0:get \
@@ -450,11 +450,11 @@ mvn -s ./settings-verify.xml -U \
   -Dtransitive=false
 ```
 
-**Vì sao dùng local repository mới?** Nếu `~/.m2/repository` đã cache sẵn artifact, Maven có thể thành công mà không hề truy cập Nexus. `-U` hỗ trợ cập nhật kiểm tra metadata, đặc biệt SNAPSHOT, nhưng không thay thế việc dùng cache mới khi cần xác nhận download thực.
+**Why use a fresh local repository?** If `~/.m2/repository` already holds cached artifacts, Maven can succeed without ever contacting Nexus. `-U` helps force metadata update checks—especially for SNAPSHOTs—yet does not replace using a clean cache when proving a fresh download.
 
-Khi plugin chưa có trong Maven cache, Maven cũng phải resolve bản thân Dependency Plugin và các dependency của nó; lỗi ở bước này khác với việc thiếu `invoice-client`. Nên chọn plugin version cố định được phép dùng trong tổ chức, sau đó xem log URL để xác nhận request đi qua Nexus Group.
+When the plugin itself is not cached, Maven also resolves the Dependency Plugin and its dependencies; failures there are distinct from missing `invoice-client`. Pin an organization-approved plugin version and inspect URL logs to confirm traffic passes through the Nexus Group.
 
-`-Dtransitive=false` chỉ tải tệp chỉ định. Với tiêu chí đầy đủ, chạy thêm một **consumer module thật** dùng dependency bình thường:
+`-Dtransitive=false` downloads only the specified file. For comprehensive verification, run a **real consumer module** declaring the normal dependency:
 
 ```xml
 <dependency>
@@ -464,22 +464,22 @@ Khi plugin chưa có trong Maven cache, Maven cũng phải resolve bản thân D
 </dependency>
 ```
 
-Chạy `mvn -s ./settings-verify.xml test` trong consumer có code import một public class. Điều này phát hiện POM thiếu/mô tả sai dependency bắc cầu, repository không cho tải parent/BOM và một số lỗi API/bytecode mà `jar tf` chưa phát hiện.
+Run `mvn -s ./settings-verify.xml test` in a consumer whose code imports a public class. This catches missing/broken transitive dependencies in the POM, inaccessible parent/BOM repositories, and API/bytecode issues missed by `jar tf`.
 
-### 12.2. Kiểm tra khác nhau giữa Hosted và Group
+### 12.2. Checking discrepancies between Hosted and Group
 
-Nếu lệnh Maven qua Group trả `404` nhưng GET trực tiếp Hosted thành công:
+If Maven via Group returns `404` while direct Hosted GET succeeds:
 
-- Kiểm tra Group có chứa **Hosted repo** đúng không, và thành viên đứng trước có trùng GAV khác byte không.
-- Kiểm tra account chỉ đọc có quyền trên **đường Group** không; quyền qua Group không nhất thiết giống quyền trực tiếp vào Hosted.
-- Kiểm tra mirror settings, endpoint và local cache.
-- Kiểm tra lỗi proxy/upstream hoặc negative cache nếu Group có Proxy member.
+- Verify the Group includes the right **Hosted repo**, and no earlier member contains the same GAV with different bytes.
+- Verify the read-only account has permissions on the **Group path**; Group access rights do not automatically mirror direct Hosted access.
+- Check mirror settings, endpoints, and local caches.
+- Check proxy/upstream errors or negative caching if the Group contains Proxy members.
 
-**Không đổi sang user `admin` để làm thử nghiệm thay cho việc kiểm tra role thực tế**: như vậy sẽ che khuất lỗi quyền của consumer.
+**Never switch to the `admin` user as a workaround during testing**: doing so hides consumer permission errors.
 
-## 13. Riêng với SNAPSHOT: baseVersion, metadata và timestamp
+## 13. SNAPSHOT Specifics: baseVersion, Metadata, and Timestamps
 
-Đối với `invoice-client:2.8.0-SNAPSHOT`, Maven có thể lưu các file với timestamped version:
+For `invoice-client:2.8.0-SNAPSHOT`, Maven may store files under a timestamped version:
 
 ```text
 com/acme/billing/invoice-client/2.8.0-SNAPSHOT/
@@ -490,7 +490,7 @@ com/acme/billing/invoice-client/2.8.0-SNAPSHOT/
 └── invoice-client-2.8.0-20261130.040512-3-javadoc.jar
 ```
 
-Timestamp chỉ minh họa. `baseVersion` là `2.8.0-SNAPSHOT`; `resolvedVersion` có thể là `2.8.0-20261130.040512-3`. Maven dùng `maven-metadata.xml` để xác định bản snapshot, không đoán file mới nhất bằng sắp xếp tên:
+The timestamp is illustrative only. `baseVersion` is `2.8.0-SNAPSHOT`; `resolvedVersion` may be `2.8.0-20261130.040512-3`. Maven reads `maven-metadata.xml` to locate snapshot files instead of guessing the newest file by sorting filenames:
 
 ```xml
 <versioning>
@@ -512,160 +512,160 @@ Timestamp chỉ minh họa. `baseVersion` là `2.8.0-SNAPSHOT`; `resolvedVersion
 </versioning>
 ```
 
-Đoạn XML chỉ là một phần ví dụ, có thể còn entry POM và Javadoc. Quy trình kiểm tra SNAPSHOT:
+This XML is a partial example; entries for POM and Javadoc may also appear. SNAPSHOT verification steps:
 
-1. Chọn đúng **Hosted snapshots** và version logic `2.8.0-SNAPSHOT`.
-2. Đọc `maven-metadata.xml`, lấy giá trị snapshot cho từng **classifier + extension** tương ứng.
-3. Xác nhận các file timestamped thực tồn tại, tải được và có checksum đúng **CI build ID**.
-4. Dùng Maven local cache mới cùng update policy được duyệt để xem consumer resolve phiên snapshot nào.
-5. Đối chiếu retention/cleanup: một snapshot có thể bị dọn theo policy sau thời gian nhất định.
+1. Select the **snapshots Hosted** repo and logical version `2.8.0-SNAPSHOT`.
+2. Read `maven-metadata.xml`, capturing the snapshot value for each **classifier + extension**.
+3. Confirm timestamped files actually exist, download cleanly, and match the **CI build ID** checksums.
+4. Use a fresh Maven local cache with approved update policy to confirm which snapshot build consumers resolve.
+5. Cross-check retention/cleanup: snapshots may be purged after a set window per policy.
 
-Với SNAPSHOT, chỉ ghi `2.8.0-SNAPSHOT` vào báo cáo là chưa đủ để tái lập; nên lưu thêm timestamp, build number, repository, checksum và job ID. Đối với release cần tính bất biến, ưu tiên version cố định và kiểm soát chính sách redeploy.
+For SNAPSHOTs, logging only `2.8.0-SNAPSHOT` is insufficient for reproducibility; record timestamp, build number, repository, checksum, and job ID. For releases needing immutability, prefer fixed versions and overwrite controls.
 
-## 14. Xử lý sự cố sau khi publish
+## 14. Post-Publish Troubleshooting
 
-| Triệu chứng | Cần điều tra | Cách xử lý |
+| Symptom | What to investigate | Remediation |
 |---|---|---|
-| BUILD SUCCESS nhưng thiếu `-sources.jar` | Source Plugin chưa chạy hoặc chưa attach; profile không bật | Kiểm tra effective POM và log tạo source; sửa producer trước publish |
-| Thiếu `-javadoc.jar` | Javadoc Plugin không chạy, bị skip hoặc lỗi doclint/JDK | Kiểm tra plugin, version và log; tạo/attach trước deploy |
-| Có POM nhưng không có JAR | `packaging=pom` hợp lệ hoặc JAR chính chưa được tạo | Xem packaging; với BOM/parent không đòi JAR |
-| Có JAR nhưng POM không resolve dependency | POM sinh tối giản, sai dependency/parent/BOM | Kiểm tra POM đã publish và consumer build |
-| GAV hiện trong UI nhưng classifier 404 | Component tồn tại, asset classifier chưa có | Mở danh sách assets hoặc REST Search Assets |
-| Hosted có đủ file, Group không thấy | Thiếu member, sai URL, quyền hoặc metadata/cache | Kiểm tra cấu hình Group và thử bằng user read |
-| GET tải file `.jar` nhưng `jar tf` lỗi | Archive hỏng hoặc response HTML bị lưu nhầm | So checksum/status/content, dừng promote |
-| SHA-256 khác bản CI | Nhầm version/classifier, release redeploy, trùng Group member | Đối chiếu manifest, Hosted/Group và lịch sử deploy |
-| CI/consumer nhận `401` | Chưa xác thực, token hết hạn hoặc sai realm | Kiểm tra credential/`server id` và auth policy |
-| CI/consumer nhận `403` | Thiếu quyền read/add/edit tương ứng | Xem role trên đúng repository; không cấp toàn quyền |
-| Maven trên dev thành công, CI fail | Dev dùng local cache hoặc mirror khác | Chạy cache mới, xem effective settings và URL |
-| SNAPSHOT tải bản cũ | `maven-metadata.xml`/cache/update policy | So snapshotVersions, `-U` và Group/proxy metadata |
-| Search API chỉ có hai file | Trang đầu chưa đủ hoặc query quá rộng/sai version | Xử lý `continuationToken` và lọc GAV/Repository |
-| Release không cho publish bù Javadoc | Hosted có deployment policy chống redeploy | Xem quy trình phát hành bản sửa, thường cần version mới |
-| File biến mất sau một thời gian | Cleanup/retention áp dụng sai hoặc quá sớm | Kiểm tra policy, task và mục tiêu bảo vệ release |
+| BUILD SUCCESS yet missing `-sources.jar` | Source Plugin didn't run or attach; profile inactive | Check effective POM and source packaging logs; fix producer before publishing |
+| Missing `-javadoc.jar` | Javadoc Plugin didn't run, was skipped, or hit doclint/JDK error | Check plugin, version, and logs; generate/attach before deploy |
+| POM present without JAR | Valid `packaging=pom` or main JAR wasn't built | Check packaging; do not require JAR for BOMs/parents |
+| JAR exists yet POM fails dependency resolution | Minimal generated POM, wrong dependencies/parent/BOM | Inspect published POM and consumer build |
+| GAV appears in UI yet classifier 404s | Component exists, classifier asset absent | Open asset list or query REST Search Assets |
+| Hosted has all files, Group missing them | Missing member, wrong URL, permissions, or metadata/cache | Inspect Group config and test with read user |
+| GET downloads `.jar` yet `jar tf` fails | Corrupt archive or HTML error saved as JAR | Check checksum/status/content, halt promotion |
+| SHA-256 differs from CI build | Wrong version/classifier, release redeploy, Group member collision | Compare manifest, Hosted/Group, and deploy history |
+| CI/consumer receives `401` | Unauthenticated, expired token, or wrong realm | Verify credentials/`server id` and auth policy |
+| CI/consumer receives `403` | Missing read/add/edit permission | Inspect role on exact repository; don't grant blanket rights |
+| Maven works on dev laptop, fails in CI | Dev uses local cache or different mirror | Run with clean cache, check effective settings and URLs |
+| SNAPSHOT pulls stale build | `maven-metadata.xml`/cache/update policy | Compare `snapshotVersions`, `-U`, and Group/proxy metadata |
+| Search API returns only two files | Incomplete pagination or overly broad/wrong version query | Follow `continuationToken` and filter by GAV/Repository |
+| Release blocks backfilling Javadoc | Hosted uses anti-redeploy deployment policy | Follow hotfix release workflow, typically cutting a new version |
+| Files disappear after some time | Misconfigured or premature cleanup/retention policy | Review policies, tasks, and release protection goals |
 
-Ghi thông tin điều tra gồm **Nexus version, repository name/type, GAVCE, URL, HTTP status, Maven/plugin version, checksum và timestamp CI**. Che `Authorization`, cookie, token, mật khẩu và nội dung credential file trước khi chia sẻ log.
+Troubleshooting records should capture **Nexus version, repository name/type, GAVCE, URL, HTTP status, Maven/plugin versions, checksums, and CI timestamps**. Mask `Authorization` headers, cookies, tokens, passwords, and credential file contents before sharing logs.
 
-## 15. Đặt bước verification gate trước khi phát hành tiếp
+## 15. Adding a Verification Gate Before Further Release Stages
 
-Một release gate hữu ích nên chạy **sau khi CI publish** và **trước promote/deploy production**:
+A practical release gate runs **after CI publish** and **before production promotion/deployment**:
 
 ```mermaid
 flowchart TD
-    A["CI deploy vào Hosted"] --> B["Kiểm tra GAV / target repository / build log"]
+    A["CI deploys to Hosted"] --> B["Verify GAV / target repository / build logs"]
     B --> C["Search Assets: POM, JAR, sources, Javadoc"]
-    C --> D["HTTP GET + so SHA-256 với build manifest"]
-    D --> E["jar tf / kiểm tra POM XML và Javadoc HTML"]
-    E --> F["Maven consumer resolve qua Group"]
-    F --> G{"Đạt tất cả tiêu chí?"}
-    G -->|Có| H["PASS: lưu bằng chứng, cho phép promote"]
-    G -->|Không| I["FAIL: dừng promote, điều tra"]
+    C --> D["HTTP GET + match SHA-256 against build manifest"]
+    D --> E["jar tf / validate POM XML and Javadoc HTML"]
+    E --> F["Maven consumer resolves via Group"]
+    F --> G{"All criteria pass?"}
+    G -->|Yes| H["PASS: archive evidence, allow promotion"]
+    G -->|No| I["FAIL: halt promotion, investigate"]
 ```
 
-| Bước | Điều kiện PASS | Khi FAIL |
+| Step | PASS condition | On FAIL |
 |---|---|---|
-| Publish | CI đúng GAV và Hosted, deploy thành công | Không chuyển bản phát hành |
-| Asset inventory | Có đủ tệp bắt buộc theo packaging/policy | Nêu rõ asset thiếu, không chỉ báo lỗi chung |
-| Integrity | HTTP GET thành công và SHA-256 đúng manifest | Dừng, kiểm tra file/repository |
-| POM / JAR | POM hợp lệ, JAR đọc được, API cần thiết hiện diện | Trả lỗi về producer |
-| Sources / Javadoc | Đúng classifier, nội dung phù hợp và không chứa bí mật | Sửa plugin hoặc nội dung tài liệu |
-| Consumer | Maven resolve qua Group bằng role chỉ đọc với local cache mới | Kiểm tra quyền, metadata, members |
-| SNAPSHOT | Đủ tệp của timestamp/build được chọn | Kiểm tra metadata và publish completeness |
-| Biên bản | Lưu build ID, Git commit, GAVCE, digest, kết quả | Chưa đủ điều kiện xác nhận release |
+| Publish | CI targeted right GAV and Hosted, deploy succeeded | Halt release advancement |
+| Asset inventory | All required files present per packaging/policy | Report exact missing assets rather than generic error |
+| Integrity | HTTP GET succeeds and SHA-256 matches manifest | Halt, inspect files/repository |
+| POM / JAR | Valid POM, readable JAR, expected API present | Return error to producer |
+| Sources / Javadoc | Right classifiers, valid content, no leaked secrets | Fix plugin or documentation content |
+| Consumer | Maven resolves via Group using read-only role and fresh local cache | Inspect permissions, metadata, members |
+| SNAPSHOT | All files present for selected timestamp/build | Inspect metadata and publish completeness |
+| Record | Save build ID, Git commit, GAVCE, digests, results | Release not yet cleared for promotion |
 
-Gate chỉ cần quyền **đọc**: gọi Search API, download và resolve dependency. Không cho gate tự bật quyền admin, xóa asset, xóa cache toàn hệ thống hoặc ghi đè release trong lúc xác minh. Nếu deployment policy cấm redeploy mà release thiếu artifact, nhóm phát hành cần quyết định **version mới** hoặc quy trình sửa có kiểm soát.
+The gate needs only **read** access: querying Search API, downloading, and resolving dependencies. Never let a verification gate assume admin rights, delete assets, purge global caches, or overwrite releases during verification. If deployment policy blocks redeploys on an incomplete release, the release team must cut a **new version** or execute a controlled remediation procedure.
 
-Với dự án multi-module, phải kiểm tra **từng module** theo packaging riêng. Thành công ở parent aggregator không chứng minh module con đã publish đủ tệp đính kèm.
+For multi-module projects, check **each module** according to its own packaging. Success on a parent aggregator does not prove child modules published all attached files.
 
-## 16. Bài thực hành: kiểm toán bản phát hành payment-sdk
+## 16. Hands-On Lab: Auditing a payment-sdk Release
 
-**Bối cảnh:** đội DevOps vừa publish `com.acme.payments:payment-sdk:4.6.1` lên `maven-releases`; developer tải qua `maven-public`. Chính sách quy định POM, JAR chính, sources và Javadoc đều là bắt buộc. Tài khoản `ci-publish` có quyền ghi Hosted, `ci-read` có quyền đọc Group.
+**Scenario:** the DevOps team just published `com.acme.payments:payment-sdk:4.6.1` to `maven-releases`; developers consume via `maven-public`. Policy mandates that the POM, main JAR, sources, and Javadoc are all required. Account `ci-publish` has write access to Hosted, and `ci-read` has read access to Group.
 
-### Nhiệm vụ A — xác định tệp mong đợi
+### Task A — Determine expected files
 
-Viết bốn đường dẫn đầy đủ của GAV trên theo Maven layout; chỉ ra classifier và extension. Giải thích vì sao `payment-sdk-4.6.1-javadoc.jar` vẫn thuộc **version `4.6.1`**, không phải version `4.6.1-javadoc`.
+Write all four full paths for this GAV under the Maven layout; identify classifiers and extensions. Explain why `payment-sdk-4.6.1-javadoc.jar` still belongs to **version `4.6.1`**, not version `4.6.1-javadoc`.
 
-### Nhiệm vụ B — kiểm tra ở Hosted
+### Task B — Verify in Hosted
 
-1. Ghi số build Nexus, URL Hosted, CI job ID/commit.
-2. Truy vấn `GET /service/rest/v1/search/assets` với `repository=maven-releases`, `group=com.acme.payments`, `name=payment-sdk`, `version=4.6.1`.
-3. Lấy đầy đủ các trang Search, ghi danh sách asset, size và checksum.
-4. Tải các file bắt buộc với user chỉ đọc; so SHA-256 với manifest CI tạo trước upload.
-5. Đọc POM; dùng `jar tf` với JAR chính, sources và Javadoc, ghi bằng chứng những class/source/HTML quan trọng.
+1. Record the Nexus build number, Hosted URL, and CI job ID/commit.
+2. Query `GET /service/rest/v1/search/assets` with `repository=maven-releases`, `group=com.acme.payments`, `name=payment-sdk`, `version=4.6.1`.
+3. Fetch all Search pages, recording asset list, sizes, and checksums.
+4. Download all required files with a read-only user; match SHA-256 against the pre-upload CI manifest.
+5. Inspect the POM; run `jar tf` on the main JAR, sources, and Javadoc, capturing evidence of key classes/sources/HTML files.
 
-### Nhiệm vụ C — kiểm tra ở Group
+### Task C — Verify in Group
 
-1. Cấu hình Maven settings trỏ tới Group `maven-public`.
-2. Dùng local repository mới; resolve lần lượt `:jar`, `:pom`, `:jar:sources` và `:jar:javadoc`.
-3. Kiểm tra log cho thấy Maven truy cập Nexus Group chứ không lấy từ cache cũ hoặc repo khác.
-4. Chạy một consumer test sử dụng class public của SDK để kiểm tra dependency bắc cầu.
-5. Đối chiếu quyền: tài khoản không được phép không thể tải asset riêng, trong khi account `ci-read` tải được.
+1. Configure Maven settings pointing to Group `maven-public`.
+2. Using a fresh local repository, resolve `:jar`, `:pom`, `:jar:sources`, and `:jar:javadoc` in turn.
+3. Confirm logs show Maven hitting the Nexus Group rather than pulling from a stale cache or another repo.
+4. Run a consumer test calling a public SDK class to verify transitive dependencies.
+5. Check permissions: an unauthorized account cannot download restricted assets, whereas `ci-read` succeeds.
 
-### Nhiệm vụ D — xử lý lỗi thực tế
+### Task D — Troubleshoot a real failure
 
-Giả sử POM, JAR, sources đều PASS nhưng Javadoc trả 404 khi đi qua Group:
+Suppose POM, JAR, and sources PASS, yet Javadoc returns 404 through the Group:
 
-1. Kiểm tra Javadoc có trong **Hosted** không.
-2. Nếu Hosted thiếu, kiểm tra producer `maven-javadoc-plugin` và attach/deploy phase.
-3. Nếu Hosted có, xem Group members, quyền read, URL mirror và metadata/cache.
-4. Do policy yêu cầu Javadoc, **không đánh dấu PASS**; xử lý theo deployment policy và quy trình phát hành bản sửa.
+1. Check whether Javadoc exists in **Hosted**.
+2. If missing in Hosted, inspect the producer's `maven-javadoc-plugin` and attach/deploy phases.
+3. If present in Hosted, inspect Group members, read permissions, mirror URL, and metadata/cache.
+4. Because policy mandates Javadoc, **do not mark PASS**; handle per deployment policy and bugfix release procedures.
 
-### Đáp án gợi ý cho nhiệm vụ A
+### Suggested answer for Task A
 
-| Asset | Path trong repository | Classifier / extension |
+| Asset | Repository path | Classifier / extension |
 |---|---|---|
-| POM | `com/acme/payments/payment-sdk/4.6.1/payment-sdk-4.6.1.pom` | Không / `pom` |
-| JAR chính | `com/acme/payments/payment-sdk/4.6.1/payment-sdk-4.6.1.jar` | Không / `jar` |
+| POM | `com/acme/payments/payment-sdk/4.6.1/payment-sdk-4.6.1.pom` | None / `pom` |
+| Main JAR | `com/acme/payments/payment-sdk/4.6.1/payment-sdk-4.6.1.jar` | None / `jar` |
 | Sources | `com/acme/payments/payment-sdk/4.6.1/payment-sdk-4.6.1-sources.jar` | `sources` / `jar` |
 | Javadoc | `com/acme/payments/payment-sdk/4.6.1/payment-sdk-4.6.1-javadoc.jar` | `javadoc` / `jar` |
 
-**Tiêu chí đạt:** người học xác định đúng bộ GAVCE, kiểm tra thành công cả Hosted lẫn Group, so byte với manifest, giải thích được sources/Javadoc thiếu do publisher hay do quyền/cache, và đưa ra quyết định PASS/FAIL có bằng chứng.
+**Passing criteria:** the learner identifies the full GAVCE set, verifies both Hosted and Group, matches bytes against the manifest, diagnoses whether missing sources/Javadoc stem from the publisher vs. permissions/caching, and issues an evidence-backed PASS/FAIL decision.
 
-## 17. Mẫu biên bản kiểm tra sau publish
+## 17. Post-Publish Verification Report Template
 
-| Trường | Giá trị ví dụ / cách ghi |
+| Field | Example value / how to record |
 |---|---|
-| Môi trường | `staging` / `production` |
-| Nexus version/edition | Số build thực tế và edition |
-| Tọa độ | `com.acme.billing:invoice-client:2.7.4` |
-| Repository publish | `maven-releases`, type Hosted |
-| Repository consume | `maven-public`, type Group |
-| CI job/commit | Job ID, Git SHA, thời điểm publish |
-| Packaging và file bắt buộc | `jar`; POM, main JAR, sources, Javadoc |
+| Environment | `staging` / `production` |
+| Nexus version/edition | Exact build number and edition |
+| Coordinates | `com.acme.billing:invoice-client:2.7.4` |
+| Publish repository | `maven-releases`, type Hosted |
+| Consume repository | `maven-public`, type Group |
+| CI job/commit | Job ID, Git SHA, publish timestamp |
+| Packaging & required files | `jar`; POM, main JAR, sources, Javadoc |
 | POM | FOUND / VALID / SHA256_MATCH / FAIL |
 | Main JAR | FOUND / ARCHIVE_VALID / SHA256_MATCH / FAIL |
 | Sources JAR | FOUND / CONTENT_VALID / SHA256_MATCH / FAIL |
 | Javadoc JAR | FOUND / HTML_VALID / SHA256_MATCH / FAIL |
-| Maven resolution qua Group | PASS / FAIL, log đã che credential |
-| SNAPSHOT metadata | N/A cho release hoặc timestamp/buildNumber nếu SNAPSHOT |
-| Retention / immutability | Policy áp dụng, blob store, thời gian bảo vệ release |
-| Người kiểm tra / ngày | Người phụ trách, ngày giờ, ticket |
-| Kết luận | PASS / FAIL / NEEDS_VERIFICATION và nguyên nhân |
+| Maven resolution via Group | PASS / FAIL, credential-redacted logs |
+| SNAPSHOT metadata | N/A for releases or timestamp/buildNumber if SNAPSHOT |
+| Retention / immutability | Active policies, blob store, release protection window |
+| Verifier / date | Owner, timestamp, ticket |
+| Verdict | PASS / FAIL / NEEDS_VERIFICATION and root cause |
 
-### Checklist chấp nhận
+### Acceptance checklist
 
-- [ ] Biết chính xác GAV, packaging và classifier/extension cần publish.
-- [ ] CI đã deploy lên đúng Hosted release/snapshot và có log xác nhận.
-- [ ] Kiểm tra **từng asset** trong UI/Search API, duyệt hết trang khi có continuation token.
-- [ ] POM hợp lệ, đúng metadata và dependency graph được Maven consumer resolve.
-- [ ] JAR chính mở được, có class/resource quan trọng theo hợp đồng release.
-- [ ] Sources JAR có nội dung cần thiết và không chứa file bí mật, nếu policy yêu cầu.
-- [ ] Javadoc JAR có trang HTML/API cần thiết, nếu policy yêu cầu.
-- [ ] Các SHA-256 tải từ Nexus khớp build manifest của **đúng CI job**.
-- [ ] Consumer dùng local repo mới resolve qua **Group** bằng role chỉ đọc.
-- [ ] Với SNAPSHOT, đã lưu resolved timestamp và `maven-metadata.xml` tương ứng.
-- [ ] Chính sách release immutability, cleanup, backup và phân quyền đã được xem xét.
-- [ ] Biên bản lưu đầy đủ URL, GAVCE, digest, build ID và kết quả không chứa secret.
+- [ ] Exact GAV, packaging, and required classifiers/extensions are known.
+- [ ] CI deployed to the right Hosted release/snapshot repo with confirming logs.
+- [ ] Checked **every asset** in UI/Search API, paging through any continuation tokens.
+- [ ] POM is valid, metadata accurate, and dependency graph resolves via a Maven consumer.
+- [ ] Main JAR opens cleanly and contains key classes/resources per release contract.
+- [ ] Sources JAR has expected contents and no leaked secrets, if policy requires it.
+- [ ] Javadoc JAR has required HTML/API pages, if policy requires it.
+- [ ] SHA-256 hashes downloaded from Nexus match the build manifest of the **exact CI job**.
+- [ ] Consumer uses a fresh local repo to resolve via **Group** with a read-only role.
+- [ ] For SNAPSHOTs, recorded resolved timestamp and matching `maven-metadata.xml`.
+- [ ] Release immutability, cleanup, backup, and access control policies reviewed.
+- [ ] Report archives complete URLs, GAVCE, digests, build IDs, and results with zero secrets.
 
-## 18. Nguồn tham khảo chính thức
+## 18. Official References
 
-1. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): tọa độ Maven và cách tổ chức repository.
-2. [Sonatype — How Components Are Defined](https://help.sonatype.com/en/nexus-repository-component-definitions.html): một Maven component có thể gồm nhiều asset cùng GAV.
-3. [Sonatype — Search API](https://help.sonatype.com/en/search-api.html): `GET /service/rest/v1/search/assets`, checksum, URL và phân trang.
-4. [Sonatype — API Reference](https://help.sonatype.com/en/api-reference.html): Swagger và schema phù hợp phiên bản Nexus.
+1. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven coordinates and repository organization.
+2. [Sonatype — How Components Are Defined](https://help.sonatype.com/en/nexus-repository-component-definitions.html): one Maven component can span multiple assets under the same GAV.
+3. [Sonatype — Search API](https://help.sonatype.com/en/search-api.html): `GET /service/rest/v1/search/assets`, checksums, URLs, and pagination.
+4. [Sonatype — API Reference](https://help.sonatype.com/en/api-reference.html): version-specific Swagger and schemas.
 5. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html): Hosted, Proxy, Group, release/snapshot.
-6. [Apache Maven — Repository Layout](https://maven.apache.org/repository/layout.html): Maven path, SNAPSHOT và metadata.
-7. [Apache Maven Source Plugin — jar-no-fork](https://maven.apache.org/plugins/maven-source-plugin/jar-no-fork-mojo.html): tạo và attach sources.
-8. [Apache Maven Javadoc Plugin — jar](https://maven.apache.org/plugins/maven-javadoc-plugin/jar-mojo.html): tạo và attach Javadoc.
-9. [Apache Maven Dependency Plugin — get](https://maven.apache.org/plugins/maven-dependency-plugin/get-mojo.html): kiểm tra GAV/classifier qua Maven client.
-10. [Apache Maven Deploy Plugin — sources and Javadoc](https://maven.apache.org/plugins/maven-deploy-plugin/examples/deploying-sources-javadoc.html): deploy các archive đính kèm khi dùng `deploy-file`.
+6. [Apache Maven — Repository Layout](https://maven.apache.org/repository/layout.html): Maven paths, SNAPSHOTs, and metadata.
+7. [Apache Maven Source Plugin — jar-no-fork](https://maven.apache.org/plugins/maven-source-plugin/jar-no-fork-mojo.html): generating and attaching sources.
+8. [Apache Maven Javadoc Plugin — jar](https://maven.apache.org/plugins/maven-javadoc-plugin/jar-mojo.html): generating and attaching Javadoc.
+9. [Apache Maven Dependency Plugin — get](https://maven.apache.org/plugins/maven-dependency-plugin/get-mojo.html): checking GAV/classifiers via Maven client.
+10. [Apache Maven Deploy Plugin — sources and Javadoc](https://maven.apache.org/plugins/maven-deploy-plugin/examples/deploying-sources-javadoc.html): deploying attached archives when using `deploy-file`.
 
-**Ghi nhớ:** Một bản Maven release được xác minh khi **POM và JAR chính**, cùng **sources/Javadoc mà chính sách yêu cầu**, đã xuất hiện trong Hosted, tải được và có nội dung hợp lệ, checksum khớp bản CI publish, đồng thời Maven consumer resolve thành công qua Group. Khi có lỗi, cần lần lượt kiểm tra **producer → Hosted → Group → quyền/metadata → consumer** để xác định đúng nguyên nhân, tránh suy luận chỉ từ kết quả `BUILD SUCCESS`.
+**Key takeaway:** A Maven release is verified once the **POM and main JAR**—along with **policy-mandated sources/Javadoc**—are present in Hosted, downloadable with valid content, match the CI-published checksums, and resolve cleanly for Maven consumers via Group. When failures arise, trace **producer → Hosted → Group → permissions/metadata → consumer** in order to pinpoint root causes rather than trusting `BUILD SUCCESS` alone.

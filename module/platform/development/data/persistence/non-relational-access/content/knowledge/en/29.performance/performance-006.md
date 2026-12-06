@@ -1,28 +1,28 @@
-# Đối chiếu chỉ mục với câu truy vấn thay vì thêm chỉ mục theo cảm tính
+# Aligning Indexes with Queries Instead of Adding Indexes by Intuition
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập các mô hình NoSQL khác nhau: **MongoDB** (document), **Redis** (key-value), **Cassandra** (wide-column) và **Neo4j** (graph). Khi một truy vấn chậm, phản ứng thường thấy là “tạo thêm index”. Tuy nhiên, một index không phù hợp với **filter, cách sắp xếp, số lượng kết quả, data distribution và đường truy cập thực tế** có thể không được query planner dùng, hoặc làm chậm đường ghi, tăng dung lượng và chi phí bảo trì mà không mang lại lợi ích đáng kể.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access diverse NoSQL models: **MongoDB** (document), **Redis** (key-value), **Cassandra** (wide-column), and **Neo4j** (graph). When a query is slow, the reflex is often "add another index." However, an index misaligned with **filters, sort order, result count, data distribution, and actual access paths** may be ignored by the query planner, or may slow down writes, increase storage, and raise maintenance costs without meaningful benefit.
 
-Chủ đề của chương **Hiệu năng** là:
+The theme of the **Performance** chapter is:
 
-> **Đối chiếu chỉ mục với câu truy vấn thay vì thêm chỉ mục theo cảm tính**: bắt đầu từ bằng chứng về workload, giải thích tại sao một cấu trúc tra cứu có thể phục vụ query, đo hiệu quả trước/sau và chỉ giữ chỉ mục đáp ứng mục tiêu đã xác minh.
+> **Align indexes with queries instead of adding indexes by intuition**: start from workload evidence, explain why a lookup structure can serve the query, measure before-and-after impact, and keep only indexes that meet verified goals.
 
-Đặc biệt, **“chỉ mục” không đồng nghĩa với cùng một cơ chế trên mọi NoSQL**. MongoDB dùng index trên document fields và query planner; Cassandra dựa trước hết vào **partition key và clustering order** rồi mới cân nhắc indexing khác; Redis thường thiết kế key, Hash/Set/Sorted Set hoặc một công cụ tìm kiếm phù hợp; Neo4j dùng index/constraint để **tìm node khởi đầu** và dùng các quan hệ để duyệt graph. Không thể copy một “best practice index” từ MongoDB sang Cassandra hay Neo4j mà không đổi cách nghĩ về query.
+In particular, **"index" does not mean the same mechanism across all NoSQL stores**. MongoDB uses indexes over document fields with a query planner; Cassandra relies first on **partition keys and clustering order** before considering secondary indexing; Redis typically models keys, Hashes/Sets/Sorted Sets, or a dedicated search engine; Neo4j uses indexes/constraints to **locate starting nodes** and traverses relationships across the graph. You cannot copy an "index best practice" from MongoDB to Cassandra or Neo4j without changing how you think about queries.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Lập **query inventory** gồm filter, sort, projection, limit, tần suất, cardinality và SLO, thay vì bắt đầu từ danh sách field của entity.
-- Thiết kế và đánh giá **MongoDB single/compound/partial/multikey/unique/TTL indexes**, hiểu equality–sort–range (ESR) cùng ngoại lệ và đọc `explain("executionStats")`.
-- Chọn Cassandra **partition key, clustering keys, time bucket** theo truy vấn; biết khi nào secondary indexing/Storage-Attached Index (SAI) có ích và khi nào cần bảng theo access pattern.
-- Thiết kế Redis **key namespace, Set/Sorted Set, materialized lookup**, phân biệt một tra cứu key giá rẻ với việc quét `SCAN`/`KEYS` hoặc tìm kiếm thực sự.
-- Dùng Neo4j **range/text/full-text/constraint indexes**, đọc `EXPLAIN`/`PROFILE` và hiểu tại sao một index tốt không tự chữa graph expansion quá lớn.
-- Triển khai Java driver queries có giới hạn, so sánh **p50/p95/p99, CPU/IO, keys/docs examined, DB hits, memory, write amplification** trước/sau.
-- Vận hành vòng đời index: xây dựng trong môi trường an toàn, tránh trùng lặp, theo dõi hiệu quả, rollback và kiểm tra regression.
+- Build a **query inventory** capturing filters, sorts, projections, limits, frequency, cardinality, and SLOs rather than starting from an entity's field list.
+- Design and evaluate **MongoDB single/compound/partial/multikey/unique/TTL indexes**, understand Equality–Sort–Range (ESR) along with its exceptions, and read `explain("executionStats")`.
+- Choose Cassandra **partition keys, clustering keys, and time buckets** per query; know when secondary indexing / Storage-Attached Index (SAI) helps and when an access-pattern-specific table is needed.
+- Design Redis **key namespaces, Sets/Sorted Sets, and materialized lookups**, distinguishing cheap key lookups from `SCAN`/`KEYS` sweeps or true search.
+- Use Neo4j **range/text/full-text/constraint indexes**, read `EXPLAIN`/`PROFILE`, and recognize why a good index alone cannot cure huge graph expansions.
+- Implement bounded Java driver queries and compare **p50/p95/p99, CPU/IO, keys/docs examined, DB hits, memory, and write amplification** before and after.
+- Manage the index lifecycle: build safely, avoid duplicates, monitor effectiveness, roll back, and run regression checks.
 
-Ví dụ trong bài là hướng dẫn học thuật cho Java và NoSQL, không phải script tự động áp dụng ở production. Dùng đúng phiên bản database/driver, dữ liệu test được cách ly, cấu hình authentication/TLS và phương án rollback. **Không chạy `DROP INDEX`, `CREATE INDEX` nặng hay `PROFILE` gây tải lớn trên production mà không có change control và resource budget.**
+Examples in this lesson are educational guides for Java and NoSQL, not automated scripts for production. Match database/driver versions, isolate test data, configure authentication/TLS, and prepare rollback plans. **Do not run `DROP INDEX`, heavy `CREATE INDEX`, or expensive `PROFILE` in production without change control and a resource budget.**
 
-## 1. Một truy vấn chậm không chứng minh “thiếu index”
+## 1. A Slow Query Does Not Prove "Missing Index"
 
-Giả sử API bán hàng:
+Suppose a commerce API has:
 
 ~~~text
 GET /tenants/shop-a/orders?
@@ -32,15 +32,15 @@ GET /tenants/shop-a/orders?
     limit=30
 ~~~
 
-Business requirement:
+Business requirements:
 
-1. Chỉ trả Orders của **tenant đã được xác thực**.
-2. Chỉ lấy `status=PAID` và khoảng thời gian đã chọn.
-3. Sắp xếp theo `createdAt DESC, _id DESC` để có pagination ổn định.
-4. Trả tối đa 30 mục, không kéo cả collection vào bộ nhớ Java.
-5. p95 của endpoint dưới mục tiêu do đội vận hành công bố; ví dụ **200 ms**, không phải con số bắt buộc cho mọi hệ thống.
+1. Return Orders only for the **authenticated tenant**.
+2. Filter by `status=PAID` and the requested time window.
+3. Sort by `createdAt DESC, _id DESC` for stable pagination.
+4. Return at most 30 items without pulling the whole collection into Java memory.
+5. Endpoint p95 stays below the team's published target—for example **200 ms** (not a mandatory number for every system).
 
-MongoDB collection có 20 triệu documents, một tenant lớn chiếm 3 triệu. Đội ngũ thấy endpoint chậm và đề xuất:
+The MongoDB collection has 20 million documents, with one large tenant holding 3 million. Seeing the endpoint run slowly, the team proposes:
 
 ~~~javascript
 db.orders.createIndex({ status: 1 });
@@ -48,9 +48,9 @@ db.orders.createIndex({ createdAt: -1 });
 db.orders.createIndex({ tenantId: 1 });
 ~~~
 
-Ba single-field indexes có thể hữu ích ở những query khác, nhưng **không bảo đảm** giúp filter ba điều kiện và trả kết quả đúng thứ tự một cách hiệu quả. Query planner có thể phải đọc nhiều index entries, fetch nhiều documents, hoặc sort kết quả; index intersection không phải một phép màu thay thế compound index phù hợp với workload.
+Three single-field indexes may help other queries, yet **do not guarantee** efficient filtering across all three predicates while returning sorted output. The query planner might read many index entries, fetch many documents, or perform an in-memory sort; index intersection is not a magic substitute for a workload-aligned compound index.
 
-Một ứng viên cần **đo**, dựa trên query shape ở trên:
+A candidate worth **measuring**, based on the query shape above:
 
 ~~~javascript
 db.orders.createIndex(
@@ -59,47 +59,47 @@ db.orders.createIndex(
 );
 ~~~
 
-Ở đây `tenantId`/`status` là equality predicates, `createdAt` có thể là range và chính nó là trường sort đầu tiên, `_id` là tie-breaker. Thứ tự index hỗ trợ query cụ thể này dưới điều kiện phù hợp; nếu workload chủ yếu lọc theo `customerId` hoặc sort theo `totalMinor`, cần **ứng viên khác**, không mở rộng index cũ vô hạn.
+Here `tenantId` and `status` are equality predicates, `createdAt` can be a range and is also the primary sort field, and `_id` is the tie-breaker. This field order serves this specific query under suitable conditions; if another workload filters mainly by `customerId` or sorts by `totalMinor`, it needs a **separate candidate** rather than stretching the existing index indefinitely.
 
-### 1.1. Những nguyên nhân chậm khác cần loại trừ
+### 1.1. Other Causes of Slowness to Rule Out
 
-| Triệu chứng | Nguyên nhân khả dĩ ngoài index | Cách xác minh |
+| Symptom | Possible non-index cause | How to verify |
 | --- | --- | --- |
-| p99 tăng khi nhiều requests | Connection pool hết chỗ, queue, server saturation | Driver pool metrics, in-flight, DB CPU/IO |
-| p95 tốt nhưng client chậm | Network/TLS, JSON serialization, N+1 calls | Distributed traces theo từng bước |
-| Ít documents trả nhưng đọc rất nhiều | Index không chọn lọc, sort sai, filter sau fetch | Query plan, docs/keys examined |
-| Query mới chậm đột biến | Data skew, plan change, schema/index thay đổi | Query-shape logs và explain trên fixture |
-| Giao diện cuộn sâu càng chậm | `skip/offset` lớn hoặc scan toàn tập | Page-depth distribution, keyset pagination |
-| Chậm khi mới deploy | Pool warmup, cold cache, index build, compaction | Time series, cache miss, IO |
-| Bản ghi lớn/network nhiều | Projection trả quá nhiều fields, payload size | Response bytes, serialization, `projection` |
-| Các reads bị chặn bởi writes | Lock/transaction contention, hot shard/partition | Lock waits, retry, replication lag |
-| Không tìm thấy ngay sau write | Consistency/replication/refresh lag | Write/read concern, source version, freshness |
+| p99 rises under concurrent requests | Connection pool exhaustion, queues, server saturation | Driver pool metrics, in-flight count, DB CPU/IO |
+| p95 looks fine while client is slow | Network/TLS, JSON serialization, N+1 calls | Distributed traces per step |
+| Few docs returned yet many read | Non-selective index, mismatched sort, post-fetch filtering | Query plan, docs/keys examined |
+| Previously fast query suddenly slows | Data skew, plan change, schema/index change | Query-shape logs and explain on realistic fixtures |
+| Scrolling deeper gets slower | Large `skip/offset` or full-set scan | Page-depth distribution, keyset pagination |
+| Slow right after deploy | Pool warm-up, cold cache, index build, compaction | Time series, cache misses, I/O |
+| Large records / heavy network | Projection returning too many fields, payload size | Response bytes, serialization, `projection` |
+| Reads blocked by writes | Lock/transaction contention, hot shard/partition | Lock waits, retries, replication lag |
+| Not visible immediately after write | Consistency/replication/refresh lag | Write/read concern, source version, freshness |
 
-Nếu p99 do **DB pool chờ 800 ms** còn execution server chỉ 8 ms, thêm index có thể không giải quyết nút thắt chính. Nếu Cassandra đang đọc một hot partition với hàng triệu rows, tạo thêm secondary index có thể còn gây hại.
+If p99 is caused by **800 ms DB pool wait** while server execution is 8 ms, adding an index will not fix the primary bottleneck. If Cassandra is reading a hot partition with millions of rows, adding a secondary index can actually make matters worse.
 
-### 1.2. Quy tắc bằng chứng
+### 1.2. Evidence Rule
 
-Một đề xuất chỉ mục chỉ được coi là đầy đủ khi trả lời:
+An index proposal is complete only when it answers:
 
 ~~~text
-Query shape nào cần cải thiện?
+Which query shape needs improvement?
    |
-   +-- Tần suất và ảnh hưởng SLO?
-   +-- Filter / join-like traversal / sort / limit nào?
-   +-- Độ chọn lọc và dữ liệu thực?
-   +-- Index access path kỳ vọng là gì?
-   +-- EXPLAIN/PROFILE trước và sau?
-   +-- Chi phí ghi, RAM/disk và vận hành?
-   +-- Đánh giá rollback/regression?
+   +-- Frequency and SLO impact?
+   +-- Which filters / traversals / sorts / limits?
+   +-- Selectivity and actual data distribution?
+   +-- Expected index access path?
+   +-- Before-and-after EXPLAIN/PROFILE?
+   +-- Write, RAM/disk, and operational costs?
+   +-- Rollback/regression assessment?
 ~~~
 
-Không dùng “field này được truy cập nhiều” hoặc “đã có index nên chắc nhanh” làm bằng chứng.
+Never cite "this field is accessed often" or "there's already an index so it must be fast" as evidence.
 
-## 2. Query inventory: nguồn dữ liệu đầu vào cho việc chọn index
+## 2. Query Inventory: The Input Dataset for Index Selection
 
-### 2.1. Thống kê theo **query shape**, không chỉ endpoint
+### 2.1. Catalog by **Query Shape**, Not Merely Endpoint
 
-Một endpoint có thể có nhiều tổ hợp filters:
+One endpoint can issue multiple filter combinations:
 
 ~~~text
 Q1: tenantId=? AND status=?
@@ -122,76 +122,76 @@ Q5: tenantId=? AND totalMinor>=?
     LIMIT 30
 ~~~
 
-Q1, Q2 và Q5 **không có cùng access pattern** dù đều đọc `orders`. Dựng một index gồm mọi field `tenantId,status,customerId,orderId,totalMinor,createdAt` có thể rất lớn mà vẫn không phục vụ các prefix/sort mong muốn.
+Q1, Q2, and Q5 **do not share the same access pattern** even though all read `orders`. Building one giant index over `tenantId,status,customerId,orderId,totalMinor,createdAt` can be huge while still failing to serve the desired prefixes and sorts.
 
-**Query shape** là một cách mô tả đã chuẩn hóa: tên field, kiểu operator, sort, projection, limit/cursor và tenant/access scope; các giá trị cụ thể có thể được thay bằng placeholder. Cần phân biệt cùng shape nhưng **độ chọn lọc khác lớn**: `status=PAID` trong tenant nhỏ và tenant rất lớn có thể có latency khác đáng kể.
+A **query shape** is a normalized description: field names, operator types, sort, projection, limit/cursor, and tenant/access scope, with concrete values replaced by placeholders. Also distinguish identical shapes with **vastly different selectivity**: `status=PAID` in a small tenant versus a huge tenant can exhibit very different latencies.
 
-### 2.2. Query inventory có thể ghi theo bảng
+### 2.2. Recording a Query Inventory Table
 
-| Shape | Predicates | Sort/limit | Tần suất và kỳ vọng | Nguồn dữ liệu |
+| Shape | Predicates | Sort/limit | Frequency & expectation | Data source |
 | --- | --- | --- | --- | --- |
-| Q1 Order listing | Tenant + status equality; date range | Newest first, 30 | Rất thường xuyên; p95 read SLO | MongoDB source |
-| Q2 Customer history | Tenant + customer equality | Newest first, 20 | Trung bình; page sâu cần cursor | Cassandra/history hoặc MongoDB |
+| Q1 Order listing | Tenant + status equality; date range | Newest first, 30 | Very frequent; p95 read SLO | MongoDB source |
+| Q2 Customer history | Tenant + customer equality | Newest first, 20 | Moderate; deep pages need cursor | Cassandra/history or MongoDB |
 | Q3 Exact Order | Tenant + orderId equality | 1 | Critical lookup | MongoDB authority |
-| Q4 Dashboard count | Tenant + status equality | Count | Ít hơn; độ trễ có thể chấp nhận | Aggregate/materialized view |
-| Q5 Product graph | Product label + sku equality, traverse edges | Top K recommendations | Bị giới hạn expansion | Neo4j |
-| Q6 Session lookup | Fully scoped Redis key | 1 | Rất cao, TTL | Redis cache |
+| Q4 Dashboard count | Tenant + status equality | Count | Less frequent; relaxed latency acceptable | Aggregate/materialized view |
+| Q5 Product graph | Product label + sku equality, traverse edges | Top K recommendations | Bounded expansion | Neo4j |
+| Q6 Session lookup | Fully scoped Redis key | 1 | Very high, TTL | Redis cache |
 
-Tần suất nên lấy từ traces, metrics hoặc query logging trong phạm vi privacy cho phép, không bịa một “top query” vì nhìn thấy nó trong code. Ghi cả số liệu **request rate, p95/p99, scan count, return count, payload size, source version và write ratio**.
+Gather frequencies from traces, metrics, or query logs within privacy rules rather than inventing a "top query" just from reading code. Record **request rate, p95/p99, scan count, return count, payload size, source version, and write ratio**.
 
-### 2.3. Không log nguyên dữ liệu nhạy cảm để lập inventory
+### 2.3. Never Log Sensitive Raw Data to Build an Inventory
 
-Một trace chứa nguyên `customerId`, filter PII hoặc raw Cassandra partition key có thể gây rò dữ liệu. Ghi **shape IDs**, tên collection/table/command và thống kê được phép; không đưa raw IDs vào metric labels có cardinality cao. Nếu cần xét data skew, dùng thống kê phân phối được xử lý theo privacy policy.
+A trace carrying raw `customerId`, PII filters, or raw Cassandra partition keys can leak data. Log **shape IDs**, collection/table/command names, and permitted statistics; keep raw IDs out of high-cardinality metric labels. If studying data skew, use distribution statistics processed per privacy policy.
 
-### 2.4. Xếp ưu tiên theo hiệu quả tổng thể
+### 2.4. Prioritize by Overall Impact
 
-Mỗi index đề xuất có chi phí vận hành và write amplification, nên ưu tiên query shapes gây đau thực:
+Every proposed index carries operational cost and write amplification, so prioritize query shapes causing real pain:
 
 ~~~text
 Priority ≈ frequency × impact × addressability
            (subject to correctness/security and index cost)
 ~~~
 
-Đây là công thức tư duy, **không phải công thức xếp hạng định lượng chuẩn**. Một truy vấn ít gọi nhưng làm timeout checkout có thể quan trọng hơn một list query gọi thường xuyên nhưng nhanh. Query phục vụ source-of-truth/authorization có ưu tiên correctness trước latency.
+This is a thinking aid, **not a formal quantitative ranking formula**. A rarely called query that times out checkout can outweigh a fast, frequent list query. Queries serving source-of-truth or authorization prioritize correctness over latency.
 
-## 3. Phân tích predicates, cardinality, sort và projection
+## 3. Analyzing Predicates, Cardinality, Sort, and Projection
 
-### 3.1. Equality, range và sort không hoán đổi tùy tiện
+### 3.1. Equality, Range, and Sort Are Not Arbitrarily Interchangeable
 
 - **Equality:** `tenantId = "shop-a"`, `status = "PAID"`, `customerId = "C-15"`.
 - **Range:** `createdAt >= t1 AND createdAt < t2`, `totalMinor >= 1000000`.
-- **Sort:** `createdAt DESC, _id DESC` hoặc `totalMinor ASC`.
-- **Projection:** chỉ lấy `orderId,status,createdAt` thay vì document lớn có nested items/PII.
-- **Limit/cursor:** lấy top 20/30 hay quét toàn bộ dữ liệu; dùng keyset sau một tie-breaker ổn định.
+- **Sort:** `createdAt DESC, _id DESC` or `totalMinor ASC`.
+- **Projection:** fetch only `orderId,status,createdAt` instead of large documents with nested items/PII.
+- **Limit/cursor:** take top 20/30 vs scanning all data; use keyset pagination after a stable tie-breaker.
 
-Một index có thể giúp thu hẹp search space cho equality, đọc ranges có thứ tự, hoặc tránh blocking sort. Nó không thay việc **giới hạn số kết quả** và thiết kế pagination.
+An index can narrow the search space for equality, read ranges in order, or avoid a blocking sort. It does not replace **bounding result counts** and designing pagination.
 
-### 3.2. Selectivity và phân phối dữ liệu
+### 3.2. Selectivity and Data Distribution
 
-**Selectivity** mô tả khả năng một điều kiện loại bớt bản ghi:
+**Selectivity** describes how strongly a predicate filters out records:
 
 ~~~text
 20,000,000 orders
   tenantId = shop-a      -> 3,000,000
-  status   = PAID        -> 1,500,000 trong shop-a
-  createdAt trong 1 ngày -> 4,000 trong tập còn lại
-  LIMIT 30               -> chỉ cần 30 phù hợp theo sort
+  status   = PAID        -> 1,500,000 in shop-a
+  createdAt in 1 day     -> 4,000 in remaining set
+  LIMIT 30               -> need only 30 matching in sort order
 ~~~
 
-Nếu filter `status=PAID` xuất hiện ở gần 90% dữ liệu, single-field index trên `status` có thể không đem lại lợi ích như dự đoán. Một index kết hợp tenant/status/date/sort có thể tốt hơn cho Q1, nhưng cần đo plan và chi phí.
+If `status=PAID` matches nearly 90% of rows, a single-field index on `status` may yield far less benefit than expected. A compound index over tenant/status/date/sort may serve Q1 better, though plan and write cost must still be measured.
 
-**Các con số trên chỉ là ví dụ.** Cardinality thống kê không được suy tự động từ số tenants; dữ liệu rất lệch (một “hot tenant”) khiến average không phản ánh p99. Một index tốt ở test với 1.000 records có thể không còn tốt ở production với 100 triệu documents.
+**These numbers are illustrative only.** Cardinality cannot be extrapolated naively from tenant counts; heavy skew (a "hot tenant") makes averages hide p99. An index that shines on 1,000 test rows may fail in production with 100 million documents.
 
-### 3.3. Tỷ lệ `examined/returned` là manh mối, không phải tiêu chuẩn duy nhất
+### 3.3. The `examined/returned` Ratio Is a Clue, Not the Sole Standard
 
 ~~~text
 Plan A: docsExamined=400000; nReturned=30
 Plan B: docsExamined=30;     nReturned=30
 ~~~
 
-Plan B có vẻ tốt hơn về **khối lượng đọc documents**, nhưng phải đo cả `keysExamined`, sorted/covered path, bytes, CPU, memory và latency. Một index-only scan nhiều keys có thể rẻ hơn một full document fetch nhỏ hơn trong một workload, và plan có thể thay khi data distribution khác. Không đặt luật `ratio < 10` như một chuẩn áp dụng cho mọi query.
+Plan B looks better in **documents read**, yet you must also inspect `keysExamined`, sorted/covered paths, bytes, CPU, memory, and latency. An index-only scan over many keys can be cheaper than fewer full-document fetches in some workloads, and plans can flip as data distributions shift. Do not enforce a blanket `ratio < 10` rule across every query.
 
-### 3.4. Projection giảm dữ liệu truyền, đôi khi cho covered query
+### 3.4. Projection Reduces Wire Data and Sometimes Enables Covered Queries
 
 ~~~javascript
 db.orders.find(
@@ -200,22 +200,22 @@ db.orders.find(
 ).sort({ createdAt: -1 }).limit(30);
 ~~~
 
-Trong MongoDB, nếu index chứa đủ các trường dùng bởi filter/sort/projection và điều kiện khác phù hợp, query **có thể** được phục vụ từ index mà không fetch full documents (**covered query**). `_id: 0` tránh phải trả `_id` khi index không chứa field này, nhưng “có đủ field trong index” **chưa chắc** được planner sử dụng như covered trong mọi multikey/shard/query operator case. Phải kiểm tra `explain` thực tế, đặc biệt stage `FETCH` và `totalDocsExamined`.
+In MongoDB, if an index contains all fields used by the filter, sort, and projection and other conditions permit, the query **can** be served directly from the index without fetching full documents (**covered query**). `_id: 0` avoids needing `_id` when it is absent from the index, yet "all fields exist in the index" **does not guarantee** the planner uses a covered path in all multikey, sharded, or operator scenarios. Always inspect `explain`, specifically `FETCH` stages and `totalDocsExamined`.
 
-### 3.5. Index không thay data model
+### 3.5. Indexes Do Not Replace Data Modeling
 
-Một query luôn cần “những Order mới nhất của customer theo tháng” có thể phù hợp với Cassandra table keyed theo customer+month hơn một table keyed theo Order ID. Redis cache key của Order ID không giúp trả “top 20 Orders newest” nếu chưa duy trì Sorted Set theo customer. Neo4j index trên `Order.status` không thay việc ràng buộc traversal paths. **Truy vấn định hình cách tổ chức dữ liệu**, không chỉ bổ sung index.
+A query always asking for "a customer's newest Orders by month" may fit a Cassandra table keyed by customer+month better than one keyed by Order ID. A Redis cache keyed by Order ID cannot return "top 20 newest Orders" unless a Sorted Set per customer is maintained. A Neo4j index on `Order.status` does not replace constraining traversal paths. **Queries shape data organization**, not merely index lists.
 
-## 4. Quy trình 6 bước trước khi tạo bất kỳ index nào
+## 4. A 6-Step Workflow Before Creating Any Index
 
-1. **Mô tả query bằng code/shape thật.** Ghi full filter, sort, projection, pagination, tenant context và consistency requirement.
-2. **Thu baseline.** Tập dữ liệu gần production, nhiều phân phối/tenants; đo driver queue wait, DB execution, p95/p99 và resource use.
-3. **Đọc access plan.** MongoDB `explain`, Neo4j `PROFILE`, Cassandra partition/clustering key analysis + tracing khi phù hợp, Redis commands/access pattern.
-4. **Đề xuất candidate index/data structure.** Nêu chính xác vì sao nó giảm scan hoặc sort; nêu chi phí write/memory và những query khác chịu ảnh hưởng.
-5. **Thử A/B trước/sau trong môi trường kiểm soát.** Cùng workload, input, topology và dữ liệu, có warmup; kiểm tra cả writes, contention và correctness.
-6. **Triển khai, theo dõi, loại bỏ nếu không còn cần.** Tạo index theo rollout có kiểm soát; theo dõi plan regression, latency, size, write amplification; chỉ drop index khi có bằng chứng không phục vụ workload/ràng buộc đúng đắn.
+1. **Specify the query using real code/shape.** Record full filters, sort, projection, pagination, tenant context, and consistency requirements.
+2. **Capture a baseline.** Use production-like data across skewed distributions/tenants; measure driver queue wait, DB execution, p95/p99, and resource usage.
+3. **Read the access plan.** MongoDB `explain`, Neo4j `PROFILE`, Cassandra partition/clustering analysis plus tracing when appropriate, Redis commands/access patterns.
+4. **Propose candidate indexes/data structures.** State exactly why they reduce scans or sorts, along with write/memory costs and other affected queries.
+5. **Run controlled before/after A/B tests.** Keep workload, inputs, topology, and data constant, including warm-up; test writes, contention, and correctness too.
+6. **Deploy, monitor, and remove if obsolete.** Build indexes via controlled rollouts; monitor plan regressions, latency, size, and write amplification; drop indexes only with evidence they serve no workload or constraint.
 
-### 4.1. Phiếu đề xuất chỉ mục
+### 4.1. Index Proposal Record
 
 ~~~yaml
 proposal: order-list-query-q1
@@ -239,23 +239,23 @@ baselineRequired:
 rollbackPlan: "Validate plan/regression before dropping proposed index"
 ~~~
 
-Đây là mẫu **review kỹ thuật**, không phải format mà MongoDB tự hiểu. Trường cần thêm trong production: query frequency, dataset shape, change ticket, migration owner, maintenance window, test evidence, shard/replica impact và index uniqueness/constraint dependency.
+This is a **technical review template**, not a format MongoDB executes. Production proposals should also capture query frequency, dataset shape, change ticket, migration owner, maintenance window, test evidence, shard/replica impact, and uniqueness/constraint dependencies.
 
-## 5. MongoDB: chọn index theo predicate và thứ tự sắp xếp
+## 5. MongoDB: Choosing Indexes by Predicates and Sort Order
 
-MongoDB hỗ trợ nhiều loại index và có query planner chọn access plan. Nền tảng là: **một compound index có thứ tự field cụ thể**, không phải một tập cột không có thứ tự. Index `{a:1,b:1,c:-1}` không tương đương về khả năng phục vụ mọi query với `{c:-1,a:1,b:1}`.
+MongoDB supports multiple index types and uses a query planner to pick access plans. Fundamentally, **a compound index has a specific field order**, not an unordered set of columns. Index `{a:1,b:1,c:-1}` does not serve the same queries identically to `{c:-1,a:1,b:1}`.
 
-### 5.1. Equality – Sort – Range (ESR) là điểm bắt đầu
+### 5.1. Equality – Sort – Range (ESR) as a Starting Point
 
-Một quy tắc tư duy hữu ích cho compound index:
+A helpful mental guideline for compound indexes:
 
-- **E — Equality**: các trường được so sánh bằng, ví dụ `tenantId`, `status`.
-- **S — Sort**: các trường dùng để trả kết quả theo thứ tự, ví dụ `createdAt DESC, _id DESC`.
-- **R — Range**: các điều kiện khoảng hoặc các predicates cần index bounds.
+- **E — Equality**: fields matched by equality, such as `tenantId`, `status`.
+- **S — Sort**: fields ordering returned results, such as `createdAt DESC, _id DESC`.
+- **R — Range**: range predicates or predicates requiring index bounds.
 
-ESR **không phải luật bắt buộc áp dụng bất chấp dữ liệu**. Khi range rất chọn lọc và sort rất ít lợi ích, thứ tự **ERS** có thể hiệu quả hơn. Khi sort nằm trên chính field của range, một index vẫn có thể quét theo thứ tự và giới hạn khoảng. Một số `$in`/`$regex`/sort/array cases có nuance theo operator/version; dùng `explain` cùng dữ liệu đại diện để quyết định.
+ESR **is not a rigid law applied regardless of data**. When a range is highly selective and sorting yields little benefit, **ERS** order can perform better. When sorting uses the range field itself, one index can scan in order while bounding the range. Certain `$in`/`$regex`/sort/array cases carry operator- and version-specific nuances; test with `explain` on representative data to decide.
 
-### 5.2. Ví dụ Q1: tenant + status + date + sort
+### 5.2. Example Q1: Tenant + Status + Date + Sort
 
 ~~~javascript
 const filter = {
@@ -277,7 +277,7 @@ db.orders.find(filter, {
 .limit(30);
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~javascript
 db.orders.createIndex(
@@ -286,11 +286,11 @@ db.orders.createIndex(
 );
 ~~~
 
-**Lập luận:** Equality trên `tenantId/status` tạo prefix; `createdAt` tạo bounded scan và sort theo thời gian giảm dần; `_id` giải quyết tie-break khi nhiều Orders có cùng timestamp. `totalMinor` không có trong index nên query có thể cần `FETCH` để lấy trường này. Nếu thêm `totalMinor` vào index chỉ để covered query, hãy cân nhắc index bytes và write amplification; không mặc định “covering mọi trường” tốt hơn.
+**Rationale:** Equality on `tenantId`/`status` forms the prefix; `createdAt` provides a bounded scan and descending time sort; `_id` breaks ties when Orders share timestamps. `totalMinor` is absent from the index, so the query may require a `FETCH` stage. Before adding `totalMinor` just for a covered query, weigh index bytes and write amplification; do not assume "covering every field" is always better.
 
-Nếu API cần **trạng thái bất kỳ** mà không có `status` predicate, index bắt đầu `tenantId,status` có thể không hỗ trợ sort toàn tenant theo `createdAt` như mong muốn vì thứ tự bị phân nhóm theo status. Cần tách Q1 “có status” và một query “không status” thành các shapes khác nhau.
+If the API allows **any status** by omitting the `status` predicate, an index starting with `tenantId,status` cannot support sorting the whole tenant by `createdAt` in the same way because ordering is grouped by `status`. Treat Q1 "with status" and a query "without status" as distinct query shapes.
 
-### 5.3. Ví dụ Q2: lịch sử theo customer
+### 5.3. Example Q2: Customer History
 
 ~~~javascript
 db.orders.find({
@@ -301,7 +301,7 @@ db.orders.find({
 .limit(20);
 ~~~
 
-Một index phục vụ query này tốt hơn:
+A better index for this query:
 
 ~~~javascript
 db.orders.createIndex(
@@ -310,9 +310,9 @@ db.orders.createIndex(
 );
 ~~~
 
-Index Q1 có `status` trước `createdAt` nên **không phải lựa chọn mặc định tốt** cho Q2 không lọc status/customer. Hai indexes trông tương tự nhưng phục vụ hai access patterns khác nhau. Có thể chọn giữ cả hai khi có bằng chứng workload đủ quan trọng và write cost chấp nhận được.
+Q1's index places `status` before `createdAt` and omits `customerId`, so it is **not a good default** for Q2. Two similar-looking indexes serve two different access patterns. Keep both only when workload evidence justifies it and write cost is acceptable.
 
-### 5.4. Ví dụ Q3: tra chính xác Order theo business ID
+### 5.4. Example Q3: Exact Order Lookup by Business ID
 
 ~~~javascript
 db.orders.findOne({
@@ -321,7 +321,7 @@ db.orders.findOne({
 });
 ~~~
 
-Nếu Order phải unique trong một tenant:
+If Orders must be unique within a tenant:
 
 ~~~javascript
 db.orders.createIndex(
@@ -330,15 +330,15 @@ db.orders.createIndex(
 );
 ~~~
 
-Đây vừa là **access path cho exact lookup** vừa là **ràng buộc đúng đắn**. Không đề xuất drop index này chỉ vì `$indexStats` báo ít reads nếu các writers/unique constraints vẫn phụ thuộc vào nó. Tạo unique index trên dữ liệu cũ có duplicates sẽ thất bại; phải rà dữ liệu và kế hoạch xử lý trước.
+This serves as both an **exact lookup path** and a **correctness constraint**. Never propose dropping it just because `$indexStats` shows low reads if writers or uniqueness guarantees depend on it. Creating a unique index over existing data with duplicates will fail; audit and clean data beforehand.
 
-### 5.5. Phân biệt index trên `_id` và business identifier
+### 5.5. Distinguishing `_id` Indexes from Business Identifiers
 
-MongoDB có `_id` index được tạo mặc định cho collection thông thường. Nếu `_id` thực sự là globally unique order key theo thiết kế, một lookup `_id` có thể đã tối ưu. Nhưng nếu `_id` là ObjectId còn `orderId` và `tenantId` là business keys riêng, index `_id` **không tự tối ưu** query theo `tenantId,orderId`. Đừng tạo duplicate index cho cùng key chỉ vì không nhận diện `_id` đã tồn tại.
+MongoDB automatically creates an `_id` index on regular collections. If `_id` is itself the globally unique order key by design, an `_id` lookup is already indexed. However, if `_id` is an `ObjectId` while `orderId` and `tenantId` are separate business keys, the `_id` index **does not optimize** `(tenantId, orderId)` queries. Also avoid creating duplicate indexes on the same key out of forgetting `_id` already exists.
 
-## 6. MongoDB: đọc `explain` thay vì nhìn tên index
+## 6. MongoDB: Read `explain` Instead of Trusting Index Names
 
-Một index chỉ có ích nếu **query planner thật sự chọn một execution path hiệu quả**. Dùng `explain("executionStats")` trên dữ liệu production-like trong môi trường cho phép:
+An index helps only if the **query planner actually selects an efficient execution path**. Run `explain("executionStats")` on production-like data in an authorized environment:
 
 ~~~javascript
 db.orders.find({
@@ -354,51 +354,51 @@ db.orders.find({
 .explain("executionStats");
 ~~~
 
-### 6.1. Những trường/stage quan trọng
+### 6.1. Key Fields and Stages
 
-| Thành phần | Nghĩa thực tế | Cách dùng khi review |
+| Component | Practical meaning | How to use in review |
 | --- | --- | --- |
-| `COLLSCAN` | Đọc collection theo scan path | Có thể hợp lệ khi dataset nhỏ hoặc query trả phần lớn data; nguy hiểm với selectivity cao, lớn |
-| `IXSCAN` | Quét B-tree index keys theo bounds | Kiểm tra index name, bounds và số keys xét |
-| `FETCH` | Đọc full documents sau khi tìm bằng index | Đôi khi cần thiết do projection/predicates, không tự động là lỗi |
-| `SORT` | Stage sắp xếp ngoài index order | Với top-K latency có thể đáng tối ưu; kiểm tra memory/spill |
-| `LIMIT`/`SKIP` | Cắt kết quả/phân trang | `SKIP` lớn vẫn có thể bỏ qua nhiều entries |
-| `totalKeysExamined` | Số index keys được xét trong execution | So với nReturned và workload |
-| `totalDocsExamined` | Số full documents được xét | Thấp hơn thường tốt, nhưng chưa đủ kết luận |
-| `nReturned` | Số documents trả về | Kiểm tra bằng đúng limit/filter |
-| `executionTimeMillis` | Thời gian server đo cho execution trong giải thích | Không bằng p99 HTTP end-to-end |
+| `COLLSCAN` | Collection scan | Can be valid on tiny datasets or queries returning most data; risky with high selectivity on large collections |
+| `IXSCAN` | B-tree index scan within bounds | Check index name, bounds, and examined keys |
+| `FETCH` | Loads full documents after index lookup | Often required by projection/predicates; not automatically a bug |
+| `SORT` | In-memory/external sort outside index order | Worth optimizing for top-K latency; check memory/spill |
+| `LIMIT`/`SKIP` | Caps/paginates results | Large `SKIP` still scans/discards many entries |
+| `totalKeysExamined` | Index keys inspected during execution | Compare against `nReturned` and workload |
+| `totalDocsExamined` | Full documents inspected | Lower is usually better, though insufficient alone |
+| `nReturned` | Documents returned | Verify matches limit/filter |
+| `executionTimeMillis` | Server-measured execution time inside explain | Not equal to end-to-end HTTP p99 |
 
-Cấu trúc JSON của explain có thể khác theo MongoDB version, sharding và SBE/classic engine: stage names nằm ở cây khác nhau. Không viết monitoring dựa trên một đường JSON cố định rồi kết luận “không có IXSCAN” khi engine chỉ biểu diễn khác.
+Explain JSON structures vary across MongoDB versions, sharding, and SBE/classic engines: stage trees can differ. Never build monitoring assertions tied to a rigid JSON path and declare "no IXSCAN" when the engine merely formats stages differently.
 
-### 6.2. Một kết quả *minh họa* trước/sau
+### 6.2. An *Illustrative* Before/After Result
 
-| Chỉ số | Trước index | Sau index |
+| Metric | Before index | After index |
 | --- | ---: | ---: |
 | `nReturned` | 30 | 30 |
-| `totalDocsExamined` | 1.500.000 | 30 |
-| `totalKeysExamined` | 0 hoặc nhiều (tùy plan) | 30–vài trăm |
-| Plan chủ đạo | `COLLSCAN` + `SORT` | Bounded `IXSCAN` + `FETCH` |
-| Server execution time | 1.200 ms | 12 ms |
-| HTTP p95 | 1.650 ms | 95 ms |
+| `totalDocsExamined` | 1,500,000 | 30 |
+| `totalKeysExamined` | 0 or many (plan-dependent) | 30–a few hundred |
+| Dominant plan | `COLLSCAN` + `SORT` | Bounded `IXSCAN` + `FETCH` |
+| Server execution time | 1,200 ms | 12 ms |
+| HTTP p95 | 1,650 ms | 95 ms |
 
-**Đây là số liệu giả định để đọc bảng**, không phải benchmark đã chạy. Một migration thực phải nộp output explain/metrics có căn cứ, xem server/driver pool load và cùng điều kiện tải. Chỉ số p95 cải thiện có thể một phần do warm cache hoặc giảm background load; phải kiểm soát yếu tố này.
+**These are hypothetical numbers for practicing table interpretation**, not a real benchmark. Actual migrations must submit verified explain/metric outputs while tracking server/driver pool load under identical traffic. Part of a p95 improvement can come from warm caches or lower background load; control for those factors.
 
-### 6.3. Query planner có thể không chọn index bạn vừa tạo
+### 6.3. Why the Query Planner Might Ignore Your New Index
 
-Các lý do:
+Reasons include:
 
-- Index không khớp prefix/equality/sort của query shape.
-- Filter không chọn lọc (quá nhiều documents match).
-- Một index khác hợp lý hơn ở data distribution hiện tại.
-- Query chứa operator khiến một phần bounds khó tận dụng.
-- Thứ tự sort/direction không tương thích với compound index path.
-- Partial index predicate không được query thể hiện/không bảo đảm đúng subset.
-- Query có collation khác với index collation, hoặc type không nhất quán.
-- Planner/cache quyết định dựa trên thống kê/plan candidates; dữ liệu thay đổi làm kế hoạch khác.
+- The index does not match the query shape's prefix, equality predicates, or sort.
+- The filter is non-selective (too many documents match).
+- Another index is cheaper given current data distribution.
+- Query operators limit usable index bounds.
+- Sort direction/order is incompatible with the compound index path.
+- A partial index predicate is not implied by the query, so it cannot guarantee completeness.
+- Query collation differs from index collation, or field types are inconsistent.
+- Planner/plan cache decisions reflect statistics/candidate plans; changing data shifts plans.
 
-**Không ép `hint()` trong production ngay khi thấy index mới không được chọn.** Hãy giải thích lý do trước. `hint` có thể là công cụ thử nghiệm để so plan ứng viên ở staging; ép sai index sẽ khóa workload vào path kém hiệu quả khi dữ liệu hoặc schema đổi.
+**Do not force `hint()` in production the moment a new index goes unpicked.** Explain why first. `hint` can serve as a staging diagnostic to compare candidate plans; hardcoding the wrong index locks workloads into poor paths when data or schemas evolve.
 
-### 6.4. Dùng MongoDB Java Sync Driver để xem execution stats
+### 6.4. Inspecting Execution Stats via the MongoDB Java Sync Driver
 
 ~~~java
 import com.mongodb.ExplainVerbosity;
@@ -427,26 +427,26 @@ Document plan = orders.find(filter)
     .limit(30)
     .explain(ExplainVerbosity.EXECUTION_STATS);
 
-// Dùng plan trong test/tool nội bộ; không trả raw
-// explain chứa query parameters/metadata cho HTTP client.
+// Use plan in internal tests/tools; never return raw
+// explain output with query parameters/metadata to HTTP clients.
 ~~~
 
-`orders` là `MongoCollection<Document>` được DI tạo và quản lý đúng lifecycle; `authorizedTenantId` đến từ principal đã xác thực. API `explain(ExplainVerbosity.EXECUTION_STATS)` cần version MongoDB Java driver tương thích, và cấu trúc plan trả về phải kiểm tra theo server engine. Tránh chạy explain nặng mỗi HTTP request: dùng trong môi trường kiểm soát, kiểm thử/hồ sơ hiệu năng hoặc sampling có policy.
+`orders` is a lifecycle-managed `MongoCollection<Document>` via DI; `authorizedTenantId` comes from the verified principal. `explain(ExplainVerbosity.EXECUTION_STATS)` requires a compatible MongoDB Java driver version, and returned plan structure must match your server engine. Avoid running heavy explains on every HTTP request; restrict to controlled environments, tests/profiling, or policy-governed sampling.
 
-### 6.5. Bằng chứng phải xét cả truy vấn *không* có filter
+### 6.5. Evidence Must Cover Unfiltered Query Variants Too
 
-Nếu một controller cho phép `status` optional:
+If a controller makes `status` optional:
 
 ~~~text
 Q1: tenant=shop-a AND status=PAID, sort newest
 Q1b: tenant=shop-a, sort newest
 ~~~
 
-Index `{tenantId,status,createdAt,_id}` có thể phục vụ Q1 nhưng không hỗ trợ sort Q1b theo cách tương đương do một trường prefix bị bỏ qua. Cần đánh giá tần suất Q1b và có nên tạo `{tenantId,createdAt,_id}` hay thay product/API contract. Không tạo một index “toàn diện” mà không thử tất cả query shapes.
+Index `{tenantId,status,createdAt,_id}` serves Q1, yet does not support Q1b's sort equivalently because a prefix field (`status`) is omitted. Evaluate Q1b's frequency to decide whether to add `{tenantId,createdAt,_id}` or adjust the product/API contract. Never create an "all-purpose" index without testing every query shape.
 
-## 7. MongoDB: những giới hạn của compound index
+## 7. MongoDB: Limitations of Compound Indexes
 
-### 7.1. Prefix matters
+### 7.1. Prefix Matters
 
 Index:
 
@@ -454,17 +454,17 @@ Index:
 { tenantId: 1, customerId: 1, createdAt: -1 }
 ~~~
 
-Thường có thể khai thác prefix `tenantId` hoặc `tenantId,customerId`. Query chỉ lọc `customerId` mà không có tenantId có thể **không có một bounded prefix scan hiệu quả** theo cách mong muốn. Query chỉ sort `createdAt` trên toàn bộ collection cũng không được index trên giải quyết đơn giản.
+Typically leverages prefixes `tenantId` or `tenantId,customerId`. A query filtering only `customerId` without `tenantId` **cannot perform an efficient bounded prefix scan** in the intended way. Sorting by `createdAt` across the entire collection is likewise not solved simply by this index.
 
-**Thứ tự các equality fields** trong prefix có thể hoán đổi theo query patterns khi **đều** có equality, nhưng khả năng reuse cho những query khác (chỉ lọc một field) và dữ liệu skew có thể khác. Không đưa ra luật “field chọn lọc nhất luôn đi trước” cho mọi compound index; xét các prefixes thực tế.
+**Equality field order** in the prefix can be rearranged for queries that match **all** equality fields, yet reuse for single-field queries and skew behavior differ. Never apply a blanket "most selective field always goes first" rule to every compound index; examine actual prefixes.
 
-### 7.2. Sort direction và tie-breaker
+### 7.2. Sort Direction and Tie-Breakers
 
-Index `{ tenantId:1, createdAt:-1, _id:-1 }` có thể cho thứ tự newest-first trong một tenant. Một compound index có thể được quét ngược toàn phần, nhưng nếu query đảo chiều **chỉ một field** không tương thích với pattern, có thể cần sort stage. Test sort shape cụ thể và dùng tie-breaker như `_id` hoặc business unique key để pagination không bị đảo lung tung khi timestamps trùng nhau.
+Index `{ tenantId:1, createdAt:-1, _id:-1 }` delivers newest-first ordering within a tenant. A compound index can be scanned completely in reverse, yet reversing **only one field** incompatibly with the index pattern can force an in-memory sort stage. Test the exact sort shape and include a tie-breaker like `_id` or a unique business key so pagination stays deterministic across identical timestamps.
 
-### 7.3. Range nhiều trường có đánh đổi
+### 7.3. Multiple Range Predicates Involve Trade-Offs
 
-Truy vấn:
+Query:
 
 ~~~javascript
 db.orders.find({
@@ -474,29 +474,29 @@ db.orders.find({
 }).sort({ createdAt: -1 }).limit(20);
 ~~~
 
-Ứng viên A: `{tenantId:1,createdAt:-1,totalMinor:1}` ưu tiên thứ tự `createdAt` và có thể đọc nhiều records để lọc `totalMinor`. Ứng viên B: `{tenantId:1,totalMinor:1,createdAt:-1}` có thể thu hẹp theo amount trước nhưng khó phục vụ sort newest-first toàn bộ kết quả. Query frequency, selectivity và LIMIT quyết định tradeoff. Không có thứ tự trường “luôn nhanh” khi hai ranges cạnh tranh.
+Candidate A: `{tenantId:1,createdAt:-1,totalMinor:1}` prioritizes `createdAt` order and may inspect many records to filter `totalMinor`. Candidate B: `{tenantId:1,totalMinor:1,createdAt:-1}` narrows by amount first yet struggles to return all matches sorted newest-first without a sort stage. Query frequency, selectivity, and `LIMIT` determine the trade-off. There is no "always faster" field order when two ranges compete.
 
-### 7.4. Dữ liệu thiếu hoặc kiểu không đồng nhất
+### 7.4. Missing Data or Mixed Field Types
 
-Nếu `createdAt` lưu là BSON Date ở 90% documents nhưng string ở 10%, filter date range và index order có thể tạo kết quả khác mong đợi. Index không “sửa” schema inconsistency. Validation/migration và query tests theo type là tiền đề. Với `null`/missing fields, semantics của `exists`, sparse/partial indexes và operator choices cần test đúng.
+If `createdAt` is stored as a BSON `Date` in 90% of documents and a string in 10%, date-range filters and index order can yield unexpected results. Indexes do not "fix" schema inconsistencies. Validation, migrations, and type-consistent query tests are prerequisites. For `null`/missing fields, test `$exists`, sparse/partial index semantics, and operator choices carefully.
 
-### 7.5. Collation và text normalization
+### 7.5. Collation and Text Normalization
 
-Query tìm tên không phân biệt hoa/thường với collation khác default có thể không hưởng lợi từ index có collation không khớp. Một case-insensitive exact lookup có thể thiết kế normalized field `skuLower`/`emailNormalized` với unique index theo domain; thay đổi normalization là **data migration**, không chỉ thêm index. MongoDB text index và `$text` có semantics khác single-field B-tree indexes và không thay bộ máy tìm kiếm/vector index trong mọi trường hợp.
+Case-insensitive name queries using a non-default collation cannot benefit from an index with a mismatched collation. Case-insensitive exact lookups often store a normalized field (`skuLower`/`emailNormalized`) with a domain-appropriate unique index; adding normalization is a **data migration**, not just an index change. MongoDB text indexes and `$text` carry different semantics from B-tree indexes and do not replace dedicated search/vector engines in all cases.
 
-### 7.6. Không dùng index để che regex không có biên
+### 7.6. Do Not Mask Unanchored Regexes with Indexes
 
 ~~~javascript
 db.products.find({ name: /.*headphones.*/i });
 ~~~
 
-Một regex không anchored, case-insensitive có thể không tận dụng B-tree prefix một cách hiệu quả. Cân nhắc normalized prefix searches, text search hoặc search store chuyên dụng theo use case. Tạo index `{name:1}` mà không kiểm tra explain và lựa chọn analyzer là cách tối ưu theo cảm tính.
+An unanchored, case-insensitive regex cannot leverage B-tree prefix bounds effectively. Consider normalized prefix searches, text search, or a dedicated search store per use case. Creating `{name:1}` without checking `explain` or analyzer choices is pure guesswork.
 
-## 8. MongoDB: partial, sparse, multikey, covering, TTL và unique
+## 8. MongoDB: Partial, Sparse, Multikey, Covering, TTL, and Unique Indexes
 
-### 8.1. Partial index chỉ phục vụ query phù hợp với predicate
+### 8.1. Partial Indexes Serve Only Queries Matching the Predicate
 
-Nếu phần lớn documents là `ARCHIVED` và ứng dụng thường đọc các Order đang mở:
+If most documents are `ARCHIVED` and the application mainly queries open Orders:
 
 ~~~javascript
 db.orders.createIndex(
@@ -508,25 +508,25 @@ db.orders.createIndex(
 );
 ~~~
 
-Truy vấn phải ngụ ý điều kiện partial `status=ACTIVE`, nếu không planner **không thể mặc định** dùng index chỉ chứa ACTIVE documents vì sẽ bỏ sót dữ liệu hợp lệ:
+Queries must imply `status=ACTIVE`, or the planner **cannot default** to an index holding only ACTIVE documents because valid data would be missed:
 
 ~~~javascript
-// Candidate hợp điều kiện partial:
+// Matches partial condition:
 db.orders.find({ tenantId: "shop-a", status: "ACTIVE" })
   .sort({ createdAt: -1, _id: -1 }).limit(20);
 
-// Không được giả định index partial bao phủ all statuses:
+// Cannot assume partial index covers all statuses:
 db.orders.find({ tenantId: "shop-a" })
   .sort({ createdAt: -1, _id: -1 }).limit(20);
 ~~~
 
-Partial index có thể giảm disk và write overhead với subset nhỏ, nhưng đổi status từ ACTIVE sang ARCHIVED sẽ cập nhật index. Cần so lợi ích với query frequency và data distribution; đừng tạo hai partial indexes cho mọi status nếu bản chất đang tái tạo full index bằng cách phức tạp hơn.
+Partial indexes save disk and write overhead on small subsets, though transitioning status from `ACTIVE` to `ARCHIVED` updates the index. Weigh gains against query frequency and distribution; avoid building separate partial indexes for every status if you are effectively rebuilding a full index in a more complex way.
 
-### 8.2. Sparse index khác partial index
+### 8.2. Sparse Indexes Differ from Partial Indexes
 
-Sparse index bỏ qua documents không có indexed field theo semantics của MongoDB index type/options; partial index định nghĩa predicate linh hoạt hơn. Với `null`/missing fields hoặc unique constraints, hai lựa chọn có **khác biệt hành vi quan trọng**. Không dùng sparse index như “chỉ số index nhỏ hơn” nếu queries cần cả documents thiếu field. Kiểm thử migration có documents legacy và xem chính xác uniqueness semantics.
+Sparse indexes omit documents lacking the indexed field per MongoDB's index-type/options semantics; partial indexes express richer filter predicates. For `null`/missing fields or uniqueness constraints, the two have **critical behavioral differences**. Never use a sparse index as a "smaller index" if queries need documents missing that field. Test migrations against legacy documents and verify exact uniqueness semantics.
 
-### 8.3. Multikey index cho arrays
+### 8.3. Multikey Indexes for Arrays
 
 ~~~json
 {
@@ -539,7 +539,7 @@ Sparse index bỏ qua documents không có indexed field theo semantics của Mo
 }
 ~~~
 
-Một index trên `items.sku` trở thành multikey index nếu field là array:
+An index including `items.sku` becomes a multikey index when the field is an array:
 
 ~~~javascript
 db.orders.createIndex(
@@ -548,13 +548,13 @@ db.orders.createIndex(
 );
 ~~~
 
-Nó có thể giúp query “Orders của tenant có chứa SKU”, nhưng **mỗi array element có thể tạo index entries**; documents có arrays rất lớn làm index lớn và writes nặng. Một số dạng compound multikey bị hạn chế khi nhiều indexed fields là arrays; query trên nhiều conditions trong cùng array element cần cân nhắc `$elemMatch` để đảm bảo semantics. Không tùy ý tạo index cho mọi nested field trong một document lớn.
+It can speed up "Orders for tenant containing SKU," yet **each array element can generate index entries**; documents with huge arrays bloat indexes and slow writes. Compound multikey indexes also face restrictions when multiple indexed fields are arrays; queries combining conditions on the same array element should consider `$elemMatch` for correct semantics. Never blindly index every nested field in large documents.
 
-### 8.4. Covered query có lợi nhưng không phải mục tiêu tuyệt đối
+### 8.4. Covered Queries Are Helpful, Not an Absolute Goal
 
-Một query cần `tenantId,status,createdAt` có thể được phục vụ bởi index chứa đúng những fields đó, tránh fetch full document. Nhưng tạo thêm 5 fields chỉ để cover 1% requests có thể làm tăng index size, write I/O, RAM pressure và giảm cache efficiency cho cả workload. So `FETCH` cost với total app end-to-end; không coi một stage `FETCH` xuất hiện là lỗi.
+A query needing only `tenantId,status,createdAt` can be served from an index holding those exact fields without fetching full documents. However, stuffing 5 extra fields into an index just to cover 1% of requests inflates index size, write I/O, and RAM pressure, hurting cache efficiency for the broader workload. Weigh actual `FETCH` cost against end-to-end app performance; do not treat every `FETCH` stage as a defect.
 
-### 8.5. Unique index là correctness constraint
+### 8.5. Unique Indexes Are Correctness Constraints
 
 ~~~javascript
 db.products.createIndex(
@@ -563,19 +563,19 @@ db.products.createIndex(
 );
 ~~~
 
-Index này bảo vệ business uniqueness cho các inserts/updates cạnh tranh. Một bảng “ít được query” không có nghĩa có thể drop unique index mà không phá invariant. Với sharded collection, quy tắc cho phép unique index liên quan shard key/topology; kiểm tra server docs trước khi dùng composite unique trên cluster.
+This index protects business uniqueness under concurrent inserts/updates. "Rarely queried" does not mean a unique index can be dropped without breaking invariants. On sharded collections, unique index rules interact with shard keys/topology; check server docs before deploying composite unique indexes on sharded clusters.
 
-### 8.6. TTL index không phải công cụ exact expiration
+### 8.6. TTL Indexes Are Not Exact Expiration Timers
 
-MongoDB TTL index được dùng để loại dữ liệu hết hạn theo điều kiện và background TTL monitor; nó **không bảo đảm document bị xóa chính xác tại một mili-giây đã định**. Dùng TTL để quản lý retention có thể có độ trễ và cần backup/legal-hold considerations. Không dùng TTL như phép kiểm tra quyền “nếu document còn trong collection thì token còn hiệu lực”; authorization phải kiểm tra `expiresAt > now` theo policy.
+MongoDB TTL indexes remove expired documents via a background TTL monitor; they **do not guarantee deletion at an exact millisecond**. Retention via TTL has lag and requires considering backups and legal holds. Never treat TTL as an authorization check ("if the document is still in the collection, the token is still valid"); authorization must explicitly verify `expiresAt > now` per policy.
 
-### 8.7. Index intersection và duplicate indexes
+### 8.7. Index Intersection and Duplicate Indexes
 
-Nếu đã có `{tenantId:1,status:1}` và `{tenantId:1,status:1,createdAt:-1}`, có thể index đầu bị compound index sau thay thế cho những query prefix tương ứng, nhưng **không tự động drop**: cần xét index properties (unique/partial/collation/sparse), size, writes, query planner, performance, TTL và cả workload khác. Query planner có thể phối hợp indexes trong một số tình huống, nhưng tạo 5 single-field indexes rồi mong intersection luôn tối ưu thường kém rõ ràng hơn thiết kế theo query shapes.
+If both `{tenantId:1,status:1}` and `{tenantId:1,status:1,createdAt:-1}` exist, the first may be redundant for prefix queries, yet **never drop automatically**: inspect index properties (unique/partial/collation/sparse), sizes, writes, planner behavior, TTL, and other workloads. The query planner can intersect indexes in some scenarios, though creating 5 single-field indexes hoping intersection performs well is usually less predictable than query-aligned compound indexes.
 
-## 9. MongoDB: phân trang ổn định phải đi cùng index
+## 9. MongoDB: Stable Pagination Must Pair with Indexes
 
-Một pattern không hiệu quả ở page sâu:
+An inefficient deep-page pattern:
 
 ~~~javascript
 db.orders.find({ tenantId: "shop-a", status: "PAID" })
@@ -584,7 +584,7 @@ db.orders.find({ tenantId: "shop-a", status: "PAID" })
   .limit(30);
 ~~~
 
-`skip(300000)` không có nghĩa MongoDB nhảy trực tiếp tới đúng 30 documents cuối; việc bỏ qua nhiều entries có thể tốn thời gian dù query có index. Với trang danh sách có thứ tự ổn định, cân nhắc **keyset pagination**:
+`skip(300000)` does not let MongoDB jump directly to the 30 target documents; skipping many entries still takes time even with an index. For lists with deterministic ordering, consider **keyset pagination**:
 
 ~~~javascript
 const afterCreatedAt = ISODate("2026-10-14T09:15:00Z");
@@ -602,29 +602,29 @@ db.orders.find({
 .limit(30);
 ~~~
 
-**Điều kiện:** `_id` thật sự có BSON ObjectId cùng kiểu với cursor, thứ tự `_id` ổn định, bộ lọc/tenant/status giữ nguyên và index phù hợp. Ví dụ cursor dùng một ObjectId minh họa, không phải ID có trong dữ liệu thật. Với `orderId` dạng string thì dùng đúng type/collation thay vì ObjectId.
+**Conditions:** `_id` is genuinely a BSON `ObjectId` matching the cursor type, `_id` order is stable, tenant/status filters stay constant, and a supporting index exists. The cursor uses an illustrative `ObjectId`, not a real production ID. If `orderId` is a string, match its exact type/collation instead of `ObjectId`.
 
-Keyset có thể tránh offset lớn, nhưng truy vấn `$or`/range và sort vẫn phải kiểm tra `explain`: planner có thể hợp/scan nhiều bounds với chi phí khác nhau. Nếu cần snapshot tuyệt đối trên nhiều trang giữa các writes, keyset **không tự đảm bảo snapshot transaction**; phải xác định consistency/snapshot token phù hợp với business.
+Keyset pagination avoids large offsets, yet `$or`/range queries and sorts must still be checked with `explain`: the planner can merge/scan multiple bounds with varying cost. Keyset pagination **does not automatically provide a cross-page snapshot** during concurrent writes; define snapshot/consistency tokens if required by business rules.
 
-### 9.1. Cursor là một phần của API contract
+### 9.1. Cursors Are Part of the API Contract
 
-Cursor nên gắn với:
+A cursor should bind to:
 
-- Tenant và authorized query scope.
-- Filters và sort order, index/collation semantics.
-- Trường tie-breaker đầy đủ (`createdAt`, `_id`).
-- Expiry/chữ ký hoặc validation nếu client có thể sửa cursor.
-- Cách xử lý row bị xóa/được thêm giữa các trang.
+- Tenant and authorized query scope.
+- Filters, sort order, and index/collation semantics.
+- Full tie-breaker fields (`createdAt`, `_id`).
+- Expiry, signature, or validation if clients can alter cursors.
+- Behavior when rows are inserted or deleted between pages.
 
-Không đưa raw MongoDB credentials, access tokens hoặc private query fields vào cursor trả client. Không cho client chọn một index name tùy ý để `hint` trong production API.
+Never expose raw MongoDB credentials, access tokens, or private query fields inside client cursors. Never allow clients to supply arbitrary index names for `hint` in production APIs.
 
-### 9.2. Một index có thể giúp `sort` mà chưa giúp `count`
+### 9.2. An Index That Speeds Up `sort` May Not Speed Up `count`
 
-Query liệt kê top 30 và query đếm toàn bộ cùng filter có **mức công việc khác nhau**. Index top-K có thể dừng sớm khi tìm đủ records, trong khi exact `countDocuments` phải đếm toàn bộ matching set theo semantics. Nếu dashboard cần aggregate thường xuyên, cân nhắc materialized counter/view có freshness contract, không tự coi `count` sẽ rẻ như `limit(30)`.
+Listing the top 30 and counting all matches under the same filter involve **different amounts of work**. A top-K index scan stops early once 30 items are found, whereas an exact `countDocuments` must tally the entire matching set per semantics. If dashboards need frequent counts, consider materialized counters/views with a freshness contract instead of assuming `count` is as cheap as `limit(30)`.
 
-## 10. MongoDB: chi phí duy trì và rủi ro thay đổi index
+## 10. MongoDB: Maintenance Costs and Index Change Risks
 
-Mỗi index không miễn phí. Với một Order document mới:
+Indexes are never free. For a new Order document:
 
 ~~~text
 INSERT Order
@@ -635,43 +635,43 @@ INSERT Order
   +-- possibly update partial/multikey entries
 ~~~
 
-Các update fields cũng có thể phải cập nhật index entries liên quan. Tăng số indexes có thể làm chậm writes, tăng storage, cache pressure, replication traffic/lag và thời gian build/backup. Đặt mục tiêu **nhỏ nhất đủ dùng** theo workload và invariants.
+Field updates must also update affected index entries. More indexes slow down writes, consume storage, add cache pressure, raise replication traffic/lag, and lengthen builds/backups. Aim for the **smallest set sufficient** for the workload and invariants.
 
-### 10.1. Đo trước khi quyết định giữ hay bỏ
+### 10.1. Measure Before Keeping or Dropping
 
-Một bảng review:
+Review table:
 
-| Index | Query shape hỗ trợ | Read improvement | Write/index cost | Quyết định |
+| Index | Query shape supported | Read improvement | Write/index cost | Decision |
 | --- | --- | --- | --- | --- |
-| `uq_orders_tenant_order_id` | Q3 + uniqueness | Exact lookup | Moderate | Giữ vì invariant |
-| `idx_orders_list_by_status_time` | Q1 | p95 listing giảm theo benchmark | Tăng insert/update/status churn | Giữ nếu lợi ích đạt |
-| `idx_orders_by_customer_recent` | Q2 | Customer history giảm scan | Storage/maintenance | Cân nhắc theo frequency |
-| `idx_status_only` | Không có shape đủ chứng minh | Planner ít dùng | Thừa write overhead | Candidate deprecation, cần điều tra |
+| `uq_orders_tenant_order_id` | Q3 + uniqueness | Exact lookup | Moderate | Keep for invariant |
+| `idx_orders_list_by_status_time` | Q1 | p95 listing drops per benchmark | Higher insert/update/status churn | Keep if benefit meets goal |
+| `idx_orders_by_customer_recent` | Q2 | Customer history cuts scan | Storage/maintenance | Decide by frequency |
+| `idx_status_only` | No verified shape | Rarely picked by planner | Unnecessary write overhead | Deprecation candidate; investigate |
 
-Các nhận định trên chỉ là ví dụ tư duy; quyết định production cần **query/index usage metrics và business contract**. Một index “ít đọc” vẫn có thể phục vụ báo cáo hàng tháng hoặc job khẩn cấp. Index usage stats có scope theo node/restart và không tự mô tả mọi tình huống; hiểu rõ cửa sổ đo.
+These assessments are illustrative; production decisions require **query/index usage metrics and business contracts**. A "low-read" index may still serve monthly reports or emergency jobs. Index usage stats are node-scoped and reset on restart, so verify your observation window.
 
-### 10.2. Hidden index để thử plan, nếu version hỗ trợ
+### 10.2. Hidden Indexes for Testing Plans Where Supported
 
-MongoDB có khả năng **hidden index** ở những phiên bản phù hợp để đánh giá ảnh hưởng tới planner trước khi drop thật. Một cách vận hành là ẩn candidate index, quan sát plan/read SLO và rollback nhanh bằng unhide nếu xấu; nhưng **hidden index vẫn được duy trì khi ghi**, nên không chứng minh được lượng write cost sẽ giảm sau khi drop. Hidden indexes cũng không thể áp dụng tùy ý cho mọi index bắt buộc như `_id`. Luôn kiểm tra version/server/cluster behavior và kế hoạch rollback.
+Where supported by MongoDB version, **hidden indexes** let you test planner impact before permanently dropping an index. You can hide a candidate index, monitor plans and read SLOs, and unhide quickly if regressions appear; however, **hidden indexes are still maintained on writes**, so hiding does not demonstrate the write-cost savings of dropping. Hidden indexes also cannot be applied to required indexes like `_id`. Always verify version/cluster behavior and rollback plans.
 
-### 10.3. Index builds và replication
+### 10.3. Index Builds and Replication
 
-Tạo index trên hàng chục triệu documents có thể tiêu thụ CPU/disk/memory, cạnh tranh với traffic và ảnh hưởng replication/backup. Cần:
+Building an index on tens of millions of documents consumes CPU, disk, and memory, competing with live traffic and affecting replication/backups. You should:
 
-- Dự đoán dung lượng tăng và giới hạn tài nguyên trước khi build.
-- Lên maintenance/rollout window theo SLO/traffic.
-- Theo dõi tiến độ, slow queries, lock/concurrency, replication lag.
-- Đảm bảo index được tạo phù hợp trên replica set/shards.
-- Không tạo cùng index từ mỗi Java app instance khi boot.
-- Có owner và rollback plan nếu build lỗi hoặc p99 xấu.
+- Forecast space growth and resource bounds before building.
+- Schedule maintenance/rollout windows matching SLOs and traffic.
+- Monitor progress, slow queries, locks/concurrency, and replication lag.
+- Ensure indexes build properly across replica sets/shards.
+- Never have every Java app instance build the same index on boot.
+- Assign an owner and rollback plan in case the build fails or p99 spikes.
 
-### 10.4. Sharding và index khác nhau
+### 10.4. Sharding and Indexing Are Different
 
-Một query shard-targeted có thể chỉ truy vấn một phần cluster, trong khi query thiếu shard key có thể scatter-gather qua nhiều shards dù có index cục bộ. **Shard key design** là quyết định data distribution/scale, không tương đương thêm compound index sau này. Query inventory phải ghi rõ có đủ shard key để target route không, các shard hot spots và các sort/aggregations toàn cluster.
+A shard-targeted query hits only relevant shards, while a query lacking the shard key can scatter-gather across all shards despite local indexes. **Shard key design** governs data distribution and scale, which cannot be fixed by adding compound indexes later. Query inventories should record whether queries supply enough shard key predicates for targeted routing, shard hot spots, and cluster-wide sorts/aggregations.
 
-### 10.5. Index là một phần của schema migration
+### 10.5. Indexing Is Part of Schema Migration
 
-Đổi từ query chỉ lọc `tenantId` sang query lọc `tenantId,status,createdAt` có thể cần:
+Changing from filtering `tenantId` alone to filtering `tenantId,status,createdAt` may require:
 
 ~~~text
 Application query contract change
@@ -682,16 +682,16 @@ Application query contract change
    -> remove obsolete index only after evidence
 ~~~
 
-Không deploy query mới trong khi index đang build mà chưa có latency budget, hoặc drop index cũ ngay khi tạo candidate mới mà chưa có canary/rollback.
+Do not deploy new queries while indexes are still building without latency headroom, and do not drop old indexes the moment a candidate is built without canarying and rollback readiness.
 
-## 11. Cassandra: partition key và clustering key là “chỉ mục” đầu tiên
+## 11. Cassandra: Partition Keys and Clustering Keys Are the Primary "Indexes"
 
-Cassandra **không tối ưu chủ yếu theo cách tạo nhiều secondary indexes cho mọi query** như trong một số RDBMS. Việc thiết kế bảng thường bắt đầu từ **truy vấn và phân bố partition**. Primary key gồm:
+Cassandra **does not optimize primarily by adding secondary indexes for every query** as some RDBMS setups do. Table design normally starts from **queries and partition distribution**. A primary key consists of:
 
-- **Partition key**: xác định nơi/nhóm replicas lưu dữ liệu; query có đầy đủ partition key thường tránh quét toàn cluster.
-- **Clustering columns**: sắp xếp rows trong partition và hỗ trợ khoảng/`ORDER BY` theo giới hạn thứ tự.
+- **Partition key**: determines which nodes/replicas store the data; queries providing the full partition key usually avoid cluster-wide scans.
+- **Clustering columns**: sort rows within a partition and support range/ordering predicates within order constraints.
 
-### 11.1. Ví dụ query “20 Orders mới nhất của customer trong tháng”
+### 11.1. Example Query: "20 Newest Orders for a Customer in a Month"
 
 ~~~sql
 CREATE TABLE commerce.orders_by_customer_month (
@@ -713,7 +713,7 @@ CREATE TABLE commerce.orders_by_customer_month (
 );
 ~~~
 
-Truy vấn phù hợp:
+Matching query:
 
 ~~~sql
 SELECT order_id, created_at, status, total_minor
@@ -726,30 +726,30 @@ WHERE tenant_id = ?
 LIMIT 20;
 ~~~
 
-**Lập luận:** ba trường `tenant_id,customer_id,order_month` xác định partition; `created_at` là clustering column đầu và đã được cấu hình giảm dần; `order_id` là tie-breaker cho cùng timestamp. Đọc top 20 trong partition có thể hiệu quả hơn cách lọc tất cả Orders toàn hệ. Các điều kiện range phải tuân thủ quy tắc Cassandra CQL cho clustering columns và schema cụ thể.
+**Rationale:** `tenant_id,customer_id,order_month` identify the partition; `created_at` is the leading clustering column ordered descending; `order_id` breaks ties on identical timestamps. Reading the top 20 within one partition can be far more efficient than filtering across all Orders globally. Range predicates must respect Cassandra CQL rules for clustering columns and the exact schema.
 
-### 11.2. Vì sao có `order_month`?
+### 11.2. Why Include `order_month`?
 
-Một khách hàng rất lớn có thể có hàng chục triệu events/Orders qua nhiều năm. Partition `(tenant,customer)` không có time bucket có thể trở thành **wide partition** khó quản lý, repair/compaction/read lớn. Bổ sung `order_month` giúp giới hạn partition size theo chu kỳ; nhưng tạo trách nhiệm ở application:
+A huge customer can accumulate tens of millions of events/Orders over years. Partitioning by `(tenant,customer)` without a time bucket can grow into a **wide partition** that strains repairs, compactions, and reads. Adding `order_month` bounds partition growth by period, shifting responsibilities onto the application:
 
-- Query nhiều tháng phải truy vấn nhiều partitions, không có một global sort tự động.
-- Java aggregator phải merge và giới hạn results, có deadline/concurrency.
-- Chọn tháng/tuần/ngày dựa trên dữ liệu skew, số rows/bytes mỗi partition và query frequency.
-- Không tạo partition quá nhỏ nếu query luôn cần nhiều months, gây read fan-out.
+- Multi-month queries must query multiple partitions without automatic global sorting.
+- A Java aggregator must merge and limit results with deadlines and concurrency caps.
+- Pick month/week/day buckets based on skew, rows/bytes per partition, and query frequency.
+- Do not make buckets too narrow if queries routinely span many months, causing excessive read fan-out.
 
-Đây là tradeoff **data model**, không phải “thêm index sẽ tự sửa hot partition”.
+This is a **data model** trade-off, not something solved by "adding an index to fix a hot partition."
 
-### 11.3. Query không có partition key là dấu hiệu sai access pattern
+### 11.3. A Query Without a Partition Key Signals a Mismatched Access Pattern
 
 ~~~sql
--- Muốn lấy tất cả Order có status='PAID' trên mọi tenant:
+-- Want all Orders with status='PAID' across all tenants:
 SELECT * FROM commerce.orders_by_customer_month
 WHERE status = 'PAID';
 ~~~
 
-Với schema trên, query không có partition key. Nó có thể bị CQL từ chối hoặc phải dùng cơ chế indexing/allow filtering không thích hợp với volume lớn; không được coi `ALLOW FILTERING` là tối ưu hiệu năng. Nếu business thật sự cần “Orders theo status toàn hệ”, cân nhắc **bảng truy vấn riêng** keyed theo tenant/status/time hoặc một analytics/search system với hợp đồng freshness phù hợp. Đừng tự bổ sung `status` vào primary key của bảng history nếu phá truy vấn hiện hữu.
+On the schema above, this query omits the partition key. CQL may reject it or force indexing/`ALLOW FILTERING` unsuitable for high volume; never treat `ALLOW FILTERING` as a performance optimization. If the business truly needs "Orders by status system-wide," consider a **dedicated query table** keyed by tenant/status/time or an analytics/search system with an explicit freshness contract. Do not shoehorn `status` into the primary key of the history table if doing so breaks existing queries.
 
-### 11.4. Denormalization là lựa chọn có kiểm soát
+### 11.4. Denormalization Is a Controlled Choice
 
 ~~~text
 Authoritative Order event
@@ -762,49 +762,49 @@ Authoritative Order event
   each table supports a specific query pattern
 ~~~
 
-Đây có thể là mô hình hợp lý với Cassandra: **nhiều bảng cho những truy vấn khác nhau**. Nhưng mỗi bảng làm tăng write amplification và **consistency/reconciliation complexity**, đặc biệt khi một projector lỗi giữa các writes. Cần stable operation IDs, source versions, idempotent writes, outbox/CDC và định nghĩa freshness, không tuyên bố multi-table writes là atomic/distributed transaction theo mặc định.
+This is a common Cassandra pattern: **multiple tables serving distinct queries**. However, each table increases write amplification and **consistency/reconciliation complexity**, especially when a projector fails mid-write. Require stable operation IDs, source versions, idempotent writes, outbox/CDC, and freshness definitions; never assume multi-table writes form an atomic distributed transaction by default.
 
-### 11.5. Partition key quá đơn giản cũng có rủi ro
+### 11.5. Overly Simple Partition Keys Also Carry Risk
 
-Nếu mọi Orders dùng `tenant_id` làm partition key, một tenant lớn có thể dồn traffic và storage vào một partition/hot key. Nếu dùng hash ngẫu nhiên để phân tán, query theo customer/month phải fan-out nhiều nơi và mất thứ tự tự nhiên. Chọn partition key từ **đặc điểm truy vấn + phân bố tải + kích thước partition**, không chỉ chọn trường nhiều giá trị nhất.
+If every Order uses `tenant_id` alone as the partition key, one big tenant concentrates all traffic and storage into one hot partition/key. Using random hashes to scatter writes forces customer/month queries to fan out everywhere and loses natural sort order. Design partition keys from **query patterns + load distribution + partition size**, not merely the highest-cardinality field.
 
-## 12. Cassandra secondary index và SAI: không thay query-driven modeling
+## 12. Cassandra Secondary Indexes and SAI Do Not Replace Query-Driven Modeling
 
-Các dòng Cassandra/managed offerings có hỗ trợ các dạng secondary indexing khác nhau. **Storage-Attached Index (SAI)** trên Apache Cassandra 5.x và một số sản phẩm tương thích hỗ trợ filtering theo những trường ngoài primary key, nhưng capability, query restrictions, kết hợp predicates, cost và consistency phụ thuộc phiên bản/implementation. Không cho rằng mọi Cassandra 4.x/5.x hoặc cloud service có cùng indexing.
+Cassandra variants and managed offerings support different secondary indexing mechanisms. **Storage-Attached Index (SAI)** in Apache Cassandra 5.x and compatible distributions supports filtering on non-primary-key columns, yet capabilities, query restrictions, predicate combinations, costs, and consistency vary by version/implementation. Never assume every Cassandra 4.x/5.x or cloud deployment behaves identically.
 
-### 12.1. Ví dụ dùng SAI sau khi xác nhận môi trường hỗ trợ
+### 12.1. Example Using SAI After Confirming Environment Support
 
 ~~~sql
--- Ví dụ dành cho Cassandra có SAI tương thích:
+-- Example for Cassandra deployments supporting SAI:
 CREATE CUSTOM INDEX IF NOT EXISTS orders_by_status_sai
 ON commerce.orders_by_customer_month (status)
 USING 'StorageAttachedIndex';
 ~~~
 
-Index này có thể hữu ích cho một số query selective, nhưng **không tự cung cấp thứ tự newest-first trên mọi tenant**, không tạo atomic global secondary key, và có chi phí build/write/compaction/repair theo hệ cụ thể. Cần đọc query plan/tracing và đánh giá cardinality; predicate `status` rất phổ biến có thể trả tập lớn và không đáp ứng top-20 requirement.
+This index can help certain selective queries, yet **does not automatically provide global newest-first ordering across tenants**, does not act as an atomic global secondary key, and carries build/write/compaction/repair costs specific to the engine. Inspect query plans/tracing and evaluate cardinality; a common predicate like `status` may match huge row sets and fail top-20 requirements.
 
-### 12.2. ALLOW FILTERING không phải hiệu năng feature
+### 12.2. `ALLOW FILTERING` Is Not a Performance Feature
 
 ~~~sql
 SELECT * FROM commerce.orders_by_customer_month
 WHERE total_minor >= 1000000 ALLOW FILTERING;
 ~~~
 
-`ALLOW FILTERING` cho Cassandra xử lý một số truy vấn có thể cần lọc thêm và có khả năng chi phí rất lớn; không biến một query không phù hợp partition thành index lookup. Trên dữ liệu nhỏ/test có thể chạy nhanh, nhưng production nhiều partitions/rows có thể scan không bounded. Hãy kiểm tra query contract/schema; nếu truy vấn quan trọng, thiết kế bảng/materialized projection hoặc index chuyên biệt có bằng chứng phù hợp.
+`ALLOW FILTERING` lets Cassandra run queries requiring post-filtering that can be very expensive; it does not convert a non-partition query into an indexed lookup. It can look fast on tiny test data while causing unbounded scans in production across many partitions/rows. Audit query contracts/schemas; for critical queries, build dedicated query tables/materialized projections or verified indexes.
 
-### 12.3. Index cardinality và read pattern
+### 12.3. Index Cardinality and Read Patterns
 
-Một SAI trên boolean `archived` hoặc status có vài giá trị thường khớp rất nhiều rows; không thể suy “có index ⇒ ít bytes”. Với field có hàng triệu giá trị nhưng query rất thưa, index có thể giảm lọc nhưng cần xem write cost. Đọc **đúng partition** rồi dùng clustering bounds có thể rẻ hơn dùng secondary indexing trên một bảng không tối ưu cho query đó. Phải đo cả node CPU, read latency, SSTable scans, tombstones/compactions và hot partitions.
+An SAI on a boolean `archived` flag or low-cardinality `status` typically matches many rows; never assume "indexed ⇒ few bytes." On a high-cardinality field queried infrequently, an index can cut filtering work while still costing writes. Reading the **right partition** with clustering bounds is often cheaper than relying on secondary indexes over an unaligned table. Measure node CPU, read latency, SSTable scans, tombstones/compactions, and hot partitions together.
 
-### 12.4. Cẩn thận với lightweight transactions và batch
+### 12.4. Be Careful with Lightweight Transactions and Batches
 
-Query theo key được tối ưu không thay yêu cầu **LWT `IF NOT EXISTS`/`IF version=?`** khi business cần uniqueness/conditional mutation. Index không chứng minh một event chỉ được ghi một lần; code phải đọc `[applied]`, có operation ID và xử lý timeout mơ hồ. Cassandra `BATCH` không thêm khả năng index toàn cluster và không thay data model tốt.
+Indexed key lookups do not replace **LWT `IF NOT EXISTS`/`IF version=?`** when business invariants require uniqueness or conditional mutations. An index does not prove an event was written once; code must inspect `[applied]`, attach operation IDs, and handle ambiguous timeouts. Cassandra `BATCH` neither provides cluster-wide indexing nor substitutes for good data modeling.
 
-### 12.5. Test skew và tombstones
+### 12.5. Test Skew and Tombstones
 
-Một bảng Cassandra có partitions với hàng trăm tombstones sẽ có performance khác bảng sạch dù query/key giống nhau. TTL, deletes, compaction, repair và GC grace policy có thể tác động p99. Khi benchmark một schema mới, dựng cả dữ liệu **active, expired, deleted**, multi-month partitions và hot customers, không chỉ 100 hàng mới insert. Không tự chỉnh `gc_grace_seconds` để “tăng tốc” mà không đánh giá risk resurrection/repair.
+A Cassandra table with partitions containing hundreds of tombstones performs differently from a clean table even with identical keys and queries. TTLs, deletes, compaction, repairs, and GC grace policies affect p99. When benchmarking schemas, include **active, expired, and deleted** data, multi-month partitions, and hot customers—not just 100 newly inserted rows. Never lower `gc_grace_seconds` blindly to "speed things up" without assessing resurrection/repair risks.
 
-## 13. Cassandra Java: chuẩn bị câu truy vấn theo full partition key
+## 13. Cassandra Java: Preparing Queries with Full Partition Keys
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -841,40 +841,40 @@ for (Row row : rows) {
 }
 ~~~
 
-Ví dụ giả định `session` là `CqlSession` được dependency injection quản lý, `orderMonth` là partition bucket đã xác thực, `authorizedTenantId` đến từ principal, và dữ liệu trong một partition/range thỏa yêu cầu. Cần thêm input validation, deadline, consistency level theo SLA và row mapping thật. `LIMIT 20` chỉ giới hạn số rows **trả**, không chứng minh công việc server luôn là 20 lookups nếu partition/tombstone/index path không thuận lợi.
+This example assumes `session` is a DI-managed `CqlSession`, `orderMonth` is a validated partition bucket, `authorizedTenantId` comes from the verified principal, and data within one partition/range satisfies the query. Production needs input validation, deadlines, SLA-aligned consistency levels, and full row mapping. `LIMIT 20` caps rows **returned**, not server work if partitions, tombstones, or index paths are unfavorable.
 
-### 13.1. Đọc nhiều partitions cần merge có giới hạn
+### 13.1. Multi-Partition Reads Require Bounded Merging
 
-Một API “20 events mới nhất trong 3 tháng” thường phải query ba partitions. Java có thể chạy những requests này bất đồng bộ **với concurrency nhỏ và có deadline**, rồi merge theo `createdAt,orderId`. Không lấy toàn bộ partitions rồi sort 1 triệu rows trong JVM. Nếu query pattern này rất phổ biến, xem nên thiết kế một bucket rộng hơn hoặc một read model riêng phù hợp.
+An API returning "20 newest events across 3 months" typically queries three partitions. Java can issue these requests asynchronously **with tight concurrency bounds and deadlines**, then merge by `createdAt,orderId`. Never pull entire partitions and sort 1 million rows in the JVM. If the pattern is very hot, consider a wider bucket or dedicated read model.
 
-### 13.2. Prepared statement không tự tối ưu partition design
+### 13.2. Prepared Statements Do Not Fix Partition Design
 
-Prepared CQL giúp lặp lại execution có parameter binding an toàn và tránh parsing một số công việc, nhưng không biến `ALLOW FILTERING` thành indexed seek. Phải sửa schema/query shape nếu truy vấn không có full partition key hoặc cần quét rộng.
+Prepared CQL enables safe parameter binding and avoids repeated parsing overhead, yet it does not turn `ALLOW FILTERING` into an indexed seek. Fix the schema or query shape whenever queries lack full partition keys or scan broadly.
 
-### 13.3. Tracing để tìm đường thực thi, có giới hạn
+### 13.3. Bounded Tracing for Execution Inspection
 
-Cassandra tracing và metrics có thể cho biết coordinator/replica calls, latency, tombstones, reads/compactions. Tracing có chi phí và có thể chứa metadata nhạy cảm; chỉ bật theo policy/sampling trong test/canary được phê duyệt. Không chạy tracing mọi request production rồi coi đó là benchmark trung lập; tracing tự có overhead.
+Cassandra tracing and metrics reveal coordinator/replica calls, latency, tombstones, and read/compaction behavior. Tracing carries overhead and can expose sensitive metadata; enable only via policy/sampling in approved tests or canaries. Never trace every production request and treat it as a neutral benchmark, as tracing itself adds load.
 
-### 13.4. Không dùng Cassandra như search engine chỉ vì có secondary index
+### 13.4. Do Not Use Cassandra as a Search Engine Just Because Secondary Indexes Exist
 
-Truy vấn “fuzzy title contains”, global relevance ranking, full-text multi-language hoặc vector similarity không có hợp đồng giống `SELECT ... WHERE partition_key = ?`. Nếu business yêu cầu search, có thể cần search store/graph/vector subsystem được cập nhật từ source. **Index/projection đó là nguồn gợi ý**, không thay source-of-truth cho Order/payment/ACL.
+"Fuzzy title contains," global relevance ranking, multi-language full-text, and vector similarity have different contracts from `SELECT ... WHERE partition_key = ?`. When business requirements call for search, feed a search/graph/vector subsystem from the source. **That index/projection provides candidate suggestions**, not the source of truth for Orders, payments, or ACLs.
 
-## 14. Redis: key design thay cho thói quen “tạo secondary index”
+## 14. Redis: Key Design Instead of the "Add a Secondary Index" Habit
 
-Redis thường được truy cập bằng một key đã biết. `GET/SET/HGET` trên key là lối truy cập cơ bản hiệu quả, nhưng không giúp xử lý query “top 20 Orders của customer theo thời gian” nếu không có **cấu trúc hỗ trợ tra cứu đó**. Redis không tự lập B-tree index cho mọi field nằm trong JSON/Hash value; nếu cần tìm kiếm theo nhiều attributes, phải thiết kế materialized sets/zsets hoặc dùng Redis Query Engine/RediSearch khi có hỗ trợ.
+Redis is normally accessed by known keys. `GET/SET/HGET` on a key is fast, yet cannot answer "top 20 Orders for a customer by time" without a **lookup-supporting structure**. Redis does not automatically build B-trees over fields inside JSON or Hash values; multi-attribute queries require materialized Sets/Sorted Sets or Redis Query Engine/RediSearch where supported.
 
-### 14.1. Q6: exact lookup một session hoặc Order cache
+### 14.1. Q6: Exact Lookup of a Session or Order Cache
 
 ~~~text
 GET commerce:orders:shop-a:O-101:summary
 GET commerce:sessions:shop-a:session-123
 ~~~
 
-Ứng dụng biết **đầy đủ key**, nên không cần một index bổ sung trên field `orderId`. Chi phí thực còn gồm network RTT, serialization, TLS, connection/pool/server latency, memory eviction và cluster routing. Thêm một ZSET chỉ để tìm lại một key đã biết thường không giúp, còn tạo write amplification.
+The application knows the **full key**, so no extra index on `orderId` is needed. Actual cost comes from network RTT, serialization, TLS, connection/pool/server latency, eviction, and cluster routing. Adding a ZSET just to locate an already-known key adds no value while creating write amplification.
 
-### 14.2. Q7: top 20 Orders mới nhất theo customer
+### 14.2. Q7: Top 20 Newest Orders per Customer
 
-Nếu yêu cầu:
+Given requirements:
 
 ~~~text
 tenant=shop-a
@@ -883,7 +883,7 @@ sort createdAt descending
 limit=20
 ~~~
 
-Cấu trúc có thể là một sorted set:
+A Sorted Set structure fits:
 
 ~~~text
 ZSET key:
@@ -893,7 +893,7 @@ member = orderId
 score  = createdAt epoch milliseconds
 ~~~
 
-Lệnh để duy trì và đọc:
+Commands to maintain and read:
 
 ~~~text
 ZADD commerce:orders:shop-a:customer:C-77:by-created 1791000000000 O-101
@@ -902,9 +902,9 @@ ZADD commerce:orders:shop-a:customer:C-77:by-created 1791000000500 O-102
 ZRANGE commerce:orders:shop-a:customer:C-77:by-created 0 19 REV
 ~~~
 
-`ZRANGE ... REV` là cú pháp Redis hiện đại; các client/versions cũ có thể dùng `ZREVRANGE` tương đương cho rank ranges. Score là số double của Redis, nên epoch milliseconds ở mức thời gian hiện nay được biểu diễn chính xác trong giới hạn integer precision của double; nếu dùng timestamp nanoseconds hoặc score tổng hợp lớn, cần xem giới hạn độ chính xác. **Các members có cùng score được sắp theo thứ tự từ điển**, không tự ổn định theo business key mong muốn nếu không thiết kế tie-breaker/cursor đúng.
+`ZRANGE ... REV` is modern Redis syntax; older clients/versions may use equivalent `ZREVRANGE` for rank ranges. Redis scores are IEEE 754 doubles, so current epoch millisecond timestamps fit safely within exact integer precision; nanosecond timestamps or large composite scores require checking precision limits. **Members sharing the same score are ordered lexicographically**, not automatically by arbitrary business keys unless tie-breakers/cursors are designed intentionally.
 
-### 14.3. Sorted Set là một index duy trì bằng writes
+### 14.3. A Sorted Set Is an Index Maintained by Writes
 
 ~~~text
 OrderCreated(authoritative source)
@@ -918,53 +918,53 @@ OrderCreated(authoritative source)
      +-- on delete/reassignment -> ZREM old member
 ~~~
 
-Sorted Set cho phép lấy top K theo score thuận tiện, nhưng có chi phí mỗi insert/delete, memory và đồng bộ. Nếu một Order chuyển customer hoặc bị hủy, ZSET có thể chứa member cũ; cần source version/consumer idempotency và repair. **Không chỉ thêm ZSET rồi quên maintenance**, vì đó là một read model cần lifecycle.
+Sorted Sets make top-K reads convenient, yet add per-insert/delete work, memory, and synchronization overhead. If an Order is reassigned to another customer or canceled, the ZSET can retain stale members; enforce source-version checks, idempotent consumers, and repair. **Never add a ZSET and forget maintenance**—it is a read model with a full lifecycle.
 
-### 14.4. Không dùng `KEYS` cho search trong hot path
+### 14.4. Never Use `KEYS` for Hot-Path Searches
 
 ~~~text
 KEYS commerce:orders:shop-a:*
 ~~~
 
-`KEYS` duyệt keyspace và có thể gây blocking/latency đáng kể trên Redis lớn; không phù hợp làm API tìm kiếm production. `SCAN` hỗ trợ duyệt từng phần với cursor, không đồng nghĩa một search/index lookup chọn lọc; dữ liệu có thể thay đổi khi scan, kết quả có thể lặp/không là snapshot hoàn chỉnh và client vẫn có chi phí duyệt lớn.
+`KEYS` scans the entire keyspace and can block/spike latency dramatically on large Redis instances; it is unsuitable for production search APIs. `SCAN` iterates incrementally with a cursor rather than acting as a selective search index; keys can mutate mid-scan, results can repeat without forming a snapshot, and clients still bear heavy iteration cost.
 
-Nếu endpoint cần “lấy tất cả Orders status PAID trong tuần” nhưng chỉ có key-value cache:
+If an endpoint needs "all PAID Orders this week" while only having a key-value cache:
 
-- Tạo **materialized set/zset** theo truy vấn có thể chấp nhận lag.
-- Dùng authoritative MongoDB/Cassandra query có index/schema phù hợp.
-- Hoặc dùng search/analytics backend thích hợp.
+- Build a **materialized Set/ZSET** tailored to the query if lag is acceptable.
+- Query the authoritative MongoDB/Cassandra store using proper indexes/schemas.
+- Or use a suitable search/analytics backend.
 
-Không thêm các key patterns ngày càng rộng rồi gọi `SCAN MATCH ...` cho mỗi HTTP request.
+Never invent ever-broader key patterns and call `SCAN MATCH ...` per HTTP request.
 
-### 14.5. Chọn Redis data structure theo thao tác
+### 14.5. Choosing Redis Data Structures per Operation
 
-| Truy vấn/thao tác | Cấu trúc ứng viên | Giới hạn phải cân nhắc |
+| Query/operation | Candidate structure | Limits to weigh |
 | --- | --- | --- |
-| Exact Order summary | String/Hash theo key | Không tự tìm theo field khác |
-| Membership “đã gắn tag X?” | Set theo tag / record | Memory và cập nhật khi tag đổi |
-| Newest/top K IDs | Sorted Set | Score precision/tie-break, memory, maintenance |
-| Rate limiting/TTL | Counter hoặc Lua/state theo key | Atomicity và expiration, không phải business ledger mặc định |
-| Search nhiều fields/relevance | Redis Query Engine nếu có | Index memory, eventual update, authorization |
-| Stream event by ID/group | Redis Streams | Delivery/ACK/replay, không phải secondary index query |
+| Exact Order summary | String/Hash by key | Cannot query by other fields automatically |
+| Membership "has tag X?" | Set per tag / record | Memory and updates when tags change |
+| Newest/top K IDs | Sorted Set | Score precision/tie-breakers, memory, maintenance |
+| Rate limiting/TTL | Counter or Lua/per-key state | Atomicity and expiration; not a business ledger by default |
+| Multi-field/relevance search | Redis Query Engine if available | Index memory, eventual updates, authorization |
+| Event stream by ID/group | Redis Streams | Delivery/ACK/replay; not a secondary index query |
 
-### 14.6. Redis Query Engine không có trên mọi deployment
+### 14.6. Redis Query Engine Is Not Present in Every Deployment
 
-Khi có Redis Search/Query Engine phù hợp với phiên bản/edition, có thể lập chỉ mục theo JSON/Hash fields, full-text, numeric, tags hoặc vectors. Nhưng đây là **một index subsystem** có mapping, memory/write cost và query semantics riêng; không được giả định plain Redis OSS `GET` đã hỗ trợ `FT.SEARCH`. Một search hit có relevance score cao không phải sự thật về tồn kho, tenant permission hoặc Order status; hydrate/verify ở nguồn khi nghiệp vụ yêu cầu.
+Where Redis Search/Query Engine is supported by edition and version, fields in JSON/Hashes can be indexed for full-text, numeric, tag, or vector queries. However, it is a **dedicated index subsystem** with its own mappings, memory/write costs, and query semantics; never assume plain Redis OSS `GET` supports `FT.SEARCH`. A high-relevance search hit is not proof of inventory, tenant permission, or current Order status; hydrate/verify against the source when business rules demand it.
 
-### 14.7. Lưu ý Redis Cluster và hashtag
+### 14.7. Redis Cluster and Hash Tag Notes
 
-Khi dùng Redis Cluster, keys được phân phối theo hash slot. Nếu một Lua script/transaction cần cập nhật cùng lúc một Order hash và ZSET, multi-key operations phải tuân thủ ràng buộc cùng slot, ví dụ:
+In Redis Cluster, keys distribute across hash slots. If a Lua script or transaction must update both an Order hash and a ZSET together, multi-key operations must target the same slot, for example:
 
 ~~~text
 commerce:{shop-a:C-77}:orders
 commerce:{shop-a:C-77}:orders-by-created
 ~~~
 
-Chọn hash tag phải cân bằng atomic multi-key access và phân bố tải; đặt tất cả orders vào một tag chung `{shop-a}` có thể gây hot slot. Cùng hash slot không tạo transaction xuyên MongoDB/Redis. Khi ZSET là projection, nên cập nhật qua idempotent event consumer và xác minh freshness thay vì nghĩ nó luôn đồng bộ với source.
+Hash tags must balance atomic multi-key access against load distribution; putting all orders under one `{shop-a}` tag risks a hot slot. Sharing a hash slot never creates a transaction spanning MongoDB and Redis. When a ZSET acts as a projection, update it via idempotent event consumers and verify freshness rather than assuming synchronous parity with the source.
 
-## 15. Redis Java: exact key và Sorted Set cho query cụ thể
+## 15. Redis Java: Exact Keys and Sorted Sets for Specific Queries
 
-Ví dụ dùng Lettuce sync (hợp với một ứng dụng imperative):
+Lettuce sync example (for an imperative application):
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -972,7 +972,7 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 import java.util.List;
 
-// redisClient được DI quản lý theo application lifecycle.
+// redisClient is DI-managed across the application lifecycle.
 try (StatefulRedisConnection<String, String> conn =
          redisClient.connect()) {
 
@@ -983,44 +983,44 @@ try (StatefulRedisConnection<String, String> conn =
         + ":customer:" + customerId + ":by-created";
 
     List<String> ids = redis.zrevrange(zsetKey, 0, 19);
-    // 1. Đối soát hiện hành ở Order authority nếu cần.
-    // 2. Batch-fetch DTO theo IDs (không N+1).
-    // 3. Kiểm tra tenant, trạng thái, quyền.
-    // 4. Giữ thứ tự zset, bỏ item stale/denied.
+    // 1. Reconcile current state at Order authority if needed.
+    // 2. Batch-fetch DTOs by IDs (no N+1).
+    // 3. Enforce tenant, status, and permissions.
+    // 4. Preserve ZSET order, dropping stale/denied items.
 }
 ~~~
 
-`redisClient` nên là singleton/long-lived, không tạo cho từng request; code tạo connection trong `try` chỉ để minh họa sử dụng một connection scoped, còn production pool/sharing policy phụ thuộc workload và Lettuce connection semantics. `authorizedTenantId`/`customerId` phải được validate và encode thành key segment an toàn, không cho client tự cung cấp full key/raw Redis command.
+`redisClient` should be a long-lived singleton, never created per request; opening a connection inside `try` here merely illustrates scoped usage, whereas production pooling/sharing depends on workload and Lettuce connection semantics. `authorizedTenantId` and `customerId` must be validated and safely encoded as key segments; never let clients inject full keys or raw Redis commands.
 
-`zrevrange` trả IDs, không xác nhận các Order vẫn tồn tại, được phép xem hoặc có trạng thái hiện tại như score. Nếu Redis ZSET là cache/projection và Order source đã xóa record, **lọc item stale**, phát metric và enqueue repair. Không dùng ZSET member tồn tại làm chứng cứ một Order/payment đã commit.
+`zrevrange` returns IDs; it does not prove Orders still exist, are authorized, or retain the status implied by the score. If the Redis ZSET is a cache/projection and the Order source deleted a record, **filter out the stale item**, emit metrics, and enqueue repair. Never treat ZSET membership as proof that an Order or payment committed.
 
-### 15.1. Cập nhật ZSET một cách idempotent theo member
+### 15.1. Idempotent ZSET Updates per Member
 
 ~~~java
 long createdAtMillis = createdAt.toEpochMilli();
 redis.zadd(zsetKey, createdAtMillis, orderId);
 ~~~
 
-`ZADD` cùng member/score lặp có thể idempotent về giá trị member cuối, khác `INCR`. Tuy nhiên nếu event cũ đến sau event mới và đổi score của cùng member, dữ liệu có thể bị lùi. Dùng source version/expected-version guard hoặc consumer ordering/repair; một `ZADD` mù không bảo đảm monotonic state. Nếu thay đổi customer, cần `ZREM` ở index cũ và `ZADD` ở index mới với cơ chế đồng bộ có recovery.
+Repeating `ZADD` with the same member/score is idempotent on the final member value, unlike `INCR`. However, if an older event arrives after a newer one and changes the member's score, state can regress. Use `sourceVersion`/expected-version guards or ordered consumer/repair logic; a blind `ZADD` does not guarantee monotonicity. When a customer changes, `ZREM` from the old index and `ZADD` to the new one with recoverable synchronization.
 
-### 15.2. Đếm và phân trang theo score
+### 15.2. Counting and Score-Based Pagination
 
-`ZCARD` cho số members trong ZSET, không cho số Orders hợp lệ ở source nếu ZSET stale. `ZCOUNT` đếm theo score range của ZSET, không phải SQL count theo tất cả business predicates. Với cursor keyset, dùng score và member tie-breaker theo một thứ tự ổn định; không chỉ giữ last score nếu nhiều members có cùng score vì có thể lặp hoặc bỏ sót.
+`ZCARD` returns member count in the ZSET, not valid Orders at the source if the ZSET is stale. `ZCOUNT` counts within a score range in the ZSET, not SQL counts over arbitrary business predicates. For keyset cursors, combine score and member tie-breakers in a stable order; never store only the last score when members can tie, or items can be duplicated or skipped.
 
-### 15.3. Chi phí của materialized indexes
+### 15.3. Cost of Materialized Indexes
 
-Nếu mỗi Order được thêm vào 5 ZSETs (theo customer/status/category/time), một mutation có thể phải cập nhật 5 structures. Số sorted sets/sets lớn cùng TTL/index repair làm tăng memory, churn và operational load. Lập bảng **query benefit vs maintenance cost** giống MongoDB. Với use case chỉ gọi mỗi ngày một lần, có thể một batch export từ source rẻ hơn duy trì real-time index trong Redis.
+If each Order belongs to 5 ZSETs (by customer, status, category, time), one mutation updates 5 structures. Numerous Sets/ZSETs plus TTL/repair add memory, churn, and operational work. Build a **query benefit vs maintenance cost** table just as with MongoDB. For a query run once a day, a batch export from the source may be far cheaper than maintaining a real-time Redis index.
 
-## 16. Neo4j: index tìm node khởi đầu, traversal theo edges
+## 16. Neo4j: Indexes Locate Starting Nodes; Traversals Follow Edges
 
-Neo4j query thường gồm hai phần:
+Neo4j queries normally consist of two stages:
 
-1. **Locate** một node/nhóm nodes ban đầu bằng label+property predicate.
-2. **Expand** qua quan hệ để tìm neighbors/paths, filter và aggregate.
+1. **Locate** an initial node or node set via label+property predicates.
+2. **Expand** across relationships to find neighbors/paths, filter, and aggregate.
 
-Index trên `Order.orderId` có thể cải thiện phần 1, nhưng nếu phần 2 duyệt hàng triệu relationships do một node hub, bottleneck vẫn tồn tại. Vì vậy phải xem cả **query plan và graph degree distribution**.
+An index on `Order.orderId` speeds up step 1, yet if step 2 traverses millions of relationships from a hub node, the bottleneck remains. Always inspect both **query plans and graph degree distributions**.
 
-### 16.1. Exact lookup bằng unique constraint
+### 16.1. Exact Lookups via Unique Constraints
 
 ~~~cypher
 CREATE CONSTRAINT order_identity IF NOT EXISTS
@@ -1028,7 +1028,7 @@ FOR (o:Order)
 REQUIRE (o.tenantId, o.orderId) IS UNIQUE;
 ~~~
 
-Một composite uniqueness constraint ở phiên bản/edition hỗ trợ tạo cơ chế index backing cho exact lookup; **không tạo thêm một range index trùng hợp nếu không có lý do**. Query:
+A composite uniqueness constraint (where supported by version/edition) creates an underlying index for exact lookups; **do not add a redundant range index on the same fields without cause**. Query:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1038,9 +1038,9 @@ MATCH (o:Order {
 RETURN o.status AS status, o.createdAt AS createdAt;
 ~~~
 
-Khi query đúng predicate và parameter types, planner có thể dùng index seek thay vì label scan. **Constraint bảo vệ uniqueness** ngoài việc hỗ trợ read, nên không drop dựa trên low query usage. Neo4j edition/version khác nhau có giới hạn về constraints và multi-property indexes; xác minh trước khi đưa vào migration.
+With matching predicates and parameter types, the planner can use an index seek instead of a label scan. **Constraints protect uniqueness** beyond speeding reads, so never drop them for low read counts. Neo4j editions and versions vary in constraint and composite-index support; verify before migrating.
 
-### 16.2. Range index phục vụ range/equality predicates
+### 16.2. Range Indexes for Range and Equality Predicates
 
 ~~~cypher
 CREATE RANGE INDEX order_status_created IF NOT EXISTS
@@ -1048,7 +1048,7 @@ FOR (o:Order)
 ON (o.status, o.createdAt);
 ~~~
 
-Query ứng viên:
+Candidate query:
 
 ~~~cypher
 MATCH (o:Order)
@@ -1060,9 +1060,9 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Index có thể giúp tìm các nodes thỏa predicate, nhưng planner không nhất thiết luôn tránh `Sort`: các đặc tính index order, loại dữ liệu, query projection và version quyết định. Trong hệ multi-tenant, không nên bỏ `tenantId` khỏi predicate để dùng index có vẻ nhanh hơn; tính đúng đắn/ACL có ưu tiên cao hơn. Nếu đây là hot query, cân nhắc index bắt đầu bằng `tenantId` hoặc tách query model phù hợp rồi đo.
+The index helps locate matching nodes, yet the planner will not always avoid a `Sort`: index order guarantees, data types, projections, and Neo4j versions determine plan behavior. In multi-tenant systems, never drop `tenantId` from predicates just to hit a seemingly faster index; correctness and ACLs take precedence. If this is a hot query, evaluate an index starting with `tenantId` or an aligned query model and measure.
 
-### 16.3. Graph index không thay đường duyệt hợp lý
+### 16.3. Graph Indexes Do Not Replace Good Traversal Paths
 
 ~~~cypher
 MATCH (c:Customer {
@@ -1075,26 +1075,26 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Index cho `Customer(tenantId,customerId)` giúp locate customer; từ đó query phải duyệt `PLACED` edges. Nếu customer là super-node với một triệu Orders, cần xét dữ liệu/relationship design, time buckets, precomputed latest edges/read model hoặc query path giới hạn. Tạo index trên `Order.createdAt` **không tự chữa mọi traversal từ hub**, vì planner có thể chọn start node khác; phải đọc `PROFILE`.
+An index on `Customer(tenantId,customerId)` locates the customer; from there the query traverses `PLACED` edges. If a customer is a supernode with a million Orders, evaluate data/relationship modeling, time buckets, precomputed latest edges/read models, or bounded query paths. Adding an index on `Order.createdAt` **does not automatically fix hub traversals**, because the planner may choose a different start node; check `PROFILE`.
 
-### 16.4. Text/full-text/range không có cùng semantics
+### 16.4. Text, Full-Text, and Range Indexes Have Different Semantics
 
-Neo4j có nhiều index types theo version/edition:
+Neo4j offers several index types depending on version and edition:
 
-| Loại | Ví dụ use case | Không được suy |
+| Type | Example use case | What not to assume |
 | --- | --- | --- |
-| Range index | Equality/range trên indexed properties | Fuzzy natural-language ranking |
-| Text index | Một số string predicates phù hợp, như contains/ends-with tùy version | Full-text analyzer/relevance |
-| Full-text index | Search tokens, analyzer, relevance ranking | Exact business existence/ACL truth |
-| Point index | Geospatial point predicates | Truy vấn bất kỳ trên scalar strings |
-| Vector index | Nearest-neighbor embeddings theo index/version | Business correctness hoặc deterministic exact match |
-| Uniqueness constraint | Khóa business duy nhất, index-backed lookup | Cardinality của mọi graph relationship |
+| Range index | Equality/range on indexed properties | Fuzzy natural-language ranking |
+| Text index | Certain string predicates like contains/ends-with per version | Full-text analyzers/relevance |
+| Full-text index | Token search, analyzers, relevance ranking | Authoritative business existence/ACL truth |
+| Point index | Geospatial point predicates | Arbitrary scalar string queries |
+| Vector index | Nearest-neighbor embeddings per index/version | Business correctness or deterministic exact match |
+| Uniqueness constraint | Unique business keys, index-backed lookups | Cardinality limits on graph relationships |
 
-Với một tính năng search bằng tiếng Việt, chọn analyzer/tokenization/normalization và xem query plan/relevance quality; một index text thông thường không giống full-text index. Trong nhiều phiên bản, full-text/vector index được truy cập theo procedure/query syntax riêng; đừng tự dùng `MATCH WHERE property = ?` rồi cho rằng đã sử dụng vector index.
+For Vietnamese text search, select appropriate analyzers, tokenization, and normalization and inspect query plans/relevance; a plain text index is not a full-text index. In many releases, full-text and vector indexes are queried via dedicated procedures/syntax; never write `MATCH WHERE property = ?` assuming a vector index will be used.
 
-## 17. Neo4j: đọc `EXPLAIN`, `PROFILE` và DB hits
+## 17. Neo4j: Reading `EXPLAIN`, `PROFILE`, and DB Hits
 
-`EXPLAIN` cho execution plan dự kiến **không chạy query**. `PROFILE` chạy query và thu thập thống kê thực, có thể gây tải; chỉ dùng ở môi trường kiểm soát, nhất là với mutation hoặc graph traversal lớn.
+`EXPLAIN` shows the estimated execution plan **without running the query**. `PROFILE` executes the query and collects runtime stats, which can create load; use only in controlled environments, especially for writes or large traversals.
 
 ~~~cypher
 EXPLAIN
@@ -1114,23 +1114,23 @@ MATCH (o:Order {
 RETURN o.status;
 ~~~
 
-### 17.1. Những plan operators cần quan sát
+### 17.1. Plan Operators to Watch
 
-| Operator/metric | Ý nghĩa | Hành động |
+| Operator/metric | Meaning | Action |
 | --- | --- | --- |
-| `NodeIndexSeek` | Tìm nodes qua index bounds | Kiểm tra indexed property và estimated vs actual rows |
-| `NodeUniqueIndexSeek` | Tìm qua unique constraint/index | Hợp với exact business key, nếu có |
-| `NodeByLabelScan` | Scan nodes mang label | Chưa chắc lỗi nếu label nhỏ/ít rows |
-| `AllNodesScan` | Scan toàn graph | Cần đặc biệt xem khi query selective |
-| `Expand(All)` / `Expand(Into)` | Duyệt relationships | Kiểm tra fan-out/hub nodes và filters |
-| `Filter` | Lọc sau access path | Cân nhắc đẩy predicate vào node lookup nếu đúng |
-| `Sort` / `Top` | Sort / chọn top results | Kiểm tra số rows trước sort, memory |
-| `DB Hits` | Số lần chạm storage theo operator | Tìm stage chi phí chủ yếu |
-| `Rows` | Số rows qua operator | Nhận diện explosion từ traversal/cardinality |
+| `NodeIndexSeek` | Locates nodes via index bounds | Check indexed property and estimated vs actual rows |
+| `NodeUniqueIndexSeek` | Seek via unique constraint/index | Fits exact business key lookups when available |
+| `NodeByLabelScan` | Scans all nodes with a label | Not necessarily wrong if the label has few rows |
+| `AllNodesScan` | Scans entire graph | Investigate immediately for selective queries |
+| `Expand(All)` / `Expand(Into)` | Traverses relationships | Check fan-out/hub nodes and filters |
+| `Filter` | Post-access filtering | Consider pushing predicates into node lookups if valid |
+| `Sort` / `Top` | Sorts / picks top results | Check pre-sort row count and memory |
+| `DB Hits` | Storage accesses per operator | Identify dominant cost stages |
+| `Rows` | Rows flowing out of operator | Spot traversal/cardinality explosions |
 
-Tên plan operators có thể khác theo Neo4j version/runtime/planner. **DB Hits không phải milliseconds**; một plan có ít hits hơn vẫn có thể chậm do computation/network/lock. Phải đo cả latency JVM/DB và memory.
+Operator names can vary across Neo4j versions, runtimes, and planners. **DB Hits are not milliseconds**; a plan with fewer hits can still be slower due to computation, network, or locks. Measure both JVM/DB latency and memory.
 
-### 17.2. Index seek không cứu query expansion không giới hạn
+### 17.2. An Index Seek Cannot Rescue Unbounded Expansion
 
 ~~~cypher
 MATCH (c:Customer {customerId: $customerId})
@@ -1138,20 +1138,20 @@ MATCH p = (c)-[*1..5]-(other)
 RETURN p;
 ~~~
 
-Ngay cả khi tìm `c` bằng index rất nhanh, variable-length traversal có thể tăng paths theo cấp số nhân. Giải pháp là giới hạn relationship types/direction, depth, constraints, label predicates và output size, hoặc thay query model; **không chỉ thêm index trên mỗi node property**.
+Even when finding `c` via an index is instant, variable-length traversals can explode paths exponentially. Bound relationship types/directions, depth, constraints, label predicates, and output size, or rethink the query model—**do not just index every node property**.
 
-### 17.3. Tránh function-on-property khi có thể
+### 17.3. Avoid Functions on Properties When Possible
 
 ~~~cypher
-// Có thể làm planner khó dùng index string như mong muốn:
+// Can hinder the planner from using string index bounds as desired:
 MATCH (p:Product)
 WHERE toLower(p.sku) = toLower($sku)
 RETURN p;
 ~~~
 
-Một hướng là chuẩn hóa `skuNormalized` khi ghi và index property đó, rồi query equality theo đúng kiểu/collation. Nhưng đây là **data migration/validation** và phải bảo vệ uniqueness/tenant policy; đừng thay đổi semantics của identifier chỉ để đạt index seek.
+One approach is storing a normalized `skuNormalized` on write, indexing it, and querying equality with matching types/collation. This is a **data migration/validation** that must protect uniqueness and tenant rules; never alter identifier semantics merely to achieve an index seek.
 
-### 17.4. Graph query phải có tenant scope
+### 17.4. Graph Queries Must Enforce Tenant Scope
 
 ~~~cypher
 MATCH (c:Customer {
@@ -1162,9 +1162,9 @@ RETURN o.orderId
 LIMIT 20;
 ~~~
 
-Không bỏ điều kiện tenant trên endpoint chỉ vì `PROFILE` cho thấy giảm DB hits; bỏ scope có thể trả dữ liệu tenant khác. Khi graph chứa edge cross-tenant do lỗi dữ liệu, cần check scope cả source node và target node trước khi trả nội dung. Một query có `LIMIT` nhưng không có ORDER BY xác định không bảo đảm “20 Order mới nhất”.
+Never omit tenant filters just because `PROFILE` shows fewer DB hits; dropping scope risks returning another tenant's data. If corrupt data introduces cross-tenant edges, enforce scope on both source and target nodes before returning results. A query with `LIMIT` and no deterministic `ORDER BY` does not guarantee "the 20 newest Orders."
 
-## 18. Neo4j Java Driver: đo plan và query dữ liệu có giới hạn
+## 18. Neo4j Java Driver: Measuring Plans and Bounding Reads
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -1192,15 +1192,15 @@ try (Session session =
     if (summary.hasProfile()) {
         var profile = summary.profile();
         long dbHits = profile.dbHits();
-        // Ghi telemetry nội bộ, không trả raw PROFILE
-        // cho end users; kiểm tra kế hoạch theo version.
+        // Record internal telemetry; never expose raw PROFILE
+        // to end users; inspect plans per driver/server version.
     }
 }
 ~~~
 
-`driver` là singleton long-lived được quản lý theo application lifecycle. `ResultSummary.profile()`/`dbHits()` minh họa phân tích performance theo Neo4j Java Driver hiện đại; hỗ trợ chính xác phụ thuộc driver/runtime version. `PROFILE` **chạy query thật**, nên không để string `PROFILE` trong production handler bình thường; chỉ bật cho test/diagnostics được phê duyệt. Một read-only `PROFILE MATCH` không mutate, nhưng `PROFILE CREATE/SET/DELETE` **có thể ghi** — không dùng nó để “xem plan thôi”.
+`driver` is a long-lived singleton managed across the application lifecycle. `ResultSummary.profile()`/`dbHits()` illustrate performance inspection in modern Neo4j Java Drivers; exact support depends on driver/runtime versions. `PROFILE` **executes the query**, so never leave `PROFILE` inside ordinary production handlers; enable only for approved tests or diagnostics. While a read-only `PROFILE MATCH` does not mutate, `PROFILE CREATE/SET/DELETE` **writes data**—never run it just to "inspect a plan."
 
-### 18.1. Thực hiện read thường không cần `PROFILE`
+### 18.1. Regular Reads Do Not Need `PROFILE`
 
 ~~~java
 String readCypher = """
@@ -1223,15 +1223,15 @@ String status = driver.executableQuery(readCypher)
     .orElse(null);
 ~~~
 
-Ví dụ dùng `Driver.executableQuery` của các Neo4j Java Driver versions hỗ trợ. Trong hệ thật, cần phân biệt **không có Order**, **lỗi DB** và **Order thuộc tenant khác**, giới hạn cardinality, kiểm tra uniqueness constraints và xử lý status nullable. Đừng dùng stream lấy row đầu như cách che trường hợp có duplicate Order business keys: nếu kỳ vọng 1 row, verify uniqueness constraint/test.
+This uses `Driver.executableQuery` on supported Neo4j Java Driver versions. Real systems must distinguish **missing Order**, **DB error**, and **Order belonging to another tenant**, enforce cardinality limits, verify uniqueness constraints, and handle nullable statuses. Never use `findFirst()` to mask duplicate Order business keys: if 1 row is expected, enforce and test the uniqueness constraint.
 
-### 18.2. Không tự tạo index cho mỗi relationship type
+### 18.2. Do Not Blindly Index Every Relationship Type
 
-Graph relationship traversal được tối ưu bằng cách xác định start nodes, direction và types. Một query duyệt `PLACED` qua Order IDs được chọn có thể hoạt động tốt dù không có index riêng trên mọi relationship; index hữu ích khi query **lọc theo relationship property** hoặc tìm start nodes/edges theo predicate cụ thể mà version hỗ trợ. Đọc DB hits trước khi tạo bất cứ index quan hệ nào.
+Graph traversals are tuned primarily by choosing selective start nodes, direction, and types. Traversing `PLACED` from selected Order IDs can perform well without separate indexes on every relationship; relationship indexes help when queries **filter on relationship properties** or locate start nodes/edges via supported predicates. Inspect DB hits before creating any relationship index.
 
-## 19. Full-text, vector và hybrid indexes: tối ưu ứng viên, không thay đúng sai nghiệp vụ
+## 19. Full-Text, Vector, and Hybrid Indexes: Candidate Retrieval, Not Business Truth
 
-Một ứng dụng có thể mở thêm chức năng:
+Applications often expand into capabilities like:
 
 ~~~text
 Search products by Vietnamese description.
@@ -1240,27 +1240,27 @@ Combine lexical score and vector similarity.
 Suggest top K items related to this customer.
 ~~~
 
-Đây không còn là exact key lookup. MongoDB Search/Atlas Search, Neo4j full-text/vector, Redis Query Engine, hoặc search store riêng như Elasticsearch/OpenSearch có indexing, analyzer, ANN và ranking semantics khác B-tree/Cassandra partition lookup.
+These are no longer exact key lookups. MongoDB Search/Atlas Search, Neo4j full-text/vector indexes, Redis Query Engine, or dedicated search stores like Elasticsearch/OpenSearch have different indexing, analyzer, ANN, and ranking semantics from B-trees or Cassandra partitions.
 
-### 19.1. Vector index phải đo Recall@K và latency
+### 19.1. Vector Indexes Must Measure Recall@K and Latency
 
-Approximate nearest-neighbor (ANN) có thể bỏ sót một số neighbors đúng theo exact similarity. Đổi index parameters nhằm giảm latency có thể làm giảm **Recall@K**; thêm index hoặc tăng embedding dimension làm tăng RAM/build cost. Một benchmark tối thiểu phải có:
+Approximate nearest-neighbor (ANN) search can miss true nearest neighbors. Tuning index parameters for lower latency can degrade **Recall@K**, while adding indexes or higher-dimensional embeddings raises RAM and build costs. A minimal benchmark needs:
 
-- Bộ query và ground truth cho exact nearest neighbors.
-- Recall@K, p95/p99, memory footprint, index build time.
-- Kết quả theo nhiều data sizes và phân bố queries.
-- Chất lượng ranking nếu dùng reranker/hybrid fusion (ví dụ NDCG@K).
-- Freshness lag của embedding/model-version và index updates.
+- Query set and ground truth for exact nearest neighbors.
+- Recall@K, p95/p99, memory footprint, and index build time.
+- Results across data sizes and query distributions.
+- Ranking quality if using rerankers/hybrid fusion (such as NDCG@K).
+- Freshness lag for embedding/model versions and index updates.
 
-Không dùng `topK cosine=0.92` làm bằng chứng một sản phẩm còn tồn kho hoặc user được phép xem. Search index là **candidate retrieval**; nơi quyết định quyền/trạng thái là nguồn dữ liệu có thẩm quyền.
+Never use `topK cosine=0.92` as proof that a product is in stock or authorized for the user. Search indexes perform **candidate retrieval**; permissions and inventory truth live in the authoritative store.
 
-### 19.2. Full-text index phụ thuộc analyzer
+### 19.2. Full-Text Indexes Depend on Analyzers
 
-Một index full-text dùng tokenizer tiếng Anh không mặc nhiên phù hợp tiếng Việt có dấu, từ ghép, synonym, stopwords, case folding, code identifiers hay SKU. Dù query chạy nhanh, **search quality vẫn có thể kém**. Cần test bộ truy vấn thực tế, precision/recall và exact identifier path tách khỏi fuzzy retrieval. Đừng tăng chỉ số relevance bằng cách bỏ tenant/ACL filter.
+A full-text index configured with an English tokenizer does not automatically handle Vietnamese diacritics, compound words, synonyms, stopwords, case folding, code identifiers, or SKUs. A query can run fast yet still deliver **poor search quality**. Test real query suites, precision/recall, and separate exact identifier lookups from fuzzy retrieval. Never boost relevance metrics by dropping tenant/ACL filters.
 
-### 19.3. Hybrid search có thêm chi phí
+### 19.3. Hybrid Search Adds Overhead
 
-Kết hợp BM25 và vector search bằng một rank fusion thường yêu cầu tìm nhiều candidates, merge/rerank, kiểm tra authorization và hydrate source records. Tăng `topK` để “cải thiện recall” có thể tăng CPU, network, payload và tail latency. Dùng candidate budget, per-backend deadline và đo rõ:
+Combining BM25 and vector search via rank fusion typically fetches multiple candidate sets, merges/reranks, checks authorization, and hydrates source records. Raising `topK` to "improve recall" increases CPU, network, payload, and tail latency. Enforce candidate budgets, per-backend deadlines, and measure explicitly:
 
 ~~~text
 Total search p99
@@ -1271,21 +1271,21 @@ Total search p99
   + serialization/network/queue
 ~~~
 
-Các nhánh có thể thực thi đồng thời, nên công thức trên chỉ là **các thành phần cần đo**, không phải phép cộng latency thực tế nếu concurrency. Mục tiêu là phân biệt chỗ nào index optimization giúp và chỗ nào business validation/IO mới là bottleneck.
+Branches can run concurrently, so this lists **components to measure**, not an arithmetic sum when parallelized. The goal is separating where index tuning helps from where business validation or I/O dominates.
 
-### 19.4. Index-lag không được ngụy trang thành NotFound
+### 19.4. Index Lag Must Not Masquerade as NotFound
 
-Nếu MongoDB Order source đã commit, search projection chưa refresh/reindex, search miss không chứng minh Order không tồn tại. Nếu index trả record đã revoke, không được cho phép action chỉ vì score cao. Đây là ranh giới **correctness vs performance** không được đánh đổi khi thêm/đổi index.
+If the MongoDB Order source committed while a search projection has not yet refreshed/reindexed, a search miss does not prove the Order does not exist. Conversely, if the index returns a revoked record, never authorize an action solely from a high score. This **correctness vs performance** boundary must never be compromised when adding or altering indexes.
 
-## 20. Benchmark có ý nghĩa: workload, baseline và A/B
+## 20. Meaningful Benchmarks: Workloads, Baselines, and A/B Testing
 
-Hiệu năng phải được kiểm chứng bằng **số liệu tái lập được**. Một phép thử có giá trị hơn câu “sau khi thêm index thấy nhanh hơn” là:
+Performance must be verified with **reproducible metrics**. A far more meaningful claim than "it felt faster after adding an index" is:
 
-> *Với cùng dataset 20 triệu Orders, phân phối tenants và hỗn hợp 80% read–20% write, query shape Q1 giảm p95 server time, p99 HTTP và docs examined ở độ tải X; throughput write không suy giảm quá mức chấp nhận, storage/index footprint nằm trong budget.*
+> *On the same 20-million-Order dataset, skewed tenant distribution, and 80% read–20% write mix, query shape Q1 reduced server p95, HTTP p99, and examined docs at load X; write throughput did not degrade past budget, and storage/index footprint remained within limits.*
 
-### 20.1. Tạo workload đại diện
+### 20.1. Build a Representative Workload
 
-Không benchmark chỉ một query input:
+Never benchmark a single query input:
 
 ~~~text
 Tenant distribution:
@@ -1305,28 +1305,28 @@ Write mix:
   Inserts plus status transitions and backfills.
 ~~~
 
-Đây chỉ là **một fixture giả định**, phải thay bằng phân phối thực tế được cho phép dùng để test. Hãy tạo nhiều thời gian dữ liệu, hot/cold partitions, records lớn/nhỏ, missing fields, tombstones và cross-tenant cases. Index thể hiện xuất sắc trên random uniform data có thể không tốt trên production có high skew.
+This is an **illustrative fixture**; substitute approved distributions reflecting your real system. Include multiple time spans, hot/cold partitions, small/large records, missing fields, tombstones, and cross-tenant cases. An index that excels on uniform random data can fail under heavily skewed production traffic.
 
-### 20.2. Giữ các yếu tố khác cố định
+### 20.2. Hold Other Factors Constant
 
-| Yếu tố | Nguy cơ nếu thay cùng lúc |
+| Factor | Risk if changed simultaneously |
 | --- | --- |
-| Server/driver versions | Thay query planner/runtime làm khó quy lợi ích cho index |
-| Hardware/CPU/memory/storage | Cache/IO khác tạo chênh lệch giả |
-| Connection pools/concurrency | Queue wait khác nhau áp đảo execution time |
-| Data size/distribution | Index selectivity biến đổi |
-| Replication/sharding | Routes/quorum/replica latency khác |
-| Query shape/limit/projection | Không còn đo cùng thao tác |
-| Warm cache/plan cache | First-run vs steady-state không so được |
-| Background compaction/index build | Gây nhiễu p99 và write latency |
-| Read/write concern | Đổi độ bền/consistency để lấy latency thấp hơn là đổi contract |
-| JVM/GC/JIT | Warmup/runtime state ảnh hưởng latency |
+| Server/driver versions | Planner/runtime changes obscure index impact |
+| Hardware/CPU/memory/storage | Cache/I/O differences create artificial gaps |
+| Connection pools/concurrency | Differing queue waits mask execution time |
+| Data size/distribution | Index selectivity shifts |
+| Replication/sharding | Routing/quorum/replica latency differs |
+| Query shape/limit/projection | No longer measuring the same operation |
+| Warm cache/plan cache | First-run vs steady-state are incomparable |
+| Background compaction/index builds | Distort p99 and write latency |
+| Read/write concern | Trading durability/consistency for speed alters the contract |
+| JVM/GC/JIT | Warm-up/runtime state skews latency |
 
-Đừng so query có `limit 20` với query cũ trả 200. Đừng so một read trên primary mới với read trên stale secondary cũ mà kết luận index nhanh hơn. **Đúng cùng business result** là điều kiện đầu tiên trước khi so thời gian.
+Never compare a `limit 20` query against an old `limit 200` query. Never compare reading a fresh primary against reading a stale secondary and credit the index for the speedup. **Identical business results** are prerequisite before comparing timing.
 
-### 20.3. Baseline nên ghi những gì?
+### 20.3. What a Baseline Record Should Capture
 
-Một mẫu record:
+Sample record:
 
 ~~~yaml
 experimentId: order-index-q1-2026-11
@@ -1355,23 +1355,23 @@ measures:
   - error_timeout_rate
 ~~~
 
-Đây là bản mô tả **một thí nghiệm dự kiến**, không phải số liệu đã đo. Cần lưu raw count/histograms, time window, system configuration và labels có thể đối chiếu; tránh tạo dashboard đẹp nhưng thiếu khả năng tái lập.
+This describes a **planned experiment**, not observed data. Store raw counts/histograms, time windows, system configs, and comparable labels; avoid polished dashboards that cannot be reproduced.
 
-### 20.4. Đo cả p95/p99, không chỉ trung bình
+### 20.4. Measure p95/p99, Not Just Averages
 
-Nếu 99/100 requests dưới 20 ms nhưng request thứ 100 mất 3 giây, average có thể che tail latency quan trọng. Một index mới có thể cải thiện p50 nhưng làm p99 tăng do write contention/index build/cold cache. Đo:
+If 99 out of 100 requests take under 20 ms while the 100th takes 3 seconds, averages hide critical tail latency. A new index can improve p50 while hurting p99 via write contention, index builds, or cold caches. Measure:
 
-- Request rate/concurrency và lỗi/timeout.
-- p50/p95/p99 end-to-end.
-- DB execution time và plan-dependent stats.
-- Queue wait ở Java driver và server.
-- Time to first result vs full stream complete.
-- Memory/GC/index size/disk IO.
-- Per-tenant/per-query-shape distribution theo privacy policy.
+- Request rate/concurrency and errors/timeouts.
+- End-to-end p50/p95/p99.
+- DB execution time and plan-dependent stats.
+- Queue waits in the Java driver and server.
+- Time to first result vs full stream completion.
+- Memory/GC/index size/disk I/O.
+- Per-tenant/per-query-shape distributions per privacy policy.
 
-Không định nghĩa SLO chỉ bằng một con số trung bình. Nếu endpoint có nhiều query shapes, một p95 chung cũng có thể che regression ở Q2 ít traffic nhưng quan trọng.
+Never define an SLO by an average alone. If an endpoint serves multiple query shapes, a blended p95 can also hide a regression on a lower-traffic yet critical Q2 shape.
 
-### 20.5. Ký hiệu thời gian: network và driver pool không ở trong server explain
+### 20.5. Time Breakdown: Network and Driver Pools Are Absent from Server Explains
 
 ~~~text
 HTTP request
@@ -1385,11 +1385,11 @@ HTTP request
    +-- HTTP response
 ~~~
 
-Nếu chỉ server execution giảm từ 50 ms xuống 10 ms mà pool wait vẫn 400 ms, API p99 có thể gần như không thay. Phải xem **trace phân rã latency** để biết index không phải nút thắt chính hoặc có bottleneck thứ hai.
+If server execution drops from 50 ms to 10 ms while pool wait stays at 400 ms, API p99 barely moves. Inspect **latency-breakdown traces** to see whether indexes are not the primary bottleneck or a secondary bottleneck exists.
 
-### 20.6. Tính chi phí tổng theo volume
+### 20.6. Weigh Total Cost by Workload Volume
 
-Một index tốt làm read nhanh hơn nhưng khiến write chậm hơn:
+An index speeding reads while slowing writes:
 
 ~~~text
 Before:
@@ -1403,48 +1403,48 @@ After candidate:
   Extra index storage = 9GB
 ~~~
 
-Đây là **số giả định**. Nếu hệ có 20.000 Q1 reads/s và 200 writes/s, tradeoff có thể rất đáng; nếu 2 reads/ngày và 50.000 writes/s, chưa chắc. Cần thêm correctness, cluster capacity, cost, replication lag, backup/recovery và growth projections; không tối ưu “một request nhanh nhất” bỏ qua toàn hệ.
+These are **hypothetical numbers**. At 20,000 Q1 reads/s and 200 writes/s, the trade-off may be worthwhile; at 2 reads/day and 50,000 writes/s, it likely is not. Also evaluate correctness, cluster capacity, cost, replication lag, backup/recovery, and growth forecasts instead of optimizing a single request in isolation.
 
-### 20.7. Benchmark read paths nhưng không quên writes
+### 20.7. Benchmark Reads Without Forgetting Writes
 
-Một index mới có thể tăng chi phí cho:
+A new index adds work to:
 
-- Inserts (thêm nhiều index entries).
-- Updates các indexed fields (di chuyển entries).
-- Deletes và TTL cleanup.
-- Compaction/repair (tùy database).
-- Replication/log shipping và recovery.
+- Inserts (extra index entries).
+- Updates to indexed fields (relocating entries).
+- Deletes and TTL cleanups.
+- Compaction/repairs (engine-dependent).
+- Replication/log shipping and recovery.
 - Backup/restore.
 - Hot key/partition churn.
 
-Đọc nhanh thêm 5 ms không đáng nếu p99 của checkout writes tăng 2 giây do write amplification. **Theo dõi các workload cạnh tranh tài nguyên** chứ không test riêng một query trong hệ vắng.
+Shaving 5 ms off reads is not worth pushing checkout write p99 up by 2 seconds via write amplification. **Monitor competing workloads** rather than testing one query in an empty system.
 
-## 21. Quyết định dựa trên dữ liệu: scorecard cho candidate index
+## 21. Data-Driven Decisions: Candidate Index Scorecard
 
-Một scorecard nên có bằng chứng ở cả bốn chiều:
+A scorecard should capture evidence across four dimensions:
 
-| Chiều | Câu hỏi | Ví dụ bằng chứng |
+| Dimension | Question | Example evidence |
 | --- | --- | --- |
-| **Query benefit** | Scan/sort/DB hits giảm? | Explain/PROFILE/trace + p95/p99 |
-| **Write/storage cost** | Thêm IO/disk/memory/compaction? | Load test writes + size metrics |
-| **Correctness/security** | Kết quả, tenant, uniqueness giữ đúng? | Row-set diff, ACL tests, CAS/idempotency |
-| **Operations** | Build/rebuild/recover/rollback có an toàn? | Runbook, canary, capacity, alert |
+| **Query benefit** | Do scans/sorts/DB hits drop? | Explain/PROFILE/traces + p95/p99 |
+| **Write/storage cost** | Added IO/disk/memory/compaction? | Write load tests + size metrics |
+| **Correctness/security** | Results, tenant scope, uniqueness intact? | Row-set diffs, ACL tests, CAS/idempotency |
+| **Operations** | Safe to build, rebuild, recover, roll back? | Runbooks, canaries, capacity, alerts |
 
-Không gộp bốn chiều thành một “index score” nếu một chiều là **hard requirement**. Ví dụ drop unique index để giảm write latency sẽ phá business invariant dù read/write tổng cộng “đẹp hơn”.
+Never average four dimensions into a single "index score" when one dimension is a **hard requirement**. Dropping a unique index to speed up writes breaks business invariants even if combined read/write scores look prettier.
 
-### 21.1. Bảng quyết định mẫu cho ba ứng viên
+### 21.1. Sample Decision Matrix for Candidates
 
-| Candidate | Query chính | Bằng chứng cần đạt | Điểm có thể loại |
+| Candidate | Primary query | Required evidence | Disqualifying findings |
 | --- | --- | --- | --- |
-| Mongo compound tenant/status/time | Top 30 Order newest | IXSCAN bounded, no heavy SORT, p95 giảm | Write/index cost quá cao, Q2 regression |
-| Cassandra table keyed customer/month | Recent Order history | Reads targeted partitions, bounded rows | Hot partitions hoặc fan-out nhiều tháng |
-| Redis ZSET per customer | Top 20 Order IDs | Latency nhanh và freshness được kiểm soát | RAM/index maintenance vượt ngân sách, stale members |
-| Neo4j unique identity | Exact Order node | Index seek, no broad scans, uniqueness | Không được xóa nếu vẫn cần invariant |
-| Neo4j range status/time | Status/date listing | PROFILE rows/DB hits giảm | Traversal vẫn dominates, index không được planner chọn |
+| Mongo compound tenant/status/time | Top 30 newest Orders | Bounded IXSCAN, no heavy SORT, p95 drops | Write/index cost excessive, Q2 regression |
+| Cassandra table keyed customer/month | Recent Order history | Targeted partition reads, bounded rows | Hot partitions or multi-month fan-out |
+| Redis ZSET per customer | Top 20 Order IDs | Fast latency and controlled freshness | RAM/maintenance over budget, stale members |
+| Neo4j unique identity | Exact Order node | Index seek, no broad scans, uniqueness | Never drop if invariant still needed |
+| Neo4j range status/time | Status/date listing | PROFILE rows/DB hits drop | Traversal still dominates, planner skips index |
 
-Đối với mỗi candidate, viết **giả thuyết có thể bác bỏ**: “Nếu tạo index X, Q1 sẽ đọc ít documents hơn và p95 giảm, trong khi write cost không tăng quá budget.” Sau benchmark, nếu dữ liệu phủ định giả thuyết, **không giữ index chỉ vì đã mất công tạo**.
+For each candidate, write a **falsifiable hypothesis**: "Creating index X will reduce examined docs and p95 for Q1 while keeping write cost within budget." After benchmarking, if data refutes the hypothesis, **do not keep the index merely because you already built it**.
 
-### 21.2. Từ query shape tới index proposal
+### 21.2. From Query Shape to Index Proposal
 
 ~~~text
 Q1: exact tenant+status, date sort
@@ -1466,22 +1466,22 @@ Q6: fuzzy text/semantic retrieval
    -> text/vector search index, measure relevance and freshness
 ~~~
 
-Đây là **mapping của những ví dụ**, không phải một bảng phân loại áp dụng cho mọi schema. Dữ liệu thực có thể chọn authoritative store hoặc read model khác. Điểm cần giữ là **mỗi index đều có một query predicate/path cụ thể** và được kiểm chứng bằng plan/metrics.
+This **maps the illustrative examples**, not a universal classification for every schema. Real systems may choose different authoritative stores or read models. The key rule is that **every index has a specific query predicate/path behind it**, verified by plans and metrics.
 
-## 22. Correctness, multi-tenancy và index design không tách rời nhau
+## 22. Correctness, Multi-Tenancy, and Index Design Are Inseparable
 
-Tối ưu chỉ mục là một quyết định kỹ thuật, nhưng đổi query để dùng index sai có thể phá bảo mật hoặc kết quả.
+Index optimization is a technical choice, yet altering queries just to hit an index can break security or results.
 
-### 22.1. Tenant filter là điều kiện bắt buộc, không phải tùy chọn tối ưu
+### 22.1. Tenant Filters Are Mandatory, Not an Optimization Toggle
 
-Sai:
+Wrong:
 
 ~~~javascript
-// Có thể nhanh hơn nhưng bỏ mất tenant scope:
+// May be faster, yet drops tenant scope:
 db.orders.find({ orderId: "O-101" });
 ~~~
 
-Đúng theo use case multi-tenant:
+Correct for multi-tenant use cases:
 
 ~~~javascript
 db.orders.find({
@@ -1490,31 +1490,31 @@ db.orders.find({
 });
 ~~~
 
-Index nên **phục vụ predicate bắt buộc**, không làm developer bỏ predicate đó. Database role `find` trên collection không tự giới hạn tới tenant; `authorizedTenantId` phải lấy từ principal đáng tin và source authorization có thể cần thêm check object ownership/ACL.
+Indexes should **serve mandatory predicates**, never tempt developers to delete them. Database `find` permissions on a collection do not isolate tenants automatically; `authorizedTenantId` must come from a trusted principal, and source authorization may also require object-level ownership/ACL checks.
 
-### 22.2. Filter/sort đúng chưa đủ nếu dữ liệu stale
+### 22.2. Right Filters/Sorts Are Not Enough if Data Is Stale
 
-Một Redis ZSET hoặc search index có thể trả Order ID đã xóa ở MongoDB source. Thời gian truy vấn 1 ms không làm kết quả stale trở thành đúng. Với nghiệp vụ cần current state, batch hydrate/verify từ authority theo tenant và version rồi mới trả DTO/hành động. Bảo đảm về **index freshness** là một contract riêng, phải có lag metrics/repair.
+A Redis ZSET or search index can return an Order ID already deleted in the MongoDB source. A 1 ms lookup does not make stale data right. When business logic requires current state, batch hydrate/verify from the authority with tenant and version checks before returning DTOs or acting. **Index freshness** is an explicit contract requiring lag metrics and repair.
 
-### 22.3. Index uniqueness bảo vệ cạnh tranh
+### 22.3. Uniqueness Indexes Guard Against Concurrency Races
 
-Một ứng dụng có thể chạy `findBySku` trước `insert`, nhưng hai writers đồng thời đều thấy “không có”. Unique constraint trên `(tenantId,sku)` mới là hàng rào chống trùng ở MongoDB/Neo4j khi phù hợp. Cassandra có thể cần LWT/partition-key identity; Redis cần atomic command/script hoặc ledger. Đừng xóa unique constraint khi thay đổi read index nếu chưa có cơ chế tương đương.
+An application might run `findBySku` before `insert`, yet two concurrent writers both see "not found." A unique constraint on `(tenantId,sku)` is the guard against duplicates in MongoDB/Neo4j where appropriate. Cassandra may need LWT/partition-key identity; Redis needs atomic commands/scripts or a ledger. Never remove a unique constraint while changing read indexes unless an equivalent guard exists.
 
-### 22.4. Index không quyết định business transition
+### 22.4. Indexes Do Not Enforce Business Transitions
 
-MongoDB compound index giúp `find({status:"NEW"})` nhanh, nhưng không tự ngăn `NEW -> PAID` sai nếu payment chưa xác nhận. Writer cần conditional update (expected status/version), idempotency và transaction ở nguồn có thẩm quyền. Neo4j graph index không bảo đảm chỉ có một `ASSIGNED_TO` relationship khi nhiều writers cập nhật đồng thời; cần domain invariant/locking protocol.
+A MongoDB compound index speeds up `find({status:"NEW"})`, yet does not stop an invalid `NEW -> PAID` transition without payment confirmation. Writers need conditional updates (expected status/version), idempotency, and transactions at the authoritative store. A Neo4j index does not guarantee only one `ASSIGNED_TO` relationship exists under concurrent writes; enforce domain invariants and locking protocols.
 
-### 22.5. Query normalization cần giữ đúng semantics
+### 22.5. Query Normalization Must Preserve Semantics
 
-Thay `email` bằng `emailLower` để index exact case-insensitive có thể thay quy tắc so sánh/uniqueness. Thay `createdAt` từ string sang Date làm thay sort/filters trên dữ liệu cũ. Thay unit price từ decimal sang integer minor currency cần migration có kiểm tra. Không coi những đổi này chỉ là performance optimizations; chúng là **schema/business migrations** cần compatibility/tests.
+Replacing `email` with `emailLower` for case-insensitive indexing alters comparison and uniqueness rules. Switching `createdAt` from string to Date changes sorting and filtering on legacy documents. Switching unit prices from decimals to integer minor units requires verified migration. Never treat these as mere performance tweaks; they are **schema/business migrations** requiring compatibility tests.
 
-### 22.6. Không đưa EXPLAIN và profiler ra endpoint public
+### 22.6. Never Expose EXPLAIN or Profilers on Public Endpoints
 
-Raw plan có thể chứa schema/field names, hints, cardinalities, fragments của predicates hoặc metadata nhạy cảm. Giới hạn diagnostic APIs cho người vận hành được xác thực, redaction/retention, không cung cấp một HTTP `?explain=true` không kiểm soát cho mọi user. Tối ưu phải tuân thủ nguyên tắc least privilege.
+Raw plans can leak schema/field names, hints, cardinalities, predicate fragments, and sensitive metadata. Restrict diagnostic APIs to authenticated operators with redaction/retention; never add an unguarded `?explain=true` parameter for public users. Optimization must obey least privilege.
 
-## 23. Rollout index và data model có kiểm soát
+## 23. Controlled Index and Data Model Rollouts
 
-Việc tạo index không nên là một dòng lệnh được thực thi ngẫu nhiên bởi mọi app instance khi khởi động. Các hoạt động tạo, ẩn, bỏ hoặc rebuild index có thể cạnh tranh CPU/IO, làm thay query plans và write latency. Quy trình an toàn:
+Index creation must never be a random startup command run by every app instance. Creating, hiding, dropping, or rebuilding indexes contends for CPU/IO and alters query plans and write latency. A safe workflow:
 
 ~~~text
 1. Query inventory + baseline
@@ -1540,32 +1540,32 @@ Việc tạo index không nên là một dòng lệnh được thực thi ngẫu
 11. Review old indexes, remove only with evidence
 ~~~
 
-### 23.1. Mỗi engine cần migration strategy riêng
+### 23.1. Each Engine Needs Its Own Migration Strategy
 
-| Engine | Thay đổi thường gặp | Rủi ro cần quan sát |
+| Engine | Common changes | Risks to monitor |
 | --- | --- | --- |
-| MongoDB | Create compound/partial index; collation; drop duplicate | Index build resource cost, planner regression, write amplification, replication/sharding |
-| Cassandra | New table keyed by query; SAI/index nếu có | Backfill/CDC lag, wide partitions, tombstones, compaction, read-repair/replication |
-| Redis | New ZSET/Set/search index | Memory, atomic update, stale members, eviction, Redis Cluster slots, repair |
-| Neo4j | Constraint/range/full-text/vector index | Build time, graph plan changes, traversal cost, constraints fail on duplicate data |
+| MongoDB | Create compound/partial index; collation; drop duplicate | Index build resource cost, planner regressions, write amplification, replication/sharding |
+| Cassandra | New table keyed by query; SAI/index if supported | Backfill/CDC lag, wide partitions, tombstones, compaction, read-repair/replication |
+| Redis | New ZSET/Set/search index | Memory, atomic updates, stale members, eviction, Redis Cluster slots, repair |
+| Neo4j | Constraint/range/full-text/vector index | Build time, graph plan changes, traversal cost, constraints failing on duplicate data |
 
-Cassandra tạo bảng read model mới có thể cần thời gian dual-write/backfill và reconciliation lớn hơn nhiều so với MongoDB tạo một compound index. Redis ZSET không tự có dữ liệu khi deploy; cần bootstrap từ source có thẩm quyền, theo dõi version và cập nhật các changes trong lúc backfill. Neo4j tạo unique constraint có thể thất bại nếu graph có duplicate nodes.
+Creating a new Cassandra read-model table can require far more dual-write/backfill and reconciliation time than adding a MongoDB compound index. A Redis ZSET starts empty on deploy; bootstrap from the authoritative source, track versions, and apply concurrent changes during backfill. Creating a Neo4j unique constraint fails if the graph already contains duplicate nodes.
 
-### 23.2. Expand → backfill → verify → cutover → contract
+### 23.2. Expand → Backfill → Verify → Cutover → Contract
 
-Một cách rollout query/model mới:
+A rollout pattern for new queries/models:
 
-1. **Expand:** tạo index/table/set/constraint mới khi app cũ vẫn chạy được.
-2. **Backfill:** sao chép dữ liệu cũ theo source version, chunk có giới hạn, idempotent writes.
-3. **Catch up:** CDC/outbox consumer áp events mới tới target; ngăn event cũ overwrite version mới.
-4. **Verify:** compare unique IDs/counts/checksums, invariants và tenant isolation; đo query plan.
-5. **Cutover:** canary traffic sang query/index/model mới, có feature flag nếu cần.
+1. **Expand:** create new indexes/tables/sets/constraints while old apps still run.
+2. **Backfill:** copy historical data by source version in bounded chunks using idempotent writes.
+3. **Catch up:** CDC/outbox consumers apply recent events to the target; block older events from overwriting newer versions.
+4. **Verify:** compare unique IDs/counts/checksums, invariants, and tenant isolation; inspect query plans.
+5. **Cutover:** canary traffic onto the new query/index/model, using feature flags if helpful.
 6. **Observe:** latency, errors, p99, lag, write costs.
-7. **Contract:** chỉ xóa đường cũ khi chắc app versions/consumers đã di chuyển và có rollback.
+7. **Contract:** remove old paths only once all app versions/consumers have migrated and rollback safety is confirmed.
 
-Không “backfill 100% xong là ready” nếu source tiếp tục thay đổi trong khi backfill. Cần watermark/cursor/CDC agreement và reconciliation đối với các sự kiện tới lệch thứ tự.
+Never assume "100% backfill finished means ready" if the source keeps mutating during backfill. Use watermarks/cursors/CDC alignment and reconciliation for out-of-order events.
 
-### 23.3. Chỉ số chống ghi đè projection cũ
+### 23.3. Guards Against Overwriting with Stale Projections
 
 ~~~text
 Source Product version=102 -> projector updates Redis search list.
@@ -1579,25 +1579,25 @@ Safe:
   (atomically within target where required)
 ~~~
 
-Với MongoDB conditional update hoặc Redis Lua/Neo4j transaction/ Cassandra LWT phù hợp, có thể bảo vệ monotonic version tại target. Không cần biến mọi cache update thành transaction phân tán; phải xác định consistency contract và repair từ source.
+With MongoDB conditional updates, Redis Lua, Neo4j transactions, or Cassandra LWT where appropriate, you can preserve monotonic versions at the target. Do not turn every cache update into a distributed transaction; define the consistency contract and repair from the source.
 
-### 23.4. Rollback không nhất thiết drop ngay index mới
+### 23.4. Rollback Does Not Always Mean Dropping the New Index Immediately
 
-Nếu query mới gây regression, rollback app query path trước có thể an toàn hơn drop index ngay khi cluster đang bận. MongoDB hidden index (nếu hỗ trợ) giúp đánh giá plan rollback, nhưng index hidden vẫn tốn write/storage; Redis ZSET có thể được giữ tạm để đối soát; Cassandra new table có thể phải retention trước khi xóa; Neo4j constraint có thể đang bảo vệ uniqueness. Quyết định cleanup sau khi hệ ổn định, có chủ sở hữu và bằng chứng.
+If a new query causes a regression, rolling back the application query path first is often safer than dropping an index while a cluster is busy. MongoDB hidden indexes (where supported) help test plan rollbacks, though hidden indexes still incur write/storage costs; a Redis ZSET can stay temporarily for reconciliation; a new Cassandra table may have retention rules before removal; a Neo4j constraint may protect uniqueness. Clean up only after the system stabilizes, with an owner and evidence.
 
-### 23.5. Quyền migration phải tách runtime
+### 23.5. Separate Migration Privileges from Runtime
 
-Tạo index/DDL nên do migration identity có quyền hẹp và có audit thực hiện. Java API reader/writer thông thường không cần quyền `createIndex`, `DROP TABLE` hoặc thay Neo4j constraints. Không “sửa lỗi permission” ở app startup bằng cách cấp admin toàn cluster để query nhanh hơn.
+Index/DDL operations should be run by a narrowly scoped, audited migration identity. Regular Java API readers/writers do not need `createIndex`, `DROP TABLE`, or Neo4j constraint privileges. Never "fix permission errors" at app startup by granting cluster-wide admin just to speed up queries.
 
-## 24. Kiểm thử hồi quy chức năng, kế hoạch thực thi và tải
+## 24. Regression Testing Function, Execution Plans, and Load
 
-Đừng viết một test duy nhất: “after index p95 nhỏ hơn 20ms”. Một test tốc độ tuyệt đối dễ flaky theo machine/cache/CI. Thiết kế ba lớp:
+Never write a single assertion like "after index p95 < 20ms." Absolute timing tests flake on CI machines and caches. Design three layers:
 
-1. **Correctness tests:** kết quả và authorization không thay.
-2. **Plan/access-path tests:** query thực sự sử dụng đường dự kiến trong môi trường kiểm soát, có khả năng version-adapted.
-3. **Performance tests:** phân phối latency/throughput/resource trên workload đủ lớn, chạy ngoài unit-test fast path.
+1. **Correctness tests:** results and authorization remain unchanged.
+2. **Plan/access-path tests:** queries actually use the intended path in a controlled environment, adapted for version differences.
+3. **Performance tests:** latency/throughput/resource distributions on sizable workloads, run outside the fast unit-test path.
 
-### 24.1. JUnit 5: kết quả MongoDB giữ nguyên với query index-friendly
+### 24.1. JUnit 5: MongoDB Results Stay Identical with Index-Friendly Queries
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1649,9 +1649,9 @@ class OrderQueryContractTest {
 }
 ~~~
 
-**Đây là test contract minh họa**; chưa chứng minh tie-breaker khi `createdAt` trùng, chưa test zero results, status khác hay pagination. Fixture phải có cả tenants khác, nhiều timestamp trùng và boundaries đúng; application code phải dùng same query builder. Test này không tự bảo đảm index usage; nó chứng minh business result không bị thay đổi vì tối ưu.
+**This is an illustrative contract test**; it does not yet prove tie-breaking when `createdAt` collides, zero-result cases, other statuses, or pagination. Fixtures should include other tenants, duplicate timestamps, and exact boundaries; application code must reuse the same query builder. This test does not guarantee index usage; it proves business outputs remain unchanged by optimization.
 
-### 24.2. JUnit 5: kiểm tra có execution stats
+### 24.2. JUnit 5: Inspecting Execution Stats
 
 ~~~java
 import com.mongodb.ExplainVerbosity;
@@ -1670,15 +1670,15 @@ assertNotNull(stats);
 assertTrue(((Number)stats.get("nReturned")).longValue() <= 30L);
 ~~~
 
-Đoạn này được đặt **bên trong một integration test/harness** đã có `orders`, `query` và test data, không phải Java file đầy đủ. Ở MongoDB sharded/SBE versions, cách lấy metrics và stage tree có thể khác; kiểm tra `IXSCAN/indexName` cần parser hoặc snapshot-adapter theo version được pin. Không assert “luôn 10ms” trên một CI runner chia sẻ. Thay vào đó, performance gate báo cáo histogram và regression theo môi trường benchmark riêng.
+This snippet lives **inside an integration test/harness** that already initializes `orders`, `query`, and test data—not a complete Java file. On sharded or SBE MongoDB versions, metric keys and stage trees can vary; checking `IXSCAN/indexName` needs a parser or version-pinned snapshot adapter. Never assert "always under 10ms" on a shared CI runner. Instead, performance gates report histograms and regressions in dedicated benchmark environments.
 
-### 24.3. Test kế hoạch nhưng không hardcode một operator cho mọi version
+### 24.3. Test Plans Without Hardcoding One Operator Across All Versions
 
-Một query MongoDB có thể dùng `IXSCAN` trong một engine, một plan wrapper khác trong phiên bản mới; Neo4j có thể dùng `NodeUniqueIndexSeek` hoặc operator mới. Điều cần kiểm chứng là **tính chất dự kiến**: có bounded index access path khi query selective, lượng rows/hits hợp lý, không sort/scan quá lớn. Một assertion theo exact JSON path dễ gãy khi upgrade, dù hiệu năng vẫn tốt.
+A MongoDB query may show `IXSCAN` on one engine and another plan wrapper on a newer version; Neo4j may report `NodeUniqueIndexSeek` or a newer operator. Verify the **intended property**: a bounded index access path on selective queries, reasonable rows/hits, and no massive sorts or scans. Assertions tied to exact JSON paths break easily on upgrades even when performance improves.
 
-### 24.4. Negative tests: index không giúp những query khác
+### 24.4. Negative Tests: The Index Does Not Help Other Queries
 
-Tạo những case:
+Create test cases:
 
 ~~~text
 Q1: tenant + status + createdAt sort
@@ -1689,42 +1689,42 @@ Q4: text regex unanchored on name
 Q5: Mongo filter with type mismatch (Date vs String)
 ~~~
 
-Yêu cầu report explain và results. Một index Q1 được phép tốt cho Q1 nhưng **không** được tuyên bố giải quyết Q1b/Q2/Q4 nếu plan không cho thấy điều đó. Q3 thiếu tenant là **security negative test**: không được tối ưu bằng việc bỏ tenant validation.
+Report explains and results. A Q1 index can accelerate Q1, yet **must not be claimed to solve Q1b/Q2/Q4** if plans show otherwise. Q3 lacking a tenant is a **security negative test**: never optimize by dropping tenant validation.
 
-### 24.5. Cassandra tests: đúng partition và cả boundary tháng
+### 24.5. Cassandra Tests: Proper Partitions and Month Boundaries
 
-Kiểm tra:
+Verify:
 
-- Full partition key luôn được bind và validate.
-- `order_month` đúng theo UTC/business timezone được định nghĩa.
-- Các events sát cuối tháng không bị lọt/mất/nhân đôi.
-- Query LIMIT 20 cho thứ tự đã định; nhiều tháng được merge stable.
-- Hot customer có partition-size/latency nằm trong budget.
-- Với SAI: kiểm tra indexed filtering thật sự cải thiện query được chỉ định; không dùng `ALLOW FILTERING` làm “bằng chứng index”.
-- Khi version source thay đổi, read model không bị stale overwrites.
+- Full partition keys are always bound and validated.
+- `order_month` matches the defined UTC/business timezone.
+- Events near month-end are neither dropped, lost, nor duplicated.
+- `LIMIT 20` enforces the defined order; multi-month merges are deterministic.
+- Hot customers keep partition sizes and latencies within budget.
+- For SAI: verify indexed filtering genuinely helps the targeted query; never cite `ALLOW FILTERING` as "index evidence."
+- When source versions change, read models resist stale overwrites.
 
-Một test 100 rows không chứng minh schema chịu được 100 triệu rows. Cần integration + load test với data skew và tombstones.
+A 100-row test does not prove a schema survives 100 million rows. Run integration + load tests with skew and tombstones.
 
-### 24.6. Redis tests: query structure và stale member
+### 24.6. Redis Tests: Query Structures and Stale Members
 
-- Exact `GET key` không cần scan.
-- `ZREVRANGE` trả top K theo score, kiểm tra timestamps trùng để xác định tie-breaker.
-- Khi Order bị xóa/di chuyển customer, projection phải `ZREM` đúng và/or lọc từ source.
-- Một Redis `SCAN MATCH` không được dùng như endpoint tìm kiếm paginated có guarantee.
-- Redis Cluster multi-key updates đúng hash slot hoặc có giao thức eventual projection.
-- Không dùng ZSET members làm nguồn xác nhận thanh toán/quyền.
+- Exact `GET key` needs no scan.
+- `ZREVRANGE` returns top K by score; test colliding timestamps for deterministic tie-breakers.
+- When an Order is deleted or reassigned, projections `ZREM` properly and/or filter against the authority.
+- Redis `SCAN MATCH` is not used as a guaranteed paginated search endpoint.
+- Redis Cluster multi-key updates share hash slots or use eventual projection protocols.
+- ZSET members are never used as payment/permission proof.
 
-### 24.7. Neo4j tests: locate node và traversal explosion
+### 24.7. Neo4j Tests: Locating Nodes and Traversal Explosions
 
-Với fixture gồm nhiều nhỏ và một super-node:
+Using fixtures with many small customers and one supernode:
 
-1. Query exact Order ID dùng phù hợp index/constraint.
-2. Query 1-hop traversal có số rows/DB hits được đo.
-3. Query multi-hop không bound thể hiện nguy cơ expansion.
-4. Giới hạn tenant/edge types/depth, so `PROFILE` trước/sau.
-5. Tạo constraint trên duplicate dữ liệu lab để quan sát lỗi; không dùng index creation để lặng lẽ “chọn một duplicate” mà bỏ qua integrity.
+1. Exact Order ID queries use appropriate indexes/constraints.
+2. 1-hop traversal measures rows and DB hits.
+3. Unbounded multi-hop queries demonstrate expansion risk.
+4. Restrict tenants, edge types, and depth; compare `PROFILE` before and after.
+5. Create constraints on duplicate lab data to observe failures; never rely on index creation to silently "pick one duplicate" and bypass integrity.
 
-### 24.8. Fault tests khi build/migration
+### 24.8. Fault Tests During Builds and Migrations
 
 ~~~text
 T0 old application, old index available.
@@ -1737,11 +1737,11 @@ T6 roll back query path on regression.
 T7 reconcile/rebuild projection as needed.
 ~~~
 
-Không chạy fault injection phá dữ liệu hoặc delete indexes production nếu chưa có phê duyệt. Fault test nên diễn ra trên môi trường staging giống topology, với quyền/backup/rollback rõ ràng.
+Never run destructive fault injection or drop production indexes without approval. Run fault tests in topology-matched staging with clear permissions, backups, and rollbacks.
 
-## 25. Những anti-pattern cần phát hiện trong code review
+## 25. Anti-Patterns to Catch in Code Review
 
-### 25.1. “Field nào cũng tạo một index”
+### 25.1. "Create an Index on Every Field"
 
 ~~~javascript
 db.orders.createIndex({ status: 1 });
@@ -1751,68 +1751,68 @@ db.orders.createIndex({ createdAt: 1 });
 db.orders.createIndex({ totalMinor: 1 });
 ~~~
 
-Năm indexes có thể tăng write cost, nhưng vẫn không hỗ trợ Q1 sort/filter theo cách tốt nhất. **Hỏi query shape nào dùng từng index** và xác minh plan trước khi giữ.
+Five single-field indexes inflate write cost without optimally supporting Q1's filter and sort. **Ask which query shape uses each index** and check plans before keeping any.
 
-### 25.2. “Có compound index là mọi trường được indexed như nhau”
+### 25.2. "A Compound Index Means All Fields Are Indexed Equally"
 
-`{a:1,b:1,c:1}` không tương đương mọi hoán vị; query chỉ lọc `c` có thể không tận dụng prefix hiệu quả. Phải hiểu order và access bounds.
+`{a:1,b:1,c:1}` is not equivalent to every permutation; a query filtering only `c` cannot leverage the leading prefix efficiently. Understand field order and index bounds.
 
-### 25.3. “Nên đưa field chọn lọc nhất lên đầu trong mọi tình huống”
+### 25.3. "Always Put the Most Selective Field First"
 
-Quy tắc này bỏ qua equality/sort/range, index reuse và data distribution. Đừng chọn field order bằng một heuristic duy nhất; so ESR/ERS, prefix queries, selectivity và execution plans.
+This ignores equality/sort/range rules, index reuse, and data skew. Never order fields using a single heuristic; compare ESR/ERS, prefix queries, selectivity, and execution plans.
 
-### 25.4. “Nếu EXPLAIN báo COLLSCAN thì chắc chắn lỗi”
+### 25.4. "If EXPLAIN Shows COLLSCAN, It's Definitely a Bug"
 
-Khi table/collection rất nhỏ hoặc query trả hầu hết documents, full scan có thể rẻ hơn dùng index rồi FETCH nhiều lần. Mục tiêu là **chi phí tổng**, không phải cấm một stage.
+On tiny tables/collections or queries returning most documents, a full scan can beat an index scan followed by many `FETCH`es. The goal is **total cost**, not banning a stage name.
 
-### 25.5. “Nếu có IXSCAN là đã tối ưu”
+### 25.5. "If There Is an IXSCAN, It's Already Optimal"
 
-Một IXSCAN quét 8 triệu keys để trả 30 rows vẫn có thể là plan kém. Xem bounds/keys/docs examined, sort và latency.
+An `IXSCAN` scanning 8 million keys to return 30 rows can still be a terrible plan. Inspect bounds, keys/docs examined, sorts, and latency.
 
-### 25.6. “Cassandra thêm ALLOW FILTERING để biến query thành indexed”
+### 25.6. "Add ALLOW FILTERING in Cassandra to Make Any Query Indexed"
 
-`ALLOW FILTERING` không thay partition/clustering data model. Trên dữ liệu nhỏ có thể chạy, nhưng sẽ gặp performance cliff khi data skew/hot partitions lớn.
+`ALLOW FILTERING` does not fix partition/clustering models. It may pass on small test sets and hit a performance cliff under skew or wide partitions.
 
-### 25.7. “Redis SCAN là secondary index có phân trang”
+### 25.7. "Redis SCAN Is a Paginated Secondary Index"
 
-SCAN là keyspace iteration, không tự đảm bảo snapshot/filter order hoặc top K theo business predicate. Thiết kế Sorted Set/Set, Query Engine khi có, hoặc dùng source phù hợp.
+`SCAN` iterates the keyspace without guaranteeing snapshots, filter order, or top-K business predicates. Model Sorted Sets/Sets, Query Engine if available, or query an appropriate store.
 
-### 25.8. “Neo4j thêm index vào mọi property sẽ chữa variable-length query”
+### 25.8. "Adding Indexes to Every Neo4j Property Fixes Variable-Length Queries"
 
-Nếu truy vấn duyệt một hub có hàng triệu edges, bottleneck nằm ở expansion/cardinality, không phải locate start node. Giới hạn path pattern, degree và query results.
+When traversing a hub with millions of edges, the bottleneck is expansion and cardinality, not locating the start node. Constrain path patterns, degree, and result sizes.
 
-### 25.9. “Drop index ít sử dụng để giảm disk ngay”
+### 25.9. "Drop Low-Usage Indexes Immediately to Save Disk"
 
-Index có thể là unique constraint, phục vụ periodic jobs hoặc được sử dụng trên shard/node khác. Cần xem tính đúng đắn, usage window, rollback, và data distribution; không dựa vào một chỉ số trong một ngày.
+An index might enforce uniqueness, serve periodic jobs, or serve reads on other shards/nodes. Check correctness, usage windows, rollbacks, and distribution rather than one day's counter.
 
-### 25.10. “Tăng tốc bằng cách bỏ tenant hoặc đổi consistency”
+### 25.10. "Speed Up by Dropping Tenant Filters or Weakening Consistency"
 
-Bỏ `tenantId` filter, chuyển qua stale replica hoặc giảm write concern để đạt p95 thấp hơn là **thay đổi hợp đồng bảo mật/độ bền**, không phải tối ưu index tương đương. Nếu business đồng ý stale data thì phải công bố rõ; không giấu thay đổi này trong benchmark.
+Removing `tenantId` filters, reading stale replicas, or weakening write concern for lower p95 **alters security and durability contracts**, rather than being an equivalent index optimization. If the business accepts stale data, state it explicitly—never hide it in benchmarks.
 
-### 25.11. “Benchmark một request sau warmup là đủ”
+### 25.11. "Benchmarking One Request After Warm-Up Is Enough"
 
-Một request không đo throughput, p99, queueing, write amplification hoặc regression khi hot tenant tải cao. Phải dùng workload mix, thời gian đủ và nhiều repetitions.
+One request does not measure throughput, p99, queuing, write amplification, or hot-tenant regressions. Use mixed workloads, sufficient durations, and repeated runs.
 
-### 25.12. “Index nhiều fields để không bao giờ FETCH”
+### 25.12. "Index Extra Fields Just to Eliminate Every FETCH"
 
-Covering query có ích, nhưng index lớn dễ tăng write/disk/memory cost. Hãy đo chi phí FETCH thực; không tối ưu stage count như mục tiêu cuối.
+Covering queries help, yet bloated indexes raise write, disk, and memory costs. Measure actual `FETCH` cost rather than minimizing stage counts as an end goal.
 
-### 25.13. “Cứ hint index mới để planner chịu dùng”
+### 25.13. "Force `hint` So the Planner Picks the New Index"
 
-`hint` không biến index không phù hợp thành hữu ích; có thể làm query chậm khi data distribution thay. Dùng hint có kiểm soát để chẩn đoán, không mặc định vào production.
+`hint` does not make an unsuitable index effective; it can cripple queries as data distributions shift. Use hints carefully in diagnostics, not by default in production.
 
-### 25.14. “Index nhanh hơn nghĩa câu trả lời đúng hơn”
+### 25.14. "Faster Index Means More Accurate Answer"
 
-Search/vectors/Redis projections có thể stale, ANN có false negatives, Graph relationships có thể thiếu hoặc sai quyền. Khi cần business decision, xác minh tại source/authority, transaction/conditional update riêng.
+Search/vector/Redis projections can be stale, ANN can miss neighbors, and graph relationships can be stale or unauthorized. For business decisions, verify at the authoritative source with proper transactions/conditional updates.
 
-## 26. Bài tập thực hành: chứng minh chỉ mục đúng với truy vấn
+## 26. Hands-On Exercise: Proving Indexes Match Queries
 
-Bạn được giao một nền tảng Java với dữ liệu:
+You are given a Java platform with this data layout:
 
 ~~~text
 MongoDB: commerce.orders
   - Order source-of-truth
-  - 20 million documents (lab scale tùy tài nguyên)
+  - 20 million documents (scale lab per resources)
   - tenantId, orderId, customerId, status,
     totalMinor, createdAt, version
 
@@ -1829,7 +1829,7 @@ Neo4j:
   (:Order)-[:ASSIGNED_TO]->(:Courier)
 ~~~
 
-Yêu cầu hệ:
+System requirements:
 
 ~~~text
 API-A: GET /orders/{id}                   exact Order
@@ -1839,76 +1839,76 @@ API-D: GET /customers/{id}/couriers        graph traversal
 API-E: GET /search?q=...                   full-text/optional
 ~~~
 
-Các con số 20 triệu, 30, 20 trong đề bài là **giả định thực hành**, không bắt buộc dựng dataset đó nếu máy lab không đủ. Có thể scale down và báo cáo rõ giới hạn suy rộng; muốn chứng minh p99 production cần một môi trường có tải/phân phối tương đương.
+The numbers 20 million, 30, and 20 are **illustrative exercise parameters**, not a mandate to build a 20M-doc dataset if lab hardware is constrained. Scale down and clearly document extrapolation limits; proving production p99 requires an environment with matching load and distribution.
 
-### 26.1. Nhiệm vụ A — lập query inventory
+### 26.1. Task A — Build a Query Inventory
 
-1. Liệt kê tối thiểu 10 query shapes, không chỉ tên endpoints.
-2. Ghi predicates, sort, limit, projection, current source, request frequency và SLO.
-3. Tạo các biến thể: status có/không, hot tenant/cold tenant, customer nhiều/ít Orders.
-4. Chọn ba shapes quan trọng để ưu tiên, giải thích business impact.
-5. Xác định query nào phải trả authoritative state và query nào có thể dùng eventual projection.
-6. Xác minh mọi shape user-facing có tenant/ACL policy đúng.
+1. List at least 10 query shapes, not just endpoint names.
+2. Record predicates, sorts, limits, projections, current sources, request frequencies, and SLOs.
+3. Add variants: with/without status, hot/cold tenants, high/low-order customers.
+4. Pick three priority shapes and justify their business impact.
+5. Classify which queries require authoritative state and which tolerate eventual projections.
+6. Verify every user-facing shape enforces tenant/ACL policies.
 
-**Nộp:** bảng inventory và ít nhất một truy vấn mà **không cần tạo index mới** vì đã có exact key access hoặc bottleneck nằm ở connection pool.
+**Deliverable:** inventory table plus at least one query where **no new index is needed** because exact key access already exists or the bottleneck sits in the connection pool.
 
-### 26.2. Nhiệm vụ B — MongoDB query/index alignment
+### 26.2. Task B — MongoDB Query/Index Alignment
 
-1. Dựng Q1: `tenantId + status + createdAt range + sort(createdAt DESC,_id DESC) + limit 30`.
-2. Chạy `explain("executionStats")` trên một dataset có skew; lưu `winningPlan, nReturned, totalDocsExamined, totalKeysExamined`.
-3. Đề xuất index `{tenantId:1,status:1,createdAt:-1,_id:-1}`; ghi rõ vì sao từng field ở vị trí ấy.
-4. Tạo index trong lab; đo lại cả cold/warm cache.
-5. Thử biến thể **không có status**; giải thích vì sao Q1 index có thể không giải quyết Q1b.
-6. Thử Q2 theo customer; quyết định có cần index khác không.
-7. Thử `$regex` không anchored và type mismatch; không ép một index vô ích.
-8. Kiểm tra query projection có `FETCH` không; quyết định có cần covered index.
-9. Thử page sâu với `skip` và keyset, lưu explain/latency và correctness với timestamp trùng.
-10. Đo insert/update p95 trước/sau, index size và ảnh hưởng replication/CPU.
-11. Tạo/verify unique index business Order key và giải thích vì sao không drop chỉ vì ít reads.
-12. Đề xuất cách ẩn/drop một duplicate index an toàn nếu version hỗ trợ.
+1. Implement Q1: `tenantId + status + createdAt range + sort(createdAt DESC,_id DESC) + limit 30`.
+2. Run `explain("executionStats")` on a skewed dataset; save `winningPlan, nReturned, totalDocsExamined, totalKeysExamined`.
+3. Propose `{tenantId:1,status:1,createdAt:-1,_id:-1}`; explain why each field sits in that position.
+4. Create the index in the lab; measure both cold and warm caches.
+5. Test the variant **without status**; explain why Q1's index may not solve Q1b.
+6. Test Q2 by customer; decide whether another index is needed.
+7. Test an unanchored `$regex` and a type mismatch; avoid forcing a useless index.
+8. Check whether the projection triggers `FETCH`; decide whether a covered index is worthwhile.
+9. Test deep pages with `skip` vs keyset, recording explain/latency and correctness on duplicate timestamps.
+10. Measure insert/update p95 before/after, index size, and CPU/replication impact.
+11. Create/verify the unique business Order key index and explain why it must not be dropped for low read usage.
+12. Propose how to safely hide/drop a duplicate index where supported by version.
 
-**Nộp:** bảng before/after có số đo thực, screenshot/log output `explain` đã được redacted, kết luận candidate index có nên giữ hay không.
+**Deliverable:** before/after table with real measurements, redacted `explain` output/screenshots, and a decision on whether to keep the candidate index.
 
-### 26.3. Nhiệm vụ C — Cassandra query-first data model
+### 26.3. Task C — Cassandra Query-First Data Model
 
-1. Thiết kế `orders_by_customer_month` keyed theo tenant/customer/month.
-2. Chạy query `WHERE full partition key AND createdAt range LIMIT 20`.
-3. Tạo customer có nhiều events, đánh giá partition size, TTL/tombstones và latency.
-4. Thử query `status=PAID` thiếu partition key; giải thích vì sao `ALLOW FILTERING` không là giải pháp hiệu năng mặc định.
-5. Nếu Cassandra version hỗ trợ SAI, thử secondary index trên `status` và đo hiệu quả so với bảng chuyên dụng `orders_by_status_month`.
-6. Cho source update status trong lúc backfill bảng mới; thiết kế sourceVersion/idempotent replay để read model không lùi state.
-7. Query ba tháng và merge top K ở Java với bounded concurrency; kiểm tra không quét vô hạn.
+1. Design `orders_by_customer_month` keyed by tenant/customer/month.
+2. Run `WHERE full partition key AND createdAt range LIMIT 20`.
+3. Create a high-event customer and evaluate partition size, TTL/tombstones, and latency.
+4. Test `status=PAID` missing the partition key; explain why `ALLOW FILTERING` is not a default performance fix.
+5. If your Cassandra version supports SAI, test a secondary index on `status` and compare against a dedicated `orders_by_status_month` table.
+6. Mutate status at the source during new-table backfill; design `sourceVersion`/idempotent replay so the read model never regresses state.
+7. Query three months and merge top K in Java with bounded concurrency; verify no unbounded scans occur.
 
-**Nộp:** sơ đồ primary keys, partition/query mapping, bảng chi phí đọc/ghi/compaction, kế hoạch sửa hot partitions và minh họa một query không thể làm tốt chỉ bằng thêm secondary index.
+**Deliverable:** primary key diagrams, partition-to-query mapping, read/write/compaction cost table, hot-partition mitigation plan, and an example query that cannot be made fast merely by adding a secondary index.
 
-### 26.4. Nhiệm vụ D — Redis key và sorted index
+### 26.4. Task D — Redis Keys and Sorted Indexes
 
-1. Chứng minh `GET commerce:orders:tenant:id:summary` không cần một secondary index riêng.
-2. Thử `SCAN MATCH` để làm customer listing trên data lớn và ghi lại vì sao không đáp ứng top-K contract.
-3. Tạo ZSET theo customer với score `createdAtMillis`, đọc top 20 bằng `ZREVRANGE`/`ZRANGE REV`.
-4. Thử hai Orders có cùng timestamp; thiết kế tie-breaker/cursor không bỏ sót.
-5. Cho một Order bị xóa hoặc chuyển customer; verify ZSET/Hash được cập nhật hoặc bị filter bởi authority.
-6. Đo memory, ZADD/ZREM latency và mức write amplification khi một Order thuộc nhiều materialized sets.
-7. Redis Cluster: đề xuất key hashtag/slot strategy nếu cần atomic update nhiều keys, tránh hot slot.
-8. Thử Redis outage và failover; xác định cache/projection có thể rebuild từ source ra sao.
+1. Prove `GET commerce:orders:tenant:id:summary` needs no separate secondary index.
+2. Try `SCAN MATCH` for customer listings on large data and document why it fails the top-K contract.
+3. Build a per-customer ZSET scored by `createdAtMillis`, reading top 20 via `ZREVRANGE`/`ZRANGE REV`.
+4. Test two Orders with identical timestamps; design a gapless tie-breaker/cursor.
+5. Delete or reassign an Order; verify the ZSET/Hash updates or gets filtered by the authority.
+6. Measure memory, `ZADD`/`ZREM` latency, and write amplification when an Order lives in multiple materialized sets.
+7. Redis Cluster: propose a key hash-tag/slot strategy if atomic multi-key updates are needed without creating hot slots.
+8. Simulate Redis outage/failover; specify how caches/projections rebuild from the source.
 
-**Nộp:** quyết định giữa GET, ZSET, Query Engine, hay nguồn khác theo query, kèm costs.
+**Deliverable:** decision guide choosing among `GET`, `ZSET`, Query Engine, or another store per query, with costs.
 
-### 26.5. Nhiệm vụ E — Neo4j index và traversal
+### 26.5. Task E — Neo4j Indexes and Traversals
 
-1. Tạo uniqueness constraint cho `Order(tenantId,orderId)` trong DB lab.
-2. Chạy `EXPLAIN` và `PROFILE` cho exact Order lookup; ghi index seek/scan và DB hits.
-3. Dựng Customer hub có 100.000 Orders giả lập; đo traversal `[:PLACED]`, rows và memory.
-4. Thêm index `Order(status,createdAt)` và thử xem graph traversal có thực sự được cải thiện không.
-5. Chuyển query thành start node/filter/direction/depth hợp lý, so hiệu quả với chỉ thêm index.
-6. Với search bằng tên, so text/full-text options theo version và đo relevance, không trộn với exact SKU lookup.
-7. Kiểm tra role reader không được tạo/drop indexes và query trả đúng tenant.
+1. Create a uniqueness constraint on `Order(tenantId,orderId)` in the lab DB.
+2. Run `EXPLAIN` and `PROFILE` for exact Order lookups; record index seeks/scans and DB hits.
+3. Create a Customer hub with 100,000 simulated Orders; measure `[:PLACED]` traversal, rows, and memory.
+4. Add an `Order(status,createdAt)` index and check whether graph traversal actually improves.
+5. Refactor the query to use an appropriate start node, filters, direction, and depth; compare against adding indexes alone.
+6. For name search, compare text/full-text options per version and measure relevance without mixing with exact SKU lookups.
+7. Verify reader roles cannot create/drop indexes and queries enforce tenant scope.
 
-**Nộp:** trước/sau `PROFILE` với operator cấp chi phí chủ yếu và một kết luận “index không giúp vì bottleneck nằm ở graph expansion”.
+**Deliverable:** before/after `PROFILE` showing dominant cost operators and a verified finding where "adding an index did not help because the bottleneck was graph expansion."
 
-### 26.6. Nhiệm vụ F — benchmark công bằng
+### 26.6. Task F — Fair Benchmarking
 
-Chạy hai phương án trên cùng workload/dataset:
+Run two variants on the same workload/dataset:
 
 ~~~text
 Variant A: baseline indexes/data models
@@ -1924,115 +1924,115 @@ Keep constant:
   - cluster hardware and replica topology
 ~~~
 
-Thu:
+Collect:
 
-| Metric | Baseline | Candidate | Ghi chú |
+| Metric | Baseline | Candidate | Notes |
 | --- | --- | --- | --- |
-| Q1 p95/p99 HTTP | Đo | Đo | Không chỉ server execution |
-| Q1 docs/keys examined | Đo | Đo | MongoDB |
-| Q2 partition reads/p99 | Đo | Đo | Cassandra |
-| Redis top-20 p99 | Đo | Đo | ZSET vs scan |
-| Neo4j DB hits/traversal rows | Đo | Đo | PROFILE |
-| Write p95/p99 | Đo | Đo | Across mixed load |
-| Index/storage bytes | Đo | Đo | Dung lượng |
-| Error/timeout rate | Đo | Đo | Regression |
-| Freshness/replication lag | Đo | Đo | Correctness |
+| Q1 p95/p99 HTTP | Measure | Measure | Not server execution alone |
+| Q1 docs/keys examined | Measure | Measure | MongoDB |
+| Q2 partition reads/p99 | Measure | Measure | Cassandra |
+| Redis top-20 p99 | Measure | Measure | ZSET vs scan |
+| Neo4j DB hits/traversal rows | Measure | Measure | PROFILE |
+| Write p95/p99 | Measure | Measure | Across mixed load |
+| Index/storage bytes | Measure | Measure | Footprint |
+| Error/timeout rate | Measure | Measure | Regressions |
+| Freshness/replication lag | Measure | Measure | Correctness |
 
-Không điền số “đẹp” nếu chưa đo được. Nếu một chỉ số không khả dụng trong phiên bản driver, nêu hạn chế và dùng quan sát khác, không khẳng định khả năng đo chưa kiểm chứng.
+Never fill in flattering numbers if unmeasured. If a metric is unavailable in your driver version, state the limitation and use an alternative observation rather than claiming unverified measurements.
 
-### 26.7. Nhiệm vụ G — tìm một index không có ích
+### 26.7. Task G — Identify a Useless Index
 
-Đây là yêu cầu bắt buộc: đề xuất một index trông hợp lý nhưng **không cải thiện** query shape thật:
+This is mandatory: propose a plausible-looking index that **fails to improve** a real query shape:
 
 ~~~text
 Example:
-  Index MongoDB: { status: 1 }
+  MongoDB Index: { status: 1 }
   Query: tenant + customer + createdAt sort
 
 Hypothesis:
   Index status won't improve this query.
 ~~~
 
-Chạy benchmark/explain, ghi kết quả và giải thích bằng predicates/sort/bounds. Nếu index vẫn giúp một query khác, không được kết luận “index vô dụng toàn hệ”; chỉ kết luận nó **không phục vụ shape đang xét**. Bài tập thành công khi biết **bác bỏ một đề xuất theo dữ liệu**, không phải tạo được nhiều indexes nhất.
+Run benchmarks/explains, record outputs, and explain via predicates, sorts, and bounds. If the index still helps a different query, do not label it "globally useless"—conclude specifically that it **does not serve the shape under evaluation**. Passing means knowing how to **reject a proposal using data**, not creating the most indexes.
 
-### 26.8. Nhiệm vụ H — rollout và rollback
+### 26.8. Task H — Rollout and Rollback
 
-1. Viết phiếu review index gồm owner, query shape, baseline, candidate, chi phí và rollback.
-2. Dùng migration identity có quyền DDL hẹp, không cho HTTP API tạo/drop index.
-3. Build ở staging, chạy integrity/ACL/query regression tests.
-4. Lập phương án canary và theo dõi p99, write latency, replication lag.
-5. Mô phỏng performance regression ở một hot tenant; rollback query path trước khi drop index.
-6. Kiểm tra các old indexes còn liên quan uniqueness/periodic jobs không trước khi xóa.
+1. Write an index review record with owner, query shape, baseline, candidate, costs, and rollback.
+2. Use a narrowly scoped DDL migration identity; forbid HTTP APIs from creating/dropping indexes.
+3. Build in staging and run integrity/ACL/query regression tests.
+4. Draft a canary plan monitoring p99, write latency, and replication lag.
+5. Simulate a hot-tenant performance regression; roll back the query path before dropping the index.
+6. Verify whether old indexes serve uniqueness or periodic jobs before deleting them.
 
-### 26.9. Tiêu chí chấm bài
+### 26.9. Grading Rubric
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing standard |
 | --- | --- |
-| Query-first | Mỗi candidate có query shape/filter/sort/projection/limit rõ |
-| Evidence | Có baseline và plan/metrics trước/sau, không nói “thấy nhanh hơn” |
-| MongoDB | Phân tích compound index prefix, ESR/ERS, explain, multikey/partial/unique |
-| Cassandra | Partition/clustering key đúng query, biết giới hạn SAI/ALLOW FILTERING |
-| Redis | Exact key vs ZSET/materialized index, hiểu maintenance/SCAN |
-| Neo4j | Index seek + traversal profile, hiểu graph expansion |
-| Correctness | Tenant ACL, row set, pagination, uniqueness và freshness không đổi sai |
-| Cost | Có write amplification, index size và operational concerns |
-| Benchmark | Cùng workload/environment, đo p95/p99 và DB pool/resource |
-| Negative example | Bác bỏ được ít nhất một index không hữu ích |
-| Rollout | Migration/canary/rollback, không DDL trong HTTP runtime |
-| Communication | Nêu rõ kết luận, bằng chứng và những giới hạn chưa kiểm chứng |
+| Query-first | Every candidate specifies query shape/filter/sort/projection/limit |
+| Evidence | Includes baseline and before/after plans/metrics, not "felt faster" |
+| MongoDB | Analyzes compound prefixes, ESR/ERS, explain, multikey/partial/unique |
+| Cassandra | Query-aligned partition/clustering keys, understands SAI/`ALLOW FILTERING` limits |
+| Redis | Exact keys vs ZSET/materialized indexes, understands maintenance/`SCAN` |
+| Neo4j | Index seek + traversal profile, understands graph expansion |
+| Correctness | Tenant ACLs, row sets, pagination, uniqueness, and freshness stay intact |
+| Cost | Covers write amplification, index size, and operational concerns |
+| Benchmark | Identical workload/environment, measures p95/p99 and DB pools/resources |
+| Negative example | Disproves at least one unhelpful index with evidence |
+| Rollout | Migration/canary/rollback, no DDL at HTTP runtime |
+| Communication | States clear conclusions, evidence, and unverified limitations |
 
-## 27. Checklist code review: tối ưu chỉ mục có thể kiểm chứng
+## 27. Code Review Checklist: Verifiable Index Optimization
 
-- [ ] Đề xuất chỉ mục bắt đầu từ một hoặc nhiều **query shapes thực**.
-- [ ] Truy vấn có đủ **tenant/user authorization**; không xóa predicate để chạy nhanh.
-- [ ] Có filter, sort, projection, limit, cursor và parameter types đầy đủ.
-- [ ] Xét data distribution/hot tenants và độ chọn lọc thay vì chỉ average.
-- [ ] MongoDB compound index đúng prefix và sort; có `explain("executionStats")`.
-- [ ] Xem `COLLSCAN/IXSCAN/FETCH/SORT` và keys/docs examined, không chỉ index name.
-- [ ] Partial/sparse/multikey/TTL/unique index được chọn đúng semantics.
-- [ ] Index phục vụ uniqueness/business correctness không bị drop vì low read usage.
-- [ ] Cassandra partition/clustering keys bắt nguồn từ access patterns, không dùng `ALLOW FILTERING` chữa mọi query.
-- [ ] Cassandra SAI/index capability được xác minh theo version/managed deployment.
-- [ ] Redis exact lookup không bị thay bằng `SCAN` trong HTTP path.
-- [ ] Redis Sets/ZSETs có ownership, TTL/freshness, update, repair và memory budget.
-- [ ] Neo4j query có start node hợp lý; `PROFILE` đo rows, DB hits và expansion.
-- [ ] Text/full-text/vector indexes được đánh giá bằng đúng semantics và relevance metrics.
-- [ ] Không đánh đồng search relevance/ANN hit với truth, authorization hoặc inventory.
-- [ ] Benchmark trước/sau giữ nguyên query result, read/write concern và workload.
-- [ ] Ghi p50/p95/p99, timeouts, throughput, DB pool wait và index write cost.
-- [ ] Có test skew, cold/warm cache, missing fields, hot partitions và deep pagination.
-- [ ] Có query regression tests cho những shapes **không được candidate phục vụ**.
-- [ ] Có migration owner/DDL permissions, canary, metrics, rollback và cleanup plan.
-- [ ] Không để mỗi app instance tự build/drop index khi startup.
-- [ ] Các projections có source version, replay/idempotency và reconciliation policy.
-- [ ] Kết luận giữ/loại candidate dựa trên dữ liệu, ghi rõ hạn chế đo lường.
+- [ ] Index proposal begins from one or more **real query shapes**.
+- [ ] Queries enforce **tenant/user authorization**; predicates are never stripped for speed.
+- [ ] Filters, sorts, projections, limits, cursors, and parameter types are fully specified.
+- [ ] Data distribution/hot tenants and selectivity are considered beyond averages.
+- [ ] MongoDB compound indexes match prefixes and sorts; backed by `explain("executionStats")`.
+- [ ] `COLLSCAN/IXSCAN/FETCH/SORT` and keys/docs examined are inspected, not just index names.
+- [ ] Partial/sparse/multikey/TTL/unique indexes are chosen with accurate semantics.
+- [ ] Indexes enforcing uniqueness/business correctness are not dropped for low read counts.
+- [ ] Cassandra partition/clustering keys derive from access patterns; `ALLOW FILTERING` is not used as a catch-all.
+- [ ] Cassandra SAI/index capabilities are verified for the exact version/managed deployment.
+- [ ] Redis exact lookups are not replaced with `SCAN` on HTTP paths.
+- [ ] Redis Sets/ZSETs define ownership, TTL/freshness, updates, repair, and memory budgets.
+- [ ] Neo4j queries use sound start nodes; `PROFILE` measures rows, DB hits, and expansion.
+- [ ] Text/full-text/vector indexes are evaluated with proper semantics and relevance metrics.
+- [ ] Search relevance/ANN hits are never equated with truth, authorization, or inventory.
+- [ ] Before/after benchmarks keep query outputs, read/write concerns, and workloads identical.
+- [ ] p50/p95/p99, timeouts, throughput, DB pool wait, and index write costs are recorded.
+- [ ] Tests cover skew, cold/warm caches, missing fields, hot partitions, and deep pagination.
+- [ ] Query regression tests cover shapes **not served by the candidate**.
+- [ ] Migration owner/DDL permissions, canaries, metrics, rollback, and cleanup plans exist.
+- [ ] App instances do not build/drop indexes independently at startup.
+- [ ] Projections enforce source versions, idempotent replay, and reconciliation policies.
+- [ ] Decisions to keep/reject candidates cite data and document measurement limits.
 
-## 28. Tổng kết và tài liệu tham khảo
+## 28. Summary and Reference Documentation
 
-**Index không phải mục tiêu; truy vấn đúng và đạt SLO với chi phí chấp nhận được mới là mục tiêu.** Khi một API chậm, hãy bắt đầu bằng query inventory và đo bottleneck thay vì bổ sung một index dựa trên tên field:
+**Indexes are not the goal; accurate queries meeting SLOs at acceptable cost are the goal.** When an API runs slowly, start with a query inventory and bottleneck measurements instead of adding an index from field names:
 
-1. **Đặt query shape trước.** Filter, sort, projection, limit, tenant scope và data distribution quyết định access path cần thiết.
-2. **Đọc plan và thống kê thật.** MongoDB `explain`, Neo4j `EXPLAIN/PROFILE`, Cassandra partition/clustering query analysis, Redis command/data structure evaluation.
-3. **Chọn giải pháp đúng engine.** MongoDB compound/partial/unique; Cassandra bảng theo query/SAI có điều kiện; Redis key/ZSET/Query Engine; Neo4j index start node + bounded traversal.
-4. **Đo lợi ích và chi phí.** p95/p99, rows/keys/docs examined, DB hits, pool wait, CPU, IO, index size, write latency và lag.
-5. **Giữ business semantics.** Không bỏ tenant, không giảm consistency âm thầm, không coi search/projection là nguồn dữ liệu có thẩm quyền, không bỏ unique constraint.
-6. **Rollout có kiểm soát.** Migration, backfill, verify, canary, rollback và loại bỏ indexes cũ chỉ khi có bằng chứng.
-7. **Biết nói không.** Nếu bottleneck là connection pool, hot partition, graph expansion hoặc stale projection, tạo thêm index sai kiểu chỉ tăng gánh nặng vận hành.
+1. **Put query shapes first.** Filters, sorts, projections, limits, tenant scope, and data distribution dictate the needed access path.
+2. **Read real plans and stats.** MongoDB `explain`, Neo4j `EXPLAIN/PROFILE`, Cassandra partition/clustering analysis, Redis command/data-structure evaluation.
+3. **Choose the right mechanism per engine.** MongoDB compound/partial/unique indexes; Cassandra query-specific tables/conditional SAI; Redis keys/ZSETs/Query Engine; Neo4j start-node indexes + bounded traversals.
+4. **Measure benefits and costs.** p95/p99, rows/keys/docs examined, DB hits, pool wait, CPU, I/O, index size, write latency, and lag.
+5. **Preserve business semantics.** Never drop tenant checks, quietly weaken consistency, treat search/projections as authoritative truth, or drop unique constraints.
+6. **Roll out with control.** Migrate, backfill, verify, canary, roll back if needed, and drop old indexes only with evidence.
+7. **Know when to say no.** If the bottleneck is the connection pool, hot partitions, graph expansion, or stale projections, adding the wrong index only increases operational burden.
 
-### Tài liệu kỹ thuật chính thức để đối chiếu phiên bản
+### Official Technical Documentation for Version Reference
 
-- [MongoDB Manual — Indexes](https://www.mongodb.com/docs/manual/indexes/): index types, compound, multikey, partial, TTL và unique.
-- [MongoDB Manual — ESR Guideline](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/): ordering equality/sort/range và các tradeoffs.
-- [MongoDB Manual — Explain Results](https://www.mongodb.com/docs/manual/reference/explain-results/): `executionStats` và query plans.
-- [MongoDB Manual — Query Optimization](https://www.mongodb.com/docs/manual/core/query-optimization/): covered queries và plan considerations.
-- [MongoDB Manual — Hidden Indexes](https://www.mongodb.com/docs/manual/core/index-hidden/): test index visibility trước khi drop.
-- [Apache Cassandra Documentation — Data Modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/index.html): partition/clustering keys và query-first modeling.
-- [Apache Cassandra Documentation — Storage-Attached Indexing](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/indexing/sai/sai-overview.html): SAI semantics và version-specific capabilities.
-- [Redis — Data Types](https://redis.io/docs/latest/develop/data-types/): Strings, Sets, Sorted Sets và Streams.
-- [Redis — Sorted Sets](https://redis.io/docs/latest/develop/data-types/sorted-sets/): ordered access và score/commands.
-- [Redis — SCAN](https://redis.io/docs/latest/commands/scan/): cursor iteration, không phải search index.
-- [Neo4j Cypher Manual — Search-Performance Indexes](https://neo4j.com/docs/cypher-manual/current/indexes/search-performance-indexes/): index types và predicates.
-- [Neo4j Cypher Manual — Execution Plans](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/execution-plans/): `EXPLAIN`, `PROFILE`, DB hits và plan operators.
-- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/): execute read queries, sessions, transaction và result summary.
+- [MongoDB Manual — Indexes](https://www.mongodb.com/docs/manual/indexes/): index types, compound, multikey, partial, TTL, and unique.
+- [MongoDB Manual — ESR Guideline](https://www.mongodb.com/docs/manual/tutorial/equality-sort-range-guideline/): equality/sort/range ordering and trade-offs.
+- [MongoDB Manual — Explain Results](https://www.mongodb.com/docs/manual/reference/explain-results/): `executionStats` and query plans.
+- [MongoDB Manual — Query Optimization](https://www.mongodb.com/docs/manual/core/query-optimization/): covered queries and plan considerations.
+- [MongoDB Manual — Hidden Indexes](https://www.mongodb.com/docs/manual/core/index-hidden/): testing index visibility before dropping.
+- [Apache Cassandra Documentation — Data Modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/index.html): partition/clustering keys and query-first modeling.
+- [Apache Cassandra Documentation — Storage-Attached Indexing](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/indexing/sai/sai-overview.html): SAI semantics and version-specific capabilities.
+- [Redis — Data Types](https://redis.io/docs/latest/develop/data-types/): Strings, Sets, Sorted Sets, and Streams.
+- [Redis — Sorted Sets](https://redis.io/docs/latest/develop/data-types/sorted-sets/): ordered access and scores/commands.
+- [Redis — SCAN](https://redis.io/docs/latest/commands/scan/): cursor iteration, not a search index.
+- [Neo4j Cypher Manual — Search-Performance Indexes](https://neo4j.com/docs/cypher-manual/current/indexes/search-performance-indexes/): index types and predicates.
+- [Neo4j Cypher Manual — Execution Plans](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/execution-plans/): `EXPLAIN`, `PROFILE`, DB hits, and plan operators.
+- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/): executing read queries, sessions, transactions, and result summaries.
 
-**Thông điệp cuối:** *Một chỉ mục tốt phải có câu truy vấn cụ thể đứng phía trước và kết quả đo đứng phía sau. Nếu chưa chỉ ra được nó giảm scan/sort/graph expansion nào mà không phá tính đúng đắn hay chi phí ghi, đó mới là một giả thuyết — chưa phải một tối ưu đã được chứng minh.*
+**Final takeaway:** *A good index has a specific query in front of it and measured results behind it. Until you have shown which scan, sort, or graph expansion it reduces without breaking correctness or write costs, it is only a hypothesis—not a proven optimization.*

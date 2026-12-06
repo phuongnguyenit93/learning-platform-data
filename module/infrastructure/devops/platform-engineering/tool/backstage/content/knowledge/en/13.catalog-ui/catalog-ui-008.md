@@ -1,20 +1,20 @@
-# Kiểm tra trải nghiệm khi thiếu metadata hoặc tích hợp chưa được cấu hình
+# Verifying the Experience When Metadata Is Missing or Integrations Are Unconfigured
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Giao diện catalog**, bạn có thể:
+After this lesson in the **Catalog UI** chapter, you can:
 
-1. Kiểm tra trang danh sách và trang chi tiết entity khi metadata tùy chọn chưa có.
-2. Phân biệt dữ liệu trống với entity bị lỗi processing, đang chờ xử lý hoặc bị bộ lọc ẩn.
-3. Xác định vì sao tab/card tích hợp không xuất hiện khi plugin, backend, annotation hay nguồn dữ liệu chưa sẵn sàng.
-4. Kiểm tra TechDocs, Kubernetes, API docs và liên kết SCM theo từng lớp cấu hình.
-5. Thiết kế empty state và thông báo thiếu dữ liệu giúp người dùng hiểu bước tiếp theo.
+1. Verify the Catalog list page and entity detail page when optional metadata is missing.
+2. Distinguish empty data from entities that failed processing, are pending processing, or are hidden by filters.
+3. Identify why an integration tab/card does not appear when a plugin, backend, annotation, or data source is not ready.
+4. Inspect TechDocs, Kubernetes, API docs, and SCM links across configuration layers.
+5. Design empty states and missing-data messages that help users understand the next step.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, Software Catalog là điểm bắt đầu để lập trình viên tìm service, owner, API, tài liệu và công cụ DevOps. Dữ liệu thực tế không phải lúc nào cũng đầy đủ: một Component có thể chưa có mô tả, tag hoặc liên kết tài liệu; một plugin có thể chưa được cài; backend có thể chưa kết nối cluster; hoặc annotation liên kết với hệ thống ngoài chưa được khai báo. Bài học này hướng dẫn kiểm tra trải nghiệm trong các tình huống đó và xác định chính xác lớp cần xử lý.
+In the **DEVOPS_BACKSTAGE** module, the Software Catalog is the starting point for developers to find services, owners, APIs, documentation, and DevOps tools. Real-world data is not always complete: a Component may lack a description, tags, or documentation links; a plugin might not be installed yet; the backend might not be connected to a cluster; or an annotation linking to an external system might not be declared. This lesson guides you through testing the user experience in those situations and pinpointing the exact layer that needs attention.
 
-## 1. Xem giao diện Catalog như kết quả của nhiều lớp
+## 1. Viewing the Catalog UI as the Result of Multiple Layers
 
-Một trang entity không chỉ phụ thuộc vào descriptor. Trải nghiệm người dùng được tạo bởi nhiều lớp phối hợp:
+An entity page does not depend solely on its descriptor. The user experience is produced by multiple coordinating layers:
 
 ```mermaid
 flowchart TB
@@ -36,24 +36,24 @@ flowchart TB
   EXT --> USER
 ```
 
-Khi một thông tin không xuất hiện, cần xác định nó thuộc lớp nào:
+When expected information does not appear, identify which layer it belongs to:
 
-| Lớp | Ví dụ | Dấu hiệu khi thiếu |
+| Layer | Examples | Signs When Missing |
 | --- | --- | --- |
-| Metadata nguồn | description, tags, spec.owner, annotation | Một trường hoặc liên kết không có giá trị |
-| Catalog processing | YAML, schema, entity reference, processor | Entity pending, failed hoặc có processing error |
-| Frontend extension | Tab TechDocs, Kubernetes, API docs, card tùy chỉnh | Tab/card không được cài hoặc không khớp filter |
-| Backend integration | Catalog API, TechDocs backend, Kubernetes backend, SCM integration | UI có thể hiện nhưng không lấy được dữ liệu |
-| Hệ thống ngoài | Git provider, cluster, pipeline, object storage | Kết nối, credential, quyền hoặc dữ liệu nguồn có vấn đề |
-| Authorization | Permission policy và quyền ở hệ thống đích | Người dùng không thấy hoặc không thực hiện được một thao tác |
+| Source metadata | description, tags, spec.owner, annotations | A field or link has no value |
+| Catalog processing | YAML, schema, entity references, processors | Entity is pending, failed, or has processing errors |
+| Frontend extension | TechDocs, Kubernetes, API docs tabs, custom cards | Tab/card is not installed or does not match filter |
+| Backend integration | Catalog API, TechDocs backend, Kubernetes backend, SCM integration | UI may render but fails to fetch data |
+| External system | Git provider, cluster, pipeline, object storage | Connectivity, credentials, permissions, or source data issues |
+| Authorization | Permission policies and permissions on target systems | User cannot see or execute an action |
 
-Một tab không xuất hiện không tự động có nghĩa entity sai. Một card hiện nhưng không có dữ liệu cũng không chứng minh backend đã kết nối thành công. Kiểm thử cần ghi nhận trạng thái mong đợi ở từng lớp.
+A missing tab does not automatically mean the entity is wrong. A rendered card with no data does not prove the backend is connected successfully either. Testing should record expected states at each layer.
 
-## 2. Chuẩn bị entity thử nghiệm có metadata tối thiểu
+## 2. Preparing a Test Entity with Minimal Metadata
 
-Để kiểm tra hành vi khi thiếu metadata tùy chọn, hãy tạo một Component hợp lệ nhưng cố ý bỏ các trường như description, tags, system và annotation tích hợp.
+To test behavior when optional metadata is missing, create a valid Component while intentionally omitting fields such as description, tags, system, and integration annotations.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -67,9 +67,9 @@ spec:
   owner: group:default/team-billing
 ```
 
-Ví dụ này giữ lại các trường bắt buộc của Component (spec.type, spec.lifecycle, spec.owner) và bỏ metadata tùy chọn. team-billing cần là Group tồn tại trong Catalog để kiểm tra liên kết owner hoàn chỉnh.
+This example retains the required Component fields (spec.type, spec.lifecycle, spec.owner) and omits optional metadata. team-billing should be an existing Group in the Catalog to verify complete owner linking.
 
-So sánh với một Component có metadata phong phú:
+Compare with a Component that has rich metadata:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -78,7 +78,7 @@ metadata:
   name: invoice-api
   namespace: default
   title: Invoice API
-  description: API phát hành và tra cứu hóa đơn
+  description: Invoice issuance and lookup API
   tags:
     - java
     - spring-boot
@@ -93,53 +93,53 @@ spec:
   system: billing-platform
 ```
 
-Hai entity cho phép so sánh UI trong cùng môi trường. Không đưa root field status vào descriptor để giả lập trạng thái xử lý; Catalog processors tạo status trong final entity theo kết quả xử lý.
+Having both entities lets you compare the UI in the same environment. Do not add a root `status` field into the descriptor to fake processing states; Catalog processors populate `status` in the final entity based on processing results.
 
-### Phân biệt trường bắt buộc và tùy chọn
+### Distinguishing Required vs. Optional Fields
 
-Với kind Component, các trường spec.type, spec.lifecycle và spec.owner là bắt buộc theo descriptor format. spec.system, spec.providesApis, spec.consumesApis, spec.dependsOn, metadata.description, metadata.tags và metadata.annotations là các trường tùy chọn thường gặp.
+For kind Component, `spec.type`, `spec.lifecycle`, and `spec.owner` are required per the descriptor format. `spec.system`, `spec.providesApis`, `spec.consumesApis`, `spec.dependsOn`, `metadata.description`, `metadata.tags`, and `metadata.annotations` are common optional fields.
 
-Điều này tạo ra hai nhóm kiểm thử khác nhau:
+This creates two distinct testing categories:
 
-- **Thiếu metadata tùy chọn:** entity vẫn có thể được xử lý và hiển thị; UI cần trình bày thông tin còn lại một cách rõ ràng.
-- **Thiếu trường bắt buộc hoặc sai schema:** entity có thể không được xử lý thành công; cần kiểm tra lỗi Catalog thay vì coi đây là empty state thông thường.
+- **Missing optional metadata:** the entity can still be processed and displayed; the UI must present remaining information clearly.
+- **Missing required fields or invalid schema:** the entity may fail to process successfully; inspect Catalog errors rather than treating this as a normal empty state.
 
-Không nên cố ý bỏ spec.owner khỏi Component để thử giao diện empty state, vì đây là lỗi descriptor. Muốn kiểm tra liên kết owner không tồn tại, hãy giữ trường owner hợp lệ về cú pháp nhưng tham chiếu tới một Group chưa được đăng ký; đây là tình huống khác với bỏ trường owner.
+Do not intentionally omit `spec.owner` from a Component just to test empty-state UI, because that is a descriptor error. To test a non-existent owner link, keep a syntactically valid `owner` field pointing to an unregistered Group; that is a different scenario from omitting the owner field.
 
-## 3. Kiểm tra trang danh sách Catalog
+## 3. Verifying the Catalog List Page
 
-Catalog index page thường hiển thị các entity cùng bộ lọc theo kind, type, owner, lifecycle, tag, namespace và processing status. Cấu hình ban đầu của bộ lọc có thể khiến entity không xuất hiện trong danh sách hiện tại dù entity vẫn tồn tại.
+The Catalog index page typically displays entities alongside filters for kind, type, owner, lifecycle, tag, namespace, and processing status. Initial filter settings can hide an entity from the current list even when the entity exists.
 
-Trong trải nghiệm mặc định được tài liệu Backstage mô tả, danh sách ban đầu thường lọc Kind = Component, Owner = Owned và Processing Status = normal. Tùy phiên bản và cấu hình frontend, giá trị ban đầu có thể được thay đổi.
+In the default experience described by Backstage documentation, the initial list commonly filters by Kind = Component, Owner = Owned, and Processing Status = normal. Depending on version and frontend config, initial values may vary.
 
-### Khi entity không xuất hiện
+### When an Entity Does Not Appear
 
-Kiểm tra lần lượt:
+Check step by step:
 
-1. Chuyển Owner từ Owned sang All để không giới hạn theo ownership của người đăng nhập.
-2. Chuyển Kind sang loại entity cần tìm, hoặc xem tất cả kind nếu giao diện hỗ trợ.
-3. Kiểm tra Namespace; entity có thể nằm ngoài default.
-4. Xóa bộ lọc lifecycle, type, tag và chuỗi tìm kiếm.
-5. Kiểm tra Processing Status; danh sách chỉ hiển thị entity ở trạng thái bình thường nếu bộ lọc đang đặt như vậy.
-6. Kiểm tra entity có thật sự tồn tại trong Catalog API hay chưa.
+1. Switch Owner from Owned to All so results are not scoped to the signed-in user's ownership.
+2. Switch Kind to the target entity type, or view all kinds if supported by the UI.
+3. Check Namespace; the entity might live outside `default`.
+4. Clear lifecycle, type, tag, and search string filters.
+5. Check Processing Status; the list shows only normal entities if the filter is set that way.
+6. Verify whether the entity actually exists in the Catalog API.
 
-Ví dụ, một Component có owner team-billing có thể không xuất hiện trong chế độ Owned nếu User hiện tại không thuộc Group đó. Đây là hành vi lọc theo ownership, không phải bằng chứng Component đã bị xóa.
+For example, a Component owned by `team-billing` will not appear in Owned mode if the current User does not belong to that Group. That is ownership filtering behavior, not evidence that the Component was deleted.
 
-### Khi cột thông tin bị trống
+### When Table Columns Are Empty
 
-Trang danh sách Component thường có các cột như Name, System, Owner, Type, Lifecycle, Description, Tags và Actions. Một số trường là tùy chọn. Hãy xác nhận:
+The Component list page typically includes columns such as Name, System, Owner, Type, Lifecycle, Description, Tags, and Actions. Several fields are optional. Confirm that:
 
-- Name vẫn có thể nhận diện entity.
-- Owner và Type phản ánh metadata đã khai báo.
-- System trống nếu Component không khai báo spec.system.
-- Description và Tags không có giá trị khi descriptor không cung cấp.
-- Các hành động View/Edit chỉ xuất hiện hoặc hoạt động theo cấu hình, integration và quyền hiện có.
+- Name can still identify the entity.
+- Owner and Type reflect declared metadata.
+- System is blank if the Component does not declare `spec.system`.
+- Description and Tags have no values when omitted from the descriptor.
+- View/Edit actions appear or operate only according to configuration, integrations, and current permissions.
 
-Không dùng chuỗi giả như healthy, production-ready hoặc một owner mặc định để lấp chỗ trống. Nếu một trường quan trọng với tổ chức, hãy báo thiếu metadata và hướng dẫn người sở hữu bổ sung ở nguồn có thẩm quyền.
+Do not fill empty slots with placeholder strings like `healthy`, `production-ready`, or a default owner. If a field is important to the organization, report missing metadata and guide the owner to add it at the authoritative source.
 
-### Cấu hình bộ lọc mặc định
+### Configuring Default Filters
 
-Với new frontend system, bộ lọc và trang Catalog được cấu hình qua extensions trong app-config.yaml. Ví dụ đổi bộ lọc Kind ban đầu:
+In the new frontend system, filters and the Catalog page are configured via extensions in `app-config.yaml`. Example changing the initial Kind filter:
 
 ```yaml
 app:
@@ -152,7 +152,7 @@ app:
           initialFilter: all
 ```
 
-Có thể tắt một số filter mặc định:
+You can disable certain default filters:
 
 ```yaml
 app:
@@ -162,54 +162,54 @@ app:
     - catalog-filter:catalog/processing-status: false
 ```
 
-Đây là cấu hình của new frontend system. Ứng dụng còn dùng legacy frontend system có cách tùy chỉnh CatalogIndexPage khác; không sao chép cấu hình extension của frontend mới vào ứng dụng cũ mà chưa kiểm tra phiên bản.
+This is new frontend system configuration. Apps still using the legacy frontend system customize `CatalogIndexPage` differently; do not copy new frontend extension configuration into a legacy app without checking the version.
 
-## 4. Kiểm tra trang chi tiết entity
+## 4. Verifying the Entity Detail Page
 
-Khi mở một Component, hãy kiểm tra từng vùng của trang:
+When opening a Component, inspect each area of the page:
 
-| Khu vực | Dữ liệu thường thấy | Khi metadata hoặc tích hợp thiếu |
+| Area | Typical Data | When Metadata or Integration Is Missing |
 | --- | --- | --- |
-| Header | Entity name/title, kind, tags, actions | Có thể dùng tên entity khi thiếu title; không được hiện undefined |
-| About | Description, owner, lifecycle, type, system, domain | Trường tùy chọn có thể trống; owner cần được kiểm tra riêng |
-| Relations | Owner, System, API, dependency, subcomponent | Quan hệ không được khai báo sẽ không có; target thiếu cần điều tra |
-| Links | Liên kết tài liệu, repository, dashboard | Không có link khi metadata hoặc integration mapping chưa khai báo |
-| TechDocs | Tài liệu kỹ thuật | Có thể không có tab hoặc trang tài liệu nếu chưa bật TechDocs |
-| Kubernetes | Workload và trạng thái cluster | Chỉ có khi plugin, backend, annotation và dữ liệu cluster phù hợp |
-| API docs | Contract và provider/consumer | Cần API entity, quan hệ và frontend extension tương ứng |
+| Header | Entity name/title, kind, tags, actions | May fall back to entity name if title is missing; must never show `undefined` |
+| About | Description, owner, lifecycle, type, system, domain | Optional fields may be blank; owner needs separate verification |
+| Relations | Owner, System, API, dependencies, subcomponents | Undeclared relations will be absent; missing targets need investigation |
+| Links | Links to docs, repository, dashboard | No links when metadata or integration mappings are undeclared |
+| TechDocs | Technical documentation | Tab or docs page may be absent if TechDocs is not enabled |
+| Kubernetes | Workloads and cluster status | Present only when plugin, backend, annotations, and cluster data align |
+| API docs | Contracts and providers/consumers | Requires API entities, relations, and matching frontend extension |
 
-Entity Presentation API có thể hiển thị tên thân thiện dựa trên metadata.title hoặc spec.profile.displayName. Nếu không có dữ liệu đó, UI vẫn cần fallback ổn định từ entity reference. Khi viết card tùy chỉnh, nên dùng EntityDisplayName hoặc useEntityPresentation thay vì tự nối chuỗi ref ở mọi nơi.
+The Entity Presentation API can render friendly names based on `metadata.title` or `spec.profile.displayName`. When those are absent, the UI still needs a stable fallback derived from the entity reference. When writing custom cards, use `EntityDisplayName` or `useEntityPresentation` rather than manually formatting ref strings everywhere.
 
-### Quan hệ và owner
+### Relations and Owners
 
-Khi Component khai báo spec.owner, Catalog tạo relation ownedBy tới User hoặc Group. Nếu entity owner chưa tồn tại, người dùng có thể không mở được trang hồ sơ owner hoặc thấy thông tin quan hệ chưa đầy đủ. Kiểm tra cả hai entity và targetRef.
+When a Component declares `spec.owner`, the Catalog generates an `ownedBy` relation to the User or Group. If the owner entity does not exist yet, users cannot open the owner profile page or may see incomplete relation info. Inspect both entities and `targetRef`.
 
-Mở phần Relations rồi dùng Catalog Graph để xem chiều quan hệ. Bộ lọc Kind, Relations, Max Depth và Direction giúp thu hẹp sơ đồ. Nếu không có quan hệ nào được khai báo, giao diện không nên tự suy ra dependency từ tên repository hoặc tag.
+Open the Relations section and use Catalog Graph to inspect relation direction. Kind, Relations, Max Depth, and Direction filters help narrow the diagram. When no relations are declared, the UI must not infer dependencies from repository names or tags.
 
-## 5. Phân biệt thiếu metadata với lỗi processing
+## 5. Distinguishing Missing Metadata from Processing Errors
 
-Đây là điểm quan trọng nhất khi kiểm tra trải nghiệm. Một entity thiếu description nhưng vẫn có thể hợp lệ; một entity thiếu trường bắt buộc có thể không xuất hiện trong Catalog.
+This is the most critical distinction when testing the experience. An entity missing a description can still be valid; an entity missing a required field may fail to appear in the Catalog altogether.
 
-| Trạng thái | Ý nghĩa | Cách kiểm tra |
+| State | Meaning | How to Check |
 | --- | --- | --- |
-| Metadata tùy chọn không có | Entity vẫn có thể hợp lệ, chỉ thiếu thông tin hiển thị | Mở final entity và so sánh descriptor |
-| Relation target không tồn tại | Tham chiếu không dẫn tới entity đích | Kiểm tra Group/System/API/Resource được tham chiếu |
-| Pending | Entity đã được phát hiện hoặc xếp hàng nhưng chưa xử lý xong | Kiểm tra trạng thái Catalog và thời gian chờ |
-| Failed | YAML/schema/processor có lỗi ngăn entity được xử lý | Đọc processing error và raw entity |
-| Orphan | Entity mất liên kết quản lý từ nguồn cha | Kiểm tra location/provider và nguồn phát entity |
-| Entity bình thường nhưng bị lọc | UI filter không bao gồm entity | Xóa bộ lọc và truy vấn lại |
+| Optional metadata absent | Entity is still valid, just missing display info | Open final entity and compare against descriptor |
+| Relation target missing | Reference does not resolve to a target entity | Check the referenced Group/System/API/Resource |
+| Pending | Entity discovered or queued but not finished processing | Check Catalog status and wait time |
+| Failed | YAML/schema/processor error prevented processing | Read processing errors and raw entity |
+| Orphan | Entity lost management link from parent source | Check location/provider and entity emission source |
+| Valid entity filtered out | UI filter excludes the entity | Clear filters and re-query |
 
-### Pending và Failed
+### Pending and Failed
 
-Catalog Unprocessed Entities plugin cung cấp giao diện xem entity đang pending hoặc failed:
+The Catalog Unprocessed Entities plugin provides a UI for inspecting pending or failed entities:
 
-- Pending: entity đang chờ processing hoặc được phát hiện nhưng chưa xử lý xong.
-- Failed: entity có lỗi parse hoặc validation khiến processing không hoàn tất.
-- Raw view: xem định nghĩa entity đầu vào dưới dạng JSON để điều tra.
+- Pending: entity is awaiting processing or was discovered but not finished yet.
+- Failed: entity has parse or validation errors preventing processing completion.
+- Raw view: inspect the input entity definition as JSON for troubleshooting.
 
-Plugin này không phải lúc nào cũng được cài sẵn. Với new frontend system, cần backend module @backstage/plugin-catalog-backend-module-unprocessed, frontend package @backstage/plugin-catalog-unprocessed-entities và bật route page:catalog-unprocessed-entities. Nếu không có trang này, có thể kiểm tra log/backend events hoặc Catalog API theo quyền quản trị.
+This plugin is not always pre-installed. In the new frontend system, you need backend module `@backstage/plugin-catalog-backend-module-unprocessed`, frontend package `@backstage/plugin-catalog-unprocessed-entities`, and route `page:catalog-unprocessed-entities` enabled. Without this page, inspect logs/backend events or the Catalog API with admin permissions.
 
-Ví dụ bật route:
+Example enabling the route:
 
 ```yaml
 app:
@@ -217,41 +217,41 @@ app:
     - page:catalog-unprocessed-entities
 ```
 
-Với legacy frontend system, route được đăng ký thủ công. Cấu hình trên dành cho new frontend system.
+In the legacy frontend system, the route is registered manually. The configuration above is for the new frontend system.
 
-### Relation thiếu target là soft error
+### Missing Relation Targets Are Soft Errors
 
-Một relation như ownedBy hoặc dependsOn có thể trỏ tới entity chưa được ingest. Đây thường là soft error của mô hình dữ liệu, không nên làm processor chủ động ném lỗi để hủy toàn bộ entity. Hãy giữ Component hiển thị, chỉ rõ quan hệ chưa resolve và hướng dẫn bổ sung entity đích hoặc sửa reference.
+A relation like `ownedBy` or `dependsOn` may point to an entity not yet ingested. This is normally a data-model soft error and should not cause a processor to throw and reject the entire entity. Keep the Component visible, indicate the unresolved relation clearly, and guide users to add the target entity or fix the reference.
 
-Nếu owner Group chưa được đồng bộ, kiểm tra organization provider và namespace của Group. Nếu spec.owner viết sai kind, namespace hoặc name, sửa descriptor ở nguồn có thẩm quyền. Không tự tạo một Group giả chỉ để làm mất cảnh báo.
+If the owner Group has not synced yet, check the organization provider and the Group's namespace. If `spec.owner` has the wrong kind, namespace, or name, fix the descriptor at the authoritative source. Do not create a dummy Group just to silence warnings.
 
-## 6. Kiểm tra khi plugin hoặc integration chưa được cấu hình
+## 6. Checking When Plugins or Integrations Are Unconfigured
 
-Một integration thường cần nhiều điều kiện cùng đúng. Dùng ma trận sau để phân biệt:
+An integration typically requires several conditions to hold simultaneously. Use the matrix below to isolate issues:
 
-| Điều kiện | Câu hỏi kiểm tra |
+| Condition | Verification Question |
 | --- | --- |
-| Frontend plugin | Package đã được cài và extension/tab có được nạp không? |
-| Entity filter | Tab/card có filter theo kind, annotation hoặc field nào? |
-| Descriptor metadata | Entity có annotation, relation hoặc link mà plugin cần không? |
-| Backend plugin | Backend API tương ứng đã được cài và đăng ký chưa? |
-| Integration config | Host, endpoint, cluster locator, storage hoặc provider đã cấu hình chưa? |
-| Credential và quyền | Token, service identity, permission và network access có hợp lệ không? |
-| Dữ liệu ngoài | Repository, cluster, pipeline, tài liệu hoặc API thực sự có dữ liệu không? |
-| Frontend authorization | Người dùng có quyền xem hoặc chạy hành động đó không? |
+| Frontend plugin | Is the package installed and the extension/tab loaded? |
+| Entity filter | Does the tab/card filter by kind, annotation, or specific fields? |
+| Descriptor metadata | Does the entity have the annotation, relation, or link the plugin needs? |
+| Backend plugin | Is the corresponding backend API installed and registered? |
+| Integration config | Are host, endpoint, cluster locator, storage, or provider configured? |
+| Credentials and permissions | Are tokens, service identity, permissions, and network access valid? |
+| External data | Does the repository, cluster, pipeline, docs, or API actually have data? |
+| Frontend authorization | Does the user have permission to view or run that action? |
 
-### Ví dụ 1: TechDocs chưa sẵn sàng
+### Example 1: TechDocs Not Ready
 
-TechDocs hiển thị tài liệu gắn với entity. Để có trải nghiệm đầy đủ, kiểm tra:
+TechDocs renders documentation attached to an entity. For the full experience, check:
 
-1. Frontend TechDocs extension/plugin đã được cài và hiển thị trên entity page.
-2. Backend @backstage/plugin-techdocs-backend đã được đăng ký.
-3. Builder, generator và storage phù hợp đã được cấu hình.
-4. Entity có annotation backstage.io/techdocs-ref hoặc cơ chế tham chiếu TechDocs được hỗ trợ.
-5. Repository có mkdocs.yml và thư mục tài liệu (mặc định là docs/) với index.md.
-6. Quy trình build/publish đã tạo site và đẩy lên storage mà backend đọc được.
+1. Frontend TechDocs extension/plugin is installed and shown on the entity page.
+2. Backend `@backstage/plugin-techdocs-backend` is registered.
+3. Appropriate builder, generator, and storage are configured.
+4. Entity has `backstage.io/techdocs-ref` annotation or supported TechDocs reference mechanism.
+5. Repository contains `mkdocs.yml` and documentation folder (default `docs/`) with `index.md`.
+6. Build/publish pipeline has generated the site and pushed it to storage readable by the backend.
 
-Ví dụ annotation:
+Example annotation:
 
 ```yaml
 metadata:
@@ -259,13 +259,13 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ```
 
-Nếu annotation chưa có, entity có thể không được xem là có TechDocs. Nếu annotation có nhưng tab không hiện, kiểm tra extension/filter và frontend system. Nếu tab hiện nhưng tài liệu không tải được, kiểm tra backend, pipeline build, storage và quyền truy cập. Không kết luận TechDocs đã hoạt động chỉ vì thấy tab.
+If the annotation is missing, the entity may not be treated as having TechDocs. If the annotation is present but the tab does not appear, check extension/filters and frontend system. If the tab appears but docs fail to load, check backend, build pipeline, storage, and access permissions. Do not conclude TechDocs works simply because the tab is visible.
 
-### Ví dụ 2: Kubernetes tab không xuất hiện
+### Example 2: Kubernetes Tab Does Not Appear
 
-Kubernetes plugin thường thêm tab trên trang entity khi có Kubernetes resources liên quan. Việc hiển thị phụ thuộc annotation và cấu hình filter; backend còn cần kết nối cluster và có thể truy vấn workload.
+The Kubernetes plugin usually adds a tab to the entity page when related Kubernetes resources exist. Visibility depends on annotations and filter configuration; the backend also needs cluster connectivity to query workloads.
 
-Ví dụ annotation:
+Example annotations:
 
 ```yaml
 metadata:
@@ -274,16 +274,16 @@ metadata:
     backstage.io/kubernetes-namespace: billing
 ```
 
-Kiểm tra:
+Verify:
 
-- Frontend package @backstage/plugin-kubernetes đã được cài.
-- Backend @backstage/plugin-kubernetes-backend đã được cài và đăng ký.
-- Entity có backstage.io/kubernetes-id hoặc cách liên kết được cấu hình.
-- Workload trong cluster có label tương ứng theo quy tắc Kubernetes plugin.
-- Cluster locator tìm được cluster, authentication strategy hợp lệ và service account có quyền đọc.
-- Filter của entity-content không loại entity này.
+- Frontend package `@backstage/plugin-kubernetes` is installed.
+- Backend `@backstage/plugin-kubernetes-backend` is installed and registered.
+- Entity has `backstage.io/kubernetes-id` or the configured linking mechanism.
+- Workloads in the cluster carry matching labels per Kubernetes plugin conventions.
+- Cluster locator discovers the cluster, auth strategy is valid, and service account has read permissions.
+- The `entity-content` filter does not exclude this entity.
 
-Ví dụ filter cho new frontend system:
+Example filter for the new frontend system:
 
 ```yaml
 app:
@@ -295,36 +295,36 @@ app:
               $exists: true
 ```
 
-Không có annotation có thể khiến tab bị ẩn theo filter. Có annotation nhưng backend hoặc cluster chưa cấu hình thì tab có thể xuất hiện mà không tải được workload. Hai trường hợp cần thông báo khác nhau.
+Missing the annotation can cause the filter to hide the tab. Having the annotation while the backend or cluster is unconfigured can show the tab without loading workloads. Both cases need distinct messaging.
 
-### Ví dụ 3: Liên kết repository không xuất hiện
+### Example 3: Repository Link Does Not Appear
 
-Một số plugin hoặc card SCM dùng annotation như github.com/project-slug để xác định repository. Nếu annotation thiếu, plugin không biết repository nào cần truy vấn. Nếu annotation có nhưng không truy cập được, hãy kiểm tra:
+Some SCM plugins or cards use annotations like `github.com/project-slug` to identify the repository. If the annotation is missing, the plugin does not know which repository to query. If the annotation exists but access fails, verify:
 
-- integrations.github hoặc integration tương ứng có host đúng không.
-- Backend/plugin có credential đọc repository không.
-- Repository slug, host và URL có khớp SCM instance không.
-- Token hoặc GitHub App có quyền đọc repository không.
-- Network và rate limit có cho phép request không.
+- `integrations.github` or matching integration has the right host.
+- Backend/plugin has credentials to read the repository.
+- Repository slug, host, and URL match the SCM instance.
+- Token or GitHub App has read permissions on the repository.
+- Network and rate limits permit requests.
 
-Không nên tạo link repository bằng cách đoán từ metadata.name; tên entity có thể không trùng tên repository.
+Do not generate repository links by guessing from `metadata.name`; an entity name may not match its repository name.
 
-### Ví dụ 4: API docs không có nội dung
+### Example 4: API Docs Has No Content
 
-API docs cần API entity có contract hợp lệ và quan hệ provider/consumer phù hợp. Nếu Component chưa khai báo providesApis hoặc consumesApis, danh sách API liên quan có thể trống. Nếu API entity tồn tại nhưng spec.definition thiếu hoặc không đọc được, tab có thể không có nội dung contract.
+API docs requires an API entity with a valid contract and matching provider/consumer relations. If a Component has not declared `providesApis` or `consumesApis`, the related APIs list may be empty. If the API entity exists but `spec.definition` is missing or unreadable, the tab may have no contract content.
 
-Kiểm tra:
+Verify:
 
-1. API entity có trong Catalog và có spec.type, spec.lifecycle, spec.owner, spec.definition hợp lệ.
-2. Component có relation tới API nếu muốn hiển thị provider/consumer.
-3. Frontend plugin API docs đã được cài và extension tương ứng được nạp.
-4. Filter của card/tab có khớp với kind API hoặc Component cần hiển thị không.
+1. The API entity exists in the Catalog with valid `spec.type`, `spec.lifecycle`, `spec.owner`, and `spec.definition`.
+2. Components declare relations to the API if providers/consumers should be displayed.
+3. The API docs frontend plugin is installed and its extension is loaded.
+4. The card/tab filter matches the API or Component kind to display.
 
-## 7. Kiểm tra cấu hình entity page và extension filter
+## 7. Checking Entity Page Configuration and Extension Filters
 
-Trong new frontend system, entity page được ghép từ các extension như card và content tab. Một extension có thể chỉ xuất hiện với entity phù hợp thông qua filter.
+In the new frontend system, the entity page is assembled from extensions such as cards and content tabs. An extension can appear only for matching entities through a `filter`.
 
-Ví dụ filter hiển thị một card chỉ cho Component có annotation GitHub:
+Example filter displaying a card only for Components with a GitHub annotation:
 
 ```yaml
 filter:
@@ -333,9 +333,9 @@ filter:
     $exists: true
 ```
 
-Predicate query hỗ trợ toán tử như $exists, $in, $all, $any, $not và $contains. Dùng filter để giới hạn card/tab vào đúng loại entity, tránh tạo tab rỗng cho mọi loại tài sản.
+Predicate queries support operators like `$exists`, `$in`, `$all`, `$any`, `$not`, and `$contains`. Use filters to limit cards/tabs to the right entity types and avoid empty tabs across unrelated assets.
 
-Ví dụ tổ chức nhóm tab và đặt tên hiển thị cho entity page:
+Example organizing tab groups and setting display titles on the entity page:
 
 ```yaml
 app:
@@ -345,143 +345,143 @@ app:
           showNavItemIcons: true
           groups:
             - overview:
-                title: Tổng quan
+                title: Overview
                 icon: dashboard
             - operations:
-                title: Vận hành
+                title: Operations
                 icon: verified
             - documentation:
-                title: Tài liệu
+                title: Documentation
                 icon: description
 ```
 
-Icon dạng chuỗi phải tồn tại trong Icons API/icon bundle của ứng dụng. Nếu icon không được cài, không nên dùng ví dụ này như một cấu hình hoàn chỉnh.
+String icon names must exist in the app's Icons API / icon bundles. If icons are not installed, do not treat this example as a complete runnable configuration.
 
-Với legacy frontend system, entity page thường được ghép trong code React bằng các component và điều kiện riêng. Khi kiểm tra, cần xác định ứng dụng đang dùng frontend system nào trước khi sửa extension hoặc route.
+In the legacy frontend system, entity pages are usually composed in React code with dedicated components and conditionals. When troubleshooting, identify which frontend system the app uses before modifying extensions or routes.
 
-## 8. Quy trình kiểm thử trải nghiệm đầu cuối
+## 8. End-to-End Experience Testing Workflow
 
-Thực hiện theo trình tự sau để không nhầm lỗi UI với lỗi dữ liệu:
+Follow this sequence so UI issues are not confused with data issues:
 
-1. **Chọn fixture:** một Component đầy đủ và một Component hợp lệ nhưng thiếu metadata tùy chọn.
-2. **Kiểm tra Catalog index:** tìm entity, xóa filter Owner/Kind/Namespace/Processing Status và kiểm tra cột trống.
-3. **Mở entity page:** ghi nhận header, About, Relations, Links và các tab.
-4. **Đối chiếu descriptor:** xác nhận field nào thật sự có, field nào thiếu và annotation nào được khai báo.
-5. **Đọc final entity:** so sánh metadata, spec, relations và status từ Catalog API.
-6. **Nếu entity không xuất hiện:** kiểm tra Unprocessed Entities, pending/failed, location/provider và processing errors.
-7. **Kiểm tra từng integration:** frontend extension, entity filter, annotation, backend, credential, permission và dữ liệu ngoài.
-8. **Thử quyền người dùng khác:** xác nhận filter ownership và authorization không làm người dùng nhầm rằng entity bị mất.
-9. **Đánh giá empty state:** thông báo có giải thích nguyên nhân và hướng xử lý cụ thể không?
-10. **Lưu kết quả:** ghi rõ entity ref, môi trường, user/role, trạng thái cấu hình, kết quả mong đợi và thực tế.
+1. **Select fixtures:** one complete Component and one valid Component missing optional metadata.
+2. **Inspect Catalog index:** search for the entities, clear Owner/Kind/Namespace/Processing Status filters, and check empty columns.
+3. **Open entity page:** record Header, About, Relations, Links, and tabs.
+4. **Compare against descriptor:** confirm which fields actually exist, which are missing, and which annotations are declared.
+5. **Read final entity:** compare metadata, spec, relations, and status from the Catalog API.
+6. **If the entity is missing:** check Unprocessed Entities, pending/failed states, locations/providers, and processing errors.
+7. **Inspect each integration:** frontend extension, entity filter, annotation, backend, credentials, permissions, and external data.
+8. **Test another user's permissions:** confirm ownership filters and authorization do not mislead users into thinking an entity vanished.
+9. **Evaluate empty states:** do messages explain the cause and concrete next action?
+10. **Record results:** note entity ref, environment, user/role, config state, expected result, and actual result.
 
-### Ma trận test case
+### Test Case Matrix
 
-| ID | Dữ liệu hoặc cấu hình | Kết quả mong đợi | Điều cần xác minh |
+| ID | Data or Configuration | Expected Result | What to Verify |
 | --- | --- | --- | --- |
-| UI-01 | Component có metadata đầy đủ | Header, About, owner, relations và các integration tương ứng hiển thị | Baseline |
-| UI-02 | Thiếu description và tags | Entity vẫn hiển thị; vùng mô tả/tag trống hoặc có empty state rõ | Không hiện undefined |
-| UI-03 | Thiếu spec.system | Component vẫn hiển thị; không có liên kết System | Không tự suy ra System |
-| UI-04 | Owner Group chưa tồn tại | Entity được xử lý theo chính sách Catalog; relation target cần được điều tra | Group ref, namespace, processing |
-| UI-05 | Thiếu spec.owner | Component thất bại validation theo descriptor format | Unprocessed/Failed, không coi là metadata tùy chọn |
-| UI-06 | Entity đang pending | Không xuất hiện như entity bình thường cho tới khi processing xong | Pending state và thời gian |
-| UI-07 | YAML sai cú pháp | Entity không xuất hiện; có processing/parse error | Raw entity và lỗi |
-| UI-08 | Không có TechDocs annotation | TechDocs không được coi là đã bật cho entity | Annotation và filter |
-| UI-09 | Có TechDocs annotation nhưng chưa build/publish | Tab/link có thể hiện nhưng nội dung chưa sẵn sàng | Backend, generator, storage |
-| UI-10 | Không có Kubernetes annotation | Tab có thể bị ẩn theo filter | Entity annotation và filter |
-| UI-11 | Có Kubernetes annotation nhưng backend chưa kết nối cluster | Không có workload hoặc hiện lỗi tải phù hợp | Backend, cluster locator, auth |
-| UI-12 | Thiếu GitHub project slug | Card/link SCM không xác định được repository | Annotation và integration |
-| UI-13 | API entity thiếu contract | Không hiển thị nội dung API definition | spec.definition và processing |
-| UI-14 | Owner filter là Owned, user không thuộc owner | Entity không nằm trong danh sách đang lọc | Chuyển Owner sang All |
-| UI-15 | Người dùng không có permission | Thao tác bị ẩn/disable hoặc backend từ chối theo thiết kế | Frontend UX và backend enforcement |
+| UI-01 | Component with complete metadata | Header, About, owner, relations, and matching integrations display | Baseline |
+| UI-02 | Missing description and tags | Entity still displays; description/tag areas blank or have clear empty state | No `undefined` shown |
+| UI-03 | Missing `spec.system` | Component still displays; no System link | System is not inferred |
+| UI-04 | Owner Group does not exist yet | Entity processed per Catalog policy; relation target needs investigation | Group ref, namespace, processing |
+| UI-05 | Missing `spec.owner` | Component fails validation per descriptor format | Unprocessed/Failed, not treated as optional metadata |
+| UI-06 | Entity pending | Does not appear as normal entity until processing finishes | Pending state and timing |
+| UI-07 | Invalid YAML syntax | Entity does not appear; processing/parse error exists | Raw entity and error |
+| UI-08 | Missing TechDocs annotation | TechDocs is not considered enabled for entity | Annotation and filter |
+| UI-09 | Has TechDocs annotation but not built/published | Tab/link may show but content not ready | Backend, generator, storage |
+| UI-10 | Missing Kubernetes annotation | Tab may be hidden by filter | Entity annotation and filter |
+| UI-11 | Has Kubernetes annotation but backend not connected to cluster | No workloads or appropriate load error shown | Backend, cluster locator, auth |
+| UI-12 | Missing GitHub project slug | SCM card/link cannot determine repository | Annotation and integration |
+| UI-13 | API entity missing contract | API definition content not shown | `spec.definition` and processing |
+| UI-14 | Owner filter is Owned, user not in owner group | Entity not in filtered list | Switch Owner to All |
+| UI-15 | User lacks permission | Action hidden/disabled or rejected by backend per design | Frontend UX and backend enforcement |
 
-## 9. Thiết kế empty state và thông báo thiếu dữ liệu
+## 9. Designing Empty States and Missing-Data Messages
 
-Một empty state tốt phải trả lời ba câu hỏi:
+A good empty state must answer three questions:
 
-1. **Điều gì đang thiếu?** Metadata, entity liên quan, plugin, cấu hình backend hay dữ liệu hệ thống ngoài?
-2. **Ảnh hưởng gì?** Một vùng thông tin không khả dụng, hay entity chưa được Catalog xử lý?
-3. **Ai có thể xử lý và ở đâu?** Owner sửa descriptor, Platform team cấu hình plugin, hay administrator cấp quyền?
+1. **What is missing?** Metadata, related entity, plugin, backend config, or external system data?
+2. **What is the impact?** Is one information block unavailable, or has the entity not been processed by the Catalog yet?
+3. **Who can fix it and where?** Does the owner edit the descriptor, does the Platform team configure a plugin, or does an administrator grant permissions?
 
-### Ví dụ thông báo phù hợp
+### Examples of Appropriate Messages
 
-| Tình huống | Thông báo nên hướng tới |
+| Scenario | Recommended Message |
 | --- | --- |
-| Thiếu description | “Chưa có mô tả cho component. Owner có thể bổ sung metadata.description trong descriptor.” |
-| Không có System | “Component chưa được gắn vào System. Có thể bổ sung spec.system nếu thuộc một hệ thống đã đăng ký.” |
-| Owner không resolve | “Không tìm thấy Group/User được tham chiếu. Kiểm tra entity ref và nguồn đồng bộ tổ chức.” |
-| Chưa bật TechDocs | “Tài liệu chưa được cấu hình cho entity này. Cần khai báo nguồn TechDocs và publish site.” |
-| Kubernetes chưa kết nối | “Dữ liệu Kubernetes chưa sẵn sàng. Kiểm tra annotation, backend và cấu hình cluster.” |
-| Processing failed | “Catalog không xử lý được entity. Mở chi tiết lỗi để sửa descriptor hoặc nguồn dữ liệu.” |
-| Không có kết quả theo filter | “Không có entity phù hợp với bộ lọc hiện tại. Thử đổi Owner, Kind hoặc Namespace.” |
+| Missing description | "No description for this component yet. The owner can add `metadata.description` in the descriptor." |
+| No System | "Component is not assigned to a System yet. Add `spec.system` if it belongs to a registered system." |
+| Unresolved owner | "Referenced Group/User was not found. Verify the entity ref and organization sync source." |
+| TechDocs not enabled | "Documentation is not configured for this entity yet. Declare a TechDocs source and publish the site." |
+| Kubernetes not connected | "Kubernetes data is not ready. Check annotations, backend, and cluster configuration." |
+| Processing failed | "The Catalog could not process this entity. Open error details to fix the descriptor or data source." |
+| No results for filters | "No entities match the current filters. Try changing Owner, Kind, or Namespace." |
 
-### Nguyên tắc hiển thị
+### Display Principles
 
-- Giữ các thông tin còn hợp lệ để người dùng vẫn hiểu entity là gì.
-- Dùng fallback rõ ràng cho title/display name; tránh giá trị null, undefined hoặc raw exception.
-- Ẩn tab khi entity không thuộc phạm vi của integration, nếu tab không có ý nghĩa khi thiếu dữ liệu.
-- Hiện trạng thái “chưa cấu hình” khi người dùng cần biết một capability có thể được bật nhưng chưa sẵn sàng.
-- Phân biệt “không có dữ liệu”, “không có quyền” và “không kết nối được”.
-- Đưa hướng dẫn sửa về đúng nguồn có thẩm quyền; không cho người dùng sửa metadata do provider quản lý.
-- Không hiển thị dữ liệu giả như pipeline thành công, pod healthy hoặc tài liệu đã publish khi backend chưa xác minh.
+- Keep valid information visible so users still understand what the entity is.
+- Use clear fallbacks for titles/display names; avoid `null`, `undefined`, or raw exceptions.
+- Hide tabs when an entity is outside an integration's scope if an empty tab adds no value.
+- Show an "unconfigured" state when users need to know a capability can be enabled but is not ready yet.
+- Distinguish "no data", "no permission", and "cannot connect".
+- Point remediation instructions to the authoritative source; do not let users edit provider-managed metadata directly.
+- Never show fabricated data such as a passing pipeline, healthy pods, or published docs when the backend has not verified it.
 
-## 10. Phân biệt vấn đề UI với vấn đề Catalog và hệ thống ngoài
+## 10. Distinguishing UI Issues from Catalog and External System Issues
 
-Khi một card hoặc tab bị trống, dùng bảng chẩn đoán:
+When a card or tab is blank, use this diagnostic table:
 
-| Quan sát | Lớp có khả năng gặp vấn đề | Bước kiểm tra |
+| Observation | Likely Layer with Issue | Verification Step |
 | --- | --- | --- |
-| Entity không có trong Catalog | Filter hoặc Catalog ingestion | Xóa filter, kiểm tra location và unprocessed entities |
-| Entity có nhưng owner trống | Descriptor hoặc Group/User provider | Đọc spec.owner, relation và entity đích |
-| Entity có owner ref nhưng click ra 404 | User/Group entity thiếu | Kiểm tra organization sync và namespace |
-| Tab không xuất hiện | Frontend plugin hoặc filter | Kiểm tra package, extension, entity kind và annotation |
-| Tab xuất hiện nhưng loading/error | Backend plugin hoặc external integration | Kiểm tra backend logs, credential, endpoint và quyền |
-| Tab có dữ liệu nhưng sai entity | Mapping/annotation/selector | Kiểm tra ID, label, namespace và resource selector |
-| UI cũ nhưng Catalog API mới | Frontend query/cache | Tải lại trang, kiểm tra cache và plugin query |
-| Một user thấy entity, user khác không thấy | Owner filter hoặc permission | So sánh identity, ownership refs và policy |
+| Entity missing from Catalog | Filter or Catalog ingestion | Clear filters, check locations and unprocessed entities |
+| Entity present but owner blank | Descriptor or Group/User provider | Inspect `spec.owner`, relations, and target entity |
+| Entity has owner ref but clicking gives 404 | Missing User/Group entity | Check organization sync and namespace |
+| Tab does not appear | Frontend plugin or filter | Check package, extension, entity kind, and annotation |
+| Tab appears but loading/error | Backend plugin or external integration | Check backend logs, credentials, endpoints, and permissions |
+| Tab has data for wrong entity | Mapping/annotation/selector | Check ID, labels, namespace, and resource selector |
+| UI stale while Catalog API is fresh | Frontend query/cache | Reload page, check cache and plugin queries |
+| One user sees entity, another does not | Owner filter or permissions | Compare identity, ownership refs, and policies |
 
-Catalog API là điểm đối chiếu hữu ích khi cần xác định dữ liệu cuối cùng mà frontend nhận. So sánh response với descriptor và trạng thái của hệ thống ngoài để biết lỗi phát sinh trước hay sau Catalog.
+The Catalog API is a useful reference point when determining the final data received by the frontend. Compare its response against the descriptor and external system state to tell whether the fault occurred before or after the Catalog.
 
-## 11. Bài thực hành
+## 11. Hands-on Exercise
 
-**Bối cảnh:** portal có Component invoice-api, nhưng mô tả, System, TechDocs và Kubernetes integration chưa hoàn thiện. Nhóm Platform muốn xác định những gì lập trình viên sẽ nhìn thấy và cần bổ sung cấu hình nào.
+**Context:** The portal has Component `invoice-api`, but its description, System, TechDocs, and Kubernetes integration are incomplete. The Platform team wants to determine what developers will see and which configurations need to be added.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo một Component hợp lệ với spec.type, spec.lifecycle, spec.owner, nhưng không có description, tags, System hoặc annotation tích hợp.
-2. Mở Catalog index, kiểm tra bộ lọc mặc định và xác nhận entity có thể bị ẩn khi Owner filter không phù hợp.
-3. Mở entity page và ghi nhận vùng About, Relations, Links, TechDocs, Kubernetes.
-4. Bổ sung annotation TechDocs nhưng chưa publish site; kiểm tra khác biệt giữa tab có mặt và tài liệu tải được.
-5. Bổ sung backstage.io/kubernetes-id nhưng chưa cấu hình backend/cluster; kiểm tra thông báo và log.
-6. Xóa spec.owner để tạo trường hợp descriptor không hợp lệ; xem cách tìm lỗi ở Unprocessed Entities hoặc backend.
-7. Khôi phục owner và tham chiếu tới Group chưa tồn tại; kiểm tra soft error và trang owner.
-8. Viết đề xuất empty state cho ba tình huống: thiếu metadata, integration chưa cấu hình và processing failed.
+1. Create a valid Component with `spec.type`, `spec.lifecycle`, and `spec.owner`, without description, tags, System, or integration annotations.
+2. Open the Catalog index, inspect default filters, and confirm the entity can be hidden when the Owner filter does not match.
+3. Open the entity page and record the About, Relations, Links, TechDocs, and Kubernetes areas.
+4. Add the TechDocs annotation without publishing the site yet; inspect the difference between the tab appearing and documentation loading.
+5. Add `backstage.io/kubernetes-id` without configuring the backend/cluster; inspect messages and logs.
+6. Remove `spec.owner` to create an invalid descriptor; inspect how to locate the error in Unprocessed Entities or backend logs.
+7. Restore the owner and point it to a non-existent Group; inspect the soft error and owner page.
+8. Draft empty-state proposals for three scenarios: missing metadata, unconfigured integration, and processing failed.
 
-**Tiêu chí hoàn thành:** người học phân biệt được optional metadata với trường bắt buộc; biết xóa filter trước khi kết luận entity biến mất; kiểm tra được frontend/backend/annotation/credential/data source; thông báo lỗi hướng dẫn đúng người xử lý.
+**Completion criteria:** learners distinguish optional metadata from required fields; clear filters before concluding an entity disappeared; inspect frontend/backend/annotations/credentials/data sources; and craft error messages pointing the right person to remediation.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao một Component không có trong danh sách Catalog chưa chắc đã bị xóa?
-2. Những trường nào của Component là bắt buộc theo descriptor format?
-3. Thiếu description khác gì thiếu spec.owner?
-4. Một entity pending và một entity failed khác nhau như thế nào?
-5. Vì sao thiếu entity Group có thể làm trải nghiệm owner không hoàn chỉnh?
-6. Kubernetes tab không xuất hiện có thể do những lớp nào?
-7. Có TechDocs annotation nhưng không đọc được tài liệu thì cần kiểm tra những gì?
-8. Vì sao cần phân biệt “chưa cấu hình”, “không có dữ liệu” và “không có quyền”?
+1. Why might a Component missing from the Catalog list not actually be deleted?
+2. Which Component fields are required by the descriptor format?
+3. How does missing a description differ from missing `spec.owner`?
+4. How do a pending entity and a failed entity differ?
+5. Why can a missing Group entity make the owner experience incomplete?
+6. Which layers could cause a Kubernetes tab not to appear?
+7. What should you check if a TechDocs annotation exists but docs cannot be read?
+8. Why is it important to distinguish "unconfigured", "no data", and "no permission"?
 
-**Gợi ý:** kiểm tra filter trước; Component cần type, lifecycle và owner; thiếu description là metadata tùy chọn còn thiếu owner là lỗi schema; pending đang chờ còn failed có lỗi processing; owner cần User/Group entity; Kubernetes cần frontend, backend, annotation, cluster và quyền; TechDocs cần source, build, backend và storage; empty state phải nói đúng nguyên nhân.
+**Hints:** check filters first; Component requires type, lifecycle, and owner; missing description is optional metadata whereas missing owner is a schema error; pending is waiting while failed has processing errors; owner needs a User/Group entity; Kubernetes needs frontend, backend, annotation, cluster, and permissions; TechDocs needs source, build, backend, and storage; empty states must state the true cause.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Software Catalog](https://backstage.io/docs/features/software-catalog/) — cách Catalog hiển thị và tích hợp tooling.
-- [Backstage – Viewing the Catalog](https://backstage.io/docs/getting-started/viewing-catalog/) — bộ lọc ban đầu, cột thông tin và thao tác trên entity.
-- [Backstage – Catalog Customization](https://backstage.io/docs/features/software-catalog/catalog-customization/) — filter, entity page, extension và cấu hình new frontend system.
-- [Backstage – Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/) — trường bắt buộc/tùy chọn và cấu trúc Component.
-- [Backstage – Entity Presentation](https://backstage.io/docs/features/software-catalog/entity-presentation/) — fallback và cách hiển thị tên entity.
-- [Backstage – Viewing Entity Relationships](https://backstage.io/docs/getting-started/viewing-entity-relationships/) — Relations và Catalog Graph.
-- [Backstage – Unprocessed Entities](https://backstage.io/docs/next/features/software-catalog/unprocessed-entities/) — trạng thái pending/failed và raw entity; kiểm tra khả năng hỗ trợ theo phiên bản.
-- [Backstage – Catalog FAQ](https://backstage.io/docs/features/software-catalog/faq/) — xử lý soft errors và trải nghiệm khi thiếu User/Group.
-- [Backstage – Creating and Publishing TechDocs](https://backstage.io/docs/features/techdocs/creating-and-publishing/) — annotation, MkDocs và quy trình publish.
-- [Backstage – Kubernetes Installation](https://backstage.io/docs/features/kubernetes/installation/) — frontend/backend plugin và filter cho Kubernetes tab.
+- [Backstage – Software Catalog](https://backstage.io/docs/features/software-catalog/) — how the Catalog displays and integrates tooling.
+- [Backstage – Viewing the Catalog](https://backstage.io/docs/getting-started/viewing-catalog/) — initial filters, information columns, and entity operations.
+- [Backstage – Catalog Customization](https://backstage.io/docs/features/software-catalog/catalog-customization/) — filters, entity pages, extensions, and new frontend system config.
+- [Backstage – Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/) — required/optional fields and Component structure.
+- [Backstage – Entity Presentation](https://backstage.io/docs/features/software-catalog/entity-presentation/) — fallbacks and how entity names are displayed.
+- [Backstage – Viewing Entity Relationships](https://backstage.io/docs/getting-started/viewing-entity-relationships/) — Relations and Catalog Graph.
+- [Backstage – Unprocessed Entities](https://backstage.io/docs/next/features/software-catalog/unprocessed-entities/) — pending/failed states and raw entities; check version support.
+- [Backstage – Catalog FAQ](https://backstage.io/docs/features/software-catalog/faq/) — handling soft errors and behavior when Users/Groups are missing.
+- [Backstage – Creating and Publishing TechDocs](https://backstage.io/docs/features/techdocs/creating-and-publishing/) — annotations, MkDocs, and publishing workflow.
+- [Backstage – Kubernetes Installation](https://backstage.io/docs/features/kubernetes/installation/) — frontend/backend plugins and filters for the Kubernetes tab.
 
-Các ví dụ cấu hình trong bài chủ yếu dùng new frontend system. Ứng dụng Backstage dùng legacy frontend system cần cách đăng ký route, page và extension tương ứng. Package, API và hành vi UI có thể thay đổi theo release; hãy đối chiếu tài liệu đúng phiên bản trước khi áp dụng.
+Configuration examples in this lesson mainly use the new frontend system. Backstage apps using the legacy frontend system need corresponding route, page, and extension registrations. Packages, APIs, and UI behavior may change across releases; verify documentation for your exact version before applying.

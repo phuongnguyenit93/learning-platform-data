@@ -1,53 +1,53 @@
-# Chuyển lỗi truy cập dữ liệu sang DataAccessException
+# Translating Data Access Errors to DataAccessException
 
-Trong ứng dụng Spring, MyBatis-Spring có thể chuyển nhiều lỗi phát sinh khi chạy Mapper sang hệ exception `DataAccessException` của Spring. Nhờ đó, service có thể xử lý một nhóm lỗi như trùng khóa hoặc lỗi kết nối mà không phải phụ thuộc trực tiếp vào mã lỗi JDBC của từng hệ quản trị cơ sở dữ liệu.
+In a Spring application, MyBatis-Spring can translate many errors raised when executing Mappers into Spring's `DataAccessException` hierarchy. This allows services to handle error categories such as duplicate keys or connection failures without coupling directly to each database vendor's JDBC error codes.
 
-Cơ chế này chủ yếu nằm trên đường thực thi qua `SqlSessionTemplate` và bộ dịch `MyBatisExceptionTranslator`. Nó không sửa câu SQL bị lỗi, không tự quyết định cách phản hồi nghiệp vụ và không bảo đảm mọi exception ở mọi vị trí đều được chuyển thành cùng một loại.
+This mechanism primarily sits along the execution path through `SqlSessionTemplate` and `MyBatisExceptionTranslator`. It does not fix broken SQL, does not decide how business logic should respond, and does not guarantee every exception from every location is converted into the exact same type.
 
-## 1. Vì sao cần một hệ exception thống nhất?
+## 1. Why Is a Unified Exception Hierarchy Needed?
 
-Một lỗi truy cập dữ liệu có thể xuất hiện qua nhiều lớp:
+A data access error can pass through multiple layers:
 
 ```text
-Cơ sở dữ liệu báo lỗi
-    --> JDBC driver tạo SQLException
-    --> MyBatis bọc ngữ cảnh thực thi
-    --> MyBatis-Spring dịch lỗi
-    --> service nhận DataAccessException phù hợp
+Database reports error
+    --> JDBC driver creates SQLException
+    --> MyBatis wraps execution context
+    --> MyBatis-Spring translates error
+    --> service receives appropriate DataAccessException
 ```
 
-Nếu service chỉ phụ thuộc mã lỗi hoặc thông báo của một driver, mã nghiệp vụ dễ trở nên khó thay đổi và khó kiểm thử. Ví dụ cùng một tình huống trùng khóa, hai cơ sở dữ liệu có thể cung cấp mã vendor khác nhau.
+If a service depends directly on one driver's error codes or messages, business code easily becomes brittle and hard to test. For example, in the exact same duplicate-key scenario, two databases can produce different vendor codes.
 
-Spring tổ chức lỗi truy cập dữ liệu thành các nhóm có ý nghĩa tương đối ổn định. Các thư viện tích hợp có thể sử dụng hệ này để ứng dụng có một cách phân loại lỗi nhất quán hơn.
+Spring organizes data access errors into categories with relatively stable meaning. Integration libraries can use this hierarchy so applications have a more consistent way to classify failures.
 
-Tuy nhiên, sự nhất quán đó không loại bỏ mọi khác biệt giữa cơ sở dữ liệu. Một loại lỗi cụ thể vẫn phụ thuộc thông tin driver cung cấp và chiến lược dịch đang được dùng.
+However, that consistency does not eliminate every difference across databases. The exact exception subtype still depends on the information provided by the driver and the translation strategy in use.
 
-## 2. DataAccessException là gì?
+## 2. What Is DataAccessException?
 
-`org.springframework.dao.DataAccessException` là lớp gốc của hệ exception truy cập dữ liệu của Spring. Đây là một runtime exception, nên mã gọi không bắt buộc khai báo `throws` cho mỗi phương thức repository hoặc service.
+`org.springframework.dao.DataAccessException` is the root class of Spring's data access exception hierarchy. It is a runtime exception, so callers are not forced to declare `throws` on every repository or service method.
 
-Một phần của hệ phân cấp có thể hình dung như sau:
+Part of the hierarchy can be visualized as:
 
 ```text
 DataAccessException
     +-- NonTransientDataAccessException
     |       +-- DataIntegrityViolationException
     |       |       +-- DuplicateKeyException
-    |       +-- các nhóm lỗi không mang tính tạm thời khác
+    |       +-- other non-transient error groups
     |
     +-- TransientDataAccessException
-    |       +-- các nhóm lỗi có thể liên quan đến tình trạng tạm thời
+    |       +-- error groups potentially related to transient conditions
     |
-    +-- các nhóm khác theo phân loại của Spring
+    +-- other groups per Spring classification
 ```
 
-Không cần nhớ toàn bộ cây kế thừa để sử dụng. Điều quan trọng là xử lý ở mức đủ cụ thể cho quyết định của ứng dụng, đồng thời giữ nguyên nguyên nhân gốc để chẩn đoán.
+You do not need to memorize the entire inheritance tree to use it effectively. What matters is handling errors at a specific enough level for application decisions while preserving the root cause for diagnostics.
 
-Tên nhóm transient không phải lời hứa “cứ thử lại là thành công”. Nó là tín hiệu phân loại, còn việc có retry hay không vẫn phụ thuộc đơn vị công việc, tính lặp an toàn và trạng thái giao dịch.
+The `Transient` group name is not a promise that "simply retrying will succeed." It is a classification hint; whether to retry still depends on the unit of work, idempotency, and transaction state.
 
-## 3. Luồng dịch lỗi trong MyBatis-Spring
+## 3. Exception Translation Flow in MyBatis-Spring
 
-Mapper được Spring quản lý thường gọi thông qua `SqlSessionTemplate`. Khi phần thực thi MyBatis ném lỗi thuộc dạng mà cơ chế dịch nhận diện, template có thể chuyển lỗi cho `MyBatisExceptionTranslator`.
+Spring-managed Mappers are normally invoked through `SqlSessionTemplate`. When MyBatis execution throws an error recognized by the translation mechanism, the template delegates it to `MyBatisExceptionTranslator`.
 
 ```text
 Service
@@ -56,24 +56,24 @@ Service
             |
             +-- SqlSessionTemplate
                     |
-                    +-- MyBatis / JDBC phát sinh lỗi
+                    +-- MyBatis / JDBC raises error
                     |
                     +-- MyBatisExceptionTranslator
                             |
-                            +-- SQLException translator của Spring
+                            +-- Spring SQLException translator
                             |
-                            +-- DataAccessException hoặc loại phù hợp
+                            +-- DataAccessException or appropriate type
 ```
 
-Với lỗi SQL, translator xem thông tin lỗi JDBC, chẳng hạn mã lỗi, SQLState hoặc kiểu exception theo chiến lược được cấu hình. Từ đó, nó cố gắng phân loại lỗi vào một exception Spring tương ứng.
+For SQL errors, the translator inspects JDBC error information, such as error codes, SQLState, or exception types according to the configured strategy. From there, it attempts to classify the failure into a corresponding Spring exception.
 
-Nếu không có một loại cụ thể phù hợp, ứng dụng có thể nhận exception tổng quát hơn. Với lỗi nội bộ MyBatis không thể phân loại như lỗi SQL cụ thể, `MyBatisSystemException` là một dạng có thể xuất hiện trên đường dịch của MyBatis-Spring.
+If no specific subtype matches, the application may receive a more general exception. For internal MyBatis errors that cannot be classified as specific SQL failures, `MyBatisSystemException` is one type that can appear along MyBatis-Spring's translation path.
 
-Không nên chỉ nhìn tên exception ngoài cùng rồi bỏ qua chuỗi nguyên nhân. Các chi tiết về statement, lỗi driver và ràng buộc bị vi phạm thường vẫn nằm trong exception hoặc nguyên nhân được giữ lại.
+Do not look solely at the outermost exception name and ignore the cause chain. Details about the statement, driver error, and violated constraint usually remain inside the exception or its retained causes.
 
-## 4. Cần đi qua hạ tầng tích hợp đúng cách
+## 4. Calls Must Pass Through the Integration Infrastructure Properly
 
-Với cấu hình thông thường:
+In a typical configuration:
 
 ```java
 @Configuration
@@ -92,33 +92,33 @@ public class MapperConfig {
 }
 ```
 
-Đoạn mã giả định `appSqlSessionFactory` đã được tạo và dùng đúng nguồn dữ liệu. Các lớp cấu hình tương ứng thuộc Spring và MyBatis-Spring; Mapper được inject sẽ dùng template đã chỉ định.
+This snippet assumes `appSqlSessionFactory` has already been created and uses the right data source. The configuration classes belong to Spring and MyBatis-Spring; injected Mappers will use the specified template.
 
-`SqlSessionTemplate` thông thường đã có cơ chế dịch exception mặc định. Không cần thêm `@Repository` vào từng Mapper interface chỉ để khiến đường thực thi qua template có khả năng dịch lỗi.
+A standard `SqlSessionTemplate` already includes default exception translation. There is no need to add `@Repository` to every Mapper interface just to enable exception translation on calls passing through the template.
 
-Nếu service tự mở một `SqlSession` trực tiếp từ factory rồi gọi Mapper theo đường riêng, không nên kỳ vọng mọi hành vi của `SqlSessionTemplate` tự được áp dụng. Trong ứng dụng Spring, ưu tiên dùng Mapper được container quản lý để giữ nhất quán việc quản lý phiên, giao dịch và exception.
+If a service opens a `SqlSession` directly from the factory and calls a Mapper through that separate path, do not expect all `SqlSessionTemplate` behaviors to apply automatically. In Spring applications, prefer container-managed Mappers to keep session management, transactions, and exception handling consistent.
 
-Khi dùng MyBatis Spring Boot starter, các thành phần tương ứng có thể được tự cấu hình. Cần kiểm tra factory/template mà Mapper thực sự sử dụng, thay vì thêm một bean template tùy chỉnh nhưng không liên kết Mapper tới bean đó.
+When using the MyBatis Spring Boot starter, the corresponding components may be auto-configured. Verify which factory and template Mappers actually use, rather than adding a custom template bean without linking Mappers to it.
 
-## 5. Những nhóm lỗi thường gặp
+## 5. Common Error Categories
 
-| Tình huống | Loại Spring có thể gặp | Cách diễn giải |
+| Situation | Possible Spring Type | How to Interpret |
 |---|---|---|
-| Vi phạm khóa duy nhất | `DuplicateKeyException` hoặc nhóm vi phạm toàn vẹn rộng hơn | Không thể insert/update vì ràng buộc dữ liệu |
-| Vi phạm khóa ngoại, `NOT NULL` hoặc ràng buộc khác | `DataIntegrityViolationException` | Dữ liệu hoặc thứ tự thao tác không thỏa ràng buộc |
-| SQL không hợp lệ hoặc tham chiếu cấu trúc không phù hợp | `BadSqlGrammarException` trong các trường hợp được nhận diện | Kiểm tra SQL, tên bảng/cột và sự phù hợp schema |
-| Không lấy được kết nối | Nhóm lỗi tài nguyên, có thể gồm `CannotGetJdbcConnectionException` | Kiểm tra nguồn dữ liệu, pool, driver và khả năng kết nối |
-| Hết thời gian thực thi truy vấn | `QueryTimeoutException` khi được nhận diện | Xem timeout, khóa và thời gian thực thi SQL |
-| Không lấy được khóa hoặc xung đột đồng thời | Các nhóm như `CannotAcquireLockException` tùy thông tin lỗi | Xem giao dịch, thứ tự khóa và khả năng thử lại |
-| Lỗi MyBatis không phân loại được thành lỗi SQL cụ thể | Có thể là `MyBatisSystemException` | Đọc nguyên nhân gốc, ánh xạ, kiểu tham số và cấu hình |
+| Unique constraint violation | `DuplicateKeyException` or broader integrity violation group | Cannot insert/update due to data constraint |
+| Foreign key, `NOT NULL`, or other constraint violation | `DataIntegrityViolationException` | Data or operation ordering violates constraint |
+| Invalid SQL or mismatched structural reference | `BadSqlGrammarException` when recognized | Check SQL, table/column names, and schema alignment |
+| Unable to acquire connection | Resource error group, possibly including `CannotGetJdbcConnectionException` | Check data source, pool, driver, and connectivity |
+| Query execution timeout | `QueryTimeoutException` when recognized | Inspect timeouts, locks, and SQL execution time |
+| Lock acquisition failure or concurrency conflict | Categories such as `CannotAcquireLockException` depending on error info | Check transactions, lock order, and retry feasibility |
+| MyBatis error not translatable to a specific SQL error | Possibly `MyBatisSystemException` | Inspect root cause, mapping, parameter types, and config |
 
-Bảng mô tả các khả năng thường gặp, không phải ánh xạ tuyệt đối giữa mọi mã lỗi cơ sở dữ liệu và một lớp Java duy nhất. Không viết mã nghiệp vụ dựa trên giả định rằng mọi driver đều phân loại một ràng buộc theo cùng một subclass chi tiết.
+This table lists common possibilities, not a rigid one-to-one mapping between every database error code and a single Java class. Do not write business code assuming every driver maps a given constraint to the exact same detailed subclass.
 
-`DuplicateKeyException` là một trường hợp cụ thể trong nhóm `DataIntegrityViolationException`. Nếu bắt lớp cha trước, nhánh xử lý lớp con phía sau sẽ không có ý nghĩa; trong Java, thứ tự các khối `catch` cũng phải phù hợp với quan hệ kế thừa.
+`DuplicateKeyException` is a specific case within `DataIntegrityViolationException`. If the parent class is caught first, a subsequent catch block for the subclass becomes unreachable; in Java, `catch` block ordering must respect inheritance.
 
-## 6. Ví dụ chuyển lỗi trùng mã thành lỗi nghiệp vụ
+## 6. Example: Converting a Duplicate Code Error to a Business Exception
 
-Giả sử bảng `product` có ID được cơ sở dữ liệu tạo và ràng buộc duy nhất trên trường nghiệp vụ `code`. Mapper insert không nhận ID từ người gọi:
+Suppose the `product` table has a database-generated ID and a unique constraint on business field `code`. The insert Mapper does not take an ID from the caller:
 
 ```java
 public interface ProductMapper {
@@ -136,12 +136,12 @@ public interface ProductMapper {
 </mapper>
 ```
 
-Service có thể chuyển một lỗi dữ liệu đã được phân loại sang lỗi của miền nghiệp vụ:
+A service can convert a classified data error into a domain-specific exception:
 
 ```java
 public class ProductCodeAlreadyExistsException extends RuntimeException {
     public ProductCodeAlreadyExistsException(String code, Throwable cause) {
-        super("Mã sản phẩm đã tồn tại: " + code, cause);
+        super("Product code already exists: " + code, cause);
     }
 }
 ```
@@ -166,27 +166,27 @@ public class ProductService {
 }
 ```
 
-`DuplicateKeyException` thuộc `org.springframework.dao`; các annotation service và transaction thuộc Spring. Ví dụ giả định lỗi trùng khóa của statement này được nhận diện đúng và ràng buộc nghiệp vụ cần xử lý là mã sản phẩm.
+`DuplicateKeyException` belongs to `org.springframework.dao`; the service and transaction annotations belong to Spring. The example assumes duplicate-key errors from this statement are properly recognized and the business constraint being handled is the product code.
 
-Nếu statement có nhiều ràng buộc duy nhất với ý nghĩa khác nhau, không gán mọi lỗi trùng khóa thành “mã sản phẩm đã tồn tại”. Cần phân loại dựa trên hợp đồng của thao tác và thông tin ràng buộc đáng tin cậy mà ứng dụng có thể sử dụng.
+If a statement can trigger multiple distinct unique constraints with different meanings, do not map every duplicate-key error to "product code already exists." Classify based on the operation contract and reliable constraint details available to the application.
 
-Giữ `cause` giúp tầng vận hành còn truy được lỗi gốc. Tầng API có thể ánh xạ lỗi nghiệp vụ sang phản hồi phù hợp, nhưng không cần đưa SQL, thông tin schema hoặc toàn bộ stack trace vào thông báo cho người dùng cuối.
+Retaining `cause` allows operations teams to trace the original error. The API layer can map the business exception to an appropriate response without exposing SQL, schema details, or full stack traces to end users.
 
-## 7. Dịch exception và rollback liên quan thế nào?
+## 7. How Do Exception Translation and Rollback Relate?
 
-`DataAccessException` là runtime exception. Khi nó truyền ra ngoài phương thức được quản lý bởi proxy `@Transactional`, quy tắc rollback mặc định của Spring thường áp dụng.
+`DataAccessException` is a runtime exception. When it propagates out of a method managed by a `@Transactional` proxy, Spring's default rollback rules normally apply.
 
 ```java
 @Transactional
 public void createProductAndAudit(...) {
     productMapper.insert(...);
-    auditMapper.insert(...); // Nếu lỗi runtime truyền ra, giao dịch rollback.
+    auditMapper.insert(...); // If a runtime error propagates out, the transaction rolls back.
 }
 ```
 
-Điều này giả định hai Mapper dùng đúng tài nguyên giao dịch và cơ sở dữ liệu hỗ trợ giao dịch cho các thao tác đó. Exception translation không sửa được việc một Mapper đang dùng nguồn dữ liệu khác transaction manager.
+This assumes both Mappers use the right transactional resource and the database supports transactions for those operations. Exception translation cannot fix a Mapper using a different data source from the transaction manager.
 
-### 7.1. Bắt rồi nuốt lỗi có thể thay đổi kết quả giao dịch
+### 7.1. Catching and Swallowing Errors Can Change Transaction Outcomes
 
 ```java
 @Transactional
@@ -194,98 +194,98 @@ public void create(...) {
     try {
         productMapper.insert(...);
     } catch (DataAccessException ex) {
-        // Chỉ ghi log rồi trả về bình thường.
+        // Only logs and returns normally.
     }
 }
 ```
 
-Nếu mã che mất tín hiệu thất bại, proxy giao dịch có thể không có cùng căn cứ để rollback như khi lỗi được truyền ra. Trạng thái thực tế còn phụ thuộc lỗi và hành vi của cơ sở dữ liệu; một số lỗi SQL có thể làm giao dịch không còn tiếp tục được.
+If code hides the failure signal, the transaction proxy may not have the same basis to roll back as when the error propagates out. Actual state also depends on the error and database behavior; some SQL errors leave the transaction unable to proceed.
 
-Không nên biến “bắt được exception” thành “giao dịch vẫn khỏe và có thể chạy tiếp mọi statement”. Cần chọn rõ: làm cả đơn vị công việc thất bại, đánh dấu rollback hoặc thiết kế một ranh giới giao dịch khác phù hợp.
+Do not treat "catching an exception" as "the transaction is healthy and can keep running more statements." Decide explicitly: fail the whole unit of work, mark rollback, or design another appropriate transaction boundary.
 
-### 7.2. Bọc thành checked exception cần xem lại rollback
+### 7.2. Wrapping in a Checked Exception Requires Reviewing Rollback
 
-Nếu chuyển `DataAccessException` thành một checked exception, quy tắc rollback mặc định có thể khác. Khi nghiệp vụ muốn checked exception đó làm rollback, khai báo quy tắc cụ thể như `rollbackFor` cho loại lỗi cần thiết.
+If you convert `DataAccessException` into a checked exception, default rollback rules may behave differently. When business logic requires that checked exception to roll back, declare an explicit rule such as `rollbackFor` for the required exception type.
 
-Không thêm quy tắc rollback rộng chỉ để che một cấu hình sai nguồn dữ liệu. Trước tiên phải bảo đảm các thao tác cùng tham gia giao dịch mong muốn.
+Do not add broad rollback rules just to mask a misconfigured data source. First verify that all operations share the intended transaction.
 
-## 8. Không dùng chuỗi thông báo làm hợp đồng chính
+## 8. Do Not Use Message Substrings as a Primary Contract
 
-Một cách xử lý mong manh là:
+A fragile handling pattern looks like:
 
 ```java
 if (ex.getMessage().contains("duplicate")) {
-    // Xem đây là lỗi trùng mã.
+    // Treat as duplicate code error.
 }
 ```
 
-Thông báo có thể đổi theo driver, phiên bản, ngôn ngữ hoặc lớp bọc exception. Một từ trong thông báo cũng không đủ xác định ràng buộc nghiệp vụ nào đã bị vi phạm.
+Messages can change across drivers, versions, locales, or exception wrappers. A single word in a message is also insufficient to tell which business constraint was violated.
 
-Ưu tiên dùng kiểu exception đã được phân loại cho quyết định tổng quát. Nếu cần phân biệt ràng buộc cụ thể, thiết kế một lớp xử lý ở tầng persistence dựa trên thông tin có cấu trúc hoặc quy ước được kiểm chứng cho hệ quản trị đang sử dụng.
+Prefer using the classified exception type for general decisions. When distinguishing specific constraints is necessary, design a persistence-layer handler relying on structured error metadata or conventions verified for the target database system.
 
-Service không nên rải việc phân tích SQLState, mã vendor và tên constraint ở nhiều nơi. Cô lập chi tiết đó giúp thay đổi driver hoặc schema dễ kiểm soát hơn.
+Services should not scatter SQLState, vendor code, and constraint-name parsing across many places. Isolating those details makes driver or schema changes easier to manage.
 
-## 9. Không phải mọi lỗi Mapper đều là lỗi SQL được dịch
+## 9. Not Every Mapper Error Is a Translated SQL Error
 
-Các tình huống sau cần được phân biệt:
+Distinguish the following cases:
 
-- Không tìm thấy statement do namespace hoặc ID sai.
-- Tham số thiếu tên hoặc dùng biểu thức SQL động không phù hợp.
-- Ánh xạ kết quả không khớp constructor hoặc kiểu thuộc tính.
-- Mã Java ở service tự ném `NullPointerException`.
-- Lỗi xảy ra trước khi lời gọi đi vào phần thực thi của template.
+- Statement not found due to wrong namespace or ID.
+- Missing parameter name or invalid dynamic SQL expression.
+- Result mapping mismatch with constructor or property types.
+- Java code in the service throwing `NullPointerException`.
+- Errors occurring before the call enters template execution.
 
-Một số lỗi MyBatis đi qua cơ chế dịch có thể thành `MyBatisSystemException`; một số lỗi ở đường thực thi khác có thể giữ nguyên dạng. Không nên viết hợp đồng “mọi lỗi từ phương thức service gọi Mapper đều là `DataAccessException`”.
+Some MyBatis errors passing through translation can become `MyBatisSystemException`; errors on other paths may remain in their original form. Do not write a contract assuming "every exception from a service method calling a Mapper is a `DataAccessException`."
 
-Tương tự, một `UPDATE` trả số hàng bằng 0 không tự trở thành exception. Service phải diễn giải kết quả đó theo nghiệp vụ nếu “không cập nhật được hàng nào” là thất bại.
+Likewise, an `UPDATE` returning zero rows does not automatically become an exception. The service must interpret that count according to business rules if "no rows updated" constitutes a failure.
 
-Với truy vấn đơn không có kết quả, MyBatis có thể trả `null` theo API và cách ánh xạ được dùng. Không tự giả định nó luôn ném cùng loại exception như một API truy vấn đơn của thư viện khác.
+For single-row queries returning no results, MyBatis may return `null` depending on the API and mapping used. Do not assume it throws the same exception type as another library's single-result query API.
 
-## 10. Retry cần một chính sách riêng
+## 10. Retries Need Their Own Policy
 
-Một lỗi thuộc nhóm tạm thời có thể gợi ý khả năng thử lại, nhưng retry phải được thiết kế ở cấp đơn vị công việc:
+An error in the transient category may suggest retry eligibility, yet retries must be designed at the unit-of-work level:
 
-- Xác định giao dịch hiện tại đã cần rollback hay chưa.
-- Nếu thử lại, dùng ranh giới giao dịch phù hợp thay vì tiếp tục tùy tiện trên một giao dịch đã lỗi.
-- Giới hạn số lần thử và có thời gian chờ phù hợp với loại lỗi.
-- Kiểm tra tính lặp an toàn của các tác động như ghi đơn, gửi sự kiện hoặc gọi hệ thống khác.
-- Không retry lỗi SQL sai cấu trúc hoặc lỗi trùng ràng buộc chỉ vì tất cả đều cùng là `DataAccessException`.
+- Determine whether the current transaction already requires rollback.
+- If retrying, use an appropriate fresh transaction boundary rather than continuing arbitrarily on a failed transaction.
+- Cap the number of attempts and apply backoff suited to the error type.
+- Verify idempotency of side effects such as writing records, emitting events, or calling external systems.
+- Never retry malformed SQL errors or constraint violations simply because they also inherit from `DataAccessException`.
 
-Đặc biệt, sau lỗi kết nối ở giai đoạn commit, ứng dụng có thể cần làm rõ trạng thái hoàn tất trước khi lặp lại một thao tác có tác dụng phụ. Một tên exception tổng quát chưa đủ để quyết định chạy lại toàn bộ lời gọi.
+In particular, after a connection failure during commit, the application may need to clarify completion status before repeating an operation with side effects. A broad exception class name alone is not enough to decide to rerun the entire call.
 
-## 11. Khi nào cần tùy chỉnh translator?
+## 11. When Should You Customize the Translator?
 
-Cấu hình mặc định thường là điểm khởi đầu phù hợp. Chỉ cân nhắc tùy chỉnh khi đã có lỗi thực tế không được phân loại đúng hoặc khi dự án cần một chiến lược JDBC translation cụ thể.
+Default configuration is usually the right starting point. Consider customization only when real errors are misclassified or when the project requires a specific JDBC translation strategy.
 
-`SqlSessionTemplate` có thể nhận một `PersistenceExceptionTranslator` phù hợp khi được khởi tạo. `MyBatisExceptionTranslator` là triển khai của MyBatis-Spring phục vụ đường tích hợp này.
+`SqlSessionTemplate` can accept a custom `PersistenceExceptionTranslator` upon construction. `MyBatisExceptionTranslator` is MyBatis-Spring's implementation serving this integration path.
 
-Khi thay thế hoặc tùy chỉnh, cần giữ các nguyên tắc:
+When replacing or customizing, follow these guidelines:
 
-- Không làm mất exception gốc và thông tin chẩn đoán cần thiết.
-- Chỉ dịch các loại lỗi mà translator nhận diện; không gán mọi runtime exception vào một lỗi nghiệp vụ chung.
-- Kiểm tra loại exception đầu ra bằng driver và schema thực tế.
-- Đảm bảo Mapper thực sự dùng template có translator đã cấu hình.
+- Do not lose the original exception or essential diagnostic context.
+- Translate only errors the translator actually recognizes; do not map every runtime exception to one generic business error.
+- Verify output exception types against the real driver and schema.
+- Ensure Mappers actually use the template configured with the custom translator.
 
-Không tạo một translator tùy chỉnh ở service chỉ để bọc tất cả lỗi thành một thông báo “lỗi cơ sở dữ liệu”. Cách đó làm giảm khả năng phân biệt lỗi lập trình, lỗi ràng buộc và lỗi hạ tầng.
+Do not create a custom translator in services merely to wrap every error into one "database error" message. That reduces the ability to distinguish programming bugs, constraint violations, and infrastructure outages.
 
-## 12. Kiểm thử hành vi dịch lỗi
+## 12. Testing Exception Translation Behavior
 
-Một kiểm thử tích hợp nên dùng Mapper thật, template thật và cơ sở dữ liệu đại diện cho môi trường triển khai. Có thể kiểm tra các kịch bản:
+An integration test should use a real Mapper, a real template, and a database representative of deployment. Useful scenarios to verify include:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Confirm |
 |---|---|
-| Insert trùng khóa nghiệp vụ | Exception thuộc nhóm dữ liệu mong muốn và nguyên nhân gốc còn được giữ |
-| Vi phạm khóa ngoại hoặc `NOT NULL` | Không bị diễn giải nhầm thành lỗi trùng mã nghiệp vụ |
-| Lỗi ở lần ghi thứ hai trong một service giao dịch | Lần ghi đầu được rollback khi lỗi truyền ra theo chính sách |
-| Mapper dùng XML sai namespace | Chẩn đoán được lỗi cấu hình, không che thành lỗi nghiệp vụ chung |
-| Service chuyển lỗi dữ liệu thành runtime exception nghiệp vụ | Phản hồi đúng và quy tắc rollback vẫn đáp ứng yêu cầu |
+| Insert violating unique business key | Exception belongs to expected data category and original cause is preserved |
+| Foreign key or `NOT NULL` violation | Not misclassified as duplicate business code |
+| Error on second write in a transactional service | First write is rolled back when error propagates per policy |
+| Mapper with wrong XML namespace | Configuration error is diagnosable, not hidden behind a generic business error |
+| Service converts data error into business runtime exception | Proper response and rollback rules still hold |
 
-Nếu môi trường kiểm thử dùng một hệ quản trị khác môi trường thật, đừng chỉ kiểm tra lớp exception chi tiết ở hệ thử rồi coi đó là bảo đảm cho driver triển khai. Hãy kiểm chứng phần phân loại quan trọng trên hệ đại diện phù hợp.
+If the test environment uses a different database engine than production, do not treat detailed subclass checks in the test engine as proof for the deployment driver. Verify critical classifications on a representative target engine.
 
-Không mock Mapper để ném sẵn `DuplicateKeyException` rồi xem đó là bằng chứng MyBatis-Spring dịch đúng lỗi JDBC. Mock hữu ích cho logic service; cơ chế dịch cần một phép thử đi qua tầng truy cập dữ liệu thực tế.
+Do not mock a Mapper to throw `DuplicateKeyException` and treat that as proof that MyBatis-Spring translates JDBC errors properly. Mocks are useful for service logic; translation requires a test passing through the real data access layer.
 
-## 13. Cách sử dụng trong ứng dụng
+## 13. Usage in Application Code
 
-Để Mapper đi qua MyBatis-Spring, xử lý một số lỗi dữ liệu cụ thể khi nghiệp vụ có quyết định rõ ràng và giữ nguyên nguyên nhân gốc. Những lỗi cần làm toàn bộ đơn vị công việc thất bại nên được truyền qua ranh giới giao dịch theo chính sách đã chọn.
+Route Mappers through MyBatis-Spring, handle specific data errors where business rules define a clear decision, and preserve the original cause. Errors that should fail the entire unit of work should propagate across the transaction boundary according to configured policy.
 
-`DataAccessException` giúp thống nhất ngôn ngữ xử lý lỗi giữa các công nghệ truy cập dữ liệu. Giá trị của nó nằm ở việc phân loại và giữ ngữ cảnh, còn quyết định thông báo gì, rollback thế nào và có thử lại hay không vẫn cần được thiết kế theo hành vi thực tế của ứng dụng.
+`DataAccessException` unifies error handling language across data access technologies. Its value lies in classification and context preservation, while deciding what messages to expose, how to roll back, and whether to retry must still be designed around the application's actual behavior.

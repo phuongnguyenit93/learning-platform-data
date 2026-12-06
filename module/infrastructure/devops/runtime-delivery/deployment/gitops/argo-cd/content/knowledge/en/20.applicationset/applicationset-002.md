@@ -1,27 +1,27 @@
-# Cấu trúc generators, template và templatePatch
+# Structure of generators, template, and templatePatch
 
-ApplicationSet mô tả cách tạo một tập Application thay vì yêu cầu viết riêng từng Application. Để đọc hoặc sửa manifest ApplicationSet chính xác, cần phân biệt nơi sinh dữ liệu, nơi định nghĩa Application chung và nơi bổ sung cấu trúc có điều kiện.
+ApplicationSet describes how to create a set of Applications instead of requiring each Application to be written individually. To read or edit an ApplicationSet manifest accurately, you must distinguish where data is generated, where the shared Application is defined, and where conditional structure is added.
 
-Ba phần chính là **generators**, **template** và **templatePatch**. Chúng phối hợp để tạo Application CR; sau đó Argo CD mới dùng các Application này để render Helm/Kustomize và đối soát tài nguyên với cluster.
+The three main parts are **generators**, **template**, and **templatePatch**. They work together to create Application CRs; only then does Argo CD use these Applications to render Helm/Kustomize and reconcile resources against the cluster.
 
-Bài thuộc chương **ApplicationSet** của module **DEVOPS_ARGO_CD**, tập trung vào cấu trúc manifest, kiểu dữ liệu, thứ tự render và cách kiểm tra kết quả trước khi đưa một thay đổi ra nhiều ứng dụng.
+This lesson belongs to the **ApplicationSet** chapter of the **DEVOPS_ARGO_CD** module, focusing on manifest structure, data types, rendering order, and how to inspect results before rolling out a change across many applications.
 
-## 1. Mô hình xử lý: dữ liệu → Application → workload
+## 1. Processing Model: Data → Application → Workload
 
-Có thể hình dung hai tầng tạo cấu hình:
+You can picture two layers of configuration generation:
 
 ```mermaid
 flowchart LR
-    A[List, Git, Cluster hoặc nguồn khác] --> B[Generator tạo các bộ tham số]
-    B --> C[Template hiệu lực]
-    C --> D[Render chuỗi trong template]
-    D --> E[Render và áp dụng templatePatch]
+    A[List, Git, Cluster, or other source] --> B[Generator creates parameter sets]
+    B --> C[Effective template]
+    C --> D[Render strings in template]
+    D --> E[Render and apply templatePatch]
     E --> F[Application CR]
-    F --> G[Argo CD render Helm/Kustomize]
-    G --> H[Đối soát workload với Kubernetes]
+    F --> G[Argo CD renders Helm/Kustomize]
+    G --> H[Reconcile workload with Kubernetes]
 ```
 
-Trong tầng đầu, một bộ tham số ví dụ là:
+In the first layer, an example parameter set is:
 
 ```yaml
 environment: dev
@@ -29,24 +29,24 @@ namespace: appset-lab-dev
 revision: main
 ```
 
-Template sử dụng chúng để tạo tên Application, source path hoặc destination namespace.
+The template uses these to produce the Application name, source path, or destination namespace.
 
-Ở tầng sau, Application đã cụ thể hóa chỉ Argo CD tới repository/chart/path và nơi triển khai. Helm/Kustomize không tự đọc `spec.generators` để biết có bao nhiêu Application cần sinh.
+In the next layer, the materialized Application points Argo CD to the repository/chart/path and deployment target. Helm/Kustomize does not read `spec.generators` directly to know how many Applications to generate.
 
-### Vai trò của từng phần
+### Role of Each Part
 
-| Phần | Câu hỏi chính | Kết quả |
+| Part | Key question | Output |
 |---|---|---|
-| spec.generators | Lấy những bộ dữ liệu nào để tạo app? | Một hoặc nhiều bộ tham số |
-| spec.template | Một Application chuẩn cần có những field gì? | Mẫu metadata và spec của Application |
-| Template của generator | Nhánh generator này cần ghi đè field nào? | Template hiệu lực cho nhánh đó |
-| spec.templatePatch | Cần bổ sung/đổi cấu trúc nào theo tham số? | Patch lên Application đã render |
+| spec.generators | Which datasets should be used to create apps? | One or more parameter sets |
+| spec.template | Which fields does a standard Application need? | Template for Application metadata and spec |
+| Generator's template | Which fields does this generator branch need to override? | Effective template for that branch |
+| spec.templatePatch | Which structure needs to be added/changed by parameter? | Patch applied to the rendered Application |
 
-ApplicationSet controller quản lý Application. Application controller quản lý việc đối soát workload của Application. Một kết quả render thành công chưa chứng minh workload đã triển khai thành công.
+The ApplicationSet controller manages Applications. The application controller manages reconciling each Application's workloads. A successful render result does not prove the workload has deployed successfully.
 
-## 2. Khung manifest cơ bản
+## 2. Basic Manifest Skeleton
 
-Ví dụ tối giản dùng List generator:
+Minimal example using the List generator:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -83,28 +83,28 @@ spec:
         namespace: '{{.namespace}}'
 ```
 
-Thay URL bằng repository thực tế; chuẩn bị project và namespace phù hợp trước khi sử dụng. Ví dụ chưa bật automated sync.
+Replace the URL with an actual repository; prepare the appropriate project and namespaces before use. The example does not enable automated sync yet.
 
-Hai element tạo hai Application dự kiến:
+The two elements produce two expected Applications:
 
-| Tên | Source path | Namespace workload |
+| Name | Source path | Workload namespace |
 |---|---|---|
 | environment-config-dev | configs/dev | appset-lab-dev |
 | environment-config-stage | configs/stage | appset-lab-stage |
 
-Không tạo một Application chứa cả hai destination. Mỗi bộ tham số được dùng để tạo một Application cụ thể.
+It does not create a single Application containing both destinations. Each parameter set is used to generate one concrete Application.
 
-### Đọc đúng các cấp metadata
+### Reading Metadata Levels Correctly
 
-`metadata.name` ngoài cùng là tên ApplicationSet. `spec.template.metadata.name` là mẫu tên Application con.
+The outermost `metadata.name` is the ApplicationSet name. `spec.template.metadata.name` is the name pattern for child Applications.
 
-Label ở metadata của ApplicationSet không tự có nghĩa mọi Application con sẽ nhận cùng label; đặt metadata cần sinh trong template. Tương tự, `template.spec` chứa cấu hình của Application, không phải một spec khác của ApplicationSet.
+A label in the ApplicationSet's metadata does not automatically mean every child Application will receive the same label; put metadata meant to be generated inside the template. Similarly, `template.spec` holds the Application's configuration, not another spec for the ApplicationSet.
 
-Trong mô hình thông thường của bài, ApplicationSet và Application được sinh nằm ở `argocd`; destination namespace là namespace workload. Đây là hai vai trò namespace khác nhau.
+In this lesson's standard model, the ApplicationSet and generated Applications reside in `argocd`; the destination namespace is the workload namespace. These are two different namespace roles.
 
-## 3. generators là danh sách nguồn tạo tham số
+## 3. generators Is a List of Parameter Sources
 
-`spec.generators` là một danh sách. Mỗi phần tử mô tả một loại generator theo schema được hỗ trợ, chẳng hạn:
+`spec.generators` is a list. Each element describes a generator type according to the supported schema, for example:
 
 ```yaml
 spec:
@@ -115,25 +115,25 @@ spec:
             namespace: appset-lab-dev
 ```
 
-List thích hợp khi muốn nhìn rõ dữ liệu trong một manifest nhỏ. Git generator lấy dữ liệu từ thư mục hoặc file. Cluster generator sử dụng thông tin cluster đã được đăng ký. Các loại khác phục vụ những nguồn discovery tương ứng. [ApplicationSet Generators](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators/).
+List is suitable when you want to see the data clearly in a small manifest. The Git generator pulls data from directories or files. The Cluster generator uses information from registered clusters. Other types serve corresponding discovery sources. [ApplicationSet Generators](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators/).
 
-### Nhiều generator cùng cấp không tự tạo tích Descartes
+### Multiple Sibling Generators Do Not Automatically Create a Cartesian Product
 
-Ví dụ có hai List generator cùng cấp, một sinh hai bộ, một sinh ba bộ: không nên đọc thành sáu tổ hợp. Các nhánh cùng cấp tạo các nhóm kết quả riêng rồi đóng góp vào tập Application.
+For example, if there are two sibling List generators, one producing two sets and one producing three sets: do not read this as six combinations. Sibling branches produce separate groups of results and contribute them to the Application set.
 
-Nếu cần kết hợp hai chiều dữ liệu, dùng loại generator kết hợp phù hợp. Matrix tạo tổ hợp các bộ tham số từ hai generator con; Merge ghép/ghi đè dữ liệu theo khóa ghép của nó. Chúng có quy tắc và giới hạn riêng, không thay thế nhau chỉ bằng đổi tên key. [Matrix Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/), [Merge Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Merge/).
+If two dimensions of data need to be combined, use the appropriate combining generator type. Matrix creates combinations of parameter sets from two child generators; Merge combines/overrides data by its merge keys. They have their own rules and limitations and do not replace each other just by renaming keys. [Matrix Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Matrix/), [Merge Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Merge/).
 
-### Tên tham số không phải tên field có sẵn ở mọi generator
+### Parameter Names Are Not Built-In Fields Across All Generators
 
-Trong List ở phần trước, `environment` và `namespace` tồn tại vì được khai báo trong element. Chúng không tự xuất hiện từ tên namespace cài Argo CD.
+In the List above, `environment` and `namespace` exist because they were declared in the elements. They do not appear automatically from the namespace where Argo CD is installed.
 
-Git directory generator có tham số path riêng; khi bật Go template, thường dùng dạng `.path.path`, `.path.basename`. Cluster generator có tập tham số khác. Đọc schema đầu ra của generator đang dùng thay vì sao chép một biểu thức từ loại khác.
+The Git directory generator has its own path parameters; when Go template is enabled, forms like `.path.path` and `.path.basename` are commonly used. The Cluster generator has a different parameter set. Read the output schema of the generator you are using instead of copying an expression from another type.
 
-Giữ tên đầu vào, kiểu dữ liệu và nơi sử dụng thành một hợp đồng nhỏ để dễ review.
+Keep input names, data types, and usage sites as a small contract for easy review.
 
-## 4. template là cấu trúc Application dùng chung
+## 4. template Is the Shared Application Structure
 
-Template chứa các field cần sinh ở Application:
+The template contains the fields to be generated on the Application:
 
 ```yaml
 template:
@@ -152,32 +152,32 @@ template:
       namespace: '{{.namespace}}'
 ```
 
-Giá trị cố định như project hoặc repository giúp các app chia sẻ một chuẩn. Biểu thức template làm những chỗ được chọn thay đổi theo bộ tham số.
+Fixed values like project or repository help apps share a standard. Template expressions make selected places vary by parameter set.
 
-Không bọc thêm `kind: Application` hoặc một `spec` dư bên trong `template.spec`. Template đã đại diện cho phần metadata/spec cần tạo của Application.
+Do not wrap an extra `kind: Application` or redundant `spec` inside `template.spec`. The template already represents the metadata/spec portion to be created for the Application.
 
-### Tách field ổn định và field biến thiên
+### Separating Stable Fields and Varying Fields
 
-Ví dụ thiết kế:
+Design example:
 
 ```text
-Ổn định: project, repository, cluster server, owner-team
-Biến thiên: environment, namespace được cấp, revision, values file
+Stable: project, repository, cluster server, owner-team
+Varying: environment, provisioned namespace, revision, values files
 ```
 
-Đây là lựa chọn thiết kế cho nhóm app, không phải giới hạn cứng của mọi ApplicationSet. Nếu cho project/repo/destination biến thiên, phải quản lý nguồn tham số theo quyền tương ứng.
+This is a design choice for a group of apps, not a hard limit for every ApplicationSet. If project/repo/destination are allowed to vary, parameter sources must be governed with corresponding permissions.
 
-Không dùng template như cách vượt AppProject hoặc RBAC. Application cuối cùng vẫn cần phù hợp chính sách và quyền của bản cài.
+Do not use templates as a way to bypass AppProject or RBAC. The final Application must still comply with the installation's policies and permissions.
 
-### Tên hợp lệ vẫn phải duy nhất
+### Valid Names Must Still Be Unique
 
-Có thể chuẩn hóa tên bằng hàm hỗ trợ như `normalize`, nhưng chuẩn hóa không bảo đảm tính duy nhất. Hai đầu vào khác nhau có thể trở thành cùng một tên sau khi thay ký tự hoặc cắt độ dài.
+You can normalize names with helper functions like `normalize`, but normalization does not guarantee uniqueness. Two different inputs can become the same name after character replacement or truncation.
 
-Tính tên dự kiến trên toàn bộ tập đầu vào và kiểm tra trùng. Đổi công thức tên cũng có thể khiến controller nhìn một tập danh tính Application khác với trước.
+Compute the expected names across the entire input set and check for duplicates. Changing the naming formula can also cause the controller to see a different set of Application identities than before.
 
-## 5. Go template và kiểu dữ liệu
+## 5. Go Template and Data Types
 
-Bài sử dụng rõ:
+This lesson explicitly uses:
 
 ```yaml
 spec:
@@ -186,19 +186,19 @@ spec:
     - missingkey=error
 ```
 
-Với Go template, tham chiếu tham số có dấu chấm:
+With Go template, parameter references have a leading dot:
 
 ```yaml
 name: 'catalog-{{.environment}}'
 ```
 
-Không trộn với biểu thức fasttemplate cũ như `{{environment}}` rồi kỳ vọng hai engine hiểu giống nhau.
+Do not mix with legacy fasttemplate expressions like `{{environment}}` and expect both engines to interpret them the same way.
 
-Go template trong `template` được xử lý theo từng field chuỗi; không phải một lần chạy template trên toàn bộ YAML. [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+Go template in `template` is processed per string field; it is not a single template pass over the entire YAML. [Go Template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-### Một chuỗi output không biến thành boolean field
+### A String Output Does Not Turn into a Boolean Field
 
-Ví dụ không đúng cho mục đích tạo boolean:
+Incorrect example for creating a boolean:
 
 ```yaml
 spec:
@@ -209,13 +209,13 @@ spec:
           enabled: '{{.autoSync}}'
 ```
 
-`enabled` là field boolean trong cấu trúc Application. Đặt một biểu thức chuỗi ở đó không phải cơ chế templating boolean được hỗ trợ. Bỏ dấu nháy cũng không giải quyết việc YAML chứa biểu thức chưa render ở một field có kiểu boolean.
+`enabled` is a boolean field in the Application schema. Putting a string expression there is not a supported boolean templating mechanism. Removing quotes also does not solve having an unrendered expression in a boolean-typed field in YAML.
 
-Có thể đặt boolean cố định trực tiếp trong template. Khi cần boolean biến thiên theo dữ liệu, sử dụng `templatePatch` đúng cách.
+You can put a fixed boolean directly in the template. When a data-driven variable boolean is needed, use `templatePatch` properly.
 
-### Không mở range ở field này rồi đóng ở field khác
+### Do Not Open a range in One Field and Close It in Another
 
-Các chuỗi được render độc lập. Cấu trúc sau không thể tạo số phần tử động:
+Strings are rendered independently. The following structure cannot generate a dynamic number of elements:
 
 ```yaml
 parameters:
@@ -224,23 +224,23 @@ parameters:
   - name: '{{end}}'
 ```
 
-Nếu cần sinh toàn bộ danh sách, render cấu trúc đó trong một block patch hoặc chuẩn hóa dữ liệu theo cách thích hợp.
+If an entire list needs to be generated, render that structure inside a patch block or normalize the data appropriately.
 
-### Thiếu key cần được xử lý có chủ đích
+### Missing Keys Must Be Handled Intentionally
 
-`missingkey=error` giúp phát hiện thiếu field bắt buộc. Với field tùy chọn, dùng cách lấy giá trị có fallback thay vì tra key không tồn tại trước rồi mới pipe vào `default`.
+`missingkey=error` helps detect missing required fields. For optional fields, use a lookup with fallback rather than accessing a non-existent key first and piping into `default`.
 
-Ví dụ lấy suffix tùy chọn:
+Example of reading an optional suffix:
 
 ```yaml
 name: 'catalog-{{.environment}}{{dig "suffix" "" .}}'
 ```
 
-Không dùng fallback để che thiếu project, destination hoặc field bắt buộc quan trọng. Chốt trước field nào được bỏ và giá trị mặc định của nó.
+Do not use fallbacks to hide a missing project, destination, or critical required field. Decide upfront which fields are optional and what their default values are.
 
-## 6. Template của generator ghi đè phần dùng chung
+## 6. Generator Templates Override the Shared Part
 
-Một số generator hỗ trợ template cục bộ. Với List, nó nằm trong `list.template`, cùng cấp với `list.elements`:
+Some generators support local templates. With List, it sits in `list.template`, at the same level as `list.elements`:
 
 ```yaml
 spec:
@@ -272,25 +272,25 @@ spec:
         namespace: '{{.namespace}}'
 ```
 
-Đây là phần spec minh họa để đặt vào ApplicationSet phù hợp. Với bộ dev, source path hiệu lực là `configs/special/dev`; repo, revision, project và destination được lấy từ cấu hình chung như trong ví dụ.
+This is an illustrative spec snippet to place into an appropriate ApplicationSet. For the dev set, the effective source path is `configs/special/dev`; repo, revision, project, and destination are taken from the shared configuration as shown in the example.
 
-Template của generator có ưu tiên với field có giá trị tương ứng; field chỉ có ở một bên vẫn được dùng. Vị trí và quan hệ này được mô tả trong [ApplicationSet Specification Reference](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/applicationset-specification/).
+The generator's template takes precedence for fields with corresponding values; fields present on only one side are still used. This placement and relationship are described in the [ApplicationSet Specification Reference](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/applicationset-specification/).
 
-### Template override không đồng nghĩa mọi kiểu patch giống nhau
+### Template Override Does Not Mean Every Patch Behavior Is Identical
 
-Đừng dùng generator template để suy rằng chuỗi rỗng, null hay mọi danh sách sẽ xóa/ghép field theo cùng quy tắc của templatePatch. Nó là cơ chế chọn/ghép template riêng.
+Do not use generator templates while assuming empty strings, null, or lists will delete or merge fields under the exact same rules as `templatePatch`. It is a distinct template selection/merging mechanism.
 
-Nếu muốn một biến thể rõ ràng, đặt field cụ thể với giá trị cụ thể và xem Application cuối cùng. Tránh nhiều tầng override cùng sửa một field khi có thể diễn đạt đơn giản hơn.
+If you want an explicit variant, set specific fields with specific values and inspect the final Application. Avoid multiple layers of overrides editing the same field when it can be expressed more simply.
 
-### Generator con có giới hạn riêng
+### Child Generators Have Their Own Limitations
 
-Matrix không xử lý template override trên các generator con theo cách template cục bộ ở generator cùng cấp phía ngoài. Không đặt `list.template` sâu trong Matrix rồi mặc định nó sẽ có hiệu lực.
+Matrix does not process template overrides on child generators the same way as local templates on top-level sibling generators. Do not put `list.template` deep inside Matrix and assume it will take effect.
 
-Khi dùng generator kết hợp, kiểm tra giới hạn của loại đó và phiên bản thực tế. Tổ chức cấu trúc theo số lượng app và biến thể cần có, không dựa vào thứ tự YAML như thứ tự triển khai.
+When using combined generators, check the limitations of that type and your actual version. Organize the structure around the number of apps and needed variants, not relying on YAML order as deployment order.
 
-## 7. templatePatch bổ sung cấu trúc sau render
+## 7. templatePatch Adds Structure After Rendering
 
-`spec.templatePatch` là một chuỗi chứa patch JSON hoặc YAML. Với YAML, thường viết block scalar `|`:
+`spec.templatePatch` is a string containing a JSON or YAML patch. With YAML, it is usually written as a block scalar `|`:
 
 ```yaml
 spec:
@@ -301,13 +301,13 @@ spec:
         example.com/generated-by: application-set
 ```
 
-Patch được render với bộ tham số rồi áp dụng lên Application đã render từ template hiệu lực. Tài liệu yêu cầu bật `goTemplate: true` cho tính năng này. [Templates — Template Patch](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/#template-patch).
+The patch is rendered with the parameter set and then applied to the Application rendered from the effective template. The documentation requires enabling `goTemplate: true` for this feature. [Templates — Template Patch](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/#template-patch).
 
-Nhờ toàn bộ patch là một khối chuỗi trước khi được diễn giải thành cấu trúc, có thể dùng `if`, `range` và tạo boolean/object/list hợp lệ trong kết quả.
+Because the entire patch is a string block before being parsed into structure, you can use `if`, `range`, and produce valid booleans/objects/lists in the result.
 
-### Dấu | thuộc manifest ngoài; cấu trúc bên trong thuộc patch
+### The | Marker Belongs to the Outer Manifest; the Inner Structure Belongs to the Patch
 
-Hai lớp thụt lề cần phân biệt:
+Two indentation layers must be distinguished:
 
 ```yaml
 templatePatch: |
@@ -317,17 +317,17 @@ templatePatch: |
         enabled: true
 ```
 
-`spec` trong block là spec của Application cần patch. `templatePatch` đứng cùng cấp với `template` và `generators` trong ApplicationSet spec, không nằm trong `template.spec`.
+`spec` inside the block is the spec of the Application being patched. `templatePatch` sits at the same level as `template` and `generators` in the ApplicationSet spec, not inside `template.spec`.
 
-### Có thể render YAML đúng mà patch vẫn sai schema
+### Valid YAML Can Still Render a Schema-Invalid Patch
 
-Ví dụ patch tạo `enabled: "true"` là YAML có thể parse nhưng mang kiểu chuỗi. Application cần boolean. Tương tự, `valueFiles` cần danh sách chuỗi, không phải một chuỗi chứa dấu phẩy.
+For example, a patch producing `enabled: "true"` is parseable YAML but has string type. Application expects a boolean. Similarly, `valueFiles` expects a list of strings, not a comma-separated string.
 
-Xác minh kiểu dữ liệu của Application sau patch, không chỉ xác nhận file ApplicationSet parse được.
+Verify the data types of the Application after patching, not just that the ApplicationSet file parses.
 
-## 8. Ví dụ đầy đủ: list values và automated sync có điều kiện
+## 8. Complete Example: List Values and Conditional Automated Sync
 
-Ví dụ tiếp theo tạo hai Application dùng Helm chart trong Git. Dev có automated sync, stage giữ manual theo giá trị nền.
+The next example creates two Applications using a Helm chart in Git. Dev has automated sync, while stage stays manual based on the base values.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -390,35 +390,35 @@ spec:
     {{ end }}
 ```
 
-Thay repoURL và chuẩn bị chart/project/namespace theo lab bên dưới. Bản cài cần có controller và CRD hỗ trợ các field của ví dụ.
+Replace repoURL and prepare the chart/project/namespaces according to the lab below. Your installation must have a controller and CRD supporting the example's fields.
 
-### Vì sao dữ liệu boolean và list được giữ trong List?
+### Why Are Boolean and List Types Preserved in List?
 
-Ví dụ dùng Go template với element có boolean thực và list thực. Mã xử lý List hiện hành giữ dữ liệu element cho nhánh Go template; nhánh fasttemplate cũ có cách xử lý chuỗi khác. [List generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/list.go).
+The example uses Go template with elements having real booleans and real lists. The current List handling code preserves element data for the Go template branch; the legacy fasttemplate branch handles strings differently. [List generator implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/generators/list.go).
 
-Không suy từ ví dụ này rằng mọi phiên bản hoặc mọi nguồn generator đều trả cùng kiểu. Kiểm tra bộ dữ liệu thực tế khi chuyển từ List sang Git, Cluster hoặc nguồn khác.
+Do not infer from this example that every version or every generator source returns the same types. Check actual datasets when moving from List to Git, Cluster, or another source.
 
-### Dữ liệu boolean khác chuỗi chứa false
+### Boolean Data Differs from a String Containing false
 
-Điều kiện:
+The condition:
 
 ```gotemplate
 {{ if .autoSync }}
 ```
 
-hoạt động theo boolean thực trong ví dụ. Nếu đầu vào là chuỗi `"false"`, đó là một chuỗi không rỗng và có thể được coi là đúng trong điều kiện.
+works on real booleans in the example. If the input is the string `"false"`, that is a non-empty string and can be evaluated as truthy in the condition.
 
-Với hợp đồng đầu vào toàn chuỗi, dùng phép so sánh rõ ràng:
+For an all-string input contract, use an explicit comparison:
 
 ```gotemplate
 {{ if eq .autoSync "true" }}
 ```
 
-Chọn một hợp đồng kiểu dữ liệu và xác thực nó; không trộn `false`, `"false"` và field thiếu như thể chúng đồng nghĩa.
+Choose one type contract and validate it; do not mix `false`, `"false"`, and missing fields as if they were synonymous.
 
-## 9. Lần theo kết quả dev và stage
+## 9. Tracing the Dev and Stage Results
 
-Với phần dev, patch sau render tương đương:
+For dev, the rendered patch is equivalent to:
 
 ```yaml
 spec:
@@ -434,9 +434,9 @@ spec:
       selfHeal: true
 ```
 
-Với stage, nhánh `if` không sinh syncPolicy. Giá trị `automated.enabled: false` trong template nền vẫn còn; phần valueFiles vẫn được patch.
+For stage, the `if` branch does not emit `syncPolicy`. The `automated.enabled: false` value in the base template remains; `valueFiles` is still patched.
 
-| Field ở Application cuối | Dev | Stage |
+| Field in final Application | Dev | Stage |
 |---|---|---|
 | metadata.name | template-demo-dev | template-demo-stage |
 | spec.project | appset-structure-lab | appset-structure-lab |
@@ -447,39 +447,39 @@ Với stage, nhánh `if` không sinh syncPolicy. Giá trị `automated.enabled: 
 | automated.prune | false | false |
 | automated.selfHeal | true | false |
 
-Việc giữ giá trị nền `enabled: false` giúp nhánh stage có ý nghĩa rõ ràng khi đổi tham số. Nếu template nền đã bật auto-sync, một patch không chứa syncPolicy không tự tắt nó.
+Keeping the base value `enabled: false` gives the stage branch clear meaning when parameters change. If the base template already had auto-sync enabled, a patch without `syncPolicy` would not automatically disable it.
 
-### Thứ tự xử lý quyết định field cuối cùng
+### Processing Order Determines the Final Field
 
-Thứ tự cần đọc là:
+The order to trace is:
 
 ```text
-Template chung + template của generator
-→ render template với một bộ tham số
-→ render templatePatch với bộ tham số đó
-→ áp dụng patch
-→ Application cuối cùng
+Shared template + generator's template
+→ render template with a parameter set
+→ render templatePatch with that parameter set
+→ apply patch
+→ final Application
 ```
 
-Thứ tự render rồi patch được thể hiện trong [ApplicationSet template processing](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/controllers/template/template.go).
+This render-then-patch order is shown in [ApplicationSet template processing](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/controllers/template/template.go).
 
-Đây là lý do không thể sửa một template nền thiếu key bắt buộc bằng cách chỉ bổ sung field đó trong patch sau: lỗi có thể đã xảy ra ở bước render trước khi patch được áp dụng.
+This is why you cannot fix a base template missing a required key by merely adding that field in the patch later: the error can already occur at the render step before the patch is applied.
 
-## 10. Patch là cấu trúc có quy tắc ghép, không phải nối văn bản
+## 10. A Patch Is a Structure with Merge Rules, Not Text Concatenation
 
-Mã xử lý hiện hành chuyển YAML sang JSON rồi áp dụng strategic merge patch lên Application. Sau đó giữ project từ Application trước patch. [Template patch implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/controllers/template/patch.go).
+Current handling code converts YAML to JSON and applies a strategic merge patch onto the Application. Afterward, it preserves the project from the pre-patch Application. [Template patch implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/applicationset/controllers/template/patch.go).
 
-Không coi `templatePatch` là một danh sách thao tác JSON Patch có `op`, `path`, `value`. Một patch object phải khớp cấu trúc Application cần sửa.
+Do not treat `templatePatch` as a list of JSON Patch operations with `op`, `path`, and `value`. A patch object must match the Application structure being modified.
 
-### Danh sách không tự nối thêm vào danh sách nền
+### Lists Do Not Automatically Append to Base Lists
 
-Với các field danh sách như `helm.valueFiles`, hãy xây dựng đầy đủ danh sách cuối muốn dùng. Không mặc định patch thêm một value file sẽ giữ nguyên và nối vào mọi phần tử của template nền.
+For list fields like `helm.valueFiles`, build the full final list you want to use. Do not assume patching in one values file will preserve and append to all elements from the base template.
 
-Ví dụ muốn dùng common rồi dev thì patch xuất cả hai, như ví dụ đầy đủ. Thứ tự values file cũng có ý nghĩa khi Helm xử lý nguồn values.
+For example, if you want to use common then dev, the patch outputs both, as in the full example. The order of values files also matters when Helm processes value sources.
 
-### Tránh sinh field cha rỗng vì nhánh điều kiện
+### Avoid Emitting Empty Parent Fields from Conditional Branches
 
-Một kiểu viết dễ lỗi:
+An error-prone pattern:
 
 ```yaml
 templatePatch: |
@@ -491,21 +491,21 @@ templatePatch: |
   {{ end }}
 ```
 
-Khi điều kiện sai, kết quả còn `spec:` không có nội dung. Tài liệu cảnh báo patch như vậy có thể xóa field đang có. Không xem field cha rỗng là một cách an toàn để nói “không đổi gì”.
+When the condition is false, the result leaves `spec:` with no content. Documentation warns that such a patch can delete existing fields. Do not treat an empty parent field as a safe way to say "change nothing".
 
-Trong ví dụ đầy đủ, `spec.source.helm.valueFiles` luôn được sinh nên không để lại một spec rỗng. Với patch hoàn toàn có điều kiện, bảo đảm mỗi nhánh tạo patch object hợp lệ, chẳng hạn nhánh không đổi xuất `{}`, rồi preview cả hai nhánh trên bản cài tương ứng.
+In the full example, `spec.source.helm.valueFiles` is always emitted so it never leaves an empty spec. For a fully conditional patch, ensure each branch produces a valid patch object—such as emitting `{}` for the no-op branch—and preview both branches on your target installation.
 
-### spec.project không được đổi bằng templatePatch
+### spec.project Cannot Be Changed via templatePatch
 
-Đặt project mong muốn trong template, kể cả template cục bộ phù hợp. Không dựa vào patch để chuyển project.
+Put the desired project in the template, including an appropriate local generator template. Do not rely on a patch to switch projects.
 
-Điều này không thay việc quản trị quyền sửa template và nguồn tham số. Nếu project được templated từ đầu vào mà đội tự sửa, ranh giới quyền phải được đánh giá tại chính nguồn ấy.
+This does not replace governing permissions for editing templates and parameter sources. If project is templated from inputs that a team edits directly, permission boundaries must be evaluated at that source itself.
 
-## 11. Chuỗi trong patch cần được escape và xác thực
+## 11. Strings in Patches Must Be Escaped and Validated
 
-Một giá trị chèn trực tiếp vào YAML patch có thể chứa dấu nháy, dấu hai chấm hoặc xuống dòng. Khi đó nội dung không còn chỉ là một giá trị như người viết tưởng.
+A value inserted directly into a YAML patch may contain quotes, colons, or newlines. When that happens, the content is no longer just a single value as the author intended.
 
-Ví dụ dữ liệu annotation:
+Example annotation data:
 
 ```yaml
 templatePatch: |
@@ -514,53 +514,53 @@ templatePatch: |
       example.com/description: {{ .description | toJson }}
 ```
 
-`toJson` tạo biểu diễn chuỗi có escape phù hợp, thay vì chèn chuỗi thô vào cấu trúc YAML. Trong ví dụ valueFiles, `toJson` tạo JSON array cũng là cấu trúc YAML hợp lệ.
+`toJson` produces a properly escaped string representation instead of inserting raw strings into the YAML structure. In the `valueFiles` example, `toJson` produces a JSON array, which is also valid YAML structure.
 
-### Escape không thay policy đầu vào
+### Escaping Does Not Replace Input Policy
 
-Một path được quote đúng vẫn có thể trỏ tới nguồn ngoài ý định. Một destination hợp lệ về YAML vẫn có thể không được cấp cho đội. Dữ liệu được serialize đúng vẫn cần kiểm tra nội dung, kiểu, phạm vi và quyền sở hữu.
+A properly quoted path can still point to an unintended source. A YAML-valid destination may still not be granted to the team. Properly serialized data still needs checks for content, type, scope, and ownership.
 
-Chỉ cho những field thật sự cần biến thiên đi qua nguồn input. Giữ project, credential hoặc destination quan trọng cố định khi không có nhu cầu tự phục vụ các field đó.
+Allow only fields that genuinely need to vary to come through input sources. Keep project, credentials, or critical destinations fixed when there is no need for self-service on those fields.
 
-### Không chạy lại dữ liệu thành template tùy ý
+### Do Not Re-Evaluate Data as Arbitrary Templates
 
-Một chuỗi do người dùng nhập nên được xem như dữ liệu. Đừng tự thêm cơ chế đánh giá lại chuỗi đó thành template nếu không có nhu cầu, quyền sở hữu và kiểm soát rõ ràng.
+A user-supplied string should be treated as data. Do not add mechanisms to re-evaluate that string as a template unless there is a clear requirement, ownership, and control.
 
-Khi templatePatch nhận nguồn không hoàn toàn tin cậy, review những field mà patch cuối có thể thay đổi. Không chỉ review những field đang được hiển thị trong biểu mẫu đầu vào.
+When `templatePatch` takes input that is not fully trusted, review every field the final patch can alter. Do not only review the fields displayed in the input form.
 
-## 12. Hai engine khi ApplicationSet được đóng gói bằng Helm
+## 12. Two Engines When ApplicationSet Is Packaged with Helm
 
-ApplicationSet và Helm đều dùng dấu `{{ ... }}`. Nếu ApplicationSet manifest nằm trong thư mục templates của Helm chart, Helm sẽ render lớp ngoài trước.
+Both ApplicationSet and Helm use `{{ ... }}` delimiters. If an ApplicationSet manifest sits inside a Helm chart's `templates` directory, Helm renders the outer layer first.
 
-Biểu thức dành cho ApplicationSet có thể bị Helm đọc mất hoặc gây lỗi hàm chưa biết. Ví dụ `.environment` của generator chưa phải dữ liệu của Helm ở bước đóng gói.
+Expressions meant for ApplicationSet can be consumed by Helm or cause unknown-function errors. For example, a generator's `.environment` is not Helm data at packaging time.
 
-Có thể giữ biểu thức cho lớp ApplicationSet bằng string literal của Helm:
+You can preserve expressions for the ApplicationSet layer using a Helm string literal:
 
 ```yaml
 metadata:
   name: 'template-demo-{{`{{ .environment }}`}}'
 ```
 
-Sau khi Helm render, đầu ra mong muốn còn:
+After Helm renders, the expected output retains:
 
 ```yaml
 metadata:
   name: 'template-demo-{{ .environment }}'
 ```
 
-Tài liệu hướng dẫn cách giữ biểu thức khi [deploying ApplicationSet resources as part of a Helm chart](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/#deploying-applicationset-resources-as-part-of-a-helm-chart).
+Documentation explains how to preserve expressions when [deploying ApplicationSet resources as part of a Helm chart](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/#deploying-applicationset-resources-as-part-of-a-helm-chart).
 
-### Kiểm tra riêng đầu ra của mỗi tầng
+### Inspect Each Layer's Output Separately
 
-Ở tầng Helm đóng gói: ApplicationSet YAML phải còn đúng biểu thức dành cho generator/templatePatch. Ở tầng ApplicationSet: Application cuối cùng phải có giá trị cụ thể. Ở tầng workload: chart/overlay của ứng dụng phải render đúng tài nguyên.
+At the Helm packaging layer: the ApplicationSet YAML must still contain the intended generator/templatePatch expressions. At the ApplicationSet layer: the final Applications must contain concrete values. At the workload layer: the application's chart/overlay must render the right resources.
 
-Không escape mọi dấu ngoặc một cách đồng loạt. Xác định mỗi biểu thức thuộc engine nào và ở bước nào nó phải được đánh giá.
+Do not escape every brace indiscriminately. Identify which engine each expression belongs to and at which step it should be evaluated.
 
-## 13. Lab: quan sát cấu trúc sinh ra trước và sau patch
+## 13. Lab: Observing Generated Structure Before and After Patch
 
-Dùng instance thực hành riêng có ApplicationSet controller, CLI/CRD phù hợp và quyền được cấp cho lab. Tạo trước namespace `appset-lab-dev`, `appset-lab-stage`; không dùng workload đang phục vụ thật.
+Use a dedicated practice instance with the ApplicationSet controller, matching CLI/CRDs, and permissions granted for the lab. Pre-create namespaces `appset-lab-dev` and `appset-lab-stage`; do not use real serving workloads.
 
-### 13.1. Chuẩn bị project hẹp
+### 13.1. Prepare a Narrow Project
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -582,11 +582,11 @@ spec:
       kind: ConfigMap
 ```
 
-Thay repoURL cùng với ApplicationSet. Project này đủ cho chart ConfigMap của lab, không dành cho chart bất kỳ.
+Replace `repoURL` along with the ApplicationSet. This project is sufficient for the lab's ConfigMap chart, not for arbitrary charts.
 
-### 13.2. Chuẩn bị Helm chart trong Git
+### 13.2. Prepare the Helm Chart in Git
 
-Cấu trúc repository:
+Repository structure:
 
 ```text
 charts/config-demo/
@@ -645,41 +645,41 @@ data:
   owner: {{ .Values.owner | quote }}
 ```
 
-Manifest workload không ghi namespace cố định; destination của Application cung cấp namespace cho tài nguyên namespaced trong ví dụ. Commit/push chart trước khi tạo ApplicationSet.
+The workload manifest does not hardcode a namespace; the Application destination provides the namespace for namespaced resources in the example. Commit and push the chart before creating the ApplicationSet.
 
-Đây là template Helm của workload. Không escape biểu thức của chart này như biểu thức ApplicationSet cần giữ qua lớp Helm đóng gói ở phần trước.
+This is the workload's Helm template. Do not escape this chart's expressions like the ApplicationSet expressions preserved through a packaging Helm chart in the previous section.
 
-### 13.3. Preview ApplicationSet
+### 13.3. Preview the ApplicationSet
 
-Lưu ví dụ đầy đủ của phần 8 thành file lab phù hợp. Với CLI/server hỗ trợ, dùng:
+Save the complete example from section 8 into an appropriate lab file. With a supported CLI/server, run:
 
 ```bash
 argocd appset generate template-structure-demo.yaml -o yaml
 ```
 
-Lệnh dùng để tạo đầu ra Application đã render; kiểm tra cấu hình kết nối, quyền và phiên bản của công cụ. Không mặc định đây là bộ render offline độc lập với dịch vụ hoặc credential của bản cài. [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+This command generates the rendered Application output; check connection settings, permissions, and tool versions. Do not assume this is an offline renderer independent of your installation's services or credentials. [argocd appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-Đối chiếu:
+Verify:
 
 ```text
-Số Application: 2
-Tên: template-demo-dev, template-demo-stage
+Application count: 2
+Names: template-demo-dev, template-demo-stage
 Project: appset-structure-lab
-Source: cùng repo và chart path
-Destination: mỗi app đúng namespace
-valueFiles: đúng danh sách và thứ tự
+Source: same repo and chart path
+Destination: each app has its right namespace
+valueFiles: right list and order
 Dev enabled: boolean true
 Stage enabled: boolean false
-Prune: boolean false ở cả hai
+Prune: boolean false in both
 ```
 
-Preview không tự chứng minh repository workload đọc được trong mọi thành phần, AppProject cho phép sync hoặc chart render/áp dụng thành công. Tiếp tục kiểm tra ở những tầng tương ứng.
+Preview does not by itself prove the workload repository is readable across all components, that AppProject allows syncing, or that the chart renders/applies successfully. Continue checking at those corresponding layers.
 
-### 13.4. Áp dụng trong lab và đọc Application thực tế
+### 13.4. Apply in the Lab and Read Live Applications
 
-Tạo/đồng bộ ApplicationSet qua nguồn quản trị lab. Vì dev bật auto-sync trong ví dụ, nó có thể triển khai sau khi Application được tạo và điều kiện đã đủ.
+Create/sync the ApplicationSet through the lab management path. Because dev has auto-sync enabled in the example, it may deploy once the Application is created and conditions are met.
 
-Đọc đối tượng bằng danh tính có quyền:
+Read the objects using an authorized identity:
 
 ```bash
 kubectl get applicationset template-structure-demo -n argocd -o yaml
@@ -687,83 +687,83 @@ kubectl get application template-demo-dev -n argocd -o yaml
 kubectl get application template-demo-stage -n argocd -o yaml
 ```
 
-Đối chiếu field như bảng phần 9. Kiểm tra condition và ownerReferences để biết Application được quản lý từ nguồn nào.
+Compare fields against the table in section 9. Check conditions and `ownerReferences` to see which source manages the Application.
 
-Quan sát dev:
+Observe dev:
 
 ```bash
 argocd app get template-demo-dev --refresh
 argocd app wait template-demo-dev --sync --health --timeout 180
 ```
 
-Stage giữ manual. Sau khi đã xem nguồn và diff trong lab, người có quyền sync có thể thực hiện:
+Stage stays manual. After reviewing the source and diff in the lab, an authorized user can run:
 
 ```bash
 argocd app sync template-demo-stage
 argocd app wait template-demo-stage --sync --health --timeout 180
 ```
 
-Đọc ConfigMap ở từng namespace và đối chiếu `release` tương ứng. Số lượng Application, cấu hình Application và kết quả workload là ba loại bằng chứng khác nhau.
+Read the ConfigMap in each namespace and verify the corresponding `release`. Application count, Application configuration, and workload output are three separate kinds of evidence.
 
-### 13.5. Thử thay đổi có phạm vi
+### 13.5. Try Scoped Changes
 
-Đổi giá trị `autoSync` dev thành boolean false ở nguồn ApplicationSet, preview rồi áp dụng. Xác minh `automated.enabled` ở Application trở về false nhờ giá trị nền, không chỉ nhìn nhánh patch bị bỏ.
+Change dev's `autoSync` value to boolean `false` in the ApplicationSet source, preview, and apply. Verify `automated.enabled` on the Application returns to `false` thanks to the base value, rather than only noticing the omitted patch branch.
 
-Thử thiếu key bắt buộc trên một bản lab chưa áp dụng để xem lỗi render. Thử một danh sách values file khác chỉ trong preview để thấy patch tạo danh sách cuối như thế nào.
+Try omitting a required key on an unapplied lab copy to see the render error. Try a different `valueFiles` list in preview only to see how the patch builds the final list.
 
-Không xóa element đang quản lý workload chỉ để kiểm tra cú pháp; thay đổi tập danh tính còn liên quan lifecycle.
+Do not delete an element currently managing a workload just to test syntax; changing the identity set also involves lifecycle effects.
 
-## 14. Phân biệt lỗi theo tầng xử lý
+## 14. Distinguishing Errors by Processing Layer
 
-| Hiện tượng | Nơi nên kiểm tra trước |
+| Symptom | Where to check first |
 |---|---|
-| ApplicationSet YAML không được API chấp nhận | Thụt lề, field schema, CRD/phiên bản và kiểu dữ liệu ngoài patch |
-| Không có bộ tham số nào | Generator input, selector, credentials và nguồn discovery |
-| Lỗi không có key | Tên/kiểu tham số, dấu chấm Go template và hợp đồng field bắt buộc |
-| Boolean template báo sai kiểu | Có đang đặt chuỗi trực tiếp vào field boolean trong template không? |
-| Nhánh false vẫn kích hoạt | autoSync có phải chuỗi không rỗng thay vì boolean false? |
-| Lỗi parse patch | Patch sau render có YAML/JSON hợp lệ, đúng indent và quote không? |
-| Mất source/destination sau patch | Có field cha rỗng/null hoặc patch rộng ngoài ý định không? |
-| Values file cũ không còn trong app | Danh sách cuối ở patch có đủ phần tử mong muốn không? |
-| Path khác template chung | Generator có template override hoặc patch source không? |
-| Đổi project trong patch không có hiệu lực | Project phải được định nghĩa trong template |
-| Có Application nhưng sync thất bại | AppProject, quyền đích, repo/chart/values và workload thực tế |
-| Sửa Application bị ghi lại | ApplicationSet vẫn sinh lại field từ nguồn template/patch |
+| ApplicationSet YAML rejected by API | Indentation, schema fields, CRD/version, and data types outside patch |
+| No parameter sets produced | Generator input, selectors, credentials, and discovery source |
+| Missing key error | Parameter name/type, Go template leading dot, and required field contract |
+| Boolean template reports type error | Is a string placed directly into a boolean field in template? |
+| False branch still triggers | Is autoSync a non-empty string instead of boolean false? |
+| Patch parse error | Does the rendered patch have valid YAML/JSON, indentation, and quotes? |
+| Source/destination lost after patch | Is there an empty/null parent field or unintended broad patch? |
+| Old values file missing from app | Does the final list in patch contain all desired elements? |
+| Path differs from shared template | Does the generator have a template override or source patch? |
+| Changing project in patch has no effect | Project must be defined in the template |
+| Application exists but sync fails | AppProject, destination permissions, repo/chart/values, and actual workload |
+| Editing Application gets overwritten | ApplicationSet keeps regenerating the field from template/patch source |
 
-### Không coi API validation là chạy mọi bước render
+### Do Not Treat API Validation as Running Every Render Step
 
-Kubernetes có thể chấp nhận một ApplicationSet đúng schema nhưng controller mới phát hiện lỗi tham số hoặc template khi xử lý. Preview giúp kiểm tra kết quả sinh ra; condition/log giúp xác định lỗi đang xảy ra tại bản cài.
+Kubernetes may accept a schema-valid ApplicationSet, while the controller only discovers parameter or template errors during processing. Preview helps check generated output; conditions/logs pinpoint errors occurring on the installation.
 
-Khi đọc log, chỉ lấy phần cần thiết và tránh đưa credential hay toàn bộ dữ liệu nhạy cảm vào báo cáo. Dữ liệu generator có thể chứa thông tin nội bộ.
+When reading logs, extract only what is needed and avoid putting credentials or full sensitive data into reports. Generator data can contain internal information.
 
-### Gỡ lỗi bằng một bộ tham số cụ thể
+### Debug with One Specific Parameter Set
 
-Chọn app đang lỗi, ghi bộ tham số của nó và lần theo template hiệu lực → chuỗi render → patch → Application cuối. Đừng đổi nhiều generator/patch/values file cùng lúc rồi suy từ một kết quả sync mới.
+Pick the failing app, write down its parameter set, and trace effective template → rendered strings → patch → final Application. Do not change generators, patches, and values files all at once and then infer from a single new sync result.
 
-So sánh một app bị lỗi với app hoạt động chỉ có ích khi xác định được những field và kiểu dữ liệu nào khác nhau.
+Comparing a failing app with a working app is only useful when you identify which fields and data types differ.
 
-## 15. Thay đổi template là thay đổi trên một tập Application
+## 15. A Template Change Is a Change Across a Set of Applications
 
-Trước khi cập nhật nguồn dùng chung, xem tập tên Application và các field cuối có thay đổi. Một công thức tên mới có thể tạo danh tính khác; một danh sách generator ngắn đi có thể khiến app rời khỏi tập mong muốn.
+Before updating a shared source, inspect whether the Application name set and final fields change. A new name formula can create different identities; a shorter generator list can cause apps to leave the desired set.
 
-`spec.syncPolicy` của ApplicationSet điều khiển quan hệ tạo/cập nhật/xóa Application theo chính sách controller. `spec.template.spec.syncPolicy` là chính sách của Application đối với workload. Hai cấp cùng tên không cùng nhiệm vụ.
+ApplicationSet's `spec.syncPolicy` controls creating/updating/deleting Applications according to controller policy. `spec.template.spec.syncPolicy` is the Application's policy toward workloads. Two identically named levels do not have the same job.
 
-Tương tự, `prune: false` trong Application không tự là chính sách giữ tài nguyên khi Application/ApplicationSet bị xóa. Kế hoạch lifecycle cần xét policy controller, quan hệ sở hữu, finalizer và dữ liệu cần giữ. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+Similarly, `prune: false` inside an Application is not by itself a policy to retain resources when the Application/ApplicationSet is deleted. Lifecycle planning must account for controller policy, ownership relationships, finalizers, and data to retain. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-### Quyền sửa nguồn tham số cũng có tác động triển khai
+### Permission to Edit Parameter Sources Also Has Deployment Impact
 
-Nếu tham số điều khiển destination, source hoặc auto-sync, người sửa nguồn có thể thay hành vi của nhiều app. Giữ ownership và kiểm tra phạm vi đúng với các field được cho phép biến thiên.
+If parameters control destination, source, or auto-sync, someone editing the source can alter the behavior of many apps. Keep ownership and scope checks aligned with the fields permitted to vary.
 
-Với generator động, review cả số lượng app dự kiến và danh tính resource mà mỗi app render. Tên Application khác nhau không ngăn hai nguồn cùng nhắm một tài nguyên live.
+With dynamic generators, review both the expected app count and the resource identities each app renders. Different Application names do not prevent two sources from targeting the same live resource.
 
-### Chốt khả năng phục hồi ở đúng nguồn
+### Anchor Recovery at the Right Source
 
-Khi một template mới gây lỗi, sửa/revert nguồn ApplicationSet tương ứng thay vì chỉ patch hàng loạt Application con. Kiểm tra lại tập danh tính và trạng thái live trước khi cho reconcile tiếp theo ý định.
+When a new template causes an issue, fix or revert the corresponding ApplicationSet source rather than batch-patching child Applications. Re-verify the identity set and live state before letting reconciliation proceed as intended.
 
-Khôi phục template cũ không tự hoàn tác mọi side effect của workload đã được triển khai. Nếu có migration dữ liệu hoặc resource đã bị xóa, cần phương án phục hồi riêng.
+Restoring an old template does not automatically undo all side effects of already-deployed workloads. If data migrations ran or resources were deleted, a separate recovery plan is required.
 
-## 16. Kết quả cần đạt
+## 16. Expected Outcomes
 
-Bạn cần đọc được mỗi bộ tham số đến từ generator nào, template hiệu lực được chọn ra sao và templatePatch thay đổi field nào sau render. Đồng thời phải phân biệt kiểu chuỗi với boolean/list/object và kiểm tra Application cuối cùng trước khi đánh giá workload.
+You should be able to read which generator each parameter set comes from, how the effective template is selected, and which fields `templatePatch` modifies after rendering. You must also distinguish string types from booleans/lists/objects and inspect the final Application before evaluating the workload.
 
-Một ApplicationSet dễ vận hành có đầu vào rõ kiểu, tên duy nhất, template dùng chung dễ hiểu và patch nhỏ với mọi nhánh đã được quan sát. Khi những phần này rõ ràng, việc mở rộng số ứng dụng vẫn giữ được khả năng review, phân quyền và xử lý sự cố trong GitOps.
+An operable ApplicationSet has clearly typed inputs, unique names, an understandable shared template, and a small patch with all branches observed. When these parts are clear, scaling the number of applications preserves reviewability, permission boundaries, and incident response in GitOps.

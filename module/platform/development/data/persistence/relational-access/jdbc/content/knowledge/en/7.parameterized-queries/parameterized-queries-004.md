@@ -1,20 +1,20 @@
-# Lựa chọn phương thức setXxx và setObject trong JDBC
+# Choosing Between setXxx Methods and setObject in JDBC
 
-Trong JDBC (*Java Database Connectivity*, API Java để truy cập cơ sở dữ liệu quan hệ), `PreparedStatement` cho phép viết câu SQL có dấu `?` và truyền giá trị từ Java vào từng vị trí tham số. Khi bind giá trị, hai nhóm API thường được sử dụng là **các phương thức có kiểu cụ thể** như `setString()`, `setLong()`, `setBigDecimal()` và **phương thức tổng quát `setObject()`**.
+In JDBC (*Java Database Connectivity*, the Java API for accessing relational databases), `PreparedStatement` lets you write SQL statements with `?` placeholders and pass values from Java into each parameter position. When binding values, two commonly used API groups are **type-specific methods** such as `setString()`, `setLong()`, `setBigDecimal()` and the **general-purpose method `setObject()`**.
 
-Bài học thuộc chương **Truy vấn tham số** này giúp bạn chọn đúng setter cho từng kiểu dữ liệu, tránh lỗi chuyển kiểu, mất độ chính xác, hiểu sai `NULL` và lệch thời gian khi làm việc với driver JDBC. Trọng tâm là **ý nghĩa kiểu SQL**, không phải chỉ làm cho một giá trị Java được đưa vào câu truy vấn.
+This lesson from the **Parameterized Queries** chapter helps you choose the right setter for each data type, avoid type conversion errors, precision loss, `NULL` misunderstandings, and time shifts when working with JDBC drivers. The focus is on **SQL type semantics**, rather than merely getting a Java value into a query.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Biết khi nào ưu tiên `setXxx` để truyền ý định kiểu dữ liệu rõ ràng.
-- Hiểu các overload của `setObject`, nhất là khi khai báo kiểu SQL đích.
-- Xử lý `NULL`, số thập phân, ngày giờ và dữ liệu nhị phân.
-- Nhận diện những phép chuyển kiểu phụ thuộc driver và hệ quản trị.
-- Viết và kiểm chứng một câu lệnh `INSERT`/`SELECT` dùng nhiều loại tham số.
+- Know when to prefer `setXxx` to convey clear data-type intent.
+- Understand `setObject` overloads, especially when declaring a target SQL type.
+- Handle `NULL`, decimal numbers, date/time types, and binary data.
+- Recognize type conversions that depend on the driver and DBMS.
+- Write and verify an `INSERT`/`SELECT` statement using multiple parameter types.
 
-## 1. PreparedStatement bind **giá trị**, không chèn mã SQL
+## 1. PreparedStatement binds **values**, not SQL code
 
-Ví dụ cần tìm đơn hàng theo người mua và ngưỡng giá trị:
+Suppose we need to find orders by buyer and a minimum amount threshold:
 
 ```sql
 SELECT id, total_amount
@@ -22,7 +22,7 @@ FROM orders
 WHERE customer_id = ? AND total_amount >= ?
 ```
 
-Hai dấu `?` là vị trí chứa **giá trị SQL**. Ta bind theo thứ tự, **đánh số từ 1**:
+The two `?` marks are positions holding **SQL values**. We bind them in order, **numbered from 1**:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
@@ -37,37 +37,37 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Đoạn trên giả định `connection`, `sql` và `customerId` đã được khai báo; chúng cần nằm trong vòng đời connection phù hợp. Khi bind bằng `PreparedStatement`, driver nhận giá trị riêng với cấu trúc SQL. Điều này giúp xử lý ký tự đặc biệt an toàn và chống SQL injection ở vị trí **giá trị**.
+This snippet assumes `connection`, `sql`, and `customerId` are already declared within an appropriate connection lifecycle. When binding with `PreparedStatement`, the driver receives values separately from the SQL structure. This handles special characters safely and prevents SQL injection at **value** positions.
 
-Điểm quan trọng là setter còn truyền **thông tin kiểu** đến driver. Cùng một giá trị biểu diễn `"150.00"` có thể được xem là chuỗi văn bản, số nguyên, số thập phân hoặc kiểu khác; điều đó ảnh hưởng tới quy tắc so sánh, chuyển đổi, mức chính xác và khả năng chọn kiểu tham số của câu SQL.
+Crucially, the setter also passes **type information** to the driver. The same value representation `"150.00"` might be treated as text, an integer, a decimal, or another type; that affects comparison rules, conversions, precision, and parameter type resolution for the SQL statement.
 
-**Không thể dùng dấu `?` thay tên bảng, cột hoặc hướng sắp xếp.** Ví dụ `ORDER BY ?` không cho phép tham số trở thành identifier `price`; nó chỉ biểu diễn một giá trị. Khi có cột sắp xếp động, phải chọn từ danh sách tên cột hợp lệ trong code rồi mới xây dựng phần identifier.
+**You cannot use `?` in place of table names, column names, or sort directions.** For example, `ORDER BY ?` does not allow the parameter to become the identifier `price`; it only represents a value. When a sort column is dynamic, you must select from a list of valid column names in code before building the identifier part.
 
-## 2. setXxx: chọn setter theo kiểu dữ liệu và mục đích
+## 2. setXxx: choosing a setter by data type and purpose
 
-Nhóm `setXxx` cung cấp các setter tường minh. Tên phương thức nhấn mạnh **kiểu Java truyền vào** và thường thể hiện loại giá trị ứng dụng muốn gửi.
+The `setXxx` family provides explicit setters. Each method name emphasizes the **Java type passed in** and typically reflects the kind of value the application intends to send.
 
-| Giá trị Java | Setter thường dùng | Kiểu cột SQL hay gặp | Lưu ý |
+| Java Value | Commonly Used Setter | Common SQL Column Type | Notes |
 |---|---|---|---|
-| `String` | `setString(index, value)` | `VARCHAR`, `CHAR`, một số kiểu text | Không dùng để “giả lập” mọi kiểu dữ liệu |
-| `int` | `setInt(index, value)` | `INTEGER` | Chú ý giới hạn và tràn khi chuyển kiểu |
-| `long` | `setLong(index, value)` | `BIGINT` | Phù hợp với ID kiểu bigint |
-| `short`, `byte` | `setShort()`, `setByte()` | `SMALLINT`, `TINYINT` | `TINYINT` và xử lý signed/unsigned khác theo DB |
-| `boolean` | `setBoolean(index, value)` | `BOOLEAN` hoặc kiểu tương đương | Một số DB lưu boolean bằng kiểu đặc thù |
-| `BigDecimal` | `setBigDecimal(index, value)` | `DECIMAL`, `NUMERIC` | Phù hợp tiền tệ, độ chính xác thập phân |
-| `double`, `float` | `setDouble()`, `setFloat()` | `DOUBLE`, `REAL`/`FLOAT` | Số dấu phẩy động nhị phân có sai số biểu diễn |
-| `byte[]` | `setBytes(index, value)` | `VARBINARY` hoặc kiểu nhị phân được hỗ trợ | Dùng cho payload nhỏ, lưu toàn bộ mảng trong heap |
-| `InputStream` | `setBinaryStream(...)` | Kiểu nhị phân lớn được hỗ trợ | Giữ luồng mở cho đến khi statement đọc xong |
-| `java.sql.Date` | `setDate(index, value)` | `DATE` | API cũ, cần chuyển từ `LocalDate` khi thích hợp |
-| `java.sql.Time` | `setTime(index, value)` | `TIME` | API cũ, không nên nhầm với timestamp |
-| `java.sql.Timestamp` | `setTimestamp(index, value)` | `TIMESTAMP` | Cẩn thận múi giờ và ý nghĩa timestamp |
-| SQL `NULL` | `setNull(index, sqlType)` | Kiểu SQL cụ thể | Không dùng `setInt`/`setBoolean` để biểu diễn null |
+| `String` | `setString(index, value)` | `VARCHAR`, `CHAR`, some text types | Do not use to "emulate" every data type |
+| `int` | `setInt(index, value)` | `INTEGER` | Watch out for limits and overflow during conversion |
+| `long` | `setLong(index, value)` | `BIGINT` | Suitable for bigint IDs |
+| `short`, `byte` | `setShort()`, `setByte()` | `SMALLINT`, `TINYINT` | `TINYINT` and signed/unsigned handling differ by DB |
+| `boolean` | `setBoolean(index, value)` | `BOOLEAN` or equivalent | Some DBs store booleans using specialized types |
+| `BigDecimal` | `setBigDecimal(index, value)` | `DECIMAL`, `NUMERIC` | Suitable for currency and exact decimal precision |
+| `double`, `float` | `setDouble()`, `setFloat()` | `DOUBLE`, `REAL`/`FLOAT` | Binary floating-point numbers have representation error |
+| `byte[]` | `setBytes(index, value)` | `VARBINARY` or supported binary type | For small payloads; holds the full array in heap |
+| `InputStream` | `setBinaryStream(...)` | Supported large binary types | Keep the stream open until the statement finishes reading |
+| `java.sql.Date` | `setDate(index, value)` | `DATE` | Legacy API; convert from `LocalDate` when appropriate |
+| `java.sql.Time` | `setTime(index, value)` | `TIME` | Legacy API; do not confuse with timestamp |
+| `java.sql.Timestamp` | `setTimestamp(index, value)` | `TIMESTAMP` | Be careful with time zones and timestamp semantics |
+| SQL `NULL` | `setNull(index, sqlType)` | Specific SQL type | Do not use `setInt`/`setBoolean` to represent null |
 
-**Không có bảng ánh xạ nào thay thế hoàn toàn tài liệu của driver.** Một số SQL type mang tính nhà cung cấp, chẳng hạn `UUID`, `JSONB`, `ENUM` hoặc `GEOGRAPHY`. Driver có thể hỗ trợ truyền những giá trị này bằng `setObject` hoặc API mở rộng, nhưng không nên mặc định cùng một kiểu Java hoạt động trên mọi database.
+**No mapping table completely replaces the driver's documentation.** Some SQL types are vendor-specific, such as `UUID`, `JSONB`, `ENUM`, or `GEOGRAPHY`. Drivers may support passing these via `setObject` or extended APIs, but you should not assume the same Java type works across every database.
 
-### Ví dụ chọn setter theo schema
+### Example: choosing setters based on schema
 
-Cho cột `customer_id BIGINT`, `email VARCHAR(255)`, `amount DECIMAL(12,2)`:
+Given columns `customer_id BIGINT`, `email VARCHAR(255)`, `amount DECIMAL(12,2)`:
 
 ```java
 statement.setLong(1, customerId);
@@ -75,50 +75,50 @@ statement.setString(2, email);
 statement.setBigDecimal(3, new BigDecimal("875.30"));
 ```
 
-Cách này cho thấy rõ tham số 1 là ID nguyên 64 bit, tham số 2 là văn bản và tham số 3 là số thập phân. Không nên chuyển tiền thành `double` rồi truyền bằng `setDouble()` chỉ vì Java dễ tính toán với `double`.
+This makes it explicit that parameter 1 is a 64-bit integer ID, parameter 2 is text, and parameter 3 is a decimal number. Do not convert money to `double` and pass it with `setDouble()` simply because `double` is convenient for Java math.
 
-Đối với cột số thập phân, độ chính xác còn phụ thuộc **`precision` và `scale` trong schema**. `setBigDecimal()` không tự bỏ qua ràng buộc như `DECIMAL(12,2)`; nếu truyền số có quá nhiều chữ số hoặc quá nhiều chữ số thập phân, database/driver có thể làm tròn hoặc từ chối theo quy tắc của hệ thống. Nên kiểm tra và chuẩn hóa giá trị ngay ở tầng nghiệp vụ.
+For decimal columns, precision also depends on **`precision` and `scale` in the schema**. `setBigDecimal()` does not bypass constraints like `DECIMAL(12,2)`; if you pass a number with too many total digits or too many fractional digits, the database/driver may round or reject it according to system rules. Validate and normalize values in the business layer.
 
-## 3. setObject: API tổng quát và các overload
+## 3. setObject: general-purpose API and overloads
 
-`setObject` cho phép truyền một đối tượng Java và để driver ánh xạ sang kiểu SQL. Các overload quan trọng của `PreparedStatement` gồm:
+`setObject` allows passing a Java object and letting the driver map it to an SQL type. Key overloads of `PreparedStatement` include:
 
 ```java
-// Driver suy luận kiểu SQL từ lớp Java và ngữ cảnh câu SQL:
+// Driver infers SQL type from Java class and SQL statement context:
 statement.setObject(1, value);
 
-// Yêu cầu một kiểu SQL đích cụ thể:
+// Request a specific target SQL type:
 statement.setObject(1, value, java.sql.Types.DECIMAL);
 
-// Cung cấp thêm scale/length khi overload phù hợp với kiểu SQL:
+// Also provide scale/length when the overload fits the SQL type:
 statement.setObject(1, value, java.sql.Types.DECIMAL, 2);
 
-// JDBC 4.2+: biểu diễn kiểu đích qua SQLType:
+// JDBC 4.2+: express target type via SQLType:
 statement.setObject(1, value, java.sql.JDBCType.DECIMAL);
 ```
 
-Ở đây, `statement` là `PreparedStatement`, `value` là giá trị đầu vào giả định. Các overload nhận `int targetSqlType` được định nghĩa trong JDBC; các overload dùng `SQLType` thuộc JDBC 4.2 và **có thể không được tất cả driver triển khai đầy đủ**. Với các kiểu đặc thù, hãy kiểm tra khả năng thực tế của driver. Không hiểu `scaleOrLength` là tham số áp dụng chung cho mọi SQL type: ý nghĩa của nó phụ thuộc kiểu đích và overload.
+Here, `statement` is a `PreparedStatement`, and `value` is an assumed input value. Overloads taking `int targetSqlType` are defined in JDBC; overloads taking `SQLType` belong to JDBC 4.2 and **may not be fully implemented by all drivers**. For specialized types, verify the driver's actual capabilities. Do not treat `scaleOrLength` as applying identically to every SQL type: its meaning depends on the target type and overload.
 
-### 3.1. setObject(index, value): khi nào phù hợp?
+### 3.1. setObject(index, value): when is it suitable?
 
-Thường hợp lý khi:
+Usually appropriate when:
 
-- Giá trị thuộc một kiểu Java được JDBC 4.2/driver hỗ trợ trực tiếp, chẳng hạn `LocalDate`, `LocalDateTime` hoặc `OffsetDateTime` với kiểu SQL thích hợp.
-- Lớp truy cập dữ liệu có schema/metadata rõ và kiểu runtime tương ứng kiểu cột.
-- Cần làm việc với kiểu vendor-specific, chẳng hạn PostgreSQL `UUID`, và đã xác minh driver hỗ trợ.
+- The value is a Java type directly supported by JDBC 4.2 / the driver, such as `LocalDate`, `LocalDateTime`, or `OffsetDateTime` with a matching SQL type.
+- The data access layer has clear schema/metadata and runtime types align with column types.
+- You need to work with vendor-specific types, such as PostgreSQL `UUID`, and have verified driver support.
 
-Nhưng nếu kiểu SQL **không rõ** hoặc dữ liệu có thể chứa `null`, phép suy luận có thể mơ hồ. Ví dụ:
+However, if the SQL type is **unclear** or the data can be `null`, type inference can be ambiguous. For example:
 
 ```java
-statement.setObject(1, "42"); // Driver có thể coi đây là VARCHAR
-statement.setObject(1, 42L);  // Thường suy luận từ Long/BIGINT
+statement.setObject(1, "42"); // Driver may treat this as VARCHAR
+statement.setObject(1, 42L);  // Usually inferred from Long/BIGINT
 ```
 
-Cả hai có thể được database cho phép so sánh với cột số nguyên ở một số cấu hình, nhưng quy tắc chuyển đổi ngầm **không nhất quán giữa hệ quản trị**. Với cột `BIGINT`, `setLong()` thể hiện đúng ý định và ít phụ thuộc chuyển kiểu hơn.
+Both might be accepted when compared against an integer column in certain setups, but implicit conversion rules are **inconsistent across DBMSs**. For a `BIGINT` column, `setLong()` expresses exact intent and relies less on type coercion.
 
-### 3.2. setObject(index, value, targetSqlType): dùng khi cần rõ kiểu đích
+### 3.2. setObject(index, value, targetSqlType): when an explicit target type is needed
 
-Có thể yêu cầu driver chuyển đối tượng Java sang kiểu SQL cụ thể:
+You can instruct the driver to convert a Java object to a specific SQL type:
 
 ```java
 statement.setObject(1, invoiceId, java.sql.Types.BIGINT);
@@ -126,32 +126,32 @@ statement.setObject(2, total, java.sql.Types.DECIMAL);
 statement.setObject(3, issuedOn, java.sql.Types.DATE);
 ```
 
-`invoiceId`, `total` và `issuedOn` ở đây lần lượt giả định là `Long`, `BigDecimal` và `LocalDate`. Lời gọi **không bảo đảm mọi phép chuyển kiểu đều hợp lệ**: nếu driver không hỗ trợ chuyển đối tượng sang kiểu SQL yêu cầu, JDBC có thể ném `SQLException` hoặc `SQLFeatureNotSupportedException`. Kiểm tra trên database mục tiêu và không kỳ vọng `setObject(?, "abc", Types.INTEGER)` tự biến được một chuỗi không phải số thành số.
+Here `invoiceId`, `total`, and `issuedOn` are assumed to be `Long`, `BigDecimal`, and `LocalDate` respectively. This call **does not guarantee every conversion is valid**: if the driver does not support converting the object to the requested SQL type, JDBC may throw `SQLException` or `SQLFeatureNotSupportedException`. Test against the target database and do not expect `setObject(?, "abc", Types.INTEGER)` to magically convert a non-numeric string into a number.
 
-**Khuyến nghị thực hành:** ưu tiên setter chuyên biệt khi kiểu Java và SQL đã rõ; dùng `setObject` khi cần ánh xạ hiện đại, kiểu trừu tượng hoặc target SQL type cụ thể, và ghi rõ kiểu đích khi có khả năng mơ hồ.
+**Practical recommendation:** prefer dedicated setters when Java and SQL types are clear; use `setObject` when you need modern mappings, generic types, or a specific target SQL type, and specify the target type whenever ambiguity is possible.
 
-### 3.3. Khi cần scale cho DECIMAL
+### 3.3. When scale is needed for DECIMAL
 
 ```java
 BigDecimal amount = new BigDecimal("19.95");
 statement.setBigDecimal(1, amount);
 
-// Một lựa chọn tổng quát khác:
+// Another general-purpose option:
 statement.setObject(1, amount, java.sql.Types.DECIMAL, 2);
 ```
 
-Với dữ liệu tiền tệ, `setBigDecimal` thường dễ đọc hơn. Overload có scale có thể thực hiện chuyển đổi/làm tròn theo hợp đồng và driver; **đừng dựa vào nó làm quy tắc làm tròn nghiệp vụ**. Nếu ứng dụng quy định chỉ chấp nhận đúng hai chữ số thập phân:
+For monetary data, `setBigDecimal` is usually easier to read. The overload with scale may perform conversion/rounding depending on the contract and driver; **do not rely on it as your business rounding rule**. If the application requires exactly two decimal places:
 
 ```java
 BigDecimal validated = amount.setScale(2, RoundingMode.UNNECESSARY);
 statement.setBigDecimal(1, validated);
 ```
 
-Đoạn này giả định đã import `java.math.BigDecimal` và `java.math.RoundingMode`. `UNNECESSARY` sẽ gây `ArithmeticException` nếu giá trị cần làm tròn. Nếu nghiệp vụ cho phép làm tròn, hãy chọn rõ quy tắc như `HALF_UP` hoặc `HALF_EVEN` thay vì phó mặc cho database.
+This assumes `java.math.BigDecimal` and `java.math.RoundingMode` are imported. `UNNECESSARY` throws `ArithmeticException` if rounding would be needed. If business rules allow rounding, explicitly choose a mode like `HALF_UP` or `HALF_EVEN` rather than leaving it to the database.
 
-## 4. Ví dụ đầy đủ: INSERT với nhiều kiểu tham số
+## 4. Complete example: INSERT with multiple parameter types
 
-Giả sử ứng dụng có bảng hóa đơn. DDL dưới đây minh họa các kiểu quan hệ phổ biến (cú pháp boolean/timestamp có thể khác giữa DB):
+Suppose an application has an invoices table. The DDL below illustrates common relational types (boolean/timestamp syntax may differ across DBs):
 
 ```sql
 CREATE TABLE invoices (
@@ -165,7 +165,7 @@ CREATE TABLE invoices (
 );
 ```
 
-Chúng ta dùng record Java để truyền dữ liệu có kiểu rõ ràng. `issuedOn` là **ngày lịch**, `reviewedAt` là **ngày giờ địa phương không có offset**, và `note` có thể bằng `null`.
+We use a Java record to pass strongly typed data. `issuedOn` is a **calendar date**, `reviewedAt` is a **local date-time without an offset**, and `note` may be `null`.
 
 ```java
 import java.math.BigDecimal;
@@ -212,19 +212,19 @@ public final class InvoiceDao {
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
 
-            // Các setter có kiểu cụ thể:
+            // Type-specific setters:
             statement.setLong(1, value.id());
             statement.setString(2, value.invoiceCode());
             statement.setBigDecimal(3,
                     value.totalAmount().setScale(2, RoundingMode.UNNECESSARY));
 
-            // Java time qua JDBC 4.2:
+            // Java time via JDBC 4.2:
             statement.setObject(4, value.issuedOn());
             statement.setObject(5, value.reviewedAt(), Types.TIMESTAMP);
 
             statement.setBoolean(6, value.paid());
 
-            // NULL có kiểu SQL rõ ràng:
+            // NULL with explicit SQL type:
             if (value.note() == null) {
                 statement.setNull(7, Types.VARCHAR);
             } else {
@@ -234,7 +234,7 @@ public final class InvoiceDao {
             int affectedRows = statement.executeUpdate();
             if (affectedRows != 1) {
                 throw new SQLException(
-                        "INSERT dự kiến ảnh hưởng 1 dòng, thực tế: " + affectedRows);
+                        "INSERT expected 1 affected row, actual: " + affectedRows);
             }
             return value.id();
         }
@@ -242,49 +242,49 @@ public final class InvoiceDao {
 }
 ```
 
-**Phân tích lựa chọn API:**
+**Analysis of API choices:**
 
-1. `id` là `BIGINT`: `setLong()` chuyển đúng loại giá trị nguyên 64 bit.
-2. `invoice_code` là `VARCHAR`: `setString()` biểu đạt chính xác dữ liệu văn bản.
-3. `total_amount` là `DECIMAL(12,2)`: `setBigDecimal()` tránh biểu diễn nhị phân không chính xác của `double`.
-4. `issued_on` là `DATE`: truyền `LocalDate` bằng `setObject()` trên driver hỗ trợ ánh xạ JDBC 4.2.
-5. `reviewed_at` là `TIMESTAMP`: truyền `LocalDateTime` và khai báo target `Types.TIMESTAMP` để diễn đạt kiểu SQL đích.
-6. `paid` là boolean: dùng `setBoolean()` cho cột boolean hoặc tương đương mà driver hỗ trợ.
-7. `note` có thể không có giá trị: dùng `setNull(7, Types.VARCHAR)`, không dựa vào suy luận kiểu từ `null`.
+1. `id` is `BIGINT`: `setLong()` passes the right 64-bit integer type.
+2. `invoice_code` is `VARCHAR`: `setString()` accurately represents text data.
+3. `total_amount` is `DECIMAL(12,2)`: `setBigDecimal()` avoids imprecise binary floating-point representation of `double`.
+4. `issued_on` is `DATE`: passes `LocalDate` using `setObject()` on a driver supporting JDBC 4.2 mappings.
+5. `reviewed_at` is `TIMESTAMP`: passes `LocalDateTime` and declares target `Types.TIMESTAMP` to make the target SQL type explicit.
+6. `paid` is boolean: uses `setBoolean()` for a boolean column or driver-supported equivalent.
+7. `note` may be absent: uses `setNull(7, Types.VARCHAR)`, avoiding type inference from `null`.
 
-Ví dụ dùng một SQL `INSERT` và tự đóng statement/connection với `try-with-resources`. Nếu một nghiệp vụ cần nhiều câu lệnh ghi chung một transaction, mọi lệnh phải sử dụng **cùng kết nối trong transaction đó**; không gọi `getConnection()` riêng cho từng bước rồi giả định có thể rollback cả chuỗi.
+The example uses a single SQL `INSERT` and closes the statement/connection via `try-with-resources`. If a business operation needs multiple write statements in one transaction, all statements must use **the same connection in that transaction**; do not call `getConnection()` separately for each step and assume the whole sequence can be rolled back.
 
-Một số driver cũ hoặc hệ quản trị không hỗ trợ đầy đủ ánh xạ Java Time của JDBC 4.2. Khi đó cần giải pháp tương thích rõ ràng, ví dụ `setDate(index, java.sql.Date.valueOf(localDate))` hoặc `setTimestamp(index, java.sql.Timestamp.valueOf(localDateTime))` khi **ý nghĩa thời gian** của cột cho phép. Không đổi kiểu chỉ để “hết lỗi” nếu nó làm thay đổi ngữ nghĩa timezone.
+Some older drivers or DBMSs do not fully support JDBC 4.2 Java Time mappings. In those cases, an explicit compatibility approach is needed, such as `setDate(index, java.sql.Date.valueOf(localDate))` or `setTimestamp(index, java.sql.Timestamp.valueOf(localDateTime))` when the **time semantics** of the column permit. Do not switch types just to "silence an error" if doing so alters timezone semantics.
 
-## 5. NULL: chọn kiểu đích trước khi truyền giá trị vắng mặt
+## 5. NULL: pick the target type before passing an absent value
 
-`NULL` trong SQL có nghĩa “không có giá trị được biết”, khác với số `0`, chuỗi rỗng và boolean `false`. Kiểu tham số vẫn quan trọng dù giá trị là NULL.
+`NULL` in SQL means "no known value", distinct from number `0`, empty string, and boolean `false`. Parameter type still matters even when the value is NULL.
 
-**Nên dùng:**
+**Recommended:**
 
 ```java
 statement.setNull(1, java.sql.Types.VARCHAR);
 statement.setNull(2, java.sql.Types.INTEGER);
 statement.setNull(3, java.sql.Types.DECIMAL);
 
-// Cũng có thể khai báo kiểu SQL đích khi dùng setObject:
+// Target SQL type can also be declared when using setObject:
 statement.setObject(4, null, java.sql.Types.DATE);
 ```
 
-**Cần thận trọng với:**
+**Use caution with:**
 
 ```java
-statement.setObject(1, null); // Không nêu target SQL type
+statement.setObject(1, null); // No target SQL type specified
 ```
 
-Lời gọi này có thể hoạt động ở một driver và thất bại hoặc bị diễn giải khác ở driver khác, đặc biệt khi server cần suy luận kiểu từ tham số hoặc truy vấn có phép toán/overload. Thêm kiểu `Types.VARCHAR`, `Types.DATE`, `Types.DECIMAL`... dựa trên schema sẽ rõ ràng hơn. Một số kiểu DB đặc thù có thể yêu cầu `Types.OTHER` cùng tên type của database hoặc API riêng; không tự ý dùng `Types.OTHER` cho tất cả kiểu khi chưa kiểm tra driver.
+This call may work on one driver and fail or be interpreted differently on another, especially when the server must infer the parameter type or the query involves operators or overloads. Adding `Types.VARCHAR`, `Types.DATE`, `Types.DECIMAL`, etc. based on the schema makes it explicit. Some DB-specific types may require `Types.OTHER` along with a database type name or a specialized API; do not blindly use `Types.OTHER` for every type without checking the driver.
 
-Cẩn thận với các kiểu Java được đóng hộp:
+Be careful with boxed Java types:
 
 ```java
 Integer quantity = null;
 
-// Sai: tự unbox null trước khi JDBC nhận giá trị.
+// Wrong: auto-unboxes null before JDBC receives the value.
 // statement.setInt(1, quantity); // NullPointerException
 
 if (quantity == null) {
@@ -294,25 +294,25 @@ if (quantity == null) {
 }
 ```
 
-`setString(index, null)` hoặc `setBytes(index, null)` có thể được driver xử lý thành SQL NULL, nhưng **đọc code sẽ không thể hiện chính xác kiểu SQL mong muốn như `setNull()`** và có thể phụ thuộc driver/cột. Với nullable primitive wrapper, tránh để Java tự unbox `null`.
+`setString(index, null)` or `setBytes(index, null)` may be handled by drivers as SQL NULL, but **reading the code does not convey the intended SQL type as clearly as `setNull()`** and may depend on the driver/column. For nullable primitive wrappers, avoid letting Java auto-unbox `null`.
 
-Nếu cần phân biệt “cột không tồn tại trong request” với “người dùng muốn cập nhật cột thành SQL NULL”, chỉ một giá trị Java `null` chưa đủ; nên thiết kế model đầu vào biểu thị rõ ba trạng thái: không thay đổi, đặt NULL hoặc đặt một giá trị.
+If you need to distinguish "column omitted from request" from "user wants to update column to SQL NULL", a single Java `null` value is not enough; design an input model that explicitly represents three states: unchanged, set to NULL, or set to a value.
 
-## 6. Kiểu ngày giờ: đừng nhầm ngày, local time và instant
+## 6. Date/time types: don't confuse date, local time, and instant
 
-Ngày giờ là nơi `setObject()` đặc biệt hữu ích nhờ các kiểu `java.time` của Java hiện đại, nhưng **ngữ nghĩa cột phải được xác định trước**.
+Date and time are areas where `setObject()` shines thanks to modern Java's `java.time` types, but **column semantics must be defined first**.
 
-| Nhu cầu | Kiểu Java nên cân nhắc | Kiểu SQL thường gặp | API/điểm cần chú ý |
+| Requirement | Java Type to Consider | Common SQL Type | API / Caveats |
 |---|---|---|---|
-| Chỉ ngày, không có giờ | `LocalDate` | `DATE` | `setObject(index, localDate)` trên driver JDBC 4.2 |
-| Chỉ giờ trong ngày | `LocalTime` | `TIME` | `setObject(index, localTime)` nếu được hỗ trợ |
-| Ngày giờ không có timezone | `LocalDateTime` | `TIMESTAMP` | Không chứa offset/timezone |
-| Thời điểm có offset | `OffsetDateTime` | `TIMESTAMP WITH TIME ZONE` hoặc tương đương | `setObject()` khi driver hỗ trợ; cách lưu offset có thể khác |
-| Thời điểm tuyệt đối trong ứng dụng | `Instant` | Phụ thuộc schema/driver | Không mặc định JDBC có mapping trực tiếp cho mọi DB |
+| Date only, no time | `LocalDate` | `DATE` | `setObject(index, localDate)` on JDBC 4.2 drivers |
+| Time of day only | `LocalTime` | `TIME` | `setObject(index, localTime)` if supported |
+| Date-time without timezone | `LocalDateTime` | `TIMESTAMP` | Contains no offset/timezone |
+| Point in time with offset | `OffsetDateTime` | `TIMESTAMP WITH TIME ZONE` or equivalent | `setObject()` when supported by driver; offset storage may vary |
+| Absolute instant in application | `Instant` | Depends on schema/driver | Do not assume direct JDBC mapping across all DBs |
 
-`LocalDateTime` diễn đạt “2026-11-16 09:30” nhưng **không xác định** 09:30 theo múi giờ nào. `Instant` biểu diễn một thời điểm trên dòng thời gian UTC, còn `OffsetDateTime` mang cả ngày giờ và UTC offset. Với sự kiện cần chính xác thời điểm xảy ra, hãy chọn quy ước lưu dữ liệu và cách chuyển đổi nhất quán giữa client, server và ứng dụng.
+`LocalDateTime` expresses "2026-11-16 09:30" but **does not specify** which timezone 09:30 is in. `Instant` represents a point on the UTC timeline, while `OffsetDateTime` carries both date-time and a UTC offset. For events requiring an exact instant, choose a consistent storage convention and conversion strategy across client, server, and application.
 
-Ví dụ, khi database/driver hỗ trợ đúng kiểu `TIMESTAMP WITH TIME ZONE`:
+For example, when the database/driver properly supports `TIMESTAMP WITH TIME ZONE`:
 
 ```java
 OffsetDateTime createdAt =
@@ -320,25 +320,25 @@ OffsetDateTime createdAt =
 statement.setObject(1, createdAt, java.sql.Types.TIMESTAMP_WITH_TIMEZONE);
 ```
 
-Không giả định cột giữ nguyên tên vùng như `Asia/Ho_Chi_Minh`; nhiều hệ quản trị chuẩn hóa thành thời điểm hoặc offset, không lưu zone ID ban đầu. Nếu ứng dụng cần phục dựng lịch hẹn theo múi giờ dân sự, có thể cần lưu riêng zone ID như `Asia/Ho_Chi_Minh`.
+Do not assume the column retains region names like `Asia/Ho_Chi_Minh`; many DBMSs normalize to an instant or offset without storing the original zone ID. If the application needs to reconstruct appointments by civil timezone, you may need to store the zone ID such as `Asia/Ho_Chi_Minh` separately.
 
-Các setter cũ `setDate()`, `setTime()`, `setTimestamp()` nhận kiểu `java.sql.*`; với driver sử dụng timezone mặc định để diễn giải giá trị, kết quả có thể thay đổi theo cấu hình máy chủ/JVM. Một số overload nhận `Calendar` khi cần kiểm soát phép chuyển đổi trong API legacy. Hãy kiểm thử với timezone khác nhau và thời điểm đổi giờ mùa hè nếu dữ liệu liên quan.
+Legacy setters `setDate()`, `setTime()`, and `setTimestamp()` accept `java.sql.*` types; with drivers that use the default timezone to interpret values, results can vary with server/JVM configuration. Some overloads accept a `Calendar` when controlling conversion in legacy APIs. Test across different timezones and daylight saving transitions if relevant.
 
-## 7. Các trường hợp chuyên biệt: binary, UUID, JSON, array và enum
+## 7. Specialized cases: binary, UUID, JSON, array, and enum
 
-`setXxx()` và `setObject()` không thay thế nhau tuyệt đối; với kiểu đặc biệt, phương thức phù hợp có thể khác.
+`setXxx()` and `setObject()` are not strictly interchangeable; for special types, the right method can vary.
 
-| Dữ liệu | Cách tiếp cận | Điều phải kiểm tra |
+| Data | Approach | What to Verify |
 |---|---|---|
-| Nhị phân nhỏ trong `VARBINARY` | `setBytes(index, bytes)` | Giới hạn kích thước cột, RAM giữ mảng |
-| Tệp lớn/BLOB | `setBinaryStream(index, stream, length)` hoặc API `setBlob` | Driver có hỗ trợ stream cho cột, vòng đời stream |
-| `UUID` | `setObject(index, uuid)` nếu driver hỗ trợ native UUID; hoặc `setString()` khi cột lưu văn bản | Kiểu SQL thực tế và binding vendor-specific |
-| JSON/JSONB | Chuỗi JSON hoặc đối tượng riêng của driver/`setObject` với kiểu đích | Driver và DB có thể yêu cầu cast, type wrapper hoặc `Types.OTHER` |
-| SQL ARRAY | `Connection.createArrayOf()` và `setArray()` khi được hỗ trợ | Kiểu phần tử, driver, gọi `Array.free()` khi phù hợp |
-| Enum nghiệp vụ | Dùng mã chuỗi hoặc số rõ ràng; ánh xạ theo schema | Khi đổi tên enum phải tính đến tương thích dữ liệu |
-| Cột XML / CLOB | `setSQLXML()`, `setCharacterStream()` hoặc API chuyên biệt | Đúng kiểu văn bản và bộ mã, dọn tài nguyên |
+| Small binary in `VARBINARY` | `setBytes(index, bytes)` | Column size limits, heap memory holding the array |
+| Large file / BLOB | `setBinaryStream(index, stream, length)` or `setBlob` API | Whether driver supports streaming for the column, stream lifecycle |
+| `UUID` | `setObject(index, uuid)` if driver supports native UUID; or `setString()` if stored as text | Actual SQL type and vendor-specific binding |
+| JSON/JSONB | JSON string or driver-specific object/`setObject` with target type | Driver and DB may require cast, type wrapper, or `Types.OTHER` |
+| SQL ARRAY | `Connection.createArrayOf()` and `setArray()` when supported | Element type, driver, call `Array.free()` when appropriate |
+| Business enum | Use explicit string or numeric code; map per schema | Consider data compatibility when renaming enums |
+| XML / CLOB column | `setSQLXML()`, `setCharacterStream()`, or specialized API | Correct text type and encoding, resource cleanup |
 
-Với tệp lớn, đừng gọi `Files.readAllBytes()` rồi `setBytes()` chỉ vì API ngắn; ứng dụng có thể phải giữ toàn bộ tệp trong heap. Ví dụ:
+For large files, do not call `Files.readAllBytes()` followed by `setBytes()` just because the API is short; the application could end up holding the entire file in heap. Example:
 
 ```java
 try (InputStream file = Files.newInputStream(path);
@@ -351,29 +351,29 @@ try (InputStream file = Files.newInputStream(path);
 }
 ```
 
-Đoạn này giả định `connection`, `path` và `attachmentId` đã có, cùng các import `java.io.InputStream`, `java.nio.file.Files` và `java.sql.PreparedStatement`. Đặc biệt, phải giữ stream mở trong lúc statement thực thi. Khi kích thước file có thể thay đổi giữa lúc gọi `Files.size()` và đọc, cần có cơ chế ổn định nguồn và giới hạn upload phù hợp.
+This snippet assumes `connection`, `path`, and `attachmentId` exist, along with imports for `java.io.InputStream`, `java.nio.file.Files`, and `java.sql.PreparedStatement`. In particular, the stream must remain open while the statement executes. If the file size could change between calling `Files.size()` and reading, stabilize the source and enforce appropriate upload limits.
 
-Đừng dùng `setObject(index, enumValue)` rồi kỳ vọng driver biết ý nghĩa enum Java, hay truyền đối tượng JSON bất kỳ và mặc định database tự lưu đúng. **Chủ động chỉ rõ serialization, kiểu SQL và phép chuyển đổi được hỗ trợ**.
+Do not call `setObject(index, enumValue)` expecting the driver to understand a Java enum's meaning, nor pass an arbitrary JSON object assuming the database will serialize it automatically. **Explicitly specify serialization, SQL type, and supported conversions.**
 
-## 8. Những lỗi thường gặp khi bind tham số
+## 8. Common parameter-binding mistakes
 
-| Lỗi | Biểu hiện | Cách sửa |
+| Mistake | Symptom | Fix |
 |---|---|---|
-| Dùng chỉ số 0 thay vì 1 | `SQLException` / parameter index out of range | Đánh số dấu `?` từ 1 |
-| Bỏ sót một placeholder | Driver báo thiếu giá trị cho tham số | Đối chiếu số `?` và mọi setter |
-| Bind sai thứ tự | Truy vấn trả sai/không có dữ liệu hoặc lỗi chuyển kiểu | Đặt constant/chú thích cho tham số phức tạp, kiểm tra SQL cùng mapping |
-| Dùng `setString()` cho giá trị số để tiện xử lý | Driver/DB phải ép kiểu, có thể lỗi hoặc ảnh hưởng cách chọn kế hoạch | Dùng `setInt()`, `setLong()`, `setBigDecimal()` đúng kiểu |
-| Dùng `setDouble()` cho tiền | Sai số biểu diễn, đối chiếu giá trị khó hiểu | Dùng `BigDecimal` và `DECIMAL` |
-| Gọi `setObject(index, null)` khi cần kiểu rõ | Server không xác định SQL type hoặc chọn sai overload | Dùng `setNull()` hoặc `setObject(..., targetSqlType)` |
-| Đưa `LocalDateTime` vào cột ghi nhận instant | Sai offset/ý nghĩa sự kiện | Thống nhất kiểu, timezone và phép chuyển đổi |
-| Truyền class vendor-specific không được hỗ trợ | `SQLFeatureNotSupportedException`, lỗi cast/SQL type | Kiểm tra driver và quy tắc chuyển kiểu |
-| Dùng dấu `?` cho tên bảng/cột | SQL sai hoặc `ORDER BY` không có tác dụng mong đợi | Dùng allowlist identifier |
-| Ghép giá trị vào SQL bằng chuỗi | SQL injection và lỗi escaping | Dùng placeholder và setter |
-| Giữ lại tham số cũ khi tái sử dụng statement | Truy vấn tiếp theo sử dụng dữ liệu không mong muốn | Bind đầy đủ mỗi lần, `clearParameters()` khi có lý do |
+| Using index 0 instead of 1 | `SQLException` / parameter index out of range | Number `?` marks starting from 1 |
+| Missing a placeholder | Driver reports missing parameter value | Match `?` count against all setters |
+| Binding in wrong order | Query returns wrong/no data or conversion error | Use constants/comments for complex params, review SQL alongside mapping |
+| Using `setString()` for numbers out of convenience | Driver/DB must cast, risking errors or plan issues | Use `setInt()`, `setLong()`, `setBigDecimal()` properly |
+| Using `setDouble()` for money | Representation error, confusing value reconciliation | Use `BigDecimal` and `DECIMAL` |
+| Calling `setObject(index, null)` when explicit type is needed | Server cannot determine SQL type or picks wrong overload | Use `setNull()` or `setObject(..., targetSqlType)` |
+| Passing `LocalDateTime` into an instant-recording column | Wrong offset/event meaning | Standardize types, timezone, and conversions |
+| Passing unsupported vendor-specific class | `SQLFeatureNotSupportedException`, cast/SQL type error | Check driver and conversion rules |
+| Using `?` for table/column names | Invalid SQL or `ORDER BY` has no expected effect | Use an identifier allowlist |
+| Concatenating values into SQL strings | SQL injection and escaping bugs | Use placeholders and setters |
+| Retaining old parameters when reusing statement | Next query uses unintended data | Bind all parameters each time, `clearParameters()` when warranted |
 
-### Ví dụ: danh sách IN động
+### Example: dynamic IN list
 
-Một dấu `?` đại diện **một giá trị**, không đại diện cho cả danh sách `IN`. Cách đúng là tạo số placeholder theo số phần tử, sau khi đã giới hạn số phần tử và lựa chọn SQL có kiểm soát:
+A single `?` represents **one value**, not an entire `IN` list. The right approach is to generate placeholders matching the element count, after bounding the count and selecting SQL safely:
 
 ```java
 List<Long> ids = List.of(10L, 20L, 30L);
@@ -393,23 +393,23 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Mã ví dụ giả định `connection` đã mở và đã import `java.util.List`, `java.sql.PreparedStatement`, `java.sql.ResultSet`. Cần xử lý danh sách **rỗng** trước khi tạo `IN ()` vì cú pháp có thể không hợp lệ, và không tạo vô hạn placeholder vì database có thể giới hạn số tham số. Một số hệ quản trị có hỗ trợ array parameter hoặc bảng tạm cho danh sách lớn.
+The example code assumes `connection` is open and `java.util.List`, `java.sql.PreparedStatement`, and `java.sql.ResultSet` are imported. You must handle **empty** lists before forming `IN ()` because that syntax may be invalid, and avoid generating unbounded placeholders since databases may limit parameter counts. Some DBMSs support array parameters or temporary tables for large lists.
 
-## 9. Hiệu năng và tính di động giữa các driver
+## 9. Performance and portability across drivers
 
-Không có quy luật rằng `setObject` luôn chậm hơn `setXxx`. Chi phí đáng kể thường đến từ kết nối mạng, câu SQL, bộ lập kế hoạch truy vấn, số hàng trả về, index và transaction. Điểm cần ưu tiên khi chọn setter là **đúng kiểu và dễ kiểm tra**.
+There is no rule that `setObject` is always slower than `setXxx`. Significant costs usually come from network round trips, the SQL statement, query planner, rows returned, indexes, and transactions. The top priority when picking a setter is **type accuracy and inspectability**.
 
-Tuy vậy, kiểu tham số thực tế có thể ảnh hưởng cách DB suy luận và lên kế hoạch truy vấn. Ví dụ tham số văn bản cho cột số hoặc kiểu ngày không được nhận diện chính xác có thể kích hoạt ép kiểu, lỗi toán tử hoặc thay đổi khả năng sử dụng index tùy DB. Vì vậy, một ứng dụng chạy đúng trên H2 chưa chắc đúng hệt trên PostgreSQL, MySQL hay SQL Server khi dùng kiểu vendor-specific.
+However, the actual parameter type can affect how the DB infers types and plans queries. For example, a text parameter for a numeric column or an unrecognized date type may trigger casts, operator errors, or alter index usage depending on the DB. Thus, an application working on H2 may not behave identically on PostgreSQL, MySQL, or SQL Server when using vendor-specific types.
 
-Các thực hành hữu ích:
+Helpful practices:
 
-1. **Reuse SQL có placeholder** và bind đầy đủ tham số mỗi lần; DB/driver có thể tận dụng chuẩn bị và cache statement theo chính sách cụ thể.
-2. **Dùng connection pool đúng cách**, đóng `Connection`/`PreparedStatement`/`ResultSet` bằng `try-with-resources`. Với pool, `Connection.close()` thường trả connection về pool.
-3. **Dùng batch khi thích hợp**: bind một bộ tham số, gọi `addBatch()`, rồi lặp và `executeBatch()`. Hiệu quả phụ thuộc driver, ràng buộc, kích thước batch và transaction.
-4. **Không phụ thuộc hoàn toàn vào `ParameterMetaData`** để suy kiểu của các tham số trống: mức hỗ trợ và chi phí lấy metadata khác nhau theo driver, SQL và server.
-5. **Kiểm tra số hàng ảnh hưởng và lỗi SQL**, đặc biệt khi nullable, precision hoặc conversion là phần của hợp đồng nghiệp vụ.
+1. **Reuse SQL with placeholders** and bind all parameters each time; the DB/driver may leverage statement preparation and caching per its policies.
+2. **Use a connection pool properly**, closing `Connection`/`PreparedStatement`/`ResultSet` with `try-with-resources`. With a pool, `Connection.close()` usually returns the connection to the pool.
+3. **Use batching when appropriate:** bind a parameter set, call `addBatch()`, loop, then `executeBatch()`. Effectiveness depends on the driver, constraints, batch size, and transactions.
+4. **Do not rely solely on `ParameterMetaData`** to infer types of empty parameters: support and metadata lookup cost vary by driver, SQL, and server.
+5. **Check affected row counts and SQL errors**, especially when nullability, precision, or conversion is part of the business contract.
 
-Ví dụ batch nhỏ:
+Small batch example:
 
 ```java
 String sql = "INSERT INTO audit_events (event_id, event_text) VALUES (?, ?)";
@@ -420,75 +420,74 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
         statement.addBatch();
     }
     int[] counts = statement.executeBatch();
-    // Diễn giải counts theo hợp đồng JDBC và driver.
+    // Interpret counts per JDBC and driver contract.
 }
 ```
 
-Đoạn này giả định `connection`, `events` và kiểu `AuditEvent` đã có. Một số phần tử `counts` có thể là các hằng như `Statement.SUCCESS_NO_INFO`, không nhất thiết bằng 1; khi batch thất bại, kiểm tra `BatchUpdateException` và trạng thái transaction. Việc chọn setter vẫn nên nhất quán với kiểu cột cho mọi phần tử của batch.
+This snippet assumes `connection`, `events`, and `AuditEvent` exist. Some elements of `counts` may be constants like `Statement.SUCCESS_NO_INFO`, not necessarily `1`; on batch failure, check `BatchUpdateException` and transaction state. Setter selection should remain consistent with column types across every batch element.
 
-## 10. Sơ đồ quyết định chọn setter
+## 10. Setter selection decision tree
 
 ```text
-Biết kiểu SQL đích?
+Target SQL type known?
   |
-  +-- Có: kiểu Java/SQL rõ ràng?
+  +-- Yes: Java/SQL types clear?
   |       |
-  |       +-- Có setter trực tiếp phù hợp?
+  |       +-- Suitable direct setter available?
   |       |       |
-  |       |       +-- Có  -> dùng setString/setLong/setBigDecimal/...
-  |       |       +-- Không -> cân nhắc setObject với target SQL type
+  |       |       +-- Yes -> use setString/setLong/setBigDecimal/...
+  |       |       +-- No  -> consider setObject with target SQL type
   |       |
-  |       +-- Dữ liệu có thể NULL?
+  |       +-- Could data be NULL?
   |               |
-  |               +-- Có  -> setNull(index, Types.XXX)
-  |               +-- Không -> bind giá trị theo kiểu thích hợp
+  |               +-- Yes -> setNull(index, Types.XXX)
+  |               +-- No  -> bind value with appropriate type
   |
-  +-- Chưa rõ: kiểm tra schema/metadata và hợp đồng API
+  +-- Unclear: check schema/metadata and API contract
            |
-           +-- Không dùng setObject(Object) để che sự mơ hồ kiểu dữ liệu
+           +-- Do not use setObject(Object) to hide data-type ambiguity
 ```
 
-Có thể ghi nhớ theo thứ tự:
+You can remember this order:
 
-- **Giá trị nguyên/văn bản/tiền tệ đã rõ kiểu:** ưu tiên setter tường minh.
-- **Ngày giờ theo Java Time hoặc kiểu đối tượng được driver hỗ trợ:** cân nhắc `setObject()`; chỉ định target SQL type khi cần.
-- **Giá trị NULL:** chọn `setNull()` cùng kiểu SQL, hoặc overload `setObject` có target type.
-- **Giá trị database-specific:** đọc tài liệu driver, viết phép chuyển đổi rõ ràng và kiểm thử tích hợp.
-- **Dữ liệu lớn:** xét streaming API thay vì giữ mọi thứ trong `byte[]`.
+- **Integer/text/monetary values with clear types:** prefer explicit setters.
+- **Java Time or driver-supported object types:** consider `setObject()`; specify target SQL type when needed.
+- **NULL values:** choose `setNull()` with SQL type, or `setObject` overload with target type.
+- **Database-specific values:** read driver documentation, write explicit conversions, and run integration tests.
+- **Large data:** consider streaming APIs instead of holding everything in `byte[]`.
 
-Đây là nguyên tắc thiết kế, không phải yêu cầu mọi dòng code phải dùng một setter duy nhất. Mục tiêu là làm cho **ý nghĩa kiểu dữ liệu, lỗi chuyển đổi và tính tương thích** trở nên dễ thấy.
+This is a design guideline, not a rule that every line of code must use a single setter. The goal is to make **data-type semantics, conversion errors, and compatibility** visible.
 
-## 11. Kịch bản kiểm thử và câu hỏi vận dụng
+## 11. Test scenarios and practice questions
 
-### Kiểm thử tích hợp cần có
+### Essential integration tests
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Lưu `BigDecimal("15.20")` vào `DECIMAL(12,2)` | Đọc lại đúng `15.20`, không phát sinh sai số do `double` |
-| Lưu giá trị có hơn 2 chữ số thập phân | Ứng dụng xử lý làm tròn/từ chối theo quy tắc nghiệp vụ |
-| Bind `NULL` vào `VARCHAR`, `DATE` | Driver chấp nhận kiểu đích; đọc lại là SQL NULL |
-| Bind `LocalDate` vào `DATE` | Ngày không thay đổi sau round trip |
-| Bind `LocalDateTime` vào `TIMESTAMP` | Giữ ý nghĩa ngày giờ đã định nghĩa, không vô tình suy ra instant |
-| Bind `OffsetDateTime` vào timestamp có timezone | Kiểm tra instant/offset theo quy ước driver và DB |
-| Bind `UUID` vào cột UUID native | Xác định driver có hỗ trợ kiểu Java đó hay cần phương án khác |
-| Bind sai kiểu: chuỗi không hợp lệ vào số | Kiểm tra loại lỗi và cách ứng dụng báo lỗi |
-| Batch nhiều bộ tham số | Xử lý thành công, thất bại và rollback đúng hợp đồng |
+| Store `BigDecimal("15.20")` in `DECIMAL(12,2)` | Reads back exact `15.20`, no `double` error introduced |
+| Store value with > 2 decimal digits | Application rounds/rejects per business rules |
+| Bind `NULL` to `VARCHAR`, `DATE` | Driver accepts target type; reads back as SQL NULL |
+| Bind `LocalDate` to `DATE` | Calendar date unchanged after round trip |
+| Bind `LocalDateTime` to `TIMESTAMP` | Preserves defined date-time meaning, does not accidentally infer an instant |
+| Bind `OffsetDateTime` to timestamp with timezone | Verify instant/offset per driver and DB convention |
+| Bind `UUID` to native UUID column | Determine whether driver supports that Java type or needs another approach |
+| Bind wrong type: invalid string to number | Verify exception type and how application reports the error |
+| Batch multiple parameter sets | Success, failure, and rollback match contract |
 
-Chạy các kiểm thử quan trọng trên **driver và database mục tiêu**, không chỉ database in-memory dùng cho unit test.
+Run critical tests on the **target driver and database**, not only on an in-memory database used for unit tests.
 
-### Câu hỏi tự luyện
+### Self-practice questions
 
-**1.** Cột `unit_price DECIMAL(12,2)` cần lưu `19.99`. Vì sao `setBigDecimal()` thường phù hợp hơn `setDouble()`? Điều gì cần làm nếu ứng dụng nhận giá trị `19.999`?
+**1.** Column `unit_price DECIMAL(12,2)` must store `19.99`. Why is `setBigDecimal()` usually better than `setDouble()`? What should be done if the application receives `19.999`?
 
-**2.** Tham số `nickname` có kiểu Java `String` nhưng đôi khi bằng `null`. Có nên gọi `setObject(index, null)` không? Hãy viết nhánh bind có target `Types.VARCHAR` rõ ràng.
+**2.** Parameter `nickname` has Java type `String` but is sometimes `null`. Should you call `setObject(index, null)`? Write a binding branch with explicit target `Types.VARCHAR`.
 
-**3.** Cột `created_at` có ý nghĩa thời điểm tuyệt đối. Vì sao `LocalDateTime` có thể không đủ? Bạn sẽ đánh giá cách dùng `OffsetDateTime` và kiểu timestamp trên database thế nào?
+**3.** Column `created_at` represents an absolute point in time. Why might `LocalDateTime` be insufficient? How would you evaluate using `OffsetDateTime` and the database's timestamp type?
 
-**4.** MySQL chấp nhận `setString(1, "123")` để tìm cột số nguyên, nhưng hệ quản trị khác báo lỗi chuyển kiểu. Lỗi ở tầng thiết kế binding là gì và nên sửa ở đâu?
+**4.** MySQL accepts `setString(1, "123")` to query an integer column, whereas another DBMS throws a conversion error. What is the binding design flaw and where should it be fixed?
 
-**5.** API cho người dùng chọn `sortBy=created_at` hoặc `sortBy=amount`. Có nên viết `ORDER BY ?` rồi dùng `setString()`? Cách thiết kế an toàn là gì?
+**5.** An API lets users choose `sortBy=created_at` or `sortBy=amount`. Should you write `ORDER BY ?` and use `setString()`? What is the safe design?
 
-**6.** Một lớp DAO dùng `setObject(index, customObject)` để ghi JSON native nhưng driver không nhận kiểu Java ấy. Những lựa chọn nào có thể kiểm tra để xử lý rõ nghĩa?
+**6.** A DAO uses `setObject(index, customObject)` to write native JSON, but the driver does not accept that Java type. What options can you inspect to handle this unambiguously?
 
-**Ghi nhớ:** `setXxx` làm rõ kiểu giá trị khi truyền vào SQL; `setObject` thuận tiện cho ánh xạ tổng quát, Java Time và một số kiểu dữ liệu do driver hỗ trợ. Chọn setter dựa trên **kiểu SQL đích, ý nghĩa dữ liệu và khả năng của driver**; với `NULL`, tiền tệ, thời gian và kiểu đặc thù, phải kiểm tra rõ phép chuyển đổi thay vì phó mặc cho suy luận ngầm.
-
+**Takeaway:** `setXxx` makes value types explicit when passed to SQL; `setObject` is convenient for generic mappings, Java Time, and certain driver-supported types. Choose setters based on **target SQL type, data semantics, and driver capabilities**; for `NULL`, currency, date/time, and specialized types, explicitly verify conversions instead of relying on implicit inference.

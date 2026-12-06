@@ -1,44 +1,44 @@
-# Thiết kế webhook có xác minh nguồn gửi và phục hồi thông báo bị bỏ lỡ
+# Designing Webhooks with Source Verification and Missed-Notification Recovery
 
-Một nhà cung cấp Orders API phát sự kiện `order.confirmed` tới hệ thống ERP của đối tác. Trong một lần thử nghiệm, đối tác nhận HTTP `POST`, trả `200 OK` và cập nhật đơn hàng thành công. Nhóm triển khai cho rằng webhook đã hoàn tất. Nhưng trong vận hành thật, callback có thể bị gửi lại, mất kết nối, tới sai thứ tự, không tới trong nhiều giờ, hoặc đến từ kẻ giả mạo biết URL. Nếu receiver chỉ dựa vào việc “có một request HTTP đến” để thay đổi trạng thái, dữ liệu ERP có thể bị sai, giao dịch bị lặp hoặc một tenant nhìn thấy dữ liệu của tenant khác.
+An Orders API provider emits an `order.confirmed` event to a partner's ERP system. During testing, the partner receives the HTTP `POST`, returns `200 OK`, and updates the order successfully. The implementation team assumes the webhook is done. In real operations, however, callbacks can be redelivered, lose connectivity, arrive out of order, stall for hours, or originate from an attacker who discovered the URL. If a receiver alters state merely because "an HTTP request arrived", ERP data can become corrupted, transactions duplicated, or one tenant exposed to another tenant's data.
 
-Một webhook đáng tin cần giải quyết **hai bài toán độc lập nhưng liên kết chặt chẽ**:
+A reliable webhook solves **two independent yet tightly linked problems**:
 
-1. **Xác minh nguồn gửi và tính toàn vẹn:** bên nhận có đủ căn cứ để biết request đến từ thực thể sở hữu khóa ký hợp lệ, không bị sửa nội dung và không phải một replay trái phép hay không?
-2. **Phục hồi thông báo bị bỏ lỡ:** nếu receiver không nhận, không lưu, không xử lý hoặc bỏ qua một số event, có thể nhận biết khoảng trống và **đồng bộ lại theo nguồn dữ liệu có thẩm quyền** như thế nào?
+1. **Source verification and integrity:** does the receiver have sufficient proof that the request came from the holder of a valid signing key, was not tampered with, and is not an unauthorized replay?
+2. **Missed-notification recovery:** if the receiver missed, failed to persist, failed to process, or dropped events, how can it detect the gap and **resynchronize against an authoritative data source**?
 
-Bài học **“Thiết kế webhook có xác minh nguồn gửi và phục hồi thông báo bị bỏ lỡ”** thuộc chương **Tình huống tổng hợp và rà soát hợp đồng API**, trong module `INTEGRATION_API_FUNDAMENTALS`. Module xây nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống, từ HTTP, request–response, dữ liệu và lỗi đến phiên bản, bảo mật, độ tin cậy, hiệu năng và nhu cầu tích hợp. Vì vậy đây là một **case study thiết kế và review hợp đồng trọn vẹn**, không chỉ là hướng dẫn viết một route nhận callback.
+The lesson **"Designing Webhooks with Source Verification and Missed-Notification Recovery"** belongs to the **Comprehensive Case Studies and API Contract Review** chapter in the `INTEGRATION_API_FUNDAMENTALS` module. The module establishes API design as a communication contract across systems — spanning HTTP, request–response, data, and errors through versioning, security, reliability, performance, and integration needs. Accordingly, this is a **complete contract design and review case study**, not just a guide to writing a callback handler.
 
-Chúng ta sẽ xây dựng một kịch bản giả định: **Orders Provider** có nhiều tenant; **Partner ERP** đăng ký webhook cho một tenant, nhận `order.created`, `order.confirmed` và `order.cancelled`, lưu vào durable inbox, rồi cập nhật trạng thái của ERP. Provider có event log, delivery workers, retry policy, API đọc lại trạng thái và cơ chế khôi phục. Các URL, tên header, thời hạn và định danh là **ví dụ thiết kế**, không phải tiêu chuẩn bắt buộc hay endpoint có thật.
+We construct a hypothetical scenario: **Orders Provider** hosts multiple tenants; **Partner ERP** subscribes to webhooks for one tenant, receives `order.created`, `order.confirmed`, and `order.cancelled`, persists them to a durable inbox, and updates ERP state. The provider offers an event log, delivery workers, retry policies, readback APIs, and recovery workflows. URLs, header names, durations, and identifiers are **illustrative design examples**, not mandatory standards or live endpoints.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Thiết kế hợp đồng delivery rõ ràng, phân biệt event, attempt, acknowledgment và business effect.
-- Xác minh HMAC trên **raw request body** với timestamp, key ID và so sánh constant-time; hiểu giới hạn của chữ ký.
-- Quy hoạch khóa bí mật, rotation, replay window, tenant isolation và callback URL an toàn.
-- Sử dụng outbox, retry có giới hạn, durable inbox, idempotency, version guard và dead-letter handling.
-- Thiết kế event history, replay/catch-up và **snapshot + delta reconciliation** khi thông báo bị bỏ lỡ lâu.
-- Phân biệt HTTP `2xx` với kết quả xử lý nghiệp vụ và kiểm tra đúng sự nhất quán cuối cùng.
-- Đánh giá lỗi, bảo mật, khả năng tương thích, kiểm thử và vận hành qua một checklist thống nhất.
+- Design an explicit delivery contract distinguishing event, attempt, acknowledgment, and business effect.
+- Verify HMAC over **raw request bytes** with timestamps, key IDs, and constant-time comparison; understand signature limits.
+- Plan secret scoping, rotation, replay windows, tenant isolation, and safe callback URLs.
+- Apply outboxes, bounded retries, durable inboxes, idempotency, version guards, and dead-letter handling.
+- Design event history, replay/catch-up, and **snapshot + delta reconciliation** for extended outages.
+- Separate HTTP `2xx` from business processing outcomes and verify eventual convergence.
+- Review errors, security, compatibility, testing, and operations through one unified checklist.
 
-## 1. Webhook là lời thông báo, không phải transaction xuyên hai hệ thống
+## 1. Webhooks Are Notifications, Not Cross-System Transactions
 
-Một webhook thường là request HTTP được **provider chủ động gửi** khi có sự kiện. Receiver cung cấp callback URL:
+A webhook is typically an HTTP request **proactively pushed by the provider** when an event occurs. The receiver supplies a callback URL:
 
 ~~~text
-Provider event xảy ra
-  → Ghi sự kiện/outbox
-  → Delivery worker gửi POST tới callback
-  → Receiver xác minh và ghi inbox
-  → Receiver trả HTTP acknowledgment
-  → Worker của receiver cập nhật nghiệp vụ
+Provider event occurs
+  → Record event/outbox
+  → Delivery worker sends POST to callback
+  → Receiver verifies and writes to inbox
+  → Receiver returns HTTP acknowledgment
+  → Receiver's worker applies business update
 ~~~
 
-Không nên ngầm hiểu các bước trên nằm trong cùng một transaction. Orders DB có thể đã commit trước khi callback được gửi. Receiver có thể đã commit inbox nhưng response `204` bị mất. Worker ERP có thể thất bại sau khi provider đã nhận acknowledgment.
+Never assume these steps sit inside one transaction. Orders DB may commit before the callback ever fires. The receiver may commit its inbox yet lose the `204` response. The ERP worker may crash after the provider already logged acknowledgment.
 
-**HTTP request thành công không đồng nghĩa business state của hai bên đã đồng bộ.** Đó là nền tảng của thiết kế webhook.
+**An HTTP request succeeding does not mean both systems' business states match.** That is the foundation of webhook design.
 
-## 2. Kiến trúc tham chiếu có ranh giới rõ
+## 2. Reference Architecture with Explicit Boundaries
 
 ~~~mermaid
 flowchart LR
@@ -57,36 +57,36 @@ flowchart LR
     A --> E
 ~~~
 
-Có ba ranh giới cần xác minh riêng:
+Three boundaries require independent verification:
 
-| Ranh giới | Đơn vị cam kết | Cách chứng minh |
+| Boundary | Unit of commitment | How to prove |
 | --- | --- | --- |
-| Orders → outbox | Sự kiện gắn với thay đổi nguồn | Transaction/invariant test |
-| Delivery → receiver | Đã giao và **được nhận bền vững** | Signed HTTP, inbox commit, attempt log |
-| Receiver inbox → ERP | Event đã áp vào trạng thái nghiệp vụ | Worker result, version, reconciliation |
+| Orders → outbox | Event tied to source state change | Transaction/invariant tests |
+| Delivery → receiver | Delivered and **durably received** | Signed HTTP, inbox commit, attempt logs |
+| Receiver inbox → ERP | Event applied to business state | Worker outcome, versions, reconciliation |
 
-Nếu provider chỉ có webhook retries mà không có history/state API, mất kết nối dài ngày có thể khiến ERP không có cách biết mình đã bỏ sót bao nhiêu event. Nếu receiver chỉ đọc body mà không kiểm tra chữ ký, callback URL trở thành một kênh thao tác giả mạo.
+If a provider relies solely on webhook retries without a history/state API, a multi-day outage leaves ERP blind to how many events were missed. If a receiver parses bodies without verifying signatures, the callback URL becomes an open spoofing channel.
 
-## 3. Xác định mục tiêu nghiệp vụ trước khi chọn kỹ thuật
+## 3. Defining Business Goals Before Picking Mechanics
 
-Một yêu cầu “ERP luôn đồng bộ trạng thái đơn hàng” vẫn quá mơ hồ. Cần hỏi:
+A requirement like "ERP always stays synced with order status" is too vague. Ask:
 
-1. ERP cần biết **mọi chuyển đổi trạng thái** hay chỉ cần trạng thái cuối gần hiện tại?
-2. Đối tác có cần chứng minh audit trail của mỗi event không?
-3. Mức chậm cho phép giữa Orders và ERP là bao nhiêu?
-4. Có nghiệp vụ nhạy cảm như hoàn tiền, xuất hóa đơn, release inventory không?
-5. Khi một event đến hai lần, side effect nào **không được lặp**?
-6. Nếu đã missed 7 ngày, nguồn còn giữ event history không?
-7. Có thể đọc **snapshot có thẩm quyền** thay vì replay mọi event không?
-8. Event có thứ tự toàn tenant, theo order, hay chỉ theo partition?
-9. Hai tenant có thể sử dụng cùng callback host không, và quyền được tách như thế nào?
-10. Khi webhook ngừng hoạt động, ai được cảnh báo và có đường khôi phục nào?
+1. Does ERP need **every state transition** or only the latest current state?
+2. Does the partner need an audit trail proving every event?
+3. What lag is acceptable between Orders and ERP?
+4. Are sensitive actions involved, such as refunds, invoicing, or inventory release?
+5. When an event arrives twice, which side effects **must never repeat**?
+6. After a 7-day outage, does the source still retain event history?
+7. Can ERP read an **authoritative snapshot** instead of replaying every event?
+8. Are events ordered per tenant, per order, or only per partition?
+9. Can two tenants share one callback host, and how are permissions isolated?
+10. When a webhook breaks, who gets alerted and what recovery path exists?
 
-Ví dụ nếu ERP chỉ cần `order.status` cuối cùng, API tra cứu order + change feed có thể quan trọng hơn replay từng notification. Nhưng nếu ERP cần phát sinh **một chứng từ cho từng payment capture**, phải giữ identity và idempotency của từng business event; snapshot cuối không chứa đủ lịch sử chứng từ.
+If ERP needs only final `order.status`, an order lookup API plus change feed may matter more than replaying individual notifications. Conversely, if ERP must generate **one accounting document per payment capture**, event identity and idempotency must hold per business event; final snapshots lose intermediate captures.
 
-## 4. Phân biệt sự kiện nghiệp vụ, lần giao và yêu cầu gửi lại
+## 4. Distinguishing Business Event, Delivery Attempt, and Replay Request
 
-Một event có thể được giao nhiều lần:
+One event can be delivered multiple times:
 
 ~~~text
 Business event:
@@ -109,21 +109,21 @@ Manual replay attempt:
   result = 204 No Content
 ~~~
 
-| Định danh | Ý nghĩa | Có thay đổi khi retry/replay? |
+| Identifier | Meaning | Changes on retry/replay? |
 | --- | --- | --- |
-| `eventId` | Danh tính của một **sự kiện nghiệp vụ** | Thường **giữ nguyên** |
-| `deliveryId` | Danh tính của một lần gửi HTTP | **Mới** cho mỗi attempt |
-| `subscriptionId` | Kênh/cấu hình nhận của đối tác | Giữ theo subscription |
-| `resourceId` | Tài nguyên được nhắc đến | Không đổi vì giao lại event |
-| `resourceVersion` | Mốc trạng thái nguồn được event nói tới | Giữ theo event |
-| `occurredAt` | Lúc sự kiện nghiệp vụ xảy ra | Giữ theo event |
-| `sentAt` / signature timestamp | Lúc tạo một lần gửi | Có thể đổi mỗi attempt |
+| `eventId` | Identity of one **business event** | Usually **unchanged** |
+| `deliveryId` | Identity of one HTTP send attempt | **New** per attempt |
+| `subscriptionId` | Partner's receiving channel/config | Fixed per subscription |
+| `resourceId` | Referenced resource | Unchanged across redeliveries |
+| `resourceVersion` | Source state version referenced by the event | Fixed per event |
+| `occurredAt` | When the business event happened | Fixed per event |
+| `sentAt` / signature timestamp | When an attempt was dispatched | May change per attempt |
 
-**Dedup business effects phải dựa trên identity phù hợp của event hoặc operation**, không dựa trên delivery attempt ID. Nếu dùng `deliveryId` để chống ghi trùng, một lần gửi lại sẽ có ID mới và lại kích hoạt nghiệp vụ.
+**Deduplicating business effects must rely on the event or operation identity**, never on the delivery attempt ID. Deduplicating by `deliveryId` lets retries generate fresh IDs and execute business logic twice.
 
-## 5. Thiết kế envelope sự kiện đủ để khôi phục
+## 5. Designing an Event Envelope Rich Enough for Recovery
 
-Ví dụ payload:
+Payload example:
 
 ~~~json
 {
@@ -144,54 +144,54 @@ Ví dụ payload:
 }
 ~~~
 
-Những thành phần quan trọng:
+Key components:
 
-- `eventId` để dedup/replay và tra cứu delivery.
-- `eventType` cho dispatch và chính sách subscription.
-- `eventVersion` để giải mã payload qua các thay đổi hợp đồng.
-- `tenantId` / `subscriptionId` để ràng buộc phạm vi, **sau xác minh**, không phải bằng chứng quyền tự thân.
-- `resource.id` và `resource.version` để đối soát, xử lý out-of-order.
-- `occurredAt` là thời điểm sự kiện, **không phải** timestamp của lần gửi HTTP.
-- `data` là thông tin tối thiểu theo nhu cầu; có thể mang full snapshot, delta hoặc chỉ reference.
+- `eventId` for deduplication, replay, and delivery tracking.
+- `eventType` for dispatching and subscription filtering.
+- `eventVersion` for decoding payloads across contract evolution.
+- `tenantId` / `subscriptionId` for scope binding **after verification**, never self-proving authority.
+- `resource.id` and `resource.version` for reconciliation and out-of-order protection.
+- `occurredAt` is event time, **not** the HTTP delivery timestamp.
+- `data` holds minimal required details: full snapshot, delta, or reference.
 
-Không có một envelope phổ quát bắt buộc cho mọi webhook. Contract phải giải thích **trường nào ổn định**, field nào optional, event ID unique trong phạm vi nào và version nào được hỗ trợ.
+No single universal envelope fits every webhook. The contract must explain **which fields are stable**, which are optional, event ID uniqueness scope, and supported versions.
 
-## 6. Chọn reference event, delta event hay snapshot event?
+## 6. Choosing Reference, Delta, or Snapshot Events
 
-Có ba kiểu phổ biến:
+Three common patterns:
 
-| Kiểu | Ví dụ | Điểm mạnh | Rủi ro |
+| Style | Example | Strengths | Risks |
 | --- | --- | --- | --- |
-| **Reference-only** | `{eventId, orderId, version}` | Ít PII, payload nhỏ; receiver GET nguồn | Cần API readback; nguồn có thể đổi trước khi GET |
-| **Delta** | `{changedFields:{status:"confirmed"}}` | Tiết kiệm bandwidth, thể hiện chuyển đổi | Cần xử lý thứ tự/gap; không thể bắt đầu khi mất state |
-| **Snapshot** | `{order:{id,status,...},version}` | Có đủ data tại event version | Payload lớn, PII, có thể stale |
-| **Hybrid** | Reference + vài field quan trọng | Cân bằng nhu cầu nhanh và đối soát | Cần ràng buộc phiên bản/nguồn |
+| **Reference-only** | `{eventId, orderId, version}` | Minimal PII, small payload; receiver GETs source | Needs readback API; source may mutate before GET |
+| **Delta** | `{changedFields:{status:"confirmed"}}` | Saves bandwidth; shows transitions | Requires ordering/gap handling; cannot bootstrap without prior state |
+| **Snapshot** | `{order:{id,status,...},version}` | Self-contained data at event version | Large payloads, PII exposure, potential staleness |
+| **Hybrid** | Reference + a few key fields | Balances speed and reconciliation | Needs version/source binding |
 
-Không phải webhook nào cũng nên chứa object đầy đủ. Với thanh toán, việc đưa số tài khoản, địa chỉ hoặc token vào event chỉ để “receiver tiện dùng” có thể vi phạm data minimization.
+Not every webhook should carry the full object. In payments, stuffing bank accounts, addresses, or tokens into events merely for "receiver convenience" violates data minimization.
 
-### Receiver không được suy từ event mà nó không có quyền hiểu
+### Receivers must not guess from events they cannot interpret
 
-Một sự kiện `order.updated` chỉ nói “đã cập nhật” không tự khẳng định `status=confirmed`. Khi thiếu dữ liệu, receiver phải tra cứu authoritative API hoặc đưa vào hàng chờ chứ không tự đoán trạng thái.
+An `order.updated` event stating only "updated" never implies `status=confirmed`. When data is missing, query the authoritative API or hold/reconcile rather than guessing state.
 
-## 7. Threat model: nguồn gửi giả, body bị sửa và replay
+## 7. Threat Model: Spoofed Senders, Tampered Bodies, and Replays
 
-Những mối đe dọa cơ bản:
+Core threats:
 
-- Kẻ biết callback URL gửi `POST` giả `order.paid`.
-- Request thật bị thay body trên đường đi hoặc bởi một proxy không tin cậy.
-- Một payload từng hợp lệ được gửi lại để tạo side effect trùng.
-- Khóa ký lộ từ log, source control hoặc cấu hình.
-- Đối tác A dùng credential/subscription của B, lộ event chéo tenant.
-- Một callback URL được đăng ký tới private network, tạo SSRF từ sender.
-- Webhook có body rất lớn khiến receiver cạn RAM hoặc CPU.
-- Handler trả `2xx` trước khi ghi inbox rồi crash, làm event biến mất.
-- Schema version lạ bị hiểu như một trạng thái cho phép thanh toán/hoàn tiền.
+- An attacker who knows the callback URL sends a forged `POST` claiming `order.paid`.
+- A genuine request's body is altered in transit or by an untrusted proxy.
+- A previously valid payload is replayed to trigger duplicate effects.
+- Signing keys leak from logs, source control, or config.
+- Partner A uses B's credentials/subscription, exposing cross-tenant events.
+- A callback URL points to a private network, causing SSRF from the sender.
+- Huge webhook bodies exhaust receiver RAM or CPU.
+- Handler returns `2xx` before persisting to inbox, then crashes, losing the event.
+- Unknown schema versions get misread as permission to pay or refund.
 
-**TLS là cần thiết cho bảo mật kênh**, nhưng URL HTTPS riêng không chứng minh request đến từ provider thật. Một kẻ ngoài vẫn có thể gọi callback HTTPS nếu biết URL. Phải xác thực thông điệp hoặc kênh theo một hợp đồng rõ.
+**TLS secures the transport channel**, yet an HTTPS URL alone never proves a request came from the real provider. Anyone knowing the URL can call HTTPS. Authenticate the message or channel under an explicit contract.
 
-## 8. Xác minh chữ ký: nên ký chính xác những byte nào?
+## 8. Signature Verification: Exactly Which Bytes Should Be Signed?
 
-Ví dụ chính sách HMAC-SHA256:
+Example HMAC-SHA256 policy:
 
 ~~~text
 signed_input =
@@ -203,7 +203,7 @@ signature = HMAC_SHA256(subscription_secret, signed_input)
 header = X-Webhook-Signature: v1=<hex_digest>
 ~~~
 
-Header minh họa:
+Illustrative request:
 
 ~~~http
 POST /callbacks/orders HTTP/1.1
@@ -217,11 +217,11 @@ X-Webhook-Signature: v1=<hex_hmac_sha256>
 {"eventId":"evt_717","eventType":"order.confirmed","tenantId":"org_a"}
 ~~~
 
-**Tất cả tên header và quy tắc ký ở đây là hợp đồng mẫu**, không phải chuẩn webhook chung. Mục đích thêm delivery ID vào chuỗi ký là bảo vệ cả danh tính attempt truyền qua header; timestamp bị thay sẽ làm chữ ký không hợp lệ. `X-Webhook-Key-Id` là selector để tìm khóa được cấp cho **subscription đã biết** — không được chọn khóa tùy tiện trên toàn hệ thống chỉ vì client gửi ID.
+**All header names and signing formats here are illustrative contracts**, not a universal webhook standard. Including `deliveryId` in the signed input protects header-borne attempt identity; altering the timestamp invalidates the signature. `X-Webhook-Key-Id` selects a key provisioned for **the known subscription** — never blindly look up arbitrary key IDs system-wide from caller headers.
 
-### Vì sao ký raw bytes thay vì parse rồi serialize JSON?
+### Why sign raw bytes instead of parsed-and-reserialized JSON?
 
-Hai JSON cùng ý nghĩa có thể có byte khác nhau:
+Two semantically identical JSON payloads have different bytes:
 
 ~~~json
 {"a":1,"b":2}
@@ -231,63 +231,64 @@ Hai JSON cùng ý nghĩa có thể có byte khác nhau:
 { "b": 2, "a": 1 }
 ~~~
 
-Khoảng trắng, thứ tự key, escaped Unicode, newline và số dạng `1`/`1.0` có thể thay đổi. Nếu provider ký payload gốc nhưng receiver parse/serialize rồi xác minh, chữ ký sẽ fail dù dữ liệu “trông giống”. **Xác minh trước khi biến đổi body**, trên raw bytes đúng theo hợp đồng.
+Whitespace, key ordering, escaped Unicode, newlines, and numeric formatting like `1` vs. `1.0` can shift. If the provider signs original bytes while the receiver parses and re-serializes before verifying, signatures fail on "identical-looking" data. **Verify before transforming the body**, over the exact raw bytes specified by the contract.
 
-## 9. Luồng xác minh trên receiver trước khi xử lý nghiệp vụ
+## 9. Receiver Verification Flow Before Business Processing
 
 ~~~mermaid
 flowchart TD
-    A["Nhận HTTP POST"] --> B{"HTTPS, path và giới hạn kích thước hợp lệ?"}
-    B -->|"Không"| X["Từ chối sớm"]
-    B -->|"Có"| C["Lấy raw body + signed headers"]
-    C --> D{"Subscription và key ID được cấu hình?"}
-    D -->|"Không"| X
-    D -->|"Có"| E{"Timestamp trong replay window?"}
-    E -->|"Không"| X
-    E -->|"Có"| F["Tính HMAC trên raw bytes"]
-    F --> G{"Constant-time compare đúng?"}
-    G -->|"Không"| X
-    G -->|"Có"| H["Parse JSON + schema/version"]
-    H --> I{"Tenant và event type được phép?"}
-    I -->|"Không"| X
-    I -->|"Có"| J["Atomic insert durable inbox"]
-    J --> K{"Đã commit?"}
-    K -->|"Không"| Y["Trả lỗi tạm thời, không ack"]
-    K -->|"Có"| L["2xx ack + xử lý async"]
+    A["Receive HTTP POST"] --> B{"HTTPS, path, and size limits valid?"}
+    B -->|"No"| X["Reject early"]
+    B -->|"Yes"| C["Read raw body + signed headers"]
+    C --> D{"Subscription and key ID configured?"}
+    D -->|"No"| X
+    D -->|"Yes"| E{"Timestamp within replay window?"}
+    E -->|"No"| X
+    E -->|"Yes"| F["Compute HMAC over raw bytes"]
+    F --> G{"Constant-time compare matches?"}
+    G -->|"No"| X
+    G -->|"Yes"| H["Parse JSON + schema/version"]
+    H --> I{"Tenant and event type permitted?"}
+    I -->|"No"| X
+    I -->|"Yes"| J["Atomic insert into durable inbox"]
+    J --> K{"Committed?"}
+    K -->|"No"| Y["Return transient error, do not ack"]
+    K -->|"Yes"| L["2xx ack + async processing"]
 ~~~
 
-Thứ tự trên là **một phương án an toàn minh họa**. Cần giới hạn input trước khi xử lý mật mã tốn tài nguyên. Sau xác minh mật mã vẫn phải kiểm tra **authorization/tenant/schema**; chữ ký chứng minh sở hữu khóa, không tự chứng minh mọi thao tác có quyền với mọi resource.
+This order represents **one illustrative safe pattern**. Enforce size/input bounds before costly cryptographic work. Even after cryptographic verification, check **authorization, tenant, and schema**; a valid signature proves key possession, not permission for arbitrary resources.
 
-### Một chữ ký đúng nhưng business event sai vẫn phải bị từ chối/đưa vào xử lý lỗi
+### Valid signature with invalid business event must still be rejected/quarantined
 
-Ví dụ sender hợp lệ gửi `eventType` không nằm trong subscription, event version không hỗ trợ, hoặc resource thuộc tenant khác. Phải có chính sách rõ, không silently dùng event ấy để cập nhật sai trạng thái.
+For example, an authentic sender emits an `eventType` outside the subscription, an unsupported version, or another tenant's resource. Define explicit policies rather than silently applying corrupt updates.
 
-## 10. Replay window và clock skew không thay thế idempotency
+## 10. Replay Windows and Clock Skew Do Not Replace Idempotency
 
-Timestamp trong chữ ký giúp ngăn kẻ dùng payload cũ từ nhiều ngày trước. Receiver có thể dùng một tolerance minh họa là **5 phút**:
+Signed timestamps block attackers from replaying payloads days later. Receivers can apply an illustrative tolerance of **5 minutes**:
 
 ~~~text
 abs(receiver_now - signed_timestamp) <= allowed_skew
 ~~~
 
-Nhưng nếu payload được gửi lại **trong 5 phút**, timestamp vẫn hợp lệ. Vì vậy còn cần:
+However, replaying a payload **within 5 minutes** still passes the timestamp check. You also need:
 
-- Replay/attempt ID tracking nếu phải chặn cùng HTTP delivery lặp trong cửa sổ.
-- **Event-level dedup** để không áp cùng business event lần hai.
-- **Resource version guard** để không cho event cũ làm state quay ngược.
-- Unique constraints/transaction để business side effects không nhân đôi.
-- Alert nếu một request đã dùng lại bất thường.
+- Replay/attempt ID tracking if blocking repeated HTTP deliveries inside the window.
+- **Event-level deduplication** so the same business event never applies twice.
+- **Resource version guards** so stale events never roll state backward.
+- Unique constraints/transactions so business side effects never duplicate.
+- Alerts on abnormal request replays.
 
-### Thời gian sự kiện khác thời gian gửi
+### Event time differs from send time
 
-Một event `occurredAt` cách đây một tuần vẫn có thể được provider **gửi lại hợp lệ hôm nay**. Nếu provider tạo delivery timestamp/chữ ký **mới** cho mỗi replay, receiver không nên từ chối chỉ vì `occurredAt` cũ. Hãy xác minh `X-Webhook-Timestamp` theo window và xử lý `occurredAt` theo semantics nghiệp vụ/retention riêng.
+An event with `occurredAt` from last week can still be **validly replayed today**. When the provider generates a **fresh** delivery timestamp and signature per replay attempt, receivers must not reject solely on old `occurredAt`. Validate `X-Webhook-Timestamp` against the replay window and evaluate `occurredAt` per business/retention semantics.
 
-### Không nới timestamp vô hạn để hỗ trợ replay
+### Never stretch timestamps indefinitely to accommodate replays
 
-Giải pháp đúng là **ký lại attempt khi replay**, không tăng cửa sổ chống replay lên 30 ngày. Cửa sổ dài khiến các payload/credentials bị lộ có thể bị sử dụng lại lâu hơn.
-## 11. Ví dụ xác minh HMAC-SHA256 trên raw body
+The right solution is **re-signing attempts on replay**, not stretching replay windows to 30 days. Long windows widen the window for leaked payloads/credentials to be abused.
 
-Python minh họa một verifier **thuần**, nhận raw bytes, headers đã được framework chuẩn hóa an toàn và secret **đã được chọn đúng subscription/key ID**:
+## 11. Example HMAC-SHA256 Verification Over Raw Bytes
+
+Python illustrating a **pure** verifier receiving raw bytes, safely framework-normalized headers, and a secret **already scoped to the verified subscription/key ID**:
 
 ~~~python
 import hashlib
@@ -331,92 +332,92 @@ def verify_delivery(
     return hmac.compare_digest(expected_digest, supplied_digest)
 ~~~
 
-Mã này là **skeleton giáo dục**, không phải SDK production hoàn chỉnh. Nó cố ý tách việc tìm secret ra khỏi hàm để không vô tình nhận một `keyId` bất kỳ rồi chọn khóa thuộc đối tác khác. Trong triển khai thực cần thêm:
+This is an **educational skeleton**, not a full production SDK. It intentionally keeps secret lookup outside the function so it cannot blindly accept an arbitrary `keyId` pointing to another partner's key. Production implementations must also add:
 
-- Đọc raw body **trước** khi JSON parsing, gzip/body transformation hoặc charset conversion không nằm trong hợp đồng ký.
-- Quy tắc xử lý duplicate headers và canonicalization của proxy/framework; không ghép giá trị mâu thuẫn tùy ý.
-- Khóa theo `subscriptionId`/`keyId` đã cấu hình tin cậy, giới hạn rotation window và access.
-- Giới hạn kích thước body, số header, tốc độ callback và nguồn lỗi.
-- Bảo đảm `now_unix_seconds` lấy từ clock đủ chính xác; độ lệch chấp nhận hữu hạn.
-- Xác minh event schema, tenant, event type, resource scope **sau khi** chữ ký đúng.
-- Chống replay/dedup trong durable store, không chỉ kiểm tra thời gian.
-- Test vector do **hai bên** cung cấp để tránh mismatch ký body/format.
-- Ở Python cũ hơn, `str.removeprefix` có thể không có; cần chỉnh mã theo runtime.
+- Reading raw bytes **before** JSON parsing, decompression/body transforms, or charset conversions outside the signing contract.
+- Handling duplicate headers and proxy/framework canonicalization safely without merging conflicting values.
+- Scoping keys by trusted `subscriptionId`/`keyId`, rotation windows, and access controls.
+- Capping body size, header counts, callback rate, and error amplification.
+- Ensuring `now_unix_seconds` comes from an accurate clock with bounded skew.
+- Verifying event schema, tenant, event type, and resource scope **after** signature validation.
+- Durable replay/dedup storage beyond timestamp checks.
+- Shared test vectors across **both sides** to prevent body/format mismatches.
+- On older Python versions lacking `str.removeprefix`, adapt accordingly.
 
-Không so chuỗi hash bằng toán tử `==` nếu thư viện có hàm so sánh constant-time phù hợp. HMAC-SHA256 là mật mã xác thực đối xứng; độ tin cậy còn phụ thuộc **secret entropy, isolation, rotation và cách cấp phát**.
+Never compare hash strings with `==` when constant-time comparison is available. HMAC-SHA256 is symmetric authentication; security still depends on **secret entropy, isolation, rotation, and provisioning**.
 
-## 12. HMAC, chữ ký bất đối xứng và mTLS: chọn theo bối cảnh
+## 12. HMAC, Asymmetric Signatures, and mTLS: Choosing by Context
 
-| Cơ chế | Cách xác minh | Điểm mạnh | Điều phải chú ý |
+| Mechanism | How verification works | Strengths | Things to watch |
 | --- | --- | --- | --- |
-| HMAC-SHA256 | Receiver và provider cùng giữ secret | Dễ triển khai, latency thấp | Hai bên giữ khóa bí mật; rotation và phân tách subscription |
-| Ed25519/RSA-PSS hoặc cơ chế bất đối xứng phù hợp | Provider giữ private key, receiver giữ public key | Receiver không cần secret có thể ký giả | Public key distribution, key ID, algorithm agility |
-| mTLS | TLS client certificate được xác minh trong handshake | Xác thực kết nối, tích hợp tốt cho partner/enterprise | Hạ tầng proxy/load balancer, certificate rotation |
-| Private network/VPN + TLS | Giảm mặt phẳng tiếp xúc mạng | Bảo vệ đường truyền | Không thay thế message-level auth hoặc authorization |
-| IP allowlist | Hạn chế một số nguồn IP | Lớp hỗ trợ | IP có thể đổi/chia sẻ qua proxy; không đủ làm chứng cứ nguồn |
+| HMAC-SHA256 | Receiver and provider share a secret | Easy to implement, low latency | Both sides hold signing secrets; rotation and subscription isolation |
+| Ed25519 / RSA-PSS or similar asymmetric scheme | Provider holds private key; receiver holds public key | Receivers hold no forging secret | Public key distribution, key IDs, algorithm agility |
+| mTLS | TLS client certificate verified in handshake | Channel-level auth; common in enterprise/partner setups | Proxy/load balancer termination, certificate rotation |
+| Private network / VPN + TLS | Shrinks network exposure | Protects transport | Does not replace message-level auth or authorization |
+| IP allowlist | Restricts source IP ranges | Defense-in-depth layer | IPs shift or share proxies; insufficient proof alone |
 
-**Không nên coi một mechanism loại trừ các cơ chế khác**. Ví dụ mTLS xác thực kênh nhưng raw-body HMAC vẫn hữu ích để chứng minh tính toàn vẹn ở tầng ứng dụng nếu webhook đi qua các proxy/queue. Ngược lại, chữ ký hợp lệ không tự bảo vệ dữ liệu khỏi lộ trên network; HTTPS vẫn cần thiết.
+**Do not treat mechanisms as mutually exclusive.** For instance, mTLS authenticates the channel while raw-body HMAC proves application-layer integrity across proxies/queues. Conversely, valid signatures do not encrypt payloads on the wire; HTTPS remains necessary.
 
-### Ngăn algorithm confusion
+### Preventing algorithm confusion
 
-Nếu header có `v1=...` hoặc `alg=...`, không cho caller tự chọn algorithm yếu hơn hoặc `none`. Server phải có **allowlist các phiên bản scheme được cấu hình**; mỗi phiên bản ký phải được mô tả, test và deprecate rõ.
+If headers declare `v1=...` or `alg=...`, never let callers downgrade to weaker algorithms or `none`. Maintain an **explicit allowlist of configured scheme versions**; document, test, and deprecate each version clearly.
 
-## 13. Bí mật theo subscription, rotation và thu hồi
+## 13. Per-Subscription Secrets, Rotation, and Revocation
 
-Một thiết kế có nhiều đối tác không nên dùng **một HMAC secret cho toàn bộ khách hàng**. Khi một đối tác bị lộ secret, việc dùng secret chung sẽ làm phạm vi ảnh hưởng lan sang đối tác khác.
+Multi-partner systems must never share **one HMAC secret across all customers**. If one partner leaks a secret, a shared secret compromises every other partner.
 
-### Quy tắc vòng đời
+### Lifecycle rules
 
-1. Tạo secret đủ entropy bằng nguồn sinh ngẫu nhiên bảo mật.
-2. Ràng buộc secret với subscription và môi trường (sandbox/prod).
-3. Hiển thị secret qua kênh cấp phát phù hợp, không thường xuyên đưa lại plaintext.
-4. Lưu ở secret manager/credentials store; hạn chế quyền đọc.
-5. Khóa không xuất hiện trong logs, crash dumps, analytics hoặc URL.
-6. Có `keyId` hoặc cách định danh version để rollover.
-7. Trong giai đoạn rotation, cho phép **một số key version hợp lệ** theo chính sách thời gian.
-8. Sau cutoff, revoke key cũ; xác minh receiver không còn chấp nhận.
-9. Có quy trình xử lý compromise: revoke sớm, phát lại notifications nếu cần và audit.
-10. Chỉ dùng test secrets với sandbox, không copy key production.
+1. Generate secrets with sufficient entropy from a cryptographically secure RNG.
+2. Scope secrets strictly to subscription and environment (sandbox/prod).
+3. Reveal secrets through a secure provisioning channel; avoid repeatedly returning plaintext.
+4. Store in a secret manager/vault with restricted read access.
+5. Never expose keys in logs, crash dumps, analytics, or URLs.
+6. Attach `keyId` or version identifiers for clean rollover.
+7. During rotation, accept **multiple valid key versions** within a bounded overlap window.
+8. After cutoff, revoke old keys and verify receivers reject them.
+9. Maintain a compromise playbook: emergency revocation, notification replays if needed, and audits.
+10. Keep sandbox test secrets strictly separate from production keys.
 
-### Ví dụ rotation
+### Rotation example
 
 ~~~mermaid
 sequenceDiagram
     participant P as Provider
     participant R as Partner
-    P->>R: Cấp key v2 qua kênh quản trị an toàn
-    R->>R: Cấu hình v1 + v2 trong overlap window
-    P->>R: Delivery ký bằng v2
-    R-->>P: Ack sau khi verify v2
-    Note over P,R: Đo và xác minh việc chuyển đổi
-    P->>R: Ngừng dùng v1 sau cutoff
+    P->>R: Provision v2 key via secure admin channel
+    R->>R: Configure v1 + v2 during overlap window
+    P->>R: Sign deliveries with v2
+    R-->>P: Ack after verifying v2
+    Note over P,R: Measure and confirm cutover
+    P->>R: Retire v1 after cutoff
     R->>R: Revoke v1
 ~~~
 
-**Không đồng nghĩa “chấp nhận mọi key mãi mãi để tránh gián đoạn”.** Overlap window phải hữu hạn và được đo; khi mất khóa, phải có cách thu hồi khẩn cấp.
+**Overlap does not mean "accept all keys forever to avoid downtime."** Keep overlap windows finite and measured; support emergency revocation on compromise.
 
-### Replay cần chữ ký mới
+### Replays need fresh signatures
 
-Provider có thể giữ event payload gốc nhưng ký lại mỗi delivery attempt bằng key còn hiệu lực. Một event phát sinh trước rotation vẫn có thể được gửi lại sau rotation nếu contract cho phép; receiver dùng key của **lần giao hiện tại**, không phải secret lịch sử không còn hợp lệ.
+The provider may keep the original event payload while re-signing each delivery attempt with a currently active key. Events created prior to rotation can still be replayed post-rotation if allowed by contract; receivers verify using **the current delivery's key**, not expired historical secrets.
 
-## 14. Bảo vệ endpoint nhận webhook trước input không tin cậy
+## 14. Protecting the Webhook Receiver Against Untrusted Input
 
-Ngay cả webhook đã ký đúng cũng có thể mang dữ liệu lỗi hoặc quá lớn; một secret bị lộ làm tình huống tệ hơn. Receiver cần:
+Even a validly signed webhook can carry malformed or oversized data; a leaked secret worsens the blast radius. Receivers need:
 
-- HTTPS với TLS hợp lệ; redirect/host policy rõ.
-- Body/header size limits trước khi xử lý.
-- Timeout ngắn cho request; không gọi nhiều API đồng bộ trong request callback.
-- Validation JSON theo event type/version và giới hạn nested structure.
-- Không deserialize type động nguy hiểm hoặc chạy command từ body.
-- Chặn SSRF do payload chứa URL mà worker tự động fetch.
-- Giới hạn log và audit; không echo body chứa PII trong lỗi.
-- Dedupe bền vững; tránh in-memory set không tồn tại sau restart.
-- Phân biệt lỗi không thể xử lý vĩnh viễn với lỗi tạm thời.
-- Tách endpoint authentication khỏi business authorization: tenant/event scope vẫn phải kiểm tra.
+- HTTPS with valid TLS; clear redirect and host rules.
+- Body and header size limits prior to heavy work.
+- Short request timeouts; avoid chaining synchronous downstream API calls inside callbacks.
+- JSON validation per event type/version with depth limits.
+- Zero unsafe dynamic deserialization or command execution from payloads.
+- SSRF defenses if workers fetch URLs found in payloads.
+- Bounded logging and audits; never echo PII payloads in error responses.
+- Durable deduplication; avoid in-memory sets lost on restart.
+- Clear separation between permanent unprocessable errors and transient failures.
+- Separation of endpoint authentication from business authorization: always verify tenant/event scope.
 
-### Callback URL phía provider cũng có bề mặt SSRF
+### Provider-side callback URLs are also an SSRF surface
 
-Provider cho đối tác đăng ký `callbackUrl` có thể bị lợi dụng để gọi địa chỉ private network hoặc metadata service:
+Letting partners register `callbackUrl` can be abused to probe private networks or metadata endpoints:
 
 ~~~json
 {
@@ -424,28 +425,28 @@ Provider cho đối tác đăng ký `callbackUrl` có thể bị lợi dụng đ
 }
 ~~~
 
-Cần validate HTTPS, domain/ownership, DNS/IP ranges, redirects và egress policy bằng kỹ thuật chống SSRF thích hợp, đồng thời kiểm tra **địa chỉ đã resolve tại thời điểm kết nối**. Không chỉ dùng regex “URL chứa https” hoặc kiểm tra hostname một lần tại lúc đăng ký rồi mặc nhiên an toàn mãi.
+Validate HTTPS, domain/ownership, DNS/IP ranges, redirects, and egress policies with proper SSRF guards — checking **resolved IP addresses at connection time**. Never rely solely on regex checks for `https` or single-time registration lookups.
 
 ### Ownership challenge
 
-Có thể xác minh đối tác kiểm soát callback URL thông qua challenge/verification flow trước khi cho phép subscription. Nhưng **đã verify URL không thay thế chữ ký của từng event**.
+Verify partner control over a callback URL via a challenge/verification handshake before activating subscriptions. However, **verifying URL ownership never replaces per-event signatures**.
 
-## 15. HTTP acknowledgment: trả `2xx` khi nào?
+## 15. HTTP Acknowledgment: When to Return `2xx`?
 
-Một lựa chọn an toàn cho delivery “at-least-once, receiver durable acceptance”:
+A safe option for "at-least-once delivery with durable receiver acceptance":
 
 ~~~text
-POST đến
-  → kiểm tra signature + authorization + schema
+POST arrives
+  → verify signature + authorization + schema
   → INSERT inbox UNIQUE(subscriptionId, eventId)
   → COMMIT
   → HTTP 204 No Content
-  → background worker áp nghiệp vụ
+  → background worker applies business update
 ~~~
 
-Với contract này, `204` nghĩa **receiver đã chấp nhận thông báo bền vững** hoặc đã biết nó là event trùng được ghi trước. Nó **không có nghĩa ERP đã cập nhật xong**.
+Under this contract, `204` means **the receiver durably persisted the notification** or confirmed it was already recorded. It **does not mean ERP finished updating**.
 
-### Vì sao không ack trước khi commit?
+### Why never ack before commit?
 
 ~~~mermaid
 sequenceDiagram
@@ -453,20 +454,21 @@ sequenceDiagram
     participant R as Receiver
     participant D as Inbox DB
     S->>R: POST signed event
-    R-->>S: 204 ACK quá sớm
+    R-->>S: 204 premature ACK
     R->>D: INSERT event
-    Note over R,D: Receiver crash trước commit
-    Note over S: Sender tưởng đã giao thành công
+    Note over R,D: Receiver crashes before commit
+    Note over S: Sender assumes delivery succeeded
 ~~~
 
-Nếu sender không retry một delivery đã nhận `204`, event có thể mất khỏi receiver. Chỉ ack sau khi dữ liệu đã durable theo semantics hợp đồng.
+Because the sender stops retrying after `204`, crashing before commit loses the event silently. Ack only after durable receipt per contract semantics.
 
-### Vì sao không chờ toàn bộ ERP workflow?
+### Why not wait for the entire ERP workflow?
 
-Một handler chờ database, external ERP và email xong có thể mất nhiều giây, khiến sender timeout dù receiver đã thực hiện side effect. Điều đó tăng duplicate deliveries. Durable inbox + async worker tạo ranh giới xử lý rõ, giảm request latency.
-## 16. Thiết kế inbox idempotent bằng ràng buộc bền vững
+Waiting on databases, external ERPs, and emails takes seconds and triggers sender timeouts even after side effects ran — multiplying duplicate deliveries. Durable inbox + async workers establish a clean boundary and low callback latency.
 
-Schema minh họa (cần điều chỉnh theo database):
+## 16. Designing an Idempotent Inbox with Durable Constraints
+
+Illustrative schema (adapt per database):
 
 ~~~sql
 CREATE TABLE webhook_inbox (
@@ -483,25 +485,25 @@ CREATE TABLE webhook_inbox (
 );
 ~~~
 
-Ràng buộc `PRIMARY KEY (subscription_id, event_id)` là ví dụ theo **uniqueness scope được provider công bố**. Nếu event IDs chỉ unique theo tenant+provider, khóa phải có các chiều đó. Không ép tất cả hệ thống cùng một primary key schema.
+`PRIMARY KEY (subscription_id, event_id)` reflects **the provider's published uniqueness scope**. If event IDs are unique only per tenant+provider, adjust the key accordingly. Never force one primary key across all systems blindly.
 
-### Xử lý insert trùng
+### Handling duplicate inserts
 
 ~~~text
 BEGIN
-  INSERT inbox event nếu chưa tồn tại
-  Hoặc xác định event đã tồn tại với payload digest khớp
+  INSERT inbox event if not present
+  Or confirm existing event with matching payload digest
 COMMIT
-→ 204 nếu durable và hợp lệ
+→ 204 if durable and valid
 ~~~
 
-Nếu event ID cũ nhưng payload mới/mâu thuẫn, không silently ghi đè. Ghi security/contract alert và áp policy lỗi phù hợp. Nếu bảng chỉ lưu event ID mà không có payload/hash, phải có cơ chế truy vết để phát hiện bất thường khi cần.
+If an existing `eventId` arrives with a conflicting payload, never silently overwrite it. Raise a security/contract alert and apply error policy. If storing only IDs without payload digests, retain enough trace data to investigate anomalies.
 
-### Idempotency phải bao phủ business effects
+### Idempotency must cover business effects too
 
-Inbox unique tránh nhận cùng event hai lần vào hàng chờ, nhưng nếu worker retry sau khi đã ghi ERP mà trước khi mark processed, nó có thể áp side effect lần nữa. Business handler cũng cần **idempotent update, processed-event marker và transaction/outbox** ở ranh giới phù hợp.
+Unique inbox constraints block duplicate queuing, yet if a worker crashes after updating ERP and before marking the inbox row processed, retrying will fire again. Business handlers also require **idempotent updates, processed-event markers, and transactions/outboxes** at their boundaries.
 
-### Pseudocode nhận event sau xác minh
+### Pseudocode after verification
 
 ~~~python
 def receive_verified_event(db, event, raw_hash):
@@ -527,19 +529,19 @@ def receive_verified_event(db, event, raw_hash):
     return "accepted"
 ~~~
 
-Đây là mã giả, chưa xử lý đủ mọi race nếu chỉ SELECT rồi INSERT. Database phải có **unique constraint** và code xử lý unique conflict theo chính sách, không chỉ dựa vào check trước insert. Nếu re-delivery thay đổi metadata attempt ngoài body, hash so sánh nên là hash của **logical event payload được cam kết ổn định**, không phải HTTP headers của mỗi attempt.
+This pseudocode leaves out concurrent races if relying on SELECT-then-INSERT alone. The database must enforce a **unique constraint** and handle constraint violations explicitly. When redeliveries vary attempt-specific HTTP headers, hash the **stable committed logical event payload**, not transient delivery headers.
 
-## 17. Outbox ở provider: tránh mất sự kiện trước khi gửi
+## 17. Provider Outbox: Preventing Lost Events Before Dispatch
 
-Nếu Orders xử lý:
+If Orders executes:
 
 ~~~text
 UPDATE orders SET status='confirmed'
 COMMIT
-→ publish event lên queue
+→ publish event to queue
 ~~~
 
-và process crash **sau COMMIT trước publish**, order đã confirmed nhưng webhook không bao giờ được tạo. Một thiết kế phổ biến là **transactional outbox**:
+and crashes **after COMMIT before publish**, the order is confirmed yet no webhook ever fires. A common fix is a **transactional outbox**:
 
 ~~~sql
 BEGIN;
@@ -551,7 +553,7 @@ WHERE id = :order_id
   AND tenant_id = :tenant_id
   AND status = 'pending';
 
--- Chỉ ghi event nếu chuyển trạng thái thực sự thành công.
+-- Record event only if the state transition actually succeeded.
 INSERT INTO outbox_events (
     event_id, tenant_id, aggregate_id, event_type, payload
 )
@@ -562,32 +564,32 @@ VALUES (
 COMMIT;
 ~~~
 
-Đây là pseudocode SQL: triển khai thật phải kiểm tra **số hàng UPDATE thành công**, ràng buộc version/unique và đảm bảo INSERT outbox nằm trong **cùng transaction**. Nếu UPDATE không đổi trạng thái, không phát sự kiện giả. Outbox publisher có thể gửi lại sau restart; downstream vẫn phải dedup.
+This is SQL pseudocode: real code must verify **updated row count**, version/unique constraints, and keep the outbox INSERT inside **the exact same transaction**. If the UPDATE changes zero rows, emit no false event. Outbox publishers may redeliver after crashes, so downstream deduplication remains mandatory.
 
-### Không tuyên bố exactly-once transport
+### Never claim "exactly-once transport"
 
-Ngay cả khi outbox transaction đúng, delivery worker có thể gửi event thành công nhưng không ghi được acknowledgment do network. Gửi lại là hành vi hợp lý. **At-least-once delivery + idempotent processing** thường là mô hình thực tế hơn lời hứa “mỗi event chỉ được HTTP gửi đúng một lần”.
+Even with a transactional outbox, a delivery worker can deliver an event successfully and lose the network ACK. Retrying is proper behavior. **At-least-once delivery + idempotent processing** is far more realistic than promising "every event is HTTP-delivered exactly once."
 
-## 18. Retry policy theo từng nhóm kết quả
+## 18. Retry Policies by Outcome Class
 
-Provider cần quy định kết quả nào được retry:
+Providers must define which outcomes trigger retries:
 
-| Kết quả delivery | Nguyên nhân có thể | Chính sách gợi ý |
+| Delivery outcome | Likely cause | Suggested policy |
 | --- | --- | --- |
-| `2xx` sau commit inbox | Receiver đã chấp nhận | Mark delivered, không retry lần này |
-| Transport timeout/no response | Outcome chưa biết | Retry có giới hạn cùng event ID, delivery ID mới |
-| `500/502/503/504` | Receiver hoặc gateway đang lỗi | Retry có backoff/jitter |
-| `429 Too Many Requests` | Receiver quá quota | Tôn trọng `Retry-After` khi hợp lệ, trong budget |
-| `408 Request Timeout` | Lỗi chờ request | Có thể retry theo contract có giới hạn |
-| `400/422` do payload hợp lệ với provider nhưng receiver không hiểu | Schema/config mismatch | Alert/quarantine; retry vô hạn không giúp |
-| `401/403` | Signature/tenant/credential/config sai | Dừng/escalate theo chính sách; không biến thành storm |
-| `404/410` của callback URL | Endpoint mất hoặc bị gỡ | Đánh dấu subscription unhealthy, can thiệp |
-| TLS/cert validation failure | Config hoặc bảo mật đường truyền | Không bỏ qua TLS; alert/repair |
-| DNS/connect error | Network hoặc endpoint lỗi | Retry có giới hạn theo policy |
+| `2xx` after inbox commit | Receiver accepted | Mark delivered; stop retrying this delivery |
+| Transport timeout / no response | Unknown outcome | Bounded retry with same event ID, new delivery ID |
+| `500/502/503/504` | Receiver or gateway failing | Retry with backoff and jitter |
+| `429 Too Many Requests` | Receiver throttled | Honor valid `Retry-After` within budget |
+| `408 Request Timeout` | Request wait error | Bounded retry per contract |
+| `400/422` on provider-valid payload | Schema/config mismatch | Alert/quarantine; infinite retry won't help |
+| `401/403` | Signature/tenant/credential/config mismatch | Pause/escalate per policy; avoid retry storms |
+| `404/410` on callback URL | Endpoint gone or removed | Mark subscription unhealthy; intervene |
+| TLS/cert validation failure | Misconfig or security issue | Never bypass TLS; alert/repair |
+| DNS / connect error | Network or endpoint down | Bounded retry per policy |
 
-**Đây là chính sách thiết kế mẫu**, không phải HTTP tự quy định phải retry mọi mã này. Provider phải công bố số attempts/window, maximum delay, jitter, retryable statuses, behavior khi `Retry-After` vượt deadline và điều kiện dừng.
+**This is an illustrative design policy**, not an HTTP mandate to retry all these codes. Providers must publish attempt/window caps, max delays, jitter, retryable codes, behavior when `Retry-After` exceeds deadlines, and stop conditions.
 
-### Backoff ví dụ
+### Backoff example
 
 ~~~text
 attempt 1: immediate
@@ -599,11 +601,11 @@ attempt 5: 10min + jitter
 stop after delivery window / attempt cap
 ~~~
 
-Tránh tính backoff từ thời điểm xảy ra event mà bỏ qua thời gian chờ hàng đợi; giới hạn tổng attempt phải được theo dõi. Retry nên tôn trọng concurrency/rate quota của subscription để một đối tác lỗi không làm nghẽn mọi đối tác khác.
+Avoid calculating backoff purely from event occurrence time while ignoring queue wait; track total attempt budgets explicitly. Scope retries by per-subscription concurrency/rate quotas so one broken partner cannot starve others.
 
-## 19. Dead-letter và trạng thái delivery phải quan sát được
+## 19. Dead-Letter Queues and Observable Delivery States
 
-Khi hết retry window, event không nên “biến mất không dấu”. Provider có thể giữ trạng thái:
+When retry windows exhaust, events must not vanish silently. Providers can track:
 
 ~~~text
 QUEUED → DELIVERING → DELIVERED
@@ -612,7 +614,7 @@ QUEUED → DELIVERING → DELIVERED
                       ↘ DISABLED_BY_POLICY
 ~~~
 
-Một delivery record có thể có:
+A delivery record might look like:
 
 ~~~json
 {
@@ -630,20 +632,20 @@ Một delivery record có thể có:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `exhausted` nói **delivery tự động đã dừng**, không khẳng định receiver chưa nhận event (có thể đã commit inbox trước khi mất response).
-- DLQ/replay cần có **giới hạn truy cập theo subscription/tenant**, retention và audit.
-- Support/operator cần tìm theo event ID, delivery ID, callback, status, attempt timestamps.
-- Không lưu nguyên response body chứa secret/PII nếu không cần; log response code và error class đã redacted là đủ cho nhiều ca.
+- `exhausted` means **automated delivery stopped**, not that the receiver never got the event (an inbox commit may have happened before a dropped response).
+- DLQ/replay access must be **scoped by subscription/tenant**, retained properly, and audited.
+- Support/operators need lookups by event ID, delivery ID, callback, status, and attempt timestamps.
+- Avoid storing full response bodies containing secrets/PII; redacted status codes and error classes usually suffice.
 
-### Đừng trộn “replay event” với “tạo lại business event”
+### Never confuse "replaying an event" with "re-creating a business event"
 
-Replay chỉ nên **giao lại notification đã có danh tính**, không tạo thêm `order.confirmed` mới hay chạy lại nghiệp vụ tạo đơn ở provider.
+Replaying must **redeliver an existing notification with its original identity**, never generate a fresh `order.confirmed` or rerun order confirmation at the provider.
 
-## 20. Ordering: delivery order không phải business order
+## 20. Ordering: Delivery Order Is Not Business Order
 
-Một resource có các phiên bản:
+A resource progresses through versions:
 
 ~~~text
 Order ord_517:
@@ -652,57 +654,58 @@ Order ord_517:
   v13 cancelled
 ~~~
 
-Nhưng receiver có thể nhận `cancelled v13` trước `confirmed v12` do retries, queues hoặc workers song song.
+Due to retries, queues, or parallel workers, receivers can receive `cancelled v13` before `confirmed v12`.
 
-Nếu code làm:
+Naive code:
 
 ~~~text
 on webhook:
     erp.order.status = payload.data.status
 ~~~
 
-thì event `confirmed v12` đến muộn sẽ ghi đè `cancelled v13`. Cần:
+lets late `confirmed v12` overwrite `cancelled v13`. You need:
 
-- Version monotonic per resource hoặc cơ chế so sánh state hợp lệ.
-- Khi event version **cũ hơn hoặc bằng** bản đã áp, không làm state quay ngược.
-- Khi thấy gap version, có thể **hold/reconcile** thay vì tự suy luận những bước bị thiếu.
-- Nếu event type không tương ứng mọi lần tăng resource version, đừng suy từ `v13 - v11 = 2` rằng chắc chắn có hai webhook đã mất.
-- Nếu provider dùng nhiều partition, không giả định global ordering giữa các order khác nhau.
-- Với sự kiện không commutative như capture/refund, **đừng chỉ dùng last-write-wins timestamp** mà cần idempotent business ledger/transition.
+- Monotonic per-resource versions or valid state-transition checks.
+- Ignore or reject state regression when an incoming version is **less than or equal to** the applied version.
+- When detecting version gaps, **hold or reconcile** instead of guessing skipped transitions.
+- If non-subscribed event types also increment resource version, never infer from `v13 - v11 = 2` that two webhooks were definitely lost.
+- Across multiple partitions, never assume global ordering across distinct orders.
+- For non-commutative events like captures/refunds, **never use timestamp last-write-wins**; use idempotent business ledgers and transitions.
 
-### Không đánh đồng thời điểm ký với thứ tự nguồn
+### Never equate signing timestamp with source order
 
-`X-Webhook-Timestamp` là lúc gửi; event cũ replay hôm nay có thể có timestamp lớn hơn event mới nhận hôm qua. Sắp xếp theo timestamp ký sẽ làm state sai. Dùng **source version/sequence và semantics nghiệp vụ** nếu được công bố.
-## 21. “Không thấy webhook” không đủ để kết luận nó bị mất
+`X-Webhook-Timestamp` reflects send time; an old event replayed today has a newer send timestamp than a fresh event received yesterday. Ordering by delivery timestamp corrupts state. Use published **source versions/sequences and business semantics**.
 
-Có nhiều trạng thái khác nhau:
+## 21. "No Webhook Arrived" Does Not Prove It Was Lost
 
-1. Event chưa xảy ra ở nguồn.
-2. Event đã xảy ra nhưng outbox chưa được publish.
-3. Event đang trong queue hoặc chờ retry.
-4. Sender đã gửi, receiver chưa nhận do network.
-5. Receiver đã **nhận và commit**, nhưng acknowledgment bị mất.
-6. Inbox chứa event, worker ERP chưa xử lý.
-7. Worker đã xử lý nhưng downstream state chưa hội tụ.
-8. Event đã nằm trong DLQ sau khi hết retry.
-9. Event đã quá retention và không còn trong delivery history.
+Multiple distinct states exist:
 
-Mỗi trạng thái đòi cách quan sát và khôi phục khác nhau. Nếu callback `204` bị mất sau inbox commit, sender có thể báo `timeout` dù receiver đã có event. Việc gửi lại an toàn khi receiver idempotent, nhưng không giải thích được mọi khoảng trống.
+1. Event never happened at the source.
+2. Event committed, yet outbox has not dispatched.
+3. Event sits in queue or awaits retry.
+4. Sender dispatched; network dropped before receiver.
+5. Receiver **committed inbox**, yet acknowledgment dropped.
+6. Inbox holds event; ERP worker hasn't processed it yet.
+7. Worker processed it, yet downstream state hasn't converged.
+8. Event sits in DLQ after exhausting retries.
+9. Event aged past retention and left delivery history.
 
-### Ba tập cần phân biệt
+Each state requires different diagnostics and recovery. If a `204` drops post-inbox commit, the sender logs `timeout` even though the receiver has the event. Idempotent retries handle that cleanly, yet retries cannot heal multi-day gaps.
+
+### Four sets to distinguish
 
 ~~~text
-E = business events đã commit ở nguồn
-D = events sender đã thử giao/đã giao
-R = events receiver đã nhận bền vững
-A = events receiver đã áp thành công vào nghiệp vụ
+E = business events committed at source
+D = events sender attempted/delivered
+R = events receiver durably persisted
+A = events receiver successfully applied to business state
 ~~~
 
-Trong một cửa sổ thời gian, thường `A` là một tập con của `R`. Nhưng delivery attempts có thể lặp và status `delivered` ở provider không chứng minh event đã ở `A`. Để khôi phục, cần **so trạng thái hoặc lịch sử nguồn với trạng thái thực của receiver**, không chỉ đọc delivery logs.
+Within a window, `A` is typically a subset of `R`. Delivery retries repeat attempts, and provider `delivered` status never proves membership in `A`. Recovery requires **comparing authoritative source state/history against actual receiver state**, not merely reading delivery logs.
 
-## 22. Phát hiện khoảng trống bằng sequence, checkpoint và tín hiệu vận hành
+## 22. Detecting Gaps via Sequences, Checkpoints, and Operational Signals
 
-Một event log có thứ tự theo tenant/partition có thể cung cấp sequence:
+A tenant/partition-ordered event log can expose sequences:
 
 ~~~json
 {
@@ -714,22 +717,22 @@ Một event log có thứ tự theo tenant/partition có thể cung cấp sequen
 }
 ~~~
 
-Nếu receiver đã apply sequence 1056 rồi thấy 1058, nó có lý do kiểm tra `1057` **chỉ khi** provider đã cam kết sequence liên tiếp và đủ mọi event thuộc stream đó. Nếu sequence được phân phối thưa, có nhiều event types bị lọc, hoặc nhiều partitions độc lập, khoảng số không chứng minh mất event.
+If the receiver applied sequence 1056 and next sees 1058, it has reason to check `1057` **only if** the provider guarantees contiguous sequences across all events in that stream. If sequences are sparse, filtered by subscription, or split across partitions, numeric gaps alone do not prove dropped events.
 
-### Những tín hiệu bổ sung
+### Additional gap signals
 
-- Provider có delivery failures/retry exhausted cho subscription.
-- Receiver không có event mới lâu hơn ngưỡng, trong khi source `updatedAt` thay đổi.
-- Heartbeat/synthetic event không đến theo tần suất đã công bố.
-- Source watermark cao hơn durable applied checkpoint của receiver.
-- So sánh định kỳ số lượng/version resources giữa nguồn và ERP phát hiện sai lệch.
-- Hệ thống phát hiện event mới nhưng thiếu predecessor bắt buộc của một business state machine.
+- Provider logs delivery failures or exhausted retries for the subscription.
+- Receiver sees zero new events past a threshold while source `updatedAt` advances.
+- Expected heartbeat/synthetic events stop arriving on schedule.
+- Source watermark exceeds the receiver's durable applied checkpoint.
+- Periodic count/version audits between source and ERP detect drift.
+- System receives an event missing a mandatory predecessor in a business state machine.
 
-**Không có chuỗi số liên tiếp cũng không có nghĩa không mất thông báo.** Cần reconciliation định kỳ kể cả khi delivery nhìn có vẻ khỏe.
+**Lack of visible sequence gaps does not guarantee zero missed notifications.** Run periodic reconciliation even when deliveries look healthy.
 
-## 23. Thiết kế API đọc lại sự kiện (event history/catch-up)
+## 23. Designing an Event History / Catch-Up API
 
-Webhook là **push**; để recovery đáng tin, có thể bổ sung API **pull** có quyền truy cập:
+Webhooks are **push**; reliable recovery adds an authorized **pull** API:
 
 ~~~http
 GET /v1/order-events?cursor=opaque_1056&limit=100 HTTP/1.1
@@ -738,7 +741,7 @@ Authorization: Bearer <read-events-token>
 Accept: application/json
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -768,94 +771,95 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Các trường `sequence`, `streamWatermark` và tính liên tiếp phải được **provider thực sự bảo đảm**. Một API chỉ hỗ trợ `cursor` opaque mà không có sequence không nên để consumer tự suy ra các con số bên trong cursor.
+`sequence`, `streamWatermark`, and contiguity must be **genuinely guaranteed by the provider**. When an API exposes only opaque `cursor`s without sequences, consumers must never parse cursor internals to infer numbers.
 
-### Điều hợp đồng cần nói rõ
+### What the contract must clarify
 
-- Scope của stream: theo tenant, subscription, event type hay partition.
-- Order và cursor semantics; có thứ tự ổn định không?
-- Các event mới có thể xuất hiện giữa hai page không?
-- Cursor có được ràng buộc với filter, quyền và version không?
-- Retention và `cursor expired` được báo như thế nào?
-- Có bao gồm events đã bị filter khỏi webhook subscription không?
-- Có thể đọc sự kiện bị DLQ hoặc đã ack trước đó không?
-- Có thể tiếp tục từ checkpoint với giới hạn bất kỳ và retry không?
-- Có nguồn snapshot authoritative để resync khi history hết hạn không?
+- Stream scope: tenant, subscription, event type, or partition.
+- Ordering and cursor semantics; is order deterministic?
+- Can new events appear between pages?
+- Is the cursor bound to filters, permissions, and contract version?
+- Retention window and how `cursor expired` is signaled.
+- Does history include events filtered out of the webhook subscription?
+- Can callers read DLQ'd or previously acked events?
+- Can callers resume from checkpoints with arbitrary limits and retries?
+- Does an authoritative snapshot source exist when history expires?
 
-Đừng đưa toàn bộ event history nhạy cảm vào một endpoint list mà không có tenant/object-level authorization.
-## 24. Lưu checkpoint an toàn: nhận chưa phải đã áp
+Never expose sensitive event history on a list endpoint lacking strict tenant/object-level authorization.
 
-Một consumer đọc 100 events từ history rồi lưu ngay `nextCursor`, sau đó crash trước khi ghi ERP. Khi khởi động lại, nó tiếp tục từ cursor mới và **bỏ qua 100 events chưa xử lý**.
+## 24. Saving Checkpoints Safely: Received Is Not Applied
 
-### Sai lầm phổ biến
+A consumer fetches 100 events from history, immediately saves `nextCursor`, and crashes before updating ERP. On restart, it resumes from the new cursor and **silently skips 100 unprocessed events**.
+
+### Common mistake
 
 ~~~text
 fetch page 1057..1156
-save checkpoint = 1156     ← quá sớm
+save checkpoint = 1156     ← too early
 apply to ERP one by one
 crash at 1088
-restart from 1157          ← 1089..1156 bị bỏ lỡ
+restart from 1157          ← 1089..1156 missed
 ~~~
 
-### Thiết kế an toàn hơn
+### Safer design
 
-- Lưu events vào **durable inbox** trước khi nâng ingest checkpoint.
-- Hoặc xử lý business effects và checkpoint **atomically** trong cùng datastore/transaction khi kiến trúc cho phép.
-- Nếu không thể atomic xuyên systems, dùng idempotency/transactional outbox cùng recovery/reconciliation.
-- Chỉ coi checkpoint là đã applied khi những effects được cam kết thực sự durable.
-- Khi worker fail, giữ event ở trạng thái retryable/DLQ, không bỏ qua âm thầm.
-- Khi chạy lại có thể fetch trùng; processed-event ID/sequence đảm bảo không nhân effect.
+- Persist events into a **durable inbox** before advancing the ingest checkpoint.
+- Or commit business effects and checkpoints **atomically** in the same datastore transaction where architecture allows.
+- Across separate datastores, use idempotency/transactional outboxes with recovery/reconciliation.
+- Advance the applied checkpoint only once effects are durably committed.
+- When workers fail, keep events in retryable/DLQ states instead of dropping silently.
+- Restarts may re-fetch overlapping events; processed-event IDs/sequences prevent duplicate effects.
 
-### Một quy trình nhiều chặng
+### Multi-stage pipeline
 
 ~~~mermaid
 flowchart TD
-    A["GET events từ cursor cũ"] --> B["Validate scope/schema"]
-    B --> C["Upsert events vào durable inbox"]
+    A["GET events from old cursor"] --> B["Validate scope/schema"]
+    B --> C["Upsert events into durable inbox"]
     C --> D["Commit ingest checkpoint"]
-    D --> E["Worker xử lý theo version/idempotency"]
+    D --> E["Worker applies with version/idempotency"]
     E --> F["Commit business effect + applied marker"]
-    F --> G["Theo dõi applied watermark"]
+    F --> G["Track applied watermark"]
 ~~~
 
-**Ingest checkpoint và applied checkpoint không nhất thiết giống nhau.** Nếu receiver dùng mô hình inbox async, cần biết “đã tải vào inbox đến đâu” và “ERP đã áp đến đâu” để đánh giá convergence.
+**Ingest checkpoints and applied checkpoints are not necessarily identical.** Async inbox architectures should track both "ingested up to X" and "ERP applied up to Y" to measure convergence.
 
-## 25. Snapshot + delta: khôi phục khi event stream có thể đọc tiếp
+## 25. Snapshot + Delta: Recovering When Event History Expires
 
-Nếu receiver downtime hai giờ nhưng event retention còn đủ, có thể catch up qua history. Nếu nó downtime lâu hơn retention, chỉ replay không còn đủ. Một chiến lược cho dữ liệu **trạng thái hiện tại** là **snapshot + delta**.
+If a receiver is down for two hours within retention, event history suffices. If down longer than retention, replay alone fails. For **current-state** sync, use **snapshot + delta**.
 
-### Khi nguồn hỗ trợ snapshot nhất quán với watermark
+### When the source supports watermark-consistent snapshots
 
 ~~~mermaid
 sequenceDiagram
     participant R as ERP Reconciler
     participant S as Orders Source
     R->>S: GET consistent snapshot
-    S-->>R: Snapshot ở watermark 2000
-    R->>R: Upsert state, ghi checkpoint 2000
+    S-->>R: Snapshot at watermark 2000
+    R->>R: Upsert state, save checkpoint 2000
     R->>S: GET change feed after 2000
     S-->>R: Deltas 2001..2050
     R->>R: Apply idempotently / version guard
-    R->>S: GET deltas tiếp
+    R->>S: GET further deltas
 ~~~
 
-Một điều kiện quan trọng: snapshot phải đại diện cho state **tại hoặc được ràng buộc đúng với** watermark 2000, và log phải giữ những events sau watermark đến lúc consumer catch up. Nếu provider tạo snapshot bằng query kéo dài không có consistent cutoff, rồi trả “current sequence” sau khi query xong, có thể xuất hiện **khoảng trống giữa snapshot và deltas**.
+Crucial condition: the snapshot must reflect state **exactly at or bound cleanly to** watermark 2000, and the event log must retain events from 2000 onward until catch-up finishes. Taking a 20-second unisolated snapshot and returning "current sequence" afterward leaves a **gap between snapshot and deltas**.
 
-### Điều kiện để thuật toán đúng
+### Conditions for correctness
 
-1. Nguồn công bố scope của watermark và snapshot (tenant/partition).
-2. Snapshot và change feed dùng cùng mô hình thứ tự/version.
-3. Consumer có thể apply snapshot idempotently và không đánh mất local data không thuộc source.
-4. Event log giữ deltas sau watermark trong suốt quá trình khôi phục.
-5. Checkpoint chỉ nâng sau khi trạng thái tương ứng được ghi bền vững.
-6. Nếu snapshot không atomic, có cơ chế overlapping scan + dedup + iterative convergence được kiểm chứng.
-7. Các business effects lịch sử không thể tái tạo từ state hiện tại phải có **ledger/history riêng**.
+1. Source documents watermark and snapshot scope (tenant/partition).
+2. Snapshot and change feed share the same version/ordering model.
+3. Consumer applies snapshots idempotently without wiping local-only fields.
+4. Event log retains post-watermark deltas throughout recovery.
+5. Checkpoints advance only after durable state persistence.
+6. Non-atomic snapshots require verified overlapping scans + dedup + iterative convergence.
+7. Historical business effects unreconstructible from current state require a **separate ledger/history**.
 
-**Snapshot của trạng thái cuối không phục hồi được mọi sự kiện lịch sử.** Nếu ERP phải xuất hóa đơn cho mỗi lần payment capture, nguồn cần cung cấp ledger/capture events hoặc API đối soát tài chính riêng.
+**Current-state snapshots cannot recover every historical event.** If ERP must invoice each payment capture, the source needs a capture ledger/events or dedicated financial reconciliation API.
 
-## 26. Khi history hết hạn: đừng âm thầm bắt đầu từ “now”
+## 26. When History Expires: Never Silently Reset to "Now"
 
-Giả sử checkpoint cũ đã bị xóa khỏi event history retention. Một contract phù hợp có thể trả:
+Suppose an old checkpoint aged out of event-history retention. A clear contract returns:
 
 ~~~http
 HTTP/1.1 410 Gone
@@ -863,30 +867,30 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/event-cursor-expired",
-  "title": "Checkpoint không còn khả dụng",
+  "title": "Checkpoint is no longer available",
   "status": 410,
   "code": "EVENT_CURSOR_EXPIRED",
   "recovery": "full-resync-required"
 }
 ~~~
 
-`code` và `recovery` là extension minh họa. Tùy thiết kế, provider có thể dùng mã lỗi khác; phải ghi rõ trong đặc tả.
+`code` and `recovery` are illustrative extensions. Providers may pick different error codes, provided they are documented clearly.
 
-### Receiver nên làm gì?
+### What the receiver should do
 
-- Không tự bỏ `cursor` và gọi “từ hiện tại” rồi báo đã đồng bộ.
-- Tạm dừng các business effects cần dữ liệu chính xác nếu gap có thể nguy hiểm.
-- Chạy full snapshot + delta protocol nếu nguồn hỗ trợ.
-- Nếu thiếu nhất quán snapshot/watermark, dùng quy trình reconciliation có overlap và kiểm tra lại.
-- Phân biệt **missing notification** với **missing business event history**; không tạo lại event giả.
-- Ghi audit gap, thời gian downtime, số resource reconciled và những phần chưa khôi phục được.
-- Mở support escalation nếu nguồn không còn dữ liệu đủ để khôi phục chính xác.
+- Never drop `cursor`, query "from now", and report "in sync."
+- Pause high-impact business actions needing exact state if gaps pose risk.
+- Execute the full snapshot + delta protocol if supported.
+- Without snapshot/watermark consistency, run an overlapping reconciliation and cross-check.
+- Distinguish **missing notifications** from **missing business event history**; never fabricate fake events.
+- Audit the gap, outage duration, reconciled resource count, and unrecovered items.
+- Escalate to support if the source no longer retains enough data for exact recovery.
 
-Không có retention đủ dài, không có authoritative state API và không có thủ tục đối soát, **không thể hứa phục hồi mọi thông báo bị mất**.
+Without adequate retention, an authoritative state API, and reconciliation procedures, **never promise recovery of all missed notifications**.
 
-## 27. Replay API: yêu cầu gửi lại không tạo event mới
+## 27. Replay API: Requesting Redelivery Without Minting New Events
 
-Provider có thể cho phép operator hoặc đối tác yêu cầu giao lại những event còn lưu:
+Providers can let operators or partners trigger redelivery of retained events:
 
 ~~~http
 POST /v1/webhook-replay-jobs HTTP/1.1
@@ -901,7 +905,7 @@ Idempotency-Key: replay-intent-42
 }
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -916,124 +920,125 @@ Content-Type: application/json
 }
 ~~~
 
-### Contract replay phải rõ
+### Replay contract requirements
 
-- **Ai được gọi?** Scope/role theo subscription + tenant, có audit và rate limits.
-- **Phạm vi:** Event IDs, time window, checkpoint/cursor, loại event và maximum batch.
-- **Retention:** Chỉ replay được những event còn trong history được cấp quyền.
-- **Event identity:** `eventId` không đổi; `deliveryId`, signed timestamp và chữ ký được tạo mới.
-- **Outcome:** `202` là job accepted, chưa chứng minh tất cả delivery thành công.
-- **Tracking:** Có endpoint xem job status, số event được chọn/đã thử/đã ack/đã fail.
-- **Retry:** Replay requests cũng cần idempotency để không khởi tạo nhiều jobs vô tình.
-- **Throttling:** Không tạo hàng triệu deliveries làm nghẽn receiver đang hồi phục.
-- **Privacy:** Event history không được dùng để đọc dữ liệu của tenant/subscription khác.
-- **Semantics:** Replay notification không tái thực thi việc xác nhận đơn hoặc thu tiền tại source.
+- **Who may call?** Scoped/role-checked per subscription + tenant, audited, and rate-limited.
+- **Bounds:** Event IDs, time windows, cursors, event types, and max batch caps.
+- **Retention:** Only retained events within authorized scope can replay.
+- **Event identity:** `eventId` stays unchanged; `deliveryId`, signed timestamp, and signature are regenerated.
+- **Outcome:** `202` means job accepted, not that all deliveries succeeded.
+- **Tracking:** Status endpoint showing selected, attempted, acked, and failed event counts.
+- **Retries:** Replay requests need idempotency to avoid spawning duplicate jobs.
+- **Throttling:** Avoid flooding a recovering receiver with millions of simultaneous deliveries.
+- **Privacy:** Event history must never expose another tenant's or subscription's data.
+- **Semantics:** Replaying a notification never re-executes order confirmation or payment capture at the source.
 
-### Replay không phải giải pháp duy nhất
+### Replay is not a universal fix
 
-Nếu receiver đã bỏ lỡ các event **hết hạn**, API replay phải trả lỗi/hướng dẫn resync, không tạo cảm giác đã phục hồi thành công. Nếu receiver đang bị lỗi schema, replay cùng payload hàng nghìn lần chỉ lặp lại lỗi; cần sửa consumer và thử có kiểm soát trước.
+When missed events have **expired**, the replay API must error and point to resync rather than faking success. When a receiver crashes due to a schema mismatch, replaying thousands of events just repeats the crash; fix the consumer first and test safely.
 
-## 28. Chọn giữa delivery retry, replay và reconciliation
+## 28. Choosing Between Delivery Retry, Replay, and Reconciliation
 
-Ba thao tác phục vụ các mục tiêu khác nhau:
+Different mechanisms serve different purposes:
 
-| Cơ chế | Ai chủ động | Khi nào phù hợp | Không giải quyết hoàn toàn |
+| Mechanism | Initiator | When appropriate | What it does NOT fully solve |
 | --- | --- | --- | --- |
-| **Delivery retry** | Sender tự động | Lỗi mạng/receiver tạm thời trong window | Offline lâu hơn retention hoặc state đã bị áp sai |
-| **Replay** | Operator/consumer có quyền | Muốn giao lại event lịch sử còn giữ | Mất event ngoài retention, thiếu business history |
-| **Catch-up pull** | Consumer | Receiver cần đọc những event mới kể từ checkpoint | Checkpoint expired nếu không có snapshot |
-| **Snapshot reconciliation** | Consumer hoặc workflow chung | State ERP lệch, history quá cũ | Lịch sử từng business effect nếu snapshot không giữ |
-| **Manual repair** | Support/operator có kiểm soát | Dữ liệu nguồn/đích mâu thuẫn không tự giải quyết được | Không thể thay thiết kế kiểm soát dài hạn |
+| **Delivery retry** | Sender automatically | Transient network/receiver errors within window | Outages past retention or misapplied state |
+| **Replay** | Authorized operator/consumer | Redeliver retained historical events | Expired history or missing business history |
+| **Catch-up pull** | Consumer | Receiver fetches events since last checkpoint | Expired checkpoints without snapshots |
+| **Snapshot reconciliation** | Consumer or shared workflow | ERP state drifted; history too old | Per-event business history missing from snapshots |
+| **Manual repair** | Controlled support/operator | Conflicting source/target state unresolvable automatically | Cannot replace systematic controls long-term |
 
-### Một sơ đồ quyết định
+### Decision diagram
 
 ~~~mermaid
 flowchart TD
-    A["Receiver phát hiện gap hoặc trạng thái lệch"] --> B{"Checkpoint còn hiệu lực?"}
-    B -->|"Có"| C["Pull events / replay bounded"]
-    B -->|"Không"| D{"Có snapshot + delta đáng tin?"}
-    D -->|"Có"| E["Resync + catch up + version guard"]
-    D -->|"Không"| F["Escalate, không báo đồng bộ thành công"]
+    A["Receiver detects gap or state drift"] --> B{"Checkpoint still valid?"}
+    B -->|"Yes"| C["Pull events / bounded replay"]
+    B -->|"No"| D{"Reliable snapshot + delta available?"}
+    D -->|"Yes"| E["Resync + catch up + version guard"]
+    D -->|"No"| F["Escalate; do not report sync succeeded"]
     C --> G["Apply idempotently"]
     E --> G
-    G --> H{"State cuối khớp authoritative source?"}
-    H -->|"Có"| I["Ghi checkpoint và kết thúc"]
-    H -->|"Không"| J["Điều tra business mismatch"]
+    G --> H{"Final state matches authoritative source?"}
+    H -->|"Yes"| I["Persist checkpoint and finish"]
+    H -->|"No"| J["Investigate business mismatch"]
 ~~~
 
-**Không tự động phát lại toàn bộ event cho mọi subscription chỉ vì một timeout đơn lẻ.** Trước hết cần kiểm tra trạng thái inbox/delivery, phạm vi gap và quota.
+**Never blindly replay all events across all subscriptions over one timeout.** Check inbox/delivery state, gap scope, and quotas first.
 
-## 29. Retention, recovery point và recovery time là một phần của hợp đồng
+## 29. Retention, RPO, and RTO Are Part of the Contract
 
-Một thiết kế minh họa có thể công bố:
+An illustrative specification might publish:
 
 ~~~text
-Automatic delivery window: 24 giờ
-Event history retention: 7 ngày
-Replay API: tối đa 10.000 events mỗi job
+Automatic delivery window: 24 hours
+Event history retention: 7 days
+Replay API: max 10,000 events per job
 Catch-up page size: 1..500
-Receiver status check: theo dõi mỗi 5 phút
-Full state snapshot: có API riêng
-Recovery workflow: cung cấp checklist/manual escalation
+Receiver status check: monitored every 5 minutes
+Full state snapshot: dedicated API available
+Recovery workflow: checklist/manual escalation provided
 ~~~
 
-Những con số trên **không phải tiêu chuẩn chung**. Cần tính theo nhu cầu đối tác, chi phí storage, lưu lượng, chính sách dữ liệu và SLA.
+These numbers are **not universal standards**. Calibrate them to partner needs, storage cost, volume, data policies, and SLAs.
 
-### Những câu hỏi bắt buộc
+### Mandatory questions
 
-- Nếu receiver offline 36 giờ, auto retry có còn hoạt động không?
-- Nếu retention 7 ngày mà đối tác offline 10 ngày, cách nào để đạt trạng thái cuối?
-- Có event type bắt buộc phải xử lý từng giao dịch không thể khôi phục bằng snapshot?
-- Khi một subscription bị vô hiệu vì lỗi lâu ngày, có thông báo và thủ tục bật lại không?
-- Có chỉ tiêu **độ trễ tối đa để phát hiện gap** không?
-- Có mục tiêu thời gian để recovery sau khi credential/callback được sửa không?
-- Replay có bị giới hạn theo quota/tenant làm chậm catch-up không?
-- Retention có tương thích yêu cầu xóa dữ liệu, data minimization và chính sách pháp lý không?
-- Nếu checkpoint quá cũ, API trả lỗi rõ thay vì im lặng bỏ qua không?
+- If a receiver is offline for 36 hours, are automatic retries still active?
+- With 7-day retention and a 10-day outage, how does the partner reach current state?
+- Are there event types needing per-transaction handling unrecoverable from snapshots?
+- When a subscription is disabled after prolonged errors, how are notices and re-enablement handled?
+- Is there a target **max gap-detection latency**?
+- Is there a recovery time target once credentials/callbacks are fixed?
+- Do per-tenant replay quotas bottleneck catch-up?
+- Does retention comply with data-erasure, minimization, and legal rules?
+- On expired checkpoints, does the API error explicitly instead of silently skipping?
 
-**Một tuyên bố “webhook reliable” thiếu retention và thủ tục khôi phục là một hợp đồng chưa đầy đủ.**
+**A "reliable webhook" claim without retention windows and recovery procedures is an incomplete contract.**
 
-## 30. Bảo mật khi đọc lại và khôi phục sự kiện
+## 30. Security During Event Readback and Recovery
 
-Event history và replay API có thể nhạy cảm hơn callback vì cho phép truy xuất **hàng loạt dữ liệu quá khứ**.
+Event history and replay APIs are often more sensitive than callbacks because they expose **bulk historical data**.
 
-### Ràng buộc theo subscription và tenant
+### Binding to subscription and tenant
 
 ~~~http
 GET /v1/order-events?cursor=opaque_checkpoint_1056 HTTP/1.1
 Authorization: Bearer <events-read-access-token>
 ~~~
 
-Token cần scope đọc events phù hợp; resource query phải giới hạn đúng tenant/subscription. Không để caller tùy ý truyền `tenantId=org_b` rồi dùng service token đọc data org_b.
+Tokens need explicit event-read scopes; queries must restrict to the authorized tenant/subscription. Never let callers pass `tenantId=org_b` to read another tenant's stream.
 
-### Cursor không phải credential
+### Cursors are not credentials
 
-Một cursor opaque có thể bị lộ qua logs, URL hoặc support ticket. Dù nó khó đoán, **không được thay kiểm tra phân quyền bằng “ai biết cursor thì đọc được”**. Mỗi lần fetch vẫn phải xác thực và phân quyền, ràng buộc cursor với scope/filter/version nếu cần.
+Opaque cursors leak into logs, URLs, and support tickets. Even when unguessable, **never replace authorization checks with "possessing the cursor grants access."** Authenticate and authorize every request, binding cursors to scope, filters, and version.
 
-### Replay là một hành động vận hành có tác động
+### Replay is an impactful operational action
 
-- Yêu cầu replay phải được audit: actor, subscription, khoảng event, lý do, job result.
-- Rate/concurrency giới hạn theo tenant, tránh đánh sập receiver đang yếu.
-- Không cho replay xuyên subscription hoặc tự thay callback URL nếu quyền không cho phép.
-- Replay callback phải được ký bằng key hợp lệ hiện tại.
-- Không echo full event body/secret vào error/report không được bảo vệ.
-- Nếu event history chứa PII, áp chính sách access, retention và deletion cho API lẫn storage.
-- Nếu quyền receiver thay đổi sau khi event phát sinh, phải có **quy tắc rõ về disclosure của event cũ khi replay**, không mặc nhiên gửi lại dữ liệu không còn được cấp quyền.
+- Audit all replay requests: actor, subscription, event range, reason, job outcome.
+- Rate- and concurrency-limit per tenant to avoid overwhelming recovering receivers.
+- Disallow cross-subscription replays or unauthorized callback URL overrides.
+- Sign replayed callbacks with currently active keys.
+- Never echo full event bodies or secrets in unprotected error/status reports.
+- Apply access, retention, and deletion rules to event history APIs and storage if PII is present.
+- When receiver permissions change after an event occurred, enforce **clear historical disclosure rules** on replay instead of blindly leaking newly restricted data.
 
-Security và recovery không tách rời: **cơ chế khôi phục cần được bảo vệ ít nhất nghiêm túc như cơ chế giao webhook ban đầu**.
-## 31. Công bố hợp đồng webhook: push, pull và replay phải thống nhất
+Security and recovery are inseparable: **recovery paths need protection at least as strict as initial webhook delivery**.
 
-Một bộ hợp đồng đầy đủ nên có cả ba mặt:
+## 31. Publishing the Webhook Contract: Push, Pull, and Replay Aligned
 
-| Giao diện | Trách nhiệm | Ví dụ |
+A complete contract covers all interfaces:
+
+| Interface | Responsibility | Example |
 | --- | --- | --- |
-| **Push delivery** | Provider POST event đã ký | `POST https://partner.example.com/hooks/orders` |
-| **History/catch-up** | Consumer GET events từ checkpoint | `GET /v1/order-events?cursor=...` |
-| **Replay control** | Consumer yêu cầu gửi lại một khoảng hợp lệ | `POST /v1/webhook-replay-jobs` |
-| **Authoritative state** | Consumer tra trạng thái resource thật | `GET /v1/orders/{id}` |
-| **Delivery status** | Quan sát attempts và subscription health | `GET /v1/webhook-deliveries/{id}` |
+| **Push delivery** | Provider POSTs signed event | `POST https://partner.example.com/hooks/orders` |
+| **History / catch-up** | Consumer GETs events from checkpoint | `GET /v1/order-events?cursor=...` |
+| **Replay control** | Consumer requests redelivery of a valid range | `POST /v1/webhook-replay-jobs` |
+| **Authoritative state** | Consumer reads current resource state | `GET /v1/orders/{id}` |
+| **Delivery status** | Inspect attempts and subscription health | `GET /v1/webhook-deliveries/{id}` |
 
-### Trích đoạn OpenAPI 3.1 cho giao diện recovery
+### OpenAPI 3.1 excerpt for the recovery interface
 
 ~~~yaml
 openapi: 3.1.0
@@ -1048,7 +1053,7 @@ paths:
   /v1/order-events:
     get:
       operationId: listOrderEvents
-      summary: Đọc sự kiện còn lưu từ một checkpoint
+      summary: Read retained events starting from a checkpoint
       parameters:
         - name: cursor
           in: query
@@ -1064,23 +1069,23 @@ paths:
             maximum: 500
       responses:
         '200':
-          description: Trang sự kiện hợp lệ theo phạm vi token
+          description: Authorized page of events within token scope
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/EventPage'
         '401':
-          description: Credential không hợp lệ
+          description: Invalid credentials
         '403':
-          description: Không đủ quyền đọc stream
+          description: Insufficient permissions to read stream
         '410':
-          description: Cursor đã hết hiệu lực, cần resync
+          description: Cursor expired, resync required
         '429':
-          description: Vượt quota đọc history
+          description: History read quota exceeded
   /v1/webhook-replay-jobs:
     post:
       operationId: startWebhookReplay
-      summary: Tạo tác vụ giao lại sự kiện còn lưu
+      summary: Create a redelivery job for retained events
       requestBody:
         required: true
         content:
@@ -1097,16 +1102,16 @@ paths:
                   type: string
       responses:
         '202':
-          description: Replay job đã được nhận
+          description: Replay job accepted
           headers:
             Location:
               schema:
                 type: string
-              description: URI của replay job
+              description: URI of the replay job
         '403':
-          description: Không được replay subscription này
+          description: Not authorized to replay this subscription
         '410':
-          description: Khoảng sự kiện không còn trong retention
+          description: Requested range outside retention window
 components:
   securitySchemes:
     bearerAuth:
@@ -1133,118 +1138,118 @@ components:
           type: boolean
 ~~~
 
-Đây là **đặc tả minh họa tối giản**. Chưa đủ để triển khai production vì thiếu scopes chi tiết, Problem Details schemas, job resource, retention, snapshot API và quy tắc phân trang. Các endpoint và mã lỗi phải được điều chỉnh theo hợp đồng thật.
+This is a **minimal illustrative spec**, omitting granular scopes, Problem Details schemas, job resources, retention, snapshot APIs, and pagination details needed for production. Adapt endpoints and error codes to the real contract.
 
-### Chữ ký push không được suy từ bearerAuth của pull API
+### Push signatures must not be conflated with pull `bearerAuth`
 
-`securitySchemes.bearerAuth` ở trên áp cho **consumer gọi provider**. Ngược lại, khi provider POST tới receiver, cơ chế là **chữ ký/mTLS của callback**. Đây là hai phương giao tiếp khác nhau, có credential, đối tượng bị tấn công và quy trình rotation riêng.
+`securitySchemes.bearerAuth` above secures **consumer → provider calls**. When the provider POSTs to a receiver, authentication uses **callback signatures or mTLS** — a separate channel with its own credentials, threat surface, and rotation rules.
 
-## 32. Event specification và tài liệu hướng dẫn cho con người
+## 32. Event Specifications and Human-Readable Guides
 
-Định nghĩa event/message có thể được biểu đạt bằng AsyncAPI hoặc một contract schema khác, trong khi phần đọc/replay HTTP được mô tả bằng OpenAPI. Tuy nhiên công cụ không tự diễn giải đầy đủ:
+Event/message schemas fit AsyncAPI or similar contract formats, while HTTP read/replay endpoints use OpenAPI. Still, schemas alone do not explain:
 
-- Provider có thể giao trùng hoặc out-of-order đến mức nào?
-- `204` từ receiver có ý nghĩa durable acceptance hay completed processing?
-- Event IDs ổn định qua replay không?
-- Signed bytes, timestamp tolerance và key rotation cụ thể ra sao?
-- Receiver nên làm gì với event type/version chưa biết?
-- Retention và thủ tục resync sau `410` như thế nào?
-- Authz khi event cũ được replay sau khi tenant đổi quyền ra sao?
-- Thông báo bị lỡ tác động nghiệp vụ nào cần đối soát thủ công?
+- How far duplicates or out-of-order deliveries can occur.
+- Whether `204` means durable receipt or completed processing.
+- Whether event IDs remain immutable across replays.
+- Exact signed bytes, timestamp tolerances, and key rotation.
+- How receivers should handle unknown event types or versions.
+- Retention policies and post-`410` resync procedures.
+- Authorization rules when old events replay after permission changes.
+- Which missed events require manual business reconciliation.
 
-### Một tài liệu hướng dẫn nên có thứ tự
+### Recommended guide structure
 
-1. **Getting started:** đăng ký subscription, xác minh callback và cất secret.
-2. **Signature verification:** byte layout, thuật toán, ví dụ thành công/thất bại, test vectors.
-3. **Receiver design:** durable inbox, ack policy, giới hạn request và idempotency.
+1. **Getting started:** register subscription, verify callback, store secret.
+2. **Signature verification:** byte layout, algorithm, valid/invalid examples, test vectors.
+3. **Receiver design:** durable inbox, ack rules, request caps, idempotency.
 4. **Delivery guarantees:** at-least-once, ordering, retries, status/retention, DLQ.
-5. **Recovery:** checkpoint/history, replay job, snapshot + delta, cursor expiry.
-6. **Versioning:** event types/schema versions, deprecation và unknown handling.
-7. **Observability:** request ID, delivery ID, event ID, metrics, support.
-8. **Security operations:** rotation, incident response, callback URL changes.
+5. **Recovery:** checkpoints/history, replay jobs, snapshot + delta, cursor expiry.
+6. **Versioning:** event types/schema versions, deprecation, unknown-field handling.
+7. **Observability:** request IDs, delivery IDs, event IDs, metrics, support.
+8. **Security operations:** key rotation, incident response, callback URL updates.
 
-**Spec và guide cùng mô tả một hợp đồng**: schema có thể đúng nhưng receiver vẫn xử lý sai nếu tài liệu không giải thích timestamp, retry và recovery semantics.
+**Specs and guides describe one shared contract**: a schema-valid receiver can still break if docs omit timestamps, retries, and recovery semantics.
 
-## 33. Observability để biết sự kiện đang ở đâu
+## 33. Observability to Track Where Events Actually Are
 
-Provider cần theo dõi **delivery**, receiver cần theo dõi **ingest và application**. Chỉ đo tỷ lệ HTTP `2xx` không cho thấy dữ liệu ERP đã đồng bộ.
+Providers track **delivery**; receivers track **ingest and application**. Measuring HTTP `2xx` rates alone never proves ERP data converged.
 
-### Metrics phía provider
+### Provider-side metrics
 
-| Signal | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `outbox_pending_age` | Sự kiện đã commit nhưng chưa được publish bao lâu |
-| `event_delivery_attempts_total` | Số lần gửi HTTP theo kết quả |
-| `webhook_delivery_success_ratio` | Tỷ lệ attempts nhận 2xx |
-| `delivery_retry_queue_depth` | Số attempt đang chờ retry |
-| `delivery_exhausted_total` | Event/subscription đã hết budget |
-| `callback_latency_p95/p99` | Thời gian chờ receiver |
-| `subscription_unhealthy_count` | Số subscription bị lỗi kéo dài |
-| `replay_jobs_started/failed` | Số tác vụ khôi phục |
-| `replay_throttle_rejections` | Khôi phục gây tải vượt quota |
+| `outbox_pending_age` | Age of committed events awaiting dispatch |
+| `event_delivery_attempts_total` | HTTP delivery attempts by outcome |
+| `webhook_delivery_success_ratio` | Ratio of attempts receiving `2xx` |
+| `delivery_retry_queue_depth` | Attempts queued for retry |
+| `delivery_exhausted_total` | Events/subscriptions out of retry budget |
+| `callback_latency_p95/p99` | Receiver response latency |
+| `subscription_unhealthy_count` | Subscriptions failing persistently |
+| `replay_jobs_started/failed` | Recovery job counts |
+| `replay_throttle_rejections` | Replays capped by quota |
 
-### Metrics phía receiver
+### Receiver-side metrics
 
-| Signal | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| `signature_validation_failures` | Chữ ký, timestamp hoặc key mismatch |
-| `inbox_insert_failures` | Không thể nhận bền vững |
-| `inbox_lag_seconds` | Tuổi event chưa được xử lý |
-| `duplicate_event_count` | Số event ID đã nhận lại |
-| `unknown_event_version_count` | Các loại/version chưa hỗ trợ |
-| `applied_watermark_lag` | Độ trễ xử lý theo stream |
-| `reconciliation_mismatches` | Nguồn và ERP lệch state |
-| `cursor_expired_count` | Consumer để history quá hạn |
-| `worker_dead_letter_count` | Events có business processing thất bại |
+| `signature_validation_failures` | Signature, timestamp, or key mismatches |
+| `inbox_insert_failures` | Failures to persist durably |
+| `inbox_lag_seconds` | Age of unprocessed inbox events |
+| `duplicate_event_count` | Repeatedly received event IDs |
+| `unknown_event_version_count` | Unsupported event types/versions |
+| `applied_watermark_lag` | Processing lag along the stream |
+| `reconciliation_mismatches` | State divergence between source and ERP |
+| `cursor_expired_count` | History checkpoints allowed to expire |
+| `worker_dead_letter_count` | Events failing business application |
 
-### Correlation không đồng nghĩa logging full payload
+### Correlation without logging full payloads
 
-Một sự cố nên có thể tìm từ `eventId` → `deliveryId` → `subscriptionId` → `inboxId` → `ERP resource version`. Nhưng không ghi HMAC secret, raw bearer token, dữ liệu thẻ hay toàn PII trong logs. Dùng retention, redaction và access control.
+Trace incidents from `eventId` → `deliveryId` → `subscriptionId` → `inboxId` → `ERP resource version`. Never log HMAC secrets, raw bearer tokens, card numbers, or full PII; enforce retention, redaction, and access controls.
 
-### Alert theo mất tiến triển, không chỉ theo lỗi
+### Alert on stalled progress, not only errors
 
-Nếu sender liên tục nhận `204` nhưng receiver applied checkpoint đứng yên 20 phút, có thể worker đang kẹt. Nếu receiver không có event mới nhưng source watermark vẫn tăng, có thể có missing deliveries. Hai loại alert này phát hiện những sự cố mà HTTP status alone bỏ sót.
+If the sender keeps receiving `204` while the receiver's applied checkpoint stalls for 20 minutes, workers may be stuck. If the receiver gets no events while the source watermark climbs, deliveries may be missing. Both alerts catch silent failures missed by HTTP status metrics.
 
-## 34. Kiểm thử hợp đồng và bảo mật của một webhook
+## 34. Contract and Security Testing for Webhooks
 
-Các lớp kiểm thử nên cùng bảo vệ một invariant, không chỉ một happy path:
+Test layers must guard invariants beyond happy paths:
 
-| Nhóm | Kịch bản | Assertion chính |
+| Area | Scenario | Key assertion |
 | --- | --- | --- |
-| Chữ ký | Raw body đúng, timestamp trong window | Chấp nhận |
-| Chữ ký | Đổi một byte trong body | Từ chối |
-| Chữ ký | Đổi delivery ID hoặc timestamp sau ký | Từ chối |
-| Chữ ký | Key ID lạ, key thuộc subscription khác | Từ chối |
-| Chữ ký | Timestamp quá cũ hoặc quá xa tương lai | Từ chối |
-| Chữ ký | Hai signed headers cùng tên nhưng khác giá trị | Từ chối/chuẩn hóa theo policy |
-| Rotation | Delivery ký bằng v2 trong overlap | Chấp nhận |
-| Rotation | Key v1 sau cutoff | Từ chối |
-| Authorization | Tenant trong event không khớp subscription | Không áp side effect |
-| Receiver | Inbox DB thất bại trước commit | Không trả 2xx |
-| Receiver | Same event ID, same payload tới hai lần | Một inbox/business effect |
-| Receiver | Same event ID, payload khác | Security/contract alert |
-| Retry | Receiver commit, response bị mất | Sender retry; receiver dedup |
-| Ordering | Event v13 tới trước v12 | State không quay ngược |
-| History | Cursor hợp lệ có nhiều trang | Không bỏ sót/double-apply |
-| History | Cursor thuộc tenant khác | Không đọc được |
-| History | Cursor hết retention | Lỗi rõ + recovery path |
-| Replay | Replay event cũ | Event ID giữ, delivery ID/chữ ký mới |
-| Recovery | Snapshot ở watermark W, deltas W+1.. | State cuối hội tụ |
-| Privacy | Replay event chứa field không được cấp quyền | Không rò dữ liệu |
-| Callback security | URL private-IP hoặc redirect nguy hiểm | Provider từ chối |
-| Resilience | Body cực lớn / nested sâu | Bounded resource usage |
+| Signature | Valid raw body, timestamp in window | Accepted |
+| Signature | One-byte body alteration | Rejected |
+| Signature | Altered delivery ID or timestamp post-signing | Rejected |
+| Signature | Unknown key ID or key from another subscription | Rejected |
+| Signature | Timestamp too old or too far in the future | Rejected |
+| Signature | Duplicate signed headers with conflicting values | Rejected or normalized per policy |
+| Rotation | Delivery signed with v2 during overlap | Accepted |
+| Rotation | Key v1 after cutoff | Rejected |
+| Authorization | Event tenant mismatches subscription | Side effect blocked |
+| Receiver | Inbox DB fails before commit | Never returns `2xx` |
+| Receiver | Same event ID, same payload twice | Single inbox/business effect |
+| Receiver | Same event ID, different payload | Security/contract alert |
+| Retry | Receiver commits, response drops | Sender retries; receiver deduplicates |
+| Ordering | Event v13 arrives before v12 | State never regresses |
+| History | Multi-page cursor read | Zero skips or double-applies |
+| History | Cursor from another tenant | Access denied |
+| History | Cursor past retention | Explicit error + recovery path |
+| Replay | Replay old event | Event ID preserved; new delivery ID/signature |
+| Recovery | Snapshot at watermark W + deltas W+1.. | Final state converges |
+| Privacy | Replay contains field lacking current permission | Zero leaked data |
+| Callback security | Private-IP URL or dangerous redirect | Sender rejects |
+| Resilience | Oversized or deeply nested body | Bounded resource usage |
 
-### Test vector chữ ký
+### Signature test vectors
 
-Provider nên công bố một test fixture có **secret thử nghiệm**, raw body bytes, signed timestamp, delivery ID và expected signature để consumer đối chiếu. Một test vector không chứa secret production giúp phát hiện lỗi do UTF-8, newline, dấu chấm phân cách hoặc hex encoding.
+Providers should publish a fixture with a **test secret**, raw body bytes, signed timestamp, delivery ID, and expected signature so consumers can validate implementations. Production-secret-free vectors catch UTF-8, newline, separator, and hex-casing mismatches early.
 
-### Nên assert cả kết quả cuối
+### Assert final business state
 
-Một test webhook trả `204` là chưa đủ nếu mục tiêu là cập nhật ERP. E2E cần đợi worker (có deadline) và so resource version/state với source. Khi worker lỗi, test phải phân loại **ingest succeeded, apply failed**, không gộp thành HTTP delivery failure.
+Confirming a webhook returned `204` is insufficient if the goal is updating ERP. E2E tests should wait (bounded) for workers and compare resource version/state with the source, classifying worker errors as **ingest succeeded, apply failed** rather than HTTP delivery failure.
 
-## 35. Fault injection: thử những điểm mất kết nối khó nhất
+## 35. Fault Injection: Testing the Hardest Failure Modes
 
-Một bài test resilience có thể mô phỏng lỗi có kiểm soát theo từng điểm:
+Controlled resilience tests inject faults at key boundaries:
 
 ~~~mermaid
 sequenceDiagram
@@ -1257,86 +1262,87 @@ sequenceDiagram
     Q->>R: Send signed webhook
     R->>I: Insert + COMMIT
     I-->>R: OK
-    Note over R,Q: Drop HTTP ACK sau COMMIT
-    Q->>R: Retry cùng event ID, delivery ID mới
+    Note over R,Q: Drop HTTP ACK after COMMIT
+    Q->>R: Retry same event ID, new delivery ID
     R->>I: Detect duplicate
     R-->>Q: 204
     E->>I: Claim event
     E->>E: Apply idempotently
 ~~~
 
-Một ma trận cụ thể:
+Concrete fault matrix:
 
-1. **Crash trước outbox commit:** business transaction không được ghi một nửa.
-2. **Crash sau outbox commit trước publish:** publisher phục hồi và phát event.
-3. **Sender timeout trước receiver:** retry có budget.
-4. **Receiver commit inbox rồi mất HTTP ACK:** redelivery không nhân business effect.
-5. **Receiver trả 204 trước DB commit (thiết kế sai):** test chứng minh có nguy cơ mất event.
-6. **Worker apply ERP rồi crash trước mark processed:** replay không ghi trùng invoice/refund.
-7. **Delivery out-of-order:** version guard hoặc ledger xử lý đúng.
-8. **Subscription ngừng vài ngày:** retry, history/catch-up và cảnh báo phù hợp.
-9. **Cursor expired:** full resync hoặc escalation, không silently skip.
-10. **Key rotation khi có event pending:** delivery mới được ký đúng key còn hiệu lực.
+1. **Crash before outbox commit:** business transaction never half-commits.
+2. **Crash after outbox commit before publish:** publisher recovers and dispatches.
+3. **Sender timeout before receiver:** bounded retries proceed.
+4. **Receiver commits inbox, loses HTTP ACK:** redelivery causes no duplicate effects.
+5. **Receiver returns 204 pre-commit (broken design):** test proves event loss occurs.
+6. **Worker updates ERP then crashes pre-mark:** replay creates no duplicate invoice/refund.
+7. **Out-of-order delivery:** version guard or ledger handles properly.
+8. **Multi-day outage:** retries, history/catch-up, and alerts operate properly.
+9. **Cursor expired:** full resync or escalation runs; never skips silently.
+10. **Key rotation with pending events:** retries re-sign with currently valid keys.
 
-**Không dùng sandbox chia sẻ để tấn công hoặc cố ý gây quá tải hạ tầng không được cho phép.** Fault tests cần môi trường/hook có kiểm soát, credential/test data riêng và quan sát đầy đủ.
-## 36. Case study A: ERP offline lâu hơn thời gian retry
+**Never attack shared sandboxes or overload unauthorized infrastructure.** Run fault injection in controlled environments with isolated credentials and test data.
 
-**Bối cảnh:** Orders Provider phát `order.confirmed` và `order.cancelled` cho ERP. Hợp đồng minh họa:
+## 36. Case Study A: ERP Offline Longer Than the Retry Window
 
-- Automatic retry window: 24 giờ.
-- Event history retention: 7 ngày.
-- ERP lưu `eventId` và applied resource version.
-- ERP có quyền đọc history và authoritative `GET /orders/{id}`.
-- Provider hỗ trợ snapshot nhất quán với change-stream watermark.
+**Context:** Orders Provider pushes `order.confirmed` and `order.cancelled` to ERP. Sample contract:
 
-ERP bị sự cố 10 ngày. Khi hoạt động lại, hàng trăm orders đã đổi trạng thái; một phần event bị đánh dấu `EXHAUSTED`, một phần đã hết retention.
+- Automatic retry window: 24 hours.
+- Event history retention: 7 days.
+- ERP tracks `eventId` and applied resource version.
+- ERP can query history and authoritative `GET /orders/{id}`.
+- Provider supports snapshots aligned with change-stream watermarks.
 
-### Cách xử lý sai
+ERP suffers a 10-day outage. Upon recovery, hundreds of orders changed state; some events hit `EXHAUSTED`, and older ones aged out of retention.
+
+### Wrong handling
 
 ~~~text
-1. Receiver trở lại hoạt động
-2. Gọi history với cursor cũ → 410 Gone
-3. Bỏ cursor, bắt đầu nhận từ hiện tại
-4. Đánh dấu "đồng bộ thành công"
+1. Receiver comes back online
+2. Queries history with old cursor → 410 Gone
+3. Discards cursor and starts reading from now
+4. Marks "sync succeeded"
 ~~~
 
-Đây là **mất dữ liệu âm thầm**. ERP có thể giữ một order ở `pending` mặc dù Orders đã `cancelled` trong thời gian offline. Những nghiệp vụ dựa trên ERP như giao hàng hoặc đối soát có thể đưa ra quyết định sai.
+This causes **silent data loss**. ERP may keep an order `pending` even though Orders marked it `cancelled` during the outage, corrupting fulfillment and reconciliation decisions.
 
-### Quy trình khôi phục đúng theo capability đã có
+### Proper recovery workflow given available capabilities
 
 ~~~mermaid
 flowchart TD
-    A["Alert: ERP downtime 10 ngày"] --> B["Đưa webhook receiver về trạng thái nhận bền vững"]
-    B --> C["Đọc last applied checkpoint"]
+    A["Alert: 10-day ERP downtime"] --> B["Restore webhook receiver durable ingestion"]
+    B --> C["Read last applied checkpoint"]
     C --> D["GET history → 410 Gone"]
-    D --> E["Dừng những quyết định cần trạng thái chính xác"]
-    E --> F["Lấy consistent snapshot + watermark W"]
+    D --> E["Pause actions requiring exact state"]
+    E --> F["Fetch consistent snapshot + watermark W"]
     F --> G["Upsert ERP state idempotently"]
-    G --> H["GET deltas sau W"]
+    G --> H["GET deltas after W"]
     H --> I["Apply + commit checkpoint"]
-    I --> J["So source vs ERP theo sample / toàn bộ scope cần thiết"]
-    J --> K{"Có mismatch?"}
-    K -->|"Có"| L["Investigate / reconcile / escalate"]
-    K -->|"Không"| M["Bật lại workflow và giám sát lag"]
+    I --> J["Compare source vs ERP on sample / full required scope"]
+    J --> K{"Mismatches found?"}
+    K -->|"Yes"| L["Investigate / reconcile / escalate"]
+    K -->|"No"| M["Re-enable workflows and monitor lag"]
 ~~~
 
-### Các điểm phải thận trọng
+### Key precautions
 
-1. **Chưa thể kết luận mọi event lịch sử đã được áp** nếu chỉ dựng lại current state. Cần audit/ledger riêng cho nghĩa vụ nghiệp vụ phụ thuộc lịch sử.
-2. Nếu snapshot trả data ở watermark W, event stream phải cung cấp mọi delta sau W; **không được tạo gap giữa hai pha**.
-3. Worker nhận live webhooks trong lúc resync phải đưa vào inbox và xử lý bằng version guard; không cho event cũ ghi đè snapshot mới.
-4. Không tự tạo một `order.confirmed` event giả để “bù lịch sử” ở provider.
-5. Đối soát những trạng thái quan trọng như cancelled/refunded/paid theo authoritative API.
-6. Ghi evidence: checkpoint cũ, cursor expired, snapshot W, số records, deltas và mismatches.
-7. Sau hồi phục cần kiểm tra nguyên nhân offline, cấu hình alert và retry/recovery windows có phù hợp thực tế không.
+1. **Rebuilding current state does not prove all intermediate historical events ran.** History-dependent obligations need a separate audit/ledger.
+2. When a snapshot cuts at watermark W, the stream must supply every delta past W with **zero gap between phases**.
+3. Live webhooks arriving during resync go into the inbox and respect version guards so stale events never overwrite the newer snapshot.
+4. Never fabricate fake `order.confirmed` events on the provider to "backfill history."
+5. Reconcile critical states like cancelled/refunded/paid against the authoritative API.
+6. Record evidence: old checkpoint, expired cursor, snapshot W, record counts, deltas, and mismatches.
+7. Post-recovery, review outage root causes and whether alerts and retry/recovery windows match reality.
 
-### Kết luận case study A
+### Case Study A conclusion
 
-**Recovery không phải “gửi lại tất cả”**. Khi lịch sử không còn, cần state reconciliation hoặc một nguồn ledger phù hợp. Nếu cả hai đều không có, phải thừa nhận **không thể khôi phục chính xác mọi thông tin đã mất** và escalates theo quy trình nghiệp vụ.
+**Recovery is not "resend everything."** Once history expires, use state reconciliation or an appropriate ledger. If neither exists, acknowledge that **not all lost data can be reliably recovered** and escalate per business procedure.
 
-## 37. Case study B: URL callback bị lộ và có request giả mạo
+## 37. Case Study B: Callback URL Exposed and Spoofed Requests Sent
 
-**Bối cảnh:** Partner nhận webhook vào `https://partner.example.com/hooks/orders`. Một kẻ ngoài biết URL và gửi:
+**Context:** Partner receives webhooks at `https://partner.example.com/hooks/orders`. An attacker discovers the URL and posts:
 
 ~~~http
 POST /hooks/orders HTTP/1.1
@@ -1352,216 +1358,216 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu receiver chỉ kiểm tra JSON schema và endpoint URL, payload có thể được xử lý như thật. Kẻ tấn công có thể thay trạng thái, kích hoạt chứng từ hoặc gây bất nhất trong ERP.
+If the receiver checks only JSON schema and the URL path, it accepts the forged event — altering order state, triggering invoices, or corrupting ERP.
 
-### Phương án review an toàn
+### Safe review remediation
 
-- Request thiếu signature/timestamp/key ID hợp lệ → **không qua authentication**.
-- Không xử lý payload hay side effect trước khi verify raw-body signature.
-- Không tự chọn secret từ `tenantId` chưa xác minh.
-- Sau chữ ký đúng, kiểm tra subscription owner, tenant và event type.
-- Dùng event ID + resource version guard để chống replay/đến trễ.
-- Với quyết định nghiệp vụ nhạy cảm, có thể tra authoritative API trước khi thực thi.
-- Không log raw fake payload chứa dữ liệu nhạy cảm do attacker gửi.
-- Giới hạn kích thước/rate callback và phát hiện signature failures tăng đột biến.
+- Missing valid signature/timestamp/key ID → **fails authentication**.
+- Never parse payloads deeply or trigger side effects before verifying raw-body signatures.
+- Never pick secrets from unverified `tenantId` fields.
+- After signature verification, verify subscription owner, tenant, and event type.
+- Apply event ID + resource version guards against replays and stale events.
+- For high-stakes actions, verify against the authoritative API before acting.
+- Avoid logging raw forged payloads with sensitive-looking attacker data.
+- Cap callback sizes/rates and alert on spikes in signature failures.
 
-### Tình huống thứ hai: replay một request đã từng ký đúng
+### Second scenario: replaying a genuinely signed request
 
-Kẻ tấn công không biết secret nhưng giữ được raw HTTP request cũ. Nếu gửi lại trong timestamp window, HMAC có thể **vẫn đúng**. Receiver cần unique event handling và có thể chặn cùng delivery ID; một event đã processed không được tạo lại hiệu ứng tài chính.
+An attacker lacking the secret captures a real raw HTTP request. Replaying it inside the timestamp window still passes HMAC. Unique event/delivery tracking prevents re-applying financial side effects.
 
-### Tình huống thứ ba: secret bị lộ
+### Third scenario: secret compromised
 
-Nếu attacker lấy được secret, chữ ký đúng không còn là bằng chứng tin cậy tuyệt đối. Cần revoke/rotate key, điều tra các events được chấp nhận trong khoảng compromise, so với authoritative source và áp recovery/reconciliation. Không chỉ đổi endpoint URL rồi cho rằng đã xử lý được nguyên nhân.
+Once an attacker obtains the secret, valid signatures cease to prove authenticity. Revoke/rotate keys, audit events accepted during the compromise window against the authoritative source, and reconcile — never assume merely changing the callback URL fixes the breach.
 
-### Kết luận case study B
+### Case Study B conclusion
 
-**Webhook URL là địa chỉ giao hàng, không phải yếu tố xác thực.** Chữ ký, freshness, subscription/tenant authorization, idempotency và đối soát tạo thành các lớp bảo vệ bổ sung nhau.
+**A webhook URL is a delivery address, not an authentication credential.** Signatures, freshness, subscription/tenant authorization, idempotency, and reconciliation form layered defenses.
 
-## 38. Những ngộ nhận thường gặp trong thiết kế webhook
+## 38. Common Misconceptions in Webhook Design
 
-| Ngộ nhận | Vì sao nguy hiểm | Cách xử lý |
+| Misconception | Why dangerous | Remedy |
 | --- | --- | --- |
-| “Biết callback URL nghĩa là provider thật” | URL có thể bị đoán/lộ | Xác minh chữ ký hoặc kênh tin cậy |
-| “HTTPS đủ để chứng minh người gửi” | Bất kỳ client nào cũng có thể dùng HTTPS | Message authentication và authorization |
-| “Có HMAC thì không cần TLS” | Payload vẫn có thể bị đọc trên đường truyền | TLS + chữ ký theo nhu cầu |
-| “HMAC ký JSON object, không cần raw body” | Re-serialization đổi bytes | Verify raw bytes đúng contract |
-| “Chỉ so hash bằng `==` cũng được” | Có thể tạo khác biệt thời gian quan sát được | Constant-time compare phù hợp |
-| “Timestamp hợp lệ nghĩa request chưa từng gửi” | Replay trong window vẫn hợp lệ | Event/delivery dedup |
-| “Replay event cũ phải dùng timestamp cũ” | Signature sẽ quá hạn | Ký lại attempt với timestamp hiện tại |
-| “`occurredAt` phải nằm trong replay window” | Event lịch sử có thể được giao lại hợp lệ | Tách event time với send time |
-| “Key ID nào trong header cũng được” | Confused subscription / key lookup | Bind key vào subscription được xác minh |
-| “Secret dùng chung cho tất cả tenants tiết kiệm hơn” | Một leak ảnh hưởng toàn hệ thống | Key isolation + rotation |
-| “IP allowlist thay thế chữ ký” | Proxy/IP có thể thay đổi hoặc dùng chung | Defense-in-depth, không chỉ IP |
-| “Đã verify callback URL thì có thể gửi tới mọi redirect” | SSRF/DNS rebinding | Validate destination tại connect, hạn chế redirect |
-| “Nhận `204` nghĩa ERP đã xử lý xong” | Có thể chỉ commit inbox | Theo dõi applied state |
-| “Trả `204` rồi mới lưu event sẽ nhanh hơn” | Crash có thể làm mất event | Durable commit trước ack |
-| “Provider gửi đúng một lần là được” | Mất response dẫn tới duplicate | At-least-once + idempotency |
-| “Dedup bằng delivery ID” | Retry/replay có attempt ID mới | Event ID và business effect key |
-| “Event version lớn đến sau thì luôn đúng” | Delivery order không bảo đảm | Resource version + invariant |
-| “Gap sequence luôn chứng minh mất event” | Stream có thể thưa/filter/partition | Hiểu sequence contract |
-| “Không thấy gap nghĩa không mất event” | Có thể mất event không có sequence | Reconciliation/heartbeat |
-| “Bị `503` cứ retry vô hạn” | Có thể gây storm, hết retention | Bounded backoff + DLQ |
-| “`401` do receiver thì cứ gửi lại nhanh” | Có thể là key rotation/config sai | Alert, fix auth, replay sau |
-| “Hết retry là sự kiện chắc chưa nhận” | ACK có thể bị mất sau inbox commit | Check receiver state/dedup |
-| “Replay là tạo business event mới” | Sẽ nhân nghiệp vụ | Giữ event identity, tạo delivery mới |
-| “Cursor opaque có thể dùng thay token” | Rò data khi cursor lộ | Authz từng request |
-| “Lưu nextCursor trước rồi xử lý sau” | Crash có thể mất events | Durable ingest/applied checkpoints |
-| “History hết hạn thì bắt đầu từ now” | Bỏ trạng thái trung gian âm thầm | Full resync/ledger/escalation |
-| “Snapshot cuối đủ cho mọi nghiệp vụ” | Thiếu transaction history | Ledger/events theo nghĩa vụ |
-| “Có snapshot và delta thì tự động không gap” | Cutoff có thể không nhất quán | Watermark atomic/overlap proof |
-| “Đổi key xong có thể quên event đang retry” | Pending delivery có thể dùng key cũ | Rotation window + re-sign attempts |
-| “Chỉ cần theo dõi delivery `2xx`” | Receiver có thể kẹt worker | Applied lag và reconciliation |
-| “Sandbox pass là production chắc an toàn” | Tải, secrets, outages khác nhau | Controlled E2E/fault + runbooks |
+| "Knowing the callback URL proves it's the real provider" | URLs leak or get guessed | Verify signatures or trusted channel |
+| "HTTPS alone proves the sender" | Any client can initiate HTTPS | Message authentication and authorization |
+| "With HMAC, TLS is unnecessary" | Payloads remain readable in transit | TLS + signatures as needed |
+| "HMAC signs the JSON object, not raw body" | Reserialization alters bytes | Verify raw bytes per contract |
+| "Comparing hashes with `==` is fine" | Exposes timing side channels | Use constant-time comparison |
+| "Valid timestamp proves request wasn't seen before" | Replays within window pass | Event/delivery deduplication |
+| "Replaying an old event must reuse its old timestamp" | Signature fails expiry check | Re-sign attempt with current timestamp |
+| "`occurredAt` must sit inside the replay window" | Valid old events can replay | Separate event time from send time |
+| "Accept any Key ID in the header" | Confused subscription/key lookup | Bind key to verified subscription |
+| "One shared secret for all tenants saves effort" | Single leak compromises everyone | Per-subscription key isolation + rotation |
+| "IP allowlists replace signatures" | Proxies/IPs shift or share | Defense-in-depth; don't rely solely on IPs |
+| "A verified callback URL can follow any redirect" | SSRF / DNS rebinding | Validate resolved destination at connect; restrict redirects |
+| "Receiving `204` means ERP finished processing" | May only mark inbox commit | Track applied business state |
+| "Return `204` first, save later for speed" | Crashes drop events | Commit durably before ack |
+| "Provider sending once is enough" | Dropped responses force retries | At-least-once + idempotency |
+| "Deduplicate by delivery ID" | Retries/replays mint new attempt IDs | Use event ID and business effect keys |
+| "Higher event version arriving later always wins" | Delivery order is unguaranteed | Resource version guards + invariants |
+| "Sequence gap always proves lost events" | Streams can be sparse/filtered/partitioned | Check sequence guarantees |
+| "No visible gap means nothing was lost" | Unsequenced/filtered gaps hide | Periodic reconciliation / heartbeats |
+| "Keep retrying `503` forever" | Causes storms and hits retention limits | Bounded backoff + DLQ |
+| "Retry `401` rapidly" | Likely key rotation or config bug | Alert, fix auth, then replay |
+| "Exhausted retries mean receiver never got it" | ACK may have dropped post-commit | Check receiver state / dedup |
+| "Replay means creating a new business event" | Multiplies business actions | Preserve event ID; mint new delivery ID |
+| "Opaque cursors double as auth tokens" | Cursor leaks expose data | Reauthorize every request |
+| "Save `nextCursor` first, process items after" | Crashes skip events | Durable ingest/applied checkpoints |
+| "History expired, so resume from now" | Silently drops intermediate state | Full resync / ledger / escalation |
+| "Current snapshot suffices for all workflows" | Misses intermediate transactions | Separate ledgers/events per business need |
+| "Snapshot + delta automatically guarantees zero gaps" | Unisolated cutoffs drop changes | Atomic watermark / proven overlap |
+| "Forget pending retries after key rotation" | In-flight retries fail verification | Overlap windows + re-signed attempts |
+| "Monitor only `2xx` delivery rates" | Receiver workers may be stalled | Track applied lag and reconciliation |
+| "Passing sandbox guarantees production safety" | Load, secrets, and outages differ | Controlled E2E/fault tests + runbooks |
 
-## 39. Checklist review hợp đồng và triển khai webhook
+## 39. Checklist for Reviewing Webhook Contracts and Implementations
 
-### Thiết kế sự kiện và subscription
+### Event and subscription design
 
-- [ ] Event type, version, ID scope và resource ID rõ.
-- [ ] `eventId` giữ nguyên qua retry/replay; `deliveryId` phân biệt từng attempt.
-- [ ] Dữ liệu event tối thiểu, không gửi PII/secret không cần thiết.
-- [ ] Contract nói rõ at-least-once, ordering và delivery guarantees thực tế.
-- [ ] Có nguồn authoritative để đối soát trạng thái hoặc ledger thích hợp.
-- [ ] Subscription được giới hạn tenant/event types/scopes và có ownership verification.
-- [ ] Callback URL validation, HTTPS, redirect/SSRF protections được kiểm thử.
-- [ ] Event schemas/example payload/HTTP headers được version control.
+- [ ] Event types, versions, ID scopes, and resource IDs defined clearly.
+- [ ] `eventId` stays unchanged across retries/replays; `deliveryId` distinguishes attempts.
+- [ ] Payloads minimize data, omitting unnecessary PII/secrets.
+- [ ] Contract states realistic at-least-once, ordering, and delivery guarantees.
+- [ ] Authoritative API or ledger exists for state reconciliation.
+- [ ] Subscriptions scope tenants/event types and verify callback ownership.
+- [ ] Callback URL validation, HTTPS, redirect, and SSRF protections tested.
+- [ ] Event schemas, sample payloads, and headers are version-controlled.
 
-### Xác minh nguồn và quản lý khóa
+### Source verification and key management
 
-- [ ] Raw-body signature format được định nghĩa chính xác, có test vector.
-- [ ] Timestamp, delivery ID và payload được ký/kiểm tra theo hợp đồng.
-- [ ] Header duplicate/malformed/unsupported algorithm bị xử lý an toàn.
-- [ ] Constant-time signature comparison, max body/header size được áp dụng.
-- [ ] Secret/public key ràng buộc đúng subscription và environment.
-- [ ] Có key rotation overlap, cutoff, revoke và incident response.
-- [ ] Có replay window hữu hạn, clock skew policy và event-level dedup.
-- [ ] TLS/mTLS/IP controls được dùng đúng vai trò, không lấy một lớp thay tất cả.
-- [ ] Sau verify, event tenant/type/resource vẫn qua authorization và schema validation.
+- [ ] Raw-body signature layout specified precisely with test vectors.
+- [ ] Timestamp, delivery ID, and payload signed/verified per contract.
+- [ ] Duplicate/malformed headers and unsupported algorithms rejected safely.
+- [ ] Constant-time comparison and max body/header limits enforced.
+- [ ] Secrets/public keys scoped strictly to subscription and environment.
+- [ ] Key rotation overlap, cutoff, revocation, and incident response defined.
+- [ ] Finite replay window, clock-skew policy, and event-level dedup implemented.
+- [ ] TLS/mTLS/IP controls layered appropriately without over-relying on one layer.
+- [ ] Post-verification, tenant/event type/resource pass authorization and schema checks.
 
-### Độ tin cậy của sender và receiver
+### Sender and receiver reliability
 
-- [ ] Business transaction và outbox event được ghi atomically hoặc có cơ chế bền vững tương đương.
-- [ ] Sender có retry policy rõ, attempt cap, backoff/jitter và deadline.
-- [ ] Trạng thái delivery và DLQ có thể tìm theo event/subscription.
-- [ ] Receiver commit durable inbox **trước** khi trả `2xx`.
-- [ ] Inbox có unique constraint theo scope event ID; xử lý duplicate an toàn.
-- [ ] Business worker có idempotency ở nơi thực hiện side effect.
-- [ ] Source resource version/sequence được dùng đúng để chống out-of-order.
-- [ ] Không giả định ack HTTP chứng minh đã cập nhật ERP.
-- [ ] Request size, callback latency, bulkhead và quotas được kiểm soát.
+- [ ] Business transactions and outbox events commit atomically (or equivalent durability).
+- [ ] Sender enforces clear retry policies, attempt caps, backoff/jitter, and deadlines.
+- [ ] Delivery states and DLQs searchable by event and subscription.
+- [ ] Receiver commits durable inbox **before** returning `2xx`.
+- [ ] Inbox enforces unique constraint on event ID scope and handles duplicates safely.
+- [ ] Business workers apply idempotency at side-effect boundaries.
+- [ ] Source resource versions/sequences guard against out-of-order arrivals.
+- [ ] HTTP acks are never assumed to prove ERP updates finished.
+- [ ] Request sizes, callback latency, bulkheads, and quotas are bounded.
 
-### Khôi phục thông báo bị bỏ lỡ
+### Missed-notification recovery
 
-- [ ] Có event history/catch-up hoặc cơ chế recovery tương đương.
-- [ ] Cursor có scope/filter/order/expiry rõ và mỗi lần đọc vẫn được authz.
-- [ ] Ingest vs applied checkpoint được phân biệt và lưu bền vững.
-- [ ] Replay giữ event ID nhưng có delivery ID/chữ ký attempt mới.
-- [ ] Replay jobs có RBAC, audit, rate limits và tracking results.
-- [ ] Khi cursor expired, client nhận lỗi rõ, không bỏ dữ liệu âm thầm.
-- [ ] Có snapshot + delta **được ràng buộc watermark nhất quán** hoặc một quy trình resync được kiểm chứng.
-- [ ] Có ledger/history riêng cho business effects không thể dựng từ snapshot cuối.
-- [ ] Retention, recovery windows, SLA và incident escalation đã công bố.
-- [ ] Có reconciliation định kỳ kể cả khi delivery nhìn có vẻ khỏe.
+- [ ] Event history/catch-up or equivalent recovery mechanism exists.
+- [ ] Cursors specify scope/filter/order/expiry and reauthorize every read.
+- [ ] Ingest vs. applied checkpoints are separated and durably stored.
+- [ ] Replays keep event IDs while generating fresh delivery IDs and signatures.
+- [ ] Replay jobs enforce RBAC, auditing, rate limits, and outcome tracking.
+- [ ] Expired cursors yield explicit errors rather than silent data skips.
+- [ ] Snapshot + delta **with consistent watermark binding** or verified resync exists.
+- [ ] Dedicated ledger/history exists for effects unreconstructible from snapshots.
+- [ ] Retention, recovery windows, SLAs, and escalation paths published.
+- [ ] Periodic reconciliation runs even when deliveries look healthy.
 
-### Kiểm thử và vận hành
+### Testing and operations
 
-- [ ] Test signature đúng/sai, sửa body, timestamp quá hạn và key rotation.
-- [ ] Test cross-tenant, callback SSRF, oversized body và dữ liệu nhạy cảm.
-- [ ] Test outbox crash-before-publish, inbox crash-before-ack.
-- [ ] Test ack lost after commit, duplicate/out-of-order deliveries.
-- [ ] Test cursor pagination, checkpoint crash, history expired.
-- [ ] Test replay và full resync giữa lúc vẫn có live events.
-- [ ] Test ledger/state convergence sau lỗi, không chỉ HTTP status.
-- [ ] Metrics/alerts cho outbox lag, delivery failures, inbox/apply lag và cursor expiry.
-- [ ] Runbook phân công rõ provider/receiver/support; log đã redacted.
-- [ ] Migration và event-schema evolution được kiểm tra với consumer cũ.
+- [ ] Tests cover valid/invalid signatures, body tampering, expired timestamps, and key rotation.
+- [ ] Tests cover cross-tenant probes, callback SSRF, oversized payloads, and PII protection.
+- [ ] Tests cover outbox crash-before-publish and inbox crash-before-ack.
+- [ ] Tests cover lost ACKs after commit and duplicate/out-of-order deliveries.
+- [ ] Tests cover cursor pagination, checkpoint crashes, and expired history.
+- [ ] Tests cover replay and full resync while live events keep arriving.
+- [ ] Tests verify ledger/state convergence post-fault, not just HTTP status codes.
+- [ ] Metrics/alerts track outbox lag, delivery failures, inbox/apply lag, and cursor expiry.
+- [ ] Runbooks clarify provider/receiver/support ownership; logs are redacted.
+- [ ] Migrations and event-schema evolution tested against legacy consumers.
 
-## 40. Tự luyện qua 20 tình huống
+## 40. Practice Through 20 Scenarios
 
-**A — Callback có URL bí mật.** Provider gửi webhook tới một URL khó đoán. Có thể bỏ chữ ký vì URL được giữ bí mật không?
+**A — Secret callback URL.** A provider pushes webhooks to an unguessable URL. Can signatures be skipped because the URL is secret?
 
-**Gợi ý:** Không. URL có thể bị lộ; cần xác minh sender/message và xử lý quyền.
+**Hint:** No. URLs leak; authenticate senders/messages and enforce authorization.
 
-**B — JSON đổi khoảng trắng.** Provider ký raw body, proxy của receiver pretty-print JSON rồi verifier tính HMAC. Vì sao fail?
+**B — JSON whitespace changes.** Provider signs raw bytes, receiver's proxy pretty-prints JSON, and HMAC verification fails. Why?
 
-**Gợi ý:** Chữ ký dùng bytes gốc, JSON parse/serialize có thể thay byte.
+**Hint:** Signatures cover exact original bytes; parsing/reserializing alters byte layout.
 
-**C — Gửi lại trong 2 phút.** Kẻ tấn công chép một request HMAC hợp lệ trong timestamp window 5 phút. Receiver cần gì ngoài timestamp check?
+**C — Replayed within 2 minutes.** An attacker replays a valid HMAC-signed request inside the 5-minute window. What else does the receiver need?
 
-**Gợi ý:** Durable event/delivery dedup và idempotency của business effect.
+**Hint:** Durable event/delivery deduplication and idempotent business effects.
 
-**D — Replay sự kiện 10 ngày tuổi.** Provider ký lại attempt hôm nay nhưng `occurredAt` vẫn là 10 ngày trước. Có nên reject theo `occurredAt` không?
+**D — Replaying a 10-day-old event.** Provider re-signs today's attempt while keeping `occurredAt` 10 days ago. Should the receiver reject based on `occurredAt`?
 
-**Gợi ý:** Không nếu replay được phép; verify signed delivery timestamp và authorization, giữ event time đúng nghĩa.
+**Hint:** Not if replays are permitted; verify the signed delivery timestamp and authorization while keeping event time accurate.
 
-**E — Hai tenants cùng provider.** Secret của org_a bị lộ. Có nên dùng secret chung cho org_b?
+**E — Two tenants on one provider.** `org_a`'s secret leaks. Should `org_b` share the same secret?
 
-**Gợi ý:** Không. Isolate key theo subscription/tenant và môi trường.
+**Hint:** No. Isolate keys per subscription/tenant and environment.
 
-**F — Inbox DB lỗi.** Handler verify chữ ký xong nhưng không thể commit inbox. Trả `204` để sender không retry có an toàn không?
+**F — Inbox DB error.** Handler verifies signature yet fails to commit to inbox. Is returning `204` so the sender stops retrying safe?
 
-**Gợi ý:** Không. Cần failure response theo contract để sender retry; không ack trước durable receipt.
+**Hint:** No. Return a failure status per contract so the sender retries; never ack before durable receipt.
 
-**G — ACK bị mất.** Receiver commit event rồi gửi `204`, nhưng mạng làm mất ACK. Sender gửi lại. Làm sao tránh tạo hai hóa đơn?
+**G — Lost ACK.** Receiver commits the event and sends `204`, which drops on the network. Sender retries. How are two invoices avoided?
 
-**Gợi ý:** Dedup event ID và idempotency tại ledger/business handler, không chỉ delivery ID.
+**Hint:** Deduplicate by event ID and enforce idempotency in the business/ledger handler, not only delivery ID.
 
-**H — Event version đảo thứ tự.** `order.cancelled v13` tới trước `order.confirmed v12`. Có nên ghi đè v13 bằng v12?
+**H — Reordered event versions.** `order.cancelled v13` arrives before `order.confirmed v12`. Should v12 overwrite v13?
 
-**Gợi ý:** Không; version guard/state policy và reconciliation.
+**Hint:** No; apply version guards/state rules and reconciliation.
 
-**I — Sequence nhảy.** Receiver thấy 1056 rồi 1058. Có chắc mất 1057 không?
+**I — Sequence jump.** Receiver sees 1056 then 1058. Is 1057 definitely missing?
 
-**Gợi ý:** Chỉ nếu provider cam kết sequence liên tiếp trong đúng stream và filter; nếu không cần đánh giá context.
+**Hint:** Only if the provider guarantees contiguous sequences across that exact stream and filter; otherwise assess context.
 
-**J — `410 Gone` từ event history.** SDK tự bỏ cursor và bắt đầu từ thời điểm hiện tại. Vấn đề?
+**J — `410 Gone` from history.** An SDK discards its cursor and restarts from current time. What is the flaw?
 
-**Gợi ý:** Bỏ mất events âm thầm; cần full resync, ledger hoặc escalation.
+**Hint:** Silent event loss; run full resync, consult ledgers, or escalate.
 
-**K — Snapshot và log không cùng watermark.** Provider lấy snapshot mất 20 giây rồi trả sequence hiện tại; receiver đọc events sau sequence ấy. Có thể mất cập nhật không?
+**K — Unaligned snapshot and log.** Provider takes a 20-second snapshot and returns the post-scan sequence; receiver tails from there. Can updates be lost?
 
-**Gợi ý:** Có. Snapshot/delta phải có consistent boundary hoặc thuật toán overlap được chứng minh.
+**Hint:** Yes. Snapshots and deltas require a consistent boundary or proven overlap algorithm.
 
-**L — Hóa đơn từng giao dịch.** ERP cần chứng từ cho hai payment captures, nhưng chỉ có current order snapshot “paid”. Có đủ không?
+**L — Per-transaction invoicing.** ERP needs invoices for two payment captures, yet has only a current order snapshot saying `"paid"`. Is that enough?
 
-**Gợi ý:** Không. Cần payment ledger/events lịch sử, snapshot cuối không đại diện từng capture.
+**Hint:** No. Historical payment ledgers/events are required; current snapshots cannot represent individual captures.
 
-**M — Key rotation.** Receiver đã chuyển key v2, nhưng sender replay event cũ với chữ ký v1 hết hiệu lực. Cách thiết kế đúng?
+**M — Key rotation.** Receiver switched to v2, yet sender replays an old event with an expired v1 signature. What is the right design?
 
-**Gợi ý:** Re-sign attempt bằng key hiện hành; rotation overlap/cutoff rõ.
+**Hint:** Re-sign replay attempts with active keys; define clear rotation overlap and cutoffs.
 
-**N — Provider trả `202` cho replay job.** Có thể kết luận events đã giao thành công chưa?
+**N — Provider returns `202` on replay job.** Can you assume all events delivered successfully?
 
-**Gợi ý:** Không. `202` chỉ nhận job; cần theo dõi job/attempt outcomes và receiver convergence.
+**Hint:** No. `202` accepts the job only; monitor job/attempt outcomes and receiver convergence.
 
-**O — Cùng event ID, body khác.** Receiver đã lưu `evt_717`, lần sau nhận cùng event ID nhưng status khác. Bỏ qua im lặng hay cảnh báo?
+**O — Same event ID, different body.** Receiver already stored `evt_717`, then receives `evt_717` with a different status. Silently ignore or alert?
 
-**Gợi ý:** Contract/security anomaly; so logical payload identity/hash và điều tra.
+**Hint:** Contract/security anomaly; compare logical payload identity/hash and investigate.
 
-**P — Cursor của tenant khác.** Token org_a dùng cursor do org_b tạo. Nếu cursor opaque khó đoán, API có được trả data org_b không?
+**P — Another tenant's cursor.** Token for `org_a` submits a cursor issued to `org_b`. Even if opaque, may the API return `org_b`'s data?
 
-**Gợi ý:** Không. Authz từng request và scope binding của cursor.
+**Hint:** No. Enforce per-request authorization and scope-bound cursors.
 
-**Q — Replay hàng triệu events.** Đối tác hồi phục bằng cách tạo jobs replay không giới hạn, làm nghẽn các đối tác khác. Cơ chế thiếu?
+**Q — Replaying millions of events.** A recovering partner launches unlimited replay jobs, starving other partners. What control is missing?
 
-**Gợi ý:** Per-tenant quota, bounded batch, concurrency, backpressure và recovery scheduling.
+**Hint:** Per-tenant quotas, bounded batches, concurrency limits, backpressure, and recovery scheduling.
 
-**R — Webhook delivery 2xx cao nhưng ERP lag.** Dashboard sender thấy 99,99% deliveries thành công. Có thể kết luận ERP đồng bộ không?
+**R — High `2xx` delivery rate with ERP lag.** Sender dashboards show 99.99% delivery success. Is ERP guaranteed in sync?
 
-**Gợi ý:** Không. Đo inbox-to-applied lag, source watermark và reconciliation mismatch.
+**Hint:** No. Monitor inbox-to-applied lag, source watermarks, and reconciliation mismatches.
 
-**S — Callback URL trỏ nội bộ.** Đối tác đăng ký URL tới IP private hoặc redirect tới metadata service. Rủi ro thuộc loại nào?
+**S — Internal callback URL.** Partner registers a private IP or redirects to metadata services. Which risk class is this?
 
-**Gợi ý:** SSRF ở sender; cần DNS/IP/redirect/egress protections và ownership checks.
+**Hint:** Sender-side SSRF; enforce DNS/IP/redirect/egress protections and ownership checks.
 
-**T — Sau 10 ngày offline.** Retry window 24 giờ, history 7 ngày, ERP cần current status và lịch sử capture. Cần những nguồn nào?
+**T — After 10 days offline.** Retry window is 24h, history is 7 days, and ERP needs both current status and capture history. Which sources are needed?
 
-**Gợi ý:** State snapshot+delta cho trạng thái hiện tại; payment ledger/history cho từng capture; nếu thiếu nguồn cần escalation, không giả định replay đã đủ.
+**Hint:** State snapshot + delta for current state; payment ledger/history for individual captures; escalate if sources are missing rather than assuming replay suffices.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Webhook an toàn không bắt đầu và kết thúc bằng một callback HTTP.** Cần phân biệt **business event, delivery attempt, durable receipt và business application**. Chữ ký HMAC hoặc cơ chế tương đương phải được xác minh trên dữ liệu đúng hợp đồng, trong một replay window hữu hạn, với khóa được ràng buộc subscription và có vòng đời rotation. HTTPS, authorization, giới hạn input và quản lý bí mật là các lớp bổ sung, không phải các lựa chọn thay thế tùy tiện.
+**Secure webhooks neither begin nor end with one HTTP callback.** Separate **business events, delivery attempts, durable receipt, and business application**. Verify HMAC or equivalent signatures over contract-defined raw bytes inside a bounded replay window with subscription-bound, rotatable keys. HTTPS, authorization, input caps, and secret hygiene are complementary defenses, not interchangeable shortcuts.
 
-**Webhook đáng tin không đồng nghĩa HTTP được gửi đúng một lần.** Outbox ở provider giảm nguy cơ mất event trước khi publish; retry và dead-letter giúp xử lý lỗi giao; durable inbox và idempotent business effects giúp receiver chịu được duplicate; version/sequence guard giúp xử lý out-of-order. `2xx` là acknowledgment theo hợp đồng, **không tự chứng minh ERP đã hoàn tất**.
+**Reliable webhooks do not mean HTTP delivers once.** Provider outboxes prevent lost commits before dispatch; retries and DLQs absorb delivery faults; durable inboxes and idempotent handlers tolerate duplicates; version/sequence guards handle reordering. `2xx` is a contract receipt acknowledgment, **never proof that ERP finished updating**.
 
-Cuối cùng, **khôi phục thông báo bị bỏ lỡ phải là một phần của API contract**: lịch sử sự kiện, cursor/checkpoint, retention, replay có quyền và giới hạn, snapshot + delta nhất quán, đối soát authoritative state, cùng quy trình khi dữ liệu lịch sử đã hết hạn. Thiết kế tốt không che sự mất mát bằng cách bỏ checkpoint cũ; nó cho phép phát hiện gap, nêu giới hạn có thật và phục hồi **đúng dữ liệu, đúng quyền, không tạo lại tác động nghiệp vụ**.
+Finally, **missed-notification recovery must be designed into the API contract**: event history, checkpoints/cursors, retention, authorized bounded replays, watermark-consistent snapshot + delta, authoritative readback, and explicit handling when history expires. Good designs never mask data loss by discarding stale cursors; they detect gaps, state real guarantees honestly, and recover **the right data under the right permissions without duplicating business effects**.

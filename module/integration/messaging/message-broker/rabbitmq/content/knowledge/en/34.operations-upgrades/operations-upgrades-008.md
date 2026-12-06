@@ -1,89 +1,89 @@
-# Feature flags và điều kiện nâng cấp qua các phiên bản
+# Feature Flags and Upgrade Conditions Across Versions
 
-Giả sử một cụm RabbitMQ ba node đang chạy `4.2.x`, xử lý đơn hàng qua exchange, quorum queue và Spring AMQP. Bạn muốn nâng cấp lần lượt từng node lên `4.4.x` mà không ngừng toàn hệ thống. Node đầu tiên đã được thay image và khởi động, nhưng log báo **required feature flag chưa bật**, không thể tham gia lại cluster. Ngay cả khi container mới chạy được, một thao tác bật flag quá sớm cũng có thể khiến các node phiên bản cũ **không thể rejoin**. Đây không phải lỗi Kubernetes scheduler hay chỉ là thiếu package: đó là **vấn đề tương thích trạng thái và giao thức giữa các phiên bản RabbitMQ**.
+Suppose a three-node RabbitMQ cluster runs `4.2.x`, processing orders through exchanges, quorum queues, and Spring AMQP. You want to upgrade node by node to `4.4.x` without halting the whole system. The first node swaps images and starts, yet logs report a **required feature flag is not enabled**, preventing it from rejoining the cluster. Even when the new container starts, flipping flags prematurely can make older nodes **unable to rejoin**. This is not a Kubernetes scheduler bug or missing package: it is a **state and protocol compatibility issue across RabbitMQ versions**.
 
-Bài thuộc chương **Vận hành và nâng cấp** của module RabbitMQ, giải thích **feature flags**, ranh giới **compatible/unsupported/required**, điều kiện nâng cấp qua từng release series, thứ tự bật flags, xử lý chuyển đổi **Mnesia → Khepri**, vai trò của Erlang/OTP và plugins, cùng runbook rolling upgrade hoặc blue-green migration. Ví dụ gắn với RabbitMQ trên VM/Docker/Kubernetes, quorum queues, publisher confirms, consumer ACK, retry/DLQ, Java Client và Spring AMQP.
+This lesson belongs to the **Operations and Upgrades** chapter of the RabbitMQ module, explaining **feature flags**, **compatible/unsupported/required** boundaries, upgrade preconditions across release series, flag enablement order, handling the **Mnesia → Khepri** transition, the role of Erlang/OTP and plugins, plus rolling upgrade or blue-green migration runbooks. Examples tie to RabbitMQ on VMs/Docker/Kubernetes, quorum queues, publisher confirms, consumer ACKs, retry/DLQ, Java Client, and Spring AMQP.
 
-> **Nguyên tắc an toàn:** Feature flags không phải công tắc cấu hình tùy thích. Khi một flag đã bật, RabbitMQ **không hỗ trợ tắt**. Phải xác minh **đường nâng cấp được hỗ trợ**, **flags ổn định của release nguồn**, **cluster health/quorum**, **Erlang/plugins tương thích**, **backup/DR** và **khả năng rollback** *trước khi* thay binary hoặc image. Sau khi **toàn bộ nodes** lên release đích và cluster ổn định, mới bật các stable flags mới của release đích.
+> **Safety principle:** Feature flags are not arbitrary config toggles. Once a flag is enabled, RabbitMQ **does not support disabling it**. Verify **supported upgrade paths**, **source-release stable flags**, **cluster health/quorum**, **compatible Erlang/plugins**, **backups/DR**, and **rollback feasibility** *before* swapping binaries or images. Only after **all nodes** reach the target release and the cluster stabilizes should you enable the target release's new stable flags.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao RabbitMQ có feature flags khi một cluster tạm thời chạy **nhiều release versions** trong rolling upgrade.
-2. Phân biệt các trạng thái `enabled`, `disabled`, `unsupported` và mức trưởng thành `experimental`, `stable`, `required`.
-3. Đọc kết quả `rabbitmqctl list_feature_flags`, xác định thiếu flags cần bật và dự đoán lý do node từ chối khởi động/rejoin.
-4. Hiểu vì sao `rabbitmqctl enable_feature_flag all` bật **stable**, không tự bật **experimental** flags, và hành động này **không thể rollback bằng disable**.
-5. Tra bảng **supported upgrade paths** thay vì giả định mọi release series đều nâng cấp trực tiếp tới bản mới nhất.
-6. Lập upgrade gate theo thứ tự **preflight → enable source stable flags → rolling node-by-node → validate → enable target stable flags**.
-7. Biết tại sao từ `4.2 → 4.3+` cần đặc biệt kiểm tra `khepri_db`; khi nào cluster `3.13 + experimental Khepri` phải **blue-green**.
-8. Tách **RabbitMQ broker version**, **Erlang/OTP version**, **third-party plugins**, **client libraries** và **Kubernetes Operator version** thành những yêu cầu tương thích riêng.
-9. Viết checklist CLI, tiêu chí giữ/rollback, quan sát publisher confirms/consumer ACK, queue member health và alarms.
-10. Thiết kế lab/diễn tập với dữ liệu giả, phân biệt “quay lại image cũ” với một **rollback thực sự khả thi**.
+1. Explain why RabbitMQ uses feature flags when a cluster temporarily runs **multiple release versions** during a rolling upgrade.
+2. Distinguish states `enabled`, `disabled`, `unsupported` and maturity levels `experimental`, `stable`, `required`.
+3. Read `rabbitmqctl list_feature_flags` output, identify missing required flags, and predict why a node refuses to start/rejoin.
+4. Understand why `rabbitmqctl enable_feature_flag all` enables **stable** rather than **experimental** flags, and why this action **cannot be rolled back by disabling**.
+5. Consult **supported upgrade path** tables rather than assuming every release series upgrades directly to the latest version.
+6. Build an upgrade gate ordered **preflight → enable source stable flags → rolling node-by-node → validate → enable target stable flags**.
+7. Explain why `4.2 → 4.3+` specifically requires checking `khepri_db`, and when a `3.13 + experimental Khepri` cluster must go **blue-green**.
+8. Separate **RabbitMQ broker version**, **Erlang/OTP version**, **third-party plugins**, **client libraries**, and **Kubernetes Operator version** into distinct compatibility checks.
+9. Write CLI checklists, hold/rollback criteria, and checks for publisher confirms/consumer ACKs, queue member health, and alarms.
+10. Design labs/drills with synthetic data, distinguishing "reverting an image tag" from a **truly viable rollback**.
 
-## 2. Feature flag là gì, và vì sao RabbitMQ cần nó?
+## 2. What is a feature flag, and why does RabbitMQ need it?
 
-Trong một rolling upgrade, sẽ có thời điểm cluster gồm các node chạy **phiên bản cũ và mới** cùng lúc:
+During a rolling upgrade, there is a window where the cluster mixes **old and new version** nodes simultaneously:
 
 ```mermaid
 flowchart TB
   subgraph C["RabbitMQ cluster — rolling upgrade"]
-    A["rabbit@a — phiên bản cũ"]
-    B["rabbit@b — phiên bản mới"]
-    D["rabbit@c — phiên bản cũ"]
+    A["rabbit@a — old version"]
+    B["rabbit@b — new version"]
+    D["rabbit@c — old version"]
   end
   A <-->|"Protocol/metadata compatibility"| B
   D <-->|"Protocol/metadata compatibility"| B
-  F["Feature flags chung\nGiữ behavior tương thích giữa nodes"] -.-> A
+  F["Shared feature flags\nKeep behavior compatible across nodes"] -.-> A
   F -.-> B
   F -.-> D
 ```
 
-Một bản phát hành có thể thêm định dạng metadata, thay protocol semantics hoặc tối ưu queue/stream. Nếu node mới sử dụng ngay một hành vi mà node cũ **không hiểu**, cluster có thể không truyền dữ liệu hoặc bầu leader an toàn. **Feature flag subsystem** là cách các node thống nhất tính năng/hành vi nào đã có thể dùng chung trong giai đoạn mixed-version.
+A release may introduce new metadata formats, change protocol semantics, or optimize queues/streams. If a new node immediately uses behavior an old node **cannot understand**, the cluster might fail to replicate data or elect leaders safely. The **feature flag subsystem** lets nodes agree on which features/behaviors are safe to activate across mixed versions.
 
-| Nếu không có feature flags | Khi dùng feature flags đúng |
+| Without feature flags | Using feature flags properly |
 |---|---|
-Node mới bật ngay protocol/metadata mới, node cũ không hiểu | Node mới giữ behavior tương thích khi flag mới chưa bật |
-Khó làm rolling upgrade không dừng cả cluster | Có thể thay từng node trong **supported upgrade path** |
-Không phân biệt “đã có code” với “được phép dùng code mới” | `supported` nhưng `disabled` nghĩa code đã có, behavior chưa bật |
-Quản trị khó biết điểm nào không thể quay về release cũ | Bật flag tạo **irreversible compatibility boundary** rõ |
+| New node immediately activates new protocol/metadata; old node fails to parse | New node retains compatible behavior while new flags stay disabled |
+| Hard to run rolling upgrades without full cluster downtime | Nodes swap one by one along a **supported upgrade path** |
+| Cannot separate "code exists" from "safe to use new code" | `supported` yet `disabled` means code is present while behavior stays off |
+| Hard to track the point where reverting to old release breaks | Enabling flags establishes a clear **irreversible compatibility boundary** |
 
-**Nhưng:** Không phải thay đổi nào cũng được bọc trong feature flag. Release notes có thể chứa **breaking changes, deprecations, protocol changes, plugin API changes** cần migration riêng. Bởi vậy “flags đủ” là điều kiện **cần**, chưa phải điều kiện **đủ** cho một nâng cấp an toàn.
+**However:** Not every change sits behind a feature flag. Release notes may contain **breaking changes, deprecations, protocol changes, or plugin API changes** requiring separate migration. Thus "flags satisfied" is **necessary**, not **sufficient**, for a safe upgrade.
 
-## 3. Trạng thái enabled, disabled, unsupported
+## 3. States: `enabled`, `disabled`, `unsupported`
 
-Khi chạy:
+When running:
 
 ```bash
 rabbitmqctl list_feature_flags
 ```
 
-Các trạng thái quan trọng:
+Key states:
 
-| State | Ý nghĩa | Có thể bật ngay? |
+| State | Meaning | Can enable right now? |
 |---|---|---|
-| `enabled` | Feature flag đang bật trên cluster theo state được trả về | Không cần bật lại |
-| `disabled` | Code/feature có thể được hỗ trợ nhưng chưa kích hoạt | **Chỉ khi mọi nodes hỗ trợ**, cluster healthy và đã duyệt |
-| `unsupported` | Ít nhất một node trong cluster **không biết/hỗ trợ** flag | **Không thể bật** cho đến khi tương thích |
+| `enabled` | Feature flag is already active on the cluster per reported state | No need to re-enable |
+| `disabled` | Code/feature is supported yet not activated | **Only when all nodes support it**, cluster is healthy, and approved |
+| `unsupported` | At least one node in the cluster **does not recognize/support** the flag | **Cannot enable** until compatible |
 
-Lệnh liệt kê chi tiết (theo CLI hiện hành):
+Detailed listing command (per current CLI):
 
 ```bash
 rabbitmqctl -q --formatter pretty_table list_feature_flags \
   name state stability provided_by desc doc_url
 ```
 
-Trong đó:
+Where:
 
-- `name`: tên flag, ví dụ `khepri_db` trong các release có hỗ trợ.
+- `name`: flag name, e.g., `khepri_db` in releases that carry it.
 - `state`: enabled/disabled/unsupported.
 - `stability`: required/stable/experimental.
-- `provided_by`: RabbitMQ core hay một plugin cung cấp flag.
-- `desc`, `doc_url`: mô tả và link tham chiếu. Một số flags chỉ có ý nghĩa ở release nhất định.
+- `provided_by`: RabbitMQ core or a plugin providing the flag.
+- `desc`, `doc_url`: description and reference URL. Some flags apply only to certain releases.
 
-**Lưu ý:** Output không cố định giữa `3.13`, `4.0`, `4.2` và `4.4`. Tên flags từng bị **graduated thành required**, được gộp hoặc bỏ khỏi danh sách khi compatibility code không còn cần. Không đối chiếu thuần túy số lượng dòng của hai release để kết luận hỏng.
+**Note:** Output is not fixed across `3.13`, `4.0`, `4.2`, and `4.4`. Flags can **graduate to required**, merge, or vanish once legacy compatibility code is removed. Never compare raw line counts between two releases to declare something broken.
 
-### Ví dụ output giả lập
+### Simulated output example
 
 ```text
 name                     state         stability    provided_by
@@ -93,131 +93,131 @@ newer_release_flag       unsupported   stable       rabbit
 experimental_demo_flag   disabled      experimental rabbit
 ```
 
-Các tên `some_*` và `experimental_demo_flag` **chỉ minh họa trạng thái, không phải flags tồn tại thật**. Trong mixed-version cluster, một flag do node mới biết nhưng node cũ không biết sẽ có thể hiện `unsupported`. Đừng chạy enable theo ví dụ tên giả.
+The `some_*` and `experimental_demo_flag` names **illustrate states only and are not real flags**. In a mixed-version cluster, a flag known to the new node yet unknown to old nodes can appear `unsupported`. Never run enable commands with placeholder names.
 
-## 4. Mức trưởng thành: experimental, stable và required
+## 4. Stability levels: `experimental`, `stable`, and `required`
 
-| Mức | Định nghĩa vận hành | Cách xử lý |
+| Level | Operational definition | How to handle |
 |---|---|---|
-| **Experimental** | Tính năng mới/thử nghiệm, có thể không tương thích cho production/upgrade | Không tự bật; đọc riêng release docs và thử trong lab |
-| **Stable** | Được hỗ trợ và nên bật sau khi **mọi cluster node** nâng cấp xong | Review tác động + enable trong cửa sổ được duyệt |
-| **Required** | Tính năng/behavior đã thành yêu cầu của release; compatibility code cũ có thể đã xóa | Phải bật trong **release nguồn** trước khi đi lên release yêu cầu |
+| **Experimental** | New/trial feature; may be incompatible for production/future upgrades | Do not auto-enable; read dedicated release docs and test in lab |
+| **Stable** | Supported and intended to be enabled after **all cluster nodes** finish upgrading | Review impact + enable in an approved maintenance window |
+| **Required** | Feature/behavior now mandatory in this release; old compatibility code may be gone | Must be enabled in the **source release** before stepping up to the requiring release |
 
-RabbitMQ không cam kết một flag luôn trở thành required sau đúng một hoặc hai versions. Do đó **không viết công thức “skip hai minor releases cũng được nếu chỉ cần enable all”**. Dùng **bảng supported upgrade path hiện hành** cộng release notes.
+RabbitMQ does not promise a flag always turns required after exactly one or two versions. Never invent a rule like "skipping two minor releases works if you just run enable all". Always consult **current supported upgrade path** tables plus release notes.
 
-### Vòng đời điển hình
+### Typical lifecycle
 
 ```mermaid
 flowchart LR
-  N["Release N\nfeature introduced stable\n(thường disabled sau upgrade)"] --> E["Cluster đã nâng hết N\noperator enables stable flag"]
-  E --> T["Release N+1 hoặc sau\nflag có thể graduate required"]
-  T --> R["Compatibility code cũ bị loại\nold nodes không hỗ trợ behavior"]
+  N["Release N\nfeature introduced stable\n(often disabled post-upgrade)"] --> E["All nodes on N\noperator enables stable flag"]
+  E --> T["Release N+1 or later\nflag may graduate to required"]
+  T --> R["Legacy compatibility code removed\nold nodes no longer supported"]
 ```
 
-Điểm quan trọng: **stable flag chưa bật của release N có thể trở thành required ở release N+1**. Nếu bỏ qua bước enable sau đợt nâng cấp trước, lần nâng cấp sau có thể thất bại **ngay ở startup**, không phải khi client publish.
+Key point: **an unenabled stable flag in release N can become required in release N+1**. Skipping the post-upgrade enable step from a prior upgrade can cause the next upgrade to fail **right at startup**, not during client publishing.
 
-## 5. Quy tắc tương thích khi join/rejoin cluster
+## 5. Compatibility rules when joining/rejoining a cluster
 
-RabbitMQ áp các nguyên tắc:
+RabbitMQ enforces these principles:
 
-1. Một flag chỉ bật được khi **mọi node trong cluster đều hỗ trợ**.
-2. Node mới có thể join/rejoin khi nó **hỗ trợ toàn bộ flags đã bật trên cluster**.
-3. Các cluster members khác cũng phải **hỗ trợ flags đã bật trên node định join**.
-4. Flag một khi đã bật **không thể tắt**.
+1. A flag can be enabled only when **every node in the cluster supports it**.
+2. A new node can join/rejoin only if it **supports every flag already enabled in the cluster**.
+3. Existing cluster members must also **support flags already enabled on the joining node**.
+4. Once enabled, a flag **cannot be turned off**.
 
-Ví dụ hai node:
+Two-node illustration:
 
 ```text
-Cluster đang chạy:
-  rabbit@old: version V1, hỗ trợ A, B
-  rabbit@new: version V2, hỗ trợ A, B, C
+Running cluster:
+  rabbit@old: version V1, supports A, B
+  rabbit@new: version V2, supports A, B, C
 
-Trước upgrade đủ nodes:
+Before upgrading all nodes:
   enabled: A, B
-  C: unsupported do rabbit@old chưa biết C
-  -> mixed-version có thể tương thích nếu upgrade path hỗ trợ.
+  C: unsupported because rabbit@old does not know C
+  -> mixed-version can be compatible if upgrade path supports it.
 
-Nếu node mới đang độc lập có C ENABLED:
-  old node không biết C
-  -> không thể giả định new node join vào cluster cũ.
+If a standalone new node has C ENABLED:
+  old node does not know C
+  -> cannot assume the new node can join the old cluster.
 ```
 
-**Không bật flag mới ở node đầu tiên trong lúc các node khác còn bản cũ.** Đừng coi `RabbitmqCluster.spec.replicas: 3` hay `kubectl get pod Ready` là bằng chứng các flags có cùng compatibility state.
+**Never enable a new flag on the first upgraded node while peers remain on the old version.** Never treat `RabbitmqCluster.spec.replicas: 3` or `kubectl get pod Ready` as proof that flags match compatibility states.
 
-## 6. Quy tắc không thể đảo ngược: enable không phải toggle
+## 6. Irreversibility rule: enabling is not toggling
 
-Lệnh đúng:
+Proper commands:
 
 ```bash
-# Chỉ đọc:
+# Read-only:
 rabbitmqctl list_feature_flags
 
-# Thay đổi trạng thái, cần cluster healthy và change approval:
-rabbitmqctl enable_feature_flag <ten-flag-that>
+# Mutates state; requires healthy cluster and change approval:
+rabbitmqctl enable_feature_flag <real-flag-name>
 
-# Sau khi review tác động: bật toàn bộ STABLE flags chưa bật.
+# After impact review: enable all unenabled STABLE flags.
 rabbitmqctl enable_feature_flag all
 ```
 
-Sau khi bật, RabbitMQ **không có** thao tác tương đương `disable_feature_flag` được hỗ trợ để quay về state cũ. Lệnh `all` chỉ chọn **stable flags**, **không** tự bật experimental flags; tuy vậy trong các versions có `khepri_db` stable, `all` **có thể kích hoạt cả việc chuyển metadata store Mnesia → Khepri**. Đây là thay đổi kiến trúc lớn, **không nên chạy lệnh chỉ vì muốn “cho dashboard hết cảnh báo”**.
+Once enabled, RabbitMQ **provides no supported equivalent of `disable_feature_flag`** to revert to old state. `all` selects **stable flags only** and **does not** enable experimental flags; nevertheless, in versions where `khepri_db` is stable, `all` **can immediately trigger the Mnesia → Khepri metadata store migration**. That is a major architectural shift—never run it just to "clear dashboard warnings".
 
-**Điểm rủi ro rollback:** Sau khi bật flags mới của target release, các nodes cũ thiếu support có thể **không join trở lại**, ngay cả khi bạn đổi binary/image về version cũ. Một số migration dữ liệu/metadata còn làm downgrade **không được hỗ trợ** kể cả khi chưa bật target flags. Phải định nghĩa **rollback window** trước thời điểm enable.
+**Rollback risk point:** After enabling target-release flags, older nodes lacking support **cannot rejoin**, even if you revert binaries/images. Some metadata/data migrations make downgrades **unsupported** even before enabling target flags. Define your **rollback window** before the enable checkpoint.
 
-## 7. Tại sao fresh node và upgraded node có flag states khác nhau?
+## 7. Why do fresh nodes and upgraded nodes have different flag states?
 
-RabbitMQ khi khởi tạo **một node chưa từng chạy lần nào** sẽ bật **mọi stable flags mặc định**. Khi một node đã có data directory/feature flag state và được nâng cấp lên binary mới, **các flags mới chưa có ở bản cũ thường vẫn bị disabled** cho đến khi operator chủ động bật sau rolling upgrade.
+When RabbitMQ initializes a **brand-new node that has never booted before**, it enables **all default stable flags**. When an existing node with a data directory/feature-flag state upgrades its binary, **newly introduced flags absent from the old release typically remain disabled** until the operator explicitly enables them post-rolling-upgrade.
 
-| Tình huống | State điển hình |
+| Scenario | Typical state |
 |---|---|
-Cluster `4.2` khởi tạo mới hoàn toàn | Các stable flags của 4.2 đã enabled mặc định |
-Cluster `4.1` có PVC cũ, nâng lên `4.2` | Các flags mới của 4.2 có thể disabled sau upgrade |
-Node `4.4` mới tinh, volume rỗng | Các stable flags 4.4 enabled |
-Thay image của một Pod đang có PVC `4.2` thành `4.4` | Node giữ feature flag state trên data directory cũ |
-Xóa PVC để “refresh flags” | **Rủi ro mất dữ liệu/node identity**, không phải cách sửa flags |
+| Freshly initialized `4.2` cluster | Default 4.2 stable flags already enabled |
+| `4.1` cluster with existing PVC upgraded to `4.2` | New 4.2 flags may stay disabled post-upgrade |
+| Brand-new `4.4` node with empty volume | Default 4.4 stable flags enabled |
+| Swapping image on a Pod with a `4.2` PVC to `4.4` | Node retains prior feature flag state on the old data directory |
+| Deleting PVC to "refresh flags" | **Data/node identity loss risk**, not a valid flag fix |
 
-### Biến môi trường RABBITMQ_FEATURE_FLAGS
+### The `RABBITMQ_FEATURE_FLAGS` environment variable
 
-RabbitMQ có `RABBITMQ_FEATURE_FLAGS` để **tùy biến initial startup** của **node hoàn toàn mới**; giá trị này **chỉ được xem xét ở lần boot đầu tiên**, không thay đổi flag state của một node có persistent data cũ. Nó là cơ chế đặc biệt để tương thích khi thêm một new-version node vào old-version cluster, không phải thay thế `rabbitmqctl enable_feature_flag`.
+RabbitMQ provides `RABBITMQ_FEATURE_FLAGS` to **customize initial startup** of a **completely fresh node**; it **is evaluated only on first boot** and never alters flag state on nodes with existing persistent data. It exists for special cases like adding a newer-version node to an older cluster, not as a substitute for `rabbitmqctl enable_feature_flag`.
 
-**Không copy danh sách flags tùy tiện vào manifest Kubernetes hay reset PVC để áp dụng biến này.** Khi join cluster đã có members/data, phải dựa trên trạng thái thật của các nodes và compatibility checks.
+**Never paste arbitrary flag lists into Kubernetes manifests or wipe PVCs to force this variable.** When joining an existing cluster with members/data, rely on real node state and compatibility checks.
 
-## 8. Phân biệt bốn loại khả năng tương thích
+## 8. Distinguish four dimensions of compatibility
 
-Để nâng cấp RabbitMQ, cần vượt qua **nhiều cổng kiểm tra độc lập**:
+Upgrading RabbitMQ requires passing **multiple independent check gates**:
 
-| Loại tương thích | Nội dung phải xác minh | Ví dụ lỗi nếu bỏ qua |
+| Compatibility type | Must verify | Failure example if skipped |
 |---|---|---|
-| **RabbitMQ release path** | Version nguồn có được nâng trực tiếp lên target không? | `4.0 → 4.4` rolling trực tiếp không được hỗ trợ |
-| **Feature flags** | Required flags của target đã enabled trong source? New flags chưa bật sớm? | Node mới từ chối boot; old node không rejoin |
-| **Erlang/OTP** | Release nguồn/đích hỗ trợ OTP version nào? | Broker không start dù image/package cài được |
-| **Plugins** | Bundled/community plugins tương thích target và API? | Plugin boot error, exchange type mất |
-| **Data/metadata storage** | Khepri, queue types, deprecated features, existing data | Khepri migration hoặc removed classic mirroring |
-| **Client/app behavior** | AMQP 0-9-1/1.0, Java Client/Spring AMQP, reconnect/ACK | Client retry storm, duplicate side effects |
-| **Deployment operator** | StatefulSet lifecycle, Operator CRD/version, PDB/volume | PVC mới rỗng, Pod stuck, quorum loss |
+| **RabbitMQ release path** | Can source upgrade directly to target? | Direct `4.0 → 4.4` rolling upgrade unsupported |
+| **Feature flags** | Are target's required flags enabled in source? Are new flags held off? | New node refuses to boot; old node fails to rejoin |
+| **Erlang/OTP** | Which OTP versions do source and target support? | Broker fails to start despite package/image install |
+| **Plugins** | Are bundled/community plugins target- and API-compatible? | Plugin boot failure, missing exchange types |
+| **Data/metadata storage** | Khepri, queue types, deprecated features, live data | Khepri migration error or removed classic mirroring |
+| **Client/app behavior** | AMQP 0-9-1/1.0, Java Client/Spring AMQP, reconnect/ACK | Client retry storms, duplicate side effects |
+| **Deployment operator** | StatefulSet lifecycle, Operator CRD/version, PDB/volumes | Empty new PVCs, stuck Pods, quorum loss |
 
-**Feature flags enabled chưa có nghĩa release notes đã được đáp ứng.** Tương tự, Erlang version đúng không cứu được quorum queue đã mất majority hoặc không có đủ storage headroom.
+**Feature flags enabled does not mean release notes were satisfied.** Likewise, a matching Erlang version cannot rescue a quorum queue lacking majority or storage headroom.
 
-## 9. Bảng đường nâng cấp được hỗ trợ giữa các release series
+## 9. Supported upgrade path matrix across release series
 
-Theo tài liệu RabbitMQ **4.4** về **rolling/in-place upgrade**, các đường nâng trực tiếp được hỗ trợ hiện gồm:
+Per RabbitMQ **4.4** **rolling/in-place upgrade** docs, currently supported direct paths include:
 
-| Source release series | Target có thể nâng trực tiếp | Lưu ý |
+| Source release series | Direct supported targets | Notes |
 |---|---|---|
-| `4.3.x` | `4.4.x` | Kiểm tra stable flags nguồn, Erlang, plugins, release notes |
-| `4.2.x` | `4.3.x` hoặc `4.4.x` | **Khepri phải enabled/migrated** trước target 4.3+ |
-| `4.1.x` | `4.2.x` | Sau đó mới lên 4.3/4.4 |
-| `4.0.x` | `4.1.x` hoặc `4.2.x` | Sau 4.2 mới lên 4.3/4.4 |
-| `3.13.x` | `4.0.x`, `4.1.x` hoặc `4.2.x` | **Experimental Khepri 3.13** không thể in-place lên 4.x |
-| `3.12.x` | `3.13.x` | Cần trung gian trước 4.x |
-| `3.11.18` | `3.12.x` | Tài liệu nêu patch tối thiểu cho nhánh này |
-| `3.10.x` | `3.11.x` | Tiến theo các nhánh được cho phép |
-| `3.9.x` | `3.10.x` | Version rất cũ cần plan riêng |
-| `3.8.x` | `3.9.x` | Chỉ triển khai nếu còn được hỗ trợ/đã có DR |
-| `3.7.18` | `3.8.x` | Migration từ legacy, cân nhắc blue-green |
+| `4.3.x` | `4.4.x` | Check source stable flags, Erlang, plugins, release notes |
+| `4.2.x` | `4.3.x` or `4.4.x` | **Khepri must be enabled/migrated** before 4.3+ target |
+| `4.1.x` | `4.2.x` | Then upgrade onward to 4.3/4.4 |
+| `4.0.x` | `4.1.x` or `4.2.x` | From 4.2 onward to 4.3/4.4 |
+| `3.13.x` | `4.0.x`, `4.1.x`, or `4.2.x` | **Experimental Khepri 3.13** cannot upgrade in-place to 4.x |
+| `3.12.x` | `3.13.x` | Needs intermediate step before 4.x |
+| `3.11.18` | `3.12.x` | Docs list minimum patch for this branch |
+| `3.10.x` | `3.11.x` | Step through allowed branches |
+| `3.9.x` | `3.10.x` | Very old versions need dedicated planning |
+| `3.8.x` | `3.9.x` | Only if still supported/DR ready |
+| `3.7.18` | `3.8.x` | Legacy migration; consider blue-green |
 
-**Bảng là snapshot theo tài liệu phát hành 4.4, không phải cam kết vĩnh viễn.** Với dự án thực tế, luôn mở trang [Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade) và release notes của **source/target versions chính xác**. Những release sau 4.4 hoặc các bản EOL không được tự thêm vào bảng theo suy đoán.
+**This table is a snapshot of 4.4 release docs, not a perpetual promise.** For real projects, always open [Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade) and release notes for your **exact source/target versions**. Never extrapolate post-4.4 or EOL versions into the table by guesswork.
 
-### Một số đường nâng cấp minh họa
+### Illustrative upgrade paths
 
 ```text
 Supported:
@@ -233,149 +233,149 @@ NOT a supported direct rolling path:
   3.12.x -X-> 4.4.x
 ```
 
-**Có những đường được phép skip release series** (ví dụ 4.2→4.4 hoặc 3.13→4.2); vì vậy câu “bắt buộc phải tăng đúng một minor version” cũng không chính xác. **Chỉ skip khi có mũi tên/đường chính thức**, không tự áp quy tắc số học vào version.
+**Some edges allow skipping release series** (e.g., 4.2→4.4 or 3.13→4.2), so "must increment strictly by one minor" is also inaccurate. **Skip only where an official arrow/edge exists**, never by arithmetic rules on version numbers.
 
 ### Patch upgrades
 
-Trong **cùng release series** (ví dụ 4.2.0→4.2.5), RabbitMQ hỗ trợ rolling upgrade qua các patch releases, không bắt buộc dừng ở từng patch. Tuy vậy phải xem **security fixes, Erlang compatibility, plugin binaries và release notes**; không lấy patch upgrade làm lý do bỏ qua health/quorum checks.
+Within the **same release series** (e.g., 4.2.0→4.2.5), RabbitMQ supports rolling upgrades across patch releases without stopping at every intervening patch. Still check **security fixes, Erlang compatibility, plugin binaries, and release notes**; never skip health/quorum checks for patch upgrades.
 
-## 10. Thứ tự chuẩn của feature flags trong rolling upgrade
+## 10. Standard feature-flag ordering in a rolling upgrade
 
 ```mermaid
 flowchart TD
-    S["Cluster ở bản SOURCE"] --> H{"Healthy? quorum, disk, alarms, plugins"}
-    H -->|Không| FIX["STOP: fix source cluster"]
-    H -->|Có| U{"Supported path & Erlang/OTP hợp lệ?"}
-    U -->|Không| BG["Chọn intermediate release hoặc blue-green"]
-    U -->|Có| PRE["List source flags;\nreview & enable missing stable flags"]
-    PRE --> VERIFY["Verify flags source enabled,\nall nodes reachable"]
-    VERIFY --> ROLL["Rolling upgrade TỪNG NODE\nđợi rejoin/catch-up"]
-    ROLL --> ALL{"All nodes target + cluster healthy?"}
-    ALL -->|Không| HOLD["STOP, triage / runbook rollback"]
-    ALL -->|Có| POST["Review & enable TARGET stable flags"]
+    S["Cluster on SOURCE version"] --> H{"Healthy? quorum, disk, alarms, plugins"}
+    H -->|No| FIX["STOP: fix source cluster"]
+    H -->|Yes| U{"Supported path & valid Erlang/OTP?"}
+    U -->|No| BG["Choose intermediate release or blue-green"]
+    U -->|Yes| PRE["List source flags;\nreview & enable missing stable flags"]
+    PRE --> VERIFY["Verify source flags enabled,\nall nodes reachable"]
+    VERIFY --> ROLL["Rolling upgrade ONE NODE AT A TIME\nwait for rejoin/catch-up"]
+    ROLL --> ALL{"All nodes on target + cluster healthy?"}
+    ALL -->|No| HOLD["STOP, triage / rollback runbook"]
+    ALL -->|Yes| POST["Review & enable TARGET stable flags"]
     POST --> FINAL["Verify states + data correctness + SLO\nRecord irreversible checkpoint"]
 ```
 
-Hai điểm dễ sai nhất:
+Two common mistakes:
 
-1. **Trước khi nâng node đầu tiên:** source cluster phải có mọi **stable flags cần cho upgrade** đã enabled; với đường 4.2→4.3/4.4, điều này bao gồm việc chuyển Khepri có chủ đích.
-2. **Trong khi cluster còn mixed-version:** **không** enable các feature flags mới của target release (node cũ có thể unsupported). Chờ **mọi node** nâng xong, xác minh stable/quorum rồi mới enable.
+1. **Before the first node:** the source cluster must have all **stable flags needed for the upgrade** enabled; for 4.2→4.3/4.4, that includes deliberately completing Khepri migration.
+2. **While mixed-version:** **do not** enable new target-release feature flags (old nodes may mark them unsupported). Wait until **all nodes** finish upgrading and verify stability/quorum before enabling.
 
-Điểm cuối gọi là **feature-flag activation checkpoint**: từ đây một đường downgrade/old-member rejoin có thể không còn khả thi. Chỉ thực hiện khi change owner xác nhận release mới và applications đã ổn.
+The final step is the **feature-flag activation checkpoint**: past here, downgrades or old-member rejoins may no longer be possible. Execute only once change owners confirm the new release and applications are healthy.
 
-## 11. Khepri: flag đặc biệt cần hiểu khi qua 4.2 → 4.3+
+## 11. Khepri: the special flag to understand across 4.2 → 4.3+
 
-`khepri_db` không giống các flags nhỏ chỉ điều chỉnh một tối ưu. Nó thay **metadata store** (schema/definitions metadata) từ **Mnesia** sang **Khepri**, hệ thống metadata dựa trên Raft. Việc này liên quan cluster membership, vhosts, exchanges, bindings, queues metadata và có tính không thể đảo ngược theo rollback thông thường.
+`khepri_db` is not a minor optimization flag. It switches the **metadata store** (schemas/definitions metadata) from **Mnesia** to **Khepri**, a Raft-based metadata store. This touches cluster membership, vhosts, exchanges, bindings, and queue metadata, and cannot be undone via normal rollback.
 
-| RabbitMQ version | Trạng thái Khepri liên quan nâng cấp |
+| RabbitMQ version | Khepri status regarding upgrades |
 |---|---|
-| **3.13** | Khepri chỉ **experimental**; cluster đã bật experimental Khepri **không thể nâng in-place lên 4.x** |
-| **4.0–4.1** | Khepri được hỗ trợ chính thức dưới feature flag `khepri_db`; cần chủ động thử nghiệm nếu chuyển |
-| **4.2** | Khepri là **default đối với cluster tạo mới**; cluster đã nâng từ các bản cũ có thể vẫn Mnesia cho đến khi bật flag |
-| **4.3+** | Khepri là **required/always enabled**; cần migrate cluster 4.2 đang Mnesia **trước** khi nâng |
+| **3.13** | Khepri is **experimental** only; clusters with experimental Khepri enabled **cannot upgrade in-place to 4.x** |
+| **4.0–4.1** | Khepri officially supported under feature flag `khepri_db`; test deliberately before switching |
+| **4.2** | Khepri is the **default for newly created clusters**; upgraded clusters may stay on Mnesia until enabled |
+| **4.3+** | Khepri is **required/always enabled**; Mnesia-based 4.2 clusters must migrate **before** upgrading |
 
-Với cluster lâu năm đang ở 4.2:
+For a long-lived cluster on 4.2:
 
 ```text
-4.2 cluster hiện tại (metadata Mnesia)
+Current 4.2 cluster (Mnesia metadata)
         |
-        | 1) kiểm tra quorum/health, backup, maintenance window
+        | 1) check quorum/health, backup, maintenance window
         v
 rabbitmqctl list_feature_flags
         |
-        | 2) kích hoạt stable flags, gồm khepri_db
+        | 2) enable stable flags, including khepri_db
         v
 rabbitmqctl enable_feature_flag all
         |
-        | 3) chờ schema/metadata migration thành công,
-        |    xác minh toàn cluster đang dùng Khepri
+        | 3) wait for schema/metadata migration to succeed,
+        |    verify whole cluster runs Khepri
         v
 4.2 Khepri cluster
         |
-        | 4) rolling upgrade theo supported path
+        | 4) rolling upgrade along supported path
         v
-4.3.x hoặc 4.4.x cluster
+4.3.x or 4.4.x cluster
 ```
 
-**Không dùng lệnh trên như script chạy mù.** Ở 4.2, nếu `khepri_db` disabled, `enable_feature_flag all` có thể **bắt đầu migration ngay** và cần thêm CPU/memory/network/IO. Lập maintenance window riêng, kiểm thử staging với metadata volume thực tế, có backup/DR plan và owner chấp thuận.
+**Do not run this blindly as a script.** On 4.2, if `khepri_db` is disabled, `enable_feature_flag all` can **start migration immediately**, consuming extra CPU/memory/network/IO. Schedule a dedicated maintenance window, test in staging with realistic metadata volumes, have a backup/DR plan, and obtain owner approval.
 
-### Cơ chế migration và tác động tới lưu lượng
+### Migration mechanism and traffic impact
 
-Trong quá trình Mnesia→Khepri, RabbitMQ đồng bộ membership và metadata records. Phần lớn công việc có thể diễn ra khi dịch vụ vẫn hoạt động, nhưng **có một giai đoạn ngắn chặn metadata writes / tạm dừng một số hoạt động** để hoàn tất đồng bộ. Publisher/consumer hoặc các thao tác declare/update bindings có thể timeout trong cửa sổ đó. Không ước tính cửa sổ bằng 0 chỉ vì queue message throughput đang thấp.
+During Mnesia→Khepri migration, RabbitMQ syncs membership and metadata records. Most work occurs online, yet **there is a brief phase blocking metadata writes / pausing certain operations** to finalize synchronization. Publishers/consumers or declare/binding operations may time out in that window. Never estimate that window as zero simply because queue message throughput is low.
 
-Các bước thực tế phải có:
+Practical steps:
 
-1. Xác minh all nodes 4.2 và cùng cluster, không partition.
-2. Kiểm tra metadata size: vhosts, connections, exchanges/queues/bindings, policies/users, operator reconciliation activity.
-3. Giảm churn/declare/delete topology trong migration; tránh campaign tạo queue hàng loạt.
-4. Xác minh client retries/backoff và outbox khi có timeout.
-5. Bật flag ở **cửa sổ có monitoring**, xác nhận command success và state sau đó.
-6. Theo dõi RabbitMQ logs, cluster metadata, queue/stream quorum, publisher returns/confirms, consumer ACK.
-7. Không khởi động rolling upgrade 4.3/4.4 nếu migration còn lỗi hoặc health chưa ổn.
+1. Verify all nodes are 4.2 in the same cluster with zero partitions.
+2. Check metadata size: vhosts, connections, exchanges/queues/bindings, policies/users, operator reconciliation activity.
+3. Reduce topology declare/delete churn during migration; avoid mass queue creation campaigns.
+4. Ensure client retries/backoff and outboxes handle timeouts cleanly.
+5. Enable the flag in a **monitored window**; confirm command success and post-state.
+6. Monitor RabbitMQ logs, cluster metadata, queue/stream quorum, publisher returns/confirms, and consumer ACKs.
+7. Never start a 4.3/4.4 rolling upgrade if migration hit errors or health is unstable.
 
-**Khepri đã enabled không có con đường được hỗ trợ để “switch back Mnesia”.** Một số lỗi trong **quá trình** migration có cơ chế rollback nội bộ về Mnesia, nhưng **không đồng nghĩa người vận hành được phép disable Khepri sau khi migration hoàn tất**. Nếu bắt buộc dùng Mnesia trở lại, thường phải chuyển qua **blue-green data migration** phù hợp.
+**Once Khepri is enabled, there is no supported path to "switch back to Mnesia".** Internal rollback handles certain failures *mid-migration*, which **does not allow operators to disable Khepri after migration finishes**. Reverting to Mnesia typically requires a proper **blue-green data migration**.
 
-## 12. Trường hợp đặc biệt: 3.13 có experimental Khepri
+## 12. Special case: 3.13 with experimental Khepri
 
-RabbitMQ 3.13 có hỗ trợ Khepri ở mức **experimental**, nhưng thay đổi lớn trong Khepri support từ RabbitMQ 4.0 khiến các cluster 3.13 **đã bật experimental `khepri_db`** không có đường **in-place rolling upgrade** lên RabbitMQ 4.x.
+RabbitMQ 3.13 offered **experimental** Khepri support, yet major changes in RabbitMQ 4.0's Khepri implementation mean 3.13 clusters with **experimental `khepri_db` enabled** have no **in-place rolling upgrade** path to RabbitMQ 4.x.
 
 ```mermaid
 flowchart LR
-    OLD["3.13 + experimental Khepri ON"] --x BAD["Không hỗ trợ in-place 4.x"]
-    OLD --> NEW["Tạo cluster mới 4.x\n(blue-green)"]
+    OLD["3.13 + experimental Khepri ON"] --x BAD["In-place 4.x unsupported"]
+    OLD --> NEW["Provision fresh 4.x cluster\n(blue-green)"]
     NEW --> MIG["Import definitions\nFederation/Shovel/relay"]
-    MIG --> CUT["Cutover clients, drain, verify"]
+    MIG --> CUT["Cut over clients, drain, verify"]
 ```
 
-**Không “chữa” bằng cách tắt feature flag ở 3.13**: RabbitMQ không hỗ trợ disable. Nếu gặp trạng thái này, dùng **blue-green**: tạo cluster đích độc lập, nhập definitions và chuyển message workload theo Federation/Shovel hoặc application outbox; phải thiết kế RPO/RTO, retention, ordering và dedup.
+**Do not try "fixing" it by disabling the flag on 3.13**: RabbitMQ does not support disabling flags. Use **blue-green**: spin up an independent target cluster, import definitions, and move message workloads via Federation/Shovel or application outboxes; design RPO/RTO, retention, ordering, and dedupe explicitly.
 
-### Cũng cần kiểm tra RabbitMQ 4.0 breaking changes
+### Also check RabbitMQ 4.0 breaking changes
 
-RabbitMQ **4.0 loại bỏ classic queue mirroring**. Nếu cluster 3.13 còn classic mirrored queues/policies `ha-mode`, không thể coi “bật đầy đủ flags” là cách giữ HA như cũ. Phải migration sang **quorum queues hoặc streams** theo workload, thường cần xây queue mới/cutover vì không phải đổi queue type tại chỗ. Kiểm thử durable routing, TTL/DLX/retry, publisher confirms và consumer ACK. Đây là **breaking change độc lập** với `khepri_db`.
+RabbitMQ **4.0 removed classic queue mirroring**. If a 3.13 cluster still uses classic mirrored queues/`ha-mode` policies, "enabling all flags" will not preserve legacy HA. Migrate to **quorum queues or streams** per workload—typically creating new queues and cutting over, since queue types cannot change in place. Test durable routing, TTL/DLX/retries, publisher confirms, and consumer ACKs. This is a **separate breaking change** from `khepri_db`.
 
-## 13. Erlang/OTP: điều kiện ngoài feature flags
+## 13. Erlang/OTP: prerequisite outside feature flags
 
-RabbitMQ chạy trên Erlang/OTP. Một RabbitMQ release chỉ hỗ trợ **một khoảng OTP versions cụ thể**. Khi nâng từ release nguồn sang target, phải lấy bảng tương thích chính thức **của target**, không mặc định “OTP mới nhất luôn chạy được” hoặc “OTP cũ chạy ổn trên source sẽ chạy trên target”.
+RabbitMQ runs on Erlang/OTP. Each RabbitMQ release supports **a specific OTP version range**. When upgrading from source to target, check the official compatibility matrix **for the target**, never assuming "newest OTP always works" or "current OTP on source works on target".
 
-| Bước | Câu hỏi kiểm tra |
+| Step | Question to check |
 |---|---|
-| Source | RabbitMQ hiện tại đang dùng OTP version nào? |
-| Target | RabbitMQ đích yêu cầu OTP minimum/maximum nào? |
-| Giao nhau | Có một OTP version được cả source và target hỗ trợ không? |
-| Packages/images | Apt/RPM/Docker image có đi kèm đúng OTP libraries và OpenSSL không? |
-| Cluster | Các nodes đã được kiểm thử trong planned mixed-version window chưa? |
-| Rollback | Version OTP mới có còn chạy với RabbitMQ version cũ không? |
+| Source | Which OTP version is RabbitMQ running right now? |
+| Target | What OTP minimum/maximum does target RabbitMQ require? |
+| Overlap | Does one OTP version satisfy both source and target? |
+| Packages/images | Do Apt/RPM/Docker images bundle compatible OTP libraries and OpenSSL? |
+| Cluster | Were nodes tested across the planned mixed-version window? |
+| Rollback | Does the new OTP version still run the old RabbitMQ version? |
 
 ```bash
-# Read-only diagnostics, tùy CLI/version trả output khác nhau:
+# Read-only diagnostics; exact output varies by CLI/version:
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 ```
 
-Từ `rabbitmq-diagnostics status` có thể đọc broker/Erlang release info, paths và trạng thái Erlang VM. Với Docker/Kubernetes, kiểm tra **OCI image digest** và image release notes, vì mỗi image có thể đóng gói Erlang và hệ điều hành khác nhau. Dùng [Erlang Version Requirements](https://www.rabbitmq.com/docs/which-erlang) trước mọi bước upgrade.
+`rabbitmq-diagnostics status` displays broker/Erlang release details, paths, and Erlang VM state. On Docker/Kubernetes, verify **OCI image digests** and image release notes, as images bundle different Erlang and OS builds. Check [Erlang Version Requirements](https://www.rabbitmq.com/docs/which-erlang) before every upgrade.
 
-**Không hard-code một danh sách OTP versions vào runbook sống nhiều năm.** Chỉ chốt phiên bản vào **change record cụ thể**, cùng ngày kiểm tra source chính thức và checksum/digest của image/package.
+**Never hardcode an OTP list into multi-year runbooks.** Pin exact versions inside **each specific change record**, alongside the date official sources were checked and image/package checksums/digests.
 
-### Ví dụ vì sao phải kiểm tra đúng patch, không chỉ major OTP
+### Why verify exact patches, not just major OTP
 
-Tài liệu Erlang compatibility của RabbitMQ 4.4 ghi các bản patch 4.2/4.3 khác nhau có mức hỗ trợ **Erlang 27, 28, 29** khác nhau. Một số patch 4.2/4.3 cũ có cảnh báo cụ thể khi **rolling upgrade cluster dùng Khepri từ Erlang 27 sang Erlang 28**, dù Erlang 28 có thể chạy với **cluster mới tinh** trên patch đó. Vì vậy checklist phải đối chiếu **exact RabbitMQ patch + Erlang patch + cluster đang có metadata store nào**, không chỉ thấy “RabbitMQ 4.x và Erlang 28” là đủ điều kiện. Nếu gặp ghi chú “new clusters only”, không thực hiện in-place OTP upgrade theo kiểu bỏ qua cảnh báo.
+RabbitMQ 4.4's Erlang compatibility docs list differing **Erlang 27, 28, 29** support across 4.2/4.3 patches. Some older 4.2/4.3 patches warn specifically against **rolling-upgrading Khepri clusters from Erlang 27 to Erlang 28**, even though Erlang 28 works for **fresh clusters** on that patch. Checklists must cross-check **exact RabbitMQ patch + Erlang patch + active metadata store**, rather than assuming "RabbitMQ 4.x and Erlang 28" suffices. Where docs state "new clusters only", do not run in-place OTP upgrades ignoring that caveat.
 
-## 14. Plugin compatibility và plugin-provided feature flags
+## 14. Plugin compatibility and plugin-provided feature flags
 
-RabbitMQ plugins bundled với broker distribution thường được build cùng release và tương thích với chính release đó. **Third-party/community plugins** cần kiểm thử/bản build tương thích riêng; không thể chỉ copy `enabled_plugins` cũ và hy vọng mọi plugin đều chạy.
+Plugins bundled with the broker distribution are compiled with that release and compatible with it. **Third-party/community plugins** require separate compatible builds and testing; never copy an old `enabled_plugins` file assuming every plugin still loads.
 
-Các loại rủi ro:
+Risk types:
 
-| Plugin/feature | Khi nâng version có thể xảy ra | Cách phòng |
+| Plugin/feature | Potential upgrade issue | Prevention |
 |---|---|---|
-| `rabbitmq_management` | UI/API format thay đổi, browser cache cũ | Kiểm tra UI/API, refresh cache sau upgrade |
-| `rabbitmq_prometheus` | Metric names/family/labels thay đổi | Test PromQL/Grafana alerts |
+| `rabbitmq_management` | UI/API format changes, stale browser cache | Verify UI/API; clear browser cache post-upgrade |
+| `rabbitmq_prometheus` | Metric names/families/labels change | Test PromQL/Grafana alerts |
 | `rabbitmq_shovel` / Federation | Link versions, URI/auth/protocol compatibility | Drill relay/backlog/duplicates |
-| `rabbitmq_stream`/stream client | Semantics protocol/consumer replay khác | Test stream offsets/retention/ACL |
-| Consistent-hash/custom exchange | Plugin type không load hoặc plugin binary lỗi | Verify plugin trước restart; topology audit |
-| Custom auth/backend | API/OTP dependency đổi | Hợp đồng auth/TLS và smoke test |
+| `rabbitmq_stream`/stream client | Protocol/consumer replay semantics differ | Test stream offsets/retention/ACL |
+| Consistent-hash/custom exchange | Plugin type fails to load or binary breaks | Verify plugins pre-restart; topology audit |
+| Custom auth/backend | API/OTP dependencies change | Auth/TLS contract and smoke tests |
 
-Feature flag có `provided_by` là plugin cần nhìn trong **plugin inventory**. Nếu plugin thay đổi/mất trên một node, trạng thái flags và compatibility có thể khác kỳ vọng. Đặc biệt, **đừng disable plugin dùng để khai báo exchange type hiện hữu** trong lúc traffic còn đi qua những exchanges đó.
+Feature flags with a plugin in `provided_by` must be tracked in the **plugin inventory**. If a plugin changes or disappears on one node, flag state and compatibility may diverge unexpectedly. Specifically, **never disable a plugin providing an exchange type currently in use** while live traffic flows through those exchanges.
 
 ```bash
 rabbitmq-plugins list -e
@@ -383,36 +383,36 @@ rabbitmqctl -q --formatter pretty_table list_feature_flags \
   name state stability provided_by
 ```
 
-Trước nâng cấp, lưu một **inventory có kiểm soát**: names/versions của third-party plugins, checksum artifacts, permissions, vhosts/exchanges sử dụng plugin. Không giả định một plugin không có feature flags thì đã tương thích.
+Pre-upgrade, record a **controlled inventory**: third-party plugin names/versions, artifact checksums, permissions, and vhosts/exchanges using them. Never assume a plugin lacking feature flags is automatically compatible.
 
-### Feature flags không giống deprecated-feature controls
+### Feature flags differ from deprecated-feature controls
 
-RabbitMQ còn có **Deprecated Features subsystem** để báo những hành vi sẽ bị loại bỏ (ví dụ classic queue mirroring trong quá trình chuyển lên 4.0). Nó dựa trên ý tưởng tương tự nhưng **không phải cùng một phép kiểm tra với `list_feature_flags`**:
+RabbitMQ also provides a **Deprecated Features subsystem** flagging behaviors slated for removal (such as classic queue mirroring on the way to 4.0). It follows a similar concept yet **is not the same check as `list_feature_flags`**:
 
 ```bash
-# Liệt kê deprecated features của release hiện tại:
+# List deprecated features in the current release:
 rabbitmq-diagnostics list_deprecated_features
 
-# Mã thoát khác 0 khi phát hiện các deprecated features đang sử dụng
-# (khả năng phát hiện tùy từng feature):
+# Nonzero exit code when deprecated features in use are detected
+# (detection coverage varies per feature):
 rabbitmq-diagnostics check_if_any_deprecated_features_are_used
 ```
 
-Những kiểm tra này giúp tìm rủi ro trước upgrade; chúng **không phát hiện được mọi sử dụng** (ví dụ một số global QoS usages). Vì vậy kết hợp static config/code review và release notes; đừng coi CLI trả “không có deprecated feature đang dùng” là chứng minh mọi app đã tương thích.
+These checks surface pre-upgrade risks, yet **cannot detect every usage** (e.g., certain global QoS uses). Combine them with static config/code reviews and release notes; never treat "no deprecated features detected" as full proof all apps are ready.
 
-## 15. Client compatibility: Java Client và Spring AMQP
+## 15. Client compatibility: Java Client and Spring AMQP
 
-Trong rolling upgrade, RabbitMQ broker có thể thay endpoint leader/node, hoặc đóng TCP connections khi từng node restart. **Client compatibility** bao gồm:
+During rolling upgrades, RabbitMQ brokers shift endpoints/leaders or close TCP sockets as nodes restart. **Client compatibility** encompasses:
 
-- **AMQP 0-9-1 Java Client** phiên bản đã được thử với target RabbitMQ.
-- **Spring AMQP/Spring Boot** dependency và config cho publisher confirms, returns, listener acknowledgement, retry/DLQ.
-- **TLS versions/cipher suites**, certificate CN/SAN, auth mechanism, vhost permissions.
-- **Connection recovery**: reconnect tới một RabbitMQ node/Service còn sống trong **cùng cluster**, không trộn endpoints hai clusters độc lập.
-- **Publisher outcome unknown**: mất socket trước confirm không chứng minh broker chưa nhận.
-- **Consumer redelivery**: crash/restart khi chưa ACK có thể giao lại; event ID/idempotency bắt buộc nếu business side effects quan trọng.
-- Queue types, quorum majority/leader election, deprecated semantics (ví dụ global prefetch trong các RabbitMQ 4.x mới) và client side backpressure.
+- **AMQP 0-9-1 Java Client** version tested against target RabbitMQ.
+- **Spring AMQP/Spring Boot** dependencies and configs for publisher confirms, returns, listener acknowledgements, and retry/DLQ.
+- **TLS versions/cipher suites**, certificate CN/SAN, auth mechanisms, and vhost permissions.
+- **Connection recovery**: reconnecting to a live RabbitMQ node/Service in the **same cluster**, never mixing endpoints from two independent clusters.
+- **Publisher outcome unknown**: losing a socket before confirm does not prove the broker missed the publish.
+- **Consumer redelivery**: crashing/restarting before ACK can redeliver; event IDs/idempotency remain mandatory for critical business side effects.
+- Queue types, quorum majority/leader election, deprecated semantics (e.g., global prefetch in newer RabbitMQ 4.x), and client-side backpressure.
 
-### Ví dụ cấu hình Spring Boot 3.5 cho smoke test
+### Sample Spring Boot 3.5 config for smoke testing
 
 ```yaml
 spring:
@@ -431,41 +431,41 @@ spring:
         prefetch: 20
 ```
 
-**Đây chỉ là mẫu cho một cluster lab, không phải production security config.** Khi dùng production, bật AMQPS/TLS, xác minh certificates và không ghi credentials vào Git/logs. Client addresses phải trỏ về **cùng một RabbitMQ cluster**; với blue-green, cấu hình hai clusters thành hai connection factories/service discovery scopes riêng.
+**This is a lab-cluster sample only, not a production security configuration.** In production, enable AMQPS/TLS, verify certificates, and keep credentials out of Git/logs. Client `addresses` must point to **the same RabbitMQ cluster**; in blue-green setups, separate the two clusters into distinct connection factories/service discovery scopes.
 
-### Smoke test không được bỏ qua
+### Smoke tests you must not skip
 
-1. Gửi event giả có stable `eventId` vào exchange với routing key đúng.
-2. Đợi **publisher confirm ACK**; đồng thời xác minh **không có mandatory return**.
-3. Consumer nhận, thực hiện side effect idempotent trong test data, ACK sau commit.
-4. Restart **một RabbitMQ node** theo runbook, đo reconnect/confirm UNKNOWN/redelivery.
-5. Sau khi node rejoin, kiểm tra queue/stream status, outbox pending, DLQ/retry backlog và duplicates.
+1. Send a synthetic event with a stable `eventId` to the exchange with the right routing key.
+2. Await **publisher confirm ACK** while confirming **zero mandatory returns**.
+3. Consumer receives, applies an idempotent side effect in test data, and ACKs after commit.
+4. Restart **one RabbitMQ node** per runbook; measure reconnects/UNKNOWN confirms/redeliveries.
+5. After rejoin, inspect queue/stream status, outbox pending, DLQ/retry backlog, and duplicates.
 
-**Không dùng `messages_ready=0` hoặc publisher confirm ACK đơn lẻ** làm bằng chứng business event đã xử lý thành công.
+**Never use `messages_ready=0` or publisher confirm ACK alone** as proof a business event succeeded.
 
-## 16. Preflight checklist trước khi nâng cấp
+## 16. Pre-upgrade preflight checklist
 
-Đừng bắt đầu bằng việc sửa Docker tag hoặc chạy `apt upgrade`. Một checklist dùng cho production cần **có bằng chứng** cho từng điều kiện:
+Never begin by bumping a Docker tag or running `apt upgrade`. A production checklist requires **evidence** for every gate:
 
-| Gate | Cần thu thập | Nếu không đạt |
+| Gate | Must collect | If unmet |
 |---|---|---|
-| **Version path** | Source/target exact versions, supported upgrade table, release notes | Dừng, thêm intermediate release/blue-green |
-| **Erlang/OTP** | Running OTP + supported range target, image/package compatibility | Dừng, chuẩn bị OTP upgrade |
-| **Feature flags** | `list_feature_flags name state stability` trên cluster | Bật source stable flags khi cluster healthy; nếu unsupported thì điều tra |
-| **Metadata store** | Mnesia/Khepri current; 4.2→4.3 cần Khepri | Lập riêng Khepri migration trước |
-| **Cluster health** | Running nodes, partitions, alarms, FD/memory/disk | Khôi phục source cluster trước |
-| **Quorum/streams** | Queue leader/members, minority/critical nodes, replication catch-up | Không dừng node đang cần cho majority |
-| **Load/headroom** | Publish/ACK rates, backlog/age, disk I/O, node RSS, CPU, connection churn | Giảm tải/scale capacity trước |
-| **Plugins** | Bundled + third-party list/versions, exchange types, auth providers | Chưa có binary compatible thì dừng |
-| **Clients** | Java/Spring versions, reconnect strategy, confirm/return, idempotency | Chạy test trước |
-| **Data safety** | Definitions backup, message backup/DR, outbox replay, verified restore | Không nâng |
-| **Security** | TLS/Secret, least privilege, changed cipher/auth mechanisms | Fix để tránh mass reconnect |
-| **Change management** | Owner, maintenance window, alerts, rollback/cutover plan | Chưa đủ kiểm soát |
+| **Version path** | Exact source/target versions, supported upgrade table, release notes | Stop; add intermediate release or blue-green |
+| **Erlang/OTP** | Running OTP + target supported range, image/package match | Stop; prepare OTP upgrade |
+| **Feature flags** | `list_feature_flags name state stability` on cluster | Enable source stable flags while healthy; investigate any `unsupported` |
+| **Metadata store** | Current Mnesia/Khepri; 4.2→4.3 requires Khepri | Plan standalone Khepri migration first |
+| **Cluster health** | Running nodes, partitions, alarms, FD/memory/disk | Heal source cluster first |
+| **Quorum/streams** | Queue leaders/members, minority/critical nodes, catch-up status | Do not stop nodes needed for majority |
+| **Load/headroom** | Publish/ACK rates, backlog/age, disk I/O, node RSS, CPU, connection churn | Shed load/scale capacity first |
+| **Plugins** | Bundled + third-party lists/versions, exchange types, auth providers | Halt without compatible builds |
+| **Clients** | Java/Spring versions, reconnect strategy, confirms/returns, idempotency | Run tests first |
+| **Data safety** | Definitions backup, message backup/DR, outbox replay, verified restore | Do not upgrade |
+| **Security** | TLS/secrets, least privilege, changed cipher/auth mechanisms | Fix to avoid mass reconnect failure |
+| **Change management** | Owner, maintenance window, alerts, rollback/cutover plan | Insufficient control |
 
-### Cách lưu evidence
+### Saving evidence
 
 ```text
-Upgrade plan ID : RMQ-UPG-2026-001 (minh họa)
+Upgrade plan ID : RMQ-UPG-2026-001 (illustrative)
 Environment     : staging-3node
 Source          : 4.2.x + Erlang OTP <actual>
 Target          : 4.4.x + Erlang OTP <supported>
@@ -481,11 +481,11 @@ App baseline    : confirmed/s, returned/s, ACK/s, p95/p99, DLQ, age
 Owner/rollback  : on-call + approved procedure
 ```
 
-**Không ghi passwords, Erlang cookie, bearer tokens, TLS private key hoặc raw customer payload vào change record.** Log “source flags” là metadata được kiểm soát, còn backup definitions có thể chứa cấu hình/credential-derived data nên cần lưu ở vị trí bảo mật.
+**Never record passwords, Erlang cookies, bearer tokens, TLS private keys, or raw customer payloads in change records.** Logging "source flags" is controlled metadata, while definitions backups contain config/credential-derived data requiring secure storage.
 
-## 17. Lệnh read-only thu thập bằng chứng ở từng node
+## 17. Read-only commands to collect evidence per node
 
-Từ một RabbitMQ node đã chạy, có quyền CLI:
+From a running RabbitMQ node with CLI permissions:
 
 ```bash
 # Broker + Erlang runtime, memory/disk, ports, paths:
@@ -494,57 +494,57 @@ rabbitmq-diagnostics status
 # Cluster membership, running nodes, partitions:
 rabbitmqctl cluster_status
 
-# Những alarms đang ảnh hưởng publishers:
+# Alarms impacting publishers:
 rabbitmq-diagnostics alarms
 
-# Feature flags có cả stability và plugin provider:
+# Feature flags including stability and plugin provider:
 rabbitmqctl -q --formatter pretty_table list_feature_flags \
   name state stability provided_by
 
 # Plugin inventory:
 rabbitmq-plugins list -e
 
-# Quorum queue mẫu thuộc vhost /:
+# Sample quorum queue in vhost /:
 rabbitmq-queues quorum_status -p / orders.created.q
 
-# Node này có phải quorum-critical không:
+# Whether this node is quorum-critical:
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Nếu cluster được triển khai trên Kubernetes qua RabbitMQ Cluster Operator, không chỉnh StatefulSet trực tiếp:
+When deployed on Kubernetes via the RabbitMQ Cluster Operator, do not edit the StatefulSet directly:
 
 ```bash
 kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
 kubectl -n messaging get statefulset,pods,pvc,pdb -o wide
 kubectl -n messaging get events --sort-by=.metadata.creationTimestamp
 
-# Chỉ đọc trạng thái trong Pod đang Ready:
+# Read-only status inside a Ready Pod:
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmqctl -q --formatter pretty_table list_feature_flags \
   name state stability provided_by
 ```
 
-**Không dựa vào một node duy nhất nếu cluster đang partition hoặc nodes không reachable.** Xác minh tất cả running members và đối chiếu output; trong cluster healthy, feature flags là cluster state, nhưng node rời cluster/failed chưa chắc tương thích sau rejoin.
+**Never rely on a single node if the cluster is partitioned or peers are unreachable.** Verify all running members and cross-check outputs; in healthy clusters, feature flags are cluster state, yet disconnected/failed nodes may be incompatible upon rejoin.
 
-### Kiểm tra từ UI
+### Checking from the UI
 
-Trong RabbitMQ Management UI, mục **Admin → Feature Flags** liệt kê và cho phép bật flags theo quyền thích hợp. Production phải hạn quyền quản trị flag, vì hành động này có thể thay đổi **compatibility boundary vĩnh viễn**. Tốt nhất thực hiện bằng một runbook có review, không để người thử nghiệm click trực tiếp trên broker đang phục vụ message quan trọng.
+In the RabbitMQ Management UI, **Admin → Feature Flags** lists flags and allows enabling them with proper privileges. Production must restrict flag-admin permissions because enabling changes a **permanent compatibility boundary**. Best practice executes via reviewed runbooks rather than ad-hoc clicking on a live critical broker.
 
-## 18. Rolling upgrade ba nodes: quy trình từng bước
+## 18. Three-node rolling upgrade: step-by-step workflow
 
-Ví dụ cluster `rabbit@a`, `rabbit@b`, `rabbit@c` với quorum queue 3 members và stable flags nguồn đã enabled.
+Example cluster `rabbit@a`, `rabbit@b`, `rabbit@c` with 3-member quorum queues and source stable flags already enabled.
 
-### Giai đoạn A — Trước node đầu tiên
+### Phase A — Before the first node
 
-1. Đối chiếu supported path, Erlang/OTP matrix, release notes source→target.
-2. Xác nhận stable flags của **source** enabled; nếu thiếu, **phải hoàn thành enabling/migration trước**.
-3. Sao lưu definitions và dữ liệu theo quy trình RabbitMQ-consistent đã được kiểm thử; xác nhận outbox/replay plan.
-4. Đảm bảo **3/3 nodes healthy**, queue members/streams đã bắt kịp, **không** có memory/disk alarms hoặc network partitions.
-5. Lưu baseline metrics trong khoảng thời gian đại diện: publish confirm latency, consumer ACK/s, Ready/Unacked, DLQ/redelivery, quorum/leader, node disk.
-6. Chọn node đầu tiên; kiểm tra node này **có thể dừng mà không làm một queue mất majority**.
-7. Kiểm tra cache/temporary capacity, Pv storage, image tags/checksums, backup credentials và rollback window.
+1. Verify supported path, Erlang/OTP matrix, and source→target release notes.
+2. Verify **source** stable flags are enabled; if missing, **complete enabling/migration first**.
+3. Back up definitions and data using a tested RabbitMQ-consistent process; confirm outbox/replay plans.
+4. Ensure **3/3 nodes are healthy**, queue/stream members caught up, with **zero** memory/disk alarms or network partitions.
+5. Capture baseline metrics over a representative window: publish confirm latency, consumer ACK/s, Ready/Unacked, DLQ/redeliveries, quorum/leaders, node disks.
+6. Pick the first node; confirm stopping it **does not cost any queue its majority**.
+7. Check cache/temp capacity, PV storage, image tags/checksums, backup credentials, and rollback windows.
 
-### Giai đoạn B — Mỗi node một lượt
+### Phase B — One node at a time
 
 ```mermaid
 sequenceDiagram
@@ -563,52 +563,52 @@ sequenceDiagram
     Note over A,B,C: Only after healthy, repeat for next node
 ```
 
-Tại từng node:
+At each node:
 
-1. Kiểm tra quorum-safe drain/preStop; khi có hỗ trợ, Operator sử dụng guardrails và lệnh như `rabbitmq-upgrade await_online_quorum_plus_one` nhằm giảm rủi ro dừng node quorum-critical.
-2. **Dừng đúng một node** (qua service manager/Operator theo mô hình triển khai), không force-kill một lượt cả cluster.
-3. Giữ **node identity, data directory/PVC và Erlang cookie** theo runbook. Không xóa PVC để “tạo node 4.4 sạch”.
-4. Thay RabbitMQ image/package và Erlang nếu cần; **không** tự nâng tất cả nodes cùng lúc.
-5. Khởi động node, đợi cluster rejoin và queue/stream members bắt kịp.
-6. Xem `cluster_status`, node logs, alarm, metrics; xác nhận old nodes vẫn chạy và clients healthy.
-7. **Không bật target-release flags mới** khi còn một node nguồn cũ.
-8. Chỉ sau khi cả node vừa upgrade và remaining nodes khỏe mới chuyển node kế tiếp.
+1. Run quorum-safe drain/preStop checks; where supported, the Operator uses guardrails and commands like `rabbitmq-upgrade await_online_quorum_plus_one` to reduce the chance of stopping a quorum-critical node.
+2. **Stop exactly one node** (via your deployment's service manager/Operator); never force-kill the entire cluster together.
+3. Preserve **node identity, data directory/PVC, and Erlang cookie** per runbook. Never delete a PVC to "make a clean 4.4 node".
+4. Swap RabbitMQ image/package and Erlang if required; **never** upgrade all nodes simultaneously.
+5. Start the node; wait for cluster rejoin and queue/stream member catch-up.
+6. Inspect `cluster_status`, node logs, alarms, and metrics; verify old nodes remain healthy and clients healthy.
+7. **Do not enable new target-release flags** while any old source node remains.
+8. Advance to the next node only once both the upgraded node and remaining peers are healthy.
 
-**Một node được upgrade chưa đồng nghĩa upgrade hoàn tất.** Mixed-version hoạt động là trạng thái **tạm thời có giới hạn**, không nên để cluster mixed suốt nhiều tuần. RabbitMQ đảm bảo tương thích chỉ trong **các đường nâng được hỗ trợ**, không phải cho bất kỳ tổ hợp versions tùy ý.
+**One upgraded node does not finish the upgrade.** Mixed-version operation is a **bounded transition state**, not something to leave running for weeks. RabbitMQ guarantees compatibility along **supported upgrade paths**, not arbitrary version combinations.
 
-### Giai đoạn C — Sau node cuối cùng
+### Phase C — After the final node
 
-1. Đọc tất cả running versions trong cluster, xác nhận **toàn bộ** nodes đã ở target release.
-2. Kiểm tra queue/stream leader/member placement, catch-up, alarms, network partitions, traffic/drain.
-3. Chạy lại smoke tests publisher confirmed+routable và consumer ACK+business success.
-4. So baseline trước/sau về p95/p99, errors, redelivery, disk/CPU/memory, backlog oldest age.
-5. **Chỉ sau các bước trên:** review/enable **stable flags mới** của target release:
+1. Read running versions across the entire cluster; confirm **all** nodes run the target release.
+2. Check queue/stream leader/member placement, catch-up, alarms, network partitions, and traffic/drain state.
+3. Re-run smoke tests for confirmed+routable publishing and consumer ACK+business success.
+4. Compare before/after baselines for p95/p99, errors, redeliveries, disk/CPU/memory, and backlog oldest age.
+5. **Only after the steps above:** review/enable the target release's **new stable flags**:
 
    ```bash
    rabbitmqctl -q --formatter pretty_table list_feature_flags \
      name state stability provided_by
 
-   # THAY ĐỔI KHÔNG THỂ TẮT, chỉ sau approval:
+   # IRREVERSIBLE CHANGE, only after approval:
    rabbitmqctl enable_feature_flag all
 
-   # Đọc lại state sau lệnh:
+   # Re-read state afterwards:
    rabbitmqctl -q --formatter pretty_table list_feature_flags \
      name state stability provided_by
    ```
 
-6. Ghi vào change record: flags nào mới enabled, versions, thời điểm **irreversible checkpoint**, evidence.
-7. Kiểm tra lại traffic, schema/topology, producer/consumer correctness sau enabling.
-8. Đóng change chỉ khi SLO và data reconciliation đạt; không dừng ở “all Pods Ready”.
+6. Record in the change ticket: newly enabled flags, versions, **irreversible checkpoint** timestamp, and evidence.
+7. Re-verify traffic, schemas/topology, and producer/consumer correctness post-enable.
+8. Close the change only when SLOs and data reconciliation pass; never stop at "all Pods Ready".
 
-### Khi node chưa healthy sau một bước
+### When a node is unhealthy after a step
 
-**STOP.** Không tiếp tục upgrade node thứ hai để “xem cả cluster bản mới có tự hết lỗi không”. Quá trình này có thể làm mất quorum và khiến sự cố nhỏ thành outage. Phân loại lỗi: incompatible flags, Erlang/OTP, plugin crash, peer discovery, node identity, Khepri metadata, disk, TLS, quorum status. Xem runbook xử lý lỗi phía sau.
+**STOP.** Never proceed to upgrade a second node hoping "upgrading the whole cluster will clear the error". That can destroy quorum and turn a small fault into an outage. Classify the issue: incompatible flags, Erlang/OTP, plugin crash, peer discovery, node identity, Khepri metadata, disk, TLS, or quorum status. See the troubleshooting runbook below.
 
-## 19. Nâng cấp trên Kubernetes/Cluster Operator
+## 19. Upgrading on Kubernetes/Cluster Operator
 
-Với RabbitMQ Cluster Operator, chỉnh **RabbitmqCluster custom resource** (image/version field theo CRD đang cài) để Operator cập nhật StatefulSet; không sửa trực tiếp các resources do Operator quản lý.
+With the RabbitMQ Cluster Operator, edit the **`RabbitmqCluster` custom resource** (image/version field per installed CRD) so the Operator reconciles the StatefulSet; never edit Operator-managed resources directly.
 
-### Ví dụ diff có tính minh họa
+### Illustrative diff example
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -630,9 +630,9 @@ spec:
       memory: 4Gi
 ```
 
-Đây là **mẫu cú pháp/ý tưởng**, không phải thay đổi production sẵn sàng áp: thực tế phải dùng image **exact patch + digest** và Operator/CRD version đã kiểm thử; spec persistence, TLS, affinity, Service, config không được vô tình bị thay/mất trong một manifest rút gọn. Khi nâng từ source không được nhảy trực tiếp 4.4, trước tiên nâng qua **4.2** theo bảng.
+This is a **syntax/concept sample**, not a production-ready change: production must pin **exact patch + digest** images and verified Operator/CRD versions; persistence, TLS, affinity, Service, and config specs must never be accidentally stripped by an abbreviated manifest. When upgrading from a source unable to jump directly to 4.4, upgrade through **4.2** first per the matrix.
 
-### Trước khi sửa resource
+### Before modifying the resource
 
 ```bash
 kubectl config current-context
@@ -641,91 +641,91 @@ kubectl -n messaging get statefulset,pods,pvc,pdb -o wide
 kubectl -n messaging get events --sort-by=.metadata.creationTimestamp
 ```
 
-Sau khi deploy theo pipeline/IaC được phê duyệt, theo dõi **một Pod một lượt** (thường StatefulSet rolling updates dừng Pod ordinal lớn trước), preStop/quorum guards, readiness, volume reattach và member catch-up. Với RabbitMQ **4.3+ Khepri**, phải chú ý StatefulSet `podManagementPolicy: Parallel` để tránh startup deadlock nếu readiness đợi metadata majority; Operator version và upgrade procedure cần xác minh.
+After deploying via your approved pipeline/IaC, monitor **one Pod at a time** (StatefulSet rolling updates typically terminate the highest ordinal Pod first), preStop/quorum guards, readiness, volume reattachment, and member catch-up. With RabbitMQ **4.3+ Khepri**, pay attention to StatefulSet `podManagementPolicy: Parallel` to avoid startup deadlocks if readiness waits on metadata majority; verify Operator versions and upgrade procedures.
 
-### Không bỏ qua PVC lifecycle
+### Never ignore PVC lifecycles
 
-Pod được recreate trong upgrade phải giữ **volume chứa RabbitMQ state cũ**. Xóa PVC hoặc thay tên StatefulSet có thể khiến broker coi node như mới và mất quorum membership/data. Nếu PVC bị kẹt `Multi-Attach`, xử lý CSI/fencing, **không** xóa data để rollout tiếp.
+Recreated Pods during upgrades must retain the **volumes holding old RabbitMQ state**. Deleting PVCs or renaming the StatefulSet makes the broker treat nodes as brand new, losing quorum membership/data. If a PVC sticks in `Multi-Attach`, resolve CSI/fencing rather than deleting data to push the rollout forward.
 
-### PDB và quorum
+### PDBs and quorum
 
-`PodDisruptionBudget` giúp giới hạn **voluntary evictions** nhưng **không tự kiểm tra Raft majority cho mọi queue**. Kết hợp PDB và RabbitMQ quorum-aware preStop/checks; không đặt `maxUnavailable: 2` với cluster ba node chỉ để rolling upgrade nhanh hơn. Nếu một node đã unavailable, **dừng đợt upgrade** để khôi phục đủ headroom trước.
+`PodDisruptionBudget` limits **voluntary evictions** yet **does not check Raft majority for every queue**. Pair PDBs with RabbitMQ quorum-aware preStop/checks; never set `maxUnavailable: 2` on a three-node cluster just to speed up rolling upgrades. If one node is already unavailable, **halt the upgrade** to restore headroom first.
 
-## 20. Điều kiện tạm dừng và rollback: phân biệt trước/sau enable
+## 20. Pause conditions and rollback: before vs. after enable
 
-Một kế hoạch rollback phải chia **hai giai đoạn**:
+A rollback plan must separate **two phases**:
 
-| Giai đoạn | Có thể làm gì? | Ràng buộc |
+| Phase | What is possible? | Constraints |
 |---|---|---|
-| **Chưa enable flags mới target** | Có thể cân nhắc quay lại image/binary nguồn **nếu chính release/data/OTP hỗ trợ downgrade** | Không phải mọi downgrade đều supported; cần backup/snapshot nhất quán |
-| **Đã enable stable flags mới target** | Thường **không thể** đưa old nodes rejoin; không thể disable | Blue-green/restore từ backup trước checkpoint, theo RPO/RTO |
-| **Đã migrate Khepri** | Không thể chuyển về Mnesia bằng disable | DR/blue-green nếu cần thay metadata store |
-| **Đã sửa topology/queue type** | Đổi image không khôi phục queue data/semantics cũ | Versioned topology/dual-run/replay |
+| **Before enabling new target flags** | Can consider reverting to source image/binary **if the release/data/OTP itself supports downgrade** | Not every downgrade is supported; requires consistent backup/snapshot |
+| **After enabling new target stable flags** | Usually **impossible** for old nodes to rejoin; cannot disable | Blue-green/restore from pre-checkpoint backup, subject to RPO/RTO |
+| **After migrating to Khepri** | Cannot revert to Mnesia via disable | DR/blue-green if metadata store change is needed |
+| **After altering topology/queue type** | Swapping images does not restore old queue data/semantics | Versioned topology/dual-run/replay |
 
-Ngay cả **trước** khi bật target flags, downgrade binary có thể không được hỗ trợ do thay đổi data store/WAL/schemas. Vì thế production phải **kiểm chứng rollback trên bản sao dữ liệu của môi trường test**, không hứa “đổi image 4.4 về 4.2 là xong”.
+Even **before** enabling target flags, binary downgrade may be unsupported due to storage/WAL/schema changes. Production must **validate rollback on a test copy of data**, never promising "just swap 4.4 back to 4.2".
 
 ### Rollback decision tree
 
 ```mermaid
 flowchart TD
-    F["Node sau upgrade lỗi"] --> FF{"Đã enable target flags mới chưa?"}
-    FF -->|Chưa| V{"Downgrade được docs + test xác nhận?"}
-    V -->|Có| D["Theo runbook restore/redeploy node\nkhông làm mất quorum"]
-    V -->|Không| DR["Blue-green/restore/replay\nchấp nhận RPO/RTO"]
-    FF -->|Rồi| DR
+    F["Node fails after upgrade"] --> FF{"New target flags enabled yet?"}
+    FF -->|No| V{"Downgrade verified by docs + tests?"}
+    V -->|Yes| D["Follow node restore/redeploy runbook\nwithout losing quorum"]
+    V -->|No| DR["Blue-green/restore/replay\naccept RPO/RTO"]
+    FF -->|Yes| DR
     D --> TEST["Verify quorum, confirms, ACK, backlog"]
     DR --> TEST
 ```
 
-**Không dùng `rabbitmqctl reset`, `force_reset`, `forget_cluster_node` hoặc xóa PVC như công cụ rollback feature flags**. Những thao tác này thay membership/data và có thể gây mất dữ liệu. Chỉ sử dụng khi có runbook disaster recovery xác định rõ tác động, backup và người duyệt.
+**Never use `rabbitmqctl reset`, `force_reset`, `forget_cluster_node`, or delete PVCs as a feature-flag rollback tool.** These alter membership/data and can destroy data. Use them only under an approved disaster recovery runbook with clear impact and backups.
 
-## 21. Blue-green: khi rolling upgrade không phù hợp
+## 21. Blue-green: when rolling upgrades do not fit
 
-Blue-green phù hợp khi:
+Blue-green fits when:
 
-- Không tồn tại supported direct rolling path, và intermediate upgrades không khả thi/đủ an toàn.
-- Cluster 3.13 đã bật experimental Khepri nên **không thể in-place lên 4.x**.
-- Có breaking changes topology/queue type/plugin cần migration riêng.
-- Cần rollback bằng cách chuyển client traffic lại cluster cũ thay vì cố downgrade binary.
-- Có ngân sách dựng **hai clusters** trong cửa sổ migration.
+- No direct supported rolling path exists and intermediate hops are impractical/unsafe.
+- A 3.13 cluster enabled experimental Khepri and **cannot upgrade in-place to 4.x**.
+- Breaking topology/queue-type/plugin changes need isolated migration.
+- Rollback requires routing client traffic back to the old cluster rather than attempting binary downgrades.
+- Budget allows running **two clusters** during the migration window.
 
 ```mermaid
 flowchart LR
     BLUE["BLUE cluster\nRabbitMQ source"] -->|"Definitions export/import"| GREEN["GREEN cluster\nRabbitMQ target"]
     BLUE -.->|"Federation / Shovel / App relay\nmessages + controlled retries"| GREEN
-    PUB["Publishers"] -->|"Cutover có điều phối"| GREEN
-    CON["Consumers"] -->|"Cutover có điều phối"| GREEN
+    PUB["Publishers"] -->|"Coordinated cutover"| GREEN
+    CON["Consumers"] -->|"Coordinated cutover"| GREEN
 ```
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Dựng **cluster GREEN riêng biệt**, version mới với Erlang/plugins hợp lệ; không nhập GREEN như node vào BLUE.
-2. Import **definitions** (vhosts, users/permissions, exchange/queue/binding/policies) theo schema và queue-type migration plan. **Definitions không bao gồm message data**.
-3. Thiết lập Federation/Shovel/application relay theo hướng **BLUE → GREEN** phù hợp, tránh loop/duplicate/unroutable.
-4. Đổi consumer traffic sang GREEN khi bridge/replay đã được kiểm thử; hoặc dừng cả publishers/consumers nếu dùng phương án có downtime.
-5. Drain backlog còn trên BLUE, so đối chiếu **unique business eventIds**, DLQ/retry, age và unacked.
-6. Đổi publishers sang GREEN bằng cấu hình/Service/LB riêng; bật confirms + mandatory returns.
-7. Giữ BLUE ở trạng thái có thể khôi phục trong **rollback window**, không decommission khi còn unconfirmed/UNKNOWN events.
-8. Chỉ bỏ BLUE sau khi đạt acceptance criteria về RPO/RTO, ordering, idempotency và business outcomes.
+1. Provision a **separate GREEN cluster** on the target version with valid Erlang/plugins; never join GREEN as a node of BLUE.
+2. Import **definitions** (vhosts, users/permissions, exchanges/queues/bindings/policies) per schema and queue-type migration plan. **Definitions exclude message data**.
+3. Set up Federation/Shovel/app relays flowing **BLUE → GREEN**, preventing loops/duplicates/unroutable drops.
+4. Shift consumer traffic to GREEN once bridge/replay is tested; or stop both publishers/consumers if a downtime window is chosen.
+5. Drain remaining BLUE backlog, reconciling **unique business eventIds**, DLQs/retries, age, and unacked counts.
+6. Switch publishers to GREEN via dedicated configs/Services/LBs; keep confirms + mandatory returns enabled.
+7. Keep BLUE recoverable throughout the **rollback window**; never decommission while unconfirmed/UNKNOWN events remain.
+8. Retire BLUE only after passing RPO/RTO, ordering, idempotency, and business outcome criteria.
 
-**Không dùng một client connection list gồm endpoints của BLUE và GREEN**: chúng là hai clusters **khác queues và metadata**. Automatic recovery có thể nối nhầm vào cluster khác, khiến client đọc/ghi sai namespace.
+**Never list both BLUE and GREEN endpoints in one client connection list**: they are two clusters with **separate queues and metadata**. Automatic recovery could reconnect to the wrong cluster and read/write the wrong namespace.
 
-**Rủi ro ordering:** Dùng Federation và Shovel đồng thời để drain có thể làm thay đổi thứ tự so với source queue. Với payments/orders cần ordering theo key, lập cutover window, sequence guard và idempotency trước. Không quảng cáo blue-green mặc định exactly-once.
+**Ordering risk:** Running Federation and Shovel simultaneously to drain can reorder messages relative to the source queue. For key-ordered payments/orders, enforce cutover windows, sequence guards, and idempotency first. Never claim blue-green is automatically exactly-once.
 
-## 22. Điều kiện dừng upgrade khi cluster đang thiếu majority
+## 22. Halting upgrades when the cluster lacks majority
 
-Một cluster ba nodes có quorum queue ba members cần **2/3 majority**. Sau khi dừng một node, còn hai members; dừng tiếp một node trước khi member đầu rejoin/catch-up khiến queue không có majority.
+A three-node cluster hosting a three-member quorum queue requires a **2/3 majority**. Once one node stops, two members remain; stopping a second node before the first rejoins and catches up strips the queue of majority.
 
-| Snapshot | Quyết định |
+| Snapshot | Decision |
 |---|---|
-| 3/3 nodes healthy, quorum queues 3/3 synced, không alarm | Có thể cân nhắc upgrade node đầu theo plan |
-| 2/3 members còn hoạt động, một node đang upgrading | **Không dừng node khác** |
-| 3/3 nodes Running nhưng một quorum member chưa catch-up | Đợi bắt kịp, không chỉ nhìn Pod Ready |
-| 2/3 members và một node bị quorum-critical | **STOP**, khôi phục node lỗi hoặc giải quyết critical state |
-| Node disk_alarm hoặc memory_alarm đang blocked publishers | Xử lý alarms trước, không upgrade thêm |
-| Khepri metadata mất majority/leader | Không tiếp tục upgrade; xử lý metadata quorum/DR |
+| 3/3 nodes healthy, quorum queues 3/3 synced, zero alarms | Can proceed with first node upgrade per plan |
+| 2/3 members active, one node upgrading | **Do not stop another node** |
+| 3/3 nodes Running yet one quorum member still catching up | Wait for catch-up; do not rely solely on Pod Ready |
+| 2/3 members and one node is quorum-critical | **STOP**; recover failed node or resolve critical state |
+| Node `disk_alarm` or `memory_alarm` blocking publishers | Resolve alarms first; do not upgrade further |
+| Khepri metadata lost majority/leader | Halt upgrade; handle metadata quorum/DR |
 
-### Lệnh kiểm tra
+### Verification commands
 
 ```bash
 rabbitmqctl cluster_status
@@ -734,24 +734,24 @@ rabbitmq-queues quorum_status -p / orders.created.q
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Với stream/partitioned streams, phải kiểm tra leader/followers và offset/catch-up riêng; không lấy quorum_status của một queue thường làm đại diện cho mọi streams. Một cluster có thể healthy ở tầng TCP nhưng một queue leader vẫn unavailable, nên **rolling upgrade acceptance = queue/member health + ứng dụng SLO**, không chỉ node process alive.
+For streams/partitioned streams, inspect leaders/followers and offset/catch-up individually; do not use a regular queue's `quorum_status` to represent streams. A cluster can look healthy at TCP while a queue leader stays unavailable, so **rolling upgrade acceptance = queue/member health + application SLOs**, not just live node processes.
 
-## 23. Lab Docker: so sánh trạng thái feature flags qua 4.2 → 4.3
+## 23. Docker lab: comparing feature flag states across 4.2 → 4.3
 
-**Mục tiêu lab:** trên một RabbitMQ instance riêng, dùng **một volume bền** để thấy khác nhau giữa **new node bootstrap** và **upgraded node giữ data cũ**; dùng Management API tạo queue/message giả, đọc feature flags trước và sau khi đổi image. Đây là **single-node stop/start upgrade**, **không phải rolling upgrade**, **không có khả năng chịu mất node**, và không nên dùng như bằng chứng quorum/HA production.
+**Lab goal:** on a single RabbitMQ instance using **one persistent volume**, observe the difference between a **fresh node bootstrap** and an **upgraded node preserving old data**; use the Management API to create a synthetic queue/message and read feature flags before and after swapping images. This is a **single-node stop/start upgrade**, **not a rolling upgrade**, provides **zero node-loss tolerance**, and must never be used as proof of production quorum/HA.
 
-### 23.1. Điều kiện
+### 23.1. Prerequisites
 
-- Docker host đủ memory/disk cho RabbitMQ hai image versions.
-- Host ports `5673` và `15673` chưa được dùng.
-- Chỉ payload **synthetic**, không có credentials thật.
-- Có internet/container registry cung cấp image tags `rabbitmq:4.2-management` và `rabbitmq:4.3-management`; với tổ chức dùng registry riêng, pin **exact patch + image digest** đã kiểm chứng.
-- Chọn path 4.2→4.3 vì được official upgrade table hỗ trợ. **Không dùng volume production**.
+- Docker host with enough memory/disk for both RabbitMQ image versions.
+- Host ports `5673` and `15673` free.
+- **Synthetic** payloads only, zero real credentials.
+- Registry access to `rabbitmq:4.2-management` and `rabbitmq:4.3-management`; in private registries, pin verified **exact patches + image digests**.
+- Path 4.2→4.3 chosen per official upgrade matrix. **Never use a production volume**.
 
-### 23.2. Tạo named volume và node 4.2
+### 23.2. Create a named volume and 4.2 node
 
 ```bash
-# CHỈ trên máy lab, password ở đây không an toàn cho production.
+# LAB host ONLY; these passwords are unsafe for production.
 docker volume create rmq-featureflag-lab-data
 
 docker run -d --rm \
@@ -769,19 +769,19 @@ docker exec rmq-featureflag-lab rabbitmq-diagnostics status
 docker exec rmq-featureflag-lab rabbitmqctl list_feature_flags
 ```
 
-Trong lần boot đầu của một node mới ở 4.2, các stable flags mặc định được enabled, bao gồm Khepri default. **Lab này không tái hiện migration Mnesia→Khepri của một cluster nâng cấp từ 4.1 trở về trước.** Để thử migration đó, cần dựng môi trường riêng có lịch sử data Mnesia và health đúng, không dùng lab mới tinh rồi suy ra migration “không gây gián đoạn”.
+On first boot of a brand-new 4.2 node, default stable flags are enabled, including default Khepri. **This lab does not reproduce a Mnesia→Khepri migration on a cluster upgraded from 4.1 or earlier.** To test that migration, build a separate environment with Mnesia history and proper health rather than inferring "zero disruption" from a blank node.
 
-### 23.3. Tạo queue/message giả bằng Management HTTP API
+### 23.3. Create a synthetic queue/message via Management HTTP API
 
 ```bash
-# Tạo classic durable queue chỉ cho lab.
+# Create a classic durable queue strictly for the lab.
 curl --fail --user flag_lab:flag_lab_only \
   -X PUT 'http://127.0.0.1:15673/api/queues/%2F/lab.upgrade.q' \
   -H 'content-type: application/json' \
   -d '{"durable":true,"auto_delete":false,"arguments":{}}'
 
-# Publish một persistent message qua default exchange,
-# routing_key trùng queue name; body hoàn toàn giả.
+# Publish one persistent message via default exchange,
+# routing_key matching queue name; entirely synthetic body.
 curl --fail --user flag_lab:flag_lab_only \
   -X POST 'http://127.0.0.1:15673/api/exchanges/%2F/amq.default/publish' \
   -H 'content-type: application/json' \
@@ -796,16 +796,16 @@ docker exec rmq-featureflag-lab rabbitmqctl list_queues -p / \
   name type messages_ready messages_unacknowledged
 ```
 
-Management publish API chỉ phục vụ **lab/troubleshooting**, không thay publisher confirms/correlated returns của ứng dụng production. HTTP response cần có `routed=true`; không mặc định coi HTTP 2xx là đã được xử lý nghiệp vụ. Cần kiểm tra queue có message Ready trước khi dừng.
+Management publish API is for **lab/troubleshooting only**, not a replacement for production publisher confirms/correlated returns. The HTTP response should show `routed=true`; never assume HTTP 2xx means business processing occurred. Verify the queue holds a Ready message before stopping.
 
-### 23.4. Dừng 4.2 và khởi động 4.3 từ CÙNG volume
+### 23.4. Stop 4.2 and start 4.3 on the SAME volume
 
 ```bash
-# Dừng sạch node lab; giữ named volume.
+# Cleanly stop lab node; retain named volume.
 docker stop rmq-featureflag-lab
 
-# Khởi động RabbitMQ 4.3 trên đúng data volume,
-# cùng hostname và RABBITMQ_NODENAME.
+# Start RabbitMQ 4.3 on the exact same data volume,
+# same hostname and RABBITMQ_NODENAME.
 docker run -d --rm \
   --name rmq-featureflag-lab \
   --hostname rmq-featureflag-lab \
@@ -821,21 +821,21 @@ docker exec rmq-featureflag-lab rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged
 ```
 
-Quan sát:
+Observe:
 
-1. RabbitMQ 4.3 có khởi động với volume 4.2 hợp lệ không?
-2. `rabbitmqctl list_feature_flags` hiện tên/state nào khác so với 4.2? Các stable flags mới của 4.3 có thể **disabled** trên node đã được nâng cấp.
-3. Queue `lab.upgrade.q` có còn dữ liệu giả không? Có lỗi schema/feature flags trong logs không?
-4. Nếu phát hiện lỗi, **dừng** và điều tra, không tiếp tục “enable all để chắc” khi chưa có change plan.
+1. Does RabbitMQ 4.3 boot cleanly against the 4.2 volume?
+2. Which flag names/states does `rabbitmqctl list_feature_flags` show differently from 4.2? New 4.3 stable flags may appear **disabled** on the upgraded node.
+3. Does `lab.upgrade.q` still hold the synthetic message? Are there schema/feature-flag errors in logs?
+4. If errors appear, **halt** and investigate rather than running "enable all to be sure" without a change plan.
 
-**Cần chú ý:** trên node 4.3 có persistent data đã chạy upgrade, flags có thể không giống cluster 4.3 boot mới với empty volume. Đó là chủ đề chính của lab.
+**Note:** on an upgraded 4.3 node with persistent data, flag states differ from a freshly booted 4.3 cluster on an empty volume. That contrast is the main point of this lab.
 
-### 23.5. Bật target stable flags sau khi đã kiểm tra
+### 23.5. Enable target stable flags after verification
 
-**Trong lab một node**, không có mixed-version peers:
+**In a single-node lab**, there are no mixed-version peers:
 
 ```bash
-# Tính chất thay đổi không thể disable; chỉ chạy trên lab.
+# Mutates state irreversibly (cannot disable); lab only.
 docker exec rmq-featureflag-lab \
   rabbitmqctl enable_feature_flag all
 
@@ -844,103 +844,103 @@ docker exec rmq-featureflag-lab \
   name state stability provided_by
 ```
 
-Lệnh `all` có thể chỉ cho kết quả **không cần thay đổi gì** nếu các flags đã enabled. Nếu có flags mới, ghi lại state trước/sau. **Không thử downgrade lại image 4.2 trên volume đã bật flags 4.3**: đây là đường đi có thể không tương thích, mất data và không phải bài tập rollback an toàn.
+`all` may report **no changes needed** if flags were already enabled. If new flags activate, record before/after states. **Never try downgrading back to the 4.2 image on a volume with 4.3 flags enabled**: that path may be incompatible, lose data, and is not a safe rollback drill.
 
-### 23.6. Dọn lab và tác động dữ liệu
+### 23.6. Clean up lab and data impacts
 
 ```bash
-# Chỉ container do bài lab tạo.
+# Only the container created by this lab.
 docker stop rmq-featureflag-lab
 
-# Xóa named volume CHỈ nếu muốn bỏ hoàn toàn dữ liệu LAB.
-# Lệnh dưới là thao tác DESTRUCTIVE, không chạy ở production:
+# Delete named volume ONLY if discarding all LAB data.
+# Command below is DESTRUCTIVE; never run in production:
 docker volume rm rmq-featureflag-lab-data
 ```
 
-**Mật khẩu demo và việc dùng Management API publish qua HTTP không đủ an toàn cho production**. Các port bind loopback; image pin digest, TLS, no secrets in shell history, backup encryption và ACL cần được bổ sung trong môi trường tổ chức.
+**Demo passwords and HTTP Management publishing are unsafe for production**. Production requires loopback or private binding, digest-pinned images, TLS, zero secrets in shell history, backup encryption, and ACLs.
 
-### 23.7. Giới hạn của lab
+### 23.7. Limitations of the lab
 
-Một RabbitMQ node mới 4.2 **không** mô phỏng rolling upgrade ba node; không chứng minh được mixed-version compatibility, quorum-critical checks, leader election, PDB, replica catch-up, ứng dụng reconnect hoặc cluster-wide flag support. Để kiểm tra các yếu tố đó, dựng **ba RabbitMQ nodes có PV riêng** trên lab VM/Kubernetes/Cluster Operator, chạy theo đúng supported upgrade table và đảm bảo nội dung message giả/qa.
+One 4.2 RabbitMQ node **does not** simulate a three-node rolling upgrade; it cannot prove mixed-version compatibility, quorum-critical checks, leader elections, PDBs, replica catch-up, application reconnects, or cluster-wide flag support. To test those, provision **three RabbitMQ nodes with separate PVs** on lab VMs/Kubernetes/Cluster Operator, follow the supported upgrade table, and use synthetic/QA payloads.
 
-## 24. Lab nâng cao: thiết kế diễn tập trên ba nodes
+## 24. Advanced lab: designing a three-node drill
 
-Thay vì đưa ra một script “kill rồi upgrade” trên cluster production, bài lab ba node nên là **một kế hoạch kiểm thử có tiêu chí rõ**:
+Instead of providing a "kill and upgrade" script for production, a three-node lab should be a **test plan with explicit pass criteria**:
 
-| Phase | Bước thực hiện | Điều phải chứng minh |
+| Phase | Action | Must prove |
 |---|---|---|
-| Baseline | 3 nodes cùng release nguồn, quorum queue 3 members | Queue majority, confirms/ACK, metrics/alerts |
-| Preflight flags | List stability/state, bật missing source stable flags | Không còn required missing |
-| Upgrade node C | Graceful stop, thay image/package, rejoin | Hai nodes còn majority, C catch-up |
-| Upgrade node B | Chỉ sau C healthy | Không có replica sync pending |
-| Upgrade node A | Chỉ sau B healthy | 3/3 nodes cùng release đích |
-| Target flags | Review rồi enable stable flags mới | Old nodes không còn; flags enabled |
-| Failure drill | Consumer reconnect, publisher confirm unknown, replay | Không duplicate business side effect |
-| Rollback drill | Trên **một clone riêng trước activation checkpoint** | Recovery plan/RPO/RTO được xác minh |
+| Baseline | 3 nodes on source release, 3-member quorum queue | Queue majority, confirms/ACKs, metrics/alerts |
+| Preflight flags | List stability/state, enable missing source stable flags | Zero required flags missing |
+| Upgrade node C | Graceful stop, swap image/package, rejoin | Two nodes keep majority; C catches up |
+| Upgrade node B | Only after C healthy | Zero pending replica syncs |
+| Upgrade node A | Only after B healthy | 3/3 nodes on target release |
+| Target flags | Review then enable new stable flags | No old nodes left; flags enabled |
+| Failure drill | Consumer reconnect, unknown publisher confirm, replay | Zero duplicate business side effects |
+| Rollback drill | On a **separate clone before activation checkpoint** | Recovery plan/RPO/RTO verified |
 
 ### Khepri migration drill
 
-Nếu tập trung vào `4.1 → 4.2 → 4.3` với cluster có data cũ, nên kiểm tra riêng:
+When focusing on `4.1 → 4.2 → 4.3` with older data, test separately:
 
-1. Snapshot/backup được tạo **theo quy trình consistency của RabbitMQ**; không chụp ba PV đang ghi ở các thời điểm tùy tiện.
-2. Trước khi enable Khepri ở 4.2, ghi baseline metadata count, traffic, disk/memory, connection churn.
-3. Giảm workload topology churn, bật `khepri_db` trong maintenance window.
-4. Quan sát giai đoạn metadata write pause/timeout; app retries không được tạo double-charge.
-5. Xác minh migration xong, definitions vẫn đủ, queue/stream members, publish/consume bình thường.
-6. **Chỉ khi 4.2 healthy Khepri** mới bắt đầu 4.3/4.4 path.
+1. Snapshots/backups created **per RabbitMQ consistency guidance**; never snapshot three live writing PVs at arbitrary offsets.
+2. Before enabling Khepri on 4.2, capture baseline metadata counts, traffic, disk/memory, and connection churn.
+3. Reduce topology-churn workloads and enable `khepri_db` inside a maintenance window.
+4. Observe the metadata write pause/timeout phase; app retries must never cause double charges.
+5. Verify migration completes with all definitions intact, healthy queue/stream members, and normal publish/consume.
+6. **Only once 4.2 Khepri is healthy**, begin the 4.3/4.4 path.
 
-Không thực hiện trên production khi chưa được chủ sở hữu RabbitMQ data phê duyệt.
+Never execute in production without approval from the RabbitMQ data owner.
 
-## 25. Troubleshooting: feature flags và upgrade failure
+## 25. Troubleshooting: feature flags and upgrade failures
 
-| Triệu chứng | Giả thuyết thường gặp | Kiểm tra | Hướng xử lý an toàn |
+| Symptom | Common hypothesis | Check | Safe mitigation |
 |---|---|---|---|
-| Node target từ chối start | Source required flag chưa bật | Logs, flags source, release notes | Khôi phục/migrate trong release nguồn theo runbook; không reset data |
-| Flag mới hiện `unsupported` | Cluster còn node cũ không biết flag | `cluster_status`, per-node versions | Đợi nâng hết nodes rồi mới enable |
-| `enable_feature_flag all` thất bại | Node offline, unsupported flag, migration error | Logs, cluster partitions, stability | **STOP**, sửa health/compatibility |
-| Node cũ không rejoin sau khi bật flag | Target flag mới enabled, old node không support | Flags/versions logs | Không disable; dùng supported recovery/blue-green |
-| 4.2→4.3 boot fail | Khepri chưa enabled/migration incomplete | `khepri_db` state, 4.2 migration logs | Hoàn thành migration ở 4.2 trước |
-| 3.13 Khepri ON không nâng 4.x | Experimental format incompatible | Flags/source docs | **Blue-green**, không in-place |
-| Erlang VM crash khi update package | OTP version unsupported/libraries | `rabbitmq-diagnostics status`, version matrix | Cài OTP compatible theo target |
-| Cluster 3/3 Pods nhưng 2/3 running nodes | Peer discovery/cookie/TLS/plugin boot | RabbitMQ cluster_status/logs | Sửa root cause, không upgrade node kế |
-| `Plugin not found/failed to start` | Third-party plugin không build cho target | `rabbitmq-plugins list -e`, logs | Build/release compatible, không xóa exchange data |
-| Management UI lỗi JavaScript sau upgrade | Browser cache/localStorage version cũ | UI devtools, API health | Clear domain browser data/cache |
-| Publisher confirm latency tăng sau node upgrade | Quorum leader election/IO/metadata migration | Disk/leader/alarms/confirms | Đợi catch-up, giảm load, không upgrade thêm |
-| Consumer redelivery tăng | Node restart, unacked messages requeued | Unacked, DLQ, app logs | Idempotency/retry; reconcile side effects |
-| Queue mất leader khi node dừng | Quorum queue thiếu majority | `quorum_status` / critical checks | Khôi phục replicas, dừng rolling |
-| Disk alarm/blocked publishers | Headroom thiếu lúc replica catch-up | `rabbitmq-diagnostics alarms`, disk metrics | Thêm capacity/giảm tải |
-| “Rollback đổi image cũ” thất bại | Target flags/schema đã irreversible | Activation checkpoint, backups | DR/blue-green restore |
-| `RABBITMQ_FEATURE_FLAGS` không có tác dụng | Node đã boot trước, state persistent | Data directory/PV state | Dùng approved CLI/management ở cluster healthy |
+| Target node refuses to start | Required source flag disabled | Logs, source flags, release notes | Recover/migrate in source release per runbook; never reset data |
+| New flag shows `unsupported` | Cluster still holds old nodes unaware of flag | `cluster_status`, per-node versions | Wait until all nodes upgrade before enabling |
+| `enable_feature_flag all` fails | Node offline, unsupported flag, migration error | Logs, cluster partitions, stability | **STOP**; fix health/compatibility |
+| Old node fails to rejoin after flag enable | New target flag enabled; old node lacks support | Flags/versions logs | Cannot disable; use supported recovery/blue-green |
+| 4.2→4.3 boot fails | Khepri disabled/migration incomplete | `khepri_db` state, 4.2 migration logs | Finish migration on 4.2 first |
+| 3.13 Khepri ON refuses 4.x | Incompatible experimental format | Flags/source docs | **Blue-green**, not in-place |
+| Erlang VM crashes on package update | Unsupported OTP version/libraries | `rabbitmq-diagnostics status`, version matrix | Install OTP compatible with target |
+| Cluster 3/3 Pods yet 2/3 running nodes | Peer discovery/cookie/TLS/plugin boot | RabbitMQ `cluster_status`/logs | Fix root cause; do not upgrade next node |
+| `Plugin not found/failed to start` | Third-party plugin not built for target | `rabbitmq-plugins list -e`, logs | Build/release compatible plugin; never delete exchange data |
+| Management UI JS errors post-upgrade | Stale browser cache/localStorage | UI devtools, API health | Clear browser data/cache for origin |
+| Confirm latency spikes after node upgrade | Quorum leader election/IO/metadata migration | Disk/leader/alarms/confirms | Wait for catch-up, shed load, do not upgrade further |
+| Consumer redeliveries spike | Node restart requeued unacked messages | Unacked, DLQ, app logs | Idempotency/retries; reconcile side effects |
+| Queue loses leader when node stops | Quorum queue lacks majority | `quorum_status` / critical checks | Restore replicas, halt rolling |
+| Disk alarm/blocked publishers | Tight headroom during replica catch-up | `rabbitmq-diagnostics alarms`, disk metrics | Add capacity/reduce load |
+| "Roll back to old image" fails | Irreversible target flags/schema | Activation checkpoint, backups | DR/blue-green restore |
+| `RABBITMQ_FEATURE_FLAGS` ignored | Node booted previously; persistent state exists | Data directory/PV state | Use approved CLI/management on healthy cluster |
 
-### Mẹo phân biệt lỗi startup và lỗi ứng dụng
+### Tips to separate startup faults from application faults
 
-- **Node không start:** ưu tiên logs, Erlang/OTP, required flags, metadata store, permissions/PV.
-- **Node start nhưng không join:** ưu tiên flag compatibility hai chiều, Erlang cookie, node name, inter-node networking, partition.
-- **Node join nhưng queue unavailable:** ưu tiên queue member majority/leader và replica catch-up; không chỉ `cluster_status`.
-- **Queue available nhưng app không xử lý:** ưu tiên routing keys, mandatory returns, consumer permissions, listener exceptions, DB/outbox.
+- **Node fails to start:** check logs, Erlang/OTP, required flags, metadata store, permissions/PVs first.
+- **Node starts yet fails to join:** check bidirectional flag compatibility, Erlang cookie, node name, inter-node networking, and partitions.
+- **Node joins yet queue unavailable:** check queue member majority/leader and replica catch-up—not just `cluster_status`.
+- **Queue available yet app fails processing:** check routing keys, mandatory returns, consumer permissions, listener exceptions, and DB/outbox.
 
-Một ticket “RabbitMQ 4.4 lỗi sau upgrade” chưa đủ để phân loại. Cần **exact source/target versions, flag states, cluster membership, queue type, Erlang/plugins versions, logs/metrics và mốc thời gian**.
+A ticket saying "RabbitMQ 4.4 broken after upgrade" is unactionable. Include **exact source/target versions, flag states, cluster membership, queue types, Erlang/plugin versions, logs/metrics, and timestamps**.
 
-## 26. Observability và SLO trước/sau nâng cấp
+## 26. Observability and SLOs before/after upgrades
 
-Feature flag activation/metadata migration là **control-plane event** có thể ảnh hưởng data plane. Để biết nâng cấp thành công, cần so trước/sau cùng workload và health:
+Feature flag activation and metadata migrations are **control-plane events** that can impact the data plane. To confirm upgrade success, compare identical workloads and health before/after:
 
-| Chỉ số | Vì sao cần xem? | Tình huống xấu cần dừng |
+| Metric | Why inspect? | Bad state requiring stop |
 |---|---|---|
-| Node versions/health | Đủ nodes đã target và rejoin | Mixed-version kéo dài hoặc node unavailable |
-| Feature flag states | Source stable/target stable đúng checkpoint | Required disabled hoặc unsupported sau rollout |
-| Queue/stream leader & members | Replicated data có majority/catch-up? | Thiếu leader/majority hoặc sync pending |
-| Memory/disk alarms, FD | Recovery/IO có làm hết headroom? | Publishers blocked, disk_alarm |
-| Publisher confirm p95/p99, NACK/return | Có thay đổi chấp nhận publish/routing? | Timeout/unroutable tăng bất thường |
-| Connections opened/closed | Có reconnect storm do mỗi Pod restart? | Client thrash/heartbeat/TLS lỗi |
-| Queue Ready/Unacked, oldest age | Backlog và in-flight có phục hồi? | Queue drain chậm vượt SLA |
-| ACK/s, redelivery/s, DLQ rate | Consumer xử lý hữu ích hay retry loop? | Redelivery cao và business success giảm |
-| App latency/error rates | End-to-end business SLO | Transaction timeout/double-charge |
-| Outbox pending/oldest age | Publish không có confirm đã được reconcile? | Outbox age vượt SLO |
-| DB audit/inbox duplicates | Business correctness | Duplicate side effects hoặc missing event |
-| Prometheus target health | Monitoring có thật đang thấy từng node? | `up=0` bị hiểu nhầm là metric 0 |
+| Node versions/health | All nodes on target and rejoined | Prolonged mixed-version or unavailable node |
+| Feature flag states | Source/target stable flags match checkpoint | Required disabled or post-rollout unsupported |
+| Queue/stream leaders & members | Replicated data holds majority/catch-up? | Missing leader/majority or stalled sync |
+| Memory/disk alarms, FD | Did recovery/IO exhaust headroom? | Blocked publishers, `disk_alarm` |
+| Publisher confirm p95/p99, NACK/return | Any regression in publish acceptance/routing? | Unexpected timeouts/unroutables spike |
+| Connections opened/closed | Reconnect storm per Pod restart? | Client thrash/heartbeat/TLS errors |
+| Queue Ready/Unacked, oldest age | Are backlog and in-flight recovering? | Queue drain slower than SLA |
+| ACK/s, redelivery/s, DLQ rate | Useful consumer work vs. retry loops? | High redelivery with falling business success |
+| App latency/error rates | End-to-end business SLO | Transaction timeouts/double charges |
+| Outbox pending/oldest age | Were unconfirmed publishes reconciled? | Outbox age breaches SLO |
+| DB audit/inbox duplicates | Business correctness | Duplicate side effects or missing events |
+| Prometheus target health | Is monitoring actually reaching every node? | `up=0` mistaken for metric value 0 |
 
-### Dashboard tối thiểu
+### Minimum dashboard
 
 ```text
 RabbitMQ cluster versions: 4.4.x / 4.4.x / 4.4.x
@@ -954,65 +954,65 @@ Retry/DLQ: no unexplained spike
 Outbox: pending growth controlled
 ```
 
-**Các dòng là hình mẫu tiêu chí chứ không phải giá trị thực đã đo.** Với RabbitMQ 4.4, monitoring production nên dùng Prometheus/Grafana và thu theo từng node, không scrape một Service VIP ngẫu nhiên rồi cộng metrics cluster-wide nhiều lần.
+**Lines above are target criteria templates, not real measured values.** In RabbitMQ 4.4, production monitoring should scrape every node via Prometheus/Grafana rather than scraping a random Service VIP and summing cluster-wide metrics repeatedly.
 
-### Vì sao performance có thể thay đổi dù flags đúng?
+### Why performance can shift even with matching flags
 
-Một release mới có thể đổi scheduling, memory management, queue leader behavior, Khepri metadata path hoặc plugin implementation. “No errors in RabbitMQ logs” không chứng minh throughput/latency giữ nguyên. Chạy load test có **persistent messages, publisher confirms, consumer ACK, quorum queue members** và payload distributions gần production; nếu benchmark bật autoAck/nonpersistent thay vì production semantics, kết quả không so sánh được.
+A new release can alter scheduling, memory management, queue leader behavior, Khepri metadata paths, or plugin implementations. "No errors in RabbitMQ logs" does not prove identical throughput/latency. Run load tests with **persistent messages, publisher confirms, consumer ACKs, quorum queue members**, and production-like payload distributions; benchmarking with autoAck/non-persistent messages yields non-comparable numbers.
 
-## 27. Case study: lựa chọn upgrade path và checkpoint
+## 27. Case studies: choosing upgrade paths and checkpoints
 
 ### Case A — `4.3 → 4.4`, rolling supported
 
-Cluster ba nodes chạy 4.3, stable feature flags của 4.3 đều enabled, quorum queues ba members healthy. Target 4.4 nằm trong supported rolling table.
+Three-node cluster on 4.3, all 4.3 stable flags enabled, 3-member quorum queues healthy. Target 4.4 sits on the supported rolling table.
 
-**Kế hoạch:** kiểm tra OTP/plugin versions, backup, lần lượt nâng node C→B→A; mỗi lần đợi rejoin/catch-up; không enable flags mới 4.4 cho đến khi **3/3** nodes 4.4. Sau khi smoke tests đạt, owner duyệt `enable_feature_flag all` của 4.4 rồi ghi activation checkpoint.
+**Plan:** check OTP/plugin versions, back up, upgrade C→B→A one by one; await rejoin/catch-up each step; hold off enabling new 4.4 flags until **3/3** nodes run 4.4. Once smoke tests pass, owner approves `enable_feature_flag all` for 4.4 and logs the activation checkpoint.
 
-**Không đúng:** nâng C lên 4.4 và lập tức enable mọi flag mới trên C; nodes A/B 4.3 có thể không còn support flags đã bật.
+**Wrong:** upgrading C to 4.4 and immediately enabling all new flags on C; 4.3 nodes A/B may lose compatibility with enabled flags.
 
-### Case B — `4.1 → 4.4`, cần intermediate
+### Case B — `4.1 → 4.4`, intermediate step required
 
-Operator muốn đổi image trực tiếp 4.1 sang 4.4 vì “cùng major version”. Bảng chính thức **không** có đường 4.1→4.4 trực tiếp.
+An operator wants to swap images directly from 4.1 to 4.4 because "same major version". The official matrix **has no** direct 4.1→4.4 edge.
 
-**Kế hoạch:** 4.1 stable flags→upgrade 4.2→test/enable Khepri và stable flags 4.2→upgrade 4.4 (direct path 4.2→4.4 được hỗ trợ)→enable 4.4 stable flags. Không gộp **4.1→4.2 migration và 4.2→4.4 rolling** thành một change không có checkpoint/DR.
+**Plan:** 4.1 stable flags → upgrade 4.2 → test/enable Khepri and 4.2 stable flags → upgrade 4.4 (4.2→4.4 direct path supported) → enable 4.4 stable flags. Never merge **4.1→4.2 migration and 4.2→4.4 rolling** into one giant change lacking checkpoints/DR.
 
 ### Case C — `3.13 + experimental khepri_db ON → 4.x`
 
-Đây là trường hợp **không thể rolling in-place** do khác biệt schema/metadata. 
+This case **cannot rolling-upgrade in-place** due to schema/metadata incompatibilities.
 
-**Kế hoạch:** dựng GREEN 4.x, kiểm thử queue types/definitions/plugin compatibility, Federation/Shovel/outbox replay, cutover consumers rồi publishers với xác nhận và đối soát eventIds. Giữ BLUE cho rollback window. Không cố dùng `enable_feature_flag all` rồi coi Khepri 3.13 tương thích.
+**Plan:** spin up GREEN 4.x, verify queue types/definitions/plugin compatibility, run Federation/Shovel/outbox replay, and cut over consumers then publishers with confirm/eventId reconciliation. Keep BLUE for the rollback window. Never run `enable_feature_flag all` assuming 3.13 Khepri is compatible.
 
 ### Case D — `4.2 Mnesia → 4.3`, missing `khepri_db`
 
-Một cluster được tạo từ 4.1, đã lên 4.2 nhưng chưa enable `khepri_db`. Upgrade trực tiếp node đầu tiên sang 4.3 gặp required flag/metadata incompatibility.
+A cluster upgraded from 4.1 to 4.2 never enabled `khepri_db`. Upgrading the first node directly to 4.3 hits required flag/metadata incompatibility.
 
-**Kế hoạch:** dừng rollout, khôi phục cluster nguồn theo runbook (không xóa data), đảm bảo mọi node về 4.2 healthy, làm **Mnesia→Khepri** riêng có monitoring và verified backup, đợi migration hoàn tất rồi mới nâng sang 4.3. Đây là ví dụ vì sao flags là **gate trước version bump**.
+**Plan:** halt rollout, restore source cluster per runbook (no data deletion), ensure all nodes run healthy 4.2, run **Mnesia→Khepri** separately with monitoring and verified backups, wait for migration completion, then upgrade to 4.3. This illustrates why flags act as a **pre-bump gate**.
 
-### Case E — `3.13 → 4.0` còn mirrored classic queues
+### Case E — `3.13 → 4.0` with remaining mirrored classic queues
 
-Đường release có thể hỗ trợ nhưng workload vẫn phụ thuộc classic queue mirroring `ha-mode` đã bị loại trong 4.0. **Bật feature flags không tự chuyển dữ liệu sang quorum queues**.
+The release edge may be supported, yet workloads still rely on classic queue mirroring `ha-mode` removed in 4.0. **Enabling feature flags does not convert data to quorum queues**.
 
-**Kế hoạch:** đánh giá/migrate queue types, queue naming và topology versioning, outbox/inbox, retry/DLQ, member distribution, cutover clients trước khi đổi broker binaries. Không biến migration queue semantics thành thao tác redeclare trên queue đang có dữ liệu.
+**Plan:** evaluate/migrate queue types, queue naming, and versioned topology, outbox/inbox, retry/DLQ, member distribution, and client cutover before changing broker binaries. Never try converting queue semantics by redeclaring live queues carrying data.
 
-### Case F — Sau nâng cấp, Grafana báo queue depth “bằng 0”
+### Case F — Post-upgrade, Grafana reports queue depth "0"
 
-Prometheus metric chi tiết không còn xuất hiện vì endpoint/family/labels đã thay đổi hoặc scrape target sai. Không thấy series **không có nghĩa queue rỗng**.
+Detailed Prometheus metrics vanished because endpoints/families/labels changed or scrape targets misconfigured. Absent series **do not mean empty queues**.
 
-**Kế hoạch:** đối chiếu `rabbitmqctl list_queues`/Management API, `/metrics` aggregated vs `/metrics/detailed`, actual queue labels và Prometheus target `up`. Chỉ kết luận data loss sau khi có bằng chứng queue state, publish/ACK/TTL/DLX/audit.
+**Plan:** cross-check `rabbitmqctl list_queues`/Management API, `/metrics` aggregated vs. `/metrics/detailed`, actual queue labels, and Prometheus `up` targets. Declare data loss only with evidence from queue state, publish/ACK/TTL/DLX, and audits.
 
-## 28. Runbook quyết định “go / hold / abort”
+## 28. "Go / Hold / Abort" decision runbook
 
-| Thời điểm | **GO** khi | **HOLD/ABORT** nếu |
+| Stage | **GO** when | **HOLD/ABORT** if |
 |---|---|---|
-| **T-Preflight** | Path, OTP, plugins, backups, flags, quorum đều được xác minh | Một gate chưa có evidence |
-| **Trước node 1** | 3/3 healthy, no critical, load/headroom đủ | Partition, disk/memory alarm, sync pending |
-| **Sau node 1** | Rejoin, queue members catch-up, SLO okay | Node failed/unsupported flags, quorum degraded |
-| **Trước node 2** | Node 1 đã ổn, không critical, two-node majority sẵn | Bất kỳ member chưa catch-up |
-| **Sau node cuối** | 3/3 target, app smoke tests pass | Lẫn version/queue backlog bất thường |
-| **Trước target flags** | Final acceptance, owner đồng ý irreversible checkpoint | Chưa chắc rollback hoặc unresolved incident |
-| **Sau target flags** | States enabled, data/metrics checks pass | Failures → DR/blue-green; không disable |
+| **T-Preflight** | Path, OTP, plugins, backups, flags, quorum all verified | Any gate lacks evidence |
+| **Before node 1** | 3/3 healthy, non-critical, load/headroom sufficient | Partition, disk/memory alarm, sync pending |
+| **After node 1** | Rejoined, queue members caught up, SLO okay | Node failed/unsupported flags, quorum degraded |
+| **Before node 2** | Node 1 stable, non-critical, two-node majority ready | Any member still catching up |
+| **After final node** | 3/3 target, app smoke tests pass | Mixed versions or abnormal queue backlog |
+| **Before target flags** | Final acceptance, owner signs irreversible checkpoint | Uncertain rollback or unresolved incident |
+| **After target flags** | States enabled, data/metrics checks pass | Failures → DR/blue-green; do not disable |
 
-### Mẫu change record có thể review
+### Reviewable change record template
 
 ```text
 CHANGE: RMQ-CHANGE-2026-008
@@ -1031,115 +1031,115 @@ RECOVERY: outbox/inbox/duplicate reconciliation owner
 FINAL: evidence attached, no blocked publishers, SLO pass
 ```
 
-**Không có giá trị “latest-patch” cố định trong file mẫu**: phải thay bằng exact version/digest đã được chốt trong ngày thay đổi, và đính kèm release notes đó. Không tự đưa bảng 4.4 vào một playbook chạy năm sau mà không cập nhật.
+**Never leave `"latest-patch"` in a live change record**: replace with exact pinned versions/digests on the change date and attach release notes. Never carry the 4.4 matrix into next year's playbook without re-verifying.
 
-## 29. Các anti-pattern nguy hiểm khi nâng cấp
+## 29. Dangerous upgrade anti-patterns
 
-| Anti-pattern | Vì sao sai | Thực hành đúng |
+| Anti-pattern | Why it is wrong | Right practice |
 |---|---|---|
-| “Bật all flags trên node đầu tiên đã nâng lên target” | Old nodes có thể không support flags mới | Chờ all nodes target |
-| Bỏ qua stable flags sau một đợt upgrade | Flag có thể trở thành required ở release sau | Enable + verify sau mỗi release hop |
-| Dùng feature flags như runtime config toggle | Không thể disable | Chọn RabbitMQ config/policies cho cấu hình |
-| Nghĩ `all` chỉ bật flags nhỏ | Có thể migrate Khepri trên 4.2 | Review từng flag, maintenance window |
-| Bật experimental feature chỉ để thử production | Có thể không hỗ trợ upgrade sau | Lab riêng, docs và review |
-| Xem `unsupported` là bug CLI | Old node có thể không biết flag | Kiểm tra mixed-version membership |
-| Fresh node flags giống upgraded PVC node | Fresh boot bật stable flags mặc định | So actual state, không đoán |
-| Đặt `RABBITMQ_FEATURE_FLAGS` để sửa node đang chạy lâu | Chỉ xét initial boot | Dùng approved enable CLI |
-| Đổi 4.0→4.4 trực tiếp | Không được hỗ trợ rolling path | Qua 4.2 hoặc blue-green |
-| Bỏ qua Erlang OTP matrix | Broker có thể không start | Check release-specific supported range |
-| Copy third-party plugins cũ sang target | Plugin API/binary có thể đổi | Build/test compatible release |
-| Classic mirrored queue trên 4.0 vẫn HA như 3.x | Mirroring bị loại ở 4.0 | Migration quorum/streams |
-| `3.13 + Khepri` “rollback flag rồi nâng” | Flags không disable; data incompatible | Blue-green |
-| Xóa PVC để node có flag mới sạch | Mất node identity/data/quorum | Giữ PV và dùng proper upgrade |
-| Upgrade hai quorum members cùng lúc | Mất 2/3 majority | Dừng từng node, chờ catch-up |
-| Dừng khi PDB/quorum-critical cảnh báo | Bypass bảo vệ replica | Khôi phục quorum, bảo trì sau |
-| Chỉ xem Kubernetes 3/3 Pods Ready | RabbitMQ queue có thể mất majority | Cluster/queue metrics + app smoke |
-| Coi publisher confirm là DB commit | Hai ACK khác tầng | Consumer audit/idempotency |
-| Thay image về old version sau target flags | Old node có thể không boot/rejoin | Restore/blue-green theo runbook |
-| Backups chỉ có definitions | Không chứa messages | Queue data/DR/outbox replay |
-| Benchmark autoAck để chứng minh quorum HA throughput | Đổi reliability semantics | Test real durability/ACK/confirm |
-| Xóa queue backlog để pass post-check | Mất data/ẩn lỗi | Diagnose TTL/DLQ/handler lag |
-| Kết nối Java client list sang hai clusters | Có thể publish/consume sai cluster | Hai connection scopes và cutover |
-| Bật flags khi cluster partition | State propagation không an toàn | Fix cluster health trước |
-| Chỉ đọc release notes target | Intermediate changes/deprecations bị bỏ | Review release notes toàn tuyến |
+| "Enable all flags on the first upgraded node" | Old nodes may not support new flags | Wait until all nodes reach target |
+| Skipping stable flags after an upgrade | Flags can become required next release | Enable + verify after each hop |
+| Treating feature flags like runtime config toggles | Cannot disable | Use RabbitMQ config/policies for settings |
+| Assuming `all` enables only minor flags | Can trigger Khepri migration on 4.2 | Review each flag; use maintenance windows |
+| Enabling experimental features in prod to test | May block future upgrade paths | Dedicated lab, docs, and review |
+| Treating `unsupported` as a CLI bug | Old peer nodes may not know the flag | Inspect mixed-version membership |
+| Expecting fresh-node flags to match upgraded PVC nodes | Fresh boots enable stable defaults; upgraded nodes retain old flags | Check live state, never guess |
+| Setting `RABBITMQ_FEATURE_FLAGS` to fix a long-running node | Applies only on initial boot | Use approved enable CLI |
+| Jumping 4.0→4.4 directly | Unsupported rolling path | Go through 4.2 or blue-green |
+| Ignoring the Erlang OTP matrix | Broker may refuse to start | Check release-specific supported range |
+| Copying old third-party plugins to target | Plugin API/binaries can change | Build/test compatible releases |
+| Expecting classic mirrored queues on 4.0 to keep HA like 3.x | Mirroring removed in 4.0 | Migrate to quorum/streams |
+| `3.13 + Khepri`: "roll back flag then upgrade" | Flags cannot disable; data incompatible | Blue-green |
+| Deleting PVCs to get clean new flags | Loses node identity/data/quorum | Preserve PVs and follow proper upgrade |
+| Upgrading two quorum members at once | Loses 2/3 majority | One node at a time, await catch-up |
+| Ignoring PDB/quorum-critical warnings | Bypasses replica safety | Restore quorum; maintain later |
+| Checking only Kubernetes `3/3 Pods Ready` | RabbitMQ queues may lack majority | Cluster/queue metrics + app smoke |
+| Treating publisher confirm as DB commit | Two different ACK layers | Consumer audit/idempotency |
+| Reverting image tag after enabling target flags | Old node may fail boot/rejoin | Restore/blue-green per runbook |
+| Backups containing definitions only | Contain no messages | Queue data/DR/outbox replay |
+| Benchmarking autoAck to prove quorum HA throughput | Changes reliability semantics | Test real durability/ACK/confirms |
+| Purging queue backlogs to pass post-checks | Loses data/hides bugs | Diagnose TTL/DLQ/handler lag |
+| Putting endpoints from two clusters in one client list | Can publish/consume wrong cluster | Separate connection scopes and cutover |
+| Enabling flags during cluster partition | Unsafe state propagation | Heal cluster health first |
+| Reading only target release notes | Misses intermediate changes/deprecations | Review release notes across the whole path |
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-check questions
 
-1. Tại sao RabbitMQ cần feature flags để cho phép mixed-version cluster khi rolling upgrade?
-2. `enabled`, `disabled` và `unsupported` khác nhau thế nào?
-3. Cột `stability` trong `list_feature_flags` có những giá trị gì?
-4. Vì sao `provided_by` hữu ích khi kiểm tra third-party plugin?
-5. Node có được bật flag mà một cluster member chưa hỗ trợ không?
-6. Sau khi enable flag, có thể disable để rollback không?
-7. `rabbitmqctl enable_feature_flag all` có tự bật experimental flags không?
-8. Khi nào nên bật stable flags của release đích?
-9. Tại sao không bật target flags khi vẫn còn old-version nodes?
-10. Khi nào phải bật source stable flags?
-11. Vì sao fresh node và upgraded node có thể có flag state khác nhau?
-12. `RABBITMQ_FEATURE_FLAGS` có tác dụng trên node đã có persistent data không?
-13. Trong bảng nâng cấp 4.4, 4.0 có nâng trực tiếp 4.4 không?
-14. Có thể nâng trực tiếp 4.2 lên 4.4 theo bảng hiện hành không?
-15. Vì sao không suy mọi release phải qua đúng một minor increment?
-16. RabbitMQ 4.2 có điểm mới gì về metadata store đối với cluster tạo mới?
-17. RabbitMQ 4.3+ yêu cầu metadata store gì?
-18. `khepri_db` có thể gây thay đổi gì khi bật trên 4.2 cluster cũ?
-19. Vì sao Mnesia→Khepri migration nên diễn ra ngoài peak load?
-20. Có thể quay lại Mnesia bằng cách disable Khepri sau migration không?
-21. Vì sao `3.13 + experimental Khepri` không có rolling path sang 4.x?
-22. Classic queue mirroring bị loại trong phiên bản nào?
-23. Vì sao RabbitMQ version và Erlang/OTP version cần được kiểm tra riêng?
-24. Bundled plugin và third-party plugin khác nhau ở trách nhiệm compatibility?
-25. Trong cluster ba node có quorum queue ba members, có thể dừng hai nodes cùng lúc không?
-26. Tại sao phải chờ replica catch-up trước khi upgrade node kế?
-27. `rabbitmqctl cluster_status` có thay `rabbitmq-queues quorum_status` cho mọi queue không?
-28. RabbitMQ feature flags enabled có chứng minh client business SLO đạt không?
-29. Khi publisher mất connection trước confirm, outcome là gì?
-30. Vì sao consumer phải xử lý idempotent sau node restart?
-31. Definitions backup có giữ message bodies không?
-32. Vì sao blue-green tạo được rollback window tốt hơn cố downgrade image?
-33. Khi chuyển messages bằng Federation/Shovel, phải kiểm tra những gì về ordering/duplicate?
-34. Trên Kubernetes, vì sao không xóa PVC để giải quyết node boot lỗi?
-35. Nếu Prometheus series theo queue biến mất sau upgrade, có thể kết luận queue rỗng không?
-36. Khi stable flag target đã bật, liệu node old version có luôn rejoin được không?
-37. Một patch upgrade cùng release series có được phép skip patch versions không?
-38. Feature flag “required” được bật trước target hay chỉ sau khi nâng xong?
-39. Trong case 4.1→4.4, intermediate release nên đi qua phiên bản nào?
-40. Những bằng chứng nào xác nhận upgrade hoàn thành thực sự?
+1. Why does RabbitMQ need feature flags to support mixed-version clusters during rolling upgrades?
+2. How do `enabled`, `disabled`, and `unsupported` differ?
+3. What values can appear in the `stability` column of `list_feature_flags`?
+4. Why is `provided_by` useful when auditing third-party plugins?
+5. Can a node enable a flag that a cluster member does not yet support?
+6. Once a flag is enabled, can you disable it to roll back?
+7. Does `rabbitmqctl enable_feature_flag all` automatically enable experimental flags?
+8. When should the target release's stable flags be enabled?
+9. Why not enable target flags while older-version nodes remain?
+10. When must source stable flags be enabled?
+11. Why can a fresh node and an upgraded node show different flag states?
+12. Does `RABBITMQ_FEATURE_FLAGS` affect a node already holding persistent data?
+13. In the 4.4 upgrade table, can 4.0 upgrade directly to 4.4?
+14. Can 4.2 upgrade directly to 4.4 per the current table?
+15. Why shouldn't you assume every release must step strictly by one minor increment?
+16. What changed in RabbitMQ 4.2 regarding the metadata store on newly created clusters?
+17. Which metadata store does RabbitMQ 4.3+ require?
+18. What can enabling `khepri_db` trigger on an older 4.2 cluster?
+19. Why should Mnesia→Khepri migration happen outside peak load?
+20. Can you return to Mnesia by disabling Khepri post-migration?
+21. Why does `3.13 + experimental Khepri` lack a rolling path to 4.x?
+22. In which version was classic queue mirroring removed?
+23. Why must RabbitMQ version and Erlang/OTP version be checked separately?
+24. How do bundled and third-party plugins differ in compatibility responsibility?
+25. In a three-node cluster with a three-member quorum queue, can two nodes stop simultaneously?
+26. Why wait for replica catch-up before upgrading the next node?
+27. Does `rabbitmqctl cluster_status` replace `rabbitmq-queues quorum_status` for every queue?
+28. Do enabled RabbitMQ feature flags prove client business SLOs pass?
+29. When a publisher loses its connection before confirm, what is the outcome?
+30. Why must consumers be idempotent after node restarts?
+31. Do definitions backups store message bodies?
+32. Why does blue-green provide a better rollback window than trying to downgrade images?
+33. When moving messages via Federation/Shovel, what must be checked regarding ordering/duplicates?
+34. On Kubernetes, why must you never delete a PVC to fix a failing node boot?
+35. If per-queue Prometheus series vanish post-upgrade, can you conclude the queue is empty?
+36. Once target stable flags are enabled, can older-version nodes always rejoin?
+37. Can patch upgrades within the same release series skip intermediate patches?
+38. Is a "required" feature flag enabled before the target or only after upgrading?
+39. For 4.1→4.4, which intermediate release must you pass through?
+40. What evidence proves an upgrade is truly complete?
 
-**Đáp án gợi ý:** (1) giữ behavior/metadata tương thích giữa old/new nodes; (2) đã bật/chưa bật/old member không hỗ trợ; (3) experimental/stable/required; (4) nhận biết plugin dependency; (5) không; (6) không; (7) không; (8) sau khi mọi node lên target và healthy; (9) old node không hiểu/không rejoin; (10) trước upgrade source→target; (11) fresh boot stable default on, upgraded node giữ flags cũ; (12) không; (13) không, qua 4.2; (14) có theo bảng 4.4 nếu đủ các điều kiện; (15) supported paths có ngoại lệ được duyệt; (16) Khepri default cho cluster mới; (17) Khepri required; (18) migrate metadata Mnesia→Khepri; (19) resource load và pause operations; (20) không; (21) schema/protocol thay đổi từ 4.0; (22) 4.0; (23) runtime compatibility riêng; (24) third-party phải build/test tương thích; (25) không nếu muốn giữ majority; (26) tránh mất quorum; (27) không; (28) không; (29) UNKNOWN; (30) redelivery/duplicate; (31) không; (32) cluster nguồn vẫn độc lập/chưa đổi data format; (33) routing, lag, duplicates, sequence IDs; (34) data/node identity; (35) không, metric scraping/labels có thể sai; (36) không; (37) có trong cùng series nếu release notes/OTP cho phép; (38) trước target version yêu cầu; (39) 4.2; (40) flags/version/quorum healthy + confirms/ACK/business SLO + logs/DR evidence.
+**Suggested answers:** (1) keep behavior/metadata compatible across old/new nodes; (2) active / inactive / unsupported by an old member; (3) experimental/stable/required; (4) identifies plugin dependencies; (5) no; (6) no; (7) no; (8) after all nodes run target and are healthy; (9) old nodes won't understand/rejoin; (10) before source→target upgrade; (11) fresh boots enable stable defaults, upgraded nodes keep old flags; (12) no; (13) no, go via 4.2; (14) yes per 4.4 table if preconditions hold; (15) supported paths have explicitly approved edges; (16) Khepri default for fresh clusters; (17) Khepri required; (18) migrates metadata Mnesia→Khepri; (19) resource load and operation pauses; (20) no; (21) schema/protocol changes from 4.0; (22) 4.0; (23) separate runtime compatibility; (24) third-party must be built/tested for compatibility; (25) no if preserving majority; (26) prevent losing quorum; (27) no; (28) no; (29) UNKNOWN; (30) redelivery/duplicates; (31) no; (32) source cluster stayed independent with untouched data format; (33) routing, lag, duplicates, sequence IDs; (34) preserves data/node identity; (35) no, metric scraping/labels may have changed; (36) no; (37) yes within the same series if release notes/OTP permit; (38) before the release requiring it; (39) 4.2; (40) healthy flags/versions/quorum + confirms/ACKs/business SLO + logs/DR evidence.
 
-## 31. Ghi nhớ
+## 31. Key takeaways
 
-- **Feature flags là cơ chế tương thích để rolling upgrade RabbitMQ**, không phải thông số tùy biến bật/tắt tự do. **Enabled không thể disabled**.
-- Trước khi nâng: kiểm tra **supported upgrade path**, Erlang/OTP matrix, release notes, plugins, resource headroom, quorum health, backup/restore và **source stable flags**.
-- Trong mixed-version cluster, **không bật target stable flags mới** khi old members chưa được nâng. Sau node cuối cùng khỏe mạnh, mới review rồi bật flags mới.
-- Với RabbitMQ 4.4 upgrade table, **4.2→4.4** trực tiếp được hỗ trợ; **4.0/4.1/3.13→4.4** cần đi qua 4.2. Một path không trong bảng không được tự suy hợp lệ.
-- Khepri là default cho cluster mới từ **4.2**, required từ **4.3**; cluster 4.2 còn Mnesia phải hoàn tất `khepri_db` migration **trước khi lên 4.3+**.
-- Cluster **3.13 đã bật experimental Khepri** không có in-place rolling path lên 4.x, cần blue-green. RabbitMQ 4.0 cũng **loại bỏ classic mirrored queues**, phải migration queue type riêng.
-- Fresh node thường boot với stable flags enabled, upgraded node giữ state qua data directory/PVC; **không xóa PVC** để sửa flag/version.
-- Nâng từng node, giữ majority của quorum queues/Khepri metadata, đợi leader/member catch-up; **PDB/Pod Ready không thay được RabbitMQ queue health checks**.
-- Rollback sau target flag activation **không phải đổi image cũ**; phải có DR/blue-green/restore và business event reconciliation.
-- Chỉ đóng change khi **RabbitMQ versions + flags + queue membership + publisher confirms + consumer ACK/business correctness + SLO + DR evidence** đều đạt.
+- **Feature flags are the compatibility mechanism enabling RabbitMQ rolling upgrades**, not arbitrary config toggles. **Enabled cannot be disabled**.
+- Pre-upgrade: check **supported upgrade paths**, Erlang/OTP matrix, release notes, plugins, resource headroom, quorum health, backup/restore, and **source stable flags**.
+- In a mixed-version cluster, **never enable new target stable flags** while older members remain un-upgraded. Review and enable new flags only after the final node is healthy.
+- Per the RabbitMQ 4.4 upgrade table, **4.2→4.4** direct rolling is supported; **4.0/4.1/3.13→4.4** must go via 4.2. Any path absent from the table must not be assumed valid.
+- Khepri is default for fresh clusters from **4.2** and required from **4.3**; 4.2 clusters still on Mnesia must complete `khepri_db` migration **before moving to 4.3+**.
+- **3.13 clusters with experimental Khepri enabled** have no in-place rolling path to 4.x and require blue-green. RabbitMQ 4.0 also **removed classic mirrored queues**, requiring separate queue-type migration.
+- Fresh nodes typically boot with stable flags enabled, whereas upgraded nodes retain state across data directories/PVCs; **never delete PVCs** to fix flags/versions.
+- Upgrade one node at a time, preserve quorum queue/Khepri metadata majorities, and wait for leader/member catch-up; **PDBs/Pod Ready cannot replace RabbitMQ queue health checks**.
+- Rollback after target flag activation **is not swapping back to an old image**; it requires DR/blue-green/restore and business event reconciliation.
+- Close the change only when **RabbitMQ versions + flags + queue membership + publisher confirms + consumer ACK/business correctness + SLOs + DR evidence** all pass.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Feature Flags](https://www.rabbitmq.com/docs/feature-flags): state, stability, compatibility rules, CLI và irreversible enable.
-- [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): supported rolling upgrade paths theo release series, strategies, Erlang/plugins.
-- [RabbitMQ — Rolling (in-place) Upgrade](https://www.rabbitmq.com/docs/rolling-upgrade): preflight flags, node-by-node, quorum safety và enable target flags sau upgrade.
-- [RabbitMQ — Blue-Green Deployment](https://www.rabbitmq.com/docs/blue-green-upgrade): definitions/Federation/Shovel, migration/cutover/rollback window.
-- [RabbitMQ — Grow-Then-Shrink Upgrade](https://www.rabbitmq.com/docs/grow-then-shrink-upgrade): member replacement và cảnh báo không nên dùng cho cluster-wide upgrades.
-- [RabbitMQ — Erlang Version Requirements](https://www.rabbitmq.com/docs/which-erlang): version matrix cho RabbitMQ target.
-- [RabbitMQ — 4.2 Khepri: How to Enable](https://www.rabbitmq.com/docs/4.2/metadata-store/how-to-enable-khepri): Mnesia→Khepri migration, data copy/pause và initial boot.
-- [RabbitMQ — Khepri and Upgrades](https://www.rabbitmq.com/docs/metadata-store/how-to-enable-khepri): Khepri always enabled từ 4.3, migration precondition.
-- [RabbitMQ — 4.2 Khepri FAQ](https://www.rabbitmq.com/docs/4.2/metadata-store/khepri-faq): disable Khepri unsupported, migration/definitions.
-- [RabbitMQ — 4.0 What's New](https://blog.rabbitmq.com/docs/4.0/whats-new): classic queue mirroring removed và Khepri support.
-- [RabbitMQ — Deprecated Features](https://www.rabbitmq.com/docs/deprecated-features): những behavior không còn ở phiên bản mới.
+- [RabbitMQ — Feature Flags](https://www.rabbitmq.com/docs/feature-flags): states, stability, compatibility rules, CLI, and irreversible enabling.
+- [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): supported rolling upgrade paths per release series, strategies, Erlang/plugins.
+- [RabbitMQ — Rolling (in-place) Upgrade](https://www.rabbitmq.com/docs/rolling-upgrade): preflight flags, node-by-node, quorum safety, and post-upgrade target flag enablement.
+- [RabbitMQ — Blue-Green Deployment](https://www.rabbitmq.com/docs/blue-green-upgrade): definitions/Federation/Shovel, migration/cutover/rollback windows.
+- [RabbitMQ — Grow-Then-Shrink Upgrade](https://www.rabbitmq.com/docs/grow-then-shrink-upgrade): member replacement and warnings against using it for cluster-wide upgrades.
+- [RabbitMQ — Erlang Version Requirements](https://www.rabbitmq.com/docs/which-erlang): version matrix for target RabbitMQ.
+- [RabbitMQ — 4.2 Khepri: How to Enable](https://www.rabbitmq.com/docs/4.2/metadata-store/how-to-enable-khepri): Mnesia→Khepri migration, data copy/pauses, and initial boot.
+- [RabbitMQ — Khepri and Upgrades](https://www.rabbitmq.com/docs/metadata-store/how-to-enable-khepri): Khepri always enabled from 4.3, migration precondition.
+- [RabbitMQ — 4.2 Khepri FAQ](https://www.rabbitmq.com/docs/4.2/metadata-store/khepri-faq): disabling Khepri unsupported, migration/definitions.
+- [RabbitMQ — 4.0 What's New](https://blog.rabbitmq.com/docs/4.0/whats-new): classic queue mirroring removed and Khepri support.
+- [RabbitMQ — Deprecated Features](https://www.rabbitmq.com/docs/deprecated-features): behaviors removed in newer versions.
 - [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `list_feature_flags`, `enable_feature_flag`, `cluster_status`.
 - [RabbitMQ — rabbitmq-diagnostics Manual](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): status, alarms, quorum-critical checks.
 - [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): leader election, majority, member placement, data safety.
-- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): definitions vs message data, consistency/restore.
-- [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): membership, partitions, metadata and Khepri.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): node/queue/connection metrics và upgrade acceptance.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): connection recovery, publisher confirms, consumer ACK.
+- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): definitions vs. message data, consistency/restore.
+- [RabbitMQ — Clustering](https://www.rabbitmq.com/docs/clustering): membership, partitions, metadata, and Khepri.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): node/queue/connection metrics and upgrade acceptance.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): connection recovery, publisher confirms, consumer ACKs.
 - [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated confirms, mandatory returns, RabbitTemplate.
-- [RabbitMQ Cluster Operator — Using the Operator](https://www.rabbitmq.com/kubernetes/operator/using-operator): RabbitmqCluster image updates, StatefulSet lifecycle và PDB.
+- [RabbitMQ Cluster Operator — Using the Operator](https://www.rabbitmq.com/kubernetes/operator/using-operator): RabbitmqCluster image updates, StatefulSet lifecycle, and PDBs.

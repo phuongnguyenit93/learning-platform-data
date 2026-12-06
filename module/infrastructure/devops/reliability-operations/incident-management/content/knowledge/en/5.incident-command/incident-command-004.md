@@ -1,595 +1,595 @@
-# Vai trò người ghi chép, quản lý thời gian và theo dõi nhiệm vụ
+# The Scribe, Timekeeper, and Task Tracker Roles
 
-Khi một dịch vụ ngừng hoạt động, nhóm ứng cứu thường phải đồng thời xử lý cảnh báo, phân tích log, điều phối thay đổi, trả lời khách hàng và chuyển ca trực. Dưới áp lực, một quyết định dễ bị quên, một lời hứa cập nhật có thể quá hạn và nhiều người có thể cùng nghĩ rằng “ai đó đang xử lý việc này”. **Người ghi chép sự cố (Scribe/Timeline Owner), người quản lý thời gian (Timekeeper) và người theo dõi nhiệm vụ (Task Tracker/Action Coordinator)** giúp Incident Commander (IC) duy trì một bức tranh chung, có thể truy vết và hành động được.
+When a service goes down, the response team must simultaneously handle alerts, analyze logs, coordinate changes, answer customers, and rotate shifts. Under pressure, a decision is easily forgotten, an update promise can slip past its deadline, and multiple people may assume "someone is handling that." The **Scribe (Timeline Owner), Timekeeper, and Task Tracker (Action Coordinator)** help the Incident Commander (IC) maintain a shared, traceable, and actionable picture.
 
-Bài thuộc chương **Tổ chức chỉ huy** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Trọng tâm của bài là cách **ghi lại sự kiện, giữ nhịp thời gian và theo dõi cam kết** trong hoạt động ứng cứu; các biểu mẫu và tần suất nêu ra mang tính tham khảo, cần điều chỉnh theo chính sách của tổ chức.
+This lesson belongs to the **Incident Command** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from detection, impact severity classification, and Incident Command to investigation, mitigation, and recovery verification—while practicing emergency communications, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **recording events, keeping cadence, and tracking commitments** during response; the templates and intervals shown are illustrative and must be adapted to organizational policy.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt trách nhiệm và giới hạn thẩm quyền của Scribe, Timekeeper, Task Tracker với IC, Technical Lead (TL), người thực thi thay đổi và Communications Lead.
-2. Tạo timeline sự cố có mốc thời gian đáng tin cậy, nguồn bằng chứng, phân biệt quan sát, giả thuyết, quyết định và hành động thực tế.
-3. Thiết lập nhịp checkpoint, nhắc hạn và chuyển cấp khi hoạt động xử lý hoặc cập nhật bị trễ mà không tự tạo ETA khôi phục.
-4. Duy trì danh sách nhiệm vụ với một owner rõ ràng, deadline/checkpoint, blocker, trạng thái và tiêu chí hoàn thành.
-5. Bàn giao ca và cung cấp hồ sơ đủ chất lượng cho xác nhận khôi phục, truyền thông, postmortem không đổ lỗi và cải tiến runbook.
+1. Distinguish the responsibilities and authority limits of the Scribe, Timekeeper, and Task Tracker from those of the IC, Technical Lead (TL), change executor, and Communications Lead.
+2. Build an incident timeline with reliable timestamps, evidence sources, and clear separation of observations, hypotheses, decisions, and actual actions.
+3. Establish checkpoint cadences, send reminders, and escalate when handling or updates slip—without inventing recovery ETAs.
+4. Maintain a live task list with a single clear owner, deadline/checkpoint, blockers, status, and definition of done.
+5. Hand off shifts and deliver quality records for recovery verification, communications, blameless postmortems, and runbook improvements.
 
-## 1. Vì sao một sự cố cần ba chức năng hỗ trợ?
+## 1. Why Does an Incident Need Three Support Functions?
 
-Trong Incident Command, **IC chịu trách nhiệm điều phối**: xác định ưu tiên, chia vai, yêu cầu chuyển cấp, quyết định nhịp ứng cứu và trạng thái sự cố. TL phụ trách hướng kỹ thuật; người thực thi thao tác theo phạm vi và quyền được cấp; Communications Lead chuẩn hóa bản cập nhật cho bên liên quan. Ba chức năng hỗ trợ dưới đây bảo đảm quyết định của những vai trò đó **không bị thất lạc theo thời gian**.
+In Incident Command, **the IC holds coordination accountability**: setting priorities, assigning roles, requesting escalations, and deciding response cadence and incident status. The TL owns technical direction; the executor operates within authorized scope and permissions; the Communications Lead standardizes stakeholder updates. The three support functions below ensure decisions from those roles **are not lost over time**.
 
-| Chức năng | Câu hỏi phải trả lời | Đầu ra chính |
+| Function | Question to answer | Primary output |
 | --- | --- | --- |
-| **Scribe / Timeline Owner** | “Chuyện gì đã xảy ra, vào lúc nào, theo nguồn nào và đã được xác minh đến đâu?” | Timeline có timestamp, nguồn dữ liệu, quyết định và liên kết bằng chứng. |
-| **Timekeeper** | “Mốc rà soát, nhắc cập nhật hoặc chuyển cấp tiếp theo là khi nào?” | Lịch checkpoint, nhắc giờ, theo dõi trễ hạn và thông báo tới IC/đầu mối liên quan. |
-| **Task Tracker / Action Coordinator** | “Ai cam kết làm việc gì, đến khi nào, đang bị chặn ở đâu, thế nào mới được coi là xong?” | Bảng nhiệm vụ sống với owner, trạng thái, deadline, blocker và kết quả kiểm chứng. |
+| **Scribe / Timeline Owner** | "What happened, when, according to which source, and how far has it been verified?" | Timestamped timeline with data sources, decisions, and evidence links. |
+| **Timekeeper** | "When is the next review, update reminder, or escalation milestone?" | Checkpoint schedule, reminders, overdue tracking, and notices to IC/relevant leads. |
+| **Task Tracker / Action Coordinator** | "Who committed to do what, by when, where is it blocked, and how is it considered done?" | Live action board with owners, statuses, deadlines, blockers, and verification outcomes. |
 
-Ba vai trò có thể do **một người kiêm nhiệm** trong sự cố nhỏ; trong sự cố nhiều nhóm, nên tách vai để người ghi chép không bỏ lỡ sự kiện khi đang nhắc giờ hoặc theo dõi hàng chục công việc. Dù tổ chức dùng ticket, bảng Kanban, tài liệu cộng tác hay bot, mỗi chức năng vẫn phải có **người chịu trách nhiệm rõ ràng**.
+All three roles may be **combined into one person** in smaller incidents; in multi-team incidents, split them so the scribe does not miss events while calling out timers or tracking dozens of tasks. Regardless of whether the team uses tickets, Kanban boards, shared docs, or bots, each function must have **a clearly accountable person**.
 
-### Những quyền không tự động thuộc các vai trò này
+### Authorities That Do Not Automatically Belong to These Roles
 
-- Scribe **không tự tuyên bố** nguyên nhân gốc, mức nghiêm trọng hoặc trạng thái resolved chỉ vì đã ghi nhận một tín hiệu.
-- Timekeeper **không tự thay đổi** lịch checkpoint, ETA hoặc cam kết đối ngoại khi chưa thống nhất với IC/Communications Lead.
-- Task Tracker **không tự phân công lại** kỹ sư, thay đổi thứ tự ưu tiên kỹ thuật, duyệt rollback hoặc đánh dấu hoàn thành thay owner.
-- Cả ba **không có quyền đặc biệt** để truy cập production, dữ liệu khách hàng, thông tin bảo mật hay phê duyệt thay đổi khẩn cấp.
+- The Scribe **never unilaterally declares** root cause, severity, or resolved status simply from observing a signal.
+- The Timekeeper **never unilaterally changes** checkpoint schedules, ETAs, or external commitments without aligning with IC/Communications Lead.
+- The Task Tracker **never unilaterally reassigns** engineers, alters technical priorities, approves rollbacks, or marks tasks done on an owner's behalf.
+- None of the three holds **special privileges** to access production, customer data, security details, or approve emergency changes.
 
-Họ có quyền **nhắc, yêu cầu xác nhận và báo blocker** đến người có trách nhiệm. Chẳng hạn, Scribe có thể hỏi “Ai phê duyệt rollback?”, Timekeeper có thể báo “Cập nhật status page sắp quá hạn”, Task Tracker có thể nhắc “Việc đối soát giao dịch chưa có owner”. Quyết định cần thiết vẫn thuộc người được phân quyền.
+They do have authority to **remind, request confirmation, and surface blockers** to responsible owners. For instance, the Scribe may ask "Who approved the rollback?", the Timekeeper may alert "Status page update is nearly due," and the Task Tracker may note "Transaction reconciliation lacks an owner." Required decisions remain with authorized role holders.
 
-## 2. Thiết lập một nguồn sự thật chung
+## 2. Establishing a Single Source of Truth
 
-Sự cố dễ mất kiểm soát khi thông tin nằm rải rác ở nhiều kênh: một phần trong cuộc gọi, một phần trong chat, một phần ở bảng công việc và một phần trong dashboard. Nhóm nên có một **incident record chính** (mã sự cố và liên kết duy nhất), từ đó liên kết tới các nơi lưu dữ liệu liên quan.
+Incidents quickly spiral out of control when information is scattered across channels: part in a call, part in chat, part on a task board, and part in dashboards. The team needs one **primary incident record** (unique incident ID and link) linking out to specialized systems.
 
-Một cấu trúc tối thiểu:
+A minimal structure:
 
-| Thành phần | Chứa gì? | Người cập nhật thường gặp |
+| Component | What it holds | Typical updater |
 | --- | --- | --- |
-| **Incident header** | ID, mức SEV hiện tại, dịch vụ/tác động, trạng thái, IC/TL/Comms, kênh ứng cứu, giờ checkpoint. | IC xác nhận, Scribe duy trì. |
-| **Timeline** | Mốc quan sát, thông báo, thay đổi, quyết định, kết quả, chuyển vai và xác nhận phục hồi. | Scribe ghi cùng nguồn xác minh. |
-| **Decision log** | Lựa chọn, căn cứ, rủi ro, thẩm quyền phê duyệt, owner, thời điểm đánh giá lại. | IC/TL quyết định; Scribe ghi. |
-| **Action tracker** | Nhiệm vụ, owner, deadline, trạng thái, blocker, liên kết kết quả. | Owner báo; Task Tracker tổng hợp. |
-| **Communication log** | Bản đã gửi, người duyệt, đối tượng nhận, mốc gửi và cập nhật tiếp theo. | Communications Lead và Scribe phối hợp. |
-| **Evidence links** | Dashboard, query, log, trace, change ticket, phép kiểm tra nghiệp vụ, tài liệu runbook. | Người tạo chứng cứ cung cấp; Scribe liên kết. |
+| **Incident header** | ID, current SEV, affected service/impact, status, IC/TL/Comms, response channel, checkpoint time. | IC confirms, Scribe maintains. |
+| **Timeline** | Observations, notices, changes, decisions, outcomes, role transfers, recovery confirmation. | Scribe logs with verification source. |
+| **Decision log** | Options, rationale, risks, approval authority, owner, re-evaluation time. | IC/TL decide; Scribe records. |
+| **Action tracker** | Tasks, owners, deadlines, statuses, blockers, result links. | Owners report; Task Tracker synthesizes. |
+| **Communication log** | Sent notices, approvers, audiences, send times, next update. | Communications Lead and Scribe coordinate. |
+| **Evidence links** | Dashboards, queries, logs, traces, change tickets, business tests, runbooks. | Evidence producers supply; Scribe links. |
 
-**Nguồn sự thật chung** không có nghĩa mọi dữ liệu phải sao chép vào một chỗ. Nên giữ link tới hệ thống chuyên dụng, với quyền truy cập phù hợp, và ghi rõ bản nào là bản chính khi thông tin được đính chính. Không đưa mật khẩu, token, chi tiết khai thác hoặc dữ liệu cá nhân vào timeline công khai.
+**A single source of truth** does not mean copying all raw data into one place. Keep links to specialized systems with proper access controls, and mark clearly which version is canonical when corrections occur. Never put passwords, tokens, exploit details, or personal data into broadly accessible timelines.
 
-### Sơ đồ luồng thông tin
+### Information Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Monitoring, Support, TL và Operator"] --> B["Quan sát và bằng chứng"]
-    B --> C["Scribe: timeline có nguồn và timestamp"]
-    D["IC: ưu tiên và quyết định điều phối"] --> E["Decision log"]
+    A["Monitoring, Support, TL, and Operator"] --> B["Observations and evidence"]
+    B --> C["Scribe: sourced, timestamped timeline"]
+    D["IC: priorities and coordination decisions"] --> E["Decision log"]
     E --> C
-    D --> F["Task Tracker: owner, trạng thái, blocker"]
-    G["Timekeeper: lịch checkpoint / mốc truyền thông"] --> D
-    F --> H["Nhóm thực hiện và xác minh"]
+    D --> F["Task Tracker: owner, status, blocker"]
+    G["Timekeeper: checkpoint schedule / comms milestones"] --> D
+    F --> H["Execution and verification teams"]
     H --> B
-    C --> I["Incident record chung"]
+    C --> I["Shared Incident Record"]
     E --> I
     F --> I
-    J["Communications Lead: nội dung đã duyệt"] --> K["Communication log"]
+    J["Communications Lead: approved content"] --> K["Communication log"]
     K --> I
-    I --> L["Handoff, khôi phục, postmortem và cải tiến"]
+    I --> L["Handoff, recovery, postmortem, and improvement"]
 ~~~
 
-Sơ đồ thể hiện **dòng trách nhiệm**, không phải công cụ hoặc chuỗi phê duyệt bắt buộc. Trong thực tế, các vai trò có thể cùng chỉnh một bảng, nhưng quyền xác nhận nội dung vẫn phải rõ.
+This diagram illustrates **flow of accountability**, not mandatory tools or approval chains. In practice, multiple roles may edit the same board, while authority to confirm content remains distinct.
 
-## 3. Người ghi chép: xây dựng timeline đáng tin cậy
+## 3. The Scribe: Building a Trustworthy Timeline
 
-### 3.1. Ghi sự kiện gì?
+### 3.1. What Events Should Be Recorded?
 
-Timeline hữu ích phải giúp người đọc không tham gia cuộc gọi vẫn hiểu được **diễn biến, quyết định và hậu quả**. Các loại sự kiện nên ưu tiên:
+A useful timeline allows someone not on the call to understand **events, decisions, and outcomes**. Prioritize recording:
 
-1. **Tín hiệu ban đầu:** alert, phản ánh người dùng, phát hiện của support hoặc chỉ số có thời điểm và nguồn.
-2. **Tác động và phạm vi:** dịch vụ, vùng, luồng nghiệp vụ, số liệu và mốc bắt đầu *được xác minh*.
-3. **Quyết định chỉ huy:** tuyên bố incident, SEV, phân vai, thay đổi ưu tiên, chuyển cấp, nhịp cập nhật.
-4. **Giả thuyết và kết luận trung gian:** ai đề xuất, dựa trên chứng cứ nào, đã kiểm chứng hay chưa.
-5. **Thay đổi kỹ thuật:** người thực thi, đối tượng, phiên bản/cấu hình trước–sau, quyền phê duyệt, lúc bắt đầu/kết thúc và kết quả.
-6. **Checkpoint:** kết quả đo, hành động tiếp theo, blocker, quyết định đổi hướng hoặc tiếp tục.
-7. **Truyền thông:** thời điểm và nơi gửi cập nhật, khi nào hẹn cập nhật tiếp theo.
-8. **Khôi phục và bàn giao:** bằng chứng từ chỉ số và luồng người dùng, trạng thái monitoring/resolved, owner của việc tồn dư.
+1. **Initial signals:** alerts, user reports, support detections, or metrics with timestamp and source.
+2. **Impact and scope:** services, regions, business flows, figures, and *verified* start time.
+3. **Command decisions:** incident declaration, SEV, role assignments, priority shifts, escalations, update cadence.
+4. **Hypotheses and interim conclusions:** who proposed them, supporting evidence, verified or not.
+5. **Technical changes:** executor, target, before/after version or config, approval authority, start/end times, and outcome.
+6. **Checkpoints:** measurements, next actions, blockers, decisions to pivot or continue.
+7. **Communications:** when and where updates were sent, and when the next update is promised.
+8. **Recovery and handoff:** metric and user-flow evidence, monitoring/resolved transitions, owners of residual work.
 
-Không nhất thiết chép từng lời nói trong cuộc gọi. Scribe cần tóm tắt **đủ dữ kiện để tái dựng bối cảnh** và đưa liên kết đến nguồn chi tiết. Những lời nói chưa kiểm chứng phải được gắn nhãn phù hợp.
+There is no need to transcribe every spoken sentence on the call. The Scribe should summarize **enough facts to reconstruct context** and link to detailed sources. Unverified verbal statements must be labeled accordingly.
 
-### 3.2. Phân biệt các loại thời điểm
+### 3.2. Distinguishing Types of Timestamps
 
-Một sự cố có nhiều “thời điểm bắt đầu”, dễ bị trộn lẫn:
+An incident has multiple "start times" that are easily conflated:
 
-| Mốc | Ý nghĩa | Rủi ro khi nhầm |
+| Milestone | Meaning | Risk if confused |
 | --- | --- | --- |
-| **First known impact** | Mốc sớm nhất có bằng chứng xác minh người dùng bị ảnh hưởng; đôi khi được suy ngược từ dữ liệu. | Không được tự coi là thời điểm lỗi thực sự bắt đầu nếu chưa có chứng cứ. |
-| **Detection time** | Lúc đội hoặc hệ thống phát hiện bất thường. | Khác thời điểm tác động bắt đầu. |
-| **Acknowledged time** | Lúc người trực xác nhận đã nhận cảnh báo. | Không bảo đảm đã kiểm tra toàn bộ phạm vi. |
-| **Declared time** | Lúc IC hoặc người có quyền tuyên bố và phân cấp sự cố. | Không đồng nghĩa dịch vụ mới bắt đầu lỗi. |
-| **Action start/end** | Thời điểm bắt đầu và kết thúc thao tác cụ thể. | “Lệnh hoàn tất” chưa đồng nghĩa “dịch vụ đã phục hồi”. |
-| **Mitigated time** | Khi tác động đã giảm xuống ngưỡng được chấp nhận theo tiêu chí ứng cứu. | Có thể còn tồn đọng hoặc rủi ro. |
-| **Recovered/verified time** | Khi các tiêu chí kiểm chứng kỹ thuật và nghiệp vụ đạt. | Phải nêu ai xác nhận và dùng dữ liệu nào. |
-| **Resolved/closed time** | Khi IC chuyển trạng thái sự cố theo quy trình. | Khác với thời điểm cuối cùng có lỗi trong dữ liệu. |
+| **First known impact** | Earliest verified evidence of user impact; sometimes backfilled from data. | Must not be assumed as actual failure onset without proof. |
+| **Detection time** | When the team or system detected the anomaly. | Differs from when impact began. |
+| **Acknowledged time** | When on-call confirmed receipt of the alert. | Does not guarantee full scope was checked. |
+| **Declared time** | When the IC or authorized person declared and classified the incident. | Does not mean the service just started failing. |
+| **Action start/end** | Start and end time of a specific operation. | "Command finished" does not mean "service recovered." |
+| **Mitigated time** | When impact dropped to an acceptable threshold per response criteria. | Backlog or residual risk may remain. |
+| **Recovered/verified time** | When technical and business verification criteria pass. | Must state who confirmed and with what data. |
+| **Resolved/closed time** | When the IC transitions incident state per procedure. | Differs from the last failing request timestamp in logs. |
 
-Các thuật ngữ như MTTD và MTTR cũng có thể khác nhau giữa tổ chức: MTTR có nơi tính đến *mitigation*, nơi khác đến *recovery* hoặc *resolution*. Scribe phải ghi **mốc thô cùng định nghĩa**; việc tổng hợp số liệu sau sự cố cần dùng cùng một chuẩn, không tự đổi nghĩa để có số đẹp.
+Terms like MTTD and MTTR also vary by organization: some measure MTTR to *mitigation*, others to *recovery* or *resolution*. The Scribe must log **raw timestamps with definitions**; post-incident metrics aggregation must apply a consistent standard rather than shifting definitions to look good.
 
-### 3.3. Chuẩn hóa timestamp, nguồn và độ tin cậy
+### 3.3. Standardizing Timestamps, Sources, and Confidence
 
-Thực hành tốt:
+Good practices:
 
-- Dùng **ISO 8601 kèm múi giờ** (ví dụ: 2026-12-01T10:12:35+07:00) hoặc UTC nhất quán; nêu rõ quy ước của đội.
-- Tách **thời điểm sự kiện xảy ra** khỏi **thời điểm được ghi lại**. Nếu nguồn log chỉ cho biết “khoảng 10:02”, ghi là ước lượng; không bịa giây chính xác.
-- Với mốc suy ngược từ dashboard, ghi “theo query/dashboard X” và cửa sổ tổng hợp, bởi dữ liệu metric có thể bị trễ hoặc làm tròn.
-- Kiểm tra lệch đồng hồ giữa hệ thống nếu log của nhiều nguồn không khớp; không tự sắp lại sự kiện chỉ dựa trên timestamp chưa đáng tin.
-- Ghi người cung cấp, link bằng chứng và mức xác minh; nếu chưa rõ, dùng **đang xác minh**, không khẳng định.
-- Khi bổ sung thông tin sau đó, đánh dấu “ghi bổ sung” với thời gian chỉnh sửa và liên kết nguồn; không sửa âm thầm lịch sử quan trọng.
+- Use **ISO 8601 with timezone** (e.g., `2026-12-01T10:12:35+07:00`) or consistent UTC; state team convention clearly.
+- Separate **when the event occurred** from **when it was recorded**. If logs only show "around 10:02," record it as approximate; never invent exact seconds.
+- For milestones backfilled from dashboards, log "per query/dashboard X" and the aggregation window, as metric data may lag or round.
+- Check for clock skew across systems if multi-source logs conflict; never reorder events solely on untrusted timestamps.
+- Log the source person, evidence link, and verification level; if unclear, mark **verifying** rather than asserting.
+- When adding details later, mark as an "addendum" with edit timestamp and source link; never silently rewrite key history.
 
-### 3.4. Phân biệt sự thật, giả thuyết, quyết định và kết quả
+### 3.4. Separating Facts, Hypotheses, Decisions, and Outcomes
 
-| Loại bản ghi | Cách viết phù hợp | Không nên viết |
+| Entry type | Appropriate wording | Avoid writing |
 | --- | --- | --- |
-| **Quan sát** | “10:02 ICT: dashboard cho thấy checkout 5xx tăng từ 0,4% lên 27% tại region-a.” | “10:02: release mới làm hỏng thanh toán” khi chưa kiểm chứng. |
-| **Giả thuyết** | “TL nghi thay đổi connection pool gây tăng timeout; đang kiểm tra trace.” | “Đã tìm ra root cause” chỉ vì thời điểm trùng release. |
-| **Quyết định** | “IC ưu tiên rollback sau khi TL kiểm tra tương thích; cần approval từ change owner.” | “Cả nhóm thống nhất” mà không rõ ai quyết định và điều kiện gì. |
-| **Hành động** | “Operator bắt đầu rollback tại region-a 10:18; change ticket CH-012.” | “Đang sửa” không có owner, đích và thời điểm. |
-| **Kết quả** | “10:24: 5xx còn 0,6%; TL tiếp tục kiểm tra giao dịch và queue lag.” | “Đã xong” chỉ vì dashboard tạm xanh. |
+| **Observation** | "10:02 ICT: dashboard shows checkout 5xx rose from 0.4% to 27% in region-a." | "10:02: new release broke payments" before verification. |
+| **Hypothesis** | "TL suspects connection pool change causes timeouts; inspecting traces." | "Root cause found" purely from release timing. |
+| **Decision** | "IC prioritizes rollback after TL checks compatibility; needs change owner approval." | "Team agreed" without stating who decided and under what conditions. |
+| **Action** | "Operator started rollback in region-a at 10:18; change ticket CH-012." | "Fixing it" without owner, target, or timestamp. |
+| **Outcome** | "10:24: 5xx down to 0.6%; TL still verifying live transactions and queue lag." | "All done" simply because a dashboard turned green. |
 
-Trong tình huống không đủ nhân lực, Scribe có thể cập nhật sau một vài phút dựa trên ghi chú thô, nhưng cần đánh dấu lúc ghi bổ sung và xác nhận với người có liên quan. Ưu tiên tính trung thực hơn sự đầy đủ giả tạo.
+Under lean staffing, the Scribe may enter notes a few minutes later from raw scratch notes, marking the recording timestamp and confirming with involved parties. Prioritize honesty over artificial completeness.
 
-### 3.5. Mẫu dòng timeline
+### 3.5. Sample Timeline Rows
 
-| Khi xảy ra (ICT) | Khi ghi (ICT) | Loại | Nội dung | Nguồn/xác nhận | Liên kết |
+| Occurred (ICT) | Recorded (ICT) | Type | Entry | Source/confirmation | Link |
 | --- | --- | --- | --- | --- | --- |
-| 10:02 | 10:04 | Quan sát | Checkout 5xx khoảng 27% ở region-a, bắt đầu tăng vào khoảng 10:02. | Dashboard theo region, TL xác nhận. | Metric query |
-| 10:06 | 10:06 | Quyết định | IC tuyên bố SEV-2 tạm thời, giao TL kiểm tra thay đổi gần đây. | IC. | Incident channel |
-| 10:11 | 10:12 | Giả thuyết | TL nghi connection pool; chưa loại trừ phụ thuộc DB. | TL/trace. | Trace link |
-| 10:17 | 10:18 | Phê duyệt | Change approver cho phép rollback đúng region-a sau preflight. | Ticket/approver. | Change ticket |
-| 10:18 | 10:19 | Hành động | Operator bắt đầu rollback r42 về r41 tại region-a. | Operator. | Deploy log |
-| 10:24 | 10:26 | Kết quả | 5xx giảm còn 0,6%, giao dịch mới vẫn đang kiểm thử. | Metric và TL. | Dashboard |
+| 10:02 | 10:04 | Observation | Checkout 5xx ~27% in region-a, began spiking around 10:02. | Regional dashboard, TL confirmed. | Metric query |
+| 10:06 | 10:06 | Decision | IC declares provisional SEV-2, assigns TL to check recent changes. | IC. | Incident channel |
+| 10:11 | 10:12 | Hypothesis | TL suspects connection pool; DB dependency not ruled out. | TL/trace. | Trace link |
+| 10:17 | 10:18 | Approval | Change approver authorizes rollback strictly in region-a after preflight. | Ticket/approver. | Change ticket |
+| 10:18 | 10:19 | Action | Operator begins rollback r42 to r41 in region-a. | Operator. | Deploy log |
+| 10:24 | 10:26 | Outcome | 5xx dropped to 0.6%, new transactions still under test. | Metrics and TL. | Dashboard |
 
-Nếu quá trình xử lý có thông tin không nên lưu công khai, chỉ ghi mức mô tả an toàn và đặt liên kết đến chứng cứ ở khu vực được kiểm soát truy cập.
+If response involves data unsuitable for public storage, record only a safe summary and link to evidence stored in an access-controlled system.
 
-## 4. Nhật ký quyết định: vì sao và ai đã chọn cách làm?
+## 4. Decision Log: Why and Who Chose an Approach?
 
-Timeline ghi **chuyện gì xảy ra**; decision log ghi **tại sao một phương án được chọn trong điều kiện thông tin chưa đầy đủ**. Hai bản ghi liên kết nhưng không thay thế nhau.
+The timeline records **what happened**; the decision log records **why an option was chosen under incomplete information**. The two records link together but do not replace each other.
 
-Mỗi quyết định quan trọng nên có:
+Each significant decision should include:
 
-- **Mã/timestamp và người ra quyết định**, thẩm quyền liên quan; nếu cần, người phê duyệt thay đổi kỹ thuật.
-- **Dữ kiện có tại thời điểm quyết định**, gồm giới hạn dữ liệu, tác động và mức chắc chắn.
-- **Các lựa chọn được cân nhắc**, lợi ích, rủi ro, phạm vi, khả năng hoàn tác.
-- **Lựa chọn được chấp thuận**, owner thực hiện, những điều kiện tiên quyết và giới hạn thao tác.
-- **Tiêu chí thành công/thất bại**, nơi kiểm chứng, giờ đánh giá lại, kế hoạch chuyển hướng.
-- **Liên kết chứng cứ** để hậu kiểm có thể hiểu lại tình huống lúc đó.
+- **ID/timestamp and decision maker**, relevant authority; if needed, technical change approver.
+- **Facts available at decision time**, including data limits, impact, and certainty level.
+- **Options considered**, benefits, risks, scope, reversibility.
+- **Approved choice**, execution owner, preconditions, and operational guardrails.
+- **Success/failure criteria**, where to verify, re-evaluation time, pivot plan.
+- **Evidence links** so post-incident review can reconstruct the situation at that moment.
 
-Ví dụ:
+Example:
 
 ~~~text
-DEC-07 | 10:15 ICT | Loại: biện pháp giảm thiểu
-Người quyết định ưu tiên: IC
-Đề xuất kỹ thuật: TL checkout
-Thông tin hiện có: 5xx 27% vùng A; vùng B chưa thấy lỗi; release r42 vừa triển khai;
-                    giả thuyết connection pool chưa được chứng minh.
-Phương án: rollback chỉ vùng A sau khi xác nhận r41 tương thích schema.
-Rủi ro: giao dịch đang dở, phiên bản ứng dụng/DB không tương thích, tác động vùng khác.
-Phê duyệt bắt buộc: change approver theo quy trình khẩn cấp.
-Người thực thi: Operator on-call vùng A.
-Tín hiệu thành công: lỗi, latency và tỷ lệ giao dịch hoàn tất đạt ngưỡng đã thống nhất.
-Điều kiện dừng: trạng thái dữ liệu bất thường hoặc lỗi tăng khi rollout.
-Checkpoint: 10:25 ICT | Liên kết: change ticket + dashboard.
+DEC-07 | 10:15 ICT | Type: mitigation measure
+Priority decision maker: IC
+Technical proposal: Checkout TL
+Available facts: 5xx 27% in region A; region B shows no errors; release r42 recently deployed;
+                 connection pool hypothesis unproven.
+Option: Roll back only region A after confirming r41 schema compatibility.
+Risks: In-flight transactions, app/DB version incompatibility, cross-region impact.
+Mandatory approval: Change approver per emergency procedure.
+Executor: Region A on-call Operator.
+Success signals: Errors, latency, and transaction completion rate meet agreed thresholds.
+Abort conditions: Anomalous data state or rising errors during rollout.
+Checkpoint: 10:25 ICT | Links: change ticket + dashboard.
 ~~~
 
-Scribe **không trở thành người phê duyệt** khi ghi dòng này. Nếu chưa có approver, cần ghi trạng thái “đang chờ” và báo IC; không tự suy rằng việc IC ưu tiên một phương án đồng nghĩa người thực thi đã được cấp quyền.
+The Scribe **does not become the approver** by writing this entry. If an approver is not yet confirmed, mark status as "pending" and notify the IC; never infer that IC prioritization equals execution authorization.
 
-## 5. Người quản lý thời gian: bảo vệ nhịp ứng cứu
+## 5. The Timekeeper: Protecting the Response Cadence
 
-Timekeeper giữ các mốc liên quan được **nhìn thấy và được nhắc đúng lúc**. Mục tiêu không phải ép kỹ sư đoán thời gian sửa xong mà là tránh để nhóm mất nhịp: cập nhật muộn, blocker không được chuyển cấp, quyết định bị trì hoãn mà không có ai nhận trách nhiệm.
+The Timekeeper keeps relevant milestones **visible and prompted on time**. The goal is not to pressure engineers into guessing repair times, but to avoid losing cadence: late updates, unescalated blockers, or stalled decisions with no owner.
 
-### 5.1. Ba loại đồng hồ
+### 5.1. Three Types of Clocks
 
-| Loại đồng hồ | Gắn với ai? | Ví dụ |
+| Clock type | Tied to whom? | Example |
 | --- | --- | --- |
-| **Checkpoint nội bộ** | IC, TL, các nhánh điều tra, người thực thi. | “10:15 tổng hợp bằng chứng; 10:25 đánh giá rollback.” |
-| **Cập nhật stakeholder** | Communications Lead, người duyệt, Support hoặc status page. | “10:20 ICT cập nhật ảnh hưởng và việc đang làm, dù chưa có tiến triển.” |
-| **Deadline/điều kiện chuyển cấp** | Owner của việc, IC hoặc người phê duyệt. | “Nếu tới 10:30 chưa xác minh được tính toàn vẹn dữ liệu, gọi DBA/data owner.” |
+| **Internal checkpoint** | IC, TL, investigation tracks, executor. | "10:15 synthesize evidence; 10:25 evaluate rollback." |
+| **Stakeholder update** | Communications Lead, approvers, Support, or status page. | "10:20 ICT update impact and ongoing work, even with no progress." |
+| **Deadline / escalation trigger** | Task owner, IC, or approver. | "If data integrity is unverified by 10:30, page DBA/data owner." |
 
-Một con số như “cập nhật sau 15 phút” là **lịch liên lạc**, không phải cam kết **ETA khôi phục**. Timekeeper phải nhắc lại điều này nếu người nhận hiểu nhầm.
+A figure like "update in 15 minutes" is a **communication schedule**, not a **recovery ETA commitment**. The Timekeeper must remind participants of this if anyone confuses the two.
 
-### 5.2. Lập lịch theo mức độ nghiêm trọng
+### 5.2. Scheduling by Severity
 
-Tần suất thực cần dựa trên runbook/SEV của tổ chức. Trong một ví dụ diễn tập, với sự cố ảnh hưởng thanh toán ở mức đáng kể, nhóm có thể chọn checkpoint nội bộ 5–10 phút và thông báo stakeholder 15–30 phút; đây **không phải chuẩn bắt buộc**.
+Actual frequencies must be based on the organization's runbook/SEV policy. In a drill example with significant payment impact, the team might choose 5–10 minute internal checkpoints and 15–30 minute stakeholder updates; this is **not a mandatory standard**.
 
-Ví dụ lịch hoạt động:
+Sample operating schedule:
 
-| Mốc giờ (ICT) | Loại | Owner | Timekeeper thực hiện |
+| Time (ICT) | Type | Owner | What the Timekeeper does |
 | --- | --- | --- | --- |
-| 10:05 | Tuyên bố sự cố, phân vai | IC | Ghi giờ, tạo các lịch checkpoint. |
-| 10:15 | Kiểm tra kết quả phân tích lần đầu | TL | Nhắc trước mốc, yêu cầu owner báo một câu kết luận và blocker. |
-| 10:20 | Thông báo tác động | Communications Lead | Báo Comms trước hạn, xác nhận nội dung đã được kiểm chứng/duyệt. |
-| 10:25 | Đánh giá biện pháp rollback | TL/Operator/IC | Nhắc yêu cầu metric trước–sau và quyết định tiếp tục hay đổi hướng. |
-| 10:35 | Chuyển cấp nếu dữ liệu chưa rõ | IC/DBA | Cảnh báo IC trước khi vượt ngưỡng; ghi kết quả escalations. |
-| 10:40 | Cập nhật stakeholder tiếp theo | Communications Lead | Theo dõi đã gửi hay bị chặn; nếu trễ báo IC ngay. |
+| 10:05 | Declare incident, assign roles | IC | Logs time, creates checkpoint schedule. |
+| 10:15 | Review initial analysis | TL | Prompts before deadline, asks owners for one-line conclusion and blockers. |
+| 10:20 | Impact notice | Communications Lead | Reminds Comms ahead of deadline, confirms content is verified/approved. |
+| 10:25 | Evaluate rollback measure | TL/Operator/IC | Reminds of before/after metric requirements and continue-vs-pivot decision. |
+| 10:35 | Escalate if data remains unclear | IC/DBA | Alerts IC before threshold breach; logs escalation outcome. |
+| 10:40 | Next stakeholder update | Communications Lead | Tracks sent vs. blocked; alerts IC immediately if delayed. |
 
-### 5.3. Cách nhắc mà không làm gián đoạn
+### 5.3. Reminding Without Disrupting
 
-Timekeeper nên:
+The Timekeeper should:
 
-1. Dùng một danh sách **mốc tiếp theo** có giờ cụ thể, owner và mục đích.
-2. Nhắc sớm vừa đủ để người phụ trách chuẩn bị dữ liệu, tùy quy trình, tránh ping liên tục.
-3. Khi tới mốc, hỏi “đã có kết quả, blocker hoặc giờ đánh giá lại chưa?” thay vì “bao giờ sửa xong?”.
-4. Nếu owner đang xử lý thao tác nguy hiểm, nhắc qua kênh điều phối phù hợp; không ép dừng thao tác giữa chừng để báo cáo dài.
-5. Khi một mốc bị trễ, ghi **thực tế trễ**, nguyên nhân đã biết, ai quyết định mốc mới, ai cần được thông báo.
-6. Với thời điểm thông báo công khai, phối hợp Communications Lead thay vì tự đăng bài.
+1. Maintain a single **upcoming milestones** list with exact times, owners, and purpose.
+2. Prompt just early enough for owners to prepare data per process, avoiding constant pinging.
+3. At the milestone, ask "do we have results, blockers, or a re-evaluation time?" rather than "when will it be fixed?"
+4. If an owner is performing a risky operation, prompt via the appropriate coordination channel; never force halting a live operation just for a long verbal report.
+5. When a milestone slips, record **the actual delay**, known cause, who set the new time, and who must be notified.
+6. For public notice deadlines, coordinate with the Communications Lead rather than posting directly.
 
-**Một deadline không tự động kéo theo việc dừng thao tác production.** Nếu rủi ro cao hoặc đang có thay đổi bất đồng bộ, TL/Operator quyết định an toàn kỹ thuật, IC điều phối ưu tiên; Timekeeper chỉ nêu rõ mốc đã đến và tình trạng thực tế.
+**A deadline does not automatically mandate stopping a production operation.** When risk is high or asynchronous changes are running, TL/Operator judge technical safety while IC coordinates priorities; the Timekeeper simply states the milestone has arrived and its actual status.
 
-### 5.4. Nhắc hạn và escalations
+### 5.4. Prompts and Escalations
 
-Một nhắc hạn có ích mang đủ bốn thành phần: **mốc — việc — owner — cần phản hồi gì**.
+A useful prompt contains all four elements: **milestone — task — owner — expected response**.
 
 ~~~text
-10:13 ICT | Nhắc checkpoint 10:15
-TL checkout: xin cập nhật giả thuyết còn lại, bằng chứng mới và biện pháp đề xuất.
-Operator: xin trạng thái preflight rollback, approval và rủi ro phát hiện.
-Nếu chưa thể đưa kết luận, vui lòng nêu blocker + mốc đánh giá lại cho IC.
+10:13 ICT | 10:15 checkpoint reminder
+Checkout TL: please share remaining hypotheses, new evidence, and proposed option.
+Operator: please share rollback preflight status, approval, and discovered risks.
+If unable to conclude yet, please state blocker + re-evaluation time for IC.
 ~~~
 
-Nếu đến hạn mà không có phản hồi, Timekeeper không tự đánh dấu “quá hạn nên thất bại”. Cần **báo IC** về khoảng trống thông tin và yêu cầu quyết định: giữ ưu tiên, đổi owner, gia hạn có lý do hoặc chuyển cấp. Một quyết định gia hạn cần được ghi vào timeline/action tracker; không xóa mốc đã hứa.
+If no response arrives by the deadline, the Timekeeper does not unilaterally mark it "overdue therefore failed." They must **alert the IC** to the information gap and request a decision: maintain priority, swap owner, extend with reason, or escalate. Extensions must be logged in the timeline/action tracker; never erase promised milestones.
 
-## 6. Người theo dõi nhiệm vụ: từ lời nói thành việc có chủ
+## 6. The Task Tracker: Turning Talk into Owned Work
 
-Trong kênh sự cố, câu “ai đó kiểm tra DB nhé” chưa phải một nhiệm vụ đủ rõ. Một action cần ít nhất **động từ cụ thể, một owner chịu trách nhiệm, kết quả cần giao và mốc kiểm tra**. Task Tracker giúp IC thấy việc đang chạy và việc còn thiếu, nhưng owner chuyên môn vẫn chịu trách nhiệm thực hiện.
+In an incident channel, "someone check the DB please" is not an actionable task. An action needs at least **a concrete verb, one accountable owner, expected deliverable, and check-in time**. The Task Tracker gives the IC visibility into active and missing work, while domain owners remain responsible for execution.
 
-### 6.1. Cấu trúc một thẻ nhiệm vụ tốt
+### 6.1. Anatomy of a Good Task Card
 
-| Field | Mô tả | Ví dụ |
+| Field | Description | Example |
 | --- | --- | --- |
-| **ID** | Mã duy nhất liên kết timeline và quyết định. | ACT-014 |
-| **Action** | Hành động cụ thể, không mơ hồ. | Kiểm tra lỗi timeout DB vùng A theo phiên bản checkout. |
-| **Owner** | Một người chịu trách nhiệm báo kết quả; có thể có nhiều người hỗ trợ. | TL phụ thuộc dữ liệu. |
-| **Priority** | Mức ưu tiên do IC/TL thống nhất, có thể thay đổi khi tác động đổi. | Cao – hỗ trợ quyết định giảm thiểu. |
-| **Due/checkpoint** | Khi nào phải báo kết quả hoặc blocker; không nhất thiết là khi sửa xong. | 10:15 ICT. |
-| **Status** | Chưa bắt đầu/Đang làm/Bị chặn/Chờ kiểm chứng/Hoàn tất/Đã hủy. | Đang làm. |
-| **Blocker/dependency** | Điều kiện thiếu và người có thể tháo gỡ. | Chờ cấp quyền đọc trace DB; Security/DBA. |
-| **Definition of done (DoD)** | Bằng chứng cụ thể để kết thúc việc. | Kết luận với link trace và phạm vi lỗi. |
-| **Evidence/result** | Liên kết và tóm tắt kết quả; ai xác nhận. | Dashboard, query, nhận xét TL. |
+| **ID** | Unique code linking timeline and decisions. | ACT-014 |
+| **Action** | Specific, unambiguous task. | Inspect region A DB timeout errors by checkout version. |
+| **Owner** | Single person accountable for reporting results; others may assist. | Data-dependency TL. |
+| **Priority** | Priority agreed by IC/TL; adjustable as impact shifts. | High – supports mitigation decision. |
+| **Due/checkpoint** | When results or blockers must be reported; not necessarily repair completion. | 10:15 ICT. |
+| **Status** | Not Started / In Progress / Blocked / Pending Verification / Done / Canceled. | In Progress. |
+| **Blocker/dependency** | Missing condition and who can unblock it. | Waiting on DB trace read access; Security/DBA. |
+| **Definition of done (DoD)** | Specific evidence required to close the task. | Conclusion with trace link and error scope. |
+| **Evidence/result** | Link and summary of outcome; who confirmed. | Dashboard, query, TL note. |
 
-Một task gán cho “Team Backend” mà không có người chịu trách nhiệm theo dõi thường dễ bị bỏ quên. Nếu chưa xác định được owner, ghi **UNASSIGNED** và nhắc IC giao người; không tự đặt tên đại diện.
+A task assigned to "Backend Team" without a named person tracking it is easily dropped. If no owner is identified yet, mark **UNASSIGNED** and prompt the IC to assign someone; never make up a placeholder name.
 
-### 6.2. Trạng thái công việc và quy tắc chuyển
+### 6.2. Task States and Transition Rules
 
 ~~~mermaid
 flowchart LR
-    A["Chưa bắt đầu"] --> B["Đang làm"]
-    B --> C["Bị chặn"]
+    A["Not Started"] --> B["In Progress"]
+    B --> C["Blocked"]
     C --> B
-    B --> D["Chờ xác minh"]
+    B --> D["Pending Verification"]
     D --> B
-    D --> E["Hoàn tất"]
-    A --> F["Đã hủy"]
+    D --> E["Done"]
+    A --> F["Canceled"]
     B --> F
     C --> F
     D --> F
 ~~~
 
-- **Chưa bắt đầu:** có owner, mốc kiểm tra và phạm vi, chưa thực hiện.
-- **Đang làm:** owner chủ động xử lý và có nơi cập nhật tiến độ.
-- **Bị chặn:** không thể tiếp tục vì thiếu quyền, thông tin, phê duyệt hoặc phụ thuộc; phải có người chịu trách nhiệm tháo blocker.
-- **Chờ xác minh:** hành động đã thực hiện nhưng kết quả chưa đủ để xác nhận hoàn tất.
-- **Hoàn tất:** đạt DoD; có bằng chứng và người xác nhận phù hợp.
-- **Đã hủy:** không còn cần thiết hoặc rủi ro vượt lợi ích; ghi người quyết định và lý do.
+- **Not Started:** has owner, check-in time, and scope; execution not yet begun.
+- **In Progress:** owner actively working with a place to report progress.
+- **Blocked:** cannot proceed due to missing access, info, approval, or dependency; must have an owner to clear the blocker.
+- **Pending Verification:** action executed, but results are not yet sufficient to confirm completion.
+- **Done:** meets DoD with evidence and appropriate verifier.
+- **Canceled:** no longer needed or risk outweighs benefit; log decision maker and reason.
 
-**Thực thi xong không đồng nghĩa xác minh xong.** Ví dụ, operator đã rollback hoàn tất nhưng action “phục hồi checkout” vẫn cần TL và người phụ trách nghiệp vụ kiểm tra lỗi, latency, tỷ lệ giao dịch thành công và tác động phụ.
+**Execution complete does not mean verification complete.** For example, the operator finished rolling back, yet the "restore checkout" action still requires the TL and business leads to verify errors, latency, transaction success rate, and side effects.
 
-### 6.3. Nhóm nhiệm vụ trong incident
+### 6.3. Task Categories in an Incident
 
-Để tránh chỉ tập trung vào debug, Task Tracker nên bao gồm cả:
+To avoid focusing solely on debugging, the Task Tracker should span:
 
-- **Điều tra:** đo phạm vi, thu thập log/trace, so sánh giả thuyết.
-- **Giảm thiểu:** chuẩn bị và thực hiện change đã được phép, kiểm tra rủi ro, fallback.
-- **Kiểm chứng khôi phục:** kiểm tra luồng nghiệp vụ, latency, backlog, tác động vùng khác và dữ liệu.
-- **Truyền thông:** chuẩn bị/duyệt/phát bản cập nhật, FAQ cho Support, thông báo đối tác.
-- **Quản lý rủi ro và chuyển cấp:** quyền truy cập, approver, DBA/Security, nhà cung cấp.
-- **Việc sau sự cố:** đối soát giao dịch tồn, postmortem, cải tiến runbook, bổ sung telemetry, diễn tập.
+- **Investigation:** measure scope, gather logs/traces, compare hypotheses.
+- **Mitigation:** prepare and run authorized changes, check risks, fallback.
+- **Recovery verification:** check business flows, latency, backlog, cross-region effects, data.
+- **Communications:** draft/approve/send updates, Support FAQ, partner notices.
+- **Risk management and escalations:** access permissions, approvers, DBA/Security, vendors.
+- **Post-incident work:** reconcile stuck transactions, postmortem, runbook updates, telemetry additions, drills.
 
-Việc sau sự cố nên được **tách hoặc chuyển sang hệ thống theo dõi lâu dài** khi incident đã resolved, với owner/hạn riêng; không để chúng biến mất khi đóng kênh ứng cứu.
+Post-incident work should be **separated or migrated to long-term tracking systems** once the incident is resolved, with dedicated owners and due dates, so items do not vanish when the response channel closes.
 
-### 6.4. Bảng theo dõi minh họa
+### 6.4. Illustrative Action Tracker Table
 
-| ID | Việc và DoD | Owner | Checkpoint | Trạng thái | Blocker/kết quả |
+| ID | Task and DoD | Owner | Checkpoint | Status | Blocker/result |
 | --- | --- | --- | --- | --- | --- |
-| ACT-01 | Phân vùng tác động checkout bằng metric và log. | TL checkout | 10:15 | Đang làm | Chờ trace vùng A. |
-| ACT-02 | Xác nhận rollback r42→r41 không gây bất tương thích schema. | DBA + TL, TL làm owner | 10:16 | Bị chặn | Chờ DBA xác nhận compatibility. |
-| ACT-03 | Đánh giá/phê duyệt emergency change theo policy. | Change approver | 10:18 | Chưa bắt đầu | Phụ thuộc ACT-02. |
-| ACT-04 | Thực thi rollback và lưu trạng thái trước/sau. | Operator | 10:25 | Chưa bắt đầu | Phụ thuộc ACT-03. |
-| ACT-05 | Kiểm chứng 5xx, p95 và giao dịch mới sau rollback. | TL checkout | 10:30 | Chưa bắt đầu | Phụ thuộc ACT-04; DoD: metric + test. |
-| ACT-06 | Gửi trạng thái tới Support và status page. | Communications Lead | 10:20 | Đang làm | Chờ IC xác nhận tác động. |
+| ACT-01 | Segment checkout impact by metric and log. | Checkout TL | 10:15 | In Progress | Waiting on region A traces. |
+| ACT-02 | Confirm rollback r42→r41 causes no schema incompatibility. | DBA + TL; TL is owner | 10:16 | Blocked | Waiting on DBA compatibility confirmation. |
+| ACT-03 | Review/approve emergency change per policy. | Change approver | 10:18 | Not Started | Depends on ACT-02. |
+| ACT-04 | Execute rollback and record pre/post states. | Operator | 10:25 | Not Started | Depends on ACT-03. |
+| ACT-05 | Verify 5xx, p95, and new transactions post-rollback. | Checkout TL | 10:30 | Not Started | Depends on ACT-04; DoD: metrics + test. |
+| ACT-06 | Send status to Support and status page. | Communications Lead | 10:20 | In Progress | Waiting on IC impact confirmation. |
 
-Trong bảng, dòng “DBA + TL, TL làm owner” thể hiện **một chủ trách nhiệm rõ** và một người hỗ trợ; tốt hơn ghi hai người ở cột owner mà không ai chịu trách nhiệm chốt kết quả. Với thao tác đã duyệt nhưng quá hạn, không tự động thực thi thay thế hoặc chuyển giao quyền cho người khác; báo IC/TL đánh giá lại.
+In this table, "DBA + TL; TL is owner" shows **one clear accountable owner** and a supporting contributor—far better than listing two names in the owner column with nobody accountable for closing the outcome. If an approved operation goes overdue, never auto-execute on someone's behalf or transfer execution permissions unilaterally; notify IC/TL to reassess.
 
-### 6.5. Theo dõi phụ thuộc và đường găng
+### 6.5. Tracking Dependencies and the Critical Path
 
-Task Tracker cần thấy **chuỗi điều kiện tiên quyết**, nhất là các việc ngăn cản mục tiêu khôi phục. Ví dụ:
+The Task Tracker needs visibility into **prerequisite chains**, especially items blocking recovery goals. Example:
 
 ~~~mermaid
 flowchart LR
-    A["Xác minh rollback tương thích dữ liệu"] --> B["Phê duyệt change khẩn cấp"]
-    B --> C["Operator thực thi rollback"]
-    C --> D["TL kiểm tra metric và giao dịch"]
-    D --> E["IC cân nhắc chuyển monitoring"]
-    F["Communications Lead chuẩn bị thông báo"] --> G["Thông báo theo trạng thái được xác nhận"]
+    A["Verify rollback data compatibility"] --> B["Approve emergency change"]
+    B --> C["Operator executes rollback"]
+    C --> D["TL verifies metrics and transactions"]
+    D --> E["IC considers transition to monitoring"]
+    F["Communications Lead prepares notice"] --> G["Publish update matching confirmed status"]
     E --> G
 ~~~
 
-Nếu ACT-02 bị chặn vì không tìm được DBA, vấn đề cần báo IC là **“chưa thể quyết định rollback an toàn”**, không chỉ “ACT-02 đang chậm”. Gắn blocker vào quyết định tiếp theo giúp IC ưu tiên escalations đúng chỗ.
+If ACT-02 is blocked because a DBA cannot be reached, what the IC needs to hear is **"unable to decide whether rollback is safe yet,"** not just "ACT-02 is delayed." Tying blockers to blocked decisions helps the IC prioritize escalations effectively.
 
-## 7. Vòng hoạt động của ba vai trò qua từng giai đoạn
+## 7. Activity Loop of the Three Roles Across Phases
 
-| Giai đoạn | Scribe làm gì? | Timekeeper làm gì? | Task Tracker làm gì? |
+| Phase | What Scribe does | What Timekeeper does | What Task Tracker does |
 | --- | --- | --- | --- |
-| **Tiếp nhận/tuyên bố** | Ghi alert, mốc xác minh đầu tiên, incident ID, IC, SEV và phạm vi hiện biết. | Đặt checkpoint đầu và giờ cập nhật thông tin. | Ghi các việc khởi đầu, tìm owner cho điều tra và truyền thông. |
-| **Thiết lập Incident Command** | Lưu vai trò, kênh, nguồn metric chính và quyết định ưu tiên. | Hiển thị lịch IC/TL/Comms, thống nhất cách nhắc. | Dựng bảng hành động, deadline và phụ thuộc. |
-| **Điều tra** | Ghi dữ kiện mới và giả thuyết có nguồn, thay đổi phạm vi. | Nhắc các nhánh báo kết quả khi tới mốc. | Cập nhật trạng thái/owner/blocker, loại bỏ việc không còn giá trị theo quyết định IC/TL. |
-| **Giảm thiểu** | Ghi quyết định, phê duyệt, thời điểm thực thi và bằng chứng trước–sau. | Nhắc mốc kiểm tra guardrail và đo kết quả. | Theo dõi việc preflight, change, fallback, verification. |
-| **Theo dõi** | Ghi bằng chứng phục hồi và tác động tồn dư. | Đặt mốc quan sát ổn định và cập nhật stakeholder. | Không đánh dấu xong trước DoD; giao owner cho backlog/tác động phụ. |
-| **Resolved/bàn giao** | Ghi IC xác nhận đóng, timeline cuối và phần chưa chắc chắn. | Xác nhận không còn cam kết cập nhật nào bị bỏ quên. | Chuyển việc còn lại sang hệ thống follow-up và giao owner/hạn. |
-| **Postmortem/diễn tập** | Cung cấp timeline có liên kết và phiên bản đính chính. | Cung cấp lịch thực tế, trễ hạn và điểm nghẽn. | Cung cấp lịch sử blocker, nhiệm vụ đổi ưu tiên và hành động cải tiến. |
+| **Intake / declaration** | Logs alert, first verified timestamp, incident ID, IC, SEV, and known scope. | Sets first checkpoint and info update time. | Logs initial tasks, finds owners for investigation and comms. |
+| **Establish Incident Command** | Stores roles, channel, primary metric source, priority decisions. | Displays IC/TL/Comms schedule, aligns reminder style. | Builds action board with deadlines and dependencies. |
+| **Investigation** | Logs new facts and sourced hypotheses, scope changes. | Prompts tracks to report outcomes at deadlines. | Updates statuses/owners/blockers; drops low-value tasks per IC/TL decision. |
+| **Mitigation** | Logs decisions, approvals, execution times, pre/post evidence. | Reminds of guardrail check and measurement milestones. | Tracks preflight, change, fallback, verification tasks. |
+| **Monitoring** | Logs recovery evidence and residual impacts. | Sets stability observation and stakeholder update milestones. | Refuses closure before DoD; assigns owners for backlog/side effects. |
+| **Resolved / handoff** | Logs IC closure confirmation, final timeline, remaining uncertainties. | Confirms no promised update commitments are forgotten. | Moves remaining work to follow-up tracker with owners/due dates. |
+| **Postmortem / drill** | Supplies linked timeline and correction history. | Supplies planned vs. actual schedule, delays, and bottlenecks. | Supplies blocker history, reprioritized tasks, and improvement actions. |
 
-### Vòng lặp ngắn tại checkpoint
+### Short Loop at Checkpoints
 
-1. **Trước checkpoint:** Timekeeper nhắc các owner; Task Tracker kiểm tra việc sắp hạn/bị chặn; Scribe mở sẵn timeline và nguồn số liệu.
-2. **Trong checkpoint:** IC hỏi tác động hiện tại, thay đổi từ lần trước, giả thuyết quan trọng, phương án tiếp theo và quyết định cần đưa ra. TL/Operator/Comms trả lời phần mình.
-3. **Ngay sau checkpoint:** Scribe ghi quyết định và bằng chứng; Task Tracker cập nhật owner/DoD/mốc mới; Timekeeper công bố lịch tiếp theo và nhắc Comms về giờ thông báo.
-4. **Giữa các checkpoint:** chỉ thêm sự kiện có ý nghĩa, ghi blocker mới và chuyển cấp rủi ro kịp thời; tránh spam tin nhắn không giúp ra quyết định.
+1. **Before checkpoint:** Timekeeper prompts owners; Task Tracker flags due/blocked tasks; Scribe prepares timeline and metric links.
+2. **During checkpoint:** IC asks for current impact, changes since last time, key hypotheses, next options, and decisions needed. TL/Operator/Comms answer their parts.
+3. **Immediately after checkpoint:** Scribe records decisions and evidence; Task Tracker updates owners/DoD/new milestones; Timekeeper announces next schedule and reminds Comms of update times.
+4. **Between checkpoints:** log only meaningful events, new blockers, and timely risk escalations; avoid message spam that does not aid decisions.
 
-### Mẫu lời điều phối ngắn
+### Short Coordination Script Example
 
 ~~~text
-Timekeeper: Còn 2 phút đến checkpoint 10:25. Nhờ TL và Operator chuẩn bị
-            trạng thái rollback và số liệu trước/sau.
-TL: Rollback hoàn tất, 5xx giảm nhưng đang kiểm tra backlog giao dịch.
-Scribe: Đã ghi rollback kết thúc lúc 10:22, metric lúc 10:24, chưa xác minh resolved.
-Task Tracker: ACT-04 chuyển Chờ xác minh/Hoàn tất theo DoD riêng;
-             ACT-05 đang làm, owner TL, checkpoint 10:30.
-IC: Tiếp tục monitoring, Comms cập nhật tình trạng cải thiện nhưng còn kiểm chứng.
-Timekeeper: Cập nhật stakeholder đến hạn 10:30; checkpoint kỹ thuật tiếp 10:35.
+Timekeeper: 2 minutes to the 10:25 checkpoint. TL and Operator, please prepare
+            rollback status and before/after metrics.
+TL: Rollback finished, 5xx is down, checking transaction backlog now.
+Scribe: Logged rollback completed at 10:22, metrics at 10:24, resolved not yet verified.
+Task Tracker: ACT-04 moved to Pending Verification/Done per its DoD;
+              ACT-05 in progress, owner TL, checkpoint 10:30.
+IC: Continue monitoring; Comms update status as improved while verification continues.
+Timekeeper: Stakeholder update due 10:30; next technical checkpoint 10:35.
 ~~~
 
-Trong ví dụ này, **không ai tự tuyên bố đã phục hồi** chỉ vì lệnh rollback thành công. Mỗi vai bổ sung một phần cần thiết để IC đưa ra quyết định có căn cứ.
+Here, **nobody self-declares recovery** just because the rollback command succeeded. Each role contributes a necessary piece for the IC to make an evidence-based decision.
 
-## 8. Công cụ và cách ghi chép trong điều kiện khẩn cấp
+## 8. Tools and Note-Taking Under Emergency Conditions
 
-Không bắt buộc phải có hệ thống quản lý incident phức tạp. Một mẫu tài liệu cộng tác, issue board và bot nhắc lịch cũng có thể vận hành nếu đáp ứng các nguyên tắc:
+A complex incident management platform is not mandatory. A collaborative doc template, issue board, and reminder bot work well if they satisfy these principles:
 
-- **Dễ mở và chỉnh khi cần:** người on-call biết link từ runbook; có cơ chế dự phòng nếu công cụ chính đang lỗi.
-- **Có quyền phù hợp:** người có nhiệm vụ được đọc/ghi, thay đổi quan trọng có audit hoặc version history.
-- **Tìm kiếm nhanh:** sự kiện, quyết định, owner, deadline, blocker và chỉ số phục hồi được nhìn thấy ngay.
-- **Không trùng nguồn sự thật:** liên kết giữa bảng nhiệm vụ, timeline và kênh chat; tránh ba bảng cùng khẳng định trạng thái khác nhau.
-- **Ghi được giờ thực tế:** có timezone, người sửa và khả năng xem lịch sử chỉnh sửa/đính chính.
-- **Bảo vệ dữ liệu:** không dán token, dữ liệu thanh toán, dữ liệu cá nhân hoặc thông tin an ninh nhạy cảm vào biểu mẫu mở rộng quyền.
-- **Sử dụng được khi call chập chờn:** có thể ghi chú tạm và nhập bổ sung với thời điểm ghi thực tế, không giả vờ ghi theo thời gian thực.
+- **Fast to open and edit when needed:** on-call engineers know the link from the runbook; fallback exists if the primary tool is down.
+- **Proper permissions:** responders can read/write; important edits have audit or version history.
+- **Quickly scannable:** events, decisions, owners, deadlines, blockers, and recovery metrics are immediately visible.
+- **No duplicate sources of truth:** link between task board, timeline, and chat channel; avoid three boards asserting three different statuses.
+- **Accurate timestamps:** includes timezone, editor identity, and edit/correction history.
+- **Data protection:** never paste tokens, payment data, personal info, or sensitive security details into broadly accessible templates.
+- **Resilient on unstable calls:** supports scratch notes entered subsequently with actual recording time, never faking real-time entries.
 
-Bot có thể hỗ trợ nhắc giờ, lấy đường dẫn ticket hoặc chụp mốc trạng thái. Tuy nhiên **không tự coi mọi lời chat là quyết định**, không tự đánh dấu task hoàn tất từ exit code, và không suy ra root cause từ một đồ thị. Người được phân quyền phải xác nhận các kết luận quan trọng.
+Bots can assist with timer reminders, ticket links, or status snapshots. However, **never automatically treat every chat message as a decision**, mark tasks done from exit codes, or infer root cause from a single graph. Authorized humans must confirm key conclusions.
 
-### Mẫu incident record tối thiểu
+### Minimal Incident Record Template
 
 ~~~yaml
-# Ví dụ dữ liệu ghi chú; không phải cấu hình dùng trực tiếp cho hệ thống.
+# Example note data; not a live system configuration.
 incident_id: "INC-2026-042"
-title: "Tỷ lệ lỗi checkout tăng tại region-a"
-severity: "SEV-2 (tạm thời theo chính sách nội bộ)"
+title: "Elevated checkout error rate in region-a"
+severity: "SEV-2 (provisional per internal policy)"
 state: "mitigating"
 timezone: "Asia/Ho_Chi_Minh"
-first_known_impact: "2026-12-01T10:02:00+07:00 (ước lượng từ dashboard)"
+first_known_impact: "2026-12-01T10:02:00+07:00 (estimated from dashboard)"
 detected_at: "2026-12-01T10:04:00+07:00"
 declared_at: "2026-12-01T10:06:00+07:00"
-incident_commander: "IC trực"
-technical_lead: "TL checkout"
-communications_lead: "Comms trực"
-scribe: "Scribe trực"
-timekeeper: "Timekeeper trực"
-task_tracker: "Action Coordinator trực"
-impact: "Một phần yêu cầu checkout vùng A trả lỗi; phạm vi đang xác minh"
+incident_commander: "On-call IC"
+technical_lead: "Checkout TL"
+communications_lead: "On-call Comms"
+scribe: "On-call Scribe"
+timekeeper: "On-call Timekeeper"
+task_tracker: "On-call Action Coordinator"
+impact: "Subset of region A checkout requests failing; scope under verification"
 next_technical_checkpoint: "2026-12-01T10:25:00+07:00"
 next_stakeholder_update: "2026-12-01T10:30:00+07:00"
-timeline: "[link đến timeline]"
-actions: "[link đến action tracker]"
-evidence: "[link đến dashboard được kiểm soát truy cập]"
+timeline: "[link to timeline]"
+actions: "[link to action tracker]"
+evidence: "[link to access-controlled dashboard]"
 ~~~
 
-Trường **first_known_impact** có chữ “ước lượng” để người đọc không nhầm mốc metric tổng hợp thành thời điểm tuyệt đối của request đầu tiên. Khi dữ kiện mới làm thay đổi mốc này, phải lưu nguồn và ghi rõ việc đính chính.
+The **first_known_impact** field notes "estimated" so readers do not mistake an aggregated metric bucket for the exact timestamp of the first failing request. When new facts shift this timestamp, save the source and log the correction explicitly.
 
-## 9. Tình huống thực hành: checkout lỗi sau triển khai
+## 9. Practice Scenario: Post-Deployment Checkout Errors
 
-*Đây là tình huống giả định. Mức SEV, giờ, chỉ số, hành động và vai trò chỉ nhằm minh họa cách ghi chép và điều phối; không phải quy trình áp dụng máy móc cho production.*
+*This is a hypothetical scenario. SEV, times, metrics, actions, and roles are solely to illustrate note-taking and coordination; do not apply mechanically to production.*
 
-### Bối cảnh
+### Context
 
-Lúc **10:02 ICT**, theo dữ liệu metric được truy vấn sau đó, tỷ lệ lỗi checkout ở vùng A tăng từ khoảng **0,4% lên 27%**. Hệ thống giám sát gửi alert lúc **10:04**. Nhóm nhận phản ánh có giao dịch thanh toán không rõ trạng thái, vì vậy cần tránh khuyên khách hàng thử lại nhiều lần khi chưa kiểm chứng tính an toàn. **10:06**, IC tuyên bố sự cố với SEV tạm thời, chỉ định TL, Operator, Communications Lead và ba vai ghi chép/thời gian/nhiệm vụ.
+At **10:02 ICT**, per subsequently queried metrics, the region A checkout error rate rose from roughly **0.4% to 27%**. Monitoring fired an alert at **10:04**. The team receives reports of payments with unclear status, so advising customers to retry repeatedly must be avoided until safety is verified. At **10:06**, the IC declares the incident with a provisional SEV and assigns TL, Operator, Communications Lead, and the three scribe/timekeeper/task-tracker roles.
 
-### Timeline được cập nhật trong lúc ứng cứu
+### Timeline Updated During Response
 
-| Giờ sự kiện (ICT) | Loại | Điều Scribe ghi | Chứng cứ hoặc điều còn thiếu |
+| Event time (ICT) | Type | What Scribe records | Evidence or remaining gap |
 | --- | --- | --- | --- |
-| **10:02 (ước lượng)** | Quan sát | Từ đồ thị tổng hợp, checkout 5xx vùng A bắt đầu tăng mạnh. | Link dashboard; khoảng lấy mẫu cần nêu rõ. |
-| **10:04** | Phát hiện | Alert checkout được gửi tới on-call. | Alert ID. |
-| **10:06** | Chỉ huy | IC tuyên bố SEV-2 tạm thời, mở kênh và chỉ định vai trò. | Tin nhắn IC, runbook SEV. |
-| **10:10** | Giả thuyết | TL nghi thay đổi kết nối DB trong release mới; chưa loại trừ sự cố phụ thuộc. | Trace và diff chưa đủ kết luận. |
-| **10:15** | Quyết định | IC ưu tiên đánh giá rollback giới hạn vùng A; TL phải xác minh tương thích dữ liệu. | DEC-07, owner TL, giờ kiểm tra 10:17. |
-| **10:17** | Phê duyệt | Người có thẩm quyền phê duyệt change khẩn cấp theo quy trình sau preflight. | Change ticket và approver. |
-| **10:18** | Hành động | Operator bắt đầu rollback vùng A, không chạm vùng B. | Change/deploy log. |
-| **10:22** | Hành động | Rollback hoàn tất theo công cụ; chưa kết luận khôi phục. | Rollout status. |
-| **10:24** | Quan sát | 5xx giảm còn 0,6%; giao dịch mới đang được kiểm thử, backlog chưa rõ. | Dashboard, TL đang xác minh. |
-| **10:30** | Truyền thông | Comms gửi cập nhật: dịch vụ cải thiện nhưng vẫn đang kiểm chứng. | Link nội dung đã duyệt. |
-| **10:38** | Kiểm chứng | Giao dịch thử nghiệm đạt yêu cầu; backlog được đối soát có owner. | TL và người phụ trách nghiệp vụ xác nhận. |
-| **10:45** | Quyết định | IC chuyển resolved sau khoảng theo dõi đáp ứng tiêu chí đội đã thống nhất. | Decision log, metric, thông báo cuối. |
+| **10:02 (est.)** | Observation | Aggregated graph shows region A checkout 5xx spiking sharply. | Dashboard link; sampling interval must be noted. |
+| **10:04** | Detection | Checkout alert paged to on-call. | Alert ID. |
+| **10:06** | Command | IC declares provisional SEV-2, opens channel, assigns roles. | IC message, SEV runbook. |
+| **10:10** | Hypothesis | TL suspects DB connection change in new release; dependency failure not ruled out. | Traces and diff insufficient to conclude. |
+| **10:15** | Decision | IC prioritizes evaluating region-A-scoped rollback; TL must verify data compatibility. | DEC-07, owner TL, check time 10:17. |
+| **10:17** | Approval | Authorized approver approves emergency change per procedure after preflight. | Change ticket and approver. |
+| **10:18** | Action | Operator begins region A rollback; region B untouched. | Change/deploy log. |
+| **10:22** | Action | Rollback finished per tooling; recovery not yet concluded. | Rollout status. |
+| **10:24** | Observation | 5xx dropped to 0.6%; new transactions under test, backlog unclear. | Dashboard, TL verifying. |
+| **10:30** | Comms | Comms sends update: service improved while verification continues. | Approved notice link. |
+| **10:38** | Verification | Test transactions pass; backlog assigned reconciliation owner. | TL and business lead confirm. |
+| **10:45** | Decision | IC transitions to resolved after observation window meets agreed team criteria. | Decision log, metrics, final notice. |
 
-### Timekeeper bảo vệ những mốc nào?
+### Which Milestones Does the Timekeeper Protect?
 
-Tại 10:06, Timekeeper nhận từ IC lịch checkpoint 10:15 và từ Communications Lead lịch cập nhật 10:20. Trước 10:15, Timekeeper nhắc TL đưa ra đề xuất có rủi ro và điều kiện kiểm chứng. Đến 10:17, nếu phê duyệt chưa xong, Timekeeper **không tự cấp phép rollback**, mà báo IC “phê duyệt đang chặn phương án, cần điều phối approver”.
+At 10:06, the Timekeeper receives the 10:15 checkpoint from the IC and the 10:20 update schedule from Communications Lead. Before 10:15, the Timekeeper prompts the TL to present options with risks and verification criteria. By 10:17, if approval is still pending, the Timekeeper **does not authorize the rollback**, instead alerting the IC: "approval is blocking the option; need approver coordination."
 
-Lúc 10:20, nếu không có thông tin mới, Timekeeper vẫn nhắc Comms gửi bản cập nhật đúng hạn với tác động đã xác minh và mốc tiếp theo. Trong tình huống minh họa, lịch thực tế có thể được IC/Comms điều chỉnh và ghi rõ lý do; bảng trên chỉ ghi bản cập nhật đã phát lúc 10:30. **Không được tự giả định** bản gửi 10:30 là đúng hạn nếu trước đó đã hẹn 10:20 và chưa có quyết định đổi lịch. Khoảng trễ phải được ghi lại.
+At 10:20, if no new info exists, the Timekeeper still prompts Comms to send an on-time update with verified impact and next milestone. In this illustrative scenario, the actual schedule may be adjusted by IC/Comms with stated reasons; the table above only logs the update sent at 10:30. **Never assume** a 10:30 send was on time if 10:20 was previously promised without a rescheduling decision. Delays must be recorded.
 
-### Task Tracker giúp IC thấy điều gì?
+### What Does the Task Tracker Show the IC?
 
-| ID | Việc / tiêu chí giao | Owner | Hạn/checkpoint | Trạng thái lúc 10:19 |
+| ID | Task / deliverable criteria | Owner | Due/checkpoint | Status at 10:19 |
 | --- | --- | --- | --- | --- |
-| ACT-01 | Phân vùng tác động: link metric theo vùng/phiên bản. | TL checkout | 10:12 | Hoàn tất, có dashboard. |
-| ACT-02 | Kiểm tra rollback r42→r41 tương thích dữ liệu. | TL + DBA hỗ trợ; TL là owner | 10:17 | Hoàn tất, có xác nhận. |
-| ACT-03 | Phê duyệt change khẩn cấp, lưu ticket. | Change approver | 10:18 | Hoàn tất. |
-| ACT-04 | Rollback chỉ vùng A, ghi phiên bản trước/sau. | Operator | 10:25 | Đang làm. |
-| ACT-05 | Kiểm tra 5xx/p95, checkout mới và backlog. | TL checkout | 10:38 | Chưa bắt đầu, chờ ACT-04. |
-| ACT-06 | Cập nhật status page/Support theo thông tin đã duyệt. | Communications Lead | 10:20 | Đang làm. |
-| ACT-07 | Đối soát các giao dịch treo sau khôi phục. | Product/Payments owner | Sau resolved, hạn do owner xác nhận | Chưa bắt đầu, chuyển follow-up. |
+| ACT-01 | Segment impact: metric links by region/version. | Checkout TL | 10:12 | Done, dashboard linked. |
+| ACT-02 | Check r42→r41 rollback data compatibility. | TL + DBA support; TL is owner | 10:17 | Done, confirmed. |
+| ACT-03 | Approve emergency change, log ticket. | Change approver | 10:18 | Done. |
+| ACT-04 | Roll back region A only, record pre/post versions. | Operator | 10:25 | In Progress. |
+| ACT-05 | Verify 5xx/p95, new checkouts, and backlog. | Checkout TL | 10:38 | Not Started, waiting on ACT-04. |
+| ACT-06 | Update status page / Support with approved info. | Communications Lead | 10:20 | In Progress. |
+| ACT-07 | Reconcile stuck transactions post-recovery. | Product/Payments owner | Post-resolved, owner-confirmed due date | Not Started, moved to follow-up. |
 
-Nếu operator nói “rollback đã xong” lúc 10:22, Task Tracker cập nhật **ACT-04 hoàn tất theo DoD thao tác** nhưng **không đóng ACT-05**. Đây là sự phân tách quan trọng giữa **hành động kỹ thuật** và **xác nhận trải nghiệm người dùng**.
+When the operator says "rollback done" at 10:22, the Task Tracker moves **ACT-04 to Done per its execution DoD** but **does not close ACT-05**. This is the crucial separation between **technical action** and **user-experience confirmation**.
 
-### Khi giả thuyết sai
+### When the Hypothesis Is Wrong
 
-Giả sử rollback hoàn tất nhưng đến 10:25 tỷ lệ lỗi vẫn 27%. Scribe phải ghi **kết quả không cải thiện**, không sửa timeline cũ thành “rollback chưa bao giờ được đề xuất”. TL đánh giá lại giả thuyết; IC chốt nhánh điều tra kế tiếp; Task Tracker hủy hoặc đổi nhiệm vụ theo quyết định đã ghi; Timekeeper đặt mốc kiểm tra và cập nhật thông tin mới. Dữ kiện không ủng hộ giả thuyết ban đầu là một phần quan trọng của postmortem không đổ lỗi.
+Suppose the rollback finishes, yet by 10:25 the error rate is still 27%. The Scribe must log **no improvement observed**, never editing the past timeline to claim "rollback was never proposed." The TL re-evaluates hypotheses; the IC selects the next investigation track; the Task Tracker cancels or updates tasks per recorded decisions; the Timekeeper sets new check-in and update times. Evidence refuting the initial hypothesis is vital to a blameless postmortem.
 
-## 10. Bàn giao giữa các ca và khi đổi người giữ vai trò
+## 10. Shift Handoffs and Role Rotations
 
-Người nhận ca phải biết **tình trạng thực tế**, **những quyết định đang chờ** và **các cam kết thời gian còn hiệu lực**. Handoff không thể chỉ nói “đọc log nhé”.
+Incoming responders must know **actual current state**, **pending decisions**, and **active time commitments**. A handoff cannot just say "read the logs."
 
-### Scribe bàn giao
+### Scribe Handoff
 
-- Incident ID, trạng thái, IC/TL/Comms đang nhận trách nhiệm và link record chính.
-- Mốc thời gian nào được xác minh, mốc nào ước lượng hoặc có độ lệch đồng hồ.
-- Giả thuyết còn mở, quyết định/approval quan trọng, change đang chạy, bằng chứng cần bổ sung.
-- Dòng timeline chưa được xác nhận hoặc chưa kịp nhập, ai có thể xác minh.
-- Link chứng cứ nhạy cảm ở nơi được phân quyền, không sao chép bí mật vào bản bàn giao.
+- Incident ID, status, active IC/TL/Comms, and primary record link.
+- Which timestamps are verified vs. estimated or subject to clock skew.
+- Open hypotheses, key decisions/approvals, active changes, evidence still needed.
+- Unconfirmed or unentered timeline items and who can verify them.
+- Links to sensitive evidence in restricted systems; never copy secrets into handoff notes.
 
-### Timekeeper bàn giao
+### Timekeeper Handoff
 
-- Checkpoint và hạn cập nhật stakeholder tiếp theo với **múi giờ rõ ràng**.
-- Mốc nào đã trễ, lý do biết được và IC/Comms đã thống nhất đổi lịch hay chưa.
-- Escalation trigger còn hiệu lực và owner chịu phản hồi.
-- Kênh nhắc, người dự phòng nếu bot/công cụ gặp lỗi.
+- Next technical checkpoint and stakeholder update deadlines with **explicit timezones**.
+- Which milestones slipped, known causes, and whether IC/Comms agreed to reschedule.
+- Active escalation triggers and accountable owners.
+- Reminder channels and fallback contacts if bots/tools fail.
 
-### Task Tracker bàn giao
+### Task Tracker Handoff
 
-- Tất cả nhiệm vụ chưa đóng, owner, thời hạn, DoD và trạng thái.
-- Phụ thuộc nào nằm trên đường găng, blocker nào cần IC chuyển cấp.
-- Thay đổi đang chạy và ai là operator duy nhất có quyền điều khiển.
-- Những task đã hoàn tất nhưng chưa được kiểm chứng, các việc chuyển sang follow-up.
+- All open tasks, owners, deadlines, DoDs, and statuses.
+- Which dependencies sit on the critical path, which blockers require IC escalation.
+- In-flight changes and who is the sole controlling operator.
+- Tasks executed yet pending verification, and items moved to follow-up.
 
-### Mẫu handoff chung
+### Shared Handoff Template
 
 ~~~text
-INCIDENT: [ID] | SEV: [...] | TRẠNG THÁI: [...]
-IC/TL/COMMS hiện tại: [...]
-Scribe/Timekeeper/Task Tracker cũ -> mới: [...]
-NGUỒN CHÍNH: [incident record, timeline, action board]
-MỐC ĐÃ XÁC MINH: [...]
-MỐC ƯỚC LƯỢNG / CẦN ĐÍNH CHÍNH: [...]
-QUYẾT ĐỊNH / APPROVAL / CHANGE ĐANG CHẠY: [...]
-NHIỆM VỤ CHƯA HOÀN TẤT: [ID, owner, deadline, DoD, blocker]
-CHECKPOINT KỸ THUẬT TIẾP: [giờ + múi giờ]
-CẬP NHẬT STAKEHOLDER TIẾP: [giờ + múi giờ, owner]
-NGƯỠNG ESCALATION: [...]
-RỦI RO / TÁC ĐỘNG TỒN DƯ: [...]
-NGƯỜI NHẬN XÁC NHẬN: "Tôi đã nhận vai và các mốc kể từ [giờ]".
+INCIDENT: [ID] | SEV: [...] | STATUS: [...]
+Current IC/TL/COMMS: [...]
+Outgoing -> Incoming Scribe/Timekeeper/Task Tracker: [...]
+PRIMARY SOURCES: [incident record, timeline, action board]
+VERIFIED MILESTONES: [...]
+ESTIMATED / NEEDS-CORRECTION MILESTONES: [...]
+ACTIVE DECISIONS / APPROVALS / CHANGES: [...]
+OPEN TASKS: [ID, owner, deadline, DoD, blocker]
+NEXT TECHNICAL CHECKPOINT: [time + timezone]
+NEXT STAKEHOLDER UPDATE: [time + timezone, owner]
+ESCALATION THRESHOLDS: [...]
+RESIDUAL RISKS / IMPACTS: [...]
+INCOMING CONFIRMATION: "I assume the role and milestones as of [time]".
 ~~~
 
-Người nhận nên **đọc lại các mốc sắp đến và blocker quan trọng** để tránh mất cam kết khi chuyển ca. Nếu người giữ vai đi vắng đột ngột, IC chỉ định tạm vai thay thế và công bố trong kênh điều phối.
+The incoming responder should **read back upcoming deadlines and critical blockers** to avoid dropped commitments during shift change. If a role holder drops unexpectedly, the IC temporarily assigns a replacement and announces it in the coordination channel.
 
-## 11. Bảo toàn bằng chứng và phục vụ postmortem không đổ lỗi
+## 11. Preserving Evidence for a Blameless Postmortem
 
-Một timeline tốt **không nhằm tìm người phạm lỗi**. Nó giúp tái dựng môi trường quyết định lúc sự cố diễn ra: nhóm đã nhìn thấy dữ liệu nào, công cụ nào chậm, quyền nào thiếu, tại sao một hướng xử lý có vẻ hợp lý khi đó, rào cản nào khiến khôi phục kéo dài.
+A good timeline **is not meant to find someone at fault**. It reconstructs the decision environment during the incident: which data the team saw, which tools lagged, which permissions were missing, why a chosen path seemed reasonable at the time, and what friction prolonged recovery.
 
-Đối với postmortem, ba chức năng cần đóng góp:
+For the postmortem, the three roles contribute:
 
-| Chức năng | Bằng chứng cung cấp | Câu hỏi cải tiến |
+| Function | Evidence supplied | Improvement questions |
 | --- | --- | --- |
-| **Scribe** | Trình tự quan sát, thay đổi, quyết định, thông báo và kết quả; độ chắc chắn của timestamp. | “Tại sao lần đầu chưa nhìn thấy tác động vùng B? Dashboard/trace thiếu phân đoạn nào?” |
-| **Timekeeper** | Mốc đặt ra, mốc thực tế, cập nhật trễ và escalations. | “Vì sao approver khẩn cấp mất nhiều thời gian phản hồi? Cần người dự phòng hay luồng tự động hóa nào?” |
-| **Task Tracker** | Tác vụ, owner, blocker, dependency, thời gian chờ xác minh, việc hủy/đổi hướng. | “Việc nào thiếu owner hoặc DoD, cần sửa runbook ra sao?” |
+| **Scribe** | Sequence of observations, changes, decisions, notices, outcomes; timestamp certainty. | "Why wasn't region B impact seen initially? What dashboard/trace segmentation was missing?" |
+| **Timekeeper** | Planned vs. actual milestones, late updates, escalations. | "Why did emergency approvers take long to respond? Do we need backups or automation?" |
+| **Task Tracker** | Tasks, owners, blockers, dependencies, verification waits, canceled/pivoted work. | "Which tasks lacked owners or DoDs; how should the runbook be updated?" |
 
-Các con số như **thời gian phát hiện**, **thời gian giảm thiểu**, **thời gian khôi phục** phải được tính từ mốc rõ định nghĩa và dữ kiện đủ tin cậy. Nếu thiếu dữ liệu, ghi rõ “không đủ bằng chứng”. Đừng điền ngược một timestamp cho khớp mục tiêu SLA.
+Figures such as **time to detect**, **time to mitigate**, and **time to recover** must be calculated from clearly defined milestones and reliable evidence. If data is missing, record "insufficient evidence." Never backfill a timestamp just to hit an SLA target.
 
-Ví dụ cách chuyển phát hiện thành cải tiến cụ thể:
+Examples of turning findings into concrete improvements:
 
-- **Phát hiện:** bảng task không có owner cho việc kiểm tra queue lag. **Cải tiến:** thêm bước “giao owner xác minh backlog” trong runbook checkout; diễn tập kiểm chứng luôn có người nhận.
-- **Phát hiện:** status page trễ do không có người duyệt dự phòng. **Cải tiến:** bổ sung escalations và người ủy quyền; thử tình huống approver chính không phản hồi.
-- **Phát hiện:** timeline dùng giờ địa phương khác nhau, thứ tự sự kiện mâu thuẫn. **Cải tiến:** thống nhất ISO 8601 có offset, thêm hai trường occurred_at/recorded_at, kiểm tra đồng bộ đồng hồ.
-- **Phát hiện:** operator hoàn tất thay đổi nhưng task “dịch vụ khôi phục” được đóng ngay. **Cải tiến:** tách DoD thao tác và DoD nghiệp vụ; yêu cầu bằng chứng kiểm chứng.
+- **Finding:** task board lacked an owner to check queue lag. **Improvement:** add "assign backlog verification owner" to the checkout runbook; verify in drills someone always takes it.
+- **Finding:** status page slipped due to missing backup approver. **Improvement:** add escalation path and delegated approvers; test scenario where primary approver does not respond.
+- **Finding:** timeline mixed local timezones, scrambling event order. **Improvement:** standardize ISO 8601 with offsets, split `occurred_at`/`recorded_at`, check clock sync.
+- **Finding:** operator finished change and "service recovered" task was immediately closed. **Improvement:** separate execution DoD from business DoD; require verification evidence.
 
-Mỗi cải tiến cần owner, thời hạn và cách thử hiệu quả trong game day/diễn tập hoặc sự cố lần sau.
+Each improvement needs an owner, due date, and verification method in a game day/drill or subsequent incident.
 
-## 12. Các sai lệch thường gặp và cách khắc phục
+## 12. Common Pitfalls and Remedies
 
-| Sai lệch | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | How to handle |
 | --- | --- | --- |
-| Scribe viết gần như biên bản họp đầy đủ từng câu. | Mất thời gian, khó tìm quyết định, bỏ lỡ sự kiện trọng yếu. | Ghi mốc có ý nghĩa, người quyết định, nguồn và link chi tiết. |
-| Ghi giả thuyết dưới dạng sự thật. | Bias điều tra, truyền thông sai, postmortem lệch. | Đánh nhãn “giả thuyết/đang xác minh”, bổ sung trạng thái sau kiểm tra. |
-| Trộn giờ tác động, giờ alert và giờ tuyên bố. | Sai phép đo thời gian và nhận định quá trình ứng cứu. | Ghi mốc thô riêng, nêu nguồn/độ chắc chắn. |
-| Chỉnh ngược dòng timeline để “đẹp” hơn. | Mất dấu vết, khó tái dựng quyết định. | Ghi bổ sung/đính chính có thời điểm và lý do, giữ lịch sử theo chính sách. |
-| Timekeeper chỉ nhắc “nhanh lên”, không có mốc. | Gián đoạn kỹ sư mà không tạo quyết định. | Nhắc giờ cụ thể, owner, thông tin cần trả và escalations. |
-| Đồng nhất giờ cập nhật với ETA khôi phục. | Tạo cam kết sai cho khách hàng. | Luôn tách lịch thông báo và ETA, không tự đặt ETA. |
-| Task ghi “team X xử lý” không có owner. | Không ai chịu trách nhiệm báo kết quả. | Chỉ định một owner hoặc báo IC rằng nhiệm vụ chưa được phân công. |
-| Task “hoàn tất” khi lệnh deploy trả exit code 0. | Bỏ sót tác động người dùng và hậu quả dữ liệu. | Tách bước thao tác và xác minh, yêu cầu DoD cùng bằng chứng. |
-| Bị chặn vì approval nhưng không báo IC. | Mất thời gian chờ, không có escalations. | Gắn blocker với quyết định bị chặn, nhắc đúng người có quyền. |
-| Người ghi chép tự đổi SEV, đóng incident hoặc duyệt change. | Vượt ranh giới thẩm quyền và sai trạng thái. | Chỉ cập nhật sau xác nhận từ IC/người có thẩm quyền. |
-| Chat, bảng task và status page có các trạng thái khác nhau. | Người nhận mất tin tưởng, hành động trên dữ liệu cũ. | Một record chính, liên kết bản phát và đồng bộ sau quyết định. |
-| Đóng incident rồi để việc tồn đọng không có chủ. | Giao dịch lỗi hoặc cải tiến không được xử lý tiếp. | Chuyển follow-up sang hệ thống theo dõi và giao owner/hạn cụ thể. |
+| Scribe writes a nearly verbatim meeting transcript. | Wastes time, buries decisions, misses key events. | Log meaningful milestones, decision makers, sources, and detail links. |
+| Recording hypotheses as facts. | Biases investigation, misleads comms, skews postmortem. | Label "hypothesis/verifying," update status after check. |
+| Mixing impact time, alert time, and declaration time. | Distorts time metrics and response analysis. | Log raw milestones separately, noting source and certainty. |
+| Rewriting timeline history to look "cleaner." | Destroys audit trail, makes decision reconstruction impossible. | Add timestamped addenda/corrections with reasons, preserving history per policy. |
+| Timekeeper only nags "hurry up" without milestones. | Interrupts engineers without driving decisions. | Prompt with exact time, owner, needed info, and escalation path. |
+| Equating update time with recovery ETA. | Creates false customer commitments. | Always separate comms schedule from ETA; never invent ETAs. |
+| Assigning tasks to "Team X" with no owner. | Nobody feels accountable for reporting outcomes. | Assign one individual owner or tell IC the task is unassigned. |
+| Marking task "done" when deploy exits 0. | Misses user impact and data consequences. | Separate execution from verification; require DoD and evidence. |
+| Blocked on approval without telling IC. | Wastes wait time, misses escalations. | Tie blocker to the blocked decision; prompt the right authority. |
+| Support roles change SEV, close incident, or approve changes. | Exceeds authority and corrupts state. | Update only after confirmation from IC/authorized owner. |
+| Chat, task board, and status page show different statuses. | Recipients lose trust and act on stale info. | One primary record, linked broadcasts, sync after every decision. |
+| Closing incident with unowned remaining work. | Failing transactions or improvements are dropped. | Move follow-ups to tracking system with concrete owners and due dates. |
 
-## 13. Checklist cho ba vai trò
+## 13. Checklists for the Three Roles
 
-### Khi bắt đầu nhận vai
+### Upon Assuming the Role
 
-- [ ] Xác nhận với IC ai là Scribe, Timekeeper và Task Tracker; nếu kiêm nhiệm, nêu rõ.
-- [ ] Có incident ID, kênh chính, SEV/trạng thái hiện tại và nguồn metric đáng tin cậy.
-- [ ] Ghi vai IC, TL, Communications Lead, người phê duyệt và operator khi đã được chỉ định.
-- [ ] Đặt mốc checkpoint kỹ thuật, cập nhật stakeholder và điều kiện escalations.
-- [ ] Tạo action tracker có người nhận trách nhiệm, DoD và mốc kiểm tra.
-- [ ] Thống nhất quy ước timestamp/múi giờ và chỗ lưu liên kết bằng chứng.
+- [ ] Confirmed with IC who serves as Scribe, Timekeeper, and Task Tracker; clearly stated if dual-hatted.
+- [ ] Have incident ID, primary channel, current SEV/status, and trusted metric sources.
+- [ ] Logged IC, TL, Communications Lead, approvers, and operator once assigned.
+- [ ] Set technical checkpoint, stakeholder update schedule, and escalation conditions.
+- [ ] Created action tracker with accountable owners, DoDs, and check-in times.
+- [ ] Aligned on timestamp/timezone convention and where evidence links live.
 
-### Trong khi ứng cứu
+### During Response
 
-- [ ] Timeline phân biệt quan sát, giả thuyết, quyết định, hành động, kết quả.
-- [ ] Mốc suy ngược hoặc ghi bổ sung được đánh dấu, có nguồn/độ chắc chắn.
-- [ ] Mọi quyết định quan trọng ghi ai quyết định, vì sao, ai phê duyệt, khi nào kiểm tra lại.
-- [ ] Mọi nhiệm vụ đang hoạt động có một owner, trạng thái, deadline, blocker và DoD.
-- [ ] Change đang chạy có operator, phạm vi, start/end, link ticket và bằng chứng trước/sau.
-- [ ] Timekeeper nhắc các hạn còn hiệu lực và báo IC khi có nguy cơ trễ/escalation.
-- [ ] Communications Lead biết giờ cập nhật kế tiếp và trạng thái đã được xác minh.
-- [ ] Không sao chép dữ liệu nhạy cảm vào kênh có quyền truy cập không phù hợp.
+- [ ] Timeline separates observations, hypotheses, decisions, actions, and outcomes.
+- [ ] Backfilled or addendum entries are marked with source and certainty.
+- [ ] Every key decision records who decided, why, who approved, and when to re-check.
+- [ ] Every active task has one owner, status, deadline, blocker, and DoD.
+- [ ] In-flight changes record operator, scope, start/end, ticket link, and pre/post evidence.
+- [ ] Timekeeper prompts active deadlines and alerts IC to delay/escalation risks.
+- [ ] Communications Lead knows next update time and verified status.
+- [ ] No sensitive data copied into channels with improper access permissions.
 
-### Trước khi bàn giao hoặc đóng
+### Before Handoff or Closure
 
-- [ ] Timeline, decision log và action tracker khớp nhau ở những mốc quan trọng.
-- [ ] Người nhận bàn giao đọc lại các mốc sắp đến, blocker và việc đang chạy.
-- [ ] IC/TL đã xác nhận tiêu chí phục hồi bằng chứng cứ kỹ thuật và nghiệp vụ.
-- [ ] Truyền thông cuối đã được người có quyền xác nhận/phát theo quy trình.
-- [ ] Các action tồn dư đã có owner/hạn ở hệ thống follow-up.
-- [ ] Lịch sử cập nhật, mốc trễ và nguồn chứng cứ đủ để postmortem không đổ lỗi.
+- [ ] Timeline, decision log, and action tracker align on major milestones.
+- [ ] Incoming assignee reads back upcoming deadlines, blockers, and in-flight work.
+- [ ] IC/TL confirmed recovery criteria using technical and business evidence.
+- [ ] Final communications confirmed/sent by authorized roles per procedure.
+- [ ] Residual actions have owners/due dates in the follow-up system.
+- [ ] Update history, delay timestamps, and evidence links suffice for a blameless postmortem.
 
-## 14. Bài tập thực hành và gợi ý đánh giá
+## 14. Practice Exercises and Evaluation Hints
 
-### Bài tập A — Phân loại bản ghi
+### Exercise A — Classifying Entries
 
-Bạn nhận bốn tin nhắn: (1) “Có vẻ release mới làm DB quá tải”; (2) “Metric cho thấy p95 tăng lên 4 giây từ khoảng 09:15”; (3) “IC quyết định ưu tiên tắt feature flag sau khi được kiểm tra”; (4) “Operator tắt flag lúc 09:24, error rate chưa đổi”. Hãy phân loại thành **giả thuyết, quan sát, quyết định, hành động/kết quả** và nêu dữ liệu còn thiếu ở mỗi dòng.
+You receive four messages: (1) "Looks like the new release overloaded the DB"; (2) "Metrics show p95 rose to 4s around 09:15"; (3) "IC decided to prioritize disabling the feature flag after check"; (4) "Operator disabled flag at 09:24, error rate unchanged." Classify into **hypothesis, observation, decision, action/outcome** and identify missing info in each.
 
-*Gợi ý:* (1) là giả thuyết cần TL và trace xác minh; (2) là quan sát có nguồn/cửa sổ metric; (3) là quyết định cần owner, phạm vi, quyền và điều kiện dừng; (4) là hành động có timestamp và kết quả ban đầu, cần link change/metric để kết luận.
+*Hint:* (1) is a hypothesis needing TL and trace verification; (2) is an observation needing metric source/window; (3) is a decision needing owner, scope, approval, and abort conditions; (4) is an action with timestamp and initial outcome, needing change/metric links to conclude.
 
-### Bài tập B — Giải quyết cập nhật trễ
+### Exercise B — Handling Delayed Updates
 
-Status page đã hứa cập nhật **11:00 ICT**. Đến 10:59, TL đang làm thay đổi production và chưa có số liệu mới. Timekeeper nên làm gì?
+Status page promised an update at **11:00 ICT**. At 10:59, the TL is running a production change and has no new figures. What should the Timekeeper do?
 
-*Gợi ý:* Nhắc Communications Lead dùng thông tin đã xác minh, hỏi IC/TL ngắn gọn nếu an toàn, phát cập nhật đúng lịch nêu rõ “chưa có thay đổi đáng kể” nếu đúng thực tế. Nếu không thể phát, báo IC và ghi thời gian trễ cùng giờ hẹn mới; không tự đặt ETA khôi phục.
+*Hint:* Remind Communications Lead to use already verified facts, briefly query IC/TL if safe, and publish on time noting "no significant change" if accurate. If unable to send, alert IC and record delay duration plus new promised time; never invent a recovery ETA.
 
-### Bài tập C — Tìm việc thiếu owner
+### Exercise C — Spotting Unowned Tasks
 
-Trong chat có lời nhắn “cần kiểm tra giao dịch trùng trước khi đóng”. Không ai nhận nhiệm vụ; IC chuẩn bị tuyên bố resolved vì 5xx đã trở về bình thường. Task Tracker cần làm gì?
+Chat contains "need to check duplicate transactions before closing." Nobody claims it; the IC is about to declare resolved because 5xx returned to normal. What must the Task Tracker do?
 
-*Gợi ý:* Ghi một action chưa có owner với DoD là kiểm tra duplicate và tác động nghiệp vụ; báo IC/TL đây là **khoảng trống kiểm chứng** cần xử lý hoặc chấp nhận rủi ro có thẩm quyền. Không tự đóng action cũng không tự thay IC quyết định resolved.
+*Hint:* Log an unassigned action with DoD to check duplicates and business impact; notify IC/TL that this is a **verification gap** needing resolution or authorized risk acceptance. Do not self-close the action or override the IC on resolved status.
 
-### Bài tập D — Tái dựng timeline
+### Exercise D — Reconstructing the Timeline
 
-Log ứng dụng ghi thời gian **03:05 UTC**, dashboard người trực hiển thị **10:06 ICT**, còn Scribe nhập vào tài liệu lúc **10:09 ICT**. Cần lưu những mốc nào?
+Application logs show **03:05 UTC**, the responder's dashboard displays **10:06 ICT**, and the Scribe enters it into the doc at **10:09 ICT**. Which timestamps should be stored?
 
-*Gợi ý:* 03:05 UTC tương đương 10:05 ICT nếu đồng hồ đồng bộ và timestamp có cùng ý nghĩa; 10:06 có thể là thời điểm quan sát trên dashboard, 10:09 là lúc ghi lại. Cần kiểm tra nguồn, độ trễ/cửa sổ lấy mẫu, ghi occurred_at/observed_at/recorded_at phù hợp và đánh dấu giả định thay vì coi mọi giờ là cùng một sự kiện.
+*Hint:* 03:05 UTC equals 10:05 ICT if clocks are synced and meanings match; 10:06 may be dashboard observation time, 10:09 is recording time. Verify sources, metric lag/sampling windows, log `occurred_at`/`observed_at`/`recorded_at` appropriately, and note assumptions rather than collapsing everything into one timestamp.
 
-### Bài tập E — Diễn tập chuyển ca
+### Exercise E — Shift Handoff Drill
 
-Hãy chuẩn bị handoff một phút từ một bản timeline và action tracker thật hoặc giả lập. Người nhận phải đọc lại **hai checkpoint gần nhất, ba blocker quan trọng và các nhiệm vụ còn chờ xác minh**. Tập đo xem có bỏ lỡ bản cập nhật khách hàng hay task nào bị đánh dấu hoàn tất khi chưa đạt DoD không.
+Prepare a one-minute handoff from a real or simulated timeline and action tracker. The recipient must read back **the two nearest checkpoints, three top blockers, and tasks pending verification**. Measure whether any customer update was missed or any task was marked done before meeting its DoD.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Scribe giữ lại điều đã xảy ra và bằng chứng; Timekeeper giữ nhịp các cam kết; Task Tracker bảo đảm mỗi việc có chủ, điều kiện hoàn thành và mốc kiểm tra.** Ba vai trò phục vụ IC, TL, Operator và Communications Lead bằng cách tạo một nguồn sự thật chung, tránh quyết định bị thất lạc và giúp các nhóm phối hợp dưới áp lực. Timeline trung thực, lịch cập nhật rõ và bảng nhiệm vụ kiểm chứng được là nền tảng để **giảm thiểu tác động, xác nhận khôi phục, bàn giao an toàn và học từ sự cố không đổ lỗi**.
+**The Scribe preserves what happened and the evidence; the Timekeeper protects commitment cadences; the Task Tracker ensures every task has an owner, completion criteria, and check-in time.** Together they serve the IC, TL, Operator, and Communications Lead by maintaining one shared source of truth, preventing lost decisions, and enabling teams to coordinate under pressure. An honest timeline, clear update schedule, and verifiable action board form the foundation for **reducing impact, confirming recovery, handing off safely, and learning from incidents without blame**.

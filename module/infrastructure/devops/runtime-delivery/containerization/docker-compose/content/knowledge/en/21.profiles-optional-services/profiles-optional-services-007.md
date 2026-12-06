@@ -1,29 +1,29 @@
-# Tránh xem profile là cơ chế phân quyền hoặc cô lập bảo mật trong Docker Compose
+# Avoid Treating Profiles as Access Control or Security Isolation in Docker Compose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Docker Compose cho phép gắn `profiles` vào service để quyết định **những service nào được đưa vào một lần chạy Compose thông thường**. Đây là công cụ tiện lợi: một stack có API và database luôn cần hoạt động, nhưng công cụ chẩn đoán, giao diện quản trị, job seed dữ liệu hoặc smoke test có thể chỉ cần khi phát triển và kiểm thử.
+Docker Compose lets you attach `profiles` to services to decide **which services are included in a normal Compose run**. This is a convenient feature: a stack with an API and a database always needs to run, whereas diagnostic tools, admin UIs, data-seeding jobs, or smoke tests may only be needed during development and testing.
 
-Chính sự tiện lợi đó tạo ra một hiểu lầm nguy hiểm: *“Service đã nằm trong profile `debug` nên khi không bật profile sẽ được bảo vệ khỏi truy cập hoặc không có rủi ro bảo mật.”* Cách hiểu này sai. **Profile là bộ lọc kích hoạt service trong mô hình Compose, không phải cơ chế xác thực, phân quyền người dùng, tường lửa, chính sách network, quản lý secrets hay biện pháp thu hồi quyền ở runtime.**
+That very convenience creates a dangerous misconception: *"Because the service sits in the `debug` profile, when the profile is off it is protected from access or carries no security risk."* That belief is false. **Profiles are a service-activation filter inside the Compose model—not authentication, user authorization, a firewall, network policy, secrets management, or a runtime privilege-revocation mechanism.**
 
-Trong chương **Profiles và dịch vụ tùy chọn**, bài này tập trung vào ranh giới đó. Sau khi học, bạn có thể:
+Within the **Profiles and Optional Services** chapter, this lesson focuses on that boundary. Afterward, you will be able to:
 
-1. Giải thích tác dụng thực tế của `profiles`, `--profile` và `COMPOSE_PROFILES` đối với các service có và không có profile.
-2. Nhận biết trường hợp **nhắm đích service tường minh** vẫn có thể khởi động service thuộc profile chưa được bật; phân biệt kích hoạt profile với chạy một service cụ thể.
-3. Giải thích vì sao một container đã chạy không tự biến mất hoặc bị thu hồi quyền chỉ vì câu lệnh Compose sau đó không bật profile.
-4. Phân biệt **lựa chọn thành phần để chạy** với **kiểm soát quyền truy cập**, phân đoạn mạng, xuất cổng ra host, cấp secrets và quyền đối với Docker daemon.
-5. Dựng stack thực hành có API luôn bật, HTTP inspector thuộc profile `debug` và smoke test thuộc profile `tests`; kiểm tra từng tình huống bằng `config`, `ps`, `curl` và `exec`.
-6. Xử lý dependency/healthcheck giữa các service có profile, tránh phụ thuộc bắt buộc vào một thành phần tùy chọn đang bị vô hiệu hóa.
-7. Thiết kế quy trình CI, phát triển và vận hành tránh vô tình khởi động công cụ chẩn đoán trên host hoặc môi trường nhạy cảm.
-8. Xây dựng checklist bảo mật cho service debug/admin: authentication, network segmentation, bind port hạn chế, secret grants tối thiểu, không mount Docker socket tùy tiện, logging và quản lý vòng đời.
+1. Explain the actual effect of `profiles`, `--profile`, and `COMPOSE_PROFILES` on profiled and unprofiled services.
+2. Recognize that **explicitly targeting a service** can still start a service belonging to an unactivated profile; distinguish activating a profile from running a specific service.
+3. Explain why an already-running container does not vanish or lose privileges merely because a subsequent Compose command omits the profile.
+4. Distinguish **selecting components to run** from **access control**, network segmentation, host port publishing, secret grants, and Docker daemon privileges.
+5. Build a hands-on stack with an always-on API, an HTTP inspector in the `debug` profile, and a smoke test in the `tests` profile; verify each scenario with `config`, `ps`, `curl`, and `exec`.
+6. Handle dependencies/healthchecks across profiled services, avoiding mandatory dependencies on disabled optional components.
+7. Design CI, development, and operational workflows that avoid accidentally starting diagnostic tools on sensitive hosts or environments.
+8. Build a security checklist for debug/admin services: authentication, network segmentation, restricted port binding, minimal secret grants, avoiding arbitrary Docker socket mounts, logging, and lifecycle management.
 
-> Ví dụ dùng Docker Compose v2 với Linux containers. Cú pháp và chi tiết CLI cần được kiểm tra qua `docker compose version` và `docker compose --help` trên máy đang chạy. Bài không mặc định profile tạo ranh giới cách ly ở Docker Engine hoặc ngăn người có quyền truy cập Docker daemon thao tác container.
+> Examples use Docker Compose v2 with Linux containers. Verify exact syntax and CLI details via `docker compose version` and `docker compose --help` on your host. This lesson does not assume profiles establish an isolation boundary in the Docker Engine or stop anyone with Docker daemon access from manipulating containers.
 
-## 1. `profiles` thật sự làm gì?
+## 1. What Does `profiles` Actually Do?
 
-Không có profile, một service thường là thành phần **luôn được xét để khởi động** trong workflow Compose thông thường. Khi service khai báo `profiles`, nó trở thành một thành phần **tùy chọn đối với những lệnh không yêu cầu profile ấy**, trừ các trường hợp được nhắm đích tường minh hoặc quy tắc lệnh cụ thể.
+Without a profile, a service is normally a component **always considered for startup** in standard Compose workflows. When a service declares `profiles`, it becomes **optional for commands that do not request that profile**, except for explicit service targeting or specific command rules.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -44,90 +44,90 @@ services:
       - tests
 ~~~
 
-Đây chỉ là đoạn YAML giới thiệu **quy tắc kích hoạt**, không phải stack bảo mật hoặc ứng dụng hoàn chỉnh. Trong mô hình này:
+This YAML snippet only introduces **activation rules**, not a secure stack or complete application. In this model:
 
-- `api` không có `profiles`: được lựa chọn theo mặc định.
-- `inspector` có profile `debug`: không tự chạy khi `up` mặc định trên project mới chưa có container.
-- `smoke` có profile `tests`: cũng không tự chạy nếu không bật profile hoặc nhắm đích cụ thể.
+- `api` has no `profiles`: selected by default.
+- `inspector` has the `debug` profile: does not auto-run on default `up` in a fresh project with no existing containers.
+- `smoke` has the `tests` profile: also does not auto-run unless the profile is enabled or it is explicitly targeted.
 
-Khi chạy:
+When running:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Compose lựa chọn các service không có profile (ở đây là `api`) theo mô hình hiệu lực của lần gọi đó.
+Compose selects unprofiled services (here `api`) according to the effective model of that invocation.
 
-Khi chạy:
+When running:
 
 ~~~bash
 docker compose --profile debug up -d
 ~~~
 
-Compose xét `api` và `inspector`. Nó **không cần** chạy `smoke` chỉ vì có profile debug.
+Compose evaluates `api` and `inspector`. It **does not need** to run `smoke` just because the `debug` profile is set.
 
-Khi chạy:
+When running:
 
 ~~~bash
 docker compose --profile debug --profile tests up -d
 ~~~
 
-Cả hai profile `debug` và `tests` đều được kích hoạt. Với ví dụ giả định trên, điều này có thể khiến **job smoke cũng được khởi động** nếu bạn dùng `up` cho toàn bộ project; các job chạy một lần cần được thiết kế/điều phối phù hợp. Do đó, bật “tất cả profile” không phải thao tác vô hại.
+Both `debug` and `tests` profiles are activated. With the hypothetical example above, this can cause **the smoke job to run too** if you invoke `up` for the whole project; one-shot jobs must be designed/orchestrated appropriately. Hence, enabling "all profiles" is not a harmless operation.
 
-### Sơ đồ ý định khởi động
+### Startup Intent Diagram
 
 ~~~mermaid
 flowchart LR
     C["compose.yaml"]
-    A["api<br/>không profile"]
+    A["api<br/>no profile"]
     D["inspector<br/>profile debug"]
     T["smoke<br/>profile tests"]
     C --> A
     C --> D
     C --> T
-    P0["up -d<br/>không profile"] --> A
+    P0["up -d<br/>no profile"] --> A
     P1["--profile debug up -d"] --> A
     P1 --> D
     P2["--profile tests ..."] --> A
     P2 --> T
 ~~~
 
-Sơ đồ thể hiện **service được chọn trong lần gọi Compose**, không phải một ACL runtime. Cùng một file YAML có thể dẫn đến những tập service khởi động khác nhau, nhưng những service được khởi động vẫn chịu các quyền và kết nối đã khai báo trong cấu hình của chính chúng.
+The diagram illustrates **which services are selected during a Compose invocation**, not a runtime ACL. The same YAML file can produce different sets of started services, yet started services still carry all permissions and connectivity declared in their own definitions.
 
-## 2. Các con đường kích hoạt service thuộc profile
+## 2. Pathways That Activate a Profiled Service
 
-### 2.1. Bật bằng `--profile`
+### 2.1. Enabling via `--profile`
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose --profile debug up -d
 docker compose --profile tests run --rm -T smoke
 ~~~
 
-Cờ `--profile` có thể lặp lại để bật nhiều profile:
+The `--profile` flag can be repeated to enable multiple profiles:
 
 ~~~bash
 docker compose --profile debug --profile tests config
 ~~~
 
-Bật một profile không có nghĩa mọi service khác trong project tự bị cấm truy cập; các service không gắn profile vẫn nằm trong phạm vi các lệnh thích hợp.
+Enabling a profile does not automatically forbid access to other services in the project; unprofiled services remain within scope of applicable commands.
 
-### 2.2. Bật bằng biến `COMPOSE_PROFILES`
+### 2.2. Enabling via the `COMPOSE_PROFILES` Variable
 
-Trong Bash/Linux/macOS/WSL:
+In Bash/Linux/macOS/WSL:
 
 ~~~bash
 COMPOSE_PROFILES=debug docker compose up -d
 ~~~
 
-Có thể dùng danh sách profile phân tách bằng dấu phẩy theo cách Compose hỗ trợ:
+You can supply a comma-separated list of profiles as supported by Compose:
 
 ~~~bash
 COMPOSE_PROFILES=debug,tests docker compose config
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:COMPOSE_PROFILES = "debug"
@@ -135,53 +135,53 @@ docker compose up -d
 Remove-Item Env:COMPOSE_PROFILES
 ~~~
 
-**`COMPOSE_PROFILES` là một biến cấu hình hành vi Compose, không phải mật khẩu hoặc quyền truy cập.** Bất kỳ người vận hành hay tiến trình CI có thể gọi Compose với môi trường/cờ tương ứng khi đã có quyền điều khiển Docker Engine. Không lưu một “secret profile name” rồi hy vọng bảo vệ được admin service.
+**`COMPOSE_PROFILES` is a Compose behavior configuration variable, not a password or access permission.** Any operator or CI process able to invoke Compose with the corresponding environment/flag can do so once they have control over the Docker Engine. Do not store a "secret profile name" hoping to protect an admin service.
 
-Khi tìm nguyên nhân debug service bất ngờ xuất hiện, nhớ kiểm tra **môi trường của terminal/runner**, flag `--profile` và tùy chọn Compose của lần gọi đó.
+When investigating why a debug service appeared unexpectedly, remember to inspect **the terminal/runner environment**, `--profile` flags, and Compose options used in that invocation.
 
-### 2.3. Nhắm đích service tường minh — trường hợp dễ gây bất ngờ
+### 2.3. Explicitly Targeting a Service — The Surprising Case
 
-Trong Docker Compose v2, khi một service có profile được **nhắm đích trực tiếp**, chẳng hạn:
+In Docker Compose v2, when a profiled service is **explicitly targeted**, such as:
 
 ~~~bash
 docker compose up -d inspector
 ~~~
 
-Compose cho phép thực thi service `inspector` dù người gọi **không** thêm `--profile debug`. Các dependency được khai báo của target cũng được xét theo quy tắc dependency, nhưng điều đó không tự kích hoạt mọi service “anh em” chỉ vì chúng cùng profile.
+Compose allows executing `inspector` even though the caller **did not** pass `--profile debug`. Declared dependencies of the target are also evaluated per dependency rules, though doing so does not automatically activate "sibling" services merely for sharing the same profile.
 
-Tương tự, một job test thuộc profile có thể được chạy trực tiếp:
+Likewise, a profiled test job can be run directly:
 
 ~~~bash
 docker compose run --rm -T smoke
 ~~~
 
-Điều này giúp người phát triển dùng công cụ on-demand rất tiện. Nhưng nó cũng chứng minh một điều: **profile không phải rào chắn cấm thực thi service**.
+This gives developers convenient on-demand tools. Yet it proves one thing: **profiles are not a barrier forbidding service execution**.
 
-| Câu lệnh | Tác dụng điển hình trên project mới | Kết luận về bảo mật |
+| Command | Typical effect on a fresh project | Security conclusion |
 |---|---|---|
-| `docker compose up -d` | Chọn service không profile; không tự chọn debug/test. | Chỉ là mặc định lựa chọn service. |
-| `docker compose --profile debug up -d` | Chọn service mặc định và service profile debug. | Không có kiểm tra danh tính hay quyền riêng cho debug. |
-| `docker compose up -d inspector` | Nhắm đích inspector, ngay cả khi không bật profile debug. | Bật service không yêu cầu “mật khẩu profile”. |
-| `docker compose run --rm -T smoke` | Chạy service smoke được nhắm đích. | Tên profile không cấm người có quyền Compose tạo container. |
-| `COMPOSE_PROFILES=debug docker compose up -d` | Bật debug qua môi trường shell. | Môi trường là input cấu hình, không phải credential. |
-| `docker compose --profile debug --profile tests up -d` | Có thể chạy cả công cụ debug và job test. | Phải kiểm soát các thành phần nào thực sự được chạy. |
+| `docker compose up -d` | Selects unprofiled services; does not auto-select debug/test. | Merely a service-selection default. |
+| `docker compose --profile debug up -d` | Selects default services and `debug`-profile services. | No identity check or separate authorization for debug. |
+| `docker compose up -d inspector` | Targets `inspector` directly, even without enabling `debug`. | Starting the service requires no "profile password." |
+| `docker compose run --rm -T smoke` | Runs the targeted `smoke` service. | Profile name does not stop anyone with Compose rights from creating the container. |
+| `COMPOSE_PROFILES=debug docker compose up -d` | Enables debug via shell environment. | Environment is config input, not a credential. |
+| `docker compose --profile debug --profile tests up -d` | Can run both debug tools and test jobs. | Must control which components actually run. |
 
-**Chú ý:** Trạng thái của project **đã từng chạy** khác với project mới. Một inspector đã được tạo/khởi động ở lần trước không nhất thiết tự bị dừng khi bạn bỏ `--profile debug` ở lần gọi `up` tiếp theo. Không coi “bỏ profile khỏi command” là thao tác vô hiệu hóa runtime an toàn. Muốn dừng phải thao tác tường minh và kiểm tra lại container thật.
+**Attention:** The state of a **previously run** project differs from a fresh project. An `inspector` created/started earlier does not necessarily stop automatically when you omit `--profile debug` on the next `up` invocation. Never treat "omitting a profile from the command" as a safe runtime deactivation step. To stop it, act explicitly and verify live containers.
 
-## 3. Vì sao profile không phải cơ chế phân quyền?
+## 3. Why Are Profiles Not an Access Control Mechanism?
 
-Phân quyền cần trả lời các câu hỏi như:
+Access control must answer questions such as:
 
-- Người/ứng dụng nào được phép khởi động service?
-- Người dùng nào được phép truy cập HTTP endpoint `/admin`?
-- Tiến trình nào được đọc file token hoặc credential database?
-- Container nào được mở kết nối tới DB hoặc Docker socket?
-- Ai được phép xóa dữ liệu trên volume?
-- Làm sao ghi lại/audit một thao tác quản trị?
+- Which users/applications are permitted to start a service?
+- Which users are permitted to access the HTTP `/admin` endpoint?
+- Which processes may read token files or database credentials?
+- Which containers may open connections to the DB or Docker socket?
+- Who is allowed to delete data on a volume?
+- How is an administrative action logged/audited?
 
-`profiles` **không giải quyết** các câu hỏi đó. Nó chỉ phân nhóm service để công cụ Compose quyết định đưa service vào hoạt động như thế nào.
+`profiles` **answers none** of those questions. It only groups services so the Compose tool knows how to include them in an invocation.
 
-### Một ví dụ sai tư duy
+### A Flawed Security Mindset Example
 
 ~~~yaml
 services:
@@ -195,35 +195,35 @@ services:
       ADMIN_PASSWORD: "replace-with-real-secret"
 ~~~
 
-Mẫu này có nhiều rủi ro:
+This pattern has multiple risks:
 
-1. `profiles: [debug]` không xác thực người truy cập cổng 9000.
-2. `ports: ["9000:9000"]` có thể publish ra nhiều interface host theo cấu hình Docker, không phải chỉ loopback.
-3. Credential plaintext trong YAML/environment có thể lộ qua source control, cấu hình hiệu lực hoặc thông tin runtime.
-4. Người có quyền Docker/Compose có thể chạy `docker compose up admin` trực tiếp.
-5. Nếu container đã được khởi động, việc profile không được bật ở một lệnh sau đó **không tự bảo vệ cổng đang mở**.
+1. `profiles: [debug]` does not authenticate visitors to port 9000.
+2. `ports: ["9000:9000"]` may publish across multiple host interfaces depending on Docker configuration, not just loopback.
+3. Plaintext credentials in YAML/environment can leak via source control, rendered effective configs, or runtime inspection.
+4. Anyone with Docker/Compose access can run `docker compose up admin` directly.
+5. Once the container is started, omitting the profile in a later command **does not protect the open port**.
 
-Image `example/admin-ui:dev` chỉ minh họa, không phải image được bảo đảm tồn tại. Đây là ví dụ **cần sửa**, không phải công thức triển khai.
+The `example/admin-ui:dev` image is illustrative only, not a guaranteed existing image. This is an example **to fix**, not a deployment recipe.
 
-### Ma trận cơ chế và trách nhiệm
+### Mechanism and Responsibility Matrix
 
-| Cơ chế | Thực sự kiểm soát điều gì? | Có phải `profiles` làm thay được không? |
+| Mechanism | What does it actually control? | Can `profiles` replace it? |
 |---|---|---|
-| `profiles` | Lựa chọn service theo invocation Compose. | Đây chính là chức năng của profile. |
-| HTTP authentication/authorization | Ai được xem hoặc thực hiện thao tác quản trị. | **Không.** |
-| `ports` + host IP | Cổng container được publish lên địa chỉ host nào. | **Không.** |
-| `networks`, firewall/policy | Service nào có phạm vi kết nối trực tiếp, route nào được phép. | **Không.** |
-| `secrets` grant theo service | Container nào được cấp file secret trong mô hình Compose. | **Không.** |
-| Quyền Docker socket/daemon | Ai có thể tạo, exec, inspect, kill container và điều khiển tài nguyên. | **Không.** |
-| `user`, capabilities, `security_opt` | Hạn chế một số quyền ở tầng tiến trình/container. | **Không.** |
-| Audit/logging | Ghi nhận ai thay đổi gì và sự cố nào đã xảy ra. | **Không.** |
-| Separate project/daemon/host | Phân tách tài nguyên và phạm vi vận hành theo kiến trúc. | **Không.** |
+| `profiles` | Service selection per Compose invocation. | This is what profiles actually do. |
+| HTTP authentication/authorization | Who can view or perform administrative actions. | **No.** |
+| `ports` + host IP | Which host IP addresses container ports are published on. | **No.** |
+| `networks`, firewalls/policies | Which services have direct connectivity paths, which routes are permitted. | **No.** |
+| Per-service `secrets` grants | Which containers receive a secret file in the Compose model. | **No.** |
+| Docker socket/daemon permissions | Who can create, exec, inspect, kill containers, and control resources. | **No.** |
+| `user`, capabilities, `security_opt` | Restricting certain privileges at the process/container layer. | **No.** |
+| Audit/logging | Recording who changed what and which incidents occurred. | **No.** |
+| Separate project/daemon/host | Architecturally isolating resources and operational scope. | **No.** |
 
-Profile chỉ nên là **công cụ tối ưu ergonomics/chi phí/trải nghiệm môi trường**, không phải thành phần chủ lực của mô hình bảo vệ.
+Profiles should serve solely as an **ergonomics/cost/environment-experience optimization**, not a primary pillar of a defense model.
 
-## 4. Profile không tạo network isolation
+## 4. Profiles Do Not Create Network Isolation
 
-Hai service có thể nằm trong hai profile khác nhau nhưng vẫn sử dụng **cùng một network** khi chúng được khởi động:
+Two services can belong to different profiles and still use **the same network** when started:
 
 ~~~yaml
 services:
@@ -243,40 +243,40 @@ networks:
   backend:
 ~~~
 
-Nếu inspector được chạy, nó có thể có kết nối mạng trực tiếp và phân giải tên service API trên network `backend`. Profile `debug` không tạo network riêng và không chặn DNS.
+When `inspector` runs, it has direct network connectivity and resolves the API service name on the `backend` network. The `debug` profile creates no isolated network and does not block DNS.
 
-Cũng phải phân biệt **network access** và **quyền nghiệp vụ**: inspector có thể gọi `http://api:8000` nếu cả hai chia sẻ network và API lắng nghe phù hợp, nhưng API đúng thiết kế vẫn phải kiểm tra authentication/authorization khi request truy cập dữ liệu nhạy cảm.
+Also distinguish **network access** from **business authorization**: `inspector` may reach `http://api:8000` if both share a network and the API listens there, yet a properly designed API must still enforce authentication/authorization on requests touching sensitive data.
 
-### Vì sao không nên gắn tool admin vào mọi network?
+### Why Should Admin Tools Not Be Attached to Every Network?
 
-Một service debug có quyền truy cập cả network `front` và `back` thường có thể chạm nhiều đích hơn mức cần thiết. Ví dụ mô hình:
+A debug service with access to both `front` and `back` networks can often reach more targets than necessary. Example topology:
 
 ~~~mermaid
 flowchart LR
-    Host["Máy host<br/>127.0.0.1:9090"]
+    Host["Host machine<br/>127.0.0.1:9090"]
     subgraph Front["Network front"]
       Gate["gateway"]
       APIFront["api"]
       Debug["inspector<br/>profile debug"]
     end
     subgraph Back["Network back"]
-      APIBack["api<br/>cùng service"]
+      APIBack["api<br/>same service"]
       DB["database"]
     end
-    Host -->|"Port host nếu được publish"| Debug
-    Debug -->|"Có thể gọi API"| APIFront
+    Host -->|"Host port if published"| Debug
+    Debug -->|"Can call API"| APIFront
     Gate --> APIFront
     APIFront --- APIBack
     APIBack --> DB
 ~~~
 
-Trong ví dụ này, inspector chỉ cần ở `front` nếu nó quan sát API. **Không tự gắn inspector vào `back`** và không cấp DB password trừ khi công việc thực sự yêu cầu. Nếu inspector cần query DB để chẩn đoán, hãy áp dụng authentication, quyền SQL tối thiểu, thời hạn truy cập và quy trình phê duyệt phù hợp.
+In this example, `inspector` only needs to be on `front` if it inspects the API. **Do not automatically attach `inspector` to `back`** and do not grant DB passwords unless the job truly requires it. If `inspector` must query the DB for diagnostics, enforce authentication, minimal SQL privileges, time-bounded access, and proper approval workflows.
 
-`internal: true` trên một network, firewalls và segmentation có thể giúp giới hạn một số đường kết nối, nhưng chúng cũng không thay thế kiểm soát quyền ở tầng ứng dụng.
+`internal: true` on a network, firewalls, and segmentation can help limit certain connection paths, yet they also do not replace application-layer access controls.
 
-## 5. Profile không cấp hoặc thu hồi runtime secrets
+## 5. Profiles Do Not Grant or Revoke Runtime Secrets
 
-Giả sử file Compose có hai secret:
+Suppose a Compose file defines a secret:
 
 ~~~yaml
 services:
@@ -288,38 +288,38 @@ services:
   inspector:
     image: example/inspector:dev
     profiles: ["debug"]
-    # Không khai báo secrets
+    # No secrets declared
 
 secrets:
   app_token:
     file: ./secrets/app_token.txt
 ~~~
 
-Khi inspector được chạy, việc nó có profile `debug` **không cấp** secret `app_token` cho container. Ngược lại, service API có grant rõ ràng qua `services.api.secrets` nên được mount file secret theo cơ chế Compose.
+When `inspector` runs, having the `debug` profile **does not grant** the `app_token` secret to the container. Conversely, the `api` service has an explicit grant via `services.api.secrets`, so it receives the secret file mount per Compose rules.
 
-Những điều cần phân biệt:
+Key distinctions:
 
-- Top-level `secrets` xác định **nguồn**; `services.<service>.secrets` xác định **service được cấp**.
-- `profiles` không đọc nội dung secret để xác thực người vận hành.
-- Khi cấp secret cho service debug, container đó sẽ nhận secret theo quyền grant **mỗi khi nó được khởi động**; profile không giảm tác động rò rỉ.
-- Secret file trong Compose local thường được gắn theo khả năng implementation và có thể có backing file trên host; không mặc định có vault mã hóa hoặc rotation tự động.
-- Người có đặc quyền điều khiển Docker daemon/container có phạm vi kiểm soát lớn hơn service user thông thường. **Không dùng profile như cách chống lại người đã có toàn quyền với Docker Engine**.
+- Top-level `secrets` defines the **source**; `services.<service>.secrets` defines **which service receives the grant**.
+- `profiles` does not read secret contents to authenticate operators.
+- When a secret is granted to a debug service, that container receives the secret per its grant **every time it starts**; profiles do not reduce leak impact.
+- Secret files in local Compose are typically attached per implementation behavior and may rely on a backing file on the host; do not assume encrypted vaults or automatic rotation.
+- Anyone with privileges to control the Docker daemon/containers holds broader control than an ordinary service user. **Never use profiles as a defense against someone who already has full Docker Engine privileges.**
 
-Tương tự, một service nằm trong profile `debug` vẫn có thể mount named volume hoặc bind mount nhạy cảm nếu Compose khai báo như vậy. Việc service “bị tắt theo mặc định” không phải biện pháp bảo vệ dữ liệu khi bất kỳ ai có quyền thực thi nó.
+Similarly, a service in the `debug` profile can still mount sensitive named volumes or bind mounts if Compose declares them. Being "off by default" does not protect data when anyone can execute it.
 
-## 6. Lab tái tạo: API mặc định, inspector tùy chọn và smoke test
+## 6. Reproducible Lab: Default API, Optional Inspector, and Smoke Test
 
-Chúng ta dựng một project phát triển nhỏ, cố ý có những dấu hiệu trực quan:
+We build a small development project with clear observable markers:
 
-- `api`: luôn được chọn theo mặc định; Python HTTP server trả `/healthz`, `/api` và `/data`; dùng named volume và được cấp một **secret dummy**.
-- `inspector`: service chẩn đoán thuộc profile `debug`; chạy HTTP server chỉ phục vụ trang văn bản **không nhạy cảm**, publish host port trên loopback; tham gia cùng network với API nhưng **không** được cấp secret API.
-- `smoke`: job thuộc profile `tests`, kiểm tra API qua tên service trong network Compose; không cần publish port ra host.
-- `appnet`: network chung cho các service khi chúng được chạy.
-- `app_data`: named volume để minh họa dữ liệu bền vững độc lập với profile.
+- `api`: always selected by default; Python HTTP server serving `/healthz`, `/api`, and `/data`; uses a named volume and is granted a **dummy secret**.
+- `inspector`: diagnostic service in the `debug` profile; runs an HTTP server serving only a **non-sensitive** text page, publishes a host port on loopback; joins the same network as the API yet is **not** granted the API secret.
+- `smoke`: job in the `tests` profile, checking the API by service name on the Compose network; needs no host-published port.
+- `appnet`: shared network for the services when running.
+- `app_data`: named volume illustrating persistent data independent of profiles.
 
-**Mục tiêu bảo mật của lab không phải tạo một admin server an toàn.** Lab cho thấy một công cụ trong profile debug vẫn có thể được khởi động và truy cập mạng khi người dùng Compose yêu cầu; file diagnostic phục vụ qua HTTP được giới hạn ở nội dung vô hại.
+**The security goal of this lab is not to build a hardened admin server.** The lab shows that a tool in the debug profile can still be started and reach the network whenever a Compose user asks; the diagnostic file served over HTTP is restricted to harmless content.
 
-### 6.1. Cấu trúc project
+### 6.1. Project Structure
 
 ~~~text
 profile-security-lab/
@@ -333,7 +333,7 @@ profile-security-lab/
     └── api_token.txt
 ~~~
 
-Tạo thư mục và **secret dummy chỉ dùng cho lab** trên Bash/Linux/macOS/WSL:
+Create the directories and **lab-only dummy secret** in Bash/Linux/macOS/WSL:
 
 ~~~bash
 mkdir -p diag secrets
@@ -342,16 +342,16 @@ printf '%s\n' 'dummy-token-not-for-production' > secrets/api_token.txt
 chmod 600 secrets/api_token.txt
 ~~~
 
-Trên PowerShell, có thể tạo hai file nội dung tương tự bằng editor và cấu hình ACL phù hợp; lệnh `chmod` ở trên dành cho môi trường POSIX.
+In PowerShell, create both files with similar contents using an editor and configure appropriate ACLs; the `chmod` command above is for POSIX environments.
 
-File `.gitignore`:
+`.gitignore` file:
 
 ~~~gitignore
 secrets/
 .env.local
 ~~~
 
-File `.env` chứa **chỉ cấu hình không nhạy cảm**:
+`.env` file containing **only non-sensitive configuration**:
 
 ~~~dotenv
 API_PORT=8080
@@ -359,9 +359,9 @@ DEBUG_PORT=9090
 APP_MODE=development
 ~~~
 
-**Không đưa token thật vào Git, lịch sử shell hoặc file `diag/index.html`.** Quy tắc ignore không tự mã hóa file nguồn trên host.
+**Never put real tokens into Git, shell history, or `diag/index.html`.** Ignore rules do not automatically encrypt source files on the host.
 
-### 6.2. File `app.py`
+### 6.2. `app.py` File
 
 ~~~python
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -371,7 +371,7 @@ import os
 TOKEN = Path("/run/secrets/api_token")
 DATA = Path("/state/data.txt")
 
-# Chứng minh API được mount một secret dummy, KHÔNG đưa nội dung vào HTTP/log.
+# Proves the API mounts a dummy secret; NEVER expose its contents over HTTP/logs.
 if not TOKEN.is_file() or TOKEN.stat().st_size == 0:
     raise RuntimeError("required secret file is missing or empty")
 
@@ -412,9 +412,9 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Trong lab, file secret chỉ được kiểm tra **tồn tại và không rỗng**; server **không xác thực token trên các endpoint HTTP**. Vì vậy đây **không phải API production an toàn**. Khi xây dựng ứng dụng thật, ứng dụng phải thực sự kiểm tra authentication/authorization trên endpoint nhạy cảm, giới hạn dữ liệu và không dựa vào việc token được mount là bằng chứng người gọi HTTP có quyền.
+In this lab, the secret file is only checked to **exist and be non-empty**; the server **does not authenticate tokens on HTTP endpoints**. Therefore this is **not a secure production API**. When building a real application, the app must actually enforce authentication/authorization on sensitive endpoints, scope data, and never treat a mounted token as proof that an HTTP caller is authorized.
 
-### 6.3. File `compose.yaml`
+### 6.3. `compose.yaml` File
 
 ~~~yaml
 name: profile-security-lab
@@ -491,21 +491,21 @@ secrets:
     file: ./secrets/api_token.txt
 ~~~
 
-**Đọc đúng từng quyết định:**
+**Reading each decision accurately:**
 
-| Service | Profile | Network | Port publish | Secret grant | Vai trò |
+| Service | Profile | Network | Port publish | Secret grant | Role |
 |---|---|---|---|---|---|
-| `api` | Không có | `appnet` | `127.0.0.1:8080 → 8000` theo default env | `api_token` | API chính, luôn được xét khi `up` thông thường. |
-| `inspector` | `debug` | `appnet` | `127.0.0.1:9090 → 9000` theo default env | Không | Diagnostic HTTP chỉ có file demo. |
-| `smoke` | `tests` | `appnet` | Không | Không | Job kiểm tra HTTP nội bộ. |
+| `api` | None | `appnet` | `127.0.0.1:8080 → 8000` per default env | `api_token` | Main API, always evaluated on normal `up`. |
+| `inspector` | `debug` | `appnet` | `127.0.0.1:9090 → 9000` per default env | None | Diagnostic HTTP serving only demo file. |
+| `smoke` | `tests` | `appnet` | None | None | Internal HTTP check job. |
 
-`inspector` và `api` có mạng chung, nên inspector có thể truy cập `http://api:8000` khi chạy. Nhưng inspector không nhận file `/run/secrets/api_token` do không được grant. **Đây là hai quyết định độc lập: network membership và secret grant.**
+`inspector` and `api` share a network, so `inspector` can reach `http://api:8000` when running. Yet `inspector` does not receive `/run/secrets/api_token` because it has no grant. **These are two independent decisions: network membership and secret grants.**
 
-Port inspector bind trên `127.0.0.1` thay vì wildcard để giảm phạm vi host access của lab. Đây vẫn **không phải lớp authentication**; các process có quyền phù hợp trên host có thể truy cập loopback, và cách Docker thực thi bind/routing còn phụ thuộc platform và phiên bản Engine. Không biến cách bind loopback thành phương án duy nhất bảo vệ admin UI thật.
+The `inspector` port binds `127.0.0.1` instead of a wildcard to limit host access scope in the lab. This is still **not an authentication layer**; appropriately privileged processes on the host can reach loopback, and how Docker enforces binding/routing also depends on platform and Engine version. Never rely on loopback binding as the sole protection for a real admin UI.
 
-### 6.4. Kiểm tra cấu hình
+### 6.4. Checking Configuration
 
-Từ thư mục `profile-security-lab`:
+From the `profile-security-lab` directory:
 
 ~~~bash
 docker compose version
@@ -514,22 +514,22 @@ docker compose config --profiles
 docker compose config
 ~~~
 
-`config --profiles` hỗ trợ liệt kê tên profile được khai báo trong mô hình trên những phiên bản CLI tương ứng. Với lab, hai profile là `debug` và `tests`.
+`config --profiles` lists profile names declared in the model on supporting CLI versions. For the lab, the two profiles are `debug` and `tests`.
 
-**Không hiểu nhầm output của `config` với service đang chạy.** Lệnh `config` có thể cho thấy định nghĩa của service có profile dù chúng chưa có container. Để xác minh runtime, dùng `docker compose ps -a` và `docker ps` theo đúng project/daemon.
+**Do not confuse `config` output with running services.** `config` can display definitions of profiled services even when they have no containers yet. To verify runtime, use `docker compose ps -a` and `docker ps` for the right project/daemon.
 
-Khi cần kiểm tra mô hình hiệu lực cho một invocation khác:
+To validate the effective model for another invocation:
 
 ~~~bash
 docker compose --profile debug config -q
 docker compose --profile debug --profile tests config -q
 ~~~
 
-Cả hai lệnh đều kiểm tra mô hình, không tự khởi động hay cấp thêm quyền Docker.
+Both commands validate the model without starting containers or granting extra Docker privileges.
 
-### 6.5. Thực hành 1 — chỉ `up` mặc định
+### 6.5. Exercise 1 — Default `up` Only
 
-Trên project mới chưa có container:
+On a fresh project with no existing containers:
 
 ~~~bash
 docker compose up -d
@@ -537,9 +537,9 @@ docker compose ps -a
 docker compose logs --tail=50 api
 ~~~
 
-Kỳ vọng chỉ `api` được khởi động, còn `inspector` và `smoke` chưa được chọn tự động.
+Expect only `api` to start, while `inspector` and `smoke` are not selected automatically.
 
-Thử từ host:
+Test from the host:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/healthz
@@ -547,15 +547,15 @@ curl -i http://127.0.0.1:8080/api
 curl -i http://127.0.0.1:8080/data
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- `/healthz` trả HTTP `200` với body `ready`.
-- `/api` trả HTTP `200` với body `api-ok`.
-- `/data` trả HTTP `200` với body `persisted-demo-data` từ named volume.
+- `/healthz` returns HTTP `200` with body `ready`.
+- `/api` returns HTTP `200` with body `api-ok`.
+- `/data` returns HTTP `200` with body `persisted-demo-data` from the named volume.
 
-Ở bước này, `http://127.0.0.1:9090/` **không có inspector được Compose khởi động để phục vụ** trong một project mới sạch. Nhưng việc connection tới port 9090 bị từ chối **không chứng minh profile là biện pháp bảo mật**: nếu một process khác chiếm port đó, nó còn có thể phản hồi; nếu operator bật inspector, endpoint sẽ xuất hiện.
+At this step, `http://127.0.0.1:9090/` **has no `inspector` started by Compose to serve it** in a clean project. However, a refused connection on port 9090 **does not prove profiles are a security measure**: if another process occupies that port, it can still respond; if an operator turns on `inspector`, the endpoint appears.
 
-### 6.6. Thực hành 2 — bật profile debug
+### 6.6. Exercise 2 — Enable the `debug` Profile
 
 ~~~bash
 docker compose --profile debug up -d
@@ -563,44 +563,44 @@ docker compose --profile debug ps -a
 docker compose port inspector 9000
 ~~~
 
-Lệnh `port inspector 9000` tra host binding của **cổng bên trong container là 9000**. Với `DEBUG_PORT=9090` và cấu hình lab, output kỳ vọng có dạng:
+`port inspector 9000` queries the host binding for **container port 9000**. With `DEBUG_PORT=9090` and the lab config, the expected output looks like:
 
 ~~~text
 127.0.0.1:9090
 ~~~
 
-Thử:
+Test:
 
 ~~~bash
 curl -i http://127.0.0.1:9090/
 ~~~
 
-Kỳ vọng HTTP `200` cùng nội dung file:
+Expect HTTP `200` with the file content:
 
 ~~~text
 inspector-demo-no-sensitive-data
 ~~~
 
-Đây là **HTTP server không có authentication** đang chạy, chỉ khác là dữ liệu được phục vụ trong lab không nhạy cảm. Nếu thay thư mục `./diag` bằng log, backup hoặc config chứa secrets, cùng một cơ chế có thể làm lộ dữ liệu. *Profile debug không tự bảo vệ nội dung được mount.*
+This is an **unauthenticated HTTP server** running; the only difference is that the data served in the lab is non-sensitive. If you replaced `./diag` with logs, backups, or configs containing secrets, the exact same mechanism would expose data. *The `debug` profile does not protect mounted content.*
 
-### 6.7. Thực hành 3 — inspector dùng network API nhưng không có secret
+### 6.7. Exercise 3 — `inspector` Uses the API Network Without Having the Secret
 
-Khi inspector đang chạy:
+While `inspector` is running:
 
 ~~~bash
 docker compose exec -T inspector python -c \
   "import urllib.request; print(urllib.request.urlopen('http://api:8000/api', timeout=5).read().decode().strip())"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 api-ok
 ~~~
 
-Điều đó chứng minh inspector truy cập API bằng DNS service `api` trên `appnet`. Profile không chặn kết nối này.
+This proves `inspector` reaches the API via service DNS `api` on `appnet`. Profiles do not block this connection.
 
-Thử kiểm tra **không lộ nội dung secret**:
+Check **without exposing secret contents**:
 
 ~~~bash
 docker compose exec -T api sh -c \
@@ -610,91 +610,91 @@ docker compose exec -T inspector sh -c \
   'test ! -e /run/secrets/api_token && echo "inspector has no API secret mount"'
 ~~~
 
-Đây là kết quả mong đợi theo cấu hình grant: API có file secret, inspector không có file ấy. **Nhưng không được suy ra** inspector có quyền admin chỉ vì gọi được API, hoặc ngược lại API không cần authentication vì inspector không có secret. Ranh giới secret mount chỉ là một phần của mô hình bảo vệ.
+This matches the grant configuration: API has the secret file, `inspector` does not. **Yet you must not infer** that `inspector` has admin rights just because it can reach the API, nor conversely that the API needs no authentication because `inspector` lacks the secret. Secret mount boundaries are only one part of a defense model.
 
-Không dùng `cat /run/secrets/api_token` hoặc `printenv` đầy đủ làm thao tác debug thông thường; giá trị có thể bị ghi vào terminal logs hoặc CI artifacts.
+Never run `cat /run/secrets/api_token` or full `printenv` as a routine debugging action; values can be captured into terminal logs or CI artifacts.
 
-### 6.8. Thực hành 4 — chạy service thuộc profile mà không bật `--profile`
+### 6.8. Exercise 4 — Running a Profiled Service Without `--profile`
 
-Dừng inspector để thấy tác dụng của target tường minh:
+Stop `inspector` to observe explicit targeting:
 
 ~~~bash
 docker compose stop inspector
 docker compose ps -a
 ~~~
 
-Bây giờ gọi trực tiếp:
+Now invoke it directly:
 
 ~~~bash
 docker compose up -d inspector
 docker compose ps -a
 ~~~
 
-Kỳ vọng inspector được khởi động lại dù bạn không truyền `--profile debug`, vì chính service ấy được **nhắm đích**. Nếu `api` là dependency chưa sẵn sàng, Compose còn xét điều kiện `service_healthy` của nó.
+Expect `inspector` to restart even though you did not pass `--profile debug`, because that service itself was **explicitly targeted**. If its `api` dependency is not ready yet, Compose also evaluates its `service_healthy` condition.
 
-Một người có quyền chạy Compose có thể làm điều này; profile **không hỏi mật khẩu** hoặc thực hiện kiểm tra người dùng riêng. Những service **khác** cùng profile không tự động được chạy chỉ vì bạn nhắm đích inspector.
+Anyone permitted to run Compose can do this; profiles **never ask for a password** or perform separate user checks. **Other** services in the same profile do not start automatically just because you targeted `inspector`.
 
-### 6.9. Thực hành 5 — smoke test profile `tests`
+### 6.9. Exercise 5 — Smoke Test in Profile `tests`
 
-Job `smoke` thuộc profile `tests` và không cần được bật thường trực. Gọi:
+The `smoke` job belongs to the `tests` profile and does not need to run permanently. Run:
 
 ~~~bash
 docker compose --profile tests run --rm -T smoke
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 smoke passed
 ~~~
 
-Bạn cũng có thể nhắm trực tiếp job:
+You can also target the job directly:
 
 ~~~bash
 docker compose run --rm -T smoke
 ~~~
 
-Dù không truyền `--profile tests`, Compose có thể chạy service `smoke` được nêu tên trực tiếp. Nó kiểm tra `http://api:8000/api` từ network nội bộ.
+Even without passing `--profile tests`, Compose can run the directly named `smoke` service. It checks `http://api:8000/api` over the internal network.
 
-`run --rm` xóa container smoke một lần sau khi kết thúc; nó không thay thế việc kiểm soát ai được phép chạy test, không tự dọn mọi container khác và không xóa named volume `app_data`.
+`run --rm` deletes the one-off `smoke` container upon completion; it does not replace controlling who may run tests, does not automatically clean up other containers, and does not delete the `app_data` named volume.
 
-### 6.10. Thực hành 6 — cleanup đúng phạm vi
+### 6.10. Exercise 6 — Scoped Cleanup
 
-Sau khi kiểm tra, dừng và xóa tài nguyên project trong lab:
+After verifying, stop and remove the lab project's resources:
 
 ~~~bash
 docker compose --profile debug --profile tests down
 docker compose ps -a
 ~~~
 
-Không dùng `down -v` nếu muốn giữ dữ liệu `app_data`. Cờ `-v` có thể xóa named volumes do Compose quản lý, không liên quan trực tiếp tới mục tiêu bật/tắt profile.
+Do not use `down -v` if you want to preserve `app_data`. The `-v` flag can remove Compose-managed named volumes, which is unrelated to toggling profiles.
 
-**Điểm then chốt:** Khi đã khởi động inspector, muốn nó ngừng phục vụ phải **dừng/xóa container thật** và xác minh endpoint/port. Đổi giá trị `COMPOSE_PROFILES` hoặc bỏ `--profile debug` ở invocation tiếp theo không phải thao tác “revoke” đối với container và tài nguyên đã có.
+**Key takeaway:** Once `inspector` has started, making it stop serving requires **stopping/removing the actual container** and checking endpoints/ports. Changing `COMPOSE_PROFILES` or omitting `--profile debug` on the next invocation is not a "revoke" operation on existing containers and resources.
 
-## 7. Ma trận kiểm thử: “không tự chạy” khác “không thể chạy”
+## 7. Verification Matrix: "Not Auto-Started" Differs from "Cannot Be Run"
 
-Một số kết luận phải được phân biệt rõ:
+Certain conclusions must be clearly distinguished:
 
-| Tình huống | Quan sát có cơ sở | Kết luận không được rút ra |
+| Situation | Grounded observation | Conclusion you must NOT draw |
 |---|---|---|
-| `up -d` không bật debug trên project mới | Inspector không được tự chọn. | “Không ai có thể khởi động inspector”. |
-| `--profile debug up -d` | Inspector xuất hiện nếu triển khai thành công. | “Đã xác thực người dùng debug”. |
-| `up -d inspector` | Inspector được nhắm trực tiếp, có thể khởi động. | “Muốn mở inspector bắt buộc bật profile”. |
-| Inspector chạy cùng `appnet` với API | Có thể tìm/gọi API qua network nếu route và app cho phép. | “Profile phân đoạn hai service”. |
-| Inspector không có `services.inspector.secrets` | Không được Compose mount secret từ khai báo không grant. | “Inspector đã được sandbox chống mọi đường đọc dữ liệu”. |
-| Bỏ `COMPOSE_PROFILES` ở shell | Các lệnh Compose sau không tự bật profile đó qua biến shell. | “Container debug trước đó chắc chắn đã bị dừng”. |
-| Inspector bind cổng trên loopback | Yêu cầu host binding hạn chế IPv4 loopback theo hỗ trợ Engine. | “Endpoint không cần auth và không có rủi ro bảo mật”. |
-| `down` đã xóa container | Container của project được dọn theo ngữ nghĩa lệnh. | “Secret trên host, volume data hoặc quyền người dùng đã bị thu hồi”. |
+| `up -d` without `debug` on a clean project | `inspector` is not auto-selected. | "No one can start `inspector`." |
+| `--profile debug up -d` | `inspector` appears if startup succeeds. | "The debug user has been authenticated." |
+| `up -d inspector` | `inspector` is targeted directly and can start. | "Opening `inspector` requires enabling the profile." |
+| `inspector` runs on `appnet` alongside API | Can discover/call API over the network if routing and app allow. | "Profiles segment the two services." |
+| `inspector` lacks `services.inspector.secrets` | Compose does not mount ungranted secrets. | "`inspector` is sandboxed against every data-reading path." |
+| Unsetting `COMPOSE_PROFILES` in shell | Subsequent Compose commands do not auto-enable it via shell var. | "Earlier debug containers were definitely stopped." |
+| `inspector` binds port on loopback | Requests host binding restricted to IPv4 loopback per Engine support. | "The endpoint needs no auth and poses no security risk." |
+| `down` deleted containers | Project containers cleaned up per command semantics. | "Host secrets, volume data, or user permissions were revoked." |
 
-Đây là khác biệt cốt lõi giữa **lifecycle convenience** và **security controls**.
+This is the fundamental distinction between **lifecycle convenience** and **security controls**.
 
-## 8. Profiles và `depends_on`: dễ gặp lỗi khi dependency nằm trong profile khác
+## 8. Profiles and `depends_on`: Easy Mistakes When Dependencies Sit in Other Profiles
 
-Profiles liên quan trực tiếp tới việc hình thành **tập service đang được xét**. Trong khi đó, `depends_on` mô tả dependency bắt buộc hoặc có điều kiện giữa service. Nếu thiết kế không phù hợp, mô hình có thể không hợp lệ hoặc lệnh startup không đạt kỳ vọng.
+Profiles directly govern forming **the set of services under consideration**. Meanwhile, `depends_on` describes mandatory or conditional dependencies between services. If poorly designed, the model can be invalid or startup commands may fail expectations.
 
-### 8.1. Dependency bắt buộc vào service tùy chọn
+### 8.1. Mandatory Dependency on an Optional Service
 
-Ví dụ dễ sai:
+Error-prone example:
 
 ~~~yaml
 services:
@@ -708,19 +708,19 @@ services:
     profiles: ["debug"]
 ~~~
 
-`api` là service mặc định nhưng lại bắt buộc chờ `inspector`, trong khi inspector bị loại khỏi tập service khi debug không được kích hoạt. Theo quy tắc profile/dependency của Compose, cấu hình này có thể không tạo được mô hình chạy hợp lệ khi không bật profile cần thiết.
+`api` is a default service yet must wait for `inspector`, while `inspector` is excluded from the service set when `debug` is not enabled. Under Compose profile/dependency rules, this configuration may fail to produce a valid runtime model without enabling the necessary profile.
 
-Quan trọng hơn, **nếu API thực sự cần inspector để chạy thì inspector không còn là công cụ debug tùy chọn**. Hãy sửa thiết kế nghiệp vụ: API không nên phụ thuộc vào một diagnostic tool nếu nó có thể chạy độc lập.
+More importantly, **if the API genuinely needs `inspector` to run, `inspector` is no longer an optional debug tool**. Fix the architectural design: the API should not depend on a diagnostic tool if it can run independently.
 
-### 8.2. Thiết kế đúng: optional phụ thuộc core
+### 8.2. Good Design: Optional Depends on Core
 
-Mô hình lab sử dụng chiều quan hệ:
+The lab model uses this dependency direction:
 
 ~~~yaml
 services:
   api:
     image: python:3.12-alpine
-    # Không depends_on inspector
+    # Does NOT depends_on inspector
 
   inspector:
     image: python:3.12-alpine
@@ -730,13 +730,13 @@ services:
         condition: service_healthy
 ~~~
 
-Inspector cần API healthy để chẩn đoán, nhưng API **không** cần inspector. Đây là chiều dependency phù hợp với bản chất tùy chọn.
+`inspector` needs `api` healthy to diagnose, whereas `api` does **not** need `inspector`. This dependency direction matches its optional nature.
 
-### 8.3. Nhiều profile và dependency giao chéo
+### 8.3. Multiple Profiles and Cross-Profile Dependencies
 
-Nếu service profile `tests` bắt buộc phụ thuộc vào một service chỉ thuộc `debug`, bạn phải kiểm tra profile nào được kích hoạt, service nào được nhắm đích và tính hợp lệ của mô hình sau khi lựa chọn.
+If a `tests`-profiled service requiredly depends on a service belonging solely to `debug`, you must verify which profiles are activated, which services are targeted, and whether the post-selection model is valid.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -751,20 +751,20 @@ services:
     profiles: ["debug"]
 ~~~
 
-Không nên mong việc nhắm `smoke` sẽ tự kích hoạt **mọi profile của tất cả service phụ thuộc** theo ý bạn. Trong những tổ hợp profile không tương thích, Compose có thể báo dependency không xuất hiện trong mô hình hiệu lực. Hãy kiểm tra lệnh cụ thể bằng `docker compose config -q` và làm rõ quan hệ.
+Do not expect targeting `smoke` to automatically activate **every profile of all dependent services** as you wish. In incompatible profile combinations, Compose can report that the dependency does not appear in the effective model. Check the exact command with `docker compose config -q` and clarify the relationship.
 
-Nếu smoke thực sự cần inspector, có thể:
+If `smoke` truly needs `inspector`, you can:
 
-- Bật cả profile tương ứng trong workflow có kiểm soát, sau khi chắc rằng triển khai như vậy là cần thiết.
-- Gắn profile tương thích cho các service nếu semantics nghiệp vụ cho phép.
-- Tách job test thành service không phụ thuộc debug tool; trực tiếp kiểm thử API để tránh coupling.
-- Thiết kế dependency tùy chọn bằng cơ chế được phiên bản Compose hỗ trợ, nhưng ứng dụng phải thực sự chịu được khi dependency vắng mặt.
+- Enable both matching profiles in a controlled workflow, after confirming such a deployment is intended.
+- Assign compatible profiles to the services if business semantics allow.
+- Decouple the test job so it does not depend on a debug tool; test the API directly to avoid coupling.
+- Design optional dependencies using mechanisms supported by your Compose version, provided the application genuinely tolerates the dependency's absence.
 
-Tùy chọn `depends_on.<dependency>.required: false` tồn tại trong các bản Compose v2 mới hơn; nó **không phải cơ chế bảo mật**, cũng không làm mọi tổ hợp profile không hợp lệ tự động trở nên hợp lệ. Tránh dùng nó chỉ để che một lỗi thiết kế dependency.
+`depends_on.<dependency>.required: false` exists in newer Compose v2 releases; it is **not a security mechanism**, nor does it automatically make every invalid profile combination valid. Avoid using it merely to mask a flawed dependency design.
 
-### 8.4. `service_healthy` không bảo đảm quyền truy cập
+### 8.4. `service_healthy` Does Not Guarantee Access Control
 
-Trong lab, inspector dùng:
+In the lab, `inspector` uses:
 
 ~~~yaml
 depends_on:
@@ -772,30 +772,30 @@ depends_on:
     condition: service_healthy
 ~~~
 
-Điều này có nghĩa inspector được điều phối sau khi API đạt healthcheck phù hợp. Nó không có nghĩa inspector được phép đọc mọi secret của API, cũng không chứng minh endpoint `/admin` của API được phép truy cập. Startup readiness, network reachability và application authorization là **ba trục khác nhau**.
+This means `inspector` is coordinated after the API passes its healthcheck. It does not mean `inspector` is allowed to read all API secrets, nor does it prove `/admin` endpoints on the API are authorized. Startup readiness, network reachability, and application authorization are **three separate axes**.
 
-## 9. Kiểm soát service debug/admin đúng cách
+## 9. Properly Securing Debug and Admin Services
 
-Một service debug có thể dùng nhiều quyền nhạy cảm hơn service thông thường:
+A debug service may carry far more sensitive capabilities than a typical service:
 
-- Đọc log ứng dụng chứa thông tin người dùng hoặc token.
-- Truy cập DB/queue và sửa dữ liệu.
-- Có endpoint HTTP cho phép upload file, thực thi lệnh hoặc xem state nội bộ.
-- Mount thư mục host hoặc named volume có dữ liệu.
-- Được cấp secret runtime hoặc biến môi trường nhạy cảm.
-- Mount Docker socket `/var/run/docker.sock` để điều khiển daemon.
+- Reading application logs containing user info or tokens.
+- Accessing DBs/queues and mutating data.
+- Exposing HTTP endpoints for file uploads, command execution, or internal state inspection.
+- Mounting host directories or named volumes holding data.
+- Being granted runtime secrets or sensitive environment variables.
+- Mounting the Docker socket `/var/run/docker.sock` to control the daemon.
 
-Chỉ đặt `profiles: ["debug"]` **không giảm quyền của container khi nó chạy**.
+Simply setting `profiles: ["debug"]` **does not reduce the container's privileges when it runs**.
 
-### 9.1. Bảo vệ endpoint thật bằng authentication/authorization
+### 9.1. Protect Real Endpoints with Authentication/Authorization
 
-Nếu có trang admin, cần xác thực người dùng và kiểm tra quyền cho từng hành động (read, write, delete, export). Có thể đặt reverse proxy có authentication phía trước, hoặc dùng cơ chế auth của chính ứng dụng, tùy kiến trúc. Không nên chỉ dựa vào URL khó đoán, tên profile “bí mật” hoặc một header được client tùy ý tự đặt.
+If an admin page exists, authenticate users and check permissions per action (read, write, delete, export). You can place an authenticating reverse proxy in front, or enforce authentication inside the application itself, depending on architecture. Never rely solely on hard-to-guess URLs, "secret" profile names, or an arbitrary client-supplied header.
 
-Nếu có dữ liệu nhạy cảm, thêm TLS theo đường truy cập thực tế, chính sách session, rate limit, audit log và quyền tối thiểu. Với các môi trường production, công cụ admin nên có đường truy cập được phê duyệt, có thể là VPN, identity-aware proxy hoặc môi trường quản trị riêng.
+If sensitive data is involved, add TLS along the real traffic path, session policies, rate limits, audit logging, and least privilege. For production environments, admin tools should use approved access channels such as VPNs, identity-aware proxies, or separate administrative environments.
 
-### 9.2. Giới hạn cổng host
+### 9.2. Restrict Host Ports
 
-Ưu tiên không publish cổng debug nếu chỉ cần truy cập từ container cùng network. Nếu cần từ laptop dev, cân nhắc bind loopback:
+Prefer not publishing debug ports at all if access is only needed from containers on the same network. If needed from a dev laptop, consider binding loopback:
 
 ~~~yaml
 services:
@@ -805,55 +805,55 @@ services:
       - "127.0.0.1:9090:9000"
 ~~~
 
-Không đổi thành:
+Do not change it to:
 
 ~~~yaml
 ports:
   - "9090:9000"
 ~~~
 
-mà không hiểu host binding và phạm vi public exposure. Bind wildcard có thể làm service reachable từ các interface host ngoài ý muốn tùy Docker Engine, firewall và topology. **Loopback là một biện pháp giảm bề mặt truy cập, không phải authentication**; còn cần bảo vệ bằng cơ chế ứng dụng và chính sách hạ tầng.
+without understanding host bindings and public exposure scope. Wildcard binding can make the service reachable from unintended host interfaces depending on the Docker Engine, firewall, and topology. **Loopback reduces the access surface; it is not authentication**—application-level defenses and infrastructure policies are still needed.
 
-Đừng coi `docker compose port inspector 9000` trả `127.0.0.1:9090` là bằng chứng bảo mật tuyệt đối. Nó cho biết mapping hiện tại; việc client khác đi tới được hay không còn phụ thuộc host/network và phiên bản Docker.
+Do not treat `docker compose port inspector 9000` returning `127.0.0.1:9090` as absolute security proof. It reports the current mapping; whether another client can reach it still depends on host/network setup and Docker version.
 
-### 9.3. Tách network theo nhu cầu
+### 9.3. Separate Networks by Need
 
-Nếu inspector chỉ cần kiểm tra HTTP của API, đặt nó vào network có API, không tự cho vào network nội bộ database. Service nào được nối cả `front` và `back` có thể trở thành điểm giao tiếp giữa hai vùng; cần review traffic và quyền của chính service đó.
+If `inspector` only needs to check the API's HTTP endpoints, place it on the network with the API rather than automatically joining the internal database network. Any service connected to both `front` and `back` can become a bridge between the two zones; review that service's traffic and privileges.
 
-Sử dụng `networks` hoặc chính sách firewall/network bổ sung để giảm đường kết nối trực tiếp. Đừng nhầm **không cùng network** với **không có cách nào truy cập**: service trung gian vẫn có thể cung cấp API/proxy cho đích khác.
+Use `networks` or additional firewall/network policies to minimize direct connection paths. Do not confuse **not sharing a network** with **having no way to reach it**: an intermediate service can still provide an API/proxy to another target.
 
-### 9.4. Secrets và volumes theo nguyên tắc quyền tối thiểu
+### 9.4. Secrets and Volumes Following Least Privilege
 
-Một công cụ debug có thể không cần credential thật. Khi cần truy cập một hệ thống, cân nhắc credential chỉ đọc, phạm vi hẹp, có thời hạn ngắn và dễ thu hồi.
+A debug tool may not need real credentials at all. When access to a system is needed, consider read-only, narrowly scoped, short-lived, easily revocable credentials.
 
-- Top-level `secrets` không tự grant cho mọi service; chỉ grant tại `services.<name>.secrets` nơi thực sự cần.
-- Đừng mount nguyên thư mục `./secrets`, private SSH key hoặc thư mục cấu hình cloud vào tool debug chỉ để tiện.
-- Đừng mount named volume database trực tiếp vào một tool tùy chọn trừ khi có quy trình kiểm tra an toàn; hai database process cùng sửa dữ liệu có thể gây hỏng.
-- Nếu inspector cần đọc dữ liệu demo, dùng bind mount `:ro` và thư mục chỉ chứa dữ liệu không nhạy cảm như lab.
-- Dữ liệu trên volume **có thể tồn tại sau `down`**; tắt profile không xóa dữ liệu, secret nguồn hay backup.
+- Top-level `secrets` do not auto-grant to every service; grant only in `services.<name>.secrets` where genuinely needed.
+- Never mount an entire `./secrets` directory, private SSH keys, or cloud config directories into a debug tool just for convenience.
+- Never mount a database's named volume directly into an optional tool without safe procedures; two database processes modifying data simultaneously can corrupt it.
+- If `inspector` needs to read demo data, use a `:ro` bind mount and a directory holding strictly non-sensitive data like the lab.
+- Data on volumes **can persist after `down`**; turning off a profile does not wipe data, source secrets, or backups.
 
-### 9.5. Tránh Docker socket và privileged mode
+### 9.5. Avoid the Docker Socket and Privileged Mode
 
-Các ví dụ debug trên internet đôi khi mount:
+Online debug examples sometimes mount:
 
 ~~~yaml
 volumes:
   - /var/run/docker.sock:/var/run/docker.sock
 ~~~
 
-Đây **không phải lựa chọn an toàn mặc định**. Tiến trình có quyền sử dụng Docker socket có thể có khả năng điều khiển container, mount host filesystem hoặc truy cập tài nguyên khác theo quyền của daemon. Đặt container ấy trong profile debug không hạn chế khả năng đó khi nó được chạy.
+This **is not a safe default choice**. A process with Docker socket access may be able to control containers, mount the host filesystem, or access other resources with the daemon's privileges. Placing that container in a debug profile does not restrict those capabilities once it runs.
 
-Tương tự, `privileged: true`, capability không cần thiết hoặc chạy root với filesystem ghi tự do làm tăng tác động nếu một tool bị khai thác. Ưu tiên công cụ không cần quyền đặc biệt, user ít quyền, mount read-only và giới hạn capabilities phù hợp với image.
+Likewise, `privileged: true`, unnecessary capabilities, or running as root with unrestricted filesystem writes increases blast radius if a tool is exploited. Prefer tools needing no special privileges, unprivileged users, read-only mounts, and tightly scoped image capabilities.
 
-### 9.6. Phân tách môi trường khi rủi ro cao
+### 9.6. Isolate Environments When Risk Is High
 
-Nếu công cụ quản trị thật sự có thể phá hủy dữ liệu production, cân nhắc **môi trường quản trị riêng** với quyền người dùng/daemon/host hoặc network được kiểm soát, thay vì để tool nằm trong cùng project rồi chỉ gắn `profiles: ["admin"]`.
+If an administrative tool could truly destroy production data, consider a **separate administrative environment** with controlled user/daemon/host or network permissions, rather than leaving the tool inside the same project gated only by `profiles: ["admin"]`.
 
-Project name riêng giúp tách một số tài nguyên do Compose quản lý, nhưng **không tạo security isolation tuyệt đối**, đặc biệt khi hai project cùng Docker daemon, dùng network external hoặc mount chung volume/host path. Với môi trường có dữ liệu nhạy cảm, phải đánh giá ranh giới host, daemon, quyền tài khoản và backend storage.
+Separate project names help isolate certain Compose-managed resources, yet **do not provide absolute security isolation**, especially when two projects share the same Docker daemon, use external networks, or share volumes/host paths. For environments holding sensitive data, evaluate host, daemon, account privilege, and backend storage boundaries.
 
-## 10. Chẩn đoán: tại sao service profile không chạy hoặc chạy bất ngờ?
+## 10. Diagnosis: Why Did a Profiled Service Fail to Run or Run Unexpectedly?
 
-### 10.1. Checklist lệnh quan sát
+### 10.1. Observation Command Checklist
 
 ~~~bash
 docker compose version
@@ -864,121 +864,121 @@ docker compose ps -a
 docker compose logs --tail=80 api inspector
 ~~~
 
-Với một service đã chạy:
+For a running service:
 
 ~~~bash
 docker compose port inspector 9000
 docker compose exec -T inspector sh -c 'echo inspector-running'
 ~~~
 
-Nếu service chưa chạy, `exec` sẽ không hoạt động — đó là bằng chứng về runtime, không phải cơ chế từ chối quyền theo profile.
+If the service is not running, `exec` will fail—that is runtime evidence, not a profile-based access denial mechanism.
 
-Cần dùng **cùng project name (`-p` hoặc top-level `name`), cùng file `-f`, nguồn biến và Docker context** khi so sánh `config`, `up`, `ps`, `port` và `down`.
+Use **the same project name (`-p` or top-level `name`), same `-f` files, variable sources, and Docker context** when comparing `config`, `up`, `ps`, `port`, and `down`.
 
-### 10.2. Bảng lỗi và cách xử lý
+### 10.2. Error and Resolution Table
 
-| Triệu chứng | Khả năng thường gặp | Kiểm tra và cách khắc phục |
+| Symptom | Common possibilities | Inspection and fix |
 |---|---|---|
-| `inspector` không xuất hiện sau `up -d` | Profile `debug` chưa được bật và service không được nhắm đích. | Kiểm tra `profiles`, dùng `--profile debug` nếu có chủ đích. |
-| Inspector bất ngờ khởi động trong CI | Runner có `COMPOSE_PROFILES=debug`, cờ `--profile debug` hoặc script nhắm đích inspector. | Xem invocation thực tế và environment không nhạy cảm; giới hạn workflow CI. |
-| Inspector vẫn chạy sau khi bỏ `--profile debug` | Container đã khởi động từ lần trước; bỏ profile không đồng nghĩa stop. | `docker compose ps -a` rồi `docker compose stop inspector` hoặc teardown đúng project. |
-| `docker compose up -d inspector` vẫn chạy dù không bật profile | Đây là hành vi nhắm đích trực tiếp. | Không xem profile là permission gate; phân quyền qua Docker/ứng dụng. |
-| API không chạy khi inspector không bật | API có `depends_on` bắt buộc tới service chỉ có profile debug. | Đổi chiều dependency hoặc thiết kế optional đúng; kiểm tra config với profile thực tế. |
-| Smoke không chạy khi `up -d` | Job thuộc profile `tests`. | Gọi `docker compose --profile tests run --rm -T smoke`. |
-| Smoke lỗi vì API chưa healthy | `depends_on.condition: service_healthy` chưa thỏa mãn hoặc healthcheck kém. | `ps -a`, `logs api`, kiểm tra endpoint readiness. |
-| Inspector truy cập được API dù chỉ thuộc debug | Hai service cùng network `appnet`. | Đây là network reachability; áp auth vào API, tách network nếu không cần. |
-| Inspector không thấy `/run/secrets/api_token` | Không có grant ở `services.inspector.secrets`. | Đúng với lab; không thêm grant chỉ để phép thử debug “xanh”. |
-| Inspector có thể xem dữ liệu nhạy cảm | Tool được mount dữ liệu/secret hoặc endpoint API thiếu authorization. | Rà soát volumes/secrets/ports/auth, giảm quyền và thu hồi credential nếu cần. |
-| `curl :9090` bị refused mặc dù đã bật profile | Inspector lỗi startup, port đổi, bind mount sai hoặc chưa chạy. | `ps -a`, `logs inspector`, `docker compose port inspector 9000`. |
-| `curl :9090` OK dù “debug off” | Container cũ còn chạy hoặc process khác đang giữ host port. | Xem `docker compose ps` và `docker ps`, xác định process owner. |
-| `config -q` PASS nhưng startup lỗi | Cấu hình hợp lệ chưa bảo đảm port còn trống, file mount tồn tại, secret dùng được. | Kiểm tra lỗi `up`, logs, mount/source và Docker context. |
-| Nhiều CI job dùng chung volume | External volume name cố định; profile và project name không tách nguồn dữ liệu đó. | Cấp resource riêng theo job hoặc tách backend rõ ràng. |
-| Người vận hành nhầm môi trường | Docker context hoặc project name không đúng. | `docker context show`, `docker compose ls`, kiểm tra nơi thao tác trước khi start/stop. |
+| `inspector` does not appear after `up -d` | The `debug` profile is not enabled and the service was not targeted. | Check `profiles`; pass `--profile debug` if intentional. |
+| `inspector` unexpectedly starts in CI | Runner has `COMPOSE_PROFILES=debug`, `--profile debug` flag, or script targeting `inspector`. | Inspect actual invocation and non-sensitive env; restrict CI workflow. |
+| `inspector` keeps running after omitting `--profile debug` | Container started in an earlier run; omitting a profile does not mean stop. | `docker compose ps -a` then `docker compose stop inspector` or proper project teardown. |
+| `docker compose up -d inspector` still runs without enabling profile | This is explicit direct targeting behavior. | Never treat profiles as a permission gate; enforce permissions via Docker/app. |
+| API fails to run when `inspector` is not enabled | API has mandatory `depends_on` pointing to a `debug`-only service. | Reverse dependency or design optional properly; check config with real profiles. |
+| `smoke` does not run during `up -d` | Job belongs to the `tests` profile. | Invoke `docker compose --profile tests run --rm -T smoke`. |
+| `smoke` fails because API is not healthy | `depends_on.condition: service_healthy` unsatisfied or poor healthcheck. | `ps -a`, `logs api`, check readiness endpoint. |
+| `inspector` reaches API despite being only in `debug` | Both services share `appnet`. | This is network reachability; enforce auth on API and split networks if unneeded. |
+| `inspector` does not see `/run/secrets/api_token` | No grant in `services.inspector.secrets`. | Matches lab design; do not add grants just to make debug checks "pass." |
+| `inspector` can view sensitive data | Tool mounted data/secrets or API endpoint lacks authorization. | Audit volumes/secrets/ports/auth; reduce privileges and revoke credentials if needed. |
+| `curl :9090` refused despite enabling profile | `inspector` failed startup, port changed, bad bind mount, or not running. | `ps -a`, `logs inspector`, `docker compose port inspector 9000`. |
+| `curl :9090` returns OK despite "debug off" | Old container still running or another process holds the host port. | Inspect `docker compose ps` and `docker ps`; identify process owner. |
+| `config -q` passes yet startup fails | Valid config does not guarantee free ports, existing mount paths, or usable secrets. | Check `up` errors, logs, mount sources, and Docker context. |
+| Multiple CI jobs share a volume | Fixed external volume name; profiles and project names do not split that storage. | Provision per-job resources or isolate backends clearly. |
+| Operator targeted the wrong environment | Wrong Docker context or project name. | `docker context show`, `docker compose ls`; verify target before starting/stopping. |
 
-### 10.3. Luồng điều tra khi nghi service debug mở trái ý muốn
+### 10.3. Investigation Flow When Suspecting an Unintended Open Debug Service
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện endpoint debug đang truy cập được"] --> B["Xác nhận host IP:port<br/>và container thực sự phục vụ"]
-    B --> C["docker compose ps -a<br/>docker ps và port mapping"]
-    C --> D{"Container thuộc project nào?"}
-    D --> E["Kiểm tra Compose invocation:<br/>--profile, COMPOSE_PROFILES,<br/>direct target"]
-    E --> F["Xác nhận network, secrets,<br/>volumes, mount, quyền Docker"]
-    F --> G{"Có dữ liệu/credential nhạy cảm?"}
-    G -->|Có| H["Hạn chế endpoint, thu thập bằng chứng,<br/>đánh giá rò rỉ, rotate nếu cần"]
-    G -->|Không| I["Stop/remove đúng service;<br/>chặn tái khởi động ngoài ý muốn"]
+    A["Detect reachable debug endpoint"] --> B["Confirm host IP:port<br/>and actual serving container"]
+    B --> C["docker compose ps -a<br/>docker ps and port mapping"]
+    C --> D{"Which project owns the container?"}
+    D --> E["Inspect Compose invocation:<br/>--profile, COMPOSE_PROFILES,<br/>direct target"]
+    E --> F["Verify network, secrets,<br/>volumes, mounts, Docker privileges"]
+    F --> G{"Sensitive data/credentials exposed?"}
+    G -->|Yes| H["Restrict endpoint, preserve evidence,<br/>assess exposure, rotate if needed"]
+    G -->|No| I["Stop/remove the right service;<br/>prevent accidental restarts"]
     H --> I
-    I --> J["Kiểm tra port đóng, policy quyền,<br/>workflow CI và alert"]
+    I --> J["Verify port closed, permission policies,<br/>CI workflows, and alerts"]
 ~~~
 
-Trong sự cố bảo mật thật, thứ tự cô lập, giữ bằng chứng và thu hồi credential phải theo incident response của tổ chức. Không tự xóa logs/volumes khi còn cần điều tra.
+In a real security incident, the order of isolation, evidence preservation, and credential revocation must follow your organization's incident response process. Never delete logs/volumes needed for investigation.
 
-## 11. Profile và vòng đời: đừng nhầm “disabled” với “removed”
+## 11. Profiles and Lifecycle: Do Not Confuse "Disabled" with "Removed"
 
-Ví dụ một developer thực hiện:
+Suppose a developer runs:
 
 ~~~bash
 docker compose --profile debug up -d
 ~~~
 
-Sau đó mở terminal mới và chạy:
+Then opens a new terminal and runs:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Lệnh thứ hai không mang cờ debug, nhưng nó **không phải lệnh đảo ngược** tác dụng khởi động inspector trước đó. Trạng thái runtime của project cần được kiểm tra:
+The second command lacks the debug flag, yet **it is not an undo command** reversing the earlier startup of `inspector`. Runtime state of the project must be checked:
 
 ~~~bash
 docker compose ps -a
 docker ps
 ~~~
 
-Nếu muốn dừng inspector rõ ràng:
+If you want to stop `inspector` explicitly:
 
 ~~~bash
 docker compose stop inspector
 ~~~
 
-Hoặc teardown stack lab có kiểm soát:
+Or tear down the lab stack in a controlled way:
 
 ~~~bash
 docker compose --profile debug down
 ~~~
 
-Trước khi chạy teardown ở project khác, đánh giá tác động đến service core và named volume. `down` dừng và xóa tài nguyên thuộc project theo phạm vi thực thi; nó **không** chỉ “tắt profile debug”.
+Before tearing down another project, assess the impact on core services and named volumes. `down` stops and removes project resources within its execution scope; it does **not** merely "turn off the debug profile."
 
-**Phân biệt ba động từ:**
+**Distinguish three verbs:**
 
-| Động từ | Mục tiêu | Ví dụ |
+| Action | Goal | Example |
 |---|---|---|
-| Không chọn ở lần khởi động | Giảm thành phần khởi chạy theo mặc định. | Không truyền `--profile debug` cho một project mới sạch. |
-| Dừng service đã chạy | Đảm bảo tiến trình debug thực sự không còn phục vụ. | `docker compose stop inspector` và kiểm tra trạng thái. |
-| Thu hồi quyền/bí mật | Cắt khả năng truy cập về sau, kể cả token đã lộ. | Thay/thu hồi credential, sửa auth/ACL, quyền Docker, network policy. |
+| Omit at startup | Reduce components launched by default. | Do not pass `--profile debug` on a fresh project. |
+| Stop a running service | Ensure the debug process actually stops serving. | `docker compose stop inspector` and check status. |
+| Revoke permissions/secrets | Cut off future access, including leaked tokens. | Rotate/revoke credentials, fix auth/ACLs, Docker permissions, network policies. |
 
-Chỉ hành động cuối cùng mới liên quan trực tiếp tới **quyền truy cập**; hai hành động đầu điều khiển vòng đời container.
+Only the last action relates directly to **access control**; the first two manage container lifecycle.
 
-## 12. Workflow CI: bật đúng profile, không làm lộ công cụ debug
+## 12. CI Workflows: Enable the Right Profiles Without Exposing Debug Tools
 
-Pipeline có thể có các nhiệm vụ khác nhau:
+A pipeline may have distinct jobs:
 
-- Lint/build image.
-- Khởi động API, DB và worker cho integration test.
-- Chạy one-shot smoke test.
-- Dùng container chẩn đoán khi test fail.
-- Thu logs và dọn project.
+- Lint/build images.
+- Start API, DB, and workers for integration tests.
+- Run one-shot smoke tests.
+- Use a diagnostic container when tests fail.
+- Collect logs and clean up the project.
 
-Đừng mặc định mọi job đều gọi:
+Do not let every job run by default:
 
 ~~~bash
 docker compose --profile debug --profile tests up -d
 ~~~
 
-Lệnh này có thể tạo cả inspector HTTP không cần cho integration test và job one-shot cùng những service chạy lâu dài. Nếu inspector có mount nhạy cảm, việc bật debug trong pipeline có thể tăng bề mặt rò rỉ.
+This command can create both an HTTP `inspector` unnecessary for integration tests and mix a one-shot job with long-running services. If `inspector` holds sensitive mounts, enabling debug in the pipeline increases leak exposure.
 
-### 12.1. Khuyến nghị: khởi động core, chạy job test có mục tiêu
+### 12.1. Recommendation: Start Core, Run Targeted Test Job
 
-Với lab:
+With the lab:
 
 ~~~bash
 docker compose config -q
@@ -986,13 +986,13 @@ docker compose up -d api
 docker compose --profile tests run --rm -T smoke
 ~~~
 
-`smoke` là job được nhắm đích và được Compose điều phối sau khi API healthy theo cấu hình. Không cần bật profile debug.
+`smoke` is a targeted job orchestrated by Compose after the API becomes healthy per configuration. There is no need to enable the `debug` profile.
 
-Nếu cần chẩn đoán HTTP từ một container khác, chỉ chạy công cụ phù hợp khi có yêu cầu, kiểm soát logs và không cấp secret/volume rộng quá nhu cầu. Trong nhiều trường hợp, `docker compose logs`, `ps`, HTTP client và metrics đã đủ để điều tra.
+If HTTP diagnostics from another container are needed, run the right tool only on demand, control logs, and avoid overly broad secret/volume grants. In many cases, `docker compose logs`, `ps`, an HTTP client, and metrics are sufficient for investigation.
 
-### 12.2. Giữ mã thoát kiểm thử
+### 12.2. Preserving the Test Exit Code
 
-Một script Bash minh họa:
+An illustrative Bash script:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -1019,28 +1019,28 @@ docker compose --profile debug --profile tests down || true
 exit "$rc"
 ~~~
 
-Script kiểm tra đúng đường API và giữ mã thoát `smoke`. Lệnh `logs` hoặc cleanup thành công **không làm một bài test fail trở thành pass**. Nếu job chạy song song, dùng project name riêng và cổng host không trùng; tránh external volume chung có quyền ghi nếu không có nhu cầu chia sẻ.
+The script checks the API path properly and preserves `smoke`'s exit code. Successful `logs` or cleanup commands **do not turn a failed test into a pass**. If jobs run in parallel, use distinct project names and non-overlapping host ports; avoid shared writable external volumes unless sharing is intended.
 
-Chú ý: Teardown trong ví dụ chỉ phù hợp với **project lab/CI được phép dọn toàn bộ**. Không copy nguyên lệnh `down` vào môi trường production chỉ để dừng một tool debug, vì nó có thể dừng cả service core.
+Note: Teardown in this example fits **lab/CI projects allowed to tear down everything**. Never copy a raw `down` command into production just to stop a debug tool, as it can stop core services too.
 
-### 12.3. Quy trình bảo mật CI cho debug profiles
+### 12.3. CI Security Practices for Debug Profiles
 
-Nên kiểm tra ít nhất:
+Verify at minimum:
 
-1. Pipeline mặc định không đặt `COMPOSE_PROFILES=debug` ngoài ý muốn.
-2. Debug service không được publish port ra interface công cộng khi không có yêu cầu và biện pháp bảo vệ.
-3. Dịch vụ quản trị không mount Docker socket, volume production hay secret thật chỉ để debug nhanh.
-4. Job smoke chạy bằng quyền tối thiểu và không dùng credential production nếu chỉ cần kiểm tra demo endpoint.
-5. Thao tác cho phép bật debug được kiểm soát ở **hệ thống CI/daemon/quyền người dùng**, không bằng tên profile.
-6. Logs và artifacts không chứa kết quả `printenv`, token, dữ liệu người dùng hoặc Docker inspect chưa lọc.
-7. Kết thúc job, kiểm tra các container/port không còn mở theo quy trình teardown.
-8. Những công cụ cần truy cập production phải có luồng phê duyệt và audit độc lập với profile.
+1. Default pipelines do not accidentally set `COMPOSE_PROFILES=debug`.
+2. Debug services do not publish ports to public interfaces without requirements and safeguards.
+3. Admin services do not mount the Docker socket, production volumes, or real secrets just for quick debugging.
+4. Smoke jobs run with least privilege and never use production credentials when checking demo endpoints.
+5. Permission to enable debug is controlled at the **CI/daemon/user permission layer**, not via profile names.
+6. Logs and artifacts contain no `printenv` output, tokens, user data, or unredacted Docker inspect dumps.
+7. After job completion, verify no containers/ports remain open per teardown procedures.
+8. Any tool requiring production access has approval and audit workflows independent of profiles.
 
-## 13. Tình huống thực tế cần phân tích
+## 13. Real-World Scenarios to Analyze
 
-### Tình huống A — Admin UI “được giấu” sau profile
+### Scenario A — Admin UI "Hidden" Behind a Profile
 
-Một project định nghĩa:
+A project defines:
 
 ~~~yaml
 services:
@@ -1053,13 +1053,13 @@ services:
       - backend
 ~~~
 
-Đoạn này chỉ minh họa một cấu hình dễ tạo rủi ro; không hướng dẫn triển khai công cụ quản trị DB public. `profiles: [debug]` làm Adminer không tự được chọn trong `up` thông thường ở project mới, nhưng khi container được bật nó có mapping host và network backend. **Profile không áp dụng auth cho Adminer** và không chứng minh DB được bảo vệ.
+This snippet illustrates a risky configuration only; it is not a guide for deploying a public DB admin tool. `profiles: [debug]` keeps Adminer out of normal `up` runs on a fresh project, yet once the container starts it has a host mapping and `backend` network access. **Profiles apply no authentication to Adminer** and do not prove the DB is protected.
 
-Thiết kế an toàn hơn cần xem xét có thật sự cần UI quản trị không, cách cấp tài khoản SQL tối thiểu, authentication, hạn chế host IP, network access, TLS/VPN và quy trình dọn container.
+A safer design evaluates whether an admin UI is truly needed, least-privilege SQL accounts, authentication, host IP restrictions, network access, TLS/VPN, and container cleanup procedures.
 
-### Tình huống B — Debug job nhận quyền Docker socket
+### Scenario B — Debug Job Given Docker Socket Access
 
-Một service debug được cấp:
+A debug service is granted:
 
 ~~~yaml
 services:
@@ -1070,11 +1070,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ~~~
 
-Rủi ro không mất đi khi thêm profile. Nếu toolbox bị compromise hoặc code của tool không đáng tin cậy, việc có thể điều khiển Docker daemon có thể gây tác động tới nhiều container và dữ liệu của host. Cần loại bỏ mount socket nếu không có nhu cầu thật hoặc dùng một cơ chế kiểm soát quản trị riêng.
+The risk does not vanish when adding a profile. If `toolbox` is compromised or contains untrusted code, control over the Docker daemon can impact multiple containers and host data. Remove the socket mount unless truly required, or use a separate administrative control mechanism.
 
-### Tình huống C — Hai project dùng cùng external volume
+### Scenario C — Two Projects Sharing an External Volume
 
-Project A chạy API, project B chạy reporter thuộc profile `reports`. Cả hai dùng:
+Project A runs the API; project B runs a reporter in the `reports` profile. Both use:
 
 ~~~yaml
 volumes:
@@ -1083,19 +1083,19 @@ volumes:
     name: organization_shared_data
 ~~~
 
-Dù reporter chỉ khởi động khi bật profile, một khi chạy nó vẫn có thể truy cập volume theo quyền mount. Việc tắt profile không tự xóa/mã hóa/thu hồi dữ liệu. Project name khác nhau cũng không làm external volume tên cố định trở thành hai kho tách biệt.
+Even though the reporter starts only when its profile is enabled, once running it still accesses the volume per mount permissions. Turning off the profile does not delete/encrypt/revoke data. Different project names also do not split a fixed-name external volume into two separate stores.
 
-### Tình huống D — Healthcheck và profile khiến job bị chặn
+### Scenario D — Healthcheck and Profile Causing a Blocked Job
 
-Một job `smoke` thuộc `tests` phụ thuộc `api` với `condition: service_healthy`. Khi API unhealthy, smoke có thể không khởi động theo điều kiện. Đây là một thất bại **readiness/dependency**, không phải thiếu quyền vì profile tests “khóa” job.
+A `smoke` job in `tests` depends on `api` with `condition: service_healthy`. When the API is unhealthy, `smoke` cannot start per the condition. This is a **readiness/dependency** failure, not a permission error from the `tests` profile "locking" the job.
 
-Cần kiểm tra `docker compose ps -a`, `logs api`, endpoint health và cấu hình dependency, rồi mới quyết định xử lý. Không xóa healthcheck hoặc grant thêm secret cho smoke chỉ để làm câu lệnh chạy.
+Check `docker compose ps -a`, `logs api`, the health endpoint, and dependency settings before deciding on a fix. Never remove the healthcheck or grant extra secrets to `smoke` just to make the command run.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài A — Dự đoán tập service theo profile
+### Exercise A — Predicting Service Sets by Profile
 
-Cho:
+Given:
 
 ~~~yaml
 services:
@@ -1111,7 +1111,7 @@ services:
     profiles: ["tests"]
 ~~~
 
-Trong điều kiện các service được định nghĩa runnable phù hợp và project mới sạch, hãy xác định service nào được chọn bởi:
+Assuming services are validly runnable and the project is clean, determine which services are selected by:
 
 ~~~bash
 docker compose up -d
@@ -1120,17 +1120,17 @@ docker compose --profile tests up -d
 docker compose up -d inspector
 ~~~
 
-**Tiêu chí đạt:** Phân biệt service không profile với service theo profile và giải thích được ý nghĩa của **nhắm đích inspector** dù không có cờ `--profile debug`.
+**Pass criteria:** Distinguish unprofiled services from profiled services and explain the meaning of **targeting `inspector`** even without `--profile debug`.
 
-### Bài B — Bác bỏ luận điểm “profile là password”
+### Exercise B — Refuting the "Profile Is a Password" Argument
 
-Một đồng nghiệp nói: “Không ai có thể vào admin UI vì mình đặt `profiles: [debug]` và không bật debug khi chạy mặc định.” Hãy phản biện bằng ít nhất bốn luận điểm: direct target, biến/cờ kích hoạt, container đã chạy từ trước, và HTTP auth/network/host port.
+A colleague says: "Nobody can enter the admin UI because I set `profiles: [debug]` and did not enable debug in the default run." Refute this with at least four points: direct targeting, activation variables/flags, previously running containers, and HTTP auth/network/host ports.
 
-**Tiêu chí đạt:** Không chỉ nói “profile không an toàn” mà phân biệt rõ **lựa chọn khởi động** với **authentication/authorization**.
+**Pass criteria:** Do not merely say "profiles are insecure"—clearly distinguish **startup selection** from **authentication/authorization**.
 
-### Bài C — Xác minh network không bị chia theo profile
+### Exercise C — Verifying Networks Are Not Split by Profile
 
-Dùng lab ở phần 6:
+Using the lab from section 6:
 
 ~~~bash
 docker compose up -d
@@ -1139,11 +1139,11 @@ docker compose exec -T inspector python -c \
   "import urllib.request; print(urllib.request.urlopen('http://api:8000/api').status)"
 ~~~
 
-**Tiêu chí đạt:** Inspector có thể gọi API qua network chung dù thuộc debug profile. Nêu vì sao nếu API có endpoint nhạy cảm, nó vẫn phải xác thực và phân quyền.
+**Pass criteria:** `inspector` can call the API over the shared network despite belonging to the `debug` profile. Explain why, if the API has sensitive endpoints, it must still enforce authentication and authorization.
 
-### Bài D — Xác minh secret grant theo service
+### Exercise D — Verifying Per-Service Secret Grants
 
-Trong lab:
+In the lab:
 
 ~~~bash
 docker compose exec -T api sh -c \
@@ -1153,17 +1153,17 @@ docker compose exec -T inspector sh -c \
   'test ! -e /run/secrets/api_token && echo not-mounted'
 ~~~
 
-**Tiêu chí đạt:** Hiểu rằng API nhận secret do `services.api.secrets`, inspector không nhận do thiếu grant; khác biệt này **không phát sinh từ tên profile**. Không in nội dung secret.
+**Pass criteria:** Understand that the API receives the secret due to `services.api.secrets`, while `inspector` does not due to lacking a grant; this difference **does not arise from the profile name**. Never print the secret contents.
 
-### Bài E — Sửa dependency sai
+### Exercise E — Fixing a Broken Dependency
 
-Một service core có `depends_on: [metrics]` trong khi metrics chỉ chạy ở profile `observability`. Hãy đề xuất cách sửa nếu metrics thật sự tùy chọn, nêu lý do không buộc API phải chờ metrics trong mọi môi trường. Với bản Compose có hỗ trợ `required: false`, hãy phân tích giới hạn và kiểm tra config theo từng profile.
+A core service has `depends_on: [metrics]`, while `metrics` runs only in the `observability` profile. Propose how to fix this if `metrics` is genuinely optional, explaining why the API must not be forced to wait on `metrics` in every environment. On Compose versions supporting `required: false`, analyze its limits and validate `config` across each profile.
 
-**Tiêu chí đạt:** Giữ core không phụ thuộc bắt buộc vào công cụ quan sát không thiết yếu.
+**Pass criteria:** Keep core free of mandatory dependencies on non-essential observability tools.
 
-### Bài F — Đánh giá cấu hình admin debug
+### Exercise F — Reviewing an Admin Debug Configuration
 
-Cho:
+Given:
 
 ~~~yaml
 services:
@@ -1178,47 +1178,46 @@ services:
       - "9090:9090"
 ~~~
 
-Hãy tìm ít nhất năm rủi ro bảo mật và thiết kế giải pháp giảm rủi ro: bỏ quyền không cần, loại Docker socket, chỉ cấp secret cần thiết, bảo vệ endpoint, giới hạn network/host IP, auth và audit.
+Identify at least five security risks and design mitigations: drop unnecessary privileges, remove the Docker socket, grant only required secrets, protect endpoints, restrict networks/host IPs, and add auth and auditing.
 
-**Tiêu chí đạt:** Không đề xuất “đổi tên profile thành admin-secure” làm giải pháp.
+**Pass criteria:** Do not propose "renaming the profile to `admin-secure`" as a fix.
 
-### Bài G — Vòng đời khi tắt profile
+### Exercise G — Lifecycle When Turning Off a Profile
 
-Bạn đã dùng `docker compose --profile debug up -d` để chạy inspector. Sau đó chạy `docker compose up -d` không có profile. Hãy nêu những giả định không được đưa ra, câu lệnh kiểm tra trạng thái và thao tác dừng inspector có chủ đích.
+You used `docker compose --profile debug up -d` to run `inspector`. Afterward, you ran `docker compose up -d` without profiles. State the assumptions you must not make, the commands to inspect state, and the deliberate action to stop `inspector`.
 
-**Tiêu chí đạt:** Không coi bỏ flag là thu hồi quyền hay lệnh stop.
+**Pass criteria:** Do not treat omitting the flag as revoking permissions or issuing a stop command.
 
-### Bài H — CI test không bật debug
+### Exercise H — CI Testing Without Enabling Debug
 
-Viết quy trình chạy API, job smoke thuộc `tests`, giữ exit code và cleanup sau khi test. Nêu vì sao không cần bật profile `debug` và vì sao dùng project name riêng không tự phân tách external volume có tên cố định.
+Write a workflow to run the API, the `smoke` job in `tests`, preserve the exit code, and clean up after testing. Explain why `debug` need not be enabled and why a separate project name does not isolate a fixed-name external volume.
 
-**Tiêu chí đạt:** CI không mở công cụ admin không cần thiết, test lỗi phải trả nonzero và cleanup không che lỗi.
+**Pass criteria:** CI does not open unnecessary admin tools, failing tests return non-zero, and cleanup never masks errors.
 
-### Bài I — Kiểm soát môi trường và Docker daemon
+### Exercise I — Controlling Environments and the Docker Daemon
 
-Giả sử có ba môi trường dev, staging và prod cùng dùng file Compose có tool debug. Hãy thiết kế cách hạn chế ai được phép bật tool, lựa chọn network/port/secret, và cách thu hồi credential nếu tool bị lộ. Nêu rõ ranh giới giữa profile, hệ thống CI/IAM, host/daemon permissions và application authorization.
+Suppose dev, staging, and prod share a Compose file containing debug tools. Design how to restrict who may enable tools, choose networks/ports/secrets, and revoke credentials if a tool is exposed. Clearly draw the boundaries between profiles, CI/IAM systems, host/daemon permissions, and application authorization.
 
-**Tiêu chí đạt:** Profile chỉ dùng để chọn service; các quyết định bảo mật nằm ở cơ chế phù hợp.
+**Pass criteria:** Profiles are used strictly for service selection; security decisions live in the appropriate mechanisms.
 
-## 15. Câu hỏi ôn tập
+## 15. Review Questions
 
-1. Mục đích chính của `services.<name>.profiles` là gì?
-2. Service không có `profiles` khác service có `profiles: [debug]` như thế nào khi `docker compose up -d` được gọi trên project mới?
-3. Vì sao `docker compose up -d inspector` có thể chạy inspector dù không có `--profile debug`?
-4. `COMPOSE_PROFILES` có phải bí mật hay credential để cấp quyền không?
-5. Nếu một container debug đã chạy, bỏ profile ở lần Compose tiếp theo có tự đóng cổng và thu hồi quyền không?
-6. Hai service có profile khác nhau nhưng cùng network có thể trao đổi HTTP với nhau khi đều đang chạy không?
-7. Vì sao chỉ có top-level `secrets` hoặc chỉ có profile `debug` chưa quyết định file secret có được mount vào inspector?
-8. Nếu inspector có `ports: ["9090:9000"]`, profile debug có ngăn host truy cập cổng đó khi inspector chạy không?
-9. Tại sao bind debug vào `127.0.0.1` là biện pháp giảm tiếp xúc nhưng chưa phải authentication?
-10. Vì sao mount Docker socket vào một service thuộc profile debug vẫn là rủi ro lớn?
-11. Quan hệ `api depends_on inspector` có vấn đề gì nếu inspector bị tắt theo profile và API thật ra không cần nó?
-12. `depends_on.condition: service_healthy` giải quyết vấn đề startup nào và không giải quyết quyền truy cập nào?
-13. Dùng `--profile debug --profile tests up -d` có thể vô tình khởi động thêm những thành phần nào?
-14. Vì sao project name riêng chưa đủ bảo đảm cô lập dữ liệu nếu cùng external volume hoặc Docker daemon?
-15. Những kiểm tra tối thiểu nào cần thực hiện khi phát hiện công cụ admin/debug đang mở bất ngờ?
-16. Khi nào nên đặt một công cụ quản trị trong môi trường/daemon riêng thay vì chỉ gắn profile?
-17. Phân biệt rõ **“không được chọn để khởi động”**, **“đã dừng”** và **“không được phép truy cập”**.
+1. What is the primary purpose of `services.<name>.profiles`?
+2. How does a service without `profiles` differ from a service with `profiles: [debug]` when `docker compose up -d` runs on a fresh project?
+3. Why can `docker compose up -d inspector` run `inspector` even without `--profile debug`?
+4. Is `COMPOSE_PROFILES` a secret or credential for granting access?
+5. If a debug container is already running, does omitting the profile in the next Compose command automatically close its port and revoke privileges?
+6. Can two services in different profiles yet on the same network exchange HTTP traffic when both are running?
+7. Why do top-level `secrets` alone or having the `debug` profile not decide whether the secret file is mounted into `inspector`?
+8. If `inspector` has `ports: ["9090:9000"]`, does the `debug` profile prevent the host from reaching that port once `inspector` is running?
+9. Why is binding debug to `127.0.0.1` an exposure-reduction measure rather than authentication?
+10. Why is mounting the Docker socket into a service in the `debug` profile still a major risk?
+11. What is wrong with `api depends_on inspector` if `inspector` is turned off by profile and the API does not actually need it?
+12. What startup problem does `depends_on.condition: service_healthy` solve, and which access permissions does it not solve?
+13. What unintended components might `--profile debug --profile tests up -d` start?
+14. Why is a separate project name insufficient to guarantee data isolation if an external volume or Docker daemon is shared?
+15. What minimum checks should be performed when an admin/debug tool is found unexpectedly open?
+16. When should an administrative tool live in a separate environment/daemon instead of merely using a profile?
+17. Clearly distinguish **"not selected to start"**, **"stopped"**, and **"not permitted to access"**.
 
-**Ghi nhớ:** **Profile không phải cơ chế bảo mật.** `profiles`, `--profile` và `COMPOSE_PROFILES` chỉ điều khiển **lựa chọn service trong các invocation Compose**. Một service có profile vẫn có thể được nhắm đích để chạy; container đã chạy không tự được dừng chỉ vì profile không xuất hiện trong lệnh sau; khi chạy, nó vẫn có các network, ports, secrets, volumes và quyền Docker đã cấu hình. Hãy dùng profile để quản lý **dịch vụ tùy chọn**, còn authentication, authorization, network policy, secret grants, giới hạn host port, quyền daemon và quy trình audit mới là những lớp cần thiết để bảo vệ hệ thống.
-
+**Remember:** **Profiles are not a security mechanism.** `profiles`, `--profile`, and `COMPOSE_PROFILES` only govern **service selection in Compose invocations**. A profiled service can still be targeted to run; a running container is not automatically stopped just because the profile is absent from a later command; once running, it retains its configured networks, ports, secrets, volumes, and Docker privileges. Use profiles to manage **optional services**, while authentication, authorization, network policy, secret grants, host port restrictions, daemon permissions, and audit processes are the layers actually required to protect the system.

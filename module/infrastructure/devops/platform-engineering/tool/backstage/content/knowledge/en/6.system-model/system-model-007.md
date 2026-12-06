@@ -1,45 +1,45 @@
-# Khai báo phụ thuộc bằng dependsOn và các trường quan hệ hỗ trợ
+# Declaring Dependencies with `dependsOn` and Supporting Relation Fields
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Mô hình hệ thống  
-> **Mục tiêu:** Xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Bài học tập trung mô hình hóa quan hệ giữa các entity để người dùng hiểu một component cần gì, cung cấp API nào, thuộc hệ thống nào và liên hệ với đội nào.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** System Model  
+> **Objective:** Build a developer portal with Backstage, combining the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. This lesson focuses on modeling relations between entities so users understand what a component needs, which APIs it provides, which system it belongs to, and which team to contact.
 
-## 1. Tại sao cần khai báo quan hệ trong Software Catalog?
+## 1. Why Declare Relations in the Software Catalog?
 
-Một Software Catalog hữu ích cần mô tả nhiều hơn tên và mô tả của từng dịch vụ. Khi một đội vận hành portal, họ cần trả lời những câu hỏi như:
+A useful Software Catalog needs to describe more than just the name and description of each service. When a team operates a portal, they need to answer questions such as:
 
-- payments-api phụ thuộc database và dịch vụ nào?
-- Component nào đang sử dụng API định danh?
-- API nào được một component cung cấp?
-- Một component thuộc System nào và do Group nào chịu trách nhiệm?
-- Nếu một Resource gặp sự cố, những component nào có thể bị ảnh hưởng?
-- Một nhóm có những thành viên và nhóm con nào?
+- Which databases and services does `payments-api` depend on?
+- Which Components are consuming the identity API?
+- Which APIs are provided by a component?
+- Which System does a component belong to, and which Group is accountable?
+- If a Resource experiences an incident, which components might be affected?
+- Which members and child groups belong to a group?
 
-Backstage biểu diễn những mối liên hệ này bằng **entity relations**. Các quan hệ được hình thành từ trường trong spec của entity, sau đó Catalog đưa chúng vào mô hình dữ liệu để giao diện và plugin có thể đọc, hiển thị hoặc truy vấn.
+Backstage represents these connections using **entity relations**. Relations are formed from fields in an entity's spec, and the Catalog populates them into the data model so UIs and plugins can read, display, or query them.
 
-spec.dependsOn là trường thường dùng để mô tả phụ thuộc giữa các Component và Resource. Tuy nhiên, một mô hình tốt còn cần những trường quan hệ khác như providesApis, consumesApis, system, subcomponentOf, owner và các quan hệ tổ chức.
+`spec.dependsOn` is the field commonly used to describe dependencies between Components and Resources. However, a solid model also requires other relation fields such as `providesApis`, `consumesApis`, `system`, `subcomponentOf`, `owner`, and organizational relations.
 
-Ví dụ, một dịch vụ thanh toán có thể:
+For example, a payment service may:
 
-- phụ thuộc một dịch vụ định danh và một database;
-- tiêu thụ API định danh;
-- cung cấp API thanh toán cho các component khác;
-- thuộc System thương mại;
-- được Group Payments sở hữu.
+- depend on an identity service and a database;
+- consume the identity API;
+- provide the payment API to other components;
+- belong to the commerce System;
+- be owned by the Payments Group.
 
-Nếu chỉ ghi tên dịch vụ mà bỏ qua các quan hệ này, Catalog vẫn có thể liệt kê entity nhưng khó thể hiện cấu trúc và tác động giữa các phần của hệ thống.
+If you record only the service name and omit these relations, the Catalog can still list the entity, but it struggles to show structure and impact across parts of the system.
 
-## 2. Entity reference và quan hệ có hướng
+## 2. Entity References and Directed Relations
 
-Một relation trong Catalog có ba phần quan trọng:
+A relation in the Catalog has three key parts:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| Source entity | Entity đang khai báo hoặc mang quan hệ |
-| Relation type | Loại quan hệ, ví dụ dependsOn, ownedBy, consumesApi |
-| Target reference | Entity ở đầu bên kia của quan hệ |
+| Source entity | The entity declaring or holding the relation |
+| Relation type | The relationship type, e.g., `dependsOn`, `ownedBy`, `consumesApi` |
+| Target reference | The entity at the other end of the relation |
 
-Relation có **hướng**. Nếu component A phụ thuộc resource B, quan hệ đi từ A đến B với loại dependsOn. Ở chiều ngược lại, B có quan hệ dependencyOf trỏ về A.
+Relations are **directed**. If component A depends on resource B, the relation goes from A to B with type `dependsOn`. In the reverse direction, B has a `dependencyOf` relation pointing back to A.
 
 ~~~mermaid
 flowchart LR
@@ -51,23 +51,23 @@ flowchart LR
   C -->|"apiProvidedBy"| D
 ~~~
 
-Trong sơ đồ:
+In the diagram:
 
-- payments-api cần payments-db để hoạt động.
-- payments-api sử dụng API định danh.
-- identity-service cung cấp API định danh.
+- `payments-api` needs `payments-db` to operate.
+- `payments-api` consumes the identity API.
+- `identity-service` provides the identity API.
 
-Relation ngược giúp người dùng đi theo cả hai chiều. Khi xem database, họ có thể tìm component nào phụ thuộc vào database đó; khi xem component, họ có thể xem những thành phần mà component cần.
+Inverse relations let users traverse in both directions. When viewing a database, they can find which components depend on that database; when viewing a component, they can see which assets the component requires.
 
-### 2.1. Entity reference có cấu trúc như thế nào?
+### 2.1. How Is an Entity Reference Structured?
 
-Entity reference đầy đủ thường có dạng:
+A full entity reference typically has the form:
 
 ~~~text
 kind:namespace/name
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 component:default/payments-api
@@ -77,33 +77,33 @@ group:default/payments
 system:default/commerce
 ~~~
 
-Các phần có ý nghĩa:
+Meaning of each part:
 
-- kind xác định loại entity: Component, Resource, API, Group, System...
-- namespace phân vùng tên entity; nhiều Catalog nhỏ chỉ dùng namespace default.
-- name là tên kỹ thuật trong metadata.name, không phải metadata.title.
+- `kind` identifies the entity kind: `Component`, `Resource`, `API`, `Group`, `System`...
+- `namespace` partitions entity names; many smaller Catalogs only use the `default` namespace.
+- `name` is the technical name in `metadata.name`, not `metadata.title`.
 
-Một số trường cho phép viết reference rút gọn và áp dụng kind hoặc namespace mặc định. Khi học cách mô hình hóa và khi cần tránh nhầm lẫn giữa các loại entity trùng tên, nên dùng reference đầy đủ. Đặc biệt, không suy đoán kind của target chỉ từ tên như payments-db; hãy kiểm tra entity đích và schema của trường đang sử dụng.
+Some fields permit shorthand references and apply a default kind or namespace. When learning to model and when avoiding ambiguity between entity kinds sharing a name, use full references. Specifically, do not guess the target kind solely from a name like `payments-db`; inspect the target entity and the schema of the field being used.
 
-Tên trong reference phải khớp với entity thực tế trong Catalog. Nếu namespace hoặc kind không đúng, relation có thể trỏ đến một định danh khác với entity mà người viết mong muốn.
+The name in a reference must match the actual entity in the Catalog. If the namespace or kind is wrong, the relation may point to a different identifier than the author intended.
 
-## 3. Khai báo phụ thuộc bằng spec.dependsOn
+## 3. Declaring Dependencies with `spec.dependsOn`
 
-spec.dependsOn là một danh sách entity reference mô tả những Component hoặc Resource mà entity hiện tại cần để hoạt động. Đây là quan hệ tổng quát, có thể dùng để mô tả ví dụ:
+`spec.dependsOn` is a list of entity references describing the Components or Resources that the current entity needs in order to operate. This is a general relation that can describe examples such as:
 
-- Một website cần một thư viện component trong quá trình build.
-- Một backend service sử dụng database.
-- Một component cần một service nội bộ để thực hiện nghiệp vụ.
-- Một resource phụ thuộc một resource nền tảng khác.
+- A website needing a component library during build.
+- A backend service using a database.
+- A component needing an internal service to perform business logic.
+- A resource depending on another foundational resource.
 
-Ví dụ payments-api phụ thuộc một component định danh và một resource database:
+Example of `payments-api` depending on an identity component and a database resource:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payment processing API
 spec:
   type: service
   lifecycle: production
@@ -114,9 +114,9 @@ spec:
     - resource:default/payments-db
 ~~~
 
-Hai phần tử trong dependsOn có cùng vai trò về mặt cú pháp: mỗi phần tử là một entity reference. Loại entity được ghi rõ để Catalog và người đọc hiểu đúng target.
+Both items in `dependsOn` play the same syntactic role: each item is an entity reference. The entity kind is stated explicitly so both the Catalog and readers understand the target accurately.
 
-Với descriptor trên, relation được tạo theo hướng:
+With the descriptor above, relations are generated in this direction:
 
 ~~~text
 component:default/payments-api
@@ -126,7 +126,7 @@ component:default/payments-api
   --dependsOn--> resource:default/payments-db
 ~~~
 
-Ở phía target, relation ngược tương ứng là:
+On the target side, the corresponding inverse relations are:
 
 ~~~text
 component:default/identity-service
@@ -136,18 +136,18 @@ resource:default/payments-db
   --dependencyOf--> component:default/payments-api
 ~~~
 
-Relation ngược được Catalog tạo trong mô hình quan hệ. Người viết không cần tự thêm một trường relations vào descriptor để tạo ra nó.
+Inverse relations are generated by the Catalog in its relational model. Authors do not need to manually add a `relations` field to the descriptor to produce them.
 
-### 3.1. Phân biệt dependsOn và dependencyOf
+### 3.1. Distinguishing `dependsOn` and `dependencyOf`
 
-Hai tên này biểu diễn hai hướng nhìn của cùng một ý nghĩa phụ thuộc:
+These two names represent two perspectives of the same dependency meaning:
 
-| Field trong descriptor | Cách đọc từ entity hiện tại | Relation được tạo |
+| Field in Descriptor | How to Read from Current Entity | Generated Relations |
 | --- | --- | --- |
-| spec.dependsOn: [B] | A cần B | A dependsOn B; B dependencyOf A |
-| spec.dependencyOf: [A] | Entity hiện tại là dependency của A | B dependencyOf A; A dependsOn B |
+| `spec.dependsOn: [B]` | A needs B | A `dependsOn` B; B `dependencyOf` A |
+| `spec.dependencyOf: [A]` | Current entity is a dependency of A | B `dependencyOf` A; A `dependsOn` B |
 
-Ví dụ, nếu muốn khai báo từ phía database rằng payments-api sử dụng nó, có thể mô tả:
+For example, if you want to declare from the database side that `payments-api` uses it, you can describe:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -161,35 +161,35 @@ spec:
     - component:default/payments-api
 ~~~
 
-Hai cách biểu diễn đều có thể mô tả quan hệ. Trong một hệ thống, nên chọn cách khai báo nhất quán theo nguồn thông tin có thẩm quyền và tránh để nhiều repository cùng quản lý một quan hệ theo các hướng khác nhau. Việc khai báo cả hai phía cho cùng một cạnh thường làm tăng công sức đồng bộ và dễ tạo dữ liệu khó bảo trì.
+Both representations can describe the relation. Within a system, choose a consistent declaration side based on the authoritative source of truth and avoid having multiple repositories manage the same relation from opposite directions. Declaring both sides for the same edge typically increases synchronization effort and easily creates hard-to-maintain data.
 
-### 3.2. Chọn đúng loại dependency
+### 3.2. Choosing the Right Dependency Type
 
-dependsOn diễn tả nhu cầu phụ thuộc tổng quát, không tự mô tả mọi chi tiết kỹ thuật của dependency. Ví dụ, quan hệ này không tự cho biết:
+`dependsOn` expresses a general dependency need and does not automatically describe every technical detail of the dependency. For example, this relation alone does not tell you:
 
-- API nào được gọi hoặc endpoint cụ thể;
-- dependency có bắt buộc ở runtime hay chỉ trong build;
-- phiên bản tối thiểu/tối đa của thư viện;
-- timeout, retry, SLA hoặc mức độ quan trọng;
-- trạng thái health của dependency;
-- dependency có thể thay thế bằng hệ thống khác hay không.
+- which specific API or endpoint is called;
+- whether the dependency is required at runtime or only at build time;
+- minimum/maximum library versions;
+- timeouts, retries, SLAs, or criticality;
+- the dependency's health status;
+- whether the dependency can be replaced by another system.
 
-Nếu cần các thông tin này, hãy dùng API entity definition, metadata bổ sung theo quy ước tổ chức, hệ thống quản lý service dependency chuyên biệt hoặc plugin tích hợp. Không nên nhồi mọi thuộc tính vận hành vào một danh sách dependsOn.
+If these details are needed, use API entity definitions, additional metadata following organizational conventions, specialized service dependency systems, or integration plugins. Do not cram every operational attribute into a `dependsOn` list.
 
-dependsOn cũng không tự động quét mã nguồn để suy ra quan hệ. Người sở hữu hệ thống cần khai báo hoặc đồng bộ quan hệ từ một nguồn dữ liệu có thẩm quyền.
+`dependsOn` also does not automatically scan source code to infer relations. System owners must declare or sync relations from an authoritative data source.
 
-## 4. Các trường quan hệ hỗ trợ thường dùng
+## 4. Commonly Used Supporting Relation Fields
 
-Các field trong spec được chọn theo ý nghĩa của quan hệ. Không nên dùng dependsOn cho mọi liên kết chỉ vì nó là trường quen thuộc.
+Fields in `spec` are chosen based on the semantics of the relation. Do not use `dependsOn` for every link simply because it is familiar.
 
-### 4.1. Quan hệ API: providesApis và consumesApis
+### 4.1. API Relations: `providesApis` and `consumesApis`
 
-Dùng khi muốn mô hình hóa API entity một cách rõ ràng:
+Use these when modeling API entities explicitly:
 
-- providesApis: Component hoặc System cung cấp API nào?
-- consumesApis: Component hoặc System sử dụng API nào?
+- `providesApis`: Which APIs does the Component or System provide?
+- `consumesApis`: Which APIs does the Component or System consume?
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -204,7 +204,7 @@ spec:
     - api:default/identity-api
 ~~~
 
-Component khác tiêu thụ API đó:
+Another Component consuming that API:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -219,14 +219,14 @@ spec:
     - api:default/identity-api
 ~~~
 
-API cũng được mô tả bằng entity riêng:
+The API is also described as a separate entity:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: identity-api
-  description: API xác thực danh tính nội bộ
+  description: Internal identity authentication API
 spec:
   type: openapi
   lifecycle: production
@@ -240,22 +240,22 @@ spec:
     paths: {}
 ~~~
 
-Các relation thường được tạo:
+Typically generated relations:
 
-| Field nguồn | Relation từ source | Relation ngược |
+| Source Field | Relation from Source | Inverse Relation |
 | --- | --- | --- |
-| providesApis | providesApi | apiProvidedBy |
-| consumesApis | consumesApi | apiConsumedBy |
+| `providesApis` | `providesApi` | `apiProvidedBy` |
+| `consumesApis` | `consumesApi` | `apiConsumedBy` |
 
-Sử dụng API entity riêng giúp Catalog biểu diễn hợp đồng API, định dạng như OpenAPI/AsyncAPI/GraphQL, owner và các component cung cấp hoặc tiêu thụ hợp đồng đó. consumesApis thể hiện việc tiêu thụ API rõ nghĩa hơn việc ghi API như một dependency chung.
+Using a separate API entity enables the Catalog to represent API contracts, formats such as OpenAPI/AsyncAPI/GraphQL, owners, and components providing or consuming that contract. `consumesApis` expresses API consumption more clearly than recording the API as a generic dependency.
 
-### 4.2. Quan hệ phân cấp: system và subcomponentOf
+### 4.2. Hierarchical Relations: `system` and `subcomponentOf`
 
-spec.system xác định System mà entity thuộc về. Component, API hoặc Resource có thể dùng trường này để gắn với một System. System có thể thuộc một Domain thông qua spec.domain.
+`spec.system` specifies the System to which an entity belongs. Components, APIs, or Resources can use this field to attach to a System. A System can belong to a Domain via `spec.domain`.
 
-spec.subcomponentOf biểu diễn một Component là bộ phận của Component cha.
+`spec.subcomponentOf` expresses that a Component is part of a parent Component.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -270,47 +270,47 @@ spec:
   subcomponentOf: component:default/checkout-platform
 ~~~
 
-Các field này tạo quan hệ thuộc về như partOf và quan hệ ngược hasPart. Chúng giúp mô hình hóa cấu trúc tổ chức và sản phẩm.
+These fields generate belonging relations such as `partOf` and the inverse `hasPart`. They help model organizational and product structures.
 
-Không nhầm lẫn:
+Do not confuse:
 
-- system: component thuộc một System ở mức sản phẩm/hệ thống.
-- subcomponentOf: component là một phần của Component khác.
-- dependsOn: component cần một component hoặc resource khác để hoạt động.
+- `system`: component belongs to a System at the product/system level.
+- `subcomponentOf`: component is part of another Component.
+- `dependsOn`: component needs another component or resource to operate.
 
-Một component có thể vừa thuộc một System, vừa là subcomponent của một Component, vừa phụ thuộc nhiều Resource. Ba quan hệ trả lời ba câu hỏi khác nhau.
+A component can simultaneously belong to a System, be a subcomponent of a Component, and depend on multiple Resources. The three relations answer three different questions.
 
-### 4.3. Quan hệ sở hữu: owner
+### 4.3. Ownership Relations: `owner`
 
-spec.owner tham chiếu tới User hoặc Group chịu trách nhiệm cuối cùng với entity. Ví dụ:
+`spec.owner` references the User or Group holding ultimate responsibility for the entity. For example:
 
 ~~~yaml
 spec:
   owner: group:default/payments
 ~~~
 
-Catalog thường tạo relation:
+The Catalog typically generates relations:
 
-- ownedBy: entity hiện tại thuộc trách nhiệm của User/Group.
-- ownerOf: User/Group là chủ sở hữu của entity.
+- `ownedBy`: current entity is under the responsibility of the User/Group.
+- `ownerOf`: User/Group is the owner of the entity.
 
-Owner giúp người dùng biết liên hệ với đội nào khi có sự cố hoặc cần thay đổi. **Owner không tự động cấp quyền runtime.** Plugin hoặc backend vẫn cần kiểm tra authorization theo chính sách riêng của tổ chức.
+Owner helps users know which team to contact when incidents happen or changes are needed. **Owner does not automatically grant runtime permissions.** Plugins or backends must still check authorization according to the organization's own policies.
 
-### 4.4. Quan hệ tổ chức: memberOf, parent và children
+### 4.4. Organizational Relations: `memberOf`, `parent`, and `children`
 
-Các entity User và Group có thể mô tả quan hệ thành viên và cấu trúc nhóm:
+User and Group entities can describe membership and group hierarchy relations:
 
-- spec.memberOf: User hoặc Group là thành viên của Group nào.
-- spec.parent và spec.children: mô tả cấu trúc cha/con của Group trong các trường hợp phù hợp với schema.
+- `spec.memberOf`: which Groups a User or Group belongs to.
+- `spec.parent` and `spec.children`: describe parent/child structure of Groups where supported by the schema.
 
-Các relation tương ứng thường gồm:
+Corresponding relations typically include:
 
-| Field | Relation từ entity hiện tại | Relation ngược |
+| Field | Relation from Current Entity | Inverse Relation |
 | --- | --- | --- |
-| memberOf | memberOf | hasMember |
-| parent / children | childOf / parentOf | parentOf / childOf |
+| `memberOf` | `memberOf` | `hasMember` |
+| `parent` / `children` | `childOf` / `parentOf` | `parentOf` / `childOf` |
 
-Ví dụ một User thuộc Group Payments:
+Example of a User belonging to Group Payments:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -324,45 +324,45 @@ spec:
     - group:default/payments
 ~~~
 
-Các relation tổ chức thường được tạo từ nguồn identity provider hoặc catalog location được cấu hình. Khi đồng bộ người dùng và nhóm từ LDAP/SCIM/SSO, cần hiểu rõ nguồn nào là nguồn sự thật để tránh tạo hai bản ghi nhóm hoặc quan hệ membership mâu thuẫn.
+Organizational relations are typically populated from an identity provider or configured catalog location. When synchronizing users and groups from LDAP/SCIM/SSO, clearly understand which source is authoritative to avoid creating duplicate group records or conflicting membership relations.
 
-## 5. Bảng tổng hợp field và relation
+## 5. Summary Table of Fields and Relations
 
-Bảng dưới đây tóm tắt các quan hệ phổ biến trong mô hình Catalog mặc định. Field được hỗ trợ phụ thuộc vào kind, apiVersion, schema và processor đang xử lý entity.
+The table below summarizes common relations in the default Catalog model. Supported fields depend on the kind, `apiVersion`, schema, and processors handling the entity.
 
-| Field trong spec | Entity thường khai báo | Target | Relation từ source | Relation ngược |
+| Field in `spec` | Typically Declared On | Target | Relation from Source | Inverse Relation |
 | --- | --- | --- | --- | --- |
-| dependsOn | Component, Resource | Component, Resource | dependsOn | dependencyOf |
-| dependencyOf | Component, Resource | Component, Resource | dependencyOf | dependsOn |
-| providesApis | Component, System | API | providesApi | apiProvidedBy |
-| consumesApis | Component, System | API | consumesApi | apiConsumedBy |
-| system | Component, API, Resource | System | partOf | hasPart |
-| subcomponentOf | Component | Component | partOf | hasPart |
-| domain | System | Domain | partOf | hasPart |
-| owner | Nhiều kind | Group, User | ownedBy | ownerOf |
-| memberOf | User, Group | Group | memberOf | hasMember |
-| parent / children | Group | Group | childOf / parentOf | parentOf / childOf |
+| `dependsOn` | Component, Resource | Component, Resource | `dependsOn` | `dependencyOf` |
+| `dependencyOf` | Component, Resource | Component, Resource | `dependencyOf` | `dependsOn` |
+| `providesApis` | Component, System | API | `providesApi` | `apiProvidedBy` |
+| `consumesApis` | Component, System | API | `consumesApi` | `apiConsumedBy` |
+| `system` | Component, API, Resource | System | `partOf` | `hasPart` |
+| `subcomponentOf` | Component | Component | `partOf` | `hasPart` |
+| `domain` | System | Domain | `partOf` | `hasPart` |
+| `owner` | Multiple kinds | Group, User | `ownedBy` | `ownerOf` |
+| `memberOf` | User, Group | Group | `memberOf` | `hasMember` |
+| `parent` / `children` | Group | Group | `childOf` / `parentOf` | `parentOf` / `childOf` |
 
-Lưu ý: Bảng là bản đồ khái niệm để chọn đúng quan hệ. Hãy kiểm tra descriptor format và schema của từng kind trước khi thêm field. Không phải mọi field đều được phép trên mọi entity type.
+Note: This table is a conceptual map for choosing the right relation. Check the descriptor format and schema for each kind before adding fields. Not every field is allowed on every entity type.
 
-## 6. Mô hình hóa một hệ thống thanh toán hoàn chỉnh
+## 6. Modeling a Complete Payment System
 
-Giả sử portal cần mô tả một phần của hệ thống thương mại:
+Suppose the portal needs to describe part of a commerce system:
 
-- payments-api: component xử lý giao dịch thanh toán.
-- payments-db: resource lưu dữ liệu giao dịch.
-- identity-service: component xác thực.
-- identity-api: API do identity-service cung cấp.
-- commerce: System gom nhóm các component liên quan đến thương mại.
+- `payments-api`: component processing payment transactions.
+- `payments-db`: resource storing transaction data.
+- `identity-service`: authentication component.
+- `identity-api`: API provided by `identity-service`.
+- `commerce`: System grouping commerce-related components.
 
-### 6.1. Component thanh toán
+### 6.1. Payment Component
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: Xử lý giao dịch và trạng thái thanh toán
+  description: Processes payment transactions and statuses
 spec:
   type: service
   lifecycle: production
@@ -377,28 +377,28 @@ spec:
     - api:default/payments-api
 ~~~
 
-### 6.2. Resource database
+### 6.2. Database Resource
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: payments-db
-  description: PostgreSQL database lưu giao dịch thanh toán
+  description: PostgreSQL database storing payment transactions
 spec:
   type: database
   owner: group:default/payments
   system: system:default/commerce
 ~~~
 
-### 6.3. Component định danh
+### 6.3. Identity Component
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: identity-service
-  description: Dịch vụ xác thực và quản lý danh tính
+  description: Authentication and identity management service
 spec:
   type: service
   lifecycle: production
@@ -408,14 +408,14 @@ spec:
     - api:default/identity-api
 ~~~
 
-### 6.4. API định danh
+### 6.4. Identity API
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: identity-api
-  description: Hợp đồng API xác thực nội bộ
+  description: Internal authentication API contract
 spec:
   type: openapi
   lifecycle: production
@@ -429,9 +429,9 @@ spec:
     paths: {}
 ~~~
 
-Các descriptor là những entity độc lập. Chúng có thể nằm trong cùng repository hoặc ở các location được Catalog ingest, miễn là reference và quyền truy cập nguồn dữ liệu được cấu hình đúng.
+The descriptors are independent entities. They can reside in the same repository or across locations ingested by the Catalog, provided references and data source access permissions are properly configured.
 
-### 6.5. Đồ thị kết quả mong đợi
+### 6.5. Expected Resulting Graph
 
 ~~~mermaid
 flowchart TB
@@ -454,13 +454,13 @@ flowchart TB
   IdentityAPI -->|"partOf"| System
 ~~~
 
-Sơ đồ mô tả các cạnh theo chiều quan hệ được tạo từ descriptor. Khi xem từ entity ở đầu bên kia, Catalog có thể cung cấp relation ngược tương ứng. Đồ thị không tự nói rằng một API đang khỏe, database có sẵn hay một request đang đi qua component nào; nó chỉ mô tả các quan hệ đã được khai báo và xử lý.
+The diagram depicts edges in the relation directions generated from descriptors. When viewed from the entity at the other end, the Catalog can supply the corresponding inverse relation. The graph does not itself assert that an API is healthy, a database is available, or requests are flowing through a component; it only describes declared and processed relations.
 
-## 7. Field relations và root field relations khác nhau thế nào?
+## 7. How Do the `relations` Field and Root `relations` Field Differ?
 
-Một điểm dễ nhầm là spec.dependsOn với root field relations.
+A common point of confusion is `spec.dependsOn` versus the root `relations` field.
 
-Trong descriptor YAML, người quản lý Catalog khai báo các trường đầu vào như:
+In YAML descriptors, Catalog maintainers declare input fields such as:
 
 ~~~yaml
 spec:
@@ -468,7 +468,7 @@ spec:
     - resource:default/payments-db
 ~~~
 
-Catalog xử lý entity và tạo relation. Entity đọc từ Catalog API có thể có dạng:
+The Catalog processes the entity and generates relations. An entity read from the Catalog API may look like:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -484,15 +484,15 @@ relations:
     targetRef: resource:default/payments-db
 ~~~
 
-relations ở root là dữ liệu quan hệ do Catalog tạo và trả về. Đây là field chỉ đọc trong descriptor thông thường; không tự ghi relations vào catalog-info.yaml để thay thế spec.dependsOn. Các processor có thể suy ra quan hệ từ nhiều nguồn khác nhau, ví dụ metadata entity, file CODEOWNERS hoặc processor mở rộng. Khi viết plugin tiêu thụ mô hình Catalog, nên dùng relation đã được Catalog cung cấp như nguồn dữ liệu quan hệ, thay vì giả định một field trong YAML là nguồn duy nhất.
+`relations` at the root is relational data generated and returned by the Catalog. It is a read-only field in standard descriptors; do not manually write `relations` into `catalog-info.yaml` in place of `spec.dependsOn`. Processors can derive relations from multiple sources, such as entity metadata, `CODEOWNERS` files, or custom processors. When writing plugins that consume the Catalog model, use the relations provided by the Catalog as the relation data source rather than assuming a single field in YAML is the only source.
 
-Một entity có thể có relation dù quan hệ đó không đến trực tiếp từ field mà người viết đang xem. Do đó, plugin nên xử lý relations có thể vắng mặt, relation chưa được tạo hoặc target chưa được đồng bộ.
+An entity may hold a relation even if that relation did not come directly from the field the author is inspecting. Therefore, plugins should handle absent `relations`, ungenerated relations, or unsynchronized targets.
 
-## 8. Đọc quan hệ trong plugin và giao diện portal
+## 8. Reading Relations in Plugins and the Portal UI
 
-Khi một plugin cần hiển thị dependency, nó có thể đọc entity lấy từ Catalog API rồi lọc các relation phù hợp.
+When a plugin needs to display dependencies, it can fetch the entity from the Catalog API and filter for the relevant relations.
 
-Ví dụ TypeScript minh họa cách lấy các dependency trực tiếp từ entity:
+Illustrative TypeScript example showing how to extract direct dependencies from an entity:
 
 ~~~typescript
 type EntityRelation = {
@@ -516,33 +516,33 @@ function getDependencies(entity: CatalogEntitySummary): string[] {
 }
 ~~~
 
-Đoạn code chỉ minh họa cách đọc dữ liệu đã nhận; trong plugin thật nên dùng type của Catalog entity từ package Backstage tương ứng với phiên bản đang dùng. Không nên tự dựng một type riêng nếu đã có kiểu chính thức.
+This snippet only illustrates how to read received data; in real plugins, use the Catalog entity types from the Backstage packages matching your version. Do not build custom types when official types exist.
 
-Một trang entity có thể trình bày:
+An entity page can present:
 
-- Danh sách dependency trực tiếp.
-- Danh sách component phụ thuộc vào entity hiện tại (dependencyOf).
-- API được cung cấp và API được tiêu thụ.
-- System, Domain và owner.
-- Liên kết đến entity đích để điều hướng.
+- List of direct dependencies.
+- List of components depending on the current entity (`dependencyOf`).
+- Provided and consumed APIs.
+- System, Domain, and owner.
+- Links to target entities for navigation.
 
-Một số cách hiển thị hữu ích:
+Useful display formats:
 
-| Cách hiển thị | Khi nào hữu ích |
+| Display Format | When Useful |
 | --- | --- |
-| Danh sách quan hệ | Xem nhanh component cần gì hoặc cung cấp gì |
-| Đồ thị dependency | Hiểu mối liên hệ giữa nhiều service/resource |
-| Trang entity đích | Điều tra một dependency cụ thể |
-| Bộ lọc theo relation type | Tập trung vào API, ownership hoặc phụ thuộc |
-| Tìm kiếm ngược | Tìm những component bị ảnh hưởng khi một resource gặp sự cố |
+| Relation list | Quickly viewing what a component needs or provides |
+| Dependency graph | Understanding connections across multiple services/resources |
+| Target entity page | Investigating a specific dependency |
+| Filter by relation type | Focusing on APIs, ownership, or dependencies |
+| Reverse lookup | Finding components affected when a resource has an incident |
 
-Có thể sử dụng Catalog Graph plugin hoặc tự xây giao diện đồ thị tùy nhu cầu. Khi hiển thị dependency bậc nhiều, cần kiểm soát số node, xử lý vòng lặp và phân biệt dependency trực tiếp với dependency gián tiếp. Không nên suy diễn dependency gián tiếp chỉ bằng cách nhìn một cạnh.
+You can use the Catalog Graph plugin or build custom graph UIs as needed. When displaying multi-hop dependencies, limit node counts, handle cycles, and distinguish direct from transitive dependencies. Do not infer transitive dependencies merely by looking at a single edge.
 
-## 9. Mở rộng relation cho custom entity kind
+## 9. Extending Relations for Custom Entity Kinds
 
-Mô hình mặc định có những kind và relation phổ biến. Tổ chức có thể muốn khai báo kind riêng, ví dụ Technology, Platform hoặc DataProduct. Khi đó cần mở rộng Catalog model để schema biết field nào tạo relation và relation nào được phép nối hai kind.
+The default model provides common kinds and relations. Organizations may want to declare custom kinds such as `Technology`, `Platform`, or `DataProduct`. Doing so requires extending the Catalog model so the schema knows which fields generate relations and which relations are allowed to connect two kinds.
 
-Ví dụ ý tưởng: một Component phụ thuộc Technology:
+Conceptual example: a Component depending on a `Technology`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -556,9 +556,9 @@ spec:
     - technology:default/react
 ~~~
 
-Không nên giả định technology tự được chấp nhận trong dependsOn của mô hình mặc định. Field schema có thể giới hạn allowedKinds và Catalog cần biết kind Technology.
+Do not assume `technology` is automatically accepted in `dependsOn` under the default model. Field schemas may restrict `allowedKinds`, and the Catalog must recognize the `Technology` kind.
 
-Với các phiên bản hỗ trợ Catalog model layers, có thể khai báo kind, schema, relation field và relation pair trong model layer. Ví dụ API model layer hiện được tài liệu Backstage đánh dấu alpha; cần kiểm tra phiên bản trước khi dùng:
+In versions supporting Catalog model layers, you can declare kinds, schemas, relation fields, and relation pairs in a model layer. For instance, the model layer API is currently marked alpha in Backstage documentation; check your version before using it:
 
 ~~~typescript
 model.addRelationPair({
@@ -570,109 +570,109 @@ model.addRelationPair({
 });
 ~~~
 
-Đoạn trên chỉ minh họa phần relation pair. Schema của field cũng phải cho phép target kind tương ứng. Relation pair xác định cặp relation thuận/ngược; nó không tự thay thế quy tắc allowedKinds của field.
+The snippet above only illustrates the relation pair part. The field's schema must also allow the corresponding target kind. A relation pair defines the forward/reverse relation pair; it does not replace the field's `allowedKinds` rule.
 
-Nếu dự án dùng cơ chế Catalog extension dựa trên processor thay vì model layer, hãy triển khai và đăng ký processor theo hướng dẫn của phiên bản đó. Không trộn API alpha của model layer với ví dụ processor cũ mà không xác minh tương thích.
+If the project uses processor-based Catalog extensions instead of model layers, implement and register processors according to that version's guide. Do not mix alpha model layer APIs with legacy processor examples without verifying compatibility.
 
-## 10. Kiểm tra và xử lý lỗi quan hệ
+## 10. Verifying and Troubleshooting Relation Issues
 
-Khi một dependency không xuất hiện trong giao diện, kiểm tra theo thứ tự:
+When a dependency does not appear in the UI, check in order:
 
-1. **Descriptor:** field có nằm dưới spec và đúng chính tả không?
-2. **Kind:** entity nguồn có hỗ trợ field này không?
-3. **Reference:** kind, namespace và name có đúng không?
-4. **Target:** entity đích đã được đăng ký/ingest vào Catalog chưa?
-5. **Schema:** target kind có nằm trong allowedKinds của field không?
-6. **Processor/model:** Catalog có processor hoặc model layer tạo relation đó không?
-7. **Readback:** entity trả về từ Catalog API có relation mong đợi không?
-8. **UI/plugin:** giao diện có đang lọc đúng relation type và đúng chiều không?
+1. **Descriptor:** Is the field under `spec` and spelled correctly?
+2. **Kind:** Does the source entity kind support this field?
+3. **Reference:** Are `kind`, `namespace`, and `name` accurate?
+4. **Target:** Has the target entity been registered/ingested into the Catalog?
+5. **Schema:** Is the target kind in the field's `allowedKinds`?
+6. **Processor/model:** Does the Catalog have a processor or model layer generating that relation?
+7. **Readback:** Does the entity returned by the Catalog API contain the expected relation?
+8. **UI/plugin:** Is the UI filtering for the right relation type and direction?
 
-Các lỗi thường gặp:
+Common issues:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không thấy dependency | Field đặt sai vị trí hoặc entity chưa được re-ingest | Kiểm tra spec.dependsOn, location và trạng thái refresh |
-| Relation trỏ sai entity | Reference rút gọn bị hiểu theo default kind/namespace khác mong đợi | Dùng reference đầy đủ kind:namespace/name |
-| Target không mở được | Entity đích chưa tồn tại hoặc chưa được ingest | Kiểm tra tên, namespace và nguồn Catalog của target |
-| API không hiện ở danh sách dependency | Dùng dependsOn cho API thay vì consumesApis | Khai báo consumesApis và entity API phù hợp |
-| Chỉ thấy một chiều | Model/custom kind chưa khai báo relation pair phù hợp hoặc UI chỉ lọc một loại relation | Kiểm tra relation pair, model layer và relation trả về |
-| Owner hiển thị sai | spec.owner không trỏ đến User/Group đúng | Kiểm tra entity reference và nguồn đồng bộ identity |
-| Component bị gắn nhầm System | spec.system sai namespace/name hoặc System chưa được đồng bộ | Kiểm tra entity System và relation partOf |
-| Đồ thị quá rối | Khai báo quan hệ quá rộng hoặc UI tải toàn bộ cạnh | Giới hạn cấp độ, loại relation và số node hiển thị |
+| Dependency not visible | Field placed in wrong location or entity not re-ingested yet | Check `spec.dependsOn`, location, and refresh status |
+| Relation points to wrong entity | Shorthand reference resolved to unexpected default kind/namespace | Use full reference `kind:namespace/name` |
+| Target cannot be opened | Target entity does not exist or has not been ingested | Check target name, namespace, and Catalog source |
+| API not shown in dependencies | Used `dependsOn` for an API instead of `consumesApis` | Declare `consumesApis` and an appropriate `API` entity |
+| Only one direction visible | Model/custom kind lacks relation pair or UI filters only one relation type | Check relation pair, model layer, and returned relations |
+| Wrong owner displayed | `spec.owner` does not point to the right User/Group | Check entity reference and identity sync source |
+| Component attached to wrong System | `spec.system` has wrong namespace/name or System not synced yet | Check System entity and `partOf` relation |
+| Graph too cluttered | Overly broad relations declared or UI loads all edges | Limit depth, relation types, and displayed node count |
 
-Không xóa quan hệ chỉ để làm đồ thị dễ nhìn. Hãy giữ quan hệ có ý nghĩa và dùng bộ lọc hoặc cách trình bày phù hợp để người dùng tập trung vào thông tin cần thiết.
+Do not delete meaningful relations merely to make a graph look cleaner. Keep meaningful relations and use filters or presentation controls so users can focus on the information they need.
 
-## 11. Bài thực hành: mô hình hóa dependency của Payments
+## 11. Hands-On Exercise: Modeling Payments Dependencies
 
-### Yêu cầu
+### Requirements
 
-Tạo một nhóm descriptor cho payments-api, payments-db, identity-service và identity-api. Mục tiêu là thể hiện dependency, API consumption/provision, ownership và System.
+Create a set of descriptors for `payments-api`, `payments-db`, `identity-service`, and `identity-api`. The goal is to express dependencies, API consumption/provision, ownership, and System membership.
 
-### Các bước
+### Steps
 
-1. Tạo entity payments-api với owner group:default/payments và system system:default/commerce.
-2. Khai báo dependsOn tới identity-service và payments-db.
-3. Khai báo consumesApis tới identity-api.
-4. Khai báo providesApis tới payments-api (API entity).
-5. Tạo entity payments-db với kind Resource, type database và owner phù hợp.
-6. Tạo entity identity-service với providesApis tới identity-api.
-7. Tạo entity identity-api với kind API, type phù hợp và definition mẫu.
-8. Đăng ký các descriptor vào Catalog thông qua location được cấu hình.
-9. Đọc entity qua Catalog API hoặc giao diện và kiểm tra relation thuận/ngược.
-10. Mở trang entity database và xác định component nào có dependencyOf trỏ tới database.
+1. Create entity `payments-api` with owner `group:default/payments` and system `system:default/commerce`.
+2. Declare `dependsOn` pointing to `identity-service` and `payments-db`.
+3. Declare `consumesApis` pointing to `identity-api`.
+4. Declare `providesApis` pointing to `payments-api` (API entity).
+5. Create entity `payments-db` with kind `Resource`, type `database`, and an appropriate owner.
+6. Create entity `identity-service` with `providesApis` pointing to `identity-api`.
+7. Create entity `identity-api` with kind `API`, appropriate type, and a sample definition.
+8. Register the descriptors into the Catalog via a configured location.
+9. Read entities via the Catalog API or UI and verify forward/inverse relations.
+10. Open the database entity page and verify which component has `dependencyOf` pointing to the database.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- payments-api phụ thuộc payments-db được khai báo ở field nào?
-- Tại sao identity-api nên được tham chiếu bằng consumesApis?
-- Khi payments-api có dependsOn trỏ đến payments-db, relation ngược trên database có tên gì?
-- Vì sao không nên tự thêm root field relations vào descriptor YAML?
-- spec.owner có tự cấp quyền triển khai production cho Group Payments không?
-- Nếu Technology là custom kind, cần kiểm tra những gì trước khi dùng nó làm target của dependency?
+- Which field declares that `payments-api` depends on `payments-db`?
+- Why should `identity-api` be referenced via `consumesApis`?
+- When `payments-api` has `dependsOn` pointing to `payments-db`, what is the inverse relation name on the database?
+- Why should you not manually add the root `relations` field to YAML descriptors?
+- Does `spec.owner` automatically grant production deployment permissions to Group Payments?
+- If `Technology` is a custom kind, what needs to be verified before using it as a dependency target?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Entity reference đúng | Kind, namespace và name trỏ đến entity mong muốn |
-| Dependency đúng chiều | payments-api có relation dependsOn tới database và identity service |
-| Quan hệ API rõ ràng | identity-service cung cấp và payments-api tiêu thụ identity-api |
-| Relation ngược tồn tại | Database có dependencyOf tới payments-api |
-| System và owner hợp lý | Các entity hiển thị đúng System và Group sở hữu |
-| Plugin đọc được dữ liệu | Component hiển thị đúng relation từ Catalog response |
+| Valid entity references | Kind, namespace, and name point to intended entities |
+| Correct dependency direction | `payments-api` has `dependsOn` relations to database and identity service |
+| Clear API relations | `identity-service` provides and `payments-api` consumes `identity-api` |
+| Inverse relations exist | Database has `dependencyOf` pointing to `payments-api` |
+| Sensible System and owner | Entities display correct System and owning Group |
+| Plugin can read data | Component displays expected relations from Catalog response |
 
-## 12. Những nhầm lẫn cần tránh
+## 12. Misconceptions to Avoid
 
-- **Nhầm dependsOn với consumesApis:** dùng consumesApis khi quan hệ là tiêu thụ một API entity.
-- **Nhầm system với dependsOn:** thuộc một System không có nghĩa entity phụ thuộc vào System đó theo nghĩa vận hành.
-- **Nhầm owner với authorization:** owner biểu diễn trách nhiệm, không phải chính sách cấp quyền.
-- **Tự ghi relations trong descriptor:** relation là dữ liệu do Catalog tạo, descriptor khai báo field trong spec.
-- **Coi relation là trạng thái runtime:** Catalog relation không xác nhận database đang online hoặc API đang hoạt động.
-- **Dùng reference rút gọn không kiểm soát:** reference đầy đủ giúp tránh nhầm kind và namespace.
-- **Giả định mọi custom kind đều có relation ngược:** cần schema và model/processor khai báo cặp quan hệ phù hợp.
-- **Khai báo dependency mà không có owner:** quan hệ có thể đúng về kỹ thuật nhưng không có đội chịu trách nhiệm cập nhật khi hệ thống thay đổi.
+- **Confusing `dependsOn` with `consumesApis`:** use `consumesApis` when the relation is consuming an API entity.
+- **Confusing `system` with `dependsOn`:** belonging to a System does not mean the entity depends on that System operationally.
+- **Confusing `owner` with authorization:** owner represents accountability, not permission grant policy.
+- **Manually writing `relations` in descriptors:** relations are data generated by the Catalog; descriptors declare fields in `spec`.
+- **Treating relations as runtime status:** Catalog relations do not confirm a database is online or an API is healthy.
+- **Uncontrolled shorthand references:** full references prevent kind and namespace mix-ups.
+- **Assuming every custom kind automatically gets inverse relations:** schemas and models/processors must declare appropriate relation pairs.
+- **Declaring dependencies without an owner:** relations may be technically accurate yet lack an accountable team to update them when the system changes.
 
-## 13. Checklist trước khi đưa relation vào Catalog dùng chung
+## 13. Pre-Share Checklist for Catalog Relations
 
-- [ ] Xác định rõ entity nguồn và entity đích của từng quan hệ.
-- [ ] Chọn đúng field theo ý nghĩa: dependency, API, ownership, membership hay hierarchy.
-- [ ] Dùng reference đúng kind:namespace/name, đặc biệt khi entity nằm khác namespace.
-- [ ] Kiểm tra target kind có được schema của field cho phép.
-- [ ] Kiểm tra entity đích đã được ingest và có định danh ổn định.
-- [ ] Không ghi root field relations vào descriptor YAML thông thường.
-- [ ] Kiểm tra cả relation thuận và relation ngược từ Catalog response.
-- [ ] Đồng bộ ownership và membership với nguồn danh tính có thẩm quyền.
-- [ ] Không dùng owner relation thay cho authorization.
-- [ ] Phân biệt dependency khai báo với health, SLA và runtime telemetry.
-- [ ] Nếu thêm custom kind, khai báo schema, allowed kinds và relation pair/processor theo phiên bản Backstage.
-- [ ] Review thay đổi descriptor qua Git để có lịch sử và người chịu trách nhiệm.
+- [ ] Clearly identify source entity and target entity for each relation.
+- [ ] Choose the field matching semantics: dependency, API, ownership, membership, or hierarchy.
+- [ ] Use exact `kind:namespace/name` references, especially across namespaces.
+- [ ] Verify the target kind is permitted by the field's schema.
+- [ ] Verify the target entity is ingested and has a stable identifier.
+- [ ] Do not write the root `relations` field into standard YAML descriptors.
+- [ ] Verify both forward and inverse relations in Catalog responses.
+- [ ] Synchronize ownership and membership with an authoritative identity source.
+- [ ] Do not use owner relations in place of authorization.
+- [ ] Distinguish declared dependencies from health, SLAs, and runtime telemetry.
+- [ ] If adding custom kinds, declare schemas, allowed kinds, and relation pairs/processors per Backstage version.
+- [ ] Review descriptor changes via Git to preserve history and accountability.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/): cấu trúc entity, field của từng kind và relation được sinh ra.
-- [Backstage — Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/): ý nghĩa và chiều của các relation phổ biến.
-- [Backstage — Catalog Model Layers](https://backstage.io/docs/features/software-catalog/catalog-model-layers/): mở rộng kind, schema và relation pair; tính năng được đánh dấu alpha trong tài liệu hiện hành.
-- [Backstage — Entity References](https://backstage.io/docs/features/software-catalog/references/): cách tham chiếu entity trong Catalog.
-- [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/): tài liệu về Software Catalog và các cách khám phá entity.
+- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/): entity structure, fields per kind, and generated relations.
+- [Backstage — Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/): meaning and direction of common relations.
+- [Backstage — Catalog Model Layers](https://backstage.io/docs/features/software-catalog/catalog-model-layers/): extending kinds, schemas, and relation pairs; marked alpha in current documentation.
+- [Backstage — Entity References](https://backstage.io/docs/features/software-catalog/references/): how to reference entities in the Catalog.
+- [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/): documentation on the Software Catalog and entity discovery methods.
 
-> **Lưu ý phiên bản:** Schema field, relation pair và cơ chế mở rộng Catalog có thể thay đổi theo phiên bản Backstage. Các ví dụ ở đây sử dụng descriptor format backstage.io/v1alpha1 và mô hình relation phổ biến; hãy đối chiếu tài liệu của phiên bản mà repository đang khóa trước khi áp dụng.
+> **Version note:** Field schemas, relation pairs, and Catalog extension mechanisms may vary across Backstage versions. Examples here use descriptor format `backstage.io/v1alpha1` and common relation models; verify against the documentation of the version pinned in your repository before applying.

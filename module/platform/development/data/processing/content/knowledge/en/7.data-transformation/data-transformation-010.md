@@ -1,71 +1,71 @@
-# Phân biệt phép biến đổi mất thông tin với phép có thể đảo ngược
+# Distinguishing Lossy Transformations from Reversible Ones
 
-> **Biến đổi dữ liệu · DATA_PROCESSING** — Trong một pipeline, dữ liệu đi qua các phép **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** trước khi trở thành báo cáo. Mỗi phép có thể thay đổi cách biểu diễn, cấu trúc hoặc lượng thông tin. Có phép **khôi phục được giá trị đầu vào**, có phép **chỉ khôi phục được nếu kèm thông tin bổ sung**, và có phép **mất thông tin nên không thể suy ra dữ liệu gốc từ đầu ra**. Hiểu sự khác biệt này giúp thiết kế pipeline Java Collections/Stream API có thể kiểm chứng, chạy lại và mở rộng sang batch, streaming hoặc xử lý phân tán.
+> **Data Transformation · DATA_PROCESSING** — In a pipeline, data flows through **normalization, filtering, transformation, joining, grouping, and aggregation** before becoming a report. Each operation can alter representation, structure, or information content. Some operations **can recover the input value**, some **can recover it only with supplementary data**, and some **discard information so the original data cannot be inferred from the output alone**. Understanding this distinction helps design Java Collections/Stream API pipelines that are verifiable, replayable, and scalable to batch, streaming, or distributed execution.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích tính **đảo ngược** (*reversibility*), tính **một-một** (*injectivity*) và sự khác nhau giữa *khôi phục dữ liệu* với *tính lại kết quả*.
-2. Phân loại các thao tác thường gặp: đổi kiểu, chuẩn hóa chuỗi, làm tròn, lọc, chiếu cột, làm phẳng, khử trùng, join, gom nhóm, sắp xếp và tổng hợp.
-3. Thiết kế hợp đồng dữ liệu cho phép biến đổi có thể đảo ngược trong **miền đầu vào được công bố**.
-4. Dùng `BigDecimal` và `long` để chuyển đổi số tiền theo đơn vị nhỏ nhất mà không làm tròn ngoài ý muốn; nhận ra phép chuyển chuỗi thô sang giá trị chuẩn hóa có thể mất định dạng gốc.
-5. Viết pipeline Java 17 sử dụng `List`, `Map`, `Stream API` và lưu thông tin đối soát khi các bước làm giảm số bản ghi.
-6. Xác định khi nào cần **giữ bản ghi gốc, lineage, phiên bản, side output hoặc changelog** để khôi phục/truy vết trong batch, streaming và xử lý phân tán.
+1. Explain **reversibility**, **injectivity** (one-to-one mapping), and the difference between *recovering original data* and *recomputing outputs*.
+2. Classify common operations: type casting, string normalization, rounding, filtering, column projection, flattening, deduplication, joining, grouping, sorting, and aggregation.
+3. Design data contracts for reversible transformations within a **declared input domain**.
+4. Use `BigDecimal` and `long` to convert monetary values to minor units without unintended rounding; recognize when parsing raw strings into canonical values discards original formatting.
+5. Write Java 17 pipelines using `List`, `Map`, and the `Stream API`, retaining reconciliation data when steps reduce record counts.
+6. Decide when to **retain raw records, lineage, versions, side outputs, or changelogs** for recovery and traceability across batch, streaming, and distributed processing.
 
-## 2. “Đảo ngược” chính xác nghĩa là gì?
+## 2. What Does "Reversible" Mean Precisely?
 
-Gọi một phép biến đổi là \(T: X \to Y\). Trong một miền dữ liệu đã chọn, phép biến đổi **có thể đảo ngược về mặt thông tin** khi tồn tại phép \(R\) sao cho:
+Let a transformation be \(T: X \to Y\). Over a chosen domain, the transformation is **information-reversible** when there exists a reverse function \(R\) such that:
 
 \[
-R(T(x)) = x \quad \text{với mọi } x \in X
+R(T(x)) = x \quad \text{for all } x \in X
 \]
 
-Nói cách khác, từ **đầu ra** có thể khôi phục **đúng đầu vào đã quy định**, không phải chỉ tạo ra một đầu vào nào đó có cùng kết quả. Điều kiện cần là \(T\) phải **một-một** trên miền \(X\): hai đầu vào khác nhau không được tạo cùng một đầu ra.
+In other words, from **the output**, you can reconstruct **the exact specified input**, not merely fabricate some input that happens to yield the same output. A necessary condition is that \(T\) must be **one-to-one (injective)** on domain \(X\): two distinct inputs must never map to the same output.
 
-Ví dụ một phép đổi đơn vị trên số nguyên:
+Example of an exact integer unit conversion:
 
 ```text
-Đầu vào:  250 cent
-Biến đổi: cent -> giá trị USD theo thập phân
-Đầu ra:   2.50 USD
-Đảo:      2.50 USD -> 250 cent
+Input:     250 cents
+Transform: cents -> decimal USD value
+Output:    2.50 USD
+Reverse:   2.50 USD -> 250 cents
 ```
 
-Nếu cả hai phía đều tuân thủ **cùng đơn vị, giới hạn giá trị và độ chính xác**, có thể chuyển đổi ngược. Nhưng phép `trim` hay `strip` không thể từ `" A "` khôi phục được chuỗi ban đầu khi đầu ra chỉ còn `"A"`: chuỗi `"A"` và `" A "` đã nhập thành cùng một giá trị.
+When both sides obey **the same units, value bounds, and precision**, conversion works in both directions. By contrast, `trim` or `strip` cannot recover `" A "` from `"A"` alone: both `"A"` and `" A "` collapsed into the exact same output value.
 
-### Ba câu hỏi trước khi kết luận có thể đảo ngược
+### Three Questions Before Claiming Reversibility
 
-- **Miền dữ liệu là gì?** Phép `toUpperCase` có thể đảo ngược bằng chính nó nếu đầu vào **đã bị giới hạn ở chữ hoa chuẩn**, nhưng không đảo ngược được chữ hoa/thường tùy ý.
-- **Cần khôi phục những gì?** Khôi phục **giá trị số tiền** có thể khả thi dù không khôi phục được **cách viết chuỗi nguồn**, ví dụ `"0100.50"` so với `"100.50"`.
-- **Có được dùng metadata hoặc dữ liệu đã lưu thêm không?** Khi biết bản ghi gốc từ một kho lưu trữ khác, ta có thể **tra lại nguồn**; điều đó không chứng minh phép biến đổi tự nó có phép đảo từ đầu ra đơn lẻ.
+- **What is the domain?** `toUpperCase` is its own inverse if inputs are **already restricted to canonical uppercase**, yet irreversible over arbitrary mixed-case strings.
+- **What must be recovered?** Recovering **the numeric monetary value** may be possible even when **raw source text formatting**—such as `"0100.50"` versus `"100.50"`—is lost.
+- **Are metadata or stored supplemental records available?** Looking up the raw record in another store lets you **retrieve the source**, which does not mean the transformation itself is invertible from its standalone output.
 
-Một phép có thể đảo ngược trong phạm vi hẹp hơn so với phạm vi tổng quát. Ví dụ `square(x) = x*x` không một-một trên mọi số nguyên vì `-3` và `3` cùng cho `9`, nhưng có thể đảo ngược khi miền đầu vào chỉ gồm **số nguyên không âm** và giá trị đủ lớn để không tràn.
+An operation may be reversible on a narrower domain than the general case. For instance, `square(x) = x*x` is not injective over all integers since `-3` and `3` both yield `9`, yet it is invertible when the input domain contains only **non-negative integers** within overflow bounds.
 
-## 3. Bảng phân loại các phép biến đổi thường dùng
+## 3. Classification Table of Common Transformations
 
-| Phép xử lý | Ví dụ | Có thể đảo ngược khi nào? | Thông tin có nguy cơ mất |
+| Operation | Example | When Is It Reversible? | Information at Risk of Loss |
 |---|---|---|---|
-| **Đổi biểu diễn chính xác** | Số cent `long` ↔ `BigDecimal` theo scale cố định | Hai chiều giữ đủ miền giá trị, đơn vị và không làm tròn | Không mất **giá trị**, nhưng có thể mất cách viết ban đầu |
-| **Đổi thứ tự cột** | `(id, amount) → (amount, id)` | Vẫn giữ đầy đủ các trường và ánh xạ xác định | Không mất nếu không bỏ trường |
-| **Đổi tên trường** | `customerId → customer_id` | Có mapping tên và không trùng trường đích | Tên gốc nếu không lưu quy tắc |
-| **Chuẩn hóa chuỗi** | `" a1 " → "A1"` | Chỉ khi miền đầu vào đã ở dạng chuẩn hoặc giữ chuỗi thô | Khoảng trắng, chữ hoa/thường, biểu diễn gốc |
-| **Làm tròn/cắt số** | `10.245 → 10.25` | Thường không từ kết quả đơn lẻ | Phần thập phân đã làm tròn |
-| **Cắt thời gian** | `Instant → LocalDate` | Không, trừ khi giữ thêm thời gian/múi giờ đủ để phục hồi | Giờ, phút, giây, độ chính xác, múi giờ |
-| **Chọn trường (projection)** | `(id, region, amount) → (region, amount)` | Chỉ nếu trường bị bỏ suy ra duy nhất được trên miền đã định nghĩa | `id` và các thuộc tính bị bỏ |
-| **Lọc** | Chỉ giữ `PAID` | Không từ đầu ra đơn lẻ nếu có bản ghi bị loại | Bản ghi không thỏa điều kiện |
-| **Khử trùng** | Hai bản ghi cùng `eventId` → một | Không từ đầu ra đơn lẻ nếu cần biết số lần và nội dung lặp | Số bản sao, thứ tự và các phiên bản xung đột |
-| **Làm phẳng** | Một `Order` có `items` → nhiều `Line` | Cần khóa cha, thứ tự và cách biểu diễn collection rỗng để ghép lại | Quan hệ cha–con, thứ tự, cha không có item |
-| **Join** | `orders JOIN customers` | Tùy kiểu join, tính duy nhất của khóa và trường giữ lại | Bản ghi không khớp, trường nguồn, bản sao do join nhiều-một/một-nhiều |
-| **Sắp xếp** | `[B,A] → [A,B]` | Nếu chỉ giữ mảng đã sắp thì không biết thứ tự cũ; cần chỉ số gốc | Thứ tự ban đầu |
-| **Gom nhóm/tổng hợp** | `(day,region) → COUNT,SUM` | Nói chung không, trừ khi vẫn giữ đủ chi tiết để tái tạo | Các bản ghi góp vào từng nhóm |
-| **Băm một chiều** | `id → hash(id)` | Không phải phép đảo tổng quát từ giá trị hash | Giá trị gốc, do nhiều đầu vào có thể cùng mã băm |
+| **Exact representation change** | Cents `long` ↔ fixed-scale `BigDecimal` | Both directions preserve domain, units, and forbid rounding | Value preserved, though raw text formatting may be lost |
+| **Column reordering** | `(id, amount) → (amount, id)` | All fields kept with deterministic mapping | None if no fields are dropped |
+| **Field renaming** | `customerId → customer_id` | Mapping exists without target name collisions | Original field name unless mapping is stored |
+| **String normalization** | `" a1 " → "A1"` | Only if inputs are already canonical or raw strings are kept | Whitespace, letter case, original formatting |
+| **Rounding / truncation** | `10.245 → 10.25` | Usually irreversible from output alone | Rounded fractional digits |
+| **Time truncation** | `Instant → LocalDate` | No, unless time-of-day/zone data is retained | Hours, minutes, seconds, sub-second precision, time zone |
+| **Projection** | `(id, region, amount) → (region, amount)` | Only if dropped field is uniquely determined on a defined domain | `id` and other dropped attributes |
+| **Filtering** | Keep only `PAID` | Not from output alone if any records were dropped | Excluded records |
+| **Deduplication** | Two records with same `eventId` → one | Not from output alone if duplicate counts/payloads matter | Duplicate count, arrival order, conflicting versions |
+| **Flattening** | `Order` with `items` → multiple `Line`s | Needs parent key, order, and empty-collection representation to rebuild | Parent–child links, order, empty parents |
+| **Join** | `orders JOIN customers` | Depends on join type, key uniqueness, and retained fields | Unmatched rows, source fields, duplicates from 1-N/N-1 joins |
+| **Sorting** | `[B,A] → [A,B]` | Sorted list alone loses prior order; requires original indices | Original order |
+| **Grouping / aggregation** | `(day,region) → COUNT,SUM` | Generally no, unless full detail is kept separately | Individual records contributing to each group |
+| **One-way hashing** | `id → hash(id)` | Not generally invertible from hash digest | Original value, since multiple inputs can collide |
 
-Cần phân biệt **thuộc tính của phép toán** với **cách một hệ thống hiện thực nó**. Một phép lọc vẫn mất thông tin dù được viết bằng `Stream.filter`, SQL `WHERE` hay operator của Apache Flink. Ngược lại, đổi đơn vị chính xác có thể giữ nguyên giá trị trong Java, SQL hoặc trong một bước pipeline phân tán nếu mọi nơi cùng dùng hợp đồng đơn vị/độ chính xác.
+Distinguish **properties of the mathematical operation** from **how a system executes it**. Filtering loses information whether written with `Stream.filter`, SQL `WHERE`, or an Apache Flink operator. Conversely, exact unit conversion preserves values in Java, SQL, or a distributed stage provided every component shares the same unit/precision contract.
 
-## 4. Chuẩn hóa dữ liệu: đúng nghiệp vụ nhưng có thể mất biểu diễn nguồn
+## 4. Data Normalization: Business-Valid, Yet Loses Source Representation
 
-Giả sử nguồn gửi những mã sau:
+Suppose a source emits these codes:
 
 ```text
 Raw: " c01 "   "C01"   "c01"
@@ -73,38 +73,38 @@ Normalize: strip() + uppercase(Locale.ROOT)
 Clean: "C01"   "C01"   "C01"
 ```
 
-Khi ba giá trị thô trở thành một giá trị chuẩn, không có hàm nào chỉ nhận `"C01"` rồi xác định được đầu vào là dòng nào. Tính **mất thông tin** này thường **có chủ đích**: hệ thống quan tâm mã khách hàng chuẩn, không quan tâm khoảng trắng dư.
+Once three raw strings become one canonical value, no function inspecting `"C01"` alone can tell which input line produced it. This **information loss** is usually **intentional**: the business cares about the canonical customer ID, not extra spaces.
 
-Tuy nhiên, quy tắc chuẩn hóa cần định nghĩa:
+Still, normalization rules must specify:
 
-1. **Kiểu và miền giá trị:** mã định danh là chuỗi, không được tự chuyển `"00123"` thành số `123`.
-2. **Quy tắc chuyển đổi:** `strip`, chuẩn hóa Unicode, chữ hoa/thường, `Locale` cụ thể.
-3. **Va chạm khóa:** nếu hai giá trị nguồn khác nhau chuẩn hóa thành cùng khóa, chúng là bản lặp hay hai thực thể hợp lệ bị gộp nhầm?
-4. **Thông tin truy nguyên:** nếu cần xử lý khiếu nại hoặc sửa dữ liệu, giữ raw value hoặc tham chiếu tới bản ghi gốc.
-5. **Version:** thay đổi thuật toán chuẩn hóa có thể thay đổi khóa join hoặc kết quả khử trùng.
+1. **Type and domain:** identifiers are strings; never auto-convert `"00123"` into integer `123`.
+2. **Conversion rules:** `strip`, Unicode normalization, case folding, and explicit `Locale`.
+3. **Key collisions:** if two distinct source values normalize to the same key, are they duplicates or two distinct entities accidentally merged?
+4. **Lineage:** if disputes or corrections must be investigated, retain raw values or pointers to raw records.
+5. **Versioning:** changing normalization rules can alter join keys and deduplication outcomes.
 
-Tương tự, `LocalDate` không thể lưu lại giờ giao dịch đã bỏ. Ví dụ `2026-11-01T00:05:00Z` và `2026-11-01T18:05:00Z` có thể cùng hoặc khác ngày theo múi giờ kinh doanh, nhưng khi chỉ giữ ngày thì không đủ dữ liệu để tái tạo `Instant` gốc. **Event time** cần giữ dưới dạng timestamp nếu pipeline streaming còn phải nhóm theo cửa sổ phút/giây.
+Similarly, `LocalDate` cannot recover discarded time-of-day information. For example, `2026-11-01T00:05:00Z` and `2026-11-01T18:05:00Z` may fall on the same or different business dates depending on time zone, and keeping only the date cannot reconstruct the original `Instant`. Retain **event time** as a timestamp if streaming windows still need minute/second granularity.
 
-### Phân biệt khôi phục ý nghĩa và khôi phục byte
+### Distinguishing Semantic Recovery from Byte Recovery
 
 ```text
-Raw text:  "00100.50"
-Parsed value: BigDecimal(100.50)
-Cents:    10050
+Raw text:         "00100.50"
+Parsed value:     BigDecimal(100.50)
+Cents:            10050
 Reformatted text: "100.50"
 ```
 
-Giá trị tiền vẫn được bảo toàn, nhưng các ký tự `"00"` ban đầu đã mất. Nếu yêu cầu là báo cáo doanh thu, điều này thường chấp nhận được. Nếu yêu cầu là **chứng minh file nguồn nguyên văn** hoặc kiểm tra chữ ký của payload, phải lưu dữ liệu thô, không thể tái dựng từ `BigDecimal`.
+The monetary amount is preserved, yet the leading `"00"` characters are gone. For revenue reporting, that is normally acceptable. When proving **exact source bytes** or verifying payload signatures, you must store raw data—it cannot be rebuilt from `BigDecimal`.
 
-## 5. Một phép đổi đơn vị chính xác có thể đảo ngược
+## 5. An Exact Reversible Unit Conversion
 
-Với tiền có đúng **hai chữ số thập phân**, ta có thể quy định miền đầu vào là **số tiền có thể biểu diễn thành số nguyên cent trong `long`**. Khi đó:
+For currency with exactly **two decimal places**, define the input domain as **monetary values representable as integer cents in `long`**. Then:
 
 \[
 \text{amount} = \frac{\text{minorUnits}}{100}
 \]
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 import java.math.BigDecimal;
@@ -117,7 +117,7 @@ static long toCents(BigDecimal value) {
     return value.movePointRight(2).longValueExact();
 }
 
-// Đầu vào chính xác.
+// Exact input.
 long original = 10050L;
 BigDecimal amount = fromCents(original); // 100.50
 long restored = toCents(amount);         // 10050
@@ -127,16 +127,16 @@ if (restored != original) {
 }
 ```
 
-`longValueExact()` từ chối các giá trị không thể biểu diễn thành số nguyên `long` sau khi nhân 100; ví dụ `10.005` không thể đổi sang cent nguyên theo hợp đồng này. Điều này **tốt hơn làm tròn âm thầm** khi hệ thống cần giữ đúng giá trị.
+`longValueExact()` rejects values that do not convert cleanly to an integer `long` after multiplying by 100; e.g., `10.005` cannot be represented as integer cents under this contract. Rejecting it is **better than silent rounding** when precision must be preserved.
 
-Cần chú ý:
+Keep in mind:
 
-- Đây là **đổi giá trị số học**, không bảo đảm phục hồi chuỗi nguyên văn `"0100.50"`.
-- `BigDecimal.equals` còn xét scale; `100.5` và `100.50` có thể không `equals` nhưng **bằng nhau về mặt số học** theo `compareTo`. Khả năng đảo ngược phải nói rõ đang so sánh **giá trị** hay **biểu diễn**.
-- Nếu tiền tệ không có hai chữ số thập phân, hoặc giá trị đã bao gồm thuế/phí với nhiều chữ số hơn, không được áp dụng scale 2 theo thói quen.
-- `long` có giới hạn; khi tổng tiền lớn phải dùng phép cộng kiểm tra tràn hoặc một kiểu có miền lớn hơn. Hợp đồng cần mô tả cả **đơn vị** lẫn **giới hạn giá trị**.
+- This is **numeric value conversion**, not byte-level recovery of `"0100.50"`.
+- `BigDecimal.equals` compares scale as well; `100.5` and `100.50` are not `equals` even though they are **numerically equal** under `compareTo`. Reversibility contracts must state whether equality checks **value** or **scale/representation**.
+- If a currency does not use two decimal places, or values include tax/fees with finer precision, never blindly assume scale 2.
+- `long` has finite bounds; large totals need overflow-checked addition or wider numeric types. Contracts must document both **units** and **range limits**.
 
-### Làm tròn là mất thông tin
+### Rounding Is Lossy
 
 ```java
 BigDecimal a = new BigDecimal("10.241");
@@ -148,13 +148,13 @@ BigDecimal rb = b.setScale(2, java.math.RoundingMode.HALF_UP);
 // ra = rb = 10.24
 ```
 
-Cả hai đầu vào khác nhau đều cho kết quả `10.24`. Không thể biết đã làm tròn từ `10.241` hay `10.244` nếu chỉ có kết quả. Nếu nghiệp vụ cần kiểm toán, nên giữ **giá trị trước làm tròn**, quy tắc làm tròn và thời điểm áp dụng; tránh làm tròn từng dòng rồi cộng khi chính sách yêu cầu **cộng chính xác trước, làm tròn một lần cuối**.
+Two distinct inputs both yield `10.24`. From the output alone, you cannot tell whether it came from `10.241` or `10.244`. For auditability, preserve **pre-rounding values**, rounding rules, and rounding timing; avoid rounding per line before summing when policy requires **exact summation first, rounding once at the end**.
 
-## 6. Lọc và projection: những gì không còn trong đầu ra
+## 6. Filtering and Projection: What Disappears from Output
 
-### 6.1. `filter` giữ một tập con
+### 6.1. `filter` Retains a Subset
 
-Cho ba đơn:
+Given three orders:
 
 ```text
 O-101: PAID      100
@@ -162,30 +162,30 @@ O-102: CANCELLED  50
 O-103: PAID      200
 ```
 
-Sau `filter(status == PAID)`, đầu ra là `O-101` và `O-103`. Không thể suy ra nội dung `O-102` từ hai bản ghi còn lại. Nếu cần khôi phục **tập nguồn đầy đủ**, có thể:
+After `filter(status == PAID)`, output contains `O-101` and `O-103`. `O-102` cannot be inferred from the remaining two records. If reconstructing **the full source set** is needed, you can:
 
-- Ghi **nhánh được giữ** và **nhánh bị loại** cùng bản ghi đầy đủ, có mã lý do.
-- Lưu **vị trí hoặc thứ tự gốc** để ghép lại đúng thứ tự nếu đó là một phần hợp đồng.
-- Lưu snapshot nguồn có định danh, version và thời gian đủ để đọc lại.
-- Xác định rõ hành vi khi có bản ghi thay đổi giữa hai lần đọc.
+- Persist both the **kept branch** and the **excluded branch** with full records and reason codes.
+- Store **original position or sequence** to restore original order if part of the contract.
+- Retain the source snapshot with ID, version, and timestamp so it can be re-read.
+- Define behavior when records change between reads.
 
-Ở đây, toàn bộ quá trình **chia hai nhánh và giữ đủ thông tin** có thể cho phép tái dựng dữ liệu gốc. Nhưng phép `filter` riêng lẻ không vì thế trở thành phép đảo ngược.
+Here, keeping both split branches with full metadata allows rebuilding the source dataset, though `filter` by itself does not become reversible.
 
-### 6.2. Projection làm mất trường
+### 6.2. Projection Drops Fields
 
-Từ `Order(orderId, customerId, amount)` thành `RevenueInput(customerId, amount)`, thuộc tính `orderId` đã bị bỏ. Nếu một khách có nhiều đơn cùng số tiền, không thể suy ra đơn nào từ đầu ra.
+Turning `Order(orderId, customerId, amount)` into `RevenueInput(customerId, amount)` drops `orderId`. If one customer has multiple orders of equal amount, individual orders cannot be identified from output.
 
-Đôi khi một trường bị bỏ có thể **suy ra duy nhất** nhờ ràng buộc nghiệp vụ, ví dụ có một bảng ánh xạ bất biến một-một đã được đưa vào hợp đồng. Khi đó việc khôi phục **phụ thuộc vào nguồn tham chiếu bổ sung**, tính duy nhất và đúng phiên bản của nó. Không được giả định mọi lookup hoặc join đều khôi phục lại được thuộc tính đã mất.
+Occasionally a dropped field can be **uniquely inferred** from business constraints—such as an immutable one-to-one mapping table included in the contract. Even then, recovery **depends on that external reference**, its uniqueness, and exact version. Never assume arbitrary lookups or joins recover dropped attributes.
 
-### 6.3. Khử trùng cũng có thể mất thông tin
+### 6.3. Deduplication Also Loses Information
 
-`distinct()` trên `Stream<Record>` dựa vào `equals`/`hashCode` của bản ghi. Nó chỉ giữ một phần tử đại diện cho mỗi nhóm giá trị bằng nhau theo tiêu chí đó. Sau khi khử trùng, không thể biết bản ghi ban đầu xuất hiện một, hai hay mười lần.
+`distinct()` on `Stream<Record>` relies on `equals`/`hashCode`, keeping one representative element per equivalence class. Afterward, you cannot tell whether an original record appeared once, twice, or ten times.
 
-Chống trùng theo `eventId` trong hệ thống có replay thường là yêu cầu đúng đắn để tránh cộng doanh thu hai lần. Tuy nhiên, nếu cần kiểm toán cần giữ **số lượt nhận**, nguồn và thời điểm nhận hoặc lưu event log nguyên gốc. Với cùng `eventId` nhưng payload khác nhau, phải quy định cách xử lý **xung đột**, thay vì lặng lẽ chọn một bản ghi theo thứ tự đến.
+Deduplicating by `eventId` under replays is typically essential to avoid double-counting revenue. However, for auditing, record **delivery counts**, sources, and arrival times, or retain the raw event log. When the same `eventId` arrives with conflicting payloads, define a **conflict policy** rather than silently picking whichever arrived first.
 
-## 7. Làm phẳng, join và tổng hợp: khi nào có thể quay lại dữ liệu chi tiết?
+## 7. Flattening, Joining, and Aggregating: When Can You Go Back to Detail?
 
-### 7.1. Làm phẳng collection
+### 7.1. Flattening Collections
 
 ```text
 Order O-101: items = [A, B]
@@ -195,44 +195,44 @@ O-101 / A
 O-101 / B
 ```
 
-Đầu ra đã không còn dấu vết của `O-102`, nên không thể khôi phục danh sách đơn nguồn đầy đủ. Ngoài ra, nếu bỏ `orderId`, `lineId` và vị trí item, không thể xác định A/B thuộc đơn nào hoặc thứ tự ra sao.
+No trace of `O-102` remains in the output, so the full parent order list cannot be reconstructed. Moreover, dropping `orderId`, `lineId`, or item positions makes it impossible to tell which order owns `A` and `B` or their order.
 
-Để có thể tái tạo cấu trúc gốc, thường cần **giữ đủ khóa cha, thứ tự phần tử, metadata của bản ghi cha và thông tin về các cha có collection rỗng**. Ngay cả khi có những thứ này, cần thêm quy tắc cho item trùng và bản ghi cha có `null` khác collection rỗng.
+Reconstructing the original structure typically requires **preserving parent keys, element order, parent metadata, and separate tracking of empty-collection parents**. Even then, rules are needed for duplicate items and distinguishing `null` from empty collections.
 
-### 7.2. Join có thể làm mất hoặc nhân dữ liệu
+### 7.2. Joins Can Drop or Multiply Data
 
-- **Inner join** giữa đơn và khách hàng sẽ loại những đơn không khớp khóa. Nếu chỉ giữ kết quả join, không thể khôi phục các đơn không khớp.
-- **Left join** có thể giữ đơn không khớp nhưng không nhất thiết cho biết đầy đủ dữ liệu tham chiếu đã có.
-- **Join một-nhiều** có thể nhân một dòng thành nhiều dòng. Nếu sau đó cộng doanh thu mà không kiểm soát khóa tham chiếu, tiền có thể bị nhân lên.
-- **Projection sau join** có thể bỏ trường hoặc ID cần thiết để tái tạo hai tập nguồn.
+- **Inner joins** between orders and customers drop unmatched orders. Keeping only the join result loses unmatched records.
+- **Left joins** preserve unmatched orders yet do not necessarily reveal the full unmatched reference dataset.
+- **One-to-many joins** multiply one row into multiple rows. Summing revenue afterward without controlling reference cardinality inflates totals.
+- **Post-join projection** can drop fields or IDs needed to reconstruct both input sets.
 
-Một số phép join có thể được thiết kế để **khôi phục được những bản ghi ở phía được giữ** nếu ta duy trì khóa duy nhất, tất cả trường cần thiết và ngữ nghĩa `null`. Nhưng không thể kết luận rằng phép join tổng quát luôn đảo ngược được.
+A join can be designed to **recover records on the preserved side** if unique keys, required fields, and `null` semantics are maintained. Still, general joins are not inherently reversible.
 
-### 7.3. `groupingBy` và `SUM` làm mất chi tiết
+### 7.3. `groupingBy` and `SUM` Discard Granularity
 
-Hai tập sau cho **cùng tổng doanh thu**:
+These two datasets produce **identical revenue totals**:
 
 ```text
-Tập A: [100, 200]
-Tập B: [150, 150]
+Set A: [100, 200]
+Set B: [150, 150]
 
 SUM(A) = SUM(B) = 300
 COUNT(A) = COUNT(B) = 2
 ```
 
-Ngay cả khi giữ cả `SUM` lẫn `COUNT`, vẫn không thể từ `(count=2, sum=300)` suy ra tập nào là đầu vào. `AVG`, `MIN`, `MAX` hay `COUNT(DISTINCT ...)` cũng không tự phục hồi mọi bản ghi nguồn.
+Even keeping both `SUM` and `COUNT`, `(count=2, sum=300)` cannot identify which input set generated it. Neither `AVG`, `MIN`, `MAX`, nor `COUNT(DISTINCT ...)` recovers source records.
 
-**Đầu ra tổng hợp là dữ liệu mới có ý nghĩa khác**, chẳng hạn một dòng trên mỗi cặp `(day, region)`, thay cho một dòng trên mỗi giao dịch. Nó phù hợp để làm báo cáo nhưng không thay thế được event log hay bảng chi tiết khi phải điều tra hoặc tính lại theo quy tắc mới.
+**Aggregated output is new data at a different grain**, such as one row per `(day, region)` rather than one row per transaction. It serves reporting well, yet never replaces event logs or detailed tables for investigations or rule recomputations.
 
-## 8. Thiết kế pipeline Java 17: chuyển kiểu chính xác, rồi cố ý giảm thông tin
+## 8. Java 17 Pipeline Design: Exact Type Conversion, Then Intentional Reduction
 
-Ví dụ sau minh họa cả hai loại phép biến đổi trong một luồng xử lý `DATA_PROCESSING`:
+The following example demonstrates both categories inside one `DATA_PROCESSING` pipeline:
 
-- **Phần đổi kiểu chính xác:** `BigDecimal` ↔ `long` cent theo một hợp đồng không làm tròn.
-- **Phần chuẩn hóa/lọc/khử trùng/join/tổng hợp:** giảm thông tin hoặc đổi cấu trúc. Pipeline lưu các bộ đếm và nhánh lỗi để người vận hành biết dữ liệu nào không xuất hiện trong báo cáo.
-- **Dữ liệu thời gian:** giữ `Instant` cho sự kiện, chỉ tạo `LocalDate` ở khóa báo cáo theo `Asia/Ho_Chi_Minh`; báo cáo theo ngày không còn đủ để khôi phục timestamp gốc.
+- **Exact conversion:** `BigDecimal` ↔ `long` cents under a no-rounding contract.
+- **Normalize/filter/dedup/join/aggregate:** intentional information reduction or restructuring. The pipeline records counters and error branches so operators know which inputs were excluded from the report.
+- **Time data:** keeps `Instant` on events and derives `LocalDate` only for report keys in `Asia/Ho_Chi_Minh`; daily summaries alone cannot recover original timestamps.
 
-Bài toán: doanh thu đã thanh toán theo **ngày kinh doanh và khu vực**, với bảng tham chiếu `customerId → region`. Trong dữ liệu mẫu, mã sự kiện trùng y hệt chỉ được tính một lần; xung đột payload cùng `eventId` làm dừng tính toán để tránh chọn giá trị tùy ý.
+Problem: paid revenue by **business date and region**, joined against `customerId → region`. In the sample data, exact duplicate event IDs are counted once; payload conflicts on the same `eventId` halt computation rather than guessing arbitrarily.
 
 ```java
 import java.math.BigDecimal;
@@ -266,7 +266,7 @@ public class ReversibilityDemo {
         return raw == null ? null : raw.strip().toUpperCase(Locale.ROOT);
     }
 
-    // Cặp chuyển đổi chính xác trong miền cent biểu diễn bằng long.
+    // Exact bidirectional conversion within the long cents domain.
     static BigDecimal fromCents(long cents) {
         return BigDecimal.valueOf(cents, 2);
     }
@@ -348,8 +348,8 @@ public class ReversibilityDemo {
             }
         }
 
-        // Chống trùng theo eventId: bản y hệt bị bỏ;
-        // bản cùng ID nhưng khác nội dung là xung đột, không đoán bản đúng.
+        // Dedup by eventId: exact duplicates dropped;
+        // same ID with differing payload is a conflict—do not guess.
         Map<String, CleanRow> uniqueByEvent = new LinkedHashMap<>();
         int duplicates = 0;
         for (CleanRow row : valid) {
@@ -393,7 +393,7 @@ public class ReversibilityDemo {
             )
         );
 
-        // Chuyển đổi đơn vị có thể đảo trong miền hợp lệ.
+        // Unit conversion is reversible within the valid domain.
         long cents = 10050L;
         if (toCents(fromCents(cents)) != cents) {
             throw new AssertionError("Money round-trip failed");
@@ -424,7 +424,7 @@ public class ReversibilityDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 raw=7 valid=6 invalid=1 unique=5 duplicates=1 paid=4 unmatched=1 included=3 groups=2
@@ -434,19 +434,19 @@ REJECT E06 INVALID_AMOUNT
 UNMATCHED E05
 ```
 
-### 8.1. Điều gì bảo toàn được, điều gì không?
+### 8.1. What Is Preserved vs. Lost?
 
-- **Bảo toàn giá trị tiền trong miền hợp lệ:** `amountCents=10050` ↔ `BigDecimal("100.50")`; chương trình kiểm tra `round-trip`. Các giá trị khác vẫn cần kiểm tra miền và tràn số.
-- **Mất biểu diễn gốc:** `eventId=" e01 "` được chuẩn hóa thành `"E01"`, không thể từ `"E01"` suy ra khoảng trắng và chữ thường ban đầu.
-- **Mất bản ghi sai:** `E06` không xuất hiện trong các bước tiếp theo, nhưng được giữ ở danh sách lỗi có mã nguyên nhân.
-- **Mất bản trùng từ tập duy nhất:** `E02` xuất hiện hai lần ở nguồn nhưng chỉ một lần ở `uniqueByEvent`; nếu chỉ có map này sẽ không biết từng có hai bản sao.
-- **Mất đơn ngoài báo cáo:** `E04` hợp lệ nhưng `CANCELLED` nên không vào `paid`.
-- **Mất bản ghi thiếu tham chiếu:** `E05` có `C99` không có khu vực, bị loại khỏi inner join; `unmatched` ghi nhận và giữ bản ghi tương ứng.
-- **Mất chi tiết sau tổng hợp:** hai giao dịch của Bắc (`100.50` và `200.25`) thành một dòng `count=2, revenue=300.75`. Không thể phân giải thành hai giao dịch ban đầu chỉ từ dòng tổng hợp.
+- **Monetary value preserved in valid domain:** `amountCents=10050` ↔ `BigDecimal("100.50")`; the program verifies `round-trip`. Other values still require domain and overflow checks.
+- **Original formatting lost:** `eventId=" e01 "` normalized to `"E01"`; original spacing and lowercase cannot be deduced from `"E01"`.
+- **Invalid record excluded:** `E06` does not advance downstream, yet is captured in the error list with a reason code.
+- **Duplicate occurrence lost from unique map:** `E02` arrived twice at the source but appears once in `uniqueByEvent`; that map alone forgets there were two deliveries.
+- **Out-of-scope order excluded:** `E04` is valid yet `CANCELLED`, so it is absent from `paid`.
+- **Unmatched reference record excluded:** `E05` has `C99` without a region, dropped by inner join; `unmatched` logs and retains it.
+- **Granularity lost after aggregation:** two North (`Bắc`) transactions (`100.50` and `200.25`) merge into `count=2, revenue=300.75`. Individual transactions cannot be recovered from the summary row.
 
-### 8.2. Đối soát là yêu cầu bắt buộc khi giảm thông tin
+### 8.2. Reconciliation Is Mandatory When Reducing Information
 
-Các đẳng thức:
+Accounting identities:
 
 ```text
 raw = invalid + duplicates + unique
@@ -462,122 +462,122 @@ SUM(report.count) = included = 3
 
 SUM(report.revenue) = 300.75 + 50.00 = 350.75
 
-PAID hợp lệ trước join: 100.50 + 200.25 + 50.00 + 30.00 = 380.75
-Chênh lệch: 380.75 - 350.75 = 30.00 (E05 không khớp khu vực)
+Valid PAID before join: 100.50 + 200.25 + 50.00 + 30.00 = 380.75
+Difference: 380.75 - 350.75 = 30.00 (E05 unmatched customer region)
 ```
 
-Những công thức này đúng cho **chính sách và tập dữ liệu ví dụ**: mỗi bản ghi hợp lệ chỉ rơi vào một nhánh phân loại, mỗi `eventId` có tối đa một bản được tính, và `regionByCustomer` có một khu vực cho mỗi khóa. Nếu join một-nhiều, cho phép một giao dịch thuộc nhiều nhóm hoặc xử lý sự kiện thay đổi/hủy, cần định nghĩa cách đối soát khác.
+These equations hold for **this example's policy and dataset**: each valid record enters exactly one bucket, each `eventId` counts at most once, and `regionByCustomer` maps each key to one region. With one-to-many joins, multi-group membership, or amendment/cancellation events, define reconciliation accordingly.
 
-## 9. Phục hồi dữ liệu và tái tính kết quả là hai việc khác nhau
+## 9. Recovering Source Data vs. Recomputing Results Are Different Tasks
 
-**Phục hồi dữ liệu gốc** yêu cầu lấy lại thông tin trước biến đổi. **Tái tính báo cáo** yêu cầu chạy lại một logic từ dữ liệu nguồn được lưu. Hai khả năng khác nhau:
+**Recovering original data** means retrieving pre-transformation inputs. **Recomputing reports** means re-running logic over stored source data. Their capabilities differ:
 
-| Cơ chế | Có thể làm gì? | Giới hạn |
+| Mechanism | What Can It Do? | Limitations |
 |---|---|---|
-| Lưu toàn bộ bản ghi thô với ID, vị trí, version | Khôi phục nguyên liệu để tính lại hoặc kiểm tra nguồn | Cần retention, quyền truy cập và bảo vệ dữ liệu |
-| Chỉ lưu bảng đã chuẩn hóa | Tính lại nhiều báo cáo từ giá trị đã chuẩn hóa | Không phục hồi định dạng/thuộc tính đã bỏ trong chuẩn hóa |
-| Chỉ lưu `SUM/COUNT` | Xem kết quả tổng hợp đã công bố | Không phục hồi danh sách giao dịch |
-| Giữ dòng được lọc và dòng bị loại | Có thể ghép lại nếu đủ nội dung và thứ tự | Phải kiểm soát trùng, ID và chính sách phân nhánh |
-| Giữ changelog sự kiện cùng phiên bản | Có thể phát lại để xây dựng trạng thái | Phụ thuộc tính đầy đủ/retention và ngữ nghĩa của từng sự kiện |
-| Giữ checkpoint state | Khôi phục trạng thái xử lý tại một thời điểm | Không phải bản sao đầy đủ của mọi bản ghi lịch sử |
-| Ghi lineage `sourceId/runId/contractVersion` | Truy vết nguồn và quy tắc đã tạo kết quả | Chỉ các ID không tự đủ để tái tạo dữ liệu nếu nguồn đã mất |
+| Store full raw records with ID, position, version | Recover inputs for recomputation or source audit | Requires retention, access controls, and data protection |
+| Store only normalized tables | Recompute many reports from normalized values | Cannot recover formatting/fields dropped during normalization |
+| Store only `SUM/COUNT` | View published aggregates | Cannot recover transaction lists |
+| Keep both kept and dropped rows | Reassemble if full content and order are retained | Must manage duplicates, IDs, and branch policies |
+| Retain versioned event changelog | Replay to rebuild state | Depends on completeness/retention and event semantics |
+| Retain state checkpoints | Restore processing state at a point in time | Not a full copy of all historical events |
+| Record `sourceId/runId/contractVersion` lineage | Trace source and rules that produced outputs | IDs alone cannot recreate data if source storage is gone |
 
-Nếu mục tiêu là **khôi phục đúng chuỗi nguồn**, phải giữ chuỗi hoặc bản gốc ở nơi lưu bền vững phù hợp; chỉ lưu mã băm kiểm tra toàn vẹn không giúp phục hồi nội dung. Nếu mục tiêu là **giải thích vì sao kết quả khác nhau**, metadata về snapshot, schema version, múi giờ, thứ tự xử lý và quy tắc join có thể quan trọng không kém bản ghi chi tiết.
+If the goal is **recovering exact raw strings**, store raw strings/bytes durably; integrity hashes alone cannot reconstruct payloads. If the goal is **explaining why two runs differed**, metadata on snapshots, schema versions, time zones, processing order, and join rules matters as much as raw rows.
 
-## 10. Quyết định mức độ mất thông tin trong thiết kế pipeline
+## 10. Deciding How Much Information to Discard in Pipeline Design
 
-Một pipeline có thể giảm dữ liệu để tiết kiệm mạng, bộ nhớ hoặc tạo báo cáo nhanh hơn. Trước khi loại bất kỳ thuộc tính hoặc bản ghi nào, nên hỏi:
+Pipelines often reduce data to save network, memory, or query latency. Before dropping any attribute or record, ask:
 
-1. **Kết quả được dùng để làm gì?** Báo cáo quản trị, đối soát tài chính, hiển thị tạm thời và huấn luyện mô hình có yêu cầu truy nguyên khác nhau.
-2. **Có cần sửa lại kết quả cũ không?** Nếu một đơn được hoàn tiền hoặc một bản ghi đến muộn, báo cáo có cho phép hiệu chỉnh?
-3. **Nếu mất trường này, còn tính được phép mới không?** Ví dụ bỏ `orderId` trước khi cần `COUNT(DISTINCT orderId)` sẽ gây khó khăn.
-4. **Có phải làm tròn trước khi cần kết quả chính xác không?** Phải giữ giá trị đủ độ chính xác cho phép cộng và phân bổ.
-5. **Khóa định danh và thứ tự đã đủ chưa?** Nếu dữ liệu bị làm phẳng hoặc sắp xếp, cần biết cách tái dựng quan hệ cha–con hoặc thứ tự khi có yêu cầu.
-6. **Có lưu nguyên liệu để tính lại không?** Nếu có, phải xác định version, retention, thay đổi schema và quyền truy cập.
-7. **Số lượng bản ghi sau từng bước có thể giải thích không?** Đặc biệt với filter, dedup, join và flatMap.
-8. **Kết quả có cần ổn định giữa các lần chạy không?** Tránh chọn bản ghi tùy tiện theo thứ tự nhận khi dữ liệu đến phân tán.
+1. **How will results be used?** Management dashboards, financial reconciliation, temporary views, and ML training have different lineage needs.
+2. **Will past results ever need correction?** If an order is refunded or arrives late, can reports accept amendments?
+3. **If this field is dropped, can new metrics still be computed?** Dropping `orderId` blocks future `COUNT(DISTINCT orderId)`.
+4. **Is rounding happening before exact computation is done?** Keep full precision for additions and allocations.
+5. **Are identifiers and ordering sufficient?** When flattening or sorting, know how to rebuild parent–child links or original order if required.
+6. **Is raw material kept for recomputation?** Define retention, schema evolution, versioning, and access permissions.
+7. **Are record counts explainable after every stage?** Especially across filter, dedup, join, and `flatMap`.
+8. **Must outputs remain deterministic across runs?** Avoid picking records arbitrarily by arrival order in distributed runs.
 
-### Thiết kế có hai tầng: dữ liệu chi tiết và dữ liệu phục vụ truy vấn
+### Two-Tier Design: Detailed Data and Serving Data
 
-Một kiến trúc thường gặp:
+A common architecture:
 
 ```mermaid
 flowchart LR
-    A["Nguồn: sự kiện / file / DB"] --> B["Raw + metadata<br/>snapshot, ID, version"]
-    B --> C["Chuẩn hóa, kiểm tra, dedup"]
-    C --> D["Chi tiết đã xác minh"]
-    C --> E["Lỗi + lý do"]
-    D --> F["Lọc + join + group"]
-    F --> G["Báo cáo tổng hợp<br/>COUNT, SUM theo khóa"]
+    A["Source: events / files / DB"] --> B["Raw + metadata<br/>snapshot, ID, version"]
+    B --> C["Normalize, validate, dedup"]
+    C --> D["Verified detail"]
+    C --> E["Errors + reasons"]
+    D --> F["Filter + join + group"]
+    F --> G["Aggregated report<br/>COUNT, SUM by key"]
     G --> H["Dashboard / API"]
-    B -. "tái tính khi đổi quy tắc" .-> C
+    B -. "recompute when rules change" .-> C
 ```
 
-Báo cáo `G` thường mất chi tiết, nhưng có thể **tái tính** từ raw/validated detail trong phạm vi lưu trữ và version còn tồn tại. Đây không phải “đảo ngược” phép `SUM`; kiến trúc **giữ một bản dữ liệu bổ sung** để có thể chạy lại phép tính.
+Summary `G` discards detail, yet remains **recomputable** from raw/validated detail within retention and versioned rules. This does not mean `SUM` is invertible; the architecture **retains supplemental data** so calculations can be rerun.
 
-Nếu phải giảm lưu trữ, cần chọn retention dựa trên yêu cầu nghiệp vụ và quy định áp dụng. Không nên giữ vô hạn dữ liệu nhạy cảm chỉ vì “sau này có thể cần đảo ngược”.
+When storage must be bounded, set retention based on business and regulatory rules. Never retain sensitive data forever merely "in case we want to reverse it later."
 
-## 11. Batch, streaming và xử lý phân tán
+## 11. Batch, Streaming, and Distributed Processing
 
-### 11.1. Batch: giữ snapshot để chạy lại
+### 11.1. Batch: Retain Snapshots for Reruns
 
-Với batch, ta thường xử lý một tập dữ liệu hữu hạn ở thời điểm đã định. Nếu có `sourceSnapshotId` và phiên bản hợp đồng `contractVersion`, việc **tái tính** báo cáo có thể đáng tin hơn khi sử dụng cùng tập đầu vào.
+Batch runs over bounded inputs at a defined point in time. With `sourceSnapshotId` and `contractVersion`, **recomputing** reports is reliable over the exact same input set.
 
-Tuy nhiên, nếu bản ghi sai đã bị bỏ và hệ thống không lưu luồng lỗi hoặc dữ liệu gốc, batch **không thể khôi phục** bản ghi đã mất từ bảng kết quả. Khi ghi lại báo cáo, dùng khóa duy nhất và chính sách `UPSERT`/ghi đè có kiểm soát để tránh nhân số dòng khi chạy lại.
+However, if bad records were dropped without storing an error stream or raw source, batch **cannot recover** lost records from summary tables. When rewriting reports, use unique keys and controlled `UPSERT`/overwrite policies so reruns do not duplicate rows.
 
-Nếu xử lý file lớn hơn RAM, có thể tính theo từng chunk. Các phép tổng hợp có tính kết hợp như `SUM`/`COUNT` có thể được kết hợp ở cuối, miễn là cùng kiểu dữ liệu, khóa nhóm và quy tắc làm tròn. Việc chia nhỏ tập không giúp `SUM` tự lưu lại chi tiết đã bị bỏ.
+When files exceed RAM, process in chunks. Associative aggregates like `SUM`/`COUNT` combine safely across chunks if types, group keys, and rounding rules align. Splitting into chunks does not make `SUM` remember discarded detail.
 
-### 11.2. Streaming: đầu ra có thể bị hiệu chỉnh sau khi công bố
+### 11.2. Streaming: Outputs May Be Amended After Publication
 
-Trong streaming, sự kiện có thể đến muộn, đến trùng, đến sai thứ tự hoặc là một bản cập nhật trạng thái. Khi gom theo cửa sổ năm phút:
+In streaming, events can arrive late, duplicated, out of order, or as state updates. When aggregating in 5-minute windows:
 
-- Cần giữ **event time** trong bản ghi trước khi tạo khóa cửa sổ; chỉ giữ `LocalDate` thì đã mất thời gian quá cần cho cửa sổ phút.
-- **Watermark** và chính sách late events cho biết khi nào công bố/cập nhật kết quả cửa sổ; watermark không bảo đảm tuyệt đối không còn sự kiện cũ.
-- State `SUM/COUNT` không thể suy ra đầy đủ những giao dịch đã góp vào nó. Nếu cần rút lại một khoản tiền, phải có dữ liệu đủ để biết **giá trị cũ cần trừ** hoặc dùng changelog, transaction ID, ledger.
-- Khi nguồn hỗ trợ **at-least-once**, bản trùng có thể bị xử lý lại. Chống trùng cần khóa ổn định, retention phù hợp và liên hệ tới tiến độ đọc.
-- Checkpoint giúp khôi phục state/tiến độ theo khả năng engine; không tự phục hồi payload đã bị bỏ nếu nguồn cũng không giữ.
+- Preserve **event time** before constructing window keys; keeping only `LocalDate` loses the precision required for minute windows.
+- **Watermarks** and allowed-lateness policies decide when window outputs publish/update; watermarks do not strictly guarantee no older events remain.
+- `SUM/COUNT` state cannot identify all contributing transactions. To retract an amount, keep enough data to know **the exact old value to subtract** or maintain changelogs, transaction IDs, or ledgers.
+- Under **at-least-once** sources, duplicates can be replayed. Deduplication needs stable keys, adequate retention, and alignment with read progress.
+- Checkpoints restore engine state/offsets; they cannot restore dropped payloads if upstream no longer retains them.
 
-Một **retraction** hoặc bút toán bù có thể làm tổng trở lại đúng sau cập nhật, nhưng không có nghĩa phép tổng hợp ban đầu có thể đảo ngược để lấy lại mọi bản ghi. Trong ví dụ, nếu đã cộng `200.25` rồi nhận sự kiện hoàn tiền cho đơn tương ứng, hệ thống cần biết `eventId`/`orderId` và số tiền đã đóng góp để điều chỉnh phù hợp.
+A **retraction** or compensating entry brings totals back into alignment after an update, yet does not make aggregation invertible back to every individual event. In the example, if `200.25` was added and a refund later arrives for that order, the system needs `eventId`/`orderId` and the prior contribution to adjust properly.
 
-### 11.3. Phân tán: cùng phép, đúng quy tắc trên mọi nút
+### 11.3. Distributed Execution: Same Operations, Consistent Rules on Every Node
 
-Xử lý phân tán thường chia dữ liệu theo partition, thực hiện biến đổi cục bộ rồi `shuffle` để gom theo khóa. Cần chú ý:
+Distributed engines partition data, run local transforms, and `shuffle` by key. Keep in mind:
 
-- **Phép chuyển đổi chính xác:** mọi nút dùng cùng đơn vị tiền, miền giá trị, schema và timezone.
-- **Phép kết hợp:** `COUNT` và `SUM` tính theo từng partition rồi kết hợp được khi dùng accumulator và giới hạn số chính xác; tránh làm tròn sớm từng phần.
-- **Khử trùng:** cùng `eventId` phải được xử lý nhất quán; nếu khóa rải qua nhiều partition mà không điều phối, cùng sự kiện có thể được đếm nhiều lần.
-- **Join:** kiểm tra tính duy nhất và version của bảng tham chiếu, vì join lệch phiên bản tạo kết quả khó đối soát.
-- **Fan-out:** `flatMap` và join một-nhiều có thể nhân số bản ghi, tăng tải mạng và memory; cần theo dõi kích thước dữ liệu trước/sau.
-- **Backpressure:** khi nguồn nhanh hơn sink, hệ thống phải giới hạn lượng dữ liệu đang xử lý, giám sát lag và kích thước state.
+- **Exact conversions:** every node must share currency units, bounds, schemas, and time zones.
+- **Associative ops:** per-partition `COUNT` and `SUM` combine safely with exact accumulators and overflow checks; avoid premature per-partition rounding.
+- **Deduplication:** the same `eventId` must be handled consistently; scattering one key across uncoordinated partitions risks multi-counting.
+- **Joins:** enforce uniqueness and versioning on reference tables, because version skew creates unreconcilable numbers.
+- **Fan-out:** `flatMap` and one-to-many joins multiply records, raising network and memory load; monitor pre/post sizes.
+- **Backpressure:** when sources outrun sinks, bound in-flight data and monitor lag and state sizes.
 
-`parallelStream()` trong Java có thể tăng tính song song trong một JVM nhưng không tự cung cấp event log, checkpoint, giao thức commit hoặc khả năng chạy phân tán. Các yêu cầu về mất thông tin và phục hồi dữ liệu vẫn phải được thiết kế ở mức pipeline.
+Java `parallelStream()` parallelizes within one JVM without providing event logs, checkpoints, commit protocols, or distributed execution. Information-loss and recovery requirements must still be designed at the pipeline level.
 
-## 12. Những sai lầm dễ xảy ra
+## 12. Common Mistakes
 
-- **Nghĩ đổi kiểu là luôn đảo ngược:** `String → BigDecimal` có thể mất chữ số 0 đầu và định dạng nguồn.
-- **Nghĩ chuẩn hóa không mất thông tin:** `trim`, `strip` hoặc `toUpperCase` có thể gom nhiều giá trị thô thành cùng một giá trị.
-- **Dùng `double` cho tiền rồi kỳ vọng khôi phục thập phân chính xác:** biểu diễn nhị phân có sai số trên nhiều số thập phân.
-- **Làm tròn trước khi tổng hợp:** tổng các khoản đã làm tròn có thể khác việc tổng hợp chính xác rồi làm tròn cuối.
-- **Dùng `distinct` để xóa bản ghi mà không lưu phạm vi và lý do:** làm mất lượt nhận và dữ liệu xung đột.
-- **Bỏ `orderId` trước khi cần đếm số đơn phân biệt:** tổng số dòng và tổng số đơn không giống nhau.
-- **Làm phẳng mà bỏ khóa cha:** mất quan hệ cha–con và khó dựng lại JSON ban đầu.
-- **Coi `GROUP BY` là bước nén có thể giải nén:** `COUNT`/`SUM` không chứa mọi giao dịch gốc.
-- **Cho rằng checkpoint là lịch sử dữ liệu đầy đủ:** checkpoint thường phục vụ khôi phục trạng thái, không thay raw event log.
-- **Cho rằng replay luôn có thể tính lại:** còn phụ thuộc thời hạn lưu nguồn, schema, dữ liệu tham chiếu và tính xác định của quy tắc.
-- **Bỏ qua dữ liệu đến muộn:** báo cáo cửa sổ đã công bố có thể cần cập nhật bù hoặc từ chối có thống kê.
-- **Khẳng định kết quả giống nhau khi khác snapshot:** sự khác biệt có thể do nguồn hoặc hợp đồng thay đổi, không phải lỗi của phép cộng.
+- **Assuming type conversion is always reversible:** `String → BigDecimal` drops leading zeros and source formatting.
+- **Assuming normalization is lossless:** `trim`, `strip`, or `toUpperCase` collapses multiple raw strings into one value.
+- **Using `double` for money and expecting exact decimal recovery:** binary floats distort decimal fractions.
+- **Rounding before aggregating:** sums of rounded lines differ from summing exactly then rounding at the end.
+- **Using `distinct` to drop records without recording scope or reasons:** loses delivery counts and conflicting payloads.
+- **Dropping `orderId` before needing distinct order counts:** row counts and order counts differ.
+- **Flattening while dropping parent keys:** loses parent–child links and prevents rebuilding original JSON.
+- **Treating `GROUP BY` as reversible compression:** `COUNT`/`SUM` do not retain individual transactions.
+- **Treating checkpoints as full data history:** checkpoints serve state recovery, not raw event archiving.
+- **Assuming replays can always recompute identically:** depends on source retention, schemas, reference snapshots, and deterministic rules.
+- **Ignoring late-arriving data:** published windowed reports may require compensating updates or tracked exclusions.
+- **Claiming results should match across differing snapshots:** differences can reflect source or contract changes rather than arithmetic bugs.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Xét phép `strip().toUpperCase(Locale.ROOT)` trên chuỗi bất kỳ. Hãy đưa ra hai đầu vào khác nhau có cùng đầu ra và giải thích vì sao không đảo ngược được.
-2. Hai nhóm giao dịch `[100,200]` và `[150,150]` có cùng `SUM` và `COUNT`. Hãy chỉ ra điều kiện bổ sung nào mới giúp kiểm tra đúng từng giao dịch.
-3. Tại sao chuyển `BigDecimal("10.005")` sang cent nguyên bằng `longValueExact()` phải từ chối? Điều gì xảy ra nếu tự dùng `setScale(2, HALF_UP)`?
-4. Một bảng lưu mỗi `orderId` và `amount`; sau projection chỉ còn `amount`. Có thể phục hồi `orderId` không nếu nhiều đơn cùng số tiền?
-5. Một đơn có danh sách `items=[]` biến mất sau `flatMap`. Hãy đề xuất metadata hoặc side output tối thiểu để khôi phục đủ các đơn kể cả đơn không có item.
-6. Sau inner join, `paidCount=100` nhưng `joinedCount=96`. Cần thu thập những thông tin gì để giải thích bốn bản ghi bị mất?
-7. Một bản `PAID` đến hai lần trong streaming, nhưng chỉ được đếm một lần. Đầu ra báo cáo có cho biết có hai lượt gửi không? Làm sao lưu bằng chứng?
-8. Một cửa sổ đã công bố doanh thu, sau đó nhận sự kiện hoàn tiền. Vì sao không thể suy ra đơn cần trừ chỉ từ tổng doanh thu của cửa sổ?
-9. Nếu cần bảo toàn nguyên vẹn payload để kiểm tra chữ ký, bạn có thể chỉ lưu đối tượng Java đã parse rồi serialize lại không? Vì sao?
-10. Hãy phân loại các bước trong pipeline của `ReversibilityDemo` thành **bảo toàn giá trị**, **mất thông tin**, hoặc **phụ thuộc dữ liệu bổ sung**, và đề xuất bộ đếm đối soát cho từng bước.
+1. Consider `strip().toUpperCase(Locale.ROOT)` over arbitrary strings. Give two distinct inputs that produce the same output and explain why it is irreversible.
+2. Two transaction sets `[100,200]` and `[150,150]` share the same `SUM` and `COUNT`. Specify what additional data is required to verify individual transactions.
+3. Why must converting `BigDecimal("10.005")` to integer cents via `longValueExact()` reject the input? What happens if `setScale(2, HALF_UP)` is applied silently?
+4. A table stores `orderId` and `amount`; after projection, only `amount` remains. Can `orderId` be recovered if multiple orders share the same amount?
+5. An order with `items=[]` disappears after `flatMap`. Propose minimal metadata or side output to reconstruct all orders including empty ones.
+6. After an inner join, `paidCount=100` but `joinedCount=96`. What information should you capture to explain the four missing records?
+7. A `PAID` event arrives twice in streaming and is counted once. Does the summary report reveal two deliveries occurred? How do you preserve proof?
+8. A window already published revenue, then receives a refund event. Why can you not deduce the order to subtract from the window's total revenue alone?
+9. If exact raw payloads must be preserved for signature verification, can you store only parsed Java objects and re-serialize them? Why or why not?
+10. Classify each stage in `ReversibilityDemo` as **value-preserving**, **lossy**, or **dependent on supplemental data**, and propose reconciliation counters for each step.
 
-**Ghi nhớ:** Phép biến đổi **có thể đảo ngược** chỉ khi đầu ra chứa đủ thông tin để khôi phục đầu vào **trong một miền và mức độ chính xác đã định nghĩa**. `map` đổi đơn vị chính xác có thể đáp ứng điều đó; chuẩn hóa, lọc, khử trùng, làm phẳng, join, group và aggregate thường làm mất thông tin nếu không giữ metadata hoặc nguồn chi tiết. Với `DATA_PROCESSING`, hãy thiết kế hợp đồng dữ liệu, tính chính xác, lineage, bộ đếm và chính sách chạy lại ngay từ đầu để pipeline vẫn kiểm chứng được trong Java Collections/Stream API, batch, streaming và xử lý phân tán.
+**Key takeaway:** A transformation is **reversible** only when its output retains enough information to reconstruct the input **within a defined domain and precision**. Exact unit-conversion `map` steps can satisfy this; normalization, filtering, deduplication, flattening, joining, grouping, and aggregation generally discard information unless metadata or detailed sources are retained. For `DATA_PROCESSING`, design data contracts, precision, lineage, counters, and rerun policies from the start so pipelines stay verifiable across Java Collections/Stream API, batch, streaming, and distributed execution.

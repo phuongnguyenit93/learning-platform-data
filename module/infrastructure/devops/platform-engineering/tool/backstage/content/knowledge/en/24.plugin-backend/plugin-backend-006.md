@@ -1,53 +1,53 @@
-# Đọc credentials bằng auth hoặc httpAuth service
+# Reading Credentials with the auth or httpAuth Service
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của `AuthService`, `HttpAuthService` và `UserInfoService`.
-- Lấy credentials đã được xác thực từ HTTP request trong backend plugin.
-- Giới hạn endpoint chỉ nhận user credentials hoặc chấp nhận cả user và service credentials.
-- Nhận diện principal bằng `auth.isPrincipal`.
-- Lấy user entity reference và ownership claims bằng `userInfo`.
-- Xác thực raw token trong các tình huống cần thao tác ở mức token.
-- Tạo request token để gọi backend plugin khác theo danh tính người gọi.
-- Dùng service credentials cho tác vụ do chính plugin khởi tạo.
-- Bảo toàn ngữ cảnh quyền trong chuỗi gọi plugin-to-plugin.
-- Thiết kế endpoint, xử lý lỗi và kiểm thử authentication đúng cách.
+- Distinguish the roles of `AuthService`, `HttpAuthService`, and `UserInfoService`.
+- Extract authenticated credentials from an HTTP request in a backend plugin.
+- Restrict an endpoint to accept only user credentials or accept both user and service credentials.
+- Identify the principal using `auth.isPrincipal`.
+- Retrieve the user entity reference and ownership claims using `userInfo`.
+- Authenticate raw tokens in scenarios requiring token-level handling.
+- Generate request tokens to call another backend plugin on behalf of the caller.
+- Use service credentials for tasks initiated by the plugin itself.
+- Preserve permission context across plugin-to-plugin call chains.
+- Properly design endpoints, handle errors, and test authentication.
 
-## 1. Vì sao backend plugin cần đọc credentials?
+## 1. Why Does a Backend Plugin Need to Read Credentials?
 
-Một backend plugin thường nhận request từ frontend hoặc từ backend plugin khác. Plugin cần biết request được gửi bởi ai để quyết định dữ liệu nào được trả về, hành động nào được phép và khi gọi dịch vụ khác thì cần giữ lại danh tính ban đầu hay dùng danh tính của chính plugin.
+A backend plugin commonly receives requests from the frontend or from other backend plugins. The plugin needs to know who sent the request in order to decide which data to return, which actions are permitted, and—when calling another service—whether to preserve the original caller's identity or act under the plugin's own identity.
 
-Trong **DEVOPS_BACKSTAGE**, ví dụ plugin Deployment có thể nhận yêu cầu xem rollout của một Component. Nếu request được gửi bởi developer, plugin có thể cần giữ nguyên danh tính developer khi đọc Catalog để permission policy của Catalog tiếp tục được áp dụng. Một tác vụ đồng bộ chạy theo lịch lại không có người dùng khởi tạo; nó cần gọi Catalog bằng service identity của chính plugin.
+In **DEVOPS_BACKSTAGE**, for example, a Deployment plugin might receive a request to view a Component's rollout. If the request came from a developer, the plugin may need to preserve the developer's identity when querying Catalog so Catalog's permission policy continues to apply. By contrast, a scheduled synchronization job has no initiating user; it must call Catalog using the plugin's own service identity.
 
-Backstage cung cấp ba core services để xử lý các nhu cầu này:
+Backstage provides three core services to handle these needs:
 
-- `httpAuth`: đọc credentials đã được xác thực từ HTTP request/response.
-- `auth`: xác thực raw token, kiểm tra loại principal và phát hành token gọi plugin khác.
-- `userInfo`: lấy thông tin bổ sung của user principal như user entity reference và ownership entity references.
+- `httpAuth`: reads already-authenticated credentials from an HTTP request/response.
+- `auth`: authenticates raw tokens, checks principal types, and issues tokens to call other plugins.
+- `userInfo`: retrieves additional user principal details such as the user entity reference and ownership entity references.
 
-Ba service có phạm vi riêng. Chọn đúng service giúp plugin giữ đúng identity và không tự xử lý token theo cách dễ gây lỗi. [Auth Service](https://backstage.io/docs/next/backend-system/core-services/auth/) · [Http Auth Service](https://backstage.io/docs/backend-system/core-services/http-auth/) · [User Info Service](https://backstage.io/docs/backend-system/core-services/user-info/)
+Each of these three services has a distinct scope. Choosing the right service preserves identity accurately and avoids error-prone manual token handling. [Auth Service](https://backstage.io/docs/next/backend-system/core-services/auth/) · [Http Auth Service](https://backstage.io/docs/backend-system/core-services/http-auth/) · [User Info Service](https://backstage.io/docs/backend-system/core-services/user-info/)
 
-## 2. Phân biệt AuthService và HttpAuthService
+## 2. Distinguishing AuthService and HttpAuthService
 
-| Service | Làm việc với | Công việc chính | Ví dụ |
+| Service | Works with | Primary Responsibility | Example |
 | --- | --- | --- | --- |
-| `HttpAuthService` (`httpAuth`) | Express request/response | Lấy credentials đã được framework xác thực từ request | Đọc user/service identity trong route handler |
-| `AuthService` (`auth`) | Raw token và credentials object | Xác thực token, kiểm tra principal, tạo service credentials và request token cho plugin đích | Gọi Catalog thay mặt người gọi |
-| `UserInfoService` (`userInfo`) | User credentials | Lấy user entity reference và ownership claims | Kiểm tra user thuộc nhóm owner nào |
+| `HttpAuthService` (`httpAuth`) | Express request/response | Extract framework-authenticated credentials from requests | Reading user/service identity in a route handler |
+| `AuthService` (`auth`) | Raw tokens and credentials objects | Authenticate tokens, inspect principals, issue own service credentials and target plugin request tokens | Calling Catalog on behalf of the caller |
+| `UserInfoService` (`userInfo`) | User credentials | Retrieve user entity reference and ownership claims | Checking which owner groups a user belongs to |
 
-### 2.1. HttpAuthService đọc credentials từ request
+### 2.1. HttpAuthService Reads Credentials from Requests
 
-Với REST endpoint, đây thường là điểm bắt đầu:
+For REST endpoints, this is usually the starting point:
 
 ~~~ts
 const credentials = await httpAuth.credentials(req);
 ~~~
 
-`httpAuth.credentials` trích xuất và trả về credentials đã được xác thực gắn với request. Mặc định, service chấp nhận user và service credentials, nhưng không chấp nhận limited-access credentials.
+`httpAuth.credentials` extracts and returns the authenticated credentials attached to the request. By default, the service accepts user and service credentials, and rejects limited-access credentials.
 
-Nếu endpoint chỉ dành cho người dùng, hãy khai báo rõ principal được chấp nhận:
+If an endpoint is strictly for human users, explicitly declare the accepted principals:
 
 ~~~ts
 const credentials = await httpAuth.credentials(req, {
@@ -55,9 +55,9 @@ const credentials = await httpAuth.credentials(req, {
 });
 ~~~
 
-Khi đó, kiểu TypeScript của kết quả được thu hẹp thành user credentials. Nếu request mang service credentials, lời gọi sẽ bị từ chối bằng lỗi Unauthorized.
+The TypeScript return type is then narrowed to user credentials. If a request arrives with service credentials, the call is rejected with an Unauthorized error.
 
-Nếu endpoint thực sự hỗ trợ cả frontend lẫn backend plugin, có thể cho phép cả hai:
+If an endpoint legitimately supports both frontend and backend plugin callers, you can allow both:
 
 ~~~ts
 const credentials = await httpAuth.credentials(req, {
@@ -65,42 +65,42 @@ const credentials = await httpAuth.credentials(req, {
 });
 ~~~
 
-Trong trường hợp này, plugin phải kiểm tra principal trước khi truy cập các thuộc tính riêng của user hoặc service.
+In that case, the plugin must check the principal type before accessing user-specific or service-specific properties.
 
-### 2.2. AuthService xử lý token và credentials
+### 2.2. AuthService Handles Tokens and Credentials
 
-`auth` làm việc ở mức thấp hơn HTTP request. Các phương thức thường dùng:
+`auth` operates at a lower level than HTTP requests. Common methods:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| `authenticate(token)` | Xác thực raw Backstage token và chuyển thành credentials object |
-| `getOwnServiceCredentials()` | Tạo credentials đại diện cho service/plugin hiện tại |
-| `getPluginRequestToken({ onBehalfOf, targetPluginId })` | Tạo token để gọi backend plugin đích theo credentials đã chỉ định |
-| `isPrincipal(credentials, type)` | Kiểm tra loại principal và thu hẹp TypeScript type |
+| `authenticate(token)` | Authenticates a raw Backstage token and returns a credentials object |
+| `getOwnServiceCredentials()` | Creates credentials representing the current service/plugin |
+| `getPluginRequestToken({ onBehalfOf, targetPluginId })` | Issues a token to call a target backend plugin on behalf of the given credentials |
+| `isPrincipal(credentials, type)` | Checks principal type and narrows the TypeScript type |
 
-Trong route handler, hãy ưu tiên `httpAuth.credentials(req)` thay vì tự đọc header `Authorization` rồi gọi `auth.authenticate`. Chỉ dùng `auth.authenticate` khi plugin thật sự đang giữ raw token ngoài luồng HTTP request thông thường.
+Inside route handlers, prefer `httpAuth.credentials(req)` rather than manually reading the `Authorization` header and calling `auth.authenticate`. Only call `auth.authenticate` when a plugin genuinely holds a raw token outside a normal HTTP request flow.
 
-### 2.3. UserInfoService cung cấp thông tin user
+### 2.3. UserInfoService Provides User Details
 
-`userInfo` chỉ làm việc với credentials chứa user principal. Nó có thể trả về:
+`userInfo` operates only on credentials with a user principal. It can return:
 
-- `userEntityRef`: Catalog entity reference của user.
-- `ownershipEntityRefs`: user và các Group mà user thuộc về, được dùng trong các quy tắc ownership.
+- `userEntityRef`: the Catalog entity reference of the user.
+- `ownershipEntityRefs`: the user and the Groups the user belongs to, used in ownership rules.
 
-Ví dụ:
+Example:
 
 ~~~ts
 const user = await userInfo.getUserInfo(userCredentials);
 logger.info('Request from ' + user.userEntityRef);
 ~~~
 
-Không gọi `userInfo.getUserInfo` với service credentials. Nếu endpoint cho phép cả user và service, hãy dùng `auth.isPrincipal` để kiểm tra trước.
+Never call `userInfo.getUserInfo` with service credentials. If an endpoint allows both user and service principals, check first using `auth.isPrincipal`.
 
-## 3. Khai báo core service dependencies
+## 3. Declaring Core Service Dependencies
 
-Backend plugin của Backstage dùng dependency injection. Plugin khai báo service trong `deps`, sau đó nhận các instance tương ứng trong callback `init`.
+Backstage backend plugins use dependency injection. A plugin declares services in `deps` and receives their corresponding instances in the `init` callback.
 
-Ví dụ plugin cần đọc credentials và gọi Catalog:
+Example plugin that reads credentials and calls Catalog:
 
 ~~~ts
 import {
@@ -131,7 +131,7 @@ export const deploymentPlugin = createBackendPlugin({
       }) {
         const router = Router();
 
-        // Các route được đăng ký trong router.
+        // Routes are registered on the router.
 
         httpRouter.use(router);
       },
@@ -140,13 +140,13 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ~~~
 
-Chỉ khai báo những dependencies plugin thực sự dùng. Nếu không gọi plugin khác thì không cần `discovery`; nếu không cần đọc user ownership thì không cần `userInfo`.
+Declare only the dependencies the plugin actually uses. If it does not call other plugins, omit `discovery`; if it does not need user ownership, omit `userInfo`.
 
-Plugin ID trong `createBackendPlugin` phải khớp với plugin ID mà backend dùng để đăng ký route. Với ví dụ này, endpoint sẽ có base path `/api/deployment`. [Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/)
+The plugin ID in `createBackendPlugin` must match the plugin ID the backend uses to register routes. In this example, endpoints will have base path `/api/deployment`. [Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/)
 
-## 4. Đọc user credentials trong HTTP route
+## 4. Reading User Credentials in an HTTP Route
 
-Giả sử endpoint `/me` chỉ phục vụ người dùng đã đăng nhập và cần trả về thông tin user hiện tại.
+Suppose the `/me` endpoint serves only signed-in users and must return information about the current user.
 
 ~~~ts
 router.get('/me', async (req, res, next) => {
@@ -174,7 +174,7 @@ GET /api/deployment/me
 Authorization: Bearer <backstage-user-token>
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -186,20 +186,20 @@ Response minh họa:
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. Backend framework kiểm tra authentication của request trước khi route handler chạy.
-2. `httpAuth.credentials` xác định request có user principal theo yêu cầu `allow`.
-3. `userInfo.getUserInfo` lấy entity reference và ownership claims.
-4. Plugin sử dụng claims để thực hiện logic nghiệp vụ hoặc authorization.
+1. The backend framework verifies request authentication before the route handler executes.
+2. `httpAuth.credentials` ensures the request has a user principal matching `allow`.
+3. `userInfo.getUserInfo` retrieves the entity reference and ownership claims.
+4. The plugin uses those claims for business logic or authorization.
 
-`ownershipEntityRefs` là thông tin identity, không tự động cấp quyền cho mọi hành động. Plugin vẫn cần kiểm tra permission hoặc điều kiện ownership phù hợp với tài nguyên đang truy cập.
+`ownershipEntityRefs` is identity information; it does not automatically grant permission for every action. The plugin must still verify permissions or ownership conditions appropriate to the accessed resource.
 
-## 5. Khi endpoint chấp nhận cả user và service credentials
+## 5. When an Endpoint Accepts Both User and Service Credentials
 
-Một số endpoint được gọi từ cả frontend lẫn backend plugin. Ví dụ endpoint đọc deployment summary có thể nhận request từ developer hoặc từ một plugin tổng hợp trạng thái.
+Some endpoints are called by both the frontend and another backend plugin. For instance, an endpoint returning a deployment summary might receive requests from a developer or from a status aggregation plugin.
 
-Trong trường hợp đó, không nên giả định mọi credentials đều có `userEntityRef`. Hãy kiểm tra loại principal:
+In that situation, do not assume every credentials object has a `userEntityRef`. Check the principal type:
 
 ~~~ts
 router.get('/summary', async (req, res, next) => {
@@ -231,30 +231,30 @@ router.get('/summary', async (req, res, next) => {
 });
 ~~~
 
-`auth.isPrincipal` là type guard: sau khi kiểm tra, TypeScript biết chính xác principal type và cho phép truy cập thuộc tính tương ứng.
+`auth.isPrincipal` is a type guard: after checking, TypeScript knows the exact principal type and allows accessing the corresponding properties.
 
-Service principal có trường `subject` mang tính thông tin; không dùng giá trị này làm quy tắc cấp quyền. Hãy dựa vào permission policy và access restrictions của request để quyết định service nào được thực hiện thao tác.
+A service principal carries an informational `subject` field; do not rely on this value as an authorization rule. Rely on permission policies and request access restrictions to decide which services may perform an operation.
 
-Nếu endpoint chỉ dành cho user, dùng `allow: ['user']` ngay tại bước trích xuất credentials. Đây là cách khai báo ý định rõ ràng và giảm nhánh xử lý không cần thiết.
+If an endpoint is strictly for users, pass `allow: ['user']` directly when extracting credentials. This states intent clearly and removes unnecessary branches.
 
-## 6. Không cần gọi httpAuth chỉ để xác minh request
+## 6. No Need to Call httpAuth Just to Verify a Request
 
-Backend framework đã xác minh token theo authentication policy trước khi request đến plugin. Vì vậy, không cần gọi `httpAuth.credentials(req)` chỉ để biết token có hợp lệ hay không.
+The backend framework already verifies tokens against the authentication policy before the request reaches the plugin. Therefore, you do not need to call `httpAuth.credentials(req)` solely to check whether a token is valid.
 
-Hãy gọi `httpAuth.credentials` khi route cần sử dụng credentials, ví dụ:
+Call `httpAuth.credentials` when the route actually needs the credentials, such as to:
 
-- Đọc `principal` để phân biệt user và service.
-- Truyền credentials sang API client hoặc service khác.
-- Tạo token mới theo danh tính người gọi.
-- Lấy user information qua `userInfo`.
+- Inspect `principal` to distinguish user vs. service callers.
+- Forward credentials to an API client or another service.
+- Mint a new token on behalf of the caller.
+- Retrieve user details via `userInfo`.
 
-Nếu route không cần identity hoặc credentials object, có thể chỉ xử lý request sau khi framework đã áp dụng policy của route.
+If a route does not need identity or the credentials object, it can simply handle the request after the framework has applied the route's policy.
 
-### 6.1. Authentication policy của HttpRouterService
+### 6.1. HttpRouterService Authentication Policies
 
-`httpRouter` quản lý policy áp dụng cho route. Mặc định, request phải có authentication và chấp nhận user hoặc service credentials; limited-access credentials bị loại trừ.
+`httpRouter` manages the policy applied to routes. By default, requests must be authenticated and accept user or service credentials; limited-access credentials are excluded.
 
-Ví dụ một endpoint health check thật sự không chứa dữ liệu nhạy cảm có thể được mở công khai:
+For example, a genuinely sensitive-data-free health check endpoint can be opened publicly:
 
 ~~~ts
 httpRouter.addAuthPolicy({
@@ -263,19 +263,19 @@ httpRouter.addAuthPolicy({
 });
 ~~~
 
-Path phải khớp với route được đăng ký trong router, bao gồm cả placeholder nếu có. Chỉ mở những endpoint không cần danh tính, chẳng hạn health check tối giản. Không mở endpoint dữ liệu hoặc endpoint có side effect chỉ để tránh xử lý authentication.
+The path must match the route registered in the router, including any placeholders. Open only endpoints that require no identity, such as a minimal health check. Never open data endpoints or endpoints with side effects merely to avoid handling authentication.
 
-Việc thêm `httpAuth.credentials(req)` vào một route không thay thế policy của `httpRouter`; hai bước có mục đích khác nhau. Router policy quyết định request nào được đi vào plugin, còn `httpAuth` cung cấp credentials cho logic route.
+Adding `httpAuth.credentials(req)` inside a route does not replace `httpRouter` policies; the two serve different purposes. Router policies determine which requests are permitted to enter the plugin, whereas `httpAuth` supplies credentials to route logic.
 
-## 7. Đọc raw token bằng AuthService
+## 7. Reading Raw Tokens with AuthService
 
-Hầu hết backend plugin không cần tự xử lý raw token. Tuy nhiên, có trường hợp một integration nhận token từ một thành phần khác trong một luồng không gắn với Express request. Khi đó có thể dùng:
+Most backend plugins do not need to handle raw tokens manually. However, an integration may sometimes receive a token from another component in a flow not tied to an Express request. In that case, you can use:
 
 ~~~ts
 const credentials = await auth.authenticate(rawToken);
 ~~~
 
-Phương thức này xác thực token và trả về credentials object. Nếu cần kiểm tra principal:
+This method validates the token and returns a credentials object. If you need to inspect the principal:
 
 ~~~ts
 if (auth.isPrincipal(credentials, 'user')) {
@@ -284,17 +284,17 @@ if (auth.isPrincipal(credentials, 'user')) {
 }
 ~~~
 
-Đối với limited-access token như cookie credentials, `authenticate` có tùy chọn `allowLimitedAccess: true`. Chỉ bật tùy chọn này nếu plugin được thiết kế rõ ràng để hỗ trợ cookie-based access. Đây là trường hợp hiếm; phần lớn REST endpoints nên dùng user hoặc service credentials tiêu chuẩn.
+For limited-access tokens such as cookie credentials, `authenticate` supports an `allowLimitedAccess: true` option. Enable this option only if the plugin is explicitly designed to support cookie-based access. This is rare; most REST endpoints should use standard user or service credentials.
 
-Không tự decode JWT để tin vào payload, không tự kiểm tra chữ ký bằng logic riêng và không tự lấy token từ header khi `httpAuth` đã hỗ trợ luồng request. Việc xác thực và tạo credentials cần đi qua các core service của Backstage.
+Never manually decode a JWT and trust its payload, implement custom signature verification, or extract tokens from headers manually when `httpAuth` already handles the request flow. Credential verification and issuance should always go through Backstage's core services.
 
-## 8. Gọi backend plugin khác thay mặt người dùng
+## 8. Calling Another Backend Plugin on Behalf of a User
 
-Đây là trường hợp quan trọng nhất khi kết hợp `httpAuth` với `auth`.
+This is the most important scenario when combining `httpAuth` and `auth`.
 
-Giả sử người dùng gọi Deployment plugin để xem thông tin Component. Deployment plugin cần gọi Catalog plugin để đọc entity. Request tới Catalog cần giữ danh tính người dùng ban đầu để permission policy của Catalog có thể áp dụng đúng.
+Suppose a user calls the Deployment plugin to view Component details. The Deployment plugin must call the Catalog plugin to read the entity. The request to Catalog should preserve the original user's identity so Catalog's permission policy evaluates properly.
 
-Luồng:
+Flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -314,7 +314,7 @@ sequenceDiagram
     D-->>U: Deployment response
 ~~~
 
-Tạo request token:
+Issuing the request token:
 
 ~~~ts
 const callerCredentials = await httpAuth.credentials(req);
@@ -325,7 +325,7 @@ const { token } = await auth.getPluginRequestToken({
 });
 ~~~
 
-Sau đó gọi plugin đích:
+Then calling the target plugin:
 
 ~~~ts
 const catalogBaseUrl = await discovery.getBaseUrl('catalog');
@@ -345,25 +345,25 @@ if (!response.ok) {
 const entity = await response.json();
 ~~~
 
-Đường dẫn endpoint chỉ là ví dụ cho một entity lookup. Trong plugin thực tế, hãy dùng endpoint phù hợp với thao tác Catalog cần thực hiện.
+The endpoint path is merely an example of an entity lookup. In a real plugin, use the endpoint matching the required Catalog operation.
 
-Token được phát hành cho plugin đích `catalog` và gắn với credentials của người gọi. Nhờ vậy, Catalog nhận được ngữ cảnh của caller thay vì chỉ thấy một service identity chung của Deployment plugin.
+The token is issued for target plugin `catalog` and bound to the caller's credentials. As a result, Catalog receives the caller's context instead of seeing only the Deployment plugin's generic service identity.
 
-### 8.1. Vì sao phải giữ credentials gốc?
+### 8.1. Why Preserve Original Credentials?
 
-Nếu thay credentials người dùng bằng `auth.getOwnServiceCredentials()` trong một request được khởi tạo bởi user, Catalog sẽ nhận request như thể Deployment plugin tự thực hiện. Điều này có thể làm mất ngữ cảnh người dùng và thay đổi kết quả permission check.
+If you replace user credentials with `auth.getOwnServiceCredentials()` inside a user-initiated request, Catalog sees the request as if the Deployment plugin initiated it on its own. This drops the user's context and can alter permission check outcomes.
 
-Quy tắc:
+Rules:
 
-- Có HTTP request của user/service đang được xử lý: dùng `httpAuth.credentials(req)` làm `onBehalfOf`.
-- Plugin tự khởi tạo tác vụ nền: dùng `auth.getOwnServiceCredentials()`.
-- Client downstream nhận credentials object trực tiếp: truyền credentials nếu client hỗ trợ, không cần tự tạo token.
+- Handling an incoming user/service HTTP request: pass `httpAuth.credentials(req)` as `onBehalfOf`.
+- Plugin-initiated background task: use `auth.getOwnServiceCredentials()`.
+- Downstream client accepts a credentials object directly: pass the credentials if supported instead of minting a token manually.
 
-## 9. Gọi plugin khác bằng service credentials của chính plugin
+## 9. Calling Another Plugin Using the Plugin's Own Service Credentials
 
-Một tác vụ đồng bộ chạy theo lịch không có request của người dùng. Ví dụ, Deployment plugin chạy mỗi 10 phút để cập nhật cache tổng hợp từ Catalog.
+A scheduled sync job has no incoming user request. For example, the Deployment plugin runs every 10 minutes to refresh an aggregated cache from Catalog.
 
-Khi đó, plugin có thể dùng service credentials của chính nó:
+In that case, the plugin can use its own service credentials:
 
 ~~~ts
 const ownCredentials = await auth.getOwnServiceCredentials();
@@ -381,25 +381,25 @@ const response = await fetch(catalogBaseUrl + '/entities', {
 });
 ~~~
 
-Catalog sẽ nhận biết caller là service plugin, thay vì một user. Permission policy và endpoint của Catalog phải cho phép loại service identity này thực hiện thao tác cần thiết.
+Catalog sees the caller as a service plugin rather than a user. Catalog's permission policy and endpoints must allow this service identity to perform the necessary operation.
 
-Không dùng service credentials cho request đang được thực hiện thay mặt user nếu downstream cần giữ permission của user đó.
+Never use service credentials for a request executed on behalf of a user when downstream services must enforce that user's permissions.
 
-Với backend system hiện đại, plugin-to-plugin authentication được bật an toàn theo mặc định: plugin nguồn phát hành token có chữ ký và plugin đích xác minh token bằng public key của caller. Không cần tự tạo shared secret giữa các plugin cho luồng tiêu chuẩn này. Tránh bật `backend.auth.dangerouslyDisableDefaultAuthPolicy`; tùy chọn đó vô hiệu hóa lớp bảo vệ mặc định và có thể khiến request không xác thực đi vào plugin. [Service to Service Auth](https://backstage.io/docs/next/auth/service-to-service-auth/)
+In the modern backend system, plugin-to-plugin authentication is securely enabled by default: the calling plugin issues a signed token and the target plugin verifies it using the caller's public key. You do not need to create custom shared secrets between plugins for this standard flow. Avoid enabling `backend.auth.dangerouslyDisableDefaultAuthPolicy`; that setting disables default protection and allows unauthenticated requests into plugins. [Service to Service Auth](https://backstage.io/docs/next/auth/service-to-service-auth/)
 
-## 10. Không lưu hoặc tái sử dụng request token
+## 10. Do Not Store or Reuse Request Tokens
 
-`getPluginRequestToken` tạo token dành cho một request tới plugin đích. Backstage khuyến nghị gọi phương thức này ngay trước khi gửi request.
+`getPluginRequestToken` generates a token intended for a request to a target plugin. Backstage recommends calling this method right before sending the request.
 
-Không:
+Do not:
 
-- Lưu token vào database hoặc cache.
-- Đưa token vào log.
-- Dùng một token cũ cho các request tương lai.
-- Chia sẻ token của plugin đích cho frontend.
-- Dùng token cấp cho một `targetPluginId` để gọi plugin khác.
+- Store tokens in a database or cache.
+- Write tokens to logs.
+- Reuse an old token for future requests.
+- Share a target plugin token with the frontend.
+- Use a token issued for one `targetPluginId` to call a different plugin.
 
-Ví dụ đúng:
+Correct example:
 
 ~~~ts
 import type { BackstageCredentials } from '@backstage/backend-plugin-api';
@@ -423,59 +423,59 @@ async function fetchCatalogEntity(
 }
 ~~~
 
-Mỗi lần gọi hàm sẽ tạo request token mới. Token có thời hạn và target cụ thể; tái sử dụng token cũ có thể gây lỗi hết hạn hoặc sai ngữ cảnh quyền.
+Each invocation generates a fresh request token. Tokens have limited lifetimes and specific targets; reusing stale tokens causes expiration failures or wrong permission contexts.
 
-## 11. Credentials của Backstage và credentials của hệ thống bên ngoài
+## 11. Backstage Credentials vs. External System Credentials
 
-`auth` và `httpAuth` xử lý Backstage credentials. Chúng không tự động cấp GitHub OAuth access token, cloud provider token hoặc token của một CI/CD platform.
+`auth` and `httpAuth` handle Backstage credentials. They do not automatically yield GitHub OAuth access tokens, cloud provider tokens, or tokens for a CI/CD platform.
 
-Phân biệt:
+Distinction:
 
-| Loại credentials | Dùng để | Cơ chế phù hợp |
+| Credential Type | Used For | Appropriate Mechanism |
 | --- | --- | --- |
-| Backstage user credentials | Xác định user gọi backend | `httpAuth.credentials` |
-| Backstage service credentials | Xác định backend plugin gọi backend khác | `auth.getOwnServiceCredentials` |
-| Backstage plugin request token | Gọi một backend plugin đích | `auth.getPluginRequestToken` |
-| GitHub/GitLab OAuth token | Gọi SCM API | Auth provider API hoặc SCM integration phù hợp |
-| Cloud provider credentials | Gọi AWS/GCP/Azure API | Workload identity, cloud SDK hoặc integration credential provider |
+| Backstage user credentials | Identifying a user calling the backend | `httpAuth.credentials` |
+| Backstage service credentials | Identifying a backend plugin calling another backend | `auth.getOwnServiceCredentials` |
+| Backstage plugin request token | Calling a target backend plugin | `auth.getPluginRequestToken` |
+| GitHub/GitLab OAuth token | Calling SCM APIs | Auth provider API or suitable SCM integration |
+| Cloud provider credentials | Calling AWS/GCP/Azure APIs | Workload identity, cloud SDK, or integration credential provider |
 
-Không chuyển Backstage user token tới GitHub như thể đó là GitHub token. Nếu backend cần gọi SCM, hãy dùng integration credential provider hoặc OAuth token flow tương ứng. Nếu cần hành động theo quyền cá nhân, chọn user-to-service flow phù hợp với provider.
+Do not forward a Backstage user token to GitHub as though it were a GitHub token. When the backend needs to call SCM, use an integration credential provider or the appropriate OAuth token flow. When actions must execute under personal permissions, choose the user-to-service flow appropriate for that provider.
 
-## 12. Lỗi thường gặp và cách khắc phục
+## 12. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `httpAuth.credentials` trả Unauthorized | Principal không nằm trong danh sách `allow` hoặc token không hợp lệ | Kiểm tra caller type, token và route policy |
-| Endpoint chỉ nhận user nhưng backend plugin gọi bị lỗi | `allow: ['user']` từ chối service principal | Dùng endpoint riêng hoặc cho phép service nếu đúng yêu cầu |
-| `userInfo.getUserInfo` lỗi với service credentials | Service principal không phải user principal | Kiểm tra bằng `auth.isPrincipal` trước khi gọi |
-| Không có ownership entity refs | Sign-in resolver hoặc user identity chưa có claims phù hợp | Kiểm tra UserInfoService và dữ liệu identity |
-| Downstream plugin trả `401` | Token hết hạn, target plugin ID sai hoặc request không gửi Bearer token | Tạo token mới ngay trước request và kiểm tra target |
-| Downstream plugin trả `403` | Permission policy từ chối principal hoặc action | Kiểm tra caller credentials, permission và ownership |
-| User bị biến thành service trong downstream call | Dùng `getOwnServiceCredentials` trong request thay mặt user | Dùng credentials trích xuất từ request làm `onBehalfOf` |
-| Background task bị từ chối | Chưa tạo service credentials hoặc policy không cho service principal | Dùng `getOwnServiceCredentials` và cấu hình policy phù hợp |
-| Token hợp lệ nhưng route không vào handler | `httpRouter` auth policy chặn request | Kiểm tra route policy và auth configuration |
-| Cookie-based request bị từ chối | Route chưa cho phép `user-cookie` hoặc thiếu `allowLimitedAccess` | Chỉ cấu hình khi thực sự cần limited access |
-| Tự parse token nhưng không lấy được identity | Đang dùng raw token handling không cần thiết | Dùng `httpAuth.credentials(req)` |
-| Gọi GitHub API bị `401` | Dùng nhầm Backstage token thay cho GitHub token | Dùng GitHub Auth API hoặc integration credentials |
+| `httpAuth.credentials` returns Unauthorized | Principal is not in `allow` or token is invalid | Check caller type, token, and route policy |
+| User-only endpoint fails when called by a backend plugin | `allow: ['user']` rejects service principals | Use a separate endpoint or allow service if appropriate |
+| `userInfo.getUserInfo` fails with service credentials | Service principal is not a user principal | Check with `auth.isPrincipal` before calling |
+| Missing ownership entity refs | Sign-in resolver or user identity lacks matching claims | Check UserInfoService and identity data |
+| Downstream plugin returns `401` | Expired token, wrong target plugin ID, or missing Bearer token | Mint a fresh token right before the request and verify target |
+| Downstream plugin returns `403` | Permission policy denies the principal or action | Check caller credentials, permissions, and ownership |
+| User turns into a service in downstream call | Used `getOwnServiceCredentials` during a user-initiated request | Pass credentials extracted from the request as `onBehalfOf` |
+| Background task is rejected | Service credentials not used or policy denies service principal | Use `getOwnServiceCredentials` and configure policy appropriately |
+| Valid token but route never reaches handler | `httpRouter` auth policy blocks the request | Check route policy and auth configuration |
+| Cookie-based request is rejected | Route does not permit `user-cookie` or lacks `allowLimitedAccess` | Configure only when limited access is genuinely needed |
+| Manual token parsing fails to extract identity | Unnecessary raw token handling | Use `httpAuth.credentials(req)` |
+| Calling GitHub API returns `401` | Mistakenly passing a Backstage token instead of a GitHub token | Use GitHub Auth API or integration credentials |
 
-## 13. Kiểm thử credentials và luồng gọi plugin
+## 13. Testing Credentials and Plugin Call Flows
 
-Một backend plugin cần kiểm thử cả principal được chấp nhận lẫn principal bị từ chối.
+A backend plugin should test both accepted principals and rejected principals.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| User token gọi endpoint chỉ dành cho user | Credentials được trả về với user principal |
-| Service token gọi endpoint chỉ dành cho user | Bị từ chối |
-| User token gọi endpoint nhận user/service | Được nhận diện là user |
-| Service token gọi endpoint nhận user/service | Được nhận diện là service |
-| User credentials được chuyển sang Catalog | Catalog nhận request trong ngữ cảnh user |
-| Service credentials được dùng trong job nền | Catalog nhận request trong ngữ cảnh service |
-| Request token cũ được tái sử dụng sau khi hết hạn | Downstream request thất bại; tạo token mới để xử lý |
-| Service credentials truyền vào UserInfoService | Bị từ chối hoặc bị chặn trước bởi type guard |
+| User token calls a user-only endpoint | Credentials returned with user principal |
+| Service token calls a user-only endpoint | Rejected |
+| User token calls a user/service endpoint | Recognized as user |
+| Service token calls a user/service endpoint | Recognized as service |
+| User credentials forwarded to Catalog | Catalog receives request in user context |
+| Service credentials used in a background job | Catalog receives request in service context |
+| Stale request token reused after expiration | Downstream request fails; fresh token succeeds |
+| Service credentials passed to UserInfoService | Rejected or prevented by type guard |
 
-### 13.1. Unit test cho user-only route
+### 13.1. Unit Testing a User-Only Route
 
-Khi test router, có thể inject `httpAuth` giả để kiểm soát credentials trả về:
+When testing a router, you can inject a mock `httpAuth` to control returned credentials:
 
 ~~~ts
 const httpAuth = {
@@ -490,100 +490,100 @@ const userInfo = {
 };
 ~~~
 
-Kiểm tra route trả đúng identity và `userInfo` chỉ được gọi với user credentials. Với nhánh service principal, mock `auth.isPrincipal` hoặc dùng credentials object có principal phù hợp để kiểm tra đường xử lý.
+Verify that the route returns the expected identity and `userInfo` is called only with user credentials. For service principal branches, mock `auth.isPrincipal` or supply a credentials object with the corresponding principal to test the handling path.
 
-### 13.2. Integration test cho plugin-to-plugin auth
+### 13.2. Integration Testing Plugin-to-Plugin Auth
 
-Integration test nên xác nhận:
+Integration tests should verify:
 
-1. Plugin nguồn lấy credentials từ request.
-2. `getPluginRequestToken` được gọi với đúng credentials và target plugin ID.
-3. Header Authorization được gửi tới plugin đích.
-4. Plugin đích xác thực được token và nhận đúng principal.
-5. Permission policy của plugin đích cho phép hoặc từ chối theo principal.
+1. The source plugin extracts credentials from the request.
+2. `getPluginRequestToken` is called with the expected credentials and target plugin ID.
+3. The Authorization header is sent to the target plugin.
+4. The target plugin verifies the token and identifies the right principal.
+5. The target plugin's permission policy allows or denies based on the principal.
 
-Không ghi token thật vào assertion output hoặc log test. Có thể kiểm tra header tồn tại và token được truyền đúng vị trí mà không in toàn bộ giá trị.
+Do not print real tokens in assertion output or test logs. You can verify the header is present and the token is passed in the right place without logging the full value.
 
-## 14. Quy trình chọn service phù hợp
+## 14. Process for Selecting the Right Service
 
-1. **Xác định nguồn request:** route nhận request từ frontend, plugin khác hay tác vụ nền?
-2. **Chọn httpAuth:** nếu cần đọc credentials từ Express request.
-3. **Giới hạn principal:** dùng allow user nếu chỉ user được phép gọi.
-4. **Chọn auth:** khi cần xác thực raw token, kiểm tra principal hoặc tạo request token.
-5. **Chọn userInfo:** khi cần user entity ref hoặc ownership claims.
-6. **Giữ caller context:** với upstream call trong request handler, dùng credentials vừa trích xuất làm onBehalfOf.
-7. **Dùng service identity:** với batch/scheduled task do plugin tự khởi tạo, dùng getOwnServiceCredentials.
-8. **Tạo token đúng lúc:** gọi getPluginRequestToken ngay trước request và chỉ định đúng targetPluginId.
-9. **Kiểm tra downstream permission:** bảo đảm plugin đích áp dụng policy cho đúng user/service principal.
-10. **Kiểm thử các nhánh:** user, service, unauthorized, forbidden và token hết hạn.
+1. **Identify the request source:** does the route serve the frontend, another plugin, or a background task?
+2. **Choose httpAuth:** when extracting credentials from an Express request.
+3. **Restrict principals:** pass allow user when only users may call the endpoint.
+4. **Choose auth:** when authenticating raw tokens, checking principal types, or minting request tokens.
+5. **Choose userInfo:** when needing user entity refs or ownership claims.
+6. **Preserve caller context:** for upstream calls inside a request handler, pass extracted credentials as onBehalfOf.
+7. **Use service identity:** for plugin-initiated batch/scheduled tasks, use getOwnServiceCredentials.
+8. **Mint tokens just in time:** call getPluginRequestToken right before the request and specify the exact targetPluginId.
+9. **Check downstream permissions:** ensure the target plugin applies policies for the proper user/service principal.
+10. **Test all branches:** user, service, unauthorized, forbidden, and expired tokens.
 
-## 15. Bài tập thực hành
+## 15. Hands-on Exercises
 
-### Bài tập A — Đọc danh tính user
+### Exercise A — Reading User Identity
 
-Plugin Deployment có endpoint /me cần trả về user entity reference và ownership claims.
+The Deployment plugin has a `/me` endpoint that must return the user entity reference and ownership claims.
 
-Yêu cầu:
+Requirements:
 
-1. Khai báo dependency httpAuth và userInfo.
-2. Dùng httpAuth.credentials(req, { allow: ['user'] }).
-3. Gọi userInfo.getUserInfo.
-4. Viết response JSON và xử lý lỗi.
-5. Giải thích vì sao service credentials bị từ chối.
+1. Declare dependencies on httpAuth and userInfo.
+2. Use httpAuth.credentials(req, { allow: ['user'] }).
+3. Call userInfo.getUserInfo.
+4. Write the JSON response and handle errors.
+5. Explain why service credentials are rejected.
 
-### Bài tập B — Một endpoint nhận user và service
+### Exercise B — An Endpoint Accepting Both User and Service
 
-Endpoint /summary được gọi từ frontend lẫn một backend plugin khác.
+The `/summary` endpoint is called by both the frontend and another backend plugin.
 
-Yêu cầu:
+Requirements:
 
-1. Lấy credentials không giới hạn chỉ user.
-2. Dùng auth.isPrincipal để phân biệt user và service.
-3. Chỉ gọi userInfo với user principal.
-4. Xác định dữ liệu response phù hợp cho từng caller.
+1. Extract credentials without restricting solely to users.
+2. Use auth.isPrincipal to distinguish user vs. service.
+3. Call userInfo only for user principals.
+4. Define appropriate response payloads for each caller type.
 
-### Bài tập C — Gọi Catalog thay mặt user
+### Exercise C — Calling Catalog on Behalf of a User
 
-Developer gọi Deployment plugin; plugin cần đọc Component từ Catalog.
+A developer calls the Deployment plugin; the plugin needs to read a Component from Catalog.
 
-Yêu cầu:
+Requirements:
 
-1. Lấy caller credentials từ request.
-2. Tạo request token với targetPluginId là catalog.
-3. Gọi Catalog qua Discovery Service.
-4. Truyền token trong Authorization header.
-5. Giải thích vì sao không dùng getOwnServiceCredentials trong luồng này.
+1. Extract caller credentials from the request.
+2. Issue a request token with targetPluginId set to catalog.
+3. Call Catalog via the Discovery Service.
+4. Send the token in the Authorization header.
+5. Explain why getOwnServiceCredentials must not be used in this flow.
 
-### Bài tập D — Tác vụ nền gọi Catalog
+### Exercise D — Background Task Calling Catalog
 
-Một scheduled job trong Deployment plugin cần liệt kê entity mỗi 10 phút.
+A scheduled job in the Deployment plugin needs to list entities every 10 minutes.
 
-Yêu cầu:
+Requirements:
 
-1. Lấy service credentials bằng auth.getOwnServiceCredentials.
-2. Tạo request token cho Catalog.
-3. Gọi endpoint Catalog cần thiết.
-4. Xác định permission mà service principal cần có.
-5. Giải thích vì sao không lưu token giữa các lần chạy.
+1. Obtain service credentials using auth.getOwnServiceCredentials.
+2. Issue a request token for Catalog.
+3. Call the required Catalog endpoint.
+4. Determine which permissions the service principal needs.
+5. Explain why tokens are not persisted between runs.
 
-### Bài tập E — Phân biệt Backstage token và GitHub token
+### Exercise E — Distinguishing Backstage Tokens and GitHub Tokens
 
-Plugin cần đọc thông tin Component từ Catalog và đọc repository từ GitHub.
+A plugin needs to read Component metadata from Catalog and read a repository from GitHub.
 
-Yêu cầu:
+Requirements:
 
-1. Chọn httpAuth/auth cho request nội bộ Backstage.
-2. Chọn GitHub Auth API hoặc integration credentials cho SCM.
-3. Giải thích vì sao không dùng Backstage token gọi GitHub API.
-4. Thiết kế test cho cả hai luồng credentials.
+1. Choose httpAuth/auth for internal Backstage requests.
+2. Choose GitHub Auth API or integration credentials for SCM.
+3. Explain why a Backstage token cannot be used to call the GitHub API.
+4. Design tests for both credential flows.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-`httpAuth` là lựa chọn chính khi backend route cần lấy credentials từ HTTP request. `auth` xử lý raw token và tạo request token để gọi backend plugin khác. `userInfo` cung cấp dữ liệu bổ sung cho user principal.
+`httpAuth` is the primary choice when a backend route needs credentials from an HTTP request. `auth` handles raw tokens and creates request tokens to call other backend plugins. `userInfo` provides additional details for user principals.
 
-Với request thay mặt user, luôn giữ credentials gốc khi tạo request token cho plugin đích. Với tác vụ do plugin tự khởi tạo, dùng service credentials của chính plugin. Hãy giới hạn principal theo nhu cầu endpoint, không tự parse hoặc lưu token, và phân biệt Backstage credentials với token của hệ thống bên ngoài.
+For requests acting on behalf of a user, always preserve the original credentials when issuing request tokens for target plugins. For plugin-initiated tasks, use the plugin's own service credentials. Restrict principals according to endpoint needs, never parse or store tokens manually, and distinguish Backstage credentials from external system tokens.
 
-## Tài liệu chính thức để đối chiếu
+## Official Reference Documentation
 
 - [Auth Service](https://backstage.io/docs/next/backend-system/core-services/auth/)
 - [Http Auth Service](https://backstage.io/docs/backend-system/core-services/http-auth/)

@@ -1,14 +1,14 @@
-# Chống trùng khi tạo đơn hàng và mô phỏng timeout sau commit
+# Preventing Duplicate Order Creation and Simulating Post-Commit Timeouts
 
-Trong REST API, một thao tác `POST /orders` có thể **thành công tại server** nhưng **thất bại theo quan sát của client**. Ví dụ, database đã `COMMIT` đơn hàng, song kết nối mạng bị ngắt trước khi browser nhận `201 Created`. Nếu client gửi lại cùng yêu cầu mà server không có cơ chế chống trùng, hệ thống sẽ tạo hai đơn hàng cho một ý định mua hàng.
+In a REST API, a `POST /orders` operation can **succeed on the server** yet **appear to fail from the client's perspective**. For instance, the database already executed `COMMIT` for the order, but the network connection dropped before the browser received `201 Created`. If the client retries the exact same request and the server lacks deduplication, the system creates two orders for a single purchase intent.
 
-Bài thực hành này thuộc chương **Thực hành tổng hợp** của module **INTEGRATION_API_REST**. Bạn sẽ xây một API Java/Spring sử dụng resource/URI và HTTP status đúng ngữ nghĩa, định nghĩa hợp đồng `Idempotency-Key`, ghi dữ liệu bằng PostgreSQL transaction, kiểm tra phân quyền tenant, mô phỏng timeout **sau commit**, và viết kiểm thử xác minh điều quan trọng nhất: **có thể nhận nhiều HTTP attempts nhưng chỉ có một kết quả nghiệp vụ đã commit**.
+This exercise belongs to the **Integrated Exercises** chapter of the **INTEGRATION_API_REST** module. You will build a Java/Spring API using semantically accurate resources/URIs and HTTP status codes, define an `Idempotency-Key` contract, persist data in PostgreSQL transactions, enforce tenant authorization, simulate timeouts **after commit**, and write tests proving the critical invariant: **multiple HTTP attempts may arrive, but only one committed business outcome exists**.
 
-Đây là bài thực hành end-to-end. Các đoạn mã minh họa tập trung vào invariant, contract và điểm phát sinh lỗi. Khi áp dụng vào dự án thật, bạn cần bổ sung imports, cấu hình security, fixture và các kiểu miền được mô tả bên dưới. Không sử dụng ví dụ trên đơn hàng hoặc thanh toán thật khi chưa kiểm thử.
+This is an end-to-end exercise. Code snippets emphasize invariants, contracts, and failure points. When applying to a real project, add imports, security configuration, fixtures, and domain types described below. Never run examples against real orders or live payments without testing.
 
-## 1. Bối cảnh và yêu cầu đầu bài
+## 1. Context and Problem Requirements
 
-Một cửa hàng cung cấp endpoint tạo đơn cho mỗi tenant:
+A store exposes an order-creation endpoint per tenant:
 
 ```http
 POST /api/tenants/{tenantId}/orders HTTP/1.1
@@ -25,7 +25,7 @@ Content-Type: application/json
 }
 ```
 
-**Kết quả khi tạo lần đầu:**
+**Initial creation result:**
 
 ```http
 HTTP/1.1 201 Created
@@ -38,62 +38,62 @@ Content-Type: application/json
 }
 ```
 
-**Khi client gửi lại cùng khóa, cùng identity, cùng tenant và cùng payload**, server phải trả kết quả đã ghi nhớ của operation trước, **không INSERT thêm order**. Bài này chọn replay `201 Created`, `Location` và JSON body đã lưu. Một header tùy chọn như `Idempotency-Replayed: true` có thể giúp debug, nhưng không được dùng làm bằng chứng business correctness.
+**When the client retries with the same key, same identity, same tenant, and same payload**, the server must return the stored outcome of the previous operation **without INSERTing another order**. This exercise replays `201 Created`, `Location`, and the stored JSON body. An optional header such as `Idempotency-Replayed: true` can aid debugging, but must not be treated as proof of business correctness.
 
-Nếu cùng một phạm vi khóa nhưng payload khác, server trả `409 Conflict` và không tạo đơn mới.
+If the same key scope is reused with a different payload, the server returns `409 Conflict` and creates no new order.
 
-### 1.1. Các bất biến cần bảo vệ
+### 1.1. Invariants to Protect
 
-| ID | Bất biến | Cách chứng minh |
+| ID | Invariant | How to prove |
 |---|---|---|
-| INV-01 | Một ý định tạo đơn có một kết quả business đã commit | Unique constraint và DB query sau retry |
-| INV-02 | Order và bản ghi kết quả idempotency được commit **nguyên tử** | Fault trước commit: cả hai rollback |
-| INV-03 | Timeout sau commit không làm server tạo lại đơn | Fault injection và replay cùng key |
-| INV-04 | Hai request song song cùng key không tạo hai order | Concurrent integration test |
-| INV-05 | Cùng key nhưng payload khác không tái sử dụng kết quả cũ | `409`, DB bất biến |
-| INV-06 | Key và order của tenant A không cấp quyền đọc cho tenant B | Authorization test trước lookup/replay |
-| INV-07 | Mỗi retry dùng cùng semantics hợp đồng | Giữ `status`, `Location` và body đã commit |
-| INV-08 | Lỗi chưa rõ kết quả không được suy thành "chưa tạo" | Tra cứu operation hoặc retry idempotent |
+| INV-01 | One order-creation intent has one committed business outcome | Unique constraint and DB query after retry |
+| INV-02 | Order and idempotency result record are committed **atomically** | Fault before commit: both roll back |
+| INV-03 | Post-commit timeout does not cause the server to recreate the order | Fault injection and replay with same key |
+| INV-04 | Two parallel requests with the same key do not create two orders | Concurrent integration test |
+| INV-05 | Same key with different payload never reuses old result | `409`, DB unchanged |
+| INV-06 | Key and order of tenant A grant no read access to tenant B | Authorization test before lookup/replay |
+| INV-07 | Every retry follows the same contract semantics | Preserves committed `status`, `Location`, and body |
+| INV-08 | Ambiguous failure must not be assumed "not created" | Query operation or perform idempotent retry |
 
-Để kiểm thử chính xác, phân biệt **HTTP request attempt**, **business operation**, **database transaction**, **commit** và **response delivery**. Chúng không có quan hệ một-một trong mọi tình huống.
+To test accurately, distinguish **HTTP request attempt**, **business operation**, **database transaction**, **commit**, and **response delivery**. They do not have a one-to-one mapping in all scenarios.
 
-## 2. Vì sao cần Idempotency-Key cho POST?
+## 2. Why Does POST Need `Idempotency-Key`?
 
-`GET` và `PUT` có tính idempotent theo ngữ nghĩa HTTP khi được thực hiện đúng hợp đồng; `POST` nhìn chung không có bảo đảm này. Hai lần `POST /orders` với cùng JSON có thể là hai đơn hợp lệ nếu người dùng thực sự nhấn mua hai lần. Vì vậy server không được **tùy tiện coi mọi payload giống nhau là trùng**.
+`GET` and `PUT` are idempotent under HTTP semantics when implemented per contract; `POST` generally carries no such guarantee. Two `POST /orders` calls with identical JSON could be two legitimate orders if a user intentionally buys twice. Thus the server must **never arbitrarily treat identical payloads as duplicates**.
 
-`Idempotency-Key` là cách client nói: "Những lần request mang khóa này là các lần thử của **cùng một ý định nghiệp vụ**". Key phải được tạo khi bắt đầu một operation và **giữ nguyên khi retry operation đó**. Nếu người dùng muốn tạo một đơn thứ hai thực sự, client dùng key khác.
+`Idempotency-Key` is how a client states: "Requests carrying this key are attempts of **the same business intent**." The key must be generated when an operation starts and **kept unchanged across retries of that operation**. If the user genuinely wants a second order, the client uses a new key.
 
-Định nghĩa khóa duy nhất trong bài:
+Uniqueness key definition in this exercise:
 
 ```text
 (tenant_id, actor_subject, operation, idempotency_key)
 ```
 
-Trong đó `operation` là định danh ổn định `orders.create.v1`, không phụ thuộc URL instance hoặc pod. `actor_subject` lấy từ identity đã xác thực, không tin `X-User-Id` do client tự khai. Hệ thống tích hợp theo service account có thể chọn khóa theo `client_id` thay cho user, miễn chính sách được công bố và nhất quán giữa các phiên bản.
+Here `operation` is a stable identifier `orders.create.v1`, independent of instance or pod URLs. `actor_subject` comes from the authenticated identity, never trusting a client-asserted `X-User-Id`. Service-account integrations may key by `client_id` instead of user, provided the policy is documented and consistent across versions.
 
-### 2.1. Những trường hợp không được gộp
+### 2.1. Cases That Must Not Be Merged
 
-| Request | Tenant/actor/operation/key | Payload | Kỳ vọng |
+| Request | Tenant/actor/operation/key | Payload | Expected |
 |---|---|---|---|
-| A1: tạo đơn lần đầu | Cùng phạm vi, `key-1` | P1 | Tạo order O1 |
-| A2: retry A1 | Cùng phạm vi, `key-1` | P1 | Replay O1 |
-| A3: dùng lại key sai | Cùng phạm vi, `key-1` | P2 | `409 Conflict` |
-| A4: đơn mới thật sự | Cùng phạm vi, `key-2` | P1 | Tạo order O2 |
-| B1: tenant B dùng `key-1` | Tenant khác | P1 | Operation độc lập sau authorization |
-| C1: actor khác dùng `key-1` | Actor khác cùng tenant | P1 | Theo bài này là operation độc lập sau authorization |
-| A5: retry sau client timeout | Cùng phạm vi, `key-1` | P1 | Replay O1 dù response đầu thất lạc |
+| A1: initial order | Same scope, `key-1` | P1 | Create order O1 |
+| A2: retry of A1 | Same scope, `key-1` | P1 | Replay O1 |
+| A3: improper key reuse | Same scope, `key-1` | P2 | `409 Conflict` |
+| A4: genuinely new order | Same scope, `key-2` | P1 | Create order O2 |
+| B1: tenant B uses `key-1` | Different tenant | P1 | Independent operation after authorization |
+| C1: different actor uses `key-1` | Different actor, same tenant | P1 | Independent operation per this exercise after authorization |
+| A5: retry after client timeout | Same scope, `key-1` | P1 | Replay O1 even though first response was lost |
 
-Cần document phạm vi khóa rõ ràng. Một số API chọn key theo tenant + service client thay vì theo actor; nếu thay đổi phạm vi giữa các phiên bản mà không có migration, retry qua V1/V2 có thể tạo hiệu ứng trùng.
+Document the key scope explicitly. Some APIs scope keys by tenant + service client instead of per actor; changing scope across versions without migration can cause V1/V2 retries to produce duplicate effects.
 
-### 2.2. Thời gian lưu khóa
+### 2.2. Key Retention Window
 
-Bài này giả định giữ bản ghi idempotency **ít nhất 24 giờ** để bao phủ retry thông thường. Đây là yêu cầu minh họa, không phải thời hạn chuẩn cho mọi hệ thống. Với thanh toán, đơn hàng có nghiệp vụ quan trọng hoặc client offline dài ngày, cần xác định thời gian lưu theo rủi ro và hợp đồng.
+This exercise assumes retaining idempotency records for **at least 24 hours** to cover typical retries. That is an illustrative choice, not a universal standard. For payments, critical orders, or long-offline clients, determine retention based on risk and contract.
 
-Không được xóa key quá sớm rồi cho retry cũ tạo đơn mới. Nếu dọn record sau hạn, phải quyết định liệu kết quả nghiệp vụ vẫn có khóa tham chiếu ổn định để tra cứu và tránh lặp hay không. Lịch cleanup phải được kiểm thử và vận hành độc lập.
+Never purge keys too early and let old retries create new orders. When cleaning up expired records, decide whether business outcomes still retain a stable reference key for lookup and deduplication. Cleanup schedules must be tested and operated independently.
 
-## 3. Trục thời gian: timeout xảy ra sau commit
+## 3. Timeline: Timeout Occurs After Commit
 
-Sự cố cần mô phỏng chính là:
+The primary failure mode to simulate is:
 
 ```mermaid
 sequenceDiagram
@@ -107,26 +107,26 @@ sequenceDiagram
     API->>DB: INSERT order O1 + order_items
     API->>DB: UPDATE idempotency(K, COMPLETED, 201, O1)
     API->>DB: COMMIT
-    DB-->>API: Commit thành công
-    Note over API,C: Network bị ngắt / phản hồi chậm quá deadline
-    API--xC: 201 response bị thất lạc
-    C->>API: Retry POST /orders, vẫn key K và payload cũ
+    DB-->>API: Commit succeeded
+    Note over API,C: Network drops / response delayed past deadline
+    API--xC: 201 response lost
+    C->>API: Retry POST /orders, same key K and old payload
     API->>DB: SELECT idempotency(K)
-    DB-->>API: COMPLETED + response đã lưu
-    API-->>C: 201 Created, Location O1, cùng body
+    DB-->>API: COMPLETED + stored response
+    API-->>C: 201 Created, Location O1, same body
 ```
 
-Bản chất: **lỗi mạng sau commit nằm ngoài transaction database**. DB không thể rollback chỉ vì client ngừng chờ; phía client không thể suy ra "server chưa làm gì" từ timeout.
+Fundamental truth: **network failures after commit happen outside the database transaction**. The DB cannot roll back just because the client stopped waiting; the client cannot infer "the server did nothing" from a timeout.
 
-Ngược lại, nếu crash xảy ra **trước commit**, cả bản ghi order và kết quả idempotency phải rollback cùng nhau. Retry sau đó có thể trở thành lần tạo đầu tiên và vẫn chỉ có một order đã commit.
+Conversely, if a crash happens **before commit**, both the order record and the idempotency record roll back together. A subsequent retry becomes the first creation, leaving still only one committed order.
 
-### 3.1. Vì sao không chỉ kiểm tra tồn tại order theo customer?
+### 3.1. Why Not Just Check for an Existing Order by Customer?
 
-Một customer có thể chủ động tạo nhiều đơn với cùng danh sách sản phẩm. Dùng `customerId + sku` làm khóa duy nhất sẽ chặn các giao dịch hợp lệ. Còn việc `SELECT` tìm order theo request body rồi `INSERT` nếu chưa thấy là mô hình check-then-act có race condition: hai request đồng thời cùng không thấy dữ liệu và cùng insert.
+A customer may intentionally place multiple orders with the same items. Using `customerId + sku` as a unique key blocks legitimate purchases. Meanwhile, running `SELECT` to look up matching bodies and then `INSERT` if missing is a check-then-act race: two concurrent requests both see nothing and both insert.
 
-Idempotency cần một **operation identity ổn định** do client cung cấp và một **unique constraint tại database** để bảo đảm concurrency.
+Idempotency requires a **stable client-supplied operation identity** and a **database unique constraint** to guarantee concurrency safety.
 
-## 4. Thiết kế API contract trước khi code
+## 4. Designing the API Contract Before Coding
 
 ### 4.1. Request
 
@@ -137,34 +137,34 @@ Content-Type: application/json
 Idempotency-Key: <opaque-client-generated-key>
 ```
 
-Quy tắc đề xuất cho bài thực hành:
+Proposed rules for the exercise:
 
-- `Idempotency-Key` là bắt buộc với endpoint tạo đơn; thiếu key trả `400 Bad Request`.
-- Key có độ dài 8–128 ký tự, chỉ nhận tập ký tự ASCII hợp lệ đã công bố (ví dụ chữ, số, `-`, `_`, `.`); không chứa dữ liệu cá nhân hoặc bí mật.
-- Backend lấy tenant từ path nhưng phải kiểm tra actor có quyền `orders:create` tại tenant đó.
-- Payload được validate: `customerId` hợp lệ thuộc tenant, `items` không rỗng và có tối đa 50 phần tử; `sku` và `quantity` nằm trong giới hạn.
-- Tất cả lần retry **cùng key** phải có nội dung nghiệp vụ tương đương theo quy tắc canonicalization; khác payload trả `409`.
-- Một key đã hoàn tất chỉ được replay trong phạm vi retention đã công bố.
-- Server không tin kết quả cũ từ một key của tenant khác, actor khác hoặc operation khác.
+- `Idempotency-Key` is required on order creation; missing key returns `400 Bad Request`.
+- Key length is 8–128 characters, restricted to a published ASCII subset (e.g., alphanumeric, `-`, `_`, `.`); must contain no personal data or secrets.
+- Backend takes tenant from path, yet verifies the actor holds `orders:create` permission for that tenant.
+- Payload is validated: valid `customerId` belonging to tenant, non-empty `items` up to 50 elements; `sku` and `quantity` within limits.
+- All retries using **the same key** must carry equivalent business content under canonicalization rules; differing payload returns `409`.
+- A completed key is replayable only within the published retention window.
+- Server never trusts prior results from a key belonging to another tenant, actor, or operation.
 
-### 4.2. Response và mã lỗi
+### 4.2. Responses and Error Codes
 
-| Tình huống | HTTP | Side effect |
+| Situation | HTTP | Side effect |
 |---|---|---|
-| Tạo đơn mới thành công | `201 Created` + `Location` + order body | Một order và một idempotency record |
-| Retry key+payload đã hoàn tất | Replay `201` + `Location` + body cũ | Không thêm order/items |
-| Key+payload khác nhau | `409 Conflict` | Không thay đổi order trước |
-| Thiếu key hoặc key không hợp lệ | `400 Bad Request` | Không tạo order |
-| Payload không hợp lệ | `400` theo hợp đồng mẫu | Không ghi business |
-| Không xác thực | `401 Unauthorized` | Không truy vấn/replay dữ liệu riêng tư |
-| Thiếu quyền tenant hoặc customer | `403/404` theo policy | Không tạo hay lộ order |
-| Operation đồng thời đang giữ unique lock quá lâu | Lỗi có thể retry theo chính sách (ví dụ `503` + `Retry-After`) | Không tạo thêm order |
-| Lỗi DB trước commit | `5xx` nếu server còn gửi được response | Transaction rollback |
-| Client timeout sau commit | Client không nhận response | Order đã tồn tại; retry cùng key sẽ replay |
+| New order created successfully | `201 Created` + `Location` + order body | One order and one idempotency record |
+| Retry of completed key+payload | Replay `201` + `Location` + stored body | No extra order/items |
+| Same key, different payload | `409 Conflict` | Prior order untouched |
+| Missing or invalid key | `400 Bad Request` | No order created |
+| Invalid payload | `400` per sample contract | No business write |
+| Unauthenticated | `401 Unauthorized` | No private query/replay |
+| Missing tenant or customer permission | `403/404` per policy | No order created or leaked |
+| Concurrent operation holding unique lock too long | Retryable error per policy (e.g., `503` + `Retry-After`) | No extra order created |
+| DB failure before commit | `5xx` if server can still respond | Transaction rolls back |
+| Client timeout after commit | Client receives no response | Order already exists; retry with same key replays |
 
-Bài chọn replay nguyên `201`. Một API khác có thể thiết kế replay `200`, nhưng phải document và kiểm thử nhất quán, không tự đổi status tùy pod. Khi sử dụng `Location`, URI phải trỏ đến resource tồn tại và mọi `GET` vẫn bắt buộc authorization theo tenant/owner.
+This exercise replays `201`. Another API may choose `200` for replays, but must document and test it consistently without varying status per pod. When returning `Location`, the URI must point to an existing resource, and every `GET` still requires tenant/owner authorization.
 
-### 4.3. OpenAPI rút gọn
+### 4.3. Compact OpenAPI Spec
 
 ```yaml
 openapi: 3.1.0
@@ -259,11 +259,11 @@ components:
           enum: [CREATED]
 ```
 
-OpenAPI chỉ mô tả hình dạng hợp đồng; **không thể tự chứng minh database transaction, xử lý đồng thời hay idempotency**. Chúng cần được test riêng.
+OpenAPI only describes the contract's shape; **it cannot prove database transactions, concurrency safety, or idempotency**. Those must be tested separately.
 
-## 5. Schema PostgreSQL và ranh giới nguyên tử
+## 5. PostgreSQL Schema and Atomic Boundary
 
-Ta sử dụng ba bảng, cùng một database:
+We use three tables in a single database:
 
 ```sql
 CREATE TABLE orders (
@@ -306,17 +306,17 @@ CREATE INDEX idx_idempotency_expiry
     ON idempotency_records (expires_at);
 ```
 
-**Điểm thiết kế quyết định:** record trạng thái `PROCESSING`, order, items và response `COMPLETED` đều được viết **trong cùng một transaction**. Do đó, trạng thái `PROCESSING` chỉ là bước trung gian **chưa commit**, không phải một job có thể quan sát ở database sau khi transaction thành công. Nếu process chết trước commit, mọi thứ cùng rollback.
+**Critical design point:** the `PROCESSING` row, order, items, and `COMPLETED` response are all written **within the same transaction**. Thus `PROCESSING` is only an **uncommitted** intermediate state, never a state observable in the database after a successful transaction. If the process crashes before commit, everything rolls back together.
 
-Đừng đặt `order_id NOT NULL` hoặc `response_body NOT NULL` trên record idempotency khi code cần INSERT trạng thái PROCESSING trước, rồi mới UPDATE thành COMPLETED trong cùng transaction. Có thể thêm CHECK theo state ở hệ thống hoàn thiện để ngăn commit một record PROCESSING không hợp lệ; cần kiểm thử ràng buộc đó với luồng ghi.
+Do not mark `order_id NOT NULL` or `response_body NOT NULL` on `idempotency_records` when the code inserts `PROCESSING` first and updates to `COMPLETED` later in the same transaction. In a hardened system you can add state-dependent CHECK constraints to prevent committing an incomplete `PROCESSING` row; test those constraints with the write path.
 
-Schema trên là tối thiểu cho bài thực hành. Production thường cần customer/tenant foreign keys, price snapshot, inventory validation, audit, dữ liệu bảo mật, index thực tế và quy tắc vòng đời riêng. Tạo order **chưa đồng nghĩa** với đã thanh toán hoặc đặt tồn kho thành công.
+This schema is minimal for the exercise. Production typically requires customer/tenant foreign keys, price snapshots, inventory validation, audit trails, security metadata, realistic indexes, and custom lifecycle rules. Creating an order **does not automatically mean** payment or inventory reservation succeeded.
 
-### 5.1. Unique constraint quan trọng nhất
+### 5.1. The Most Important Unique Constraint
 
-Primary key `(tenant_id, actor_subject, operation, idem_key)` đảm bảo chỉ có một record trong cùng phạm vi. Nó là điểm đồng bộ giữa **nhiều thread, nhiều instance và nhiều pod** dùng chung database.
+Primary key `(tenant_id, actor_subject, operation, idem_key)` ensures at most one record within the same scope. It acts as the synchronization point across **multiple threads, instances, and pods** sharing the database.
 
-Không thay thế bằng:
+Never replace this with:
 
 ```java
 if (!idempotencyRepository.existsByKey(key)) {
@@ -324,20 +324,20 @@ if (!idempotencyRepository.existsByKey(key)) {
 }
 ```
 
-Hai request cùng đọc "chưa tồn tại" rồi cùng insert vẫn có thể tạo hai order. Unique constraint ở DB là lớp bảo vệ cuối cho concurrent execution.
+Two requests concurrently reading "does not exist" can still both insert orders. A DB unique constraint is the final safeguard for concurrent execution.
 
-## 6. Quy trình xử lý bằng SQL, không có khoảng trống dual-write
+## 6. SQL Processing Flow Without a Dual-Write Gap
 
-Luồng transaction `READ COMMITTED` khuyến nghị cho ví dụ PostgreSQL:
+Recommended `READ COMMITTED` transaction flow for PostgreSQL:
 
-1. Validate request, xác thực actor và quyền tenant/customer.
-2. Tính hash của payload nghiệp vụ theo chuẩn canonicalization cố định.
-3. Thử **claim key** bằng `INSERT ... ON CONFLICT DO NOTHING`.
-4. Nếu claim thành công: INSERT order + items, xây response và UPDATE record `COMPLETED` trong **cùng transaction**, rồi COMMIT.
-5. Nếu claim không thành công: SELECT record đã commit của key đó, so hash và replay hoặc trả `409`.
-6. Controller chỉ bắt đầu xây và gửi HTTP response **sau khi service transaction đã kết thúc**.
+1. Validate request, authenticate actor, and check tenant/customer permissions.
+2. Compute canonical payload hash using a fixed canonicalization scheme.
+3. Attempt to **claim the key** via `INSERT ... ON CONFLICT DO NOTHING`.
+4. If claim succeeds: INSERT order + items, build response, and UPDATE the record to `COMPLETED` in the **same transaction**, then COMMIT.
+5. If claim fails: SELECT the committed record for that key, compare hashes, and either replay or return `409`.
+6. The controller starts building and sending the HTTP response **only after the service transaction has finished**.
 
-### 6.1. Claim key trước
+### 6.1. Claim the Key First
 
 ```sql
 INSERT INTO idempotency_records (
@@ -361,17 +361,17 @@ ON CONFLICT (tenant_id, actor_subject, operation, idem_key)
 DO NOTHING;
 ```
 
-Nếu INSERT thành công, transaction hiện tại **sở hữu** operation mới. Chỉ sau đó được tạo order. Nếu conflict, **không tạo order**, mà đọc record đã có.
+If the INSERT succeeds, the current transaction **owns** the new operation. Only then may it create the order. On conflict, **do not create the order**; read the existing record instead.
 
-Trong PostgreSQL, unique conflict với transaction đang xử lý cùng key có thể khiến request thứ hai **chờ transaction thứ nhất hoàn tất**. Ở isolation `READ COMMITTED`, câu SELECT tiếp theo (statement riêng) có thể nhìn thấy record vừa commit, nhờ snapshot mới. Không giả định hành vi y hệt khi chuyển sang `REPEATABLE READ`, hệ quản trị khác hoặc dùng một SQL statement tổng hợp theo cách thay đổi visibility.
+In PostgreSQL, a unique conflict against an in-flight transaction holding the same key causes the second request to **wait for the first transaction to finish**. Under `READ COMMITTED` isolation, the subsequent separate SELECT statement sees the newly committed record thanks to its fresh statement snapshot. Do not assume identical visibility behavior if switching to `REPEATABLE READ`, another database engine, or merging into a single composite SQL statement.
 
-### 6.2. Lưu response trước COMMIT
+### 6.2. Persist the Response Before COMMIT
 
 ```sql
 INSERT INTO orders (id, tenant_id, customer_id, status)
 VALUES (:orderId, :tenantId, :customerId, 'CREATED');
 
--- INSERT order_items ở cùng transaction.
+-- INSERT order_items in the same transaction.
 
 UPDATE idempotency_records
 SET state = 'COMPLETED',
@@ -386,19 +386,19 @@ WHERE tenant_id = :tenantId
   AND state = 'PROCESSING';
 ```
 
-Kiểm tra số dòng UPDATE phải bằng 1; nếu không, ném exception để transaction rollback. **Không** commit order trước rồi mới insert idempotency record ở transaction thứ hai. Khoảng crash giữa hai commit sẽ để lại order mà retry không tìm thấy dấu vết operation, từ đó có thể tạo thêm một order.
+Verify the UPDATE row count equals 1; otherwise throw an exception to roll back the transaction. **Never** commit the order first and insert the idempotency record in a second transaction. A crash between the two commits leaves an order with no idempotency trace, allowing retries to create another order.
 
-**Vì sao lưu JSON body dưới dạng text?** Trong bài này ta cần replay ổn định cả body và `Location` của lần thành công đầu. Lưu text giúp tránh khác biệt cách serialize giữa hai pod hoặc phiên bản ứng dụng sau khi response đã commit. Với API thật cần xem xét dung lượng, version schema, mã hóa và dữ liệu nhạy cảm; không nên lưu token hoặc response chứa bí mật không cần thiết.
+**Why store the JSON body as text?** In this exercise we want stable replay of both the body and `Location` from the first successful attempt. Storing text avoids serialization drift across pods or app versions after the response committed. In real APIs, evaluate storage size, schema versioning, encryption, and sensitive data; avoid storing tokens or responses containing unnecessary secrets.
 
-### 6.3. Tránh ghi PROCESSING đã commit riêng
+### 6.3. Avoiding Separately Committed `PROCESSING` Records
 
-Một biến thể khác thường dùng hai transaction: INSERT key `PROCESSING` rồi commit, sau đó mới tạo đơn và cập nhật `COMPLETED`. Biến thể đó cần **lease, expiry, heartbeat, retry ownership và recovery state machine** để xử lý record PROCESSING bị kẹt sau crash. Bài này **không** chọn biến thể đó: nhờ cùng transaction, record PROCESSING không tồn tại bền vững khi quá trình tạo order bị ngắt trước COMMIT.
+An alternative variant uses two transactions: INSERT `PROCESSING` and commit, then create the order and update to `COMPLETED`. That variant requires **leases, expiry, heartbeats, retry ownership, and a recovery state machine** to handle `PROCESSING` records stuck after crashes. This exercise **rejects** that variant: sharing one transaction ensures no durable `PROCESSING` row survives if order creation aborts before COMMIT.
 
-Vì vậy không cần tự suy ra "cứ thấy PROCESSING là request vẫn đang chạy" trong DB production của bài này; nếu thấy record PROCESSING đã commit, đó là lỗi implementation hoặc dữ liệu legacy, phải xử lý như trường hợp bất thường.
+Therefore, do not assume "seeing `PROCESSING` means a request is still running" in this design's production DB; seeing a committed `PROCESSING` row indicates an implementation bug or legacy data to treat as anomalous.
 
-## 7. Java/Spring: DTO, policy và service transaction
+## 7. Java/Spring: DTOs, Policy, and Transactional Service
 
-### 7.1. DTO request và dữ liệu trả về
+### 7.1. Request DTOs and Return Types
 
 ```java
 public record OrderLineRequest(
@@ -422,11 +422,11 @@ public record StoredResponse(
 ) {}
 ```
 
-`@Valid` trên request body phải được kích hoạt trong controller; cần Bean Validation dependency/configuration phù hợp. Đây là hợp đồng dữ liệu minh họa, không chứa giá/thuế/khuyến mãi. Trong bài thực hành thật có thể thêm price snapshot nhưng vẫn phải ghi nguyên tử cùng order.
+`@Valid` on the request body must be enabled in the controller, with Bean Validation dependencies/configuration present. This is an illustrative data contract without pricing/taxes/promotions. In a real implementation you may add price snapshots, still committed atomically with the order.
 
-### 7.2. Fingerprint phải ổn định qua retry
+### 7.2. Fingerprints Must Be Stable Across Retries
 
-Không nên hash **raw JSON bytes** của HTTP body theo mặc định. Hai request tương đương có thể khác whitespace hoặc thứ tự key mà vẫn mang cùng nghĩa nghiệp vụ. Có thể hash **cấu trúc DTO đã validate và canonicalize**:
+Avoid hashing the **raw JSON bytes** of the HTTP body by default. Two equivalent requests may differ in whitespace or key order while carrying identical business meaning. Instead, hash the **validated and canonicalized DTO structure**:
 
 ```java
 @Component
@@ -439,8 +439,8 @@ public class OrderFingerprint {
 
     public String sha256V1(CreateOrderRequest request) {
         try {
-            // DTO/field order được xác định theo schema v1.
-            // Giữ nguyên thứ tự items vì đó là một phần hợp đồng mẫu.
+            // DTO/field order is fixed by schema v1.
+            // Preserve item order since it is part of the sample contract.
             byte[] bytes = json.writeValueAsBytes(request);
             byte[] digest = MessageDigest
                     .getInstance("SHA-256")
@@ -455,13 +455,13 @@ public class OrderFingerprint {
 }
 ```
 
-Trong ứng dụng production, cần **đóng băng quy tắc canonicalization V1**: tên và thứ tự property, cách biểu diễn số, Unicode normalization nếu cần, phân biệt field vắng mặt với null, thứ tự mảng có ý nghĩa hay không, và version schema. Ví dụ dùng record Jackson ổn định trong **cùng cấu hình serializer**; nếu deployment thay serializer/record fields, có thể làm cùng operation key bị `409` không mong muốn. Nên có test golden vectors cho fingerprint và bảo đảm V1/V2 cùng hiểu trong thời gian mixed deployment.
+In production, **freeze the V1 canonicalization rules**: property names and ordering, number formatting, Unicode normalization if applicable, omitted vs. null fields, whether array ordering is significant, and schema version. This example relies on stable Jackson record serialization under a **consistent serializer configuration**; if a deployment alters serializer settings or record fields, retries across versions may trigger spurious `409`s. Maintain golden-vector tests for fingerprints and ensure V1/V2 compatibility during mixed deployments.
 
-Có thể dùng một `CanonicalOrderV1` DTO riêng và serialize theo sơ đồ cố định (có version) thay vì dựa trực tiếp vào request record; bài tập yêu cầu mở rộng điểm này. Không dùng key từ body JSON làm thay thế identity đã xác thực.
+You can use a dedicated `CanonicalOrderV1` DTO serialized with an explicit versioned layout instead of relying directly on the request record; the extension exercises ask you to explore this. Never use a key from the JSON body as a substitute for authenticated identity.
 
-### 7.3. Service hoàn chỉnh theo ranh giới transaction
+### 7.3. Complete Service Respecting Transaction Boundaries
 
-Đoạn code tiếp theo thể hiện logic quan trọng. Các component `OrderAccessPolicy`, `OrderFingerprint` và mapper được giả định đã được xây; các imports JDBC, Spring Transaction, Jackson và Java types được thêm theo dự án.
+The code below shows the core logic. `OrderAccessPolicy`, `OrderFingerprint`, and mappers are assumed implemented; add JDBC, Spring Transaction, Jackson, and Java imports per your project.
 
 ```java
 @Service
@@ -491,7 +491,7 @@ public class OrderCommandService {
             String idemKey,
             CreateOrderRequest request) {
 
-        // Xác minh identity, quyền tạo order và customer thuộc tenant.
+        // Verify identity, order-create permission, and customer belongs to tenant.
         access.requireCanCreateOrder(
                 actor, tenantId, request.customerId());
 
@@ -559,7 +559,7 @@ public class OrderCommandService {
 
         return new StoredResponse(
                 201, location, responseJson, false);
-        // Spring transaction proxy COMMITs trước khi trả về controller.
+        // Spring transaction proxy COMMITs before returning to controller.
     }
 
     private StoredResponse replayExisting(
@@ -584,7 +584,7 @@ public class OrderCommandService {
             tenantId, subject, OPERATION, idemKey);
 
         if (found.size() != 1) {
-            // Trạng thái không mong đợi: đừng tự tạo order lần nữa.
+            // Unexpected state: never recreate the order.
             throw new IllegalStateException(
                 "Idempotency record not visible");
         }
@@ -613,7 +613,7 @@ public class OrderCommandService {
         try {
             return json.writeValueAsString(result);
         } catch (JsonProcessingException ex) {
-            // Runtime exception làm transaction rollback mặc định.
+            // Runtime exception triggers default transaction rollback.
             throw new IllegalStateException(
                 "Cannot serialize response", ex);
         }
@@ -629,20 +629,20 @@ public class OrderCommandService {
 }
 ```
 
-Những bảo đảm cần hiểu:
+Guarantees to understand:
 
-- `@Transactional` ở **public method của Spring bean** được gọi từ bean khác (controller), để transaction proxy hoạt động; tránh self-invocation `this.create(...)`.
-- Khi insert idempotency bị conflict, service **không** tạo order; nó đọc record đã commit rồi trả lại response hoặc `409`.
-- `INSERT ... ON CONFLICT DO NOTHING` không ném unique violation làm transaction PostgreSQL bị aborted; nó cho phép code chuyển sang nhánh replay.
-- Thứ tự INSERT key → order → items → UPDATE key hoàn tất nằm trong một transaction, nên cả order và response được commit cùng nhau.
-- `IllegalStateException` (unchecked) khiến Spring mặc định rollback; đừng chỉ log exception và tiếp tục trả `201`.
-- Phản hồi `201` trong controller được tạo **sau khi lời gọi qua proxy trả về**, tức commit đã hoàn tất. Nếu commit thất bại, controller không được gửi response thành công.
-- Ví dụ sử dụng `READ COMMITTED` vì nhánh conflict/replay cần thấy record commit bởi transaction cạnh tranh qua câu SELECT tiếp theo.
-- Kết quả replay không kiểm tra lại business mutation, nhưng **vẫn kiểm tra quyền actor/tenant/customer trước khi đọc kết quả**.
+- `@Transactional` is on a **public method of a Spring bean** called from another bean (the controller) so the transaction proxy applies; avoid self-invocation like `this.create(...)`.
+- When inserting the idempotency record conflicts, the service **does not** create an order; it reads the committed record and replays the response or returns `409`.
+- `INSERT ... ON CONFLICT DO NOTHING` avoids throwing a unique-violation error that would abort the PostgreSQL transaction, allowing the code to continue into the replay branch.
+- The sequence INSERT key → order → items → UPDATE completed runs inside one transaction, committing the order and response together.
+- `IllegalStateException` (unchecked) causes Spring to roll back by default; never merely log the exception and proceed to return `201`.
+- The `201` response in the controller is built **after the proxy call returns**, meaning commit succeeded. If commit fails, the controller must not emit a success response.
+- The example specifies `READ COMMITTED` because the conflict/replay branch needs the subsequent SELECT to see the record committed by a competing transaction.
+- Replays do not re-run business mutations, yet **still verify actor/tenant/customer permissions before reading the result**.
 
-Mã không xử lý connection lock timeout, lỗi serialization, request cancellation, cleanup idempotency, metrics hay audit production đầy đủ. Các phần đó được nêu ở mục vận hành và kiểm thử. Nếu SQL insert xong rồi phải gọi một API thanh toán/vận chuyển ngoài DB, không kéo HTTP call vào transaction này: dùng transactional outbox và state machine riêng.
+This code does not handle connection lock timeouts, serialization failures, request cancellation, idempotency cleanup, metrics, or full production auditing. Those are covered in the operations and testing sections. If creating an order must also invoke an external payment/shipping API, do not make HTTP calls inside this DB transaction: use a transactional outbox and a separate state machine.
 
-### 7.4. Controller trả đúng kết quả đã commit
+### 7.4. Controller Returning the Committed Result
 
 ```java
 @RestController
@@ -673,9 +673,9 @@ public class OrderController {
         StoredResponse result =
                 service.create(tenantId, authentication, key, body);
 
-        // TEST HOOK: gọi SAU khi transaction service đã commit.
-        // Production implementation là no-op. Không dùng header
-        // do client quyết định có bật fault injection hay không.
+        // TEST HOOK: invoked AFTER the service transaction committed.
+        // Production implementation is a no-op. Never use a client-controlled
+        // header to toggle fault injection.
         responseGate.beforeResponse(key);
 
         return ResponseEntity.status(result.status())
@@ -686,13 +686,13 @@ public class OrderController {
 }
 ```
 
-`AfterCommitResponseGate` là interface được giải thích ở mục 9. Với production có thể bỏ dependency này hoàn toàn; ở đây nó làm điểm kiểm thử dễ thấy. Nếu client dùng browser cross-origin và cần đọc `Location`, hãy cấu hình CORS `Access-Control-Expose-Headers: Location` ở **response thật**, nhưng CORS không thay idempotency.
+`AfterCommitResponseGate` is explained in section 9. In production this dependency can be omitted altogether; here it provides an explicit test point. If cross-origin browser clients need to read `Location`, configure CORS `Access-Control-Expose-Headers: Location` on **real responses**, though CORS does not replace idempotency.
 
-**Kiểm tra authorization bắt buộc:** `OrderAccessPolicy` phải xác thực principal và tenant membership. Một `Idempotency-Key` hợp lệ không cho phép user A lấy response thuộc user/tenant khác. `GET /orders/{id}` cũng cần kiểm tra owner/tenant độc lập, không chỉ vì id là UUID khó đoán.
+**Mandatory authorization checks:** `OrderAccessPolicy` must validate the principal and tenant membership. A valid `Idempotency-Key` must never let user A retrieve another user's or tenant's response. `GET /orders/{id}` must also check owner/tenant independently rather than relying on UUIDs being hard to guess.
 
-## 8. Vì sao cách triển khai trên chịu được concurrency?
+## 8. Why Does This Implementation Survive Concurrency?
 
-Giả sử Request R1 và R2 tới hai pod cùng lúc:
+Suppose requests R1 and R2 hit two pods at the same time:
 
 ```mermaid
 sequenceDiagram
@@ -701,39 +701,39 @@ sequenceDiagram
     participant R2 as Pod B / R2
     participant DB as PostgreSQL
     R1->>DB: BEGIN; INSERT idem K
-    DB-->>R1: claimed=1, unique key chưa commit
+    DB-->>R1: claimed=1, uncommitted unique key
     R2->>DB: BEGIN; INSERT idem K ON CONFLICT DO NOTHING
-    Note over R2,DB: Có thể chờ transaction R1 quyết định
+    Note over R2,DB: May wait for R1's transaction outcome
     R1->>DB: INSERT order O1 + items; UPDATE idem COMPLETED
     R1->>DB: COMMIT
     DB-->>R2: claimed=0
     R2->>DB: SELECT idem K
     DB-->>R2: O1 + status 201 + Location + body
-    R1-->>R1: Trả response O1
+    R1-->>R1: Return response O1
     R2-->>R2: Replay response O1
 ```
 
-Kết quả:
+Outcome:
 
 ```text
 HTTP attempts:            2
 Business operation key:   1
 Orders committed:         1
 Idempotency rows:         1
-Kết quả R1/R2:            cùng order ID và Location
+R1/R2 result:             same order ID and Location
 ```
 
-Nếu R1 rollback thay vì commit, R2 có thể claim key và trở thành request thực hiện thao tác, khi đó vẫn chỉ một transaction tạo order được commit.
+If R1 rolls back instead of committing, R2 can claim the key and execute the operation, still committing at most one order transaction.
 
-**Không bảo đảm hai request đều nhận `201` ngay lập tức.** Nếu R1 giữ transaction rất lâu, R2 có thể chờ unique lock và gặp statement timeout. Lúc đó service phải trả lỗi tạm thời phù hợp (nếu có thể) để client retry cùng key sau backoff; không được quyết định tạo order mới với key khác như một workaround.
+**No guarantee that both requests immediately receive `201`.** If R1 holds its transaction very long, R2 waiting on the unique lock may hit a statement timeout. In that case the service should return an appropriate transient error (when possible) so the client retries with the same key after backoff; never create a new order under a different key as a workaround.
 
-## 9. Mô phỏng timeout SAU commit một cách xác định
+## 9. Deterministically Simulating a POST-Commit Timeout
 
-Đây là trọng tâm thực hành. Chúng ta **không** muốn mô phỏng timeout trước khi server nhận request, vì như vậy sẽ không kiểm chứng được tình huống nguy hiểm.
+This is the core of the lab. We do **not** want to simulate a timeout before the server receives the request, as that fails to verify the dangerous scenario.
 
-### 9.1. Vị trí đặt fault injection
+### 9.1. Where to Inject the Fault
 
-Sau lời gọi `service.create(...)` trong controller, Spring transaction proxy đã trả về, nên commit đã thành công. Chặn **trước khi controller trả `ResponseEntity`** cho phép mô phỏng server đã ghi DB nhưng client chờ quá thời hạn.
+After `service.create(...)` returns to the controller, the Spring transaction proxy has returned, meaning commit succeeded. Blocking **just before the controller returns `ResponseEntity`** simulates the server persisting to the DB while the client times out waiting.
 
 ```text
 Controller
@@ -744,14 +744,14 @@ Controller
   |       UPDATE idem COMPLETED
   |       COMMIT
   |
-  +-- AFTER_COMMIT_RESPONSE_GATE  <--- giữ response tại đây
+  +-- AFTER_COMMIT_RESPONSE_GATE  <--- hold response here
   |
   +-- return HTTP 201
 ```
 
-**Lưu ý:** chặn response ở test hook không mô phỏng đầy đủ một socket bị đóng, nhưng mô phỏng chính xác điều kiện quan trọng: **client hết thời gian chờ sau khi transaction đã commit, không biết kết quả và phải retry**. Để thử mất gói/RST thật, dùng HTTP proxy có fault injection trên môi trường test và chỉ ngắt kết nối sau khi DB commit được xác minh.
+**Note:** holding the response in a test hook does not fully emulate a closed TCP socket, yet it accurately reproduces the essential condition: **the client times out after the transaction has committed, does not know the outcome, and must retry**. To test real packet loss/RST, place a fault-injecting HTTP proxy in the test environment and cut the connection only after confirming DB commit.
 
-### 9.2. Interface và implementation production
+### 9.2. Interface and Production Implementation
 
 ```java
 public interface AfterCommitResponseGate {
@@ -764,14 +764,14 @@ public class NoopAfterCommitResponseGate
         implements AfterCommitResponseGate {
     @Override
     public void beforeResponse(String idemKey) {
-        // Không làm gì trong production.
+        // No-op in production.
     }
 }
 ```
 
-Ở profile `integration-fault` chỉ dùng trong bài test, cung cấp một bean giữ request **đầu tiên** cho một key định trước. Trong production, hook nên được loại bỏ nếu không còn cần để tránh tăng diện tích rủi ro; không cho phép caller kích hoạt bằng query param hoặc header công khai.
+Under the test-only `integration-fault` profile, provide a bean that holds the **first** request for a designated key. In production, omit the hook if unneeded to minimize risk surface; never let callers trigger it via query parameters or public headers.
 
-### 9.3. Test-only gate dùng latch
+### 9.3. Test-Only Gate Using Latches
 
 ```java
 @Component
@@ -789,13 +789,13 @@ public class TestAfterCommitResponseGate
             return;
         }
         if (!first.compareAndSet(true, false)) {
-            return; // Các lần retry không bị giữ.
+            return; // Retries pass through unblocked.
         }
 
         entered.countDown();
 
         try {
-            // Gate là lớp TEST, không dùng trong hệ thống thật.
+            // TEST-only gate; never use in real systems.
             if (!release.await(10, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("Test gate timed out");
             }
@@ -816,24 +816,24 @@ public class TestAfterCommitResponseGate
 }
 ```
 
-Test dùng `@ActiveProfiles("integration-fault")`, cần có **đủ HTTP worker threads** để request đầu bị chặn không làm request retry bị treo. Có thể đặt timeout của HTTP client khoảng vài trăm milliseconds và giữ gate lâu hơn. Trong integration test với nhiều method, tạo fixture/key mới hoặc reset bean/latch an toàn giữa các test, vì `first` và latch chứa state.
+Tests run with `@ActiveProfiles("integration-fault")` and must have **enough HTTP worker threads** so the blocked first request does not starve the retry request. Configure a short client timeout (a few hundred milliseconds) and hold the gate longer. In integration tests with multiple methods, use distinct keys/fixtures or safely reset the bean/latches between tests, as `first` and latches hold state.
 
-**Không đánh dấu transaction bằng sleep bên trong `@Transactional`**: nếu trì hoãn trước COMMIT, test chỉ chứng minh timeout khi transaction chưa hoàn thành, không phải timeout **sau commit**. Điều đó làm mất mục tiêu của bài.
+**Never simulate timeouts by sleeping inside `@Transactional`**: delaying before COMMIT only tests a timeout while the transaction is unfinished, not a **post-commit** timeout. That defeats the exercise's purpose.
 
-### 9.4. Kịch bản test timeout bằng client HTTP thật
+### 9.4. Timeout Test Scenario with a Real HTTP Client
 
-Một integration test khởi động Spring Boot ở cổng ngẫu nhiên (`webEnvironment = RANDOM_PORT`) và dùng client HTTP với **request timeout ngắn**. Kịch bản tuần tự:
+An integration test boots Spring Boot on a random port (`webEnvironment = RANDOM_PORT`) and uses an HTTP client with a **short request timeout**. Sequential steps:
 
-1. Gửi `POST /orders` key `timeout-after-commit-001`; controller đi qua service và DB commit.
-2. Test gate nhận tín hiệu và chặn trước khi server gửi response.
-3. Client hết deadline (ví dụ 250 ms) và nhận timeout; test **không** kết luận transaction thất bại.
-4. Query DB ở một transaction/kết nối độc lập: `orders=1`, `idempotency=1`, state `COMPLETED`, response có `Location`.
-5. Gửi **lần thứ hai** cùng tenant, actor, key và payload, không cần đợi response đầu; gate cho phép retry đi qua.
-6. Lần hai nhận `201`, cùng order ID/`Location` đã lưu.
-7. Release response đầu để giải phóng server thread; nếu client đã đóng kết nối, lần gửi muộn có thể thất bại ở tầng transport nhưng **không** thay đổi DB.
-8. Query lại DB: số order vẫn 1 và không có duplicate order_items.
+1. Send `POST /orders` with key `timeout-after-commit-001`; the controller invokes the service and the DB commits.
+2. The test gate signals entry and blocks before the server sends the response.
+3. The client hits its deadline (e.g., 250 ms) and times out; the test **does not** conclude the transaction failed.
+4. Query the DB from an independent transaction/connection: `orders=1`, `idempotency=1`, state `COMPLETED`, response contains `Location`.
+5. Send the **second** request with the same tenant, actor, key, and payload without waiting for the first response; the gate lets the retry proceed.
+6. The second attempt receives `201` with the stored order ID/`Location`.
+7. Release the first response to free the server thread; if the client already closed the socket, the late write may fail at transport level without changing the DB.
+8. Re-query the DB: order count is still 1 and there are no duplicate `order_items`.
 
-Với `HttpClient` của Java:
+Using Java's `HttpClient`:
 
 ```java
 HttpClient client = HttpClient.newHttpClient();
@@ -851,36 +851,36 @@ assertThrows(HttpTimeoutException.class, () ->
     client.send(firstRequest, HttpResponse.BodyHandlers.ofString())
 );
 
-// Sau khi test đã xác nhận DB commit, retry cùng key với
-// timeout dài hơn. Request đầu được gate giữ nhưng không
-// giữ transaction DB.
+// Once the test verifies DB commit, retry with the same key and
+// a longer timeout. The first request is held by the gate, not
+// holding a DB transaction.
 ```
 
-Đây là đoạn test **rút gọn**, không phải toàn bộ test fixture. Lưu ý `HttpTimeoutException` có thể là class con cụ thể tùy loại timeout, và trong môi trường chịu tải cao deadline 250 ms quá ngắn dễ gây flaky tests. Dùng latch báo "đã qua commit" và giới hạn timeout đủ phân biệt lỗi môi trường với fault injection; không chạy test này như benchmark hiệu năng.
+This is a **condensed** snippet, not the full test fixture. Note that `HttpTimeoutException` may have specific subclasses depending on the timeout type, and under high load a 250 ms deadline can be flaky. Use a latch signaling "commit completed" and enough timeout headroom to distinguish environment lag from injected faults; never treat this test as a performance benchmark.
 
-### 9.5. Nhánh khác: ngắt socket sau commit
+### 9.5. Alternative Branch: Dropping the Socket After Commit
 
-Để kiểm thử sát network thực, có thể đặt test reverse proxy giữa client và server, cấu hình **chặn/hủy response** sau khi test nhận được tín hiệu rằng DB đã commit. Các công cụ fault injection HTTP/TCP như proxy test có thể mô phỏng response mất/RST. Tránh cắt kết nối trước COMMIT, vì test đó có thể chỉ chứng minh rollback hoặc hủy request sớm.
+To emulate real network behavior more closely, put a test reverse proxy between client and server and configure it to **block/drop the response** once the test detects DB commit. HTTP/TCP fault-injection proxies can simulate dropped responses or TCP RSTs. Avoid cutting the connection before COMMIT, as that may simply trigger rollback or early cancellation.
 
-Điểm quan trọng không phải công cụ nào, mà là **chứng minh thứ tự xảy ra**:
+What matters is not the specific tool, but **proving the order of events**:
 
 ```text
-COMMIT thành công
+COMMIT succeeds
     ↓
-Response bị delay/drop
+Response delayed/dropped
     ↓
-Client quan sát timeout
+Client observes timeout
     ↓
-Retry cùng key
+Retry with same key
     ↓
-Replay, không có order thứ hai
+Replay, no second order
 ```
 
-## 10. Các kiểm thử tích hợp phải viết
+## 10. Required Integration Tests
 
-### 10.1. Kết quả ban đầu và retry ổn định
+### 10.1. Initial Outcome and Stable Replay
 
-Dùng `@SpringBootTest` và `@AutoConfigureMockMvc` khi muốn đi qua security filter, controller và database. Ví dụ sau giả định fixture đã seed tenant A/customer hợp lệ, service đã cấu hình và helper `jwt()` tạo principal test:
+Use `@SpringBootTest` and `@AutoConfigureMockMvc` to exercise security filters, controllers, and the database. The example assumes fixtures seeded valid tenant A/customer, the service is configured, and `jwt()` constructs a test principal:
 
 ```java
 @SpringBootTest
@@ -955,15 +955,15 @@ class CreateOrderIdempotencyIT {
             key);
 
         assertThat(count).isEqualTo(1);
-        // Ngoài idempotency row, query order_id được ghi trong
-        // record và khẳng định có đúng một order tương ứng.
+        // Also query the order_id stored in the idempotency record
+        // and verify exactly one matching order exists.
     }
 }
 ```
 
-Đây là **khung integration test cần fixture và imports phù hợp**. Không sử dụng `@Transactional` trên test nếu muốn xác minh transaction service đã commit và quan sát từ connection khác. Với mock JWT, `jwt()` từ Spring Security Test chỉ mô phỏng authentication; cần test độc lập cho chữ ký, issuer, audience và expiry của bearer token thật.
+This is an **integration test skeleton requiring proper fixtures and imports**. Do not annotate the test with `@Transactional` if you intend to verify the service transaction committed and can be observed by another connection. With mock JWTs, Spring Security Test's `jwt()` simulates authentication; add separate tests verifying real bearer-token signatures, issuer, audience, and expiry.
 
-### 10.2. Same key, different payload
+### 10.2. Same Key, Different Payload
 
 ```java
 @Test
@@ -987,15 +987,15 @@ void rejectsSameKeyWithDifferentPayload() throws Exception {
             .content(changed))
         .andExpect(status().isConflict());
 
-    // DB phải chỉ có một order thuộc operation key này.
+    // The DB must contain only one order for this operation key.
 }
 ```
 
-Bài test này giả định `payload()` có đúng đoạn cần thay; trong test production dùng builder/DTO để tránh brittle string replacement. Cần kiểm tra trạng thái order/items không đổi, không chỉ HTTP status.
+This test assumes `payload()` contains the exact substring replaced; in production tests, use DTO builders to avoid brittle string replacement. Also assert that order/item rows did not mutate, not just the HTTP status.
 
-### 10.3. Hai request đồng thời
+### 10.3. Two Concurrent Requests
 
-Không phải hai request chạy tuần tự là đủ. Tạo concurrency test với hai client và một `CountDownLatch` làm tín hiệu bắt đầu chung:
+Two sequential requests are not enough. Build a concurrency test with two clients and a `CountDownLatch` starting gate:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -1024,92 +1024,92 @@ assertThat(ra.body()).isEqualTo(rb.body());
 pool.shutdownNow();
 ```
 
-`httpClient`, `buildPost(...)`, `baseUrl`, `tenantA`, `token` và `body` là fixture/helpers của bài test; đây là skeleton để tập trung vào cạnh tranh. Sau test phải đếm ở database để chắc chắn một order được commit. Với fixture chạy trên database thật như PostgreSQL/Testcontainers, test mới có giá trị kiểm chứng hành vi unique lock và `ON CONFLICT`.
+`httpClient`, `buildPost(...)`, `baseUrl`, `tenantA`, `token`, and `body` are test fixture/helpers; this skeleton focuses on concurrency. Afterward, query the database to verify only one order committed. Running against a real database such as PostgreSQL/Testcontainers gives genuine validation of unique locks and `ON CONFLICT` behavior.
 
-Nếu thấy timeout do contention, điều chỉnh deadline test và chính sách chờ thay vì cho phép hai order. Với traffic production, có thể dùng per-key lock phân tán để giảm contention, nhưng DB uniqueness vẫn phải là bảo vệ cuối.
+If lock contention causes timeouts, tune test deadlines and wait policies rather than allowing two orders. In high-traffic production systems, distributed per-key locks can reduce DB contention, while the DB unique constraint remains the final safeguard.
 
-### 10.4. Mô phỏng rollback trước commit
+### 10.4. Simulating Rollback Before Commit
 
-Dùng fault injection ở repository hoặc câu SQL trong cùng transaction trước `COMMIT`, ví dụ làm insert `order_items` vi phạm constraint. Kỳ vọng:
+Inject a fault in the repository or a SQL statement inside the transaction before `COMMIT`, e.g., causing an `order_items` insert to violate a constraint. Expected flow:
 
 ```text
-POST với key K → database exception
+POST with key K → database exception
     ↓
-Transaction rollback toàn bộ
+Entire transaction rolls back
     ↓
-Không có idempotency record K được commit
-Không có order K được commit
+No idempotency record K committed
+No order K committed
     ↓
-Sửa nguyên nhân lỗi test
+Fix test fault cause
     ↓
-Retry key K → tạo một order O1 hợp lệ
+Retry key K → creates one valid order O1
 ```
 
-Không dùng exception được bắt rồi bỏ qua bên trong `@Transactional`, vì như vậy có thể làm transaction commit một phần tùy loại lỗi và transaction manager. Khi một bước bắt buộc thất bại, phải propagate lỗi để toàn bộ business operation rollback. Nếu ghi audit thất bại theo policy bắt buộc, audit và order cũng cần cùng ranh giới nguyên tử hoặc một mô hình bền vững được thiết kế rõ.
+Never swallow exceptions inside `@Transactional`, as that may cause partial commits depending on exception type and transaction manager. When a required step fails, propagate the error so the whole business operation rolls back. If recording an audit entry is mandatory per policy, keep audit and order in the same atomic boundary or use a clearly designed durable model.
 
-### 10.5. Mô phỏng timeout sau commit
+### 10.5. Simulating Timeout After Commit
 
-Tiêu chí hoàn tất test này **không chỉ** là client nhận timeout. Bắt buộc ghi nhận:
+Passing this test requires **more than** the client timing out. You must verify:
 
-| Điều kiểm tra | Kỳ vọng |
+| Check | Expected |
 |---|---|
-| Gate đã được vào | Service transaction đã trả về sau commit |
-| Request đầu | Client timeout hoặc mất response |
-| DB sau timeout | Có đúng một order, đủ items và một idem record COMPLETED |
-| Request retry cùng key/payload | Nhận cùng `201`, `Location` và body |
-| DB sau retry | Không có order/items mới |
-| Request cùng key nhưng payload khác sau timeout | `409`, không ghi thêm |
-| Trace/log | Phân biệt hai HTTP attempts với một business operation |
-| Request qua hai instance (nếu test mở rộng) | Dùng record DB chung, không dựa in-memory lock |
+| Gate entered | Service transaction returned after commit |
+| First request | Client times out or loses response |
+| DB after timeout | Exactly one order, all items, and one COMPLETED idempotency record |
+| Retry with same key/payload | Receives same `201`, `Location`, and body |
+| DB after retry | No new order or items |
+| Request with same key, different payload after timeout | `409`, no extra writes |
+| Trace/logs | Distinguishes two HTTP attempts from one business operation |
+| Requests across two instances (if extended) | Uses shared DB record, not in-memory locks |
 
-Đừng dùng `Thread.sleep(...)` **trước commit** rồi nói đã kiểm thử timeout sau commit. Đây là lỗi thực hành phổ biến.
+Never place `Thread.sleep(...)` **before commit** and claim you tested a post-commit timeout. That is a common testing mistake.
 
-## 11. Checklist về security, dữ liệu và HTTP semantics
+## 11. Security, Data, and HTTP Semantics Checklist
 
-Chống trùng không tách khỏi bảo mật:
+Deduplication cannot be separated from security:
 
-| Chủ đề | Điều cần thực hiện |
+| Topic | Requirement |
 |---|---|
-| Tenant isolation | Dữ liệu và key có `tenant_id`; kiểm tra membership actor ở mỗi request |
-| Actor identity | Lấy `actor_subject` từ authentication server-side, không từ body/header tự khai |
-| Customer authorization | `customerId` phải thuộc tenant và actor đủ quyền tạo order cho customer |
-| Key validation | Chặn key quá dài, control chars, secret/PII; không dùng key làm SQL string |
-| Fingerprint | Dựa trên canonical payload, không lưu raw token/body nhạy cảm |
-| Response replay | Không lộ kết quả của actor/tenant khác dù cùng key |
-| Scope/function authorization | Kiểm tra `orders:create`, role và quyền theo đối tượng/tenant |
-| GET order | Luôn kiểm tra quyền; `Location` không phải URL công khai |
-| Input/price validation | Không tin giá, thuế hoặc inventory gửi từ browser |
-| CORS | Browser đọc được `Location` nếu API cross-origin qua `Access-Control-Expose-Headers` |
-| Rate limiting | Giới hạn lượng request và retry để tránh người dùng/attacker khóa DB |
-| Error mapping | Không trả SQL exception/stack trace hoặc business identifiers trái quyền |
+| Tenant isolation | Data and keys carry `tenant_id`; check actor membership on every request |
+| Actor identity | Take `actor_subject` from server-side authentication, not self-declared bodies/headers |
+| Customer authorization | `customerId` must belong to the tenant and actor must have permission to order for that customer |
+| Key validation | Reject oversized keys, control chars, secrets/PII; never interpolate keys into SQL strings |
+| Fingerprint | Built from canonical payload; never store raw tokens/sensitive bodies |
+| Response replay | Never leak another actor's or tenant's result even with an identical key |
+| Scope/function authorization | Enforce `orders:create`, roles, and object/tenant permissions |
+| GET order | Always authorize; `Location` is not a public URL |
+| Input/price validation | Never trust prices, taxes, or inventory sent from a browser |
+| CORS | Expose `Location` via `Access-Control-Expose-Headers` for cross-origin browser reads |
+| Rate limiting | Bound requests and retries to prevent users/attackers from locking DB resources |
+| Error mapping | Never return SQL exceptions, stack traces, or unauthorized business identifiers |
 
-Một key có thể lưu trong log để chẩn đoán chỉ khi nó đã được validate và chính sách dữ liệu cho phép; đừng đưa key có cardinality lớn vào nhãn metric. Nên có trace ID/request ID cho **mỗi attempt** và operation ID để liên kết những attempt thuộc cùng nghiệp vụ.
+A key may appear in diagnostic logs only after validation and when permitted by data policy; never put high-cardinality keys into metric labels. Emit a trace/request ID per **attempt** and an operation ID linking attempts belonging to the same business action.
 
-### 11.1. Tính nhất quán của giá, tồn kho và thanh toán
+### 11.1. Consistency of Pricing, Inventory, and Payments
 
-Bài tập bảo đảm **một order được tạo trong một database**, không cam kết tồn kho hoặc thanh toán ngoài hệ thống cũng exactly once. Nếu sau khi tạo order cần gọi payment provider, không giữ transaction database mở trong lúc chờ HTTP; ghi **outbox** hoặc payment intent bền vững cùng transaction, rồi worker gọi provider bằng key ổn định và đối soát kết quả `UNKNOWN`.
+This exercise guarantees **one order created in a single database**; it does not promise external inventory or payments are automatically exactly-once. If creating an order requires calling a payment provider, never hold the DB transaction open over HTTP; write an **outbox** or durable payment intent in the same transaction, then let a worker call the provider with a stable key and reconcile `UNKNOWN` outcomes.
 
-Không tự động tạo order thứ hai để "cứu" timeout thanh toán. Có thể cần Saga/compensation cho các bước đã hoàn tất bên ngoài.
+Never automatically create a second order to "recover" from a payment timeout. Sagas/compensation may be required for externally completed steps.
 
-## 12. Quan sát và vận hành
+## 12. Observability and Operations
 
-Thiết kế metric và log cho phép phân biệt lỗi HTTP với kết quả nghiệp vụ:
+Design metrics and logs to separate HTTP failures from business outcomes:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| `orders_create_attempts_total` | Tổng POST requests, bao gồm retry |
-| `orders_created_total` | Tổng orders thực sự commit lần đầu |
-| `idempotency_replays_total` | Số lần replay response đã commit |
-| `idempotency_payload_conflicts_total` | Số lần same key/different payload |
-| `idempotency_lock_wait_seconds` | Thời gian chờ unique conflict/cạnh tranh |
-| `orders_create_transaction_duration_seconds` | Thời gian giữ transaction DB |
-| `orders_create_client_timeouts_total` | Từ phía client/gateway nếu có telemetry tương ứng |
-| `orders_create_5xx_total` | Lỗi server, không tự đồng nghĩa transaction rollback |
-| `idempotency_cleanup_backlog` | Record quá thời hạn chờ xử lý retention/cleanup |
+| `orders_create_attempts_total` | Total POST requests, including retries |
+| `orders_created_total` | Total orders actually committed for the first time |
+| `idempotency_replays_total` | Count of stored response replays |
+| `idempotency_payload_conflicts_total` | Count of same-key/different-payload rejections |
+| `idempotency_lock_wait_seconds` | Time spent waiting on unique conflicts/contention |
+| `orders_create_transaction_duration_seconds` | Duration DB transaction is held |
+| `orders_create_client_timeouts_total` | Client/gateway timeout telemetry where available |
+| `orders_create_5xx_total` | Server errors, which do not automatically imply rollback |
+| `idempotency_cleanup_backlog` | Expired records awaiting retention cleanup |
 
-Một request có thể làm tăng `attempts_total` nhưng không tăng `orders_created_total` khi replay. Cần metric emit **sau commit** hoặc nguồn đếm bền vững từ DB để tránh đo thành công sai khi transaction rollback; metric trong code trước commit chỉ là tín hiệu attempt, không phải business success đã xác nhận.
+A request can increment `attempts_total` without incrementing `orders_created_total` during replays. Emit business metrics **after commit** or derive counts durably from the DB so rolled-back transactions are not counted as successes; pre-commit metrics reflect attempts only, not confirmed business outcomes.
 
-Ví dụ log có cấu trúc:
+Structured log example:
 
 ```json
 {
@@ -1123,79 +1123,79 @@ Ví dụ log có cấu trúc:
 }
 ```
 
-Dùng tham chiếu an toàn và quyền truy cập log phù hợp; không log bearer token, chi tiết thanh toán, thông tin khách hàng hoặc raw request body. Audit event `ORDER_CREATED` chỉ phản ánh **một** business change đã commit; hai HTTP attempts có thể có hai access log riêng.
+Use safe references and appropriate log access controls; never log bearer tokens, payment details, customer info, or raw request bodies. An `ORDER_CREATED` audit event reflects **one** committed business change; two HTTP attempts can have separate access logs.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Sai lầm | Điều gì có thể xảy ra | Cách sửa |
+| Mistake | What can go wrong | Fix |
 |---|---|---|
-| Tạo order rồi mới lưu key trong transaction khác | Crash giữa hai commit → retry tạo order nữa | Ghi order và kết quả idempotency trong cùng transaction |
-| Chỉ dùng `synchronized`/in-memory map | Pod khác không biết khóa, restart mất state | Unique constraint + shared database |
-| Chỉ `SELECT` trước rồi `INSERT` | Race: hai request cùng không thấy key | Atomic `INSERT ... ON CONFLICT` / unique constraint |
-| Dùng payload hash như khóa duy nhất | Hai đơn hợp lệ giống nhau bị gộp | Client operation key riêng |
-| Không so payload khi key trùng | Same key có thể trả order của lệnh khác | Hash canonical payload; mismatch trả `409` |
-| Hash raw JSON bytes | Khác whitespace/thứ tự property thành false conflict | Canonical hóa DTO và giữ version |
-| Hash thay đổi sau deploy | Retry từ V1 sang V2 không được nhận diện | Giữ fingerprint contract ổn định và golden-vector test |
-| Chỉ lưu order ID, tạo lại response theo bản mới | Replay có status/body/Location khác contract | Lưu kết quả response cần replay trong cùng transaction |
-| Ghi `PROCESSING` rồi commit riêng mà không recovery | Crash để lại key kẹt mãi | Cùng transaction như bài hoặc có lease/recovery đúng cách |
-| Timeout → đổi key mới rồi retry | Tạo hai order cho cùng một ý định | Retry cùng key, hoặc GET/reconcile trước |
-| Test timeout trước COMMIT | Không chứng minh lỗi after-commit | Đặt gate **sau** service transactional return |
-| Test dùng H2 rồi suy ra PostgreSQL lock semantics | Có thể bỏ qua hành vi `ON CONFLICT`/snapshot thật | Testcontainers/PostgreSQL thật |
-| Bỏ quyền tenant ở nhánh replay | Có thể lộ dữ liệu qua key đã biết | Authorize trước lookup/replay |
-| Chạy 1 test tuần tự và gọi là concurrency-safe | Không phát hiện tranh chấp giữa hai thread/pod | Hai request đồng thời + DB constraint |
-| Xóa key trong lúc còn request retry | Operation cũ có thể tạo đơn mới | Retention/cleanup có guard và runbook |
+| Creating order then saving key in a separate transaction | Crash between commits → retry creates another order | Write order and idempotency result in the same transaction |
+| Using only `synchronized`/in-memory maps | Other pods lack key state; restarts lose state | Unique constraint + shared database |
+| `SELECT` first, then `INSERT` | Race: two requests both see no key | Atomic `INSERT ... ON CONFLICT` / unique constraint |
+| Using payload hash as the unique key | Two legitimate identical orders get merged | Client-supplied per-operation key |
+| Not comparing payloads on key collision | Same key can return the wrong command's order | Hash canonical payload; return `409` on mismatch |
+| Hashing raw JSON bytes | Whitespace or field-order differences trigger false conflicts | Canonicalize DTO and version the rule |
+| Hash changes across deploys | Retries from V1 to V2 fail recognition | Keep fingerprint contract stable with golden-vector tests |
+| Storing only order ID and rebuilding response dynamically | Replay returns different status/body/Location than contract | Store replay response data in the same transaction |
+| Committing `PROCESSING` separately without recovery | Crashes leave keys permanently stuck | Single transaction as here, or proper leases/recovery |
+| Changing to a new key on timeout before retrying | Creates two orders for one intent | Retry with same key, or GET/reconcile first |
+| Testing timeouts before COMMIT | Does not verify post-commit failures | Place gate **after** transactional service returns |
+| Testing on H2 and assuming PostgreSQL lock semantics | Misses real `ON CONFLICT`/snapshot behavior | Use Testcontainers/real PostgreSQL |
+| Skipping tenant checks in the replay branch | Leaks data via known keys | Authorize before lookup/replay |
+| Running 1 sequential test and claiming concurrency safety | Misses races across threads/pods | Concurrent requests + DB constraint |
+| Purging keys while retries may still arrive | Old operation creates a duplicate order | Guarded retention/cleanup and runbook |
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-### Bài tập A — Hoàn thiện implementation
+### Exercise A — Complete the Implementation
 
-Dựa trên schema và `OrderCommandService`, hiện thực `OrderAccessPolicy`, validate request, một error handler trả `application/problem+json`, và `GET /api/tenants/{tenantId}/orders/{id}`. Viết test người khác tenant không thể xem order dù biết `Location`. Kiểm tra `Idempotency-Key` không được dùng để vượt qua authorization.
+Building on the schema and `OrderCommandService`, implement `OrderAccessPolicy`, request validation, an `application/problem+json` error handler, and `GET /api/tenants/{tenantId}/orders/{id}`. Write a test verifying another tenant cannot view an order even if they know `Location`. Confirm `Idempotency-Key` cannot bypass authorization.
 
-### Bài tập B — Golden vectors cho fingerprint
+### Exercise B — Golden Vectors for Fingerprints
 
-Tạo hai JSON khác whitespace/thứ tự field nhưng cùng payload nghiệp vụ, và một JSON thay `quantity`. Xác minh hai payload tương đương có cùng SHA-256 canonical, payload khác có hash khác. Giả lập chạy serializer/canonicalization V1/V2 trên cùng fixture để chứng minh mixed-version replay an toàn.
+Create two JSON payloads differing in whitespace and property order with identical business data, plus one with changed `quantity`. Verify the two equivalent payloads yield the same canonical SHA-256 and the modified one differs. Simulate running V1/V2 serializer/canonicalization on the same fixture to prove mixed-version replays are safe.
 
-### Bài tập C — Tải đồng thời 100 requests
+### Exercise C — Concurrent Load of 100 Requests
 
-Phát 100 `POST` cùng key từ nhiều thread/pod với một tenant/actor/payload. Đo số `201`/lỗi tạm thời, độ trễ chờ unique lock, số order commit và số replay. Điều kiện an toàn là **không có quá một order cho operation**; không bắt buộc tất cả request thành công tức thì khi đã có timeout cạnh tranh.
+Send 100 `POST` requests with the same key across multiple threads/pods for one tenant/actor/payload. Measure `201`/transient errors, unique-lock wait latency, committed orders, and replays. Safety requires **no more than one order per operation**; not every concurrent request must succeed instantaneously if contention timeouts occur.
 
-### Bài tập D — Cơ chế lưu response khi kết quả async
+### Exercise D — Storing Responses for Async Results
 
-Thay `POST /orders` bằng một flow `202 Accepted` có outbox giao việc sang worker. Thiết kế idempotency record gắn với **order request** và các trạng thái `ACCEPTED/PROCESSING/COMPLETED/FAILED/UNKNOWN`, nêu rõ response replay được phép thay đổi hay không theo contract. Chứng minh worker có idempotency riêng để không xử lý tác vụ ngoài hai lần.
+Replace `POST /orders` with a `202 Accepted` flow using an outbox to hand work to a worker. Design idempotency records bound to the **order request** with `ACCEPTED/PROCESSING/COMPLETED/FAILED/UNKNOWN` states, stating whether replayed responses may change per contract. Ensure the worker has its own idempotency so external actions never execute twice.
 
-### Bài tập E — Client retry đúng cách
+### Exercise E — Proper Client Retry Logic
 
-Viết client Java `HttpClient` gọi `POST /orders` với một key sinh một lần. Nếu bị `HttpTimeoutException`, giữ key và payload, retry có giới hạn với exponential backoff + jitter, hoặc tra status resource nếu biết ID. Không được retry vô hạn hay tạo key khác sau mỗi timeout. Viết test client với proxy cố tình đánh rơi response lần đầu.
+Write a Java `HttpClient` calling `POST /orders` with a once-generated key. On `HttpTimeoutException`, keep key and payload and perform bounded retries with exponential backoff + jitter, or query the resource status if the ID is known. Never retry infinitely or mint a new key after each timeout. Test the client against a proxy configured to drop the first response.
 
-## 15. Tiêu chí nghiệm thu của bài thực hành
+## 15. Practice Acceptance Criteria
 
-| Nhóm | Tiêu chí PASS |
+| Group | PASS criteria |
 |---|---|
-| **HTTP contract** | `POST` đúng path, validate key/body, `201 Location`, `400/401/403/409` đúng hợp đồng |
-| **Atomicity** | Order, items và idem response commit cùng transaction; fault trước commit rollback tất cả |
-| **Dedup** | Retry key/payload trả cùng response, không INSERT order mới |
-| **Concurrency** | Hai hoặc nhiều request cùng key không tạo hai orders; unique constraint ở PostgreSQL thật |
-| **After-commit timeout** | Test chứng minh COMMIT trước khi client timeout, retry sau đó replay |
-| **Mismatch** | Key trùng payload khác trả `409`, không mutate dữ liệu |
-| **Tenant security** | Actor/tenant/customer được xác minh ở lần đầu và replay; không lộ dữ liệu chéo |
-| **Observability** | Có thể nối các HTTP attempts với một business operation/commit |
-| **Resilience** | Lock timeout và lỗi tạm thời không làm sinh side effect trùng |
-| **Documentation** | OpenAPI, error cases, TTL key, retry semantics và limitation được giải thích |
+| **HTTP contract** | `POST` at right path, key/body validation, `201 Location`, `400/401/403/409` per contract |
+| **Atomicity** | Order, items, and idempotency response commit in one transaction; pre-commit fault rolls back all |
+| **Deduplication** | Retrying key/payload returns same response without INSERTing a new order |
+| **Concurrency** | Two or more concurrent requests with the same key never create two orders; enforced by real PostgreSQL unique constraint |
+| **After-commit timeout** | Test proves COMMIT happens before client timeout and subsequent retry replays |
+| **Mismatch** | Reused key with different payload returns `409` without mutating data |
+| **Tenant security** | Actor/tenant/customer verified on both initial request and replay; zero cross-tenant leakage |
+| **Observability** | HTTP attempts can be correlated to a single business operation/commit |
+| **Resilience** | Lock timeouts and transient errors never produce duplicate side effects |
+| **Documentation** | OpenAPI, error cases, key TTL, retry semantics, and limitations explained |
 
-### 15.1. Checklist chạy theo thứ tự
+### 15.1. Execution Checklist in Order
 
-- [ ] Tạo schema PostgreSQL có unique key theo tenant + actor + operation + idempotency key.
-- [ ] Implement validation và authorization trước logic business/replay.
-- [ ] Implement canonical request fingerprint với contract V1 ổn định.
-- [ ] Implement atomic claim + insert order/items + update response trong **một transaction**.
-- [ ] Kiểm thử request đầu `201`, replay y hệt, key khác tạo order mới.
-- [ ] Kiểm thử key cũ + payload khác trả `409` và DB không đổi.
-- [ ] Chạy concurrent tests với PostgreSQL, kiểm tra số order bằng SQL.
-- [ ] Đặt test response gate **sau commit**, kiểm thử HTTP client timeout và retry.
-- [ ] Kiểm thử rollback trước commit rồi retry an toàn.
-- [ ] Kiểm thử cross-tenant/actor isolation, authorization và key validation.
-- [ ] Xác minh logs/metrics phân biệt attempt, replay và business commit.
-- [ ] Kiểm tra không lưu token/PII trong key, fingerprint logs hay response cache.
-- [ ] Định nghĩa retention/cleanup policy trước khi đưa vào production.
+- [ ] Create PostgreSQL schema with unique key on tenant + actor + operation + idempotency key.
+- [ ] Implement validation and authorization before business/replay logic.
+- [ ] Implement canonical request fingerprint with a stable V1 contract.
+- [ ] Implement atomic claim + order/item inserts + response update in **one transaction**.
+- [ ] Test initial request `201`, identical replay, and new key creating a new order.
+- [ ] Test reused key + different payload returning `409` with unchanged DB.
+- [ ] Run concurrency tests against PostgreSQL and verify order count via SQL.
+- [ ] Place test response gate **after commit**; test HTTP client timeout and retry.
+- [ ] Test pre-commit rollback followed by safe retry.
+- [ ] Test cross-tenant/actor isolation, authorization, and key validation.
+- [ ] Verify logs/metrics distinguish attempts, replays, and business commits.
+- [ ] Verify no tokens/PII appear in keys, fingerprint logs, or response caches.
+- [ ] Define retention/cleanup policy before production rollout.
 
-**Kết luận:** Một **HTTP timeout không cho biết operation đã commit hay chưa**. Để an toàn, API phải có khóa idempotency với phạm vi rõ ràng, fingerprint payload ổn định, unique constraint ở database và transaction ghi **đơn hàng + kết quả replay** nguyên tử. Bài thực hành chỉ được xem là hoàn thành khi đã mô phỏng được **commit thành công → response thất lạc → client retry → vẫn một đơn hàng**, không phải chỉ khi test gửi lại tuần tự trả `201`.
+**Conclusion:** An **HTTP timeout does not tell you whether an operation committed**. To be safe, an API needs a clearly scoped idempotency key, a stable payload fingerprint, a database unique constraint, and an atomic transaction storing **the order + replay response** together. This exercise is complete only once you have simulated **commit succeeded → response lost → client retries → still one order**, not merely when sequential retries return `201`.

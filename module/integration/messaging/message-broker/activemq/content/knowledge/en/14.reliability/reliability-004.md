@@ -1,12 +1,12 @@
-# Nhận diện thông điệp lặp bằng định danh nghiệp vụ ổn định
+# Identifying duplicate messages using stable business identifiers
 
-> **Chương:** Độ tin cậy  
-> **Mô-đun:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — sử dụng Apache ActiveMQ Classic và Artemis để truyền thông điệp bất đồng bộ qua queue/topic, JMS, acknowledgment, transaction và cơ chế phục hồi tin cậy.  
-> **Mục tiêu trực tiếp:** Chọn một định danh **ổn định qua các lần retry/redelivery**, nhận diện thông điệp trùng ở consumer bằng database transaction và unique constraint, phân biệt với duplicate detection của broker; kiểm chứng được những cửa sổ lỗi khiến một nghiệp vụ có nguy cơ được thực hiện hai lần.
+> **Chapter:** Reliability  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — using Apache ActiveMQ Classic and Artemis for asynchronous messaging via queues/topics, JMS, acknowledgment, transactions, and reliable recovery mechanisms.  
+> **Direct goal:** Choose an identifier that stays **stable across retries/redeliveries**, detect duplicate messages at the consumer using a database transaction and unique constraint, distinguish this from broker duplicate detection, and verify the failure windows that risk executing a business operation twice.
 
-## 1. Một nghiệp vụ, hai message: duplicate hình thành thế nào?
+## 1. One business operation, two messages: how duplicates form
 
-Giả sử dịch vụ thanh toán phải phát sự kiện `PaymentRequested` với ID nghiệp vụ `evt-pay-001`. Producer gửi message vào queue `payments.requested` nhưng kết nối đứt ngay trước khi nhận phản hồi hoàn tất.
+Suppose the payment service must publish a `PaymentRequested` event with business ID `evt-pay-001`. The producer sends the message to queue `payments.requested`, but the connection drops right before receiving the completion response.
 
 ```mermaid
 sequenceDiagram
@@ -16,112 +16,112 @@ sequenceDiagram
     participant C as Billing consumer
     participant D as Database
     P->>B: SEND eventId=evt-pay-001
-    B->>B: Ghi / commit message
-    B--xP: Phản hồi bị mất trên mạng
-    Note over P: Không biết lần đầu đã thành công hay chưa
-    P->>B: Retry cùng eventId=evt-pay-001
-    B->>C: Delivery bản A
-    C->>D: Áp dụng thanh toán và lưu eventId
+    B->>B: Persist / commit message
+    B--xP: Response lost on network
+    Note over P: Unknown whether first attempt succeeded
+    P->>B: Retry with same eventId=evt-pay-001
+    B->>C: Deliver copy A
+    C->>D: Apply payment and save eventId
     D-->>C: COMMIT
     C->>B: JMS ACK / COMMIT
-    B->>C: Delivery bản B
-    C->>D: Nhận diện eventId đã xử lý
-    D-->>C: DUPLICATE — không áp dụng lại
+    B->>C: Deliver copy B
+    C->>D: Detect eventId already processed
+    D-->>C: DUPLICATE — do not apply again
     C->>B: JMS ACK / COMMIT
 ```
 
-Kịch bản khác cũng gây lặp: **consumer đã commit database nhưng chết trước khi ACK JMS**. Broker chưa biết công việc đã hoàn tất nên có thể redeliver message đó, thậm chí cho một tiến trình worker khác.
+Another scenario also causes repetition: **the consumer committed the database but crashed before ACKing JMS**. Because the broker does not know the work completed, it may redeliver that message—potentially even to a different worker process.
 
-Cần phân biệt hai mục tiêu:
+Two goals must be separated:
 
-- **Duplicate message/delivery:** Có thể tồn tại nhiều bản message hoặc nhiều lần giao cho cùng sự kiện.
-- **Duplicate business effect:** Nghiệp vụ thực hiện hai lần, ví dụ tạo hai khoản thu, phát hai mã giảm giá hoặc trừ tồn kho hai lần.
+- **Duplicate message/delivery:** Multiple message copies or multiple deliveries may exist for the same event.
+- **Duplicate business effect:** The business operation executes twice—for instance, creating two charges, issuing two promo codes, or deducting inventory twice.
 
-Trong hệ thống chịu được retry, việc có **nhiều delivery** không nhất thiết là lỗi. Mục tiêu là **mỗi sự kiện nghiệp vụ được phép gây side effect một lần theo hợp đồng xử lý**, dù message có thể được gửi/giao nhiều lần.
+In a retry-tolerant system, having **multiple deliveries** is not necessarily an error. The goal is that **each business event is allowed to cause a side effect once per the processing contract**, even if the message is sent or delivered multiple times.
 
-**Cốt lõi của bài:** Không thể biến “cùng sự kiện” thành “cùng message ID” chỉ bằng JMS. Phải xây dựng **định danh nghiệp vụ ổn định** ngay từ nguồn sự kiện và sử dụng nó tại ranh giới side effect.
+**Core takeaway:** You cannot turn "same event" into "same message ID" using JMS alone. You must establish a **stable business identifier** at the event source and enforce it at the side-effect boundary.
 
-## 2. ID nào dùng để nhận diện thông điệp trùng?
+## 2. Which ID should identify duplicate messages?
 
-### 2.1. Bốn loại định danh không được đánh đồng
+### 2.1. Four identifiers that must not be conflated
 
-| Định danh | Ai tạo? | Bất biến qua retry gửi lại? | Vai trò đúng |
+| Identifier | Created by | Immutable across send retries? | Proper role |
 | --- | --- | --- | --- |
-| `eventId` hoặc `jobId` **nghiệp vụ** | Producer hoặc nguồn sự kiện, lưu bền | **Có, nếu thiết kế đúng** | Khóa dedup chính của cùng sự kiện |
-| `paymentId` / `orderId` / aggregate ID | Hệ thống nghiệp vụ | Thường ổn định theo thực thể | Bảo vệ ràng buộc nghiệp vụ như một hóa đơn cho một đơn |
-| `JMSMessageID` | JMS provider khi `send()` | **Không đảm bảo** ổn định khi producer gửi lại | Tracing message vật lý, chẩn đoán delivery |
-| `JMSCorrelationID` | Ứng dụng hoặc provider theo ngữ cảnh | Tùy cách đặt | Liên kết request/reply hoặc chuỗi xử lý; không tự có tính duy nhất |
+| Business `eventId` or `jobId` | Producer or event source, persisted durably | **Yes, if designed properly** | Primary deduplication key for the same event |
+| `paymentId` / `orderId` / aggregate ID | Business system | Usually stable per entity | Protects business invariants such as one invoice per order |
+| `JMSMessageID` | JMS provider on `send()` | **Not guaranteed** stable when producer resends | Tracing physical messages, delivery diagnostics |
+| `JMSCorrelationID` | Application or provider per context | Depends on how it is set | Correlating request/reply or workflows; not inherently unique |
 
-Đặc tả Jakarta Messaging quy định `JMSMessageID` là giá trị do provider cấp cho message khi gửi. Hai lần `send()` có thể tạo **hai message vật lý** khác `JMSMessageID`, dù mang cùng sự kiện nghiệp vụ. Trong trường hợp **redelivery của một message**, `JMSMessageID` có thể được giữ; nhưng dựa vào nó **không giải quyết trường hợp producer resend**.
+The Jakarta Messaging specification states that `JMSMessageID` is assigned by the provider when a message is sent. Two `send()` calls can produce **two physical messages** with different `JMSMessageID`s, even when carrying the same business event. On **redelivery of a single message**, `JMSMessageID` may stay the same; relying on it, however, **does not solve producer resends**.
 
 ```text
-Sự kiện gốc:
+Original event:
     eventId = evt-pay-001
     paymentId = pay-2026-001
 
-Producer send lần 1:
+Producer send attempt 1:
     eventId = evt-pay-001
     JMSMessageID = ID:provider:1001
 
-Producer retry send lần 2:
-    eventId = evt-pay-001        <-- phải giữ nguyên
-    JMSMessageID = ID:provider:1002  <-- có thể khác
+Producer retry send attempt 2:
+    eventId = evt-pay-001        <-- must stay unchanged
+    JMSMessageID = ID:provider:1002  <-- may differ
 ```
 
-**`JMSRedelivered` và `JMSXDeliveryCount` không phải khóa chống trùng.** Chúng giúp quan sát số lần delivery đối với một message và chẩn đoán rollback, không phát hiện chắc chắn hai message vật lý đại diện cùng một sự kiện.
+**`JMSRedelivered` and `JMSXDeliveryCount` are not deduplication keys.** They help observe delivery attempts for a single message and diagnose rollbacks, but do not reliably detect two physical messages representing the same event.
 
-### 2.2. Chọn phạm vi định danh đúng nghiệp vụ
+### 2.2. Choosing the right business identifier scope
 
-Một định danh tốt phải trả lời: **đây có phải cùng một ý định/hành động nghiệp vụ không?**
+A good identifier must answer: **is this the same business intent/action?**
 
-- `eventId` của `OrderCreated` và `OrderPaid` phải khác nhau dù cùng `orderId`.
-- Hai lần phát lại **cùng `OrderPaid`** phải giữ cùng `eventId`.
-- Hai tác vụ thanh toán *hợp lệ nhưng khác lần* cho cùng một khách hàng không bị gộp vì chúng có cùng `customerId`.
-- Nếu hệ thống có nhiều tenant, có thể dùng khóa `(tenant_id, event_id)` hoặc tạo event ID duy nhất toàn hệ thống. Quy định phạm vi duy nhất **trước khi** thiết kế unique constraint.
-- Với các consumer độc lập, ví dụ Billing và Analytics nhận cùng event, dùng `(consumer_name, event_id)` để **mỗi consumer có quyền xử lý sự kiện một lần**. Chỉ một khóa `event_id` chung toàn bộ hệ thống sẽ vô tình khiến Analytics bỏ qua event mà Billing đã xử lý.
+- `eventId` for `OrderCreated` and `OrderPaid` must differ even though they share the same `orderId`.
+- Two replays of the **same `OrderPaid`** must preserve the same `eventId`.
+- Two *legitimate but separate* payment actions for the same customer must not be merged just because they share `customerId`.
+- In multi-tenant systems, you can use `(tenant_id, event_id)` as the key or generate globally unique event IDs. Define the uniqueness scope **before** designing unique constraints.
+- For independent consumers—such as Billing and Analytics receiving the same event—use `(consumer_name, event_id)` so **each consumer can process the event once**. A single global `event_id` key across the entire system would accidentally cause Analytics to skip events already processed by Billing.
 
-Một cách tạo ID hợp lý là UUID do producer tạo **một lần khi ghi bản ghi sự kiện/outbox**, sau đó giữ nó trong storage. Không gọi `UUID.randomUUID()` mới ở **mỗi lần retry gửi**.
+A sensible approach is a UUID generated by the producer **once when writing the event/outbox record**, then kept in storage. Do not call `UUID.randomUUID()` afresh on **each send retry**.
 
-### 2.3. Các nguyên tắc để ID thực sự ổn định
+### 2.3. Principles for keeping IDs genuinely stable
 
-1. Tạo ID khi **sự kiện nghiệp vụ được ghi nhận**, không phải lúc retry network.
-2. Lưu bền cùng payload/outbox; lấy lại chính ID đó sau process restart.
-3. Dùng namespace và format rõ ràng: `tenant + eventId`, version nếu chính sách cần; tránh cắt chuỗi hoặc đổi case tùy tiện.
-4. Không tái sử dụng ID cho hai nghiệp vụ khác nhau. **Cùng ID nhưng payload khác** là lỗi hợp đồng cần cảnh báo, **không** được âm thầm ACK như duplicate hợp lệ.
-5. Giữ quy tắc nhận diện nhất quán khi phát lại từ DLQ, replay dữ liệu lịch sử hoặc chuyển broker.
-6. Chỉ log ID và metadata cần thiết; không gắn dữ liệu cá nhân trực tiếp vào ID nếu không cần.
+1. Generate the ID when the **business event is recorded**, not during network retries.
+2. Persist it alongside the payload/outbox; retrieve that exact ID after a process restart.
+3. Use clear namespaces and formats: `tenant + eventId`, plus version if policy requires; avoid arbitrary truncation or case changes.
+4. Never reuse an ID for two different business operations. **Same ID with a different payload** is a contract violation requiring an alert—**never** silently ACK it as a valid duplicate.
+5. Keep identification rules consistent when replaying from a DLQ, replaying historical data, or migrating brokers.
+6. Log only necessary IDs and metadata; avoid embedding personal data directly into IDs unless needed.
 
-## 3. Idempotent consumer: dedup phải cùng transaction với tác động nghiệp vụ
+## 3. Idempotent consumer: deduplication must share a transaction with the business effect
 
-Mẫu bền vững phổ biến là **inbox / processed-message table** ở database của consumer:
+The standard durable pattern is an **inbox / processed-message table** in the consumer's database:
 
 ```mermaid
 flowchart TD
-    M["Nhận message: eventId"] --> X["BEGIN database transaction"]
-    X --> I["INSERT consumer_name,eventId vào inbox"]
-    I --> D{"INSERT thành công?"}
-    D -->|Có — ID mới| B["Ghi business effect trong cùng DB transaction"]
-    D -->|Không — ID cũ| V["Kiểm tra nội dung không mâu thuẫn"]
+    M["Receive message: eventId"] --> X["BEGIN database transaction"]
+    X --> I["INSERT consumer_name,eventId into inbox"]
+    I --> D{"INSERT succeeded?"}
+    D -->|Yes — new ID| B["Write business effect in same DB transaction"]
+    D -->|No — existing ID| V["Verify payload does not conflict"]
     V --> C["DB COMMIT"]
     B --> C
     C --> J["JMS COMMIT / ACK"]
-    B -->|Lỗi DB| R["DB ROLLBACK, JMS ROLLBACK"]
-    V -->|Payload cùng ID nhưng khác| R
+    B -->|DB error| R["DB ROLLBACK, JMS ROLLBACK"]
+    V -->|Same ID, different payload| R
 ```
 
-**Điểm bắt buộc:** Inbox row và thay đổi nghiệp vụ phải nằm trong **cùng database transaction**. Nếu chỉ viết:
+**Mandatory rule:** The inbox row and business change must live in the **same database transaction**. Writing:
 
 ```text
 INSERT processed_events; COMMIT
-gọi thanh toán / ghi hóa đơn; COMMIT
+call payment / create invoice; COMMIT
 ACK JMS
 ```
 
-thì crash sau commit đầu tiên nhưng trước tác động nghiệp vụ sẽ khiến lần redelivery thấy ID đã tồn tại và **bỏ qua công việc chưa hoàn thành**. Đây là kiểu “dedup” sai, có thể làm **mất nghiệp vụ**.
+means a crash after the first commit but before the business effect will cause redeliveries to see the ID already exists and **skip unfinished work**. That is broken "deduplication" that can **lose business work**.
 
-### 3.1. Thiết kế SQL với unique constraint
+### 3.1. SQL design with unique constraints
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_messages (
@@ -140,14 +140,14 @@ CREATE TABLE payments (
 );
 ```
 
-Hai lớp bất biến:
+Two layers of invariants:
 
-- `PRIMARY KEY (consumer_name, event_id)` phát hiện **cùng event đã xử lý cho cùng consumer**. Nó cho phép consumer độc lập khác cũng xử lý event đó.
-- `PRIMARY KEY (payment_id)` và `UNIQUE(source_event_id)` bảo vệ ý nghĩa nghiệp vụ. Nếu producer vô tình tạo **hai eventId khác nhau** cho cùng payment, inbox không coi là trùng nhưng `payments` vẫn từ chối tạo hai payment có cùng `payment_id`.
+- `PRIMARY KEY (consumer_name, event_id)` detects **the same event already processed for the same consumer**. It allows other independent consumers to process that event too.
+- `PRIMARY KEY (payment_id)` and `UNIQUE(source_event_id)` protect business semantics. If a producer accidentally generates **two different eventIds** for the same payment, the inbox will not treat them as duplicates, yet `payments` still rejects creating two payments with the same `payment_id`.
 
-`payload_signature` lưu dấu vết nội dung nghiệp vụ để phát hiện **cùng eventId nhưng nội dung mâu thuẫn**. Trong demo có thể dùng chuỗi chuẩn hóa `paymentId + "|" + amountMinor` với quy tắc ký tự hạn chế; production thường dùng hash của payload đã canonicalize theo một format/version thống nhất, nhưng không dùng chữ ký này thay thế kiểm tra quyền hoặc MAC bảo mật.
+`payload_signature` records a fingerprint of the business content to detect **same eventId with conflicting content**. In demos, a normalized string `paymentId + "|" + amountMinor` with restricted characters suffices; production typically hashes a payload canonicalized under a consistent format/version, though this signature does not replace authorization checks or cryptographic MACs.
 
-### 3.2. Phép “claim” nguyên tử chống race giữa nhiều JVM
+### 3.2. Atomic "claim" preventing races across multiple JVMs
 
 ```sql
 BEGIN;
@@ -158,52 +158,52 @@ INSERT INTO processed_messages (
 VALUES ('payment-worker', 'evt-pay-001', 'pay-001|19900')
 ON CONFLICT (consumer_name, event_id) DO NOTHING;
 
--- Nếu INSERT ảnh hưởng 1 dòng: sự kiện mới, áp dụng side effect.
--- Nếu ảnh hưởng 0 dòng: trùng ID, kiểm tra payload_signature đã lưu.
--- Trên đường sự kiện mới, tạo payment trong cùng transaction.
+-- If INSERT affects 1 row: new event, apply side effect.
+-- If 0 rows affected: duplicate ID, verify stored payload_signature.
+-- On the new-event path, create the payment in the same transaction.
 
 COMMIT;
 ```
 
-**Không thực hiện trước bằng `SELECT EXISTS` rồi mới INSERT** mà thiếu unique constraint: hai worker có thể cùng đọc “chưa tồn tại” và cả hai thực hiện side effect. Với khóa unique, PostgreSQL phân xử ngay trên ràng buộc; các transaction cạnh tranh cùng ID có thể đợi nhau cho đến khi transaction đầu commit/rollback.
+**Do not check first with `SELECT EXISTS` and then INSERT** without a unique constraint: two workers can both read "does not exist" and both execute the side effect. With a unique key, PostgreSQL arbitrates directly on the constraint; competing transactions for the same ID wait on each other until the first commits or rolls back.
 
-Khi `ON CONFLICT DO NOTHING` trả về 0 dòng, cần đọc `payload_signature` đã lưu:
+When `ON CONFLICT DO NOTHING` returns 0 rows, read the stored `payload_signature`:
 
-- **Bằng nhau:** Đây là bản gửi lại hợp lệ theo contract; có thể DB commit rồi ACK JMS.
-- **Khác nhau:** ID bị tái sử dụng sai hoặc payload đã bị sửa; báo lỗi hoặc quarantine, **không lẳng lặng coi là đã xử lý**.
+- **Matches:** Valid resend per contract; can DB commit and then ACK JMS.
+- **Differs:** ID was improperly reused or payload was altered; raise an error or quarantine—**do not silently mark as processed**.
 
-### 3.3. Tách hai transaction: database và JMS
+### 3.3. Separating two transactions: database and JMS
 
 ```text
 DB transaction:   [claim inbox + business write] ---> DB COMMIT
 JMS transaction:  [receive delivery] -------------> JMS COMMIT/ACK
 ```
 
-JMS local transaction **không** tự bao gồm JDBC transaction. Trình tự thường dùng:
+A JMS local transaction **does not** automatically include a JDBC transaction. The standard sequence:
 
-1. Consumer nhận message bằng transacted JMS session/context.
-2. Mở database transaction, claim event ID; nếu mới thì thực hiện business write trong **cùng DB transaction**.
-3. DB commit thành công.
-4. **Sau đó** JMS commit để broker xác nhận message.
+1. Consumer receives a message using a transacted JMS session/context.
+2. Opens a database transaction, claims the event ID; if new, performs the business write in the **same DB transaction**.
+3. DB commit succeeds.
+4. **Afterward**, JMS commits so the broker acknowledges the message.
 
-Kết quả theo điểm crash:
+Outcomes by crash point:
 
-| Thời điểm crash | DB đã commit? | JMS đã ACK? | Redelivery và tác động |
+| Crash timing | DB committed? | JMS ACKed? | Redelivery and effect |
 | --- | --- | --- | --- |
-| Trước DB transaction | Chưa | Chưa | Nhận lại, xử lý như mới |
-| Sau claim nhưng trước DB commit | Chưa (transaction rollback) | Chưa | Nhận lại, claim lại và xử lý |
-| **Sau DB commit, trước JMS commit** | **Có** | **Chưa** | Nhận lại, thấy inbox và **không ghi thêm** |
-| Sau JMS commit | Có | Có | Không cần redelivery message đó theo semantics bình thường |
-| Khi JMS commit timeout | Có | Không rõ | Nếu redeliver, inbox giữ an toàn; không suy ra commit thất bại |
-| Khi DB commit timeout | Không rõ | Chưa | Rollback/retry JMS; inbox/unique constraint xử lý dù DB đã commit hay chưa |
+| Before DB transaction | No | No | Redelivered, processed as new |
+| After claim but before DB commit | No (transaction rolls back) | No | Redelivered, reclaimed and processed |
+| **After DB commit, before JMS commit** | **Yes** | **No** | Redelivered, sees inbox and **writes nothing more** |
+| After JMS commit | Yes | Yes | No redelivery needed under normal semantics |
+| When JMS commit times out | Yes | Unknown | If redelivered, inbox keeps it safe; do not infer commit failed |
+| When DB commit times out | Unknown | No | Rollback/retry JMS; inbox/unique constraint handles whether DB committed or not |
 
-Cách này thường đạt **at-least-once message delivery + idempotent database effect**. Nó **không** tạo transaction phân tán cho mọi tài nguyên.
+This approach typically achieves **at-least-once message delivery + idempotent database effect**. It **does not** create a distributed transaction across all resources.
 
-**Ranh giới cực kỳ quan trọng:** Nếu side effect là **gọi gateway thanh toán, HTTP API, gửi email** ngoài transaction của DB, inbox và business write **không tự đủ**. Cần idempotency key ở API đích, outbox cho tác vụ phụ, hoặc cơ chế transaction/saga có đối soát. Ví dụ gọi gateway xong nhưng JVM chết trước khi ghi inbox vẫn có thể gọi gateway lần hai nếu nhà cung cấp không hỗ trợ idempotency.
+**Critical boundary:** If the side effect **calls a payment gateway, HTTP API, or sends email** outside the DB transaction, the inbox and business write **are not sufficient on their own**. You need an idempotency key at the target API, an outbox for secondary tasks, or a transaction/saga with reconciliation. For example, calling a gateway and dying before writing the inbox can still charge the gateway twice unless the provider supports idempotency.
 
-## 4. Producer phải giữ eventId qua send/retry/restart
+## 4. Producers must preserve eventId across send/retry/restart
 
-Consumer chỉ nhận diện được lặp khi ID gốc không thay đổi. Thiết kế producer bằng **transactional outbox**:
+A consumer can only recognize duplicates if the source ID does not change. Design the producer with a **transactional outbox**:
 
 ```sql
 CREATE TABLE payment_outbox (
@@ -215,100 +215,100 @@ CREATE TABLE payment_outbox (
 );
 ```
 
-Tại thời điểm ghi nghiệp vụ vào DB nguồn:
+When recording business state in the source DB:
 
 ```text
 BEGIN DB transaction
-  -> ghi ý định thanh toán/đơn hàng vào bảng nghiệp vụ
-  -> tạo eventId MỘT LẦN và INSERT payment_outbox(eventId, ...)
+  -> write payment/order intent into business table
+  -> generate eventId ONCE and INSERT payment_outbox(eventId, ...)
 COMMIT DB transaction
 ```
 
-Một relay đọc bản ghi outbox:
+A relay reads the outbox record:
 
 ```text
-Lần 1: load evt-pay-001 -> send -> mất reply
-Lần 2: load evt-pay-001 -> send lại -> cùng eventId
-Lần 3: process restart -> load evt-pay-001 -> send lại -> cùng eventId
+Attempt 1: load evt-pay-001 -> send -> lost reply
+Attempt 2: load evt-pay-001 -> resend -> same eventId
+Attempt 3: process restart -> load evt-pay-001 -> resend -> same eventId
 ```
 
-Chỉ cập nhật outbox sang `SENT` sau khi có xác nhận theo cơ chế send/commit đã chọn. Ngay cả khi relay cập nhật trạng thái sai hoặc mất kết nối, consumer inbox vẫn là tuyến bảo vệ cho business effect. Relay có thể đánh dấu `SENT` trễ và gửi trùng: thiết kế phải cho phép.
+Update the outbox to `SENT` only after confirmation under the chosen send/commit mechanism. Even if the relay fails to update status or disconnects, the consumer inbox remains the safety net for business effects. The relay might mark `SENT` late and publish duplicates: the design must tolerate this.
 
-**Tránh hai lỗi thường gặp:**
+**Avoid two common mistakes:**
 
-- Tạo eventId trong hàm `retrySend()`: mỗi retry đổi ID, inbox coi là sự kiện mới.
-- Dùng riêng `paymentId` làm eventId cho mọi sự kiện: `PaymentRequested` và `PaymentCancelled` có thể là **hai sự kiện hợp lệ khác nhau** cho cùng payment, nên không được gộp.
+- Generating `eventId` inside `retrySend()`: every retry changes the ID, so the inbox treats it as a new event.
+- Using `paymentId` alone as the `eventId` for every event: `PaymentRequested` and `PaymentCancelled` can be **two distinct valid events** for the same payment and must not be collapsed.
 
-## 5. Broker-side duplicate detection: một lớp bảo vệ bổ sung
+## 5. Broker-side duplicate detection: an additional layer of protection
 
-### 5.1. Artemis: thuộc tính `_AMQ_DUPL_ID`
+### 5.1. Artemis: the `_AMQ_DUPL_ID` property
 
-Apache ActiveMQ **Artemis** có **duplicate ID cache theo address**. Producer có thể đặt JMS property `_AMQ_DUPL_ID` (kiểu `String` đối với JMS). Khi broker nhận một ID đã có trong cache của address đó, nó **không route message lặp** tới queue đích. Đây là cơ chế **lọc tại ingress**, khác với inbox ở consumer.
+Apache ActiveMQ **Artemis** maintains a **per-address duplicate ID cache**. Producers can set the JMS property `_AMQ_DUPL_ID` (`String` in JMS). When the broker receives an ID already present in that address's cache, it **does not route the duplicate message** to the target queue. This is an **ingress filter**, distinct from a consumer-side inbox.
 
 ```java
 TextMessage msg = context.createTextMessage(body);
-msg.setStringProperty("eventId", eventId);      // ID hợp đồng nghiệp vụ
+msg.setStringProperty("eventId", eventId);      // Business contract ID
 msg.setStringProperty("_AMQ_DUPL_ID", eventId); // Artemis broker dedup
 context.createProducer().send(queue, msg);
 ```
 
-Theo tài liệu Artemis:
+According to Artemis documentation:
 
-- Cache duplicate ID là **vòng tròn, dung lượng hữu hạn**, mỗi address có bộ cache tương ứng. ID cũ sẽ bị thay thế khi cache đầy, nên resend rất muộn **có thể vượt qua cache**.
-- Có thể đặt `id-cache-size` (mặc định thường là 20.000 trong tài liệu chính thức) và `persist-id-cache` để kiểm soát kích thước/durability của cache trên broker.
-- Nếu một message trong **JMS transaction** có duplicate ID đã tồn tại, broker có cơ chế **bỏ qua cả transaction đó** theo tài liệu. Không dùng cùng một duplicate ID cho nhiều transaction chứa những sự kiện hợp lệ khác nhau.
-- Một message được ACK hoặc hết hạn **không làm ID biến mất ngay** khỏi cache; điều này quan trọng khi producer retry sau khi consumer hoàn thành.
-- Cache giúp giảm lưu/dispatch duplicate, nhưng **không bảo vệ side effect đã xảy ra ở consumer khi chính message bị redeliver sau crash trước ACK**, cũng không bảo vệ vượt quá cửa sổ cache hoặc giữa nhiều hệ thống không chia sẻ cache.
+- The duplicate ID cache is **circular with finite capacity**, maintained per address. Older IDs are evicted when full, so very late resends **can bypass the cache**.
+- You can set `id-cache-size` (default typically 20,000 in official documentation) and `persist-id-cache` to control cache size and durability on the broker.
+- If a message in a **JMS transaction** carries an already-existing duplicate ID, the broker has a mechanism to **ignore that entire transaction** per documentation. Do not share one duplicate ID across multiple transactions containing distinct valid events.
+- A message being ACKed or expiring **does not immediately remove its ID** from the cache; this matters when a producer retries after the consumer finishes.
+- The cache reduces duplicate storage/dispatch, but **does not protect consumer side effects when the same message is redelivered after a crash before ACK**, nor beyond the cache window or across systems not sharing a cache.
 
-Trích đoạn cấu hình **`broker.xml` của Artemis**, đặt các trường dưới phần `<core>` hiện có theo cấu trúc/schema của phiên bản đang chạy:
+Artemis **`broker.xml`** configuration snippet—place these fields under the existing `<core>` section per your running version's schema:
 
 ```xml
-<!-- Đặt trong core, không tạo thêm core thứ hai -->
+<!-- Place inside core; do not create a second core -->
 <id-cache-size>50000</id-cache-size>
 <persist-id-cache>true</persist-id-cache>
 ```
 
-Số `50000` là ví dụ đo đạc để mở rộng cửa sổ chống resend; kích thước phù hợp phụ thuộc tốc độ message, thời gian retry và tài nguyên broker. **Cache không phải bảng idempotency vĩnh viễn.** Khi reconfigure/restore/rotate/clear cache, hành vi duplicate detection có thể đổi; không dựa duy nhất vào cache để bảo vệ thu tiền.
+`50000` is an illustrative sizing example to widen the resend-suppression window; the proper size depends on message rate, retry duration, and broker resources. **The cache is not a permanent idempotency table.** When reconfiguring, restoring, rotating, or clearing the cache, duplicate detection behavior can change; never rely solely on the cache to protect financial charges.
 
-### 5.2. Classic không dùng nguyên property của Artemis
+### 5.2. Classic does not use Artemis's property verbatim
 
-`_AMQ_DUPL_ID` là cơ chế đặc thù của **Artemis**. Đừng giả định đặt cùng property này trên ActiveMQ **Classic** sẽ kích hoạt bộ cache duplicate có semantics giống Artemis. Với Classic, giải pháp di động giữa provider là:
+`_AMQ_DUPL_ID` is an **Artemis-specific** mechanism. Do not assume setting this same property on ActiveMQ **Classic** activates a duplicate cache with Artemis semantics. With Classic, the provider-portable solution is:
 
-1. Producer mang `eventId` nghiệp vụ bền vững.
-2. Consumer dùng inbox/unique constraint tại database.
-3. Redelivery/transaction/DLQ được cấu hình theo Classic cụ thể.
-4. Nếu dùng tính năng duplicate suppression riêng của client/broker Classic, cần kiểm tra cơ chế và phạm vi của **đúng phiên bản**, không thay thế lớp bảo vệ ở DB.
+1. Producer carries a durable business `eventId`.
+2. Consumer uses a database inbox/unique constraint.
+3. Redelivery/transactions/DLQs are configured specifically for Classic.
+4. If using Classic-specific client/broker duplicate suppression features, verify the mechanism and scope for **your exact version**, without replacing the DB protection layer.
 
-| Cơ chế | Loại trùng xử lý tốt | Giới hạn |
+| Mechanism | Duplicate type handled well | Limitations |
 | --- | --- | --- |
-| Artemis `_AMQ_DUPL_ID` | Producer gửi lại cùng ID trong cửa sổ cache của address | Hữu hạn, theo address, không bao phủ mọi redelivery/DB side effect |
-| JMS ACK/transaction | Quản lý message chưa hoàn tất ở broker | Không đưa external DB/API vào cùng local JMS transaction |
-| Consumer inbox + unique index | Nhiều delivery/send của cùng event trong phạm vi consumer và thời gian lưu ID | Cần transaction với business effect; quản lý lưu trữ lâu dài |
-| Business unique constraint | Hai eventId khác nhau nhưng cùng tài nguyên nghiệp vụ | Cần xác định đúng invariant, xử lý conflict có chủ đích |
-| External API idempotency key | Retry các thao tác tại hệ thống ngoài DB | Phụ thuộc API đích, TTL và scope của khóa |
+| Artemis `_AMQ_DUPL_ID` | Producer resends same ID within address cache window | Finite, per-address, does not cover all redeliveries/DB side effects |
+| JMS ACK/transaction | Manages incomplete messages on the broker | Does not enlist external DB/API into the same local JMS transaction |
+| Consumer inbox + unique index | Multiple deliveries/sends of same event within consumer scope and ID retention | Needs transaction with business effect; requires long-term storage management |
+| Business unique constraint | Two different eventIds targeting the same business resource | Must identify proper invariant and handle conflicts intentionally |
+| External API idempotency key | Retries of operations on systems outside the DB | Depends on target API, TTL, and key scope |
 
-**Khuyến nghị:** Có thể bật duplicate detection ở Artemis để giảm lưu lượng lặp **và đồng thời** giữ inbox tại consumer. Không coi hai lớp là thay thế cho nhau.
+**Recommendation:** You can enable Artemis duplicate detection to reduce duplicate traffic **while also** keeping a consumer inbox. Do not treat the two layers as substitutes for each other.
 
-## 6. Thực hành: Java 17, Artemis JMS và PostgreSQL
+## 6. Hands-on: Java 17, Artemis JMS, and PostgreSQL
 
-### 6.1. Kết quả cần quan sát
+### 6.1. Outcomes to observe
 
-Ví dụ chạy một producer nhiều lần với **cùng `eventId`**, nhưng mỗi lần tạo một JMS message mới; consumer nhận bằng **transacted JMSContext**, lưu dấu event ID và tạo payment trong **một JDBC transaction**, commit DB trước khi ACK JMS.
+The example runs a producer multiple times with the **same `eventId`**, each time creating a new JMS message; the consumer receives using a **transacted JMSContext**, records the event ID, and creates the payment in **one JDBC transaction**, committing the DB before ACKing JMS.
 
-Các chế độ:
+Modes:
 
-- `send evt-pay-001 pay-001 19900`: gửi message có business ID, không dùng broker duplicate detection; gọi hai lần sẽ tạo hai lần gửi.
-- `send-broker-dedup evt-pay-002 pay-002 29900`: thêm `_AMQ_DUPL_ID`; gửi lặp có thể bị Artemis lọc ngay tại broker.
-- `receive`: nhận một message và xử lý idempotent; hai tiến trình `receive` có thể chạy độc lập.
-- Biến môi trường `FAIL_AFTER_DB_COMMIT=true` trên lần chạy consumer mô phỏng lỗi **sau DB commit nhưng trước JMS commit** để kiểm tra redelivery.
+- `send evt-pay-001 pay-001 19900`: sends a message with a business ID without broker duplicate detection; calling twice creates two sends.
+- `send-broker-dedup evt-pay-002 pay-002 29900`: adds `_AMQ_DUPL_ID`; duplicate sends can be filtered immediately by Artemis at the broker.
+- `receive`: receives one message and processes it idempotently; two `receive` processes can run independently.
+- Environment variable `FAIL_AFTER_DB_COMMIT=true` on a consumer run simulates failure **after DB commit but before JMS commit** to test redelivery.
 
-**Giới hạn:** Demo này tạo khoản ghi nhận payment **trong PostgreSQL**, không gọi gateway thanh toán. Nếu có cổng thanh toán thật, phải thêm idempotency key/đối soát ở gateway như phần 3 đã phân tích.
+**Limitation:** This demo creates a payment record **in PostgreSQL** without calling a payment gateway. If a real payment gateway is involved, add an idempotency key/reconciliation at the gateway as analyzed in section 3.
 
-### 6.2. Artemis broker và PostgreSQL
+### 6.2. Artemis broker and PostgreSQL
 
-Giả định Artemis broker chạy trên `tcp://127.0.0.1:61616`, có acceptor cho Artemis Core client, persistence bật và tài khoản có quyền SEND/CONSUME tại `payments.requested`.
+Assume the Artemis broker runs on `tcp://127.0.0.1:61616`, has an acceptor for Artemis Core clients, persistence enabled, and an account with SEND/CONSUME permissions on `payments.requested`.
 
-Trong **`<addresses>` hiện có** của `broker.xml`, tạo queue:
+Inside the **existing `<addresses>`** of `broker.xml`, create the queues:
 
 ```xml
 <addresses>
@@ -325,7 +325,7 @@ Trong **`<addresses>` hiện có** của `broker.xml`, tạo queue:
 </addresses>
 ```
 
-Trong **`<address-settings>` hiện có**, cấu hình giới hạn retry:
+Inside the **existing `<address-settings>`**, configure retry limits:
 
 ```xml
 <address-settings>
@@ -337,9 +337,9 @@ Trong **`<address-settings>` hiện có**, cấu hình giới hạn retry:
 </address-settings>
 ```
 
-Hai đoạn trên là **trích đoạn**: nếu file đã có `<addresses>` / `<address-settings>` thì **gộp phần tử tương ứng**, không thêm một section trùng. Kiểm tra cấu hình tương thích với phiên bản Artemis và không dùng queue đang có dữ liệu production để thử rollback nhiều lần.
+Both snippets above are **excerpts**: if the file already has `<addresses>` / `<address-settings>`, **merge the corresponding elements** rather than adding duplicate sections. Verify configuration compatibility with your Artemis version and do not use a queue holding production data for repeated rollback testing.
 
-Trên PostgreSQL tạo database `messaging_demo` và chạy hai lệnh `CREATE TABLE` ở mục 3.1. Ví dụ sử dụng URL JDBC `jdbc:postgresql://127.0.0.1:5432/messaging_demo`. User DB cần quyền INSERT/SELECT trên `processed_messages` và INSERT trên `payments`. Cấp mật khẩu qua biến môi trường `DB_PASSWORD`; không đưa vào mã nguồn.
+On PostgreSQL, create database `messaging_demo` and execute the two `CREATE TABLE` statements from section 3.1. The example uses JDBC URL `jdbc:postgresql://127.0.0.1:5432/messaging_demo`. The DB user needs INSERT/SELECT on `processed_messages` and INSERT on `payments`. Pass the password via `DB_PASSWORD`; do not hardcode it in source code.
 
 ### 6.3. Maven `pom.xml`
 
@@ -387,11 +387,11 @@ Trên PostgreSQL tạo database `messaging_demo` và chạy hai lệnh `CREATE T
 </project>
 ```
 
-Đây là các **version ví dụ đã xác định**, không hàm ý là bản phát hành mới nhất. Code dùng `jakarta.jms` và Artemis Jakarta client; với Classic 5.x cần đổi sang dependency/API `javax.jms` phù hợp mà vẫn giữ nguyên tư duy business ID + database inbox.
+These are **explicitly pinned example versions**, not an implication that they are the latest releases. The code uses `jakarta.jms` and the Artemis Jakarta client; for Classic 5.x, switch to the appropriate `javax.jms` dependency/API while keeping the exact same business ID + database inbox approach.
 
-### 6.4. Code Java hoàn chỉnh
+### 6.4. Complete Java code
 
-Tạo file `src/main/java/example/messaging/StableEventIdDemo.java`:
+Create `src/main/java/example/messaging/StableEventIdDemo.java`:
 
 ```java
 package example.messaging;
@@ -494,7 +494,7 @@ public final class StableEventIdDemo {
             message.setLongProperty("amountMinor", amountMinor);
 
             if (brokerDedup) {
-                // TÍNH NĂNG RIÊNG ARTEMIS: cache ID ở phía broker.
+                // ARTEMIS-SPECIFIC FEATURE: broker-side ID cache.
                 message.setStringProperty("_AMQ_DUPL_ID", eventId);
             }
 
@@ -554,24 +554,24 @@ public final class StableEventIdDemo {
                             "Invalid amountMinor");
                 }
 
-                // Chữ ký minh họa được chuẩn hóa nhờ validateId().
+                // Illustrative signature normalized via validateId().
                 String signature = paymentId + "|" + amountMinor;
 
                 boolean first = claimEvent(database, eventId, signature);
                 if (first) {
-                    // Side effect và inbox phải nằm trong CÙNG DB transaction.
+                    // Side effect and inbox must share the SAME DB transaction.
                     insertPayment(database, paymentId, amountMinor, eventId);
                 } else {
                     verifyDuplicate(database, eventId, signature);
                 }
 
-                // DB commit hoàn tất trước JMS commit.
+                // DB commit completes before JMS commit.
                 database.commit();
                 System.out.printf("DB COMMIT eventId=%s first=%s%n",
                         eventId, first);
 
-                // Failure injection: lần chạy này được coi như crash
-                // sau DB commit, trước JMS commit (không kill process).
+                // Failure injection: this run behaves like a crash
+                // after DB commit, before JMS commit (without killing process).
                 if ("true".equalsIgnoreCase(
                         System.getenv("FAIL_AFTER_DB_COMMIT"))) {
                     throw new IllegalStateException(
@@ -651,28 +651,28 @@ public final class StableEventIdDemo {
 }
 ```
 
-**Vì sao cách này chịu được hai tiến trình consumer?** Cả hai cùng gọi `INSERT ... ON CONFLICT DO NOTHING` trên `(consumer_name, event_id)`. Unique index của PostgreSQL phân xử cạnh tranh; chỉ một DB transaction được chấp nhận claim mới cho event đó. Transaction còn lại, sau khi giải quyết conflict, đọc record đã commit và bỏ qua side effect. Đây không phải “check rồi insert” dễ bị race ở tầng ứng dụng.
+**Why does this survive two concurrent consumer processes?** Both call `INSERT ... ON CONFLICT DO NOTHING` on `(consumer_name, event_id)`. PostgreSQL's unique index arbitrates the contention; only one DB transaction is allowed to claim the new event. The other transaction, once the conflict resolves, reads the committed record and skips the side effect. This is not an application-level "check then insert" that is prone to races.
 
-**Vì sao vẫn có thể lỗi?** Nếu producer cố tình gửi hai event **khác ID nhưng cùng paymentId**, unique key ở `payments.payment_id` ném lỗi, DB transaction rollback và message có thể redeliver/DLQ. Đây là **xung đột nghiệp vụ phải điều tra**, không nên nuốt lỗi rồi ACK để che mất dữ liệu.
+**Why can it still fail?** If a producer intentionally sends two events with **different IDs but the same paymentId**, the unique key on `payments.payment_id` throws an error, the DB transaction rolls back, and the message can be redelivered/DLQed. This is a **business conflict to investigate**, not something to swallow and ACK to hide data issues.
 
-**Giới hạn minh họa:** Ứng dụng dùng các JMS properties làm input của DB; body JSON chứa cùng dữ liệu cho quan sát. Trong production nên parse/validate schema body và đối chiếu property trước khi commit; không tin giá trị property từ producer không được xác thực. `payload_signature` ở đây là chuỗi có cấu trúc đơn giản, không phải chữ ký số; nếu payload phức tạp, canonicalize dữ liệu rồi tính hash có version.
+**Demo limitation:** The application uses JMS properties as DB inputs; the JSON body contains the same data for inspection. In production, parse/validate the body schema and cross-check properties before committing; do not trust property values from unauthenticated producers. `payload_signature` here is a simple structured string, not a digital signature; for complex payloads, canonicalize the data and compute a versioned hash.
 
-### 6.5. Chạy kiểm thử gửi lặp và redelivery
+### 6.5. Running resend and redelivery tests
 
-Đặt các biến môi trường trong **terminal đang chạy Maven**:
+Set the environment variables in the **terminal running Maven**:
 
 ```text
-BROKER_USER       = tài khoản đã cấp quyền trên Artemis
-BROKER_PASSWORD   = secret của tài khoản Artemis
-DB_USER           = tài khoản PostgreSQL của demo
-DB_PASSWORD       = secret PostgreSQL
+BROKER_USER       = account granted permissions on Artemis
+BROKER_PASSWORD   = secret for the Artemis account
+DB_USER           = PostgreSQL account for the demo
+DB_PASSWORD       = PostgreSQL secret
 BROKER_URL        = tcp://127.0.0.1:61616
 DB_URL            = jdbc:postgresql://127.0.0.1:5432/messaging_demo
 ```
 
-Ví dụ lệnh chạy:
+Example run commands:
 
-**Thử A — hai lần gửi nhưng một business effect:**
+**Test A — two sends, one business effect:**
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.StableEventIdDemo -Dexec.args="send evt-pay-001 pay-001 19900"
@@ -682,7 +682,7 @@ mvn -q compile exec:java -Dexec.mainClass=example.messaging.StableEventIdDemo -D
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.StableEventIdDemo -Dexec.args=receive
 ```
 
-Kỳ vọng **sau hai lần consumer**: một lần log `APPLIED`, một lần `DUPLICATE-SKIPPED`. Bảng `payments` chỉ có **một** dòng `pay-001`; `processed_messages` chỉ có một dòng `(payment-worker, evt-pay-001)`. Hai lần gửi có thể có **hai `JMSMessageID` khác nhau**. Kết quả cần đối chiếu theo eventId chứ không phụ thuộc thứ tự log.
+Expected **after both consumer runs**: one log shows `APPLIED` and the other `DUPLICATE-SKIPPED`. The `payments` table has only **one** `pay-001` row; `processed_messages` has one `(payment-worker, evt-pay-001)` row. The two sends may have **two different `JMSMessageID`s**. Verify results by `eventId` rather than relying on log ordering.
 
 ```sql
 SELECT payment_id, amount_minor, source_event_id
@@ -692,23 +692,23 @@ SELECT consumer_name, event_id, payload_signature
 FROM processed_messages WHERE event_id = 'evt-pay-001';
 ```
 
-**Thử B — mô phỏng mất ACK sau khi DB đã commit:**
+**Test B — simulating lost ACK after DB commit:**
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.StableEventIdDemo -Dexec.args="send evt-pay-002 pay-002 29900"
 ```
 
-Trong terminal consumer, đặt biến môi trường `FAIL_AFTER_DB_COMMIT=true`, sau đó:
+In the consumer terminal, set `FAIL_AFTER_DB_COMMIT=true`, then run:
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.StableEventIdDemo -Dexec.args=receive
 ```
 
-Lệnh consumer đầu **cố ý kết thúc lỗi** sau khi DB commit nhưng trước JMS commit. **Gỡ biến môi trường `FAIL_AFTER_DB_COMMIT`**, đợi redelivery delay nếu có rồi chạy `receive` lại. Kỳ vọng lần sau log `DUPLICATE-SKIPPED` và **không tạo thêm payment**.
+The first consumer command **deliberately terminates with an error** after DB commit but before JMS commit. **Unset `FAIL_AFTER_DB_COMMIT`**, wait for any redelivery delay, and run `receive` again. Expect the subsequent run to log `DUPLICATE-SKIPPED` and **create no extra payment**.
 
-Đây là mô phỏng cửa sổ lỗi bằng exception và JMS rollback; **không phải crash OS thật**. Muốn test fail-stop, cần thử kết thúc tiến trình đúng thời điểm trên môi trường riêng mà không gây mất dữ liệu production.
+This simulates the failure window via an exception and JMS rollback; **it is not a real OS crash**. To test fail-stop behavior, terminate the process at the exact boundary in an isolated environment without risking production data loss.
 
-**Thử C — Artemis broker duplicate detection:**
+**Test C — Artemis broker duplicate detection:**
 
 ```bash
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.StableEventIdDemo -Dexec.args="send-broker-dedup evt-pay-003 pay-003 39900"
@@ -717,161 +717,161 @@ mvn -q compile exec:java -Dexec.mainClass=example.messaging.StableEventIdDemo -D
 mvn -q compile exec:java -Dexec.mainClass=example.messaging.StableEventIdDemo -Dexec.args=receive
 ```
 
-Nếu address cache đang bật, chưa bị clear/overwrite và không có backlog khác, broker có thể lọc lần gửi thứ hai, nên queue chỉ nhận một bản logic. **Điểm kiểm chứng** là delta enqueue/queue metrics cùng log cảnh báo duplicate, **không phải** chỉ nhìn số lần `send()` trả thành công.
+If the address cache is enabled, has not been cleared/overwritten, and there is no other backlog, the broker can filter the second send so the queue receives only one logical copy. The **verification point** is the enqueue/queue metrics delta together with duplicate warning logs, **not** just seeing how many times `send()` returned normally.
 
-**Lưu ý thứ tự thử:** Nên chạy A/B/C trên queue demo đã được dọn có kiểm soát hoặc dùng ID và paymentId mới cho mỗi lần thử. Không `TRUNCATE` bảng hay purge queue dùng chung khi worker khác còn đang xử lý. Đối với bài nhiều worker, chạy hai lệnh `receive` đồng thời ở hai terminal sau khi gửi hai message cùng eventId và kiểm tra unique constraint ngăn duplicate effect.
+**Test ordering note:** Run A/B/C on a cleanly managed demo queue or use fresh IDs and paymentIds for each run. Do not `TRUNCATE` tables or purge shared queues while other workers are processing. For multi-worker testing, run two `receive` commands concurrently in two terminals after sending two messages with the same `eventId`, and verify the unique constraint prevents duplicate effects.
 
-### 6.6. Khi nào không nên ACK một duplicate?
+### 6.6. When should a duplicate NOT be ACKed?
 
-Trường hợp cùng `eventId` nhưng payload mâu thuẫn:
+Case of the same `eventId` with conflicting payloads:
 
 ```text
 send evt-pay-010 pay-010 19900
 send evt-pay-010 pay-010 29900
 ```
 
-Lần đầu nếu xử lý thành công thì inbox lưu signature `pay-010|19900`. Lần thứ hai có signature `pay-010|29900`: consumer sẽ **throw**, rollback và không đánh dấu đã xử lý bình thường. Sau số lần redelivery giới hạn, broker chuyển message vào DLQ theo cấu hình; người vận hành điều tra producer đã tái sử dụng ID sai hay dữ liệu bị thay đổi.
+If the first succeeds, the inbox stores signature `pay-010|19900`. The second carries signature `pay-010|29900`: the consumer will **throw**, roll back, and avoid marking it normally processed. After the configured redelivery limit, the broker routes the message to the DLQ; operators investigate whether the producer reused an ID improperly or data was altered.
 
-Phát hiện cùng ID nhưng khác payload là tín hiệu **vi phạm hợp đồng nghiêm trọng**. Nếu chỉ `return` khi thấy ID cũ, ta có thể che giấu tình huống thanh toán 19.900 bị đổi thành 29.900 mà không ai phát hiện.
+Detecting the same ID with a different payload signals a **serious contract violation**. Simply calling `return` upon seeing an existing ID would mask a payment of 19,900 changing to 29,900 without anyone noticing.
 
-## 7. Giới hạn của bảng dedup: TTL, replay, fan-out và migration
+## 7. Limits of the dedup table: TTL, replay, fan-out, and migration
 
-### 7.1. Thời gian giữ ID phải bao phủ cửa sổ replay
+### 7.1. ID retention must cover the replay window
 
-Inbox tăng dần theo số sự kiện xử lý; không thể lưu vô hạn mà không có kế hoạch. Nhưng xóa ID quá sớm sẽ làm message cũ qua DLQ/replay bị xử lý **lại như mới**.
+The inbox grows with processed events; it cannot grow indefinitely without a plan. Yet purging IDs too early causes old messages arriving via DLQ/replay to be processed **again as new**.
 
-Khi chọn retention, xem:
+When choosing retention, consider:
 
-- Thời gian producer có thể retry, outbox relay ngắt kết nối.
-- Thời gian message còn tồn tại trong broker và DLQ.
-- Cửa sổ vận hành replay/backfill theo lịch.
-- Thời gian một consumer offline hoặc khôi phục dữ liệu từ backup.
-- Thời gian nghiệp vụ cho phép cùng hành động được lặp lại.
+- How long producers may retry or outbox relays may remain disconnected.
+- How long messages can remain in the broker and DLQ.
+- Scheduled operational replay/backfill windows.
+- How long a consumer might be offline or restored from backup.
+- How long the business allows the same action to repeat.
 
-Nếu hệ thống cho phép **replay sau 90 ngày**, bảng inbox TTL 7 ngày là không an toàn trừ khi cơ chế khác giữ ID lâu hơn (ví dụ ledger nghiệp vụ duy nhất). Có thể archive inbox, partition theo thời gian hoặc dùng unique business key, nhưng phải chứng minh rằng bản phát lại muộn vẫn không tạo side effect ngoài ý muốn.
+If the system allows **replay after 90 days**, a 7-day inbox TTL is unsafe unless another mechanism retains IDs longer (e.g., a unique business ledger). You can archive the inbox, partition by time, or use unique business keys, but you must prove that late replays still do not create unintended side effects.
 
-### 7.2. Một event fan-out tới nhiều nhóm là nhiều lần xử lý **hợp lệ**
+### 7.2. An event fanned out to multiple groups is multiple **valid** executions
 
-Ví dụ `OrderCreated(eventId=evt-order-001)` được route tới Billing và Analytics:
+For example, `OrderCreated(eventId=evt-order-001)` routed to Billing and Analytics:
 
 ```text
-Billing   -> inbox key (billing, evt-order-001)   -> xử lý 1 lần
-Analytics -> inbox key (analytics, evt-order-001) -> xử lý 1 lần
+Billing   -> inbox key (billing, evt-order-001)   -> processed once
+Analytics -> inbox key (analytics, evt-order-001) -> processed once
 ```
 
-Đây **không** phải hai lần xử lý trùng trong cùng nghiệp vụ. Nếu cả hai dùng chung bảng và chỉ unique trên `event_id`, nhóm xử lý sau sẽ bị loại sai. Đặt scope dedup theo **consumer contract**, tenant và event ID nếu cần.
+This is **not** two duplicate executions within the same business function. If both share a table unique only on `event_id`, the second group will be wrongly rejected. Scope deduplication by **consumer contract**, tenant, and event ID as needed.
 
-### 7.3. Khác eventId nhưng cùng side effect
+### 7.3. Different eventIds with the same side effect
 
-Inbox bảo vệ “cùng sự kiện ID”. Nếu producer lỗi và tạo `evt-001`, `evt-002` cho **cùng ý định thu tiền**, DB vẫn coi là hai event khác nhau. Vì vậy:
+The inbox protects "same event ID". If a producer bugs out and creates `evt-001`, `evt-002` for the **same payment intent**, the DB still sees two distinct events. Therefore:
 
-- Có **ràng buộc nghiệp vụ** như `UNIQUE(payment_id)` hoặc idempotency key ở payment gateway.
-- Đặt các khóa từ **ngữ nghĩa ý định**: ví dụ `chargeRequestId` ổn định, không chỉ `orderId` nếu một đơn hàng có nhiều lần charge hợp lệ.
-- Nếu nghiệp vụ cho phép nhiều charge, thiết kế ID riêng cho từng charge intent và trạng thái rõ ràng, không ép unique sai.
+- Enforce **business constraints** such as `UNIQUE(payment_id)` or an idempotency key at the payment gateway.
+- Derive keys from **intent semantics**: e.g., a stable `chargeRequestId`, not just `orderId` if an order legitimately supports multiple charges.
+- If the business permits multiple charges, give each charge intent its own ID and explicit state rather than forcing an incorrect unique constraint.
 
-### 7.4. Replay từ DLQ và thay đổi schema
+### 7.4. Replaying from DLQ and schema changes
 
-Một DLQ có thể giữ message cũ với envelope/schema version cũ. Khi replay:
+A DLQ may hold old messages with an older envelope/schema version. When replaying:
 
-1. Giữ nguyên `eventId` gốc nếu đó thực sự là **cùng sự kiện** đang được thử lại.
-2. Chuyển đổi schema qua adapter nhưng đừng đổi ý nghĩa event/ID tùy tiện.
-3. Consumer inbox phải xem được ID đã xử lý trước khi áp dụng tác dụng phụ.
-4. Nếu replay nhằm tạo **nghiệp vụ mới** thay vì retry cũ, phải định danh nghiệp vụ mới, ghi quan hệ `causationId`/`originalEventId` và xác định tác dụng phụ có hợp lệ không.
+1. Preserve the original `eventId` if it is genuinely the **same event** being retried.
+2. Transform schemas via an adapter without arbitrarily changing event meaning or IDs.
+3. The consumer inbox must check already-processed IDs before applying side effects.
+4. If replay is intended to create a **new business action** rather than retry an old one, assign a new business identifier, record `causationId`/`originalEventId`, and confirm whether the side effect is valid.
 
-Một thao tác “purge inbox rồi replay toàn bộ” không an toàn khi có tác dụng phụ không thể đảo ngược.
+An operation that "purges the inbox and replays everything" is unsafe when irreversible side effects exist.
 
-## 8. Quan sát duplicate và phân loại lỗi
+## 8. Observing duplicates and classifying errors
 
-Một hệ thống idempotent không nên giấu tất cả duplicate dưới chữ “success”. Cần metric và log giúp phân biệt gửi lặp có chủ đích với sự cố:
+An idempotent system should not hide all duplicates under "success". Metrics and logs must distinguish intentional resends from incidents:
 
-| Tín hiệu | Ý nghĩa | Hướng điều tra |
+| Signal | Meaning | Investigation direction |
 | --- | --- | --- |
-| `duplicate_skipped_total{consumer}` | ID đã xử lý, payload nhất quán | Producer retry nhiều hay consumer redeliver? |
-| `duplicate_conflict_total{consumer}` | Cùng ID nhưng payload mâu thuẫn | Bug tạo ID hoặc sửa payload sau khi phát |
-| `inbox_insert_conflict_rate` | Nhiều worker cùng claim/nhận duplicate | Cạnh tranh giữa consumer, relay retry, backlog replay |
-| `jms_redelivery_count` | Message chưa ACK được phát lại | Lỗi xử lý, mất connection, cấu hình backoff |
-| `producer_send_timeout_total` | Producer không nhận kết quả send/commit | Không được tự kết luận broker chưa commit |
-| `dlq_messages_total` | Message vượt giới hạn redelivery | Phân loại poison payload, xung đột nghiệp vụ và lỗi hạ tầng |
-| `outbox_unsent_age_seconds` | Event nguồn chưa xác nhận phát | Theo dõi relay bị kẹt và khả năng retry muộn |
+| `duplicate_skipped_total{consumer}` | ID already processed, payload consistent | Excessive producer retries or consumer redeliveries? |
+| `duplicate_conflict_total{consumer}` | Same ID with conflicting payload | ID-generation bug or payload altered after publish |
+| `inbox_insert_conflict_rate` | Multiple workers claiming/receiving duplicates simultaneously | Worker contention, relay retries, replay backlog |
+| `jms_redelivery_count` | UnACKed message redelivered | Processing errors, connection drops, backoff settings |
+| `producer_send_timeout_total` | Producer did not receive send/commit outcome | Must not automatically conclude broker did not commit |
+| `dlq_messages_total` | Messages exceeded redelivery limit | Classify poison payloads, business conflicts, and infra errors |
+| `outbox_unsent_age_seconds` | Source event not yet confirmed published | Track stuck relays and late retry exposure |
 
-Đối với mỗi message, log tối thiểu: `eventId`, `consumerName`, `paymentId` (nếu không nhạy cảm), `JMSMessageID` cho tracing, `JMSRedelivered`, `JMSXDeliveryCount`, kết quả `APPLIED/DUPLICATE-SKIPPED/CONFLICT` và thời điểm DB/JMS commit. Không log payload chứa PII/credentials. Với nhiều tenant, bảo đảm metric không tạo label cardinality không giới hạn theo từng eventId.
+For each message, log at minimum: `eventId`, `consumerName`, `paymentId` (if non-sensitive), `JMSMessageID` for tracing, `JMSRedelivered`, `JMSXDeliveryCount`, outcome `APPLIED/DUPLICATE-SKIPPED/CONFLICT`, and timestamps for DB/JMS commits. Do not log payloads containing PII/credentials. In multi-tenant environments, ensure metrics do not create unbounded label cardinality per `eventId`.
 
-**Phân loại lỗi rõ ràng:**
+**Clear error classification:**
 
-- **Transient** (DB timeout, kết nối mạng): rollback để broker redeliver, kèm backoff.
-- **Duplicate hợp lệ**: DB không thực hiện side effect lại, JMS ACK/commit.
-- **Duplicate xung đột nội dung**: báo động, chuyển DLQ/quarantine theo policy; không tự bỏ qua.
-- **Sự kiện malformed/unsupported schema**: quarantine có kiểm soát, không retry vô hạn như lỗi hạ tầng.
-- **Kết quả external side effect không rõ**: tra cứu trạng thái bằng idempotency key ở hệ đích, không gọi lại bừa bãi.
+- **Transient** (DB timeout, network connection): roll back so the broker redelivers with backoff.
+- **Valid duplicate**: DB performs no duplicate side effect, JMS ACK/commit.
+- **Conflicting-payload duplicate**: alert, route to DLQ/quarantine per policy; do not skip silently.
+- **Malformed/unsupported schema event**: controlled quarantine; do not retry infinitely like an infrastructure fault.
+- **Unknown external side-effect outcome**: query status via idempotency key on the target system; do not blindly call again.
 
-## 9. Những thiết kế sai cần nhận diện
+## 9. Faulty designs to recognize
 
-| Thiết kế sai | Vì sao hỏng? | Thay thế |
+| Faulty design | Why it breaks | Replacement |
 | --- | --- | --- |
-| Dùng `JMSMessageID` làm ID nghiệp vụ duy nhất | Gửi lại bằng `send()` có thể được cấp provider ID mới | Event ID được tạo/lưu bền tại nguồn |
-| Mỗi lần retry tạo UUID mới | Cùng event trông giống hai event hợp lệ | Giữ ID từ outbox/source record |
-| `if (!exists) insert` mà không có UNIQUE | Hai consumer đồng thời có thể đều thấy chưa tồn tại | Unique constraint + atomic INSERT/ON CONFLICT |
-| Commit inbox trước rồi mới xử lý | Crash giữa hai bước làm mất việc | Inbox và business write cùng DB transaction |
-| ACK JMS trước khi DB commit | Crash mất khả năng redelivery cho việc chưa xong | DB commit → JMS commit |
-| Cùng eventId nhưng payload khác vẫn ACK là duplicate | Che dữ liệu sai hoặc bug producer | So sánh signature/version, quarantine/alert |
-| Dùng một eventId chung cho mọi sự kiện của `orderId` | `OrderCreated` và `OrderPaid` bị gộp sai | Event ID riêng cho từng sự kiện |
-| Dùng bảng inbox chung chỉ unique eventId cho mọi consumer | Fan-out hợp lệ bị ngăn ở consumer thứ hai | Khóa `(consumer_name,event_id)` |
-| Tin Artemis duplicate cache ngăn mọi duplicate mãi mãi | Cache có giới hạn, khác consumer redelivery và DB | Broker dedup bổ sung + durable inbox |
-| Dùng in-memory Set để chống lặp giữa nhiều JVM | Process restart và nhiều replica không chia sẻ trạng thái | Store chung bền vững, DB unique constraint |
-| Coi inbox bảo vệ HTTP payment gateway | Side effect ngoài DB không atomic với inbox | API idempotency key, outbox/saga và đối soát |
-| Xóa inbox trước khi replay DLQ lịch sử | Bản cũ trở thành mới, gây side effect lại | Retention phù hợp replay horizon, giữ business unique keys |
+| Using `JMSMessageID` as unique business ID | Resending via `send()` can yield a new provider ID | Event ID generated/persisted durably at source |
+| Generating a new UUID on every retry | Same event looks like two legitimate events | Keep ID from outbox/source record |
+| `if (!exists) insert` without UNIQUE | Two concurrent consumers can both see it absent | Unique constraint + atomic INSERT/ON CONFLICT |
+| Committing inbox first, then processing | Crash between the two steps loses work | Inbox and business write in same DB transaction |
+| ACKing JMS before DB commit | Crash loses redelivery for unfinished work | DB commit → JMS commit |
+| Same eventId with different payload still ACKed as duplicate | Hides corrupted data or producer bugs | Compare signature/version, quarantine/alert |
+| Sharing one eventId across all events of an `orderId` | `OrderCreated` and `OrderPaid` wrongly merged | Separate event ID per event |
+| Using one shared inbox table unique only on `eventId` across all consumers | Legitimate fan-out blocked at second consumer | Key `(consumer_name,event_id)` |
+| Trusting Artemis duplicate cache to block all duplicates forever | Cache is finite; distinct from consumer redelivery and DB | Complementary broker dedup + durable inbox |
+| Using an in-memory Set to deduplicate across multiple JVMs | Process restarts and replicas do not share state | Shared durable store, DB unique constraint |
+| Assuming inbox protects an HTTP payment gateway | Side effects outside DB are not atomic with inbox | API idempotency key, outbox/saga, and reconciliation |
+| Deleting inbox before replaying historical DLQ | Old records look new, re-triggering side effects | Retention covering replay horizon; preserve business unique keys |
 
-## 10. Bài tập thực hành có tiêu chí đánh giá
+## 10. Practice exercises with evaluation criteria
 
-### Bài tập A — Phân biệt JMSMessageID và eventId
+### Exercise A — Distinguishing JMSMessageID and eventId
 
-Producer gửi hai lần `PaymentRequested(eventId=evt-A)`; mỗi lần gọi một `send()` mới. Hỏi: hai `JMSMessageID` có bắt buộc giống nhau không? Inbox nên dùng khóa nào? Nếu lần thứ hai dùng `eventId=evt-B` cho cùng payment, điều gì vẫn có thể bảo vệ?
+A producer sends `PaymentRequested(eventId=evt-A)` twice, each time calling a new `send()`. Question: must the two `JMSMessageID`s be identical? What key should the inbox use? If the second send uses `eventId=evt-B` for the same payment, what can still protect against double charging?
 
-**Hướng giải:** JMSMessageID có thể khác; inbox theo `(consumer_name, eventId)`. Nếu event ID đổi sai, ràng buộc nghiệp vụ `payment_id` hoặc gateway idempotency key giúp ngăn tác động lặp.
+**Solution outline:** `JMSMessageID` may differ; inbox keys on `(consumer_name, eventId)`. If the event ID changes erroneously, the business constraint on `payment_id` or a gateway idempotency key prevents duplicate effects.
 
-### Bài tập B — Hai worker tranh cùng event ID
+### Exercise B — Two workers racing on the same event ID
 
-Mở hai tiến trình `receive`, sau đó gửi hai message riêng có cùng `eventId` và payload. Quan sát hai worker cạnh tranh claim trong bảng `processed_messages`.
+Open two `receive` processes, then send two separate messages with the same `eventId` and payload. Observe both workers competing to claim inside `processed_messages`.
 
-**Yêu cầu:** Chứng minh có đúng một dòng inbox và một payment; giải thích vì sao việc `SELECT` trước `INSERT` không thay unique constraint.
+**Requirement:** Prove there is exactly one inbox row and one payment; explain why `SELECT` before `INSERT` cannot replace the unique constraint.
 
-**Hướng giải:** Unique constraint phân xử concurrent insert; một transaction làm side effect, bản còn lại chỉ ACK sau khi đối chiếu signature.
+**Solution outline:** The unique constraint arbitrates concurrent inserts; one transaction performs the side effect, while the other merely ACKs after verifying the signature.
 
-### Bài tập C — Crash giữa DB commit và JMS ACK
+### Exercise C — Crash between DB commit and JMS ACK
 
-Chạy `send evt-pay-200 pay-200 50000`, rồi chạy một `receive` với `FAIL_AFTER_DB_COMMIT=true`. Tắt cờ và chạy `receive` lại.
+Run `send evt-pay-200 pay-200 50000`, then run `receive` with `FAIL_AFTER_DB_COMMIT=true`. Unset the flag and run `receive` again.
 
-**Yêu cầu:** Quan sát cùng event được delivery lại nhưng bảng `payments` không tăng số dòng; giải thích thứ tự DB/JMS commit.
+**Requirement:** Observe that the same event is redelivered yet the `payments` table row count does not grow; explain the DB/JMS commit order.
 
-**Hướng giải:** Lần đầu DB đã ghi inbox/payment, JMS chưa ACK và rollback; lần sau đọc inbox nên bỏ qua side effect và commit JMS.
+**Solution outline:** The first run wrote inbox/payment to the DB while JMS stayed unACKed and rolled back; the second run reads the inbox, skips the side effect, and commits JMS.
 
-### Bài tập D — ID collision có payload khác
+### Exercise D — ID collision with different payload
 
-Gửi `evt-pay-300` với `pay-300 10000` và xử lý thành công; sau đó gửi lại **cùng eventId** nhưng số tiền `20000`.
+Send `evt-pay-300` with `pay-300 10000` and let it succeed; then send the **same eventId** with amount `20000`.
 
-**Yêu cầu:** Message thứ hai có nên được ACK như duplicate hợp lệ không? Phải quan sát gì trên DLQ/metric?
+**Requirement:** Should the second message be ACKed as a valid duplicate? What should be observed in DLQ/metrics?
 
-**Hướng giải:** Không. Signature không khớp, báo xung đột dữ liệu; rollback, đến giới hạn retry sẽ vào DLQ hoặc route quarantine theo policy.
+**Solution outline:** No. Signature mismatch triggers a data-conflict error; rollback leads to DLQ or quarantine per policy once retries are exhausted.
 
-### Bài tập E — Broker cache và inbox khác nhau
+### Exercise E — Differences between broker cache and inbox
 
-Gửi hai lần với `send-broker-dedup`, sau đó cố ý tắt/clear/điều chỉnh cache chỉ trong môi trường demo rồi lặp lại. So sánh số message enqueue và số dòng `payments`.
+Send twice using `send-broker-dedup`, then intentionally disable/clear/adjust the cache in the demo environment only and repeat. Compare enqueued message counts and `payments` row counts.
 
-**Hướng giải:** Broker cache có thể lọc tại ingress trong cửa sổ hoạt động nhưng có thể không nhận ra bản gửi rất muộn/ngoài cache; inbox DB vẫn bảo vệ effect nếu còn record.
+**Solution outline:** The broker cache can filter at ingress within its active window but may miss very late/out-of-cache sends; the DB inbox still protects effects as long as its record remains.
 
-### Bài tập F — Fan-out nhiều consumer độc lập
+### Exercise F — Multi-consumer independent fan-out
 
-Một `OrderCreated(eventId=evt-order-001)` được gửi tới Billing và Analytics bằng hai subscription queue. Hỏi unique key của inbox mỗi nhóm nên là gì? Có được dùng một bảng chung chỉ unique `eventId` không?
+An `OrderCreated(eventId=evt-order-001)` is sent to Billing and Analytics via two subscription queues. What should each group's inbox unique key be? Can a single shared table unique only on `eventId` be used?
 
-**Hướng giải:** Mỗi nhóm có khóa `(consumer_name,eventId)` hoặc bảng riêng; mỗi nhóm xử lý một lần độc lập.
+**Solution outline:** Each group uses key `(consumer_name,eventId)` or a separate table; each group processes once independently.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-1. Apache ActiveMQ Artemis — [Duplicate Message Detection](https://artemis.apache.org/components/artemis/documentation/latest/duplicate-detection.html): `_AMQ_DUPL_ID`, cache theo address, dung lượng và persistence, behavior trong transaction.
-2. Jakarta Messaging — [Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): provider-generated `JMSMessageID`, duplicate delivery, acknowledgment và transaction.
-3. PostgreSQL — [INSERT ... ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): unique constraint và hành vi nguyên tử khi nhiều transaction cùng insert.
-4. PostgreSQL — [Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): concurrent writes và điều kiện retry transaction.
-5. Apache ActiveMQ Artemis — [Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): delay, số lần thử và DLQ.
-6. Apache ActiveMQ Classic — [Redelivery Policy](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): hành vi redelivery và DLQ trên Classic.
+1. Apache ActiveMQ Artemis — [Duplicate Message Detection](https://artemis.apache.org/components/artemis/documentation/latest/duplicate-detection.html): `_AMQ_DUPL_ID`, per-address cache, sizing and persistence, transaction behavior.
+2. Jakarta Messaging — [Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): provider-generated `JMSMessageID`, duplicate delivery, acknowledgment, and transactions.
+3. PostgreSQL — [INSERT ... ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): unique constraints and atomic behavior under concurrent inserts.
+4. PostgreSQL — [Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): concurrent writes and transaction retry conditions.
+5. Apache ActiveMQ Artemis — [Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): delays, delivery attempts, and DLQ.
+6. Apache ActiveMQ Classic — [Redelivery Policy](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): redelivery and DLQ behavior on Classic.
 
-> **Kết luận:** Một message có thể được gửi hoặc giao nhiều lần mà vẫn biểu diễn **một sự kiện nghiệp vụ**. Định danh duy nhất để chống xử lý trùng phải được tạo **một lần tại nguồn và giữ ổn định qua retry**; consumer phải lưu định danh với side effect trong **cùng DB transaction**, sau đó mới ACK/commit JMS. Cache duplicate của Artemis giảm số bản được route, nhưng không thay thế durable inbox, business unique constraint và idempotency của hệ thống ngoài JMS.
+> **Conclusion:** A message can be sent or delivered multiple times while still representing **one business event**. The unique identifier used to prevent duplicate processing must be generated **once at the source and kept stable across retries**; the consumer must store that identifier together with the side effect in the **same DB transaction**, and only then ACK/commit JMS. Artemis's duplicate cache reduces routed copies, but does not replace a durable inbox, business unique constraints, and idempotency for systems outside JMS.

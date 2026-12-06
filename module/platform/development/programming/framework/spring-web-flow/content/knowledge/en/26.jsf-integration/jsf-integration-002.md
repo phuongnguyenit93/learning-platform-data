@@ -1,22 +1,22 @@
-# Kiểm tra phiên bản Faces, Servlet và thư viện thành phần khi tích hợp Spring Web Flow
+# Checking Faces, Servlet, and Component Library Versions for Spring Web Flow Integration
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một ứng dụng sử dụng **Spring Web Flow (SWF)** cùng **Jakarta Faces / JavaServer Faces (JSF)** cần các thành phần ở nhiều tầng hoạt động tương thích: Spring Framework, `spring-webflow`, `spring-faces`, Faces API, Faces implementation, Servlet container và thư viện UI như PrimeFaces hoặc OmniFaces. Các tầng này cùng tham gia xử lý biểu mẫu nhiều bước, từ lúc render `view-state` cho đến khi người dùng phát sinh event, JSF chuyển đổi và xác thực giá trị, Web Flow chọn `transition`, rồi quay lại một view hoặc kết thúc flow.
+An application using **Spring Web Flow (SWF)** together with **Jakarta Faces / JavaServer Faces (JSF)** requires components across multiple layers to work compatibly: Spring Framework, `spring-webflow`, `spring-faces`, the Faces API, the Faces implementation, the Servlet container, and UI libraries such as PrimeFaces or OmniFaces. These layers collaborate to process multi-step forms, from rendering a `view-state` to the user firing an event, JSF converting and validating values, Web Flow selecting a `transition`, and returning to a view or ending the flow.
 
-Ví dụ, màn chọn lịch hẹn dùng `<h:form>`, `<h:inputText>`, `<h:commandButton>` và thành phần lịch của một UI library. Ứng dụng có thể **biên dịch thành công** nhưng thất bại lúc khởi động nếu các API `javax.faces.*` và `jakarta.faces.*` lẫn nhau; cũng có thể khởi động được nhưng lỗi khi Ajax render hoặc khôi phục JSF view state do component library không tương thích.
+For example, an appointment scheduling screen uses `<h:form>`, `<h:inputText>`, `<h:commandButton>`, and a calendar component from a UI library. The application may **compile successfully** yet fail at startup if `javax.faces.*` and `jakarta.faces.*` APIs are mixed; it may also start up yet fail during Ajax rendering or JSF view state restoration due to an incompatible component library.
 
-Bài thuộc chương **Tích hợp JSF**, tập trung vào việc **kiểm tra phiên bản Faces, Servlet và thư viện thành phần** trước khi cấu hình hoặc nâng cấp một ứng dụng Spring Web Flow. Nội dung hướng dẫn xác định stack hiện tại, đối chiếu yêu cầu phiên bản, phân tích dependency và xác minh hoạt động của một flow có giao diện JSF.
+This lesson belongs to the **JSF Integration** chapter and focuses on **checking Faces, Servlet, and component library versions** before configuring or upgrading a Spring Web Flow application. It guides you through identifying the current stack, cross-checking version requirements, analyzing dependencies, and verifying a flow with a JSF UI.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Faces specification/API**, **Faces implementation**, **Spring Faces integration**, **Servlet API/container** và **component library**.
-2. Đọc ma trận tương thích cơ bản của Spring Web Flow 2.5, 3.0, 4.0 với JSF/Jakarta Faces và môi trường Java/Servlet.
-3. Xác minh phiên bản được khai báo, phiên bản dependency được giải quyết, các JAR được đóng gói và thành phần thực sự chạy.
-4. Phát hiện lỗi `javax.*`/`jakarta.*`, trùng implementation, thiếu CDI/EL và lệch phiên bản thư viện UI.
-5. Thiết kế bài smoke test cho render Facelets, chuyển đổi dữ liệu, JSF validation, điều hướng SWF, Ajax và session/view-state recovery.
+1. Distinguish **Faces specification/API**, **Faces implementation**, **Spring Faces integration**, **Servlet API/container**, and **component library**.
+2. Read the baseline compatibility matrix for Spring Web Flow 2.5, 3.0, and 4.0 with JSF/Jakarta Faces and Java/Servlet environments.
+3. Verify declared versions, resolved dependency versions, packaged JARs, and what actually runs at runtime.
+4. Detect `javax.*`/`jakarta.*` mismatches, duplicate implementations, missing CDI/EL, and UI library version mismatches.
+5. Design smoke tests for Facelets rendering, data conversion, JSF validation, SWF navigation, Ajax, and session/view-state recovery.
 
-## 2. Phân rã stack: cùng gọi là “JSF” nhưng không phải một thư viện
+## 2. Decomposing the stack: all called "JSF", but not a single library
 
 ```mermaid
 flowchart TB
@@ -26,93 +26,93 @@ flowchart TB
     SWF --> SF["Spring Faces: JSF view factory, context listener, adapter"]
     SF --> JSF["Jakarta Faces API + implementation"]
     JSF --> UI["Facelets XHTML, h:/f:/ui:, component library"]
-    JSF --> EL["Jakarta EL + CDI + validation (theo tính năng)"]
+    JSF --> EL["Jakarta EL + CDI + validation (feature-dependent)"]
     UI --> U
 ```
 
-| Thành phần | Chức năng | Ví dụ cần kiểm kê |
+| Component | Function | Examples to inventory |
 |---|---|---|
-| **Spring Web Flow** | Quản lý flow execution, state, event, transition, subflow và scope. | `org.springframework.webflow:spring-webflow`, version 3.x/4.x. |
-| **Spring Faces integration** | Kết nối JSF lifecycle/view với Web Flow và Spring MVC. | `org.springframework.webflow:spring-faces`, cùng dòng version với Web Flow. |
-| **Faces API** | Tập interface, annotations, lifecycle và component contract theo specification. | `jakarta.faces-api` hoặc API do server cung cấp. |
-| **Faces implementation** | Mã runtime thực thi spec và render các thành phần. | Mojarra hoặc Apache MyFaces (tùy môi trường). |
-| **Servlet API/container** | HTTP request/session, servlet/filter, classloader và tài nguyên web. | Servlet 6.0 với Tomcat 10.1; Servlet 6.1 với Tomcat 11. |
-| **EL/CDI/Validation** | Phân giải `#{...}`, quản lý bean/context và validation. | Jakarta EL, CDI, Bean Validation provider khi cần. |
-| **UI component library** | Cung cấp component mở rộng, theme, resource bundle và Ajax client. | PrimeFaces, OmniFaces, BootsFaces hoặc thư viện nội bộ. |
-| **Facelets/view resources** | Định nghĩa template và cách compose component tree. | `*.xhtml`, `ui:composition`, `faces-config.xml`, JavaScript/CSS. |
+| **Spring Web Flow** | Manages flow execution, states, events, transitions, subflows, and scopes. | `org.springframework.webflow:spring-webflow`, version 3.x/4.x. |
+| **Spring Faces integration** | Connects the JSF lifecycle/views with Web Flow and Spring MVC. | `org.springframework.webflow:spring-faces`, same release line as Web Flow. |
+| **Faces API** | Interfaces, annotations, lifecycle, and component contracts defined by the specification. | `jakarta.faces-api` or server-provided API. |
+| **Faces implementation** | Runtime code implementing the spec and rendering components. | Mojarra or Apache MyFaces (depending on environment). |
+| **Servlet API/container** | HTTP requests/sessions, servlets/filters, classloaders, and web resources. | Servlet 6.0 with Tomcat 10.1; Servlet 6.1 with Tomcat 11. |
+| **EL/CDI/Validation** | Evaluates `#{...}`, manages beans/contexts, and performs validation. | Jakarta EL, CDI, Bean Validation provider when needed. |
+| **UI component library** | Provides extended components, themes, resource bundles, and Ajax clients. | PrimeFaces, OmniFaces, BootsFaces, or internal libraries. |
+| **Facelets/view resources** | Defines templates and how the component tree is composed. | `*.xhtml`, `ui:composition`, `faces-config.xml`, JavaScript/CSS. |
 
-**Không đồng nhất Faces API với Faces implementation.** Ứng dụng có thể compile vì có `jakarta.faces-api` nhưng khi deploy lên Tomcat vẫn thiếu bộ triển khai Faces để xây component tree và xử lý lifecycle. Ngược lại, một application server có sẵn Faces implementation; đóng gói thêm implementation khác trong WAR có thể sinh xung đột classloader hoặc khởi tạo hai bộ factory.
+**Do not equate the Faces API with the Faces implementation.** An application may compile because `jakarta.faces-api` is present, yet when deployed to Tomcat still lack a Faces implementation to build the component tree and execute the lifecycle. Conversely, an application server may ship with a built-in Faces implementation; packaging another implementation inside the WAR can cause classloader conflicts or initialize two sets of factories.
 
-Spring Faces là cầu nối dành riêng cho tích hợp SWF/JSF; sự hiện diện của `spring-webflow` **không tự chứng minh** project đã cài đặt đầy đủ `spring-faces` hoặc đang sử dụng đúng JSF adapter.
+Spring Faces is a bridge dedicated to SWF/JSF integration; the presence of `spring-webflow` **does not by itself prove** that the project has properly installed `spring-faces` or is using the right JSF adapter.
 
-## 3. Baseline được công bố cho các thế hệ Spring Web Flow
+## 3. Published baselines for Spring Web Flow generations
 
-Bảng sau chỉ nêu **yêu cầu nền tảng chính thức đáng chú ý** và sự liên hệ với các công nghệ liên quan. Nó **không** xác nhận mọi bản vá của các sản phẩm bên thứ ba đều tương thích với nhau.
+The following table states only **notable official baseline requirements** and their relationship to adjacent technologies. It does **not** certify that every patch release of third-party products is mutually compatible.
 
-| Dòng SWF | Java và Spring | Yêu cầu Faces khi dùng JSF | Servlet/container cần xét |
+| SWF Line | Java and Spring | Faces requirement when using JSF | Servlet/container to consider |
 |---|---|---|---|
-| **SWF 2.5.x** | Mốc nâng cấp lên Spring Framework 5, Java 8 trở lên. | **JSF 2.2 trở lên** theo tài liệu SWF 2.5. | Dòng Spring 5 có baseline Servlet 3.1; các ứng dụng thế hệ này thường dùng API `javax.servlet.*`. |
-| **SWF 3.0.x** | **Java 17+**, **Spring Framework 6.0+** theo reference 3.0. | **Jakarta Faces (JSF) 4.0+**. | Cần stack Servlet/Jakarta tương thích với Spring 6 và Faces 4; ví dụ một ứng viên là Tomcat 10.1 với Servlet 6.0. |
-| **SWF 4.0.x** | **Java 17+**, **Spring Framework 7.0 baseline**. | **Jakarta Faces (JSF) 4.1+**. | Reference 4.0 yêu cầu **Servlet 6.1**; ví dụ container phù hợp baseline là Tomcat 11. |
+| **SWF 2.5.x** | Upgraded baseline to Spring Framework 5, Java 8 or higher. | **JSF 2.2 or higher** per SWF 2.5 documentation. | The Spring 5 line has a Servlet 3.1 baseline; applications of this generation typically use `javax.servlet.*` APIs. |
+| **SWF 3.0.x** | **Java 17+**, **Spring Framework 6.0+** per 3.0 reference. | **Jakarta Faces (JSF) 4.0+**. | Requires a Servlet/Jakarta stack compatible with Spring 6 and Faces 4; e.g., one candidate is Tomcat 10.1 with Servlet 6.0. |
+| **SWF 4.0.x** | **Java 17+**, **Spring Framework 7.0 baseline**. | **Jakarta Faces (JSF) 4.1+**. | Reference 4.0 requires **Servlet 6.1**; an example container meeting this baseline is Tomcat 11. |
 
-Nguồn đối chiếu: [SWF 2.5 Reference](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/whatsnew.html), [SWF 3.0 Reference](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/), [SWF 4.0 Reference](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/).
+Reference sources: [SWF 2.5 Reference](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/whatsnew.html), [SWF 3.0 Reference](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/), [SWF 4.0 Reference](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/).
 
-Hai lưu ý quan trọng:
+Two important caveats:
 
-- “JSF 2.2 trở lên” trong tài liệu **SWF 2.5** được viết ở thế hệ thư viện cũ; không thể suy luận rằng bản SWF 2.5 tự động chạy được với Faces 4 chỉ từ phép so sánh số version. Sự chuyển namespace `javax.*` sang `jakarta.*` làm thay đổi API và binary compatibility.
-- “SWF 3.0 yêu cầu Spring 6.0 hoặc cao hơn” là phát biểu baseline của tài liệu 3.0. Khi nhắm Spring Framework 7, cần kiểm tra **dòng SWF được hỗ trợ** và bản vá thực tế; SWF 4.0 là dòng có baseline Spring 7 được công bố.
+- "JSF 2.2 or higher" in the **SWF 2.5** docs was written for an older library generation; you cannot infer from version-number comparison alone that SWF 2.5 automatically runs with Faces 4. The `javax.*` to `jakarta.*` namespace transition changes API and binary compatibility.
+- "SWF 3.0 requires Spring 6.0 or higher" is the baseline statement of the 3.0 documentation. When targeting Spring Framework 7, check the **supported SWF line** and actual patch releases; SWF 4.0 is the line with a published Spring 7 baseline.
 
-### 3.1. Servlet container không cung cấp mọi thứ của Jakarta EE
+### 3.1. A Servlet container does not provide everything in Jakarta EE
 
-Theo bảng phiên bản của Apache Tomcat:
+According to the Apache Tomcat version table:
 
-| Tomcat | Servlet | Jakarta Pages/JSP | EL | Java tối thiểu của container | Điều cần nhớ |
+| Tomcat | Servlet | Jakarta Pages/JSP | EL | Minimum container Java | Key point to remember |
 |---|---|---|---|---|---|
-| **Tomcat 9.0.x** | Servlet 4.0 | JSP 2.3 | EL 3.0 | Java 8 | Nền Java EE/`javax.servlet.*`. |
-| **Tomcat 10.1.x** | Servlet 6.0 | Jakarta Pages 3.1 | EL 5.0 | Java 11 | Dòng Jakarta EE 10 web stack; khi dùng SWF 3/Jakarta Faces 4, Java của app phải đạt baseline **Java 17+**. |
-| **Tomcat 11.0.x** | Servlet 6.1 | Jakarta Pages 4.0 | EL 6.0 | Java 17 | Dòng web stack Jakarta EE 11, phù hợp điều kiện Servlet 6.1 của SWF 4. |
+| **Tomcat 9.0.x** | Servlet 4.0 | JSP 2.3 | EL 3.0 | Java 8 | Java EE/`javax.servlet.*` foundation. |
+| **Tomcat 10.1.x** | Servlet 6.0 | Jakarta Pages 3.1 | EL 5.0 | Java 11 | Jakarta EE 10 web stack line; when using SWF 3/Jakarta Faces 4, app Java must meet the **Java 17+** baseline. |
+| **Tomcat 11.0.x** | Servlet 6.1 | Jakarta Pages 4.0 | EL 6.0 | Java 17 | Jakarta EE 11 web stack line, satisfying SWF 4's Servlet 6.1 requirement. |
 
-Tomcat là **Servlet container**, không phải một Jakarta EE application server đầy đủ. Do đó Tomcat có Servlet/JSP/EL nhưng không thể giả định đã tích hợp sẵn JSF implementation, CDI container và tất cả tính năng Bean Validation. Với Mojarra hoặc MyFaces, kiểm tra riêng những runtime khác còn thiếu và cách đóng gói chúng.
+Tomcat is a **Servlet container**, not a full Jakarta EE application server. Therefore Tomcat includes Servlet/JSP/EL, but you cannot assume it bundles a JSF implementation, a CDI container, or all Bean Validation features. With Mojarra or MyFaces, check separately for missing companion runtimes and how they are packaged.
 
-Trên WildFly, Open Liberty, Payara hoặc application server tương tự, một số API/implementation có thể đã được server cung cấp. Khi đó phải đối chiếu tính năng server đang bật, classloader policy và phiên bản thực tế; không copy toàn bộ dependency từ ví dụ dùng Tomcat vào WAR một cách máy móc.
+On WildFly, Open Liberty, Payara, or similar application servers, some APIs/implementations may already be provided by the server. In that case, cross-check enabled server features, classloader policies, and actual versions; do not mechanically copy all dependencies from a Tomcat example into your WAR.
 
-Nguồn: [Apache Tomcat — Which Version](https://tomcat.apache.org/whichversion).
+Source: [Apache Tomcat — Which Version](https://tomcat.apache.org/whichversion).
 
-### 3.2. Yêu cầu Faces implementation cũng phải được kiểm tra
+### 3.2. Faces implementation requirements must also be checked
 
-Ví dụ **Eclipse Mojarra 4.0** công bố các yêu cầu runtime như Jakarta Servlet 6.0, EL 5.0 và CDI 4.0; **Mojarra 4.1** yêu cầu Java 17, Jakarta Servlet 6.1, EL 6.0 và CDI 4.1. Một số thư viện hỗ trợ, như WebSocket/JSON Processing/Bean Validation, chỉ cần khi các tính năng tương ứng được sử dụng; không nên coi tất cả đều là bắt buộc trong mọi ứng dụng.
+For example, **Eclipse Mojarra 4.0** publishes runtime requirements such as Jakarta Servlet 6.0, EL 5.0, and CDI 4.0; **Mojarra 4.1** requires Java 17, Jakarta Servlet 6.1, EL 6.0, and CDI 4.1. Some supporting libraries, such as WebSocket/JSON Processing/Bean Validation, are only needed when the corresponding features are used; do not assume all of them are mandatory in every application.
 
-**Mojarra không phải tên thay thế cho spec.** Faces 4.1 là mức specification; Mojarra 4.1 là một bộ triển khai. Nếu dùng Apache MyFaces, phải kiểm tra **release notes và support matrix của MyFaces**, không áp dụng nguyên xi bảng dependency riêng của Mojarra.
+**Mojarra is not another name for the spec.** Faces 4.1 is a specification level; Mojarra 4.1 is one implementation. If you use Apache MyFaces, check **MyFaces' release notes and support matrix** rather than applying Mojarra's dependency table verbatim.
 
-Nguồn: [Mojarra runtime requirements](https://eclipse-ee4j.github.io/mojarra/), [Mojarra 4.1](https://github.com/eclipse-ee4j/mojarra), [Jakarta Faces 4.1](https://jakarta.ee/specifications/faces/4.1/).
+Sources: [Mojarra runtime requirements](https://eclipse-ee4j.github.io/mojarra/), [Mojarra 4.1](https://github.com/eclipse-ee4j/mojarra), [Jakarta Faces 4.1](https://jakarta.ee/specifications/faces/4.1/).
 
-## 4. Nắm rõ bước chuyển `javax.faces` sang `jakarta.faces`
+## 4. Understanding the `javax.faces` to `jakarta.faces` transition
 
-Thay đổi lớn nhất giữa JSF thế hệ Java EE và Jakarta EE hiện đại là **namespace**. Ví dụ:
+The biggest change between Java EE-era JSF and modern Jakarta EE JSF is the **namespace**. For example:
 
 ```java
-// Ứng dụng cũ dùng JSF 2.x:
+// Legacy application using JSF 2.x:
 import javax.faces.context.FacesContext;
 import javax.faces.component.UIComponent;
 import javax.servlet.http.HttpServletRequest;
 
-// Stack Jakarta Faces 4.x + Servlet hiện đại:
+// Modern Jakarta Faces 4.x + Servlet stack:
 import jakarta.faces.context.FacesContext;
 import jakarta.faces.component.UIComponent;
 import jakarta.servlet.http.HttpServletRequest;
 ```
 
-Cả hai nhóm có thể có tên class giống nhau nhưng **khác binary type**. Một custom converter được compile để implement interface `javax.faces.convert.Converter` không tự trở thành converter hợp lệ cho `jakarta.faces.convert.Converter`.
+Both groups may share identical class names yet are **different binary types**. A custom converter compiled to implement `javax.faces.convert.Converter` does not automatically become a valid converter for `jakarta.faces.convert.Converter`.
 
-Khi kiểm kê, phân loại ít nhất:
+When taking inventory, classify at least:
 
 1. **Java imports**: `javax.faces.*`/`jakarta.faces.*`, `javax.servlet.*`/`jakarta.servlet.*`, `javax.validation.*`/`jakarta.validation.*`.
-2. **Dependency**: API/implementation thuộc thời Java EE hay Jakarta EE, gồm các dependency kéo gián tiếp bởi component library.
-3. **View config**: `web.xml`, `faces-config.xml`, context-param, taglib URI và EL namespace trong Facelets.
-4. **Runtime**: server cung cấp API nào; WAR chứa API/implementation nào; có classloader override không.
-5. **Custom extension**: `Converter`, `Validator`, `PhaseListener`, `ExceptionHandler`, `ResourceHandler`, custom JSF component/renderer và JavaScript assets.
+2. **Dependencies**: Whether APIs/implementations belong to the Java EE or Jakarta EE era, including transitive dependencies pulled in by component libraries.
+3. **View config**: `web.xml`, `faces-config.xml`, context-params, taglib URIs, and EL namespaces in Facelets.
+4. **Runtime**: Which APIs the server provides; which APIs/implementations the WAR contains; whether any classloader overrides exist.
+5. **Custom extensions**: `Converter`, `Validator`, `PhaseListener`, `ExceptionHandler`, `ResourceHandler`, custom JSF components/renderers, and JavaScript assets.
 
-Với Facelets hiện đại, namespace có thể khai báo như sau:
+With modern Facelets, namespaces can be declared as follows:
 
 ```xhtml
 <html xmlns="http://www.w3.org/1999/xhtml"
@@ -121,84 +121,84 @@ Với Facelets hiện đại, namespace có thể khai báo như sau:
       xmlns:ui="jakarta.faces.facelets">
     <h:head />
     <h:body>
-        <h:outputText value="Kiểm tra Faces đang hoạt động" />
+        <h:outputText value="Checking that Faces is working" />
     </h:body>
 </html>
 ```
 
-Đây là ví dụ cho stack Jakarta Faces 4.x. Những dự án JSF 2.x thường dùng URI có dạng `http://xmlns.jcp.org/jsf/html` hoặc URI cũ hơn; việc URI cũ còn được thư viện hỗ trợ ra sao phụ thuộc phiên bản. Khi chuyển đổi, cần theo tài liệu của Faces implementation, không đơn thuần tìm và thay thế mọi đoạn văn bản trùng chữ `javax`.
+This is an example for the Jakarta Faces 4.x stack. JSF 2.x projects typically use URIs like `http://xmlns.jcp.org/jsf/html` or older URIs; whether legacy URIs remain supported depends on the library version. When migrating, follow your Faces implementation's documentation instead of blindly running find-and-replace on every `javax` string.
 
-### Dấu hiệu xung đột phổ biến
+### Common conflict symptoms
 
-| Hiện tượng | Nguyên nhân nghi vấn | Cách xác minh |
+| Symptom | Suspected cause | How to verify |
 |---|---|---|
-| `NoClassDefFoundError: javax/faces/...` trên Jakarta Faces 4 | Một library/custom class vẫn tham chiếu JSF đời cũ. | Đọc dependency tree và bytecode/stack trace của class lỗi. |
-| `ClassNotFoundException: jakarta/faces/...` | Không có API/implementation Jakarta Faces phù hợp hoặc classpath của server sai. | Kiểm tra WAR, server modules, log khởi tạo. |
-| `NoSuchMethodError` hoặc `ClassCastException` khi render component | API và implementation hoặc component library khác thế hệ. | Đối chiếu JAR nguồn, version thực load và compatibility matrix. |
-| Server chạy được nhưng trang lỗi `TagException`/taglib | Taglib URI hoặc thư viện view không khớp phiên bản. | Kiểm tra XHTML, thư viện Facelets và migration guide. |
-| Nhiều `FactoryFinder`/factory registration hoặc khởi động JSF thất bại | Có thể nạp hai implementation hoặc thiếu CDI/EL. | Kiểm tra classloader, WAR và log boot. |
+| `NoClassDefFoundError: javax/faces/...` on Jakarta Faces 4 | A library or custom class still references legacy JSF. | Inspect the dependency tree and the failing class's bytecode/stack trace. |
+| `ClassNotFoundException: jakarta/faces/...` | Missing compatible Jakarta Faces API/implementation or misconfigured server classpath. | Check the WAR, server modules, and startup logs. |
+| `NoSuchMethodError` or `ClassCastException` when rendering components | API and implementation or component library belong to different generations. | Cross-check source JARs, actually loaded versions, and the compatibility matrix. |
+| Server starts but pages throw `TagException`/taglib errors | Taglib URI or view library version mismatch. | Check XHTML files, Facelets libraries, and migration guides. |
+| Multiple `FactoryFinder`/factory registrations or JSF startup failure | Possibly two implementations loaded or missing CDI/EL. | Inspect classloaders, WAR contents, and boot logs. |
 
-**Không phải mọi lỗi ở trên đều chỉ có một nguyên nhân.** Bảng giúp khoanh vùng giả thuyết có thể kiểm chứng, tránh xử lý bằng cách ngẫu nhiên thay JAR.
+**Not every error above has only a single cause.** This table helps narrow down testable hypotheses instead of debugging by swapping JARs at random.
 
-## 5. Mẫu inventory theo bốn cấp chứng cứ
+## 5. Four-level evidence inventory model
 
-Một báo cáo “ứng dụng đang dùng JSF 4” là quá chung. Hãy tách:
+Reporting "the app is using JSF 4" is too vague. Separate four levels:
 
-| Cấp | Câu hỏi | Bằng chứng |
+| Level | Question | Evidence |
 |---|---|---|
-| **Declared** | File build/BOM khai báo phiên bản nào? | `pom.xml`, version catalog, `build.gradle`, BOM. |
-| **Resolved** | Tool quản lý dependency chọn phiên bản nào sau transitive resolution? | Maven dependency tree, Gradle dependencies/dependencyInsight. |
-| **Packaged** | WAR/JAR thực sự chứa JAR nào? | `WEB-INF/lib`, `BOOT-INF/lib`, artifact được deploy. |
-| **Running** | Process/server đang nạp implementation nào? | Startup logs, server features/modules, classloader evidence, image digest. |
+| **Declared** | What versions do the build file/BOM declare? | `pom.xml`, version catalogs, `build.gradle`, BOMs. |
+| **Resolved** | Which versions does the dependency manager choose after transitive resolution? | Maven dependency tree, Gradle dependencies/dependencyInsight. |
+| **Packaged** | Which JARs are actually inside the WAR/JAR? | `WEB-INF/lib`, `BOOT-INF/lib`, deployed artifact. |
+| **Running** | Which implementation is the process/server actually loading? | Startup logs, server features/modules, classloader evidence, image digest. |
 
-Không được suy ra **running = declared**. Ví dụ: POM khai báo Mojarra, nhưng WAR loại implementation theo scope `provided` và application server tải MyFaces do server cung cấp. Khi đó hành vi thực tế do runtime classpath quyết định.
+Never assume **running = declared**. For instance, a POM declares Mojarra, yet the WAR excludes the implementation with `provided` scope and the application server loads server-provided MyFaces. In that situation, actual behavior is governed by the runtime classpath.
 
-### 5.1. Bảng kiểm kê tối thiểu
+### 5.1. Minimum inventory sheet
 
-| Trường cần ghi | Ví dụ minh họa | Tại sao cần |
+| Field to record | Illustrative example | Why it is needed |
 |---|---|---|
-| Application, môi trường, thời điểm | `portal-booking / staging / 2026-11-25` | Không nhầm test với production. |
-| JDK thực chạy | `Temurin 17.x` | Xác định baseline Java, khác JDK build thì phải ghi cả hai. |
-| Spring Framework + SWF | `spring-webmvc 6.x / spring-webflow 3.x` | Xác định dòng Spring và Web Flow. |
-| Spring Faces | `spring-faces 3.x` | Kiểm tra module tích hợp có cùng dòng SWF không. |
-| Faces API | `Jakarta Faces 4.0 API` | Xác định specification. |
-| Faces implementation | `Mojarra 4.0.x` hoặc `MyFaces 4.0.x` | Xác định engine thực chạy. |
-| Servlet + container | `Tomcat 10.1.x / Servlet 6.0` | Đối chiếu yêu cầu runtime. |
-| EL/CDI/Validation | Version và nhà cung cấp | Phát hiện thiếu integration trong servlet-only container. |
-| Component library | Tên, artifact, version, classifier | Xác định compatibility với Faces API. |
-| UI templates và resources | Facelets `*.xhtml`, Ajax resources | Đánh giá độ phủ màn hình cần test. |
-| Nguồn chứng cứ | Dependency tree, WAR, startup log | Có thể kiểm tra và tái lập. |
-| Owner, trạng thái xác minh | `Verified / Resolved / Unknown` | Chỉ rõ việc còn thiếu. |
+| Application, environment, timestamp | `portal-booking / staging / 2026-11-25` | Avoids confusing test with production. |
+| Running JDK | `Temurin 17.x` | Establishes Java baseline; if different from build JDK, record both. |
+| Spring Framework + SWF | `spring-webmvc 6.x / spring-webflow 3.x` | Identifies Spring and Web Flow lines. |
+| Spring Faces | `spring-faces 3.x` | Verifies the integration module matches the SWF line. |
+| Faces API | `Jakarta Faces 4.0 API` | Identifies the specification level. |
+| Faces implementation | `Mojarra 4.0.x` or `MyFaces 4.0.x` | Identifies the actual running engine. |
+| Servlet + container | `Tomcat 10.1.x / Servlet 6.0` | Cross-checks runtime requirements. |
+| EL/CDI/Validation | Version and provider | Detects missing integration in servlet-only containers. |
+| Component library | Name, artifact, version, classifier | Establishes compatibility with the Faces API. |
+| UI templates and resources | Facelets `*.xhtml`, Ajax resources | Gauges screen coverage needing tests. |
+| Evidence sources | Dependency tree, WAR, startup log | Enables auditability and reproducibility. |
+| Owner, verification status | `Verified / Resolved / Unknown` | Highlights remaining gaps. |
 
-*Mọi giá trị ở cột ví dụ đều là dữ liệu giả định, không phải khảo sát một dự án đã có.*
+*All values in the example column are hypothetical data, not an audit of an existing project.*
 
-Dòng version hiển thị trong `pom.xml` chỉ được đánh giá **Declared**. Nếu thấy module API và implementation khác version family, đặt trạng thái **Needs investigation** thay vì kết luận ngay nguyên nhân.
+A version line shown in `pom.xml` counts only as **Declared**. If the API and implementation modules belong to different version families, mark the status as **Needs investigation** rather than jumping to a root-cause conclusion.
 
-## 6. Kiểm tra phụ thuộc bằng Maven
+## 6. Inspecting dependencies with Maven
 
-Với dự án dùng Maven, người học có thể thực hiện ở **repository của ứng dụng cần kiểm kê**:
+For Maven projects, run these commands in the **repository of the application being inventoried**:
 
 ```bash
-# Kiểm tra Java và Maven phục vụ build
+# Check Java and Maven used for the build
 java -version
 mvn -version
 
-# Tập hợp parent, BOM, profile đã áp dụng
+# Aggregate parent, BOM, and active profiles
 mvn help:effective-pom -Doutput=effective-pom.xml
 
-# Liệt kê graph dependency đã giải quyết
+# List resolved dependency graph
 mvn dependency:tree -Dverbose -DoutputFile=dependency-tree.txt
 
-# Truy các module Spring Web Flow / Spring Faces
+# Trace Spring Web Flow / Spring Faces modules
 mvn dependency:tree -Dincludes=org.springframework.webflow:*
 
-# Truy JSF implementation và library; groupId thực tế tùy sản phẩm
+# Trace JSF implementation and libraries; exact groupIds depend on products used
 mvn dependency:tree -Dincludes=jakarta.platform:*,org.glassfish:*,org.apache.myfaces.core:*,org.primefaces:*
 ```
 
-Lệnh chỉ là **hướng dẫn kiểm kê**, không phải test đã được chạy trong bài học. Với nhiều module Maven, hãy chạy tại module tạo WAR và xét reactor/profile thực tế. Một số phiên bản plugin có tùy chọn `-Dverbose` khác nhau; cần đối chiếu output và sửa filter theo dependency thực tế.
+These commands are **inventory instructions**, not tests already run in this lesson. In multi-module Maven builds, run them on the WAR-producing module and account for the actual reactor and profiles. Some plugin versions differ in `-Dverbose` behavior; inspect the output and adjust filters for your actual dependencies.
 
-Cần tìm ít nhất các dấu hiệu sau trong tree:
+Look for at least the following coordinates in the tree:
 
 ```text
 org.springframework.webflow:spring-webflow
@@ -216,113 +216,113 @@ jakarta.el:jakarta.el-api
 jakarta.validation:jakarta.validation-api
 ```
 
-Đây là **các artifact ID thường gặp để tìm kiếm**, không phải danh sách dependency bắt buộc và không bảo đảm một runtime sẽ có đúng mọi tên kể trên. Faces implementation, CDI và EL có thể do server cung cấp dưới tên module khác. Tương tự, UI library có thể được phát hành với artifact/classifier riêng cho Jakarta.
+These are **common artifact IDs to search for**, not a mandatory dependency list, nor a guarantee that every runtime uses these exact names. The Faces implementation, CDI, and EL may be supplied by the server under different module names. Similarly, UI libraries may be published with dedicated Jakarta artifacts or classifiers.
 
-Nếu Maven cho thấy Faces implementation được khai báo ở scope `provided`, hãy kiểm tra server có cung cấp phiên bản tương thích hay không. Với Tomcat, không tự động coi `provided` là hợp lý chỉ vì Tomcat đã có Servlet/EL.
+If Maven shows the Faces implementation declared with `provided` scope, verify whether the server actually supplies a compatible version. On Tomcat, do not automatically assume `provided` makes sense just because Tomcat includes Servlet and EL.
 
-### 6.1. Cách tìm dependency transitive gây xung đột
+### 6.1. Finding conflicting transitive dependencies
 
-Giả sử `primefaces` phiên bản A kéo thêm thư viện liên quan JSF đời cũ, trong khi application đã chọn Faces 4.1. Cần xác định:
+Suppose `primefaces` version A pulls in an older JSF-related library while the application targets Faces 4.1. Determine:
 
-1. Dependency cha nào kéo thư viện đó.
-2. Nó nằm trong `compile`, `runtime`, `test` hay `provided`.
-3. Phiên bản thực sự được resolver chọn khi có nhiều ràng buộc.
-4. JAR nào được đóng gói và Java package mà nó sử dụng.
-5. Có bản thư viện UI phù hợp hơn hoặc hướng loại bỏ dependency xung đột không.
+1. Which parent dependency pulls in that library.
+2. Whether it is in `compile`, `runtime`, `test`, or `provided`.
+3. Which version the resolver actually selects when multiple constraints exist.
+4. Which JAR is packaged and which Java package it uses.
+5. Whether a better UI library release exists or whether the conflicting dependency should be excluded.
 
-**Không xử lý bằng cách thêm càng nhiều phiên bản API vào classpath.** Hai thế hệ `javax.faces.*` và `jakarta.faces.*` tồn tại song song thường là dấu hiệu migration chưa hoàn chỉnh; thêm JAR có thể che lỗi lúc compile nhưng tạo lỗi tại runtime.
+**Do not fix this by adding even more API versions to the classpath.** Coexisting `javax.faces.*` and `jakarta.faces.*` generations usually indicate an incomplete migration; adding JARs may mask compile errors while causing runtime failures.
 
-## 7. Kiểm tra phụ thuộc bằng Gradle và artifact thực tế
+## 7. Inspecting dependencies with Gradle and actual artifacts
 
-Với Gradle:
+With Gradle:
 
 ```bash
-# Linux/macOS - dùng wrapper của dự án
+# Linux/macOS - use the project wrapper
 ./gradlew --version
 
-# Thống kê dependency của runtime
+# Summarize runtime dependencies
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Ai đưa spring-faces vào classpath?
+# Who brings spring-faces onto the classpath?
 ./gradlew dependencyInsight --dependency spring-faces --configuration runtimeClasspath
 
-# Ai giải quyết PrimeFaces và Jakarta Faces API?
+# Who resolves PrimeFaces and Jakarta Faces API?
 ./gradlew dependencyInsight --dependency primefaces --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency jakarta.faces --configuration runtimeClasspath
 ```
 
-Trên Windows, dùng `.\gradlew.bat`. Với WAR/enterprise app, cần bổ sung cấu hình `providedCompile`, `providedRuntime` hoặc dependency configuration tương ứng plugin; một graph `runtimeClasspath` đơn lẻ chưa chứng minh toàn bộ classpath production.
+On Windows, use `.\gradlew.bat`. For WAR/enterprise apps, also inspect `providedCompile`, `providedRuntime`, or plugin-specific dependency configurations; a single `runtimeClasspath` graph alone does not prove the full production classpath.
 
-Đọc WAR đã tạo:
+Inspecting the built WAR:
 
 ```bash
-# Kiểm tra danh mục thư viện và cấu hình bên trong WAR
+# Inspect libraries and configuration files inside the WAR
 jar tf booking.war
 
-# Quan sát MANIFEST nếu muốn nhận diện build
+# Inspect MANIFEST if you want to identify build metadata
 unzip -p booking.war META-INF/MANIFEST.MF
 ```
 
-Trong `WEB-INF/lib`, tập trung vào:
+Inside `WEB-INF/lib`, focus on:
 
-- Có bao nhiêu bộ triển khai Faces (Mojarra/MyFaces), hoặc hoàn toàn không có?
-- API Faces và implementation có tương thích và có bị server cung cấp lại không?
-- Có JAR `spring-faces` tương ứng với dòng `spring-webflow` không?
-- Có thư viện JSF cũ mang bytecode tham chiếu `javax.faces.*` không?
-- Có nhiều bản PrimeFaces/OmniFaces hoặc trùng phiên bản của chính một module không?
-- Có EL/CDI/Bean Validation implementation khi runtime cần chúng không?
+- How many Faces implementations (Mojarra/MyFaces) are present, or are there none at all?
+- Are the Faces API and implementation compatible, and are they also provided by the server?
+- Is there a `spring-faces` JAR matching the `spring-webflow` release line?
+- Are there legacy JSF libraries whose bytecode references `javax.faces.*`?
+- Are there multiple versions of PrimeFaces/OmniFaces or duplicate versions of the same module?
+- Are EL/CDI/Bean Validation implementations present when the runtime requires them?
 
-Với executable JAR, xem `BOOT-INF/lib`; với application server, khảo sát server modules và classloader. Kết quả kiểm tra JAR trên máy build phải được đối chiếu với **artifact được triển khai thật**, tránh nhầm phiên bản từ một bản build chưa phát hành.
+For executable JARs, inspect `BOOT-INF/lib`; for application servers, examine server modules and classloaders. JAR inspection results from a build machine must be cross-checked against the **actually deployed artifact** to avoid mistaking an unreleased build's version.
 
-## 8. Kiểm tra runtime: container, API và implementation
+## 8. Runtime inspection: container, API, and implementation
 
-### 8.1. Thu thập thông tin từ quá trình khởi động
+### 8.1. Collecting information from startup
 
-Với một ứng dụng đang chạy, ghi rõ:
+For a running application, record clearly:
 
-1. JVM của process application (vendor, major version, build).
-2. Container/server version và Servlet API thực tế.
-3. Faces implementation/version được bootstrap, cùng cảnh báo liên quan CDI/EL.
-4. Spring Web Flow, Spring Faces và component library được nạp.
-5. Danh sách server-provided libraries và chính sách classloader.
-6. Image/tag/digest nếu deploy bằng container; application artifact SHA/commit.
-7. Môi trường: development, CI, staging hay production, thời điểm lấy log.
+1. The application process JVM (vendor, major version, build).
+2. Container/server version and actual Servlet API.
+3. Bootstrapped Faces implementation/version, plus any CDI/EL warnings.
+4. Loaded Spring Web Flow, Spring Faces, and component libraries.
+5. List of server-provided libraries and classloader policy.
+6. Container image/tag/digest if deployed via containers; application artifact SHA/commit.
+7. Environment: development, CI, staging, or production, and timestamp of log capture.
 
-Những cách thu thập thường thấy:
+Common collection commands:
 
 ```bash
-# Java của terminal, chỉ là một manh mối; cần đối chiếu Java của process thật.
+# Terminal Java version, only a clue; must match the actual process Java.
 java -version
 
-# Tomcat được cài độc lập (chạy ở thư mục bin của installation)
+# Standalone Tomcat (run inside the installation's bin directory)
 ./version.sh
-# Windows: version.bat hoặc catalina.bat version
+# Windows: version.bat or catalina.bat version
 ```
 
-Không coi `java -version` trên laptop là Java mà Tomcat đang sử dụng. Với container image, ưu tiên image digest, startup banner và process information. Với server enterprise, dùng CLI hoặc console quản trị để đọc **feature Faces/Servlet/EL/CDI đã kích hoạt**, rồi đối chiếu WAR.
+Do not assume `java -version` on a laptop is the Java that Tomcat runs with. For container images, prefer image digests, startup banners, and process metadata. For enterprise servers, use the CLI or admin console to read **enabled Faces/Servlet/EL/CDI features**, then cross-check against the WAR.
 
-### 8.2. Xác minh implementation một cách có chứng cứ
+### 8.2. Evidence-based verification of the implementation
 
-Nếu log khởi động ghi Mojarra/MyFaces và version, ghi nguyên văn thông tin tương ứng vào inventory. Khi cần kiểm tra sâu hơn, có thể quan sát từ vị trí nạp class/nguồn JAR trên môi trường test; phải tách **JSF API class** và **class của implementation** vì chúng có thể đến từ hai artifact khác nhau.
+If startup logs report Mojarra/MyFaces and its version, record the verbatim details in the inventory. When deeper inspection is needed, you can check class loading locations/source JARs in a test environment; separate **JSF API classes** from **implementation classes**, because they can come from two different artifacts.
 
-Đừng chỉ dựa vào `faces-config.xml version="4.0"` hay version của dependency API: các thông số đó không chứng minh bản runtime implementation. Tương tự, `Package.getImplementationVersion()` có thể trả `null` nếu manifest thiếu metadata; kết quả đó là *không có bằng chứng*, không phải một version cụ thể.
+Do not rely solely on `faces-config.xml version="4.0"` or the API dependency version: those values do not prove the runtime implementation version. Likewise, `Package.getImplementationVersion()` can return `null` if manifest metadata is missing; that result means *no evidence*, not a specific version.
 
-## 9. Kiểm tra điểm nối Spring Web Flow – JSF
+## 9. Checking Spring Web Flow – JSF integration points
 
-Một stack dù có các phiên bản trông hợp lệ vẫn có thể tích hợp sai ở tầng request handling.
+Even a stack with seemingly valid versions can be wired incorrectly at the request-handling layer.
 
-### 9.1. Những thành phần phải xuất hiện đúng chỗ
+### 9.1. Components that must appear in the right place
 
-Trong cấu hình kiểu XML của SWF/JSF, các thành phần chính gồm:
+In an XML-style SWF/JSF configuration, the key components include:
 
-- `FlowExecutor` quản lý execution của hành trình web.
-- `FlowDefinitionRegistry` và `flow-builder-services` dành cho môi trường Faces.
-- `FlowFacesContextLifecycleListener` giữ `FacesContext` phù hợp trong Web Flow request.
-- `JsfFlowHandlerAdapter` thay cho adapter thông thường dùng trong môi trường Web Flow MVC thuần.
-- Handler cho JSF resources để phục vụ JavaScript/CSS/image mà Faces/component library tạo ra.
-- `DispatcherServlet` nhận request flow; `FacesServlet` được khai báo để bootstrap JSF theo hướng dẫn SWF.
+- `FlowExecutor` managing execution of the web journey.
+- `FlowDefinitionRegistry` and `flow-builder-services` tailored for the Faces environment.
+- `FlowFacesContextLifecycleListener` maintaining the appropriate `FacesContext` during Web Flow requests.
+- `JsfFlowHandlerAdapter` replacing the standard adapter used in plain Web Flow MVC environments.
+- A handler for JSF resources to serve JavaScript/CSS/images generated by Faces and component libraries.
+- `DispatcherServlet` receiving flow requests; `FacesServlet` declared to bootstrap JSF per the SWF guide.
 
-Ví dụ cấu hình **rút gọn**, giả định namespace Spring XML đã được khai báo ở file beans:
+**Abbreviated** configuration example, assuming Spring XML namespaces are already declared in the beans file:
 
 ```xml
 <webflow:flow-executor id="flowExecutor">
@@ -348,9 +348,9 @@ Ví dụ cấu hình **rút gọn**, giả định namespace Spring XML đã đ�
 </bean>
 ```
 
-Đây là **đoạn cấu hình học tập**, chưa gồm toàn bộ `beans`/`xsi:schemaLocation`, Spring MVC handler mapping, security và các file flow. Trong cấu hình Java, SWF có `AbstractFacesFlowConfiguration` hỗ trợ các bean và resource handler tương ứng; cần dùng đúng kiểu cấu hình của phiên bản đã chọn.
+This is a **learning snippet**, omitting full `beans`/`xsi:schemaLocation`, Spring MVC handler mapping, security, and flow files. In Java configuration, SWF provides `AbstractFacesFlowConfiguration` with matching beans and resource handler support; use the configuration style appropriate to your chosen version.
 
-Cấu hình servlet cho thế hệ Jakarta có thể chứa:
+Servlet configuration for the Jakarta generation may contain:
 
 ```xml
 <servlet>
@@ -368,85 +368,85 @@ Cấu hình servlet cho thế hệ Jakarta có thể chứa:
 </context-param>
 ```
 
-Theo reference SWF 3/4, khi flow được phục vụ qua `DispatcherServlet`, `FacesServlet` thường được khai báo để khởi tạo JSF và **không phải endpoint chính cho request flow**. Đường dẫn `/spring/*` hoặc mapping cụ thể của `DispatcherServlet` phải được kiểm tra riêng trong project.
+Per the SWF 3/4 reference, when flows are served through `DispatcherServlet`, `FacesServlet` is normally declared to initialize JSF and is **not the primary endpoint for flow requests**. The `/spring/*` path or specific `DispatcherServlet` mapping must be checked separately in the project.
 
-**Trường hợp nguy hiểm:** người quản trị thấy FacesServlet không trực tiếp nhận request flow rồi xóa nó. Việc bootstrap JSF có thể bị ảnh hưởng, làm lỗi rendering hoặc resource registration. Không xóa servlet/config chỉ dựa trên việc thấy URL flow đang chạy qua MVC.
+**Dangerous pitfall:** an administrator sees `FacesServlet` not directly receiving flow requests and deletes it. JSF bootstrapping can break, causing rendering or resource registration errors. Do not remove servlets/configs merely because flow URLs run through MVC.
 
-### 9.2. So sánh lifecycle trước khi chọn test
+### 9.2. Comparing lifecycles before choosing tests
 
-Với Spring MVC form thông thường, dữ liệu postback được Web Flow bind vào model ở `view-state`. Trong tích hợp JSF, **Faces lifecycle** còn quản lý component tree, conversion, validation, update model values và JSF action events. SWF tiếp nhận các event đó để quyết định transition.
+With regular Spring MVC forms, postback data is bound into the model by Web Flow in `view-state`. In JSF integration, the **Faces lifecycle** also manages the component tree, conversion, validation, updating model values, and JSF action events. SWF receives those events to decide transitions.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant MVC as DispatcherServlet / SWF adapter
     participant JSF as Faces lifecycle
     participant Flow as Web Flow execution
-    User->>Browser: Mở màn booking
-    Browser->>MVC: Request khởi chạy flow
-    MVC->>Flow: Khởi chạy, vào view-state
+    User->>Browser: Open booking screen
+    Browser->>MVC: Request to start flow
+    MVC->>Flow: Start flow, enter view-state
     Flow->>JSF: Render Facelets/component tree
     JSF-->>Browser: HTML, JS/CSS, view state
-    User->>Browser: Điền form và bấm Tiếp tục
-    Browser->>MVC: Postback có JSF view state + action
-    MVC->>JSF: Khôi phục view, decode, convert, validate
-    alt Lỗi chuyển kiểu hoặc validation
-        JSF-->>Browser: Render lại form và h:messages
-    else Thông tin hợp lệ
+    User->>Browser: Fill form and click Continue
+    Browser->>MVC: Postback with JSF view state + action
+    MVC->>JSF: Restore view, decode, convert, validate
+    alt Conversion or validation error
+        JSF-->>Browser: Re-render form and h:messages
+    else Valid input
         JSF->>Flow: Action outcome = next
         Flow->>Flow: transition next
-        Flow->>JSF: Render state tiếp theo
-        JSF-->>Browser: View mới hoặc response phù hợp
+        Flow->>JSF: Render next state
+        JSF-->>Browser: New view or appropriate response
     end
 ```
 
-Sơ đồ mô tả các bước chính, lược bớt những giai đoạn chi tiết của JSF lifecycle. Quy tắc điều hướng SWF có thể chứa thêm validation/action ở cấp model và kiểm tra quyền trước khi chuyển state; nếu cần xử lý nghiệp vụ nhạy cảm, không chỉ dựa vào JSF field validation.
+The diagram shows the major steps, omitting fine-grained JSF lifecycle phases. SWF navigation rules may also include model-level validation/actions and permission checks before changing state; for sensitive business operations, do not rely solely on JSF field validation.
 
-## 10. Kiểm tra thư viện thành phần: PrimeFaces, OmniFaces và extension khác
+## 10. Checking component libraries: PrimeFaces, OmniFaces, and other extensions
 
-### 10.1. “Thư viện thành phần hỗ trợ Faces 4” có nhiều nghĩa
+### 10.1. "Component library supports Faces 4" can mean several things
 
-Một phiên bản component library có thể:
+A component library version may:
 
-- Được biên dịch với đúng API `jakarta.faces.*`.
-- Hỗ trợ mức Faces specification cần thiết.
-- Chạy cùng **Mojarra** nhưng chưa được nhà phát triển xác nhận với **MyFaces**, hoặc ngược lại.
-- Có phụ thuộc runtime vào EL/CDI/Bean Validation hoặc một Jakarta specification khác.
-- Cần resource/JavaScript/stylesheet hoạt động với chính build component library.
-- Có classifier/artifact riêng dành cho Jakarta, tùy sản phẩm và dòng phát hành.
+- Be compiled against the right `jakarta.faces.*` API.
+- Support the required Faces specification level.
+- Work with **Mojarra** yet remain unverified by its maintainers on **MyFaces**, or vice versa.
+- Have runtime dependencies on EL/CDI/Bean Validation or another Jakarta specification.
+- Require resources/JavaScript/stylesheets that match the exact component library build.
+- Ship a separate Jakarta classifier/artifact depending on the product and release line.
 
-Vì vậy, mỗi dòng inventory phải bao gồm **groupId:artifactId:version[:classifier]**, nguồn version, release notes/support matrix và điểm đã test. Chỉ đọc trang marketing nói “Jakarta supported” chưa đủ để chốt với một phiên bản Faces/Servlet cụ thể.
+Therefore, each inventory row should include **groupId:artifactId:version[:classifier]**, version source, release notes/support matrix, and tested scenarios. Reading a marketing page that says "Jakarta supported" is not enough to lock down a specific Faces/Servlet combination.
 
-### 10.2. Câu hỏi cần trả lời cho từng thư viện
+### 10.2. Questions to answer for each library
 
-| Câu hỏi | Bằng chứng cần có | Hành động nếu chưa rõ |
+| Question | Required evidence | Action if unclear |
 |---|---|---|
-| Artifact có dùng đúng namespace JSF mục tiêu? | Release notes, JAR bytecode, dependency tree. | Chọn artifact/classifier tương thích hoặc đánh dấu blocker. |
-| Hỗ trợ Faces 4.0 hay 4.1? | Compatibility matrix của nhà phát hành. | Kiểm tra version cụ thể, không tự suy từ số version. |
-| Có khác biệt giữa Mojarra và MyFaces? | Tài liệu/hồ sơ lỗi/đường test được hỗ trợ. | Chạy smoke test trên implementation đang dùng. |
-| Phụ thuộc vào CDI/EL/Validation nào? | Dependency metadata và documentation. | Bổ sung runtime đúng hoặc cấu hình server feature. |
-| Resource Ajax được phục vụ qua SWF? | Network browser, `JsfResourceRequestHandler` hoặc `faces:resources`. | Kiểm tra handler, đường dẫn và security filter. |
-| Theme và file tĩnh có khớp version? | Browser network, console JS, resource names. | Nâng bundle đồng bộ, xóa cache khi test. |
-| Custom component/renderer có API cũ? | Source, bytecode, stack trace. | Migrate source và build lại theo Jakarta. |
+| Does the artifact use the target JSF namespace? | Release notes, JAR bytecode, dependency tree. | Pick the compatible artifact/classifier or mark as a blocker. |
+| Does it support Faces 4.0 or 4.1? | Vendor compatibility matrix. | Check the specific version; do not guess from version numbers. |
+| Are there differences between Mojarra and MyFaces? | Documentation, issue tracker, or supported test matrix. | Run smoke tests on the actual implementation in use. |
+| Which CDI/EL/Validation specs does it depend on? | Dependency metadata and documentation. | Add the right runtime or configure server features. |
+| Are Ajax resources served through SWF? | Browser network tab, `JsfResourceRequestHandler`, or `faces:resources`. | Check handlers, URL paths, and security filters. |
+| Do themes and static assets match the version? | Browser network, JS console, resource names. | Upgrade bundles together and clear caches during testing. |
+| Do custom components/renderers use legacy APIs? | Source code, bytecode, stack traces. | Migrate source and rebuild against Jakarta. |
 
-### 10.3. Không chỉ kiểm tra Maven version của PrimeFaces
+### 10.3. Do not check only the Maven version of PrimeFaces
 
-Đối với UI library có JavaScript và CSS, một lỗi có thể chỉ xuất hiện trên trình duyệt:
+For UI libraries with JavaScript and CSS, bugs may surface only in the browser:
 
-- Trang render được nhưng widget lịch không khởi tạo.
-- Click nút tạo Ajax request nhưng server trả HTML đầy đủ thay vì JSF partial-response.
-- Resource JS hoặc CSS trả `404` hoặc bị Spring Security filter chặn.
-- Ajax update sai client ID do JSF naming container.
-- Validation hiển thị lỗi nhưng fragment không cập nhật.
-- Session timeout làm view-state token không còn hợp lệ.
+- The page renders, yet the calendar widget fails to initialize.
+- Clicking a button triggers an Ajax request, yet the server returns full HTML instead of a JSF partial-response.
+- JS or CSS resources return `404` or are blocked by a Spring Security filter.
+- Ajax updates the wrong client ID due to a JSF naming container.
+- Validation shows errors, yet the fragment does not update.
+- Session timeout invalidates the view-state token.
 
-Để chẩn đoán, dùng **network tab**, response content type, request parameters, console errors và server logs. Lưu ý `Faces/JSF view state` và `Web Flow execution state` là **hai lớp khác nhau**: Faces quản lý component tree và state của view, còn Web Flow quản lý state của hành trình nhiều bước. Kiểm tra cả hai khi phát sinh lỗi ở request lặp lại.
+To diagnose, inspect the **network tab**, response content types, request parameters, console errors, and server logs. Remember that `Faces/JSF view state` and `Web Flow execution state` are **two distinct layers**: Faces manages the component tree and view state, while Web Flow manages the state of the multi-step journey. Check both when errors occur on repeated requests.
 
-## 11. Ví dụ mini để kiểm tra event và view
+## 11. Mini example for testing events and views
 
-Flow minh họa màn nhập email rồi đến trang review:
+A flow illustrating an email entry screen followed by a review page:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -471,7 +471,7 @@ Flow minh họa màn nhập email rồi đến trang review:
 </flow>
 ```
 
-`RegistrationForm` là một Java bean mẫu có property `email` dạng `String` và getter/setter, được lưu trong `flowScope` theo vòng đời `<var>`. View Facelets dùng EL để truy cập model:
+`RegistrationForm` is a sample JavaBean with a `String` `email` property and getter/setter, stored in `flowScope` via the `<var>` lifecycle. The Facelets view uses EL to access the model:
 
 ```xhtml
 <html xmlns="http://www.w3.org/1999/xhtml"
@@ -484,162 +484,162 @@ Flow minh họa màn nhập email rồi đến trang review:
             <h:inputText id="email"
                          value="#{registration.email}"
                          required="true"
-                         requiredMessage="Vui lòng nhập email">
+                         requiredMessage="Please enter your email">
                 <f:validateRegex pattern=".+@.+\..+" />
             </h:inputText>
 
             <h:message for="email" />
-            <h:commandButton value="Tiếp tục" action="next" />
-            <h:commandButton value="Hủy" action="cancel" immediate="true" />
+            <h:commandButton value="Continue" action="next" />
+            <h:commandButton value="Cancel" action="cancel" immediate="true" />
         </h:form>
     </h:body>
 </html>
 ```
 
-Điểm cần quan sát:
+Key observations:
 
-- `value="#{registration.email}"` là EL của JSF tham chiếu model do Web Flow quản lý.
-- `action="next"` phát event `next` để chuyển sang `review` theo định nghĩa flow.
-- `required="true"` và `<f:validateRegex>` chạy ở **Faces component lifecycle**; khi lỗi, `h:message` trình bày lỗi và người dùng thường ở lại view.
-- `immediate="true"` của nút Hủy là cơ chế JSF cho action sớm, phù hợp tình huống cần bỏ qua lỗi input để hủy. Cần kiểm thử end-to-end: SWF transition và các business action vẫn phải đáp ứng yêu cầu của hệ thống.
-- Ví dụ cố ý không khai báo `model` trên `view-state`: trong tích hợp JSF, JSF EL và component lifecycle xử lý giá trị form; cần hiểu điểm khác với cơ chế Spring MVC data binder.
-- Chức năng `review.xhtml`, cấu hình security, JSF resources, CDI/EL và Servlet mapping phải được cung cấp bởi ứng dụng thật; snippet trên là ví dụ tập trung vào **khả năng tương thích runtime và JSF event**.
+- `value="#{registration.email}"` is JSF EL referencing a model managed by Web Flow.
+- `action="next"` emits the `next` event to transition to `review` per the flow definition.
+- `required="true"` and `<f:validateRegex>` run in the **Faces component lifecycle**; on error, `h:message` displays the error and the user normally remains on the view.
+- `immediate="true"` on the Cancel button is a JSF mechanism for early action execution, suited when cancelling should bypass input validation errors. End-to-end testing is needed: SWF transitions and business actions must still satisfy system requirements.
+- The example intentionally omits `model` on `view-state`: in JSF integration, JSF EL and the component lifecycle handle form values; understand how this differs from the Spring MVC data binder mechanism.
+- `review.xhtml`, security configuration, JSF resources, CDI/EL, and Servlet mappings must be provided by a real application; the snippet above focuses on **runtime compatibility and JSF events**.
 
-Nhiều ứng dụng thật sẽ có component library thay `h:inputText` bằng widget riêng. Hãy chạy smoke test trước với JSF core components rồi thử lại với widget của thư viện. Nếu core components chạy mà widget hỏng, vùng cần điều tra chuyển từ Web Flow/Faces cơ bản sang **component library, theme và Ajax resource**.
+Many real applications replace `h:inputText` with a component library widget. Run smoke tests first with core JSF components, then test again with the library widget. If core components work while the widget fails, shift investigation from basic Web Flow/Faces to **the component library, theme, and Ajax resources**.
 
-## 12. Ma trận kiểm tra trước khi chọn một tổ hợp version
+## 12. Checklist matrix before selecting a version combination
 
-### 12.1. Mẫu ma trận
+### 12.1. Matrix template
 
-Đặt mỗi dòng tương ứng một stack mục tiêu. Ví dụ:
+Create one column per target stack. For example:
 
-| Hạng mục | Stack A: SWF 3.x | Stack B: SWF 4.x |
+| Item | Stack A: SWF 3.x | Stack B: SWF 4.x |
 |---|---|---|
 | JDK | 17+ | 17+ |
-| Spring Framework | 6.x theo baseline SWF 3 | 7.x theo baseline SWF 4 |
+| Spring Framework | 6.x per SWF 3 baseline | 7.x per SWF 4 baseline |
 | Spring Web Flow / Faces | `spring-webflow 3.x` + `spring-faces 3.x` | `spring-webflow 4.x` + `spring-faces 4.x` |
-| Faces API | Jakarta Faces 4.0+ theo SWF 3 | Jakarta Faces 4.1+ theo SWF 4 |
-| Ví dụ Faces implementation | Mojarra 4.0.x / MyFaces tương ứng | Mojarra 4.1.x / MyFaces tương ứng |
-| Servlet container ứng viên | Servlet 6.0 (ví dụ Tomcat 10.1) | Servlet 6.1 (ví dụ Tomcat 11) |
-| EL / CDI / Validator | Xác nhận theo implementation + server | Xác nhận theo implementation + server |
-| PrimeFaces/OmniFaces | Phiên bản có bằng chứng hỗ trợ Faces 4.0 và stack đã chọn | Phiên bản có bằng chứng hỗ trợ Faces 4.1 và stack đã chọn |
-| Smoke test bắt buộc | Facelets, JSF validation, event, Ajax, session | Tất cả các mục trước, cộng tác động thay đổi ở Faces 4.1/Servlet 6.1 |
+| Faces API | Jakarta Faces 4.0+ per SWF 3 | Jakarta Faces 4.1+ per SWF 4 |
+| Example Faces implementation | Mojarra 4.0.x / corresponding MyFaces | Mojarra 4.1.x / corresponding MyFaces |
+| Candidate Servlet container | Servlet 6.0 (e.g., Tomcat 10.1) | Servlet 6.1 (e.g., Tomcat 11) |
+| EL / CDI / Validator | Verify per implementation + server | Verify per implementation + server |
+| PrimeFaces/OmniFaces | Version with evidence supporting Faces 4.0 and chosen stack | Version with evidence supporting Faces 4.1 and chosen stack |
+| Mandatory smoke tests | Facelets, JSF validation, events, Ajax, session | All prior items, plus impacts of Faces 4.1/Servlet 6.1 changes |
 
-Ma trận là **khung lựa chọn**, không phải bảng xác nhận tương thích cho mọi phiên bản PrimeFaces/OmniFaces. Không đưa một phiên bản UI library vào ô “PASS” nếu chưa đối chiếu release notes của đúng artifact và chưa chạy thử.
+This matrix is a **selection framework**, not a blanket compatibility certification for every PrimeFaces/OmniFaces version. Do not mark a UI library version as "PASS" without checking the release notes for the exact artifact and running tests.
 
-### 12.2. Phân loại kết quả từng ô
+### 12.2. Classifying each cell's result
 
-Dùng một trong bốn trạng thái:
+Use one of four statuses:
 
-- **PASS:** có tài liệu tương thích và test tương ứng trên stack đã chọn.
-- **VERIFY:** có chứng cứ sơ bộ nhưng chưa kiểm tra runtime hoặc chưa biết cách đóng gói.
-- **BLOCKED:** không đạt một baseline bắt buộc hoặc lỗi tương thích đã tái hiện.
-- **NOT USED:** ứng dụng không dùng thành phần/tính năng đó, có bằng chứng xác nhận.
+- **PASS:** compatibility documentation and matching tests exist on the chosen stack.
+- **VERIFY:** preliminary evidence exists, but runtime behavior or packaging has not been verified.
+- **BLOCKED:** fails a mandatory baseline or an incompatibility error has been reproduced.
+- **NOT USED:** the application does not use that component/feature, with confirmed evidence.
 
-Ví dụ Tomcat 10.1 + SWF 4.0 là **BLOCKED ở Servlet baseline** vì Tomcat 10.1 cung cấp Servlet 6.0 trong khi SWF 4.0 yêu cầu Servlet 6.1. Nếu một ứng dụng không dùng JSF, không cần kéo Faces implementation vào chỉ để cho ma trận trông đầy đủ; nhưng bài này áp dụng cho các ứng dụng **có JSF integration**.
+For example, Tomcat 10.1 + SWF 4.0 is **BLOCKED at the Servlet baseline** because Tomcat 10.1 provides Servlet 6.0 whereas SWF 4.0 requires Servlet 6.1. If an application does not use JSF, do not pull in a Faces implementation just to make the matrix look complete; however, this lesson applies to applications **with JSF integration**.
 
-## 13. Quy trình thực hành kiểm tra trên ứng dụng thật
+## 13. Practical inspection workflow on a real application
 
-### Bước 1 — Đóng băng điểm xuất phát
+### Step 1 — Freeze the baseline
 
-Ghi **commit SHA**, build tool/version, profile, BOM, loại artifact, environment, container image digest và thời điểm thu thập. Mục đích là có thể tái lập chính kết quả đang đánh giá.
+Record the **commit SHA**, build tool/version, profiles, BOMs, artifact type, environment, container image digest, and collection timestamp. The goal is to make the exact evaluated state reproducible.
 
-### Bước 2 — Lập inventory dependency
+### Step 2 — Build the dependency inventory
 
-Lấy effective POM/dependency graph hoặc Gradle runtime graph. Đối chiếu `spring-webflow`, `spring-faces`, `spring-webmvc`, Faces API, implementation, EL, CDI, Bean Validation, PrimeFaces/OmniFaces và các JSF custom extension.
+Capture the effective POM/dependency graph or Gradle runtime graph. Cross-check `spring-webflow`, `spring-faces`, `spring-webmvc`, Faces API, implementation, EL, CDI, Bean Validation, PrimeFaces/OmniFaces, and custom JSF extensions.
 
-### Bước 3 — Xác minh artifact và server
+### Step 3 — Verify artifacts and server
 
-Mở WAR/JAR, xem JAR packaged. Thu phiên bản server/Servlet, JVM của process, các Faces/CDI features server cung cấp, startup log và source library bị nạp. Đánh dấu rõ thông tin nào mới chỉ ở mức khai báo.
+Unpack the WAR/JAR and inspect packaged JARs. Collect server/Servlet versions, process JVM, server-provided Faces/CDI features, startup logs, and loaded library sources. Clearly mark which details are only at the declared level.
 
-### Bước 4 — Phân loại namespace và classloader
+### Step 4 — Classify namespaces and classloaders
 
-Tìm `javax.faces.*`/`jakarta.faces.*`, `javax.servlet.*`/`jakarta.servlet.*`, taglib cũ và bytecode của thư viện riêng. Xử lý tình trạng API/implementation trùng hoặc thiếu.
+Search for `javax.faces.*`/`jakarta.faces.*`, `javax.servlet.*`/`jakarta.servlet.*`, legacy taglibs, and internal library bytecode. Resolve duplicate or missing APIs/implementations.
 
-### Bước 5 — Xác minh cấu hình tích hợp Web Flow
+### Step 5 — Verify Web Flow integration wiring
 
-Kiểm tra `FlowFacesContextLifecycleListener`, `faces:flow-builder-services`, `JsfFlowHandlerAdapter`, mapping `DispatcherServlet`, bootstrap `FacesServlet` và handler resources. Nhận diện bộ test đang chạy qua endpoint nào.
+Check `FlowFacesContextLifecycleListener`, `faces:flow-builder-services`, `JsfFlowHandlerAdapter`, `DispatcherServlet` mapping, `FacesServlet` bootstrap, and resource handlers. Identify which endpoints the test suite exercises.
 
-### Bước 6 — Smoke test theo từng tầng
+### Step 6 — Layer-by-layer smoke tests
 
-1. **Bootstrap:** ứng dụng khởi động, Faces implementation được nạp, không có `BeanCreationException` hoặc lỗi `FactoryFinder`.
-2. **Static Facelets:** mở một trang có `h:outputText`, `h:form`; kiểm tra response không bị thiếu EL/CDI.
-3. **Model binding và field validation:** điền email hợp lệ/sai; kiểm tra converter/validator, `h:message`, model và state.
-4. **Web Flow navigation:** gửi `next`, `back`, `cancel`; kiểm tra transition, scope và trang đích.
-5. **JSF component library:** thay bằng một widget PrimeFaces/OmniFaces đang dùng; kiểm tra CSS/JS resources và browser console.
-6. **Ajax:** chạy `f:ajax` hoặc widget Ajax; kiểm tra partial response, update target, lỗi validation và flow event.
-7. **View state/session:** refresh, back, nhiều tab, session timeout, deploy lại ứng dụng; xác nhận cách báo lỗi/khôi phục an toàn.
-8. **Bảo mật:** kiểm tra CSRF, quyền truy cập flow, POST trực tiếp và resource URLs theo cấu hình thật.
+1. **Bootstrap:** application starts, Faces implementation loads, no `BeanCreationException` or `FactoryFinder` errors.
+2. **Static Facelets:** open a page with `h:outputText` and `h:form`; verify the response does not fail from missing EL/CDI.
+3. **Model binding and field validation:** submit valid/invalid emails; verify converter/validator, `h:message`, model, and state.
+4. **Web Flow navigation:** trigger `next`, `back`, `cancel`; verify transitions, scopes, and target pages.
+5. **JSF component library:** swap in an in-use PrimeFaces/OmniFaces widget; check CSS/JS resources and browser console.
+6. **Ajax:** trigger `f:ajax` or an Ajax widget; inspect partial responses, update targets, validation errors, and flow events.
+7. **View state/session:** refresh, browser back, multiple tabs, session timeout, app redeploy; confirm safe error handling/recovery.
+8. **Security:** check CSRF, flow access permissions, direct POSTs, and resource URLs against actual configuration.
 
-### Bước 7 — Chốt ma trận
+### Step 7 — Finalize the matrix
 
-Đánh dấu từng tổ hợp `PASS`/`VERIFY`/`BLOCKED`/`NOT USED`, ghi evidence và owner cho các khoảng trống. Chỉ sau đó mới quyết định target version và phạm vi nâng cấp.
+Mark each combination `PASS`/`VERIFY`/`BLOCKED`/`NOT USED`, recording evidence and owners for gaps. Only then decide target versions and upgrade scope.
 
-## 14. Bảng lỗi thường gặp và cách lần theo nguyên nhân
+## 14. Common error table and root-cause tracing
 
-| Hiện tượng | Lớp ưu tiên kiểm tra | Đường điều tra |
+| Symptom | Priority layer to check | Investigation path |
 |---|---|---|
-| Không khởi động: thiếu `jakarta.faces.context.FacesContext` | Faces API/implementation, runtime classpath | Kiểm tra version và cách đóng gói/server module. |
-| Lỗi khởi tạo Faces factory | Faces implementation, CDI/EL, duplicate JAR | Kiểm tra startup log, provider, server classloader. |
-| SWF không render Facelets | Spring Faces, view factory, servlet mapping | Xem listener, flow builder services, adapter và view ID. |
-| JSF page render nhưng form không chuyển state | JSF action event, flow execution URL, transition | Xem postback, action outcome, flow log. |
-| Trang báo lỗi JSF tag hoặc EL | Namespace XHTML, EL, JSF spec | Đối chiếu Facelets URI, converter và JSF implementation. |
-| Component library lỗi `NoSuchMethodError` | API và UI library version | Xem release notes, JAR được nạp, artifact classifier. |
-| Ajax request báo `404` cho resources | JSF resource handler, Spring MVC/security mapping | Xem URL của file JS/CSS và `faces:resources`. |
-| Ajax không cập nhật fragment | Partial-response, naming container, client ID | Xem Network, request parameters, render target. |
-| Sau session timeout báo lỗi khôi phục view | JSF view state + SWF flow execution | Kiểm tra session, flow repository, cơ chế hết hạn. |
-| Test CI chạy, production lỗi | Runtime khác nhau hoặc server-provided libraries | So sánh JVM, server, image digest, WAR và modules. |
+| Startup failure: missing `jakarta.faces.context.FacesContext` | Faces API/implementation, runtime classpath | Check versions, packaging, and server modules. |
+| Faces factory initialization failure | Faces implementation, CDI/EL, duplicate JARs | Check startup logs, providers, server classloaders. |
+| SWF fails to render Facelets | Spring Faces, view factory, servlet mapping | Inspect listener, flow builder services, adapter, and view ID. |
+| JSF page renders but form does not change state | JSF action event, flow execution URL, transition | Inspect postback, action outcome, flow logs. |
+| Page throws JSF tag or EL error | XHTML namespace, EL, JSF spec | Cross-check Facelets URIs, converters, and JSF implementation. |
+| Component library throws `NoSuchMethodError` | API and UI library versions | Check release notes, loaded JARs, artifact classifiers. |
+| Ajax requests return `404` for resources | JSF resource handler, Spring MVC/security mappings | Check JS/CSS URLs and `faces:resources`. |
+| Ajax fails to update fragment | Partial-response, naming container, client ID | Inspect Network tab, request parameters, render targets. |
+| Error restoring view after session timeout | JSF view state + SWF flow execution | Check session, flow repository, expiration handling. |
+| CI tests pass, production fails | Different runtime or server-provided libraries | Compare JVM, server, image digest, WAR, and modules. |
 
-Không xử lý `NoSuchMethodError` bằng cách tùy tiện thêm bản Faces API mới vào WAR; cần xác định đúng lớp nào đã nạp method hoặc đang sử dụng API không tương thích.
+Do not fix `NoSuchMethodError` by arbitrarily adding a newer Faces API JAR to the WAR; identify which class loaded the method or is calling an incompatible API.
 
-## 15. Bài tập: phân tích ba cấu hình
+## 15. Exercises: analyzing three configurations
 
-### Trường hợp A — Tomcat 9 và thư viện JSF cũ
+### Case A — Tomcat 9 and legacy JSF libraries
 
-Ứng dụng đang có Spring Web Flow 2.5, Spring Framework 5, Tomcat 9, Mojarra 2.3 và một library tham chiếu `javax.faces.*`.
+An application currently runs Spring Web Flow 2.5, Spring Framework 5, Tomcat 9, Mojarra 2.3, and a library referencing `javax.faces.*`.
 
-Hãy:
+Tasks:
 
-1. Lập inventory với các cột declared/resolved/packaged/running.
-2. Chỉ ra các yếu tố nào thuộc thế hệ Java EE.
-3. Nêu những thay đổi tối thiểu cần khảo sát nếu muốn chuyển sang SWF 3 và Jakarta Faces 4.
-4. Giải thích vì sao đổi `spring-webflow` sang 3.x trong POM **không đủ**.
+1. Build an inventory with declared/resolved/packaged/running columns.
+2. Identify which elements belong to the Java EE generation.
+3. List the minimum changes to investigate if migrating to SWF 3 and Jakarta Faces 4.
+4. Explain why changing `spring-webflow` to 3.x in the POM **is not enough**.
 
-### Trường hợp B — SWF 4 trên Tomcat 10.1
+### Case B — SWF 4 on Tomcat 10.1
 
-Một nhóm đã lên Java 17, Spring Framework 7, SWF 4.0, Faces 4.1, nhưng giữ Tomcat 10.1.
+A team upgraded to Java 17, Spring Framework 7, SWF 4.0, and Faces 4.1, but kept Tomcat 10.1.
 
-Câu hỏi: lớp nào không đạt baseline? Hãy chỉ ra phiên bản Servlet của Tomcat 10.1, yêu cầu của SWF 4 và một container ứng viên đáp ứng Servlet 6.1. Sau đó mô tả các thành phần vẫn phải kiểm tra tiếp, kể cả Faces implementation, CDI/EL, component library và runtime packaging.
+Question: which layer fails the baseline? State Tomcat 10.1's Servlet version, SWF 4's requirement, and a candidate container satisfying Servlet 6.1. Then describe the remaining components that must still be checked, including Faces implementation, CDI/EL, component library, and runtime packaging.
 
-### Trường hợp C — UI library lỗi dù h:inputText hoạt động
+### Case C — UI library fails even though h:inputText works
 
-Một flow có `h:form`, `h:inputText` và `h:commandButton action="next"` hoạt động trên staging. Nhưng khi thay bằng widget lịch của PrimeFaces, trang chỉ render nhãn, không xuất hiện lịch và browser console báo lỗi JavaScript.
+A flow with `h:form`, `h:inputText`, and `h:commandButton action="next"` works on staging. However, when replaced with a PrimeFaces calendar widget, the page renders only the label, the calendar does not appear, and the browser console reports JavaScript errors.
 
-Hãy chọn thứ tự điều tra: version/classifier của PrimeFaces, JSF resource URLs, Network 404/403, JavaScript/CSS conflicts, Facelets namespace, Ajax naming container và thông tin cụ thể của Faces implementation. Giải thích vì sao không nên thay đổi cấu hình `transition` của Web Flow khi event trong form cơ bản vẫn hoạt động.
+Choose the investigation order across: PrimeFaces version/classifier, JSF resource URLs, Network 404/403, JavaScript/CSS conflicts, Facelets namespaces, Ajax naming containers, and exact Faces implementation details. Explain why you should not alter Web Flow `transition` configuration when events in the basic form already work.
 
-### Tiêu chí đạt bài
+### Completion criteria
 
-Một bản kiểm kê đạt yêu cầu phải:
+A satisfactory inventory must:
 
-- Ghi **chính xác** Java, Spring, Web Flow, Spring Faces, Faces API, implementation, Servlet API và server/container.
-- Nêu rõ component library, version, artifact/classifier và nguồn hỗ trợ Faces tương ứng.
-- Phân biệt thông tin declared, resolved, packaged và running.
-- Chỉ ra namespace `javax.*`/`jakarta.*` và library gây xung đột nếu có.
-- Có ít nhất một bộ test cho **Facelets render, postback/validation, event transition, Ajax/resources và session/view-state**.
-- Kèm bằng chứng hoặc trạng thái `Unknown/VERIFY` cho những thông tin chưa xác nhận.
+- Record **exact** Java, Spring, Web Flow, Spring Faces, Faces API, implementation, Servlet API, and server/container versions.
+- State component libraries, versions, artifacts/classifiers, and corresponding Faces support sources.
+- Distinguish declared, resolved, packaged, and running information.
+- Identify `javax.*`/`jakarta.*` namespaces and conflicting libraries if any.
+- Include at least one test suite covering **Facelets render, postback/validation, event transitions, Ajax/resources, and session/view-state**.
+- Attach evidence or `Unknown/VERIFY` status for unconfirmed items.
 
-## 16. Ghi nhớ
+## 16. Summary
 
-Để tích hợp JSF ổn định trong Spring Web Flow, phải kiểm tra **cả một chuỗi tương thích**: Java → Spring Framework → Spring Web Flow + Spring Faces → Servlet/container → Faces API + implementation → EL/CDI/validation → UI component library → Facelets/JSF resources. Một thành phần đạt yêu cầu riêng chưa đủ chứng minh toàn bộ tổ hợp vận hành đúng.
+For stable JSF integration in Spring Web Flow, you must verify **the entire compatibility chain**: Java → Spring Framework → Spring Web Flow + Spring Faces → Servlet/container → Faces API + implementation → EL/CDI/validation → UI component library → Facelets/JSF resources. A single component meeting its own requirements does not prove the whole combination works properly.
 
-Những mốc đáng nhớ là **SWF 3.0 yêu cầu Faces 4.0+**, **SWF 4.0 yêu cầu Faces 4.1+ và Servlet 6.1**. Khi nâng cấp ứng dụng từ thế hệ `javax.*` lên `jakarta.*`, luôn lấy bằng chứng ở dependency tree, artifact thực tế và runtime, rồi smoke test các nhánh form, event, Ajax và session. Chỉ sau khi các tầng khớp nhau, nhóm mới có đủ cơ sở quyết định nâng cấp hoặc khắc phục lỗi tích hợp.
+Key milestones to remember are **SWF 3.0 requires Faces 4.0+**, and **SWF 4.0 requires Faces 4.1+ and Servlet 6.1**. When upgrading applications from the `javax.*` generation to `jakarta.*`, always collect evidence across the dependency tree, actual artifacts, and runtime, then smoke-test forms, events, Ajax, and sessions. Only once all layers align does the team have a sound basis to upgrade or resolve integration issues.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-1. [Spring Web Flow 2.5.x Reference — JSF Integration](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/spring-faces.html) — mốc JSF 2.2+ và cơ chế Spring Faces đời cũ.
-2. [Spring Web Flow 3.0.x Reference — JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — yêu cầu Faces 4.0+, `FlowFacesContextLifecycleListener`, `JsfFlowHandlerAdapter` và cách xử lý JSF events.
-3. [Spring Web Flow 4.0.x Reference — Baseline and JSF Integration](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/) — Spring 7, Servlet 6.1, Faces 4.1+ và JSF resources.
-4. [Apache Tomcat — Which Version Do I Want?](https://tomcat.apache.org/whichversion) — Tomcat 9/10.1/11 và Servlet, Pages/JSP, EL, Java.
-5. [Eclipse Mojarra — Runtime Requirements](https://eclipse-ee4j.github.io/mojarra/) — yêu cầu của bộ triển khai Faces 4.0 và các dòng cũ.
-6. [Eclipse Mojarra 4.1](https://github.com/eclipse-ee4j/mojarra) — Java 17, Servlet 6.1, EL 6.0, CDI 4.1 và các API tùy tính năng.
-7. [Jakarta Faces 4.1 Specification](https://jakarta.ee/specifications/faces/4.1/) — specification và các thay đổi của Faces 4.1.
+1. [Spring Web Flow 2.5.x Reference — JSF Integration](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/spring-faces.html) — JSF 2.2+ milestone and legacy Spring Faces mechanics.
+2. [Spring Web Flow 3.0.x Reference — JSF Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — Faces 4.0+ requirement, `FlowFacesContextLifecycleListener`, `JsfFlowHandlerAdapter`, and JSF event handling.
+3. [Spring Web Flow 4.0.x Reference — Baseline and JSF Integration](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/) — Spring 7, Servlet 6.1, Faces 4.1+, and JSF resources.
+4. [Apache Tomcat — Which Version Do I Want?](https://tomcat.apache.org/whichversion) — Tomcat 9/10.1/11 and Servlet, Pages/JSP, EL, Java versions.
+5. [Eclipse Mojarra — Runtime Requirements](https://eclipse-ee4j.github.io/mojarra/) — requirements for Faces 4.0 implementations and earlier lines.
+6. [Eclipse Mojarra 4.1](https://github.com/eclipse-ee4j/mojarra) — Java 17, Servlet 6.1, EL 6.0, CDI 4.1, and feature-dependent APIs.
+7. [Jakarta Faces 4.1 Specification](https://jakarta.ee/specifications/faces/4.1/) — specification and Faces 4.1 changes.

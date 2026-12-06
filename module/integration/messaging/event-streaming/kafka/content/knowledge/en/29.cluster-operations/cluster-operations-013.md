@@ -1,137 +1,137 @@
-# Runbook, phân quyền thao tác và kiểm tra sau thay đổi
+# Runbooks, Operational Permissions, and Post-Change Verification
 
-Vận hành Kafka cluster không chỉ là chạy lệnh quản trị. Mỗi thay đổi có thể ảnh hưởng đồng thời đến availability, durability, ordering, consumer lag và khả năng phục hồi. Restart broker sai thứ tự có thể làm partition mất ISR; reassignment quá nhanh có thể làm nghẽn network và disk; thay ACL nhầm có thể chặn producer hoặc mở quyền đọc dữ liệu; thao tác nhầm trên KRaft metadata quorum có thể làm cluster mất khả năng bầu controller.
+Operating a Kafka cluster is more than running administrative commands. Every change can simultaneously impact availability, durability, ordering, consumer lag, and recoverability. Restarting brokers in the wrong order can cause partitions to lose ISR; reassigning too aggressively can saturate networks and disks; misconfiguring an ACL can block producers or expose data reads; mishandling the KRaft metadata quorum can prevent the cluster from electing a controller.
 
-Runbook giúp operator thực hiện thay đổi theo một trình tự có thể kiểm tra và lặp lại: xác định phạm vi, phân quyền đúng người, thu thập baseline, đánh giá blast radius, thực hiện từng bước, quan sát trong quá trình, xác minh kết quả và rollback hoặc dừng khi có dấu hiệu bất thường. Bài này tập trung vào vận hành cluster Kafka ở môi trường có KRaft, gồm kiểm tra sức khỏe, rolling restart, thay đổi topic/config/ACL, partition reassignment, bảo trì broker/controller và quy trình sau thay đổi.
+A runbook enables operators to execute changes in an auditable, repeatable sequence: define scope, authorize the right person, capture a baseline, assess blast radius, execute step by step, observe during execution, verify outcomes, and roll back or halt when anomalies appear. This lesson focuses on operating KRaft-enabled Kafka clusters, covering health checks, rolling restarts, topic/config/ACL changes, partition reassignment, broker/controller maintenance, and post-change procedures.
 
-## 1. Mục tiêu và nguyên tắc vận hành
+## 1. Operational Goals and Principles
 
-Một thao tác vận hành chỉ hoàn tất khi hệ thống đã trở lại trạng thái ổn định và có bằng chứng xác minh. Lệnh trả exit code 0 chưa đủ chứng minh thay đổi thành công; cần kiểm tra trạng thái cluster, partition, consumer và ứng dụng sau thao tác.
+An operational change is complete only when the system has returned to a stable state with verification evidence. A command returning exit code 0 is not enough to prove success; cluster, partition, consumer, and application health must all be checked afterward.
 
-Nguyên tắc cơ bản:
+Core principles:
 
-1. **Least privilege:** tài khoản chỉ có quyền cần thiết cho nhiệm vụ và trong thời gian cần thiết.
-2. **Separation of duties:** người yêu cầu, người phê duyệt và người thực hiện được phân vai rõ ràng với thay đổi có rủi ro.
-3. **One change at a time:** thay đổi từng broker, từng controller hoặc từng nhóm partition có kiểm soát.
-4. **Baseline before change:** lưu trạng thái trước thay đổi để so sánh.
-5. **Observe before proceeding:** chỉ sang bước tiếp theo khi health checks đạt.
-6. **Rollback is a planned action:** ghi rõ điều kiện dừng, cách khôi phục và giới hạn rollback trước khi chạy.
-7. **Audit everything:** lưu người thực hiện, thời điểm, lệnh, kết quả, phê duyệt và ticket.
-8. **Protect metadata and data:** bảo vệ cả dữ liệu record, credential, ACL, KRaft metadata và bản sao lưu.
+1. **Least privilege:** accounts hold only the permissions needed for the task and only for the required duration.
+2. **Separation of duties:** requesters, approvers, and executors hold distinct roles for risky changes.
+3. **One change at a time:** modify one broker, controller, or partition group at a time in a controlled manner.
+4. **Baseline before change:** capture pre-change state for comparison.
+5. **Observe before proceeding:** advance to the next step only after health gates pass.
+6. **Rollback is a planned action:** define stop conditions, recovery steps, and rollback limits before executing.
+7. **Audit everything:** record executor, timestamp, commands, results, approvals, and tickets.
+8. **Protect metadata and data:** safeguard records, credentials, ACLs, KRaft metadata, and backups.
 
-Không chạy nhiều thao tác rủi ro cùng lúc chỉ để rút ngắn maintenance window. Kafka có replication nhưng replication không thay thế kế hoạch bảo trì.
+Do not run multiple risky operations concurrently just to shorten a maintenance window. Kafka provides replication, but replication does not replace disciplined maintenance planning.
 
-## 2. Phân loại thay đổi và blast radius
+## 2. Change Classification and Blast Radius
 
-Đánh giá thay đổi theo số resource bị ảnh hưởng, khả năng mất availability, khả năng mất dữ liệu và độ khó khôi phục.
+Classify changes by the number of affected resources, availability risk, data-loss risk, and recovery complexity.
 
-| Mức | Ví dụ | Kiểm soát tối thiểu |
+| Level | Examples | Minimum controls |
 |---|---|---|
-| Thấp | Describe topic, xem consumer group, đọc metrics | Operator read-only, ghi nhận kết quả |
-| Trung bình | Thêm ACL cho một service, đổi quota/config động của một topic | Change ticket, peer review, snapshot cấu hình cũ, kiểm tra sau thay đổi |
-| Cao | Tăng partition, reassignment, thay đổi retention/cleanup policy, rolling restart | Phê duyệt owner, đánh giá tác động, maintenance window, baseline, rollback/forward plan |
-| Rất cao | Thay controller quorum, thay broker identity/storage, nâng cấp major version, khôi phục metadata | Phê duyệt cấp cao, runbook đã diễn tập, backup/restore plan, operator chuyên trách và giám sát liên tục |
+| Low | Describe topic, inspect consumer group, read metrics | Read-only operator, record output |
+| Medium | Add ACL for one service, adjust dynamic quota/config on one topic | Change ticket, peer review, snapshot old config, post-change checks |
+| High | Increase partitions, reassignment, change retention/cleanup policy, rolling restart | Owner approval, impact assessment, maintenance window, baseline, rollback/forward plan |
+| Very high | Change controller quorum, replace broker identity/storage, major version upgrade, metadata recovery | Senior approval, rehearsed runbook, backup/restore plan, dedicated operator, continuous monitoring |
 
-Blast radius cần trả lời:
+Blast radius analysis must answer:
 
-- Những topic, partition, consumer group, principal và ứng dụng nào bị ảnh hưởng?
-- Có bao nhiêu replica sẽ di chuyển hoặc tạm thời offline?
-- ISR có thể giảm dưới min.insync.replicas không?
-- Thay đổi có làm thay đổi partition mapping hoặc ordering theo key không?
-- Có ảnh hưởng controller quorum, broker registration hoặc metadata log không?
-- Có tạo tải tăng thêm trên disk, network, CPU, controller hay KMS không?
-- Nếu thao tác dừng giữa chừng, cluster ở trạng thái nào và bước tiếp theo là gì?
+- Which topics, partitions, consumer groups, principals, and applications are affected?
+- How many replicas will move or go temporarily offline?
+- Could ISR drop below `min.insync.replicas`?
+- Does the change alter partition mapping or key-based ordering?
+- Does it affect controller quorum, broker registration, or the metadata log?
+- Does it add load to disk, network, CPU, controllers, or KMS?
+- If the operation stops midway, what state is the cluster in and what is the next step?
 
-## 3. Vai trò và phân quyền thao tác
+## 3. Roles and Operational Permissions
 
-Không dùng một tài khoản admin chung cho mọi người và mọi ứng dụng. Phân tách quyền quản trị cluster khỏi quyền đọc/ghi dữ liệu ứng dụng.
+Never share a single admin account across all people and applications. Separate cluster administration privileges from application data read/write permissions.
 
-| Vai trò | Trách nhiệm | Quyền phù hợp |
+| Role | Responsibility | Appropriate permissions |
 |---|---|---|
-| Requester / service owner | Nêu mục tiêu, topic/group và thời gian cần thay đổi | Không tự cấp quyền cluster |
-| Change approver | Đánh giá rủi ro, cửa sổ bảo trì và rollback | Phê duyệt quy trình, không nhất thiết có quyền chạy lệnh |
-| Kafka operator | Thực hiện thao tác cluster đã phê duyệt | Quyền Admin/Alter đúng resource và thời hạn |
-| Security operator | Quản lý principal, credential, ACL và certificate | Quyền thay đổi bảo mật; không mặc định đọc payload |
-| Application owner | Kiểm tra producer/consumer và nghiệp vụ | Quyền ứng dụng trên topic/group của mình |
-| Observer / auditor | Theo dõi và kiểm tra bằng chứng | Read-only metrics, metadata và audit log |
-| Break-glass administrator | Xử lý sự cố nghiêm trọng | Quyền cao có kiểm soát, phê duyệt khẩn cấp và audit đầy đủ |
+| Requester / service owner | Defines goal, topics/groups, and requested timing | Does not self-grant cluster permissions |
+| Change approver | Reviews risk, maintenance window, and rollback | Approves process; does not necessarily run commands |
+| Kafka operator | Executes approved cluster operations | Admin/Alter scoped to target resources and time window |
+| Security operator | Manages principals, credentials, ACLs, and certificates | Security admin permissions; no default payload read access |
+| Application owner | Validates producers/consumers and business flows | Application permissions on owned topics/groups |
+| Observer / auditor | Monitors and reviews evidence | Read-only metrics, metadata, and audit logs |
+| Break-glass administrator | Handles severe incidents | Elevated time-bound access with emergency approval and full audit |
 
-Quy tắc:
+Rules:
 
-- Mỗi service có principal riêng; không chia sẻ credential giữa producer, consumer và operator.
-- Producer chỉ có WRITE/DESCRIBE trên topic cần gửi.
-- Consumer chỉ có READ/DESCRIBE trên topic và READ trên group cần dùng.
-- DLT recovery principal được cấp quyền riêng trên DLT; không mặc định đọc mọi topic.
-- Với idempotent producer khi authorizer yêu cầu, cấp thêm quyền IdempotentWrite trên Cluster resource cho đúng principal; không cấp quyền quản trị cluster chỉ để bật idempotence.
-- Operator dùng tài khoản cá nhân có MFA/SSO ở lớp truy cập quản trị nếu nền tảng hỗ trợ.
-- Credential có thời hạn, được rotate và thu hồi khi nhân sự/service không còn cần quyền.
-- Không đặt mật khẩu trong command line, shell history, ticket hoặc log.
-- Quyền break-glass phải có thời gian hết hạn và được rà soát sau khi dùng.
+- Every service has its own principal; never share credentials across producers, consumers, and operators.
+- Producers get only `WRITE`/`DESCRIBE` on required topics.
+- Consumers get only `READ`/`DESCRIBE` on required topics and `READ` on required groups.
+- DLT recovery principals get scoped permissions on DLTs; never grant read access to all topics by default.
+- For idempotent producers when required by the authorizer, grant `IdempotentWrite` on the `Cluster` resource to that exact principal; never grant full cluster admin rights merely to enable idempotence.
+- Operators use personal accounts with MFA/SSO at the admin access layer where supported.
+- Credentials expire, rotate regularly, and are revoked when personnel or services no longer need them.
+- Never place passwords on command lines, shell histories, tickets, or logs.
+- Break-glass privileges must expire automatically and be reviewed after every use.
 
-ACL của Kafka kiểm soát quyền theo resource như topic, group, cluster và transactional ID. ACL không giới hạn field trong một record. Nếu consumer có READ trên topic, hãy giả định consumer có thể đọc toàn bộ key, value và headers của record trong topic đó.
+Kafka ACLs govern permissions by resource such as topic, group, cluster, and transactional ID. ACLs do not filter individual fields within a record. If a consumer has `READ` on a topic, assume it can read the entire key, value, and headers of records in that topic.
 
-## 4. Quy trình change management
+## 4. Change Management Workflow
 
-Mỗi thay đổi cần một bản ghi đủ để người khác hiểu điều gì sẽ được làm và cách xác định thành công.
+Every change needs a record detailed enough for others to understand what will be done and how success is verified.
 
 ### 4.1. Change request
 
-Ghi rõ:
+Specify:
 
-- Mã ticket, người yêu cầu, owner nghiệp vụ và người phê duyệt.
-- Cluster/environment, broker ID, controller role, topic, partition hoặc principal liên quan.
-- Trạng thái hiện tại và mục tiêu mong muốn.
-- Lý do thay đổi và tác động nếu không thực hiện.
-- Blast radius và rủi ro durability/availability/security.
-- Cửa sổ thực hiện, thời gian dự kiến và kênh liên lạc sự cố.
-- Các bước thực hiện, health gate giữa các bước.
-- Điều kiện dừng, rollback hoặc forward recovery.
-- Người xác minh sau thay đổi và bằng chứng cần lưu.
+- Ticket ID, requester, business owner, and approver.
+- Cluster/environment, broker IDs, controller roles, topics, partitions, or principals involved.
+- Current state and desired target state.
+- Rationale and impact of not executing.
+- Blast radius and durability/availability/security risks.
+- Execution window, expected duration, and incident communication channel.
+- Execution steps and inter-step health gates.
+- Stop conditions, rollback, or forward recovery steps.
+- Post-change verifier and required evidence.
 
-### 4.2. Trước khi thực hiện
+### 4.2. Before execution
 
-1. Xác nhận đúng cluster và môi trường.
-2. Xác nhận change ticket đã được phê duyệt.
-3. Kiểm tra không có incident hoặc maintenance khác đang diễn ra.
-4. Thu thập health baseline.
-5. Lưu cấu hình/topic/ACL/reassignment state có liên quan.
-6. Kiểm tra dung lượng disk, network, CPU và khả năng nhận thêm replica.
-7. Kiểm tra replication factor, ISR và min.insync.replicas của topic bị ảnh hưởng.
-8. Xác nhận owner ứng dụng biết thời gian và hành vi dự kiến.
-9. Chuẩn bị lệnh, file JSON/properties và checksum của file đầu vào.
-10. Mở dashboard/log theo dõi trước khi bắt đầu.
+1. Confirm the exact cluster and environment.
+2. Confirm the change ticket is approved.
+3. Confirm no overlapping incidents or maintenance are active.
+4. Capture the health baseline.
+5. Back up relevant configs, topics, ACLs, and reassignment states.
+6. Check disk, network, CPU headroom, and capacity to absorb added replicas.
+7. Check replication factor, ISR, and `min.insync.replicas` of affected topics.
+8. Confirm application owners know the schedule and expected behavior.
+9. Prepare commands, JSON/properties files, and input file checksums.
+10. Open monitoring dashboards and logs before starting.
 
-### 4.3. Trong khi thực hiện
+### 4.3. During execution
 
-- Thực hiện đúng thứ tự đã phê duyệt.
-- Ghi timestamp và kết quả từng bước.
-- Không chạy bước kế tiếp nếu health gate chưa đạt.
-- Theo dõi offline partition, under-replicated partition, ISR shrink, request latency, disk/network và consumer lag.
-- Dừng nếu metric vượt ngưỡng hoặc xuất hiện lỗi mới chưa giải thích được.
-- Không chỉnh thêm tham số ngoài change request để chữa một lỗi phụ mà chưa đánh giá blast radius.
+- Follow the exact approved sequence.
+- Record timestamps and outcomes for each step.
+- Never advance to the next step if a health gate fails.
+- Monitor offline partitions, under-replicated partitions, ISR shrinks, request latency, disk/network, and consumer lag.
+- Stop if metrics breach thresholds or unexplained errors appear.
+- Never tweak extra parameters outside the change request to patch a side error without evaluating blast radius.
 
-### 4.4. Sau khi thực hiện
+### 4.4. After execution
 
-- Chạy đầy đủ post-change checks ở phần 7.
-- So sánh với baseline trước thay đổi.
-- Xác nhận producer/consumer và nghiệp vụ đầu cuối.
-- Xác nhận không còn reassignment hoặc operation nền ngoài dự kiến.
-- Lưu output, metrics snapshot, log, ACL/config diff và thời gian hoàn tất.
-- Thông báo kết quả cho owner qua quy trình nội bộ.
-- Đóng ticket hoặc mở follow-up nếu còn việc tồn đọng.
+- Run all post-change checks in Section 7.
+- Compare against pre-change baseline.
+- Verify producers/consumers and end-to-end business flows.
+- Confirm no unexpected reassignments or background operations remain.
+- Save outputs, metric snapshots, logs, ACL/config diffs, and completion time.
+- Notify owners per internal procedure.
+- Close the ticket or open follow-up items for remaining work.
 
-## 5. Baseline health checks trước mọi thay đổi
+## 5. Baseline Health Checks Before Any Change
 
-Các lệnh dưới đây là ví dụ cho Kafka CLI dạng Unix shell. Dùng đúng script extension và đường dẫn của bản cài đặt; trên Windows có thể dùng file .bat tương ứng. Mọi lệnh quản trị cần truyền file command config được bảo vệ khi cluster yêu cầu TLS/SASL.
+The commands below illustrate Unix shell Kafka CLI usage. Use script extensions and paths matching your installation; on Windows, use the corresponding `.bat` files. Always pass a protected command config file when clusters require TLS/SASL.
 
-Khai báo biến môi trường trong shell vận hành:
+Export environment variables in the operational shell:
 
 ~~~bash
 export BS='kafka-1.example.internal:9093'
 export ADMIN_CFG='/run/secrets/kafka-admin.properties'
 ~~~
 
-Kiểm tra broker phản hồi API:
+Check broker API responsiveness:
 
 ~~~bash
 kafka-broker-api-versions.sh \
@@ -139,7 +139,7 @@ kafka-broker-api-versions.sh \
   --command-config "$ADMIN_CFG"
 ~~~
 
-Kiểm tra metadata quorum KRaft:
+Check KRaft metadata quorum:
 
 ~~~bash
 kafka-metadata-quorum.sh \
@@ -153,7 +153,7 @@ kafka-metadata-quorum.sh \
   describe --replication
 ~~~
 
-Kiểm tra topic:
+Check topic:
 
 ~~~bash
 kafka-topics.sh \
@@ -162,7 +162,7 @@ kafka-topics.sh \
   --describe --topic orders.events
 ~~~
 
-Kiểm tra consumer group:
+Check consumer group:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -171,7 +171,7 @@ kafka-consumer-groups.sh \
   --describe --group orders-service
 ~~~
 
-Kiểm tra cấu hình topic:
+Check topic configuration:
 
 ~~~bash
 kafka-configs.sh \
@@ -182,113 +182,113 @@ kafka-configs.sh \
   --describe
 ~~~
 
-Ghi nhận ít nhất:
+Capture at minimum:
 
-| Nhóm | Baseline cần lưu |
+| Category | Baseline to save |
 |---|---|
-| Broker | Broker ID, listener, version, trạng thái API và log lỗi |
-| KRaft | Active controller, leader ID, voters, high watermark và lag replication |
-| Partition | Leader, replicas, ISR, offline partitions, under-replicated partitions |
-| Consumer | Group state, member, assignment, current offset, log end offset, lag |
-| Storage | Disk usage theo broker/log directory, tốc độ tăng dữ liệu |
-| Runtime | CPU, heap, GC pause, network throughput, request handler idle |
-| Application | Producer error/retry, send latency, consumer processing latency và lag |
+| Broker | Broker IDs, listeners, version, API status, and error logs |
+| KRaft | Active controller, leader ID, voters, high watermark, and replication lag |
+| Partition | Leaders, replicas, ISR, offline partitions, under-replicated partitions |
+| Consumer | Group state, members, assignments, current offset, log end offset, lag |
+| Storage | Disk usage per broker/log directory, data growth rate |
+| Runtime | CPU, heap, GC pauses, network throughput, request handler idle |
+| Application | Producer errors/retries, send latency, consumer processing latency and lag |
 
-Một cluster có thể trả lời CLI nhưng vẫn không khỏe: ví dụ ISR đang shrink, consumer lag tăng, disk gần đầy hoặc controller metadata replication bị tụt. Không chỉ kiểm tra broker process còn sống.
+A cluster can respond to CLI commands yet remain unhealthy: ISR may be shrinking, consumer lag climbing, disks nearly full, or controller metadata replication lagging. Never check only whether broker processes are alive.
 
-## 6. Health gate: điều kiện được phép tiếp tục
+## 6. Health Gates: Conditions to Proceed
 
-Đặt ngưỡng cụ thể theo SLA và baseline của cluster. Các tiêu chí tối thiểu thường gồm:
+Set concrete thresholds aligned with cluster SLAs and baselines. Minimum criteria typically include:
 
-- Không có offline partition.
-- Under-replicated partition bằng 0 hoặc đã được giải thích và chấp nhận trong change plan.
-- ISR của các partition bị ảnh hưởng đáp ứng min.insync.replicas.
-- Controller quorum có leader và đủ voter majority; metadata replication không tăng lag bất thường.
-- Không có broker mất kết nối hoặc log directory offline ngoài kế hoạch.
-- Disk còn đủ headroom cho retention, segment roll, reassignment và recovery.
-- Producer error/retry và request latency không tăng vượt ngưỡng.
-- Consumer lag ổn định hoặc giảm; không tăng liên tục ngoài dự kiến.
-- Không có dấu hiệu GC pause, CPU throttling hoặc network saturation mới.
+- Zero offline partitions.
+- Under-replicated partitions equal 0 or are explained and accepted in the change plan.
+- ISR of affected partitions meets `min.insync.replicas`.
+- Controller quorum has a leader and voter majority; metadata replication lag is not abnormally growing.
+- No unplanned disconnected brokers or offline log directories.
+- Disk headroom suffices for retention, segment rolling, reassignment, and recovery.
+- Producer errors/retries and request latency remain within thresholds.
+- Consumer lag is stable or decreasing, not growing unexpectedly.
+- No new GC pause spikes, CPU throttling, or network saturation.
 
-Nếu một health gate không đạt, dừng thao tác tại điểm an toàn gần nhất. Ghi lại trạng thái hiện tại trước khi quyết định rollback hoặc forward recovery.
+If a health gate fails, halt at the nearest safe point. Record current state before choosing rollback or forward recovery.
 
-## 7. Post-change checks dùng chung
+## 7. Shared Post-Change Checks
 
-Sau mọi thay đổi, kiểm tra theo cùng một bộ tiêu chí và so sánh với baseline.
+After every change, verify against the same criteria and compare with the baseline.
 
-| Hạng mục | Cách kiểm tra | Điều kiện đạt |
+| Item | How to verify | Pass criteria |
 |---|---|---|
-| Broker availability | broker API, logs, controller view | Broker dự kiến đều đăng ký và phản hồi |
-| KRaft quorum | metadata quorum status/replication | Có leader, đủ voters, replication catch up |
-| Partition health | topic describe, JMX metrics | Không có offline partition; ISR ổn định |
-| Replica health | under-replicated partitions, ISR | Replica bắt kịp và không tiếp tục shrink |
-| Producer | send rate, error rate, retry, latency | Không có lỗi mới; p95/p99 trong ngưỡng |
-| Consumer | group describe, lag, processing rate | Group ổn định; lag theo kế hoạch |
-| Storage | disk usage, log directory errors | Đủ dung lượng và không có I/O error |
-| Security | ACL describe/list, authentication logs | Principal có đúng quyền mong muốn |
-| Business flow | gửi/nhận event kiểm thử có kiểm soát | Event đến đúng consumer và nghiệp vụ xác nhận |
-| Change record | diff, command output, metrics snapshot | Đủ bằng chứng và người xác minh |
+| Broker availability | Broker API, logs, controller view | Expected brokers registered and responsive |
+| KRaft quorum | Metadata quorum status/replication | Leader present, full voters, replication caught up |
+| Partition health | Topic describe, JMX metrics | Zero offline partitions; stable ISR |
+| Replica health | Under-replicated partitions, ISR | Replicas caught up and not shrinking |
+| Producer | Send rate, error rate, retries, latency | No new errors; p95/p99 within thresholds |
+| Consumer | Group describe, lag, processing rate | Group stable; lag matches plan |
+| Storage | Disk usage, log directory errors | Adequate capacity and zero I/O errors |
+| Security | ACL describe/list, auth logs | Principals hold exact intended permissions |
+| Business flow | Controlled test event send/receive | Event reaches intended consumer and business confirms |
+| Change record | Diffs, command outputs, metrics snapshot | Complete evidence and verifier recorded |
 
-Không dùng event kiểm thử chứa dữ liệu thật hoặc gửi vào topic production nếu change plan chưa chỉ rõ cách cô lập và xóa dữ liệu kiểm thử.
+Never send test events containing real data or publish into production topics unless the change plan specifies how test data is isolated and cleaned up.
 
-## 8. Runbook A: rolling restart broker
+## 8. Runbook A: Rolling Restart of Brokers
 
-Rolling restart thường dùng khi thay cấu hình tĩnh, cập nhật JVM/bản vá hệ điều hành hoặc nâng cấp broker theo quy trình tương thích phiên bản.
+Rolling restarts are commonly used for static config changes, JVM/OS patching, or version-compatible broker upgrades.
 
-### Điều kiện trước khi bắt đầu
+### Preconditions before starting
 
-- Có maintenance window và owner ứng dụng đã được thông báo.
-- Cluster đang khỏe, không có offline partition và ISR đã ổn định.
-- Không có reassignment, rolling restart hoặc upgrade khác đang chạy.
-- Đã xác nhận replication factor và ISR của partition đặt trên broker mục tiêu.
-- Có đủ broker khỏe để tiếp tục phục vụ replica và request.
-- Với broker kết hợp controller trong KRaft, đánh giá cả tác động tới quorum; không áp dụng runbook broker-only một cách máy móc.
+- Maintenance window approved and application owners notified.
+- Cluster healthy, zero offline partitions, stable ISR.
+- No other reassignment, rolling restart, or upgrade active.
+- Replication factor and ISR verified for partitions on target brokers.
+- Enough healthy brokers exist to continue serving replicas and requests.
+- For combined broker/controller nodes in KRaft, assess quorum impact too; never mechanically apply a broker-only runbook.
 
-Nếu topic có replication factor bằng 1, partition đặt trên broker đang restart sẽ không có replica thay thế để tiếp tục phục vụ. Phải chấp nhận downtime trong change plan hoặc tăng replication factor trước theo một thay đổi riêng đã được kiểm tra.
+If a topic has replication factor 1, partitions on the restarting broker have no replacement replica to keep serving. Either accept downtime in the change plan or raise replication factor beforehand in a separate verified change.
 
-### Thực hiện từng broker
+### Executing per broker
 
-1. Chọn một broker theo thứ tự đã được phê duyệt.
-2. Xác nhận partition leader trên broker có replica ISR khỏe ở broker khác.
-3. Nếu cần giảm leadership movement, dùng preferred leader election theo kế hoạch và theo dõi tải.
-4. Dừng broker theo service manager/orchestrator chuẩn của môi trường.
-5. Chờ broker process dừng sạch; kiểm tra log để xác định shutdown hoàn tất.
-6. Thực hiện thay đổi đã phê duyệt, ví dụ cập nhật package hoặc cấu hình.
-7. Khởi động broker và theo dõi startup log, registration và network listener.
-8. Kiểm tra broker xuất hiện lại, log directory online và replica bắt đầu catch up.
-9. Chờ under-replicated partition trở về baseline và ISR ổn định.
-10. Chỉ sau khi health gate đạt mới chuyển sang broker tiếp theo.
+1. Pick one broker in the approved order.
+2. Confirm partition leaders on that broker have healthy ISR replicas on other brokers.
+3. To minimize leadership churn if needed, run planned preferred leader election and monitor load.
+4. Stop the broker via the environment's standard service manager/orchestrator.
+5. Wait for the broker process to exit cleanly; check logs to confirm shutdown completed.
+6. Apply the approved change, such as package or config updates.
+7. Start the broker and watch startup logs, registration, and network listeners.
+8. Confirm the broker reappears, log directories are online, and replicas begin catching up.
+9. Wait for under-replicated partitions to return to baseline and ISR to stabilize.
+10. Advance to the next broker only after health gates pass.
 
-### Dấu hiệu phải dừng
+### Stop signals
 
-- Broker không register lại hoặc liên tục crash.
-- Offline partition xuất hiện.
-- ISR giảm ngoài dự kiến hoặc không phục hồi.
-- Controller quorum mất majority hoặc không có leader.
-- Disk/network/request latency vượt ngưỡng.
-- Consumer lag tăng nhanh và không có xu hướng hồi phục.
+- Broker fails to re-register or crash-loops.
+- Offline partitions appear.
+- ISR drops unexpectedly or fails to recover.
+- Controller quorum loses majority or has no leader.
+- Disk/network/request latency breaches thresholds.
+- Consumer lag climbs rapidly with no recovery trend.
 
-Không restart broker thứ hai chỉ vì broker đầu tiên đã mở port. Cần chờ replica catch up và cluster trở lại health gate.
+Never restart the second broker just because the first broker opened its port. Wait for replica catch-up and cluster health gates to clear.
 
 ### Rollback
 
-Nếu broker không khởi động với package/config mới, khôi phục package hoặc file cấu hình đã lưu theo quy trình hệ điều hành, rồi khởi động lại đúng broker đó. Không xóa log directory hoặc format storage để xử lý lỗi startup thông thường. Nếu lỗi liên quan metadata/version compatibility, dừng thao tác và gọi escalation path; rollback binary không phải lúc nào cũng an toàn sau khi metadata đã được nâng cấp.
+If a broker fails to start with the new package/config, restore the saved package or config file per OS procedure and restart that broker. Never delete log directories or format storage to troubleshoot normal startup errors. If errors involve metadata/version compatibility, stop and escalate; binary downgrades are not always safe after metadata upgrades.
 
-## 9. Runbook B: bảo trì KRaft controller quorum
+## 9. Runbook B: KRaft Controller Quorum Maintenance
 
-KRaft dùng metadata quorum để bầu controller và replicate metadata log. Controller voter cần majority để tiếp tục tiến triển. Với N voter, majority là floor(N/2) + 1; số voter còn khả dụng phải luôn đạt majority trong lúc bảo trì.
+KRaft uses a metadata quorum to elect controllers and replicate the metadata log. Controller voters require majority to keep making progress. For `N` voters, majority is `floor(N/2) + 1`; available voters must always meet majority during maintenance.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Xác định controller-only hay combined broker/controller node.
-- Xác nhận voter set, current leader và metadata replication trước thay đổi.
-- Không dừng đồng thời nhiều voter nếu điều đó làm mất majority.
-- Với ba voter, chỉ bảo trì một voter tại một thời điểm và chờ nó trở lại quorum trước khi tiếp tục.
-- Với hai voter, một voter mất kết nối đã làm quorum không còn majority; cần kế hoạch riêng và không giả định có thể rolling restart an toàn.
-- Không thay đổi voter membership hoặc cluster identity bằng cách sửa file metadata thủ công.
-- Không chạy kafka-storage.sh format trên storage đang chứa metadata/log hiện hữu như một bước sửa lỗi.
+- Distinguish controller-only from combined broker/controller nodes.
+- Verify voter set, current leader, and metadata replication before changes.
+- Never stop multiple voters simultaneously if doing so breaks majority.
+- With three voters, maintain only one voter at a time and wait for it to rejoin quorum before continuing.
+- With two voters, losing one voter breaks majority; plan specially and never assume safe rolling restarts.
+- Never alter voter membership or cluster identity by manually editing metadata files.
+- Never run `kafka-storage.sh format` on storage containing existing metadata/logs as a troubleshooting step.
 
-Kiểm tra trước và sau mỗi controller:
+Check before and after each controller:
 
 ~~~bash
 kafka-metadata-quorum.sh \
@@ -302,13 +302,13 @@ kafka-metadata-quorum.sh \
   describe --replication
 ~~~
 
-Chỉ tiếp tục sau khi leader, voter majority và metadata replication ổn định. Nếu quorum mất majority, tránh thao tác tiếp trên các voter còn lại; chuyển sang runbook phục hồi KRaft đã được diễn tập và escalation tới người chịu trách nhiệm cluster.
+Proceed only after leader, voter majority, and metadata replication stabilize. If the quorum loses majority, avoid touching remaining voters; switch to a rehearsed KRaft recovery runbook and escalate to cluster owners.
 
-## 10. Runbook C: thay đổi topic configuration
+## 10. Runbook C: Modifying Topic Configuration
 
-Topic config có thể ảnh hưởng retention, compaction, durability, kích thước record và throughput. Trước khi thay đổi, lưu giá trị hiện tại và xác định cấu hình là dynamic hay cần restart theo phiên bản.
+Topic configs affect retention, compaction, durability, record size, and throughput. Before changing, save current values and confirm whether the config is dynamic or requires a restart in your version.
 
-Xem cấu hình:
+Inspect configuration:
 
 ~~~bash
 kafka-configs.sh \
@@ -319,7 +319,7 @@ kafka-configs.sh \
   --describe
 ~~~
 
-Ví dụ thay đổi retention:
+Example changing retention:
 
 ~~~bash
 kafka-configs.sh \
@@ -330,7 +330,7 @@ kafka-configs.sh \
   --alter --add-config retention.ms=604800000
 ~~~
 
-Ví dụ thay đổi min ISR:
+Example changing min ISR:
 
 ~~~bash
 kafka-configs.sh \
@@ -341,29 +341,29 @@ kafka-configs.sh \
   --alter --add-config min.insync.replicas=2
 ~~~
 
-Sau thay đổi:
+After changing:
 
-1. Describe lại topic config và lưu diff.
-2. Kiểm tra producer acks/idempotence và min ISR có tương thích.
-3. Theo dõi ISR, produce errors, request latency và disk growth.
-4. Với retention, quan sát dung lượng theo thời gian; xóa segment không diễn ra tức thời tại thời điểm đổi config.
-5. Với cleanup.policy=compact hoặc delete, kiểm tra tác động tới semantics và consumer.
+1. Re-describe topic config and save the diff.
+2. Check compatibility between producer `acks`/idempotence and min ISR.
+3. Monitor ISR, produce errors, request latency, and disk growth.
+4. For retention, watch storage over time; segment deletion is not instantaneous at config-change time.
+5. For `cleanup.policy=compact` or `delete`, verify impact on semantics and consumers.
 
-Rollback bằng cách đặt lại giá trị cũ hoặc xóa override để trở về default theo cách cấu hình đang dùng. Cần phân biệt explicit topic override với broker default; không xóa override nếu chưa ghi nhận giá trị broker default.
+Roll back by restoring the old value or deleting the override to revert to defaults depending on how it was configured. Distinguish explicit topic overrides from broker defaults; never delete an override without recording the broker default value.
 
-## 11. Runbook D: tăng partition cho topic
+## 11. Runbook D: Increasing Topic Partitions
 
-Tăng partition có thể tăng parallelism và throughput, nhưng thay đổi partition count là thay đổi lâu dài. Kafka không hỗ trợ giảm partition count bằng thao tác thông thường. Khi key được hash để chọn partition, tăng partition có thể làm key cũ được định tuyến sang partition khác; ordering theo key qua thời điểm thay đổi có thể bị ảnh hưởng.
+Increasing partitions can boost parallelism and throughput, yet changing partition count is a permanent change. Kafka does not support reducing partition counts via standard operations. When keys are hashed to select partitions, adding partitions can route existing keys to new partitions, impacting key-based ordering across the change boundary.
 
-Trước khi tăng:
+Before increasing:
 
-- Xác định consumer parallelism hiện tại và giới hạn downstream.
-- Kiểm tra partition key distribution, hot key và mục tiêu throughput.
-- Xác nhận topic có yêu cầu ordering nghiêm ngặt theo key không.
-- Đánh giá ảnh hưởng tới state store, Streams task, schema và connector.
-- Lập kế hoạch tăng partition theo từng bước và xác minh consumer assignment.
+- Check current consumer parallelism and downstream limits.
+- Check partition key distribution, hot keys, and throughput goals.
+- Confirm whether the topic requires strict key-level ordering.
+- Assess impacts on state stores, Streams tasks, schemas, and connectors.
+- Plan staged partition increases and verify consumer assignments.
 
-Ví dụ:
+Example:
 
 ~~~bash
 kafka-topics.sh \
@@ -373,17 +373,17 @@ kafka-topics.sh \
   --partitions 24
 ~~~
 
-Số partition mới phải lớn hơn số hiện tại. Sau thay đổi, describe topic, kiểm tra partition leader/replicas, consumer group assignment và lag. Không giả định tăng partition sẽ tự động tăng throughput nếu bottleneck nằm ở downstream database hoặc một hot key.
+The new partition count must exceed the current count. Afterward, describe the topic, inspect partition leaders/replicas, consumer group assignments, and lag. Do not assume adding partitions automatically increases throughput if the bottleneck is a downstream database or a hot key.
 
-Rollback không phải giảm partition về số cũ. Nếu quyết định thiết kế không phù hợp, phương án thường là tạo topic mới với partition count mong muốn và migrate producer/consumer theo kế hoạch.
+Rollback does not mean shrinking partitions back down. If the design proves unsuitable, the typical path is creating a new topic with the desired partition count and migrating producers/consumers carefully.
 
-## 12. Runbook E: partition reassignment
+## 12. Runbook E: Partition Reassignment
 
-Reassignment di chuyển replica giữa broker để cân bằng dung lượng, thay broker hoặc thay topology. Đây là thao tác có thể tạo nhiều disk/network I/O, ảnh hưởng latency và ISR nếu chạy quá nhanh.
+Reassignment moves replicas across brokers to balance disk usage, replace brokers, or alter topology. This operation can generate heavy disk/network I/O and affect latency and ISR if run too fast.
 
-### Chuẩn bị file reassignment
+### Preparing the reassignment file
 
-Ví dụ file JSON cho một partition:
+Example JSON for one partition:
 
 ~~~json
 {
@@ -398,9 +398,9 @@ Ví dụ file JSON cho một partition:
 }
 ~~~
 
-Kiểm tra file, broker ID, replica placement, rack awareness và disk capacity trước khi execute. Mỗi partition cần đủ replica theo replication factor mong muốn và không đặt toàn bộ replica trên cùng failure domain.
+Verify file syntax, broker IDs, replica placement, rack awareness, and disk capacity before executing. Each partition needs the intended replication factor and must avoid placing all replicas in the same failure domain.
 
-### Execute và verify
+### Execute and verify
 
 ~~~bash
 kafka-reassign-partitions.sh \
@@ -410,7 +410,7 @@ kafka-reassign-partitions.sh \
   --execute
 ~~~
 
-Theo dõi tiến độ:
+Monitor progress:
 
 ~~~bash
 kafka-reassign-partitions.sh \
@@ -420,15 +420,15 @@ kafka-reassign-partitions.sh \
   --verify
 ~~~
 
-Chỉ xem là hoàn tất khi verify báo reassignment đã kết thúc và topic describe cho thấy replica/ISR đúng mục tiêu. Kiểm tra disk/network và request latency trong suốt quá trình.
+Consider it complete only when `--verify` reports reassignment finished and `kafka-topics --describe` shows target replicas/ISR. Monitor disk/network and request latency throughout.
 
-Không chạy reassignment cho toàn cluster với tốc độ tối đa mà không đánh giá năng lực. Có thể chia thành nhiều batch nhỏ và điều chỉnh giới hạn replication throttle theo phiên bản/công cụ. Nếu cần hủy hoặc thay đổi reassignment, dùng quy trình và CLI được hỗ trợ bởi đúng phiên bản Kafka; không sửa ZooKeeper/KRaft metadata bằng tay.
+Never run cluster-wide reassignment at maximum speed without capacity evaluation. Split into small batches and tune replication throttles per your version/tooling. If canceling or altering an active reassignment is needed, use supported procedures and CLIs for your exact Kafka version; never manually edit ZooKeeper/KRaft metadata.
 
-## 13. Runbook F: preferred leader election
+## 13. Runbook F: Preferred Leader Election
 
-Sau broker restart hoặc reassignment, leader có thể không nằm trên replica được ưu tiên. Preferred leader election chuyển leadership về preferred replica khi replica đó đủ điều kiện.
+After broker restarts or reassignments, leaders may not sit on their preferred replicas. Preferred leader election transfers leadership back to preferred replicas when eligible.
 
-Ví dụ chạy cho toàn bộ partition:
+Example running across all partitions:
 
 ~~~bash
 kafka-leader-election.sh \
@@ -438,15 +438,15 @@ kafka-leader-election.sh \
   --all-topic-partitions
 ~~~
 
-Có thể giới hạn theo topic/partition bằng các tùy chọn của CLI. Trước khi chạy, kiểm tra replica ISR và tải broker; election tạo leadership movement và có thể làm thay đổi request distribution. Sau khi chạy, describe topic và kiểm tra leader, ISR, request rate, network và consumer latency.
+You can scope to specific topics/partitions using CLI options. Before running, inspect replica ISR and broker load; election causes leadership movement and shifts request distribution. Afterward, describe topics and check leaders, ISR, request rates, network, and consumer latency.
 
-Preferred leader election không thay thế reassignment. Nó đổi leader trong replica set hiện có, không di chuyển replica sang broker khác.
+Preferred leader election does not replace reassignment. It shifts leaders within existing replica sets without moving replicas to other brokers.
 
-## 14. Runbook G: thay đổi ACL
+## 14. Runbook G: Modifying ACLs
 
-Trước khi thêm hoặc xóa ACL, xác định principal thực tế sau authentication, resource, operation và host restriction. Lưu danh sách ACL hiện tại để có thể khôi phục.
+Before adding or removing ACLs, verify the exact post-authentication principal, resource, operation, and host restrictions. Save the current ACL list for rollback.
 
-Liệt kê ACL:
+List ACLs:
 
 ~~~bash
 kafka-acls.sh \
@@ -455,7 +455,7 @@ kafka-acls.sh \
   --list
 ~~~
 
-Thêm quyền WRITE cho producer trên một topic:
+Grant `WRITE` to a producer on one topic:
 
 ~~~bash
 kafka-acls.sh \
@@ -468,7 +468,7 @@ kafka-acls.sh \
   --topic orders.events
 ~~~
 
-Thêm quyền READ cho consumer và group:
+Grant `READ` to a consumer and group:
 
 ~~~bash
 kafka-acls.sh \
@@ -489,48 +489,48 @@ kafka-acls.sh \
   --group orders-service
 ~~~
 
-Sau khi thay đổi:
+After modifying:
 
-1. List ACL và đối chiếu với change request.
-2. Thử authentication bằng đúng principal ứng dụng.
-3. Producer thử gửi một record kiểm thử được phê duyệt.
-4. Consumer thử subscribe/poll với group đúng.
-5. Xác nhận principal khác không được cấp thêm quyền.
-6. Kiểm tra authorization failure trong client/broker log.
+1. List ACLs and compare against the change request.
+2. Test authentication using the exact application principal.
+3. Have the producer send an approved test record.
+4. Have the consumer subscribe/poll with the right group.
+5. Verify other principals did not gain extra permissions.
+6. Inspect authorization failures in client/broker logs.
 
-Rollback bằng cách xóa đúng ACL vừa thêm hoặc khôi phục ACL snapshot đã lưu. Không xóa ACL rộng theo wildcard khi chỉ cần thu hồi một principal hoặc một resource.
+Roll back by removing the exact added ACL or restoring the saved ACL snapshot. Never delete broad wildcard ACLs when revoking only a single principal or resource.
 
-## 15. Runbook H: thêm broker hoặc decommission broker
+## 15. Runbook H: Adding or Decommissioning Brokers
 
-Thêm broker không tự động phân phối lại replica của topic cũ. Cần reassignment có kế hoạch để tận dụng broker mới.
+Adding a broker does not automatically redistribute existing topic replicas. Planned reassignment is required to utilize the new broker.
 
-Quy trình tổng quát:
+General addition workflow:
 
-1. Provision host/storage/network theo capacity plan.
-2. Xác nhận broker ID duy nhất và cấu hình listener/advertised listener.
-3. Với KRaft, dùng cluster ID hiện hữu và quy trình storage provisioning được hỗ trợ; không format nhầm thư mục chứa dữ liệu cũ.
-4. Khởi động broker và xác nhận registration, API, log directory và metrics.
-5. Tạo reassignment theo rack/failure domain và disk headroom.
-6. Execute theo batch, throttle nếu cần và verify.
-7. Xác nhận replica distribution và broker load sau di chuyển.
+1. Provision host/storage/network per capacity plan.
+2. Verify unique broker ID and configure listeners/advertised listeners.
+3. In KRaft, use the existing cluster ID and supported storage provisioning workflow; never accidentally format directories holding existing data.
+4. Start the broker and verify registration, APIs, log directories, and metrics.
+5. Plan reassignments respecting racks/failure domains and disk headroom.
+6. Execute in batches, throttle if needed, and verify.
+7. Confirm replica distribution and broker load afterward.
 
-Decommission broker:
+Decommissioning a broker:
 
-1. Xác nhận broker mục tiêu và toàn bộ partition replica đang nằm trên đó.
-2. Xác nhận broker đích đủ disk/network capacity.
-3. Tạo reassignment để di chuyển replica ra khỏi broker.
-4. Theo dõi ISR và verify cho tới khi không còn replica cần giữ trên broker.
-5. Kiểm tra topic, consumer và cluster health.
-6. Chỉ dừng broker khi không còn replica/role cần thiết và change plan cho phép.
-7. Thu hồi credential, DNS, monitoring target và tài nguyên host theo quy trình hạ tầng.
+1. Identify the target broker and all partition replicas residing on it.
+2. Confirm destination brokers have enough disk/network capacity.
+3. Create reassignments to move replicas off the broker.
+4. Monitor ISR and `--verify` until no retained replicas remain on the broker.
+5. Verify topics, consumers, and cluster health.
+6. Stop the broker only after zero needed replicas/roles remain and the change plan permits.
+7. Revoke credentials, DNS, monitoring targets, and host resources per infrastructure procedures.
 
-Không xóa log directory trước khi xác minh broker đã được loại khỏi topology và dữ liệu cần thiết đã có replica khỏe ở nơi khác.
+Never delete log directories before confirming the broker is out of topology and needed data has healthy replicas elsewhere.
 
-## 16. Runbook I: thay đổi broker configuration
+## 16. Runbook I: Changing Broker Configuration
 
-Broker config có thể là dynamic hoặc static. Dynamic config có thể áp dụng mà không restart, còn static config thường yêu cầu restart broker; phạm vi và khả năng thay đổi phụ thuộc tên config và phiên bản Kafka.
+Broker configs can be dynamic or static. Dynamic configs can apply without restarts, while static configs typically require restarting brokers; scope and updatability depend on the config key and Kafka version.
 
-Describe cấu hình broker:
+Describe broker config:
 
 ~~~bash
 kafka-configs.sh \
@@ -541,7 +541,7 @@ kafka-configs.sh \
   --describe
 ~~~
 
-Ví dụ đặt dynamic config cho broker (chỉ dùng khi config được hỗ trợ dynamic trong version đang chạy):
+Example setting a dynamic broker config (use only when supported dynamically in your running version):
 
 ~~~bash
 kafka-configs.sh \
@@ -552,85 +552,85 @@ kafka-configs.sh \
   --alter --add-config num.io.threads=16
 ~~~
 
-Ví dụ này dùng entity default cho cấu hình có update mode cluster-wide. Nếu cấu hình là per-broker dynamic, dùng entity-name với broker ID thay cho entity-default. Chỉ chạy khi tài liệu cấu hình của đúng phiên bản Kafka xác nhận property hỗ trợ dynamic update và phạm vi áp dụng phù hợp. Sau khi alter, describe lại config, xác nhận effective value theo cơ chế precedence và theo dõi request handler idle/CPU. Với static config, lưu file cũ, thay đổi đúng node, rolling restart theo runbook A và kiểm tra từng broker.
+This example uses `--entity-default` for a cluster-wide update mode. If a config is per-broker dynamic, use `--entity-name` with the broker ID instead of `--entity-default`. Run only when documentation for your exact Kafka version confirms the property supports dynamic updates and the target scope. After altering, re-describe the config, confirm effective values per precedence rules, and monitor request handler idle/CPU. For static configs, save the old file, edit on the target node, execute a rolling restart per Runbook A, and verify each broker.
 
-Không copy nguyên file cấu hình của broker khác nếu listener, node ID, log directories, process roles hoặc advertised addresses khác nhau.
+Never copy another broker's config file verbatim when listeners, node IDs, log directories, process roles, or advertised addresses differ.
 
-## 17. Runbook J: xử lý disk gần đầy
+## 17. Runbook J: Handling Near-Full Disks
 
-Disk pressure có thể làm broker ngừng ghi segment mới, replica fetch chậm, reassignment thất bại hoặc broker mất khả năng hoạt động.
+Disk pressure can halt segment writes, slow replica fetches, fail reassignments, or render brokers inoperable.
 
-Trình tự:
+Sequence:
 
-1. Xác định filesystem/log directory nào gần đầy và broker/partition nào chiếm dung lượng.
-2. So sánh tốc độ tăng dữ liệu với retention, segment size và throughput hiện tại.
-3. Kiểm tra partition reassignment, replica recovery, log cleaner và snapshot có làm tăng I/O.
-4. Xác định topic có retention/compaction bất thường hoặc producer phát dữ liệu đột biến.
-5. Tăng capacity hoặc di chuyển replica theo kế hoạch nếu cần.
-6. Chỉ điều chỉnh retention sau khi xác nhận yêu cầu replay, compliance và downstream.
-7. Kiểm tra dung lượng được giải phóng theo thời gian và broker vẫn khỏe.
+1. Identify which filesystem/log directory is nearly full and which brokers/partitions consume space.
+2. Compare growth rate against retention, segment size, and current throughput.
+3. Check whether partition reassignments, replica recovery, log cleaner, or snapshots add I/O.
+4. Identify topics with abnormal retention/compaction or sudden producer bursts.
+5. Expand capacity or relocate replicas as planned if needed.
+6. Adjust retention only after confirming replay, compliance, and downstream requirements.
+7. Monitor freed space over time and confirm broker health.
 
-Không xóa file log segment thủ công trong log directory đang được broker quản lý. Không xóa checkpoint, metadata log hoặc snapshot để giải phóng dung lượng. Dùng topic retention/config và quy trình storage migration được hỗ trợ.
+Never manually delete log segment files inside broker-managed log directories. Never delete checkpoints, metadata logs, or snapshots to free space. Use topic retention/configs and supported storage migration workflows.
 
-## 18. Runbook K: thay đổi security principal hoặc credential
+## 18. Runbook K: Rotating Security Principals or Credentials
 
-Credential rotation nên dùng overlap window để producer/consumer chuyển sang credential mới trước khi credential cũ bị thu hồi.
+Credential rotation should use an overlap window so producers/consumers switch to new credentials before old credentials are revoked.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Tạo principal/credential mới hoặc cập nhật credential theo cơ chế được chọn.
-2. Cấp ACL tối thiểu tương ứng với principal mới.
-3. Cập nhật secret provider của một instance canary.
-4. Xác minh TLS/SASL handshake, producer send và consumer poll.
-5. Triển khai credential mới cho các instance còn lại theo từng nhóm.
-6. Theo dõi authentication/authorization failure.
-7. Thu hồi credential cũ sau khi xác nhận không còn client dùng.
-8. Lưu audit và xác nhận không còn secret cũ trong config/log.
+1. Create new principals/credentials or update credentials per chosen mechanism.
+2. Grant minimal matching ACLs to the new principal.
+3. Update the secret provider for a canary instance.
+4. Verify TLS/SASL handshake, producer sends, and consumer polls.
+5. Roll out new credentials to remaining instances in waves.
+6. Monitor authentication/authorization failures.
+7. Revoke old credentials after confirming no clients still use them.
+8. Save audit records and confirm no old secrets remain in configs/logs.
 
-Không rotate đồng thời toàn bộ principal và certificate nếu chưa có cách xác định thành phần nào đang lỗi. Với mTLS, kiểm tra trust chain, SAN/hostname, expiry và truststore của cả client lẫn broker.
+Do not rotate all principals and certificates simultaneously without a way to isolate which component is failing. For mTLS, verify trust chains, SANs/hostnames, expiry dates, and both client and broker truststores.
 
-## 19. Rollback, forward recovery và điểm không thể đảo ngược
+## 19. Rollback, Forward Recovery, and Points of No Return
 
-Không phải thay đổi nào cũng có rollback đơn giản.
+Not every change has a simple rollback.
 
-| Thay đổi | Rollback khả thi | Lưu ý |
+| Change | Possible rollback | Notes |
 |---|---|---|
-| Topic config dynamic | Đặt lại giá trị cũ hoặc xóa override | Phải lưu effective/default value |
-| ACL | Xóa ACL mới hoặc khôi phục snapshot | Kiểm tra không xóa quyền khác |
-| Broker dynamic config | Đặt lại giá trị trước đó | Xem precedence và version |
-| Rolling restart/package | Khôi phục package/config nếu metadata compatibility cho phép | Không downgrade tùy tiện sau metadata upgrade |
-| Partition reassignment | Có thể tạo reassignment mới về topology cũ | Dữ liệu đã copy vẫn tiêu tốn I/O; cần kiểm tra trạng thái hiện tại |
-| Tăng partition count | Không có thao tác giảm partition thông thường | Có thể cần topic mới và migration |
-| Retention giảm | Không khôi phục được record đã bị xóa | Xem là thay đổi có thể mất dữ liệu |
-| Cleanup policy/compaction | Khó đảo ngược nếu dữ liệu cũ đã compact/xóa | Đánh giá semantics và backup |
-| KRaft voter/metadata recovery | Phụ thuộc trạng thái quorum và metadata | Chỉ dùng runbook chuyên biệt đã diễn tập |
+| Dynamic topic config | Restore old value or delete override | Must record effective/default values beforehand |
+| ACL | Delete new ACL or restore snapshot | Be careful not to delete unrelated permissions |
+| Dynamic broker config | Restore previous value | Check precedence and version |
+| Rolling restart/package | Restore package/config if metadata compatibility allows | Never downgrade carelessly after metadata upgrades |
+| Partition reassignment | Can create a new reassignment back to old topology | Copied data still consumes I/O; inspect current state first |
+| Increase partition count | No standard shrink-partition operation | May require a new topic and migration |
+| Lower retention | Cannot recover deleted records | Treat as a potentially lossy change |
+| Cleanup policy/compaction | Hard to reverse once old data is compacted/deleted | Assess semantics and backups |
+| KRaft voter/metadata recovery | Depends on quorum and metadata state | Use only specialized rehearsed runbooks |
 
-Rollback không có nghĩa là đảo ngược một lệnh ngay lập tức. Ví dụ, nếu reassignment đang chạy, phải xác định replica đã di chuyển tới đâu rồi mới lập kế hoạch mới. Nếu retention đã xóa dữ liệu, đặt lại retention không làm record quay lại.
+Rollback does not always mean instantly reversing one command. For example, if a reassignment is midway, inspect how far replicas have moved before creating a new plan. If retention already deleted data, restoring retention does not bring records back.
 
-## 20. Quy trình incident và escalation
+## 20. Incident Response and Escalation Workflow
 
-Khi thao tác gây lỗi:
+When an operational change causes errors:
 
-1. Dừng các bước tiếp theo của change.
-2. Ghi thời điểm, lệnh cuối cùng, broker/topic/partition liên quan và output.
-3. Xác định impact: offline partition, ISR, producer errors, consumer lag, controller quorum, disk/network.
-4. Ưu tiên khôi phục availability và durability theo incident runbook.
-5. Không xóa log, format storage, thay cluster ID hoặc sửa metadata thủ công để thử vận may.
-6. Gọi người chịu trách nhiệm KRaft/cluster nếu quorum hoặc metadata log bất thường.
-7. Gọi security operator nếu nghi ngờ credential/ACL bị lộ hoặc thay sai.
-8. Sau phục hồi, thu thập timeline, metrics, logs và thay đổi để postmortem.
+1. Halt subsequent change steps.
+2. Record timestamp, last command run, affected brokers/topics/partitions, and outputs.
+3. Assess impact: offline partitions, ISR, producer errors, consumer lag, controller quorum, disk/network.
+4. Prioritize restoring availability and durability per incident runbooks.
+5. Never delete logs, format storage, change cluster IDs, or manually edit metadata out of desperation.
+6. Engage KRaft/cluster owners if quorum or metadata logs look abnormal.
+7. Engage security operators if credential/ACL exposure or misconfiguration is suspected.
+8. Post-recovery, collect timeline, metrics, logs, and changes for a postmortem.
 
-Escalate ngay khi:
+Escalate immediately when:
 
-- Offline partition xuất hiện hoặc ISR giảm dưới min ISR.
-- KRaft quorum không còn majority hoặc leader không ổn định.
-- Broker không khởi động sau thay đổi storage/metadata.
-- Có dấu hiệu mất dữ liệu, log corruption hoặc disk I/O error.
-- Authentication/authorization failure ảnh hưởng diện rộng.
-- Consumer lag tăng liên tục và vượt recovery window.
-- Không rõ trạng thái của reassignment hoặc operation nền.
+- Offline partitions appear or ISR drops below min ISR.
+- KRaft quorum loses majority or leadership becomes unstable.
+- A broker fails to start after storage/metadata changes.
+- Signs of data loss, log corruption, or disk I/O errors appear.
+- Widespread authentication/authorization failures occur.
+- Consumer lag rises continuously beyond recovery windows.
+- State of an active reassignment or background operation is unclear.
 
-## 21. Mẫu runbook để dùng cho thay đổi mới
+## 21. Sample Runbook Template for New Changes
 
 ~~~text
 CHANGE ID:
@@ -686,91 +686,91 @@ COMPLETED AT:
 FOLLOW-UP:
 ~~~
 
-Mẫu này phải được điều chỉnh cho từng thao tác. Không dùng cùng một checklist rút gọn cho ACL change, partition reassignment và controller quorum maintenance vì blast radius khác nhau.
+Adapt this template to each operation. Never use the exact same condensed checklist for an ACL edit, a partition reassignment, and controller quorum maintenance, as their blast radii differ greatly.
 
-## 22. Lab: diễn tập thay đổi an toàn trên cluster thử nghiệm
+## 22. Lab: Rehearsing Safe Changes on a Test Cluster
 
-Mục tiêu: kiểm tra health baseline, thay đổi topic config, thêm ACL, thực hiện reassignment nhỏ và hoàn thành post-change checks mà không tác động production.
+Goal: verify health baselines, change topic config, add ACLs, run a small reassignment, and complete post-change checks without affecting production.
 
-### Bước 1: tạo change record
+### Step 1: create a change record
 
-Ghi cluster lab, topic, principal, operator, approver, mục tiêu và rollback. Xác định trước ngưỡng dừng.
+Record the lab cluster, topic, principals, operator, approver, goal, and rollback. Define stop thresholds upfront.
 
-### Bước 2: thu thập baseline
+### Step 2: collect baseline
 
-Chạy broker API versions, metadata quorum status/replication, topic describe, consumer group describe và topic config describe. Lưu output và metrics.
+Run broker API versions, metadata quorum status/replication, topic describe, consumer group describe, and topic config describe. Save outputs and metrics.
 
-### Bước 3: thay đổi topic config
+### Step 3: change topic config
 
-Đặt một retention.ms có thời hạn phù hợp lab. Describe lại và lưu diff. Thực hiện rollback bằng giá trị cũ hoặc xóa override đã thêm.
+Set a lab-appropriate `retention.ms`. Re-describe and save the diff. Roll back by restoring the old value or deleting the added override.
 
-### Bước 4: thay đổi ACL
+### Step 4: modify ACLs
 
-Tạo principal producer/consumer thử nghiệm, cấp quyền đúng topic/group. Xác minh producer gửi được, consumer đọc được và principal không được cấp quyền bị từ chối. Thu hồi ACL sau lab.
+Create test producer/consumer principals and grant permissions on the exact topic/group. Verify the authorized producer sends, the consumer reads, and unauthorized principals are denied. Revoke lab ACLs afterward.
 
-### Bước 5: reassignment một partition
+### Step 5: reassign one partition
 
-Chọn partition có replica đủ khỏe, tạo JSON reassignment nhỏ, execute và verify. Theo dõi ISR, disk/network và leader.
+Pick a partition with healthy replicas, write a small reassignment JSON, execute, and verify. Monitor ISR, disk/network, and leader.
 
-### Bước 6: post-change checks
+### Step 6: post-change checks
 
-Kiểm tra broker availability, KRaft quorum, offline/under-replicated partitions, ISR, consumer lag, producer error và disk. So sánh với baseline.
+Verify broker availability, KRaft quorum, offline/under-replicated partitions, ISR, consumer lag, producer errors, and disk. Compare against baseline.
 
-### Bước 7: đóng change
+### Step 7: close the change
 
-Lưu command output, metrics snapshot, ACL/config diff, kết quả verify và bài học. Xác nhận mọi cấu hình lab đã được đưa về trạng thái dự kiến.
+Archive command outputs, metrics snapshots, ACL/config diffs, verification results, and lessons learned. Confirm all lab configs have returned to their intended state.
 
-## 23. Checklist vận hành trước, trong và sau thay đổi
+## 23. Operational Checklists Before, During, and After Changes
 
-### Trước thay đổi
+### Before change
 
-- Đúng cluster, đúng environment và đúng resource.
-- Có owner, requester, approver và operator.
-- Có change ticket, mục tiêu, blast radius và maintenance window.
-- Baseline broker, KRaft, partition, ISR, consumer lag và disk đã lưu.
-- Cấu hình/ACL/reassignment hiện tại đã được ghi nhận.
-- Đã kiểm tra capacity và các operation đang chạy.
-- Có lệnh, file input, rollback/forward plan và stop conditions.
+- Right cluster, environment, and resources verified.
+- Owner, requester, approver, and operator assigned.
+- Change ticket, objective, blast radius, and maintenance window ready.
+- Baselines saved for brokers, KRaft, partitions, ISR, consumer lag, and disk.
+- Current configs/ACLs/reassignments recorded.
+- Capacity and active operations checked.
+- Commands, input files, rollback/forward plan, and stop conditions ready.
 
-### Trong thay đổi
+### During change
 
-- Thực hiện theo từng bước và từng node/resource có kiểm soát.
-- Kiểm tra health gate sau mỗi bước.
-- Theo dõi offline partition, under-replicated partition, ISR, quorum và lag.
-- Theo dõi CPU, GC, disk, network và request latency.
-- Dừng khi xuất hiện lỗi ngoài dự kiến.
-- Ghi lại timestamp, command và kết quả.
+- Execute step by step across nodes/resources under control.
+- Check health gates after every step.
+- Monitor offline partitions, under-replicated partitions, ISR, quorum, and lag.
+- Monitor CPU, GC, disk, network, and request latency.
+- Stop when unexpected errors appear.
+- Record timestamps, commands, and results.
 
-### Sau thay đổi
+### After change
 
-- Broker và controller quorum ổn định.
-- Không có offline partition ngoài kế hoạch.
-- ISR và replica placement đạt mục tiêu.
-- Reassignment hoàn tất hoặc đã có trạng thái rõ ràng.
-- Producer/consumer và business flow hoạt động.
-- ACL/config diff khớp change request.
-- Disk, network, CPU, GC và latency trở về ngưỡng chấp nhận.
-- Có bằng chứng, người xác minh và ticket closure/follow-up.
+- Brokers and controller quorum stable.
+- Zero unplanned offline partitions.
+- ISR and replica placement meet targets.
+- Reassignments completed or in a clearly understood state.
+- Producers/consumers and business flows operating normally.
+- ACL/config diffs match the change request.
+- Disk, network, CPU, GC, and latency within acceptable thresholds.
+- Evidence, verifier, and ticket closure/follow-up recorded.
 
-## 24. Ghi nhớ
+## 24. Takeaways
 
-| Thành phần | Nguyên tắc |
+| Component | Principle |
 |---|---|
-| Runbook | Có pre-check, execution, health gate, rollback và post-check |
-| RBAC/ACL | Least privilege, principal riêng, audit và thời hạn |
-| Rolling restart | Một broker tại một thời điểm; chờ ISR hồi phục |
-| KRaft quorum | Giữ majority voter; không bảo trì nhiều voter đồng thời |
-| Topic config | Lưu giá trị cũ và phân biệt override với default |
-| Partition count | Tăng partition là thay đổi lâu dài, không giảm thông thường |
-| Reassignment | Chia batch, theo dõi capacity và verify |
-| ACL change | Xác minh đúng principal/resource/operation rồi test bằng client |
-| Storage | Không xóa segment hoặc metadata file thủ công |
-| Post-change | So sánh baseline và xác minh cả cluster lẫn business flow |
-| Rollback | Biết rõ thay đổi nào đảo ngược được và thay đổi nào mất dữ liệu |
+| Runbook | Include pre-checks, execution, health gates, rollback, and post-checks |
+| RBAC/ACL | Least privilege, dedicated principals, audits, and expiration |
+| Rolling restart | One broker at a time; wait for ISR recovery |
+| KRaft quorum | Preserve voter majority; never maintain multiple voters simultaneously |
+| Topic config | Record old values and distinguish overrides from defaults |
+| Partition count | Increasing partitions is permanent, with no standard shrink operation |
+| Reassignment | Batch, monitor capacity, and verify |
+| ACL change | Verify exact principal/resource/operation, then test with clients |
+| Storage | Never delete segment or metadata files manually |
+| Post-change | Compare against baseline and verify both cluster and business flows |
+| Rollback | Know which changes are reversible and which cause data loss |
 
-Vận hành Kafka an toàn là một quy trình có kiểm soát và có bằng chứng. Hãy phân quyền đúng vai trò, thu thập baseline trước khi thay đổi, thực hiện từng bước theo health gate, giữ KRaft quorum và ISR an toàn, rồi xác minh lại producer, consumer và luồng nghiệp vụ. Khi không đạt điều kiện tiếp tục, dừng và chuyển sang phương án phục hồi đã được chuẩn bị.
+Safe Kafka operations follow a controlled, evidence-backed process. Assign role-appropriate permissions, capture baselines before acting, proceed step by step through health gates, protect KRaft quorum and ISR, and re-verify producers, consumers, and business flows afterward. Whenever continuation criteria fail, stop and switch to the prepared recovery plan.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
 - Apache Kafka – [Operations](https://kafka.apache.org/42/operations/basic-kafka-operations/)
 - Apache Kafka – [KRaft](https://kafka.apache.org/42/operations/kraft/)

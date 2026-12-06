@@ -1,12 +1,12 @@
-# Gom thao tác cập nhật bằng ExecutorType.BATCH
+# Grouping Update Operations with ExecutorType.BATCH
 
-`ExecutorType.BATCH` cho phép MyBatis tích lũy các thao tác ghi vào JDBC batch rồi thực thi khi flush. Với nhiều câu update có cùng cấu trúc, cách này có thể giảm chi phí thực thi lặp lại và khai thác khả năng batch của driver.
+`ExecutorType.BATCH` allows MyBatis to accumulate write operations into a JDBC batch and execute them upon flush. For many update statements sharing the same structure, this can reduce repeated execution overhead and leverage the driver's batching capabilities.
 
-Batch làm thay đổi thời điểm thực thi và cách nhận kết quả. Một mapper call thành công chưa có nghĩa SQL đã chạy, giá trị trả ngay không phải số dòng cập nhật cuối cùng, và flush không đồng nghĩa commit giao dịch.
+Batching changes execution timing and how results are received. A mapper call returning without error does not mean the SQL has run yet, the immediate return value is not the final updated row count, and flushing does not mean committing the transaction.
 
-## 1. Từ update từng lần sang tích lũy batch
+## 1. From Per-Call Updates to Batch Accumulation
 
-Với SIMPLE, luồng ghi thông thường có hình dạng:
+With SIMPLE, the standard write flow looks like:
 
 ```text
 Mapper call 1 -> Execute update
@@ -14,69 +14,69 @@ Mapper call 2 -> Execute update
 Mapper call 3 -> Execute update
 ```
 
-Với BATCH:
+With BATCH:
 
 ```text
-Mapper call 1 -> Bind tham số -> Add batch
-Mapper call 2 -> Bind tham số -> Add batch
-Mapper call 3 -> Bind tham số -> Add batch
+Mapper call 1 -> Bind parameters -> Add batch
+Mapper call 2 -> Bind parameters -> Add batch
+Mapper call 3 -> Bind parameters -> Add batch
 
-Flush -> JDBC executeBatch -> Nhận kết quả
-Commit -> Xác nhận transaction nếu không auto commit
+Flush -> JDBC executeBatch -> Receive results
+Commit -> Confirm transaction if not auto-commit
 ```
 
-Driver có thể có cơ chế tối ưu hoặc rewrite riêng. Không nên diễn giải batch là cam kết mọi lệnh chỉ dùng đúng một network round trip hoặc được biến thành một câu SQL duy nhất.
+The driver may perform its own optimizations or rewrites. Do not interpret batching as a guarantee that all commands use exactly one network round trip or are converted into a single SQL statement.
 
-Tính nguyên tử đến từ ranh giới giao dịch và khả năng của cơ sở dữ liệu, không đến từ tên executor.
+Atomicity comes from transaction boundaries and database capabilities, not from the executor name.
 
-## 2. Mở session BATCH không auto commit
+## 2. Opening a Non-Auto-Commit BATCH Session
 
 ```java
 try (org.apache.ibatis.session.SqlSession session = factory.openSession(
         org.apache.ibatis.session.ExecutorType.BATCH, false)) {
-    // Tích lũy lệnh, flush, rồi commit hoặc rollback.
+    // Accumulate commands, flush, then commit or rollback.
 }
 ```
 
-`ExecutorType.BATCH` và `false` giải quyết hai việc riêng:
+`ExecutorType.BATCH` and `false` address two distinct concerns:
 
-| Lựa chọn | Vai trò |
+| Choice | Role |
 | --- | --- |
-| BATCH | Tích lũy statement ghi để thực thi theo JDBC batch |
-| Auto-commit false | Giữ các thay đổi đã thực thi chờ quyết định commit/rollback chung |
+| BATCH | Accumulates write statements for JDBC batch execution |
+| Auto-commit false | Holds executed changes pending a joint commit/rollback decision |
 
-Không dựa vào auto-commit true để có bảo đảm cả batch cùng thành công hoặc cùng rollback. Nếu driver thực thi một phần rồi gặp lỗi, các phần đã được xác nhận tự động có thể không còn hủy được theo mong muốn.
+Do not rely on auto-commit true to guarantee that the entire batch succeeds or rolls back together. If the driver executes part of a batch and then encounters an error, portions already auto-committed may no longer be undoable as desired.
 
-## 3. MyBatis gom những thao tác nào vào cùng nhóm?
+## 3. Which Operations Does MyBatis Group Together?
 
-Trong cơ chế BatchExecutor thông thường, việc tiếp tục thêm vào nhóm hiện tại phụ thuộc vào cùng `MappedStatement` và cùng chuỗi SQL đã được tạo, theo thứ tự liền kề.
+In the standard `BatchExecutor` mechanism, continuing to add to the current group depends on having the same `MappedStatement` and the same generated SQL string, in contiguous order.
 
-Ví dụ:
+Example:
 
 ```text
-A, A, A       -> Có thể cùng một nhóm batch
-A, B, A       -> Các nhóm A, B, A riêng theo thứ tự
+A, A, A       -> Can form one batch group
+A, B, A       -> Separate groups A, B, A in order
 ```
 
-Dù hai câu lệnh đều cập nhật bảng `product`, chúng không mặc nhiên thuộc cùng nhóm. Một method mapper khác, một nhánh SQL động khác hoặc số placeholder khác có thể tạo cấu trúc SQL khác.
+Even if two statements both update table `product`, they do not automatically belong to the same group. A different mapper method, a different dynamic SQL branch, or a different placeholder count can produce a different SQL structure.
 
-Các giá trị tham số khác nhau không làm mất khả năng gom khi SQL template vẫn giống nhau:
+Different parameter values do not prevent grouping when the SQL template remains identical:
 
 ```sql
 UPDATE product SET unit_price = ? WHERE id = ?
 ```
 
 ```text
-Bộ tham số 1: [120000, 42]
-Bộ tham số 2: [150000, 43]
-Bộ tham số 3: [180000, 44]
+Parameter set 1: [120000, 42]
+Parameter set 2: [150000, 43]
+Parameter set 3: [180000, 44]
 ```
 
-Đây là một lý do workload cùng loại update thường phù hợp để đánh giá batch. Nếu muốn sắp xếp lại lệnh cho dễ gom, phải kiểm tra việc đổi thứ tự có thay đổi nghiệp vụ, ràng buộc hoặc hành vi khóa hay không.
+This is one reason workloads with uniform updates are good candidates for evaluating batching. If you want to reorder commands to improve grouping, verify whether reordering alters business logic, constraints, or locking behavior.
 
-## 4. Mapper không đọc số dòng ngay sau mỗi lần gọi
+## 4. Mappers Do Not Read Row Counts Immediately After Each Call
 
-Mapper minh họa dùng `void` để không tạo kỳ vọng có số dòng cuối cùng ngay lập tức:
+The illustrative mapper uses `void` to avoid creating an expectation of an immediate final row count:
 
 ```java
 package example.persistence;
@@ -92,21 +92,21 @@ public interface ProductBatchMapper {
 }
 ```
 
-Nếu khai báo mapper trả `int`, BatchExecutor có thể trả một giá trị sentinel cho thao tác đã đưa vào batch. Không dùng:
+If a mapper method is declared to return `int`, `BatchExecutor` may return a sentinel value for the queued operation. Do not write:
 
 ```java
 if (mapper.updatePrice(id, price) != 1) {
-    // Không phải cách kiểm tra số dòng cho BATCH.
+    // Not the right way to check row counts for BATCH.
 }
 ```
 
-Một kiểu trả về `boolean` dựa vào số dòng tức thời cũng không phù hợp để chứng minh cập nhật thành công trong batch. Hãy kiểm tra `BatchResult` sau flush theo chính sách nghiệp vụ.
+A `boolean` return type derived from an immediate row count is likewise unsuitable for proving update success in a batch. Inspect `BatchResult` after flush according to business policy.
 
-Một số lỗi bind tham số hoặc lỗi Java vẫn có thể xảy ra ngay lúc thêm lệnh. Các lỗi cần cơ sở dữ liệu thực thi SQL thường xuất hiện muộn hơn khi batch được thực thi.
+Some parameter-binding or Java errors can still occur immediately when adding the command. Errors requiring the database to execute SQL typically surface later when the batch executes.
 
-## 5. Mô hình cập nhật và ví dụ flush theo lô
+## 5. Update Model and Chunked Flush Example
 
-Ví dụ dùng Java 17:
+Example using Java 17:
 
 ```java
 package example.model;
@@ -124,7 +124,7 @@ public record PriceChange(long productId, BigDecimal price) {
 }
 ```
 
-Dịch vụ MyBatis trực tiếp, giữ một transaction cho toàn bộ danh sách nhưng flush mỗi 500 thao tác:
+Direct MyBatis service, keeping one transaction for the whole list while flushing every 500 operations:
 
 ```java
 package example.service;
@@ -196,57 +196,57 @@ public final class ProductBatchWriter {
 }
 ```
 
-Ví dụ giả định mapper đã đăng ký, dùng transaction JDBC phù hợp và các bảng hỗ trợ giao dịch. Mức 500 là kích thước minh họa, không phải giá trị tối ưu cho mọi driver và workload.
+This example assumes the mapper is registered, uses an appropriate JDBC transaction, and the tables support transactions. The number 500 is an illustrative size, not an optimal value for every driver and workload.
 
-Chính sách `checkResults` là: nếu có số dòng cụ thể thì yêu cầu bằng 1; nếu driver báo thành công nhưng không cung cấp số dòng thì chấp nhận trạng thái đó. Nếu nghiệp vụ bắt buộc xác nhận chính xác mỗi lệnh cập nhật một dòng, `SUCCESS_NO_INFO` chưa đủ bằng chứng; cần driver/cấu hình có số dòng phù hợp hoặc một bước xác minh khác theo hợp đồng.
+The `checkResults` policy is: if a specific row count is available, require it to be 1; if the driver reports success without supplying a row count, accept that status. If business rules strictly require proving each command updated exactly one row, `SUCCESS_NO_INFO` is insufficient evidence; you need a driver/configuration that provides counts or a separate verification step per the contract.
 
-Driver có thể phân biệt matched rows và changed rows khi gán lại đúng giá trị hiện có. Phải kiểm tra điều đó trước khi dùng quy tắc `count == 1` trong môi trường triển khai.
+A driver may distinguish matched rows from changed rows when reassigning the existing value. Verify that before relying on `count == 1` in your deployment environment.
 
-## 6. Flush không chia transaction thành nhiều phần đã commit
+## 6. Flushing Does Not Split a Transaction into Committed Parts
 
-Trong ví dụ trên:
+In the example above:
 
 ```text
-500 lệnh -> Flush
-500 lệnh -> Flush
-200 lệnh -> Flush
-Commit một lần
+500 commands -> Flush
+500 commands -> Flush
+200 commands -> Flush
+Commit once
 ```
 
-Với auto-commit false, ba lần flush đưa các câu lệnh tới cơ sở dữ liệu nhưng không xác nhận từng phần. Nếu lô cuối lỗi và rollback thành công trên cơ sở dữ liệu transactional, các thay đổi của những lô trước trong cùng transaction cũng bị hủy.
+With auto-commit false, the three flushes send statements to the database without committing piecemeal. If the final chunk fails and rollback succeeds on a transactional database, changes from earlier chunks in the same transaction are also undone.
 
-So sánh:
+Comparison:
 
-| Cách làm | Ranh giới nguyên tử |
+| Approach | Atomicity boundary |
 | --- | --- |
-| Flush mỗi lô, commit cuối | Toàn bộ đơn vị công việc vẫn có một transaction |
-| Flush và commit mỗi lô | Mỗi phần đã commit không còn rollback cùng phần sau |
+| Flush per chunk, commit at end | Entire unit of work remains a single transaction |
+| Flush and commit per chunk | Previously committed parts can no longer be rolled back with later parts |
 
-Flush thường giúp giải phóng các statement/đối tượng đang được giữ để chờ batch, nhưng không giải phóng mọi chi phí transaction ở cơ sở dữ liệu. Khóa và tài nguyên transaction có thể còn được giữ tới commit/rollback.
+Flushing helps release retained statements/objects waiting in the batch, but it does not release all transaction overhead on the database. Locks and transaction resources may still be held until commit/rollback.
 
-Nếu cần commit từng lô để giảm thời gian transaction, phải xác định rõ nghiệp vụ có cho phép hoàn tất từng phần hay không. Đó là thay đổi hợp đồng, không chỉ đổi kích thước batch.
+If you need to commit per chunk to shorten transaction duration, determine explicitly whether the business allows partial completion. That is a contract change, not just a batch size tweak.
 
-## 7. Đọc BatchResult đúng cách
+## 7. Reading BatchResult Properly
 
-`session.flushStatements()` trả danh sách `BatchResult`, thường theo các nhóm statement đã được tích lũy. Mỗi nhóm chứa thông tin như mapped statement, SQL, các đối tượng tham số và kết quả update counts sau khi thực thi thành công.
+`session.flushStatements()` returns a list of `BatchResult`, typically corresponding to accumulated statement groups. Each group holds details such as mapped statement, SQL, parameter objects, and update counts after successful execution.
 
-Các giá trị JDBC quan trọng:
+Important JDBC values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| Số nguyên không âm | Số dòng mà driver báo cho lệnh |
-| `Statement.SUCCESS_NO_INFO` | Lệnh thành công nhưng không có số dòng chính xác |
-| `Statement.EXECUTE_FAILED` | Trạng thái thất bại trong thông tin batch mà driver cung cấp |
+| Non-negative integer | Row count reported by the driver for the command |
+| `Statement.SUCCESS_NO_INFO` | Command succeeded, but exact row count is unavailable |
+| `Statement.EXECUTE_FAILED` | Failure status in batch information provided by the driver |
 
-Không cộng thẳng mọi phần tử của `getUpdateCounts()` như các số dòng bình thường. Các hằng âm có ý nghĩa trạng thái, không phải số dòng âm.
+Do not blindly sum every element of `getUpdateCounts()` as normal row counts. Negative constants are status codes, not negative row counts.
 
-`BatchResult` không bảo đảm một nhóm luôn tương đương toàn bộ vòng lặp. SQL động hoặc mapper khác nhau có thể tạo nhiều nhóm. Khi cần liên hệ một kết quả với đầu vào, dùng thông tin của nhóm và các tham số theo thứ tự tương ứng, đồng thời xử lý giới hạn thông tin của driver.
+`BatchResult` does not guarantee that one group always equals the entire loop. Dynamic SQL or different mappers can produce multiple groups. When correlating a result with an input, use the group's metadata and parameters in matching order while accounting for driver reporting limits.
 
-Một mapper call thêm batch thành công và một update count thành công sau flush vẫn không có nghĩa transaction chắc chắn đã commit.
+A mapper call queuing successfully and a successful update count after flush still do not prove the transaction has committed.
 
-## 8. Thời điểm lỗi có thể bị dời tới flush hoặc commit
+## 8. Errors Can Be Deferred Until Flush or Commit
 
-Ví dụ:
+Example:
 
 ```java
 mapper.updatePrice(42L, priceA);
@@ -256,105 +256,105 @@ mapper.updatePrice(44L, priceC);
 session.flushStatements();
 ```
 
-Một lỗi ràng buộc của lệnh thứ hai có thể chỉ xuất hiện tại `flushStatements()`. Nếu không flush tường minh, lỗi có thể xuất hiện ở `commit()`, vì commit cần xử lý các lệnh đang chờ trước khi kết thúc giao dịch.
+A constraint violation on the second command may only appear at `flushStatements()`. Without an explicit flush, the error may surface at `commit()`, because commit must process pending commands before ending the transaction.
 
-Khối xử lý lỗi phải bao quanh cả giai đoạn tích lũy, flush và commit. Không chỉ đặt catch ở từng mapper call rồi coi mọi phần thêm vào batch đã thành công.
+Error handling must encompass accumulation, flush, and commit. Do not place a `catch` only around each mapper call and assume everything added to the batch succeeded.
 
-Khi JDBC báo lỗi batch, driver có thể đã thực thi một số lệnh trước đó. Với transaction không auto commit và tài nguyên hỗ trợ rollback, ứng dụng có thể hủy phần thay đổi chưa commit chung. Không mặc định mọi phần của batch chưa từng chạy chỉ vì flush ném lỗi.
+When JDBC reports a batch error, the driver may have already executed some preceding commands. With a non-auto-commit transaction and rollback-capable resources, the application can undo the uncommitted changes together. Do not assume no part of the batch ran just because flush threw an exception.
 
-MyBatis có thể bọc lỗi batch với thông tin nhóm đã chạy và nhóm thất bại. Cần xem chuỗi nguyên nhân, thông tin JDBC và các update counts phù hợp; một thông báo lỗi ngoài cùng chưa đủ để xác định mọi lệnh đã tác động.
+MyBatis can wrap batch errors with details on groups that ran and the failing group. Inspect the cause chain, JDBC metadata, and relevant update counts; the outermost error message alone is insufficient to determine which commands took effect.
 
-## 9. SELECT xen giữa có thể làm flush sớm
+## 9. Interleaved SELECTs Can Trigger Early Flushes
 
-BatchExecutor cần xử lý các lệnh ghi đang chờ trước một query thực sự đi xuống executor đó, để query không đọc một trạng thái bỏ qua các lệnh đã tích lũy của chính đơn vị công việc.
+`BatchExecutor` must process pending write commands before a query that actually reaches that executor, so the query does not read a state that ignores accumulated writes from the same unit of work.
 
 ```text
 Update A -> Add batch
 Update B -> Add batch
-SELECT thực thi -> Flush batch trước khi query
-Update C -> Bắt đầu tích lũy tiếp
+SELECT executes -> Flushes batch before query
+Update C -> Starts new accumulation
 ```
 
-Nếu xen SELECT sau mỗi update, khả năng gom batch có thể giảm mạnh. Nếu query được đáp ứng từ một lớp cache khác, đường thực thi lại cần được quan sát riêng; không dùng một SELECT bất kỳ như cam kết API rằng mọi batch đã được flush theo đúng ý định.
+If a SELECT is interleaved after every update, batch grouping efficiency can drop sharply. If the query is served from another cache layer, the execution path needs separate observation; do not treat an arbitrary SELECT as an API guarantee that all batches were flushed as intended.
 
-Khi cần kiểm soát thời điểm thực thi và lấy `BatchResult`, dùng `flushStatements()` tường minh. Tránh query chỉ để “đẩy batch đi” rồi bỏ qua kết quả cần kiểm tra.
+When you need to control execution timing and retrieve `BatchResult`, call `flushStatements()` explicitly. Avoid issuing a query just to "push the batch out" while discarding the results you need to inspect.
 
-## 10. Kích thước batch và bộ nhớ
+## 10. Batch Size and Memory
 
-Trước flush, executor giữ statement và các đối tượng tham số liên quan. Một batch quá lớn có thể tăng bộ nhớ hoặc chạm giới hạn driver/cơ sở dữ liệu.
+Before flush, the executor retains statements and associated parameter objects. An overly large batch can increase memory usage or hit driver/database limits.
 
-Những yếu tố cần đo:
+Factors to measure:
 
-- Số lệnh và số nhóm SQL đang chờ.
-- Kích thước mỗi đối tượng tham số.
-- Chi phí mạng và khả năng tối ưu batch của driver.
-- Thời gian thực thi và thời gian giữ transaction.
-- Mức cạnh tranh khóa và chi phí rollback.
+- Number of pending commands and SQL groups.
+- Size of each parameter object.
+- Network cost and driver batch optimization capability.
+- Execution duration and transaction hold time.
+- Lock contention and rollback cost.
 
-Flush theo lô giúp kiểm soát phần đang chờ, nhưng nếu caller đã giữ toàn bộ triệu đối tượng trong một `List`, bộ nhớ của danh sách đó vẫn còn. Cần thiết kế cả nguồn dữ liệu đầu vào, không chỉ đặt một số batch size.
+Chunked flushing keeps pending state bounded, but if the caller already holds a million objects in a `List`, that list's memory remains. Design the input data source as well, not just a batch size number.
 
-Không chia sẻ cùng một raw session BATCH giữa nhiều luồng để tăng tốc. Mỗi session có trạng thái tích lũy, thứ tự lệnh và transaction riêng cần được sở hữu rõ ràng.
+Do not share the same raw BATCH session across multiple threads to speed things up. Each session has accumulated state, command ordering, and a transaction that require clear single ownership.
 
-## 11. BATCH khác multi-row SQL và update theo tập hợp
+## 11. BATCH Differs from Multi-Row SQL and Set-Based Updates
 
-Ba cách sau không giống nhau:
+These three approaches are not identical:
 
-| Cách | Hình dạng |
+| Approach | Shape |
 | --- | --- |
-| JDBC batch | Nhiều lần bind/thêm lệnh vào statement batch |
-| Multi-row insert | Một câu `INSERT` có nhiều bộ giá trị |
-| Update theo tập hợp | Một câu SQL tác động nhiều dòng theo điều kiện hoặc dữ liệu liên quan |
+| JDBC batch | Multiple bind/add calls on a batched statement |
+| Multi-row insert | Single `INSERT` statement with multiple value tuples |
+| Set-based update | Single SQL statement affecting many rows by condition or joined data |
 
-Nếu mục tiêu có thể được diễn đạt đúng bằng một update theo tập hợp, nó có thể giảm số mapper call đáng kể. BATCH hữu ích cho chuỗi lệnh tương tự nhau, nhưng không phải lý do để bỏ qua thiết kế SQL phù hợp.
+If the goal can be expressed accurately as a single set-based update, it can cut mapper calls dramatically. BATCH is useful for sequences of similar commands, not an excuse to skip proper SQL design.
 
-Driver có thể rewrite một số batch thành dạng hiệu quả hơn. Điều đó là khả năng thực thi cụ thể, không làm các hợp đồng API ở tầng Java trở thành một.
+A driver may rewrite certain batches into a more efficient form. That is an implementation-level execution capability and does not merge the Java-layer API contracts into one.
 
-## 12. Sử dụng trong MyBatis–Spring
+## 12. Usage in MyBatis-Spring
 
-Trong Spring, có thể cấu hình `SqlSessionTemplate` dùng `ExecutorType.BATCH`, rồi để mapper phù hợp sử dụng template đó. Ranh giới transaction phải bao quanh chuỗi mapper call cần tích lũy.
+In Spring, you can configure a `SqlSessionTemplate` with `ExecutorType.BATCH` and have the relevant mappers use that template. A transaction boundary must wrap the sequence of mapper calls to be accumulated.
 
-Nếu không có phạm vi giao dịch/session phù hợp và session kết thúc sau từng mapper call, ứng dụng có thể không đạt việc gom nhiều lời gọi như mong muốn. Không chỉ nhìn vào cấu hình BATCH rồi suy ra hệ thống đang chạy batch lớn.
+Without an appropriate transaction/session scope, if the session ends after each mapper call, the application may fail to group multiple calls as intended. Do not assume the system runs large batches just by seeing a BATCH configuration.
 
-Không tùy ý trộn template SIMPLE và BATCH trong cùng transaction đang hoạt động nếu cơ chế tích hợp không cho phép đổi executor như vậy. Chọn cấu hình nhất quán cho đơn vị công việc.
+Do not arbitrarily mix SIMPLE and BATCH templates within the same active transaction if the integration layer forbids switching executors that way. Choose a consistent configuration for the unit of work.
 
-Có thể khai báo một method mapper dùng annotation `@Flush` để lấy kết quả flush qua mapper:
+You can declare a mapper method annotated with `@Flush` to retrieve flush results via the mapper:
 
 ```java
 @org.apache.ibatis.annotations.Flush
 java.util.List<org.apache.ibatis.executor.BatchResult> flush();
 ```
 
-Đây là một lựa chọn phù hợp khi dùng mapper được quản lý, thay vì tự mở một raw session riêng chỉ để flush. Flush vẫn không thay nghĩa vụ transaction của service.
+This is a clean option when using managed mappers instead of manually opening a separate raw session just to flush. Flushing still does not replace the service's transaction obligations.
 
-## 13. Kiểm thử batch với dữ liệu thật
+## 13. Testing Batching with Real Data
 
-Những trường hợp nên có:
+Cases to include:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Nhiều update cùng template | Được tích lũy và thực thi theo các lần flush mong muốn |
-| SQL động đổi hình dạng | Các nhóm batch và kết quả vẫn được xử lý đúng |
-| Số lệnh đúng bằng kích thước lô | Không bỏ sót hoặc thực thi lặp |
-| Có phần dư cuối | Phần dư được flush trước commit |
-| Một lệnh không khớp dòng | Chính sách số dòng được áp dụng sau flush |
-| Lỗi sau khi đã flush một vài lô | Rollback hủy phần chưa commit của toàn transaction |
-| Driver trả `SUCCESS_NO_INFO` | Không diễn giải thành số dòng sai |
-| SELECT xen giữa | Quan sát được tác động tới thời điểm flush |
+| Multiple updates with same template | Accumulated and executed at intended flushes |
+| Dynamic SQL changing shape | Batch groups and results are still handled properly |
+| Command count matches chunk size | No skipped or duplicated executions |
+| Remainder at end | Remainder is flushed before commit |
+| One command matches wrong row count | Row-count policy is enforced after flush |
+| Error after flushing a few chunks | Rollback undoes uncommitted work across the entire transaction |
+| Driver returns `SUCCESS_NO_INFO` | Not misinterpreted as an invalid row count |
+| Interleaved SELECT | Impact on flush timing is observed |
 
-So sánh hiệu năng với SIMPLE trên workload đại diện và cùng chính sách commit. So sánh một transaction lớn với một phiên bản commit từng dòng sẽ trộn hai thay đổi khác nhau: executor và ranh giới transaction.
+Compare performance against SIMPLE on a representative workload with the same commit policy. Comparing one large transaction against a per-row commit version conflates two different changes: executor and transaction boundary.
 
-Kiểm thử phải xác nhận dữ liệu cuối cùng, không chỉ đo thời gian hoặc đếm mapper call. Mock mapper không thể chứng minh driver đã batch hoặc hệ thống rollback đúng sau một phần batch bị lỗi.
+Tests must verify final database state, not merely measure elapsed time or count mapper calls. Mocking a mapper cannot prove the driver batched commands or that the system rolls back properly after a partial batch failure.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| Mapper trả về nghĩa là update đã chạy | Có thể mới thêm lệnh vào batch |
-| Giá trị `int` trả ngay là số dòng | BATCH có sentinel; xem kết quả sau flush |
-| Flush nghĩa là commit | Flush thực thi; commit xác nhận transaction |
-| Mọi SQL cùng bảng đều vào một nhóm | Còn phụ thuộc mapped statement, chuỗi SQL và thứ tự liền kề |
-| Batch size lớn luôn nhanh hơn | Cần cân đối bộ nhớ, driver, khóa và thời gian transaction |
-| Batch lỗi nghĩa là chưa lệnh nào chạy | Driver có thể đã thực thi một phần |
-| BATCH tự bảo đảm nguyên tử | Cần ranh giới transaction và tài nguyên transactional |
+| Mapper returning means the update ran | The command may only have been added to the batch |
+| Immediate `int` return is the row count | BATCH uses a sentinel; inspect results after flush |
+| Flush means commit | Flush executes; commit confirms the transaction |
+| All SQL on the same table enters one group | Still depends on mapped statement, SQL string, and contiguous order |
+| Larger batch size is always faster | Must balance memory, driver, locks, and transaction duration |
+| Batch error means no commands ran | The driver may have executed part of the batch |
+| BATCH guarantees atomicity on its own | Requires transaction boundaries and transactional resources |
 
-Dùng BATCH như một chiến lược tích lũy có kiểm soát: giữ SQL đủ ổn định để gom, flush ở các điểm có chủ đích, đọc kết quả theo JDBC batch và quyết định commit theo đơn vị nghiệp vụ. Khi các ranh giới đó rõ, tối ưu thực thi không làm mất khả năng kiểm tra tính đúng của dữ liệu.
+Use BATCH as a controlled accumulation strategy: keep SQL stable enough to group, flush at deliberate points, read results per JDBC batch rules, and commit according to the business unit of work. When those boundaries are clear, execution optimization does not sacrifice data correctness verification.

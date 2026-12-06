@@ -1,129 +1,129 @@
-# Kiểm soát I/O khi driver, thiết bị và cgroup controller hỗ trợ
+# Controlling I/O When Supported by Driver, Device, and Cgroup Controller
 
-Container có thể tạo ra nhiều thao tác đọc và ghi trên storage dùng chung của host. Một workload ghi log, xử lý batch hoặc truy vấn database có thể chiếm phần lớn băng thông đĩa và làm tăng độ trễ của các ứng dụng khác. Trên Linux, cgroups có thể giới hạn hoặc phân bổ tương đối block I/O cho nhóm tiến trình khi kernel, controller, thiết bị và driver hỗ trợ. Docker cung cấp các tùy chọn để đặt giới hạn theo byte mỗi giây (BPS), số thao tác mỗi giây (IOPS) hoặc trọng số tương đối. Cần hiểu rõ phạm vi của các cơ chế này vì không phải mọi filesystem, storage backend hay thiết bị đều hỗ trợ giống nhau.
+Containers can generate heavy read and write operations on shared host storage. A workload writing logs, running batch jobs, or querying a database can consume most of the disk bandwidth and increase latency for other applications. On Linux, cgroups can limit or relatively apportion block I/O for a process group when supported by the kernel, controller, device, and driver. Docker provides options to set limits by bytes per second (BPS), operations per second (IOPS), or relative weight. It is important to understand the scope of these mechanisms because not every filesystem, storage backend, or device supports them identically.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này tập trung vào block I/O control: phân biệt giới hạn băng thông và IOPS, phân biệt hard limit với weight, đọc cấu hình cgroup v1/v2, ánh xạ Docker option tới thiết bị lưu trữ thực tế và kiểm tra tác động lên workload.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on block I/O control: distinguishing bandwidth limits from IOPS limits, distinguishing hard limits from weights, reading cgroup v1/v2 configurations, mapping Docker options to actual storage devices, and testing impacts on workloads.
 
-## 1. I/O của container đi qua đâu?
+## 1. Where Does Container I/O Go?
 
-Container không có ổ đĩa vật lý riêng. Tiến trình trong container đọc/ghi file thông qua filesystem mà container nhìn thấy; dữ liệu cuối cùng có thể nằm trong writable layer, named volume, bind mount hoặc storage bên ngoài. Với local filesystem trên Linux, các thao tác block I/O cuối cùng đi qua block layer và thiết bị lưu trữ phía dưới.
+Containers do not have dedicated physical disks. Processes inside a container read/write files through the filesystem visible to the container; data may ultimately reside in the writable layer, a named volume, a bind mount, or external storage. For local filesystems on Linux, block I/O operations eventually pass through the block layer and underlying storage device.
 
-Mô hình khái quát:
+Conceptual model:
 
 ~~~text
-Ứng dụng trong container
+Application in container
           |
           v
-Filesystem trong mount namespace
+Filesystem in mount namespace
           |
           +---- writable layer / overlay filesystem
           |
           +---- named volume / bind mount
           |
           v
-Filesystem trên host
+Filesystem on host
           |
           v
-Block layer của Linux
+Linux block layer
           |
           v
-Thiết bị block và driver
+Block device and driver
           |
           v
 SSD / HDD / virtual disk / storage backend
 ~~~
 
-Cgroup I/O controller áp dụng chính sách ở tầng block I/O. Nó không phải bộ giới hạn chung cho mọi thao tác đọc/ghi của ứng dụng. Ví dụ:
+The cgroup I/O controller enforces policies at the block I/O layer. It is not a universal limiter for every application read/write call. For example:
 
-- Request được phục vụ từ page cache có thể không tạo block I/O tương ứng tại thời điểm ứng dụng đọc.
-- Ghi buffered có thể được kernel gom và writeback xuống thiết bị sau đó.
-- Network filesystem, object storage, FUSE hoặc storage plugin có đường xử lý riêng và có thể không chịu cùng cơ chế block I/O.
-- Writable layer của container thường dùng overlay filesystem; block I/O phát sinh có thể đi tới thiết bị chứa Docker data root chứ không phải một thiết bị riêng của container.
+- Requests served from page cache may not generate corresponding block I/O at the time the application reads.
+- Buffered writes may be coalesced by the kernel and written back to the device later.
+- Network filesystems, object storage, FUSE, or storage plugins have their own processing paths and may not be governed by the same block I/O mechanism.
+- A container's writable layer typically uses an overlay filesystem; generated block I/O may go to the device holding Docker's data root rather than a container-dedicated device.
 
-Vì vậy, cần xác định filesystem và thiết bị backing trước khi cấu hình giới hạn.
+Therefore, identify the filesystem and backing device before configuring limits.
 
-## 2. Block I/O control là gì?
+## 2. What Is Block I/O Control?
 
-Block I/O control là cơ chế kernel điều tiết hoạt động đọc/ghi ở tầng block device cho một cgroup. Chính sách thường có hai nhóm:
+Block I/O control is the kernel mechanism that throttles or schedules read/write activity at the block device layer for a cgroup. Policies typically fall into two groups:
 
-1. **Giới hạn tuyệt đối (throttling):** đặt mức tối đa cho tốc độ đọc/ghi theo byte mỗi giây hoặc số thao tác mỗi giây.
-2. **Trọng số tương đối (weight):** phân chia tỷ lệ phục vụ giữa các cgroup khi cùng tranh chấp một thiết bị.
+1. **Absolute limits (throttling):** set an upper ceiling for read/write speed in bytes per second or operations per second.
+2. **Relative weight (weight):** apportion service ratios among cgroups contending for the same device.
 
-Các chính sách có thể đặt riêng cho đọc và ghi. Khi thiết bị hoặc controller hỗ trợ, có thể áp dụng theo từng device major:minor.
+Policies can be configured separately for reads and writes. Where supported by device or controller, they can be applied per device major:minor.
 
-Không phải mọi Docker host đều hỗ trợ mọi chính sách. Kết quả phụ thuộc:
+Not every Docker host supports every policy. Results depend on:
 
-- Kernel Linux và phiên bản cgroup.
-- Controller blkio của cgroup v1 hoặc io của cgroup v2.
-- Cgroup driver và cách Docker Engine tổ chức hierarchy.
-- Block device, driver và I/O scheduler.
-- Loại filesystem hoặc storage backend chứa dữ liệu.
-- Phiên bản Docker Engine và cách engine ánh xạ tùy chọn sang cgroup.
+- Linux kernel and cgroup version.
+- The blkio controller in cgroup v1 or the io controller in cgroup v2.
+- Cgroup driver and how Docker Engine organizes the hierarchy.
+- Block device, driver, and I/O scheduler.
+- Filesystem or storage backend type holding the data.
+- Docker Engine version and how the engine maps options to cgroups.
 
-Nếu một lớp không hỗ trợ, Docker có thể từ chối cấu hình, không áp dụng giới hạn hoặc chỉ áp dụng được một phần. Luôn xác minh ở cgroup và đo trên workload thật.
+If any layer lacks support, Docker may reject the configuration, ignore the limit, or enforce it only partially. Always verify in cgroups and measure on real workloads.
 
-## 3. BPS và IOPS đo hai khía cạnh khác nhau
+## 3. BPS and IOPS Measure Two Different Aspects
 
-**BPS (bytes per second)** giới hạn số byte đọc hoặc ghi trong một giây. Nó kiểm soát băng thông dữ liệu.
+**BPS (bytes per second)** limits the number of bytes read or written in one second. It controls data bandwidth.
 
-**IOPS (I/O operations per second)** giới hạn số request I/O trong một giây. Nó kiểm soát số lượng thao tác.
+**IOPS (I/O operations per second)** limits the number of I/O requests in one second. It controls operation rate.
 
-Ví dụ:
+Examples:
 
-| Giới hạn | Ý nghĩa |
+| Limit | Meaning |
 |---|---|
-| Read BPS = 10 MiB/s | Tổng dữ liệu đọc từ thiết bị bị giới hạn khoảng 10 MiB mỗi giây |
-| Write BPS = 5 MiB/s | Tổng dữ liệu ghi xuống thiết bị bị giới hạn khoảng 5 MiB mỗi giây |
-| Read IOPS = 500 | Tối đa khoảng 500 thao tác đọc mỗi giây |
-| Write IOPS = 200 | Tối đa khoảng 200 thao tác ghi mỗi giây |
+| Read BPS = 10 MiB/s | Total data read from the device is capped at roughly 10 MiB per second |
+| Write BPS = 5 MiB/s | Total data written to the device is capped at roughly 5 MiB per second |
+| Read IOPS = 500 | Up to roughly 500 read operations per second |
+| Write IOPS = 200 | Up to roughly 200 write operations per second |
 
-BPS và IOPS không thay thế nhau. Với request nhỏ, giới hạn IOPS có thể đạt trước giới hạn BPS. Với request lớn, giới hạn BPS có thể đạt trước.
+BPS and IOPS do not substitute for each other. With small requests, an IOPS limit may be hit before a BPS limit. With large requests, a BPS limit may be hit first.
 
-Ví dụ, nếu workload đọc các block 4 KiB và đạt 1.000 IOPS, lượng dữ liệu lý thuyết khoảng 4.000 KiB mỗi giây. Nếu workload đọc block 1 MiB ở cùng 1.000 IOPS, lượng dữ liệu lý thuyết lớn hơn rất nhiều. Kích thước request, queue depth và độ trễ thiết bị quyết định throughput thực tế.
+For example, if a workload reads 4 KiB blocks at 1,000 IOPS, theoretical throughput is around 4,000 KiB per second. If a workload reads 1 MiB blocks at the same 1,000 IOPS, theoretical data volume is vastly larger. Request size, queue depth, and device latency determine actual throughput.
 
-## 4. Read và write có giới hạn riêng
+## 4. Reads and Writes Have Separate Limits
 
-Kernel và Docker cho phép đặt giới hạn đọc và ghi riêng khi cơ chế tương ứng được hỗ trợ:
+The kernel and Docker allow configuring read and write limits independently when supported by the corresponding mechanism:
 
-- Read BPS: giới hạn byte đọc mỗi giây.
-- Write BPS: giới hạn byte ghi mỗi giây.
-- Read IOPS: giới hạn số request đọc mỗi giây.
-- Write IOPS: giới hạn số request ghi mỗi giây.
+- Read BPS: limits bytes read per second.
+- Write BPS: limits bytes written per second.
+- Read IOPS: limits read requests per second.
+- Write IOPS: limits write requests per second.
 
-Một workload có thể cần đọc nhanh nhưng ghi chậm, chẳng hạn ứng dụng truy vấn dữ liệu lớn nhưng chỉ ghi log nhỏ. Một workload khác có thể tạo nhiều write nhỏ, chẳng hạn database hoặc queue.
+One workload may need fast reads and slow writes, such as an application querying large datasets while writing only small logs. Another workload may generate many small writes, such as a database or queue.
 
-Nếu đặt cả BPS và IOPS cho cùng một chiều, request có thể bị điều tiết khi chạm một trong các giới hạn đang áp dụng. Khi đánh giá, phải quan sát cả byte rate, operation rate, latency và queue depth.
+If both BPS and IOPS are set for the same direction, requests can be throttled upon hitting whichever active limit is reached first. When evaluating, observe byte rate, operation rate, latency, and queue depth together.
 
-## 5. Hard limit khác weight như thế nào?
+## 5. How Does a Hard Limit Differ from Weight?
 
-Hard limit đặt mức tối đa. Khi cgroup sử dụng hết ngân sách được phép trong khoảng điều tiết, I/O có thể bị trì hoãn cho đến khi có ngân sách mới.
+A hard limit sets a maximum ceiling. When a cgroup exhausts its allowed budget within a throttling interval, I/O can be delayed until new budget is available.
 
-Weight đặt mức ưu tiên tương đối giữa các nhóm cùng cạnh tranh một thiết bị. Weight không bảo đảm một mức throughput tuyệt đối và không nhất thiết hạn chế một workload khi thiết bị đang rảnh.
+Weight sets relative priority among groups contending for the same device. Weight does not guarantee an absolute throughput and does not restrict a workload when the device is idle.
 
-| Tiêu chí | BPS/IOPS limit | I/O weight |
+| Criterion | BPS/IOPS Limit | I/O Weight |
 |---|---|---|
-| Loại chính sách | Hard cap | Tỷ lệ tương đối |
-| Mục đích | Ngăn workload vượt mức I/O đã định | Chia sẻ thiết bị khi có tranh chấp |
-| Khi thiết bị rảnh | Workload vẫn bị giới hạn bởi cap | Workload có thể dùng phần năng lực còn rảnh |
-| Đơn vị | Byte/s hoặc operation/s | Giá trị trọng số |
-| Kết quả | Có thể dự đoán trần tốc độ gần đúng | Phụ thuộc workload và mức tranh chấp |
+| Policy type | Hard cap | Relative proportion |
+| Purpose | Prevent a workload from exceeding a defined I/O rate | Share the device under contention |
+| When device is idle | Workload remains capped by the cap | Workload can use remaining idle capacity |
+| Unit | Bytes/s or operations/s | Weight value |
+| Result | Approximate speed ceiling is predictable | Depends on competing workloads and contention |
 
-Có thể kết hợp hai cơ chế: dùng weight để ưu tiên workload quan trọng và dùng hard limit để ngăn workload nền chiếm quá nhiều băng thông. Phải kiểm tra thứ tự và cách các chính sách tương tác trên kernel/driver cụ thể.
+Both mechanisms can be combined: use weight to prioritize critical workloads and hard limits to stop background workloads from consuming excessive bandwidth. Check ordering and how policies interact on your specific kernel/driver.
 
-## 6. Giới hạn I/O bằng Docker CLI
+## 6. Limiting I/O with the Docker CLI
 
-Docker có các tùy chọn block I/O sau trên môi trường Linux và khi backend hỗ trợ:
+Docker provides the following block I/O options on Linux when supported by the backend:
 
-| Tùy chọn | Chức năng |
+| Option | Function |
 |---|---|
-| **--device-read-bps** | Giới hạn byte đọc mỗi giây trên device |
-| **--device-write-bps** | Giới hạn byte ghi mỗi giây trên device |
-| **--device-read-iops** | Giới hạn số thao tác đọc mỗi giây trên device |
-| **--device-write-iops** | Giới hạn số thao tác ghi mỗi giây trên device |
-| **--blkio-weight** | Đặt trọng số I/O tương đối của container |
-| **--blkio-weight-device** | Đặt trọng số riêng cho một device |
+| **--device-read-bps** | Limits bytes read per second on a device |
+| **--device-write-bps** | Limits bytes written per second on a device |
+| **--device-read-iops** | Limits read operations per second on a device |
+| **--device-write-iops** | Limits write operations per second on a device |
+| **--blkio-weight** | Sets relative I/O weight for the container |
+| **--blkio-weight-device** | Sets weight specifically for one device |
 
-Ví dụ giới hạn đọc và ghi theo băng thông:
+Example limiting read and write bandwidth:
 
 ~~~bash
 docker run -d --name batch-worker \
@@ -132,7 +132,7 @@ docker run -d --name batch-worker \
   example/worker:1.0
 ~~~
 
-Ví dụ giới hạn theo IOPS:
+Example limiting by IOPS:
 
 ~~~bash
 docker run -d --name image-processor \
@@ -141,13 +141,13 @@ docker run -d --name image-processor \
   example/processor:1.0
 ~~~
 
-Đơn vị tốc độ được Docker CLI chấp nhận theo định dạng của tùy chọn, ví dụ 10mb; cần đối chiếu cách parser của phiên bản Docker đang sử dụng. IOPS là số nguyên thao tác mỗi giây.
+Rate units accepted by the Docker CLI follow the option's format, such as 10mb; check the parser rules for your active Docker version. IOPS is an integer count of operations per second.
 
-Các tham số trên nhận đường dẫn thiết bị block và mức giới hạn. Đường dẫn phải đại diện cho device mà kernel/controller có thể điều tiết. Không truyền đường dẫn mount point như /var/lib/app/data thay cho thiết bị block.
+These parameters take a block device path and a limit. The path must represent a device that the kernel/controller can throttle. Do not pass a mount point path such as /var/lib/app/data instead of a block device.
 
-## 7. Đặt I/O weight bằng Docker
+## 7. Setting I/O Weight with Docker
 
-Docker cung cấp trọng số tổng thể cho container:
+Docker provides an overall weight for a container:
 
 ~~~bash
 docker run -d --name api \
@@ -155,9 +155,9 @@ docker run -d --name api \
   example/api:1.0
 ~~~
 
-Trọng số CLI thường nằm trong khoảng 10 đến 1000; giá trị mặc định thường là 500. Giá trị cao hơn thể hiện mức ưu tiên tương đối cao hơn khi có tranh chấp, không có nghĩa container nhận một tỷ lệ throughput cố định trong mọi tình huống.
+CLI weights typically range from 10 to 1000; the default is typically 500. A higher value expresses higher relative priority under contention, not a guaranteed fixed percentage of device bandwidth in all scenarios.
 
-Có thể đặt weight riêng cho device:
+Weight can be set per device:
 
 ~~~bash
 docker run -d --name database \
@@ -165,175 +165,175 @@ docker run -d --name database \
   example/database:1.0
 ~~~
 
-Khả năng thực thi weight phụ thuộc controller và I/O scheduler. Trên một số cấu hình kernel, chính sách weight truyền thống của cgroup v1 phụ thuộc scheduler hỗ trợ proportional I/O; trên cgroup v2, controller io và device cũng phải hỗ trợ phân phối weight. Nếu thiết bị không hỗ trợ chính sách này, thay đổi weight có thể không tạo ra kết quả mong đợi.
+Weight enforcement depends on the controller and I/O scheduler. On some kernel configurations, traditional cgroup v1 weight policies depend on a scheduler supporting proportional I/O; on cgroup v2, the io controller and device must also support weight distribution. If the device does not support this policy, changing weight may not produce expected results.
 
-Không thể quy đổi --blkio-weight=700 thành 70% băng thông thiết bị. Weight chỉ có ý nghĩa tương đối so với các cgroup cạnh tranh trên cùng thiết bị và trong cùng điều kiện.
+You cannot convert --blkio-weight=700 into 70% of device bandwidth. Weight only has relative meaning compared to competing cgroups on the same device under the same conditions.
 
-## 8. Xác định thiết bị chứa dữ liệu container
+## 8. Identifying the Device Holding Container Data
 
-Trước khi đặt giới hạn, cần xác định dữ liệu đang nằm trên thiết bị nào.
+Before setting limits, identify which device holds the data.
 
-Trên Linux, xem block device và major:minor:
+On Linux, view block devices and major:minor numbers:
 
 ~~~bash
 lsblk -o NAME,MAJ:MIN,TYPE,SIZE,FSTYPE,MOUNTPOINTS
 ~~~
 
-Xác định filesystem chứa Docker data root:
+Identify the filesystem containing the Docker data root:
 
 ~~~bash
 docker info
 findmnt -T /var/lib/docker
 ~~~
 
-Docker data root có thể được cấu hình sang vị trí khác. Dùng docker info để xem Docker Root Dir rồi kiểm tra filesystem thực tế chứa đường dẫn đó.
+The Docker data root may be configured in another location. Use docker info to inspect Docker Root Dir, then check the actual filesystem containing that path.
 
-Xác định filesystem của một thư mục dữ liệu:
+Identify the filesystem of a data directory:
 
 ~~~bash
 findmnt -T /srv/app-data
 df -T /srv/app-data
 ~~~
 
-Các lệnh này giúp tìm filesystem và source device. Nếu filesystem nằm trên LVM, device-mapper, RAID, multipath hoặc virtual disk, cần lần tiếp xuống các block device bên dưới để hiểu điểm áp dụng throttle.
+These commands locate the filesystem and source device. If the filesystem sits on LVM, device-mapper, RAID, multipath, or a virtual disk, trace down to the underlying block devices to understand where throttling applies.
 
-Không giả định mọi volume đều nằm trên /dev/sda. Named volume thường được lưu dưới Docker data root, bind mount nằm trên filesystem của source path, còn volume plugin có thể dùng storage backend riêng.
+Do not assume every volume resides on /dev/sda. Named volumes are normally stored under Docker's data root, bind mounts live on the source path's filesystem, and volume plugins can use separate storage backends.
 
-## 9. Major:minor và device identity
+## 9. Major:minor and Device Identity
 
-Cgroup I/O controller thường nhận diện block device bằng cặp **major:minor**, ví dụ 8:0. Đây là định danh kernel cho device, không phải tên mount point.
+The cgroup I/O controller typically identifies block devices by a **major:minor** pair, such as 8:0. This is the kernel's device identifier, not a mount point name.
 
-Trên cgroup v2, io.max và io.weight dùng major:minor để áp dụng chính sách theo device. Docker CLI thường nhận đường dẫn thiết bị, sau đó engine/kernel ánh xạ sang device identity tương ứng.
+On cgroup v2, io.max and io.weight use major:minor to apply per-device policies. The Docker CLI usually accepts a device path, and the engine/kernel maps it to the corresponding device identity.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 lsblk -o NAME,MAJ:MIN,TYPE,MOUNTPOINTS
 ls -l /dev/sda
 ~~~
 
-Thiết bị có thể xuất hiện dưới tên khác sau reboot, thay đổi cấu hình storage hoặc trên host khác. Trong script triển khai, không nên ghi cứng tên /dev/sda nếu môi trường không bảo đảm tên đó ổn định. Xác minh thiết bị trên từng host hoặc dùng lớp quản lý storage có định danh ổn định.
+Devices can appear under different names after a reboot, storage reconfiguration, or on another host. In deployment scripts, avoid hardcoding /dev/sda if the environment does not guarantee stable naming. Verify devices on each host or use a storage management layer with stable identifiers.
 
-## 10. Cgroup v1: blkio controller
+## 10. Cgroup v1: blkio Controller
 
-Trên cgroup v1, controller block I/O có tên **blkio**. Tùy chính sách và kernel, các file thường gặp gồm:
+On cgroup v1, the block I/O controller is named **blkio**. Depending on policy and kernel, common files include:
 
-| File | Vai trò |
+| File | Role |
 |---|---|
-| blkio.weight | Trọng số I/O chung của cgroup |
-| blkio.weight_device | Trọng số theo device |
-| blkio.throttle.read_bps_device | Giới hạn byte đọc mỗi giây theo device |
-| blkio.throttle.write_bps_device | Giới hạn byte ghi mỗi giây theo device |
-| blkio.throttle.read_iops_device | Giới hạn số thao tác đọc mỗi giây |
-| blkio.throttle.write_iops_device | Giới hạn số thao tác ghi mỗi giây |
-| blkio.throttle.io_service_bytes | Số byte I/O được phục vụ theo device và loại thao tác |
-| blkio.throttle.io_serviced | Số thao tác I/O được phục vụ |
+| blkio.weight | Overall I/O weight of the cgroup |
+| blkio.weight_device | Per-device weight |
+| blkio.throttle.read_bps_device | Bytes read per second limit per device |
+| blkio.throttle.write_bps_device | Bytes written per second limit per device |
+| blkio.throttle.read_iops_device | Read operations per second limit |
+| blkio.throttle.write_iops_device | Write operations per second limit |
+| blkio.throttle.io_service_bytes | I/O bytes serviced by device and operation type |
+| blkio.throttle.io_serviced | I/O operations serviced |
 
-Ví dụ định dạng file giới hạn theo device:
+Example format for a per-device limit file:
 
 ~~~text
 8:0 10485760
 ~~~
 
-Giá trị ví dụ biểu thị mức byte/s cho device major:minor 8:0. File cấu hình weight hoặc thống kê có thể dùng định dạng khác; đọc đúng tài liệu controller thay vì áp dụng chung một cú pháp cho mọi file.
+The example value specifies a bytes/s rate for major:minor device 8:0. Weight or statistics files may use different formats; read the controller documentation rather than applying one syntax across all files.
 
-Trên cgroup v1, chính sách weight và throttle có lịch sử hỗ trợ khác nhau. Weight phụ thuộc scheduler/block layer có hỗ trợ proportional weight; các interface throttle BPS/IOPS cũng phụ thuộc device và kernel. Không suy ra rằng sự hiện diện của thư mục blkio đồng nghĩa mọi chính sách đều có hiệu lực.
+In cgroup v1, weight and throttle policies have different support histories. Weight depends on a scheduler/block layer supporting proportional weight; BPS/IOPS throttle interfaces also depend on the device and kernel. Do not assume the presence of the blkio directory means every policy takes effect.
 
-## 11. Cgroup v2: io controller
+## 11. Cgroup v2: io Controller
 
-Trên cgroup v2, controller block I/O có tên **io**. Một số file chính:
+On cgroup v2, the block I/O controller is named **io**. Key files:
 
-| File | Vai trò |
+| File | Role |
 |---|---|
-| io.max | Đặt giới hạn BPS và IOPS theo device |
-| io.weight | Đặt trọng số I/O tương đối |
-| io.stat | Thống kê byte và số thao tác theo device |
-| io.pressure | Thông tin áp lực I/O (PSI) khi kernel hỗ trợ |
-| io.latency | Cơ chế điều khiển độ trễ trên cấu hình/kernel hỗ trợ |
+| io.max | Sets BPS and IOPS limits per device |
+| io.weight | Sets relative I/O weight |
+| io.stat | Byte and operation statistics per device |
+| io.pressure | I/O pressure information (PSI) when supported by kernel |
+| io.latency | Latency control mechanism on supporting configs/kernels |
 
-io.max dùng định dạng một dòng cho mỗi device:
+io.max uses one line per device:
 
 ~~~text
 MAJOR:MINOR rbps=VALUE wbps=VALUE riops=VALUE wiops=VALUE
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 8:0 rbps=10485760 wbps=5242880 riops=500 wiops=200
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- rbps: giới hạn byte đọc mỗi giây.
-- wbps: giới hạn byte ghi mỗi giây.
-- riops: giới hạn số thao tác đọc mỗi giây.
-- wiops: giới hạn số thao tác ghi mỗi giây.
+- rbps: read bytes per second limit.
+- wbps: write bytes per second limit.
+- riops: read operations per second limit.
+- wiops: write operations per second limit.
 
-Có thể đặt một số trường là max để không giới hạn theo chiều đó, ví dụ:
+Fields can be set to max to leave that direction unlimited, for example:
 
 ~~~text
 8:0 rbps=max wbps=5242880 riops=max wiops=200
 ~~~
 
-io.weight dùng giá trị mặc định và các override theo device. Trên cgroup v2, dải weight của kernel khác với dải --blkio-weight mà Docker CLI công bố; Docker Engine chịu trách nhiệm ánh xạ cấu hình phù hợp với phiên bản. Không chuyển trực tiếp giá trị weight từ cgroup v1 sang v2 mà không kiểm tra semantics và mapping.
+io.weight uses a default value and per-device overrides. On cgroup v2, the kernel's weight range differs from the --blkio-weight range exposed by the Docker CLI; Docker Engine is responsible for mapping configurations appropriately for the version. Do not copy weight numbers directly from cgroup v1 to v2 without checking semantics and mapping.
 
-## 12. Kiểm tra controller io có được bật không
+## 12. Checking Whether the io Controller Is Enabled
 
-Trên cgroup v2, controller có thể không được bật ở mọi cấp hierarchy. Có thể kiểm tra các file:
+On cgroup v2, controllers may not be enabled at every level of the hierarchy. Check these files:
 
 ~~~bash
 cat /sys/fs/cgroup/cgroup.controllers
 cat /sys/fs/cgroup/cgroup.subtree_control
 ~~~
 
-Nếu io không xuất hiện trong controller khả dụng hoặc chưa được bật ở hierarchy liên quan, các file và chính sách I/O có thể không xuất hiện ở cgroup của container.
+If io does not appear among available controllers or is not enabled in the relevant hierarchy, I/O files and policies may be absent in the container's cgroup.
 
-Không tự ý ghi vào cgroup.subtree_control trên host production. Controller delegation và hierarchy thường do systemd hoặc container runtime quản lý. Thay đổi sai cấp có thể ảnh hưởng workload khác hoặc xung đột với service manager.
+Do not manually write to cgroup.subtree_control on production hosts. Controller delegation and hierarchy are normally managed by systemd or the container runtime. Editing the wrong level can affect other workloads or conflict with the service manager.
 
-Kiểm tra Docker:
+Check Docker:
 
 ~~~bash
 docker info
 ~~~
 
-Đối chiếu Cgroup Driver và Cgroup Version, sau đó xác định cgroup path của container qua /proc/self/cgroup hoặc thông tin runtime phù hợp. Đường dẫn thực tế phụ thuộc cgroup driver và systemd; tránh giả định luôn nằm ở một thư mục cố định.
+Verify Cgroup Driver and Cgroup Version, then find the container's cgroup path via /proc/self/cgroup or appropriate runtime info. Exact paths depend on the cgroup driver and systemd; avoid assuming a fixed directory.
 
-## 13. Device và driver có thể không hỗ trợ giống nhau
+## 13. Devices and Drivers May Not Support Controls Equally
 
-Khả năng áp dụng I/O control phụ thuộc nơi I/O được phát ra và đường đi của request:
+Whether I/O control takes effect depends on where I/O originates and the request path:
 
-- Thiết bị block vật lý như SSD/HDD thường có thể tham gia cơ chế block I/O control nếu kernel và driver hỗ trợ.
-- Virtual disk trong máy ảo có thể được điều tiết ở guest, host hoặc cả hai tầng; giới hạn ở một tầng không bảo đảm throughput cuối cùng.
-- Device-mapper, LVM, RAID và multipath có thể tạo nhiều lớp block device; phải xác định tầng đang nhận request và tầng cần áp chính sách.
-- Network filesystem, FUSE và object storage không nhất thiết đi qua block device cục bộ theo cách controller mong đợi.
-- Một số I/O được phục vụ từ cache không đi xuống thiết bị tại thời điểm truy cập, nên không phản ánh đầy đủ hoạt động ứng dụng.
+- Physical block devices like SSDs/HDDs can typically participate in block I/O control if kernel and driver support it.
+- Virtual disks inside VMs can be throttled at the guest, host, or both layers; a limit at one layer does not guarantee final throughput.
+- Device-mapper, LVM, RAID, and multipath can create stacked block devices; identify which layer receives requests and which layer enforces policies.
+- Network filesystems, FUSE, and object storage do not necessarily traverse local block devices as the controller expects.
+- I/O served from cache does not reach the device at access time, so it does not fully reflect application activity.
 
-Trên thiết bị đa hàng đợi (multi-queue), scheduler và driver có thể ảnh hưởng cách weight được thực thi. Các chính sách cgroup vẫn có thể hoạt động ở block layer nhưng không phải mọi scheduler đều cung cấp cùng mức kiểm soát hoặc fairness.
+On multi-queue devices, schedulers and drivers can affect how weight is enforced. Cgroup policies can still operate at the block layer, yet not all schedulers provide the same control or fairness.
 
-Nếu driver/backend không hỗ trợ, không thể buộc cgroup tạo ra hard cap chính xác chỉ bằng cách thêm Docker flag. Hãy kiểm tra kernel documentation, trạng thái controller và số liệu thực nghiệm.
+If the driver/backend lacks support, adding Docker flags cannot force cgroups to enforce an exact hard cap. Check kernel documentation, controller state, and empirical measurements.
 
-## 14. Writable layer, volume và bind mount chịu giới hạn nào?
+## 14. Which Limits Apply to Writable Layer, Volumes, and Bind Mounts?
 
-Một container có thể ghi dữ liệu vào nhiều nơi:
+A container can write data to multiple locations:
 
-| Vùng dữ liệu | Thiết bị có thể chịu I/O |
+| Data Location | Device That May Incur I/O |
 |---|---|
-| Writable layer | Thiết bị chứa Docker data root hoặc backing filesystem của overlay |
-| Named volume local | Thiết bị chứa volume data root, trừ khi volume dùng driver khác |
-| Bind mount | Thiết bị chứa source path trên host |
-| Volume plugin | Backend và thiết bị do plugin/storage system quản lý |
-| tmpfs | Bộ nhớ; không phải block device lưu trữ thông thường |
+| Writable layer | Device holding Docker data root or overlay backing filesystem |
+| Local named volume | Device holding volume data root, unless using another driver |
+| Bind mount | Device holding the source path on the host |
+| Volume plugin | Backend and device managed by the plugin/storage system |
+| tmpfs | Memory; not a regular storage block device |
 
-Nếu writable layer và named volume cùng nằm trên một block device, giới hạn theo device có thể ảnh hưởng cả hai đường dữ liệu. Nếu volume nằm trên device khác, giới hạn đặt cho device của Docker data root có thể không kiểm soát volume đó.
+If the writable layer and a named volume sit on the same block device, a per-device limit can affect both data paths. If a volume sits on a different device, a limit placed on Docker's data root device may not control that volume.
 
-Bind mount trỏ tới /srv/data không có nghĩa /srv/data là device. Phải tìm filesystem chứa nó bằng findmnt -T, rồi xác định block device backing nếu có.
+A bind mount pointing to /srv/data does not mean /srv/data is a device. Locate its filesystem with findmnt -T, then identify the backing block device if one exists.
 
-Với Docker Desktop, Docker Engine chạy trong môi trường Linux ảo hóa. Thiết bị mà cgroup bên trong VM nhìn thấy có thể là virtual disk, không phải SSD vật lý của máy Windows/macOS. Giới hạn trong guest không tương đương trực tiếp giới hạn trên thiết bị vật lý của host.
+With Docker Desktop, Docker Engine runs inside a virtualized Linux environment. Devices seen by cgroups inside the VM can be virtual disks, not the physical SSD of the Windows/macOS machine. Limits inside the guest do not equate directly to limits on the host's physical devices.
 
-## 15. Cấu hình I/O trong Docker Compose
+## 15. Configuring I/O in Docker Compose
 
-Compose hỗ trợ nhóm cấu hình **blkio_config** trên nền tảng và engine có hỗ trợ. Ví dụ:
+Compose supports the **blkio_config** group on supporting platforms and engines. Example:
 
 ~~~yaml
 services:
@@ -358,26 +358,26 @@ services:
           rate: 200
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- weight đặt trọng số chung.
-- weight_device đặt trọng số cho một device.
-- device_read_bps và device_write_bps đặt giới hạn byte/s.
-- device_read_iops và device_write_iops đặt giới hạn thao tác/s.
+- weight sets the overall weight.
+- weight_device sets weight for a specific device.
+- device_read_bps and device_write_bps set bytes/s limits.
+- device_read_iops and device_write_iops set operations/s limits.
 
-Các trường và kiểu dữ liệu cần được xác nhận với Compose Specification và phiên bản Docker Compose đang dùng. Một cấu hình YAML hợp lệ chưa chứng minh Docker Engine có thể thực thi chính sách trên thiết bị đó.
+Fields and data types must be verified against the Compose Specification and your Docker Compose version. Valid YAML alone does not prove Docker Engine can enforce the policy on that device.
 
-Kiểm tra cấu hình đã render:
+Check rendered config:
 
 ~~~bash
 docker compose config
 ~~~
 
-Sau khi triển khai, kiểm tra container và cgroup thực tế. Nếu thuộc tính không được hỗ trợ trên nền tảng hiện tại, Compose/Engine có thể cảnh báo, từ chối hoặc không áp dụng như mong muốn.
+After deployment, inspect the actual container and cgroup. If an attribute is unsupported on the current platform, Compose/Engine may warn, reject, or not apply it as intended.
 
-## 16. Xem cấu hình Docker đã nhận
+## 16. Viewing Received Docker Configuration
 
-Inspect container để xem các giá trị được gửi qua Docker API:
+Inspect the container to view values submitted via the Docker API:
 
 ~~~bash
 docker inspect --format \
@@ -385,61 +385,61 @@ docker inspect --format \
   batch
 ~~~
 
-Tên field trong Go template phụ thuộc Docker API/Engine version. Nếu template không nhận field hoặc trả về giá trị rỗng, xem toàn bộ phần HostConfig đã lọc an toàn hoặc kiểm tra API schema của phiên bản đang chạy.
+Field names in Go templates depend on Docker API/Engine version. If the template rejects a field or returns empty values, inspect the safely filtered HostConfig or check the API schema for your running version.
 
-Inspect xác nhận cấu hình container mà Docker lưu, nhưng chưa chứng minh kernel đã áp dụng giới hạn vào device thực tế. Bước tiếp theo là đọc cgroup file phù hợp và đo I/O.
+Inspect confirms the container configuration stored by Docker, yet does not prove the kernel enforced the limit on the real device. Next, read the appropriate cgroup files and measure I/O.
 
-## 17. Quan sát thống kê I/O trong cgroup
+## 17. Observing I/O Statistics in Cgroups
 
-Trên cgroup v2, file io.stat thường có dạng:
+On cgroup v2, the io.stat file typically looks like:
 
 ~~~text
 8:0 rbytes=104857600 wbytes=52428800 rios=12000 wios=6000
 ~~~
 
-Các trường phổ biến:
+Common fields:
 
-- rbytes: số byte đọc.
-- wbytes: số byte ghi.
-- rios: số thao tác đọc.
-- wios: số thao tác ghi.
-- dbytes và dios: discard bytes/operations nếu thiết bị và kernel cung cấp.
+- rbytes: bytes read.
+- wbytes: bytes written.
+- rios: read operations.
+- wios: write operations.
+- dbytes and dios: discard bytes/operations if provided by the device and kernel.
 
-Đây là bộ đếm tích lũy, không phải tốc độ tức thời. Muốn tính tốc độ trung bình, lấy chênh lệch hai lần đọc counter chia cho khoảng thời gian giữa hai lần lấy mẫu.
+These are cumulative counters, not instantaneous rates. To compute average rate, take the difference between two counter readings divided by the time elapsed between samples.
 
-Trên cgroup v1, các file như blkio.io_service_bytes, blkio.io_serviced hoặc biến thể blkio.throttle.* cung cấp thống kê theo device và loại thao tác. Trường sẵn có phụ thuộc kernel và policy.
+On cgroup v1, files such as blkio.io_service_bytes, blkio.io_serviced, or blkio.throttle.* variants provide statistics per device and operation type. Available fields depend on kernel and policy.
 
-io.pressure trên cgroup v2 cung cấp Pressure Stall Information cho I/O khi được hỗ trợ. PSI giúp quan sát thời gian tiến trình bị stall do áp lực I/O; nó không thay thế counter bytes/operations và không tự cho biết nguyên nhân là giới hạn cgroup hay thiết bị quá tải.
+io.pressure on cgroup v2 provides Pressure Stall Information for I/O when supported. PSI helps observe time processes stall due to I/O pressure; it does not replace bytes/operations counters and does not on its own tell whether the cause is a cgroup limit or an overloaded device.
 
-## 18. Công cụ quan sát ở cấp host
+## 18. Host-Level Observation Tools
 
-Một số công cụ hữu ích:
+Useful tools include:
 
 ~~~bash
 iostat -xz 1
 ~~~
 
-iostat hiển thị utilization, throughput, IOPS, queue và latency theo thiết bị. Công cụ này quan sát device ở cấp host, không tự tách chính xác mức tiêu thụ theo từng container.
+iostat displays utilization, throughput, IOPS, queues, and latency per device. This tool observes devices at host level and does not automatically separate consumption by individual container.
 
 ~~~bash
 pidstat -d 1
 ~~~
 
-pidstat -d hiển thị hoạt động I/O theo process khi kernel và sysstat cung cấp dữ liệu tương ứng.
+pidstat -d displays per-process I/O activity when the kernel and sysstat provide the data.
 
 ~~~bash
 iotop
 ~~~
 
-iotop hỗ trợ xem process đang tạo I/O. Quyền và độ chính xác phụ thuộc kernel, cgroup, quyền truy cập và cấu hình hệ thống.
+iotop helps spot processes generating I/O. Permissions and accuracy depend on kernel, cgroups, access rights, and system setup.
 
-docker stats chủ yếu hiển thị tổng BLOCK I/O đọc/ghi tích lũy cho container theo cách Docker cung cấp. Nó không phải biểu đồ throttling đầy đủ và không chứng minh hard limit đang hoạt động.
+docker stats mainly displays cumulative total BLOCK I/O read/written for a container as reported by Docker. It is not a full throttling chart and does not prove a hard limit is active.
 
-Khi đánh giá, kết hợp counter cgroup, số liệu thiết bị, latency ứng dụng và queue. Một container có thể bị chậm vì thiết bị đang quá tải dù không chạm quota; ngược lại, thiết bị có thể còn nhàn rỗi nhưng container vẫn bị throttle bởi giới hạn riêng.
+When evaluating, combine cgroup counters, device metrics, application latency, and queues. A container can be slow because the device is overloaded even without hitting its quota; conversely, the device may be idle while the container is throttled by its own limit.
 
-## 19. Thử nghiệm giới hạn trong môi trường lab
+## 19. Testing Limits in a Lab Environment
 
-Thử nghiệm trên thiết bị lab hoặc filesystem riêng, không chạy benchmark gây tải lớn trên volume production. Trước tiên xác định device backing thư mục thử nghiệm:
+Test on a lab device or dedicated filesystem; do not run heavy benchmarks on production volumes. First identify the device backing the test directory:
 
 ~~~bash
 mkdir -p /srv/io-lab
@@ -447,7 +447,7 @@ findmnt -T /srv/io-lab
 lsblk -o NAME,MAJ:MIN,TYPE,MOUNTPOINTS
 ~~~
 
-Nếu /srv/io-lab nằm trên /dev/sdb, có thể thử một container ghi file với giới hạn BPS:
+If /srv/io-lab resides on /dev/sdb, you can test a container writing a file with a BPS limit:
 
 ~~~bash
 docker run --rm --name io-test \
@@ -457,9 +457,9 @@ docker run --rm --name io-test \
   sh -c 'dd if=/dev/zero of=/data/test.bin bs=1M count=100 conv=fdatasync'
 ~~~
 
-Lệnh dd tạo dữ liệu thử và đồng bộ ghi cuối. Thời gian hoàn tất phụ thuộc cache, filesystem, thiết bị, giới hạn và các tác nhân khác. Một lần chạy đơn lẻ không đủ chứng minh hard limit; cần đo nhiều lần và đọc counter cgroup/device.
+The dd command generates test data and flushes writes at the end. Completion time depends on cache, filesystem, device, limits, and other actors. A single run is insufficient to prove a hard limit; run multiple times and inspect cgroup/device counters.
 
-Thử giới hạn đọc:
+Test read limit:
 
 ~~~bash
 docker run --rm --name io-read-test \
@@ -469,108 +469,108 @@ docker run --rm --name io-read-test \
   sh -c 'dd if=/data/test.bin of=/dev/null bs=1M'
 ~~~
 
-Đọc từ page cache có thể làm tốc độ quan sát khác với tốc độ block device. Nếu cần benchmark I/O thật, dùng công cụ phù hợp như fio với cấu hình cache/direct I/O được hiểu rõ, và chỉ chạy trên dữ liệu thử nghiệm.
+Reading from page cache can make observed speed differ from block device speed. For genuine I/O benchmarking, use an appropriate tool such as fio with well-understood cache/direct I/O settings, and run only on test data.
 
-## 20. Vì sao kết quả đo có thể khác giới hạn đặt?
+## 20. Why Can Measured Results Differ from Set Limits?
 
-Một hard limit không nhất thiết làm mọi biểu đồ hiển thị đúng một đường phẳng ở giá trị cấu hình:
+A hard limit does not necessarily produce a flat line on every chart at the configured value:
 
-- Page cache có thể phục vụ đọc mà không phát sinh I/O thiết bị.
-- Buffered write có thể được ghi xuống thiết bị muộn hơn thời điểm ứng dụng gọi write.
-- Kernel có thể gom nhiều request thành request lớn hoặc merge I/O.
-- Thiết bị có latency và throughput biến động theo queue, firmware, cache và workload.
-- Nhiều cgroup cùng dùng một thiết bị và cùng bị giới hạn bởi thiết bị vật lý.
-- I/O có thể đi qua nhiều tầng device-mapper, RAID, virtual disk hoặc network storage.
-- Counter có thể tính ở các lớp khác nhau; số liệu process, cgroup và device không nhất thiết bằng nhau.
+- Page cache can serve reads without generating device I/O.
+- Buffered writes may be flushed to the device later than when the application called write.
+- The kernel can coalesce multiple requests into larger requests or merge I/O.
+- Devices have varying latency and throughput depending on queues, firmware, caches, and workloads.
+- Multiple cgroups share a device and are bounded together by the physical device.
+- I/O may traverse multiple layers of device-mapper, RAID, virtual disks, or network storage.
+- Counters can measure at different layers; process, cgroup, and device metrics do not necessarily match.
 
-Khi so sánh BPS/IOPS, phải xác định cùng tầng đo, cùng khoảng lấy mẫu và cùng loại workload. Đừng kết luận controller không hoạt động chỉ từ một cột BLOCK I/O của docker stats.
+When comparing BPS/IOPS, verify the same measurement layer, sampling interval, and workload type. Do not conclude the controller is inactive from the docker stats BLOCK I/O column alone.
 
-## 21. Chọn BPS, IOPS và weight cho từng workload
+## 21. Choosing BPS, IOPS, and Weight by Workload
 
-| Workload | Chính sách có thể cân nhắc | Lý do |
+| Workload | Policy to Consider | Reason |
 |---|---|---|
-| Batch ghi file lớn | Write BPS limit | Giới hạn băng thông ghi để giảm ảnh hưởng workload khác |
-| Workload nhiều file nhỏ | Read/write IOPS limit | Kiểm soát số request nhỏ phát sinh |
-| Database latency-sensitive | Weight tương đối và giới hạn thận trọng sau khi đo | Ưu tiên database khi tranh chấp; tránh throttle quá chặt gây tăng latency |
-| Log hoặc xử lý nền | BPS/IOPS cap thấp hơn workload tương tác | Ngăn workload nền chiếm tài nguyên storage |
-| Workload cần chia sẻ công bằng | Weight | Phân bổ tương đối khi nhiều cgroup cùng tải thiết bị |
+| Large-file batch writer | Write BPS limit | Caps write bandwidth to reduce impact on other workloads |
+| Small-file heavy workload | Read/write IOPS limit | Controls the volume of small requests generated |
+| Latency-sensitive database | Relative weight and cautious limits after measuring | Prioritizes database under contention; avoids over-throttling latency |
+| Logging or background processing | Lower BPS/IOPS cap than interactive workloads | Prevents background workloads from monopolizing storage |
+| Workloads needing fair sharing | Weight | Apportions relatively when multiple cgroups load the device |
 
-Không có một mức weight hoặc BPS/IOPS tối ưu cho mọi host. Cần đo baseline, xác định mức tải đỉnh và đặt chính sách dựa trên SLA, latency và throughput.
+No single weight or BPS/IOPS level is optimal for every host. Measure baselines, identify peaks, and set policies based on SLAs, latency, and throughput.
 
-Với database, I/O throttling quá thấp có thể làm tăng thời gian flush, checkpoint, WAL và query latency. Đặt giới hạn dựa trên benchmark có đại diện cho kích thước request, concurrency và pattern đọc/ghi thực tế.
+For databases, overly aggressive I/O throttling can lengthen flushes, checkpoints, WAL writes, and query latency. Set limits based on benchmarks representing real request sizes, concurrency, and read/write patterns.
 
-## 22. Thay đổi giới hạn trên container đang chạy
+## 22. Changing Limits on a Running Container
 
-Docker hỗ trợ cập nhật một số tài nguyên của container bằng docker update, nhưng khả năng cập nhật I/O cụ thể phụ thuộc phiên bản Engine và backend.
+Docker supports updating certain container resources with docker update, though specific I/O update support depends on Engine version and backend.
 
-Ví dụ cập nhật weight:
+Example updating weight:
 
 ~~~bash
 docker update --blkio-weight 600 batch
 ~~~
 
-Không phải mọi tùy chọn per-device BPS/IOPS đều có thể cập nhật trên mọi phiên bản. Kiểm tra docker update --help của Engine hiện tại và xác minh cấu hình sau thao tác. Nếu không hỗ trợ cập nhật trực tiếp, cần recreate container từ cấu hình khai báo đã sửa.
+Not all per-device BPS/IOPS options can be updated live in every version. Check docker update --help for your current Engine and verify settings afterward. If live updates are unsupported, recreate the container from updated declarative config.
 
-Sau thay đổi, kiểm tra:
+After changing, check:
 
 ~~~bash
 docker inspect batch
 ~~~
 
-Đối chiếu cgroup file và số liệu I/O. Ghi cấu hình mong muốn vào Compose hoặc hệ thống triển khai để lần recreate tiếp theo giữ đúng chính sách.
+Cross-check cgroup files and I/O metrics. Record desired settings in Compose or the deployment system so the next recreate preserves the policy.
 
-## 23. Các giới hạn và rủi ro khi áp dụng
+## 23. Limitations and Risks When Applying
 
-Một số lưu ý quan trọng:
+Key notes:
 
-- I/O controller giới hạn block I/O, không phải mọi loại network I/O hoặc thao tác filesystem.
-- Device path phải trỏ tới block device thực tế mà controller quản lý.
-- Volume plugin, NFS, FUSE và object storage có thể không chịu cùng cơ chế.
-- Weight chỉ có tác dụng tương đối khi có tranh chấp và khi device/scheduler hỗ trợ.
-- Cache và writeback làm số liệu ứng dụng khác số liệu block device.
-- Đặt hard limit quá thấp có thể làm tăng latency, queue và timeout.
-- Giới hạn theo device có thể ảnh hưởng nhiều container cùng dùng device đó nếu policy áp dụng ở các cấp khác nhau.
-- Cgroup cha có thể áp chính sách bổ sung, làm tổng ngân sách thấp hơn giới hạn riêng của container.
-- Docker Desktop/VM có thể chỉ thấy virtual disk, không điều khiển trực tiếp thiết bị vật lý host.
-- Việc expose device node bằng --device là một cấu hình khác; không cần cấp quyền truy cập device node cho ứng dụng chỉ để đặt I/O limit.
+- The I/O controller limits block I/O, not all network I/O or filesystem operations.
+- Device paths must point to actual block devices managed by the controller.
+- Volume plugins, NFS, FUSE, and object storage may not follow the same mechanism.
+- Weight only has relative effect under contention and when supported by the device/scheduler.
+- Caching and writeback make application numbers differ from block device numbers.
+- Setting hard limits too low can increase latency, queues, and timeouts.
+- Per-device limits can affect multiple containers sharing that device if policies apply at different levels.
+- Parent cgroups can impose additional policies, making total budget lower than a container's own limit.
+- Docker Desktop/VMs may see only virtual disks rather than controlling host physical devices directly.
+- Exposing a device node with --device is a separate setting; you do not need to grant the app device-node access merely to set an I/O limit.
 
-Không dùng I/O throttling như biện pháp duy nhất để cô lập dữ liệu hoặc bảo vệ tính toàn vẹn. Cần kết hợp filesystem permission, volume isolation, quota dung lượng, backup và kiểm soát truy cập phù hợp.
+Do not rely on I/O throttling as the sole measure for data isolation or integrity protection. Combine with filesystem permissions, volume isolation, space quotas, backups, and appropriate access controls.
 
-## 24. Lỗi thường gặp khi cấu hình I/O control
+## 24. Common Mistakes When Configuring I/O Control
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Docker từ chối --device-read-bps | Device path không hợp lệ hoặc backend không hỗ trợ | Xác minh block device, kernel và Engine version |
-| Flag được nhận nhưng throughput không đổi | I/O đi qua device khác hoặc controller không thực thi | Kiểm tra backing device, cgroup file và đo ở cùng tầng |
-| Weight thay đổi nhưng không thấy khác biệt | Không có tranh chấp hoặc scheduler/device không hỗ trợ weight | Tạo workload cạnh tranh trong lab và xác minh scheduler |
-| Container bị chậm dù device còn rảnh | Hard limit riêng đã bị chạm | Kiểm tra BPS/IOPS quota và throttling |
-| IOPS thấp nhưng BPS cũng thấp | Request nhỏ hoặc IOPS cap đạt trước | Xem kích thước I/O và điều chỉnh đúng loại giới hạn |
-| Đặt giới hạn trên /dev/sda nhưng volume không chịu ảnh hưởng | Volume nằm trên device khác hoặc storage backend riêng | Dùng findmnt, lsblk và xác định đường đi dữ liệu |
-| Không thấy io.max | Cgroup v2 io controller chưa được bật hoặc không được delegate | Kiểm tra cgroup.controllers và hierarchy |
-| Không thấy file blkio | Host dùng cgroup v2 hoặc controller không được mount | Kiểm tra docker info và cgroup version |
-| docker stats không thể hiện throttle | BLOCK I/O không phải chỉ số throttle chi tiết | Đọc io.stat/blkio stats và đo latency |
-| Giới hạn bị mất sau recreate | Chỉ sửa runtime, không sửa cấu hình khai báo | Cập nhật Compose/deployment source |
-| Đọc file rất nhanh dù read BPS thấp | Dữ liệu được phục vụ từ page cache | Đo block I/O thật và kiểm soát cache trong lab |
+| Docker rejects --device-read-bps | Invalid device path or unsupported backend | Verify block device, kernel, and Engine version |
+| Flag accepted but throughput unchanged | I/O goes to another device or controller does not enforce | Check backing device, cgroup files, and measure at the same layer |
+| Weight changed with no visible difference | No contention or scheduler/device lacks weight support | Create competing load in a lab and verify scheduler |
+| Container slow even though device is idle | Container's own hard limit was hit | Check BPS/IOPS quota and throttling |
+| IOPS is low and BPS is also low | Small requests or IOPS cap reached first | Inspect I/O size and adjust the right limit type |
+| Set limit on /dev/sda but volume unaffected | Volume sits on another device or separate storage backend | Use findmnt, lsblk, and trace the data path |
+| io.max missing | Cgroup v2 io controller not enabled or not delegated | Check cgroup.controllers and hierarchy |
+| blkio files missing | Host uses cgroup v2 or controller not mounted | Check docker info and cgroup version |
+| docker stats does not show throttling | BLOCK I/O is not a detailed throttling metric | Read io.stat/blkio stats and measure latency |
+| Limits lost after recreate | Edited runtime only, not declarative config | Update Compose/deployment source |
+| Reads very fast despite low read BPS | Data served from page cache | Measure real block I/O and control cache in lab |
 
-## 25. Checklist trước khi bật I/O control
+## 25. Checklist Before Enabling I/O Control
 
-Trước khi áp dụng trên host vận hành, xác nhận:
+Before applying on an operational host, confirm:
 
-- Đã xác định dữ liệu nằm trong writable layer, named volume, bind mount hay backend ngoài.
-- Đã tìm được block device backing và major:minor phù hợp.
-- Đã xác nhận Docker Engine dùng cgroup v1 hay v2.
-- Controller blkio hoặc io có sẵn và được bật trong hierarchy liên quan.
-- Kernel, driver, scheduler và thiết bị hỗ trợ loại chính sách cần dùng.
-- Đã phân biệt BPS, IOPS, hard limit và relative weight.
-- Đã chọn giới hạn đọc/ghi theo workload và SLA.
-- Đã kiểm tra Docker CLI/Compose version hỗ trợ các thuộc tính đã khai báo.
-- Đã inspect cấu hình container sau triển khai.
-- Đã đọc cgroup file tương ứng và xác minh device identity.
-- Đã đo throughput, IOPS, latency và queue ở môi trường thử nghiệm.
-- Đã tính đến page cache, buffered write và storage nhiều tầng.
-- Đã theo dõi tác động lên workload khác dùng chung thiết bị.
-- Đã lưu cấu hình mong muốn trong nguồn triển khai và có cách rollback.
+- Identified whether data resides in writable layer, named volume, bind mount, or external backend.
+- Located the backing block device and corresponding major:minor.
+- Confirmed whether Docker Engine uses cgroup v1 or v2.
+- The blkio or io controller is available and enabled in the relevant hierarchy.
+- Kernel, driver, scheduler, and device support the desired policy type.
+- Distinguished BPS, IOPS, hard limits, and relative weights.
+- Chosen read/write limits per workload and SLA.
+- Verified Docker CLI/Compose version supports the declared attributes.
+- Inspected container config after deployment.
+- Read corresponding cgroup files and verified device identity.
+- Measured throughput, IOPS, latency, and queues in a test environment.
+- Accounted for page cache, buffered writes, and multi-layer storage.
+- Monitored impact on other workloads sharing the same device.
+- Saved desired config in deployment source with a rollback plan.
 
-## Kết luận
+## Conclusion
 
-Cgroup I/O control có thể giới hạn block I/O theo BPS hoặc IOPS và phân bổ tương đối bằng weight khi kernel, controller, driver và thiết bị hỗ trợ. Docker cung cấp các tùy chọn --device-read-bps, --device-write-bps, --device-read-iops, --device-write-iops, --blkio-weight và --blkio-weight-device; Compose có nhóm blkio_config. Cgroup v1 dùng controller blkio với các file blkio.throttle.* và weight; cgroup v2 dùng controller io với io.max, io.weight, io.stat và các chỉ số áp lực khi hỗ trợ. Trước khi đặt giới hạn, phải xác định đúng thiết bị backing, xác nhận controller thực sự được bật và kiểm tra kết quả bằng cgroup statistics cùng số liệu thiết bị. Weight không phải hard cap, còn BPS/IOPS limit không áp dụng đồng nhất cho mọi filesystem hoặc storage backend.
+Cgroup I/O control can limit block I/O by BPS or IOPS and apportion relatively via weight when supported by the kernel, controller, driver, and device. Docker provides --device-read-bps, --device-write-bps, --device-read-iops, --device-write-iops, --blkio-weight, and --blkio-weight-device; Compose provides blkio_config. Cgroup v1 uses the blkio controller with blkio.throttle.* and weight files; cgroup v2 uses the io controller with io.max, io.weight, io.stat, and pressure metrics where supported. Before setting limits, identify the exact backing device, confirm the controller is actually enabled, and verify results using cgroup statistics and device metrics. Weight is not a hard cap, and BPS/IOPS limits do not apply uniformly across all filesystems or storage backends.

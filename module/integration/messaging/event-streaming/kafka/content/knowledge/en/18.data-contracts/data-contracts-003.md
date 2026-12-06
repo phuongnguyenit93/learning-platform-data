@@ -1,35 +1,35 @@
-# Vai trò của Schema Registry và ranh giới với Apache Kafka
+# Role of Schema Registry and Its Boundary with Apache Kafka
 
-Kafka lưu và vận chuyển record giữa producer và consumer. Ở mức cơ bản, broker nhận key/value dưới dạng byte array, ghi chúng vào partition log, replication sang follower và phục vụ consumer theo offset. Kafka không tự hiểu một chuỗi JSON có trường `orderId`, một Avro record hay một Protobuf message có ý nghĩa nghiệp vụ gì.
+Kafka stores and transports records between producers and consumers. At a fundamental level, the broker receives keys/values as byte arrays, writes them to partition logs, replicates them to followers, and serves consumers by offset. Kafka does not inherently understand that a JSON string has an `orderId` field or what business meaning an Avro record or Protobuf message carries.
 
-**Schema Registry** giải quyết phần quản lý cấu trúc dữ liệu: lưu schema, quản lý version, kiểm tra khả năng tương thích khi schema thay đổi và cung cấp schema cho serializer/deserializer. Nó thường được tích hợp với Kafka client ở phía producer/consumer, nhưng là một dịch vụ riêng với API, lưu trữ, xác thực và vòng đời vận hành riêng. Hiểu ranh giới này giúp tránh kỳ vọng broker tự validate payload, đồng thời thiết kế được quy trình phát triển và triển khai data contract an toàn.
+**Schema Registry** addresses structural data management: storing schemas, managing versions, checking compatibility when schemas change, and supplying schemas to serializers/deserializers. It is typically integrated with Kafka clients on the producer/consumer side, yet it is a separate service with its own API, storage, authentication, and operational lifecycle. Understanding this boundary avoids expecting brokers to validate payloads automatically, while enabling safe development and deployment workflows for data contracts.
 
-## 1. Kafka và Schema Registry giải quyết hai bài toán khác nhau
+## 1. Kafka and Schema Registry Solve Two Different Problems
 
-Kafka tập trung vào lưu trữ và truyền dữ liệu theo log phân tán:
+Kafka focuses on storing and streaming data as a distributed log:
 
-- Topic và partition tổ chức luồng record.
-- Offset định vị record trong từng partition.
-- Producer ghi record và consumer đọc record.
-- Replication và ISR hỗ trợ khả năng chịu lỗi.
-- Retention và compaction quản lý vòng đời dữ liệu trong log.
+- Topics and partitions organize record streams.
+- Offsets locate records within each partition.
+- Producers write records and consumers read records.
+- Replication and ISR support fault tolerance.
+- Retention and compaction manage data lifecycles in the log.
 
-Schema Registry tập trung vào hợp đồng cấu trúc của dữ liệu:
+Schema Registry focuses on structural data contracts:
 
-- Lưu định nghĩa schema như Avro, Protobuf hoặc JSON Schema.
-- Quản lý subject và các version schema.
-- Kiểm tra schema mới có tương thích với schema đã đăng ký theo policy hay không.
-- Cấp schema ID để serializer gắn vào dữ liệu và deserializer tra cứu khi đọc.
-- Hỗ trợ chia sẻ hợp đồng giữa nhiều ứng dụng producer và consumer.
+- Storing schema definitions such as Avro, Protobuf, or JSON Schema.
+- Managing subjects and schema versions.
+- Checking whether a new schema is compatible with registered schemas according to policy.
+- Issuing schema IDs for serializers to attach to data and deserializers to look up when reading.
+- Facilitating contract sharing across multiple producer and consumer applications.
 
-| Thành phần | Trách nhiệm chính | Không tự đảm nhiệm |
+| Component | Primary Responsibility | Does Not Automatically Handle |
 |---|---|---|
-| Kafka broker | Nhận byte record, ghi partition log, replication, phục vụ fetch và quản lý offset | Không mặc định phân tích JSON/Avro/Protobuf hoặc hiểu ý nghĩa field nghiệp vụ |
-| Kafka producer/consumer client | Serialize/deserialize record, gửi/nhận byte, quản lý retry và offset | Không tự tạo governance hoặc quy tắc tương thích chung nếu không tích hợp công cụ phù hợp |
-| Schema Registry | Lưu schema, version, subject, compatibility policy và cung cấp schema theo ID | Không thay thế Kafka broker, không lưu event log và không xử lý business event |
-| Ứng dụng nghiệp vụ | Định nghĩa ý nghĩa field, validation nghiệp vụ, ordering và side effect | Không nên tự duy trì bản schema không được version hóa ở từng service |
+| Kafka broker | Receives byte records, writes partition logs, replicates, serves fetches, and manages offsets | Does not parse JSON/Avro/Protobuf by default or understand business field semantics |
+| Kafka producer/consumer client | Serializes/deserializes records, sends/receives bytes, manages retries and offsets | Does not automatically enforce governance or shared compatibility rules without integrating appropriate tools |
+| Schema Registry | Stores schemas, versions, subjects, compatibility policies, and serves schemas by ID | Does not replace Kafka brokers, store event logs, or process business events |
+| Business application | Defines field semantics, business validation, ordering, and side effects | Should not maintain unversioned schema copies independently per service |
 
-Trong một luồng thông thường, producer dùng serializer tích hợp Registry để đăng ký hoặc lấy schema, serialize object thành bytes rồi gửi bytes tới Kafka. Broker lưu bytes. Consumer lấy bytes từ broker và deserializer dùng schema ID để lấy schema tương ứng, sau đó dựng object cho ứng dụng.
+In a typical flow, a producer uses a Registry-integrated serializer to register or fetch a schema, serializes the object into bytes, and sends the bytes to Kafka. The broker stores the bytes. The consumer retrieves bytes from the broker, and the deserializer uses the schema ID to fetch the corresponding schema, then constructs the object for the application.
 
 ```mermaid
 flowchart LR
@@ -42,11 +42,11 @@ flowchart LR
     F --> G[Consumer application]
 ```
 
-Registry không nằm trên đường truyền từng byte qua broker theo nghĩa broker phải gọi Registry cho mỗi record. Serializer/deserializer là thành phần thường tương tác với Registry; schema ID và payload đã serialize được lưu trong Kafka record.
+The Registry does not sit in the per-byte data path through the broker in the sense of the broker calling the Registry for every record. Serializers/deserializers are the components that typically interact with the Registry; the schema ID and serialized payload are stored inside the Kafka record.
 
-## 2. Vì sao chỉ dùng JSON hoặc Java class là chưa đủ?
+## 2. Why JSON or Java Classes Alone Are Not Enough
 
-Một producer có thể gửi JSON như sau:
+A producer might send JSON like this:
 
 ```json
 {
@@ -56,33 +56,33 @@ Một producer có thể gửi JSON như sau:
 }
 ```
 
-Kafka broker chỉ thấy byte array. Nếu producer khác gửi `amount` dưới dạng chuỗi, hoặc đổi `orderId` thành `id`, broker vẫn có thể lưu record nếu request hợp lệ ở mức Kafka protocol. Lỗi chỉ xuất hiện khi consumer parse hoặc xử lý dữ liệu.
+The Kafka broker only sees a byte array. If another producer sends `amount` as a string, or renames `orderId` to `id`, the broker can still store the record as long as the request is valid at the Kafka protocol level. Errors only surface when consumers parse or process the data.
 
-Nếu mỗi service tự định nghĩa Java class và tự serialize JSON, các service có thể dần lệch nhau:
+If each service defines its own Java classes and serializes JSON independently, services can gradually drift apart:
 
-- Producer đổi tên field nhưng consumer cũ vẫn chờ tên cũ.
-- Một field đổi từ integer sang string mà không có kế hoạch migration.
-- Producer thêm field bắt buộc khiến consumer cũ không thể đọc.
-- Một service hiểu `amount` là đơn vị đồng, service khác hiểu là đơn vị xu.
-- Một service dùng UTC, service khác gửi local time nhưng không ghi timezone.
+- A producer renames a field while old consumers still expect the old name.
+- A field changes from integer to string without a migration plan.
+- A producer adds a required field that breaks old consumers.
+- One service interprets `amount` in VND while another interprets it in cents.
+- One service uses UTC while another sends local time without a timezone.
 
-Schema Registry giúp kiểm soát thay đổi cấu trúc có thể kiểm tra tự động. Tuy nhiên, Registry không tự hiểu mọi quy tắc nghiệp vụ. Ví dụ đổi ý nghĩa `amount` từ VND sang USD vẫn có thể giữ nguyên kiểu `long` và vượt qua kiểm tra tương thích cấu trúc. Vì vậy, data contract cần mô tả cả ý nghĩa field, đơn vị, timezone, nullability, key, ordering và quy tắc nghiệp vụ.
+Schema Registry helps enforce structural changes that can be checked automatically. However, the Registry does not inherently understand all business rules. For instance, changing the meaning of `amount` from VND to USD can preserve the `long` type and pass structural compatibility checks. Thus, data contracts must document field meaning, units, timezones, nullability, keys, ordering, and business rules.
 
-## 3. Schema, subject, version và schema ID
+## 3. Schemas, Subjects, Versions, and Schema IDs
 
-Các khái niệm trong Schema Registry có quan hệ với nhau nhưng không đồng nghĩa:
+Concepts in Schema Registry are related but not synonymous:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| Schema | Định nghĩa cấu trúc và kiểu dữ liệu của record |
-| Subject | Tên logic dùng để quản lý một nhóm version schema có cùng phạm vi tương thích |
-| Version | Số thứ tự schema được đăng ký trong một subject |
-| Schema ID | Định danh schema mà serializer có thể nhúng vào serialized payload để deserializer tra cứu |
-| Compatibility policy | Quy tắc xác định schema mới có tương thích với schema cũ theo hướng nào |
+| Schema | Definition of record structure and data types |
+| Subject | Logical name used to manage a group of schema versions sharing a compatibility scope |
+| Version | Sequential number of a schema registered under a subject |
+| Schema ID | Schema identifier that serializers can embed in serialized payloads for deserializers to look up |
+| Compatibility policy | Rule determining in which direction a new schema must remain compatible with old schemas |
 
-Một schema có thể được tham chiếu bởi nhiều subject tùy cấu hình và cách đăng ký. Version thuộc subject; schema ID là định danh schema trong Registry. Không nên giả định version 3 luôn có schema ID 3 hoặc schema ID giống nhau ở hai môi trường Registry khác nhau.
+One schema can be referenced by multiple subjects depending on configuration and registration. Versions belong to a subject; a schema ID identifies a schema within the Registry. Do not assume version 3 always has schema ID 3, or that schema IDs match across different Registry environments.
 
-Ví dụ một subject có thể có các version:
+For example, a subject might have these versions:
 
 ```text
 Subject: orders-value
@@ -91,101 +91,101 @@ Subject: orders-value
   Version 3 -> schema ID 31
 ```
 
-Các con số trên chỉ minh họa. Khi producer gửi record dùng schema version 3, serializer có thể nhúng schema ID 31 vào framing của payload. Consumer không cần đoán version từ topic; nó đọc ID và yêu cầu Registry cung cấp schema tương ứng.
+The numbers above are illustrative. When a producer sends a record using schema version 3, the serializer can embed schema ID 31 in the payload framing. The consumer does not need to guess the version from the topic; it reads the ID and requests the matching schema from the Registry.
 
-## 4. Subject naming strategy
+## 4. Subject Naming Strategies
 
-Subject là ranh giới quan trọng để Registry xác định schema nào được so sánh với schema mới khi kiểm tra compatibility. Với Confluent Schema Registry và serializer tương ứng, các naming strategy thường gặp gồm:
+A subject defines an important boundary for the Registry to determine which schemas are compared against a new schema during compatibility checks. With Confluent Schema Registry and its corresponding serializers, common naming strategies include:
 
-| Strategy | Cách đặt subject | Khi phù hợp |
+| Strategy | How Subject Is Named | When Suitable |
 |---|---|---|
-| `TopicNameStrategy` | `<topic>-key` hoặc `<topic>-value` | Mặc định phổ biến; schema value của một topic được quản lý chung trong một subject |
-| `RecordNameStrategy` | Tên đầy đủ của record/schema | Cùng một loại record được dùng ở nhiều topic và muốn quản lý compatibility theo record name |
-| `TopicRecordNameStrategy` | Kết hợp topic và record name | Một topic chứa nhiều loại record và cần tách compatibility theo từng loại record trong topic |
+| `TopicNameStrategy` | `<topic>-key` or `<topic>-value` | Common default; a topic's value schema is managed together under one subject |
+| `RecordNameStrategy` | Fully qualified record/schema name | The same record type is used across multiple topics and compatibility is managed by record name |
+| `TopicRecordNameStrategy` | Combination of topic and record name | One topic holds multiple record types and needs separate compatibility per record type within the topic |
 
-Ví dụ với topic `orders.events`:
+Example for topic `orders.events`:
 
-- Key subject mặc định: `orders.events-key`.
-- Value subject mặc định: `orders.events-value`.
+- Default key subject: `orders.events-key`.
+- Default value subject: `orders.events-value`.
 
-Nếu topic chứa nhiều loại event như `OrderPlaced` và `OrderCancelled`, dùng một subject value chung có thể buộc chúng chia sẻ một schema/compatibility lineage. Khi cần nhiều record type, có thể chọn strategy khác hoặc tách topic theo loại event. Quyết định này ảnh hưởng tới khả năng tiến hóa schema và cách quản lý hợp đồng.
+If a topic contains multiple event types such as `OrderPlaced` and `OrderCancelled`, using a single shared value subject may force them to share one schema/compatibility lineage. When multiple record types are needed, you can choose another strategy or split topics by event type. This decision affects schema evolution capabilities and contract management.
 
-Naming strategy phải được thống nhất giữa producer và quy trình đăng ký schema. Nếu CI đăng ký schema vào một subject nhưng producer runtime lại dùng strategy khác, kiểm tra compatibility ở bước build có thể không phản ánh schema thực tế được serializer đăng ký.
+The naming strategy must be aligned between producers and schema registration workflows. If CI registers a schema under one subject while the runtime producer uses a different strategy, build-time compatibility checks may not reflect the schema actually registered by the serializer.
 
-## 5. Serializer tích hợp Schema Registry làm gì?
+## 5. What Does a Schema Registry-Integrated Serializer Do?
 
-Serializer thường thực hiện các bước:
+A serializer typically performs these steps:
 
-1. Nhận object Java hoặc record theo schema.
-2. Xác định subject theo naming strategy.
-3. Tìm schema đã đăng ký hoặc đăng ký schema mới theo cấu hình.
-4. Nhận schema ID từ Registry.
-5. Serialize object thành byte payload theo định dạng.
-6. Đóng gói schema ID cùng payload theo wire format của serializer.
-7. Trả byte array cho Kafka producer gửi tới broker.
+1. Receives a Java object or schema-backed record.
+2. Determines the subject according to the naming strategy.
+3. Looks up an existing registered schema or registers a new schema per configuration.
+4. Obtains the schema ID from the Registry.
+5. Serializes the object into a byte payload according to the format.
+6. Wraps the schema ID together with the payload in the serializer's wire format.
+7. Returns the byte array to the Kafka producer to send to the broker.
 
-Với Confluent wire format phổ biến cho Avro và JSON Schema, payload thường bắt đầu bằng một magic byte, tiếp theo là schema ID dạng 4 byte, rồi tới dữ liệu serialize. Protobuf có thêm thông tin chỉ mục message trong framing để xác định message type bên trong schema file. Đây là framing của serializer/Registry cụ thể, không phải định dạng record bắt buộc của Apache Kafka protocol.
+In the common Confluent wire format for Avro and JSON Schema, payloads usually start with a magic byte, followed by a 4-byte schema ID, and then the serialized data. Protobuf includes additional message index information in the framing to identify the message type inside the schema file. This is framing specific to that serializer/Registry, not a mandatory record format of the Apache Kafka protocol.
 
-Minh họa khái niệm:
+Conceptual illustration:
 
 ```text
 +----------------+----------------------+--------------------------+
 | Magic byte     | Schema ID            | Serialized payload       |
-| 1 byte         | 4 bytes              | bytes theo Avro/JSON/... |
+| 1 byte         | 4 bytes              | Avro/JSON/... bytes      |
 +----------------+----------------------+--------------------------+
 ```
 
-Kafka broker lưu toàn bộ byte array như value của record. Broker không cần hiểu schema ID để append record. Consumer deserializer nhận byte array, đọc framing, lấy schema ID, tra cache hoặc gọi Registry, rồi deserialize thành object.
+The Kafka broker stores the entire byte array as the record value. The broker does not need to understand the schema ID to append the record. The consumer deserializer receives the byte array, reads the framing, extracts the schema ID, checks its cache or calls the Registry, and deserializes it into an object.
 
-Không tự bóc/tạo framing bằng tay trừ khi đang triển khai serializer tương thích hoàn toàn với format đã chọn. Các format và framing có thể khác nhau giữa nhà cung cấp; không coi Confluent wire format là chuẩn chung của mọi Schema Registry.
+Do not manually strip or construct framing unless implementing a serializer fully compatible with the chosen format. Formats and framing can differ across vendors; do not treat the Confluent wire format as a universal standard for every Schema Registry.
 
-## 6. Deserializer và schema cache
+## 6. Deserializers and Schema Caching
 
-Deserializer đọc schema ID trong payload và lấy schema tương ứng từ Registry. Để tránh gọi Registry cho mỗi record, serializer/deserializer thường cache schema theo ID và cache thông tin subject/version. Khi schema đã được cache, nhiều record tiếp theo có thể deserialize mà không tạo request mạng mới.
+The deserializer reads the schema ID from the payload and fetches the corresponding schema from the Registry. To avoid calling the Registry for every record, serializers/deserializers typically cache schemas by ID and cache subject/version info. Once a schema is cached, subsequent records can be deserialized without extra network requests.
 
-Các tình huống có thể làm deserialize thất bại:
+Situations that can cause deserialization to fail:
 
-- Consumer không kết nối được Schema Registry và schema ID chưa có trong cache.
-- Schema ID không tồn tại trong Registry mà consumer đang cấu hình.
-- Producer dùng wire format hoặc serializer khác với deserializer.
-- Consumer classpath thiếu generated class hoặc Protobuf/Avro runtime phù hợp.
-- Payload bị hỏng, bị cắt hoặc không đúng framing.
-- Schema có thể parse nhưng ứng dụng không xử lý được giá trị nghiệp vụ.
+- The consumer cannot reach Schema Registry and the schema ID is not yet cached.
+- The schema ID does not exist in the Registry configured for the consumer.
+- The producer used a different wire format or serializer than the deserializer.
+- The consumer classpath lacks generated classes or the appropriate Protobuf/Avro runtime.
+- The payload is corrupted, truncated, or improperly framed.
+- The schema parses, but the application cannot handle the business values.
 
-Schema Registry vì vậy là dependency runtime của producer/consumer khi cần tra schema chưa cache. Cần triển khai Registry có khả năng sẵn sàng phù hợp, cấu hình timeout/retry cho client và kiểm thử hành vi khi Registry tạm thời không truy cập được.
+Schema Registry is therefore a runtime dependency of producers/consumers whenever uncached schemas must be looked up. Deploy the Registry with appropriate availability, configure client timeouts/retries, and test behavior when the Registry is temporarily unreachable.
 
-## 7. Các định dạng schema phổ biến
+## 7. Common Schema Formats
 
-| Định dạng | Đặc điểm | Lưu ý |
+| Format | Characteristics | Notes |
 |---|---|---|
-| Apache Avro | Schema rõ ràng, encoding nhị phân gọn, hỗ trợ schema evolution | Thường dùng với record Avro và generated SpecificRecord hoặc GenericRecord |
-| Protocol Buffers (Protobuf) | Message/type rõ ràng, code generation mạnh, phù hợp nhiều ngôn ngữ | Schema `.proto`, field number phải được quản lý ổn định; không tái sử dụng field number đã xóa |
-| JSON Schema | Mô tả cấu trúc JSON bằng schema, dễ đọc và tương tác hệ thống JSON | Compatibility phụ thuộc dialect, rule và cách serializer/Registry diễn giải schema |
+| Apache Avro | Explicit schemas, compact binary encoding, strong schema evolution | Often used with Avro records and generated `SpecificRecord` or `GenericRecord` |
+| Protocol Buffers (Protobuf) | Explicit messages/types, strong code generation, multi-language friendly | `.proto` schemas; field numbers must be kept stable; never reuse deleted field numbers |
+| JSON Schema | Describes JSON structure with schemas, human-readable and JSON-system friendly | Compatibility depends on dialect, rules, and how the serializer/Registry interprets schemas |
 
-Không có một định dạng tốt nhất cho mọi hệ thống. Chọn theo hệ sinh thái ngôn ngữ, yêu cầu hiệu năng, khả năng đọc/debug, code generation và quy trình tiến hóa dữ liệu. Dù chọn format nào, cần thống nhất serializer/deserializer và compatibility policy giữa các service.
+No single format is best for every system. Choose based on language ecosystem, performance requirements, readability/debugging needs, code generation, and data evolution workflows. Regardless of format, align serializers/deserializers and compatibility policies across services.
 
-## 8. Schema compatibility là gì?
+## 8. What Is Schema Compatibility?
 
-Compatibility policy kiểm tra liệu schema mới có thể phối hợp với dữ liệu do schema cũ tạo ra theo một hướng xác định hay không. Những mode phổ biến:
+A compatibility policy checks whether a new schema can work with data produced by older schemas in a defined direction. Common modes:
 
-| Mode | Hướng tương thích | Câu hỏi cần trả lời |
+| Mode | Compatibility Direction | Question Answered |
 |---|---|---|
-| `BACKWARD` | Consumer dùng schema mới đọc dữ liệu cũ | Reader mới có đọc được record đã ghi bằng schema trước không? |
-| `FORWARD` | Consumer dùng schema cũ đọc dữ liệu mới | Reader cũ có đọc được record được ghi bằng schema mới không? |
-| `FULL` | Cả backward và forward | Hai hướng trên đều được bảo đảm theo rule của format? |
-| `NONE` | Không kiểm tra compatibility | Cho phép đăng ký schema mà không áp dụng kiểm tra tương thích |
+| `BACKWARD` | Consumers using the new schema read old data | Can a new reader read records written with the previous schema? |
+| `FORWARD` | Consumers using the old schema read new data | Can an old reader read records written with the new schema? |
+| `FULL` | Both backward and forward | Are both directions satisfied per the format's rules? |
+| `NONE` | No compatibility check | Allows schema registration without applying compatibility checks |
 
-Các biến thể `BACKWARD_TRANSITIVE`, `FORWARD_TRANSITIVE` và `FULL_TRANSITIVE` kiểm tra schema mới với nhiều version trước đó trong subject, thay vì chỉ kiểm tra version gần nhất. Chi tiết so sánh phụ thuộc format và implementation của Registry.
+The `BACKWARD_TRANSITIVE`, `FORWARD_TRANSITIVE`, and `FULL_TRANSITIVE` variants check the new schema against multiple prior versions in the subject rather than only the most recent version. Comparison details depend on the format and Registry implementation.
 
-### Vì sao transitive quan trọng?
+### Why Does Transitive Matter?
 
-Giả sử schema tiến hóa qua V1 → V2 → V3. V3 có thể tương thích với V2 nhưng không tương thích với V1. Nếu policy chỉ kiểm tra với version mới nhất, Registry có thể chấp nhận V3 dù một consumer rất cũ vẫn đang đọc dữ liệu V1. Policy transitive giúp phát hiện trường hợp này bằng cách kiểm tra với toàn bộ lịch sử version theo mode tương ứng.
+Suppose a schema evolves through V1 → V2 → V3. V3 might be compatible with V2 yet incompatible with V1. If the policy only checks against the latest version, the Registry might accept V3 even though a very old consumer is still reading V1 data. Transitive policies catch this by checking against the entire version history in the corresponding mode.
 
-Không nên chọn `FULL_TRANSITIVE` một cách máy móc. Policy quá nghiêm có thể cản trở thay đổi hợp lệ; policy quá lỏng có thể làm consumer cũ hỏng. Cần biết thời gian tồn tại của consumer cũ, retention của topic, khả năng replay và chiến lược rollout.
+Do not pick `FULL_TRANSITIVE` mechanically. Overly strict policies can block valid changes; overly loose policies can break old consumers. Know the lifespan of old consumers, topic retention, replay capabilities, and rollout strategies.
 
-## 9. Ví dụ tiến hóa schema Avro
+## 9. Avro Schema Evolution Example
 
-Giả sử V1 có schema:
+Suppose V1 has this schema:
 
 ```json
 {
@@ -199,7 +199,7 @@ Giả sử V1 có schema:
 }
 ```
 
-V2 thêm field `currency` với default:
+V2 adds the `currency` field with a default:
 
 ```json
 {
@@ -214,19 +214,19 @@ V2 thêm field `currency` với default:
 }
 ```
 
-Với Avro, default của field mới giúp reader dùng schema V2 đọc record cũ được ghi theo V1 mà không có field `currency`. Đây là ví dụ thường gặp cho backward-compatible evolution.
+In Avro, a default on a new field lets a reader using schema V2 read old records written under V1 that lack `currency`. This is a classic example of backward-compatible evolution.
 
-Nếu thêm field mới mà không có default, reader V2 có thể không dựng được field đó khi đọc record V1. Nếu đổi kiểu field hoặc đổi tên, cần kiểm tra compatibility theo Avro resolution rules và policy thực tế thay vì suy luận chỉ từ tên field.
+If a new field is added without a default, a V2 reader may fail to construct that field when reading V1 records. When changing a field's type or renaming it, check compatibility against Avro resolution rules and the actual policy rather than guessing from field names alone.
 
-### Quy tắc thực hành cho Avro
+### Practical Rules for Avro
 
-- Thêm field mới thường nên có default nếu cần reader mới đọc dữ liệu cũ.
-- Không thay đổi ý nghĩa field hiện có mà không version hóa hợp đồng nghiệp vụ.
-- Khi đổi tên field, cân nhắc aliases và kiểm tra compatibility.
-- Khi xóa field, xác định consumer cũ còn đọc dữ liệu mới hay không.
-- Không tái sử dụng tên/ý nghĩa field cũ cho một dữ liệu khác.
+- New fields should usually have a default if new readers must read old data.
+- Do not change the meaning of an existing field without versioning the business contract.
+- When renaming a field, consider aliases and verify compatibility.
+- When removing a field, determine whether old consumers still read new data.
+- Never reuse an old field name/meaning for different data.
 
-## 10. Ví dụ Protobuf và JSON Schema
+## 10. Protobuf and JSON Schema Examples
 
 ### Protobuf
 
@@ -242,7 +242,7 @@ message OrderEvent {
 }
 ```
 
-Trong Protobuf, field number là định danh trên wire format. Khi xóa field, đánh dấu field number và tên đã dùng là `reserved` để tránh tái sử dụng:
+In Protobuf, field numbers serve as identifiers on the wire format. When deleting a field, mark the used field number and name as `reserved` to prevent reuse:
 
 ```proto
 message OrderEvent {
@@ -254,11 +254,11 @@ message OrderEvent {
 }
 ```
 
-Không tái sử dụng field number đã phát hành. Việc đổi type cũng cần kiểm tra wire compatibility; một số kiểu có wire type giống nhau nhưng vẫn có thể thay đổi ý nghĩa hoặc gây mất dữ liệu.
+Never reuse published field numbers. Changing types also requires checking wire compatibility; some types share the same wire type yet still alter meaning or cause data loss.
 
 ### JSON Schema
 
-JSON Schema mô tả các thuộc tính, kiểu, required fields và constraint của JSON. Ví dụ rút gọn:
+JSON Schema describes JSON properties, types, required fields, and constraints. Condensed example:
 
 ```json
 {
@@ -273,11 +273,11 @@ JSON Schema mô tả các thuộc tính, kiểu, required fields và constraint 
 }
 ```
 
-Không mặc định rằng từ khóa `default` trong mọi JSON Schema serializer tự động điền giá trị vào payload. Trong JSON Schema, default thường là annotation; hành vi áp dụng giá trị phụ thuộc ứng dụng/validator. Cần phân biệt validation schema với cơ chế tự bổ sung field của serializer.
+Do not assume the `default` keyword automatically populates payload values in every JSON Schema serializer. In JSON Schema, `default` is typically an annotation; value-filling behavior depends on the application/validator. Distinguish schema validation from serializer field-population mechanisms.
 
-## 11. Tích hợp Kafka Java Producer với Avro và Schema Registry
+## 11. Integrating Kafka Java Producer with Avro and Schema Registry
 
-Với Confluent serializer, producer cần khai báo serializer và địa chỉ Registry. Ví dụ cấu hình:
+With Confluent serializers, the producer must declare the serializer and Registry address. Configuration example:
 
 ```java
 Properties props = new Properties();
@@ -289,7 +289,7 @@ props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
 props.put("schema.registry.url", "http://localhost:8081");
 ```
 
-Ví dụ tạo `GenericRecord`:
+Example creating a `GenericRecord`:
 
 ```java
 Schema schema = new Schema.Parser().parse("""
@@ -315,13 +315,13 @@ ProducerRecord<String, GenericRecord> record =
 producer.send(record);
 ```
 
-Đoạn code là phần minh họa; cần thêm dependency Avro và Confluent Kafka Avro Serializer tương thích với phiên bản Kafka client của dự án, cùng import và vòng đời `KafkaProducer` đầy đủ. Khi serializer được cấu hình đăng ký schema tự động, nó có thể đăng ký schema vào subject phù hợp nếu schema chưa tồn tại và quyền Registry cho phép.
+This snippet is illustrative; add Avro and Confluent Kafka Avro Serializer dependencies compatible with your project's Kafka client version, along with full imports and `KafkaProducer` lifecycle management. When configured for automatic schema registration, the serializer can register the schema under the appropriate subject if it does not exist and Registry permissions allow it.
 
-Trong production, cân nhắc tắt auto registration ở runtime và đăng ký schema qua CI/CD trước khi deploy producer. Cách này giúp review schema, kiểm tra compatibility và giới hạn quyền thay đổi contract tại môi trường chạy.
+In production, consider disabling runtime auto-registration and registering schemas via CI/CD before deploying producers. This enables schema review, compatibility checks, and restricts contract modification rights in live environments.
 
-## 12. Consumer Java đọc Avro record
+## 12. Java Consumer Reading Avro Records
 
-Consumer cần dùng deserializer tương ứng và cùng địa chỉ Registry:
+The consumer needs the matching deserializer and the same Registry address:
 
 ```java
 Properties props = new Properties();
@@ -335,13 +335,13 @@ props.put("schema.registry.url", "http://localhost:8081");
 props.put("specific.avro.reader", false);
 ```
 
-Với `specific.avro.reader=false`, consumer thường nhận `GenericRecord`. Nếu dùng generated Avro class và muốn nhận `SpecificRecord`, bật `specific.avro.reader=true` và bảo đảm class tương ứng có trong classpath.
+With `specific.avro.reader=false`, the consumer typically receives `GenericRecord`. If using generated Avro classes and wanting `SpecificRecord`, enable `specific.avro.reader=true` and ensure the corresponding classes are on the classpath.
 
-Deserializer dùng schema ID trong payload để lấy schema. Schema đã cache có thể tiếp tục được dùng khi Registry tạm thời gián đoạn; nhưng schema mới chưa cache có thể không deserialize được nếu Registry không truy cập được. Vì vậy, không nên coi Registry là dependency chỉ cần lúc build.
+The deserializer uses the schema ID in the payload to fetch the schema. Cached schemas can still be used during brief Registry outages, but uncached new schemas may fail to deserialize if the Registry is unreachable. Therefore, do not treat the Registry as a build-time-only dependency.
 
-## 13. Spring Kafka và Spring Boot
+## 13. Spring Kafka and Spring Boot
 
-Với Spring Boot, producer có thể cấu hình Confluent Avro serializer như sau:
+With Spring Boot, the producer can configure the Confluent Avro serializer as follows:
 
 ```yaml
 spring:
@@ -354,7 +354,7 @@ spring:
       value-serializer: io.confluent.kafka.serializers.KafkaAvroSerializer
 ```
 
-Consumer tương ứng:
+Corresponding consumer:
 
 ```yaml
 spring:
@@ -369,123 +369,123 @@ spring:
       schema.registry.url: http://localhost:8081
 ```
 
-Tên property, cách kế thừa `spring.kafka.properties` và class serializer phụ thuộc Spring Boot/Spring Kafka và Confluent serializer version. Kiểm tra cấu hình thực tế khi dự án dùng nhiều `ProducerFactory` hoặc `ConsumerFactory` khác nhau.
+Property names, inheritance of `spring.kafka.properties`, and serializer classes depend on Spring Boot/Spring Kafka and Confluent serializer versions. Verify actual configuration when a project uses multiple distinct `ProducerFactory` or `ConsumerFactory` beans.
 
-Dependency của Confluent serializer không nhất thiết được quản lý bởi Spring Boot BOM. Cần chọn phiên bản artifact tương thích với Kafka client và runtime Avro đang dùng; không trộn tùy tiện các phiên bản Confluent serializer khác nhau trong cùng ứng dụng.
+Confluent serializer dependencies are not necessarily managed by the Spring Boot BOM. Pick artifact versions compatible with your Kafka client and Avro runtime; do not mix arbitrary Confluent serializer versions within the same application.
 
-## 14. Compatibility policy và quy trình đăng ký schema
+## 14. Compatibility Policies and Schema Registration Workflow
 
-Schema Registry thường hỗ trợ cấu hình compatibility ở cấp global hoặc subject. Quy trình phát triển nên:
+Schema Registry usually supports configuring compatibility at the global or subject level. Development workflows should:
 
-1. Thay đổi schema trong source control cùng code producer/consumer.
-2. Chạy kiểm tra syntax/schema lint.
-3. Gửi schema mới tới Registry test hoặc API compatibility check.
-4. Xác định subject và naming strategy chính xác.
-5. Kiểm tra backward/forward/transitive theo vòng đời consumer thực tế.
-6. Chạy contract test với mẫu dữ liệu của version cũ và mới.
-7. Đăng ký schema vào Registry production qua pipeline có kiểm soát.
-8. Deploy consumer có khả năng đọc dữ liệu cũ/mới trước hoặc theo chiến lược expand-contract.
-9. Deploy producer bắt đầu phát schema mới.
-10. Chỉ xóa field/consumer cũ sau khi hết thời gian migration và replay cần thiết.
+1. Change schemas in source control alongside producer/consumer code.
+2. Run syntax/schema lint checks.
+3. Submit the new schema to a test Registry or compatibility check API.
+4. Identify the exact subject and naming strategy.
+5. Check backward/forward/transitive compatibility according to actual consumer lifecycles.
+6. Run contract tests with sample data from old and new versions.
+7. Register the schema in the production Registry via a controlled pipeline.
+8. Deploy consumers capable of reading old/new data first or via an expand-contract strategy.
+9. Deploy producers to start emitting the new schema.
+10. Remove old fields/consumers only after migration and required replay windows have elapsed.
 
-Ví dụ API compatibility check của Confluent Schema Registry có endpoint theo subject; cú pháp request cụ thể cần đối chiếu với phiên bản Registry. Có thể kiểm tra bằng CLI/tool của nhà cung cấp trong pipeline, không nên để mỗi lần khởi động service production tự ý thay đổi schema.
+For example, Confluent Schema Registry's compatibility check API has a per-subject endpoint; exact request syntax should be verified against your Registry version. Vendor CLI/tools can check this in pipelines rather than letting production services modify schemas ad hoc on startup.
 
-### Expand-contract
+### Expand-Contract
 
-Một chiến lược an toàn thường là:
+A common safe strategy is:
 
-- **Expand:** thêm field mới theo cách tương thích; consumer được nâng cấp để hiểu cả dữ liệu cũ và mới.
-- **Migrate:** producer bắt đầu phát field mới; theo dõi consumer và dữ liệu.
-- **Contract:** chỉ loại bỏ field cũ khi mọi consumer đã chuyển và không còn yêu cầu replay dữ liệu cũ.
+- **Expand:** add new fields compatibly; upgrade consumers to understand both old and new data.
+- **Migrate:** producers start emitting the new fields; monitor consumers and data.
+- **Contract:** remove old fields only once all consumers have migrated and old data replay is no longer needed.
 
-Compatibility check không thay thế rollout strategy. Một schema được Registry chấp nhận vẫn có thể làm ứng dụng lỗi nếu consumer có logic nghiệp vụ phụ thuộc vào field cũ hoặc default không phù hợp.
+Compatibility checks do not replace rollout strategies. A schema accepted by the Registry can still break an application if consumer business logic depends on old fields or inappropriate defaults.
 
-## 15. Schema Registry không validate mọi record tại broker
+## 15. Schema Registry Does Not Validate Every Record at the Broker
 
-Một hiểu nhầm phổ biến là đăng ký schema trong Registry sẽ khiến Kafka broker tự từ chối record không đúng schema. Với tích hợp serializer phổ biến, validation/serialization diễn ra ở producer client:
+A common misconception is that registering a schema in the Registry makes Kafka brokers automatically reject non-conforming records. With standard serializer integrations, validation/serialization happens in the producer client:
 
-- Producer serializer kiểm tra object theo schema và serialize.
-- Kafka broker nhận byte array và lưu record.
-- Consumer deserializer giải mã theo schema ID.
+- The producer serializer checks the object against the schema and serializes it.
+- The Kafka broker receives a byte array and stores the record.
+- The consumer deserializer decodes according to the schema ID.
 
-Nếu một producer dùng `ByteArraySerializer` hoặc serializer tùy chỉnh và gửi JSON sai cấu trúc, broker thường vẫn lưu bytes đó nếu request thỏa giới hạn và protocol. Registry không tự intercept mọi ProduceRequest để parse payload.
+If a producer uses `ByteArraySerializer` or a custom serializer and sends malformed JSON, the broker will usually still store those bytes as long as the request satisfies protocol limits. The Registry does not automatically intercept every `ProduceRequest` to parse payloads.
 
-Một số nền tảng/phiên bản hoặc giải pháp bổ sung có thể cung cấp broker-side schema validation, rule enforcement hoặc policy tích hợp. Đây là tính năng riêng cần cấu hình và xác minh; không được mặc định rằng Apache Kafka broker cơ bản tự thực hiện validation chỉ vì trong hệ thống có Schema Registry.
+Some platforms/versions or add-ons may offer broker-side schema validation, rule enforcement, or integrated policies. These are dedicated features that must be configured and verified; never assume a basic Apache Kafka broker performs payload validation simply because Schema Registry exists in the architecture.
 
-Nếu muốn enforce contract ở biên hệ thống, có thể kết hợp:
+To enforce contracts at system boundaries, combine:
 
-- Chỉ cấp quyền ghi topic cho producer service được quản lý.
-- Dùng serializer chuẩn và tắt serializer tùy tiện.
-- CI compatibility check và contract test.
-- Schema validation tại API ingress hoặc producer application.
-- Broker-side validation nếu nền tảng đang dùng hỗ trợ và đã được kiểm thử.
-- Monitoring deserialization failure và schema ID không hợp lệ ở consumer.
+- Granting topic write permissions only to managed producer services.
+- Using standard serializers and disabling arbitrary ones.
+- CI compatibility checks and contract tests.
+- Schema validation at API ingress or inside the producer application.
+- Broker-side validation if supported by your platform and tested.
+- Monitoring deserialization failures and invalid schema IDs on consumers.
 
-## 16. Schema Registry và Kafka có vòng đời vận hành riêng
+## 16. Schema Registry and Kafka Have Separate Operational Lifecycles
 
-Schema Registry là dependency quan trọng nhưng không lưu dữ liệu event log. Cần vận hành nó như một dịch vụ riêng:
+Schema Registry is an important dependency, but it does not store event log data. Operate it as an independent service:
 
-- **Availability:** triển khai nhiều instance theo kiến trúc được hỗ trợ, kiểm tra health và load balancing.
-- **Persistence:** bảo vệ backing store/metadata của Registry theo hướng dẫn nhà cung cấp; không xóa store để sửa lỗi tạm thời.
-- **Security:** cấu hình TLS, authentication và authorization cho producer/consumer/CI.
-- **Network:** cho phép service cần thiết truy cập Registry; broker không nhất thiết cần truy cập Registry trong mô hình serializer client-side.
-- **Compatibility policy:** quản lý policy rõ ràng theo subject và môi trường.
-- **Backup/restore:** sao lưu metadata/schema và kiểm thử khôi phục.
-- **Monitoring:** theo dõi latency API, error rate, registration failure, storage và cache behavior.
-- **Environment separation:** quản lý schema dev/test/prod có chủ đích; không giả định schema ID giống nhau giữa Registry khác nhau.
+- **Availability:** deploy multiple instances per supported architecture, with health checks and load balancing.
+- **Persistence:** protect the Registry's backing store/metadata per vendor guidelines; never wipe the store to fix temporary issues.
+- **Security:** configure TLS, authentication, and authorization for producers/consumers/CI.
+- **Network:** allow required services to access the Registry; brokers do not necessarily need Registry access in the client-side serializer model.
+- **Compatibility policies:** manage policies explicitly per subject and environment.
+- **Backup/restore:** back up metadata/schemas and test recovery.
+- **Monitoring:** track API latency, error rates, registration failures, storage, and cache behavior.
+- **Environment separation:** manage dev/test/prod schemas deliberately; do not assume schema IDs are identical across different Registries.
 
-Nếu Registry tạm thời không truy cập được, producer có thể tiếp tục serialize với schema đã cache tùy serializer/configuration, nhưng đăng ký schema mới có thể thất bại. Consumer có thể deserialize record có schema ID đã cache, nhưng record dùng schema ID chưa biết có thể lỗi. Hành vi cụ thể phụ thuộc client và cache; cần kiểm thử khi Registry unavailable.
+If the Registry is temporarily unreachable, producers may continue serializing with cached schemas depending on serializer/configuration, though registering new schemas may fail. Consumers can deserialize records with cached schema IDs, while records with unknown schema IDs may fail. Exact behavior depends on the client and cache; test Registry-unavailable scenarios.
 
-## 17. Những gì Schema Registry không giải quyết
+## 17. What Schema Registry Does Not Solve
 
-Schema Registry kiểm soát cấu trúc và một phần compatibility, nhưng không tự bảo đảm:
+Schema Registry controls structure and partial compatibility, but does not automatically guarantee:
 
-- Ý nghĩa nghiệp vụ của field là đúng.
-- Producer gửi đúng giá trị hoặc đúng đơn vị.
-- Event được gửi đúng thứ tự.
-- Event ID là duy nhất hoặc consumer không xử lý duplicate.
-- Consumer xử lý side effect exactly-once.
-- Topic có replication factor/retention phù hợp.
-- Dữ liệu nhạy cảm được mã hóa hoặc ẩn khỏi người không có quyền.
-- Consumer cũ đã được nâng cấp trước khi producer đổi contract.
+- That business meanings of fields are accurate.
+- That producers send accurate values or units.
+- That events are delivered in the right order.
+- That event IDs are unique or consumers never process duplicates.
+- That consumers process side effects exactly-once.
+- That topics have proper replication factors/retention.
+- That sensitive data is encrypted or hidden from unauthorized readers.
+- That old consumers were upgraded before producers changed contracts.
 
-Những yêu cầu đó cần data governance, application validation, Kafka configuration, security policy và quy trình release riêng.
+Those requirements demand separate data governance, application validation, Kafka configuration, security policies, and release workflows.
 
-## 18. Lỗi thường gặp
+## 18. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Producer báo không kết nối được Schema Registry | URL, DNS, TLS, authentication hoặc Registry unavailable | Kiểm tra URL, certificate, credential và health Registry |
-| Schema mới bị từ chối đăng ký | Vi phạm compatibility policy của subject | Xem chi tiết compatibility error, điều chỉnh schema hoặc rollout strategy |
-| Consumer báo schema ID không tồn tại | Producer và consumer trỏ tới Registry khác, ID không được replicate/migrate hoặc payload sai framing | Xác minh Registry context, schema ID và nguồn record |
-| Consumer không deserialize được record cũ | Generated class/runtime không tương thích hoặc schema resolution thất bại | Kiểm tra schema version, Avro/Protobuf runtime và classpath |
-| Producer gửi JSON sai nhưng broker vẫn nhận | Broker chỉ nhận bytes; serializer không validate theo schema | Bắt buộc dùng serializer chuẩn hoặc validation tại ingress/broker feature nếu có |
-| CI pass nhưng runtime đăng ký vào subject khác | Naming strategy giữa CI và serializer không thống nhất | Đồng bộ subject naming strategy và contract test |
-| Version schema khác schema ID | Nhầm version trong subject với schema ID | Tra cứu subject/version và schema ID riêng biệt |
-| Đổi field nhưng không lỗi compatibility | Thay đổi cấu trúc vẫn hợp lệ nhưng ý nghĩa nghiệp vụ đã đổi | Review semantic contract, version hóa event hoặc field mới |
-| Registry outage làm consumer lỗi khi đọc record mới | Schema ID chưa có trong cache | Khôi phục Registry, kiểm tra cache và khả năng retry/deserializer behavior |
-| Nhiều record type dùng chung subject khó tiến hóa | Naming strategy không phù hợp với topic nhiều loại record | Chọn strategy phù hợp hoặc tách topic/subject theo contract |
+| Producer reports unable to connect to Schema Registry | URL, DNS, TLS, authentication, or Registry unavailable | Check URL, certificates, credentials, and Registry health |
+| New schema registration rejected | Violates subject compatibility policy | Inspect compatibility error details, adjust schema or rollout strategy |
+| Consumer reports schema ID does not exist | Producer and consumer point to different Registries, ID not replicated/migrated, or bad payload framing | Verify Registry context, schema ID, and record source |
+| Consumer cannot deserialize old records | Incompatible generated classes/runtime or failed schema resolution | Check schema version, Avro/Protobuf runtime, and classpath |
+| Producer sends bad JSON yet broker accepts it | Broker only accepts bytes; serializer does not validate against schema | Enforce standard serializers or ingress/broker validation features if available |
+| CI passes but runtime registers under a different subject | Naming strategy mismatch between CI and serializer | Align subject naming strategies and contract tests |
+| Schema version differs from schema ID | Confusing version within a subject with global schema ID | Query subject/version and schema ID separately |
+| Field changed without compatibility error | Structural change is valid, but business meaning changed | Review semantic contract; version the event or add a new field |
+| Registry outage breaks consumers reading new records | Schema ID not yet cached | Restore Registry, inspect caching and retry/deserializer behavior |
+| Multiple record types sharing a subject are hard to evolve | Naming strategy unsuited to multi-type topic | Choose a fitting strategy or split topics/subjects per contract |
 
-## 19. Checklist thiết kế Schema Registry production
+## 19. Production Schema Registry Design Checklist
 
-- Chọn Avro, Protobuf hoặc JSON Schema theo hệ sinh thái và yêu cầu dữ liệu.
-- Thống nhất subject naming strategy giữa runtime và CI.
-- Chọn compatibility mode theo tuổi thọ consumer, retention và replay horizon.
-- Cân nhắc transitive compatibility khi consumer cũ có thể đọc dữ liệu nhiều version trước.
-- Lưu schema cùng source code và review thay đổi như API contract.
-- Kiểm tra schema mới trong CI trước khi deploy.
-- Triển khai consumer tương thích trước khi producer phát schema mới khi cần.
-- Dùng serializer/deserializer tương ứng và quản lý dependency version nhất quán.
-- Cấu hình Registry URL, TLS, authentication và authorization.
-- Quản lý quyền đăng ký schema tách biệt với quyền produce/consume nếu phù hợp.
-- Không dựa vào giả định broker tự validate payload.
-- Kiểm thử Registry unavailable, unknown schema ID và schema cache miss.
-- Theo dõi compatibility failure, registration error và deserialization failure.
-- Sao lưu metadata Registry và có quy trình phục hồi.
-- Ghi rõ semantic contract: đơn vị, timezone, nullability, key, ordering và ý nghĩa field.
+- Choose Avro, Protobuf, or JSON Schema based on ecosystem and data requirements.
+- Standardize subject naming strategy between runtime and CI.
+- Select compatibility mode based on consumer longevity, retention, and replay horizon.
+- Consider transitive compatibility when old consumers may read data from many versions back.
+- Store schemas alongside source code and review changes like API contracts.
+- Validate new schemas in CI before deployment.
+- Deploy compatible consumers before producers emit new schemas when necessary.
+- Use matching serializers/deserializers and keep dependency versions consistent.
+- Configure Registry URL, TLS, authentication, and authorization.
+- Separate schema registration permissions from produce/consume permissions where appropriate.
+- Do not rely on the assumption that brokers validate payloads automatically.
+- Test Registry unavailable, unknown schema ID, and schema cache miss scenarios.
+- Monitor compatibility failures, registration errors, and deserialization failures.
+- Back up Registry metadata and maintain a recovery procedure.
+- Document semantic contracts: units, timezones, nullability, keys, ordering, and field meanings.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-Kafka chịu trách nhiệm lưu trữ và truyền byte record theo topic, partition và offset. Schema Registry quản lý schema, subject, version, schema ID và compatibility policy để producer/consumer có thể serialize/deserialize dữ liệu theo một hợp đồng thống nhất. Serializer thường đăng ký hoặc tra schema, gắn schema ID vào payload; broker lưu bytes và không mặc định phân tích schema.
+Kafka is responsible for storing and streaming byte records by topic, partition, and offset. Schema Registry manages schemas, subjects, versions, schema IDs, and compatibility policies so producers/consumers can serialize/deserialize data under a unified contract. Serializers typically register or look up schemas and attach schema IDs to payloads; brokers store bytes and do not parse schemas by default.
 
-Compatibility như backward, forward, full và các biến thể transitive giúp kiểm soát tiến hóa cấu trúc, nhưng không bảo đảm ý nghĩa nghiệp vụ hay rollout ứng dụng luôn đúng. Hãy thống nhất naming strategy, kiểm tra schema trong CI, triển khai consumer/producer theo chiến lược tương thích và vận hành Registry như một dịch vụ riêng. Ranh giới rõ ràng giữa Kafka, Schema Registry và ứng dụng giúp hệ thống event streaming tiến hóa hợp đồng dữ liệu an toàn mà không làm broker gánh trách nhiệm ngoài thiết kế.
+Compatibility modes such as `BACKWARD`, `FORWARD`, `FULL`, and their transitive variants help govern structural evolution, though they do not guarantee business semantics or application rollouts are always right. Standardize naming strategies, validate schemas in CI, deploy consumers/producers with compatible strategies, and operate the Registry as a separate service. A clear boundary between Kafka, Schema Registry, and applications allows event-streaming systems to evolve data contracts safely without overloading brokers beyond their design.

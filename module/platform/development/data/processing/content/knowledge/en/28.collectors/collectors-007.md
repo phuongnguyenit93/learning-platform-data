@@ -1,92 +1,92 @@
-# Đếm, tính tổng, trung bình và thống kê
+# Counting, Summing, Averaging, and Statistics
 
-Một pipeline **DATA_PROCESSING** đọc sự kiện bán hàng, chuẩn hóa mã sản phẩm, lọc record không thuộc báo cáo, loại bản gửi lại, join dữ liệu tham chiếu rồi nhóm doanh thu theo danh mục. Người dùng cần biết **bao nhiêu giao dịch hợp lệ**, **tổng tiền**, **giá trị trung bình**, **nhỏ nhất/lớn nhất** và đôi khi thêm các thống kê như phương sai. Trong Java 17, các `Collector` có sẵn như `counting()`, `summingLong()`, `averagingLong()` và `summarizingLong()` giúp biểu diễn những phép này rất gọn.
+A **DATA_PROCESSING** pipeline reads sales events, normalizes product codes, filters out non-reportable records, eliminates redeliveries, joins reference data, and groups revenue by category. Users want to know **how many valid transactions occurred**, the **total amount**, **average value**, **minimum/maximum**, and sometimes metrics like variance. In Java 17, built-in `Collector`s such as `counting()`, `summingLong()`, `averagingLong()`, and `summarizingLong()` express these operations concisely.
 
-Tuy vậy, một công thức đúng về cú pháp chưa chắc đúng về nghiệp vụ. `counting()` đếm **các phần tử được chuyển đến collector**, không tự nhận biết bản ghi trùng. `summingLong()` cộng giá trị kiểu `long` nhưng không tự bảo đảm không tràn số. `averagingLong()` trả `double`, vốn không phải biểu diễn thập phân chính xác của mọi khoản tiền. Nếu một nhóm có 2 giao dịch và nhóm khác có 20 giao dịch, **trung bình của hai trung bình nhóm** không phải trung bình của cả 22 giao dịch. Trong streaming hoặc xử lý phân tán, retry, cửa sổ thời gian và phép merge partial result lại thêm những điều kiện về độ đúng.
+However, a syntactically valid formula is not necessarily business-accurate. `counting()` counts **elements forwarded to the collector**, without automatically recognizing duplicate records. `summingLong()` adds `long` values without automatically guarding against overflow. `averagingLong()` returns a `double`, which is not an exact decimal representation for all monetary amounts. If one group has 2 transactions and another has 20 transactions, the **average of the two group averages** is not the average of all 22 transactions. In streaming or distributed processing, retries, time windows, and partial-result merges introduce additional correctness requirements.
 
-Bài thuộc chương **Collector** trong module **DATA_PROCESSING**. Ta sẽ học các cách đếm, tính tổng, trung bình và thống kê bằng Java Collections và Stream API; phân biệt phép đếm record với hiệu lực nghiệp vụ đã commit; lựa chọn kiểu số, kiểm chứng kết quả, và áp dụng cho batch, streaming, phân tán, state, backpressure cùng các ranh giới công bố đầu ra.
+This lesson belongs to the **Collector** chapter in the **DATA_PROCESSING** module. We will study how to count, sum, average, and summarize with Java Collections and the Stream API; distinguish record counts from committed business effects; choose numeric types; verify results; and apply these patterns to batch, streaming, distributed execution, state, backpressure, and output publication boundaries.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Stream.count()`, `Collectors.counting()`, `Collectors.counting()` làm downstream và `COUNT(DISTINCT)` theo khóa nghiệp vụ.
-2. Sử dụng `summingInt`, `summingLong`, `summingDouble` và các Stream primitive để tính tổng theo đúng đơn vị.
-3. Sử dụng `averagingInt`, `averagingLong`, `averagingDouble`; giải thích trường hợp rỗng, làm tròn, độ chính xác và trung bình có trọng số.
-4. Đọc `IntSummaryStatistics`, `LongSummaryStatistics` và `DoubleSummaryStatistics` từ `summarizingInt/Long/Double`.
-5. Kết hợp `groupingBy`, `partitioningBy`, `mapping`, `filtering`, `collectingAndThen` và `teeing` ở những trường hợp thích hợp.
-6. Thiết kế collector tự định nghĩa với `supplier`, `accumulator`, `combiner`, `finisher` để kiểm tra overflow và xuất thống kê bất biến.
-7. Phân biệt thống kê chính xác và gần đúng; biết rằng variance, percentile và distinct-count không tự xuất hiện từ `summarizingLong`.
-8. Gộp các kết quả một phần theo `(sum,count,min,max)` thay vì cộng các average, bảo vệ đúng key/currency/window.
-9. Viết chương trình Java 17 hoàn chỉnh, có khử trùng lặp theo event ID, thống kê theo danh mục và đối soát bằng baseline.
-10. Kiểm thử collector khi input rỗng, có số âm, record trùng, vượt giới hạn số, parallel/retry và dữ liệu đến muộn.
+1. Distinguish `Stream.count()`, `Collectors.counting()`, `Collectors.counting()` as a downstream collector, and `COUNT(DISTINCT)` by business key.
+2. Use `summingInt`, `summingLong`, `summingDouble`, and primitive Streams to sum in consistent units.
+3. Use `averagingInt`, `averagingLong`, and `averagingDouble`; explain empty inputs, rounding, precision, and weighted averages.
+4. Read `IntSummaryStatistics`, `LongSummaryStatistics`, and `DoubleSummaryStatistics` from `summarizingInt/Long/Double`.
+5. Combine `groupingBy`, `partitioningBy`, `mapping`, `filtering`, `collectingAndThen`, and `teeing` appropriately.
+6. Design a custom collector with `supplier`, `accumulator`, `combiner`, and `finisher` to check overflow and emit immutable statistics.
+7. Distinguish exact from approximate statistics; recognize that variance, percentiles, and distinct counts do not come automatically from `summarizingLong`.
+8. Merge partial results via `(sum,count,min,max)` instead of combining averages, protecting key, currency, and window scope.
+9. Write a complete Java 17 program with event-ID deduplication, per-category statistics, and baseline reconciliation.
+10. Test collectors under empty inputs, negative values, duplicates, numeric bounds, parallel/retry execution, and late-arriving data.
 
-## 2. Trước khi đếm: xác định tập dữ liệu đang thống kê
+## 2. Before Counting: Define the Dataset Being Summarized
 
-Xét tám **lượt nhận** trong một batch, gồm một heartbeat và một bản gửi lại:
+Consider eight **deliveries** in a batch, including one heartbeat and one redelivery:
 
-| Lượt nhận | Event ID | Loại | Currency | Category | Amount (cent) | Vai trò |
+| Delivery | Event ID | Kind | Currency | Category | Amount (cents) | Role |
 |---:|---|---|---|---|---:|---|
-| 1 | E-01 | SALE | USD | PHONE | 1.200 | Hợp lệ |
-| 2 | E-02 | SALE | USD | BOOK | 500 | Hợp lệ |
+| 1 | E-01 | SALE | USD | PHONE | 1,200 | Valid |
+| 2 | E-02 | SALE | USD | BOOK | 500 | Valid |
 | 3 | H-01 | HEARTBEAT | — | — | 0 | Control event |
-| 4 | E-03 | SALE | USD | PHONE | 300 | Hợp lệ |
-| 5 | E-04 | SALE | USD | LAPTOP | 2.500 | Hợp lệ |
-| 6 | E-05 | CORRECTION | USD | PHONE | -100 | Delta sửa hợp lệ theo giả định |
-| 7 | E-03 | SALE | USD | PHONE | 300 | Bản gửi lại, cùng ID/payload |
-| 8 | E-06 | SALE | USD | BOOK | 200 | Hợp lệ |
+| 4 | E-03 | SALE | USD | PHONE | 300 | Valid |
+| 5 | E-04 | SALE | USD | LAPTOP | 2,500 | Valid |
+| 6 | E-05 | CORRECTION | USD | PHONE | -100 | Assumed valid adjustment delta |
+| 7 | E-03 | SALE | USD | PHONE | 300 | Redelivery, same ID/payload |
+| 8 | E-06 | SALE | USD | BOOK | 200 | Valid |
 
-Những đại lượng khác nhau:
+Different quantities:
 
 ```text
-Số lượt nguồn được đọc (read attempts) = 8
-Số lượt SALE/CORRECTION sau lọc        = 7
-Số event nghiệp vụ duy nhất             = 6
-Số heartbeat bị lọc                     = 1
-Số bản gửi lại bị dedup                 = 1
-Tổng các event hợp lệ duy nhất          = 4.600 cent
-Trung bình theo event duy nhất          = 4.600 / 6 cent
+Source read attempts                    = 8
+SALE/CORRECTION attempts after filter   = 7
+Unique business events                  = 6
+Filtered heartbeats                     = 1
+Deduplicated redeliveries               = 1
+Sum of unique valid events              = 4,600 cents
+Average per unique event                = 4,600 / 6 cents
 ```
 
-Đặt `counting()` **trước** khử trùng lặp sẽ cho 7, không phải 6. Đặt nó trên nguồn thô sẽ cho 8. Không phép collector nào tự biết “giao dịch hợp lệ” nghĩa là gì: pipeline phải xác định rõ **đơn vị đếm**, nguồn, bộ lọc, khóa khử trùng lặp, correction và phạm vi window trước.
+Placing `counting()` **before** deduplication yields 7 instead of 6. Placing it on the raw source yields 8. No collector knows on its own what "valid transaction" means: the pipeline must define the **counting unit**, source, filters, dedup key, corrections, and window scope upfront.
 
-### 2.1. Đơn vị đếm và mẫu số phải rõ ràng
+### 2.1. Counting Unit and Denominator Must Be Explicit
 
-| Muốn đếm | Tập đưa vào phép đếm | Lưu ý |
+| What You Want to Count | Input Fed to Count | Caveat |
 |---|---|---|
-| Lượt nhận từ broker | Mọi lần callback nhận record | Retry có thể tăng số lượt |
-| Record đã parse thành công | Chỉ bản ghi qua parse/validation | Có thể gồm duplicate |
-| Event duy nhất | Tập khử trùng lặp theo identity ổn định | Cùng orderId có thể có revision khác |
-| Giao dịch SALE hợp lệ | Event đã lọc đúng `kind` và policy | Không đồng nhất với CORRECTION |
-| Đóng góp cho nhóm | Event có effect theo group/window | Một event có thể góp nhiều sliding windows |
-| Dòng kết quả đã công bố | Output facts hoặc aggregate rows | Số nhóm khác số event |
-| Sự kiện đã commit | Ledger/marker bền vững theo transaction | Không dùng log/metric attempt thay thế |
+| Broker deliveries | Every record-receive callback | Retries inflate this count |
+| Successfully parsed records | Only records passing parse/validation | May still contain duplicates |
+| Unique events | Set deduplicated by stable identity | Same `orderId` may have different revisions |
+| Valid `SALE` transactions | Events filtered by `kind` and policy | Do not conflate with `CORRECTION` |
+| Group contributions | Events having effects per group/window | One event can contribute to multiple sliding windows |
+| Published result rows | Output facts or aggregate rows | Group count differs from event count |
+| Committed events | Durable ledger/markers per transaction | Never substitute attempt logs/metrics |
 
-### 2.2. Không đếm bản ghi lỗi thành giao dịch 0 đồng
+### 2.2. Do Not Count Malformed Records as Zero-Dollar Transactions
 
-Nếu `amountCents` không parse được, việc biến thành 0 rồi cho qua `counting()` khiến số lượng giao dịch trông đầy đủ nhưng tổng có thể thiếu. Phải quyết định **STOP / SKIP / QUARANTINE** theo hợp đồng và chỉ thống kê trên tập được chấp nhận. Nếu một nhóm vẫn còn quarantine, báo cáo có thể cần nhãn `PROVISIONAL` hoặc chặn `FINAL`.
+If `amountCents` fails to parse, turning it into `0` and passing it through `counting()` makes transaction counts look complete while understating totals. Decide **STOP / SKIP / QUARANTINE** per contract and summarize only accepted records. If a group still has quarantined items, the report may require a `PROVISIONAL` label or blocking `FINAL`.
 
-## 3. Bảng chọn nhanh các API Collector
+## 3. Quick Selection Table for Collector APIs
 
-| Nhu cầu | Collector / API | Kiểu kết quả | Lưu ý |
+| Need | Collector / API | Result Type | Notes |
 |---|---|---|---|
-| Đếm cả Stream | `stream.count()` | `long` | Terminal; có thể tối ưu từ kích thước nguồn |
-| Đếm làm downstream | `Collectors.counting()` | `Long` | Hữu ích trong `groupingBy` |
-| Tổng `int` | `Collectors.summingInt(mapper)` | `Integer` | Có thể overflow kiểu `int` |
-| Tổng `long` | `Collectors.summingLong(mapper)` | `Long` | Có thể overflow kiểu `long` |
-| Tổng `double` | `Collectors.summingDouble(mapper)` | `Double` | Sai số floating point, NaN/Infinity |
-| Trung bình số nguyên | `averagingInt/Long(mapper)` | `Double` | Trả 0.0 khi không có phần tử |
-| Trung bình số thực | `averagingDouble(mapper)` | `Double` | Phụ thuộc thứ tự và precision |
-| Đếm/tổng/min/max/avg | `summarizingInt/Long/Double(mapper)` | `*SummaryStatistics` | Đọc nhiều chỉ tiêu sau một collect |
-| Đếm nhóm | `groupingBy(classifier, counting())` | `Map<K,Long>` | Mỗi nhóm đếm phần tử tới collector |
-| Tổng nhóm | `groupingBy(classifier, summingLong(...))` | `Map<K,Long>` | Phải giữ đúng currency/đơn vị |
-| Thống kê nhóm | `groupingBy(classifier, summarizingLong(...))` | `Map<K,LongSummaryStatistics>` | Result statistics là object mutable |
-| Đếm hai nhánh điều kiện | `partitioningBy(predicate, counting())` | `Map<Boolean,Long>` | Luôn có hai partition boolean trong kết quả |
-| Kết hợp hai phép collect | `teeing(c1,c2,merger)` | Tùy merger | Java 12+, không tự tránh việc dùng nhiều state |
+| Count entire Stream | `stream.count()` | `long` | Terminal; may short-circuit from known source size |
+| Count as downstream | `Collectors.counting()` | `Long` | Useful inside `groupingBy` |
+| Sum `int` | `Collectors.summingInt(mapper)` | `Integer` | Can overflow `int` |
+| Sum `long` | `Collectors.summingLong(mapper)` | `Long` | Can overflow `long` |
+| Sum `double` | `Collectors.summingDouble(mapper)` | `Double` | Floating-point error, NaN/Infinity |
+| Average integers | `averagingInt/Long(mapper)` | `Double` | Returns `0.0` when empty |
+| Average floating-point | `averagingDouble(mapper)` | `Double` | Sensitive to order and precision |
+| Count/sum/min/max/avg | `summarizingInt/Long/Double(mapper)` | `*SummaryStatistics` | Reads multiple metrics in one collect |
+| Group count | `groupingBy(classifier, counting())` | `Map<K,Long>` | Counts elements reaching each group's collector |
+| Group sum | `groupingBy(classifier, summingLong(...))` | `Map<K,Long>` | Must preserve consistent currency/unit |
+| Group statistics | `groupingBy(classifier, summarizingLong(...))` | `Map<K,LongSummaryStatistics>` | Statistics object is mutable |
+| Count two boolean branches | `partitioningBy(predicate, counting())` | `Map<Boolean,Long>` | Always includes both boolean keys |
+| Combine two collects | `teeing(c1,c2,merger)` | Per merger | Java 12+, still holds both states |
 
-Các kết quả `Long`/`Double` là wrapper vì generic `Collector` phải trả reference type. Với một phép đếm/tổng đơn lẻ, `LongStream.count()` hoặc `mapToLong(...).reduce(...)` có thể hợp lý hơn việc tạo Map.
+`Long`/`Double` wrappers appear because generic `Collector`s return reference types. For a single standalone count or sum, `LongStream.count()` or `mapToLong(...).reduce(...)` can be cleaner than building a Map.
 
-## 4. Đếm với `Stream.count()`
+## 4. Counting with `Stream.count()`
 
 ```java
 long allRecords = source.stream().count();
@@ -96,20 +96,20 @@ long saleAttempts = source.stream()
         .count();
 ```
 
-`count()` trả số phần tử của Stream sau các phép toán trước nó; nó không nhìn vào giá trị số của các phần tử. Với một `List` có kích thước biết trước và chuỗi thao tác giữ nguyên số phần tử, Java 17 có thể suy số lượng mà không phải chạy callback trung gian.
+`count()` returns the number of elements in the Stream after preceding operations; it ignores numeric element values. On a `List` with known size and size-preserving operations, Java 17 may compute the count without executing intermediate callbacks.
 
-### 4.1. Đừng đo số effect bằng `peek`
+### 4.1. Do Not Measure Effects Using `peek`
 
 ```java
-// SAI: không có bảo đảm rằng peek sẽ thực thi trên mọi phần tử.
+// WRONG: there is no guarantee peek executes for every element.
 long count = source.stream()
         .peek(row -> writeRevenue(row))
         .count();
 ```
 
-Khi nguồn có `SIZED` và phép toán không làm đổi số lượng, `count()` có thể bỏ qua traversal nên `writeRevenue` không được gọi. Ngay cả khi callback chạy, nó vẫn không có transaction, idempotency và recovery thích hợp. Đếm đã commit cần dựa vào **kết quả/ledger bền vững**, không phải số lần `peek` hay `logger.info`.
+When a source is `SIZED` and operations do not alter cardinality, `count()` can skip traversal so `writeRevenue` never runs. Even when callbacks run, they lack transactions, idempotency, and recovery. Committed counts must come from **durable ledgers/results**, not `peek` or `logger.info` call counts.
 
-### 4.2. Đếm sau lọc
+### 4.2. Counting After Filtering
 
 ```java
 long positiveSales = accepted.stream()
@@ -117,9 +117,9 @@ long positiveSales = accepted.stream()
         .count();
 ```
 
-Lưu ý: nếu `CORRECTION -100` được chấp nhận nhưng bạn chỉ đếm số tiền dương, kết quả không còn là “tất cả event nghiệp vụ”. Hãy đặt tên `positiveSales` thay vì `transactionCount` mơ hồ.
+Note: if `CORRECTION -100` is accepted yet you count only positive amounts, the result is no longer "all business events." Name it `positiveSales` rather than an ambiguous `transactionCount`.
 
-### 4.3. Đếm distinct khác đếm toàn bộ
+### 4.3. Counting Distinct Elements Differs from Total Elements
 
 ```java
 long distinctIds = accepted.stream()
@@ -128,11 +128,11 @@ long distinctIds = accepted.stream()
         .count();
 ```
 
-Phép này đếm distinct theo `equals/hashCode` của ID, có thể giữ state theo số distinct. Nó **không** kiểm tra trường hợp cùng ID nhưng payload mâu thuẫn. Nếu business correction mang ID mới, phải giữ lại; nếu dedup theo `orderId`, bạn có thể làm mất correction hợp lệ.
+This counts distinct IDs by `equals/hashCode`, retaining state proportional to distinct values. It does **not** check for identical IDs carrying conflicting payloads. If a business correction carries a new ID, keep it; if you deduplicate by `orderId`, you risk dropping valid corrections.
 
-## 5. `Collectors.counting()`: phép đếm làm downstream
+## 5. `Collectors.counting()`: Downstream Counting
 
-`counting()` đặc biệt hữu ích khi mỗi nhóm cần giá trị đếm riêng:
+`counting()` shines when each group needs its own count:
 
 ```java
 Map<String, Long> countByCategory = accepted.stream()
@@ -141,7 +141,7 @@ Map<String, Long> countByCategory = accepted.stream()
                 Collectors.counting()));
 ```
 
-Giả sử đã có sáu event duy nhất ở mục 2:
+Using the six unique events from Section 2:
 
 | Category | Count |
 |---|---:|
@@ -149,9 +149,9 @@ Giả sử đã có sáu event duy nhất ở mục 2:
 | LAPTOP | 1 |
 | PHONE | 3 |
 
-Các biến `accepted` và `Event` trong đoạn ngắn được định nghĩa đầy đủ ở ví dụ chạy được tại mục 16.
+Variables `accepted` and `Event` in short snippets are defined completely in Section 16's runnable demo.
 
-### 5.1. Đếm sau `groupingBy` có cùng ý nghĩa với `count()` không?
+### 5.1. Does Sum of `groupingBy` Counts Always Equal `count()`?
 
 ```java
 long global = accepted.stream().count();
@@ -160,29 +160,29 @@ long grouped = countByCategory.values().stream()
         .sum();
 ```
 
-Khi **mỗi event thuộc đúng một category** và không có overflow, `global == grouped`. Nhưng điều này không còn đúng nếu:
+When **each event belongs to exactly one category** and no overflow occurs, `global == grouped`. That equality breaks when:
 
-- Một event được `flatMap` thành nhiều cặp join;
-- Một event đóng góp vào nhiều sliding windows;
-- Một event bị lọc ở một nhánh mà không ở nhánh khác;
-- Một category null gây lỗi hoặc bị route theo chính sách khác;
-- Grouped partial results bị gộp trùng do task retry.
+- An event is `flatMap`ped into multiple joined pairs;
+- An event contributes to multiple sliding windows;
+- An event is filtered in one branch and not another;
+- A null category fails or routes differently under another policy;
+- Grouped partial results are merged twice due to task retries.
 
-Không lấy đẳng thức này làm bất biến chung cho mọi pipeline.
+Never treat this equality as a universal invariant across all pipelines.
 
-### 5.2. `groupingBy` và key null
+### 5.2. `groupingBy` and Null Keys
 
-Theo hợp đồng của `Collectors.groupingBy` trong JDK, classifier không được trả `null` cho một phần tử. Nếu category thiếu, hãy **validate/QUARANTINE** hoặc dùng nhóm `UNKNOWN` khi hợp đồng cho phép, không tùy tiện trả null rồi trông chờ Map xử lý.
+By the JDK contract for `Collectors.groupingBy`, the classifier must never return `null` for an element. If `category` is missing, **validate/QUARANTINE** or map to `UNKNOWN` when allowed by contract rather than returning null and expecting Map handling.
 
-### 5.3. Khi chỉ cần tổng số lượng
+### 5.3. When You Only Need a Total Count
 
 ```java
-long count = accepted.size(); // Nếu accepted đã là List ổn định.
+long count = accepted.size(); // When accepted is already a stable List.
 ```
 
-Đừng tạo Map chỉ để rồi cộng các count khi bạn chưa cần chia nhóm. Chọn API đơn giản nhất phản ánh đúng đầu vào và hợp đồng.
+Do not construct a Map only to sum its counts when grouping is not needed. Pick the simplest API matching the input and contract.
 
-## 6. Tính tổng: `summingInt`, `summingLong`, `summingDouble`
+## 6. Summing: `summingInt`, `summingLong`, `summingDouble`
 
 ```java
 long totalCents = accepted.stream()
@@ -194,39 +194,39 @@ Map<String, Long> sumByCategory = accepted.stream()
                 Collectors.summingLong(Event::amountCents)));
 ```
 
-Đối với ví dụ:
+For our example:
 
 ```text
-PHONE  = 1200 + 300 - 100 = 1400 cent
-BOOK   = 500 + 200         = 700 cent
-LAPTOP = 2500              = 2500 cent
-TOTAL  = 1400 + 700 + 2500 = 4600 cent
+PHONE  = 1200 + 300 - 100 = 1400 cents
+BOOK   = 500 + 200         = 700 cents
+LAPTOP = 2500              = 2500 cents
+TOTAL  = 1400 + 700 + 2500 = 4600 cents
 ```
 
-### 6.1. Chọn kiểu cộng phù hợp với miền dữ liệu
+### 6.1. Choosing the Right Numeric Type for the Data Domain
 
-| Miền số | Mapper thường dùng | Vấn đề cần xử lý |
+| Numeric Domain | Common Mapper | Issue to Handle |
 |---|---|---|
-| Số lượng nhỏ trong `int` | `summingInt` | Overflow `int` |
-| Tiền theo cent hoặc số lượng lớn | `summingLong` | Overflow `long` |
-| Đại lượng đo xấp xỉ | `summingDouble` | Floating error, NaN, Infinity |
-| Tiền thập phân/độ chính xác lớn | `BigDecimal` với `reducing` hoặc collector riêng | Scale, rounding, loại currency |
-| Số nguyên vượt `long` | `BigInteger` | Bộ nhớ/CPU cao hơn, cần kiểm chứng |
+| Small quantities in `int` | `summingInt` | `int` overflow |
+| Money in cents or large counts | `summingLong` | `long` overflow |
+| Approximate measurements | `summingDouble` | Floating-point error, NaN, Infinity |
+| Decimal money / high precision | `BigDecimal` with `reducing` or custom collector | Scale, rounding, currency |
+| Integers exceeding `long` | `BigInteger` | Higher memory/CPU, needs verification |
 
-Lựa chọn kiểu số còn phụ thuộc **đơn vị**. Không cộng giá trị USD cent với VND đồng hoặc milliseconds với seconds trước khi có quy tắc chuyển đổi rõ ràng.
+Numeric choice also depends on **units**. Never add USD cents with VND, or milliseconds with seconds, without an explicit conversion policy.
 
-### 6.2. Tránh tràn số trước khi vào collector
+### 6.2. Avoid Overflow Before Entering the Collector
 
 ```java
-// Nguy hiểm nếu quantity * unitPriceCents thực hiện ở int:
+// Dangerous if quantity * unitPriceCents runs in int arithmetic:
 // .collect(summingLong(x -> x.quantity() * x.unitPriceCents()));
 
-// Nếu cả hai trường là int, chuyển sang long trước khi nhân:
+// If both fields are int, cast to long before multiplying:
 .collect(Collectors.summingLong(
         x -> (long) x.quantity() * x.unitPriceCents()));
 ```
 
-Nhưng cast lên `long` vẫn có thể không đủ nếu tích thực vượt phạm vi `long`. Khi cần bắt overflow:
+Even casting to `long` may not suffice if the true product exceeds `long`. To catch overflow:
 
 ```java
 long lineCents = Math.multiplyExact(
@@ -234,9 +234,9 @@ long lineCents = Math.multiplyExact(
         (long) unitPriceCents);
 ```
 
-Đoạn trên chỉ có ý nghĩa khi `quantity` và `unitPriceCents` được định nghĩa; ví dụ minh họa ưu tiên kiểm tra số học. **`summingLong` không tự dùng `Math.addExact`** để phát hiện overflow.
+This snippet assumes `quantity` and `unitPriceCents` are defined; it illustrates arithmetic safety checks. **`summingLong` does not use `Math.addExact`** to detect overflow automatically.
 
-### 6.3. Cộng số nguyên với kiểm tra overflow
+### 6.3. Integer Summation with Overflow Detection
 
 ```java
 long checkedTotal = accepted.stream()
@@ -244,23 +244,23 @@ long checkedTotal = accepted.stream()
         .reduce(0L, Math::addExact);
 ```
 
-Với tổng các giá trị nằm trong miền `long`, code bắt overflow trung gian thay vì im lặng wrap. Trong phép reduce song song, các nhóm cộng có thể khác thứ tự; **một tổng toán học cuối cùng vừa `long` chưa bảo đảm mọi partial sum trung gian đều vừa `long`**. Nếu nghiệp vụ yêu cầu độc lập tuyệt đối với thứ tự cộng và vượt miền tạm thời, dùng `BigInteger` hoặc kiểu số có phạm vi đủ rộng, rồi kiểm tra range ở ranh giới output.
+When sums stay within `long`, this catches intermediate overflow instead of silently wrapping. Under parallel reduction, partial summation groupings can differ; **a final mathematical sum that fits in `long` does not guarantee every intermediate partial sum fits in `long`**. If strict order-independence is required despite large canceling values, use `BigInteger` or a sufficiently wide type and check range at the output boundary.
 
-### 6.4. `summingDouble` không phải công cụ mặc định tính tiền
+### 6.4. `summingDouble` Is Not the Default Tool for Money
 
-`double` biểu diễn số thực nhị phân, nên nhiều giá trị thập phân như 0,1 không có biểu diễn chính xác. Thứ tự cộng cũng có thể làm kết quả khác ở chữ số cuối. `Collectors.summingDouble` có kỹ thuật cộng bù trong JDK nhưng vẫn không biến floating point thành số tiền thập phân chính xác; khi có NaN/Infinity hoặc giá trị lớn nhỏ chênh nhau, cần chính sách riêng.
+`double` represents binary floating-point numbers, so many decimal fractions like `0.1` have no exact representation. Addition order can also alter the least-significant digits. `Collectors.summingDouble` uses compensated summation in the JDK, yet still does not make binary floats exact decimal money; NaN/Infinity and extreme magnitude differences require dedicated handling.
 
-Với tiền, thường dùng **số nguyên đơn vị nhỏ nhất** hoặc `BigDecimal` có scale và rounding đã định. Với telemetry xấp xỉ, `double` có thể phù hợp khi sai số được chấp nhận.
+For money, normally use **integer minor units** or `BigDecimal` with explicit scale and rounding. For approximate telemetry, `double` is appropriate when bounded error is acceptable.
 
-## 7. Tính trung bình: ý nghĩa thống kê phải đi trước API
+## 7. Averaging: Statistical Meaning Must Come Before API
 
-Trung bình cộng của `n` giá trị:
+The arithmetic mean of `n` values:
 
 \[
 \bar{x} = \frac{\sum_{i=1}^{n} x_i}{n}
 \]
 
-Java cung cấp:
+Java provides:
 
 ```java
 double meanCents = accepted.stream()
@@ -272,51 +272,51 @@ Map<String, Double> averageByCategory = accepted.stream()
                 Collectors.averagingLong(Event::amountCents)));
 ```
 
-Với sáu event hợp lệ:
+Across the six valid events:
 
-| Nhóm | Count | Sum (cent) | Average (cent/event) |
+| Group | Count | Sum (cents) | Average (cents/event) |
 |---|---:|---:|---:|
-| PHONE | 3 | 1.400 | 466,666… |
+| PHONE | 3 | 1,400 | 466.666… |
 | BOOK | 2 | 700 | 350 |
-| LAPTOP | 1 | 2.500 | 2.500 |
-| **Toàn bộ** | **6** | **4.600** | **766,666…** |
+| LAPTOP | 1 | 2,500 | 2,500 |
+| **Overall** | **6** | **4,600** | **766.666…** |
 
-**Số thập phân vô hạn** như 466,666… cần quy tắc làm tròn khi hiển thị. `averagingLong` trả `Double`; không suy rằng nó lưu kết quả decimal chính xác hoặc mang một quy tắc rounding tiền tệ đã được nghiệp vụ phê duyệt.
+**Repeating decimals** like `466.666…` need a rounding rule for display. `averagingLong` returns `Double`; do not assume it stores exact decimals or applies a business-approved monetary rounding rule.
 
-### 7.1. Trung bình của các trung bình thường sai
+### 7.1. The Average of Averages Is Usually Wrong
 
-Nếu lấy trung bình đều ba giá trị trung bình category:
+Taking the unweighted mean of the three category averages yields:
 
 ```text
-(466,666… + 350 + 2500) / 3 ≈ 1105,56
+(466.666… + 350 + 2500) / 3 ≈ 1105.56
 ```
 
-Đây là **trung bình của ba category** với trọng số bằng nhau, không phải **trung bình mỗi event**. Mỗi nhóm có số record khác nhau.
+That is the **equal-weighted average of three categories**, not the **average per event**. Each group has a different record count.
 
-Muốn trung bình toàn bộ:
+For the true overall mean:
 
 ```text
 globalAverage = SUM(groupSum) / SUM(groupCount)
               = 4600 / 6
-              ≈ 766,67 cent/event
+              ≈ 766.67 cents/event
 ```
 
-Trường hợp lấy trung bình các trung bình **có thể** đúng nếu mọi nhóm có cùng số phần tử, hoặc nghiệp vụ thực sự muốn “trung bình theo nhóm với trọng số đều”; phải đặt tên báo cáo rõ ràng.
+Averaging averages **can** be valid only when every group has equal size, or when business logic specifically defines an equal-weighted category mean; name the metric clearly.
 
-### 7.2. Trung bình gia quyền
+### 7.2. Weighted Average
 
-Với từng nhóm `g` có trung bình `avg_g` và trọng số `n_g`:
+Given each group `g` with mean `avg_g` and weight `n_g`:
 
 \[
 \bar{x}=\frac{\sum_g n_g\bar{x}_g}{\sum_g n_g}
 =\frac{\sum_g \mathrm{sum}_g}{\sum_g \mathrm{count}_g}
 \]
 
-Trong xử lý phân tán, việc giữ **`(sum,count)`** để merge chính là cách làm trung bình có trọng số theo số record; không cần tính average trung gian rồi mang average đi merge.
+In distributed processing, retaining **`(sum,count)`** for merging directly computes the record-weighted average without computing intermediate averages and trying to merge them.
 
-### 7.3. Trung bình tiền với `BigDecimal`
+### 7.3. Monetary Averages with `BigDecimal`
 
-Ví dụ tính trung bình từ một `sumCents` và `count` đã đối soát:
+Computing an average from reconciled `sumCents` and `count`:
 
 ```java
 Optional<BigDecimal> averageCents =
@@ -329,13 +329,13 @@ Optional<BigDecimal> averageCents =
                 RoundingMode.HALF_UP));
 ```
 
-`HALF_UP` ở đây chỉ là **quy tắc làm tròn minh họa**, không phải mặc định bắt buộc cho mọi nghiệp vụ; nhiều hệ tài chính dùng `HALF_EVEN` hoặc quy định riêng. `2` chữ số thập phân ở đơn vị **cent** cũng chỉ là lựa chọn hiển thị/đo lường; hãy quyết định có cần giữ trung bình phân số chính xác hay không.
+`HALF_UP` here is an **illustrative rounding mode**, not mandatory for every domain; many financial systems use `HALF_EVEN` or specific rules. Keeping `2` decimal places in **cents** is likewise a display/measurement choice; decide whether fractional precision must be preserved further.
 
-Không dùng `new BigDecimal(double)` khi muốn giữ một giá trị decimal dự kiến: nó phản ánh chính xác binary double đầu vào, không nhất thiết là giá trị thập phân người viết mong đợi. Với nguồn decimal chuẩn, parse `BigDecimal` trực tiếp từ chuỗi hoặc `BigDecimal.valueOf(...)` theo hợp đồng.
+Never call `new BigDecimal(double)` when expecting an exact decimal literal: it preserves the exact binary `double` value rather than the decimal text the author likely intended. For canonical decimals, parse `BigDecimal` from strings or `BigDecimal.valueOf(...)` per contract.
 
-## 8. Trường hợp rỗng: `0` có thể khác “không có dữ liệu”
+## 8. Empty Cases: `0` Can Differ from "No Data"
 
-Với nguồn rỗng:
+On an empty source:
 
 ```java
 long count = Stream.<Long>empty()
@@ -348,11 +348,11 @@ double avg = Stream.<Long>empty()
         .collect(Collectors.averagingLong(Long::longValue)); // 0.0
 ```
 
-Đây là **giá trị identity của các collector**, không phải bằng chứng rằng “không có doanh thu”. Trong một dashboard, nếu nguồn còn offline hoặc chưa có snapshot hoàn chỉnh, nên biểu diễn `NO_DATA`/`INCOMPLETE` thay vì tự công bố doanh thu bằng 0.
+These are the **identity values of the collectors**, not proof that "revenue was zero." In a dashboard, if the source is offline or lacks a complete snapshot, surface `NO_DATA`/`INCOMPLETE` instead of silently publishing zero revenue.
 
-### 8.1. Có key nhưng không có record sau lọc
+### 8.1. Key Present, Zero Records After Filtering
 
-`groupingBy` kết hợp `Collectors.filtering` có thể giữ một nhóm được tạo từ nguồn ban đầu nhưng downstream nhận **0 record**:
+`groupingBy` combined with `Collectors.filtering` can retain a group from the raw source whose downstream receives **0 records**:
 
 ```java
 Map<String, Long> positiveCountByCategory =
@@ -363,18 +363,18 @@ Map<String, Long> positiveCountByCategory =
                 Collectors.counting())));
 ```
 
-Nếu một category chỉ có correction âm, group vẫn có thể xuất hiện với `count=0`. Nhưng nếu gọi `filter` **trước** `groupingBy`, category không còn record sẽ **vắng mặt** trên Map.
+If a category has only negative corrections, the group still appears with `count=0`. If `filter` runs **before** `groupingBy`, that category disappears from the Map completely.
 
-| Pipeline | Với group chỉ có event không qua predicate |
+| Pipeline | Group With Only Filtered-Out Events |
 |---|---|
-| `stream.filter(p).collect(groupingBy(k,counting()))` | Thường **không có key** |
-| `stream.collect(groupingBy(k,filtering(p,counting())))` | **Có key**, value `0` nếu group đã được tạo |
+| `stream.filter(p).collect(groupingBy(k,counting()))` | Typically **no key** |
+| `stream.collect(groupingBy(k,filtering(p,counting())))` | **Key present**, value `0` if group was created |
 
-Sự khác biệt này quan trọng cho báo cáo yêu cầu mọi category xuất hiện. Nếu một category **không tồn tại ở input**, `groupingBy` không tự sinh category trống; cần join với danh mục reference đầy đủ để tạo zero buckets theo hợp đồng.
+This distinction matters for reports requiring every category to appear. If a category **is absent from the input altogether**, `groupingBy` does not synthesize an empty bucket; join against a complete reference catalog to emit zero buckets per contract.
 
-## 9. `summarizingInt`, `summarizingLong` và `summarizingDouble`
+## 9. `summarizingInt`, `summarizingLong`, and `summarizingDouble`
 
-Khi cần `count, sum, min, max, average` cho cùng một đại lượng, dùng `summarizingLong` thay vì collect năm lần:
+When you need `count, sum, min, max, average` for the same quantity, use `summarizingLong` instead of collecting five times:
 
 ```java
 LongSummaryStatistics stats = accepted.stream()
@@ -387,17 +387,17 @@ long max = stats.getMax();
 double average = stats.getAverage();
 ```
 
-Các lớp thống kê tương ứng:
+Corresponding statistics classes:
 
-| Collector | Kiểu kết quả | Đơn vị dùng cho các trường |
+| Collector | Result Type | Field Types Used |
 |---|---|---|
-| `summarizingInt` | `IntSummaryStatistics` | count long, sum long, min/max int, avg double |
-| `summarizingLong` | `LongSummaryStatistics` | count/sum/min/max long, avg double |
-| `summarizingDouble` | `DoubleSummaryStatistics` | count long, sum/min/max/avg double |
+| `summarizingInt` | `IntSummaryStatistics` | `long` count, `long` sum, `int` min/max, `double` avg |
+| `summarizingLong` | `LongSummaryStatistics` | `long` count/sum/min/max, `double` avg |
+| `summarizingDouble` | `DoubleSummaryStatistics` | `long` count, `double` sum/min/max/avg |
 
-`IntSummaryStatistics` dùng `long` để tích lũy sum của input `int`. `LongSummaryStatistics` sum là `long` nên có nguy cơ overflow; `DoubleSummaryStatistics` dùng số thực nhị phân, cần tính đến NaN/Infinity và sai số.
+`IntSummaryStatistics` uses `long` to accumulate the sum of `int` inputs. `LongSummaryStatistics` stores sum as `long` and can overflow; `DoubleSummaryStatistics` uses binary floating-point and requires accounting for NaN/Infinity and precision.
 
-### 9.1. Thống kê theo từng danh mục
+### 9.1. Per-Category Statistics
 
 ```java
 Map<String, LongSummaryStatistics> byCategory =
@@ -407,30 +407,30 @@ Map<String, LongSummaryStatistics> byCategory =
                 Collectors.summarizingLong(Event::amountCents)));
 ```
 
-Với dữ liệu mục 2:
+Using Section 2's dataset:
 
-| Nhóm | Count | Sum | Min | Max | Avg |
+| Group | Count | Sum | Min | Max | Avg |
 |---|---:|---:|---:|---:|---:|
 | BOOK | 2 | 700 | 200 | 500 | 350 |
-| LAPTOP | 1 | 2.500 | 2.500 | 2.500 | 2.500 |
-| PHONE | 3 | 1.400 | -100 | 1.200 | 466,666… |
+| LAPTOP | 1 | 2,500 | 2,500 | 2,500 | 2,500 |
+| PHONE | 3 | 1,400 | -100 | 1,200 | 466.666… |
 
-Min âm ở PHONE **có thể đúng** nếu một event CORRECTION là delta âm hợp lệ. Nếu mục tiêu là “giá trị đơn hàng gốc nhỏ nhất”, không được trộn SALE và CORRECTION rồi đặt tên min là min đơn hàng; phải lọc lại tập theo nghiệp vụ.
+A negative min on PHONE **can be valid** when a `CORRECTION` event is a legitimate negative delta. If the goal is "smallest original order amount," never mix `SALE` and `CORRECTION` and label the result "min order"; filter the set per business semantics.
 
-### 9.2. Vì sao tên `SummaryStatistics` chưa có nghĩa “mọi thống kê”?
+### 9.2. Why `SummaryStatistics` Does Not Mean "All Statistics"
 
-Các lớp này chủ yếu cung cấp năm đại lượng: `count`, `sum`, `min`, `max` và `average`. **Không tự cung cấp**:
+These classes provide mainly five metrics: `count`, `sum`, `min`, `max`, and `average`. They **do not provide**:
 
-- Median hoặc percentiles p50/p95/p99;
+- Median or percentiles (p50/p95/p99);
 - Mode;
 - Variance/standard deviation;
 - `COUNT(DISTINCT)`;
 - Top-k;
-- Khoảng tin cậy, sai số hoặc trọng số không đều.
+- Confidence intervals, error bounds, or unequal weights.
 
-Những phép này cần collector/thuật toán và state riêng, nhất là khi phải merge trên nhiều partition.
+Those metrics require dedicated collectors, algorithms, and state—especially when merging across partitions.
 
-### 9.3. Dữ liệu rỗng có min/max đặc biệt
+### 9.3. Empty Inputs Have Sentinel Min/Max Values
 
 ```java
 LongSummaryStatistics empty = Stream.<Long>empty()
@@ -443,13 +443,13 @@ System.out.println(empty.getMin());     // Long.MAX_VALUE
 System.out.println(empty.getMax());     // Long.MIN_VALUE
 ```
 
-Không công bố `Long.MAX_VALUE` là “giá trị nhỏ nhất” của một tập rỗng. Hãy **kiểm tra `count == 0` trước** và chuyển min/max thành `OptionalLong.empty()` hoặc một trạng thái `NO_DATA` ở API của bạn.
+Never publish `Long.MAX_VALUE` as the "minimum" of an empty set. Always **check `count == 0` first** and convert min/max to `OptionalLong.empty()` or a `NO_DATA` state in your API.
 
-### 9.4. `SummaryStatistics` là đối tượng mutable
+### 9.4. `SummaryStatistics` Objects Are Mutable
 
-Các lớp statistics có phương thức `accept` và `combine`, được thiết kế để tích lũy. Nếu result Map được đưa ra cho consumer có quyền gọi `accept`, họ có thể sửa số liệu thống kê sau collect. Khi công bố, nên chuyển sang **immutable record** chứa count/sum/min/max/average và version/visibility tương ứng, thay vì để consumer chỉnh đối tượng thống kê nội bộ.
+The summary statistics classes expose `accept` and `combine` methods designed for accumulation. If a result Map is handed to consumers able to call `accept`, they can alter stats post-collect. Before publishing, convert them into **immutable records** holding count/sum/min/max/average and corresponding version/visibility metadata rather than exposing mutable internal accumulators.
 
-## 10. Số thực, NaN, Infinity và cách diễn giải
+## 10. Floating-Point Numbers, NaN, Infinity, and Interpretation
 
 ```java
 DoubleSummaryStatistics latencyStats = latencies.stream()
@@ -457,15 +457,15 @@ DoubleSummaryStatistics latencyStats = latencies.stream()
                 Double::doubleValue));
 ```
 
-`latencies` ở đây tượng trưng cho một collection `Double` chứa độ trễ đã validate. Cần phân biệt:
+`latencies` here represents a validated `Double` collection of latencies. Distinguish:
 
-- **NaN** không phải một giá trị độ trễ thông thường; có thể làm tổng/trung bình hoặc min/max mang NaN theo API.
-- **Positive/negative infinity** có thể làm tổng không hữu hạn; không phải mặc nhiên là một độ trễ đo được hợp lệ.
-- Thứ tự cộng các `double` có thể đổi kết quả do làm tròn.
-- `-0.0` và `+0.0` có sắc thái so sánh khác ở một số thao tác.
-- `DoubleSummaryStatistics` vẫn là collector của số đã đi qua pipeline, không tự phát hiện dữ liệu bị trùng do retry.
+- **NaN** is not a normal latency value; it propagates into sum, average, and min/max per API rules.
+- **Positive/negative infinity** makes sums non-finite and is not a normal valid measured latency.
+- Summation order of `double` values can alter rounding.
+- `-0.0` and `+0.0` have subtle comparison differences in some operations.
+- `DoubleSummaryStatistics` still merely summarizes numbers reaching it; it does not detect duplicate deliveries from retries.
 
-Một policy điển hình cho metrics độ trễ là reject/quarantine các giá trị không hữu hạn **trước** khi collect:
+A typical policy for latency metrics rejects/quarantines non-finite values **before** collecting:
 
 ```java
 double seconds = observedSeconds;
@@ -475,11 +475,11 @@ if (!Double.isFinite(seconds) || seconds < 0.0) {
 }
 ```
 
-Với một dashboard chấp nhận telemetry best-effort, lỗi có thể được đếm vào data-quality metrics riêng; với tính phí theo thời gian, không thể tự bỏ các giá trị invalid mà không có hợp đồng.
+In a best-effort telemetry dashboard, bad values may increment a separate data-quality counter; in time-based billing, invalid values cannot be silently dropped without an explicit contract.
 
-## 11. `groupingBy`: giữ đúng khóa thống kê
+## 11. `groupingBy`: Keeping the Right Grouping Key
 
-Một `Map<String,Long>` theo category không đủ nếu đầu vào có USD và VND; phải giữ đơn vị trong khóa:
+A `Map<String,Long>` keyed by category alone is invalid if inputs mix USD and VND; include the unit in the key:
 
 ```java
 record GroupKey(String currency, String category) {}
@@ -490,9 +490,9 @@ Map<GroupKey, LongSummaryStatistics> byGroup =
                 Collectors.summarizingLong(Event::amountCents)));
 ```
 
-Các khóa có thể bổ sung `businessDay`, `windowStart/end`, `logicVersion` hay `referenceVersion` theo hợp đồng. Cùng category không được tự gộp hai currency nếu chưa có quy tắc FX và version tỷ giá.
+Keys may also include `businessDay`, `windowStart/end`, `logicVersion`, or `referenceVersion` per contract. Never merge two currencies under the same category without FX conversion rules and rate versions.
 
-### 11.1. Hai tầng grouping
+### 11.1. Two-Level Grouping
 
 ```java
 Map<String, Map<String, LongSummaryStatistics>> nested =
@@ -504,11 +504,11 @@ Map<String, Map<String, LongSummaryStatistics>> nested =
                                 Event::amountCents))));
 ```
 
-Kết quả có thể thuận tiện cho truy vấn theo currency → category, nhưng số object Map và cardinality của nhóm tăng. Chọn composite record key hay nested map theo cách consumer cần đọc, không mặc định một kiểu luôn tối ưu.
+This structure is handy when querying `currency → category`, though it allocates more Maps and increases group structure overhead. Choose between a composite record key and nested maps based on consumer access patterns rather than assuming one is universally optimal.
 
-### 11.2. Thứ tự Map không phải thứ tự nghiệp vụ
+### 11.2. Map Order Is Not Business Order
 
-`groupingBy(classifier,downstream)` mặc định không cam kết thứ tự duyệt Map. Nếu cần hiển thị ổn định:
+Default `groupingBy(classifier,downstream)` makes no guarantee on Map iteration order. For deterministic display:
 
 ```java
 Map<String, Long> ordered = accepted.stream()
@@ -518,11 +518,11 @@ Map<String, Long> ordered = accepted.stream()
                 Collectors.counting()));
 ```
 
-`TreeMap` có chi phí sắp xếp/cấu trúc riêng. Một lựa chọn khác là aggregate trên `HashMap` rồi sort theo comparator ở ranh giới tạo output. Không dựa vào thứ tự hash iteration để quyết định “top category”.
+`TreeMap` carries sorting/tree overhead. Another option is aggregating in a `HashMap` and sorting entries with a comparator at the output boundary. Never rely on hash iteration order to pick a "top category."
 
-## 12. `partitioningBy` và lọc phía downstream
+## 12. `partitioningBy` and Downstream Filtering
 
-Nếu muốn đếm hai nhánh SALE và không-SALE:
+To count `SALE` vs. non-`SALE` events:
 
 ```java
 Map<Boolean, Long> salePartition = accepted.stream()
@@ -531,7 +531,7 @@ Map<Boolean, Long> salePartition = accepted.stream()
                 Collectors.counting()));
 ```
 
-Đây là phân chia **boolean**. Collector tạo hai khóa `true/false` theo hợp đồng. Nếu cần nhiều hơn hai loại, dùng `groupingBy(Event::kind,counting())`.
+This is a **boolean** split: the collector always creates both `true` and `false` keys per contract. For more than two kinds, use `groupingBy(Event::kind,counting())`.
 
 ### 12.1. Downstream `mapping`
 
@@ -544,26 +544,26 @@ Map<String, List<Long>> amountsByCategory =
                         Collectors.toList())));
 ```
 
-`mapping` biến event thành amount **bên trong từng nhóm**. Đoạn này materialize một `List<Long>` cho mỗi category, có boxing và bộ nhớ theo số event. Nếu chỉ cần thống kê, `summingLong` hoặc `summarizingLong` thường tiết kiệm state hơn.
+`mapping` extracts `amountCents` **within each group**. This materializes a `List<Long>` per category, adding boxing and O(N) memory. When only statistics are needed, `summingLong` or `summarizingLong` keeps far smaller state.
 
-### 12.2. Downstream `filtering` khác filter trước grouping
+### 12.2. Downstream `filtering` vs. Pre-Grouping `filter`
 
 ```java
-Map<String, Long> positives = accepted.stream()
-        .collect(Collectors.groupingBy(
+Map<String, Long> positives =
+        accepted.stream().collect(Collectors.groupingBy(
                 Event::category,
                 Collectors.filtering(
                         e -> e.amountCents() > 0L,
                         Collectors.counting())));
 ```
 
-Ở đây category có event chỉ gồm correction âm vẫn có thể hiện `0` nếu classifier tạo group trước. Với `accepted.stream().filter(...).collect(groupingBy(...))`, category ấy sẽ không xuất hiện nếu không có record nào qua filter.
+Here a category whose only event is a negative correction still appears with `0` once the classifier creates the group. With `accepted.stream().filter(...).collect(groupingBy(...))`, that category is absent if zero records survive the filter.
 
-Sự khác biệt **zero group** và **absent group** cần được phản ánh trong báo cáo.
+The difference between a **zero group** and an **absent group** should be reflected explicitly in reports.
 
-## 13. `teeing`: ghép hai Collector thành một kết quả
+## 13. `teeing`: Merging Two Collectors into One Result
 
-Java 12+ hỗ trợ `Collectors.teeing` để chuyển mỗi phần tử tới hai downstream collector, rồi ghép hai kết quả:
+Java 12+ provides `Collectors.teeing` to feed each element into two downstream collectors and combine their two results:
 
 ```java
 record CountAndTotal(long count, long totalCents) {}
@@ -575,11 +575,11 @@ CountAndTotal both = accepted.stream().collect(
                 CountAndTotal::new));
 ```
 
-`both.count()` bằng 6 và `both.totalCents()` bằng 4600 trên tập dữ liệu mục 2.
+`both.count()` is 6 and `both.totalCents()` is 4600 on Section 2's dataset.
 
-### 13.1. Khi nào nên dùng?
+### 13.1. When Is `teeing` Appropriate?
 
-`teeing` hữu ích khi hai collector thực hiện hai loại tính toán độc lập và cần kết quả kết hợp. Nhưng nếu cần `count,sum,min,max,avg` của **cùng một số**, `summarizingLong` thường đơn giản hơn:
+`teeing` shines when two collectors compute two independent aggregations that must be combined into one result. However, if you need `count,sum,min,max,avg` of **the same numeric field**, `summarizingLong` is usually simpler:
 
 ```java
 LongSummaryStatistics stats = accepted.stream()
@@ -587,9 +587,9 @@ LongSummaryStatistics stats = accepted.stream()
                 Event::amountCents));
 ```
 
-`teeing` không bảo đảm chỉ giữ một accumulator hoặc không tạo object trung gian. Mỗi downstream collector vẫn có trạng thái của riêng nó; cần đo nếu làm ở hot path có lượng dữ liệu lớn.
+`teeing` does not magically share a single accumulator or avoid intermediate objects: each downstream collector maintains its own state, so measure carefully on hot paths with high volume.
 
-### 13.2. `collectingAndThen` để tạo DTO bất biến
+### 13.2. `collectingAndThen` to Build an Immutable DTO
 
 ```java
 record PublicStats(long count, long totalCents, double averageCents) {}
@@ -603,9 +603,9 @@ PublicStats published = accepted.stream().collect(
                         s.getAverage())));
 ```
 
-Khác với trả trực tiếp `LongSummaryStatistics` mutable, `PublicStats` là immutable record. Tuy nhiên, việc tạo record **chưa phải commit/publish**; đây mới là result object trong RAM.
+Unlike returning mutable `LongSummaryStatistics` directly, `PublicStats` is an immutable record. Still, constructing the record **is not committing or publishing**; it remains an in-RAM result object.
 
-## 14. `COUNT(DISTINCT)` không tự đồng nhất với `counting()`
+## 14. `COUNT(DISTINCT)` Is Not Equivalent to `counting()`
 
 ```java
 long distinctCategories = accepted.stream()
@@ -619,11 +619,11 @@ Map<String, Long> eventsPerCategory = accepted.stream()
                 Collectors.counting()));
 ```
 
-`distinctCategories` bằng 3, còn tổng `eventsPerCategory` bằng 6. Hai số mô tả hai đại lượng khác nhau.
+`distinctCategories` equals 3, whereas the sum of `eventsPerCategory` equals 6. They measure different quantities.
 
-### 14.1. Distinct theo khóa nghiệp vụ cần retention
+### 14.1. Business-Key Distinctness Requires Retention
 
-Đếm khách hàng duy nhất có thể dùng:
+Counting distinct customers might look like:
 
 ```java
 long customers = events.stream()
@@ -632,90 +632,90 @@ long customers = events.stream()
         .count();
 ```
 
-Đây là **đoạn minh họa** với kiểu `EventWithCustomer` chưa được định nghĩa trong demo đầy đủ; ý tưởng là distinct trên khóa được nghiệp vụ chọn. Exact distinct cần state có thể tăng theo số giá trị duy nhất. Với streaming không giới hạn, cần định nghĩa cửa sổ/retention và state backend, không giữ mãi một `HashSet` toàn cục.
+This is an **illustrative snippet** using an `EventWithCustomer` type not declared in the full demo; it demonstrates distinct counting by a business key. Exact distinctness keeps state scaling with unique keys. For unbounded streaming, define windows, retention, and a state backend rather than growing a global `HashSet` forever.
 
-### 14.2. Khi dữ liệu phân tán
+### 14.2. In Distributed Processing
 
-Nếu partition A thấy khách hàng {C1,C2} và B thấy {C2,C3}, tổng `distinctCount(A)+distinctCount(B) = 4`, nhưng distinct toàn bộ là **3**. Muốn exact, merge **tập ID** hoặc dùng một cơ chế phân vùng nhất quán theo key. Các sketch gần đúng như HyperLogLog có thể giảm RAM nhưng đưa sai số; không thay phép đếm exact khi hợp đồng không cho phép.
+If partition A sees customers `{C1,C2}` and partition B sees `{C2,C3}`, summing `distinctCount(A)+distinctCount(B) = 4`, whereas global distinct count is **3**. For exact counts, merge **ID sets** or partition consistently by key. Approximate sketches like HyperLogLog save RAM at the cost of bounded error; never substitute them when exact counts are contracted.
 
-### 14.3. Đếm đã commit không phải đếm attempt
+### 14.3. Committed Counts Differ from Attempt Counts
 
-`Collectors.counting()` trên những record hiện có trong RAM **không** tự chống redelivery sau crash. Khi các sự kiện được ghi ra sink, cần idempotency key, checkpoint/transaction/source progress theo phạm vi nếu muốn bảo đảm mỗi event hợp lệ chỉ có một hiệu lực.
+`Collectors.counting()` over in-RAM records **does not** prevent redeliveries after crashes. When writing events to a sink, use idempotency keys, checkpoints, transactions, and scoped source progress to ensure each valid event takes effect once.
 
-## 15. Collector tùy biến: thống kê có kiểm tra overflow và kết quả bất biến
+## 15. Custom Collector: Overflow-Checked Statistics and Immutable Output
 
-Khi collector chuẩn không đáp ứng hợp đồng—ví dụ cần:
+When built-in collectors fall short—for example, needing:
 
-- `Math.addExact` để báo lỗi thay vì silent overflow;
-- Giữ `sum,count,min,max`;
-- Biểu diễn trung bình bằng `BigDecimal` với rounding đã công bố;
-- Trả kết quả bất biến thay cho `LongSummaryStatistics` mutable;
-- Phân biệt **không có quan sát** với giá trị trung bình 0;
+- `Math.addExact` to fail fast instead of silent overflow;
+- Retaining `sum,count,min,max`;
+- Representing the mean as a `BigDecimal` with a published rounding rule;
+- Returning an immutable result instead of mutable `LongSummaryStatistics`;
+- Distinguishing **no observations** from an average of `0`;
 
-ta có thể xây collector riêng bằng `Collector.of(supplier, accumulator, combiner, finisher)`.
+you can build a custom collector using `Collector.of(supplier, accumulator, combiner, finisher)`.
 
-### 15.1. Bốn thành phần của Collector
+### 15.1. Four Components of a Collector
 
-| Thành phần | Chữ ký ý tưởng | Trách nhiệm |
+| Component | Conceptual Signature | Responsibility |
 |---|---|---|
-| **supplier** | `() -> A` | Tạo state tích lũy mới, ban đầu rỗng |
-| **accumulator** | `(A,T) -> void` | Thêm một input `T` vào state `A` |
-| **combiner** | `(A,A) -> A` | Merge hai partial state; cần đặc biệt cho parallel |
-| **finisher** | `A -> R` | Tạo kết quả cuối `R`, có thể là immutable record |
+| **supplier** | `() -> A` | Create a fresh, initially empty accumulation state |
+| **accumulator** | `(A,T) -> void` | Fold one input `T` into state `A` |
+| **combiner** | `(A,A) -> A` | Merge two partial states; critical for parallel execution |
+| **finisher** | `A -> R` | Produce final result `R`, such as an immutable record |
 
-`A` là trạng thái tích lũy (thường mutable, thuộc phạm vi collector). `T` là input. `R` là output. Việc có mutable accumulator **không** vi phạm nguyên tắc non-interference: collector tạo và quản lý accumulator của nó, không sửa collection nguồn hay global state bên ngoài.
+`A` is the accumulation state (usually mutable, owned by the collector). `T` is input. `R` is output. Having a mutable accumulator does **not** violate non-interference: the collector creates and manages its own accumulator without mutating source collections or external global state.
 
-### 15.2. Những bất biến bắt buộc khi merge
+### 15.2. Mandatory Invariants When Merging
 
-Giả sử hai partition có:
+Suppose two partitions have:
 
 ```text
 A = (nA, sumA, minA, maxA)
 B = (nB, sumB, minB, maxB)
 ```
 
-Kết quả toàn bộ:
+Combined result:
 
 ```text
 n   = nA + nB
 sum = sumA + sumB
-min = min(minA, minB)  // Với partition không rỗng.
+min = min(minA, minB)  // For non-empty partitions.
 max = max(maxA, maxB)
-avg = sum / n          // Chỉ tính khi n > 0.
+avg = sum / n          // Computed only when n > 0.
 ```
 
-Một partial rỗng là **identity**: merge nó với partial khác không được thay đổi giá trị quan sát được. Những quy tắc này là nền tảng của parallel collector và map-side combine.
+An empty partial is the **identity**: merging it with another partial must leave observable values unchanged. These rules underlie parallel collectors and map-side combiners.
 
-**Không** merge `(averageA + averageB)/2` khi `nA != nB`. Cũng không merge `min` bằng 0 cố định: nếu mọi giá trị là số dương, min của một partition rỗng không phải 0; nếu mọi giá trị âm, max rỗng cũng không phải 0.
+**Never** merge `(averageA + averageB)/2` when `nA != nB`. And never initialize empty `min` or `max` to `0`: if all observations are positive, an empty partition's min is not `0`; if all are negative, an empty partition's max is not `0`.
 
-### 15.3. Độ chính xác và thứ tự
+### 15.3. Precision and Ordering
 
-Về toán học, cộng nguyên và lấy min/max có tính kết hợp. Nhưng `long` hữu hạn:
+Mathematically, integer addition, `min`, and `max` are associative. Yet `long` is finite:
 
-- Dùng toán tử `+` có thể wrap nếu tràn số.
-- Dùng `Math.addExact` có thể báo overflow ở một partial sum dù tổng toán học của tất cả giá trị cuối cùng vẫn vừa phạm vi `long`, tùy thứ tự cộng.
-- Nếu yêu cầu kết quả chính xác **bất kể thứ tự phân hoạch/merge**, dùng `BigInteger` cho sum/count khi thích hợp, rồi kiểm tra range ở ranh giới đầu ra.
+- Using `+` wraps silently on overflow.
+- Using `Math.addExact` may detect overflow in one partial sum depending on addition order even if the final mathematical sum fits in `long`.
+- If exact results are required **regardless of partitioning/merge order**, use `BigInteger` for `sum/count` and validate range at the output boundary.
 
-Trong phạm vi input/partial sum không overflow, collector dùng `Math.addExact` sẽ cho kết quả đúng và hữu ích để phát hiện sai sớm.
+Provided inputs and partial sums stay within bounds, a `Math.addExact` collector is accurate and catches overflows early.
 
-### 15.4. Tránh gắn `CONCURRENT` tùy tiện
+### 15.4. Avoid Attaching `CONCURRENT` Arbitrarily
 
-Một accumulator có các trường `long count,sum,min,max` không có đồng bộ **không** phải accumulator concurrent. Khi sử dụng `Collector.of(...)` mà không công bố `CONCURRENT`, framework có thể tạo partial accumulators và merge bằng combiner theo hợp đồng, kể cả trên parallel Stream. Không thêm `Collector.Characteristics.CONCURRENT` chỉ vì muốn “nhanh hơn”; điều đó cho phép framework đưa nhiều thread cập nhật cùng container và dễ gây race nếu accumulator không thread-safe.
+An accumulator holding unsynchronized `long count,sum,min,max` fields is **not** concurrent. Using `Collector.of(...)` without `CONCURRENT` lets the framework create separate partial accumulators and merge them with `combiner`, even on parallel Streams. Never add `Collector.Characteristics.CONCURRENT` just to "go faster"; that lets multiple threads update the same container simultaneously and causes data races unless the accumulator is thread-safe.
 
-Tương tự, `IDENTITY_FINISH` chỉ hợp lệ khi accumulator tự nó đã là kiểu output và finisher có thể bỏ qua; nếu ta chuyển mutable accumulator thành immutable record, **không được** khai báo `IDENTITY_FINISH`.
+Likewise, `IDENTITY_FINISH` is valid only when the accumulator itself is the output type and the finisher can be skipped; when converting a mutable accumulator into an immutable record, **never** declare `IDENTITY_FINISH`.
 
-## 16. Java 17 hoàn chỉnh: đếm, tổng, trung bình, thống kê và kiểm chứng
+## 16. Complete Java 17 Example: Counting, Summing, Averaging, Statistics, and Verification
 
-Chương trình dưới đây có thể đặt trong file `CollectorStatisticsDemo.java` và chạy với Java 17. Không cần thư viện ngoài JDK.
+Save the following self-contained program as `CollectorStatisticsDemo.java` and run with Java 17. No external dependencies are needed.
 
-Luồng:
+Flow:
 
-1. Nhận tám bản ghi, trong đó một heartbeat và một sự kiện được giao lại.
-2. Lọc control event theo hợp đồng, normalize currency/category và tạo `Event` immutable.
-3. Dedup theo `eventId`; cùng ID với payload khác sẽ báo lỗi.
-4. Dùng `counting`, `summingLong`, `averagingLong`, `summarizingLong` theo category.
-5. Dùng collector custom có kiểm tra tràn số, tính `BigDecimal` average và phân biệt empty.
-6. So kết quả tuần tự và song song; kiểm tra nguồn không bị sửa.
+1. Read eight records, including one heartbeat and one redelivery.
+2. Filter control events per contract, normalize currency/category, and build immutable `Event`s.
+3. Deduplicate by `eventId`; differing payloads for the same ID throw an error.
+4. Apply `counting`, `summingLong`, `averagingLong`, and `summarizingLong` per category.
+5. Apply a custom collector checking overflow, computing `BigDecimal` averages, and handling empty inputs.
+6. Compare sequential and parallel results and verify the source remains unmutated.
 
 ```java
 import java.math.BigDecimal;
@@ -745,7 +745,7 @@ public class CollectorStatisticsDemo {
             String category, long amountCents
     ) {}
 
-    // Output bất biến: empty không được hiểu nhầm min=MAX_VALUE.
+    // Immutable output: empty must not be misread as min=MAX_VALUE.
     record ExactStats(
             long count,
             long sumCents,
@@ -787,8 +787,8 @@ public class CollectorStatisticsDemo {
         String category = upperRequired(
                 raw.category(), "category");
 
-        // Demo chỉ tổng hợp một currency. Production có thể
-        // nhóm theo (currency, category) hoặc quy đổi đã version.
+        // Demo aggregates a single currency. Production can
+        // group by (currency, category) or use versioned FX rates.
         if (!"USD".equals(currency)) {
             throw new IllegalArgumentException(
                     "Currency outside this demo: " + currency);
@@ -801,7 +801,7 @@ public class CollectorStatisticsDemo {
                 id, kind, currency, category, raw.amountCents());
     }
 
-    // Accumulator chỉ thuộc một luồng collector ở thời điểm update.
+    // Accumulator belongs to one collector thread at update time.
     static final class CheckedAccumulator {
         private long count;
         private long sum;
@@ -809,7 +809,7 @@ public class CollectorStatisticsDemo {
         private long max;
 
         void accept(long cents) {
-            // Tính vào biến tạm; không sửa state nếu bị overflow.
+            // Compute in temporaries; do not mutate state on overflow.
             long nextCount = Math.addExact(count, 1L);
             long nextSum = Math.addExact(sum, cents);
             if (count == 0L) {
@@ -927,8 +927,8 @@ public class CollectorStatisticsDemo {
                         "USD", "book", 200L)
         );
 
-        // RawEvent và String bất biến; List.copyOf đủ để
-        // kiểm tra demo không sửa cấu trúc/nội dung nguồn.
+        // RawEvent and String are immutable; List.copyOf suffices to
+        // verify the demo never mutates source structure or content.
         List<RawEvent> before = List.copyOf(source);
 
         List<Event> normalized = source.stream()
@@ -1045,7 +1045,7 @@ public class CollectorStatisticsDemo {
 }
 ```
 
-Kết quả kỳ vọng, theo thứ tự category của `TreeMap`:
+Expected output, sorted by `TreeMap` category order:
 
 ```text
 sourceUnchanged=true
@@ -1063,66 +1063,66 @@ parallelMatches=true
 emptyAveragePresent=false
 ```
 
-### 16.1. Các bất biến được kiểm chứng
+### 16.1. Verified Invariants
 
-- Source gồm **8 lượt đọc**; sau lọc heartbeat còn 7 lượt event nghiệp vụ; sau dedup có 6 ID duy nhất.
-- Bản E-03 gửi lại cùng ID và nội dung chuẩn hóa không tăng tổng.
-- BOOK có 2 event và tổng 700; LAPTOP 1 và tổng 2500; PHONE 3 và tổng 1400.
-- Tổng toàn bộ **cùng currency USD** bằng 4600; trung bình 4600/6 được hiển thị thành 766,67 cent/event theo rounding của ví dụ.
-- Collector custom trả kết quả bất biến, đồng nhất giữa `stream` và `parallelStream` đối với dữ liệu nhỏ không overflow.
-- Collector trên Stream rỗng có count=0 và average **không có giá trị**, không giả trung bình thực là 0.
-- `List<RawEvent>` đầu vào không bị sửa.
+- Source has **8 read attempts**; filtering out the heartbeat leaves 7 business attempts; deduplicating leaves 6 unique IDs.
+- Replayed `E-03` with matching ID and normalized content does not increase totals.
+- BOOK has 2 events totaling 700; LAPTOP 1 totaling 2500; PHONE 3 totaling 1400.
+- Overall **single-currency USD** total is 4600; the `4600/6` average prints as `766.67` cents/event per the example's rounding.
+- The custom collector returns an immutable result and matches between `stream` and `parallelStream` on small non-overflowing data.
+- Collecting an empty Stream yields `count=0` and **absent** average instead of pretending the mean is 0.
+- The input `List<RawEvent>` is never mutated.
 
-### 16.2. Điểm cần hiểu về `BigDecimal` trong ví dụ
+### 16.2. Understanding `BigDecimal` in the Example
 
-`Math.addExact` bảo vệ `long sum` trong mỗi accumulator. Khi tạo trung bình, `BigDecimal.valueOf(sum).divide(count,2,HALF_UP)` thực hiện phép chia thập phân với quy tắc làm tròn **sau khi đã kết thúc phép cộng**. Nếu muốn giữ **trung bình chính xác dạng phân số**, nên lưu cặp `(BigInteger sum, BigInteger count)` thay vì mất thông tin do rounding sớm.
+`Math.addExact` guards `long sum` inside each accumulator. When computing the average, `BigDecimal.valueOf(sum).divide(count,2,HALF_UP)` performs decimal division with rounding **after summation finishes**. To retain **exact fractional means**, store `(BigInteger sum, BigInteger count)` rather than losing precision through early rounding.
 
-### 16.3. Giới hạn quan trọng
+### 16.3. Important Limitations
 
-1. Mã minh họa một batch hữu hạn trong một JVM; không có broker, database transaction, checkpoint, sink, DLQ hoặc publication thực.
-2. `uniqueById` chỉ sống trong RAM; production cần durable dedup theo phạm vi replay.
-3. Dữ liệu chỉ có USD để tổng toàn bộ có ý nghĩa. Với nhiều currency, bắt buộc tính riêng hoặc quy đổi có nguồn tỷ giá/version.
-4. `CORRECTION -100` được giả định là delta hợp lệ đã được xác minh upstream; production cần ID/revision và đối chiếu giao dịch gốc.
-5. Có kiểm tra overflow của sum/count, nhưng kết quả có thể báo overflow tùy cách chia partial dù tổng toán học cuối cùng vừa `long`. Muốn khắc phục, dùng số nguyên độ rộng không giới hạn.
-6. `averageCents` là giá trị decimal **đã làm tròn tới 2 chữ số ở đơn vị cent**, chỉ là cách hiển thị minh họa.
-7. `LongSummaryStatistics` và `Collectors.averagingLong` trong demo dùng để so API chuẩn; chúng không có cùng kiểm soát overflow/empty semantics với collector custom.
-8. Không dùng dữ liệu này để đo throughput, GC hay hiệu năng parallel; tám bản ghi quá nhỏ cho benchmark.
-9. Thực thi song song của collector không cấp phép dùng chung `CheckedAccumulator` giữa các thread tùy ý; không công bố đặc tính `CONCURRENT`.
-10. Program không xử lý NaN vì amount kiểu `long`, không tính variance/percentile, không xử lý time windows hoặc external side effect.
+1. The code demonstrates a finite batch inside one JVM; there is no broker, database transaction, checkpoint, sink, DLQ, or real publication.
+2. `uniqueById` lives only in RAM; production requires durable deduplication covering the replay horizon.
+3. All data uses USD so a global total is meaningful. Multi-currency data requires separate totals or versioned FX conversion.
+4. `CORRECTION -100` is assumed to be an upstream-validated delta; production needs ID/revision tracking and original transaction reconciliation.
+5. Although sum/count overflow is checked, a particular partial split can still overflow `long` even when the final mathematical sum fits. Use arbitrary-precision integers to avoid this.
+6. `averageCents` is rounded to **2 decimal places in cents** purely for illustrative formatting.
+7. `LongSummaryStatistics` and `Collectors.averagingLong` appear in the demo to compare standard APIs; they do not share the custom collector's overflow checks or empty semantics.
+8. Never use an 8-record dataset to benchmark throughput, GC, or parallel speedups.
+9. Parallel execution of this collector must not share `CheckedAccumulator` across threads arbitrarily; do not declare `CONCURRENT`.
+10. The program omits `NaN` because amounts are `long`, omits variance/percentiles, and includes no time windows or external side effects.
 
-## 17. Khi nào cần phương sai, độ lệch chuẩn, percentile?
+## 17. When Are Variance, Standard Deviation, or Percentiles Needed?
 
-Đếm, tổng, min/max và trung bình chỉ mô tả **một phần** phân bố. Hai hệ có cùng average latency 100 ms nhưng một hệ ổn định 90–110 ms, hệ còn lại có phần lớn request rất nhanh và vài request mất 10 giây. Nếu mục tiêu là đánh giá đuôi độ trễ, cần percentile, histogram hoặc phân bố phù hợp.
+Count, sum, min/max, and mean describe only **part** of a distribution. Two systems can share an average latency of 100 ms while one stays tightly around 90–110 ms and the other serves most requests fast with occasional 10-second spikes. Evaluating tail latency requires percentiles, histograms, or fuller distributions.
 
-### 17.1. Phương sai và độ lệch chuẩn
+### 17.1. Variance and Standard Deviation
 
-Với quan sát `x_i` và trung bình `mean`:
+For observations `x_i` and mean `\bar{x}`:
 
 \[
 \mathrm{Variance}_{population}=
 \frac{\sum_i (x_i-\bar{x})^2}{n}
 \]
 
-Mẫu thống kê thường dùng:
+Common sample variance:
 
 \[
 \mathrm{Variance}_{sample}=
 \frac{\sum_i (x_i-\bar{x})^2}{n-1},\qquad n>1
 \]
 
-Chúng **khác nhau về mẫu số**. Với n=0, không định nghĩa mean/variance theo nghĩa thống kê; với n=1, sample variance không định nghĩa. Không mặc định trả 0 thay cho “không có dữ liệu” nếu consumer cần phân biệt.
+They **differ in denominator**. For `n=0`, mean/variance are undefined statistically; for `n=1`, sample variance is undefined. Never silently return `0` for "no data" if consumers must distinguish them.
 
-### 17.2. Welford và merge state
+### 17.2. Welford's Algorithm and Merging State
 
-Để tính variance theo streaming mà không giữ toàn bộ `List<Double>`, có thể dùng thuật toán Welford, giữ:
+To compute variance in streaming fashion without storing an entire `List<Double>`, use Welford's online algorithm tracking:
 
 ```text
-n     : số quan sát
-mean  : trung bình đang chạy
-M2    : tổng bình phương độ lệch dùng cho variance
+n     : observation count
+mean  : running mean
+M2    : sum of squared deviations used for variance
 ```
 
-Cập nhật một giá trị:
+Updating with one observation:
 
 ```text
 n'     = n + 1
@@ -1132,7 +1132,7 @@ delta2 = x - mean'
 M2'    = M2 + delta * delta2
 ```
 
-Với hai partial A/B không rỗng:
+Merging two non-empty partials A and B:
 
 ```text
 n = nA + nB
@@ -1141,20 +1141,20 @@ mean = meanA + delta * nB / n
 M2 = M2A + M2B + delta^2 * nA * nB / n
 ```
 
-Đây là công thức toán học (cần triển khai cẩn thận về kiểu số, overflow và floating precision). Nó minh họa rằng **variance cũng có state merge được**, nhưng state khác `LongSummaryStatistics`. Không dùng `sum(x*x) - sum(x)^2/n` một cách bất cẩn khi có số rất lớn gần nhau: có thể gây mất chính xác do triệt tiêu số học.
+These are mathematical formulas (implement carefully with numeric types, overflow guards, and floating-point precision). They show that **variance also has mergeable state**, though distinct from `LongSummaryStatistics`. Avoid naive `sum(x*x) - sum(x)^2/n` when values are large and closely clustered, as catastrophic cancellation loses precision.
 
-### 17.3. Percentile, median và top-k
+### 17.3. Percentiles, Medians, and Top-K
 
-- **Exact median/quantile** thường cần đủ thông tin thứ tự/phân bố, có thể tốn bộ nhớ hoặc I/O khi dữ liệu lớn.
-- **Histogram** lưu số mẫu theo bucket, phù hợp nhiều metric nhưng độ chính xác percentile bị giới hạn bởi bucket.
-- **Sketch** như t-digest/KLL có thể đưa ước lượng và error bounds theo thuật toán/config, cần thiết kế phép merge.
-- **Top-k** có thể dùng bounded priority queue thay vì sort toàn bộ, nhưng cần comparator và tie-break đúng.
+- **Exact median/quantiles** generally require order/distribution state, costing memory or external I/O on large datasets.
+- **Histograms** count samples per bucket, suitable for many metrics while limiting percentile resolution to bucket width.
+- **Sketches** such as t-digest or KLL give estimates with algorithm/config-dependent error bounds and need carefully designed merges.
+- **Top-k** can use a bounded priority queue instead of sorting everything, provided comparators and tie-breakers are explicit.
 
-Không gắn nhãn “exact” khi dùng phương pháp gần đúng. Và percentile của toàn cụm **không phải trung bình các p95** từng worker.
+Never label approximate outputs "exact." And cluster-wide percentiles **are not the average of worker p95s**.
 
-## 18. Xử lý batch: thống kê theo work unit và gộp đúng
+## 18. Batch Processing: Per-Work-Unit Statistics and Correct Merging
 
-Một batch gồm nhiều file hoặc source partitions:
+A batch spans multiple files or source partitions:
 
 ```mermaid
 flowchart LR
@@ -1168,7 +1168,7 @@ flowchart LR
     V --> O[Publish snapshot]
 ```
 
-Một partial nên có metadata:
+Each partial should carry metadata:
 
 ```text
 unitId
@@ -1180,9 +1180,9 @@ attemptId/commitMarker
 checksum/validationState
 ```
 
-Khi mapper retry, hệ phải **chỉ gộp một committed attempt của mỗi unit**. Nếu reducer cộng partial hai lần vì cùng file được tính lại, `Collector` hoàn toàn có thể cộng “đúng” cả hai lần và business result cuối vẫn sai.
+When a mapper retries, the system must **merge only one committed attempt per unit**. If a reducer adds a partial twice because the same file was recomputed, the `Collector` happily adds both and corrupts the business result.
 
-### 18.1. Ví dụ merge COUNT/SUM
+### 18.1. Example Merging COUNT/SUM
 
 ```text
 Unit A: (count=2, sum=500)
@@ -1193,25 +1193,25 @@ Merge = (count=6, sum=1300)
 Average = 1300/6
 ```
 
-Giá trị chỉ minh họa phép merge, không phải kết quả của dataset mục 2. Nếu một partial dùng USD và partial khác dùng VND, phép merge trên là **không hợp lệ** trừ khi đã được quy đổi theo hợp đồng.
+These numbers illustrate merging only, not Section 2's dataset. If one partial is in USD and another in VND, merging them directly is **invalid** unless converted under an explicit contract.
 
-### 18.2. Khi dữ liệu bị chia theo event ID
+### 18.2. When Data Is Split Across Event IDs
 
-Nếu cùng event ID có thể xuất hiện ở nhiều partition/file, dedup cục bộ **không đủ** để bảo đảm count global. Có thể partition theo ID trước khi dedup, dùng ledger chung hoặc dùng state merger có kiểm soát chính xác. Không tự sửa `count` cuối bằng cách trừ một “ước lượng duplicate” nếu hợp đồng cần exact.
+If the same event ID can appear in multiple partitions/files, local deduplication **is insufficient** for accurate global counts. Partition by ID before deduplicating, use a shared ledger, or use an exact state merger. Never patch final `count` by subtracting an "estimated duplicate count" when exactness is required.
 
-### 18.3. Tài nguyên và kích thước state
+### 18.3. Resources and State Size
 
-Với `N` record và `K` group keys, partial `SUM/COUNT` có thể giữ state gần `O(K)` thay vì giữ `List` của `N` record. Nhưng dedup exact theo event ID có thể tốn gần `O(distinctIds)`. Khi cardinality cao hoặc phân tán, phải có memory budget, spill/partitioning và quy tắc retention. Không bỏ state cần thiết để giảm RAM rồi báo kết quả sai.
+With `N` records and `K` group keys, partial `SUM/COUNT` keeps state around `O(K)` instead of a `List` of `N` records. Exact event-ID deduplication, however, can cost `O(distinctIds)`. With high cardinality or distributed jobs, enforce memory budgets, spill/partitioning, and retention policies rather than dropping needed state and emitting wrong results.
 
-## 19. Streaming: thống kê theo cửa sổ, watermark và revision
+## 19. Streaming: Windowed Statistics, Watermarks, and Revisions
 
-Trong streaming, `java.util.stream.Stream` không tự cung cấp watermark, checkpoint, broker offsets hoặc keyed state. Một runtime streaming thường giữ accumulator theo:
+In streaming, `java.util.stream.Stream` does not provide watermarks, checkpoints, broker offsets, or keyed state. A streaming runtime typically tracks accumulators keyed by:
 
 ```text
 (businessKey, currency, windowStart, windowEnd, logicVersion)
 ```
 
-Với một cửa sổ:
+For one window:
 
 ```text
 W = [10:00,10:05)
@@ -1221,32 +1221,32 @@ LATE     revision=3, count=4, sum=500, avg=125
 FINAL    revision=4, count=4, sum=500, avg=125
 ```
 
-Đây là **bốn phiên bản** của cùng tập thống kê, không phải 4 nhóm dữ liệu để cộng:
+These are **four revisions** of the same statistical window, not four separate groups to sum:
 
 ```text
-Sai: 300 + 450 + 500 + 500 = 1750
-Đúng theo full-value UPSERT cuối: sum=500, count=4, avg=125
+Wrong: 300 + 450 + 500 + 500 = 1750
+Right for final full-value UPSERT: sum=500, count=4, avg=125
 ```
 
-### 19.1. Watermark không phải khử trùng lặp
+### 19.1. Watermarks Do Not Deduplicate
 
-Một event được replay trong cửa sổ còn mở có thể tăng `count` và `sum` lần hai nếu không có dedup state/idempotency. Ngược lại, event hợp lệ đến quá muộn sau FINAL có thể vào side output/quarantine/backfill theo policy, không tự động được collector của cửa sổ cũ chấp nhận.
+An event replayed inside an open window increments `count` and `sum` a second time unless dedup state or idempotency stops it. Conversely, valid events arriving after `FINAL` follow side-output/quarantine/backfill policies rather than silently mutating a closed window's collector.
 
-### 19.2. Allowed lateness và tính cuối cùng
+### 19.2. Allowed Lateness and Finality
 
-Nếu hợp đồng FINAL tại `watermark >= windowEnd + allowedLateness`, pipeline chỉ được phát FINAL khi watermark của **tập partition liên quan** tiến đúng điều kiện theo runtime. Một partition chậm hoặc idle được đánh dấu sai có thể làm kết quả final sớm. Khi sửa lịch sử, dùng revision/correction/backfill rõ ràng.
+If `FINAL` fires at `watermark >= windowEnd + allowedLateness`, the pipeline may emit `FINAL` only when watermarks across **all relevant partitions** advance properly. One lagging or wrongly marked idle partition can prematurely finalize results. Historical fixes must use explicit revisions, corrections, or backfills.
 
-### 19.3. Dọn state và giao dịch
+### 19.3. State Cleanup and Transactions
 
-Không dọn `count,sum,dedup IDs` ngay khi window mới ON_TIME nếu policy vẫn cho phép late update. Và không dùng log `window emitted` làm bằng chứng đã publish: cần sink commit, transaction/changelog version và state/source progress nhất quán.
+Do not evict `count,sum,dedup IDs` immediately upon `ON_TIME` firing if policy still permits late updates. And never treat a `"window emitted"` log line as proof of publication: align sink commits, transaction/changelog versions, and state/source progress.
 
-### 19.4. Tính trung bình trên cửa sổ trượt
+### 19.4. Averaging Across Sliding Windows
 
-Một event có thể thuộc nhiều sliding windows. `count` của từng cửa sổ là số event trong **cửa sổ ấy**, không phải event toàn cục. Nếu cộng count của các cửa sổ chồng lấn, sẽ đếm cùng event nhiều lần; đây là **đúng với window membership**, nhưng không phải tổng distinct event của toàn khoảng nếu người dùng kỳ vọng không trùng.
+One event can belong to multiple sliding windows. Each window's `count` counts events in **that window**, not globally unique events. Summing counts across overlapping windows counts shared events multiple times—**expected for window memberships**, though wrong if mistaken for a global distinct event count.
 
-## 20. Song song và xử lý phân tán: có phép merge chưa đủ để có kết quả đúng
+## 20. Parallel and Distributed Processing: A Valid Merge Alone Is Not Enough
 
-`parallelStream()` có thể chia dữ liệu và tạo nhiều state accumulator:
+`parallelStream()` splits data across multiple accumulator states:
 
 ```text
 Task A -> (countA,sumA,minA,maxA)
@@ -1255,106 +1255,106 @@ Task C -> (countC,sumC,minC,maxC)
 Combiner -> result
 ```
 
-Tính đúng yêu cầu:
+Correctness requires:
 
-1. **Supplier** tạo state độc lập cho những partial accumulators.
-2. **Accumulator** không sửa source hay global `HashMap`.
-3. **Combiner** trả result của hai partial đúng identity/associativity.
-4. **Finisher** đóng gói giá trị bất biến nếu cần công bố.
-5. **Input** đã được dedup đúng phạm vi; collector không tự chống replay.
-6. **Mỗi partial chỉ được commit một lần** theo protocol của batch/distributed engine.
-7. **Currency, window, logic version** là thành phần của grouping key.
+1. **Supplier** allocates independent state for each partial accumulator.
+2. **Accumulator** never mutates sources or global `HashMap`s.
+3. **Combiner** merges two partials obeying identity and associativity.
+4. **Finisher** wraps immutable outputs when publishing.
+5. **Input** is already deduplicated at the required scope; collectors do not prevent replay.
+6. **Each partial commits once** under the batch/distributed engine protocol.
+7. **Currency, window, and logic version** are part of the grouping key.
 
-### 20.1. `groupingByConcurrent` không tự làm mọi downstream thread-safe
+### 20.1. `groupingByConcurrent` Does Not Make Arbitrary Downstreams Thread-Safe
 
-Collector concurrent có semantics riêng; không dùng một `HashMap<K,LongSummaryStatistics>` dùng chung rồi cho mọi worker gọi `get(...).accept(...)` nếu không có ownership/đồng bộ thích hợp. Khi framework cung cấp collector có hợp đồng thread safety cụ thể, phải theo hợp đồng ấy thay vì tự dựng side-effecting pipeline.
+Concurrent collectors carry specific contracts; never share a plain `HashMap<K,LongSummaryStatistics>` across workers calling `get(...).accept(...)` without proper ownership or synchronization. Rely on the framework's concurrent collector contract rather than building ad-hoc side-effecting pipelines.
 
-### 20.2. Độ chính xác của số thực và thứ tự merge
+### 20.2. Floating-Point Precision and Merge Order
 
-`summingDouble`/`averagingDouble` phụ thuộc độ chính xác floating point, đặc biệt khi các partial khác độ lớn. Với dữ liệu thống kê xấp xỉ, cần test error budget. Với tiền, dùng integer cents/decimal và không trộn currency; với long có nguy cơ overflow, cân nhắc `BigInteger`.
+`summingDouble`/`averagingDouble` depend on floating-point precision, especially when partials vary widely in magnitude. For approximate stats, test within an error budget. For money, use integer cents or `BigDecimal` without mixing currencies; when `long` may overflow, consider `BigInteger`.
 
-### 20.3. Shuffle và skew
+### 20.3. Shuffle and Skew
 
-Khi groupBy trên nhiều máy, tất cả record cùng group key thường phải gặp nhau hoặc được combine phù hợp. Một nhóm cực nóng có thể làm một reducer giữ nhiều state, khiến p99 latency cao dù trung bình CPU toàn cụm thấp. Các chỉ số `records/s`, `shuffle bytes`, `state bytes` và `watermark lag` giúp tìm bottleneck; chúng **không thay thế** phép đối soát COUNT/SUM sau commit.
+When grouping across machines, records sharing a group key meet or combine appropriately. One hot group concentrates state on a single reducer, driving high p99 latency even when average cluster CPU is low. Metrics like `records/s`, `shuffle bytes`, `state bytes`, and `watermark lag` pinpoint bottlenecks; they **do not replace** post-commit COUNT/SUM reconciliation.
 
-## 21. Quan sát, backpressure và lỗi: không đánh đồng metric với kết quả
+## 21. Observability, Backpressure, and Failures: Do Not Equate Metrics with Committed Results
 
-| Metric vận hành | Điều đo | Không thể suy ra |
+| Operational Metric | What It Measures | What Cannot Be Inferred |
 |---|---|---|
-| `source_read_attempts_total` | Số lần nhận record từ nguồn | Số business effect duy nhất |
-| `records_validated_total` | Lượt record qua validation | Tất cả đã commit |
-| `dedup_duplicates_total` | Số duplicate attempts nhận biết | Sai số cuối bằng 0 |
-| `groups_in_memory` | Cardinality state hiện có | Tổng nghiệp vụ đúng |
-| `collector_latency_seconds` | Độ trễ tính toán | Sink đã publish |
-| `sink_commit_failures_total` | Số lỗi commit | Record nào đã mất hoặc trùng |
-| `queue_depth_records` | Số phần tử đợi | Byte RAM chính xác |
-| `outstanding_payload_bytes` | Byte đang in-flight | Total retained heap |
-| `checkpoint_age_seconds` | State checkpoint cũ bao lâu | Output ngoài transaction đã commit |
-| `reconciliation_diff` | Chênh lệch nguồn–kết quả | Nguyên nhân sự cố cụ thể |
+| `source_read_attempts_total` | Times records arrived from source | Unique business effects |
+| `records_validated_total` | Records passing validation | That all committed |
+| `dedup_duplicates_total` | Detected duplicate attempts | Zero final discrepancy |
+| `groups_in_memory` | Current state cardinality | Correct business totals |
+| `collector_latency_seconds` | Computation latency | That sink published |
+| `sink_commit_failures_total` | Commit failure count | Which records were lost or duplicated |
+| `queue_depth_records` | Waiting record count | Exact RAM bytes |
+| `outstanding_payload_bytes` | In-flight bytes | Total retained heap |
+| `checkpoint_age_seconds` | Age of state checkpoint | Whether external non-transactional outputs committed |
+| `reconciliation_diff` | Source-vs-result gap | Specific root cause |
 
-Một dashboard metric báo `count=10000` chưa chắc là số event nghiệp vụ nếu được tăng trước commit hoặc trên mỗi retry. Nếu cần số liệu chính xác, tính từ **committed ledger/result** và dùng metrics để theo dõi xu hướng, SLA, retry và backpressure.
+A dashboard metric showing `count=10000` is not necessarily the business event count if incremented before commit or on retries. Compute authoritative figures from **committed ledgers/results**, and use operational metrics to monitor trends, SLAs, retries, and backpressure.
 
-### 21.1. Quản lý cấp phát
+### 21.1. Managing Allocations
 
-`groupingBy(..., summarizingLong(...))` giữ một `LongSummaryStatistics` cho mỗi group; nếu K group keys lớn, state có thể tăng đáng kể. `Collectors.mapping(...,toList())` còn giữ các phần tử/giá trị theo N record. Chọn thuật toán theo output cần thiết, đo heap/GC và giới hạn số key/state retention; không dùng số bản ghi input để pre-size Map theo group nếu cardinality thực nhỏ hơn nhiều.
+`groupingBy(..., summarizingLong(...))` keeps one `LongSummaryStatistics` per group; if K group keys is huge, state grows significantly. `Collectors.mapping(...,toList())` also retains values for all N records. Pick algorithms fitting required outputs, profile heap/GC, and bound key counts/retention; never pre-size a group Map by raw record count when actual cardinality is much smaller.
 
-### 21.2. Backpressure không phải `ArrayList(initialCapacity)`
+### 21.2. Backpressure Is Not `ArrayList(initialCapacity)`
 
-Trong streaming có tốc độ đến lớn hơn tốc độ commit của sink, pre-size List không tạo giới hạn in-flight. Cần bounded queue, byte budget, pause/poll, số request đang xử lý, retry deadline và durable source replay. **Không ACK nguồn chỉ vì đã cập nhật `LongSummaryStatistics` trong RAM**.
+In streaming when arrival rate exceeds sink commit rate, pre-sizing Lists does not bound in-flight work. Use bounded queues, byte budgets, pause/poll controls, inflight limits, retry deadlines, and durable source replay. **Never ACK the source merely because an in-RAM `LongSummaryStatistics` was updated.**
 
-### 21.3. Khi phép collect thất bại giữa chừng
+### 21.3. When Collection Fails Mid-Way
 
-Nếu một mapper gặp schema sai, `Math.addExact` overflow, hoặc reference join không nhất quán, pipeline cần **STOP/QUARANTINE** theo hợp đồng. Không dùng `catch(Exception) { return 0; }` để biến lỗi tiền thành giao dịch 0 đồng. Nếu partial result chưa commit, không công bố như FINAL; nếu đã có committed prefix, phải giữ đúng progress và retry idempotent.
+If a mapper hits bad schema, `Math.addExact` overflow, or inconsistent reference joins, the pipeline must **STOP/QUARANTINE** per contract. Never write `catch(Exception) { return 0; }` to turn monetary errors into zero-dollar transactions. If partials are uncommitted, never mark `FINAL`; if a committed prefix exists, maintain accurate progress and retry idempotently.
 
-## 22. Kiểm chứng COUNT/SUM/AVG/Stats
+## 22. Verifying COUNT/SUM/AVG/Stats
 
-Trước khi tối ưu hoặc bật parallel, xác định ground truth từ tập event hợp lệ duy nhất. Ví dụ mục 2 có:
+Before optimizing or enabling parallelism, establish ground truth from unique valid events. In Section 2's example:
 
-| Nhóm | Count | Sum | Min | Max | Average dự kiến |
+| Group | Count | Sum | Min | Max | Expected Average |
 |---|---:|---:|---:|---:|---:|
 | BOOK | 2 | 700 | 200 | 500 | 350 |
-| LAPTOP | 1 | 2.500 | 2.500 | 2.500 | 2.500 |
-| PHONE | 3 | 1.400 | -100 | 1.200 | 466,666… |
-| **USD toàn bộ** | **6** | **4.600** | **-100** | **2.500** | **766,666…** |
+| LAPTOP | 1 | 2,500 | 2,500 | 2,500 | 2,500 |
+| PHONE | 3 | 1,400 | -100 | 1,200 | 466.666… |
+| **All USD** | **6** | **4,600** | **-100** | **2,500** | **766.666…** |
 
-### 22.1. Những bất biến nên kiểm tra
+### 22.1. Invariants to Assert
 
-- `count >= 0` và `count == 0` phải phân biệt được empty.
-- Với một group không rỗng, `min <= max` và `min <= observation <= max` cho mọi observation thuộc group.
-- Nếu input đủ, currency đồng nhất và mỗi event chỉ thuộc một group: `SUM(groupCount) == globalCount`, `SUM(groupSum) == globalSum` (có bảo vệ overflow).
-- Trung bình toàn bộ bằng `globalSum/globalCount`, không phải trung bình đều của các group averages.
-- Input replay không tạo business effect trùng.
-- Cùng ID nhưng payload mâu thuẫn không bị dedup âm thầm.
-- Sequential và parallel collector tương đương trong phạm vi số học/semantics đã thỏa.
-- Source immutable không bị sửa khi collect.
-- Một kết quả PROVISIONAL không bị gắn nhãn FINAL nếu có required unit chưa commit hoặc quarantine vượt policy.
+- `count >= 0`, and `count == 0` clearly indicates empty.
+- For any non-empty group, `min <= max` and `min <= observation <= max` for every observation in the group.
+- When input is complete, currency is uniform, and each event belongs to one group: `SUM(groupCount) == globalCount` and `SUM(groupSum) == globalSum` (guarded against overflow).
+- Overall mean equals `globalSum/globalCount`, not the unweighted average of group averages.
+- Input replays create no duplicate business effects.
+- Same ID with conflicting payload is never silently deduplicated.
+- Sequential and parallel collectors agree within agreed numeric/semantic rules.
+- Immutable sources are never modified during collection.
+- A `PROVISIONAL` result is never marked `FINAL` while required units remain uncommitted or quarantine exceeds policy.
 
-### 22.2. Ma trận test biên
+### 22.2. Boundary Test Matrix
 
-| Ca thử | Điều cần khẳng định |
+| Test Case | Assertion |
 |---|---|
-| Stream rỗng | count=0; summary min/max sentinel; custom average Optional empty |
-| Một phần tử | count=1; sum=min=max=value; avg=value |
-| Tất cả số âm | max vẫn âm; không để identity zero thành max giả |
-| Một giá trị 0 | Có observation thật, khác tập rỗng |
-| Mixed positive/negative correction | Count và sum theo hợp đồng correction |
-| `Long.MAX_VALUE + 1` | Collector chuẩn có thể overflow; custom `addExact` báo lỗi |
-| Tích số nguyên vượt `int` | Cast/multiplyExact trước khi sum |
-| NaN/Infinity | Validate hoặc policy rõ, không báo average giả |
-| Duplicate cùng ID/payload | Chỉ một đóng góp sau dedup |
-| Duplicate ID/payload khác | Conflict/STOP |
-| Join một-nhiều | Output rows có thể nhiều hơn input event |
-| Hai currency | Nhóm tách hoặc convert có version |
-| Hai partition có cùng distinct key | Không cộng distinct counts mù |
-| Partial sum/count ở nhiều worker | Merge theo `(sum,count,min,max)` |
-| Một mapper retry sau shuffle | Chỉ một committed attempt |
-| Window early/on-time/late/final | Revision mới thay full-value cũ |
-| Event đến rất muộn | Route theo allowed-lateness policy |
-| Sink commit rồi mất ACK | Retry không cộng thêm effect |
-| Collector xử lý song song | Không race shared mutable state |
-| Nguồn không hoàn chỉnh | Không công bố FINAL chỉ vì count=0 |
+| Empty stream | `count=0`; summary sentinel min/max; custom average `Optional.empty` |
+| Single element | `count=1`; `sum=min=max=value`; `avg=value` |
+| All negative numbers | `max` stays negative; identity zero never masquerades as fake max |
+| Single `0` value | Real observation present, distinct from empty set |
+| Mixed positive/negative corrections | Count and sum follow correction contract |
+| `Long.MAX_VALUE + 1` | Standard collector overflows; custom `addExact` throws |
+| Integer product exceeding `int` | Cast/`multiplyExact` prior to summing |
+| `NaN`/Infinity | Validated or handled per policy, never producing fake averages |
+| Duplicate same ID/payload | Single contribution after dedup |
+| Duplicate ID/differing payload | Conflict/STOP |
+| One-to-many join | Output rows can exceed input events |
+| Multiple currencies | Separate groups or versioned conversion |
+| Two partitions sharing distinct keys | Never blindly sum local distinct counts |
+| Partial sum/count across workers | Merge via `(sum,count,min,max)` |
+| Mapper retry after shuffle | Only one committed attempt counted |
+| Early/on-time/late/final windows | Newer full-value revision supersedes older |
+| Very late event | Routed per allowed-lateness policy |
+| Sink commit then lost ACK | Retry adds no extra effect |
+| Parallel collector execution | No races on shared mutable state |
+| Incomplete source | Never marked `FINAL` merely because `count=0` |
 
-### 22.3. Một ví dụ kiểm thử tràn số
+### 22.3. Overflow Test Example
 
 ```java
 try {
@@ -1367,104 +1367,104 @@ try {
 }
 ```
 
-Test này phát hiện rằng miền dữ liệu không phù hợp với `long`; không chứng minh collector chuẩn sẽ tự báo lỗi. Nếu toán học yêu cầu sum lớn, chuyển sang `BigInteger` với contract output phù hợp.
+This test confirms `long` cannot hold the range; it does not mean built-in collectors throw automatically. If sums mathematically require wider precision, switch to `BigInteger` with a matching output contract.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Mistakes
 
-1. **Đếm trước dedup rồi gọi là số event duy nhất.** Retry làm tăng số.
-2. **Đếm sau join và gọi là số giao dịch nguồn.** Join fanout làm tăng cardinality.
-3. **Coi `counting()` biết điều kiện nghiệp vụ.** Collector chỉ đếm các phần tử đến nó.
-4. **Nhầm `Stream.count()` với số lần `peek` chạy.** Engine có thể không duyệt nguồn.
-5. **Dùng `summingInt` khi miền sum vượt `int`.** Overflow có thể âm thầm xảy ra.
-6. **Nghĩ `summingLong` tự dùng `Math.addExact`.** Nó không phải collector checked-sum.
-7. **Nhân hai số `int` rồi mới chuyển kết quả sang `long`.** Overflow đã xảy ra trước cast.
-8. **Cộng USD với VND.** Sai đơn vị dù phép cộng số học hợp lệ.
-9. **Dùng `double` tính tiền mà không có precision policy.** Sai số nhị phân và rounding.
-10. **Lấy trung bình của các trung bình nhóm.** Sai khi số lượng/weight khác nhau.
-11. **Chia cho 0 ở nhóm rỗng.** `averagingLong` trả 0.0 nhưng business mean có thể không tồn tại.
-12. **Công bố `Long.MAX_VALUE` làm min khi empty.** Quên sentinel của `LongSummaryStatistics`.
-13. **Coi `summarizingLong` có sẵn median/variance/p95.** Nó không cung cấp các phép ấy.
-14. **Trả thẳng mutable `LongSummaryStatistics` làm dữ liệu FINAL.** Caller có thể mutate.
-15. **Để key classifier null.** `groupingBy` không chấp nhận null classifier key.
-16. **Dùng `groupingBy` theo category nhưng bỏ currency/window/version.** Gộp sai phạm vi.
-17. **Quên sự khác biệt giữa `filter` trước grouping và downstream `filtering`.** Mất zero group.
-18. **Materialize `List<Long>` cho mỗi nhóm khi chỉ cần sum/count.** Tăng state/GC.
-19. **Khai báo custom mutable collector là `CONCURRENT` không an toàn.** Data race.
-20. **Khai báo `IDENTITY_FINISH` khi finisher chuyển sang immutable record.** Sai contract collector.
-21. **Chỉ tính avg trong partial rồi merge averages.** Không giữ trọng số count.
-22. **Cộng distinct count từng partition có key giao nhau.** Đếm trùng.
-23. **Giữ HashSet dedup RAM vô hạn cho streaming.** Không có TTL/checkpoint/memory budget.
-24. **Dùng zero bucket khi nguồn thực tế đang mất kết nối.** Biến missing thành 0 giả.
-25. **Dùng global `HashMap` mutable trong parallel Stream.** Có race và kết quả khó đoán.
-26. **Tin rằng associative sum đủ để chống mapper retry.** Cần commit marker/idempotency.
-27. **Cộng mọi UPSERT revision thành tổng doanh thu.** Nhân số liệu window.
-28. **Tăng throughput bằng bỏ validation/overflow check.** Làm số liệu sai nhanh hơn.
-29. **Dùng metrics `processed_total` thay ledger đã commit.** Attempt và effect khác nhau.
-30. **Chỉ test 3 record thuận lợi.** Không thấy empty, overflow, conflict, skew, latency hoặc replay.
+1. **Counting before deduplication and calling it unique events.** Retries inflate numbers.
+2. **Counting after joins and calling it source transactions.** Join fanout inflates cardinality.
+3. **Assuming `counting()` knows business eligibility.** It counts whatever reaches it.
+4. **Confusing `Stream.count()` with `peek` execution counts.** The engine may skip traversing elements.
+5. **Using `summingInt` when sums exceed `int`.** Silent overflow occurs.
+6. **Assuming `summingLong` calls `Math.addExact`.** It is not overflow-checked.
+7. **Multiplying two `int`s before casting to `long`.** Overflow already occurred before the cast.
+8. **Summing USD and VND.** Unit error despite valid arithmetic.
+9. **Using `double` for money without a precision policy.** Binary representation and rounding errors.
+10. **Averaging group averages.** Wrong when group sizes/weights differ.
+11. **Dividing by zero on empty groups.** `averagingLong` returns `0.0` even when business mean does not exist.
+12. **Publishing `Long.MAX_VALUE` as min on empty sets.** Forgetting `LongSummaryStatistics` sentinels.
+13. **Expecting `summarizingLong` to compute median/variance/p95.** It provides none of these.
+14. **Returning mutable `LongSummaryStatistics` directly as `FINAL` data.** Callers can mutate it.
+15. **Letting the classifier return `null`.** `groupingBy` rejects null classifier keys.
+16. **Grouping by category while omitting currency/window/version.** Merges incompatible scopes.
+17. **Forgetting the difference between pre-grouping `filter` and downstream `filtering`.** Loses zero-count groups.
+18. **Materializing `List<Long>` per group when only sum/count is needed.** Wastes state/GC.
+19. **Marking an unsafe custom mutable collector `CONCURRENT`.** Causes data races.
+20. **Marking `IDENTITY_FINISH` when the finisher converts to an immutable record.** Breaks collector contract.
+21. **Computing averages inside partials and merging averages.** Loses count weights.
+22. **Summing per-partition distinct counts across overlapping keys.** Overcounts.
+23. **Keeping unbounded in-RAM dedup `HashSet`s in streaming.** Missing TTL/checkpoint/memory budget.
+24. **Emitting zero buckets when the source is disconnected.** Turns missing data into fake `0`s.
+25. **Mutating a global `HashMap` in a parallel Stream.** Races and unpredictable output.
+26. **Assuming associative addition prevents mapper retry duplicates.** Requires commit markers/idempotency.
+27. **Summing all `UPSERT` revisions as revenue.** Multiplies window figures.
+28. **Increasing throughput by removing validation/overflow checks.** Produces wrong numbers faster.
+29. **Using operational `processed_total` metrics instead of committed ledgers.** Attempts differ from effects.
+30. **Testing only 3 happy-path records.** Misses empty, overflow, conflict, skew, latency, and replay cases.
 
-## 24. Bài tập vận dụng
+## 24. Practice Exercises
 
-**Bài 1 — Đơn vị đếm.** Từ dữ liệu 8 lượt ở mục 2, giải thích vì sao `source.count=8`, business attempts=7 và unique business events=6.
+**Exercise 1 — Counting unit.** Using Section 2's 8-delivery dataset, explain why `source.count=8`, business attempts=7, and unique business events=6.
 
-**Bài 2 — `counting()`.** Viết `groupingBy(category,counting())` sau dedup và cho biết count PHONE, BOOK, LAPTOP.
+**Exercise 2 — `counting()`.** Write `groupingBy(category,counting())` after deduplication and give counts for `PHONE`, `BOOK`, and `LAPTOP`.
 
-**Bài 3 — `count()` và `peek`.** Cho một `List` có kích thước biết trước, gọi `peek(log).count()`. Vì sao không thể xem số log là số phần tử đã được xử lý nghiệp vụ?
+**Exercise 3 — `count()` and `peek`.** On a sized `List`, call `peek(log).count()`. Why can `log` invocations not serve as the count of business-processed elements?
 
-**Bài 4 — Distinct.** Phân biệt `distinct()` trên event ID và `distinct()` trên order ID khi có correction/revision. Chọn khóa phù hợp để tránh mất event hợp lệ.
+**Exercise 4 — Distinct.** Contrast `distinct()` on event ID vs. `distinct()` on order ID when corrections/revisions exist. Pick the right key to avoid dropping valid events.
 
-**Bài 5 — Tính tổng.** Viết `summingLong(Event::amountCents)` và đối chiếu 4.600 cent, sau đó viết `mapToLong().reduce(0L,Math::addExact)`.
+**Exercise 5 — Summing.** Write `summingLong(Event::amountCents)` and reconcile 4,600 cents, then write `mapToLong().reduce(0L,Math::addExact)`.
 
-**Bài 6 — Overflow `int`.** Một record có `quantity` và `unitPriceCents` kiểu `int`, tích toán học vượt `int`. Trình bày vì sao ép kiểu sau phép nhân là quá muộn.
+**Exercise 6 — `int` overflow.** A record has `int` fields `quantity` and `unitPriceCents` whose mathematical product exceeds `int`. Show why casting after multiplication is too late.
 
-**Bài 7 — Nhiều currency.** Thêm một record EUR/PHONE +1.000 cent. Vì sao không được lấy tổng 5.600 cent và gọi là USD? Thiết kế `GroupKey(currency,category)`.
+**Exercise 7 — Multiple currencies.** Add a record `EUR/PHONE +1,000` cents. Why is summing to `5,600` cents and calling it USD wrong? Design `GroupKey(currency,category)`.
 
-**Bài 8 — Trung bình.** Tính trung bình BOOK, PHONE, LAPTOP và trung bình của sáu event. Vì sao trung bình đều ba group average không phải global average?
+**Exercise 8 — Averages.** Compute category means for `BOOK`, `PHONE`, `LAPTOP`, and the mean across all six events. Why does the unweighted average of the three category means differ from the global mean?
 
-**Bài 9 — Empty.** Chạy `averagingLong` và `summarizingLong` trên Stream rỗng. Đọc count, sum, average, min, max và đề xuất cách biểu diễn NO_DATA.
+**Exercise 9 — Empty.** Run `averagingLong` and `summarizingLong` on an empty Stream. Inspect count, sum, average, min, and max, and propose how to represent `NO_DATA`.
 
-**Bài 10 — Precision.** Vì sao `averagingLong` trả `Double` có thể không đủ cho trung bình tiền chính xác? Viết `BigDecimal.divide` với một rounding mode đã được phê duyệt.
+**Exercise 10 — Precision.** Why is `averagingLong` returning `Double` insufficient for exact monetary averages? Write `BigDecimal.divide` with an approved rounding mode.
 
-**Bài 11 — Negative correction.** Giá trị PHONE gồm +1200, +300, -100. Min có phải lỗi vì âm không? Đặt lại tên thống kê nếu muốn “số tiền SALE gốc nhỏ nhất”.
+**Exercise 11 — Negative correction.** `PHONE` values are `+1200`, `+300`, `-100`. Is the negative min an error? Rename the statistic if the goal is "smallest original `SALE` amount."
 
-**Bài 12 — `summarizingLong`.** Viết `groupingBy(category,summarizingLong(...))` và trích count, sum, min, max, avg của BOOK.
+**Exercise 12 — `summarizingLong`.** Write `groupingBy(category,summarizingLong(...))` and extract count, sum, min, max, and avg for `BOOK`.
 
-**Bài 13 — Immutable result.** Vì sao không nên công bố `LongSummaryStatistics` mutable? Dùng `collectingAndThen` chuyển nó thành một record bất biến.
+**Exercise 13 — Immutable result.** Why should mutable `LongSummaryStatistics` not be published directly? Use `collectingAndThen` to wrap it in an immutable record.
 
-**Bài 14 — Downstream filtering.** Tạo một nhóm chỉ có correction âm. So `filter` trước `groupingBy` với `Collectors.filtering` bên trong `groupingBy` và giải thích zero vs absent.
+**Exercise 14 — Downstream filtering.** Create a group containing only a negative correction. Compare pre-grouping `filter` with downstream `Collectors.filtering` inside `groupingBy`, explaining zero vs. absent.
 
-**Bài 15 — Tee.** Dùng `Collectors.teeing(counting(),summingLong(...),merger)` để tạo record `CountAndTotal`. Khi nào `summarizingLong` đơn giản hơn?
+**Exercise 15 — Tee.** Use `Collectors.teeing(counting(),summingLong(...),merger)` to produce `CountAndTotal`. When is `summarizingLong` simpler?
 
-**Bài 16 — Collector custom.** Giải thích vai trò supplier, accumulator, combiner và finisher của `exactStatistics()`. Vì sao không được thêm `CONCURRENT`?
+**Exercise 16 — Custom collector.** Explain the roles of `supplier`, `accumulator`, `combiner`, and `finisher` in `exactStatistics()`. Why must `CONCURRENT` not be added?
 
-**Bài 17 — Code chạy được.** Chạy `CollectorStatisticsDemo` và xác minh BOOK, LAPTOP, PHONE, totalAverageCents=766.67, sourceUnchanged=true.
+**Exercise 17 — Runnable code.** Run `CollectorStatisticsDemo` and verify `BOOK`, `LAPTOP`, `PHONE`, `totalAverageCents=766.67`, and `sourceUnchanged=true`.
 
-**Bài 18 — Replay.** Thêm ba bản sao của E-03 với cùng ID/payload. Collector stats sau dedup có được thay đổi không? Read attempts thì sao?
+**Exercise 18 — Replay.** Add three more copies of `E-03` with identical ID and payload. Should post-dedup collector stats change? What about read attempts?
 
-**Bài 19 — Conflict.** Thay amount của bản E-03 gửi lại thành 301. Giải thích exception tại dedup và vì sao không được âm thầm chọn first/last.
+**Exercise 19 — Conflict.** Change the redelivered `E-03`'s amount to `301`. Explain the deduplication exception and why silently picking first/last is forbidden.
 
-**Bài 20 — Parallel.** So `byCategory(unique.stream())` với `byCategory(unique.parallelStream())`. Viết test cho cùng kết quả khi không overflow và nêu ngoại lệ của partial overflow.
+**Exercise 20 — Parallelism.** Compare `byCategory(unique.stream())` with `byCategory(unique.parallelStream())`. Write a test verifying identical results without overflow and describe the partial-overflow caveat.
 
-**Bài 21 — BigInteger.** Tạo các giá trị mà partial `long` có thể overflow dù tổng cuối nằm trong phạm vi. Thiết kế accumulator `BigInteger` để cho kết quả độc lập thứ tự gộp.
+**Exercise 21 — BigInteger.** Construct inputs where partial `long` sums overflow even though the final sum fits in `long`. Design a `BigInteger` accumulator yielding results independent of merge order.
 
-**Bài 22 — Median/variance.** Vì sao `LongSummaryStatistics` không trả variance hoặc median? Giải thích bộ state Welford và sự khác nhau giữa population/sample variance.
+**Exercise 22 — Median/variance.** Why does `LongSummaryStatistics` omit variance and median? Explain Welford's state tuple and the difference between population and sample variance.
 
-**Bài 23 — Percentile.** Hai worker có p95 riêng khác nhau. Vì sao trung bình hai p95 không là p95 toàn cụm? Đề xuất histogram/sketch hoặc giữ dữ liệu exact theo yêu cầu.
+**Exercise 23 — Percentiles.** Two workers compute different local p95s. Why is the average of both p95s not the cluster-wide p95? Suggest histograms, sketches, or retaining exact values as needed.
 
-**Bài 24 — Batch.** Một task ghi partial count/sum rồi crash trước ACK, retry sinh partial trùng. Hệ cần attempt ID, manifest hoặc commit marker gì để tổng cuối đúng?
+**Exercise 24 — Batch.** A task writes partial count/sum, crashes before ACK, and retries producing a duplicate partial. What attempt IDs, manifests, or commit markers keep the final total right?
 
-**Bài 25 — Distributed distinct.** Partition A thấy {C1,C2}, partition B thấy {C2,C3}. Tính distinct global và nêu vì sao không cộng hai distinct count.
+**Exercise 25 — Distributed distinct.** Partition A sees `{C1,C2}` and partition B sees `{C2,C3}`. Compute global distinct count and explain why adding local distinct counts fails.
 
-**Bài 26 — Window.** Một cửa sổ phát EARLY sum=300, ON_TIME sum=450, FINAL sum=500. Khi downstream nhận full-value upsert, giá trị hiện hành là bao nhiêu?
+**Exercise 26 — Window.** A window emits `EARLY sum=300`, `ON_TIME sum=450`, and `FINAL sum=500`. When downstream consumes full-value upserts, what is the current value?
 
-**Bài 27 — Late event.** Event hợp lệ đến sau watermark FINAL. Có thể tự cộng lại vào result cũ không? Thiết kế side-output/backfill revision theo policy.
+**Exercise 27 — Late event.** A valid event arrives after the `FINAL` watermark. Can it simply be added onto the old result? Design a side-output/backfill revision per policy.
 
-**Bài 28 — Memory.** Một job grouping theo 2 triệu customer ID tạo 2 triệu statistics objects. Đề xuất phân vùng, retention, spill hoặc state backend; phân biệt RAM theo group và RAM theo dedup ID.
+**Exercise 28 — Memory.** A job grouping by 2 million customer IDs creates 2 million statistics objects. Propose partitioning, retention, spill, or a state backend; distinguish per-group RAM from dedup-ID RAM.
 
-**Bài 29 — Quality gate.** 2% record chưa parse được và đang trong quarantine. Có được publish FINAL chỉ vì aggregate trong RAM đã tính xong không? Nêu metadata cần công bố nếu cho PROVISIONAL.
+**Exercise 29 — Quality gate.** 2% of records failed parsing and sit in quarantine. Can `FINAL` be published just because in-RAM aggregates finished? List metadata needed if `PROVISIONAL` is permitted.
 
-**Bài 30 — Comprehensive test.** Viết bộ test empty, duplicate, conflict, negative correction, overflow, nhiều currency, parallel, restart và input out-of-order; nêu bất biến count/sum/min/max/avg theo từng group.
+**Exercise 30 — Comprehensive test.** Write tests covering empty, duplicate, conflict, negative correction, overflow, multi-currency, parallel, restart, and out-of-order inputs; assert per-group count/sum/min/max/avg invariants.
 
-### Gợi ý bài 8
+### Hint for Exercise 8
 
 ```text
 PHONE  : count=3, sum=1400, average=466.666...
@@ -1472,28 +1472,28 @@ BOOK   : count=2, sum=700,  average=350
 LAPTOP : count=1, sum=2500, average=2500
 
 Global count=6, global sum=4600
-Global average=4600/6=766.666... cent/event
+Global average=4600/6=766.666... cents/event
 
-Trung bình của ba group average:
+Average of the three group averages:
 (466.666...+350+2500)/3=1105.555...
-=> Không bằng global average.
+=> Does not equal global average.
 ```
 
-### Gợi ý bài 25
+### Hint for Exercise 25
 
 ```text
 Distinct(A) = 2
 Distinct(B) = 2
-SUM(partialDistinctCounts) = 4    // Sai
+SUM(partialDistinctCounts) = 4    // Wrong
 
 UNION({C1,C2}, {C2,C3}) = {C1,C2,C3}
-Distinct(global) = 3              // Đúng
+Distinct(global) = 3              // Right
 ```
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Collector tính thống kê trên tập dữ liệu đã được đưa đến nó, không tự xác định tính đúng của nghiệp vụ.** `counting` đếm phần tử, `summingInt/Long/Double` cộng các giá trị theo kiểu số, `averaging*` tính trung bình trả `Double`, còn `summarizing*` gộp count/sum/min/max/average vào một accumulator. Đặc biệt, phải chọn đúng **đơn vị đếm, khóa nhóm, currency, tập event sau dedup và chính sách correction** trước khi tin các kết quả.
+**A Collector computes statistics over whatever dataset reaches it; it does not determine business validity by itself.** `counting` counts elements, `summingInt/Long/Double` sums according to numeric type, `averaging*` returns a `Double` mean, and `summarizing*` combines count/sum/min/max/average in one accumulator. Above all, define the **counting unit, grouping keys, currency, post-dedup event set, and correction policy** before trusting the numbers.
 
-Trung bình nhiều nhóm phải được tính từ **tổng các sum và tổng các count**; không cộng hay lấy trung bình đều các average khi group size khác nhau. Với dữ liệu rỗng, không biến các sentinel min/max hay average=0.0 thành khẳng định “đã có số liệu 0”. Với tiền, quản lý overflow, decimal precision và rounding; với variance/quantile/distinct, sử dụng state và thuật toán riêng.
+Multi-group averages must come from **summing sums and summing counts**; never sum or unweighted-average group means when group sizes differ. For empty inputs, never mistake sentinel min/max or `average=0.0` for "verified zero observations." For money, manage overflow, decimal precision, and rounding; for variance, quantiles, and distinct counts, use dedicated state and algorithms.
 
-Trong **DATA_PROCESSING**, các phép thống kê còn gắn với **batch work unit, streaming window, keyed state, watermark, retry, checkpoint, xử lý phân tán và publication**. Collector có combiner đúng chỉ bảo đảm cách merge state trong một lượt xử lý; nó **không tự bảo đảm exactly-once effect** sau crash hoặc giữa hai sink. Hãy giữ identity/version, kiểm soát memory/backpressure, kiểm chứng count/sum/min/max/avg theo nhóm và chỉ công bố snapshot khi đủ nguồn, qua quality gate và commit bền vững. **Thống kê đáng tin cậy là kết quả của tập dữ liệu đúng, phép gộp đúng và ranh giới commit đúng — không chỉ của một lời gọi `collect` ngắn gọn.**
+In **`DATA_PROCESSING`**, statistics also tie into **batch work units, streaming windows, keyed state, watermarks, retries, checkpoints, distributed execution, and publication**. A Collector with a valid combiner guarantees only how state merges within one pass; it **does not guarantee exactly-once effects** across crashes or multiple sinks. Maintain identities and versions, bound memory and backpressure, reconcile per-group count/sum/min/max/avg, and publish snapshots only after full source coverage, quality gates, and durable commits. **Trustworthy statistics come from the right dataset, the right merge, and the right commit boundary—not merely a concise `collect` call.**

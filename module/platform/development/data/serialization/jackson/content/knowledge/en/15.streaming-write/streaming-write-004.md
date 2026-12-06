@@ -1,14 +1,14 @@
-# Ghi chuỗi và dữ liệu nhị phân với quy tắc thoát phù hợp
+# Writing Strings and Binary Data with Proper Escaping Rules
 
-Khi ghi JSON bằng Jackson Streaming API, ứng dụng thường làm việc trực tiếp với `JsonGenerator`. Generator phát tên field, string, number, boolean, null, object và array theo đúng cấu trúc JSON. Với chuỗi, nó tự xử lý dấu nháy kép, dấu gạch chéo ngược và các ký tự điều khiển cần escape. Với dữ liệu nhị phân như ảnh, file hoặc chữ ký số, JSON không có kiểu binary riêng; ứng dụng thường mã hóa byte thành Base64 rồi ghi thành một JSON string.
+When writing JSON with the Jackson Streaming API, applications usually work directly with `JsonGenerator`. The generator emits field names, strings, numbers, booleans, nulls, objects, and arrays according to valid JSON structure. For strings, it automatically handles double quotes, backslashes, and control characters that require escaping. For binary data such as images, files, or digital signatures, JSON has no dedicated binary type; applications typically encode bytes as Base64 and write the result as a JSON string.
 
-Điều quan trọng là chọn đúng API theo loại dữ liệu. `writeString()` dành cho nội dung văn bản và tự escape theo quy tắc JSON; `writeBinary()` dành cho byte và mã hóa Base64; `writeRaw()` bỏ qua cơ chế escape và có thể phá hỏng JSON nếu dùng sai. Khi ghi ra stream, cần thống nhất UTF-8, quản lý vòng đời stream và cân nhắc kích thước payload.
+The key is choosing the right API for the data type. `writeString()` is for text content and automatically escapes according to JSON rules; `writeBinary()` is for bytes and Base64-encodes them; `writeRaw()` bypasses escaping and can corrupt JSON if misused. When writing to a stream, align on UTF-8, manage the stream lifecycle, and consider payload size.
 
-## 1. JsonGenerator trong luồng ghi JSON
+## 1. JsonGenerator in the JSON Writing Flow
 
-`JsonGenerator` thuộc module `jackson-core`. Nó cung cấp API streaming để ghi JSON từng token mà không cần tạo toàn bộ object tree hoặc ghép chuỗi thủ công.
+`JsonGenerator` belongs to the `jackson-core` module. It provides a streaming API to write JSON token by token without building an entire object tree or manually concatenating strings.
 
-Ví dụ JSON cần ghi:
+Example JSON to write:
 
 ```json
 {
@@ -18,7 +18,7 @@ Ví dụ JSON cần ghi:
 }
 ```
 
-Có thể phát dữ liệu theo từng bước:
+The data can be emitted step by step:
 
 ```java
 JsonFactory factory = new JsonFactory();
@@ -34,19 +34,19 @@ try (JsonGenerator generator = factory.createGenerator(outputStream)) {
 }
 ```
 
-Các lệnh tương ứng với cấu trúc:
+The commands correspond to the structure:
 
-- `writeStartObject()`: bắt đầu JSON object.
-- `writeStringField(name, value)`: ghi tên field và string value.
-- `writeBooleanField(name, value)`: ghi boolean.
-- `writeNumberField(name, value)`: ghi number.
-- `writeEndObject()`: kết thúc object.
+- `writeStartObject()`: starts a JSON object.
+- `writeStringField(name, value)`: writes a field name and a string value.
+- `writeBooleanField(name, value)`: writes a boolean.
+- `writeNumberField(name, value)`: writes a number.
+- `writeEndObject()`: ends the object.
 
-Generator tự quản lý dấu ngoặc, dấu phẩy, dấu hai chấm và escaping của field name/value. Nhờ vậy, code không phải tự ghép ký tự JSON.
+The generator automatically manages brackets, commas, colons, and escaping of field names/values. Consequently, code does not have to concatenate JSON characters manually.
 
-### 1.1. Tạo generator cho UTF-8 OutputStream
+### 1.1. Creating a generator for a UTF-8 OutputStream
 
-Nếu đích là file, socket hoặc HTTP response body dạng byte, có thể tạo generator trực tiếp trên `OutputStream`:
+If the target is a file, socket, or byte-oriented HTTP response body, you can create a generator directly on an `OutputStream`:
 
 ```java
 JsonFactory factory = new JsonFactory();
@@ -55,18 +55,18 @@ try (OutputStream output = Files.newOutputStream(Path.of("message.json"));
      JsonGenerator generator = factory.createGenerator(output, JsonEncoding.UTF8)) {
 
     generator.writeStartObject();
-    generator.writeStringField("message", "Xin chào");
+    generator.writeStringField("message", "Hello");
     generator.writeEndObject();
 }
 ```
 
-Khi truyền `JsonEncoding.UTF8`, encoding đầu ra được chỉ rõ. Đây là lựa chọn phù hợp với JSON trao đổi giữa các hệ thống.
+Passing `JsonEncoding.UTF8` makes the output encoding explicit. This is the appropriate choice for JSON exchanged between systems.
 
-Nếu tạo generator từ `Writer`, dữ liệu đã ở dạng ký tự; việc mã hóa thành byte do `Writer` và stream bên dưới quyết định. Hãy tránh dựa vào charset mặc định của máy.
+If you create a generator from a `Writer`, the data is already in character form; encoding into bytes is decided by the `Writer` and underlying stream. Avoid relying on the machine's default charset.
 
-### 1.2. Generator từ ObjectMapper
+### 1.2. Generator from ObjectMapper
 
-Khi ứng dụng đã có `ObjectMapper`, có thể lấy factory dùng chung:
+When the application already has an `ObjectMapper`, you can obtain its shared factory:
 
 ```java
 JsonFactory factory = mapper.getFactory();
@@ -78,41 +78,41 @@ try (JsonGenerator generator = factory.createGenerator(outputStream)) {
 }
 ```
 
-Cách này giữ các cấu hình liên quan đến factory mà mapper đang dùng. Nếu cần cấu hình escaping hoặc output riêng cho một luồng, có thể đặt cấu hình trên generator được tạo ra.
+This preserves the factory-related configuration used by the mapper. If custom escaping or output configuration is needed for a single stream, you can configure it on the created generator.
 
-## 2. Ghi chuỗi bằng writeString()
+## 2. Writing Strings with writeString()
 
-Dùng `writeString()` khi giá trị Java là văn bản:
+Use `writeString()` when the Java value is text:
 
 ```java
 generator.writeString("Jackson streaming");
 ```
 
-Nếu đang ghi field trong object:
+When writing a field inside an object:
 
 ```java
 generator.writeStringField("description", "Jackson streaming");
 ```
 
-Generator tự thêm dấu nháy JSON và escape các ký tự đặc biệt. Không truyền sẵn dấu nháy bao quanh chuỗi; nếu làm vậy, dấu nháy đó sẽ trở thành nội dung của giá trị và tiếp tục được escape.
+The generator automatically adds JSON quotes and escapes special characters. Do not pass surrounding quotes inside the string; if you do, those quotes become part of the value's content and will be escaped.
 
-Ví dụ:
+Example:
 
 ```java
-generator.writeString("An nói: \"Xin chào\".");
+generator.writeString("An said: \"Hello\".");
 ```
 
-JSON đầu ra hợp lệ:
+Valid JSON output:
 
 ```json
-"An nói: \"Xin chào\"."
+"An said: \"Hello\"."
 ```
 
-Chuỗi Java chứa dấu nháy kép thật; trong JSON, dấu nháy bên trong được biểu diễn bằng `\"`.
+The Java string contains real double-quote characters; in JSON, the inner quotes are represented as `\"`.
 
-### 2.1. Ghi chuỗi từ char[]
+### 2.1. Writing strings from char[]
 
-Khi dữ liệu đang nằm trong một mảng ký tự, có thể ghi trực tiếp một đoạn:
+When data is already in a character array, you can write a slice directly:
 
 ```java
 char[] text = "Hello Jackson".toCharArray();
@@ -120,31 +120,31 @@ char[] text = "Hello Jackson".toCharArray();
 generator.writeString(text, 0, text.length);
 ```
 
-Các tham số là mảng ký tự, offset bắt đầu và độ dài cần ghi. Generator vẫn áp dụng quy tắc escape JSON như khi ghi từ `String`.
+The parameters are the character array, start offset, and length to write. The generator still applies JSON escaping rules just as when writing from a `String`.
 
-Cách này hữu ích khi ứng dụng đang xử lý buffer ký tự và muốn tránh tạo thêm một chuỗi trung gian.
+This approach is useful when the application is processing a character buffer and wants to avoid allocating an intermediate string.
 
-### 2.2. Ghi tên field và giá trị tách rời
+### 2.2. Writing field name and value separately
 
-Ngoài các helper như `writeStringField()`, có thể điều khiển từng token:
+Beyond helpers like `writeStringField()`, you can control individual tokens:
 
 ```java
 generator.writeFieldName("displayName");
 generator.writeString("Nguyen An");
 ```
 
-Cách này cần thiết khi field name hoặc value được quyết định động. Generator sẽ kiểm tra trạng thái cấu trúc để bảo đảm thứ tự token hợp lệ, ví dụ field name chỉ được ghi trong object.
+This is necessary when the field name or value is determined dynamically. The generator checks structural state to ensure valid token order—for instance, a field name can only be written inside an object.
 
-### 2.3. Xử lý Java null
+### 2.3. Handling Java null
 
-Java `null` và chuỗi văn bản `"null"` là hai giá trị khác nhau:
+Java `null` and the text string `"null"` are two different values:
 
 ```java
 generator.writeString("null"); // JSON string: "null"
 generator.writeNull();        // JSON null: null
 ```
 
-Khi biến Java có thể null, hãy rẽ nhánh tường minh:
+When a Java variable may be null, branch explicitly:
 
 ```java
 if (displayName == null) {
@@ -154,71 +154,71 @@ if (displayName == null) {
 }
 ```
 
-Không dùng `String.valueOf(value)` nếu muốn giữ JSON null. `String.valueOf(null)` tạo chuỗi ký tự `"null"`, khiến JSON đầu ra khác ý nghĩa.
+Do not use `String.valueOf(value)` if you want to preserve JSON null. `String.valueOf(null)` produces the character string `"null"`, changing the meaning of the output JSON.
 
-## 3. Vì sao JSON cần escape chuỗi?
+## 3. Why Does JSON Need String Escaping?
 
-JSON string bắt đầu và kết thúc bằng dấu nháy kép. Một số ký tự không thể xuất hiện trực tiếp trong string theo cú pháp JSON và phải được biểu diễn bằng escape sequence.
+A JSON string begins and ends with double quotes. Certain characters cannot appear literally inside a string under JSON syntax and must be represented as escape sequences.
 
-Các trường hợp quan trọng:
+Important cases:
 
-| Ký tự/nội dung | Cách biểu diễn trong JSON string |
+| Character/content | Representation in a JSON string |
 |---|---|
-| Dấu nháy kép `"` | `\"` |
+| Double quote `"` | `\"` |
 | Backslash `\` | `\\` |
-| Xuống dòng | `\n` |
+| Newline | `\n` |
 | Carriage return | `\r` |
 | Tab | `\t` |
 | Backspace | `\b` |
 | Form feed | `\f` |
-| Ký tự điều khiển U+0000 đến U+001F | Escape dạng ngắn nếu có hoặc `\u00XX` |
+| Control characters U+0000 to U+001F | Short escape if available or `\u00XX` |
 
-Ví dụ Java string chứa dấu nháy, backslash và newline:
+Example of a Java string containing quotes, a backslash, and a newline:
 
 ```java
-String message = "Dòng 1: \"Hello\"\\server\nDòng 2";
+String message = "Line 1: \"Hello\"\\server\nLine 2";
 
 generator.writeStringField("message", message);
 ```
 
-JSON tương ứng có thể được hiển thị như sau:
+The corresponding JSON can be represented as:
 
 ```json
 {
-  "message": "Dòng 1: \"Hello\"\\server\nDòng 2"
+  "message": "Line 1: \"Hello\"\\server\nLine 2"
 }
 ```
 
-Trong JSON, ký tự xuống dòng thực tế trong string được biểu diễn bằng hai ký tự escape `\n`, không phải một line break thô nằm giữa dấu nháy.
+In JSON, an actual newline character inside a string is represented by the two escape characters `\n`, not a raw line break inside the quotes.
 
-### 3.1. Những ký tự không bắt buộc phải escape
+### 3.1. Characters that do not require escaping
 
-Theo JSON, các ký tự Unicode hợp lệ ngoài nhóm ký tự điều khiển có thể được ghi trực tiếp. Ví dụ tiếng Việt:
+In JSON, valid Unicode characters outside the control-character range can be written directly. For example, Vietnamese text:
 
 ```java
 generator.writeString("Xin chào Việt Nam");
 ```
 
-Có thể được ghi trực tiếp dưới dạng Unicode trong JSON UTF-8. Không bắt buộc mọi ký tự ngoài ASCII phải chuyển thành `\uXXXX`.
+can be written directly as Unicode in UTF-8 JSON. It is not mandatory to convert every non-ASCII character into `\uXXXX`.
 
-Một số hệ thống chọn escape thêm Unicode để tương thích với consumer cũ hoặc để đáp ứng quy tắc tích hợp riêng. Đó là quyết định biểu diễn, không phải yêu cầu chung của JSON.
+Some systems choose to escape additional Unicode characters for compatibility with legacy consumers or to meet specific integration rules. That is a representation choice, not a general requirement of JSON.
 
-### 3.2. Escape trong JSON khác escape ở HTML, URL và SQL
+### 3.2. Escaping in JSON differs from HTML, URL, and SQL escaping
 
-Mỗi ngữ cảnh có quy tắc riêng:
+Each context has its own rules:
 
-- JSON escaping bảo vệ cú pháp JSON.
-- HTML escaping bảo vệ ngữ cảnh HTML.
-- URL encoding mã hóa thành phần URL.
-- SQL parameterization/escaping xử lý dữ liệu trong câu truy vấn SQL.
+- JSON escaping protects JSON syntax.
+- HTML escaping protects HTML contexts.
+- URL encoding encodes URL components.
+- SQL parameterization/escaping handles data in SQL queries.
 
-Không dùng JSON escaping như một cơ chế bảo vệ tổng quát khi nhúng dữ liệu vào HTML hoặc SQL. Hãy encode theo đúng ngữ cảnh tiêu thụ và ưu tiên API an toàn như prepared statement.
+Do not use JSON escaping as a general protection mechanism when embedding data into HTML or SQL. Encode for the consuming context and prefer safe APIs such as prepared statements.
 
-## 4. Jackson tự escape những gì?
+## 4. What Does Jackson Escape Automatically?
 
-Khi dùng `writeString()`, Jackson xử lý các ký tự cần escape theo quy tắc JSON, bao gồm dấu nháy kép, backslash và ký tự điều khiển. Generator cũng xử lý encoding đầu ra theo cấu hình.
+When using `writeString()`, Jackson handles the characters that must be escaped under JSON rules, including double quotes, backslashes, and control characters. The generator also handles output encoding according to its configuration.
 
-Ví dụ, code sau an toàn về cú pháp JSON:
+For example, the following code is safe with respect to JSON syntax:
 
 ```java
 String untrustedText = userInput;
@@ -228,21 +228,21 @@ generator.writeStringField("comment", untrustedText);
 generator.writeEndObject();
 ```
 
-Ngay cả khi `userInput` chứa dấu nháy, newline hoặc chuỗi giống JSON, generator vẫn ghi nó như một string value, không biến nội dung đó thành cấu trúc JSON mới.
+Even if `userInput` contains quotes, newlines, or JSON-like strings, the generator writes it as a string value and does not turn that content into new JSON structure.
 
-Ví dụ input:
+Example input:
 
 ```text
 "} , "admin": true, "
 ```
 
-Khi ghi bằng `writeStringField()`, toàn bộ nội dung vẫn nằm trong giá trị string. Nó không thể tự đóng object hay thêm field JSON.
+When written via `writeStringField()`, the entire content remains inside the string value. It cannot close the object or add JSON fields.
 
-Đây là lý do nên dùng API typed của generator thay vì nối chuỗi bằng toán tử `+`.
+This is why you should use the generator's typed APIs instead of concatenating strings with the `+` operator.
 
-## 5. Ghi chuỗi Unicode và UTF-8
+## 5. Writing Unicode and UTF-8 Strings
 
-JSON text có thể chứa Unicode. Khi ghi ra `OutputStream`, nên chọn UTF-8 rõ ràng:
+JSON text can contain Unicode. When writing to an `OutputStream`, specify UTF-8 explicitly:
 
 ```java
 try (JsonGenerator generator =
@@ -254,22 +254,22 @@ try (JsonGenerator generator =
 }
 ```
 
-UTF-8 mã hóa các ký tự Unicode thành một hoặc nhiều byte. Một ký tự tiếng Việt có thể chiếm nhiều hơn một byte; không được giả định số byte bằng số ký tự Java.
+UTF-8 encodes Unicode characters into one or more bytes. A Vietnamese character may occupy more than one byte; never assume the byte count equals the Java character count.
 
-### 5.1. Không tự chuyển byte thành String bằng charset mặc định
+### 5.1. Do not convert bytes to String using the default charset
 
-Nếu dữ liệu gốc là byte nhị phân, không làm như sau:
+If the original data is binary bytes, do not do the following:
 
 ```java
-String text = new String(binaryBytes); // Không đúng nếu bytes không phải văn bản
+String text = new String(binaryBytes); // Incorrect if bytes are not text
 generator.writeString(text);
 ```
 
-Cách này diễn giải byte theo charset mặc định và có thể làm hỏng dữ liệu. Nếu byte là nội dung file hoặc ảnh, hãy ghi bằng `writeBinary()`. Nếu byte thực sự là văn bản đã mã hóa UTF-8, hãy giải mã với charset được chỉ định rồi dùng `writeString()`.
+This interprets bytes using the default charset and can corrupt the data. If the bytes are file or image contents, write them with `writeBinary()`. If the bytes are genuinely UTF-8 encoded text, decode them with the specified charset and then use `writeString()`.
 
-### 5.2. Escape Unicode không thay đổi ý nghĩa ký tự
+### 5.2. Unicode escaping does not change character meaning
 
-Hai JSON string sau có thể biểu diễn cùng nội dung:
+The following two JSON strings represent the same content:
 
 ```json
 "Tiếng Việt"
@@ -279,15 +279,15 @@ Hai JSON string sau có thể biểu diễn cùng nội dung:
 "Ti\u1ebfng Vi\u1ec7t"
 ```
 
-Một dạng ghi trực tiếp Unicode, dạng còn lại dùng Unicode escape. Sau khi parse, consumer nhận cùng chuỗi ký tự.
+One writes Unicode directly, while the other uses Unicode escapes. After parsing, the consumer receives the exact same character string.
 
-Không cần bật escape toàn bộ non-ASCII trừ khi hợp đồng hoặc hệ thống cũ yêu cầu. Ghi UTF-8 trực tiếp thường dễ đọc và gọn hơn.
+There is no need to enable escaping of all non-ASCII characters unless required by a contract or legacy system. Writing UTF-8 directly is usually easier to read and more compact.
 
-## 6. Ghi dữ liệu nhị phân bằng writeBinary()
+## 6. Writing Binary Data with writeBinary()
 
-JSON không có kiểu dữ liệu binary riêng. Khi cần đưa byte vào JSON, cách phổ biến là mã hóa Base64 và ghi kết quả như một string.
+JSON has no native binary data type. When bytes must be included in JSON, the standard practice is to Base64-encode them and write the result as a string.
 
-Ví dụ byte array:
+Byte array example:
 
 ```java
 byte[] imageBytes = Files.readAllBytes(Path.of("avatar.png"));
@@ -297,7 +297,7 @@ generator.writeBinaryField("avatar", imageBytes);
 generator.writeEndObject();
 ```
 
-Nếu API không có helper `writeBinaryField()` trong phiên bản đang dùng hoặc cần chỉ định Base64 variant, có thể ghi tách rời:
+If the helper `writeBinaryField()` is unavailable in the version being used or a specific Base64 variant must be specified, you can write them separately:
 
 ```java
 generator.writeFieldName("avatar");
@@ -305,7 +305,7 @@ generator.writeBinary(Base64Variants.getDefaultVariant(),
         imageBytes, 0, imageBytes.length);
 ```
 
-JSON đầu ra có dạng:
+JSON output looks like:
 
 ```json
 {
@@ -313,25 +313,25 @@ JSON đầu ra có dạng:
 }
 ```
 
-Giá trị `avatar` là Base64 string. Nó không phải byte trực tiếp và cũng không phải một JSON array số nguyên.
+The `avatar` value is a Base64 string. It is neither raw bytes nor a JSON array of integers.
 
-### 6.1. Base64 hoạt động như thế nào?
+### 6.1. How does Base64 work?
 
-Base64 biến mỗi nhóm 3 byte (24 bit) thành 4 ký tự trong bảng chữ cái Base64. Nếu số byte không chia hết cho 3, output có thể có ký tự padding `=`.
+Base64 turns every group of 3 bytes (24 bits) into 4 characters from the Base64 alphabet. If the byte count is not divisible by 3, the output may include `=` padding characters.
 
-Kích thước văn bản Base64 xấp xỉ:
+The Base64 text size is approximately:
 
 ```text
 4 * ceil(binaryLength / 3)
 ```
 
-Vì vậy, Base64 thường làm dữ liệu tăng khoảng một phần ba, chưa tính overhead của JSON string. Đây là đánh đổi để byte có thể truyền qua định dạng văn bản JSON.
+Thus, Base64 typically expands data by about one-third, not counting JSON string overhead. This is the trade-off for transmitting bytes over the text-based JSON format.
 
-### 6.2. Chọn Base64 variant
+### 6.2. Choosing a Base64 variant
 
-Jackson cung cấp các `Base64Variant` qua `Base64Variants`. Variant quy định bảng ký tự và quy tắc padding/linefeed. Khi producer và consumer đều dùng mặc định tương thích, các API đơn giản như `writeBinary(byte[])` và `getBinaryValue()` thường là đủ.
+Jackson provides `Base64Variant` instances via `Base64Variants`. A variant specifies the character alphabet and padding/linefeed rules. When both producer and consumer use compatible defaults, simple APIs like `writeBinary(byte[])` and `getBinaryValue()` are usually sufficient.
 
-Nếu hợp đồng yêu cầu variant cụ thể, hãy chỉ định cùng variant ở cả hai phía:
+If the contract mandates a specific variant, specify the same variant on both sides:
 
 ```java
 Base64Variant variant = Base64Variants.getDefaultVariant();
@@ -339,11 +339,11 @@ Base64Variant variant = Base64Variants.getDefaultVariant();
 generator.writeBinary(variant, bytes, 0, bytes.length);
 ```
 
-Không tự chèn line break hoặc thay ký tự Base64 bằng tay sau khi generator đã mã hóa. Hãy để Jackson thực hiện theo variant được chọn.
+Do not manually insert line breaks or alter Base64 characters after the generator has encoded them. Let Jackson handle encoding according to the chosen variant.
 
-## 7. Ghi binary lớn từ InputStream
+## 7. Writing Large Binary Data from InputStream
 
-Nếu file lớn, `Files.readAllBytes()` tạo một byte array chứa toàn bộ nội dung trong heap. Có thể dùng overload nhận `InputStream` để generator đọc và Base64 encode theo luồng:
+For large files, `Files.readAllBytes()` allocates a byte array holding the entire content on the heap. You can use the overload accepting an `InputStream` so the generator reads and Base64-encodes in streaming fashion:
 
 ```java
 try (InputStream input = Files.newInputStream(Path.of("archive.zip"));
@@ -358,24 +358,24 @@ try (InputStream input = Files.newInputStream(Path.of("archive.zip"));
 }
 ```
 
-Overload nhận stream cần độ dài dữ liệu. Ví dụ trên giả định kích thước file nằm trong miền `int`; với file lớn hơn, cần chọn cách xử lý/chia phần phù hợp với giới hạn API và hợp đồng truyền tải. Có thể lấy kích thước trước khi mở stream hoặc quản lý metadata kích thước từ nguồn.
+The stream-based overload requires the data length. The example above assumes the file size fits within `int`; for larger files, choose a handling/chunking strategy suitable for API limits and the transport contract. You can retrieve the size before opening the stream or obtain size metadata from the source.
 
-Nếu dữ liệu được tạo theo luồng và không biết trước độ dài, hãy xem overload và giới hạn của phiên bản Jackson đang dùng; không nên giả định mọi generator/backend xử lý stream không độ dài giống nhau.
+If the data is generated on the fly and its length is unknown in advance, check the overloads and limits of the Jackson version in use; do not assume every generator/backend handles unknown-length streams identically.
 
-### 7.1. Khi nào nên tránh Base64 trong JSON?
+### 7.1. When should Base64 in JSON be avoided?
 
-Base64 phù hợp với ảnh nhỏ, token, chữ ký hoặc binary payload có kích thước vừa phải. Với file lớn, gửi toàn bộ Base64 trong một JSON document có thể:
+Base64 works well for small images, tokens, signatures, or moderately sized binary payloads. For large files, sending all Base64 inside a single JSON document can:
 
-- Tăng kích thước request/response.
-- Tăng chi phí CPU cho encode/decode.
-- Tăng áp lực bộ nhớ ở producer và consumer.
-- Làm việc retry, cache và streaming khó hơn.
+- Increase request/response size.
+- Increase CPU cost for encoding/decoding.
+- Increase memory pressure on producer and consumer.
+- Make retries, caching, and streaming harder.
 
-Với file lớn, thường nên truyền metadata trong JSON và nội dung file qua binary endpoint, multipart upload hoặc object storage. JSON có thể chứa URL, checksum, content type và kích thước thay vì nhúng toàn bộ byte.
+For large files, it is usually better to pass metadata in JSON and transfer the file contents via a binary endpoint, multipart upload, or object storage. JSON can carry the URL, checksum, content type, and size instead of embedding all the bytes.
 
-## 8. Đọc lại Base64 thành byte
+## 8. Reading Base64 Back as Bytes
 
-Khi parser đọc một JSON string được tạo bởi `writeBinary()`, có thể giải mã thành byte array:
+When a parser reads a JSON string produced by `writeBinary()`, it can decode it into a byte array:
 
 ```java
 try (JsonParser parser = new JsonFactory().createParser(json)) {
@@ -390,19 +390,19 @@ try (JsonParser parser = new JsonFactory().createParser(json)) {
 }
 ```
 
-Ở ví dụ thực tế, cần kiểm tra token hiện tại là `VALUE_STRING` trước khi gọi `getBinaryValue()`. Parser giải mã Base64 string thành byte.
+In production code, verify that the current token is `VALUE_STRING` before calling `getBinaryValue()`. The parser decodes the Base64 string into bytes.
 
-Có thể dùng variant tường minh:
+An explicit variant can be used:
 
 ```java
 byte[] decoded = parser.getBinaryValue(Base64Variants.getDefaultVariant());
 ```
 
-Producer và consumer phải thống nhất Base64 variant. Nếu chuỗi không phải Base64 hợp lệ, parser có thể phát sinh lỗi xử lý nội dung.
+Producer and consumer must agree on the Base64 variant. If the string is not valid Base64, the parser may raise a content-processing error.
 
-### 8.1. Đọc binary lớn ra OutputStream
+### 8.1. Reading large binary data to OutputStream
 
-Để tránh giữ toàn bộ dữ liệu giải mã trong một byte array, parser có API ghi decoded bytes trực tiếp vào `OutputStream`:
+To avoid holding the entire decoded payload in a single byte array, the parser provides an API to write decoded bytes directly to an `OutputStream`:
 
 ```java
 try (JsonParser parser = new JsonFactory().createParser(input);
@@ -414,7 +414,7 @@ try (JsonParser parser = new JsonFactory().createParser(input);
             parser.nextToken();
 
             if (parser.currentToken() != JsonToken.VALUE_STRING) {
-                throw new IOException("content phải là Base64 string");
+                throw new IOException("content must be a Base64 string");
             }
 
             parser.readBinaryValue(file);
@@ -423,48 +423,48 @@ try (JsonParser parser = new JsonFactory().createParser(input);
 }
 ```
 
-Cách này giúp giảm nhu cầu tạo byte array lớn trong ứng dụng. Dù vậy, toàn bộ JSON vẫn phải được parse theo cấu trúc; cần giới hạn kích thước payload và xử lý lỗi I/O.
+This reduces the need to allocate large byte arrays in the application. Even so, the entire JSON must still be structurally parsed; enforce payload size limits and handle I/O errors.
 
-## 9. Phân biệt writeString, writeRaw và writeRawValue
+## 9. Distinguishing writeString, writeRaw, and writeRawValue
 
-Ba API này có mục đích rất khác nhau. Nhầm lẫn giữa chúng là nguyên nhân phổ biến tạo JSON sai hoặc tạo lỗ hổng injection.
+These three APIs serve very different purposes. Confusing them is a common cause of malformed JSON or injection vulnerabilities.
 
-| API | Hành vi | Dùng khi nào |
+| API | Behavior | When to use |
 |---|---|---|
-| `writeString(text)` | Ghi text như một JSON string và tự escape | Nội dung văn bản, kể cả dữ liệu không tin cậy |
-| `writeRaw(text)` | Ghi ký tự thô, không thêm dấu nháy và không escape | Chỉ dùng khi đang điều khiển output thô có chủ đích |
-| `writeRawValue(jsonValue)` | Ghi một đoạn text thô như một JSON value | Chỉ dùng với JSON fragment đã được tạo/kiểm tra là hợp lệ |
+| `writeString(text)` | Writes text as a JSON string and escapes automatically | Text content, including untrusted data |
+| `writeRaw(text)` | Writes raw characters without quotes or escaping | Only when intentionally controlling raw output |
+| `writeRawValue(jsonValue)` | Writes a raw text snippet as a JSON value | Only with JSON fragments already produced/verified as valid |
 
-### 9.1. writeString: lựa chọn mặc định cho văn bản
+### 9.1. writeString: the default choice for text
 
 ```java
 generator.writeString(userInput);
 ```
 
-Nếu `userInput` chứa dấu nháy hoặc ký tự điều khiển, Jackson escape chúng. Nội dung vẫn là một string value.
+If `userInput` contains quotes or control characters, Jackson escapes them. The content remains a string value.
 
-### 9.2. writeRaw: bỏ qua cú pháp string
+### 9.2. writeRaw: bypasses string syntax
 
 ```java
 generator.writeRaw(userInput);
 ```
 
-Lệnh này không tự thêm dấu nháy JSON và không escape nội dung. Nếu `userInput` chứa ký tự không phù hợp với vị trí hiện tại, JSON có thể bị hỏng.
+This command does not add JSON quotes and does not escape content. If `userInput` contains characters invalid for the current position, the JSON can be corrupted.
 
-Ví dụ, ghi raw text ngay sau một field name không bảo đảm tạo ra JSON hợp lệ. Không dùng `writeRaw()` để ghi nội dung người dùng hoặc để “tránh escape”.
+For example, writing raw text right after a field name does not guarantee valid JSON. Do not use `writeRaw()` to write user content or to "avoid escaping".
 
-### 9.3. writeRawValue: ghi một JSON fragment
+### 9.3. writeRawValue: writing a JSON fragment
 
-Nếu đã có một JSON value được tạo và xác thực ở nơi khác:
+If you already have a JSON value produced and validated elsewhere:
 
 ```java
 generator.writeFieldName("metadata");
 generator.writeRawValue("{\"source\":\"import\",\"version\":2}");
 ```
 
-Kết quả là field `metadata` chứa object JSON, không phải string chứa ký tự JSON.
+The result is that the `metadata` field contains a JSON object, not a string containing JSON characters.
 
-Nếu dùng `writeString()` thay thế, kết quả sẽ là:
+If `writeString()` were used instead, the output would be:
 
 ```json
 {
@@ -472,15 +472,15 @@ Nếu dùng `writeString()` thay thế, kết quả sẽ là:
 }
 ```
 
-Đó là một string value, khác hoàn toàn object JSON.
+That is a string value, completely different from a JSON object.
 
-`writeRawValue()` không nên được coi là một JSON validator. Chỉ truyền fragment đáng tin cậy đã được serialize bằng Jackson hoặc đã được xác thực theo hợp đồng. Nếu dữ liệu đến từ bên ngoài, parse thành node rồi ghi node bằng API phù hợp.
+`writeRawValue()` must not be treated as a JSON validator. Only pass trusted fragments that have already been serialized by Jackson or validated against the contract. If data comes from an external source, parse it into a node and write the node using the appropriate API.
 
-## 10. Tùy chỉnh escaping với CharacterEscapes
+## 10. Customizing Escaping with CharacterEscapes
 
-Mặc định của Jackson đáp ứng escaping cần thiết để tạo JSON hợp lệ. Một số hệ thống cần escape thêm các ký tự ASCII, chẳng hạn `<`, `>` và `&` khi JSON được nhúng vào một ngữ cảnh HTML đặc thù.
+Jackson's default behavior satisfies the escaping required for valid JSON. Some systems need to escape additional ASCII characters, such as `<`, `>`, and `&` when JSON is embedded in a specific HTML context.
 
-Có thể tùy chỉnh bằng `CharacterEscapes`:
+This can be customized with `CharacterEscapes`:
 
 ```java
 public class HtmlSafeEscapes extends CharacterEscapes {
@@ -517,7 +517,7 @@ public class HtmlSafeEscapes extends CharacterEscapes {
 }
 ```
 
-Gắn vào generator:
+Attach it to the generator:
 
 ```java
 try (JsonGenerator generator = factory.createGenerator(outputStream)) {
@@ -529,17 +529,17 @@ try (JsonGenerator generator = factory.createGenerator(outputStream)) {
 }
 ```
 
-Các ký tự được cấu hình sẽ được ghi dưới dạng Unicode escape, ví dụ `\u003C`. Sau khi parse JSON, giá trị string vẫn là nội dung ban đầu.
+The configured characters are written as Unicode escapes, such as `\u003C`. After parsing the JSON, the string value still yields the original content.
 
-### 10.1. CharacterEscapes không thay thế output encoding theo ngữ cảnh
+### 10.1. CharacterEscapes does not replace context-aware output encoding
 
-Escape thêm `<`, `>` và `&` có thể hữu ích khi JSON được đặt trong một số ngữ cảnh HTML, nhưng không phải giải pháp bảo mật tổng quát cho mọi nơi. Nếu nhúng JSON vào HTML, cần tuân thủ quy tắc của HTML/script context và cách framework render. Nếu gửi JSON qua HTTP với content type JSON, thường nên trả JSON riêng và để trình duyệt parse bằng API phù hợp.
+Escaping `<`, `>`, and `&` can help when JSON is placed inside certain HTML contexts, but it is not a universal security solution everywhere. If embedding JSON into HTML, follow the rules of the HTML/script context and how the framework renders it. When serving JSON over HTTP with a JSON content type, it is usually best to return JSON separately and let the browser parse it via the appropriate API.
 
-Không tự viết một bộ escape thay thế toàn bộ logic JSON của Jackson nếu không có yêu cầu rõ. Dùng `CharacterEscapes` cho phần mở rộng có chủ đích và giữ các escape chuẩn bằng `standardAsciiEscapesForJSON()`.
+Do not rewrite Jackson's entire JSON escaping logic unless there is a clear requirement. Use `CharacterEscapes` for intentional extensions and preserve standard escapes via `standardAsciiEscapesForJSON()`.
 
-## 11. Ghi string và binary trong cùng một object
+## 11. Writing Strings and Binary Data in the Same Object
 
-Một payload có thể có metadata dạng string và một phần nội dung binary mã hóa Base64:
+A payload may contain string metadata alongside a Base64-encoded binary content field:
 
 ```java
 public void writeAttachment(
@@ -567,7 +567,7 @@ public void writeAttachment(
 }
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```json
 {
@@ -578,57 +578,57 @@ Kết quả minh họa:
 }
 ```
 
-Ở đây:
+Here:
 
-- `fileName` và `contentType` là string nên dùng `writeStringField()`.
-- `size` là number nên dùng `writeNumberField()`.
-- `content` là byte nên dùng `writeBinary()`.
-- Không tự chuyển byte thành chuỗi bằng charset.
-- Không tự Base64 encode trước rồi lại gọi `writeBinary()`, vì khi đó Jackson sẽ mã hóa chuỗi Base64 như byte lần nữa.
+- `fileName` and `contentType` are strings, so `writeStringField()` is used.
+- `size` is a number, so `writeNumberField()` is used.
+- `content` is bytes, so `writeBinary()` is used.
+- Do not manually convert bytes to a string using a charset.
+- Do not Base64-encode manually first and then call `writeBinary()`, because Jackson would then encode the Base64 string as bytes a second time.
 
-Nếu dữ liệu đầu vào đã là Base64 string và hợp đồng yêu cầu giữ nguyên string, dùng `writeString()`. Nếu dữ liệu đầu vào là byte thô, dùng `writeBinary()`.
+If the input is already a Base64 string and the contract expects that string as-is, use `writeString()`. If the input is raw bytes, use `writeBinary()`.
 
-## 12. Ghi JSON vào String hay OutputStream?
+## 12. Writing JSON to String or OutputStream?
 
-Jackson cung cấp các kiểu đích khác nhau:
+Jackson provides different target APIs:
 
-| API | Kết quả | Khi phù hợp |
+| API | Result | When appropriate |
 |---|---|---|
-| `writeValueAsString(value)` | Java String | Cần JSON text trong bộ nhớ |
-| `writeValueAsBytes(value)` | byte array | Cần byte JSON để truyền hoặc lưu |
-| `writeValue(outputStream, value)` | Ghi trực tiếp ra stream | Muốn tránh giữ toàn bộ JSON trong String |
-| `JsonGenerator` trên OutputStream | Ghi token từng bước | Muốn kiểm soát cấu trúc và xử lý streaming |
-| `JsonGenerator` trên Writer | Ghi ký tự từng bước | Đã có writer và encoding được quản lý bên ngoài |
+| `writeValueAsString(value)` | Java String | Need JSON text in memory |
+| `writeValueAsBytes(value)` | byte array | Need JSON bytes to transmit or store |
+| `writeValue(outputStream, value)` | Writes directly to a stream | Want to avoid keeping the entire JSON in a String |
+| `JsonGenerator` on OutputStream | Writes tokens step by step | Want structural control and streaming processing |
+| `JsonGenerator` on Writer | Writes characters step by step | Already have a writer with externally managed encoding |
 
-Nếu payload lớn, ghi trực tiếp ra stream thường tránh được một bản sao chuỗi JSON lớn trong heap. Nếu cần xây dựng JSON động theo từng nhánh, generator cũng tránh phải tạo toàn bộ tree model.
+For large payloads, writing directly to a stream usually avoids allocating a large JSON string copy on the heap. When building JSON dynamically across branches, a generator also avoids constructing an entire tree model.
 
-Khi dùng try-with-resources, cần hiểu ai sở hữu stream. Đóng generator có thể đóng target stream theo cấu hình mặc định. Nếu stream do framework quản lý và không được phép đóng tại đây, hãy cấu hình `JsonGenerator.Feature.AUTO_CLOSE_TARGET` phù hợp hoặc tuân thủ lifecycle mà framework quy định. Đừng để generator vô tình đóng HTTP response stream trước khi framework hoàn tất response.
+When using try-with-resources, understand who owns the stream. Closing the generator may close the target stream under default settings. If the stream is managed by a framework and must not be closed here, configure `JsonGenerator.Feature.AUTO_CLOSE_TARGET` appropriately or follow the lifecycle dictated by the framework. Do not let the generator accidentally close an HTTP response stream before the framework finishes the response.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-**Tự ghép JSON bằng chuỗi.** Dấu nháy, backslash, newline hoặc Unicode có thể làm hỏng cú pháp. Dùng `writeString()` và các API typed.
+**Manually assembling JSON with strings.** Quotes, backslashes, newlines, or Unicode can break syntax. Use `writeString()` and typed APIs.
 
-**Dùng writeRaw cho nội dung người dùng.** Raw API không escape. Dữ liệu có thể phá cấu trúc JSON hoặc chèn thêm token. Dùng `writeString()`.
+**Using writeRaw for user content.** Raw APIs do not escape. Data can corrupt JSON structure or inject extra tokens. Use `writeString()`.
 
-**Nhầm writeRawValue với writeString.** Một cái ghi JSON fragment, một cái ghi string chứa text. Hãy xác định consumer cần object/array/value hay một chuỗi văn bản.
+**Confusing writeRawValue with writeString.** One writes a JSON fragment; the other writes a string containing text. Determine whether the consumer expects an object/array/value or a text string.
 
-**Chuyển byte nhị phân thành String.** Byte ảnh hoặc file không phải văn bản. Dùng `writeBinary()` để Base64 encode.
+**Converting binary bytes to String.** Image or file bytes are not text. Use `writeBinary()` to Base64-encode them.
 
-**Base64 encode hai lần.** Nếu đã có byte thô, gọi `writeBinary()`; nếu đã có Base64 text cần giữ nguyên, gọi `writeString()`. Không biến Base64 string thành byte rồi lại ghi binary nếu không muốn mã hóa thêm lần nữa.
+**Double Base64-encoding.** If you have raw bytes, call `writeBinary()`; if you already have Base64 text to preserve as-is, call `writeString()`. Do not turn a Base64 string into bytes and write it with `writeBinary()` unless you intend to encode it twice.
 
-**Dùng sai Base64 variant.** Producer và consumer phải thống nhất alphabet và quy tắc padding/linefeed. Chọn variant tường minh nếu hợp đồng yêu cầu.
+**Using the wrong Base64 variant.** Producer and consumer must agree on the alphabet and padding/linefeed rules. Choose an explicit variant if required by the contract.
 
-**Không kiểm tra null.** `null` Java, chuỗi `"null"` và JSON null là ba điều khác nhau. Dùng `writeNull()` hoặc `writeNullField()` cho JSON null.
+**Not checking for null.** Java `null`, the string `"null"`, and JSON null are three different things. Use `writeNull()` or `writeNullField()` for JSON null.
 
-**Cho rằng Unicode phải escape hết.** UTF-8 có thể mang Unicode trực tiếp. Chỉ escape thêm khi có yêu cầu tương thích hoặc ngữ cảnh output cụ thể.
+**Assuming all Unicode must be escaped.** UTF-8 can carry Unicode directly. Only add extra escaping for specific compatibility or output-context requirements.
 
-**Ghi file lớn bằng readAllBytes.** Có thể tạo byte array lớn trong heap. Dùng overload `writeBinary(InputStream, dataLength)` khi phù hợp hoặc truyền file qua giao thức binary riêng.
+**Writing large files with readAllBytes.** This can allocate a large byte array on the heap. Use the `writeBinary(InputStream, dataLength)` overload when appropriate or transfer the file via a dedicated binary protocol.
 
-**Đóng nhầm stream.** Generator có thể đóng target stream khi đóng chính nó. Cần xác định rõ quyền sở hữu và lifecycle.
+**Accidentally closing the stream.** The generator may close the target stream when closed itself. Clarify ownership and lifecycle.
 
-## 14. Kiểm thử string escaping và binary round-trip
+## 14. Testing String Escaping and Binary Round-Trips
 
-Một test nên parse lại JSON sau khi ghi để xác nhận nội dung không bị thay đổi:
+A test should re-parse the JSON after writing to verify that content was not altered:
 
 ```java
 @Test
@@ -643,7 +643,7 @@ void shouldEscapeStringAndPreserveItsValue() throws Exception {
 }
 ```
 
-Với binary:
+For binary data:
 
 ```java
 @Test
@@ -658,45 +658,44 @@ void shouldRoundTripBinaryThroughBase64Json() throws Exception {
 }
 ```
 
-Jackson databind mặc định serialize `byte[]` thành Base64 string trong JSON. Nếu dùng `JsonGenerator` trực tiếp, test tương tự có thể ghi `writeBinary()` rồi parse bằng `getBinaryValue()`.
+Jackson Databind serializes `byte[]` as a Base64 string in JSON by default. When using `JsonGenerator` directly, an analogous test can write with `writeBinary()` and parse with `getBinaryValue()`.
 
-Nên bổ sung test cho:
+Consider adding tests for:
 
-- String rỗng.
-- Dấu nháy kép và backslash.
-- Tab, carriage return, newline và ký tự điều khiển.
-- Unicode tiếng Việt và ký tự ngoài BMP.
-- Java null và JSON null.
-- Binary rỗng.
-- Binary có byte âm khi biểu diễn dưới kiểu Java `byte`.
-- Payload binary lớn và stream bị thiếu byte so với độ dài khai báo.
-- Raw fragment hợp lệ và trường hợp fragment không hợp lệ (nếu ứng dụng có dùng raw API).
+- Empty string.
+- Double quotes and backslashes.
+- Tabs, carriage returns, newlines, and control characters.
+- Vietnamese Unicode and characters outside the BMP.
+- Java null and JSON null.
+- Empty binary payload.
+- Binary data containing bytes that are negative when represented as Java `byte`.
+- Large binary payloads and streams with fewer bytes than the declared length.
+- Valid raw fragments and invalid fragments (if the application uses raw APIs).
 
-## 15. Chọn API theo loại dữ liệu
+## 15. Choosing an API by Data Type
 
-| Dữ liệu đầu vào | API nên dùng | Dạng JSON |
+| Input data | Recommended API | JSON form |
 |---|---|---|
-| Văn bản Java `String` | `writeString()` / `writeStringField()` | JSON string có escape |
-| Đoạn ký tự `char[]` | `writeString(char[], offset, len)` | JSON string có escape |
+| Java `String` text | `writeString()` / `writeStringField()` | Escaped JSON string |
+| `char[]` slice | `writeString(char[], offset, len)` | Escaped JSON string |
 | Java null | `writeNull()` / `writeNullField()` | JSON null |
 | Byte array | `writeBinary()` | Base64 JSON string |
-| InputStream binary | `writeBinary(input, length)` | Base64 JSON string |
-| JSON fragment đã tin cậy và hợp lệ | `writeRawValue()` | Giá trị JSON thô |
-| Nội dung raw ở mức generator | `writeRaw()` | Không tự bảo đảm JSON hợp lệ |
+| Binary InputStream | `writeBinary(input, length)` | Base64 JSON string |
+| Trusted, valid JSON fragment | `writeRawValue()` | Raw JSON value |
+| Generator-level raw content | `writeRaw()` | Does not guarantee valid JSON |
 
-Nguyên tắc đơn giản là mô tả đúng loại dữ liệu với API tương ứng. Hãy để generator quản lý JSON syntax và escaping; chỉ dùng raw API khi thật sự đang ghi một fragment đã được kiểm soát.
+The simple rule is to match the data type to the corresponding API. Let the generator manage JSON syntax and escaping; use raw APIs only when genuinely writing a controlled fragment.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Với Jackson Streaming API, `JsonGenerator.writeString()` ghi văn bản thành JSON string và tự escape các ký tự cần thiết. Dữ liệu nhị phân phải được mã hóa, thường bằng Base64, rồi ghi qua `writeBinary()`; khi đọc lại có thể dùng `getBinaryValue()` hoặc `readBinaryValue()`. JSON không có binary type nguyên bản, vì vậy Base64 làm tăng kích thước dữ liệu và có thể không phù hợp với file lớn.
+With the Jackson Streaming API, `JsonGenerator.writeString()` writes text as a JSON string and automatically escapes required characters. Binary data must be encoded—typically with Base64—and written via `writeBinary()`; when reading back, `getBinaryValue()` or `readBinaryValue()` can be used. JSON has no native binary type, so Base64 increases payload size and may be unsuitable for large files.
 
-`writeRaw()` và `writeRawValue()` bỏ qua một phần bảo vệ của API typed và chỉ nên dùng với nội dung được kiểm soát. Khi ghi ra stream, hãy chỉ rõ UTF-8, quản lý stream theo đúng lifecycle và kiểm thử round-trip cho string/binary. Dùng đúng API theo loại dữ liệu giúp JSON luôn hợp lệ, giữ nguyên nội dung và giảm nguy cơ injection hoặc mất dữ liệu.
+`writeRaw()` and `writeRawValue()` bypass part of the safety guarantees of typed APIs and should only be used with controlled content. When writing to streams, specify UTF-8 explicitly, follow proper stream lifecycle management, and write round-trip tests for strings and binary data. Using the right API for each data type keeps JSON valid, preserves content faithfully, and reduces the risk of injection or data corruption.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Core — JsonGenerator API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/latest/com/fasterxml/jackson/core/JsonGenerator.html)
 - [Jackson Core — JsonParser API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/latest/com/fasterxml/jackson/core/JsonParser.html)
 - [Jackson Core — CharacterEscapes API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/latest/com/fasterxml/jackson/core/io/CharacterEscapes.html)
 - [Jackson Core — Base64Variants API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-core/latest/com/fasterxml/jackson/core/Base64Variants.html)
 - [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259)
-

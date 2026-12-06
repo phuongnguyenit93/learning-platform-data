@@ -1,93 +1,93 @@
-# Lựa chọn kind, minikube hoặc cụm được quản lý theo mục tiêu học
+# Choosing kind, minikube, or a Managed Cluster Based on Learning Goals
 
-## 1. Vì sao phải chọn môi trường Kubernetes trước khi thực hành?
+## 1. Why Choose a Kubernetes Environment Before Practicing?
 
-Kubernetes điều phối ứng dụng theo **trạng thái mong muốn**: người vận hành khai báo số replica, image, tài nguyên, cấu hình mạng và lưu trữ; các controller liên tục quan sát trạng thái thực tế rồi điều chỉnh để tiến gần đến khai báo. Ta có thể học phần cốt lõi này trên laptop, nhưng không phải mọi môi trường đều mô phỏng được các thành phần của hạ tầng cloud.
+Kubernetes orchestrates applications based on **desired state**: operators declare replica counts, images, resources, network configurations, and storage; controllers continuously observe the actual state and reconcile it toward the declaration. You can learn this core functionality on a laptop, but not every environment simulates cloud infrastructure components.
 
-Trong chương **Thiết lập cụm**, lựa chọn môi trường là một quyết định về **mục tiêu học tập, nguồn lực và mức độ giống môi trường vận hành**, chứ không chỉ là chọn công cụ cài đặt nhanh nhất. Bài này giúp lựa chọn giữa:
+In the **Cluster Setup** chapter, choosing an environment is a decision about **learning objectives, available resources, and similarity to an operational environment**, not merely picking the fastest installation tool. This lesson helps you choose among:
 
-- **kind** (*Kubernetes IN Docker*): chạy các node Kubernetes dưới dạng container, thuận tiện để tạo/xóa cụm, kiểm tra manifest và thử nghiệm nhiều node.
-- **minikube**: cung cấp môi trường Kubernetes cục bộ để khám phá cluster, addon và thao tác vận hành bằng `kubectl`.
-- **Cụm được quản lý** (*managed Kubernetes*), ví dụ Amazon EKS, Azure AKS hoặc Google GKE: nhà cung cấp cloud quản lý một phần hoặc phần lớn control plane; người học làm việc với danh tính, mạng, tài nguyên và dịch vụ cloud thực tế.
+- **kind** (*Kubernetes IN Docker*): runs Kubernetes nodes as containers, convenient for creating/deleting clusters, testing manifests, and experimenting with multiple nodes.
+- **minikube**: provides a local Kubernetes environment to explore clusters, addons, and operational workflows with `kubectl`.
+- **Managed clusters** (*managed Kubernetes*), such as Amazon EKS, Azure AKS, or Google GKE: the cloud provider manages part or most of the control plane; learners work with real cloud identities, networking, resources, and services.
 
-Sau bài học, bạn cần có thể giải thích vì sao một bài lab phù hợp với môi trường đã chọn; dựng một cụm phù hợp với nguồn lực sẵn có; triển khai, cập nhật, theo dõi và dọn dẹp workload an toàn; đồng thời nhận ra giới hạn của lab cục bộ khi học networking, storage, scheduling, RBAC và autoscaling.
+After this lesson, you should be able to explain why a lab fits the chosen environment; build a cluster appropriate for your available resources; deploy, update, monitor, and clean up workloads safely; and recognize the limitations of local labs when studying networking, storage, scheduling, RBAC, and autoscaling.
 
-## 2. Phân biệt phần Kubernetes chung và phần phụ thuộc môi trường
+## 2. Distinguishing Shared Kubernetes Parts from Environment-Dependent Parts
 
-Mỗi môi trường đều có Kubernetes API để `kubectl` gửi yêu cầu, scheduler để chọn node cho Pod và các controller để duy trì trạng thái mong muốn. Các đối tượng như `Pod`, `Deployment`, `Service`, `ConfigMap`, `Secret` và `RoleBinding` vẫn sử dụng các API Kubernetes tương ứng.
+Every environment has a Kubernetes API for `kubectl` to send requests, a scheduler to select nodes for Pods, and controllers to maintain desired state. Objects such as `Pod`, `Deployment`, `Service`, `ConfigMap`, `Secret`, and `RoleBinding` still use the corresponding Kubernetes APIs.
 
-Sự khác biệt chủ yếu nằm ở **vị trí và cách vận hành node**, **đường đi của lưu lượng mạng**, **khả năng cấp phát tài nguyên bên ngoài cluster**, **tích hợp nhận dạng/quyền truy cập** và **chi phí**.
+The differences mainly lie in **where and how nodes run**, **network traffic paths**, **provisioning of external resources outside the cluster**, **identity/access integration**, and **cost**.
 
 ```mermaid
 flowchart TD
-    A[Chọn mục tiêu thực hành] --> B{Cần tích hợp hạ tầng cloud thật?}
-    B -->|Có| C[Cụm Kubernetes được quản lý]
-    B -->|Không| D{Ưu tiên lab tái tạo nhanh, CI hoặc nhiều node?}
-    D -->|Có| E[kind]
-    D -->|Không| F[minikube]
-    E --> G[Thực hành API, workload, scheduling]
-    F --> H[Thực hành tương tác, addon, mạng cục bộ]
-    C --> I[Thực hành IAM, load balancer, storage, vận hành cloud]
+    A[Choose practice goal] --> B{Need real cloud infrastructure integration?}
+    B -->|Yes| C[Managed Kubernetes cluster]
+    B -->|No| D{Prefer fast reproducible labs, CI, or multiple nodes?}
+    D -->|Yes| E[kind]
+    D -->|No| F[minikube]
+    E --> G[Practice API, workloads, scheduling]
+    F --> H[Practice interactively, addons, local networking]
+    C --> I[Practice IAM, load balancers, storage, cloud operations]
 ```
 
-Sơ đồ là điểm xuất phát, không phải quy tắc cứng: kind có thể chạy addon; minikube cũng có thể chạy nhiều node; và một số khái niệm vận hành vẫn học tốt trên cả ba môi trường.
+This diagram is a starting point, not a rigid rule: kind can run addons; minikube can also run multiple nodes; and many operational concepts can be learned effectively on all three environments.
 
-| Tiêu chí | kind | minikube | Cụm được quản lý |
+| Criterion | kind | minikube | Managed Cluster |
 | --- | --- | --- | --- |
-| Hạ tầng chạy cluster | Container trên máy cá nhân/CI | Máy ảo hoặc container, tùy driver | Hạ tầng của nhà cung cấp cloud |
-| Nhu cầu phù hợp nhất | Test manifest, lab có thể tái tạo, thử nhiều node | Học tương tác trên laptop, thử addon, debug | Học tích hợp cloud và quy trình vận hành gần thực tế |
-| Tạo/xóa môi trường | Nhanh và dễ tự động hóa | Thuận tiện qua profile và CLI | Cần cấu hình tài khoản, mạng, quyền và tài nguyên |
-| Network và `LoadBalancer` | Phải cấu hình thêm nếu muốn mô phỏng ingress/LB | Có tiện ích và addon cho truy cập cục bộ | Tích hợp LB, DNS, gateway/VPC tùy nền tảng |
-| Lưu trữ | Chủ yếu phục vụ thử nghiệm; phụ thuộc provisioner bổ sung | Có cơ chế/addon storage phục vụ local lab | Thường tích hợp CSI và dịch vụ disk/file cloud |
-| Danh tính và RBAC | Thử được RBAC Kubernetes | Thử được RBAC Kubernetes | Còn có IAM/workload identity và chính sách cloud |
-| Autoscaling | Học HPA nếu cài metrics; thêm node thật không tự động theo kiểu cloud | Học HPA với metrics addon; node scaling bị giới hạn local | Có thể học HPA cùng node autoscaling khi cấu hình phù hợp |
-| Nguồn lực và chi phí | Tốn CPU/RAM/disk của máy chạy | Tốn CPU/RAM/disk của máy chạy | Có thể tính phí cluster, máy, đĩa, LB, IP, lưu lượng... |
-| Giới hạn tiêu biểu | Networking và storage không giống cloud mặc định | Driver/addon và tài nguyên laptop ảnh hưởng trải nghiệm | Chi phí, thời gian provisioning và quyền truy cập tăng độ phức tạp |
+| Cluster underlying infrastructure | Containers on a personal machine/CI | Virtual machine or container, depending on driver | Cloud provider infrastructure |
+| Best suited for | Manifest testing, reproducible labs, multi-node experiments | Interactive learning on a laptop, trying addons, debugging | Learning cloud integration and near-realistic operational workflows |
+| Environment creation/deletion | Fast and easy to automate | Convenient via profiles and CLI | Requires configuring accounts, networking, permissions, and resources |
+| Networking and `LoadBalancer` | Requires extra configuration to simulate ingress/LB | Includes utilities and addons for local access | Integrated LB, DNS, gateway/VPC depending on platform |
+| Storage | Mainly for testing; depends on additional provisioners | Has storage mechanisms/addons for local labs | Usually integrates CSI and cloud disk/file services |
+| Identity and RBAC | Can test Kubernetes RBAC | Can test Kubernetes RBAC | Also includes IAM/workload identity and cloud policies |
+| Autoscaling | Can learn HPA if metrics is installed; adding real nodes does not autoscale like cloud | Can learn HPA with metrics addon; node scaling is locally constrained | Can learn HPA together with node autoscaling when configured properly |
+| Resources and cost | Uses CPU/RAM/disk of the host machine | Uses CPU/RAM/disk of the host machine | May incur charges for cluster, machines, disks, LBs, IPs, traffic, etc. |
+| Typical limitations | Networking and storage do not behave like cloud by default | Driver/addons and laptop resources affect experience | Cost, provisioning time, and access permissions increase complexity |
 
-**Điểm dễ nhầm:** `Service` có `type: LoadBalancer` là một yêu cầu tới cơ chế tích hợp hạ tầng. Trên kind hoặc minikube, không nên mặc định rằng địa chỉ IP bên ngoài sẽ được cấp như trên cloud. Trên cụm managed, việc cấp LB còn phụ thuộc controller, subnet, quota và quyền cấu hình.
+**Common pitfall:** A `Service` with `type: LoadBalancer` is a request to an infrastructure integration mechanism. On kind or minikube, do not assume an external IP address will be assigned as in the cloud. On a managed cluster, LB provisioning also depends on controllers, subnets, quotas, and configuration permissions.
 
-## 3. Chọn môi trường theo năng lực muốn đạt được
+## 3. Choosing an Environment by Target Competency
 
-| Bạn muốn học hoặc kiểm chứng | Nên bắt đầu từ đâu? | Vì sao? | Khi nào cần mở rộng? |
+| What You Want to Learn or Verify | Where to Start? | Why? | When to Expand? |
 | --- | --- | --- | --- |
-| Viết YAML, `kubectl apply`, Deployment/Service, rolling update, sửa lỗi Pod | **kind** hoặc **minikube** | Cùng Kubernetes API; dễ làm lại từ đầu | Chỉ cần cloud khi bài yêu cầu tích hợp nền tảng |
-| Chạy nhiều node để xem scheduler, node affinity, taint/toleration | **kind nhiều node** | Tạo cấu trúc node dễ lặp lại | Chuyển cloud để quan sát loại máy, zone và autoscaler thực |
-| Dùng addon, dashboard, ingress và metrics trong một lab cá nhân | **minikube** | Có CLI quản lý profile và addon phục vụ học | Dùng cloud để thấy ingress/LB/metrics của hệ vận hành thực |
-| Học `PersistentVolumeClaim`, StorageClass, volume mount | **minikube** hoặc kind có provisioner thích hợp | Hiểu PVC/PV trước khi gắn với dịch vụ lưu trữ | Dùng managed cluster để kiểm tra CSI, disk attach, topology và durability |
-| Học `Role`, `ClusterRole`, `RoleBinding`, `ServiceAccount` | **kind** hoặc **minikube** | RBAC là tính năng chung của Kubernetes | Dùng managed cluster để học IAM, workload identity và phân quyền cloud |
-| HPA dựa trên CPU/metrics của Pod | **minikube** với metrics-server hoặc kind có metrics-server | Quan sát HPA mà chưa phải trả phí cloud | Dùng cloud để phân biệt HPA với mở rộng node |
-| Node pool, node autoscaling, nhiều availability zone, LB/DNS cloud, chính sách bảo mật cloud | **Cụm được quản lý** | Các yếu tố này phụ thuộc hạ tầng thực | Nên dùng tài khoản/lab cô lập, ngân sách và quy trình cleanup |
-| Chạy bài kiểm tra Kubernetes trong CI | **kind** | Dễ khởi tạo và xóa cụm theo từng lần chạy | Nếu cần test tích hợp cloud, tạo một môi trường cloud riêng |
+| Writing YAML, `kubectl apply`, Deployment/Service, rolling updates, fixing Pods | **kind** or **minikube** | Same Kubernetes API; easy to start over | Only need cloud when a lesson requires platform integration |
+| Running multiple nodes to observe scheduler, node affinity, taint/toleration | **Multi-node kind** | Creates repeatable node topologies easily | Move to cloud to observe real machine types, zones, and autoscaler |
+| Using addons, dashboard, ingress, and metrics in a personal lab | **minikube** | Has CLI managing profiles and addons for learning | Use cloud to see ingress/LB/metrics in a real operational system |
+| Learning `PersistentVolumeClaim`, StorageClass, volume mounts | **minikube** or kind with a suitable provisioner | Understand PVC/PV before attaching to storage services | Use a managed cluster to test CSI, disk attach, topology, and durability |
+| Learning `Role`, `ClusterRole`, `RoleBinding`, `ServiceAccount` | **kind** or **minikube** | RBAC is a core Kubernetes feature | Use a managed cluster to learn IAM, workload identity, and cloud authorization |
+| Pod CPU/metrics-based HPA | **minikube** with metrics-server or kind with metrics-server | Observe HPA without paying cloud fees | Use cloud to distinguish HPA from node scaling |
+| Node pools, node autoscaling, multiple availability zones, cloud LB/DNS, cloud security policies | **Managed cluster** | These factors depend on real infrastructure | Should use an isolated account/lab, budget, and cleanup workflow |
+| Running Kubernetes tests in CI | **kind** | Easy to spin up and tear down per run | If cloud integration tests are needed, create a dedicated cloud environment |
 
-Một lộ trình hợp lý cho người mới là **kind → minikube (khi cần addon tương tác) → cụm được quản lý (khi mục tiêu đòi hỏi cloud)**. Không bắt buộc học đủ cả ba trước khi làm Deployment hay Service; chọn ít công cụ nhất đáp ứng mục tiêu hiện tại.
+A sensible path for beginners is **kind → minikube (when interactive addons are needed) → managed cluster (when goals require cloud)**. You do not have to master all three before creating a Deployment or Service; pick the fewest tools that meet your current goal.
 
-## 4. Điều kiện chuẩn bị và nguyên tắc an toàn chung
+## 4. Prerequisites and General Safety Principles
 
-Trước khi tạo cluster:
+Before creating a cluster:
 
-1. Cài `kubectl` tương thích với phiên bản API server của cluster. Với môi trường local, cần thêm kind và container runtime tương thích, hoặc minikube và driver đã chọn. Kiểm tra Docker/Podman hoặc trình ảo hóa thực sự hoạt động.
-2. Dành đủ CPU, RAM và dung lượng đĩa cho node, image, workload; lab nhiều node cần nhiều tài nguyên hơn lab một node.
-3. Nếu dùng cloud, cần tài khoản, quyền tạo cluster/node/network, hạn mức và ngân sách thử nghiệm; chuẩn bị cách thu hồi tài nguyên sau lab.
-4. Liệt kê các context trước mọi thao tác ghi để tránh dùng nhầm cluster, đặc biệt khi `kubeconfig` chứa cả context production:
+1. Install `kubectl` compatible with the cluster's API server version. For local environments, also install kind and a compatible container runtime, or minikube and the chosen driver. Verify that Docker/Podman or the virtualization provider actually works.
+2. Reserve enough CPU, RAM, and disk space for nodes, images, and workloads; multi-node labs require more resources than single-node labs.
+3. If using the cloud, ensure you have an account, permissions to create clusters/nodes/networks, quotas, and a testing budget; prepare a resource teardown plan for after the lab.
+4. List contexts before any write operation to avoid targeting the wrong cluster, especially when `kubeconfig` also holds a production context:
 
    ```bash
    kubectl config get-contexts
    kubectl config current-context
    ```
 
-5. Trong bài thực hành, các lệnh tác động cluster sẽ chỉ rõ `--context`. Thay tên context bằng giá trị **vừa xác minh** trên máy của bạn. Không đưa kubeconfig, token, khóa cloud hoặc Secret thực lên kho mã nguồn.
+5. In hands-on labs, commands that mutate the cluster will explicitly specify `--context`. Replace the context name with the value **you just verified** on your machine. Never commit kubeconfigs, tokens, cloud keys, or real Secrets to a source repository.
 
-> `kubectl config use-context` thay đổi context mặc định cho các lệnh sau. Khi có nhiều cluster, ưu tiên `kubectl --context TEN_CONTEXT ...` để thể hiện rõ đích thao tác.
+> `kubectl config use-context` changes the default context for subsequent commands. When managing multiple clusters, prefer `kubectl --context CONTEXT_NAME ...` to make the target explicit.
 
-## 5. Lab A — kind: cụm nhiều node để học workload và scheduling
+## 5. Lab A — kind: Multi-Node Cluster for Learning Workloads and Scheduling
 
-### Khi nào dùng?
+### When to Use?
 
-Chọn kind khi muốn dựng lại môi trường có thể dự đoán, thử YAML trong CI, hoặc nhìn cách Kubernetes đặt Pod lên những node khác nhau mà không cần máy ảo riêng cho mỗi node. Node kind thực chất là container mô phỏng một node Kubernetes; vì vậy quan sát được scheduler và controller nhưng không suy ra được đặc tính hiệu năng/khả dụng của các máy chủ production.
+Choose kind when you want a predictable, reproducible environment, to test YAML in CI, or to see how Kubernetes places Pods across different nodes without needing a separate VM per node. kind nodes are actually containers simulating Kubernetes nodes; therefore you can observe the scheduler and controllers, but you cannot extrapolate production server performance or availability characteristics from them.
 
-### Tạo cụm
+### Creating the Cluster
 
-Tạo file `kind-cluster.yaml` cho **bài lab của riêng bạn**:
+Create `kind-cluster.yaml` for **your own lab**:
 
 ```yaml
 kind: Cluster
@@ -98,7 +98,7 @@ nodes:
   - role: worker
 ```
 
-Sau khi container runtime và kind chạy được:
+Once the container runtime and kind are working:
 
 ```bash
 kind create cluster --name k8s-lab --config kind-cluster.yaml
@@ -108,11 +108,11 @@ kubectl --context kind-k8s-lab get nodes -o wide
 kubectl --context kind-k8s-lab get pods -A
 ```
 
-Kết quả mong đợi là context `kind-k8s-lab`, ba node (một control-plane và hai worker) chuyển sang `Ready` sau khi hệ thống khởi động xong, và các Pod hệ thống xuất hiện ở namespace như `kube-system`. Nếu thiếu RAM/CPU, tạo cụm ít node hơn rồi tăng số node khi máy đủ khả năng.
+The expected result is context `kind-k8s-lab`, three nodes (one control-plane and two workers) transitioning to `Ready` once initialization finishes, and system Pods appearing in namespaces such as `kube-system`. If RAM/CPU is tight, create a cluster with fewer nodes first and increase nodes when the machine has sufficient capacity.
 
-### Quan sát điều phối
+### Observing Scheduling
 
-Sau khi triển khai manifest ở mục 8, chạy:
+After deploying the manifest from section 8, run:
 
 ```bash
 kubectl --context kind-k8s-lab -n k8s-lab get pods -o wide
@@ -120,23 +120,23 @@ kubectl --context kind-k8s-lab describe nodes
 kubectl --context kind-k8s-lab -n k8s-lab describe deployment web
 ```
 
-Hãy trả lời: Pod nào đang ở node nào? Scheduler dựa vào các điều kiện gì để nhận hoặc từ chối node? Thử tăng số replica trong manifest từ `2` thành `3`, áp dụng lại và xem phân bố Pod. **Không mặc định rằng ba replica sẽ nằm trên ba node khác nhau**: scheduler còn xét tài nguyên, affinity, taint và các ràng buộc khác; nếu muốn phân tán bắt buộc cần khai báo chính sách scheduling phù hợp.
+Answer: Which Pod is on which node? What conditions does the scheduler check to accept or reject a node? Try increasing replicas in the manifest from `2` to `3`, reapply, and check Pod distribution. **Do not assume three replicas will land on three separate nodes**: the scheduler also evaluates resources, affinity, taints, and other constraints; if strict spreading is required, declare an appropriate scheduling policy.
 
-Kết thúc lab kind:
+Finish the kind lab:
 
 ```bash
 kind delete cluster --name k8s-lab
 ```
 
-Lệnh này xóa cụm kind có đúng tên đã chỉ định; xác minh trước nếu trên máy có nhiều lab.
+This deletes the kind cluster with the exact specified name; verify beforehand if multiple labs exist on the machine.
 
-## 6. Lab B — minikube: khám phá addon và vận hành cluster trên laptop
+## 6. Lab B — minikube: Exploring Addons and Cluster Operations on a Laptop
 
-### Khi nào dùng?
+### When to Use?
 
-Chọn minikube khi muốn khởi chạy cluster cục bộ qua một CLI, tương tác với addon như `metrics-server` hoặc ingress, và quan sát networking/truy cập Service từ máy cá nhân. minikube có nhiều driver; hành vi về IP, network và hỗ trợ đa node có thể khác nhau giữa hệ điều hành và driver.
+Choose minikube when you want to launch a local cluster via one CLI, interact with addons such as `metrics-server` or ingress, and observe networking/Service access from a personal machine. minikube supports multiple drivers; IP, networking, and multi-node behavior can vary across operating systems and drivers.
 
-Ví dụ dùng Docker driver, với giả định Docker đã hoạt động và tài nguyên máy đủ cho hai node:
+Example using the Docker driver, assuming Docker is running and host resources suffice for two nodes:
 
 ```bash
 minikube start --profile k8s-lab --driver=docker --nodes=2
@@ -145,9 +145,9 @@ kubectl config get-contexts
 kubectl --context k8s-lab get nodes -o wide
 ```
 
-Nếu driver hoặc cấu hình máy không hỗ trợ nhiều node ổn định, giảm xuống `--nodes=1` để học workload và Service trước. Context thường cùng tên profile (`k8s-lab`), nhưng **phải kiểm tra output thực tế** thay vì giả định.
+If the driver or machine specs do not support multiple nodes reliably, reduce to `--nodes=1` to learn workloads and Services first. The context usually matches the profile name (`k8s-lab`), but **always check the actual output** instead of assuming.
 
-Để thực hành đọc metrics:
+To practice reading metrics:
 
 ```bash
 minikube -p k8s-lab addons enable metrics-server
@@ -155,33 +155,33 @@ kubectl --context k8s-lab -n kube-system get deployment metrics-server
 kubectl --context k8s-lab top nodes
 ```
 
-`kubectl top` có thể chưa hiển thị số liệu ngay sau khi bật addon vì metrics-server cần thời gian thu thập mẫu. Metrics-server là một điều kiện thường dùng khi thực hành HPA dựa trên tài nguyên, nhưng **bật metrics-server không tự khiến Deployment scale**: bạn còn cần cấu hình tài nguyên và đối tượng `HorizontalPodAutoscaler`, đồng thời tạo tải phù hợp.
+`kubectl top` may not show metrics immediately after enabling the addon because metrics-server needs time to collect samples. Metrics-server is a common prerequisite when practicing resource-based HPA, but **enabling metrics-server does not automatically scale Deployments**: you still need appropriate resource configurations, a `HorizontalPodAutoscaler` object, and load generation.
 
-Để truy cập workload `ClusterIP` ở mục 8, hãy dùng `kubectl port-forward` như trên mọi môi trường. Nếu muốn thử tiện ích truy cập Service của minikube, trước hết đổi `type: ClusterIP` trong `web-demo.yaml` thành `type: NodePort` và áp dụng lại manifest lên đúng context; sau đó chạy:
+To access the `ClusterIP` workload in section 8, use `kubectl port-forward` as on any environment. If you want to try minikube's Service access utility, first change `type: ClusterIP` in `web-demo.yaml` to `type: NodePort` and reapply the manifest to the right context; then run:
 
 ```bash
 minikube -p k8s-lab service web --namespace k8s-lab --url
 ```
 
-Địa chỉ URL, thời gian sống của tiến trình chuyển tiếp và hành vi mở mạng phụ thuộc driver/hệ điều hành. Lệnh `minikube service` không thay cho bước cấu hình kiểu Service phù hợp. Không coi URL local là địa chỉ public có thể truy cập từ Internet.
+The URL address, lifetime of the forwarding process, and port-exposure behavior depend on the driver/OS. `minikube service` does not replace configuring the proper Service type. Do not treat the local URL as a public address reachable from the Internet.
 
-Kết thúc lab minikube:
+Finish the minikube lab:
 
 ```bash
 minikube delete --profile k8s-lab
 ```
 
-## 7. Lab C — cụm được quản lý: học điều phối gắn với hạ tầng cloud
+## 7. Lab C — Managed Cluster: Learning Orchestration Tied to Cloud Infrastructure
 
-### Khi nào dùng?
+### When to Use?
 
-Chuyển sang cụm được quản lý nếu bài học thật sự cần quan sát **node pool, vùng khả dụng, cấp LoadBalancer cloud, CSI storage, RBAC kết hợp IAM, quyền workload hoặc autoscaling node**. API Kubernetes vẫn quen thuộc, nhưng cluster phụ thuộc tài khoản, mạng, driver và chính sách của nhà cung cấp.
+Move to a managed cluster if the lesson genuinely requires observing **node pools, availability zones, cloud LoadBalancer provisioning, CSI storage, RBAC combined with IAM, workload identity permissions, or node autoscaling**. The Kubernetes API remains familiar, but the cluster depends on provider accounts, networking, drivers, and policies.
 
-Một quy trình lab có kiểm soát:
+A controlled lab workflow:
 
-1. Tạo môi trường thử nghiệm cô lập trong tài khoản/project/subscription phù hợp. Chọn region, VPC/VNet, subnet, quyền truy cập và cấu hình node pool theo hướng dẫn **đúng nhà cung cấp và phiên bản hiện hành**.
-2. Dùng node pool nhỏ, giới hạn quyền theo nguyên tắc tối thiểu, cấu hình nhãn (labels) và giới hạn chi phí/quota nếu tài khoản hỗ trợ. Không mặc định control plane, IP công cộng, LB hay disk sẽ miễn phí.
-3. Nhận cấu hình truy cập cluster bằng cơ chế chính thức của nền tảng, kiểm tra context và quyền trước khi deploy:
+1. Create an isolated test environment in the appropriate account/project/subscription. Choose region, VPC/VNet, subnets, access permissions, and node pool configuration following **current provider and version-specific** guidance.
+2. Use a small node pool, apply least-privilege permissions, configure labels, and set cost/quota limits if supported by the account. Do not assume the control plane, public IPs, LBs, or disks are free.
+3. Obtain cluster access configuration via the platform's official mechanism, and check context and permissions before deploying:
 
    ```bash
    kubectl config get-contexts
@@ -190,15 +190,15 @@ Một quy trình lab có kiểm soát:
    kubectl --context <managed-context> auth can-i create deployments -n default
    ```
 
-4. Áp dụng manifest tại mục 8 vào namespace riêng trên **cluster lab**. Kiểm tra `Service` loại `ClusterIP` trước; chỉ tạo `LoadBalancer`/Ingress, PVC hay HPA khi đó chính là mục tiêu bài học.
-5. Ghi lại kết quả: node thuộc pool/zone nào, ai có quyền truy cập, hạ tầng nào được tạo khi yêu cầu LB hoặc PVC, autoscaling nào mở rộng Pod và autoscaling nào bổ sung node.
-6. Xóa workload và các tài nguyên cloud phát sinh; sau đó xóa cluster theo quy trình của nhà cung cấp/IaC. Kiểm tra tiếp disk, LB, IP, NAT, logging và tài nguyên mạng còn tồn tại để tránh phát sinh phí.
+4. Apply the manifest in section 8 to a dedicated namespace on the **lab cluster**. Verify a `ClusterIP` `Service` first; only create `LoadBalancer`/Ingress, PVCs, or HPA when that is the lesson's goal.
+5. Record findings: which pool/zone each node belongs to, who has access, what infrastructure is provisioned when requesting an LB or PVC, which autoscaling expands Pods, and which autoscaling adds nodes.
+6. Delete workloads and any generated cloud resources; then delete the cluster via the provider/IaC workflow. Check afterward for leftover disks, LBs, IPs, NAT, logging, and network resources to avoid ongoing charges.
 
-Tên lệnh tạo cluster, tham số và mô hình thanh toán khác nhau giữa EKS, AKS và GKE, thậm chí giữa chế độ cluster/node pool của cùng một nhà cung cấp. Vì vậy **không dùng một lệnh dựng cloud giả định chung cho cả ba**; thực hành provisioning phải theo tài liệu của nền tảng được chọn.
+Cluster creation commands, parameters, and billing models differ across EKS, AKS, and GKE, and even across cluster/node-pool modes of the same provider. Therefore **do not use one generic hypothetical cloud command for all three**; provisioning practice must follow the chosen platform's documentation.
 
-## 8. Thực hành chung: một manifest, nhiều môi trường
+## 8. Common Practice: One Manifest, Multiple Environments
 
-Điểm quan trọng là có thể áp dụng **cùng một khai báo Deployment và Service** lên cluster Kubernetes bất kỳ khi API, quyền và tài nguyên đáp ứng yêu cầu. Ví dụ lưu nội dung dưới đây thành `web-demo.yaml`:
+The key takeaway is that you can apply **the same Deployment and Service declaration** to any Kubernetes cluster when APIs, permissions, and resources meet the requirements. For example, save the content below as `web-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -248,7 +248,7 @@ spec:
       targetPort: 80
 ```
 
-Ở ví dụ dưới đây, `kind-k8s-lab` là context kind vừa tạo. Với minikube, thay bằng context đã xác minh (thường là `k8s-lab`); với managed cluster, thay bằng context của **môi trường thử nghiệm đã được phép sử dụng**.
+In the example below, `kind-k8s-lab` is the kind context just created. For minikube, replace it with the verified context (usually `k8s-lab`); for a managed cluster, replace it with the context of the **approved test environment**.
 
 ```bash
 kubectl --context kind-k8s-lab apply -f web-demo.yaml
@@ -259,44 +259,44 @@ kubectl --context kind-k8s-lab -n k8s-lab logs deployment/web --tail=20
 kubectl --context kind-k8s-lab -n k8s-lab port-forward service/web 8080:80
 ```
 
-Khi lệnh `port-forward` đang chạy, truy cập `http://localhost:8080` từ chính máy thực hành; dùng `Ctrl+C` để kết thúc. `ClusterIP` dành cho giao tiếp nội bộ cluster, còn `port-forward` chỉ tạo đường truy cập tạm để kiểm tra. Nó không tương đương một ingress hoặc public load balancer phục vụ production.
+While `port-forward` is running, access `http://localhost:8080` from the practice machine itself; use `Ctrl+C` to stop. `ClusterIP` is meant for internal cluster communication, and `port-forward` only opens a temporary tunnel for testing. It is not equivalent to a production ingress or public load balancer.
 
-Để thấy controller duy trì trạng thái mong muốn, mở một terminal khác và quan sát:
+To see the controller maintain desired state, open another terminal and watch:
 
 ```bash
 kubectl --context kind-k8s-lab -n k8s-lab get pods -w
 ```
 
-Trong lab riêng, xóa **một** Pod `web` đã chọn:
+In your own lab, delete **one** chosen `web` Pod:
 
 ```bash
-kubectl --context kind-k8s-lab -n k8s-lab delete pod <ten-pod-web>
+kubectl --context kind-k8s-lab -n k8s-lab delete pod <web-pod-name>
 ```
 
-Deployment/ReplicaSet sẽ tạo Pod thay thế để tiếp tục đáp ứng `replicas: 2`. Khi thử cập nhật, sửa `replicas` hoặc image trong `web-demo.yaml` rồi `kubectl apply` lại, sau đó kiểm tra `rollout status`, `get replicasets` và `describe deployment`. Với triển khai thực tế, nên cố định image theo phiên bản/digest đã kiểm chứng thay vì dựa vào tag có thể thay đổi như `stable-alpine`.
+The Deployment/ReplicaSet will create a replacement Pod to continue satisfying `replicas: 2`. When testing updates, edit `replicas` or the image in `web-demo.yaml` and run `kubectl apply` again, then inspect `rollout status`, `get replicasets`, and `describe deployment`. In real deployments, pin images by verified version/digest rather than relying on mutable tags like `stable-alpine`.
 
-Dọn workload và namespace sau khi quan sát xong, trên **đúng context lab**:
+Clean up the workload and namespace after observing, on the **right lab context**:
 
 ```bash
 kubectl --context kind-k8s-lab delete -f web-demo.yaml
 ```
 
-Chỉ xóa cluster bằng lệnh ở mục 5 hoặc 6 khi không còn bài lab nào cần dùng nó. Với cloud, xóa manifest **không đảm bảo** mọi tài nguyên cloud ngoài Kubernetes đã được thu hồi.
+Only delete the cluster using the commands in section 5 or 6 when no further labs need it. On the cloud, deleting manifests **does not guarantee** that all cloud resources outside Kubernetes have been reclaimed.
 
-## 9. Lỗi thường gặp và cách xác định nguyên nhân
+## 9. Common Errors and Root-Cause Identification
 
-| Hiện tượng | Kiểm tra trước | Hướng xử lý theo nguyên nhân |
+| Symptom | Check First | Remediation by Root Cause |
 | --- | --- | --- |
-| `kubectl` báo không kết nối được API server | `kubectl config get-contexts`, `cluster-info`, trạng thái driver/cluster | Chọn đúng context, xác nhận cluster chạy; kiểm tra mạng/VPN/quyền cloud |
-| Node `NotReady`, Pod `Pending` | `get nodes`, `describe node`, `describe pod`, events | Kiểm tra CPU/RAM, taint, requests, image, CNI và khả năng cấp node |
-| Pod `ImagePullBackOff` | `describe pod` và Events | Kiểm tra tên/tag image, mạng đến registry, image pull secret nếu cần |
-| `Service` không truy cập được | `get svc`, `get endpointslices`, nhãn của Pod, trạng thái Pod | Phân biệt `ClusterIP`, `NodePort`, `LoadBalancer`, `port-forward`; kiểm tra selector và target port |
-| `kubectl top` báo thiếu metrics | `get deployment -n kube-system`, trạng thái metrics-server | Cài/bật metrics-server phù hợp và chờ dữ liệu; kiểm tra quyền đọc metrics |
-| HPA không tăng Pod hoặc Pod tăng nhưng vẫn `Pending` | `describe hpa`, `top pods`, `describe pod`, tài nguyên node | HPA cần metric/requests phù hợp; thêm Pod **không tự tạo node** nếu không có node autoscaler |
-| Truy cập cloud bị `Forbidden` | `kubectl auth can-i ...`, thông tin principal/context | Phân biệt RBAC Kubernetes và IAM/quyền cloud; cấp đúng quyền cần thiết |
-| Xóa cluster nhưng chi phí chưa về 0 | Danh sách LB, disk, IP, gateway, log và tài nguyên mạng | Kiểm kê và xóa tài nguyên còn lại theo hệ thống quản lý cloud |
+| `kubectl` fails to connect to API server | `kubectl config get-contexts`, `cluster-info`, driver/cluster status | Select right context, confirm cluster is running; check network/VPN/cloud permissions |
+| Node `NotReady`, Pod `Pending` | `get nodes`, `describe node`, `describe pod`, events | Check CPU/RAM, taints, requests, image, CNI, and node provisioning ability |
+| Pod `ImagePullBackOff` | `describe pod` and Events | Check image name/tag, registry connectivity, image pull secret if required |
+| `Service` unreachable | `get svc`, `get endpointslices`, Pod labels, Pod status | Distinguish `ClusterIP`, `NodePort`, `LoadBalancer`, `port-forward`; verify selector and target port |
+| `kubectl top` reports missing metrics | `get deployment -n kube-system`, metrics-server status | Install/enable an appropriate metrics-server and wait for data; check metrics read permissions |
+| HPA does not scale Pods or new Pods stay `Pending` | `describe hpa`, `top pods`, `describe pod`, node resources | HPA needs appropriate metrics/requests; adding Pods **does not automatically create nodes** without a node autoscaler |
+| Cloud access returns `Forbidden` | `kubectl auth can-i ...`, principal/context info | Distinguish Kubernetes RBAC from cloud IAM/permissions; grant the right required permissions |
+| Cluster deleted but costs are not zero | List of LBs, disks, IPs, gateways, logs, and network resources | Inventory and delete remaining resources via cloud management tools |
 
-Các lệnh quan sát hữu ích khi chưa biết nguyên nhân:
+Useful observation commands when the root cause is unknown:
 
 ```bash
 kubectl --context kind-k8s-lab -n k8s-lab get pods -o wide
@@ -305,22 +305,22 @@ kubectl --context kind-k8s-lab -n k8s-lab get events --sort-by=.metadata.creatio
 kubectl --context kind-k8s-lab -n k8s-lab logs deployment/web --tail=100
 ```
 
-Khi thực hành trên minikube hay managed cluster, nhớ thay context. Đọc **Events và trạng thái** trước khi tăng tài nguyên hoặc xóa Pod hàng loạt; một Pod `Pending` vì PVC chưa bind cần cách xử lý khác Pod `Pending` vì thiếu CPU.
+When practicing on minikube or a managed cluster, remember to change the context. Read **Events and status** before adding resources or bulk-deleting Pods; a Pod `Pending` due to an unbound PVC requires a different fix from a Pod `Pending` due to insufficient CPU.
 
-## 10. Bài tập quyết định môi trường
+## 10. Environment Decision Exercise
 
-Hãy chọn môi trường và giải thích bằng **mục tiêu, năng lực cần quan sát và giới hạn**:
+Choose the environment and justify your choice by **goals, capabilities to observe, and limitations**:
 
-1. Một nhóm muốn mỗi lần chạy CI khởi tạo cluster mới, áp dụng manifest và xóa toàn bộ sau kiểm thử. **Đề xuất:** kind; có thể định nghĩa cluster bằng file cấu hình và hủy sau job.
-2. Bạn muốn thử addon metrics-server, xem `kubectl top` và truy cập ứng dụng thử từ laptop. **Đề xuất:** minikube; kind cũng làm được nếu tự cài và cấu hình thành phần tương ứng.
-3. Bạn cần kiểm tra IAM của workload, LB cloud, CSI disk theo vùng và node autoscaling. **Đề xuất:** cụm được quản lý; môi trường local không thể đại diện đầy đủ cho các tích hợp này.
-4. Bạn muốn chứng minh scheduler có thể đặt Pod trên nhiều node và thử taint/toleration. **Đề xuất:** kind nhiều node; chưa cần chi phí cloud.
+1. A team wants every CI run to spin up a fresh cluster, apply manifests, and delete everything after testing. **Recommendation:** kind; clusters can be defined via a config file and destroyed after the job.
+2. You want to try the metrics-server addon, run `kubectl top`, and access a test app from your laptop. **Recommendation:** minikube; kind can also do this if you install and configure the corresponding components yourself.
+3. You need to test workload IAM, cloud LB, zonal CSI disks, and node autoscaling. **Recommendation:** managed cluster; local environments cannot fully represent these integrations.
+4. You want to demonstrate that the scheduler places Pods across multiple nodes and test taints/tolerations. **Recommendation:** multi-node kind; cloud costs are unnecessary yet.
 
-**Bài thực hành đạt yêu cầu** khi bạn có thể: (a) nói rõ vì sao chọn cluster đó; (b) xác minh đúng context và node `Ready`; (c) áp dụng `web-demo.yaml` và truy cập được ứng dụng; (d) quan sát controller tạo lại Pod hoặc triển khai thay đổi replica; (e) nêu một điểm khác biệt về networking, storage, RBAC hoặc autoscaling; và (f) thu hồi workload/cluster/tài nguyên cloud trong phạm vi lab.
+**A lab meets requirements** when you can: (a) state clearly why you chose that cluster; (b) verify the right context and `Ready` nodes; (c) apply `web-demo.yaml` and access the application; (d) observe the controller recreate a Pod or roll out a replica change; (e) name one difference in networking, storage, RBAC, or autoscaling; and (f) clean up workloads/cluster/cloud resources within the lab scope.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **kind** phù hợp cho lab ngắn, nhiều node và quy trình tự động hóa có thể tái tạo.
-- **minikube** thuận tiện cho thực hành tương tác trên máy cá nhân và addon cục bộ.
-- **Cụm được quản lý** phù hợp khi mục tiêu phụ thuộc tích hợp cloud, bảo mật danh tính, mở rộng node hoặc vận hành gần production.
-- Dù môi trường nào, thói quen cốt lõi vẫn là **xác minh context → khai báo trạng thái mong muốn → quan sát/khắc phục → dọn dẹp có kiểm soát**.
+- **kind** suits short-lived, multi-node, and reproducible automated workflows.
+- **minikube** is convenient for interactive personal practice and local addons.
+- **Managed clusters** fit goals dependent on cloud integrations, identity security, node scaling, or near-production operations.
+- Regardless of environment, the core habit remains **verify context → declare desired state → observe/troubleshoot → controlled cleanup**.

@@ -1,69 +1,69 @@
-# Xác định đơn vị triển khai và danh tính bất biến của artifact
+# Defining the Deployment Unit and Immutable Artifact Identity
 
-## 1. Vì sao phải xác định đúng artifact trước khi triển khai?
+## 1. Why Must the Exact Artifact Be Identified Before Deployment?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary để chọn cách đưa phiên bản mới tới người dùng theo yêu cầu downtime, tài nguyên và mức rủi ro. Mọi chiến lược đều dựa trên một câu hỏi nền tảng: **chính xác phiên bản nào đang được triển khai và phiên bản nào có thể khôi phục?**
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary to choose how to deliver a new version to users based on downtime requirements, resources, and risk level. Every strategy relies on one foundational question: **which exact version is being deployed, and which version can be restored?**
 
-Một lệnh triển khai thành công chưa đủ chứng minh hệ thống đang chạy đúng bản đã kiểm thử. Nếu pipeline kiểm thử image `catalog:1.4.2`, nhưng tag đó bị đẩy lại bằng nội dung khác trước khi production kéo image, nhóm vận hành có thể phát hành một artifact chưa từng được kiểm chứng. Nếu rollback chỉ lưu tên tag `stable`, tag có thể đã trỏ sang nội dung mới và không còn đại diện cho bản cũ.
+A successful deploy command is not enough to prove the system is running the exact version that was tested. If a pipeline tests the image `catalog:1.4.2`, but that tag is overwritten with different content before production pulls the image, the operations team could release an artifact that was never verified. If rollback only stores the tag name `stable`, that tag may already point to new content and no longer represent the previous version.
 
-Vì vậy, trước khi chọn chiến lược triển khai, cần xác định ba thứ:
+Therefore, before choosing a deployment strategy, three things must be defined:
 
-1. **Đơn vị triển khai:** thành phần nhỏ nhất có thể được phát hành và vận hành như một đơn vị độc lập.
-2. **Danh tính artifact:** dấu hiệu xác định chính xác nội dung đã được build và kiểm thử.
-3. **Bản ghi phát hành:** thông tin nối artifact với mã nguồn, cấu hình, môi trường, lần triển khai và phương án rollback.
+1. **Deployment unit:** the smallest component that can be released and operated as an independent unit.
+2. **Artifact identity:** the identifier that pinpoints the exact content that was built and tested.
+3. **Release record:** the information linking the artifact to source code, configuration, environment, deployment run, and rollback plan.
 
-Mục tiêu là bảo đảm artifact được kiểm thử chính là artifact được đưa qua staging và production; khi cần rollback, nhóm có thể gọi lại đúng nội dung đã chạy trước đó. Điều này giúp các thao tác chuyển lưu lượng, kiểm tra sức khỏe và quan sát bản phát hành có ý nghĩa rõ ràng.
+The goal is to ensure that the artifact tested is the exact same artifact promoted through staging and production; when a rollback is needed, the team can restore the exact content that was running previously. This makes traffic shifting, health checks, and release observation meaningful and unambiguous.
 
-## 2. Phân biệt mã nguồn, artifact, cấu hình và release
+## 2. Distinguishing Source Code, Artifact, Configuration, and Release
 
-Các khái niệm này liên quan với nhau nhưng không thể dùng thay thế cho nhau.
+These concepts are related, but they cannot be used interchangeably.
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Mã nguồn | Nội dung mà nhóm phát triển duy trì và thay đổi | Repository Git, commit `a1b2c3d` |
-| Artifact | Đầu ra đã được build, đóng gói và có thể đưa vào môi trường chạy | OCI container image, gói `.jar`, file triển khai function, VM image, bundle frontend |
-| Cấu hình triển khai | Thông tin điều chỉnh cách artifact chạy trong một môi trường | Biến môi trường, ConfigMap, Secret, số replica, giới hạn CPU/RAM, địa chỉ dịch vụ phụ thuộc |
-| Đơn vị triển khai | Thành phần được phát hành, mở rộng, giám sát và phục hồi theo một vòng đời xác định | Dịch vụ `catalog` với image, cấu hình và tài nguyên Kubernetes của nó |
-| Release | Một lần đưa artifact cùng cấu hình và thay đổi liên quan vào sử dụng | `catalog` phiên bản 1.4.2 được triển khai production lúc 10:30 |
+| Source code | Content maintained and modified by the development team | Git repository, commit `a1b2c3d` |
+| Artifact | Built, packaged output ready to be placed into a runtime environment | OCI container image, `.jar` package, function deployment file, VM image, frontend bundle |
+| Deployment configuration | Settings that control how an artifact runs in a specific environment | Environment variables, ConfigMap, Secret, replica count, CPU/RAM limits, dependency service addresses |
+| Deployment unit | Component released, scaled, monitored, and recovered under a defined lifecycle | The `catalog` service with its image, configuration, and Kubernetes resources |
+| Release | A single event of putting an artifact together with its configuration and related changes into service | `catalog` version 1.4.2 deployed to production at 10:30 |
 
-Ví dụ, một dịch vụ Kubernetes có thể được đóng gói thành container image. `Deployment` mô tả trạng thái mong muốn của các Pod, còn `Service` cung cấp một địa chỉ truy cập ổn định. Image chứa chương trình và các thành phần runtime cần thiết; manifest, ConfigMap và Secret xác định cách chương trình được chạy trong từng môi trường.
+For example, a Kubernetes service can be packaged as a container image. A `Deployment` describes the desired state of the Pods, while a `Service` provides a stable access address. The image contains the program and required runtime components; manifests, ConfigMaps, and Secrets define how the program runs in each environment.
 
-Không nên nhúng cấu hình riêng của production hoặc thông tin bí mật vào image. Cùng một image nên có thể chạy ở môi trường thử nghiệm, staging và production bằng cấu hình tương ứng. Secret cần được quản lý bằng cơ chế phù hợp của nền tảng và quyền truy cập phải được giới hạn.
+Production-specific configuration or sensitive secrets should not be baked into the image. The same image should be able to run in test, staging, and production environments using the corresponding configuration. Secrets must be managed using the platform's appropriate mechanism with restricted access.
 
-### 2.1. Chọn đơn vị triển khai theo ranh giới vận hành
+### 2.1. Choosing Deployment Units Along Operational Boundaries
 
-Một đơn vị triển khai tốt có ranh giới đủ rõ để nhóm có thể:
+A good deployment unit has boundaries clear enough that the team can:
 
-- Xác định phiên bản đang chạy và người chịu trách nhiệm.
-- Phát hành hoặc khôi phục mà không buộc phải triển khai lại các thành phần không liên quan.
-- Đo sức khỏe, lỗi, độ trễ và mức sử dụng tài nguyên riêng.
-- Xác định hợp đồng API, dữ liệu và phụ thuộc cần tương thích khi hai phiên bản cùng tồn tại.
-- Chọn chiến lược phù hợp với mức quan trọng và khả năng phục vụ của thành phần.
+- Identify the running version and the responsible owner.
+- Release or restore it without forcing unrelated components to redeploy.
+- Measure its health, errors, latency, and resource usage independently.
+- Identify API contracts, data schemas, and dependencies that must remain compatible while two versions coexist.
+- Choose a strategy appropriate for the component's criticality and serving capabilities.
 
-Với kiến trúc microservice, một dịch vụ thường là một đơn vị triển khai độc lập nếu nó có pipeline, cấu hình, giám sát và vòng đời phát hành riêng. Với ứng dụng nguyên khối, cả ứng dụng có thể là một đơn vị. Một frontend tĩnh, một worker xử lý hàng đợi hoặc một function cũng có thể có vòng đời phát hành riêng.
+In a microservice architecture, a single service is typically an independent deployment unit if it has its own pipeline, configuration, monitoring, and release lifecycle. In a monolithic application, the entire application may be one unit. A static frontend, a queue-processing worker, or a function may also have its own release lifecycle.
 
-Không nên mặc định một repository tương ứng với một đơn vị triển khai. Một monorepo có thể tạo ra nhiều artifact cho nhiều dịch vụ; ngược lại, một dịch vụ có thể cần image ứng dụng cùng một gói cấu hình hoặc chart triển khai. Hãy dựa vào ranh giới phát hành và vận hành thực tế.
+Do not assume a single repository corresponds to a single deployment unit. A monorepo may produce multiple artifacts for multiple services; conversely, a single service may require an application image along with a configuration bundle or deployment chart. Base the boundary on actual release and operational boundaries.
 
-### 2.2. Artifact không bao gồm mọi thứ của một release
+### 2.2. An Artifact Does Not Include Everything in a Release
 
-Một release có thể gồm nhiều thành phần có vòng đời khác nhau:
+A release may consist of multiple components with different lifecycles:
 
-| Thành phần | Cách quản lý nên có |
+| Component | Recommended Management Approach |
 |---|---|
-| Image ứng dụng | Phiên bản và digest bất biến |
-| Helm chart hoặc manifest | Phiên bản trong Git hoặc registry; ghi nhận commit hay digest tương ứng |
-| Cấu hình môi trường | Quản lý có phiên bản, kiểm soát thay đổi và không chứa secret dạng văn bản công khai |
-| Database migration | Script có thứ tự, có thể truy vết và có kế hoạch tương thích |
-| Feature flag | Giá trị theo môi trường, có người sở hữu và lịch sử thay đổi |
-| Secret | Lưu trong secret manager hoặc cơ chế bảo mật của nền tảng, tham chiếu theo tên/phiên bản được kiểm soát |
+| Application image | Version and immutable digest |
+| Helm chart or manifest | Versioned in Git or a registry; record the corresponding commit or digest |
+| Environment configuration | Version-controlled, change-controlled, and free of plaintext secrets |
+| Database migration | Ordered, traceable scripts with a compatibility plan |
+| Feature flag | Per-environment values with an owner and change history |
+| Secret | Stored in a secret manager or platform security mechanism, referenced by a controlled name/version |
 
-Do đó, ghi lại image digest là cần thiết nhưng chưa đủ để tái tạo toàn bộ release. Muốn phục hồi một release, cần biết cả image, phiên bản cấu hình, migration đã áp dụng và các thay đổi điều khiển hành vi liên quan.
+Consequently, recording the image digest is necessary but not sufficient to reproduce an entire release. To restore a release, you must know the image, configuration version, applied migrations, and any related behavioral control changes.
 
-## 3. Danh tính artifact: tag có thể đổi, digest xác định nội dung
+## 3. Artifact Identity: Tags Can Change, Digests Identify Content
 
-### 3.1. Tag là tên dễ đọc, không phải định danh bất biến
+### 3.1. Tags Are Human-Readable Names, Not Immutable Identifiers
 
-Container registry thường cho phép gắn tag vào image, ví dụ:
+Container registries allow attaching tags to images, for example:
 
 ~~~text
 registry.example.com/catalog:1.4.2
@@ -71,61 +71,61 @@ registry.example.com/catalog:staging
 registry.example.com/catalog:latest
 ~~~
 
-Tag thuận tiện cho con người và pipeline, nhưng registry thường cho phép một tag được cập nhật để trỏ tới image khác. Nếu pipeline đẩy image mới lên tag `staging`, tag đó có thể không còn trỏ tới nội dung mà nhóm đã kiểm thử hôm trước. `latest` cũng chỉ là một tag thông thường, không phải cam kết rằng đó là bản mới nhất đã được phê duyệt.
+Tags are convenient for humans and pipelines, but registries usually allow a tag to be updated to point to a different image. If a pipeline pushes a new image to the `staging` tag, that tag may no longer point to the content the team tested the day before. `latest` is also just an ordinary tag, not a guarantee that it is the newest approved build.
 
-Tag dạng phiên bản như `1.4.2` giúp tra cứu dễ hơn, nhưng chỉ an toàn khi quy trình registry thực sự ngăn ghi đè tag và nhóm kiểm soát quyền push. Không nên suy ra tính bất biến chỉ từ cách đặt tên.
+Version-style tags like `1.4.2` make lookups easier, but they are only safe when the registry process genuinely prevents tag overwrites and the team controls push permissions. Do not infer immutability from naming conventions alone.
 
-### 3.2. Digest xác định nội dung theo hàm băm
+### 3.2. Digests Identify Content by Cryptographic Hash
 
-Với OCI image, registry cung cấp digest, thường có dạng `sha256:<chuỗi-hex>`. Ví dụ minh họa:
+For OCI images, the registry provides a digest, typically formatted as `sha256:<hex-string>`. Illustrative example:
 
 ~~~text
 registry.example.com/catalog@sha256:0123456789abcdef... 
 ~~~
 
-Chuỗi trên chỉ minh họa hình dạng; khi triển khai phải dùng digest đầy đủ do registry trả về. Tham chiếu theo digest gắn với nội dung đã được định danh, nên một tag được di chuyển sang image khác không làm thay đổi digest cũ.
+The string above only illustrates the format; when deploying, you must use the full digest returned by the registry. Referencing by digest binds to the identified content, so moving a tag to another image does not alter the old digest.
 
-| Cách tham chiếu | Điểm mạnh | Rủi ro hoặc giới hạn |
+| Reference Style | Strengths | Risks or Limitations |
 |---|---|---|
-| `catalog:latest` | Ngắn, dễ dùng khi thử nghiệm | Có thể trỏ tới nội dung khác ở lần pull sau; khó tái hiện và rollback |
-| `catalog:1.4.2` | Dễ đọc, dễ liên hệ với release | Vẫn có thể bị ghi đè nếu registry không khóa tag |
-| `catalog@sha256:...` | Xác định nội dung cụ thể; phù hợp để triển khai và rollback | Khó đọc bằng mắt; cần lưu digest cùng metadata để truy vết |
+| `catalog:latest` | Short, convenient during experimentation | May point to different content on the next pull; hard to reproduce and roll back |
+| `catalog:1.4.2` | Readable, easy to correlate with a release | Can still be overwritten if the registry does not lock tags |
+| `catalog@sha256:...` | Identifies exact content; suitable for deployment and rollback | Hard for humans to read; requires storing the digest alongside metadata for traceability |
 
-Trong môi trường cần kiểm soát phát hành, nên lưu cả tag dễ đọc và digest. Tag giúp người vận hành nhận diện phiên bản; digest là tham chiếu triển khai có tính xác định.
+In environments requiring release control, store both the human-readable tag and the digest. The tag helps operators recognize the version; the digest serves as the deterministic deployment reference.
 
-### 3.3. Image đa kiến trúc
+### 3.3. Multi-Architecture Images
 
-Một image có thể hỗ trợ nhiều kiến trúc CPU, chẳng hạn `linux/amd64` và `linux/arm64`. Registry khi đó có thể lưu một OCI image index/manifest list trỏ tới manifest riêng cho từng nền tảng. Digest được ghi nhận cho index có thể khác digest của manifest nền tảng mà node thực tế tải.
+An image may support multiple CPU architectures, such as `linux/amd64` and `linux/arm64`. In that case, the registry may store an OCI image index / manifest list pointing to platform-specific manifests. The digest recorded for the index may differ from the digest of the platform manifest that a node actually pulls.
 
-Vì vậy, khi kiểm tra image đang chạy trên cụm nhiều kiến trúc:
+Therefore, when verifying the running image on a multi-architecture cluster:
 
-1. Ghi nhận digest của image index được pipeline phát hành.
-2. Xác định node chạy Pod thuộc kiến trúc nào.
-3. Kiểm tra image tham chiếu trong Pod spec và `imageID` do runtime báo cáo.
-4. Hiểu rằng `imageID` có thể hiển thị digest manifest nền tảng thay vì digest index ban đầu.
+1. Record the digest of the image index published by the pipeline.
+2. Identify the CPU architecture of the node running the Pod.
+3. Inspect the image reference in the Pod spec and the `imageID` reported by the runtime.
+4. Understand that `imageID` may display the platform manifest digest rather than the original index digest.
 
-Sự khác nhau này không tự động có nghĩa là sai artifact. Cần đối chiếu theo cấu trúc manifest và kiến trúc node.
+This difference does not automatically mean the wrong artifact is running. You must cross-check against the manifest structure and node architecture.
 
-## 4. Tạo và ghi nhận artifact có thể truy vết
+## 4. Building and Recording Traceable Artifacts
 
-Một quy trình build đáng tin cậy nên nối được artifact với mã nguồn và môi trường build. Bản ghi tối thiểu cho mỗi artifact nên có:
+A reliable build process should link the artifact back to its source code and build environment. The minimum record for each artifact should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Tên artifact và digest | Xác định chính xác nội dung được phát hành |
-| Repository và commit | Truy ngược về mã nguồn tạo ra artifact |
-| Pipeline run và thời điểm build | Tìm log, kết quả và người hoặc hệ thống khởi chạy build |
-| Phiên bản builder và dependency | Hỗ trợ điều tra khác biệt giữa các lần build |
-| Base image và lockfile | Kiểm soát các thành phần đầu vào quan trọng |
-| Kết quả kiểm thử và quét bảo mật | Cung cấp bằng chứng trước khi phê duyệt phát hành |
-| SBOM và provenance nếu có | Liệt kê thành phần phần mềm và mô tả nguồn gốc/quy trình tạo artifact |
-| Chữ ký và danh tính người ký | Hỗ trợ xác minh artifact đến từ pipeline được tin cậy |
+| Artifact name and digest | Pinpoint the exact content being released |
+| Repository and commit | Trace back to the source code that produced the artifact |
+| Pipeline run and build timestamp | Locate logs, results, and the user or system that triggered the build |
+| Builder and dependency versions | Support investigating differences between builds |
+| Base image and lockfile | Control critical build inputs |
+| Test and security scan results | Provide evidence before approving a release |
+| SBOM and provenance (if available) | List software components and describe the artifact's origin/build process |
+| Signature and signer identity | Support verifying that the artifact came from a trusted pipeline |
 
-Digest xác định nội dung, nhưng tự nó không chứng minh nội dung an toàn, không có lỗ hổng hay được tạo bởi pipeline đáng tin. Chữ ký, provenance, SBOM, kiểm thử và chính sách xác minh bổ sung các bằng chứng khác nhau. Nhóm cần quy định rõ bằng chứng nào bắt buộc trước khi cho phép triển khai.
+A digest identifies content, but by itself it does not prove that the content is safe, vulnerability-free, or produced by a trusted pipeline. Signatures, provenance, SBOMs, tests, and verification policies provide complementary forms of evidence. The team must clearly define which evidence is mandatory before permitting deployment.
 
-### 4.1. Ví dụ build và push image
+### 4.1. Example: Building and Pushing an Image
 
-Ví dụ dưới đây dùng Docker Buildx để build image đa kiến trúc và đẩy lên registry:
+The example below uses Docker Buildx to build a multi-architecture image and push it to a registry:
 
 ~~~bash
 docker buildx build \
@@ -135,30 +135,30 @@ docker buildx build \
   .
 ~~~
 
-Sau khi push, truy vấn registry để lấy digest:
+After pushing, query the registry to retrieve the digest:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/catalog:1.4.2
 ~~~
 
-Ghi lại digest đầy đủ trong metadata của lần build hoặc release record. Không tự tạo digest từ tên tag và không lấy digest của một lần build khác để thay thế. Quy trình CI/CD nên truyền digest do registry trả về sang bước kiểm thử và triển khai, thay vì resolve lại tag ở mỗi môi trường.
+Record the full digest in the build metadata or release record. Do not fabricate a digest from a tag name, and do not substitute a digest from a different build run. The CI/CD pipeline should pass the digest returned by the registry directly to the testing and deployment stages, rather than re-resolving the tag in each environment.
 
-### 4.2. Build một lần, promote cùng artifact
+### 4.2. Build Once, Promote the Same Artifact
 
-Quy trình nên có dạng:
+The workflow should look like this:
 
-1. Build artifact từ commit đã xác định.
-2. Đẩy artifact lên registry và lấy digest.
-3. Kiểm thử chính artifact theo digest đó.
-4. Phê duyệt artifact và các bằng chứng liên quan.
-5. Promote cùng digest qua staging rồi production.
-6. Ghi lại digest, cấu hình, người phê duyệt và kết quả sau triển khai.
+1. Build the artifact from an identified commit.
+2. Push the artifact to the registry and retrieve its digest.
+3. Test that exact artifact by its digest.
+4. Approve the artifact and its associated evidence.
+5. Promote the same digest through staging and then production.
+6. Record the digest, configuration, approver, and post-deployment results.
 
-Không nên build lại từ cùng commit riêng cho từng môi trường rồi mặc định các image là giống nhau. Builder, dependency, thời điểm tải package hoặc base image có thể thay đổi. Nếu vì lý do kỹ thuật buộc phải build riêng, cần có bằng chứng về tính tương đương và ghi nhận rõ artifact nào đã qua từng bước kiểm thử.
+Do not rebuild separately from the same commit for each environment and assume the resulting images are identical. Builders, dependencies, package download timing, or base images can change. If technical constraints force separate builds, you must establish equivalence evidence and clearly record which artifact passed each test stage.
 
-## 5. Khai báo artifact bất biến trong Kubernetes
+## 5. Declaring Immutable Artifacts in Kubernetes
 
-Trong Kubernetes, trường `spec.template.spec.containers[].image` của Pod template xác định image mà container sẽ sử dụng. Để triển khai một nội dung cụ thể, dùng image reference theo digest.
+In Kubernetes, the `spec.template.spec.containers[].image` field of a Pod template specifies the image a container will use. To deploy exact content, use a digest-based image reference.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -195,72 +195,72 @@ spec:
             periodSeconds: 5
 ~~~
 
-`REPLACE_WITH_FULL_DIGEST` là chỗ giữ chỗ, phải thay bằng digest hợp lệ đầy đủ trước khi áp dụng manifest. Ví dụ giả định image có endpoint `/readyz` và cổng 8080. Readiness probe giúp Kubernetes chỉ đưa Pod đủ điều kiện phục vụ vào các endpoint phù hợp; nó không xác minh nguồn gốc hay độ an toàn của image.
+`REPLACE_WITH_FULL_DIGEST` is a placeholder and must be replaced with a valid full digest before applying the manifest. The example assumes the image exposes a `/readyz` endpoint on port 8080. The readiness probe ensures Kubernetes only routes eligible Pods to the appropriate Service endpoints; it does not verify the origin or security of the image.
 
-`app.kubernetes.io/version` là nhãn dễ đọc để lọc và quan sát phiên bản. Digest được đặt trong annotation vì chuỗi digest có dấu `:` không phù hợp với cú pháp giá trị label Kubernetes. Annotation cũng giúp người vận hành tra cứu artifact gắn với Pod template. Hãy bảo đảm giá trị version và commit được tạo từ metadata thật của pipeline.
+`app.kubernetes.io/version` is a human-readable label for filtering and observing versions. The digest is placed in an annotation because the `:` character in a digest string is invalid in Kubernetes label value syntax. Annotations also help operators look up the artifact bound to a Pod template. Ensure version and commit values are populated from authentic pipeline metadata.
 
-Với image tham chiếu bằng digest, nội dung được xác định rõ dù registry có tag khác trỏ tới đâu. `IfNotPresent` cho phép node dùng image đã có cache nếu phù hợp với digest; Kubernetes vẫn yêu cầu đúng nội dung được tham chiếu. Chính sách pull không thay thế việc xác minh chữ ký hoặc nguồn gốc artifact.
+When an image is referenced by digest, the exact content is determined regardless of where any registry tag points. `IfNotPresent` allows nodes to reuse a cached image if it matches the digest; Kubernetes still requires the exact referenced content. Pull policies do not replace signature or artifact provenance verification.
 
-### 5.1. Triển khai và kiểm tra image đã khai báo
+### 5.1. Deploying and Verifying the Declared Image
 
-Áp dụng manifest rồi đợi rollout:
+Apply the manifest and wait for the rollout:
 
 ~~~bash
 kubectl apply -f catalog-deployment.yaml
 kubectl rollout status deployment/catalog
 ~~~
 
-Kiểm tra image reference trong Pod template:
+Inspect the image reference in the Pod template:
 
 ~~~bash
 kubectl get deployment catalog \
   -o jsonpath='{.spec.template.spec.containers[?(@.name=="app")].image}{"\n"}'
 ~~~
 
-Kiểm tra image khai báo và image ID mà runtime báo cáo trên các Pod:
+Inspect the declared image and the image ID reported by the runtime on the Pods:
 
 ~~~bash
 kubectl get pods -l app.kubernetes.io/name=catalog \
   -o custom-columns='NAME:.metadata.name,IMAGE:.spec.containers[0].image,IMAGE_ID:.status.containerStatuses[0].imageID'
 ~~~
 
-Lệnh custom-columns trên minh họa trường hợp container ứng dụng đứng đầu danh sách. Nếu Pod có sidecar hoặc nhiều container, hãy chỉ định đúng container khi kiểm tra. Trên cụm đa kiến trúc, cần diễn giải `imageID` theo loại manifest nền tảng như đã nêu ở phần trước.
+The custom-columns command above illustrates the case where the application container is first in the list. If a Pod has sidecars or multiple containers, specify the correct container when inspecting. On multi-architecture clusters, interpret `imageID` according to the platform manifest type as explained earlier.
 
-Không nên chỉ nhìn tag trong giao diện quản trị rồi kết luận mọi Pod đang chạy cùng nội dung. Hãy kiểm tra Pod template, trạng thái container và metadata release; khi có nhiều replica, xác nhận tất cả Pod Ready thuộc đúng phiên bản dự kiến.
+Do not simply glance at a tag in an admin UI and conclude that all Pods are running the same content. Inspect the Pod template, container statuses, and release metadata; when running multiple replicas, verify that all Ready Pods belong to the expected version.
 
-## 6. Artifact bất biến hỗ trợ từng chiến lược triển khai như thế nào?
+## 6. How Immutable Artifacts Support Each Deployment Strategy
 
-Danh tính artifact giúp chiến lược triển khai có thể đo lường và khôi phục. Nếu không xác định được image cũ và mới, nhóm khó biết request nào đi tới phiên bản nào hoặc đang rollback về nội dung gì.
+Artifact identity makes deployment strategies measurable and recoverable. Without identifying the old and new images, teams struggle to know which requests went to which version or what content they are rolling back to.
 
-| Chiến lược | Cách dùng danh tính artifact | Điểm cần kiểm soát |
+| Strategy | How Artifact Identity Is Used | Key Control Points |
 |---|---|---|
-| **Recreate** | Ghi digest bản cũ và bản mới; cập nhật Deployment sang digest mới | Có khoảng dừng khi thay thế; rollback cần triển khai lại digest cũ và chờ Pod Ready |
-| **Rolling Update** | Pod cũ và Pod mới chạy bằng hai digest đã biết trong thời gian chuyển tiếp | Hai phiên bản có thể cùng xử lý request; API, event và schema phải tương thích |
-| **Blue-Green** | Deployment blue và green tham chiếu hai digest riêng; Service chuyển selector sang nhóm đã kiểm tra | Giữ nhóm cũ cùng digest và cấu hình đủ lâu để rollback; xác minh tuyến thực tế sau cutover |
-| **Canary** | Stable và canary dùng digest riêng; telemetry phải gắn được với từng phiên bản | Chỉ tăng tỷ trọng khi đủ mẫu và chỉ số đạt ngưỡng; khi lỗi, rút lưu lượng khỏi đúng digest canary |
+| **Recreate** | Record old and new digests; update the Deployment to the new digest | There is downtime during replacement; rollback requires redeploying the old digest and waiting for Pods to become Ready |
+| **Rolling Update** | Old and new Pods run two known digests during the transition period | Both versions may serve requests simultaneously; APIs, events, and schemas must be compatible |
+| **Blue-Green** | Blue and green Deployments reference two distinct digests; Service switches its selector to the verified group | Keep the old group along with its digest and configuration long enough for rollback; verify live routing after cutover |
+| **Canary** | Stable and canary use distinct digests; telemetry must be attributable to each version | Only increase weight when sample size is sufficient and metrics meet thresholds; on failure, drain traffic from the exact canary digest |
 
-### 6.1. Rolling Update và thời gian chạy hỗn hợp
+### 6.1. Rolling Update and Mixed-Version Runtime
 
-Trong Rolling Update, Kubernetes lần lượt tạo Pod mới và kết thúc Pod cũ theo `maxSurge`, `maxUnavailable` cùng trạng thái readiness. Có thời điểm hai digest cùng tồn tại sau một Service. Vì vậy, việc chỉ ghi nhận digest cuối cùng không đủ để điều tra một lỗi xảy ra giữa rollout.
+During a Rolling Update, Kubernetes incrementally creates new Pods and terminates old Pods according to `maxSurge`, `maxUnavailable`, and readiness status. At some point, two digests coexist behind a single Service. Therefore, recording only the final digest is insufficient for investigating an error that occurs mid-rollout.
 
-Hãy gắn version vào log, metric hoặc trace để phân biệt request do Pod cũ và Pod mới xử lý. Kiểm tra khả năng tương thích của API, schema, cache và message contract trước khi bắt đầu. Khi rollout bị chững, xác định Pod nào chưa Ready và image digest của nó trước khi quyết định tiếp tục hay rollback.
+Attach version identifiers to logs, metrics, or traces to distinguish requests handled by old versus new Pods. Verify API, schema, cache, and message contract compatibility before starting. If a rollout stalls, identify which Pod is not Ready and its image digest before deciding whether to proceed or roll back.
 
-### 6.2. Blue-Green và Canary
+### 6.2. Blue-Green and Canary
 
-Với Blue-Green, nhóm blue và green nên có thông tin nhận diện rõ ràng. Trước khi chuyển Service, kiểm tra green bằng smoke test và health check; sau khi chuyển, xác minh backend thực sự nhận request. Nếu phát hiện lỗi, chuyển tuyến lại blue còn khỏe và theo dõi các kết nối đang xử lý.
+For Blue-Green, the blue and green groups should have clear identifying metadata. Before switching the Service, validate green with smoke tests and health checks; after switching, verify that the new backend is actually receiving requests. If errors are detected, route traffic back to the healthy blue group and monitor in-flight connections.
 
-Với Canary, cần gắn nhãn hoặc thuộc tính phiên bản trong telemetry để so sánh stable với canary. Một cấu hình routing 5% không bảo đảm đúng 5% request trong mọi cửa sổ ngắn; phân phối thực tế phụ thuộc controller, thuật toán cân bằng tải và đặc điểm kết nối. Đánh giá đủ số request, thời gian quan sát, error rate, p95 latency và chỉ số nghiệp vụ trước khi tăng tỷ trọng.
+For Canary, attach version labels or attributes in telemetry to compare stable against canary. A 5% routing rule does not guarantee exactly 5% of requests in every short window; actual distribution depends on the controller, load-balancing algorithm, and connection characteristics. Evaluate sufficient request volume, observation duration, error rate, p95 latency, and business metrics before increasing traffic weight.
 
-## 7. Rollback phải trỏ về artifact và cấu hình đã biết
+## 7. Rollback Must Point to a Known Artifact and Configuration
 
-Rollback hiệu quả cần câu trả lời cho bốn câu hỏi:
+Effective rollback requires answering four questions:
 
-1. **Quay về artifact nào?** Lưu digest cũ, tag tham khảo và release record tương ứng.
-2. **Dùng cấu hình nào?** Lưu phiên bản manifest, Helm chart, ConfigMap và các tham số có ảnh hưởng đến hành vi.
-3. **Dữ liệu có tương thích không?** Xác định migration đã chạy, dữ liệu mới đã ghi và consumer nào đang sử dụng schema/API mới.
-4. **Đã phục hồi thật chưa?** Kiểm tra Pod Ready, endpoint, request thành công, error rate, latency và chỉ số nghiệp vụ.
+1. **Which artifact to revert to?** Store the previous digest, reference tag, and corresponding release record.
+2. **Which configuration to use?** Store the manifest version, Helm chart, ConfigMap, and parameters affecting behavior.
+3. **Is the data compatible?** Identify applied migrations, newly written data, and any consumers using the new schema/API.
+4. **Has recovery actually succeeded?** Verify Ready Pods, endpoints, successful requests, error rate, latency, and business metrics.
 
-Ví dụ cập nhật Deployment về image digest cũ:
+Example of updating a Deployment back to the previous image digest:
 
 ~~~bash
 kubectl set image deployment/catalog \
@@ -268,72 +268,72 @@ kubectl set image deployment/catalog \
 kubectl rollout status deployment/catalog
 ~~~
 
-Thay chỗ giữ chỗ bằng digest cũ đã lưu trong release record. Có thể dùng `kubectl rollout undo deployment/catalog` để quay về revision trước nếu lịch sử rollout còn phù hợp; sau thao tác, vẫn phải kiểm tra image reference và trạng thái thực tế. Không dựa vào tag `previous`, `stable` hoặc `latest` nếu không có cơ chế khóa và xác minh nội dung.
+Replace the placeholder with the old digest saved in the release record. You can use `kubectl rollout undo deployment/catalog` to revert to the previous revision if the rollout history is still valid; afterward, still inspect the image reference and actual cluster state. Do not rely on `previous`, `stable`, or `latest` tags without tag-locking and content-verification mechanisms.
 
-Rollback image không tự động hoàn tác database migration, giao dịch đã ghi, message đã phát hoặc thay đổi bên ngoài. Với thay đổi schema, nên áp dụng trình tự **expand–migrate–contract**:
+Rolling back an image does not automatically undo database migrations, committed transactions, emitted messages, or external side effects. For schema changes, follow the **expand–migrate–contract** sequence:
 
-1. **Expand:** thêm cấu trúc mới theo cách phiên bản cũ vẫn đọc/ghi được.
-2. **Migrate:** chuyển dữ liệu có kiểm soát; nếu cần, hỗ trợ đọc và ghi tương thích trong giai đoạn hai phiên bản cùng chạy.
-3. **Cutover:** chuyển lưu lượng và quan sát phiên bản mới.
-4. **Contract:** chỉ xóa cấu trúc cũ sau khi hết cửa sổ rollback và xác nhận không còn consumer phụ thuộc.
+1. **Expand:** add new structures in a way that allows the old version to continue reading and writing.
+2. **Migrate:** migrate data in a controlled manner; if necessary, support compatible reads and writes while both versions run together.
+3. **Cutover:** shift traffic and observe the new version.
+4. **Contract:** remove old structures only after the rollback window has closed and you confirm no dependent consumers remain.
 
-Nếu bước contract đã loại bỏ dữ liệu hoặc cấu trúc mà bản cũ cần, khôi phục digest cũ có thể làm ứng dụng lỗi. Khi đó cần phương án phục hồi dữ liệu hoặc forward-fix đã được chuẩn bị riêng.
+If the contract step has already removed data or structures needed by the old version, restoring the old digest may break the application. In that situation, a data recovery procedure or a pre-prepared forward-fix is required.
 
-## 8. Bài thực hành: phát hành cùng một digest qua hai môi trường
+## 8. Hands-On Lab: Releasing the Same Digest Across Two Environments
 
-Mục tiêu của bài lab là chứng minh staging và production sử dụng cùng artifact, quan sát được phiên bản đang phục vụ và có thể quay lại digest trước. Thực hiện trên namespace hoặc tài khoản cloud thử nghiệm.
+The objective of this lab is to prove that staging and production use the exact same artifact, observe the serving version, and successfully revert to the previous digest. Perform this in a test namespace or cloud sandbox account.
 
-### Bước 1: Build và ghi nhận
+### Step 1: Build and Record
 
-- Chọn commit cụ thể của ứng dụng demo `catalog`.
-- Build image và push lên registry với tag phiên bản dễ đọc.
-- Lấy digest đầy đủ từ registry.
-- Lưu commit, pipeline run, digest, kết quả kiểm thử và kết quả quét bảo mật vào release record.
+- Select a specific commit of the demo `catalog` application.
+- Build the image and push it to the registry with a human-readable version tag.
+- Retrieve the full digest from the registry.
+- Save the commit, pipeline run, digest, test results, and security scan results in the release record.
 
-### Bước 2: Kiểm thử staging theo digest
+### Step 2: Test in Staging by Digest
 
-- Triển khai image bằng tham chiếu `repository@sha256:...`.
-- Chờ readiness đạt và chạy smoke test.
-- Gửi request liên tục; ghi nhận response version, error rate và p95 latency.
-- Đọc lại Pod spec và image ID để xác nhận image đã được kéo.
+- Deploy the image using a `repository@sha256:...` reference.
+- Wait for readiness and run smoke tests.
+- Send continuous requests; record the response version, error rate, and p95 latency.
+- Read back the Pod spec and image ID to confirm the exact image was pulled.
 
-### Bước 3: Promote cùng digest sang production thử nghiệm
+### Step 3: Promote the Same Digest to Test Production
 
-- Dùng đúng digest đã kiểm thử ở staging.
-- Chỉ thay cấu hình môi trường cần thiết; không build lại image.
-- Triển khai theo chiến lược được giao: Recreate, Rolling Update, Blue-Green hoặc Canary.
-- Trong lúc triển khai, theo dõi số Pod Ready, phiên bản trong response/log và lượng request lỗi.
+- Use the exact digest tested in staging.
+- Change only necessary environment configuration; do not rebuild the image.
+- Deploy using the assigned strategy: Recreate, Rolling Update, Blue-Green, or Canary.
+- During deployment, monitor Ready Pod counts, version identifiers in responses/logs, and error request counts.
 
-### Bước 4: Tạo lỗi có kiểm soát và rollback
+### Step 4: Inject a Controlled Failure and Roll Back
 
-- Dùng một phiên bản thử nghiệm có lỗi readiness hoặc lỗi ứng dụng đã chuẩn bị.
-- Ghi nhận thời điểm phát hiện, tín hiệu cảnh báo và phạm vi request bị ảnh hưởng.
-- Dừng rollout hoặc rút lưu lượng theo chiến lược đang thực hành.
-- Khôi phục digest cũ cùng cấu hình tương thích.
-- Xác nhận endpoint phục vụ lại, error rate và latency trở về mức chấp nhận được.
+- Use a prepared test version containing a readiness failure or application error.
+- Record the detection time, alert signals, and scope of affected requests.
+- Halt the rollout or drain traffic according to the strategy being practiced.
+- Restore the previous digest along with its compatible configuration.
+- Confirm that endpoints resume serving, and error rate and latency return to acceptable levels.
 
-### Bước 5: Nộp bằng chứng
+### Step 5: Submit Evidence
 
-| Bằng chứng | Nội dung cần có |
+| Evidence | Required Details |
 |---|---|
-| Release record | Commit, pipeline run, tag, digest, thời điểm build và kết quả kiểm tra |
-| Staging và production | Digest đã triển khai ở mỗi môi trường; giải thích nếu có khác biệt |
-| Trạng thái Kubernetes | Image reference, Pod Ready, image ID và phiên bản được quan sát |
-| Kết quả phát hành | Timeline, request lỗi, p95 latency và thay đổi lưu lượng |
-| Kết quả rollback | Digest được khôi phục, cấu hình tương ứng và bằng chứng dịch vụ ổn định |
-| Đánh giá dữ liệu | Migration, API/event contract và khả năng tương thích giữa các phiên bản |
+| Release record | Commit, pipeline run, tag, digest, build timestamp, and check results |
+| Staging and production | Digest deployed in each environment; explanation if any difference exists |
+| Kubernetes state | Image reference, Ready Pods, image ID, and observed serving version |
+| Release outcome | Timeline, failed requests, p95 latency, and traffic changes |
+| Rollback outcome | Restored digest, corresponding configuration, and proof of service stability |
+| Data assessment | Migrations, API/event contracts, and cross-version compatibility |
 
-## 9. Checklist trước khi cho phép phát hành
+## 9. Pre-Release Authorization Checklist
 
-- [ ] Đã xác định đơn vị triển khai và người chịu trách nhiệm.
-- [ ] Artifact có tag dễ đọc và digest đầy đủ từ registry.
-- [ ] Pipeline ghi lại commit, nguồn build, dependency và kết quả kiểm thử.
-- [ ] Đã có bằng chứng bảo mật phù hợp với chính sách của nhóm, chẳng hạn scan, SBOM, provenance hoặc chữ ký.
-- [ ] Staging và production dùng cùng digest đã được phê duyệt.
-- [ ] Cấu hình và secret được quản lý riêng, có thể truy vết theo release.
-- [ ] Có nhãn hoặc metadata để phân biệt phiên bản trong logs, metrics và traces.
-- [ ] Đã xác nhận health check, dung lượng và khả năng tương thích dữ liệu.
-- [ ] Đã lưu digest và cấu hình của release trước để rollback.
-- [ ] Có tiêu chí dừng, người quyết định và cách xác nhận phục hồi.
+- [ ] Deployment unit and responsible owner are defined.
+- [ ] Artifact has a human-readable tag and a full digest from the registry.
+- [ ] Pipeline records commit, build source, dependencies, and test results.
+- [ ] Security evidence matching team policy is available (e.g., scan, SBOM, provenance, or signature).
+- [ ] Staging and production use the exact same approved digest.
+- [ ] Configuration and secrets are managed separately and traceable to the release.
+- [ ] Labels or metadata exist to distinguish versions in logs, metrics, and traces.
+- [ ] Health checks, capacity, and data compatibility have been verified.
+- [ ] Previous release digest and configuration are saved for rollback.
+- [ ] Stop criteria, decision maker, and recovery verification method are defined.
 
-**Kết quả cần đạt:** người học có thể chỉ ra đơn vị nào đang được triển khai, artifact được tạo từ commit nào, nội dung được định danh bằng digest nào, môi trường đang chạy cấu hình nào và cần dùng digest nào để rollback. Khi các thông tin này rõ ràng, Recreate, Rolling Update, Blue-Green và Canary mới có thể được so sánh và vận hành bằng bằng chứng thay vì dựa vào tên tag hoặc giả định.
+**Expected outcome:** learners can identify which unit is being deployed, which commit produced the artifact, which digest identifies its content, which configuration the environment is running, and which digest is required for rollback. Once these facts are clear, Recreate, Rolling Update, Blue-Green, and Canary can be compared and operated based on evidence rather than tag names or assumptions.

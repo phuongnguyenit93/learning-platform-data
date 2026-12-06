@@ -1,29 +1,29 @@
-# Phân biệt facts của từng host với dữ liệu của control node trong Ansible
+# Distinguishing Per-Host Facts from Control Node Data in Ansible
 
-## 1. Cùng một playbook nhưng dữ liệu thuộc hai máy khác nhau
+## 1. One Playbook, Data from Two Different Machines
 
-Ansible thường chạy trên một **control node** (máy điều khiển) và quản lý một hoặc nhiều **managed node** (máy đích). Khi chạy playbook, Ansible cần cả dữ liệu của máy đích, chẳng hạn hệ điều hành, hostname, địa chỉ mạng, lẫn dữ liệu của máy điều khiển, chẳng hạn biến môi trường của tiến trình `ansible-playbook` hoặc tệp template nguồn.
+Ansible typically runs on a **control node** and manages one or more **managed nodes** (target machines). When running a playbook, Ansible needs both data from the target machines—such as operating system, hostname, and network addresses—and data from the control node, such as environment variables of the `ansible-playbook` process or source template files.
 
-Điểm dễ nhầm là: **một biểu thức Jinja2 được xử lý trên control node không có nghĩa mọi biến trong biểu thức đều mô tả control node**. Ví dụ:
+A common point of confusion is: **just because a Jinja2 expression is evaluated on the control node does not mean every variable in that expression describes the control node**. For example:
 
 ~~~yaml
-- name: Hiển thị hai nguồn dữ liệu
+- name: Display two data sources
   ansible.builtin.debug:
     msg:
       managed_hostname: "{{ ansible_facts['hostname'] }}"
       controller_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
 ~~~
 
-Ở đây:
+Here:
 
-- `ansible_facts['hostname']` mô tả **host đang được play xử lý**, nếu facts của host ấy đã được thu thập.
-- `lookup('ansible.builtin.env', 'HOME')` đọc `HOME` từ **môi trường tiến trình Ansible trên control node**.
+- `ansible_facts['hostname']` describes **the host currently being processed by the play**, provided that host's facts have been gathered.
+- `lookup('ansible.builtin.env', 'HOME')` reads `HOME` from **the Ansible process environment on the control node**.
 
-Với play đang xử lý `web01`, hostname của máy đích có thể là `web-prod-a`, còn `HOME` của control node là `/home/runner`. Khi chuyển sang `web02`, hostname máy đích có thể khác nhưng `HOME` của cùng tiến trình control node thường vẫn như cũ.
+When the play processes `web01`, the target host's hostname might be `web-prod-a`, while the control node's `HOME` is `/home/runner`. When moving on to `web02`, the target hostname may differ, while `HOME` of the same control node process normally stays the same.
 
-Việc phân biệt này ảnh hưởng trực tiếp đến cách viết điều kiện `when`, template, role, inventory động, script triển khai và các quy trình kiểm tra thay đổi trước khi chạy.
+This distinction directly affects how you write `when` conditionals, templates, roles, dynamic inventories, deployment scripts, and pre-run change verification workflows.
 
-## 2. Dữ liệu đi qua Ansible như thế nào?
+## 2. How Does Data Flow Through Ansible?
 
 ~~~mermaid
 flowchart TD
@@ -32,55 +32,55 @@ flowchart TD
     P["Playbook / task<br/>hosts: web"]
     H1["Managed host web01<br/>hostname, OS, RAM, IP"]
     H2["Managed host web02<br/>hostname, OS, RAM, IP"]
-    F1["Facts riêng của web01"]
-    F2["Facts riêng của web02"]
+    F1["web01's own facts"]
+    F2["web02's own facts"]
     C --> I --> P
     P -->|"SSH / connection plugin"| H1
     P -->|"SSH / connection plugin"| H2
     H1 -->|"setup / gather_facts"| F1
     H2 -->|"setup / gather_facts"| F2
-    F1 -.->|"Gắn vào ngữ cảnh web01"| P
-    F2 -.->|"Gắn vào ngữ cảnh web02"| P
-    C -.->|"lookup / môi trường controller"| P
+    F1 -.->|"Bound to web01 context"| P
+    F2 -.->|"Bound to web02 context"| P
+    C -.->|"lookup / controller environment"| P
 ~~~
 
-Sơ đồ biểu diễn luồng logic. Quá trình thực tế có thể dùng nhiều connection plugin, các host có thể chạy song song và Ansible có thể dùng fact cache nếu được cấu hình.
+The diagram illustrates the logical flow. In practice, multiple connection plugins may be used, hosts may execute in parallel, and Ansible may use a fact cache if configured.
 
-**Facts** là dữ liệu Ansible thu thập hoặc lưu theo host. Với máy Linux, `ansible.builtin.setup` là module thường được dùng để lấy thông tin hệ thống. Facts có thể bao gồm phiên bản hệ điều hành, kiến trúc, hostname và thông tin mạng. Không phải mọi fact đều luôn có sẵn trên mọi thiết bị, hệ điều hành hoặc cấu hình thu thập.
+**Facts** are data Ansible gathers or stores per host. On Linux machines, `ansible.builtin.setup` is the module typically used to collect system information. Facts can include OS version, architecture, hostname, and network details. Not every fact is guaranteed to be available on every device, OS, or gathering configuration.
 
-Ngược lại, **control node** là nơi Ansible nạp playbook, inventory, collections, plugin và phần lớn nguồn tệp cục bộ; lookup plugin thường được xử lý ở control node. Đó là hai vai trò khác nhau dù trong một số bài thực hành `localhost` vừa là control node vừa là host đích.
+Conversely, the **control node** is where Ansible loads playbooks, inventories, collections, plugins, and most local source files; lookup plugins are usually evaluated on the control node. These are two distinct roles even though in some practice exercises `localhost` acts as both the control node and the target host.
 
-## 3. Bảng phân biệt những nguồn dữ liệu thường gặp
+## 3. Comparison Table of Common Data Sources
 
-| Biểu thức / nguồn | Phản ánh dữ liệu của ai? | Điều kiện hoặc lưu ý |
+| Expression / Source | Whose Data Does It Reflect? | Conditions or Notes |
 |---|---|---|
-| `ansible_facts['hostname']` | Host đang được xử lý | Cần facts của host; không nhất thiết trùng alias inventory |
-| `ansible_facts['distribution']` | Host đích, ví dụ Ubuntu | Cần facts hỗ trợ và đã thu thập |
-| `ansible_facts['os_family']` | Host đích, ví dụ Debian | Phụ thuộc khả năng thu thập facts |
-| `ansible_facts['env']['HOME']` | Môi trường tiến trình trên host đích khi facts được thu thập | Có thể bị ảnh hưởng bởi user/become và thời điểm thu thập |
-| `inventory_hostname` | Tên host logic trong inventory | Là biến đặc biệt của Ansible, **không phải fact do OS trả về** |
-| `ansible_host` | Địa chỉ kết nối được cấu hình cho host | Thường từ inventory hoặc nguồn biến; không phải bằng chứng IP thực của host |
-| `group_names` | Các nhóm của host trong inventory | Là biến đặc biệt, không phải dữ liệu OS thu thập |
-| `hostvars['web02']` | Kho biến của host `web02` trong ngữ cảnh inventory/play | Chỉ có các facts đã thu thập hoặc nạp từ cache phù hợp |
-| `lookup('ansible.builtin.env', 'HOME')` | Control node | Đọc môi trường tiến trình chạy Ansible |
-| `lookup('ansible.builtin.file', 'files/banner.txt')` | Tệp được tìm theo đường dẫn lookup trên control node | Đường dẫn tương đối phụ thuộc ngữ cảnh tìm kiếm của lookup |
-| `ansible.builtin.command: hostname` | Host thực thi task | Mặc định là host đích; thay đổi được bằng `delegate_to`/connection |
+| `ansible_facts['hostname']` | Host currently being processed | Requires host facts; does not have to match inventory alias |
+| `ansible_facts['distribution']` | Target host, e.g., Ubuntu | Requires fact support and prior gathering |
+| `ansible_facts['os_family']` | Target host, e.g., Debian | Depends on fact gathering capability |
+| `ansible_facts['env']['HOME']` | Process environment on target host when facts were gathered | Can be affected by user/`become` and gathering timing |
+| `inventory_hostname` | Logical host name in inventory | An Ansible special variable, **not an OS-returned fact** |
+| `ansible_host` | Configured connection address for the host | Usually from inventory or variable sources; not proof of host's actual IP |
+| `group_names` | Host's groups in inventory | Special variable, not gathered OS data |
+| `hostvars['web02']` | Variable store of host `web02` in inventory/play context | Only contains facts already gathered or loaded from an appropriate cache |
+| `lookup('ansible.builtin.env', 'HOME')` | Control node | Reads the environment of the running Ansible process |
+| `lookup('ansible.builtin.file', 'files/banner.txt')` | File searched via lookup paths on the control node | Relative paths depend on the lookup search context |
+| `ansible.builtin.command: hostname` | Host executing the task | Defaults to target host; changeable via `delegate_to`/connection |
 
-Các nguồn **inventory**, **facts** và **dữ liệu của control node** có thể cùng xuất hiện trong một task nhưng phục vụ những mục đích khác nhau. Đừng dùng `ansible_host` thay cho hostname hệ điều hành; cũng đừng dùng `lookup('env', 'HOME')` để suy ra thư mục home của tài khoản SSH trên máy đích.
+**Inventory**, **facts**, and **control node data** sources can all appear in the same task, yet serve different purposes. Do not use `ansible_host` in place of the OS hostname; likewise, do not use `lookup('env', 'HOME')` to infer the home directory of the SSH account on a remote target machine.
 
-## 4. Thu thập facts của từng managed host
+## 4. Gathering Facts for Each Managed Host
 
 ### `gather_facts: true`
 
-Mặc định, play có thể thu thập facts ở đầu play, trước khi chạy các task thông thường. Cách viết tường minh:
+By default, a play can gather facts at the beginning of the play before running normal tasks. Written explicitly:
 
 ~~~yaml
 ---
-- name: Tìm hiểu máy web
+- name: Inspect web machines
   hosts: web
   gather_facts: true
   tasks:
-    - name: Hiển thị hệ điều hành và hostname của từng host
+    - name: Display OS and hostname of each host
       ansible.builtin.debug:
         msg:
           inventory_name: "{{ inventory_hostname }}"
@@ -89,86 +89,86 @@ Mặc định, play có thể thu thập facts ở đầu play, trước khi ch�
           distribution: "{{ ansible_facts['distribution'] }}"
 ~~~
 
-Nếu nhóm `web` có hai host, Ansible xử lý ngữ cảnh biến riêng cho từng host. `inventory_hostname` có thể là `web01` trong khi `ansible_facts['hostname']` là `app-01`. Facts của `web01` không tự biến thành facts của `web02` khi chuyển sang host khác.
+If the `web` group has two hosts, Ansible maintains separate variable contexts for each host. `inventory_hostname` may be `web01` while `ansible_facts['hostname']` is `app-01`. Facts of `web01` do not turn into facts of `web02` when moving to the next host.
 
-Trong môi trường Linux sử dụng connection SSH, việc gather facts thường yêu cầu kết nối thành công và Python phù hợp trên máy đích. Nếu host không thể kết nối hoặc không có môi trường thực thi cần thiết, giai đoạn này có thể thất bại trước các task cấu hình.
+In Linux environments over SSH, fact gathering usually requires a working connection and compatible Python on the target machine. If a host is unreachable or lacks the required execution environment, this phase can fail before configuration tasks run.
 
-### `gather_facts: false` và thu thập chọn lọc
+### `gather_facts: false` and Selective Gathering
 
-Với play không cần facts, có thể giảm thời gian bằng:
+For plays that do not need facts, you can save time with:
 
 ~~~yaml
 ---
-- name: Chỉ làm việc với tên host inventory
+- name: Work only with inventory host names
   hosts: web
   gather_facts: false
   tasks:
-    - name: Hiển thị tên inventory
+    - name: Display inventory name
       ansible.builtin.debug:
-        msg: "Đang chọn {{ inventory_hostname }}"
+        msg: "Selected {{ inventory_hostname }}"
 ~~~
 
-Ở ví dụ này, `inventory_hostname` vẫn tồn tại vì nó là biến đặc biệt của Ansible. Trái lại, `ansible_facts['distribution']` có thể không tồn tại nếu chưa thu thập facts hoặc nạp fact cache. Không nên viết điều kiện dựa vào fact đó mà mặc định nó chắc chắn có sẵn.
+In this example, `inventory_hostname` still exists because it is an Ansible special variable. Conversely, `ansible_facts['distribution']` may not exist unless facts were gathered or loaded from a fact cache. Do not write conditionals relying on that fact while assuming it is guaranteed to be available.
 
-Khi cần thu thập ở một thời điểm cụ thể, dùng `ansible.builtin.setup`:
+When you need to gather at a specific point, use `ansible.builtin.setup`:
 
 ~~~yaml
 ---
-- name: Thu thập facts theo nhu cầu
+- name: Gather facts on demand
   hosts: web
   gather_facts: false
   tasks:
-    - name: Thu thập một nhóm facts hệ thống
+    - name: Gather a system fact subset
       ansible.builtin.setup:
         gather_subset:
           - '!all'
           - '!min'
           - distribution
 
-    - name: Hiển thị distribution sau khi thu thập
+    - name: Display distribution after gathering
       ansible.builtin.debug:
         msg: "{{ ansible_facts['distribution'] }}"
 ~~~
 
-`gather_subset` cho phép chọn phạm vi facts. Những tập con và tên fact được hỗ trợ có thể thay đổi theo module/phiên bản, vì vậy cần kiểm tra tài liệu của `ansible.builtin.setup` đang cài nếu muốn tối ưu sâu. Ví dụ trên cho thấy cách chỉ thu thập một nhóm dữ liệu thay vì mặc định tất cả facts; nó không dành cho việc bảo đảm đủ dữ liệu mọi điều kiện của một play phức tạp.
+`gather_subset` lets you select the fact scope. Supported subsets and fact names may vary across modules/versions, so check the documentation of your installed `ansible.builtin.setup` if optimizing deeply. The example above shows how to collect just one data group instead of all default facts; it is not meant to guarantee full data for all conditionals in a complex play.
 
-### Facts là ảnh chụp theo thời điểm
+### Facts Are Point-in-Time Snapshots
 
-Nếu một task đổi hostname hoặc network interface **sau khi** gather facts, những giá trị đã có trong `ansible_facts` không nhất thiết tự cập nhật ngay. Khi cần giá trị mới, hãy thu thập lại facts thích hợp hoặc dùng một task chuyên biệt để xác minh trạng thái hiện tại.
+If a task changes the hostname or network interfaces **after** fact gathering, values already in `ansible_facts` do not automatically update right away. When fresh values are needed, re-gather the appropriate facts or use a dedicated task to verify current state.
 
-Fact cache nếu được bật còn có thể trả dữ liệu của lần chạy trước. Không nên dùng fact cũ như bằng chứng chắc chắn về IP hay trạng thái dịch vụ hiện tại trong các quyết định có tác động lớn.
+When fact caching is enabled, it can also return data from a previous run. Do not treat stale facts as definitive proof of current IP addresses or service state for high-impact decisions.
 
-## 5. Dữ liệu của control node: môi trường, tệp nguồn và lookup
+## 5. Control Node Data: Environment, Source Files, and Lookups
 
-### Biến môi trường của tiến trình Ansible
+### Environment Variables of the Ansible Process
 
-Trong shell Bash trên control node:
+In a Bash shell on the control node:
 
 ~~~bash
 export DEPLOYMENT_STAGE=staging
 ansible-playbook -i inventory.yml site.yml
 ~~~
 
-Trong playbook:
+Inside the playbook:
 
 ~~~yaml
-- name: Đọc môi trường của control node
+- name: Read control node environment
   ansible.builtin.debug:
     msg:
       controller_stage: "{{ lookup('ansible.builtin.env', 'DEPLOYMENT_STAGE') }}"
       controller_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
 ~~~
 
-Hai lookup đọc biến từ tiến trình Ansible và môi trường mà tiến trình kế thừa. Chúng không đăng nhập vào từng máy từ xa để đọc `DEPLOYMENT_STAGE` hoặc `HOME` trên máy đó.
+Both lookups read variables from the Ansible process and its inherited environment. They do not log into each remote machine to read `DEPLOYMENT_STAGE` or `HOME` there.
 
-Nếu playbook được chạy bởi runner CI, `HOME` và `DEPLOYMENT_STAGE` phản ánh môi trường của runner, có thể khác môi trường của người lập trình trên laptop. Nếu biến môi trường chưa được đặt, lookup env có thể trả chuỗi rỗng; khi cần một giá trị bắt buộc, nên kiểm tra tường minh thay vì âm thầm dùng giá trị không hợp lệ.
+If a playbook is executed by a CI runner, `HOME` and `DEPLOYMENT_STAGE` reflect the runner's environment, which may differ from a developer's laptop. If an environment variable is unset, the `env` lookup can return an empty string; when a value is mandatory, validate it explicitly rather than silently using an invalid value.
 
-> **Phân biệt:** biến môi trường `ANSIBLE_CONFIG`, `ANSIBLE_FORKS` thường ảnh hưởng cấu hình của Ansible trên control node. Khóa `environment:` trong một play/task lại dùng để thiết lập môi trường thực thi của task ở host được chạy; nó không tự thay đổi môi trường tiến trình `ansible-playbook`.
+> **Distinction:** environment variables like `ANSIBLE_CONFIG` and `ANSIBLE_FORKS` normally affect Ansible's own configuration on the control node. Meanwhile, the `environment:` keyword on a play/task sets the task's execution environment on the host running that task; it does not alter the `ansible-playbook` process environment.
 
-### Tệp nguồn ở control node và tệp đích ở managed host
+### Source Files on the Control Node and Target Files on Managed Hosts
 
 ~~~yaml
-- name: Chép cấu hình từ control node đến máy đích
+- name: Copy configuration from control node to target host
   ansible.builtin.copy:
     src: files/banner.txt
     dest: /etc/motd
@@ -178,23 +178,23 @@ Nếu playbook được chạy bởi runner CI, `HOME` và `DEPLOYMENT_STAGE` ph
   become: true
 ~~~
 
-Với `ansible.builtin.copy` và `remote_src` mặc định, `src` là tệp được tìm ở control node theo ngữ cảnh playbook/role, còn `dest` là đường dẫn trên managed host. Đối với `ansible.builtin.template`, Jinja2 cũng được render ở phía control node từ template nguồn, rồi nội dung kết quả được đưa tới host đích.
+With `ansible.builtin.copy` and default `remote_src`, `src` is a file searched on the control node according to playbook/role context, while `dest` is a path on the managed host. For `ansible.builtin.template`, Jinja2 is likewise rendered on the control node from the source template, and the resulting content is transferred to the target host.
 
-Ngược lại, `ansible.builtin.fetch` lấy tệp **từ managed host về control node**. Vì vậy, trước khi dùng một đường dẫn trong task, cần biết module đang hiểu đường dẫn thuộc máy nào.
+Conversely, `ansible.builtin.fetch` pulls files **from the managed host back to the control node**. Therefore, before using any path in a task, make sure you know which machine the module expects that path to reside on.
 
-### Lookup đọc tệp trên controller
+### Lookup Reading Files on the Controller
 
 ~~~yaml
-- name: Sử dụng nội dung tệp nguồn tại control node
+- name: Use source file content from the control node
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.file', 'files/banner.txt') }}"
 ~~~
 
-Lookup `file` đọc từ phía điều khiển, theo quy tắc tìm tệp của Ansible và ngữ cảnh play/role. Nó **không đọc** `/etc/motd` hay tệp tương ứng trên mỗi managed host. Nếu cần kiểm tra nội dung file ở host đích, dùng module như `slurp`, `stat` hoặc một task phù hợp khác, tùy mục đích và yêu cầu bảo vệ dữ liệu.
+The `file` lookup reads from the control side following Ansible's file search rules and play/role context. It **does not read** `/etc/motd` or any corresponding file on each managed host. To inspect file contents on a target host, use modules such as `slurp`, `stat`, or another appropriate task, depending on your goal and data protection needs.
 
-## 6. Ví dụ xuyên suốt: cùng một play nhưng mỗi host có facts riêng
+## 6. End-to-End Example: One Play, Separate Facts per Host
 
-Giả sử control node đang chạy Linux; hai máy Ubuntu/Debian được quản lý qua SSH. Dùng inventory:
+Suppose the control node runs Linux, and two Ubuntu/Debian hosts are managed over SSH. Using inventory:
 
 ~~~yaml
 # inventory.yml
@@ -210,61 +210,61 @@ all:
         ansible_user: deploy
 ~~~
 
-Các IP `192.0.2.x` là địa chỉ minh họa dành cho tài liệu; muốn thực thi thật phải thay bằng host mà control node được phép truy cập.
+The `192.0.2.x` IPs are documentation-only illustrative addresses; to run for real, replace them with hosts the control node is authorized to reach.
 
-Tạo playbook `compare.yml`:
+Create playbook `compare.yml`:
 
 ~~~yaml
 ---
-- name: So sánh dữ liệu host đích và controller
+- name: Compare target host and controller data
   hosts: web
   gather_facts: true
   tasks:
-    - name: Hiển thị dữ liệu ở đúng nguồn
+    - name: Display data from its proper source
       ansible.builtin.debug:
         msg:
           inventory_alias: "{{ inventory_hostname }}"
           connection_address: "{{ ansible_host | default(inventory_hostname) }}"
           managed_hostname: "{{ ansible_facts['hostname'] }}"
           managed_distribution: "{{ ansible_facts['distribution'] }}"
-          managed_home_at_gather: "{{ ansible_facts['env']['HOME'] | default('không xác định') }}"
+          managed_home_at_gather: "{{ ansible_facts['env']['HOME'] | default('undefined') }}"
           controller_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
 ~~~
 
-Chạy trên môi trường có kết nối hợp lệ:
+Run in an environment with valid connectivity:
 
 ~~~bash
 ansible-playbook -i inventory.yml compare.yml
 ~~~
 
-Đầu ra có thể được hiểu như bảng **minh họa** sau, không phải kết quả đã thực thi:
+Output can be understood via the following **illustrative** table (not actual execution output):
 
-| Trường | `web01` | `web02` | Nguồn |
+| Field | `web01` | `web02` | Source |
 |---|---|---|---|
-| `inventory_alias` | `web01` | `web02` | Tên logic trong inventory |
-| `connection_address` | `192.0.2.11` | `192.0.2.12` | Biến kết nối từ inventory |
-| `managed_hostname` | `web-prod-a` | `web-prod-b` | Facts của từng managed host |
-| `managed_distribution` | `Ubuntu` | `Debian` | Facts của từng managed host |
-| `managed_home_at_gather` | `/home/deploy` | `/home/deploy` | Môi trường trên host lúc thu thập |
-| `controller_home` | `/home/runner` | `/home/runner` | Môi trường tiến trình Ansible trên controller |
+| `inventory_alias` | `web01` | `web02` | Logical name in inventory |
+| `connection_address` | `192.0.2.11` | `192.0.2.12` | Connection variable from inventory |
+| `managed_hostname` | `web-prod-a` | `web-prod-b` | Facts of each managed host |
+| `managed_distribution` | `Ubuntu` | `Debian` | Facts of each managed host |
+| `managed_home_at_gather` | `/home/deploy` | `/home/deploy` | Host environment at gathering time |
+| `controller_home` | `/home/runner` | `/home/runner` | Ansible process environment on controller |
 
-Giá trị thực tế có thể khác. Đặc biệt, `ansible_facts['env']['HOME']` có thể phản ánh người dùng lúc thu thập facts, bao gồm ảnh hưởng của `become`; không mặc nhiên coi đây là thư mục home của `ansible_user` trong mọi cấu hình.
+Actual values may differ. In particular, `ansible_facts['env']['HOME']` may reflect the user active during fact gathering, including any effect of `become`; do not assume this is always `ansible_user`'s home directory in every configuration.
 
-**Kết luận của ví dụ:** Ansible dựng thông báo tại control node nhưng đánh giá `ansible_facts[...]` theo ngữ cảnh từng managed host. Cùng một biểu thức ở hai host có thể cho hai kết quả khác nhau mà không cần hai playbook riêng.
+**Takeaway from the example:** Ansible constructs the message on the control node while evaluating `ansible_facts[...]` within each managed host's context. The same expression on two hosts can produce two different results without needing two separate playbooks.
 
-## 7. Facts của control node chỉ có khi bạn chủ động thu thập
+## 7. Control Node Facts Exist Only When You Actively Gather Them
 
-`localhost` là một host đặc biệt thường đại diện cho máy chạy Ansible. Nếu playbook chạy một play dành cho localhost với kết nối local, facts thu được là facts của máy điều khiển trong môi trường thực thi đó:
+`localhost` is a special host typically representing the machine running Ansible. If a playbook runs a play targeting `localhost` with a local connection, the gathered facts belong to the control node in that execution environment:
 
 ~~~yaml
 # controller.yml
 ---
-- name: Thu thập facts của control node
+- name: Gather control node facts
   hosts: localhost
   connection: local
   gather_facts: true
   tasks:
-    - name: Hiển thị hostname và OS của controller
+    - name: Display controller hostname and OS
       ansible.builtin.debug:
         msg:
           controller_hostname: "{{ ansible_facts['hostname'] }}"
@@ -272,53 +272,53 @@ Giá trị thực tế có thể khác. Đặc biệt, `ansible_facts['env']['HO
           controller_env_home: "{{ lookup('ansible.builtin.env', 'HOME') }}"
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 ansible-playbook -i 'localhost,' -c local controller.yml
 ~~~
 
-Đây là bài thực hành có thể kiểm tra ngay trên máy Linux/WSL hoặc môi trường control node hỗ trợ Python và Ansible mà không cần SSH tới các máy khác.
+This practice exercise can be tested right away on a Linux/WSL machine or control node environment supporting Python and Ansible without SSHing to other hosts.
 
-**Không suy rằng facts của localhost tự xuất hiện trong mọi playbook.** Trong play `hosts: web`, `ansible_facts` mặc định gắn với từng web host. Nếu muốn truy cập facts của controller trong cùng lần chạy, có thể thực hiện một play cho localhost trước, hoặc thu thập qua delegation và gán facts về localhost có chủ đích.
+**Do not assume `localhost` facts automatically appear in every playbook.** In a `hosts: web` play, `ansible_facts` by default belongs to each web host. To access controller facts in the same run, either run an earlier play targeting `localhost`, or gather via delegation and explicitly assign facts to `localhost`.
 
-Việc Ansible được chạy trong container/CI khiến `localhost` là môi trường container/runner, không nhất thiết là máy vật lý của người dùng. Khi bạn cần hostname hoặc đường dẫn của laptop người dùng nhưng playbook chạy trên CI runner, facts của `localhost` phản ánh **runner**.
+Running Ansible inside a container or CI causes `localhost` to be that container/runner environment, not necessarily a user's physical workstation. When you need the hostname or paths of a user's laptop while the playbook runs on a CI runner, `localhost` facts reflect the **runner**.
 
-## 8. `hostvars`, `groups` và truy cập facts của host khác
+## 8. `hostvars`, `groups`, and Accessing Facts of Other Hosts
 
-Một số biến đặc biệt phục vụ Ansible phối hợp dữ liệu giữa các host:
+Several special variables help Ansible coordinate data across hosts:
 
-- `inventory_hostname`: alias của host hiện tại.
-- `groups`: bảng nhóm và các host được inventory cung cấp.
-- `group_names`: các nhóm của host hiện tại, không bao gồm nhóm `all`.
-- `hostvars`: ánh xạ tên host tới kho biến mà Ansible biết về host đó.
+- `inventory_hostname`: alias of the current host.
+- `groups`: table of groups and hosts provided by inventory.
+- `group_names`: groups of the current host, excluding `all`.
+- `hostvars`: mapping from host names to the variables Ansible knows for each host.
 
-Ví dụ hiển thị hostname hệ điều hành của `web02` ngay trong play dành cho `web01`:
+Example displaying `web02`'s OS hostname inside a play targeting `web01`:
 
 ~~~yaml
 ---
-- name: Thu thập facts của nhóm web
+- name: Gather facts for web group
   hosts: web
   gather_facts: true
   tasks:
-    - name: Hiển thị tên của chính host hiện tại
+    - name: Display current host's own name
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }} -> {{ ansible_facts['hostname'] }}"
 
-- name: Đọc facts của web02 từ một host khác
+- name: Read web02 facts from another host
   hosts: web01
   gather_facts: false
   tasks:
-    - name: Hiển thị hostname hệ điều hành của web02
+    - name: Display web02's OS hostname
       ansible.builtin.debug:
         msg: "{{ hostvars['web02']['ansible_facts']['hostname'] }}"
 ~~~
 
-Play thứ nhất thu thập facts trên các host trong nhóm `web`; play thứ hai sử dụng `hostvars` để tham chiếu facts đã nạp của `web02`. Ví dụ giả định cả hai host được chọn, thu thập thành công và chưa bị lọc khỏi lần chạy.
+The first play gathers facts across hosts in the `web` group; the second play uses `hostvars` to reference `web02`'s loaded facts. The example assumes both hosts were selected, gathered successfully, and not filtered out of the run.
 
-Nếu chỉ chạy playbook với `--limit web01`, `web02` có thể **không được thu thập facts** trong play thứ nhất. Khi ấy `hostvars['web02']` có thể vẫn có biến inventory nhưng thiếu `ansible_facts['hostname']`; ví dụ sẽ lỗi nếu không có fact cache phù hợp. Với dữ liệu có thể thiếu, hãy kiểm tra sự tồn tại hoặc bố trí play thu thập facts cho các host cần dùng trước.
+If you run the playbook with `--limit web01`, `web02` may **not have its facts gathered** in the first play. In that case, `hostvars['web02']` may still hold inventory variables while lacking `ansible_facts['hostname']`, causing the example to fail unless a suitable fact cache exists. For data that may be absent, check existence or arrange a play to gather facts on required hosts first.
 
-Đừng nhầm:
+Do not confuse:
 
 ~~~yaml
 inventory_alias: "{{ inventory_hostname }}"
@@ -326,113 +326,113 @@ system_hostname: "{{ ansible_facts['hostname'] }}"
 other_system_hostname: "{{ hostvars['web02']['ansible_facts']['hostname'] }}"
 ~~~
 
-Hai biểu thức cuối đều đọc **facts**, nhưng thuộc về hai host khác nhau. Biểu thức đầu là tên inventory, không được thu thập từ hệ điều hành.
+The last two expressions both read **facts**, yet belong to two different hosts. The first expression is the inventory name and is not gathered from the operating system.
 
-## 9. `delegate_to` thay đổi máy thực thi; không tự đổi ngữ cảnh host logic
+## 9. `delegate_to` Changes the Execution Host; It Does Not Change the Logical Host Context
 
-Theo mặc định, một task như:
+By default, a task like:
 
 ~~~yaml
-- name: Đọc hostname trên managed host
+- name: Read hostname on managed host
   ansible.builtin.command: hostname
   register: hostname_result
   changed_when: false
 ~~~
 
-chạy lệnh trên managed host hiện tại (với mô hình kết nối từ xa thông thường). Nếu thêm `delegate_to: localhost`, lệnh sẽ chạy **trên control node**:
+runs the command on the current managed host (under standard remote connection models). Adding `delegate_to: localhost` runs the command **on the control node**:
 
 ~~~yaml
 ---
-- name: Quan sát tác động của delegation
+- name: Observe impact of delegation
   hosts: web
   gather_facts: false
   tasks:
-    - name: Chạy hostname trên controller
+    - name: Run hostname on controller
       ansible.builtin.command: hostname
       delegate_to: localhost
       register: controller_hostname_result
       changed_when: false
 
-    - name: So sánh nơi thực thi và host gốc
+    - name: Compare execution target and original host
       ansible.builtin.debug:
         msg:
           play_host: "{{ inventory_hostname }}"
           command_executed_on: "{{ controller_hostname_result.stdout }}"
 ~~~
 
-Trong task đầu, mỗi host logic `web01`/`web02` có một lần thực thi lệnh được ủy nhiệm cho localhost (trừ khi bạn thay đổi chiến lược thực thi). Kết quả `register` mặc định được gắn vào host gốc của task. `inventory_hostname` trong task tiếp theo vẫn là `web01` hoặc `web02`; nó không đột ngột đổi thành `localhost`.
+In the first task, each logical host `web01`/`web02` executes one delegated command on `localhost` (unless you change execution strategy). By default, the `register` result is attached to the task's original host. `inventory_hostname` in the subsequent task remains `web01` or `web02`; it does not suddenly switch to `localhost`.
 
-### `delegate_facts`: phân biệt nơi thu thập và nơi gán facts
+### `delegate_facts`: Distinguishing Where Facts Are Gathered from Where They Are Assigned
 
-Delegation còn có điểm dễ nhầm khi sử dụng `setup`:
+Delegation also has a common pitfall when used with `setup`:
 
 ~~~yaml
-- name: Thu thập facts từ localhost và gán cho localhost
+- name: Gather facts from localhost and assign them to localhost
   ansible.builtin.setup:
   delegate_to: localhost
   delegate_facts: true
   run_once: true
 ~~~
 
-Nếu task trên được đặt trong play đang xử lý `web`, `setup` thực thi trên localhost. `delegate_facts: true` yêu cầu các facts thu thập được gán cho host được ủy nhiệm (`localhost`), thay vì mặc định gán cho host ban đầu của task. Sau đó có thể tham chiếu `hostvars['localhost']['ansible_facts']` khi dữ liệu đã có.
+If this task is placed in a play processing `web`, `setup` executes on `localhost`. `delegate_facts: true` instructs Ansible to assign the gathered facts to the delegated host (`localhost`), rather than assigning them by default to the task's original host. You can then reference `hostvars['localhost']['ansible_facts']` once the data is populated.
 
-Không dùng `delegate_to` rồi mặc định nghĩ `ansible_facts` của host hiện tại luôn là facts vừa thu thập ở máy được ủy nhiệm. Nếu cần facts của controller, phương án dễ hiểu nhất cho người mới thường là **một play riêng `hosts: localhost` với `connection: local`** như mục 7.
+Do not use `delegate_to` and assume the current host's `ansible_facts` now holds the facts just gathered on the delegated machine. If you need controller facts, the clearest pattern for beginners is usually **a separate play `hosts: localhost` with `connection: local`** as in Section 7.
 
-`run_once` thường giới hạn một lần thực thi trong đợt xử lý mặc định; với `serial` hoặc các chiến lược đặc biệt, cần kiểm tra hành vi theo từng batch. Nó không thay thế việc đặt rõ nơi muốn lưu facts.
+`run_once` typically limits execution to once per default batch; with `serial` or specialized strategies, check per-batch behavior. It does not substitute for explicitly specifying where facts should be stored.
 
-## 10. Facts, inventory variables, `register` và `set_fact` khác nhau thế nào?
+## 10. How Do Facts, Inventory Variables, `register`, and `set_fact` Differ?
 
-| Thành phần | Giá trị đến từ đâu? | Phạm vi sử dụng tiêu biểu |
+| Component | Where Does the Value Come From? | Typical Usage Scope |
 |---|---|---|
-| Facts thu thập | `gather_facts`/`setup` trên host tương ứng | OS, hostname, địa chỉ mạng, phần cứng |
-| Biến inventory | YAML/INI, inventory plugin, `group_vars`/`host_vars` | Alias, thông số SSH, biến theo môi trường |
-| Biến đặc biệt | Ansible cung cấp khi thực thi | `inventory_hostname`, `groups`, `group_names` |
-| Biến `register` | Kết quả một task vừa chạy | `stdout`, `rc`, `changed`, dữ liệu module trả về |
-| `set_fact` | Giá trị được tính và gán trong playbook | Giá trị dẫn xuất, đánh dấu trạng thái dùng cho task tiếp theo |
-| Lookup trên controller | Environment, file, nguồn dữ liệu được plugin lookup truy cập | Dữ liệu hoặc tệp phía điều khiển |
+| Gathered facts | `gather_facts`/`setup` on the respective host | OS, hostname, network addresses, hardware |
+| Inventory variables | YAML/INI, inventory plugins, `group_vars`/`host_vars` | Aliases, SSH settings, per-environment variables |
+| Special variables | Provided by Ansible at runtime | `inventory_hostname`, `groups`, `group_names` |
+| `register` variables | Output of a recently executed task | `stdout`, `rc`, `changed`, module return data |
+| `set_fact` | Computed and assigned within the playbook | Derived values, state markers for subsequent tasks |
+| Controller lookup | Environment, files, sources accessed by lookup plugins | Control-side data or files |
 
-Ví dụ đăng ký kết quả lệnh chạy trên managed host:
+Example registering the result of a command run on a managed host:
 
 ~~~yaml
-- name: Đọc hostname trực tiếp trên máy đích
+- name: Read hostname directly on target machine
   ansible.builtin.command: hostname
   register: observed_hostname
   changed_when: false
 
-- name: So sánh dữ liệu lệnh và fact
+- name: Compare command data and fact
   ansible.builtin.debug:
     msg:
       command_output: "{{ observed_hostname.stdout }}"
       gathered_fact: "{{ ansible_facts['hostname'] }}"
 ~~~
 
-Ví dụ cần facts được thu thập từ trước. `observed_hostname.stdout` là **kết quả thực thi task** tại thời điểm chạy, còn `ansible_facts['hostname']` là **fact đã được thu thập** tại thời điểm gather; chúng thường giống nhau trong trường hợp đơn giản nhưng có thể khác nếu hostname đã thay đổi hoặc dữ liệu cache cũ.
+This example requires facts gathered beforehand. `observed_hostname.stdout` is the **task execution result** at runtime, while `ansible_facts['hostname']` is the **fact gathered** at gather time; they match in simple cases, yet can differ if the hostname changed or a cache is stale.
 
-Ví dụ biến do playbook tự tính:
+Example of a playbook-computed variable:
 
 ~~~yaml
-- name: Chọn tên tệp cấu hình từ OS fact
+- name: Choose config filename from OS fact
   ansible.builtin.set_fact:
     web_config_name: "{{ 'site-debian.conf' if ansible_facts['os_family'] == 'Debian' else 'site-other.conf' }}"
 ~~~
 
-`web_config_name` là dữ liệu **do playbook tính từ fact**, không phải tên tệp do OS tự phát hiện. `set_fact` gán biến theo host; với tùy chọn `cacheable`, còn có cơ chế lưu facts vào cache và quy tắc ưu tiên liên quan cần hiểu riêng.
+`web_config_name` is data **computed by the playbook from a fact**, not a filename automatically discovered on the OS. `set_fact` assigns host-scoped variables; with the `cacheable` option, separate fact-caching behavior and precedence rules apply.
 
-## 11. An toàn và tính nhất quán khi dùng dữ liệu nhiều nguồn
+## 11. Safety and Consistency When Combining Multiple Data Sources
 
-Trong vận hành nhiều máy, dùng đúng nguồn dữ liệu còn giúp tránh sai lệch cấu hình:
+In multi-host operations, using the right data source also prevents configuration drift:
 
-1. Dùng facts để chọn task/module phù hợp với **máy đích**, chẳng hạn nhóm OS hoặc kiến trúc.
-2. Dùng inventory và hostvars để giữ **thông tin kết nối, nhóm môi trường** và cấu hình đặc thù của host.
-3. Dùng lookup ở control node khi cần **dữ liệu do controller sở hữu**, chẳng hạn tệp template hoặc biến môi trường của runner CI.
-4. Dùng biến của role, `group_vars` và Jinja2 để biểu diễn **trạng thái mong muốn**, không đồng nhất giá trị cấu hình với sự thật quan sát được từ hệ điều hành.
-5. Khi xây dựng logic có tác động lớn dựa vào facts, cần xác nhận **facts còn mới**, đặc biệt khi dùng fact cache.
-6. Giữ bí mật bằng Vault hoặc hệ thống secrets được kiểm soát; tránh đưa nội dung nhạy cảm từ controller hay facts của host vào `debug` hoặc log.
+1. Use facts to choose tasks/modules tailored to the **target machine**, such as OS family or architecture.
+2. Use inventory and `hostvars` to hold **connection details, environment groups**, and host-specific configuration.
+3. Use control-node lookups when you need **controller-owned data**, such as template files or CI runner environment variables.
+4. Use role variables, `group_vars`, and Jinja2 to express **desired state**, avoiding conflating configured values with OS-observed truths.
+5. When building high-impact logic based on facts, verify **facts are still fresh**, especially when fact caching is enabled.
+6. Protect secrets with Vault or a controlled secrets system; avoid printing sensitive controller data or host facts into `debug` or logs.
 
-Một ví dụ chọn cách cài gói theo fact:
+An example selecting a package installation method based on a fact:
 
 ~~~yaml
-- name: Cài Nginx trên hệ Debian
+- name: Install Nginx on Debian systems
   ansible.builtin.apt:
     name: nginx
     state: present
@@ -440,54 +440,54 @@ Một ví dụ chọn cách cài gói theo fact:
   become: true
 ~~~
 
-Task này chỉ phù hợp khi fact `os_family` đã có và máy đích có trình quản lý gói `apt`. Nếu dùng cùng một playbook cho Debian, Red Hat, Windows và thiết bị mạng, cần xây dựng điều kiện và module phù hợp thay vì suy từ hệ điều hành của control node.
+This task is appropriate only when `os_family` is available and the target machine has the `apt` package manager. When using a single playbook across Debian, Red Hat, Windows, and network devices, build proper conditionals and modules rather than inferring from the control node's operating system.
 
-## 12. Các lỗi thường gặp và cách lần vết
+## 12. Common Errors and How to Trace Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `ansible_facts['distribution']` không xác định | `gather_facts: false` và chưa chạy `setup`, hoặc facts chưa được nạp | Thu thập facts của đúng host trước khi dùng |
-| Kết quả `HOME` giống nhau trên mọi host | Dùng `lookup('ansible.builtin.env', 'HOME')` | Nếu muốn HOME của host đích, xem fact môi trường tương ứng hoặc thực thi task phù hợp |
-| `inventory_hostname` không giống hostname OS | Inventory alias khác tên máy thật | Dùng `ansible_facts['hostname']` khi cần hostname hệ điều hành |
-| `ansible_host` là IP khác địa chỉ network fact | Địa chỉ kết nối có thể là NAT, bastion hoặc interface quản trị | Phân biệt đích kết nối và IP quan sát ở host |
-| `hostvars['web02']` có tên host nhưng thiếu facts | Chưa thu thập facts cho web02 hoặc bị `--limit` loại | Thu thập trước, xét cache và điều kiện host có dữ liệu |
-| `delegate_to: localhost` làm dữ liệu lệnh khác dự kiến | Lệnh chạy ở controller, trong khi `inventory_hostname` giữ host gốc | Phân biệt host thực thi, host logic và nơi lưu kết quả/facts |
-| Dùng `ansible_facts['env']['HOME']` nhưng thấy `/root` | Facts thu thập trong ngữ cảnh nâng quyền | Kiểm tra `become` và user tại thời điểm gather |
-| Play chạy trong container trả hostname của container | `localhost` là môi trường chạy Ansible | Xác định môi trường control node thực tế |
-| Fact trả IP/OS cũ | Fact cache hoặc facts thu thập trước khi hệ thống thay đổi | Làm mới facts và xác minh trạng thái hiện tại |
-| Dùng `copy src` nhưng Ansible không tìm thấy file | Tưởng `src` ở managed host | Kiểm tra đường dẫn tệp nguồn tại control node và quy tắc tìm kiếm của role |
+| `ansible_facts['distribution']` is undefined | `gather_facts: false` with no `setup` run, or facts not loaded | Gather facts for the right host before using |
+| `HOME` result is identical across all hosts | Used `lookup('ansible.builtin.env', 'HOME')` | To get target host's HOME, inspect the host's environment fact or run an appropriate task |
+| `inventory_hostname` differs from OS hostname | Inventory alias differs from real machine name | Use `ansible_facts['hostname']` when the OS hostname is needed |
+| `ansible_host` IP differs from network fact address | Connection address may be NAT, bastion, or management interface | Distinguish connection target from IP observed on the host |
+| `hostvars['web02']` has host entry yet lacks facts | `web02` facts not gathered or excluded by `--limit` | Gather first; check caching and host data availability |
+| `delegate_to: localhost` yields unexpected command output | Command ran on controller while `inventory_hostname` stayed original host | Distinguish execution host, logical host, and result/fact storage target |
+| `ansible_facts['env']['HOME']` shows `/root` | Facts were gathered in a privilege-escalated context | Check `become` and user at gathering time |
+| Play running in a container reports container hostname | `localhost` is the Ansible runtime environment | Identify the actual control node environment |
+| Fact returns stale IP/OS | Fact cache or facts gathered before system changed | Refresh facts and verify current state |
+| Using `copy src` fails with file not found | Assumed `src` was on the managed host | Check source file path on the control node and role lookup rules |
 
-Để chẩn đoán, có thể kiểm tra thứ tự:
+To diagnose systematically, verify in order:
 
 ~~~bash
-# Kiểm tra tên host, nhóm và dữ liệu inventory
+# Check host names, groups, and inventory data
 ansible-inventory -i inventory.yml --graph
 ansible-inventory -i inventory.yml --host web01
 
-# Kiểm tra play sẽ chọn những host nào
+# Check which hosts the play will select
 ansible-playbook -i inventory.yml compare.yml --list-hosts
 
-# Chỉ kiểm tra cú pháp
+# Syntax check only
 ansible-playbook -i inventory.yml compare.yml --syntax-check
 ~~~
 
-`ansible-inventory --host` hiển thị dữ liệu inventory được Ansible xử lý, **không bảo đảm cho biết toàn bộ facts và biến sau khi play chạy**. Khi cần kiểm tra chính xác, xem giá trị tại task đang sử dụng trên host cụ thể, đồng thời tránh in dữ liệu bí mật.
+`ansible-inventory --host` displays inventory data processed by Ansible; **it does not guarantee showing all facts and variables once a play runs**. When precise verification is needed, inspect values right at the consuming task on the specific host while avoiding printing secrets.
 
-## 13. Bài thực hành để tự xác minh
+## 13. Self-Verification Exercises
 
-**Phần A — chỉ cần control node:**
+**Part A — Control node only:**
 
-1. Tạo `controller.yml` ở mục 7, chạy `ansible-playbook -i 'localhost,' -c local controller.yml`.
-2. Ghi lại `controller_hostname`, `controller_os` và `controller_env_home`. Xác định chúng mô tả máy vật lý, WSL, container hay runner nào.
-3. Đổi `gather_facts: true` thành `false` và quan sát điều gì xảy ra khi task vẫn tham chiếu `ansible_facts['hostname']`. Khôi phục giá trị sau bài tập.
-4. Thay task `debug` bằng một task `ansible.builtin.setup` đứng trước task debug và xác minh facts đã có trở lại.
+1. Create `controller.yml` from Section 7 and run `ansible-playbook -i 'localhost,' -c local controller.yml`.
+2. Record `controller_hostname`, `controller_os`, and `controller_env_home`. Identify which physical machine, WSL, container, or runner they describe.
+3. Change `gather_facts: true` to `false` and observe what happens when the task still references `ansible_facts['hostname']`. Restore the value afterward.
+4. Add an `ansible.builtin.setup` task before the `debug` task and verify that facts return.
 
-**Phần B — khi có hai managed host Linux hợp lệ:**
+**Part B — When two valid Linux managed hosts are available:**
 
-1. Thay IP minh họa trong `inventory.yml` ở mục 6 bằng địa chỉ có quyền truy cập, rồi chạy `ansible-inventory --graph` và `--list-hosts`.
-2. Chạy `compare.yml` và đối chiếu `inventory_alias` với `managed_hostname`, `managed_home_at_gather` với `controller_home`.
-3. Thêm một play chạy trên `localhost` để thu thập facts controller; xác định sự khác biệt so với facts của nhóm `web`.
-4. Thử ví dụ `hostvars` ở mục 8, sau đó dùng `--limit web01` để xem vì sao việc tham chiếu facts của `web02` phải xét điều kiện thu thập và cache.
-5. Thử task `delegate_to: localhost` ở mục 9 và kiểm tra rằng kết quả lệnh phản ánh controller còn `inventory_hostname` vẫn là host gốc.
+1. Replace the documentation IPs in `inventory.yml` (Section 6) with accessible addresses, then run `ansible-inventory --graph` and `--list-hosts`.
+2. Run `compare.yml` and compare `inventory_alias` with `managed_hostname`, and `managed_home_at_gather` with `controller_home`.
+3. Add a play running on `localhost` to gather controller facts; identify how they differ from facts of the `web` group.
+4. Try the `hostvars` example from Section 8, then run with `--limit web01` to see why referencing `web02`'s facts must account for gathering and caching conditions.
+5. Try the `delegate_to: localhost` task from Section 9 and confirm command output reflects the controller while `inventory_hostname` remains the original host.
 
-Khi đọc một giá trị bất kỳ trong Ansible, luôn xác định ba điều: **giá trị phát sinh ở máy nào, gắn vào host nào trong inventory và được lấy tại thời điểm nào**. Ba câu hỏi này giúp tránh dùng nhầm facts của managed host với dữ liệu control node khi triển khai role, template và playbook cho nhiều máy.
+Whenever reading any value in Ansible, always determine three things: **which machine produced the value, which inventory host it is bound to, and when it was captured**. These three questions prevent mixing up managed host facts with control node data when deploying roles, templates, and playbooks across multiple machines.

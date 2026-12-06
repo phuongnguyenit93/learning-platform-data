@@ -1,20 +1,20 @@
-# Converter, serializer và ranh giới của schema
+# Converters, Serializers, and Schema Boundaries
 
-Kafka chỉ lưu key và value dưới dạng byte array. Broker không hiểu một byte array đang biểu diễn JSON, Avro, Protobuf, chuỗi hay một object nghiệp vụ. Muốn các hệ thống trao đổi dữ liệu có cấu trúc, producer và consumer phải thống nhất cách mã hóa và giải mã.
+Kafka only stores keys and values as byte arrays. Brokers do not understand whether a byte array represents JSON, Avro, Protobuf, a string, or a business object. For systems to exchange structured data, producers and consumers must agree on how to encode and decode it.
 
-Trong ứng dụng Kafka thông thường, Kafka client dùng Serializer và Deserializer. Kafka Connect có thêm một lớp riêng gọi là Converter để chuyển đổi giữa mô hình dữ liệu nội bộ của Connect và byte array được lưu trong Kafka. Hai khái niệm có liên quan nhưng không thay thế trực tiếp cho nhau.
+In standard Kafka applications, Kafka clients use `Serializer` and `Deserializer`. Kafka Connect adds a separate layer called `Converter` to translate between Connect's internal data model and byte arrays stored in Kafka. The two concepts are related but do not directly substitute for one another.
 
-Schema cũng có ranh giới rõ ràng. Một schema có thể chỉ tồn tại trong bộ nhớ của Kafka Connect, được nhúng trong payload JSON, hoặc được lưu trong Schema Registry và tham chiếu từ payload Avro/Protobuf/JSON Schema. Nếu schema không được truyền hoặc lưu ở một nơi mà consumer có thể truy cập, consumer chỉ nhận được dữ liệu mà không có đầy đủ thông tin kiểu.
+Schemas also have clear boundaries. A schema may exist solely in Kafka Connect's memory, be embedded inside a JSON payload, or be stored in Schema Registry and referenced from an Avro/Protobuf/JSON Schema payload. If the schema is neither transmitted nor stored somewhere consumers can access, consumers only receive data without complete type information.
 
-Bài học này giải thích cách chọn converter, serializer và schema phù hợp cho source connector, sink connector và các ứng dụng Kafka khác; cách cấu hình key/value/header converter; cách quản lý schema evolution; và cách chẩn đoán lỗi do định dạng dữ liệu không tương thích.
+This lesson explains how to choose appropriate converters, serializers, and schemas for source connectors, sink connectors, and other Kafka applications; how to configure key/value/header converters; how to manage schema evolution; and how to diagnose errors caused by incompatible data formats.
 
-## 1. Phân biệt Serializer, Deserializer và Converter
+## 1. Distinguishing Kafka client Serializer, Deserializer, and Converter
 
-### 1.1. Serializer và Deserializer của Kafka client
+### 1.1. Kafka client Serializer and Deserializer
 
-Kafka producer cần chuyển object Java thành byte array trước khi gửi record đến broker. Interface **Serializer<T>** thực hiện công việc này. Ở phía consumer, **Deserializer<T>** chuyển byte array nhận được thành object Java.
+A Kafka producer must convert Java objects into byte arrays before sending records to brokers. The **Serializer<T>** interface performs this work. On the consumer side, **Deserializer<T>** converts received byte arrays back into Java objects.
 
-Luồng ứng dụng thông thường:
+Typical application flow:
 
 ~~~mermaid
 flowchart LR
@@ -26,7 +26,7 @@ flowchart LR
     F --> G["Java object"]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 props.put(
@@ -48,18 +48,18 @@ props.put(
 );
 ~~~
 
-Producer và consumer phải thống nhất wire format. Nếu producer dùng Avro serializer mà consumer dùng String deserializer, consumer sẽ nhận các byte Avro như thể đó là UTF-8 text và có thể lỗi hoặc tạo ra nội dung không có ý nghĩa.
+Producers and consumers must agree on the wire format. If a producer uses an Avro serializer while a consumer uses a String deserializer, the consumer treats Avro bytes as UTF-8 text and will fail or produce meaningless output.
 
-### 1.2. Converter của Kafka Connect
+### 1.2. Kafka Connect Converter
 
-Kafka Connect không đưa dữ liệu connector trực tiếp qua Kafka client Serializer/Deserializer của ứng dụng. Connector làm việc với mô hình dữ liệu nội bộ của Connect, gồm **Schema** và **Object**. Converter chuyển đổi giữa mô hình đó và byte array.
+Kafka Connect does not pass connector data directly through an application's Kafka client Serializer/Deserializer. Connectors work with Connect's internal data model, consisting of **Schema** and **Object**. Converters translate between that model and byte arrays.
 
-Hai method chính của interface **Converter**:
+Two main methods of the **Converter** interface:
 
-- **fromConnectData(topic, schema, value):** chuyển dữ liệu Connect thành byte array để ghi vào Kafka.
-- **toConnectData(topic, value):** chuyển byte array đọc từ Kafka thành **SchemaAndValue** cho Connect.
+- **fromConnectData(topic, schema, value):** converts Connect data into a byte array to write to Kafka.
+- **toConnectData(topic, value):** converts a byte array read from Kafka into a **SchemaAndValue** for Connect.
 
-Luồng source connector:
+Source connector flow:
 
 ~~~mermaid
 flowchart LR
@@ -70,7 +70,7 @@ flowchart LR
     E --> F["Kafka topic"]
 ~~~
 
-Luồng sink connector:
+Sink connector flow:
 
 ~~~mermaid
 flowchart LR
@@ -82,41 +82,41 @@ flowchart LR
     F --> G["Destination system"]
 ~~~
 
-Converter là cầu nối giữa mô hình dữ liệu Connect và định dạng byte trên Kafka. Nó không phải là serializer của Kafka client được đổi tên.
+A converter is the bridge between the Connect data model and byte formats in Kafka. It is not simply a renamed Kafka client serializer.
 
-### 1.3. Khác biệt quan trọng
+### 1.3. Key differences
 
-| Khái niệm | Serializer/Deserializer | Kafka Connect Converter |
+| Concept | Serializer/Deserializer | Kafka Connect Converter |
 |---|---|---|
-| Thành phần sử dụng | Kafka producer/consumer application | Kafka Connect runtime |
-| Đầu vào khi encode | Object của ứng dụng | Connect Schema và Object |
-| Đầu ra khi encode | byte array | byte array |
-| Đầu vào khi decode | byte array | byte array |
-| Đầu ra khi decode | Object của ứng dụng | SchemaAndValue |
-| Schema | Do serializer/ứng dụng quản lý | Là một phần của Connect data model và có thể được converter biểu diễn trong wire format |
-| Cấu hình | key.serializer, value.serializer, key.deserializer, value.deserializer | key.converter, value.converter, header.converter |
+| Used by | Kafka producer/consumer application | Kafka Connect runtime |
+| Encode input | Application object | Connect `Schema` and `Object` |
+| Encode output | byte array | byte array |
+| Decode input | byte array | byte array |
+| Decode output | Application object | `SchemaAndValue` |
+| Schema | Managed by serializer/application | Part of the Connect data model and may be represented in wire format by the converter |
+| Configuration | `key.serializer`, `value.serializer`, `key.deserializer`, `value.deserializer` | `key.converter`, `value.converter`, `header.converter` |
 
-Một ứng dụng Java có thể dùng **KafkaAvroSerializer** và **KafkaAvroDeserializer**, trong khi Kafka Connect dùng **AvroConverter**. Cả hai có thể tích hợp với cùng một Schema Registry và cùng một định dạng dữ liệu, nhưng chúng triển khai các interface khác nhau và có trách nhiệm ở các ranh giới khác nhau.
+A Java application may use **KafkaAvroSerializer** and **KafkaAvroDeserializer**, while Kafka Connect uses **AvroConverter**. Both can integrate with the same Schema Registry and the same data format, but they implement different interfaces and operate at different boundaries.
 
-Không thể lấy class KafkaAvroSerializer rồi gán cho value.converter; Kafka Connect yêu cầu class triển khai **org.apache.kafka.connect.storage.Converter**.
+You cannot take the `KafkaAvroSerializer` class and assign it to `value.converter`; Kafka Connect requires a class implementing **org.apache.kafka.connect.storage.Converter**.
 
-## 2. Mô hình dữ liệu nội bộ của Kafka Connect
+## 2. Kafka Connect internal data model
 
-Converter làm việc với Schema và Object, vì vậy cần hiểu Connect data model trước khi chọn định dạng.
+Converters operate on `Schema` and `Object`, so understanding the Connect data model is essential before choosing a format.
 
-### 2.1. Schema mô tả kiểu dữ liệu
+### 2.1. Schema describes data types
 
-Connect Schema có thể mô tả:
+Connect `Schema` can describe:
 
-- Kiểu nguyên thủy: boolean, int8, int16, int32, int64, float32, float64, string và bytes.
-- Array: danh sách các phần tử cùng schema.
-- Map: khóa và giá trị có schema riêng.
-- Struct: bản ghi có các field được định danh.
-- Optional: field hoặc giá trị có thể vắng mặt/null.
-- Default value: giá trị mặc định nếu dữ liệu không cung cấp field.
-- Metadata: name, version, doc và parameters.
+- Primitive types: boolean, int8, int16, int32, int64, float32, float64, string, and bytes.
+- Array: list of elements sharing the same schema.
+- Map: keys and values each with their own schema.
+- Struct: record with named fields.
+- Optional: field or value that can be absent/null.
+- Default value: default when data does not provide the field.
+- Metadata: name, version, doc, and parameters.
 
-Ví dụ schema cho order:
+Example schema for an order:
 
 ~~~java
 Schema orderSchema = SchemaBuilder.struct()
@@ -130,11 +130,11 @@ Schema orderSchema = SchemaBuilder.struct()
     .build();
 ~~~
 
-Schema cho biết orderId và customerId là chuỗi bắt buộc, amount là logical decimal với scale 2, còn note có thể null.
+The schema specifies that `orderId` and `customerId` are required strings, `amount` is a logical decimal with scale 2, and `note` may be null.
 
-### 2.2. Struct chứa dữ liệu có schema
+### 2.2. Struct holds schemed data
 
-Với schema kiểu Struct, dữ liệu được tạo theo schema đã khai báo:
+With a `Struct` schema, data is constructed against the declared schema:
 
 ~~~java
 Struct order = new Struct(orderSchema)
@@ -144,38 +144,38 @@ Struct order = new Struct(orderSchema)
     .put("note", null);
 ~~~
 
-Tên field và kiểu dữ liệu phải phù hợp với schema. Nếu gọi put("amount", "125000") trong khi schema yêu cầu Decimal, Connect có thể ném DataException hoặc lỗi kiểu dữ liệu.
+Field names and data types must match the schema. Calling `put("amount", "125000")` when the schema expects `Decimal` can cause Connect to throw a `DataException` or type error.
 
-### 2.3. Schema và value là hai phần riêng
+### 2.3. Schema and value are separate parts
 
-**SchemaAndValue** gói schema và giá trị tương ứng. Một giá trị có thể tồn tại mà không có schema. Điều này rất quan trọng với JSON schema-less.
+**SchemaAndValue** wraps a schema and its corresponding value. A value can exist without a schema. This matters greatly for schema-less JSON.
 
-| Schema | Value | Ý nghĩa |
+| Schema | Value | Meaning |
 |---|---|---|
-| String schema | "hello" | Chuỗi có kiểu |
-| Struct schema | Struct order | Bản ghi có field và kiểu rõ ràng |
-| null schema | Map hoặc primitive | Dữ liệu không kèm schema Connect |
-| Optional schema | null | Giá trị vắng mặt nhưng schema cho phép null |
-| null schema, null value | null | Tombstone hoặc null payload tùy ngữ cảnh |
+| String schema | `"hello"` | Typed string |
+| Struct schema | `Struct order` | Record with explicit fields and types |
+| null schema | Map or primitive | Data without an accompanying Connect schema |
+| Optional schema | `null` | Absent value permitted by schema |
+| null schema, null value | `null` | Tombstone or null payload depending on context |
 
-Không được đánh đồng optional field với null Kafka record. Optional field là một phần của schema bên trong record; tombstone là Kafka record có key nhưng value bằng null.
+Never equate an optional field with a null Kafka record. An optional field is part of a schema inside a record; a tombstone is a Kafka record with a key and a `null` value.
 
 ### 2.4. Logical types
 
-Một số dữ liệu có kiểu vật lý đơn giản nhưng mang ý nghĩa nghiệp vụ cụ thể:
+Some data has a simple physical type but carries specific business semantics:
 
-| Logical type | Kiểu vật lý thường dùng | Ý nghĩa |
+| Logical type | Common physical type | Meaning |
 |---|---|---|
-| Decimal | bytes | Số thập phân chính xác với scale |
-| Date | int32 | Số ngày tính từ Unix epoch |
-| Time | int32 | Millisecond kể từ nửa đêm |
-| Timestamp | int64 | Millisecond kể từ Unix epoch |
+| Decimal | bytes | Exact decimal number with scale |
+| Date | int32 | Days since Unix epoch |
+| Time | int32 | Milliseconds since midnight |
+| Timestamp | int64 | Milliseconds since Unix epoch |
 
-Logical type giúp converter và connector giữ được ngữ nghĩa. Nếu một converter hoặc connector chỉ nhìn kiểu vật lý mà bỏ qua schema name/parameters, dữ liệu có thể bị diễn giải sai, ví dụ timestamp thành một số nguyên không có đơn vị.
+Logical types allow converters and connectors to preserve semantics. If a converter or connector looks only at the physical type and ignores schema name/parameters, data can be misinterpreted—for example, treating a timestamp as a unitless integer.
 
-## 3. Converter nằm ở đâu trong Kafka Connect pipeline?
+## 3. Where do converters sit in the Kafka Connect pipeline?
 
-Connect xử lý key, value và headers độc lập. Ngoài converter còn có Single Message Transform (SMT), nhưng SMT có nhiệm vụ khác.
+Connect handles keys, values, and headers independently. Alongside converters are Single Message Transforms (SMTs), which have a different role.
 
 ### 3.1. Source connector pipeline
 
@@ -188,7 +188,7 @@ flowchart LR
     E --> F["Kafka topic"]
 ~~~
 
-Source task tạo **SourceRecord** chứa key/value schema và object. Source SMT có thể đổi topic, thêm field, lọc hoặc thay đổi record. Sau đó converter serialize key và value thành byte array để Kafka Connect ghi vào topic.
+The source task creates a **SourceRecord** containing key/value schemas and objects. Source SMTs can change the topic, add fields, filter, or modify records. Then converters serialize keys and values into byte arrays for Kafka Connect to write to the topic.
 
 ### 3.2. Sink connector pipeline
 
@@ -202,32 +202,32 @@ flowchart LR
     F --> G["Destination"]
 ~~~
 
-Sink connector đọc byte array từ Kafka, converter tạo schema/value nội bộ, sau đó SMT xử lý record và SinkTask ghi vào đích.
+The sink connector reads byte arrays from Kafka, converters reconstruct internal schemas/values, SMTs transform the records, and `SinkTask` writes to the destination.
 
-### 3.3. Converter không phải SMT
+### 3.3. A converter is not an SMT
 
 | Converter | SMT |
 |---|---|
-| Chuyển Connect data sang byte array và ngược lại | Biến đổi record sau khi đã ở Connect data model |
-| Quyết định wire format | Quyết định thay đổi nội dung/route của record |
-| Áp dụng ở ranh giới Kafka bytes ↔ Connect | Áp dụng trong pipeline source hoặc sink |
-| Ví dụ JsonConverter, StringConverter, AvroConverter | Ví dụ ReplaceField, MaskField, ExtractField, RegexRouter |
+| Converts Connect data to byte arrays and back | Transforms a record already in the Connect data model |
+| Determines wire format | Determines content/routing changes of a record |
+| Applies at the Kafka bytes ↔ Connect boundary | Applies inside the source or sink pipeline |
+| Examples: `JsonConverter`, `StringConverter`, `AvroConverter` | Examples: `ReplaceField`, `MaskField`, `ExtractField`, `RegexRouter` |
 
-Nếu cần đổi JSON thành Avro, converter là lựa chọn ở ranh giới serialize. Nếu cần bỏ một field, đổi tên topic hoặc mask field, SMT có thể phù hợp hơn.
+If you need to change JSON to Avro, the converter is the choice at the serialization boundary. If you need to drop a field, rename a topic, or mask a field, an SMT is more appropriate.
 
-Không dùng SMT để thay thế schema registry hoặc wire format. SMT thường không tự đảm bảo schema evolution giữa các hệ thống.
+Do not use SMTs to replace a schema registry or wire format. SMTs alone do not guarantee schema evolution across systems.
 
-## 4. Key converter, value converter và header converter
+## 4. Key converter, value converter, and header converter
 
-Kafka Connect cho phép chọn converter riêng cho key và value. Header có một cấu hình converter riêng.
+Kafka Connect allows choosing separate converters for keys and values. Headers have their own separate converter configuration.
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| key.converter | Định dạng key |
-| value.converter | Định dạng value |
-| header.converter | Định dạng giá trị của record headers |
+| `key.converter` | Key format |
+| `value.converter` | Value format |
+| `header.converter` | Format of record header values |
 
-Ví dụ dùng key dạng chuỗi và value dạng JSON:
+Example using string keys and JSON values:
 
 ~~~properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
@@ -236,11 +236,11 @@ value.converter.schemas.enable=false
 header.converter=org.apache.kafka.connect.storage.SimpleHeaderConverter
 ~~~
 
-Cách này hữu ích khi key là một ID đơn giản, còn value là object có nhiều field.
+This is useful when the key is a simple ID while the value is a multi-field object.
 
-### 4.1. Worker-level và connector-level configuration
+### 4.1. Worker-level and connector-level configuration
 
-Worker có thể khai báo converter mặc định cho các connector trong cluster:
+A worker can declare default converters for connectors in the cluster:
 
 ~~~properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
@@ -248,7 +248,7 @@ value.converter=org.apache.kafka.connect.json.JsonConverter
 value.converter.schemas.enable=true
 ~~~
 
-Một connector có thể override converter riêng nếu cần:
+A connector can override its own converters if needed:
 
 ~~~json
 {
@@ -264,11 +264,11 @@ Một connector có thể override converter riêng nếu cần:
 }
 ~~~
 
-Worker configuration là mặc định chung. Connector configuration có thể ghi đè cho connector đó. Khi điều tra một record, hãy kiểm tra cả worker config và connector config để biết converter cuối cùng được dùng.
+Worker configuration provides defaults. Connector configuration can override them for that connector. When investigating a record, check both worker config and connector config to see which converter is actually active.
 
-### 4.2. Converter key và value không cần giống nhau
+### 4.2. Key and value converters do not need to match
 
-Một lựa chọn phổ biến:
+A common choice:
 
 ~~~properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
@@ -276,19 +276,19 @@ value.converter=io.confluent.connect.avro.AvroConverter
 value.converter.schema.registry.url=http://schema-registry:8081
 ~~~
 
-Key dùng chuỗi đơn giản, value dùng Avro với Schema Registry. Hai converter hoạt động độc lập; không bắt buộc key cũng phải Avro.
+The key uses plain strings, while the value uses Avro with Schema Registry. The two converters operate independently; the key does not have to use Avro as well.
 
-### 4.3. Header converter là một ranh giới riêng
+### 4.3. Header converter is a separate boundary
 
-**header.converter** chuyển đổi giá trị header giữa Connect header và byte array. Kafka header có tên và byte value; Connect header có tên, schema và object value.
+**header.converter** translates header values between Connect headers and byte arrays. Kafka headers have a name and byte value; Connect headers have a name, schema, and object value.
 
-Kafka 4.4 cung cấp **SimpleHeaderConverter** để chuyển header value và suy luận một số kiểu như số, boolean, array hoặc map khi đọc. **StringConverter** cũng triển khai HeaderConverter, nhưng chỉ hỗ trợ chuỗi.
+Kafka 4.4 provides **SimpleHeaderConverter** to convert header values and infer certain types like numbers, booleans, arrays, or maps when reading. **StringConverter** also implements `HeaderConverter`, though it only supports strings.
 
-Nếu header chứa một cấu trúc phức tạp hoặc cần schema rõ ràng, cần chọn header converter phù hợp. Không giả định key/value converter cũng tự động quyết định cách mã hóa header.
+If headers contain complex structures or require explicit schemas, choose an appropriate header converter. Do not assume key/value converters automatically determine how headers are encoded.
 
-## 5. Các converter phổ biến
+## 5. Common converters
 
-### 5.1. JsonConverter của Apache Kafka
+### 5.1. Apache Kafka JsonConverter
 
 Class:
 
@@ -296,14 +296,14 @@ Class:
 org.apache.kafka.connect.json.JsonConverter
 ~~~
 
-**JsonConverter** thuộc Apache Kafka và có thể biểu diễn dữ liệu Connect bằng JSON.
+**JsonConverter** is built into Apache Kafka and represents Connect data as JSON.
 
-Có hai chế độ chính:
+Two primary modes:
 
-- **schemas.enable=true:** JSON chứa cả schema và payload.
-- **schemas.enable=false:** JSON chỉ chứa dữ liệu, không chứa schema Connect.
+- **schemas.enable=true:** JSON includes both schema and payload.
+- **schemas.enable=false:** JSON includes only data, without the Connect schema.
 
-Ví dụ cấu hình schema-aware:
+Schema-aware configuration example:
 
 ~~~properties
 key.converter=org.apache.kafka.connect.json.JsonConverter
@@ -312,7 +312,7 @@ value.converter=org.apache.kafka.connect.json.JsonConverter
 value.converter.schemas.enable=true
 ~~~
 
-Payload có schema thường có dạng:
+A payload with schema typically looks like:
 
 ~~~json
 {
@@ -334,9 +334,9 @@ Payload có schema thường có dạng:
 }
 ~~~
 
-Đây là JSON envelope chứa schema và payload. Nó không phải JSON object nghiệp vụ thuần.
+This is a JSON envelope containing `schema` and `payload`. It is not a plain business JSON object.
 
-Khi **schemas.enable=false**, payload chỉ còn dữ liệu:
+When **schemas.enable=false**, the payload contains only data:
 
 ~~~json
 {
@@ -346,9 +346,9 @@ Khi **schemas.enable=false**, payload chỉ còn dữ liệu:
 }
 ~~~
 
-Schema Connect không còn được mang trong envelope. Sink connector nhận dữ liệu có thể chỉ có Map hoặc giá trị không kèm schema. Một số connector cần schema để tạo bảng hoặc ánh xạ kiểu cột, do đó schema-less JSON có thể không đáp ứng được yêu cầu của sink.
+The Connect schema is no longer carried in the envelope. Sink connectors receiving the data may see only a `Map` or schemaless value. Some connectors require a schema to create tables or map column types, so schema-less JSON may not satisfy sink requirements.
 
-Không nên bật/tắt **schemas.enable** tùy tiện trên topic đang có dữ liệu. Thay đổi này thay đổi wire format và có thể khiến consumer cũ không đọc được record mới.
+Do not toggle **schemas.enable** arbitrarily on a topic that already holds data. Changing it alters the wire format and can break older consumers reading new records.
 
 ### 5.2. StringConverter
 
@@ -358,22 +358,22 @@ Class:
 org.apache.kafka.connect.storage.StringConverter
 ~~~
 
-**StringConverter** chỉ hỗ trợ chuỗi. Khi serialize, nó bỏ qua schema và dùng Object.toString() để tạo nội dung chuỗi. Khi deserialize, nó trả về optional string schema và chuỗi hoặc null.
+**StringConverter** supports strings only. When serializing, it ignores the schema and uses `Object.toString()` to produce string bytes. When deserializing, it returns an optional string schema and the string or null.
 
-Cấu hình:
+Configuration:
 
 ~~~properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
 value.converter=org.apache.kafka.connect.storage.StringConverter
 ~~~
 
-Phù hợp khi:
+Suitable when:
 
-- Key là ID hoặc tên đơn giản.
-- Value là text, log line hoặc chuỗi thuần.
-- Ứng dụng đích tự chịu trách nhiệm parse nội dung.
+- The key is a simple ID or name.
+- The value is text, log lines, or plain strings.
+- The destination application handles parsing the content itself.
 
-Không dùng StringConverter cho Struct/Map với kỳ vọng nó tạo JSON có field. toString() không phải JSON serializer và không bảo đảm format ổn định giữa các class.
+Do not use `StringConverter` on a `Struct`/`Map` expecting it to produce fielded JSON. `toString()` is not a JSON serializer and does not guarantee a stable format across classes.
 
 ### 5.3. ByteArrayConverter
 
@@ -383,36 +383,36 @@ Class:
 org.apache.kafka.connect.converters.ByteArrayConverter
 ~~~
 
-**ByteArrayConverter** là converter pass-through cho dữ liệu byte array. Nó phù hợp khi payload đã được mã hóa bởi một hệ thống khác và Connect chỉ cần chuyển tiếp byte mà không diễn giải cấu trúc.
+**ByteArrayConverter** is a pass-through converter for byte array data. It is suitable when payloads are already encoded by another system and Connect only needs to forward bytes without interpreting structure.
 
-Cấu hình:
+Configuration:
 
 ~~~properties
 key.converter=org.apache.kafka.connect.converters.ByteArrayConverter
 value.converter=org.apache.kafka.connect.converters.ByteArrayConverter
 ~~~
 
-Phù hợp với:
+Suitable for:
 
-- Binary payload.
-- Dữ liệu đã được serialize trước.
-- Pipeline cần giữ nguyên byte representation.
+- Binary payloads.
+- Pre-serialized data.
+- Pipelines that must preserve exact byte representations.
 
-Đánh đổi là Connect không hiểu schema hoặc field bên trong payload. SMT yêu cầu Struct/field schema sẽ không thể thao tác trực tiếp trên nội dung byte chưa decode thành Connect data model.
+The trade-off is that Connect does not understand schemas or fields inside the payload. SMTs requiring `Struct`/field schemas cannot directly manipulate byte payloads not yet decoded into the Connect data model.
 
-### 5.4. AvroConverter, ProtobufConverter và JsonSchemaConverter
+### 5.4. AvroConverter, ProtobufConverter, and JsonSchemaConverter
 
-Các converter này thường được cung cấp bởi Confluent Platform hoặc plugin tương ứng, không phải các converter mặc định có sẵn trong Apache Kafka distribution.
+These converters are typically provided by Confluent Platform or corresponding plugins, rather than being bundled by default in the Apache Kafka distribution.
 
-| Converter | Định dạng | Schema Registry |
+| Converter | Format | Schema Registry |
 |---|---|---|
-| io.confluent.connect.avro.AvroConverter | Avro | Có |
-| io.confluent.connect.protobuf.ProtobufConverter | Protobuf | Có |
-| io.confluent.connect.json.JsonSchemaConverter | JSON Schema | Có |
+| `io.confluent.connect.avro.AvroConverter` | Avro | Yes |
+| `io.confluent.connect.protobuf.ProtobufConverter` | Protobuf | Yes |
+| `io.confluent.connect.json.JsonSchemaConverter` | JSON Schema | Yes |
 
-Các converter này chuyển Connect Schema sang định dạng schema tương ứng và đăng ký hoặc tra cứu schema trong Schema Registry.
+These converters translate Connect `Schema` to the respective schema format and register or look up schemas in Schema Registry.
 
-Ví dụ Avro value và String key:
+Example Avro value and String key:
 
 ~~~properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
@@ -436,51 +436,51 @@ value.converter=io.confluent.connect.protobuf.ProtobufConverter
 value.converter.schema.registry.url=http://schema-registry:8081
 ~~~
 
-Worker phải có đúng converter plugin và các dependency cần thiết trên mọi worker có thể chạy connector task. Chỉ khai báo class name trong config không tự cài plugin vào Connect runtime.
+Workers must have the right converter plugin and required dependencies on all workers that can run connector tasks. Simply declaring a class name in config does not install the plugin into the Connect runtime.
 
-### 5.5. So sánh nhanh
+### 5.5. Quick comparison
 
-| Converter | Schema trong Connect | Schema trên wire | Dùng khi |
+| Converter | Schema in Connect | Schema on wire | Use when |
 |---|---|---|---|
-| JsonConverter + schemas=true | Có | Schema và payload trong JSON envelope | Cần JSON dễ quan sát và giữ schema |
-| JsonConverter + schemas=false | Có thể có trong source, nhưng không truyền qua wire | Chỉ JSON data | Hệ thống chấp nhận schema-less JSON |
-| StringConverter | Bỏ qua schema khi encode | Text bytes | Text thuần |
-| ByteArrayConverter | Không diễn giải nội dung | Giữ byte payload | Binary pass-through |
-| AvroConverter | Có | Avro data với schema reference | Contract có schema và Schema Registry |
-| ProtobufConverter | Có | Protobuf data với schema reference | Contract Protobuf |
-| JsonSchemaConverter | Có | JSON theo schema format và schema reference | JSON có contract/schema registry |
+| `JsonConverter` + `schemas=true` | Yes | Schema and payload in JSON envelope | Need human-readable JSON while keeping schema |
+| `JsonConverter` + `schemas=false` | May exist in source, not sent on wire | JSON data only | Downstream accepts schema-less JSON |
+| `StringConverter` | Ignored when encoding | Text bytes | Plain text |
+| `ByteArrayConverter` | Does not interpret contents | Preserves byte payload | Binary pass-through |
+| `AvroConverter` | Yes | Avro data with schema reference | Schema-governed contract with Schema Registry |
+| `ProtobufConverter` | Yes | Protobuf data with schema reference | Protobuf contract |
+| `JsonSchemaConverter` | Yes | JSON matching schema format and schema reference | JSON with contract/Schema Registry |
 
-## 6. Schema Registry và ranh giới schema
+## 6. Schema Registry and schema boundaries
 
-Schema Registry lưu trữ schema version và metadata tương ứng với subject. Converter dùng registry để đăng ký hoặc tra cứu schema khi serialize/deserialize.
+Schema Registry stores schema versions and metadata associated with subjects. Converters use the registry to register or look up schemas when serializing/deserializing.
 
-### 6.1. Converter không phải Schema Registry
+### 6.1. A converter is not Schema Registry
 
-Hai thành phần có nhiệm vụ khác nhau:
+The two components have distinct roles:
 
-- Converter chuyển Connect data thành byte array và ngược lại.
-- Schema Registry lưu trữ schema, version và compatibility policy.
-- Broker lưu byte array; broker không tự hiểu hoặc kiểm tra nội dung schema trong payload.
+- Converters translate Connect data to byte arrays and back.
+- Schema Registry stores schemas, versions, and compatibility policies.
+- Brokers store byte arrays; brokers do not inspect or validate schemas inside payloads.
 
-Một Kafka topic có thể chứa byte Avro, JSON, Protobuf hoặc bất kỳ format nào. Broker không xác nhận schema có đúng với payload hoặc consumer có hiểu format hay không.
+A Kafka topic can hold Avro, JSON, Protobuf, or any format bytes. Brokers do not verify whether a schema matches the payload or whether consumers understand the format.
 
-### 6.2. Wire format có thể chứa schema ID
+### 6.2. Wire format may carry a schema ID
 
-Với Confluent Schema Registry SerDes, record thường mang schema ID trong framing của payload. Converter dùng ID đó để tìm schema trong Registry và tái tạo Connect Schema/value.
+With Confluent Schema Registry SerDes, records typically carry a schema ID in the payload framing. Converters use that ID to fetch the schema from the Registry and reconstruct the Connect `Schema`/value.
 
-Do đó, việc consumer đọc được record phụ thuộc vào:
+Thus, whether a consumer can read records depends on:
 
-- Converter đúng định dạng.
-- Schema Registry có thể truy cập.
-- Schema ID tồn tại và được phép đọc.
-- Converter/plugin có version tương thích.
-- Subject/schema mapping phù hợp.
+- Matching converter format.
+- Reachable Schema Registry.
+- Existing and readable schema ID.
+- Compatible converter/plugin versions.
+- Proper subject/schema mapping.
 
-Nếu copy raw bytes sang một cluster khác nhưng không replicate Schema Registry subject/version tương ứng, consumer có thể gặp lỗi không tìm thấy schema ID.
+If raw bytes are copied to another cluster without replicating the corresponding Schema Registry subjects/versions, consumers may fail with missing schema ID errors.
 
-### 6.3. Cấu hình schema registration
+### 6.3. Schema registration configuration
 
-Ví dụ:
+Example:
 
 ~~~properties
 value.converter=io.confluent.connect.avro.AvroConverter
@@ -488,43 +488,43 @@ value.converter.schema.registry.url=http://schema-registry:8081
 value.converter.auto.register.schemas=false
 ~~~
 
-**auto.register.schemas=false** tắt việc tự đăng ký schema mới. Khi đó schema cần thiết phải được đăng ký qua quy trình quản lý schema trước.
+**auto.register.schemas=false** disables automatic registration of new schemas. Required schemas must then be pre-registered via a schema governance workflow.
 
-Một số converter hỗ trợ thêm:
+Some converters also support:
 
-- **use.latest.version:** dùng schema mới nhất của subject thay vì tự suy ra schema mới từ object.
-- **latest.compatibility.strict:** kiểm tra compatibility trước khi dùng schema mới nhất trong một số cấu hình.
-- Subject naming strategy: xác định cách key/value ánh xạ vào subject.
+- **use.latest.version:** uses the latest schema of the subject rather than inferring a new schema from the object.
+- **latest.compatibility.strict:** checks compatibility before using the latest schema in certain configurations.
+- Subject naming strategy: determines how keys/values map to subjects.
 
-Các property cụ thể tùy converter/plugin. Không áp dụng một property của AvroConverter cho JsonConverter của Apache Kafka nếu tài liệu plugin không hỗ trợ.
+Exact properties vary by converter/plugin. Do not apply an `AvroConverter` property to Apache Kafka's `JsonConverter` unless supported by the plugin docs.
 
-### 6.4. Key và value có thể có subject riêng
+### 6.4. Keys and values can have separate subjects
 
-Schema của key và value thường được quản lý độc lập. Ví dụ topic orders có subject cho key và subject cho value. Thay đổi schema value không nhất thiết đồng nghĩa schema key phải thay đổi.
+Key and value schemas are usually managed independently. For example, the `orders` topic has a subject for keys and a subject for values. Changing the value schema does not necessarily mean the key schema must change.
 
-Subject naming strategy ảnh hưởng cách schema được đăng ký và chia sẻ giữa các topic. Chọn strategy phù hợp với yêu cầu chia sẻ record type và quy trình versioning của tổ chức.
+Subject naming strategy affects how schemas are registered and shared across topics. Choose a strategy matching your record-type sharing and organizational versioning workflow.
 
 ## 7. Schema evolution
 
-Schema evolution là quá trình thay đổi cấu trúc event qua thời gian mà producer và consumer vẫn tương thích trong phạm vi đã cam kết.
+Schema evolution is the process of changing event structure over time while keeping producers and consumers compatible within agreed bounds.
 
-### 7.1. Những thay đổi thường gặp
+### 7.1. Common changes
 
-| Thay đổi | Rủi ro | Hướng xử lý |
+| Change | Risk | Approach |
 |---|---|---|
-| Thêm field optional | Thường dễ tương thích hơn | Đặt optional/default phù hợp |
-| Thêm field required | Consumer cũ có thể không hiểu hoặc producer cũ không cung cấp | Kiểm tra compatibility trước |
-| Xóa field | Consumer cũ có thể vẫn cần field | Giữ field deprecated qua giai đoạn chuyển tiếp |
-| Đổi tên field | Có thể được xem như xóa + thêm | Dùng migration/versioned field |
-| Đổi kiểu dữ liệu | Có thể không tương thích | Dùng field mới và transform |
-| Đổi logical type | Có thể đổi ngữ nghĩa dù kiểu vật lý giống nhau | Kiểm tra connector và downstream mapping |
-| Đổi key schema | Có thể ảnh hưởng partitioning và ordering | Lập kế hoạch migration riêng |
+| Add optional field | Usually more compatible | Set appropriate optional/default |
+| Add required field | Old consumers may not understand or old producers may not supply it | Check compatibility first |
+| Remove field | Old consumers may still depend on the field | Keep field deprecated across transition period |
+| Rename field | May be treated as delete + add | Use migration/versioned fields |
+| Change data type | Usually incompatible | Introduce new field and transform |
+| Change logical type | May alter semantics even with same physical type | Verify connector and downstream mapping |
+| Change key schema | Can affect partitioning and ordering | Plan a separate migration |
 
-### 7.2. Optional và default không giống nhau
+### 7.2. Optional and default are not the same
 
-Optional cho phép giá trị null hoặc field không hiện diện tùy format. Default cung cấp giá trị thay thế theo schema khi dữ liệu không có field, tùy converter và connector xử lý.
+`Optional` permits null values or omitted fields depending on format. `Default` supplies a fallback value per schema when data omits a field, depending on converter and connector handling.
 
-Ví dụ:
+Example:
 
 ~~~java
 Schema orderSchema = SchemaBuilder.struct()
@@ -536,69 +536,69 @@ Schema orderSchema = SchemaBuilder.struct()
     .build();
 ~~~
 
-comment có thể null. source có default "web" nếu dữ liệu không cung cấp giá trị. Không nên dùng default để che giấu dữ liệu bắt buộc bị thiếu nếu nghiệp vụ cần phân biệt “không biết” và “mặc định”.
+`comment` can be null. `source` defaults to `"web"` if no value is provided. Do not use defaults to mask missing required data when business logic needs to distinguish "unknown" from "default".
 
-### 7.3. Compatibility policy phải được chọn theo consumer
+### 7.3. Compatibility policy must be chosen per consumer needs
 
-Một schema mới có thể tương thích với consumer cũ nhưng không tương thích với dữ liệu cũ hoặc ngược lại. Schema Registry thường hỗ trợ các policy như BACKWARD, FORWARD, FULL và các biến thể transitive.
+A new schema might be compatible with new consumers reading old data, or old consumers reading new data, or both. Schema Registry typically supports policies such as `BACKWARD`, `FORWARD`, `FULL`, and transitive variants.
 
-| Policy | Ý nghĩa tổng quát |
+| Policy | General meaning |
 |---|---|
-| BACKWARD | Consumer dùng schema mới có thể đọc dữ liệu được ghi bằng schema trước |
-| FORWARD | Consumer dùng schema cũ có thể đọc dữ liệu được ghi bằng schema mới |
-| FULL | Cả backward và forward |
-| Transitive | Kiểm tra với nhiều version trước đó thay vì chỉ version gần nhất |
+| `BACKWARD` | Consumers using the new schema can read data written with the previous schema |
+| `FORWARD` | Consumers using the old schema can read data written with the new schema |
+| `FULL` | Both backward and forward |
+| `Transitive` | Checks against multiple prior versions rather than just the immediate previous version |
 
-Chọn policy theo cách triển khai producer/consumer và thời gian lưu dữ liệu. Nếu consumer có thể lag nhiều ngày hoặc replay dữ liệu lịch sử, compatibility transitive có thể quan trọng hơn kiểm tra chỉ với version gần nhất.
+Choose a policy based on producer/consumer deployment order and data retention. If consumers can lag for days or replay historical data, transitive compatibility may matter more than checking only against the latest version.
 
-### 7.4. Compatibility không thay thế contract test
+### 7.4. Compatibility does not replace contract testing
 
-Schema Registry có thể kiểm tra compatibility về cấu trúc, nhưng không hiểu mọi invariant nghiệp vụ. Ví dụ amount vẫn là decimal nhưng đơn vị đổi từ VND sang USD; schema có thể không thay đổi mà ý nghĩa nghiệp vụ đã đổi.
+Schema Registry checks structural compatibility, not every business invariant. For instance, `amount` remains a decimal while its unit changes from VND to USD; the schema has not changed, yet business meaning has.
 
-Cần contract test, kiểm thử dữ liệu mẫu và quản lý version event. Đừng coi một schema đăng ký thành công là bằng chứng event có ý nghĩa đúng.
+Maintain contract tests, sample-data validation, and event versioning. Do not treat a successful schema registration as proof that event semantics are valid.
 
-## 8. Key converter ảnh hưởng partitioning và ordering
+## 8. Key converter affects partitioning and ordering
 
-Kafka producer thường chọn partition dựa trên serialized key bytes khi không chỉ định partition thủ công. Vì vậy converter key không chỉ ảnh hưởng format; nó có thể ảnh hưởng cách record được phân vùng.
+Kafka producers typically select partitions from serialized key bytes when no explicit partition is specified. Thus, the key converter affects not only format, but also how records are partitioned.
 
-Ví dụ hai phiên bản converter biểu diễn cùng logical key khác byte:
+Suppose two converter versions represent the same logical key with different bytes:
 
-- Converter cũ serialize ID 42 thành chuỗi UTF-8 "42".
-- Converter mới serialize ID thành Avro hoặc một envelope khác.
-- Hash của byte key có thể khác.
-- Record cùng entity có thể rơi vào partition khác sau khi đổi converter.
+- Old converter serializes ID `42` as UTF-8 string `"42"`.
+- New converter serializes ID as Avro or a different envelope.
+- The hashes of key bytes may differ.
+- Records for the same entity can land on different partitions after changing the converter.
 
-Hệ quả:
+Consequences:
 
-- Ordering theo key có thể bị phá vỡ giữa các record cũ và mới.
-- Consumer xử lý cùng entity có thể nhận dữ liệu ở nhiều partition.
-- Compaction theo key có thể giữ các key byte khác nhau như hai key riêng biệt.
-- Join giữa topic dựa trên serialized key có thể không khớp.
+- Key-based ordering can break between old and new records.
+- Consumers processing the same entity may receive data across multiple partitions.
+- Key-based log compaction may keep different byte keys as two separate keys.
+- Stream joins based on serialized keys may fail to match.
 
-Trước khi đổi key converter, cần kiểm tra dữ liệu key hiện có, partitioner, compaction và consumer downstream. Đôi khi nên tạo topic mới và migration có kiểm soát thay vì thay đổi converter tại chỗ.
+Before changing a key converter, inspect existing key data, partitioners, compaction, and downstream consumers. Sometimes creating a new topic and performing a controlled migration is safer than changing converters in place.
 
-Value converter cũng ảnh hưởng schema và consumer compatibility, nhưng key converter có tác động trực tiếp đến partition mapping khi producer partition theo key.
+Value converters also affect schemas and consumer compatibility, whereas key converters directly impact partition mapping when producers partition by key.
 
-## 9. Null value, tombstone và compacted topic
+## 9. Null values, tombstones, and compacted topics
 
-Với topic bật log compaction, record có key và value null có thể là tombstone để đánh dấu key đã bị xóa.
+On topics with log compaction enabled, a record with a key and a `null` value can serve as a tombstone marking the key as deleted.
 
-Tombstone khác với JSON string "null":
+A tombstone differs from the JSON string `"null"`:
 
-| Payload | Ý nghĩa |
+| Payload | Meaning |
 |---|---|
-| Kafka value = null | Tombstone/null payload |
-| Bytes chứa chuỗi null | Một chuỗi JSON/text có nội dung null |
-| JSON object có field value: null | Record có object, một field bên trong null |
-| Optional field null trong Connect Struct | Record vẫn tồn tại, field có giá trị null |
+| Kafka value = `null` | Tombstone / null payload |
+| Bytes containing string `"null"` | A JSON/text string whose content is `"null"` |
+| JSON object with field `value: null` | Record containing an object with one null field |
+| Optional field null inside Connect `Struct` | Record exists; the field has a null value |
 
-Nếu converter biến tombstone thành chuỗi "null" hoặc object rỗng, compacted topic có thể không xóa key như mong muốn. Hãy kiểm thử rõ null behavior của converter và connector khi dùng compacted topic hoặc CDC delete events.
+If a converter turns a tombstone into the string `"null"` or an empty object, compacted topics may fail to delete the key as expected. Explicitly test null handling of converters and connectors when using compacted topics or CDC delete events.
 
-Với CDC, một số connector biểu diễn delete bằng tombstone hoặc bằng envelope có operation code. Đừng giả định mọi connector đều dùng cùng một quy ước.
+In CDC, some connectors represent deletes with tombstones and others with an envelope carrying an operation code. Do not assume every connector uses the same convention.
 
-## 10. Cấu hình thực tế cho các tình huống thường gặp
+## 10. Practical configurations for common scenarios
 
-### 10.1. Key chuỗi, value JSON có schema
+### 10.1. String key, schemed JSON value
 
 ~~~properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
@@ -606,9 +606,9 @@ value.converter=org.apache.kafka.connect.json.JsonConverter
 value.converter.schemas.enable=true
 ~~~
 
-Dùng khi muốn payload JSON có schema envelope và key là chuỗi.
+Use when you want JSON payloads with schema envelopes and string keys.
 
-### 10.2. Key chuỗi, value JSON thuần
+### 10.2. String key, plain JSON value
 
 ~~~properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
@@ -616,9 +616,9 @@ value.converter=org.apache.kafka.connect.json.JsonConverter
 value.converter.schemas.enable=false
 ~~~
 
-Dùng khi hệ thống downstream cần JSON object thuần và không cần Connect Schema từ payload. Kiểm tra connector đích có chấp nhận schema-less data hay không.
+Use when downstream systems expect plain JSON objects and do not need Connect Schemas in the payload. Verify whether the destination connector accepts schema-less data.
 
-### 10.3. Key chuỗi, value Avro
+### 10.3. String key, Avro value
 
 ~~~properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
@@ -627,7 +627,7 @@ value.converter.schema.registry.url=http://schema-registry:8081
 value.converter.auto.register.schemas=false
 ~~~
 
-Dùng khi schema được quản lý tập trung và đăng ký theo release process. Đảm bảo plugin AvroConverter có trên tất cả worker.
+Use when schemas are centrally governed and registered via a release process. Ensure the `AvroConverter` plugin is installed on every worker.
 
 ### 10.4. Binary pass-through
 
@@ -636,71 +636,71 @@ key.converter=org.apache.kafka.connect.converters.ByteArrayConverter
 value.converter=org.apache.kafka.connect.converters.ByteArrayConverter
 ~~~
 
-Dùng khi dữ liệu đã được serialize và Connect chỉ cần chuyển tiếp byte. SMT thao tác trên field sẽ bị giới hạn nếu payload chưa được decode thành Connect data model.
+Use when data is already serialized and Connect just forwards bytes. Field-level SMTs will be limited if payloads are not decoded into the Connect data model.
 
-## 11. Quản lý converter plugin trên worker
+## 11. Managing converter plugins on workers
 
-Converter bên thứ ba cần được cài đặt và phát hiện bởi Kafka Connect runtime.
+Third-party converters must be installed and discovered by the Kafka Connect runtime.
 
-Cần kiểm tra:
+Check:
 
-- JAR converter có trong plugin.path của worker hay không.
-- Tất cả worker trong distributed cluster có cùng plugin và version hay không.
-- Converter có dependency transitive cần thêm vào plugin directory hay không.
-- Connector task được phân công sang worker khác có thể load cùng class hay không.
-- Class name trong config có đúng package và tên class hay không.
-- Nếu runtime hỗ trợ plugin version isolation, plugin version được khai báo đúng theo chính sách triển khai hay không.
+- Is the converter JAR inside the worker's `plugin.path`?
+- Do all workers in the distributed cluster have the same plugin and version?
+- Does the converter have transitive dependencies that must be added to the plugin directory?
+- Can connector tasks assigned to another worker load the same class?
+- Does the class name in config match the exact package and class name?
+- If the runtime supports plugin version isolation, is the plugin version declared properly per deployment policy?
 
-Lỗi class not found có thể chỉ xảy ra khi task được chuyển sang worker khác nếu plugin cài không đồng nhất. Không chỉ kiểm tra worker đang giữ connector lúc đầu.
+`ClassNotFoundException` may appear only when a task moves to another worker if plugins are installed inconsistently. Do not check only the worker initially hosting the connector.
 
-Ví dụ cấu hình plugin path:
+Example `plugin.path` configuration:
 
 ~~~properties
 plugin.path=/usr/share/java,/opt/kafka-connect-plugins
 ~~~
 
-Sau khi cài plugin mới, thực hiện quy trình restart/rollout worker theo kiến trúc triển khai và kiểm tra plugin được phát hiện qua REST endpoint của Connect.
+After installing a new plugin, run a worker restart/rollout according to your deployment architecture and confirm the plugin is discovered via Connect's REST endpoint.
 
-Không chép thư viện plugin vào thư mục Kafka client của ứng dụng rồi giả định Connect sẽ tự nhận. Connect worker có classloader và plugin discovery riêng.
+Do not copy plugin libraries into an application's Kafka client folder assuming Connect will automatically pick them up. Connect workers have their own classloaders and plugin discovery.
 
-## 12. Lỗi thường gặp khi converter hoặc schema không khớp
+## 12. Common errors when converters or schemas mismatch
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| DataException khi serialize | Value không khớp Connect Schema | Field type, required/optional, Struct schema |
-| Unknown magic byte | Dùng converter không đúng wire format hoặc bytes không có framing mong đợi | Kiểm tra producer serializer và Connect converter |
-| Không tìm thấy schema ID | Registry không có schema hoặc URL/credential sai | Schema Registry URL, schema replication và access |
-| JSON parse error | Payload không phải JSON hợp lệ hoặc schema envelope không đúng chế độ | schemas.enable, raw payload |
-| Sink không nhận được Struct | JSON converter chạy schema-less | Kiểm tra schemas.enable và connector yêu cầu schema |
-| ClassNotFoundException converter | Plugin không có trên worker hoặc class name sai | plugin.path, plugin JAR và mọi worker |
-| Value bị thành chuỗi Java object | Dùng StringConverter cho Map/Struct | Chọn Json/Avro/Protobuf converter |
-| Key rơi sang partition khác | Serialized key bytes thay đổi | Key converter, partitioner, key encoding |
-| Tombstone không xóa dữ liệu | Null bị chuyển thành chuỗi hoặc object | Null handling và converter |
-| Decimal/date/time sai | Logical type hoặc scale/units bị bỏ qua | Schema parameters, converter và sink mapping |
-| Một worker chạy, worker khác lỗi | Plugin/dependency không đồng nhất | Plugin inventory trên toàn cluster |
-| Header bị mất kiểu | HeaderConverter không hỗ trợ kiểu dữ liệu | header.converter và header schema |
+| `DataException` during serialization | Value does not match Connect `Schema` | Field types, required/optional, `Struct` schema |
+| `Unknown magic byte` | Wrong converter for wire format or bytes lack expected framing | Producer serializer and Connect converter |
+| Schema ID not found | Registry lacks schema or URL/credentials wrong | Schema Registry URL, schema replication, and access |
+| JSON parse error | Payload is invalid JSON or schema envelope mode mismatched | `schemas.enable`, raw payload |
+| Sink does not receive `Struct` | JSON converter running schema-less | `schemas.enable` and connector schema requirements |
+| `ClassNotFoundException` converter | Plugin missing on worker or wrong class name | `plugin.path`, plugin JAR, and all workers |
+| Value becomes Java object string | Using `StringConverter` for `Map`/`Struct` | Choose Json/Avro/Protobuf converter |
+| Key lands in different partition | Serialized key bytes changed | Key converter, partitioner, key encoding |
+| Tombstone fails to delete data | Null converted to string or object | Null handling and converter |
+| Wrong decimal/date/time | Logical type or scale/units ignored | Schema parameters, converter, and sink mapping |
+| One worker succeeds, another fails | Inconsistent plugins/dependencies | Plugin inventory across the entire cluster |
+| Header loses type | `HeaderConverter` does not support the data type | `header.converter` and header schema |
 
-### 12.1. Quy trình chẩn đoán
+### 12.1. Diagnostic workflow
 
-1. Xác định record đến từ source connector hay topic được sink connector đọc.
-2. Xác định converter hiệu lực cho key, value và header.
-3. Đọc byte payload bằng consumer phù hợp hoặc công cụ kiểm tra raw bytes.
-4. Xác định producer ban đầu dùng Serializer nào và wire format gì.
-5. Kiểm tra schema envelope hoặc schema ID trong payload.
-6. Nếu dùng Schema Registry, kiểm tra URL, subject, schema ID, authentication và compatibility.
-7. Kiểm tra schema/value nội bộ có đúng kiểu mà connector yêu cầu không.
-8. Kiểm tra converter plugin có trên tất cả worker.
-9. Kiểm thử với một record mẫu trước khi chạy lại backlog lớn.
+1. Identify whether the record comes from a source connector or a topic read by a sink connector.
+2. Determine the effective converter for key, value, and headers.
+3. Inspect the byte payload using an appropriate consumer or raw-byte inspection tool.
+4. Determine which `Serializer` and wire format the original producer used.
+5. Check the schema envelope or schema ID inside the payload.
+6. If using Schema Registry, verify URL, subject, schema ID, authentication, and compatibility.
+7. Verify internal schema/value types match what the connector expects.
+8. Verify converter plugins exist on every worker.
+9. Test with a sample record before replaying a large backlog.
 
-Đừng sửa lỗi bằng cách đổi converter ngẫu nhiên trên production. Thay đổi converter có thể làm toàn bộ record mới có wire format khác với dữ liệu đã tồn tại.
+Do not try to fix errors by randomly swapping converters in production. Changing converters can give all new records a different wire format from existing data.
 
-## 13. Lab: kiểm tra JSON converter và schema boundary
+## 13. Lab: testing JSON converter and schema boundaries
 
-Mục tiêu: quan sát sự khác nhau giữa JSON có schema envelope, JSON thuần và StringConverter.
+Goal: observe the difference between JSON with a schema envelope, plain JSON, and `StringConverter`.
 
-### Bước 1: Cấu hình worker
+### Step 1: Configure the worker
 
-Ví dụ worker properties:
+Example worker properties:
 
 ~~~properties
 bootstrap.servers=localhost:9092
@@ -718,39 +718,39 @@ status.storage.topic=connect-lab-status
 plugin.path=/usr/share/java,/opt/kafka-connect-plugins
 ~~~
 
-Dùng topic internal riêng cho lab. Trong production, các internal topic phải được cấu hình replication, partition và ACL phù hợp.
+Use dedicated internal topics for the lab. In production, internal topics must have appropriate replication, partitions, and ACLs.
 
-### Bước 2: Tạo connector source có dữ liệu dạng Connect Struct
+### Step 2: Create a source connector producing Connect Struct data
 
-Dùng một source connector tạo record có schema và Struct, ví dụ connector mẫu hoặc connector JDBC/CDC trong môi trường lab. Xác nhận record được publish vào topic với key/value converter đã cấu hình.
+Use a source connector that emits records with a schema and `Struct`, such as a sample connector or JDBC/CDC connector in the lab environment. Confirm records are published to the topic with the configured key/value converters.
 
-Nếu dùng FileStreamSourceConnector, cần nhớ nó phát nội dung dòng dưới dạng String; nó không tự tạo một Struct từ JSON text. Để thử JSON schema envelope, hãy dùng source connector phát dữ liệu có schema hoặc một connector test có khả năng tạo Struct.
+If using `FileStreamSourceConnector`, remember it emits line contents as `String`; it does not automatically construct a `Struct` from JSON text. To test JSON schema envelopes, use a source connector that emits schemed data or a test connector capable of constructing a `Struct`.
 
-### Bước 3: Quan sát JSON có schema
+### Step 3: Observe JSON with schema
 
-Giữ value.converter.schemas.enable=true. Đọc record và kiểm tra payload có hai phần schema và payload.
+Keep `value.converter.schemas.enable=true`. Read records and inspect that the payload has both `schema` and `payload` sections.
 
-Xác nhận schema mô tả đúng field, type, optional và logical type.
+Confirm the schema accurately describes fields, types, optionality, and logical types.
 
-### Bước 4: Thử JSON schema-less
+### Step 4: Test schema-less JSON
 
-Trong môi trường lab riêng, đặt:
+In the isolated lab environment, set:
 
 ~~~properties
 value.converter.schemas.enable=false
 ~~~
 
-Khởi động lại worker hoặc cập nhật cấu hình tương ứng theo cách triển khai. Quan sát payload chỉ còn JSON data. Kiểm tra sink connector có tiếp tục hoạt động nếu nó cần schema hay không.
+Restart the worker or update config per your deployment setup. Observe that the payload now contains only JSON data. Check whether a sink connector still works if it requires a schema.
 
-Không đổi cấu hình này trên topic production có consumer phụ thuộc wire format cũ.
+Never toggle this setting on a production topic whose consumers depend on the old wire format.
 
-### Bước 5: Thử StringConverter
+### Step 5: Test StringConverter
 
-Đổi value converter sang StringConverter và dùng source record có value dạng String. Xác nhận byte payload là text. Thử gửi Struct và quan sát vì sao toString() không tạo JSON contract.
+Change the value converter to `StringConverter` and use a source record with a `String` value. Confirm the byte payload is text. Try passing a `Struct` and observe why `toString()` does not produce a JSON contract.
 
-### Bước 6: Thử Schema Registry converter
+### Step 6: Test a Schema Registry converter
 
-Nếu lab có Confluent Schema Registry và AvroConverter plugin:
+If the lab includes Confluent Schema Registry and the `AvroConverter` plugin:
 
 ~~~properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
@@ -758,44 +758,44 @@ value.converter=io.confluent.connect.avro.AvroConverter
 value.converter.schema.registry.url=http://localhost:8081
 ~~~
 
-Tạo record có schema. Kiểm tra schema được đăng ký, subject/version và schema ID. Thử sink converter đọc record đó để xác nhận schema được khôi phục.
+Produce a record with a schema. Inspect the registered schema, subject/version, and schema ID. Test a sink converter reading that record to verify the schema is restored.
 
-### Bước 7: Kiểm thử schema evolution
+### Step 7: Test schema evolution
 
-Thêm một field optional vào schema mới. Kiểm tra compatibility policy và consumer cũ. Sau đó thử đổi kiểu field hoặc xóa field trong lab để quan sát Registry từ chối hay chấp nhận theo policy.
+Add an optional field to a new schema. Verify compatibility policy and older consumers. Then test changing a field type or deleting a field in the lab to observe whether the Registry rejects or accepts it under the policy.
 
-### Bước 8: Ghi kết quả
+### Step 8: Record results
 
-Ghi lại:
+Record:
 
-- Converter class cho key/value/header.
-- Worker hay connector đang override config.
-- Wire format thực tế.
-- Schema có nằm trong payload hay Registry.
+- Converter classes for key/value/header.
+- Whether worker or connector is overriding the config.
+- Actual wire format.
+- Whether the schema lives in the payload or Registry.
 - Schema subject/version.
-- Kết quả sink connector.
-- Hành vi với null/tombstone.
+- Sink connector outcome.
+- Behavior with null/tombstone records.
 
-## 14. Checklist trước production
+## 14. Pre-production checklist
 
-- [ ] Đã phân biệt Kafka client Serializer/Deserializer với Kafka Connect Converter.
-- [ ] Đã xác định source và sink pipeline.
-- [ ] Đã chọn riêng key.converter và value.converter.
-- [ ] Đã xác định header.converter khi record có headers quan trọng.
-- [ ] Đã kiểm tra worker-level và connector-level override.
-- [ ] Đã chọn schema-aware hay schema-less JSON có chủ đích.
-- [ ] Đã xác định nơi schema được lưu: envelope, Schema Registry hay không có schema.
-- [ ] Đã kiểm tra converter hỗ trợ logical types, optional fields và default values.
-- [ ] Avro/Protobuf/JSON Schema converter plugin có trên mọi worker.
-- [ ] Schema Registry URL, authentication, subject strategy và compatibility policy đã được xác minh.
-- [ ] Key serialization không làm thay đổi partition mapping ngoài kế hoạch.
-- [ ] Tombstone/null payload được giữ đúng semantics.
-- [ ] Sink connector được kiểm thử với đúng Connect Schema/value.
-- [ ] Có test contract cho producer, Connect và consumer downstream.
-- [ ] Có quy trình rollout khi thay đổi wire format hoặc schema.
-- [ ] Có log/metric để nhận diện lỗi converter, schema và plugin.
+- [ ] Distinguished Kafka client `Serializer`/`Deserializer` from Kafka Connect `Converter`.
+- [ ] Identified source and sink pipelines.
+- [ ] Selected `key.converter` and `value.converter` independently.
+- [ ] Defined `header.converter` when records carry important headers.
+- [ ] Checked worker-level and connector-level overrides.
+- [ ] Intentionally chose schema-aware vs. schema-less JSON.
+- [ ] Identified where schemas are stored: envelope, Schema Registry, or schema-less.
+- [ ] Verified converter support for logical types, optional fields, and default values.
+- [ ] Avro/Protobuf/JSON Schema converter plugins exist on all workers.
+- [ ] Schema Registry URL, authentication, subject strategy, and compatibility policy verified.
+- [ ] Key serialization does not unintentionally alter partition mapping.
+- [ ] Tombstone/null payloads preserve proper semantics.
+- [ ] Sink connectors tested with exact Connect `Schema`/values.
+- [ ] Contract tests exist across producers, Connect, and downstream consumers.
+- [ ] Rollout procedure exists for wire format or schema changes.
+- [ ] Logs/metrics exist to detect converter, schema, and plugin errors.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [Apache Kafka 4.4 – Converter API](https://kafka.apache.org/44/javadoc/org/apache/kafka/connect/storage/Converter.html)
 - [Apache Kafka 4.4 – StringConverter API](https://kafka.apache.org/44/javadoc/org/apache/kafka/connect/storage/StringConverter.html)
@@ -808,4 +808,4 @@ Ghi lại:
 - [Confluent – Integrate Schemas from Kafka Connect](https://docs.confluent.io/platform/current/schema-registry/connect.html)
 - [Confluent – Kafka Connect User Guide: Converters](https://docs.confluent.io/platform/current/connect/userguide.html)
 
-Converter quyết định cách dữ liệu Connect được biểu diễn thành byte array; serializer của ứng dụng quyết định cách object ứng dụng được mã hóa. Consumer chỉ có thể diễn giải schema khi schema được truyền cùng dữ liệu, tra cứu qua registry hoặc chia sẻ qua một contract ngoài băng thông được quản lý thống nhất. Hãy chọn converter theo contract dữ liệu, kiểm tra key/value/header riêng và kiểm thử schema evolution trước khi thay đổi định dạng trên topic đang có consumer production.
+Converters determine how Connect data is represented as byte arrays; application serializers determine how application objects are encoded. Consumers can only interpret schemas when schemas are transmitted with the data, looked up via a registry, or shared via a consistently governed out-of-band contract. Choose converters according to your data contract, verify keys/values/headers individually, and test schema evolution before changing formats on topics with production consumers.

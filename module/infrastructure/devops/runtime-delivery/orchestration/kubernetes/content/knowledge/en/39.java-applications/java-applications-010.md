@@ -1,74 +1,74 @@
-# Triển khai, kiểm thử tải và xác minh khả năng phục hồi ứng dụng mẫu
+# Deploying, Load Testing, and Verifying Resilience of a Sample Java Application
 
-> **Chương:** Ứng dụng Java
+> **Chapter:** Java Applications
 >
-> **Phạm vi module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` — Nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling. Thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo nguyên tắc trạng thái mong muốn và vận hành an toàn.
+> **Module scope:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` — Master Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling. Practice deploying, updating, monitoring, and troubleshooting workloads on a cluster following desired-state and safe-operations principles.
 
-## 1. Bài toán: chạy được chưa đủ, phải chịu tải và phục hồi được
+## 1. The Problem: Running Is Not Enough—It Must Handle Load and Recover
 
-Một ứng dụng Java trả HTTP 200 sau khi `kubectl apply` chưa chứng minh nó có thể vận hành an toàn trên Kubernetes. Cần trả lời thêm: Pod có đủ CPU/RAM không? Thời gian khởi động JVM ảnh hưởng readiness thế nào? Service có ngừng đưa request tới Pod đang thoát không? Khi một Pod mất giữa đợt tải, tỷ lệ lỗi và độ trễ có nằm trong ngưỡng chấp nhận được không? Rolling update có giữ đủ replica phục vụ không?
+A Java app returning HTTP 200 right after `kubectl apply` does not prove it can run safely in Kubernetes. You still must answer: Do Pods have enough CPU/RAM? How does JVM startup time affect readiness? Does the Service stop routing to terminating Pods? When one Pod dies mid-load, do error rates and latency remain acceptable? Do rolling updates keep enough serving replicas alive?
 
-Bài này xây một ứng dụng Java HTTP **không dùng framework ngoài JDK**, đóng gói thành container, triển khai ba replica và thử tải có giới hạn. Sau đó diễn tập mất một Pod, rolling restart, đối chiếu thời gian hồi phục và hành vi nhìn từ client. Các bước dùng cơ chế Kubernetes nền tảng: Deployment, ReplicaSet, Service, readiness/liveness/startup probes, PodDisruptionBudget (PDB), requests/limits, scheduling và điều phối trạng thái mong muốn.
+This lesson builds a minimal HTTP Java app **using only the JDK with no external frameworks**, packages it into a container, deploys three replicas, and runs bounded load tests. We then rehearse losing one Pod and performing a rolling restart, measuring recovery time and client-observed behavior. The exercise uses core Kubernetes primitives: Deployment, ReplicaSet, Service, readiness/liveness/startup probes, PodDisruptionBudget (PDB), requests/limits, scheduling, and desired-state reconciliation.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Biên dịch và đóng gói Java 21 thành image với JDK build stage, JRE runtime, người dùng non-root.
-2. Tạo Deployment, Service và PDB có probes, graceful shutdown, tài nguyên và rollout strategy hợp lý.
-3. Phân biệt smoke test qua `port-forward` với load test thực đi qua ClusterIP Service.
-4. Chạy kiểm thử tải có VU, throughput, p95, error rate và ngưỡng PASS/FAIL rõ ràng.
-5. Gây gián đoạn **một Pod trong sandbox**, quan sát ReplicaSet tự phục hồi, EndpointSlice và lỗi client.
-6. Thử rolling update, phân tích chỗ dự phòng (headroom), các ràng buộc của PDB và khả năng chịu lỗi node.
-7. Ghi biên bản diễn tập, điều kiện dừng, phục hồi cấu hình và rút ra ranh giới của lab so với hệ thống production.
+1. Compile and package Java 21 into an image using a JDK build stage, JRE runtime, and non-root user.
+2. Create a Deployment, Service, and PDB with sensible probes, graceful shutdown, resources, and rollout strategy.
+3. Distinguish smoke testing via `port-forward` from true load testing across a ClusterIP Service.
+4. Execute load tests with clear VUs, throughput, p95, error rate, and PASS/FAIL thresholds.
+5. Disrupt **one Pod in a sandbox**, observing ReplicaSet self-healing, EndpointSlices, and client errors.
+6. Test rolling updates, analyze capacity headroom, PDB constraints, and node-failure resilience.
+7. Write a test report with stop conditions, rollback readiness, and clear boundaries between lab and production.
 
-**An toàn:** Chỉ chạy lệnh build, deploy, tạo tải và xóa Pod trên cluster sandbox hoặc namespace thử nghiệm được cho phép. Không chạy test nặng vào endpoint production hoặc các dependency dùng chung. Nếu không có cluster thử nghiệm, vẫn có thể học phần manifest, cách tính tải và quy trình kiểm chứng; không suy diễn rằng các bài thử đã thực sự đạt.
+**Safety:** run build, deploy, load-generation, and Pod-deletion commands only inside an authorized sandbox cluster or test namespace. Never target production endpoints or shared dependencies with load tests. Without a test cluster, you can still study the manifests, load math, and verification steps—never claim unexecuted tests passed.
 
-## 2. Mô hình của lab và các tiêu chí cần đo
+## 2. Lab Model and Metrics to Measure
 
 ```mermaid
 flowchart LR
-    K["k6 Job trong namespace lab"] --> S["ClusterIP Service :80"]
-    S --> P1["Pod Java A :8080"]
-    S --> P2["Pod Java B :8080"]
-    S --> P3["Pod Java C :8080"]
+    K["k6 Job in lab namespace"] --> S["ClusterIP Service :80"]
+    S --> P1["Java Pod A :8080"]
+    S --> P2["Java Pod B :8080"]
+    S --> P3["Java Pod C :8080"]
     D["Deployment replicas=3"] -.-> P1
     D -.-> P2
     D -.-> P3
-    PDB["PDB minAvailable=2"] -.-> E["Eviction qua drain"]
+    PDB["PDB minAvailable=2"] -.-> E["Eviction via drain"]
     R["Readiness probe"] -.-> S
 ```
 
-**Các endpoint của ứng dụng mẫu:**
+**Sample application endpoints:**
 
-| Endpoint | Ý nghĩa | Trạng thái dự kiến |
+| Endpoint | Purpose | Expected Status |
 |---|---|---|
-| `GET /health/live` | JVM/HTTP server còn xử lý request | `200` khi tiến trình chạy |
-| `GET /health/ready` | Pod sẵn sàng nhận traffic | Ban đầu `503`, sau warm-up `200`; khi shutdown chuyển `503` |
-| `GET /api/work` | Mô phỏng xử lý một request với độ trễ cố định; trả tên Pod | `200` và JSON khi sẵn sàng |
-| `GET /api/stats` | Chỉ số đơn giản trong **một instance** | `200` với số request hoàn thành và đang xử lý |
+| `GET /health/live` | JVM/HTTP server still handles requests | `200` while process runs |
+| `GET /health/ready` | Pod ready to accept traffic | Initially `503`, `200` after warm-up; switches to `503` on shutdown |
+| `GET /api/work` | Simulates fixed-latency work; returns Pod name | `200` with JSON when ready |
+| `GET /api/stats` | Simple counters within **one instance** | `200` with completed and in-flight counts |
 
-`/api/work` dùng `Thread.sleep` để mô phỏng độ trễ I/O, **không phải** benchmark CPU hay một web framework production. Mỗi Pod có thread pool hữu hạn, nên tăng tải có thể làm request phải chờ và p95 tăng. Không có database, hàng đợi, session hay external dependency, vì thế kết luận độ bền chỉ có giá trị với ứng dụng stateless của lab.
+`/api/work` uses `Thread.sleep` to simulate I/O delay—it is **not** a CPU benchmark or production web stack. Each Pod has a finite thread pool, so higher concurrency queues requests and raises p95. Because there is no database, queue, session, or external dependency, durability findings apply only to this stateless lab app.
 
-### 2.1. Các tín hiệu quan sát
+### 2.1. Signals to Observe
 
-| Tín hiệu | Thu từ đâu | Dùng để trả lời |
+| Signal | Where to Collect | Question Answered |
 |---|---|---|
-| Ready/desired replicas, restart count | Deployment/Pod status | Desired state đã được khôi phục chưa? |
-| EndpointSlice và `ready` condition | EndpointSlice của Service | Request có còn đường tới Pod đang Ready không? |
-| HTTP error rate, request duration p95/p99, RPS | k6 và telemetry | Người dùng có bị ảnh hưởng khi tăng tải/mất Pod không? |
-| CPU/RAM usage và throttling/OOM | Metrics Server, Prometheus, container events | Tài nguyên có là điểm nghẽn không? |
-| Scheduling, image pull, startup/readiness time | Pod Events, logs, kubelet metrics | Bước nào kéo dài phục hồi? |
-| Độ trễ phục hồi | Timestamp từ khi xóa Pod đến lúc replica mới Ready | Hệ thống mất bao lâu để quay lại số replica mong muốn? |
+| Ready/desired replicas, restart count | Deployment/Pod status | Has desired state converged again? |
+| EndpointSlice and `ready` condition | Service EndpointSlice | Are requests routed only to Ready Pods? |
+| HTTP error rate, p95/p99 duration, RPS | k6 and telemetry | Were clients impacted by load or Pod loss? |
+| CPU/RAM usage and throttling/OOM | Metrics Server, Prometheus, container events | Are resources bottlenecking? |
+| Scheduling, image pull, startup/readiness time | Pod Events, logs, kubelet metrics | Which phase slowed recovery? |
+| Recovery latency | Timestamp from Pod deletion to replacement Ready | How fast did replica count recover? |
 
-Đề xuất **ngưỡng thử nghiệm minh họa**: trong tải thấp–vừa, `http_req_failed < 1%` và `p95 < 400 ms`. Đây chỉ là ngưỡng để hướng dẫn thao tác và phụ thuộc tài nguyên cluster; ứng dụng production phải dùng SLO nghiệp vụ và mức tải đại diện, không lấy hai con số này làm tiêu chuẩn chung.
+**Illustrative test thresholds:** under low-to-moderate load, `http_req_failed < 1%` and `p95 < 400 ms`. These numbers only guide the lab exercise and depend on cluster resources; production services must use business SLOs and representative traffic rather than copying these numbers blindly.
 
-### 2.2. Chuẩn bị công cụ và quyền
+### 2.2. Tooling and Permissions Checklist
 
-- Java 21 JDK và Docker/Podman hoặc một cơ chế build container tương đương.
-- `kubectl` đã kết nối đúng sandbox; quyền tạo Namespace (hoặc namespace được cấp sẵn), Deployment, Service, PDB, ConfigMap, Job và đọc Pod logs/events. Nếu muốn kiểm tra tài nguyên live cần Metrics Server và quyền `kubectl top`.
-- Image có thể truy cập từ **node Kubernetes**, không chỉ từ máy xây dựng; với kind có thể dùng `kind load docker-image`, với cluster khác cần push vào registry được phép và cấu hình pull credentials nếu cần.
-- Dư địa cho ít nhất 3 Pod ứng dụng và một Pod kiểm thử tải; nếu Pod bị Pending vì thiếu node/IP/quota, cần sửa năng lực sandbox trước khi kết luận về recovery.
+- Java 21 JDK and Docker/Podman (or equivalent container builder).
+- `kubectl` targeting the right sandbox; permissions to create a Namespace (or use an assigned one), Deployment, Service, PDB, ConfigMap, Job, and read Pod logs/events. Live resource inspection also requires Metrics Server and `kubectl top` rights.
+- Images must be reachable from **Kubernetes nodes**, not only your build machine; with `kind` use `kind load docker-image`, while remote clusters require pushing to an accessible registry with pull credentials if needed.
+- Capacity headroom for at least 3 app Pods plus 1 load-generator Pod; if Pods sit Pending for lack of nodes/IPs/quotas, fix sandbox capacity before drawing recovery conclusions.
 
-Trước mọi thao tác ghi:
+Before any mutating step:
 
 ```bash
 kubectl config current-context
@@ -76,11 +76,11 @@ kubectl cluster-info
 kubectl get nodes -o wide
 ```
 
-Nếu context không đúng hoặc namespace lab đã được người khác dùng, **không tiếp tục bằng cách ghi đè**. Chọn cluster và tên namespace khác được phê duyệt, đồng bộ lại toàn bộ ví dụ.
+If the context is wrong or the lab namespace belongs to someone else, **stop and never overwrite it**. Select an approved cluster and namespace name and update all examples consistently.
 
-## 3. Viết ứng dụng Java mẫu bằng JDK HTTP Server
+## 3. Writing the Sample Java App with JDK HTTP Server
 
-Tạo cây file trong **workspace thực hành riêng**:
+Create a directory tree in your **dedicated practice workspace**:
 
 ```text
 java-resilience-demo/
@@ -95,7 +95,7 @@ java-resilience-demo/
     └── load.js
 ```
 
-### 3.1. Java source: readiness, request, thống kê, graceful shutdown
+### 3.1. Java Source: Readiness, Requests, Stats, Graceful Shutdown
 
 File `src/RecoveryDemo.java`:
 
@@ -146,7 +146,7 @@ public final class RecoveryDemo {
             }
             IN_FLIGHT.incrementAndGet();
             try {
-                Thread.sleep(workMs); // Mô phỏng I/O; không đo CPU.
+                Thread.sleep(workMs); // Simulates I/O; does not measure CPU.
                 long count = COMPLETED.incrementAndGet();
                 respond(exchange, 200, "{\"instance\":\"" + INSTANCE
                         + "\",\"completed\":" + count + "}");
@@ -168,11 +168,11 @@ public final class RecoveryDemo {
             READY.set(false);
             System.out.println("SIGTERM: marking unready and draining");
             try {
-                Thread.sleep(3000); // Cho trạng thái endpoint lan truyền.
+                Thread.sleep(3000); // Allow endpoint state to propagate.
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            server.stop(10); // Đợi request đang xử lý, tối đa 10 giây.
+            server.stop(10); // Wait for in-flight requests, max 10 seconds.
             workers.shutdown();
         }, "shutdown"));
 
@@ -181,7 +181,7 @@ public final class RecoveryDemo {
                 + "; workMs=" + workMs + "; threads=" + threads);
         Thread warmup = new Thread(() -> {
             try {
-                Thread.sleep(2000); // Mô phỏng JVM/app warm-up.
+                Thread.sleep(2000); // Simulate JVM/app warm-up.
                 READY.set(true);
                 System.out.println("readiness=true");
             } catch (InterruptedException e) {
@@ -217,13 +217,13 @@ public final class RecoveryDemo {
 }
 ```
 
-Ở mức demo, `READY` chỉ đại diện cho quá trình warm-up và tín hiệu shutdown; nó không kiểm tra database hay cache. Trong ứng dụng Spring Boot/Quarkus/Micronaut thật, readiness nên phản ánh khả năng xử lý request thiết yếu; liveness chỉ kiểm tra tiến trình không bị mắc kẹt, tránh thiết kế liveness phụ thuộc trực tiếp vào một dịch vụ ngoài cluster vì có thể gây restart hàng loạt khi dependency gặp lỗi.
+At a demo level, `READY` only represents warm-up and shutdown state; it does not check databases or caches. In real Spring Boot, Quarkus, or Micronaut apps, readiness should verify essential request-handling capability, while liveness should check only process health—never external dependencies that could trigger fleet-wide restarts.
 
-**Các ranh giới của source:** `HttpServer` là HTTP server đơn giản của JDK (module `jdk.httpserver`), không có TLS, auth, tracing hay connection limits tinh chỉnh như stack production. `Thread.sleep(workMs)` mô phỏng thao tác chờ I/O nên số lượng request đồng thời và thread pool là điểm nghẽn dễ thấy; không dùng kết quả để suy ra hiệu năng của toàn bộ hệ thống Java.
+**Source boundaries:** `HttpServer` is the JDK's minimal HTTP server (`jdk.httpserver`), lacking TLS, auth, tracing, or production connection tuning. `Thread.sleep(workMs)` simulates I/O blocking so concurrency and thread pools become visible bottlenecks; do not extrapolate raw performance numbers to full Java stacks.
 
-### 3.2. Chạy thử trên máy local
+### 3.2. Local Smoke Run
 
-Từ thư mục `java-resilience-demo` có JDK 21:
+From `java-resilience-demo` with JDK 21:
 
 ```bash
 mkdir -p out
@@ -231,7 +231,7 @@ javac --add-modules jdk.httpserver -d out src/RecoveryDemo.java
 java --add-modules jdk.httpserver -cp out RecoveryDemo
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 curl -i http://127.0.0.1:8080/health/live
@@ -240,16 +240,16 @@ curl -i http://127.0.0.1:8080/api/work
 curl -i http://127.0.0.1:8080/api/stats
 ```
 
-Trong khoảng 2 giây đầu `/health/ready` có thể trả `503`; sau warm-up trả `200`. `/api/work` trả JSON có `instance=local` hoặc tên host tương ứng cùng bộ đếm `completed`. Dừng ứng dụng bằng `Ctrl+C`, chờ shutdown hook thực hiện thay vì ngay lập tức `kill -9`.
+During the first ~2 seconds `/health/ready` returns `503`, then switches to `200`. `/api/work` returns JSON with `instance=local` (or hostname) and an incrementing `completed` counter. Stop the app with `Ctrl+C` so the shutdown hook executes rather than immediately running `kill -9`.
 
-## 4. Đóng gói Java image cho Kubernetes
+## 4. Packaging the Java Image for Kubernetes
 
-### 4.1. Dockerfile nhiều giai đoạn
+### 4.1. Multi-Stage Dockerfile
 
 File `Dockerfile`:
 
 ```dockerfile
-# Biên dịch bằng JDK; Java runtime image không cần compiler.
+# Compile with JDK; runtime image does not need a compiler.
 FROM eclipse-temurin:21-jdk-jammy AS build
 WORKDIR /workspace
 COPY src/RecoveryDemo.java ./src/RecoveryDemo.java
@@ -257,7 +257,7 @@ RUN mkdir -p out \
     && javac --add-modules jdk.httpserver \
        -d out src/RecoveryDemo.java
 
-# Runtime JRE, chạy bằng UID không có quyền root.
+# Runtime JRE running as non-root UID.
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
 RUN groupadd -g 10001 app \
@@ -268,38 +268,38 @@ EXPOSE 8080
 ENTRYPOINT ["java", "--add-modules", "jdk.httpserver", "-cp", "/app/classes", "RecoveryDemo"]
 ```
 
-**Ý nghĩa:** Chỉ class file được copy sang runtime stage; tiến trình dùng UID/GID 10001, port `8080` không cần đặc quyền root. Lab cố ý không yêu cầu Maven/Gradle hoặc tải dependency Java bên ngoài, nhưng vẫn cần lấy base image từ registry. Với ứng dụng thực cần pin image base bằng digest, quét lỗ hổng, xây dựng SBOM và lưu provenance của image.
+**Rationale:** Only compiled class files enter the runtime stage; the process runs as UID/GID 10001 on unprivileged port `8080`. The lab intentionally avoids Maven/Gradle or external Java dependencies, though it still pulls base images from a registry. Production builds should pin base image digests, scan for CVEs, generate SBOMs, and record provenance.
 
-Để tránh các lớp nhớ bị cấu hình quá lớn so với cgroup, manifest ở phần sau đặt JVM options qua `JAVA_TOOL_OPTIONS`. Chỉ dùng `MaxRAMPercentage` như điểm khởi đầu, vì Java dùng cả heap lẫn native memory, direct buffer, thread stacks, code cache và overhead.
+To prevent memory pools from exceeding cgroup bounds, the manifest sets `JAVA_TOOL_OPTIONS`. Treat `MaxRAMPercentage` only as a starting point, since Java consumes native memory, direct buffers, thread stacks, code cache, and JVM overhead beyond the heap.
 
-### 4.2. Build và cấp image cho node
+### 4.2. Build and Load Image onto Nodes
 
 ```bash
 docker build -t java-resilience-demo:1.0.0 .
 docker image inspect java-resilience-demo:1.0.0
 ```
 
-Nếu sandbox là **kind** và bạn quản lý cluster đó:
+If using a managed **kind** sandbox:
 
 ```bash
 kind get clusters
 kind load docker-image java-resilience-demo:1.0.0 \
-  --name ten-kind-cluster-cua-ban
+  --name your-kind-cluster-name
 ```
 
-Thay `ten-kind-cluster-cua-ban` bằng tên cluster kind thực. Lệnh `kind load` nạp image vào node kind đang tồn tại. Với các cluster khác, cần tag/push image vào **registry thực** mà node đọc được, chẳng hạn theo cơ chế:
+Replace `your-kind-cluster-name` with your real cluster name. `kind load` pushes the image into kind nodes. For remote clusters, tag and push to a **real registry** readable by nodes:
 
 ```bash
-export IMAGE="registry.example.com/nhom-thu-nghiem/java-resilience-demo:1.0.0"
+export IMAGE="registry.example.com/test-team/java-resilience-demo:1.0.0"
 docker tag java-resilience-demo:1.0.0 "$IMAGE"
 docker push "$IMAGE"
 ```
 
-Địa chỉ registry ở ví dụ chỉ là **placeholder**: phải thay bằng registry do tổ chức cấp, bảo đảm login/pull secret và thay đúng trường `image` trong Deployment. `docker build` thành công trên laptop không chứng minh kubelet sẽ kéo được image. Lưu hash/tag image dùng trong biên bản để so sánh các lần thử tải và diễn tập.
+The registry address above is a **placeholder**; substitute your organization's registry, configure login/pull secrets, and update `image` in the Deployment. A local `docker build` succeeding does not prove kubelet can pull it. Record the exact image digest/tag in your test report for comparison across runs.
 
-## 5. Manifest: Namespace, Deployment, Service và PDB
+## 5. Manifests: Namespace, Deployment, Service, and PDB
 
-### 5.1. Namespace dành riêng cho thử nghiệm
+### 5.1. Dedicated Test Namespace
 
 File `k8s/namespace.yaml`:
 
@@ -312,9 +312,9 @@ metadata:
     purpose: resilience-lab
 ```
 
-Nếu thiếu quyền tạo Namespace, yêu cầu quản trị viên cấp một namespace thử nghiệm riêng rồi **cập nhật mọi giá trị namespace/đường dẫn DNS** của lab cho khớp; không dùng namespace production. Việc tạo Namespace chỉ là một phần của lab, không tự triển khai bất cứ ứng dụng nào.
+If you cannot create Namespaces, ask an admin for an assigned test namespace and **update every namespace and DNS name** across the lab to match—never use production namespaces. Creating the Namespace alone deploys no workloads.
 
-### 5.2. Deployment, Service và PodDisruptionBudget
+### 5.2. Deployment, Service, and PodDisruptionBudget
 
 File `k8s/workload.yaml`:
 
@@ -443,28 +443,28 @@ spec:
       app: java-resilience-demo
 ```
 
-**Đọc manifest theo cơ chế vận hành:**
+**Reading the manifest operationally:**
 
-| Trường | Ý nghĩa | Rủi ro khi cấu hình sai |
+| Field | Meaning | Risk When Misconfigured |
 |---|---|---|
-| `replicas: 3` | ReplicaSet cố giữ ba Pod | Không đồng nghĩa ba node/failure domains khác nhau |
-| `maxSurge: 1`, `maxUnavailable: 0` | RollingUpdate có thể tạo một Pod mới trước khi loại Pod cũ | Cần **headroom** một Pod trên node và trong quota namespace |
-| `startupProbe` | Cho phép thời gian JVM khởi động trước khi liveness/readiness thường hoạt động | Ngưỡng quá ngắn sẽ restart app khởi động chậm |
-| `readinessProbe` | Pod chỉ được đưa vào endpoint phục vụ khi sẵn sàng | Probe quá dễ có thể đưa traffic tới app chưa sẵn sàng |
-| `livenessProbe` | Khởi động lại container khi tiến trình liên tục mất khả năng phản hồi | Đưa dependency ngoài vào liveness dễ gây restart storm |
-| `preStop` + shutdown hook | Có thời gian rút endpoint và chờ request đang chạy | Force kill vẫn có thể làm request lỗi |
-| `requests/limits` | Scheduler đặt chỗ, kubelet quản lý cgroup | CPU throttling, OOM hoặc `Pending` nếu thiếu tài nguyên |
-| `podAntiAffinity` preferred | Cố phân tán Pod theo hostname khi có lựa chọn | **Không bảo đảm** Pod không tập trung trên cùng node |
-| `PDB minAvailable: 2` | Hạn chế eviction tự nguyện qua Eviction API | Không ngăn `kubectl delete pod` trực tiếp hoặc node hỏng |
-| `securityContext` | Non-root, không tăng đặc quyền, root FS chỉ đọc | App cần ghi vào đường dẫn không có volume sẽ lỗi |
+| `replicas: 3` | ReplicaSet maintains three Pods | Does not guarantee three separate nodes or failure domains |
+| `maxSurge: 1`, `maxUnavailable: 0` | RollingUpdate spawns a replacement Pod before removing an old one | Requires **headroom** for one extra Pod on nodes and in quotas |
+| `startupProbe` | Gives the JVM boot window before liveness/readiness start | Too short restarts slow-booting apps |
+| `readinessProbe` | Pod enters serving endpoints only when ready | Too permissive routes traffic to unready apps |
+| `livenessProbe` | Restarts container when process repeatedly stops responding | Tying to external dependencies risks restart storms |
+| `preStop` + shutdown hook | Gives time to drain endpoints and in-flight requests | Forced kills still drop active requests |
+| `requests/limits` | Scheduler reserves capacity; kubelet enforces cgroup caps | CPU throttling, OOM, or `Pending` when mis-sized |
+| `podAntiAffinity` preferred | Prefers spreading Pods across hostnames when possible | **Does not guarantee** Pods won't share one node |
+| `PDB minAvailable: 2` | Limits voluntary evictions via the Eviction API | Does not block direct `kubectl delete pod` or node failures |
+| `securityContext` | Non-root, no privilege escalation, read-only root FS | Fails if app writes outside mounted volumes |
 
-`PDB` không buộc Deployment tạo ba replica, không tạo thêm node và không bảo đảm điều kiện sẵn sàng trước một lỗi node bất ngờ. Khi chỉ có một worker node, cả ba Pod có thể cùng ở node đó: mất node vẫn làm mất toàn bộ dịch vụ dù có `replicas: 3`. Để thử failure domain thực, cần nhiều node và quy tắc phân tán phù hợp cùng capacity dự phòng.
+`PDB` neither forces three replicas, adds nodes, nor protects against sudden node crashes. On a single-worker cluster, all three Pods share one node—losing that node takes down the service despite `replicas: 3`. Testing true failure-domain tolerance requires multiple nodes, strict spread rules, and spare capacity.
 
-`JAVA_TOOL_OPTIONS` dùng `-XX:MaxRAMPercentage=60` như cấu hình lab để heap JVM không chiếm toàn bộ limit 256Mi; vẫn phải quan sát RSS, GC và native memory. `readOnlyRootFilesystem` kết hợp `emptyDir` gắn `/tmp`; ứng dụng mẫu không ghi dữ liệu lâu dài. Với hệ thống stateful cần PVC và quy trình backup riêng.
+`JAVA_TOOL_OPTIONS` sets `-XX:MaxRAMPercentage=60` as a lab baseline so heap does not crowd out the 256Mi limit; still observe RSS, GC, and native memory. `readOnlyRootFilesystem` pairs with `emptyDir` at `/tmp`; this demo stores no persistent state. Stateful apps require PVCs and backups.
 
-### 5.3. Apply và xác minh baseline
+### 5.3. Apply and Verify Baseline
 
-Trước khi apply, đảm bảo image tương ứng đã có trên node hoặc sửa `image` và credentials theo registry. Sau đó:
+Ensure the image is loaded onto nodes (or update `image` and pull secrets) before applying:
 
 ```bash
 kubectl config current-context
@@ -479,7 +479,7 @@ kubectl -n "$NS" get endpointslices \
   -l kubernetes.io/service-name=java-resilience-demo
 ```
 
-Chỉ tiếp tục khi Deployment `READY 3/3` và có endpoint Ready. Nếu rollout timeout, đọc Events và tình trạng Pod:
+Proceed only once Deployment shows `READY 3/3` with Ready endpoints. If rollout times out, inspect Events and Pods:
 
 ```bash
 kubectl -n "$NS" describe deployment java-resilience-demo
@@ -487,18 +487,18 @@ kubectl -n "$NS" get pods -l app=java-resilience-demo -o wide
 kubectl -n "$NS" get events --sort-by=.metadata.creationTimestamp
 ```
 
-Các nguyên nhân khác nhau có thể cho cùng `0/3 Ready`: `ImagePullBackOff` do image chưa có trên node, `Pending` do node/namespace thiếu resources, lỗi Pod Security/registry, hoặc readiness luôn 503 vì app không khởi động. Không tăng replica để che lỗi cơ bản.
+Different root causes produce `0/3 Ready`: `ImagePullBackOff` if the image isn't on nodes, `Pending` on insufficient resources, Pod Security/registry failures, or persistent 503 readiness failures. Never inflate replicas to mask underlying errors.
 
-## 6. Smoke test đúng phạm vi
+## 6. Properly Scoped Smoke Testing
 
-Ở một terminal, mở cổng local để kiểm tra nhanh:
+In one terminal, open a local port forward for quick inspection:
 
 ```bash
 kubectl -n java-resilience-lab \
   port-forward service/java-resilience-demo 18080:80
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 curl -fsS --max-time 5 http://127.0.0.1:18080/health/live
@@ -507,32 +507,32 @@ curl -fsS --max-time 5 http://127.0.0.1:18080/api/work
 curl -fsS --max-time 5 http://127.0.0.1:18080/api/stats
 ```
 
-**Giới hạn quan trọng:** `kubectl port-forward service/...` chọn một Pod backend để chuyển tiếp qua API server; **không** phải một phép thử chính xác cơ chế cân bằng tải giữa ba Pod, cũng không đại diện cho đường ingress/LB production. Port-forward có thể đứt khi Pod được chọn bị xóa. Dùng nó cho smoke test và debug; load test ở phần sau được chạy từ một Pod **trong cluster** tới DNS của ClusterIP Service để có đường traffic gần thực tế hơn.
+**Key limitation:** `kubectl port-forward service/...` forwards through the API server to one chosen backend Pod; it is **not** a load-balancing test across three Pods, nor does it represent production ingress/LB paths. Port-forward also drops if its chosen Pod is deleted. Use it only for smoke tests and debugging; subsequent load tests run from an **in-cluster Pod** targeting the ClusterIP Service DNS to exercise real routing.
 
-Kiểm tra logs và resource usage nếu cụm hỗ trợ:
+Inspect logs and live resource usage if supported:
 
 ```bash
 kubectl -n "$NS" logs deployment/java-resilience-demo --tail=30
 kubectl -n "$NS" top pods -l app=java-resilience-demo
 ```
 
-`kubectl top` cần Metrics Server; nếu thiếu thì ghi nhận nguồn metrics không khả dụng, không suy đoán CPU=0. Dừng `port-forward` bằng `Ctrl+C` trước khi diễn tập xóa Pod.
+`kubectl top` requires Metrics Server; if absent, record that metrics are unavailable rather than assuming CPU=0. Stop `port-forward` with `Ctrl+C` before deleting Pods.
 
-## 7. Kiểm thử tải từ trong cluster bằng k6
+## 7. In-Cluster Load Testing with k6
 
-### 7.1. Vì sao đặt bộ phát tải trong cluster?
+### 7.1. Why Run the Load Generator Inside the Cluster?
 
-Một test `curl` hoặc `port-forward` chứng minh ứng dụng trả lời được một số request. Để kiểm tra đường Service, nhiều replica và khả năng phục hồi khi Pod thay đổi, bộ phát tải cần gửi request tới:
+A quick `curl` over `port-forward` proves one Pod answers. To test Service routing, multi-replica balancing, and recovery during Pod churn, drive traffic against:
 
 ```text
 http://java-resilience-demo.java-resilience-lab.svc.cluster.local/api/work
 ```
 
-Tên DNS trên chỉ sử dụng được từ nơi phân giải được cluster DNS (chẳng hạn một Pod trong cluster); thường không dùng trực tiếp từ laptop. Ví dụ giả định cluster domain mặc định là `cluster.local`; nếu cluster có domain tùy chỉnh, đổi `BASE_URL` tương ứng hoặc dùng tên Service rút gọn `http://java-resilience-demo:80` khi k6 cùng namespace. Dùng một `Job` k6 trong namespace lab có ba lợi ích: tái lập số virtual users (VU) và khoảng thời gian thử, truy cập Service qua DNS/dataplane Kubernetes, lưu kết quả trong logs của Job.
+That DNS name resolves inside the cluster (e.g., from another Pod), not directly from a laptop. It assumes the standard `cluster.local` domain; if your cluster uses a custom domain, adjust `BASE_URL` or use the short name `http://java-resilience-demo:80` within the same namespace. Running a k6 `Job` in the lab namespace yields three benefits: reproducible virtual user (VU) stages, real Kubernetes Service DNS/dataplane traversal, and preserved Job logs.
 
-Mặc dù vậy, nguồn tải nằm **cùng cluster** vẫn cạnh tranh CPU/RAM và mạng với ứng dụng. Kết quả khác test từ bên ngoài qua Ingress/WAF/LB và không tự chứng minh khả năng phục vụ người dùng Internet. Với load test chuẩn, cần bố trí load generator đủ năng lực và tách failure domain phù hợp.
+Still, an in-cluster generator shares cluster CPU/RAM and network with the app, differs from external Ingress/WAF/LB traffic, and cannot prove internet-scale capacity. Formal load tests should isolate load generators on separate infrastructure.
 
-### 7.2. Script k6 với ngưỡng rõ ràng
+### 7.2. k6 Script with Explicit Thresholds
 
 File `load/load.js`:
 
@@ -572,17 +572,17 @@ export default function () {
 }
 ```
 
-Ý nghĩa kết quả:
+Understanding the metrics:
 
-- **`http_reqs`**: số request thực hiện và thông lượng trung bình (req/s). Đây là kết quả đo được, không phải số request ứng dụng **có thể** xử lý tối đa.
-- **`http_req_duration p(95)`**: 95% thời lượng request ở hoặc thấp hơn ngưỡng báo cáo; theo mặc định không tính thời gian ngủ `sleep(0.2)` của VU.
-- **`http_req_failed`**: tỷ lệ request lỗi theo tiêu chí HTTP/network của k6; một HTTP 503 từ app tính vào failure.
-- **`checks`**: tỷ lệ khẳng định `HTTP 200` và nội dung JSON của response thành công. Mỗi VU lặp các bước này cho đến khi giai đoạn kết thúc.
-- **`vus`**: số virtual users đồng thời. 10 VU không đồng nghĩa chính xác 10 req/s, bởi vì mỗi vòng có request duration và `sleep`.
+- **`http_reqs`**: total requests completed and average throughput (req/s). This is observed rate, not the app's **maximum capacity**.
+- **`http_req_duration p(95)`**: 95th percentile request latency; excludes the VU's `sleep(0.2)` by default.
+- **`http_req_failed`**: HTTP/network failure ratio per k6 rules; HTTP 503 counts as failure.
+- **`checks`**: pass rate of `HTTP 200` and JSON body assertions across iterations.
+- **`vus`**: concurrent virtual users. 10 VUs does not equal 10 req/s, since each iteration includes request duration plus `sleep`.
 
-Thời lượng tổng của ba stage khoảng **40 giây**, tối đa **10 VU** theo cấu hình; trong sandbox nhỏ nên bắt đầu với tải này và không tự động nhân lên hàng trăm VU. Nếu workload hoặc dependency đang có dấu hiệu bất thường, dừng bài thử theo ngưỡng đã đặt.
+Total duration across the three stages is ~**40 seconds**, peaking at **10 VUs**; start light in small sandboxes instead of blasting hundreds of VUs immediately. Abort the run if workloads or shared infrastructure show stress.
 
-### 7.3. Job Kubernetes để chạy k6
+### 7.3. Kubernetes Job to Execute k6
 
 File `k8s/load-job.yaml`:
 
@@ -625,13 +625,13 @@ spec:
             name: java-load-script
 ```
 
-Ở đây `grafana/k6:0.54.0` là tag minh họa đã chọn cho bài, không phải khẳng định bản k6 mới nhất. Với cluster không thể kéo public image, hãy mirror image được phê duyệt vào registry nội bộ, cập nhật image reference và ghi lại digest dùng để so sánh kết quả.
+`grafana/k6:0.54.0` is an illustrative tag chosen for this lab, not a claim of the latest release. In air-gapped clusters, mirror an approved image into an internal registry, update the reference, and record its digest.
 
-Job mặc định sẽ thất bại nếu k6 kết thúc với exit code khác 0 (ví dụ vượt ngưỡng) vì `backoffLimit: 0` không tự retry để che lần thất bại. `ttlSecondsAfterFinished` chỉ hỗ trợ tự xóa Job/Pod sau thời gian quy định khi TTL controller hoạt động; **lưu kết quả logs trước khi hết TTL**.
+Because `backoffLimit: 0` disables retries, k6 exits non-zero whenever thresholds fail without hiding failures behind retries. `ttlSecondsAfterFinished` cleans up finished Jobs/Pods when the TTL controller is active, so **save logs before TTL expires**.
 
-### 7.4. Chạy baseline và lưu bằng chứng
+### 7.4. Run the Baseline and Save Evidence
 
-Xác minh Deployment `READY 3/3` và không có lỗi trước khi thử. Tạo ConfigMap từ file script **trong namespace lab**:
+Confirm the Deployment is `READY 3/3` with zero errors first. Load the script ConfigMap **into the lab namespace**:
 
 ```bash
 export NS=java-resilience-lab
@@ -645,7 +645,7 @@ kubectl -n "$NS" get pods -l job-name=java-load-baseline
 kubectl -n "$NS" logs -f job/java-load-baseline
 ```
 
-Nếu ngay sau `apply`, `kubectl logs` chưa tìm thấy Pod của Job, đợi Pod xuất hiện và chạy lại lệnh xem log; không coi đó là lỗi HTTP của ứng dụng. Khi Pod kết thúc, kiểm tra Job:
+If `kubectl logs` reports no Pod right after `apply`, wait briefly for Pod creation and re-run—do not mistake Pod scheduling for an app HTTP error. Once finished, inspect the Job:
 
 ```bash
 kubectl -n "$NS" get job,pods
@@ -653,16 +653,16 @@ kubectl -n "$NS" describe job java-load-baseline
 kubectl -n "$NS" logs job/java-load-baseline
 ```
 
-Nếu muốn xem trạng thái hoàn thành bằng lệnh chờ:
+Or wait for completion via:
 
 ```bash
 kubectl -n "$NS" wait --for=condition=complete \
   job/java-load-baseline --timeout=180s
 ```
 
-**Cách diễn giải:** `Complete` cho biết container k6 đã thoát thành công và thresholds trong script đạt. `Failed` có thể do **tải vượt ngưỡng**, nhưng cũng có thể do `ImagePullBackOff`, DNS/CNI lỗi, Job không schedule được, cấu hình ConfigMap hoặc thiếu tài nguyên cho k6. Phải đọc Pod status/Events/logs để phân biệt; không ghi “ứng dụng quá tải” chỉ vì Job không Complete.
+**Interpretation:** `Complete` means k6 exited 0 and all script thresholds passed. `Failed` can mean **thresholds failed under load**, or `ImagePullBackOff`, DNS/CNI issues, unschedulable Pod, ConfigMap errors, or k6 resource exhaustion. Read Pod status/Events/logs to separate infrastructure errors from app failures—never jump to "app overloaded" solely from a failed Job.
 
-Trong quá trình chạy, mở một terminal khác:
+In a second terminal during the run:
 
 ```bash
 kubectl -n "$NS" get pods -l app=java-resilience-demo -o wide
@@ -671,31 +671,31 @@ kubectl -n "$NS" get endpointslices \
 kubectl -n "$NS" top pods -l app=java-resilience-demo
 ```
 
-Nếu `top` không khả dụng, bỏ lệnh đó và ghi rõ giới hạn quan sát. Không poll `kubectl get` liên tục với tần suất cao khi thử tải lớn; bản thân API server cũng có giới hạn.
+If `top` is unavailable, skip it and note the observability gap. Avoid tight-loop polling `kubectl get` during heavy tests so you do not overload the API server.
 
-### 7.5. Từ số liệu sang quyết định công suất
+### 7.5. Turning Metrics into Capacity Decisions
 
-Giả sử một lần chạy **minh họa, không phải kết quả đã đo của lab** cho:
+Suppose an **illustrative (not measured)** run reports:
 
-| Chỉ số | Giá trị giả định | Diễn giải |
-|---|---:|---|
-| VU cao nhất | 10 | 10 vòng lặp client đồng thời, không phải 10 CPU |
-| Throughput | 35 req/s | Mức tải thực tế do script phát ra |
-| p95 | 70 ms | Dưới ngưỡng minh họa 400 ms |
-| HTTP error rate | 0,0% | Không có lỗi trong cửa sổ thử |
-| Deployment Ready | 3/3 | Không mất replica trong baseline |
+| Metric | Hypothetical Value | Interpretation |
+|---|---|---|
+| Peak VUs | 10 | 10 concurrent client loops, not 10 CPUs |
+| Throughput | 35 req/s | Observed load emitted by the script |
+| p95 | 70 ms | Well under the illustrative 400 ms threshold |
+| HTTP error rate | 0.0% | Zero errors during test window |
+| Deployment Ready | 3/3 | Zero replica loss during baseline |
 
-Chỉ dựa trên các con số giả định này **không** thể kết luận ứng dụng chịu được 350 req/s hoặc chịu mất cả node. Muốn đo headroom, tăng tải từng nấc trong sandbox, giữ nấc đủ lâu để JVM, connection pool và dependency ổn định; xem p95/p99, lỗi, CPU/RAM và thời gian GC. Dừng khi chạm ngưỡng an toàn, không kéo tới mức làm gián đoạn workload dùng chung.
+Never extrapolate from these illustrative numbers that the app handles 350 req/s or survives losing a full node. To find true headroom, step load up gradually in sandbox, holding each step long enough for JVM, pools, and dependencies to stabilize while watching p95/p99, errors, CPU/RAM, and GC. Stop at safety limits before impacting shared workloads.
 
-**HPA không phải nội dung đo mặc định ở lab:** `Thread.sleep` mô phỏng I/O, do đó CPU usage có thể thấp dù latency tăng vì thread pool đầy. HPA dựa trên CPU sẽ không nhất thiết scale đúng khi loại nghẽn này xảy ra. Nếu cần autoscaling theo queue depth/concurrency/RPS, phải có metrics adapter hoặc cơ chế autoscaling phù hợp và kiểm chứng độc lập. Không bật HPA và tự động `kubectl scale` cùng một Deployment trong cùng bài đo nếu chưa kiểm soát nguồn ghi `spec.replicas`.
+**HPA is outside the default lab check:** `Thread.sleep` simulates I/O, keeping CPU low even when thread pools saturate and latency climbs. CPU-driven HPA will not reliably scale under I/O/thread-pool bottlenecks. Scaling on queue depth, concurrency, or RPS requires custom/external metrics pipelines tested independently. Never run `kubectl scale` manually while HPA actively controls `spec.replicas`.
 
-## 8. Diễn tập mất một Pod giữa đợt tải
+## 8. Rehearsing Losing One Pod Under Active Load
 
-### 8.1. Giả thuyết và điều kiện dừng
+### 8.1. Hypothesis and Stop Conditions
 
-**Giả thuyết:** Với ba Pod Ready và tải đủ thấp để hai Pod còn lại xử lý được, việc xóa trực tiếp một Pod ứng dụng sẽ khiến Deployment tạo Pod thay thế; Service ngừng định tuyến về backend cũ khi EndpointSlice được cập nhật. Trong thời gian chuyển tiếp vẫn có thể xuất hiện request lỗi hoặc chậm. Mục tiêu là **đo ảnh hưởng và thời gian hồi phục**, không cam kết zero downtime chỉ vì có ba replicas.
+**Hypothesis:** With three Ready Pods and moderate load that two Pods can sustain, deleting one app Pod prompts Deployment to create a replacement while the Service stops routing new connections to the old Pod once EndpointSlice updates. Brief errors or latency bumps can still occur during the transition. The goal is **measuring impact and recovery time**, not promising zero downtime simply because three replicas exist.
 
-Trước thử nghiệm, kiểm tra:
+Pre-flight checks:
 
 ```bash
 export NS=java-resilience-lab
@@ -706,11 +706,11 @@ kubectl -n "$NS" get endpointslices \
   -l kubernetes.io/service-name=java-resilience-demo
 ```
 
-Chỉ chạy nếu `READY 3/3`, cluster sandbox còn dư CPU/RAM/Pod slots và k6 đã được kiểm chứng ở tải baseline. Quy tắc dừng: nếu Job lỗi nghiêm trọng, Pod còn lại liên tục restart, tài nguyên cluster căng hoặc ảnh hưởng workload ngoài lab, **dừng phát tải, không xóa thêm Pod**, khôi phục cấu hình bình thường và lưu chứng cứ.
+Proceed only if `READY 3/3`, sandbox has spare CPU/RAM/Pod slots, and baseline k6 passed. Stop rules: if the Job fails severely, remaining Pods crash-loop, cluster resources tighten, or outside workloads feel impact, **stop load generation, delete no further Pods**, restore baseline, and save evidence.
 
-### 8.2. Bắt đầu đợt tải mới
+### 8.2. Start a Fresh Load Run
 
-Lưu kết quả baseline trước khi xóa Job:
+Archive the baseline log before recreating the Job:
 
 ```bash
 kubectl -n "$NS" logs job/java-load-baseline > baseline-k6.log
@@ -719,15 +719,15 @@ kubectl apply -f k8s/load-job.yaml
 kubectl -n "$NS" logs -f job/java-load-baseline
 ```
 
-Log được ghi vào `baseline-k6.log` trong workspace học tập, không chứa password hay token. Job này chạy khoảng 40 giây; cần giữ terminal tải chạy rồi chuyển sang terminal quan sát/gián đoạn. Nếu Job đã kết thúc trước khi bạn xóa Pod, lần thử đó **không phải** thử dưới tải đồng thời; chạy lại theo quy trình có kiểm soát.
+Logs save to `baseline-k6.log` in your practice workspace and contain no secrets. This Job runs ~40 seconds; keep it streaming and switch to an observation/disruption terminal immediately. If the Job finishes before you delete a Pod, the test **was not under active load**—re-run cleanly.
 
-Ở terminal quan sát:
+In an observation terminal:
 
 ```bash
 kubectl -n "$NS" get pods -l app=java-resilience-demo -w
 ```
 
-Ở terminal thao tác riêng, khi k6 đang chạy, chọn **một** Pod của Deployment và ghi lại tên:
+In a disruption terminal while k6 is actively sending traffic, pick **one** Pod and record its name:
 
 ```bash
 POD=$(kubectl -n "$NS" get pods \
@@ -737,9 +737,9 @@ echo "$POD"
 kubectl -n "$NS" delete pod "$POD" --wait=false
 ```
 
-**Không dùng** `--force --grace-period=0`, không xóa nhiều Pod, không chọn Pod ở namespace khác. Đây là gián đoạn do người vận hành chủ động trong **sandbox**, và lệnh `kubectl delete pod` trực tiếp **không** đi qua Eviction API nên **không được PDB bảo vệ**. PDB chủ yếu kiểm soát các eviction tự nguyện, chẳng hạn `kubectl drain`; node failure cũng không bị PDB ngăn.
+**Never pass** `--force --grace-period=0`, never delete multiple Pods, and never touch other namespaces. Note that this is a manual **sandbox** fault injection: direct `kubectl delete pod` **bypasses the Eviction API and therefore is not blocked by PDBs**. PDBs protect voluntary evictions like `kubectl drain`, and do not stop node failures either.
 
-Theo dõi EndpointSlice và Deployment (terminal không dùng lệnh `-w`):
+Watch EndpointSlices and Deployment (in a non-`-w` terminal):
 
 ```bash
 kubectl -n "$NS" get endpointslices \
@@ -749,35 +749,35 @@ kubectl -n "$NS" get pods -l app=java-resilience-demo -o wide
 kubectl -n "$NS" get events --sort-by=.metadata.creationTimestamp
 ```
 
-Điều cần thấy:
+What to observe:
 
-1. Pod cũ có thể chuyển sang `Terminating` và EndpointSlice đánh dấu endpoint đang kết thúc hoặc không Ready. Không chỉ đếm tổng địa chỉ endpoint; xem `conditions.ready`/`terminating` khi cần.
-2. ReplicaSet tạo một Pod mới để hội tụ `replicas: 3`. Pod mới có thể đi qua `Pending`, `ContainerCreating`, `Running` và cuối cùng `Ready`.
-3. Khi Pod mới Ready, Deployment quay lại `3/3`; Service có đủ endpoint Ready. Tốc độ phụ thuộc scheduling, image cache, startupProbe và readiness.
-4. Trong k6, latency/error rate có thể tăng ở thời điểm chuyển tiếp. Nếu kết quả vẫn dưới threshold, ghi **PASS cho cửa sổ thử này**, không suy rộng sang mất node/zone hoặc tải gấp 10.
+1. The deleted Pod enters `Terminating`, and EndpointSlice marks it terminating / not Ready. Inspect `conditions.ready`/`terminating` rather than merely counting total endpoints.
+2. ReplicaSet creates a replacement Pod converging back to `replicas: 3`, progressing through `Pending`, `ContainerCreating`, `Running`, and `Ready`.
+3. Once Ready, Deployment returns to `3/3` and Service endpoints recover. Speed depends on scheduling, image caching, `startupProbe`, and readiness.
+4. In k6, latency or errors may blip during handoff. If thresholds stay green, mark **PASS for this test window**—without extrapolating to full node/zone loss or 10x traffic.
 
-Đo thời gian phục hồi bằng timestamp khi xóa Pod và timestamp lúc Deployment đã quay lại `3/3 Ready`. Thời gian này là số đo **phục hồi số replica**, không tương đương RTO từ góc nhìn người dùng; với user-facing RTO còn phải xem request thành công và SLO xuyên suốt.
+Measure recovery time from Pod deletion timestamp to Deployment returning to `3/3 Ready`. Remember this measures **replica count recovery**, not user-facing RTO (which also requires clean request success and SLOs throughout).
 
-### 8.3. Phân tích hai trường hợp khác nhau
+### 8.3. Analyzing Different Outcomes
 
-| Kết quả | Giải thích có thể | Việc cần kiểm chứng |
+| Outcome | Possible Explanation | Next Verification |
 |---|---|---|
-| Deployment trở lại 3/3, k6 không có lỗi | Pod thay thế kịp, hai Pod cũ còn đủ sức xử lý; routing ổn trong cửa sổ thử | Kiểm tra request count, p95/p99, không suy ra zero-risk |
-| Deployment trở lại 3/3 nhưng k6 có lỗi/latency tăng | Endpoint propagation, in-flight connection bị ngắt, server thread pool hoặc capacity còn lại thiếu | Correlate timestamp deletion với Events/latency/logs |
-| Pod mới `Pending` lâu | Thiếu node capacity, taint/affinity, Pod slots, IP hoặc quota | `describe pod`, scheduler Events, requests/limits |
-| Pod mới `ImagePullBackOff` | Image không còn trên node, tag sai hoặc registry không truy cập | Pull credentials, image digest/cache, Events |
-| Pod mới liên tục `NotReady` | Startup chậm, probe sai, OOM/GC hoặc app không trả HTTP | Logs, `describe pod`, Java memory và probe |
-| k6 Job `Failed` nhưng ứng dụng vẫn Ready | k6 image/ConfigMap/Job không chạy được hoặc threshold bị vượt | Phân biệt job infrastructure failure và request failure |
+| Deployment returns 3/3, k6 sees zero errors | Replacement booted smoothly; remaining two Pods absorbed load cleanly | Inspect request counts, p95/p99; do not assume zero risk |
+| Deployment returns 3/3, k6 sees errors/latency spikes | Endpoint propagation lag, dropped in-flight connections, thread pool limits, or tight remaining capacity | Correlate deletion timestamp with Events, latency, and app logs |
+| New Pod stays `Pending` | Insufficient node capacity, taints/affinity, Pod slots, IPs, or quota | `describe pod`, scheduler Events, requests/limits |
+| New Pod hits `ImagePullBackOff` | Image missing on node, wrong tag, or unreachable registry | Pull credentials, image digest/cache, Events |
+| New Pod stays `NotReady` | Slow startup, misconfigured probe, OOM/GC, or HTTP bind issue | Logs, `describe pod`, Java memory, probes |
+| k6 Job `Failed` while app stays Ready | k6 image/ConfigMap/Job failure or threshold breach | Separate Job infra error from app request failures |
 
-Đôi khi Pod bị xóa nằm trên node khác với Pod k6, còn các lần chạy khác tất cả Pod có thể cùng một node. Do đó hãy lưu `kubectl get pods -o wide` trong biên bản: **khả năng hồi phục trước lỗi một Pod** không tự suy ra **khả năng hồi phục trước lỗi node**.
+Sometimes the deleted Pod lived on a different node from k6; other runs place all Pods on one node. Record `kubectl get pods -o wide` in your report: **surviving single-Pod loss does not prove surviving single-node loss**.
 
-## 9. Diễn tập rolling restart và mở rộng có kiểm soát
+## 9. Rehearsing Rolling Restarts and Controlled Scaling
 
-### 9.1. Rolling update cần thêm capacity
+### 9.1. Rolling Updates Require Spare Capacity
 
-Deployment có `replicas: 3`, `maxSurge: 1`, `maxUnavailable: 0`. Khi đổi Pod template (đổi image tag hoặc `kubectl rollout restart`), controller cố khởi tạo Pod thuộc ReplicaSet mới và chờ Ready trước khi loại Pod cũ. Vì vậy nếu quota namespace chỉ cho phép đúng 3 Pod, hoặc node không còn chỗ cho Pod thứ tư, rollout có thể **kẹt** dù 3 Pod cũ vẫn Ready.
+The Deployment sets `replicas: 3`, `maxSurge: 1`, `maxUnavailable: 0`. On Pod template updates (new image tag or `kubectl rollout restart`), the controller spawns a new ReplicaSet Pod and waits for Ready before terminating an old Pod. If namespace quota caps Pods at 3 or nodes lack room for a 4th Pod, the rollout **stalls** even while all 3 old Pods stay Ready.
 
-Sau khi kết thúc bài thử xóa Pod và Deployment ổn định `3/3`, diễn tập:
+Once the single-Pod disruption test completes and Deployment is steady at `3/3`, rehearse:
 
 ```bash
 kubectl -n "$NS" rollout restart \
@@ -789,20 +789,20 @@ kubectl -n "$NS" rollout history \
   deployment/java-resilience-demo
 ```
 
-Lệnh `rollout restart` thêm/đổi annotation trên Pod template để kích hoạt RollingUpdate, **không nâng phiên bản Java/image**. Nếu muốn đo under load, áp dụng quy trình tạo k6 Job ở phần 8 rồi chạy restart trong thời gian Job còn phát tải. Luôn lưu timestamp để biết lỗi xảy ra trước, trong hay sau rollout.
+`rollout restart` mutates a Pod template annotation to trigger RollingUpdate without upgrading the Java/image version. To test under load, launch the k6 Job from Section 8 and trigger the restart mid-run. Record timestamps to distinguish errors before, during, and after rollout.
 
-Trong lúc theo dõi, lưu ít nhất:
+Capture at least:
 
-- Thời gian từ khi restart đến `rollout status` hoàn tất.
-- Số Pod Ready, Pod đang Terminating và Pod mới qua từng giai đoạn.
-- Độ trễ tạo Pod, image pull, startup/readiness và CPU/memory trong thời gian surge.
-- HTTP error rate và p95/p99 của k6 theo giai đoạn.
+- Total elapsed time from restart command to `rollout status` completion.
+- Ready Pod counts, Terminating Pods, and new Pod stage transitions.
+- Pod creation, image pull, startup/readiness latencies, and surge CPU/memory usage.
+- k6 HTTP error rate and p95/p99 latency across stages.
 
-PDB không phải cơ chế dùng để điều khiển trực tiếp RollingUpdate của Deployment; chiến lược `maxSurge`/`maxUnavailable` của Deployment là lớp bảo vệ chính trong thao tác này. Nhưng các eviction khác chạy đồng thời có thể làm giảm dự phòng. Không tiến hành drain node, scale mạnh và rollout cùng lúc khi chưa thiết kế phép thử đa lỗi.
+PDBs do not directly govern Deployment RollingUpdates; `maxSurge`/`maxUnavailable` control that flow. Concurrent node evictions can still shrink spare capacity, so avoid running node drains, aggressive scaling, and rollouts simultaneously unless executing a designed multi-fault test.
 
-### 9.2. Thử scale thủ công và các giới hạn
+### 9.2. Manual Scaling Tests and Limits
 
-Nếu cluster sandbox đủ capacity, sau khi rollout hoàn tất:
+If the sandbox has spare capacity after the rollout finishes:
 
 ```bash
 kubectl -n "$NS" scale \
@@ -814,9 +814,9 @@ kubectl -n "$NS" get endpointslices \
   -l kubernetes.io/service-name=java-resilience-demo
 ```
 
-Tăng từ 3 lên 4 Pod không đồng nghĩa throughput tăng đúng 33%: khi nguồn tải không đủ lớn, RPS gần như không đổi; khi database, thread pool, network hoặc Load Generator mới là nút nghẽn, nhiều Pod cũng có thể không cải thiện SLO. Để so sánh capacity, chạy lại cùng k6 scenario và đồng thời theo dõi tài nguyên/node/endpoint count.
+Scaling from 3 to 4 Pods does not automatically boost throughput by 33%: when load is light, RPS stays flat; when a database, thread pool, network, or the load generator itself bottlenecks, extra Pods will not improve SLOs. Re-run the exact same k6 scenario while monitoring resources, nodes, and endpoint counts to compare.
 
-Khôi phục số replica của lab:
+Restore lab replica count afterward:
 
 ```bash
 kubectl -n "$NS" scale \
@@ -825,46 +825,46 @@ kubectl -n "$NS" rollout status \
   deployment/java-resilience-demo --timeout=180s
 ```
 
-Nếu bật HPA cho Deployment, HPA có thể ghi lại số replica nên thử scale thủ công không còn là thí nghiệm ổn định. Hãy lựa chọn một nguồn điều khiển scale trong từng phép đo.
+If HPA is enabled, it overwrites manual replica changes, invalidating manual scale tests. Keep a single scaling controller active per measurement.
 
-### 9.3. PDB và lỗi node khác nhau
+### 9.3. PDBs and Node Failures Differ
 
-`PodDisruptionBudget minAvailable: 2` có ý nghĩa khi eviction từ các quy trình bảo trì được thiết kế để tôn trọng Eviction API. Tuy nhiên, để drain thành công một node đang chứa nhiều Pod mẫu, cluster phải có node khác đủ chỗ và scheduler constraints cho phép đặt lại. `preferred` anti-affinity không bảo đảm phân tán: trước khi đề xuất diễn tập node drain cần kiểm tra `kubectl get pods -o wide` và các workload **khác** nằm trên node đó.
+`PodDisruptionBudget minAvailable: 2` governs voluntary evictions initiated via the Eviction API (such as maintenance drains). Draining a node holding multiple demo Pods still requires another node with enough space and compatible scheduler constraints. Because `preferred` anti-affinity does not guarantee spread, inspect `kubectl get pods -o wide` and **other** co-located workloads before ever planning a node drain.
 
-**Không chạy `kubectl drain` trong bài lab này** trên cluster chia sẻ: nó tác động cả Pod của các namespace khác, có thể bị PDB của workload ngoài lab chặn hoặc gây gián đoạn nếu dùng các cờ bỏ qua an toàn. Nếu cần chứng minh khả năng chịu mất node/zone, hãy có cluster cô lập dành cho fault testing, runbook uncordon/rollback, quyền quản trị và đo SLO riêng.
+**Do not run `kubectl drain` in this lab** on shared clusters: it affects Pods in other namespaces, can stall on external PDBs, and can disrupt shared services if safety flags are bypassed. Testing full node/zone outages requires an isolated fault-testing cluster with uncordon/rollback runbooks, admin rights, and dedicated SLO checks.
 
-### 9.4. Rolling rollback khi thay đổi image gây lỗi
+### 9.4. Rolling Back a Bad Image Deployment
 
-Trong một lần deploy image mới thực sự, nếu rollout không đạt, quy trình xử lý gồm:
+During a real release, if a rollout fails:
 
-1. Dừng các thay đổi đồng thời, giữ thông tin image digest và Events.
-2. Kiểm tra Pod mới `Pending` hay `CrashLoopBackOff`; đừng nhầm image lỗi với hết capacity hoặc registry timeout.
-3. Nếu bản trước còn hợp lệ và tổ chức cho phép, `kubectl rollout undo deployment/java-resilience-demo` có thể yêu cầu Deployment quay về revision trước (khi revision history còn). Kiểm tra lại desired/ready replicas, HTTP và dữ liệu; không coi lệnh undo thành công là rollback ứng dụng thành công.
-4. Đồng bộ lại manifest nguồn/GitOps về revision đã được phê duyệt để tránh reconcile đưa image lỗi trở lại.
+1. Freeze concurrent changes and capture image digests and Events.
+2. Check whether new Pods are `Pending` or `CrashLoopBackOff`; never confuse bad images with exhausted capacity or registry timeouts.
+3. If the prior revision is healthy and permitted, `kubectl rollout undo deployment/java-resilience-demo` reverts to the previous ReplicaSet (if revision history exists). Re-verify desired/ready replicas, HTTP endpoints, and data rather than trusting the undo command alone.
+4. Sync source manifests/GitOps back to the approved revision so reconciliation does not redeploy the broken image.
 
-Rollback Deployment **không rollback database schema hoặc external state**. Lab không có database nên ít phức tạp; sản xuất phải kiểm soát compatibility giữa app image, schema migration, queue consumer và session.
+Deployment rollbacks **never roll back database schemas or external state**. This stateless lab avoids DB complexity; production rollbacks must verify compatibility across app images, schema migrations, queue consumers, and sessions.
 
-## 10. Chẩn đoán khi tải tăng hoặc phục hồi không đạt
+## 10. Troubleshooting When Load Rises or Recovery Fails
 
-Một kết quả `Job Failed`, `Pod Pending` hoặc `rollout status timeout` chỉ là **triệu chứng**. Hãy đi từ đường client tới ứng dụng và nền tảng thay vì tăng CPU/replicas một cách mù quáng.
+`Job Failed`, `Pod Pending`, and `rollout status timeout` are **symptoms**. Trace end-to-end from client through Service, app, and node instead of blindly bumping CPU or replicas.
 
-| Triệu chứng | Lớp cần xem đầu tiên | Kiểm tra và hướng xử lý |
+| Symptom | First Layer to Inspect | Checks and Remediation |
 |---|---|---|
-| `ImagePullBackOff` | Registry/image availability | Image/tag đã push hoặc nạp lên node chưa, imagePullSecret, quyền registry, lỗi DNS/egress |
-| Pod `Pending: Insufficient cpu/memory` | Scheduler/node allocatable | Requests, pod slots, quota, taints, affinity; cần headroom cho Pod surge |
-| Container `OOMKilled` hoặc exit code 137 | JVM heap + native memory / cgroup | RSS/GC/heap, thread stacks, `MaxRAMPercentage`, limit; không chỉ tăng heap đến bằng memory limit |
-| CPU throttling, p95 tăng | CPU limits và lượng công việc | CPU usage/throttling, `WORK_MS`, thread pool, requests/limits, node load |
-| Ready không lên / probe 503 | Warm-up, app health, Service port | Startup logs, `startupProbe`, readiness path, timing, dependency/credentials |
-| Liveness restart trong lúc tải cao | Probe chia sẻ tài nguyên bị nghẽn | Kiểm tra thread pool/CPU stall, timeout, GC; không tăng liveness quá nhạy |
-| k6 không tìm thấy DNS Service | CoreDNS, namespace hoặc NetworkPolicy | Địa chỉ `*.svc.cluster.local`, Pod resolver, Service tồn tại và cho phép egress |
-| k6 trả 503 sau khi xóa Pod | Pod Terminating, readiness, endpoint routing | EndpointSlice conditions, grace period, retry/idempotency, in-flight requests |
-| k6 p95 cao nhưng CPU thấp | I/O wait, thread queue, dependency hoặc network | `WORK_THREADS`, `WORK_MS`, request concurrency, queueing và connection |
-| `rollout status` bị timeout | New Pod không Ready hoặc không schedule được | Deployment conditions, ReplicaSet events, maxSurge/quota, image pull |
-| Service có 3 Pod nhưng chỉ 1 instance trong response | Client pinning, connection reuse, Service routing | Phân biệt port-forward một Pod với ClusterIP, xem EndpointSlice và kết nối lâu sống |
-| PDB hiển thị `DisruptionsAllowed: 0` | Số Pod Ready/desired và minAvailable | Không drain bừa; cần Pod Ready và capacity đủ trước Eviction |
-| K6 Job Pending/Failed không có HTTP metric | Hạ tầng Job k6 | `describe job/pod`, image k6, ConfigMap script, quota, logs |
+| `ImagePullBackOff` | Registry/image availability | Verify image/tag pushed or loaded to nodes, `imagePullSecret`, registry auth, DNS/egress |
+| Pod `Pending: Insufficient cpu/memory` | Scheduler/node allocatable | Inspect requests, Pod slots, quotas, taints, affinity; ensure surge headroom |
+| Container `OOMKilled` or exit code 137 | JVM heap + native memory / cgroup | Check RSS/GC/heap, stacks, `MaxRAMPercentage`, limits; never set heap equal to memory limit |
+| CPU throttling, p95 climbs | CPU limits vs. workload | Inspect CPU usage/throttling, `WORK_MS`, thread pool, requests/limits, node load |
+| Fails Ready / 503 probes | Warm-up, app health, Service port | Inspect startup logs, `startupProbe`, readiness path, timings, dependencies/credentials |
+| Liveness restarts under high load | Shared worker starvation | Check thread pool/CPU stalls, timeouts, GC; avoid overly sensitive liveness thresholds |
+| k6 cannot resolve Service DNS | CoreDNS, namespace, or NetworkPolicy | Check `*.svc.cluster.local`, Pod DNS, Service existence, egress rules |
+| k6 sees 503 after Pod deletion | Pod Terminating, readiness, routing | Check EndpointSlice conditions, grace period, retries/idempotency, in-flight draining |
+| k6 p95 high yet CPU low | I/O wait, thread queuing, network/downstream | Check `WORK_THREADS`, `WORK_MS`, concurrency, queuing, connections |
+| `rollout status` times out | New Pod not Ready or unschedulable | Inspect Deployment conditions, ReplicaSet events, `maxSurge`/quota, image pulls |
+| 3 Service Pods yet 1 instance responds | Client pinning, keep-alive reuse, routing | Separate `port-forward` from ClusterIP; check EndpointSlices and persistent connections |
+| PDB shows `DisruptionsAllowed: 0` | Ready/desired Pods vs. `minAvailable` | Do not drain forcefully; restore Ready Pods and capacity before evicting |
+| k6 Job Pending/Failed with no HTTP metrics | k6 Job infrastructure | Check `describe job/pod`, k6 image, ConfigMap script, quotas, logs |
 
-### 10.1. Runbook ngắn: Deployment chưa đạt 3/3
+### 10.1. Quick Runbook: Deployment Not Reaching 3/3
 
 ```bash
 export NS=java-resilience-lab
@@ -874,61 +874,61 @@ kubectl -n "$NS" get replicaset,pods -l app=java-resilience-demo -o wide
 kubectl -n "$NS" get events --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu có Pod lỗi cụ thể, thay tên thực:
+For a specific failing Pod, substitute its real name:
 
 ```bash
-POD="ten-pod-can-kiem-tra"
+POD="pod-name-to-inspect"
 kubectl -n "$NS" describe pod "$POD"
 kubectl -n "$NS" logs "$POD" -c java --previous
 ```
 
-`--previous` hữu ích sau lần container restart; nếu chưa từng restart, lệnh có thể báo không có previous container. Khi ấy dùng `kubectl -n "$NS" logs "$POD" -c java --tail=100`. Không chẩn đoán toàn bộ quá trình dựa trên một Pod nếu lỗi xảy ra ở scheduler/admission trước khi Pod được tạo.
+`--previous` works only after a container restart; if it has not restarted yet, run `kubectl -n "$NS" logs "$POD" -c java --tail=100`. Never diagnose solely from one Pod if admission or scheduler blocks occurred before Pod creation.
 
-### 10.2. Runbook ngắn: HTTP lỗi nhưng Pod đều Ready
+### 10.2. Quick Runbook: HTTP Errors While All Pods Report Ready
 
-1. Xác minh k6 gọi đúng DNS/namespace và `Service.spec.selector` có chọn Pod đúng không.
-2. Xem `EndpointSlice`: có ba endpoint Ready hay còn endpoint terminating?
-3. Chạy smoke test `/health/ready` và `/api/work` từ client được phép; so sánh response và độ trễ.
-4. Tách thời gian: trước tải, trong tải, thời điểm xóa Pod, thời gian Pod thay thế Ready và sau phục hồi.
-5. Quan sát CPU/memory, GC pause, thread pool và network; ứng dụng demo chỉ có số `inFlight/completed` **theo từng Pod**, không phải tổng cluster.
-6. Xác nhận test generator không tự bị throttle hoặc timeout; nếu nguồn tải bị nghẽn, kết quả không đại diện đúng năng lực Service.
-7. Sau thay đổi, **chạy lại cùng kịch bản** và so sánh error rate, latency, throughput; không đổi nhiều biến một lúc.
+1. Confirm k6 targets the exact DNS/namespace and `Service.spec.selector` matches the Pods.
+2. Inspect `EndpointSlice` for three Ready endpoints and check for lingering terminating entries.
+3. Run authorized smoke checks against `/health/ready` and `/api/work` and compare latency/responses.
+4. Separate timeline phases: pre-load, under load, Pod deletion moment, replacement Ready moment, and post-recovery.
+5. Inspect CPU/memory, GC pauses, thread pools, and networking; note `/api/stats` reports `inFlight/completed` **per Pod**, not cluster-wide.
+6. Confirm the load generator isn't throttled or timing out itself, skewing Service measurements.
+7. After each fix, **re-run the exact same scenario** and compare error rates, latency, and throughput—changing one variable at a time.
 
-### 10.3. Cẩn trọng với Java lifecycle và probes
+### 10.3. Caution Regarding Java Lifecycle and Probes
 
-Trong mã mẫu, cùng một `ExecutorService` phục vụ cả health endpoint và `/api/work`. Ở mức tải cực cao, tất cả worker thread có thể bận, khiến request `/health/live` bị xếp hàng và timeout dù JVM chưa hỏng. Nếu liveness liên tiếp thất bại, kubelet có thể restart container, làm tình hình xấu hơn. Đây là đặc điểm của demo, không phải điều kiện lý tưởng cho production.
+In the sample code, a single `ExecutorService` serves both health endpoints and `/api/work`. Under extreme load, busy worker threads can queue `/health/live` until it times out even though the JVM is healthy. Repeated liveness failures trigger kubelet restarts, compounding the outage. That is a demo simplification, not a production pattern.
 
-Ứng dụng thực nên:
+Real production apps should:
 
-- Tách hoặc ưu tiên xử lý health request để liveness không phụ thuộc quá lớn vào traffic nghiệp vụ; đặt probe threshold theo startup/GC quan sát được.
-- Chỉ báo `Ready` khi có thể nhận request mới an toàn, và chuyển sang unready **trước** khi ngừng phục vụ; đồng bộ với graceful shutdown của framework/container.
-- Cấu hình shutdown grace lớn hơn thời gian preStop và yêu cầu request đang xử lý; kiểm tra upstream timeout, keep-alive, connection draining và retry.
-- Dùng metrics per-Pod và tracing để phân biệt lỗi JVM, dependency, network, scheduler và Service routing.
-- Xem readiness là **điều kiện chọn backend**, không phải một phép kiểm thử nghiệp vụ end-to-end. Pod Ready vẫn có thể trả 5xx vì database hoặc cấu hình sai.
+- Separate or prioritize health endpoints so liveness cannot starve behind business traffic, sizing thresholds for observed startup and GC pauses.
+- Report `Ready` only when safe to accept new traffic, flipping unready **before** stopping intake in sync with graceful shutdown.
+- Set shutdown grace above `preStop` plus active drain time; align upstream timeouts, keep-alive, connection draining, and retries.
+- Pair per-Pod metrics with distributed tracing to isolate JVM, dependency, network, scheduler, and Service issues.
+- Treat readiness as **backend eligibility gating**, not an end-to-end business test—a Ready Pod can still emit 5xx errors due to database or config bugs.
 
-## 11. Các giới hạn của thử nghiệm và cách mở rộng hợp lý
+## 11. Test Limitations and Sensible Next Steps
 
-| Mức thử | Đã kiểm chứng | Chưa thể kết luận |
+| Test Level | Verified | Cannot Conclude Yet |
 |---|---|---|
-| Local Java + curl | JVM khởi động, endpoint và JSON phản hồi | Cluster scheduling, CNI, Service, tải phân tán |
-| Cluster smoke test | Deployment/Service hoạt động trên sandbox | Thông lượng tối đa và khả năng chịu tải dài hạn |
-| k6 baseline trong cluster | Latency/error rate dưới một profile tải cụ thể | Ingress/public route, TLS/WAF, zone failover |
-| Xóa một Pod khi tải chạy | Deployment phục hồi một replica và tác động tới client trong thử nghiệm | Mất node/zone, dữ liệu stateful, lỗi đồng thời |
-| Rolling restart | Đủ headroom cho surge tại thời điểm thử và độ trễ rollout | Nâng schema/database, rollback mọi dependency |
-| Scale 3 → 4 | Scheduler tạo Pod thêm và đường Service dùng được | Throughput tăng tuyến tính hoặc HPA đã tối ưu |
+| Local Java + curl | JVM boot, endpoints, JSON responses | Cluster scheduling, CNI, Service routing, distributed load |
+| Cluster smoke test | Deployment/Service run in sandbox | Peak throughput or sustained endurance |
+| In-cluster k6 baseline | Latency/error rates under one load profile | Public Ingress/TLS/WAF paths or zone failover |
+| Deleting one Pod under load | Replica recovery and client impact in sandbox | Full node/zone loss, stateful data, simultaneous faults |
+| Rolling restart | Surge headroom and rollout duration at test time | Schema upgrades or multi-dependency rollbacks |
+| Scaling 3 -> 4 | Scheduler places extra Pod and Service reaches it | Linear throughput scaling or tuned HPA behavior |
 
-Một ứng dụng production cần bổ sung:
+A production rollout still requires:
 
-- **Dữ liệu và dependency thật:** database, queue, cache, external API với timeout, circuit breaker, backoff và idempotency. Kiểm thử mất Pod kết hợp lỗi dependency có thể làm lộ lỗi ghi trùng hoặc mất message.
-- **Bảo mật và supply chain:** image digest, SBOM, image scan, secret manager, network policy, RBAC, TLS, auth, admission policy.
-- **Độ tin cậy theo failure domain:** nhiều node/zone, `topologySpreadConstraints` hoặc anti-affinity cứng khi thiết kế capacity đủ; xác minh khả năng chịu mất toàn node/zone trong cluster dành riêng.
-- **Autoscaling:** HPA/KEDA hoặc metrics thích hợp cho CPU/queue/concurrency; phân biệt khả năng đáp ứng metric với tốc độ Pod startup và node autoscaler.
-- **Quan sát thực:** logs có request ID, tracing, JVM/JFR/GC, metrics từ Micrometer/OpenTelemetry/Prometheus, service SLO và cảnh báo theo error budget.
-- **Quản trị thay đổi:** rollout canary/blue-green khi cần, GitOps làm nguồn sự thật, quota/PDB/headroom, rollback image và compatibility dữ liệu.
+- **Real data and dependencies:** DBs, queues, caches, and external APIs with timeouts, circuit breakers, backoff, and idempotency. Testing Pod loss alongside dependency faults uncovers double-writes and dropped messages.
+- **Security and supply chain:** image digests, SBOMs, CVE scans, secret managers, NetworkPolicies, RBAC, TLS, auth, and admission controls.
+- **Failure-domain reliability:** multi-node/zone spreads via `topologySpreadConstraints` or required anti-affinity with sufficient capacity; dedicated node/zone fault drills.
+- **Autoscaling:** HPA/KEDA on CPU/queues/concurrency, accounting for metric lag, Pod boot time, and node autoscaler latency.
+- **Real observability:** request-correlated logs, tracing, JVM/JFR/GC telemetry, Micrometer/OpenTelemetry/Prometheus metrics, SLOs, and error-budget alerts.
+- **Change governance:** canary/blue-green rollouts where warranted, GitOps source of truth, quotas/PDBs/headroom, image rollbacks, and data compatibility.
 
-## 12. Dọn dẹp sandbox và bảo đảm không còn tải thử
+## 12. Cleaning Up the Sandbox and Stopping Load
 
-Sau khi lưu log, bảng số liệu và trạng thái hệ thống, dừng mọi phiên `port-forward`, watch và k6 Job. Kiểm tra trước khi xóa:
+After saving logs, metrics tables, and cluster outputs, terminate all `port-forward`, watch, and k6 Job sessions. Check existing resources before deleting:
 
 ```bash
 export NS=java-resilience-lab
@@ -936,51 +936,51 @@ kubectl -n "$NS" get job,pods,deploy,svc,pdb,configmap
 kubectl -n "$NS" get events --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu Job k6 vẫn chạy và cần dừng thử ngay:
+If a k6 Job is still running and needs immediate stopping:
 
 ```bash
 kubectl -n "$NS" delete job java-load-baseline --ignore-not-found=true
 ```
 
-**Chỉ sau khi xác minh namespace `java-resilience-lab` là namespace riêng của bài, không chứa tài nguyên của người khác**, xóa namespace và mọi resource thuộc lab:
+**Only after confirming `java-resilience-lab` is your dedicated lab namespace containing nobody else's resources**, delete the namespace and all lab objects:
 
 ```bash
 kubectl delete namespace java-resilience-lab
 ```
 
-Không dùng lệnh xóa Namespace này trong môi trường shared namespace hoặc production. Lab không có PVC, nhưng với bài tương tự có stateful workload, xóa namespace/PVC có thể dẫn đến xóa dữ liệu theo reclaim policy của StorageClass/PV.
+Never run namespace deletion in shared namespaces or production. This lab creates no PVCs; in stateful labs, deleting a namespace/PVC can wipe underlying data depending on StorageClass/PV reclaim policies.
 
-## 13. Mẫu biên bản và tiêu chí hoàn thành
+## 13. Report Template and Completion Criteria
 
-### 13.1. Biên bản cho ba giai đoạn
+### 13.1. Three-Stage Test Report
 
-| Trường phải ghi | Baseline | Xóa một Pod dưới tải | Rolling restart |
+| Field to Record | Baseline | One Pod Deleted Under Load | Rolling Restart |
 |---|---|---|---|
-| Cluster/context và namespace thử nghiệm | ... | ... | ... |
-| Git commit/image digest và `WORK_MS`/`WORK_THREADS` | ... | ... | ... |
-| Ready replicas trước khi chạy | ... | ... | ... |
-| VU profile, thời gian bắt đầu/kết thúc | ... | ... | ... |
-| Tổng requests và RPS đo được | ... | ... | ... |
+| Cluster/context and test namespace | ... | ... | ... |
+| Git commit/image digest and `WORK_MS`/`WORK_THREADS` | ... | ... | ... |
+| Ready replicas before run | ... | ... | ... |
+| VU profile and start/end timestamps | ... | ... | ... |
+| Total requests and measured RPS | ... | ... | ... |
 | `http_req_failed`, `checks`, p95/p99 | ... | ... | ... |
-| CPU/RAM của Pod và node (nếu có metrics) | ... | ... | ... |
-| Events/EndpointSlice ở thời điểm tác động | Không áp dụng | ... | ... |
-| Timestamp xóa Pod/restart và thời gian phục hồi | Không áp dụng | ... | ... |
-| Số Pod Ready sau khi ổn định | ... | ... | ... |
-| Quyết định PASS/FAIL/INCONCLUSIVE, nguyên nhân | ... | ... | ... |
+| Pod and node CPU/RAM (if metrics available) | ... | ... | ... |
+| Events/EndpointSlice during disruption | N/A | ... | ... |
+| Deletion/restart timestamp and recovery duration | N/A | ... | ... |
+| Ready Pods once stabilized | ... | ... | ... |
+| Decision PASS/FAIL/INCONCLUSIVE and root cause | ... | ... | ... |
 
-**PASS** chỉ khi điều kiện của kịch bản được chứng minh: Job có dữ liệu hợp lệ, latency/error rate nằm trong mục tiêu của bài, Deployment hội tụ lại số replica và không có dấu hiệu ảnh hưởng ngoài phạm vi lab. **FAIL** khi metric vượt threshold hoặc recovery không hội tụ trong thời gian cho phép. **INCONCLUSIVE** khi Job không chạy do lỗi image/network, log không đủ, thiếu timestamp tương ứng hoặc tải đã kết thúc trước khi xóa Pod.
+**PASS** requires valid execution: the Job collected clean data, latency/errors stayed inside targets, Deployment reconverged to desired replicas, and zero side effects leaked outside the lab. **FAIL** means metrics breached thresholds or recovery stalled past budget. **INCONCLUSIVE** applies when the Job failed from image/network errors, logs/timestamps were missing, or load finished before Pod deletion.
 
-### 13.2. Câu hỏi tự kiểm tra
+### 13.2. Self-Check Questions
 
-1. Vì sao việc `kubectl get pods` hiển thị `Running` chưa đủ để đánh giá Java API đã sẵn sàng nhận traffic?
-2. `startupProbe`, `readinessProbe` và `livenessProbe` khác nhau như thế nào? Vì sao liveness không nên phụ thuộc trực tiếp database bên ngoài?
-3. Khi container có memory limit 256Mi, tại sao không nên đặt Java heap bằng 256Mi?
-4. Vì sao load test qua `kubectl port-forward service/...` có thể gây hiểu lầm về cân bằng tải nhiều Pod?
-5. `http_req_duration p95`, `http_req_failed`, `checks` và VU đo các khía cạnh khác nhau ra sao?
-6. Một Pod bị xóa, Deployment lại `READY 3/3` nhưng trong cửa sổ xóa có HTTP 503. Đánh giá phục hồi thế nào?
-7. Vì sao PDB `minAvailable: 2` không ngăn việc xóa Pod trực tiếp và không bảo đảm dịch vụ sống sót khi mất node?
-8. Vì sao RollingUpdate với `maxSurge: 1` có thể không thực hiện được nếu quota chỉ cho tối đa ba Pod?
-9. K6 đo latency tăng nhưng CPU Java thấp. Thread pool, `WORK_MS` và autoscaling dựa CPU có liên quan gì?
-10. Nếu rollout image mới thất bại và bạn `rollout undo`, những trạng thái ngoài Deployment nào vẫn cần được đánh giá trước khi mở traffic?
+1. Why is `Running` in `kubectl get pods` insufficient to prove a Java API can receive traffic?
+2. How do `startupProbe`, `readinessProbe`, and `livenessProbe` differ, and why should liveness avoid direct external database checks?
+3. With a `256Mi` container memory limit, why shouldn't you set Java heap to `256Mi`?
+4. Why can load testing through `kubectl port-forward service/...` mislead you about multi-Pod load balancing?
+5. What distinct aspects do `http_req_duration p95`, `http_req_failed`, `checks`, and VUs measure?
+6. A Pod is deleted and Deployment returns to `READY 3/3`, yet HTTP 503s appeared during the deletion window. How do you evaluate recovery?
+7. Why does `PDB minAvailable: 2` neither block direct Pod deletion nor guarantee survival if a node fails?
+8. Why can a RollingUpdate with `maxSurge: 1` stall when namespace quota caps Pods at three?
+9. k6 measures rising latency while Java CPU stays low. How do thread pools, `WORK_MS`, and CPU-based autoscaling relate?
+10. If a new image rollout fails and you run `rollout undo`, what external state beyond Deployment still needs checking before reopening traffic?
 
-**Kết quả mong đợi:** Người học triển khai được ứng dụng Java mẫu theo nguyên tắc desired state, kiểm tra tải **đúng đường Service**, hiểu tại sao probes và graceful shutdown ảnh hưởng routing, đo được sự phục hồi khi mất một Pod và biết giới hạn của PDB, rollout và HPA. Kết luận về “khả năng phục hồi” phải dựa trên **bằng chứng của client, cluster và thời gian**, không dựa đơn độc vào số Pod đang `Running`.
+**Expected outcome:** learners deploy the sample Java app following desired-state principles, test load **through the real Service path**, understand how probes and graceful shutdown govern routing, measure single-Pod recovery, and recognize the limits of PDBs, rollouts, and HPA. Resilience claims must rest on **client, cluster, and timing evidence**, never solely on counting `Running` Pods.

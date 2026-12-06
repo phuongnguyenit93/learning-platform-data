@@ -1,70 +1,70 @@
-# Phân biệt giao dịch chỉ đọc với các bảo đảm thực tế của hệ lưu trữ
+# Distinguishing Read-Only Transactions from Actual Storage Guarantees
 
-## 1. Vấn đề: chỉ đọc có đồng nghĩa với dữ liệu luôn đúng và mới?
+## 1. The Problem: Does Read-Only Mean Data Is Always Consistent and Fresh?
 
-Một API Java dùng giao dịch chỉ đọc để lấy số dư, báo cáo, danh sách đơn hàng hoặc thông tin người dùng. Lập trình viên có thể đánh dấu `readOnly = true` và kỳ vọng ba điều:
+A Java API uses a read-only transaction to fetch balances, reports, order lists, or user profiles. A developer may mark `readOnly = true` and expect three things:
 
-1. Giao dịch không được phép thay đổi dữ liệu.
-2. Nhiều câu truy vấn bên trong giao dịch sẽ quan sát cùng một trạng thái.
-3. Kết quả trả về luôn là bản mới nhất vừa được ghi.
+1. The transaction is forbidden from modifying data.
+2. Multiple queries inside the transaction observe the same state.
+3. Returned results are always the latest data just written.
 
-Ba điều này là **ba loại bảo đảm khác nhau**. Tùy driver, transaction manager, DBMS, mức cô lập, cách triển khai bản sao và cấu hình kết nối, **không điều nào tự động suy ra từ hai điều còn lại**.
+These three are **three different guarantees**. Depending on the driver, transaction manager, DBMS, isolation level, replica topology, and connection configuration, **none of them automatically implies the other two**.
 
-Bài học thuộc chương **Giao dịch** của **DATA_PERSISTENCE_FUNDAMENTALS**. Trong phạm vi thiết kế persistence cho Java, ta cần phân biệt *ý định chỉ đọc của ứng dụng* với những bảo đảm thật sự mà hệ lưu trữ cung cấp về giới hạn thao tác, ảnh chụp dữ liệu, độ mới, đồng thời, khả dụng và độ bền.
+This lesson belongs to the **Transactions** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. Within Java persistence design, we need to distinguish an *application's read-only intent* from the actual guarantees provided by the storage system regarding operation restrictions, snapshots, freshness, concurrency, availability, and durability.
 
-## 2. Giao dịch chỉ đọc thực chất là gì?
+## 2. What Is a Read-Only Transaction Actually?
 
-**Giao dịch chỉ đọc** (*read-only transaction*) là một transaction được khai báo hoặc sử dụng với mục đích đọc dữ liệu mà không thực hiện thay đổi trạng thái dữ liệu nghiệp vụ trong phạm vi được quy định.
+A **read-only transaction** is a transaction declared or used with the intent of reading data without modifying business data state within the specified scope.
 
-Về mặt giao thức, nó vẫn là **giao dịch**: có điểm bắt đầu, ranh giới quan sát, thời điểm kết thúc bằng commit/rollback và có thể giữ tài nguyên trong quá trình chạy. Việc không có `INSERT`, `UPDATE` hay `DELETE` do ứng dụng phát ra **không đồng nghĩa** với việc DB đã áp đặt cấm ghi ở mọi đường truy cập.
+At the protocol level, it is still a **transaction**: it has a start point, an observation boundary, an end via commit/rollback, and can hold resources while running. The absence of `INSERT`, `UPDATE`, or `DELETE` issued by application code **does not mean** the DB enforces a write ban across every execution path.
 
-Có ít nhất bốn cách dùng cụm từ “chỉ đọc”:
+There are at least four ways the phrase "read-only" is used:
 
-| Cách dùng | Nó thật sự nói lên điều gì? | Điều chưa được bảo đảm |
+| Usage | What It Actually Says | What Is Not Guaranteed |
 | --- | --- | --- |
-| Hàm chỉ thực hiện `SELECT` | Theo thiết kế, đoạn mã không chủ động gọi lệnh DML ghi | DB không tự cấm hàm SQL, trigger hay đường gọi khác có tác dụng phụ |
-| JDBC `Connection.setReadOnly(true)` | Ứng dụng thông báo cho driver/DB rằng kết nối dự kiến dùng để đọc | Đây không phải cơ chế bảo mật hoặc xác nhận phổ quát rằng mọi thao tác ghi bị chặn |
-| Lệnh SQL `BEGIN ... READ ONLY` hoặc `SET TRANSACTION READ ONLY` | Yêu cầu DBMS áp đặt quy tắc read-only theo ngữ nghĩa của chính DBMS | Không đồng nghĩa snapshot ổn định, đọc dữ liệu mới nhất hoặc tự tạo quyền hạn |
-| Kết nối tới read replica | Đọc từ một nút thường không được sử dụng làm nơi ghi trực tiếp | Replica có thể chậm so với nguồn dữ liệu chính; chính sách failover cũng cần xem xét |
+| Function only runs `SELECT` | By design, the code does not actively issue write DML | DB does not automatically block SQL functions, triggers, or other paths with side effects |
+| JDBC `Connection.setReadOnly(true)` | Application hints to driver/DB that the connection is intended for reading | Not a security mechanism or universal proof that all writes are blocked |
+| SQL `BEGIN ... READ ONLY` or `SET TRANSACTION READ ONLY` | Asks the DBMS to enforce read-only rules per DBMS semantics | Does not imply a stable snapshot, reading latest data, or granting access permissions |
+| Connecting to a read replica | Reading from a node not typically used for direct writes | Replica may lag behind primary data source; failover policies must also be considered |
 
-**Phân biệt hai ranh giới:** (a) *ý định ứng dụng* tại service/repository và (b) *thực thi tại storage*. Khi một yêu cầu thật sự cần bảo đảm không ghi, cần kiểm tra DBMS có hỗ trợ chế độ read-only bắt buộc hay không, và cấu hình quyền tài khoản DB theo nguyên tắc tối thiểu. `setReadOnly(true)` tự nó không thay thế quyền truy cập.
+**Distinguish two boundaries:** (a) *application intent* at the service/repository layer and (b) *enforcement at storage*. When a requirement truly needs write prevention, verify whether the DBMS supports an enforced read-only mode and configure DB account privileges under least privilege. `setReadOnly(true)` alone does not replace access permissions.
 
-Đối với lệnh SQL, chi tiết còn tùy hệ quản trị: có hệ cho phép một số thao tác liên quan bảng tạm, có hệ phân loại việc gọi hàm, DDL hoặc khóa khác nhau. Không nên suy ra một quy tắc chung cho mọi database chỉ từ từ khóa `READ ONLY`.
+For SQL commands, details also depend on the DBMS: some allow certain operations involving temporary tables, and engines classify function calls, DDL, or locks differently. Do not infer a universal rule for all databases solely from the `READ ONLY` keyword.
 
-## 3. Tách các bảo đảm cần hỏi
+## 3. Separating the Guarantees to Ask About
 
-Một read-only transaction có thể được đánh giá theo các chiều sau:
+A read-only transaction can be evaluated along the following dimensions:
 
-| Bảo đảm | Câu hỏi phải trả lời | Nguồn quyết định chính |
+| Guarantee | Question to Answer | Primary Determining Source |
 | --- | --- | --- |
-| **Cấm ghi** (*write prohibition*) | DB có từ chối thay đổi dữ liệu được bảo vệ không? | Quyền DB, chế độ transaction, cơ chế thực thi SQL |
-| **Cô lập** (*isolation*) | Transaction có thể thấy thay đổi đồng thời theo cách nào? | Isolation level và ngữ nghĩa cụ thể của DBMS |
-| **Ảnh chụp nhất quán** (*consistent snapshot*) | Hai truy vấn có cùng quan sát một phiên bản logic của dữ liệu không? | MVCC, snapshot transaction và cách truy vấn |
-| **Độ mới** (*freshness*) | Kết quả có bao gồm bản ghi đã commit tại nguồn hay chưa? | Vị trí đọc, replication lag, quy tắc đồng bộ |
-| **Đọc thấy ghi của chính mình** (*read-your-writes*) | Sau khi người dùng ghi thành công, lần đọc kế tiếp có thấy thay đổi đó không? | Định tuyến phiên, phiên bản commit, primary/replica |
-| **Thứ tự thời gian thực** (*linearizability*) | Một lần đọc bắt đầu sau khi ghi đã hoàn tất có phản ánh ghi đó theo ràng buộc đã công bố không? | Giao thức đọc/ghi và cơ chế phối hợp của hệ lưu trữ |
-| **Độ bền** (*durability*) | Dữ liệu đã xác nhận ghi có được giữ theo cam kết khi lỗi xảy ra không? | Nhật ký ghi, đồng bộ, sao lưu và chính sách failover |
+| **Write prohibition** | Does the DB reject modifications to protected data? | DB privileges, transaction mode, SQL execution mechanics |
+| **Isolation** | How can the transaction observe concurrent changes? | Isolation level and specific DBMS semantics |
+| **Consistent snapshot** | Do two queries observe the same logical version of data? | MVCC, snapshot transactions, and query structure |
+| **Freshness** | Does the result include records committed at the source? | Read target, replication lag, synchronization rules |
+| **Read-your-writes** | After a user writes successfully, does the next read see that change? | Session routing, commit version, primary/replica |
+| **Linearizability** (real-time order) | Does a read starting after a write completed reflect that write per published bounds? | Read/write protocols and storage coordination mechanisms |
+| **Durability** | Is confirmed written data retained per guarantees when failures occur? | Write logs, sync settings, backups, and failover policy |
 
-Ví dụ: một transaction có thể **không ghi**, có **snapshot ổn định**, nhưng snapshot được đọc từ replica đang chậm hai giây. Nó nhất quán *nội bộ* nhưng chưa đáp ứng yêu cầu *độ mới*. Ngược lại, transaction đọc tại primary có thể thấy các dữ liệu mới commit giữa hai lệnh `SELECT` nếu isolation level cho phép, dù bản thân nó hoàn toàn không ghi gì.
+For example: a transaction may **perform no writes** and have a **stable snapshot**, yet that snapshot was read from a replica lagging by two seconds. It is *internally* consistent while failing *freshness* requirements. Conversely, a transaction reading from the primary may see newly committed data between two `SELECT` statements if the isolation level allows, even though it writes nothing itself.
 
-Trong ACID, **Atomicity** và **Durability** thường được thảo luận cho thao tác ghi; một giao dịch chỉ đọc vẫn chịu tác động của **Isolation**. Chữ **Consistency** trong ACID nói về việc duy trì ràng buộc dữ liệu ở các trạng thái đã cam kết, chứ không có nghĩa “mọi kết quả đọc đều mới nhất” hoặc “mọi replica đều đồng bộ tức thì”.
+In ACID, **Atomicity** and **Durability** are usually discussed for writes; a read-only transaction is still affected by **Isolation**. The **Consistency** letter in ACID refers to preserving data constraints across committed states, not "every read result is the newest" or "every replica syncs instantaneously."
 
-## 4. Hai câu SELECT trong một giao dịch chỉ đọc vẫn có thể không khớp
+## 4. Two SELECTs in One Read-Only Transaction Can Still Disagree
 
-Giả sử hệ thống có bảng tài khoản, với tổng số dư của hai tài khoản luôn là 200 đơn vị. Một transaction chuyển 50 đơn vị từ tài khoản A sang B thực hiện cả hai cập nhật và commit nguyên tử:
+Suppose the system has an accounts table where the total balance of two accounts is always 200 units. A transaction transferring 50 units from account A to B executes both updates and commits atomically:
 
-| Thời điểm | A | B | Tổng |
+| Time | A | B | Total |
 | --- | ---: | ---: | ---: |
-| Trước chuyển tiền | 100 | 100 | 200 |
-| Sau chuyển tiền | 50 | 150 | 200 |
+| Before transfer | 100 | 100 | 200 |
+| After transfer | 50 | 150 | 200 |
 
-Transaction đọc báo cáo chạy hai truy vấn riêng. Trong một DBMS có MVCC ở mức **READ COMMITTED** với snapshot theo từng câu lệnh (ví dụ PostgreSQL), lịch thực thi có thể như sau:
+A report-reading transaction runs two separate queries. In an MVCC DBMS at **READ COMMITTED** with statement-level snapshots (such as PostgreSQL), the execution schedule can be:
 
 ```mermaid
 sequenceDiagram
-    participant R as Giao dịch đọc
+    participant R as Read transaction
     participant DB as Database
-    participant W as Giao dịch chuyển tiền
+    participant W as Transfer transaction
     R->>DB: BEGIN READ ONLY, READ COMMITTED
     R->>DB: SELECT balance WHERE id = 'A'
     DB-->>R: A = 100
@@ -73,49 +73,49 @@ sequenceDiagram
     W->>DB: COMMIT
     R->>DB: SELECT balance WHERE id = 'B'
     DB-->>R: B = 150
-    Note over R: Cộng hai kết quả = 250 (ảo)
+    Note over R: Sum of both results = 250 (phantom total)
     R->>DB: COMMIT
 ```
 
-Không thời điểm đã commit nào có tổng 250. Từng `SELECT` đều lấy dữ liệu hợp lệ theo snapshot của *câu lệnh đó*, nhưng kết hợp hai câu lệnh tại hai thời điểm lại sinh ra một báo cáo không tương ứng với một trạng thái chung.
+No committed point in time ever had a sum of 250. Each `SELECT` read valid data from *its own statement's* snapshot, yet combining two statements from two different points in time produced a report matching no single state.
 
-**Nguyên nhân là mức cô lập và phạm vi snapshot**, không phải transaction đã ghi hay không ghi. Với yêu cầu một báo cáo nhất quán, có thể:
+**The cause is isolation level and snapshot scope**, not whether the transaction wrote data or not. To obtain a consistent report, you can:
 
-- Dùng một câu truy vấn tổng hợp `SELECT SUM(balance) FROM accounts WHERE ...` để các giá trị được tính trong **cùng câu lệnh** khi DBMS hỗ trợ snapshot nhất quán theo câu lệnh.
-- Dùng transaction có **snapshot chung** cho nhiều truy vấn, chẳng hạn `REPEATABLE READ` trong PostgreSQL. Phải xác minh ngữ nghĩa cụ thể của DBMS, vì cùng tên isolation level không có hành vi hoàn toàn giống nhau ở mọi hệ.
-- Dùng mức cô lập **SERIALIZABLE** khi cần chứng minh kết quả tương đương một thứ tự giao dịch tuần tự và xử lý xung đột/retry theo quy định của DBMS.
+- Use a single aggregate query `SELECT SUM(balance) FROM accounts WHERE ...` so values are computed in the **same statement** when the DBMS supports statement-level consistent snapshots.
+- Use a transaction with a **shared snapshot** across multiple queries, such as `REPEATABLE READ` in PostgreSQL. Verify exact DBMS semantics, since identically named isolation levels do not behave identically across all engines.
+- Use **SERIALIZABLE** isolation when results must be proven equivalent to a serial transaction order, handling conflicts/retries as required by the DBMS.
 
-Không nên kết luận “`REPEATABLE READ` ở mọi nơi bảo đảm toàn bộ các truy vấn có cùng snapshot” hoặc “`SERIALIZABLE` luôn trả về trạng thái mới nhất tại thời điểm phản hồi”. Hai kết luận đó vượt quá bảo đảm chung nếu không biết DBMS và giao thức đọc.
+Never conclude "`REPEATABLE READ` everywhere guarantees all queries share one snapshot" or "`SERIALIZABLE` always returns the newest state as of response time." Those claims go beyond general guarantees unless you know the DBMS and read protocol.
 
-## 5. Snapshot, isolation level và các loại nhất quán
+## 5. Snapshots, Isolation Levels, and Consistency Types
 
 ### READ COMMITTED
 
-Mức cô lập này ngăn đọc dữ liệu chưa commit theo định nghĩa của chuẩn. Tuy nhiên **non-repeatable read** và **phantom** có thể xảy ra tùy hệ thống. Ở PostgreSQL, mỗi câu lệnh `SELECT` thông thường thấy snapshot các transaction đã commit khi câu lệnh bắt đầu; do đó hai `SELECT` trong cùng transaction có thể thấy hai phiên bản khác nhau.
+This isolation level prevents reading uncommitted data per the standard definition. However, **non-repeatable reads** and **phantoms** can occur depending on the system. In PostgreSQL, each normal `SELECT` statement sees a snapshot of transactions committed when the statement starts; thus two `SELECT`s in the same transaction can observe two different versions.
 
-### REPEATABLE READ và snapshot isolation
+### REPEATABLE READ and Snapshot Isolation
 
-Trong các hệ sử dụng MVCC, một transaction có thể đọc trên một snapshot cố định, giúp các câu truy vấn nhất quán theo cùng mốc dữ liệu. Với PostgreSQL, `REPEATABLE READ` dùng snapshot ổn định cho các truy vấn trong transaction. Tuy nhiên ở các DBMS khác, ngữ nghĩa của `REPEATABLE READ`, truy vấn đọc khóa và nhất quán của snapshot cần được xác minh theo engine.
+In MVCC systems, a transaction can read from a fixed snapshot, keeping queries consistent with the same data point. In PostgreSQL, `REPEATABLE READ` uses a stable snapshot for queries within the transaction. In other DBMSs, however, `REPEATABLE READ` semantics, locking reads, and snapshot consistency must be verified against the engine.
 
-Một snapshot nhất quán **không đòi hỏi** đó phải là trạng thái mới nhất. Một báo cáo bắt đầu trước khi có lệnh ghi mới có thể tiếp tục thấy dữ liệu trước ghi cho tới khi kết thúc, và điều đó hoàn toàn đúng với snapshot đã chọn.
+A consistent snapshot **does not require** it to be the latest state. A report that started before a new write may continue seeing pre-write data until it finishes, which is completely faithful to the chosen snapshot.
 
 ### SERIALIZABLE
 
-**Serializability** là bảo đảm kết quả các transaction có thể được giải thích như thể chúng chạy theo một thứ tự tuần tự nào đó. Nó mạnh hơn việc chỉ giữ cố định một snapshot khi có các transaction ghi cạnh tranh, nhưng thường kéo theo yêu cầu xử lý lỗi serialization và thử lại cả transaction.
+**Serializability** guarantees that transaction outcomes can be explained as if they ran in some serial order. It is stronger than merely holding a snapshot fixed when concurrent write transactions exist, though it typically introduces the requirement to handle serialization errors and retry the entire transaction.
 
-**Strict serializability** bổ sung điều kiện tôn trọng thứ tự thời gian thực giữa các transaction đã kết thúc và transaction bắt đầu sau. Vì vậy một lịch có thể serializable mà chưa thỏa ràng buộc thời gian thực cần thiết cho một API “đọc ngay giá trị vừa xác nhận”.
+**Strict serializability** adds the requirement of respecting real-time ordering between completed transactions and transactions starting afterward. Thus a schedule can be serializable without meeting real-time constraints required for a "read immediately after confirmation" API.
 
-### Một giao dịch chỉ đọc cũng có thể cần cô lập mạnh
+### A Read-Only Transaction Can Still Need Strong Isolation
 
-Đọc chỉ để **hiển thị tham khảo** có thể chấp nhận dữ liệu trễ hoặc một snapshot cũ. Ngược lại, đọc để lập **báo cáo đối soát**, kiểm tra quan hệ giữa nhiều bảng, tạo bằng chứng kiểm toán hoặc ra quyết định có ràng buộc có thể đòi hỏi snapshot giao dịch hoặc serializability.
+Reading solely for **informational display** may tolerate lag or an older snapshot. Conversely, reading to generate **reconciliation reports**, verify cross-table relationships, produce audit evidence, or make binding decisions may require a transaction snapshot or serializability.
 
-Dù vậy, **chỉ kiểm tra điều kiện bằng transaction đọc rồi kết thúc trước khi ghi không bảo vệ được bất biến nghiệp vụ**. Nếu hai yêu cầu cùng đọc “còn một ghế” và sau đó ghi ở hai transaction khác nhau, cả hai đều có thể tin rằng được phép đặt. Muốn tránh tranh chấp, điểm **kiểm tra và ghi** phải được thiết kế nguyên tử, thông qua constraint, cập nhật có điều kiện, khóa hoặc transaction đủ cô lập trên nguồn có thẩm quyền.
+Even so, **checking a condition in a read transaction and closing it before writing does not protect business invariants**. If two requests both read "one seat remaining" and then write in two separate transactions, both may believe they are allowed to book. To prevent contention bugs, the **check-and-write** step must be atomic via constraints, conditional updates, locks, or sufficiently isolated transactions on the authoritative source.
 
-## 6. Minh họa SQL: thay đổi chế độ đọc chưa thay đổi toàn bộ bảo đảm
+## 6. SQL Illustration: Changing Read Mode Does Not Change All Guarantees
 
-Các ví dụ sau sử dụng **PostgreSQL** để minh họa rõ cú pháp và ý nghĩa. Đây không phải SQL có thể sao chép nguyên vẹn sang mọi hệ quản trị.
+The examples below use **PostgreSQL** to illustrate syntax and semantics cleanly. This SQL cannot be copied verbatim to every DBMS.
 
-**Chỉ đọc, READ COMMITTED:**
+**Read-only, READ COMMITTED:**
 
 ```sql
 BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY;
@@ -126,9 +126,9 @@ SELECT balance FROM accounts WHERE id = 'B';
 COMMIT;
 ```
 
-Database hạn chế thay đổi dữ liệu theo chế độ `READ ONLY` của PostgreSQL. Nhưng hai câu `SELECT` vẫn có thể quan sát các snapshot khác nhau khi transaction khác commit ở giữa.
+The database restricts data modification per PostgreSQL's `READ ONLY` mode. Yet the two `SELECT` statements can still observe different snapshots if another transaction commits in between.
 
-**Chỉ đọc, snapshot ổn định trong PostgreSQL:**
+**Read-only, stable snapshot in PostgreSQL:**
 
 ```sql
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -139,9 +139,9 @@ SELECT balance FROM accounts WHERE id = 'B';
 COMMIT;
 ```
 
-Trong trường hợp này các phép đọc thông thường cùng thuộc một snapshot giao dịch, nên không bị lỗi ghép số dư từ hai thời điểm như ở ví dụ trước. Snapshot vẫn có thể cũ hơn các ghi vừa hoàn tất sau khi snapshot hình thành.
+In this case, normal reads share one transaction snapshot, avoiding the error of summing balances from two points in time as in the prior example. The snapshot can still be older than writes completed after the snapshot formed.
 
-**Báo cáo dài cần bảo đảm serializable trong PostgreSQL:**
+**Long report needing serializable guarantees in PostgreSQL:**
 
 ```sql
 BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE READ ONLY DEFERRABLE;
@@ -153,13 +153,13 @@ GROUP BY region;
 COMMIT;
 ```
 
-Trong PostgreSQL, tổ hợp `SERIALIZABLE READ ONLY DEFERRABLE` cho phép transaction đọc đợi tới khi có một snapshot an toàn trước khi thực thi. Điều này hữu ích cho một số báo cáo chỉ đọc dài vì giảm rủi ro phải chạy lại do xung đột serialization; đổi lại lần bắt đầu đọc có thể phải chờ. `DEFERRABLE` có ý nghĩa riêng trong tổ hợp hỗ trợ đó, không phải một tùy chọn độc lập bảo đảm tính đúng đắn cho mọi chế độ.
+In PostgreSQL, the `SERIALIZABLE READ ONLY DEFERRABLE` combination lets the read transaction wait until a safe snapshot is available before executing. This helps some long read-only reports by reducing the risk of restarting due to serialization conflicts; in exchange, starting the read may wait. `DEFERRABLE` has specific meaning in that supported combination, not as a standalone option guaranteeing correctness in all modes.
 
-## 7. JDBC: đặt ý định read-only và ranh giới transaction đúng chỗ
+## 7. JDBC: Placing Read-Only Intent and Transaction Boundaries Properly
 
-Trong Java, `Connection.setReadOnly(true)` thường được gọi trước khi bắt đầu transaction. Theo hợp đồng JDBC, đây là **gợi ý** để driver và DB tối ưu hóa việc truy cập khi kết nối ở chế độ read-only; nó **không được dùng như một hàng rào phân quyền**. Một số driver/DBMS thực thi mạnh hơn, nhưng mã ứng dụng không thể suy ra điều đó nếu chưa kiểm tra.
+In Java, `Connection.setReadOnly(true)` is usually called before starting a transaction. Per the JDBC contract, this is a **hint** for the driver and DB to optimize access when the connection is in read-only mode; it **must not be used as an authorization barrier**. Some drivers/DBMSs enforce it more strictly, yet application code cannot assume that without testing.
 
-Ví dụ đọc hai số dư bằng một kết nối và một transaction:
+Example reading two balances using one connection and one transaction:
 
 ```java
 import java.math.BigDecimal;
@@ -184,7 +184,7 @@ public final class BalanceReportRepository {
 
     public Balances loadConsistentBalances() throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
-            // Cấu hình trước khi bắt đầu giao dịch.
+            // Configure before starting the transaction.
             connection.setReadOnly(true);
             connection.setTransactionIsolation(
                     Connection.TRANSACTION_REPEATABLE_READ);
@@ -222,19 +222,19 @@ public final class BalanceReportRepository {
 }
 ```
 
-Ví dụ có các giả định cần được kiểm chứng trong môi trường thực:
+The example has assumptions that must be verified in a real environment:
 
-1. Driver hỗ trợ `TRANSACTION_REPEATABLE_READ` và DBMS thực thi kiểu đọc phù hợp. Nếu không hỗ trợ, việc yêu cầu mức cô lập có thể thất bại hoặc có hành vi khác với mong đợi.
-2. **Cả hai truy vấn phải dùng cùng một connection và một transaction.** Gọi hai repository dùng các connection độc lập không tự tạo một snapshot chung.
-3. `dataSource` trỏ đến nguồn dữ liệu đáp ứng yêu cầu về độ mới. Dùng `REPEATABLE READ` trên replica đang chậm chỉ giữ ổn định **trạng thái cũ của replica**.
-4. Việc sử dụng pool cần kiểm tra cách trả kết nối về cấu hình ban đầu (read-only, isolation, autocommit). Ví dụ dựa vào việc đóng kết nối được pool xử lý đúng; không được mặc định mọi pool đều có cùng chính sách reset.
-5. Nếu truy vấn dài, cấu hình timeout thích hợp. Transaction đang mở có thể giữ snapshot, bộ nhớ, lock hoặc cản trở dọn phiên bản cũ ở DBMS dùng MVCC.
+1. The driver supports `TRANSACTION_REPEATABLE_READ` and the DBMS executes the appropriate read semantics. Otherwise, requesting that isolation level may fail or behave differently from expectations.
+2. **Both queries must use the same connection and the same transaction.** Calling two repositories using independent connections does not create a shared snapshot.
+3. `dataSource` points to a data source meeting freshness requirements. Using `REPEATABLE READ` on a lagging replica only keeps the **replica's stale state** stable.
+4. When using a pool, verify how connections are reset to their initial configuration (read-only, isolation, autocommit). The example relies on connection closing being handled properly by the pool; never assume all pools share the same reset policy.
+5. If queries run long, configure appropriate timeouts. An open transaction can hold snapshots, memory, locks, or impede old-version cleanup in MVCC DBMSs.
 
-Lưu ý: `connection.commit()` là cách kết thúc transaction ngay cả khi chỉ đọc; nó không có nghĩa transaction đã ghi dữ liệu. Nếu cần DBMS **từ chối lệnh ghi**, hãy cấu hình thêm chế độ transaction và quyền DB phù hợp, không chỉ gọi `setReadOnly(true)`.
+Note: `connection.commit()` is how a transaction finishes even when read-only; it does not mean the transaction wrote data. If the DBMS must **reject write statements**, additionally configure the transaction mode and DB privileges rather than merely calling `setReadOnly(true)`.
 
-### Với Spring Framework
+### With Spring Framework
 
-Mã thường gặp:
+Common code:
 
 ```java
 @Transactional(
@@ -246,111 +246,111 @@ public BalanceReport loadReport() {
 }
 ```
 
-`@Transactional(readOnly = true)` diễn đạt ý định và có thể được transaction manager hoặc ORM sử dụng để tối ưu hóa, ví dụ điều chỉnh cách flush. **Nó không tự chứng minh rằng mọi câu ghi sẽ bị DB từ chối**, và cũng không tự tạo bảo đảm đọc mới nhất hoặc chuyển kết nối sang replica. Hiệu lực còn tùy cấu hình transaction manager, ORM, driver và cơ sở dữ liệu.
+`@Transactional(readOnly = true)` expresses intent and can be used by the transaction manager or ORM to optimize, such as adjusting flush behavior. **It does not prove every write statement will be rejected by the DB**, nor does it guarantee reading the newest data or routing connections to a replica. Effectiveness depends on transaction manager, ORM, driver, and database configuration.
 
-Với transaction do Spring quản lý, các thao tác repository phải thực sự tham gia vào transaction được quản lý đó. Gọi phương thức nội bộ không đi qua cơ chế proxy trong một số cấu hình Spring có thể khiến annotation không có hiệu lực mong đợi. Nếu cần cô lập mạnh, hãy kiểm tra SQL/transaction thực tế và thử nghiệm đồng thời trên chính DBMS mục tiêu.
+With Spring-managed transactions, repository operations must actually participate in that managed transaction. Internal method calls bypassing the proxy in certain Spring configurations can prevent the annotation from taking effect as intended. If strong isolation is needed, verify actual SQL/transactions and run concurrency tests on the target DBMS.
 
-## 8. Read-only transaction trên replica có thể đọc dữ liệu cũ
+## 8. Read-Only Transactions on a Replica Can Read Stale Data
 
-Giả sử một người dùng đổi địa chỉ giao hàng; ứng dụng ghi vào primary và đã nhận phản hồi commit thành công. Sau đó trang xác nhận đọc từ replica:
+Suppose a user updates their shipping address; the application writes to the primary and receives commit confirmation. Then the confirmation page reads from a replica:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant P as Primary
     participant R as Read replica
-    U->>P: Cập nhật địa chỉ mới
-    P->>P: COMMIT phiên bản v18
-    P-->>U: Đã cập nhật
-    Note over P,R: Replica đang ở phiên bản v17
-    U->>R: Đọc địa chỉ (read-only transaction)
-    R-->>U: Địa chỉ cũ (v17)
-    P-->>R: Sao chép và áp dụng v18
-    U->>R: Đọc lần tiếp theo
-    R-->>U: Địa chỉ mới (v18)
+    U->>P: Update new address
+    P->>P: COMMIT version v18
+    P-->>U: Updated
+    Note over P,R: Replica is at version v17
+    U->>R: Read address (read-only transaction)
+    R-->>U: Old address (v17)
+    P-->>R: Replicate and apply v18
+    U->>R: Next read
+    R-->>U: New address (v18)
 ```
 
-Giao dịch đọc ở replica có thể hoàn toàn tuân thủ `READ ONLY` và trả về snapshot nhất quán của **phiên bản v17**. Nhưng trải nghiệm “đọc thấy ghi của chính mình” (*read-your-writes*) bị vi phạm trong lần đọc đầu. Từ `readOnly = true` không thể suy ra chính sách đồng bộ giữa các node.
+The read transaction on the replica can completely obey `READ ONLY` and return a consistent snapshot of **version v17**. Yet the "read-your-writes" experience is violated on the first read. From `readOnly = true`, you cannot deduce synchronization policies across nodes.
 
-Một số lựa chọn theo yêu cầu sản phẩm:
+Options depending on product requirements:
 
-- **Đọc từ primary** ngay sau ghi đối với màn hình cần xác nhận kết quả, với điều kiện đường đọc primary đáp ứng bảo đảm cần thiết.
-- **Mang theo token phiên bản hoặc vị trí commit**; chỉ phục vụ từ replica sau khi nó áp dụng ít nhất phiên bản đó, nếu hệ lưu trữ hỗ trợ. Cần xác định timeout và fallback khi bản sao chưa bắt kịp.
-- **Chấp nhận stale read** cho danh mục, thống kê hoặc nội dung có thể trễ; nêu thời điểm cập nhật cuối và theo dõi replication lag.
-- **Session consistency** cho người dùng di chuyển giữa các replica, để lần đọc sau không quay ngược về phiên bản cũ hơn đã quan sát.
+- **Read from primary** immediately after writes for screens needing confirmation of results, provided the primary read path meets required guarantees.
+- **Carry a version token or commit position**; serve from a replica only once it has applied at least that version, if supported by the storage system. Define timeouts and fallbacks when replicas lag behind.
+- **Accept stale reads** for catalogs, analytics, or delay-tolerant content; show last-updated timestamps and monitor replication lag.
+- **Session consistency** for users moving across replicas, so subsequent reads do not move backward to an older version than already observed.
 
-Không nên mặc định “đọc từ primary” hay “quorum read” đồng nghĩa với linearizability ở mọi sản phẩm. Phải kiểm tra cam kết và cấu hình của công nghệ cụ thể, kể cả trường hợp chuyển primary sau lỗi.
+Never assume "reading from primary" or "quorum read" equals linearizability across all products. Inspect guarantees and configurations of the specific technology, including primary failover scenarios.
 
-### Snapshot consistency không bằng freshness
+### Snapshot Consistency Does Not Equal Freshness
 
-Để làm rõ, xét ba trường hợp:
+To clarify, consider three cases:
 
-| Tình huống | Có thể cùng snapshot? | Có thể mới nhất? | Đánh giá |
+| Case | Can Share Snapshot? | Can Be Latest? | Assessment |
 | --- | --- | --- | --- |
-| Hai `SELECT` trên primary ở READ COMMITTED | Không chắc: có thể khác snapshot theo câu lệnh | Mỗi lệnh có thể thấy các commit trước thời điểm lệnh bắt đầu | Phù hợp một số đọc đơn giản, không đủ để ghép báo cáo đa câu lệnh |
-| Một transaction REPEATABLE READ trên primary | Có, theo DBMS hỗ trợ snapshot transaction | Không nhất thiết: snapshot có thể hình thành trước ghi mới | Phù hợp báo cáo cần trạng thái chung, phải chú ý tuổi snapshot |
-| Một transaction REPEATABLE READ trên replica chậm | Có thể có snapshot nội bộ ổn định | Có thể thiếu ghi đã commit ở primary | Phù hợp khi chấp nhận độ trễ, không đủ cho read-your-writes nếu thiếu cơ chế bổ sung |
+| Two `SELECT`s on primary under READ COMMITTED | Not guaranteed: snapshots can differ per statement | Each statement can see commits prior to its start time | Suits simple reads; insufficient for combining multi-statement reports |
+| One REPEATABLE READ transaction on primary | Yes, per DBMS supporting snapshot transactions | Not necessarily: snapshot may form before newer writes | Suits reports needing unified state; watch snapshot age |
+| One REPEATABLE READ transaction on a lagging replica | Can have stable internal snapshot | May miss commits already completed on primary | Suits lag-tolerant cases; insufficient for read-your-writes without extra mechanisms |
 
-## 9. Chỉ đọc không đồng nghĩa với miễn phí, không khóa hoặc luôn an toàn
+## 9. Read-Only Does Not Mean Free, Lock-Free, or Always Safe
 
-- **Tài nguyên:** một transaction chỉ đọc dài có thể giữ snapshot cũ, khiến DBMS trì hoãn dọn dẹp phiên bản dữ liệu, tăng áp lực storage hoặc ảnh hưởng vacuum. Với engine dùng khóa, truy vấn đọc có thể giữ khóa chia sẻ hoặc khóa phạm vi; mức độ tùy DBMS và lệnh SQL.
-- **Hiệu năng:** `readOnly` không tự làm truy vấn nhanh. Hiệu năng phụ thuộc chỉ mục, kế hoạch thực thi, lượng dữ liệu quét, kết nối, I/O, cache và tải hệ thống. Một query đọc có thể gây quá tải dù không ghi.
-- **Bảo mật:** đánh dấu service là read-only không thay thế quyền `SELECT` tối thiểu, phân tách tài khoản, hạn chế truy cập bảng nhạy cảm, RLS khi cần hoặc tham số hóa câu truy vấn.
-- **Tác dụng phụ:** phương thức Java mang annotation read-only vẫn có thể gọi HTTP API, gửi sự kiện hoặc thay đổi cache bên ngoài DB. Transaction DB không tự rollback các tác động đó.
-- **Lỗi và khả dụng:** replica có thể gián đoạn, query bị hủy, timeout hoặc failover. Retry một lần đọc thường dễ hơn retry một lần ghi, nhưng vẫn cần chú ý tính nhất quán giữa lần đọc và hành động phụ thuộc vào kết quả đó.
-- **Độ bền:** transaction chỉ đọc không chứng minh một commit trước đó đã được sao chép bền vững qua mọi node. Độ bền của dữ liệu ghi, RPO và chính sách failover là những cam kết riêng.
+- **Resources:** a long read-only transaction can hold an old snapshot, causing the DBMS to delay data-version cleanup, increasing storage pressure or impacting vacuum. On lock-based engines, read queries may hold shared or range locks depending on DBMS and SQL.
+- **Performance:** `readOnly` does not make queries fast automatically. Performance depends on indexes, execution plans, scanned data volume, connections, I/O, caching, and system load. A read query can overload a system even without writing.
+- **Security:** marking a service read-only does not replace least-privilege `SELECT` permissions, account separation, restricting sensitive tables, RLS when needed, or query parameterization.
+- **Side effects:** a Java method annotated read-only can still call HTTP APIs, emit events, or mutate caches outside the DB. DB transactions do not automatically roll back those effects.
+- **Errors and availability:** replicas can drop out, queries can be canceled, time out, or fail over. Retrying a read is usually easier than retrying a write, yet consistency between the read and any action depending on its result still requires care.
+- **Durability:** a read-only transaction does not prove a prior commit was durably replicated across all nodes. Write durability, RPO, and failover policy are separate guarantees.
 
-Một trường hợp quan trọng: đọc hạn mức, sau đó trả lời “có thể thanh toán” chỉ là thông tin tại thời điểm đọc. Nếu hệ thống muốn **giữ hạn mức**, cần thực hiện quyết định và ghi nhận đặt giữ trong một transaction có kiểm soát cạnh tranh. Chuyển `readOnly` sang `false` ở service **chưa đủ** nếu vẫn kiểm tra rồi ghi thành hai bước không nguyên tử.
+An important case: reading a credit limit and answering "payment possible" is only valid at read time. If the system intends to **reserve the limit**, the decision and reservation write must happen in one concurrency-controlled transaction. Changing `readOnly` to `false` on the service is **not enough** if check-and-write remain two non-atomic steps.
 
-## 10. Chọn bảo đảm theo mục tiêu nghiệp vụ
+## 10. Choosing Guarantees by Business Goal
 
-| Nhu cầu | Có nên dùng read-only transaction? | Bảo đảm và kỹ thuật cần xem thêm |
+| Requirement | Use a Read-Only Transaction? | Additional Guarantees and Techniques to Consider |
 | --- | --- | --- |
-| Xem danh mục sản phẩm | Có; thường một hoặc vài truy vấn độc lập | Chấp nhận độ trễ, cache/replica lag, giới hạn tài nguyên |
-| Trang chi tiết đơn vừa đặt | Có khi chỉ đọc, nhưng chọn nguồn dữ liệu cẩn thận | Read-your-writes, định tuyến primary hoặc chờ replica bắt kịp |
-| Báo cáo đối soát nhiều truy vấn | Có | Snapshot chung, transaction ngắn nhất có thể, đôi khi serializable |
-| Lấy dữ liệu để cập nhật số dư hoặc giữ chỗ | Chỉ đọc không đủ để quyết định và cam kết thay đổi | Constraint, cập nhật có điều kiện, khóa hoặc transaction ghi đủ cô lập |
-| Báo cáo từ bản sao tại một mốc dữ liệu | Có | Watermark/phiên bản hoặc mốc thời gian, bảo đảm snapshot và phạm vi đồng bộ |
-| Kiểm tra quyền truy cập vừa bị thu hồi | Có thể có truy vấn đọc | Độ mới và yêu cầu bảo mật của chính sách; tránh nguồn stale vượt ngân sách cho phép |
+| Browse product catalog | Yes; typically one or a few independent queries | Tolerance for lag, cache/replica lag, resource limits |
+| Order detail page right after placement | Yes when only reading, though choose read source carefully | Read-your-writes, primary routing, or waiting for replica catch-up |
+| Multi-query reconciliation report | Yes | Shared snapshot, shortest possible transaction, sometimes serializable |
+| Reading data to update balances or reserve slots | Read-only is insufficient to decide and commit changes | Constraints, conditional updates, locks, or sufficiently isolated write transactions |
+| Report from a replica as of a data point | Yes | Watermark/version or timestamp, snapshot and sync-scope guarantees |
+| Checking recently revoked permissions | May involve read queries | Freshness and policy security needs; avoid sources stale beyond budget |
 
-Trước khi chọn cấu hình, hãy viết rõ hai hợp đồng riêng:
+Before picking configurations, write out two separate contracts:
 
-1. **Hợp đồng transaction:** có được phép ghi không; đọc nhiều câu lệnh cần cùng snapshot hay không; mức cô lập và cách xử lý lỗi nào được yêu cầu?
-2. **Hợp đồng dữ liệu:** đọc từ node nào; có cần thấy ghi trước đó, thấy thứ tự thời gian thực hoặc chấp nhận độ trễ tối đa bao nhiêu?
+1. **Transaction contract:** are writes permitted; must multiple statements read the same snapshot; which isolation level and error handling are required?
+2. **Data contract:** which node is read; must prior writes be visible, real-time order preserved, or what maximum staleness is tolerated?
 
-Sau đó kiểm tra các hợp đồng này bằng cơ sở dữ liệu, driver và framework đang triển khai, thay vì suy diễn từ tên annotation hoặc tên isolation level.
+Then verify those contracts against the deployed database, driver, and framework rather than inferring from annotation names or isolation level names.
 
-## 11. Kiểm thử các bảo đảm thật sự
+## 11. Testing Actual Guarantees
 
-Một bài kiểm thử tốt phải tạo điều kiện để hành vi kỳ vọng có thể **bị chứng minh sai**, không chỉ xác nhận rằng một truy vấn `SELECT` trả về dữ liệu.
+A good test must give expected behavior a chance to be **disproved**, not merely confirm that a `SELECT` query returns rows.
 
-**Kiểm tra cấm ghi:** khởi tạo transaction được cấu hình read-only, thử thao tác DML trên bảng kiểm thử và quan sát DB có từ chối tại câu lệnh hay tại commit. Đồng thời kiểm tra quyền của tài khoản DB. Nếu chỉ gọi `setReadOnly(true)` mà driver vẫn cho ghi, đấy là một kết quả cấu hình cần được ghi nhận, không nên coi tên API là bằng chứng đã chặn ghi.
+**Testing write prohibition:** start a transaction configured as read-only, attempt DML on a test table, and observe whether the DB rejects it at the statement or at commit. Also verify DB account permissions. If calling `setReadOnly(true)` still lets the driver write, document that configuration result rather than treating API names as proof writes are blocked.
 
-**Kiểm tra snapshot:** cho giao dịch đọc A rồi B; giữa hai câu `SELECT`, một transaction khác chuyển tiền nguyên tử từ A sang B. Chạy riêng ở mức `READ COMMITTED` và mức snapshot cần dùng, quan sát xem báo cáo có thấy hai phiên bản khác nhau không. Sử dụng ranh giới đồng bộ rõ ràng trong test để chủ động tạo lịch cạnh tranh.
+**Testing snapshots:** have a transaction read A then B; between the two `SELECT`s, let another transaction atomically transfer funds from A to B. Run separately under `READ COMMITTED` and the target snapshot level, observing whether the report sees two mismatched versions. Use explicit synchronization barriers in tests to force concurrent interleaving deterministically.
 
-**Kiểm tra độ mới:** sau commit tại primary, đọc ngay từ mỗi replica; đo khoảng thời gian đến khi thấy phiên bản vừa ghi và kiểm tra read-your-writes cho phiên người dùng. Thử tình huống chuyển replica, lag lớn và failover.
+**Testing freshness:** after committing on primary, read immediately from each replica; measure elapsed time until the new version appears and verify read-your-writes for user sessions. Test replica switching, high lag, and failover scenarios.
 
-**Kiểm tra tải và tài nguyên:** đo transaction duration, thời gian chờ snapshot/lock, query latency, replication lag, sự kiện timeout và độ tăng của dữ liệu phiên bản cũ nếu DBMS có MVCC. Cấu hình timeout và kích thước trang dữ liệu để tránh transaction đọc kéo dài không cần thiết.
+**Testing load and resources:** measure transaction duration, snapshot/lock wait times, query latency, replication lag, timeout events, and growth of old row versions in MVCC DBMSs. Configure timeouts and page sizes to prevent unnecessarily long read transactions.
 
-Không có một test duy nhất chứng minh mọi loại nhất quán; nên gắn từng test với một cam kết cụ thể, chẳng hạn “hai phép đọc tài khoản trong báo cáo dùng cùng snapshot” hoặc “người dùng luôn thấy phiên bản đã tự cập nhật”.
+No single test proves every form of consistency; tie each test to one specific promise, such as "two balance reads in the report use the same snapshot" or "the user always sees the version they just updated."
 
-## 12. Tình huống tự kiểm tra
+## 12. Self-Check Scenarios
 
-**Câu 1.** Một service Spring dùng `@Transactional(readOnly = true)`. Trong cùng phương thức, nó đọc số lượng đơn ở đầu và cuối một khoảng thời gian ngắn. Kết quả khác nhau dù phương thức không gọi câu lệnh ghi. Điều đó có nhất thiết là lỗi của annotation không?
+**Question 1.** A Spring service uses `@Transactional(readOnly = true)`. Inside the same method, it reads the order count at the start and end of a short interval. The results differ even though the method issues no write statements. Is that necessarily a bug in the annotation?
 
-**Câu 2.** Một truy vấn trên replica ở `REPEATABLE READ` trả về trạng thái đơn cũ trong khi primary đã xác nhận đơn hoàn thành. Transaction đọc đó có nhất thiết vi phạm snapshot consistency không? Người dùng đang thiếu bảo đảm nào?
+**Question 2.** A query on a replica at `REPEATABLE READ` returns an old order status while the primary has confirmed order completion. Does that read transaction necessarily violate snapshot consistency? Which guarantee is the user missing?
 
-**Câu 3.** Đội phát triển muốn ngăn mọi ghi trên connection dành riêng cho báo cáo. Chỉ gọi `setReadOnly(true)` đã đủ chưa? Nên bổ sung lớp bảo vệ nào?
+**Question 3.** A team wants to prevent all writes on a dedicated reporting connection. Is calling `setReadOnly(true)` alone enough? What extra protections should be added?
 
-**Câu 4.** Hai request đều chạy giao dịch chỉ đọc để kiểm tra “còn một vé” rồi mỗi request thực hiện transaction ghi tạo vé. Mỗi request đều nhận thành công và số vé vượt giới hạn. Vì sao cấu hình chỉ đọc không giải quyết lỗi?
+**Question 4.** Two requests both run read-only transactions to check "one ticket left," then each runs a write transaction creating a ticket. Both succeed and total tickets exceed the limit. Why didn't read-only configuration prevent the bug?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Không. Isolation level có thể cho phép các câu `SELECT` thấy snapshot khác nhau; cần xác minh transaction manager, kết nối thực và ngữ nghĩa DBMS.
-2. Không nhất thiết; snapshot của replica có thể nhất quán nhưng cũ. Cần read-your-writes hoặc yêu cầu độ mới mạnh hơn.
-3. Chưa đủ để bảo đảm chung. Cần quyền DB giới hạn ghi, chế độ SQL read-only có thực thi nếu hỗ trợ, và kiểm thử trên DBMS/driver mục tiêu.
-4. Read-only chỉ quy định hành vi đọc; việc kiểm tra và đặt vé bị tách thành các giao dịch nên có cạnh tranh giữa lúc kiểm tra và ghi. Cần bảo vệ bất biến tại điểm ghi bằng constraint, cập nhật có điều kiện hoặc transaction đủ cô lập.
+1. No. The isolation level may allow `SELECT` statements to see different snapshots; verify the transaction manager, actual connection, and DBMS semantics.
+2. Not necessarily; the replica's snapshot can be internally consistent yet stale. Read-your-writes or stronger freshness guarantees are needed.
+3. Not enough as a general guarantee. Restrictive DB privileges, enforced SQL read-only mode if supported, and testing on the target DBMS/driver are needed.
+4. Read-only governs read behavior only; checking and booking were split into separate transactions, leaving a race between check time and write time. Protect invariants at write time via constraints, conditional updates, or sufficiently isolated transactions.
 
-## Kết luận
+## Conclusion
 
-**Giao dịch chỉ đọc** mô tả ý định hoặc giới hạn các thao tác của một transaction. **Mức cô lập và snapshot** quyết định giao dịch đó có thể ghép các kết quả đọc thành một trạng thái logic hay không. **Đường đọc và cơ chế đồng bộ** quyết định dữ liệu trả về mới đến mức nào. **Quyền DB và chế độ thực thi** quyết định có thực sự chặn ghi hay không. Khi xây dựng persistence boundary trong Java, hãy kiểm chứng riêng từng bảo đảm trên driver, framework và hệ lưu trữ thực tế; chỉ khi đó nhãn `readOnly` mới có ý nghĩa cụ thể đối với yêu cầu nghiệp vụ.
+A **read-only transaction** expresses intent or operation limits for a transaction. **Isolation level and snapshots** determine whether that transaction combines read results from a single logical state. **Read paths and synchronization mechanisms** determine how fresh returned data is. **DB privileges and execution modes** determine whether writes are actually blocked. When building persistence boundaries in Java, verify each guarantee individually against your actual driver, framework, and storage system; only then does the `readOnly` label have concrete meaning for business requirements.

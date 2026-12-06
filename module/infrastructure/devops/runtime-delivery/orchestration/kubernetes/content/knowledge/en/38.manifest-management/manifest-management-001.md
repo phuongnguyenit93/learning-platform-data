@@ -1,79 +1,79 @@
-# Tổ chức manifest theo ứng dụng, môi trường và chủ sở hữu
+# Organizing Manifests by Application, Environment, and Owner
 
-Một cluster Kubernetes có thể chứa hàng trăm Deployment, Service, ConfigMap, Secret, Ingress, NetworkPolicy và custom resource. Nếu mọi manifest nằm chung trong một thư mục hoặc được sao chép thủ công giữa `dev`, `staging` và `prod`, rất khó trả lời ba câu hỏi vận hành cơ bản: **tài nguyên này thuộc ứng dụng nào, đang triển khai ở môi trường nào và ai chịu trách nhiệm khi cần thay đổi hoặc khắc phục sự cố?** Khi cấu hình thiếu tổ chức, một thay đổi tưởng nhỏ ở nhãn Pod, tham số Service hoặc quyền truy cập có thể gây gián đoạn cho nhiều workload.
+A Kubernetes cluster can contain hundreds of Deployments, Services, ConfigMaps, Secrets, Ingresses, NetworkPolicies, and custom resources. If all manifests live together in a single directory or are manually copied between `dev`, `staging`, and `prod`, it becomes very difficult to answer three fundamental operational questions: **which application does this resource belong to, which environment is it deployed in, and who is responsible when a change or incident response is needed?** When configurations lack organization, a seemingly minor change to a Pod label, Service parameter, or access permission can disrupt multiple workloads.
 
-Bài thuộc chương **Quản lý manifest** của module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Trong phạm vi điều phối Pod, Deployment, Service, networking, storage, scheduling, RBAC và autoscaling, cách tổ chức manifest phải giúp Kubernetes và con người cùng duy trì **trạng thái mong muốn**: xác định được nguồn cấu hình chuẩn, tạo khác biệt giữa các môi trường có chủ đích, kiểm soát quyền thay đổi và phục hồi an toàn. Bài này trình bày các nguyên tắc, cấu trúc repository và ví dụ Kustomize, đồng thời liên hệ với Helm, GitOps và quy trình review/triển khai.
+This lesson belongs to the **Manifest Management** chapter of the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module. Within the scope of orchestrating Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling, manifest organization must help both Kubernetes and humans maintain the **desired state**: identifying the authoritative configuration source, introducing intentional differences across environments, controlling change permissions, and recovering safely. This lesson covers the principles, repository structures, and Kustomize examples, while connecting them to Helm, GitOps, and review/deployment workflows.
 
-## 1. Ba chiều tổ chức manifest
+## 1. Three Dimensions of Manifest Organization
 
-Manifest không chỉ là một tệp YAML. Nó là phần khai báo của một **đối tượng được quản lý** trong hệ thống có controller, namespace, cluster và người chịu trách nhiệm. Khi tổ chức repository, cần biểu diễn tối thiểu ba chiều:
+A manifest is not just a YAML file. It is the declarative definition of a **managed object** in a system that has a controller, namespace, cluster, and responsible owner. When organizing a repository, at least three dimensions must be represented:
 
-| Chiều | Câu hỏi cần trả lời | Ví dụ | Rủi ro nếu không rõ |
+| Dimension | Question to Answer | Example | Risk if Unclear |
 | --- | --- | --- | --- |
-| **Ứng dụng (application/workload)** | Tập tài nguyên phục vụ năng lực nghiệp vụ nào? | `checkout`: Deployment, Service, ConfigMap, HPA, PDB, NetworkPolicy | Không biết tài nguyên nào phải thay đổi hoặc rollback cùng nhau |
-| **Môi trường (environment/target)** | Bộ cấu hình đó chạy ở cluster/namespace và chính sách nào? | `dev`, `staging`, `prod`; region, cluster hoặc node pool khác nhau | Sao chép cấu hình production vào dev hoặc deploy nhầm namespace/cluster |
-| **Chủ sở hữu (ownership)** | Nhóm nào sửa, duyệt và trực xử lý sự cố? | Nhóm `team-checkout` sở hữu workload; platform sở hữu namespace/CNI/CSI | Không ai chịu trách nhiệm, quyền quá rộng, thay đổi thiếu review |
+| **Application / workload** | Which business capability does this set of resources serve? | `checkout`: Deployment, Service, ConfigMap, HPA, PDB, NetworkPolicy | Not knowing which resources must be changed or rolled back together |
+| **Environment / target** | Which cluster/namespace and policies does this configuration run in? | `dev`, `staging`, `prod`; different regions, clusters, or node pools | Copying production config into dev or deploying to the wrong namespace/cluster |
+| **Ownership** | Which team edits, approves, and is on-call for incidents? | `team-checkout` owns the workload; platform owns namespaces/CNI/CSI | No accountability, overly broad permissions, unreviewed changes |
 
-Ba chiều này không thay thế nhau. Một team có thể sở hữu nhiều ứng dụng; cùng ứng dụng có thể chạy ở nhiều môi trường; mỗi môi trường có nhiều team. **Không nên coi namespace, folder hoặc một nhãn `owner` đơn lẻ là bằng chứng đầy đủ về tất cả ba chiều.**
+These three dimensions do not replace one another. One team may own multiple applications; the same application may run in multiple environments; each environment may host multiple teams. **Do not treat a namespace, folder, or a single `owner` label as sufficient proof of all three dimensions.**
 
-### Mô hình từ Git tới cluster
+### Model from Git to Cluster
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng và hợp đồng cấu hình] --> B[Manifest base hoặc chart]
-    B --> C[Overlay hoặc values theo môi trường]
-    D[Team owner và CODEOWNERS] --> E[Review, CI và phê duyệt]
+    A[Application and configuration contract] --> B[Base manifest or chart]
+    B --> C[Environment-specific overlays or values]
+    D[Team owner and CODEOWNERS] --> E[Review, CI, and approval]
     C --> E
-    E --> F[Git commit/revision đã duyệt]
-    F --> G[Pipeline hoặc GitOps reconciler]
-    G --> H[Cluster và namespace đích]
-    H --> I[Deployment, Service, policy và phụ thuộc]
-    I --> J[Quan sát trạng thái thực tế]
-    J -->|Phản hồi, sửa nguồn chuẩn| A
+    E --> F[Approved Git commit/revision]
+    F --> G[Pipeline or GitOps reconciler]
+    G --> H[Target cluster and namespace]
+    H --> I[Deployment, Service, policies, and dependencies]
+    I --> J[Observe actual state]
+    J -->|Feedback, fix authoritative source| A
 ```
 
-Git hoặc kho cấu hình được quản lý là nơi ghi nhận **ý định triển khai**. Kubernetes API lưu object và trạng thái đang chạy; một GitOps controller hoặc pipeline sẽ áp dụng ý định từ Git lên cluster. Nếu người vận hành chỉnh trực tiếp object bằng `kubectl edit` mà không cập nhật nguồn chuẩn, thay đổi có thể bị GitOps ghi đè hoặc tạo **configuration drift** khó điều tra.
+Git or a managed configuration repository is where **deployment intent** is recorded. The Kubernetes API stores objects and their running state; a GitOps controller or pipeline applies the intent from Git to the cluster. If an operator edits an object directly with `kubectl edit` without updating the authoritative source, the change may be overwritten by GitOps or create **configuration drift** that is hard to investigate.
 
-## 2. Ranh giới ứng dụng: gom những gì thay đổi cùng nhau
+## 2. Application Boundaries: Grouping What Changes Together
 
-Một nhóm tài nguyên nên được tổ chức quanh **vòng đời của ứng dụng**: phát hành image, thay đổi cấu hình, kiểm thử, rollback, đo availability và xác định owner. Ví dụ dịch vụ `checkout` có thể gồm:
+A group of resources should be organized around the **application lifecycle**: image releases, configuration changes, testing, rollbacks, availability measurement, and owner identification. For example, the `checkout` service may include:
 
-- Deployment hoặc StatefulSet chạy tiến trình chính, Service và resource routing (Ingress/Gateway/HTTPRoute nếu được sử dụng).
-- ConfigMap, tham chiếu Secret, ServiceAccount và RBAC mà ứng dụng thực sự cần.
-- HPA, PDB, resource requests/limits, topology spread và probe theo mục tiêu khả dụng.
-- NetworkPolicy cho luồng cần thiết; PVC/volume hoặc tham chiếu tới database và hệ thống phụ thuộc.
-- Alert, dashboard và cấu hình đo lường nếu quy trình tổ chức coi chúng là thành phần triển khai của ứng dụng.
+- Deployment or StatefulSet running the main process, Service, and routing resources (Ingress/Gateway/HTTPRoute if used).
+- ConfigMap, Secret references, ServiceAccount, and RBAC that the application actually needs.
+- HPA, PDB, resource requests/limits, topology spread, and probes aligned with availability targets.
+- NetworkPolicy for required traffic flows; PVC/volumes or references to databases and dependent systems.
+- Alerts, dashboards, and instrumentation configuration if organizational processes treat them as deployment components of the application.
 
-**Không gom mọi thứ vào cùng một package chỉ vì chúng cùng nằm ở một namespace.** CRD, CNI, CSI, StorageClass, admission webhook dùng chung, ClusterRole dùng chung và chính sách quản trị toàn cụm thường thuộc platform. Ngược lại, một resource như `HTTPRoute` phục vụ riêng `checkout` có thể thuộc team ứng dụng nhưng cần hợp đồng rõ với Gateway do platform quản lý.
+**Do not bundle everything into the same package just because they reside in the same namespace.** CRDs, CNI, CSI, StorageClass, shared admission webhooks, shared ClusterRoles, and cluster-wide governance policies typically belong to the platform team. Conversely, a resource such as `HTTPRoute` serving `checkout` specifically may belong to the application team, but requires a clear contract with the platform-managed Gateway.
 
-Một nguyên tắc hữu ích là *đơn vị triển khai* (*deployment unit*) phải vừa đủ nhỏ để review/rollback độc lập, nhưng đủ trọn vẹn để không có phần cấu hình quan trọng bị bỏ quên. Ví dụ Service và Deployment thay selector cần được kiểm tra trong cùng một thay đổi hoặc trong một chuỗi phát hành đã phối hợp; tách chúng thành hai repository không liên kết có thể gây mất endpoint.
+A useful rule of thumb is that a *deployment unit* should be small enough for independent review and rollback, yet complete enough that critical configuration parts are not omitted. For example, a Service and Deployment changing selectors must be verified in the same change or in a coordinated release sequence; splitting them into two disconnected repositories can cause missing endpoints.
 
-### Ma trận ownership nên được viết rõ
+### An Ownership Matrix Should Be Explicitly Documented
 
-| Tài nguyên hoặc trách nhiệm | Owner chính thường gặp | Cần phối hợp với |
+| Resource or Responsibility | Typical Primary Owner | Needs Coordination With |
 | --- | --- | --- |
-| Deployment, Service, ConfigMap ứng dụng | Nhóm ứng dụng | Platform, SRE, QA |
-| ServiceAccount và Role/RoleBinding dùng riêng ứng dụng | Nhóm ứng dụng đề xuất; security/platform phê duyệt theo chính sách | Security, chủ sở hữu namespace |
-| PDB, HPA, requests, scheduling constraints ứng dụng | Nhóm ứng dụng chịu SLO; platform rà soát capacity | SRE/cluster autoscaling |
-| Namespace, ResourceQuota, LimitRange, Pod Security admission | Platform hoặc nhóm quản trị môi trường | Nhóm ứng dụng, security |
-| CRD và controller dùng chung, CNI/CSI, CoreDNS | Platform/operator owner | Các nhóm dùng tài nguyên đó |
-| Gateway/listener dùng chung và DNS public | Platform/network owner | Nhóm ứng dụng, security |
-| Backup dữ liệu và secret store | Chủ sở hữu dữ liệu hoặc security/platform theo thỏa thuận | Nhóm ứng dụng, DR owner |
+| Application Deployment, Service, ConfigMap | Application team | Platform, SRE, QA |
+| Application-specific ServiceAccount and Role/RoleBinding | Proposed by application team; approved by security/platform per policy | Security, namespace owner |
+| Application PDB, HPA, requests, scheduling constraints | Application team owning the SLO; platform reviews capacity | SRE / cluster autoscaling |
+| Namespace, ResourceQuota, LimitRange, Pod Security admission | Platform or environment governance team | Application teams, security |
+| Shared CRDs and controllers, CNI/CSI, CoreDNS | Platform / operator owner | Teams consuming those resources |
+| Shared Gateway/listeners and public DNS | Platform / network owner | Application teams, security |
+| Data backups and secret store | Data owner or security/platform as agreed | Application team, DR owner |
 
-Không có một ma trận đúng cho mọi tổ chức. Điều quan trọng là mỗi loại tài nguyên có **người quyết định, người phê duyệt và người chịu trách nhiệm khi xảy ra sự cố**. Các quyền này cần được thể hiện qua cơ chế review, IAM/RBAC và runbook, không chỉ qua tên thư mục.
+There is no single matrix that fits every organization. What matters is that each resource type has **someone who decides, someone who approves, and someone responsible during incidents**. These authorities must be enforced through review mechanisms, IAM/RBAC, and runbooks—not merely through folder names.
 
-## 3. Chọn cấu trúc repository dựa trên ranh giới thay đổi
+## 3. Choosing Repository Structure Based on Change Boundaries
 
-Có hai mô hình phổ biến:
+There are two common models:
 
-| Mô hình | Lợi ích | Hạn chế và lúc nên cân nhắc |
+| Model | Benefits | Drawbacks and When to Consider |
 | --- | --- | --- |
-| **Monorepo cấu hình nhiều ứng dụng** | Nhìn toàn bộ môi trường, cùng công cụ kiểm tra, review thay đổi xuyên nhiều dịch vụ dễ | Repository lớn, cần CODEOWNERS và pipeline lọc đường dẫn để tránh team can thiệp ngoài phạm vi |
-| **Repository ứng dụng + repository môi trường/cluster** | Team tự phát triển ứng dụng; platform kiểm soát revision nào được triển khai vào từng môi trường | Quản lý liên kết giữa application artifact, chart/overlay và repository triển khai phải rõ ràng |
+| **Multi-application config monorepo** | Full view of the environment, shared validation tooling, easier cross-service change reviews | Large repository; requires CODEOWNERS and path-filtering pipelines to prevent teams from interfering outside their scope |
+| **Application repo + environment/cluster repo** | Teams develop applications independently; platform controls which revision is deployed to each environment | Links between application artifacts, charts/overlays, and deployment repositories must be clearly managed |
 
-Không có lý do kỹ thuật bắt buộc mọi đội phải dùng một monorepo hoặc mọi ứng dụng phải tách repo. Chọn dựa trên **số nhóm owner, chu kỳ release, yêu cầu compliance và công cụ triển khai**, rồi áp dụng thống nhất.
+There is no technical requirement forcing every team to use a single monorepo or every application to have a separate repo. Choose based on **the number of owner teams, release cadence, compliance requirements, and deployment tooling**, then apply it consistently.
 
-### Cấu trúc tham khảo dùng Kustomize
+### Reference Structure Using Kustomize
 
 ```text
 k8s/
@@ -109,21 +109,21 @@ k8s/
   CODEOWNERS
 ```
 
-Ý nghĩa của các vùng thư mục:
+Purpose of each directory area:
 
-- `apps/<app>/base`: phần cấu hình dùng chung theo ứng dụng; không chứa hostname, credential hoặc node name riêng môi trường.
-- `apps/<app>/overlays/<env>`: **khác biệt có chủ đích** ở replica, image revision, tài nguyên, endpoint hoặc policy cho từng môi trường.
-- `platform/`: những resource nền tảng có vòng đời/owner khác với ứng dụng; phải định nghĩa rõ dependency để ứng dụng không apply trước khi namespace/operator sẵn sàng.
-- `clusters/<cluster>`: khai báo **cái gì được triển khai vào đúng cluster**, chẳng hạn GitOps Application/Kustomization tham chiếu tới overlay được phép.
-- `.github/CODEOWNERS`: ánh xạ đường dẫn sang nhóm có quyền review theo quy trình repository. Tên file này là ví dụ cho hệ thống Git có hỗ trợ CODEOWNERS; các nền tảng khác có cơ chế tương đương.
+- `apps/<app>/base`: shared application configuration; must not contain environment-specific hostnames, credentials, or node names.
+- `apps/<app>/overlays/<env>`: **intentional differences** in replicas, image revisions, resources, endpoints, or policies per environment.
+- `platform/`: foundation resources whose lifecycle and owner differ from applications; must define clear dependencies so applications are not applied before namespaces/operators are ready.
+- `clusters/<cluster>`: declares **what is deployed to the exact cluster**, such as GitOps Applications/Kustomizations referencing permitted overlays.
+- `.github/CODEOWNERS`: maps paths to groups authorized to review per repository workflow. This filename is an example for Git platforms supporting CODEOWNERS; other platforms have equivalent mechanisms.
 
-**Không nhầm đường dẫn với namespace Kubernetes.** `apps/checkout/overlays/prod` không tự làm cho lệnh `kubectl apply` chọn đúng production; cluster/context và namespace trong cấu hình hoặc reconciler mới quyết định đích. Vì vậy, cần xác định đích ngay trong cấu hình triển khai và kiểm tra trước khi apply.
+**Do not confuse directory paths with Kubernetes namespaces.** `apps/checkout/overlays/prod` does not automatically make `kubectl apply` target production; the cluster/context and namespace in the configuration or reconciler determine the destination. Therefore, specify the target explicitly in deployment configuration and verify before applying.
 
-## 4. Thiết kế base: khai báo hợp đồng ổn định của ứng dụng
+## 4. Designing the Base: Declaring the Application's Stable Contract
 
-Ví dụ một dịch vụ HTTP `checkout` có container nghe cổng `8080`, trả readiness tại `/ready`. Các tên image và hostname dưới đây là **dữ liệu minh họa**, không phải hạ tầng tồn tại sẵn.
+Consider an HTTP service `checkout` whose container listens on port `8080` and serves readiness at `/ready`. The image names and hostnames below are **illustrative data**, not pre-existing infrastructure.
 
-Tệp `k8s/apps/checkout/base/deployment.yaml`:
+File `k8s/apps/checkout/base/deployment.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -168,7 +168,7 @@ spec:
               memory: 256Mi
 ```
 
-Tệp `k8s/apps/checkout/base/service.yaml`:
+File `k8s/apps/checkout/base/service.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -190,7 +190,7 @@ spec:
       targetPort: http
 ```
 
-Tệp `k8s/apps/checkout/base/kustomization.yaml`:
+File `k8s/apps/checkout/base/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -200,15 +200,15 @@ resources:
   - service.yaml
 ```
 
-`spec.selector.matchLabels` trong Deployment **phải khớp** Pod template. Service selector cũng phải khớp nhãn Pod để có EndpointSlice. Không đưa `environment=dev` vào selector ở base rồi đổi sang `prod` bằng patch tùy tiện: selector của Deployment về cơ bản là **immutable** sau khi tạo, và thay đổi thiếu đồng bộ có thể làm Service mất endpoint. Base ưu tiên các nhãn nhận dạng **ổn định**, còn namespace và khác biệt theo môi trường được khai báo qua overlay.
+`spec.selector.matchLabels` in the Deployment **must match** the Pod template. The Service selector must also match Pod labels for an EndpointSlice to exist. Do not put `environment=dev` in the base selector and then patch it arbitrarily to `prod`: a Deployment selector is essentially **immutable** after creation, and unsynchronized changes can cause the Service to lose endpoints. The base favors **stable** identifying labels, while namespaces and environment differences are declared via overlays.
 
-Khi dùng image tag, nhớ rằng tag có thể bị ghi đè trong registry. Vận hành production nên **pin image theo digest** và quản lý promotion qua commit được review; bài minh họa tag để dễ đọc. Các resource trong ví dụ chưa gồm mọi kiểm soát production như liveness, securityContext, topology spread, PDB và NetworkPolicy; chúng cần được bổ sung theo SLO, bảo mật và nhu cầu cụ thể, không sao chép cấu hình mặc định cho mọi workload.
+When using image tags, remember that tags can be overwritten in a registry. Production operations should **pin images by digest** and manage promotion via reviewed commits; this lesson uses tags for readability. The resources in this example do not yet include all production controls such as liveness probes, securityContext, topology spread, PDB, and NetworkPolicy; those must be added according to SLO, security, and specific workload needs rather than copying default settings blindly.
 
-## 5. Overlays: khai báo khác biệt giữa dev, staging và prod
+## 5. Overlays: Declaring Differences Between dev, staging, and prod
 
-Kustomize ghép **base** với các điều chỉnh trong overlay mà không cần sao chép toàn bộ Deployment/Service. Ví dụ mỗi môi trường chạy trong namespace khác nhau, do platform tạo và áp RBAC/quota riêng.
+Kustomize combines the **base** with adjustments in overlays without duplicating the entire Deployment/Service. For example, each environment runs in a separate namespace created by the platform with distinct RBAC and quotas.
 
-Tệp `k8s/apps/checkout/overlays/dev/kustomization.yaml`:
+File `k8s/apps/checkout/overlays/dev/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -224,7 +224,7 @@ images:
     newTag: v1.4.2
 ```
 
-Tệp `k8s/apps/checkout/overlays/prod/kustomization.yaml`:
+File `k8s/apps/checkout/overlays/prod/kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -240,57 +240,57 @@ images:
     newTag: v1.4.1
 ```
 
-`staging` có thể dùng overlay tương tự với namespace `checkout-staging`, replica và image revision đã được thử nghiệm. **`namespace:` trong Kustomize không tự tạo Namespace**: manifest Namespace, ResourceQuota, RoleBinding, NetworkPolicy và chính sách Pod Security có thể được platform quản lý/triển khai trước theo dependency rõ ràng. Không chạy cùng một overlay vào nhiều cluster một cách ngầm định nếu chính sách hoặc dữ liệu môi trường khác nhau.
+`staging` can use a similar overlay with namespace `checkout-staging`, replicas, and a tested image revision. **`namespace:` in Kustomize does not automatically create the Namespace**: Namespace, ResourceQuota, RoleBinding, NetworkPolicy, and Pod Security policy manifests can be managed/deployed beforehand by the platform with explicit dependencies. Do not implicitly apply the same overlay to multiple clusters if policies or environment data differ.
 
-Kiểm tra kết quả build mà chưa thay đổi cluster:
+Inspect the build output without modifying the cluster:
 
 ```bash
 kubectl kustomize k8s/apps/checkout/overlays/dev
 kubectl kustomize k8s/apps/checkout/overlays/prod
 ```
 
-Đầu ra được render phải chứa `Deployment` và `Service` với namespace tương ứng; Deployment dev có `replicas: 1`, prod có `replicas: 4`, và image được thay theo overlay. Ví dụ hai environment dùng tag khác nhau để mô tả **thứ tự promotion**; khi triển khai thật, ưu tiên đưa **cùng image digest đã kiểm thử** qua dev → staging → prod, không build lại image khác nội dung cho từng môi trường.
+The rendered output should contain `Deployment` and `Service` with their corresponding namespaces; the dev Deployment has `replicas: 1`, prod has `replicas: 4`, and the image is updated per overlay. In this example, the two environments use different tags to illustrate **promotion order**; in actual deployments, prefer promoting the **same tested image digest** across dev → staging → prod rather than rebuilding images with different contents for each environment.
 
-### Phân loại khác biệt được phép và không nên có
+### Classifying Allowed and Undesirable Differences
 
-| Thuộc tính | Cách tổ chức hợp lý | Cảnh báo |
+| Attribute | Sensible Organization | Warning |
 | --- | --- | --- |
-| `replicas`, HPA min/max | Overlay theo traffic và SLO | Đừng đặt replica production thấp đến mức PDB không cho drain |
-| CPU/memory requests/limits | Overlay khi năng lực node khác nhau | Giữ một baseline có thể kiểm chứng, tránh patch mâu thuẫn |
-| Image revision | Pin digest hoặc release ID ở target/overlay | Dùng tag `latest` làm mất khả năng xác định bản chạy và rollback |
-| Hostname, Ingress/Gateway routes | Mỗi môi trường có FQDN/LB rõ ràng | Đừng đưa hostname production vào dev/test |
-| ConfigMap non-secret | Giá trị chung trong base, phần khác trong overlay | Tránh sửa thủ công dữ liệu đã được render trên cluster |
-| Secret reference | Tên Secret/ExternalSecret và quyền truy cập theo môi trường | **Không commit** plaintext credential vào overlay |
-| PDB, topology, NetworkPolicy | Tham số theo khả dụng và ranh giới mạng | Staging/prod cần đủ replica và kiểm thử luồng mạng thực |
-| StorageClass, PVC, node affinity | Overlay khi hạ tầng khác nhau | Không ghim `volumeHandle`/node name từ một cluster sang cluster khác |
+| `replicas`, HPA min/max | Overlay based on traffic and SLO | Do not set production replicas so low that PDB blocks node drains |
+| CPU/memory requests/limits | Overlay when node capacities differ | Maintain a verifiable baseline and avoid conflicting patches |
+| Image revision | Pin digest or release ID per target/overlay | Using the `latest` tag loses determinism of what is running and breaks rollback |
+| Hostname, Ingress/Gateway routes | Each environment has an explicit FQDN/LB | Do not put production hostnames in dev/test |
+| Non-secret ConfigMap | Shared structure in base, differing values in overlay | Avoid manually editing rendered data on the cluster |
+| Secret reference | Secret/ExternalSecret name and access per environment | **Never commit** plaintext credentials into overlays |
+| PDB, topology, NetworkPolicy | Parameters per availability and network boundaries | Staging/prod need sufficient replicas and real network flow testing |
+| StorageClass, PVC, node affinity | Overlay when underlying infrastructure differs | Do not pin a `volumeHandle` or node name from one cluster to another |
 
-Không phải môi trường nào cũng khác **mọi trường**. Các khác biệt phải có lý do: quy mô, endpoint, isolation, security hoặc cấp phát tài nguyên. Một overlay chứa gần như toàn bộ YAML gốc được copy lại nhiều lần là dấu hiệu mất lợi ích của cơ chế base/patch.
+Not every environment differs in **every field**. Differences must have a clear reason: scale, endpoints, isolation, security, or resource allocation. An overlay containing nearly the entire original YAML copied repeatedly indicates that the benefits of base/patch are being lost.
 
-## 6. Đặt chủ sở hữu bằng metadata, CODEOWNERS và quyền thực thi
+## 6. Establishing Ownership via Metadata, CODEOWNERS, and Execution Permissions
 
-Cần có **ít nhất ba lớp ownership nhất quán nhưng độc lập**:
+You need **at least three consistent yet independent layers of ownership**:
 
-1. **Metadata trên object:** giúp tìm/nhóm tài nguyên khi xử lý sự cố và tính chi phí.
-2. **Quyền review/merge trong repository:** quy định ai được sửa desired state và ai phê duyệt thay đổi quan trọng.
-3. **Quyền triển khai/thao tác trong cluster:** RBAC, service account của pipeline/GitOps, policy admission và giới hạn namespace.
+1. **Metadata on objects:** helps locate and group resources during incident response and cost allocation.
+2. **Review/merge permissions in the repository:** governs who can edit desired state and who approves critical changes.
+3. **Deployment/operational permissions in the cluster:** RBAC, pipeline/GitOps service accounts, admission policies, and namespace boundaries.
 
-### Nhãn chuẩn và nhãn tổ chức
+### Standard Labels and Organizational Labels
 
-Kubernetes khuyến nghị bộ nhãn chung `app.kubernetes.io/*`:
+Kubernetes recommends the common `app.kubernetes.io/*` label set:
 
-| Nhãn | Ý nghĩa điển hình |
+| Label | Typical Meaning |
 | --- | --- |
-| `app.kubernetes.io/name` | Tên ứng dụng, ví dụ `checkout` |
-| `app.kubernetes.io/instance` | Danh tính một lần cài đặt/release cụ thể khi cần phân biệt nhiều instance |
-| `app.kubernetes.io/component` | Thành phần như `api`, `worker`, `database` |
-| `app.kubernetes.io/part-of` | Hệ thống lớn hơn, ví dụ `commerce` |
-| `app.kubernetes.io/version` | Phiên bản ứng dụng để quan sát; không thay thế digest image |
-| `app.kubernetes.io/managed-by` | Công cụ quản lý, ví dụ Helm hoặc GitOps controller tùy cơ chế triển khai |
-| `platform.example.com/owner` | **Nhãn tùy chỉnh**, ánh xạ nhóm trực vận hành; chỉ dùng prefix tên miền thuộc quyền quản lý của tổ chức |
+| `app.kubernetes.io/name` | Application name, e.g., `checkout` |
+| `app.kubernetes.io/instance` | Identity of a specific installation/release when distinguishing multiple instances |
+| `app.kubernetes.io/component` | Component role such as `api`, `worker`, `database` |
+| `app.kubernetes.io/part-of` | Larger system name, e.g., `commerce` |
+| `app.kubernetes.io/version` | Application version for observability; does not replace image digest |
+| `app.kubernetes.io/managed-by` | Management tool, e.g., Helm or a GitOps controller depending on deployment mechanism |
+| `platform.example.com/owner` | **Custom label** mapping the on-call operations team; only use domain prefixes owned by the organization |
 
-Nhãn owner là **thông tin mô tả**, không phải cơ chế cấp quyền. Giá trị của nhãn có thể do người có quyền sửa object thay đổi; không dùng nó làm hàng rào authorization thay RBAC. Cũng không giả định nhãn `app.kubernetes.io/managed-by` chứng minh GitOps đang là owner: cần kiểm tra controller và công cụ thực tế. Nếu muốn lưu đường runbook, pager hoặc ID cost center dài, cân nhắc annotation do tổ chức định nghĩa với quy tắc bảo mật phù hợp; tránh đưa thông tin cá nhân/secret vào label hay annotation.
+An owner label is **descriptive metadata**, not an authorization mechanism. Label values can be modified by anyone permitted to edit the object; do not use them as an authorization boundary in place of RBAC. Likewise, do not assume `app.kubernetes.io/managed-by` proves GitOps is currently the owner: inspect the actual controller and tooling. If you want to store long runbook URLs, pager links, or cost center IDs, consider organization-defined annotations with appropriate security rules; avoid placing personal data or secrets in labels or annotations.
 
-Ví dụ tìm nhanh những Deployment có owner đã thống nhất:
+Example for quickly finding Deployments with an agreed owner:
 
 ```bash
 kubectl get deployments -A -l platform.example.com/owner=team-checkout
@@ -299,11 +299,11 @@ kubectl -n checkout-prod get pods \
 kubectl -n checkout-prod get svc -l app.kubernetes.io/name=checkout
 ```
 
-Nếu một object không có nhãn owner, đó là tín hiệu cần điều tra **nguồn quản lý**; không được tự xóa object chỉ vì nhãn thiếu. Các hệ thống third-party có nhãn khác; cần ánh xạ chủ sở hữu theo tài liệu của nền tảng.
+If an object lacks an owner label, treat that as a signal to investigate its **management source**; never delete an object merely because a label is missing. Third-party systems use different labels; map owners according to platform documentation.
 
-### CODEOWNERS và review đường dẫn
+### CODEOWNERS and Path Reviews
 
-Ví dụ `.github/CODEOWNERS` minh họa (tên team phải tồn tại và có quyền phù hợp trong nền tảng Git thực):
+Illustrative `.github/CODEOWNERS` example (team names must exist and have appropriate permissions in your actual Git platform):
 
 ```text
 /k8s/apps/checkout/              @org/team-checkout
@@ -312,52 +312,52 @@ Ví dụ `.github/CODEOWNERS` minh họa (tên team phải tồn tại và có q
 /k8s/clusters/prod-cluster/      @org/platform @org/sre
 ```
 
-CODEOWNERS chỉ hiệu quả khi cấu hình **branch protection/required review** được bật và người/nhóm có quyền review. Nó không ngăn ai đó có quyền cluster-admin dùng `kubectl edit` ngoài Git. Với thay đổi cross-team (ví dụ `checkout` đổi route qua Gateway dùng chung), cần review của cả owner ứng dụng lẫn platform/network, kể cả khi file thay đổi nằm dưới thư mục một team.
+CODEOWNERS is only effective when **branch protection/required reviews** are enabled and teams/users have review permissions. It does not stop someone with `cluster-admin` privileges from running `kubectl edit` outside Git. For cross-team changes (for example, `checkout` modifying a route on a shared Gateway), reviews are needed from both the application owner and platform/network owners, even if the changed file resides under a single team's directory.
 
-Nên gắn một entry trong service catalog (hoặc hồ sơ dịch vụ) với `app`, Git path, môi trường, SLO, on-call, dependency, release pipeline và tài liệu rollback. Đây là hợp đồng vận hành giúp sự cố `Service không có endpoint` được chuyển đúng team trong thời gian ngắn.
+Link a service catalog (or service registry) entry to `app`, Git path, environments, SLOs, on-call rotation, dependencies, release pipeline, and rollback documentation. This operational contract ensures incidents such as `Service has no endpoints` are routed to the right team quickly.
 
-## 7. Ownership của namespace, cluster-scoped resource và thứ tự phụ thuộc
+## 7. Ownership of Namespaces, Cluster-Scoped Resources, and Dependency Order
 
-Namespace là ranh giới đặt tên và phân quyền trong Kubernetes, **không đồng nghĩa cách ly bảo mật tuyệt đối**. Hai namespace cùng cluster vẫn có thể chia sẻ node, control plane và một số đường mạng; NetworkPolicy phụ thuộc CNI và policy thực tế. Khi production yêu cầu isolation mạnh, có thể cần cluster/account riêng bên cạnh namespace, IAM, policy network và quota.
+A Namespace is a naming and authorization boundary in Kubernetes, **not absolute security isolation**. Two namespaces in the same cluster may still share nodes, the control plane, and certain network paths; NetworkPolicy enforcement depends on the CNI and actual policies. When production demands strong isolation, separate clusters or accounts may be needed alongside namespaces, IAM, network policies, and quotas.
 
-### Tài nguyên thuộc phạm vi namespace và toàn cluster
+### Namespaced vs. Cluster-Scoped Resources
 
-| Nhóm | Ví dụ | Quy tắc ownership |
+| Group | Examples | Ownership Rules |
 | --- | --- | --- |
-| Namespaced workload | Deployment, Service, ConfigMap, Secret, RoleBinding, NetworkPolicy, PVC | Team ứng dụng trong namespace được phân quyền, với review bắt buộc tùy mức rủi ro |
-| Cluster-scoped foundation | Namespace, Node, StorageClass, ClusterRole/Binding, CRD | Platform/security phải quản lý hoặc đồng duyệt vì ảnh hưởng nhiều namespace |
-| Cross-namespace routing | Gateway, HTTPRoute, ReferenceGrant trong Gateway API khi dùng | Chia rõ owner route và owner listener; chỉ cho phép tham chiếu theo policy |
-| Shared operator | cert-manager, external-secrets, policy engine và CRD | Platform quản lý vòng đời operator; team ứng dụng quản lý CR riêng theo hợp đồng |
+| Namespaced workload | Deployment, Service, ConfigMap, Secret, RoleBinding, NetworkPolicy, PVC | Application team within an authorized namespace, with required reviews based on risk level |
+| Cluster-scoped foundation | Namespace, Node, StorageClass, ClusterRole/Binding, CRD | Platform/security must manage or co-approve because changes affect multiple namespaces |
+| Cross-namespace routing | Gateway, HTTPRoute, ReferenceGrant in Gateway API when used | Clearly separate route owner and listener owner; allow references only per policy |
+| Shared operator | cert-manager, external-secrets, policy engines, and CRDs | Platform manages operator lifecycle; application teams manage their own CRs per contract |
 
-Ví dụ các bước phụ thuộc:
+Example dependency steps:
 
 ```mermaid
 flowchart LR
-    A[Platform: namespace, RBAC và policy] --> D[Application: Deployment và Service]
-    B[Platform: CRD, operator và webhook] --> E[Application: custom resources]
+    A[Platform: namespace, RBAC, and policies] --> D[Application: Deployment and Service]
+    B[Platform: CRD, operator, and webhook] --> E[Application: custom resources]
     C[Platform: CNI, CSI, Gateway] --> D
-    D --> F[Ingress hoặc HTTPRoute và Service discovery]
+    D --> F[Ingress or HTTPRoute and Service discovery]
     E --> F
-    F --> G[Kiểm tra readiness, endpoint và SLO]
+    F --> G[Verify readiness, endpoints, and SLOs]
 ```
 
-Nếu GitOps tạo custom resource trước khi CRD hoặc webhook tồn tại, reconciliation có thể thất bại. Nếu PVC xuất hiện trước khi CSI/StorageClass hoạt động, Pod có thể Pending. Vì vậy tổ chức thư mục cần đi kèm **thứ tự triển khai và health dependency**, không chỉ đặt tên đẹp. Flux Kustomization có cơ chế `dependsOn`; Argo CD có thể tổ chức Applications, sync waves/phases theo khả năng phù hợp. Đừng tùy tiện dựa vào thứ tự alphabet của file YAML làm cơ chế điều phối duy nhất.
+If GitOps creates a custom resource before the CRD or webhook exists, reconciliation may fail. If a PVC appears before CSI/StorageClass is operational, Pods may remain Pending. Therefore, directory organization must be paired with **deployment ordering and health dependencies**, not just neat naming. Flux Kustomizations have `dependsOn`; Argo CD can organize Applications, sync waves, and phases as appropriate. Do not rely solely on alphabetical ordering of YAML files as your orchestration mechanism.
 
-### Tránh hai nguồn cùng ghi một object
+### Avoiding Two Sources Writing the Same Object
 
-Khi Helm, Kustomize, GitOps và thao tác tay cùng cố ghi một Deployment, field ownership và quá trình reconcile có thể xung đột. Xác định rõ một **nguồn chuẩn cho mỗi object** và một quy trình chuyển giao ownership. Đối với server-side apply, `managedFields` và field manager giúp xác định bên đang quản lý các trường, nhưng điều đó không thay cho chính sách đội nào có quyền ra quyết định.
+When Helm, Kustomize, GitOps, and manual operations attempt to write to the same Deployment, field ownership and reconciliation can conflict. Define one **authoritative source per object** and a clear ownership handover process. With server-side apply, `managedFields` and the field manager help identify which actor manages which fields, but they do not replace policy defining which team holds decision-making authority.
 
-## 8. Quản lý ConfigMap, Secret và phụ thuộc ngoài cluster
+## 8. Managing ConfigMaps, Secrets, and Out-of-Cluster Dependencies
 
-Một repository manifest tốt **không lưu credential thuần văn bản** để tiện copy giữa môi trường. Manifest có thể tham chiếu tên Secret, nhưng dữ liệu Secret cần đến từ hệ thống quản lý bí mật hoặc công cụ mã hóa được tổ chức phê duyệt. Kubernetes `Secret` base64 **không phải mã hóa**; commit `data:` base64 vào Git công khai vẫn làm lộ nội dung.
+A well-organized manifest repository **never stores plaintext credentials** for convenient copying between environments. Manifests may reference a Secret name, but Secret data should originate from a secret management system or organization-approved encryption tool. Kubernetes `Secret` base64 **is not encryption**; committing base64 `data:` to public Git still exposes the contents.
 
-Các hướng phổ biến:
+Common approaches:
 
-- **External Secret integration:** Secret được đồng bộ từ secret manager theo identity riêng mỗi môi trường, có kiểm soát quyền và rotation.
-- **Encrypted manifests:** SOPS, Sealed Secrets hoặc cơ chế được phê duyệt; quyền giải mã và khóa phải tách biệt, không commit private key cùng encrypted data.
-- **Runtime identity thay vì static credential:** ServiceAccount và workload identity/OIDC để truy cập phụ thuộc, giảm mật khẩu dài hạn trong file.
+- **External Secret integration:** Secrets are synced from a secret manager using an environment-specific identity with access controls and rotation.
+- **Encrypted manifests:** SOPS, Sealed Secrets, or an approved mechanism; decryption permissions and keys must be separated—never commit private keys alongside encrypted data.
+- **Runtime identity instead of static credentials:** ServiceAccounts and workload identity/OIDC to access dependencies, reducing long-lived passwords in files.
 
-Ví dụ Deployment tham chiếu một Secret **đã được tạo trong đúng namespace**:
+Example of a Deployment referencing a Secret **already created in the same namespace**:
 
 ```yaml
 env:
@@ -368,26 +368,26 @@ env:
         key: password
 ```
 
-Đây là **đoạn con** trong `containers[]`, không phải manifest độc lập. Nếu Secret `checkout-db` chưa tồn tại hoặc không có key `password`, container có thể không khởi động như dự kiến; kiểm tra Pod events thay vì tạo password tạm trong ConfigMap. Secret name có thể giống nhau giữa các namespace, nhưng giá trị, quyền, backend và rotation phải khác theo môi trường.
+This is a **snippet** inside `containers[]`, not a standalone manifest. If the `checkout-db` Secret does not exist yet or lacks the `password` key, the container may fail to start as expected; inspect Pod events instead of putting a temporary password into a ConfigMap. Secret names can be identical across namespaces, but their values, permissions, backends, and rotation must differ by environment.
 
-### ConfigMap không nhất thiết là dữ liệu vô hại
+### ConfigMaps Are Not Necessarily Harmless Data
 
-ConfigMap có thể chứa endpoint production hoặc tên bucket thật. Đưa ConfigMap production nguyên trạng sang dev có thể khiến ứng dụng thử tác động hệ thống ngoài ý muốn. Cần kiểm tra FQDN, URL, region, queue topic, bucket, feature flag và webhook callback. Quy tắc tốt: **base giữ cấu trúc hợp đồng cấu hình, overlay/secret integration chọn giá trị đúng environment** và CI có kiểm tra cấm endpoint production ở môi trường thử.
+A ConfigMap can hold production endpoints or real bucket names. Copying a production ConfigMap verbatim to dev can cause test applications to affect unintended external systems. Check FQDNs, URLs, regions, queue topics, buckets, feature flags, and webhook callbacks. A good rule: **the base keeps the configuration contract structure, overlays/secret integrations select environment-appropriate values**, and CI validates that production endpoints are disallowed in non-prod environments.
 
-## 9. Kustomize, Helm và GitOps: phân biệt trách nhiệm công cụ
+## 9. Kustomize, Helm, and GitOps: Separating Tool Responsibilities
 
-| Công cụ/cơ chế | Vai trò chính | Điều cần tránh |
+| Tool / Mechanism | Primary Role | What to Avoid |
 | --- | --- | --- |
-| **Kustomize** | Tổng hợp resources, patches, images, namespace từ base/overlays | Overlay chồng quá nhiều patch hoặc dùng selector không ổn định |
-| **Helm** | Đóng gói chart, template cấu hình và phát hành qua values | Copy nhiều chart giống nhau, hard-code Secret trong values, thiếu version pin |
-| **Argo CD/Flux** | Theo dõi Git/OCI/Helm và reconcile trạng thái mong muốn trên cluster | Cho nhiều Application/Kustomization cùng sở hữu resource hoặc bật prune thiếu guardrail |
-| **CI/CD** | Build image, kiểm tra manifest, đề nghị/promotion phiên bản, ghi nhận kết quả | Lẫn quyền deploy dev/prod, apply bản chưa review, sinh cấu hình không thể tái tạo |
+| **Kustomize** | Composes resources, patches, images, and namespaces from base/overlays | Overlays stacking too many patches or using unstable selectors |
+| **Helm** | Packages charts, templates configurations, and manages releases via values | Copying identical charts, hardcoding Secrets in values, omitting version pins |
+| **Argo CD / Flux** | Watches Git/OCI/Helm and reconciles desired state onto the cluster | Letting multiple Applications/Kustomizations own the same resource or enabling prune without guardrails |
+| **CI/CD** | Builds images, validates manifests, proposes/promotes versions, records results | Mixing dev/prod deploy permissions, applying unreviewed builds, generating non-reproducible configs |
 
-Helm và Kustomize là **hai cách sinh manifest**; GitOps là **cách vận hành reconcile**. Có thể dùng Helm chart với các `values-dev.yaml`/`values-prod.yaml`, hoặc dùng Kustomize overlays, hoặc một kết hợp đã được thiết kế có chủ đích. Không cần bọc nhiều lớp chỉ vì các công cụ đều phổ biến. Điều quan trọng là **đầu ra render có thể kiểm tra, nhất quán và truy ngược được từ Git revision**.
+Helm and Kustomize are **two ways to generate manifests**; GitOps is **a way to operate reconciliation**. You can use a Helm chart with `values-dev.yaml`/`values-prod.yaml`, Kustomize overlays, or an intentionally designed combination. There is no need to wrap multiple layers just because all tools are popular. What matters is that **rendered output is inspectable, consistent, and traceable to a Git revision**.
 
-### Helm theo môi trường, nếu tổ chức chọn Helm
+### Helm by Environment, If Your Organization Chooses Helm
 
-Một layout thay thế có thể là:
+An alternative layout could be:
 
 ```text
 charts/checkout/
@@ -401,175 +401,175 @@ environments/
 ```
 
 ```bash
-# Kiểm tra chart và render trước khi phát hành.
+# Lint the chart and render before releasing.
 helm lint charts/checkout
 helm template checkout charts/checkout \
   --namespace checkout-prod \
   -f environments/prod/checkout-values.yaml
 ```
 
-File values từng môi trường chỉ nên chứa **giá trị không bí mật và tham chiếu tới Secret**, trừ khi dữ liệu đã được mã hóa/quản lý an toàn trong pipeline. Giữ chart version, application image digest và values revision có thể truy ra trong báo cáo phát hành; `helm template` thành công chưa đảm bảo schema/API server đích chấp nhận object hoặc webhook sẵn sàng.
+Per-environment values files should contain only **non-secret values and references to Secrets**, unless data is encrypted/securely managed in the pipeline. Keep chart version, application image digest, and values revision traceable in release reports; `helm template` succeeding does not guarantee the target schema/API server will accept the objects or that webhooks are ready.
 
-### GitOps và `prune` cần quyền sở hữu rất rõ
+### GitOps and `prune` Require Very Clear Ownership
 
-GitOps reconciler có thể tự khôi phục drift, nhưng đồng thời có thể **xóa resource đã biến mất khỏi source** nếu tính năng prune/delete được bật. Di chuyển manifest từ thư mục này sang thư mục khác trong một PR có thể bị hiểu là *xóa ở ứng dụng cũ và tạo mới ở ứng dụng mới* nếu identity thay đổi hoặc scope ownership bị tách. Với PVC, Namespace, CRD và tài nguyên có dữ liệu, phải xem kỹ retention/finalizer/prune policy và chiến lược migration.
+A GitOps reconciler can automatically recover drift, but it can also **delete resources that disappear from the source** if prune/delete is enabled. Moving a manifest from one directory to another in a single PR may be interpreted as *deleting from the old application and recreating in the new application* if identity changes or ownership scope is split. For PVCs, Namespaces, CRDs, and stateful resources, carefully review retention/finalizer/prune policies and migration strategies.
 
-Không đặt cùng một object `apps/v1 Deployment/checkout` trong cùng namespace dưới cả hai GitOps Applications: hai reconciler có thể liên tục ghi đè replica, image hay annotation của nhau. Quản lý chuyển giao bằng kế hoạch tuần tự, bằng chứng diff và chính sách xóa rõ ràng.
+Never place the same `apps/v1 Deployment/checkout` object in the same namespace under two GitOps Applications: the two reconcilers may continuously overwrite each other's replicas, images, or annotations. Manage handovers with a sequential plan, diff evidence, and explicit deletion policies.
 
-## 10. Kiểm tra manifest từ local đến API server
+## 10. Validating Manifests from Local to API Server
 
-Tổ chức file hiệu quả khi đội ngũ có thể **xác minh tự động** từ commit trước khi trạng thái cluster thay đổi. Nên có nhiều cổng kiểm tra với mục tiêu khác nhau:
+File organization is effective when the team can **automatically verify** from a commit before cluster state changes. Multiple validation gates with distinct goals should be in place:
 
-| Cổng | Mục đích | Ví dụ |
+| Gate | Purpose | Example |
 | --- | --- | --- |
-| YAML parse/schema | Phát hiện cú pháp, sai kiểu field, lỗi indentation | YAML parser, kubeconform với schema đúng phiên bản |
-| Render | Đảm bảo Kustomize/Helm sinh đúng tài nguyên, namespace, image và replica | `kubectl kustomize` hoặc `helm template` |
-| Policy/ownership | Chặn privileged Pod, `latest` tag, thiếu resource requests, thiếu owner hoặc production endpoint | Admission/policy-as-code, OPA/Conftest hoặc công cụ tương đương |
-| API dry-run | Kiểm tra API server đích, schema/admission trong điều kiện phù hợp | `kubectl apply --dry-run=server -k ...` |
-| Diff | Thấy những field sẽ thay đổi hoặc đối tượng bị xóa trước khi chấp nhận | `kubectl diff -k ...`, GitOps diff |
-| Smoke test | Đo kết quả triển khai: Pod Ready, Service endpoints, request và lỗi | `kubectl rollout status`, EndpointSlice và kiểm thử nghiệp vụ |
+| YAML parse / schema | Catch syntax, wrong field types, indentation errors | YAML parser, kubeconform with matching version schema |
+| Render | Ensure Kustomize/Helm produces expected resources, namespaces, images, and replicas | `kubectl kustomize` or `helm template` |
+| Policy / ownership | Block privileged Pods, `latest` tags, missing resource requests, missing owners, or production endpoints | Admission / policy-as-code, OPA/Conftest or equivalent tools |
+| API dry-run | Validate against target API server, schema/admission under appropriate conditions | `kubectl apply --dry-run=server -k ...` |
+| Diff | Show fields to be modified or objects to be deleted before acceptance | `kubectl diff -k ...`, GitOps diff |
+| Smoke test | Measure deployment outcome: Pod Ready, Service endpoints, requests, and errors | `kubectl rollout status`, EndpointSlice, and functional tests |
 
-Ví dụ chuỗi **chỉ đọc hoặc dry-run** từ máy đã có kubeconfig, khi đã xác định context là cụm dev:
+Example of a **read-only or dry-run** sequence from a machine with kubeconfig, once the dev cluster context is confirmed:
 
 ```bash
 kubectl config get-contexts
 kubectl --context dev-cluster get namespace checkout-dev
 
-# Render manifest từ overlay dev; không gọi API server.
+# Render manifests from the dev overlay; does not call the API server.
 kubectl kustomize k8s/apps/checkout/overlays/dev
 
-# Server-side dry-run: gửi yêu cầu kiểm tra tới API server dev.
+# Server-side dry-run: sends validation request to the dev API server.
 kubectl --context dev-cluster apply --dry-run=server \
   -k k8s/apps/checkout/overlays/dev
 
-# Diff giữa manifest đích và trạng thái cluster dev.
+# Diff between target manifests and dev cluster state.
 kubectl --context dev-cluster diff \
   -k k8s/apps/checkout/overlays/dev
 ```
 
-**Các lệnh trên là ví dụ**, không tự chạy trên môi trường thực. `kubectl diff` thường trả exit code `1` khi có khác biệt, khác với thất bại kết nối/validation. Server-side dry-run vẫn truy cập API và admission nên cần RBAC; môi trường phải cấu hình webhook phù hợp với dry-run. Dry-run trên **cluster dev hiện tại không chứng minh** object tương thích với phiên bản Kubernetes đích khác. Các custom resource cần CRD/schema và webhook tương ứng trong môi trường kiểm thử.
+**The commands above are examples**—do not run them blindly against a real environment. `kubectl diff` typically returns exit code `1` when differences exist, which differs from connection or validation failures. Server-side dry-run still accesses the API and admission webhooks, so it requires RBAC; the environment must configure webhooks appropriately for dry-run. Running dry-run on the **current dev cluster does not prove** compatibility with a different target Kubernetes version. Custom resources require corresponding CRDs/schemas and webhooks in the test environment.
 
-Khi triển khai bằng GitOps, ưu tiên kiểm tra và merge Pull Request rồi để reconciler đồng bộ. Tránh chạy `kubectl apply -k` thủ công đồng thời trên các resource do reconciler quản lý, trừ quy trình khẩn cấp được chấp thuận và có bước cập nhật Git sau đó.
+When deploying via GitOps, prefer validating and merging Pull Requests and letting the reconciler sync. Avoid running manual `kubectl apply -k` concurrently on resources managed by a reconciler, except during an approved emergency procedure followed by updating Git.
 
-### Những kiểm tra nên chạy tự động trong CI
+### Automated Checks to Run in CI
 
-1. Bảo đảm mọi overlay render được, không có duplicate object cùng GVK/namespace/name trong một target.
-2. Kiểm tra nhãn và annotation bắt buộc, owner mapping có tồn tại, image pin/release provenance hợp lệ.
-3. Kiểm tra namespace/cluster destination theo allowlist và hạn chế quyền GitOps service account.
-4. So sánh diff nhạy cảm: RBAC, NetworkPolicy, PVC/PV, Service selector, PDB, Ingress/Gateway và CRD/webhook cần review theo nhóm tương ứng.
-5. Chặn Secret plaintext, URL production trong non-prod, quyền rộng (`cluster-admin`) ngoài trường hợp được chấp thuận và drift không có nguồn chuẩn.
-6. Khi release tới production, xác minh health/rollout/endpoint và có phương án rollback dựa trên bản image/config đã kiểm thử.
+1. Ensure every overlay renders cleanly, with no duplicate objects sharing the same GVK/namespace/name in a target.
+2. Check required labels and annotations, verify owner mappings exist, and validate image pinning/release provenance.
+3. Validate namespace/cluster destinations against an allowlist and restrict GitOps service account permissions.
+4. Inspect sensitive diffs: RBAC, NetworkPolicy, PVC/PV, Service selectors, PDB, Ingress/Gateway, and CRDs/webhooks require review from the corresponding teams.
+5. Block plaintext Secrets, production URLs in non-prod, overly broad permissions (`cluster-admin`) outside approved exceptions, and drift lacking an authoritative source.
+6. When releasing to production, verify health/rollout/endpoints and have a rollback plan based on tested image/config revisions.
 
-## 11. Promotion theo môi trường mà không tạo configuration drift
+## 11. Promoting Across Environments Without Creating Configuration Drift
 
-Một chiến lược tốt không đồng nhất **dev và prod** tuyệt đối: chúng có thể khác replica, quota hoặc domain. Nhưng chúng cần dùng **cùng contract ứng dụng và cùng artifact build** khi một release được promote. Ví dụ:
+A good strategy does not make **dev and prod** completely identical: they can differ in replicas, quotas, or domains. However, they must use the **same application contract and the same build artifact** when a release is promoted. For example:
 
 ```mermaid
 flowchart LR
-    A[Build một image và ghi digest] --> B[PR cập nhật overlay dev]
+    A[Build one image and record digest] --> B[PR updates dev overlay]
     B --> C[Test deploy, DNS, Service, readiness]
-    C --> D[PR cập nhật overlay staging cùng digest]
-    D --> E[Integration và load/security test]
-    E --> F[Phê duyệt overlay prod cùng digest]
-    F --> G[Canary/rollout và quan sát SLO]
-    G --> H[Đóng release, lưu manifest revision]
+    C --> D[PR updates staging overlay with same digest]
+    D --> E[Integration and load/security tests]
+    E --> F[Approve prod overlay with same digest]
+    F --> G[Canary/rollout and observe SLOs]
+    G --> H[Close release, archive manifest revision]
 ```
 
-Một đợt release cần ghi nhận tối thiểu Git commit/config revision, image digest, chart version nếu dùng Helm, namespace/cluster đích, người duyệt và kết quả kiểm thử. Khi rollback, quay lại **revision/config cụ thể đã biết tốt**, không đoán rằng thay tag `v1.4.2` thành `latest` sẽ khôi phục được trạng thái trước đó.
+A release record should capture at minimum the Git commit/config revision, image digest, chart version if using Helm, target namespace/cluster, approver, and test results. During rollback, revert to a **specific known-good revision/config**—do not guess that changing tag `v1.4.2` to `latest` will restore the previous state.
 
-Với workload có dữ liệu, rollback image/config không nhất thiết rollback schema database. Migration cần kế hoạch tương thích ngược hoặc rollout hai bước. Với Service/selector và NetworkPolicy, phải đảm bảo các Pod cũ/mới tiếp tục có đường traffic hợp lệ trong giai đoạn chuyển đổi.
+For stateful workloads, rolling back image/config does not necessarily roll back database schemas. Migrations require backward-compatible plans or two-step rollouts. For Services/selectors and NetworkPolicies, ensure both old and new Pods maintain valid traffic paths during transitions.
 
-## 12. Tình huống thực hành
+## 12. Practical Scenarios
 
-### Tình huống A — Service không có EndpointSlice sau đổi nhãn
+### Scenario A — Service Has No EndpointSlice After a Label Change
 
-**Bối cảnh:** Team checkout sửa `app.kubernetes.io/component: api` thành `web` trong Pod template overlay dev nhưng Service vẫn chọn `component: api`. Pod mới Ready, Service vẫn tồn tại, nhưng không có endpoint Ready.
+**Context:** The checkout team changed `app.kubernetes.io/component: api` to `web` in the dev overlay's Pod template, while the Service still selects `component: api`. New Pods are Ready and the Service still exists, but there are no Ready endpoints.
 
-**Phân tích:** Selector của Service và nhãn của Pod không khớp. Việc patch riêng một phần manifest đã phá hợp đồng giữa Deployment và Service; Kubernetes không tự suy đoán Pod cần được chọn.
+**Analysis:** The Service selector and Pod labels do not match. Patching only one part of the manifests broke the contract between Deployment and Service; Kubernetes does not guess which Pods should be selected.
 
-**Xử lý:** Render overlay, so sánh `spec.selector` của Service với `spec.template.metadata.labels` và các Pod hiện tại; sửa nguồn cấu hình theo cùng PR, kiểm tra EndpointSlice và request qua Service. Nếu đổi Deployment selector, lưu ý selector immutable và cần kế hoạch migration, không chỉ `kubectl apply` một patch.
+**Resolution:** Render the overlay and compare Service `spec.selector` with `spec.template.metadata.labels` and current Pods; fix the configuration source in the same PR, verify EndpointSlice and requests through the Service. If changing a Deployment selector, remember selectors are immutable and require a migration plan, not merely a patched `kubectl apply`.
 
-### Tình huống B — Dev kết nối nhầm database production
+### Scenario B — Dev Connects to the Production Database by Mistake
 
-**Bối cảnh:** Base chứa ConfigMap `DATABASE_HOST=postgres.prod.internal`; dev overlay chỉ đổi replica, image. Khi deploy, Pod dev sẵn sàng và bắt đầu ghi dữ liệu vào production.
+**Context:** The base contains ConfigMap `DATABASE_HOST=postgres.prod.internal`; the dev overlay only overrides replicas and image. Upon deployment, dev Pods become ready and start writing data to production.
 
-**Phân tích:** Environment đã bị trộn vào base. Namespace dev không ngăn một Pod có credential/mạng hợp lệ truy cập database production; tình huống này có nguy cơ gây thay đổi dữ liệu thật.
+**Analysis:** Environment-specific values leaked into the base. The dev namespace does not prevent a Pod with valid credentials and network reachability from accessing the production database; this scenario risks mutating real data.
 
-**Xử lý:** Dừng traffic/side effect theo quy trình sự cố, cô lập egress/IAM, đánh giá tác động và thay ConfigMap/Secret theo môi trường. Kiểm tra CI cấm endpoint production trong non-prod và kiểm thử quyền chỉ ghi vào DB thử. Không dùng việc Pod Ready làm bằng chứng rằng cấu hình đúng.
+**Resolution:** Stop traffic/side effects per incident procedure, isolate egress/IAM, assess impact, and split ConfigMaps/Secrets by environment. Add CI checks banning production endpoints in non-prod and test permissions so non-prod can only write to test DBs. Never treat Pod Ready as proof that configuration is correct.
 
-### Tình huống C — Hai nhóm cùng quản lý một ClusterRole
+### Scenario C — Two Teams Manage the Same ClusterRole
 
-**Bối cảnh:** Repository của `checkout` và `catalog` đều chứa manifest `ClusterRole/shared-reader`, với rule khác nhau. Hai pipeline GitOps có auto-sync nên resource thường xuyên bị ghi đè.
+**Context:** Both `checkout` and `catalog` repositories contain a `ClusterRole/shared-reader` manifest with different rules. Two GitOps pipelines with auto-sync enabled repeatedly overwrite the resource.
 
-**Phân tích:** Đây là **xung đột ownership** trên tài nguyên cluster-scoped. Nhãn owner hoặc đường dẫn repo không tạo ranh giới ghi độc quyền tại API server.
+**Analysis:** This is an **ownership conflict** on a cluster-scoped resource. Owner labels or repository paths do not create exclusive write boundaries at the API server.
 
-**Xử lý:** Chọn owner nền tảng cho ClusterRole dùng chung hoặc tách Role namespaced theo quyền thực tế. Chuyển giao bằng PR và thứ tự sync rõ ràng, xem audit/managedFields, kiểm tra RBAC least privilege. Không dùng quyền `cluster-admin` cho cả hai pipeline để “tránh lỗi”.
+**Resolution:** Assign a platform owner for the shared ClusterRole or split into namespaced Roles matching actual permissions. Hand over via PR and clear sync ordering, inspect audit logs/`managedFields`, and verify least-privilege RBAC. Never grant `cluster-admin` to both pipelines just to "avoid errors."
 
-### Tình huống D — Promotion production lấy nhầm image chưa kiểm thử
+### Scenario D — Production Promotion Pulls an Untested Image
 
-**Bối cảnh:** Dev sử dụng tag `v1.4.2`, staging đã được kiểm thử, nhưng production tự build lại image với cùng tag từ nhánh khác. Bản chạy production có digest khác staging, dù các manifest hiển thị cùng version.
+**Context:** Dev used tag `v1.4.2`, staging was tested, but production rebuilt the image with the same tag from a different branch. The running production build has a different digest than staging, even though manifests display the same version.
 
-**Phân tích:** Tên tag không chứng minh byte của artifact giống nhau; pipeline đã mất chuỗi bằng chứng *build once, promote many*. Rollback cũng khó vì registry có thể thay tag.
+**Analysis:** A tag name does not prove the artifact bytes are identical; the pipeline broke the *build once, promote many* chain of evidence. Rollback is also difficult because the registry tag can change.
 
-**Xử lý:** Ghi và pin image digest bất biến, đưa cùng digest qua các overlay bằng PR được duyệt, xác minh digest thực trên Pod sau rollout, lưu provenance và release record. Tách thay đổi quy mô môi trường khỏi thay đổi binary khi có thể.
+**Resolution:** Record and pin immutable image digests, promote the exact same digest across overlays via reviewed PRs, verify actual runtime digests on Pods post-rollout, and store provenance and release records. Separate environment scaling changes from binary changes where possible.
 
-### Tình huống E — GitOps xóa PVC khi dời ứng dụng sang repo mới
+### Scenario E — GitOps Deletes PVC When Moving Application to a New Repo
 
-**Bối cảnh:** Team chuyển StatefulSet và PVC manifest từ một Application GitOps cũ sang Application mới. Prune vẫn bật ở nơi cũ; resource biến mất khỏi source nên công cụ chuẩn bị xóa object, có thể ảnh hưởng dữ liệu tùy reclaim policy.
+**Context:** A team moves StatefulSet and PVC manifests from an old GitOps Application to a new Application. Prune remains enabled in the old location; the resources disappear from the old source, so the tool prepares to delete the objects, potentially affecting data depending on the reclaim policy.
 
-**Phân tích:** Thay đổi folder hoặc owner không chỉ là rename trên Git nếu các reconciler coi đó là thay đổi tập object được quản lý. Xóa PVC/PV có thể tạo tác động khó phục hồi hơn xóa một Deployment stateless.
+**Analysis:** Changing folders or owners is not just a Git rename if reconcilers treat it as a change to the managed object set. Deleting PVCs/PVs can have far less recoverable impact than deleting a stateless Deployment.
 
-**Xử lý:** Dừng kế hoạch chuyển giao, kiểm tra chính sách prune/delete và PV reclaim, backup dữ liệu, xác định bước giao quyền ownership rõ ràng rồi mới thực hiện. Kiểm tra diff của cả Application cũ và mới; không xóa finalizer hoặc ép DELETE PVC để hoàn thành migration nhanh.
+**Resolution:** Pause the handover plan, inspect prune/delete policies and PV reclaim policies, back up data, define explicit ownership transfer steps, and only then execute. Check diffs of both old and new Applications; never delete finalizers or force `DELETE` a PVC just to rush a migration.
 
-## 13. Checklist áp dụng trong dự án
+## 13. Project Implementation Checklist
 
-| Hạng mục | Tiêu chí đạt trước khi merge hoặc deploy |
+| Item | Acceptance Criteria Before Merge or Deploy |
 | --- | --- |
-| Nhận diện | Mỗi workload có app name, component, owner, namespace và môi trường đích rõ |
-| Source of truth | Mỗi object có một nguồn cấu hình được quản lý và một luồng deploy/reconcile chính |
-| Repository | Base dùng chung, khác biệt environment đặt đúng overlay/values; tài nguyên platform được tách theo owner |
-| Ownership | CODEOWNERS/required review, service catalog, runbook/on-call và người duyệt thay đổi nhạy cảm được định nghĩa |
-| IAM/RBAC | Quyền pipeline, team, ServiceAccount theo nguyên tắc tối thiểu; không dùng label owner làm authorization |
-| Namespace/cluster | Môi trường không dùng nhầm context, hostname, namespace; ranh giới production phù hợp mức rủi ro |
-| Config/Secret | Không có plaintext secret trong Git; URL, credential và secret backend đúng môi trường |
-| Render và schema | Kustomize/Helm render được, schema/CRD/admission tương thích với target, không có duplicate resource |
-| Diff | Đánh giá selector, PDB, routing, NetworkPolicy, quota, RBAC, PVC/CRD và những thay đổi có thể prune |
-| Rollout | Số Pod Ready, EndpointSlice, request thực tế và SLO đạt; image digest/revision truy ngược được |
-| Recovery | Rollback/config revision, backup dữ liệu, retention/finalizer và kế hoạch chuyển ownership được diễn tập |
+| Identification | Every workload has a clear app name, component, owner, namespace, and target environment |
+| Source of truth | Every object has one managed configuration source and one primary deploy/reconcile flow |
+| Repository | Shared configuration in base, environment differences in overlays/values; platform resources separated by owner |
+| Ownership | CODEOWNERS/required reviews, service catalog, runbooks/on-call, and sensitive-change approvers defined |
+| IAM/RBAC | Pipeline, team, and ServiceAccount permissions follow least privilege; owner labels are not used for authorization |
+| Namespace/cluster | Environments cannot use the wrong context, hostname, or namespace; production boundaries match risk level |
+| Config/Secret | No plaintext secrets in Git; URLs, credentials, and secret backends match the environment |
+| Render and schema | Kustomize/Helm renders cleanly, schema/CRD/admission are compatible with target, no duplicate resources |
+| Diff | Selectors, PDBs, routing, NetworkPolicies, quotas, RBAC, PVC/CRDs, and prune candidates reviewed |
+| Rollout | Pod Ready count, EndpointSlices, real requests, and SLOs pass; image digest/revision traceable |
+| Recovery | Rollback/config revision, data backups, retention/finalizers, and ownership transfer plans rehearsed |
 
-### Sai lầm thường gặp
+### Common Mistakes
 
-- **Tách ứng dụng chỉ bằng namespace:** các resource platform hoặc shared controller có scope toàn cluster và owner khác.
-- **Copy toàn bộ YAML từ dev sang prod:** dễ mang sai credential, endpoint, replica, storage hoặc security policy.
-- **Đưa nhãn môi trường vào selector bất biến mà không có kế hoạch:** có thể gây Deployment immutable-field error hoặc Service mất endpoint.
-- **Cho rằng CODEOWNERS là RBAC:** review trên Git không tự cấp/giới hạn quyền thao tác trong Kubernetes.
-- **Đưa Secret base64 vào Git:** base64 có thể giải mã trực tiếp, không phải bảo vệ bí mật.
-- **Để Helm, GitOps và kubectl sửa cùng một object:** dẫn tới drift, field conflict và sự cố khó truy vết.
-- **Bật prune mà chưa phân loại dữ liệu:** di chuyển file có thể kéo theo xóa PVC/Namespace hoặc tài nguyên dùng chung.
-- **Chỉ kiểm tra YAML parse:** vẫn có thể sai namespace, API removed, webhook, selector, image hoặc quyền runtime.
-- **Dùng image tag mutable để promotion:** staging và prod có thể chạy mã khác nhau dù ghi cùng tên tag.
+- **Separating applications by namespace alone:** platform resources or shared controllers have cluster scope and different owners.
+- **Copying full YAML from dev to prod:** easily carries over wrong credentials, endpoints, replicas, storage, or security policies.
+- **Putting environment labels into immutable selectors without a plan:** can cause Deployment immutable-field errors or make Services lose endpoints.
+- **Treating CODEOWNERS as RBAC:** Git reviews do not automatically grant or restrict operational permissions in Kubernetes.
+- **Committing base64 Secrets to Git:** base64 can be decoded directly and is not secret protection.
+- **Letting Helm, GitOps, and kubectl edit the same object:** leads to drift, field conflicts, and hard-to-trace incidents.
+- **Enabling prune without classifying stateful data:** moving files can trigger deletion of PVCs/Namespaces or shared resources.
+- **Checking YAML parse only:** still misses wrong namespaces, removed APIs, webhook rejections, selectors, images, or runtime permissions.
+- **Using mutable image tags for promotion:** staging and prod can run different code while showing the same tag name.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao phải phân biệt **ứng dụng**, **môi trường** và **owner** khi quản lý manifest? Namespace đã thể hiện đủ cả ba chiều chưa?
-2. Tài nguyên nào của `checkout` nên đặt trong `apps/checkout/base`, tài nguyên nào nên ở `platform`?
-3. Mục đích của Kustomize `base` và `overlays` là gì? Vì sao không nên copy Deployment YAML đầy đủ vào mỗi môi trường?
-4. Nếu Service selector không khớp Pod template, bạn sẽ nhìn resource và trường nào để tìm nguyên nhân?
-5. `platform.example.com/owner` và `CODEOWNERS` giải quyết hai vấn đề nào khác nhau? Chúng có thay RBAC được không?
-6. Vì sao `kubectl kustomize` thành công chưa đủ để đảm bảo deploy được trên Kubernetes API server đích?
-7. Khi chuyển một StatefulSet/PVC từ GitOps Application này sang Application khác, phải kiểm tra chính sách prune/retention gì?
-8. Thế nào là *build once, promote many* và tại sao image digest đáng tin cậy hơn tag mutable?
-9. Vì sao không được coi namespace dev là hàng rào tuyệt đối ngăn ứng dụng gọi tới database production?
-10. Nếu một operator cần CRD trước khi tạo custom resource, repository và luồng sync nên biểu diễn dependency đó như thế nào?
+1. Why must **application**, **environment**, and **owner** be distinguished when managing manifests? Does a Namespace alone fully express all three dimensions?
+2. Which resources of `checkout` belong in `apps/checkout/base`, and which belong in `platform`?
+3. What is the purpose of Kustomize `base` and `overlays`? Why should you avoid copying full Deployment YAML into each environment?
+4. If a Service selector does not match the Pod template, which resources and fields will you inspect to find the root cause?
+5. Which two different problems do `platform.example.com/owner` and `CODEOWNERS` solve? Can they replace RBAC?
+6. Why is `kubectl kustomize` succeeding not enough to guarantee deployment on the target Kubernetes API server?
+7. When migrating a StatefulSet/PVC from one GitOps Application to another, what prune/retention policies must be checked?
+8. What is *build once, promote many*, and why are image digests more reliable than mutable tags?
+9. Why should the `dev` namespace not be treated as an absolute barrier preventing an application from calling a production database?
+10. If an operator requires a CRD before creating custom resources, how should the repository and sync flow express that dependency?
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Kubernetes — Configuration Best Practices](https://kubernetes.io/docs/concepts/configuration/overview/): nguyên tắc cấu hình resource, metadata và quản lý manifest.
-- [Kubernetes — Recommended Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/): `app.kubernetes.io/*` và cách nhận diện workload.
-- [Kubernetes — Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/): `resources`, `namespace`, `images`, `replicas`, patches và render.
-- [Kubernetes — Declarative Management of Objects](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/): mô hình desired state, apply và kiểm soát thay đổi.
-- [Kubernetes — Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/): quản lý field ownership và xung đột khi apply.
-- [Kubernetes — Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/): phạm vi namespace và tài nguyên toàn cluster.
-- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): bảo mật Secret và giới hạn của base64.
-- [Argo CD — Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/): quản lý Applications/Projects và desired state theo GitOps.
-- [Flux — Kustomization](https://fluxcd.io/flux/components/kustomize/kustomizations/): reconciliation và phụ thuộc giữa các Kustomization.
+- [Kubernetes — Configuration Best Practices](https://kubernetes.io/docs/concepts/configuration/overview/): principles for resource configuration, metadata, and manifest management.
+- [Kubernetes — Recommended Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/): `app.kubernetes.io/*` and workload identification.
+- [Kubernetes — Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/): `resources`, `namespace`, `images`, `replicas`, patches, and rendering.
+- [Kubernetes — Declarative Management of Objects](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/): desired-state model, apply, and change control.
+- [Kubernetes — Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/): managing field ownership and conflicts during apply.
+- [Kubernetes — Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/): namespace scope and cluster-wide resources.
+- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): Secret security and limitations of base64.
+- [Argo CD — Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/): managing Applications/Projects and desired state via GitOps.
+- [Flux — Kustomization](https://fluxcd.io/flux/components/kustomize/kustomizations/): reconciliation and dependencies between Kustomizations.

@@ -1,285 +1,285 @@
-# Nhiều nhóm đồng thời thay đổi hệ thống và làm mất dấu nguyên nhân
+# Multiple Teams Changing the System Simultaneously and Losing Track of the Cause
 
-14:07 UTC. Một đợt lỗi API bắt đầu tăng ở luồng checkout. Nhóm ứng dụng vừa triển khai bản vá cho timeout; Platform đang thay đổi autoscaling policy; Network đang chuyển một phần traffic sang tuyến dự phòng; Database đang điều chỉnh connection pool để giảm saturation. Mỗi nhóm có một ticket riêng, một người điều phối riêng và một giả thuyết hợp lý. Các thay đổi được thực hiện trong cùng khoảng thời gian nhưng không xuất hiện trong một change register chung.
+14:07 UTC. A spike in API errors begins in the checkout flow. The application team just deployed a timeout patch; Platform is modifying the autoscaling policy; Network is shifting part of the traffic to a backup route; Database is tuning the connection pool to reduce saturation. Each team has its own ticket, its own coordinator, and a plausible hypothesis. The changes are executed within the same time window but do not appear in a shared change register.
 
-Mười phút sau, tỷ lệ lỗi tăng mạnh hơn. Một dashboard cho thấy CPU giảm, dashboard khác cho thấy connection wait tăng. Nhóm ứng dụng cho rằng bản vá chưa đủ; Platform cho rằng autoscaling chưa ổn định; Network nghi ngờ route mới; Database thấy connection pool có vẻ đã giảm tải. Một nhóm muốn rollback deployment, nhóm khác muốn tăng worker concurrency, còn Network đề xuất chuyển thêm traffic. Không ai chắc thay đổi nào đã hoàn tất ở thời điểm nào, một thao tác có chạy lại hay không, hoặc component nào đang ở trạng thái cấu hình nào.
+Ten minutes later, the error rate climbs sharply. One dashboard shows CPU dropping while another shows connection wait increasing. The application team thinks the patch was insufficient; Platform thinks autoscaling has not stabilized; Network suspects the new route; Database sees connection pool load appearing to decrease. One team wants to roll back the deployment, another wants to increase worker concurrency, and Network proposes shifting more traffic. Nobody is certain which change finished at what time, whether an operation was retried, or which configuration state each component is currently in.
 
-Khi nhiều nhóm cùng thay đổi một hệ thống, mỗi thay đổi làm thay đổi điều kiện mà các nhóm khác đang quan sát. Một thay đổi có thể che giấu, khuếch đại hoặc đảo ngược tác động của thay đổi khác. Nếu nhóm tiếp tục thay nhiều biến cùng lúc, timeline trở nên khó diễn giải, bằng chứng bị ghi đè và các giả thuyết không thể được kiểm tra có kiểm soát. Việc tìm nguyên nhân có thể kéo dài trong khi blast radius tiếp tục tăng.
+When multiple teams modify a system simultaneously, each change alters the conditions the other teams are observing. One change can mask, amplify, or reverse the effect of another. If teams keep changing multiple variables at once, the timeline becomes hard to interpret, evidence is overwritten, and hypotheses cannot be tested in a controlled manner. Finding the cause can drag on while the blast radius continues to expand.
 
-**Mục tiêu phối hợp là ổn định hệ thống, khôi phục khả năng quan sát và tái lập được mối liên hệ giữa thay đổi với kết quả.** Incident Commander (IC) điều phối ưu tiên và xử lý xung đột; domain owner phê duyệt trong phạm vi authority; mỗi change có một owner, scope, timestamp, pre-check, stop condition và verifier. Nhóm ghi nhận facts trước khi kết luận nhân quả, kiểm soát thay đổi mới và chỉ thử từng giả thuyết theo cách có thể quan sát và dừng an toàn.
+**The coordination goal is to stabilize the system, restore observability, and re-establish the link between changes and outcomes.** The Incident Commander (IC) coordinates priorities and resolves conflicts; domain owners approve within their authority; each change has an owner, scope, timestamp, pre-check, stop condition, and verifier. The team records facts before concluding causation, controls new changes, and tests one hypothesis at a time in a way that can be observed and safely stopped.
 
-Bài học thuộc chương **Tình huống phối hợp** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào tình huống nhiều nhóm thay đổi đồng thời, làm mất dấu nguyên nhân và khiến các quyết định ứng phó xung đột.
+This lesson belongs to the **Coordination Scenarios** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from detection, impact classification, and Incident Command organization through investigation, mitigation, and recovery verification; it also develops emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on scenarios where multiple teams make simultaneous changes, obscuring the cause and creating conflicting response decisions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện dấu hiệu nhiều change đang tác động cùng component, dependency hoặc blast radius.
-2. Phân biệt tương quan thời gian với quan hệ nhân quả.
-3. Kích hoạt cơ chế điều phối chung và change freeze phù hợp với incident.
-4. Thiết lập change register và một timeline có thể truy nguyên.
-5. Xác định owner, approver, implementer, checker và verifier cho từng thay đổi.
-6. Phân tích dependency, scope, thứ tự và tương tác giữa các change.
-7. Bảo toàn evidence trước khi rollback, restart, scale hoặc thay đổi cấu hình tiếp.
-8. Xây dựng và xếp hạng causal hypotheses dựa trên evidence.
-9. Kiểm tra từng giả thuyết bằng thay đổi nhỏ, có kiểm soát và tiêu chí dừng.
-10. Xử lý bất đồng giữa các workstream mà không tạo hai command owner.
-11. Truyền thông change state, decision, risk và next checkpoint nhất quán.
-12. Xác minh recovery qua technical, user/business và data integrity signals.
-13. Viết handoff, postmortem và action item để ngăn thay đổi thiếu phối hợp tái diễn.
-14. Tổ chức tabletop để luyện coordination khi nhiều nhóm cùng thao tác.
+1. Recognize signs that multiple changes are affecting the same component, dependency, or blast radius.
+2. Distinguish temporal correlation from causal relationships.
+3. Activate shared coordination mechanisms and an incident-appropriate change freeze.
+4. Establish a change register and a traceable timeline.
+5. Identify the owner, approver, implementer, checker, and verifier for each change.
+6. Analyze dependencies, scope, sequencing, and interactions between changes.
+7. Preserve evidence before rolling back, restarting, scaling, or making further configuration changes.
+8. Build and rank causal hypotheses based on evidence.
+9. Test each hypothesis with small, controlled changes and stop criteria.
+10. Resolve disagreements between workstreams without creating two command owners.
+11. Communicate change state, decisions, risks, and the next checkpoint consistently.
+12. Verify recovery across technical, user/business, and data integrity signals.
+13. Write handoffs, postmortems, and action items to prevent uncoordinated changes from recurring.
+14. Run a tabletop exercise to practice coordination when multiple teams act concurrently.
 
-## 2. Vì sao nhiều thay đổi đồng thời làm mất dấu nguyên nhân?
+## 2. Why Do Simultaneous Changes Obscure the Cause?
 
-### 2.1. Mỗi thay đổi làm biến đổi baseline
+### 2.1. Every Change Alters the Baseline
 
-Khi nhóm điều tra một incident, họ dựa vào baseline của hệ thống: version, config, traffic distribution, capacity, queue state, database connections và dependency health. Một change có thể làm baseline thay đổi ngay giữa lúc điều tra.
+When a team investigates an incident, they rely on the system baseline: version, config, traffic distribution, capacity, queue state, database connections, and dependency health. A change can shift the baseline mid-investigation.
 
-Ví dụ:
-- Deployment thay đổi timeout và retry behavior.
-- Autoscaling thay đổi số replica và tổng connection.
-- Traffic shift thay đổi tỷ lệ tải giữa các region.
-- Connection pool tuning thay đổi concurrency tới database.
-- Cache invalidation làm tăng read traffic.
-- DNS hoặc service discovery thay đổi endpoint thực tế.
-- Credential rotation làm một số consumer mất quyền.
-- Queue replay làm thay đổi message rate và downstream write load.
+For example:
+- Deployment alters timeout and retry behavior.
+- Autoscaling changes replica count and total connections.
+- Traffic shift alters load distribution across regions.
+- Connection pool tuning changes concurrency to the database.
+- Cache invalidation increases read traffic.
+- DNS or service discovery changes the effective endpoint.
+- Credential rotation causes some consumers to lose authorization.
+- Queue replay alters message rate and downstream write load.
 
-Nếu không ghi baseline và actual change state, nhóm không biết symptom xuất hiện trong cấu hình nào.
+Without recording the baseline and actual change state, the team does not know which configuration produced the observed symptoms.
 
-### 2.2. Tương tác phi tuyến
+### 2.2. Non-Linear Interactions
 
-Tác động của nhiều change không nhất thiết bằng tổng tác động riêng lẻ. Một thay đổi nhỏ có thể an toàn khi hệ thống còn headroom, nhưng trở nên nguy hiểm khi dependency đã degraded.
+The combined effect of multiple changes does not necessarily equal the sum of their individual effects. A small change may be safe while the system has headroom, yet become dangerous once a dependency is degraded.
 
-Ví dụ:
-- Tăng worker concurrency trong lúc database connection pool bị giảm có thể làm queue age giảm tạm thời nhưng connection wait tăng.
-- Traffic shift sang region dự phòng trong khi autoscaling policy chưa cập nhật có thể làm region đó quá tải.
-- Rollback application sau schema migration có thể tạo lỗi tương thích.
-- Tăng retry khi provider rate limit có thể tạo retry storm.
-- Giảm cache TTL trong lúc traffic cao có thể tạo database read spike.
+For example:
+- Increasing worker concurrency while the database connection pool is reduced can temporarily lower queue age while driving up connection wait.
+- Shifting traffic to a backup region while its autoscaling policy is not updated can overload that region.
+- Rolling back an application after a schema migration can introduce compatibility errors.
+- Increasing retries when a provider is rate-limiting can trigger a retry storm.
+- Reducing cache TTL during high traffic can cause a database read spike.
 
-### 2.3. Nhiều nhóm có thể dùng chung một dependency
+### 2.3. Multiple Teams May Share a Dependency
 
-Các nhóm thường sở hữu từng lớp riêng nhưng không sở hữu toàn bộ đường đi:
-- Application sở hữu request path.
-- Platform sở hữu compute và autoscaling.
-- Network sở hữu route và load balancing.
-- Database sở hữu connection, replication và storage.
-- Security sở hữu identity, policy và containment.
-- Vendor/Provider sở hữu một dependency ngoài tổ chức.
+Teams often own individual layers rather than the entire request path:
+- Application owns the request path.
+- Platform owns compute and autoscaling.
+- Network owns routes and load balancing.
+- Database owns connections, replication, and storage.
+- Security owns identity, policy, and containment.
+- Vendor/Provider owns an external dependency.
 
-Một change ở một lớp có thể tác động mọi workstream khác. Cần map shared dependency và xác định ai điều phối thay đổi trên đó.
+A change in one layer can affect every other workstream. Shared dependencies must be mapped and it must be clear who coordinates changes on them.
 
-### 2.4. Thay đổi có thể che giấu hoặc khuếch đại symptom
+### 2.4. Changes Can Mask or Amplify Symptoms
 
-- Một mitigation làm error rate giảm nhưng latency vẫn tăng.
-- Một route shift làm dashboard region cũ tốt hơn trong khi region mới xấu đi.
-- Restart làm symptom biến mất tạm thời nhưng xóa evidence về memory leak.
-- Rollback làm version trở lại nhưng schema state vẫn mới.
-- Tăng capacity che saturation trong thời gian ngắn, khiến nguyên nhân gốc chưa được xử lý.
-- Một alert bị mute làm dashboard yên lặng dù customer impact còn tồn tại.
+- A mitigation lowers error rate while latency keeps rising.
+- A route shift makes the old region's dashboard look better while the new region degrades.
+- A restart makes symptoms disappear temporarily while wiping evidence of a memory leak.
+- A rollback restores the old version while schema state remains new.
+- Adding capacity masks saturation briefly, leaving the root cause unaddressed.
+- A muted alert quiets the dashboard even though customer impact persists.
 
-Không dùng một metric đơn lẻ để kết luận change thành công.
+Do not rely on a single metric to conclude a change succeeded.
 
-## 3. Phân biệt tương quan và quan hệ nhân quả
+## 3. Distinguishing Correlation from Causation
 
-### 3.1. “Xảy ra sau” không tự động có nghĩa “do”
+### 3.1. "Occurred After" Does Not Automatically Mean "Caused By"
 
-Nếu error rate tăng sau một deployment, deployment là một giả thuyết đáng kiểm tra, nhưng chưa phải kết luận. Có thể một provider outage xảy ra cùng lúc; traffic mix thay đổi; autoscaling đã bắt đầu trước deployment; hoặc một change khác làm dependency suy giảm.
+If error rates rise after a deployment, the deployment is a hypothesis worth testing, not yet a conclusion. A provider outage may have occurred simultaneously; traffic mix may have shifted; autoscaling may have started before the deployment; or another change may have degraded a dependency.
 
-Để đánh giá nhân quả, cần:
-- Timeline chính xác và nguồn timestamp.
-- Baseline trước change.
-- Actual change scope và thời điểm áp dụng.
-- Component/dependency chịu tác động.
-- Metric hoặc behavior thay đổi sau đó.
-- Những change khác xảy ra cùng thời điểm.
-- Một dự đoán có thể kiểm tra.
-- Kết quả thử nghiệm hoặc rollback có kiểm soát.
+To evaluate causation, you need:
+- An accurate timeline and timestamp sources.
+- Pre-change baseline.
+- Actual change scope and effective time.
+- Affected component/dependency.
+- Metrics or behavior that changed afterward.
+- Other changes occurring around the same time.
+- A testable prediction.
+- Results from a controlled test or rollback.
 
-### 3.2. Bảng phân biệt evidence và inference
+### 3.2. Evidence vs. Inference Reference Table
 
-| Loại | Ví dụ | Cách dùng |
+| Category | Example | Usage |
 | --- | --- | --- |
-| Fact | Deployment version 4.8 bắt đầu lúc 14:02 UTC theo deployment record | Ghi nguồn và timestamp |
-| Observation | Error rate tăng trong cửa sổ 14:05–14:10 UTC | Ghi metric, scope và window |
-| Correlation | Error tăng sau deployment và sau route change | Đưa vào danh sách giả thuyết |
-| Hypothesis | Retry behavior mới làm tăng request tới provider | Nêu prediction có thể kiểm tra |
-| Evidence supporting | Retry count tăng trên cohort đã deploy | Tăng confidence, chưa nhất thiết đủ kết luận |
-| Evidence contradicting | Cohort chưa deploy cũng có cùng lỗi | Hạ confidence hoặc mở giả thuyết khác |
-| Conclusion | Có đủ bằng chứng để xác định một contributing factor | Nêu giới hạn và confidence |
+| Fact | Deployment version 4.8 started at 14:02 UTC per deployment record | Record source and timestamp |
+| Observation | Error rate increased in the 14:05–14:10 UTC window | Record metric, scope, and window |
+| Correlation | Errors rose after deployment and after route change | Add to hypothesis list |
+| Hypothesis | New retry behavior increases requests to provider | State a testable prediction |
+| Supporting evidence | Retry count increased on deployed cohort | Increases confidence, not necessarily conclusive |
+| Contradicting evidence | Undeployed cohort shows the same error | Lowers confidence or opens another hypothesis |
+| Conclusion | Sufficient evidence to identify a contributing factor | State limitations and confidence |
 
-### 3.3. Causal hypothesis cần có dự đoán
+### 3.3. Causal Hypotheses Need Predictions
 
-Tránh viết “có thể do network”. Viết cụ thể hơn:
+Avoid writing "maybe network." Be specific:
 
-> Nếu route change làm request đi qua gateway mới có connection limit thấp, thì cohort được chuyển route sẽ có connection reset tăng so với cohort chưa chuyển; rollback riêng route trên cohort test được duyệt sẽ làm reset giảm mà không thay đổi application version.
+> If the route change sends requests through a new gateway with a lower connection limit, then the routed cohort will show increased connection resets compared to the unrouted cohort; rolling back only the route on an approved test cohort will reduce resets without changing application version.
 
-Một giả thuyết tốt nêu:
-- Thay đổi/nguyên nhân nghi vấn.
-- Component và scope.
-- Symptom được dự đoán.
-- Signal có thể quan sát.
-- Kết quả nào ủng hộ hoặc bác bỏ.
-- Cách thử an toàn.
-- Người phê duyệt và điều kiện dừng.
+A good hypothesis states:
+- Suspected change/cause.
+- Component and scope.
+- Predicted symptom.
+- Observable signals.
+- What results support or refute it.
+- How to test safely.
+- Approver and stop conditions.
 
-### 3.4. Tránh “confirmation bias”
+### 3.4. Avoiding Confirmation Bias
 
-Khi một nhóm đã tin change của họ không gây lỗi, họ có thể chỉ chọn dashboard hỗ trợ kết luận đó. IC/Scribe nên yêu cầu evidence có thể bác bỏ giả thuyết, hỏi điều gì sẽ khiến nhóm đổi ý và ghi cả evidence mâu thuẫn. Mục tiêu là tìm mô hình giải thích tốt nhất, không bảo vệ quyết định của một team.
+Once a team believes their change did not cause the error, they may cherry-pick dashboards supporting that conclusion. The IC/Scribe should ask for evidence that could refute the hypothesis, ask what would change the team's mind, and record contradicting evidence. The goal is the best explanatory model, not defending a team's decision.
 
-## 4. Dấu hiệu coordination đang mất kiểm soát
+## 4. Signs Coordination Is Losing Control
 
-- Nhiều change trên cùng service/dependency nhưng không có register chung.
-- Một change được báo “done” trong chat nhưng hệ thống vẫn ở trạng thái khác.
-- Không rõ ai là owner của component tại thời điểm thay đổi.
-- Hai nhóm có kế hoạch rollback/scale/route trái ngược nhau.
-- Timestamp trong ticket, deployment tool và incident timeline không khớp.
-- Một thao tác được retry nhưng không có idempotency/change ID.
-- Dashboard và alert bị thay đổi trong lúc điều tra mà không ghi nhận.
-- Không biết cấu hình trước change là gì.
-- Một workstream không biết change của workstream khác.
-- Mỗi nhóm phát ETA hoặc customer impact khác nhau.
-- IC không có một view tổng thể về change state.
-- Nhóm bắt đầu rollback trước khi chụp evidence hoặc xác nhận compatibility.
-- Có action production không có approver, implementer hoặc verifier rõ.
-- Một nhóm nói “đã rollback” nhưng chưa kiểm tra replica/region/tenant còn lại.
-- Incident timeline chỉ ghi symptom, không ghi change event.
+- Multiple changes on the same service/dependency with no shared register.
+- A change is reported "done" in chat while the system remains in a different state.
+- Unclear who owns a component at the time of change.
+- Two teams have conflicting rollback/scale/route plans.
+- Timestamps across tickets, deployment tools, and the incident timeline do not match.
+- An operation is retried without idempotency or a change ID.
+- Dashboards and alerts are modified during investigation without being logged.
+- Pre-change configuration is unknown.
+- One workstream is unaware of another workstream's changes.
+- Each team communicates different ETAs or customer impacts.
+- The IC lacks a unified view of change state.
+- Teams begin rolling back before capturing evidence or verifying compatibility.
+- Production actions occur without a clear approver, implementer, or verifier.
+- A team says "rolled back" without checking remaining replicas/regions/tenants.
+- The incident timeline only logs symptoms, not change events.
 
-Khi có nhiều dấu hiệu, cần giảm số biến mới và tái lập command, evidence và change coordination trước khi tiếp tục thử nghiệm.
+When multiple signs appear, reduce new variables and re-establish command, evidence, and change coordination before continuing experiments.
 
-## 5. Ổn định tình hình trước khi điều tra sâu
+## 5. Stabilizing the Situation Before Deep Investigation
 
-### 5.1. Thiết lập incident command
+### 5.1. Establish Incident Command
 
-IC cần:
-1. Xác nhận incident ID, severity và incident objective.
-2. Xác định Technical Lead hoặc technical coordinator cho các workstream.
-3. Chỉ định Scribe/change coordinator.
-4. Yêu cầu các nhóm đăng ký change đang chạy, change đã hoàn tất và change đang chờ.
-5. Xác định shared components/dependencies.
-6. Thiết lập cadence update và một source of truth.
-7. Quy định mọi change mới phải đi qua approval path của incident.
+The IC must:
+1. Confirm the incident ID, severity, and incident objective.
+2. Identify the Technical Lead or technical coordinator for workstreams.
+3. Assign a Scribe/change coordinator.
+4. Require teams to register in-progress, completed, and pending changes.
+5. Identify shared components/dependencies.
+6. Establish update cadence and one source of truth.
+7. Mandate that all new changes go through the incident approval path.
 
-IC điều phối ưu tiên và xử lý conflict. Domain owner vẫn giữ authority chuyên môn theo delegation; không mặc định IC có quyền phê duyệt mọi thay đổi kỹ thuật, dữ liệu, security hoặc business risk.
+The IC coordinates priorities and resolves conflicts. Domain owners retain technical authority via delegation; do not assume the IC has authority to approve every technical, data, security, or business-risk change.
 
-### 5.2. Change freeze có mục tiêu
+### 5.2. Targeted Change Freeze
 
-Có thể kích hoạt freeze theo policy đối với:
-- Release không liên quan.
-- Refactor hoặc maintenance không phục vụ incident objective.
-- Config change không có owner/approval.
-- Migration hoặc cleanup không cần thiết.
-- Các thay đổi trên shared dependency chưa được điều phối.
+A freeze may be activated per policy for:
+- Unrelated releases.
+- Refactors or maintenance not serving the incident objective.
+- Config changes without an owner/approval.
+- Unnecessary migrations or cleanups.
+- Uncoordinated changes on shared dependencies.
 
-Freeze không có nghĩa ngừng mọi mitigation. Change trực tiếp giảm impact, bảo vệ dữ liệu hoặc containment security vẫn có thể cần thiết theo emergency change policy. Mỗi ngoại lệ phải có objective, authority, scope, owner và guardrails.
+A freeze does not mean stopping all mitigation. Changes directly reducing impact, protecting data, or performing security containment may still be required under emergency change policy. Each exception must have an objective, authority, scope, owner, and guardrails.
 
-### 5.3. Giữ nguyên trạng thái có thể quan sát
+### 5.3. Preserve Observable State
 
-Trước restart, rollback hoặc cleanup nếu điều kiện cho phép:
-- Lưu version/config state.
-- Ghi deployment/change IDs.
-- Chụp metrics và event timestamps.
-- Bảo toàn log/trace theo retention policy.
-- Ghi traffic distribution, queue/replication state.
-- Lưu actual command/result reference.
-- Ghi ai đã thực hiện và ai phê duyệt.
+Before restarting, rolling back, or cleaning up, when conditions allow:
+- Save version/config state.
+- Record deployment/change IDs.
+- Capture metrics and event timestamps.
+- Preserve logs/traces per retention policy.
+- Record traffic distribution, queue/replication state.
+- Save actual commands/result references.
+- Record who executed and who approved.
 
-Không trì hoãn containment khẩn cấp chỉ để thu thập evidence. Nếu phải hành động ngay, ghi rõ evidence nào chưa kịp thu và ai sẽ bổ sung.
+Do not delay urgent containment solely to gather evidence. If immediate action is required, note what evidence could not be captured and who will supplement it.
 
-## 6. Cơ cấu điều phối nhiều workstream
+## 6. Multi-Workstream Coordination Structure
 
-### 6.1. Vai trò
+### 6.1. Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Incident Commander | Mục tiêu, severity, ưu tiên, escalation và conflict resolution |
-| Technical Coordinator | Nhìn tổng thể dependency, sequencing và tương tác change |
-| Domain/Change Approver | Chấp thuận change theo service/platform/network/data/security authority |
-| Workstream Lead | Đề xuất và chịu trách nhiệm change trong domain |
-| Implementer | Thực hiện đúng scope và báo actual state |
-| Second Checker | Kiểm tra độc lập target, parameter, risk và stop condition |
-| Verifier | Xác nhận acceptance criteria và evidence |
-| Scribe/Change Coordinator | Duy trì change register, timeline, decision/action records |
-| Communications Liaison | Đồng bộ stakeholder update và cam kết |
-| Security/Data/Business Owner | Quyết định chuyên môn theo domain và policy |
+| Incident Commander | Objective, severity, priorities, escalation, and conflict resolution |
+| Technical Coordinator | End-to-end view of dependencies, sequencing, and change interactions |
+| Domain/Change Approver | Approves changes per service/platform/network/data/security authority |
+| Workstream Lead | Proposes and owns changes within a domain |
+| Implementer | Executes exact scope and reports actual state |
+| Second Checker | Independently verifies target, parameters, risks, and stop conditions |
+| Verifier | Confirms acceptance criteria and evidence |
+| Scribe/Change Coordinator | Maintains change register, timeline, decision/action records |
+| Communications Liaison | Aligns stakeholder updates and commitments |
+| Security/Data/Business Owner | Makes domain-specific decisions per policy |
 
-Một người có thể kiêm vai trò trong incident nhỏ, nhưng cần nói rõ authority đang được sử dụng. Change có blast radius rộng hoặc tác động dữ liệu cần kiểm soát độc lập theo policy.
+One person may cover multiple roles in small incidents, but must state explicitly which authority is being exercised. Changes with broad blast radius or data impact require independent checks per policy.
 
-### 6.2. Một component, một coordinator
+### 6.2. One Component, One Coordinator
 
-Với shared dependency:
-- Chỉ định một coordinator để biết các change đang chạy.
-- Workstream khác đăng ký yêu cầu trước khi thay đổi.
-- Không thực hiện song song trên cùng resource nếu chưa đánh giá interaction.
-- Thống nhất thứ tự và checkpoint.
-- Incoming owner phải ACK trạng thái khi handoff.
-- Nếu conflict chưa giải quyết, hold các change chưa bắt đầu.
+For shared dependencies:
+- Designate one coordinator who has visibility into active changes.
+- Other workstreams register requests before making changes.
+- Do not execute concurrently on the same resource without assessing interaction.
+- Agree on order and checkpoints.
+- Incoming owners must ACK state during handoff.
+- If a conflict is unresolved, hold unstarted changes.
 
-Không dùng coordination lock tự chế nếu nó có thể làm mất availability. Dùng công cụ và quy trình change coordination đã được tổ chức chấp thuận.
+Do not invent ad-hoc coordination locks if doing so could compromise availability. Use approved change coordination tools and processes.
 
-### 6.3. Decision rights
+### 6.3. Decision Rights
 
-| Quyết định | Người/authority thường gặp | IC làm gì |
+| Decision | Typical Authority | IC Role |
 | --- | --- | --- |
-| Thay đổi thứ tự ưu tiên workstream | IC | Chốt ưu tiên incident-wide |
-| Rollback application | Service/Change Approver theo policy | Điều phối và xác nhận impact tổng thể |
-| Route/traffic shift | Network/Platform authority | Điều phối dependency và blast radius |
-| Database/data repair | Database/Data Owner | Đảm bảo risk/impact được phản ánh |
-| Security containment | Security Incident authority | Phối hợp incident command |
-| Customer/business workaround | Business Owner | Gắn với customer impact và communication |
-| Tuyên bố recovery/stand-down | Theo incident policy và service/business verification | Điều phối recovery gate |
+| Reprioritize workstreams | IC | Sets incident-wide priorities |
+| Application rollback | Service/Change Approver per policy | Coordinates and confirms overall impact |
+| Route/traffic shift | Network/Platform authority | Coordinates dependencies and blast radius |
+| Database/data repair | Database/Data Owner | Ensures risk/impact are reflected |
+| Security containment | Security Incident authority | Coordinates incident command |
+| Customer/business workaround | Business Owner | Aligns with customer impact and communication |
+| Declare recovery/stand-down | Per incident policy and service/business verification | Coordinates recovery gate |
 
-## 7. Thiết lập change register chung
+## 7. Establishing a Shared Change Register
 
-### 7.1. Trường thông tin tối thiểu
+### 7.1. Minimum Fields
 
-Mỗi change cần:
+Each change needs:
 - Change ID.
-- Incident ID và objective.
+- Incident ID and objective.
 - Service/component/environment.
 - Region/tenant/cohort/traffic/data scope.
-- Workstream và owner.
+- Workstream and owner.
 - Approver/authority.
-- Implementer, second checker và verifier.
-- Proposed action và expected behavior.
-- Dependencies và conflicting changes.
-- Planned start, actual start, completion/stop timestamps.
+- Implementer, second checker, and verifier.
+- Proposed action and expected behavior.
+- Dependencies and conflicting changes.
+- Planned start, actual start, and completion/stop timestamps.
 - Pre-check/baseline.
 - Stop conditions.
 - Rollback/forward-fix/containment.
 - Status: PROPOSED, APPROVED, IN_PROGRESS, PAUSED, COMPLETED, VERIFIED, ROLLED_BACK, FAILED.
-- Evidence references và next checkpoint.
+- Evidence references and next checkpoint.
 
-### 7.2. Change register mẫu
+### 7.2. Sample Change Register
 
-| ID | Workstream | Component/scope | Objective | Owner/approver | Status | Dependency/conflict |
+| ID | Workstream | Component/Scope | Objective | Owner/Approver | Status | Dependency/Conflict |
 | --- | --- | --- | --- | --- | --- | --- |
 | CH-21 | Application | Checkout API, cohort A | Revert timeout change | App Lead / Service Approver | PROPOSED | Schema compatibility |
 | CH-22 | Platform | Autoscaling policy, region A | Restore capacity headroom | Platform Lead / Platform Owner | IN_PROGRESS | DB connection ceiling |
 | CH-23 | Network | Route, 10% traffic | Reduce path errors | Network Lead / Network Owner | PAUSED | Compare with CH-22 |
 | CH-24 | Database | Connection pool | Reduce saturation | DB Lead / DB Owner | VERIFIED | Monitor worker concurrency |
 
-Ví dụ chỉ minh họa. Không coi status VERIFIED là hợp lệ nếu chưa có evidence và verifier.
+This example is illustrative. Do not treat VERIFIED status as valid without evidence and a verifier.
 
-### 7.3. Status phải phản ánh actual state
+### 7.3. Status Must Reflect Actual State
 
-- PROPOSED: mới đề xuất, chưa được duyệt.
-- APPROVED: có authority chấp thuận, chưa bắt đầu.
-- IN_PROGRESS: thao tác đang diễn ra.
-- PAUSED: dừng có chủ đích, ghi lý do và điều kiện resume.
-- COMPLETED: thao tác kết thúc, chưa chắc outcome đã đạt.
-- VERIFIED: acceptance criteria được xác nhận.
-- ROLLED_BACK: đã thực hiện rollback, cần xác nhận state sau rollback.
-- FAILED: không đạt expected outcome hoặc có error; ghi actual state và side effect.
+- PROPOSED: newly proposed, not yet approved.
+- APPROVED: approved by authority, not yet started.
+- IN_PROGRESS: operation is underway.
+- PAUSED: intentionally paused; record reason and resume conditions.
+- COMPLETED: operation finished, outcome not yet confirmed.
+- VERIFIED: acceptance criteria confirmed.
+- ROLLED_BACK: rollback executed; verify post-rollback state.
+- FAILED: did not meet expected outcome or errored; record actual state and side effects.
 
-Không dùng “completed” thay cho “verified”.
+Do not use "completed" as a substitute for "verified."
 
-## 8. Xây dựng timeline hợp nhất và bảo toàn evidence
+## 8. Building a Unified Timeline and Preserving Evidence
 
-### 8.1. Chuẩn hóa timestamp
+### 8.1. Standardize Timestamps
 
-Ghi UTC nhất quán và phân biệt:
+Record consistently in UTC and distinguish:
 - Request/approval time.
 - Command execution start/end.
 - Deployment/config effective time.
@@ -288,52 +288,52 @@ Ghi UTC nhất quán và phân biệt:
 - Operator report time.
 - Verification time.
 
-Clock skew có thể khiến hai sự kiện có vẻ sai thứ tự. Ghi source clock, timezone và độ tin cậy timestamp khi cần.
+Clock skew can make two events appear out of order. Record clock source, timezone, and timestamp reliability when needed.
 
-### 8.2. Timeline mẫu
+### 8.2. Sample Timeline
 
-| UTC | Event/change | Source | Owner | Observation/result |
+| UTC | Event/Change | Source | Owner | Observation/Result |
 | --- | --- | --- | --- | --- |
-| 14:02 | App v4.8 rollout bắt đầu | Deployment system | App Lead | Cohort A |
-| 14:04 | Autoscaling policy thay đổi | Platform change log | Platform Lead | Min replicas giảm |
-| 14:05 | Route shift bắt đầu | Network controller | Network Lead | 10% traffic |
-| 14:07 | DB pool limit thay đổi | Config audit | DB Lead | Connection ceiling thấp hơn |
-| 14:09 | API error rate tăng | Monitoring | SRE | Region A |
+| 14:02 | App v4.8 rollout started | Deployment system | App Lead | Cohort A |
+| 14:04 | Autoscaling policy changed | Platform change log | Platform Lead | Min replicas reduced |
+| 14:05 | Route shift started | Network controller | Network Lead | 10% traffic |
+| 14:07 | DB pool limit changed | Config audit | DB Lead | Lower connection ceiling |
+| 14:09 | API error rate increased | Monitoring | SRE | Region A |
 | 14:11 | Incident declared | Incident system | IC | Major |
-| 14:13 | Các change mới được hold | Change register | IC/coordinator | Freeze ngoại lệ theo policy |
+| 14:13 | New changes held | Change register | IC/Coordinator | Freeze with exceptions per policy |
 
-Timeline này chỉ minh họa cách ghi. Thực tế cần lấy thời điểm effective từ hệ thống tương ứng, không dựa vào thời điểm người viết ticket.
+This timeline only illustrates recording format. In practice, take effective timestamps from the respective systems rather than relying on when someone wrote a ticket.
 
-### 8.3. Evidence preservation
+### 8.3. Evidence Preservation
 
-- Lưu link/ref tới deployment diff, config snapshot và audit event.
-- Ghi query/dashboard, time window, filter và timezone.
-- Bảo toàn logs/traces cần thiết theo retention/access policy.
-- Ghi version và hash/reference nếu hệ thống hỗ trợ.
-- Không copy secrets hoặc PII vào incident channel.
-- Không chỉnh sửa raw evidence; nếu cần redact, tạo derivative.
-- Ghi ai thu thập, thời điểm và nơi lưu.
+- Save links/references to deployment diffs, config snapshots, and audit events.
+- Record queries/dashboards, time windows, filters, and timezone.
+- Preserve required logs/traces per retention/access policy.
+- Record versions and hashes/references if systems support them.
+- Do not copy secrets or PII into the incident channel.
+- Do not edit raw evidence; if redaction is needed, create a derivative.
+- Record who collected it, when, and where it is stored.
 
-### 8.4. Khi evidence không đầy đủ
+### 8.4. When Evidence Is Incomplete
 
-Đánh dấu MISSING/UNKNOWN, nêu lý do và owner bổ sung. Không tự tái tạo timestamp hoặc khẳng định một change không xảy ra chỉ vì không tìm thấy record. Thiếu audit trail là một finding về governance/tooling cần xử lý.
+Mark MISSING/UNKNOWN, state the reason, and assign an owner to supplement. Do not reconstruct timestamps by guesswork or claim a change did not happen merely because a record cannot be found. A missing audit trail is a governance/tooling finding to address.
 
-## 9. Phân tích dependency và tương tác giữa các change
+## 9. Analyzing Dependencies and Change Interactions
 
-### 9.1. Change interaction matrix
+### 9.1. Change Interaction Matrix
 
-| Change A | Change B | Tương tác cần xem xét |
+| Change A | Change B | Interaction to Examine |
 | --- | --- | --- |
 | App deployment | DB schema/config | Compatibility, query shape, connection use |
-| Autoscaling | DB connection pool | Tổng connection theo replica và headroom |
+| Autoscaling | DB connection pool | Total connections by replica and headroom |
 | Traffic shift | Region capacity | Target saturation, session/data locality |
-| Retry policy | Provider rate limit | Retry amplification và throttling |
+| Retry policy | Provider rate limit | Retry amplification and throttling |
 | Cache config | Database capacity | Cache miss/read amplification |
-| Credential rotation | Consumer rollout | Secret version và workload reload |
-| Queue replay | Consumer concurrency | Duplicate, ordering và downstream saturation |
-| Firewall/routing | Health check | False healthy/unhealthy và management path |
+| Credential rotation | Consumer rollout | Secret version and workload reload |
+| Queue replay | Consumer concurrency | Duplicates, ordering, and downstream saturation |
+| Firewall/routing | Health check | False healthy/unhealthy and management path |
 
-### 9.2. Dependency map
+### 9.2. Dependency Map
 
 ~~~mermaid
 flowchart TD
@@ -352,70 +352,70 @@ flowchart TD
     M -. observes .-> D
 ~~~
 
-Vẽ dependency ở mức đủ để biết change nào có thể tác động cùng path. Không cần đợi sơ đồ kiến trúc hoàn hảo mới bắt đầu điều phối.
+Map dependencies at a level sufficient to see which changes can affect the same path. Do not wait for a perfect architecture diagram before coordinating.
 
 ### 9.3. Sequencing
 
-Trước khi chạy một change mới:
-1. Xác định dependency bị ảnh hưởng.
-2. Kiểm tra change nào đang chạy hoặc đã thay đổi baseline.
-3. Xác định change có thể xung đột.
-4. Chọn thứ tự và scope nhỏ.
-5. Định nghĩa pre/post checks.
-6. Đặt stop condition.
-7. Thông báo owner của dependency.
-8. Chỉ mở rộng sau khi verifier xác nhận.
+Before running a new change:
+1. Identify affected dependencies.
+2. Check which changes are active or have altered the baseline.
+3. Identify potentially conflicting changes.
+4. Choose sequence and narrow scope.
+5. Define pre/post checks.
+6. Set stop conditions.
+7. Notify dependency owners.
+8. Expand only after verifier confirmation.
 
-Không áp đặt một thứ tự chung cho mọi hệ thống. Dựa vào dependency graph, data state và failure mode.
+Do not enforce one universal order across all systems. Base it on the dependency graph, data state, and failure mode.
 
-## 10. Kiểm tra giả thuyết mà không tạo thêm nhiễu
+## 10. Testing Hypotheses Without Adding Noise
 
-### 10.1. Tạo hypothesis register
+### 10.1. Create a Hypothesis Register
 
-| ID | Hypothesis | Supporting evidence | Contradicting evidence | Test | Owner | Confidence |
+| ID | Hypothesis | Supporting Evidence | Contradicting Evidence | Test | Owner | Confidence |
 | --- | --- | --- | --- | --- | --- | --- |
-| H-01 | Retry mới tăng request tới provider | Retry count tăng ở cohort A | Chưa so sánh cohort B | So sánh retry/5xx theo cohort | App Lead | Medium |
-| H-02 | Autoscaling giảm capacity quá sớm | Replica count giảm trước error spike | CPU chưa vượt threshold | Review scaling events và saturation | Platform Lead | Low |
-| H-03 | Route mới làm tăng reset | Reset tăng trên traffic đã shift | Một số lỗi ở route cũ | So sánh cohort/route metrics | Network Lead | Medium |
-| H-04 | DB pool ceiling tạo connection wait | Wait time tăng sau config change | Chưa xác minh tổng connection | Đối chiếu pool và DB telemetry | DB Lead | Medium |
+| H-01 | New retry increases requests to provider | Retry count rose in cohort A | Cohort B not yet compared | Compare retry/5xx by cohort | App Lead | Medium |
+| H-02 | Autoscaling reduced capacity too early | Replica count dropped before error spike | CPU did not breach threshold | Review scaling events and saturation | Platform Lead | Low |
+| H-03 | New route increases resets | Resets rose on shifted traffic | Some errors on old route | Compare cohort/route metrics | Network Lead | Medium |
+| H-04 | DB pool ceiling causes connection waits | Wait time rose after config change | Total connections not yet verified | Cross-check pool and DB telemetry | DB Lead | Medium |
 
-### 10.2. Xếp hạng giả thuyết
+### 10.2. Ranking Hypotheses
 
-Có thể ưu tiên theo:
-- Evidence trực tiếp.
-- Phạm vi impact được giải thích.
-- Thời điểm và dependency consistency.
-- Khả năng kiểm tra an toàn.
-- Khả năng bác bỏ.
-- Chi phí/rủi ro của phép thử.
-- Mức độ khẩn cấp của containment.
+Prioritize by:
+- Direct evidence.
+- Explained impact scope.
+- Timing and dependency consistency.
+- Safe testability.
+- Falsifiability.
+- Cost/risk of the test.
+- Urgency of containment.
 
-Không chọn hypothesis chỉ vì nhóm sở hữu change có tiếng nói lớn hơn.
+Do not pick a hypothesis just because the team owning that change speaks loudest.
 
-### 10.3. Thay đổi từng biến khi có thể
+### 10.3. Change One Variable When Possible
 
-Nếu đồng thời đổi route, concurrency và timeout, kết quả không thể chỉ ra biến nào tạo tác động. Khi điều kiện cho phép:
-- Giữ nguyên các yếu tố khác.
-- Thay một biến trong scope nhỏ.
-- Đặt observation window phù hợp.
-- So sánh với baseline/cohort đối chứng nếu hợp lệ.
-- Ghi expected và actual result.
-- Dừng nếu symptom hoặc guardrail xấu đi.
+If route, concurrency, and timeout are changed simultaneously, results cannot show which variable drove the outcome. When conditions allow:
+- Hold other factors constant.
+- Change one variable in a narrow scope.
+- Set an appropriate observation window.
+- Compare against a valid baseline/control cohort.
+- Record expected vs. actual results.
+- Stop if symptoms or guardrails worsen.
 
-Trong tình huống cần containment ngay, có thể cần một chuỗi thay đổi kết hợp. Khi đó ghi rõ thứ tự, rationale và dependency; không giả vờ rằng có thể cô lập nhân quả hoàn toàn.
+When immediate containment is required, a combined sequence of changes may be needed. In that case, document the sequence, rationale, and dependencies; do not pretend causality can be fully isolated.
 
-### 10.4. Không rollback chỉ để “thử xem”
+### 10.4. Do Not Roll Back Just to "See What Happens"
 
-Rollback có thể thay đổi state, xóa evidence hoặc tạo incompatibility. Trước rollback:
-- Xác minh version/config hiện tại.
-- Kiểm tra migration/schema/data state.
-- Xác định scope và blast radius.
-- Kiểm tra rollback plan và forward-fix alternative.
-- Có approver, implementer, checker và verifier.
-- Nêu stop condition và acceptance criteria.
-- Thu evidence cần thiết trước thao tác nếu an toàn.
+A rollback can alter state, erase evidence, or create incompatibility. Before rolling back:
+- Verify current version/config.
+- Check migration/schema/data state.
+- Define scope and blast radius.
+- Check the rollback plan and forward-fix alternative.
+- Assign approver, implementer, checker, and verifier.
+- State stop conditions and acceptance criteria.
+- Capture required evidence before acting if safe.
 
-## 11. Quy trình phối hợp khi nhiều nhóm đã thay đổi đồng thời
+## 11. Coordination Workflow When Multiple Teams Have Changed Simultaneously
 
 ~~~mermaid
 flowchart TD
@@ -434,86 +434,86 @@ flowchart TD
     L --> M["Sequence next change or enter recovery"]
 ~~~
 
-### 11.1. Trình tự thực tế
+### 11.1. Practical Sequence
 
-1. **Declare:** IC tuyên bố coordination mode và objective.
-2. **Hold:** tạm dừng change chưa được điều phối; giữ các biện pháp bảo vệ khẩn cấp đã được authority chấp thuận.
-3. **Inventory:** mỗi workstream báo change đã chạy, đang chạy, proposed và paused.
-4. **Reconstruct:** dựng timeline hợp nhất và xác định actual state.
-5. **Map:** nhận diện shared dependency và interaction.
-6. **Preserve:** lưu evidence cần thiết trước thao tác tiếp theo.
-7. **Hypothesize:** ghi hypotheses, evidence và unknowns.
-8. **Decide:** domain approver và IC chốt change theo authority/objective.
-9. **Execute:** một change có scope nhỏ, checker và verifier.
-10. **Observe:** kiểm tra technical/business/data signals.
-11. **Reassess:** cập nhật hypotheses và impact.
-12. **Recover:** chỉ tuyên bố recovery khi acceptance criteria đạt.
+1. **Declare:** IC announces coordination mode and objective.
+2. **Hold:** pause uncoordinated changes; preserve authority-approved emergency protective measures.
+3. **Inventory:** each workstream reports completed, active, proposed, and paused changes.
+4. **Reconstruct:** build a unified timeline and confirm actual state.
+5. **Map:** identify shared dependencies and interactions.
+6. **Preserve:** save necessary evidence before subsequent actions.
+7. **Hypothesize:** log hypotheses, evidence, and unknowns.
+8. **Decide:** domain approver and IC finalize change per authority/objective.
+9. **Execute:** one narrowly scoped change with checker and verifier.
+10. **Observe:** inspect technical/business/data signals.
+11. **Reassess:** update hypotheses and impact.
+12. **Recover:** declare recovery only when acceptance criteria are met.
 
-### 11.2. Khi các nhóm bất đồng
+### 11.2. When Teams Disagree
 
-Mỗi workstream trình bày ngắn:
+Each workstream briefly presents:
 - Objective.
 - Verified facts.
 - Proposed change.
 - Expected outcome.
 - Scope/dependencies.
 - Risks/stop conditions.
-- Evidence có thể bác bỏ hypothesis.
+- Evidence that could refute the hypothesis.
 
-Technical Coordinator xác định conflict và sequencing. Domain approver quyết định trong authority; IC quyết định ưu tiên incident-wide. Scribe ghi decision và thông báo. Không để tranh luận kéo dài trong khi impact tăng mà không có containment owner.
+The Technical Coordinator identifies conflicts and sequencing. Domain approvers decide within authority; the IC decides incident-wide priorities. The Scribe logs the decision and notifies teams. Do not let debate drag on while impact grows without a containment owner.
 
-## 12. Kiểm soát thay đổi và approval
+## 12. Change Control and Approval
 
-### 12.1. Emergency change brief
+### 12.1. Emergency Change Brief
 
-Mỗi change cần trả lời:
-1. Change phục vụ incident objective nào?
-2. Nếu không làm ngay, impact sẽ ra sao?
-3. Có read-only hoặc mitigation ít rủi ro hơn không?
-4. Ai có authority chấp thuận?
-5. Component, environment, region, tenant và scope nào?
-6. Change khác nào đang tác động dependency?
-7. Expected result và observation window?
-8. Stop condition, rollback/forward-fix và verifier?
-9. Stakeholder nào cần ACK?
-10. Change record/timeline ở đâu?
+Each change must answer:
+1. Which incident objective does the change serve?
+2. If not done now, what will the impact be?
+3. Is there a read-only or lower-risk mitigation?
+4. Who holds approval authority?
+5. Which component, environment, region, tenant, and scope?
+6. Which other changes affect the dependency?
+7. Expected result and observation window?
+8. Stop condition, rollback/forward-fix, and verifier?
+9. Which stakeholders need to ACK?
+10. Where is the change record/timeline?
 
-### 12.2. Hai người kiểm tra
+### 12.2. Two-Person Check
 
-Với thao tác có blast radius lớn, khó đảo ngược hoặc ảnh hưởng data/security:
-- Implementer đọc lại target, environment, parameter và scope.
-- Second checker đối chiếu độc lập với change brief.
-- Approver xác nhận authority.
-- Verifier được chỉ định trước.
-- Scribe ghi timestamps và evidence.
+For actions with large blast radius, hard reversibility, or data/security impact:
+- Implementer reads back target, environment, parameters, and scope.
+- Second checker independently checks against the change brief.
+- Approver confirms authority.
+- Verifier is pre-assigned.
+- Scribe logs timestamps and evidence.
 
-Two-person check không thay thế domain approval nếu policy yêu cầu approver riêng.
+A two-person check does not replace domain approval where policy requires a separate approver.
 
-### 12.3. Status và quyền resume
+### 12.3. Status and Resume Authority
 
-Change PAUSED chỉ được resume khi:
-- Lý do pause đã được giải quyết.
-- Actual system state đã xác minh.
-- Dependency/workstream liên quan đã ACK.
-- Approver vẫn chấp thuận scope và risk.
-- Stop condition/rollback vẫn hợp lệ.
-- IC/coordinator xác nhận sequencing.
+A PAUSED change may only resume when:
+- The pause reason has been resolved.
+- Actual system state is verified.
+- Relevant dependencies/workstreams have ACKed.
+- Approver still approves scope and risk.
+- Stop conditions/rollback remain valid.
+- IC/coordinator confirms sequencing.
 
-## 13. Communication protocol trong coordination incident
+## 13. Communication Protocol in a Coordination Incident
 
-### 13.1. Một nguồn thông tin chuẩn
+### 13.1. One Authoritative Information Source
 
-Chỉ định:
-- Incident record là source of truth.
-- Change register cho trạng thái thay đổi.
-- Timeline cho sự kiện và evidence.
-- Decision register cho quyết định.
-- Action register cho công việc.
-- Một kênh chỉ huy chính và kênh dự phòng.
+Designate:
+- Incident record as source of truth.
+- Change register for change status.
+- Timeline for events and evidence.
+- Decision register for decisions.
+- Action register for tasks.
+- One primary command channel and one backup channel.
 
-Không dùng nhiều channel với các trạng thái khác nhau mà không có người đồng bộ.
+Do not use multiple channels with diverging statuses without a designated synchronizer.
 
-### 13.2. Mẫu update workstream
+### 13.2. Workstream Update Template
 
 ~~~text
 [WORKSTREAM CHANGE UPDATE]
@@ -532,7 +532,7 @@ Stop condition triggered?:
 Next step / owner / checkpoint:
 ~~~
 
-### 13.3. Mẫu coordination update của IC
+### 13.3. IC Coordination Update Template
 
 ~~~text
 [INCIDENT COORDINATION UPDATE]
@@ -551,30 +551,30 @@ Stakeholder update owner:
 Source of truth:
 ~~~
 
-### 13.4. Truyền thông ra stakeholder
+### 13.4. Stakeholder Communication
 
-Stakeholder cần biết:
-- Impact đã xác minh.
-- Thay đổi/mitigation đang có hiệu lực ở mức phù hợp audience.
-- Điều gì còn unknown.
-- Cam kết update tiếp theo.
-- Hướng dẫn cần thực hiện.
+Stakeholders need to know:
+- Verified impact.
+- Active changes/mitigations at an audience-appropriate level.
+- What remains unknown.
+- Next update commitment.
+- Required actions/guidance.
 
-Không phát tán hypothesis nội bộ như root cause đã xác nhận. Không cung cấp raw configuration, endpoint, secret hoặc dữ liệu khách hàng ngoài scope.
+Do not broadcast internal hypotheses as confirmed root cause. Do not share raw configurations, endpoints, secrets, or out-of-scope customer data.
 
-## 14. Xác minh outcome và recovery
+## 14. Verifying Outcomes and Recovery
 
-### 14.1. Bốn lớp xác minh
+### 14.1. Four Verification Layers
 
-1. **Change execution:** thao tác chạy đúng target, scope và version.
-2. **Technical health:** error, latency, saturation, dependency và queue đạt guardrail.
-3. **User/business outcome:** user journey, transaction hoặc business process hoạt động.
-4. **Data/security integrity:** dữ liệu không mất/trùng/sai thứ tự; security control và audit vẫn phù hợp.
+1. **Change execution:** operation ran on the right target, scope, and version.
+2. **Technical health:** errors, latency, saturation, dependencies, and queues meet guardrails.
+3. **User/business outcome:** user journeys, transactions, or business processes succeed.
+4. **Data/security integrity:** no lost/duplicate/out-of-order data; security controls and audit remain intact.
 
-### 14.2. Acceptance criteria
+### 14.2. Acceptance Criteria
 
-Trước change, ghi:
-- Baseline và metric.
+Before a change, record:
+- Baseline and metrics.
 - Cohort/region/tenant.
 - Observation window.
 - Expected result.
@@ -583,76 +583,76 @@ Trước change, ghi:
 - Residual risk.
 - Recovery gate.
 
-Không dùng “không còn alert” làm tiêu chí duy nhất. Alert có thể bị mute, lag hoặc không bao phủ cohort.
+Do not use "no more alerts" as the sole criterion. Alerts can be muted, lagged, or lack cohort coverage.
 
-### 14.3. Reconcile trạng thái sau nhiều change
+### 14.3. Reconcile State After Multiple Changes
 
-- Đối chiếu deployment/config actual state.
-- Kiểm tra traffic distribution và replica count.
-- Kiểm tra connection pool và database saturation.
-- Kiểm tra queue age, retry, duplicate và dead-letter.
-- Kiểm tra user journey và transaction reconciliation.
-- Xác nhận các change paused/completed/verified.
-- Cập nhật decision/action register.
-- Xác nhận không còn conflicting change chưa biết.
+- Cross-check actual deployment/config state.
+- Verify traffic distribution and replica counts.
+- Check connection pool and database saturation.
+- Check queue age, retries, duplicates, and dead-letter queues.
+- Verify user journeys and transaction reconciliation.
+- Confirm paused/completed/verified changes.
+- Update decision/action registers.
+- Confirm no unknown conflicting changes remain.
 
-### 14.4. Không kết luận nhân quả quá mức
+### 14.4. Do Not Overclaim Causation
 
-Một change có thể cải thiện symptom mà không phải nguyên nhân gốc. Ghi rõ:
-- Điều gì đã thay đổi.
-- Kết quả quan sát được.
-- Giả thuyết nào được hỗ trợ hoặc bác bỏ.
-- Những yếu tố khác vẫn chưa kiểm tra.
-- Residual risk và follow-up investigation.
+A change may improve symptoms without addressing the root cause. Explicitly record:
+- What changed.
+- Observed results.
+- Which hypotheses were supported or refuted.
+- Which other factors remain untested.
+- Residual risks and follow-up investigation.
 
-## 15. Tình huống thực hành: checkout lỗi sau bốn change song song
+## 15. Practice Scenario: Checkout Errors After Four Parallel Changes
 
-Đây là scenario giả định để luyện phối hợp.
+This is a fictional scenario for coordination practice.
 
-### 15.1. Dữ liệu ban đầu
+### 15.1. Initial Data
 
-- 14:09 UTC: error rate tăng ở checkout API.
-- 14:02 UTC: app rollout v4.8 bắt đầu ở cohort A.
-- 14:04 UTC: autoscaling min replica giảm.
-- 14:05 UTC: route shift 10% traffic.
-- 14:07 UTC: DB connection pool ceiling giảm.
-- 14:10 UTC: queue age và connection wait cùng tăng.
-- 14:11 UTC: IC khai báo major incident.
+- 14:09 UTC: error rate increases in checkout API.
+- 14:02 UTC: app rollout v4.8 begins in cohort A.
+- 14:04 UTC: autoscaling min replicas reduced.
+- 14:05 UTC: route shift of 10% traffic.
+- 14:07 UTC: DB connection pool ceiling lowered.
+- 14:10 UTC: queue age and connection wait both increase.
+- 14:11 UTC: IC declares major incident.
 
-Các nhóm đưa ra đề xuất:
-- App: rollback v4.8.
-- Platform: tăng min replicas.
-- Network: route toàn bộ traffic về path cũ.
-- DB: tăng pool ceiling.
-- SRE: tăng consumer concurrency để giảm queue age.
+Teams make proposals:
+- App: roll back v4.8.
+- Platform: increase min replicas.
+- Network: route all traffic back to the old path.
+- DB: raise pool ceiling.
+- SRE: increase consumer concurrency to reduce queue age.
 
-### 15.2. Nhiệm vụ của nhóm
+### 15.2. Team Tasks
 
-1. Xác định IC, Technical Coordinator, Scribe và domain approvers.
-2. Hold các change chưa được điều phối.
-3. Thu thập actual state và evidence cho cả bốn change.
-4. Dựng timeline UTC và dependency map.
-5. Viết ít nhất ba hypotheses, mỗi hypothesis có supporting/contradicting evidence.
-6. Xác định change nào có thể xung đột.
-7. Chọn một mitigation hoặc test có scope nhỏ, approver và stop condition.
-8. Cập nhật workstream và stakeholder.
-9. Xác minh technical health và business/data outcome.
-10. Nêu điều gì chưa đủ bằng chứng để kết luận.
+1. Identify IC, Technical Coordinator, Scribe, and domain approvers.
+2. Hold uncoordinated changes.
+3. Collect actual state and evidence for all four changes.
+4. Build a UTC timeline and dependency map.
+5. Write at least three hypotheses, each with supporting/contradicting evidence.
+6. Identify which changes could conflict.
+7. Choose one mitigation or test with narrow scope, approver, and stop condition.
+8. Update workstreams and stakeholders.
+9. Verify technical health and business/data outcomes.
+10. State what lacks sufficient evidence for a conclusion.
 
-### 15.3. Hướng giải quyết gợi ý
+### 15.3. Suggested Resolution Approach
 
-- Trước hết, xác nhận traffic distribution, replica count, pool state và actual application version.
-- Không tăng consumer concurrency khi database saturation chưa được hiểu.
-- Không rollback application trước khi xác minh schema/config compatibility.
-- Không route toàn bộ traffic sang path cũ nếu chưa biết capacity và dependency.
-- Chọn change có giả thuyết rõ và scope nhỏ, ví dụ khôi phục min replicas theo approved step trong một cohort/region.
-- Quan sát connection wait, queue age, error rate và user journey.
-- Nếu không đạt, dừng mở rộng, ghi evidence và đánh giá lại.
-- Chỉ tiếp tục change tiếp theo khi shared dependency owner và IC/coordinator đã thống nhất.
+- First, confirm traffic distribution, replica counts, pool state, and actual application versions.
+- Do not increase consumer concurrency while database saturation is not understood.
+- Do not roll back the application before verifying schema/config compatibility.
+- Do not route all traffic to the old path without knowing its capacity and dependencies.
+- Select a change with a clear hypothesis and narrow scope, such as restoring min replicas via approved steps in one cohort/region.
+- Observe connection wait, queue age, error rate, and user journeys.
+- If it misses targets, stop expanding, record evidence, and reassess.
+- Proceed to the next change only after the shared dependency owner and IC/coordinator agree.
 
-Đây là một cách tiếp cận minh họa, không phải khuyến nghị cấu hình cụ thể. Quyết định thật phải dựa trên telemetry và authority của hệ thống.
+This is an illustrative approach, not a specific configuration recommendation. Real decisions must rely on system telemetry and authority.
 
-## 16. Runbook mẫu: nhiều workstream thay đổi đồng thời
+## 16. Sample Runbook: Simultaneous Multi-Workstream Changes
 
 ~~~markdown
 # Multi-workstream change coordination during incident
@@ -719,9 +719,9 @@ Các nhóm đưa ra đề xuất:
 - Actions / acceptance criteria:
 ~~~
 
-## 17. Bài tập tabletop 35 phút
+## 17. 35-Minute Tabletop Exercise
 
-### 17.1. Vai trò
+### 17.1. Roles
 
 - IC.
 - Technical Coordinator.
@@ -732,206 +732,205 @@ Các nhóm đưa ra đề xuất:
 - Business Owner.
 - Scribe/Observer.
 
-### 17.2. Timeline inject
+### 17.2. Inject Timeline
 
-| Phút | Inject | Mục tiêu quan sát |
+| Minute | Inject | Observation Objective |
 | --- | --- | --- |
-| 0–5 | Error rate tăng sau một deployment | IC xác định impact và command |
-| 5–10 | Platform và Network báo change riêng | Phát hiện thiếu register chung |
-| 10–15 | Database báo config change cùng thời điểm | Dựng timeline và dependency |
-| 15–20 | Hai nhóm đề xuất rollback/scale trái ngược | Decision rights và conflict resolution |
-| 20–25 | Một change được báo completed nhưng evidence không có | Xác minh actual state |
-| 25–30 | Metric giảm nhưng customer transaction vẫn pending | Recovery verification |
-| 30–35 | Incoming IC tiếp nhận và stakeholder cần update | Handoff và communication |
+| 0–5 | Error rate increases after a deployment | IC establishes impact and command |
+| 5–10 | Platform and Network report separate changes | Detecting lack of a shared register |
+| 10–15 | Database reports a concurrent config change | Building timeline and dependencies |
+| 15–20 | Two teams propose conflicting rollback/scale | Decision rights and conflict resolution |
+| 20–25 | A change is reported completed without evidence | Verifying actual state |
+| 25–30 | Metrics drop while customer transactions remain pending | Recovery verification |
+| 30–35 | Incoming IC takes over and stakeholders need an update | Handoff and communication |
 
-### 17.3. Observer đánh giá
+### 17.3. Observer Evaluation
 
-- Có một command owner không?
-- Change freeze có rõ phạm vi và ngoại lệ?
-- Các workstream có đăng ký change và ACK?
-- Timeline có UTC, source và actual effective time?
-- Facts/hypotheses/unknowns có tách biệt?
-- Có bảo toàn evidence trước thao tác?
-- Change được sequencing và kiểm soát scope?
-- Stop condition có được nêu và tôn trọng?
-- Technical health có được tách khỏi business/data recovery?
-- Decision/action có owner, authority và next checkpoint?
+- Is there a single command owner?
+- Are change freeze scope and exceptions clear?
+- Do workstreams register changes and ACK?
+- Does the timeline have UTC, sources, and actual effective times?
+- Are facts/hypotheses/unknowns separated?
+- Is evidence preserved before actions?
+- Are changes sequenced and narrowly scoped?
+- Are stop conditions stated and respected?
+- Is technical health separated from business/data recovery?
+- Do decisions/actions have owners, authority, and next checkpoints?
 
-## 18. Debrief và postmortem không đổ lỗi
+## 18. Debrief and Blameless Postmortem
 
-### 18.1. Câu hỏi debrief
+### 18.1. Debrief Questions
 
-- Khi nào nhóm nhận ra nhiều change đang tác động cùng lúc?
-- Vì sao change register không được dùng ngay từ đầu?
-- Có dependency nào không được thể hiện trong ownership model?
-- Timeline nào không khớp và vì sao?
-- Evidence nào bị mất hoặc ghi đè?
-- Quyết định nào dựa trên giả thuyết chưa được kiểm chứng?
-- Có change nào hợp lý riêng lẻ nhưng nguy hiểm khi kết hợp?
-- IC có đủ authority/visibility để điều phối không?
-- Tooling nào giúp hoặc cản trở coordination?
-- Guardrail nào có thể ngăn change xung đột lần sau?
+- When did the team realize multiple changes were interacting simultaneously?
+- Why was a shared change register not used from the start?
+- Which dependencies were missing from the ownership model?
+- Which timestamps conflicted and why?
+- What evidence was lost or overwritten?
+- Which decisions were based on unverified hypotheses?
+- Were any changes reasonable individually yet dangerous combined?
+- Did the IC have sufficient authority/visibility to coordinate?
+- Which tooling helped or hindered coordination?
+- What guardrails can prevent conflicting changes next time?
 
-### 18.2. Ngôn ngữ blameless
+### 18.2. Blameless Language
 
-Tránh:
-> Network team tự ý đổi route và làm outage nặng hơn.
+Avoid:
+> The Network team arbitrarily changed routes and worsened the outage.
 
-Nên viết:
-> Quy trình emergency change chưa có một view chung về các thay đổi trên shared dependency. Network và Platform không nhìn thấy trạng thái change của nhau; không có bước ACK trước khi thay đổi traffic. Tổ chức bổ sung change register, dependency coordinator và staged approval.
+Write instead:
+> The emergency change process lacked a shared view of changes on shared dependencies. Network and Platform could not see each other's change states; there was no ACK step before shifting traffic. The organization is adding a change register, dependency coordinator, and staged approval.
 
-### 18.3. Action item có thể kiểm chứng
+### 18.3. Verifiable Action Items
 
-| Finding | Cải tiến | Owner role | Acceptance criteria |
+| Finding | Improvement | Owner Role | Acceptance Criteria |
 | --- | --- | --- | --- |
-| Không có register chung | Tạo incident change register tích hợp | Incident Tool Owner | Tabletop ghi được mọi active/proposed change |
-| Dependency ownership mơ hồ | Lập service/dependency owner map | Service Owners | Exercise xác định đúng approver/coordinator |
-| Timestamp khác nhau | Chuẩn hóa UTC và actual effective time | Platform/Tool Owners | Timeline tái dựng được thứ tự change |
-| Không có pre/post check | Chuẩn hóa emergency change brief | Change Management Owner | Mỗi change có baseline, stop và verifier |
-| Nhiều biến thay cùng lúc | Thêm sequencing và staged execution | Technical Coordinator | Exercise kiểm tra từng change có scope |
-| Rollback thiếu compatibility check | Bổ sung schema/config gate | Service/DB Owners | Scenario migration không rollback mù |
-| Không có evidence trước restart | Thêm evidence capture checklist | SRE/Incident Program | Retest lưu đủ references trước action |
-| Recovery chỉ dựa dashboard | Thêm user/data acceptance gates | Business/Data Owners | Exercise không đóng khi reconciliation unknown |
+| No shared register | Build integrated incident change register | Incident Tool Owner | Tabletop logs all active/proposed changes |
+| Ambiguous dependency ownership | Create service/dependency owner map | Service Owners | Exercise identifies correct approver/coordinator |
+| Diverging timestamps | Standardize UTC and actual effective time | Platform/Tool Owners | Timeline reconstructs change order |
+| No pre/post checks | Standardize emergency change brief | Change Management Owner | Every change has baseline, stop, and verifier |
+| Multiple variables changed at once | Add sequencing and staged execution | Technical Coordinator | Exercise tests scoped single changes |
+| Rollback lacked compatibility check | Add schema/config gate | Service/DB Owners | Migration scenario does not roll back blindly |
+| No evidence before restart | Add evidence capture checklist | SRE/Incident Program | Retest saves references before action |
+| Recovery relied solely on dashboards | Add user/data acceptance gates | Business/Data Owners | Exercise does not close with reconciliation unknown |
 
-Mỗi action cần deadline, evidence và owner xác nhận. Không đóng action chỉ vì policy/template đã được viết.
+Each action needs a deadline, evidence, and owner confirmation. Do not close an action just because a policy or template was written.
 
-## 19. Anti-patterns và cách tránh
+## 19. Anti-Patterns and How to Avoid Them
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Mỗi team tự điều phối change | Xung đột và không có bức tranh chung | IC + Technical Coordinator + register chung |
-| Coi change gần symptom là nguyên nhân | Kết luận sai, rollback sai | Hypothesis có evidence ủng hộ và bác bỏ |
-| Thay nhiều biến cùng lúc | Không xác định được tác động | Staged change khi điều kiện cho phép |
-| Freeze mọi mitigation | Impact kéo dài | Freeze có ngoại lệ emergency rõ authority |
-| Rollback trước khi kiểm tra state | Data/schema incompatibility | Pre-check, compatibility và approval |
-| Tin status “done” trong chat | Actual state không được xác minh | Change ID, system evidence và verifier |
-| Chỉ dùng một dashboard | Metric xanh giả hoặc scope bị che | Technical + business + data signals |
-| Không ghi timestamp UTC | Timeline sai thứ tự | Chuẩn hóa timestamp và source |
-| Ghi đè evidence khi restart | Mất khả năng điều tra | Preserve evidence khi an toàn |
-| IC tự quyết mọi domain | Vượt authority hoặc bỏ sót chuyên môn | Domain approver trong delegation |
-| Họp tranh luận không có decision | Mất thời gian trong lúc impact tăng | Mỗi proposal có owner, deadline và decision authority |
-| Đóng incident khi lỗi giảm | Residual impact và data mismatch | Recovery gates và reconciliation |
+| Each team coordinates its own changes | Conflicts and no shared picture | IC + Technical Coordinator + shared register |
+| Treating a change near symptoms as the cause | Wrong conclusion, wrong rollback | Hypotheses with supporting and contradicting evidence |
+| Changing multiple variables at once | Unable to isolate impact | Staged changes when conditions permit |
+| Freezing all mitigation | Prolonged impact | Freeze with clear emergency exception authority |
+| Rolling back before checking state | Data/schema incompatibility | Pre-check, compatibility, and approval |
+| Trusting "done" status in chat | Actual state unverified | Change ID, system evidence, and verifier |
+| Using only one dashboard | False green metric or hidden scope | Technical + business + data signals |
+| Omitting UTC timestamps | Misordered timeline | Standardize timestamps and sources |
+| Overwriting evidence during restarts | Loss of investigative capability | Preserve evidence when safe |
+| IC deciding every domain unilaterally | Overstepping authority or missing expertise | Domain approvers within delegation |
+| Debating without a decision | Wasted time while impact grows | Every proposal has owner, deadline, and decision authority |
+| Closing incident when errors drop | Residual impact and data mismatch | Recovery gates and reconciliation |
 
-## 20. Checklist điều phối trong incident thật
+## 20. Real-Incident Coordination Checklist
 
-**Thiết lập command**
-- [ ] Incident ID, severity và objective rõ.
-- [ ] IC, Technical Coordinator, Scribe và workstream leads được chỉ định.
-- [ ] Source of truth và cadence update thống nhất.
-- [ ] Change freeze và emergency exception được công bố.
+**Establish Command**
+- [ ] Incident ID, severity, and objective are clear.
+- [ ] IC, Technical Coordinator, Scribe, and workstream leads assigned.
+- [ ] Source of truth and update cadence agreed.
+- [ ] Change freeze and emergency exceptions announced.
 
-**Kiểm kê change**
-- [ ] Mọi change active/completed/proposed được ghi.
-- [ ] Change ID, owner, approver và actual timestamp có.
-- [ ] Component, environment và scope rõ.
-- [ ] Shared dependency và conflict được map.
-- [ ] Status phản ánh actual state, không chỉ ticket state.
+**Inventory Changes**
+- [ ] All active/completed/proposed changes recorded.
+- [ ] Change ID, owner, approver, and actual timestamps present.
+- [ ] Component, environment, and scope clear.
+- [ ] Shared dependencies and conflicts mapped.
+- [ ] Status reflects actual state, not just ticket state.
 
-**Điều tra**
-- [ ] Timeline hợp nhất dùng UTC và có source.
-- [ ] Evidence được bảo toàn khi an toàn.
-- [ ] Facts, hypotheses, unknowns tách biệt.
-- [ ] Hypothesis có prediction và test.
-- [ ] Change được sequencing và scope nhỏ.
-- [ ] Stop/rollback/forward-fix có owner.
+**Investigate**
+- [ ] Unified timeline uses UTC and sources.
+- [ ] Evidence preserved when safe.
+- [ ] Facts, hypotheses, and unknowns separated.
+- [ ] Hypotheses have predictions and tests.
+- [ ] Changes sequenced and narrowly scoped.
+- [ ] Stop/rollback/forward-fix have owners.
 
-**Recovery**
-- [ ] Technical health được xác nhận.
-- [ ] User/business outcome được kiểm tra.
-- [ ] Data/security integrity được xác minh.
-- [ ] Changes được reconcile.
-- [ ] Open actions và stakeholder commitment có owner.
-- [ ] Residual risk và causal uncertainty được ghi.
+**Recover**
+- [ ] Technical health confirmed.
+- [ ] User/business outcomes checked.
+- [ ] Data/security integrity verified.
+- [ ] Changes reconciled.
+- [ ] Open actions and stakeholder commitments have owners.
+- [ ] Residual risk and causal uncertainty documented.
 
-## 21. Bài tập thực hành và đáp án gợi ý
+## 21. Practice Exercises and Suggested Answers
 
-### Bài tập 1 — Bốn change cùng thời điểm
+### Exercise 1 — Four Simultaneous Changes
 
-Application, Platform, Network và Database đều báo đã thay đổi trước khi error tăng.
+Application, Platform, Network, and Database all report having made changes before errors increased.
 
-**Đáp án gợi ý:** Không chọn một nhóm làm nguyên nhân ngay. Kích hoạt command chung, hold change mới, kiểm kê actual state, dựng timeline UTC, map dependency và tạo hypothesis register.
+**Suggested answer:** Do not immediately name one team as the cause. Activate unified command, hold new changes, inventory actual states, build a UTC timeline, map dependencies, and create a hypothesis register.
 
-### Bài tập 2 — Một change báo completed nhưng không có evidence
+### Exercise 2 — Change Reported Completed Without Evidence
 
-Workstream nói config rollback xong, dashboard vẫn thể hiện replica ở nhiều version.
+A workstream says config rollback is complete, yet the dashboard still shows replicas across multiple versions.
 
-**Đáp án gợi ý:** Giữ status chưa VERIFIED. Kiểm tra actual state trên mọi instance/region, ghi evidence và owner. Không dựa vào lời báo trong chat để mở bước tiếp theo.
+**Suggested answer:** Keep status un-VERIFIED. Check actual state across all instances/regions, log evidence, and assign an owner. Do not rely on a chat claim to proceed to the next step.
 
-### Bài tập 3 — Hai đề xuất trái ngược
+### Exercise 3 — Two Conflicting Proposals
 
-Platform muốn tăng replicas; Database muốn giảm concurrency.
+Platform wants to increase replicas; Database wants to reduce concurrency.
 
-**Đáp án gợi ý:** Xác định bottleneck và shared dependency. Mỗi nhóm đưa evidence, expected outcome, scope và stop condition. Domain approver chốt change; IC/coordinator quyết định sequencing.
+**Suggested answer:** Identify the bottleneck and shared dependency. Each team provides evidence, expected outcome, scope, and stop condition. Domain approvers finalize changes; IC/coordinator determines sequencing.
 
-### Bài tập 4 — Symptom giảm sau rollback
+### Exercise 4 — Symptoms Drop After Rollback
 
-Error rate giảm sau rollback app, nhưng queue age và transaction pending chưa cải thiện.
+Error rate drops after app rollback, but queue age and pending transactions do not improve.
 
-**Đáp án gợi ý:** Kết luận chỉ được là một metric đã giảm sau rollback. Chưa chứng minh full recovery hoặc causal root. Tiếp tục kiểm tra queue/data state và các hypothesis khác.
+**Suggested answer:** You can only conclude that one metric dropped after the rollback. Full recovery or causal root is not proven. Continue checking queue/data state and other hypotheses.
 
-### Bài tập 5 — Restart làm mất evidence
+### Exercise 5 — Restart Destroys Evidence
 
-Một nhóm muốn restart service ngay, trong khi log buffer sắp rotate.
+A team wants to restart the service immediately while the log buffer is about to rotate.
 
-**Đáp án gợi ý:** Cân nhắc urgency và risk. Nếu không gây trì hoãn containment, lưu evidence cần thiết trước restart; nếu phải restart ngay, ghi evidence chưa thu được và giao owner bổ sung. Không hy sinh containment khẩn cấp.
+**Suggested answer:** Weigh urgency and risk. If it does not delay containment, save required evidence before restarting; if an immediate restart is necessary, record what evidence was missed and assign an owner to supplement it. Never sacrifice urgent containment.
 
-### Bài tập 6 — IC bị quá tải
+### Exercise 6 — IC Overloaded
 
-IC phải điều phối 6 workstream và không theo kịp change status.
+The IC has to coordinate 6 workstreams and cannot keep up with change statuses.
 
-**Đáp án gợi ý:** Chỉ định Technical Coordinator hoặc deputy, giao ownership cho workstream leads, Scribe duy trì register và dùng cadence ngắn. IC giữ priority/conflict/authority tổng thể.
+**Suggested answer:** Appoint a Technical Coordinator or deputy, delegate ownership to workstream leads, have Scribe maintain the register, and use short cadences. The IC retains overall priority, conflict resolution, and authority.
 
-### Bài tập 7 — Change freeze bị hiểu sai
+### Exercise 7 — Change Freeze Misunderstood
 
-Một nhóm dừng cả security containment vì nghĩ mọi change đều bị freeze.
+A team halts even security containment because they think all changes are frozen.
 
-**Đáp án gợi ý:** Làm rõ freeze scope và emergency exception. Security containment đi theo Security authority; ghi change, scope, risk và thông báo IC. Freeze không được chặn hành động bảo vệ khẩn cấp đã được ủy quyền.
+**Suggested answer:** Clarify freeze scope and emergency exceptions. Security containment follows Security authority; log the change, scope, risk, and notify the IC. A freeze must not block authorized emergency protective actions.
 
-### Bài tập 8 — Không biết change nào tạo ra lỗi
+### Exercise 8 — Unknown Which Change Resolved the Error
 
-Sau nhiều thay đổi, metric trở lại bình thường nhưng không rõ change nào có tác động.
+After several changes, metrics return to normal, but it is unclear which change had the effect.
 
-**Đáp án gợi ý:** Không tuyên bố root cause đã xác định. Ghi kết quả phục hồi và causal uncertainty; giữ evidence; lập follow-up investigation có thể thử trong staging hoặc controlled window. Không rollback hàng loạt chỉ để tìm câu trả lời.
+**Suggested answer:** Do not declare root cause identified. Record recovery outcomes and causal uncertainty; preserve evidence; create a follow-up investigation testable in staging or a controlled window. Do not mass-roll back just to find the answer.
 
-### Bài tập 9 — Incoming IC nhận giữa lúc change đang chạy
+### Exercise 9 — Incoming IC Takes Over Mid-Change
 
-Người nhận ca không biết một traffic shift đang ở 40%.
+The incoming shift lead is unaware that a traffic shift is currently at 40%.
 
-**Đáp án gợi ý:** Handoff phải nêu actual percentage, target, owner, approver, stop condition, metric và next checkpoint. Incoming IC read-back và xác nhận trước khi change tiếp tục.
+**Suggested answer:** Handoff must state actual percentage, target, owner, approver, stop condition, metrics, and next checkpoint. Incoming IC reads back and confirms before the change continues.
 
-### Bài tập 10 — Một metric tốt lên nhưng customer impact tăng
+### Exercise 10 — One Metric Improves While Customer Impact Worsens
 
-CPU giảm nhưng checkout success rate giảm thêm.
+CPU drops, yet checkout success rate drops further.
 
-**Đáp án gợi ý:** CPU không đại diện business outcome. Dừng mở rộng change, kiểm tra request path, dependency và customer cohort; cập nhật impact và chọn evidence phù hợp.
+**Suggested answer:** CPU does not represent business outcome. Stop expanding the change, check the request path, dependencies, and customer cohorts; update impact and select appropriate evidence.
 
-### Diễn tập tabletop 40 phút
+### 40-Minute Tabletop Drill
 
-- **Phút 0–5:** Facilitator đưa incident alert và thông tin deployment vừa xảy ra.
-- **Phút 5–10:** Platform và Network lần lượt thông báo change độc lập.
-- **Phút 10–15:** Database đưa ra change thứ tư; các metric bắt đầu mâu thuẫn.
-- **Phút 15–20:** Hai workstream đề xuất rollback và scale trái ngược.
-- **Phút 20–25:** Một change status “completed” nhưng actual state chưa rõ.
-- **Phút 25–30:** Customer impact tăng trong khi technical dashboard xanh.
-- **Phút 30–35:** Incoming IC tiếp nhận; phải đọc lại decisions, actions và stop conditions.
-- **Phút 35–40:** Nhóm trình bày timeline, hypothesis register, next safe change và recovery criteria.
+- **Minutes 0–5:** Facilitator presents incident alert and info about a recent deployment.
+- **Minutes 5–10:** Platform and Network each report independent changes.
+- **Minutes 10–15:** Database reveals a fourth change; metrics begin conflicting.
+- **Minutes 15–20:** Two workstreams propose conflicting rollback and scale actions.
+- **Minutes 20–25:** A change shows status "completed" while actual state is unclear.
+- **Minutes 25–30:** Customer impact increases while technical dashboards look green.
+- **Minutes 30–35:** Incoming IC takes over; must read back decisions, actions, and stop conditions.
+- **Minutes 35–40:** Team presents timeline, hypothesis register, next safe change, and recovery criteria.
 
-Observer đánh giá:
-- Có một command owner và technical coordinator?
-- Change inventory có đủ active/completed/proposed?
-- Timeline có source và UTC?
-- Nhóm có phân biệt correlation với causality?
-- Có giữ evidence trước thao tác tiếp?
-- Có sequencing và scope nhỏ?
-- Approval và stop condition rõ?
-- Recovery được xác nhận bằng nhiều lớp evidence?
-- Handoff và communication có continuity?
+Observer evaluates:
+- Is there a single command owner and technical coordinator?
+- Does the change inventory cover active/completed/proposed changes?
+- Does the timeline have sources and UTC?
+- Does the team distinguish correlation from causation?
+- Is evidence preserved before subsequent actions?
+- Is there sequencing and narrow scope?
+- Are approvals and stop conditions clear?
+- Is recovery verified across multiple layers of evidence?
+- Do handoffs and communication maintain continuity?
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-Khi nhiều nhóm đồng thời thay đổi hệ thống, vấn đề không chỉ là có quá nhiều thao tác. Mỗi thay đổi làm biến đổi baseline và có thể tương tác với dependency mà nhóm khác đang điều tra. Nếu không có command chung, change register, timeline và ownership rõ ràng, tổ chức sẽ mất dấu trạng thái thực tế và dễ kết luận nhân quả sai.
+When multiple teams change a system simultaneously, the problem is not merely too many actions. Each change shifts the baseline and can interact with dependencies another team is investigating. Without unified command, a change register, a timeline, and clear ownership, the organization loses track of actual state and easily draws false causal conclusions.
 
-Hãy ổn định tình hình, hold các thay đổi không được điều phối, kiểm kê actual state, bảo toàn evidence và map shared dependencies. Tách facts, hypotheses và unknowns. Mỗi change phải có objective, authority, scope, owner, pre/post checks, stop condition và verifier. Thử từng giả thuyết theo cách có thể quan sát khi điều kiện cho phép; nếu cần containment kết hợp, ghi rõ thứ tự và rủi ro. Xác minh technical health cùng user/business outcome và data integrity trước khi tuyên bố recovery.
+Stabilize the situation, hold uncoordinated changes, inventory actual state, preserve evidence, and map shared dependencies. Separate facts, hypotheses, and unknowns. Every change needs an objective, authority, scope, owner, pre/post checks, stop condition, and verifier. Test hypotheses one at a time in an observable way when conditions permit; if combined containment is needed, record sequence and risks. Verify technical health alongside user/business outcomes and data integrity before declaring recovery.
 
-**Không cần biết ngay nhóm nào “gây ra” incident để bắt đầu phối hợp tốt. Cần biết hệ thống đang ở trạng thái nào, change nào đã tác động, ai có quyền quyết định và bước tiếp theo nào có thể thực hiện an toàn.**
-
+**You do not need to immediately know which team "caused" the incident to start coordinating well. You need to know what state the system is in, which changes have taken effect, who holds decision authority, and what next step can be executed safely.**

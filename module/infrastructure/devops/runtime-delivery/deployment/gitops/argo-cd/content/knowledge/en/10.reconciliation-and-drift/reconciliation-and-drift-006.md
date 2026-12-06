@@ -1,32 +1,32 @@
-# Giới hạn bỏ qua theo tài nguyên hoặc trường do thành phần khác quản lý
+# Scoping Ignores to Resources or Fields Managed by Other Components
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giới hạn ignore rule vào đúng tài nguyên và field, xác minh thành phần đang quản lý giá trị đó, đồng thời phân biệt bỏ qua khi so sánh với hành vi sync và prune. Bạn cũng sẽ biết cách kiểm tra rằng rule không che mất những thay đổi vẫn cần GitOps quản lý.
+After this lesson, you will be able to scope ignore rules to the exact resource and field, verify which component manages that value, and distinguish comparison ignores from sync and prune behavior. You will also learn how to verify that rules do not mask changes GitOps still needs to manage.
 
-Bài thuộc chương **Đối chiếu và sai lệch** của module `DEVOPS_ARGO_CD`. Một rule hợp lý mô tả ranh giới sở hữu đã được hiểu, không chỉ làm trạng thái Application chuyển sang Synced.
+This lesson belongs to the **Reconciliation and Drift** chapter of the `DEVOPS_ARGO_CD` module. A sound rule documents a well-understood ownership boundary rather than merely turning an Application's status to Synced.
 
-## 1. Bắt đầu từ quyền quyết định một field
+## 1. Start from Who Has Authority Over a Field
 
-Ví dụ một Deployment có replica do HPA điều chỉnh, một webhook điền annotation hoặc một operator cập nhật cấu hình động. Những thay đổi đó có thể làm live khác manifest trong Git dù là hành vi được thiết kế.
+For example, a Deployment has replicas adjusted by HPA, a webhook populates an annotation, or an operator updates dynamic configuration. Such changes can make live differ from the Git manifest even when operating by design.
 
-Cần trả lời:
+You need to answer:
 
 ```text
-Tài nguyên nào?
-Field nào?
-Thành phần nào được quyết định giá trị?
-Git còn cần quản lý những field nào khác?
-Khi sync, Argo CD phải xử lý field được giao ra sao?
+Which resource?
+Which field?
+Which component is authorized to determine its value?
+Which other fields must Git continue managing?
+During sync, how should Argo CD handle the delegated field?
 ```
 
-Nếu chưa biết nguyên nhân diff, việc thêm ignore có thể che một manifest sai hoặc cuộc tranh chấp giữa hai controller. Trước tiên kiểm tra source, revision, dữ liệu render và live field đang khác.
+If you do not yet know the cause of a diff, adding an ignore rule may mask an invalid manifest or a conflict between two controllers. First inspect the source, revision, rendered output, and differing live fields.
 
-Tài liệu Argo CD mô tả ignoreDifferences để xử lý những khác biệt có nguyên nhân đã xác định, gồm thay đổi bởi controller/webhook hoặc vấn đề không thể sửa ở upstream trong phạm vi hiện tại. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
+Argo CD documentation describes `ignoreDifferences` for handling differences with known causes, including changes made by controllers/webhooks or issues that cannot be fixed upstream within current scope. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
 
-## 2. Chọn phạm vi resource trước, rồi chọn field
+## 2. Scope the Resource First, Then the Field
 
-Ví dụ chỉ bỏ qua replicas của một Deployment:
+Example ignoring only `replicas` of a specific Deployment:
 
 ```yaml
 spec:
@@ -39,22 +39,22 @@ spec:
         - /spec/replicas
 ```
 
-Rule nằm ở spec của Application. `group` là API group, không gồm version; ở đây dùng apps, không phải apps/v1.
+The rule lives under the Application's `spec`. `group` is the API group without version; here it is `apps`, not `apps/v1`.
 
-| Phần | Tác dụng |
+| Section | Effect |
 | --- | --- |
-| group/kind | Chọn loại tài nguyên |
-| name | Thu hẹp vào tên tài nguyên |
-| namespace | Thu hẹp namespace khi phù hợp |
-| jsonPointers hoặc cơ chế chọn field | Chỉ định phần được bỏ qua |
+| group/kind | Selects resource type |
+| name | Narrows to a specific resource name |
+| namespace | Narrows namespace when appropriate |
+| jsonPointers or field selector | Specifies which part is ignored |
 
-Bỏ name/namespace có thể mở phạm vi tới nhiều resource cùng loại trong Application. Dùng wildcard rộng hơn nữa cần một lý do tương ứng, không chỉ để tránh điền thông tin.
+Omitting `name`/`namespace` can broaden scope to multiple resources of the same kind within the Application. Using wider wildcards requires an explicit rationale, not just avoiding typing details.
 
-Với resource cấp cluster, không đặt một namespace giả để cố định phạm vi. Kiểm tra tên và loại thực tế sau render, nhất là khi chart/overlay biến đổi name.
+For cluster-scoped resources, do not specify a fake namespace to anchor scope. Check actual names and kinds after rendering, especially when charts or overlays transform names.
 
-## 3. JSON Pointer phải nhắm đúng đường dẫn
+## 3. JSON Pointers Must Target Exact Paths
 
-Với một ConfigMap cụ thể:
+For a specific ConfigMap:
 
 ```yaml
 ignoreDifferences:
@@ -66,24 +66,24 @@ ignoreDifferences:
       - /data/runtimeNote
 ```
 
-Group rỗng biểu diễn core API group trong ví dụ. Rule này không tự bỏ qua toàn bộ data và không cấp quyền ghi cho ai.
+An empty `group` represents the core API group in this example. This rule does not ignore all of `data` and does not grant write permissions to anyone.
 
-Nếu field là annotation có dấu slash trong key, cần escape JSON Pointer. Ví dụ key `example.com/runtime-note`:
+If the field is an annotation containing a slash in its key, escape it in JSON Pointer. Example key `example.com/runtime-note`:
 
 ```yaml
 jsonPointers:
   - /metadata/annotations/example.com~1runtime-note
 ```
 
-Dấu `/` trong tên key dùng `~1`; dấu `~` trong tên key dùng `~0` theo quy tắc JSON Pointer. Không đổi slash phân cách các cấp đường dẫn thành một chuỗi escape toàn bộ.
+A `/` inside a key name uses `~1`; a `~` inside a key name uses `~0` per JSON Pointer rules. Do not turn path-level slashes into an entirely escaped string.
 
-Một pointer sai có thể không trỏ tới field mong muốn. Vì vậy, kiểm tra cả trường hợp field được bỏ qua đúng và field lân cận vẫn còn được so.
+An incorrect pointer may miss the intended field. Therefore, verify both that the targeted field is properly ignored and that adjacent fields are still compared.
 
-## 4. Với list, chọn theo nội dung thường rõ hơn chỉ số cố định
+## 4. For Lists, Selecting by Content Is Clearer Than Fixed Indices
 
-Nếu cần chọn một phần tử do thành phần khác sinh, JQ path expression có thể dựa vào tên thay vì vị trí list.
+If you need to select an element generated by another component, a JQ path expression can match by name instead of list position.
 
-Ví dụ minh họa một init container do nền tảng quản lý:
+Example illustrating a platform-managed init container:
 
 ```yaml
 ignoreDifferences:
@@ -95,17 +95,17 @@ ignoreDifferences:
       - '.spec.template.spec.initContainers[]? | select(.name == "platform-init")'
 ```
 
-Biểu thức này chọn cả phần tử có tên platform-init. Nó không chỉ bỏ qua một image field; những khác biệt nằm trong phần tử được chọn đều cần được xem là nằm trong phạm vi rule.
+This expression selects the entire element named `platform-init`. It does not ignore only an image field; all differences within the selected element fall within the rule's scope.
 
-Chỉ áp dụng kiểu rule đó khi ranh giới sở hữu thực sự là toàn bộ phần tử. Nếu chỉ một field được giao, cần chọn hẹp hơn bằng cách phù hợp và kiểm chứng biểu thức trên cấu trúc thực tế.
+Apply this kind of rule only when the true ownership boundary is the entire element. If only a single field is delegated, narrow the selection appropriately and verify the expression on real structure.
 
-Đường dẫn theo index như phần tử 0 dễ đổi nghĩa nếu list được thêm/sắp xếp lại. Tuy vậy, một JQ expression quá rộng cũng có thể chọn nhiều phần tử ngoài ý định. Ghi rõ điều kiện và giới hạn của công cụ/phiên bản.
+Index-based paths like element `0` easily change meaning if items are added or reordered. However, an overly broad JQ expression can also select unintended elements. Document tool/version conditions and limits.
 
-## 5. managedFieldsManagers chọn theo field management, không theo người dùng
+## 5. managedFieldsManagers Selects by Field Management, Not User Identity
 
-Kubernetes lưu thông tin field management trong metadata.managedFields. Nó hỗ trợ hiểu manager nào đang quản lý những phần của đối tượng, đặc biệt trong các luồng apply. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+Kubernetes records field management metadata in `metadata.managedFields`. It helps reveal which manager owns which parts of an object, especially in apply flows. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 
-Argo CD cho phép bỏ qua field thuộc manager cụ thể:
+Argo CD supports ignoring fields owned by a specific manager:
 
 ```yaml
 ignoreDifferences:
@@ -117,23 +117,23 @@ ignoreDifferences:
       - platform-config-controller
 ```
 
-Tên manager là minh họa; phải dùng thông tin thật đã kiểm tra. Rule có thể bỏ qua mọi field manager đó sở hữu trong resource được chọn, không chỉ field bạn tình cờ đang nhìn trên diff.
+The manager name is illustrative; you must use verified real data. The rule can ignore every field that manager owns on the selected resource, not only the field you happen to see in the diff.
 
-Manager name không phải một ServiceAccount, role hay bằng chứng xác thực danh tính độc lập. Không coi việc ignore theo manager là cách phân quyền Kubernetes cho controller.
+A manager name is not a ServiceAccount, role, or independent authentication proof. Do not treat manager-based ignoring as Kubernetes RBAC authorization for a controller.
 
-Trước khi dùng, đọc managedFields và xác minh hành vi controller, phạm vi field và cách chúng thay đổi qua phiên bản. Nếu manager được dùng cho nhiều chức năng, rule theo manager có thể rộng hơn một pointer cụ thể.
+Before using it, inspect `managedFields` and verify controller behavior, field scope, and how they evolve across versions. If a manager is used for multiple functions, a manager-based rule may be broader than an explicit pointer.
 
-## 6. Có nhiều lớp rule cần được kiểm tra
+## 6. Multiple Rule Layers Must Be Checked
 
-| Vị trí | Phạm vi cần hiểu |
+| Location | Scope to Understand |
 | --- | --- |
-| Application spec.ignoreDifferences | Resource của Application theo điều kiện rule |
-| Resource-level annotation được phiên bản hỗ trợ | Đối tượng mang annotation theo cơ chế đó |
-| argocd-cm resource customization | Nhiều Application theo group/kind hoặc phạm vi cấu hình |
+| Application `spec.ignoreDifferences` | Application's resources per rule conditions |
+| Version-supported resource-level annotations | Objects carrying that annotation per that mechanism |
+| `argocd-cm` resource customization | Multiple Applications by group/kind or config scope |
 
-Tài liệu hiện hành còn mô tả annotation `argocd.argoproj.io/ignore-differences` để khai báo JSON Pointers ở cấp resource. Khả năng và giới hạn cần đối chiếu phiên bản; không mặc định annotation đó hỗ trợ mọi kiểu JQ/manager rule giống spec. [Resource-level ignore configuration](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
+Current docs also describe the `argocd.argoproj.io/ignore-differences` annotation for declaring JSON Pointers at the resource level. Check capabilities and limits for your version; do not assume that annotation supports every JQ/manager rule type like `spec` does. [Resource-level ignore configuration](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
 
-Ví dụ key cấu hình hệ thống cần nhận diện:
+Example system config key to recognize:
 
 ```yaml
 data:
@@ -142,24 +142,24 @@ data:
       - /spec/replicas
 ```
 
-Đây là ví dụ về độ rộng ảnh hưởng, không phải bước cần áp dụng cho bài lab. Một cấu hình theo loại resource ở hệ thống có thể che replicas của nhiều Deployment, kể cả những workload không dùng HPA.
+This illustrates blast radius, not a step to apply for the lab. A system-wide rule by resource kind can hide `replicas` across many Deployments, including workloads not using HPA.
 
-Đọc rule Application mà không xem cấu hình hệ thống có thể bỏ sót nguyên nhân một field không xuất hiện trong diff. Khi không có quyền đọc, cần thông tin chính xác từ bên quản lý nền tảng thay vì thêm rule chồng theo phỏng đoán.
+Reading Application rules without checking system configuration can miss why a field does not appear in a diff. When you lack read access, get accurate details from the platform team instead of layering speculative rules on top.
 
-## 7. Bỏ qua diff và tôn trọng khi sync là hai quyết định
+## 7. Ignoring Diff and Respecting During Sync Are Two Decisions
 
 ```mermaid
 flowchart TD
-    D[Manifest desired và live] --> I[Ignore rule khi tính diff]
-    I --> S[Trạng thái sync theo phần được so]
-    D --> A[Thao tác sync]
-    P[Sync options và cơ chế apply] --> A
-    A --> L[Live sau thao tác]
+    D[Desired manifest and live] --> I[Ignore rule during diff calculation]
+    I --> S[Sync status over compared parts]
+    D --> A[Sync operation]
+    P[Sync options and apply mechanism] --> A
+    A --> L[Live after operation]
 ```
 
-Mặc định, ignoreDifferences phục vụ phép so. Khi sync diễn ra do một thay đổi khác hoặc thao tác người dùng, desired vẫn có thể được áp dụng theo cơ chế hiện hành.
+By default, `ignoreDifferences` governs comparison. When sync runs due to another change or user action, desired may still be applied according to the active mechanism.
 
-Nếu muốn Argo CD tôn trọng field đã bỏ qua trong bước sync, tài liệu hướng dẫn:
+If you want Argo CD to respect ignored fields during sync, documentation specifies:
 
 ```yaml
 syncPolicy:
@@ -167,29 +167,29 @@ syncPolicy:
     - RespectIgnoreDifferences=true
 ```
 
-Điều kiện quan trọng: cơ chế này có hiệu lực khi resource đã tồn tại để lấy live state. Khi tạo resource mới chưa có live, desired được áp dụng như khai báo. [Respect Ignore Differences](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
+Important condition: this mechanism applies when the resource already exists so live state can be read. When creating a new resource with no live object yet, desired is applied as declared. [Respect Ignore Differences](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#respect-ignore-differences-configs).
 
-Vì vậy, vẫn cần giá trị khởi tạo hợp lệ và kế hoạch controller tiếp nhận. Không xóa resource rồi cho rằng rule ignore sẽ tự cung cấp dữ liệu còn thiếu khi tạo lại.
+Therefore, valid initial values and a controller takeover plan are still required. Do not delete a resource expecting an ignore rule to supply missing data upon recreation.
 
-## 8. Ignore không giải quyết prune, health hoặc quyền
+## 8. Ignore Does Not Solve Prune, Health, or Permissions
 
-| Điều chỉnh | Không tự thay thế |
+| Adjustment | Does Not Replace |
 | --- | --- |
-| ignoreDifferences theo field | Quyền Kubernetes hoặc quy trình giao quyền sở hữu |
-| RespectIgnoreDifferences | Policy retention/xóa resource |
-| IgnoreExtraneous | Bảo vệ resource khỏi prune |
-| Rule bỏ qua diff | Health check và kiểm tra chức năng |
-| Rule controller-owned field | Cơ chế xác minh controller hoạt động đúng |
+| Field-level `ignoreDifferences` | Kubernetes RBAC or ownership handover workflows |
+| `RespectIgnoreDifferences` | Resource retention/deletion policy |
+| `IgnoreExtraneous` | Protecting a resource from pruning |
+| Diff ignore rule | Health checks and functional verification |
+| Controller-owned field rule | Mechanisms verifying the controller operates properly |
 
-IgnoreExtraneous chỉ ảnh hưởng trạng thái sync của resource dư theo cơ chế so sánh; health degraded vẫn có thể ảnh hưởng Application. Chính sách prune/đletion là lớp khác. [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
+`IgnoreExtraneous` only affects the sync status of extraneous resources in comparison; degraded health can still impact the Application. Prune/deletion policy is a separate layer. [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
 
-Cũng không dùng ignore để giải quyết hai Application cùng có thẩm quyền quản lý một resource. Cần sửa ranh giới Application/tracking và nguồn sở hữu trước.
+Also do not use ignores to work around two Applications both claiming authority over the same resource. Fix Application/tracking boundaries and authoritative sources first.
 
-Nếu một field liên quan quyền, image hoặc kết nối thay đổi ngoài nguồn, hãy xác minh đó là hành vi được giao rõ ràng trước khi quyết định không phát hiện khác biệt của nó.
+If a field related to permissions, images, or endpoints changes outside the source, verify that it is explicitly delegated behavior before deciding not to detect its differences.
 
-## 9. Thiết kế bài lab: giao một annotation, vẫn quản lý dữ liệu ứng dụng
+## 9. Lab Design: Delegate an Annotation While Still Managing App Data
 
-ConfigMap trong source:
+ConfigMap in source:
 
 ```yaml
 apiVersion: v1
@@ -203,18 +203,18 @@ data:
   featureMode: passive
 ```
 
-Ý định bài lab:
+Lab intent:
 
 ```text
-Argo CD quản lý:       data.featureMode
-Bên vận hành lab mô phỏng controller: annotation example.com/runtime-note
+Argo CD manages:                    data.featureMode
+Lab operator simulating controller: annotation example.com/runtime-note
 ```
 
-Annotation bootstrap là giá trị khởi tạo khi resource chưa tồn tại. Trong môi trường thật, chỉ giao field khi đã có thành phần và quy trình sở hữu rõ; bài dùng thao tác lab để quan sát giới hạn rule, không cài một controller giả.
+The `bootstrap` annotation is the initial value when the resource does not yet exist. In production environments, delegate a field only when an owning component and process are clear; this lesson uses lab operations to observe rule boundaries without deploying a mock controller.
 
-Đặt file tại `apps/catalog-ignore/lab/configmap.yaml` trong repository thật mà Argo CD đọc được. Không có dữ liệu bí mật trong ví dụ.
+Place the file at `apps/catalog-ignore/lab/configmap.yaml` in a real repository readable by Argo CD. There is no secret data in this example.
 
-## 10. Application lab có rule hẹp và sync option rõ ràng
+## 10. Lab Application with a Narrow Rule and Clear Sync Option
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -244,21 +244,21 @@ spec:
       - RespectIgnoreDifferences=true
 ```
 
-Thay repoURL giả định bằng nguồn thật. Chuẩn bị project/quyền/namespace và bảo đảm không có Application khác quản lý ConfigMap đó. Ví dụ không bật automated sync để người học quan sát từng bước.
+Replace the placeholder `repoURL` with a real source. Prepare the project/permissions/namespace and confirm no other Application manages this ConfigMap. Automated sync is omitted so learners can inspect each step.
 
-Đưa Application vào hệ thống theo quy trình lab, kiểm tra source revision và manifest rồi sync lần đầu khi được phép. Vì resource mới chưa có live, annotation bootstrap có thể được tạo từ desired như đã mô tả.
+Register the Application per the lab workflow, verify source revision and manifests, and perform the initial sync when allowed. Because the new resource has no live object yet, the `bootstrap` annotation is created from desired as described.
 
-## 11. Thay field được giao và field phải tiếp tục được phát hiện
+## 11. Modify Both the Delegated Field and the Field That Must Still Be Detected
 
-Chỉ thực hiện với resource lab đã chuẩn bị và context thật đã xác nhận. Lệnh dưới đây mô phỏng một bên khác thay annotation, đồng thời chủ động tạo drift ở dữ liệu ứng dụng:
+Run only against the prepared lab resource and verified real context. The command below simulates another actor modifying the annotation while intentionally introducing drift in application data:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab patch configmap catalog-runtime-config --type merge --field-manager=lab-runtime-owner -p '{"metadata":{"annotations":{"example.com/runtime-note":"runtime-managed"}},"data":{"featureMode":"active"}}'
 ```
 
-Thay lab-cluster bằng kubeconfig context đích. Manager name trong lệnh giúp quan sát thông tin ghi field, không có nghĩa rule hiện tại dựa vào manager; bài đang dùng đúng pointer của annotation.
+Replace `lab-cluster` with your target kubeconfig context. The manager name in the command helps inspect field-write metadata, not because the current rule uses managers; this lab uses the annotation pointer directly.
 
-Đọc kết quả:
+Read results:
 
 ```bash
 argocd app get catalog-ignore-lab --refresh
@@ -266,97 +266,97 @@ argocd app diff catalog-ignore-lab
 kubectl --context lab-cluster -n catalog-lab get configmap catalog-runtime-config -o yaml --show-managed-fields
 ```
 
-Kỳ vọng cần giải thích:
+Expectations to explain:
 
-- Annotation live khác bootstrap nhưng nằm trong rule bỏ qua.
-- data.featureMode active khác desired passive và vẫn phải được phát hiện theo cấu hình lab.
-- Một rule hẹp không che toàn bộ ConfigMap chỉ vì một field của nó do bên khác quản lý.
+- The live annotation differs from `bootstrap` but falls under the ignore rule.
+- `data.featureMode` (`active`) differs from desired (`passive`) and must still be detected per lab setup.
+- A narrow rule does not mask the entire ConfigMap simply because one of its fields is managed externally.
 
-Nếu kết quả khác, kiểm tra revision, policy thực tế, pointer, resource identity và rule hệ thống trước khi nới rộng rule.
+If results differ, check revision, effective policy, pointer, resource identity, and system rules before broadening the rule.
 
-## 12. Kiểm chứng hành vi khi sync resource đã tồn tại
+## 12. Verify Sync Behavior on an Existing Resource
 
-Khi đã đọc diff và được phép khôi phục dữ liệu lab về desired:
+Once you have reviewed the diff and are ready to restore lab data to desired:
 
 ```bash
 argocd app sync catalog-ignore-lab
 ```
 
-Đọc operation rồi kiểm tra ConfigMap. Với rule và RespectIgnoreDifferences của bài trên resource đã tồn tại, mục tiêu là:
+Read the operation and inspect the ConfigMap. With this lesson's rule and `RespectIgnoreDifferences` on an existing resource, the goal is:
 
 ```text
 data.featureMode: passive
 annotation runtime-note: runtime-managed
 ```
 
-Giá trị nghiệp vụ trở về desired, còn field đã giao được tôn trọng theo cơ chế hỗ trợ. Đừng chỉ xem Application Synced; đọc hai field để xác nhận ranh giới hoạt động đúng.
+The business value reverts to desired while the delegated field is respected under the supported mechanism. Do not merely check that the Application shows `Synced`; inspect both fields to confirm the boundary works properly.
 
-Có thể chuẩn bị một lượt thử riêng trong lab để hiểu khác biệt khi không có RespectIgnoreDifferences, nhưng không đổi policy production chỉ để thí nghiệm. Cơ chế apply/phiên bản và trạng thái quản lý field cũng cần được ghi nhận khi so kết quả.
+You can run a separate lab round to observe the difference without `RespectIgnoreDifferences`, but do not alter production policy to experiment. Also record the apply mechanism, version, and field-management state when comparing outcomes.
 
-Nếu sau này loại bỏ rule, cần review field live hiện tại và desired, vì một lần sync tiếp theo có thể tiếp tục quản lý giá trị từng được giao. Việc thu hồi giao quyền cũng là thay đổi cần kiểm chứng.
+If you later remove the rule, review current live and desired fields, as the next sync may resume managing the previously delegated value. Revoking delegation is also a change requiring verification.
 
-## 13. Kiểm tra rule không lan sang resource hoặc field khác
+## 13. Verify the Rule Does Not Bleed into Other Resources or Fields
 
-Một rule được chấp nhận nên có bằng chứng cả hai chiều:
+An accepted rule should have two-way verification evidence:
 
-| Trường hợp | Kết quả cần kiểm tra |
+| Case | Result to Verify |
 | --- | --- |
-| Field đã giao trên đúng resource | Được bỏ qua theo ý định |
-| Field khác trên cùng resource | Vẫn được phát hiện nếu lệch |
-| Resource tên khác | Không vô tình nằm trong rule theo tên |
-| Namespace khác | Không tự bị bỏ qua bởi rule namespace cụ thể |
-| Resource chưa tồn tại | Cấu hình tạo mới vẫn hợp lệ |
-| Resource hiện có được sync | Field được giao được xử lý đúng policy |
+| Delegated field on exact resource | Ignored as intended |
+| Other fields on the same resource | Still detected if drifted |
+| Differently named resource | Not accidentally matched by name rule |
+| Different namespace | Not automatically ignored by namespace-specific rule |
+| Non-existent resource | Initial creation config remains valid |
+| Existing resource synced | Delegated field handled per policy |
 
-Bài lab dùng featureMode làm field kiểm soát để chứng minh phát hiện drift vẫn còn. Nếu chỉ kiểm tra annotation biến mất khỏi diff, bạn mới chứng minh được nửa đầu yêu cầu.
+The lab uses `featureMode` as a control field to prove drift detection remains active. Checking only that the annotation vanished from the diff proves only half the requirement.
 
-Với rule JQ, kiểm tra phần tử được chọn có đúng tên/điều kiện sau render không. Với manager rule, xem manager thực sự sở hữu những field nào thay vì chỉ kiểm tra tên manager xuất hiện.
+With JQ rules, verify the selected element matches the exact rendered name/conditions. With manager rules, inspect which fields the manager actually owns rather than just seeing the manager name appear.
 
-## 14. Điều gì nên được sửa ở nguồn thay vì ignore?
+## 14. What Should Be Fixed at Source Instead of Ignored?
 
-| Nguyên nhân diff | Hướng xử lý cần ưu tiên đánh giá |
+| Diff Cause | Preferred Approach to Evaluate |
 | --- | --- |
-| Field sai schema bị API loại bỏ | Sửa manifest/schema |
-| File render chứa dữ liệu thay đổi không kiểm soát | Làm ổn định đầu vào/cơ chế render |
-| Chọn sai overlay hoặc revision | Sửa source đúng ý định |
-| Hai bên cùng ghi field không có phân công | Thiết kế lại quyền quản lý |
-| Controller có hành vi dự kiến trên field cụ thể | Cân nhắc rule hẹp và policy sync phù hợp |
-| Tài nguyên dư sau đổi tên | Xem desired, ownership và prune/retention |
+| Out-of-schema field dropped by API | Fix manifest/schema |
+| Rendered output contains uncontrolled changing data | Stabilize render inputs/mechanism |
+| Wrong overlay or revision selected | Fix source to match intent |
+| Two actors writing the same field without delegation | Redesign management ownership |
+| Controller has expected behavior on a specific field | Consider a narrow rule and appropriate sync policy |
+| Extraneous resource after rename | Review desired state, ownership, and prune/retention |
 
-Ignore rule không sửa lỗi gốc của những trường hợp đầu. Nó có thể làm thông báo yên hơn trong khi desired vẫn không hợp lệ hoặc vẫn bị một controller khác ghi lại.
+An ignore rule does not fix the root causes of the first cases. It can quiet alerts while desired remains invalid or another controller keeps overwriting it.
 
-Cũng phân biệt ignoreDifferences với cấu hình bỏ qua một số update để tối ưu reconcile. Một cơ chế giảm lần xử lý sự kiện không tự có cùng ý nghĩa với ngừng so/sync một field. [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/).
+Also distinguish `ignoreDifferences` from settings that skip certain updates to optimize reconciliation. A mechanism reducing event processing does not mean stopping comparison/sync of a field. [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/).
 
-## 15. Ghi lại và xem lại ranh giới sở hữu
+## 15. Document and Review Ownership Boundaries
 
-Mỗi rule nên gắn với một mô tả có thể review:
+Each rule should be paired with a reviewable description:
 
 ```text
-Resource và field cụ thể
-Thành phần có quyền quyết định giá trị
-Bằng chứng về nguồn diff và field management
-Phạm vi Application hoặc hệ thống
-Hành vi khi tạo mới, sync và thay đổi controller
-Field kiểm soát vẫn cần phát hiện drift
-Điều kiện xem lại hoặc loại bỏ rule
+Specific resource and field
+Component authorized to decide value
+Evidence of diff source and field management
+Application or system scope
+Behavior on creation, sync, and controller changes
+Control fields that must continue detecting drift
+Conditions for reviewing or removing the rule
 ```
 
-Khi nâng controller/chart hoặc đổi cách apply, xác nhận ranh giới còn đúng. Một rule theo manager có thể trở nên rộng hơn nếu manager bắt đầu quản lý thêm field; một tên resource thay đổi có thể làm rule theo name không còn khớp.
+When upgrading controllers/charts or changing apply methods, re-verify that boundaries remain accurate. A manager-based rule can widen if the manager starts owning additional fields; a resource rename can break a name-based rule.
 
-Sửa tại nguồn sở hữu Application hoặc cấu hình nền tảng phù hợp. Với ApplicationSet, không chỉ chỉnh Application con rồi bỏ qua việc template có thể ghi lại.
+Fix settings at the authoritative Application source or platform configuration. With ApplicationSet, do not edit only a child Application and ignore that the template may overwrite it.
 
-Đừng giải thích rule bằng câu “bỏ qua để hết OutOfSync”. Cần chỉ được thành phần nào chịu trách nhiệm cho giá trị được giao và cách vẫn phát hiện thay đổi ngoài phạm vi đó.
+Never justify a rule by saying "ignore it to clear OutOfSync." You must identify which component owns the delegated value and how out-of-scope changes remain detected.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Một đội bỏ qua toàn bộ spec cho mọi Deployment vì HPA thay replicas. Họ cho rằng rule này cấp quyền cho HPA, ngăn sync sửa replica và bảo vệ resource khỏi prune. Sau đó image bị đổi trực tiếp nhưng Application vẫn Synced.
+A team ignores the entire `spec` across all Deployments because HPA changes `replicas`. They assume this rule grants permissions to HPA, prevents sync from resetting replicas, and protects resources from pruning. Later, an image is edited directly live, yet the Application still shows `Synced`.
 
-Hãy đề xuất cách sửa thiết kế:
+Propose how to fix the design:
 
-1. Rule resource/field nào là phạm vi thực tế cần giao?
-2. Những field nào như image vẫn phải nằm trong phát hiện drift?
-3. Vì sao ignore không phải quyền Kubernetes hoặc chính sách prune?
-4. Cần cấu hình và kiểm chứng gì ở bước sync, kể cả tạo mới?
-5. Bằng chứng nào cho thấy controller đúng là bên quản lý replica và rule không che thay đổi khác?
+1. Which resource/field rule is the actual scope that should be delegated?
+2. Which fields such as `image` must remain in drift detection?
+3. Why is an ignore rule not Kubernetes RBAC or a prune policy?
+4. What must be configured and verified during sync, including initial creation?
+5. What evidence demonstrates that the right controller manages replicas and the rule does not mask other changes?
 
-Hoàn thành bài khi bạn mô tả được **field được giao, resource được chọn, hành vi compare/sync và phần vẫn được GitOps kiểm soát**. Một giới hạn bỏ qua tốt làm ranh giới vận hành rõ hơn và có thể kiểm chứng sau mỗi thay đổi.
+This lesson is complete when you can specify **the delegated field, the targeted resource, compare/sync behavior, and what GitOps continues to enforce**. A well-scoped ignore makes operational boundaries clearer and verifiable after every change.

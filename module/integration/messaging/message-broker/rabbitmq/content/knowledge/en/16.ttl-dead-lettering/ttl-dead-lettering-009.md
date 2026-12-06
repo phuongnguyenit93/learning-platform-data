@@ -1,27 +1,27 @@
-# Thông điệp không định tuyến được tại DLX và rủi ro thất lạc
+# Unroutable Messages at the DLX and Risk of Loss
 
-Giả sử một đơn hàng được giao cho consumer nhưng xử lý thất bại. Ứng dụng gọi `basic.nack(deliveryTag, false, false)` với kỳ vọng RabbitMQ sẽ đưa message vào **dead-letter queue (DLQ)** để điều tra. Queue chính giảm từ 10 xuống 9 message; DLQ vẫn bằng 0. Consumer đã NACK thành công, publisher từng nhận confirm ACK, broker không báo lỗi rõ ràng cho producer. **Message đã đi đâu?**
+Suppose an order is delivered to a consumer, but processing fails. The application calls `basic.nack(deliveryTag, false, false)` expecting RabbitMQ to move the message into a **dead-letter queue (DLQ)** for investigation. The main queue drops from 10 to 9 messages; the DLQ remains at 0. The consumer NACKed successfully, the publisher previously received a confirm ACK, and the broker reported no obvious error to the producer. **Where did the message go?**
 
-Câu trả lời có thể nằm ở **dead-letter exchange (DLX)**: DLX không tồn tại, routing key không khớp binding, không có queue đích, hoặc queue đích không thể tiếp nhận message. Việc message rời queue nguồn **không tự chứng minh nó đã được lưu ở DLQ**. Đặc biệt, đường dead-letter mặc định của RabbitMQ có thể làm message **mất hẳn** khi chuyển tiếp thất bại, trong khi **quorum queue được cấu hình at-least-once dead-lettering** có cơ chế giữ lại message ở nguồn cho tới khi đích xác nhận.
+The answer may lie at the **dead-letter exchange (DLX)**: the DLX does not exist, the routing key does not match any binding, there is no target queue, or the target queue cannot accept the message. A message leaving the source queue **does not prove it has been stored in the DLQ**. In particular, RabbitMQ's default dead-letter path can cause a message to be **completely lost** when forwarding fails, whereas a **quorum queue configured with at-least-once dead-lettering** has a mechanism to retain the message at the source until the target confirms.
 
-Bài thuộc chương **TTL và dead lettering** trong module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Ngoài việc xây hệ thống nhắn tin bất đồng bộ bằng exchange, queue, binding và Java/Spring AMQP, chúng ta sẽ kết nối chủ đề với publisher confirms, consumer acknowledgements, retry, quorum queue, flow control, bảo mật và vận hành cluster. Trọng tâm là **phát hiện, phòng ngừa và khôi phục message không định tuyến được tại DLX**, không chỉ hướng dẫn cách khai báo DLQ.
+This lesson belongs to the **TTL and Dead Lettering** chapter in the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. Beyond building asynchronous messaging systems with exchanges, queues, bindings, and Java/Spring AMQP, we connect this topic to publisher confirms, consumer acknowledgements, retries, quorum queues, flow control, security, and cluster operations. The focus is on **detecting, preventing, and recovering unroutable messages at the DLX**, rather than merely showing how to declare a DLQ.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Trình bày chính xác **message dead-letter được republish qua exchange** chứ không “tự chuyển thẳng” từ một queue sang DLQ.
-2. Phân biệt **không có DLX**, **DLX tồn tại nhưng không có binding khớp**, **queue đích không khả dụng**, **queue đích từ chối message** và **message bị xóa vì chính sách**.
-3. Giải thích việc RabbitMQ chọn **dead-letter routing key**: dùng khóa cấu hình tại queue nguồn hoặc sử dụng routing key ban đầu khi không cấu hình.
-4. Phân biệt **publisher confirm của producer gửi message gốc** với **publisher confirms nội bộ khi dead-lettering**.
-5. Hiểu **at-most-once** mặc định và **at-least-once dead-lettering trên source quorum queue**: phạm vi bảo đảm, yêu cầu cấu hình, giới hạn và nguy cơ duplicate.
-6. Thiết kế topology/policy với DLX–DLQ, kiểm thử cả trường hợp binding bị mất và target thiếu quorum.
-7. Viết ví dụ RabbitMQ Java Client và Spring AMQP tạo/quan sát các trường hợp route thất bại.
-8. Sử dụng `x-death`, queue metrics, broker log, runbook và nguồn replay/outbox để điều tra message đã rời queue nguồn mà không thấy ở DLQ.
+1. Accurately explain that **dead-lettered messages are republished through an exchange** rather than "moved directly" from one queue to a DLQ.
+2. Distinguish between **no DLX configured**, **DLX exists without a matching binding**, **target queue unavailable**, **target queue rejecting messages**, and **messages deleted by policy**.
+3. Explain how RabbitMQ selects the **dead-letter routing key**: using the key configured on the source queue or falling back to the original routing key when unconfigured.
+4. Distinguish **publisher confirms for the producer's original message** from **internal publisher confirms during dead-lettering**.
+5. Understand default **at-most-once** vs. **at-least-once dead-lettering on a source quorum queue**: guarantee scope, configuration requirements, limitations, and duplicate risk.
+6. Design DLX–DLQ topologies/policies and test both missing bindings and target quorum loss.
+7. Write RabbitMQ Java Client and Spring AMQP examples to reproduce and observe routing failures.
+8. Use `x-death`, queue metrics, broker logs, runbooks, and replay/outbox sources to investigate messages that left the source queue without appearing in the DLQ.
 
-## 2. Luồng dead-letter diễn ra như thế nào?
+## 2. How Does the Dead-Letter Flow Work?
 
-Một message có thể bị dead-letter khỏi queue nguồn khi consumer reject với `requeue=false`, khi message TTL hết hạn, khi message bị loại theo queue length limit hoặc khi quorum queue đạt delivery limit theo semantics tương ứng. RabbitMQ **republish** message đó tới **DLX** được cấu hình cho queue nguồn; DLX lại dùng exchange type, routing key và bindings để tìm queue đích.
+A message can be dead-lettered from a source queue when a consumer rejects with `requeue=false`, when message TTL expires, when a message is evicted due to queue length limits, or when a quorum queue hits its delivery limit under the corresponding semantics. RabbitMQ **republishes** that message to the **DLX** configured on the source queue; the DLX then uses its exchange type, routing key, and bindings to find target queues.
 
 ```mermaid
 flowchart LR
@@ -29,193 +29,193 @@ flowchart LR
     EX -->|"orders.created"| SOURCE[("orders.work / source queue")]
     SOURCE -->|"TTL expired / reject / maxlen / delivery limit"| DLX["orders.dlx / direct exchange"]
     DLX -->|"orders.failed"| TARGET[("orders.dead / DLQ")]
-    DLX -.->|"Không route được"| DROP["At-most-once: rủi ro discard"]
-    SOURCE -.->|"Source quorum + at-least-once"| HOLD["Giữ dead-letter pending, thử lại"]
+    DLX -.->|"Unroutable"| DROP["At-most-once: discard risk"]
+    SOURCE -.->|"Source quorum + at-least-once"| HOLD["Retain dead-letter pending, retry"]
     HOLD -.-> DLX
 ```
 
-**DLX vẫn là một exchange RabbitMQ thông thường**: có thể là `direct`, `topic`, `fanout` hoặc exchange type khác được hỗ trợ. DLQ chỉ là **một queue đích**, không phải thuộc tính tự nhiên của DLX. Một DLX có thể route tới **nhiều queue**, một queue, hoặc **không queue nào**.
+**A DLX is still an ordinary RabbitMQ exchange**: it can be `direct`, `topic`, `fanout`, or another supported exchange type. A DLQ is merely **a destination queue**, not an inherent property of a DLX. One DLX can route to **multiple queues**, one queue, or **zero queues**.
 
-### Những ranh giới trách nhiệm
+### Responsibility Boundaries
 
-| Giai đoạn | Thành phần chịu trách nhiệm | Bằng chứng chính | Điều chưa chắc |
+| Stage | Responsible Component | Primary Evidence | What Remains Uncertain |
 | --- | --- | --- | --- |
-| Producer phát message ban đầu | Ứng dụng publisher | Publish attempt, publisher confirms | Consumer đã xử lý |
-| Exchange chính route vào nguồn | Broker routing | Binding, queue nguồn | Message sẽ được giữ mãi |
-| Queue quyết định dead-letter | Queue nguồn | Reject/expiry/limit, `x-death` nếu message được chuyển | DLQ đã nhận thành công |
-| DLX tìm queue đích | Exchange type + bindings | Topology và routing key | Có một binding đúng |
-| Queue đích tiếp nhận | Target queue/storage | Target queue ingress/confirm nội bộ nếu dùng | Business đã xử lý |
-| Replay/điều tra | Ứng dụng quản trị/consumer | Event ID, processed events, outbox | Không tạo duplicate |
+| Producer emits initial message | Publisher application | Publish attempt, publisher confirms | Whether consumer processed it |
+| Primary exchange routes to source | Broker routing | Bindings, source queue | Whether message stays forever |
+| Queue decides to dead-letter | Source queue | Reject/expiry/limit, `x-death` if transferred | Whether DLQ received it |
+| DLX locates target queue | Exchange type + bindings | Topology and routing key | Whether a matching binding exists |
+| Target queue accepts | Target queue/storage | Target ingress / internal confirm if used | Whether business logic processed it |
+| Replay / investigation | Admin/consumer application | Event ID, processed events, outbox | Whether duplicates occur |
 
-Một publisher confirm ACK của message gốc **không bảo chứng** việc dead-letter xảy ra trong tương lai. Consumer NACK với `requeue=false` cũng **không phải một phiếu bảo đảm rằng DLQ nhận thành công**.
+A publisher confirm ACK on the original message **does not guarantee** future dead-lettering. A consumer NACK with `requeue=false` is likewise **not a receipt confirming successful DLQ storage**.
 
-## 3. Vì sao DLX không định tuyến được?
+## 3. Why Does a DLX Fail to Route?
 
-Ví dụ cụ thể:
+Concrete example:
 
 ```text
-Exchange chính:    orders.events  (topic)
-Queue nguồn:       orders.work
+Primary exchange:  orders.events  (topic)
+Source queue:      orders.work
 
-Queue nguồn có policy:
+Source queue policy:
   dead-letter-exchange    = orders.dlx
   dead-letter-routing-key = orders.failed
 
-DLX:              orders.dlx  (direct)
-Queue đích:       orders.dead
-Binding hiện tại: orders.dlx --[order.failed]--> orders.dead
+DLX:               orders.dlx  (direct)
+Target queue:      orders.dead
+Current binding:   orders.dlx --[order.failed]--> orders.dead
 
-Khi reject message:
-  dead-letter routing key là "orders.failed"
-  nhưng binding lại là "order.failed"
-  => KHÔNG CÓ QUEUE ĐÍCH KHỚP.
+When rejecting message:
+  dead-letter routing key is "orders.failed"
+  but binding is "order.failed"
+  => NO MATCHING TARGET QUEUE.
 ```
 
-Chỉ một ký tự khác nhau ở routing key đã làm đường dead-letter không đưa message đến `orders.dead`. Với **direct exchange**, routing key phải trùng chính xác. Với **topic exchange**, cần hiểu wildcard `*` và `#`; với **fanout exchange**, routing key thường không dùng để chọn queue đích.
+A single character difference in the routing key prevents the dead-letter path from reaching `orders.dead`. With a **direct exchange**, the routing key must match exactly. With a **topic exchange**, you must account for `*` and `#` wildcards; with a **fanout exchange**, the routing key is typically ignored for target queue selection.
 
-### Bảng các nguyên nhân dễ gặp
+### Common Causes Table
 
-| Nguyên nhân | Broker có thể làm gì? | Cách nhận diện | Khắc phục |
+| Cause | What Might the Broker Do? | How to Detect | Fix |
 | --- | --- | --- | --- |
-| **DLX chưa được tạo** | Dead-letter mặc định có thể discard message | Tên DLX trong policy nhưng `list_exchanges` không có | Provision DLX trước khi message bị reject/expire |
-| **DLX tồn tại nhưng không có binding phù hợp** | Message unroutable tại DLX | So sánh dead-letter key với toàn bộ bindings | Thêm/sửa binding, kiểm tra queue đích |
-| **Sai exchange type** | Key dự kiến không khớp routing semantics | Direct/topic/fanout khác contract | Sửa topology theo exchange type thực |
-| **Không đặt `dead-letter-routing-key`** | Broker dùng khóa gốc của message | Policy không có key; binding chỉ nhận `failed` | Dùng key mặc định đúng hoặc đặt explicit DLX key |
-| **Source/target nhầm vhost** | DLX không thể route qua vhost khác trực tiếp | Exchange và queue nằm khác vhost | Đặt topology trong đúng vhost hoặc bridge có hợp đồng riêng |
-| **Queue đích bị xóa** | Binding không còn đích phù hợp | `list_queues` và `list_bindings` | Provision queue target trước traffic |
-| **Queue đích quorum mất đa số** | Có route về mặt topology nhưng target không xác nhận nhận | Quorum health, logs dead-letter forwarding | Khôi phục majority, dùng at-least-once nếu dữ liệu quan trọng |
-| **Target đạt giới hạn và reject publish** | Target không nhận message | Queue policy, overflow, broker logs | Giải tỏa capacity, điều chỉnh retention/limits |
-| **DLX route tới một queue khác ngoài ý muốn** | Không có “NO_ROUTE”, nhưng đúng DLQ lại trống | Kiểm tra mọi bindings, alternate exchange | Kiểm thử contract đích, không chỉ số lượng queue route |
-| **Dead-letter cycle** | Message có thể quay về queue nguồn; RabbitMQ có thể ngắt vòng lặp | `x-death`, topology thành vòng | Sửa đường retry, hạn chế số lần thử |
+| **DLX not created yet** | Default dead-lettering may discard the message | DLX named in policy missing from `list_exchanges` | Provision the DLX before messages are rejected/expired |
+| **DLX exists but no matching binding** | Message is unroutable at the DLX | Compare dead-letter key against all bindings | Add/fix binding, verify target queue |
+| **Wrong exchange type** | Intended key mismatches routing semantics | Direct/topic/fanout differs from contract | Fix topology to match actual exchange type |
+| **No `dead-letter-routing-key` set** | Broker uses the message's original key | Policy omits key; binding only matches `failed` | Use proper default key or configure explicit DLX key |
+| **Source/target vhost mismatch** | DLX cannot route directly across vhosts | Exchange and queue are in different vhosts | Place topology in the same vhost or build a contracted bridge |
+| **Target queue deleted** | Binding no longer has a valid target | `list_queues` and `list_bindings` | Provision target queue before traffic |
+| **Target quorum queue lost majority** | Topological route exists but target cannot confirm | Quorum health, dead-letter forwarding logs | Restore majority; use at-least-once for critical data |
+| **Target reached limit and rejects publish** | Target refuses the message | Queue policy, overflow, broker logs | Free capacity, adjust retention/limits |
+| **DLX routes to another unintended queue** | No "NO_ROUTE", yet expected DLQ is empty | Inspect all bindings, alternate exchanges | Test target contract, not just routed queue count |
+| **Dead-letter cycle** | Message loops back to source; RabbitMQ may break loop | `x-death`, cyclic topology | Fix retry path, bound retry attempts |
 
-**Unroutable** (không có queue đích) và **unavailable/rejected target** (có route nhưng queue không chấp nhận) là hai loại lỗi khác nhau. Cả hai đều quan trọng đối với an toàn dead-letter, nhưng cách điều tra và sửa không giống nhau.
+**Unroutable** (no target queue matched) and **unavailable/rejected target** (route exists, but queue does not accept) are distinct failure classes. Both matter for dead-letter safety, yet their investigation and remediation differ.
 
-## 4. RabbitMQ chọn dead-letter routing key nào?
+## 4. Which Dead-Letter Routing Key Does RabbitMQ Use?
 
-Queue nguồn có thể cấu hình:
+The source queue can configure:
 
-- `dead-letter-exchange` trong policy hoặc `x-dead-letter-exchange` khi khai báo queue.
-- `dead-letter-routing-key` trong policy hoặc `x-dead-letter-routing-key` khi khai báo.
+- `dead-letter-exchange` in policy or `x-dead-letter-exchange` at queue declaration.
+- `dead-letter-routing-key` in policy or `x-dead-letter-routing-key` at queue declaration.
 
-**Nếu có dead-letter routing key tường minh**, RabbitMQ dùng key này để republish message sang DLX. **Nếu không có**, RabbitMQ sử dụng routing key ban đầu của message (và có thể các routing key gốc khác liên quan tới phân phối theo thuộc tính `CC/BCC` của AMQP 0-9-1).
+**If an explicit dead-letter routing key is set**, RabbitMQ uses it when republishing the message to the DLX. **If unset**, RabbitMQ uses the message's original routing keys (including other original keys associated with `CC/BCC` distribution under AMQP 0-9-1).
 
-| Message vào queue với key | Cấu hình dead-letter key | Key dùng khi đến DLX |
+| Message Entered Queue With Key | Configured Dead-Letter Key | Key Used Reaching DLX |
 | --- | --- | --- |
 | `orders.created` | `orders.failed` | `orders.failed` |
-| `orders.created` | Không có | `orders.created` |
+| `orders.created` | None | `orders.created` |
 | `payments.failed` | `errors.any` | `errors.any` |
-| `inventory.reserved` | Không có | `inventory.reserved` |
+| `inventory.reserved` | None | `inventory.reserved` |
 
-Ví dụ một DLX direct chỉ có binding `errors.any`. Nếu queue nguồn không cấu hình dead-letter routing key mà message gốc dùng `orders.created`, DLX **không định tuyến vào queue errors** dù tên DLX, queue và connection đều hợp lệ.
+For example, suppose a direct DLX only has a binding for `errors.any`. If the source queue configures no dead-letter routing key and the original message used `orders.created`, the DLX **does not route to the errors queue** even though the DLX, queue, and connection are all valid.
 
-### Không suy key từ `messageId` hay `x-death`
+### Do Not Infer Keys from `messageId` or `x-death`
 
-Đừng viết code giả định DLX tự đổi routing key thành `failed`, `retry` hay tên queue đích. Tên routing key phải được xác định bởi **topology/policy**. `x-death` cho biết lịch sử dead-letter, không phải lệnh định tuyến mới. `messageId`/`eventId` phục vụ theo dõi và idempotency; chúng không tự được dùng làm key trừ khi chính ứng dụng gửi như vậy.
+Never write code assuming the DLX automatically changes the routing key to `failed`, `retry`, or the destination queue name. Routing keys must be governed by **topology/policy**. `x-death` indicates dead-letter history, not a new routing directive. `messageId`/`eventId` serve tracking and idempotency; they are not used as routing keys unless the application explicitly publishes with them.
 
-### Nếu DLX có alternate exchange?
+### What If the DLX Has an Alternate Exchange?
 
-Một DLX về bản chất là exchange; topology có thể sử dụng **alternate exchange** để cung cấp đường dự phòng cho các message unroutable. Tuy nhiên:
+A DLX is inherently an exchange; a topology can attach an **alternate exchange** to provide a fallback path for unroutable messages. However:
 
-- Phải chứng minh tuyến dự phòng thực sự đi đến queue hợp lệ.
-- Đường dự phòng có thể không phải DLQ nghiệp vụ cần điều tra.
-- Không có bằng chứng **queue đích kỳ vọng** đã nhận chỉ vì message có thể được route qua alternate exchange.
-- Mọi thay đổi exchange/binding/alternate route cần được kiểm thử trên phiên bản RabbitMQ đang chạy.
+- You must verify that the fallback route actually leads to a valid queue.
+- The fallback path may not be the operational DLQ intended for triage.
+- Just because a message can route through an alternate exchange does not prove the **intended target queue** received it.
+- Any exchange/binding/alternate-route change must be tested on your running RabbitMQ version.
 
-Đặt một DLX mặc định có đường dự phòng có thể giảm nguy cơ discard do thiếu binding, nhưng **không thay thế** phân quyền, confirms, retention và đối soát nguồn–đích.
+Giving a DLX a fallback route can reduce discards caused by missing bindings, but it **does not replace** permissions, confirms, retention, and source–target reconciliation.
 
-## 5. Không có DLX và DLX không có queue đích: khác nhau
+## 5. No DLX vs. DLX Without Target Queues: Two Different Cases
 
-Hai tình huống dẫn tới kết quả tương tự ở chế độ dead-letter mặc định, nhưng khác nguyên nhân:
+Both situations yield a similar outcome in default dead-letter mode, yet stem from different root causes:
 
-**A. Queue nguồn không được cấu hình DLX.** Khi message bị loại do TTL/reject/limit, không có đường dead-letter; message có thể bị discard theo semantics. Việc bật publisher confirm cho lần publish gốc không thay đổi điều này.
+**A. Source queue has no DLX configured.** When a message is removed due to TTL/reject/limit, there is no dead-letter path; the message can be discarded per queue semantics. Enabling publisher confirms on the original publish changes nothing here.
 
-**B. Queue nguồn có DLX nhưng DLX không route được.** RabbitMQ republish nội bộ tới exchange nhưng không có queue nhận. Với đường mặc định at-most-once, source message có thể bị loại trong khi không có bản nào ở DLQ.
+**B. Source queue has a DLX, but the DLX cannot route.** RabbitMQ republishes internally to the exchange, yet no queue receives it. On the default at-most-once path, the source message may be evicted with no copy in the DLQ.
 
 ```mermaid
 flowchart TD
-    REASON["Message expired hoặc nack(requeue=false)"] --> HAS{"Source có dead-letter-exchange?"}
-    HAS -->|"Không"| LOST["Discard theo semantics queue"]
-    HAS -->|"Có"| EXISTS{"Exchange có tồn tại?"}
-    EXISTS -->|"Không"| DEFAULT["At-most-once: nguy cơ mất"]
-    EXISTS -->|"Có"| ROUTE{"DLX route tới queue nào?"}
-    ROUTE -->|"Không queue"| DEFAULT
-    ROUTE -->|"Có queue"| TARGET{"Target nhận bền vững?"}
-    TARGET -->|"Có"| DEAD["Đến DLQ/target"]
-    TARGET -->|"Không"| DEFAULT
-    HAS -.->|"Source quorum với strategy at-least-once hợp lệ"| SAFE["Internal consumer giữ và retry"]
+    REASON["Message expired or nack(requeue=false)"] --> HAS{"Does source have dead-letter-exchange?"}
+    HAS -->|"No"| LOST["Discarded per queue semantics"]
+    HAS -->|"Yes"| EXISTS{"Does exchange exist?"}
+    EXISTS -->|"No"| DEFAULT["At-most-once: loss risk"]
+    EXISTS -->|"Yes"| ROUTE{"Does DLX route to any queue?"}
+    ROUTE -->|"No queue"| DEFAULT
+    ROUTE -->|"Has queue"| TARGET{"Does target store durably?"}
+    TARGET -->|"Yes"| DEAD["Arrives at DLQ/target"]
+    TARGET -->|"No"| DEFAULT
+    HAS -.->|"Source quorum with valid at-least-once strategy"| SAFE["Internal consumer retains and retries"]
     SAFE -.-> EXISTS
 ```
 
-Sơ đồ trên minh họa **mặc định at-most-once** ở các nhánh mất và **lựa chọn an toàn hơn trên source quorum**. Không coi việc producer gửi `mandatory=true` ở publish gốc là điều kiện điều khiển lần republish nội bộ về DLX.
+This diagram illustrates **default at-most-once** on the loss branches and the **safer option on source quorum queues**. Do not treat the producer's `mandatory=true` flag on the original publish as controlling internal DLX republishing.
 
-## 6. Thứ tự quan trọng: producer ACK, consumer NACK, DLX routing
+## 6. Sequence Matters: Producer ACK, Consumer NACK, DLX Routing
 
-Đây là một kịch bản dễ đánh lừa hệ thống giám sát:
+Here is a scenario that easily misleads monitoring systems:
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
     participant R as RabbitMQ
-    participant Q as Queue nguồn
+    participant Q as Source Queue
     participant C as Consumer
-    participant X as DLX direct
+    participant X as Direct DLX
     participant D as DLQ
     P->>R: basic.publish(M, mandatory=true)
-    R->>Q: Route tới orders.work
+    R->>Q: Route to orders.work
     R-->>P: Publisher confirm ACK
     Q->>C: basic.deliver(M)
     C-->>Q: basic.nack(tag, multiple=false, requeue=false)
     Q->>X: Internal dead-letter publish key=orders.failed
-    Note over X,D: Binding chỉ có order.failed
-    X--xD: Không có queue đích khớp
-    Note over P,C: Publisher ACK và consumer NACK đều không xác nhận DLQ nhận
+    Note over X,D: Only order.failed binding exists
+    X--xD: No matching target queue
+    Note over P,C: Neither publisher ACK nor consumer NACK confirms DLQ receipt
 ```
 
-### Ba tín hiệu không thể thay thế nhau
+### Three Non-Interchangeable Signals
 
-| Tín hiệu | Chiều | Phạm vi xác nhận |
+| Signal | Direction | Confirmation Scope |
 | --- | --- | --- |
-| **Publisher confirm ACK** | RabbitMQ → producer | Lần publish gốc đã được broker xác nhận theo queue semantics |
-| **Consumer NACK, requeue=false** | Consumer → RabbitMQ | Consumer từ chối một delivery; yêu cầu queue xử lý theo reject/dead-letter |
-| **Internal DLX publisher confirm** | Broker target → dead-letter worker nội bộ | Chỉ có trong chiến lược dead-letter an toàn thích hợp; hỗ trợ xác nhận chuyển tới target |
+| **Publisher confirm ACK** | RabbitMQ → producer | Initial publish was confirmed by the broker per queue semantics |
+| **Consumer NACK, `requeue=false`** | Consumer → RabbitMQ | Consumer rejected a delivery; requests the queue handle it per reject/dead-letter rules |
+| **Internal DLX publisher confirm** | Target broker → internal dead-letter worker | Present only in an appropriate safe dead-letter strategy; helps confirm transfer to target |
 
-**Không có một `basic.return` tự động gửi ngược về publisher gốc chỉ vì một message sau đó trở thành unroutable tại DLX.** `basic.return` trong lần gửi gốc (khi `mandatory=true`) liên quan tới **routing ban đầu**. Việc dead-letter có thể xảy ra hàng giờ hoặc hàng ngày sau đó, khi producer đã đóng connection.
+**There is no `basic.return` automatically sent back to the original publisher simply because a message later becomes unroutable at the DLX.** `basic.return` on the original send (when `mandatory=true`) pertains to **initial routing**. Dead-lettering can happen hours or days later, long after the producer closed its connection.
 
-### Vì sao không chỉ dựa vào số `messages_ready`?
+### Why `messages_ready` Alone Is Insufficient
 
-Khi một message không vào được DLQ, queue nguồn có thể đã giảm vì message bị discard; target không tăng. Nhưng nếu DLQ có consumer tự động ACK nhanh, target cũng có thể giảm về 0 mặc dù message đã vào thành công. Muốn chứng minh mất, cần **đối soát event ID và business outcome**, kết hợp DLX binding, broker metrics/logs và các nguồn replay.
+When a message fails to enter the DLQ, the source queue shrinks because the message was removed, and the target does not grow. Conversely, if the DLQ has a fast auto-ACKing consumer, the target depth may also read 0 even when the message arrived safely. To prove loss, you must **reconcile event IDs and business outcomes**, alongside DLX bindings, broker metrics/logs, and replay sources.
 
-## 7. At-most-once dead-lettering: mặc định có cửa sổ mất dữ liệu
+## 7. At-Most-Once Dead-Lettering: A Default Data-Loss Window
 
-Theo [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx), dead-letter mặc định republish từ queue nguồn **không bật publisher confirms nội bộ**. Message bị loại khỏi queue nguồn sau bước chuyển tiếp mà **không chờ target xác nhận đã lưu**.
+According to [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx), default dead-lettering republishes from the source queue **without enabling internal publisher confirms**. The message is removed from the source queue after the forwarding attempt **without waiting for the target to confirm persistence**.
 
-### Ví dụ những lỗi làm mất
+### Example Failure Modes Causing Loss
 
-1. `dead-letter-exchange` được tham chiếu nhưng chưa tồn tại đúng lúc message bị dead-letter.
-2. DLX direct hoặc topic có binding sai, nên không có queue đích.
-3. Target classic queue nằm trên node đang down.
-4. Target quorum queue mất majority nên không nhận được.
-5. Target queue đầy và cấu hình overflow từ chối publish.
-6. Network partition hoặc sự cố cluster làm chuyển tiếp thất bại.
+1. Referenced `dead-letter-exchange` does not exist when the message is dead-lettered.
+2. Direct or topic DLX has a mismatched binding, leaving no target queue.
+3. Target classic queue resides on a down node.
+4. Target quorum queue loses majority and cannot accept writes.
+5. Target queue is full and its overflow setting rejects publishes.
+6. Network partition or cluster disruption breaks forwarding.
 
-**Default at-most-once DLX không phải một transaction hai queue.** Nó ưu tiên không giữ mãi dead-letter ở nguồn để hạn chế tài nguyên, nhưng đánh đổi nguy cơ mất message nếu đích không nhận.
+**Default at-most-once DLX is not a two-queue transaction.** It prioritizes not pinning dead letters in the source queue indefinitely to cap resource usage, at the cost of message loss if the destination does not accept them.
 
-### Một bảng bằng chứng sau sự cố
+### Post-Incident Evidence Table
 
-| Kết quả quan sát | Kết luận có thể đưa ra | Điều phải kiểm tra thêm |
+| Observed Evidence | Valid Conclusion | Further Verification Required |
 | --- | --- | --- |
-| Producer nhận confirm ACK | Publish gốc được broker xác nhận | Route/expiry/reject/DLX sau đó |
-| Consumer NACK không requeue | Delivery bị từ chối theo yêu cầu | Message có được target nhận hay không |
-| Source ready/unacked giảm | Message không còn ở trạng thái đo đó | Có bị discard, dead-letter, ACK, purge, consume không |
-| DLQ depth bằng 0 | Không có message sẵn chờ trong DLQ ở thời điểm đo | DLQ consumer, TTL, purge, sai DLX binding |
-| Broker báo không forward dead letters | Có vấn đề chuyển tiếp tới DLX/target | Source strategy, majority, queue capacity |
-| Outbox còn event ID | Có khả năng xây dựng cơ chế replay | Event đã được xử lý chưa; business deadline còn hợp lệ? |
+| Producer received confirm ACK | Original publish confirmed by broker | Subsequent routing/expiry/reject/DLX |
+| Consumer NACKed without requeue | Delivery rejected as requested | Whether target accepted the message |
+| Source ready/unacked decreased | Message left that measured state | Discarded, dead-lettered, ACKed, purged, or consumed? |
+| DLQ depth is 0 | No messages queued ready in DLQ at measurement time | DLQ consumer, TTL, purge, wrong DLX binding |
+| Broker reports failure to forward dead letters | Issue transferring to DLX/target | Source strategy, majority, queue capacity |
+| Outbox still holds event ID | Replay mechanism can be built | Was event processed already? Is business deadline still valid? |
 
-**Nói “RabbitMQ đã làm mất một message” phải dựa vào chứng cứ**, không chỉ hai con số queue depth.
+**Claiming "RabbitMQ lost a message" requires evidence**, not just two queue depth numbers.
 
-## 8. Quorum at-least-once dead-lettering thay đổi điều gì?
+## 8. What Does Quorum At-Least-Once Dead-Lettering Change?
 
-**Quorum queue nguồn** có cơ chế **at-least-once dead-lettering** cho phép broker giữ các message đã dead-letter trong nguồn tới khi **internal dead-letter consumer** republish vào target queue(s) và quan sát publisher confirms tương ứng.
+A **source quorum queue** offers **at-least-once dead-lettering**, allowing the broker to retain dead-lettered messages in the source until an **internal dead-letter consumer** republishes them to target queue(s) and observes the corresponding publisher confirms.
 
 ```mermaid
 sequenceDiagram
@@ -223,40 +223,40 @@ sequenceDiagram
     participant W as Internal DL worker
     participant X as DLX
     participant T as Target DLQ
-    S->>W: Dead-letter M, giữ M ở nguồn
-    W->>X: Publish M tới DLX
-    X-->>W: Không có binding hoặc target unavailable
-    Note over S,W: M chưa được xóa khỏi source
-    W->>W: Retry có kiểm soát theo broker
-    Note over X: Operator sửa binding
+    S->>W: Dead-letter M, retain M at source
+    W->>X: Publish M to DLX
+    X-->>W: Missing binding or target unavailable
+    Note over S,W: M is not yet removed from source
+    W->>W: Broker-controlled retry
+    Note over X: Operator fixes binding
     W->>X: Republish M
-    X->>T: Route vào DLQ
+    X->>T: Route into DLQ
     T-->>W: Internal publisher confirm
-    W-->>S: Xác nhận chuyển thành công
-    Note over S: M có thể được giải phóng khỏi nguồn
+    W-->>S: Confirm transfer succeeded
+    Note over S: M can now be released from source
 ```
 
-Tài liệu chính thức nêu rõ một số trường hợp khiến dead-letter chưa được gỡ khỏi nguồn:
+Official documentation highlights cases where a dead letter is not yet cleared from the source:
 
-- DLX được cấu hình **không tồn tại**.
-- Message **không route được đến bất kỳ queue nào**.
-- Một trong các target queue **không confirm**: target thiếu quorum, không khả dụng hoặc từ chối publish vì length limit.
+- Configured DLX **does not exist**.
+- Message is **unroutable to any queue**.
+- Any target queue **does not confirm**: target lacks quorum, is unavailable, or rejects publishes due to length limits.
 
-Broker sẽ thử lại định kỳ; message có thể xuất hiện **trùng ở target** nếu một lần forward có kết quả không rõ, hoặc có nhiều target và chỉ một target chưa xác nhận. **At-least-once không có nghĩa exactly-once delivery.** Tham khảo [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues).
+The broker retries periodically; **duplicates may appear at targets** if a forward outcome is ambiguous, or when multiple targets exist and only one failed to confirm. **At-least-once does not mean exactly-once delivery.** See [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues).
 
-### Điều kiện bật chiến lược at-least-once
+### Prerequisites for Enabling At-Least-Once
 
-| Điều kiện | Giá trị/thực hành | Tại sao |
+| Prerequisite | Value / Practice | Why |
 | --- | --- | --- |
-| **Loại queue nguồn** | `quorum` | Tính năng at-least-once dead-letter gắn với source quorum queue |
-| **DLX** | `dead-letter-exchange` hợp lệ | Có đường republish nội bộ |
-| **Chiến lược** | `dead-letter-strategy=at-least-once` | Yêu cầu giữ nguồn và đợi confirms |
-| **Overflow** | `overflow=reject-publish` | Không tương thích với `drop-head` |
-| **Feature/release** | Xác minh hỗ trợ theo RabbitMQ version; các release cũ có yêu cầu feature flag | Không mặc định mọi cluster có cùng điều kiện |
-| **Target** | Exchange/bindings/queues rõ ràng; capacity và majority đủ | Không giữ dead-letter pending vô thời hạn |
-| **Observability** | Pending dead-letters, source limits, target availability, logs | Phát hiện retry bị kẹt |
+| **Source queue type** | `quorum` | At-least-once dead-lettering is tied to source quorum queues |
+| **DLX** | Valid `dead-letter-exchange` | Provides internal republish path |
+| **Strategy** | `dead-letter-strategy=at-least-once` | Retains at source and awaits confirms |
+| **Overflow** | `overflow=reject-publish` | Incompatible with `drop-head` |
+| **Features/release** | Verify support for your RabbitMQ version; older releases required a feature flag | Do not assume identical conditions across clusters |
+| **Target** | Clear exchange/bindings/queues; sufficient capacity and majority | Avoid holding pending dead letters indefinitely |
+| **Observability** | Pending dead letters, source limits, target availability, logs | Detect stuck retries |
 
-Ví dụ policy **lab** cho một quorum queue có tên `orders.work.quorum`:
+Example **lab** policy for a quorum queue named `orders.work.quorum`:
 
 ```bash
 rabbitmqctl set_policy -p / orders_safe_dlx \
@@ -265,33 +265,33 @@ rabbitmqctl set_policy -p / orders_safe_dlx \
   --apply-to quorum_queues
 ```
 
-Đây chỉ là policy mẫu: **không tạo exchange/queue/binding**, không đổi queue classic thành quorum và không tự kiểm chứng target đủ sức nhận. Phải provision topology trước và theo dõi chính xác policy có áp dụng hay bị `x-arguments` của queue ghi đè.
+This is a sample policy only: **it does not create exchanges/queues/bindings**, does not convert classic queues to quorum, and does not verify target capacity. Provision the topology first and verify whether the policy actually applies or is overridden by queue `x-arguments`.
 
-### Đánh đổi quan trọng của at-least-once
+### Crucial Trade-Offs of At-Least-Once
 
-- Những message đã dead-letter nhưng chưa forward xong **vẫn chiếm tài nguyên source quorum queue**.
-- Khi DLX hỏng lâu, queue nguồn có thể tăng đến limit và **từ chối publisher mới** (đổi một lỗi mất DLQ thành một sự cố backpressure có thể quan sát).
-- Internal dead-letter consumer dùng memory/CPU, và có prefetch giới hạn; không coi đây là một kênh chuyển tiếp miễn phí.
-- Nếu DLX route tới nhiều targets, một target chưa confirm có thể khiến toàn message tiếp tục pending và việc retry tạo duplicate ở targets đã nhận.
-- Đổi `dead-letter-strategy` từ at-least-once về at-most-once, hoặc đổi overflow từ `reject-publish` sang `drop-head`, có thể **xóa những dead-letter pending chưa confirm**. Không làm như vậy trên production nếu chưa đánh giá và có kế hoạch khôi phục.
-- Trạng thái đã được broker giữ an toàn hơn **không giải quyết khả năng mất dữ liệu trước lần publish gốc** hoặc consumer ACK trước business commit.
+- Dead-lettered messages not yet forwarded **still consume source quorum queue resources**.
+- During a prolonged DLX outage, the source queue can fill up to its limit and **reject new publishers** (turning silent DLQ loss into observable backpressure).
+- The internal dead-letter consumer uses memory/CPU and has bounded prefetch; do not treat it as a zero-cost forwarding channel.
+- If the DLX routes to multiple targets, one unconfirming target can keep the message pending and cause retries to duplicate at targets that already confirmed.
+- Switching `dead-letter-strategy` from at-least-once to at-most-once, or changing overflow from `reject-publish` to `drop-head`, can **discard unconfirmed pending dead letters**. Never do this in production without evaluating impact and having a recovery plan.
+- Broker-side retention **does not solve data loss before initial publish** or consumer ACKs before business commit.
 
-## 9. Chọn chiến lược theo độ quan trọng của message
+## 9. Choosing a Strategy by Message Criticality
 
-| Trường hợp | Chiến lược cân nhắc | Điều kiện bổ sung |
+| Scenario | Strategy to Consider | Additional Conditions |
 | --- | --- | --- |
-| Log/telemetry có thể mất một tỷ lệ nhỏ | At-most-once DLX hoặc không cần DLX theo hợp đồng | Nói rõ retention và mức chấp nhận mất |
-| Event thanh toán/đối soát không được bỏ qua | Quorum source + at-least-once DLX khi môi trường hỗ trợ | Outbox/replay, consumer idempotent, metrics, DLQ durability |
-| Retry message lỗi tạm thời | Delay/retry thiết kế có giới hạn | Không tạo dead-letter cycle vô hạn |
-| Poison message không thể parse | Quarantine queue được bảo vệ | Giữ metadata an toàn, phân quyền, manual replay |
-| DLX có nhiều target đích | Thận trọng với at-least-once retry gây trùng | Idempotency ở từng subscriber/target |
-| Cluster đang thiếu memory/disk | Không bật bừa at-least-once chỉ để “cứu mọi message” | Capacity planning, tài nguyên, limits, cảnh báo |
+| Logs/telemetry where minor loss is tolerable | At-most-once DLX or no DLX per contract | Document retention and acceptable loss level |
+| Payment/reconciliation events that cannot be skipped | Source quorum + at-least-once DLX where supported | Outbox/replay, idempotent consumers, metrics, DLQ durability |
+| Retrying transient failure messages | Bounded delay/retry design | Avoid infinite dead-letter cycles |
+| Unparseable poison messages | Protected quarantine queue | Preserve metadata safely, access control, manual replay |
+| DLX with multiple target destinations | Caution regarding at-least-once retry duplicates | Idempotency at each subscriber/target |
+| Cluster low on memory/disk | Do not blindly enable at-least-once to "save everything" | Capacity planning, resources, limits, alerts |
 
-**At-least-once dead-lettering không thay thế source of truth của business event.** Nếu hệ thống không thể chấp nhận mất một `order.created`, producer phải giữ ý định publish trong outbox, consumer phải ACK sau commit và có nguồn replay khi đường queue/cluster gặp lỗi hoặc bị cấu hình sai.
+**At-least-once dead-lettering does not replace the business event's source of truth.** If the system cannot afford to lose an `order.created`, the producer must persist publish intent in an outbox, the consumer must ACK after commit, and a replay source must exist when queues/clusters fail or are misconfigured.
 
-## 10. Provision DLX và DLQ bằng policy, không chỉ bằng tên
+## 10. Provisioning DLX and DLQ via Policies, Not Just Naming
 
-Một topology đơn giản, dễ kiểm thử:
+A simple, testable topology:
 
 ```text
 orders.events (topic)
@@ -305,19 +305,19 @@ orders.dlx (direct)
   -- orders.failed --> orders.dead [target DLQ]
 ```
 
-Để triển khai:
+To deploy:
 
-1. Tạo đúng vhost và các quyền cho tài khoản provision/deploy.
-2. Khai báo exchange `orders.events`, DLX `orders.dlx` với loại exchange đúng.
-3. Tạo queue nguồn `orders.work` và target `orders.dead` với loại, durability và giới hạn phù hợp.
-4. Bind queue nguồn theo `orders.created`, queue target theo `orders.failed`.
-5. Áp policy DLX cho **source queue** (không đặt policy vào target rồi chờ nguồn chuyển).
-6. **Đọc lại topology thực tế**: queue arguments, effective policy, exchange list, binding list.
-7. Thử một synthetic message bị reject; xác minh `eventId` và `x-death` **ở DLQ**, không chỉ queue nguồn giảm.
+1. Create the right vhost and permissions for provisioning/deployment accounts.
+2. Declare `orders.events` and DLX `orders.dlx` with the proper exchange types.
+3. Create source queue `orders.work` and target `orders.dead` with proper type, durability, and limits.
+4. Bind source queue on `orders.created`, target queue on `orders.failed`.
+5. Apply the DLX policy to the **source queue** (do not put the policy on the target expecting the source to forward).
+6. **Read back actual topology**: queue arguments, effective policy, exchange list, binding list.
+7. Send a synthetic rejected message; verify `eventId` and `x-death` **in the DLQ**, not merely that source queue depth dropped.
 
-### Chính sách cho classic hoặc quorum source
+### Policy for Classic or Quorum Sources
 
-Ví dụ policy để minh họa cơ chế **dead-letter mặc định**, không bật at-least-once:
+Example policy illustrating **default dead-lettering** (without enabling at-least-once):
 
 ```bash
 rabbitmqctl set_policy -p / orders_dlx \
@@ -326,25 +326,25 @@ rabbitmqctl set_policy -p / orders_dlx \
   --apply-to queues
 ```
 
-**Policy không tự tạo DLX và DLQ.** Trong môi trường production, quản lý topology bằng code IaC/operator/provisioning riêng và áp policy theo thứ tự deployment đúng. Nếu queue nguồn đã khai báo `x-dead-letter-exchange` hoặc `x-dead-letter-routing-key`, các arguments tường minh có thể **ghi đè policy tương ứng**, khiến thay policy không có tác dụng như tưởng.
+**Policies do not create the DLX or DLQ.** In production, manage topology via separate IaC/operator/provisioning code and apply policies in proper deployment order. If the source queue already declared `x-dead-letter-exchange` or `x-dead-letter-routing-key`, those explicit arguments can **override the corresponding policy**, rendering policy changes ineffective as expected.
 
-### Permissions phải được xét trước
+### Permissions Must Be Considered Upfront
 
-Đối với queue dùng DLX, RabbitMQ kiểm tra các quyền tương ứng tại thời điểm khai báo queue; người khai báo queue cần quyền cấu hình queue, quyền đọc queue nguồn và quyền ghi vào DLX theo hợp đồng. Khi triển khai:
+For queues using a DLX, RabbitMQ enforces relevant permissions at queue declaration time; the queue declarer needs configure permission on the queue, read permission on the source queue, and write permission on the DLX per contract. When deploying:
 
-- Không dùng tài khoản admin rộng quyền cho service chỉ để tránh lỗi.
-- Tạo/kiểm tra permission regex cho source queue và DLX bằng tài khoản provision phù hợp.
-- Không lộ user/password trong lesson code hoặc logs.
-- Xác minh target exchange nằm **cùng virtual host** với source queue; RabbitMQ không tự dead-letter qua vhost khác.
-- Khi thay đổi permission hoặc topology, thử luồng **gửi–reject–đến DLQ** như một bài kiểm thử triển khai.
+- Do not use broad admin accounts for services merely to avoid errors.
+- Configure/verify permission regexes for source queues and DLXs using an appropriate provisioning account.
+- Never expose credentials in lesson code or logs.
+- Verify the target exchange resides in the **same virtual host** as the source queue; RabbitMQ cannot automatically dead-letter across vhosts.
+- After modifying permissions or topology, test the **send–reject–DLQ delivery** flow as a deployment check.
 
-Lỗi permission lúc khai báo/đăng ký topology và lỗi **không route được lúc message bị dead-letter** là hai thời điểm khác nhau. Không cố sửa lỗi thiếu binding bằng cách nâng mọi quyền lên `.*`.
+Permission errors during topology declaration and **unroutable errors when a message is dead-lettered** happen at different times. Do not try to fix a missing binding by elevating every permission to `.*`.
 
-## 11. Java Client: minh họa DLX không có binding khớp
+## 11. Java Client: Demonstrating a DLX Without a Matching Binding
 
-Chương trình lab sau cố ý tạo **một binding sai** để minh họa message từ nguồn classic queue không đến DLQ ở chế độ dead-letter mặc định. Sau đó chương trình bổ sung binding đúng và thử một message thứ hai. Nó dùng queue/exchange có hậu tố ngẫu nhiên để giảm nguy cơ đụng topology lab cũ.
+The following lab program intentionally creates a **mismatched binding** to demonstrate that messages from a classic source queue do not reach the DLQ under default dead-lettering. It then adds the valid binding and tests a second message. Random suffixes on queues/exchanges reduce collisions with prior lab topologies.
 
-Điều kiện: RabbitMQ Java Client, broker AMQP 0-9-1 ở `localhost`, tài khoản có quyền tạo exchange/queue/binding và **vhost lab** được phép. Không chạy ví dụ này trên broker chứa dữ liệu production.
+Prerequisites: RabbitMQ Java Client, AMQP 0-9-1 broker at `localhost`, an account authorized to create exchanges/queues/bindings, and a permitted **lab vhost**. Never run this example on a broker holding production data.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -376,7 +376,7 @@ public final class UnroutableDeadLetterLab {
         ch.basicPublish("", sourceQueue, true, props, body);
         ch.waitForConfirmsOrDie(5_000L);
 
-        // Lab không có consumer; chủ động lấy message để NACK.
+        // Lab has no consumer; actively pull message to NACK.
         GetResponse received = ch.basicGet(sourceQueue, false);
         if (received == null) {
             throw new IllegalStateException("Source queue unexpectedly empty");
@@ -384,8 +384,8 @@ public final class UnroutableDeadLetterLab {
 
         ch.basicNack(
                 received.getEnvelope().getDeliveryTag(),
-                false,  // chỉ NACK một delivery
-                false); // không requeue => dead-letter
+                false,  // NACK one delivery only
+                false); // no requeue => dead-letter
 
         System.out.println("NACKED source eventId=" + eventId);
     }
@@ -417,7 +417,7 @@ public final class UnroutableDeadLetterLab {
             ch.exchangeDeclare(dlx, BuiltinExchangeType.DIRECT, true);
             ch.queueDeclare(deadQueue, true, false, false, null);
 
-            // CỐ Ý SAI binding:
+            // INTENTIONALLY WRONG binding:
             ch.queueBind(deadQueue, dlx, "orders.faild");
 
             Map<String, Object> argsMap = new HashMap<>();
@@ -433,13 +433,13 @@ public final class UnroutableDeadLetterLab {
                     "First message observed in DLQ? " + (missing != null));
 
             if (missing != null) {
-                // Nếu có dữ liệu bất ngờ, không nuốt delivery lab.
+                // If unexpected data appears, do not leave lab delivery unacked.
                 ch.basicAck(
                         missing.getEnvelope().getDeliveryTag(), false);
             }
 
-            // BỔ SUNG binding đúng; message ĐẦU đã mất trong
-            // at-most-once không tự động quay về.
+            // ADD valid binding; FIRST message lost under
+            // at-most-once will not automatically return.
             ch.queueBind(deadQueue, dlx, "orders.failed");
             sendAndReject(ch, source, "evt-dlx-correct-route");
 
@@ -457,7 +457,7 @@ public final class UnroutableDeadLetterLab {
                         "No DLQ message observed; inspect topology/logs");
             }
 
-            // Lab-only cleanup; KHÔNG làm điều này với production.
+            // Lab-only cleanup; DO NOT do this in production.
             ch.queueDelete(source);
             ch.queueDelete(deadQueue);
             ch.exchangeDelete(dlx);
@@ -466,30 +466,30 @@ public final class UnroutableDeadLetterLab {
 }
 ```
 
-### Kết quả mong đợi
+### Expected Results
 
-| Lượt thử | Dead-letter routing key | DLX binding | Kết quả theo topology |
+| Attempt | Dead-Letter Routing Key | DLX Binding | Result per Topology |
 | --- | --- | --- | --- |
-| Lượt 1 | `orders.failed` | Chỉ có `orders.faild` | **Không khớp**; với source classic/default at-most-once, có nguy cơ message bị discard |
-| Lượt 2 | `orders.failed` | Có thêm `orders.failed` | Có route tới `dlx.lab.dead.*`; quan sát `messageId` và `x-death` |
+| Attempt 1 | `orders.failed` | Only `orders.faild` | **Mismatch**; with classic source/default at-most-once, message risks discard |
+| Attempt 2 | `orders.failed` | Added `orders.failed` | Routes to `dlx.lab.dead.*`; observe `messageId` and `x-death` |
 
-**Quan trọng về kết quả thử:** chương trình không đọc được một message từ DLQ trong 3 giây **không tự chứng minh message đã mất vĩnh viễn**, nếu không biết chắc topology, thời điểm queue xử lý và các yếu tố khác. Nhưng trong lượt 1, ta đã **chủ động thiết lập lỗi định tuyến** và dùng source classic mặc định at-most-once để minh họa cửa sổ mất.
+**Important note on test results:** failing to read a message from the DLQ within 3 seconds **does not by itself prove permanent loss** unless you know the topology, queue processing timing, and related factors. However, in Attempt 1 we **intentionally injected a routing mismatch** on a default at-most-once classic source to demonstrate the loss window.
 
-### Vì sao dùng publisher confirm cho lần publish gốc?
+### Why Use Publisher Confirms for the Initial Publish?
 
-`waitForConfirmsOrDie` giúp xác nhận rằng lần gửi vào **source queue** đã được broker xử lý. Nó không xác nhận lần broker chuyển message tới DLX sau `basicNack`. Nếu một message bị discard trong luồng dead-letter mặc định, publisher gốc không nhận thêm một NACK mới cho publish đã được confirm trước đó.
+`waitForConfirmsOrDie` verifies that the initial send into the **source queue** was processed by the broker. It does not confirm the broker's subsequent transfer to the DLX after `basicNack`. If a message is discarded during default dead-lettering, the original publisher does not receive a new NACK for a previously confirmed publish.
 
-### Những giới hạn của ví dụ
+### Limitations of This Example
 
-- Đây là **test topology** chứ không phải logic consumer nghiệp vụ; `basicGet` được dùng trong lab và không nên dùng để rút message production chỉ để kiểm tra.
-- Code không triển khai transactional outbox, late confirms, nguồn replay, consumer idempotency hoặc xử lý exception đầy đủ.
-- Chưa so sánh với **quorum at-least-once**. Muốn kiểm thử chế độ ấy, tạo queue nguồn **mới** kiểu quorum cùng policy/arguments hợp lệ, không redeclare classic queue hiện tại.
-- Đường cleanup sau test xóa đúng các topology có hậu tố ngẫu nhiên do chương trình tạo ra; khi có ngoại lệ giữa chừng, cần quy trình dọn tài nguyên lab còn sót.
-- Không dựa trên thời gian `Thread.sleep` như một đảm bảo dead-letter delivery chính xác; poll có thể không thấy một target đang chậm.
+- This is a **topology test**, not business consumer logic; `basicGet` is used in the lab and must not be used to drain production messages merely for inspection.
+- The code does not implement transactional outbox, late confirms, replay sources, consumer idempotency, or full exception handling.
+- It does not compare against **quorum at-least-once**. To test that mode, create a **new** quorum source queue with valid policy/arguments rather than redeclaring the existing classic queue.
+- Post-test cleanup deletes the randomly suffixed test resources; if an exception aborts mid-run, clean up leftover lab resources properly.
+- Do not rely on `Thread.sleep` timing as an exact guarantee of dead-letter delivery; polling may miss a slow target.
 
-## 12. Java Client: kiểm tra DLX tồn tại và binding được khai báo
+## 12. Java Client: Verifying DLX Existence and Declared Bindings
 
-Một ứng dụng có thể chạy **preflight topology** trước khi mở consumer traffic. Java Client hỗ trợ **passive declare** để xác minh exchange/queue có tồn tại, nhưng **passive declare không chứng minh binding đúng**.
+An application can run a **topology preflight** before opening consumer traffic. The Java Client supports **passive declares** to verify an exchange/queue exists, though **passive declare does not prove bindings are correct**.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -502,8 +502,8 @@ public final class DlxExistenceCheck {
         factory.setHost("localhost");
 
         try (Connection connection = factory.newConnection()) {
-            // Dùng channel riêng cho từng passive declare.
-            // Khi entity không tồn tại, broker có thể đóng channel đó.
+            // Use separate channels for each passive declare.
+            // When an entity does not exist, the broker closes that channel.
             try (Channel exChannel = connection.createChannel()) {
                 exChannel.exchangeDeclarePassive("orders.dlx");
             }
@@ -515,9 +515,9 @@ public final class DlxExistenceCheck {
 }
 ```
 
-Đoạn code sẽ báo exception nếu exchange/queue không tồn tại. **Đây không phải kiểm tra đầy đủ:** vẫn cần xác minh exchange type, routing key, **binding và khả năng queue đích nhận**, tốt nhất bằng một synthetic end-to-end dead-letter test trên môi trường được phép.
+This snippet throws an exception if the exchange/queue does not exist. **This is not a sufficient check:** you must still verify exchange type, routing keys, **bindings, and target queue receptivity**, ideally with a synthetic end-to-end dead-letter test in an authorized environment.
 
-### Kiểm tra binding qua CLI hoặc API
+### Checking Bindings via CLI or API
 
 ```bash
 rabbitmqctl list_exchanges -p / name type durable
@@ -526,13 +526,13 @@ rabbitmqctl list_bindings -p / \
   source_name destination_name destination_kind routing_key
 ```
 
-Nếu `orders.dlx` là direct exchange, hãy kiểm tra **binding cụ thể `orders.failed` dẫn tới `orders.dead`**. Một binding `orders.created` trên cùng DLX không giúp gì cho message được dead-letter với key `orders.failed`.
+If `orders.dlx` is a direct exchange, verify the **specific binding `orders.failed` leading to `orders.dead`**. An `orders.created` binding on the same DLX does nothing for messages dead-lettered with key `orders.failed`.
 
-## 13. Spring AMQP: provision DLX và thực hiện phép thử
+## 13. Spring AMQP: Provisioning DLX and Testing It
 
-Ví dụ Spring dùng queue/exchange tên riêng `dlx.spring.*`. Đó là một **topology lab độc lập** với mã Java Client ở mục 11. Spring `QueueBuilder` giúp khai báo trực quan, nhưng hardcoded queue arguments vẫn có rủi ro khi thay đổi trên queue đang tồn tại.
+The Spring example uses dedicated `dlx.spring.*` names. It is an **independent lab topology** separate from the Java Client code in Section 11. Spring `QueueBuilder` makes declarations readable, though hardcoded queue arguments still pose risks when modifying existing queues.
 
-### 13.1. Spring topology beans
+### 13.1. Spring Topology Beans
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -573,11 +573,11 @@ public class DlxSpringLabTopology {
 }
 ```
 
-Với `RabbitAdmin` được cấu hình, các beans có thể được đăng ký trên broker. **Topology lab đúng** gồm queue nguồn có DLX, exchange `dlx.spring.dead` và binding đúng `orders.failed`. Đây không phải bảo đảm at-least-once DLX; nếu queue type mặc định là classic, đường dead-letter vẫn theo semantics mặc định.
+With `RabbitAdmin` configured, these beans can be declared on the broker. A **valid lab topology** includes the source queue with DLX, exchange `dlx.spring.dead`, and the matching `orders.failed` binding. This does not guarantee at-least-once DLX; if the default queue type is classic, dead-lettering still uses default semantics.
 
-Để mô phỏng sai binding, dùng một vhost/topology lab **khác** và khai báo binding `orders.faild` thay cho `orders.failed`. Không tự sửa/xóa binding của môi trường production đang có event cần được giữ.
+To simulate a bad binding, use a **separate** lab vhost/topology and bind `orders.faild` instead of `orders.failed`. Never modify/delete bindings in a production environment holding real events.
 
-### 13.2. Consumer từ chối message để dead-letter
+### 13.2. Consumer Rejecting Messages for Dead-Lettering
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -597,20 +597,20 @@ public final class RejectionLabListener {
         long deliveryTag =
                 message.getMessageProperties().getDeliveryTag();
 
-        // Chỉ dùng trong lab, KHÔNG reject mọi message production.
+        // Lab only; DO NOT reject every production message.
         channel.basicNack(
                 deliveryTag,
-                false,  // không NACK các delivery khác
-                false); // không requeue => queue dead-letter
+                false,  // do not NACK other deliveries
+                false); // no requeue => queue dead-letters
     }
 }
 ```
 
-Khi gửi một message hợp lệ vào `dlx.spring.source`, listener lab NACK không requeue và broker cố gắng dead-letter. Nếu binding đúng, `dlx.spring.parking` có thể nhận message. Nếu binding sai và source dùng at-most-once, không có bằng chứng message đã vào target dù listener NACK bình thường.
+When sending a valid message to `dlx.spring.source`, the lab listener NACKs without requeue and the broker attempts dead-lettering. If the binding matches, `dlx.spring.parking` can receive the message. If the binding is wrong and the source is at-most-once, there is no proof the message reached the target even though the listener NACKed normally.
 
-**Spring `ackMode="MANUAL"`** yêu cầu ứng dụng tự ACK/NACK đúng channel và delivery tag. Trong production, cần xử lý mã lỗi, commit nghiệp vụ trước ACK, phân biệt lỗi transient/permanent và không gửi NACK không requeue theo phản xạ nếu đường DLX chưa được kiểm chứng.
+**Spring `ackMode="MANUAL"`** requires the application to manually ACK/NACK with the right channel and delivery tag. In production, handle error codes, commit business work before ACK, distinguish transient vs. permanent errors, and never reflexively NACK without requeue if the DLX path has not been verified.
 
-### 13.3. Quan sát message đến DLQ
+### 13.3. Observing Messages Arriving at the DLQ
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -631,15 +631,15 @@ public class DeadLetterObserver {
         System.out.println("DLQ eventId=" + eventId);
         System.out.println("DLQ x-death=" + deaths);
 
-        // Production phải ghi kết quả điều tra/quarantine bền vững
-        // trước khi return, không chỉ log rồi ACK.
+        // Production must persist investigation/quarantine outcome
+        // durably before returning, not just log and ACK.
     }
 }
 ```
 
-Đây là observer minh họa: Spring container ở AUTO thường ACK sau khi listener return thành công. Vì thế, **DLQ depth có thể luôn bằng 0 khi listener này đang chạy**, dù messages đã đi vào và được xử lý. Nếu muốn kiểm tra backlog qua Management UI trong lab, tạm không chạy observer.
+This is an illustrative observer: the Spring container in AUTO mode normally ACKs when the listener returns cleanly. Thus, **DLQ depth may stay at 0 while this listener runs**, even as messages arrive and get processed. If you want to inspect the backlog via Management UI in a lab, temporarily disable this observer.
 
-### 13.4. Spring producer confirm không chứng minh dead-letter thành công
+### 13.4. Spring Producer Confirms Do Not Prove Dead-Letter Success
 
 ```yaml
 spring:
@@ -650,18 +650,18 @@ spring:
       mandatory: true
 ```
 
-Các cài đặt này giúp **producer** quan sát confirms/returns của **lần publish gốc**. Chúng **không gửi kết quả route tại DLX trở lại `RabbitTemplate`** nhiều giờ sau khi consumer reject/TTL expire. Nếu muốn theo dõi dead-letter end-to-end, phải bổ sung metrics/kiểm thử topology và **bản ghi event tại target/quarantine**.
+These settings allow the **producer** to observe confirms/returns for the **initial publish**. They **do not send DLX routing results back to `RabbitTemplate`** hours later when a consumer rejects or TTL expires. To track dead-lettering end-to-end, add metrics/topology tests and **event persistence at the target/quarantine**.
 
-## 14. `x-death` giúp chứng minh điều gì?
+## 14. What Does `x-death` Prove?
 
-Khi một message được dead-letter, RabbitMQ thêm/chỉnh sửa các header lịch sử:
+When a message is dead-lettered, RabbitMQ adds/updates historical headers:
 
-- `x-death`: danh sách các lần dead-letter được **nén theo cặp (queue, reason)**, mục mới nhất nằm trước.
-- `x-first-death-queue`, `x-first-death-reason`, `x-first-death-exchange`: thông tin lần dead-letter đầu.
-- `x-last-death-queue`, `x-last-death-reason`, `x-last-death-exchange`: thông tin lần gần nhất.
-- Một số trường trong `x-death` có thể gồm `count`, `exchange`, `routing-keys`, `time` và `original-expiration` khi có per-message expiration.
+- `x-death`: list of dead-letter events **compacted by `(queue, reason)` pair**, most recent entry first.
+- `x-first-death-queue`, `x-first-death-reason`, `x-first-death-exchange`: details of the first dead-lettering.
+- `x-last-death-queue`, `x-last-death-reason`, `x-last-death-exchange`: details of the most recent dead-lettering.
+- Fields inside `x-death` may include `count`, `exchange`, `routing-keys`, `time`, and `original-expiration` when per-message expiration was set.
 
-Ví dụ biểu diễn dạng **diễn giải**, không phải JSON nguyên trạng của AMQP table:
+Illustrative representation (not a literal JSON serialization of AMQP tables):
 
 ```text
 x-first-death-queue  = orders.work
@@ -676,36 +676,36 @@ x-death[0]:
   routing-keys  = [orders.created]
 ```
 
-Nếu observer ở `orders.dead` đọc được message với `x-death.reason=rejected` và `eventId` kỳ vọng, đó là bằng chứng nó **đã được chuyển tới và giao từ queue đích**. Tuy nhiên:
+If an observer on `orders.dead` reads a message with `x-death.reason=rejected` and the expected `eventId`, that proves it **reached and was delivered from the target queue**. However:
 
-1. Nếu message **mất trước khi đến DLQ**, không có bản `x-death` nào ở DLQ để tra. **Thiếu `x-death` không chứng minh không có lỗi**; có thể chính message đã biến mất.
-2. `x-death.count` **không phải số lần callback consumer từng chạy**. Nó là thống kê dead-letter theo cặp queue/reason và có thể bị nén.
-3. `reason=expired` khác `reason=rejected`, `maxlen` và `delivery_limit`; không gán tất cả dead-letter cho consumer NACK.
-4. `original-expiration` chỉ là metadata TTL trước khi dead-letter, không chứng minh message còn hiệu lực nghiệp vụ khi replay.
-5. Đừng lấy header do message bất kỳ mang theo làm bằng chứng ủy quyền hoặc tính hợp lệ nghiệp vụ; cần validate schema, event ID và quyền truy cập.
+1. If the message **was lost before reaching the DLQ**, there is no `x-death` record in the DLQ to inspect. **Absence of `x-death` does not prove no error occurred**; the message itself may have disappeared.
+2. `x-death.count` **is not the number of times the consumer callback ran**. It is a dead-letter statistic per `(queue, reason)` pair and can be compacted.
+3. `reason=expired` differs from `rejected`, `maxlen`, and `delivery_limit`; do not attribute all dead letters to consumer NACKs.
+4. `original-expiration` is merely pre-dead-letter TTL metadata; it does not prove the message remains valid for business replay.
+5. Do not treat headers carried by an arbitrary message as proof of authorization or business validity; validate schemas, event IDs, and access rights.
 
-### Đường dead-letter không đồng nghĩa tạo một event nghiệp vụ mới
+### Dead-Lettering Does Not Mean Creating a New Business Event
 
-Một event `OrderCreated(eventId=evt-123)` từ source queue bị dead-letter sang DLQ vẫn là **cùng event nghiệp vụ**. `x-death` có thể thay đổi, routing key có thể đổi, nhưng replay phải **giữ event ID ổn định** để consumer phát hiện duplicate. Nếu operator tự tạo event ID mới khi replay một payload cũ, tính idempotency có thể bị phá và side effect bị thực hiện hai lần.
+An `OrderCreated(eventId=evt-123)` event dead-lettered from a source queue to a DLQ remains the **same business event**. `x-death` may change and routing keys may change, yet replays must **preserve a stable event ID** so consumers detect duplicates. If an operator invents a new event ID when replaying an old payload, idempotency breaks and side effects execute twice.
 
-## 15. Queue TTL, message TTL, overflow và delivery limit có thể tạo lỗi DLX
+## 15. Queue TTL, Message TTL, Overflow, and Delivery Limit Can Trigger DLX Failures
 
-Những nguyên nhân làm message rời queue nguồn không đồng nhất:
+Reasons a message leaves the source queue are not uniform:
 
-| Sự kiện | `x-death.reason` thường thấy khi đến target | Điều cần chú ý |
+| Event | Common `x-death.reason` at Target | What to Watch Out For |
 | --- | --- | --- |
-| Consumer `basic.reject/basic.nack(requeue=false)` | `rejected` | Nếu target lỗi, NACK không chứng minh DLQ đã nhận |
-| Message hết `x-message-ttl` hoặc property `expiration` | `expired` | TTL hết hạn không bảo đảm dead-letter lập tức tới target |
-| Queue length overflow làm loại message | `maxlen` | Có thể làm mất message ngay lúc broker đang chịu tải |
-| Quorum queue vượt delivery limit | `delivery_limit` | Poison message/crash loop; cần DLQ được bảo vệ |
-| **Queue bị xóa vì `x-expires`** | **Không có** dead-letter cho từng message | Queue TTL xóa cả queue không sử dụng; không đi qua DLX theo từng message |
-| Quản trị viên `purge` hoặc delete queue | Không được coi là dead-letter bình thường | Đã xóa trực tiếp; cần backup/replay nếu cần |
+| Consumer `basic.reject`/`basic.nack(requeue=false)` | `rejected` | If target fails, NACK does not prove DLQ receipt |
+| Message exceeds `x-message-ttl` or `expiration` property | `expired` | TTL expiry does not guarantee immediate target transfer |
+| Queue length overflow evicts message | `maxlen` | Can drop messages right when broker is under load |
+| Quorum queue exceeds delivery limit | `delivery_limit` | Poison message / crash loop; needs protected DLQ |
+| **Queue deleted due to `x-expires`** | **No** per-message dead-lettering | Queue TTL deletes the entire idle queue without routing messages through DLX |
+| Operator `purge` or queue deletion | Not normal dead-lettering | Directly deleted; requires backup/replay if needed |
 
-Đặc biệt, **đặt DLX trên source queue không làm cho mọi cách mất dữ liệu đều được cứu**. Queue expired, purge/delete, sai nghiệp vụ ACK trước commit và một số tình huống cluster/storage có cơ chế riêng.
+In particular, **setting a DLX on the source queue does not rescue every form of data loss**. Queue expiration, purge/delete, buggy ACK-before-commit logic, and certain cluster/storage events have separate mechanics.
 
-### TTL và DLX trong retry
+### TTL and DLX in Retries
 
-Retry qua TTL thường có đường:
+TTL-based retries commonly follow this path:
 
 ```mermaid
 flowchart LR
@@ -717,23 +717,23 @@ flowchart LR
     FEX --> DLQ[("jobs.failed / quarantine")]
 ```
 
-**Nếu binding của một trong các DLX sai**, message có thể mất **ở một trong hai bước chuyển**, không chỉ ở bước cuối. Cần kiểm thử cả:
+**If a binding on either DLX is broken**, messages can be lost **at either hop**, not just the final hop. Always test:
 
-- Từ work tới retry queue.
-- Từ retry queue quay về work.
-- Từ work tới failed/quarantine queue khi đạt giới hạn retry.
+- Work → retry queue.
+- Retry queue → back to work.
+- Work → failed/quarantine queue when retry limit is reached.
 
-Hơn nữa, một message V2 nằm trong retry queue có thể khiến V3 được xử lý trước; nếu nghiệp vụ cần strict ordering theo aggregate, phải có version gate/pause/reconciliation. DLX không tự giữ thứ tự commit khi message di chuyển qua nhiều queue.
+Moreover, a V2 message sitting in the retry queue may allow V3 to process earlier; if the business requires strict per-aggregate ordering, enforce version gates/pauses/reconciliation. DLXs do not automatically preserve commit order when messages traverse multiple queues.
 
-### Thận trọng với dead-letter cycle
+### Caution with Dead-Letter Cycles
 
-Nếu exchange/binding lại đưa message từ DLX về queue nguồn và message tiếp tục bị dead-letter, có thể tạo vòng lặp. RabbitMQ có cơ chế phát hiện một số chu kỳ không có rejection và **drop** message để ngăn loop vô hạn. Nhưng không dựa vào điều đó như chính sách retry.
+If exchanges/bindings route messages from a DLX back into the source queue and messages keep getting dead-lettered, a cycle forms. RabbitMQ detects certain cycles lacking rejections and **drops** messages to prevent infinite loops. Never rely on this as a retry policy.
 
-Nên định nghĩa rõ **retry budget**, những error nào được retry, backoff, business deadline và đích cuối/quarantine. Khi dùng quorum queues trên RabbitMQ release hỗ trợ **native delayed retry**, hãy đánh giá tính năng này thay cho DLX cycle nếu mục tiêu chính là retry tạm thời. Xem [Dead Letter Exchanges — Delayed Retries](https://www.rabbitmq.com/docs/dlx).
+Clearly define a **retry budget**, which errors are retryable, backoff, business deadlines, and final quarantine destinations. When using quorum queues on RabbitMQ releases supporting **native delayed retry**, evaluate that feature instead of a DLX cycle when the main goal is transient retry. See [Dead Letter Exchanges — Delayed Retries](https://www.rabbitmq.com/docs/dlx).
 
-## 16. Nếu DLX có nhiều target queues thì sao?
+## 16. What If a DLX Has Multiple Target Queues?
 
-Ví dụ một DLX fanout route message dead-letter tới:
+For instance, a fanout DLX routes dead-lettered messages to:
 
 ```text
 orders.dlx (fanout)
@@ -741,7 +741,7 @@ orders.dlx (fanout)
   └── orders.dead.operations
 ```
 
-Với source quorum at-least-once, internal consumer cần xác nhận việc chuyển tới **các target liên quan**. Nếu Audit target đã nhận và confirm, nhưng Operations target đang thiếu quorum, việc chuyển chưa hoàn tất và source còn giữ dead-letter pending. Khi internal worker retry, **Audit có thể nhận lại** một bản cùng event ID.
+With a source quorum queue using at-least-once, the internal consumer must confirm delivery to **all relevant targets**. If Audit received and confirmed, while Operations lacks quorum, transfer is incomplete and the source keeps the dead letter pending. When the internal worker retries, **Audit may receive another copy** of the same event ID.
 
 ```mermaid
 sequenceDiagram
@@ -754,20 +754,20 @@ sequenceDiagram
     W->>X: Republish evt-9
     X->>A: Route evt-9
     A-->>W: Confirm ACK
-    X--xB: Target B thiếu quorum
-    Note over W: Chưa đủ confirms; giữ source pending
+    X--xB: Target B lacks quorum
+    Note over W: Missing confirms; keep source pending
     W->>X: Retry evt-9
-    X->>A: Có thể nhận bản thứ hai
-    X->>B: Khi phục hồi, nhận evt-9
+    X->>A: May receive second copy
+    X->>B: Once recovered, receives evt-9
     B-->>W: Confirm ACK
-    Note over A,B: Các target cần idempotency riêng
+    Note over A,B: Each target needs its own idempotency
 ```
 
-Không giả định một dead-letter event chỉ xuất hiện đúng một lần trong từng DLQ chỉ vì source at-least-once. Nếu business cần mọi đích xử lý đúng một lần, phải dùng processed-event key theo **subscriber** và transaction tương ứng.
+Never assume a dead-letter event appears only once in each DLQ just because the source uses at-least-once. If business logic requires each destination to process once, enforce a per-**subscriber** processed-event key and corresponding transaction.
 
-## 17. Quản lý trạng thái trước và sau sự cố
+## 17. Managing State Before and After an Incident
 
-Một mô hình trạng thái vận hành có thể giúp tránh đánh dấu sai:
+An operational state model helps prevent mislabeling:
 
 ```text
 Producer/business:
@@ -793,226 +793,226 @@ Target DLQ:
     READY -> INVESTIGATING -> REPLAYED / RESOLVED
 ```
 
-Đây là **mô hình để thiết kế observability**, không phải tập state được RabbitMQ lưu sẵn và công bố đầy đủ. Với at-most-once, broker có thể **không có record để đối chiếu sau khi message bị mất**. Vì vậy, một hệ thống nghiêm túc cần dữ liệu từ **producer outbox, event store, subscriber DB** và nguồn audit/metrics, không chỉ các hàng trong DLQ.
+This is an **observability design model**, not a full state table maintained and exposed by RabbitMQ. With at-most-once, the broker may **retain no record to reconcile after a message is lost**. Thus, serious systems need data from the **producer outbox, event store, subscriber DB**, and audit/metric sources — not just DLQ rows.
 
-### Vì sao sửa binding sau sự cố không tự cứu message?
+### Why Fixing Bindings Post-Incident Does Not Rescue Lost Messages
 
-Nếu source queue đã dead-letter theo **at-most-once** rồi message không route tới queue đích, việc tạo binding đúng sau đó **không thể tự kéo lại một message đã bị discard**. Chỉ có thể:
+If a source queue dead-lettered under **at-most-once** and the message did not route to any target queue, adding the right binding afterward **cannot bring back an already discarded message**. You can only:
 
-- Replay từ outbox/event log/source of truth nếu còn dữ liệu.
-- Tái tạo business event từ transaction nguồn theo contract được duyệt.
-- Đối soát để tránh publish lại event mà subscriber đã thực sự xử lý.
+- Replay from outbox/event log/source of truth if data remains.
+- Reconstruct the business event from the source transaction under an approved contract.
+- Reconcile so you do not republish events a subscriber already processed.
 
-Ngược lại, với **source quorum at-least-once**, một message vẫn còn pending có thể được internal worker chuyển sau khi operator sửa binding hoặc khôi phục queue đích. Đây là khác biệt quyết định về khả năng phục hồi khi DLX lỗi.
+Conversely, with **source quorum at-least-once**, a message still pending at the source can be forwarded by the internal worker once an operator fixes the binding or recovers the target queue. This is the decisive difference in recoverability when a DLX breaks.
 
-## 18. Monitoring: tìm dấu hiệu mất và tắc nghẽn ở DLX
+## 18. Monitoring: Finding Signals of DLX Loss and Congestion
 
-| Tín hiệu | Nguồn | Câu hỏi cần trả lời |
+| Signal | Source | Question to Answer |
 | --- | --- | --- |
-| Queue source `messages_ready`/`messages_unacknowledged` | RabbitMQ | Message có đang chờ consumer hay chờ ACK không? |
-| Source queue type, arguments, applied policy | RabbitMQ | Có thực sự bật DLX và at-least-once không? |
-| Exchange list + binding list | RabbitMQ | Dead-letter routing key có khớp queue đích không? |
-| Dead-letter rates/reasons nếu exporter hỗ trợ | RabbitMQ/Management | Số message bị reject/expire/limit tăng không? |
-| DLQ ingress/ready/unacked | RabbitMQ | DLQ có được nhận, và consumer DLQ có đang rút nó không? |
-| Quorum leader/majority availability | RabbitMQ | Target có thể xác nhận nhận không? |
-| Broker log dead-letter forwarding failures | RabbitMQ nodes | Có lỗi không thể forward hay queue target từ chối không? |
-| Internal DL pending/retained state nếu expose | Broker + nguồn đối soát | At-least-once có đang giữ message chờ target không? |
-| Source memory/disk alarm, reject-publish | RabbitMQ | Dead-letter pending có ép source đầy tài nguyên không? |
-| Producer outbox/event-store lag | Ứng dụng | Có nguồn phục hồi message mất sau at-most-once không? |
-| Distinct `eventId` của target DLQ và subscriber | Ứng dụng/DB | Bao nhiêu event thực sự đến nơi hoặc xử lý nghiệp vụ? |
+| Source queue `messages_ready`/`messages_unacknowledged` | RabbitMQ | Are messages waiting for consumers or ACKs? |
+| Source queue type, arguments, applied policy | RabbitMQ | Are DLX and at-least-once actually active? |
+| Exchange list + binding list | RabbitMQ | Does the dead-letter routing key match a target queue? |
+| Dead-letter rates/reasons if exporter supports | RabbitMQ/Management | Are rejects/expiries/limits spiking? |
+| DLQ ingress/ready/unacked | RabbitMQ | Is the DLQ receiving messages, and is a DLQ consumer draining them? |
+| Quorum leader/majority availability | RabbitMQ | Can targets confirm receipt? |
+| Broker logs of dead-letter forwarding failures | RabbitMQ nodes | Are forwarding errors or target rejections logged? |
+| Internal DL pending/retained state if exposed | Broker + reconciliation source | Is at-least-once retaining messages waiting for targets? |
+| Source memory/disk alarms, `reject-publish` | RabbitMQ | Are pending dead letters exhausting source resources? |
+| Producer outbox/event-store lag | Application | Do we have a replay source for at-most-once losses? |
+| Distinct `eventId` at target DLQ and subscriber | Application/DB | How many events actually arrived or processed cleanly? |
 
-Một vài metrics như “DLX unroutable message total” hoặc “internal dead-letter pending” **không có tên/khả năng hiển thị giống nhau ở mọi RabbitMQ version/exporter**. Đừng tự giả định đã có bộ đếm chính xác cho mọi trường hợp. Nên bổ sung synthetic tests, log-based alerts và đối soát event IDs để phát hiện điểm mù.
+Certain metrics like "DLX unroutable message total" or "internal dead-letter pending" **do not share identical names or visibility across all RabbitMQ versions/exporters**. Never assume exact built-in counters exist for every case. Supplement with synthetic checks, log-based alerts, and event ID reconciliation to uncover blind spots.
 
-### Các lệnh kiểm tra nhanh
+### Quick Inspection Commands
 
 ```bash
-# Xem exchange type và DLX có tồn tại không:
+# Check exchange type and whether the DLX exists:
 rabbitmqctl list_exchanges -p / name type durable
 
-# Kiểm tra source/target queue type, arguments và backlog:
+# Inspect source/target queue type, arguments, and backlog:
 rabbitmqctl list_queues -p / \
   name type durable arguments messages_ready messages_unacknowledged consumers
 
-# Kiểm tra bindings từ DLX tới queue đích:
+# Inspect bindings from DLX to target queues:
 rabbitmqctl list_bindings -p / \
   source_name destination_name destination_kind routing_key
 
-# Xác minh policy thực tế:
+# Verify effective policies:
 rabbitmqctl list_policies -p /
 
-# Tình trạng node/cluster:
+# Node/cluster health:
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 ```
 
-Tên cột và lệnh có thể thay đổi theo release. Dùng vhost thật thay cho `/`; kiểm tra tài khoản có quyền thao tác. Có thể dùng RabbitMQ Management HTTP API hoặc Prometheus nếu bật, nhưng không rút message production bằng `basicGet` chỉ để kiểm tra vì thao tác consume/ACK có thể thay đổi dữ liệu.
+Column names and commands may vary by release. Substitute your actual vhost for `/`; ensure account permissions are appropriate. RabbitMQ Management HTTP API or Prometheus can be used if enabled, though never drain production messages with `basicGet` just to inspect them because consuming/ACKing alters state.
 
-### Quan sát kiểu “người dùng báo mất event”
+### Investigating a "User Reported Missing Event"
 
-Giả sử `evt-101` có publisher confirm ACK, Billing không ghi DB, source queue không còn message, DLQ trống:
+Suppose `evt-101` has a publisher confirm ACK, Billing has no DB record, the source queue no longer holds it, and the DLQ is empty:
 
-1. Tìm `evt-101` trong **producer DB/outbox** để xác nhận event đã được commit thật.
-2. Xác định exchange/routing key/vhost của publish gốc.
-3. Kiểm tra source queue type, TTL, overflow, consumer reject/delivery limit.
-4. Xác định **đúng thời điểm** message rời nguồn; đối chiếu logs/consumer attempts.
-5. Kiểm tra DLX và dead-letter key có hiệu lực lúc sự cố, không chỉ policy mới sau khi sửa.
-6. Kiểm tra target đã tồn tại và có binding đúng ở thời điểm đó không.
-7. Kiểm tra target consumer/DLQ retention; DLQ trống có thể vì target đã được consume.
-8. Phân loại `PROCESSED`, `IN_DLQ`, `DL_PENDING_AT_SOURCE`, `UNROUTABLE_RISK`, `REPLAYABLE` hoặc `UNRECOVERABLE` theo chứng cứ.
-9. Chỉ replay sau khi xác minh idempotency, business deadline và an toàn side effects.
+1. Look up `evt-101` in the **producer DB/outbox** to verify the event was actually committed.
+2. Identify the original publish exchange/routing key/vhost.
+3. Check source queue type, TTL, overflow, consumer rejects/delivery limits.
+4. Determine the **exact timestamp** the message left the source; correlate consumer attempt logs.
+5. Inspect the DLX and dead-letter key effective at incident time, not only the policy after a hotfix.
+6. Check whether the target existed and held the right binding at that moment.
+7. Inspect target consumers/DLQ retention; an empty DLQ might mean it was already consumed.
+8. Classify based on evidence as `PROCESSED`, `IN_DLQ`, `DL_PENDING_AT_SOURCE`, `UNROUTABLE_RISK`, `REPLAYABLE`, or `UNRECOVERABLE`.
+9. Replay only after verifying idempotency, business deadlines, and side-effect safety.
 
-Không nên gắn nhãn **LOST** chỉ vì DLQ depth bằng 0, nhưng cũng không được đánh dấu **DELIVERED_TO_DLQ** chỉ vì đã thấy consumer NACK.
+Never mark an event **LOST** solely because DLQ depth is 0, nor mark it **DELIVERED_TO_DLQ** merely because a consumer NACK appeared.
 
-## 19. Runbook khắc phục DLX không route được
+## 19. Runbook for Resolving Unroutable DLXs
 
-### Giai đoạn A — Khoanh vùng, tránh gây mất tiếp
+### Phase A — Contain, Prevent Further Loss
 
-1. **Xác định tên source queue, vhost, loại queue và applied DLX policy.**
-2. **Đánh giá strategy:** classic/default at-most-once hay source quorum at-least-once.
-3. Nếu message quan trọng và đang bị reject/expire liên tục vào một DLX lỗi, **tạm ngừng đường tạo dead-letter mới theo cơ chế an toàn của workload**: pause consumer/giảm input hoặc điều chỉnh lịch xử lý. Tránh ACK bỏ qua công việc chỉ để queue nhìn đẹp.
-4. Kiểm tra disk/memory, queue limits, quorum majority và các resource alarms trước khi thay đổi policy.
-5. Thu thập bằng chứng topology và trạng thái event IDs/attempts phục vụ đối soát.
+1. **Identify source queue name, vhost, queue type, and applied DLX policy.**
+2. **Assess strategy:** classic/default at-most-once vs. source quorum at-least-once.
+3. If critical messages are repeatedly failing/expiring into a broken DLX, **safely pause new dead-letter generation per workload controls**: pause consumers, throttle input, or adjust schedules. Never ACK and drop work just to make queues look healthy.
+4. Check disk/memory, queue limits, quorum majority, and resource alarms before changing policies.
+5. Capture topology evidence and event ID/attempt states for reconciliation.
 
-### Giai đoạn B — Sửa đường route
+### Phase B — Repair the Route
 
-6. Nếu DLX không tồn tại, provision exchange **đúng vhost, đúng exchange type**.
-7. Nếu DLX tồn tại nhưng không có binding khớp, thêm binding chính xác cho `dead-letter-routing-key`; nếu không cấu hình key riêng, tra original routing keys.
-8. Nếu target queue bị xóa, tạo lại **đúng queue type/durability/arguments** theo quy trình deployment; không redeclare với thuộc tính khác.
-9. Nếu target thiếu quorum hoặc reject do overflow, khôi phục majority/giải quyết capacity trước khi tiếp tục đẩy thêm message.
-10. Kiểm tra permissions và quy tắc quản lý secrets; không nâng quyền toàn vhost chỉ vì không tìm ra routing key.
+6. If the DLX is missing, provision the exchange in the **right vhost with the right exchange type**.
+7. If the DLX exists without a matching binding, add the exact binding for `dead-letter-routing-key`; if no dedicated key is set, check original routing keys.
+8. If the target queue was deleted, recreate it with the **right queue type/durability/arguments** via deployment procedures; never redeclare with mismatched properties.
+9. If the target lacks quorum or rejects due to overflow, restore majority / resolve capacity before pushing more messages.
+10. Verify permissions and secrets management; never widen vhost permissions to wildcard simply because a routing key wasn't found.
 
-### Giai đoạn C — Chứng minh đường chuyển hoạt động
+### Phase C — Prove the Forwarding Path Works
 
-11. Gửi **synthetic event riêng**, buộc dead-letter qua đúng source queue, kiểm tra `eventId` tại target DLQ và `x-death.reason`.
-12. Với **at-least-once**, theo dõi internal retries, pending resource usage, và khả năng target đã nhận duplicate.
-13. Với **at-most-once**, **không kỳ vọng message cũ đã discard tự quay lại**. Đối soát từ outbox/event store và replay có kiểm soát.
-14. Kiểm tra business outcome, không chỉ message đã xuất hiện ở target.
-15. Gỡ pause từ từ, theo dõi rates, queue backlog, dead-letter ingress, errors và outbox lag.
+11. Send an **isolated synthetic event**, trigger dead-lettering through the exact source queue, verify `eventId` and `x-death.reason` in the target DLQ.
+12. With **at-least-once**, monitor internal retries, pending resource consumption, and possible duplicate arrivals at targets.
+13. With **at-most-once**, **do not expect previously discarded messages to reappear**. Reconcile from outbox/event store and replay under strict controls.
+14. Verify business outcomes, not just message arrival at the target.
+15. Unpause gradually, monitoring rates, queue backlogs, dead-letter ingress, errors, and outbox lag.
 
-### Giai đoạn D — Ngăn tái diễn
+### Phase D — Prevent Recurrence
 
-16. Bổ sung test topology trong pipeline deploy, gồm binding bị xóa và DLX missing.
-17. Bật alert cho DLX forwarding errors, target quorum loss, source pending age và DLQ backlog vượt ngưỡng.
-18. Quy định owner và retention cho DLQ; bảo vệ dữ liệu nhạy cảm.
-19. Đưa quyền thay đổi exchange/binding/policy qua change management.
-20. Thực hiện diễn tập định kỳ trên vhost/cluster lab, không gây mất quorum/purge trên production.
+16. Add topology verification tests to deployment pipelines, covering deleted bindings and missing DLXs.
+17. Enable alerts for DLX forwarding errors, target quorum loss, source pending age, and DLQ backlog thresholds.
+18. Define ownership and retention policies for DLQs; protect sensitive data.
+19. Gate exchange/binding/policy edits behind change management.
+20. Run periodic drills in a lab vhost/cluster without disrupting production quorum or purging live data.
 
-## 20. Các lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách làm đúng |
+| Mistake | Why It Is Dangerous | Right Approach |
 | --- | --- | --- |
-| “Khai báo tên DLX là đủ” | DLX có thể chưa tồn tại hoặc không có binding | Provision và test đầy đủ exchange–binding–queue |
-| “DLX sẽ route message vào queue có tên giống exchange” | Exchange không tự chọn queue theo tên | Binding/routing key là hợp đồng bắt buộc |
-| “Consumer NACK(false) nghĩa là DLQ nhận” | NACK không chứa xác nhận target | Kiểm chứng DLQ và dùng strategy phù hợp |
-| “Publisher confirm ACK bảo đảm cả DLX tương lai” | Confirm gốc độc lập với dead-letter sau này | Theo dõi internal transfer/business outcome riêng |
-| “Không có queue đích thì broker tự giữ message” | Mặc định at-most-once có thể discard | Source quorum at-least-once khi cần, hoặc nguồn replay |
-| “Bật quorum queue ở DLQ là đủ để an toàn” | Quorum **target** không sửa chiến lược source | Cần **source quorum** và dead-letter strategy phù hợp |
-| “At-least-once nghĩa là không bao giờ có duplicate” | Retry và multi-target có thể tạo bản trùng | Event ID ổn định + idempotent consumer |
-| “Đổi overflow sang drop-head không ảnh hưởng DL pending” | Có thể làm rơi từ at-least-once về at-most-once và xóa pending | Review policy/capacity trước khi đổi |
-| “DLQ trống nghĩa là không từng nhận gì” | Consumer DLQ có thể ACK nhanh, TTL/purge có thể xóa | Đối soát event ID, logs và target processing |
-| “Dùng TTL để tự đưa mọi message quá hạn vào DLQ” | TTL cleanup và dead-letter có thể trễ; DLX có thể lỗi | Đặt deadline nghiệp vụ và giám sát |
-| “Replay bằng event ID mới cho chắc” | Consumer không nhận ra duplicate | Giữ event ID, đổi attempt ID và lưu audit |
-| “Dùng DLX retry vô hạn” | Hot loop, cycles, tài nguyên và delivery limit | Retry budget, backoff, quarantine |
+| "Declaring the DLX name is enough" | DLX might not exist or lack bindings | Provision and test the full exchange–binding–queue chain |
+| "DLX automatically routes to a queue with the same name as the exchange" | Exchanges do not match queues by name automatically | Bindings/routing keys are a mandatory contract |
+| "Consumer NACK(false) means the DLQ received it" | NACK carries no target confirmation | Verify DLQ arrival and use an appropriate strategy |
+| "Publisher confirm ACK covers future DLX transfer too" | Original confirm is independent of later dead-lettering | Track internal transfers/business outcomes separately |
+| "If no target queue exists, the broker holds the message" | Default at-most-once may discard it | Use source quorum at-least-once where needed, plus replay sources |
+| "Making the DLQ a quorum queue makes transfers safe" | A quorum **target** does not upgrade source strategy | Requires a **source quorum queue** and matching dead-letter strategy |
+| "At-least-once means zero duplicates" | Retries and multi-target routing can produce duplicates | Stable `eventId` + idempotent consumer |
+| "Switching overflow to `drop-head` does not affect pending DL items" | Can silently degrade from at-least-once to at-most-once and purge pending items | Review policy/capacity before changing |
+| "An empty DLQ means nothing ever entered it" | DLQ consumer may ACK rapidly, or TTL/purge deleted items | Reconcile event IDs, logs, and target processing |
+| "Use TTL to push all expired messages into the DLQ immediately" | TTL cleanup and dead-lettering can lag; DLX can fail | Enforce business deadlines and monitoring |
+| "Generate a new event ID when replaying to be safe" | Consumers cannot detect duplicates | Keep `eventId`, change `attemptId`, store audit trail |
+| "Use DLX for infinite retries" | Hot loops, cycles, resource exhaustion, delivery limit hits | Retry budget, backoff, quarantine |
 
-## 21. Fault injection và bài thực hành
+## 21. Fault Injection and Practical Exercises
 
-### Lab A — DLX direct không có binding khớp
+### Lab A — Direct DLX Without a Matching Binding
 
-Tạo source classic queue, DLX direct, DLQ có binding `orders.faild` nhưng source dead-letter key `orders.failed`. Publish một synthetic message, rồi `basic.nack(..., requeue=false)`; quan sát source, target, broker logs. Giải thích vì sao **sửa binding sau đó** không tự khôi phục message đã discard theo at-most-once.
+Create a classic source queue, direct DLX, DLQ bound to `orders.faild`, yet source dead-letter key `orders.failed`. Publish a synthetic message, then call `basic.nack(..., requeue=false)`; observe source, target, and broker logs. Explain why **fixing the binding afterward** does not recover the message discarded under at-most-once.
 
-### Lab B — DLX không tồn tại lúc dead-letter
+### Lab B — DLX Missing at Dead-Letter Time
 
-Chỉ trên vhost lab, cấu hình queue nguồn tham chiếu DLX **chưa được provision**, cho message expire hoặc reject. Quan sát sự khác biệt giữa source classic/default at-most-once và source quorum/at-least-once khi tạo DLX sau đó. Kiểm tra source pending và đích sau khi topology được sửa.
+In a lab vhost only, configure a source queue referencing an **unprovisioned** DLX and let a message expire or get rejected. Observe the difference between a classic/default at-most-once source and a quorum/at-least-once source when creating the DLX afterward. Inspect pending items at source and arrival at target after repairing topology.
 
-### Lab C — Không đặt dead-letter routing key
+### Lab C — Omitting `dead-letter-routing-key`
 
-Tạo source queue với DLX direct nhưng **không** có `dead-letter-routing-key`. Publish message ban đầu với `orders.created`; chỉ bind DLQ vào `orders.failed`. Quan sát kết quả. Thêm binding `orders.created` hoặc đặt key explicit trong một source queue mới; so sánh.
+Create a source queue with a direct DLX but **no** `dead-letter-routing-key`. Publish initially with `orders.created`; bind the DLQ only to `orders.failed`. Observe the result. Add an `orders.created` binding or set an explicit key on a new source queue; compare.
 
-### Lab D — Spring NACK manual
+### Lab D — Spring Manual NACK
 
-Triển khai `DlxSpringLabTopology` và `RejectionLabListener` trên vhost lab. Gửi event có `messageId` ổn định, quan sát target qua `DeadLetterObserver`. Sau đó tạo **topology lab khác** với binding sai; kiểm tra source NACK không đồng nghĩa observer nhận.
+Deploy `DlxSpringLabTopology` and `RejectionLabListener` in a lab vhost. Send an event with a stable `messageId` and observe target delivery via `DeadLetterObserver`. Then deploy a **separate lab topology** with a mismatched binding; verify source NACK does not guarantee observer receipt.
 
-### Lab E — Source quorum at-least-once giữ pending
+### Lab E — Source Quorum At-Least-Once Holding Pending Items
 
-Tạo source quorum queue với `dead-letter-strategy=at-least-once`, `overflow=reject-publish` và DLX hợp lệ nhưng thiếu binding. Reject một event. Xác minh message **không được coi là đã chuyển xong**; thêm binding và theo dõi internal retry tới target. Thực hành trên cluster lab đúng version/feature requirements.
+Create a source quorum queue with `dead-letter-strategy=at-least-once`, `overflow=reject-publish`, and a valid DLX missing a binding. Reject an event. Verify the message **is not considered transferred yet**; add the binding and observe the internal retry delivering to the target. Practice on a lab cluster meeting version/feature requirements.
 
-### Lab F — Target quorum thiếu majority
+### Lab F — Target Quorum Losing Majority
 
-Trong cluster lab, tạo source quorum at-least-once và target quorum queue. Mô phỏng target không thể phục vụ theo quy trình an toàn của cluster lab; xem source giữ dead-letter pending và logs. Khôi phục majority, xác minh target có event. **Không cố ý làm mất quorum production.**
+In a lab cluster, set up a source quorum at-least-once queue and a target quorum queue. Simulate target unavailability via safe lab-cluster procedures; observe source retaining pending dead letters and broker logs. Restore majority and verify the target receives the event. **Never intentionally break production quorum.**
 
-### Lab G — Một DLX hai targets
+### Lab G — One DLX, Two Targets
 
-Dùng DLX fanout route tới hai queue. Cho một target thiếu khả năng confirm trên môi trường thử nghiệm. Kiểm tra khả năng target kia nhận duplicate khi internal worker retry. Cài unique `(subscriber,eventId)` ở consumer mỗi target.
+Use a fanout DLX routing to two queues. Make one target unable to confirm in a test environment. Inspect whether the other target receives duplicates while the internal worker retries. Implement unique `(subscriber, eventId)` deduplication in each target's consumer.
 
-### Lab H — Chính sách thay đổi gây rủi ro
+### Lab H — Risky Policy Modification
 
-Trên source quorum lab đã có dead-letter pending, thử kiểm tra điều kiện cấu hình `overflow=drop-head` và chiến lược fallback theo tài liệu version. **Chỉ trên dữ liệu synthetic**, trước khi thay policy phải ghi số pending và chuẩn bị rollback. Diễn giải vì sao đổi từ at-least-once sang at-most-once có thể làm mất pending.
+On a lab source quorum queue holding pending dead letters, test the effects of configuring `overflow=drop-head` and strategy fallback per your RabbitMQ version docs. **On synthetic data only**, record pending count and prepare a rollback before modifying policies. Explain why switching from at-least-once to at-most-once can lose pending items.
 
-### Lab I — DLX retry + TTL
+### Lab I — DLX Retry + TTL
 
-Thiết kế work → retry.10s → work, rồi deliberately làm hỏng binding của đường quay về. Quan sát khi TTL expire nhưng retry message không vào work. Sửa topology, đánh giá an toàn chuyển tiếp theo queue nguồn và kiểm tra duplicate/gap trước khi tiếp tục.
+Build `work → retry.10s → work`, then intentionally break the return-path binding. Observe TTL expiration failing to return retry messages to `work`. Repair topology, evaluate forwarding safety based on source queue type, and check for duplicates/gaps before resuming.
 
-### Lab J — Đối soát business event
+### Lab J — Business Event Reconciliation
 
-Tạo 100 event synthetic trong producer outbox, cố ý làm một số message không route được tại DLX. Đối chiếu event IDs từ producer DB, những message đã commit ở subscriber, target DLQ và đường replay. Phân loại **PROCESSED, IN_DLQ, DL_PENDING, REPLAYABLE, UNKNOWN, UNRECOVERABLE** thay vì đánh dấu tất cả “lost” dựa trên DLQ depth.
+Generate 100 synthetic events in a producer outbox and intentionally make several unroutable at the DLX. Reconcile event IDs across producer DB, committed subscriber records, target DLQ, and replay paths. Classify them into **PROCESSED, IN_DLQ, DL_PENDING, REPLAYABLE, UNKNOWN, UNRECOVERABLE** instead of marking everything "lost" from DLQ depth alone.
 
-### Lab K — Kiểm thử pipeline provisioning
+### Lab K — Provisioning Pipeline Verification Test
 
-Viết một integration test tự tạo source–DLX–DLQ trên vhost lab, ghi nhận binding key và gửi synthetic event bị reject. Test chỉ PASS khi target consumer/observer xác minh đúng `messageId` và `x-death.reason=rejected`; test phải FAIL nếu xóa binding hoặc đổi key. Cleanup topology test theo ID riêng.
+Write an integration test creating source–DLX–DLQ in a lab vhost, recording the binding key and sending a synthetic rejected message. Make the test PASS only when a target consumer/observer verifies exact `messageId` and `x-death.reason=rejected`, and FAIL if the binding is deleted or key altered. Clean up test resources by unique ID.
 
-### Lab L — Giới hạn lưu trữ của DLQ
+### Lab L — DLQ Storage Limits
 
-Cho target queue đạt gần max-length/byte limit trên môi trường cô lập, quan sát tình trạng nhận dead-letter của source quorum at-least-once. Đo source memory/disk/backpressure, tuổi message pending và số lần retry/duplicate ở target. Lập kế hoạch capacity và alert, không dùng workload làm đầy disk production.
+Drive a target queue close to its `max-length`/byte limit in an isolated environment and observe how a source quorum at-least-once queue handles dead-letter delivery. Measure source memory/disk/backpressure, pending message age, and target retry/duplicate counts. Plan capacity and alerts without using workloads that exhaust production disk.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. DLX là queue hay exchange? Một dead-letter có phải tự động đi vào DLQ không?
-2. Message có thể bị dead-letter vì những lý do nào?
-3. Nếu queue nguồn có DLX tên `orders.dlx` nhưng DLX chưa được tạo, điều gì có thể xảy ra với strategy mặc định?
-4. Nếu DLX direct có binding `orders.failed` nhưng dead-letter key là `orders.faild`, điều gì xảy ra?
-5. Nếu không cấu hình `dead-letter-routing-key`, RabbitMQ thường dùng key nào?
-6. Tại sao không nên suy dead-letter key từ `messageId` hoặc tên queue nguồn?
-7. `mandatory=true` ở publish gốc có phát `basic.return` nếu message bị unroutable tại DLX một giờ sau không?
-8. Publisher confirm ACK của producer có xác nhận message đã vào DLQ không?
-9. Consumer `basic.nack(requeue=false)` có làm broker trả một publisher NACK về producer ban đầu không?
-10. At-most-once dead-lettering mặc định có chờ target confirm không?
-11. Vì sao target quorum queue có thể làm dead-letter thất bại khi thiếu majority?
-12. Để bật at-least-once dead-lettering, queue **nguồn** cần loại nào?
-13. Vì sao `overflow=reject-publish` là điều kiện quan trọng của at-least-once DLX?
-14. Khi DLX không có binding, source quorum at-least-once xử lý dead-letter pending ra sao?
-15. Nếu DLX route tới hai queues, chỉ một target confirm, có thể xuất hiện duplicate ở target kia hay target đã confirm không?
-16. Vì sao at-least-once dead-lettering vẫn cần idempotency?
-17. Những gì có thể xảy ra nếu đổi từ at-least-once về at-most-once khi vẫn có pending dead-letters?
-18. `x-death` chứng minh điều gì, và tại sao không thể dựa vào nó để tìm message đã không đến target?
-19. `x-death.reason=expired` khác `rejected` và `delivery_limit` thế nào?
-20. Vì sao DLQ depth = 0 không chứng minh rằng chưa từng có message vào DLQ?
-21. Nếu đã sửa binding trong at-most-once, message cũ bị discard có tự quay lại không?
-22. Khi thay policy DLX, vì sao phải kiểm tra `x-dead-letter-exchange` hardcode trong queue arguments?
-23. RabbitMQ có tự dead-letter các message khi **queue tự expire** bởi `x-expires` không?
-24. Điều gì khiến DLX retry cycle có thể bị broker chặn và drop?
-25. Nếu event quan trọng bị mất trong chuyển DLX, source of truth nào có thể giúp replay?
-26. Vì sao business event ID phải ổn định còn publish attempt ID thay đổi qua các lần retry?
-27. Khi một target đạt length limit và reject publish, source quorum at-least-once có thể bị ảnh hưởng tài nguyên thế nào?
-28. Muốn đo mất dữ liệu end-to-end, tại sao chỉ số source queue ready và DLQ ready là chưa đủ?
+1. Is a DLX a queue or an exchange? Does a dead letter always enter a DLQ automatically?
+2. For what reasons can a message be dead-lettered?
+3. If a source queue references DLX `orders.dlx` that has not been created yet, what can happen under the default strategy?
+4. If a direct DLX has binding `orders.failed` while the dead-letter key is `orders.faild`, what happens?
+5. If `dead-letter-routing-key` is omitted, which key does RabbitMQ normally use?
+6. Why should you never infer the dead-letter key from `messageId` or source queue name?
+7. Does `mandatory=true` on the original publish trigger `basic.return` if a message becomes unroutable at the DLX an hour later?
+8. Does a producer's publisher confirm ACK verify the message entered the DLQ?
+9. Does consumer `basic.nack(requeue=false)` make the broker send a publisher NACK back to the original producer?
+10. Does default at-most-once dead-lettering wait for target confirmation?
+11. Why can a target quorum queue cause dead-lettering to fail when it lacks majority?
+12. To enable at-least-once dead-lettering, which queue type must the **source** queue be?
+13. Why is `overflow=reject-publish` an important prerequisite for at-least-once DLX?
+14. When the DLX has no binding, how does a source quorum at-least-once queue handle pending dead letters?
+15. If a DLX routes to two queues and only one confirms, can duplicates appear at the other target or the already-confirmed target?
+16. Why does at-least-once dead-lettering still require idempotency?
+17. What can happen if you switch from at-least-once back to at-most-once while dead letters are still pending?
+18. What does `x-death` prove, and why cannot it help find messages that never arrived at the target?
+19. How does `x-death.reason=expired` differ from `rejected` and `delivery_limit`?
+20. Why does `DLQ depth = 0` not prove that no messages ever entered the DLQ?
+21. Once a binding is fixed under at-most-once, do previously discarded messages automatically come back?
+22. When changing a DLX policy, why must you inspect hardcoded `x-dead-letter-exchange` in queue arguments?
+23. Does RabbitMQ automatically dead-letter messages when the **queue itself expires** via `x-expires`?
+24. What causes a DLX retry cycle to be intercepted and dropped by the broker?
+25. If a critical event is lost during DLX transfer, what source of truth enables replay?
+26. Why must the business event ID remain stable while the publish attempt ID changes across retries?
+27. When a target reaches its length limit and rejects publishes, how can a source quorum at-least-once queue suffer resource pressure?
+28. When measuring end-to-end data loss, why are `source ready` and `DLQ ready` counts alone insufficient?
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter triggers, routing keys, DLX missing, cycles, publisher confirms nội bộ và `x-death`.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): at-least-once dead-lettering, điều kiện `reject-publish`, các trường hợp không route/target không confirm và chi phí tài nguyên.
-- [RabbitMQ — At-Least-Once Dead Lettering](https://www.rabbitmq.com/blog/2022/03/29/at-least-once-dead-lettering): động cơ thiết kế, ví dụ về lỗi topology/target, an toàn chuyển tiếp.
-- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL, queue expiration và thời điểm dead-letter.
-- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): overflow và khả năng reject publish của target queue.
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): định tuyến direct/topic/fanout, bindings và alternate exchanges.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): sự khác biệt giữa consumer reject, producer confirms và delivery lifecycle.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): metrics, Management và quan sát cluster/queue.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): Java Client, channels, `basicGet` và ACK/NACK.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): confirms/returns của lần publish gốc.
-- [Spring AMQP — Listener Containers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): ACK modes, listener behavior và manual NACK.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter triggers, routing keys, missing DLXs, cycles, internal publisher confirms, and `x-death`.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): at-least-once dead-lettering, `reject-publish` requirement, unroutable/unconfirmed target behavior, and resource costs.
+- [RabbitMQ — At-Least-Once Dead Lettering](https://www.rabbitmq.com/blog/2022/03/29/at-least-once-dead-lettering): design motivation, topology/target failure examples, forwarding safety.
+- [RabbitMQ — Time-to-Live and Expiration](https://www.rabbitmq.com/docs/ttl): message TTL, queue expiration, and dead-letter timing.
+- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): overflow and target queue publish rejection.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): direct/topic/fanout routing, bindings, and alternate exchanges.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): distinction between consumer rejection, producer confirms, and delivery lifecycle.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): metrics, Management, and cluster/queue observability.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): Java Client, channels, `basicGet`, and ACK/NACK.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): confirms/returns for initial publishing.
+- [Spring AMQP — Listener Containers](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): ACK modes, listener behavior, and manual NACK.
 
-## 24. Ghi nhớ
+## 24. Remember
 
-**Dead-lettering là một lần republish nội bộ qua exchange.** Nếu DLX không tồn tại, dead-letter routing key không khớp binding hoặc target queue không thể xác nhận nhận message, một message đã rời queue nguồn **chưa chắc đã đến DLQ**. Với **at-most-once dead-lettering mặc định**, đường chuyển có thể làm message bị discard mà producer không nhận thêm confirm/NACK nào: publisher confirm gốc và consumer NACK không chứng minh target đã lưu.
+**Dead-lettering is an internal republish via an exchange.** If the DLX does not exist, the dead-letter routing key matches no binding, or the target queue cannot confirm receipt, a message leaving the source queue **is not guaranteed to reach the DLQ**. With **default at-most-once dead-lettering**, forwarding can discard messages without sending any additional confirm/NACK to the producer: original publisher confirms and consumer NACKs do not prove target storage.
 
-**Source quorum queue với `dead-letter-strategy=at-least-once` và `overflow=reject-publish`**, khi đủ các điều kiện của phiên bản RabbitMQ, dùng internal dead-letter consumer và publisher confirms để **giữ message ở nguồn, thử lại tới khi target nhận**. Điều này giảm nguy cơ mất khi DLX thiếu binding hoặc target không khả dụng, nhưng tạo áp lực memory/storage và **có thể duplicate** ở một hoặc nhiều target. Không tự ý đổi policy sang at-most-once khi còn pending.
+**A source quorum queue with `dead-letter-strategy=at-least-once` and `overflow=reject-publish`**, when all RabbitMQ version prerequisites are met, uses an internal dead-letter consumer and publisher confirms to **retain messages at the source and retry until targets confirm**. This mitigates loss when a DLX lacks bindings or a target is unavailable, at the cost of memory/storage pressure and **possible duplicates** across one or more targets. Never arbitrarily switch policy back to at-most-once while items remain pending.
 
-Để giữ an toàn, hãy **provision và kiểm thử đầy đủ DLX–binding–DLQ**, kiểm soát permissions, quan sát logs/quorum/capacity, theo dõi `x-death` tại đích và đối soát với source-of-truth/outbox bằng **event ID ổn định**. Nếu một message thực sự đã bị discard trước khi sửa topology, chỉ nguồn replay/đối soát nghiệp vụ mới giúp khôi phục; việc thêm binding đúng **không làm message đã mất tự xuất hiện trở lại**.
+To stay safe, **fully provision and test DLX–binding–DLQ**, control permissions, monitor logs/quorum/capacity, inspect `x-death` at the destination, and reconcile against your source-of-truth/outbox using a **stable event ID**. If a message was already discarded before fixing topology, only replay/business reconciliation from an authoritative source can recover it; adding the right binding **does not make lost messages reappear**.

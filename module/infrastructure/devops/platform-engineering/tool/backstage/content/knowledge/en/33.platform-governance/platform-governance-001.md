@@ -1,49 +1,49 @@
-# Vận hành developer portal như một sản phẩm nội bộ
+# Operating the Developer Portal as an Internal Product
 
-**Chương: Quản trị nền tảng**
+**Chapter: Platform Governance**
 
-Backstage không chỉ là một website tập hợp liên kết tới công cụ DevOps. Khi kết hợp Software Catalog, metadata sở hữu, Software Templates, TechDocs, plugin và hệ thống danh tính, portal trở thành điểm tương tác giữa developer với các nền tảng dùng chung của tổ chức. Vì vậy, cần vận hành portal như một sản phẩm nội bộ: có người dùng, nhu cầu, cam kết dịch vụ, chủ sở hữu, ngân sách, lộ trình, quy trình hỗ trợ và cách đo lường giá trị.
+Backstage is not just a website that aggregates links to DevOps tools. When combining Software Catalog, ownership metadata, Software Templates, TechDocs, plugins, and the identity system, the portal becomes the interaction point between developers and the organization's shared platforms. Therefore, the portal must be operated as an internal product: with users, needs, service commitments, owners, budgets, roadmaps, support processes, and value measurement.
 
-Bài học thuộc dịch vụ DEVOPS_BACKSTAGE. Mục tiêu là xây dựng operating model để đội platform quản lý portal xuyên suốt vòng đời: xác định sản phẩm và người dùng, phân công trách nhiệm, duy trì chất lượng Catalog, quản trị plugin và golden path, bảo đảm bảo mật, hỗ trợ developer, đo adoption và cải tiến liên tục.
+This lesson belongs to the DEVOPS_BACKSTAGE service. The goal is to build an operating model for the platform team to manage the portal across its lifecycle: defining the product and users, assigning responsibilities, maintaining Catalog quality, governing plugins and golden paths, ensuring security, supporting developers, measuring adoption, and driving continuous improvement.
 
-Một portal được xem là thành công khi developer hoàn thành công việc nhanh và an toàn hơn, thông tin ownership đáng tin cậy hơn, quy trình tự phục vụ có thể quan sát và đội platform có thể duy trì dịch vụ với chi phí hợp lý. Số lượng plugin hoặc lượt truy cập chỉ là tín hiệu phụ, không phải kết quả cuối cùng.
+A portal is considered successful when developers complete their work faster and more safely, ownership information is more reliable, self-service workflows are observable, and the platform team can sustain the service at a reasonable cost. The number of plugins or page visits is only a secondary signal, not the ultimate outcome.
 
-## 1. Chuyển từ dự án triển khai sang sản phẩm nội bộ
+## 1. Shifting from an Implementation Project to an Internal Product
 
-Một dự án triển khai thường có thời điểm bàn giao và kết thúc. Một developer portal tiếp tục thay đổi khi tổ chức thêm team, service, cloud account, công cụ, quy trình bảo mật và yêu cầu vận hành.
+An implementation project typically has a handover point and an end date. A developer portal continues to evolve as the organization adds teams, services, cloud accounts, tools, security processes, and operational requirements.
 
-| Góc nhìn dự án | Góc nhìn sản phẩm nội bộ |
+| Project perspective | Internal product perspective |
 |---|---|
-| Hoàn thành theo phạm vi ban đầu | Liên tục giải quyết nhu cầu developer |
-| Đo tiến độ và ngày go-live | Đo kết quả, adoption và độ tin cậy |
-| Bàn giao cho nhóm vận hành | Có product owner và service owner lâu dài |
-| Tính năng theo yêu cầu từng đợt | Roadmap dựa trên research và feedback |
-| Kiểm thử trước bàn giao | Có SLO, support, incident và release process |
-| Chi phí xây dựng | Tổng chi phí phát triển, vận hành và hỗ trợ |
+| Completed according to initial scope | Continuously solves developer needs |
+| Measures schedule and go-live date | Measures outcomes, adoption, and reliability |
+| Handed over to an operations group | Has a long-term product owner and service owner |
+| Features delivered in ad-hoc batches | Roadmap driven by research and feedback |
+| Tested prior to handover | Has SLOs, support, incident, and release processes |
+| Build cost | Total cost of development, operations, and support |
 
-Backstage cần product lifecycle: discovery, design, delivery, operation, measurement và retirement. Mỗi tính năng mới phải có người dùng mục tiêu, vấn đề cần giải quyết, owner, support model và tiêu chí thành công.
+Backstage requires a product lifecycle: discovery, design, delivery, operation, measurement, and retirement. Every new feature must have target users, a problem to solve, an owner, a support model, and success criteria.
 
-## 2. Viết product charter cho developer portal
+## 2. Writing a Product Charter for the Developer Portal
 
-Product charter mô tả lý do tồn tại và giới hạn của portal. Đây là tài liệu định hướng cho roadmap, ưu tiên và quyết định governance.
+The product charter describes why the portal exists and its boundaries. It serves as the guiding document for the roadmap, prioritization, and governance decisions.
 
-Một charter nên có:
+A charter should include:
 
-- **Vision:** developer có thể tìm service, hiểu owner, tạo project theo chuẩn và tự phục vụ công việc thường ngày.
-- **Users:** application developer, platform engineer, SRE, security, engineering manager và service owner.
-- **Problems:** thiếu catalog đáng tin, tài liệu phân tán, quy trình tạo service không đồng nhất, onboarding chậm và khó tìm đúng người hỗ trợ.
-- **Capabilities:** Software Catalog, templates, TechDocs, plugin integrations, identity và permission.
-- **Non-goals:** portal không thay thế mọi hệ thống nguồn như Git provider, CI/CD, cloud control plane hay incident management.
-- **Outcomes:** giảm thời gian tìm thông tin, tăng tỷ lệ service có owner/docs, giảm thao tác thủ công và tăng tỷ lệ quy trình tự phục vụ thành công.
-- **Constraints:** bảo mật, privacy, data residency, ngân sách, nhân lực và hệ thống hiện hữu.
-- **Decision owner:** người chịu trách nhiệm ưu tiên và chấp nhận trade-off.
+- **Vision:** developers can find services, understand ownership, create standardized projects, and self-serve routine work.
+- **Users:** application developers, platform engineers, SREs, security, engineering managers, and service owners.
+- **Problems:** lack of a trustworthy catalog, scattered documentation, inconsistent service creation processes, slow onboarding, and difficulty finding the right support contact.
+- **Capabilities:** Software Catalog, templates, TechDocs, plugin integrations, identity, and permissions.
+- **Non-goals:** the portal does not replace every system of record such as Git providers, CI/CD, cloud control planes, or incident management.
+- **Outcomes:** reduced time to find information, higher percentage of services with owners/docs, fewer manual tasks, and higher self-service workflow success rates.
+- **Constraints:** security, privacy, data residency, budget, staffing, and existing systems.
+- **Decision owner:** the person accountable for prioritization and accepting trade-offs.
 
-Ví dụ charter ngắn:
+Example brief charter:
 
 ~~~yaml
 product:
   name: Developer Portal
-  mission: "Giúp kỹ sư khám phá và vận hành phần mềm qua các quy trình tự phục vụ có kiểm soát"
+  mission: "Enable engineers to discover and operate software through governed self-service workflows"
   primary_users:
     - application-developers
     - platform-engineers
@@ -62,95 +62,95 @@ product:
   product_owner: platform-product-owner
 ~~~
 
-Đây là ví dụ charter để thảo luận, không phải schema cấu hình của Backstage.
+This is an illustrative charter for discussion, not a Backstage configuration schema.
 
-## 3. Xác định personas và developer journeys
+## 3. Defining Personas and Developer Journeys
 
-Không thiết kế portal chỉ theo góc nhìn của đội xây dựng portal. Hãy mô tả công việc mà từng persona cần hoàn thành.
+Do not design the portal solely from the perspective of the team building it. Describe the jobs that each persona needs to complete.
 
-| Persona | Nhu cầu | Journey tiêu biểu |
+| Persona | Need | Typical journey |
 |---|---|---|
-| Developer mới | Biết bắt đầu từ đâu và ai hỗ trợ | Đăng nhập → tìm template → tạo service → đọc TechDocs |
-| Service owner | Quản lý metadata và vận hành service | Catalog → cập nhật owner/docs → xem CI/CD và runtime |
-| Platform engineer | Chuẩn hóa golden path | Xây template/plugin → rollout → đo adoption |
-| SRE | Nhanh chóng hiểu service khi có sự cố | Catalog → dependency → dashboard → runbook |
-| Security engineer | Đánh giá posture và kiểm soát quyền | Tìm entity → xem owner → xem policy/evidence |
-| Engineering manager | Hiểu tình trạng danh mục và ownership | Dashboard → coverage → orphan/stale entity → action |
+| New developer | Know where to start and who provides support | Sign in → find template → create service → read TechDocs |
+| Service owner | Manage metadata and service operations | Catalog → update owner/docs → view CI/CD and runtime |
+| Platform engineer | Standardize golden paths | Build template/plugin → roll out → measure adoption |
+| SRE | Quickly understand a service during an incident | Catalog → dependencies → dashboards → runbook |
+| Security engineer | Assess posture and control access | Find entity → check owner → inspect policy/evidence |
+| Engineering manager | Understand catalog health and ownership status | Dashboard → coverage → orphan/stale entities → action |
 
-Với mỗi journey, ghi:
+For each journey, document:
 
-1. Trigger: người dùng bắt đầu khi nào?
-2. Task: họ muốn hoàn thành việc gì?
-3. Steps: cần thao tác qua những hệ thống nào?
-4. Friction: điểm nào gây chậm, khó hiểu hoặc phải nhờ người khác?
-5. Success: kết quả nào chứng minh công việc đã hoàn tất?
-6. Failure path: nếu tích hợp lỗi thì người dùng cần thông tin và hỗ trợ gì?
+1. Trigger: when does the user start?
+2. Task: what do they want to accomplish?
+3. Steps: which systems must they interact with?
+4. Friction: where do delays, confusion, or handoffs to others occur?
+5. Success: what outcome proves the work is complete?
+6. Failure path: if an integration fails, what information and support does the user need?
 
-Ví dụ journey “tạo service mới” không kết thúc khi template sinh repository. Nó chỉ hoàn tất khi repository được tạo, owner đúng, catalog entity xuất hiện, pipeline chạy, tài liệu khởi tạo có thể đọc và service owner biết bước tiếp theo.
+For example, the "create a new service" journey does not end when a template generates a repository. It is only complete when the repository is created, the owner is accurate, the catalog entity appears, the pipeline runs, starter documentation is readable, and the service owner knows the next step.
 
-## 4. Thiết lập mô hình ownership và RACI
+## 4. Establishing an Ownership Model and RACI
 
-Portal cần ownership rõ ở cả cấp sản phẩm, nền tảng và từng integration.
+The portal requires clear ownership at the product, platform, and individual integration levels.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 |---|---|
-| Platform Product Owner | Vision, roadmap, ưu tiên, outcome và stakeholder alignment |
-| Portal Service Owner | SLO, vận hành, incident, capacity và lifecycle của portal |
-| Tech Lead | Architecture, engineering standards và technical decisions |
-| Catalog Steward | Schema, metadata policy, ownership coverage và data quality |
-| Plugin Owner | Bảo trì plugin, integration, dependency và support |
-| Template/GitOps Owner | Golden paths, scaffolder actions và template lifecycle |
-| Security/Identity Owner | Authentication, authorization, secrets và security review |
-| Domain/Service Owner | Metadata, docs, dependencies và dữ liệu entity thuộc domain |
-| Support/Enablement | Hướng dẫn người dùng, triage và onboarding |
+| Platform Product Owner | Vision, roadmap, prioritization, outcomes, and stakeholder alignment |
+| Portal Service Owner | SLOs, operations, incidents, capacity, and portal lifecycle |
+| Tech Lead | Architecture, engineering standards, and technical decisions |
+| Catalog Steward | Schema, metadata policy, ownership coverage, and data quality |
+| Plugin Owner | Plugin maintenance, integrations, dependencies, and support |
+| Template/GitOps Owner | Golden paths, scaffolder actions, and template lifecycle |
+| Security/Identity Owner | Authentication, authorization, secrets, and security reviews |
+| Domain/Service Owner | Metadata, docs, dependencies, and entity data within the domain |
+| Support/Enablement | User guidance, triage, and onboarding |
 
-RACI minh họa:
+Illustrative RACI:
 
-| Hoạt động | Product Owner | Service Owner | Catalog Steward | Plugin Owner | Security |
+| Activity | Product Owner | Service Owner | Catalog Steward | Plugin Owner | Security |
 |---|---|---|---|---|---|
 | Roadmap | A/R | C | C | C | C |
-| SLO/incident | C | A/R | I | R theo plugin | C |
+| SLO/incident | C | A/R | I | R per plugin | C |
 | Catalog policy | C | C | A/R | I | C |
 | Plugin release | I | A | C | R | C |
 | Permission model | C | R | C | C | A/R |
-| Deprecation | A | R | C | R theo plugin | C |
+| Deprecation | A | R | C | R per plugin | C |
 
-A = Accountable, R = Responsible, C = Consulted, I = Informed. Một hoạt động nên có đúng một accountable owner để tránh quyết định bị bỏ ngỏ. Điều chỉnh RACI theo quy mô tổ chức nhưng không để plugin quan trọng không có người bảo trì.
+A = Accountable, R = Responsible, C = Consulted, I = Informed. Each activity should have exactly one accountable owner to prevent decisions from stalling. Adjust the RACI to match organizational scale, but never leave critical plugins without a maintainer.
 
-## 5. Phân chia platform ownership và domain ownership
+## 5. Dividing Platform Ownership and Domain Ownership
 
-Developer portal là sản phẩm dùng chung, nhưng dữ liệu và service trong Catalog thuộc nhiều domain.
+The developer portal is a shared product, whereas the data and services in the Catalog belong to multiple domains.
 
-**Platform team** chịu trách nhiệm:
+The **Platform team** is responsible for:
 
-- Backstage core, frontend/backend deployment và shared infrastructure.
-- Auth integration, permission framework và platform-wide policies.
-- Catalog schema conventions, validation và ingestion mechanisms.
-- Plugin framework, shared plugins và golden-path tooling.
-- SLO, observability, backup, upgrade và security baseline.
+- Backstage core, frontend/backend deployment, and shared infrastructure.
+- Auth integration, permission framework, and platform-wide policies.
+- Catalog schema conventions, validation, and ingestion mechanisms.
+- Plugin framework, shared plugins, and golden-path tooling.
+- SLOs, observability, backups, upgrades, and security baseline.
 
-**Domain/service team** chịu trách nhiệm:
+The **Domain/service team** is responsible for:
 
-- Entity metadata chính xác.
-- Owner, lifecycle, system/domain relationship và dependency.
-- TechDocs, runbook và link tới hệ thống vận hành.
-- Trạng thái support và contact.
-- Xác nhận thay đổi metadata hoặc deprecation của service.
+- Accurate entity metadata.
+- Owner, lifecycle, system/domain relationships, and dependencies.
+- TechDocs, runbooks, and links to operational systems.
+- Support status and contacts.
+- Confirming metadata changes or service deprecation.
 
-Không nên yêu cầu platform team tự đoán owner của hàng nghìn service. Cũng không nên để từng domain tự triển khai plugin có quyền rộng hoặc làm thay đổi platform-wide policy mà không review.
+Do not expect the platform team to guess the owners of thousands of services. Likewise, do not allow individual domains to deploy plugins with broad permissions or alter platform-wide policies without review.
 
-## 6. Quản trị Software Catalog như dữ liệu sản phẩm
+## 6. Governing the Software Catalog as Product Data
 
-Software Catalog chỉ hữu ích khi dữ liệu đủ chính xác, có owner và được cập nhật. Catalog không tự động trở thành source of truth cho mọi thuộc tính; mỗi field cần xác định hệ thống nguồn.
+The Software Catalog is only useful when its data is sufficiently accurate, owned, and kept up to date. The Catalog does not automatically become the source of truth for every attribute; each field must have an identified system of record.
 
-Ví dụ entity Component:
+Example Component entity:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý yêu cầu thanh toán
+  description: API for processing payment requests
   tags:
     - java
     - payments
@@ -163,36 +163,36 @@ spec:
   system: payments-platform
 ~~~
 
-Quy tắc governance:
+Governance rules:
 
-- Mọi Component production phải có owner hợp lệ.
-- Entity phải có namespace rõ ràng theo quy ước.
-- Lifecycle và type dùng controlled vocabulary.
-- Domain/System relationship phải phản ánh kiến trúc thực tế.
-- Annotation phải trỏ đến nguồn tích hợp hợp lệ.
-- Không đưa secret, token hoặc dữ liệu cá nhân vào metadata.
-- Entity không còn tồn tại phải được đánh dấu/decommission theo quy trình.
-- Không để Catalog trở thành nơi nhập tay lặp lại dữ liệu đã có source of truth.
+- Every production Component must have a valid owner.
+- Entities must use explicit namespaces following conventions.
+- Lifecycle and type must use a controlled vocabulary.
+- Domain/System relationships must reflect the actual architecture.
+- Annotations must point to valid integration sources.
+- Do not put secrets, tokens, or personal data into metadata.
+- Entities that no longer exist must be marked or decommissioned according to process.
+- Do not let the Catalog become a place for manually re-entering data that already has a source of truth.
 
-Catalog descriptor có thể được lưu trong repository hoặc location khác được Catalog ingest. Chọn mô hình ingestion phù hợp, có audit và khả năng sửa sai.
+Catalog descriptors can be stored in repositories or other locations ingested by the Catalog. Choose an ingestion model that fits, with auditing and the ability to remediate errors.
 
-## 7. Định nghĩa Catalog quality score và remediation
+## 7. Defining Catalog Quality Score and Remediation
 
-Đừng chỉ đếm tổng entity. Đo chất lượng theo các thuộc tính có ý nghĩa với người dùng và vận hành.
+Do not merely count total entities. Measure quality across attributes that matter to users and operations.
 
-Ví dụ chỉ số:
+Example metrics:
 
-| Dimension | Câu hỏi | Ví dụ kiểm tra |
+| Dimension | Question | Example check |
 |---|---|---|
-| Ownership | Ai chịu trách nhiệm? | Owner entity tồn tại và có nhóm hoạt động |
-| Documentation | Có hướng dẫn dùng/vận hành không? | TechDocs ref hợp lệ, trang chủ tồn tại |
-| Lifecycle | Service đang ở giai đoạn nào? | Controlled lifecycle value |
-| Relationships | Service phụ thuộc vào đâu? | System/domain/dependency được khai báo |
-| Operational links | Có thể mở công cụ liên quan không? | Dashboard, CI/CD, repository link hợp lệ |
-| Freshness | Metadata có còn đúng? | Last reviewed hoặc source update |
-| Completeness | Field bắt buộc có đủ? | Schema/policy validation |
+| Ownership | Who is accountable? | Owner entity exists and is an active group |
+| Documentation | Are usage/operations guides available? | Valid TechDocs ref, home page exists |
+| Lifecycle | What stage is the service in? | Controlled lifecycle value |
+| Relationships | What does the service depend on? | System/domain/dependencies are declared |
+| Operational links | Can related tools be opened? | Valid dashboard, CI/CD, repository links |
+| Freshness | Is metadata still accurate? | Last reviewed or source update |
+| Completeness | Are required fields populated? | Schema/policy validation |
 
-Ví dụ policy:
+Example policy:
 
 ~~~yaml
 catalog_quality:
@@ -209,23 +209,23 @@ catalog_quality:
       stale_entity: request-review
 ~~~
 
-Đây là policy minh họa; cách lưu và thực thi cần được triển khai bằng validator, catalog processor hoặc governance automation phù hợp.
+This is an illustrative policy; storage and enforcement must be implemented using an appropriate validator, catalog processor, or governance automation.
 
-Mỗi finding nên có owner, mức độ, thời hạn và cách khắc phục. Dashboard chỉ hiển thị “42% thiếu docs” mà không chỉ rõ team và action sẽ không cải thiện chất lượng.
+Each finding should have an owner, severity, due date, and remediation method. A dashboard that merely shows "42% missing docs" without identifying teams and actions will not improve quality.
 
-## 8. Quản trị nguồn dữ liệu và vòng đời entity
+## 8. Governing Data Sources and the Entity Lifecycle
 
-Với mỗi loại entity, xác định:
+For each entity type, define:
 
-- Ai tạo entity: template, repository annotation, import hay integration?
-- Hệ thống nào là source of truth cho owner, lifecycle và repository?
-- Ai được phép sửa field?
-- Khi dữ liệu xung đột thì nguồn nào thắng?
-- Khi repository bị archive hoặc team giải thể thì entity được xử lý ra sao?
-- Bao lâu cần refresh hoặc xác nhận metadata?
-- Cách audit thay đổi và khôi phục metadata sai?
+- Who creates the entity: template, repository annotation, import, or integration?
+- Which system is the source of truth for owner, lifecycle, and repository?
+- Who is allowed to modify fields?
+- When data conflicts, which source wins?
+- When a repository is archived or a team is disbanded, how is the entity handled?
+- How often must metadata be refreshed or confirmed?
+- How are changes audited and erroneous metadata restored?
 
-Quy trình vòng đời gợi ý:
+Recommended lifecycle workflow:
 
 ~~~mermaid
 stateDiagram-v2
@@ -241,444 +241,444 @@ stateDiagram-v2
     Archived --> [*]
 ~~~
 
-Backstage Catalog có các trạng thái processing/refresh riêng; sơ đồ trên là lifecycle governance của tổ chức, không phải trạng thái nội bộ mặc định của Catalog.
+Backstage Catalog has its own processing/refresh states; the diagram above represents an organizational governance lifecycle, not the Catalog's default internal states.
 
-## 9. Quản trị Software Templates và golden paths
+## 9. Governing Software Templates and Golden Paths
 
-Software Templates biến tiêu chuẩn platform thành quy trình tự phục vụ. Một template tốt cần giảm công việc lặp lại và tạo ra kết quả có thể vận hành được.
+Software Templates turn platform standards into self-service workflows. A good template reduces repetitive work and produces operable outputs.
 
-Mỗi template nên có:
+Every template should have:
 
-- Owner và nhóm hỗ trợ.
-- Persona/use case mục tiêu.
-- Input schema có validation và mô tả dễ hiểu.
-- Output repository/project rõ ràng.
-- Default security, observability, CI/CD và ownership.
-- Documentation và ví dụ.
-- Test cho action và generated output.
-- Versioning, changelog và deprecation policy.
-- Metrics về start, completion, failure và adoption.
+- An owner and support group.
+- Target personas/use cases.
+- An input schema with validation and clear descriptions.
+- A well-defined output repository/project.
+- Default security, observability, CI/CD, and ownership.
+- Documentation and examples.
+- Tests for actions and generated output.
+- Versioning, changelog, and deprecation policy.
+- Metrics on starts, completions, failures, and adoption.
 
-Golden path là đường đi được hỗ trợ tốt và có mặc định an toàn; không nên biến nó thành rào cản cho mọi use case. Cho phép ngoại lệ có lý do, owner và thời hạn review. Theo dõi ngoại lệ để cải thiện template thay vì chỉ cấm người dùng.
+A golden path is a well-supported route with safe defaults; it should not be turned into a barrier for every use case. Allow exceptions with justification, an owner, and a review deadline. Track exceptions to improve templates rather than simply blocking users.
 
-## 10. Quản trị plugin và integration lifecycle
+## 10. Governing the Plugin and Integration Lifecycle
 
-Mỗi plugin có chi phí nâng cấp, dependency, quyền truy cập và support riêng. Trước khi cài hoặc phát triển plugin, đánh giá:
+Each plugin carries its own upgrade cost, dependencies, access permissions, and support overhead. Before installing or developing a plugin, evaluate:
 
-- Vấn đề người dùng cần giải quyết.
-- Plugin có phù hợp với Backstage version đang chạy không.
-- Tình trạng bảo trì, release cadence và dependency.
-- Quyền đọc/ghi và external credential cần thiết.
-- Data flow, telemetry và dữ liệu được lưu.
-- Hiệu năng, rate limit và failure behavior.
-- Owner, support, upgrade và exit plan.
+- The user problem to be solved.
+- Whether the plugin is compatible with the running Backstage version.
+- Maintenance status, release cadence, and dependencies.
+- Required read/write permissions and external credentials.
+- Data flow, telemetry, and stored data.
+- Performance, rate limits, and failure behavior.
+- Owner, support, upgrade, and exit plan.
 
 Lifecycle:
 
-1. Proposal: có problem statement và user evidence.
-2. Review: architecture, security, privacy và support review.
-3. Pilot: triển khai cho nhóm nhỏ.
-4. Production: có owner, SLO/alert và runbook.
-5. Maintenance: theo dõi compatibility, vulnerability và adoption.
-6. Deprecation: thông báo, migration path và deadline.
-7. Retirement: thu hồi credential, route, dependency và dữ liệu theo policy.
+1. Proposal: includes a problem statement and user evidence.
+2. Review: architecture, security, privacy, and support review.
+3. Pilot: rolled out to a small group.
+4. Production: has an owner, SLO/alerts, and runbook.
+5. Maintenance: monitors compatibility, vulnerabilities, and adoption.
+6. Deprecation: announcement, migration path, and deadline.
+7. Retirement: revokes credentials, routes, dependencies, and data per policy.
 
-Plugin không còn maintainer hoặc phụ thuộc không được cập nhật là rủi ro vận hành, kể cả khi giao diện vẫn đang chạy.
+An unmaintained plugin or outdated dependency is an operational risk, even if the UI appears to be working.
 
-## 11. Chính sách phát triển plugin nội bộ
+## 11. Internal Plugin Development Policy
 
-Plugin nội bộ cần tuân thủ các chuẩn chung:
+Internal plugins must adhere to shared standards:
 
-- Tách frontend và backend theo kiến trúc Backstage phù hợp phiên bản.
-- Không đặt secret hoặc credential trong frontend bundle.
-- Backend route phải xác thực và enforce authorization.
-- Dùng service-to-service credentials đúng target plugin.
-- Timeout, retry và circuit breaker cho external API.
-- Rate limit và cache theo semantics của dữ liệu.
-- Log có correlation ID nhưng không chứa token/PII không cần thiết.
-- Health/readiness và metrics để quan sát dependency.
-- Unit/integration tests và contract tests.
-- Dependency scanning và release notes.
-- Có fallback hoặc thông báo rõ khi provider unavailable.
+- Separate frontend and backend according to the version-appropriate Backstage architecture.
+- Never place secrets or credentials in the frontend bundle.
+- Backend routes must authenticate requests and enforce authorization.
+- Use service-to-service credentials scoped to the target plugin.
+- Configure timeouts, retries, and circuit breakers for external APIs.
+- Apply rate limiting and caching consistent with data semantics.
+- Include correlation IDs in logs without unnecessary tokens or PII.
+- Expose health/readiness endpoints and metrics to observe dependencies.
+- Maintain unit/integration tests and contract tests.
+- Perform dependency scanning and publish release notes.
+- Provide graceful fallbacks or clear messages when a provider is unavailable.
 
-Plugin không được coi là “nội bộ nên tin cậy”. Một plugin có quyền gọi cloud hoặc repository có thể trở thành đường truy cập nhạy cảm. Quyền phải được giới hạn theo service identity và resource.
+Never treat a plugin as "trusted because it is internal." A plugin with access to cloud or repository APIs can become a sensitive access vector. Permissions must be scoped by service identity and resource.
 
-## 12. Quản trị TechDocs và tài liệu vận hành
+## 12. Governing TechDocs and Operational Documentation
 
-TechDocs là một phần của developer experience nhưng chất lượng tài liệu thuộc trách nhiệm domain/service owner.
+TechDocs is part of the developer experience, while documentation quality belongs to the domain/service owner.
 
-Đặt tiêu chuẩn tối thiểu:
+Establish minimum standards:
 
-- Trang overview giải thích mục đích và phạm vi service.
-- Architecture mô tả thành phần và dependency quan trọng.
-- Local development hoặc build instructions.
+- Overview page explaining the service's purpose and scope.
+- Architecture describing key components and dependencies.
+- Local development or build instructions.
 - Deployment/release procedure.
-- Runbook cho các lỗi phổ biến.
-- Ownership và contact escalation.
-- Link tới dashboard, repository và CI/CD.
-- Review date hoặc cơ chế xác nhận freshness.
+- Runbooks for common failures.
+- Ownership and escalation contacts.
+- Links to dashboards, repositories, and CI/CD.
+- Review date or freshness confirmation mechanism.
 
-Platform team quản trị build/publish pipeline, shared storage và plugin. Domain team chịu trách nhiệm nội dung và tính đúng. Tài liệu chứa thông tin nội bộ cần được phân loại, kiểm soát quyền và không được public chỉ để tiện truy cập.
+The platform team governs the build/publish pipeline, shared storage, and plugin. The domain team is accountable for content and accuracy. Documentation containing internal information must be classified, access-controlled, and not made public merely for convenience.
 
-## 13. Identity, access và permission governance
+## 13. Identity, Access, and Permission Governance
 
-Portal tập trung nhiều capability nên permission model phải nhất quán.
+Because the portal centralizes many capabilities, the permission model must be consistent.
 
-Cần định nghĩa:
+Define:
 
-- Sign-in provider và resolver.
-- Mapping user/group identity với entity reference trong Catalog.
-- Vai trò platform admin, plugin maintainer, service owner và developer.
-- Quyền xem entity, sửa metadata, chạy template và gọi action.
-- Service identity giữa plugin/backend.
-- Quyền external provider như GitHub App, cloud role hoặc Kubernetes ServiceAccount.
-- Quy trình cấp quyền tạm, review và thu hồi.
+- Sign-in providers and resolvers.
+- Mapping user/group identities to entity references in the Catalog.
+- Roles for platform admin, plugin maintainer, service owner, and developer.
+- Permissions to view entities, edit metadata, run templates, and invoke actions.
+- Service identity between plugins and backends.
+- External provider permissions such as GitHub Apps, cloud roles, or Kubernetes ServiceAccounts.
+- Processes for temporary access grants, reviews, and revocation.
 
-Nguyên tắc:
+Principles:
 
-- Least privilege theo action và resource.
-- Không dùng shared admin token cho nhiều plugin.
-- Backend enforce quyền; ẩn nút ở frontend không đủ.
-- Ownership metadata chỉ được dùng cho authorization khi policy được cấu hình rõ.
-- Audit quyền và thay đổi permission.
-- Có break-glass access với thời hạn và audit.
-- Kiểm thử positive và negative cases.
+- Least privilege by action and resource.
+- Never use a shared admin token across multiple plugins.
+- Enforce permissions in the backend; hiding buttons in the frontend is insufficient.
+- Use ownership metadata for authorization only when policies are explicitly configured.
+- Audit permissions and permission changes.
+- Provide break-glass access with time bounds and auditing.
+- Test both positive and negative cases.
 
-Khi một integration trả 401/403, xác định đúng identity và trust boundary trước khi cấp quyền mới.
+When an integration returns 401/403, identify the exact identity and trust boundary before granting new permissions.
 
-## 14. Security và privacy review cho capability mới
+## 14. Security and Privacy Review for New Capabilities
 
-Mỗi template/plugin/integration mới cần threat review tương xứng với mức quyền và dữ liệu.
+Every new template, plugin, or integration requires a threat review proportional to its permissions and data access.
 
 Checklist:
 
-- Dữ liệu nào được đọc, ghi, truyền và lưu?
-- Có dữ liệu cá nhân, secret hoặc thông tin production không?
-- External provider nhận dữ liệu nào?
-- Token được cấp cho ai và có scope gì?
-- Credential được lưu và rotate ở đâu?
-- Network egress có giới hạn không?
-- Log/trace có thể lộ thông tin gì?
-- Có audit và incident contact không?
-- Có cách disable/revoke capability nhanh không?
-- Retention/deletion có rõ không?
+- What data is read, written, transmitted, and stored?
+- Does it involve personal data, secrets, or production information?
+- What data do external providers receive?
+- Who are tokens issued to, and with what scopes?
+- Where are credentials stored and rotated?
+- Is network egress restricted?
+- What information could logs/traces expose?
+- Are auditing and an incident contact in place?
+- Is there a way to quickly disable/revoke the capability?
+- Are retention and deletion policies clear?
 
-Tách môi trường development/staging/production. Không để template test có quyền deploy production mặc định. Không cho plugin truy cập toàn bộ repository hoặc cloud account nếu chỉ cần một phần nhỏ.
+Separate development, staging, and production environments. Do not allow test templates to deploy to production by default. Do not grant a plugin access to all repositories or cloud accounts when only a narrow subset is needed.
 
-## 15. SLO và service health cho portal
+## 15. SLOs and Service Health for the Portal
 
-Developer portal là dịch vụ nội bộ nhưng vẫn cần reliability objective. SLO nên phản ánh trải nghiệm thực tế chứ không chỉ process health.
+The developer portal is an internal service, yet it still needs reliability objectives. SLOs should reflect actual user experience rather than mere process health.
 
-Ví dụ SLI:
+Example SLIs:
 
-| SLI | Cách đo | Ví dụ mục tiêu minh họa |
+| SLI | Measurement | Illustrative target |
 |---|---|---|
-| Portal availability | Request thành công cho trang/API quan trọng | 99.9% theo tháng |
-| Catalog freshness | Thay đổi source được phản ánh trong giới hạn thời gian | 95% trong 10 phút |
-| TechDocs availability | Entity docs mở và asset tải thành công | 99.5% |
-| Template completion | Task hợp lệ hoàn tất không lỗi platform | 98% |
-| Search latency | p95 thời gian tìm kiếm | Dưới 1 giây |
-| Integration health | Tỷ lệ request provider thành công | Theo SLO riêng của provider |
+| Portal availability | Successful requests for critical pages/APIs | 99.9% monthly |
+| Catalog freshness | Source changes reflected within time bound | 95% within 10 minutes |
+| TechDocs availability | Entity docs open and assets load successfully | 99.5% |
+| Template completion | Valid tasks complete without platform errors | 98% |
+| Search latency | p95 search response time | Under 1 second |
+| Integration health | Success rate of provider requests | Per provider's own SLO |
 
-Các mục tiêu chỉ là ví dụ; cần lấy baseline và thống nhất với người dùng nội bộ. Định nghĩa numerator/denominator, window, exclusion và cách xử lý maintenance. Không cộng tất cả plugin vào một SLO nếu chúng có mức độ quan trọng khác nhau.
+Targets are illustrative only; establish a baseline and align with internal users. Define the numerator/denominator, window, exclusions, and maintenance handling. Do not bundle all plugins into a single SLO if they have different criticality levels.
 
-## 16. Observability và service ownership
+## 16. Observability and Service Ownership
 
-Dashboard vận hành nên cho biết:
+Operational dashboards should show:
 
-- Frontend/backend request rate, latency và error.
-- Catalog ingestion/refresh failures và entity processing errors.
+- Frontend/backend request rates, latency, and errors.
+- Catalog ingestion/refresh failures and entity processing errors.
 - TechDocs build/publish/read errors.
-- Scaffolder task success/failure/duration.
-- Plugin dependency latency, timeout và rate limit.
+- Scaffolder task successes/failures/duration.
+- Plugin dependency latency, timeouts, and rate limits.
 - Database/cache/queue health.
-- Authentication/permission denial và token refresh failures.
-- Pod availability, restart, CPU/memory và capacity.
-- Build version, configuration revision và deployment event.
+- Authentication/permission denials and token refresh failures.
+- Pod availability, restarts, CPU/memory, and capacity.
+- Build version, configuration revision, and deployment events.
 
-Mỗi dashboard và alert cần owner, runbook và severity. Alert không có người nhận hoặc không có hành động cụ thể chỉ tạo noise.
+Every dashboard and alert needs an owner, a runbook, and a severity level. Alerts without an assignee or an actionable step merely create noise.
 
-Tách lỗi platform khỏi lỗi external provider. Ví dụ GitHub API 429 không nhất thiết là portal outage toàn phần; portal nên degrade rõ ràng và cho người dùng biết chức năng nào bị ảnh hưởng.
+Separate platform failures from external provider failures. For example, a GitHub API 429 is not necessarily a full portal outage; the portal should degrade gracefully and inform users which functionality is affected.
 
-## 17. Support model và developer enablement
+## 17. Support Model and Developer Enablement
 
-Xác định kênh hỗ trợ và phân tuyến:
+Define support channels and routing:
 
-| Loại yêu cầu | Owner đầu tiên | Hướng xử lý |
+| Request type | First owner | Resolution path |
 |---|---|---|
-| Không tìm thấy service | Catalog steward/domain owner | Kiểm tra entity ingestion và metadata |
-| Sai owner hoặc dependency | Domain/service owner | Sửa source metadata |
-| Template tạo repository lỗi | Template/plugin owner | Kiểm tra action, credential và provider |
-| TechDocs không cập nhật | Docs pipeline owner | Kiểm tra source, generate, publish và cache |
-| Portal không truy cập được | Portal service owner | Incident triage |
-| Permission denied | Identity/security owner và plugin owner | Truy vết identity/policy |
-| Plugin external unavailable | Plugin owner | Kiểm tra provider, retry và degraded mode |
+| Service not found | Catalog steward/domain owner | Check entity ingestion and metadata |
+| Incorrect owner or dependency | Domain/service owner | Fix source metadata |
+| Template repo creation fails | Template/plugin owner | Check actions, credentials, and provider |
+| TechDocs not updating | Docs pipeline owner | Check source, generation, publishing, and cache |
+| Portal unreachable | Portal service owner | Incident triage |
+| Permission denied | Identity/security owner and plugin owner | Trace identity/policy |
+| External plugin unavailable | Plugin owner | Check provider, retries, and degraded mode |
 
-Enablement không chỉ là tài liệu hướng dẫn. Có thể tổ chức office hours, onboarding session, short video, template walkthrough và developer champion network. Thu thập câu hỏi lặp lại để cải thiện portal hoặc golden path.
+Enablement goes beyond written guides. Host office hours, onboarding sessions, short videos, template walkthroughs, and a developer champion network. Collect recurring questions to improve the portal or golden paths.
 
-## 18. Incident management và degraded mode
+## 18. Incident Management and Degraded Mode
 
-Portal có thể gặp sự cố do Backstage backend, database, identity provider, Catalog processor, object storage hoặc external API.
+The portal can experience incidents caused by the Backstage backend, database, identity provider, Catalog processor, object storage, or external APIs.
 
-Runbook incident cần:
+Incident runbooks need:
 
-- Service owner và escalation path.
-- Severity và user impact.
-- Dashboard, logs, traces và dependency map.
-- Cách tắt hoặc degrade plugin không thiết yếu.
-- Cách bảo vệ dữ liệu Catalog khi backend gặp lỗi.
-- Backup/restore và recovery procedure.
-- Communication channel và status update.
-- Post-incident review và action owner.
+- Service owner and escalation path.
+- Severity and user impact.
+- Dashboards, logs, traces, and dependency maps.
+- How to disable or degrade non-essential plugins.
+- How to protect Catalog data during backend failures.
+- Backup/restore and recovery procedures.
+- Communication channels and status updates.
+- Post-incident reviews and action owners.
 
-Không phải mọi plugin đều có cùng criticality. Nếu integration CI/CD lỗi, Catalog và TechDocs có thể vẫn hoạt động. Thiết kế graceful degradation để một provider outage không làm portal mất toàn bộ chức năng.
+Not all plugins share the same criticality. If a CI/CD integration fails, the Catalog and TechDocs can continue operating. Design for graceful degradation so a single provider outage does not render the entire portal unusable.
 
-## 19. Change, release và upgrade governance
+## 19. Change, Release, and Upgrade Governance
 
-Backstage core, frontend/backend plugins và dependency cần được nâng cấp có kiểm soát.
+Backstage core, frontend/backend plugins, and dependencies require controlled upgrades.
 
-Quy trình release:
+Release process:
 
-1. Theo dõi release notes và breaking changes.
-2. Kiểm tra compatibility của package và plugin.
-3. Cập nhật dependency qua pull request.
-4. Chạy unit, integration, permission và smoke tests.
-5. Build image/artifact bất biến.
-6. Deploy staging và kiểm thử journey quan trọng.
-7. Canary hoặc rollout theo environment nếu phù hợp.
-8. Theo dõi SLO và integration health.
-9. Rollback hoặc roll-forward theo data/config compatibility.
-10. Ghi release notes và cập nhật runbook.
+1. Monitor release notes and breaking changes.
+2. Verify package and plugin compatibility.
+3. Update dependencies via pull requests.
+4. Run unit, integration, permission, and smoke tests.
+5. Build immutable images/artifacts.
+6. Deploy to staging and test critical journeys.
+7. Perform canary or environment-based rollouts where appropriate.
+8. Monitor SLOs and integration health.
+9. Roll back or roll forward based on data/config compatibility.
+10. Write release notes and update runbooks.
 
-Đặc biệt kiểm tra migration của database và backend plugin khi nâng cấp. Rollback application không tự hoàn tác migration. Lưu ý version của Backstage packages cần được quản lý đồng bộ theo release line và compatibility đã xác minh.
+Pay special attention to database and backend plugin migrations during upgrades. Rolling back the application does not automatically revert migrations. Ensure Backstage package versions are managed consistently according to verified release lines and compatibility.
 
-## 20. Roadmap và ưu tiên theo outcome
+## 20. Outcome-Based Roadmap and Prioritization
 
-Dùng roadmap theo kết quả thay vì danh sách plugin muốn cài.
+Use an outcome-driven roadmap rather than a wishlist of plugins to install.
 
-Ví dụ:
+Example:
 
-| Giai đoạn | Outcome | Hạng mục |
+| Phase | Outcome | Items |
 |---|---|---|
-| Foundation | Developer tìm được service và owner | Catalog ingestion, identity, ownership policy |
-| Self-service | Tạo service theo chuẩn | Software Templates, Git provider, CI baseline |
-| Documentation | Tài liệu dễ tìm và đáng tin | TechDocs, docs-as-code, freshness |
-| Operations | Hiểu service và tình trạng vận hành | Kubernetes/CI/CD/observability integrations |
-| Governance | Chất lượng và quyền được kiểm soát | Catalog score, permission audit, lifecycle |
-| Optimization | Giảm friction và chi phí | Search improvements, automation, usage analysis |
+| Foundation | Developers can find services and owners | Catalog ingestion, identity, ownership policy |
+| Self-service | Create standardized services | Software Templates, Git provider, CI baseline |
+| Documentation | Documentation is easy to find and trustworthy | TechDocs, docs-as-code, freshness |
+| Operations | Understand services and operational status | Kubernetes/CI/CD/observability integrations |
+| Governance | Quality and permissions are controlled | Catalog score, permission audit, lifecycle |
+| Optimization | Reduce friction and cost | Search improvements, automation, usage analysis |
 
-Ưu tiên dựa trên user pain, mức ảnh hưởng, số người hưởng lợi, effort, risk và dependency. Một tính năng có nhiều lượt xem nhưng không cải thiện journey có thể không nên đứng đầu roadmap.
+Prioritize based on user pain, impact, number of beneficiaries, effort, risk, and dependencies. A feature with high page views that does not improve a journey may not belong at the top of the roadmap.
 
-## 21. Đo adoption và giá trị thực tế
+## 21. Measuring Adoption and Real Value
 
-Phân biệt vanity metrics với outcome metrics.
+Distinguish vanity metrics from outcome metrics.
 
-| Vanity metric | Outcome metric tốt hơn |
+| Vanity metric | Better outcome metric |
 |---|---|
-| Tổng số người đăng nhập | Tỷ lệ persona mục tiêu hoàn thành journey |
-| Số plugin được cài | Tỷ lệ tác vụ quan trọng dùng integration thành công |
-| Tổng số template | Tỷ lệ service mới được tạo theo golden path |
-| Số trang TechDocs | Tỷ lệ service có tài liệu hữu ích và còn fresh |
-| Tổng số entity | Tỷ lệ entity có owner và metadata chính xác |
-| Page views | Thời gian hoàn thành task và số lần cần hỗ trợ |
-| Số lần mở portal | Tỷ lệ self-service completion và giảm thao tác thủ công |
+| Total logins | Percentage of target personas completing journeys |
+| Number of installed plugins | Success rate of critical tasks using integrations |
+| Total templates | Percentage of new services created via golden paths |
+| Number of TechDocs pages | Percentage of services with useful and fresh docs |
+| Total entities | Percentage of entities with accurate owners and metadata |
+| Page views | Task completion time and support request rate |
+| Portal visits | Self-service completion rate and reduction in manual work |
 
-Một bộ metrics nên gồm:
+A metric suite should include:
 
-- Activation: người dùng mới hoàn thành journey đầu tiên.
-- Adoption: team/service sử dụng capability mục tiêu.
-- Completion: task bắt đầu và hoàn tất.
-- Time-to-value: thời gian từ yêu cầu đến kết quả.
+- Activation: new users completing their first journey.
+- Adoption: teams/services using target capabilities.
+- Completion: tasks started and completed.
+- Time-to-value: time from request to outcome.
 - Quality: owner/docs/freshness coverage.
-- Reliability: SLO và error budget.
-- Support: ticket volume, repeat issue và time-to-resolution.
-- Safety: policy violation, permission denial bất thường và secret finding.
-- Cost: chi phí hạ tầng, provider API và vận hành.
+- Reliability: SLOs and error budgets.
+- Support: ticket volume, repeat issues, and time-to-resolution.
+- Safety: policy violations, anomalous permission denials, and secret findings.
+- Cost: infrastructure, provider API, and operational costs.
 
-Phân đoạn theo persona/domain/team nhưng tránh thu thập dữ liệu cá nhân không cần thiết hoặc dùng analytics để giám sát cá nhân. Dữ liệu đo lường nên phục vụ cải thiện sản phẩm và được quản trị theo privacy policy.
+Segment by persona/domain/team, while avoiding unnecessary personal data collection or using analytics for individual surveillance. Measurement data should serve product improvement and be governed by privacy policies.
 
-## 22. Feedback loop và product operating cadence
+## 22. Feedback Loops and Product Operating Cadence
 
-Một operating cadence gợi ý:
+Recommended operating cadence:
 
-| Nhịp | Hoạt động | Kết quả |
+| Cadence | Activity | Output |
 |---|---|---|
-| Hàng tuần | Triage support, incidents, integration health | Top issues và owner |
-| Hai tuần | Review roadmap và delivery | Ưu tiên sprint/iteration |
-| Hàng tháng | Catalog quality và adoption review | Remediation plan |
-| Hàng tháng | SLO/error budget và cost review | Reliability/capacity actions |
-| Hàng quý | Developer research và stakeholder review | Outcome và roadmap update |
-| Hàng quý | Plugin/security/deprecation review | Risk register và lifecycle decisions |
+| Weekly | Triage support, incidents, integration health | Top issues and owners |
+| Bi-weekly | Review roadmap and delivery | Sprint/iteration priorities |
+| Monthly | Catalog quality and adoption review | Remediation plan |
+| Monthly | SLO/error budget and cost review | Reliability/capacity actions |
+| Quarterly | Developer research and stakeholder review | Outcomes and roadmap updates |
+| Quarterly | Plugin/security/deprecation review | Risk register and lifecycle decisions |
 
-Feedback cần được chuyển thành decision log: vấn đề, bằng chứng, lựa chọn, người quyết định, ngày xem lại và kết quả. Không để backlog feedback chỉ là danh sách ý kiến không có owner.
+Feedback should be turned into a decision log: problem, evidence, options, decision maker, review date, and outcome. Do not let the feedback backlog become an unowned list of opinions.
 
-## 23. Deprecation và retirement policy
+## 23. Deprecation and Retirement Policy
 
-Portal sẽ có plugin, template, integration và field không còn phù hợp. Cần có quy trình kết thúc rõ ràng.
+The portal will accumulate plugins, templates, integrations, and fields that are no longer suitable. A clear end-of-life process is required.
 
-Trước khi deprecate:
+Before deprecating:
 
-- Xác định người dùng và dependency đang sử dụng.
-- Nêu lý do và tác động.
-- Chọn replacement hoặc migration path.
-- Thông báo trước theo thời hạn đã thống nhất.
-- Có hướng dẫn chuyển đổi và owner hỗ trợ.
-- Đo migration progress.
-- Chặn tạo mới trên capability cũ khi phù hợp.
-- Thu hồi credential, permission và external resource sau khi ngừng.
-- Lưu audit và xử lý dữ liệu theo retention policy.
+- Identify active users and dependencies.
+- State the rationale and impact.
+- Select a replacement or migration path.
+- Announce ahead of time according to agreed notice periods.
+- Provide migration guides and support owners.
+- Track migration progress.
+- Block new creation on the legacy capability where appropriate.
+- Revoke credentials, permissions, and external resources after shutdown.
+- Retain audit records and handle data per retention policy.
 
-Không xóa plugin hoặc template đang được dùng chỉ vì ít người truy cập trong một tháng. Kiểm tra criticality, seasonality và dependency trước quyết định.
+Do not delete an actively used plugin or template simply because it saw low traffic in a single month. Check criticality, seasonality, and dependencies before deciding.
 
-## 24. Quản lý chi phí và năng lực vận hành
+## 24. Managing Cost and Operational Capacity
 
-Portal có chi phí trực tiếp và gián tiếp:
+The portal incurs direct and indirect costs:
 
-- Compute cho frontend/backend và database.
-- Storage cho TechDocs và artifact.
-- Network, load balancer và observability ingestion.
-- External provider API quota.
-- Chi phí bảo trì plugin và nâng cấp dependency.
-- Support, onboarding và incident response.
-- Chi phí cơ hội của platform engineering.
+- Compute for frontend/backend and databases.
+- Storage for TechDocs and artifacts.
+- Networking, load balancers, and observability ingestion.
+- External provider API quotas.
+- Plugin maintenance and dependency upgrade costs.
+- Support, onboarding, and incident response.
+- Platform engineering opportunity cost.
 
-Theo dõi cost per active team, cost per successful self-service task hoặc chi phí vận hành theo capability nếu dữ liệu đủ tin cậy. Không tối ưu chi phí bằng cách giảm reliability dưới mức developer cần hoặc cắt support của integration quan trọng.
+Track cost per active team, cost per successful self-service task, or operating cost per capability if data is reliable. Do not optimize cost by degrading reliability below developer needs or cutting support for critical integrations.
 
-Capacity planning phải tính tăng trưởng entity, số request, số plugin, TechDocs volume, Scaffolder task concurrency và số team onboard.
+Capacity planning must account for entity growth, request volume, plugin count, TechDocs volume, Scaffolder task concurrency, and team onboarding pace.
 
-## 25. Governance review: mẫu scorecard hàng tháng
+## 25. Governance Review: Monthly Scorecard Template
 
-Scorecard tổng hợp giúp product owner và service owner ra quyết định.
+An aggregated scorecard helps the product owner and service owner make decisions.
 
-| Dimension | Câu hỏi review | Bằng chứng |
+| Dimension | Review question | Evidence |
 |---|---|---|
-| User outcomes | Journey nào cải thiện hoặc xấu đi? | Task completion, time-to-value, feedback |
-| Catalog | Owner/docs/freshness có đạt target? | Quality report và remediation |
-| Self-service | Template có tạo kết quả dùng được? | Completion/failure và generated repo checks |
-| TechDocs | Tài liệu có fresh và truy cập được? | Publish freshness và read error |
-| Reliability | SLO/error budget có đạt? | SLI dashboard và incident |
-| Security | Permission và credential có đúng scope? | Access audit, security review |
-| Plugins | Plugin nào thiếu owner hoặc sắp hết hỗ trợ? | Plugin inventory/lifecycle |
-| Cost | Chi phí tăng ở đâu? | Infrastructure/provider/support cost |
-| Roadmap | Outcome tiếp theo cần ưu tiên? | Research, decision log, dependency |
+| User outcomes | Which journeys improved or regressed? | Task completion, time-to-value, feedback |
+| Catalog | Are owner/docs/freshness meeting targets? | Quality report and remediation |
+| Self-service | Do templates produce usable outputs? | Completion/failures and generated repo checks |
+| TechDocs | Is documentation fresh and accessible? | Publish freshness and read errors |
+| Reliability | Are SLOs/error budgets met? | SLI dashboards and incidents |
+| Security | Are permissions and credentials properly scoped? | Access audits, security reviews |
+| Plugins | Which plugins lack an owner or are nearing EOL? | Plugin inventory/lifecycle |
+| Cost | Where are costs increasing? | Infrastructure/provider/support costs |
+| Roadmap | Which outcome should be prioritized next? | Research, decision log, dependencies |
 
-Mỗi finding phải có action, owner, due date và cách xác minh. Scorecard không phải báo cáo để trình bày số liệu; nó phải tạo ra quyết định và cải tiến.
+Every finding must have an action, owner, due date, and verification method. A scorecard is not a report merely to present numbers; it must drive decisions and improvements.
 
-## 26. Runbook vận hành developer portal như sản phẩm
+## 26. Runbook for Operating the Developer Portal as a Product
 
-**Bước 1 – Xác định sản phẩm**
+**Step 1 – Define the product**
 
-- Xác nhận charter, personas và journeys.
-- Ghi outcome và non-goals.
-- Chỉ định product owner và service owner.
+- Confirm the charter, personas, and journeys.
+- Document outcomes and non-goals.
+- Assign a product owner and service owner.
 
-**Bước 2 – Thiết lập governance**
+**Step 2 – Establish governance**
 
-- Phân chia platform/domain ownership.
-- Ban hành metadata và Catalog quality policy.
-- Định nghĩa plugin/template lifecycle.
-- Thiết lập permission và security review.
+- Divide platform and domain ownership.
+- Publish metadata and Catalog quality policies.
+- Define plugin/template lifecycles.
+- Establish permission and security reviews.
 
-**Bước 3 – Vận hành dịch vụ**
+**Step 3 – Operate the service**
 
-- Thiết lập SLO, dashboards và alerts.
-- Tạo support channel và escalation.
-- Chuẩn bị incident/degraded-mode runbook.
-- Quản lý release/upgrade và backup.
+- Set up SLOs, dashboards, and alerts.
+- Create support channels and escalation paths.
+- Prepare incident/degraded-mode runbooks.
+- Manage releases/upgrades and backups.
 
-**Bước 4 – Đo kết quả**
+**Step 4 – Measure outcomes**
 
-- Thu thập journey completion và time-to-value.
-- Đo Catalog quality và TechDocs freshness.
-- Theo dõi plugin health và support burden.
-- Đánh giá cost và capacity.
+- Collect journey completion and time-to-value metrics.
+- Measure Catalog quality and TechDocs freshness.
+- Monitor plugin health and support burden.
+- Evaluate cost and capacity.
 
-**Bước 5 – Cải tiến**
+**Step 5 – Improve**
 
-- Review feedback và incident.
-- Chọn vấn đề có tác động lớn.
-- Cập nhật roadmap và decision log.
-- Deprecate capability không còn giá trị.
-- Kiểm tra lại outcome sau thay đổi.
+- Review feedback and incidents.
+- Select high-impact problems.
+- Update the roadmap and decision log.
+- Deprecate capabilities that no longer deliver value.
+- Re-verify outcomes after changes.
 
-## 27. Bài thực hành: lập operating model cho một Backstage portal
+## 27. Lab Exercise: Building an Operating Model for a Backstage Portal
 
-Thực hiện với một portal lab hoặc một phạm vi platform giả lập.
+Carry this out against a lab portal or a simulated platform scope.
 
-### Phần A – Product charter
+### Part A – Product charter
 
-1. Chọn ba persona chính.
-2. Mô tả ba developer journey quan trọng.
-3. Viết vision, problem statement, outcome và non-goals.
-4. Chỉ định product owner và service owner.
-5. Chọn ba outcome metric có baseline và target.
+1. Select three primary personas.
+2. Describe three critical developer journeys.
+3. Write the vision, problem statement, outcomes, and non-goals.
+4. Assign a product owner and service owner.
+5. Choose three outcome metrics with baselines and targets.
 
-### Phần B – Ownership và Catalog governance
+### Part B – Ownership and Catalog governance
 
-1. Chọn một domain và năm Component mẫu.
-2. Xác định source of truth cho owner, lifecycle, system và TechDocs.
-3. Tạo metadata policy cho production component.
-4. Phân loại entity thiếu owner, docs hoặc dependency.
-5. Giao remediation owner và due date.
-6. Định nghĩa vòng đời Active → Review → Deprecated → Archived.
+1. Choose one domain and five sample Components.
+2. Identify the source of truth for owner, lifecycle, system, and TechDocs.
+3. Create a metadata policy for production components.
+4. Classify entities missing an owner, docs, or dependencies.
+5. Assign remediation owners and due dates.
+6. Define the Active → Review → Deprecated → Archived lifecycle.
 
-### Phần C – Plugin và template lifecycle
+### Part C – Plugin and template lifecycle
 
-1. Chọn một Software Template và hai plugin.
-2. Ghi user problem và owner.
-3. Đánh giá dependency, permission, data flow và support cost.
-4. Xây lifecycle proposal → pilot → production → deprecation.
-5. Định nghĩa success metric và rollback/disable plan.
+1. Choose one Software Template and two plugins.
+2. Document the user problem and owner.
+3. Assess dependencies, permissions, data flow, and support cost.
+4. Build the proposal → pilot → production → deprecation lifecycle.
+5. Define success metrics and a rollback/disable plan.
 
-### Phần D – SLO và support
+### Part D – SLOs and support
 
-1. Chọn ba SLI cho portal.
-2. Đặt target SLO phù hợp với baseline giả lập.
-3. Tạo dashboard cho Catalog, TechDocs và Scaffolder.
-4. Viết support routing cho bốn loại sự cố.
-5. Tạo một incident scenario và cách degrade plugin.
+1. Choose three SLIs for the portal.
+2. Set SLO targets aligned with a simulated baseline.
+3. Create dashboards for Catalog, TechDocs, and Scaffolder.
+4. Write support routing for four incident types.
+5. Create an incident scenario and a plugin degradation approach.
 
-### Phần E – Adoption và roadmap
+### Part E – Adoption and roadmap
 
-1. Xây scorecard gồm adoption, quality, reliability, security và cost.
-2. Chọn một vanity metric và thay bằng outcome metric.
-3. Lập roadmap ba giai đoạn.
-4. Tổ chức monthly operating review giả lập.
-5. Ghi decision log và action owner.
+1. Build a scorecard covering adoption, quality, reliability, security, and cost.
+2. Select one vanity metric and replace it with an outcome metric.
+3. Create a three-phase roadmap.
+4. Conduct a simulated monthly operating review.
+5. Record a decision log and action owners.
 
-### Phiếu ghi nhận
+### Record Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Required output |
 |---|---|
 | Product charter | Vision, personas, problems, outcomes, non-goals |
-| Ownership | Product/service/platform/domain owners và RACI |
+| Ownership | Product/service/platform/domain owners and RACI |
 | Catalog | Source of truth, quality policy, remediation |
-| Templates/plugins | Owner, lifecycle, permission, support |
+| Templates/plugins | Owner, lifecycle, permissions, support |
 | TechDocs | Content owner, pipeline owner, freshness |
-| Security | Identity, permission, secret, data flow |
-| SLO | SLI, target, window, error budget |
-| Support | Channel, triage, escalation, incident |
+| Security | Identity, permissions, secrets, data flow |
+| SLO | SLIs, targets, window, error budget |
+| Support | Channels, triage, escalation, incidents |
 | Adoption | Activation, completion, time-to-value |
-| Roadmap | Outcome, priority, dependency, owner |
-| Review | Scorecard, decisions và due dates |
+| Roadmap | Outcomes, priorities, dependencies, owners |
+| Review | Scorecard, decisions, and due dates |
 
-## 28. Tiêu chí hoàn thành
+## 28. Completion Criteria
 
-Người học hoàn thành bài khi chứng minh được:
+Learners complete this lesson when they demonstrate that they can:
 
-- Giải thích được vì sao developer portal cần được vận hành như sản phẩm nội bộ.
-- Có product charter với user, problem, outcome và non-goals.
-- Mô tả developer personas và journeys có tiêu chí hoàn thành.
-- Phân công product, service, platform, domain và plugin ownership.
-- Có RACI với accountable owner rõ ràng.
-- Có Catalog metadata policy, source of truth và remediation workflow.
-- Quản lý lifecycle cho Software Templates, plugin và TechDocs.
-- Có permission/security review cho capability mới.
-- Có SLO, observability, support và incident process.
-- Đo adoption bằng task completion, time-to-value và outcome metrics.
-- Có roadmap và operating cadence dựa trên evidence.
-- Có quy trình deprecation, migration và credential retirement.
-- Có scorecard với action owner và cách xác minh kết quả.
-- Hoàn thành lab operating model và trình bày được trade-off.
+- Explain why a developer portal must be operated as an internal product.
+- Produce a product charter with users, problems, outcomes, and non-goals.
+- Describe developer personas and journeys with completion criteria.
+- Assign product, service, platform, domain, and plugin ownership.
+- Establish a RACI with clear accountable owners.
+- Maintain a Catalog metadata policy, sources of truth, and remediation workflow.
+- Manage lifecycles for Software Templates, plugins, and TechDocs.
+- Conduct permission/security reviews for new capabilities.
+- Maintain SLOs, observability, support, and incident processes.
+- Measure adoption using task completion, time-to-value, and outcome metrics.
+- Maintain an evidence-based roadmap and operating cadence.
+- Follow a deprecation, migration, and credential retirement process.
+- Use a scorecard with action owners and verification methods.
+- Complete the operating model lab and explain the trade-offs.
 
-Developer portal tạo giá trị khi trở thành cách làm việc đáng tin cậy của các nhóm kỹ thuật. Điều đó đòi hỏi product ownership rõ ràng, Catalog có dữ liệu tốt, golden path được duy trì, plugin có người chịu trách nhiệm và dịch vụ có SLO/support. Khi adoption, chất lượng, reliability, security và cost được review theo một cadence có hành động cụ thể, Backstage có thể phát triển cùng tổ chức thay vì dừng lại ở một portal được triển khai xong rồi để tự vận hành.
+A developer portal creates value when it becomes a reliable way of working for engineering teams. That requires clear product ownership, high-quality Catalog data, maintained golden paths, accountable plugin owners, and a service backed by SLOs and support. When adoption, quality, reliability, security, and cost are reviewed on an actionable cadence, Backstage can evolve alongside the organization rather than stagnating as a portal deployed once and left unattended.

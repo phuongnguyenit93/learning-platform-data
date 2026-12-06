@@ -1,79 +1,79 @@
-# Đề xuất hành động gắn với bằng chứng thay vì chỉ yêu cầu cẩn thận hơn
+# Proposing Evidence-Linked Actions Instead of Simply Saying "Be More Careful"
 
-Sau một incident, nhóm review có thể kết luận: “Người trực cần cẩn thận hơn khi deploy”, “Cần tăng cường monitoring” hoặc “Các nhóm phải phối hợp tốt hơn”. Những câu này thể hiện mong muốn tích cực nhưng không chỉ ra hệ thống cần thay đổi điều gì, ai chịu trách nhiệm, làm sao biết thay đổi đã có tác dụng và bằng chứng nào sẽ chứng minh nguy cơ tái diễn đã giảm.
+After an incident, a review team might conclude: "On-call needs to be more careful when deploying," "Improve monitoring," or "Teams must coordinate better." Those statements express good intentions, yet fail to specify what the system must change, who is accountable, how we will know the change worked, and what evidence will prove recurrence risk fell.
 
-Một postmortem có giá trị phải chuyển phát hiện thành cải tiến có thể thực hiện và kiểm chứng. Nếu log cho thấy config chưa được áp dụng đồng nhất, hành động cần thay đổi cơ chế rollout hoặc xác minh effective state. Nếu alert chỉ theo dõi HTTP success nhưng bỏ sót giao dịch UNKNOWN, hành động cần bổ sung business invariant và đường paging có owner. Nếu responder phải nhớ một bước nguy hiểm trong lúc áp lực cao, thiết kế cần có guardrail, automation hoặc safe default để giảm phụ thuộc vào trí nhớ.
+A valuable postmortem turns findings into actionable, verifiable improvements. If logs show config was not applied uniformly, actions must alter the rollout mechanism or verify effective state. If alerts monitor HTTP success yet miss UNKNOWN transactions, actions must add business invariants and owned paging paths. If responders must remember a hazardous step under intense pressure, design needs guardrails, automation, or safe defaults to reduce reliance on memory.
 
-**Hành động sau sự cố** là thay đổi cụ thể đối với sản phẩm, kiến trúc, telemetry, quy trình, quyền hạn, runbook, đào tạo hoặc kiểm soát nhằm giảm xác suất xảy ra failure mode, giảm tác động khi failure xảy ra hoặc tăng tốc phát hiện và phục hồi. Hành động tốt bắt nguồn từ một finding có evidence, nêu rõ cơ chế kiểm soát rủi ro và có tiêu chí xác nhận kết quả.
+**Post-incident actions** are concrete changes to products, architecture, telemetry, processes, permissions, runbooks, training, or controls designed to lower failure likelihood, curb impact when failures occur, or speed up detection and recovery. Good actions stem from evidence-backed findings, specify risk-control mechanisms, and define verification criteria.
 
-Bài **“Đề xuất hành động gắn với bằng chứng thay vì chỉ yêu cầu cẩn thận hơn”** thuộc chương **Phân tích sau sự cố**, module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn đi từ evidence và causal finding tới control objective, lựa chọn biện pháp phù hợp, viết action item có owner và deadline, xác định acceptance criteria và effectiveness test, ưu tiên theo risk, quản lý dependency/deferral, xác minh sau triển khai và học hỏi ở cấp hệ thống.
+The lesson **"Proposing Evidence-Linked Actions Instead of Simply Saying 'Be More Careful'"** belongs to the **Post-Incident Analysis** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It walks from evidence and causal findings to control objectives, selecting fitting interventions, writing owned and deadlined action items, separating acceptance criteria from effectiveness tests, prioritizing by risk, managing dependencies and deferrals, verifying post-rollout, and learning at the system level.
 
-> **Nguyên tắc:** Mỗi hành động phải trả lời được bốn câu hỏi: evidence nào cho thấy có khoảng trống; rủi ro nào cần giảm; cơ chế thay đổi nào sẽ giảm rủi ro; và bằng chứng nào chứng minh cơ chế đó hoạt động trong điều kiện thực tế?
+> **Principle:** Every action must answer four questions: what evidence reveals the gap; what risk must be reduced; what change mechanism reduces that risk; and what evidence proves the mechanism works under realistic conditions?
 
-Các mức ưu tiên, thời hạn, vai trò và ví dụ trong bài là minh họa. Dùng quy trình quản lý action, risk acceptance, change management, security và compliance hiện hành của tổ chức.
+Priority levels, deadlines, roles, and examples in this lesson are illustrative. Follow your organization's active processes for action tracking, risk acceptance, change management, security, and compliance.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After completing this lesson, you can:
 
-1. Phân biệt finding, recommendation, action item và evidence of effectiveness.
-2. Liên kết mỗi đề xuất với evidence, failure mode và risk cụ thể.
-3. Viết control objective mô tả kết quả cần đạt.
-4. Chọn biện pháp kỹ thuật, kiến trúc, detection, process hoặc training phù hợp.
-5. Tránh action chung chung như “cẩn thận hơn”, “tăng monitoring” hoặc “cải thiện phối hợp”.
-6. Viết action item có deliverable, owner, priority, due date và dependency.
-7. Phân biệt acceptance criteria với effectiveness criteria.
-8. Thiết kế test để xác minh control hoạt động trong failure mode liên quan.
-9. Ưu tiên action theo risk reduction, urgency, blast radius và effort.
-10. Quản lý action bị blocked, deferred, risk accepted hoặc không còn phù hợp.
-11. Theo dõi hiệu quả sau khi action được triển khai.
-12. Đóng action bằng evidence thay vì chỉ dựa trên ticket status.
+1. Distinguish findings, recommendations, action items, and evidence of effectiveness.
+2. Link every proposal to concrete evidence, failure modes, and risks.
+3. Write control objectives describing desired observable states.
+4. Select suitable technical, architectural, detection, process, or training interventions.
+5. Avoid vague actions like "be more careful," "add more monitoring," or "improve coordination."
+6. Write action items with deliverables, owners, priorities, due dates, and dependencies.
+7. Distinguish acceptance criteria from effectiveness criteria.
+8. Design tests verifying controls work under relevant failure modes.
+9. Prioritize actions by risk reduction, urgency, blast radius, and effort.
+10. Manage blocked, deferred, risk-accepted, or obsolete actions.
+11. Monitor effectiveness after actions are deployed.
+12. Close actions based on evidence rather than ticket status alone.
 
-## 2. Từ finding tới action: bốn lớp cần phân biệt
+## 2. From Finding to Action: Four Layers to Separate
 
 ### 2.1. Evidence
 
-Evidence là dữ liệu hoặc quan sát có nguồn, phạm vi và thời điểm cụ thể.
+Evidence consists of data or observations with explicit sources, scope, and timestamps.
 
-Ví dụ:
-- Deployment audit cho thấy 12% instance chưa nhận config revision mới sau 8 phút.
-- Alert history không có page cho 74 giao dịch ở trạng thái UNKNOWN.
-- Retry count tăng gấp 6 lần trong khi provider latency tăng.
-- Runbook yêu cầu responder kiểm tra thủ công 4 dashboard khác nhau trước khi pause rollout.
+Examples:
+- Deployment audits show 12% of instances lacked the new config revision after 8 minutes.
+- Alert history had zero pages for 74 transactions in UNKNOWN state.
+- Retry counts rose 6x while provider latency climbed.
+- Runbooks required responders to inspect 4 separate dashboards manually before pausing rollout.
 
-Evidence cần nêu nguồn, time window, scope, query/definition và giới hạn. Một lời kể hoặc giả thuyết cũng có thể là input hữu ích, nhưng phải được gắn đúng loại và mức tin cậy.
+Evidence must note sources, time windows, scope, queries/definitions, and limitations. Recollections or hypotheses can serve as inputs, yet must be labeled with their type and confidence.
 
 ### 2.2. Finding
 
-Finding diễn giải điều evidence cho thấy về failure mode, điều kiện góp phần hoặc khoảng trống kiểm soát.
+A finding interprets what evidence reveals about failure modes, contributing conditions, or control gaps.
 
-Ví dụ:
-“Rollout controller báo thành công khi desired revision đã được gửi, nhưng không có guardrail xác minh toàn bộ instance đã nhận effective config trước khi tiếp tục promotion.”
+Example:
+"The rollout controller reports success once desired revisions are sent, yet lacks a guardrail verifying all instances reached effective config state before advancing promotion."
 
-Finding cần giải thích:
-- Điều gì đã xảy ra?
-- Điều kiện nào làm failure có thể xảy ra?
-- Control nào thiếu, yếu, sai scope hoặc khó sử dụng?
-- Vì sao control hiện tại không ngăn hoặc không phát hiện được?
-- Phạm vi và độ tin cậy của kết luận?
+A finding should explain:
+- What happened?
+- Which conditions made failure possible?
+- Which control was missing, weak, mis-scoped, or hard to use?
+- Why didn't existing controls prevent or detect it?
+- What are the scope and confidence of the conclusion?
 
 ### 2.3. Recommendation
 
-Recommendation là hướng thay đổi được đề xuất để giải quyết finding.
+A recommendation proposes a direction of change to address the finding.
 
-Ví dụ:
-“Chỉ cho phép promotion khi runtime inventory xác nhận 100% instance trong cohort đã nhận config revision mong đợi, hoặc policy-approved threshold và exception được ghi rõ.”
+Example:
+"Permit promotion only when runtime inventory confirms 100% of instances in the cohort run the expected config revision, or policy-approved thresholds and exceptions are explicitly recorded."
 
-Recommendation mô tả giải pháp ở mức đủ rõ để thảo luận. Nó chưa phải action hoàn chỉnh nếu thiếu owner, deliverable, priority, deadline, acceptance và effectiveness test.
+A recommendation frames the solution clearly enough for discussion. It is not yet a complete action without an owner, deliverable, priority, deadline, acceptance criteria, and effectiveness test.
 
-### 2.4. Action item
+### 2.4. Action Item
 
-Action item là cam kết thực hiện một thay đổi cụ thể, có người sở hữu và tiêu chí đóng.
+An action item is a commitment to execute a concrete change with an owner and closure criteria.
 
-Ví dụ:
-“Platform Owner triển khai pre-promotion gate đọc runtime config revision của tất cả instance trong canary cohort; gate chặn promotion nếu còn instance lệch revision quá 2 phút, ghi danh sách instance và phát alert cho Release On-call. Hoàn tất trước ngày 15/12. Acceptance: integration test chứng minh gate chặn khi có một instance lệch revision và cho phép promotion khi toàn cohort đồng nhất. Effectiveness: diễn tập rollout với propagation delay xác nhận không có promotion vượt gate.”
+Example:
+"Platform Owner implements a pre-promotion gate reading runtime config revisions across all instances in the canary cohort; the gate halts promotion if any instance diverges past 2 minutes, logs divergent instances, and alerts Release On-call. Due Dec 15. Acceptance: integration tests prove the gate blocks on one divergent instance and permits promotion when cohorts align. Effectiveness: rollout drill with injected propagation delay confirms zero promotions bypass the gate."
 
-## 3. Chuỗi truy vết từ evidence tới hiệu quả
+## 3. Traceability Chain from Evidence to Effectiveness
 
 ~~~mermaid
 flowchart TD
@@ -91,605 +91,606 @@ flowchart TD
     L --> E
 ~~~
 
-Mỗi bước phải có liên kết tới bước trước. Nếu không thể chỉ ra evidence hoặc failure mode, đề xuất có thể đang dựa trên cảm nhận. Nếu không có effectiveness test, nhóm chỉ biết đã triển khai thay đổi chứ chưa biết rủi ro đã giảm hay chưa.
+Each step must trace back to the previous step. Without clear evidence or failure modes, proposals may rest on hunches. Without effectiveness tests, teams know only that a change shipped—not whether risk dropped.
 
-## 4. Viết finding đủ rõ trước khi đề xuất giải pháp
+## 4. Writing Clear Findings Before Proposing Solutions
 
-### 4.1. Cấu trúc finding
+### 4.1. Finding Structure
 
-Một finding tốt có thể viết theo mẫu:
+A good finding follows this pattern:
 
-- **Observed condition:** Điều gì đã quan sát được?
-- **Expected control:** Hệ thống/quy trình đáng lẽ phải bảo vệ điều gì?
-- **Gap:** Khoảng cách giữa thực tế và mục tiêu?
-- **Failure mode:** Cách gap có thể dẫn đến impact?
-- **Evidence:** Nguồn nào hỗ trợ?
-- **Scope/confidence:** Phạm vi và giới hạn?
-- **Risk:** Điều gì có thể xảy ra nếu không thay đổi?
+- **Observed condition:** What was observed?
+- **Expected control:** What should the system/process have protected?
+- **Gap:** Difference between reality and goal?
+- **Failure mode:** How can the gap lead to impact?
+- **Evidence:** Which sources support it?
+- **Scope/confidence:** Boundaries and limitations?
+- **Risk:** What could happen if left unchanged?
 
-### 4.2. Ví dụ finding
+### 4.2. Finding Example
 
-**Evidence:** Trong incident, queue age tăng từ 30 giây lên 14 phút. Alert hiện tại chỉ page khi worker process down; worker vẫn healthy nhưng throughput thấp. Dashboard không có queue age theo priority.
+**Evidence:** During the incident, queue age climbed from 30 seconds to 14 minutes. Active alerts paged only when worker processes went down; workers stayed healthy while throughput fell. Dashboards lacked queue age by priority.
 
-**Finding:** Detection hiện tại theo dõi process availability nhưng không phát hiện backlog làm chậm business transaction. Worker có thể tiếp tục trả health check thành công trong khi user journey đã suy giảm.
+**Finding:** Current detection monitors process availability yet fails to catch backlogs delaying business transactions. Workers can keep passing health checks even as user journeys degrade.
 
-**Risk:** Incident kéo dài trước khi được nhận diện; backlog có thể hết hạn hoặc gây vi phạm SLA.
+**Risk:** Incidents prolong before recognition; backlogs may expire or breach SLAs.
 
-**Control objective:** Phát hiện sớm khi tuổi message vượt ngưỡng theo priority và đưa cảnh báo tới owner có khả năng hành động.
+**Control objective:** Detect early when message age crosses thresholds by priority and route alerts to an owner able to act.
 
-### 4.3. Không phóng đại finding
+### 4.3. Do Not Overstate Findings
 
-Nếu chỉ quan sát một incident ở một region, không kết luận toàn bộ fleet đều có lỗi. Nếu chưa kiểm tra alert routing, không kết luận paging system không hoạt động. Ghi giới hạn và đề xuất investigation bổ sung nếu cần.
+If observed in one incident in one region, do not claim the entire fleet is broken. If alert routing went unchecked, do not declare the paging system non-functional. State boundaries and propose follow-up checks if needed.
 
-### 4.4. Một incident có thể có nhiều findings
+### 4.4. One Incident Can Yield Multiple Findings
 
-Một failure có thể liên quan:
-- Trigger kỹ thuật.
-- Kiến trúc và dependency.
-- Detection gap.
+A failure can involve:
+- Technical triggers.
+- Architecture and dependencies.
+- Detection gaps.
 - Response coordination.
 - Recovery/rollback.
 - Data reconciliation.
 - Customer communication.
 
-Không ép tất cả findings vào một action duy nhất. Tách action theo control objective và owner.
+Never jam all findings into one mega-action. Separate actions by control objective and owner.
 
-## 5. Chuyển finding thành control objective
+## 5. Turning Findings Into Control Objectives
 
-Control objective mô tả trạng thái mà tổ chức muốn bảo đảm, không khóa sẵn một giải pháp.
+A control objective states the condition the organization wants guaranteed, without locking into one premature solution.
 
-Ví dụ:
+Examples:
 
-| Finding | Control objective |
+| Finding | Control Objective |
 |---|---|
-| Promotion tiếp tục khi runtime config chưa đồng nhất | Promotion chỉ tiếp tục khi effective state đạt điều kiện an toàn |
-| Retry khuếch đại provider latency | Retry có budget, backoff, jitter và circuit protection theo dependency |
-| Giao dịch UNKNOWN không tạo alert | Phát hiện và route các business outcome chưa xác định tới owner |
-| Rollback phụ thuộc schema compatibility không rõ | Mỗi release có compatibility contract và recovery path đã kiểm chứng |
-| Alert không có action owner | Mỗi alert actionable có route, owner, runbook và escalation |
-| Người trực phải nhớ bước containment | Guardrail hoặc automation giảm phụ thuộc vào trí nhớ |
-| Incident update thiếu nhịp | Có owner, audience và cadence cập nhật theo severity |
-| Evidence dễ mất sau incident | Có quy trình snapshot/provenance theo retention và quyền truy cập |
+| Promotion advanced with inconsistent runtime config | Promotion advances only when effective state meets safety conditions |
+| Retries amplified provider latency | Retries have per-dependency budgets, backoff, jitter, and circuit protection |
+| UNKNOWN transactions generated no alert | Detect and route undetermined business outcomes to owners |
+| Rollback depended on unclear schema compatibility | Each release has verified compatibility contracts and recovery paths |
+| Alerts lacked action owners | Every actionable alert has routing, owner, runbook, and escalation |
+| On-call had to memorize containment steps | Guardrails or automation reduce reliance on human recall |
+| Incident updates lacked cadence | Severity-based owners, audiences, and update cadences exist |
+| Evidence vanished post-incident | Snapshotting/provenance processes match retention and access rules |
 
-Control objective cần đo được hoặc quan sát được. “Tăng độ tin cậy” quá rộng; “không promotion khi cohort còn instance lệch config revision” rõ hơn.
+Control objectives must be measurable or observable. "Improve reliability" is too broad; "block promotion while any cohort instance diverges on config revision" is concrete.
 
-## 6. Chọn biện pháp theo cơ chế giảm rủi ro
+## 6. Choosing Interventions Matching Risk-Reduction Mechanisms
 
-Không có một loại action phù hợp mọi finding. Chọn biện pháp theo failure mode và nơi control có thể ngăn, phát hiện hoặc giới hạn tác động.
+No single action type fits every finding. Select interventions matching the failure mode and where controls can prevent, detect, or bound impact.
 
-### 6.1. Thay đổi kiến trúc hoặc thiết kế
+### 6.1. Architecture or Design Changes
 
-Dùng khi failure mode bắt nguồn từ coupling, single point of failure, thiếu isolation hoặc thiết kế không hỗ trợ recovery.
+Use when failure modes stem from tight coupling, single points of failure, lacking isolation, or designs hostile to recovery.
 
-Ví dụ:
-- Tách queue theo priority để backlog của tác vụ nền không chặn giao dịch trọng yếu.
-- Thêm bulkhead để dependency chậm không chiếm hết connection pool.
-- Thiết kế idempotency cho side effect có thể retry.
-- Dùng schema expand/contract để hỗ trợ rollout và rollback.
-- Cô lập blast radius theo tenant hoặc region.
+Examples:
+- Split queues by priority so background backlogs do not starve critical transactions.
+- Add bulkheads so a slow dependency cannot exhaust shared connection pools.
+- Design idempotency for retryable side effects.
+- Adopt expand/contract schemas to support safe rollouts and rollbacks.
+- Isolate blast radius by tenant or region.
 
-### 6.2. Guardrail và automation
+### 6.2. Guardrails and Automation
 
-Dùng khi quy trình có bước lặp lại, dễ sai hoặc phụ thuộc trí nhớ.
+Use when procedures involve repetitive, error-prone, or memory-dependent steps.
 
-Ví dụ:
-- Pre-deploy validation cho schema compatibility.
-- Promotion gate theo runtime state.
-- Automated rollback/pause khi canary SLI vượt guardrail.
-- Policy-as-code chặn destructive operation ngoài scope.
-- Kiểm tra quyền và expiry cho break-glass access.
-- Tự động lưu decision/change metadata vào incident record.
+Examples:
+- Pre-deploy schema compatibility validation.
+- Runtime-state promotion gates.
+- Automated rollback/pause when canary SLIs breach guardrails.
+- Policy-as-code blocking out-of-scope destructive operations.
+- Automated permission checks and expiries on break-glass access.
+- Automatically logging decision/change metadata in incident records.
 
-### 6.3. Detection và observability
+### 6.3. Detection and Observability
 
-Dùng khi incident có thể xảy ra nhưng tín hiệu không được phát hiện hoặc không đến đúng người.
+Use when failures may happen yet signals go unseen or miss the right person.
 
-Ví dụ:
-- Business SLI theo user journey.
-- Alert cho queue age, UNKNOWN transaction và invariant violation.
-- Phân đoạn theo tenant, region, release và client version.
-- Synthetic transaction có đối soát kết quả.
-- Alert runbook link và routing tới owner.
+Examples:
+- User-journey business SLIs.
+- Alerts for queue age, UNKNOWN transactions, and invariant violations.
+- Segmentation by tenant, region, release, and client version.
+- Synthetic transactions verifying end-to-end outcomes.
+- Alert runbook links and owner routing.
 
-### 6.4. Runbook và response process
+### 6.4. Runbooks and Response Processes
 
-Dùng khi người phản ứng thiếu hướng dẫn, authority hoặc coordination.
+Use when responders lack guidance, authority, or coordination.
 
-Ví dụ:
-- Thêm decision tree cho pause/rollback/fix-forward.
-- Ghi rõ ai có quyền declare và escalation fallback.
-- Tạo checklist xác nhận service và data recovery.
-- Thêm handoff template và communication cadence.
-- Diễn tập một failure mode với người trực.
+Examples:
+- Add decision trees for pause vs. rollback vs. fix-forward.
+- Explicitly define declaration authority and fallback escalations.
+- Create checklists verifying both service and data recovery.
+- Add handoff templates and communication cadences.
+- Drill specific failure modes with on-call teams.
 
-### 6.5. Training và coaching
+### 6.5. Training and Coaching
 
-Training phù hợp khi kỹ năng hoặc kiến thức thực sự là khoảng trống và có cách chứng minh năng lực sau học.
+Training fits when skills or knowledge genuinely represent the gap and capability can be verified post-training.
 
-Ví dụ:
-- Thực hành đọc transaction state và quyết định khi nào không được replay.
-- Diễn tập Incident Command với role handoff.
-- Học cách phân biệt event time, ingestion time và effective state.
-- Thực hành viết customer update khi root cause chưa rõ.
+Examples:
+- Practicing reading transaction states and deciding when not to replay.
+- Drilling Incident Command with role handoffs.
+- Learning to separate event time, ingestion time, and effective state.
+- Practicing drafting customer updates while root cause remains unknown.
 
-Training ít hiệu quả nếu hệ thống không cung cấp công cụ, quyền hạn hoặc guardrail cần thiết. Không dùng đào tạo để bù cho thiết kế nguy hiểm có thể tự động ngăn chặn.
+Training accomplishes little if systems deny responders the tools, permissions, or guardrails they need. Never use training to compensate for dangerous designs that automation could block.
 
-### 6.6. Governance và ownership
+### 6.6. Governance and Ownership
 
-Dùng khi control không có owner, review cadence hoặc cơ chế risk acceptance.
+Use when controls lack owners, review cadences, or risk-acceptance processes.
 
-Ví dụ:
-- Chỉ định service owner cho alert và runbook.
-- Đặt review expiry cho exception.
-- Yêu cầu risk acceptance có người có thẩm quyền.
-- Đưa action quá hạn critical vào reliability review.
+Examples:
+- Assign service owners for alerts and runbooks.
+- Set review expiries for exceptions.
+- Require authorized sign-off for risk acceptance.
+- Escalate overdue critical actions in reliability reviews.
 
-## 7. Chọn tầng kiểm soát phù hợp
+## 7. Selecting the Right Control Layer
 
-Ưu tiên biện pháp làm cho failure khó xảy ra hoặc tác động bị giới hạn, sau đó bổ sung detection và hướng dẫn phản ứng. Đây là định hướng thiết kế, không phải quy tắc cứng: một detection/response control tốt có thể cần thiết khi prevention không khả thi.
+Prefer interventions making failures less likely or bounded, supplemented by detection and response guidance. This is a design orientation, not a rigid rule: strong detection/response controls remain essential when prevention is unfeasible.
 
-| Tầng kiểm soát | Câu hỏi | Ví dụ |
+| Control Layer | Question | Examples |
 |---|---|---|
-| **Prevent** | Có thể ngăn failure mode trước khi xảy ra? | Schema validation, permission guard, idempotency |
-| **Constrain** | Nếu xảy ra, có thể giới hạn blast radius? | Canary, bulkhead, tenant isolation |
-| **Detect** | Có thể nhận biết sớm? | Business SLI, invariant alert |
-| **Respond** | Có thể giảm impact nhanh? | Pause automation, safe fallback, runbook |
-| **Recover** | Có thể phục hồi và xác minh? | Reconciliation, tested restore, rollback plan |
-| **Learn** | Có thể phát hiện control yếu trước lần sau? | Drill, action review, recurrence analysis |
+| **Prevent** | Can the failure mode be blocked upfront? | Schema validation, permission guards, idempotency |
+| **Constrain** | If it happens, can blast radius be bounded? | Canaries, bulkheads, tenant isolation |
+| **Detect** | Can it be spotted early? | Business SLIs, invariant alerts |
+| **Respond** | Can impact be cut rapidly? | Pause automation, safe fallbacks, runbooks |
+| **Recover** | Can state be restored and verified? | Reconciliation, tested restores, rollback plans |
+| **Learn** | Can weak controls be caught before next time? | Drills, action reviews, recurrence analysis |
 
-Một action có thể cải thiện nhiều tầng, nhưng phải nêu rõ cơ chế chính và cách kiểm chứng.
+One action can strengthen multiple layers, yet must clearly state its primary mechanism and verification method.
 
-## 8. Viết action item có thể thực hiện và kiểm chứng
+## 8. Writing Actionable, Verifiable Action Items
 
-### 8.1. Các trường bắt buộc
+### 8.1. Required Fields
 
-Một action item tối thiểu gồm:
+An action item should include at minimum:
 
-1. **Title:** Tên hành động ngắn, chỉ rõ thay đổi.
-2. **Evidence/finding link:** Nguồn và finding liên quan.
-3. **Risk/control objective:** Rủi ro cần giảm và trạng thái mong muốn.
-4. **Deliverable:** Sản phẩm hoặc thay đổi cụ thể sẽ bàn giao.
-5. **Owner:** Một người chịu trách nhiệm cuối cùng.
-6. **Priority:** Mức ưu tiên và rationale.
-7. **Due date:** Ngày hoàn tất hoặc checkpoint.
-8. **Dependencies:** Team, system, approval hoặc prerequisite.
-9. **Acceptance criteria:** Điều kiện để xác nhận deliverable hoàn tất.
-10. **Effectiveness test:** Cách kiểm chứng control giảm rủi ro trong điều kiện liên quan.
-11. **Residual risk:** Phần rủi ro còn lại và người chấp nhận nếu cần.
+1. **Title:** brief action name specifying the change.
+2. **Evidence/finding link:** source and linked finding.
+3. **Risk/control objective:** risk to reduce and target state.
+4. **Deliverable:** concrete artifact or change shipped.
+5. **Owner:** one accountable person/role.
+6. **Priority:** priority tier and rationale.
+7. **Due date:** completion date or checkpoint.
+8. **Dependencies:** teams, systems, approvals, or prerequisites.
+9. **Acceptance criteria:** conditions confirming deliverable completion.
+10. **Effectiveness test:** how to verify risk dropped under relevant conditions.
+11. **Residual risk:** remaining risk and risk acceptor if needed.
 
-### 8.2. Mẫu câu viết
+### 8.2. Sentence Pattern
 
-“[Owner] sẽ [thay đổi cụ thể] tại [scope/system] để [control objective], dựa trên [evidence/finding]. Hoàn tất trước [date]. Acceptance: [test/observable output]. Effectiveness: [failure-mode test hoặc operational evidence].”
+"`[Owner]` will `[concrete change]` in `[scope/system]` to `[control objective]`, based on `[evidence/finding]`. Due `[date]`. Acceptance: `[test/observable output]`. Effectiveness: `[failure-mode test or operational evidence]`."
 
-### 8.3. Một owner chịu trách nhiệm
+### 8.3. One Accountable Owner
 
-Có thể nhiều team cùng thực hiện, nhưng action cần một accountable owner điều phối:
-- Theo dõi tiến độ.
-- Kéo dependency.
-- Báo blocker.
-- Bảo đảm acceptance/effectiveness test.
-- Đề xuất thay đổi scope khi cần.
-- Cập nhật risk nếu deadline trượt.
+Multiple teams may contribute, yet an action requires one accountable owner to coordinate:
+- Track progress.
+- Unblock dependencies.
+- Flag blockers.
+- Ensure acceptance/effectiveness tests run.
+- Propose scope adjustments if needed.
+- Update risk assessments if deadlines slip.
 
-“Platform team” hoặc “mọi người” không phải owner đủ rõ.
+"Platform team" or "everyone" is not a clear enough owner.
 
-### 8.4. Deliverable phải nhìn thấy được
+### 8.4. Deliverables Must Be Observable
 
-Ví dụ deliverable:
-- Guardrail đã triển khai và test.
-- Alert rule cùng routing và runbook.
+Deliverable examples:
+- Deployed and tested guardrail.
+- Alert rule with routing and runbook.
 - Schema compatibility contract.
-- Reconciliation job có audit và idempotency.
-- Incident role/authority matrix đã phê duyệt.
-- Drill report với pass/fail và remediation.
-- Dashboard có metric definition và owner.
+- Reconciliation job with audits and idempotency.
+- Approved incident role/authority matrix.
+- Drill report with pass/fail and follow-ups.
+- Dashboard with metric definitions and owners.
 
-“Cải thiện quy trình” không mô tả được thứ cần bàn giao.
+"Improve process" describes no concrete deliverable.
 
-## 9. Phân biệt acceptance criteria và effectiveness criteria
+## 9. Separating Acceptance Criteria from Effectiveness Criteria
 
-Đây là hai câu hỏi khác nhau.
+These answer two distinct questions.
 
-### 9.1. Acceptance criteria: thay đổi có được làm đúng không?
+### 9.1. Acceptance Criteria: Was the Change Built Correctly?
 
-Ví dụ với alert queue age:
-- Metric được tính theo message age và priority.
-- Threshold và evaluation window được review.
-- Alert route tới queue owner.
-- Runbook link mở được và có bước xử lý.
-- Test alert gửi thành công tới paging destination.
+Queue-age alert example:
+- Metric computes by message age and priority.
+- Threshold and evaluation window reviewed.
+- Alert routes to queue owner.
+- Runbook link resolves and includes mitigation steps.
+- Test alert reaches paging destination.
 
-Acceptance xác nhận deliverable đáp ứng yêu cầu kỹ thuật.
+Acceptance verifies the deliverable meets technical specs.
 
-### 9.2. Effectiveness criteria: rủi ro có thực sự giảm không?
+### 9.2. Effectiveness Criteria: Did Risk Actually Drop?
 
-- Khi backlog tăng nhưng worker vẫn healthy, alert có page trong thời gian mục tiêu không?
-- Người trực có xác định đúng queue và thực hiện mitigation theo runbook không?
-- Detection có đến trước khi business SLA bị vi phạm không?
-- Alert có false positive quá cao khiến người trực bỏ qua không?
+- When backlogs grow while workers stay healthy, does the alert page within target time?
+- Do on-call responders identify the right queue and execute runbook mitigations?
+- Does detection arrive before business SLAs breach?
+- Are false positives low enough that on-call does not ignore alerts?
 
-Effectiveness cần kiểm tra trong failure mode thực tế, diễn tập hoặc dữ liệu vận hành phù hợp.
+Effectiveness requires testing in realistic failure modes, drills, or representative operational data.
 
-### 9.3. Ví dụ đầy đủ
+### 9.3. Complete Example
 
-**Action:** Thêm alert queue age theo priority và route tới Queue On-call.
+**Action:** Add priority-segmented queue-age alerts routed to Queue On-call.
 
 **Acceptance:**
-- Metric có labels priority/service.
-- Test tạo message quá threshold làm alert fire.
-- Paging route và runbook link được xác nhận.
+- Metric includes priority/service labels.
+- Test injecting messages past threshold triggers firing alert.
+- Paging route and runbook link confirmed.
 
 **Effectiveness:**
-- Trong controlled backlog drill, alert page trong vòng 2 phút từ khi threshold duy trì.
-- Queue owner xác định đúng queue và áp dụng mitigation.
-- Không phát sinh false positive vượt ngưỡng đã thống nhất trong thời gian quan sát.
-- Alert được review sau một chu kỳ vận hành đủ đại diện.
+- During a controlled backlog drill, alerts page within 2 minutes of sustained threshold breach.
+- Queue owner pinpoints the right queue and applies mitigation.
+- False positives remain below agreed limits during the observation window.
+- Alert reviewed after a representative operational cycle.
 
-## 10. Viết lại action yếu thành action tốt
+## 10. Rewriting Weak Actions Into Strong Actions
 
-| Action yếu | Vấn đề | Action cụ thể hơn |
+| Weak Action | Issue | Stronger Action |
 |---|---|---|
-| Cẩn thận hơn khi deploy | Phụ thuộc trí nhớ, không có control | Thêm pre-promotion gate xác minh runtime revision và schema compatibility |
-| Tăng monitoring | Không nêu tín hiệu, threshold, owner | Thêm business SLI cho transaction UNKNOWN, page Payment On-call và test bằng synthetic transaction |
-| Cải thiện retry | Không nêu failure mode | Đặt retry budget, exponential backoff, jitter và circuit breaker theo dependency; test với latency injection |
-| Phối hợp tốt hơn | Không có cơ chế phối hợp | Chỉ định IC/Technical Lead/Scribe, workstream owner và update cadence trong incident template |
-| Đào tạo on-call | Không nêu năng lực cần đạt | Tổ chức drill để responder phân biệt committed/pending/unknown và chứng minh không replay mù |
-| Viết lại runbook | Không nêu nội dung hay kết quả | Thêm decision tree pause/rollback/fix-forward, preconditions, stop condition và verify step |
-| Kiểm tra backup thường xuyên | Không có tiêu chí restore | Chạy restore drill, đo RTO/RPO và xác minh dữ liệu bằng integrity checks |
-| Bảo đảm alert hoạt động | Không có end-to-end test | Kiểm thử signal → rule → route → page → acknowledgement → action owner |
+| Be more careful deploying | Relies on memory, no control | Add pre-promotion gate verifying runtime revisions and schema compatibility |
+| Add more monitoring | Omits signal, threshold, owner | Add business SLI for UNKNOWN transactions, page Payment On-call, test via synthetics |
+| Improve retries | Omits failure mode | Add per-dependency retry budgets, exponential backoff, jitter, and circuit breakers; test with latency injection |
+| Coordinate better | Lacks mechanism | Define IC/Technical Lead/Scribe, shared change ledger, workstream owners, and update cadence in incident templates |
+| Train on-call | Omits target capability | Run drills where responders separate committed/pending/unknown states without blind replays |
+| Rewrite runbook | Omits content or outcome | Add pause/rollback/fix-forward decision tree, preconditions, stop conditions, and verification steps |
+| Test backups regularly | Lacks restore criteria | Execute restore drills measuring RTO/RPO and verifying data via integrity checks |
+| Ensure alerts work | Lacks end-to-end test | Test signal → rule → route → page → acknowledgement → action owner |
 
-Một action tốt làm rõ cơ chế kiểm soát và bằng chứng kiểm tra. Nếu chỉ thêm tính từ như “chủ động”, “cẩn thận”, “thường xuyên” hoặc “tốt hơn”, action thường vẫn chưa đủ cụ thể.
-## 11. Ưu tiên action theo risk reduction
+Good actions specify control mechanisms and verification evidence. Simply adding adjectives like "proactive," "careful," "regular," or "better" still leaves actions vague.
 
-Không thể triển khai mọi action cùng lúc. Ưu tiên cần phản ánh mức rủi ro còn lại, khả năng failure tái diễn, blast radius và độ khẩn cấp. Số lượng ticket hoặc độ dễ làm không phải tiêu chí duy nhất.
+## 11. Prioritizing Actions by Risk Reduction
 
-### 11.1. Các chiều ưu tiên
+Not every action can execute simultaneously. Priorities must reflect residual risk, recurrence likelihood, blast radius, and urgency. Ticket volume or ease of implementation is never the sole criterion.
 
-- **Impact:** mức thiệt hại với user, business, data hoặc security nếu failure tái diễn.
-- **Likelihood/exposure:** tần suất, xu hướng, số lần đã gặp và mức độ đang phơi nhiễm.
-- **Blast radius:** số service, tenant, region hoặc hành trình có thể bị ảnh hưởng.
-- **Control weakness:** mức thiếu hoặc không hiệu quả của prevention/detection/recovery control.
-- **Time sensitivity:** rủi ro tăng theo thời gian, deadline bên ngoài hoặc release sắp tới.
-- **Risk reduction:** mức giảm rủi ro dự kiến khi action hoàn tất.
-- **Effort/dependency:** thời gian, năng lực và prerequisite cần thiết.
-- **Confidence:** độ chắc chắn của finding và giả định về hiệu quả action.
+### 11.1. Prioritization Dimensions
 
-### 11.2. Ma trận ưu tiên tham khảo
+- **Impact:** user, business, data, or security harm if failure recurs.
+- **Likelihood/exposure:** frequency, trends, past occurrences, and current exposure.
+- **Blast radius:** affected services, tenants, regions, or journeys.
+- **Control weakness:** absence or failure of preventive/detective/recovery controls.
+- **Time sensitivity:** growing risk over time, external deadlines, or upcoming releases.
+- **Risk reduction:** expected drop in risk upon completion.
+- **Effort/dependency:** time, capacity, and prerequisites needed.
+- **Confidence:** certainty in findings and expected action efficacy.
 
-| Mức | Khi nào dùng | Cách xử lý |
+### 11.2. Reference Priority Matrix
+
+| Level | When Used | Handling |
 |---|---|---|
-| **P0 / Critical** | Rủi ro nghiêm trọng còn đang mở; data/security exposure hoặc failure mode có thể gây impact lớn ngay | Containment hoặc control tạm thời ngay; owner và executive escalation; deadline ngắn theo policy |
-| **P1 / High** | Failure mode có blast radius lớn, đã xảy ra hoặc control thiết yếu đang thiếu | Đưa vào kế hoạch ưu tiên gần nhất; theo dõi thường xuyên |
-| **P2 / Medium** | Rủi ro đáng kể nhưng có workaround/guardrail hiện tại | Lên roadmap có owner và due date |
-| **P3 / Low** | Cải tiến hữu ích, risk nhỏ hoặc tối ưu vận hành | Gom vào backlog và review định kỳ |
+| **P0 / Critical** | Severe open risk; active data/security exposure or failure mode risking immediate large impact | Immediate containment or interim control; owner and executive escalation; short policy-driven deadline |
+| **P1 / High** | Failure mode with large blast radius, already occurred, or missing vital control | Schedule in nearest priority cycle; frequent tracking |
+| **P2 / Medium** | Notable risk with active workarounds/guardrails | Roadmap item with owner and due date |
+| **P3 / Low** | Useful improvement, small risk, or operational optimization | Backlog item reviewed periodically |
 
-Tên và số P0–P3 chỉ minh họa. Dùng priority taxonomy của tổ chức và không tự gán thời hạn SLA.
+P0–P3 labels are illustrative. Apply your organization's priority taxonomy without inventing SLA deadlines.
 
-### 11.3. Không cộng điểm máy móc
+### 11.3. Avoid Mechanical Point Scoring
 
-Một action có thể có score thấp theo likelihood nhưng vẫn phải ưu tiên cao nếu impact tiềm năng là catastrophic hoặc policy yêu cầu. Dùng ma trận để hỗ trợ thảo luận, không thay thế professional judgement và risk governance.
+An action with low likelihood may still require high priority if potential impact is catastrophic or policy mandates it. Use matrices to structure discussion, not replace professional judgment and risk governance.
 
-### 11.4. Ưu tiên control tạm thời khi giải pháp dài hạn cần thời gian
+### 11.4. Interim Controls While Long-Term Fixes Build
 
-Ví dụ:
-- Tắt promotion path có nguy cơ trong khi xây guardrail lâu dài.
-- Thêm manual verification có owner và expiry trong khi triển khai automated check.
-- Hạn chế concurrency trong khi thay đổi kiến trúc.
-- Tăng reconciliation frequency trong khi sửa transaction state machine.
+Examples:
+- Disable risky promotion paths while building permanent guardrails.
+- Add owned, time-boxed manual verification while automated checks are built.
+- Cap concurrency pending architectural changes.
+- Increase reconciliation frequency while fixing transaction state machines.
 
-Control tạm thời phải có owner, review date, điều kiện gỡ và risk nếu kéo dài. Không để workaround trở thành trạng thái vĩnh viễn không được quản lý.
+Interim controls need owners, review dates, removal conditions, and risk notes if prolonged. Never let workarounds become unmanaged permanent fixtures.
 
-## 12. Xem xét dependencies và sequencing
+## 12. Managing Dependencies and Sequencing
 
-Action thường liên quan nhiều team hoặc phải theo thứ tự.
+Actions frequently span teams or require strict ordering.
 
-### 12.1. Phân loại dependency
+### 12.1. Dependency Categories
 
-- **Technical:** API, schema, platform capability, data migration.
-- **Operational:** roster, on-call routing, runbook ownership.
-- **Security/compliance:** approval, threat review, data access.
-- **Vendor:** provider feature, contract hoặc support.
-- **Organizational:** staffing, budget, product decision.
-- **Validation:** test environment, traffic replay, drill window.
+- **Technical:** APIs, schemas, platform capabilities, data migrations.
+- **Operational:** rosters, on-call routing, runbook ownership.
+- **Security/compliance:** approvals, threat reviews, data access.
+- **Vendor:** provider features, contracts, or support.
+- **Organizational:** staffing, budgets, product decisions.
+- **Validation:** test environments, traffic replay, drill windows.
 
-### 12.2. Ghi dependency có thể hành động
+### 12.2. Writing Actionable Dependencies
 
-Không ghi “phụ thuộc Platform”. Ghi:
-- Team/owner cụ thể.
-- Deliverable cần nhận.
-- Ngày cần.
-- Action bị ảnh hưởng nếu trễ.
-- Fallback nếu dependency không sẵn sàng.
+Never write simply "depends on Platform." Record:
+- Specific team/owner.
+- Deliverable needed.
+- Needed-by date.
+- Actions impacted if delayed.
+- Fallback if dependency slips.
 
 ### 12.3. Sequencing
 
-Ví dụ triển khai retry protection:
-1. Xác định dependency contract và retry semantics.
-2. Đo baseline retry/latency và business outcome.
-3. Thiết kế retry budget, backoff, jitter và idempotency.
-4. Thử nghiệm ở test/staging.
-5. Canary theo dependency/tenant.
-6. Kiểm tra side effects và SLI.
-7. Mở rộng theo guardrail.
-8. Chạy failure drill và cập nhật runbook.
+Example rollout for retry protection:
+1. Define dependency contracts and retry semantics.
+2. Measure baseline retries, latency, and business outcomes.
+3. Design retry budgets, backoff, jitter, and idempotency.
+4. Test in staging/pre-prod.
+5. Canary by dependency/tenant.
+6. Monitor side effects and SLIs.
+7. Expand under guardrails.
+8. Run failure drills and update runbooks.
 
-Không triển khai một bước khi prerequisite an toàn chưa đạt.
+Never roll out a step before safe prerequisites hold.
 
-### 12.4. Xử lý xung đột giữa action
+### 12.4. Resolving Conflicting Actions
 
-Nếu hai action thay đổi cùng một control hoặc có thể làm mất hiệu lực của nhau:
-- Chỉ định một integration owner.
-- Xác định thứ tự và interface.
-- Gộp acceptance/effectiveness tests nếu hợp lý.
-- Ghi rõ action nào thay thế action nào.
-- Đóng action cũ bằng lý do và liên kết tới action mới.
+If two actions modify the same control or could negate each other:
+- Assign one integration owner.
+- Define ordering and interfaces.
+- Merge acceptance/effectiveness tests where sensible.
+- Specify which action supersedes which.
+- Close superseded actions with rationale and links.
 
-## 13. Deadline, deferral và risk acceptance
+## 13. Deadlines, Deferrals, and Risk Acceptance
 
-### 13.1. Due date cần có lý do
+### 13.1. Due Dates Must Have Rationale
 
-Deadline nên phản ánh:
-- Risk exposure trong thời gian chờ.
-- Release/change window sắp tới.
-- Dependency và capacity.
-- Nghĩa vụ policy/compliance.
-- Thời gian cần để kiểm thử và chứng minh hiệu quả.
+Deadlines should reflect:
+- Risk exposure while waiting.
+- Upcoming release/change windows.
+- Dependencies and capacity.
+- Policy/compliance obligations.
+- Time needed to test and prove effectiveness.
 
-Ngày hoàn thành không nên chỉ là một con số được chọn để làm ticket trông có vẻ quản lý tốt.
+Due dates should never be arbitrary dates chosen just to make tickets look well-managed.
 
-### 13.2. Khi action bị blocked
+### 13.2. When an Action Is Blocked
 
-Ghi:
-- Blocker cụ thể.
-- Owner xử lý blocker.
-- Risk tiếp tục tồn tại.
-- Control tạm thời đang bảo vệ.
-- Ngày review lại.
-- Escalation nếu blocker vượt ngưỡng.
+Record:
+- Specific blocker.
+- Owner resolving the blocker.
+- Ongoing risk exposure.
+- Active interim compensating controls.
+- Next review date.
+- Escalation path if the blocker exceeds thresholds.
 
-“Blocked” không phải trạng thái kết thúc trách nhiệm.
+"Blocked" does not end accountability.
 
-### 13.3. Khi cần defer
+### 13.3. When Deferral Is Needed
 
-Deferral cần có:
-- Lý do và evidence.
-- Risk còn lại.
-- Người có thẩm quyền chấp nhận.
-- Control bù hoặc workaround.
+Deferrals require:
+- Rationale and evidence.
+- Remaining risk.
+- Authorized acceptor.
+- Compensating controls or workarounds.
 - Expiry/review date.
-- Điều kiện khiến action phải được ưu tiên lại.
+- Conditions triggering reprioritization.
 
-### 13.4. Risk acceptance không phải action đã hoàn thành
+### 13.4. Risk Acceptance Is Not a Completed Action
 
-Nếu tổ chức chấp nhận risk:
-- Ghi risk statement và scope.
-- Ghi người có thẩm quyền và ngày chấp nhận.
-- Ghi lý do, lựa chọn thay thế và residual impact.
-- Đặt expiry hoặc review cadence.
-- Theo dõi thay đổi exposure.
+If the organization accepts risk:
+- Record risk statement and scope.
+- Record authorized approver and acceptance date.
+- Record rationale, alternatives considered, and residual impact.
+- Set expiry or review cadence.
+- Monitor shifts in exposure.
 
-Không đổi status thành Verified/Closed chỉ vì một người đã đồng ý chấp nhận risk. Trạng thái cần phản ánh governance outcome thực tế.
+Never switch status to Verified/Closed merely because someone accepted the risk. Status must reflect true governance outcomes.
 
-## 14. Triển khai action an toàn
+## 14. Safely Rolling Out Actions
 
-### 14.1. Xác định change boundary
+### 14.1. Defining Change Boundaries
 
-Trước khi triển khai, action owner xác nhận:
-- Service/environment/region/cohort bị thay đổi.
-- Thành phần và cấu hình liên quan.
-- Người phê duyệt và người thực hiện.
-- Change window và rollback/recovery path.
-- Metrics/logs dùng để quan sát.
-- Điều kiện dừng.
-- Stakeholder cần thông báo.
+Before deploying, action owners confirm:
+- Affected services, environments, regions, and cohorts.
+- Related components and configurations.
+- Approvers and executors.
+- Change windows and rollback/recovery paths.
+- Metrics/logs used to observe rollout.
+- Stop conditions.
+- Stakeholders to notify.
 
-### 14.2. Kiểm thử trước khi mở rộng
+### 14.2. Testing Before Broad Rollout
 
-Tùy loại action, dùng:
-- Unit/integration/contract test.
+Depending on action type, use:
+- Unit/integration/contract tests.
 - Static policy/config validation.
-- Staging hoặc pre-production.
-- Canary và progressive delivery.
-- Fault injection/chaos test trong phạm vi được phê duyệt.
-- Restore/reconciliation drill.
-- Tabletop hoặc simulation cho process change.
+- Staging or pre-production.
+- Canaries and progressive delivery.
+- Approved fault-injection/chaos tests.
+- Restore/reconciliation drills.
+- Tabletops or simulations for process changes.
 
-### 14.3. Xác minh sau triển khai
+### 14.3. Post-Rollout Verification
 
-Kiểm tra:
-- Đúng version/config/flag đã effective.
-- Control được kích hoạt trên đúng scope.
-- Alert route và owner hoạt động.
-- Không có unintended side effect.
-- Audit trail và evidence được lưu.
-- Acceptance criteria đã đạt.
-- Effectiveness test đã được lên lịch hoặc thực hiện.
+Verify:
+- Expected version/config/flag is effective.
+- Control activates across the target scope.
+- Alert routing and owners work.
+- No unintended side effects appear.
+- Audit trails and evidence are preserved.
+- Acceptance criteria passed.
+- Effectiveness test is scheduled or completed.
 
-### 14.4. Rollback action cũng phải được quản lý
+### 14.4. Action Rollbacks Also Need Governance
 
-Nếu action làm tăng risk:
-- Dừng rollout theo stop condition.
-- Khôi phục trạng thái an toàn đã xác định.
-- Giữ evidence về lỗi của action.
-- Cập nhật finding và action plan.
-- Không đánh dấu action thành công chỉ vì code đã merge.
+If an action increases risk:
+- Halt rollout per stop conditions.
+- Restore the defined safe state.
+- Preserve evidence of why the action failed.
+- Update findings and action plans.
+- Never mark an action successful merely because code merged.
 
-## 15. Thiết kế effectiveness test
+## 15. Designing Effectiveness Tests
 
-### 15.1. Test đúng failure mode
+### 15.1. Test the Right Failure Mode
 
-Nếu finding liên quan queue backlog, test phải tạo backlog hoặc mô phỏng throughput giảm. Nếu finding liên quan config propagation, test phải tạo trạng thái instance lệch revision. Một test chỉ xác nhận code path chạy không chứng minh control ngăn failure mode.
+If a finding involved queue backlogs, tests must generate backlogs or simulate falling throughput. If a finding involved config propagation, tests must create divergent instance revisions. A test verifying only the happy code path does not prove the control stops the failure mode.
 
-### 15.2. Các loại effectiveness evidence
+### 15.2. Types of Effectiveness Evidence
 
-- **Negative test:** điều kiện nguy hiểm xuất hiện thì control chặn.
-- **Positive test:** điều kiện hợp lệ thì hệ thống vẫn hoạt động.
-- **Fault injection:** dependency/latency/error được mô phỏng trong phạm vi an toàn.
-- **Operational drill:** người trực nhận alert và thực hiện runbook.
-- **Production telemetry:** control hoạt động trên traffic thật theo thời gian.
-- **Audit review:** exception, bypass và override được ghi nhận.
-- **Recurrence trend:** failure mode có giảm về tần suất hoặc impact không?
+- **Negative tests:** control blocks when hazardous conditions arise.
+- **Positive tests:** system keeps operating under valid conditions.
+- **Fault injection:** dependency/latency/errors safely simulated.
+- **Operational drills:** on-call receives alerts and executes runbooks.
+- **Production telemetry:** control works on live traffic over time.
+- **Audit reviews:** exceptions, bypasses, and overrides are logged.
+- **Recurrence trends:** failure frequency or impact drops.
 
-### 15.3. Xác định baseline và target
+### 15.3. Defining Baselines and Targets
 
-Ghi:
-- Baseline trước action.
-- Target hoặc threshold.
-- Khoảng đo.
+Record:
+- Pre-action baseline.
+- Target or threshold.
+- Measurement window.
 - Population/cohort.
-- Nguồn dữ liệu.
-- Cách tính.
+- Data source.
+- Calculation method.
 - Known limitations.
 
-Ví dụ:
-- Baseline: p95 queue age 12 phút trước khi alert phát.
-- Target: alert page trong 2 phút sau khi threshold liên tục vượt 5 phút.
-- Test: tạo backlog có kiểm soát, kiểm tra signal → rule → route → page.
-- Production check: review các lần backlog thật trong 30 ngày và false-positive rate.
+Example:
+- Baseline: p95 queue age hit 12 minutes before alerts fired.
+- Target: alert pages within 2 minutes of threshold staying breached for 5 minutes.
+- Test: generate controlled backlog; verify signal → rule → route → page.
+- Production check: review real backlog events over 30 days and false-positive rates.
 
-Target cần phù hợp risk và SLO, không chọn chỉ để dễ đạt.
+Targets must match risk and SLOs, not be picked simply to be easy to hit.
 
-### 15.4. Tránh nhầm correlation với effectiveness
+### 15.4. Avoid Confusing Correlation with Effectiveness
 
-Nếu sau action không có incident mới trong 30 ngày, điều đó chưa tự chứng minh action hiệu quả; có thể failure mode không xuất hiện. Kết hợp test chủ động, operational telemetry và recurrence data.
+Zero repeat incidents over 30 days after an action does not automatically prove effectiveness; the failure mode might simply not have triggered. Combine proactive tests, operational telemetry, and recurrence trends.
 
-### 15.5. Kiểm tra side effects
+### 15.5. Checking Side Effects
 
-Action có thể giảm một rủi ro nhưng tăng rủi ro khác:
-- Retry giảm nhưng request bị drop sớm.
-- Alert tăng nhưng paging fatigue tăng.
-- Canary chặt hơn nhưng rollout bị kẹt.
-- Access restriction tốt hơn nhưng emergency access bị chậm.
-- Queue isolation bảo vệ payment nhưng tạo starvation ở priority thấp.
+An action can lower one risk while raising another:
+- Fewer retries, yet more requests dropped early.
+- More alerts, yet higher paging fatigue.
+- Stricter canaries, yet stalled rollouts.
+- Tighter access, yet slower emergency break-glass.
+- Queue isolation protecting payments, yet starving low-priority jobs.
 
-Effectiveness review phải xem cả mục tiêu và side effects.
+Effectiveness reviews must inspect both primary goals and side effects.
 
-## 16. Quản lý action lifecycle
+## 16. Managing Action Lifecycles
 
-### 16.1. Trạng thái tham khảo
+### 16.1. Reference Statuses
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| **Proposed** | Đề xuất đang được xem xét |
-| **Accepted** | Có owner, scope và priority được thống nhất |
-| **In progress** | Đang triển khai |
-| **Blocked** | Có blocker được ghi và có owner xử lý |
-| **Implemented** | Deliverable đã triển khai, chưa đủ evidence hiệu quả |
-| **Verified** | Acceptance/effectiveness evidence đạt theo tiêu chí |
-| **Deferred** | Có quyết định defer và risk acceptance phù hợp |
-| **Rejected** | Không thực hiện, có rationale và người phê duyệt |
-| **Superseded** | Được thay thế bởi action khác có liên kết |
-| **Closed** | Governance và evidence yêu cầu đã hoàn tất |
+| **Proposed** | Suggested intervention under evaluation |
+| **Accepted** | Owner, scope, and priority agreed |
+| **In progress** | Actively being implemented |
+| **Blocked** | Blocker logged with resolution owner |
+| **Implemented** | Deliverable deployed, effectiveness evidence still incomplete |
+| **Verified** | Acceptance and effectiveness evidence meet criteria |
+| **Deferred** | Formal deferral and risk acceptance recorded |
+| **Rejected** | Not pursued, with rationale and approver |
+| **Superseded** | Replaced by another linked action |
+| **Closed** | All governance and required evidence completed |
 
-Tên trạng thái có thể khác giữa các công cụ. Quan trọng là phân biệt code merged, deployed, effective và verified.
+Status names may vary across tools. What matters is separating code merged, deployed, effective, and verified.
 
-### 16.2. Không đóng chỉ vì ticket Done
+### 16.2. Do Not Close Just Because Ticket Is Done
 
-Trước khi đóng, hỏi:
-- Deliverable có đúng scope?
-- Acceptance test có bằng chứng?
-- Effectiveness test có chạy?
-- Residual risk còn lại?
-- Runbook/alert/owner đã cập nhật?
-- Exception/temporary control có expiry?
-- Evidence link có thể truy vết?
+Before closing, verify:
+- Deliverable matches scope?
+- Acceptance tests have evidence?
+- Effectiveness tests ran?
+- Residual risks documented?
+- Runbooks/alerts/owners updated?
+- Exceptions/interim controls have expiries?
+- Evidence links are traceable?
 
-### 16.3. Reopen action
+### 16.3. Reopening Actions
 
-Mở lại khi:
-- Effectiveness test fail.
-- Control bị bypass hoặc không hoạt động.
-- Failure mode tái diễn.
-- Scope triển khai thiếu.
-- Metric/target được phát hiện sai.
-- Side effect mới làm risk tăng.
+Reopen when:
+- Effectiveness tests fail.
+- Controls are bypassed or fail to run.
+- Failure mode recurs.
+- Deployment scope was incomplete.
+- Metrics/targets turn out wrong.
+- New side effects increase risk.
 
-Reopen là một phần bình thường của learning loop, không phải dấu hiệu cần che giấu.
+Reopening is a healthy part of the learning loop, not something to hide.
 
-## 17. Theo dõi action ở cấp hệ thống
+## 17. Tracking Actions at the System Level
 
-### 17.1. Không chỉ đếm ticket
+### 17.1. Do Not Count Tickets Alone
 
-Số action hoàn thành không nói lên rủi ro đã giảm. Theo dõi:
-- Tỷ lệ action có evidence/finding link.
-- Tỷ lệ có accountable owner và due date.
-- Tỷ lệ có acceptance criteria.
-- Tỷ lệ có effectiveness test.
-- Action overdue theo mức priority.
-- Thời gian từ finding tới verified.
-- Số action reopen.
-- Recurrence và impact của failure mode liên quan.
-- Exception/risk acceptance quá hạn.
-- Side effects từ control mới.
+Completed action counts do not prove risk fell. Track:
+- Share of actions with evidence/finding links.
+- Share with accountable owners and due dates.
+- Share with acceptance criteria.
+- Share with effectiveness tests.
+- Overdue actions by priority.
+- Time from finding to verified.
+- Reopened action counts.
+- Recurrence and impact of linked failure modes.
+- Expired exceptions/risk acceptances.
+- Side effects from new controls.
 
-### 17.2. Xem xu hướng theo failure mode
+### 17.2. Analyzing Trends by Failure Mode
 
-Gom findings theo chủ đề:
+Cluster findings by theme:
 - Deployment/config propagation.
-- Dependency/retry/capacity.
+- Dependencies, retries, and capacity.
 - Data integrity/reconciliation.
 - Detection/paging.
 - Access/security.
-- Incident command/handoff.
-- Recovery/restore.
+- Incident command/handoffs.
+- Recovery/restores.
 - Customer communication.
 
-Nếu nhiều service cùng gặp một pattern, có thể cần platform-level action hoặc engineering standard.
+If multiple services hit the same pattern, a platform-level action or engineering standard may be needed.
 
-### 17.3. Reliability review
+### 17.3. Reliability Reviews
 
-Ở buổi review định kỳ:
-- Xem P0/P1 còn mở.
-- Kiểm tra action blocked/deferred.
-- Đánh giá risk acceptance sắp hết hạn.
-- Xem action đã implemented nhưng chưa verified.
-- Kiểm tra recurrence và effectiveness signals.
-- Quyết định escalation hoặc đổi priority.
-- Ghi quyết định và owner tiếp theo.
+In periodic reviews:
+- Inspect open P0/P1 items.
+- Check blocked/deferred actions.
+- Review expiring risk acceptances.
+- Check implemented-but-unverified actions.
+- Review recurrence and effectiveness signals.
+- Decide on escalations or reprioritizations.
+- Record decisions and follow-up owners.
 
-## 18. Ví dụ chi tiết: từ retry storm tới action đã xác minh
+## 18. Detailed Example: From Retry Storm to Verified Actions
 
 ### 18.1. Evidence
 
-- Provider p99 latency tăng từ 400 ms lên 2,8 s.
-- Retry count tăng 5,5 lần trong 6 phút.
-- Connection pool đạt 95% capacity.
-- Checkout success giảm 11% ở region A.
-- 63 transaction ở trạng thái UNKNOWN.
-- Alert hiện tại chỉ theo dõi process health và HTTP 5xx.
+- Provider p99 latency climbed from 400 ms to 2.8 s.
+- Retry count surged 5.5x over 6 minutes.
+- Connection pool hit 95% capacity.
+- Checkout success fell 11% in region A.
+- 63 transactions ended in UNKNOWN state.
+- Current alerts tracked only process health and HTTP 5xx.
 
 ### 18.2. Findings
 
-1. Retry policy không có budget theo dependency và làm tăng tải khi provider chậm.
-2. Process health alert không phát hiện business degradation hoặc transaction UNKNOWN.
-3. Runbook không chỉ rõ khi nào pause replay và ai xác nhận transaction state.
+1. Retry policies lacked per-dependency budgets and amplified load when the provider slowed.
+2. Process-health alerts missed business degradation and UNKNOWN transactions.
+3. Runbooks failed to specify when to pause replays and who confirms transaction state.
 
-### 18.3. Control objectives
+### 18.3. Control Objectives
 
-- Giới hạn số retry và tổng retry load theo dependency.
-- Phát hiện business outcome UNKNOWN và route tới Payment On-call.
-- Ngăn replay cho tới khi transaction state được xác minh.
-- Cung cấp decision path và authority rõ cho responder.
+- Cap retry count and total retry load per dependency.
+- Detect UNKNOWN business outcomes and route to Payment On-call.
+- Block replays until transaction states are verified.
+- Provide responders clear decision paths and authority.
 
-### 18.4. Action set
+### 18.4. Action Set
 
 | Action | Owner | Priority | Acceptance | Effectiveness |
 |---|---|---|---|---|
-| Thêm retry budget, backoff, jitter và circuit breaker theo provider | Payment Engineering | P1 | Integration tests xác nhận retry cap và circuit transitions | Latency injection không tạo retry amplification vượt budget |
-| Thêm alert cho UNKNOWN transaction age/count | SRE | P1 | Test signal và paging route | Controlled unknown-state drill page đúng owner trước SLA |
-| Thêm replay guard khi chưa reconcile | Data Platform | P1 | Test chặn replay với trạng thái UNKNOWN | Drill chứng minh không phát sinh duplicate side effect |
-| Cập nhật runbook pause/reconcile/resume | Payment Operations | P2 | Tabletop đạt các decision checkpoints | On-call drill hoàn thành đúng flow và không replay mù |
+| Add per-provider retry budget, backoff, jitter, and circuit breaker | Payment Engineering | P1 | Integration tests verify retry caps and circuit transitions | Latency injection produces zero retry amplification past budget |
+| Add alert for UNKNOWN transaction age/count | SRE | P1 | Signal and paging route tested | Controlled unknown-state drill pages right owner before SLA |
+| Add replay guard while unreconciled | Data Platform | P1 | Test blocks replay on UNKNOWN state | Drill proves zero duplicate side effects |
+| Update pause/reconcile/resume runbook | Payment Operations | P2 | Tabletop hits all decision checkpoints | On-call drill follows flow without blind replays |
 
-### 18.5. Theo dõi sau triển khai
+### 18.5. Post-Implementation Tracking
 
-- Ghi baseline và target cho retry rate, queue age, transaction UNKNOWN.
-- Chạy fault injection trong môi trường được phê duyệt.
-- Triển khai canary và quan sát side effects.
-- Kiểm tra alert routing và response time.
+- Record baselines and targets for retry rates, queue age, and UNKNOWN transactions.
+- Run fault injection in an approved environment.
+- Roll out via canary and watch side effects.
+- Check alert routing and response times.
 - Review transaction reconciliation.
-- Đóng từng action theo evidence riêng; không gộp toàn bộ thành một ticket Done.
+- Close each action on its own evidence; never lump everything into one Done ticket.
 
-## 19. Mẫu action register
+## 19. Sample Action Register
 
 ~~~yaml
 postmortem_actions:
@@ -725,9 +726,9 @@ postmortem_actions:
     next_review: "2026-12-08"
 ~~~
 
-Schema chỉ minh họa. Chuyển field và status sang action tracker của tổ chức; không để null owner hoặc risk acceptance trôi nổi khi action thực sự cần người chịu trách nhiệm.
+Schema is illustrative. Map fields and statuses to your organization's action tracker; never leave null owners or open-ended risk acceptances when accountability is required.
 
-## 20. Mẫu action brief cho người thực hiện
+## 20. Sample Action Brief for Implementers
 
 ~~~text
 POSTMORTEM ACTION BRIEF
@@ -758,31 +759,31 @@ Status:
 Next review:
 ~~~
 
-Action owner cần hiểu vì sao hành động tồn tại và failure mode nào nó xử lý. Nếu người nhận chỉ nhìn thấy một ticket kỹ thuật mà không biết evidence và risk, họ khó chọn đúng trade-off khi scope hoặc implementation thay đổi.
+Action owners need to understand why an action exists and which failure mode it addresses. When implementers see only a generic technical ticket stripped of evidence and risk, they struggle to make the right trade-offs if scope or implementation shifts.
 
-## 21. Mẫu review action trước khi chấp nhận
+## 21. Pre-Acceptance Action Review Checklist
 
-Trước khi chuyển Proposed sang Accepted, facilitator/service owner có thể dùng câu hỏi:
+Before moving from Proposed to Accepted, facilitators/service owners can check:
 
-1. Evidence có nguồn và scope rõ không?
-2. Finding có mô tả failure mode hoặc control gap không?
-3. Risk có đủ cụ thể để ưu tiên không?
-4. Control objective có đo hoặc quan sát được không?
-5. Action có tác động đúng cơ chế gây rủi ro không?
-6. Có biện pháp mạnh hơn hoặc ít side effect hơn?
-7. Deliverable có thể kiểm tra?
-8. Có một accountable owner?
-9. Priority và due date có rationale?
-10. Dependencies và approval đã được nhận diện?
-11. Acceptance criteria có test được?
-12. Effectiveness test có đại diện failure mode?
-13. Residual risk và exception có owner/expiry?
-14. Có thể triển khai an toàn và quan sát side effects?
-15. Có liên kết tới runbook, alert hoặc training cần cập nhật?
+1. Does evidence have clear sources and scope?
+2. Does the finding describe a failure mode or control gap?
+3. Is risk concrete enough to prioritize?
+4. Is the control objective measurable or observable?
+5. Does the action target the mechanism driving risk?
+6. Are there stronger interventions or options with fewer side effects?
+7. Is the deliverable verifiable?
+8. Is there one accountable owner?
+9. Do priority and due date have rationale?
+10. Are dependencies and approvals identified?
+11. Are acceptance criteria testable?
+12. Does the effectiveness test represent the failure mode?
+13. Do residual risks and exceptions have owners/expiries?
+14. Can it roll out safely with side-effect monitoring?
+15. Does it link to runbooks, alerts, or training needing updates?
 
-Nếu câu trả lời còn thiếu, action có thể ở Proposed hoặc cần thêm investigation. Không chấp nhận một action chỉ để làm postmortem trông có nhiều đầu việc.
+If answers are missing, keep the action in Proposed or run further investigation. Never accept actions just to make a postmortem look busy.
 
-## 22. Runbook: chuyển finding thành action đã xác minh
+## 22. Runbook: Turning Findings Into Verified Actions
 
 ~~~text
 RUNBOOK — Evidence-based post-incident actions
@@ -841,284 +842,284 @@ TRIGGER
     - Review recurrence and control performance.
 ~~~
 
-Runbook này là khung hướng dẫn; quy trình change, security, risk acceptance và approval chính thức của tổ chức vẫn được áp dụng.
+This runbook is a guiding framework; formal organizational change, security, risk-acceptance, and approval workflows still apply.
 
-## 23. Diễn tập workshop: action phải giải quyết đúng failure mode
+## 23. Workshop Drill: Actions Must Target the Right Failure Mode
 
-### 23.1. Tám lượt tabletop
+### 23.1. Eight Tabletop Turns
 
-**Lượt 1 — Action chung chung:** Finding là config propagation không đồng nhất. Nhóm đề xuất “nhắc mọi người kiểm tra kỹ”. Người học phải chuyển thành control objective và gate có test.
+**Turn 1 — Vague action:** Finding is inconsistent config propagation. Team proposes "remind everyone to double-check." Learners convert this into a control objective and tested gate.
 
-**Lượt 2 — Alert thiếu business signal:** HTTP success xanh nhưng transaction UNKNOWN tăng. Nhóm phải chọn metric, owner, routing và effectiveness drill.
+**Turn 2 — Alert missing business signal:** HTTP success is green while UNKNOWN transactions rise. Learners define the metric, owner, routing, and effectiveness drill.
 
-**Lượt 3 — Retry storm:** Provider latency tăng và retry khuếch đại. Nhóm phải xác định retry budget, idempotency, circuit protection và fault-injection test.
+**Turn 3 — Retry storm:** Provider latency rises and retries amplify. Learners specify retry budgets, idempotency, circuit protection, and fault-injection tests.
 
-**Lượt 4 — Training thay cho guardrail:** Một lệnh destructive được phép chạy trên namespace sai. Người học phải đánh giá policy-as-code/permission boundary trước khi đề xuất đào tạo.
+**Turn 4 — Training instead of guardrails:** A destructive command could run in the wrong namespace. Learners evaluate policy-as-code and permission boundaries before suggesting training.
 
-**Lượt 5 — Action không có owner:** Ticket ghi “Platform/SRE sẽ xử lý”. Người học phải chọn một accountable owner và phân contributor.
+**Turn 5 — Unowned action:** Ticket says "Platform/SRE will handle." Learners assign one accountable owner and separate contributors.
 
-**Lượt 6 — Acceptance đạt, effectiveness fail:** Alert unit test pass nhưng paging route không gửi tới on-call. Người học phải giữ action ở trạng thái chưa Verified và mở follow-up.
+**Turn 6 — Acceptance passes, effectiveness fails:** Alert unit tests pass, yet paging routes fail to reach on-call. Learners keep the action unverified and open follow-ups.
 
-**Lượt 7 — Action bị defer:** Dependency vendor chưa sẵn sàng, risk còn mở. Người học phải ghi compensating control, authority, expiry và review date.
+**Turn 7 — Deferred action:** Vendor dependency unavailable for months, risk stays open. Learners document compensating controls, authority, expiry, and review dates.
 
-**Lượt 8 — Failure mode tái diễn:** Action đã Closed nhưng incident cùng pattern xảy ra. Người học phải reopen, xem lại test coverage và kiểm tra control có bị bypass không.
+**Turn 8 — Recurring failure mode:** Action was Closed, yet the same incident pattern returns. Learners reopen, inspect test coverage, and check for control bypasses.
 
-### 23.2. Diễn tập thực hành
+### 23.2. Hands-On Exercise
 
-- Cung cấp incident finding có source, scope và confidence.
-- Đưa ra ba action đề xuất, trong đó hai action chỉ là khẩu hiệu.
-- Yêu cầu viết control objective trước khi chọn solution.
-- Tạo action register với owner, due date và dependency.
-- Viết acceptance criteria và effectiveness test riêng.
-- Chạy một test mô phỏng failure mode.
-- Đưa vào một side effect để nhóm xem xét.
-- Yêu cầu quyết định Verified, Blocked, Deferred hay Reopened dựa trên evidence.
+- Provide an incident finding with source, scope, and confidence.
+- Present three proposed actions, two of which are empty slogans.
+- Require writing a control objective before picking a solution.
+- Build an action register with owners, due dates, and dependencies.
+- Write separate acceptance criteria and effectiveness tests.
+- Run a failure-mode simulation test.
+- Inject a side effect for the team to evaluate.
+- Decide Verified, Blocked, Deferred, or Reopened based on evidence.
 
-### 23.3. Tiêu chí đạt
+### 23.3. Passing Criteria
 
-| Năng lực | Bằng chứng |
+| Competency | Evidence |
 |---|---|
-| Evidence linkage | Action trỏ tới evidence/finding có nguồn |
-| Risk definition | Nêu rõ failure mode và impact |
-| Control objective | Mô tả safe state quan sát được |
-| Intervention | Chọn biện pháp đúng cơ chế |
-| Ownership | Một accountable owner |
-| Delivery | Deliverable, priority, due date và dependency rõ |
-| Acceptance | Có test xác nhận triển khai đúng |
-| Effectiveness | Có test trong failure mode liên quan |
-| Governance | Blocker/deferral/risk acceptance có authority và expiry |
-| Follow-through | Đóng/reopen theo evidence và recurrence |
+| Evidence linkage | Action points to sourced evidence/findings |
+| Risk definition | Clearly states failure mode and impact |
+| Control objective | Describes observable safe state |
+| Intervention | Picks measure matching the mechanism |
+| Ownership | Single accountable owner |
+| Delivery | Clear deliverable, priority, due date, and dependencies |
+| Acceptance | Tests confirm accurate deployment |
+| Effectiveness | Tested under relevant failure mode |
+| Governance | Blockers/deferrals/risk acceptance have authority and expiries |
+| Follow-through | Closed/reopened based on evidence and recurrence |
 
-### 23.4. Câu hỏi debrief
+### 23.4. Debrief Questions
 
-- Action nào chỉ yêu cầu con người cẩn thận hơn?
-- Có finding nào chưa đủ evidence?
-- Control objective có được định nghĩa trước giải pháp?
-- Acceptance có bị nhầm với effectiveness?
-- Ai là accountable owner?
-- Rủi ro nào còn tồn tại trong thời gian defer?
-- Bằng chứng nào khiến nhóm tự tin đóng action?
-- Điều gì sẽ khiến action cần được mở lại?
+- Which actions merely told humans to be more careful?
+- Were any findings short on evidence?
+- Were control objectives defined before picking solutions?
+- Was acceptance confused with effectiveness?
+- Who is the accountable owner?
+- Which risks persist during deferral?
+- What evidence gives confidence to close an action?
+- What would trigger reopening an action?
 
-## 24. Bài tập áp dụng có lời giải
+## 24. Applied Exercises with Solutions
 
-### Bài A — “Cẩn thận hơn khi deploy”
+### Exercise A — "Be More Careful Deploying"
 
-Incident cho thấy 8% instance chưa nhận config mới nhưng promotion đã tiếp tục.
+An incident showed 8% of instances lacked new config yet promotion proceeded.
 
-**Câu hỏi:** Viết lại action.
+**Question:** Rewrite the action.
 
-**Gợi ý:** Thêm gate xác minh effective config revision trong cohort trước promotion; chặn khi revision mismatch; test với propagation delay; owner là Release/Platform Owner.
+**Guidance:** Add a gate verifying effective config revision across the cohort before promotion; block on revision mismatches; test with propagation delays; owner is Release/Platform Owner.
 
-### Bài B — “Tăng monitoring”
+### Exercise B — "Improve Monitoring"
 
-HTTP 200 không giảm nhưng ledger có 40 giao dịch UNKNOWN.
+HTTP 200 did not drop, yet ledgers showed 40 UNKNOWN transactions.
 
-**Câu hỏi:** Action cần đo điều gì?
+**Question:** What must the action measure?
 
-**Gợi ý:** Business invariant cho transaction UNKNOWN theo age/count và scope; route tới Payment On-call; controlled drill xác nhận page và runbook action.
+**Guidance:** Business invariant for UNKNOWN transactions by age/count and scope; route to Payment On-call; controlled drill verifying pages and runbook actions.
 
-### Bài C — “Đào tạo on-call”
+### Exercise C — "Train On-Call"
 
-Responder replay giao dịch chưa xác minh vì runbook không nói rõ trạng thái UNKNOWN.
+Responders replayed unverified transactions because the runbook didn't clarify UNKNOWN states.
 
-**Câu hỏi:** Chỉ training có đủ?
+**Question:** Is training alone enough?
 
-**Gợi ý:** Cần state machine rõ, replay guard, reconciliation source of truth và runbook. Training/drill bổ sung để kiểm tra năng lực xử lý.
+**Guidance:** Need clear state machines, replay guards, reconciliation sources of truth, and runbooks. Training/drills supplement to test execution capability.
 
-### Bài D — “Cải thiện retry”
+### Exercise D — "Improve Retries"
 
-Retry tăng 6 lần khi provider latency cao.
+Retries surged 6x during high provider latency.
 
-**Câu hỏi:** Viết control objective và test.
+**Question:** Write the control objective and test.
 
-**Gợi ý:** Giới hạn retry amplification theo dependency; đặt retry budget/backoff/jitter/circuit breaker; fault injection xác nhận retry không vượt budget và idempotency bảo vệ side effect.
+**Guidance:** Bound retry amplification per dependency; apply retry budgets, backoff, jitter, and circuit breakers; fault injection verifies retries stay under budget and idempotency protects side effects.
 
-### Bài E — “Cải thiện phối hợp”
+### Exercise E — "Coordinate Better"
 
-Incident có ba nhóm thay đổi production không biết hành động của nhau.
+Three teams modified production during an incident unaware of one another's changes.
 
-**Câu hỏi:** Action cụ thể?
+**Question:** Concrete action?
 
-**Gợi ý:** Thiết lập IC/Technical Lead/Scribe, change ledger chung, owner cho workstream và action approval. Drill mô phỏng hai change cạnh tranh để kiểm tra coordination.
+**Guidance:** Establish IC/Technical Lead/Scribe, a shared change ledger, workstream owners, and action approvals. Drill simulating two competing changes to verify coordination.
 
-### Bài F — Owner là cả team
+### Exercise F — Team-Wide Owner
 
-Action “SRE/Platform bổ sung alert” không có cá nhân chịu trách nhiệm.
+Action "SRE/Platform add alert" lacks an accountable person.
 
-**Câu hỏi:** Sửa thế nào?
+**Question:** How to fix?
 
-**Gợi ý:** Chỉ định một accountable owner; nêu contributors và dependency riêng. Owner chịu trách nhiệm delivery và effectiveness evidence.
+**Guidance:** Assign one accountable owner; list contributors and dependencies separately. The owner is accountable for delivery and effectiveness evidence.
 
-### Bài G — Ticket đã merged
+### Exercise G — Ticket Merged
 
-Code alert đã merge nhưng chưa test paging route.
+Alert code merged, yet paging route remains untested.
 
-**Câu hỏi:** Trạng thái?
+**Question:** Status?
 
-**Gợi ý:** Implemented, chưa Verified. Acceptance cần end-to-end signal → rule → route → page → acknowledgement.
+**Guidance:** Implemented, not yet Verified. Acceptance requires end-to-end signal → rule → route → page → acknowledgement.
 
-### Bài H — Không có incident tái diễn
+### Exercise H — Zero Recurrence
 
-Sau action 30 ngày chưa có incident tương tự.
+30 days after an action, no similar incident has occurred.
 
-**Câu hỏi:** Có thể kết luận action hiệu quả?
+**Question:** Can you conclude the action is effective?
 
-**Gợi ý:** Chưa đủ. Chạy controlled failure-mode test hoặc drill, xem telemetry và xác nhận exposure/population.
+**Guidance:** Not enough. Run controlled failure-mode tests or drills, check telemetry, and verify exposure/population.
 
-### Bài I — Action P1 bị blocked bởi vendor
+### Exercise I — P1 Action Blocked by Vendor
 
-Vendor chưa hỗ trợ API cần thiết trong 3 tháng.
+Vendor will not support a required API for 3 months.
 
-**Câu hỏi:** Cần ghi gì?
+**Question:** What must be recorded?
 
-**Gợi ý:** Blocker, vendor owner, risk còn lại, compensating control, risk acceptance authority/expiry, review checkpoint và fallback option.
+**Guidance:** Blocker, vendor owner, residual risk, compensating controls, risk-acceptance authority/expiry, review checkpoints, and fallback options.
 
-### Bài J — Risk accepted
+### Exercise J — Risk Accepted
 
-Service owner chấp nhận tiếp tục dùng manual approval trong 6 tháng.
+Service owner accepts keeping manual approvals for 6 months.
 
-**Câu hỏi:** Có đóng action?
+**Question:** Should the action close?
 
-**Gợi ý:** Chỉ đóng theo trạng thái risk accepted nếu governance cho phép; ghi approver, rationale, scope, compensating control và expiry. Không ghi Verified.
+**Guidance:** Close only as risk-accepted if governance allows; record approver, rationale, scope, compensating controls, and expiry. Never mark Verified.
 
-### Bài K — Một action giải quyết nhiều findings
+### Exercise K — One Action Addresses Multiple Findings
 
-Alert mới có thể xử lý queue backlog và transaction delay.
+A new alert can cover both queue backlogs and transaction delays.
 
-**Câu hỏi:** Có nên gộp?
+**Question:** Should they be merged?
 
-**Gợi ý:** Có thể gộp nếu cùng control, owner và effectiveness test; giữ traceability tới từng finding và tránh làm mất các acceptance criteria riêng.
+**Guidance:** Yes, if they share the same control, owner, and effectiveness test; preserve traceability to each finding without dropping distinct acceptance criteria.
 
-### Bài L — Action tạo side effect
+### Exercise L — Action Creates Side Effects
 
-Circuit breaker giảm provider load nhưng làm request fail-fast tăng.
+Circuit breaker cuts provider load yet increases fail-fast request drops.
 
-**Câu hỏi:** Đánh giá effectiveness ra sao?
+**Question:** How to assess effectiveness?
 
-**Gợi ý:** Xem cả retry/provider load và user success/latency; điều chỉnh threshold/fallback. Không tuyên bố thành công chỉ vì một metric tốt lên.
+**Guidance:** Inspect both retry/provider load and user success/latency; tune thresholds/fallbacks. Never declare success just because one metric improved.
 
-### Bài M — Finding có confidence thấp
+### Exercise M — Low-Confidence Finding
 
-Một responder nhớ rằng alert không tới nhưng paging audit không còn.
+A responder recalls the alert never arrived, yet paging audits are gone.
 
-**Câu hỏi:** Có thể tạo action P1?
+**Question:** Can you create a P1 action?
 
-**Gợi ý:** Có thể tạo investigation action để xác minh routing/retention; ghi confidence thấp và tránh kết luận chắc chắn. Nếu risk lớn, áp dụng kiểm tra tạm thời có scope.
+**Guidance:** Create an investigation action to check routing/retention; mark low confidence and avoid hard claims. If risk is large, apply scoped interim checks.
 
-### Bài N — Action không có deadline
+### Exercise N — Action Without Deadline
 
-“Trong tương lai sẽ cải thiện restore drill.”
+"Improve restore drills in the future."
 
-**Câu hỏi:** Viết lại?
+**Question:** Rewrite?
 
-**Gợi ý:** Chỉ định Restore Owner, service scope, ngày diễn tập, RTO/RPO target, integrity checks, evidence report và review date.
+**Guidance:** Assign Restore Owner, service scope, drill date, RTO/RPO targets, integrity checks, evidence report, and review date.
 
-### Bài O — Action cũ đã superseded
+### Exercise O — Old Action Superseded
 
-Một platform-level guardrail thay thế ba action service-level.
+A platform-level guardrail replaces three service-level actions.
 
-**Câu hỏi:** Xử lý action cũ?
+**Question:** How to handle old actions?
 
-**Gợi ý:** Đánh dấu Superseded, liên kết action thay thế, chứng minh scope bao phủ và giữ lại risk/evidence liên quan.
+**Guidance:** Mark Superseded, link the replacing action, verify scope coverage, and retain linked risks/evidence.
 
-### Bài P — Failure mode tái diễn sau Verified
+### Exercise P — Failure Mode Recurred After Verified
 
-Incident mới cho thấy gate đã bị bypass bằng emergency override không có expiry.
+A new incident shows the gate was bypassed via an emergency override lacking expiry.
 
-**Câu hỏi:** Làm gì?
+**Question:** What to do?
 
-**Gợi ý:** Reopen hoặc tạo action mới liên kết finding; kiểm tra audit, override policy, owner và expiry; test cả normal path và emergency path.
+**Guidance:** Reopen or create a new action tied to the finding; inspect audits, override policies, owners, and expiries; test both normal and emergency paths.
 
-### Bài Q — Action chỉ có acceptance test
+### Exercise Q — Action Has Only Acceptance Tests
 
-Unit test pass nhưng chưa thử với delayed dependency.
+Unit tests pass, yet delayed dependencies were never tested.
 
-**Câu hỏi:** Có thể đóng?
+**Question:** Can it close?
 
-**Gợi ý:** Chưa Verified về effectiveness. Bổ sung failure-mode test phù hợp và kiểm tra side effects.
+**Guidance:** Not Verified for effectiveness. Add appropriate failure-mode tests and check side effects.
 
-### Bài R — Không có nguồn cho recommendation
+### Exercise R — Unsourced Recommendation
 
-Nhóm đề xuất “chuyển sang database mới” nhưng postmortem không có evidence về database failure.
+Team proposes "migrate to a new database," yet the postmortem has no evidence of database failures.
 
-**Câu hỏi:** Tiếp nhận action?
+**Question:** Accept the action?
 
-**Gợi ý:** Yêu cầu finding/evidence và control objective trước. Có thể mở investigation hoặc architecture assessment, nhưng không gán recommendation thành action bắt buộc nếu chưa có căn cứ.
+**Guidance:** Require findings/evidence and control objectives first. Open an investigation or architecture assessment if warranted, rather than committing unsubstantiated mandates.
 
-## 25. Những sai lầm thường gặp khi quản lý action
+## 25. Common Mistakes When Managing Actions
 
-| Sai lầm | Vì sao không hiệu quả | Cách làm phù hợp |
+| Mistake | Why It Fails | Appropriate Practice |
 |---|---|---|
-| “Cẩn thận hơn” | Không thay đổi control hoặc môi trường làm việc | Tự động hóa guardrail và giảm phụ thuộc vào trí nhớ |
-| “Tăng monitoring” | Không xác định signal, threshold, owner hoặc action | Định nghĩa SLI/alert, route, runbook và test |
-| Chọn giải pháp trước khi hiểu finding | Có thể xử lý symptom sai hoặc tạo side effect | Viết evidence, failure mode và control objective trước |
-| Một action cho mọi findings | Owner và tiêu chí quá rộng | Tách theo control objective và traceability |
-| Không có accountable owner | Không ai chịu trách nhiệm cuối cùng | Chỉ định một owner và contributors |
-| Due date tùy ý | Không phản ánh risk hoặc dependency | Ghi rationale, checkpoint và escalation |
-| Chỉ có acceptance test | Biết code hoạt động nhưng chưa biết risk giảm | Bổ sung effectiveness test trong failure mode |
-| Đóng khi ticket Done | Status công cụ không chứng minh control effective | Yêu cầu evidence và residual-risk review |
-| Training thay cho thiết kế an toàn | Lỗi lặp lại khi con người chịu tải cao | Ưu tiên guardrail, safe default và automation |
-| Defer không expiry | Workaround trở thành rủi ro vĩnh viễn | Ghi approver, compensating control và review date |
-| Risk acceptance không có authority | Không có trách nhiệm governance rõ | Chỉ người có thẩm quyền mới được chấp nhận risk |
-| Đo action bằng số ticket | Tạo nhiều activity nhưng không giảm failure | Đo risk reduction, control effectiveness và recurrence |
-| Không kiểm tra side effect | Một rủi ro giảm nhưng rủi ro khác tăng | Theo dõi cả target và unintended outcomes |
-| Không reopen khi failure tái diễn | Bỏ qua bằng chứng control yếu | Reopen, cập nhật finding và thiết kế lại test |
+| "Be more careful" | Leaves controls and work environments unchanged | Automate guardrails and reduce memory reliance |
+| "Improve monitoring" | Omits signals, thresholds, owners, or actions | Define SLIs/alerts, routes, runbooks, and tests |
+| Picking solutions before understanding findings | May fix the wrong symptom or add side effects | State evidence, failure mode, and control objective first |
+| One action for all findings | Overly broad owner and criteria | Split by control objective and traceability |
+| No accountable owner | Nobody feels final responsibility | Assign one owner and separate contributors |
+| Arbitrary due dates | Ignores risk and dependencies | Document rationale, checkpoints, and escalation |
+| Acceptance tests only | Proves code runs, not that risk dropped | Add failure-mode effectiveness tests |
+| Closing when ticket is Done | Tool status does not prove control efficacy | Require evidence and residual-risk reviews |
+| Training instead of safe design | Errors recur under high human load | Prioritize guardrails, safe defaults, and automation |
+| Deferrals without expiries | Workarounds turn into permanent risk | Record approvers, compensating controls, and review dates |
+| Unauthorized risk acceptance | Unclear governance accountability | Only authorized leads may accept risk |
+| Measuring actions by ticket counts | Drives busywork without reducing failures | Measure risk reduction, control effectiveness, and recurrence |
+| Ignoring side effects | One risk drops while another spikes | Track both targets and unintended outcomes |
+| Not reopening on recurrence | Ignores evidence of weak controls | Reopen, update findings, and redesign tests |
 
-## 26. Checklist: action có gắn với evidence và đã được xác minh chưa?
+## 26. Checklist: Is the Action Evidence-Linked and Verified?
 
-### 26.1. Trước khi chấp nhận action
+### 26.1. Before Accepting an Action
 
-- [ ] Finding có evidence, nguồn, scope và confidence.
-- [ ] Failure mode và risk được mô tả cụ thể.
-- [ ] Control objective có thể quan sát hoặc đo lường.
-- [ ] Biện pháp được chọn phù hợp cơ chế gây rủi ro.
-- [ ] Đã xem xét prevention, constrain, detect, respond và recover.
-- [ ] Action có deliverable nhìn thấy được.
-- [ ] Có một accountable owner.
-- [ ] Priority và due date có rationale.
-- [ ] Dependencies, approvals và sequencing đã rõ.
-- [ ] Acceptance criteria có thể kiểm thử.
-- [ ] Effectiveness test đại diện failure mode.
-- [ ] Residual risk và side effects được ghi.
+- [ ] Finding has evidence, sources, scope, and confidence.
+- [ ] Failure mode and risk are concretely described.
+- [ ] Control objective is observable or measurable.
+- [ ] Selected intervention targets the risk mechanism.
+- [ ] Considered prevent, constrain, detect, respond, and recover layers.
+- [ ] Action has a visible deliverable.
+- [ ] Single accountable owner assigned.
+- [ ] Priority and due date have rationale.
+- [ ] Dependencies, approvals, and sequencing are clear.
+- [ ] Acceptance criteria are testable.
+- [ ] Effectiveness test represents the failure mode.
+- [ ] Residual risk and side effects are documented.
 
-### 26.2. Trong khi triển khai
+### 26.2. During Implementation
 
-- [ ] Scope và change boundary rõ.
-- [ ] Test phù hợp được thực hiện trước rollout.
-- [ ] Stop/rollback condition được xác định.
-- [ ] Effective state được xác minh sau triển khai.
-- [ ] Alert, routing, runbook và owner hoạt động end-to-end.
-- [ ] Evidence triển khai và test được lưu.
-- [ ] Blocker có owner và escalation.
-- [ ] Deferral/risk acceptance có authority và expiry.
+- [ ] Scope and change boundaries are clear.
+- [ ] Appropriate tests ran prior to rollout.
+- [ ] Stop/rollback conditions are defined.
+- [ ] Effective state verified post-rollout.
+- [ ] Alerts, routing, runbooks, and owners work end-to-end.
+- [ ] Rollout and test evidence preserved.
+- [ ] Blockers have owners and escalations.
+- [ ] Deferrals/risk acceptances have authority and expiries.
 
-### 26.3. Trước khi đóng action
+### 26.3. Before Closing an Action
 
-- [ ] Deliverable đúng scope và acceptance đạt.
-- [ ] Effectiveness test đã chạy hoặc có kế hoạch theo dõi được phê duyệt.
-- [ ] Side effects đã được xem xét.
-- [ ] Baseline và target được so sánh.
-- [ ] Residual risk có owner và cách quản lý.
-- [ ] Runbook/alert/standard/training được cập nhật nếu cần.
-- [ ] Evidence link có thể truy vết.
-- [ ] Status phản ánh đúng Implemented, Verified, Deferred hoặc Risk Accepted.
-- [ ] Có điều kiện reopen nếu failure mode tái diễn.
+- [ ] Deliverable matches scope and passes acceptance.
+- [ ] Effectiveness test completed or approved monitoring plan active.
+- [ ] Side effects examined.
+- [ ] Baselines and targets compared.
+- [ ] Residual risk has an owner and management plan.
+- [ ] Runbooks/alerts/standards/training updated as needed.
+- [ ] Evidence links are traceable.
+- [ ] Status accurately reflects Implemented, Verified, Deferred, or Risk Accepted.
+- [ ] Reopen triggers defined if the failure mode recurs.
 
-Năm câu hỏi nhanh trước khi đóng:
+Five quick questions before closing:
 
-> **Action này xử lý finding và evidence nào?**
-> **Control nào thực sự thay đổi và failure mode nào được bao phủ?**
-> **Acceptance đã đạt và effectiveness đã được kiểm tra ra sao?**
-> **Rủi ro hoặc side effect nào vẫn còn, ai sở hữu?**
-> **Bằng chứng nào đủ để người review độc lập xác nhận action đã có tác dụng?**
+> **Which finding and evidence does this action address?**
+> **Which control actually changed, and which failure mode is covered?**
+> **How were acceptance passed and effectiveness tested?**
+> **Which risks or side effects remain, and who owns them?**
+> **What evidence enables an independent reviewer to confirm the action worked?**
 
-## 27. Kết luận thực hành
+## 27. Practical Conclusion
 
-Một postmortem không tạo ra giá trị chỉ vì nhóm đã xác định được nhiều bài học hoặc mở nhiều ticket. Giá trị xuất hiện khi từng finding được nối với evidence, failure mode và risk; khi control objective mô tả trạng thái an toàn cần đạt; và khi action có deliverable, owner, priority, deadline cùng tiêu chí xác minh.
+A postmortem does not create value merely by listing lessons or opening tickets. Value emerges when every finding ties to evidence, failure modes, and risks; when control objectives define observable safe states; and when actions specify deliverables, owners, priorities, deadlines, and verification criteria.
 
-Hãy viết action để thay đổi điều kiện khiến failure có thể xảy ra, tăng khả năng phát hiện, giới hạn blast radius hoặc làm recovery đáng tin cậy hơn. Dùng training khi có khoảng trống năng lực thực sự, đồng thời cải thiện công cụ, quyền hạn và safe defaults để người trực có thể làm đúng trong điều kiện áp lực. Không biến “cẩn thận hơn” thành control duy nhất.
+Write actions that alter conditions enabling failures, strengthen detection, bound blast radius, or make recovery more reliable. Use training where genuine capability gaps exist, while improving tooling, permissions, and safe defaults so on-call can succeed under pressure. Never let "be more careful" serve as the sole control.
 
-Acceptance test chứng minh deliverable được triển khai đúng. Effectiveness test chứng minh control xử lý failure mode liên quan và không tạo side effect không chấp nhận được. Action chỉ nên được Verified/Closed khi evidence đủ, residual risk có owner và trạng thái governance phản ánh đúng thực tế. Nếu test fail hoặc incident tái diễn, hãy mở lại action và học từ bằng chứng mới.
+Acceptance tests prove a deliverable was built right. Effectiveness tests prove the control mitigates the failure mode without unacceptable side effects. Actions should only move to Verified/Closed once evidence is sufficient, residual risks are owned, and governance statuses match reality. When tests fail or incidents recur, reopen actions and learn from new evidence.
 
-**Hành động tốt không yêu cầu con người nhớ phải cẩn thận hơn; nó làm cho hệ thống an toàn hơn, tín hiệu rõ hơn và quyết định đúng dễ thực hiện hơn.**
+**Good actions do not demand that humans remember to be more careful; they make systems safer, signals clearer, and right decisions easier to take.**

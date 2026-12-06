@@ -1,47 +1,47 @@
-# Viết plugin bằng Interceptor
+# Writing a Plugin with Interceptor
 
-MyBatis cho phép ứng dụng chủ động viết SQL và kiểm soát ánh xạ tham số, kết quả. Khi cần quan sát hoặc bổ sung một hành vi chung cho nhiều statement, việc lặp mã trong từng mapper sẽ khó bảo trì. Cơ chế plugin giải quyết nhu cầu đó bằng cách chặn một số lời gọi nội bộ của MyBatis thông qua `Interceptor`.
+MyBatis lets an application explicitly write SQL and control parameter and result mapping. When you need to observe or add a shared behavior across many statements, duplicating code in each mapper becomes hard to maintain. The plugin mechanism solves that need by intercepting selected internal MyBatis calls through `Interceptor`.
 
-Trong chương **Mở rộng MyBatis** của **MYBATIS**, bài học này xây dựng một plugin đo thời gian lời gọi ở tầng `Executor`, đăng ký trong cấu hình XML hoặc Spring Boot, rồi phân tích giới hạn khi có cache, batch và nhiều plugin cùng hoạt động. Ví dụ giữ nguyên SQL, tham số và kết quả để tập trung vào cách viết một interceptor đúng hợp đồng.
+In the **MyBatis Extensions** chapter of **MYBATIS**, this lesson builds a plugin that measures call duration at the `Executor` layer, registers it in XML configuration or Spring Boot, and then analyzes limitations with caching, batching, and multiple plugins operating together. The example leaves SQL, parameters, and results unchanged to focus on how to write an interceptor that adheres to the contract.
 
-## 1. Plugin đứng ở đâu trong quá trình thực thi?
+## 1. Where Do Plugins Sit in the Execution Flow?
 
-Một lời gọi mapper thường đi qua các tầng sau:
+A mapper call typically passes through the following layers:
 
 ```mermaid
 flowchart LR
-    A[Mapper hoặc SqlSession] --> B[Executor]
+    A[Mapper or SqlSession] --> B[Executor]
     B --> C[StatementHandler]
     C --> D[ParameterHandler]
-    C --> E[JDBC và database]
+    C --> E[JDBC and database]
     E --> F[ResultSetHandler]
     F --> B
 ```
 
-Sơ đồ mô tả vai trò của các thành phần, không phải danh sách đầy đủ mọi nhánh thực thi. Chẳng hạn, khi có cache hit, `Executor` có thể trả kết quả mà không tạo và thực thi JDBC statement mới.
+The diagram illustrates the roles of the components, not an exhaustive list of every execution branch. For example, on a cache hit, `Executor` may return a result without creating and executing a new JDBC statement.
 
-MyBatis cung cấp bốn nhóm điểm mở rộng chính cho plugin:
+MyBatis provides four main groups of extension points for plugins:
 
-| Interface được chặn | Phạm vi hành vi | Ví dụ nhu cầu |
+| Intercepted interface | Behavior scope | Example requirements |
 |---|---|---|
-| `Executor` | Thực hiện truy vấn, cập nhật, điều phối cache và giao dịch | Đo thời gian lời gọi statement, thu thập chỉ số theo mapper |
-| `StatementHandler` | Chuẩn bị và thực thi JDBC statement | Quan sát bước prepare, query hoặc update ở tầng statement |
-| `ParameterHandler` | Gán tham số vào `PreparedStatement` | Theo dõi quá trình bind tham số trong một tích hợp đặc thù |
-| `ResultSetHandler` | Xử lý JDBC result set và ánh xạ kết quả | Quan sát chi phí ánh xạ hoặc xử lý kết quả ở tầng thấp |
+| `Executor` | Executing queries, updates, coordinating cache and transactions | Measuring statement call duration, collecting metrics per mapper |
+| `StatementHandler` | Preparing and executing JDBC statements | Observing prepare, query, or update steps at the statement layer |
+| `ParameterHandler` | Binding parameters to `PreparedStatement` | Tracking parameter binding in a specialized integration |
+| `ResultSetHandler` | Processing JDBC result sets and mapping results | Observing mapping cost or handling low-level results |
 
-Plugin không phải một bộ chặn tùy ý cho mọi lớp Java. Nó không tự chặn controller, service hoặc mọi phương thức trên mapper interface. `@Signature` phải trỏ đến đúng phương thức của interface mà MyBatis thực sự đưa qua cơ chế plugin.
+A plugin is not an arbitrary interceptor for any Java class. It does not automatically intercept controllers, services, or arbitrary methods on mapper interfaces. `@Signature` must point to the exact method of an interface that MyBatis actually passes through the plugin mechanism.
 
-Một `TypeHandler` vẫn phù hợp hơn nếu nhu cầu chỉ là chuyển đổi một kiểu Java sang JDBC và ngược lại. Một `resultMap` vẫn phù hợp hơn nếu nhu cầu chỉ là mô tả ánh xạ kết quả. Chỉ dùng plugin khi hành vi thực sự cần tác động vào quá trình thực thi chung.
+A `TypeHandler` remains more appropriate if the requirement is only converting a Java type to JDBC and back. A `resultMap` remains more appropriate if the requirement is only describing result mapping. Only use a plugin when the behavior genuinely needs to affect the shared execution flow.
 
-## 2. Ba thành phần của một Interceptor
+## 2. Three Parts of an Interceptor
 
-Một plugin thông thường gồm:
+A typical plugin consists of:
 
-1. `@Intercepts` và các `@Signature` mô tả phương thức được chặn.
-2. `intercept(Invocation invocation)` thực hiện hành vi bổ sung.
-3. Việc đăng ký instance interceptor vào `Configuration` mà `SqlSessionFactory` sử dụng.
+1. `@Intercepts` and `@Signature` annotations describing the methods to intercept.
+2. `intercept(Invocation invocation)` performing the additional behavior.
+3. Registering the interceptor instance into the `Configuration` used by `SqlSessionFactory`.
 
-Cấu trúc tối thiểu:
+Minimal structure:
 
 ```java
 @Intercepts({
@@ -55,9 +55,9 @@ public final class ExampleInterceptor implements Interceptor {
 
     @Override
     public Object intercept(Invocation invocation) throws Throwable {
-        // Hành vi trước lời gọi gốc.
+        // Behavior before the original call.
         Object result = invocation.proceed();
-        // Hành vi sau khi lời gọi gốc thành công.
+        // Behavior after the original call succeeds.
         return result;
     }
 
@@ -68,7 +68,7 @@ public final class ExampleInterceptor implements Interceptor {
 }
 ```
 
-Các import tương ứng thuộc những package sau:
+The corresponding imports belong to these packages:
 
 ```java
 import org.apache.ibatis.executor.Executor;
@@ -80,11 +80,11 @@ import org.apache.ibatis.plugin.Plugin;
 import org.apache.ibatis.plugin.Signature;
 ```
 
-Ở các phiên bản MyBatis có implementation mặc định cho `plugin`, có thể không cần viết lại phương thức này. Việc khai báo tường minh trong bài giúp nhìn rõ công việc bọc đối tượng bằng `Plugin.wrap`.
+In MyBatis versions that provide a default implementation for `plugin`, overriding this method may be unnecessary. Declaring it explicitly in this lesson makes the object-wrapping step with `Plugin.wrap` clear.
 
-### @Signature cần đúng cả phương thức lẫn kiểu đối số
+### `@Signature` Must Match Both Method and Argument Types
 
-Tên phương thức chưa đủ để xác định một overload. Ví dụ `Executor.query` có overload nhận bốn đối số và overload nhận sáu đối số. Nếu muốn chặn lời gọi bốn đối số, chữ ký phải đúng:
+A method name alone is not enough to identify an overload. For example, `Executor.query` has a four-argument overload and a six-argument overload. To intercept the four-argument call, the signature must match exactly:
 
 ```java
 @Signature(
@@ -99,32 +99,32 @@ Tên phương thức chưa đủ để xác định một overload. Ví dụ `Ex
 )
 ```
 
-`RowBounds` và `ResultHandler` ở đây thuộc `org.apache.ibatis.session`.
+Here, `RowBounds` and `ResultHandler` belong to `org.apache.ibatis.session`.
 
-Dùng kiểu interface khai báo trong phương thức, không thay `Object.class` bằng lớp DTO cụ thể của ứng dụng. Chữ ký phản ánh phương thức nội bộ `Executor.query`, không phản ánh phương thức nghiệp vụ của mapper.
+Use the interface types declared in the method; do not replace `Object.class` with an application-specific DTO class. The signature reflects the internal `Executor.query` method, not the business method on the mapper.
 
-### Invocation chứa thông tin gì?
+### What Information Does `Invocation` Contain?
 
-| Thành phần | Ý nghĩa |
+| Member | Meaning |
 |---|---|
-| `invocation.getTarget()` | Đối tượng tiếp theo trong chuỗi được gọi |
-| `invocation.getMethod()` | Phương thức đang bị chặn |
-| `invocation.getArgs()` | Mảng đối số của lời gọi hiện tại |
-| `invocation.proceed()` | Tiếp tục lời gọi xuống lớp bọc tiếp theo hoặc đối tượng đích |
+| `invocation.getTarget()` | The next object in the invocation chain |
+| `invocation.getMethod()` | The method being intercepted |
+| `invocation.getArgs()` | The argument array of the current call |
+| `invocation.proceed()` | Continues the call to the next wrapper or target object |
 
-`getTarget()` có thể là một proxy của plugin khác. Không ép kiểu nó thành một implementation cụ thể chỉ vì môi trường hiện tại đang dùng implementation đó.
+`getTarget()` may be a proxy from another plugin. Do not cast it to a concrete implementation just because the current environment happens to use that implementation.
 
-## 3. Viết plugin đo thời gian lời gọi Executor
+## 3. Writing an Executor Timing Plugin
 
-Ta muốn ghi nhận các lời gọi chậm theo ID statement, bao gồm truy vấn thông thường và các lệnh insert, update, delete đi qua `Executor.update`.
+We want to record slow calls by statement ID, covering normal queries as well as insert, update, and delete commands going through `Executor.update`.
 
-Plugin sau có các đặc điểm:
+The following plugin has these characteristics:
 
-- Gọi tiếp đúng một lần bằng `invocation.proceed()`.
-- Trả nguyên kết quả mà MyBatis cung cấp.
-- Đo thời gian bằng `System.nanoTime()`.
-- Ghi nhận cả lời gọi thành công và lời gọi phát sinh lỗi.
-- Không ghi giá trị tham số hoặc dữ liệu trả về.
+- Forwards execution exactly once using `invocation.proceed()`.
+- Returns the exact result provided by MyBatis.
+- Measures elapsed time using `System.nanoTime()`.
+- Records both successful calls and calls that throw errors.
+- Does not log parameter values or returned data.
 
 ```java
 package example.mybatis.plugin;
@@ -166,7 +166,7 @@ public final class SlowStatementInterceptor implements Interceptor {
     private static final Logger LOGGER =
             Logger.getLogger(SlowStatementInterceptor.class.getName());
 
-    // Cấu hình một lần trước khi SqlSessionFactory phục vụ lời gọi.
+    // Configured once before SqlSessionFactory serves calls.
     private long thresholdMs = 100L;
 
     @Override
@@ -227,23 +227,23 @@ public final class SlowStatementInterceptor implements Interceptor {
 }
 ```
 
-`MappedStatement.getId()` thường có dạng `example.persistence.UserMapper.findById`, đủ để liên hệ chỉ số với statement trong mapper. Việc chỉ ghi ID giúp tránh phải đưa toàn bộ SQL và tham số vào log của một plugin quan sát cơ bản.
+`MappedStatement.getId()` usually looks like `example.persistence.UserMapper.findById`, which is enough to correlate the metric with the mapper statement. Logging only the ID avoids having to place the full SQL and parameters into the log of a basic observation plugin.
 
-`completed=true` có nghĩa là phương thức bị chặn đã trả về bình thường. Nó không có nghĩa transaction đã commit. Với một lệnh update, bước commit có thể diễn ra sau đó; transaction vẫn có thể bị rollback bởi logic khác.
+`completed=true` means the intercepted method returned normally. It does not mean the transaction has committed. For an update statement, commit may occur later; the transaction can still be rolled back by other logic.
 
-### Vì sao đặt đo thời gian trong finally?
+### Why Place Timing Measurement in `finally`?
 
-Nếu chỉ đo sau `proceed()`, một lời gọi thất bại sẽ bỏ qua đoạn ghi nhận. `finally` bảo đảm phép đo vẫn được thực hiện khi tầng dưới ném lỗi.
+If you only measure after `proceed()`, a failed call will skip the recording block. `finally` ensures the measurement is still performed when lower layers throw an exception.
 
-Plugin không chuyển lỗi thành một kết quả giả, không nuốt lỗi và không tự retry. Khi thêm cơ chế ghi log hoặc gửi metric có khả năng ném exception, cần bảo đảm lỗi của hệ thống quan sát không che mất nguyên nhân gốc. Không đặt I/O mạng đồng bộ vào mỗi lời gọi SQL chỉ để xuất một chỉ số thời gian.
+The plugin does not convert errors into fake results, swallow errors, or retry automatically. When adding logging or metric emission that could throw exceptions, ensure errors from the observation system do not mask the original cause. Do not perform synchronous network I/O on every SQL call just to emit a timing metric.
 
-### Vì sao nanoTime thay vì thời gian lịch?
+### Why `nanoTime` Instead of Wall-Clock Time?
 
-Mục tiêu là đo một khoảng thời gian. `System.nanoTime()` phù hợp cho phép đo chênh lệch trong cùng JVM và không phụ thuộc việc đồng hồ hệ thống bị điều chỉnh. Giá trị tuyệt đối của `nanoTime()` không phải timestamp để lưu như ngày giờ.
+The goal is to measure a duration. `System.nanoTime()` is suited for measuring elapsed time within the same JVM and is unaffected by system clock adjustments. The absolute value of `nanoTime()` is not a timestamp to store as date/time.
 
-## 4. Đăng ký plugin bằng cấu hình XML
+## 4. Registering the Plugin via XML Configuration
 
-Nếu ứng dụng dùng `mybatis-config.xml`, thêm plugin vào phần `<plugins>`:
+If the application uses `mybatis-config.xml`, add the plugin under `<plugins>`:
 
 ```xml
 <plugins>
@@ -253,22 +253,22 @@ Nếu ứng dụng dùng `mybatis-config.xml`, thêm plugin vào phần `<plugin
 </plugins>
 ```
 
-Đây là một fragment bên trong `<configuration>`. Khi ghép vào file hoàn chỉnh, đặt `<plugins>` đúng thứ tự phần tử mà cấu hình MyBatis yêu cầu, trước `<environments>` và `<mappers>` nếu các phần đó có mặt.
+This is a fragment inside `<configuration>`. When placing it into the full file, position `<plugins>` in the element order required by MyBatis configuration, before `<environments>` and `<mappers>` if those sections are present.
 
-Trong cách đăng ký này, MyBatis tạo instance interceptor và truyền các thuộc tính XML qua `setProperties`. Vì vậy, giá trị `200` sẽ trở thành ngưỡng 200 ms trước khi các lời gọi được xử lý.
+With this registration method, MyBatis instantiates the interceptor and passes the XML properties via `setProperties`. Therefore, the value `200` becomes the 200 ms threshold before calls are processed.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- Tên lớp interceptor có đúng và có trong classpath không?
-- `SqlSessionFactory` đang đọc đúng file cấu hình này không?
-- Có factory khác đang được sử dụng cho mapper cần quan sát không?
-- Plugin đã vô tình được đăng ký thêm bằng một cơ chế khác chưa?
+- Is the interceptor class name accurate and on the classpath?
+- Is `SqlSessionFactory` reading this exact configuration file?
+- Is a different factory being used for the mapper you want to observe?
+- Was the plugin accidentally registered again through another mechanism?
 
-Một annotation `@Intercepts` tự nó không đăng ký plugin vào mọi `SqlSessionFactory`.
+An `@Intercepts` annotation alone does not register a plugin into any `SqlSessionFactory`.
 
-## 5. Đăng ký trong Spring Boot
+## 5. Registering in Spring Boot
 
-Với MyBatis Spring Boot Starter sử dụng auto-configuration, có thể cung cấp một bean `Interceptor`:
+With MyBatis Spring Boot Starter using auto-configuration, you can provide an `Interceptor` bean:
 
 ```java
 package example.config;
@@ -297,43 +297,43 @@ public class MyBatisPluginConfiguration {
 }
 ```
 
-Starter thu thập các bean interceptor để cấu hình factory do nó tự tạo. Trong ví dụ, `setProperties` được gọi tường minh: một bean Spring thông thường không tự nhận các `<property>` của plugin XML nếu ứng dụng không dùng cơ chế XML đó.
+The starter collects interceptor beans to configure the factory it creates automatically. In the example, `setProperties` is called explicitly: an ordinary Spring bean does not automatically receive XML plugin `<property>` elements if the application does not use that XML mechanism.
 
-Nếu ứng dụng tự khai báo `SqlSessionFactoryBean`, cấu hình nhiều datasource hoặc thay thế quá trình auto-configuration, phải gắn plugin vào đúng factory. Với factory tự cấu hình, API thường dùng là:
+If the application declares `SqlSessionFactoryBean` itself, configures multiple datasources, or replaces auto-configuration, you must attach the plugin to the right factory. For a manually configured factory, the API typically used is:
 
 ```java
 factoryBean.setPlugins(slowStatementInterceptor);
 ```
 
-Không đăng ký cùng plugin vừa bằng XML, vừa bằng bean rồi lại gắn thủ công vào cùng factory. Khi một hành vi được áp dụng hai lần, log có thể lặp, phép đo bị lồng hoặc SQL bị biến đổi nhiều lần nếu plugin có sửa SQL.
+Do not register the same plugin via XML, via a bean, and then manually attach it to the same factory. When a behavior is applied twice, logs may duplicate, measurements may nest, or SQL may be transformed multiple times if the plugin modifies SQL.
 
-Với nhiều datasource, xác định mapper đang gắn với `SqlSessionFactory` nào trước khi kết luận rằng interceptor không chạy.
+With multiple datasources, identify which `SqlSessionFactory` a mapper is bound to before concluding that the interceptor is not running.
 
-## 6. Hiểu đúng điều đang được đo
+## 6. Understanding What Is Actually Being Measured
 
-Thời gian trong ví dụ là thời gian thực thi phương thức `Executor` bị chặn. Nó có thể bao gồm công việc ở nhiều tầng bên dưới và không đồng nghĩa với thời gian thuần túy database chạy SQL.
+The duration in the example is the execution time of the intercepted `Executor` method. It may include work across several underlying layers and is not synonymous with pure database SQL execution time.
 
-| Tình huống | Ý nghĩa phép đo |
+| Scenario | Meaning of measurement |
 |---|---|
-| Truy vấn thực sự tới database | Có thể bao gồm chuẩn bị statement, bind, JDBC, đọc và ánh xạ kết quả |
-| Cache hit ở tầng Executor | Có thể trả nhanh mà không tạo một JDBC statement mới |
-| Một update thông thường | Đo lời gọi update; chưa khẳng định transaction đã commit |
-| `ExecutorType.BATCH` | Lời gọi update có thể mới xếp lệnh vào batch; thực thi thật còn phụ thuộc flush |
-| Truy vấn bằng cursor | Ví dụ chưa đăng ký `queryCursor`, nên không bao phủ đường gọi đó |
+| Query actually hitting the database | May include statement preparation, binding, JDBC, reading, and result mapping |
+| Cache hit at the Executor layer | May return quickly without creating a new JDBC statement |
+| Normal update | Measures the update call; does not confirm transaction commit |
+| `ExecutorType.BATCH` | Update call may only queue the command into the batch; actual execution still depends on flush |
+| Cursor query | Example does not register `queryCursor`, so it does not cover that call path |
 
-Với batch, không diễn giải kết quả của `Executor.update` như số dòng đã cập nhật ngay lập tức. Executor batch có thể trả giá trị đánh dấu nội bộ; kết quả cập nhật thực tế được thu thập khi batch được flush.
+With batching, do not interpret the return value of `Executor.update` as the number of immediately updated rows. A batch executor may return an internal marker value; actual update counts are collected when the batch is flushed.
 
-Nếu mục tiêu là đo chi phí flush batch, cần thiết kế thêm signature cho phương thức phù hợp và phân biệt rõ metric đó với metric update. Nếu mục tiêu là đo thời gian chuẩn bị JDBC statement, có thể chặn `StatementHandler.prepare(Connection, Integer)`, nhưng phép đo đó chỉ phản ánh bước prepare.
+If the goal is to measure batch flush cost, design an additional signature for the corresponding method and clearly distinguish that metric from the update metric. If the goal is to measure JDBC statement preparation time, you can intercept `StatementHandler.prepare(Connection, Integer)`, though that measurement only reflects the prepare step.
 
-Nếu muốn đo cả quá trình người dùng tiêu thụ cursor, chỉ đo phương thức tạo cursor vẫn chưa đủ. Việc đọc các dòng có thể diễn ra sau khi phương thức đã trả về.
+If you want to measure the full cursor consumption process, measuring only the cursor creation method is insufficient. Row reading may occur after that method has already returned.
 
-## 7. Overload và giới hạn của proxy
+## 7. Overloads and Proxy Limitations
 
-### 7.1 query bốn đối số và sáu đối số
+### 7.1 Four-Argument vs. Six-Argument `query`
 
-Ví dụ đăng ký overload bốn đối số, phù hợp với một đường gọi truy vấn thông thường từ `SqlSession` xuống `Executor`. Một plugin khác hoặc một tích hợp riêng có thể gọi overload sáu đối số với `CacheKey` và `BoundSql` đã được chuẩn bị.
+The example registers the four-argument overload, matching a normal query call path from `SqlSession` down to `Executor`. Another plugin or a custom integration might call the six-argument overload with a prepared `CacheKey` and `BoundSql`.
 
-Chữ ký sáu đối số có dạng:
+The six-argument signature looks like this:
 
 ```java
 @Signature(
@@ -350,53 +350,53 @@ Chữ ký sáu đối số có dạng:
 )
 ```
 
-`CacheKey` thuộc `org.apache.ibatis.cache`; `BoundSql` thuộc `org.apache.ibatis.mapping`.
+`CacheKey` belongs to `org.apache.ibatis.cache`; `BoundSql` belongs to `org.apache.ibatis.mapping`.
 
-Không suy luận rằng đăng ký cả hai overload chắc chắn sẽ ghi hai log cho mọi truy vấn. Điều đó phụ thuộc vào đường gọi có đi qua proxy hay không. Ngược lại, cũng không coi chữ ký bốn đối số là sự bao phủ tuyệt đối mọi tích hợp.
+Do not infer that registering both overloads guarantees two log entries for every query. That depends on whether the call path passes through the proxy. Conversely, do not treat the four-argument signature as absolute coverage for every integration.
 
-### 7.2 Lời gọi nội bộ không tự đi lại qua proxy
+### 7.2 Self-Invocation Does Not Automatically Pass Back Through the Proxy
 
-Cơ chế plugin sử dụng proxy ở biên đối tượng. Nếu một implementation gọi phương thức khác trên chính nó, lời gọi nội bộ đó không mặc nhiên đi qua proxy bên ngoài.
+The plugin mechanism uses a proxy at the object boundary. If an implementation calls another method on itself, that internal call does not automatically pass through the outer proxy.
 
-Ví dụ khái niệm:
-
-```text
-Bên ngoài -> proxy.query(4 đối số) -> target.query(4 đối số)
-                                          |
-                                          +-> this.query(6 đối số)
-```
-
-Nhánh `this.query(...)` không tự trở thành một lần gọi qua proxy. Hiểu giới hạn này giúp giải thích vì sao một signature hợp lệ vẫn không phát sinh log trong đường gọi đang quan sát.
-
-Không gọi lại `Executor.query` qua một proxy không xác định chỉ để “bắt đủ” các overload. Việc đó có thể tạo đệ quy, đếm lặp hoặc thay đổi hành vi thực thi.
-
-## 8. Nhiều plugin và thứ tự thực thi
-
-Giả sử hai plugin A và B đều bọc cùng một target, và MyBatis đăng ký theo thứ tự A rồi B. Với cơ chế `Plugin.wrap` thông thường, B trở thành lớp bọc ngoài:
+Conceptual example:
 
 ```text
-Lúc gọi:   B trước -> A trước -> target
-Lúc trả:   target -> A sau -> B sau
+Caller -> proxy.query(4 args) -> target.query(4 args)
+                                       |
+                                       +-> this.query(6 args)
 ```
 
-Vì vậy, thời gian do B đo có thể bao gồm chi phí của A. Nếu A biến đổi SQL, B có thể quan sát trạng thái khác tùy điểm nó đọc thông tin và thời điểm gọi `proceed()`.
+The `this.query(...)` branch does not automatically become a proxied call. Understanding this limitation explains why a valid signature might still not produce logs on the observed call path.
 
-Quy tắc này chỉ có ý nghĩa khi cả hai thực sự bọc cùng target và chặn phương thức liên quan. Hai plugin tác động ở hai interface khác nhau còn chịu ảnh hưởng của đường gọi nội bộ giữa các tầng.
+Do not re-invoke `Executor.query` through an arbitrary proxy just to “catch all” overloads. Doing so can cause recursion, double counting, or altered execution behavior.
 
-Khi tích hợp plugin phân trang, plugin tenant, plugin quan sát hoặc plugin từ thư viện khác, cần xác định:
+## 8. Multiple Plugins and Execution Order
 
-1. Chúng chặn interface và overload nào?
-2. Chúng có thay SQL, tham số, cache key hoặc kết quả không?
-3. Chúng gọi tiếp một lần, bỏ qua hay thực hiện thêm lời gọi?
-4. Thứ tự thực tế trong `Configuration` là gì?
+Suppose two plugins A and B both wrap the same target, and MyBatis registers them in order A then B. Under standard `Plugin.wrap`, B becomes the outer wrapper:
 
-Trong Spring Boot, không dựa vào vị trí các phương thức `@Bean` trong file để suy ra thứ tự cuối cùng. Cần kiểm tra cơ chế sắp xếp bean và danh sách interceptor của factory thực tế mà ứng dụng tạo ra.
+```text
+On call:   B before -> A before -> target
+On return: target -> A after -> B after
+```
 
-## 9. Trạng thái dùng chung và an toàn khi chạy đồng thời
+Therefore, the duration measured by B may include A's overhead. If A transforms SQL, B may observe different state depending on where it reads the information and when `proceed()` is called.
 
-Một instance interceptor trong `Configuration` có thể được nhiều session và nhiều luồng cùng sử dụng. Vì vậy, dữ liệu của một lời gọi phải đặt trong biến cục bộ.
+This rule only applies when both actually wrap the same target and intercept the relevant method. Two plugins acting on different interfaces are also affected by internal call paths between layers.
 
-Ví dụ sai:
+When integrating pagination plugins, tenant plugins, observation plugins, or third-party library plugins, determine:
+
+1. Which interfaces and overloads do they intercept?
+2. Do they alter SQL, parameters, cache keys, or results?
+3. Do they forward once, skip, or make additional calls?
+4. What is the actual order inside `Configuration`?
+
+In Spring Boot, do not rely on the source-file order of `@Bean` methods to deduce the final order. Inspect the bean ordering mechanism and the actual interceptor list of the factory the application creates.
+
+## 9. Shared State and Concurrency Safety
+
+A single interceptor instance in `Configuration` can be used concurrently by many sessions and threads. Therefore, per-invocation data must be kept in local variables.
+
+Incorrect example:
 
 ```java
 private long startedAt;
@@ -409,17 +409,17 @@ public Object intercept(Invocation invocation) throws Throwable {
 }
 ```
 
-Hai luồng có thể ghi đè thời điểm bắt đầu và tham số của nhau. Ngoài kết quả đo sai, giữ đối tượng tham số trong field còn có thể kéo dài vòng đời dữ liệu không cần thiết.
+Two threads can overwrite each other's start time and parameters. Besides incorrect measurements, keeping parameter objects in fields can also prolong object lifetimes unnecessarily.
 
-Ví dụ trong bài chỉ giữ cấu hình `thresholdMs` trong field và cấu hình trước khi phục vụ truy vấn. Nếu cần đổi cấu hình khi đang chạy, phải thiết kế cơ chế công bố thay đổi an toàn giữa các luồng thay vì gọi setter tùy ý.
+The example in this lesson only keeps the `thresholdMs` configuration in a field and configures it before serving queries. If runtime reconfiguration is needed, you must design a thread-safe publication mechanism rather than calling setters arbitrarily.
 
-Nếu sử dụng `ThreadLocal` cho ngữ cảnh truy vấn, phải dọn trong `finally`. Đối với plugin đo thời gian đơn giản, biến cục bộ đã đủ và không cần `ThreadLocal`.
+If using `ThreadLocal` for query context, always clean it up in `finally`. For a simple timing plugin, local variables are sufficient and `ThreadLocal` is unnecessary.
 
-## 10. Kiểm thử plugin qua proxy
+## 10. Testing the Plugin Through a Proxy
 
-Kiểm thử trực tiếp `intercept(...)` có thể kiểm tra một phần logic, nhưng chưa chứng minh `@Signature` và `Plugin.wrap` phối hợp đúng. Một kiểm thử nhỏ nên tạo proxy thật cho target giả lập, gọi đúng phương thức bị chặn và kiểm tra kết quả hoặc exception được giữ nguyên.
+Testing `intercept(...)` directly can check part of the logic, but it does not prove `@Signature` and `Plugin.wrap` work together properly. A small test should create a real proxy for a mock target, invoke the intercepted method, and verify that results or exceptions are preserved.
 
-Ví dụ JUnit 5 và Mockito:
+JUnit 5 and Mockito example:
 
 ```java
 package example.mybatis.plugin;
@@ -492,49 +492,49 @@ class SlowStatementInterceptorTest {
 }
 ```
 
-Các kiểm thử này không kết nối database. Chúng kiểm tra hành vi của lớp proxy đối với một phương thức `Executor.update`: gọi tiếp đúng một lần, trả đúng kết quả và không thay exception gốc.
+These tests do not connect to a database. They verify the proxy wrapper behavior for an `Executor.update` method: forwarding once, returning the exact result, and not replacing the original exception.
 
-Cần bổ sung kiểm thử tích hợp trong ứng dụng để xác nhận các điều mà target giả lập không chứng minh được:
+You must add integration tests in the application to confirm things a mock target cannot prove:
 
-- Plugin có nằm trong đúng `SqlSessionFactory` không?
-- Truy vấn thật có đi qua signature được đăng ký không?
-- Cache hit hoặc batch có được diễn giải đúng trong chỉ số không?
-- Các plugin khác có làm thay đổi thứ tự hoặc đường gọi không?
+- Is the plugin registered in the right `SqlSessionFactory`?
+- Do real queries pass through the registered signature?
+- Are cache hits or batching interpreted accurately in the metrics?
+- Do other plugins alter the order or call path?
 
-Với phép đo hiệu năng, tránh kiểm thử bằng cách yêu cầu một câu SQL phải chậm hơn một số mili giây rất nhỏ. Kết quả như vậy dễ phụ thuộc tải máy và không kiểm tra trực tiếp hợp đồng của interceptor.
+For performance measurements, avoid tests that assert an SQL call must be slower than a tiny number of milliseconds. Such results easily depend on machine load and do not directly verify the interceptor contract.
 
-## 11. Khi plugin có ý định sửa SQL
+## 11. When a Plugin Intends to Modify SQL
 
-Đo thời gian chỉ đọc metadata. Sửa SQL là một bước phức tạp hơn vì SQL cuối cùng phải nhất quán với thông tin bind tham số, cache và cơ chế thực thi.
+Measuring duration only reads metadata. Modifying SQL is far more complex because the final SQL must stay consistent with parameter binding information, caching, and the execution mechanism.
 
-Các thành phần liên quan gồm:
+Involved components include:
 
-- Chuỗi SQL thực tế trong `BoundSql`.
-- Danh sách `ParameterMapping` và thứ tự placeholder.
-- Đối tượng tham số và additional parameters, chẳng hạn các biến do `foreach` tạo ra.
-- `MappedStatement` và thông tin kết quả hoặc loại lệnh khi chúng bị thay thế.
-- Cache key nếu thay đổi làm thay đổi tập dữ liệu truy vấn.
+- The actual SQL string inside `BoundSql`.
+- The `ParameterMapping` list and placeholder order.
+- The parameter object and additional parameters, such as variables generated by `foreach`.
+- `MappedStatement` and result or command-type information when replaced.
+- The cache key if the modification alters the queried dataset.
 
-Chỉ nối thêm `AND tenant_id = ?` vào SQL mà không bổ sung cơ chế bind tương ứng có thể gây sai số lượng tham số. Thay SQL nhưng giữ cache key không phản ánh điều kiện mới có thể làm cache trả dữ liệu không phù hợp với truy vấn đã biến đổi.
+Simply appending `AND tenant_id = ?` to SQL without adding the corresponding binding mechanism can cause parameter count mismatches. Changing SQL while keeping a cache key that does not reflect the new condition can cause the cache to return data incompatible with the transformed query.
 
-Không coi `MappedStatement` và cấu hình dùng chung như nơi lưu SQL tạm thời cho từng request. Các đối tượng này có thể được dùng đồng thời bởi nhiều luồng. Nếu một bài toán cần thay thế metadata, phải thiết kế đối tượng thay thế cho đúng phạm vi và bảo toàn những thuộc tính cần thiết.
+Do not treat `MappedStatement` and shared configuration as temporary per-request SQL storage. These objects can be used concurrently by multiple threads. If a task requires replacing metadata, you must design replacement objects with the right scope and preserve necessary properties.
 
-Ngoài ra, `BoundSql` không cung cấp một setter SQL công khai để coi việc sửa chuỗi là một thao tác mặc định đơn giản. Những kỹ thuật dựa vào reflection hoặc cấu trúc nội bộ cần được đánh giá cùng phiên bản MyBatis và các plugin khác.
+In addition, `BoundSql` does not provide a public SQL setter for string modification to be treated as a trivial default operation. Techniques relying on reflection or internal structures must be evaluated against the MyBatis version and other plugins.
 
-Với nhu cầu SQL động thông thường, ưu tiên khả năng sẵn có của XML, annotation provider hoặc một cơ chế sinh SQL phù hợp. Plugin chỉ nên đảm nhiệm biến đổi chung khi đã xác định được vị trí chặn và các bất biến phải bảo toàn.
+For ordinary dynamic SQL needs, prefer built-in XML capabilities, annotation providers, or an appropriate SQL generation mechanism. A plugin should only take on shared transformation once the interception point and invariants to preserve have been clearly identified.
 
-## 12. Chẩn đoán khi plugin không chạy hoặc chạy sai
+## 12. Diagnosing When a Plugin Does Not Run or Runs Incorrectly
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xác minh |
+| Symptom | Cause to inspect | Verification direction |
 |---|---|---|
-| Không có log | Chưa đăng ký, sai factory hoặc chưa đạt ngưỡng | Kiểm tra interceptor của factory, tạm đặt ngưỡng 0 trong môi trường kiểm thử |
-| Có query nhưng không có log như dự kiến | Sai overload hoặc đường gọi khác như cursor | Đối chiếu chữ ký và đường gọi thực tế |
-| Log bị lặp | Đăng ký hai lần hoặc có nhiều lớp chặn cùng lời gọi | Kiểm tra XML, bean và cấu hình factory thủ công |
-| Chỉ số không khớp thời gian database | Đang đo Executor, có cache hoặc có chi phí ánh xạ | Ghi rõ phạm vi metric, đối chiếu điểm đo JDBC khi cần |
-| Batch update rất nhanh nhưng flush chậm | Đang đo bước xếp lệnh vào batch | Quan sát thêm bước flush và kết quả batch |
-| Lỗi sau khi thêm plugin | Chữ ký không hợp lệ, ép kiểu target hoặc thay kết quả sai | Thu nhỏ plugin về dạng gọi tiếp và trả nguyên kết quả |
-| Dữ liệu giữa các request ảnh hưởng nhau | Lưu trạng thái lời gọi vào field hoặc không dọn ThreadLocal | Dùng biến cục bộ, kiểm tra vòng đời trạng thái |
+| No logs | Not registered, wrong factory, or threshold not met | Inspect factory interceptors, temporarily set threshold to 0 in tests |
+| Queries run but expected logs are missing | Wrong overload or different path such as cursor | Match declared signature against actual call path |
+| Duplicate logs | Registered twice or multiple wrappers intercepting the same call | Check XML, beans, and manual factory configuration |
+| Metric does not match database time | Measuring Executor, caching, or mapping overhead | Document metric scope clearly, compare against JDBC timing when needed |
+| Batch update is fast but flush is slow | Measuring batch queuing step | Also observe flush step and batch results |
+| Errors after adding plugin | Invalid signature, casting target, or returning wrong result | Reduce plugin to simple pass-through returning original result |
+| Cross-request data interference | Storing per-call state in fields or uncleaned ThreadLocal | Use local variables, verify state lifecycle |
 
-Không dùng việc bắt mọi exception rồi trả `null` để làm plugin “ổn định”. Mapper có thể yêu cầu một danh sách, một số nguyên hoặc một đối tượng cụ thể; trả sai kiểu hoặc sai giá trị chỉ chuyển lỗi sang vị trí khó chẩn đoán hơn.
+Do not catch all exceptions and return `null` to make a plugin “stable”. A mapper may expect a list, an integer, or a specific object; returning the wrong type or value only shifts the failure to a harder-to-diagnose location.
 
-Khi thiết kế một interceptor, hãy xác định trước **phương thức nào được chặn, lời gọi nào thực sự đi qua proxy và hành vi nào phải được giữ nguyên**. Với plugin quan sát trong bài, hợp đồng quan trọng nhất là gọi tiếp đúng một lần, bảo toàn kết quả và exception, đồng thời diễn giải số đo đúng với tầng đang quan sát.
+When designing an interceptor, determine upfront **which methods are intercepted, which calls actually traverse the proxy, and which behaviors must be preserved**. For the observation plugin in this lesson, the most important contract is forwarding once, preserving results and exceptions, and interpreting measurements accurately for the observed layer.

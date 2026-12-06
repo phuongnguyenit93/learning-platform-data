@@ -1,14 +1,14 @@
-# Phối hợp timeout của ứng dụng, proxy, load balancer và nền tảng
+# Coordinating Timeouts Across Applications, Proxies, Load Balancers, and Platforms
 
-**Chương: Phiên và kết nối**
+**Chapter: Sessions and Connections**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, tập trung vào triển khai các phiên bản ứng dụng an toàn trên Kubernetes hoặc cloud. Một request có thể đi qua client, load balancer, ingress/reverse proxy, service mesh, ứng dụng và nhiều dependency trước khi hoàn tất. Mỗi lớp có thể đặt timeout riêng. Nếu các giới hạn không được thiết kế cùng nhau, request có thể bị cắt ở proxy trước khi ứng dụng hoàn tất, ứng dụng tiếp tục xử lý sau khi client đã bỏ cuộc, hoặc Pod bị kết thúc trong khi vẫn còn request và kết nối đang hoạt động.
+This lesson belongs to module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, focusing on safely deploying application versions on Kubernetes or cloud. A request can traverse a client, load balancer, ingress/reverse proxy, service mesh, application, and multiple dependencies before completing. Each layer can set its own timeout. If these limits are not designed together, requests can be cut off at a proxy before the application finishes, the application can keep processing after the client has given up, or a Pod can be terminated while requests and connections remain active.
 
-Mục tiêu là xây dựng một timeout budget end-to-end, phân biệt timeout tổng với timeout theo từng thao tác, truyền deadline xuyên các service, và phối hợp connection draining với vòng đời Pod/instance. Các giá trị timeout phải phản ánh SLO, thời gian xử lý thực tế, đặc tính giao thức và giới hạn của nền tảng đang dùng.
+The goal is to build an end-to-end timeout budget, distinguish overall timeouts from per-operation timeouts, propagate deadlines across services, and coordinate connection draining with Pod/instance lifecycles. Timeout values must reflect SLOs, real processing times, protocol characteristics, and platform limits.
 
-## 1. Một request đi qua nhiều lớp timeout
+## 1. A request traverses multiple timeout layers
 
-Một luồng request điển hình:
+A typical request flow:
 
 ~~~mermaid
 flowchart LR
@@ -19,67 +19,67 @@ flowchart LR
     A --> S["Downstream service"]
 ~~~
 
-Mỗi lớp có thể kết thúc request vì một lý do khác nhau:
+Each layer can terminate a request for a different reason:
 
-- Client hết thời gian chờ và đóng kết nối.
-- Load balancer không nhận được dữ liệu trong khoảng idle timeout.
-- Proxy hết upstream response timeout.
-- Ứng dụng đạt request deadline hoặc handler timeout.
-- Database query vượt statement timeout.
-- Nền tảng đạt giới hạn thời lượng request hoặc execution.
-- Pod bị terminate trong lúc request chưa hoàn tất.
+- The client times out waiting and closes the connection.
+- The load balancer receives no data within its idle timeout.
+- The proxy hits its upstream response timeout.
+- The application hits its request deadline or handler timeout.
+- A database query exceeds its statement timeout.
+- The platform reaches its request duration or execution cap.
+- The Pod terminates while the request is still in progress.
 
-Timeout của lớp ngoài thường cần dài hơn deadline xử lý của lớp trong để lớp trong có cơ hội trả lỗi có kiểm soát. Tuy nhiên, không thể chỉ so sánh các con số vì connect timeout, idle timeout và overall deadline đo những thứ khác nhau.
+Outer-layer timeouts generally need to be longer than inner-layer processing deadlines so inner layers have a chance to return controlled errors. However, you cannot simply compare raw numbers, because connect timeouts, idle timeouts, and overall deadlines measure different things.
 
-Ví dụ cho một API đồng bộ:
+Example for a synchronous API:
 
-| Lớp | Giới hạn minh họa | Vai trò |
+| Layer | Illustrative limit | Role |
 |---|---:|---|
-| Database statement | 8 giây | Giới hạn một truy vấn |
-| Downstream API attempt | 10 giây | Giới hạn một lần gọi dependency |
-| Application request deadline | 15 giây | Ngân sách xử lý tổng của handler |
-| Internal proxy upstream timeout | 18 giây | Chờ ứng dụng hoàn tất hoặc trả lỗi |
-| External request timeout nếu có | 25 giây | Giới hạn request qua edge |
-| Client deadline | 30 giây | Tổng thời gian caller chấp nhận chờ |
-| Platform hard cap | 60 giây | Giới hạn cứng của runtime/hosting platform |
+| Database statement | 8 seconds | Caps a single query |
+| Downstream API attempt | 10 seconds | Caps one dependency call |
+| Application request deadline | 15 seconds | Total processing budget for the handler |
+| Internal proxy upstream timeout | 18 seconds | Waits for the app to finish or return an error |
+| External request timeout (if present) | 25 seconds | Caps edge requests |
+| Client deadline | 30 seconds | Total time the caller agrees to wait |
+| Platform hard cap | 60 seconds | Hard limit enforced by runtime/hosting platform |
 
-Các giá trị chỉ là ví dụ thiết kế. Một số load balancer chỉ có idle timeout, không có request timeout tổng; một số nền tảng có hard cap cố định. Phải đọc đúng semantics của sản phẩm và kiểm tra cấu hình thực tế.
+These values are only design examples. Some load balancers only offer an idle timeout rather than an overall request timeout; some platforms impose fixed hard caps. Always read the product's exact semantics and verify the live configuration.
 
-## 2. Phân biệt các loại timeout
+## 2. Distinguishing timeout types
 
-Tên gọi khác nhau giữa framework và nhà cung cấp, nhưng có thể phân loại theo mục đích.
+Names vary across frameworks and providers, but timeouts can be classified by purpose.
 
-| Loại timeout | Bắt đầu/kết thúc đo | Dùng để kiểm soát |
+| Timeout type | Measurement start/end | What it controls |
 |---|---|---|
-| Overall request timeout / deadline | Từ lúc bắt đầu request đến khi hoàn tất | Tổng thời gian xử lý được phép |
-| Connect timeout | Khi thiết lập TCP/TLS hoặc kết nối đến upstream | Tránh chờ quá lâu khi endpoint không thể kết nối |
-| TLS handshake timeout | Trong quá trình bắt tay TLS | Giới hạn thời gian xác thực và thiết lập phiên mã hóa |
-| Request/header timeout | Thời gian chờ client gửi headers hoặc bắt đầu body | Chống client gửi request quá chậm |
-| Body/read timeout | Thời gian chờ dữ liệu request hoặc response tiếp theo | Phát hiện upstream/client ngừng truyền |
-| Write timeout | Thời gian chờ ghi dữ liệu ra socket | Tránh kẹt khi peer không nhận dữ liệu |
-| Idle timeout | Khoảng thời gian kết nối không có dữ liệu | Thu hồi connection nhàn rỗi |
-| Keep-alive timeout | Thời gian giữ connection mở để tái sử dụng | Cân bằng reuse và tài nguyên |
-| Connection max age | Tuổi tối đa của một connection | Luân chuyển connection cũ, hỗ trợ rollout |
-| Shutdown/drain timeout | Thời gian cho connection/request đang chạy hoàn tất | Ngừng instance an toàn khi deploy |
-| Platform execution cap | Giới hạn do runtime hoặc nền tảng áp đặt | Chặn tác vụ vượt giới hạn dịch vụ |
+| Overall request timeout / deadline | From request start until completion | Total permitted processing time |
+| Connect timeout | While establishing TCP/TLS or connecting upstream | Avoids waiting too long when an endpoint is unreachable |
+| TLS handshake timeout | During the TLS handshake | Caps authentication and encrypted session setup time |
+| Request/header timeout | Time waiting for client headers or body start | Protects against slow-sending clients |
+| Body/read timeout | Time waiting for subsequent request or response data | Detects stalled upstreams/clients |
+| Write timeout | Time waiting to write data to a socket | Prevents stalling when a peer stops reading |
+| Idle timeout | Duration a connection has no data transfer | Reclaims idle connections |
+| Keep-alive timeout | Time keeping an open connection for reuse | Balances connection reuse and resource usage |
+| Connection max age | Maximum age of a connection | Rotates old connections, assisting rollouts |
+| Shutdown/drain timeout | Time allowed for running connections/requests to finish | Stops instances safely during deployments |
+| Platform execution cap | Limit imposed by runtime or platform | Blocks tasks exceeding service limits |
 
-Một timeout 30 giây không có ý nghĩa nếu chưa biết đó là 30 giây không có byte nào truyền, 30 giây cho một lần đọc, hay 30 giây cho toàn bộ request.
+A "30-second timeout" is meaningless without knowing whether it means 30 seconds with zero bytes transferred, 30 seconds per read call, or 30 seconds for the entire request.
 
-## 3. Overall deadline và timeout theo từng hop
+## 3. Overall deadlines vs. per-hop timeouts
 
-**Deadline** là thời điểm cuối cùng mà toàn bộ công việc phải hoàn tất. Nó khác với timeout của một thao tác riêng lẻ.
+A **deadline** is the absolute point in time by which all work must finish. It differs from a timeout for a single isolated operation.
 
-Giả sử request có ngân sách 15 giây. Ứng dụng đã dùng 4 giây để xác thực và đọc cache, còn 11 giây. Khi gọi service downstream, không nên cấp lại 15 giây; cần truyền phần ngân sách còn lại.
+Suppose a request has a 15-second budget. The application spends 4 seconds authenticating and reading cache, leaving 11 seconds. When calling a downstream service, it should not grant a fresh 15 seconds; it must pass the remaining budget.
 
-Mô hình:
+Model:
 
 ~~~text
 Remaining budget = Absolute deadline - Current time
 
-Timeout của thao tác tiếp theo <= Remaining budget
+Next operation timeout <= Remaining budget
 ~~~
 
-Nếu mỗi service tự đặt timeout mới từ đầu, chuỗi gọi có thể vượt deadline ban đầu:
+If every service resets a fresh timeout from scratch, the call chain can exceed the original deadline:
 
 ~~~text
 Client deadline: 15s
@@ -88,58 +88,58 @@ Client deadline: 15s
       API C timeout: 15s
 ~~~
 
-Trong trường hợp xấu, tổng thời gian có thể gần 45 giây hoặc lâu hơn. Deadline propagation giữ ngân sách chung:
+In the worst case, total elapsed time approaches 45 seconds or more. Deadline propagation preserves a shared budget:
 
 ~~~text
 Client deadline: 15s
-  API A nhận còn 15s, dùng 3s
-    API B nhận còn 12s, dùng 4s
-      API C nhận còn 8s
+  API A receives 15s left, uses 3s
+    API B receives 12s left, uses 4s
+      API C receives 8s left
 ~~~
 
-Mỗi hop phải trừ thời gian đã tiêu thụ và giữ một khoảng dự phòng cho serialization, network và response.
+Each hop must subtract elapsed time and reserve a small buffer for serialization, networking, and response delivery.
 
-### 3.1. Ví dụ timeout budget
+### 3.1. Timeout budget example
 
-Một request có deadline 15 giây:
+A request with a 15-second deadline:
 
-| Công đoạn | Ngân sách tối đa |
+| Stage | Max budget |
 |---|---:|
-| Xác thực và validate | 1 giây |
-| Đọc cache | 1 giây |
-| Database | 6 giây |
-| Downstream service | 4 giây |
-| Tổng hợp và trả response | 2 giây |
-| Dự phòng | 1 giây |
-| Tổng | 15 giây |
+| Auth and validation | 1 second |
+| Cache read | 1 second |
+| Database | 6 seconds |
+| Downstream service | 4 seconds |
+| Aggregation and response | 2 seconds |
+| Buffer | 1 second |
+| Total | 15 seconds |
 
-Đây là phân bổ dự kiến, không có nghĩa mọi công đoạn đều phải dùng hết giới hạn. Nếu database dùng 5 giây, phần còn lại có thể được cấp cho downstream theo deadline thực tế, miễn không vượt tổng ngân sách.
+This is a planned allocation, not a requirement that every stage exhaust its cap. If the database uses 5 seconds, the remainder can go to downstream calls under the live deadline as long as the total budget is respected.
 
-### 3.2. Chọn timeout theo phân phối latency
+### 3.2. Choosing timeouts from latency distributions
 
-Không đặt timeout chỉ theo latency trung bình. Hãy quan sát p50, p95, p99, tail latency, thời gian xử lý khi tải cao và thời gian lỗi dependency.
+Never set timeouts based solely on average latency. Examine p50, p95, p99, tail latency, processing time under high load, and dependency failure times.
 
-Timeout quá ngắn gây false timeout và retry không cần thiết. Timeout quá dài giữ connection, thread, memory và request context lâu, làm hệ thống cạn tài nguyên khi dependency chậm.
+Too-short timeouts trigger false timeouts and unnecessary retries. Too-long timeouts hold connections, threads, memory, and request contexts, exhausting system resources when a dependency slows down.
 
-Chọn timeout dựa trên:
+Choose timeouts based on:
 
-- SLO và latency budget của request.
-- Phân phối latency theo route và dependency.
-- Mức biến động khi tải cao.
-- Network distance và TLS handshake.
-- Retry policy và số lần attempt.
-- Tác động của request bị hủy giữa chừng.
-- Giới hạn hard cap của platform.
+- Request SLOs and latency budgets.
+- Latency distributions by route and dependency.
+- Variance under peak load.
+- Network distance and TLS handshakes.
+- Retry policies and attempt counts.
+- Impact of mid-flight request cancellation.
+- Platform hard caps.
 
-## 4. Phối hợp timeout giữa các lớp
+## 4. Coordinating timeouts across layers
 
-Với request đồng bộ thông thường, một cấu hình tham khảo là deadline giảm dần từ caller vào sâu trong hệ thống: thao tác dependency có timeout ngắn hơn phần ngân sách còn lại của ứng dụng; ứng dụng có cơ hội kết thúc trước proxy; proxy có cơ hội trả response trước khi client bỏ cuộc.
+For ordinary synchronous requests, a reference pattern narrows deadlines moving from caller deeper into the system: dependency operations have shorter timeouts than the application's remaining budget; the application can finish before the proxy; and the proxy can return a response before the client gives up.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client deadline                    30s
-  External LB request cap          25s  (nếu có)
+  External LB request cap          25s  (if applicable)
     Ingress upstream timeout       18s
       Application deadline         15s
         Downstream attempt          4s
@@ -147,164 +147,164 @@ Client deadline                    30s
 Platform hard cap                  60s
 ~~~
 
-Không cộng đơn giản các timeout của dependency nếu chúng chạy song song. Phải tính theo critical path và thời gian thực tế. Cũng không áp dụng thứ tự trên cho idle timeout: idle timeout cần được so với khoảng thời gian dự kiến không có byte truyền trên connection, không phải tổng thời gian xử lý.
+Do not simply sum dependency timeouts if calls execute in parallel. Calculate using the critical path and real execution times. Nor does this ordering apply to idle timeouts: idle timeouts must be sized against expected silent periods with no bytes flowing on the connection, not total processing duration.
 
-Nếu proxy upstream timeout ngắn hơn app deadline, proxy có thể đóng kết nối trước khi ứng dụng hoàn tất. Nếu client deadline ngắn hơn tất cả timeout phía server, client có thể bỏ cuộc trong khi server tiếp tục chạy. Nếu platform hard cap ngắn hơn timeout được cấu hình ở các lớp khác, platform sẽ cắt request trước.
+If the proxy upstream timeout is shorter than the app deadline, the proxy may drop the connection before the app finishes. If the client deadline is shorter than all server-side timeouts, the client may abandon the call while the server keeps working. If a platform hard cap is shorter than configured layer timeouts, the platform will sever the request first.
 
-## 5. Connect timeout, read timeout và write timeout
+## 5. Connect timeout, read timeout, and write timeout
 
 ### 5.1. Connect timeout
 
-Connect timeout giới hạn thời gian thiết lập kết nối đến upstream. Nó không giới hạn thời gian ứng dụng xử lý request sau khi kết nối thành công.
+Connect timeout caps the time to establish a connection to an upstream. It does not bound how long the application processes a request after connecting.
 
-Nên đặt đủ để bao phủ network/TLS handshake trong điều kiện bình thường nhưng đủ ngắn để phát hiện endpoint không thể kết nối. Khi có connection pool, cần phân biệt thời gian chờ lấy connection từ pool với thời gian thiết lập TCP mới.
+Set it long enough to cover normal network/TLS handshakes, yet short enough to detect unreachable endpoints quickly. When using a connection pool, distinguish the wait time to borrow a connection from the pool from the time to establish a new TCP connection.
 
 ### 5.2. Read timeout
 
-Read timeout thường giới hạn khoảng thời gian chờ dữ liệu tiếp theo hoặc thời gian chờ response từ upstream. Một số thư viện định nghĩa read timeout theo từng lần đọc; một số proxy có upstream response timeout tổng. Cần xác minh đúng semantics.
+Read timeout typically limits how long to wait for the next chunk of data or for an upstream response. Some libraries define read timeout per individual read call; some proxies enforce an overall upstream response timeout. Always verify exact semantics.
 
-Với response streaming, nếu server gửi dữ liệu đều đặn thì idle read timeout có thể không kích hoạt dù stream chạy lâu. Nếu không có dữ liệu trong khoảng idle timeout, connection có thể bị đóng.
+For streaming responses, if the server sends data steadily, an idle read timeout may never fire even on a long-running stream. If no data arrives within the idle timeout, the connection may be closed.
 
 ### 5.3. Write timeout
 
-Write timeout bảo vệ khi client hoặc upstream không đọc dữ liệu đủ nhanh. Điều này quan trọng với upload lớn, response streaming và connection bị backpressure.
+Write timeout protects against a client or upstream not reading data fast enough. This matters for large uploads, streaming responses, and backpressured connections.
 
-Không nên đặt write timeout quá ngắn cho upload/download hợp lệ. Có thể kết hợp giới hạn tốc độ, kích thước body, idle timeout và overall deadline tùy API.
+Avoid setting write timeouts too short for valid uploads/downloads. Combine rate limits, body size limits, idle timeouts, and overall deadlines depending on the API.
 
-## 6. Idle timeout, keep-alive và connection max age
+## 6. Idle timeout, keep-alive, and connection max age
 
-Ba khái niệm này dễ bị nhầm:
+These three concepts are easily confused:
 
-- **Idle timeout:** đóng connection khi không có dữ liệu trong một khoảng thời gian.
-- **Keep-alive timeout:** thời gian giữ connection không có request để tái sử dụng, thường áp dụng cho HTTP persistent connection.
-- **Connection max age:** đóng connection sau một tuổi tối đa dù nó vẫn được tái sử dụng.
+- **Idle timeout:** closes a connection after a period with no data transfer.
+- **Keep-alive timeout:** how long an idle connection with no active requests is retained for reuse, commonly for HTTP persistent connections.
+- **Connection max age:** closes a connection after a maximum lifetime even if it is still actively reused.
 
-Ví dụ một HTTP/1.1 client giữ connection pool. Nếu client cho connection idle sống 90 giây nhưng load balancer đóng connection sau 60 giây, client có thể tái sử dụng socket đã bị đóng ở phía server và gặp lỗi reset hoặc stale connection.
+For example, an HTTP/1.1 client maintains a connection pool. If the client keeps idle connections alive for 90 seconds while the load balancer closes idle connections after 60 seconds, the client can pick up a server-closed socket and hit reset or stale-connection errors.
 
-Một quy tắc vận hành là client idle keep-alive nên ngắn hơn idle timeout của hop phía trước một khoảng an toàn, hoặc client phải xử lý stale connection bằng cách retry an toàn khi chưa gửi side effect. Giá trị cụ thể phụ thuộc connection reuse và hành vi của proxy.
+An operational rule of thumb is to set client idle keep-alive safely shorter than the upstream hop's idle timeout, or ensure the client handles stale connections with safe retries when no side effect has been sent. Exact values depend on connection reuse patterns and proxy behavior.
 
-Với connection max age, nên phân tán thời điểm reconnect (jitter) để tránh tất cả client tái kết nối cùng lúc. Connection max age cũng hữu ích khi rollout vì connection cũ có thể tiếp tục pin request vào Pod cũ.
+With connection max age, stagger reconnect times (jitter) so all clients do not reconnect simultaneously. Connection max age also helps during rollouts because old persistent connections can otherwise keep pinning requests to old Pods.
 
-## 7. Retry phải nằm trong timeout budget
+## 7. Retries must fit within the timeout budget
 
-Retry có thể cải thiện khả năng chịu lỗi tạm thời, nhưng cũng có thể làm tải tăng khi hệ thống đang quá tải.
+Retries improve resilience against transient faults, but they can amplify load when a system is already overloaded.
 
-Ví dụ một request có deadline 10 giây, mỗi lần downstream timeout 4 giây và có 2 lần retry. Nếu không tính backoff, tổng thời gian đã có thể vượt deadline.
+Suppose a request has a 10-second deadline, each downstream attempt times out after 4 seconds, and 2 retries are allowed. Even without backoff, total time can exceed the deadline.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng một deadline chung xuyên các hop.
-- Chỉ retry lỗi tạm thời có khả năng phục hồi.
-- Chỉ retry khi còn đủ ngân sách thời gian.
-- Giới hạn số attempt và tổng retry budget.
-- Dùng exponential backoff có jitter khi phù hợp.
-- Không retry thao tác không idempotent nếu không có idempotency key hoặc cơ chế deduplication.
-- Tránh retry ở mọi lớp cùng lúc vì số attempt có thể nhân lên.
-- Khi deadline hết, hủy công việc downstream nếu có thể.
+- Share a single deadline across hops.
+- Retry only transient, recoverable errors.
+- Retry only when sufficient time remains in the budget.
+- Cap attempt counts and total retry budgets.
+- Use exponential backoff with jitter where appropriate.
+- Never retry non-idempotent operations without an idempotency key or deduplication.
+- Avoid retrying simultaneously at every layer, as attempts multiply.
+- Cancel downstream work when the deadline expires if possible.
 
-Ví dụ: client thử 3 lần, proxy thử 2 lần và application thử 2 lần có thể tạo tối đa 12 attempt đến dependency trong trường hợp xấu. Cần xác định rõ lớp nào sở hữu retry và giới hạn tổng số lần gọi.
+For example: 3 client attempts x 2 proxy attempts x 2 application attempts can hit a dependency up to 12 times in the worst case. Clearly designate which layer owns retries and bound total calls.
 
 ### 7.1. Deadline propagation
 
-Với gRPC, caller có thể truyền deadline; server nhận phần thời gian còn lại và đặt deadline cho lời gọi tiếp theo. Với HTTP, có thể dùng một cơ chế deadline nội bộ được gateway xác thực và chuẩn hóa. Không tin trực tiếp header do client tùy ý đặt để mở rộng thời gian xử lý vô hạn.
+With gRPC, callers can propagate deadlines; the server receives the remaining time and applies it to subsequent calls. With HTTP, use an internal deadline mechanism validated and normalized by the gateway. Never blindly trust arbitrary client-supplied headers that could extend processing time indefinitely.
 
-Khi request bị hủy hoặc deadline hết, application nên truyền cancellation đến database driver, HTTP client và task con nếu thư viện hỗ trợ. Nếu không, server có thể tiếp tục tiêu thụ tài nguyên cho kết quả mà không ai còn nhận.
+When a request is canceled or its deadline expires, the application should propagate cancellation to database drivers, HTTP clients, and child tasks if supported. Otherwise, the server wastes resources computing results nobody is waiting for.
 
-## 8. Streaming, WebSocket và gRPC dài hạn
+## 8. Streaming, WebSockets, and long-lived gRPC
 
-Không áp dụng timeout của API request ngắn cho kết nối dài hạn.
+Do not apply short-API request timeouts to long-lived connections.
 
-### 8.1. Server-Sent Events và streaming HTTP
+### 8.1. Server-Sent Events and HTTP streaming
 
-- Overall duration có thể dài hơn nhiều request thông thường.
-- Idle timeout phải lớn hơn heartbeat interval với một khoảng dự phòng.
-- Server cần gửi heartbeat hoặc comment frame nếu giao thức cho phép.
-- Client cần xử lý reconnect và resume nếu có event ID.
-- Proxy buffering có thể làm heartbeat không đến client đúng lúc; phải kiểm tra cấu hình buffering.
+- Overall duration can far exceed ordinary requests.
+- Idle timeout must exceed the heartbeat interval with safety margin.
+- The server should send heartbeats or comment frames if the protocol allows.
+- Clients must handle reconnect and resume if event IDs are used.
+- Proxy buffering can delay heartbeats from reaching clients on time; check buffering settings.
 
-### 8.2. WebSocket
+### 8.2. WebSockets
 
-Sau HTTP upgrade, connection trở thành kết nối hai chiều lâu dài. Timeout cần quan tâm:
+After HTTP upgrade, the connection becomes a long-lived bidirectional channel. Key timeouts:
 
-- Idle timeout ở LB/proxy.
-- Ping/pong heartbeat.
+- LB/proxy idle timeouts.
+- Ping/pong heartbeats.
 - Connection max age.
-- Giới hạn số connection trên instance.
-- Reconnect backoff và session resumption.
-- Graceful close khi deploy.
+- Per-instance connection limits.
+- Reconnect backoff and session resumption.
+- Graceful close on deployment.
 
-Heartbeat interval nên ngắn hơn idle timeout nhỏ nhất trên toàn đường đi, có biên an toàn cho jitter và scheduling. Nếu một hop đóng connection sau 60 giây idle, heartbeat 60 giây là quá sát; hãy chọn khoảng ngắn hơn đáng kể và kiểm chứng end-to-end.
+The heartbeat interval should be shorter than the smallest idle timeout along the entire path, with buffer for jitter and scheduling. If a hop closes idle connections at 60 seconds, a 60-second heartbeat is too tight; choose a noticeably shorter interval and verify end-to-end.
 
-### 8.3. gRPC và HTTP/2
+### 8.3. gRPC and HTTP/2
 
-HTTP/2 multiplex nhiều stream trên một TCP connection. Một upstream connection của proxy thường gắn với một backend cụ thể và có thể mang nhiều stream đến backend đó. Vì vậy, các stream cùng connection có thể bị ảnh hưởng khi connection bị drain hoặc đóng trong lúc rollout.
+HTTP/2 multiplexes multiple streams over one TCP connection. A proxy's upstream connection typically binds to a specific backend and can carry many streams to it. Consequently, co-located streams can be affected when that connection drains or closes during a rollout.
 
-Khi drain:
+When draining:
 
-- Ngừng nhận stream mới trên connection cũ.
-- Gửi GOAWAY theo semantics HTTP/2/gRPC nếu hỗ trợ.
-- Cho stream đang chạy hoàn tất trong giới hạn.
-- Client reconnect với backoff và deadline phù hợp.
-- Theo dõi stream duration và connection age.
+- Stop accepting new streams on old connections.
+- Send `GOAWAY` per HTTP/2/gRPC semantics if supported.
+- Let running streams finish within limits.
+- Clients reconnect with appropriate backoff and deadlines.
+- Monitor stream duration and connection age.
 
-Không đóng connection HTTP/2 đột ngột nếu có stream dài đang hoạt động, trừ khi chính sách sự cố yêu cầu cắt ngay.
+Do not abruptly close HTTP/2 connections while long streams are active unless an incident policy demands immediate termination.
 
-## 9. Timeout của nền tảng và giới hạn cứng
+## 9. Platform timeouts and hard caps
 
-Nền tảng cloud hoặc runtime có thể áp đặt giới hạn mà application không thể ghi đè. Ví dụ:
+Cloud platforms or runtimes may enforce limits that applications cannot override. Examples:
 
-- Serverless request duration cap.
-- Function execution timeout.
-- Load balancer idle timeout.
-- API gateway integration timeout.
-- Container termination grace period.
-- Job active deadline hoặc worker lease.
-- Maximum connection lifetime.
+- Serverless request duration caps.
+- Function execution timeouts.
+- Load balancer idle timeouts.
+- API gateway integration timeouts.
+- Container termination grace periods.
+- Job active deadlines or worker leases.
+- Maximum connection lifetimes.
 
-Cần phân biệt hard cap với timeout có thể cấu hình. Nếu platform giới hạn request ở 29 giây, cấu hình client chờ 60 giây không làm request sống lâu hơn; client chỉ chờ sau khi server đã đóng.
+Distinguish hard caps from configurable timeouts. If a platform caps requests at 29 seconds, setting a client to wait 60 seconds does not keep the request alive longer; the client just waits after the server already closed.
 
-Lập bảng theo từng đường đi:
+Map each path:
 
-| Đường đi | Hard cap / giới hạn cần biết | Cách xử lý |
+| Path | Hard caps / limits to know | How to handle |
 |---|---|---|
-| Internet -> Cloud LB -> Ingress | Request/idle timeout và deregistration delay | Cấu hình phù hợp với request và drain |
-| API Gateway -> Serverless | Integration timeout và execution cap | Thiết kế async job nếu tác vụ vượt giới hạn |
-| Service mesh -> Pod | Route timeout, connect timeout và retry policy | Truyền deadline và tránh retry nhân lên |
-| Kubernetes Pod termination | terminationGracePeriodSeconds | Dừng nhận mới và drain request hiện có |
-| Worker -> Queue | Visibility timeout/lease và job deadline | Gia hạn lease hoặc chia job thành bước |
+| Internet -> Cloud LB -> Ingress | Request/idle timeouts and deregistration delay | Configure to match requests and drains |
+| API Gateway -> Serverless | Integration timeout and execution cap | Design async jobs if tasks exceed limits |
+| Service mesh -> Pod | Route timeout, connect timeout, and retry policy | Propagate deadlines and prevent multiplicative retries |
+| Kubernetes Pod termination | `terminationGracePeriodSeconds` | Stop new admission and drain active requests |
+| Worker -> Queue | Visibility timeout/lease and job deadline | Extend leases or split jobs into steps |
 
-Nếu tác vụ dài hơn giới hạn request của platform, hãy chuyển sang mô hình bất đồng bộ: trả job ID, xử lý nền, lưu trạng thái và cho client poll hoặc nhận callback.
+If a task runs longer than a platform's request cap, switch to an asynchronous model: return a job ID, process in the background, store state, and let clients poll or receive callbacks.
 
-## 10. Connection draining khi triển khai Kubernetes
+## 10. Connection draining during Kubernetes deployments
 
-Khi Pod bị xóa hoặc thay thế, không nên để process kết thúc ngay nếu vẫn còn request đang chạy.
+When a Pod is deleted or replaced, the process must not exit immediately while requests remain in flight.
 
-Một chu trình graceful termination thường gồm:
+A graceful termination cycle typically includes:
 
-1. Pod bắt đầu termination và có deletion timestamp.
-2. Control plane cập nhật EndpointSlice; endpoint terminating thường được đánh dấu không còn Ready cho traffic mới.
-3. Nếu được cấu hình, kubelet chạy preStop hook trong khi termination grace countdown đã bắt đầu.
-4. EndpointSlice controller, Ingress, service mesh và cloud load balancer truyền thay đổi; thời gian propagation phụ thuộc implementation và có thể chồng lấn với preStop.
-5. Sau khi preStop kết thúc, kubelet gửi SIGTERM cho container.
-6. Ứng dụng ngừng nhận request mới và cho request/connection đang chạy hoàn tất trong thời gian drain.
-7. Ứng dụng đóng listener, flush dữ liệu cần thiết và thoát trước khi hết grace period.
-8. Nếu quá hạn, kubelet có thể gửi SIGKILL.
+1. Pod enters termination and receives a deletion timestamp.
+2. Control plane updates EndpointSlice; terminating endpoints are generally marked unready for new traffic.
+3. If configured, kubelet executes the `preStop` hook while the termination grace countdown is already running.
+4. EndpointSlice controller, Ingress, service mesh, and cloud load balancers propagate changes; propagation time varies by implementation and may overlap with `preStop`.
+5. After `preStop` finishes, kubelet sends SIGTERM to the container.
+6. The application stops accepting new requests and lets in-flight requests/connections complete within drain time.
+7. The application closes listeners, flushes required data, and exits before the grace period expires.
+8. If exceeded, kubelet can send SIGKILL.
 
-Thời điểm cập nhật endpoint, deregistration ở cloud LB và preStop hook có thể diễn ra song song hoặc có độ trễ tùy controller. Không giả định readiness false đồng nghĩa mọi proxy đã ngừng gửi traffic ngay lập tức.
+Endpoint updates, cloud LB deregistration, and `preStop` hooks can run concurrently or with controller-dependent delays. Never assume readiness false immediately stops all proxies from sending traffic.
 
-### 10.1. Phối hợp các mốc thời gian
+### 10.1. Coordinating time milestones
 
-Các khoảng thời gian cần xem xét:
+Intervals to account for:
 
 - Endpoint propagation delay.
 - LB target deregistration delay.
-- Thời gian drain connection.
-- Thời gian tối đa của request/stream đang chạy.
-- preStop hook duration.
+- Connection draining time.
+- Maximum duration of in-flight requests/streams.
+- `preStop` hook duration.
 - Application graceful shutdown duration.
-- Cleanup cuối cùng.
+- Final cleanup.
 
-Một cách tính bảo thủ:
+A conservative calculation:
 
 ~~~text
 terminationGracePeriodSeconds >=
@@ -313,21 +313,21 @@ terminationGracePeriodSeconds >=
   + cleanup margin
 ~~~
 
-Bên trong preStop/drain cần tính cả thời gian propagation của EndpointSlice và load balancer, request đang chạy và thời gian proxy ngừng gửi request mới. Nếu các bước chạy song song, có thể tính theo critical path thực tế; cần đo trong cluster thay vì cộng hoặc lấy max một cách máy móc.
+Within `preStop`/drain, account for EndpointSlice and load balancer propagation, running requests, and time until proxies stop sending new requests. If steps overlap, calculate along the real critical path; measure in-cluster rather than mechanically adding or taking maxes.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thành phần | Thời gian |
+| Component | Time |
 |---|---:|
-| Endpoint/LB propagation buffer | 5 giây |
-| Cho request đang chạy hoàn tất | 25 giây |
-| Flush và cleanup ứng dụng | 5 giây |
-| Dự phòng | 10 giây |
-| Grace period mục tiêu | 45–60 giây |
+| Endpoint/LB propagation buffer | 5 seconds |
+| Let in-flight requests complete | 25 seconds |
+| Application flush and cleanup | 5 seconds |
+| Buffer | 10 seconds |
+| Target grace period | 45–60 seconds |
 
-Giá trị thực tế cần dựa trên request duration và deregistration behavior của LB. Nếu hệ thống có WebSocket hoặc gRPC stream dài hàng phút, cần chính sách reconnect/maximum connection age; không thể giữ Pod vô hạn chỉ để chờ mọi connection tự đóng.
+Real values must reflect request durations and LB deregistration behavior. If the system maintains WebSockets or gRPC streams lasting minutes, implement reconnect/maximum connection age policies; Pods cannot stay alive indefinitely waiting for every connection to close naturally.
 
-### 10.2. Ví dụ Pod với termination grace period
+### 10.2. Pod example with termination grace period
 
 ~~~yaml
 apiVersion: apps/v1
@@ -356,55 +356,55 @@ spec:
                 command: ["/bin/sh", "-c", "sleep 5"]
 ~~~
 
-Ví dụ này chỉ minh họa grace period và hook. Sleep không tự bảo đảm endpoint đã bị loại khỏi mọi load balancer. Ứng dụng nên có cơ chế báo not-ready, ngừng nhận request mới và drain connection; preStop cần phối hợp với controller/LB thực tế. Thời gian preStop cũng được tính vào termination grace period.
+This example only illustrates the grace period and hook. Sleeping does not guarantee an endpoint has been removed from every load balancer. The application should report not-ready, stop accepting new requests, and drain connections; `preStop` must coordinate with actual controllers/LBs. `preStop` execution time also counts against the termination grace period.
 
-### 10.3. Ứng dụng xử lý SIGTERM
+### 10.3. Application SIGTERM handling
 
-Khi nhận SIGTERM, application nên:
+Upon receiving SIGTERM, the application should:
 
-- Chuyển readiness sang false.
-- Ngừng nhận request mới hoặc đóng listener theo cách graceful.
-- Giữ request đang chạy trong thời gian drain được phép.
-- Truyền cancellation khi hết deadline.
-- Flush telemetry/log và commit trạng thái cần thiết.
-- Đóng connection pool sau khi handler đã kết thúc.
-- Thoát trước khi grace period hết.
+- Switch readiness to false.
+- Stop accepting new requests or close listeners gracefully.
+- Keep in-flight requests running within the allowed drain window.
+- Propagate cancellation when the deadline expires.
+- Flush telemetry/logs and commit needed state.
+- Close connection pools after handlers finish.
+- Exit before the grace period expires.
 
-Không đóng database pool ngay khi nhận SIGTERM nếu request đang chạy vẫn cần database. Cũng không giữ listener mở mãi sau khi readiness false nếu proxy vẫn có thể gửi traffic trong propagation window.
+Do not close database pools immediately on SIGTERM while running requests still need the database. Nor should listeners stay open indefinitely after readiness goes false if proxies can still send traffic during propagation.
 
-## 11. Phối hợp với load balancer và ingress
+## 11. Coordinating with load balancers and ingress
 
-Load balancer thường có các cấu hình riêng:
+Load balancers typically have their own settings:
 
-- Idle timeout phía client.
-- Idle timeout hoặc response timeout phía target.
-- Health check interval và unhealthy threshold.
+- Client-side idle timeout.
+- Target-side idle timeout or response timeout.
+- Health check interval and unhealthy threshold.
 - Target deregistration delay / connection draining.
 - Keep-alive timeout.
-- Maximum request duration hoặc stream duration nếu sản phẩm hỗ trợ.
+- Maximum request duration or stream duration if supported by the product.
 
-Ingress/reverse proxy/service mesh có thể thêm:
+Ingress/reverse proxies/service meshes may add:
 
 - Connect timeout.
 - Upstream response timeout.
-- Retry attempts và per-try timeout.
+- Retry attempts and per-try timeout.
 - Request body timeout.
 - Route timeout.
-- Idle timeout cho upstream/downstream connection.
-- Graceful shutdown/drain timeout của proxy.
+- Idle timeouts for upstream/downstream connections.
+- Proxy graceful shutdown/drain timeout.
 
-Cần lập một bảng theo đúng hop thực tế. Một giá trị timeout trong Ingress annotation có thể không tác động đến LB bên ngoài hoặc service mesh sidecar. Một số proxy timeout tính theo mỗi lần đọc, không phải tổng request.
+Map a table following actual hops. A timeout in an Ingress annotation may not affect an external LB or a service mesh sidecar. Some proxy timeouts are per-read rather than total-request.
 
-Khi rollout, kiểm tra cả hai chiều:
+During rollouts, inspect both directions:
 
 - Client -> LB -> Ingress -> application.
 - Application -> service mesh -> downstream service/database.
 
-Timeout downstream quá dài có thể giữ worker thread và connection pool, làm ứng dụng không còn capacity để xử lý request mới. Timeout inbound quá dài có thể khiến connection giữ tài nguyên khi dependency đã hỏng.
+Excessively long downstream timeouts tie up worker threads and connection pools, starving capacity for new requests. Excessively long inbound timeouts hold connection resources when dependencies are broken.
 
-## 12. Ví dụ cấu hình NGINX và lưu ý semantics
+## 12. NGINX configuration example and semantics notes
 
-Một cấu hình NGINX minh họa:
+An illustrative NGINX configuration:
 
 ~~~nginx
 location /api/ {
@@ -417,20 +417,20 @@ location /api/ {
 }
 ~~~
 
-Ý nghĩa ở mức khái quát:
+High-level meaning:
 
-- proxy_connect_timeout giới hạn thời gian kết nối đến upstream.
-- proxy_send_timeout giới hạn khoảng chờ khi gửi request đến upstream.
-- proxy_read_timeout thường giới hạn khoảng chờ giữa các lần đọc dữ liệu từ upstream, không nhất thiết là tổng thời gian response.
-- send_timeout kiểm soát khoảng chờ khi gửi response đến client.
+- `proxy_connect_timeout` limits time to connect to the upstream.
+- `proxy_send_timeout` limits wait time while transmitting the request to the upstream.
+- `proxy_read_timeout` typically limits the wait between successive reads from the upstream, not necessarily total response duration.
+- `send_timeout` controls wait time while transmitting the response to the client.
 
-Không sao chép cấu hình này cho mọi API. Endpoint streaming có thể cần read timeout/heartbeat khác; upload lớn cần send timeout khác; route ngắn có thể có deadline ngắn hơn. Kiểm tra tài liệu NGINX và phiên bản thực tế vì semantics của directive rất quan trọng.
+Do not copy this configuration blindly across all APIs. Streaming endpoints may need different read timeouts/heartbeats; large uploads need different send timeouts; short routes may need tighter deadlines. Check official NGINX documentation for your exact version, as directive semantics matter.
 
-## 13. Long-running request nên chuyển thành asynchronous job
+## 13. Long-running requests should become asynchronous jobs
 
-Một tác vụ có thời gian xử lý khó dự đoán như export dữ liệu lớn, tạo báo cáo, video processing hoặc batch import thường không phù hợp với request đồng bộ có timeout dài.
+Tasks with unpredictable execution times—such as large data exports, report generation, video processing, or batch imports—rarely suit synchronous requests with long timeouts.
 
-Mô hình bất đồng bộ:
+Asynchronous pattern:
 
 ~~~mermaid
 sequenceDiagram
@@ -450,174 +450,174 @@ sequenceDiagram
     A-->>C: Status/progress/result URL
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Request khởi tạo ngắn và có timeout rõ.
-- Worker có thể retry, checkpoint và resume.
-- Client không cần giữ connection mở trong toàn bộ thời gian xử lý.
-- Có thể giới hạn concurrency và queue backlog.
-- Platform request cap không giới hạn thời gian của job theo cùng cách.
+- Initiation requests are short with clear timeouts.
+- Workers can retry, checkpoint, and resume.
+- Clients do not need to keep connections open for the entire processing duration.
+- Concurrency and queue backlogs can be bounded.
+- Platform request caps do not restrict job runtime the same way.
 
-Job vẫn cần deadline, lease/visibility timeout, heartbeat và idempotency riêng. Không chuyển tác vụ sang queue rồi bỏ qua việc quản lý timeout.
+Jobs still require their own deadlines, leases/visibility timeouts, heartbeats, and idempotency. Do not offload tasks to a queue and ignore timeout management.
 
-## 14. Observability cho timeout và connection lifecycle
+## 14. Observability for timeouts and connection lifecycles
 
-Dashboard cần phân biệt request timeout, connection timeout và shutdown interruption.
+Dashboards must distinguish request timeouts, connection timeouts, and shutdown interruptions.
 
-| Metric/log | Ý nghĩa |
+| Metric/log | Meaning |
 |---|---|
-| Request duration theo route | Phân phối thời gian end-to-end ở application |
-| Deadline exceeded count | Số request hết ngân sách |
-| Upstream connect errors | Lỗi thiết lập kết nối |
-| Upstream response timeout | Proxy không nhận response đúng hạn |
-| Client disconnect/cancel | Caller đóng kết nối trước khi hoàn tất |
-| DB statement timeout | Truy vấn vượt giới hạn |
-| Retry attempts | Số lần thử lại và attempt cuối |
-| Active requests/in-flight | Request đang chạy khi deploy |
-| Active connections | Số connection đang mở theo protocol |
-| Connection age/idle age | Phát hiện connection cũ hoặc idle |
-| Drain duration | Thời gian từ bắt đầu drain đến đóng instance |
-| SIGTERM-to-exit duration | Thời gian ứng dụng thoát sau SIGTERM |
-| Forced kill count | Pod/process bị kết thúc trước khi drain xong |
-| LB target deregistration | Thời gian target ngừng nhận traffic |
-| Platform timeout count | Số lần hard cap của platform cắt tác vụ |
+| Request duration by route | End-to-end processing time distribution at the application |
+| Deadline exceeded count | Requests exhausting their budget |
+| Upstream connect errors | Connection setup failures |
+| Upstream response timeout | Proxy did not receive a timely response |
+| Client disconnect/cancel | Caller closed connection before completion |
+| DB statement timeout | Queries exceeding limits |
+| Retry attempts | Retry counts and final attempt outcomes |
+| Active requests/in-flight | Requests running during deployments |
+| Active connections | Open connections by protocol |
+| Connection age/idle age | Detects stale or idle connections |
+| Drain duration | Time from drain start until instance closure |
+| SIGTERM-to-exit duration | Time for the application to exit after SIGTERM |
+| Forced kill count | Pods/processes terminated before drain finished |
+| LB target deregistration | Time until a target stops receiving traffic |
+| Platform timeout count | Tasks severed by platform hard caps |
 
-Log nên có request ID/trace ID, route, timeout layer, elapsed time, remaining deadline, upstream và release ID. Không ghi payload hoặc credential nhạy cảm.
+Logs should include request ID/trace ID, route, timeout layer, elapsed time, remaining deadline, upstream, and release ID. Never log sensitive payloads or credentials.
 
-Khi thấy timeout, tìm lớp đầu tiên kết thúc request. Ví dụ application log cho thấy query chạy 20 giây nhưng ingress trả 504 ở giây thứ 18; vấn đề là proxy timeout ngắn hơn thời gian xử lý hoặc deadline app chưa được đặt đúng. Nếu client disconnect ở giây thứ 5 nhưng database query tiếp tục 30 giây, cancellation chưa được truyền.
+When seeing timeouts, find the first layer terminating the request. For example, if application logs show a 20-second query while the ingress returns 504 at second 18, the proxy timeout is shorter than processing time or the app deadline is misconfigured. If a client disconnects at second 5 while the database query runs for 30 seconds, cancellation is not being propagated.
 
-## 15. Runbook thiết kế và kiểm chứng timeout
+## 15. Runbook for designing and verifying timeouts
 
-**Bước 1 – Vẽ request path**
+**Step 1 – Map the request path**
 
-- Liệt kê client, LB, gateway/Ingress, mesh, app và dependency.
-- Ghi timeout hiện tại và semantics của từng cấu hình.
-- Phân biệt overall, connect, read, write, idle và keep-alive.
+- List client, LB, gateway/Ingress, mesh, app, and dependencies.
+- Record current timeouts and exact semantics of each setting.
+- Distinguish overall, connect, read, write, idle, and keep-alive.
 
-**Bước 2 – Xác định SLO và deadline**
+**Step 2 – Define SLOs and deadlines**
 
-- Chọn latency budget theo route.
-- Xem p95/p99 và thời gian xử lý khi tải cao.
-- Đặt application deadline và truyền phần còn lại xuống dependency.
-- Chừa ngân sách cho network, serialization và response.
+- Pick a latency budget per route.
+- Inspect p95/p99 and processing times under high load.
+- Set the application deadline and pass remaining time downstream.
+- Reserve budget for networking, serialization, and response delivery.
 
-**Bước 3 – Cấu hình timeout theo thứ tự**
+**Step 3 – Configure timeouts in order**
 
-- Đặt timeout DB/downstream ngắn hơn ngân sách còn lại.
-- Đặt application deadline đủ để trả lỗi có kiểm soát.
-- Đặt proxy upstream timeout dài hơn app deadline một khoảng nhỏ.
-- Đặt client deadline dài hơn proxy timeout.
-- Kiểm tra platform hard cap và các idle timeout riêng.
+- Set DB/downstream timeouts shorter than remaining budget.
+- Set the application deadline so it can return controlled errors.
+- Set proxy upstream timeout slightly longer than the app deadline.
+- Set client deadline longer than the proxy timeout.
+- Check platform hard caps and separate idle timeouts.
 
-**Bước 4 – Kiểm tra retry/cancellation**
+**Step 4 – Verify retries/cancellation**
 
-- Giới hạn attempt và backoff.
-- Không retry non-idempotent tùy tiện.
-- Kiểm tra cancellation đến HTTP client/database/task con.
-- Xác minh không có công việc tiếp tục chạy vô ích sau deadline.
+- Bound attempts and backoff.
+- Never blindly retry non-idempotent calls.
+- Verify cancellation reaches HTTP clients/databases/child tasks.
+- Confirm no useless work keeps running after the deadline.
 
-**Bước 5 – Kiểm tra connection drain**
+**Step 5 – Verify connection draining**
 
-- Đặt readiness false và ngừng nhận request mới.
-- Kiểm tra EndpointSlice và target deregistration.
-- Gửi SIGTERM trong lúc có request/stream đang chạy.
-- Xác minh request được hoàn tất hoặc hủy có kiểm soát.
-- Đối chiếu thời gian drain với terminationGracePeriodSeconds.
+- Set readiness false and stop accepting new requests.
+- Check EndpointSlice and target deregistration.
+- Send SIGTERM while requests/streams are running.
+- Verify requests finish or cancel cleanly.
+- Compare drain time against `terminationGracePeriodSeconds`.
 
-**Bước 6 – Kiểm thử protocol dài hạn**
+**Step 6 – Test long-lived protocols**
 
-- Kiểm tra WebSocket heartbeat/reconnect.
-- Kiểm tra gRPC GOAWAY và stream completion.
-- Kiểm tra SSE heartbeat và proxy buffering.
-- Xác minh connection max age không tạo reconnect storm.
+- Test WebSocket heartbeats/reconnects.
+- Test gRPC GOAWAY and stream completion.
+- Test SSE heartbeats and proxy buffering.
+- Verify connection max age does not trigger a reconnect storm.
 
-**Bước 7 – Đánh giá sau rollout**
+**Step 7 – Evaluate post-rollout**
 
-- So sánh timeout/error rate trước và sau deploy.
-- Kiểm tra forced kill, reset connection và 502/503/504.
-- Kiểm tra request duration và dependency latency.
-- Điều chỉnh timeout theo dữ liệu, sau đó ghi lại policy.
+- Compare timeout/error rates before and after deploy.
+- Check forced kills, connection resets, and 502/503/504 errors.
+- Check request duration and dependency latency.
+- Tune timeouts with data, then document the policy.
 
-## 16. Bài thực hành: rollout một API khi còn request đang chạy
+## 16. Lab exercise: rolling out an API with in-flight requests
 
-Thực hiện trong lab hoặc staging với một API có endpoint nhanh, endpoint xử lý lâu và một endpoint streaming. Không dùng production traffic thật để cố tình tạo timeout hoặc terminate instance.
+Run in a lab or staging environment using an API with a fast endpoint, a slow processing endpoint, and a streaming endpoint. Never use live production traffic to intentionally force timeouts or terminate instances.
 
-**Bước 1 – Đo baseline**
+**Step 1 – Measure baseline**
 
-- Ghi p50/p95/p99 request duration.
-- Đo thời gian connect và latency dependency.
-- Ghi client, proxy, LB và application timeout.
-- Xác định platform hard cap.
+- Record p50/p95/p99 request duration.
+- Measure connect times and dependency latency.
+- Record client, proxy, LB, and application timeouts.
+- Identify platform hard caps.
 
-**Bước 2 – Tạo timeout budget**
+**Step 2 – Build a timeout budget**
 
-- Chọn một route có deadline 15 giây.
-- Phân bổ ngân sách cho DB, downstream và application.
-- Đặt proxy timeout lớn hơn app deadline.
-- Đặt client deadline lớn hơn proxy timeout.
-- Ghi rõ idle timeout riêng cho connection.
+- Pick a route with a 15-second deadline.
+- Allocate budgets for DB, downstream, and application.
+- Set proxy timeout above app deadline.
+- Set client deadline above proxy timeout.
+- Explicitly document separate connection idle timeouts.
 
-**Bước 3 – Kiểm tra timeout theo từng lớp**
+**Step 3 – Test timeouts per layer**
 
-- Làm database query chậm trong giới hạn lab.
-- Làm downstream connect timeout và read timeout.
-- Xác nhận app trả lỗi trước proxy.
-- Xác nhận client nhận lỗi có kiểm soát trước platform hard cap.
-- Kiểm tra request bị cancel có dừng công việc downstream hay không.
+- Slow a database query within lab limits.
+- Trigger downstream connect timeouts and read timeouts.
+- Confirm the app returns errors before the proxy times out.
+- Confirm the client receives a controlled error before the platform hard cap.
+- Verify canceling a request stops downstream work.
 
-**Bước 4 – Thử graceful termination**
+**Step 4 – Test graceful termination**
 
-- Tạo request chạy trong 10–20 giây.
-- Bắt đầu rolling update khi request đang chạy.
-- Quan sát readiness, EndpointSlice, LB deregistration và SIGTERM.
-- Xác nhận request hoàn tất hoặc bị hủy theo policy.
-- Kiểm tra Pod không bị SIGKILL trước khi drain xong.
+- Issue requests running for 10–20 seconds.
+- Trigger a rolling update while requests are in flight.
+- Observe readiness, EndpointSlice, LB deregistration, and SIGTERM.
+- Confirm requests complete or cancel per policy.
+- Verify Pods do not receive SIGKILL before draining completes.
 
-**Bước 5 – Thử connection dài hạn**
+**Step 5 – Test long-lived connections**
 
-- Mở WebSocket hoặc gRPC stream.
-- Kiểm tra heartbeat và idle timeout.
-- Bắt đầu rollout, quan sát reconnect/GOAWAY.
-- Xác nhận client reconnect có backoff và không tạo tải đột biến.
+- Open WebSocket or gRPC streams.
+- Verify heartbeats and idle timeouts.
+- Start a rollout and observe reconnect/GOAWAY.
+- Confirm clients reconnect with backoff without creating traffic spikes.
 
-**Bước 6 – Đánh giá**
+**Step 6 – Evaluate**
 
-- So sánh error rate, timeout theo layer và drain duration.
-- Kiểm tra active connection còn lại sau rollout.
-- Điều chỉnh timeout/grace period nếu có cắt request không mong muốn.
-- Lưu cấu hình và bằng chứng.
+- Compare error rates, per-layer timeouts, and drain durations.
+- Check remaining active connections after rollout.
+- Adjust timeouts/grace periods if unwanted request cuts occur.
+- Save configuration and evidence.
 
-### Phiếu ghi nhận
+### Recording sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to record |
 |---|---|
-| Request path | Client, LB, proxy, app và dependency |
-| Overall deadline | Client/app deadline và platform hard cap |
-| Connect/read/write | Timeout từng thao tác và semantics |
-| Idle/keep-alive | Timeout theo hop và connection max age |
-| Retry | Attempt, backoff, retry budget và idempotency |
-| Cancellation | Dependency có dừng khi caller hủy không |
+| Request path | Client, LB, proxy, app, and dependencies |
+| Overall deadline | Client/app deadlines and platform hard cap |
+| Connect/read/write | Per-operation timeouts and semantics |
+| Idle/keep-alive | Per-hop timeouts and connection max age |
+| Retries | Attempts, backoff, retry budget, and idempotency |
+| Cancellation | Does downstream work stop when caller cancels? |
 | Streaming | Heartbeat, idle timeout, reconnect/GOAWAY |
-| Drain | Endpoint propagation, LB deregistration và in-flight duration |
-| Kubernetes | preStop, SIGTERM và terminationGracePeriodSeconds |
-| Kết quả | Timeout layer đầu tiên, 502/503/504, forced kill |
-| Kết luận | Pass / Fail / Inconclusive và thay đổi cần thiết |
+| Drain | Endpoint propagation, LB deregistration, and in-flight duration |
+| Kubernetes | `preStop`, SIGTERM, and `terminationGracePeriodSeconds` |
+| Results | First timeout layer, 502/503/504, forced kills |
+| Conclusion | Pass / Fail / Inconclusive and required changes |
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion criteria
 
-Một hệ thống phối hợp timeout và connection lifecycle tốt khi nhóm vận hành chứng minh được:
+A system coordinates timeouts and connection lifecycles well when the operations team can prove:
 
-- Request path và semantics của từng timeout được lập bản đồ.
-- Overall deadline được phân biệt với connect/read/write/idle/keep-alive.
-- Deadline được truyền xuyên các service và giảm theo thời gian đã dùng.
-- Dependency timeout nằm trong ngân sách còn lại của application.
-- Proxy và client có đủ thời gian nhận lỗi có kiểm soát từ lớp trong.
-- Retry có giới hạn, không nhân attempt ngoài budget và không lặp side effect không an toàn.
-- Cancellation được truyền đến công việc downstream khi có thể.
-- Streaming/WebSocket/gRPC có heartbeat, idle policy và reconnect/drain phù hợp.
-- Platform hard cap được tính vào thiết kế; tác vụ dài được chuyển sang asynchronous job khi cần.
-- Kubernetes readiness, endpoint removal, LB deregistration, preStop, SIGTERM và grace period được kiểm chứng cùng nhau.
-- Request đang chạy có thể hoàn tất hoặc bị hủy có kiểm soát khi rollout.
-- Metrics và logs xác định được lớp gây timeout hoặc cắt connection.
+- Request paths and semantics of every timeout are mapped.
+- Overall deadlines are distinguished from connect/read/write/idle/keep-alive timeouts.
+- Deadlines propagate across services and shrink by elapsed time.
+- Dependency timeouts fit inside the application's remaining budget.
+- Proxies and clients have enough time to receive controlled errors from inner layers.
+- Retries are bounded, do not multiply outside budget, and do not repeat unsafe side effects.
+- Cancellation propagates to downstream work whenever possible.
+- Streaming/WebSocket/gRPC have appropriate heartbeats, idle policies, and reconnect/drain handling.
+- Platform hard caps are accounted for in design; long tasks move to asynchronous jobs when needed.
+- Kubernetes readiness, endpoint removal, LB deregistration, `preStop`, SIGTERM, and grace periods are verified together.
+- In-flight requests can finish or cancel cleanly during rollouts.
+- Metrics and logs identify which layer caused a timeout or dropped a connection.
 
-Timeout không phải một con số duy nhất đặt giống nhau ở mọi tầng. Nó là ngân sách được phân bổ theo đường đi của request, với deadline chung và các giới hạn riêng cho từng thao tác. Khi proxy, ứng dụng, load balancer và nền tảng dùng cùng một mô hình thời gian, request có cơ hội kết thúc có kiểm soát; khi Pod được thay thế, connection đang hoạt động cũng được drain theo chính sách thay vì bị cắt đột ngột.
+A timeout is not a single number pasted identically across every layer. It is a budget allocated along the request path, combining a shared deadline with specific bounds for each operation. When proxies, applications, load balancers, and platforms share one time model, requests can terminate cleanly; when Pods are replaced, active connections drain according to policy instead of being severed abruptly.

@@ -1,23 +1,23 @@
-# Kiểm thử kiểu nội dung, bộ mã ký tự và dữ liệu không hợp lệ
+# Testing Content Types, Character Encodings, and Invalid Data
 
-Một thông điệp HTTP có thể truyền đến server thành công nhưng vẫn không thể xử lý: client khai báo JSON trong khi gửi văn bản, sử dụng bộ mã ký tự không tương thích, nén dữ liệu sai cách hoặc gửi JSON có cú pháp đúng nhưng vi phạm quy tắc nghiệp vụ. Ngược lại, server có thể xử lý request đúng mà trả về một biểu diễn client không chấp nhận hoặc body có byte không đúng với `Content-Type` đã công bố.
+An HTTP message can reach the server successfully yet still fail to be processed: the client declares JSON while sending plain text, uses an incompatible character encoding, compresses data improperly, or sends syntactically valid JSON that violates business rules. Conversely, the server may process the request properly yet return a representation the client does not accept, or a body whose bytes do not match the declared `Content-Type`.
 
-Bài này thuộc chương **Kiểm thử giao tiếp** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Phạm vi module là hiểu hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành đọc thông điệp, phân tích cache, redirect, content negotiation và lỗi truyền tải để giao tiếp client–server đúng ngữ nghĩa. Ở đây, chúng ta tập trung vào việc xác minh **kiểu nội dung**, **bộ mã ký tự** và **đường xử lý dữ liệu không hợp lệ** ở cả chiều request lẫn response.
+This lesson belongs to the **Communication Testing** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module scope covers understanding the HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections; and practicing reading messages, analyzing caching, redirects, content negotiation, and transport errors so client–server communication is semantically accurate. Here, we focus on verifying **content types**, **character encodings**, and **invalid data handling paths** on both request and response sides.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt vai trò của `Content-Type`, `Accept`, tham số `charset`, `Content-Encoding` và `Accept-Encoding`.
-2. Kiểm tra media type của request và response, bao gồm JSON, text, form, multipart và biểu diễn lỗi.
-3. Xác minh byte UTF-8 thực tế, nhận diện BOM, byte sequence hỏng và header khai báo sai bộ mã ký tự.
-4. Chọn và kiểm thử status phù hợp cho payload không hợp lệ, đặc biệt `400`, `406`, `413`, `415` và `422`.
-5. Thiết kế test âm tính có phân biệt lỗi cú pháp, lỗi ngữ nghĩa, lỗi thương lượng nội dung và lỗi framing.
-6. Dùng `curl` và Java `HttpClient`/JUnit 5 để xác nhận hành vi quan sát được, đồng thời biết khi nào phải kiểm tra byte thực trên đường truyền.
+1. Distinguish the roles of `Content-Type`, `Accept`, the `charset` parameter, `Content-Encoding`, and `Accept-Encoding`.
+2. Verify request and response media types, including JSON, text, form, multipart, and error representations.
+3. Validate actual UTF-8 bytes, detect BOMs, malformed byte sequences, and headers declaring the wrong character encoding.
+4. Choose and test appropriate status codes for invalid payloads, especially `400`, `406`, `413`, `415`, and `422`.
+5. Design negative tests that distinguish syntax errors, semantic errors, content negotiation errors, and framing errors.
+6. Use `curl` and Java `HttpClient`/JUnit 5 to verify observed behavior, while knowing when to inspect actual bytes on the wire.
 
-## 2. Bản đồ từ header đến dữ liệu
+## 2. Map from Headers to Data
 
-Giả sử client tạo một request như sau:
+Suppose a client creates the following request:
 
 ~~~http
 POST /people HTTP/1.1
@@ -29,32 +29,32 @@ Accept-Encoding: gzip
 {"name":"Hà","age":24}
 ~~~
 
-Đọc request theo ba lớp:
+Read the request in three layers:
 
-- **Định dạng của dữ liệu được gửi:** `Content-Type: application/json` cho biết request content là JSON. Từ đó server chọn parser phù hợp.
-- **Định dạng phản hồi client mong muốn:** `Accept: application/json` mô tả representation mà client có thể tiếp nhận. Nó không biến request body thành JSON.
-- **Cách mã hóa/nén representation:** `Accept-Encoding: gzip` nói client có khả năng nhận content coding gzip trong phản hồi. Nó **không nói** văn bản dùng UTF-8, ISO-8859-1 hay bộ mã ký tự nào.
+- **Format of the data being sent:** `Content-Type: application/json` states that the request content is JSON. From that, the server selects an appropriate parser.
+- **Response format the client desires:** `Accept: application/json` describes the representation the client can accept. It does not turn the request body into JSON.
+- **Representation encoding/compression:** `Accept-Encoding: gzip` says the client is capable of receiving gzip content coding in the response. It **does not specify** whether text uses UTF-8, ISO-8859-1, or any other character encoding.
 
-| Thành phần | Nằm ở đâu | Mục đích | Nhầm lẫn thường gặp |
+| Component | Where it appears | Purpose | Common confusion |
 | --- | --- | --- | --- |
-| `Content-Type` | Request hoặc response | Khai báo media type của representation, có thể có tham số như `charset` | Tưởng đây là yêu cầu chọn kiểu phản hồi |
-| `Accept` | Request | Khai báo media type phản hồi chấp nhận được, có thể dùng wildcard và trọng số `q` | Tưởng đây là kiểu của request body |
-| `charset` | Tham số của một số media type | Diễn giải byte văn bản thành ký tự theo định dạng áp dụng | Tưởng mọi media type đều định nghĩa tham số này |
-| `Content-Encoding` | Request hoặc response | Khai báo content coding đã áp dụng, ví dụ `gzip` | Nhầm nén gzip với mã ký tự UTF-8 |
-| `Accept-Encoding` | Request | Khai báo content coding phản hồi có thể tiếp nhận | Nghĩ nó chỉ định charset |
-| `Accept-Charset` | Request | Tùy chọn thương lượng bộ mã ký tự với media type có hỗ trợ | Mặc định luôn phải hiện diện khi dùng JSON |
-| `Content-Length` | Request hoặc response (khi được phép) | Số **byte** nội dung thông điệp theo ngữ nghĩa HTTP | Đếm ký tự Unicode hoặc số phần tử JSON |
-| `Vary` | Response | Báo cache biết các trường request ảnh hưởng đến lựa chọn representation | Cache dùng nhầm body của biến thể khác |
+| `Content-Type` | Request or response | Declares the representation's media type, optionally with parameters like `charset` | Thinking it is a request to choose the response type |
+| `Accept` | Request | Declares acceptable response media types, optionally with wildcards and `q` weights | Thinking it specifies the request body type |
+| `charset` | Parameter of some media types | Interprets text bytes into characters per the applicable format | Thinking every media type defines this parameter |
+| `Content-Encoding` | Request or response | Declares applied content coding, e.g. `gzip` | Confusing gzip compression with UTF-8 character encoding |
+| `Accept-Encoding` | Request | Declares content codings the response may use | Thinking it specifies charset |
+| `Accept-Charset` | Request | Optional character encoding negotiation for media types that support it | Assuming it must always be present when using JSON |
+| `Content-Length` | Request or response (when permitted) | Number of message content **bytes** per HTTP semantics | Counting Unicode characters or JSON elements |
+| `Vary` | Response | Tells caches which request fields affect representation selection | Caches mistakenly serving bodies from another variant |
 
-**Trình tự suy luận khi kiểm thử:** đọc status và các header → xác định body có được phép xuất hiện không → lấy byte nội dung thực tế → xử lý content coding nếu có → diễn giải bytes theo quy tắc của media type/charset → parse cú pháp → kiểm tra schema và quy tắc nghiệp vụ.
+**Reasoning order when testing:** read status and headers → determine whether a body is permitted → obtain the actual content bytes → process content coding if present → interpret bytes per media type/charset rules → parse syntax → validate schema and business rules.
 
-Một response `204 No Content` không có body để parse dù có header metadata; `HEAD` cũng không mang response content. Đừng tự động yêu cầu `Content-Type` và JSON body cho mọi response thành công.
+A `204 No Content` response has no body to parse even if it has header metadata; `HEAD` likewise carries no response content. Do not automatically require `Content-Type` and a JSON body for every successful response.
 
-## 3. Kiểm thử Content-Type: server có hiểu đúng representation không?
+## 3. Testing Content-Type: Does the Server Understand the Representation Properly?
 
-### 3.1. Media type và tham số
+### 3.1. Media Types and Parameters
 
-Ví dụ những giá trị thường gặp:
+Examples of common values:
 
 ~~~http
 Content-Type: application/json
@@ -65,30 +65,30 @@ Content-Type: multipart/form-data; boundary=abc123
 Content-Type: application/octet-stream
 ~~~
 
-`application/json` chỉ JSON; `application/problem+json` là định dạng thông báo lỗi theo Problem Details; `text/plain` chỉ văn bản thuần; `application/x-www-form-urlencoded` dùng mã hóa tên–giá trị trong body; `multipart/form-data` chứa các phần phân tách bằng boundary; `application/octet-stream` biểu thị dữ liệu byte tổng quát.
+`application/json` denotes JSON; `application/problem+json` is the error format per Problem Details; `text/plain` denotes plain text; `application/x-www-form-urlencoded` uses name–value encoding in the body; `multipart/form-data` contains parts separated by a boundary; `application/octet-stream` represents generic byte data.
 
-Các tên media type, tên tham số và tên header không phân biệt chữ hoa/chữ thường theo cú pháp tương ứng. Vì vậy, một test không nên so sánh raw string `Content-Type` một cách cứng nhắc nếu thứ tự tham số, dấu cách hoặc kiểu chữ được phép khác nhau. **Giá trị boundary** lại phải khớp chính xác với delimiter thực tế của multipart.
+Media type names, parameter names, and header names are case-insensitive under their respective syntax rules. Therefore, a test should not perform rigid raw string comparisons on `Content-Type` if parameter ordering, whitespace, or casing may validly differ. The **boundary value**, however, must match the actual multipart delimiter exactly.
 
-Khi API chỉ nhận JSON, có thể định nghĩa các trường hợp:
+When an API accepts only JSON, you can define cases:
 
-- Gửi JSON UTF-8 hợp lệ và `Content-Type: application/json` → xử lý thành công.
-- Gửi cùng byte JSON nhưng khai báo `text/plain` hoặc `application/xml` → **415 Unsupported Media Type**, nếu hợp đồng yêu cầu JSON.
-- Gửi body có nội dung nhưng **thiếu** `Content-Type` → hành vi dựa trên hợp đồng; với API quy định bắt buộc khai báo JSON, nên kiểm thử rằng request bị từ chối bằng status lỗi đã thỏa thuận (thường là 415).
-- Gửi `Content-Type: application/json` nhưng bytes không phải JSON hợp lệ → lỗi phân tích cú pháp (thường **400 Bad Request**), không nên mặc định gán 415 khi media type đã được hỗ trợ.
+- Send valid UTF-8 JSON with `Content-Type: application/json` → processed successfully.
+- Send the same JSON bytes but declare `text/plain` or `application/xml` → **415 Unsupported Media Type**, if the contract requires JSON.
+- Send a non-empty body **missing** `Content-Type` → behavior depends on the contract; for an API requiring JSON declaration, test that the request is rejected with the agreed error status (typically 415).
+- Send `Content-Type: application/json` with bytes that are not valid JSON → syntax parsing error (typically **400 Bad Request**); do not default to 415 when the media type itself is supported.
 
-**Không suy đoán media type từ vài byte đầu** để âm thầm chấp nhận một request khai báo sai. Một số hệ thống có cơ chế phát hiện định dạng, nhưng test phải bám vào hợp đồng API và tránh để content sniffing che giấu lỗi tích hợp.
+**Do not sniff the media type from the first few bytes** to silently accept a misdeclared request. Some systems have format detection mechanisms, but tests must stick to the API contract and prevent content sniffing from masking integration bugs.
 
-### 3.2. JSON, form và multipart có hợp đồng khác nhau
+### 3.2. JSON, Form, and Multipart Have Different Contracts
 
-| Kiểu nội dung | Body minh họa | Điều nên kiểm thử |
+| Content type | Illustrative body | What to test |
 | --- | --- | --- |
-| `application/json` | `{"name":"Hà"}` | JSON parser, Unicode UTF-8, cấu trúc field, kiểu dữ liệu |
-| `application/x-www-form-urlencoded` | `name=H%C3%A0&age=24` | Percent decoding, dấu `+` cho khoảng trắng theo quy tắc form, tên khóa lặp |
-| `multipart/form-data; boundary=abc123` | Các part có `Content-Disposition: form-data; name="..."` | Boundary khớp body, field và file part, giới hạn kích thước, filename |
-| `text/plain; charset=UTF-8` | `Xin chào` | Byte hợp lệ theo charset được công bố, newline và quy tắc text |
-| `application/octet-stream` | Dãy byte nhị phân | So khớp byte/checksum, không chuyển thành String tùy tiện |
+| `application/json` | `{"name":"Hà"}` | JSON parser, UTF-8 Unicode, field structure, data types |
+| `application/x-www-form-urlencoded` | `name=H%C3%A0&age=24` | Percent-decoding, `+` for space per form rules, repeated key names |
+| `multipart/form-data; boundary=abc123` | Parts with `Content-Disposition: form-data; name="..."` | Boundary matching body, field and file parts, size limits, filename |
+| `text/plain; charset=UTF-8` | `Xin chào` | Valid bytes per declared charset, newlines, and text rules |
+| `application/octet-stream` | Binary byte sequence | Byte/checksum matching, no arbitrary String conversion |
 
-Ví dụ multipart tối giản:
+Minimal multipart example:
 
 ~~~http
 POST /upload HTTP/1.1
@@ -107,39 +107,39 @@ Nội dung
 --demo--
 ~~~
 
-Ở multipart, `boundary` là tham số thiết yếu để phân tách part. Thiếu boundary hoặc delimiter không khớp làm representation không parse được; mã lỗi thường là 400 nếu server đã nhận media type multipart nhưng cú pháp body/parameter không hợp lệ. Mỗi part có thể có `Content-Type` riêng; không áp một charset của field văn bản lên byte của file nhị phân.
+In multipart, `boundary` is an essential parameter to separate parts. A missing boundary or mismatched delimiter makes the representation unparseable; the error code is typically 400 if the server accepted the multipart media type but the body/parameter syntax is invalid. Each part can have its own `Content-Type`; do not apply a text field's charset to the bytes of a binary file.
 
-## 4. Kiểm thử bộ mã ký tự: đừng nhầm ký tự với byte
+## 4. Testing Character Encodings: Do Not Confuse Characters with Bytes
 
-### 4.1. UTF-8 là dãy byte, không phải một nhãn trang trí
+### 4.1. UTF-8 Is a Byte Sequence, Not a Decorative Label
 
-Chuỗi `Hà` có hai ký tự hiển thị cơ bản nhưng biểu diễn UTF-8 gồm ba byte: `H` = `0x48`, `à` = `0xC3 0xA0`. Do đó độ dài ký tự và độ dài byte có thể khác nhau.
+The string `Hà` has two basic display characters, yet its UTF-8 representation consists of three bytes: `H` = `0x48`, `à` = `0xC3 0xA0`. Hence character length and byte length can differ.
 
-Trong Java:
+In Java:
 
 ~~~java
 String text = "Hà";
 byte[] utf8 = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
-System.out.println(text.length()); // 2 đơn vị UTF-16 trong ví dụ này
-System.out.println(utf8.length);   // 3 byte UTF-8
+System.out.println(text.length()); // 2 UTF-16 units in this example
+System.out.println(utf8.length);   // 3 UTF-8 bytes
 ~~~
 
-`Content-Length` được hiểu theo **byte**, không phải số ký tự trong String. Với content coding như gzip, độ dài trên wire còn phụ thuộc dạng representation đã mã hóa, không phải độ dài JSON đã giải nén. Trong test thông thường nên để thư viện HTTP tính framing; tránh tự đặt `Content-Length` từ `String.length()`.
+`Content-Length` is interpreted in **bytes**, not the number of characters in a String. With content coding such as gzip, the wire length also depends on the encoded representation, not the decompressed JSON length. In regular tests, let the HTTP library compute framing; avoid setting `Content-Length` manually from `String.length()`.
 
-### 4.2. JSON và UTF-8
+### 4.2. JSON and UTF-8
 
-Theo RFC 8259, JSON trao đổi giữa các hệ thống ngoài một hệ sinh thái khép kín **phải dùng UTF-8**. Đăng ký media type `application/json` không định nghĩa tham số `charset`; vì vậy đừng dựa vào `charset=ISO-8859-1` để cho phép body JSON Latin-1. Một số server vẫn gửi hoặc chấp nhận `application/json; charset=utf-8` để tương thích, nhưng giá trị đó không thay đổi quy tắc mã hóa JSON và cần được xem xét theo hợp đồng của API.
+Per RFC 8259, JSON exchanged between systems outside a closed ecosystem **must use UTF-8**. The `application/json` media type registration does not define a `charset` parameter; therefore, do not rely on `charset=ISO-8859-1` to allow a Latin-1 JSON body. Some servers still send or accept `application/json; charset=utf-8` for compatibility, but that value does not alter JSON encoding rules and should be evaluated per the API contract.
 
-Các ca nên có:
+Cases you should include:
 
-1. JSON UTF-8 hợp lệ có dấu tiếng Việt, emoji hoặc ký tự ngoài ASCII → parse đúng và phản hồi giữ nguyên thông tin.
-2. JSON chứa byte UTF-8 hỏng (ví dụ `0xC3 0x28` trong chuỗi) → từ chối theo hợp đồng, thường 400; không âm thầm thay byte hỏng bằng ký tự `�`.
-3. JSON có BOM UTF-8 đầu nội dung → kiểm thử chính sách rõ ràng: JSON producer **không được thêm BOM**; parser **có thể** bỏ qua BOM để tăng khả năng tương thích theo RFC 8259, vì vậy không mặc định mọi parser phải trả lỗi.
-4. JSON có escape Unicode không tạo giá trị Unicode hợp lệ (ví dụ surrogate đơn lẻ `"\uD800"`) → quy định cách xử lý nhất quán; khả năng tương tác giữa các parser có thể khác nhau.
-5. JSON hợp lệ về Unicode nhưng sai schema → kiểm thử ở lớp validation, không nhầm là lỗi encoding.
+1. Valid UTF-8 JSON containing Vietnamese diacritics, emoji, or non-ASCII characters → parsed accurately and information preserved in response.
+2. JSON containing malformed UTF-8 bytes (for example, `0xC3 0x28` inside a string) → rejected per contract, typically 400; do not silently replace malformed bytes with ``.
+3. JSON with a leading UTF-8 BOM → test an explicit policy: JSON producers **must not add a BOM**; parsers **may** ignore a BOM to improve interoperability per RFC 8259, so do not assume every parser must return an error.
+4. JSON with Unicode escapes that do not form a valid Unicode scalar value (for example, an unpaired surrogate `"\uD800"`) → define consistent handling; interoperability across parsers may vary.
+5. Unicode-valid JSON that violates the schema → test at the validation layer, do not mistake it for an encoding error.
 
-Để nhận biết byte không hợp lệ bằng Java thay vì âm thầm chuyển thành dấu thay thế, dùng decoder báo lỗi:
+To detect invalid bytes in Java instead of silently converting them into replacement characters, use a strict reporting decoder:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -156,17 +156,17 @@ static String decodeUtf8Strict(byte[] bytes) throws CharacterCodingException {
 }
 ~~~
 
-### 4.3. Khi nào cần khai báo charset?
+### 4.3. When Should Charset Be Declared?
 
-- Với `text/plain; charset=UTF-8`, tham số cho biết cách giải mã byte. Nếu media type có định nghĩa charset thì test nên đối chiếu cách server decode với giá trị đã công bố.
-- Khi `text/plain` **không có charset**, không nên ngầm giả định có một mặc định ISO-8859-1 áp dụng cho mọi hệ thống. Cần dựa vào hợp đồng API hoặc ngữ cảnh có thẩm quyền.
-- Với XML, encoding có thể được xác định từ BOM, XML declaration và tham số `charset` tùy tình huống; cần kiểm thử trường hợp chúng thống nhất và trường hợp mâu thuẫn theo quy tắc XML/media type.
-- `application/x-www-form-urlencoded` dùng percent-encoding theo byte của bộ mã ký tự đã chọn; cùng chữ `à` trong UTF-8 trở thành `%C3%A0`. Test nên kiểm tra các trường hợp dấu cộng, dấu phần trăm, ký tự đặc biệt và khóa trùng nhau.
-- Với upload file, không được dùng decoder UTF-8 cho toàn bộ byte nhị phân chỉ vì tên file hoặc field văn bản là Unicode.
+- For `text/plain; charset=UTF-8`, the parameter indicates how to decode bytes. If a media type defines charset, tests should verify the server decodes according to the published value.
+- When `text/plain` **has no charset**, do not implicitly assume an ISO-8859-1 default applies across all systems. Rely on the API contract or authoritative context.
+- For XML, encoding can be determined from the BOM, XML declaration, and `charset` parameter depending on the case; test both when they agree and when they conflict per XML/media-type rules.
+- `application/x-www-form-urlencoded` uses percent-encoding on bytes of the chosen character encoding; the same letter `à` in UTF-8 becomes `%C3%A0`. Tests should cover plus signs, percent signs, special characters, and duplicate keys.
+- For file uploads, do not run a UTF-8 decoder over all binary bytes just because the filename or text field uses Unicode.
 
-## 5. Content negotiation: Content-Type và Accept là hai chiều khác nhau
+## 5. Content Negotiation: Content-Type and Accept Are Two Different Directions
 
-Một client có thể **gửi JSON** đồng thời **chỉ muốn nhận XML**, như sau:
+A client can **send JSON** while **wanting to receive only XML**, as follows:
 
 ~~~http
 POST /people HTTP/1.1
@@ -177,9 +177,9 @@ Accept: application/xml
 {"name":"Hà","age":24}
 ~~~
 
-Nếu server nhận JSON nhưng không có representation XML cho endpoint, hệ thống có thể trả **406 Not Acceptable** theo chính sách thương lượng nghiêm ngặt. HTTP cũng cho phép origin server bỏ qua `Accept` và gửi representation khác trong một số tình huống; vì thế bài test phải dựa trên hợp đồng cụ thể, không coi 406 là kết quả bắt buộc trong mọi implementation.
+If the server accepts JSON but has no XML representation for the endpoint, the system may return **406 Not Acceptable** under a strict negotiation policy. HTTP also permits an origin server to ignore `Accept` and send another representation in certain situations; therefore, tests must rely on the specific contract rather than treating 406 as mandatory in every implementation.
 
-Các ví dụ `Accept`:
+`Accept` examples:
 
 ~~~http
 Accept: application/json
@@ -189,9 +189,9 @@ Accept: application/*;q=0.8, */*;q=0.1
 Accept: application/json;q=0
 ~~~
 
-`q` từ 0 đến 1 biểu thị độ ưu tiên. `q=0` có nghĩa media range tương ứng **không được chấp nhận**. Khi một media type khớp nhiều media range, quy tắc độ cụ thể và độ ưu tiên cần được xử lý nhất quán; đừng chọn dạng wildcard tùy tiện để vượt qua một khai báo cụ thể không chấp nhận JSON.
+`q` from 0 to 1 indicates preference weight. `q=0` means the corresponding media range **is not acceptable**. When a media type matches multiple media ranges, specificity and precedence rules must be handled consistently; do not arbitrarily pick a wildcard to override an explicit rule rejecting JSON.
 
-Trên response:
+On the response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -201,9 +201,9 @@ Vary: Accept
 {"id":42,"name":"Hà"}
 ~~~
 
-Nếu server lựa chọn representation dựa vào `Accept`, `Vary: Accept` giúp cache phân biệt các biến thể. Tương tự, nếu server thật sự chọn ngôn ngữ hay content coding dựa trên `Accept-Language` hoặc `Accept-Encoding`, hãy kiểm thử `Vary` tương ứng. Không thêm `Vary` cho header không ảnh hưởng đến lựa chọn representation.
+If the server selects the representation based on `Accept`, `Vary: Accept` helps caches distinguish variants. Likewise, if the server actually selects language or content coding based on `Accept-Language` or `Accept-Encoding`, test the corresponding `Vary`. Do not add `Vary` for headers that do not affect representation selection.
 
-**`Content-Encoding: gzip` không phải charset.** Một response có thể đồng thời có:
+**`Content-Encoding: gzip` is not a charset.** A response can simultaneously have:
 
 ~~~http
 Content-Type: text/plain; charset=UTF-8
@@ -211,46 +211,46 @@ Content-Encoding: gzip
 Vary: Accept-Encoding
 ~~~
 
-Client giải nén gzip trước khi diễn giải byte văn bản là UTF-8. Với request nén, `Content-Encoding` mô tả cách client mã hóa representation gửi đến server; nếu server không hỗ trợ content coding đó, `415 Unsupported Media Type` cũng là status phù hợp. Request khai báo gzip nhưng body không phải gzip là trường hợp content coding lỗi; nên được kiểm thử riêng với trường hợp media type không hỗ trợ.
+The client decompresses gzip before interpreting the text bytes as UTF-8. For compressed requests, `Content-Encoding` describes how the client encoded the representation sent to the server; if the server does not support that content coding, `415 Unsupported Media Type` is also an appropriate status. A request declaring gzip whose body is not gzip is a malformed content coding case; test it separately from unsupported media types.
 
-## 6. Phân biệt các loại dữ liệu không hợp lệ và status code
+## 6. Distinguishing Invalid Data Types and Status Codes
 
-Không có một status duy nhất cho tất cả payload sai. Phải xác định **lỗi xảy ra ở tầng nào**:
+There is no single status code for all bad payloads. You must identify **which layer the error occurs at**:
 
-| Lỗi | Ví dụ | Status thường phù hợp | Ghi chú |
+| Error | Example | Typically appropriate status | Notes |
 | --- | --- | --- | --- |
-| Media type request không được hỗ trợ | API chỉ nhận JSON nhưng request khai báo `text/plain` | **415 Unsupported Media Type** | Phân biệt với `Accept` |
-| Content coding request không được hỗ trợ | `Content-Encoding: br` nhưng server không giải nén Brotli | **415 Unsupported Media Type** | 415 cũng liên quan content coding |
-| Không có representation đáp ứng `Accept` | Client chỉ chấp nhận XML, API chỉ có JSON | **406 Not Acceptable** | Khi hợp đồng chọn từ chối thay vì bỏ qua `Accept` |
-| Body sai cú pháp | `{"name":` hoặc JSON có dấu phẩy sai | **400 Bad Request** | Media type được nhận, cú pháp payload sai |
-| Byte UTF-8 hỏng | Body JSON chứa `0xC3 0x28` | **400 Bad Request** thường gặp | Từ chối trước hoặc trong bước parse; hợp đồng phải rõ |
-| Body đúng cú pháp nhưng không xử lý được ý nghĩa | `{"name":"An","age":-1}` trong API yêu cầu tuổi không âm | **422 Unprocessable Content** hoặc **400** | Chọn chính sách validation nhất quán |
-| Request content vượt giới hạn server | JSON quá lớn, file upload vượt limit | **413 Content Too Large** | Không nhầm với lỗi schema |
-| Header request quá lớn | Quá nhiều/ quá dài header | **431 Request Header Fields Too Large** | Khác lỗi kích thước body |
-| Xung đột trạng thái tài nguyên | Tạo mã định danh đã tồn tại | **409 Conflict** có thể phù hợp | Lỗi trạng thái/ nghiệp vụ, không phải lỗi cú pháp JSON |
-| Body bị ngắt giữa chừng | Kết nối mất khi còn thiếu byte content | Có thể không có response HTTP | Test transport và server log, không ép mọi lỗi thành 400 |
+| Unsupported request media type | API only accepts JSON, request declares `text/plain` | **415 Unsupported Media Type** | Distinguish from `Accept` |
+| Unsupported request content coding | `Content-Encoding: br`, server does not decode Brotli | **415 Unsupported Media Type** | 415 also covers content coding |
+| No representation satisfying `Accept` | Client only accepts XML, API only has JSON | **406 Not Acceptable** | When contract chooses rejection over ignoring `Accept` |
+| Syntactically invalid body | `{"name":` or JSON with trailing comma error | **400 Bad Request** | Media type accepted, payload syntax invalid |
+| Malformed UTF-8 bytes | JSON body contains `0xC3 0x28` | Commonly **400 Bad Request** | Reject before or during parse; contract must be clear |
+| Syntactically valid body, semantically unprocessable | `{"name":"An","age":-1}` in API requiring non-negative age | **422 Unprocessable Content** or **400** | Pick a consistent validation policy |
+| Request content exceeds server limit | Oversized JSON, file upload over limit | **413 Content Too Large** | Do not confuse with schema errors |
+| Request headers too large | Too many / overly long headers | **431 Request Header Fields Too Large** | Distinct from body size errors |
+| Resource state conflict | Creating an identifier that already exists | **409 Conflict** may fit | State/business conflict, not JSON syntax error |
+| Truncated body | Connection drops while content bytes are still missing | May have no HTTP response | Test transport and server logs, do not force everything to 400 |
 
-Phân biệt nhanh:
+Quick distinction:
 
-- **415** trả lời câu hỏi: *Server có hỗ trợ định dạng hoặc content coding mà request sử dụng không?*
-- **406** trả lời câu hỏi: *Server có thể đưa ra một representation mà client chấp nhận không?*
-- **400** thường chỉ request sai cú pháp hoặc không thể phân tích thành cấu trúc hợp lệ.
-- **422** phù hợp khi media type được hiểu, cú pháp đúng nhưng nội dung instruction/validation không xử lý được; một số API quy định mọi validation error là 400, và test phải theo quy định đó.
+- **415** answers: *Does the server support the format or content coding used by the request?*
+- **406** answers: *Can the server provide a representation that the client accepts?*
+- **400** usually indicates a syntactically malformed request or one that cannot be parsed into a valid structure.
+- **422** fits when the media type is understood and syntax is valid, but the instructions/validation cannot be processed; some APIs specify 400 for all validation errors, and tests must follow that rule.
 
-Tránh trả **500 Internal Server Error** chỉ vì parser ném exception đối với dữ liệu do client gửi. Một payload không hợp lệ bình thường là lỗi phía request; lỗi xử lý exception là lỗi cần sửa ở server.
+Avoid returning **500 Internal Server Error** simply because the parser threw an exception on client-supplied data. A bad payload is normally a request-side error; an unhandled exception is a server bug to fix.
 
-## 7. Ví dụ chuỗi phản hồi: cùng endpoint, lỗi ở các bước khác nhau
+## 7. Response Sequence Example: Same Endpoint, Errors at Different Steps
 
-Giả sử fixture `POST /people` có hợp đồng:
+Suppose the `POST /people` fixture has the contract:
 
-- Nhận `Content-Type: application/json` với JSON UTF-8.
-- Yêu cầu `name` là chuỗi không rỗng và `age` là số nguyên từ 0 đến 120.
-- Thành công: `201 Created`, representation JSON của người đã tạo.
-- Sai cú pháp hoặc UTF-8: 400; media type sai: 415; validation sai: 422.
-- Chỉ xuất representation JSON khi client yêu cầu nội dung phản hồi; `Accept` loại trừ JSON sẽ nhận 406.
-- Lỗi được mô tả bằng `application/problem+json` nếu hợp đồng quy định và có body.
+- Accepts `Content-Type: application/json` with UTF-8 JSON.
+- Requires `name` as a non-empty string and `age` as an integer from 0 to 120.
+- Success: `201 Created`, JSON representation of the created person.
+- Syntax or UTF-8 error: 400; wrong media type: 415; validation error: 422.
+- Outputs JSON representation only when the client accepts it in the response; an `Accept` excluding JSON receives 406.
+- Errors are described with `application/problem+json` when specified by the contract and carrying a body.
 
-**Trường hợp hợp lệ:**
+**Valid case:**
 
 ~~~http
 POST /people HTTP/1.1
@@ -267,7 +267,7 @@ Content-Type: application/json
 {"id":101,"name":"Hà","age":24}
 ~~~
 
-**Media type request không hỗ trợ:**
+**Unsupported request media type:**
 
 ~~~http
 POST /people HTTP/1.1
@@ -283,7 +283,7 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Unsupported Media Type","status":415}
 ~~~
 
-**Sai cú pháp JSON:**
+**Invalid JSON syntax:**
 
 ~~~http
 POST /people HTTP/1.1
@@ -298,7 +298,7 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Bad Request","status":400}
 ~~~
 
-**JSON hợp lệ nhưng sai quy tắc nghiệp vụ:**
+**Valid JSON violating business rules:**
 
 ~~~http
 POST /people HTTP/1.1
@@ -313,102 +313,102 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Unprocessable Content","status":422}
 ~~~
 
-Các thông điệp trên là **minh họa**, không phải byte dump literal của một kết nối duy nhất. Một số header HTTP/1.1 để đóng khung response đã được lược bỏ cho dễ đọc. Trong kiểm thử thật, cần ghi nhận từng request–response riêng biệt, không gửi một response HTTP như thể nó là phần tiếp nối của request body.
+The messages above are **illustrative**, not a literal byte dump of a single connection. Certain HTTP/1.1 framing headers were omitted for readability. In real testing, record each request–response separately rather than sending an HTTP response as if it were a continuation of the request body.
 
-**Problem Details:** `application/problem+json` theo RFC 9457 là một media type riêng để mô tả lỗi máy đọc được, thường có `type`, `title`, `status`, `detail` và `instance`. Không bắt mọi API phải dùng định dạng này; khi đã chọn, test nên xác nhận schema, status và kiểu dữ liệu, đồng thời không yêu cầu thông điệp lỗi tiếng Anh cố định nếu hợp đồng cho phép bản địa hóa.
+**Problem Details:** `application/problem+json` per RFC 9457 is a dedicated media type for machine-readable errors, typically having `type`, `title`, `status`, `detail`, and `instance`. Do not force every API to use this format; when chosen, tests should validate schema, status, and data types, while not requiring fixed English error messages if the contract permits localization.
 
-## 8. Ma trận ca kiểm thử đầu vào và đầu ra
+## 8. Input and Output Test Case Matrix
 
-Giữ fixture `POST /people` ổn định, tạo dữ liệu riêng cho mỗi request thành công để tránh trùng identifier. Một ma trận nền tảng:
+Keep the `POST /people` fixture stable, creating separate data for each successful request to avoid identifier collisions. A foundational matrix:
 
-| ID | Đầu vào/điều kiện | Kết quả mong đợi theo fixture | Lỗi muốn phát hiện |
+| ID | Input / condition | Expected result per fixture | Target bug |
 | --- | --- | --- | --- |
-| CT01 | JSON UTF-8 hợp lệ, `Content-Type: application/json`, `Accept: application/json` | 201, JSON đúng schema | Parser hoặc serializer sai |
-| CT02 | JSON có tiếng Việt và emoji | 201, ký tự bảo toàn sau round trip | Mojibake, decode sai charset |
-| CT03 | JSON đúng byte nhưng khai báo `text/plain` | 415 | Server sniff body, bỏ qua Content-Type |
-| CT04 | JSON có nội dung nhưng thiếu Content-Type | Lỗi đã quy định (fixture: 415) | Server tự đoán định dạng |
-| CT05 | `Content-Type: application/xml` gửi vào endpoint JSON | 415 | Trộn lỗi media type với lỗi cú pháp |
-| CT06 | `Accept: application/xml`, API chỉ trả JSON | 406 theo fixture | Bỏ qua hợp đồng negotiation |
-| CT07 | `Accept: application/json;q=0`, không cho kiểu khác | 406 theo fixture | Bỏ qua q=0 |
-| CT08 | `Accept: */*` hoặc không gửi Accept | 201, representation JSON | Parser Accept áp điều kiện quá chặt |
-| CT09 | JSON thiếu dấu đóng ngoặc | 400 | Parser lỗi làm server trả 500 |
-| CT10 | JSON có byte UTF-8 hỏng | 400 | Tự thay byte hỏng bằng ký tự thay thế |
-| CT11 | JSON có BOM UTF-8 | Theo chính sách parser đã công bố | Mặc định sai về BOM |
-| CT12 | JSON đúng cú pháp nhưng `age: -1` | 422 theo fixture | Nhầm validation với parse |
-| CT13 | JSON thiếu field bắt buộc `name` | 422 theo fixture | Bỏ qua validate |
-| CT14 | JSON có sai kiểu `age: "24"` | 422 hoặc 400 theo hợp đồng | Coerce kiểu dữ liệu không mong muốn |
-| CT15 | Body rỗng với Content-Type JSON | 400 theo fixture | Nhầm body rỗng với JSON hợp lệ |
-| CT16 | Request JSON vượt giới hạn kích thước | 413 | OOM hoặc server trả 500 |
-| CT17 | Gửi form/multipart vào endpoint chỉ nhận JSON | 415 | Chấp nhận nhầm media type |
-| CT18 | Endpoint multipart: thiếu boundary hoặc body sai delimiter | Lỗi cú pháp (thường 400) | Parser bỏ qua ranh giới part |
-| CT19 | `Content-Encoding: gzip` nhưng bytes không phải gzip | Lỗi được hợp đồng định nghĩa (thường 400) | Trộn lỗi nén với lỗi JSON |
-| CT20 | Content coding không hỗ trợ | 415 | Cố parse byte nén như JSON |
-| CT21 | Response JSON có `Content-Type` khác thực tế | Test thất bại dù JSON parser vẫn đọc được | Response metadata sai |
-| CT22 | Response thành công dùng biến thể theo Accept | Đúng Content-Type, `Vary: Accept` khi áp dụng | Cache dùng sai representation |
-| CT23 | Response lỗi có body Problem Details | Content-Type phù hợp, status/schema khớp | Client không hiểu lỗi |
-| CT24 | Request HEAD hoặc response 204 không có content | Không parse JSON body; áp đúng semantics HTTP | Ép mọi response phải có Content-Type/body |
+| CT01 | Valid UTF-8 JSON, `Content-Type: application/json`, `Accept: application/json` | 201, schema-valid JSON | Broken parser or serializer |
+| CT02 | JSON with Vietnamese diacritics and emoji | 201, characters preserved after round trip | Mojibake, wrong charset decoding |
+| CT03 | Valid JSON bytes declared as `text/plain` | 415 | Server sniffing body and ignoring Content-Type |
+| CT04 | Non-empty JSON missing Content-Type | Documented error (fixture: 415) | Server guessing format |
+| CT05 | `Content-Type: application/xml` sent to JSON endpoint | 415 | Mixing media type errors with syntax errors |
+| CT06 | `Accept: application/xml`, API returns only JSON | 406 per fixture | Ignoring negotiation contract |
+| CT07 | `Accept: application/json;q=0`, no other type allowed | 406 per fixture | Ignoring q=0 |
+| CT08 | `Accept: */*` or no Accept sent | 201, JSON representation | Overly strict Accept parser |
+| CT09 | JSON missing closing brace | 400 | Parser error causing server to return 500 |
+| CT10 | JSON with malformed UTF-8 bytes | 400 | Silently replacing malformed bytes with replacement char |
+| CT11 | JSON with UTF-8 BOM | Per published parser policy | Wrong assumption about BOM |
+| CT12 | Syntactically valid JSON with `age: -1` | 422 per fixture | Confusing validation with parsing |
+| CT13 | JSON missing required field `name` | 422 per fixture | Skipping validation |
+| CT14 | JSON with wrong type `age: "24"` | 422 or 400 per contract | Unwanted type coercion |
+| CT15 | Empty body with JSON Content-Type | 400 per fixture | Treating empty body as valid JSON |
+| CT16 | Request JSON exceeds size limit | 413 | OOM or server returning 500 |
+| CT17 | Sending form/multipart to JSON-only endpoint | 415 | Wrongly accepting media type |
+| CT18 | Multipart endpoint: missing boundary or bad delimiter | Syntax error (usually 400) | Parser ignoring part boundaries |
+| CT19 | `Content-Encoding: gzip` but bytes are not gzip | Contract-defined error (usually 400) | Mixing compression errors with JSON errors |
+| CT20 | Unsupported content coding | 415 | Trying to parse compressed bytes as JSON |
+| CT21 | JSON response has `Content-Type` mismatching actual body | Test fails even if JSON parser can still read it | Wrong response metadata |
+| CT22 | Success response uses variant per Accept | Right Content-Type, `Vary: Accept` when applicable | Cache serving wrong representation |
+| CT23 | Error response has Problem Details body | Appropriate Content-Type, matching status/schema | Client unable to understand error |
+| CT24 | HEAD request or 204 response with no content | Do not parse JSON body; apply proper HTTP semantics | Forcing every response to have Content-Type/body |
 
-Ca âm tính nên thay đổi **một đặc điểm tại một thời điểm**. Ví dụ, muốn kiểm tra 415 thì body vẫn là JSON hợp lệ, chỉ đổi `Content-Type` sang `text/plain`; nếu vừa đổi media type vừa làm JSON sai, khó biết server từ chối ở bước nào.
+Negative cases should change **one characteristic at a time**. For example, to test 415, keep the body valid JSON and only change `Content-Type` to `text/plain`; if you change both the media type and break the JSON, it is hard to tell which step rejected the request.
 
-Khi test header, nên kiểm tra media type sau khi parse các tham số, thay vì so khớp chuỗi nguyên vẹn. Kiểm tra JSON bằng cấu trúc dữ liệu và kiểu trường, không so sánh thứ tự key nếu API không bảo đảm thứ tự.
+When testing headers, inspect the media type after parsing parameters rather than matching the exact raw string. Verify JSON by data structure and field types, not key order, if the API does not guarantee order.
 
-## 9. Thực hành với curl
+## 9. Practicing with curl
 
-Giả sử server fixture chạy tại `http://localhost:8080` và endpoint tuân theo hợp đồng phần 7. Các lệnh dùng cú pháp shell POSIX, với `printf` tạo byte chủ động.
+Assume the fixture server runs at `http://localhost:8080` and the endpoint follows the Section 7 contract. The commands use POSIX shell syntax, with `printf` explicitly producing bytes.
 
 ~~~bash
 BASE=http://localhost:8080
 
-# 1. Request hợp lệ: UTF-8 JSON và response JSON.
+# 1. Valid request: UTF-8 JSON and JSON response.
 curl -i "$BASE/people" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json' \
   --data-binary '{"name":"Hà","age":24}'
 
-# 2. Body vẫn là JSON nhưng media type được khai báo sai.
+# 2. Body is still JSON, but media type is misdeclared.
 curl -i "$BASE/people" \
   -H 'Content-Type: text/plain' \
   -H 'Accept: application/json' \
   --data-binary '{"name":"Hà","age":24}'
 
-# 3. JSON cú pháp không hợp lệ.
+# 3. Syntactically invalid JSON.
 curl -i "$BASE/people" \
   -H 'Content-Type: application/json' \
   --data-binary '{"name":"Hà","age":'
 
-# 4. JSON hợp lệ nhưng age vi phạm rule của fixture.
+# 4. Valid JSON, but age violates the fixture rule.
 curl -i "$BASE/people" \
   -H 'Content-Type: application/json' \
   --data-binary '{"name":"An","age":-1}'
 
-# 5. Client loại trừ kiểu phản hồi JSON.
+# 5. Client excludes JSON response type.
 curl -i "$BASE/people" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/xml' \
   --data-binary '{"name":"An","age":24}'
 
-# 6. Gửi UTF-8 hỏng bên trong chuỗi JSON: byte C3 28.
+# 6. Send malformed UTF-8 inside a JSON string: bytes C3 28.
 printf '{"name":"\303\050","age":24}' | \
   curl -i "$BASE/people" \
     -H 'Content-Type: application/json' \
     --data-binary @-
 
-# 7. Content coding được khai báo là gzip nhưng body không nén.
+# 7. Content coding declared as gzip, but body is uncompressed.
 curl -i "$BASE/people" \
   -H 'Content-Type: application/json' \
   -H 'Content-Encoding: gzip' \
   --data-binary '{"name":"An","age":24}'
 ~~~
 
-Điểm cần quan sát: status, `Content-Type` của **response**, body lỗi, header thay đổi theo `Accept` và thứ tự từ chối khi payload sai. `--data-binary` giữ byte request theo đúng đầu vào hơn các cách nhập dữ liệu có thể biến đổi newline; với byte không hợp lệ, nên xem cả trace/capture ở môi trường thử nghiệm.
+What to observe: status, **response** `Content-Type`, error body, headers varying with `Accept`, and rejection order when payloads are invalid. `--data-binary` preserves request bytes more faithfully than input options that may alter newlines; for invalid bytes, also inspect traces/captures in a test environment.
 
-**Không gửi payload tạo lỗi vào dữ liệu production.** Nếu dùng request thành công để thử response encoding, hãy tạo resource riêng hoặc dùng endpoint echo chuyên dụng. Body mẫu chỉ chứa dữ liệu giả.
+**Do not send error-inducing payloads into production data.** If using successful requests to test response encoding, create isolated resources or use a dedicated echo endpoint. Sample bodies contain only synthetic data.
 
-Với response có nén gzip, `curl --compressed` thường giúp nhận representation sau giải nén. Nhưng nếu cần kiểm tra **byte nén gốc** và `Content-Encoding`, hãy dùng công cụ capture/fixture tầng giao thức; output đã giải nén của client không chứng minh byte trên wire đúng.
+For gzip-compressed responses, `curl --compressed` typically helps retrieve the decompressed representation. However, if you need to inspect the **original compressed bytes** and `Content-Encoding`, use protocol-layer capture/fixture tools; decompressed client output does not prove the bytes on the wire were right.
 
-## 10. Integration test bằng Java HttpClient và JUnit 5
+## 10. Integration Tests with Java HttpClient and JUnit 5
 
-Đoạn mã minh họa JDK 17+ và JUnit Jupiter 5, giả định fixture `POST /people` trả đúng status của phần 7. Tất cả request dùng `BodyPublishers.ofByteArray` để kiểm soát byte gửi. Khi kiểm tra response JSON, parse cấu trúc bằng thư viện JSON của dự án nếu có; ví dụ dưới đây tập trung vào status, media type và encoding.
+The code illustrates JDK 17+ and JUnit Jupiter 5, assuming the `POST /people` fixture returns the statuses from Section 7. All requests use `BodyPublishers.ofByteArray` to control transmitted bytes. When checking JSON responses, parse the structure with the project's JSON library if available; the example below focuses on status, media type, and encoding.
 
 ~~~java
 import java.net.URI;
@@ -483,7 +483,7 @@ class ContentTypeValidationTest {
 
     @Test
     void malformedUtf8Returns400() throws Exception {
-        // 0xC3 phải có byte tiếp nối hợp lệ; dấu '(' (0x28) không hợp lệ.
+        // 0xC3 must have a valid continuation byte; '(' (0x28) is invalid.
         byte[] invalid = {
                 '{', '"', 'n', 'a', 'm', 'e', '"', ':', '"',
                 (byte) 0xC3, (byte) 0x28,
@@ -509,67 +509,67 @@ class ContentTypeValidationTest {
 }
 ~~~
 
-Điểm cần điều chỉnh khi đưa vào dự án thực:
+Points to adapt when bringing into a real project:
 
-- Tránh phụ thuộc `id` tự tăng hoặc dữ liệu đang dùng chung; cấp test data riêng, cleanup sau test theo quy trình dự án.
-- Nếu hệ thống trả 400 cho lỗi validation theo hợp đồng, đổi kỳ vọng 422 tương ứng và ghi nhận rõ ở ma trận, không tự coi implementation sai RFC.
-- Nếu server được phép không thực thi strict `Accept`, không ép 406 nếu hợp đồng của API không yêu cầu.
-- Nếu có client/proxy tự giải nén, `HttpResponse.body()` không nhất thiết phản ánh byte gốc trên wire. Cần bài test tầng HTTP nếu mục tiêu là kiểm tra content coding/framing.
-- Không kiểm tra response JSON chỉ bằng `String.contains` trong hệ thống thật; ví dụ dùng cách này để minh họa kiểm tra Unicode, còn assert nghiệp vụ nên parse JSON và so trường cụ thể.
+- Avoid relying on auto-incremented `id` values or shared data; provision isolated test data and clean up after tests per project practice.
+- If the system returns 400 for validation errors under its contract, change the 422 expectation accordingly and document it clearly in the matrix rather than treating the implementation as violating RFCs.
+- If the server is allowed not to enforce strict `Accept`, do not demand 406 unless the API contract requires it.
+- If a client/proxy automatically decompresses responses, `HttpResponse.body()` does not necessarily reflect raw wire bytes. Protocol-level tests are needed when the goal is verifying content coding/framing.
+- Do not verify JSON responses solely with `String.contains` in real systems; the example uses it to illustrate Unicode checking, whereas business assertions should parse JSON and compare specific fields.
 
-## 11. Các trường hợp biên dễ bị bỏ sót
+## 11. Edge Cases Commonly Overlooked
 
-### 11.1. JSON parser và dữ liệu khó xử lý
+### 11.1. JSON Parsers and Difficult Data
 
-JSON hợp lệ không có nghĩa là dữ liệu hợp lệ với ứng dụng. Cần định nghĩa policy cho:
+Valid JSON does not mean valid application data. Define policies for:
 
-- Key trùng, ví dụ `{"role":"user","role":"admin"}`: RFC 8259 khuyến cáo tên member nên duy nhất; các parser có thể chọn giá trị đầu, cuối hoặc báo lỗi. Đừng để kết quả thay đổi tùy thư viện.
-- Số rất lớn hoặc số dấu phẩy động vượt miền dữ liệu: parser có thể mất độ chính xác. Test với integer lớn hơn phạm vi backend hỗ trợ.
-- Giá trị `null`, mảng ở root, chuỗi rỗng, field thiếu, field thừa, kiểu boolean thay cho số.
-- Escape Unicode lạ, surrogate đơn lẻ, control character chưa escape; phân biệt lỗi ở byte decoder, JSON parser và lớp schema.
-- JSON lồng quá sâu, chuỗi cực dài hoặc mảng khổng lồ: server phải áp giới hạn hợp lý; quá lớn có thể 413, giới hạn nesting có thể là lỗi parse/validation theo hợp đồng.
+- Duplicate keys, e.g. `{"role":"user","role":"admin"}`: RFC 8259 recommends unique member names; parsers may pick the first, pick the last, or throw an error. Do not let outcomes vary depending on the library.
+- Very large numbers or floating-point values exceeding data bounds: parsers may lose precision. Test with integers larger than what the backend supports.
+- `null` values, root-level arrays, empty strings, missing fields, extra fields, booleans instead of numbers.
+- Unusual Unicode escapes, unpaired surrogates, unescaped control characters; distinguish errors in the byte decoder, JSON parser, and schema layer.
+- Deeply nested JSON, huge strings, or massive arrays: the server must enforce reasonable limits; oversized payloads may return 413, while nesting limits may result in parse/validation errors per contract.
 
-### 11.2. Response lỗi cũng có kiểu nội dung
+### 11.2. Error Responses Also Have Content Types
 
-Khi request thất bại, client cần biết body lỗi là JSON, Problem Details, HTML hay không có body. Không nên giả định mọi status 4xx/5xx đều là JSON; proxy, gateway hoặc authentication middleware có thể tạo response khác hợp đồng của ứng dụng.
+When a request fails, the client needs to know whether the error body is JSON, Problem Details, HTML, or absent. Do not assume every 4xx/5xx status carries JSON; proxies, gateways, or authentication middleware may generate responses differing from the application's contract.
 
-Đối với response có JSON, kiểm thử:
+For responses carrying JSON, test:
 
-1. `Content-Type` là media type JSON phù hợp, ví dụ `application/json` hoặc `application/problem+json` theo hợp đồng.
-2. Byte body thực sự là UTF-8 hợp lệ và parse được bằng JSON parser.
-3. Trường `status` bên trong Problem Details (nếu có) nhất quán với HTTP status.
-4. Thông điệp lỗi không nhúng raw payload chứa bí mật, ký tự điều khiển hoặc dữ liệu nguy hiểm vào output mà thiếu escaping.
-5. Response định dạng HTML hoặc text phải có media type tương ứng; với browser, `X-Content-Type-Options: nosniff` có thể được dùng để hạn chế tự suy đoán media type.
+1. `Content-Type` is an appropriate JSON media type, e.g. `application/json` or `application/problem+json` per contract.
+2. Body bytes are genuinely valid UTF-8 and parseable by a JSON parser.
+3. The `status` field inside Problem Details (if present) is consistent with the HTTP status.
+4. Error messages do not embed raw payloads containing secrets, control characters, or dangerous data in the output without escaping.
+5. HTML or text responses must have the corresponding media type; for browsers, `X-Content-Type-Options: nosniff` can be used to restrict media type sniffing.
 
-### 11.3. Kết nối, framing và dữ liệu đến không đầy đủ
+### 11.3. Connections, Framing, and Incomplete Data
 
-Một body bị cắt giữa chừng do timeout hoặc ngắt kết nối không giống một body JSON hoàn chỉnh nhưng sai cú pháp. Nếu số byte nhận được không đủ theo framing HTTP/1.1, server/client có thể báo lỗi kết nối thay vì tạo một HTTP response đầy đủ. Test tầng transport phải ghi lại timeout, reset và hành vi tái sử dụng connection.
+A body truncated midway due to a timeout or disconnect is not the same as a complete yet syntactically invalid JSON body. If fewer bytes arrive than required by HTTP/1.1 framing, the server/client may report a connection error instead of producing a complete HTTP response. Transport-layer tests must record timeouts, resets, and connection reuse behavior.
 
-Khi truyền Unicode hay nén, đừng tự sửa `Content-Length` để tạo test trừ khi bạn đang chủ ý kiểm tra lỗi framing. Với HTTP/2/3, cách đóng gói dùng frame/stream nên không diễn giải như raw HTTP/1.1; ngữ nghĩa media type, charset và dữ liệu lỗi vẫn phải giữ nguyên.
+When transmitting Unicode or compressed data, do not manually tamper with `Content-Length` to create a test unless you are intentionally testing framing errors. With HTTP/2/3, framing uses frames/streams rather than raw HTTP/1.1; media type, charset, and invalid data semantics must still hold.
 
-## 12. Checklist triển khai kiểm thử
+## 12. Test Implementation Checklist
 
-- [ ] Có hợp đồng về media type request được hỗ trợ và media type response có thể thương lượng.
-- [ ] Ca test kiểm tra cả `Content-Type` gửi đi và `Content-Type` nhận về, kể cả response lỗi.
-- [ ] Có ca JSON UTF-8 với tiếng Việt/ký tự ngoài ASCII và đối chiếu **byte thực** khi cần.
-- [ ] Có ca byte UTF-8 hỏng, JSON sai cú pháp, JSON đúng cú pháp nhưng sai schema/nghiệp vụ.
-- [ ] Có ca 415 cho media type hoặc content coding không hỗ trợ, và ca 406 khi hợp đồng yêu cầu strict negotiation.
-- [ ] Có ca 413 cho content vượt giới hạn, không biến dữ liệu lỗi thông thường thành 500.
-- [ ] Test form/multipart kiểm tra percent-encoding, boundary và content type của từng part nếu endpoint dùng.
-- [ ] Header `Accept` được kiểm thử với wildcard, trọng số `q` và `q=0`; cache xét `Vary` khi có nhiều biến thể.
-- [ ] Thư viện kiểm thử không âm thầm thay byte UTF-8 sai bằng ký tự thay thế khiến assertion giả thành công.
-- [ ] Không parse body của HEAD/204/304 như JSON; kiểm tra body theo ngữ nghĩa method/status.
-- [ ] Với lỗi đóng gói hoặc nén, có kiểm thử tầng giao thức ngoài assertion của client HTTP thông thường.
-- [ ] Test data tách biệt, không rò thông tin nhạy cảm qua response hoặc log lỗi.
+- [ ] A contract exists for supported request media types and negotiable response media types.
+- [ ] Test cases verify both outgoing `Content-Type` and incoming `Content-Type`, including error responses.
+- [ ] UTF-8 JSON cases with Vietnamese diacritics/non-ASCII characters exist and verify **actual bytes** when needed.
+- [ ] Cases exist for malformed UTF-8 bytes, invalid JSON syntax, and syntactically valid JSON that fails schema/business rules.
+- [ ] Cases exist for 415 on unsupported media types or content codings, and 406 when the contract requires strict negotiation.
+- [ ] Cases exist for 413 on oversized content, without turning ordinary invalid data into 500.
+- [ ] Form/multipart tests verify percent-encoding, boundaries, and per-part content types if the endpoint uses them.
+- [ ] The `Accept` header is tested with wildcards, `q` weights, and `q=0`; caches consider `Vary` when multiple variants exist.
+- [ ] The test library does not silently replace invalid UTF-8 bytes with replacement characters causing false-positive assertions.
+- [ ] Do not parse HEAD/204/304 bodies as JSON; verify bodies according to method/status semantics.
+- [ ] For framing or compression errors, protocol-layer tests exist beyond ordinary HTTP client assertions.
+- [ ] Test data is isolated, without leaking sensitive information through responses or error logs.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Client gửi `Content-Type: application/json` nhưng `Accept: application/xml`. Header nào nói về body request? **Content-Type**. Header nào nói về body response mong muốn? **Accept**.
-2. Vì sao `String.length()` không nên dùng để tự điền `Content-Length`? **Vì HTTP đếm byte**, và UTF-8 dùng số byte khác nhau cho các ký tự; content coding còn có thể thay đổi số byte.
-3. JSON đúng cú pháp có `age: -1` phải trả 415 không? **Không** nếu media type đã được hỗ trợ; đây là vấn đề validation, có thể dùng 422 hoặc 400 theo hợp đồng.
-4. Nếu server chỉ có JSON nhưng client `Accept: application/xml`, 406 có phải bắt buộc với mọi server không? **Không**; HTTP cho phép một số trường hợp bỏ qua Accept, còn strict negotiation là lựa chọn của hợp đồng API.
-5. Gửi JSON với `Content-Encoding: gzip` có đồng nghĩa JSON dùng charset gzip không? **Không**. Gzip là content coding (nén), không phải bộ mã ký tự.
-6. `application/json; charset=ISO-8859-1` có làm JSON Latin-1 thành chuẩn trao đổi Internet không? **Không**. Media type JSON không định nghĩa tham số charset đó; JSON trao đổi ngoài hệ sinh thái khép kín phải dùng UTF-8.
-7. Tại sao cần test byte UTF-8 không hợp lệ thay vì chỉ dùng chuỗi Java? **Vì String được Java mã hóa hợp lệ khi gửi**, trong khi lỗi cần tái hiện là một dãy byte sai cấu trúc.
+1. A client sends `Content-Type: application/json` and `Accept: application/xml`. Which header describes the request body? **`Content-Type`**. Which header describes the desired response body? **`Accept`**.
+2. Why should `String.length()` not be used to manually populate `Content-Length`? **Because HTTP counts bytes**, and UTF-8 uses varying byte counts per character; content coding can also change byte counts.
+3. Must syntactically valid JSON with `age: -1` return 415? **No** if the media type is supported; this is a validation issue, which may use 422 or 400 per the contract.
+4. If the server only has JSON but the client sends `Accept: application/xml`, is 406 mandatory for every server? **No**; HTTP allows ignoring Accept in some cases, whereas strict negotiation is an API contract choice.
+5. Does sending JSON with `Content-Encoding: gzip` mean the JSON uses the gzip charset? **No**. Gzip is a content coding (compression), not a character encoding.
+6. Does `application/json; charset=ISO-8859-1` make Latin-1 JSON a standard Internet interchange format? **No**. The JSON media type does not define that charset parameter; JSON exchanged outside closed ecosystems must use UTF-8.
+7. Why should invalid UTF-8 bytes be tested rather than using Java strings alone? **Because Java Strings are validly encoded when sent**, whereas the bug to reproduce involves a malformed byte sequence.
 
-**Tài liệu chuẩn tham khảo:** [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) (Content-Type, Accept, status code và content coding); [RFC 8259 – The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html) (JSON và Unicode); [RFC 9457 – Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html); [RFC 7578 – multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578.html); [RFC 9111 – HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html).
+**Standards references:** [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) (Content-Type, Accept, status codes, and content coding); [RFC 8259 – The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html) (JSON and Unicode); [RFC 9457 – Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html); [RFC 7578 – multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578.html); [RFC 9111 – HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html).

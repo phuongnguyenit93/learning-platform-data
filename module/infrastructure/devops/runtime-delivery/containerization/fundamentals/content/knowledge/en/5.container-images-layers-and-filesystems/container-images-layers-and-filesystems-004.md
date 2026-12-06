@@ -1,29 +1,29 @@
-# Quan hệ giữa image ID, manifest digest và layer digest
+# Relationship Between Image ID, Manifest Digest, and Layer Digest
 
-Trong chương **Cấu trúc image, layers và filesystem của container**, bài học này giải thích các định danh thường gặp khi build, lưu trữ, push và pull container image. Docker hiển thị một `image ID`; registry cung cấp digest cho manifest hoặc image index; còn từng layer có digest riêng. Những giá trị này liên quan với nhau qua cấu trúc image, nhưng chúng đại diện cho các đối tượng khác nhau.
+In the **Container Image Structure, Layers, and Filesystems** chapter, this lesson explains the identifiers commonly encountered when building, storing, pushing, and pulling container images. Docker displays an `image ID`; the registry provides a digest for the manifest or image index; and each layer has its own digest. These values are related through the image structure, yet they represent distinct objects.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Trong quy trình xây dựng và phân phối image, hiểu đúng các định danh giúp kiểm tra tính toàn vẹn, chọn đúng phiên bản đa kiến trúc, tái sử dụng layer, triển khai artifact bất biến và truy vết chính xác image đang chạy.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. In image build and distribution workflows, properly understanding these identifiers helps verify integrity, select the right multi-architecture variant, reuse layers, deploy immutable artifacts, and accurately trace running images.
 
-## 1. Ba định danh cần phân biệt
+## 1. Three Identifiers to Distinguish
 
-| Định danh | Đối tượng được định danh | Nơi thường gặp | Ý nghĩa |
+| Identifier | Object identified | Where commonly seen | Meaning |
 |---|---|---|---|
-| Docker image ID | Image configuration JSON (config object) | `docker image inspect`, cột IMAGE ID | Định danh cấu hình image cục bộ, được tính từ nội dung config |
-| Manifest digest | Image manifest hoặc image index/manifest list trong registry | `RepoDigests`, `docker buildx imagetools inspect`, kết quả push | Định danh nội dung chính xác của manifest hoặc index |
-| Layer digest | Blob dữ liệu của một layer được manifest tham chiếu | Manifest descriptor, registry | Định danh nội dung blob layer, thường là archive đã nén |
+| Docker image ID | Image configuration JSON (config object) | `docker image inspect`, `IMAGE ID` column | Identifies the local image configuration, computed from the config content |
+| Manifest digest | Image manifest or image index/manifest list in a registry | `RepoDigests`, `docker buildx imagetools inspect`, push output | Precisely identifies the content of the manifest or index |
+| Layer digest | Data blob of a layer referenced by a manifest | Manifest descriptor, registry | Identifies the layer blob content, usually a compressed archive |
 
-Các digest thường có dạng `sha256:` theo sau bởi chuỗi hex 64 ký tự. Tiền tố cho biết thuật toán băm; phần hex là kết quả băm của bytes thuộc đối tượng được định danh. Một digest chỉ có ý nghĩa đầy đủ khi biết nó áp dụng cho đối tượng nào: config, manifest, index hay layer blob.
+Digests typically have the form `sha256:` followed by a 64-character hex string. The prefix indicates the hash algorithm; the hex part is the hash of the bytes belonging to the identified object. A digest only carries full meaning when you know which object it applies to: config, manifest, index, or layer blob.
 
-Điểm quan trọng nhất: Docker image ID thường chính là digest của config JSON. Nó không phải digest của manifest và cũng không phải digest của layer đầu tiên.
+The most important point: the Docker image ID is typically the digest of the config JSON itself. It is neither the manifest digest nor the digest of the first layer.
 
-## 2. Cấu trúc image theo OCI
+## 2. OCI Image Structure
 
-OCI (Open Container Initiative) định nghĩa định dạng image và cách phân phối image qua registry. Một image đơn nền tảng thường gồm một manifest, một config object và một danh sách layer. Với image đa nền tảng, một image index (tương tự Docker manifest list) tham chiếu đến manifest riêng cho từng nền tảng.
+OCI (Open Container Initiative) defines the image format and how images are distributed via registries. A single-platform image typically consists of a manifest, a config object, and a list of layers. For multi-platform images, an image index (analogous to a Docker manifest list) references platform-specific manifests.
 
 ```mermaid
 flowchart TB
-    TAG[Tag trong registry<br/>ví dụ team/api:1.4]
-    TAG --> IDX[Image index / manifest list<br/>digest của index]
+    TAG[Tag in registry<br/>e.g. team/api:1.4]
+    TAG --> IDX[Image index / manifest list<br/>index digest]
     IDX --> MAMD[Manifest linux/amd64<br/>manifest digest]
     IDX --> MARM[Manifest linux/arm64<br/>manifest digest]
 
@@ -35,17 +35,17 @@ flowchart TB
     MARM --> L4[Layer blob 2<br/>layer digest]
 ```
 
-Sơ đồ cho thấy mỗi cấp có thể có digest riêng. Tag trỏ đến index hoặc manifest tùy image được publish. Index chứa danh sách các manifest theo nền tảng; một manifest tham chiếu đến config và các layer. Nhiều manifest có thể dùng chung một config hoặc layer blob nếu nội dung tương ứng giống nhau.
+The diagram shows that each level can have its own digest. A tag points to an index or a manifest depending on how the image is published. An index contains a list of platform manifests; a manifest references a config and layers. Multiple manifests can share a config or layer blob if their respective contents are identical.
 
-### 2.1. Image manifest
+### 2.1. Image Manifest
 
-Manifest mô tả một image cho một nền tảng. Nó chứa:
+A manifest describes an image for a single platform. It contains:
 
-- `schemaVersion` và `mediaType`: phiên bản schema và loại tài liệu manifest.
-- `config`: descriptor trỏ đến image config JSON.
-- `layers`: danh sách descriptor theo thứ tự, mỗi descriptor trỏ đến một blob layer.
+- `schemaVersion` and `mediaType`: the schema version and manifest document type.
+- `config`: descriptor pointing to the image config JSON.
+- `layers`: ordered list of descriptors, each pointing to a layer blob.
 
-Mỗi descriptor thường có `mediaType`, `digest` và `size`. Registry dùng digest để định vị blob và kiểm tra nội dung được truyền tải. Một manifest tối giản có cấu trúc minh họa như sau:
+Each descriptor typically has `mediaType`, `digest`, and `size`. Registries use the digest to locate the blob and verify transferred content. An illustrative minimal manifest structure looks like:
 
 ```json
 {
@@ -71,20 +71,20 @@ Mỗi descriptor thường có `mediaType`, `digest` và `size`. Registry dùng 
 }
 ```
 
-Các giá trị trong ví dụ chỉ minh họa cấu trúc. Manifest digest được tính trên bytes chính xác của tài liệu manifest đã serialize. Thay đổi descriptor, thứ tự layer, config digest, layer digest, media type hoặc nội dung JSON đều có thể làm manifest digest thay đổi.
+The values in the example only illustrate the structure. The manifest digest is computed over the exact serialized bytes of the manifest document. Changing descriptors, layer order, config digest, layer digests, media types, or JSON content can all change the manifest digest.
 
-### 2.2. Image config JSON
+### 2.2. Image Config JSON
 
-Config JSON chứa cấu hình chạy của image và thông tin về root filesystem. Các trường thường gặp gồm:
+The config JSON contains the image's runtime configuration and root filesystem information. Common fields include:
 
-- `architecture` và `os`: kiến trúc CPU và hệ điều hành mục tiêu.
-- `config`: các thiết lập như `Env`, `Entrypoint`, `Cmd`, `User`, `WorkingDir`, `ExposedPorts` và `Labels`.
-- `rootfs.diff_ids`: danh sách digest của các layer ở dạng archive chưa nén.
-- `history`: lịch sử các bước tạo image; một số entry có thể được đánh dấu `empty_layer` và không tạo layer filesystem.
+- `architecture` and `os`: target CPU architecture and operating system.
+- `config`: settings such as `Env`, `Entrypoint`, `Cmd`, `User`, `WorkingDir`, `ExposedPorts`, and `Labels`.
+- `rootfs.diff_ids`: list of digests of the layers in uncompressed archive form.
+- `history`: history of image build steps; some entries may be marked `empty_layer` and do not create a filesystem layer.
 
-Config JSON được lưu thành một blob riêng. Docker image ID được tính từ nội dung config JSON này. Vì vậy, nếu thay đổi `Env`, `Cmd`, `User`, label hoặc metadata cấu hình, image ID có thể thay đổi ngay cả khi các layer filesystem không đổi.
+The config JSON is stored as a separate blob. The Docker image ID is computed from the content of this config JSON. Therefore, changing `Env`, `Cmd`, `User`, labels, or configuration metadata can change the image ID even when the filesystem layers remain unchanged.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ```json
 {
@@ -105,128 +105,128 @@ Ví dụ rút gọn:
 }
 ```
 
-`diff_ids` không phải layer blob digest trong manifest. Đây là digest của nội dung layer archive sau khi giải nén, được giải thích ở phần sau.
+`diff_ids` are not the layer blob digests in the manifest. They are the digests of the layer archive contents after decompression, as explained below.
 
-### 2.3. Image index và multi-platform manifest
+### 2.3. Image Index and Multi-Platform Manifests
 
-Một image đa nền tảng có thể được publish dưới một tag duy nhất. Tag đó trỏ đến image index (OCI) hoặc manifest list (Docker), trong đó có các descriptor trỏ đến manifest cụ thể cho từng nền tảng, chẳng hạn `linux/amd64` và `linux/arm64`.
+A multi-platform image can be published under a single tag. That tag points to an image index (OCI) or manifest list (Docker) containing descriptors pointing to platform-specific manifests such as `linux/amd64` and `linux/arm64`.
 
-Khi pull tag đa nền tảng, Docker chọn manifest phù hợp với nền tảng được yêu cầu hoặc nền tảng mặc định của môi trường. Do đó, cùng một tag có thể đưa đến các manifest khác nhau trên hai máy có kiến trúc khác nhau. Index digest định danh toàn bộ danh sách nền tảng; manifest digest của từng nhánh định danh nội dung image dành cho một nền tảng cụ thể.
+When pulling a multi-platform tag, Docker selects the manifest matching the requested platform or the environment's default platform. Thus, the same tag can resolve to different manifests on two machines with different architectures. The index digest identifies the entire platform list; each branch's manifest digest identifies the image content for a specific platform.
 
-## 3. Docker image ID là gì?
+## 3. What Is a Docker Image ID?
 
-Trong Docker Engine, image ID là digest của image configuration JSON. Khi chạy:
+In Docker Engine, the image ID is the digest of the image configuration JSON. When running:
 
 ```bash
 docker image inspect nginx:alpine --format '{{.Id}}'
 ```
 
-Docker trả về một giá trị có dạng `sha256:...`. Giá trị đó là ID của config object mà image đang tham chiếu. Cột `IMAGE ID` trong `docker image ls` thường hiển thị một phần rút gọn của ID này.
+Docker returns a value formatted as `sha256:...`. That value is the ID of the config object referenced by the image. The `IMAGE ID` column in `docker image ls` typically shows a truncated prefix of this ID.
 
-Image ID hữu ích để nhận diện image trong image store cục bộ và kiểm tra cấu hình image. Nó không nhất thiết giống digest của tag trong registry. Một image được build ở máy local có thể có image ID nhưng chưa có `RepoDigests`, vì nó chưa được push hoặc pull từ repository có digest tương ứng.
+The image ID is useful for identifying an image in the local image store and inspecting its image configuration. It does not necessarily match the digest of the tag in the registry. A locally built image has an image ID but may not yet have `RepoDigests`, because it has not been pushed to or pulled from a repository with a corresponding digest.
 
-Có thể xem các trường quan trọng bằng:
+You can inspect key fields with:
 
 ```bash
 docker image inspect nginx:alpine \
   --format 'ID={{.Id}} RepoDigests={{json .RepoDigests}}'
 ```
 
-`RepoDigests` liệt kê các tham chiếu repository@digest mà Docker Engine biết cho image đó. Trường này có thể rỗng với image chỉ được build local. Với image đa nền tảng, giá trị repo digest cục bộ cũng không thay thế việc kiểm tra index và từng manifest trên registry; hãy dùng công cụ xem manifest để xác định rõ digest ở cấp nào.
+`RepoDigests` lists the `repository@digest` references known to Docker Engine for that image. This field can be empty for locally built images. For multi-platform images, local repo digest values also do not replace inspecting the index and individual manifests in the registry; use a manifest inspection tool to determine clearly which level a digest belongs to.
 
-## 4. Manifest digest định danh điều gì?
+## 4. What Does a Manifest Digest Identify?
 
-Manifest digest là digest của bytes tài liệu manifest. Khi registry nhận một manifest, digest được dùng làm định danh nội dung bất biến của manifest đó. Nếu một tag được di chuyển sang manifest mới, tag vẫn giữ nguyên tên nhưng digest có thể thay đổi.
+A manifest digest is the digest of the manifest document's bytes. When a registry receives a manifest, the digest serves as the immutable content identifier for that manifest. If a tag is moved to a new manifest, the tag keeps its name, while the digest changes.
 
-Với image đa nền tảng, cần phân biệt:
+For multi-platform images, distinguish between:
 
-- **Index digest:** digest của tài liệu index chứa danh sách manifest cho các nền tảng.
-- **Platform manifest digest:** digest của manifest cụ thể, ví dụ `linux/amd64` hoặc `linux/arm64`.
+- **Index digest:** the digest of the index document listing manifests for multiple platforms.
+- **Platform manifest digest:** the digest of a specific manifest, such as `linux/amd64` or `linux/arm64`.
 
-Nếu chỉ thêm một nền tảng mới vào index, index digest sẽ thay đổi vì nội dung index thay đổi; manifest của nền tảng cũ có thể vẫn giữ nguyên digest nếu nội dung của nó không thay đổi. Nếu sửa một layer của image `linux/amd64`, manifest của nhánh đó sẽ thay đổi; index cũng cần cập nhật descriptor tương ứng nên index digest thay đổi.
+If you only add a new platform to the index, the index digest changes because the index content changed; the manifests for older platforms keep their original digests if their contents did not change. If you modify a layer in the `linux/amd64` image, that branch's manifest changes; the index also updates its corresponding descriptor, so the index digest changes as well.
 
-Manifest digest có thể được dùng làm tham chiếu bất biến để pull hoặc triển khai image:
+A manifest digest can be used as an immutable reference to pull or deploy an image:
 
 ```bash
 docker pull registry.example.com/team/api@sha256:<manifest-or-index-digest>
 ```
 
-Nếu digest chỉ đến một platform manifest, đó là nội dung dành cho nền tảng cụ thể. Nếu digest đến index, Docker có thể chọn manifest con theo platform. Khi cần triển khai chính xác một nền tảng, hãy xác định rõ platform và dùng digest của manifest nền tảng tương ứng.
+If the digest points to a platform manifest, it specifies content for that exact platform. If the digest points to an index, Docker can select the child manifest matching the platform. When you need to deploy precisely one platform, identify the target platform explicitly and use that platform manifest's digest.
 
-## 5. Layer digest và DiffID
+## 5. Layer Digest and DiffID
 
-Image thường được xây dựng từ nhiều layer. Một layer phân phối thường là một archive chứa các thay đổi filesystem, được nén bằng gzip, zstd hoặc định dạng được media type hỗ trợ. Manifest chứa descriptor với digest của blob layer được lưu trong registry.
+Images are typically composed of multiple layers. A distributed layer is usually an archive containing filesystem changes, compressed with gzip, zstd, or another format supported by the media type. The manifest holds descriptors containing the digests of the layer blobs stored in the registry.
 
-### 5.1. Layer digest
+### 5.1. Layer Digest
 
-Layer digest là digest của chính blob layer được phân phối, thường là bytes archive đã nén. Nó được đặt trong `layers[].digest` của manifest. Nếu cùng một blob layer được nhiều image tham chiếu, registry hoặc content store có thể tái sử dụng blob đó theo digest, tránh lưu hoặc truyền lại nội dung trùng lặp.
+A layer digest is the digest of the distributed layer blob itself, usually the compressed archive bytes. It is placed in `layers[].digest` in the manifest. If the same layer blob is referenced by multiple images, a registry or content store can reuse that blob by digest, avoiding storing or transferring duplicate content.
 
-Layer digest phụ thuộc vào bytes thực tế. Nếu cùng nội dung archive chưa nén được nén lại với thuật toán hoặc tham số khác, bytes blob có thể thay đổi và layer digest cũng thay đổi, dù nội dung filesystem sau giải nén tương đương.
+Layer digests depend on exact bytes. If the same uncompressed archive content is recompressed with a different algorithm or parameter, the blob bytes may change and the layer digest changes too, even though the unpacked filesystem content is equivalent.
 
 ### 5.2. DiffID
 
-DiffID là digest của layer archive ở dạng chưa nén. Các DiffID được lưu theo thứ tự trong `rootfs.diff_ids` của image config. DiffID mô tả nội dung layer sau khi giải nén; layer digest trong manifest mô tả blob phân phối đã nén.
+A DiffID is the digest of the layer archive in uncompressed form. DiffIDs are stored in order inside `rootfs.diff_ids` in the image config. DiffID describes the layer content after decompression; the layer digest in the manifest describes the compressed distributed blob.
 
-Ví dụ:
+Example:
 
-| Định danh | Dữ liệu được băm | Vị trí |
+| Identifier | Data hashed | Location |
 |---|---|---|
-| Layer digest | Blob layer đã nén hoặc blob theo media type được khai báo | `manifest.layers[].digest` |
-| DiffID | Tar archive của layer sau khi giải nén | `config.rootfs.diff_ids[]` |
+| Layer digest | Compressed layer blob or blob per declared media type | `manifest.layers[].digest` |
+| DiffID | Layer tar archive after decompression | `config.rootfs.diff_ids[]` |
 
-Nếu chỉ thay đổi cách nén nhưng giữ nguyên bytes archive chưa nén, layer digest có thể đổi trong khi DiffID vẫn giữ nguyên. Điều này giải thích vì sao không thể so sánh layer digest và DiffID như thể chúng là cùng một giá trị.
+If only the compression changes while the uncompressed archive bytes stay identical, the layer digest can change while the DiffID stays the same. This explains why you cannot compare a layer digest and a DiffID as if they were the same value.
 
-Docker còn sử dụng khái niệm ChainID để định danh một chuỗi layer đã được áp dụng theo thứ tự. ChainID được suy ra từ các DiffID theo thứ tự tích lũy; nó phản ánh root filesystem chain chứ không phải digest của một blob layer riêng lẻ. Trong thao tác hằng ngày, người học thường cần phân biệt layer digest và DiffID trước; ChainID là chi tiết bổ sung khi tìm hiểu sâu về storage driver và image store.
+Docker also uses the concept of ChainID to identify a sequence of layers applied in order. A ChainID is derived cumulatively from DiffIDs in sequence; it reflects a root filesystem chain rather than the digest of a single layer blob. In day-to-day operations, learners mainly need to distinguish layer digests and DiffIDs first; ChainID is an additional detail when diving deeper into storage drivers and image stores.
 
-## 6. Quan hệ giữa các định danh
+## 6. Relationships Among Identifiers
 
-Có thể hình dung chuỗi liên kết như sau:
+The linkage chain can be visualized as follows:
 
 ```mermaid
 flowchart TD
     T[Tag: team/api:1.4]
-    T --> I[Image index digest<br/>nếu image đa nền tảng]
+    T --> I[Image index digest<br/>if multi-platform]
     I --> M[Platform manifest digest]
     M --> C[Config descriptor digest<br/>Docker image ID]
     M --> B1[Layer descriptor digest 1]
     M --> B2[Layer descriptor digest 2]
-    C --> D1[DiffID 1<br/>archive chưa nén]
-    C --> D2[DiffID 2<br/>archive chưa nén]
+    C --> D1[DiffID 1<br/>uncompressed archive]
+    C --> D2[DiffID 2<br/>uncompressed archive]
 ```
 
-Quan hệ này giúp đọc kết quả từ nhiều công cụ:
+These relationships help interpret outputs from various tools:
 
-1. Tag là tên tham chiếu có thể thay đổi trong registry.
-2. Index hoặc manifest digest định danh tài liệu mô tả image được publish.
-3. Manifest chứa descriptor của config và từng layer.
-4. Config descriptor digest chính là Docker image ID trong cách biểu diễn image của Docker.
-5. Config lưu danh sách DiffID của các layer chưa nén; chúng khác layer blob digest trong manifest.
+1. A tag is a mutable reference name in a registry.
+2. An index or manifest digest identifies the published image descriptor document.
+3. A manifest contains descriptors for the config and each layer.
+4. The config descriptor digest is the Docker image ID in Docker's image representation.
+5. The config stores the list of DiffIDs of the uncompressed layers; they differ from layer blob digests in the manifest.
 
-Nếu thay đổi cấu hình chạy nhưng giữ nguyên filesystem, config digest và image ID có thể thay đổi; manifest cũng thay đổi vì descriptor config thay đổi. Các layer digest có thể vẫn giữ nguyên. Nếu thay đổi bytes của một layer, layer digest và manifest digest sẽ thay đổi; config digest cũng thay đổi nếu DiffID của layer chưa nén thay đổi. Nếu chỉ đổi cách nén blob, layer digest và manifest digest có thể thay đổi trong khi DiffID và config digest vẫn giữ nguyên.
+If runtime configuration changes while the filesystem stays the same, the config digest and image ID change; the manifest also changes because the config descriptor changed, while the layer digests may remain unchanged. If the bytes of a layer change, the layer digest and manifest digest change; the config digest also changes if the uncompressed layer's DiffID changes. If only blob compression changes, layer digests and manifest digests change while DiffIDs and config digests remain the same.
 
-## 7. Tag và digest trong registry
+## 7. Tags and Digests in a Registry
 
-Tag như `latest`, `1.4` hoặc `stable` là tên dễ đọc để tham chiếu image. Tag có thể được cập nhật để trỏ đến manifest hoặc index mới. Vì vậy, pull lại cùng một tag ở hai thời điểm khác nhau không bảo đảm nhận cùng bytes image.
+Tags like `latest`, `1.4`, or `stable` are readable names for referencing images. Tags can be updated to point to a new manifest or index. Consequently, re-pulling the same tag at two different times does not guarantee receiving the same image bytes.
 
-Digest là định danh theo nội dung. Khi tham chiếu `repository@sha256:...`, người dùng yêu cầu registry cung cấp đúng đối tượng có digest đó. Nếu bytes thay đổi, digest không còn khớp. Digest giúp cố định artifact giữa các bước kiểm thử, phát hành và triển khai.
+A digest is a content-based identifier. When referencing `repository@sha256:...`, you ask the registry for the exact object with that digest. If the bytes change, the digest no longer matches. Digests help lock artifacts across testing, release, and deployment stages.
 
-Ví dụ về sự khác biệt:
+Illustrative difference:
 
 ```text
 registry.example.com/team/api:1.4
-    ^ tag có thể được cập nhật
+    ^ tag can be updated
 
 registry.example.com/team/api@sha256:abcdef...
-    ^ tham chiếu theo digest của đối tượng registry
+    ^ reference by digest of the registry object
 ```
 
-Digest đảm bảo tính nhất quán nội dung so với digest đã chọn; nó không tự chứng minh ai đã tạo image hoặc image có an toàn hay không. Để xác thực nguồn gốc, cần kết hợp chữ ký image, chính sách tin cậy, provenance, SBOM và quy trình kiểm soát registry.
+A digest ensures content consistency against the chosen digest; it does not by itself prove who created the image or whether the image is safe. To verify origin, combine image signing, trust policies, provenance, SBOMs, and registry access controls.
 
-## 8. Thực hành quan sát ID và digest
+## 8. Hands-On Practice: Observing IDs and Digests
 
-### 8.1. Build image local và xem image ID
+### 8.1. Building a Local Image and Viewing the Image ID
 
-Tạo một Dockerfile đơn giản:
+Create a simple Dockerfile:
 
 ```dockerfile
 FROM alpine:3.20
@@ -234,13 +234,13 @@ RUN apk add --no-cache curl
 CMD ["sh"]
 ```
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t sample-tools:1.0 .
 ```
 
-Xem ID và layer DiffID mà Docker hiển thị:
+View the ID and layer DiffIDs reported by Docker:
 
 ```bash
 docker image inspect sample-tools:1.0 \
@@ -250,28 +250,28 @@ docker image inspect sample-tools:1.0 \
   --format 'DiffIDs={{json .RootFS.Layers}}'
 ```
 
-ID là digest config; `RootFS.Layers` là danh sách DiffID của các layer filesystem theo thứ tự. Image local chưa push có thể chưa có repository digest.
+`ID` is the config digest; `RootFS.Layers` is the ordered list of DiffIDs of the filesystem layers. An unpushed local image may not yet have a repository digest.
 
-### 8.2. Push image và xem manifest digest
+### 8.2. Pushing the Image and Viewing the Manifest Digest
 
-Đăng nhập registry phù hợp, tag image và push:
+Log into an appropriate registry, tag the image, and push:
 
 ```bash
 docker tag sample-tools:1.0 registry.example.com/team/sample-tools:1.0
 docker push registry.example.com/team/sample-tools:1.0
 ```
 
-Kết quả push thường hiển thị digest của manifest đã publish. Có thể kiểm tra tag trên registry bằng Buildx:
+Push output typically displays the digest of the published manifest. You can inspect the tag on the registry using Buildx:
 
 ```bash
 docker buildx imagetools inspect registry.example.com/team/sample-tools:1.0
 ```
 
-Với image đa nền tảng, output thể hiện index digest và các manifest con theo platform. Với image đơn nền tảng, output thể hiện manifest được tag tham chiếu. Hãy đọc media type và danh sách platform để biết digest đang xem là index hay manifest.
+For multi-platform images, output shows the index digest and child manifests per platform. For single-platform images, output shows the manifest referenced by the tag. Read the media type and platform list to tell whether the digest you are viewing belongs to an index or a manifest.
 
-### 8.3. So sánh image ID và repository digest
+### 8.3. Comparing Image ID and Repository Digest
 
-Pull image từ registry rồi xem thông tin:
+Pull the image from the registry and inspect its metadata:
 
 ```bash
 docker pull registry.example.com/team/sample-tools:1.0
@@ -280,53 +280,53 @@ docker image inspect registry.example.com/team/sample-tools:1.0 \
   --format 'ID={{.Id}} RepoDigests={{json .RepoDigests}}'
 ```
 
-`ID` là config digest. `RepoDigests` chứa các tham chiếu repository@digest mà engine đã ghi nhận. Hai giá trị có thể khác nhau vì chúng định danh hai loại object khác nhau. Để xác định index digest và manifest theo từng platform, dùng `docker buildx imagetools inspect` trên registry.
+`ID` is the config digest. `RepoDigests` holds the `repository@digest` references recorded by the engine. The two values can differ because they identify two different object types. To determine the index digest and per-platform manifest digests, run `docker buildx imagetools inspect` against the registry.
 
-### 8.4. Pull bằng digest
+### 8.4. Pulling by Digest
 
-Khi đã xác định digest cần triển khai, có thể pull bằng digest thay vì tag:
+Once you identify the digest to deploy, pull by digest instead of tag:
 
 ```bash
 docker pull registry.example.com/team/sample-tools@sha256:<digest>
 ```
 
-Trong pipeline, nên ghi lại repository, digest, platform và thời điểm build để có thể truy vết artifact. Nếu digest là index đa nền tảng, engine chọn manifest phù hợp với platform; nếu digest là platform manifest, nó chỉ định nội dung dành cho platform đó.
+In pipelines, record the repository, digest, platform, and build timestamp so artifacts remain traceable. If the digest is a multi-platform index, the engine selects the manifest matching the platform; if the digest is a platform manifest, it specifies content for that platform.
 
-## 9. Vì sao layer có thể được tái sử dụng?
+## 9. Why Can Layers Be Reused?
 
-Registry và image store sử dụng content addressing: blob được lưu và tra cứu theo digest của nội dung. Nếu hai image tham chiếu cùng layer blob digest, hệ thống có thể tái sử dụng blob thay vì tải hoặc lưu hai bản sao. Đây là một lý do image được tổ chức thành các layer.
+Registries and image stores use content addressing: blobs are stored and looked up by content digest. If two images reference the same layer blob digest, the system can reuse the blob instead of downloading or storing two copies. This is one reason images are structured as layers.
 
-Ví dụ, hai image có cùng layer nền Alpine và cùng layer cài thư viện có thể dùng chung các blob đó, sau đó thêm layer ứng dụng riêng. Khi pull image thứ hai trên máy đã có các layer tương ứng, Docker chỉ cần lấy những blob còn thiếu.
+For example, two images sharing the same Alpine base layer and library installation layer can share those blobs, then add separate application layers on top. When pulling the second image onto a host that already has the shared layers, Docker only needs to download the missing blobs.
 
-Tái sử dụng layer phụ thuộc vào digest chính xác của blob và khả năng tương thích media type. Hai layer tạo ra filesystem tương tự nhưng có bytes archive khác nhau vẫn có thể có digest khác nhau và không được nhận diện là cùng một blob. Ngược lại, cùng digest biểu thị cùng nội dung bytes theo thuật toán digest đó, không chỉ là hai cây filesystem nhìn giống nhau.
+Layer reuse depends on exact blob digests and media type compatibility. Two layers producing similar filesystems with different archive bytes still have different digests and will not be recognized as the same blob. Conversely, identical digests represent identical byte contents under that digest algorithm, not merely two directory trees that look alike.
 
-Thứ tự layer cũng quan trọng. Mỗi layer ghi nhận thay đổi dựa trên trạng thái filesystem trước đó; khi áp dụng, các layer kết hợp thành root filesystem cuối. Vì vậy, cùng tập layer nhưng thứ tự khác có thể tạo kết quả filesystem khác nhau và manifest khác nhau.
+Layer order also matters. Each layer records changes relative to the preceding filesystem state; when applied, layers combine into the final root filesystem. Therefore, the same set of layers in a different order can produce a different resulting filesystem and a different manifest.
 
-## 10. Các tình huống thường nhầm
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Image ID là manifest digest | Docker image ID là digest của config JSON; manifest digest định danh tài liệu manifest |
-| Layer digest là DiffID | Layer digest thường băm blob đã nén; DiffID băm archive layer chưa nén |
-| Một tag luôn chỉ một image duy nhất | Tag có thể trỏ đến index đa nền tảng hoặc manifest và có thể được cập nhật |
-| Digest nào cũng chỉ một platform | Index digest có thể đại diện danh sách manifest cho nhiều platform; child manifest digest đại diện một platform cụ thể |
-| Hai image cùng layer thì luôn cùng image ID | Cấu hình chạy hoặc metadata khác nhau có thể làm config digest và image ID khác nhau |
-| Digest chứng minh image đáng tin cậy | Digest xác định nội dung; nguồn gốc và độ tin cậy cần chữ ký, provenance và chính sách riêng |
-| `docker image inspect .Id` cho biết digest của tag registry | `.Id` là config digest; dùng `RepoDigests` và công cụ inspect registry để kiểm tra digest publish |
+| Image ID is the manifest digest | Docker image ID is the config JSON digest; manifest digest identifies the manifest document |
+| Layer digest is the DiffID | Layer digest usually hashes the compressed blob; DiffID hashes the uncompressed layer archive |
+| A tag always points to one unique image | A tag can point to a multi-platform index or a manifest and can be updated |
+| Every digest targets one platform | An index digest can represent a list of manifests for multiple platforms; a child manifest digest represents one specific platform |
+| Two images with identical layers always share the same image ID | Different runtime configurations or metadata can produce different config digests and image IDs |
+| A digest proves an image is trustworthy | A digest identifies content; origin and trust require signatures, provenance, and separate policies |
+| `docker image inspect .Id` shows the registry tag digest | `.Id` is the config digest; use `RepoDigests` and registry inspection tools to check published digests |
 
-## 11. Áp dụng trong CI/CD và vận hành
+## 11. Applying in CI/CD and Operations
 
-Trong pipeline, tag vẫn hữu ích cho con người và quy trình phát hành, nhưng triển khai production nên ghi nhận digest để bảo đảm các môi trường nhận cùng artifact. Một luồng tham khảo:
+In pipelines, tags remain convenient for humans and release workflows, while production deployments should record digests so all environments receive the exact same artifact. A reference workflow:
 
-1. Build image từ source và dependency đã được kiểm soát.
-2. Gắn tag dễ đọc, ví dụ commit SHA hoặc phiên bản release.
-3. Push image lên registry và lưu digest do registry trả về.
-4. Kiểm tra index và manifest theo platform nếu build đa kiến trúc.
-5. Quét lỗ hổng, tạo SBOM và provenance, ký image theo chính sách của tổ chức.
-6. Triển khai bằng repository@digest đã được phê duyệt.
-7. Ghi nhận digest đang chạy để hỗ trợ rollback và điều tra sự cố.
+1. Build the image from controlled source code and dependencies.
+2. Apply readable tags, such as commit SHA or release version.
+3. Push the image to the registry and capture the digest returned by the registry.
+4. Verify the index and per-platform manifests if building multi-architecture images.
+5. Scan for vulnerabilities, generate SBOMs and provenance, and sign the image per organizational policy.
+6. Deploy using the approved `repository@digest`.
+7. Record the running digest to support rollbacks and incident investigation.
 
-Ví dụ tham chiếu triển khai:
+Deployment reference example:
 
 ```yaml
 services:
@@ -336,12 +336,12 @@ services:
       - "8080:8080"
 ```
 
-Trong cấu hình thực tế, thay placeholder bằng digest đã xác minh. Khi phát hành bản mới, pipeline tạo digest mới và cập nhật cấu hình triển khai có kiểm soát. Rollback có thể quay lại digest trước đó, miễn là image và các dependency liên quan vẫn được lưu trong registry.
+In real configurations, replace the placeholder with a verified digest. When releasing a new version, the pipeline produces a new digest and updates deployment configuration in a controlled manner. Rollback can revert to the previous digest, provided the image and related dependencies remain retained in the registry.
 
-Việc pin digest giúp tái lập artifact nhưng không tự giải quyết compatibility của database schema, cấu hình runtime, secret hoặc dữ liệu persistent. Những phần đó vẫn cần chiến lược phát hành và rollback riêng.
+Pinning a digest ensures artifact reproducibility, though it does not automatically resolve database schema compatibility, runtime configuration, secrets, or persistent data issues. Those still require dedicated release and rollback strategies.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Docker image ID, manifest digest và layer digest mô tả ba cấp đối tượng khác nhau trong cấu trúc image. Docker image ID là digest của config JSON; manifest digest là digest của tài liệu manifest hoặc index trong registry; layer digest là digest của blob layer được manifest tham chiếu. Config còn lưu DiffID, là digest của layer archive sau giải nén, nên DiffID không đồng nhất với layer digest của blob phân phối.
+Docker image ID, manifest digest, and layer digest describe three distinct object levels in image structure. The Docker image ID is the digest of the config JSON; the manifest digest is the digest of the manifest or index document in a registry; and the layer digest is the digest of a layer blob referenced by a manifest. The config also stores DiffIDs, which are digests of decompressed layer archives, so DiffIDs are not identical to distributed blob layer digests.
 
-Hiểu quan hệ giữa tag, index, manifest, config, layer digest và DiffID giúp đọc đúng kết quả Docker/OCI, nhận diện image đa nền tảng, tận dụng layer cache, cố định artifact bằng digest và truy vết chính xác image được triển khai trong vòng đời container.
+Understanding the relationships among tags, indexes, manifests, configs, layer digests, and DiffIDs helps you read Docker/OCI tool output accurately, identify multi-platform images, leverage layer caching, pin artifacts by digest, and accurately trace deployed images throughout the container lifecycle.

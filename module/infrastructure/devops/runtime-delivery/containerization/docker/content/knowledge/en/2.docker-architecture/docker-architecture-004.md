@@ -1,184 +1,184 @@
-# Namespace và các phạm vi được cách ly trong Linux
+# Namespaces and Isolated Scopes in Linux
 
-Trong Docker, một container thường chạy như các tiến trình Linux bình thường nhưng nhìn thấy một **phạm vi tài nguyên riêng**: danh sách tiến trình, giao diện mạng, hostname, điểm gắn hệ thống tệp và một số đối tượng khác. Cơ chế tạo ra các góc nhìn này là **Linux namespaces**. Hiểu namespace giúp giải thích vì sao hai container có thể cùng dùng cổng 80, vì sao PID 1 trong container không nhất thiết là PID 1 trên máy chủ, và vì sao chia sẻ namespace với host làm thay đổi ranh giới cô lập.
+In Docker, a container typically runs as normal Linux processes while seeing a **separate scope of resources**: its own process list, network interfaces, hostname, filesystem mount points, and certain other objects. The mechanism creating these views is **Linux namespaces**. Understanding namespaces explains why two containers can both use port 80, why PID 1 inside a container is not necessarily PID 1 on the host, and why sharing namespaces with the host changes isolation boundaries.
 
-Bài này thuộc chương **Kiến trúc Docker** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Trọng tâm là những phạm vi được cách ly bởi kernel Linux, cách Docker Engine sử dụng chúng và cách kiểm tra khi vận hành. Các khái niệm này là nền tảng để học tiếp về image, container, mạng, volume, Dockerfile, BuildKit, Compose, kiểm soát tài nguyên và bảo mật chuỗi cung ứng.
+This lesson belongs to the **Docker Architecture** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. The focus is on the scopes isolated by the Linux kernel, how Docker Engine uses them, and how to inspect them in operations. These concepts form the foundation for further topics on images, containers, networking, volumes, Dockerfiles, BuildKit, Compose, resource control, and supply chain security.
 
-## 1. Namespace là gì và giải quyết bài toán nào?
+## 1. What Is a Namespace and What Problem Does It Solve?
 
-**Namespace** là một cơ chế của Linux kernel khiến một nhóm tiến trình nhìn thấy một tập đối tượng hoặc cách định danh tài nguyên khác với nhóm tiến trình còn lại. Khi một tiến trình nằm trong *network namespace* riêng, nó có thể thấy các giao diện mạng và bảng định tuyến riêng; khi nằm trong *PID namespace* riêng, nó nhìn thấy hệ thống định danh tiến trình riêng.
+A **namespace** is a Linux kernel mechanism that makes a group of processes see a different set of objects or resource identifiers than the rest of the processes. When a process is inside its own *network namespace*, it can see separate network interfaces and routing tables; when inside its own *PID namespace*, it sees a separate process numbering system.
 
-Hãy tưởng tượng hai ứng dụng chạy trên một host. Nếu cùng nhìn thấy toàn bộ tiến trình, cấu hình mạng và các mount, một ứng dụng có thể vô tình tác động đến tài nguyên của ứng dụng kia. Namespace giúp phân chia **góc nhìn và tên tài nguyên** cho từng nhóm tiến trình. Tùy loại namespace và cơ chế phân quyền khác, việc tác động qua ranh giới này có thể bị giới hạn.
+Imagine two applications running on one host. If both see all processes, network configurations, and mounts, one application could accidentally affect the other's resources. Namespaces partition the **visibility and naming of resources** for each group of processes. Depending on the namespace type and other authorization mechanisms, actions across this boundary can be restricted.
 
-Một container không tương đương với một namespace duy nhất. Một tiến trình container có thể đồng thời thuộc các namespace kiểu `mnt`, `pid`, `net`, `uts`, `ipc`, `user`, `cgroup` và `time`. Không phải tất cả đều luôn được tạo mới cho mọi container; một số có thể dùng chung với host hoặc container khác theo cấu hình và môi trường chạy.
+A container does not correspond to a single namespace. A container process may simultaneously belong to namespaces of types `mnt`, `pid`, `net`, `uts`, `ipc`, `user`, `cgroup`, and `time`. Not all of them are always newly created for every container; some can be shared with the host or another container depending on configuration and runtime environment.
 
 ```mermaid
 flowchart TB
-    K["Linux kernel dùng chung"]
-    subgraph A["Container A: nhóm tiến trình"]
+    K["Shared Linux kernel"]
+    subgraph A["Container A: process group"]
         AP["PID namespace A"]
         AN["Network namespace A"]
         AM["Mount namespace A"]
     end
-    subgraph B["Container B: nhóm tiến trình"]
+    subgraph B["Container B: process group"]
         BP["PID namespace B"]
         BN["Network namespace B"]
         BM["Mount namespace B"]
     end
     K --- A
     K --- B
-    S["Tài nguyên dùng chung có chủ đích: mạng, bind mount, volume, kernel"]
+    S["Intentionally shared resources: network, bind mounts, volumes, kernel"]
     A --- S
     B --- S
 ```
 
-Sơ đồ chỉ minh họa ba loại namespace tiêu biểu. Các tiến trình vẫn dùng chung một Linux kernel và có thể chia sẻ tài nguyên khi được cấu hình cho phép. **Namespace không phải một máy ảo có kernel riêng** và cũng không tự tạo ra mọi biện pháp bảo vệ cần thiết.
+The diagram only illustrates three typical namespace types. Processes still share a single Linux kernel and can share resources when configured to allow it. **A namespace is not a virtual machine with its own kernel**, nor does it automatically create all necessary security controls.
 
-### Ba khái niệm dễ nhầm
+### Three Easily Confused Concepts
 
-| Khái niệm | Tác dụng chính | Ví dụ |
+| Concept | Primary Effect | Example |
 | --- | --- | --- |
-| **Namespaces** | Cách ly hoặc ảo hóa phạm vi tài nguyên mà tiến trình nhìn thấy | Container chỉ nhìn thấy PID trong PID namespace của nó |
-| **Cgroups** | Theo dõi, điều phối và có thể giới hạn tài nguyên tính toán | Giới hạn bộ nhớ hoặc CPU cho nhóm tiến trình |
-| **Quyền và cơ chế bảo vệ** | Quy định thao tác nào được phép thực hiện | Linux capabilities, seccomp, AppArmor/SELinux, quyền file |
+| **Namespaces** | Isolates or virtualizes the scope of resources visible to processes | A container only sees PIDs within its PID namespace |
+| **Cgroups** | Accounts for, schedules, and can limit compute resources | Capping memory or CPU for a group of processes |
+| **Privileges and protection mechanisms** | Governs which operations are permitted | Linux capabilities, seccomp, AppArmor/SELinux, file permissions |
 
-Chẳng hạn, **network namespace** cho container một tập giao diện và cổng riêng; nó không tự đặt hạn mức lưu lượng mạng hay ngăn mọi kết nối ra ngoài. **Cgroup namespace** làm thay đổi cách nhìn thấy đường dẫn phân cấp cgroup; nó không phải cơ chế trực tiếp áp giới hạn CPU/RAM.
+For instance, a **network namespace** gives a container a separate set of interfaces and ports; it does not automatically set network bandwidth limits or block all outbound connections. A **cgroup namespace** alters how cgroup hierarchy paths appear; it is not the mechanism directly enforcing CPU/RAM limits.
 
-## 2. Tám loại namespace chính trong Linux
+## 2. Eight Main Namespace Types in Linux
 
-| Loại | Tên thường thấy trong `/proc/.../ns` | Phạm vi được tách biệt | Điều không tự bảo đảm |
+| Type | Common Name in `/proc/.../ns` | Isolated Scope | What It Does Not Automatically Guarantee |
 | --- | --- | --- | --- |
-| Mount | `mnt` | Tập điểm gắn hệ thống tệp và cách nhìn mount | Dữ liệu trong những filesystem được chia sẻ vẫn có thể dùng chung |
-| PID | `pid` | Không gian số hiệu tiến trình và khả năng nhìn tiến trình | Không có kernel riêng; tiến trình ở namespace tổ tiên có thể nhìn vào namespace con |
-| Network | `net` | Giao diện mạng, địa chỉ IP, route, cổng, nhiều thiết lập mạng | Không mặc định chặn truy cập mạng bên ngoài |
-| UTS | `uts` | Hostname và NIS domain name | Không tách địa chỉ IP hoặc DNS |
-| IPC | `ipc` | Một số đối tượng giao tiếp liên tiến trình | Không ngăn giao tiếp qua socket mạng hoặc file được chia sẻ |
-| User | `user` | Ánh xạ UID/GID và phạm vi áp dụng capabilities | Không tự khiến mọi tiến trình container trở thành không đặc quyền |
-| Cgroup | `cgroup` | Góc nhìn đối với cây đường dẫn cgroup | Không tự thiết lập hạn mức CPU hoặc bộ nhớ |
-| Time | `time` | Độ lệch một số đồng hồ đơn điệu/boottime | Không cung cấp đồng hồ thời gian thực độc lập |
+| Mount | `mnt` | Set of filesystem mount points and mount view | Data on shared filesystems can still be shared |
+| PID | `pid` | Process ID number space and process visibility | No separate kernel; processes in an ancestor namespace can view child namespaces |
+| Network | `net` | Network interfaces, IP addresses, routes, ports, many network settings | Does not block external network access by default |
+| UTS | `uts` | Hostname and NIS domain name | Does not isolate IP addresses or DNS |
+| IPC | `ipc` | Certain inter-process communication objects | Does not prevent communication over network sockets or shared files |
+| User | `user` | UID/GID mapping and scope of capabilities | Does not automatically make every container process unprivileged |
+| Cgroup | `cgroup` | View of the cgroup directory hierarchy | Does not automatically set CPU or memory limits |
+| Time | `time` | Offset for certain monotonic/boottime clocks | Does not provide an independent real-time wall clock |
 
-Các loại namespace được bổ sung qua các phiên bản kernel Linux khác nhau; ví dụ, time namespace xuất hiện muộn hơn những loại cơ bản. Vì thế danh sách hiển thị và khả năng sử dụng phụ thuộc phiên bản kernel, chính sách hệ thống và container runtime.
+Namespace types were added across different Linux kernel versions; for example, the time namespace arrived later than the foundational ones. Thus, the visible list and availability depend on kernel version, system policy, and the container runtime.
 
-### 2.1. Mount namespace: mỗi nhóm có cách nhìn hệ thống tệp riêng
+### 2.1. Mount Namespace: Each Group Has Its Own Filesystem View
 
-Mount namespace cách ly danh sách mount và vị trí chúng xuất hiện trong cây thư mục. Container thường có một **root filesystem** được chuẩn bị từ các lớp image và các mount khác, vì vậy `/` bên trong container khác với `/` của host.
+The mount namespace isolates the mount table and where mounts appear in the directory tree. Containers usually have a **root filesystem** prepared from image layers and other mounts, so `/` inside the container differs from `/` on the host.
 
-Ví dụ, ứng dụng trong container đọc `/app/config.yaml`. Đường dẫn đó có thể trỏ tới tệp nằm trong image, hoặc tới tệp host được gắn qua bind mount; chỉ nhìn tên đường dẫn không đủ để kết luận dữ liệu đang lưu ở đâu.
+For example, an application inside a container reads `/app/config.yaml`. That path might point to a file baked into the image, or to a host file attached via bind mount; looking at the path name alone is not enough to tell where the data is stored.
 
 ```bash
-# Quan sát các mount trong container đang chạy tên "app"
+# Observe mounts inside a running container named "app"
 docker exec app cat /proc/self/mountinfo
 
-# Xem cấu hình các mount mà Docker đã gắn vào container
+# View mount configurations attached by Docker to the container
 docker inspect --format '{{json .Mounts}}' app
 ```
 
-Hai lệnh trên là ví dụ kiểm tra khi đã có container tên `app`. File `/proc/self/mountinfo` mô tả cách nhìn mount của tiến trình thực thi lệnh. `docker inspect` cho biết các mount được Docker khai báo, nhưng không thay thế toàn bộ thông tin mount của kernel.
+These two commands are inspection examples assuming a container named `app` exists. `/proc/self/mountinfo` describes the mount view of the process executing the command. `docker inspect` shows mounts declared by Docker, but does not replace the kernel's complete mount state.
 
-**Điểm phân biệt:** namespace cách ly **bảng mount**, còn quyền đọc/ghi dữ liệu phụ thuộc vào filesystem, UID/GID, quyền file, LSM và kiểu mount. Hai container có thể gắn cùng một volume và cùng thấy dữ liệu dù mount namespace của chúng khác nhau. Ngược lại, một thư mục riêng trong lớp ghi của container thường không được chia sẻ tự động. Các chế độ *mount propagation* còn có thể cho phép một số thay đổi mount lan qua các ranh giới được cấu hình.
+**Key distinction:** the namespace isolates the **mount table**, while read/write permissions depend on the filesystem, UID/GID, file permissions, LSMs, and mount type. Two containers can mount the same volume and see the same data even though their mount namespaces differ. Conversely, an isolated directory inside a container's writable layer is normally not shared automatically. *Mount propagation* modes can also allow certain mount changes to propagate across configured boundaries.
 
-### 2.2. PID namespace: số hiệu và danh sách tiến trình
+### 2.2. PID Namespace: Process IDs and Process Lists
 
-PID namespace tạo một không gian đánh số tiến trình. Tiến trình đầu tiên của một PID namespace mới mang **PID 1 trong namespace đó**, nhưng có PID khác khi quan sát từ namespace tổ tiên, chẳng hạn namespace của host Linux.
+A PID namespace creates an isolated process numbering space. The first process of a new PID namespace carries **PID 1 within that namespace**, yet holds a different PID when observed from an ancestor namespace, such as the Linux host's namespace.
 
 ```text
-Host Linux nhìn thấy:         Container A nhìn thấy:
-PID 2057  → tiến trình app    PID 1 → tiến trình app
-PID 2091  → tiến trình phụ    PID 7 → tiến trình phụ
+Linux host view:              Container A view:
+PID 2057  → app process       PID 1 → app process
+PID 2091  → helper process    PID 7 → helper process
 ```
 
-Các số PID chỉ là ví dụ. Một PID namespace có thể nằm lồng trong namespace khác. Tiến trình ở namespace tổ tiên có thể quan sát tiến trình của namespace con khi có đủ quyền, còn tiến trình trong namespace con không thể đơn giản dùng PID để nhìn thấy mọi tiến trình ở tổ tiên.
+PID numbers are illustrative. One PID namespace can be nested inside another. Processes in an ancestor namespace can inspect child namespace processes given sufficient privileges, while processes in a child namespace cannot simply use PIDs to see every process in the ancestor.
 
-PID 1 có vai trò đặc biệt trong vòng đời container: nó là tiến trình khởi đầu của PID namespace và cần xử lý tín hiệu, thu gom tiến trình con kết thúc để tránh zombie. Nếu ứng dụng không phù hợp làm PID 1, tùy bài toán có thể dùng một init nhỏ, ví dụ tùy chọn `docker run --init`. Khi PID 1 kết thúc, các tiến trình khác trong cùng PID namespace có thể bị kernel kết thúc trong quá trình namespace đó chấm dứt.
+PID 1 has a special role in container lifecycle: it is the initial process of the PID namespace and must handle signals and reap terminated child processes to avoid zombies. If an application is unsuitable as PID 1, depending on the case, a small init can be used, such as `docker run --init`. When PID 1 exits, other processes in the same PID namespace may be terminated by the kernel as that namespace shuts down.
 
-Không nên coi PID namespace là công cụ duy nhất bảo vệ tiến trình: khả năng quan sát và thao tác thực tế còn phụ thuộc quyền và cấu hình. Khi chạy với `--pid=host`, container chia sẻ PID namespace của host Linux, làm thay đổi đáng kể khả năng nhìn thấy tiến trình.
+Do not treat the PID namespace as the sole tool protecting processes: actual visibility and interaction still depend on privileges and configuration. When run with `--pid=host`, the container shares the Linux host's PID namespace, dramatically changing process visibility.
 
-### 2.3. Network namespace: địa chỉ, cổng và định tuyến
+### 2.3. Network Namespace: Addresses, Ports, and Routing
 
-Mỗi network namespace có góc nhìn riêng về các giao diện mạng, địa chỉ IP, bảng định tuyến, cổng và nhiều trạng thái mạng. Vì vậy hai container độc lập có thể đều có tiến trình lắng nghe trên **cổng 80 của chính mình** mà không xung đột.
+Each network namespace has its own view of network interfaces, IP addresses, routing tables, ports, and much of the network state. Hence two independent containers can each have a process listening on **their own port 80** without colliding.
 
 ```text
 Host: 127.0.0.1:8080 ──(Docker port publish)──> Container A: 0.0.0.0:80
 Host: 127.0.0.1:8081 ──(Docker port publish)──> Container B: 0.0.0.0:80
 ```
 
-Docker thường kết nối network namespace của container với mạng bridge qua một cặp giao diện ảo `veth`, đồng thời cấu hình định tuyến và cơ chế chuyển tiếp/NAT hoặc proxy tùy nền tảng. Việc công bố cổng ra host bằng `-p` là thao tác bổ sung; nó không tự xảy ra chỉ vì ứng dụng lắng nghe ở cổng 80 trong container.
+Docker typically connects a container's network namespace to a bridge network via a `veth` virtual interface pair, while configuring routing and forwarding/NAT or proxying depending on the platform. Publishing ports to the host with `-p` is an explicit extra step; it does not happen automatically just because an app listens on port 80 inside the container.
 
-**Phân biệt Docker network với network namespace:** hai container tham gia cùng một Docker bridge network vẫn thường ở **hai network namespace riêng**, có IP riêng. Chúng liên lạc qua hạ tầng mạng ảo. Chỉ khi cấu hình đặc biệt như `--network container:<tên>`, chúng mới dùng chung network namespace.
+**Distinguish Docker network from network namespace:** two containers attached to the same Docker bridge network still typically live in **two separate network namespaces**, each with its own IP. They communicate across virtual networking infrastructure. Only under special configurations like `--network container:<name>` do they share a single network namespace.
 
-Với `--network host` trên Linux, tiến trình container dùng network namespace của host, vì vậy không còn không gian cổng riêng. Tùy chọn `-p` không mang ý nghĩa công bố cổng như ở bridge mode. Hành vi cụ thể trên Docker Desktop có thể khác do lớp Linux VM và tính năng tương thích mạng.
+With `--network host` on Linux, container processes use the host's network namespace, so there is no isolated port space. The `-p` option loses its bridge-mode port-publishing meaning. Specific behavior on Docker Desktop may differ due to the Linux VM layer and network compatibility features.
 
-### 2.4. UTS namespace: hostname độc lập
+### 2.4. UTS Namespace: Independent Hostname
 
-UTS namespace tách hostname và NIS domain name. Khi khởi chạy:
+The UTS namespace isolates the hostname and NIS domain name. When launched:
 
 ```bash
 docker run --rm --hostname web-a alpine:3.20 hostname
 docker run --rm --hostname web-b alpine:3.20 hostname
 ```
 
-Kết quả dự kiến lần lượt là `web-a` và `web-b`. Việc đổi hostname trong container không đồng nghĩa đổi hostname của host Linux nếu các tiến trình đang ở UTS namespace riêng và có quyền thích hợp.
+Expected output is `web-a` and `web-b` respectively. Changing the hostname inside a container does not change the Linux host's hostname if the processes are in an isolated UTS namespace with appropriate permissions.
 
-**Hostname không phải địa chỉ IP hoặc tên DNS.** Hai container có hostname riêng không có nghĩa chúng được cấu hình để tìm thấy nhau qua DNS. Khả năng tra cứu tên giữa các service thuộc cấu hình mạng và DNS của Docker/Compose.
+**Hostname is not an IP address or DNS name.** Two containers having distinct hostnames does not mean they are configured to discover each other via DNS. Name resolution between services belongs to Docker/Compose networking and DNS configuration.
 
-### 2.5. IPC namespace: đối tượng giao tiếp liên tiến trình
+### 2.5. IPC Namespace: Inter-Process Communication Objects
 
-IPC namespace tách các đối tượng **System V IPC** như message queue, semaphore, shared-memory identifier và các POSIX message queue được namespace hỗ trợ. Điều này tránh va chạm định danh IPC giữa các nhóm ứng dụng.
+The IPC namespace isolates **System V IPC** objects such as message queues, semaphores, shared-memory identifiers, and namespace-aware POSIX message queues. This prevents IPC identifier collisions across application groups.
 
-Không phải mọi cơ chế giao tiếp tiến trình đều bị IPC namespace cô lập. Ví dụ, hai container có thể trao đổi qua TCP nếu mạng cho phép, hoặc cùng đọc file/đối tượng được gắn vào cả hai container. Với POSIX shared memory và named semaphore, đường dẫn và mount ở `/dev/shm` cũng là yếu tố quan trọng; mount namespace, cấu hình dung lượng `/dev/shm` và quyền truy cập vẫn có tác dụng.
+Not all inter-process communication mechanisms are isolated by the IPC namespace. For example, two containers can communicate over TCP if networking permits, or both read a file/object mounted into both containers. With POSIX shared memory and named semaphores, the path and mount at `/dev/shm` also matter; the mount namespace, `/dev/shm` size configuration, and access permissions remain effective.
 
-Docker có các chế độ IPC như namespace riêng, dùng namespace của host (`--ipc=host`) hoặc chia sẻ với container khác khi runtime hỗ trợ. Chỉ chia sẻ khi ứng dụng có yêu cầu giao tiếp cụ thể và hiểu phạm vi dữ liệu sẽ được nhìn thấy.
+Docker offers IPC modes such as private namespace, using the host namespace (`--ipc=host`), or sharing with another container when supported by the runtime. Only share when the application has a specific communication requirement and the scope of visible data is understood.
 
-### 2.6. User namespace: ánh xạ danh tính và quyền
+### 2.6. User Namespace: Identity and Privilege Mapping
 
-Trong user namespace, UID/GID ở bên trong có thể được **ánh xạ** sang UID/GID khác ở namespace bên ngoài. Ví dụ mang tính minh họa:
+In a user namespace, UID/GID inside can be **mapped** to different UID/GID values in the outer namespace. An illustrative example:
 
 ```text
-Trong user namespace: UID 0      → Trên host: UID 100000
-Trong user namespace: UID 1      → Trên host: UID 100001
-Trong user namespace: UID 1000   → Trên host: UID 101000
+Inside user namespace: UID 0      → On host: UID 100000
+Inside user namespace: UID 1      → On host: UID 100001
+Inside user namespace: UID 1000   → On host: UID 101000
 ```
 
-Ánh xạ thực tế tùy cấu hình và không phải mọi Docker Engine mặc định đều dùng ánh xạ như ví dụ. Tiến trình có thể có `CAP_SYS_ADMIN` trong **user namespace của nó** nhưng không sở hữu năng lực tương đương trong user namespace khởi đầu của host. Điều đó giúp giảm phạm vi ảnh hưởng của đặc quyền ở nhiều thao tác; tuy nhiên vẫn phải xét quyền đối với file, thiết bị, kernel interface và các namespace liên quan.
+Actual mappings depend on configuration, and not every Docker Engine enables a mapping like this by default. A process can hold `CAP_SYS_ADMIN` inside **its own user namespace** without possessing equivalent capability in the host's initial user namespace. This reduces the blast radius of privileges across many operations; however, permissions on files, devices, kernel interfaces, and associated namespaces must still be evaluated.
 
-Kiểm tra bản đồ danh tính của tiến trình:
+Inspect a process's identity map:
 
 ```bash
 cat /proc/self/uid_map
 cat /proc/self/gid_map
 ```
 
-Trong container, có thể dùng `docker exec <tên-container> cat /proc/self/uid_map`. Nếu các container đều hiện cùng một ánh xạ hoặc cùng inode user namespace, không thể kết luận Docker bị lỗi: với Docker Engine chạy đặc quyền theo cấu hình thông thường, user namespace riêng **không nhất thiết được bật**. Các chế độ *userns-remap* và *rootless Docker* có mô hình sử dụng user namespace, quyền và vận hành khác nhau.
+Inside a container, you can run `docker exec <container-name> cat /proc/self/uid_map`. If containers show the same mapping or the same user namespace inode, do not assume Docker is broken: with Docker Engine running privileged in standard configuration, per-container user namespaces are **not necessarily enabled**. *userns-remap* and *rootless Docker* modes have different user namespace, permission, and operational models.
 
-Ngoài ra, chạy ứng dụng với `--user 10001:10001` chỉ chọn UID/GID cho tiến trình; thao tác này **không tự tạo user namespace mới**. Trong vận hành, nên kết hợp người dùng không phải root, capabilities tối thiểu và user namespace khi phù hợp.
+Furthermore, running an app with `--user 10001:10001` only selects the UID/GID for the process; this operation **does not create a new user namespace**. In operations, combine a non-root user, minimal capabilities, and user namespaces when appropriate.
 
-### 2.7. Cgroup namespace: cách nhìn phân cấp cgroup
+### 2.7. Cgroup Namespace: View of the Cgroup Hierarchy
 
-Cgroup namespace làm thay đổi cách tiến trình nhìn thấy vị trí gốc của mình trong cây cgroup, ví dụ nội dung đường dẫn trong `/proc/self/cgroup`. Nó giúp không tiết lộ hoặc không phụ thuộc quá nhiều vào cấu trúc cgroup bên ngoài.
+The cgroup namespace alters how a process perceives its root location in the cgroup tree, such as the paths shown in `/proc/self/cgroup`. It avoids exposing or relying excessively on the outer cgroup structure.
 
 ```bash
 cat /proc/self/cgroup
 ```
 
-Điều cần phân biệt:
+Points to distinguish:
 
-- **Cgroup namespace** quyết định cách nhìn đối với cây cgroup.
-- **Cgroup controllers** thực hiện theo dõi và kiểm soát tài nguyên thực tế, chẳng hạn CPU và bộ nhớ.
-- Tùy chọn như `docker run --memory 256m ...` thiết lập giới hạn thông qua cơ chế cgroup của kernel; namespace không phải bộ giới hạn đó.
+- **Cgroup namespace** determines the view of the cgroup tree.
+- **Cgroup controllers** perform actual resource tracking and enforcement, such as CPU and memory.
+- Options like `docker run --memory 256m ...` configure limits through the kernel's cgroup mechanism; the namespace is not that limiter.
 
-Cgroup v1 và cgroup v2 khác nhau về cách tổ chức phân cấp và giao diện kiểm soát. Khả năng đặt giới hạn còn phụ thuộc quyền và việc host ủy quyền controllers cho runtime.
+Cgroup v1 and cgroup v2 differ in hierarchy organization and control interfaces. The ability to apply limits also depends on permissions and whether the host delegates controllers to the runtime.
 
-### 2.8. Time namespace: độ lệch một số đồng hồ
+### 2.8. Time Namespace: Offsets for Certain Clocks
 
-Time namespace cho phép áp dụng độ lệch đối với các đồng hồ như `CLOCK_MONOTONIC` và `CLOCK_BOOTTIME` trong namespace liên quan, hỗ trợ một số tình huống như checkpoint/restore tiến trình.
+The time namespace allows applying offsets to clocks such as `CLOCK_MONOTONIC` and `CLOCK_BOOTTIME` within the relevant namespace, assisting scenarios such as process checkpoint/restore.
 
-Nó **không cung cấp một `CLOCK_REALTIME` riêng** để tự ý đặt giờ lịch trên đồng hồ hệ thống cho từng container. Không nên suy luận rằng mỗi Docker container mặc định có thời gian lịch độc lập, hoặc tự giả định Docker CLI có tùy chọn tiêu chuẩn để chỉnh time namespace.
+It **does not provide a separate `CLOCK_REALTIME`** to arbitrarily set calendar wall-clock time per container. Do not infer that each Docker container has an independent calendar time by default, or assume Docker CLI has standard options for adjusting time namespaces.
 
-Khi cần chẩn đoán lệch giờ giữa host và container, hãy kiểm tra đồng hồ của môi trường Linux thực sự chạy Docker, timezone, cách ứng dụng hiển thị thời gian và dịch vụ đồng bộ giờ. Timezone khác nhau không đồng nghĩa kernel có time namespace khác nhau.
+When diagnosing clock skew between host and container, check the clock of the Linux environment actually running Docker, timezone settings, how the application formats time, and time synchronization services. Different timezones do not imply different kernel time namespaces.
 
-## 3. Docker Engine sử dụng namespace như thế nào?
+## 3. How Does Docker Engine Use Namespaces?
 
-Docker CLI gửi yêu cầu qua Docker Engine API; daemon phối hợp với các thành phần runtime như `containerd` và OCI runtime để chuẩn bị root filesystem, namespace, cgroup và cấu hình tiến trình. Việc tạo hoặc chuyển namespace được thực hiện bởi các cơ chế kernel như `clone`/`clone3`, `unshare` và `setns`, tùy runtime và đường đi thực thi.
+The Docker CLI sends requests through the Docker Engine API; the daemon coordinates with runtime components such as `containerd` and the OCI runtime to prepare the root filesystem, namespaces, cgroups, and process configuration. Creating or switching namespaces is handled by kernel mechanisms like `clone`/`clone3`, `unshare`, and `setns`, depending on the runtime and execution path.
 
 ```mermaid
 flowchart LR
@@ -186,38 +186,38 @@ flowchart LR
     D --> RT["containerd / OCI runtime"]
     RT --> NS["Linux namespaces"]
     RT --> CG["Cgroups"]
-    RT --> FS["Root filesystem và mounts"]
-    NS --> P["Tiến trình ứng dụng"]
+    RT --> FS["Root filesystem and mounts"]
+    NS --> P["Application process"]
     CG --> P
     FS --> P
 ```
 
-Từ phía người dùng, `docker run` không chỉ “đặt chương trình trong thư mục khác”. Nó tạo một cấu hình chạy gồm các tiến trình, namespace, tài nguyên và mount phù hợp. Cách các namespace được tạo mới hay chia sẻ có thể thay đổi theo Docker Engine, runtime, tùy chọn khởi chạy và chính sách host.
+From the user's side, `docker run` does more than "put a program in another folder." It creates a runtime configuration comprising appropriate processes, namespaces, resources, and mounts. Whether namespaces are newly created or shared can vary by Docker Engine, runtime, launch flags, and host policies.
 
-| Tùy chọn Docker | Tác động cần hiểu |
+| Docker Option | Effect to Understand |
 | --- | --- |
-| `--hostname app-1` | Đặt hostname trong UTS namespace mà container sử dụng |
-| `--network bridge` hoặc một network do người dùng tạo | Container thường có network namespace riêng, kết nối ra mạng Docker |
-| `--network host` | Chia sẻ network namespace của host Linux |
-| `--network container:app-1` | Chia sẻ network namespace của container `app-1` |
-| `--pid host` | Chia sẻ PID namespace của host Linux |
-| `--ipc host` | Chia sẻ IPC namespace của host Linux |
-| `--userns host` | Yêu cầu sử dụng user namespace của host trong các cấu hình hỗ trợ |
-| `--cgroupns host` | Dùng góc nhìn cgroup namespace của host khi runtime hỗ trợ |
+| `--hostname app-1` | Sets the hostname inside the UTS namespace used by the container |
+| `--network bridge` or a user-defined network | Container usually gets its own network namespace, connected to the Docker network |
+| `--network host` | Shares the Linux host's network namespace |
+| `--network container:app-1` | Shares the network namespace of container `app-1` |
+| `--pid host` | Shares the Linux host's PID namespace |
+| `--ipc host` | Shares the Linux host's IPC namespace |
+| `--userns host` | Requests using the host's user namespace in supported configurations |
+| `--cgroupns host` | Uses the host's cgroup namespace view when supported by the runtime |
 
-Những tùy chọn trên chỉ thể hiện phần cần thiết cho bài học, không phải danh sách đầy đủ. Trên Docker Desktop dành cho macOS/Windows, Linux container thường chạy bên trong Linux VM; “host namespace” trong các cơ chế Linux liên quan đến môi trường Linux đó và có thể được Docker Desktop cung cấp tính năng tích hợp bổ sung.
+These options represent only what is needed for this lesson, not an exhaustive list. On Docker Desktop for macOS/Windows, Linux containers generally run inside a Linux VM; "host namespace" in Linux mechanisms refers to that Linux environment and may receive additional integration behavior from Docker Desktop.
 
-### Một namespace có thể được chia sẻ có chủ đích
+### A Namespace Can Be Shared Intentionally
 
-Khi chạy hai service trên cùng một user-defined Docker network, chúng **không phải** dùng chung network namespace: mỗi service thường có interface/IP riêng và truy cập service khác qua mạng ảo.
+When running two services on the same user-defined Docker network, they do **not** share a network namespace: each service usually has its own interface/IP and reaches the other over the virtual network.
 
-Ngược lại, cách cấu hình `--network container:...` khiến hai container dùng một network namespace, vì vậy chia sẻ tập interface, địa chỉ và cổng. Nếu cả hai tiến trình cùng cố lắng nghe trên một IP/cổng giống nhau với cùng giao thức mà không hỗ trợ chia sẻ socket, chúng có thể xung đột cổng. Mối quan hệ này thường xuất hiện ở các mô hình sidecar cần chia sẻ network stack.
+By contrast, configuring `--network container:...` causes two containers to share one network namespace, thus sharing interfaces, addresses, and ports. If both processes attempt to listen on the same IP/port with the same protocol without socket sharing support, a port conflict occurs. This relationship commonly appears in sidecar patterns that need to share a network stack.
 
-Compose cũng hỗ trợ các tùy chọn mạng ở cấp service, trong đó cấu hình `network_mode` có thể thay đổi cách dùng network namespace. Đối với các service ứng dụng thông thường, mạng Compose và DNS service name là cách giao tiếp phổ biến; không cần chia sẻ namespace mạng để các service gọi nhau.
+Compose also supports service-level networking options, where `network_mode` can alter network namespace usage. For typical application services, Compose networks and service-name DNS are the standard communication approach; sharing a network namespace is not required for services to call one another.
 
-## 4. Quan sát namespace trên Linux
+## 4. Observing Namespaces on Linux
 
-Kernel biểu diễn namespace của tiến trình qua các liên kết trong `/proc/<PID>/ns/`. Khi đọc liên kết, bạn thường thấy chuỗi dạng:
+The kernel represents a process's namespaces via symlinks in `/proc/<PID>/ns/`. Reading a link typically reveals a string like:
 
 ```text
 net:[4026533120]
@@ -225,9 +225,9 @@ pid:[4026533117]
 mnt:[4026533114]
 ```
 
-Các số trong ví dụ là minh họa. Trên **cùng một kernel**, nếu hai tiến trình có liên kết cùng loại namespace trỏ tới cùng một định danh inode, chúng đang tham chiếu tới cùng đối tượng namespace. Số đó không phải PID, không cố định qua lần chạy mới và không nên dùng để so sánh giữa hai host khác nhau.
+These numbers are illustrative. On the **same kernel**, if two processes have links of the same namespace type pointing to the same inode identifier, they reference the same namespace object. That number is not a PID, is not persistent across new runs, and should not be compared across two different hosts.
 
-Đọc namespace của chính shell Linux:
+Read namespaces of your current Linux shell:
 
 ```bash
 ls -l /proc/self/ns
@@ -236,27 +236,27 @@ readlink /proc/self/ns/pid
 readlink /proc/self/ns/mnt
 ```
 
-Ngoài ra, kiểm tra namespace của một tiến trình cụ thể:
+Also, inspect namespaces of a specific process:
 
 ```bash
-# Thay 12345 bằng PID thực trên Linux host
+# Replace 12345 with an actual PID on the Linux host
 ls -l /proc/12345/ns
 ```
 
-Lưu ý: Docker Desktop chạy Linux container trong môi trường Linux VM. PID được Docker báo cho tiến trình container có thể không tương ứng với PID bạn nhìn thấy trong `/proc` của macOS/Windows host. Với bài tập kiểm tra inode namespace, dùng `docker exec` để chạy lệnh ngay trong container sẽ dễ tái hiện hơn.
+Note: Docker Desktop runs Linux containers inside a Linux VM environment. The PID reported by Docker for a container process may not correspond to PIDs visible in `/proc` on a macOS/Windows host. For namespace inode inspection exercises, using `docker exec` to run commands inside the container is easier to reproduce.
 
-### Thực hành: cô lập namespace và chia sẻ có chủ đích
+### Hands-On: Namespace Isolation and Intentional Sharing
 
-**Điều kiện:** Docker Engine hoặc Docker Desktop đã sẵn sàng; terminal có quyền chạy `docker`; image `alpine:3.20` có thể được tải. Ví dụ chỉ sử dụng container ngắn hạn. Các lệnh đặt tên cố định `ns-a`, `ns-b` và `ns-shared`; nếu các tên đó đang được dùng, hãy chọn tên khác hoặc dọn đúng container thử nghiệm mà bạn sở hữu.
+**Prerequisites:** Docker Engine or Docker Desktop ready; terminal with permission to run `docker`; ability to pull `alpine:3.20`. Examples use short-lived containers only. Commands use fixed names `ns-a`, `ns-b`, and `ns-shared`; if those names are already taken, choose other names or clean up only test containers you own.
 
-**Bước 1 — Tạo hai container độc lập.**
+**Step 1 — Create two independent containers.**
 
 ```bash
 docker run -d --name ns-a --hostname node-a alpine:3.20 sleep 600
 docker run -d --name ns-b --hostname node-b alpine:3.20 sleep 600
 ```
 
-**Bước 2 — Quan sát hostname và namespace từ bên trong.**
+**Step 2 — Observe hostnames and namespaces from inside.**
 
 ```bash
 docker exec ns-a hostname
@@ -272,16 +272,16 @@ docker exec ns-a readlink /proc/self/ns/net
 docker exec ns-b readlink /proc/self/ns/net
 ```
 
-Kết quả kỳ vọng: hostname là `node-a`/`node-b`; các định danh namespace `uts`, `pid` và `net` của hai container thường **khác nhau** trong chế độ Docker mặc định. Bạn có thể quan sát tiến trình PID 1:
+Expected result: hostnames are `node-a`/`node-b`; the `uts`, `pid`, and `net` namespace identifiers of the two containers are usually **different** in default Docker mode. You can inspect PID 1 processes:
 
 ```bash
 docker exec ns-a ps
 docker exec ns-b ps
 ```
 
-Trong mỗi container, `sleep` thường là PID 1; chương trình `ps` thực thi qua `docker exec` có PID riêng. PID hiển thị bên trong không nhất thiết trùng PID trên Linux host.
+In each container, `sleep` is typically PID 1; the `ps` command invoked via `docker exec` gets its own PID. PIDs displayed inside do not necessarily match PIDs on the Linux host.
 
-**Bước 3 — Tạo container thứ ba dùng chung network namespace với `ns-a`.**
+**Step 3 — Create a third container sharing `ns-a`'s network namespace.**
 
 ```bash
 docker run -d --name ns-shared --network container:ns-a alpine:3.20 sleep 600
@@ -293,9 +293,9 @@ docker exec ns-a readlink /proc/self/ns/pid
 docker exec ns-shared readlink /proc/self/ns/pid
 ```
 
-Kết quả kỳ vọng: hai giá trị `net:[...]` **giống nhau** vì hai container chia sẻ network namespace. Các giá trị `pid:[...]` thường **khác nhau**, minh họa rằng chia sẻ một loại namespace không đồng nghĩa chia sẻ tất cả namespace.
+Expected result: both `net:[...]` values are **identical** because the two containers share the network namespace. The `pid:[...]` values are typically **different**, illustrating that sharing one namespace type does not mean sharing all namespaces.
 
-**Bước 4 — Kiểm tra user namespace và dọn dẹp.**
+**Step 4 — Check user namespaces and clean up.**
 
 ```bash
 docker exec ns-a cat /proc/self/uid_map
@@ -304,37 +304,37 @@ docker exec ns-b cat /proc/self/uid_map
 docker rm -f ns-shared ns-b ns-a
 ```
 
-Giá trị `uid_map` có thể trùng nhau; điều đó bình thường khi Docker không sử dụng user namespace riêng cho từng container. Với Docker rootless hoặc cấu hình remap, nội dung ánh xạ có thể khác. Các ví dụ trên giúp quan sát *trạng thái thực tế* thay vì suy đoán từ tên container.
+The `uid_map` values may match; this is normal when Docker does not use a separate user namespace per container. With rootless Docker or remap configurations, the mapping contents may differ. These examples let you observe *actual state* rather than guessing from container names.
 
-## 5. Các nhầm lẫn thường gặp khi chẩn đoán Docker
+## 5. Common Misconceptions When Diagnosing Docker
 
-| Quan sát | Giải thích thường gặp | Cách kiểm tra |
+| Observation | Common Explanation | How to Verify |
 | --- | --- | --- |
-| Hai container đều dùng cổng 80 nhưng không xung đột | Network namespace riêng; xung đột chỉ xuất hiện tại tài nguyên mạng thực sự chia sẻ | So sánh `/proc/self/ns/net` và các cấu hình `-p` |
-| Hai container truy cập được nhau nhưng `net:[...]` khác nhau | Cùng nằm trên Docker network, giao tiếp qua mạng ảo | Xem `docker network inspect`, cấu hình Compose và DNS |
-| Trong container ứng dụng là PID 1, còn host hiển thị PID khác | PID namespace ánh xạ số PID theo góc nhìn | So sánh `docker exec ... ps` với `docker inspect --format '{{.State.Pid}}' ...` trên Linux Engine host |
-| Đổi hostname nhưng không đổi tên DNS | UTS hostname khác tên DNS hoặc network alias | Kiểm tra `hostname`, Docker network và cấu hình phân giải tên |
-| Xóa container nhưng file trong volume vẫn còn | Mount namespace khác vòng đời và nơi lưu dữ liệu | Xem mount trong `docker inspect` và danh sách volume |
-| Chạy dưới UID 0 nhưng file bind mount báo “permission denied” | Quyền file, ánh xạ user namespace hoặc LSM không phù hợp | Kiểm tra `id`, `uid_map`, quyền file host, chính sách LSM |
-| Nhìn thấy ít đường dẫn cgroup nhưng vẫn bị giới hạn RAM | Cgroup namespace chỉ thay đổi góc nhìn, controller vẫn áp giới hạn | Kiểm tra `docker inspect`, `docker stats` và cgroup tương ứng |
-| Container báo giờ khác dù dùng chung kernel | Timezone/biểu diễn thời gian, đồng hồ Linux VM hoặc cấu hình ứng dụng | So sánh timezone, epoch và nguồn đồng bộ giờ |
+| Two containers both use port 80 without conflict | Separate network namespaces; conflicts occur only on truly shared network resources | Compare `/proc/self/ns/net` and `-p` settings |
+| Two containers reach each other yet have different `net:[...]` | Both sit on a Docker network, communicating over the virtual network | Check `docker network inspect`, Compose config, and DNS |
+| App is PID 1 inside container while host shows a different PID | PID namespace maps PID numbers by scope | Compare `docker exec ... ps` with `docker inspect --format '{{.State.Pid}}' ...` on the Linux Engine host |
+| Changing hostname does not change DNS name | UTS hostname differs from DNS name or network alias | Check `hostname`, Docker network, and name resolution config |
+| Removing container leaves files in volume intact | Mount namespace differs from lifecycle and data storage location | Inspect mounts via `docker inspect` and volume list |
+| Running as UID 0 yet bind-mounted file reports "permission denied" | File permissions, user namespace mapping, or LSM mismatch | Check `id`, `uid_map`, host file permissions, LSM policies |
+| Sees fewer cgroup paths yet still hits RAM limit | Cgroup namespace only alters view; controllers still enforce limits | Check `docker inspect`, `docker stats`, and corresponding cgroups |
+| Container reports different time despite sharing kernel | Timezone/time formatting, Linux VM clock, or app config | Compare timezone, epoch, and time sync source |
 
-Khi kiểm tra bằng `docker inspect`, hãy nhớ đây là góc nhìn **cấu hình do Docker ghi nhận**. Đối với trạng thái namespace thực của tiến trình, `/proc/<PID>/ns` trên đúng Linux kernel là bằng chứng trực tiếp hơn.
+When checking via `docker inspect`, remember it reflects the **configuration recorded by Docker**. For the actual namespace state of running processes, `/proc/<PID>/ns` on the right Linux kernel provides more direct evidence.
 
-## 6. Giới hạn bảo mật của namespaces
+## 6. Security Limitations of Namespaces
 
-Namespace giảm lượng tài nguyên một tiến trình nhìn thấy, nhưng **không thay thế cơ chế phân quyền và chính sách bảo mật**. Một container có mount namespace riêng vẫn có thể sửa dữ liệu host nếu được bind mount thư mục nhạy cảm với quyền ghi. Một container có network namespace riêng vẫn có thể tạo kết nối ra mạng nếu route và firewall cho phép.
+Namespaces reduce the resources visible to a process, but **do not replace authorization mechanisms and security policies**. A container with its own mount namespace can still modify host data if a sensitive directory is bind-mounted with write permissions. A container with its own network namespace can still make outbound network connections if routes and firewalls permit.
 
-Các ranh giới cần đánh giá đồng thời:
+Boundaries that must be evaluated together:
 
-1. **Namespaces:** những tài nguyên nào được tách riêng, những loại nào đang chia sẻ với host hoặc container khác?
-2. **UID/GID và capabilities:** tiến trình thực thi với danh tính và đặc quyền nào, có user namespace/remap hay không?
-3. **Cgroups:** có giới hạn CPU, bộ nhớ, số lượng tiến trình và các tài nguyên được controller hỗ trợ hay không?
-4. **Seccomp và LSM:** syscall và thao tác tài nguyên nào bị hạn chế bởi chính sách?
-5. **Mount và thiết bị:** ứng dụng có quyền ghi vào root filesystem, bind mount, volume hoặc truy cập thiết bị nào?
-6. **Network policy:** ứng dụng cần được kết nối đến đâu, có phải công bố cổng ra host hay không?
+1. **Namespaces:** which resources are isolated, and which types are shared with the host or other containers?
+2. **UID/GID and capabilities:** under which identity and privileges does the process execute, and is user namespace/remapping enabled?
+3. **Cgroups:** are CPU, memory, process count, and controller-supported resources capped?
+4. **Seccomp and LSM:** which syscalls and resource actions are restricted by policy?
+5. **Mounts and devices:** does the app have write access to the root filesystem, bind mounts, volumes, or access to any devices?
+6. **Network policy:** where is the app allowed to connect, and must ports be published to the host?
 
-Ví dụ về cấu hình giảm đặc quyền cho **một ứng dụng tương thích**, khi cần áp dụng trong vận hành:
+Example of a reduced-privilege configuration for **a compatible application**, when applied in operations:
 
 ```bash
 docker run --rm \
@@ -346,21 +346,21 @@ docker run --rm \
   alpine:3.20 true
 ```
 
-Ví dụ chạy lệnh `true` để minh họa các tùy chọn; ứng dụng thực tế có thể cần mount ghi tạm, một số capability hoặc quyền khác nên phải kiểm thử theo nhu cầu. `--read-only` liên quan root filesystem, `--cap-drop` giảm capabilities, `no-new-privileges` hạn chế leo thang đặc quyền qua thực thi chương trình, còn `--memory` và `--pids-limit` sử dụng cơ chế quản lý tài nguyên phù hợp trên host. Chúng có trách nhiệm khác nhau, không phải các biến thể của namespace.
+The example runs `true` to illustrate the flags; real applications may require temporary writable mounts, specific capabilities, or other permissions and must be tested accordingly. `--read-only` relates to the root filesystem, `--cap-drop` drops capabilities, `no-new-privileges` restricts privilege escalation via program execution, while `--memory` and `--pids-limit` use appropriate host resource controls. They have distinct responsibilities and are not variants of namespaces.
 
-Đặc biệt thận trọng với `--privileged`, các chế độ chia sẻ host namespace như `--pid=host`, `--network=host`, bind mount nhạy cảm và Docker socket. Các lựa chọn này có thể mở rộng khả năng tương tác với host, nên chỉ dùng khi có lý do kỹ thuật cụ thể. Khi cần ranh giới mạnh giữa những workload không tin cậy lẫn nhau, cần đánh giá thêm lớp VM, sandbox hoặc giải pháp cách ly tương ứng.
+Be especially cautious with `--privileged`, host namespace sharing modes like `--pid=host` and `--network=host`, sensitive bind mounts, and the Docker socket. These options can expand host interaction capabilities, so use them only for specific technical reasons. When strong boundaries are needed between mutually untrusted workloads, evaluate adding a VM layer, sandbox, or appropriate isolation solution.
 
-## 7. Tự kiểm tra kiến thức
+## 7. Knowledge Self-Check
 
-1. Namespace và cgroup khác nhau về mục đích gì? Vì sao chỉ dùng namespace chưa đủ để giới hạn bộ nhớ?
-2. Hai container cùng có tiến trình lắng nghe trên cổng 80. Điều kiện nào giúp chúng không xung đột, và trường hợp nào khiến chúng xung đột?
-3. Vì sao tiến trình có PID 1 trong container nhưng lại có PID khác khi xem trên Linux host?
-4. Bind mount cùng một thư mục vào hai container có mount namespace riêng thì dữ liệu có nhất thiết bị tách biệt không?
-5. Vì sao `--user 10001` không đồng nghĩa bật user namespace? `uid_map` giúp quan sát điều gì?
-6. Nếu hai container có cùng định danh `net:[...]` nhưng khác `pid:[...]`, bạn rút ra điều gì?
-7. Vì sao hostname khác nhau chưa đủ chứng minh hai service có thể tìm thấy nhau bằng DNS?
-8. Cgroup namespace có phải tính năng trực tiếp áp `--memory` không? Cơ chế nào làm việc đó?
-9. Time namespace có làm cho `CLOCK_REALTIME` trở thành đồng hồ lịch riêng của từng container không?
-10. Những rủi ro nào phát sinh khi container dùng `--privileged` hoặc chia sẻ namespace của host?
+1. How do namespaces and cgroups differ in purpose? Why are namespaces alone insufficient to limit memory?
+2. Two containers both have processes listening on port 80. What condition prevents them from conflicting, and in what case do they conflict?
+3. Why does a process have PID 1 inside a container yet a different PID when viewed on the Linux host?
+4. If the same directory is bind-mounted into two containers with separate mount namespaces, is the data necessarily separated?
+5. Why does `--user 10001` not equate to enabling a user namespace? What does `uid_map` help observe?
+6. If two containers share the same `net:[...]` identifier but have different `pid:[...]` identifiers, what can you conclude?
+7. Why are different hostnames not enough to prove two services can discover each other via DNS?
+8. Is the cgroup namespace the feature that directly enforces `--memory`? Which mechanism handles that?
+9. Does the time namespace turn `CLOCK_REALTIME` into an independent calendar clock per container?
+10. What risks arise when a container uses `--privileged` or shares host namespaces?
 
-**Ghi nhớ:** Linux namespaces tổ chức các **phạm vi nhìn thấy tài nguyên** cho tiến trình. Docker kết hợp nhiều namespace với root filesystem, cgroups, phân quyền và cấu hình runtime để tạo môi trường container. Khi thiết kế hoặc gỡ lỗi, phải xác định **loại namespace nào đang riêng, loại nào đang dùng chung**, rồi kiểm tra quyền truy cập và cơ chế mạng/lưu trữ thực tế thay vì giả định mọi container đều cô lập hoàn toàn.
+**Remember:** Linux namespaces organize **resource visibility scopes** for processes. Docker combines multiple namespaces with a root filesystem, cgroups, authorization controls, and runtime configuration to build the container environment. When designing or debugging, determine **which namespace types are isolated and which are shared**, then inspect actual permissions and network/storage mechanisms rather than assuming every container is completely isolated.

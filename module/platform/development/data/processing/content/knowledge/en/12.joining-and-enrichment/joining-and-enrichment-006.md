@@ -1,26 +1,26 @@
-# Chọn thuật toán ghép lồng, ghép băm hoặc ghép trộn
+# Choosing Nested-Loop, Hash, or Sort-Merge Join Algorithms
 
-Trong pipeline xử lý dữ liệu, **join** (ghép dữ liệu) kết hợp các bản ghi từ hai nguồn theo điều kiện xác định. Ví dụ, sự kiện bán hàng chỉ chứa `productId`; để phân tích doanh thu theo danh mục, ta phải ghép sự kiện với bảng sản phẩm chứa `categoryCode`. Cùng một phép ghép về mặt nghiệp vụ có thể được triển khai bằng nhiều thuật toán vật lý khác nhau: **nested-loop join** (ghép lồng), **hash join** (ghép băm) hoặc **sort-merge join** (ghép trộn). Chọn sai thuật toán có thể khiến một phép join vốn đơn giản trở thành nút nghẽn CPU, bộ nhớ, đĩa hoặc mạng.
+In a data processing pipeline, a **join** combines records from two sources under defined conditions. For example, sales events only carry `productId`; to analyze revenue by category, we must join events with a product table carrying `categoryCode`. The same business join can be implemented using different physical algorithms: **nested-loop join**, **hash join**, or **sort-merge join**. Choosing the wrong algorithm can turn a simple join into a CPU, memory, disk, or network bottleneck.
 
-Bài học thuộc chương **Ghép và làm giàu** của module **DATA_PROCESSING**. Kiến thức sẽ được đặt trong toàn bộ pipeline: đọc, chuẩn hóa và lọc dữ liệu; biến đổi và đối chiếu khóa; join; gom nhóm và tổng hợp bằng Java Collections/Stream API; đồng thời xem xét batch, streaming, xử lý phân tán, trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+This lesson belongs to the **Joining and Enrichment** chapter of the **DATA_PROCESSING** module. Concepts are placed in the context of the full pipeline: reading, normalizing, and filtering data; transforming and matching keys; joining; grouping and aggregating with Java Collections/Stream API; while examining batch, streaming, distributed processing, state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Xác định **ngữ nghĩa join** (inner, left outer, một-một, một-nhiều, nhiều-nhiều) trước khi chọn thuật toán thực thi.
-2. Diễn giải cách hoạt động của nested-loop, hash và sort-merge join, bao gồm yêu cầu về khóa, thứ tự và bộ nhớ.
-3. So sánh chi phí tính toán theo kích thước hai phía và **số dòng kết quả thực tế**.
-4. Dùng Java Collections và Stream API triển khai ba cách ghép trên cùng dữ liệu, rồi kiểm chứng kết quả tương đương.
-5. Lựa chọn chiến lược phù hợp với bảng tham chiếu nhỏ, bảng lớn, dữ liệu đã sắp xếp, điều kiện bất đẳng thức và phân bố khóa lệch.
-6. Nhận diện sự khác nhau giữa join batch, join trong streaming và join phân tán, nhất là quản lý state, watermark, skew và lỗi.
-7. Đối soát số bản ghi, tính đúng đắn của khóa, kết quả join và các phép tổng hợp phía sau.
+1. Define **join semantics** (inner, left outer, one-to-one, one-to-many, many-to-many) before selecting an execution algorithm.
+2. Explain how nested-loop, hash, and sort-merge joins work, including requirements for keys, ordering, and memory.
+3. Compare computational cost in terms of both input sizes and **actual output row count**.
+4. Use Java Collections and the Stream API to implement all three join approaches on the same dataset and verify equivalent outputs.
+5. Choose strategies suited for small reference tables, large tables, pre-sorted data, inequality predicates, and skewed key distributions.
+6. Recognize differences among batch, streaming, and distributed joins, particularly regarding state management, watermarks, skew, and failures.
+7. Reconcile record counts, key correctness, join outputs, and downstream aggregations.
 
-## 2. Hiểu yêu cầu join trước khi tối ưu
+## 2. Understand Join Requirements Before Optimizing
 
-Giả sử có hai tập đầu vào:
+Suppose we have two input sets:
 
-**Sự kiện bán hàng (phía trái):**
+**Sales events (left side):**
 
 | `eventId` | `productId` | `quantity` |
 |---|---|---:|
@@ -29,7 +29,7 @@ Giả sử có hai tập đầu vào:
 | E-03 | P-2 | 1 |
 | E-04 | P-X | 1 |
 
-**Dữ liệu danh mục sản phẩm (phía phải):**
+**Product catalog data (right side):**
 
 | `productId` | `categoryCode` |
 |---|---|
@@ -37,7 +37,7 @@ Giả sử có hai tập đầu vào:
 | P-1 | ACCESSORY |
 | P-2 | LAPTOP |
 
-Nếu thực hiện `INNER JOIN` theo `productId`, kết quả gồm:
+Performing an `INNER JOIN` on `productId` yields:
 
 | `eventId` | `productId` | `categoryCode` |
 |---|---|---|
@@ -47,43 +47,43 @@ Nếu thực hiện `INNER JOIN` theo `productId`, kết quả gồm:
 | E-02 | P-1 | ACCESSORY |
 | E-03 | P-2 | LAPTOP |
 
-**Có năm dòng**, dù phía trái có bốn dòng: mỗi bản ghi P-1 ghép được **hai** dòng phía phải. E-04 không có mã P-X ở bảng sản phẩm nên không xuất hiện trong `INNER JOIN`. Với `LEFT JOIN`, E-04 vẫn còn một dòng, nhưng các trường từ phía phải không có giá trị (thường là `NULL` trong SQL).
+**There are five rows**, even though the left side has four: each P-1 record matches **two** right-side rows. E-04 has no P-X in the product table so it does not appear in `INNER JOIN`. With `LEFT JOIN`, E-04 remains as one row, with absent right-side fields (typically `NULL` in SQL).
 
-> Đừng xem bảng tham chiếu chứa hai dòng P-1 là chuyện nhỏ. Nếu nghiệp vụ đòi **một sản phẩm có đúng một danh mục**, đây là lỗi chất lượng dữ liệu cần xử lý trước join. Cả ba thuật toán đều có thể tạo cùng kết quả **sai nghiệp vụ** nếu dữ liệu mapping trùng.
+> Do not treat a reference table containing two P-1 rows lightly. If business rules require **each product to have exactly one category**, this is a data quality issue to fix before joining. All three algorithms will produce the same **business-incorrect** result if mapping data is duplicated.
 
-### 2.1. Tính số dòng kết quả
+### 2.1. Calculating Result Row Count
 
-Với equi-join (ghép theo điều kiện bằng khóa), gọi `L_k` là số dòng phía trái có khóa `k`, `R_k` là số dòng phía phải có khóa `k`. Với các khóa hợp lệ:
-
-```text
-Số dòng INNER JOIN = tổng trên mọi khóa k của (L_k × R_k)
-```
-
-Trong ví dụ, `L_P-1 = 2`, `R_P-1 = 2`; `L_P-2 = 1`, `R_P-2 = 1`; `L_P-X = 1`, `R_P-X = 0`:
+For an equi-join (joining on key equality), let `L_k` be the number of left rows with key `k`, and `R_k` be the number of right rows with key `k`. Over valid keys:
 
 ```text
-2 × 2 + 1 × 1 + 1 × 0 = 5 dòng
+INNER JOIN row count = sum over all keys k of (L_k × R_k)
 ```
 
-Nếu một khóa xuất hiện 100.000 lần ở cả hai phía, chỉ riêng khóa đó có thể sinh **10.000.000.000 cặp khớp**. Không thuật toán join chính xác nào có thể xuất toàn bộ kết quả ấy với ít công việc hơn kích thước đầu ra. Đây là **độ nở kết quả** (join fanout), cần kiểm tra trước khi vội thay thuật toán.
+In the example, `L_P-1 = 2`, `R_P-1 = 2`; `L_P-2 = 1`, `R_P-2 = 1`; `L_P-X = 1`, `R_P-X = 0`:
 
-### 2.2. Những dạng join và điều kiện
+```text
+2 × 2 + 1 × 1 + 1 × 0 = 5 rows
+```
 
-| Dạng | Ngữ nghĩa | Ảnh hưởng đến lựa chọn thuật toán |
+If a key appears 100,000 times on both sides, that key alone can emit **10,000,000,000 matching pairs**. No exact join algorithm can emit that full result with less work than the output size. This is **join fanout**, which must be checked before rushing to swap algorithms.
+
+### 2.2. Join Forms and Conditions
+
+| Form | Semantics | Impact on algorithm choice |
 |---|---|---|
-| Inner join | Chỉ giữ các cặp thỏa điều kiện | Cả ba thuật toán có thể áp dụng cho equi-join |
-| Left outer join | Giữ mọi dòng trái; phía phải thiếu thì trả giá trị trống | Phải theo dõi bản ghi trái không có match |
-| Semi join | Giữ dòng trái nếu tồn tại ít nhất một match; không nhân bội theo số dòng phải | Có thể dùng lookup membership hoặc existence check |
-| Anti join | Giữ dòng trái không có match | Có thể dùng hash set hoặc kiểm tra tồn tại |
-| Equi-join | Điều kiện bằng khóa, ví dụ `a.productId = b.productId` | Phù hợp hash join và sort-merge join |
-| Range / non-equi join | Ví dụ `a.amount BETWEEN b.min AND b.max` | Nested loop linh hoạt; merge/range join có thuật toán riêng và phụ thuộc điều kiện |
-| Temporal/as-of join | Khớp bản ghi tham chiếu có hiệu lực tại thời điểm sự kiện | Cần khóa **và** khoảng hiệu lực, không phải lookup mã hiện tại đơn giản |
+| Inner join | Keep only pairs satisfying the condition | All three algorithms apply to equi-joins |
+| Left outer join | Keep all left rows; missing right yields empty values | Must track unmatched left records |
+| Semi join | Keep left row if at least one match exists; no multiplication by right count | Can use membership lookup or existence check |
+| Anti join | Keep left rows with no match | Can use a hash set or existence check |
+| Equi-join | Key equality condition, e.g., `a.productId = b.productId` | Well suited for hash join and sort-merge join |
+| Range / non-equi join | e.g., `a.amount BETWEEN b.min AND b.max` | Nested loop is flexible; merge/range joins need specialized algorithms depending on predicate |
+| Temporal/as-of join | Match reference record effective at event time | Requires key **and** effective interval, not just a current-ID lookup |
 
-**Ngữ nghĩa** phải được giữ khi thay thuật toán. Chuyển từ `INNER JOIN` sang `LEFT JOIN` hoặc từ nhiều-nhiều sang lookup một-một không phải một tối ưu thuần túy: đó là thay đổi kết quả.
+**Semantics** must be preserved when switching algorithms. Changing `INNER JOIN` to `LEFT JOIN` or changing many-to-many to a one-to-one lookup is not pure optimization—it alters the result.
 
-## 3. Thuật toán 1: Nested-loop join (ghép lồng)
+## 3. Algorithm 1: Nested-Loop Join
 
-Nested-loop join xét lần lượt mỗi bản ghi trái, rồi kiểm tra bản ghi phải để tìm match:
+Nested-loop join inspects each left record in turn and checks right records for matches:
 
 ```text
 for each leftRow in LEFT:
@@ -92,109 +92,109 @@ for each leftRow in LEFT:
             emit(leftRow, rightRow)
 ```
 
-Nếu trái có `N` dòng, phải có `M` dòng, số kết quả là `K`, dạng lồng vòng lặp thuần thường cần `O(N × M + K)` công việc và chỉ `O(1)` bộ nhớ phụ cho thao tác ghép, **không tính** bộ nhớ đầu vào hoặc kết quả. Đổi thứ tự hai phía không làm thay đổi tích `N × M` nếu phải quét toàn bộ hai phía.
+If left has `N` rows, right has `M` rows, and output has `K` rows, a naive nested loop typically takes `O(N × M + K)` work and only `O(1)` auxiliary memory for the join step, **excluding** input or output storage. Swapping the two sides does not change `N × M` if both sides are scanned in full.
 
-### Khi nào nên dùng?
+### When to Use It?
 
-- Cả hai phía **rất nhỏ**, ví dụ danh sách vài chục dòng, nên chi phí tạo hash table hoặc sort có thể không đáng kể.
-- Điều kiện ghép **không chỉ là bằng khóa**, ví dụ quan hệ khoảng thời gian phức tạp hoặc predicate không có chiến lược index/hash phù hợp.
-- Phía phải có **index** hỗ trợ truy vấn theo khóa: **indexed nested-loop join** dùng lookup index thay vì quét toàn bộ M dòng; chi phí phụ thuộc số lần lookup, selectivity, cache và cấu trúc index, không còn mặc định là `O(N × M)`.
-- Một phía có rất ít dòng sau khi lọc sớm, phía kia có cơ chế tìm kiếm hiệu quả.
+- Both sides are **very small** (e.g., lists of a few dozen rows), making hash-table or sort overhead negligible.
+- The join condition **is not pure key equality**, such as complex time-interval relationships or predicates lacking an index/hash strategy.
+- The right side has an **index** supporting key queries: an **indexed nested-loop join** performs index lookups instead of scanning all M rows; cost then depends on lookup count, selectivity, caching, and index structure rather than defaulting to `O(N × M)`.
+- One side has very few rows after early filtering and the other supports efficient searching.
 
-### Hạn chế
+### Limitations
 
-Nếu `N = 1.000.000` và `M = 100.000`, quét lồng thuần phải kiểm tra tới khoảng **100 tỷ cặp**, trước khi tính chi phí tạo đầu ra. Với dữ liệu lớn, đây thường là lựa chọn không phù hợp nếu tồn tại equi-join có thể băm hoặc trộn.
+If `N = 1,000,000` and `M = 100,000`, a naive nested scan checks roughly **100 billion pairs** before even accounting for output emission. At scale, this is rarely viable when an equi-join can use hashing or sorting.
 
-Nested loop cũng không tự giải quyết tải do một khóa nóng: dù không cần hash table, việc sinh hàng triệu cặp khớp vẫn tốn thời gian.
+Nested loops also do not mitigate hot-key load: even without a hash table, emitting millions of matching pairs still takes time.
 
-## 4. Thuật toán 2: Hash join (ghép băm)
+## 4. Algorithm 2: Hash Join
 
-Hash join thường gồm hai pha:
+A hash join typically has two phases:
 
-1. **Build:** đọc một phía (thường là phía nhỏ hơn) và xây dựng `HashMap<JoinKey, List<Row>>`.
-2. **Probe:** duyệt phía còn lại, lấy danh sách bản ghi theo khóa, rồi phát tất cả cặp khớp.
+1. **Build:** read one side (usually the smaller one) and construct `HashMap<JoinKey, List<Row>>`.
+2. **Probe:** scan the other side, fetch the list of rows by key, and emit all matching pairs.
 
 ```text
 RIGHT:
   P-1 -> [PHONE, ACCESSORY]
   P-2 -> [LAPTOP]
 
-LEFT E-01 / P-1 --> lookup P-1 --> 2 cặp
-LEFT E-03 / P-2 --> lookup P-2 --> 1 cặp
-LEFT E-04 / P-X --> lookup P-X --> 0 cặp
+LEFT E-01 / P-1 --> lookup P-1 --> 2 pairs
+LEFT E-03 / P-2 --> lookup P-2 --> 1 pair
+LEFT E-04 / P-X --> lookup P-X --> 0 pairs
 ```
 
-Với hàm băm phân bố hợp lý, khóa có quy tắc `equals/hashCode` nhất quán, thời gian kỳ vọng là `O(N + M + K)` cho equi-join, và bộ nhớ build khoảng `O(M)` nếu build phía phải. Các hằng số, va chạm băm, kích thước bản ghi, GC và chi phí phát `K` dòng vẫn rất quan trọng.
+With a well-distributed hash function and consistent `equals/hashCode` rules on keys, expected time complexity is `O(N + M + K)` for equi-joins, with build memory around `O(M)` if building on the right side. Constant factors, hash collisions, record sizes, GC, and the cost of emitting `K` rows still matter greatly.
 
-**Không được lưu `Map<Key, Row>` với `put()` ghi đè** khi phía phải có thể có nhiều dòng cùng khóa. Cách đó âm thầm làm mất kết quả của join nhiều-nhiều. Cần `Map<Key, List<Row>>` hoặc một cấu trúc multimap thích hợp.
+**Do not store `Map<Key, Row>` with overwriting `put()`** when the right side can have multiple rows per key. That silently drops matches in many-to-many joins. Use `Map<Key, List<Row>>` or an appropriate multimap structure.
 
-### Khi nào nên dùng?
+### When to Use It?
 
-- Điều kiện join là **bằng khóa** và đầu vào chưa có thứ tự sắp phù hợp.
-- Có thể đưa phía build vào bộ nhớ, hoặc engine hỗ trợ **partitioned/grace hash join** và spill khi dữ liệu vượt RAM.
-- Một bảng tra cứu nhỏ có thể được **broadcast** tới nhiều worker để mỗi worker join cục bộ với phần sự kiện của mình.
-- Cần nhiều phép lookup theo khóa, chi phí tạo index hash được bù bởi số lần probe.
+- The join condition is **key equality** and inputs are not suitably pre-sorted.
+- The build side fits in memory, or the engine supports **partitioned/grace hash join** with disk spilling when data exceeds RAM.
+- A small lookup table can be **broadcast** to multiple workers so each joins locally against its partition of events.
+- Many key lookups are needed, amortizing hash-index construction across probes.
 
-### Hạn chế
+### Limitations
 
-- Phải cấp bộ nhớ cho bảng băm; khi build quá lớn có thể spill, thrash hoặc out-of-memory nếu không giới hạn.
-- Hash join không tạo **thứ tự kết quả** theo khóa; nếu nghiệp vụ cần sắp xếp, phải có bước `sort` riêng.
-- Hash key có nhiều bản ghi trùng có thể tạo bucket lớn, đặc biệt với **hot key**. Việc chọn một hàm băm tốt không tự chia nhỏ một khóa được xử lý theo cùng key.
-- Hash chỉ giúp tìm **ứng viên**; kết quả phải tuân thủ đầy đủ điều kiện so khớp, nhất là với khóa tổng hợp, null hoặc predicate bổ sung.
+- Memory must be allocated for the hash table; an oversized build side can spill, thrash, or throw out-of-memory errors if unbounded.
+- Hash joins do not produce **key-ordered output**; if business requirements need sorting, a separate `sort` step is needed.
+- Keys with many duplicate records create large buckets, especially **hot keys**. Choosing a good hash function does not split a single key processed under the same key hash.
+- Hashing only narrows down **candidates**; output must still satisfy the complete match predicate, especially for composite keys, nulls, or extra filters.
 
-## 5. Thuật toán 3: Sort-merge join (ghép trộn)
+## 5. Algorithm 3: Sort-Merge Join
 
-Sort-merge join trước hết bảo đảm hai đầu vào được sắp theo **cùng khóa join và cùng quan hệ so sánh**. Sau đó dùng hai con trỏ duyệt lần lượt:
+Sort-merge join first ensures both inputs are sorted by the **same join key and same comparator**. It then advances two pointers in tandem:
 
 ```text
-LEFT  đã sắp: [P-1/E-01, P-1/E-02, P-2/E-03, P-X/E-04]
-RIGHT đã sắp: [P-1/PHONE, P-1/ACCESSORY, P-2/LAPTOP]
+Sorted LEFT:  [P-1/E-01, P-1/E-02, P-2/E-03, P-X/E-04]
+Sorted RIGHT: [P-1/PHONE, P-1/ACCESSORY, P-2/LAPTOP]
 
-i ở LEFT, j ở RIGHT
-- Nếu leftKey < rightKey: tăng i
-- Nếu leftKey > rightKey: tăng j
-- Nếu bằng nhau: tìm cả hai nhóm có cùng khóa,
-  phát tích Descartes của hai nhóm, rồi tiến qua hai nhóm
+i on LEFT, j on RIGHT
+- If leftKey < rightKey: advance i
+- If leftKey > rightKey: advance j
+- If equal: identify the full same-key group on both sides,
+  emit the Cartesian product of the two groups, then advance past both groups
 ```
 
-Nếu **chưa có thứ tự**, chi phí sắp xếp trong bộ nhớ thường vào khoảng `O(N log N + M log M)`, tiếp theo là merge khoảng `O(N + M + K)`. Nếu **hai phía đã có thứ tự phù hợp**, pha merge có thể chạy tuyến tính theo số dòng đầu vào cộng số kết quả: `O(N + M + K)`.
+If **unsorted**, in-memory sorting typically costs `O(N log N + M log M)`, followed by merging in `O(N + M + K)`. If **both sides are already suitably sorted**, the merge phase runs linearly in input size plus output size: `O(N + M + K)`.
 
-Khi dữ liệu vượt RAM, engine có thể dùng **external sort**: tạo các run đã sắp trên đĩa rồi merge; nên chi phí I/O và spill phải được tính, không chỉ nhìn độ phức tạp CPU.
+When data exceeds RAM, engines can use **external sort**, writing sorted runs to disk and merging them; disk I/O and spill costs must be factored in rather than looking solely at CPU complexity.
 
-### Cần xử lý khóa trùng đúng cách
+### Duplicate Keys Must Be Handled Properly
 
-Nếu trái có 2 dòng P-1 và phải có 2 dòng P-1, merge phải phát **4 cặp** cho P-1. Cách triển khai chỉ so một cặp rồi tăng cả hai con trỏ sẽ **làm thiếu kết quả**. Một merge join đúng phải giữ hoặc duyệt lại cả nhóm bản ghi cùng khóa ở ít nhất một phía, tùy chiến lược engine.
+If left has 2 rows for P-1 and right has 2 rows for P-1, the merge must emit **4 pairs** for P-1. A naive implementation that matches one pair and advances both pointers will **drop results**. A correct merge join must buffer or rewind the duplicate-key group on at least one side, depending on engine strategy.
 
-### Khi nào nên dùng?
+### When to Use It?
 
-- Hai nguồn **đã được sắp theo khóa join**, ví dụ do bước sort/range partition trước đó hoặc nguồn lưu trữ đáp ứng hợp đồng thứ tự.
-- Join dữ liệu lớn mà sort/external merge phù hợp hơn việc giữ toàn bộ build-side trong RAM.
-- Kế hoạch xử lý sau join cũng có thể tận dụng thứ tự theo khóa, **nếu** framework bảo toàn thứ tự đó và kế hoạch thực thi thực sự phù hợp.
-- Engine có hỗ trợ merge join cho một số điều kiện phạm vi; điều này phụ thuộc hệ thống, không nên mặc định mọi non-equi join đều là merge join.
+- Both sources are **already sorted by the join key**, e.g., from an earlier sort/range-partition step or storage order guarantees.
+- Joining large datasets where sort/external merge is preferable to holding the entire build side in RAM.
+- Downstream operations can exploit key ordering, **provided** the framework preserves that order and the execution plan actually uses it.
+- The engine supports merge join for certain range predicates; this is engine-specific, so never assume all non-equi joins run as merge joins.
 
-**Quan trọng:** hai tập “mỗi tập được sắp cục bộ theo partition” chưa đồng nghĩa với **thứ tự toàn cục tương thích** để thực hiện một phép merge join đơn lẻ. Với hệ phân tán cần thêm chiến lược phân vùng theo khóa và phạm vi, shuffle hoặc merge riêng trong từng partition đúng cặp.
+**Important:** two datasets "each sorted locally per partition" does not automatically mean **globally compatible ordering** for a single merge join. Distributed systems require matching key/range partitioning, shuffling, or per-partition merges across aligned pairs.
 
-## 6. Bảng so sánh ba thuật toán
+## 6. Comparison Table of the Three Algorithms
 
-Ký hiệu `N` là số dòng trái, `M` là số dòng phải và `K` là số dòng kết quả. Bảng sau mô tả **triển khai cơ bản**, không thay cho cost model của engine:
+Let `N` be left rows, `M` be right rows, and `K` be result rows. The table describes **basic implementations**, not a substitute for an engine's cost model:
 
-| Tiêu chí | Nested-loop | Hash join | Sort-merge |
+| Criterion | Nested-loop | Hash join | Sort-merge |
 |---|---|---|---|
-| Ý tưởng | Thử cặp bản ghi | Tạo bảng băm và probe | Sắp theo khóa rồi duyệt đồng bộ |
-| Điều kiện phù hợp | Mọi predicate kiểm tra được; tốt khi dữ liệu nhỏ hoặc có index | Chủ yếu equi-join | Thường equi-join; biến thể range tùy engine |
-| Thời gian tham khảo | `O(N×M + K)` khi quét thuần | Kỳ vọng `O(N+M+K)` | Sort `O(NlogN+MlogM)`, merge `O(N+M+K)` |
-| Bộ nhớ phụ | Nhỏ nếu quét trực tiếp | Build-side; có thể lớn | Phụ thuộc sort/spill và kích thước nhóm trùng khóa |
-| Cần input sorted? | Không | Không | Có, hoặc phải sort trước |
-| Dữ liệu phía phải trùng khóa | Phát mọi cặp nếu vòng lặp đúng | Phải lưu nhiều bản ghi mỗi khóa | Phải xử lý cả nhóm khóa trùng |
-| Thứ tự đầu ra | Không nên dựa vào nếu không có hợp đồng | Không bảo đảm thứ tự nghiệp vụ | Có thể theo khóa trong một kế hoạch merge cụ thể, nhưng vẫn cần `ORDER BY` ở đầu ra khi yêu cầu |
-| Rủi ro lớn | `N×M` quá lớn | RAM và bucket khóa nóng | Sort/spill, nhóm khóa lớn |
-| Tình huống điển hình | Bảng bé, điều kiện đặc biệt, indexed lookup | Equi-join với bảng build vừa bộ nhớ | Nguồn lớn có thứ tự hoặc sort hợp lý |
+| Idea | Test record pairs | Build hash table and probe | Sort by key and scan synchronously |
+| Suitable predicates | Any testable predicate; good for small data or indexed lookups | Primarily equi-joins | Typically equi-joins; range variants are engine-dependent |
+| Reference time | `O(N×M + K)` for naive scan | Expected `O(N+M+K)` | Sort `O(NlogN+MlogM)`, merge `O(N+M+K)` |
+| Auxiliary memory | Small when streaming directly | Build side; can be large | Depends on sort/spill and duplicate-key group sizes |
+| Needs sorted input? | No | No | Yes, or must sort first |
+| Duplicate right keys | Emits all pairs if loops are correct | Must store multiple records per key | Must process entire duplicate-key group |
+| Output ordering | Do not rely on it without a contract | No business ordering guaranteed | Can follow key order in a specific merge plan, though `ORDER BY` is still needed when required |
+| Major risk | `N×M` too large | RAM and hot-key buckets | Sort/spill, large key groups |
+| Typical scenario | Small tables, special predicates, indexed lookup | Equi-join with build side fitting in memory | Large pre-sorted sources or cost-effective sorting |
 
-**Không có thuật toán luôn tốt nhất.** Cost model phải tính cả **số dòng sau lọc**, **số khóa phân biệt**, **tỷ trọng khóa nóng**, **kích thước mỗi dòng**, **selectivity**, **K**, thứ tự hiện có, tài nguyên RAM/đĩa/mạng và kiểu join.
+**No single algorithm is always best.** Cost models must weigh **post-filter row counts**, **distinct key counts**, **hot-key skew**, **row byte size**, **selectivity**, **K**, existing ordering, RAM/disk/network resources, and join type.
 
-## 7. Java 17: ba cách join cho cùng một bộ dữ liệu
+## 7. Java 17: Three Join Approaches on the Same Dataset
 
-Ví dụ sau minh họa **inner equi-join nhiều-nhiều** trên dữ liệu trong mục 2. Ba phương thức trả về danh sách cặp khớp; vì thứ tự duyệt có thể khác nhau, mã kiểm chứng so sánh **đa tập kết quả** (mỗi cặp và số lần xuất hiện), không đòi thứ tự dòng giống nhau.
+The following example demonstrates a **many-to-many inner equi-join** on the dataset from Section 2. All three methods return a list of matched pairs; since traversal orders can differ, the verification code compares the **result multiset** (each pair and its occurrence count), without requiring identical row ordering.
 
 ```java
 import java.util.ArrayList;
@@ -210,7 +210,7 @@ public class JoinAlgorithmsDemo {
     record Product(String productId, String categoryCode) {}
     record Match(Sale sale, Product product) {}
 
-    // INNER JOIN với predicate bằng khóa, bỏ khóa null giống SQL '='.
+    // INNER JOIN with key-equality predicate, skipping null keys like SQL '='.
     static List<Match> nestedLoop(
             List<Sale> left, List<Product> right) {
         List<Match> out = new ArrayList<>();
@@ -271,7 +271,7 @@ public class JoinAlgorithmsDemo {
             } else if (cmp > 0) {
                 j++;
             } else {
-                // Xác định trọn nhóm trùng khóa ở mỗi phía.
+                // Identify the full duplicate-key group on each side.
                 int endI = i;
                 while (endI < sortedLeft.size()
                         && sortedLeft.get(endI).productId()
@@ -285,7 +285,7 @@ public class JoinAlgorithmsDemo {
                     endJ++;
                 }
 
-                // Equi-join nhiều-nhiều: phát mọi cặp trong hai nhóm.
+                // Many-to-many equi-join: emit all pairs across both groups.
                 for (int a = i; a < endI; a++) {
                     for (int b = j; b < endJ; b++) {
                         out.add(new Match(
@@ -323,7 +323,7 @@ public class JoinAlgorithmsDemo {
 
         if (!asMultiset(loop).equals(asMultiset(hash))
                 || !asMultiset(hash).equals(asMultiset(merge))) {
-            throw new AssertionError("Ba thuật toán cho kết quả khác nhau");
+            throw new AssertionError("Three algorithms produced different results");
         }
 
         System.out.println("left=" + sales.size());   // 4
@@ -334,7 +334,7 @@ public class JoinAlgorithmsDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 left=4
@@ -343,17 +343,17 @@ matches=5
 sameMultiset=true
 ```
 
-Ví dụ đơn giản hóa một số vấn đề để tập trung vào thuật toán:
+The example simplifies several concerns to focus on the algorithms:
 
-- Dữ liệu đã nằm trong `List`; các phương thức còn tạo `List<Match>`, nên bộ nhớ chứa **toàn bộ K cặp kết quả**. Trong pipeline lớn, nên đẩy cặp khớp sang consumer/sink theo batch hoặc một API iterator thay vì luôn tạo danh sách khổng lồ.
-- `sortMerge` tạo bản sao đã sort của hai danh sách, nên dùng bộ nhớ thêm `O(N + M)` trong ví dụ. Một merge join trên nguồn đã sắp hoặc external sort có chi phí bộ nhớ/I/O khác.
-- `hashJoin` dùng phía phải làm build-side vì ví dụ giả định phía phải nhỏ; thực tế chọn build-side dựa trên **số byte và số dòng sau lọc**, kiểu outer join và các ràng buộc của engine.
-- Khóa `null` không khớp khóa `null`, nhằm mô phỏng equi-join bằng dấu `=` trong SQL. Các engine và API khác có thể cung cấp phép so sánh null-safe với ngữ nghĩa khác.
-- `Match` là `record`; dùng `groupingBy(identity(), counting())` để so sánh **cả cặp dòng và số lần lặp**, không chỉ so số lượng kết quả.
+- Data is already in `List`s, and methods allocate `List<Match>`, holding **all K result pairs** in memory. In large pipelines, stream matched pairs to a consumer/sink in batches or via an iterator API instead of materializing huge lists.
+- `sortMerge` creates sorted copies of both lists, using `O(N + M)` extra memory in the example. A merge join over pre-sorted sources or external sort has different memory/I/O profiles.
+- `hashJoin` uses the right side as the build side because the example assumes the right side is smaller; in practice, choose the build side based on **post-filter byte size and row count**, outer join type, and engine constraints.
+- `null` keys do not match `null` keys, simulating SQL `=` equi-join behavior. Other engines or APIs may offer null-safe comparisons with different semantics.
+- `Match` is a `record`; `groupingBy(identity(), counting())` compares **both record pairs and their multiplicity**, not merely total counts.
 
-### 7.1. Vì sao không dùng `Map<String, Product>`?
+### 7.1. Why Not Use `Map<String, Product>`?
 
-Giả sử code:
+Suppose we wrote:
 
 ```java
 Map<String, Product> index = new HashMap<>();
@@ -362,11 +362,11 @@ for (Product product : products) {
 }
 ```
 
-Khi gặp P-1 lần thứ hai, `put` sẽ ghi đè bản P-1 trước. Kết quả là hai event P-1 chỉ ghép một dòng sản phẩm mỗi event, trái với ngữ nghĩa **nhiều-nhiều** của dữ liệu. Nếu nghiệp vụ cam kết bảng sản phẩm có **một** dòng cho mỗi `productId`, phải **kiểm tra tính duy nhất** rồi mới dùng `Map<String, Product>`. Không được “sửa” dữ liệu trùng bằng cách vô tình làm mất match.
+Upon seeing the second P-1, `put` overwrites the first P-1. Both P-1 events then join with only one product row each, violating the **many-to-many** semantics of the data. If the business promises the product table has **one** row per `productId`, **verify uniqueness** before using `Map<String, Product>`. Never "fix" duplicate data by accidentally dropping matches.
 
-### 7.2. Stream API hỗ trợ lập index
+### 7.2. Stream API Support for Indexing
 
-Cách viết hash index gọn hơn bằng Stream API:
+A cleaner way to build the hash index with the Stream API:
 
 ```java
 Map<String, List<Product>> index = products.stream()
@@ -374,53 +374,53 @@ Map<String, List<Product>> index = products.stream()
         .collect(Collectors.groupingBy(Product::productId));
 ```
 
-`Collectors.groupingBy` tạo nhóm từ bộ khóa, rất phù hợp xây dựng index tra cứu khi phía build nhỏ. Nhưng nếu chỉ cần `EXISTS`/semi-join, có thể tạo `Set<String>` thay vì lưu toàn bộ danh sách; nếu chỉ cần một dòng duy nhất theo khóa, phải kiểm tra ràng buộc unique hoặc dùng chính sách chọn rõ ràng.
+`Collectors.groupingBy` builds groups by key, ideal for constructing a lookup index when the build side is small. However, if you only need `EXISTS`/semi-join, build a `Set<String>` instead of storing full lists; if you need a single unique row per key, enforce uniqueness or apply an explicit selection policy.
 
-`parallelStream()` không tự tạo một distributed join hoặc làm một `HashMap` mutable bất kỳ an toàn khi được cập nhật từ nhiều thread. Muốn tối ưu song song phải xét đặc tính collector, trạng thái chia sẻ, chi phí đồng bộ, khả năng phân vùng và số dòng đầu ra.
+`parallelStream()` does not automatically create a distributed join or make an arbitrary mutable `HashMap` thread-safe when updated concurrently. Parallel optimization requires examining collector characteristics, shared state, synchronization overhead, partitioning, and output row counts.
 
-## 8. Quy trình lựa chọn thuật toán
+## 8. Algorithm Selection Workflow
 
 ```mermaid
 flowchart TD
-    A[Hiểu ngữ nghĩa và điều kiện join] --> B{Chủ yếu equi-join?}
-    B -->|Không| C[Đánh giá nested-loop có index hoặc thuật toán range chuyên dụng]
-    B -->|Có| D{Một phía nhỏ sau lọc và vừa RAM?}
-    D -->|Có| E[Đánh giá build/hash hoặc broadcast hash join]
-    D -->|Không| F{Hai phía đã sorted cùng khóa?}
-    F -->|Có| G[Đánh giá sort-merge join]
-    F -->|Không| H[So cost của repartition hash, spill và external sort + merge]
-    C --> I[Ước lượng fanout, skew, network và tính đúng]
+    A[Understand join semantics and conditions] --> B{Primarily equi-join?}
+    B -->|No| C[Evaluate indexed nested-loop or specialized range algorithm]
+    B -->|Yes| D{Is one side small after filtering and fits in RAM?}
+    D -->|Yes| E[Evaluate build/hash or broadcast hash join]
+    D -->|No| F{Are both sides already sorted by same key?}
+    F -->|Yes| G[Evaluate sort-merge join]
+    F -->|No| H[Compare costs of repartition hash, spill, and external sort + merge]
+    C --> I[Estimate fanout, skew, network, and correctness]
     E --> I
     G --> I
     H --> I
-    I --> J[Đo thử, đọc execution plan, kiểm chứng kết quả]
+    I --> J[Benchmark, inspect execution plan, verify results]
 ```
 
-Các bước nên làm theo thứ tự:
+Follow these steps in order:
 
-1. **Xác định kết quả nghiệp vụ:** điều kiện join, kiểu inner/outer/semi/anti, khóa có duy nhất không và hành vi với `null`.
-2. **Chuẩn hóa khóa trước join:** thống nhất kiểu dữ liệu, mã danh mục, định dạng thời gian, nguồn/tenant; không dùng các biến đổi làm mất ý nghĩa như bỏ số 0 đầu chuỗi khi mã `"01"` khác `"1"`.
-3. **Lọc sớm khi hợp lệ:** tính `N` và `M` sau các bước lọc được phép đẩy xuống; 100 triệu dòng thô có thể còn vài nghìn dòng sau lọc.
-4. **Đo kích thước và phân bố:** số dòng, byte, cardinality khóa, top khóa nóng, tỷ lệ thiếu khóa, mức trùng khóa hai phía và ước lượng `K`.
-5. **Xem hạ tầng thực thi:** dữ liệu đã có thứ tự/index chưa, giới hạn RAM/spill, số worker, chi phí network và khả năng broadcast.
-6. **Thử nghiệm trên tập đại diện**, xem execution plan của engine, đo thời gian/byte shuffle/state/GC và đối chiếu kết quả.
+1. **Define business output:** join conditions, inner/outer/semi/anti type, key uniqueness, and `null` behavior.
+2. **Normalize keys before joining:** unify data types, catalog codes, time formats, and source/tenant scopes; avoid lossy transforms like stripping leading zeros when `"01"` differs from `"1"`.
+3. **Filter early when valid:** compute `N` and `M` after pushdown-eligible filters; 100 million raw rows might drop to a few thousand after filtering.
+4. **Measure sizes and distributions:** row counts, bytes, key cardinality, top hot keys, missing-key rates, duplicate rates on both sides, and estimated `K`.
+5. **Inspect execution infrastructure:** existing sort orders/indexes, RAM/spill limits, worker count, network cost, and broadcast feasibility.
+6. **Test on representative data**, inspect the engine's execution plan, measure time/shuffled bytes/state/GC, and reconcile results.
 
-**Ví dụ định hướng:**
+**Illustrative guidelines:**
 
-| Tình huống | Thuật toán/chiến lược nên xem xét | Lý do |
+| Scenario | Algorithm/strategy to consider | Rationale |
 |---|---|---|
-| 100 dòng trái, 10 dòng phải; predicate đặc biệt | Nested-loop | Chi phí quét có thể rất thấp và code đơn giản |
-| 1 triệu sự kiện và 10 nghìn sản phẩm, mapping nhỏ đủ RAM | Hash join, có thể broadcast | Build một lần và probe nhiều lần |
-| Hai tập rất lớn đã có thứ tự theo khóa | Sort-merge | Duyệt đồng bộ, tránh build hash table quá lớn |
-| Bảng lớn nhưng có index hiệu quả; phía outer rất nhỏ | Indexed nested-loop | Mỗi lần lookup có thể rẻ hơn quét/sort toàn bộ |
-| Equi-join rất lớn, không phía nào vừa RAM | Hash partition/spill hoặc external sort-merge | Phụ thuộc số byte, đĩa và hệ quản trị |
-| Khóa nóng ở cả hai phía, phát hàng tỷ cặp | Kiểm tra lại ngữ nghĩa/fanout trước | Không thuật toán nào loại chi phí xuất K cặp đúng |
+| 100 left rows, 10 right rows; custom predicate | Nested-loop | Scan cost is tiny and code stays simple |
+| 1 million events, 10k products, small mapping fits RAM | Hash join, possibly broadcast | Build once and probe many times |
+| Two very large datasets already sorted by key | Sort-merge | Synchronous scan avoids huge in-RAM hash tables |
+| Large table with effective index; very small outer side | Indexed nested-loop | Per-row lookups can beat full scans/sorts |
+| Very large equi-join, neither side fits in RAM | Partitioned/spilling hash or external sort-merge | Depends on bytes, disk, and engine |
+| Hot keys on both sides emitting billions of pairs | Re-examine semantics/fanout first | No algorithm eliminates the cost of emitting K valid pairs |
 
-Không coi những ví dụ này là ngưỡng tối ưu cố định. Hệ quản trị cơ sở dữ liệu và engine phân tán có **cost-based optimizer** với thống kê và kỹ thuật riêng; phương án mặc định tốt nhất có thể thay đổi khi thống kê, bộ nhớ, dữ liệu hoặc index thay đổi.
+Do not treat these examples as rigid thresholds. Database management systems and distributed engines rely on **cost-based optimizers** with their own statistics and techniques; the optimal default plan can shift as stats, memory, data, or indexes change.
 
-## 9. Join trong SQL và cách kiểm chứng kế hoạch thực thi
+## 9. Joins in SQL and Verifying Execution Plans
 
-Phép ghép làm giàu sự kiện với sản phẩm:
+Enriching events with products:
 
 ```sql
 SELECT
@@ -433,11 +433,11 @@ LEFT JOIN product_reference AS p
     ON s.product_id = p.product_id;
 ```
 
-`LEFT JOIN` giữ mọi dòng trái, nhưng nếu bảng phải có hai dòng cùng productId, dòng trái vẫn có thể bị nhân lên. **LEFT không đồng nghĩa một-một.** Nếu muốn đếm số sự kiện không match, có thể dùng `WHERE p.product_id IS NULL` trên kết quả left join *khi phía phải bảo đảm khóa join không null và điều kiện rõ ràng*; cũng có thể dùng `NOT EXISTS`/anti join.
+`LEFT JOIN` preserves all left rows, yet if the right table has two rows with the same productId, left rows can still multiply. **LEFT does not mean one-to-one.** To count unmatched events, you can filter `WHERE p.product_id IS NULL` on the left-join result *when the right join key is guaranteed non-null and conditions are unambiguous*; alternatively use `NOT EXISTS`/anti-join.
 
-### 9.1. Predicate trong `ON` và `WHERE`
+### 9.1. Predicates in `ON` vs. `WHERE`
 
-Ví dụ chỉ ghép thông tin sản phẩm đang hoạt động nhưng vẫn giữ mọi event:
+For example, attach only active product details while keeping every event:
 
 ```sql
 SELECT s.event_id, p.category_code
@@ -447,125 +447,125 @@ LEFT JOIN product_reference AS p
    AND p.is_active = TRUE;
 ```
 
-Nếu chuyển điều kiện `p.is_active = TRUE` xuống `WHERE` mà không bổ sung ngữ nghĩa phù hợp, những dòng không match của `LEFT JOIN` có `p.is_active = NULL` sẽ bị loại, làm thay đổi tập kết quả. Tối ưu thực thi không được làm sai điều kiện outer join.
+Moving `p.is_active = TRUE` down to `WHERE` without proper null handling eliminates unmatched `LEFT JOIN` rows where `p.is_active = NULL`, altering the result set. Execution optimizations must never alter outer-join semantics.
 
-### 9.2. Đọc execution plan
+### 9.2. Reading Execution Plans
 
-Khi dùng SQL engine, cần xem phương án thực thi thực tế bằng công cụ như `EXPLAIN`; có thể dùng `EXPLAIN ANALYZE` nếu được phép chạy truy vấn thật trong môi trường kiểm soát. Những thông tin hữu ích:
+When using a SQL engine, inspect the actual execution plan with tools like `EXPLAIN`; use `EXPLAIN ANALYZE` when permitted to run real queries in a controlled environment. Useful details to examine:
 
-- **Join strategy:** nested loop, hash join, merge join, broadcast/shuffle hoặc biến thể.
-- **Estimated vs actual rows:** thống kê sai có thể khiến engine chọn build-side quá lớn hoặc đánh giá sai fanout.
-- **Build/probe side, sort, index scan:** có tận dụng được dữ liệu đã sắp và index không.
-- **Memory, spill, shuffle, bytes read:** join có vượt bộ nhớ hoặc tốn mạng quá mức không.
-- **Skew, task duration:** có partition/worker chạy lâu hơn hẳn các phần còn lại không.
+- **Join strategy:** nested loop, hash join, merge join, broadcast/shuffle, or variants.
+- **Estimated vs. actual rows:** stale statistics can cause the engine to pick an oversized build side or misjudge fanout.
+- **Build/probe side, sort, index scan:** whether existing sort orders and indexes are leveraged.
+- **Memory, spill, shuffle, bytes read:** whether the join spills past memory or saturates the network.
+- **Skew, task duration:** whether one partition/worker takes vastly longer than others.
 
-Các tên operator và cách thể hiện phụ thuộc engine. Không đưa gợi ý ép `HASH JOIN` hoặc `MERGE JOIN` vào query khi chưa có đo đạc cụ thể: optimizer có thể có lý do tốt để chọn kế hoạch khác.
+Operator names and representations vary by engine. Do not hardcode `HASH JOIN` or `MERGE JOIN` hints into queries without concrete measurements: the optimizer may have sound reasons for choosing another plan.
 
-## 10. Xử lý phân tán: broadcast, shuffle và khóa nóng
+## 10. Distributed Processing: Broadcast, Shuffle, and Hot Keys
 
-Trong hệ nhiều worker, chi phí join không chỉ là so khóa. Dữ liệu phải được **đưa về đúng nơi có thể so khớp**:
+In multi-worker systems, join cost is not just key comparison. Data must be **brought together where it can be matched**:
 
-| Chiến lược | Mô tả | Đánh đổi |
+| Strategy | Description | Trade-offs |
 |---|---|---|
-| Broadcast hash join | Phát bảng nhỏ đến các worker; worker build hash rồi probe sự kiện cục bộ | Ít shuffle bảng lớn; dùng RAM nhân với số worker |
-| Repartition/hash join | Phân phối hai phía theo cùng hàm hash của khóa, join tại partition tương ứng | Shuffle lớn; hot key có thể dồn vào một worker |
-| Sort-merge phân tán | Repartition/range tương thích, sort mỗi phía trong partition rồi merge | Cần shuffle/sort/spill; có thể hợp lý với bảng lớn |
-| Indexed/lookup join | Các worker tra dịch vụ hoặc index bên ngoài | Có thể tăng request mạng, latency và áp lực lên database/pool |
+| Broadcast hash join | Send small table to workers; workers build hash and probe local events | Minimizes shuffling the large table; multiplies RAM across workers |
+| Repartition/hash join | Distribute both sides via same key hash function, join per partition | Heavy shuffle; hot keys can concentrate on a single worker |
+| Distributed sort-merge | Compatible range/hash repartition, sort each side per partition, then merge | Requires shuffle/sort/spill; viable for large tables |
+| Indexed/lookup join | Workers query an external service or index | Increases network requests, latency, and DB/pool pressure |
 
-### 10.1. Skew ảnh hưởng thế nào?
+### 10.1. How Does Skew Affect Execution?
 
-Một khóa `P-1` xuất hiện rất nhiều ở phía trái và nhiều ở phía phải sẽ:
+A key `P-1` appearing heavily on the left and multiple times on the right will:
 
-- Đẩy nhiều bản ghi cùng khóa về một partition nếu hash theo khóa.
-- Tạo bucket lớn trong hash join hoặc nhóm trùng khóa lớn trong sort-merge.
-- Phát số cặp khớp bằng `L_P-1 × R_P-1`, có thể gây áp lực lớn lên sink.
+- Route disproportionate records to a single partition when hash-partitioning by key.
+- Create oversized hash buckets or large duplicate-key groups in sort-merge.
+- Emit `L_P-1 × R_P-1` matching pairs, placing heavy pressure on the sink.
 
-Nếu bảng phải là dimension **duy nhất theo khóa**, broadcast bảng nhỏ thường tránh phải shuffle toàn bộ sự kiện. Nếu cả hai phía có khóa nóng và join nhiều-nhiều, cần xem chiến lược skew-aware, tách khóa có kiểm soát và sao chép phía đối ứng đúng quy tắc để **không làm mất hoặc nhân đôi cặp khớp**. Không tự ý salt một phía rồi dùng equi-join như cũ.
+If the right table is a **key-unique** dimension, broadcasting the small table avoids shuffling all events. If both sides have hot keys in a many-to-many join, evaluate skew-aware strategies, controlled key splitting, and corresponding right-side replication rules so **pairs are neither dropped nor duplicated**. Never arbitrarily salt one side and run a standard equi-join.
 
-### 10.2. Giới hạn tài nguyên và backpressure
+### 10.2. Resource Limits and Backpressure
 
-Ngay cả khi CPU join nhanh, số dòng `K` rất lớn có thể làm downstream không theo kịp. Cần kiểm soát kích thước batch, số result in-flight, băng thông shuffle, dung lượng spill và queue. Không lưu toàn bộ kết quả trong `List` chỉ vì ví dụ Java làm vậy. Với phép join làm giàu một-một, validate bảng tra cứu trước join có thể là biện pháp hiệu quả nhất để tránh nhân bội ngoài ý muốn.
+Even with fast join CPU, a massive `K` output count can overwhelm downstream stages. Control batch sizes, in-flight result counts, shuffle bandwidth, spill limits, and queues. Do not hold all results in a `List` just because the Java demo does so. For one-to-one enrichment joins, validating the lookup table beforehand is often the most effective defense against unintended inflation.
 
-## 11. Streaming join: cửa sổ, trạng thái và thời gian hiệu lực
+## 11. Streaming Joins: Windows, State, and Effective Time
 
-Join **hai luồng sự kiện** khác với việc ghép một luồng sự kiện với một bảng tham chiếu nhỏ đã có snapshot.
+Joining **two event streams** differs from joining an event stream with a small snapshotted reference table.
 
-### 11.1. Stream–table join
+### 11.1. Stream–Table Join
 
-Một luồng order event có thể tra bảng sản phẩm, khách hàng hoặc tỷ giá để làm giàu:
+An order event stream can look up product, customer, or exchange-rate tables for enrichment:
 
-- Với bảng nhỏ, worker có thể giữ snapshot/cache theo khóa và thực hiện lookup tương tự hash join.
-- Với bảng cập nhật theo thời gian, phải chọn rõ dùng **bản hiện tại tại processing time** hay **bản có hiệu lực tại event time**.
-- Nếu cần báo cáo lịch sử có thể tái lập, sự kiện quá khứ thường phải được join với phiên bản tham chiếu phù hợp tại thời điểm được định nghĩa, không tùy tiện dùng bản mới nhất.
-- Cache có TTL không tự bảo đảm đúng lịch sử khi reference data thay đổi; cần snapshot/version hoặc lưu lịch sử.
+- For small tables, workers can hold keyed snapshots/caches and perform hash-like lookups.
+- For time-varying tables, explicitly choose between the **current version at processing time** and the **version effective at event time**.
+- For reproducible historical reports, past events typically join against the reference version effective at the defined time rather than arbitrarily using the latest version.
+- A TTL cache alone does not ensure historical accuracy when reference data changes; snapshots/versions or history storage are required.
 
-Ví dụ mapping danh mục P-1 thay đổi tại 2026-01-01. Sự kiện có `eventTime = 2025-12-31` được xử lý lại vào 2026-02-01: nếu nghiệp vụ yêu cầu danh mục **tại ngày sự kiện**, lookup phải xét `validFrom <= eventTime < validTo`, không chỉ dùng danh mục mới của ngày xử lý.
+For example, P-1's category mapping changes on 2026-01-01. An event with `eventTime = 2025-12-31` is reprocessed on 2026-02-01: if business logic demands the category **on the event date**, the lookup must evaluate `validFrom <= eventTime < validTo`, not the processing-day category.
 
-### 11.2. Stream–stream join
+### 11.2. Stream–Stream Join
 
-Giả sử cần ghép luồng `OrderCreated` với `PaymentCompleted` theo `orderId` trong tối đa 30 phút kể từ thời điểm tạo đơn. Không thể giữ mọi bản ghi mãi; hệ thống thường cần **state có khóa** cho hai phía, điều kiện thời gian và chính sách late event:
+Suppose we join `OrderCreated` with `PaymentCompleted` by `orderId` within 30 minutes of order creation. We cannot retain all records forever; systems typically maintain **keyed state** for both sides, time bounds, and late-event policies:
 
 ```mermaid
 flowchart LR
-    A[OrderCreated stream] --> C[Chuẩn hóa và partition theo orderId]
-    B[PaymentCompleted stream] --> D[Chuẩn hóa và partition theo orderId]
-    C --> E[State đơn hàng theo khóa/thời gian]
-    D --> F[State thanh toán theo khóa/thời gian]
-    E --> G[Kiểm tra khóa và khoảng thời gian]
+    A[OrderCreated stream] --> C[Normalize and partition by orderId]
+    B[PaymentCompleted stream] --> D[Normalize and partition by orderId]
+    C --> E[Order state by key/time]
+    D --> F[Payment state by key/time]
+    E --> G[Check key and time interval]
     F --> G
-    G --> H[Phát các cặp hợp lệ]
-    H --> I[Sink / tổng hợp]
+    G --> H[Emit valid pairs]
+    H --> I[Sink / aggregation]
     E --> J[Watermark / TTL / checkpoint]
     F --> J
 ```
 
-Với interval join, chỉ các cặp thỏa **khóa và điều kiện thời gian** được ghép. **Watermark** giúp quyết định khi nào bản ghi đã quá cũ để còn cần giữ cho khả năng match hợp lệ; **allowed lateness** quyết định xử lý sự kiện đến muộn và thời điểm chốt/thu hồi kết quả. Nếu dọn state sớm, một bản ghi đến muộn đúng hợp đồng có thể không tìm được phía đối ứng.
+In an interval join, only pairs satisfying **both key and time bounds** match. **Watermarks** determine when records are too old to participate in valid matches; **allowed lateness** governs late-event handling and when results finalize or retract. Evicting state too early causes contract-valid late arrivals to miss their counterparts.
 
-Với **outer join streaming**, muốn khẳng định “không có match” đôi khi phải **chờ hết khoảng thời gian có thể xuất hiện đối ứng**, thay vì lập tức xuất `NULL` như xử lý batch. Một số framework có thể phát kết quả tạm rồi cập nhật/retract; cần xem hợp đồng sink và chính sách công bố.
+In **streaming outer joins**, confirming "no match" often requires **waiting out the entire window where a counterpart could arrive**, rather than immediately emitting `NULL` as in batch. Some frameworks emit provisional outputs and later update/retract them; inspect runtime and sink semantics rather than guessing.
 
-### 11.3. Checkpoint, retry và tính đúng
+### 11.3. Checkpoints, Retries, and Correctness
 
-Join streaming thường phải đồng bộ:
+Streaming joins typically synchronize:
 
-1. Vị trí đọc từ hai nguồn.
-2. State đang chờ match của hai phía.
-3. Cặp kết quả đã phát và trạng thái ghi sink.
-4. Phiên bản dữ liệu tham chiếu hoặc cấu hình điều kiện join.
+1. Read offsets across both sources.
+2. Pending match state on both sides.
+3. Emitted result pairs and sink write state.
+4. Reference data versions or join configuration.
 
-Nếu tiến trình chết sau khi ghi kết quả nhưng trước khi commit/checkpoint, replay có thể tạo cặp trùng. Hash join, merge join hay nested loop đều không **tự tạo exactly-once**. Cần checkpoint nhất quán với state/sink, transaction hoặc cơ chế idempotency theo khóa cặp ghép. Không gộp các bản ghi thanh toán khác nhau chỉ vì cùng `orderId` nếu nghiệp vụ cho phép nhiều lần thanh toán hợp lệ.
+If a process crashes after writing results but before committing checkpoints, replay can produce duplicate pairs. Neither hash join, merge join, nor nested loop **provides exactly-once on its own**. You need state/sink-consistent checkpoints, transactions, or idempotency keys per matched pair. Never collapse distinct payment records merely because they share `orderId` when business rules allow multiple valid payments.
 
-## 12. Chuẩn hóa khóa, null và lỗi dữ liệu
+## 12. Key Normalization, Nulls, and Data Errors
 
-Trước khi chọn thuật toán, hãy kiểm tra hợp đồng dữ liệu:
+Before choosing an algorithm, inspect the data contract:
 
-- **Kiểu dữ liệu:** `"001"` có thể là mã khác `"1"`; ép sang số rồi quay lại chuỗi có thể làm hỏng khóa.
-- **Nguồn/tenant:** cùng `customerId` có thể xuất hiện ở nhiều hệ thống; cần khóa ghép gồm phạm vi khi cần.
-- **Chữ hoa/thường và Unicode:** chuẩn hóa đồng nhất hai phía theo quy tắc đã được xác nhận. Không tự bỏ dấu hoặc dấu nối nếu có nguy cơ gộp nhầm mã.
-- **Khóa thiếu:** trong SQL, `NULL = NULL` không cho kết quả true; các API Java như `Objects.equals(null, null)` có ngữ nghĩa khác, nên phải quyết định tường minh.
-- **Bảng tham chiếu trùng:** nếu nghiệp vụ cần mapping một-một, phát hiện trước khi join. Nếu có lịch sử hiệu lực, phải kiểm tra chồng lấn khoảng thời gian.
-- **Sự kiện trùng:** áp dụng dedup đúng khóa trước khi join nếu mỗi sự kiện chỉ được phép đóng góp một lần; tránh loại mất các cập nhật hợp lệ.
-- **Bản ghi sai cấu trúc:** đưa vào luồng lỗi/quarantine có thống kê hoặc chặn batch theo chính sách; không bỏ âm thầm rồi tuyên bố join đúng.
+- **Data types:** `"001"` may be a distinct code from `"1"`; casting to integer and back corrupts keys.
+- **Source/tenant:** the same `customerId` can exist across systems; include scope in composite keys when needed.
+- **Case sensitivity and Unicode:** normalize identically on both sides per approved rules. Never strip diacritics or hyphens if that risks merging distinct IDs.
+- **Missing keys:** in SQL, `NULL = NULL` does not evaluate to true; Java APIs like `Objects.equals(null, null)` behave differently, requiring explicit decisions.
+- **Duplicate reference records:** if one-to-one mapping is required, catch duplicates before joining. For effective-time history, check for overlapping intervals.
+- **Duplicate events:** deduplicate by proper key before joining when each event may contribute only once; avoid dropping valid updates.
+- **Malformed records:** route to an error/quarantine stream with metrics or fail the batch per policy; never drop silently and claim the join succeeded.
 
-### Join theo nhiều cột
+### Multi-Column Joins
 
-Nếu khóa là `(tenantId, productId)`, trong Java nên dùng một `record JoinKey(String tenantId, String productId)` làm khóa map; trong SQL phải đưa **cả hai** cột vào điều kiện `ON`. Ghép chuỗi bằng dấu phân cách không escape có thể gây va chạm. Các phép so khóa và comparator phải nhất quán trên cùng miền khóa.
+If the key is `(tenantId, productId)`, use a `record JoinKey(String tenantId, String productId)` as the map key in Java; in SQL, put **both** columns into the `ON` clause. Unescaped string concatenation with delimiters risks collisions. Key equality and comparators must be consistent across the entire key domain.
 
-## 13. Kiểm chứng kết quả của join
+## 13. Verifying Join Results
 
-### 13.1. Bất biến cho dữ liệu mẫu
+### 13.1. Invariants for the Sample Dataset
 
-| Chỉ số | Giá trị kỳ vọng |
+| Metric | Expected value |
 |---|---:|
-| Dòng sự kiện bên trái | 4 |
-| Dòng tham chiếu bên phải | 3 |
-| Dòng inner join | 5 |
-| Dòng trái có ít nhất một match | 3 |
-| Dòng trái không match | 1 |
-| Dòng left join | 6 |
+| Left event rows | 4 |
+| Right reference rows | 3 |
+| Inner join rows | 5 |
+| Left rows with at least one match | 3 |
+| Unmatched left rows | 1 |
+| Left join rows | 6 |
 
-Với `LEFT JOIN` trên dữ liệu mẫu, E-04 được giữ thêm một dòng `(E-04, NULL)`, còn các match khác giữ nguyên, nên số dòng là 6. **Không có công thức tổng quát `leftJoinRows = leftRows + rightRows`**.
+With `LEFT JOIN` on the sample dataset, E-04 is retained as an extra row `(E-04, NULL)`, while other matches stay intact, giving 6 rows. **There is no general formula `leftJoinRows = leftRows + rightRows`**.
 
-Đối với left join, mỗi dòng trái có ít nhất một match đóng góp bằng **số dòng match của nó**; mỗi dòng trái không có match đóng góp một dòng giá trị trống. Vì vậy:
+In a left join, each left row with at least one match contributes **its match count**; each left row with no matches contributes one empty-right row. Thus:
 
 ```text
 LEFT JOIN rows
@@ -573,81 +573,81 @@ LEFT JOIN rows
     + number of left rows with zero matches
 ```
 
-Số dòng left join luôn **ít nhất bằng số dòng trái** với ngữ nghĩa left join chuẩn, nhưng có thể lớn hơn rất nhiều nếu phía phải trùng khóa.
+Left join row count is always **at least the left row count** under standard left-join semantics, but can be vastly larger if right keys repeat.
 
-### 13.2. Đối chiếu bằng đa tập và khóa
+### 13.2. Reconciling via Multisets and Keys
 
-Khi so sánh ba thuật toán, **không** chỉ so `count` vì hai kết quả sai có thể cùng số dòng. Cần so sánh:
+When comparing the three algorithms, **do not** compare only `count`, because two wrong outputs can share the same row count. Compare:
 
-1. Tập các cặp `(leftRecordId, rightRecordId)` và **số lần mỗi cặp xuất hiện**.
-2. Số dòng trái có match/không match; số giá trị khóa `null` hoặc chưa map.
-3. Tổng số match theo từng khóa, nhất là các khóa top-frequency.
-4. Các bất biến của phép tổng hợp phía sau: chẳng hạn doanh thu **sau join làm giàu một-một** phải bằng doanh thu của tập sự kiện hợp lệ trước join nếu không loại dòng.
-5. Độ ổn định khi thay đổi thứ tự đầu vào, partition, số worker và khi retry/replay.
+1. The set of `(leftRecordId, rightRecordId)` pairs and **how many times each pair appears**.
+2. Matched/unmatched left row counts; `null` or unmapped key counts.
+3. Total matches per key, especially top-frequency keys.
+4. Downstream aggregation invariants: e.g., revenue **after a one-to-one enrichment join** must equal valid pre-join event revenue if no rows are dropped.
+5. Stability across input reordering, partitioning, worker counts, and retries/replays.
 
-Trong ví dụ, một sales record E-01 sẽ được xuất hai lần vì phía phải có hai danh mục P-1. Nếu mục tiêu nghiệp vụ là “mỗi event thuộc đúng một danh mục”, tổng `quantity` sau inner join là `1×2 + 2×2 + 1×1 = 7`, trong khi tổng đầu vào là `1+2+1+1 = 5`. Chênh lệch này là dấu hiệu **mô hình mapping không hợp lệ cho mục tiêu báo cáo**, không phải lỗi ngẫu nhiên do thuật toán hash hay merge.
+In our example, sales record E-01 is emitted twice because the right table has two P-1 categories. If the business goal is "each event belongs to exactly one category", total `quantity` post-inner-join becomes `1×2 + 2×2 + 1×1 = 7`, whereas input sum was `1+2+1+1 = 5`. This discrepancy signals an **invalid mapping model for the reporting objective**, not a random bug in hash or merge algorithms.
 
-### 13.3. Các trường hợp kiểm thử
+### 13.3. Test Cases
 
-| Bộ dữ liệu | Điều cần kiểm tra |
+| Dataset | What to verify |
 |---|---|
-| Một hoặc cả hai phía rỗng | Inner trả rỗng; left giữ đúng các dòng trái nếu phải rỗng |
-| Khóa duy nhất ở cả hai phía | Số match đúng và không nhân bội |
-| Một khóa xuất hiện nhiều lần ở cả hai phía | Phát đủ tích số dòng `L_k × R_k` |
-| Khóa `null` hoặc rỗng | Theo đúng hợp đồng null/invalid; không ghép vô tình |
-| Khóa khác chữ hoa/thường hoặc mã có số 0 đầu | Chuẩn hóa đồng nhất, không gộp sai |
-| Một phía có nhiều key nóng | Đo fanout, thời gian xử lý, skew và trạng thái |
-| Hai nguồn đã sắp nhưng có nhóm khóa trùng | Sort-merge không bỏ sót cặp |
-| Join many-to-many sau dedup | Phân biệt bản trùng do gửi lại với kết quả nhân bội hợp lệ |
-| Phân vùng lại/sắp lại thứ tự nguồn | Đa tập kết quả không đổi dù thứ tự xuất có thể đổi |
-| Streaming có late event và restart | Match và trạng thái sink đúng theo watermark/checkpoint |
-| Lookup bảng phiên bản lịch sử | Event time chọn đúng bản ghi có hiệu lực |
+| One or both sides empty | Inner returns empty; left preserves left rows if right is empty |
+| Unique keys on both sides | Accurate match counts with zero multiplication |
+| One key repeated multiple times on both sides | Emits full `L_k × R_k` pair product |
+| `null` or blank keys | Follows null/invalid contract; no accidental matches |
+| Keys differing in case or leading zeros | Uniform normalization, no false merges |
+| One side has heavy hot keys | Measure fanout, execution time, skew, and state |
+| Two pre-sorted sources with duplicate-key groups | Sort-merge does not drop pairs |
+| Many-to-many join after deduplication | Distinguish duplicate retransmissions from valid multi-match outputs |
+| Re-partitioning / reordering inputs | Output multiset invariant even if emission order shifts |
+| Streaming with late events and restarts | Matches and sink state match watermark/checkpoint rules |
+| Lookup against historical versioned table | Event time selects the exact effective record |
 
-### 13.4. Các chỉ số khi vận hành
+### 13.4. Operational Metrics
 
-Theo dõi `input_left_count`, `input_right_count`, `output_count`, `matched_left_count`, `unmatched_left_count`, `match_rate`, fanout lớn nhất/theo percentile, top khóa trùng, RAM của build-side, spill bytes, shuffle bytes, thời gian chờ nguồn lookup, lag, state size, checkpoint latency và p95/p99 thời gian xử lý.
+Monitor `input_left_count`, `input_right_count`, `output_count`, `matched_left_count`, `unmatched_left_count`, `match_rate`, max/percentile fanout, top duplicated keys, build-side RAM, spill bytes, shuffle bytes, lookup source latency, lag, state size, checkpoint latency, and p95/p99 processing time.
 
-Một **output_count** tăng mạnh có thể do dữ liệu tham chiếu bị lặp, một sự kiện có nhiều bản sao, hoặc thay đổi hợp lệ trong nghiệp vụ; phải điều tra theo khóa và phiên bản mapping, không chỉ đặt ngưỡng lỗi trên số dòng tổng.
+A spike in **output_count** can stem from duplicated reference data, replayed events, or legitimate business shifts; investigate by key and mapping version rather than relying solely on global row-count thresholds.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Chọn thuật toán chỉ từ tên, không xem số dòng sau lọc và kích thước kết quả.** Fanout có thể lớn hơn rất nhiều đầu vào.
-2. **Dùng nested-loop quét toàn bộ hai bảng lớn khi có equi-join tốt hơn.** Công việc `N×M` nhanh chóng bùng nổ.
-3. **Dùng `Map<Key, Row>` và ghi đè khóa trùng.** Vô tình biến many-to-many thành lookup tùy tiện, mất match.
-4. **Coi hash join luôn có bộ nhớ nhỏ.** Build-side lớn có thể tràn RAM hoặc phải spill.
-5. **Coi sort-merge chỉ cần so một cặp cho mỗi khóa.** Bỏ mất tích các nhóm có khóa trùng.
-6. **Tưởng rằng hai partition sorted có thể nối trực tiếp thành sorted toàn cục.** Thiếu ràng buộc phân vùng và merge.
-7. **Mong hash join hoặc SQL join mặc định xuất dòng theo thứ tự nguồn.** Kết quả cần `ORDER BY`/sort riêng nếu thứ tự là yêu cầu.
-8. **Không kiểm tra khóa nguồn và phiên bản mapping.** Join sai hoặc không tái lập được báo cáo lịch sử.
-9. **Dùng `LEFT JOIN` nhưng đặt điều kiện bảng phải ở `WHERE` làm rơi dòng không match.**
-10. **Hash theo khóa nóng mà không đo skew.** Một worker thành nút nghẽn, nhất là với kết quả many-to-many.
-11. **Đánh đồng join streaming với join batch.** Thiếu watermark, TTL, quản lý state và kết quả outer join chờ match.
-12. **Dựa vào đúng số lượng dòng mà không so nội dung cặp ghép.** Hai thuật toán có thể cùng số dòng nhưng ghép sai khóa.
+1. **Choosing an algorithm by name alone without checking post-filter row counts and output size.** Fanout can dwarf input sizes.
+2. **Using full nested-loop scans on two large tables when a better equi-join exists.** `N×M` work explodes quickly.
+3. **Using `Map<Key, Row>` and overwriting duplicate keys.** Silently turns many-to-many into arbitrary single lookups, dropping matches.
+4. **Assuming hash joins always use little memory.** Large build sides can OOM or spill heavily.
+5. **Assuming sort-merge only compares one pair per key.** Drops products of duplicate-key groups.
+6. **Assuming two locally sorted partitions can simply concatenate into a global sort.** Violates partitioning and merge requirements.
+7. **Expecting hash or SQL joins to preserve input order by default.** Output needs an explicit `ORDER BY`/sort if order is required.
+8. **Skipping source key and mapping version validation.** Produces wrong joins or irreproducible historical reports.
+9. **Using `LEFT JOIN` with right-table predicates in `WHERE`, dropping unmatched rows.**
+10. **Hashing on hot keys without measuring skew.** Single workers bottleneck, especially with many-to-many outputs.
+11. **Equating streaming joins with batch joins.** Missing watermarks, TTLs, state management, and pending outer-join results.
+12. **Relying solely on row counts without comparing matched pair contents.** Two algorithms can share row counts while pairing wrong keys.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Tính fanout.** Phía trái có 3 dòng khóa A, 2 dòng khóa B và 1 dòng khóa C. Phía phải có 4 dòng khóa A, 1 dòng khóa B, không có C. Tính số dòng inner join, số dòng left join và số dòng trái không match.
+**Exercise 1 — Calculating Fanout.** Left has 3 rows with key A, 2 rows with key B, and 1 row with key C. Right has 4 rows with key A, 1 row with key B, and none with C. Compute inner-join rows, left-join rows, and unmatched left rows.
 
-**Bài 2 — Lựa chọn thuật toán.** Có 5 triệu sự kiện và 8.000 dòng tham chiếu nhỏ đủ RAM; hai phía chưa sorted, điều kiện là bằng `productId`. Hãy phân tích vì sao hash/broadcast hash join thường đáng xem xét; liệt kê những kiểm tra còn thiếu trước khi kết luận.
+**Exercise 2 — Algorithm Selection.** You have 5 million events and 8,000 small reference rows that fit in RAM; neither side is sorted, and the condition is `productId` equality. Explain why hash/broadcast hash join is worth considering; list missing checks before finalizing the choice.
 
-**Bài 3 — Nested loop có index.** Có 200 order sau lọc và bảng sản phẩm rất lớn có index trên `productId`. Khi nào indexed nested loop có thể cạnh tranh với hash join? Cần đo số lần lookup, selectivity và độ trễ I/O ra sao?
+**Exercise 3 — Indexed Nested Loop.** You have 200 post-filter orders and a massive product table indexed on `productId`. When can indexed nested loop compete with hash join? How should lookup count, selectivity, and I/O latency be measured?
 
-**Bài 4 — Sort-merge và khóa trùng.** Hai phía đều sorted; khóa X xuất hiện 5 lần bên trái và 7 lần bên phải. Thuật toán merge phải phát bao nhiêu cặp? Một triển khai tăng đồng thời cả hai con trỏ sau mỗi match sẽ sai thế nào?
+**Exercise 4 — Sort-Merge and Duplicate Keys.** Both sides are sorted; key X appears 5 times on the left and 7 times on the right. How many pairs must the merge algorithm emit? How would an implementation that advances both pointers after each match fail?
 
-**Bài 5 — Tính đúng đắn.** Sửa `JoinAlgorithmsDemo` để xuất `LEFT JOIN`, biểu diễn dòng không match bằng `Optional<Product>` hoặc một record có trạng thái rõ ràng. Chứng minh số dòng của dữ liệu mẫu là 6.
+**Exercise 5 — Correctness.** Modify `JoinAlgorithmsDemo` to output a `LEFT JOIN`, representing unmatched rows with `Optional<Product>` or a record carrying explicit status. Prove the sample dataset produces 6 rows.
 
-**Bài 6 — Streaming.** Luồng OrderCreated và PaymentCompleted join trong 30 phút theo event time. Mô tả state cần lưu ở hai phía, khi nào được dọn và tác động của payment đến muộn sau khi watermark tiến qua ngưỡng.
+**Exercise 6 — Streaming.** `OrderCreated` and `PaymentCompleted` streams join within 30 minutes in event time. Describe the state kept on both sides, when it can be evicted, and the impact of a payment arriving late after the watermark passes the threshold.
 
-**Bài 7 — Khóa lịch sử.** Bảng danh mục của P-1 thay đổi theo thời gian. Chọn cách join một sự kiện phát sinh trước ngày thay đổi nhưng được xử lý sau ngày thay đổi, nếu mục tiêu là báo cáo theo danh mục ở thời điểm phát sinh.
+**Exercise 7 — Historical Keys.** P-1's category table changes over time. Choose how to join an event that occurred before a change date but is processed afterward, if the goal is reporting by category at event time.
 
-**Bài 8 — Skew và đối soát.** Một khóa xuất hiện 50.000 lần ở mỗi phía. Tại sao chỉ tăng số partition không giải quyết hết vấn đề? Nếu nghiệp vụ đòi mỗi sản phẩm có đúng một dòng tham chiếu, nên sửa dữ liệu hoặc thuật toán?
+**Exercise 8 — Skew and Reconciliation.** A key appears 50,000 times on each side. Why won't increasing partition count alone solve the issue? If business rules dictate each product has exactly one reference row, should you fix the data or the algorithm?
 
-### Gợi ý cho bài 1
+### Hint for Exercise 1
 
-`INNER JOIN` tạo `3×4 + 2×1 + 1×0 = 14` cặp. Có một dòng trái khóa C không match, nên `LEFT JOIN` tạo `14 + 1 = 15` dòng. Các dòng thuộc khóa A và B vẫn giữ fanout tương ứng; left join không tự khử trùng.
+`INNER JOIN` produces `3×4 + 2×1 + 1×0 = 14` pairs. There is one unmatched left row with key C, so `LEFT JOIN` produces `14 + 1 = 15` rows. Rows for keys A and B still keep their respective fanout; left join does not deduplicate.
 
-## 16. Ghi nhớ
+## 16. Summary
 
-**Nested-loop join** thích hợp khi tập dữ liệu nhỏ, có index hữu ích hoặc điều kiện ghép đặc biệt; **hash join** thường hiệu quả với equi-join khi có thể xây dựng bảng băm phù hợp; **sort-merge join** phát huy lợi thế khi dữ liệu đã sắp hoặc có kế hoạch sort/merge tốt. Cả ba là **chiến lược thực thi**, không thay thế hợp đồng về khóa, null, cardinality, inner/outer join và thời gian hiệu lực.
+**Nested-loop join** fits small datasets, effective indexes, or custom predicates; **hash join** excels on equi-joins when a suitable hash table can be built; **sort-merge join** shines when inputs are already sorted or benefit from sort/merge plans. All three are **execution strategies**, never substitutes for contracts covering keys, nulls, cardinality, inner/outer semantics, and effective time.
 
-Trong DATA_PROCESSING, hãy **chuẩn hóa khóa và kiểm tra bảng tham chiếu trước**, đo `N`, `M`, số khóa phân biệt và fanout `K`; sau đó đánh giá RAM, thứ tự, index, shuffle, skew và khả năng spill. Với streaming cần thêm state, watermark, late event và checkpoint. Cuối cùng, kiểm chứng **đa tập cặp kết quả** và các bất biến nghiệp vụ sau join, bởi một pipeline ghép nhanh nhưng làm mất hoặc nhân đôi dữ liệu vẫn là pipeline không đúng.
+In DATA_PROCESSING, always **normalize keys and validate reference tables first**, measure `N`, `M`, distinct keys, and fanout `K`; then evaluate RAM, ordering, indexes, shuffling, skew, and spill behavior. Streaming adds state, watermarks, late events, and checkpoints. Finally, verify the **multiset of matched pairs** and post-join business invariants, because a fast join that drops or duplicates data is still a broken pipeline.

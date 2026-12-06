@@ -1,38 +1,38 @@
-# Dừng có kiểm soát và xử lý các luồng đang hoạt động
+# Graceful Shutdown and Handling Active Streams
 
-RSocket thường duy trì connection trong thời gian dài và multiplex nhiều interaction trên cùng một connection. Vì vậy, dừng một instance không đơn giản là đóng socket hoặc kết thúc process. Nếu server ngừng đột ngột, request-response đang xử lý có thể mất response, request-stream bị cắt giữa chừng, request-channel mất một chiều trao đổi, còn client có thể đồng loạt reconnect và tạo thêm tải cho các instance còn lại.
+RSocket typically maintains long-lived connections and multiplexes multiple interactions over the same connection. Therefore, stopping an instance is not as simple as closing a socket or terminating the process. If the server stops abruptly, in-flight request-response calls may lose their responses, request-streams get cut off mid-way, request-channels lose one direction of exchange, and clients may all reconnect simultaneously, adding load to remaining instances.
 
-Graceful shutdown cần một quy trình có thứ tự: rút instance khỏi luồng nhận traffic mới, chặn interaction mới trên các connection hiện hữu, cho interaction đang chạy hoàn tất trong một khoảng thời gian, xử lý các stream quá hạn, đóng transport và giải phóng tài nguyên. Client cũng cần biết cách kết nối lại, resume hoặc khôi phục công việc ở cấp ứng dụng.
+Graceful shutdown requires an ordered workflow: remove the instance from incoming new traffic, block new interactions on existing connections, allow running interactions time to complete, handle expired streams, close transports, and release resources. Clients also need to know how to reconnect, resume, or recover work at the application layer.
 
-Bài học này tập trung vào RSocket TCP/WebSocket với Java và Spring Boot. Mục tiêu là thiết kế quy trình dừng có kiểm soát cho request-response, fire-and-forget, request-stream và request-channel trong rolling deployment, scale-in hoặc sự cố cần thay thế instance.
+This lesson focuses on RSocket TCP/WebSocket with Java and Spring Boot. The goal is to design a controlled shutdown process for request-response, fire-and-forget, request-stream, and request-channel during rolling deployments, scale-in, or instance replacement.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao readiness=false chưa đủ để dừng một RSocket instance an toàn.
-- Phân biệt ngừng nhận connection mới với ngừng nhận interaction mới trên connection cũ.
-- Thiết kế admission gate và theo dõi số interaction đang hoạt động.
-- Chọn cách hoàn tất, hủy hoặc phục hồi từng loại interaction.
-- Đặt drain deadline và xử lý các stream dài hạn.
-- Phối hợp readiness, service discovery, load balancer và container termination.
-- Quản lý lifecycle của RSocket server trong Spring Boot.
-- Thiết kế client reconnect, resume và application recovery sau khi server đóng.
-- Kiểm thử rolling deployment, scale-in và shutdown khi còn nhiều stream.
+- Explain why `readiness=false` is not enough to stop an RSocket instance safely.
+- Distinguish stopping new connections from stopping new interactions on existing connections.
+- Design an admission gate and track active interaction counts.
+- Choose how to complete, cancel, or recover each interaction type.
+- Set drain deadlines and handle long-lived streams.
+- Coordinate readiness, service discovery, load balancers, and container termination.
+- Manage the RSocket server lifecycle in Spring Boot.
+- Design client reconnect, resume, and application recovery after server shutdown.
+- Test rolling deployments, scale-in, and shutdown with many open streams.
 
-## 1. Vì sao cần graceful shutdown?
+## 1. Why Is Graceful Shutdown Needed?
 
-Một RSocket connection có thể tồn tại hàng giờ. Trên connection đó, client có thể mở nhiều request-response, fire-and-forget, request-stream và request-channel. Một server có thể đang phục vụ hàng nghìn interaction khi orchestrator gửi SIGTERM.
+An RSocket connection can live for hours. Over that connection, a client can open many request-response, fire-and-forget, request-stream, and request-channel interactions. A server may be serving thousands of interactions when the orchestrator sends SIGTERM.
 
-Nếu process dừng ngay:
+If the process stops immediately:
 
-- Request-response có thể đã commit nghiệp vụ nhưng response chưa tới client.
-- Fire-and-forget không có response protocol để xác nhận server đã xử lý xong.
-- Request-stream bị cắt trước khi complete.
-- Request-channel mất khả năng trao đổi hai chiều.
-- Subscriber/listener và buffer có thể chưa được cleanup.
-- Client reconnect cùng lúc tạo connection storm.
-- Load balancer tiếp tục chuyển traffic tới instance đang shutdown nếu trạng thái readiness chưa lan truyền.
+- Request-response may have committed business work while the response never reaches the client.
+- Fire-and-forget has no protocol response confirming the server finished processing.
+- Request-stream gets cut off before completion.
+- Request-channel loses bidirectional exchange.
+- Subscribers/listeners and buffers may go uncleaned.
+- Simultaneous client reconnects cause a connection storm.
+- Load balancers continue routing traffic to the shutting-down instance if readiness has not propagated.
 
-Graceful shutdown giảm xác suất các tình huống này bằng cách tạo một khoảng thời gian để hệ thống ngừng nhận việc mới và hoàn tất việc cũ.
+Graceful shutdown lowers the probability of these scenarios by creating a window for the system to stop taking new work and finish old work.
 
 ~~~mermaid
 flowchart TD
@@ -48,22 +48,22 @@ flowchart TD
     I --> J[Process exits]
 ~~~
 
-Graceful shutdown không đảm bảo mọi interaction luôn hoàn tất. Nó đặt ra một thời hạn và một policy rõ ràng cho interaction chưa thể hoàn tất khi thời hạn kết thúc.
+Graceful shutdown does not guarantee every interaction always completes. It establishes a deadline and a clear policy for interactions that cannot finish before the deadline expires.
 
-## 2. Hai cấp độ cần dừng: connection và interaction
+## 2. Two Levels to Stop: Connections and Interactions
 
-Rút một instance khỏi load balancer thường ngăn connection mới được phân phối tới instance đó. Nhưng RSocket connection hiện có vẫn có thể tiếp tục gửi interaction mới.
+Removing an instance from a load balancer usually prevents new connections from being routed to that instance. However, existing RSocket connections can continue sending new interactions.
 
-Ví dụ một WebSocket đã được upgrade và giữ mở từ sáng. Khi pod chuyển readiness=false, load balancer có thể ngừng đưa WebSocket mới vào pod đó, nhưng browser đang kết nối vẫn có thể gửi request-response mới trên connection hiện hữu.
+For example, consider a WebSocket upgraded and kept open since morning. When the pod switches `readiness=false`, the load balancer may stop sending new WebSockets to that pod, yet an already-connected browser can still send new request-response calls over the existing connection.
 
-Do đó, cần quản lý hai cấp:
+Thus, manage two levels:
 
-| Cấp độ | Việc cần làm | Mục tiêu |
+| Level | Action Needed | Goal |
 |---|---|---|
-| Connection admission | Ngừng nhận TCP/WebSocket connection mới | Không tạo thêm session vào instance đang drain |
-| Interaction admission | Từ chối request/stream/channel mới trên session hiện có | Giới hạn công việc mới trong lúc drain |
-| Active interaction | Theo dõi request/stream/channel đang chạy | Biết khi nào có thể đóng an toàn |
-| Transport shutdown | Đóng connection còn lại sau deadline | Giải phóng socket và tài nguyên |
+| Connection admission | Stop accepting new TCP/WebSocket connections | Avoid creating more sessions on a draining instance |
+| Interaction admission | Reject new request/stream/channel on existing sessions | Bound new work during drain |
+| Active interactions | Track running requests/streams/channels | Know when it is safe to close |
+| Transport shutdown | Close remaining connections after deadline | Release sockets and resources |
 
 ~~~mermaid
 flowchart LR
@@ -74,48 +74,48 @@ flowchart LR
     D --> E[Complete / cancel / recover]
 ~~~
 
-Một triển khai chỉ đặt readiness=false mà không có admission gate có thể vẫn nhận workload mới qua connection dài hạn. Đây là nguyên nhân phổ biến khiến drain không bao giờ kết thúc.
+A deployment that only sets `readiness=false` without an admission gate can keep receiving new workload over long-lived connections. This is a common reason drains never finish.
 
-## 3. Readiness, liveness và trạng thái draining
+## 3. Readiness, Liveness, and Draining State
 
-Readiness trả lời câu hỏi instance có nên nhận traffic mới hay không. Liveness trả lời process có còn sống và cần được restart hay không.
+Readiness answers whether the instance should receive new traffic. Liveness answers whether the process is alive and needs a restart.
 
-Khi bắt đầu graceful shutdown:
+When beginning graceful shutdown:
 
-- Chuyển readiness sang false.
-- Giữ liveness ở trạng thái healthy trong thời gian drain.
-- Cập nhật service registry hoặc endpoint discovery.
-- Chờ load balancer/ingress cập nhật endpoint.
-- Chặn interaction mới tại server.
-- Chỉ kết thúc process sau khi drain hoàn tất hoặc deadline hết.
+- Transition readiness to false.
+- Keep liveness healthy during the drain window.
+- Update service registry or endpoint discovery.
+- Wait for load balancers/ingress to update endpoints.
+- Block new interactions at the server.
+- Exit the process only after drain completes or the deadline expires.
 
-Không nên làm liveness fail ngay khi bắt đầu drain. Nếu orchestrator thấy liveness fail, nó có thể kill process trước khi các interaction đang chạy được hoàn tất.
+Do not fail liveness as soon as draining starts. If the orchestrator sees liveness fail, it may kill the process before in-flight interactions finish.
 
-Trạng thái lifecycle gợi ý:
+Suggested lifecycle states:
 
-| Trạng thái | Readiness | Liveness | Nhận connection mới | Nhận interaction mới |
+| State | Readiness | Liveness | Accept New Connections | Accept New Interactions |
 |---|---|---|---|---|
-| STARTING | false | true | Theo policy | Không |
-| READY | true | true | Có | Có |
-| DRAINING | false | true | Không | Không |
-| FORCING_CLOSE | false | true | Không | Không |
-| STOPPED | false | false/process exit | Không | Không |
+| STARTING | false | true | Per policy | No |
+| READY | true | true | Yes | Yes |
+| DRAINING | false | true | No | No |
+| FORCING_CLOSE | false | true | No | No |
+| STOPPED | false | false/process exit | No | No |
 
-Readiness cần chuyển false đủ sớm để endpoint propagation hoàn tất. Nhưng readiness propagation không thay thế admission gate ở tầng RSocket.
+Readiness must flip to false early enough for endpoint propagation to complete. Still, readiness propagation does not replace an RSocket-layer admission gate.
 
-## 4. Quy trình graceful shutdown theo pha
+## 4. Phased Graceful Shutdown Workflow
 
-Một quy trình thực tế có thể chia thành các pha:
+A practical workflow can be divided into phases:
 
-1. **Announce drain:** đánh dấu instance đang drain và readiness=false.
-2. **Stop new interactions:** đóng admission gate ngay để connection hiện hữu không mở thêm interaction mới.
-3. **Withdraw endpoint:** gỡ instance khỏi service discovery/load balancer và chờ propagation.
-4. **Stop new connections:** ngừng accept connection mới nhưng giữ connection hiện hữu trong drain window nếu transport hỗ trợ tách riêng listener.
-5. **Drain active work:** chờ request-response và các stream có thể hoàn tất.
-6. **Apply deadline policy:** cancel, close hoặc lưu checkpoint cho interaction quá hạn.
-7. **Close connections:** gửi tín hiệu connection close phù hợp nếu protocol stack hỗ trợ, sau đó đóng transport.
-8. **Dispose resources:** giải phóng listener, scheduler, sink, pool và dependency.
-9. **Exit:** hoàn tất callback lifecycle để process dừng.
+1. **Announce drain:** mark the instance draining and `readiness=false`.
+2. **Stop new interactions:** close the admission gate immediately so existing connections cannot open more interactions.
+3. **Withdraw endpoint:** remove the instance from service discovery/load balancer and wait for propagation.
+4. **Stop new connections:** stop accepting new connections while keeping existing connections alive during the drain window if the transport supports separating the listener.
+5. **Drain active work:** wait for request-responses and completable streams to finish.
+6. **Apply deadline policy:** cancel, close, or checkpoint expired interactions.
+7. **Close connections:** send appropriate connection-close signals if supported by the protocol stack, then close the transport.
+8. **Dispose resources:** release listeners, schedulers, sinks, pools, and dependencies.
+9. **Exit:** complete lifecycle callbacks so the process exits.
 
 ~~~mermaid
 sequenceDiagram
@@ -140,13 +140,13 @@ sequenceDiagram
     S->>O: Lifecycle stop completed
 ~~~
 
-Các pha phải có timeout riêng hoặc ngân sách tổng. Không để bước chờ load balancer propagation tiêu thụ hết thời gian dành cho active stream.
+Each phase needs its own timeout or a shared budget. Do not let waiting for load balancer propagation consume the entire time reserved for active streams.
 
-## 5. Admission gate cho interaction mới
+## 5. Admission Gate for New Interactions
 
-Admission gate là cơ chế ứng dụng quyết định interaction mới có được phép bắt đầu hay không. Gate cần được kiểm tra ở mọi route có thể tạo workload.
+An admission gate is the application mechanism deciding whether a new interaction is allowed to start. The gate must be checked on every route that can create work.
 
-Ví dụ một bộ đếm đơn giản:
+Example simple counter:
 
 ~~~java
 public final class DrainGate {
@@ -200,11 +200,11 @@ public final class DrainGate {
 }
 ~~~
 
-Cơ chế này minh họa admission gate và counter. Trong ứng dụng thực tế, cần bổ sung policy cho trường hợp gate đã drain trước khi có subscriber chờ, xử lý lỗi emit, metrics và lifecycle reset nếu đối tượng được tái sử dụng. Thường mỗi process lifecycle chỉ drain một lần.
+This mechanism demonstrates an admission gate and counter. In a real application, add policies for when the gate has already drained before subscribers wait, emit error handling, metrics, and lifecycle resets if the object is reused. Usually each process lifecycle drains only once.
 
-### Bọc interaction bằng gate
+### Wrapping Interactions with the Gate
 
-Với request-response:
+For request-response:
 
 ~~~java
 public Mono<InventoryResult> check(InventoryRequest request) {
@@ -219,7 +219,7 @@ public Mono<InventoryResult> check(InventoryRequest request) {
 }
 ~~~
 
-Với request-stream:
+For request-stream:
 
 ~~~java
 public Flux<PriceTick> watch(WatchRequest request) {
@@ -234,92 +234,92 @@ public Flux<PriceTick> watch(WatchRequest request) {
 }
 ~~~
 
-doFinally được gọi khi interaction complete, error hoặc cancel. Mỗi lần tryEnter thành công phải có đúng một lần leave. Nếu một handler tạo nhiều publisher lồng nhau, hãy đặt counter ở ranh giới interaction, không tăng/giảm counter cho từng item.
+`doFinally` runs when the interaction completes, errors, or cancels. Each successful `tryEnter` must pair with exactly one `leave`. If a handler constructs nested publishers, place the counter at the interaction boundary, not per emitted item.
 
-Trong ứng dụng lớn, nên bọc logic này thành interceptor hoặc một lớp điều phối chung để tránh quên gate ở một route.
+In larger applications, wrap this logic in an interceptor or a shared coordinator layer to avoid forgetting the gate on a route.
 
-## 6. Từ chối interaction mới một cách rõ ràng
+## 6. Rejecting New Interactions Clearly
 
-Khi instance đang drain, client cần nhận được tín hiệu rằng interaction mới chưa được nhận xử lý. Có thể dùng lỗi ứng dụng có mã ổn định như SERVICE_DRAINING, kèm retry hint hoặc endpoint/service discovery mới.
+When an instance is draining, clients need a clear signal that the new interaction was not accepted for processing. You can return an application error with a stable code like `SERVICE_DRAINING`, plus a retry hint or fresh discovery endpoint.
 
-Nếu protocol implementation hỗ trợ semantics từ chối request mà bảo đảm responder chưa xử lý request, có thể ánh xạ phù hợp với error code REJECTED. Cần xác minh cách Spring/RSocket version đang dùng biểu diễn error này; một exception thông thường có thể được chuyển thành APPLICATION_ERROR thay vì protocol REJECTED.
+If the protocol implementation supports rejection semantics guaranteeing the responder has not processed the request, map it appropriately to the `REJECTED` error code. Verify how your Spring/RSocket version represents this error; a plain exception may be translated into `APPLICATION_ERROR` instead of protocol `REJECTED`.
 
-Không dùng một thông báo lỗi chung khiến client nghĩ rằng server đã commit command. Quy ước cần phân biệt:
+Do not emit a generic error message that misleads the client into thinking the server committed a command. Conventions should distinguish:
 
-- Chưa nhận request: client có thể chọn instance khác.
-- Đã nhận và đang xử lý: kết quả có thể chưa xác định nếu connection mất.
-- Đã commit nhưng response mất: client cần idempotency key hoặc truy vấn trạng thái.
+- Request not received: the client can pick another instance.
+- Received and in progress: outcome may be indeterminate if the connection drops.
+- Committed but response lost: the client needs an idempotency key or status lookup.
 
-Với request-response command có side effect, giữ nguyên request ID/idempotency key khi retry qua instance khác.
+For request-response commands with side effects, keep the same request ID/idempotency key when retrying against another instance.
 
-## 7. Xử lý từng interaction model
+## 7. Handling Each Interaction Model
 
-Mỗi interaction có lifecycle và policy drain khác nhau.
+Each interaction has a different lifecycle and drain policy.
 
-| Interaction | Điều cần chờ | Policy khi hết deadline |
+| Interaction | What to Wait For | Policy at Deadline |
 |---|---|---|
-| Request-response | Handler hoàn tất và response được phát | Nếu chưa commit, hủy an toàn; nếu kết quả chưa rõ, client tra cứu/retry idempotent |
-| Fire-and-forget | Công việc server-side đã được nhận và xử lý xong | Dựa vào application work tracker/outbox; client không có protocol response xác nhận |
-| Request-stream | Stream complete hoặc được checkpoint | Hoàn tất tự nhiên, hoặc cancel và client resume/reopen từ cursor |
-| Request-channel | Input/output interaction kết thúc | Hoàn tất channel, checkpoint rồi reconnect, hoặc cancel cả interaction |
+| Request-response | Handler finishes and response is emitted | If uncommitted, cancel safely; if outcome unclear, client queries/retries idempotently |
+| Fire-and-forget | Server-side work is accepted and processed | Rely on application work tracker/outbox; client has no protocol confirmation response |
+| Request-stream | Stream completes or is checkpointed | Natural completion, or cancel and client resumes/reopens from cursor |
+| Request-channel | Input/output interaction finishes | Complete channel, checkpoint then reconnect, or cancel whole interaction |
 
-### Request-response
+### Request-Response
 
-Request-response thường ngắn. Khi gate đóng, không nhận request mới nhưng cho request đang chạy hoàn tất. Theo dõi thời gian xử lý và số request in-flight.
+Request-response calls are usually short. Once the gate closes, accept no new requests while letting running requests finish. Track processing duration and in-flight counts.
 
-Nếu deadline hết, hủy publisher có thể không rollback được side effect đã thực hiện. Với thao tác ghi dữ liệu, dùng transaction và idempotency.
+If the deadline expires, cancelling the publisher may not roll back side effects already executed. For write operations, use transactions and idempotency.
 
-### Fire-and-forget
+### Fire-and-Forget
 
-Fire-and-forget không trả response payload để xác nhận xử lý xong. Server vẫn có thể chạy handler bất đồng bộ sau khi nhận request. Vì vậy, không thể chỉ dựa vào số request đã gửi từ client để biết công việc đã hoàn tất.
+Fire-and-forget returns no response payload confirming completion. The server may still run handlers asynchronously after receiving the request. Thus, client sent counts alone cannot tell whether work finished.
 
-Nếu FNF dùng cho command quan trọng:
+If FNF is used for critical commands:
 
-- Ghi nhận công việc vào durable queue/outbox trước khi xác nhận nội bộ.
-- Theo dõi số handler đang chạy.
-- Đảm bảo shutdown chờ công việc trong ngân sách.
-- Client dùng event/ack nghiệp vụ hoặc truy vấn trạng thái nếu cần xác nhận.
+- Persist the work to a durable queue/outbox before internal acknowledgement.
+- Track running handler counts.
+- Ensure shutdown waits for work within budget.
+- Clients use business events/acks or status queries when confirmation is needed.
 
-Nếu FNF chỉ dùng cho telemetry có thể mất, policy drain có thể cho phép drop sau deadline.
+If FNF only carries droppable telemetry, the drain policy may permit dropping at the deadline.
 
-### Request-stream
+### Request-Stream
 
-Stream có thể kéo dài lâu hơn drain window. Cần quyết định stream nào được phép hoàn tất, stream nào cần checkpoint/cursor và stream nào có thể cancel.
+Streams can outlive the drain window. Decide which streams are allowed to complete, which need checkpoints/cursors, and which can be cancelled.
 
-Một subscription giá realtime có thể kết thúc nhanh bằng cách gửi terminal signal sau khi producer ngừng phát. Một stream lịch sử lớn có thể cần cursor để client mở lại từ item cuối cùng đã xử lý.
+A real-time price subscription can end quickly by sending a terminal signal after the producer stops emitting. A large historical stream may need a cursor so the client reopens from the last processed item.
 
-Không chuyển một stream đang chạy sang server khác bằng cách đổi connection. Interaction đã gắn với responder hiện tại; muốn tiếp tục cần RSocket RESUME còn hiệu lực hoặc mở stream mới ở tầng ứng dụng.
+Never migrate a live stream to another server simply by swapping connections. The interaction is bound to the current responder; continuing requires valid RSocket `RESUME` or opening a fresh stream at the application layer.
 
-### Request-channel
+### Request-Channel
 
-Request-channel có hai luồng dữ liệu hai chiều trong một interaction. Drain cần xử lý cả inbound và outbound:
+Request-channel carries two bidirectional streams inside one interaction. Draining must address both inbound and outbound:
 
-- Ngừng nhận channel mới.
-- Quyết định có tiếp tục đọc input của channel hiện tại không.
-- Hoàn tất output khi đủ điều kiện.
-- Ghi checkpoint cho message đã xử lý.
-- Cancel channel khi deadline hết.
+- Stop accepting new channels.
+- Decide whether to keep reading input on existing channels.
+- Complete output when conditions are met.
+- Checkpoint processed messages.
+- Cancel the channel when the deadline expires.
 
-Nếu chỉ đóng output mà không xử lý input completion/cancel, resource phía client hoặc server có thể còn giữ.
+Closing output alone without handling input completion/cancellation can leave resources held on client or server.
 
-## 8. Xử lý stream dài hạn
+## 8. Handling Long-Lived Streams
 
-Stream dài hạn là thách thức lớn nhất của graceful shutdown. Nếu server chờ mọi stream complete tự nhiên, drain có thể không bao giờ kết thúc.
+Long-lived streams are the biggest challenge in graceful shutdown. If the server waits for every stream to complete naturally, draining might never finish.
 
-Các chiến lược phổ biến:
+Common strategies:
 
-| Chiến lược | Cách làm | Phù hợp |
+| Strategy | Approach | Best Fit |
 |---|---|---|
-| Natural completion | Ngừng phát dữ liệu mới, hoàn tất stream | Stream hữu hạn |
-| Bounded drain | Chờ tối đa một khoảng thời gian | Stream có thể tự hoàn tất |
-| Checkpoint and resume | Lưu cursor rồi mở lại sau reconnect | Event stream dài |
-| Application re-subscribe | Client tạo stream mới từ sequence đã nhận | Subscription realtime |
-| Cancel at deadline | Hủy stream còn lại | Stream có thể khôi phục |
-| Persist and replay | Ghi event vào broker/store | Không được mất dữ liệu |
+| Natural completion | Stop emitting new data, complete stream | Finite streams |
+| Bounded drain | Wait up to a fixed duration | Streams likely to finish soon |
+| Checkpoint and resume | Save cursor and reopen after reconnect | Long event streams |
+| Application re-subscribe | Client opens new stream from last received sequence | Real-time subscriptions |
+| Cancel at deadline | Cancel remaining streams | Recoverable streams |
+| Persist and replay | Write events to broker/store | Zero data loss requirements |
 
-Với event stream, nên dùng sequence hoặc offset bền vững. Client lưu vị trí đã xử lý thành công và gửi cursor khi mở lại. Đừng chỉ lưu item cuối đã nhận nếu client có thể nhận item nhưng chưa commit xử lý.
+For event streams, use persistent sequences or offsets. The client stores the last successfully processed position and sends the cursor when reopening. Do not store only the last received item if the client can receive an item without yet committing processing.
 
-Ví dụ payload subscription:
+Example subscription payload:
 
 ~~~json
 {
@@ -329,19 +329,19 @@ Ví dụ payload subscription:
 }
 ~~~
 
-Server mới bắt đầu phát từ sequence sau vị trí đã xử lý. Cần xác định semantics inclusive/exclusive và xử lý duplicate.
+The new server starts emitting from the sequence after the processed position. Define inclusive/exclusive semantics clearly and handle duplicates.
 
-## 9. Graceful completion và cancel
+## 9. Graceful Completion vs. Cancel
 
-Complete và cancel khác nhau:
+Complete and cancel differ:
 
-- Complete: publisher kết thúc tự nhiên; downstream nhận tín hiệu hoàn tất.
-- Error: publisher kết thúc do lỗi.
-- Cancel: subscriber không còn muốn nhận dữ liệu; upstream cần dừng và cleanup.
+- Complete: publisher finishes naturally; downstream receives the completion signal.
+- Error: publisher terminates with an error.
+- Cancel: subscriber no longer wants data; upstream must stop and clean up.
 
-Trong drain, ưu tiên complete nếu nghiệp vụ có thể kết thúc tự nhiên. Dùng cancel khi client rời đi, deadline hết hoặc công việc không còn cần thiết.
+During drain, prefer completion if the business flow can finish naturally. Use cancel when the client departs, the deadline expires, or the work is no longer needed.
 
-Ví dụ server ngừng nguồn event rồi complete stream:
+Example server stopping an event source and completing the stream:
 
 ~~~java
 Sinks.Many<PriceTick> priceEvents =
@@ -356,34 +356,34 @@ void stopPriceProducer() {
 }
 ~~~
 
-tryEmitComplete chỉ kết thúc sink; mọi publisher/subscriber phía trên cần xử lý terminal signal và cleanup. Nếu sink dùng chung cho nhiều consumer, cần xác định việc complete là hành động cấp service hay chỉ của một partition.
+`tryEmitComplete` only terminates the sink; upstream publishers and downstream subscribers must handle terminal signals and clean up. If a sink is shared among multiple consumers, decide whether completion is a service-level action or scoped to one partition.
 
-Không gọi complete cho một nguồn dùng chung quá sớm nếu request đang xử lý cần tiếp tục đọc từ nó.
+Do not complete a shared source too early while active requests still need to read from it.
 
-## 10. Theo dõi active interaction
+## 10. Tracking Active Interactions
 
-Drain coordinator cần biết còn bao nhiêu interaction và chúng đã chạy bao lâu.
+The drain coordinator needs to know how many interactions remain and how long they have been running.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| rsocket.drain.state | Trạng thái ready/draining/stopped |
-| rsocket.interactions.active | Số interaction đang chạy |
-| rsocket.interactions.started | Tổng interaction đã nhận |
-| rsocket.interactions.completed | Interaction hoàn tất |
-| rsocket.interactions.cancelled | Interaction bị cancel |
-| rsocket.interactions.rejected | Interaction bị gate từ chối |
-| rsocket.interactions.duration | Thời gian interaction |
-| rsocket.drain.duration | Tổng thời gian drain |
-| rsocket.drain.remaining | Số interaction còn lại |
-| rsocket.drain.forced | Số interaction bị đóng cưỡng bức |
-| rsocket.connection.active | Connection đang mở |
-| rsocket.connection.closed | Connection đã đóng trong drain |
+| `rsocket.drain.state` | Ready/draining/stopped state |
+| `rsocket.interactions.active` | Active interactions |
+| `rsocket.interactions.started` | Total accepted interactions |
+| `rsocket.interactions.completed` | Completed interactions |
+| `rsocket.interactions.cancelled` | Cancelled interactions |
+| `rsocket.interactions.rejected` | Gate-rejected interactions |
+| `rsocket.interactions.duration` | Interaction duration |
+| `rsocket.drain.duration` | Total drain duration |
+| `rsocket.drain.remaining` | Remaining interactions |
+| `rsocket.drain.forced` | Force-closed interactions |
+| `rsocket.connection.active` | Open connections |
+| `rsocket.connection.closed` | Connections closed during drain |
 
-Tag nên giới hạn ở service, route template, interaction type, transport và outcome. Không đưa stream ID hoặc request ID duy nhất vào metric label.
+Restrict tags to service, route template, interaction type, transport, and outcome. Never put unique stream IDs or request IDs in metric labels.
 
-Log mỗi lần chuyển trạng thái:
+Log every state transition:
 
 ~~~json
 {
@@ -396,7 +396,7 @@ Log mỗi lần chuyển trạng thái:
 }
 ~~~
 
-Log khi kết thúc:
+Log on completion:
 
 ~~~json
 {
@@ -409,11 +409,11 @@ Log khi kết thúc:
 }
 ~~~
 
-Đây là log mẫu. Các trường cần lấy từ counter thực tế; không suy ra số interaction complete chỉ từ số connection đóng.
+These are sample logs. Populate fields from actual counters; never infer completed interaction counts solely from closed connection counts.
 
-## 11. Drain coordinator với deadline
+## 11. Drain Coordinator with Deadline
 
-Một coordinator điều phối các bước drain và deadline. Ví dụ dưới đây dùng abstraction cho transport vì API đóng listener/connection khác nhau giữa RSocket TCP, WebSocket và cách Spring Boot khởi tạo server.
+A coordinator orchestrates drain steps and deadlines. The example below uses a transport abstraction because listener/connection closing APIs vary across RSocket TCP, WebSocket, and how Spring Boot initializes servers.
 
 ~~~java
 public interface RSocketTransportLifecycle {
@@ -428,7 +428,7 @@ public interface RSocketTransportLifecycle {
 }
 ~~~
 
-Các method trên là contract của adapter trong ứng dụng, không phải tên API chuẩn có sẵn của mọi RSocket library.
+These methods are an application adapter contract, not built-in API names standard to every RSocket library.
 
 Coordinator:
 
@@ -467,22 +467,22 @@ public class RSocketDrainCoordinator {
 }
 ~~~
 
-Đây là skeleton để thể hiện thứ tự. Trong triển khai thực tế:
+This is a skeleton showing order. In real implementations:
 
-- stopAcceptingNewConnections cần giữ connection hiện hữu nếu transport hỗ trợ tách listener khỏi accepted channels.
-- signalConnectionClose chỉ thực hiện nếu protocol implementation có API phù hợp.
-- cancelRemainingInteractions cần cancel đúng subscription và giải phóng tài nguyên.
-- interactionRegistry phải đồng bộ với DrainGate để không bỏ sót interaction mới.
-- readiness và interactionRegistry là dependency của ứng dụng, không phải biến global.
-- Mỗi bước cần timeout và log riêng để một thao tác hạ tầng bị treo không khóa toàn bộ shutdown.
+- `stopAcceptingNewConnections` should keep existing connections open if the transport supports separating the listener from accepted channels.
+- `signalConnectionClose` runs only if the protocol implementation exposes an appropriate API.
+- `cancelRemainingInteractions` must cancel subscriptions cleanly and release resources.
+- `interactionRegistry` must synchronize with `DrainGate` so no new interactions slip through.
+- `readiness` and `interactionRegistry` are application dependencies, not globals.
+- Each step needs its own timeout and logging so a hung infrastructure call does not deadlock shutdown.
 
-Đừng gọi block trên event-loop. Lifecycle thread có thể chờ có giới hạn nếu framework yêu cầu, hoặc dùng callback bất đồng bộ để báo hoàn tất.
+Never block on the event loop. Lifecycle threads can wait boundedly if required by the framework, or use asynchronous callbacks to signal completion.
 
-## 12. Spring Boot và lifecycle của RSocket server
+## 12. Spring Boot and RSocket Server Lifecycle
 
-Spring Boot có hỗ trợ graceful shutdown cho embedded web server. Tuy nhiên, không nên mặc định rằng cấu hình graceful shutdown HTTP tự động drain mọi RSocket TCP session và mọi stream lâu dài.
+Spring Boot supports graceful shutdown for embedded web servers. However, do not assume HTTP graceful shutdown settings automatically drain every RSocket TCP session and long-lived stream.
 
-Cấu hình web server thường dùng:
+Common web server configuration:
 
 ~~~yaml
 server:
@@ -493,18 +493,18 @@ spring:
     timeout-per-shutdown-phase: 45s
 ~~~
 
-Cấu hình này giúp Spring quản lý graceful shutdown của embedded web server theo khả năng của server implementation. Nếu RSocket được phục vụ qua WebSocket trên cùng web server, việc đóng HTTP server có thể tác động tới WebSocket connection; cần kiểm thử behavior của phiên bản và transport cụ thể.
+This lets Spring manage graceful shutdown of the embedded web server according to the server implementation's capabilities. If RSocket is served over WebSocket on the same web server, shutting down the HTTP server can affect WebSocket connections; test exact behavior for your version and transport.
 
-Với RSocket TCP server hoặc session/stream cần policy riêng, triển khai một lifecycle component để:
+For a standalone RSocket TCP server or sessions/streams needing custom policies, implement a lifecycle component to:
 
-1. Chuyển readiness sang false.
-2. Đóng admission gate.
-3. Chờ active interaction.
-4. Hủy interaction quá deadline.
-5. Đóng RSocket transport.
-6. Báo lifecycle hoàn tất.
+1. Switch readiness to false.
+2. Close the admission gate.
+3. Wait for active interactions.
+4. Cancel interactions past the deadline.
+5. Close the RSocket transport.
+6. Signal lifecycle completion.
 
-Có thể tích hợp qua SmartLifecycle hoặc một lifecycle manager phù hợp. Ví dụ khung:
+You can integrate via `SmartLifecycle` or an appropriate lifecycle manager. Skeleton example:
 
 ~~~java
 @Component
@@ -572,24 +572,24 @@ public class RSocketGracefulLifecycle implements SmartLifecycle {
 }
 ~~~
 
-Đây là skeleton minh họa. Cần chọn phase để lifecycle dừng theo đúng thứ tự dependency: RSocket server nên drain khi các dependency mà handler cần vẫn còn hoạt động. SmartLifecycle phase cao thường start sau và stop trước, vì vậy cần cân nhắc thứ tự thực tế của ứng dụng.
+This is an illustrative skeleton. Choose the phase so lifecycles stop in proper dependency order: the RSocket server should drain while dependencies needed by handlers remain active. High `SmartLifecycle` phases usually start later and stop earlier, so account for the application's actual ordering.
 
-Trong code production, cần bảo đảm stop() và stop(Runnable) không vô tình chạy drain hai lần. Nên gom vào một Mono dùng chung hoặc một state machine idempotent, có timeout tổng và xử lý lỗi trước khi gọi callback.
+In production code, ensure `stop()` and `stop(Runnable)` do not accidentally run draining twice. Consolidate into a shared `Mono` or idempotent state machine with an overall timeout and error handling before invoking the callback.
 
-## 13. Kubernetes và container termination
+## 13. Kubernetes and Container Termination
 
-Trong Kubernetes, Pod termination có nhiều bước:
+In Kubernetes, Pod termination involves multiple steps:
 
-- Pod chuyển sang trạng thái terminating.
-- EndpointSlice và các thành phần mạng cập nhật endpoint.
-- preStop hook được chạy nếu cấu hình.
-- Container nhận SIGTERM.
-- Process có thời gian tới terminationGracePeriodSeconds.
-- Sau thời hạn, runtime có thể gửi SIGKILL.
+- Pod transitions to terminating state.
+- EndpointSlice and network components update endpoints.
+- `preStop` hook executes if configured.
+- Container receives SIGTERM.
+- Process has until `terminationGracePeriodSeconds`.
+- After the deadline, runtime may send SIGKILL.
 
-preStop và thời gian ứng dụng xử lý SIGTERM cùng tiêu thụ ngân sách terminationGracePeriodSeconds. Cần đặt tổng thời gian phù hợp.
+`preStop` and the application's SIGTERM handling both consume the `terminationGracePeriodSeconds` budget. Size total time appropriately.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 spec:
@@ -603,23 +603,23 @@ spec:
             port: 8081
 ~~~
 
-Endpoint /internal/drain là endpoint quản trị do ứng dụng tự triển khai; Kubernetes không tự tạo endpoint này. Nó nên đánh dấu readiness false và kích hoạt drain state. Nếu preStop chỉ sleep, thời gian propagation có thể được tạo nhưng ứng dụng chưa chắc đã ngừng nhận interaction qua connection hiện hữu.
+The `/internal/drain` endpoint is an admin endpoint implemented by the application; Kubernetes does not provide it automatically. It should flip readiness to false and activate the drain state. If `preStop` only sleeps, propagation time may pass without the application necessarily stopping new interactions on existing connections.
 
-Một ngân sách mẫu:
+Sample budget:
 
-| Giai đoạn | Thời gian |
+| Phase | Duration |
 |---|---:|
-| Endpoint propagation | 5 giây |
-| Stop admission và drain | 35 giây |
-| Force close và dispose | 10 giây |
-| Safety margin | 10 giây |
-| Tổng | 60 giây |
+| Endpoint propagation | 5 seconds |
+| Stop admission and drain | 35 seconds |
+| Force close and dispose | 10 seconds |
+| Safety margin | 10 seconds |
+| Total | 60 seconds |
 
-Đây chỉ là ví dụ. terminationGracePeriodSeconds phải lớn hơn tổng drain budget cộng margin. Nếu stream có thể chạy hàng giờ, không thể chờ tất cả stream hoàn tất trong thời gian pod termination; phải có checkpoint/re-subscribe hoặc policy cancel.
+This is only an example. `terminationGracePeriodSeconds` must exceed the total drain budget plus margin. If streams can run for hours, you cannot wait for all streams to finish during pod termination; use checkpoint/re-subscribe or a cancel policy.
 
-### Readiness probe
+### Readiness Probe
 
-Readiness endpoint phải phản ánh trạng thái drain:
+The readiness endpoint must reflect drain state:
 
 ~~~java
 @GetMapping("/internal/ready")
@@ -632,87 +632,87 @@ ResponseEntity<Void> readiness() {
 }
 ~~~
 
-Ví dụ giả định readiness được gắn với admission state. Hệ thống thật có thể có readiness tổng hợp từ dependency và lifecycle state. Liveness không nên trả fail chỉ vì gate đang drain.
+The example assumes readiness ties to admission state. Real systems may combine dependencies and lifecycle states into readiness. Liveness should not fail simply because the gate is draining.
 
-## 14. Load balancer và connection dài hạn
+## 14. Load Balancers and Long-Lived Connections
 
-Load balancer thường chọn backend khi TCP connection hoặc WebSocket handshake được thiết lập. Sau đó connection hiện hữu tiếp tục gắn với backend đã chọn.
+Load balancers typically select a backend when a TCP connection or WebSocket handshake is established. Existing connections then stay pinned to the chosen backend.
 
-Khi instance bắt đầu drain:
+When an instance begins draining:
 
-- Ngừng nhận connection mới bằng discovery/LB.
-- Thông báo hoặc đóng dần connection hiện tại.
-- Chặn interaction mới trên connection cũ.
-- Client reconnect tới một instance healthy khác.
+- Stop receiving new connections via discovery/LB.
+- Notify or gradually close existing connections.
+- Block new interactions on old connections.
+- Clients reconnect to another healthy instance.
 
-Với WebSocket, HTTP upgrade đã hoàn tất nên proxy thường giữ tunnel tới backend cũ. Thay đổi readiness không tự di chuyển tunnel sang backend khác.
+With WebSocket, the HTTP upgrade is already complete, so proxies usually hold the tunnel open to the old backend. Changing readiness does not move an existing tunnel to another backend.
 
-Với TCP, việc đóng listener không nhất thiết đóng accepted socket nếu transport cho phép tách riêng. Nhưng API server cụ thể có thể đóng cả listener lẫn connection. Phải xác minh behavior của transport adapter và test thực tế.
+With TCP, closing the listener does not necessarily close accepted sockets if the transport allows separating them. Still, specific server APIs may close both listener and connections. Verify the transport adapter's behavior and test it directly.
 
-Nếu proxy có timeout hoặc connection draining feature, phối hợp timeout của proxy với drain window của ứng dụng. Không để proxy đóng connection trước khi server có cơ hội gửi tín hiệu hoặc hoàn tất interaction.
+If a proxy has timeouts or connection-draining features, align proxy timeouts with the application's drain window. Do not let the proxy drop connections before the server has a chance to signal or finish interactions.
 
-## 15. Client xử lý connection close và reconnect
+## 15. Client Handling of Connection Close and Reconnect
 
-Khi server báo đang đóng connection hoặc transport đóng, client cần:
+When the server signals closure or the transport closes, the client must:
 
-1. Ngừng gửi interaction mới vào session cũ.
-2. Đánh dấu connection không còn nhận workload.
-3. Chờ hoặc xử lý kết quả của interaction đang chạy.
-4. Kết nối tới một instance healthy khác.
-5. Thử RSocket RESUME nếu đã bật và session state còn đủ.
-6. Nếu resume thất bại, tạo session mới.
-7. Khôi phục stream/channel ở cấp ứng dụng bằng cursor hoặc sequence.
-8. Retry command với idempotency key ổn định.
+1. Stop sending new interactions on the old session.
+2. Mark the connection as no longer accepting workload.
+3. Wait for or handle results of in-flight interactions.
+4. Connect to another healthy instance.
+5. Attempt RSocket `RESUME` if enabled and session state remains valid.
+6. If resume fails, establish a new session.
+7. Recover streams/channels at the application layer using cursors or sequences.
+8. Retry commands with stable idempotency keys.
 
-RSocket có connection-level error code CONNECTION_CLOSE để biểu thị connection đang được đóng theo cách có kiểm soát; CONNECTION_ERROR biểu thị lỗi kết nối. Cần kiểm tra cách implementation phát và xử lý các tín hiệu này. Không giả định mọi dispose trong thư viện đều tự gửi đúng frame CONNECTION_CLOSE.
+RSocket defines a connection-level error code `CONNECTION_CLOSE` indicating controlled connection closure; `CONNECTION_ERROR` indicates a connection error. Verify how your implementation emits and handles these signals. Do not assume every `dispose` call in a library automatically sends a `CONNECTION_CLOSE` frame.
 
-Client không nên reconnect vô hạn với delay cố định. Dùng exponential backoff có jitter và giới hạn attempt/deadline để tránh thundering herd khi nhiều instance cùng được deploy.
+Clients should not reconnect indefinitely on a fixed delay. Use exponential backoff with jitter and attempt/deadline caps to avoid a thundering herd when multiple instances deploy simultaneously.
 
-## 16. Resume không thay thế application recovery
+## 16. Resume Does Not Replace Application Recovery
 
-RSocket RESUME có thể khôi phục một session khi hai phía giữ đủ resume state và frame buffer. Nó không bảo đảm một session có thể được resume sau khi process đã shutdown và xóa toàn bộ state.
+RSocket `RESUME` can restore a session when both sides retain sufficient resume state and frame buffers. It does not guarantee a session can resume after a process shuts down and wipes all state.
 
-Trong rolling deployment:
+During a rolling deployment:
 
-- Nếu session state không được chia sẻ hoặc lưu bền vững, client reconnect vào instance mới có thể nhận REJECTED_RESUME.
-- Khi đó client cần tạo session mới.
-- Request-stream cần cursor/offset để mở lại từ vị trí đã xử lý.
-- Request-channel cần protocol ứng dụng để khôi phục hai chiều.
-- Request-response command cần idempotency hoặc status query.
+- If session state is not shared or persisted, clients reconnecting to a new instance may receive `REJECTED_RESUME`.
+- Clients must then create a new session.
+- Request-streams need a cursor/offset to reopen from the processed position.
+- Request-channels need an application protocol to recover bidirectionally.
+- Request-response commands need idempotency or status queries.
 
-Không chờ resume thành công sau khi instance đã dispose session state. Nếu yêu cầu continuity cao, thiết kế state ngoài process và replay semantics từ đầu.
+Do not expect resume to succeed once an instance has disposed its session state. If high continuity is required, design externalized state and replay semantics from the start.
 
-## 17. Deadline và policy cho interaction quá hạn
+## 17. Deadlines and Policies for Expired Interactions
 
-Drain cần deadline tổng và có thể có deadline riêng theo interaction.
+Drain needs a total deadline and optionally per-interaction deadlines.
 
-| Interaction | Deadline gợi ý | Hành động khi quá hạn |
+| Interaction | Suggested Deadline | Action on Expiration |
 |---|---|---|
-| Request-response ngắn | Vài giây tới vài chục giây | Hủy nếu an toàn; client xử lý kết quả chưa xác định |
-| Fire-and-forget command | Theo thời gian xử lý nghiệp vụ | Hoàn tất durable work hoặc lưu outbox |
-| Telemetry FNF | Ngắn | Có thể drop theo policy |
-| Request-stream realtime | Vài giây tới drain window | Complete hoặc checkpoint/cancel |
-| Request-stream lịch sử | Theo batch/cursor | Lưu checkpoint và mở lại |
-| Request-channel | Theo protocol nghiệp vụ | Hoàn tất input/output hoặc checkpoint/cancel |
+| Short request-response | Seconds to tens of seconds | Cancel if safe; client handles indeterminate outcome |
+| Fire-and-forget command | Per business processing time | Finish durable work or persist to outbox |
+| Telemetry FNF | Short | Can be dropped per policy |
+| Real-time request-stream | Seconds up to drain window | Complete or checkpoint/cancel |
+| Historical request-stream | Per batch/cursor | Save checkpoint and reopen |
+| Request-channel | Per business protocol | Complete input/output or checkpoint/cancel |
 
-Các con số phải dựa trên latency và yêu cầu của hệ thống. Không đặt drain timeout dài hơn termination grace period của container.
+Numbers must reflect your system's latency and requirements. Never set the drain timeout longer than the container's termination grace period.
 
-Nếu interaction có thể chạy lâu hơn deadline, cần chủ động thiết kế checkpoint. Chỉ kéo dài timeout không giải quyết được rolling deployment khi số stream không bao giờ về 0.
+If interactions can outlast the deadline, proactively design checkpoints. Merely lengthening timeouts will not solve rolling deployments when stream counts never reach zero.
 
-## 18. Drain producer và Reactor Sinks
+## 18. Draining Producers and Reactor Sinks
 
-Nếu handler phát dữ liệu từ Reactor Sinks, drain cần dừng producer trước rồi cho subscriber nhận phần dữ liệu đã được chấp nhận.
+If handlers emit data from Reactor `Sinks`, draining must stop producers first and then let subscribers receive already-accepted items.
 
-Trình tự thường là:
+Typical sequence:
 
-1. Ngừng nhận command tạo event mới.
-2. Dừng scheduler/job phát event.
-3. Flush dữ liệu cần giữ vào durable store nếu có.
-4. Complete sink nếu đây là nguồn chỉ thuộc instance đang drain.
-5. Chờ subscriber nhận terminal signal hoặc hết deadline.
-6. Dispose subscription và resource còn lại.
+1. Stop accepting commands that generate new events.
+2. Stop schedulers/jobs emitting events.
+3. Flush data that must be kept to durable storage if any.
+4. Complete the sink if it belongs exclusively to the draining instance.
+5. Wait for subscribers to receive the terminal signal or hit the deadline.
+6. Dispose remaining subscriptions and resources.
 
-Ví dụ:
+Example:
 
 ~~~java
 public Mono<Void> stopProducer() {
@@ -728,121 +728,121 @@ public Mono<Void> stopProducer() {
 }
 ~~~
 
-Nếu sink được chia sẻ giữa nhiều producer hoặc nhiều tenant, không complete sink toàn cục chỉ vì một instance dừng. Cần xác định ownership của publisher và chỉ dừng nguồn thuộc instance đó.
+If a sink is shared across multiple producers or tenants, do not complete the global sink just because one instance stops. Track publisher ownership and stop only sources owned by that instance.
 
-Đối với buffer, phải có giới hạn. Drain không nên cố flush một queue vô hạn khi consumer đã mất kết nối.
+Buffers must be bounded. Draining should not attempt to flush an unbounded queue when consumers have already disconnected.
 
-## 19. Trình tự shutdown cho nhiều dependency
+## 19. Shutdown Sequence Across Multiple Dependencies
 
-Một RSocket handler có thể phụ thuộc database, broker, cache, scheduler và HTTP client. Nếu đóng dependency trước khi interaction kết thúc, drain sẽ làm request đang chạy thất bại.
+An RSocket handler may depend on databases, brokers, caches, schedulers, and HTTP clients. Closing dependencies before interactions finish causes in-flight requests to fail during drain.
 
-Thứ tự khuyến nghị:
+Recommended order:
 
-1. Ngừng nhận traffic mới và đóng admission gate.
-2. Dừng producer/job có thể tạo interaction hoặc event mới.
-3. Flush/commit durable work và complete nguồn dữ liệu thuộc instance đang drain.
-4. Chờ active interaction sử dụng dependency hoàn tất hoặc tới deadline.
-5. Đóng RSocket transport.
-6. Đóng outbound client, database pool và broker client.
-7. Dừng scheduler, executor và event loop còn lại do ứng dụng sở hữu.
-8. Hoàn tất Spring context shutdown.
+1. Stop receiving new traffic and close the admission gate.
+2. Stop producers/jobs capable of generating new interactions or events.
+3. Flush/commit durable work and complete data sources owned by the draining instance.
+4. Wait for active interactions using dependencies to finish or hit the deadline.
+5. Close the RSocket transport.
+6. Close outbound clients, database pools, and broker clients.
+7. Stop remaining schedulers, executors, and event loops owned by the application.
+8. Finish Spring context shutdown.
 
-Thứ tự cụ thể phụ thuộc dependency graph. Ví dụ nếu scheduler phát event cho stream, phải dừng scheduler trước khi complete stream; nhưng database cần còn mở cho đến khi handler cuối cùng hoàn tất.
+Exact order depends on your dependency graph. For example, if a scheduler emits events into a stream, stop the scheduler before completing the stream; yet keep the database open until the last handler completes.
 
-## 20. Kiểm thử graceful shutdown
+## 20. Testing Graceful Shutdown
 
-Cần kiểm thử cả hành vi bình thường và khi drain không thể hoàn tất.
+Test both normal draining and cases where draining cannot complete in time.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Không có interaction | Instance dừng nhanh |
-| Request-response đang chạy | Request hoàn tất trước khi transport đóng |
-| FNF command đang chạy | Server theo dõi công việc và xử lý theo policy |
-| Stream hữu hạn | Stream complete tự nhiên |
-| Stream vô hạn | Checkpoint/cancel trước deadline |
-| Request-channel đang chạy | Cả hai chiều kết thúc có kiểm soát |
-| Connection cũ mở request mới | Admission gate từ chối |
-| Client kết nối mới trong drain | Load balancer không chọn instance |
-| Deadline hết | Interaction còn lại bị cancel/force close |
-| Client reconnect | Chọn instance healthy và dùng jitter |
-| RESUME thành công | Session tiếp tục nếu state còn đủ |
-| RESUME bị từ chối | Application recovery không mất/lặp nghiệp vụ |
-| WebSocket browser | Tunnel đóng và browser reconnect |
-| SIGTERM từ Kubernetes | Process thoát trước termination grace period |
-| Liveness trong drain | Không bị restart sớm |
-| Dependency shutdown | DB/broker còn sống tới khi handler cuối hoàn tất |
+| No interactions | Instance stops quickly |
+| In-flight request-response | Request finishes before transport closes |
+| In-flight FNF command | Server tracks work and handles per policy |
+| Finite stream | Stream completes naturally |
+| Infinite stream | Checkpointed/cancelled before deadline |
+| In-flight request-channel | Both directions end cleanly |
+| Existing connection sends new request | Admission gate rejects |
+| Client opens new connection during drain | Load balancer avoids the instance |
+| Deadline expires | Remaining interactions cancelled/force-closed |
+| Client reconnects | Selects healthy instance and applies jitter |
+| RESUME succeeds | Session continues if state remains sufficient |
+| RESUME rejected | Application recovery neither loses nor duplicates business work |
+| WebSocket browser | Tunnel closes and browser reconnects |
+| SIGTERM from Kubernetes | Process exits before termination grace period |
+| Liveness during drain | Not restarted prematurely |
+| Dependency shutdown | DB/broker stay alive until final handler finishes |
 
-### Test admission gate
+### Testing the Admission Gate
 
-- Mở một interaction và giữ nó chạy.
-- Gọi stopAccepting.
-- Thử mở interaction mới qua cùng connection.
-- Xác nhận interaction mới bị từ chối.
-- Cho interaction cũ complete.
-- Xác nhận active count về 0 và drain signal hoàn tất.
+- Open an interaction and keep it running.
+- Call `stopAccepting`.
+- Attempt to open a new interaction over the same connection.
+- Verify the new interaction is rejected.
+- Allow the old interaction to complete.
+- Verify the active count reaches 0 and the drain signal completes.
 
-### Test deadline
+### Testing the Deadline
 
-- Mở một stream không complete.
-- Bắt đầu drain với deadline ngắn.
-- Xác nhận stream được cancel khi deadline hết.
-- Xác nhận counter giảm đúng một lần.
-- Xác nhận listener/buffer/subscription được cleanup.
-- Xác nhận transport dispose và process lifecycle callback hoàn tất.
+- Open a stream that never completes.
+- Start draining with a short deadline.
+- Verify the stream is cancelled when the deadline expires.
+- Verify the counter decrements exactly once.
+- Verify listeners/buffers/subscriptions are cleaned up.
+- Verify transport disposal and process lifecycle callbacks finish.
 
-## 21. Các lỗi thường gặp
+## 21. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đặt readiness=false | Connection cũ vẫn gửi interaction mới | Admission gate hoặc connection drain |
-| Đóng listener ngay | Có thể đóng cả connection đang hoạt động tùy transport | Xác minh API và tách listener/accepted channel |
-| Chờ mọi stream vô hạn | Shutdown không kết thúc | Deadline và checkpoint/cancel |
-| Dừng database trước RSocket | Request đang chạy lỗi | Drain handler trước dependency |
-| Liveness fail ngay khi drain | Orchestrator kill process sớm | Giữ liveness healthy trong drain |
-| Retry cùng lúc | Reconnect storm | Exponential backoff + jitter |
-| Giả định dispose gửi CONNECTION_CLOSE | Client không nhận tín hiệu dự kiến | Kiểm tra protocol behavior của implementation |
-| Dựa vào RESUME sau khi process mất state | Resume bị từ chối | Application recovery |
-| Không đếm FNF work | Command có thể bị bỏ dở | Durable queue/work tracker |
-| Counter tăng/giảm sai | Drain kết thúc quá sớm hoặc treo | Một enter/leave cho mỗi interaction |
-| Complete sink dùng chung | Làm gián đoạn instance khác | Quản lý ownership của producer/sink |
-| Gọi block trên event loop | Treo I/O và làm timeout hàng loạt | Lifecycle thread/callback bất đồng bộ |
+| Setting only `readiness=false` | Old connections keep sending new interactions | Admission gate or connection drain |
+| Closing listener immediately | May also close active connections depending on transport | Verify API and separate listener/accepted channels |
+| Waiting forever for all streams | Shutdown hangs | Deadlines and checkpoint/cancel |
+| Stopping database before RSocket | In-flight requests fail | Drain handlers before dependencies |
+| Failing liveness as soon as drain starts | Orchestrator kills process early | Keep liveness healthy during drain |
+| Retrying simultaneously | Reconnect storm | Exponential backoff + jitter |
+| Assuming `dispose` sends `CONNECTION_CLOSE` | Client misses expected signal | Check implementation protocol behavior |
+| Relying on `RESUME` after process loses state | Resume rejected | Application recovery |
+| Not counting FNF work | Commands may be cut short | Durable queue/work tracker |
+| Mismatched counter increments/decrements | Drain finishes early or hangs | Exactly one enter/leave per interaction |
+| Completing a shared sink | Disrupts other instances | Manage producer/sink ownership |
+| Blocking on the event loop | Stalls I/O and triggers mass timeouts | Lifecycle threads/async callbacks |
 
-## 22. Runbook khi cần dừng một RSocket instance
+## 22. Runbook for Stopping an RSocket Instance
 
-1. Xác nhận instance thay thế đang healthy và capacity còn đủ.
-2. Kích hoạt drain state, readiness=false và đóng admission gate.
-3. Xác nhận endpoint đã rút khỏi discovery/load balancer.
-4. Ngừng accept connection mới sau propagation window, giữ accepted connection trong drain window.
-5. Theo dõi active interaction theo route và interaction type.
-6. Dừng producer/scheduler thuộc instance.
-7. Chờ request-response và stream hữu hạn hoàn tất.
-8. Theo dõi stream dài và checkpoint khi cần.
-9. Khi hết deadline, cancel interaction còn lại theo policy.
-10. Gửi connection-close signal nếu transport/protocol implementation hỗ trợ.
-11. Đóng connection và dispose RSocket server.
-12. Đóng dependency theo thứ tự lifecycle.
-13. Xác nhận process thoát trước termination grace period.
-14. Kiểm tra client reconnect, resume hoặc application recovery.
-15. Kiểm tra metric drain, lỗi và resource cleanup sau shutdown.
+1. Confirm replacement instances are healthy with sufficient capacity.
+2. Activate drain state, `readiness=false`, and close the admission gate.
+3. Confirm the endpoint has been withdrawn from discovery/load balancer.
+4. Stop accepting new connections after the propagation window, keeping accepted connections open during the drain window.
+5. Monitor active interactions by route and interaction type.
+6. Stop producers/schedulers owned by the instance.
+7. Wait for request-responses and finite streams to complete.
+8. Monitor long-lived streams and checkpoint as needed.
+9. At the deadline, cancel remaining interactions per policy.
+10. Send a connection-close signal if supported by the transport/protocol implementation.
+11. Close connections and dispose the RSocket server.
+12. Close dependencies in lifecycle order.
+13. Confirm the process exits before the termination grace period.
+14. Verify client reconnect, resume, or application recovery.
+15. Check drain metrics, errors, and resource cleanup after shutdown.
 
-Nếu drain không tiến triển, kiểm tra route nào còn active, stream nào không có deadline, publisher nào không complete và task nào đang block event loop. Không tăng termination grace period vô hạn để che giấu một stream leak.
+If draining stalls, inspect which routes remain active, which streams lack deadlines, which publishers fail to complete, and what tasks block the event loop. Do not extend the termination grace period indefinitely to mask a stream leak.
 
-## Ghi nhớ
+## Key Takeaways
 
-- RSocket connection dài hạn có thể tiếp tục mở interaction sau khi instance đã rút khỏi load balancer.
-- Readiness=false chỉ ngăn traffic mới theo cơ chế discovery/LB; cần admission gate cho connection hiện hữu.
-- Theo dõi active interaction, không chỉ active connection.
-- Request-response, FNF, stream và channel cần policy drain khác nhau.
-- FNF không có response protocol xác nhận xử lý xong; command quan trọng cần durable work tracking.
-- Stream dài hạn cần natural completion, cursor/checkpoint hoặc cancel theo deadline.
-- CONNECTION_CLOSE và CONNECTION_ERROR có ý nghĩa khác nhau; kiểm tra behavior của implementation.
-- RSocket RESUME không thay thế application recovery khi process mất session state.
-- Giữ liveness healthy trong thời gian drain; chỉ readiness chuyển false.
-- Drain phải kết thúc trước terminationGracePeriodSeconds, có safety margin.
-- Dừng RSocket interaction trước khi đóng dependency mà handler đang sử dụng.
-- Client reconnect cần backoff/jitter và idempotency/cursor để tránh mất hoặc lặp dữ liệu.
+- Long-lived RSocket connections can continue opening interactions after an instance leaves a load balancer.
+- `readiness=false` only blocks new traffic via discovery/LB; an admission gate is required for existing connections.
+- Track active interactions, not just active connections.
+- Request-response, FNF, stream, and channel require distinct drain policies.
+- FNF lacks a protocol response confirming completion; critical commands need durable work tracking.
+- Long-lived streams need natural completion, cursors/checkpoints, or deadline-based cancellation.
+- `CONNECTION_CLOSE` and `CONNECTION_ERROR` have different meanings; check implementation behavior.
+- RSocket `RESUME` does not replace application recovery when a process loses session state.
+- Keep liveness healthy during drain; only readiness becomes false.
+- Drain must finish before `terminationGracePeriodSeconds`, with safety margin.
+- Stop RSocket interactions before closing dependencies used by handlers.
+- Client reconnects need backoff/jitter and idempotency/cursors to prevent lost or duplicated data.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — Connection and Error Semantics](https://rsocket.io/about/protocol/)
 - [RSocket Protocol Specification](https://github.com/rsocket/rsocket/blob/master/Protocol.md)
@@ -852,4 +852,3 @@ Nếu drain không tiến triển, kiểm tra route nào còn active, stream nà
 - [Kubernetes — Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)
 - [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 - [Project Reactor — Sinks](https://projectreactor.io/docs/core/release/reference/coreFeatures/sinks.html)
-

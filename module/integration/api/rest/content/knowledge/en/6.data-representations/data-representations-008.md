@@ -1,40 +1,40 @@
-# Thời gian, múi giờ, định dạng chuẩn và đơn vị đo
+# Time, Timezones, Standard Formats, and Measurement Units
 
-Trong REST API, một giá trị chỉ có ích khi client và server hiểu cùng một ý nghĩa. Chuỗi `2026-11-17T09:00:00` chưa cho biết đó là thời điểm nào trên toàn cầu; số `1500` chưa cho biết đó là gam, kilôgam hay mili giây. JSON hợp lệ về cú pháp vẫn có thể tạo ra hợp đồng dữ liệu mơ hồ.
+In a REST API, a value is only useful when client and server agree on its exact meaning. The string `2026-11-17T09:00:00` does not say what instant in global time it denotes; the number `1500` does not say whether it means grams, kilograms, or milliseconds. Syntactically valid JSON can still produce an ambiguous data contract.
 
-Bài học thuộc chương **Biểu diễn dữ liệu** của module **INTEGRATION_API_REST**. Trọng tâm là thiết kế biểu diễn của resource để thời gian và đại lượng đo có ý nghĩa rõ ràng, có thể mô tả bằng OpenAPI, kiểm tra ở biên HTTP và xử lý nhất quán trong Java/Spring hoặc nền tảng tương đương. Các quyết định này cũng ảnh hưởng đến lọc dữ liệu, phân trang, cache, idempotency và lỗi trả cho client.
+This lesson belongs to the **Data Representations** chapter of the `INTEGRATION_API_REST` module. The focus is designing resource representations so time and measured quantities have unambiguous meaning, can be described in OpenAPI, validated at the HTTP boundary, and handled consistently in Java/Spring or equivalent stacks. These choices also affect filtering, pagination, caching, idempotency, and client error responses.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thời điểm tuyệt đối, ngày theo lịch, giờ địa phương, lịch hẹn và khoảng thời gian.
-- Chọn biểu diễn ngày giờ có offset, hiểu khi nào cần lưu thêm mã múi giờ.
-- Quy định định dạng, độ chính xác, quy tắc chuẩn hóa và giới hạn dữ liệu trong hợp đồng API.
-- Thiết kế bộ lọc thời gian và giá trị đo có đơn vị rõ ràng.
-- Dùng các kiểu `java.time`, `BigDecimal` và nguồn thời gian `Clock` đúng vai trò.
-- Xác định các tình huống cần kiểm thử ở biên giao tiếp.
+- Distinguish instants, calendar dates, local wall-clock times, scheduled appointments, and durations.
+- Choose timestamp representations with offsets and understand when a timezone ID must also be stored.
+- Specify formats, precision, normalization rules, and bounds in API contracts.
+- Design time filters and measured values with explicit units.
+- Use `java.time` types, `BigDecimal`, and `Clock` in their proper roles.
+- Identify scenarios that must be tested at the communication boundary.
 
-## 2. Xác định ý nghĩa trước khi chọn kiểu dữ liệu
+## 2. Determine meaning before choosing a data type
 
-Đừng bắt đầu bằng câu hỏi “trường này là string hay number?”. Hãy hỏi “giá trị này mô tả điều gì trong nghiệp vụ?”.
+Do not start with "is this field a string or a number?". Ask "what does this value represent in the business domain?".
 
-| Khái niệm | Ví dụ trong resource | Biểu diễn JSON gợi ý | Kiểu Java phù hợp |
+| Concept | Example in a resource | Suggested JSON representation | Suitable Java type |
 | --- | --- | --- | --- |
-| Một thời điểm trên dòng thời gian | Lúc server nhận phép đo | `"2026-11-17T02:00:00.123Z"` | `Instant` |
-| Ngày theo lịch, không có giờ | Ngày sinh, ngày nghỉ | `"2000-05-20"` | `LocalDate` |
-| Giờ trên đồng hồ, chưa gắn ngày | Giờ mở cửa | `"08:30:00"` | `LocalTime` |
-| Ngày giờ địa phương chưa xác định offset | Giờ người dùng chọn cho lịch hẹn | `"2026-11-20T09:00:00"` | `LocalDateTime` |
-| Ngày giờ kèm độ lệch UTC | Dữ liệu nhận từ đối tác | `"2026-11-17T09:00:00+07:00"` | `OffsetDateTime` |
-| Ngày giờ gắn quy tắc múi giờ | Lịch diễn ra tại một địa điểm | Ngày giờ địa phương và `timeZone` | `ZonedDateTime`, `ZoneId` |
-| Độ dài thời gian | Timeout, thời lượng xử lý | `1500` trong trường `timeoutMs` | `Duration` |
-| Khoảng theo lịch | Gia hạn một tháng | `{"months": 1}` theo hợp đồng riêng | `Period` |
+| An instant on the timeline | When the server received a measurement | `"2026-11-17T02:00:00.123Z"` | `Instant` |
+| Calendar date without time of day | Birth date, holiday | `"2000-05-20"` | `LocalDate` |
+| Wall-clock time without a date | Opening hours | `"08:30:00"` | `LocalTime` |
+| Local date-time without offset | User-selected appointment slot | `"2026-11-20T09:00:00"` | `LocalDateTime` |
+| Date-time with UTC offset | Data received from a partner | `"2026-11-17T09:00:00+07:00"` | `OffsetDateTime` |
+| Date-time bound to timezone rules | Event occurring at a location | Local date-time and `timeZone` | `ZonedDateTime`, `ZoneId` |
+| Elapsed length of time | Timeout, processing duration | `1500` in field `timeoutMs` | `Duration` |
+| Calendar-based span | One-month renewal | `{"months": 1}` per custom contract | `Period` |
 
-Các kiểu này diễn đạt những khái niệm khác nhau trong [API `java.time`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/package-summary.html). Chọn đúng kiểu giúp ngăn việc dùng ngày sinh như một timestamp hoặc dùng giờ địa phương như thời điểm tuyệt đối.
+These types express distinct concepts in the [`java.time` API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/package-summary.html). Choosing the right type prevents treating a birth date as a timestamp or a local wall-clock time as an absolute instant.
 
-### 2.1. Ngày sinh không phải nửa đêm UTC
+### 2.1. A birth date is not UTC midnight
 
-Với ngày sinh, biểu diễn phù hợp là:
+For a birth date, the appropriate representation is:
 
 ```json
 {
@@ -42,13 +42,13 @@ Với ngày sinh, biểu diễn phù hợp là:
 }
 ```
 
-Nếu đổi thành `2000-05-20T00:00:00Z`, client ở một offset âm có thể hiển thị ngày trước đó. Sai lệch xuất hiện vì API đã biến một ngày theo lịch thành một thời điểm. Đừng thêm giờ và múi giờ vào dữ liệu vốn không có những ý nghĩa đó.
+If turned into `2000-05-20T00:00:00Z`, clients at a negative UTC offset may display the previous day. The bug appears because the API turned a calendar date into an instant. Do not attach time-of-day and timezone to data that has neither.
 
-Ngược lại, `createdAt`, `receivedAt` hoặc `paidAt` thường cần một thời điểm tuyệt đối để các hệ thống đối chiếu sự kiện.
+Conversely, `createdAt`, `receivedAt`, or `paidAt` usually need an absolute instant so distributed systems can reconcile events.
 
-### 2.2. Thời điểm xảy ra và thời điểm ghi nhận là hai trường khác nhau
+### 2.2. Occurrence time and ingestion time are two different fields
 
-Thiết bị có thể mất kết nối rồi gửi dữ liệu muộn:
+A device may lose connectivity and send data late:
 
 ```json
 {
@@ -57,22 +57,22 @@ Thiết bị có thể mất kết nối rồi gửi dữ liệu muộn:
 }
 ```
 
-`measuredAt` do thiết bị khai báo; `receivedAt` do server cấp khi tiếp nhận. Thời gian từ client cần kiểm tra theo chính sách độ trễ và sai lệch đồng hồ. Nó không tự trở thành bằng chứng đáng tin chỉ vì có định dạng chuẩn.
+`measuredAt` is reported by the device; `receivedAt` is assigned by the server upon receipt. Client-supplied time must be checked against lateness and clock-skew policies. It does not become trustworthy evidence merely by using a standard format.
 
-Nếu nghiệp vụ yêu cầu thứ tự tiếp nhận chính xác, cần thêm cơ chế thứ tự hoặc phiên bản do server quản lý. Hai sự kiện có thể có cùng timestamp; đồng hồ của hai máy cũng có thể lệch nhau.
+If the domain requires exact ingestion ordering, add a server-managed sequence or version mechanism. Two events can share the same timestamp, and clocks across machines can drift.
 
-## 3. UTC, offset và múi giờ
+## 3. UTC, offsets, and timezones
 
-### 3.1. Hai chuỗi khác nhau có thể cùng một thời điểm
+### 3.1. Two different strings can represent the same instant
 
-Hai giá trị sau tương đương về thời điểm:
+These two values denote the same instant:
 
 ```text
 2026-11-17T09:00:00+07:00
 2026-11-17T02:00:00Z
 ```
 
-`+07:00` diễn đạt độ lệch so với UTC; đổi sang UTC phải trừ bảy giờ. Không được chỉ xóa phần offset rồi gắn chữ `Z` vào chuỗi cũ.
+`+07:00` expresses the offset from UTC; converting to UTC subtracts seven hours. Never strip the offset and append `Z` to the original clock reading.
 
 ```java
 import java.time.Instant;
@@ -85,13 +85,13 @@ Instant instant = supplied.toInstant();
 System.out.println(instant); // 2026-11-17T02:00:00Z
 ```
 
-Với trường biểu diễn một sự kiện đã xảy ra, API có thể nhận offset hợp lệ rồi trả kết quả chuẩn hóa về UTC. Nếu offset ban đầu có giá trị nghiệp vụ hoặc cần phục vụ truy vết, hãy lưu nó trong trường riêng theo hợp đồng.
+For fields representing a past event, the API can accept valid offsets and return results normalized to UTC. If the original offset has business significance or is needed for auditing, store it in a separate field per the contract.
 
-### 3.2. Offset không chứa quy tắc múi giờ
+### 3.2. An offset does not contain timezone rules
 
-`+07:00` là một độ lệch. `Asia/Ho_Chi_Minh` là mã múi giờ chứa quy tắc chuyển đổi giữa giờ địa phương và thời điểm. Một offset riêng lẻ không mô tả lịch sử hoặc quy tắc thay đổi giờ theo mùa của một vùng.
+`+07:00` is an offset. `Asia/Ho_Chi_Minh` is a timezone identifier containing rules for converting between local time and instants. A standalone offset carries no historical or daylight-saving transition rules for a region.
 
-Ví dụ lịch hẹn:
+Appointment example:
 
 ```json
 {
@@ -100,28 +100,28 @@ Ví dụ lịch hẹn:
 }
 ```
 
-Cặp dữ liệu này thể hiện ý định “9 giờ tại địa điểm đã chọn”. Khi xử lý, server tra quy tắc của `timeZone` để xác định thời điểm tương ứng. Đừng suy múi giờ từ ngôn ngữ giao diện, địa chỉ IP hay múi giờ mặc định của JVM.
+This pair expresses the intent "9 a.m. at the chosen location." When processing, the server looks up the rules of `timeZone` to resolve the corresponding instant. Never guess the timezone from UI language, IP address, or the JVM's default timezone.
 
-Tránh các tên viết tắt như `CST` trong hợp đồng công khai vì chúng có thể gây nhầm lẫn. Dùng mã vùng được hệ thống hỗ trợ và kiểm tra giá trị tại biên API.
+Avoid abbreviations like `CST` in public contracts because they are ambiguous. Use zone identifiers supported by the system and validate values at the API boundary.
 
-### 3.3. Lịch hẹn tương lai cần chính sách khi quy tắc thay đổi
+### 3.3. Future schedules need a policy when rules change
 
-Hai nhu cầu sau khác nhau:
+Two requirements differ:
 
-- Một sự kiện toàn cầu đã được chốt thời điểm: giữ nguyên `Instant`, thay đổi cách hiển thị theo múi giờ người xem.
-- Một lịch diễn ra lúc 9 giờ địa phương: giữ giờ địa phương và mã múi giờ làm ý định chính; xác định cách tính lại thời điểm nếu quy tắc múi giờ thay đổi.
+- A global event with a fixed instant: keep `Instant` constant, vary display per viewer timezone.
+- A schedule recurring at 9 a.m. local time: store local time and timezone ID as the primary intent; define how instants are recomputed if timezone rules change.
 
-Với lịch lặp, cần lưu cả quy tắc lặp, múi giờ và chính sách giải quyết giờ không tồn tại hoặc bị lặp. Lưu duy nhất offset của lần đầu tiên không đủ để tính các lần sau. Hệ thống có thể lưu thêm thời điểm đã tính để tìm kiếm, nhưng phải nêu rõ giá trị nào là nguồn sự thật.
+For recurring schedules, store the recurrence rule, timezone, and policy for nonexistent or ambiguous local times. Storing only the first occurrence's offset is insufficient for computing future occurrences. Systems may cache computed instants for querying, while stating which value is the source of truth.
 
-### 3.4. Một giờ địa phương có thể không ánh xạ duy nhất
+### 3.4. A local time may not map to a unique instant
 
-Ở vùng có thay đổi giờ theo mùa, một giờ trên đồng hồ có thể:
+In regions observing daylight saving time, a wall-clock time can:
 
-- Ánh xạ đến một thời điểm duy nhất trong trường hợp bình thường.
-- Không tồn tại khi đồng hồ chuyển tiến qua một khoảng giờ.
-- Xuất hiện hai lần khi đồng hồ được chuyển lùi.
+- Map to a single instant under normal conditions.
+- Not exist at all when clocks spring forward across a gap.
+- Occur twice when clocks fall back across an overlap.
 
-Không nên để mặc định của thư viện quyết định thay cho hợp đồng đặt lịch. Ví dụ, API có thể từ chối giờ không tồn tại và yêu cầu client chọn offset khi giờ bị lặp.
+Do not let library defaults decide scheduling contracts silently. For instance, an API can reject nonexistent times and require clients to pick an offset when a time is ambiguous.
 
 ```java
 import java.time.Instant;
@@ -159,26 +159,26 @@ public final class ScheduleResolver {
 }
 ```
 
-Phương thức `getValidOffsets` cho phép phân biệt các trường hợp này; xem [tài liệu `ZoneRules`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/zone/ZoneRules.html#getValidOffsets(java.time.LocalDateTime)). Ví dụ giả định `local` và `timeZone` đã qua kiểm tra bắt buộc; mã múi giờ không hợp lệ cũng phải được chuyển thành lỗi đầu vào, thay vì lỗi `500`.
+`getValidOffsets` distinguishes these cases; see [`ZoneRules` documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/zone/ZoneRules.html#getValidOffsets(java.time.LocalDateTime)). The example assumes `local` and `timeZone` have passed requiredness checks; invalid timezone IDs must also be mapped to input errors rather than `500`.
 
-## 4. Chọn định dạng truyền trên HTTP
+## 4. Choosing wire formats over HTTP
 
-### 4.1. Dùng một tập quy tắc cụ thể
+### 4.1. Specify a concrete rule set
 
-[RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6) mô tả định dạng timestamp cho giao tiếp Internet, là một profile của ISO 8601. Với trường biểu diễn thời điểm, dạng quen thuộc là ngày, chữ `T`, giờ và offset hoặc `Z`.
+[RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6) defines an Internet timestamp format as an ISO 8601 profile. For instant fields, the familiar form is date, `T`, time, and offset or `Z`.
 
-Đừng chỉ ghi “theo ISO 8601” rồi để mỗi client chọn một cách khác nhau. Hãy quy định dạng được nhận và dạng được trả về. Trong bài này, API phép đo sử dụng chính sách riêng sau:
+Do not write only "per ISO 8601" and let each client choose a different variant. Specify accepted input forms and canonical output forms. In this lesson, the measurement API adopts its own policy:
 
-| Thuộc tính | Quy định của API ví dụ |
+| Property | Example API specification |
 | --- | --- |
-| Dữ liệu đầu vào | Chuỗi ngày giờ có giây, chữ `T` hoa, có `Z` hoa hoặc offset `±HH:mm` |
-| Phần lẻ của giây | Không có hoặc có từ một đến ba chữ số |
-| Dữ liệu đầu ra | UTC, luôn có đúng ba chữ số mili giây, kết thúc bằng `Z` |
-| Năm | Bốn chữ số; năm đầu vào và năm sau chuẩn hóa đều trong `0000`–`9999` |
-| Giá trị không nhận | Giờ địa phương thiếu offset, offset `-00:00`, giây nhuận `:60`, chuỗi rỗng |
-| Ngày giờ không tồn tại | Từ chối, không tự chỉnh sang ngày giờ kế tiếp |
+| Input format | Date-time string with seconds, uppercase `T`, uppercase `Z` or `±HH:mm` offset |
+| Fractional seconds | Absent or 1 to 3 digits |
+| Output format | UTC, always exactly 3 millisecond digits, ending in `Z` |
+| Year | Four digits; both input year and normalized UTC year within `0000`–`9999` |
+| Rejected inputs | Offsetless local time, `-00:00` offset, leap second `:60`, empty string |
+| Nonexistent calendar dates/times | Reject; do not roll forward to the next date |
 
-Đây là tập đầu vào mà API lựa chọn hỗ trợ, không phải tuyên bố rằng mọi biểu diễn nằm ngoài bảng đều sai theo mọi chuẩn ngày giờ. Việc giới hạn rõ giúp các thư viện phía client và server có hành vi có thể dự đoán.
+This is the input subset the API chooses to accept, not a claim that representations outside this table violate all date-time standards. Explicit bounds give client and server libraries predictable behavior.
 
 ```json
 {
@@ -187,19 +187,19 @@ Phương thức `getValidOffsets` cho phép phân biệt các trường hợp n�
 }
 ```
 
-Định dạng dễ đọc theo vùng như `17/11/2026 09:00` phù hợp với giao diện người dùng. Không dùng nó làm dạng truyền mặc định giữa các dịch vụ.
+Locale-formatted strings like `17/11/2026 09:00` belong in user interfaces, not as default service-to-service wire formats.
 
-### 4.2. Độ chính xác là một phần của hợp đồng
+### 4.2. Precision is part of the contract
 
-Nếu client gửi nano giây nhưng database chỉ giữ mili giây, hệ thống phải chọn một chính sách: từ chối, cắt bớt hoặc làm tròn. Chính sách phải được công bố và áp dụng ở một điểm thống nhất.
+If clients send nanoseconds while the database keeps only milliseconds, the system must choose a policy: reject, truncate, or round. Publish the policy and apply it at one consistent point.
 
-API ví dụ từ chối đầu vào có hơn ba chữ số phần lẻ, kể cả khi các chữ số thừa đều bằng không. Với thời gian do server sinh, server cắt phần nhỏ hơn mili giây trước khi lưu và trả về. Nhờ đó, biểu diễn phản ánh đúng dữ liệu đã lưu.
+The example API rejects inputs with more than three fractional digits, even if extra trailing digits are zeros. For server-generated timestamps, the server truncates sub-millisecond parts before saving and returning. That ensures representations match persisted data accurately.
 
-Không trả chín chữ số phần lẻ rồi âm thầm chỉ lưu ba chữ số. Client có thể dùng giá trị vừa nhận để so sánh, tạo bộ lọc hoặc ký dữ liệu và gặp kết quả không ổn định.
+Never return nine fractional digits while silently storing only three. Clients may use the returned value for equality checks, filters, or signing and observe inconsistent results.
 
-### 4.3. Epoch phải công bố đơn vị và mốc
+### 4.3. Epochs must publish unit and origin
 
-Nếu hệ thống chọn số thay cho chuỗi ngày giờ, hãy đặt tên và mô tả rõ:
+If a system chooses numbers instead of date-time strings, name and document them clearly:
 
 ```json
 {
@@ -208,27 +208,27 @@ Nếu hệ thống chọn số thay cho chuỗi ngày giờ, hãy đặt tên v�
 }
 ```
 
-Hai số có ý nghĩa khác nhau: trường đầu là số mili giây tính từ mốc Unix epoch; trường sau là độ dài chờ. Không dùng chung mô tả “time in milliseconds” cho cả hai.
+These two numbers have different semantics: the first is milliseconds since the Unix epoch; the second is a wait duration. Do not share a vague description like "time in milliseconds" for both.
 
-Đơn vị giây và mili giây khác nhau một nghìn lần. Không tự đoán đơn vị dựa vào số chữ số. Với hệ sinh thái JavaScript, số nguyên vượt `2^53 - 1` không còn được biểu diễn chính xác bằng kiểu `Number`; epoch nano giây hiện đại thường vượt giới hạn này. Nếu cần truyền số nguyên lớn, cân nhắc chuỗi thập phân và công bố cách parse.
+Seconds and milliseconds differ by a factor of a thousand. Never guess units from digit counts. In JavaScript ecosystems, integers beyond `2^53 - 1` cannot be represented accurately by `Number`; modern nanosecond epochs exceed this limit. When transferring large integers, consider decimal strings and document parsing rules.
 
-Timestamp dùng số không tự giải quyết được bài toán múi giờ, độ tin cậy của đồng hồ hoặc tính duy nhất của sự kiện.
+Numeric timestamps do not automatically solve timezone, clock trustworthiness, or event uniqueness problems.
 
-### 4.4. Timestamp trong JSON khác HTTP-date
+### 4.4. JSON timestamps differ from HTTP-date
 
-HTTP có cú pháp ngày giờ riêng cho các header sử dụng `HTTP-date`. Ví dụ:
+HTTP defines its own date-time syntax for headers using `HTTP-date`. Example:
 
 ```http
 Last-Modified: Tue, 17 Nov 2026 02:00:00 GMT
 ```
 
-Không đưa trực tiếp chuỗi RFC 3339 của JSON vào `Last-Modified`. `Retry-After` có thể là ngày giờ HTTP hoặc số giây trì hoãn; hãy mô tả đúng cách API sử dụng. Những quy định này nằm trong [RFC 9110 về định dạng ngày giờ](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7) và [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
+Do not put a JSON RFC 3339 string directly into `Last-Modified`. `Retry-After` can be an HTTP-date or a delay in seconds; document the exact form your API uses. These specifications appear in [RFC 9110 date/time formats](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7) and [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
 
-## 5. Phân biệt độ dài thời gian và khoảng theo lịch
+## 5. Distinguishing elapsed durations from calendar periods
 
-### 5.1. Timeout không phải ngày giờ
+### 5.1. Timeouts are not timestamps
 
-Một timeout 1.500 mili giây là độ dài thời gian. Nó không cần múi giờ:
+A 1,500-millisecond timeout is an elapsed duration. It needs no timezone:
 
 ```json
 {
@@ -237,11 +237,11 @@ Một timeout 1.500 mili giây là độ dài thời gian. Nó không cần múi
 }
 ```
 
-`PT15M` ở đây được hợp đồng định nghĩa là 15 phút. Nếu chọn chuỗi duration, hãy nói rõ các thành phần được hỗ trợ, có cho phép số âm không và giới hạn lớn nhất. Không nhận mọi kiểu khoảng ISO 8601 chỉ vì ví dụ đơn giản parse được.
+`PT15M` here is defined by the contract as 15 minutes. If choosing duration strings, state which components are supported, whether negative values are allowed, and maximum bounds. Do not accept every ISO 8601 duration variant merely because simple examples parse.
 
-Một số nguyên có hậu tố đơn vị thường dễ dùng cho timeout. Một chuỗi duration có thể dễ đọc khi cần nhiều mức thời lượng. Chọn một biểu diễn nhất quán cho từng trường.
+An integer with a unit suffix often works well for timeouts. A duration string can be more readable across mixed time scales. Choose one consistent representation per field.
 
-### 5.2. Hai mươi bốn giờ và một ngày theo lịch có thể khác nhau
+### 5.2. Twenty-four hours and one calendar day can differ
 
 ```java
 import java.time.Duration;
@@ -252,38 +252,38 @@ ZonedDateTime afterElapsedTime = start.plus(Duration.ofHours(24));
 ZonedDateTime afterCalendarDay = start.plus(Period.ofDays(1));
 ```
 
-Đoạn mã giả định biến `start` là một `ZonedDateTime`. Phép cộng đầu thể hiện 24 giờ trôi qua; phép cộng sau thể hiện thêm một ngày theo lịch tại vùng đó. Khi đi qua lần chuyển giờ, hai kết quả có thể khác nhau. Java cũng quy định một ngày trong [`Duration`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Duration.html) là 24 giờ.
+This snippet assumes `start` is a `ZonedDateTime`. The first addition represents 24 elapsed hours; the second represents one calendar day in that zone. Across a daylight saving transition, the two results can differ. Java also defines one day in [`Duration`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Duration.html) as 24 hours.
 
-Tương tự, “một tháng” không phải số giây cố định. Với gia hạn vào cuối tháng, cần xác định ngày đích khi tháng tiếp theo không có ngày tương ứng. Đây là quy tắc nghiệp vụ phải được mô tả, không nên phát sinh ngẫu nhiên từ phép chuyển đổi sang giây.
+Similarly, "one month" is not a fixed number of seconds. For end-of-month renewals, define what target day is chosen when the next month lacks that day. This is a business rule to specify explicitly rather than deriving it accidentally from seconds conversion.
 
-Để đo thời gian thực thi trong một tiến trình, dùng nguồn thời gian đơn điệu như `System.nanoTime()` và lấy chênh lệch. Không đưa giá trị `nanoTime()` ra API như một timestamp; nó không có mốc lịch dùng chung giữa các hệ thống.
+To measure execution time within one process, use a monotonic clock such as `System.nanoTime()` and take differences. Never expose `nanoTime()` over an API as a timestamp; it has no shared calendar epoch across systems.
 
-## 6. Bộ lọc thời gian và phân trang
+## 6. Time filters and pagination
 
-### 6.1. Dùng khoảng nửa mở để nối các khoảng liền nhau
+### 6.1. Use half-open intervals to tile adjacent ranges
 
-Với collection resource, có thể thiết kế:
+For collection resources, you can design:
 
 ```http
 GET /parcel-measurements?from=2026-11-17T00%3A00%3A00Z&to=2026-11-18T00%3A00%3A00Z
 ```
 
-Quy ước `from <= measuredAt < to`, viết gọn là `[from, to)`. Một bản ghi đúng tại `to` thuộc khoảng tiếp theo. Nhờ vậy, các khoảng liên tiếp không bị trùng bản ghi tại ranh giới.
+The convention `from <= measuredAt < to`, written `[from, to)`, places a record occurring exactly at `to` in the next interval. Adjacent intervals never duplicate boundary records.
 
-Trong truy vấn dữ liệu, ý tưởng là:
+In data queries, the pattern is:
 
 ```sql
 WHERE measured_at >= :from
   AND measured_at < :to
 ```
 
-Hợp đồng phải nói rõ đang lọc theo `measuredAt` hay `receivedAt`, có bắt buộc cả hai tham số không, khoảng tối đa là bao lâu và lỗi khi `from >= to`. Đừng dùng tên `date` cho một bộ lọc thực chất cần hai thời điểm.
+The contract must state whether filtering targets `measuredAt` or `receivedAt`, whether both parameters are required, the maximum span allowed, and the error when `from >= to`. Avoid naming a filter `date` when it actually expects two instants.
 
-Khi đặt offset có dấu cộng trong query, hãy để thư viện URI mã hóa giá trị; dấu `+` cần được truyền thành `%2B` nếu bộ giải mã query có quy tắc coi `+` là dấu cách.
+When placing an offset containing `+` in a query string, let URI libraries encode the value; `+` must be transmitted as `%2B` if query decoders treat `+` as space.
 
-### 6.2. “Dữ liệu của một ngày” cần múi giờ nghiệp vụ
+### 6.2. "Data for a day" needs a business timezone
 
-Muốn lấy dữ liệu ngày `2026-11-17` theo `Asia/Ho_Chi_Minh`, hãy xác định đầu ngày đó và đầu ngày tiếp theo theo múi giờ đã chọn, rồi đổi hai mốc sang `Instant`.
+To fetch data for `2026-11-17` in `Asia/Ho_Chi_Minh`, compute the start of that day and the start of the next day in that timezone, then convert both bounds to `Instant`.
 
 ```java
 import java.time.Instant;
@@ -297,25 +297,25 @@ Instant from = day.atStartOfDay(businessZone).toInstant();
 Instant to = day.plusDays(1).atStartOfDay(businessZone).toInstant();
 ```
 
-Với ví dụ này, khoảng tương ứng là từ `2026-11-16T17:00:00Z` đến trước `2026-11-17T17:00:00Z`. Với vùng có chuyển giờ, không nên mặc định mọi ngày đều dài 24 giờ. `atStartOfDay` chọn thời điểm hợp lệ đầu ngày theo quy tắc vùng; nếu nghiệp vụ đòi hỏi xử lý khác ở ngày có chuyển đổi đặc biệt, cần quy định riêng.
+In this example, the corresponding interval runs from `2026-11-16T17:00:00Z` to before `2026-11-17T17:00:00Z`. In zones with DST transitions, never assume every day is 24 hours long. `atStartOfDay` picks the first valid instant of the day per zone rules; if the domain requires special handling on transition days, specify it separately.
 
-Tránh cách ghép `23:59:59.999` làm cuối ngày. Cách đó gắn logic nghiệp vụ vào độ chính xác lưu trữ và dễ bỏ sót dữ liệu khi hệ thống tăng độ phân giải.
+Avoid constructing `23:59:59.999` as end-of-day. That couples business logic to storage precision and drops records if resolution increases.
 
-### 6.3. Timestamp không phải khóa phân trang duy nhất
+### 6.3. Timestamps are not unique pagination keys
 
-Nếu nhiều phép đo có cùng `receivedAt`, chỉ dùng điều kiện `receivedAt > lastSeenTime` sẽ bỏ qua một số bản ghi bằng mốc cuối trang trước. Một thứ tự như `(receivedAt, id)` giúp phân biệt các bản ghi cùng timestamp:
+If multiple measurements share `receivedAt`, filtering solely by `receivedAt > lastSeenTime` skips records matching the previous page's boundary timestamp. A composite ordering like `(receivedAt, id)` distinguishes records with equal timestamps:
 
 ```sql
 ORDER BY received_at ASC, id ASC
 ```
 
-Cursor phải mang đủ thông tin để tiếp tục theo cùng thứ tự. Cơ chế này còn cần chính sách khi dữ liệu được chèn muộn hoặc bị cập nhật trong lúc phân trang. Thứ tự ổn định không tự tạo snapshot của collection.
+Cursors must carry enough state to resume in the same order. This mechanism also needs a policy for late inserts or updates during pagination. Stable ordering does not by itself create a collection snapshot.
 
-## 7. Biểu diễn đơn vị đo
+## 7. Representing measurement units
 
-### 7.1. Không để một con số đứng một mình
+### 7.1. Never let a bare number stand alone
 
-Biểu diễn mơ hồ:
+Ambiguous representation:
 
 ```json
 {
@@ -325,26 +325,26 @@ Biểu diễn mơ hồ:
 }
 ```
 
-Hai thiết kế thường dùng là đặt đơn vị trong tên trường hoặc đặt giá trị và đơn vị trong cùng object.
+Two common designs place the unit in the field name or group value and unit in an object.
 
-| Thiết kế | Ví dụ | Khi phù hợp |
+| Design | Example | When appropriate |
 | --- | --- | --- |
-| Đơn vị cố định trong tên | `"massG": 1500` | API chỉ có một đơn vị, cần dữ liệu gọn |
-| Object đại lượng | `"mass": {"value": "1.500", "unit": "kg"}` | Cần đơn vị tường minh hoặc hỗ trợ chuyển đổi |
+| Fixed unit in field name | `"massG": 1500` | API uses a single unit and needs compact payloads |
+| Quantity object | `"mass": {"value": "1.500", "unit": "kg"}` | Explicit units or conversion support required |
 
-Đơn vị cố định vẫn phải được mô tả trong schema. Với object đại lượng, bắt buộc cả `value` và `unit`; không tự lấy đơn vị từ sở thích cá nhân của người dùng.
+Even fixed units must be documented in the schema. With quantity objects, require both `value` and `unit`; never infer units from user preferences.
 
-### 7.2. Dùng mã đơn vị, tách khỏi nhãn hiển thị
+### 7.2. Use unit codes, separated from display labels
 
-API có thể quy định `kg`, `g`, `mm` và `ms` là các mã được chấp nhận, có phân biệt hoa thường. Giao diện tự hiển thị “kilôgam”, “gam” hoặc nhãn dịch tương ứng. Không dùng chuỗi `"1,5 kg"` làm dữ liệu số cần tính toán.
+An API can define `kg`, `g`, `mm`, and `ms` as accepted, case-sensitive codes. UIs handle rendering "kilograms," "grams," or translated labels. Never use a string like `"1,5 kg"` as numeric data for computation.
 
-Các mã trong ví dụ là enum do API định nghĩa. Nếu hệ thống áp dụng một bộ mã chuẩn bên ngoài, cần nêu tên bộ mã, phiên bản và phạm vi hỗ trợ; đừng gọi một tập enum tự đặt là chuẩn quốc tế.
+Codes in this example are API-defined enums. If a system adopts an external standard code set, name the standard, version, and supported subset; do not call a custom enum an international standard.
 
-Nếu hai đơn vị mô tả hai loại đại lượng khác nhau, không được chuyển đổi chỉ bằng một bảng hệ số chung. Chuyển gam sang kilôgam khác với chuyển lít sang kilôgam; trường hợp thứ hai còn cần ngữ cảnh như khối lượng riêng.
+When two units measure different physical dimensions, never convert them with a generic factor table alone. Converting grams to kilograms differs from converting liters to kilograms; the latter requires context such as density.
 
-### 7.3. Chọn đơn vị chuẩn hóa cho lưu trữ và response
+### 7.3. Pick a canonical unit for storage and responses
 
-Giả sử API nhận `g` hoặc `kg` và luôn trả `kg`:
+Suppose an API accepts `g` or `kg` and always returns `kg`:
 
 ```json
 {
@@ -353,28 +353,28 @@ Giả sử API nhận `g` hoặc `kg` và luôn trả `kg`:
 }
 ```
 
-Hợp đồng phải công bố việc chuẩn hóa, miền giá trị và sai số chấp nhận được. Nếu cần lưu giá trị nguyên gốc do thiết bị báo về, lưu riêng; đừng ghi đè ý nghĩa của trường chuẩn hóa.
+The contract must publish normalization, value bounds, and accepted precision. If original device-reported values must be kept, store them separately; never overwrite the meaning of the normalized field.
 
-Tránh trả hai trường `massKg` và `massG` có thể được cập nhật độc lập. Hai giá trị cùng mô tả một đại lượng rất dễ mất đồng bộ. Nếu cần nhiều cách biểu diễn, nên có một giá trị nguồn và những giá trị dẫn xuất do server tính.
+Avoid returning both `massKg` and `massG` if they could be updated independently. Two fields describing the same quantity drift out of sync easily. When multiple representations are needed, maintain one source value and server-derived views.
 
-### 7.4. Một số phép chuyển đổi cần quy tắc riêng
+### 7.4. Conversions requiring dedicated rules
 
-| Tình huống | Điều cần ghi rõ |
+| Case | What to specify explicitly |
 | --- | --- |
-| Mili giây và giây | Hệ số chuyển đổi và chính sách khi không chia hết |
-| Kilôgam và gam | Độ phân giải, giới hạn nhỏ nhất/lớn nhất và số chữ số phần lẻ |
-| Độ C và kelvin | Có thành phần cộng lệch mốc, không chỉ nhân hệ số |
-| `MB` và `MiB` | Nếu hỗ trợ, nêu rõ `MB = 1.000.000 byte`, `MiB = 1.048.576 byte` |
-| Tỉ lệ và phần trăm | `0.15` là tỉ lệ 15%; `15` có thể là số phần trăm nếu schema quy định |
-| Độ chính xác đo và số chữ số hiển thị | Ba chữ số phần lẻ không chứng minh thiết bị đo chính xác đến mức đó |
+| Milliseconds and seconds | Conversion factor and policy when not evenly divisible |
+| Kilograms and grams | Resolution, min/max bounds, and fractional digit count |
+| Celsius and Kelvin | Offset addition, not just scaling |
+| `MB` and `MiB` | If supported, state `MB = 1,000,000 bytes`, `MiB = 1,048,576 bytes` |
+| Ratio and percentage | `0.15` is a 15% ratio; `15` can be percentage points if schema specifies |
+| Measurement accuracy vs. display digits | Three fractional digits do not prove the sensor is accurate to that precision |
 
-Tên trường như `progressRatio` hoặc `progressPercent` giúp giảm nhầm lẫn. Miền giá trị của chúng cũng khác nhau, chẳng hạn `[0, 1]` và `[0, 100]` nếu nghiệp vụ định nghĩa tiến độ trong các khoảng này.
+Field names like `progressRatio` or `progressPercent` reduce confusion. Their ranges differ too, such as `[0, 1]` versus `[0, 100]` when the domain defines progress within those bounds.
 
-### 7.5. Số thập phân và chính sách làm tròn
+### 7.5. Decimals and rounding policy
 
-Hệ thống có thể chọn số nguyên theo đơn vị nhỏ nhất, JSON number hoặc chuỗi thập phân. Chọn theo độ chính xác cần giữ và khả năng của client.
+Systems can pick minor-unit integers, JSON numbers, or decimal strings based on required precision and client capabilities.
 
-Ví dụ dưới đây dùng chuỗi để giữ biểu diễn thập phân và công bố rằng `value` là chuỗi số, không phải JSON number:
+The example below uses strings to preserve decimal representation and declares `value` as a numeric string rather than a JSON number:
 
 ```json
 {
@@ -385,15 +385,15 @@ Ví dụ dưới đây dùng chuỗi để giữ biểu diễn thập phân và 
 }
 ```
 
-Quy tắc ví dụ: dấu thập phân là dấu chấm, không có dấu phân cách hàng nghìn, không dùng dạng số mũ, không nhận số âm hoặc bằng không, tối đa ba chữ số phần lẻ ở đầu vào. Sau chuyển đổi, khối lượng phải biểu diễn chính xác tới `0.001 kg` và không vượt `1000.000 kg`.
+Example rules: decimal separator is a dot, no thousands separators, no scientific notation, no negative or zero values, and at most three fractional digits on input. After conversion, mass must be representable exactly to `0.001 kg` and not exceed `1000.000 kg`.
 
-Trong Java, khởi tạo `BigDecimal` từ chuỗi khi cần giữ giá trị thập phân chính xác. `new BigDecimal(0.1)` bắt đầu từ một số nhị phân gần đúng. Khi thay đổi scale, hãy chọn rõ làm tròn hay từ chối; API ví dụ chọn từ chối nếu phải mất thông tin.
+In Java, construct `BigDecimal` from strings when preserving exact decimal values. `new BigDecimal(0.1)` starts from a binary approximation. When changing scale, decide explicitly between rounding and rejecting; the example API chooses to reject if information would be lost.
 
-Không dùng số `0` làm ký hiệu “không đo được” nếu `0` là giá trị hợp lệ của đại lượng. Nếu cho phép thiếu hoặc chưa biết, mô tả rõ sự khác nhau giữa thiếu field và `null`. JSON cũng không có các literal số `NaN` hay `Infinity` hợp lệ để thay cho trạng thái lỗi.
+Never use `0` as a sentinel for "not measured" when `0` is a valid measurement. If missing or unknown values are allowed, specify the difference between omitted field and `null`. Standard JSON also has no valid `NaN` or `Infinity` numeric literals to represent error states.
 
-## 8. Hợp đồng REST hoàn chỉnh cho một phép đo
+## 8. Complete REST contract for a measurement
 
-Giả sử resource `/parcel-measurements` lưu phép cân kiện hàng. Request gồm thời điểm đo và khối lượng; server cấp định danh và thời điểm nhận.
+Suppose `/parcel-measurements` stores parcel weighings. The request contains measurement timestamp and mass; the server assigns an identifier and receipt timestamp.
 
 ```http
 POST /parcel-measurements HTTP/1.1
@@ -408,7 +408,7 @@ Content-Type: application/json
 }
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 201 Created
@@ -426,21 +426,21 @@ Content-Type: application/json
 }
 ```
 
-Các quyết định cần được ghi thành hợp đồng:
+Decisions to capture in the contract:
 
-1. `measuredAt` là thời điểm từ nguồn đo; `receivedAt` do server quản lý.
-2. Server chuẩn hóa timestamp về UTC với mili giây và khối lượng về kilôgam với ba chữ số phần lẻ.
-3. `id` và `receivedAt` không phải dữ liệu mà client được tự đặt trong request tạo mới.
-4. Ngoài kiểm tra định dạng, server kiểm tra chính sách dữ liệu quá cũ hoặc đi trước đồng hồ server; ngưỡng cụ thể do nghiệp vụ quyết định.
-5. Xác thực và phân quyền quyết định ai được gửi phép đo cho kiện hàng nào. Một payload có thời gian và đơn vị hợp lệ chưa chứng minh người gửi có quyền ghi dữ liệu.
+1. `measuredAt` comes from the measurement source; `receivedAt` is managed by the server.
+2. The server normalizes timestamps to UTC milliseconds and mass to kilograms with three fractional digits.
+3. Clients cannot dictate `id` or `receivedAt` in creation requests.
+4. Beyond format checks, the server enforces policies against overly stale or future-skewed timestamps; exact thresholds are domain-defined.
+5. Authentication and authorization determine who may submit measurements for which parcel. A valid timestamp and unit do not prove write permission.
 
-Không cần đưa mọi bài toán HTTP vào cùng một DTO. Hãy giữ payload phản ánh resource; đặt quy tắc xác thực, phân quyền và xử lý lỗi ở đúng lớp chịu trách nhiệm.
+Do not cram every HTTP concern into a single DTO. Keep payloads reflective of the resource; enforce authentication, authorization, and error mapping in their respective layers.
 
-### 8.1. Lỗi cần giúp client sửa đúng dữ liệu
+### 8.1. Errors should help clients correct data
 
-Một chính sách có thể là `400 Bad Request` khi dữ liệu không phù hợp kiểu hoặc định dạng API yêu cầu, `422 Unprocessable Content` khi request đã được hiểu nhưng giá trị vi phạm quy tắc nghiệp vụ. Cách phân loại phải nhất quán với hợp đồng chung của API, không phụ thuộc ngẫu nhiên vào nơi exception phát sinh. Ý nghĩa các mã được mô tả trong [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5).
+A policy may return `400 Bad Request` for type or format mismatches, and `422 Unprocessable Content` when the request is understood yet values violate business rules. Classification must match the overall API contract rather than depending accidentally on where an exception is thrown. Code meanings are described in [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5).
 
-Ví dụ dưới đây thể hiện lỗi độ phân giải sau khi chuyển đổi: `1.5 g` bằng `0.0015 kg`, không thể giữ nguyên ở độ phân giải `0.001 kg`.
+The example below shows a post-conversion resolution error: `1.5 g` equals `0.0015 kg`, which cannot be represented at `0.001 kg` resolution.
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -448,7 +448,7 @@ Content-Type: application/json
 
 {
   "code": "MASS_RESOLUTION_NOT_SUPPORTED",
-  "message": "Khối lượng phải biểu diễn chính xác tới 0.001 kg.",
+  "message": "Mass must be representable exactly to 0.001 kg.",
   "errors": [
     {
       "field": "mass.value",
@@ -458,21 +458,21 @@ Content-Type: application/json
 }
 ```
 
-Mã lỗi ổn định giúp client xử lý tự động; thông điệp có thể được bản địa hóa. Không trả lỗi kiểu “invalid data” cho mọi trường hợp thiếu offset, sai mã đơn vị và vượt giới hạn.
+Stable error codes enable automated client handling; messages can be localized. Never return generic `"invalid data"` for all cases of missing offsets, invalid unit codes, and out-of-range values.
 
-### 8.2. Idempotency và cache phụ thuộc biểu diễn
+### 8.2. Idempotency and caching depend on representation
 
-`1.500 kg` và `1500 g` có thể cùng nghĩa; hai timestamp với offset khác nhau cũng có thể cùng thời điểm. Nếu API dùng khóa idempotency, phải định nghĩa cách xác định request có cùng nội dung: so byte nguyên bản hay so dữ liệu đã chuẩn hóa. Nếu so theo nghĩa, cần parse, validate và chuẩn hóa trước khi so sánh.
+`1.500 kg` and `1500 g` may mean the same thing; two timestamps with different offsets can represent the same instant. When using idempotency keys, define how equivalent requests are detected: raw byte comparison or canonicalized data comparison. If comparing semantically, parse, validate, and normalize before comparing.
 
-Không dùng riêng timestamp hoặc khối lượng làm khóa idempotency. Hai phép đo hợp lệ có thể có cùng giá trị. Khóa idempotency vẫn cần cơ chế quản lý độc lập theo chính sách của endpoint.
+Never use timestamp or mass alone as an idempotency key. Two distinct valid measurements can share identical values. Idempotency keys require independent management per endpoint policy.
 
-Với cache, biểu diễn chuẩn hóa giúp tránh khác biệt không cần thiết giữa các response. Nếu response thay đổi theo múi giờ hoặc hệ đơn vị mà client chọn, URL hoặc cơ chế phân biệt cache phải thể hiện lựa chọn đó. Không tùy ý thay đổi JSON của cùng một cache key theo múi giờ của máy chạy server.
+For caching, canonical representations avoid unnecessary differences across responses. If responses vary by client-chosen timezone or unit system, URLs or cache variance mechanisms must reflect that choice. Never alter JSON under the same cache key based on the server machine's timezone.
 
-`updatedAt` có độ chính xác mili giây cũng không đảm bảo mỗi lần cập nhật có một giá trị khác nhau. Khi cần kiểm soát cập nhật đồng thời, dùng phiên bản hoặc ETag được thiết kế cho mục đích đó.
+Even millisecond-precision `updatedAt` does not guarantee every update produces a distinct value. For concurrency control, use dedicated versions or ETags.
 
-## 9. Mô tả trong OpenAPI
+## 9. Describing in OpenAPI
 
-Đoạn sau là phần `components` để ghép vào một tài liệu OpenAPI 3.1; nó không phải một tài liệu OpenAPI hoàn chỉnh. Schema tách request khỏi response vì hướng ghi và hướng đọc có thể có đơn vị, độ chính xác khác nhau.
+The snippet below is a `components` section to embed in an OpenAPI 3.1 document; it is not a complete OpenAPI file. Schemas separate requests from responses because write and read directions can differ in units and precision.
 
 ```yaml
 components:
@@ -483,9 +483,9 @@ components:
       maxLength: 29
       pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})$'
       description: >-
-        Thời điểm có offset; chữ T/Z hoa; phần lẻ tối đa 3 chữ số.
-        Không nhận -00:00 hoặc giây nhuận. Ngày giờ phải tồn tại;
-        năm trước và sau chuẩn hóa UTC nằm trong 0000-9999.
+        Instant with offset; uppercase T/Z; at most 3 fractional digits.
+        Rejects -00:00 and leap seconds. Date-time must exist;
+        year before and after UTC normalization must be in 0000-9999.
       examples:
         - '2026-11-17T09:00:00.12+07:00'
 
@@ -493,7 +493,7 @@ components:
       type: string
       format: date-time
       pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'
-      description: Thời điểm UTC có đúng 3 chữ số mili giây.
+      description: UTC instant with exactly 3 millisecond digits.
       examples:
         - '2026-11-17T02:00:00.120Z'
 
@@ -507,9 +507,9 @@ components:
           maxLength: 20
           pattern: '^(0|[1-9][0-9]*)(\.[0-9]{1,3})?$'
           description: >-
-            Chuỗi thập phân dương; không số mũ, không dấu phân nhóm.
-            Sau chuyển đổi phải trong (0, 1000] kg và biểu diễn chính xác
-            tới 0.001 kg. Giá trị 0 không hợp lệ về nghiệp vụ.
+            Positive decimal string; no scientific notation, no grouping separators.
+            After conversion must be in (0, 1000] kg and exact to 0.001 kg.
+            Value 0 is invalid per business rules.
           examples: ['1500']
         unit:
           type: string
@@ -523,7 +523,7 @@ components:
         value:
           type: string
           pattern: '^(0|[1-9][0-9]*)\.[0-9]{3}$'
-          description: Khối lượng trong (0, 1000] kg, đúng 3 chữ số phần lẻ.
+          description: Mass in (0, 1000] kg, exactly 3 fractional digits.
           examples: ['1.500']
         unit:
           type: string
@@ -554,15 +554,15 @@ components:
           $ref: '#/components/schemas/CanonicalMass'
 ```
 
-`format` và `pattern` giúp diễn đạt hợp đồng nhưng không thay thế toàn bộ validation. Pattern về hình dạng không biết tháng hai có bao nhiêu ngày, còn quy tắc chuyển đổi đơn vị hoặc so sánh thời gian cần xử lý riêng. Các công cụ cũng có thể hỗ trợ kiểm tra `format` khác nhau; server vẫn phải tự bảo đảm ràng buộc. Xem [OpenAPI 3.1.1: Schema Object](https://spec.openapis.org/oas/v3.1.1.html#schema-object).
+`format` and `pattern` help express the contract yet do not replace all validation. Shape patterns do not know how many days February has, and unit conversions or timestamp comparisons require dedicated logic. Tooling support for validating `format` varies as well; the server must still enforce constraints itself. See [OpenAPI 3.1.1: Schema Object](https://spec.openapis.org/oas/v3.1.1.html#schema-object).
 
-Vì `value` là string, không gắn `minimum` hoặc `maximum` như thể nó là JSON number rồi trông chờ mọi validator hiểu giới hạn số. Ví dụ này mô tả giới hạn trong schema và kiểm tra chúng trong mã nghiệp vụ.
+Because `value` is a string, do not attach `minimum` or `maximum` as though it were a JSON number expecting validators to enforce numeric bounds. This example documents bounds in prose and enforces them in business code.
 
-## 10. Triển khai quy tắc biên bằng Java
+## 10. Implementing boundary rules in Java
 
-### 10.1. Parse timestamp và chuẩn hóa số đo
+### 10.1. Parsing timestamps and normalizing measurements
 
-Lớp dưới đây minh họa các quy tắc định dạng và chuẩn hóa của hợp đồng vừa thiết kế. Nó dùng JDK 17 trở lên, không phụ thuộc múi giờ mặc định của máy.
+The class below illustrates the formatting and normalization rules of the contract designed above. It targets JDK 17+ and has no dependency on the machine's default timezone.
 
 ```java
 import java.math.BigDecimal;
@@ -600,7 +600,7 @@ public final class MeasurementValues {
         }
 
         try {
-            // Parser kiểm tra ngày, giờ và offset thực sự hợp lệ.
+            // Parser verifies that date, time, and offset are actually valid.
             OffsetDateTime parsed = OffsetDateTime.parse(raw);
             Instant result = parsed.toInstant();
             requireFourDigitUtcYear(result);
@@ -653,7 +653,7 @@ public final class MeasurementValues {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 Instant measuredAt = MeasurementValues.parseTimestamp(
@@ -665,11 +665,11 @@ String wireMass = MeasurementValues.massKg("1500", "g").toPlainString();
 // wireMass = "1.500"
 ```
 
-Lớp tiện ích không kiểm tra quan hệ giữa `measuredAt` và thời gian hiện tại; đó là chính sách nghiệp vụ cần nguồn thời gian được truyền vào. Các mã lỗi cũng cần được lớp xử lý HTTP ánh xạ sang response phù hợp, không để `IllegalArgumentException` tự biến thành lỗi máy chủ.
+This utility does not check the relationship between `measuredAt` and current time; that is a business policy requiring an injected time source. Error codes must also be mapped by the HTTP layer to appropriate responses rather than letting `IllegalArgumentException` turn into a server error.
 
-Khi cần formatter tùy chỉnh, đừng dùng nhầm `YYYY` cho năm dương lịch: `Y` trong Java là năm theo tuần, còn `u` là năm; ký hiệu này có thể gây lỗi quanh đầu hoặc cuối năm. Các ý nghĩa pattern và formatter chuẩn được mô tả trong [tài liệu `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html).
+When writing custom formatters, do not confuse `YYYY` with calendar year: `Y` in Java is week-based year, whereas `u` is year; this mistake causes bugs around year boundaries. Pattern letters and standard formatters are documented in [`DateTimeFormatter` documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html).
 
-### 10.2. Đưa nguồn thời gian vào service
+### 10.2. Injecting the clock into services
 
 ```java
 import java.time.Clock;
@@ -689,58 +689,58 @@ public final class MeasurementClock {
 }
 ```
 
-Trong cấu hình ứng dụng có thể cung cấp `Clock.systemUTC()`; trong kiểm thử cung cấp `Clock.fixed(...)`. Server cắt thời gian nhận tới mili giây trước khi lưu. Việc truyền `Clock` giúp kiểm tra quy tắc “không quá xa trong tương lai” mà không phụ thuộc thời điểm chạy bài kiểm thử.
+Application configuration can provide `Clock.systemUTC()`; tests provide `Clock.fixed(...)`. The server truncates receipt time to milliseconds before storing. Injecting `Clock` makes testing rules like "not too far in the future" independent of when tests run.
 
-Trong ứng dụng Spring, DTO đầu vào có thể giữ các trường chuỗi như hợp đồng trên. Luồng xử lý nên là: kiểm tra cấu trúc request, parse và chuẩn hóa, kiểm tra nghiệp vụ/quyền truy cập, lưu resource, rồi tạo DTO response. Nếu dùng serializer tự động cho `java.time`, cần cấu hình và xác nhận JSON thực tế đúng độ chính xác, dạng UTC và cách biểu diễn đã công bố.
+In Spring applications, input DTOs can keep string fields per the contract above. The flow should be: validate request structure, parse and normalize, check business rules and authorization, persist resource, then construct the response DTO. When using automatic `java.time` serializers, configure and verify that emitted JSON matches the published precision, UTC form, and representation.
 
-### 10.3. Kiểu dữ liệu ở database cũng phải giữ đúng ý nghĩa
+### 10.3. Database column types must also preserve meaning
 
-Không mặc định tên cột có chữ `timestamp` là đủ. Cần xác định kiểu cột, cách driver ánh xạ, ảnh hưởng của múi giờ session và độ chính xác thực sự được giữ lại. Một kiểu có tên “with time zone” cũng không nhất thiết lưu lại mã vùng gốc mà người dùng gửi.
+Never assume a column named `timestamp` is enough. Verify column type, driver mapping, session timezone effects, and retained precision. Even a type labeled "with time zone" does not necessarily store the original zone ID sent by the user.
 
-Với thời điểm sự kiện, mục tiêu là đọc ra cùng một `Instant` đã lưu. Với lịch theo giờ địa phương, cần giữ thêm local date-time và mã vùng nếu chúng là nguồn sự thật. Với số đo, cột thập phân phải có miền giá trị và scale đủ cho đơn vị chuẩn hóa.
+For event instants, the goal is reading back the exact `Instant` stored. For local wall-clock schedules, keep local date-time and zone ID when they are the source of truth. For measurements, decimal columns must have enough range and scale for the normalized unit.
 
-Tính nhất quán phải đi xuyên qua request, mã ứng dụng, driver, database và response. Cấu hình múi giờ của một lớp không tự bảo đảm các lớp còn lại đúng.
+Consistency must span request, application code, driver, database, and response. Configuring timezone on a single layer does not ensure the remaining layers are correct.
 
-## 11. Tình huống cần kiểm thử khi hiện thực API
+## 11. Scenarios to test when implementing the API
 
-Bảng dưới là gợi ý kiểm thử cho người triển khai, không phải các bài Quiz hay Interview riêng.
+The table below suggests tests for implementers; it is not a separate Quiz or Interview set.
 
-| Nhóm | Đầu vào hoặc tình huống | Kỳ vọng |
+| Category | Input or scenario | Expectation |
 | --- | --- | --- |
-| Cùng thời điểm | `09:00:00+07:00` và `02:00:00Z` cùng ngày | Parse ra cùng `Instant` |
-| Chuẩn hóa | Phần lẻ `.12` | Response có `.120Z` sau đổi UTC |
-| Thiếu offset | `2026-11-17T09:00:00` | Lỗi định dạng |
-| Ngày không tồn tại | `2026-02-30T00:00:00Z` | Lỗi giá trị, không tự sửa |
-| Vượt precision | Phần lẻ `.1234` hoặc `.1230` | Từ chối theo hợp đồng đầu vào |
-| Biên năm | Offset làm UTC vượt miền bốn chữ số | Từ chối theo giới hạn đã công bố |
-| Múi giờ | Giờ địa phương bị lặp hoặc không tồn tại | Áp dụng chính sách đặt lịch đã mô tả |
-| Khoảng thời gian | Bản ghi đúng tại `from` hoặc `to` | Có tại `from`, không có tại `to` |
-| Ngày nghiệp vụ | Ngày đi qua lần chuyển giờ | Hai mốc lấy theo múi giờ nghiệp vụ |
-| Phân trang | Nhiều bản ghi cùng timestamp | Cursor tiếp tục bằng khóa phụ đã chọn |
-| Đơn vị | `1500 g` và `1.500 kg` | Cùng giá trị chuẩn hóa `1.500 kg` |
-| Độ phân giải | `1.5 g` | Từ chối vì cần `0.0015 kg` |
-| Biên khối lượng | `0`, số âm, trên `1000 kg` | Lỗi theo hợp đồng |
-| Mã đơn vị | Thiếu đơn vị hoặc gửi `KG` | Từ chối, không đoán đơn vị |
-| Dạng số | Chuỗi có dấu phẩy, số mũ, quá dài | Lỗi định dạng |
-| Đồng hồ | Nguồn thời gian cố định | Kết quả `receivedAt` tái lập được |
-| Lưu và đọc | Gửi, lưu, truy xuất resource | Thời điểm và giá trị chuẩn hóa giữ nguyên |
-| Khác môi trường | Chạy với múi giờ JVM khác nhau | Hợp đồng JSON vẫn giống nhau |
+| Same instant | `09:00:00+07:00` and `02:00:00Z` on the same date | Parses to the same `Instant` |
+| Normalization | Fraction `.12` | Response has `.120Z` after UTC conversion |
+| Missing offset | `2026-11-17T09:00:00` | Format error |
+| Nonexistent date | `2026-02-30T00:00:00Z` | Value error, not auto-adjusted |
+| Exceeded precision | Fraction `.1234` or `.1230` | Rejected per input contract |
+| Year bounds | Offset pushing UTC outside four digits | Rejected per published bounds |
+| Timezone | Ambiguous or nonexistent local time | Applies documented scheduling policy |
+| Time interval | Record exactly at `from` or `to` | Included at `from`, excluded at `to` |
+| Business day | Day crossing a DST transition | Bounds resolved in business timezone |
+| Pagination | Multiple records sharing timestamp | Cursor resumes using chosen secondary key |
+| Units | `1500 g` and `1.500 kg` | Same normalized value `1.500 kg` |
+| Resolution | `1.5 g` | Rejected because it requires `0.0015 kg` |
+| Mass bounds | `0`, negative, above `1000 kg` | Error per contract |
+| Unit code | Missing unit or sending `KG` | Rejected; unit not guessed |
+| Number format | String with commas, exponent, overlong | Format error |
+| Clock | Fixed clock source | Reproducible `receivedAt` output |
+| Save and read | Submit, persist, retrieve resource | Instants and normalized values preserved |
+| Different environments | Run under different JVM default timezones | JSON contract remains identical |
 
-Kiểm thử ở lớp HTTP nên xác nhận cả status code, field gây lỗi và JSON thực tế. Kiểm thử tích hợp với database phát hiện việc mất độ chính xác hoặc chuyển đổi giờ ngoài ý muốn mà kiểm thử hàm parse không thấy được.
+HTTP-layer tests should verify status codes, offending fields, and actual JSON. Database integration tests catch precision loss or unexpected time shifts that unit tests on parsing functions miss.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `LocalDateTime` cho mọi sự kiện | Thiếu dữ kiện xác định thời điểm | Dùng `Instant` hoặc ngày giờ có offset ở biên |
-| Đổi ngày sinh thành timestamp UTC | Có thể hiển thị sai ngày ở vùng khác | Dùng `LocalDate` và dạng ngày |
-| Thay offset bằng chữ `Z` mà không đổi giờ | Làm sai thời điểm | Parse rồi chuyển đổi về UTC |
-| Dùng offset cố định cho lịch lặp | Lịch có thể lệch giờ địa phương | Giữ mã vùng và quy tắc lịch |
-| Tính cuối ngày bằng `23:59:59.999` | Phụ thuộc precision, dễ sót bản ghi | Dùng đầu ngày kế tiếp làm cận trên mở |
-| Ghi epoch không có đơn vị | Client nhầm giây với mili giây | Đặt hậu tố đơn vị, mô tả mốc |
-| Đổi đơn vị của field cũ mà không đổi hợp đồng | Client tính sai nhưng vẫn parse thành công | Giữ nghĩa cũ hoặc có kế hoạch chuyển phiên bản |
-| Chuyển mọi số qua `double` | Có thể mất độ chính xác thập phân | Chọn biểu diễn và kiểu số theo yêu cầu |
-| Tự làm tròn mà không mô tả | Client không biết dữ liệu bị thay đổi | Công bố chế độ làm tròn hoặc từ chối |
-| Dùng timestamp làm khóa duy nhất | Đụng giá trị, mất bản ghi khi phân trang | Dùng định danh và thứ tự phụ rõ ràng |
+| Using `LocalDateTime` for every event | Lacks data to identify an instant | Use `Instant` or offset date-times at the boundary |
+| Converting birth dates to UTC timestamps | May render the wrong day in other regions | Use `LocalDate` and date-only format |
+| Replacing offset with `Z` without adjusting hours | Shifts the instant | Parse then convert to UTC |
+| Using fixed offsets for recurring schedules | Schedule can drift from local wall time | Store zone ID and recurrence rules |
+| Computing end-of-day as `23:59:59.999` | Precision-dependent, risks dropping records | Use start of next day as exclusive upper bound |
+| Emitting epochs without units | Clients confuse seconds and milliseconds | Add unit suffix, document origin |
+| Changing a legacy field's unit without updating the contract | Clients miscalculate while still parsing cleanly | Preserve old meaning or plan version migration |
+| Routing all numbers through `double` | Risks losing decimal precision | Choose representations and numeric types per requirement |
+| Rounding silently without documentation | Clients unaware data was altered | Publish rounding mode or reject |
+| Using timestamp as sole pagination key | Collisions drop records during pagination | Use explicit identifier and tie-breaker ordering |
 
-Một hợp đồng tốt trả lời được bốn câu hỏi cho từng field: **giá trị có ý nghĩa gì, được biểu diễn thế nào, dùng múi giờ hoặc đơn vị nào, và server làm gì khi dữ liệu không phù hợp**. Khi những câu trả lời này nhất quán từ OpenAPI đến mã xử lý và lưu trữ, client có thể tích hợp mà không cần tự đoán.
+A solid contract answers four questions for every field: **what the value means, how it is represented, which timezone or unit applies, and what the server does when data is unsuitable**. When these answers align across OpenAPI, application logic, and storage, clients can integrate without guessing.

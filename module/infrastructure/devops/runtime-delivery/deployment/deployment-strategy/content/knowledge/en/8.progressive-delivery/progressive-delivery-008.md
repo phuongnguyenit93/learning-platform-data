@@ -1,125 +1,125 @@
-# Quản lý trạng thái quy trình khi người điều phối hoặc controller khởi động lại
+# Managing Workflow State When Orchestrators or Controllers Restart
 
-**Chương: Phát hành tăng dần**
+**Chapter: Progressive Delivery**
 
-Bài học thuộc dịch vụ `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Progressive Delivery điều phối một bản phát hành qua nhiều bước: triển khai phiên bản mới, chuyển một phần traffic, quan sát chỉ số, chờ phê duyệt, tăng tỷ lệ traffic, hoàn tất hoặc rollback. Quy trình có thể kéo dài từ vài phút đến nhiều giờ và thường phụ thuộc vào nhiều hệ thống như Kubernetes API, ingress, service mesh, metrics provider, hệ thống phê duyệt và CI/CD orchestrator.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module. Progressive Delivery orchestrates a release through multiple steps: deploying a new version, shifting partial traffic, observing metrics, awaiting approvals, ramping traffic percentages, completing, or rolling back. Workflows can span minutes to hours and typically depend on multiple systems such as the Kubernetes API, ingress, service mesh, metrics providers, approval systems, and CI/CD orchestrators.
 
-Nếu người điều phối hoặc controller khởi động lại giữa chừng, quy trình phải tiếp tục từ trạng thái đã lưu và trạng thái thực tế của hệ thống. Một controller mới không được giả định rằng các thao tác trước đó chưa xảy ra; cũng không được lặp lại side effect một cách mù quáng. Bài học này trình bày cách lưu checkpoint bền vững, khôi phục bằng reconciliation, xử lý thao tác lặp, phối hợp nhiều replica controller và xác minh rollback sau khi tiến trình khởi động lại.
+If the orchestrator or controller restarts mid-flight, the workflow must resume from persisted state and actual system state. A newly started controller must neither assume earlier operations never happened nor blindly repeat side effects. This lesson covers durable checkpoint persistence, reconciliation-based recovery, handling repeated operations, coordinating multi-replica controllers, and verifying rollbacks after process restarts.
 
-## 1. Vì sao quy trình phát hành cần trạng thái bền vững?
+## 1. Why do release workflows need durable state?
 
-Một quy trình Progressive Delivery có thể đi qua các bước:
+A Progressive Delivery workflow may step through:
 
-1. Tạo workload phiên bản mới.
-2. Chờ Pod Ready và đạt điều kiện Available.
-3. Chuyển traffic đến Canary ở tỷ lệ nhỏ.
-4. Thu thập metrics và chạy Analysis.
-5. Tạm dừng để chờ thời gian quan sát hoặc phê duyệt.
-6. Tăng traffic theo từng bước.
-7. Chuyển toàn bộ traffic sang phiên bản mới.
-8. Giữ phiên bản cũ trong cửa sổ rollback rồi kết thúc release.
+1. Creating the new version's workload.
+2. Waiting for Pods to become Ready and Available.
+3. Shifting a small percentage of traffic to Canary.
+4. Collecting metrics and running Analysis.
+5. Pausing for observation windows or approvals.
+6. Stepping up traffic percentages.
+7. Routing 100% of traffic to the new version.
+8. Retaining the old version during the rollback window before closing the release.
 
-Trong khi quy trình đang chạy, tiến trình điều phối có thể bị restart vì nâng cấp, lỗi bộ nhớ, node mất kết nối, Pod bị reschedule hoặc leader controller thay đổi. Nếu tiến trình chỉ lưu vị trí bước hiện tại trong RAM, toàn bộ thông tin đó sẽ mất khi process kết thúc.
+While running, the orchestrator process can restart due to upgrades, out-of-memory errors, node disconnects, Pod rescheduling, or controller leader changes. If current step progress lives only in RAM, all of that state disappears when the process exits.
 
-Ví dụ: controller đã gọi load balancer chuyển Canary từ 10% lên 25%, nhưng bị crash trước khi ghi nhận bước mới. Khi controller chạy lại, nó có thể thấy trạng thái nội bộ vẫn là 10%. Nếu gửi lại lệnh tăng traffic mà không kiểm tra trạng thái thực tế, hệ thống có thể thực hiện sai hoặc phát sinh một lần chuyển không mong muốn.
+For example, the controller invokes the load balancer to shift Canary from 10% to 25%, then crashes before persisting the new step. Upon restart, internal state might still read 10%. Resending the traffic-shift command without inspecting actual state could cause misconfiguration or unintended transitions.
 
-Trạng thái quy trình cần được lưu ở nơi tồn tại độc lập với vòng đời của process:
+Workflow state must be persisted outside process lifetimes:
 
-- Kubernetes API, thông qua custom resource và trường status.
-- Database bền vững của CI/CD orchestrator.
-- Kho trạng thái của hệ thống progressive delivery.
-- Hệ thống event/checkpoint có cơ chế lưu và đọc lại đáng tin cậy.
+- Kubernetes API, via custom resources and their `status` subresources.
+- A durable CI/CD orchestrator database.
+- The state store of a progressive delivery system.
+- An event/checkpoint store with reliable read/write semantics.
 
-Không nên coi biến trong bộ nhớ, timer của process, local file trong container hoặc thứ tự message trong một worker là nguồn trạng thái duy nhất.
+Never rely on in-memory variables, process timers, local container files, or single-worker message ordering as the sole source of truth.
 
-## 2. Phân biệt desired state và observed state
+## 2. Distinguishing desired state and observed state
 
-Một hệ thống điều phối tốt tách biệt **trạng thái mong muốn** và **trạng thái đã quan sát**.
+A well-designed orchestrator separates **desired state** from **observed state**.
 
-- **Desired state:** người dùng hoặc pipeline yêu cầu hệ thống đạt điều gì, ví dụ release 2.8.0, Canary weight 25%, cần chờ Analysis thành công.
-- **Observed state:** những gì controller xác minh được từ Kubernetes, load balancer, metrics provider và các hệ thống phụ trợ.
-- **Checkpoint:** dấu mốc bền vững cho biết quy trình đã hoàn tất đến đâu, lần cập nhật nào được xử lý và thao tác nào đang chờ xác minh.
+- **Desired state:** what users or pipelines ask the system to achieve, e.g., release 2.8.0, Canary weight 25%, waiting for Analysis success.
+- **Observed state:** what the controller verifies from Kubernetes, load balancers, metrics providers, and auxiliary systems.
+- **Checkpoint:** a durable marker showing how far the workflow has progressed, which revision was processed, and which operations await verification.
 
-Ví dụ về các trường trạng thái có thể lưu:
+Examples of persistable state fields:
 
-| Nhóm | Trường ví dụ | Mục đích |
+| Category | Example fields | Purpose |
 |---|---|---|
-| Nhận diện release | release ID, image digest, commit SHA | Xác định chính xác bản phát hành đang xử lý |
-| Desired state | target version, target weight, strategy steps | Mục tiêu mà controller phải đạt |
-| Tiến trình | phase, current step, step attempt | Vị trí logic của quy trình |
-| Checkpoint | last completed step, operation ID, checkpoint time | Phục hồi sau crash và nhận diện thao tác đã thực hiện |
-| Observed state | observedGeneration, observed weight, Ready replicas | Ghi nhận trạng thái thực tế đã kiểm tra |
-| Analysis | query window, result ID, sample count, decision | Tiếp tục hoặc xác minh bước đánh giá |
-| Pause/approval | pause reason, deadline, approval reference | Khôi phục trạng thái chờ |
-| Rollback | stable revision, rollback phase, result | Theo dõi phục hồi |
-| Lỗi | condition, reason, message, retry count | Chẩn đoán và quyết định retry hoặc dừng |
+| Release identity | release ID, image digest, commit SHA | Pinpoint the exact release being processed |
+| Desired state | target version, target weight, strategy steps | Target the controller must converge toward |
+| Progress | phase, current step, step attempt | Logical position in the workflow |
+| Checkpoint | last completed step, operation ID, checkpoint time | Crash recovery and identifying executed operations |
+| Observed state | observedGeneration, observed weight, Ready replicas | Record verified actual state |
+| Analysis | query window, result ID, sample count, decision | Resume or verify evaluation steps |
+| Pause/approval | pause reason, deadline, approval reference | Restore waiting states |
+| Rollback | stable revision, rollback phase, result | Track recovery |
+| Errors | condition, reason, message, retry count | Diagnose faults and decide retry or halt |
 
-Với Kubernetes custom resource, `spec` thường biểu diễn desired state; `status` phản ánh tiến trình và observed state do controller cập nhật. Trường `status.observedGeneration` giúp nhận biết controller đã xử lý phiên bản spec nào. Nếu `metadata.generation` mới hơn observedGeneration, controller biết rằng còn thay đổi cấu hình chưa được xử lý.
+In Kubernetes custom resources, `spec` usually expresses desired state, while `status` reflects progress and observed state updated by the controller. `status.observedGeneration` tracks which `spec` revision the controller has processed. If `metadata.generation` exceeds `observedGeneration`, the controller knows pending spec changes remain unprocessed.
 
-Không lưu secret, token hoặc credential nhạy cảm vào status. Chỉ lưu tham chiếu đến Secret hoặc hệ thống quản lý credential.
+Never store secrets, tokens, or sensitive credentials inside `status`. Store only references to Secrets or credential managers.
 
-## 3. Mô hình trạng thái của một release
+## 3. State machine of a release
 
-Một state machine rõ ràng giúp controller biết bước nào được phép thực hiện tiếp theo và điều kiện nào khiến quy trình dừng.
+An explicit state machine tells the controller which transitions are legal next and what conditions halt the workflow.
 
-Ví dụ các phase:
+Example phases:
 
-| Phase | Ý nghĩa | Điều kiện chuyển tiếp |
+| Phase | Meaning | Transition criteria |
 |---|---|---|
-| Preparing | Tạo và kiểm tra workload mới | Workload tồn tại, cấu hình đúng |
-| WaitingForReady | Chờ Pod mới sẵn sàng | Readiness và availability đạt yêu cầu |
-| ShiftingTraffic | Điều chỉnh tỷ lệ traffic | Traffic provider xác nhận weight mong muốn |
-| Analyzing | Thu thập và đánh giá metrics | Analysis đạt ngưỡng hoặc có kết quả Fail |
-| Paused | Tạm dừng chờ thời gian hoặc phê duyệt | Hết thời gian chờ hoặc approval hợp lệ |
-| Promoting | Tăng traffic hoặc chuyển toàn bộ | Các bước trước đã đạt |
-| Verifying | Kiểm tra sau cutover | SLO và chỉ số nghiệp vụ ổn định |
-| RollingBack | Chuyển traffic về bản ổn định | Stable target đã được xác minh |
-| Completed | Release hoàn tất | Traffic, workload và điều kiện kết thúc đã đúng |
-| RolledBack | Release kết thúc bằng việc phục hồi phiên bản ổn định | Stable được xác minh và release mới đã dừng |
-| Failed | Quy trình không thể tiếp tục tự động | Cần can thiệp hoặc quyết định xử lý |
+| Preparing | Creating and validating new workloads | Workload exists, configuration valid |
+| WaitingForReady | Waiting for new Pods to become ready | Readiness and availability met |
+| ShiftingTraffic | Adjusting traffic ratios | Traffic provider confirms target weight |
+| Analyzing | Collecting and evaluating metrics | Analysis passes thresholds or fails |
+| Paused | Paused waiting for time or approval | Wait elapsed or valid approval received |
+| Promoting | Ramping traffic or switching fully | Prior steps satisfied |
+| Verifying | Post-cutover checks | SLOs and business indicators stable |
+| RollingBack | Returning traffic to stable | Stable target verified |
+| Completed | Release finished | Traffic, workloads, and exit criteria accurate |
+| RolledBack | Release ended by restoring stable | Stable verified and new release halted |
+| Failed | Workflow cannot proceed automatically | Requires human intervention or decision |
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Preparing
     Preparing --> WaitingForReady
-    WaitingForReady --> ShiftingTraffic: Pod đạt điều kiện
-    ShiftingTraffic --> Analyzing: Weight được xác minh
-    Analyzing --> Paused: Cần chờ hoặc phê duyệt
-    Analyzing --> Promoting: Metrics đạt
-    Paused --> Analyzing: Tiếp tục đánh giá
-    Paused --> Promoting: Approval hợp lệ
-    Promoting --> ShiftingTraffic: Còn bước tăng weight
-    Promoting --> Verifying: Đã chuyển toàn bộ
-    Verifying --> Completed: SLO ổn định
-    Analyzing --> RollingBack: Metrics thất bại
-    Verifying --> RollingBack: Có lỗi sau cutover
-    RollingBack --> Failed: Rollback không thể xác minh
-    RollingBack --> RolledBack: Stable được phục hồi
+    WaitingForReady --> ShiftingTraffic: Pods meet criteria
+    ShiftingTraffic --> Analyzing: Weight verified
+    Analyzing --> Paused: Wait or approval needed
+    Analyzing --> Promoting: Metrics pass
+    Paused --> Analyzing: Resume evaluation
+    Paused --> Promoting: Valid approval
+    Promoting --> ShiftingTraffic: More weight steps remain
+    Promoting --> Verifying: Full traffic shifted
+    Verifying --> Completed: SLOs stable
+    Analyzing --> RollingBack: Metrics failed
+    Verifying --> RollingBack: Post-cutover fault
+    RollingBack --> Failed: Rollback unverifiable
+    RollingBack --> RolledBack: Stable restored
     Completed --> [*]
     RolledBack --> [*]
 ~~~
 
-State machine cần xác định rõ các chuyển tiếp hợp lệ. Ví dụ, không thể chuyển từ Preparing thẳng sang Completed nếu chưa có bằng chứng workload đã sẵn sàng và traffic đang ở đúng phiên bản. Khi controller restart, nó đọc phase đã lưu, quan sát tài nguyên thực tế rồi tiếp tục reconcile đến trạng thái hợp lệ tiếp theo.
+The state machine must enforce valid transitions. For example, it cannot jump straight from `Preparing` to `Completed` without evidence that workloads are ready and traffic points to the right version. When a controller restarts, it reads the saved phase, observes real resources, and continues reconciling toward the next valid state.
 
-Tên phase không phải bằng chứng rằng thao tác đã thành công. Nếu status ghi `ShiftingTraffic`, controller vẫn phải truy vấn traffic provider để xác minh tỷ lệ thực tế.
+A phase name is not proof that an action succeeded. If `status` says `ShiftingTraffic`, the controller must still query the traffic provider to verify actual weights.
 
-## 4. Lưu checkpoint đúng thời điểm
+## 4. Saving checkpoints at the right moment
 
-Checkpoint phải được ghi ở nơi bền vững và có đủ thông tin để process mới tiếp tục. Với mỗi bước có side effect, nên lưu ý định thao tác, thực hiện thao tác theo cách idempotent, xác minh kết quả rồi ghi nhận hoàn tất.
+Checkpoints must be durably stored with enough context for a new process to resume. For every step with side effects, persist operation intent, execute idempotently, verify the outcome, and then record completion.
 
-Một mẫu trình tự:
+A standard sequence:
 
-1. Đọc release và checkpoint hiện tại.
-2. Tạo operation ID ổn định cho bước cần thực hiện.
-3. Ghi trạng thái bước đang chạy cùng operation ID.
-4. Gọi hệ thống đích bằng operation ID hoặc idempotency key nếu API hỗ trợ.
-5. Đọc lại trạng thái thực tế từ hệ thống đích.
-6. Nếu trạng thái đã đạt mục tiêu, ghi checkpoint hoàn tất.
-7. Nếu chưa đạt, retry có giới hạn hoặc chuyển sang trạng thái lỗi cần xử lý.
+1. Read the release and current checkpoint.
+2. Generate a deterministic operation ID for the step.
+3. Persist the in-progress step state along with the operation ID.
+4. Invoke the target system passing the operation ID or idempotency key if supported.
+5. Read back actual state from the target system.
+6. If actual state matches the target, persist the completed checkpoint.
+7. If not yet matched, run bounded retries or transition to a failure state requiring handling.
 
-Ví dụ checkpoint:
+Checkpoint example:
 
 ~~~yaml
 status:
@@ -143,26 +143,26 @@ status:
       reason: WaitingForTrafficVerification
 ~~~
 
-Đây là cấu trúc minh họa cho một custom resource; field thực tế phải theo schema của controller đang sử dụng. `desiredWeight: 25` biểu diễn mục tiêu, còn `observed.trafficWeight: 10` cho biết controller chưa xác minh được hệ thống đã chuyển sang 25%.
+This illustrates a custom resource layout; real fields must match your controller's schema. `desiredWeight: 25` represents the target, while `observed.trafficWeight: 10` indicates the controller has not yet verified the shift to 25%.
 
-Không ghi checkpoint hoàn tất trước khi thao tác được xác minh. Ngược lại, nếu chỉ ghi checkpoint sau thao tác mà không có operation ID ổn định, crash ở giữa có thể khiến controller không biết nên retry hay bỏ qua.
+Never mark a checkpoint completed before verifying the operation. Conversely, recording a checkpoint only afterward without a deterministic operation ID leaves a restarted controller unsure whether to retry or skip after a mid-step crash.
 
-Với database, cập nhật checkpoint nên dùng transaction và optimistic concurrency. Với Kubernetes API, cập nhật status phải xử lý conflict do `resourceVersion` thay đổi; đọc lại resource mới nhất, tính lại trạng thái rồi thử ghi lại thay vì ghi đè status của controller khác.
+In databases, use transactions and optimistic concurrency for checkpoint updates. With the Kubernetes API, status updates must handle `resourceVersion` conflicts by re-reading the latest resource, recomputing state, and retrying instead of overwriting another controller's status.
 
-## 5. Reconciliation: cách controller tiếp tục sau restart
+## 5. Reconciliation: how controllers resume after restarts
 
-Controller Kubernetes hoạt động theo mô hình reconciliation. Nó không phụ thuộc vào việc process nhớ chính xác đã chạy callback nào trước đó; mỗi lần reconcile, nó đọc desired state, quan sát actual state rồi xác định hành động cần thiết.
+Kubernetes controllers operate via reconciliation. They do not depend on remembering which callbacks previously ran in memory; every reconcile reads desired state, observes actual state, and determines the required action.
 
-Quy trình khôi phục tổng quát:
+General recovery loop:
 
-1. Controller mới khởi động và đăng ký watches hoặc bắt đầu đồng bộ cache.
-2. Controller đọc lại custom resource hoặc workflow record từ kho bền vững.
-3. Controller đọc các resource liên quan như Deployment, ReplicaSet, Pod, Service, Ingress hoặc traffic route.
-4. Controller truy vấn hệ thống metrics và trạng thái analysis nếu bước đó đang hoạt động.
-5. So sánh trạng thái thực tế với mục tiêu và checkpoint đã lưu.
-6. Nếu thao tác trước đã thành công nhưng checkpoint chưa kịp ghi, controller nhận diện trạng thái đích và đánh dấu bước hoàn tất.
-7. Nếu thao tác chưa xảy ra, controller thực hiện lại theo operation ID.
-8. Nếu trạng thái mâu thuẫn hoặc không thể xác minh, controller dừng ở condition rõ ràng để tránh thực hiện một hành động không an toàn.
+1. New controller starts and registers watches or warms caches.
+2. Controller reads custom resources or workflow records from durable storage.
+3. Controller reads related resources such as Deployments, ReplicaSets, Pods, Services, Ingresses, or traffic routes.
+4. Controller queries metrics systems and analysis state if an evaluation step is active.
+5. Compare actual state against desired targets and persisted checkpoints.
+6. If a previous action succeeded before its checkpoint persisted, recognize the target state and mark the step done.
+7. If the action has not occurred, re-execute using the same operation ID.
+8. If actual state conflicts or cannot be verified, pause with an explicit condition rather than taking unsafe actions.
 
 Pseudocode:
 
@@ -192,65 +192,65 @@ reconcile(release):
     scheduleNextReconcile()
 ~~~
 
-Reconcile có thể chạy nhiều lần cho cùng một release. Vì vậy, cùng một trạng thái đầu vào phải dẫn đến cùng mục tiêu và không tạo side effect trùng lặp.
+Reconcile may run multiple times for the same release. Identical input state must converge toward the same goal without creating duplicate side effects.
 
-Không nên viết logic theo kiểu “callback A chạy đúng một lần rồi callback B chạy một lần”. Process có thể crash sau khi A đã tạo tài nguyên nhưng trước khi ghi lại kết quả. Reconcile cần có khả năng phát hiện tài nguyên đã tồn tại và tiếp tục an toàn.
+Avoid writing logic shaped like "run callback A once, then callback B once." A process can crash after A creates a resource but before persisting completion. Reconciliation must detect already-created resources and resume safely.
 
-## 6. Idempotency và thao tác với hệ thống bên ngoài
+## 6. Idempotency and external system mutations
 
-Kubernetes API và các hệ thống cloud không tham gia cùng một transaction phân tán với database của orchestrator. Do đó, không thể mặc định rằng cập nhật trạng thái trong database và chuyển traffic bên ngoài sẽ thành công cùng lúc.
+The Kubernetes API and cloud systems do not share a distributed transaction with an orchestrator's database. You cannot assume updating local status and shifting external traffic succeed atomically.
 
-Một tình huống phổ biến:
+Common scenario:
 
-- Orchestrator ghi operation intent: chuyển traffic sang 25%.
-- Load balancer nhận lệnh và chuyển thành công.
-- Orchestrator crash trước khi ghi checkpoint completed.
-- Process mới chạy lại và thấy operation vẫn đang chờ.
+- Orchestrator logs operation intent: shift traffic to 25%.
+- Load balancer accepts and applies the change.
+- Orchestrator crashes before persisting the completed checkpoint.
+- A new process starts and sees the operation still pending.
 
-Nếu API traffic provider hỗ trợ idempotency key, dùng operation ID ổn định cho lần thực hiện đó. Nếu không, truy vấn actual weight trước khi gửi lại lệnh. Không tạo operation ID mới mỗi lần retry vì hệ thống đích có thể coi đó là một thao tác mới.
+If the traffic provider API supports idempotency keys, pass the deterministic operation ID. If not, query actual weights before re-issuing commands. Never mint a fresh operation ID on every retry, or the target system may treat it as a brand-new mutation.
 
-| Thao tác | Cách làm idempotent |
+| Operation | Idempotent pattern |
 |---|---|
-| Tạo Deployment hoặc Service | Dùng tên/label ổn định, apply desired manifest và kiểm tra owner |
-| Tạo AnalysisRun | Dùng tên duy nhất theo release và step, đọc kết quả trước khi tạo lại |
-| Chuyển traffic weight | Ghi operation ID, đọc actual weight và chỉ điều chỉnh khi chưa đạt |
-| Tạo approval request | Dùng release ID + step ID làm khóa chống tạo trùng |
-| Gửi notification | Dùng notification ID và trạng thái delivery; không gửi lại tùy tiện |
-| Rollback | Xác định stable revision đích, đọc traffic/workload hiện tại và áp dụng cùng mục tiêu |
-| Xóa tài nguyên tạm | Kiểm tra owner reference và trạng thái release trước khi xóa |
+| Create Deployment or Service | Use stable names/labels, apply desired manifest, verify owners |
+| Create AnalysisRun | Use unique names per release and step, read existing results before recreating |
+| Shift traffic weight | Persist operation ID, read actual weight, mutate only if target unmet |
+| Create approval request | Key by `release ID + step ID` to prevent duplicates |
+| Send notifications | Use notification ID and delivery status; avoid blind resends |
+| Rollback | Pin target stable revision, read current traffic/workloads, converge to same target |
+| Delete temporary resources | Verify owner references and release state before deletion |
 
-Idempotency không đồng nghĩa mọi thao tác đều có thể lặp mà không cần kiểm tra. Ví dụ, gửi email, tạo thanh toán hoặc phát event có thể tạo side effect mỗi lần gọi. Những thao tác này cần idempotency key ở hệ thống đích hoặc một outbox/delivery record có khóa duy nhất.
+Idempotency does not mean every call can be blindly repeated without checks. Sending emails, creating payments, or emitting events can trigger side effects per call. These require target-side idempotency keys or a uniquely keyed outbox/delivery log.
 
-Mô hình phổ biến là **at-least-once execution với idempotent effect**: controller có thể gọi lại thao tác, nhưng hệ thống đích nhận diện cùng operation ID và không thực hiện side effect lần thứ hai.
+The standard pattern is **at-least-once execution with idempotent effects**: the controller may invoke an action again, while the target recognizes the shared operation ID and suppresses duplicate side effects.
 
-## 7. Phối hợp nhiều controller bằng leader election và fencing
+## 7. Multi-controller coordination via leader election and fencing
 
-Một controller có thể chạy nhiều replica để tăng tính sẵn sàng. Nếu nhiều replica cùng điều khiển một release mà không có cơ chế phối hợp, chúng có thể cùng chuyển traffic, ghi status hoặc tạo AnalysisRun.
+Controllers often run multiple replicas for high availability. Without coordination, multiple replicas acting on the same release could shift traffic, write statuses, or spawn duplicate AnalysisRuns simultaneously.
 
-Trong Kubernetes, leader election thường dùng Lease object:
+In Kubernetes, leader election typically uses a Lease object:
 
-- Một replica giữ Lease và được quyền thực hiện công việc điều phối.
-- Các replica khác theo dõi Lease và chờ.
-- Khi leader mất khả năng gia hạn Lease, replica khác có thể trở thành leader.
-- Leader mới đọc lại trạng thái bền vững và tiếp tục reconcile.
+- One replica acquires the Lease and performs orchestration.
+- Other replicas watch the Lease and stand by.
+- When the leader fails to renew the Lease, another replica takes over.
+- The new leader reads durable state and resumes reconciliation.
 
-Leader election giảm khả năng nhiều controller cùng chủ động thực hiện thao tác, nhưng không tự bảo đảm mọi request của leader cũ đã biến mất. Một request đang gửi đến cloud API có thể vẫn hoàn tất sau khi Lease hết hạn.
+Leader election reduces concurrent mutations, yet does not magically cancel in-flight requests from an old leader. An API call sent to a cloud load balancer might still arrive after its Lease expired.
 
-Với hệ thống hỗ trợ, dùng **fencing token** hoặc generation tăng dần để hệ thống đích từ chối thao tác từ leader cũ. Nếu API đích không hỗ trợ fencing, cần operation ID, kiểm tra generation và đọc trạng thái thực tế trước mỗi side effect quan trọng.
+Where supported, pass **fencing tokens** or monotonically increasing generations so target APIs reject stale-leader requests. When target APIs lack fencing, rely on operation IDs, generation checks, and reading actual state before every major side effect.
 
-Nguyên tắc:
+Guidelines:
 
-- Không coi local mutex là khóa phân tán.
-- Không giả định một process chỉ có một reconcile tại một thời điểm nếu worker queue cho phép xử lý song song.
-- Dùng optimistic concurrency khi cập nhật resource status.
-- Giới hạn một thao tác đang chạy cho mỗi release/step nếu logic yêu cầu thứ tự.
-- Controller mới phải chờ đồng bộ cache hoặc đọc trực tiếp API trước khi thực hiện thao tác có rủi ro.
+- Never treat a local mutex as a distributed lock.
+- Never assume one process runs only one reconcile at a time if worker queues allow parallel workers.
+- Use optimistic concurrency when updating resource statuses.
+- Limit active operations to one per release/step when ordering matters.
+- New leaders must wait for cache sync or read directly from the API before performing risky mutations.
 
-## 8. Khôi phục pause, timer và approval
+## 8. Recovering pauses, timers, and approvals
 
-Progressive Delivery thường có bước chờ. Nếu dùng timer trong bộ nhớ, thời gian chờ sẽ mất khi controller restart hoặc container được reschedule.
+Progressive Delivery frequently includes wait steps. In-memory timers are lost whenever controllers restart or containers reschedule.
 
-Thay vì lưu một timer process-local, hãy lưu thời điểm bắt đầu và deadline bền vững:
+Instead of storing process-local timers, persist start timestamps and deadlines durably:
 
 ~~~yaml
 status:
@@ -262,63 +262,63 @@ status:
     approvalRequired: false
 ~~~
 
-Khi controller khởi động lại:
+When the controller restarts:
 
-1. Đọc phase Paused.
-2. Đọc resumeAt từ kho bền vững.
-3. So sánh với đồng hồ hiện tại theo UTC.
-4. Nếu chưa đến hạn, lên lịch reconcile tiếp theo.
-5. Nếu đã đến hạn, kiểm tra lại điều kiện liên quan rồi mới tiếp tục.
+1. Read the `Paused` phase.
+2. Read `resumeAt` from durable storage.
+3. Compare against current UTC time.
+4. If not yet due, schedule the next reconcile.
+5. If due, re-verify relevant conditions before advancing.
 
-Không chỉ dựa vào timer callback đã đăng ký trước khi crash. Controller cần có thể tái tạo lịch từ timestamp đã lưu.
+Never rely solely on callback timers registered before a crash. Controllers must reconstruct schedules from persisted timestamps.
 
-Với phê duyệt thủ công, lưu approval reference, người phê duyệt, thời điểm, release ID và step được phê duyệt. Khi nhận approval, xác minh nó thuộc đúng release và đúng generation. Approval cũ không nên tự động áp dụng cho một release mới hoặc cấu hình đã thay đổi.
+For manual approvals, persist approval references, approvers, timestamps, release IDs, and approved steps. When receiving an approval, verify it matches the current release and generation. Stale approvals must never carry over to a new release or changed configuration.
 
-Nếu người dùng hủy release trong lúc Paused, controller phải xử lý cancel như một chuyển trạng thái bền vững, sau đó reconcile để dừng hoặc rollback tài nguyên theo chính sách.
+If a user cancels a release while `Paused`, persist cancellation as a durable state transition and reconcile to halt or roll back resources per policy.
 
-## 9. Khôi phục Analysis và metrics sau restart
+## 9. Recovering Analysis and metrics after restarts
 
-Analysis có thể chạy trong một khoảng thời gian và phụ thuộc metrics provider. Controller restart không nên khởi tạo một cửa sổ đánh giá mới tùy tiện vì điều đó làm thay đổi mẫu số hoặc bỏ qua dữ liệu lỗi đã quan sát.
+Analysis runs over an interval and depends on metrics providers. A controller restart should not arbitrarily reset an evaluation window, as that alters denominators or discards previously observed errors.
 
-Checkpoint Analysis nên lưu:
+Analysis checkpoints should store:
 
-- AnalysisRun ID hoặc tên tài nguyên duy nhất.
-- Release ID và step index.
-- Query, metric definition hoặc phiên bản cấu hình.
-- Thời gian bắt đầu/kết thúc cửa sổ quan sát.
-- Số mẫu đã thu thập.
-- Kết quả và thời điểm đánh giá gần nhất.
-- Trạng thái Running, Successful, Failed, Error hoặc Inconclusive theo hệ thống sử dụng.
+- Unique AnalysisRun ID or resource name.
+- Release ID and step index.
+- Query, metric definition, or config version.
+- Observation window start/end timestamps.
+- Collected sample count.
+- Latest evaluation result and timestamp.
+- State (`Running`, `Successful`, `Failed`, `Error`, or `Inconclusive` per system).
 
-Khi restart:
+Upon restart:
 
-- Nếu AnalysisRun vẫn tồn tại và đang chạy, theo dõi cùng run đó.
-- Nếu run đã hoàn tất, đọc lại kết quả đã lưu thay vì tạo một run mới.
-- Nếu run không tồn tại nhưng operation intent đã được ghi, kiểm tra xem có thể tạo lại với cùng định danh hay không.
-- Nếu metrics provider không truy vấn được, đánh dấu trạng thái chưa xác định và retry theo backoff; không coi lỗi truy vấn là kết quả thành công.
-- Dùng đúng time window đã lưu để tránh đo lặp hoặc bỏ qua giai đoạn quan sát.
+- If the AnalysisRun still exists and is running, keep watching that same run.
+- If the run finished, read its persisted result rather than spawning a new run.
+- If the run is missing despite recorded operation intent, check whether it can be recreated with the same deterministic identifier.
+- If the metrics provider cannot be queried, mark the state undetermined and retry with backoff; never interpret query errors as success.
+- Use the saved time window to avoid double-counting or skipping observation intervals.
 
-Kết quả Inconclusive phải được giữ nguyên ý nghĩa. Controller không được tự đổi nó thành Successful chỉ vì process vừa restart hoặc không đọc được dữ liệu cũ.
+Inconclusive results must retain their meaning. Never flip Inconclusive to Successful just because the process restarted or failed to read historical data.
 
-## 10. Ma trận sự cố và cách phục hồi
+## 10. Failure and recovery matrix
 
-| Điểm crash | Trạng thái có thể đã xảy ra | Hành động khi controller chạy lại |
+| Crash point | Possible state already reached | Action on controller restart |
 |---|---|---|
-| Trước khi tạo workload mới | Chưa có tài nguyên mới | Reconcile và tạo workload theo desired state |
-| Sau khi tạo Deployment nhưng trước checkpoint | Deployment có thể đã tồn tại | Tìm tài nguyên theo release ID/owner; không tạo trùng |
-| Trong lúc chờ Pod Ready | Pod đang khởi động hoặc bị lỗi | Đọc Pod condition, events và tiếp tục chờ hoặc báo lỗi |
-| Sau khi đổi traffic nhưng trước khi ghi status | Traffic provider có thể đã đổi weight | Query actual weight; nếu đã đúng thì đánh dấu bước hoàn tất |
-| Trong khi Analysis chạy | AnalysisRun có thể vẫn đang chạy | Đọc lại cùng AnalysisRun và tiếp tục theo dõi |
-| Đang Paused | Deadline hoặc approval vẫn còn hiệu lực | Đọc timestamp/approval bền vững và khôi phục trạng thái chờ |
-| Sau khi promote nhưng trước khi ghi Completed | Green có thể đã nhận toàn bộ traffic | Xác minh route, revision và metrics trước khi hoàn tất |
-| Trong lúc rollback | Traffic hoặc workload có thể ở trạng thái trung gian | Tiếp tục rollback về stable target bằng thao tác idempotent |
-| Trong lúc cleanup | Một phần tài nguyên tạm có thể đã bị xóa | Kiểm tra owner và tài nguyên còn lại rồi tiếp tục cleanup |
+| Before creating new workload | No new resources exist | Reconcile and create workload per desired state |
+| After Deployment creation, before checkpoint | Deployment may already exist | Look up by release ID/owner; do not duplicate |
+| While waiting for Pod Ready | Pods starting or failing | Read Pod conditions and events; keep waiting or report error |
+| After shifting traffic, before status write | Traffic provider may have updated weight | Query actual weight; if matched, mark step complete |
+| During Analysis | AnalysisRun may still be active | Attach to the same AnalysisRun and continue monitoring |
+| While Paused | Deadline or approval still active | Read durable timestamp/approval and restore wait state |
+| After promotion, before Completed write | Green may already serve full traffic | Verify routes, revisions, and metrics before completing |
+| During rollback | Traffic or workloads partially reverted | Continue idempotent rollback toward stable target |
+| During cleanup | Some temporary resources already deleted | Check owners and remaining resources, then finish cleanup |
 
-Không dùng trạng thái của process cũ để suy ra trạng thái hệ thống. Khi có nghi ngờ, ưu tiên quan sát hệ thống đích và giữ release ở trạng thái chờ xác minh.
+Never infer system state from old process memory. When uncertain, observe the target system and hold the release in a verification-pending state.
 
-## 11. Ví dụ cấu trúc checkpoint cho một progressive release
+## 11. Example checkpoint schema for a progressive release
 
-Một custom resource hoặc workflow record có thể lưu phần status theo cấu trúc minh họa:
+A custom resource or workflow record might structure `status` illustratively as:
 
 ~~~yaml
 status:
@@ -350,175 +350,175 @@ status:
       reason: CanaryHealthy
 ~~~
 
-Đây là ví dụ khái niệm, không phải schema có thể áp dụng trực tiếp cho mọi CRD. Khi thiết kế thực tế, nên:
+This is a conceptual example, not a universal CRD schema. In real designs:
 
-- Đặt tên field ổn định và có versioning cho schema.
-- Giữ status gọn; dữ liệu lịch sử lớn nên lưu ở hệ thống log/event hoặc database riêng.
-- Ghi reference đến AnalysisRun, approval hoặc external operation thay vì nhúng toàn bộ payload.
-- Cập nhật status theo resourceVersion và không ghi đè status mới hơn.
-- Lưu thời điểm UTC và release ID xuyên suốt metrics, logs, traces.
-- Đảm bảo status có thể được tái tạo hoặc kiểm tra chéo với actual state.
+- Use stable field names with schema versioning.
+- Keep `status` concise; offload bulky history to log/event systems or separate databases.
+- Store references to AnalysisRuns, approvals, or external operations instead of embedding full payloads.
+- Update `status` using `resourceVersion` and avoid overwriting newer statuses.
+- Persist UTC timestamps and release IDs consistently across metrics, logs, and traces.
+- Ensure `status` can be reconstructed or cross-checked against actual state.
 
-## 12. Quy trình phục hồi sau khi controller khởi động lại
+## 12. Controller restart recovery runbook
 
-Một runbook cơ bản:
+A foundational runbook:
 
-**Bước 1 – Xác định controller đã hoạt động lại**
+**Step 1 – Verify controller is operational**
 
-- Kiểm tra Pod và leader hiện tại.
-- Xác nhận controller đã kết nối Kubernetes API và các provider cần thiết.
-- Chờ informer/cache đồng bộ theo cơ chế của controller trước khi đưa ra quyết định thay đổi traffic.
+- Inspect controller Pods and current leader.
+- Confirm connectivity to the Kubernetes API and required providers.
+- Wait for informer/cache synchronization per controller design before making traffic-changing decisions.
 
-**Bước 2 – Đọc checkpoint bền vững**
+**Step 2 – Read durable checkpoints**
 
-- Lấy release ID, phase, current step và operation ID.
-- Xác định generation hiện tại và observedGeneration.
-- Kiểm tra pause deadline hoặc approval reference nếu quy trình đang chờ.
+- Retrieve release ID, phase, current step, and operation ID.
+- Check current `generation` and `observedGeneration`.
+- Check pause deadlines or approval references if waiting.
 
-**Bước 3 – Quan sát trạng thái thực tế**
+**Step 3 – Observe actual state**
 
-- Đọc Deployment, ReplicaSet, Pod và Service.
-- Đọc route/weight thực tế từ Ingress, gateway, service mesh hoặc cloud load balancer.
-- Đọc trạng thái AnalysisRun và metrics provider.
-- Kiểm tra release ID trên workload để tránh nhầm tài nguyên của release khác.
+- Read Deployments, ReplicaSets, Pods, and Services.
+- Read actual routes/weights from Ingress, gateway, service mesh, or cloud load balancer.
+- Read AnalysisRun and metrics provider state.
+- Check release IDs on workloads to avoid confusing resources from another release.
 
-**Bước 4 – Reconcile**
+**Step 4 – Reconcile**
 
-- Nếu actual state đã đạt mục tiêu, cập nhật checkpoint hoàn tất.
-- Nếu chưa đạt, thực hiện thao tác idempotent với operation ID đã lưu.
-- Nếu actual state mâu thuẫn với checkpoint, giữ release ở trạng thái chờ xác minh và phát condition rõ ràng.
-- Không nhảy qua bước Analysis hoặc approval bắt buộc.
+- If actual state matches the target, mark the checkpoint complete.
+- If unmet, run idempotent operations using the stored operation ID.
+- If actual state conflicts with the checkpoint, hold the release for verification and emit a clear condition.
+- Never skip mandatory Analysis or approval steps.
 
-**Bước 5 – Xác minh kết quả**
+**Step 5 – Verify outcomes**
 
-- Kiểm tra traffic weight và backend thực tế.
-- Kiểm tra Pod Ready/Available và revision.
-- Kiểm tra error rate, latency, metric nghiệp vụ và kết quả Analysis.
-- Xác nhận release không phát sinh side effect trùng lặp.
+- Check actual traffic weights and backends.
+- Check Pod Ready/Available states and revisions.
+- Check error rates, latency, business metrics, and Analysis outcomes.
+- Confirm no duplicate side effects occurred.
 
-**Bước 6 – Tiếp tục hoặc rollback**
+**Step 6 – Resume or roll back**
 
-- Tiếp tục bước kế tiếp nếu các điều kiện vẫn đạt.
-- Giữ Paused nếu đang chờ thời gian hoặc phê duyệt.
-- Chuyển sang RollingBack nếu guardrail thất bại.
-- Chuyển sang Failed và yêu cầu can thiệp nếu không thể xác minh trạng thái an toàn.
+- Advance to the next step if conditions continue passing.
+- Remain `Paused` if waiting on durations or approvals.
+- Transition to `RollingBack` if guardrails fail.
+- Transition to `Failed` and request intervention if a safe state cannot be verified.
 
-## 13. Quan sát controller và phát hiện quy trình bị kẹt
+## 13. Observing controllers and detecting stuck workflows
 
-Cần có telemetry để phân biệt controller đang bận, đang chờ điều kiện hợp lệ hay đã bị kẹt.
+Telemetry must distinguish a busy controller from one waiting legitimately or stuck.
 
-| Tín hiệu | Ý nghĩa | Điều tra |
+| Signal | Meaning | Investigation |
 |---|---|---|
-| Reconcile count và duration | Tần suất và thời gian xử lý mỗi release | Tìm reconcile lặp quá nhanh hoặc chậm bất thường |
-| Queue depth | Số release đang chờ xử lý | Kiểm tra provider chậm hoặc worker thiếu capacity |
-| Last transition time | Thời điểm phase gần nhất thay đổi | Phát hiện release đứng lâu ở một phase |
-| Observed generation | Spec đã được controller xử lý đến đâu | Phát hiện spec mới chưa được reconcile |
-| Operation retry count | Số lần thử lại thao tác | Phân biệt lỗi tạm thời và lỗi cấu hình |
-| Provider API error | Lỗi từ load balancer, metrics hoặc approval provider | Kiểm tra auth, quota, network và rate limit |
-| Active analysis | Analysis đang chạy và cửa sổ đo | Phát hiện Analysis không kết thúc |
-| Leader lease | Replica đang giữ quyền điều phối | Phát hiện leader thay đổi liên tục |
-| Release age | Tuổi của release chưa hoàn tất | Phát hiện release vượt thời gian dự kiến |
+| Reconcile count and duration | Frequency and processing time per release | Spot tight reconcile loops or abnormal slowness |
+| Queue depth | Releases waiting to reconcile | Check slow providers or under-provisioned workers |
+| Last transition time | Timestamp of latest phase change | Detect releases lingering in one phase |
+| Observed generation | Which spec revision was reconciled | Detect unreconciled spec changes |
+| Operation retry count | Number of operation retries | Distinguish transient glitches from config bugs |
+| Provider API errors | Errors from LB, metrics, or approval APIs | Check auth, quotas, networking, and rate limits |
+| Active analysis | Running analyses and windows | Detect non-terminating analyses |
+| Leader lease | Which replica holds coordination rights | Spot frequent leader flapping |
+| Release age | Age of incomplete releases | Detect releases exceeding expected timelines |
 
-Mỗi log và trace nên gắn release ID, operation ID, step ID, controller instance và generation. Không dùng tên Pod controller làm định danh release vì Pod có thể bị thay thế sau restart.
+Tag every log and trace with release ID, operation ID, step ID, controller instance, and generation. Never use controller Pod names as release identifiers since Pods get replaced on restarts.
 
-Một cảnh báo nên phát hiện:
+Alerts should catch:
 
-- Release không đổi phase quá thời gian dự kiến.
-- Operation retry vượt ngưỡng.
-- ObservedGeneration tụt sau generation trong thời gian dài.
-- Traffic provider không khớp desired weight.
-- Analysis không trả kết quả.
-- Không có leader hợp lệ hoặc leader thay đổi liên tục.
-- Release đang Paused quá deadline mà không có quyết định tiếp tục/hủy.
+- Releases stuck in one phase past expected bounds.
+- Operation retries exceeding thresholds.
+- `observedGeneration` lagging behind `generation` for extended periods.
+- Traffic providers diverging from desired weights.
+- Analyses failing to return results.
+- Missing or flapping leader leases.
+- Releases staying `Paused` past deadlines without promote/cancel decisions.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Lưu current step chỉ trong RAM | Restart làm mất tiến trình | Lưu checkpoint bền vững |
-| Ghi Completed trước khi xác minh thao tác | Status báo thành công trong khi traffic chưa đổi | Đọc actual state rồi mới ghi hoàn tất |
-| Retry mọi API call với ID mới | Tạo resource hoặc side effect trùng | Dùng operation ID ổn định và idempotency key |
-| Chỉ dựa vào Lease để chống mọi thao tác trùng | Request từ leader cũ có thể vẫn hoàn tất | Dùng fencing/generation và kiểm tra trạng thái đích |
-| Dùng timer process-local cho pause | Restart làm mất thời điểm tiếp tục | Lưu deadline UTC và tái tạo lịch |
-| Tạo AnalysisRun mới sau mỗi restart | Mẫu và kết quả bị nhân đôi | Dùng ID duy nhất theo release/step và đọc lại run cũ |
-| Ghi đè status không kiểm tra resourceVersion | Mất checkpoint mới từ controller khác | Optimistic concurrency và retry sau conflict |
-| Coi lỗi metrics provider là Analysis Pass | Tăng traffic khi chưa có bằng chứng | Dùng trạng thái Error/Inconclusive và giữ rollout |
-| Rollback chỉ dựa trên status cũ | Route thực tế có thể khác với checkpoint | Đọc actual route và revision trước khi rollback |
-| Xóa tài nguyên không kiểm tra owner | Ảnh hưởng release khác | Dùng owner reference, release ID và finalizer phù hợp |
+| Storing current step only in RAM | Restarts lose progress | Persist checkpoints durably |
+| Writing Completed before verifying the action | Status reports success while traffic never shifted | Read actual state before marking complete |
+| Retrying API calls with new IDs | Creates duplicate resources or side effects | Use stable operation IDs and idempotency keys |
+| Relying solely on Leases against duplicates | Old leader's in-flight calls can still complete | Use fencing/generation and target-state checks |
+| Using process-local timers for pauses | Restarts lose resume times | Store UTC deadlines and reconstruct schedules |
+| Creating new AnalysisRuns after every restart | Duplicates samples and results | Use unique IDs per release/step and reattach to prior runs |
+| Overwriting status without `resourceVersion` checks | Loses newer checkpoints from peer controllers | Use optimistic concurrency and conflict retries |
+| Treating metrics-provider errors as Analysis Pass | Ramps traffic without evidence | Use Error/Inconclusive states and hold rollout |
+| Rolling back purely from stale status | Actual routes may differ from checkpoints | Read actual routes and revisions before rolling back |
+| Deleting resources without owner checks | Impacts unrelated releases | Use owner references, release IDs, and proper finalizers |
 
-## 15. Bài thực hành: restart controller giữa một Canary rollout
+## 15. Hands-on lab: restarting a controller mid-Canary rollout
 
-Thực hiện trong lab hoặc staging với controller có thể khởi động lại an toàn, traffic provider thử nghiệm và metrics có thể quan sát.
+Run in a lab or staging environment with a safely restartable controller, test traffic provider, and observable metrics.
 
-**Bước 1 – Tạo release**
+**Step 1 – Create a release**
 
-- Tạo Stable và Canary với release ID riêng.
-- Khởi động rollout với weight 5%.
-- Lưu checkpoint gồm phase, step, operation ID, desired weight và observed weight.
-- Xác nhận trạng thái được lưu bên ngoài process controller.
+- Create Stable and Canary with distinct release IDs.
+- Start a rollout at 5% weight.
+- Persist checkpoints covering phase, step, operation ID, desired weight, and observed weight.
+- Confirm state is stored outside the controller process.
 
-**Bước 2 – Tạo checkpoint ở bước Analysis**
+**Step 2 – Checkpoint at the Analysis step**
 
-- Để Canary nhận traffic.
-- Khởi chạy AnalysisRun có định danh theo release và step.
-- Ghi query window, sample count và AnalysisRun ID.
-- Xác nhận Analysis đang chạy hoặc đã có kết quả.
+- Allow Canary to receive traffic.
+- Start an AnalysisRun keyed by release and step.
+- Record query window, sample count, and AnalysisRun ID.
+- Confirm Analysis is running or completed.
 
-**Bước 3 – Restart controller**
+**Step 3 – Restart the controller**
 
-- Restart Pod controller trong môi trường lab.
-- Nếu có nhiều replica, quan sát quá trình leader election.
-- Xác nhận controller mới đọc lại release và checkpoint.
-- Kiểm tra controller không tạo AnalysisRun trùng và không đổi traffic ngoài kế hoạch.
+- Restart the controller Pod in the lab environment.
+- If multi-replica, observe leader election.
+- Confirm the new controller reads the release and checkpoint.
+- Verify the controller neither spawns duplicate AnalysisRuns nor shifts traffic unexpectedly.
 
-**Bước 4 – Mô phỏng crash sau side effect**
+**Step 4 – Simulate crash after side effect**
 
-- Trong lab, tạo tình huống traffic provider đã chuyển weight nhưng checkpoint chưa ghi Completed.
-- Restart controller.
-- Xác nhận controller truy vấn actual weight, nhận diện thao tác đã thành công và hoàn tất checkpoint mà không thực hiện side effect trùng.
+- In the lab, simulate the traffic provider applying the weight while the checkpoint remains uncompleted.
+- Restart the controller.
+- Verify the controller queries actual weight, recognizes the completed mutation, and updates the checkpoint without repeating side effects.
 
-**Bước 5 – Khôi phục pause**
+**Step 5 – Recover a pause**
 
-- Đặt release ở trạng thái Paused với resumeAt trong tương lai.
-- Restart controller trong thời gian chờ.
-- Xác nhận deadline vẫn được giữ và controller chỉ tiếp tục sau thời điểm hợp lệ.
-- Thử approval cũ không thuộc release hiện tại và xác nhận bị từ chối.
+- Put the release in `Paused` with a future `resumeAt`.
+- Restart the controller during the wait.
+- Verify the deadline is preserved and the controller advances only after the valid timestamp.
+- Submit a stale approval belonging to another release and verify rejection.
 
-**Bước 6 – Thử rollback**
+**Step 6 – Test rollback**
 
-- Tạo một lỗi có kiểm soát khiến Analysis Fail.
-- Xác nhận controller chuyển sang RollingBack.
-- Restart trong lúc rollback đang thực hiện.
-- Xác nhận controller đọc actual traffic, tiếp tục chuyển về Stable và không lặp side effect.
-- Kiểm tra metrics, route, Pod và release status sau phục hồi.
+- Inject a controlled fault causing Analysis to Fail.
+- Confirm the controller enters `RollingBack`.
+- Restart mid-rollback.
+- Confirm the controller reads actual traffic, finishes reverting to Stable, and avoids duplicate side effects.
+- Verify metrics, routes, Pods, and release status post-recovery.
 
-### Phiếu ghi nhận
+### Lab worksheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Result to record |
 |---|---|
-| Release ID | Định danh release được khôi phục |
-| Checkpoint | Phase, step, operation ID và generation |
-| Actual state | Pod, revision, route và traffic weight |
-| Restart | Thời điểm và controller/leader mới |
-| Idempotency | Số lần gọi và số side effect thực tế |
-| Analysis | AnalysisRun ID, query window và kết quả |
-| Pause/approval | Deadline, approval reference và quyết định |
-| Rollback | Phase, thao tác, actual route và kết quả |
-| Observability | Reconcile duration, retries, queue và lỗi provider |
+| Release ID | Recovered release identifier |
+| Checkpoint | Phase, step, operation ID, and generation |
+| Actual state | Pods, revisions, routes, and traffic weights |
+| Restart | Timestamp and new controller/leader |
+| Idempotency | Call attempts vs. actual side effects |
+| Analysis | AnalysisRun ID, query window, and outcome |
+| Pause/approval | Deadline, approval reference, and decision |
+| Rollback | Phase, operations, actual routes, and outcome |
+| Observability | Reconcile duration, retries, queues, and provider errors |
 
-## 16. Tiêu chí hoàn thành
+## 16. Completion criteria
 
-Một progressive delivery workflow có khả năng phục hồi sau restart khi nhóm vận hành chứng minh được:
+A progressive delivery workflow is resilient to restarts when operations can demonstrate that:
 
-- Desired state, observed state và checkpoint được lưu bền vững.
-- Release và từng operation có định danh ổn định.
-- Controller có thể dựng lại tiến trình bằng reconciliation từ trạng thái thực tế.
-- Các thao tác có side effect được thiết kế idempotent hoặc có cơ chế chống thực hiện trùng.
-- Cập nhật status có optimistic concurrency và xử lý conflict.
-- Nhiều replica controller được phối hợp bằng leader election; thao tác quan trọng có kiểm tra generation hoặc fencing phù hợp.
-- Pause, deadline, approval và Analysis có thể khôi phục sau process restart.
-- Controller không coi trạng thái chưa xác định là thành công.
-- Rollback có thể tiếp tục sau restart và xác minh được route, workload, metrics và dữ liệu.
-- Logs, metrics và traces có release ID, operation ID và step ID để điều tra.
+- Desired state, observed state, and checkpoints are durably persisted.
+- Releases and individual operations have stable identifiers.
+- Controllers reconstruct progress via reconciliation against real state.
+- Side-effecting operations are idempotent or guarded against duplication.
+- Status updates enforce optimistic concurrency and handle conflicts.
+- Multi-replica controllers coordinate via leader election, with generation checks or fencing on critical mutations.
+- Pauses, deadlines, approvals, and Analyses recover cleanly across process restarts.
+- Controllers never interpret undetermined states as success.
+- Rollbacks resume cleanly after restarts and verify routes, workloads, metrics, and data.
+- Logs, metrics, and traces carry release IDs, operation IDs, and step IDs for investigation.
 
-Một controller có thể restart bất kỳ lúc nào mà không làm mất tiến trình nếu mọi quyết định quan trọng đều được lưu bền vững và mỗi lần reconcile đều kiểm tra lại trạng thái thật. Progressive Delivery khi đó trở thành một quy trình có thể tiếp tục, kiểm chứng và phục hồi, thay vì một chuỗi callback phụ thuộc vào vòng đời của một process.
+A controller can restart at any moment without losing progress when every critical decision is persisted durably and every reconcile re-verifies real state. Progressive Delivery then becomes a resumable, verifiable, and recoverable workflow rather than a fragile callback chain tied to a single process lifetime.

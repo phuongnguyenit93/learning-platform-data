@@ -1,69 +1,69 @@
-# Durable subscription, client ID và tên subscription
+# Durable Subscriptions, Client IDs, and Subscription Names
 
-> **Chương:** Queue và Topic  
-> **Phạm vi:** Java Messaging Service (JMS)/Jakarta Messaging với Apache ActiveMQ Artemis và ActiveMQ Classic; tập trung vào vòng đời, định danh, dữ liệu tồn đọng và vận hành **durable topic subscription**.
+> **Chapter:** Queues and Topics  
+> **Scope:** Java Messaging Service (JMS)/Jakarta Messaging with Apache ActiveMQ Artemis and ActiveMQ Classic; focused on lifecycle, identity, backlogs, and operations of **durable topic subscriptions**.
 
-## 1. Bài toán: subscriber ngắt kết nối nhưng vẫn cần nhận sự kiện
+## 1. The Problem: Subscriber Disconnects Yet Still Needs Events
 
-Hệ thống đặt hàng phát sự kiện `OrderPlaced` lên topic `orders.events`. Hai dịch vụ độc lập cần nhận sự kiện: **Billing** tạo hóa đơn và **Analytics** thống kê doanh thu. Billing được triển khai lại trong 15 phút; nếu dùng subscription không bền (*non-durable*), các sự kiện đến trong thời gian vắng mặt thường không được giữ riêng cho Billing. Nếu Billing đã đăng ký **durable subscription**, broker có thể lưu các thông điệp phù hợp cho subscription đó trong khi Billing offline để nó tiếp tục nhận khi kết nối lại.
+An ordering system publishes `OrderPlaced` events to the topic `orders.events`. Two independent services need the events: **Billing** generates invoices and **Analytics** computes revenue metrics. Billing is redeployed over a 15-minute window; with a *non-durable* subscription, events arriving during its absence are generally not retained specifically for Billing. If Billing has registered a **durable subscription**, the broker can store matching messages for that subscription while Billing is offline so it can resume receiving them upon reconnecting.
 
-Điều quan trọng là **đăng ký phải tồn tại trước khi thông điệp được phát**. Durable subscription không tự động phát lại toàn bộ lịch sử topic từ lúc broker ra đời.
+Crucially, **registration must exist before messages are published**. A durable subscription does not automatically replay the entire history of a topic from the beginning of the broker's life.
 
 ```mermaid
 sequenceDiagram
     participant B as Billing (JMS client)
     participant MQ as ActiveMQ broker
     participant P as Order producer
-    B->>MQ: Tạo durable subscription (clientID=billing, name=orders-v1)
-    MQ-->>B: Subscription đã đăng ký
-    B-xMQ: Đóng consumer / offline
+    B->>MQ: Create durable subscription (clientID=billing, name=orders-v1)
+    MQ-->>B: Subscription registered
+    B-xMQ: Close consumer / offline
     P->>MQ: Publish OrderPlaced #101 (persistent)
     P->>MQ: Publish OrderPlaced #102 (persistent)
-    Note over MQ: Giữ message phù hợp cho subscription của Billing
-    B->>MQ: Kết nối lại cùng clientID + subscription name
-    MQ-->>B: Giao #101, #102
-    B->>MQ: Xử lý rồi commit/acknowledge
+    Note over MQ: Retain matching messages for Billing's subscription
+    B->>MQ: Reconnect with same clientID + subscription name
+    MQ-->>B: Deliver #101, #102
+    B->>MQ: Process then commit/acknowledge
 ```
 
-Durable subscription là **trạng thái được broker quản lý cho một người đăng ký topic**, không phải cài đặt “durable=true” cho toàn topic. Một topic có thể có nhiều subscription với chính sách và backlog độc lập.
+A durable subscription is **broker-managed state for a topic subscriber**, not a "durable=true" setting for the entire topic. A single topic can have multiple subscriptions with independent policies and backlogs.
 
-| Tình huống khi event được publish | Non-durable topic subscriber | Durable topic subscriber đã đăng ký |
+| Situation when event is published | Non-durable topic subscriber | Pre-registered durable topic subscriber |
 |---|---|---|
-| Consumer đang online | Có thể nhận event phù hợp | Có thể nhận event phù hợp |
-| Consumer offline | Thông thường không tích lũy event cho consumer đã ngắt | Broker giữ event phù hợp theo delivery mode, TTL, persistence và chính sách |
-| Consumer mở lại sau downtime | Bắt đầu nhận event mới | Tiếp tục nhận backlog chưa được xác nhận |
-| Consumer chưa từng đăng ký trước đó | Không có lịch sử riêng | Không thể nhận lại event cũ chỉ nhờ tạo subscription muộn |
-| Subscription bị `unsubscribe` | Không áp dụng theo cách tương tự | Broker xóa đăng ký bền vững cùng backlog gắn với nó |
+| Consumer is online | Can receive matching events | Can receive matching events |
+| Consumer is offline | Normally does not accumulate events for the disconnected consumer | Broker retains matching events subject to delivery mode, TTL, persistence, and policies |
+| Consumer reopens after downtime | Begins receiving new events | Resumes receiving unacknowledged backlog |
+| Consumer had never registered beforehand | No dedicated history | Cannot retrieve old events simply by subscribing late |
+| Subscription is `unsubscribe`d | Not applicable in the same way | Broker deletes the durable registration along with its associated backlog |
 
-**Giới hạn bảo đảm:** durable subscription và message `DeliveryMode.PERSISTENT` cần đi cùng cấu hình persistence phù hợp nếu muốn chịu được **broker restart/crash**. TTL, expiry, giới hạn bộ nhớ/lưu trữ, chính sách dọn subscription và việc quản trị xóa tài nguyên vẫn có thể làm message không còn. Durable không đồng nghĩa “giữ vĩnh viễn” hoặc “xử lý nghiệp vụ chính xác một lần”.
+**Guarantee boundaries:** durable subscriptions and `DeliveryMode.PERSISTENT` messages must be paired with proper persistence configuration to survive **broker restarts/crashes**. TTL, expiry, memory/storage limits, subscription cleanup policies, and administrative deletion can still cause messages to disappear. Durable does not mean "kept forever" or "exactly-once business processing".
 
-## 2. Khóa định danh subscription: client ID và subscription name
+## 2. Subscription Identity Key: Client ID and Subscription Name
 
-Trong mô hình **unshared durable subscription** của JMS, một subscription được nhận diện về mặt logic bằng cặp:
+In the JMS **unshared durable subscription** model, a subscription is logically identified by the pair:
 
 ```text
 (clientID, subscriptionName)
 ```
 
-- **Client ID** (`clientID`): tên định danh ổn định của *JMS connection* (hoặc connection bên dưới `JMSContext`), chẳng hạn `billing-service-lab`. Provider yêu cầu ID không trùng giữa các kết nối đang hoạt động khi sử dụng cơ chế định danh này.
-- **Subscription name** (`subscriptionName`): tên bền vững do ứng dụng đặt, chẳng hạn `billing-orders-v1`. Tên này xác định subscription trong phạm vi client ID tương ứng.
-- **Topic, selector, noLocal**: cấu hình của subscription, **không phải** ba thành phần có thể tùy tiện thay đổi mà vẫn bảo toàn backlog. Thay topic, selector hoặc cờ `noLocal` khi đăng ký lại có thể khiến subscription cũ bị thay thế theo ngữ nghĩa của JMS/provider, làm mất những message đang chờ.
+- **Client ID** (`clientID`): a stable identifier for the *JMS connection* (or the underlying connection of a `JMSContext`), such as `billing-service-lab`. Providers require IDs to be unique across active connections when using this identification mechanism.
+- **Subscription name** (`subscriptionName`): a durable name chosen by the application, such as `billing-orders-v1`. This name identifies the subscription within the scope of the corresponding client ID.
+- **Topic, selector, noLocal**: properties of the subscription definition, **not** components you can freely change while preserving the existing backlog. Changing the topic, selector, or `noLocal` flag when re-registering may cause the old subscription to be replaced per JMS/provider semantics, discarding pending messages.
 
-Ví dụ định danh:
+Identity examples:
 
-| clientID | subscriptionName | Kết quả |
+| clientID | subscriptionName | Result |
 |---|---|---|
-| `billing-service-lab` | `billing-orders-v1` | Subscription của Billing |
-| `billing-service-lab` | `billing-orders-v1` | Kết nối lại **đúng** subscription của Billing, nếu topic/selector/noLocal phù hợp |
-| `billing-service-lab-02` | `billing-orders-v1` | **Một subscription khác** vì client ID đã đổi |
-| `billing-service-lab` | `billing-orders-v2` | **Một subscription khác** vì subscription name đã đổi |
-| `analytics-service-lab` | `analytics-orders-v1` | Subscription độc lập của Analytics; có thể nhận một bản của mỗi event |
+| `billing-service-lab` | `billing-orders-v1` | Billing's subscription |
+| `billing-service-lab` | `billing-orders-v1` | Reconnects to **the exact same** Billing subscription, if topic/selector/noLocal match |
+| `billing-service-lab-02` | `billing-orders-v1` | **A different subscription** because the client ID changed |
+| `billing-service-lab` | `billing-orders-v2` | **A different subscription** because the subscription name changed |
+| `analytics-service-lab` | `analytics-orders-v1` | Analytics's independent subscription; can receive a copy of each event |
 
-Khi đăng ký thành công, trạng thái subscription được lưu tại broker. Sau khi ứng dụng đóng consumer hoặc mất kết nối, **subscription vẫn tồn tại**. Lần chạy sau phải dùng lại **cùng cặp định danh** để đọc backlog, thay vì tạo một tên mới theo PID, hostname, UUID hoặc tên pod.
+Once registered successfully, subscription state is stored on the broker. After the application closes its consumer or loses connection, **the subscription persists**. On the next run, it must reuse **the exact same identity pair** to consume the backlog, rather than generating a new name from a PID, hostname, UUID, or pod name.
 
-### 2.1. Đặt tên ổn định để tránh subscription “ma”
+### 2.1. Stable Naming to Avoid "Ghost" Subscriptions
 
-Ví dụ một cấu hình nhất quán cho một môi trường:
+Example of a consistent configuration for an environment:
 
 ```text
 Topic:             orders.events
@@ -73,51 +73,51 @@ Message selector:  eventType = 'OrderPlaced'
 noLocal:           false
 ```
 
-Khi ứng dụng restart, giữ nguyên toàn bộ cấu hình trên. Chỉ đổi `clientID` hoặc `subscriptionName` nếu **cố ý tạo subscription logic mới**. Nên đưa tên môi trường/tenant vào quy ước định danh để các deployment không dùng nhầm backlog của nhau, và giữ tên ổn định trong cùng deployment.
+When the application restarts, keep all settings above unchanged. Change `clientID` or `subscriptionName` only when **intentionally creating a new logical subscription**. Include environment/tenant in naming conventions so deployments do not consume each other's backlogs, and keep names stable within a given deployment.
 
-Không dùng `clientID` như mật khẩu hay cơ chế phân quyền. Đây là **định danh JMS**, còn xác thực, cấp quyền tạo durable subscription và đọc topic phải được broker kiểm soát riêng.
+Do not use `clientID` as a password or authorization mechanism. It is a **JMS identifier**; authentication and permissions to create durable subscriptions and read topics must be enforced separately by the broker.
 
-### 2.2. Vì sao client ID không phải tên consumer instance?
+### 2.2. Why Client ID Is Not a Consumer Instance Name
 
-Một unshared durable subscription được thiết kế cho **một consumer đang hoạt động tại một thời điểm**. Nếu hai instance Billing cùng kết nối với **cùng client ID**, broker có thể từ chối kết nối trùng client ID; nếu các instance đặt **client ID khác nhau**, chúng trở thành **hai subscription khác nhau** và mỗi instance có thể nhận toàn bộ event.
+An unshared durable subscription is designed for **one active consumer at a time**. If two Billing instances connect simultaneously with **the same client ID**, the broker can reject the duplicate client ID connection; if the instances set **different client IDs**, they become **two separate subscriptions** and each instance can receive every event.
 
-Khi muốn nhiều replica **chia nhau** các event trong **cùng một subscription**, hãy dùng **shared durable subscription** của JMS 2.0/Jakarta Messaging nếu broker/client hỗ trợ, hoặc thiết kế một mô hình queue/nhóm consumer phù hợp. Đừng tự tạo client ID ngẫu nhiên để “sửa lỗi trùng ID”: cách này có thể nhân số bản message và tạo backlog không bao giờ được tiêu thụ.
+When you want multiple replicas to **share** events within **the same subscription**, use a **shared durable subscription** from JMS 2.0/Jakarta Messaging if the broker/client supports it, or design an appropriate queue/consumer-group model. Do not generate random client IDs to "fix duplicate ID errors": doing so multiplies message copies and leaves behind unconsumed backlogs.
 
-## 3. Vòng đời chuẩn của một durable subscription
+## 3. Standard Lifecycle of a Durable Subscription
 
 ```mermaid
 stateDiagram-v2
     [*] --> Registered: createDurableConsumer
-    Registered --> Active: consumer nhận message
-    Active --> Inactive: đóng consumer / mất kết nối
-    Inactive --> Active: kết nối lại cùng identity
-    Active --> Inactive: đóng consumer
-    Inactive --> Deleted: unsubscribe khi không còn consumer active
+    Registered --> Active: consumer receives messages
+    Active --> Inactive: close consumer / disconnect
+    Inactive --> Active: reconnect with same identity
+    Active --> Inactive: close consumer
+    Inactive --> Deleted: unsubscribe when no active consumer
     Deleted --> [*]
 ```
 
-**Pha 1 — Đăng ký:** client tạo durable consumer trên topic và đặt client ID/định danh subscription. Broker tạo hoặc tìm subscription tương ứng. Chỉ những publish phù hợp **sau khi subscription tồn tại** mới có cơ hội được giữ cho subscriber offline.
+**Phase 1 — Registration:** the client creates a durable consumer on the topic and sets the client ID/subscription identity. The broker creates or locates the corresponding subscription. Only matching publishes **after the subscription exists** are eligible to be retained while offline.
 
-**Pha 2 — Consumer đang online:** broker phân phối các thông điệp phù hợp; consumer cần hoàn tất xử lý và ack/commit. Khi xử lý thất bại, message có thể được redeliver.
+**Phase 2 — Consumer online:** the broker dispatches matching messages; the consumer must complete processing and ACK/commit. On processing failure, messages can be redelivered.
 
-**Pha 3 — Consumer offline:** broker giữ subscription cùng các message chưa hoàn tất và các message mới phù hợp với điều kiện subscription. Tính bền vững của dữ liệu phụ thuộc delivery mode, journal/store và giới hạn/TTL.
+**Phase 3 — Consumer offline:** the broker retains the subscription along with uncompleted messages and new messages matching the subscription criteria. Data durability depends on delivery mode, journal/store, and limits/TTL.
 
-**Pha 4 — Nối lại:** client khởi động với **cùng client ID và tên subscription**, cùng định nghĩa topic/selector/noLocal. Broker có thể phân phối backlog lẫn message mới. Consumer phải xử lý idempotent vì sự cố giữa nghiệp vụ và ack có thể tạo lần giao lại.
+**Phase 4 — Reconnect:** the client starts up with **the same client ID and subscription name**, and the same topic/selector/noLocal definition. The broker can deliver both backlog and new messages. Consumers must process idempotently because a failure between business work and ACK can cause redelivery.
 
-**Pha 5 — Hủy:** chỉ khi chắc chắn không cần backlog, đóng hết consumer liên quan rồi gọi `unsubscribe(subscriptionName)` trong đúng định danh hoặc xóa subscription qua giao diện quản trị của broker. Tùy loại subscription và API, hủy sẽ xóa các thông điệp đang lưu cho subscription đó. Sau khi hủy, lần đăng ký mới **không** khôi phục được lịch sử đã bị xóa.
+**Phase 5 — Removal:** only when certain the backlog is no longer needed, close all related consumers and call `unsubscribe(subscriptionName)` under the matching identity, or delete the subscription via broker administration. Depending on subscription type and API, unsubscribing deletes messages stored for that subscription. Afterward, re-registering **will not** recover deleted history.
 
-**Phân biệt đóng và hủy:**
+**Distinguishing close vs. unsubscribe:**
 
 ```java
-consumer.close();              // Đóng consumer, durable subscription vẫn tồn tại.
-context.unsubscribe("orders-placed-v1"); // Hủy subscription và backlog: thao tác phá hủy.
+consumer.close();              // Closes consumer; durable subscription still remains.
+context.unsubscribe("orders-placed-v1"); // Deletes subscription and backlog: destructive operation.
 ```
 
-Lưu ý: chỉ gọi `unsubscribe` **sau khi consumer của subscription đã đóng** và không có consumer khác đang sử dụng; ví dụ hai dòng trên nhằm minh họa ngữ nghĩa, không phải mẫu reset production không kiểm tra trạng thái.
+Note: call `unsubscribe` **only after the subscription's consumer has closed** and no other consumer is using it; the two lines above illustrate semantics, not a production reset pattern without state checks.
 
-## 4. Mối liên hệ với broker Artemis và Classic
+## 4. Relationship to Artemis and Classic Brokers
 
-Ở mức ứng dụng, JMS cung cấp `Topic` và API durable consumer. Ở mức Artemis, topic thường ánh xạ đến một **address với routing type MULTICAST**; mỗi subscription có thể tương ứng một **queue lưu trữ** bên dưới address này. Hai durable subscription độc lập có hai backlog độc lập.
+At the application layer, JMS provides `Topic` and the durable consumer API. At the Artemis layer, a topic typically maps to an **address with routing type MULTICAST**; each subscription can map to a **backing storage queue** under that address. Two independent durable subscriptions have two independent backlogs.
 
 ```mermaid
 flowchart LR
@@ -128,7 +128,7 @@ flowchart LR
     AQ --> A["Analytics consumer"]
 ```
 
-**Ví dụ khai báo address trong cấu hình `broker.xml` của Artemis** (đặt đúng vị trí dưới phần cấu hình addresses của broker):
+**Example address declaration in Artemis `broker.xml`** (placed properly under the broker's addresses configuration):
 
 ```xml
 <addresses>
@@ -138,29 +138,29 @@ flowchart LR
 </addresses>
 ```
 
-Việc gọi `createDurableConsumer` có thể tạo queue subscription nội bộ; broker phải cho phép tạo queue theo cấu hình và cấp đúng quyền. Không suy ra tên queue nội bộ bằng công thức tự đặt nếu chưa xem công cụ quản trị của **phiên bản Artemis đang chạy**. Trong hệ thống đã quản lý queue bằng cấu hình khai báo, thống nhất cách provisioning trước khi tạo subscriber.
+Calling `createDurableConsumer` may create an internal subscription queue; the broker must allow queue creation per configuration and grant proper permissions. Do not guess internal queue names using an assumed formula without checking the management tools of your **running Artemis version**. In systems where queues are managed declaratively, align provisioning before starting subscribers.
 
-Với **ActiveMQ Classic**, client JMS sử dụng cùng ý tưởng client ID/subscription name, nhưng quản trị durable subscriber và persistence đi theo cấu hình Classic (thường là KahaDB), không theo mô hình address/anycast/multicast của Artemis. Chuyển từ Classic sang Artemis cần kiểm tra metadata subscription, topic name, selector, backlog, client library và kế hoạch chuyển dữ liệu; **chỉ giữ nguyên hai chuỗi tên không có nghĩa backlog tự di chuyển giữa hai broker**.
+With **ActiveMQ Classic**, JMS clients use the same client ID/subscription name concept, but durable subscriber management and persistence follow Classic's configuration (typically KahaDB), not Artemis's address/anycast/multicast model. Migrating from Classic to Artemis requires checking subscription metadata, topic names, selectors, backlogs, client libraries, and a data migration plan; **merely keeping the same two name strings does not automatically migrate backlogs between brokers**.
 
-| Thuộc tính | Ý nghĩa với subscription |
+| Property | Meaning for the subscription |
 |---|---|
-| Topic/address | Nơi nhận sự kiện từ producer; tồn tại topic không chứng minh subscription đã được tạo |
-| Durable subscription | Đơn vị ghi nhận trạng thái nhận sự kiện của một người đăng ký |
-| Selector | Chỉ message phù hợp biểu thức mới vào luồng nhận của subscription |
-| `noLocal` | Khi `true`, hạn chế nhận message xuất bản từ cùng JMS connection; phải giữ nhất quán qua lần đăng ký lại |
-| Persistent delivery | Bảo vệ message trước broker failure trong phạm vi cấu hình persistence/transaction |
-| Acknowledgment/transaction | Xác định thời điểm broker có thể coi message đã xử lý |
-| Expiry, DLQ, cleanup policy | Có thể kết thúc vòng đời message/subscription dù consumer không nhận nó |
+| Topic/address | Where producers send events; topic existence does not prove a subscription has been created |
+| Durable subscription | Unit tracking event delivery state for one subscriber |
+| Selector | Only messages matching the expression enter the subscription's delivery stream |
+| `noLocal` | When `true`, suppresses messages published on the same JMS connection; must remain consistent across re-registrations |
+| Persistent delivery | Protects messages against broker failure within persistence/transaction configuration limits |
+| Acknowledgment/transaction | Determines when the broker can consider a message processed |
+| Expiry, DLQ, cleanup policy | Can end a message/subscription lifecycle even if no consumer receives it |
 
-## 5. Thực hành với Jakarta Messaging và ActiveMQ Artemis
+## 5. Hands-On with Jakarta Messaging and ActiveMQ Artemis
 
-Lab này chứng minh bằng thực nghiệm: **đăng ký → offline → publish → reconnect → nhận lại đúng event → unsubscribe có chủ đích**. Giả sử Artemis đang chạy tại `tcp://localhost:61616`, đã có user/password và cho phép sử dụng topic `orders.events`. Với Artemis, broker phải có address MULTICAST và quyền thích hợp; có thể dùng khai báo ở mục 4 hoặc chính sách tự tạo tương ứng.
+This lab empirically demonstrates: **register → offline → publish → reconnect → receive the exact events → intentional unsubscribe**. Assume Artemis is running at `tcp://localhost:61616`, has a user/password, and allows access to topic `orders.events`. On Artemis, the broker must have a MULTICAST address and appropriate permissions; you can use the declaration from Section 4 or matching auto-create policies.
 
-### 5.1. Cấu hình Maven
+### 5.1. Maven Configuration
 
-Ứng dụng sử dụng **Jakarta Messaging** với package `jakarta.jms`, do đó chọn `artemis-jakarta-client`. Ví dụ cố định phiên bản client để các lần chạy ổn định; khi làm dự án thật cần chọn bản client tương thích với broker, JDK và chính sách nâng cấp.
+The application uses **Jakarta Messaging** with package `jakarta.jms`, so we select `artemis-jakarta-client`. The example pins the client version for reproducible runs; in real projects choose a client compatible with your broker, JDK, and upgrade policy.
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -200,7 +200,7 @@ Tạo `pom.xml`:
 </project>
 ```
 
-Tạo file `src/main/java/DurableSubscriptionLab.java` với toàn bộ nội dung sau:
+Create `src/main/java/DurableSubscriptionLab.java` with the full contents below:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -236,7 +236,7 @@ public final class DurableSubscriptionLab {
             throw new IllegalStateException("Set BROKER_PASSWORD");
         }
 
-        // Cac gia tri nay phai GIU NGUYEN giua cac lan chay.
+        // These values must REMAIN THE SAME across runs.
         String clientId = env("JMS_CLIENT_ID", "billing-service-lab");
         String subName = env("JMS_SUBSCRIPTION_NAME", "billing-orders-v1");
 
@@ -247,7 +247,7 @@ public final class DurableSubscriptionLab {
                 try (JMSContext ctx = factory.createContext(
                         user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
                     ctx.setClientID(clientId);
-                    // Dang ky subscription ma khong bat dau dispatch.
+                    // Register subscription without starting dispatch.
                     ctx.setAutoStart(false);
                     Topic topic = ctx.createTopic(TOPIC);
                     try (JMSConsumer consumer = ctx.createDurableConsumer(
@@ -305,8 +305,8 @@ public final class DurableSubscriptionLab {
                                     "RECEIVED id=%s redelivered=%s body=%s%n",
                                     eventId, message.getJMSRedelivered(), body);
 
-                                // Cho phep thay bang logic nghiep vu idempotent.
-                                // Commit sau xu ly de xac nhan JMS delivery.
+                                // Replace with idempotent business logic.
+                                // Commit after processing to confirm JMS delivery.
                                 ctx.commit();
                             } catch (Exception ex) {
                                 ctx.rollback();
@@ -322,7 +322,7 @@ public final class DurableSubscriptionLab {
                 try (JMSContext ctx = factory.createContext(
                         user, password, JMSContext.AUTO_ACKNOWLEDGE)) {
                     ctx.setClientID(clientId);
-                    // Khong tao consumer; phai dam bao subscription inactive.
+                    // Do not create a consumer; ensure subscription is inactive.
                     ctx.unsubscribe(subName);
                     System.out.printf(
                         "UNSUBSCRIBED clientId=%s subscription=%s%n",
@@ -338,19 +338,19 @@ public final class DurableSubscriptionLab {
 }
 ```
 
-**Những lựa chọn quan trọng trong code:**
+**Important code choices:**
 
-1. `ctx.setClientID(clientId)` được gọi **trước** khi dùng connection để tạo durable consumer. Client ID là giá trị ổn định qua mọi lần restart.
-2. `register` gọi `setAutoStart(false)` để tránh bắt đầu giao message khi mục đích chỉ là tạo subscription, rồi đóng consumer; subscription **không** bị hủy.
-3. `publish` dùng `DeliveryMode.PERSISTENT` để thử nghiệm trường hợp broker lưu bền vững. Producer không cần và không được dùng cùng client ID của subscriber chỉ để gửi topic.
-4. `receive` tạo lại durable consumer với **cùng topic, client ID, subscription name, selector và noLocal**. Mỗi message được `commit()` sau khi xử lý; crash trước commit có thể làm redelivery.
-5. `unsubscribe` là thao tác **xóa durable subscription**, chỉ dùng khi quyết định bỏ backlog cũ. Phải chắc chắn không có consumer của subscription đang hoạt động.
+1. `ctx.setClientID(clientId)` is called **before** using the connection to create a durable consumer. Client ID is a stable value across all restarts.
+2. `register` calls `setAutoStart(false)` to avoid starting message dispatch when the sole intent is creating the subscription, then closes the consumer; the subscription is **not** deleted.
+3. `publish` uses `DeliveryMode.PERSISTENT` to test durable broker storage. The producer does not need—and must not reuse—the subscriber's client ID just to publish to the topic.
+4. `receive` recreates the durable consumer with **the same topic, client ID, subscription name, selector, and noLocal**. Each message calls `commit()` after processing; crashing before commit can trigger redelivery.
+5. `unsubscribe` **deletes the durable subscription**, used only when deciding to discard remaining backlog. Ensure no consumer for the subscription is active.
 
-Đây là chương trình console để học semantics, chưa thay thế ứng dụng production: chưa có retry có kiểm soát, health check, observability, idempotency store, TLS hoặc phối hợp transaction với database. Thực hành các chính sách đó sẽ cần cấu hình riêng ở client và broker.
+This is a console program for learning semantics, not a production application replacement: it lacks controlled retries, health checks, observability, an idempotency store, TLS, or coordination with database transactions. Implementing those policies requires dedicated client and broker configuration.
 
-### 5.2. Chạy thí nghiệm “offline vẫn nhận được”
+### 5.2. Run the "Receive Even After Offline" Experiment
 
-Trên Bash/WSL, đặt biến môi trường phù hợp với **broker lab của bạn**:
+In Bash/WSL, set environment variables matching **your lab broker**:
 
 ```bash
 export BROKER_URL='tcp://localhost:61616'
@@ -359,35 +359,35 @@ export BROKER_PASSWORD='your-local-lab-password'
 export JMS_CLIENT_ID='billing-service-lab'
 export JMS_SUBSCRIPTION_NAME='billing-orders-v1'
 
-# 1. Tao durable subscription, dong consumer ngay.
+# 1. Create durable subscription, close consumer immediately.
 mvn -q compile exec:java -Dexec.mainClass=DurableSubscriptionLab -Dexec.args=register
 
-# 2. Consumer dang offline; gui hai event persistent.
+# 2. Consumer is offline; send two persistent events.
 mvn -q compile exec:java -Dexec.mainClass=DurableSubscriptionLab -Dexec.args=publish
 mvn -q compile exec:java -Dexec.mainClass=DurableSubscriptionLab -Dexec.args=publish
 
-# 3. Mo lai dung subscription va doc backlog.
+# 3. Reopen the same subscription and read the backlog.
 mvn -q compile exec:java -Dexec.mainClass=DurableSubscriptionLab -Dexec.args=receive
 ```
 
-Trên PowerShell, cách đặt môi trường tương đương là `$env:BROKER_URL = 'tcp://localhost:61616'`, `$env:BROKER_USER = 'lab'`, `$env:BROKER_PASSWORD = '...'`, `$env:JMS_CLIENT_ID = 'billing-service-lab'` và `$env:JMS_SUBSCRIPTION_NAME = 'billing-orders-v1'`; các lệnh Maven giữ nguyên.
+In PowerShell, the equivalent environment setup is `$env:BROKER_URL = 'tcp://localhost:61616'`, `$env:BROKER_USER = 'lab'`, `$env:BROKER_PASSWORD = '...'`, `$env:JMS_CLIENT_ID = 'billing-service-lab'`, and `$env:JMS_SUBSCRIPTION_NAME = 'billing-orders-v1'`; the Maven commands stay the same.
 
-**Kết quả kỳ vọng:** lệnh `register` in `REGISTERED`; mỗi `publish` in một `PUBLISHED eventId`; lệnh `receive` in hai dòng `RECEIVED id=...` có cùng hai `eventId` đã gửi, sau đó `NO_MORE_MESSAGES`. Nếu đã có backlog từ lần thử trước thì có thể có nhiều hơn hai message; tạo subscription riêng cho lab hoặc purge có chủ đích trước khi thử.
+**Expected output:** `register` prints `REGISTERED`; each `publish` prints `PUBLISHED eventId`; `receive` prints two `RECEIVED id=...` lines with the same two `eventId`s sent, followed by `NO_MORE_MESSAGES`. If there was leftover backlog from an earlier test, more than two messages may appear; use a dedicated lab subscription or intentionally purge beforehand.
 
-Lặp lại lệnh `receive` khi không có sự kiện mới: kết quả nên là `NO_MORE_MESSAGES` vì hai thông điệp vừa được commit. Bài thử này chứng minh **tồn tại backlog khi client offline và nối lại đúng subscription**, chứ không chứng minh exactly-once processing trong database.
+Re-run `receive` with no new events: the output should be `NO_MORE_MESSAGES` because both messages were committed. This test proves **backlog retention while the client is offline and reconnecting to the exact subscription**, not exactly-once database processing.
 
-**Thử biến thể cần giải thích:**
+**Variants to try and explain:**
 
-- **Đổi `JMS_CLIENT_ID`** sang `billing-service-lab-02` rồi chạy `register` và `receive`: bạn đã tạo subscription logic khác, không nhận được hai event đã publish **trước khi nó được đăng ký**.
-- **Giữ client ID nhưng đổi `JMS_SUBSCRIPTION_NAME`** sang `billing-orders-v2`: cũng tạo subscription khác, không phải phiên bản đổi tên của backlog cũ.
-- **Dùng lại cặp ban đầu:** subscription cũ vẫn hiện diện nếu chưa `unsubscribe`, nhưng các message đã commit ở lần trước không được phát lại chỉ vì reconnect.
-- **Hủy rồi đăng ký lại:** chỉ khi đã ghi nhận backlog không còn cần, chạy `unsubscribe`, sau đó `register`. Event publish lúc subscription không tồn tại **không được hồi tố** khi đăng ký lại.
+- **Change `JMS_CLIENT_ID`** to `billing-service-lab-02` and run `register` and `receive`: you created a different logical subscription and will not receive the two events published **before it was registered**.
+- **Keep client ID but change `JMS_SUBSCRIPTION_NAME`** to `billing-orders-v2`: this also creates a different subscription, not a renamed version of the old backlog.
+- **Reuse the original pair:** the old subscription remains present unless `unsubscribe` was called, but messages already committed in the prior run are not redelivered merely upon reconnecting.
+- **Unsubscribe then re-register:** only after confirming the backlog is no longer needed, run `unsubscribe`, then `register`. Events published while the subscription did not exist **are not retroactively delivered** when re-registering.
 
-Không đổi selector ngay trên subscription đang có backlog để thử “bộ lọc mới”: thao tác đăng ký với selector khác có thể thay thế subscription theo quy tắc JMS/provider, làm mất dữ liệu cũ. Hãy dùng **subscription name mới** cho bài kiểm tra selector độc lập hoặc lập kế hoạch chuyển đổi rõ ràng.
+Do not change the selector directly on a subscription that holds backlog just to test a "new filter": re-registering with a different selector can replace the subscription under JMS/provider rules and lose old data. Use a **new subscription name** for independent selector tests or plan a clean migration.
 
-## 6. Shared durable subscription: nhiều consumer, một backlog
+## 6. Shared Durable Subscriptions: Multiple Consumers, One Backlog
 
-JMS 2.0 bổ sung khả năng **shared durable subscription**. Đây là cơ chế khác unshared durable: **nhiều consumer có thể cùng gắn vào một subscription** và các thông điệp được chia giữa họ. Nếu Billing muốn chạy hai replica để xử lý song song mà mỗi event chỉ đi vào một trong hai replica của Billing, đây là mô hình cần cân nhắc.
+JMS 2.0 introduced **shared durable subscriptions**. This differs from unshared durable: **multiple consumers can attach to the same subscription** and messages are split among them. If Billing wants to run two replicas to process in parallel while ensuring each event goes to only one Billing replica, this is the pattern to consider.
 
 ```mermaid
 flowchart LR
@@ -399,41 +399,41 @@ flowchart LR
     A --> A1["Analytics"]
 ```
 
-Đặc điểm định danh:
+Identity characteristics:
 
-- Với **unshared durable**, cặp `(clientID, subscriptionName)` định danh subscription và chỉ có **một consumer active** cho subscription đó.
-- Với **shared durable**, subscription được định danh bởi tên và **client ID nếu client ID có được thiết lập**. Khi không có client ID, tên subscription có thể là định danh trong phạm vi provider. Cả hai consumer phải tham gia **cùng một subscription logic**.
-- Hai JVM sử dụng **cùng client ID explicit** vẫn có nguy cơ bị provider từ chối vì trùng client ID trên các connection khác nhau. Trong cấu hình phù hợp và được Artemis hỗ trợ, các consumer shared durable thường **không tự đặt client ID**, dùng cùng subscription name và cấu hình topic/selector.
-- Nếu hai replica đặt **client ID khác nhau**, chúng có thể hình thành **hai durable subscription khác nhau**, tạo fan-out thay vì chia tải.
+- For **unshared durable**, the pair `(clientID, subscriptionName)` identifies the subscription, and only **one active consumer** is allowed for that subscription.
+- For **shared durable**, the subscription is identified by name and **client ID if a client ID is set**. When no client ID is set, the subscription name can identify it within provider scope. Both consumers must join **the same logical subscription**.
+- Two JVMs using **the same explicit client ID** risk rejection by the provider due to duplicate client IDs across connections. Under appropriate configurations supported by Artemis, shared durable consumers typically **omit setting a client ID** and share the same subscription name and topic/selector definition.
+- If two replicas set **different client IDs**, they can form **two separate durable subscriptions**, creating fan-out instead of load sharing.
 
-Ví dụ API shared durable của Jakarta Messaging; đoạn này minh họa phía consumer, dùng biến `factory`, `user` và `password` đã được khởi tạo như trong lab:
+Jakarta Messaging shared durable API example; this snippet illustrates the consumer side using `factory`, `user`, and `password` initialized as in the lab:
 
 ```java
 try (JMSContext ctx = factory.createContext(
         user, password, JMSContext.SESSION_TRANSACTED)) {
     Topic topic = ctx.createTopic("orders.events");
 
-    // Co chu dich KHONG goi setClientID() khi muon hai replica
-    // tham gia cung shared durable subscription theo ten.
+    // Deliberately DO NOT call setClientID() when two replicas should
+    // join the same named shared durable subscription.
     try (JMSConsumer consumer = ctx.createSharedDurableConsumer(
             topic, "billing-shared-v1",
             "eventType = 'OrderPlaced'")) {
         Message message = consumer.receive(5000L);
         if (message != null) {
-            // Thuc hien nghiep vu idempotent.
+            // Execute idempotent business logic.
             ctx.commit();
         }
     }
 }
 ```
 
-Mở hai JVM chạy cùng đoạn consumer trên, xác minh bằng broker console rằng chỉ có **một subscription queue** với hai active consumers. Khi gửi nhiều message, từng message có thể đi đến một trong các replica; không hứa hẹn chia đúng 50/50 hoặc thứ tự hoàn tất nghiệp vụ giữa các replica.
+Start two JVMs running this consumer snippet and verify in the broker console that there is only **one subscription queue** with two active consumers. When sending multiple messages, each message goes to one of the replicas; there is no guarantee of an exact 50/50 split or business completion order across replicas.
 
-**Lưu ý tương thích:** Artemis hỗ trợ các API Jakarta Messaging/JMS phù hợp với client đã chọn. Với ActiveMQ Classic và client/phiên bản cũ chỉ triển khai JMS 1.1, API `createSharedDurableConsumer` không có; phải kiểm tra **phiên bản đặc tả JMS mà client và broker thực sự hỗ trợ** trước khi áp dụng. Cũng không được lấy định danh session MQTT rồi mặc nhiên xem nó là cùng một durable JMS subscription: việc ánh xạ cross-protocol cần được kiểm chứng riêng.
+**Compatibility note:** Artemis supports Jakarta Messaging/JMS APIs matching the chosen client. With ActiveMQ Classic and older clients/versions implementing only JMS 1.1, `createSharedDurableConsumer` does not exist; verify **the JMS specification version actually supported by both client and broker** before adopting it. Also do not treat an MQTT session ID as automatically equivalent to a durable JMS subscription: cross-protocol mapping must be verified separately.
 
-## 7. Selector, `noLocal` và thay đổi cấu hình khi đã có backlog
+## 7. Selectors, `noLocal`, and Changing Configuration When Backlog Exists
 
-Thử nghiệm ban đầu sử dụng:
+The initial experiment used:
 
 ```java
 ctx.createDurableConsumer(
@@ -444,104 +444,104 @@ ctx.createDurableConsumer(
 );
 ```
 
-Trong đó `eventType` là **message property** (được producer đặt bằng `setStringProperty`), không phải trường JSON bên trong body. Broker áp dụng selector theo ngữ nghĩa JMS; nếu producer chỉ gửi JSON mà không đặt property, selector trên sẽ **không** match.
+Here, `eventType` is a **message property** (set by the producer via `setStringProperty`), not a JSON field inside the body. The broker evaluates selectors under JMS semantics; if the producer sends only JSON without setting the property, the selector above will **not** match.
 
-**Không thể dùng subscription như một bộ nhớ lịch sử tùy ý để đổi bộ lọc sau:**
+**A subscription cannot be treated as an arbitrary historical store whose filter you change later:**
 
-- Subscription có selector `eventType = 'OrderPlaced'` không lưu để Billing lấy lại tất cả các event `OrderCancelled` không thỏa điều kiện.
-- Khi thay selector thành `eventType IN ('OrderPlaced', 'OrderCancelled')` trên cùng identity, việc mở lại durable consumer có thể **xóa và tạo lại** subscription do thay định nghĩa. Không được giả định backlog cũ còn nguyên.
-- Khi `noLocal=true`, message do cùng connection publish có thể bị loại khỏi subscription; việc đổi cờ này cũng là thay định nghĩa.
-- Khi đổi topic từ `orders.events` sang `orders.events.v2`, dù giữ client ID và subscription name, đó là một thay đổi có thể **thay subscription hiện có**, không phải cách “chuyển tiếp backlog” giữa hai topic.
+- A subscription with selector `eventType = 'OrderPlaced'` does not store non-matching `OrderCancelled` events for Billing to retrieve later.
+- Changing the selector to `eventType IN ('OrderPlaced', 'OrderCancelled')` on the same identity and reopening the durable consumer may **delete and recreate** the subscription due to the changed definition. Do not assume the old backlog survives.
+- When `noLocal=true`, messages published on the same connection can be excluded from the subscription; changing this flag also changes the definition.
+- Switching the topic from `orders.events` to `orders.events.v2`, even while keeping client ID and subscription name, is a change that can **replace the existing subscription**, not a way to "forward backlog" between topics.
 
-**Quy trình đổi selector/topic an toàn hơn:** tạo một subscription mới với tên phiên bản mới; xác định mốc cutover (event ID hoặc thời điểm do hệ thống kiểm soát), cho producer/consumer hoạt động theo kế hoạch tránh mất hoặc nhân đôi event, giữ subscription cũ cho đến khi xử lý hết backlog hoặc có quyết định lưu trữ/xóa, rồi `unsubscribe` cũ khi mọi bên đã xác nhận. Nếu yêu cầu chuyển dữ liệu lịch sử, dùng cơ chế chuyển/replay được broker hoặc ứng dụng hỗ trợ; chỉ đổi tham số của `createDurableConsumer` không phải migration.
+**Safer procedure for changing selector/topic:** create a new subscription with a new versioned name; define a cutover point (event ID or controlled timestamp), coordinate producers/consumers to avoid missing or duplicating events, keep the old subscription until its backlog is drained or archived/deleted deliberately, and then `unsubscribe` the old one once confirmed by all parties. If historical data migration is required, use broker- or application-supported transfer/replay mechanisms; simply changing `createDurableConsumer` parameters is not a migration.
 
-## 8. Acknowledgment, rollback và redelivery của durable subscriber
+## 8. Acknowledgment, Rollback, and Redelivery for Durable Subscribers
 
-Durable subscription giải quyết **lưu event khi subscriber không online**; còn thời điểm message được xóa khỏi backlog phụ thuộc **acknowledgment/transaction**.
+Durable subscriptions solve **retaining events while the subscriber is offline**; when a message is removed from the backlog depends on **acknowledgment/transactions**.
 
-| Cơ chế | Điều xảy ra với message trong subscription |
+| Mechanism | Effect on messages in the subscription |
 |---|---|
-| `AUTO_ACKNOWLEDGE` | Provider xác nhận theo ngữ nghĩa auto acknowledgment; nếu app xử lý nghiệp vụ sau khi nhận mà crash, có thể mất cơ hội xử lý lại dù message đã ack |
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `message.acknowledge()`; trong một session, thao tác có thể xác nhận tất cả message chưa ack của session, không riêng message hiện tại |
-| `SESSION_TRANSACTED` + `commit()` | Broker coi các nhận message trong transaction đã hoàn thành khi commit thành công |
-| `SESSION_TRANSACTED` + `rollback()` | Message có thể được redeliver theo chính sách delay/attempts của broker |
-| Broker DLQ policy | Message thất bại nhiều lần có thể bị chuyển sang DLQ; với Artemis có thể xảy ra ở queue đại diện cho một subscription cụ thể |
+| `AUTO_ACKNOWLEDGE` | Provider acknowledges per auto-acknowledgment semantics; if the app crashes during post-receive business work, it may lose the chance to reprocess because the message is already ACKed |
+| `CLIENT_ACKNOWLEDGE` | Application calls `message.acknowledge()`; within a session, this call can acknowledge all unacknowledged messages in that session, not just the current one |
+| `SESSION_TRANSACTED` + `commit()` | Broker treats received messages in the transaction as complete upon successful commit |
+| `SESSION_TRANSACTED` + `rollback()` | Messages can be redelivered according to broker delay/attempt policies |
+| Broker DLQ policy | Messages failing repeatedly can be routed to a DLQ; in Artemis this can happen on the queue representing a specific subscription |
 
-Ví dụ lỗi thực tế:
+Real-world failure example:
 
-1. Billing nhận `OrderPlaced(event-101)` và ghi hóa đơn vào database.
-2. Billing crash **trước** `ctx.commit()` ở JMS.
-3. Broker chưa được xác nhận xử lý hoàn tất; khi kết nối lại, Billing có thể nhận `event-101` lần nữa.
-4. Nếu insert hóa đơn không có khóa idempotency, có thể tạo hai hóa đơn.
+1. Billing receives `OrderPlaced(event-101)` and writes an invoice to the database.
+2. Billing crashes **before** JMS `ctx.commit()`.
+3. The broker has not received confirmation of completion; on reconnect, Billing can receive `event-101` again.
+4. If the invoice insert lacks an idempotency key, two invoices may be created.
 
-Thiết kế đúng cần có **khóa nghiệp vụ ổn định**, ví dụ unique constraint theo `eventId` hoặc `orderId + eventType` trong database. Khi nhận lại, nếu event đã xử lý, consumer có thể xác nhận message mà không lặp tác dụng nghiệp vụ. JMS session transaction **không mặc nhiên bao trùm** transaction database ngoài hệ thống.
+Proper design requires a **stable business key**, such as a unique constraint on `eventId` or `orderId + eventType` in the database. On redelivery, if the event is already processed, the consumer can acknowledge the message without repeating business effects. A JMS session transaction **does not automatically span** external database transactions.
 
-Với hệ có nhiều durable subscriptions, cùng một sự kiện có thể đã được Billing commit nhưng Analytics chưa commit. Hai backlog tiến triển độc lập; việc Billing ack không xóa bản đang chờ của Analytics.
+With multiple durable subscriptions, the same event might already be committed by Billing while still uncommitted in Analytics. Both backlogs advance independently; Billing ACKing does not delete Analytics's pending copy.
 
-## 9. Vận hành: đếm đúng backlog và dọn đúng subscription
+## 9. Operations: Counting Backlog Properly and Cleaning Up Subscriptions
 
-Hãy quan sát **đúng đối tượng subscription**, không chỉ nhìn số lượng message tổng của topic. Khi Billing offline, durable subscription tương ứng có thể còn queue với **consumer count = 0**, message count tăng khi producer phát sự kiện phù hợp.
+Inspect **the exact subscription object**, not just total topic message counts. When Billing is offline, its durable subscription can have a queue with **consumer count = 0** whose message count grows as the producer emits matching events.
 
-Các thông tin cần nhìn trong Artemis management console hoặc API quản trị tương ứng:
+Details to inspect in the Artemis management console or corresponding management API:
 
-| Chỉ số/thuộc tính | Câu hỏi vận hành |
+| Metric/attribute | Operational question |
 |---|---|
-| Address/topic và routing type | Subscription có gắn đúng topic MULTICAST không? |
-| Tên subscription / queue tương ứng | Đây có phải durable subscription của service đang debug? |
-| Client ID, selector, filter, durable flag | Có đang dùng nhầm identity hoặc lọc mất message không? |
-| Consumer count | Đang offline, một consumer hay hai consumer chia tải? |
-| Ready/message count và delivering count | Message đang chờ, hay đã giao cho consumer nhưng chưa được ack? |
-| Messages added/acknowledged | Backlog tăng do producer mới hay giảm do consumer xử lý? |
-| Redelivery count, expiry và DLQ | Có poison message, TTL hết hạn hoặc retries vượt ngưỡng không? |
-| Storage/paging/journal, broker resource limits | Broker có đủ dung lượng để giữ backlog khi subscriber offline lâu không? |
+| Address/topic and routing type | Is the subscription attached to the right MULTICAST topic? |
+| Subscription name / corresponding queue | Is this the durable subscription of the service being debugged? |
+| Client ID, selector, filter, durable flag | Is a wrong identity being used or are messages being filtered out? |
+| Consumer count | Is it offline, one consumer, or two consumers sharing load? |
+| Ready/message count and delivering count | Are messages waiting, or dispatched to a consumer but not yet ACKed? |
+| Messages added/acknowledged | Is backlog growing from new publishes or shrinking from consumer processing? |
+| Redelivery count, expiry, and DLQ | Are there poison messages, expired TTLs, or exceeded retries? |
+| Storage/paging/journal, broker resource limits | Does the broker have enough capacity to hold backlog during extended subscriber downtime? |
 
-**Checklist trước khi xóa subscription:** xác nhận đúng topic, client ID (nếu có), subscription name, consumer đang active, backlog, yêu cầu giữ lịch sử, snapshot/backup nếu cần và trách nhiệm của service chủ quản. **Purge backlog** có thể giữ subscription để tiếp tục nhận event mới; **unsubscribe/delete subscription** xóa đăng ký và backlog. Đây là hai thao tác khác nhau.
+**Checklist before deleting a subscription:** confirm the exact topic, client ID (if any), subscription name, active consumers, backlog, retention needs, snapshot/backup if required, and owning service sign-off. **Purging a backlog** can keep the subscription intact to receive future events; **unsubscribing/deleting a subscription** removes both registration and backlog. These are two distinct operations.
 
-Tình huống cleanup kinh điển là một phiên bản ứng dụng cũ liên tục đổi client ID theo tên pod. Broker có hàng trăm subscription `billing-<pod-id>` với consumer count bằng 0 và backlog ngày càng lớn. Cách xử lý là:
+A classic cleanup incident occurs when an older application release keeps changing client IDs based on pod names. The broker ends up with hundreds of `billing-<pod-id>` subscriptions with consumer count 0 and growing backlogs. Remediation steps:
 
-1. Dừng việc sinh client ID mới; xác định mô hình đúng (một unshared consumer ổn định hay shared durable).
-2. Liệt kê từng subscription theo topic/selector và thời gian hoạt động cuối cùng; xác minh không còn service hợp lệ phụ thuộc.
-3. Đánh giá backlog cần lưu hoặc replay; tạo backup theo cơ chế hỗ trợ trước khi xóa.
-4. Xóa riêng những subscription lỗi thời qua management API/console hoặc `unsubscribe` với đúng identity; không xóa toàn bộ address/topic.
-5. Theo dõi resource usage và subscription count sau cleanup.
+1. Stop generating new client IDs; establish the right model (one stable unshared consumer or shared durable).
+2. Inventory subscriptions by topic/selector and last active time; verify no valid service depends on them.
+3. Evaluate backlogs needing retention or replay; take backups via supported tools before deletion.
+4. Delete only obsolete subscriptions via management API/console or `unsubscribe` with the exact identity; do not delete the entire address/topic.
+5. Monitor resource usage and subscription counts after cleanup.
 
-**Không nhầm với security:** quyền gửi topic, tạo durable queue, tiêu thụ subscription và thao tác quản trị có thể được cấp riêng. Trên Artemis, kiểm tra các quyền phù hợp như `send`, `consume` và `createDurableQueue` trong cấu hình security; trên Classic tên policy/authorization khác. Đừng cấp toàn quyền broker chỉ để ứng dụng tự tạo một durable subscriber.
+**Do not confuse with security:** permissions to send to a topic, create durable queues, consume a subscription, and perform admin actions can be granted separately. On Artemis, verify appropriate permissions such as `send`, `consume`, and `createDurableQueue` in security settings; on Classic, policy/authorization names differ. Never grant full broker admin rights just so an app can create a durable subscriber.
 
-## 10. Những lỗi thường gặp và cách phân tích
+## 10. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra và khắc phục |
+| Symptom | Common cause | Check and fix |
 |---|---|---|
-| Offline rồi reconnect nhưng không thấy message | Subscription được tạo **sau** khi publish; dùng nhầm client ID/name; selector không match; TTL hết hạn; persistence/storage không giữ message | So thời điểm đăng ký, identity, selector, event property, expiry và queue subscription trên broker |
-| Connection bị từ chối do client ID đã tồn tại | Hai connection active cùng client ID | Xác định instance giữ connection; dùng mô hình shared durable hoặc queue nếu muốn nhiều replica |
-| Mỗi replica nhận một bản event | Replica dùng client ID khác nhau, vô tình tạo subscription độc lập | Tập hợp dưới một shared durable subscription hoặc thay đổi mô hình xử lý |
-| Broker đầy storage trong khi service đã dừng | Durable subscription vẫn tích lũy backlog; không có consumer hoặc không có cleanup/expiry phù hợp | Quan sát consumer count/queue depth; phục hồi consumer hoặc cleanup có kế hoạch |
-| Đổi selector rồi backlog “biến mất” | Định nghĩa subscription thay đổi có thể khiến provider thay thế đăng ký | Kiểm tra thao tác redeclare; sử dụng subscription mới có tên mới và kế hoạch migration |
-| Một số message xuất hiện lại sau crash | Chưa ack/commit trước khi consumer chết | Kiểm tra transacted session, redelivery, idempotency, DLQ |
-| `unsubscribe` báo subscription đang active | Vẫn còn consumer gắn vào subscription | Đóng consumer/kết nối trước, xác minh consumer count rồi mới hủy |
-| Có topic nhưng không có durable queue | Client chưa tạo subscriber thành công; quyền tạo queue hoặc cấu hình address/routing chưa đúng | Đọc lỗi client/broker; kiểm tra quyền, topic MULTICAST và broker configuration |
-| `receive()` timeout dù producer đang gửi | Selector không match; client gắn sai subscription/topic; message nằm ở DLQ/expiry | So event property với selector, destination và trạng thái queue |
+| Offline then reconnect, no messages seen | Subscription created **after** publish; wrong client ID/name; non-matching selector; expired TTL; persistence/storage did not retain messages | Compare registration time, identity, selector, event properties, expiry, and subscription queue on broker |
+| Connection rejected because client ID already exists | Two active connections using the same client ID | Locate the instance holding the connection; use shared durable or a queue if multiple replicas are needed |
+| Every replica receives a copy of every event | Replicas use different client IDs, unintentionally creating independent subscriptions | Consolidate under one shared durable subscription or change processing model |
+| Broker disk fills while a service is stopped | Durable subscription keeps accumulating backlog; no consumer or cleanup/expiry policy | Inspect consumer count/queue depth; restore consumers or execute planned cleanup |
+| Changing selector makes backlog "disappear" | Changed subscription definition may cause provider to replace the registration | Check redeclare behavior; use a new subscription with a new name and a migration plan |
+| Some messages reappear after a crash | Not ACKed/committed before consumer died | Inspect transacted session, redelivery, idempotency, DLQ |
+| `unsubscribe` reports subscription is active | A consumer is still attached to the subscription | Close consumer/connection first, verify consumer count, then unsubscribe |
+| Topic exists but no durable queue | Client failed to create subscriber; queue creation permissions or address/routing config incorrect | Read client/broker errors; check permissions, MULTICAST topic, and broker configuration |
+| `receive()` times out despite producer sending | Selector mismatch; client attached to wrong subscription/topic; messages in DLQ/expired | Compare event properties with selector, destination, and queue state |
 
-### 10.1. Lưu ý riêng khi nâng cấp hoặc di chuyển broker
+### 10.1. Special Note for Broker Upgrades or Migrations
 
-Đừng lấy client ID và subscription name làm cơ chế xuất/nhập dữ liệu. Hai chuỗi này giúp client **tìm lại một subscription đang tồn tại trên cùng broker/provider hoặc cụm được triển khai đúng**, nhưng không chứa backlog. Khi migration ActiveMQ Classic → Artemis, cần kiểm thử cách provision topic, địa chỉ/queue nội bộ, subscriber metadata, selector, store, policy redelivery/DLQ và biên giới chuyển message. Một kế hoạch migration hợp lệ phải nêu rõ thời điểm dừng producer, xử lý backlog cũ, tạo subscription mới, kiểm thử đối chiếu event ID và cơ chế rollback.
+Do not treat client ID and subscription name as an export/import mechanism. Those two strings help a client **re-locate an existing subscription on the same broker/provider or properly configured cluster**, but they do not contain the backlog. When migrating ActiveMQ Classic → Artemis, test topic provisioning, internal addresses/queues, subscriber metadata, selectors, stores, redelivery/DLQ policies, and message transfer boundaries. A valid migration plan must specify when producers stop, how old backlog is drained, how new subscriptions are created, event ID reconciliation testing, and rollback procedures.
 
-## 11. Bài thực hành mở rộng có tiêu chí kiểm chứng
+## 11. Extended Labs with Verification Criteria
 
-1. **Hai ứng dụng độc lập:** đăng ký `billing-service-lab/billing-orders-v1` và `analytics-service-lab/analytics-orders-v1` trước khi publish. Dừng cả hai, gửi ba sự kiện persistent rồi mở lại từng consumer. Xác minh **mỗi subscription** nhận đủ ba event và việc Billing commit không làm biến mất message của Analytics.
-2. **Thay đổi danh tính:** chỉ đổi một trong hai giá trị `JMS_CLIENT_ID` hoặc `JMS_SUBSCRIPTION_NAME`. Ghi lại subscription mới xuất hiện và giải thích vì sao nó không có lịch sử trước khi được tạo.
-3. **Lọc sự kiện:** publish cả `OrderPlaced` và `OrderCancelled` với message property đúng. Đăng ký một durable subscription selector `eventType = 'OrderPlaced'`. Xác minh chỉ nhận loại được chọn, kể cả sau thời gian offline. Đừng thay selector trên subscription cũ có backlog.
-4. **Kiểm tra redelivery:** trong phiên nhận transacted, sau khi đọc event hãy `rollback()` thay vì commit; mở lại consumer và quan sát `JMSRedelivered`, số lần giao lại và chính sách delay/DLQ theo broker đang dùng.
-5. **Thử shared durable:** chạy hai JVM cùng `createSharedDurableConsumer(topic, "billing-shared-v1", selector)` và không đặt client ID; gửi nhiều event, xác minh trong console có một subscription với hai active consumers. Chứng minh rằng tổng số event **được commit qua cả hai replica** bằng số event phù hợp đã gửi, trong điều kiện lab không có lỗi/retry.
-6. **Dọn đăng ký có chủ đích:** đóng consumer, xác minh đúng client ID/name rồi gọi `unsubscribe`. Đăng ký lại và chứng minh sự kiện được phát **trước khi đăng ký mới** không tự xuất hiện. Ghi chú rằng đây là thao tác có thể làm mất backlog.
+1. **Two independent applications:** register `billing-service-lab/billing-orders-v1` and `analytics-service-lab/analytics-orders-v1` before publishing. Stop both, send three persistent events, then reopen each consumer. Verify **each subscription** receives all three events and Billing committing does not remove Analytics's messages.
+2. **Identity change:** change only one of `JMS_CLIENT_ID` or `JMS_SUBSCRIPTION_NAME`. Observe the new subscription appearing and explain why it lacks history prior to creation.
+3. **Event filtering:** publish both `OrderPlaced` and `OrderCancelled` with proper message properties. Register a durable subscription with selector `eventType = 'OrderPlaced'`. Verify only matching events arrive, even after an offline interval. Do not change the selector on an old subscription holding backlog.
+4. **Redelivery check:** in a transacted receive session, call `rollback()` instead of commit after reading an event; reopen the consumer and observe `JMSRedelivered`, redelivery counts, and delay/DLQ policies for your broker.
+5. **Test shared durable:** run two JVMs with `createSharedDurableConsumer(topic, "billing-shared-v1", selector)` and no client ID; send multiple events, and verify in the console that there is one subscription with two active consumers. Confirm that the total number of events **committed across both replicas** equals the number of matching events sent in a fault-free, retry-free lab run.
+6. **Intentional subscription cleanup:** close the consumer, verify the exact client ID/name, then call `unsubscribe`. Re-register and prove that events published **before the new registration** do not automatically appear. Note that this operation can discard backlog.
 
-### Tự đánh giá
+### Self-Assessment
 
-Bạn hoàn thành bài khi giải thích và chứng minh được:
+You have mastered this topic when you can explain and demonstrate:
 
-- Vì sao `createDurableConsumer` phải diễn ra trước thời điểm subscriber offline nhận event mới.
-- Vì sao cùng `subscriptionName` nhưng khác `clientID` là hai subscription khác nhau trong mô hình unshared.
-- Khi nào dùng unshared durable, khi nào dùng shared durable; vì sao không dùng client ID ngẫu nhiên cho từng replica.
-- Vì sao đổi selector/topic/noLocal trên identity cũ cần được coi là thay đổi cấu hình có nguy cơ mất backlog.
-- Vì sao `close()` giữ subscription còn `unsubscribe()` xóa subscription; vì sao ack/commit và idempotency vẫn bắt buộc với nghiệp vụ đáng tin cậy.
+- Why `createDurableConsumer` must occur before an offline subscriber can capture new events.
+- Why the same `subscriptionName` with a different `clientID` forms two distinct subscriptions in the unshared model.
+- When to use unshared durable vs. shared durable; why random client IDs must not be assigned per replica.
+- Why changing selector/topic/noLocal on an existing identity must be treated as a configuration change carrying backlog-loss risk.
+- Why `close()` keeps a subscription while `unsubscribe()` deletes it; why ACK/commit and idempotency remain mandatory for reliable business processing.
 
-**Nguyên tắc ghi nhớ:** durable subscription là **định danh và vòng đời lưu backlog của một người đăng ký topic**. Để nó hoạt động đúng qua restart, hãy đăng ký trước khi publish, giữ identity ổn định, tái sử dụng đúng định nghĩa topic/selector, commit sau khi xử lý và chỉ hủy subscription khi đã chủ động quyết định bỏ dữ liệu tồn đọng.
+**Guiding principle:** a durable subscription is **the identity and backlog-retention lifecycle of a topic subscriber**. For it to work reliably across restarts, register before publishing, keep identity stable, reuse the exact topic/selector definition, commit after processing, and unsubscribe only when intentionally discarding remaining data.

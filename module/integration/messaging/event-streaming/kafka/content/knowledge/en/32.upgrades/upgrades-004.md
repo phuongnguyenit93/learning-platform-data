@@ -1,138 +1,138 @@
-# Chuẩn bị nâng cấp ZooKeeper sang KRaft cho hệ thống cũ
+# Preparing ZooKeeper-to-KRaft Upgrades for Legacy Systems
 
-Kafka dùng ZooKeeper ở các phiên bản cũ để lưu metadata cluster và bầu controller. KRaft thay cơ chế đó bằng một metadata log được sao chép qua controller quorum. Khi chuyển một cluster đang chạy từ ZooKeeper sang KRaft, dữ liệu record trong các partition vẫn nằm trên broker; phần cần chuyển là metadata và vai trò điều khiển cluster. Đây là một thay đổi kiến trúc, không đơn thuần là đổi một vài thuộc tính trong `server.properties`.
+Older Kafka versions used ZooKeeper to store cluster metadata and elect the controller. KRaft replaces that mechanism with a metadata log replicated across a controller quorum. When migrating a running cluster from ZooKeeper to KRaft, record data in partitions remains on the brokers; what moves is cluster metadata and cluster control authority. This is an architectural change, not merely editing a few properties in `server.properties`.
 
-Với hệ thống cũ, cần tách hai công việc: **nâng phần mềm Kafka lên bridge release hỗ trợ migration**, sau đó **chuyển metadata mode từ ZooKeeper sang KRaft**. Apache Kafka 4.0 đã loại bỏ chế độ ZooKeeper; Kafka 3.9 là bridge release cuối cùng để thực hiện migration. Tài liệu Kafka 3.9 yêu cầu broker ở phiên bản 3.9.1 và `inter.broker.protocol.version=3.9` trước khi bắt đầu migration. Không thể lấy một cluster đang ở ZooKeeper mode rồi khởi động trực tiếp bằng Kafka 4.x.
+For legacy systems, separate two activities: **upgrading Kafka software to a bridge release supporting migration**, and then **migrating metadata mode from ZooKeeper to KRaft**. Apache Kafka 4.0 removed ZooKeeper mode; Kafka 3.9 is the final bridge release for performing the migration. Kafka 3.9 documentation requires brokers to be at version 3.9.1 with `inter.broker.protocol.version=3.9` before starting migration. You cannot take a cluster in ZooKeeper mode and start it directly with Kafka 4.x.
 
-## 1. Phân biệt nâng cấp phiên bản và migration metadata
+## 1. Distinguishing Software Version Upgrades from Metadata Migration
 
-Hai hoạt động có mục tiêu và rủi ro khác nhau:
+The two activities carry different goals and risks:
 
-| Hoạt động | Thay đổi | Ví dụ |
+| Activity | What Changes | Example |
 |---|---|---|
-| Software upgrade | Thay binary Kafka và thư viện đi kèm, giữ metadata mode hiện tại | Nâng cluster ZooKeeper từ phiên bản cũ lên Kafka 3.9.1 |
-| Metadata migration | Chuyển metadata authority từ ZooKeeper sang KRaft controller quorum | Bật migration mode, chuyển từng broker sang KRaft rồi finalize |
-| KRaft software upgrade | Nâng phiên bản phần mềm của cluster đã chạy KRaft | Sau migration, nâng cluster KRaft 3.9 lên Kafka 4.x theo upgrade guide |
+| Software upgrade | Replaces Kafka binaries and bundled libraries, keeping current metadata mode | Upgrading a ZooKeeper cluster from an older version to Kafka 3.9.1 |
+| Metadata migration | Transfers metadata authority from ZooKeeper to a KRaft controller quorum | Enabling migration mode, converting each broker to KRaft, then finalizing |
+| KRaft software upgrade | Upgrades software version of a cluster already running KRaft | After migration, upgrading a 3.9 KRaft cluster to Kafka 4.x per upgrade guide |
 
-Không gộp cả ba vào một lần bảo trì. Trước tiên hoàn tất software upgrade lên bridge release và xác nhận cluster ZooKeeper hoạt động ổn định. Sau đó mới triển khai metadata migration. Khi migration đã finalize, thực hiện nâng Kafka 4.x theo quy trình upgrade của KRaft.
+Do not combine all three into one maintenance window. First complete the software upgrade to the bridge release and verify the ZooKeeper cluster operates stably. Only then execute metadata migration. Once migration is finalized, perform the Kafka 4.x upgrade following the KRaft upgrade procedure.
 
-**Bridge release cuối: Kafka 3.9.**
+**Final bridge release: Kafka 3.9.**
 
-Kafka 4.x không còn ZooKeeper mode. Nếu cluster đang ở phiên bản cũ hơn bridge release, phải đi theo đường nâng cấp tương thích được tài liệu của từng phiên bản hỗ trợ để đến Kafka 3.9.1; không bỏ qua các bước nâng cấp trung gian bắt buộc.
+Kafka 4.x no longer has ZooKeeper mode. If the cluster is on a version older than the bridge release, follow the compatible upgrade path documented for each version until reaching Kafka 3.9.1; do not skip mandatory intermediate upgrade steps.
 
-## 2. Các phase của ZooKeeper-to-KRaft migration
+## 2. Phases of ZooKeeper-to-KRaft Migration
 
-Migration có nhiều phase. Hiểu trạng thái của từng phase giúp vận hành biết metadata đang được đồng bộ ở đâu và lúc nào có thể dừng sử dụng ZooKeeper.
+Migration proceeds through multiple phases. Understanding each phase's state helps operations know where metadata is synchronized and when ZooKeeper can be retired.
 
-| Phase | Broker | Controller | Metadata behavior |
+| Phase | Brokers | Controllers | Metadata Behavior |
 |---|---|---|---|
-| Initial | Tất cả ở ZooKeeper mode | ZooKeeper-based controller | ZooKeeper đang điều khiển cluster |
-| Initial metadata load | Vẫn ZooKeeper mode | KRaft controller được khởi động | KRaft controller tải metadata từ ZooKeeper |
-| Hybrid | Có broker ZK mode | KRaft controller | KRaft controller điều khiển broker ZK mode qua controller RPC |
-| Dual-write | Tất cả broker đã chuyển KRaft | KRaft controller vẫn ở migration mode | KRaft controller tiếp tục ghi metadata tương thích sang ZooKeeper |
-| Finalized | Tất cả broker KRaft mode | KRaft quorum bình thường | Ngừng dual-write; ZooKeeper không còn cần cho Kafka metadata |
+| Initial | All in ZooKeeper mode | ZooKeeper-based controller | ZooKeeper controls the cluster |
+| Initial metadata load | Still ZooKeeper mode | KRaft controllers started | KRaft controller loads metadata from ZooKeeper |
+| Hybrid | ZK-mode brokers exist | KRaft controller | KRaft controller manages ZK-mode brokers via controller RPCs |
+| Dual-write | All brokers converted to KRaft | KRaft controller still in migration mode | KRaft controller continues writing compatible metadata to ZooKeeper |
+| Finalized | All brokers KRaft mode | Normal KRaft quorum | Dual-write stops; ZooKeeper is no longer needed for Kafka metadata |
 
 ```mermaid
 flowchart TD
-    A[Cluster ZooKeeper mode] --> B[Khởi động KRaft controller quorum]
-    B --> C[KRaft controller load metadata từ ZooKeeper]
-    C --> D[Hybrid: KRaft controller điều khiển ZK brokers]
-    D --> E[Rolling restart từng broker sang KRaft]
-    E --> F[Dual-write: toàn bộ broker KRaft]
+    A[ZooKeeper mode cluster] --> B[Start KRaft controller quorum]
+    B --> C[KRaft controller loads metadata from ZooKeeper]
+    C --> D[Hybrid: KRaft controller manages ZK brokers]
+    D --> E[Rolling restart each broker to KRaft]
+    E --> F[Dual-write: all brokers KRaft]
     F --> G[Finalize controller migration mode]
-    G --> H[Cluster KRaft hoàn toàn]
-    H --> I[Decommission ZooKeeper sau xác minh]
+    G --> H[Fully KRaft cluster]
+    H --> I[Decommission ZooKeeper after verification]
 ```
 
-Trong hybrid phase, KRaft controller gửi các controller RPC như `UpdateMetadata` và `LeaderAndIsr` đến broker vẫn đang chạy ZooKeeper mode. Khi broker cuối cùng được chuyển sang KRaft, controller vẫn ở migration mode cho đến khi quản trị viên finalize.
+During the hybrid phase, the KRaft controller sends controller RPCs such as `UpdateMetadata` and `LeaderAndIsr` to brokers still running in ZooKeeper mode. Once the last broker switches to KRaft, the controller stays in migration mode until the administrator finalizes it.
 
-## 3. Lộ trình phiên bản được hỗ trợ
+## 3. Supported Version Path
 
-Trước khi lập kế hoạch, xác định rõ phiên bản Kafka hiện tại, Java runtime, hệ điều hành, plugin và các tích hợp xung quanh cluster.
+Before planning, identify the current Kafka version, Java runtime, operating system, plugins, and integrations surrounding the cluster.
 
-Theo hướng dẫn ZooKeeper-to-KRaft của Kafka 3.9:
+Per Kafka 3.9 ZooKeeper-to-KRaft documentation:
 
-- Broker phải được nâng lên Kafka 3.9.1 trước migration.
-- `inter.broker.protocol.version` phải đặt thành `3.9` trong giai đoạn chuẩn bị/migration.
-- Kafka 3.9 là bridge release cuối; Kafka 4.0 trở đi chỉ chạy KRaft.
-- Không thay đổi metadata version/IBP trong khi migration đang diễn ra.
-- Sau khi finalize, không thể quay lại ZooKeeper mode.
+- Brokers must be upgraded to Kafka 3.9.1 before migration.
+- `inter.broker.protocol.version` must be set to `3.9` during preparation/migration.
+- Kafka 3.9 is the final bridge release; Kafka 4.0 and later run KRaft only.
+- Do not change metadata version/IBP while migration is in progress.
+- After finalization, rolling back to ZooKeeper mode is not possible.
 
-Nếu cluster cũ cần nhiều lần nâng cấp để tới 3.9.1, hãy hoàn tất từng lần theo upgrade guide tương ứng, kiểm tra cluster sau mỗi lần và giữ IBP ở mức được tài liệu yêu cầu. Không đồng thời thay đổi broker version, metadata version, storage layout và security architecture trong cùng một rollout.
+If the legacy cluster needs multiple upgrades to reach 3.9.1, complete each one per its respective upgrade guide, verify the cluster after each step, and keep IBP at the documented level. Do not change broker version, metadata version, storage layout, and security architecture in the same rollout.
 
-## 4. Kiểm tra tương thích trước khi migration
+## 4. Pre-Migration Compatibility Checks
 
-Không phải mọi cấu hình hoặc tính năng của ZooKeeper mode đều tự động tương thích với KRaft. Lập inventory trước khi tạo controller quorum.
+Not every ZooKeeper-mode configuration or feature is automatically compatible with KRaft. Build an inventory before provisioning the controller quorum.
 
-### Broker và storage
+### Brokers and Storage
 
-- Ghi lại `broker.id`, `log.dirs`, `listeners`, `advertised.listeners`, `inter.broker.listener.name`, `security.inter.broker.protocol` và các override theo listener.
-- Đảm bảo mỗi broker có `broker.id` tường minh, là số nguyên không âm và không vượt `reserved.broker.max.id`.
-- Kiểm tra tất cả log directory, filesystem, quyền truy cập và dung lượng. Trong migration, lỗi ở một log directory của broker dùng nhiều log directory có thể làm broker dừng; sửa lỗi storage trước khi tiếp tục.
-- Ghi nhận replication factor, `min.insync.replicas`, ISR, under-replicated partitions và offline partitions.
-- Kiểm tra cluster không đang có reassignment, recovery lớn hoặc broker restart loop.
+- Record `broker.id`, `log.dirs`, `listeners`, `advertised.listeners`, `inter.broker.listener.name`, `security.inter.broker.protocol`, and per-listener overrides.
+- Ensure every broker has an explicit `broker.id` that is a non-negative integer and does not exceed `reserved.broker.max.id`.
+- Check all log directories, filesystems, permissions, and disk space. During migration, a failure in one log directory on a multi-log-dir broker can halt the broker; fix storage issues before continuing.
+- Record replication factors, `min.insync.replicas`, ISR, under-replicated partitions, and offline partitions.
+- Verify the cluster has no ongoing reassignments, large recoveries, or broker restart loops.
 
-### Metadata và security
+### Metadata and Security
 
-- Kiểm tra topic, partition, topic configuration, quota, ACL, SCRAM credential và các cấu hình dynamic.
-- Nếu đang dùng `kafka.security.authorizer.AclAuthorizer`, chuẩn bị chuyển sang `org.apache.kafka.metadata.authorizer.StandardAuthorizer` khi broker được chuyển sang KRaft.
-- Kiểm tra `control.plane.listener.name`; nếu đang cấu hình, cần loại bỏ khi chuyển broker sang KRaft theo hướng dẫn migration.
-- Rà soát `AlterConfigPolicy`. Kafka 3.9.2 có compatibility fix cho khác biệt tham số ở các operation `SUBTRACT`, `DELETE` và `APPEND` (KIP-1252); nếu hệ thống có policy tùy chỉnh, kiểm thử trên đúng patch release trước khi rollout.
-- Kiểm tra feature nào đang dùng nhưng chưa được hỗ trợ trong KRaft ở phiên bản đích. Không giả định rằng việc cluster khởi động được đồng nghĩa mọi tính năng đang dùng đều tương thích.
+- Inspect topics, partitions, topic configurations, quotas, ACLs, SCRAM credentials, and dynamic configurations.
+- If using `kafka.security.authorizer.AclAuthorizer`, prepare to switch to `org.apache.kafka.metadata.authorizer.StandardAuthorizer` when brokers convert to KRaft.
+- Check `control.plane.listener.name`; if configured, it must be removed when converting brokers to KRaft per the migration guide.
+- Review `AlterConfigPolicy`. Kafka 3.9.2 includes a compatibility fix for parameter differences in `SUBTRACT`, `DELETE`, and `APPEND` operations (KIP-1252); if the system uses a custom policy, test on the exact patch release before rollout.
+- Check whether any currently used feature is unsupported in KRaft on the target version. Do not assume that the cluster starting up means every feature in use is compatible.
 
-### Hệ thống phụ thuộc ZooKeeper
+### Systems Depending on ZooKeeper
 
-Xác định ZooKeeper có đang được ứng dụng hoặc nền tảng khác dùng ngoài Kafka hay không. Chỉ được decommission ZooKeeper sau khi Kafka migration hoàn tất và đã xác minh không còn workload nào khác phụ thuộc ensemble đó.
+Determine whether ZooKeeper is used by other applications or platforms besides Kafka. Decommission ZooKeeper only after the Kafka migration is complete and you have verified no other workloads depend on that ensemble.
 
-## 5. Chuẩn bị dữ liệu và kế hoạch khôi phục
+## 5. Data Preparation and Recovery Plan
 
-Trước migration, cần có bản ghi cấu hình và khả năng phục hồi đã được kiểm chứng:
+Before migration, have configuration records and a verified recovery capability:
 
-1. Backup ZooKeeper theo quy trình vận hành của ensemble, bao gồm snapshot và transaction log phù hợp.
-2. Lưu bản sao cấu hình broker/controller, topic config, ACL, quota, listener, TLS/SASL và danh sách broker ID.
-3. Ghi lại cluster ID hiện tại, metadata version, broker version và trạng thái replication.
-4. Xác nhận backup dữ liệu Kafka và log directory có thể phục hồi theo runbook hiện có.
-5. Tạo môi trường staging hoặc bản sao topology đủ giống production để diễn tập migration và rollback.
-6. Định nghĩa cửa sổ bảo trì, tiêu chí dừng, người phê duyệt từng phase và thời gian chờ phục hồi.
+1. Back up ZooKeeper following ensemble operational procedures, including appropriate snapshots and transaction logs.
+2. Save copies of broker/controller configs, topic configs, ACLs, quotas, listeners, TLS/SASL settings, and the broker ID list.
+3. Record the current cluster ID, metadata version, broker versions, and replication state.
+4. Confirm Kafka data and log directory backups can be restored per existing runbooks.
+5. Create a staging environment or topology replica closely resembling production to rehearse migration and rollback.
+6. Define the maintenance window, stop criteria, approvers for each phase, and recovery wait times.
 
-Không dùng một bản copy thư mục ZooKeeper đang chạy làm backup duy nhất. Dùng snapshot/backup nhất quán theo hướng dẫn ZooKeeper và thử khôi phục trước khi dựa vào nó.
+Do not rely on copying a live ZooKeeper directory as your sole backup. Take consistent snapshots/backups per ZooKeeper guidance and test restoration before relying on them.
 
-## 6. Lấy cluster ID hiện tại
+## 6. Retrieving the Current Cluster ID
 
-KRaft controller quorum phải dùng đúng cluster ID của cluster ZooKeeper hiện hữu. Không tạo cluster ID mới cho migration.
+The KRaft controller quorum must use the exact cluster ID of the existing ZooKeeper cluster. Do not generate a new cluster ID for migration.
 
-Có thể đọc cluster ID từ ZooKeeper:
+You can read the cluster ID from ZooKeeper:
 
 ```bash
 bin/zookeeper-shell.sh zk-1.internal:2181 get /cluster/id
 ```
 
-Hoặc kiểm tra `meta.properties` trong data directory của broker. Đối chiếu các bản ghi để chắc chắn tất cả broker thuộc cùng một cluster. Ghi cluster ID vào change record và dùng đúng giá trị đó khi format controller storage.
+Or inspect `meta.properties` inside a broker's data directory. Cross-check records to ensure all brokers belong to the same cluster. Record the cluster ID in the change record and pass that exact value when formatting controller storage.
 
-## 7. Thiết kế KRaft controller quorum
+## 7. Designing the KRaft Controller Quorum
 
-KRaft controller giữ metadata log và tham gia quorum. Với production, nên dùng ba hoặc năm controller riêng biệt, đặt trên failure domain phù hợp. Quorum cần majority để hoạt động:
+KRaft controllers hold the metadata log and participate in the quorum. For production, use three or five dedicated controllers placed across appropriate failure domains. The quorum requires a majority to operate:
 
 \[
 Majority = \lfloor N/2 \rfloor + 1
 \]
 
-| Controller voters | Majority cần có | Số voter có thể mất mà vẫn còn majority |
+| Controller Voters | Required Majority | Voters Lost While Maintaining Majority |
 |---:|---:|---:|
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Controller `node.id` phải khác tất cả `broker.id` đang tồn tại. Trong KRaft, broker và controller dùng chung namespace node ID. Nếu broker hiện có ID 0, 1, 2 thì không được dùng lại các ID đó cho controller mới.
+Controller `node.id` values must differ from all existing `broker.id` values. In KRaft, brokers and controllers share the node ID namespace. If existing brokers have IDs 0, 1, 2, do not reuse those IDs for new controllers.
 
-Nên tách controller role khỏi broker role ở môi trường quan trọng. Combined node (`broker,controller`) đơn giản hơn nhưng không thể scale hoặc rolling restart controller độc lập với broker.
+Separate the controller role from the broker role in critical environments. Combined nodes (`broker,controller`) are simpler but prevent scaling or rolling-restarting controllers independently of brokers.
 
-### Listener và kết nối
+### Listeners and Connectivity
 
-Controller cần listener riêng, ví dụ `CONTROLLER://controller-1.internal:9093`. Broker phải truy cập được controller listener; controller cũng cần inter-broker listener để gửi RPC đến broker trong giai đoạn migration. Firewall/security group phải cho phép đúng các đường này.
+Controllers require a dedicated listener, e.g. `CONTROLLER://controller-1.internal:9093`. Brokers must be able to reach the controller listener; controllers also need the inter-broker listener to send RPCs to brokers during migration. Firewalls/security groups must allow these exact paths.
 
-### Ví dụ cấu hình controller trong migration mode
+### Example Controller Config in Migration Mode
 
-Đây là ví dụ minh họa một controller trong topology quorum; thay hostname, listener protocol, TLS/SASL và các thông số storage theo môi trường.
+This is an illustrative example of a controller in a quorum topology; replace hostnames, listener protocols, TLS/SASL, and storage settings for your environment.
 
 ```properties
 process.roles=controller
@@ -149,11 +149,11 @@ zookeeper.metadata.migration.enable=true
 zookeeper.connect=zk-1.internal:2181,zk-2.internal:2181,zk-3.internal:2181
 ```
 
-`controller.quorum.bootstrap.servers` là danh sách endpoint để node tìm quorum theo cấu hình dynamic quorum của bridge release. Nếu dùng static quorum, cấu hình phải theo đúng mô hình `controller.quorum.voters` mà phiên bản hỗ trợ; không trộn hai mô hình quorum. Controller cũng cần keystore/truststore và cấu hình xác thực tương ứng với listener thực tế.
+`controller.quorum.bootstrap.servers` is the list of endpoints nodes use to discover the quorum under the bridge release's dynamic quorum configuration. If using a static quorum, configure strictly according to the `controller.quorum.voters` model supported by that version; do not mix the two quorum models. Controllers also need keystores/truststores and authentication configs matching actual listeners.
 
-### Format và khởi động controller
+### Formatting and Starting Controllers
 
-Dùng cluster ID đọc từ ZooKeeper. Ví dụ sau minh họa bootstrap voter đầu tiên cho dynamic quorum của Kafka 3.9:
+Use the cluster ID read from ZooKeeper. The following example illustrates bootstrapping the first voter for a Kafka 3.9 dynamic quorum:
 
 ```bash
 ZK_CLUSTER_ID='paste-existing-cluster-id-here'
@@ -166,9 +166,9 @@ bin/kafka-storage.sh format \
 bin/kafka-server-start.sh config/kraft/controller.properties
 ```
 
-Đây là lệnh bootstrap cho voter đầu tiên, không phải lệnh để format lặp lại cùng một controller hoặc tạo quorum ba node bằng cách sao chép một metadata directory. Với dynamic quorum, provision các controller tiếp theo bằng cùng cluster ID và `--no-initial-controllers`, khởi động từng node rồi thêm vào quorum bằng `kafka-metadata-quorum.sh add-controller` theo đúng thủ tục Kafka 3.9.1. Theo dõi `describe --replication` để xác nhận controller mới bắt kịp trước khi hoàn tất membership. Mỗi controller phải có storage directory và node identity riêng. Không format lại storage đã có metadata.
+This is the bootstrap command for the first voter, not a command to repeatedly format the same controller or build a three-node quorum by cloning one metadata directory. For a dynamic quorum, provision subsequent controllers using the same cluster ID and `--no-initial-controllers`, start each node, and add it to the quorum with `kafka-metadata-quorum.sh add-controller` following Kafka 3.9.1 procedures. Monitor `describe --replication` to confirm the new controller catches up before completing membership. Each controller must have its own storage directory and node identity. Never reformat storage that already contains metadata.
 
-Ví dụ format node controller bổ sung:
+Example formatting an additional controller node:
 
 ```bash
 ZK_CLUSTER_ID='paste-existing-cluster-id-here'
@@ -179,7 +179,7 @@ bin/kafka-storage.sh format \
   --no-initial-controllers
 ```
 
-Sau khi khởi động controller mới, thêm nó vào dynamic quorum bằng CLI với `--command-config` trỏ tới cấu hình controller đó và `--bootstrap-server` trỏ tới broker đang hoạt động. Không dùng quy trình này cho static quorum; làm theo đúng quorum mode đã chọn.
+After starting the new controller, add it to the dynamic quorum via CLI with `--command-config` pointing to that controller's config and `--bootstrap-server` pointing to a running broker. Do not use this procedure for a static quorum; follow the selected quorum mode.
 
 ```bash
 bin/kafka-metadata-quorum.sh \
@@ -192,11 +192,11 @@ bin/kafka-metadata-quorum.sh \
   describe --replication
 ```
 
-## 8. Bật migration mode trên broker ZooKeeper
+## 8. Enabling Migration Mode on ZooKeeper Brokers
 
-Sau khi KRaft controller quorum đã chạy, thêm cấu hình migration vào broker đang ở ZooKeeper mode. Mỗi broker cần giữ `broker.id`, `zookeeper.connect`, thêm controller bootstrap endpoint, controller listener name và migration flag.
+Once the KRaft controller quorum is running, add migration settings to brokers running in ZooKeeper mode. Each broker must keep `broker.id` and `zookeeper.connect`, while adding controller bootstrap endpoints, controller listener name, and the migration flag.
 
-Ví dụ:
+Example:
 
 ```properties
 broker.id=0
@@ -213,47 +213,47 @@ controller.quorum.bootstrap.servers=controller-1.internal:9093,controller-2.inte
 controller.listener.names=CONTROLLER
 ```
 
-Với TLS/SASL, dùng protocol map và credential thật của cluster; ví dụ `PLAINTEXT` chỉ để minh họa. Đảm bảo `CONTROLLER` được khai báo trong `listener.security.protocol.map` và broker có thể kết nối tới tất cả controller endpoint cần thiết.
+With TLS/SASL, use the cluster's real protocol map and credentials; `PLAINTEXT` here is purely illustrative. Ensure `CONTROLLER` is declared in `listener.security.protocol.map` and brokers can reach all required controller endpoints.
 
-Restart broker lần lượt theo rolling procedure. Không restart đồng thời toàn bộ broker. Sau mỗi broker:
+Restart brokers one by one following a rolling procedure. Never restart all brokers simultaneously. After each broker:
 
-- Xác nhận broker đăng ký lại và phục vụ request bình thường.
-- Kiểm tra partition leader, ISR và under-replicated partitions.
-- Theo dõi log controller/broker để phát hiện lỗi kết nối ZooKeeper hoặc KRaft.
-- Không chuyển broker tiếp theo nếu cluster chưa ổn định.
+- Verify the broker re-registers and serves requests normally.
+- Check partition leaders, ISR, and under-replicated partitions.
+- Monitor controller/broker logs for ZooKeeper or KRaft connection errors.
+- Do not proceed to the next broker until the cluster stabilizes.
 
-Khi broker ZooKeeper cuối cùng được restart với cấu hình migration, quá trình metadata migration tự động bắt đầu. Theo dõi controller log để xác nhận thông báo:
+When the last ZooKeeper broker restarts with the migration configuration, metadata migration begins automatically. Monitor controller logs to confirm the message:
 
 ```text
 Completed migration of metadata from Zookeeper to KRaft
 ```
 
-Không dựa riêng vào process health hoặc việc controller port mở để kết luận metadata đã được load. Phải kiểm tra log migration và trạng thái cluster.
+Do not rely solely on process health or open controller ports to conclude metadata has loaded. Verify the migration log message and cluster state.
 
-Trong thời gian migration, Apache Kafka khuyến nghị bật TRACE cho package migration trên KRaft controller và DEBUG cho controller/broker liên quan để dễ điều tra:
+During migration, Apache Kafka recommends enabling `TRACE` for the migration package on KRaft controllers and `DEBUG` on related controller/broker packages to aid investigation:
 
 ```properties
 log4j.logger.org.apache.kafka.metadata.migration=TRACE
 ```
 
-Chỉ giữ mức log chi tiết trong cửa sổ migration và giảm về mức vận hành bình thường sau khi xác minh hoàn tất để tránh log volume không cần thiết.
+Keep verbose logging only during the migration window and revert to normal operational log levels after verifying completion to avoid unnecessary log volume.
 
-## 9. Chuyển từng broker sang KRaft mode
+## 9. Converting Each Broker to KRaft Mode
 
-Sau khi KRaft controller hoàn tất metadata migration, broker vẫn đang chạy ZooKeeper mode. Controller KRaft tiếp tục gửi các controller RPC cần thiết cho các broker này trong hybrid phase.
+After the KRaft controller finishes metadata migration, brokers are still running in ZooKeeper mode. The KRaft controller continues sending required controller RPCs to these brokers during the hybrid phase.
 
-Chuyển từng broker theo rolling restart:
+Convert each broker via rolling restart:
 
-1. Giữ nguyên broker ID hiện tại và dùng giá trị đó làm `node.id`.
-2. Thêm `process.roles=broker`.
-3. Bỏ `broker.id` và dùng `node.id`.
-4. Bỏ `zookeeper.connect` và `zookeeper.metadata.migration.enable` khỏi broker config.
-5. Giữ `controller.quorum.bootstrap.servers` và `controller.listener.names`.
-6. Giữ listener/client/inter-broker config tương ứng; bỏ `control.plane.listener.name` nếu trước đó có cấu hình.
-7. Nếu dùng `kafka.security.authorizer.AclAuthorizer`, chuyển sang `org.apache.kafka.metadata.authorizer.StandardAuthorizer` và xác minh ACL/principal.
-8. Không đặt `inter.broker.protocol.version` cho broker KRaft theo cấu hình cuối; KRaft sử dụng `metadata.version` feature level.
+1. Keep the existing broker ID and set it as `node.id`.
+2. Add `process.roles=broker`.
+3. Remove `broker.id` and use `node.id`.
+4. Remove `zookeeper.connect` and `zookeeper.metadata.migration.enable` from the broker config.
+5. Keep `controller.quorum.bootstrap.servers` and `controller.listener.names`.
+6. Keep corresponding listener/client/inter-broker configs; remove `control.plane.listener.name` if previously configured.
+7. If using `kafka.security.authorizer.AclAuthorizer`, switch to `org.apache.kafka.metadata.authorizer.StandardAuthorizer` and verify ACLs/principals.
+8. Do not set `inter.broker.protocol.version` for KRaft brokers in the final config; KRaft uses the `metadata.version` feature level.
 
-Ví dụ cấu hình broker sau khi chuyển:
+Example broker config after conversion:
 
 ```properties
 process.roles=broker
@@ -266,38 +266,38 @@ listener.security.protocol.map=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
 controller.quorum.bootstrap.servers=controller-1.internal:9093,controller-2.internal:9093,controller-3.internal:9093
 controller.listener.names=CONTROLLER
 
-# Không còn broker.id, zookeeper.connect hoặc migration flag.
-# Không cấu hình inter.broker.protocol.version cho broker KRaft.
+# No longer has broker.id, zookeeper.connect, or migration flag.
+# Do not configure inter.broker.protocol.version for KRaft brokers.
 ```
 
-Đây là cấu hình minh họa; phải giữ các thuộc tính production khác như `log.dirs`, replication, authorizer, TLS/SASL, quota và inter-broker listener. Không đổi node ID của broker vì broker phải giữ nguyên identity trong cluster.
+This is an illustrative config; retain other production properties such as `log.dirs`, replication, authorizer, TLS/SASL, quotas, and inter-broker listener settings. Do not change a broker's node ID, as it must preserve its identity in the cluster.
 
-Sau mỗi broker restart, xác nhận broker đăng ký trong KRaft, partition leader/ISR phục hồi và client traffic trở lại bình thường. Chỉ chuyển broker tiếp theo sau khi broker trước đã ổn định. Lặp đến khi toàn bộ broker chạy KRaft mode.
+After each broker restart, verify the broker registers in KRaft, partition leaders/ISR recover, and client traffic returns to normal. Move to the next broker only after the previous one stabilizes. Repeat until all brokers run in KRaft mode.
 
-## 10. Finalize migration trên controller
+## 10. Finalizing Migration on Controllers
 
-Khi tất cả broker đã ở KRaft mode, cluster vẫn có thể đang ở dual-write phase. KRaft controller tiếp tục migration compatibility với ZooKeeper cho đến khi quản trị viên finalize.
+Once all brokers are in KRaft mode, the cluster may still be in the dual-write phase. The KRaft controller continues migration compatibility with ZooKeeper until the administrator finalizes it.
 
-Trước khi finalize:
+Before finalizing:
 
-- Xác nhận mọi broker đang chạy KRaft mode và không còn broker ZooKeeper mode.
-- Xác nhận controller quorum có leader, majority và metadata replication ổn định.
-- Kiểm tra topic/partition, ACL, quota, dynamic config và client traffic.
-- Kiểm tra producer/consumer, Kafka Connect, Kafka Streams, MirrorMaker và các tích hợp phụ thuộc.
-- Giữ ZooKeeper ensemble và backup trong giai đoạn soak/validation theo kế hoạch.
+- Confirm every broker is running in KRaft mode and no ZooKeeper-mode brokers remain.
+- Confirm the controller quorum has a leader, majority, and stable metadata replication.
+- Check topics/partitions, ACLs, quotas, dynamic configs, and client traffic.
+- Check producers/consumers, Kafka Connect, Kafka Streams, MirrorMaker, and dependent integrations.
+- Keep the ZooKeeper ensemble and backups during the planned soak/validation period.
 
-Để finalize, trên từng controller:
+To finalize, on each controller:
 
-1. Xóa `zookeeper.metadata.migration.enable`.
-2. Xóa `zookeeper.connect` và các ZooKeeper-only config không còn dùng.
-3. Restart controller lần lượt, mỗi lần chỉ một voter và chờ quorum ổn định trước khi chuyển node kế tiếp.
-4. Kiểm tra log xác nhận controller đã rời migration mode và quorum vẫn khỏe.
+1. Remove `zookeeper.metadata.migration.enable`.
+2. Remove `zookeeper.connect` and any unused ZooKeeper-only configs.
+3. Restart controllers one at a time—only one voter at a time—and wait for quorum stability before moving to the next node.
+4. Check logs to confirm controllers have exited migration mode and the quorum remains healthy.
 
-Sau khi finalize, ZooKeeper không còn cần cho Kafka metadata. Tuy nhiên chỉ decommission ensemble sau khi xác minh không còn ứng dụng khác sử dụng nó. **Sau finalization không thể rollback cluster về ZooKeeper mode.** Một số đội vận hành giữ ZooKeeper thêm một đến hai tuần trong dual-write phase để quan sát KRaft trước khi finalize; lựa chọn thời gian phải dựa trên kế hoạch rủi ro và vận hành của hệ thống.
+After finalization, ZooKeeper is no longer needed for Kafka metadata. However, decommission the ensemble only after verifying no other applications use it. **After finalization, the cluster cannot roll back to ZooKeeper mode.** Some operations teams keep ZooKeeper running for one to two weeks in the dual-write phase to observe KRaft before finalizing; the duration should be based on your system's risk and operational plan.
 
-## 11. Kiểm tra sau mỗi phase
+## 11. Verification After Each Phase
 
-### Trạng thái controller quorum
+### Controller Quorum Status
 
 ```bash
 bin/kafka-metadata-quorum.sh \
@@ -309,9 +309,9 @@ bin/kafka-metadata-quorum.sh \
   describe --replication
 ```
 
-Kiểm tra controller leader, voter membership, high watermark và follower lag. Trong migration, cần đảm bảo quorum có majority và metadata log bắt kịp.
+Check the controller leader, voter membership, high watermark, and follower lag. During migration, ensure the quorum has a majority and the metadata log is caught up.
 
-### Trạng thái broker và partition
+### Broker and Partition Status
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server broker-1.internal:9092 \
@@ -321,93 +321,93 @@ bin/kafka-topics.sh --bootstrap-server broker-1.internal:9092 \
   --describe --unavailable-partitions
 ```
 
-### Trạng thái ứng dụng
+### Application Status
 
-- Producer error/retry và request latency không tăng bất thường.
-- Consumer group lag ổn định; offset commit và rebalance hoạt động bình thường.
-- Kafka Connect connector/task không ở `FAILED`.
-- Kafka Streams application/task và state store đã sẵn sàng.
-- ACL, SCRAM, TLS/SASL và quota vẫn áp dụng đúng.
-- Các công cụ quản trị, monitoring, backup và automation dùng đúng endpoint KRaft/broker.
+- Producer errors/retries and request latency do not spike abnormally.
+- Consumer group lag is stable; offset commits and rebalances work normally.
+- Kafka Connect connectors/tasks are not `FAILED`.
+- Kafka Streams applications/tasks and state stores are ready.
+- ACLs, SCRAM, TLS/SASL, and quotas remain enforced properly.
+- Admin tools, monitoring, backups, and automation use the proper KRaft/broker endpoints.
 
-Chụp lại baseline trước migration để so sánh sau từng phase. Nếu có lỗi, dừng ở phase hiện tại và xử lý trước khi tiếp tục.
+Capture a baseline prior to migration to compare after each phase. If an error occurs, stop at the current phase and resolve it before continuing.
 
-## 12. Những thay đổi không nên làm trong migration
+## 12. Changes to Avoid During Migration
 
-| Thay đổi | Vì sao phải tránh |
+| Change | Why Avoid It |
 |---|---|
-| Thay đổi `inter.broker.protocol.version` hoặc metadata version giữa migration | Kafka không hỗ trợ thay đổi metadata version trong quá trình migration; có thể làm hỏng cluster |
-| Nâng binary lên Kafka 4.x trước khi metadata migration hoàn tất | Kafka 4.x không còn ZooKeeper mode; 3.9 là bridge release cuối |
-| Dùng cluster ID mới | Controller quorum sẽ không thuộc cluster metadata hiện hữu |
-| Dùng trùng `node.id` với broker ID | Broker và controller dùng chung node ID namespace trong KRaft |
-| Đổi broker ID khi chuyển sang KRaft | Làm mất identity mapping của broker cũ |
-| Format lại log directory hoặc metadata directory đang có dữ liệu | Có thể phá hủy metadata/data identity và làm node không thể gia nhập cluster |
-| Dừng ZooKeeper trước finalization | Controller migration vẫn cần ZooKeeper để dual-write |
-| Restart nhiều broker/controller cùng lúc | Có thể mất ISR hoặc controller quorum majority |
-| Xóa ZooKeeper ngay sau khi broker cuối chuyển KRaft | Controller vẫn có thể đang ở dual-write phase |
+| Changing `inter.broker.protocol.version` or metadata version mid-migration | Kafka does not support changing metadata version during migration; can break the cluster |
+| Upgrading binaries to Kafka 4.x before metadata migration completes | Kafka 4.x has no ZooKeeper mode; 3.9 is the final bridge release |
+| Using a new cluster ID | The controller quorum will not belong to the existing cluster metadata |
+| Reusing a `broker.id` as a controller `node.id` | Brokers and controllers share the node ID namespace in KRaft |
+| Changing a broker's ID when switching to KRaft | Breaks identity mapping of the existing broker |
+| Reformatting log or metadata directories that contain data | Can destroy metadata/data identity and prevent the node from joining the cluster |
+| Stopping ZooKeeper before finalization | Migration controller still needs ZooKeeper for dual-write |
+| Restarting multiple brokers/controllers at once | Can lose ISR or controller quorum majority |
+| Deleting ZooKeeper right after the last broker switches to KRaft | Controllers may still be in the dual-write phase |
 
-## 13. Rollback trước khi finalize
+## 13. Rollback Before Finalization
 
-Rollback chỉ còn khả năng khi migration chưa được finalize. Cách quay lại phụ thuộc phase cuối cùng đã hoàn tất; không phải chỉ xóa `process.roles` rồi restart.
+Rollback is only possible if migration has not yet been finalized. How to revert depends on the last completed phase; it is not just deleting `process.roles` and restarting.
 
-- Nếu mới chuẩn bị hoặc chỉ provision KRaft controller quorum, quy trình revert đơn giản hơn vì broker vẫn ở ZooKeeper mode.
-- Nếu đã bật migration mode trên broker, phải dùng đúng quy trình revert của Kafka 3.9 cho phase đó. Quy trình có thể yêu cầu deprovision KRaft quorum, kiểm tra controller epoch trong ZooKeeper, xử lý `/controller` và `/migration`, rồi rolling restart broker.
-- Nếu broker đã chuyển sang KRaft, quy trình revert phức tạp hơn và có thêm một hoặc nhiều lần rolling restart.
-- Nếu đã finalize migration, không thể revert về ZooKeeper mode.
+- If only preparing or provisioning the KRaft controller quorum, reverting is simpler because brokers are still in ZooKeeper mode.
+- If migration mode was enabled on brokers, use the exact Kafka 3.9 revert procedure for that phase. The procedure may require deprovisioning the KRaft quorum, checking controller epoch in ZooKeeper, handling `/controller` and `/migration`, and rolling-restarting brokers.
+- If brokers already switched to KRaft, reverting is more complex and involves one or more rolling restarts.
+- Once migration is finalized, reverting to ZooKeeper mode is impossible.
 
-Đặc biệt, khi revert sau khi KRaft controller đã ghi metadata state, controller epoch trong ZooKeeper có thể thấp hơn KRaft controller epoch. Tài liệu Kafka 3.9 yêu cầu kiểm tra và xử lý epoch trước khi ZooKeeper controller được bầu lại. Không tự chạy lệnh xóa znode theo trí nhớ; chọn đúng bảng revert cho phase cuối đã hoàn tất trong tài liệu chính thức và thực hiện dưới change plan có backup.
+In particular, when reverting after the KRaft controller has written metadata state, the controller epoch in ZooKeeper may be lower than the KRaft controller epoch. Kafka 3.9 documentation requires checking and handling the epoch before a ZooKeeper controller is re-elected. Never run znode deletion commands from memory; choose the exact revert table for the last completed phase in official documentation and execute under a backed-up change plan.
 
-## 14. Các lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Troubleshooting Direction |
 |---|---|---|
-| KRaft controller không khởi động | Cluster ID sai, node ID trùng, storage format/quorum config không đúng | Đối chiếu `/cluster/id`, `meta.properties`, node IDs và controller logs |
-| Controller không kết nối broker | Thiếu inter-broker listener hoặc listener security protocol map sai | Kiểm tra `inter.broker.listener.name`, `controller.listener.names`, DNS/firewall/TLS |
-| Migration không bắt đầu sau rolling broker | Một broker chưa bật migration flag hoặc chưa restart với đúng config | Kiểm tra tất cả broker, `zookeeper.metadata.migration.enable` và controller log |
-| Metadata migration bị stall | Kết nối ZooKeeper, migration state hoặc compatibility issue | Kiểm tra controller TRACE logs, ZK logs và release notes của patch release |
-| Broker không vào KRaft | Còn ZooKeeper-only config, node ID không giữ nguyên hoặc controller quorum chưa khỏe | So sánh broker config trước/sau và controller connectivity |
-| ACL không hoạt động sau migration | Authorizer chưa chuyển đúng hoặc principal/ACL chưa tương thích | Kiểm tra `StandardAuthorizer`, super users và ACL audit |
-| Controller quorum mất majority | Nhiều voter dừng hoặc network partition | Khôi phục voter và quorum trước khi tiếp tục |
-| Broker dừng do log directory lỗi | Một log directory trong nhiều log dirs bị hỏng | Sửa storage/permission trước migration tiếp theo |
+| KRaft controller fails to start | Wrong cluster ID, duplicate node ID, incorrect storage format/quorum config | Cross-check `/cluster/id`, `meta.properties`, node IDs, and controller logs |
+| Controller cannot connect to brokers | Missing inter-broker listener or wrong listener security protocol map | Check `inter.broker.listener.name`, `controller.listener.names`, DNS/firewall/TLS |
+| Migration does not start after rolling brokers | A broker lacks migration flag or was not restarted with updated config | Check all brokers, `zookeeper.metadata.migration.enable`, and controller logs |
+| Metadata migration stalls | ZooKeeper connectivity, migration state, or compatibility issue | Check controller TRACE logs, ZK logs, and patch release notes |
+| Broker fails to enter KRaft | Leftover ZooKeeper-only config, node ID changed, or controller quorum unhealthy | Diff before/after broker configs and check controller connectivity |
+| ACLs fail after migration | Authorizer not switched properly or principal/ACL incompatibility | Check `StandardAuthorizer`, super users, and ACL audit |
+| Controller quorum loses majority | Multiple voters stopped or network partition | Restore voters and quorum before continuing |
+| Broker halts due to log directory error | One log directory among multiple `log.dirs` is corrupted | Fix storage/permissions before proceeding with migration |
 
-## 15. Runbook triển khai theo từng cổng kiểm soát
+## 15. Phased Execution Runbook with Control Gates
 
-| Gate | Việc cần hoàn tất | Điều kiện cho phép đi tiếp |
+| Gate | Work to Complete | Criteria to Proceed |
 |---|---|---|
-| G0 — Inventory | Version, broker ID, cluster ID, features, storage, security và dependencies | Không còn feature blocker chưa xử lý |
-| G1 — Bridge release | Nâng ZooKeeper cluster lên 3.9.1, đặt IBP 3.9 | Cluster ổn định, không under-replicated/offline partitions ngoài baseline |
-| G2 — KRaft controllers | Provision controller quorum cùng cluster ID, listener và migration config | Quorum có leader/majority, controller log khỏe |
-| G3 — Broker migration mode | Rolling restart toàn bộ ZK brokers với migration flag và controller endpoints | Controller log báo metadata migration completed |
-| G4 — KRaft brokers | Chuyển từng broker sang `process.roles=broker`, giữ nguyên node ID | Tất cả broker KRaft, partition/ISR và client traffic ổn định |
-| G5 — Finalize | Xóa migration flag/ZK config trên controllers, rolling restart controller | Quorum KRaft hoạt động bình thường, không còn phụ thuộc ZooKeeper |
-| G6 — Decommission | Xác minh dependency ngoài Kafka rồi decommission ZooKeeper | Không còn workload dùng ZooKeeper; backup và audit được lưu |
+| G0 — Inventory | Versions, broker IDs, cluster ID, features, storage, security, and dependencies | No unresolved feature blockers remain |
+| G1 — Bridge release | Upgrade ZooKeeper cluster to 3.9.1, set IBP 3.9 | Cluster stable, no under-replicated/offline partitions beyond baseline |
+| G2 — KRaft controllers | Provision controller quorum with same cluster ID, listeners, and migration config | Quorum has leader/majority; controller logs healthy |
+| G3 — Broker migration mode | Rolling restart all ZK brokers with migration flag and controller endpoints | Controller logs report metadata migration completed |
+| G4 — KRaft brokers | Convert each broker to `process.roles=broker`, keeping node ID | All brokers KRaft, partitions/ISR and client traffic stable |
+| G5 — Finalize | Remove migration flag/ZK configs on controllers, rolling restart controllers | KRaft quorum operates normally, no ZooKeeper dependency |
+| G6 — Decommission | Verify external non-Kafka dependencies, then decommission ZooKeeper | No workloads using ZooKeeper; backups and audit retained |
 
-Mỗi gate cần người chịu trách nhiệm, log/metric evidence và quyết định go/no-go. Nếu một gate không đạt, giữ nguyên phase và xử lý sự cố thay vì tiếp tục để “hoàn thành lịch”.
+Every gate needs an owner, log/metric evidence, and a go/no-go decision. If a gate fails, hold at the current phase and resolve the issue rather than pushing forward to "meet the schedule."
 
-## 16. Checklist chuẩn bị migration
+## 16. Migration Preparation Checklist
 
-- [ ] Xác định Kafka version hiện tại và đường upgrade đến bridge release 3.9.1.
-- [ ] Hoàn tất software upgrade riêng, đặt `inter.broker.protocol.version=3.9`.
-- [ ] Không thay đổi IBP/metadata version trong metadata migration.
-- [ ] Kiểm tra cluster ID từ ZooKeeper và dùng lại cho KRaft controller quorum.
-- [ ] Broker ID là số nguyên không âm, được khai báo tường minh.
-- [ ] Controller node IDs không trùng bất kỳ broker ID nào.
-- [ ] Kiểm tra log directory, disk, filesystem và replica health.
-- [ ] Rà soát feature compatibility, ACL/authorizer, SCRAM, quota và dynamic configs.
-- [ ] Chuẩn bị controller quorum, controller listener, inter-broker listener và firewall.
-- [ ] Backup ZooKeeper/config/data và diễn tập rollback theo từng phase.
-- [ ] Bật migration mode và rolling restart broker theo từng node.
-- [ ] Xác nhận log `Completed migration of metadata from Zookeeper to KRaft`.
-- [ ] Chuyển từng broker sang KRaft, giữ nguyên broker/node ID.
-- [ ] Xác nhận toàn bộ broker KRaft trước khi finalize controller.
-- [ ] Giữ ZooKeeper đến khi finalize và xác minh dependency ngoài Kafka.
-- [ ] Chỉ decommission ZooKeeper sau khi có bằng chứng cluster hoạt động KRaft ổn định.
+- [ ] Identify current Kafka version and upgrade path to bridge release 3.9.1.
+- [ ] Complete software upgrade separately, setting `inter.broker.protocol.version=3.9`.
+- [ ] Do not change IBP/metadata version during metadata migration.
+- [ ] Retrieve cluster ID from ZooKeeper and reuse it for the KRaft controller quorum.
+- [ ] Broker IDs are non-negative integers, explicitly declared.
+- [ ] Controller node IDs do not collide with any broker ID.
+- [ ] Inspect log directories, disks, filesystems, and replica health.
+- [ ] Review feature compatibility, ACLs/authorizers, SCRAM, quotas, and dynamic configs.
+- [ ] Prepare controller quorum, controller listener, inter-broker listener, and firewall rules.
+- [ ] Back up ZooKeeper/configs/data and rehearse phase-by-phase rollback.
+- [ ] Enable migration mode and rolling-restart brokers one node at a time.
+- [ ] Confirm log message `Completed migration of metadata from Zookeeper to KRaft`.
+- [ ] Convert each broker to KRaft, preserving broker/node IDs.
+- [ ] Confirm all brokers are on KRaft before finalizing controllers.
+- [ ] Retain ZooKeeper until finalization and verify non-Kafka dependencies.
+- [ ] Decommission ZooKeeper only after evidence of stable KRaft cluster operation.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka 4.4 KRaft Operations — Kafka 3.9 là bridge release cuối](https://kafka.apache.org/44/operations/kraft/)
-- [Apache Kafka 3.9 ZooKeeper to KRaft Migration — quy trình migration và revert](https://kafka.apache.org/39/operations/kraft/)
+- [Apache Kafka 4.4 KRaft Operations — Kafka 3.9 as the final bridge release](https://kafka.apache.org/44/operations/kraft/)
+- [Apache Kafka 3.9 ZooKeeper to KRaft Migration — migration and revert procedure](https://kafka.apache.org/39/operations/kraft/)
 - [Apache Kafka 3.9 Upgrade Guide](https://kafka.apache.org/39/documentation/#upgrade)
 - [Apache Kafka 3.9 Broker Configs — `zookeeper.metadata.migration.enable`](https://kafka.apache.org/39/configuration/broker-configs/)
 
-Chuẩn bị migration ZooKeeper sang KRaft cần một bridge release phù hợp, controller quorum dùng đúng cluster ID, broker ID/node ID nhất quán và các phase được xác nhận riêng. Nâng lên Kafka 3.9.1 với IBP 3.9 trước; load metadata vào KRaft controller; chuyển broker từng node; sau đó mới finalize controller và ngừng ZooKeeper. Ranh giới quan trọng nhất là finalization: trước đó còn quy trình revert theo phase, sau đó không thể quay lại ZooKeeper mode.
+Preparing a ZooKeeper-to-KRaft migration requires an appropriate bridge release, a controller quorum using the exact existing cluster ID, consistent broker IDs/node IDs, and separately verified phases. Upgrade to Kafka 3.9.1 with IBP 3.9 first; load metadata into KRaft controllers; convert brokers one node at a time; and only then finalize controllers and retire ZooKeeper. The most critical boundary is finalization: before it, phase-specific revert procedures exist; afterward, reverting to ZooKeeper mode is impossible.

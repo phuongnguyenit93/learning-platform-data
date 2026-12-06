@@ -1,139 +1,139 @@
-# Xác định thời điểm dữ liệu cần tồn tại ngoài tiến trình
+# Determining When Data Needs to Exist Outside the Process
 
-> **Chương:** Vòng đời dữ liệu  
-> **Học phần:** `DATA_PERSISTENCE_FUNDAMENTALS` — thiết kế lưu trữ dữ liệu bền vững cho ứng dụng Java, từ mô hình dữ liệu và lược đồ đến truy vấn, giao dịch, cô lập, kiểm soát đồng thời, tiến hóa schema, bảo mật, sao lưu và hiệu năng.
+> **Chapter:** Data Lifecycle  
+> **Module:** `DATA_PERSISTENCE_FUNDAMENTALS` — designing durable data storage for Java applications, from data modeling and schemas to queries, transactions, isolation, concurrency control, schema evolution, security, backups, and performance.
 
-Không phải mọi giá trị được tạo ra trong một ứng dụng đều cần ghi vào cơ sở dữ liệu. Biến cục bộ của một phép tính có thể biến mất khi phương thức kết thúc; kết quả tìm kiếm có thể tính lại; giỏ hàng đang chỉnh sửa có thể cần được khôi phục sau khi người dùng đóng trình duyệt; còn đơn hàng đã được hệ thống xác nhận thì phải tồn tại sau khi JVM khởi động lại. Điểm quyết định là **khi nào việc mất trạng thái sẽ vi phạm một lời hứa của hệ thống hoặc làm gián đoạn một quy trình không thể phục hồi chính xác**.
+Not every value created in an application needs to be written to a database. A local variable in a calculation can disappear when a method returns; search results can be recomputed; an in-progress shopping cart may need to be restored after the user closes the browser; while a system-confirmed order must survive a JVM restart. The deciding factor is **when losing state would violate a system promise or disrupt a process that cannot be accurately recovered**.
 
-Bài này tập trung vào quyết định *thời điểm lưu* trong vòng đời dữ liệu. Các lựa chọn công nghệ như bảng SQL, chỉ mục, object storage, hàng đợi và cache chỉ có ý nghĩa khi đã xác định dữ liệu nào có thể mất, dữ liệu nào phải còn và lỗi nào cần chịu được.
+This lesson focuses on the *when to persist* decision in the data lifecycle. Technology choices such as SQL tables, indexes, object storage, queues, and caches only make sense once you determine which data can be lost, which data must survive, and which failures must be tolerated.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân loại dữ liệu theo vòng đời và khả năng tái tạo, thay vì mặc định tất cả đều phải lưu.
-- Phân biệt trạng thái trong bộ nhớ JVM, dữ liệu nằm ở một tiến trình khác, dữ liệu đã được commit và dữ liệu được bảo vệ bằng backup.
-- Xác định điểm ghi bắt buộc trước khi trả phản hồi `accepted` hoặc `completed`.
-- Thiết kế một luồng xử lý Java có transaction, khóa idempotency và outbox để tiếp tục sau lỗi.
-- Tính đến restart, crash, hỏng máy, mất kết nối, đồng thời và thời hạn lưu dữ liệu khi quyết định dùng persistence.
+- Classify data by lifecycle and reconstructibility, rather than defaulting to saving everything.
+- Distinguish JVM in-memory state, data residing in another process, committed data, and data protected by backups.
+- Identify mandatory write points before returning an `accepted` or `completed` response.
+- Design a Java processing flow with transactions, idempotency keys, and an outbox to resume after failures.
+- Account for restarts, crashes, machine failures, connection drops, concurrency, and data retention periods when deciding on persistence.
 
-## 1. Dữ liệu đi qua những vòng đời nào?
+## 1. What Lifecycles Does Data Go Through?
 
-Một giá trị có thể trải qua các trạng thái sau:
+A value can pass through the following states:
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu đầu vào"] --> B["Xử lý trong JVM"]
-    B --> C{"Cần giữ khi xử lý kết thúc?"}
-    C -- "Không; tính lại được" --> D["Kết thúc vòng đời / loại bỏ"]
-    C -- "Có" --> E["Lưu vào hệ thống phù hợp"]
-    E --> F["Đọc lại / cập nhật / chia sẻ"]
-    F --> G{"Đã hết nghĩa vụ sử dụng và lưu giữ?"}
-    G -- "Chưa" --> F
-    G -- "Rồi" --> H["Hết hạn / xóa / lưu trữ theo chính sách"]
+    A["Input data"] --> B["Processing in JVM"]
+    B --> C{"Keep after processing finishes?"}
+    C -- "No; recomputable" --> D["End lifecycle / discard"]
+    C -- "Yes" --> E["Persist to appropriate system"]
+    E --> F["Re-read / update / share"]
+    F --> G{"Usage and retention obligations ended?"}
+    G -- "No" --> F
+    G -- "Yes" --> H["Expire / delete / archive per policy"]
 ```
 
-Đây là mô hình khái niệm, không có nghĩa mọi dữ liệu đều đi qua một đường duy nhất. Một bản ghi nghiệp vụ có thể tồn tại nhiều năm; một lần nhập liệu đang dở có thể lưu vài giờ; còn dữ liệu cache có thể được tạo lại bất cứ lúc nào.
+This is a conceptual model; it does not mean all data follows a single path. A business record may exist for years; an in-progress form entry may be saved for a few hours; and cached data can be regenerated at any time.
 
-| Loại trạng thái | Ví dụ | Có thể mất sau restart JVM? | Quyết định ban đầu |
+| State Category | Examples | Safe to Lose After JVM Restart? | Initial Decision |
 | --- | --- | --- | --- |
-| Tạm trong một thao tác | Biến trung gian, danh sách đã sắp xếp trong một request | Thường có | Giữ trong bộ nhớ, tránh ghi vô ích |
-| Có thể tái tạo | Kết quả tổng hợp từ các bản ghi nguồn đã lưu | Có, nếu chi phí tái tạo chấp nhận được | Tính lại hoặc cache với cơ chế hết hạn |
-| Phiên làm việc | Bước đang điền của biểu mẫu, phiên giỏ hàng | Tùy trải nghiệm đã cam kết | Cân nhắc lưu ở client hoặc shared store, thêm TTL |
-| Ý định đã được chấp nhận | Yêu cầu xử lý, đơn hàng đang chờ, tác vụ nền | Không, nếu API đã xác nhận tiếp nhận | Lưu yêu cầu trước khi gửi xác nhận |
-| Trạng thái nghiệp vụ chính thức | Giao dịch đã hoàn tất, số dư, trạng thái thanh toán | Không | Lưu có giao dịch và bất biến dữ liệu |
-| Dấu vết kiểm toán | Ai đổi quyền, kết quả phê duyệt, lịch sử xử lý bắt buộc | Không trong thời hạn quy định | Lưu kiểm soát quyền và chính sách retention |
+| Temporary within one operation | Intermediate variables, sorted lists inside a single request | Usually yes | Keep in memory; avoid pointless writes |
+| Recomputable | Aggregated results from persisted source records | Yes, if recomputation cost is acceptable | Recompute or cache with expiration |
+| Session state | Current form step, shopping cart session | Depends on promised UX | Consider client-side or shared store with TTL |
+| Accepted intent | Processing request, pending order, background job | No, if the API already acknowledged acceptance | Persist the request before sending acknowledgment |
+| Official business state | Completed transaction, balance, payment status | No | Persist transactionally with data invariants |
+| Audit trail | Who changed permissions, approval outcomes, mandatory processing history | No within the regulated retention period | Store with access controls and retention policy |
 
-Hai hệ thống có thể lựa chọn khác nhau cho cùng một dữ liệu. Ví dụ, bộ lọc tìm kiếm có thể là trạng thái tạm thời trong ứng dụng tin tức, nhưng trở thành cấu hình được lưu nếu người dùng đã nhấn “Lưu tìm kiếm”. **Yêu cầu nghiệp vụ xác định vòng đời, không phải kiểu dữ liệu Java.**
+Two systems can make different choices for the same data. For example, search filters may be temporary state in a news app, yet become persisted configuration once a user clicks "Save search." **Business requirements determine the lifecycle, not the Java data type.**
 
-## 2. “Ngoài tiến trình” không đồng nghĩa với “bền vững”
+## 2. "Out-of-Process" Does Not Mean "Durable"
 
-Trong ứng dụng Java, biến `static`, trường của singleton, bản đồ `ConcurrentHashMap` và cache trong heap đều thuộc tiến trình JVM. Khi tiến trình bị kill, crash hoặc được triển khai lại, các giá trị này không tự tồn tại. Việc chuyển sang một tiến trình khác giúp chia sẻ trạng thái nhưng chưa bảo đảm độ bền.
+In a Java application, `static` variables, singleton fields, `ConcurrentHashMap` instances, and in-heap caches all belong to the JVM process. When the process is killed, crashes, or is redeployed, these values do not survive on their own. Moving state to another process enables sharing, but does not by itself guarantee durability.
 
-Phân biệt bốn mức:
+Distinguish four levels:
 
-1. **Trong bộ nhớ tiến trình:** rất nhanh, thường mất khi JVM kết thúc. Dữ liệu dùng chung giữa nhiều instance cũng không tự đồng bộ.
-2. **Ngoài tiến trình nhưng có thể mất:** dữ liệu nằm trong cache hoặc dịch vụ RAM riêng. JVM khởi động lại vẫn truy cập được *nếu dịch vụ đó còn*, nhưng restart hay sự cố của chính dịch vụ ấy có thể làm mất dữ liệu tùy cấu hình.
-3. **Được hệ lưu trữ xác nhận:** database, object storage hoặc log/broker xác nhận ghi theo cơ chế durability cụ thể. Phải đọc cam kết của sản phẩm về log, flush, replication, quorum và loại sự cố chịu được.
-4. **Có khả năng phục hồi sau sự cố lớn:** dữ liệu quan trọng còn cần bản sao, backup, phục hồi theo thời điểm và quy trình kiểm tra restore; một commit đơn lẻ không thay thế các bước này.
+1. **In-process memory:** very fast, usually lost when the JVM terminates. Shared data across multiple instances also does not synchronize automatically.
+2. **Out-of-process but volatile:** data resides in a cache or separate RAM service. A JVM restart can still access it *if that service remains up*, but a restart or failure of that service itself can lose data depending on configuration.
+3. **Acknowledged by a storage system:** a database, object storage, or log/broker confirms the write under specific durability guarantees. You must read the product's guarantees regarding logs, flushes, replication, quorum, and tolerable failure modes.
+4. **Recoverable after major incidents:** critical data also requires replicas, backups, point-in-time recovery, and tested restore procedures; a single commit does not replace these measures.
 
-| Nơi đặt trạng thái | Sống qua restart JVM? | Sống qua hỏng máy/vùng? | Lưu ý |
+| Where State Lives | Survives JVM Restart? | Survives Machine/Zone Failure? | Notes |
 | --- | --- | --- | --- |
-| Heap JVM | Không | Không | Dùng cho tính toán, dữ liệu tạm |
-| File trên đĩa cục bộ | Có thể | Thường không nếu mất đĩa/máy | Container và volume tạm có thể bị xóa khi triển khai |
-| Redis hoặc shared cache | Thường có nếu cache còn chạy | Phụ thuộc persistence/replication và cấu hình | Đặt TTL; không mặc định là nguồn dữ liệu bền vững |
-| Database quan hệ | Theo bảo đảm commit của DBMS/cấu hình | Phụ thuộc HA, replication và backup | Phù hợp bất biến, transaction, truy vấn |
-| Object storage | Theo xác nhận và cam kết của dịch vụ | Theo lớp lưu trữ và phạm vi sao chép | Phù hợp tệp và đối tượng lớn; phối hợp metadata |
-| Message broker | Theo cấu hình ghi nhận và lưu giữ message | Phụ thuộc replication, acknowledgment và retention | Thích hợp vận chuyển/replay thông điệp, không mặc nhiên thay thế database nghiệp vụ |
+| JVM Heap | No | No | Use for computation and temporary data |
+| File on local disk | Possibly | Usually not if disk/host is lost | Containers and ephemeral volumes may be wiped on redeploy |
+| Redis or shared cache | Usually if cache stays running | Depends on persistence/replication and config | Set TTL; do not assume it is a durable source of truth |
+| Relational database | Per DBMS commit guarantees/config | Depends on HA, replication, and backups | Suited for invariants, transactions, and queries |
+| Object storage | Per service acknowledgment and guarantees | Per storage class and replication scope | Suited for files and large objects; coordinate metadata |
+| Message broker | Per message write and retention config | Depends on replication, acknowledgment, and retention | Suited for message transport/replay; does not automatically replace business databases |
 
-Ví dụ: đặt giỏ hàng trong Redis khiến giỏ hàng tồn tại dù một pod Java bị thay mới, nhưng chỉ đạt yêu cầu “khôi phục sau mất Redis” khi cấu hình Redis thực sự hỗ trợ và đã kiểm chứng. Ngược lại, ghi file trên hệ thống tệp tạm của container tuy “ra khỏi heap” vẫn có thể mất ngay trong một lần redeploy.
+For example: putting a shopping cart in Redis lets the cart survive a Java pod replacement, but only satisfies "recover after losing Redis" if Redis persistence is properly configured and verified. Conversely, writing a file to a container's ephemeral filesystem, though "out of the heap," can still be lost during a single redeploy.
 
-Đặt đúng câu hỏi: **cần sống sót qua sự cố nào?** Restart ứng dụng, restart dịch vụ cache, mất máy chủ lưu trữ, lỗi vùng hạ tầng và xóa nhầm dữ liệu là những tình huống khác nhau.
+Ask the right question: **which failures must it survive?** An application restart, a cache service restart, loss of a storage host, an infrastructure zone outage, and accidental data deletion are distinct scenarios.
 
-## 3. Quyết định thời điểm lưu bằng một hợp đồng về mất dữ liệu
+## 3. Deciding When to Persist Using a Data-Loss Contract
 
-Trước khi chọn công nghệ, trả lời năm câu hỏi cho mỗi loại trạng thái:
+Before choosing a technology, answer five questions for each kind of state:
 
-1. **Ai cần dùng giá trị sau khi thao tác hiện tại kết thúc?** Cùng request, request tiếp theo, một worker khác, hay người dùng quay lại ngày mai?
-2. **Có tái tạo được chính xác không?** Có đủ đầu vào nguồn đã lưu và logic xác định hay cần giữ thông tin ban đầu không thể tính lại?
-3. **Nếu tiến trình chết ngay lúc này, có thể mất tối đa bao nhiêu?** Mất một phép tính tạm thời khác với mất đơn hàng đã thông báo “tiếp nhận thành công”.
-4. **Hệ thống đã hứa điều gì với bên ngoài?** “Đang chỉnh sửa”, “đã nhận yêu cầu”, “đang xử lý” và “đã hoàn tất” là các cam kết khác nhau.
-5. **Phải giữ bao lâu, ai được đọc, và khi nào phải xóa?** Độ bền và thời hạn lưu là hai quyết định độc lập.
+1. **Who needs the value after the current operation finishes?** The same request, the next request, another worker, or a user returning tomorrow?
+2. **Can it be accurately recomputed?** Are all persisted source inputs and deterministic logic available, or must original inputs that cannot be recalculated be preserved?
+3. **If the process dies right now, what is the maximum acceptable loss?** Losing an intermediate calculation differs from losing an order already reported as "successfully accepted."
+4. **What has the system promised externally?** "Editing," "request received," "processing," and "completed" represent different commitments.
+5. **How long must it be kept, who can read it, and when must it be deleted?** Durability and retention duration are two independent decisions.
 
-Một cây quyết định thực dụng:
+A practical decision tree:
 
 ```mermaid
 flowchart TD
-    A["Trạng thái vừa được tạo/thay đổi"] --> B{"Mất nó khi JVM chết có chấp nhận được?"}
-    B -- "Có" --> C{"Có tái tạo được với chi phí hợp lý?"}
-    C -- "Có" --> D["Giữ tạm / cache; tái tạo khi cần"]
-    C -- "Không" --> E["Kiểm tra lại mức mất mát chấp nhận và trải nghiệm người dùng"]
-    B -- "Không" --> F{"Đã/chắc chắn sắp xác nhận một cam kết?"}
+    A["State just created/modified"] --> B{"Is losing it if JVM dies acceptable?"}
+    B -- "Yes" --> C{"Recomputable at reasonable cost?"}
+    C -- "Yes" --> D["Keep temporary / cache; recompute when needed"]
+    C -- "No" --> E["Re-examine acceptable loss level and UX"]
+    B -- "No" --> F{"Already/about to confirm a commitment?"}
     E --> F
-    F -- "Có" --> G["Ghi và xác nhận theo cam kết durability trước phản hồi"]
-    F -- "Chưa" --> H["Chọn checkpoint/autosave theo mức mất mát cho phép"]
-    G --> I["Thiết kế retry, recovery và retention"]
+    F -- "Yes" --> G["Write and confirm per durability guarantee before responding"]
+    F -- "No" --> H["Choose checkpoint/autosave per acceptable loss window"]
+    G --> I["Design retry, recovery, and retention"]
     H --> I
 ```
 
-**RPO (Recovery Point Objective)** là mức dữ liệu có thể mất theo thời gian khi gặp sự cố trong phạm vi đã chọn. Nếu “không được mất yêu cầu đã xác nhận”, thao tác tiếp nhận phải có bảo đảm tương ứng trước phản hồi; backup mỗi đêm là chưa đủ cho nhu cầu khôi phục gần thời điểm hiện tại. **RTO (Recovery Time Objective)** là thời gian tối đa chấp nhận được để dịch vụ hoặc dữ liệu hoạt động trở lại. RPO trả lời *mất bao nhiêu*, RTO trả lời *phục hồi mất bao lâu*. Cả hai cần dựa trên sự cố cụ thể, không nên đồng nhất “đã ghi DB” với RPO bằng không trong mọi thảm họa.
+**RPO (Recovery Point Objective)** is the maximum amount of data, measured in time, that can be lost during an incident within the chosen scope. If "accepted requests must never be lost," the intake operation must have matching guarantees before responding; nightly backups are insufficient for near-current recovery needs. **RTO (Recovery Time Objective)** is the maximum acceptable time to restore the service or data to operation. RPO answers *how much is lost*, while RTO answers *how long recovery takes*. Both must be grounded in specific failure modes rather than equating "written to DB" with zero RPO across every disaster.
 
-Một số quy tắc xác định mốc ghi:
+Some rules for identifying persistence milestones:
 
-- **Trước khi phản hồi “đã tiếp nhận”:** lưu tối thiểu yêu cầu và định danh ổn định để có thể xử lý tiếp sau restart.
-- **Trước khi tạo tác dụng phụ khó đảo ngược:** lưu trạng thái hoặc ý định có thể đối chiếu và thử lại an toàn. Ví dụ, chuẩn bị thanh toán cần ID giao dịch nhất quán và cơ chế tra cứu kết quả của nhà cung cấp.
-- **Trước khi bỏ dữ liệu nguồn không thể tái tạo:** hoàn thành lưu trữ/kiểm tra hoặc có bản sao độc lập, rồi mới xóa bản nguồn.
-- **Theo checkpoint khi xử lý dài:** lưu tiến độ tại khoảng phù hợp với công sức tính lại chấp nhận được; checkpoint phải bao gồm đủ thông tin để bắt đầu lại.
-- **Theo chính sách khi thông tin hết giá trị:** xóa, ẩn danh hoặc lưu trữ theo retention; tránh biến mọi dữ liệu tạm thành dữ liệu giữ vô hạn.
+- **Before responding "accepted":** persist at least the request and a stable identifier so processing can continue after a restart.
+- **Before causing hard-to-reverse side effects:** persist state or intent that can be reconciled and safely retried. For instance, initiating a payment requires a consistent transaction ID and a mechanism to query the provider's outcome.
+- **Before discarding non-recomputable source data:** finish storing/verifying or keep an independent copy before deleting the original source.
+- **At checkpoints during long-running work:** save progress at intervals aligned with acceptable rework; a checkpoint must contain enough information to resume cleanly.
+- **Per policy when information loses value:** delete, anonymize, or archive according to retention; avoid turning all temporary data into indefinitely retained data.
 
-## 4. Tình huống: người dùng gửi yêu cầu xử lý
+## 4. Scenario: User Submits a Processing Request
 
-Giả sử người dùng nhập yêu cầu tạo báo cáo. Hệ thống có worker xử lý nền nên không thể tạo xong ngay trong một request HTTP. Ta có thể mô tả vòng đời:
+Suppose a user submits a request to generate a report. The system uses a background worker because it cannot finish generating the report within a single HTTP request. We can model the lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> EDITING: Đang chỉnh yêu cầu
-    EDITING --> ACCEPTED: Gửi và lưu transaction thành công
-    ACCEPTED --> RUNNING: Worker nhận xử lý
-    RUNNING --> COMPLETED: Lưu kết quả
-    RUNNING --> FAILED: Ghi lỗi cuối cùng
-    RUNNING --> ACCEPTED: Thử lại có kiểm soát
-    COMPLETED --> [*]: Hết thời hạn lưu giữ
-    FAILED --> [*]: Hết thời hạn lưu giữ
+    [*] --> EDITING: Editing request
+    EDITING --> ACCEPTED: Submitted and transaction committed
+    ACCEPTED --> RUNNING: Worker picks up processing
+    RUNNING --> COMPLETED: Save result
+    RUNNING --> FAILED: Record terminal failure
+    RUNNING --> ACCEPTED: Controlled retry
+    COMPLETED --> [*]: Retention period expired
+    FAILED --> [*]: Retention period expired
 ```
 
-Các trạng thái thể hiện hợp đồng khác nhau:
+These states represent different contracts:
 
-| Mốc | Hệ thống được phép nói gì? | Cần tồn tại ngoài tiến trình? |
+| Milestone | What Is the System Allowed to Say? | Must It Exist Outside the Process? |
 | --- | --- | --- |
-| Người dùng đang điền form | “Thay đổi chưa gửi” | Tùy tính năng lưu nháp/autosave |
-| Server kiểm tra request | “Đang kiểm tra” | Chưa nhất thiết; có thể từ chối mà không lưu |
-| Yêu cầu được commit | “Đã tiếp nhận; mã yêu cầu X” | Có: ID, chủ sở hữu, tham số cần thiết, trạng thái ban đầu |
-| Worker bắt đầu | “Đang xử lý” | Nên có trạng thái hoặc cơ chế xác định tiến độ và lease |
-| Worker hoàn tất | “Đã hoàn thành” | Có: kết quả hoặc vị trí truy xuất kết quả, trạng thái hoàn tất |
-| Hết thời hạn giữ | “Không còn khả dụng” | Thực hiện retention/xóa có kiểm soát |
+| User filling out form | "Unsubmitted changes" | Depends on draft/autosave feature |
+| Server validating request | "Validating" | Not necessarily; can reject without saving |
+| Request committed | "Accepted; request ID X" | Yes: ID, owner, required parameters, initial status |
+| Worker starts | "Processing" | Should have status or mechanism to track progress and lease |
+| Worker finishes | "Completed" | Yes: result or result retrieval location, completion status |
+| Retention expires | "No longer available" | Perform controlled retention/deletion |
 
-Một cách triển khai sai dễ gặp là đẩy request vào `BlockingQueue` trong JVM rồi trả HTTP `202 Accepted`. Nếu pod chết ngay sau khi trả phản hồi, request đã được **chấp nhận với client** nhưng không có bản ghi nào để worker hoặc hệ thống mới tiếp tục xử lý. `202` chỉ diễn tả trạng thái HTTP; nó không tự làm hàng đợi thành bền vững.
+A common implementation mistake is pushing the request into an in-JVM `BlockingQueue` and returning HTTP `202 Accepted`. If the pod dies right after returning the response, the request was **acknowledged to the client** yet no record exists for workers or a new instance to continue processing. `202` only expresses an HTTP status; it does not make an in-memory queue durable.
 
-Luồng an toàn hơn cho yêu cầu nền:
+A safer flow for background requests:
 
 ```mermaid
 sequenceDiagram
@@ -142,27 +142,27 @@ sequenceDiagram
     participant API as Java API
     participant DB as Database
     participant Worker as Background worker
-    Client->>API: POST /reports (requestId, tham số)
-    API->>API: Xác thực, kiểm tra đầu vào/quyền
+    Client->>API: POST /reports (requestId, parameters)
+    API->>API: Authenticate, validate input/permissions
     API->>DB: BEGIN; INSERT request + outbox event
     API->>DB: COMMIT
-    DB-->>API: Commit được xác nhận
+    DB-->>API: Commit confirmed
     API-->>Client: 202 Accepted + requestId
-    Worker->>DB: Đọc request/outbox chưa xử lý
-    Worker->>DB: Cập nhật có điều kiện: ACCEPTED -> RUNNING
-    Worker->>Worker: Tạo báo cáo, lưu kết quả
-    Worker->>DB: Ghi COMPLETED + địa chỉ kết quả
+    Worker->>DB: Read unprocessed request/outbox
+    Worker->>DB: Conditional update: ACCEPTED -> RUNNING
+    Worker->>Worker: Generate report, store result
+    Worker->>DB: Write COMPLETED + result location
     Client->>API: GET /reports/{requestId}
-    API->>DB: Đọc trạng thái đã lưu
-    DB-->>API: Trạng thái hiện tại
-    API-->>Client: Trạng thái / đường dẫn kết quả
+    API->>DB: Read persisted status
+    DB-->>API: Current status
+    API-->>Client: Status / result link
 ```
 
-Trong sơ đồ, “ghi `COMPLETED`” là bước chốt kết quả. Kết quả có thể là blob trong object storage với metadata trong database; khi đó phải bảo đảm đối tượng đã ghi có thể truy cập trước khi trạng thái hoàn tất được công bố.
+In the diagram, "Write `COMPLETED`" is the finalization step. The result may be a blob in object storage with metadata in the database; in that case, ensure the written object is accessible before publishing the completed status.
 
-Điểm mấu chốt nằm **giữa commit và phản hồi 202**. Server chỉ xác nhận một yêu cầu bền vững khi đã nhận được cam kết tương ứng từ hệ lưu trữ. Nếu gửi phản hồi trước commit, cửa sổ mất yêu cầu vẫn tồn tại. Nếu commit thành công nhưng phản hồi bị mất, client cần gửi lại cùng mã yêu cầu để tra kết quả cũ.
+The critical point lies **between commit and the 202 response**. The server must only acknowledge a durable request after receiving the corresponding commitment from the storage system. Sending the response before commit leaves a window for request loss. If the commit succeeds but the response is lost, the client must resend with the same request ID to look up the existing outcome.
 
-### Lược đồ minh họa (PostgreSQL)
+### Illustrative Schema (PostgreSQL)
 
 ```sql
 CREATE TABLE report_request (
@@ -186,11 +186,11 @@ CREATE TABLE outbox_event (
 );
 ```
 
-`report_request` giữ dữ liệu cần tiếp tục xử lý. `outbox_event` ghi ý định thông báo cho worker/broker **trong cùng transaction**, tránh tình huống lưu yêu cầu rồi ứng dụng chết trước khi gửi sự kiện. Một worker có thể đọc trực tiếp bảng hoặc một tiến trình phát outbox sang broker; khi phát lại, consumer phải chịu được thông điệp trùng. `request_id` là khóa idempotency: người gọi giữ nguyên ID trong mọi lần thử lại cùng thao tác.
+`report_request` holds the data needed to continue processing. `outbox_event` records the intent to notify the worker/broker **in the same transaction**, avoiding the situation where the request is saved but the application crashes before emitting the event. A worker can read the table directly or a relay process can publish outbox entries to a broker; when replayed, consumers must tolerate duplicate messages. `request_id` serves as the idempotency key: callers keep the same ID across all retries of the same operation.
 
-`parameters_hash` có thể được tính theo cách chuẩn hóa payload đã định nghĩa, để khi một ID được dùng lại hệ thống kiểm tra nó đại diện cùng yêu cầu. Không chỉ dựa vào hash nếu các quy tắc nghiệp vụ còn cần so sánh nội dung và danh tính chủ sở hữu; giá trị hash phải được kiểm tra cùng dữ liệu gốc và bối cảnh truy cập.
+`parameters_hash` can be computed using a defined payload canonicalization method so that when an ID is reused, the system verifies it represents the same request. Do not rely on the hash alone if business rules also require comparing the payload content and owner identity; the hash must be verified alongside the original data and access context.
 
-### Java JDBC: chỉ xác nhận sau khi transaction commit
+### Java JDBC: Acknowledge Only After the Transaction Commits
 
 ```java
 import java.sql.Connection;
@@ -207,7 +207,7 @@ public final class ReportRequestService {
         this.dataSource = dataSource;
     }
 
-    // Tham số và ownerId cần được validate/xác thực ở lớp gọi.
+    // Parameters and ownerId must be validated/authenticated by the caller.
     public UUID accept(UUID requestId, long ownerId,
                        String canonicalParametersJson,
                        String parametersHash) throws SQLException {
@@ -246,7 +246,7 @@ public final class ReportRequestService {
                 }
 
                 conn.commit();
-                return requestId; // Controller lúc này mới có thể trả 202.
+                return requestId; // The controller can now return 202.
             } catch (SQLException | RuntimeException failure) {
                 try {
                     conn.rollback();
@@ -260,61 +260,61 @@ public final class ReportRequestService {
 }
 ```
 
-Trong ví dụ, `DataSource` có thể kết nối tới một connection pool; `try-with-resources` trả kết nối khi phương thức kết thúc. Lệnh ghi yêu cầu và lệnh ghi outbox cùng chạy trên một kết nối với `autoCommit=false`. Nếu insert outbox thất bại, bản ghi yêu cầu cũng rollback. Nếu `commit()` trả thành công, controller có cơ sở xác nhận `202 Accepted` theo bảo đảm durability của database.
+In this example, `DataSource` can connect to a connection pool; `try-with-resources` returns the connection when the method exits. Both the request write and the outbox write run on a single connection with `autoCommit=false`. If the outbox insert fails, the request record rolls back as well. If `commit()` returns successfully, the controller has grounds to acknowledge `202 Accepted` under the database's durability guarantees.
 
-Ví dụ chỉ biểu diễn đường ghi lần đầu. **Ứng dụng thực tế phải bổ sung luồng trùng request:** khi `request_id` đã tồn tại, rollback transaction lỗi, tra bản ghi đã có, kiểm tra `owner_id` và payload có tương thích rồi trả trạng thái cũ; nếu không tương thích thì trả lỗi xung đột. Không sinh request ID mới khi retry. Nếu mất kết nối **ngay lúc commit**, không mặc nhiên kết luận rollback; kết quả commit có thể chưa biết và phải tra lại theo request ID sau khi có kết nối.
+This example only shows the first-time write path. **A production application must add a duplicate-request flow:** when `request_id` already exists, roll back the failed transaction, look up the existing record, verify `owner_id` and payload compatibility, and return the existing status; if incompatible, return a conflict error. Do not generate a new request ID on retry. If the connection drops **right at commit**, do not automatically assume rollback; the commit outcome may be unknown and must be queried by request ID once connectivity returns.
 
-Worker cũng không được dựa vào hàng đợi RAM làm nguồn sự thật duy nhất. Nếu nhiều worker cùng nhận việc, nên claim tác vụ bằng cập nhật trạng thái có điều kiện, khóa/lease hoặc cơ chế phân phối công việc của broker. Worker có thể chết sau khi tạo kết quả nhưng trước khi đánh dấu `COMPLETED`, vì vậy việc tạo kết quả cần idempotent hoặc có cách nhận diện kết quả đã tạo. Với xử lý lâu, sử dụng checkpoint và timeout lease để tiếp tục khi worker chết.
+Workers also must not rely on an in-RAM queue as their sole source of truth. When multiple workers compete for tasks, claim tasks via conditional status updates, locks/leases, or broker work-distribution mechanisms. A worker can die after generating the result but before marking `COMPLETED`, so result generation must be idempotent or able to recognize an already produced result. For long-running work, use checkpoints and lease timeouts to resume when a worker dies.
 
-## 5. Phân biệt bốn thời điểm thường bị gộp làm một
+## 5. Distinguishing Four Moments Commonly Lumped Together
 
-Một ứng dụng có thể trải qua các mốc:
+An application can pass through these milestones:
 
 ```text
-t0: Object Java đã thay đổi
-t1: INSERT/UPDATE đã chạy, còn nằm trong transaction
-t2: COMMIT được DB xác nhận
-t3: HTTP response đã đến client
-t4: Replica/cache/bản sao lưu đã cập nhật theo cơ chế riêng
+t0: Java object mutated
+t1: INSERT/UPDATE executed, still inside transaction
+t2: COMMIT confirmed by DB
+t3: HTTP response reached client
+t4: Replica/cache/backup updated via their own mechanisms
 ```
 
-- **t0 không phải t2:** sửa POJO hoặc JPA entity chỉ thay đổi trong bộ nhớ/persistence context; ORM có thể chưa `flush` SQL.
-- **t1 không phải t2:** `flush` hoặc `executeUpdate()` hoàn tất không có nghĩa transaction đã commit. Nếu thao tác sau đó lỗi, rollback vẫn có thể hủy thay đổi.
-- **t2 không phải t3:** DB có thể đã commit nhưng kết nối HTTP đứt, nên client không nhận được kết quả; idempotency giúp tránh thao tác hai lần.
-- **t2 không phải t4:** replica bất đồng bộ, cache và backup có thể cập nhật trễ; đọc ở nơi khác có thể chưa thấy bản ghi ngay sau commit.
+- **t0 is not t2:** mutating a POJO or JPA entity only changes memory/the persistence context; the ORM might not have executed `flush` SQL yet.
+- **t1 is not t2:** `flush` or `executeUpdate()` completing does not mean the transaction has committed. If a subsequent operation fails, a rollback can still discard the changes.
+- **t2 is not t3:** the DB may have committed while the HTTP connection drops, so the client never receives the result; idempotency prevents executing the operation twice.
+- **t2 is not t4:** asynchronous replicas, caches, and backups may lag; reads elsewhere might not see the record immediately after commit.
 
-Mức độ bền vững của t2 phụ thuộc DBMS và cấu hình. Ví dụ, transaction log, chính sách đồng bộ xuống thiết bị lưu trữ và cơ chế xác nhận replica ảnh hưởng loại lỗi mà commit chịu được. Cần đọc tài liệu và thử nghiệm failover của dịch vụ thật; không giả định một ACK đồng nghĩa dữ liệu sống sót trước mọi sự cố hạ tầng.
+The durability strength of t2 depends on the DBMS and its configuration. For example, transaction logs, disk flush policies, and replica acknowledgment rules affect which failures a commit survives. Read the documentation and test failover on the real service; do not assume an ACK guarantees data survives every infrastructure failure.
 
-**Hệ quả đối với API:** phân biệt các câu trả lời `202 Accepted` (đã ghi nhận để xử lý), `200/201` khi thao tác nghiệp vụ phù hợp thực sự hoàn tất, và lỗi/timeout khi kết quả chưa biết. Nếu triển khai trạng thái eventual consistency, endpoint đọc có thể cần đọc primary hoặc hỗ trợ người dùng tra tiến độ bằng ID thay vì hứa trạng thái mới nhất qua mọi cache.
+**API implications:** distinguish `202 Accepted` (recorded for processing), `200/201` when the relevant business operation has actually completed, and errors/timeouts when the outcome is unknown. When exposing eventually consistent state, read endpoints may need to read from the primary or support status lookup by ID rather than promising the latest state through every cache.
 
-## 6. Không phải lúc nào cũng lưu ngay: chi phí, mất mát và checkpoint
+## 6. Do Not Always Persist Immediately: Cost, Loss Windows, and Checkpoints
 
-Ghi bền vững có chi phí: I/O, mạng, đồng bộ log, transaction, storage, giám sát và vận hành. Ghi mọi thao tác gõ phím có thể tăng độ trễ, số lần ghi và lượng dữ liệu cá nhân phải quản lý. Ngược lại, hoãn lưu quá lâu làm tăng rủi ro mất công sức của người dùng.
+Durable writes have a cost: I/O, network, log synchronization, transactions, storage, monitoring, and operations. Writing every keystroke can increase latency, write volume, and the amount of personal data to manage. Conversely, delaying saves too long increases the risk of losing user work.
 
-| Trường hợp | Cửa sổ mất dữ liệu có thể chấp nhận | Chiến lược phù hợp |
+| Case | Acceptable Data-Loss Window | Appropriate Strategy |
 | --- | --- | --- |
-| Thanh tiến độ animation, biến trung gian | Mất hoàn toàn | Chỉ giữ trong bộ nhớ |
-| Kết quả truy vấn có thể tạo lại | Mất cache, đọc lại nguồn | Cache với TTL/invalidation; giữ nguồn dữ liệu bền vững |
-| Bản nháp đang gõ | Có thể mất vài giây, theo cam kết UX | Debounce/autosave định kỳ và cảnh báo “chưa lưu” |
-| Yêu cầu đã báo tiếp nhận | Không mất trong phạm vi lỗi đã cam kết | Ghi transaction trước response; có ID tra cứu |
-| Tác vụ chạy hàng giờ | Có thể tính lại một đoạn ngắn | Checkpoint theo đơn vị công việc, đánh dấu từng phần hoàn tất |
-| Nhật ký kiểm toán theo chính sách | Không được bỏ sót sự kiện đã cam kết | Lưu bền vững, hạn chế quyền chỉnh sửa và áp dụng retention |
+| Progress bar animation, intermediate variables | Complete loss | Keep in memory only |
+| Recomputable query results | Lose cache, re-read source | Cache with TTL/invalidation; keep source data durable |
+| Draft being typed | A few seconds, per UX promise | Debounce/periodic autosave and "unsaved" indicator |
+| Request acknowledged as accepted | Zero loss within promised failure scope | Commit transaction before response; provide lookup ID |
+| Multi-hour batch job | Can recompute a short segment | Checkpoint per unit of work, marking completed chunks |
+| Policy-mandated audit logs | Committed events must not be missed | Persist durably, restrict modification permissions, apply retention |
 
-Ví dụ với tác vụ xử lý 1 triệu dòng: nếu ghi checkpoint sau mỗi 10.000 dòng thì một lần restart có thể phải tính lại tối đa khoảng 10.000 dòng, **chỉ khi** xử lý có thể replay và checkpoint được ghi đúng thứ tự. Muốn resume an toàn, checkpoint cần chứa vị trí đọc, phiên bản dữ liệu nguồn, trạng thái kết quả và cách chống ghi trùng. Lưu mỗi số “đã xử lý 500.000” mà không biết những bản ghi nào đã commit vẫn có thể bỏ sót hoặc nhân đôi dữ liệu.
+For example, consider a job processing 1 million rows: if it writes a checkpoint every 10,000 rows, a restart may require recomputing at most roughly 10,000 rows—**only if** processing is replayable and checkpoints are recorded in the proper order. To resume safely, a checkpoint must capture the read position, source data version, output state, and duplicate-write prevention. Saving just a number "processed 500,000" without knowing which records committed can still drop or duplicate data.
 
-Khi dữ liệu không thể tái tạo (ví dụ ảnh do người dùng vừa tải lên), cần lưu đối tượng vào kho thích hợp và có cách xác minh/tra cứu trước khi báo nhận tệp thành công. Nếu metadata và tệp nằm trong hai hệ lưu trữ khác nhau, không thể mặc định một transaction SQL bao trùm cả hai. Một chiến lược là upload tệp trước, tạo metadata chính thức sau khi đã xác nhận object, và dọn object mồ côi định kỳ; hoặc quản lý trạng thái `UPLOADING` / `READY` có bước đối soát.
+When data cannot be recomputed (such as a user-uploaded image), store the object in an appropriate store and provide verification/lookup before reporting upload success. If metadata and the file live in two different storage systems, you cannot assume a single SQL transaction spans both. One strategy is uploading the file first, creating the authoritative metadata after confirming the object, and periodically cleaning up orphaned objects; or managing `UPLOADING` / `READY` states with a reconciliation step.
 
-## 7. Ranh giới tiến trình, nhiều instance và kiểm soát đồng thời
+## 7. Process Boundaries, Multiple Instances, and Concurrency Control
 
-Ứng dụng Java chạy nhiều bản sao trên Kubernetes hoặc máy chủ riêng không có một heap dùng chung. Nếu instance A giữ trạng thái nghiệp vụ trong `HashMap`, request tiếp theo được cân bằng tải tới instance B có thể không thấy nó. Sticky session có thể che hiện tượng trong một giai đoạn nhưng không làm trạng thái sống sót sau khi A chết.
+A Java application running multiple replicas on Kubernetes or separate servers does not share a single heap. If instance A keeps business state in a `HashMap`, the next request load-balanced to instance B will not see it. Sticky sessions may mask the symptom temporarily, but they do not make state survive after A dies.
 
-Lựa chọn có thể là:
+Options include:
 
-- **Stateless service:** gửi đủ thông tin trong request hoặc token đã ký, đọc nguồn sự thật chung khi cần. Chỉ đưa vào token những dữ liệu phù hợp với quyền riêng tư và khả năng thu hồi.
-- **Shared session/cache:** giữ thông tin phiên ngắn hạn bên ngoài JVM, với TTL và chính sách mất dữ liệu rõ ràng.
-- **Durable data store:** ghi trạng thái nghiệp vụ cần dùng lại và quản lý transaction/concurrency, không phụ thuộc pod xử lý request.
+- **Stateless service:** carry sufficient data in the request or signed tokens, reading the shared source of truth when needed. Only include data in tokens appropriate for privacy and revocation requirements.
+- **Shared session/cache:** keep short-lived session information outside the JVM, with explicit TTL and data-loss policies.
+- **Durable data store:** persist business state meant to be reused and manage transactions/concurrency independently of the request-handling pod.
 
-Khi nhiều tiến trình cập nhật cùng một trạng thái, chỉ lưu “ra ngoài JVM” chưa đủ. Cần kiểm soát đồng thời bằng ràng buộc `UNIQUE`, cập nhật có điều kiện, optimistic locking với cột `version`, khóa hàng hoặc isolation phù hợp. Ví dụ:
+When multiple processes update the same state, simply storing it "outside the JVM" is not enough. You need concurrency control via `UNIQUE` constraints, conditional updates, optimistic locking with a `version` column, row locks, or appropriate isolation. For example:
 
 ```sql
 UPDATE report_request
@@ -324,72 +324,72 @@ WHERE request_id = ?
   AND status = 'ACCEPTED';
 ```
 
-Worker chỉ được coi là đã claim tác vụ khi `executeUpdate()` trả **1 hàng**. Câu lệnh nguyên tử giúp tránh hai worker cùng chuyển một request từ `ACCEPTED` sang `RUNNING`. Tuy nhiên, nếu worker chết trong trạng thái `RUNNING`, cần thêm lease/timeout và recovery logic; riêng câu `UPDATE` này chưa hoàn thiện hệ thống worker chịu lỗi.
+A worker must only consider the task claimed when `executeUpdate()` returns **1 row**. This atomic statement prevents two workers from transitioning the same request from `ACCEPTED` to `RUNNING`. However, if a worker dies while in `RUNNING`, lease/timeout and recovery logic are still needed; this `UPDATE` alone does not make a worker system fault-tolerant.
 
-Đối với dữ liệu liên quan nhiều bản ghi, chọn ranh giới giao dịch đúng đơn vị nghiệp vụ. Không mở transaction database lâu trong khi gọi hệ thống ngoài hoặc chờ xử lý kéo dài; thay vào đó, lưu trạng thái trung gian rồi cho worker tiếp tục qua các transaction ngắn có thể thử lại an toàn.
+For data spanning multiple records, pick transaction boundaries matching the business unit of work. Do not hold a database transaction open while calling external systems or waiting on long processing; instead, persist intermediate state and let workers continue via short, safely retryable transactions.
 
-## 8. Dữ liệu cần tồn tại bao lâu và có thể phục hồi ra sao?
+## 8. How Long Must Data Exist and How Can It Be Recovered?
 
-Lưu bền vững không đồng nghĩa giữ vĩnh viễn. Một quyết định persistence đầy đủ cần xác định cả **thời điểm bắt đầu tồn tại**, **độ bền trong thời gian tồn tại** và **thời điểm kết thúc vòng đời**.
+Persisting durably does not mean keeping forever. A complete persistence decision must define **when data starts existing**, **durability during its lifetime**, and **when its lifecycle ends**.
 
-Ví dụ vòng đời một yêu cầu tạo báo cáo:
+Example lifecycle of a report generation request:
 
-1. **ACCEPTED:** giữ tham số và định danh để có thể xử lý lại.
-2. **RUNNING:** giữ trạng thái và checkpoint có ích cho recovery.
-3. **COMPLETED:** giữ kết quả hoặc đường dẫn object theo thời hạn công bố cho người dùng.
-4. **EXPIRED:** thu hồi đường dẫn, dọn object, xóa hoặc giảm chi tiết dữ liệu khi hết hạn lưu.
+1. **ACCEPTED:** retain parameters and identifier so processing can be retried.
+2. **RUNNING:** retain state and checkpoints useful for recovery.
+3. **COMPLETED:** retain the result or object link for the duration published to users.
+4. **EXPIRED:** revoke links, clean up objects, and delete or minimize details when retention expires.
 
-Khi thiết kế retention, cần tính cả bản sao lưu, log, file tạm, cache, dữ liệu đã xuất sang hệ phân tích và quyền truy cập của nhân sự vận hành. Thông tin cá nhân chỉ nên lưu ở mức cần thiết; việc xóa khỏi bảng chính chưa chắc đã xóa lập tức mọi bản sao lưu hoặc replica. Chính sách cần mô tả rõ thời hạn, cơ chế xóa và các ngoại lệ có căn cứ.
+When designing retention, account for backups, logs, temp files, caches, data exported to analytics, and operator access rights. Personal data should be retained only as needed; deleting from a primary table does not automatically delete from every backup or replica right away. Policies must clearly state retention durations, deletion mechanisms, and justified exceptions.
 
-Với yêu cầu “phải khôi phục sau sự cố”, xác định:
+For "must recover after an incident" requirements, define:
 
-- **Loại sự cố:** mất JVM, mất một node, hỏng ổ đĩa, lỗi toàn vùng, xóa nhầm, triển khai migration sai.
-- **RPO/RTO:** lượng dữ liệu tối đa có thể mất và thời gian phục hồi tối đa cho từng loại sự cố.
-- **Khả năng phục hồi thực:** replication, backup, point-in-time recovery, diễn tập restore và đối soát dữ liệu sau phục hồi.
-- **Khả năng tái xử lý:** request ID, event log, checkpoint và các thao tác idempotent để làm lại mà không nhân đôi tác dụng phụ.
+- **Failure modes:** JVM loss, single-node loss, disk failure, full-zone outage, accidental deletion, faulty migration deployment.
+- **RPO/RTO:** maximum acceptable data loss and maximum recovery time for each failure mode.
+- **Actual recoverability:** replication, backups, point-in-time recovery, restore drills, and post-recovery data reconciliation.
+- **Reprocessability:** request IDs, event logs, checkpoints, and idempotent operations to re-run without duplicating side effects.
 
-Replication phục vụ tính sẵn sàng và khả năng đọc mở rộng, nhưng không thay thế backup: một thao tác xóa nhầm có thể được replicate sang mọi bản sao. Backup cũng không làm một yêu cầu đã `202 Accepted` trở thành bền vững nếu mất dữ liệu gần nhất vẫn vượt quá hợp đồng của hệ thống.
+Replication serves availability and read scaling, not a substitute for backups: an accidental deletion can replicate to every replica. Backups likewise do not make a `202 Accepted` request durable if recent data loss still exceeds the system's contract.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Lựa chọn sai hoặc giả định sai | Vấn đề khi sự cố xảy ra | Hướng sửa |
+| Wrong Choice or False Assumption | Problem When Failure Occurs | Fix |
 | --- | --- | --- |
-| Trả `202` ngay sau khi đưa vào queue của JVM | Pod chết làm mất tác vụ đã nhận | Commit yêu cầu vào nguồn bền vững hoặc dùng durable broker với acknowledgment phù hợp trước khi nhận |
-| Giữ dữ liệu quan trọng trong `static Map` | Restart và nhiều instance không chia sẻ trạng thái | Chuyển nguồn sự thật sang storage có tính nhất quán và độ bền phù hợp |
-| Coi Redis luôn là database bền vững | Mất dữ liệu khi Redis restart/failover tùy cấu hình | Định nghĩa chính xác mức mất cho phép, cấu hình persistence hoặc giữ source of truth khác |
-| Coi `flush()` là commit | Có thể trả “thành công” rồi rollback | Chỉ phản hồi theo cam kết sau khi transaction hoàn thành |
-| Retry request bằng ID mới sau timeout | Có thể tạo đơn hàng hoặc thanh toán hai lần | Idempotency key ổn định và tra cứu kết quả |
-| Ghi DB rồi gửi broker như hai thao tác độc lập | Crash ở khoảng giữa làm thiếu sự kiện | Transactional outbox và consumer chịu trùng |
-| Chỉ lưu số dòng đã chạy của job | Resume có thể bỏ sót hoặc ghi lặp | Checkpoint có nguồn, vị trí và trạng thái commit rõ ràng |
-| Lưu mọi dữ liệu tạm vô thời hạn | Tốn chi phí, tăng rủi ro lộ dữ liệu | TTL, phân loại retention, xóa/ẩn danh |
-| Coi replica và backup tương đương | Không thể hoàn tác thao tác xóa nhầm đã replicate | Backup độc lập, PITR và diễn tập phục hồi |
+| Returning `202` right after pushing to a JVM queue | Pod death loses accepted tasks | Commit the request to a durable store or use a durable broker with proper acknowledgment before accepting |
+| Holding critical data in a `static Map` | Restarts and multiple instances do not share state | Move the source of truth to storage with appropriate consistency and durability |
+| Assuming Redis is always a durable database | Data loss on Redis restart/failover depending on config | Define exact acceptable loss, configure persistence, or maintain another source of truth |
+| Treating `flush()` as commit | May report "success" and then roll back | Only confirm commitments after the transaction completes |
+| Retrying requests with a new ID after timeout | Can create duplicate orders or double payments | Stable idempotency key and result lookup |
+| Writing DB then sending to broker as two independent operations | Crash in between drops events | Transactional outbox and duplicate-tolerant consumers |
+| Saving only the row count processed by a job | Resuming can skip or double-write rows | Checkpoints with explicit source, position, and commit state |
+| Keeping all temporary data indefinitely | Higher cost and increased data exposure risk | TTL, retention classification, deletion/anonymization |
+| Treating replicas and backups as equivalent | Cannot undo replicated accidental deletions | Independent backups, PITR, and recovery drills |
 
-## 10. Bài tập thiết kế và cách tự kiểm tra
+## 10. Design Exercises and Self-Checks
 
-Với ứng dụng Java phục vụ người dùng, hãy phân tích từng tình huống:
+For a user-facing Java application, analyze each scenario:
 
-**Tình huống A — tìm kiếm sản phẩm.** Người dùng nhập một bộ lọc, API trả 50 kết quả. Kết quả được tính từ bảng sản phẩm đã lưu. Hãy quyết định bộ lọc và danh sách kết quả có cần tồn tại sau restart không. Nếu người dùng nhấn “Lưu tìm kiếm”, câu trả lời thay đổi ra sao? Gợi ý: phân biệt kết quả tái tạo được và một cấu hình người dùng đã chủ động lưu.
+**Scenario A — Product search.** A user enters a filter, and the API returns 50 results computed from the persisted products table. Decide whether the filter and result list must survive a restart. If the user clicks "Save search," how does the answer change? Hint: distinguish recomputable results from an explicitly saved user configuration.
 
-**Tình huống B — gửi yêu cầu xuất dữ liệu.** API nhận tham số, trả `202` kèm ID; worker xử lý khoảng 20 phút. Vẽ lại thứ tự từ validate, ghi request, commit, trả `202`, chạy worker, lưu object kết quả và cập nhật trạng thái. Đánh dấu mốc nào bắt buộc được lưu trước khi phản hồi và mốc nào cần có cơ chế retry.
+**Scenario B — Submitting a data export request.** The API accepts parameters and returns `202` with an ID; a worker takes ~20 minutes. Draw the order from validation, writing the request, commit, returning `202`, running the worker, storing the output object, and updating status. Mark which milestones must be persisted before responding and which need retry mechanisms.
 
-**Tình huống C — mất kết nối khi commit.** Java gửi `COMMIT` nhưng kết nối mạng bị đóng trước khi nhận kết quả. Có thể suy ra transaction đã rollback không? Nếu client retry, server phải dùng thông tin nào để xác định đây là yêu cầu cũ? Gợi ý: outcome có thể chưa biết, cần tra cứu theo ID ổn định và kiểm tra payload.
+**Scenario C — Connection drop during commit.** Java sends `COMMIT`, but the network connection closes before receiving the result. Can you infer the transaction rolled back? If the client retries, what information must the server use to identify it as the old request? Hint: the outcome may be unknown; look up by stable ID and verify payload.
 
-**Tình huống D — cập nhật đồng thời.** Hai worker đọc cùng một job `ACCEPTED`, đều muốn xử lý. Một thao tác `UPDATE ... WHERE status = 'ACCEPTED'` với kiểm tra affected rows giải quyết điều gì, và chưa giải quyết điều gì nếu worker đã claim rồi bị kill?
+**Scenario D — Concurrent updates.** Two workers read the same `ACCEPTED` job and both try to process it. What does an `UPDATE ... WHERE status = 'ACCEPTED'` with an affected-row check solve, and what does it fail to solve if a worker claims the job and is then killed?
 
-**Tình huống E — xóa dữ liệu.** Một báo cáo hết hạn sau 30 ngày, nhưng object storage, cache và backup vẫn có bản sao. Hãy xác định điểm kết thúc vòng đời thực tế và phương thức kiểm chứng xóa phù hợp với chính sách dữ liệu.
+**Scenario E — Data deletion.** A report expires after 30 days, yet object storage, caches, and backups still hold copies. Identify the real end of the lifecycle and a deletion verification method aligned with data policy.
 
-Một thiết kế tốt phải trả lời được bốn câu hỏi theo đúng thứ tự: **trạng thái này có thể mất không; sau sự cố nào; hệ thống đã hứa điều gì; và đã lưu/khôi phục đủ để giữ lời hứa đó chưa?**
+A solid design must answer four questions in order: **can this state be lost; across which failures; what has the system promised; and has enough been persisted/recovered to keep that promise?**
 
-## 11. Checklist trước khi đưa vào production
+## 11. Pre-Production Checklist
 
-- [ ] Phân loại từng trạng thái thành tạm thời, tái tạo được, cần giữ theo phiên, hoặc dữ liệu nghiệp vụ phải bền vững.
-- [ ] Nêu rõ các sự cố cần chịu được và RPO/RTO tương ứng, thay vì chỉ ghi “cần lưu DB”.
-- [ ] Xác định mốc commit/ack trước khi gửi phản hồi `accepted` hay `completed`.
-- [ ] Có định danh ổn định và cơ chế idempotency cho thao tác có thể được client/worker thử lại.
-- [ ] Ghi những thay đổi cần nguyên tử trong cùng transaction; dùng outbox hoặc cơ chế tương đương khi phối hợp hệ khác.
-- [ ] Thiết kế retry, checkpoint, lease và đối soát khi tiến trình chết giữa thao tác.
-- [ ] Kiểm soát nhiều instance, transaction isolation, khóa, phiên bản và xung đột cập nhật.
-- [ ] Định nghĩa thời hạn lưu, quyền truy cập, mã hóa, xóa dữ liệu và khả năng restore.
-- [ ] Kiểm tra bằng cách chủ động làm chết tiến trình **trước commit, sau commit trước response, trong lúc worker chạy và sau khi ghi kết quả**.
+- [ ] Classify every piece of state as temporary, recomputable, session-scoped, or mandatory durable business data.
+- [ ] Specify the exact failure modes to survive and corresponding RPO/RTO, rather than just writing "needs DB persistence."
+- [ ] Identify commit/ack milestones before returning `accepted` or `completed` responses.
+- [ ] Provide stable identifiers and idempotency mechanisms for operations that clients or workers may retry.
+- [ ] Persist changes requiring atomicity within the same transaction; use an outbox or equivalent when coordinating with external systems.
+- [ ] Design retries, checkpoints, leases, and reconciliation for mid-operation process crashes.
+- [ ] Control multi-instance execution, transaction isolation, locking, versioning, and update conflicts.
+- [ ] Define retention periods, access controls, encryption, data deletion, and restore capability.
+- [ ] Test by intentionally killing processes **before commit, after commit before response, mid-worker execution, and after writing the result**.
 
-Không có một “thời điểm lưu chuẩn” cho mọi dữ liệu. Mốc persistence đúng là thời điểm mà việc mất trạng thái bắt đầu gây ra tổn thất lớn hơn mức hệ thống cho phép hoặc làm sai một cam kết đã đưa ra. Nắm rõ mốc này giúp người phát triển Java chọn ranh giới transaction và công nghệ lưu trữ phù hợp, giảm ghi không cần thiết và làm cho ứng dụng có thể tiếp tục phục vụ sau sự cố.
+There is no single "standard moment to persist" for all data. The right persistence milestone is the point where losing state begins to cause greater loss than the system permits or breaks a commitment already made. Knowing this boundary helps Java developers choose appropriate transaction boundaries and storage technologies, reduce unnecessary writes, and build applications that can recover and continue serving after failures.

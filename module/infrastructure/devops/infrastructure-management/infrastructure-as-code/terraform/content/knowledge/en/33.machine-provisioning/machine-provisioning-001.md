@@ -1,59 +1,59 @@
-# Phân biệt cấp phát hạ tầng với cài đặt và quản lý cấu hình bên trong máy
+# Distinguishing Infrastructure Provisioning from In-Machine Configuration and Management
 
-Khi triển khai một máy ảo, có hai nhóm công việc thường bị gộp làm một. Nhóm thứ nhất cấp phát tài nguyên bên ngoài máy: network interface, subnet, địa chỉ IP, disk, security group, instance và các quan hệ phụ thuộc trên cloud. Nhóm thứ hai chuẩn bị hệ điều hành và phần mềm bên trong máy: tạo user, cài package, cấu hình service, cập nhật file, triển khai agent và giữ cấu hình đúng theo thời gian.
+When deploying a virtual machine, two groups of tasks are often lumped together. The first group provisions resources outside the machine: network interfaces, subnets, IP addresses, disks, security groups, instances, and cloud dependencies. The second group prepares the operating system and software inside the machine: creating users, installing packages, configuring services, updating files, deploying agents, and maintaining the desired configuration over time.
 
-Terraform chủ yếu quản lý nhóm thứ nhất thông qua provider và resource. Việc cài đặt, cấu hình hệ điều hành thường được thực hiện bằng cloud-init/user data, image đã được chuẩn bị trước hoặc công cụ configuration management như Ansible, Chef, Puppet và Salt. Hiểu ranh giới này giúp thiết kế quy trình dễ lặp lại, dễ phục hồi và tránh biến một lần apply thành một kịch bản cài đặt khó kiểm soát.
+Terraform primarily manages the first group through providers and resources. Operating system installation and configuration are typically handled by cloud-init/user data, pre-built images, or configuration management tools such as Ansible, Chef, Puppet, and Salt. Understanding this boundary helps design repeatable, recoverable workflows and prevents turning a single apply into an unmanageable installation script.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, bài học này tập trung vào việc phân biệt vòng đời tài nguyên hạ tầng với vòng đời cấu hình bên trong máy, lựa chọn công cụ phù hợp và phối hợp các bước để tạo ra một workload sẵn sàng phục vụ.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this lesson focuses on distinguishing the lifecycle of infrastructure resources from the lifecycle of in-machine configuration, choosing appropriate tools, and coordinating steps to produce a ready-to-serve workload.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt infrastructure provisioning và machine configuration management.
-- Xác định những gì Terraform quản lý qua resource và provider.
-- Giải thích vai trò của cloud-init, user data và image baking.
-- Mô tả cách Ansible hoặc công cụ tương đương cấu hình hệ điều hành sau khi máy được tạo.
-- Hiểu vì sao Terraform state không phải inventory đầy đủ của package và file bên trong máy.
-- Nhận diện giới hạn và rủi ro của creation-time provisioners.
-- Thiết kế pipeline tách cấp phát, bootstrap, cấu hình và kiểm tra readiness.
-- Xử lý thay đổi cấu hình theo hướng idempotent, có thể lặp lại và có thể kiểm chứng.
-- Chọn mô hình immutable image hoặc mutable configuration phù hợp với workload.
-- Quản lý credentials và network access giữa runner với máy đích an toàn.
+- Distinguish between infrastructure provisioning and machine configuration management.
+- Identify what Terraform manages through resources and providers.
+- Explain the role of cloud-init, user data, and image baking.
+- Describe how Ansible or an equivalent tool configures the operating system after a machine is created.
+- Understand why Terraform state is not a complete inventory of packages and files inside a machine.
+- Identify the limitations and risks of creation-time provisioners.
+- Design pipelines that separate provisioning, bootstrapping, configuration, and readiness checks.
+- Handle configuration changes in an idempotent, repeatable, and verifiable manner.
+- Choose between an immutable image model or a mutable configuration model suited to the workload.
+- Securely manage credentials and network access between the runner and the target machine.
 
-## 1. Hai lớp công việc trong vòng đời máy
+## 1. Two Layers of Work in the Machine Lifecycle
 
-Một workload dạng máy ảo thường có ít nhất hai lớp:
+A VM-based workload typically has at least two layers:
 
-| Lớp | Công việc | Công cụ thường dùng |
+| Layer | Tasks | Commonly Used Tools |
 | --- | --- | --- |
-| Cấp phát hạ tầng | Tạo VM/instance, NIC, subnet, disk, firewall, IAM role, load balancer và DNS | Terraform, provider cloud, API cloud |
-| Cấu hình bên trong máy | Cài OS package, tạo user, chỉnh file, cấu hình daemon, agent, runtime và ứng dụng | cloud-init, Ansible, Chef, Puppet, Salt, image pipeline |
+| Infrastructure provisioning | Creating VMs/instances, NICs, subnets, disks, firewalls, IAM roles, load balancers, and DNS | Terraform, cloud providers, cloud APIs |
+| In-machine configuration | Installing OS packages, creating users, editing files, configuring daemons, agents, runtimes, and applications | cloud-init, Ansible, Chef, Puppet, Salt, image pipeline |
 
-Ví dụ, khi tạo một web server:
+For example, when creating a web server:
 
-1. Terraform tạo instance, subnet attachment, security group, disk và IAM role.
-2. Cloud-init chạy ở lần boot đầu để tạo user quản trị, cài một số package cơ bản và thiết lập bootstrap.
-3. Configuration management kết nối tới máy để cấu hình Nginx, TLS, log agent và service settings.
-4. Readiness check xác nhận cổng dịch vụ mở, health endpoint hoạt động và máy đã được đưa vào load balancer.
+1. Terraform creates the instance, subnet attachment, security group, disk, and IAM role.
+2. Cloud-init runs on first boot to create an administrative user, install basic packages, and set up bootstrapping.
+3. Configuration management connects to the machine to configure Nginx, TLS, log agents, and service settings.
+4. A readiness check confirms that the service port is open, the health endpoint works, and the machine has been added to the load balancer.
 
-Mỗi bước có mục tiêu và trạng thái riêng. Instance ở trạng thái running chưa chắc ứng dụng đã sẵn sàng. Ngược lại, Nginx chạy tốt cũng không chứng minh security group, route hoặc disk được quản lý đúng.
+Each step has its own purpose and state. An instance in the running state does not guarantee the application is ready. Conversely, Nginx running properly does not prove that security groups, routes, or disks are managed correctly.
 
-## 2. Infrastructure provisioning là gì?
+## 2. What Is Infrastructure Provisioning?
 
-Infrastructure provisioning là quá trình tạo, thay đổi và hủy các tài nguyên mà workload cần để tồn tại và kết nối với môi trường xung quanh.
+Infrastructure provisioning is the process of creating, modifying, and destroying the resources a workload needs to exist and connect to its surrounding environment.
 
-Ví dụ với một EC2 instance, Terraform có thể quản lý:
+For example, with an EC2 instance, Terraform can manage:
 
-- VPC và subnet.
-- Route table và route.
-- Security group và network interface.
-- EC2 instance và EBS volume.
-- IAM instance profile và role attachment.
-- Load balancer, target group và listener.
-- DNS record.
+- VPC and subnets.
+- Route tables and routes.
+- Security groups and network interfaces.
+- EC2 instances and EBS volumes.
+- IAM instance profiles and role attachments.
+- Load balancers, target groups, and listeners.
+- DNS records.
 
-Ví dụ HCL:
+HCL example:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -70,78 +70,78 @@ resource "aws_instance" "web" {
 }
 ```
 
-Provider gọi API của cloud để tạo hoặc đọc resource. Terraform so sánh cấu hình, state và dữ liệu provider trả về để xây dựng plan cho các thay đổi.
+The provider calls the cloud API to create or read the resource. Terraform compares the configuration, state, and data returned by the provider to build a plan for changes.
 
-Terraform quản lý vòng đời resource theo địa chỉ trong state. Khi cấu hình thay đổi, plan có thể đề xuất update, replace hoặc destroy tùy schema và semantics của provider.
+Terraform manages resource lifecycles by address in state. When configuration changes, the plan may propose update, replace, or destroy depending on the provider's schema and semantics.
 
-## 3. Machine configuration management là gì?
+## 3. What Is Machine Configuration Management?
 
-Machine configuration management quản lý trạng thái mong muốn bên trong hệ điều hành sau khi máy đã tồn tại.
+Machine configuration management manages the desired state inside the operating system after the machine already exists.
 
-Các ví dụ:
+Examples include:
 
-- Đảm bảo package Nginx được cài và ở phiên bản được hỗ trợ.
-- Tạo user service với UID, group và quyền thư mục phù hợp.
-- Cấu hình file Nginx, SSH daemon, audit agent và log forwarding.
-- Bảo đảm service được enable và running.
-- Cập nhật certificate hoặc trust store.
-- Cài runtime như Java, .NET hoặc container runtime.
-- Loại bỏ package hoặc cấu hình không còn được phép.
+- Ensuring the Nginx package is installed and at a supported version.
+- Creating a service user with the appropriate UID, group, and directory permissions.
+- Configuring Nginx files, the SSH daemon, audit agents, and log forwarding.
+- Ensuring services are enabled and running.
+- Updating certificates or trust stores.
+- Installing runtimes such as Java, .NET, or a container runtime.
+- Removing packages or configurations that are no longer permitted.
 
-Configuration management thường cần tính idempotency: chạy lại nhiều lần với cùng input phải đưa máy về cùng trạng thái mong muốn, không tạo thêm user trùng lặp hoặc ghi file khác nhau ở mỗi lần chạy.
+Configuration management typically requires idempotency: running it repeatedly with the same inputs must bring the machine to the same desired state without creating duplicate users or writing different file contents on each run.
 
-Ansible, Chef, Puppet và Salt có các mô hình agent/agentless, catalog, state hoặc playbook khác nhau. Điểm chung là chúng tập trung vào trạng thái bên trong máy, thay vì quản lý toàn bộ cloud resource graph.
+Ansible, Chef, Puppet, and Salt use different agent/agentless, catalog, state, or playbook models. What they have in common is focusing on state inside the machine rather than managing the entire cloud resource graph.
 
-## 4. Ranh giới trách nhiệm: Terraform không phải công cụ quản lý mọi package
+## 4. Boundary of Responsibility: Terraform Is Not a Tool for Managing Every Package
 
-Terraform có thể gọi một số thao tác bên trong máy, nhưng không có nghĩa Terraform là lựa chọn tốt nhất để theo dõi mọi package, service và file cấu hình.
+Terraform can invoke certain operations inside a machine, but that does not mean Terraform is the best choice for tracking every package, service, and configuration file.
 
-| Nhu cầu | Nơi quản lý phù hợp |
+| Need | Appropriate Place to Manage |
 | --- | --- |
-| Tạo instance và gắn network interface | Terraform resource |
-| Gắn disk và security group | Terraform resource |
-| Tạo DNS record | Terraform resource |
-| Cài package lúc boot lần đầu | cloud-init/user data hoặc baked image |
-| Duy trì package ở phiên bản mong muốn | Configuration management hoặc immutable image pipeline |
-| Quản lý nội dung file cấu hình | Configuration management, image build hoặc artifact deployment |
-| Theo dõi service health | Monitoring/health check |
-| Cập nhật load balancer target membership | Terraform hoặc deployment controller tùy vòng đời |
+| Creating an instance and attaching a network interface | Terraform resource |
+| Attaching a disk and security group | Terraform resource |
+| Creating a DNS record | Terraform resource |
+| Installing packages on first boot | cloud-init/user data or baked image |
+| Maintaining packages at a desired version | Configuration management or immutable image pipeline |
+| Managing configuration file contents | Configuration management, image build, or artifact deployment |
+| Monitoring service health | Monitoring/health check |
+| Updating load balancer target membership | Terraform or deployment controller depending on lifecycle |
 
-Nếu dùng Terraform để chạy lệnh cài package qua SSH, state thường chỉ ghi nhận resource/provisioner relationship và trigger đã khai báo; nó không tự trở thành inventory đáng tin cậy về mọi package và file bên trong máy.
+If you use Terraform to run package installation commands over SSH, state typically only records the resource/provisioner relationship and declared triggers; it does not automatically become a reliable inventory of every package and file inside the machine.
 
-## 5. Terraform state ghi nhận điều gì?
+## 5. What Does Terraform State Record?
 
-Terraform state liên kết resource address với đối tượng thực tế mà provider quản lý. State chứa metadata và các thuộc tính resource mà provider schema/state cần lưu để refresh, plan và apply.
+Terraform state binds a resource address to the actual object managed by the provider. State contains metadata and the resource attributes that the provider schema/state needs to store for refresh, plan, and apply.
 
-State có thể chứa một số thông tin liên quan đến cấu hình máy, chẳng hạn:
+State may contain some information related to machine configuration, such as:
 
-- Instance ID, subnet ID và private IP.
-- AMI/image ID hoặc machine size.
-- User data hoặc các thuộc tính cấu hình resource mà provider lưu.
-- Thông tin liên kết volume, NIC, role và security group.
+- Instance ID, subnet ID, and private IP.
+- AMI/image ID or machine size.
+- User data or resource configuration attributes stored by the provider.
+- Volume, NIC, role, and security group associations.
 
-Nhưng state không phải inventory package đầy đủ. Terraform không tự biết một quản trị viên đã cài thêm package nào qua SSH nếu package đó không được mô hình hóa thành resource hoặc được một hệ thống khác theo dõi.
+However, state is not a complete package inventory. Terraform does not automatically know which additional packages an administrator installed over SSH if those packages are not modeled as resources or tracked by another system.
 
-Điều này dẫn tới hai loại drift:
+This leads to two types of drift:
 
-- **Infrastructure drift:** instance bị đổi size, security group bị sửa hoặc disk bị detach ngoài Terraform.
-- **Configuration drift:** package, file, user hoặc service bên trong máy bị thay đổi ngoài công cụ quản lý cấu hình.
+- **Infrastructure drift:** an instance is resized, a security group is modified, or a disk is detached outside Terraform.
+- **Configuration drift:** a package, file, user, or service inside the machine is changed outside the configuration management tool.
 
-Muốn phát hiện configuration drift, cần dùng configuration management reporting, agent/inventory, compliance scanner hoặc kiểm tra runtime phù hợp. Một Terraform plan bình thường không thể chứng minh mọi file trong OS còn đúng.
+To detect configuration drift, you need configuration management reporting, an agent/inventory, a compliance scanner, or appropriate runtime checks. A normal Terraform plan cannot prove that every file in the OS is still compliant.
 
-## 6. Cloud-init và user data
+## 6. Cloud-init and User Data
 
-Cloud-init là cơ chế khởi tạo instance thường dùng trên Linux cloud images. Nền tảng cloud cung cấp user data cho máy khi boot; cloud-init đọc dữ liệu đó và chạy các module theo cấu hình.
+Cloud-init is an instance initialization mechanism commonly used on Linux cloud images. The cloud platform provides user data to the machine at boot; cloud-init reads that data and runs modules according to its configuration.
 
-User data có thể dùng để:
+User data can be used to:
 
-- Tạo user hoặc SSH authorized key.
-- Cài một số package ban đầu.
-- Viết file cấu hình bootstrap.
-- Khởi động service cơ bản.
-- Đăng ký máy với configuration management hoặc monitoring system.
+- Create users or SSH authorized keys.
+- Install an initial set of packages.
+- Write bootstrap configuration files.
+- Start basic services.
+- Register the machine with a configuration management or monitoring system.
 
-Ví dụ cloud-config:
+Cloud-config example:
 
 ```yaml
 #cloud-config
@@ -167,7 +167,7 @@ runcmd:
   - [systemctl, restart, nginx]
 ```
 
-Terraform có thể truyền user data cho resource:
+Terraform can pass user data to a resource:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -179,84 +179,84 @@ resource "aws_instance" "web" {
 }
 ```
 
-Cloud-init phù hợp với bootstrap ban đầu và những cấu hình nhỏ, có kiểm soát. Khi logic cài đặt phức tạp, cần cập nhật thường xuyên hoặc cần báo cáo compliance, hãy cân nhắc image pipeline hoặc configuration management chuyên dụng.
+Cloud-init is suitable for initial bootstrapping and small, controlled configurations. When installation logic becomes complex, requires frequent updates, or needs compliance reporting, consider an image pipeline or dedicated configuration management.
 
-## 7. User data không đồng nghĩa với cấu hình liên tục
+## 7. User Data Is Not Continuous Configuration
 
-Nhiều cloud image dùng cloud-init để xử lý user data trong lần khởi tạo instance. Việc thay đổi user data trong Terraform không bảo đảm mọi script bên trong máy sẽ tự chạy lại ngay trên instance đang hoạt động.
+Many cloud images use cloud-init to process user data during instance initialization. Changing user data in Terraform does not guarantee that every script inside the machine will automatically re-run immediately on a running instance.
 
-Hành vi cụ thể phụ thuộc:
+Exact behavior depends on:
 
-- Cloud provider và loại instance.
-- Image/OS và phiên bản cloud-init.
-- Cách provider xử lý thuộc tính user data.
-- Module cloud-init nào được cấu hình chạy một lần hoặc mỗi boot.
-- Lifecycle setting như replace khi user data thay đổi.
+- Cloud provider and instance type.
+- Image/OS and cloud-init version.
+- How the provider handles the user data attribute.
+- Which cloud-init modules are configured to run once or on every boot.
+- Lifecycle settings such as replacement when user data changes.
 
-Với AWS provider, thuộc tính liên quan tới việc thay đổi user data có thể ảnh hưởng tới replacement behavior tùy cấu hình và phiên bản provider. Cần đọc schema/version đang dùng trước khi dựa vào hành vi đó.
+With the AWS provider, attributes related to user data changes can affect replacement behavior depending on configuration and provider version. Read the schema and documentation for the version in use before relying on that behavior.
 
-Không coi user data là hệ thống quản lý cấu hình liên tục. Nếu cần bảo đảm Nginx luôn ở phiên bản mong muốn sau nhiều tháng, cần cơ chế kiểm tra và hội tụ cấu hình định kỳ hoặc triển khai lại từ image bất biến.
+Do not treat user data as a continuous configuration management system. If you need to ensure Nginx stays at a desired version months later, you need periodic configuration verification and convergence or redeployment from an immutable image.
 
-## 8. Immutable image và mutable configuration
+## 8. Immutable Images and Mutable Configuration
 
-Có hai hướng phổ biến để chuẩn bị hệ điều hành:
+There are two common approaches to preparing the operating system:
 
 ### Immutable image
 
-Tạo image đã được cài sẵn package, agent và cấu hình nền. Khi triển khai, Terraform chỉ tạo máy từ image đã kiểm thử.
+Build an image that already has packages, agents, and baseline configuration installed. At deployment time, Terraform simply creates machines from the tested image.
 
-Ưu điểm:
+Advantages:
 
-- Thời gian boot và bootstrap ngắn hơn.
-- Kết quả triển khai dễ tái lập theo image version.
-- Ít phụ thuộc vào việc tải package từ Internet lúc boot.
-- Có thể kiểm thử image trước khi đưa vào production.
+- Shorter boot and bootstrap time.
+- Deployment results are easily reproducible by image version.
+- Less dependency on downloading packages from the Internet at boot time.
+- Images can be tested before reaching production.
 
-Hạn chế:
+Limitations:
 
-- Cần pipeline build, scan, test và phát hành image.
-- Image cần được cập nhật khi OS/package có lỗ hổng.
-- Có thể cần rollout instance thay vì sửa trực tiếp máy đang chạy.
+- Requires an image build, scan, test, and release pipeline.
+- Images must be rebuilt when the OS or packages have vulnerabilities.
+- May require rolling out new instances instead of modifying running machines directly.
 
-Packer thường được dùng để xây machine image từ template và provisioner trong giai đoạn build.
+Packer is commonly used to build machine images from templates and provisioners during the build phase.
 
 ### Mutable configuration
 
-Máy được tạo từ base image, sau đó configuration management cài đặt và cập nhật cấu hình tại runtime.
+Machines are created from a base image, and configuration management installs and updates configurations at runtime.
 
-Ưu điểm:
+Advantages:
 
-- Có thể cập nhật một phần cấu hình mà không build lại toàn bộ image.
-- Dễ áp dụng cùng playbook/state lên nhiều máy đang tồn tại.
-- Phù hợp với môi trường có yêu cầu cấu hình động.
+- Can update a portion of configuration without rebuilding the entire image.
+- Easy to apply the same playbook/state across many existing machines.
+- Suitable for environments with dynamic configuration requirements.
 
-Hạn chế:
+Limitations:
 
-- Máy có thể lệch trạng thái nếu không chạy hội tụ định kỳ.
-- Thời gian triển khai phụ thuộc network/package repository.
-- Cần bảo vệ credentials và kết nối tới từng máy.
+- Machines can drift in state if convergence is not run periodically.
+- Deployment time depends on network and package repositories.
+- Credentials and connectivity to each machine must be protected.
 
-Hai mô hình có thể kết hợp: image chứa baseline bảo mật và agent; configuration management áp dụng service-specific settings sau khi máy được cấp phát.
+The two models can be combined: the image contains the security baseline and agents; configuration management applies service-specific settings after the machine is provisioned.
 
-## 9. Packer trong quy trình provisioning
+## 9. Packer in the Provisioning Workflow
 
-Packer tạo machine image có version. Image build pipeline có thể:
+Packer builds versioned machine images. An image build pipeline can:
 
-1. Chọn base image đã được phê duyệt.
-2. Khởi chạy môi trường build tạm.
-3. Cài package và agent.
-4. Áp dụng hardening baseline.
-5. Chạy test và vulnerability scan.
-6. Tạo image artifact.
-7. Gắn version, metadata và provenance.
-8. Phát hành image để Terraform sử dụng.
+1. Select an approved base image.
+2. Launch a temporary build environment.
+3. Install packages and agents.
+4. Apply the hardening baseline.
+5. Run tests and vulnerability scans.
+6. Produce an image artifact.
+7. Attach version, metadata, and provenance.
+8. Publish the image for Terraform to consume.
 
-Terraform tham chiếu image ID hoặc image version trong input variable:
+Terraform references the image ID or image version via an input variable:
 
 ```hcl
 variable "ami_id" {
   type        = string
-  description = "ID của image đã được kiểm thử và phê duyệt"
+  description = "ID of the tested and approved image"
 }
 
 resource "aws_instance" "application" {
@@ -266,13 +266,13 @@ resource "aws_instance" "application" {
 }
 ```
 
-Không nên để mỗi Terraform apply tự build một image khác nhau nếu mục tiêu là plan có thể review và triển khai lặp lại. Image nên được build và phát hành như artifact độc lập, sau đó pin version/ID trong cấu hình triển khai.
+Avoid having every Terraform apply build a different image if the goal is reviewable plans and repeatable deployments. Images should be built and published as independent artifacts, then pinned by version/ID in the deployment configuration.
 
-## 10. Configuration management với Ansible
+## 10. Configuration Management with Ansible
 
-Ansible thường kết nối tới máy qua SSH hoặc WinRM và áp dụng playbook. Terraform có thể xuất địa chỉ máy qua output hoặc pipeline lấy inventory từ cloud API.
+Ansible typically connects to machines over SSH or WinRM and applies playbooks. Terraform can export machine addresses via outputs, or the pipeline can pull inventory from the cloud API.
 
-Ví dụ playbook:
+Playbook example:
 
 ```yaml
 ---
@@ -292,48 +292,48 @@ Ví dụ playbook:
         state: started
 ```
 
-Module Ansible như package và service mô tả trạng thái mong muốn. Khi chạy lại, Ansible chỉ thực hiện thay đổi cần thiết để hội tụ trạng thái.
+Ansible modules like `package` and `service` describe desired state. When re-run, Ansible only makes the changes needed to converge state.
 
-Một pipeline có thể:
+A pipeline can:
 
-1. Terraform tạo instance và network.
-2. Terraform output instance IDs hoặc private IPs.
-3. Pipeline tạo inventory cho Ansible.
-4. Ansible cấu hình OS và service.
-5. Smoke test xác nhận ứng dụng hoạt động.
-6. Pipeline đánh dấu deployment hoàn tất.
+1. Have Terraform create instances and networking.
+2. Have Terraform output instance IDs or private IPs.
+3. Have the pipeline generate inventory for Ansible.
+4. Have Ansible configure the OS and services.
+5. Run smoke tests to confirm the application works.
+6. Mark the deployment complete in the pipeline.
 
-Không đưa private key hoặc password vào output Terraform. Dùng SSH certificate, short-lived credential hoặc secret manager để cấp quyền cho bước configuration.
+Do not place private keys or passwords in Terraform outputs. Use SSH certificates, short-lived credentials, or a secret manager to authorize the configuration step.
 
-## 11. Các công cụ configuration management khác
+## 11. Other Configuration Management Tools
 
-| Công cụ | Mô hình khái quát | Phù hợp với |
+| Tool | High-Level Model | Best Suited For |
 | --- | --- | --- |
-| Ansible | Agentless, playbook/task, thường dùng SSH/WinRM | Cấu hình fleet nhỏ tới lớn, automation theo workflow |
-| Chef | Agent và recipe/cookbook | Quản lý cấu hình liên tục ở quy mô lớn |
-| Puppet | Agent/catalog và desired state | Hội tụ cấu hình định kỳ, quản lý fleet lâu dài |
-| Salt | State và remote execution, có thể dùng agent | Quản lý hệ thống và automation phân tán |
-| cloud-init | Bootstrap theo cloud image và user data | Khởi tạo lần đầu khi instance boot |
-| Packer | Build image trước khi deploy | Chuẩn hóa OS image và immutable infrastructure |
+| Ansible | Agentless, playbooks/tasks, typically over SSH/WinRM | Configuring small to large fleets, workflow-based automation |
+| Chef | Agent and recipes/cookbooks | Continuous configuration management at large scale |
+| Puppet | Agent/catalog and desired state | Periodic configuration convergence, long-lived fleet management |
+| Salt | States and remote execution, optional agent | System management and distributed automation |
+| cloud-init | Bootstrap via cloud image and user data | First-time initialization at instance boot |
+| Packer | Build images before deployment | Standardizing OS images and immutable infrastructure |
 
-Lựa chọn công cụ dựa trên quy mô fleet, hệ điều hành, yêu cầu hội tụ, network access, mô hình vận hành và năng lực nhóm. Không cần dùng nhiều công cụ cho cùng một trách nhiệm nếu chúng làm trùng quyền quản lý cùng file hoặc package.
+Tool selection depends on fleet scale, operating systems, convergence requirements, network access, operating model, and team skills. There is no need to use multiple tools for the same responsibility if they overlap in managing the same files or packages.
 
-## 12. Vì sao provisioner không nên là lựa chọn mặc định?
+## 12. Why Provisioners Should Not Be the Default Choice
 
-Terraform có provisioners như local-exec và remote-exec để chạy lệnh khi tạo hoặc hủy resource. Chúng hữu ích trong một số tình huống đặc biệt nhưng có giới hạn:
+Terraform provides provisioners such as `local-exec` and `remote-exec` to run commands when creating or destroying a resource. They are useful in special situations, but they have limitations:
 
-- Terraform không mô hình hóa đầy đủ trạng thái bên trong máy do lệnh tùy ý tạo ra.
-- Lệnh có thể không idempotent.
-- Lỗi giữa chừng khó xác định máy đã thay đổi tới đâu.
-- Kết nối SSH/WinRM, key và network path trở thành dependency của apply.
-- Provisioner có thể chạy lại theo lifecycle trigger hoặc replacement, tạo side effect khó đoán.
-- Debug và test thường khó hơn so với configuration management có cấu trúc.
+- Terraform does not fully model the internal machine state produced by arbitrary commands.
+- Commands may not be idempotent.
+- Mid-execution failures make it hard to determine how far machine changes progressed.
+- SSH/WinRM connectivity, keys, and network paths become dependencies of `apply`.
+- Provisioners may re-run on lifecycle triggers or replacement, causing unpredictable side effects.
+- Debugging and testing are usually harder than with structured configuration management.
 
-HashiCorp khuyến nghị ưu tiên cloud-init hoặc image management thay cho provisioner khi có thể. Nếu cần dùng provisioner, giới hạn phạm vi, xử lý lỗi rõ ràng và không dựa vào nó để duy trì cấu hình liên tục.
+HashiCorp recommends preferring cloud-init or image management over provisioners whenever possible. If a provisioner is needed, limit its scope, handle errors explicitly, and do not rely on it for continuous configuration maintenance.
 
-## 13. Ví dụ remote-exec và các rủi ro
+## 13. `remote-exec` Example and Risks
 
-Ví dụ sau chỉ minh họa cú pháp, không phải mẫu triển khai mặc định:
+The following example illustrates syntax only and is not a default deployment pattern:
 
 ```hcl
 resource "aws_instance" "legacy" {
@@ -358,25 +358,25 @@ resource "aws_instance" "legacy" {
 }
 ```
 
-Ví dụ này có các vấn đề cần giải quyết trước khi dùng:
+This example has issues that must be resolved before use:
 
-- Runner phải route được tới private IP của instance.
-- Security group phải cho phép SSH từ runner/bastion.
-- Private key là dữ liệu nhạy cảm và có thể đi vào Terraform state hoặc log nếu xử lý sai.
-- Package repository phải truy cập được từ máy đích.
-- Lệnh cài đặt phải có thể chạy lại an toàn.
-- Terraform không theo dõi chính xác package version sau khi lệnh kết thúc.
+- The runner must be able to route to the instance's private IP.
+- The security group must allow SSH from the runner or bastion.
+- Private keys are sensitive data and can enter Terraform state or logs if mishandled.
+- Package repositories must be reachable from the target machine.
+- Installation commands must be safe to re-run.
+- Terraform does not accurately track package versions after the command finishes.
 
-Nếu remote-exec thất bại sau khi instance đã được tạo, instance có thể vẫn tồn tại. Terraform không tự động xóa mọi side effect hoặc rollback toàn bộ cài đặt bên trong máy.
+If `remote-exec` fails after the instance has already been created, the instance may still exist. Terraform does not automatically undo every side effect or roll back all installations inside the machine.
 
-## 14. local-exec khác remote-exec như thế nào?
+## 14. How `local-exec` Differs from `remote-exec`
 
-- local-exec chạy lệnh trên máy/runner thực thi Terraform.
-- remote-exec chạy lệnh trên máy đích qua kết nối được khai báo.
+- `local-exec` runs commands on the machine/runner executing Terraform.
+- `remote-exec` runs commands on the target machine over the declared connection.
 
-local-exec thường dùng để gọi script hoặc công cụ ngoài, ví dụ tạo artifact hoặc thông báo cho hệ thống khác. Nó không tự chạy bên trong VM vừa tạo.
+`local-exec` is often used to call external scripts or tools, such as generating an artifact or notifying another system. It does not run inside the newly created VM itself.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```hcl
 resource "terraform_data" "notify" {
@@ -388,13 +388,13 @@ resource "terraform_data" "notify" {
 }
 ```
 
-Không dùng echo/command ví dụ này làm cơ chế quản lý cấu hình. Nếu pipeline cần gọi Ansible hoặc deployment system, thường nên để pipeline orchestration gọi trực tiếp sau khi Terraform stage hoàn tất để có retry, log và status rõ ràng.
+Do not use this echo/command example as a configuration management mechanism. If a pipeline needs to invoke Ansible or a deployment system, it is usually better for pipeline orchestration to invoke it directly after the Terraform stage completes so retries, logs, and status are clear.
 
-## 15. Terraform dependency graph và bước cấu hình máy
+## 15. Terraform Dependency Graph and Machine Configuration Steps
 
-Terraform dependency graph điều phối resource operations trong một root module. Nó không tự điều phối một pipeline bên ngoài như Ansible hoặc Packer nếu pipeline không khai báo dependency.
+Terraform's dependency graph orchestrates resource operations within a root module. It does not automatically orchestrate external pipelines like Ansible or Packer unless the pipeline declares those dependencies.
 
-Ví dụ luồng triển khai:
+Example deployment flow:
 
 ```mermaid
 flowchart TD
@@ -407,44 +407,44 @@ flowchart TD
     G --> H[Register workload in service]
 ```
 
-Các bước cần có điều kiện hoàn thành rõ ràng. Không coi resource creation thành công là bằng chứng cloud-init đã chạy xong hoặc ứng dụng đã sẵn sàng.
+Steps must have clear completion conditions. Do not treat successful resource creation as proof that cloud-init has finished or that the application is ready.
 
-## 16. Bootstrap và readiness
+## 16. Bootstrap and Readiness
 
-Bootstrap là bước chuẩn bị tối thiểu để máy có thể tham gia quy trình quản lý tiếp theo. Readiness là xác nhận máy đã đạt điều kiện phục vụ một workload.
+Bootstrap is the minimal preparation required for a machine to join the next management stage. Readiness confirms that the machine meets the conditions to serve a workload.
 
-Ví dụ bootstrap có thể:
+For example, bootstrap may:
 
-- Đăng ký machine với inventory.
-- Cài configuration management agent.
-- Cấu hình trust store hoặc proxy.
-- Lấy cấu hình bootstrap không nhạy cảm.
-- Gửi heartbeat về control plane.
+- Register the machine with an inventory.
+- Install a configuration management agent.
+- Configure a trust store or proxy.
+- Fetch non-sensitive bootstrap configuration.
+- Send a heartbeat to the control plane.
 
-Readiness có thể yêu cầu:
+Readiness may require:
 
-- Instance health check pass.
-- Cloud-init hoàn tất mà không có lỗi.
-- SSH/WinRM hoặc agent management channel sẵn sàng.
-- Package/service cần thiết đã được cài.
-- Health endpoint trả kết quả đúng.
-- Security baseline và monitoring agent đã hoạt động.
+- Instance health checks passing.
+- Cloud-init completing without errors.
+- SSH/WinRM or the agent management channel being available.
+- Required packages/services being installed.
+- Health endpoints returning the expected response.
+- Security baseline and monitoring agents operating.
 
-Readiness check cần chạy từ vị trí phù hợp. Một HTTP request thành công từ runner không chứng minh mọi client hoặc load balancer đều có đường truy cập.
+Readiness checks must run from an appropriate location. A successful HTTP request from the runner does not prove that every client or load balancer has a valid network path.
 
-## 17. Idempotency và convergence
+## 17. Idempotency and Convergence
 
-Configuration management nên mô tả trạng thái mong muốn thay vì chỉ thực thi một chuỗi lệnh một lần.
+Configuration management should describe desired state rather than merely executing a one-off sequence of commands.
 
-Ví dụ lệnh không idempotent:
+Example of a non-idempotent command:
 
 ```bash
 echo "server { listen 80; }" >> /etc/nginx/conf.d/site.conf
 ```
 
-Nếu chạy nhiều lần, cùng một dòng có thể được nối thêm nhiều lần.
+If run multiple times, the same line can be appended repeatedly.
 
-Ví dụ cách khai báo desired state bằng Ansible:
+Example of declaring desired state with Ansible:
 
 ```yaml
 - name: Ensure application configuration is present
@@ -457,237 +457,237 @@ Ví dụ cách khai báo desired state bằng Ansible:
     backup: true
 ```
 
-Task này mô tả file đích và metadata cần có. Khi nội dung đã đúng, lần chạy sau không cần thay đổi file.
+This task describes the target file and required metadata. When the content is already correct, subsequent runs do not need to modify the file.
 
-Convergence là quá trình đưa hệ thống thực tế về trạng thái mong muốn. Với fleet lớn, cần xác định tần suất chạy, cách phát hiện drift, cách rollout và cách xử lý máy offline.
+Convergence is the process of bringing the actual system into the desired state. For large fleets, you must define run frequency, drift detection, rollout strategy, and handling of offline machines.
 
-## 18. Quản lý secret khi cấu hình bên trong máy
+## 18. Managing Secrets During In-Machine Configuration
 
-Machine configuration thường cần credentials để truy cập package registry, secret manager, database hoặc hệ thống nội bộ. Không nhúng secret dài hạn vào:
+Machine configuration often requires credentials to access package registries, secret managers, databases, or internal systems. Do not embed long-lived secrets in:
 
-- User data hoặc cloud-init script.
-- Terraform source hoặc .tfvars được commit.
-- Ansible playbook/inventory plaintext.
-- Command line hoặc shell history.
-- Log bootstrap hoặc cloud-init output.
-- Image artifact dùng chung.
+- User data or cloud-init scripts.
+- Committed Terraform source or `.tfvars` files.
+- Plaintext Ansible playbooks or inventories.
+- Command lines or shell history.
+- Bootstrap logs or cloud-init output.
+- Shared image artifacts.
 
-Ưu tiên:
+Prefer:
 
-- Instance role/managed identity hoặc workload identity.
-- Secret manager cấp credential ngắn hạn.
-- SSH certificate hoặc ephemeral access.
-- Secret injection tại runtime với quyền tối thiểu.
-- Mã hóa state và hạn chế người có quyền đọc state/plan.
+- Instance roles/managed identities or workload identities.
+- Secret managers issuing short-lived credentials.
+- SSH certificates or ephemeral access.
+- Runtime secret injection with least privilege.
+- Encrypted state and restricted access to read state/plans.
 
-User data có thể được lưu trong metadata hoặc state tùy nền tảng/provider. Hãy coi user data là dữ liệu có thể bị truy cập bởi người có quyền phù hợp trên cloud hoặc Terraform state; không đặt password/token trực tiếp vào đó.
+User data may be stored in metadata or state depending on the platform/provider. Treat user data as readable by principals with appropriate permissions in the cloud or Terraform state; do not place passwords or tokens directly in it.
 
-## 19. Network access giữa runner và máy đích
+## 19. Network Access Between Runner and Target Machine
 
-Configuration management agentless như Ansible cần kết nối từ runner tới target. Các đường này khác với kết nối provider API.
+Agentless configuration management like Ansible requires connectivity from the runner to the target. These paths differ from provider API connectivity.
 
-Ví dụ:
+Examples:
 
-| Kết nối | Nguồn | Đích | Mục đích |
+| Connection | Source | Destination | Purpose |
 | --- | --- | --- | --- |
-| Provider API | Terraform runner | Cloud API | Tạo và đọc instance |
-| Backend | Terraform runner | State backend | Đọc/ghi state và lock |
-| SSH | Config runner/bastion | VM private IP | Cấu hình Linux |
-| WinRM | Config runner/bastion | Windows VM | Cấu hình Windows |
-| Agent control | VM | Configuration management service | Nhận policy/catalog hoặc báo cáo trạng thái |
+| Provider API | Terraform runner | Cloud API | Create and read instances |
+| Backend | Terraform runner | State backend | Read/write state and locking |
+| SSH | Config runner/bastion | VM private IP | Configure Linux |
+| WinRM | Config runner/bastion | Windows VM | Configure Windows |
+| Agent control | VM | Configuration management service | Receive policy/catalog or report status |
 
-Không mở SSH/WinRM từ toàn Internet chỉ để đơn giản hóa automation. Dùng private network, bastion, VPN, agent pull model hoặc service control plane phù hợp. Giới hạn source CIDR và quyền OS account.
+Do not open SSH/WinRM to the entire Internet just to simplify automation. Use private networks, bastions, VPNs, an agent pull model, or an appropriate service control plane. Restrict source CIDRs and OS account permissions.
 
-## 20. Thay đổi cấu hình có cần thay instance không?
+## 20. Does a Configuration Change Require Replacing the Instance?
 
-Không phải mọi thay đổi bên trong máy đều cần replace instance.
+Not every change inside a machine requires replacing the instance.
 
-| Thay đổi | Hướng xử lý thường gặp |
+| Change | Common Handling |
 | --- | --- |
-| Sửa file cấu hình Nginx | Configuration management hoặc deployment |
-| Cập nhật package nhỏ | Configuration management hoặc image rollout tùy policy |
-| Nâng OS major version | Thường build image mới và replace/rollout |
-| Thay instance type | Terraform update/replace tùy provider và thuộc tính |
-| Thay subnet | Có thể cần thay network interface/instance tùy cloud và resource |
-| Thay base image | Thường rollout instance mới từ image version mới |
-| Cập nhật secret runtime | Secret manager/rotation, không nhất thiết replace máy |
+| Modifying an Nginx config file | Configuration management or deployment |
+| Minor package update | Configuration management or image rollout depending on policy |
+| Major OS version upgrade | Usually build a new image and replace/roll out |
+| Changing instance type | Terraform update/replace depending on provider and attributes |
+| Changing subnet | May require replacing network interface/instance depending on cloud and resource |
+| Changing base image | Usually roll out new instances from the new image version |
+| Updating runtime secrets | Secret manager/rotation; does not necessarily replace the machine |
 
-Quyết định phụ thuộc khả năng update tại chỗ, yêu cầu bất biến, thời gian downtime và khả năng rollback. Với production, rollout theo nhóm nhỏ và health check trước khi thay toàn bộ fleet.
+The decision depends on in-place update capability, immutability requirements, downtime tolerance, and rollback capability. For production, roll out in small batches with health checks before replacing the entire fleet.
 
-## 21. Lifecycle của instance và configuration drift
+## 21. Instance Lifecycle and Configuration Drift
 
-Terraform có thể phát hiện một số thay đổi của thuộc tính resource thông qua provider refresh. Nhưng thay đổi bên trong OS như package bị nâng phiên bản thủ công, file cấu hình bị sửa hoặc service bị disable có thể không xuất hiện trong plan.
+Terraform can detect certain changes to resource attributes through provider refresh. However, changes inside the OS—such as manually upgraded packages, edited configuration files, or disabled services—may not appear in the plan.
 
-Configuration management có thể phát hiện drift theo cách riêng:
+Configuration management can detect drift in its own ways:
 
-- Chạy định kỳ và so sánh desired state với machine state.
-- Agent gửi inventory và compliance status.
-- Chạy audit script hoặc vulnerability scanner.
-- Đánh dấu node không compliant và đưa khỏi load balancer.
-- Reapply cấu hình hoặc replace node theo policy.
+- Running periodically and comparing desired state against machine state.
+- Agents reporting inventory and compliance status.
+- Running audit scripts or vulnerability scanners.
+- Marking non-compliant nodes and removing them from load balancers.
+- Reapplying configuration or replacing nodes according to policy.
 
-Không giả định Terraform refresh có thể thay thế agent/configuration inventory. Cần xác định hệ thống nào là source of truth cho từng loại trạng thái.
+Do not assume Terraform refresh can replace an agent or configuration inventory. Define which system is the source of truth for each type of state.
 
-## 22. Tránh hai công cụ cùng quản lý một thuộc tính
+## 22. Avoiding Multiple Tools Managing the Same Attribute
 
-Nếu Terraform, cloud-init và Ansible cùng sửa một file hoặc service, chúng có thể ghi đè lẫn nhau.
+If Terraform, cloud-init, and Ansible all edit the same file or service, they can overwrite each other.
 
-Ví dụ:
+Example:
 
-- cloud-init ghi /etc/ssh/sshd_config.
-- Ansible thay cùng file theo baseline.
-- Một script trong user data chạy lại và ghi đè giá trị Ansible.
+- cloud-init writes `/etc/ssh/sshd_config`.
+- Ansible replaces the same file according to the baseline.
+- A script in user data runs again and overwrites Ansible's values.
 
-Kết quả phụ thuộc thứ tự chạy và thời điểm reboot. Để tránh:
+The result depends on execution order and reboot timing. To avoid this:
 
-- Chỉ định một owner cho mỗi file/package/service.
-- Dùng cloud-init cho bootstrap tối thiểu.
-- Chuyển cấu hình lâu dài sang configuration management hoặc image.
-- Ghi rõ thứ tự và điều kiện giữa các stage.
-- Tránh user data thay đổi lặp lại cấu hình đã được công cụ khác quản lý.
+- Assign a single owner for each file, package, and service.
+- Use cloud-init for minimal bootstrapping.
+- Move long-term configuration to configuration management or the image.
+- Explicitly document the order and conditions between stages.
+- Prevent user data from repeatedly modifying configuration managed by another tool.
 
-## 23. Windows machine provisioning
+## 23. Windows Machine Provisioning
 
-Với Windows VM, Terraform vẫn quản lý hạ tầng như instance, NIC, disk, subnet và security group. Bên trong Windows có thể dùng:
+For Windows VMs, Terraform still manages infrastructure such as instances, NICs, disks, subnets, and security groups. Inside Windows, you can use:
 
-- EC2Launch hoặc cơ chế bootstrap của image/cloud.
+- EC2Launch or the image/cloud bootstrap mechanism.
 - PowerShell DSC.
-- Ansible qua WinRM.
-- Chef/Puppet agent.
-- Golden image được build bằng Packer.
+- Ansible over WinRM.
+- Chef/Puppet agents.
+- Golden images built with Packer.
 
-Quy trình cần tính tới WinRM certificate, firewall rule, domain join, service account và quyền local administrator. Không mở WinRM public để runner có thể kết nối trực tiếp.
+Workflows must account for WinRM certificates, firewall rules, domain joining, service accounts, and local administrator privileges. Do not expose WinRM publicly so a runner can connect directly.
 
-Ví dụ DSC có thể khai báo trạng thái package/service hoặc Windows feature theo cấu hình mong muốn. Hãy dùng credential/domain identity được quản lý an toàn và không ghi plaintext vào Terraform variables hoặc user data.
+For example, DSC can declare the desired state of packages, services, or Windows features. Use securely managed credentials or domain identities and do not write plaintext secrets into Terraform variables or user data.
 
-## 24. Cập nhật OS và package theo vòng đời
+## 24. Updating OS and Packages Across the Lifecycle
 
-OS patching là trách nhiệm vận hành liên tục. Có thể thực hiện bằng:
+OS patching is an ongoing operational responsibility. It can be performed via:
 
-- Image pipeline định kỳ tạo image đã cập nhật.
-- Configuration management chạy patch policy theo maintenance window.
-- Cloud-native patch management service.
-- Rolling replacement để đưa máy mới vào trước khi loại máy cũ.
+- Scheduled image pipelines building updated images.
+- Configuration management running patch policies during maintenance windows.
+- Cloud-native patch management services.
+- Rolling replacement to introduce new machines before retiring old ones.
 
-Terraform có thể thay image ID hoặc cập nhật cấu hình launch template/instance group để tạo rollout. Nó không tự đảm bảo package bên trong máy đang chạy luôn được cập nhật nếu package không được quản lý như resource.
+Terraform can swap the image ID or update a launch template/instance group configuration to trigger a rollout. It does not automatically ensure packages inside running machines stay updated if packages are not modeled as resources.
 
-Hãy phân biệt patching với provisioning: provisioning tạo nền tảng để workload chạy; patching duy trì OS và package theo chính sách trong suốt vòng đời.
+Distinguish patching from provisioning: provisioning creates the foundation for the workload to run; patching maintains the OS and packages according to policy throughout the lifecycle.
 
-## 25. Ví dụ pipeline end-to-end
+## 25. End-to-End Pipeline Example
 
-Một pipeline triển khai máy ứng dụng có thể chia thành:
+An application machine deployment pipeline can be divided into:
 
-| Stage | Hành động | Điều kiện hoàn tất |
+| Stage | Action | Completion Criteria |
 | --- | --- | --- |
-| Image build | Packer tạo image, scan và test | Image có version và được phê duyệt |
-| Infrastructure plan | Terraform init/validate/plan | Plan được review |
-| Infrastructure apply | Tạo network, instance, disk, IAM | Resource đã tồn tại và state được cập nhật |
-| Bootstrap | cloud-init hoặc user data | Bootstrap status hoàn tất |
-| Configuration | Ansible/DSC/agent | Desired state được áp dụng |
-| Verification | Smoke test, compliance và monitoring | Health checks pass |
-| Release | Đưa target vào load balancer/service | Traffic được chuyển theo rollout policy |
+| Image build | Packer builds, scans, and tests image | Image is versioned and approved |
+| Infrastructure plan | Terraform init/validate/plan | Plan is reviewed |
+| Infrastructure apply | Create network, instance, disk, IAM | Resources exist and state is updated |
+| Bootstrap | cloud-init or user data | Bootstrap status complete |
+| Configuration | Ansible/DSC/agent | Desired state applied |
+| Verification | Smoke tests, compliance, and monitoring | Health checks pass |
+| Release | Add target to load balancer/service | Traffic shifted per rollout policy |
 
-Nếu một stage thất bại, pipeline cần biết resource nào đã được tạo và cấu hình máy đã tới bước nào. Không chạy destroy tự động như một cách rollback mặc định nếu có dữ liệu hoặc resource dùng chung.
+If a stage fails, the pipeline needs to know which resources have been created and how far machine configuration progressed. Do not automatically run destroy as a default rollback if data or shared resources are involved.
 
-## 26. Rollback và phục hồi
+## 26. Rollback and Recovery
 
-Rollback hạ tầng và rollback cấu hình bên trong máy có thể là hai thao tác khác nhau.
+Infrastructure rollback and in-machine configuration rollback can be two separate operations.
 
-- Hạ tầng: chuyển traffic về target cũ, khôi phục route hoặc launch template version trước.
-- Image: triển khai lại image version trước nếu image mới có lỗi.
-- Configuration: reapply version cấu hình đã biết tốt hoặc dùng backup file.
-- Application: rollback artifact hoặc release version.
-- Secret: rotate hoặc khôi phục version secret theo chính sách.
+- Infrastructure: shift traffic back to old targets, restore routes, or revert to the previous launch template version.
+- Image: redeploy the previous image version if the new image has defects.
+- Configuration: reapply a known-good configuration version or use backup files.
+- Application: roll back the artifact or release version.
+- Secret: rotate or restore a secret version according to policy.
 
-Trước rollout, cần có:
+Before rollout, ensure you have:
 
-- Bản image/version trước đó còn khả dụng.
-- Cấu hình version control và artifact có thể truy xuất.
-- Snapshot/backup cho dữ liệu cần giữ.
-- Health check và tiêu chí dừng rollout.
-- Owner quyết định rollback.
-- Cách xác minh state và remote infrastructure sau rollback.
+- The previous image/version still available.
+- Version-controlled configuration and traceable artifacts.
+- Snapshots/backups for data that must be preserved.
+- Health checks and rollout halt criteria.
+- An owner authorized to decide on rollback.
+- A way to verify state and remote infrastructure after rollback.
 
-Terraform state không tự lưu bản sao đầy đủ của OS hoặc file cấu hình để rollback máy. Cần quản lý image, configuration artifact và data backup riêng.
+Terraform state does not store a complete copy of the OS or configuration files for machine rollback. Manage images, configuration artifacts, and data backups separately.
 
-## 27. Những lỗi thường gặp
+## 27. Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Terraform apply pass nhưng ứng dụng chưa chạy | Instance đã tạo nhưng bootstrap/configuration chưa xong | Thêm readiness check và stage cấu hình riêng. |
-| User data thay đổi nhưng package không cập nhật | Cloud-init chỉ chạy theo semantics của lần boot/instance | Dùng configuration management hoặc replace theo image policy. |
-| Provisioner timeout | Runner không route tới target hoặc SSH/WinRM bị chặn | Kiểm tra network path từ runner, bastion và firewall. |
-| Apply lỗi nhưng instance vẫn tồn tại | Resource đã tạo trước khi provisioner thất bại | Kiểm tra state/remote object, sửa cấu hình và chạy plan mới. |
-| Package drift không xuất hiện trong Terraform plan | Package không được mô hình hóa bởi provider resource | Dùng configuration management/inventory/compliance scanner. |
-| cloud-init và Ansible ghi đè cùng file | Không phân định ownership | Chỉ định một công cụ sở hữu file và tách bootstrap khỏi config lâu dài. |
-| Secret xuất hiện trong user data | Credential được nhúng trực tiếp vào bootstrap | Thu hồi/rotate secret, dùng workload identity hoặc secret manager. |
-| Máy mới không thể cài package | Package repository/DNS/proxy không truy cập được | Kiểm tra egress hoặc dùng image có package đã được chuẩn bị. |
-| Máy chạy khác nhau giữa các lần deploy | Image hoặc package version không được pin | Pin image, package source và configuration version. |
-| Destroy instance làm mất dữ liệu | Disk/data lifecycle không được tách | Dùng volume/data resource riêng, backup và review destroy plan. |
+| Terraform apply passes but application is not running | Instance created, but bootstrap/configuration not finished | Add readiness checks and a dedicated configuration stage. |
+| User data changed but packages did not update | Cloud-init runs only per boot/instance semantics | Use configuration management or replace per image policy. |
+| Provisioner timeout | Runner cannot route to target or SSH/WinRM is blocked | Check network path from runner, bastion, and firewall. |
+| Apply failed but instance still exists | Resource was created before provisioner failed | Inspect state/remote objects, fix configuration, and run a new plan. |
+| Package drift does not appear in Terraform plan | Packages are not modeled by provider resources | Use configuration management, inventory, or a compliance scanner. |
+| cloud-init and Ansible overwrite the same file | Ownership not clearly separated | Assign one tool to own the file and separate bootstrap from long-term config. |
+| Secret appears in user data | Credentials embedded directly in bootstrap | Revoke/rotate secret; use workload identity or a secret manager. |
+| New machine cannot install packages | Package repository/DNS/proxy unreachable | Check egress or use an image with pre-installed packages. |
+| Machines behave differently across deploys | Image or package versions not pinned | Pin image, package sources, and configuration versions. |
+| Destroying instance causes data loss | Disk/data lifecycle not separated | Use separate volume/data resources, backups, and review destroy plans. |
 
-## 28. Checklist chọn công cụ
+## 28. Tool Selection Checklist
 
-Trước khi quyết định dùng Terraform, cloud-init, image hay configuration management, hãy hỏi:
+Before deciding between Terraform, cloud-init, images, or configuration management, ask:
 
-- Đây là tài nguyên cloud hay trạng thái bên trong OS?
-- Trạng thái cần quản lý một lần hay phải hội tụ định kỳ?
-- Có cần kiểm kê package/file/service sau triển khai không?
-- Cấu hình có thể build trước thành image không?
-- Máy có thể bị replace thường xuyên không?
-- Runner có network access an toàn tới target không?
-- Credentials được cấp phát và thu hồi thế nào?
-- Công cụ có idempotent và có báo cáo trạng thái không?
-- Có owner rõ cho từng package/file/service không?
-- Khi rollout lỗi, có thể quay về image/configuration version trước không?
+- Is this a cloud resource or state inside the OS?
+- Does the state need to be managed once or converged periodically?
+- Is post-deployment inventory of packages/files/services required?
+- Can the configuration be pre-built into an image?
+- Will machines be replaced frequently?
+- Does the runner have secure network access to targets?
+- How are credentials issued and revoked?
+- Is the tool idempotent and does it report status?
+- Is there a clear owner for each package/file/service?
+- When a rollout fails, can you revert to the previous image/configuration version?
 
-## 29. Bài thực hành
+## 29. Hands-On Exercise
 
-Thiết kế một web server trên cloud bằng Terraform và một công cụ cấu hình bên trong máy. Không cần tạo tài nguyên production; có thể hoàn thành bằng sơ đồ, HCL và playbook mẫu.
+Design a cloud web server using Terraform and an in-machine configuration tool. No production resources need to be created; you can complete this using diagrams, HCL, and sample playbooks.
 
-Yêu cầu:
+Requirements:
 
-- Terraform tạo subnet, security group, instance và IAM role.
-- Image hoặc cloud-init chuẩn bị baseline OS.
-- Ansible cài Nginx, ghi file cấu hình và bảo đảm service running.
-- Readiness check xác nhận health endpoint.
-- Pipeline chỉ đưa instance vào load balancer sau khi cấu hình hoàn tất.
+- Terraform creates the subnet, security group, instance, and IAM role.
+- An image or cloud-init prepares the OS baseline.
+- Ansible installs Nginx, writes the configuration file, and ensures the service is running.
+- A readiness check verifies the health endpoint.
+- The pipeline adds the instance to the load balancer only after configuration completes.
 
-Thực hiện:
+Steps:
 
-1. Vẽ sơ đồ các resource Terraform quản lý và các bước chạy bên trong VM.
-2. Viết input variables cho image ID, instance type, subnet và environment.
-3. Viết HCL tạo instance và gắn user data bootstrap tối thiểu.
-4. Viết playbook Ansible mô tả package và service desired state.
-5. Xác định runner cần kết nối tới backend, provider API và target qua những endpoint nào.
-6. Chỉ ra dữ liệu nào không được ghi vào user data, state, output hoặc log.
-7. Thiết kế readiness check và điều kiện đưa máy vào load balancer.
-8. Mô tả cách cập nhật Nginx mà không cần thay toàn bộ network resource.
-9. Mô tả cách build image mới khi cần nâng major OS version.
-10. Thiết kế rollback cho image/configuration và giải thích phần nào Terraform state không thể khôi phục.
+1. Draw a diagram of the resources managed by Terraform and the steps running inside the VM.
+2. Write input variables for image ID, instance type, subnet, and environment.
+3. Write HCL to create the instance and attach minimal bootstrap user data.
+4. Write an Ansible playbook describing the desired state of packages and services.
+5. Identify which endpoints the runner must reach for the backend, provider API, and target.
+6. Specify which data must never be written into user data, state, outputs, or logs.
+7. Design the readiness check and the condition for adding the machine to the load balancer.
+8. Describe how to update Nginx without replacing all network resources.
+9. Describe how to build a new image when a major OS version upgrade is needed.
+10. Design a rollback for image/configuration and explain which parts Terraform state cannot restore.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Nếu Terraform tạo instance thành công nhưng Ansible thất bại, trạng thái hạ tầng và máy có thể ra sao?
-- Nếu package được cài thủ công qua SSH, Terraform có phát hiện drift không?
-- Khi nào nên chuyển cấu hình từ user data sang image pipeline?
-- Làm thế nào bảo đảm cloud-init không ghi đè file do Ansible quản lý?
-- Vì sao không nên dùng remote-exec cho mọi thao tác cài đặt?
+- If Terraform creates the instance successfully but Ansible fails, what might the state of the infrastructure and machine look like?
+- If a package is installed manually over SSH, will Terraform detect the drift?
+- When should configuration be moved from user data to an image pipeline?
+- How do you ensure cloud-init does not overwrite files managed by Ansible?
+- Why should `remote-exec` not be used for all installation tasks?
 
-## Tự kiểm tra
+## Self-Check
 
-- Infrastructure provisioning khác machine configuration management ở điểm nào?
-- Terraform quản lý những resource nào khi tạo một máy ảo?
-- Cloud-init và user data phù hợp với loại công việc nào?
-- Vì sao user data không phải cơ chế configuration management liên tục?
-- Packer hỗ trợ mô hình immutable image ra sao?
-- Ansible idempotency giúp ích gì khi cấu hình máy?
-- Vì sao Terraform state không phải package inventory?
-- Provisioner có những rủi ro nào đối với apply và state?
-- Runner cần network access gì để cấu hình máy qua SSH/WinRM?
-- Làm thế nào tách ownership để Terraform, cloud-init và Ansible không ghi đè lẫn nhau?
-- Rollback image, configuration và infrastructure khác nhau như thế nào?
+- How does infrastructure provisioning differ from machine configuration management?
+- Which resources does Terraform manage when creating a virtual machine?
+- What types of tasks are cloud-init and user data suited for?
+- Why is user data not a continuous configuration management mechanism?
+- How does Packer support the immutable image model?
+- How does Ansible idempotency help when configuring machines?
+- Why is Terraform state not a package inventory?
+- What risks do provisioners pose to apply and state?
+- What network access does a runner need to configure machines via SSH/WinRM?
+- How do you separate ownership so Terraform, cloud-init, and Ansible do not overwrite each other?
+- How do image rollback, configuration rollback, and infrastructure rollback differ?
 
-## Tài liệu tham khảo
+## References
 
 - Terraform provisioners: https://developer.hashicorp.com/terraform/language/resources/provisioners/syntax
 - Terraform remote-exec: https://developer.hashicorp.com/terraform/language/resources/provisioners/remote-exec

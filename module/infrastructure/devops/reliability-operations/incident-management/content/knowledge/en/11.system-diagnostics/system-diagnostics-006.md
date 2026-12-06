@@ -1,368 +1,368 @@
-# Phân biệt triệu chứng, điều kiện kích hoạt và yếu tố góp phần
+# Distinguish Symptoms, Triggers, and Contributing Factors
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Mô tả sự cố từ **tác động đối với hành trình người dùng** và phân loại thông tin thành triệu chứng, cơ chế gây lỗi, điều kiện hoặc sự kiện kích hoạt, yếu tố góp phần và hậu quả lan truyền.
-- Xác định vai trò của một sự kiện trong **chuỗi nhân quả có bằng chứng**; không mặc định sự kiện xảy ra gần thời điểm phát hiện nhất là nguyên nhân gốc.
-- Sử dụng metrics, logs, distributed traces, lịch sử thay đổi và trạng thái nghiệp vụ để kiểm tra những giả thuyết cạnh tranh.
-- Phân biệt **nguyên nhân khởi phát**, **điều kiện tiềm ẩn**, **yếu tố khuếch đại tác động**, **lỗ hổng phát hiện** và **lỗ hổng phục hồi**, đồng thời thừa nhận khi dữ liệu chưa đủ kết luận.
-- Áp dụng kết quả vào phân cấp mức độ ảnh hưởng, phối hợp Incident Command, giảm thiểu, xác nhận khôi phục, truyền thông và viết postmortem không đổ lỗi để cải tiến runbook và diễn tập.
+- Describe an incident from **user-journey impact** and classify information into symptoms, failure mechanisms, triggering events or conditions, contributing factors, and cascading consequences.
+- Identify an event's role within an **evidenced causal chain**; avoid assuming the event closest to detection time is the root cause.
+- Use metrics, logs, distributed traces, change history, and business state to test competing hypotheses.
+- Distinguish **initial trigger**, **latent conditions**, **impact amplifiers**, **detection gaps**, and **recovery gaps**, while acknowledging when data is inconclusive.
+- Apply findings to impact severity classification, Incident Command coordination, mitigation, recovery verification, communications, and blameless postmortems to improve runbooks and drills.
 
-## 1. Vì sao cần phân biệt các lớp thông tin khi chẩn đoán?
+## 1. Why Distinguish Information Layers During Diagnostics?
 
-Một nhóm on-call nhận cảnh báo “queue depth tăng”, thấy bản phát hành gần nhất lúc 09:00 và nhanh chóng kết luận “deployment làm hàng đợi đầy”. Cả ba chi tiết đều có thể đúng, nhưng chúng mang ý nghĩa rất khác nhau: **hàng đợi đầy là điều quan sát được**, **bản phát hành là một sự kiện trên timeline**, và **mối liên hệ nhân quả giữa chúng vẫn cần chứng minh**.
+An on-call team receives a "queue depth rising" alert, sees a deployment at 09:00, and quickly concludes "the deployment filled the queue." All three details may be accurate, yet they mean very different things: **a full queue is an observation**, **a deployment is a timeline event**, and **the causal link between them still needs proof**.
 
-Trong quản lý sự cố dịch vụ (DEVOPS_INCIDENT_MANAGEMENT), kết luận sai có thể dẫn đến việc rollback không cần thiết, điều chỉnh timeout khiến tải tăng, hoặc đóng incident khi biểu đồ kỹ thuật đã xanh nhưng người dùng vẫn chưa nhận được kết quả nghiệp vụ. Ngược lại, một mô hình nhân quả có căn cứ giúp đội ứng cứu chọn đúng cách giảm thiểu, truyền thông đúng mức độ chắc chắn và học từ sự cố mà không đổ lỗi cho cá nhân.
+In service incident management (DEVOPS_INCIDENT_MANAGEMENT), wrong conclusions lead to unnecessary rollbacks, timeout hikes that add load, or closing an incident when technical charts turn green while users still lack business outcomes. Conversely, an evidence-based causal model helps responders pick the right mitigation, communicate accurate confidence, and learn without blaming individuals.
 
-Cách hỏi phù hợp thường theo thứ tự:
+An effective sequence of questions typically runs:
 
-1. **Người dùng không hoàn thành việc gì?** Bước nào của hành trình bị lỗi, chậm hay cho kết quả không đúng?
-2. **Hệ thống biểu hiện gì?** Những chỉ số, log hoặc span nào bắt đầu khác trạng thái bình thường?
-3. **Cơ chế nào nối biểu hiện với tác động?** Ví dụ worker không xử lý message → queue age tăng → xác nhận đơn trễ.
-4. **Điều gì khiến cơ chế đó bắt đầu phát tác tại thời điểm này?** Có thêm tải, deploy, thay đổi cấu hình, giới hạn tài nguyên hoặc phụ thuộc hỏng?
-5. **Điều gì khiến tác động nặng hơn hoặc kéo dài?** Retry, giới hạn concurrency, thiếu backpressure, cảnh báo muộn, runbook không đầy đủ?
-6. **Có bằng chứng nào làm yếu cách giải thích hiện tại?** Một nhóm đối chứng, baseline hoặc trace cho kết quả ngược giả thuyết?
+1. **What can users not complete?** Which journey step is failing, slow, or producing wrong results?
+2. **What is the system exhibiting?** Which metrics, logs, or spans started deviating from normal state?
+3. **Which mechanism links symptoms to impact?** For example, workers stop processing messages → queue age climbs → order confirmations lag.
+4. **Why did that mechanism manifest now?** Was there added load, a deploy, config change, resource limit, or broken dependency?
+5. **What worsened or prolonged the impact?** Retries, concurrency limits, lack of backpressure, late alerts, incomplete runbooks?
+6. **What evidence weakens the current explanation?** Does a control cohort, baseline, or trace contradict the hypothesis?
 
-Chẩn đoán không nên trì hoãn giảm thiểu khi người dùng đang chịu tác động nghiêm trọng. Incident Commander có thể điều phối giảm thiểu an toàn song song với việc thu thập bằng chứng.
+Diagnostics must not delay mitigation when users face serious harm. The Incident Commander can coordinate safe mitigation in parallel with evidence collection.
 
-## 2. Bộ thuật ngữ vận hành
+## 2. Operational Vocabulary
 
-### 2.1. Triệu chứng: điều đã xảy ra hoặc được quan sát
+### 2.1. Symptom: What Happened or Was Observed
 
-**Triệu chứng (symptom)** là biểu hiện có thể quan sát của sự cố, ví dụ checkout timeout, tỷ lệ giao dịch hoàn thành giảm, consumer lag tăng, pod restart hoặc pool connection bão hòa. Nên ưu tiên **triệu chứng ở ranh giới người dùng** để xác định tác động; triệu chứng kỹ thuật giúp tìm vị trí bất thường.
+A **symptom** is an observable manifestation of an incident—such as checkout timeouts, falling transaction completion rate, growing consumer lag, pod restarts, or saturated connection pools. Prioritize **user-boundary symptoms** to assess impact; technical symptoms help locate the anomaly.
 
-Một triệu chứng ở tầng dưới cũng có thể là **mắt xích gây triệu chứng ở tầng trên**. Chẳng hạn, queue lag là triệu chứng của throughput consumer không đủ, đồng thời là nguyên nhân trực tiếp làm tăng độ trễ xác nhận đơn. Vì vậy, nhãn “triệu chứng” hay “nguyên nhân” phải kèm câu hỏi *đang giải thích hiện tượng nào*.
+A lower-layer symptom can also be the **link causing an upper-layer symptom**. For instance, queue lag is a symptom of insufficient consumer throughput, and simultaneously the direct cause of delayed order confirmations. Thus, labeling something "symptom" vs. "cause" depends on *which phenomenon is being explained*.
 
-### 2.2. Điều kiện hoặc sự kiện kích hoạt: vì sao sự cố bắt đầu lúc này?
+### 2.2. Triggering Event or Condition: Why Did the Incident Start Now?
 
-**Sự kiện kích hoạt (triggering event)** là biến cố làm một cơ chế lỗi biểu lộ trong bối cảnh cụ thể: chiến dịch khiến traffic tăng, chứng chỉ hết hạn, rollout đổi cấu hình pool, node lỗi hoặc một lần chuyển vùng. **Điều kiện kích hoạt (trigger condition)** là trạng thái/ngưỡng khiến nhánh lỗi được kích hoạt, chẳng hạn tốc độ sinh message vượt năng lực xử lý liên tục, hoặc kết nối đồng thời vượt giới hạn pool.
+A **triggering event** is the occurrence that causes a failure mechanism to surface in a given context: a promotional traffic surge, certificate expiry, rollout changing pool settings, node failure, or regional failover. A **trigger condition** is the state or threshold activating the failure path, such as message arrival rate exceeding sustainable throughput or concurrent connections exceeding pool limits.
 
-Sự kiện và điều kiện này liên quan nhưng không đồng nhất: “bắt đầu chiến dịch” là sự kiện; “enqueue rate vượt throughput bền vững” là điều kiện. Một sự kiện chỉ có thể được coi là trigger có căn cứ khi **thứ tự thời gian**, **cơ chế kỹ thuật** và **bằng chứng đo được** tương thích. Cùng thời điểm không đủ chứng minh quan hệ nhân quả.
+Events and conditions relate but are distinct: "campaign launch" is an event; "enqueue rate exceeds sustainable throughput" is a condition. An event can be credibly treated as a trigger only when **chronological order**, **technical mechanism**, and **measurable evidence** align. Coincidence in time does not prove causation.
 
-### 2.3. Yếu tố góp phần: vì sao hệ thống dễ lỗi hoặc tác động lớn?
+### 2.3. Contributing Factor: Why Was the System Fragile or Impact Large?
 
-**Yếu tố góp phần (contributing factor)** là trạng thái, quyết định thiết kế, phụ thuộc hoặc điều kiện vận hành làm tăng khả năng xảy ra, mức độ nghiêm trọng hoặc thời gian duy trì sự cố. Ví dụ:
+A **contributing factor** is a state, design choice, dependency, or operational condition that raises the likelihood, severity, or duration of an incident. Examples:
 
-- Số worker cố định không theo kịp peak load dự kiến.
-- Retry không có backoff/jitter hoặc retry budget, gây khuếch đại yêu cầu.
-- Dùng chung một connection pool cho nhiều luồng quan trọng.
-- Cảnh báo chỉ theo HTTP 5xx, thiếu SLI hoàn thành nghiệp vụ và tuổi message.
-- Runbook chưa có bước đối soát giao dịch pending sau khi queue hoạt động lại.
+- Fixed worker count unable to keep up with expected peak load.
+- Retries without backoff/jitter or retry budgets, amplifying requests.
+- Sharing one connection pool across multiple critical paths.
+- Alerting only on HTTP 5xx without business completion SLIs or message age.
+- Runbooks lacking steps to reconcile pending transactions once queues recover.
 
-Yếu tố góp phần có thể tồn tại nhiều tháng trước sự cố nhưng **chỉ lộ ra khi điều kiện kích hoạt xuất hiện**. Không phải yếu tố nào cũng “gây” lỗi theo cùng một cách: giới hạn worker ảnh hưởng đến năng lực xử lý; cảnh báo muộn ảnh hưởng đến **thời gian phát hiện** chứ không trực tiếp làm giảm throughput.
+Contributing factors can sit latent for months before an incident and **only surface when a trigger condition appears**. Not every factor "causes" errors the same way: worker limits constrain throughput; late alerting affects **time to detect** rather than directly reducing throughput.
 
-### 2.4. Cơ chế, hậu quả và lỗ hổng phòng vệ
+### 2.4. Mechanisms, Consequences, and Defense Gaps
 
-| Loại thông tin | Câu hỏi giúp phân loại | Ví dụ minh họa |
+| Information Type | Classifying Question | Illustrative Example |
 | --- | --- | --- |
-| **Tác động người dùng** | Người dùng không thể hoàn tất điều gì? | Đơn hàng đã tiếp nhận nhưng không được xác nhận đúng hạn |
-| **Triệu chứng kỹ thuật** | Telemetry cho thấy điều gì? | Queue age và backlog tăng; tỷ lệ xử lý thành công giảm |
-| **Cơ chế lỗi** | Tại sao triệu chứng dẫn tới tác động? | Consumer xử lý chậm hơn producer trong thời gian dài |
-| **Sự kiện kích hoạt** | Điều gì vừa thay đổi, làm cơ chế biểu lộ? | Chiến dịch khuyến mại đưa lưu lượng vào tăng đột biến |
-| **Điều kiện kích hoạt** | Ngưỡng hay điều kiện nào bị vượt qua? | Enqueue rate lớn hơn throughput thành công bền vững |
-| **Yếu tố góp phần** | Điều gì khiến hệ thống dễ vượt ngưỡng hoặc tác động nặng? | Worker cố định, retry quá tích cực, downstream capacity thấp |
-| **Lỗ hổng phát hiện** | Vì sao đội biết sự cố muộn? | Không có cảnh báo message age hoặc completion SLI |
-| **Lỗ hổng giảm thiểu/phục hồi** | Vì sao khó giảm tác động hoặc khôi phục? | Thiếu admission control và quy trình xử lý backlog an toàn |
+| **User impact** | What can users not complete? | Orders accepted but not confirmed on time |
+| **Technical symptom** | What does telemetry show? | Queue age and backlog rising; successful processing rate down |
+| **Failure mechanism** | Why do symptoms produce impact? | Consumers process slower than producers over an extended period |
+| **Triggering event** | What just changed to expose the mechanism? | Promotional campaign drives sharp traffic surge |
+| **Trigger condition** | Which threshold or state was crossed? | Enqueue rate exceeds sustainable successful throughput |
+| **Contributing factor** | Why was the system easy to overload or impact severe? | Fixed workers, aggressive retries, low downstream capacity |
+| **Detection gap** | Why did the team learn late? | Missing alerts on message age or completion SLI |
+| **Mitigation/recovery gap** | Why was reducing impact or recovering hard? | Lack of admission control and safe backlog-draining procedures |
 
-Các nhóm có thể giao nhau trong thực tế. Đừng cố gán mọi dữ kiện vào đúng một ô để tạo ấn tượng có một nguyên nhân duy nhất. Hãy ghi vai trò của dữ kiện trong **chuỗi giải thích cụ thể**.
+Categories can overlap in practice. Do not force every fact into a single bucket just to look like there is one neat root cause. Record each fact's role in the **specific explanatory chain**.
 
-## 3. Hình dung chuỗi nhân quả và những nhánh tác động khác nhau
+## 3. Visualizing the Causal Chain and Different Impact Branches
 
-Sơ đồ sau mô tả một sự cố đơn hàng giả định. Đây là **giả thuyết cơ chế** cần kiểm chứng bằng telemetry, không phải kết luận tự có từ kiến trúc.
+The diagram below depicts a hypothetical order incident. It is a **mechanism hypothesis** to verify with telemetry, not a self-evident conclusion from architecture.
 
 ```mermaid
 flowchart TD
-    T[Chiến dịch tăng lưu lượng] --> C{Enqueue rate vượt khả năng xử lý}
-    P[Concurrency worker cố định] --> C
-    C --> Q[Backlog và message age tăng]
-    R[Retry thiếu backoff] --> Q
-    Q --> S[Đơn hàng xác nhận trễ]
-    A[Thiếu alert theo tuổi message] --> D[Phát hiện muộn]
-    S --> I[Tác động đến người dùng]
-    D --> L[Thời gian tác động kéo dài]
+    T[Campaign traffic surge] --> C{Enqueue rate exceeds processing capacity}
+    P[Fixed worker concurrency] --> C
+    C --> Q[Backlog and message age rise]
+    R[Retries without backoff] --> Q
+    Q --> S[Order confirmations delayed]
+    A[Missing message-age alert] --> D[Late detection]
+    S --> I[User impact]
+    D --> L[Prolonged impact duration]
     I --> L
-    M[Runbook chưa có đối soát backlog] --> E[Phục hồi nghiệp vụ kéo dài]
+    M[Runbook lacks backlog reconciliation] --> E[Prolonged business recovery]
     Q --> E
 ```
 
-Điều cần rút ra từ sơ đồ:
+Key takeaways from the diagram:
 
-- **Trigger** giải thích *vì sao hôm nay lỗi xuất hiện*: traffic tăng qua ngưỡng xử lý.
-- **Điều kiện có sẵn** giải thích *vì sao hệ thống không hấp thụ được*: concurrency thấp so với peak demand, không có khả năng điều tiết hoặc mở rộng phù hợp.
-- **Yếu tố khuếch đại** giải thích *vì sao độ trễ tăng nhiều hơn dự tính*: retry tạo thêm attempts, tăng tải downstream.
-- **Yếu tố phát hiện** giải thích *vì sao incident được nhận biết muộn*: alert không theo business SLI hoặc queue age.
-- **Yếu tố phục hồi** giải thích *vì sao xử lý xong lỗi kỹ thuật vẫn chưa thể đóng incident*: backlog, đơn pending và đối soát.
+- **Trigger** explains *why the failure surfaced today*: traffic crossed processing capacity.
+- **Pre-existing condition** explains *why the system couldn't absorb it*: low concurrency relative to peak demand, lacking throttling or appropriate scaling.
+- **Amplifying factor** explains *why latency grew worse than expected*: retries added attempts and downstream load.
+- **Detection factor** explains *why the incident was noticed late*: alerts missed business SLIs or queue age.
+- **Recovery factor** explains *why fixing the technical fault didn't close the incident*: backlog, pending orders, and reconciliation remained.
 
-Trong một incident, trigger không nhất thiết là **nguyên nhân gốc duy nhất**. Phần học được thường là sự tương tác của nhiều điều kiện và sự thiếu hụt của các cơ chế bảo vệ.
+In an incident, the trigger is not necessarily the **single root cause**. The lasting lesson is usually the interaction among multiple conditions and missing safeguards.
 
-### 3.1. Sự kiện gần T0 chưa chắc là trigger
+### 3.1. An Event Near T0 Is Not Necessarily the Trigger
 
-Giả sử 10:00 có deploy frontend, 10:05 chiến dịch khuyến mại bắt đầu, 10:07 queue lag tăng. Không thể chỉ từ timeline khẳng định deploy hoặc chiến dịch là trigger. Phải hỏi:
+Suppose a frontend deploy happens at 10:00, a promotional campaign starts at 10:05, and queue lag rises at 10:07. Timeline order alone cannot prove whether the deploy or campaign was the trigger. Ask:
 
-1. Enqueue rate có tăng bắt đầu từ 10:05 không?
-2. Những request lỗi có đi qua thay đổi frontend hay không?
-3. Worker throughput, saturation và retry attempts thay đổi ra sao?
-4. Region hoặc cohort không chịu deploy nhưng cùng chịu traffic có xảy ra tình trạng tương tự không?
-5. Sự cố có thể đã âm ỉ từ trước nhưng alert phát muộn không?
+1. Did enqueue rate start climbing at 10:05?
+2. Did failing requests pass through the frontend change?
+3. How did worker throughput, saturation, and retry attempts behave?
+4. Did regions or cohorts without the deploy yet receiving campaign traffic suffer the same issue?
+5. Could the incident have been simmering earlier while alerts fired late?
 
-Một deploy không tác động tới luồng lỗi có thể hoàn toàn không liên quan. Ngược lại, một giới hạn concurrency đã tồn tại từ nhiều tháng trước có thể góp phần quyết định dù không có thay đổi cấu hình hôm đó.
+A deploy that does not touch the failing path may be completely unrelated. Conversely, a concurrency limit present for months may be decisive even though nothing changed in config that day.
 
-### 3.2. “Nguyên nhân gần” và “điều kiện sâu” đều quan trọng
+### 3.2. Both "Proximate Causes" and "Deeper Conditions" Matter
 
-Một timeout có thể có nhiều tầng:
+A timeout can span multiple layers:
 
 ```text
-Người dùng không nhận xác nhận đơn (tác động)
-  ← Đơn quá thời hạn chờ trong trạng thái pending (triệu chứng nghiệp vụ)
-  ← Message age tăng (triệu chứng kỹ thuật / mắt xích trung gian)
-  ← Queue nhận nhiều message hơn số xử lý thành công (cơ chế)
-  ← Traffic khuyến mại tăng đột biến (trigger ở thời điểm này)
-  + Worker concurrency cố định (điều kiện góp phần)
-  + Retry không giới hạn phù hợp (yếu tố khuếch đại)
-  + Thiếu alert theo message age (yếu tố kéo dài phát hiện)
+Users receive no order confirmation (impact)
+  ← Orders time out in pending state (business symptom)
+  ← Message age rises (technical symptom / intermediate link)
+  ← Queue receives more messages than successfully processed (mechanism)
+  ← Promotional traffic surge (trigger at this point in time)
+  + Fixed worker concurrency (contributing condition)
+  + Unbounded retries (amplifying factor)
+  + Missing message-age alert (detection-delay factor)
 ```
 
-Câu hỏi “tại sao?” cần tiếp tục đến mức **hành động phòng ngừa có ý nghĩa**: capacity planning, backpressure, điều chỉnh retry, telemetry, runbook. Đừng dừng ở “người vận hành không tăng worker” mà bỏ qua vì sao không có cảnh báo năng lực, thử nghiệm tải hoặc cơ chế mở rộng.
+Keep asking "why?" until you reach **meaningful preventive actions**: capacity planning, backpressure, retry tuning, telemetry, runbooks. Never stop at "operator failed to scale workers" while ignoring why capacity alerts, load tests, or autoscaling were absent.
 
-## 4. Từ dữ liệu thô đến phát biểu có thể kiểm chứng
+## 4. From Raw Data to Verifiable Statements
 
-### 4.1. Tách quan sát khỏi diễn giải
+### 4.1. Separate Observations from Interpretations
 
-| Phát biểu | Loại | Cách diễn đạt tốt hơn |
+| Statement | Type | Better Phrasing |
 | --- | --- | --- |
-| “Khách hàng phản ánh chưa thấy đơn được xác nhận.” | Quan sát ban đầu | Ghi nguồn, thời điểm, số phản ánh, bước hành trình |
-| “Queue depth = 3.200 lúc 10:16.” | Quan sát metric | Ghi broker/topic, đơn vị, timestamp, sampling/lag |
-| “Do marketing tăng traffic.” | Giả thuyết về trigger | Dự đoán inbound/enqueue tăng trước queue age và có liên hệ với chiến dịch |
-| “Worker cố định làm quá tải.” | Giả thuyết yếu tố góp phần | Dự đoán số consumer/concurrency không đổi, throughput bền vững thấp hơn arrival rate |
-| “Retry gây backlog.” | Giả thuyết khuếch đại | Dự đoán attempts/logical operation tăng, retry/requeue gây thêm tải và độ trễ |
-| “Rollback xong là do deploy.” | Kết luận vượt bằng chứng | Ghi hiệu quả trước/sau, kiểm tra biến đồng thời và xác nhận cơ chế |
+| "Customers report not seeing order confirmations." | Initial observation | Include source, time, report count, journey step |
+| "Queue depth = 3,200 at 10:16." | Metric observation | Include broker/topic, unit, timestamp, sampling/lag |
+| "Marketing caused it by driving traffic." | Trigger hypothesis | Predict inbound/enqueue rose before queue age and correlates with campaign |
+| "Fixed workers caused overload." | Contributing-factor hypothesis | Predict consumer count/concurrency unchanged, sustainable throughput below arrival rate |
+| "Retries caused the backlog." | Amplification hypothesis | Predict attempts/logical operation rose, retries/requeues added load and latency |
+| "Rollback fixed it, so it was the deploy." | Overstated conclusion | Record before/after effect, check concurrent variables, verify mechanism |
 
-Một giả thuyết tốt phải nêu **dự đoán**, **bằng chứng làm yếu** và **cách kiểm tra an toàn**. Tránh viết lại cùng một nhận định bằng từ ngữ mạnh hơn mà không bổ sung bằng chứng.
+A good hypothesis states **predictions**, **weakening evidence**, and **safe verification**. Avoid merely restating the same claim in stronger words without adding evidence.
 
-### 4.2. Bảng điều tra theo mắt xích
+### 4.2. Link-by-Link Investigation Table
 
-| Mắt xích cần xác minh | Bằng chứng ủng hộ | Dấu hiệu làm yếu hoặc đòi hỏi cách giải thích khác |
+| Link to Verify | Supporting Evidence | Signals Weakening or Requiring Another Explanation |
 | --- | --- | --- |
-| Lưu lượng tăng tạo trigger | Inbound requests và enqueue/new-order rate tăng đồng thời theo campaign | Inbound không đổi; backlog tăng trước campaign |
-| Năng lực worker không theo kịp | Active consumer và successful processing throughput thấp hơn enqueue kéo dài | Consumer throughput vẫn vượt enqueue nhưng queue age tăng do lỗi đo |
-| Retry khuếch đại tải | Attempts trên logical operation, requeue và downstream calls tăng | Attempts ổn định; thay đổi chủ yếu do số order mới |
-| Alert thiếu coverage | Completion SLI giảm trước khi alert, dashboard không theo queue age | Alert phát kịp nhưng phản hồi chậm vì nguyên nhân khác |
-| Đơn chưa khôi phục do backlog | Tỷ lệ hoàn tất end-to-end thấp, pending quá hạn còn nhiều | Tất cả trạng thái cuối đã hợp lệ nhưng dashboard bị trễ |
+| Traffic surge acted as trigger | Inbound requests and new-order enqueue rate rise simultaneously with campaign | Inbound flat; backlog grew prior to campaign |
+| Worker capacity couldn't keep up | Active consumers and successful processing throughput stay persistently below enqueue | Consumer throughput exceeds enqueue; queue age rose due to measurement bug |
+| Retries amplified load | Attempts per logical operation, requeues, and downstream calls climb | Attempts stable; growth is mostly new orders |
+| Alert coverage gap | Completion SLI dropped before alert; dashboards lack queue age | Alert fired promptly, response delayed for other reasons |
+| Recovery blocked by backlog | End-to-end completion rate low, many overdue pending orders | All final states valid, dashboard merely lagged |
 
-Không thấy dữ liệu cũng chưa phải phản chứng nếu tracing mất propagation, log sampling khác nhau, metric bị trễ hoặc một số request thất bại trước khi được ghi nhận.
+Absent data is not counter-evidence if tracing lost propagation, log sampling differed, metrics lagged, or requests failed before instrumentation recorded them.
 
-### 4.3. Mẫu sổ bằng chứng ngắn trong incident
+### 4.3. Short Evidence Ledger Entry Template
 
 ```yaml
-# Ví dụ dùng trong sổ incident, không phải cấu hình production
+# Example for incident notebook, not production configuration
 id: H-03
-question: "Retry có khuếch đại backlog đơn hàng không?"
-claim_type: "Yếu tố góp phần / khuếch đại"
-mechanism: "Retry nhiều lần cho cùng order làm tăng downstream attempts"
+question: "Are retries amplifying the order backlog?"
+claim_type: "Contributing / amplifying factor"
+mechanism: "Multiple retries per order increase downstream attempts"
 expected:
-  - "Attempts mỗi logical order tăng sau T0"
-  - "Requeue rate và queue age tăng trên cùng cohort"
+  - "Attempts per logical order rise after T0"
+  - "Requeue rate and queue age rise in the same cohort"
 would_weaken:
-  - "Attempts/logical order không đổi với telemetry đầy đủ"
-  - "Retry policy không áp dụng trên luồng bị ảnh hưởng"
-safe_check: "Đối chiếu metrics/traces đã có theo cùng route và version"
-confidence: "Đang kiểm tra"
+  - "Attempts/logical order unchanged with complete telemetry"
+  - "Retry policy does not apply to the affected path"
+safe_check: "Cross-check existing metrics/traces for the same route and version"
+confidence: "Testing"
 owner: "Investigator"
-evidence: "Dashboard, trace IDs, config diff trong timeline"
+evidence: "Dashboards, trace IDs, config diff in timeline"
 ```
 
-Một bảng này nên được cập nhật qua mỗi lần kiểm định. Nếu giả thuyết bị làm yếu, ghi lại vì sao để tránh người khác lặp vô ích. Đừng đặt mức “đã xác minh” khi chỉ có trùng thời điểm.
+Update this table after every check. If a hypothesis weakens, record why so others do not waste effort repeating it. Never mark "verified" solely from temporal coincidence.
 
-## 5. Quy trình chẩn đoán trong một incident đang diễn ra
+## 5. Diagnostic Workflow in an Active Incident
 
-### Bước 1. Xác định tác động và thời điểm bắt đầu
+### Step 1. Establish Impact and Onset Time
 
-Mô tả hành trình người dùng (ví dụ tạo đơn → xác nhận → nhận kết quả), định nghĩa **thành công nghiệp vụ**, đo tỷ lệ hoàn tất, lỗi, p95 thời gian hoàn thành, số giao dịch quá hạn, khu vực và phiên bản liên quan. Phân biệt:
+Describe the user journey (e.g., create order → confirm → receive result), define **business success**, and measure completion rate, errors, p95 completion time, overdue transactions, regions, and versions involved. Distinguish:
 
-- **T0:** mốc triệu chứng nghiệp vụ bắt đầu lệch trạng thái bình thường, có thể là khoảng ước tính.
-- **T_detect:** mốc alert hoặc người trực biết đến sự cố.
-- **T_change:** mốc thay đổi hệ thống/sự kiện môi trường, không mặc định là trigger.
-- **T_mitigate và T_recover:** mốc biện pháp có hiệu lực và mốc hoàn tất tiêu chí khôi phục.
+- **T0:** when business symptoms began deviating from normal, possibly as an estimated range.
+- **T_detect:** when alerts fired or on-call noticed the incident.
+- **T_change:** when system changes/environmental events occurred, not assumed to be triggers.
+- **T_mitigate and T_recover:** when mitigation took effect and recovery criteria were met.
 
-Mỗi mốc cần nguồn và timezone nhất quán. Event time và ingest time có thể khác; alert theo cửa sổ 5 phút cũng có thể đến sau T0. Đây là lý do không dùng giờ alert để suy giờ khởi phát một cách máy móc.
+Each milestone needs a source and consistent timezone. Event time and ingest time can differ; a 5-minute rolling alert also fires after T0. That is why alert time must not be mechanically treated as onset time.
 
-### Bước 2. Tìm cơ chế gần nhất với triệu chứng người dùng
+### Step 2. Find the Mechanism Closest to User Symptoms
 
-Từ user journey đi ngược tới thành phần phụ thuộc: request vào API → DB/broker → consumer → downstream. Kiểm tra span, consumer throughput, queue age, error, saturation và các trạng thái trung gian. Hỏi: **đơn hàng pending vì chưa được xử lý, xử lý thất bại, hay đã xử lý nhưng cập nhật trạng thái/thông báo bị lỗi?**
+Work backward from the user journey to dependencies: API ingress → DB/broker → consumer → downstream. Inspect spans, consumer throughput, queue age, errors, saturation, and intermediate states. Ask: **are orders pending because they haven't been processed, failed processing, or processed yet status update/notification failed?**
 
-Một queue depth cao không tự nó giải thích việc gửi xác nhận chậm nếu queue đó không nằm trên đường xử lý của hành trình bị ảnh hưởng.
+High queue depth alone does not explain slow confirmations if that queue does not lie on the affected journey's path.
 
-### Bước 3. Xác định điều kiện nào đã bị vượt ngưỡng
+### Step 3. Identify Which Condition Crossed a Threshold
 
-Nếu producer tạo 520 message/phút nhưng consumer chỉ xử lý thành công 210 message/phút, backlog có thể tăng khoảng 310 message/phút, **nếu** đây là cùng đơn vị logic và không có luồng khác như requeue/DLQ làm méo đếm. Kiểm tra cả consumer count, processing duration, downstream dependency, retry và capacity.
+If producers emit 520 messages/min while consumers successfully process 210 messages/min, backlog can grow around 310 messages/min **if** both count the same logical unit and no other flows like requeues/DLQ skew counts. Check consumer count, processing duration, downstream dependencies, retries, and capacity.
 
-Không coi “CPU thấp” là bằng chứng worker đủ năng lực: worker có thể chờ I/O, lock, connection pool hoặc bị giới hạn concurrency. Cũng không mặc định số pod lớn hơn sẽ cải thiện nếu downstream đang bão hòa.
+Do not treat "low CPU" as proof workers have plenty of capacity: workers may be waiting on I/O, locks, connection pools, or concurrency limits. Nor assume more pods will help if downstream is saturated.
 
-### Bước 4. Kiểm tra trigger và yếu tố góp phần tách biệt
+### Step 4. Test Triggers and Contributing Factors Separately
 
-Xác định sự kiện có thể làm điều kiện bất thường xuất hiện: tăng traffic, deploy, expiry, failover, config, provider outage. Đối chiếu timeline cùng metrics và nhóm đối chứng khi có thể. Sau đó xét những yếu tố đã tồn tại: capacity limit, retry policy, queue partitioning, idempotency, alert coverage, runbook.
+Identify events that could trigger the abnormal condition: traffic surge, deploy, expiry, failover, config, provider outage. Cross-check timelines with metrics and control cohorts when possible. Then inspect pre-existing conditions: capacity limits, retry policies, queue partitioning, idempotency, alert coverage, runbooks.
 
-Đặt hai câu hỏi riêng: **Điều gì khởi phát lần này?** và **Điều gì khiến hệ thống không hấp thụ/giảm thiểu/khôi phục tốt hơn?** Có thể chưa biết câu trả lời thứ nhất nhưng vẫn khắc phục được yếu tố thứ hai.
+Ask two separate questions: **What triggered it this time?** and **Why couldn't the system absorb/mitigate/recover better?** You can often fix the second even before knowing the first completely.
 
-### Bước 5. Chọn giảm thiểu an toàn, ghi quyết định và đo kết quả
+### Step 5. Choose Safe Mitigation, Log Decisions, and Measure Results
 
-Đối với sự cố ảnh hưởng lớn, Incident Commander phân công người thay đổi production và người theo dõi chỉ số. Cân nhắc giới hạn nhận tải mới, phối hợp tạm giảm nguồn traffic, tăng worker nếu downstream chịu được, điều chỉnh retry có cơ sở, hoặc rollback nếu có bằng chứng thay đổi liên quan. Mọi biện pháp cần quyền hạn, guardrails, điều kiện dừng và kế hoạch hoàn tác.
+For high-impact incidents, the Incident Commander assigns production operators and metric observers. Consider throttling new arrivals, coordinating temporary traffic reduction, scaling workers if downstream can handle it, tuning retries with evidence, or rolling back when a change is evidenced. Every action needs authority, guardrails, stop conditions, and a reversion plan.
 
-Không replay toàn bộ message hoặc tạo hàng loạt giao dịch mới chỉ để chứng minh giả thuyết. Thao tác này có thể tạo xử lý trùng, thu tiền lặp hoặc đẩy downstream sập nặng hơn.
+Never replay all messages or generate batches of live transactions just to test a hypothesis. That risks duplicate processing, double charging, or crashing downstream further.
 
-### Bước 6. Xác nhận khôi phục và phân tích sâu sau đó
+### Step 6. Verify Recovery and Analyze Deeply Afterward
 
-Sau giảm thiểu, đo **kết quả người dùng**, queue age, completion rate, backlog, retry và các giao dịch có trạng thái chưa xác định. Khi sự cố đã được khống chế, điều tra thêm trong môi trường phù hợp để tách nguyên nhân khởi phát khỏi yếu tố khuếch đại và lỗ hổng phòng vệ; cập nhật postmortem/runbook.
+Post-mitigation, measure **user outcomes**, queue age, completion rate, backlog, retries, and indeterminate transactions. Once contained, investigate further in a safe environment to separate triggers from amplifiers and defense gaps; update postmortem/runbooks.
 
 ```mermaid
 flowchart TD
-    A[Người dùng không hoàn thành hành trình] --> B[Đo tác động và T0]
-    B --> C[Chẩn đoán cơ chế gần triệu chứng]
-    C --> D[Liệt kê trigger có thể xảy ra]
-    D --> E[Kiểm tra các điều kiện góp phần và phòng vệ]
-    E --> F{Bằng chứng đủ để giảm thiểu an toàn?}
-    F -- Có --> G[IC điều phối biện pháp và guardrails]
-    F -- Chưa rõ --> H[Quan sát an toàn và giảm thiểu theo tác động]
+    A[Users fail to complete journey] --> B[Measure impact and T0]
+    B --> C[Diagnose mechanism closest to symptom]
+    C --> D[List plausible triggers]
+    D --> E[Inspect contributing conditions and defenses]
+    E --> F{Enough evidence for safe mitigation?}
+    F -- Yes --> G[IC coordinates action and guardrails]
+    F -- Unclear --> H[Observe safely and mitigate by impact]
     H --> G
-    G --> I[Đo business SLI, backlog, trạng thái cuối]
-    I --> J{Đã phục hồi theo tiêu chí nghiệp vụ?}
-    J -- Chưa --> C
-    J -- Rồi --> K[Postmortem không đổ lỗi, cải tiến runbook]
+    G --> I[Measure business SLI, backlog, final states]
+    I --> J{Recovered per business criteria?}
+    J -- No --> C
+    J -- Yes --> K[Blameless postmortem, improve runbooks]
 ```
 
-## 6. Ca thực hành giả định: chiến dịch làm lộ giới hạn xử lý đơn hàng
+## 6. Hypothetical Practice Case: A Campaign Exposes Order-Processing Limits
 
-> **Mọi mốc thời gian, con số và hệ thống ở phần này đều giả định** nhằm minh họa cách phân biệt trigger, yếu tố góp phần và triệu chứng.
+> **All timestamps, numbers, and systems in this section are hypothetical** to illustrate distinguishing triggers, contributing factors, and symptoms.
 
-### 6.1. Hành trình, kiến trúc và tín hiệu ban đầu
+### 6.1. Journey, Architecture, and Initial Signals
 
-Một hệ thống thương mại điện tử tiếp nhận đơn qua `POST /orders` rồi xử lý bất đồng bộ:
+An e-commerce system accepts orders via `POST /orders` and processes them asynchronously:
 
 ```mermaid
 flowchart LR
-    U[Người dùng tạo đơn] --> A[orders-api]
+    U[User places order] --> A[orders-api]
     A --> D[(order-db)]
     A --> Q[[order-events broker]]
     Q --> W[order-worker]
     W --> P[payment-status service]
     W --> D
-    W --> N[Thông báo trạng thái]
+    W --> N[Status notification]
     N --> U
 ```
 
-API trả `202 Accepted` sau khi nhận yêu cầu và phát sự kiện; **thành công cuối** là đơn đạt trạng thái hợp lệ và khách hàng nhận xác nhận trong thời hạn nghiệp vụ. Vì vậy, HTTP 202 ổn định **không chứng minh** giao dịch đã hoàn thành.
+The API returns `202 Accepted` after accepting the request and emitting an event; **final success** is the order reaching a valid state and the customer receiving confirmation within the business deadline. Therefore, steady HTTP 202 **does not prove** transactions succeeded.
 
-Lúc **10:13**, bộ phận hỗ trợ báo nhiều khách chưa thấy xác nhận dù API tạo đơn vẫn trả 202. Dashboard cho thấy tuổi message tăng. Lúc **10:05**, một chiến dịch khuyến mại bắt đầu. Vài phút trước đó có một bản deploy giao diện web, làm cả đội nghi ngờ deploy là nguyên nhân.
+At **10:13**, support reports many customers have not seen confirmations even though the order API returns 202. Dashboards show rising message age. At **10:05**, a promotional campaign started. A few minutes earlier, a web UI deploy finished, making the team suspect the deploy.
 
-### 6.2. Timeline và ba cửa sổ đo
+### 6.2. Timeline and Three Measurement Windows
 
-| Thời điểm giả định | Quan sát hoặc hành động | Ý nghĩa ban đầu |
+| Hypothetical Time | Observation or Action | Initial Meaning |
 | --- | --- | --- |
-| 09:55–10:00 | Khoảng vận hành bình thường; đơn hoàn tất gần mục tiêu | Baseline |
-| 10:02 | Frontend deploy hoàn tất | Sự kiện gần T0, chưa rõ liên quan |
-| 10:05 | Chiến dịch khuyến mại bắt đầu; new-order rate tăng | Ứng viên trigger |
-| 10:06 | Completion SLI giảm, queue age bắt đầu tăng | T0 ước lượng |
-| 10:13 | Hỗ trợ báo nhiều đơn pending | Mốc phát hiện phản hồi khách hàng |
-| 10:15 | Incident Commander mở điều phối; kiểm tra consumer và retry | Điều tra và giảm thiểu |
-| 10:20 | Phối hợp giảm nguồn traffic và điều chỉnh xử lý theo runbook | Bắt đầu giảm thiểu |
-| 10:32 | Queue age giảm nhưng backlog vẫn còn | Đang phục hồi, chưa đóng |
-| 10:50 | Kết quả nghiệp vụ ổn định, giao dịch tồn đã được xử lý/đối soát | Mốc khôi phục giả định |
+| 09:55–10:00 | Normal operating window; order completion near target | Baseline |
+| 10:02 | Frontend deploy completes | Event near T0, relevance unclear |
+| 10:05 | Promotional campaign begins; new-order rate climbs | Candidate trigger |
+| 10:06 | Completion SLI drops, queue age begins rising | Estimated T0 |
+| 10:13 | Support reports many pending orders | Customer-feedback detection point |
+| 10:15 | Incident Commander opens coordination; checks consumers and retries | Investigation and mitigation |
+| 10:20 | Coordinates traffic reduction and processing adjustments per runbook | Mitigation starts |
+| 10:32 | Queue age dropping though backlog remains | Recovering, not closed |
+| 10:50 | Business outcomes stabilize, stuck transactions processed/reconciled | Hypothetical recovery milestone |
 
-Dữ liệu cùng nguồn đo và cùng định nghĩa thao tác logic:
+Data from the same source and logical operation definition:
 
-| Chỉ số | 09:55–10:00 (baseline) | 10:06–10:16 (incident) | 10:22–10:32 (sau giảm thiểu) |
+| Metric | 09:55–10:00 (baseline) | 10:06–10:16 (incident) | 10:22–10:32 (post-mitigation) |
 | --- | ---: | ---: | ---: |
-| Đơn mới được enqueue / phút | 180 | 520 | 160 |
-| Đơn xử lý thành công / phút | 182 | 210 | 340 |
-| Backlog cuối cửa sổ (xấp xỉ) | 100 | 3.200 | 2.300 |
-| p95 thời gian xác nhận đơn | 20 giây | 7 phút | 2,5 phút |
-| Tỷ lệ hoàn tất trong thời hạn nghiệp vụ | 99,1% | 72,0% | 88,0% |
-| HTTP 202 của orders-api | Gần 100% | Gần 100% | Gần 100% |
+| New orders enqueued / min | 180 | 520 | 160 |
+| Orders successfully processed / min | 182 | 210 | 340 |
+| End-of-window backlog (approx.) | 100 | 3,200 | 2,300 |
+| p95 order confirmation time | 20 s | 7 min | 2.5 min |
+| Completion rate within business deadline | 99.1% | 72.0% | 88.0% |
+| `orders-api` HTTP 202 | Near 100% | Near 100% | Near 100% |
 
-**Lưu ý về số liệu:** Backlog trong bảng là số quan sát được ở **cuối mỗi cửa sổ**, còn rate là trung bình trong cửa sổ. Chênh lệch `520 - 210 = 310 đơn/phút` giải thích mức backlog tăng khoảng 3.100 đơn trong 10 phút nếu các rate thực sự biểu diễn cùng tập đơn logic và các luồng retry/requeue được tính phù hợp. Ở cửa sổ sau giảm thiểu, 340 thành công/phút lớn hơn 160 đơn mới/phút nên backlog có cơ sở giảm, nhưng **không được** suy ra số tồn cuối chính xác khi chưa biết backlog đầu cửa sổ và các luồng khác.
+**Note on numbers:** Backlog values in the table are snapshots at the **end of each window**, whereas rates are window averages. The difference `520 - 210 = 310 orders/min` accounts for roughly 3,100 backlog growth over 10 minutes if both rates measure the same logical orders and retry/requeue flows are properly accounted for. In the post-mitigation window, 340 completions/min exceeds 160 new orders/min so backlog can drain, yet you **cannot** deduce exact ending backlog without knowing window-start backlog and other flows.
 
-### 6.3. Phân loại các dữ kiện của ca này
+### 6.3. Classifying the Case Facts
 
-| Dữ kiện | Vai trò | Vì sao |
+| Fact | Role | Why |
 | --- | --- | --- |
-| Người dùng không nhận xác nhận đúng hạn | **Tác động/triệu chứng người dùng** | Đo được trực tiếp từ hành trình |
-| Completion SLI giảm, queue age tăng | **Triệu chứng nghiệp vụ và kỹ thuật** | Cho biết hậu quả biểu hiện ở những tầng nào |
-| Enqueue cao hơn successful throughput trong thời gian dài | **Cơ chế tích backlog** | Nối traffic với trạng thái chờ |
-| Chiến dịch tạo thêm 340 đơn mới/phút so với baseline | **Ứng viên sự kiện kích hoạt** | Có đúng thứ tự thời gian và cơ chế tăng tải; cần thêm kiểm chứng |
-| Enqueue rate vượt năng lực tiêu thụ bền vững | **Điều kiện kích hoạt** | Là ngưỡng khiến backlog tăng |
-| Worker concurrency cố định trong lúc traffic tăng | **Yếu tố góp phần về capacity** | Làm giới hạn xử lý dễ bị vượt |
-| Retry quá dày ở downstream khi timeout | **Yếu tố khuếch đại** | Thêm attempts, giảm throughput xử lý hữu ích |
-| Không cảnh báo tuổi message hoặc completion SLI | **Lỗ hổng phát hiện** | Ảnh hưởng thời điểm đội biết sự cố, không trực tiếp làm producer tăng tải |
-| Runbook thiếu bước đối soát đơn pending | **Lỗ hổng phục hồi** | Có thể kéo dài khoảng xác nhận trạng thái cuối |
+| Users do not receive timely confirmations | **User impact / symptom** | Directly measured from the journey |
+| Completion SLI drops, queue age rises | **Business & technical symptoms** | Show which layers exhibit consequences |
+| Enqueues exceed successful throughput over time | **Backlog accumulation mechanism** | Connects traffic to pending state |
+| Campaign adds 340 new orders/min over baseline | **Candidate triggering event** | Matches chronological order and load mechanism; needs further verification |
+| Enqueue rate exceeds sustainable consumption capacity | **Trigger condition** | Threshold causing backlog growth |
+| Fixed worker concurrency during traffic surge | **Capacity contributing factor** | Makes processing limit easy to exceed |
+| Aggressive downstream retries on timeouts | **Amplifying factor** | Adds attempts, lowers useful processing throughput |
+| No alert on message age or completion SLI | **Detection gap** | Delays team awareness, does not directly increase producer load |
+| Runbook lacks pending-order reconciliation step | **Recovery gap** | Can prolong final-state confirmation |
 
-Triệu chứng và trigger không phải lúc nào cũng phân loại một lần là xong. Ví dụ “consumer throughput giảm” là triệu chứng cần điều tra thêm: giảm vì downstream chậm hay vì worker crash? Nếu vì downstream chậm, phải tiếp tục tìm trigger và yếu tố góp phần ở downstream.
+Symptoms and triggers are not always classified once and done. For example, "consumer throughput dropped" is a symptom needing further inquiry: did it drop because downstream slowed or because workers crashed? If downstream slowed, keep looking for the downstream trigger and contributing factors.
 
-### 6.4. Kiểm định những giả thuyết cạnh tranh
+### 6.4. Testing Competing Hypotheses
 
-**H1 — Frontend deploy gây lỗi:** Nếu đúng, nhóm chỉ nhận bản mới cần có khác biệt trong payload, rate tạo đơn logic hoặc khả năng enqueue; trace theo phiên bản sẽ chỉ ra đường thay đổi. Trong ca giả định, cả nhóm client cũ và mới đều gửi được đơn; HTTP 202 và schema request không đổi. H1 yếu đi nhưng chưa thể kết luận vô can tuyệt đối khi chưa kiểm tra mọi nhánh.
+**H1 — Frontend deploy caused failures:** If true, only cohorts receiving the new version should differ in payloads, logical order rates, or enqueue success; per-version traces will show the changed path. In this hypothetical case, both old and new clients submit orders; HTTP 202 and request schemas are unchanged. H1 weakens, though complete innocence is unconfirmed until all branches are checked.
 
-**H2 — Chiến dịch làm vượt capacity:** Nếu đúng, incoming order rate phải tăng trước queue age và backlog, số worker/concurrency giữ nguyên, successful throughput không tăng tương ứng. Metrics xác nhận các dấu hiệu này. H2 được ủng hộ như trigger của sự cố lần này, với điều kiện số liệu theo đúng logical order và không có thay đổi khác cùng ảnh hưởng.
+**H2 — Campaign exceeded capacity:** If true, incoming order rate must rise before queue age and backlog, worker/concurrency count stays flat, and successful throughput fails to scale proportionally. Metrics confirm these signals. H2 is supported as the trigger for this incident, provided metrics track logical orders and no other concurrent change interfered.
 
-**H3 — Retry làm incident nặng hơn:** Nếu đúng, attempts/order và downstream load sẽ tăng khi timeout bắt đầu, nhưng số đơn mới có thể không tăng tương ứng. Traces và metrics theo `logical_order_id` cho thấy attempts trung bình tăng từ 1,0 lên khoảng 2,4 trong nhóm timeout, kết hợp queue age tăng. H3 được ủng hộ như yếu tố khuếch đại. Retry không giải thích một mình nguồn 340 đơn mới/phút.
+**H3 — Retries worsened the incident:** If true, attempts/order and downstream load rise once timeouts begin, while new orders need not rise proportionally. Traces and metrics keyed by `logical_order_id` show average attempts rising from 1.0 to roughly 2.4 in timed-out requests alongside growing queue age. H3 is supported as an amplifying factor. Retries alone do not explain the 340 new orders/min source.
 
-**H4 — Alert muộn làm kéo dài tác động:** SLI đã giảm lúc 10:06 nhưng cảnh báo riêng business completion và queue age chưa được cấu hình; đội chỉ nhận phản ánh hỗ trợ lúc 10:13. Điều này ủng hộ việc thiếu alert như một yếu tố làm chậm phát hiện, **không phải nguyên nhân làm message xử lý chậm**.
+**H4 — Late alert prolonged impact:** The SLI dropped at 10:06, yet alerts specifically for business completion and queue age were unconfigured; the team only received support reports at 10:13. This supports missing alerts as a factor delaying detection, **not the cause of slow message processing**.
 
-### 6.5. Chọn giảm thiểu và xác nhận khôi phục
+### 6.5. Mitigation Selection and Recovery Verification
 
-Khi incident đã ảnh hưởng đáng kể, IC thống nhất phối hợp giảm nguồn traffic từ chiến dịch và kiểm tra khả năng mở rộng worker **trong giới hạn công suất downstream**, theo runbook. Đội tránh tăng retry hoặc replay toàn bộ message vì có nguy cơ xử lý trùng và làm downstream quá tải. Mọi thay đổi phải có owner, theo dõi guardrails và phương án hoàn tác.
+With impact substantial, the IC coordinates reducing campaign traffic intake and evaluating worker scaling **within downstream capacity limits** per runbook. The team avoids raising retries or replaying all messages due to risks of duplicates and downstream overload. Every change requires an owner, guardrail monitoring, and a reversion plan.
 
-Đến khoảng 10:32, successful throughput lớn hơn new-order rate nên queue có xu hướng tiêu bớt backlog; tỷ lệ hoàn thành đúng hạn tăng nhưng **chưa bằng baseline**. Tại thời điểm này thông điệp đúng là **đang phục hồi**, chưa phải đã khôi phục hoàn toàn.
+By around 10:32, successful throughput exceeds the new-order rate so the queue begins draining; on-time completion rises though **not yet back to baseline**. At this point, the accurate status is **recovering**, not fully recovered.
 
-Đội tiếp tục đối soát đơn pending, tình trạng xử lý payment, idempotency, queue/DLQ và thông báo. Giả định đến 10:50, completion SLI đã trở lại ngưỡng theo chính sách, backlog/tuổi message không còn vượt giới hạn và các giao dịch tồn đã được xử lý hoặc chuyển sang quy trình đối soát có chủ sở hữu. Lúc đó mới đủ cơ sở xác nhận khôi phục theo định nghĩa của incident.
+The team continues reconciling pending orders, payment processing status, idempotency, queues/DLQ, and notifications. Hypothetically by 10:50, completion SLI returns within policy bounds, backlog/message age drop below limits, and stuck transactions are resolved or handed off to an owned reconciliation workflow. Only then is there sufficient basis to verify recovery per incident criteria.
 
-### 6.6. Điều chưa được kết luận từ ca này
+### 6.6. What Remains Unconcluded
 
-Không nên suy rằng “chiến dịch marketing là lỗi của người tổ chức”. Về mặt kỹ thuật, tăng traffic là một sự kiện hợp lệ trong hoạt động kinh doanh; hệ thống có trách nhiệm có dự báo capacity, cơ chế backpressure, guardrails và hỗ trợ ứng cứu. Đội vẫn cần điều tra vì sao concurrency không mở rộng, retry budget không giới hạn đủ tốt và alert nghiệp vụ không phát hiện sớm.
+Do not conclude "the marketing campaign was the organizer's fault." Technically, traffic growth is a valid business event; the system is responsible for capacity forecasting, backpressure, guardrails, and response readiness. The team still needs to investigate why concurrency did not scale, why retry budgets failed to bound attempts, and why business alerts did not catch it sooner.
 
-Hơn nữa, giảm tải và tăng worker đồng thời có thể cùng cải thiện số liệu; hiệu quả phục hồi **không xác định độc lập** phần tác dụng của từng thay đổi nếu thiếu đối chứng. Postmortem cần ghi rõ giới hạn này.
+Moreover, load reduction and worker scaling together could both improve metrics; recovery results **do not independently isolate** each action's contribution without a control. The postmortem must state this limitation clearly.
 
-## 7. Một số truy vấn Prometheus minh họa
+## 7. Illustrative Prometheus Queries
 
-Các truy vấn dưới đây giả định có metric theo **logical orders** với các tên minh họa, áp dụng cùng topic và cửa sổ. Hệ thống thật có thể dùng tên/nhãn khác; cần kiểm tra kiểu counter, gauge, đơn vị, trạng thái retry/requeue và đặc tính broker trước khi sử dụng.
+The queries below assume metrics tracking **logical orders** with illustrative names, applied to the same topic and window. Real systems may use different names/labels; check counter/gauge types, units, retry/requeue semantics, and broker behavior before using.
 
-### 7.1. Tốc độ enqueue và hoàn thành hữu ích
+### 7.1. Enqueue and Useful Completion Rates
 
 ```promql
-# Đơn logic mới được đưa vào broker mỗi phút
+# New logical orders enqueued into the broker per minute
 60 * sum(
   rate(order_events_enqueued_total{queue="order-events", kind="new_order"}[5m])
 )
 ```
 
 ```promql
-# Đơn logic hoàn thành xử lý thành công mỗi phút
+# Logical orders successfully completed per minute
 60 * sum(
   rate(order_events_completed_total{queue="order-events", result="success"}[5m])
 )
 ```
 
-Nếu counter enqueued bao gồm cả retry/requeue, không thể dùng nó trực tiếp làm **đơn mới**. Nếu counter completed được phát nhiều lần cho cùng order do at-least-once processing, nó cũng không đồng nghĩa số order **hoàn tất duy nhất**. Khi cần đối soát chính xác phải dùng trạng thái nghiệp vụ và định danh giao dịch có idempotency.
+If the `enqueued` counter includes retries/requeues, it cannot directly represent **new orders**. If the `completed` counter can be emitted multiple times for one order under at-least-once processing, it likewise does not equal **unique orders completed**. For exact reconciliation, rely on business state and idempotent transaction identifiers.
 
-### 7.2. Backlog và tuổi message
+### 7.2. Backlog and Message Age
 
 ```promql
-# Số message sẵn sàng chờ tiêu thụ (gauge, giả định)
+# Messages ready and waiting for consumption (gauge, hypothetical)
 sum(queue_messages_ready{queue="order-events"})
 ```
 
 ```promql
-# Tuổi message cũ nhất đang chờ, giả định tính bằng giây
+# Age of oldest waiting message, hypothetically in seconds
 max(queue_oldest_message_age_seconds{queue="order-events"})
 ```
 
-Message đang **in-flight**, đang retry hoặc nằm trong DLQ có thể không nằm trong `ready`. Queue age ở broker chưa chắc đo đầy đủ độ trễ từ lúc người dùng bấm đặt hàng; bổ sung business SLI theo thời gian bắt đầu và trạng thái cuối.
+Messages currently **in-flight**, retrying, or in a DLQ may not appear in `ready`. Broker queue age does not always capture full latency from user click; add a business SLI measured from start time to final state.
 
-### 7.3. Retry attempts trên mỗi thao tác logic
+### 7.3. Retry Attempts per Logical Operation
 
 ```promql
-# Xấp xỉ tỷ lệ attempts trên số đơn logic được bắt đầu
+# Approximate ratio of attempts to initiated logical orders
 sum(rate(order_payment_attempts_total{service="order-worker"}[5m]))
 /
 clamp_min(
@@ -373,123 +373,122 @@ clamp_min(
 )
 ```
 
-Tỷ số này chỉ có ý nghĩa như một **chỉ báo xấp xỉ** nếu các counter được đo trong cửa sổ phù hợp và mọi order đi qua cùng loại operation. Khi backlog lớn, attempts của order bắt đầu ở cửa sổ trước có thể diễn ra trong cửa sổ hiện tại, khiến tỷ số cao không phản ánh đúng attempts/order. Phân tích theo `logical_order_id` và cohort thời gian bắt đầu sẽ chính xác hơn khi tìm cơ chế retry.
+This ratio is only an **approximate indicator** if counters cover matching windows and every order runs the same operation. During large backlogs, attempts for orders started in an earlier window occur in the current window, skewing the ratio. Grouping by `logical_order_id` and start-time cohorts gives cleaner evidence when diagnosing retry behavior.
 
-### 7.4. SLI nghiệp vụ vẫn là nguồn xác nhận quan trọng
+### 7.4. Business SLIs Remain the Key Confirmation Source
 
-Theo dõi số đơn được tạo, hoàn thành trong thời hạn, timeout, pending quá hạn và trạng thái không xác định. Không dùng số HTTP 202 làm đại diện hoàn thành nghiệp vụ. Đối chiếu metrics với log có correlation ID và distributed traces khi cần tìm bước gây chờ.
+Track orders created, completed on time, timed out, overdue pending, and indeterminate. Never use HTTP 202 counts as a proxy for business completion. Correlate metrics with correlation-ID logs and distributed traces when locating wait steps.
 
-## 8. Truyền thông và phân vai trong Incident Command
+## 8. Communications and Role Separation in Incident Command
 
-Một khung thông tin hữu ích gồm **tác động đã xác minh**, **cơ chế đang điều tra**, **hành động giảm thiểu** và **điều còn chưa chắc chắn**. Với ca giả định, một bản cập nhật lúc 10:16 có thể là:
+A helpful communication structure includes **verified impact**, **mechanism under investigation**, **mitigation actions**, and **remaining uncertainties**. In our hypothetical case, an update at 10:16 could read:
 
-> **10:16 — Đang giảm thiểu:** Một phần đơn hàng được tiếp nhận nhưng xác nhận chậm từ khoảng 10:06. Tốc độ tiếp nhận đơn đã tăng vượt khả năng xử lý thành công hiện tại của worker, dẫn tới tồn đọng hàng đợi. Đội đang kiểm tra ảnh hưởng của lưu lượng chiến dịch, giới hạn concurrency và cơ chế retry. Chưa kết luận một nguyên nhân duy nhất. Incident Commander đang điều phối giảm tải và bảo vệ các giao dịch đang chờ.
+> **10:16 — Mitigating:** Some submitted orders have experienced delayed confirmation since around 10:06. Order intake rate exceeded current successful worker throughput, creating queue backlog. The team is inspecting campaign load, concurrency limits, and retry behavior. No single root cause is concluded yet. The Incident Commander is coordinating load reduction and protecting pending transactions.
 
-Một cập nhật lúc 10:33, khi backlog bắt đầu giảm nhưng chưa hết:
+An update at 10:33, as backlog starts draining but is not cleared:
 
-> **10:33 — Đang phục hồi:** Tốc độ xử lý thành công hiện đã vượt tốc độ tiếp nhận đơn mới; queue age và backlog đang giảm. Tuy nhiên, còn đơn chưa có trạng thái cuối nên chưa xác nhận khôi phục hoàn toàn. Đội tiếp tục đối soát giao dịch và giám sát tỷ lệ hoàn thành đúng hạn.
+> **10:33 — Recovering:** Successful processing speed now exceeds new-order intake; queue age and backlog are declining. However, some orders still lack final states, so full recovery is not yet confirmed. The team continues reconciling transactions and monitoring on-time completion rate.
 
-Vai trò trong cuộc ứng cứu:
+Response roles:
 
-| Vai trò | Trách nhiệm cụ thể |
+| Role | Specific Responsibility |
 | --- | --- |
-| **Incident Commander** | Dựa trên tác động để phân cấp severity, điều phối người và quyết định giảm thiểu, tránh thay đổi xung đột |
-| **Investigator / SME** | Tách symptom, trigger, cơ chế và yếu tố góp phần; nêu dự đoán, phản chứng, mức chắc chắn |
-| **Operations / Remediation lead** | Kiểm soát thao tác production, capacity và guardrails; theo dõi kết quả, rollback khi cần |
-| **Communications lead** | Cập nhật cho người dùng/stakeholder bằng dữ liệu được xác minh; tránh quy kết sớm |
-| **Scribe** | Lưu timeline, phiên bản, metrics trước/sau, quyết định, tác dụng phụ và khoảng trống quan sát |
+| **Incident Commander** | Classify severity by impact, coordinate responders, decide mitigations, prevent conflicting changes |
+| **Investigator / SME** | Separate symptoms, triggers, mechanisms, and contributing factors; state predictions, refutations, confidence |
+| **Operations / Remediation lead** | Control production mutations, capacity, and guardrails; monitor outcomes and roll back if needed |
+| **Communications lead** | Update users/stakeholders with verified data; avoid premature attribution |
+| **Scribe** | Record timeline, versions, before/after metrics, decisions, side effects, and observability gaps |
 
-Các vai trò có thể do ít người kiêm nhiệm, nhưng người ra quyết định và người thay đổi production phải được xác định rõ. Không để nhiều người đồng thời thử các thay đổi ảnh hưởng production mà không có một timeline chung.
+Small teams may combine roles, yet decision makers and production operators must be explicit. Never allow multiple people to try concurrent production changes outside a shared timeline.
 
-## 9. Viết postmortem không đổ lỗi từ mô hình đa yếu tố
+## 9. Writing Blameless Postmortems from a Multi-Factor Model
 
-Sau khi người dùng được bảo vệ, postmortem nên tái hiện **chuỗi sự kiện có căn cứ**, phân loại các yếu tố liên quan theo vai trò thực tế và giải thích vì sao hệ thống không phòng ngừa hoặc phát hiện sớm hơn. Một mẫu ngắn:
+Once users are protected, the postmortem should reconstruct the **evidenced chain of events**, classify contributing elements by their real roles, and explain why the system failed to prevent or detect the issue earlier. Short template:
 
 ```text
-Tác động người dùng và định nghĩa business success:
-T0, T_detect, T_mitigate, T_recover và nguồn bằng chứng:
-Triệu chứng ở user journey / API / dependency:
-Cơ chế dẫn tới sai lệch nghiệp vụ:
-Sự kiện kích hoạt và điều kiện kích hoạt (mức tin cậy):
-Yếu tố góp phần về capacity, retry, dependency, thiết kế:
-Yếu tố phát hiện và giảm thiểu/khôi phục:
-Các giả thuyết đã kiểm tra và bằng chứng làm yếu:
-Biện pháp giảm thiểu, hiệu quả và rủi ro còn tồn:
-Giao dịch pending, đối soát, dữ liệu chưa xác định:
-Giới hạn telemetry, giả định và điều chưa kết luận:
-Action items, owner, tiêu chí kiểm chứng hiệu quả:
+User impact and business success definition:
+T0, T_detect, T_mitigate, T_recover and evidence sources:
+Symptoms across user journey / API / dependencies:
+Mechanism leading to business deviation:
+Triggering event and trigger condition (with confidence):
+Contributing factors in capacity, retries, dependencies, design:
+Detection and mitigation/recovery factors:
+Hypotheses tested and weakening evidence:
+Mitigation measures, effects, and residual risks:
+Pending transactions, reconciliation, indeterminate data:
+Telemetry limits, assumptions, and unconcluded items:
+Action items, owners, effectiveness verification criteria:
 ```
 
-Tránh các câu như “người phụ trách chiến dịch gây sự cố”, “kỹ sư quên tăng pod”. Thay bằng câu hỏi có thể cải tiến hệ thống: dự báo tải có được chia sẻ giữa các nhóm không, có kiểm soát tốc độ tiếp nhận không, có retry budget và cảnh báo theo completion SLI không, runbook có hướng dẫn drain backlog an toàn không? Postmortem không đổ lỗi vẫn đòi hỏi ghi chính xác quyết định và tác động; mục đích là **tìm điều kiện hệ thống cần thay đổi**.
+Avoid statements like "campaign owner caused the outage" or "engineer forgot to add pods." Replace them with actionable system questions: was load forecasting shared across teams, was admission control present, did retry budgets and completion-SLI alerts exist, and did runbooks cover safe backlog draining? Blameless postmortems still require accurate recording of decisions and impact; the purpose is **finding system conditions to change**.
 
-### 9.1. Biến từng nhóm yếu tố thành cải tiến có thể kiểm chứng
+### 9.1. Turning Each Factor Group into Verifiable Improvements
 
-| Yếu tố được xác minh | Ví dụ cải tiến | Cách kiểm tra hiệu quả |
+| Verified Factor | Example Improvement | Verification Method |
 | --- | --- | --- |
-| Traffic tăng vượt throughput bền vững | Capacity planning theo peak, load test, admission control/backpressure | Diễn tập lưu lượng tăng với giới hạn an toàn và đo completion SLI |
-| Worker concurrency thấp | Autoscaling/parallelism phù hợp, giới hạn theo năng lực downstream | Thử nghiệm khi downstream đạt ngưỡng để đảm bảo không tạo overload dây chuyền |
-| Retry khuếch đại | Exponential backoff có jitter, retry budget, giới hạn attempts, idempotency | Diễn tập lỗi downstream và đếm attempts mỗi logical operation |
-| Thiếu alert người dùng/queue age | Cảnh báo completion SLI, oldest message age, DLQ và backlog rate | Diễn tập tín hiệu suy giảm và đo thời gian phát hiện |
-| Khó xử lý backlog, pending | Runbook drain/replay có giới hạn, đối soát và kiểm tra trạng thái cuối | Game day thử trên dữ liệu kiểm thử, xác minh không tạo trùng |
-| Timeline và telemetry không đủ | Correlation ID, tracing qua broker, đồng bộ timestamp | Diễn tập truy vết một đơn từ enqueue tới trạng thái cuối |
+| Traffic surge exceeds sustainable throughput | Peak capacity planning, load testing, admission control/backpressure | Safe load-spike drill measuring completion SLI |
+| Low worker concurrency | Appropriate autoscaling/parallelism bounded by downstream capacity | Test under downstream thresholds to ensure no cascading overload |
+| Retry amplification | Exponential backoff with jitter, retry budgets, attempt caps, idempotency | Downstream fault drill counting attempts per logical operation |
+| Missing user/queue-age alerts | Completion SLI, oldest message age, DLQ, and backlog-growth alerts | Inject controlled degradation and measure detection time |
+| Difficult backlog/pending handling | Rate-limited drain/replay runbooks, reconciliation, final-state checks | Game day on test data verifying zero duplicates |
+| Insufficient timeline/telemetry | Correlation IDs, context across brokers, clock synchronization | Trace a single order from enqueue to final state in drills |
 
-Mọi biện pháp nên được kiểm định ở môi trường thích hợp trước khi áp dụng; đặc biệt replay message, traffic shifting và điều chỉnh timeout/retry có thể gây side effect hoặc quá tải nếu thiếu guardrails.
+Every change must be tested in an appropriate environment before rollout; message replays, traffic shifts, and timeout/retry edits in particular risk side effects or overload without guardrails.
 
-## 10. Bẫy lập luận cần tránh
+## 10. Reasoning Traps to Avoid
 
-| Bẫy | Hậu quả | Cách xử lý |
+| Trap | Consequence | Remedy |
 | --- | --- | --- |
-| Thấy alert rồi gọi đó là thời điểm sự cố bắt đầu | Đánh giá sai timeline và thời gian phát hiện | Dựa trên business SLI và ghi T0 ước lượng |
-| Kết luận deploy gần nhất là nguyên nhân | Bỏ qua yếu tố traffic, phụ thuộc hoặc điều kiện tiềm ẩn | Kiểm tra cohort, config có hiệu lực và cơ chế |
-| Gọi CPU/queue cao là “root cause” | Dừng tại triệu chứng kỹ thuật | Lần theo vì sao tài nguyên bão hòa và liên hệ user impact |
-| Xem trigger là lỗi của một cá nhân/nhóm | Tạo đổ lỗi và che yếu tố hệ thống | Tách sự kiện hợp lệ với giới hạn thiết kế và phòng vệ |
-| Cho rằng mọi yếu tố góp phần cùng loại | Không biết nên cải tiến capacity, alert hay recovery | Phân biệt khởi phát, khuếch đại, phát hiện và phục hồi |
-| Xem mọi metric “xanh” là phục hồi | Còn backlog, giao dịch pending và trạng thái không nhất quán | Kiểm tra kết quả end-to-end, đối soát và khoảng ổn định |
-| Tăng retry/timeout để thử suy đoán | Nhân tải và kéo dài chờ | Ưu tiên quan sát, kiểm định an toàn, giới hạn attempts |
-| Bỏ qua dữ liệu không phù hợp giả thuyết | Kết luận thiên lệch | Ghi phản chứng và cập nhật mức tin cậy |
-| Chỉ viết “human error” trong postmortem | Thiếu hành động phòng ngừa dài hạn | Ghi cơ chế kỹ thuật, điều kiện góp phần, cải tiến có owner |
+| Calling alert time the incident start | Distorts timeline and detection latency | Base on business SLI and record estimated T0 |
+| Concluding latest deploy is the cause | Misses traffic, dependencies, or latent conditions | Verify cohort, effective config, and mechanism |
+| Calling high CPU/queue "root cause" | Stops at a technical symptom | Trace why resources saturated and link to user impact |
+| Treating trigger as a team/person's fault | Breeds blame and hides system limits | Separate valid business events from design and defense gaps |
+| Treating all contributing factors alike | Unclear whether to fix capacity, alerts, or recovery | Separate trigger, amplification, detection, and recovery |
+| Assuming "green" metrics mean recovered | Leaves backlogs, pending transactions, inconsistent state | Check end-to-end outcomes, reconciliation, and stability window |
+| Raising retries/timeouts to test a guess | Multiplies load and lengthens waits | Favor observation, safe verification, and bounded attempts |
+| Ignoring data contradicting your hypothesis | Biased conclusions | Record counter-evidence and update confidence |
+| Writing "human error" in postmortems | Lacks long-term prevention | Document technical mechanisms, contributing conditions, owned fixes |
 
-## 11. Checklist trực on-call
+## 11. On-Call Checklist
 
-- [ ] Đã nêu đúng **hành trình và kết quả người dùng bị ảnh hưởng**, không chỉ tên máy chủ báo động.
-- [ ] Đã phân biệt triệu chứng người dùng, triệu chứng kỹ thuật và **cơ chế nối giữa chúng**.
-- [ ] Đã ghi T0, thời gian alert, thay đổi, giảm thiểu và khôi phục, cùng nguồn và độ bất định.
-- [ ] Mọi ứng viên trigger đều có dự đoán về thời gian, phạm vi và telemetry; không suy nguyên nhân từ trùng thời điểm.
-- [ ] Đã xác định ít nhất một **điều kiện tiềm ẩn/yếu tố góp phần** nếu có bằng chứng.
-- [ ] Đã xem xét riêng yếu tố khuếch đại, phát hiện muộn và phục hồi chậm.
-- [ ] Đã kiểm tra biến gây nhiễu, nhóm đối chứng, sampling, đơn vị đo, số mẫu và khoảng trống quan sát.
-- [ ] Đã cập nhật giả thuyết có phản chứng và mức tin cậy; không khẳng định chưa kiểm chứng trong truyền thông.
-- [ ] Đã chọn giảm thiểu theo tác động và an toàn, có owner, guardrails, điều kiện dừng và phối hợp IC.
-- [ ] Đã đo business SLI, backlog, retry, giao dịch pending và kết quả cuối sau biện pháp.
-- [ ] Đã lưu chuỗi sự kiện, yếu tố hệ thống, khoảng trống telemetry và action items cho postmortem/runbook/diễn tập.
+- [ ] Stated the exact **affected user journey and outcome**, not just alerting hostnames.
+- [ ] Separated user symptoms, technical symptoms, and the **mechanism connecting them**.
+- [ ] Recorded T0, alert time, changes, mitigation, and recovery with sources and uncertainty.
+- [ ] Every candidate trigger has time, scope, and telemetry predictions; did not infer causation from coincidence.
+- [ ] Identified at least one **latent condition / contributing factor** where supported by evidence.
+- [ ] Separately examined amplification, late detection, and slow recovery factors.
+- [ ] Checked confounders, control cohorts, sampling, units, sample sizes, and observability gaps.
+- [ ] Updated hypotheses with counter-evidence and confidence; avoided unverified claims in updates.
+- [ ] Selected mitigation by impact and safety with owner, guardrails, stop conditions, and IC coordination.
+- [ ] Measured business SLI, backlog, retries, pending transactions, and final outcomes post-action.
+- [ ] Captured event chain, system factors, telemetry gaps, and owned action items for postmortem/runbooks/drills.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1 — Nhận diện triệu chứng và trigger.** Sau một sự kiện bán hàng, queue age tăng và khách hàng không nhận xác nhận đơn. Queue age là triệu chứng hay trigger? Sự kiện bán hàng đã được chứng minh là trigger chưa?
+**Question 1 — Identify symptoms and triggers.** After a sales event, queue age climbs and customers miss order confirmations. Is queue age a symptom or trigger? Is the sales event proven to be the trigger?
 
-**Gợi ý:** Queue age tăng là triệu chứng kỹ thuật và có thể là mắt xích làm xác nhận chậm. Sự kiện bán hàng chỉ là ứng viên trigger; cần chứng minh new-order rate tăng đúng lúc, throughput không đáp ứng và thứ tự thời gian phù hợp.
+**Hint:** Rising queue age is a technical symptom and potentially the link delaying confirmations. The sales event is only a candidate trigger; you must verify new-order rate jumped at the right time, throughput fell short, and timeline order holds.
 
-**Câu 2 — Điều kiện tiềm ẩn.** Worker concurrency cố định từ nhiều tháng trước, nhưng hôm nay mới xảy ra backlog lớn. Vì sao concurrency vẫn có thể là yếu tố góp phần?
+**Question 2 — Latent condition.** Worker concurrency was fixed months ago, yet a large backlog only happened today. How can concurrency still be a contributing factor?
 
-**Gợi ý:** Điều kiện này giới hạn throughput bền vững nhưng chưa gây lỗi ở tải bình thường. Khi traffic vượt ngưỡng, giới hạn có sẵn làm queue tích lũy; cần đối chiếu throughput, active consumers và downstream saturation để xác nhận.
+**Hint:** That condition capped sustainable throughput without failing at normal load. Once traffic crossed the threshold, the pre-existing limit caused queue buildup; cross-check throughput, active consumers, and downstream saturation to confirm.
 
-**Câu 3 — Alert muộn có gây queue đầy không?** Một đội không có cảnh báo theo queue age, chỉ nhận được ticket 7 phút sau khi người dùng bắt đầu bị ảnh hưởng.
+**Question 3 — Do late alerts fill queues?** A team lacked queue-age alerts and only received support tickets 7 minutes after users were impacted.
 
-**Gợi ý:** Thiếu alert nhiều khả năng ảnh hưởng **thời gian phát hiện** và kéo dài tác động, không trực tiếp gây ra queue accumulation. Cần xác minh timeline và liệu đội có biết sự cố qua nguồn khác sớm hơn không.
+**Hint:** Missing alerts likely hurt **detection time** and prolonged impact rather than directly causing queue accumulation. Verify the timeline and whether the team could have learned earlier via another source.
 
-**Câu 4 — Hai nguyên nhân cùng tồn tại.** Một network timeout ngắn xuất hiện trước, retry không có backoff sau đó làm dịch vụ quá tải. Phân biệt vai trò của chúng.
+**Question 4 — Coexisting causes.** A brief network timeout appeared first, followed by retries without backoff overloading the service. Distinguish their roles.
 
-**Gợi ý:** Network timeout là ứng viên sự kiện kích hoạt lỗi đầu tiên; retry policy là yếu tố khuếch đại. Phải kiểm tra traces theo thời điểm, attempts/logical operation, saturation và downstream để biết mối liên hệ thực.
+**Hint:** The network timeout is a candidate initial trigger; the retry policy is an amplifying factor. Inspect timestamped traces, attempts/logical operation, saturation, and downstream metrics to establish actual relationships.
 
-**Câu 5 — Đã phục hồi chưa?** HTTP 202 gần 100%, consumer đang xử lý nhanh hơn tốc độ sinh message, nhưng nhiều đơn vẫn pending quá thời hạn nghiệp vụ. Có nên đóng incident?
+**Question 5 — Is it recovered?** HTTP 202 is near 100%, consumers are draining faster than arrival rate, yet many orders remain pending past deadline. Should we close the incident?
 
-**Gợi ý:** Chưa. Cần đối soát backlog, trạng thái đơn cuối, giao dịch lỗi/retry, nguy cơ thanh toán trùng và thực đo completion SLI. Queue đang giảm chỉ cho thấy **xu hướng phục hồi**.
+**Hint:** Not yet. Reconcile backlog, final order states, failed/retried transactions, duplicate payment risk, and measure completion SLI directly. Shrinking queues only indicate a **recovery trend**.
 
-**Câu 6 — Viết postmortem.** Có nên chốt nguyên nhân “đội marketing triển khai chiến dịch sai thời điểm” khi chứng minh traffic tăng 3 lần?
+**Question 6 — Writing the postmortem.** Once 3× traffic growth is confirmed, should the postmortem finalize the cause as "marketing team launched campaign at the wrong time"?
 
-**Gợi ý:** Không quy kết cá nhân/nhóm từ sự kiện hợp lệ. Ghi rõ traffic tăng là ứng viên trigger đã được kiểm định, sau đó phân tích capacity planning, backpressure, retry, alert và phối hợp rollout để đề xuất cải tiến phòng vệ có thể đo được.
+**Hint:** Never blame teams/individuals for valid business events. Record traffic surge as a verified trigger candidate, then examine capacity planning, backpressure, retries, alerting, and launch coordination to propose measurable defense improvements.
 
 ---
 
-**Ghi nhớ:** Khi chẩn đoán sự cố, **triệu chứng** mô tả điều người dùng và hệ thống đang chịu, **trigger** giải thích vì sao một cơ chế lỗi biểu lộ tại thời điểm này, còn **yếu tố góp phần** giải thích vì sao hệ thống dễ vượt ngưỡng, ảnh hưởng lan rộng, bị phát hiện muộn hoặc phục hồi chậm. Hãy dựng chuỗi nhân quả có dự đoán và phản chứng, ưu tiên bảo vệ người dùng qua Incident Command, xác nhận khôi phục theo nghiệp vụ và dùng postmortem không đổ lỗi để cải thiện những phòng vệ của hệ thống.
-
+**Remember:** In incident diagnostics, **symptoms** describe what users and the system are experiencing, **triggers** explain why a failure mechanism surfaced now, and **contributing factors** explain why thresholds were easily crossed, impact spread, detection lagged, or recovery dragged on. Build an evidenced causal chain with predictions and counter-evidence, protect users first through Incident Command, verify recovery by business outcomes, and use blameless postmortems to strengthen system defenses.

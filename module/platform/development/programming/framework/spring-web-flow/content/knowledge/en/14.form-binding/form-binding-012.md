@@ -1,30 +1,30 @@
-# Nhận tệp qua multipart và giới hạn dữ liệu lưu trong flow
+# Receiving Files via Multipart and Limiting Data Stored in Flow
 
-Trong một hành trình web nhiều bước, người dùng có thể tải lên hợp đồng, ảnh chứng từ hoặc tệp đính kèm ở một màn hình, rồi xem lại thông tin trước khi xác nhận. Spring Web Flow quản lý state và transition của hành trình; Spring MVC cùng Servlet container tiếp nhận phần dữ liệu multipart của request. Thiết kế cần phối hợp hai phần này để nhận đúng tệp, giới hạn kích thước và giữ flow execution nhẹ, có thể khôi phục.
+In a multi-step web journey, users may upload a contract, supporting document photo, or attachment on one screen and review details before confirming. Spring Web Flow manages the journey's states and transitions; Spring MVC together with the Servlet container handles the multipart portion of the request. Your design must coordinate both parts to receive files reliably, enforce size limits, and keep flow executions lightweight and restorable.
 
-Bài này thuộc chương **Liên kết biểu mẫu** của module **SPRING_WEB_FLOW**. Trọng tâm là liên kết trường file với biểu mẫu, cấu hình multipart resolver và giới hạn ở tầng Servlet, sau đó xử lý nội dung tệp ngay trong request tải lên. Flow chỉ nên giữ mã tham chiếu và metadata cần cho các bước tiếp theo, không giữ payload lớn trong trạng thái của hành trình.
+This lesson belongs to the **Form Binding** chapter of the **SPRING_WEB_FLOW** module. The focus is binding a file field to a form, configuring the multipart resolver and Servlet-level limits, and processing file contents immediately during the upload request. The flow should keep only reference keys and metadata needed for later steps, never large payloads in journey state.
 
-## Kết quả cần đạt
+## Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách multipart request đi qua Servlet container, Spring MVC và Spring Web Flow.
-- Cấu hình **StandardServletMultipartResolver** và giới hạn dung lượng tệp.
-- Tạo biểu mẫu JSP có **enctype="multipart/form-data"** và liên kết trường file với **MultipartFile**.
-- Xử lý tệp trong transition của flow và lưu metadata/tham chiếu thay vì giữ nội dung tệp.
-- Phân biệt giới hạn của từng tệp, toàn bộ request và dung lượng dữ liệu lưu trong flow.
-- Dọn dữ liệu tạm khi người dùng hủy, khi flow kết thúc hoặc khi quy trình hết hạn.
-- Kiểm thử các trường hợp tệp hợp lệ, quá giới hạn, sai định dạng và gửi nhiều lần.
+- Explain how multipart requests travel through the Servlet container, Spring MVC, and Spring Web Flow.
+- Configure **StandardServletMultipartResolver** and file size limits.
+- Create a JSP form with **enctype="multipart/form-data"** and bind a file input to **MultipartFile**.
+- Process the file inside a flow transition and store metadata/references instead of holding file contents.
+- Distinguish per-file limits, total request limits, and flow-state storage budgets.
+- Clean up temporary data when users cancel, when the flow completes, or when the process expires.
+- Test valid uploads, oversized payloads, invalid formats, and repeated submissions.
 
-## 1. Multipart request đi qua những thành phần nào?
+## 1. Which Components Does a Multipart Request Pass Through?
 
-Một form HTML chỉ gửi file khi dùng phương thức POST và encoding **multipart/form-data**. Trình duyệt chia request thành nhiều part: các trường văn bản, trường file và metadata của từng part. Servlet container phân tích nội dung multipart theo cấu hình của servlet.
+An HTML form submits files only when using POST and **multipart/form-data** encoding. The browser splits the request into multiple parts: text fields, file parts, and metadata for each part. The Servlet container parses multipart content per servlet configuration.
 
-Với tích hợp Spring MVC, **MultipartResolver** được Spring tìm theo bean name mặc định **multipartResolver** trong web application context của DispatcherServlet. **StandardServletMultipartResolver** sử dụng cơ chế multipart của Servlet container. Sau khi request được phân tích, Spring Web Flow nhận request qua handler adapter và xử lý event trên flow execution tương ứng.
+In Spring MVC integration, Spring looks up **MultipartResolver** by the default bean name **multipartResolver** inside DispatcherServlet's web application context. **StandardServletMultipartResolver** delegates to the Servlet container's multipart support. Once the request is parsed, Spring Web Flow receives it via the handler adapter and processes the event on the corresponding flow execution.
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant C as Servlet container
     participant D as DispatcherServlet
     participant M as MultipartResolver
@@ -34,26 +34,26 @@ sequenceDiagram
     participant R as File storage
 
     B->>C: POST multipart/form-data
-    C->>D: Chuyển request
-    D->>M: Phân tích multipart
-    M-->>D: Request có file part
-    D->>H: Chuyển request của flow
-    H->>F: Tiếp tục flow execution
-    F->>F: Binding form và nhận event upload
-    F->>S: Đọc MultipartFile trong request
-    S->>R: Lưu tệp tạm theo luồng dữ liệu
+    C->>D: Forward request
+    D->>M: Parse multipart
+    M-->>D: Request with file part
+    D->>H: Dispatch flow request
+    H->>F: Resume flow execution
+    F->>F: Bind form and receive upload event
+    F->>S: Read MultipartFile in request
+    S->>R: Stream file to temporary storage
     R-->>S: Storage key
-    S-->>F: Metadata và tham chiếu
-    F->>F: Giữ metadata trong flowScope
+    S-->>F: Metadata and reference
+    F->>F: Store metadata in flowScope
 ~~~
 
-Multipart resolver không tự quyết định file được lưu nghiệp vụ ở đâu. Nó giúp Spring đọc các part của request. Việc kiểm tra nội dung, lưu vào vùng tạm, quét tệp và quyết định thời điểm xác nhận vẫn thuộc ứng dụng.
+The multipart resolver does not decide where business files live. It merely helps Spring read request parts. Content inspection, staging, malware scanning, and deciding when to commit remain application responsibilities.
 
-Nếu request không được nhận diện là multipart, trường file có thể không được binding như mong đợi. Nếu container từ chối request vì vượt giới hạn, request có thể thất bại trước khi transition của flow được thực thi. Vì vậy, cần cấu hình và kiểm tra cả tầng Servlet lẫn tầng flow.
+If the request is not recognized as multipart, the file field may fail to bind as expected. If the container rejects the request for exceeding limits, it may fail before the flow transition ever runs. Configure and test both the Servlet layer and the flow layer.
 
-## 2. Cấu hình multipart resolver và giới hạn dung lượng
+## 2. Configuring the Multipart Resolver and Size Limits
 
-Trong Spring MVC dùng Servlet 3.0 trở lên, có thể đăng ký resolver như sau:
+In Spring MVC on Servlet 3.0+, register the resolver like this:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -70,9 +70,9 @@ public class MultipartConfig {
 }
 ~~~
 
-Bean phải nằm trong web application context phục vụ **DispatcherServlet**. Tên **multipartResolver** là quan trọng vì Spring MVC tra cứu resolver theo tên quy ước này.
+The bean must reside in the web application context serving **DispatcherServlet**. The name **multipartResolver** matters because Spring MVC looks up the resolver by this conventional bean name.
 
-**StandardServletMultipartResolver** dựa vào cấu hình multipart của Servlet. Trong ứng dụng dùng Java-based Servlet initializer, có thể đặt giới hạn trên servlet registration:
+**StandardServletMultipartResolver** relies on Servlet multipart configuration. In apps using a Java-based Servlet initializer, set limits on servlet registration:
 
 ~~~java
 import jakarta.servlet.MultipartConfigElement;
@@ -97,23 +97,23 @@ public class WebAppInitializer
         );
     }
 
-    // Các phương thức cấu hình root context, servlet context
-    // và servlet mapping được khai báo theo ứng dụng.
+    // Configure root context, servlet context,
+    // and servlet mappings as required by your app.
 }
 ~~~
 
-Ví dụ trên dùng namespace **jakarta.servlet**, phù hợp với ứng dụng trên nền Jakarta Servlet. Nếu dự án đang dùng Spring Framework và Servlet API thế hệ cũ, hãy dùng package **javax.servlet** tương ứng. Không trộn hai namespace trong cùng một ứng dụng.
+The example uses the **jakarta.servlet** namespace, suitable for Jakarta Servlet applications. If your project runs on an older Spring Framework and Servlet API generation, use the corresponding **javax.servlet** package instead. Never mix both namespaces in the same application.
 
-Bốn tham số của **MultipartConfigElement** lần lượt là:
+The four parameters of **MultipartConfigElement** are:
 
-| Tham số | Giá trị ví dụ | Ý nghĩa |
+| Parameter | Example value | Meaning |
 |---|---:|---|
-| Location | Thư mục tạm của hệ điều hành | Nơi container có thể ghi các part tạm. Nên chọn thư mục riêng, có quyền ghi và không nằm trong web root công khai. |
-| Max file size | 10 MiB | Giới hạn kích thước của một file part. |
-| Max request size | 12 MiB | Giới hạn tổng kích thước của toàn bộ multipart request, gồm các part và phần overhead. |
-| File size threshold | 1 MiB | Ngưỡng để container quyết định giữ dữ liệu part trong bộ nhớ hay ghi ra vùng lưu tạm. Đây không phải giới hạn tối đa của file. |
+| Location | OS temp directory | Directory where the container may write temporary parts. Choose a dedicated writable folder outside the public web root. |
+| Max file size | 10 MiB | Size limit for a single file part. |
+| Max request size | 12 MiB | Total size limit for the entire multipart request, including parts and overhead. |
+| File size threshold | 1 MiB | Threshold deciding whether the container keeps a part in memory or spills it to temp storage. Not a max file limit. |
 
-Trong ứng dụng Spring Boot, có thể khai báo các giới hạn tương ứng bằng cấu hình:
+In a Spring Boot application, configure equivalent limits via properties:
 
 ~~~properties
 spring.servlet.multipart.max-file-size=10MB
@@ -122,15 +122,15 @@ spring.servlet.multipart.file-size-threshold=1MB
 spring.servlet.multipart.location=/var/tmp/booking-uploads
 ~~~
 
-Spring Boot tự cấu hình hạ tầng multipart theo các thuộc tính này trong trường hợp cấu hình mặc định. Không cần tạo thêm một resolver thủ công nếu ứng dụng đã dùng cấu hình tự động và không có yêu cầu tùy biến.
+Spring Boot auto-configures multipart infrastructure from these properties under default setups. Do not manually define an extra resolver if your app already uses auto-configuration and needs no customization.
 
-Hãy chọn giới hạn dựa trên loại tài liệu, lưu lượng đồng thời và dung lượng đĩa tạm. Ví dụ, nếu cho phép một file tối đa 10 MiB và form có thêm các trường văn bản, **max-request-size** phải lớn hơn giới hạn một file một khoảng hợp lý. Nếu form cho phép nhiều file, giới hạn request phải đủ cho tổng kích thước các file cùng những part khác.
+Choose limits based on document types, concurrency, and temp disk space. For example, if a single file can be up to 10 MiB and the form includes text fields, **max-request-size** must exceed the per-file limit with reasonable headroom. If a form accepts multiple files, the request cap must cover the combined size of all files plus other parts.
 
-Giới hạn ở Servlet container chưa phải toàn bộ hệ thống. Reverse proxy, API gateway, nền tảng hosting hoặc bộ cân bằng tải có thể có giới hạn request riêng. Hãy đồng bộ các giới hạn đó và kiểm tra dung lượng thư mục tạm để tránh lỗi khi nhiều người tải tệp đồng thời.
+Servlet container limits are not the entire system. Reverse proxies, API gateways, hosting platforms, and load balancers may enforce their own request limits. Align those caps and monitor temp disk space to prevent errors during concurrent uploads.
 
-## 3. Liên kết trường file với form model
+## 3. Binding the File Field to a Form Model
 
-Tạo một đối tượng biểu mẫu có thuộc tính nhận tệp. Ví dụ:
+Create a form object with a property receiving the file. Example:
 
 ~~~java
 import org.springframework.web.multipart.MultipartFile;
@@ -158,24 +158,24 @@ public class DocumentUploadForm {
 }
 ~~~
 
-**MultipartFile** đại diện cho nội dung file đã được Spring phân tích từ request. Nó cung cấp các thông tin như tên file gốc, content type, kích thước và luồng đọc nội dung. Đối tượng này phù hợp để xử lý trong request upload hiện tại.
+**MultipartFile** represents file content parsed by Spring from the request. It exposes original filename, content type, size, and an input stream to read content. This object is suited for handling within the current upload request.
 
-View JSP có thể gửi file và event upload như sau:
+A JSP view can submit the file and upload event like this:
 
 ~~~jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 
-<h1>Tải tài liệu lên</h1>
+<h1>Upload Document</h1>
 
 <form:form modelAttribute="uploadForm"
            action="${flowExecutionUrl}"
            method="post"
            enctype="multipart/form-data">
 
-    <label for="description">Mô tả</label>
+    <label for="description">Description</label>
     <form:input id="description" path="description"/>
 
-    <label for="file">Chọn tài liệu</label>
+    <label for="file">Select document</label>
     <input id="file"
            type="file"
            name="file"
@@ -183,24 +183,24 @@ View JSP có thể gửi file và event upload như sau:
 
     <button type="submit"
             name="_eventId_upload"
-            value="upload">Tải lên</button>
+            value="upload">Upload</button>
 </form:form>
 ~~~
 
-Các điểm cần chú ý:
+Key points:
 
-- **enctype="multipart/form-data"** yêu cầu trình duyệt gửi nội dung file dưới dạng multipart.
-- **name="file"** phải trùng với thuộc tính **file** của form model để data binding nhận đúng part.
-- **action="${flowExecutionUrl}"** gửi request đến URL của flow execution hiện tại.
-- **_eventId_upload** gửi event **upload** để transition trong state xử lý tệp.
+- **enctype="multipart/form-data"** tells the browser to send file contents as multipart data.
+- **name="file"** must match the **file** property on the form model so data binding picks up the right part.
+- **action="${flowExecutionUrl}"** submits the request to the current flow execution URL.
+- **_eventId_upload** signals the **upload** event to the state transition handling the file.
 
-Thuộc tính **accept** chỉ hỗ trợ giao diện chọn file của trình duyệt. Nó không phải cơ chế bảo vệ và không ngăn request gửi tệp có định dạng khác. Máy chủ vẫn phải xác minh nội dung thực tế.
+The **accept** attribute only assists the browser's file picker UI. It is not a security control and does not stop requests from sending other formats. The server must still verify actual content.
 
-Nếu ứng dụng bật Spring Security CSRF, biểu mẫu phải gửi CSRF token theo cấu hình bảo mật hiện hành. Việc upload cũng cần kiểm tra quyền của người dùng đối với quy trình và tài liệu đích.
+If the app enables Spring Security CSRF, the form must submit the CSRF token per active security configuration. Uploading must also verify the user's permission for the target workflow and record.
 
-## 4. Xử lý tệp ngay trong transition
+## 4. Processing the File Inside the Transition
 
-Một flow có thể nhận file ở state **upload**, chuyển sang màn hình rà soát sau khi lưu tệp tạm. Ví dụ:
+A flow can accept a file in the **upload** state and advance to a review screen after staging the file. Example:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -249,34 +249,34 @@ Một flow có thể nhận file ở state **upload**, chuyển sang màn hình 
 </flow>
 ~~~
 
-Trong ví dụ, **documentService.stage(...)** đọc nội dung **MultipartFile** ngay trong request gửi event upload và lưu tệp vào vùng lưu trữ tạm. Dịch vụ trả về một đối tượng mô tả tệp đã lưu, được giữ trong **flowScope.stagedDocument**. Sau khi lưu thành công, thuộc tính file trong form model được đặt lại thành null để flow không tiếp tục giữ tham chiếu đến đối tượng multipart của request.
+In this example, **documentService.stage(...)** reads the **MultipartFile** during the upload-event request itself and saves the file to temporary storage. The service returns a descriptor for the staged file, stored in **flowScope.stagedDocument**. After staging succeeds, the form model's `file` property is reset to `null` so the flow does not continue holding a reference to the request-bound multipart object.
 
-Đối tượng **stagedDocument** chỉ nên chứa dữ liệu cần cho các bước sau, chẳng hạn:
+The **stagedDocument** object should contain only data needed for later steps, such as:
 
-- Mã tham chiếu hoặc storage key của tệp tạm.
-- Tên file đã được chuẩn hóa để hiển thị.
-- Kích thước và loại nội dung đã xác minh.
-- Checksum hoặc mã phiên bản nếu cần đối chiếu.
-- Trạng thái xử lý, ví dụ đang chờ xác nhận hoặc đã quét an toàn.
+- Reference ID or storage key of the temporary file.
+- Sanitized display filename.
+- Verified size and content type.
+- Checksum or version identifier if verification is needed.
+- Processing status, e.g., pending confirmation or malware-scanned clean.
 
-Khi người dùng xác nhận, **documentService.confirm(...)** chuyển tệp tạm sang trạng thái lưu trữ chính thức hoặc gắn nó với hồ sơ nghiệp vụ. Khi người dùng hủy, **documentService.discard(...)** xóa tệp tạm và metadata liên quan.
+When the user confirms, **documentService.confirm(...)** promotes the temporary file to permanent storage or links it to the business record. When the user cancels, **documentService.discard(...)** deletes the temporary file and related metadata.
 
-Trong ứng dụng thực tế, hãy xử lý cả trường hợp dịch vụ lưu tệp thất bại giữa chừng. Dịch vụ nên đóng stream trong mọi nhánh, xóa đối tượng lưu tạm nếu thao tác không hoàn tất và trả lỗi phù hợp cho flow. Nếu flow có thể kết thúc do timeout hoặc lỗi hệ thống mà không đi qua transition cancel, vùng lưu trữ tạm cần TTL hoặc cơ chế dọn dẹp định kỳ để thu hồi các tệp mồ côi.
+In production, handle mid-upload storage failures too. The service must close streams along all paths, remove partial temporary objects if saving fails, and return an appropriate error to the flow. If a flow can end via timeout or system failure without traversing the cancel transition, temporary storage needs a TTL or scheduled cleanup job to reclaim orphaned files.
 
-## 5. Giới hạn dữ liệu được giữ trong flow
+## 5. Limiting Data Retained in the Flow
 
-Điểm quan trọng nhất là phân biệt nội dung tệp với thông tin tham chiếu đến tệp.
+The single most important point is separating file contents from file reference metadata.
 
-**Không nên giữ các dữ liệu sau trong flow scope lâu dài:**
+**Never retain the following in long-lived flow scope:**
 
-- Đối tượng **MultipartFile** sau khi request upload kết thúc.
-- Mảng byte lớn như **byte[]** chứa toàn bộ tệp.
-- Chuỗi Base64 của nội dung file.
-- Stream đang mở, request object hoặc đối tượng phụ thuộc vào tài nguyên tạm của container.
+- **MultipartFile** instances after the upload request completes.
+- Large byte arrays like **byte[]** holding the entire file.
+- Base64 strings of file contents.
+- Open streams, request objects, or objects tied to temporary container resources.
 
-Những dữ liệu này có thể làm flow execution phình to, tốn bộ nhớ và khiến việc lưu snapshot/khôi phục execution trở nên khó khăn. Một số đối tượng còn gắn với vòng đời của request, nên không thể dựa vào chúng ở request tiếp theo.
+These bloat flow executions, waste memory, and make execution snapshotting/restoration brittle. Some objects are tied to the HTTP request lifecycle and cannot be relied upon in subsequent requests.
 
-Thay vào đó, hãy lưu nội dung tệp trong vùng lưu trữ phù hợp và giữ một tham chiếu nhỏ trong flow:
+Instead, store file bytes in proper storage and keep a tiny reference in the flow:
 
 ~~~java
 public class StagedDocument {
@@ -288,11 +288,11 @@ public class StagedDocument {
     private String checksum;
     private String status;
 
-    // Constructors, getters và setters
+    // Constructors, getters, and setters
 }
 ~~~
 
-Dịch vụ lưu tệp nên đọc theo stream thay vì gọi **getBytes()** cho các file lớn:
+The storage service should stream data rather than calling **getBytes()** for large files:
 
 ~~~java
 public StagedDocument stage(
@@ -300,83 +300,83 @@ public StagedDocument stage(
         String description) throws IOException {
 
     if (file == null || file.isEmpty()) {
-        throw new IllegalArgumentException("Vui lòng chọn tệp");
+        throw new IllegalArgumentException("Please select a file");
     }
 
-    // Kiểm tra giới hạn nghiệp vụ trước khi lưu.
-    // Tạo storage key ngẫu nhiên, không dùng tên file làm đường dẫn.
-    // Sao chép file.getInputStream() vào vùng lưu trữ tạm theo stream.
-    // Đóng stream và trả về metadata cùng storage key.
+    // Check business limits before storing.
+    // Generate a random storage key; never use the filename as a path.
+    // Stream file.getInputStream() into temporary storage.
+    // Close streams and return metadata plus storage key.
     return temporaryDocumentStorage.store(file, description);
 }
 ~~~
 
-Phần **temporaryDocumentStorage.store(...)** là dịch vụ hạ tầng của ứng dụng. Nó cần đảm bảo stream được đóng đúng cách, tệp được ghi hoàn chỉnh và đối tượng dở dang được dọn khi có lỗi. Ví dụ trên minh họa cấu trúc xử lý; phần lưu trữ cụ thể phụ thuộc việc ứng dụng dùng filesystem riêng, object storage hay dịch vụ tài liệu.
+**temporaryDocumentStorage.store(...)** is an application infrastructure service. It must close streams reliably, write files atomically/completely, and clean up partials on error. This snippet shows the processing structure; concrete storage depends on whether your app uses a private filesystem, object storage, or a document service.
 
-Giới hạn payload của flow repository là một vấn đề riêng với giới hạn multipart request. Một request có thể hợp lệ ở tầng upload nhưng vẫn làm flow state quá lớn nếu ứng dụng lưu cả nội dung file vào scope. Ngược lại, giữ một storage key ngắn trong flow không làm thay đổi kích thước file đã tải lên. Vì vậy, cần kiểm tra độc lập giới hạn upload và kích thước dữ liệu flow được lưu.
+Flow repository payload limits are separate from multipart request limits. A request may pass upload-layer limits yet still bloat flow state if the app stores file contents in scope. Conversely, keeping a short storage key in flow state is unaffected by uploaded file size. Verify upload limits and persisted flow-state sizes independently.
 
-## 6. Kiểm tra kích thước và loại nội dung
+## 6. Validating Size and Content Type
 
-Không nên chỉ dựa vào tên phần mở rộng hoặc content type do trình duyệt gửi. Các giá trị đó có thể bị giả mạo. Một quy trình kiểm tra thực tế thường gồm:
+Never rely solely on file extensions or browser-supplied content types. Both can be spoofed. A practical validation pipeline typically includes:
 
-1. Kiểm tra part có tồn tại và không rỗng.
-2. Kiểm tra kích thước theo giới hạn nghiệp vụ của loại tài liệu.
-3. Chuẩn hóa tên file để hiển thị; không dùng trực tiếp tên gốc làm đường dẫn trên filesystem.
-4. Xác định định dạng từ nội dung thực tế hoặc chữ ký file (magic bytes), kết hợp allowlist định dạng được hỗ trợ.
-5. Quét mã độc hoặc kiểm tra an toàn nội dung theo yêu cầu của hệ thống.
-6. Lưu vào vùng tạm riêng tư và chỉ cho phép người dùng có quyền truy cập đọc lại.
-7. Chỉ chuyển sang lưu trữ chính thức sau khi flow hoàn tất bước xác nhận.
+1. Verify the part exists and is non-empty.
+2. Check size against business limits for that document category.
+3. Sanitize the filename for display; never use the original filename directly as a filesystem path.
+4. Inspect actual content or file signatures (magic bytes) against an allowlist of supported formats.
+5. Scan for malware or run content-safety checks per system requirements.
+6. Save to private temporary storage readable only by authorized users.
+7. Move to official permanent storage only after the flow completes confirmation.
 
-Ví dụ, hệ thống chỉ cho phép PDF và ảnh JPEG/PNG thì cần kiểm tra nội dung thực tế có thuộc các định dạng đó. Việc form có **accept=".pdf,.png,.jpg"** không thay thế bước kiểm tra trên máy chủ.
+For example, if the system permits only PDF and JPEG/PNG images, inspect actual bytes to confirm the file belongs to those formats. Setting **accept=".pdf,.png,.jpg"** on the form never replaces server-side checks.
 
-Ngoài giới hạn của container, dịch vụ có thể đặt giới hạn nghiệp vụ nhỏ hơn. Chẳng hạn, container chấp nhận file đến 10 MiB nhưng một loại chứng từ cụ thể chỉ được phép tối đa 5 MiB. Dịch vụ phải từ chối file vượt giới hạn nghiệp vụ và trả thông báo có thể hiển thị trong view.
+In addition to container caps, services may enforce tighter business limits. For instance, the container may accept up to 10 MiB while a specific document type caps at 5 MiB. The service must reject files exceeding business limits and return a message suitable for display in the view.
 
-Cũng cần tính đến giới hạn theo người dùng hoặc theo quy trình: tổng dung lượng tài liệu đã tải lên, số file được đính kèm, số request đồng thời và dung lượng còn trống của vùng lưu tạm. Các giới hạn này giúp ngăn một flow đơn lẻ chiếm quá nhiều tài nguyên.
+Also account for per-user or per-workflow quotas: total uploaded volume, attached file count, concurrent requests, and available temporary storage capacity. These limits prevent a single flow from exhausting resources.
 
-## 7. Xử lý lỗi upload và dọn dẹp
+## 7. Handling Upload Errors and Cleanup
 
-Lỗi multipart có thể xảy ra ở nhiều thời điểm. Nếu file vượt **max-file-size** hoặc toàn request vượt **max-request-size**, Servlet container có thể từ chối request trong quá trình phân tích multipart. Khi đó, transition **upload** chưa chắc đã được thực thi. Ứng dụng cần có exception handling phù hợp ở tầng web để hiển thị thông báo dễ hiểu và cho phép người dùng thử lại.
+Multipart failures can happen at multiple points. If a file exceeds **max-file-size** or the request exceeds **max-request-size**, the Servlet container may reject the request during multipart parsing. When that happens, the **upload** transition might never execute. Your app needs proper web-layer exception handling to present clear messages and let users retry.
 
-Các lỗi thường gặp:
+Common pitfalls:
 
-| Biểu hiện | Nơi cần kiểm tra |
+| Symptom | Where to check |
 |---|---|
-| Thuộc tính file luôn null | Form thiếu multipart encoding, sai tên field, hoặc multipart resolver chưa được đăng ký đúng context. |
-| Request bị từ chối trước khi vào flow | File/request vượt giới hạn của Servlet container, reverse proxy hoặc gateway. |
-| Upload thành công nhưng bước sau không tìm thấy file | Chỉ giữ MultipartFile hoặc file tạm của request thay vì storage key bền vững. |
-| Flow state tăng kích thước sau upload | Lưu byte array, Base64 hoặc đối tượng file vào flow scope. |
-| Người dùng hủy nhưng tệp tạm còn lại | Transition hủy chưa gọi dịch vụ dọn dẹp hoặc luồng timeout không được thu hồi. |
-| Nhiều file cùng ghi đè | Dùng tên file gốc làm tên lưu trữ thay vì storage key duy nhất. |
-| Tệp có phần mở rộng hợp lệ nhưng nội dung nguy hiểm | Chỉ kiểm tra tên file hoặc content type do client gửi. |
+| File property is always null | Form lacks multipart encoding, mismatched field name, or `multipartResolver` registered in wrong context. |
+| Request rejected before entering flow | File/request exceeds limits on Servlet container, reverse proxy, or gateway. |
+| Upload succeeds yet next step cannot find file | Stored `MultipartFile` or request temp file instead of a durable storage key. |
+| Flow state balloons after upload | Stored byte array, Base64, or file object in `flowScope`. |
+| User cancels yet temp file lingers | Cancel transition did not invoke cleanup service or timed-out flows are never swept. |
+| Concurrent uploads overwrite each other | Used original filename as storage name instead of unique storage key. |
+| Valid extension hides malicious payload | Checked only filename or client-supplied content type. |
 
-Một vùng lưu tạm nên có thời hạn sống rõ ràng. Mỗi đối tượng tạm cần được gắn với flow hoặc hồ sơ sở hữu để chỉ đúng người có quyền mới có thể xác nhận, tải xuống hoặc xóa. Khi flow kết thúc thành công, dịch vụ đánh dấu tệp đã được gắn với nghiệp vụ. Khi hủy, dịch vụ xóa tệp tạm. Với flow bị bỏ dở hoặc session hết hạn, một tác vụ dọn dẹp dựa trên TTL sẽ thu hồi những tệp không còn được tham chiếu.
+Temporary storage should have a clear time-to-live. Associate each staged object with its owning flow or record so only authorized users can confirm, download, or delete it. When the flow succeeds, the service promotes or binds the file to the business record. On cancel, the service deletes the temp file. For abandoned flows or expired sessions, a TTL-based cleanup job reclaims unreferenced files.
 
-Không nên xóa một tệp chỉ dựa vào storage key do client gửi lên. Hãy lấy key từ dữ liệu flow đã được máy chủ quản lý, đồng thời xác minh quyền sở hữu trước khi xóa hoặc xác nhận.
+Never delete a file solely by trusting a storage key submitted from the client. Read the key from server-managed flow data and verify ownership before deleting or confirming.
 
-## 8. Kiểm thử upload và giới hạn flow
+## 8. Testing Uploads and Flow Limits
 
-Một bộ kiểm thử tốt cần xác nhận cả request multipart, binding, lưu trữ và trạng thái của flow execution.
+A strong test suite verifies multipart requests, binding, storage, and flow execution state.
 
-| Trường hợp | Kết quả cần xác nhận |
+| Case | Outcome to verify |
 |---|---|
-| Tải file hợp lệ dưới giới hạn | Event upload được nhận, dịch vụ lưu tệp tạm được gọi và flow chỉ giữ metadata/tham chiếu. |
-| File rỗng hoặc không chọn file | Người dùng nhận thông báo; không tạo đối tượng lưu trữ tạm. |
-| File vượt giới hạn từng file | Request bị từ chối theo cấu hình và ứng dụng hiển thị lỗi phù hợp. |
-| Tổng multipart vượt giới hạn request | Container từ chối request; không tạo trạng thái flow giả như upload thành công. |
-| Định dạng không nằm trong allowlist | Dịch vụ từ chối file và xóa dữ liệu tạm đã tạo nếu có. |
-| Người dùng xác nhận | Tệp tạm được gắn vào hồ sơ hoặc chuyển sang lưu trữ chính thức đúng một lần. |
-| Người dùng hủy | Tệp tạm được xóa hoặc đánh dấu chờ dọn theo chính sách. |
-| Flow hết hạn | Tác vụ dọn dẹp thu hồi tệp không còn được tham chiếu. |
-| Hai flow upload đồng thời | Storage key và dữ liệu của mỗi flow độc lập, không ghi đè lẫn nhau. |
+| Upload valid file under limit | `upload` event arrives, staging service is called, and flow retains only metadata/reference. |
+| Empty file or no file selected | User sees message; no temp storage object created. |
+| File exceeds per-file limit | Request rejected per config and app displays a clear error. |
+| Total multipart exceeds request limit | Container rejects request; no fake flow state marks upload successful. |
+| Format outside allowlist | Service rejects file and removes any temporary artifact if created. |
+| User confirms | Temp file attaches to record or moves to permanent storage exactly once. |
+| User cancels | Temp file deleted or marked for cleanup per policy. |
+| Flow expires | Cleanup job reclaims unreferenced files. |
+| Two concurrent upload flows | Each flow's storage key and data stay isolated without overwriting each other. |
 
-Trong kiểm thử Spring MVC, có thể dùng **MockMvc multipart request builder** để tạo request có file part. Cần giữ cùng session và URL execution khi mô phỏng các bước tiếp theo của flow. Ngoài kiểm thử trong ứng dụng, nên có kiểm thử tích hợp trên Servlet container thực tế để xác nhận giới hạn multipart được áp dụng đúng, vì giới hạn này do container thực thi.
+In Spring MVC tests, use **MockMvc's multipart request builder** to construct requests with file parts. Preserve the same HTTP session and execution URL when simulating subsequent flow steps. Beyond in-app tests, run integration tests against a real Servlet container to verify multipart limits work end-to-end, since containers enforce those limits.
 
-Khi xác nhận flow không giữ payload lớn, hãy kiểm tra đối tượng lưu trong flow chỉ gồm metadata và storage key. Kiểm tra cả trường hợp lỗi giữa chừng để chắc chắn không còn file tạm bị bỏ quên và không có transition nào đánh dấu thành công khi tệp chưa được lưu đầy đủ.
+When verifying the flow holds no heavy payload, inspect objects stored in flow scope to confirm only metadata and a storage key exist. Also test mid-operation failure paths to ensure no orphaned temp files remain and no transition marks success when storage failed.
 
-## 9. Nguyên tắc thiết kế lâu dài
+## 9. Long-Term Design Principles
 
-Hãy để Servlet container và multipart resolver chịu trách nhiệm phân tích request, để dịch vụ tài liệu chịu trách nhiệm kiểm tra và lưu nội dung, còn Spring Web Flow điều phối các bước upload, rà soát, xác nhận và hủy.
+Let the Servlet container and multipart resolver parse the request, let the document service validate and store contents, and let Spring Web Flow orchestrate upload, review, confirmation, and cancellation steps.
 
-Xử lý **MultipartFile** trong request upload hiện tại, lưu nội dung vào vùng lưu trữ riêng và xóa tham chiếu file khỏi form model sau khi xử lý. Flow chỉ giữ storage key, metadata và trạng thái nghiệp vụ cần thiết. Đặt giới hạn ở cả cấp file, cấp request, cấp người dùng và cấp hạ tầng; có cơ chế dọn dẹp cho những quy trình bị bỏ dở.
+Process **MultipartFile** within the current upload request, stream contents to private storage, and clear the file reference from the form model right afterward. Keep only the storage key, metadata, and needed business status in flow state. Enforce limits at file, request, user, and infrastructure levels, backed by cleanup jobs for abandoned journeys.
 
-Cách tổ chức này giữ cho flow execution gọn nhẹ và dễ khôi phục, trong khi nội dung tệp vẫn được quản lý theo vòng đời lưu trữ riêng. Khi hành trình cần thêm bước quét an toàn, phê duyệt hoặc thay thế tệp, bạn có thể bổ sung state và event tương ứng mà không phải đưa toàn bộ nội dung file vào trạng thái của flow.
+This structure keeps flow executions lean and easily restorable while file bytes follow their own storage lifecycle. When the journey grows to include security scanning, approvals, or file replacement, you can add matching states and events without ever packing whole file contents into flow state.

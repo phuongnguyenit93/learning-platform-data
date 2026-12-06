@@ -1,53 +1,53 @@
-# Kiểm thử phía sở hữu, cascade và orphanRemoval trong JPA
+# Testing Owning Side, Cascade, and orphanRemoval in JPA
 
-Một quan hệ JPA có thể trông hoàn toàn đúng khi nhìn vào object Java nhưng vẫn lưu sai xuống database. Ví dụ một đơn hàng có danh sách dòng hàng:
+A JPA relationship can look completely valid in Java objects while still saving incorrectly to the database. Consider a purchase order with a list of order lines:
 
 ```java
 order.getLines().add(line);
 ```
 
-Sau lời gọi trên, `order.getLines().size()` đã tăng. Nhưng điều đó **không chứng minh khóa ngoại `order_id` trong bảng dòng hàng đã được cập nhật**. Nếu quan hệ hai chiều có `mappedBy`, phía sở hữu quan hệ mới quyết định cách đồng bộ liên kết trong database. Nếu code chỉ sửa collection ở phía đối ứng, hai đầu quan hệ có thể mâu thuẫn.
+After this call, `order.getLines().size()` has increased. However, that **does not prove the `order_id` foreign key in the order lines table was updated**. In a bidirectional association using `mappedBy`, only the owning side controls how the link is synchronized in the database. If code only mutates the inverse collection, the two sides can fall out of sync.
 
-Tương tự:
+Similarly:
 
 ```java
 em.persist(order);
 ```
 
-không tự động persist mọi object liên quan nếu không có cascade phù hợp; và:
+does not automatically persist every related object without appropriate cascade settings; and:
 
 ```java
 order.removeLine(line);
 ```
 
-không tự động có nghĩa database sẽ DELETE dòng hàng, trừ khi mapping và quy trình cập nhật quan hệ đáp ứng điều kiện như `orphanRemoval = true`.
+does not automatically mean the database will DELETE the line unless the mapping and update sequence satisfy conditions such as `orphanRemoval = true`.
 
-Bài này thuộc chương **Kiểm thử JPA**, trong chủ đề **Data Persistence Relational Access ORM JPA**, với đề mục **“Kiểm thử phía sở hữu, cascade và orphanRemoval”**.
+This lesson belongs to the **JPA Testing** chapter under **Data Persistence Relational Access ORM JPA**, covering **"Testing Owning Side, Cascade, and orphanRemoval"**.
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định đúng **owning side** và **inverse side** của quan hệ JPA.
-2. Kiểm tra sự đồng bộ giữa collection ở Java và khóa ngoại trong database.
-3. Phân biệt các hành động **persist**, **merge**, **remove** được truyền qua `CascadeType` với hành vi xóa orphan.
-4. Viết integration test xác minh `@OneToMany`, `@ManyToOne` và `@OneToOne`.
-5. Phân biệt `flush()`, `commit()` và việc quan sát trạng thái từ persistence context hiện tại.
-6. Kiểm tra thao tác thêm, bỏ, xóa parent, cập nhật quan hệ và chuyển child giữa parents.
-7. Nhận biết bẫy từ `equals/hashCode`, `List`/`Set`, nullable foreign keys và các query bulk.
-8. Thiết kế test dùng transaction độc lập với fixture, đọc lại dữ liệu từ `EntityManager` mới.
-9. Sử dụng JUnit 5, JPA RESOURCE_LOCAL, Testcontainers và Spring JPA test đúng ranh giới.
-10. Tránh test xanh giả khi chỉ assert trạng thái trong bộ nhớ hoặc dùng schema tự sinh khác production.
+1. Correctly identify the **owning side** and **inverse side** of a JPA association.
+2. Verify synchronization between Java collections and database foreign keys.
+3. Distinguish **persist**, **merge**, and **remove** lifecycle propagation via `CascadeType` from orphan deletion behavior.
+4. Write integration tests verifying `@OneToMany`, `@ManyToOne`, and `@OneToOne`.
+5. Distinguish `flush()`, `commit()`, and observing state inside the current persistence context.
+6. Test adding, detaching, deleting parents, updating relationships, and moving children between parents.
+7. Recognize pitfalls involving `equals/hashCode`, `List`/`Set`, nullable foreign keys, and bulk queries.
+8. Design tests using independent transactions with fixtures, reading data back from a fresh `EntityManager`.
+9. Use JUnit 5, JPA `RESOURCE_LOCAL`, Testcontainers, and Spring JPA tests at the proper boundaries.
+10. Avoid false-green tests that assert only in-memory state or rely on auto-generated schemas differing from production.
 
-**Thông điệp trung tâm:** *Kiểm thử quan hệ JPA phải xác minh cả graph Java lẫn trạng thái đã commit trong database. Cascade quyết định thao tác lifecycle lan truyền; owning side quyết định quan hệ được ghi thế nào; orphanRemoval quyết định điều gì xảy ra với child bị tách khỏi quan hệ sở hữu vòng đời.*
+**Core message:** *Testing JPA relationships must verify both the Java graph and committed database state. Cascade determines how lifecycle operations propagate; the owning side determines how the relationship is written; `orphanRemoval` determines what happens to a child detached from a parent-owned lifecycle.*
 
 ---
 
-## 1. Ba khái niệm độc lập phải kiểm thử riêng
+## 1. Three Independent Concepts That Must Be Tested Separately
 
-### 1.1. Owning side — phía sở hữu quan hệ
+### 1.1. Owning Side
 
-Trong một association hai chiều, JPA chỉ định một phía là **owning side**. Phía này kiểm soát cập nhật biểu diễn quan hệ trong database.
+In a bidirectional association, JPA designates one side as the **owning side**. This side controls updates to the database representation of the relationship.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -68,11 +68,11 @@ class OrderLine {
 }
 ```
 
-`OrderLine.order` là phía sở hữu. `PurchaseOrder.lines` là phía đối ứng, được khai báo bởi `mappedBy = "order"`.
+`OrderLine.order` is the owning side. `PurchaseOrder.lines` is the inverse side, declared via `mappedBy = "order"`.
 
-### 1.2. Cascade — lan truyền thao tác lifecycle
+### 1.2. Cascade — Propagating Lifecycle Operations
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -82,13 +82,13 @@ Ví dụ:
 private List<OrderLine> lines;
 ```
 
-Khi `em.persist(order)`, JPA có thể lan truyền `persist` tới các lines phù hợp, theo association được cascade.
+On `em.persist(order)`, JPA propagates `persist` to matching lines along the cascaded association.
 
-Điều này **không làm thay đổi phía sở hữu khóa ngoại**.
+This **does not change which side owns the foreign key**.
 
-### 1.3. orphanRemoval — xử lý child bị loại khỏi quan hệ
+### 1.3. orphanRemoval — Handling a Child Detached from the Relationship
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -98,32 +98,32 @@ Ví dụ:
 private List<OrderLine> lines;
 ```
 
-Khi một **managed child có vòng đời phụ thuộc parent** bị tách khỏi association được cấu hình, provider thực hiện thao tác remove theo semantics của JPA, thường vào lúc flush.
+When a **managed child whose lifecycle depends on the parent** is detached from the configured association, the provider executes a remove operation per JPA semantics, typically at flush.
 
-Điều này khác với `CascadeType.REMOVE`, vốn chủ yếu lan truyền hành động xóa **parent** sang các target được cascade.
+This differs from `CascadeType.REMOVE`, which primarily propagates deleting the **parent** to cascaded targets.
 
-### 1.4. Bảng phân biệt
+### 1.4. Comparison Table
 
-| Cơ chế | Câu hỏi được trả lời | Không tự bảo đảm |
+| Mechanism | Question answered | What it does NOT automatically guarantee |
 | --- | --- | --- |
-| Owning side | Phía nào điều khiển liên kết DB? | Persist/remove tự động |
-| `mappedBy` | Property nào bên kia sở hữu? | Hai phía Java tự đồng bộ |
-| `CascadeType.PERSIST` | Persist parent có lan sang child? | Xóa orphan khi rời collection |
-| `CascadeType.MERGE` | Merge graph có lan sang child? | Mọi detached graph đều an toàn |
-| `CascadeType.REMOVE` | Remove parent có lan sang child? | Remove child khỏi collection sẽ DELETE |
-| `CascadeType.ALL` | Áp dụng toàn bộ cascade operations | Một domain aggregate an toàn trong mọi quan hệ |
-| `orphanRemoval = true` | Child bị tách khỏi association có bị remove? | Chuyển child đã orphan sang parent khác an toàn |
-| DB `ON DELETE CASCADE` | DB xóa dependent rows khi xóa key cha | JPA callback/context semantics giống cascade remove |
+| Owning side | Which side controls the DB link? | Automatic persist/remove |
+| `mappedBy` | Which property on the other side owns it? | Automatic sync of both Java sides |
+| `CascadeType.PERSIST` | Does persisting parent propagate to child? | Deleting orphans removed from collection |
+| `CascadeType.MERGE` | Does merging graph propagate to child? | Every detached graph is safe |
+| `CascadeType.REMOVE` | Does removing parent propagate to child? | Removing child from collection triggers DELETE |
+| `CascadeType.ALL` | Applies all cascade operations | A domain aggregate is safe across all links |
+| `orphanRemoval = true` | Is a detached child removed? | Safely moving an orphaned child to another parent |
+| DB `ON DELETE CASCADE` | Does DB delete dependent rows when parent key deleted? | JPA callbacks/context semantics matching cascade remove |
 
-**Một bài test đúng cần nêu rõ cơ chế nào đang được kiểm chứng, không gộp mọi kết quả thành “cascade hoạt động”.**
+**A proper test states clearly which mechanism it verifies, rather than lumping every result under "cascade works."**
 
 ---
 
-# Phần I — Phía sở hữu và biểu diễn quan hệ
+# Part I — Owning Side and Relationship Representation
 
-## 2. Khóa ngoại nằm ở đâu?
+## 2. Where Does the Foreign Key Live?
 
-Với mô hình đơn hàng:
+In the order model:
 
 ```text
 purchase_orders
@@ -142,43 +142,43 @@ order_lines
 +----+----------+-------+
 ```
 
-Trong mapping bidirectional `@OneToMany(mappedBy = "order")` + `@ManyToOne`, cột `order_lines.order_id` do property `OrderLine.order` quản lý.
+In a bidirectional `@OneToMany(mappedBy = "order")` + `@ManyToOne` mapping, column `order_lines.order_id` is managed by `OrderLine.order`.
 
 ```text
 PurchaseOrder.lines            OrderLine.order
     inverse side                  owning side
          |                            |
-         +------- cùng quan hệ --------+
+         +----- same relationship ----+
                                       |
                                       v
                               order_lines.order_id
 ```
 
-### 2.1. `mappedBy` trỏ tới property Java
+### 2.1. `mappedBy` Points to a Java Property
 
 ```java
 @OneToMany(mappedBy = "order")
 ```
 
-`"order"` là tên property `OrderLine.order`, **không phải** tên cột `order_id`.
+`"order"` is the Java property name `OrderLine.order`, **not** the column name `order_id`.
 
-Sai:
+Incorrect:
 
 ```java
 @OneToMany(mappedBy = "order_id")
 ```
 
-nếu child không có property Java tên `order_id`.
+unless the child actually has a Java property named `order_id`.
 
-### 2.2. Phía collection không luôn là owner
+### 2.2. The Collection Side Is Not Always the Owner
 
-Nhiều người nghĩ `PurchaseOrder` là parent nên luôn là owning side của mọi association. Trong mapping bidirectional này, điều đó sai.
+Many assume `PurchaseOrder` is the parent and therefore always owns every association. In this bidirectional mapping, that assumption is false.
 
-**Aggregate root theo domain design** và **owning side theo JPA mapping** là hai khái niệm khác nhau.
+**Aggregate root in domain design** and **owning side in JPA mapping** are two distinct concepts.
 
-Parent có thể là nơi expose domain methods như `addLine`, nhưng khóa ngoại vẫn được đồng bộ từ `OrderLine.order`.
+The parent can expose domain methods like `addLine`, yet the foreign key is still synchronized from `OrderLine.order`.
 
-### 2.3. Cascade không đổi owner
+### 2.3. Cascade Does Not Change Ownership
 
 ```java
 @OneToMany(
@@ -187,13 +187,13 @@ Parent có thể là nơi expose domain methods như `addLine`, nhưng khóa ngo
 )
 ```
 
-Dù đặt cascade trên `PurchaseOrder.lines`, property điều khiển FK vẫn là `OrderLine.order`.
+Even with cascade placed on `PurchaseOrder.lines`, the property governing the FK remains `OrderLine.order`.
 
 ---
 
-## 3. Tại sao chỉ sửa phía inverse là nguy hiểm?
+## 3. Why Mutating Only the Inverse Side Is Dangerous
 
-Sai:
+Incorrect:
 
 ```java
 PurchaseOrder order = em.find(
@@ -206,34 +206,34 @@ OrderLine line = em.find(
 
 order.getLines().add(line);
 
-// Quên: line.setOrder(order)
+// Forgot: line.setOrder(order)
 ```
 
-Trong cùng Java object graph, collection đã có `line`. Nhưng `line.order` vẫn có thể trỏ tới parent cũ hoặc là `null`.
+Within the Java object graph, the collection now contains `line`. Yet `line.order` may still point to the previous parent or be `null`.
 
-Không được suy rằng JPA sẽ tự sửa owning property chỉ vì collection inverse được thêm phần tử.
+Never assume JPA will automatically fix the owning property merely because an element was added to the inverse collection.
 
-### 3.1. Phía nào thắng trong database?
+### 3.1. Which Side Wins in the Database?
 
-Với bidirectional association, portable application phải **duy trì nhất quán hai phía**. Trong điều kiện graph không nhất quán, provider có thể xử lý chi tiết khác nhau hoặc phát lỗi. Test không nên xây business behavior dựa trên trạng thái không nhất quán.
+In bidirectional associations, portable applications must **keep both sides consistent**. With an inconsistent graph, providers may behave differently or throw errors. Tests should not build business behavior around inconsistent graphs.
 
-### 3.2. Test chỉ nhìn Java collection sẽ xanh giả
+### 3.2. Tests Inspecting Only the Java Collection Produce False Greens
 
 ```java
 assertEquals(2, order.getLines().size());
 ```
 
-Assertion này chỉ chứng minh cấu trúc Java hiện tại có hai phần tử.
+This assertion only proves the current Java structure holds two elements.
 
-Để kiểm tra FK, cần:
+To verify the FK, you must:
 
-1. Đồng bộ và commit transaction.
-2. Đóng hoặc bỏ persistence context cũ.
-3. Mở EntityManager khác.
-4. Đọc lại `OrderLine.order.id` hoặc truy vấn `order_id` thực tế.
-5. Assert liên kết đã commit.
+1. Synchronize and commit the transaction.
+2. Close or discard the old persistence context.
+3. Open a fresh `EntityManager`.
+4. Read back `OrderLine.order.id` or query the actual `order_id`.
+5. Assert the committed link.
 
-### 3.3. Helper giữ hai phía đồng bộ
+### 3.3. Helpers Keep Both Sides Synchronized
 
 ```java
 public void addLine(OrderLine line) {
@@ -262,13 +262,13 @@ public void removeLine(OrderLine line) {
 }
 ```
 
-Một **domain method** kiểm soát cả collection và owning property sẽ đáng tin cậy hơn việc mở public setters/collections cho mọi caller sửa tùy ý.
+A **domain method** controlling both the collection and the owning property is far more reliable than exposing public setters/collections for callers to mutate arbitrarily.
 
 ---
 
-## 4. Khác biệt với unidirectional @OneToMany
+## 4. Differences with Unidirectional @OneToMany
 
-JPA có thể map unidirectional one-to-many:
+JPA can map a unidirectional one-to-many:
 
 ```java
 @OneToMany
@@ -276,32 +276,32 @@ JPA có thể map unidirectional one-to-many:
 private List<OrderLine> lines;
 ```
 
-Trong mapping này, **không có `mappedBy`**. Cách mô tả ownership và SQL updates khác bidirectional association.
+In this mapping, **there is no `mappedBy`**. Ownership semantics and SQL updates differ from bidirectional associations.
 
-Nếu unidirectional one-to-many không có `@JoinColumn`, provider có thể sử dụng join table theo mapping defaults.
+If a unidirectional one-to-many omits `@JoinColumn`, the provider may use a join table under default mapping rules.
 
-### 4.1. Không áp kết luận cứng cho mọi @OneToMany
+### 4.1. Do Not Apply Rigid Rules to Every @OneToMany
 
-Câu “many side luôn là owner” chỉ đúng cho **bidirectional many-to-one/one-to-many** theo semantics tương ứng. Unidirectional mappings có cách sở hữu association khác.
+The rule "the many side is always the owner" applies only to **bidirectional many-to-one/one-to-many** mappings per standard semantics. Unidirectional mappings manage association ownership differently.
 
-### 4.2. Test đúng DDL thực tế
+### 4.2. Test the Actual Resulting DDL
 
-Khi chuyển từ bidirectional sang unidirectional mapping, cần kiểm tra:
+When switching between bidirectional and unidirectional mappings, check:
 
-- Có join table hay FK?
-- Nullable và foreign-key constraints.
-- SQL UPDATEs/DELETEs provider sinh.
+- Is there a join table or an FK?
+- Nullability and foreign-key constraints.
+- SQL UPDATEs/DELETEs emitted by the provider.
 - Orphan deletion.
-- Các thao tác add/remove.
-- Migration schema.
+- Add/remove operations.
+- Schema migrations.
 
-Không chỉ so sánh số phần tử trong Java collection.
+Never rely solely on checking the size of a Java collection.
 
 ---
 
-## 5. @OneToOne và phía sở hữu
+## 5. @OneToOne and the Owning Side
 
-Một bidirectional one-to-one:
+A bidirectional one-to-one:
 
 ```java
 @Entity
@@ -330,29 +330,29 @@ class CustomerProfile {
 }
 ```
 
-`CustomerProfile.customer` là owning side do `@JoinColumn`; `Customer.profile` là inverse side do `mappedBy`.
+`CustomerProfile.customer` is the owning side due to `@JoinColumn`; `Customer.profile` is the inverse side due to `mappedBy`.
 
-### 5.1. Thay một profile
+### 5.1. Replacing a Profile
 
-Khi business muốn xóa profile cũ và tạo profile mới, helper phải xử lý cả hai phía. Với `orphanRemoval = true`, profile cũ có thể được schedule DELETE, profile mới có thể được persist qua cascade.
+When business logic replaces an old profile with a new one, helpers must update both sides. With `orphanRemoval = true`, the old profile can be scheduled for DELETE while the new profile persists via cascade.
 
-### 5.2. Unique và thứ tự SQL
+### 5.2. Uniqueness and SQL Ordering
 
-Nếu database có `UNIQUE(customer_id)`, việc đổi profile cũ sang mới trong cùng flush có thể gặp constraint violation tùy thời điểm DELETE/INSERT và provider ordering.
+If the database enforces `UNIQUE(customer_id)`, swapping an old profile for a new one in the same flush can trigger a constraint violation depending on DELETE/INSERT timing and provider ordering.
 
-Không mặc định orphanRemoval bảo đảm DELETE cũ chạy trước INSERT mới trong mọi trường hợp. Test trên DB/driver mục tiêu và cân nhắc operation sequencing phù hợp.
+Never assume `orphanRemoval` guarantees the old DELETE runs before the new INSERT in every case. Test on the target DB/driver and plan operation sequencing appropriately.
 
-### 5.3. @MapsId/shared primary key
+### 5.3. @MapsId / Shared Primary Key
 
-Với one-to-one dùng shared primary key, `@MapsId` làm identity của dependent entity gắn với parent. Các thao tác replace/reparent có constraints riêng; không áp dụng máy móc pattern của một FK nullable.
+With one-to-one using a shared primary key, `@MapsId` ties the dependent entity's identity to the parent. Replace/reparent operations have distinct constraints; do not blindly apply patterns from nullable FKs.
 
 ---
 
-# Phần II — Mapping mẫu có thể kiểm thử
+# Part II — Testable Sample Mapping
 
-## 6. Thiết kế entity PurchaseOrder
+## 6. Designing the PurchaseOrder Entity
 
-Ví dụ dùng Java 17+, Jakarta Persistence 3.x, PostgreSQL và Hibernate cho bài test tích hợp. Quy tắc chính về owning side/cascade/orphanRemoval đến từ JPA; cấu hình test cụ thể có thể thay đổi theo provider.
+Examples use Java 17+, Jakarta Persistence 3.x, PostgreSQL, and Hibernate for integration testing. Core rules regarding owning side / cascade / `orphanRemoval` come from JPA; specific test settings may vary by provider.
 
 ```java
 package com.example.jpa.relationship;
@@ -438,35 +438,35 @@ public class PurchaseOrder {
 }
 ```
 
-### 6.1. Vì sao không expose collection để caller tự sửa?
+### 6.1. Why Avoid Exposing a Mutable Collection?
 
 ```java
 Collections.unmodifiableList(lines)
 ```
 
-giúp caller không làm:
+prevents callers from executing:
 
 ```java
 order.getLines().clear();
 ```
 
-mà bỏ qua việc cập nhật `OrderLine.order`.
+while bypassing updates to `OrderLine.order`.
 
-Domain methods cung cấp một cổng duy nhất để giữ invariant hai phía.
+Domain methods provide a single gateway to uphold invariants on both sides.
 
-### 6.2. Không thêm setter orderCode tùy tiện
+### 6.2. Do Not Arbitrarily Add an orderCode Setter
 
-Với ví dụ này, order code là identity nghiệp vụ ổn định. Nếu nghiệp vụ cho phép sửa, cần domain method và constraint/test tương ứng.
+In this example, `orderCode` is a stable business identity. If business rules allow editing it, add an appropriate domain method, constraints, and tests.
 
-### 6.3. CascadeType.ALL đang làm gì?
+### 6.3. What Does CascadeType.ALL Do?
 
-`ALL` gồm các cascade types do Jakarta Persistence hỗ trợ như `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH`.
+`ALL` encompasses the cascade types supported by Jakarta Persistence: `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, and `DETACH`.
 
-Đặt `ALL` ở đây vì `OrderLine` có vòng đời phụ thuộc `PurchaseOrder`. **Không dùng `ALL` mặc định cho mọi quan hệ**, đặc biệt quan hệ tới dữ liệu dùng chung.
+`ALL` is used here because `OrderLine`'s lifecycle depends entirely on `PurchaseOrder`. **Do not default to `ALL` for every association**, especially links to shared entities.
 
 ---
 
-## 7. Thiết kế entity OrderLine
+## 7. Designing the OrderLine Entity
 
 ```java
 package com.example.jpa.relationship;
@@ -543,56 +543,56 @@ public class OrderLine {
         return unitPrice;
     }
 
-    // Package-private: chỉ aggregate method được
-    // chủ động thiết lập association.
+    // Package-private: only aggregate methods should
+    // explicitly configure the association.
     void setOrder(PurchaseOrder order) {
         this.order = order;
     }
 }
 ```
 
-### 7.1. Owning side
+### 7.1. Owning Side
 
-`OrderLine.order` là phía sở hữu vì nó map `@ManyToOne` với `@JoinColumn`.
+`OrderLine.order` is the owning side because it maps `@ManyToOne` with `@JoinColumn`.
 
-### 7.2. Foreign key không null
+### 7.2. Non-Null Foreign Key
 
 ```java
 optional = false
 @JoinColumn(nullable = false)
 ```
 
-và database `NOT NULL` khiến `OrderLine` không được tồn tại lâu dài mà không có `PurchaseOrder`.
+along with database `NOT NULL` ensure an `OrderLine` cannot durably exist without a `PurchaseOrder`.
 
-Nhưng `@JoinColumn(nullable=false)` chỉ là metadata và không chứng minh production schema có cột `NOT NULL`. Cần kiểm thử DDL/migration thực tế.
+Yet `@JoinColumn(nullable=false)` is only metadata and does not prove the production schema enforces `NOT NULL`. Verify the real DDL/migrations.
 
-### 7.3. Không dùng `CascadeType.REMOVE` ở ManyToOne tùy tiện
+### 7.3. Do Not Carelessly Place `CascadeType.REMOVE` on ManyToOne
 
-Nếu đặt REMOVE cascade ở phía child:
+Putting REMOVE cascade on the child side:
 
 ```java
 @ManyToOne(cascade = CascadeType.REMOVE)
 private PurchaseOrder order;
 ```
 
-xóa một line có thể lan truyền xóa cả parent — thường **sai nghiệp vụ**. Cascade hướng theo quan hệ mà nó được khai báo, không tự suy ra parent/child semantics.
+means deleting one line could propagate to deleting the entire parent—almost always **wrong semantically**. Cascade follows the direction in which it is declared; it does not infer parent/child ownership.
 
-### 7.4. Lưu ý equals/hashCode
+### 7.4. Notes on equals/hashCode
 
-Ví dụ không override `equals/hashCode`, nên `List.remove(line)` trong cùng persistence context dựa trên object identity. Trong dự án thực:
+This example does not override `equals/hashCode`, so `List.remove(line)` within the same persistence context relies on object identity. In real projects:
 
-- Nếu dùng `Set`, `equals/hashCode` ảnh hưởng membership/remove.
-- Không tạo hash từ mutable/generated ID theo cách khiến phần tử đổi hash sau `persist()`.
-- Không đưa lazy associations hoặc entire collection vào `equals/hashCode`.
-- Nếu business-key equality, key phải có semantics ổn định.
+- With `Set`, `equals/hashCode` governs membership and removal.
+- Never compute hash codes from mutable/generated IDs such that an element's hash changes after `persist()`.
+- Never include lazy associations or entire collections in `equals/hashCode`.
+- If using business-key equality, keys must have stable semantics.
 
-Các lỗi `remove()` không tác động collection có thể đến từ `equals/hashCode`, không phải orphanRemoval.
+Failures where `remove()` fails to update a collection may stem from `equals/hashCode`, not `orphanRemoval`.
 
 ---
 
-## 8. DDL tương ứng
+## 8. Corresponding DDL
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -613,11 +613,11 @@ CREATE TABLE order_lines (
 );
 ```
 
-Không có `ON DELETE CASCADE` trong ví dụ để các test nhìn rõ JPA cascade remove/orphan deletion. Một production schema có thể cần phương án khác, nhưng phải test behavior cụ thể.
+`ON DELETE CASCADE` is omitted in this example so tests clearly observe JPA cascade remove and orphan deletion. Production schemas may choose differently, yet behavior must be tested explicitly.
 
-### 8.1. `ON DELETE CASCADE` là DB behavior
+### 8.1. `ON DELETE CASCADE` Is DB Behavior
 
-Nếu thêm:
+Adding:
 
 ```sql
 FOREIGN KEY (order_id)
@@ -625,23 +625,23 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-database có thể xóa lines khi parent row bị DELETE, kể cả không có JPA REMOVE cascade.
+lets the database delete lines when the parent row is DELETEd, even without JPA REMOVE cascade.
 
-Điều này **không tương đương** JPA cascade về entity callbacks và persistence context.
+This **is not equivalent** to JPA cascade regarding entity callbacks and persistence context state.
 
-### 8.2. Test phải xác định nguồn xóa
+### 8.2. Tests Must Identify the Source of Deletion
 
-Nếu mục tiêu là kiểm tra `CascadeType.REMOVE`, database `ON DELETE CASCADE` có thể khiến bài test “parent delete → children biến mất” xanh dù ORM không phát child DELETE.
+If the goal is testing `CascadeType.REMOVE`, database `ON DELETE CASCADE` can make a "parent delete → children vanish" test pass green even if the ORM issued no child DELETE.
 
-Do đó cần hiểu DDL, và nếu muốn kiểm tra SQL do provider phát, dùng logging/JDBC instrumentation trong một provider-specific test riêng.
+Understand the DDL, and if you want to verify provider-emitted SQL, use logging or JDBC instrumentation in a dedicated provider-specific test.
 
 ---
 
-# Phần III — Cấu hình integration test
+# Part III — Integration Test Configuration
 
-## 9. Vì sao cần database thực?
+## 9. Why Is a Real Database Needed?
 
-Unit test không khởi tạo EntityManager:
+Unit tests do not initialize an EntityManager:
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-1");
@@ -656,41 +656,41 @@ assertSame(order, line.getOrder());
 assertEquals(1, order.getLines().size());
 ```
 
-Nó rất hữu ích để kiểm tra **domain helper**. Nhưng chưa kiểm tra:
+This is great for verifying **domain helpers**. However, it does not test:
 
-- `mappedBy` đúng property.
-- FK được ghi đúng.
-- Cascade PERSIST có hoạt động trong JPA provider.
-- Orphan row có bị xóa sau flush/commit.
-- SQL constraint có cho phép thay đổi đó.
-- Transaction rollback/commit.
-- Dữ liệu có đúng khi mở context mới.
+- `mappedBy` references the right property.
+- FKs are written properly.
+- Cascade PERSIST works in the JPA provider.
+- Orphan rows are deleted after flush/commit.
+- SQL constraints allow the operation.
+- Transaction commit/rollback.
+- Data accuracy when opened in a fresh context.
 
-Cần integration test với `EntityManagerFactory`, driver và database tương ứng.
+Integration tests require an `EntityManagerFactory`, driver, and matching database.
 
-### 9.1. Không chỉ kiểm tra `em.contains(line)`
+### 9.1. Do Not Only Check `em.contains(line)`
 
-`contains` cho biết instance có managed trong context hay không. Nó không chứng minh row đã commit hoặc khóa ngoại đã đúng.
+`contains` shows whether the instance is managed in the context. It does not prove rows committed or foreign keys are right.
 
-### 9.2. Không chỉ kiểm tra `getLines().size()`
+### 9.2. Do Not Only Check `getLines().size()`
 
-Collection trong L1 có thể chứa phần tử dù owning FK chưa đồng bộ; sau commit cần đọc lại.
+The L1 collection can contain elements even if the owning FK is unsynchronized; reload after commit.
 
-### 9.3. Hai loại test bổ sung nhau
+### 9.3. Complementary Test Types
 
-| Test | Mục đích |
+| Test | Purpose |
 | --- | --- |
-| Unit test domain helpers | Hai phía Java được đồng bộ |
-| JPA integration test | Provider ghi quan hệ, cascade, orphanRemoval đúng |
-| Schema migration integration test | FK/NOT NULL/UNIQUE thực sự tồn tại |
-| SQL instrumentation test | Quan sát loại và thứ tự SQL nếu cần tối ưu |
-| API/service test | Business transaction, authorization và lỗi HTTP |
+| Domain helper unit test | Both Java sides stay synchronized |
+| JPA integration test | Provider writes relationships, cascade, and orphanRemoval accurately |
+| Schema migration integration test | FK/NOT NULL/UNIQUE actually exist |
+| SQL instrumentation test | Inspects SQL statement types and order if optimizing |
+| API/service test | Business transactions, authorization, and HTTP errors |
 
 ---
 
 ## 10. Testcontainers + PostgreSQL + JUnit 5
 
-Một setup minh họa:
+Illustrative setup:
 
 ```java
 package com.example.jpa.relationship;
@@ -736,7 +736,7 @@ class RelationshipMappingIT {
             postgres.getPassword()
         );
 
-        // CHỈ cho test database tách biệt.
+        // ONLY for isolated test databases.
         properties.put(
             "hibernate.hbm2ddl.auto",
             "create-drop"
@@ -755,13 +755,13 @@ class RelationshipMappingIT {
         }
     }
 
-    // Các @Test và helper nằm trong cùng class.
+    // @Test methods and helpers reside in this class.
 }
 ```
 
-Ví dụ này phụ thuộc Hibernate, pgJDBC, JUnit 5 và Testcontainers PostgreSQL/JUnit Jupiter. Các versions nên được quản lý bằng BOM/dependency management của project.
+This example depends on Hibernate, pgJDBC, JUnit 5, and Testcontainers PostgreSQL/JUnit Jupiter. Versions should be managed via project BOM / dependency management.
 
-### 10.1. Persistence unit thử nghiệm
+### 10.1. Test Persistence Unit
 
 `src/test/resources/META-INF/persistence.xml`:
 
@@ -791,23 +791,23 @@ Ví dụ này phụ thuộc Hibernate, pgJDBC, JUnit 5 và Testcontainers Postgr
 </persistence>
 ```
 
-Trong ví dụ, các Java class giữ nguyên fully qualified package names. Cần bảo đảm `persistence.xml` ở đúng test resources và driver/provider dependencies tồn tại.
+In the example, Java classes keep their fully qualified package names. Ensure `persistence.xml` sits in test resources and driver/provider dependencies are present.
 
-### 10.2. `create-drop` chỉ dành cho test cô lập
+### 10.2. `create-drop` Is Only for Isolated Tests
 
-`hibernate.hbm2ddl.auto=create-drop` dễ khởi tạo schema test, **không phải chiến lược production migrations**.
+`hibernate.hbm2ddl.auto=create-drop` conveniently initializes test schemas, yet **is not a production migration strategy**.
 
-Đối với test xác minh DDL production, thay bằng migrations của Flyway/Liquibase/SQL tương ứng và tránh để Hibernate tự tạo schema che mất lỗi migration.
+For tests verifying production DDL, replace it with Flyway/Liquibase/SQL migrations and prevent Hibernate from auto-generating schemas that mask migration bugs.
 
-### 10.3. Testcontainers không có nghĩa mọi môi trường đều giống production
+### 10.3. Testcontainers Does Not Guarantee Full Production Parity Everywhere
 
-Container Postgres giúp sát semantics PostgreSQL hơn H2. Tuy nhiên vẫn cần xem version, collation, extensions, constraints, isolation và migration thực tế.
+A Postgres container gets far closer to PostgreSQL semantics than H2. Still verify exact versions, collations, extensions, constraints, isolation, and actual migrations.
 
 ---
 
-## 11. Helper transaction và fixture có commit thật
+## 11. Transaction and Fixture Helpers with Real Commits
 
-Trong cùng test class:
+Inside the same test class:
 
 ```java
 private static <T> T inTransaction(
@@ -820,10 +820,10 @@ private static <T> T inTransaction(
 
         T value = work.apply(em);
 
-        // Lỗi DML có thể xuất hiện ở flush.
+        // DML errors may appear at flush.
         em.flush();
 
-        // Có thể lỗi tại commit, không chỉ flush.
+        // Errors can occur at commit, not only flush.
         em.getTransaction().commit();
 
         return value;
@@ -845,7 +845,7 @@ private static <T> T inTransaction(
 }
 ```
 
-Helper tạo fixture:
+Fixture creation helper:
 
 ```java
 private static Long newOrderWithTwoLines() {
@@ -871,27 +871,27 @@ private static Long newOrderWithTwoLines() {
 }
 ```
 
-Với `GenerationType.IDENTITY`, ID thường được cấp khi INSERT cần thiết; trong stack này `order.getId()` có thể sẵn trước flush. Để tránh phụ thuộc timing trong fixture khác, có thể gọi `em.flush()` trước khi lấy ID.
+With `GenerationType.IDENTITY`, IDs are usually assigned when INSERT runs; in this stack `order.getId()` may already exist before flush. To avoid timing assumptions in other fixtures, call `em.flush()` before reading the ID.
 
-### 11.1. Tại sao fixture phải commit?
+### 11.1. Why Must Fixtures Commit?
 
-Nếu fixture còn trong một test transaction rồi test đọc trong cùng persistence context, kết quả có thể đến từ L1. Test orphan deletion cần kiểm tra đối tượng **đã persistent** và trạng thái DB đã commit.
+If a fixture remains inside a test transaction and the test reads in the same persistence context, results may come from L1. Orphan deletion tests must inspect **persisted** objects and committed DB state.
 
-### 11.2. Mỗi lần test dùng khóa nghiệp vụ riêng
+### 11.2. Each Test Uses Unique Business Keys
 
-`UUID` giảm collision giữa tests chạy song song. Không dùng cùng `"PO-1"` trong nhiều tests mà chưa có chính sách cleanup.
+`UUID` reduces collisions across parallel tests. Do not share `"PO-1"` across multiple tests without an explicit cleanup policy.
 
-### 11.3. Không share EntityManager giữa threads/tests
+### 11.3. Never Share EntityManager Across Threads/Tests
 
-`EntityManager` không thread-safe. Mỗi attempt/transaction dùng context được quản lý thích hợp. `EntityManagerFactory` có thể được share và cần được close đúng lifecycle.
+`EntityManager` is not thread-safe. Each attempt/transaction uses a properly managed context. `EntityManagerFactory` may be shared and closed per lifecycle.
 
 ---
 
-# Phần IV — Bộ kiểm thử phía sở hữu
+# Part IV — Owning Side Test Suite
 
-## 12. Test domain helper đồng bộ hai phía
+## 12. Testing Domain Helpers Synchronize Both Sides
 
-Một unit test:
+A unit test:
 
 ```java
 @Test
@@ -910,9 +910,9 @@ void addLineUpdatesBothJavaSides() {
 }
 ```
 
-Điểm đang kiểm tra: `addLine` vừa cập nhật inverse collection vừa set owning property.
+What is checked: `addLine` updates both the inverse collection and the owning property.
 
-### 12.1. Test remove cũng phải kiểm tra cả hai phía
+### 12.1. Remove Tests Must Also Check Both Sides
 
 ```java
 @Test
@@ -932,17 +932,17 @@ void removeLineUnlinksBothJavaSides() {
 }
 ```
 
-Đây là unit test quan hệ Java; chưa kiểm tra DB DELETE.
+This is a Java relationship unit test; it does not check DB DELETE.
 
-### 12.2. Không kiểm tra một phía rồi mặc định phía kia đúng
+### 12.2. Do Not Check One Side and Assume the Other Is Right
 
-Nếu helper chỉ gọi `lines.remove(line)` mà không set `line.order=null`, assertion collection có thể xanh dù graph mâu thuẫn.
+If a helper only calls `lines.remove(line)` without setting `line.order = null`, collection assertions can pass even though the graph is inconsistent.
 
 ---
 
-## 13. Test owning side được ghi vào database
+## 13. Testing Owning Side Persistence to the Database
 
-Tạo parent với hai children, commit, rồi reload:
+Create a parent with two children, commit, then reload:
 
 ```java
 @Test
@@ -971,21 +971,21 @@ void persistCascadesAndWritesOwningForeignKey() {
 }
 ```
 
-### 13.1. Vì sao test có ý nghĩa?
+### 13.1. Why Is This Test Meaningful?
 
-`newOrderWithTwoLines()` chỉ gọi:
+`newOrderWithTwoLines()` only calls:
 
 ```java
 em.persist(order);
 ```
 
-không gọi `em.persist(line)` riêng. Khi hai lines tồn tại sau commit, test đang kiểm tra `CascadeType.PERSIST` trong `CascadeType.ALL`.
+without calling `em.persist(line)` separately. Since both lines exist after commit, the test exercises `CascadeType.PERSIST` inside `CascadeType.ALL`.
 
-Khi `line.getOrder().getId()` đúng, test cũng đang quan sát association qua owning property.
+Checking `line.getOrder().getId()` also verifies the association via the owning property.
 
-### 13.2. Cần query raw FK nếu mục tiêu là cột cụ thể
+### 13.2. Query Raw FK Columns If Verifying Specific Columns
 
-Một test có thể đọc native SQL:
+A test can execute native SQL:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -1002,19 +1002,19 @@ List<Object[]> rows = verify.createNativeQuery(
 assertEquals(2, rows.size());
 ```
 
-Native query dùng để xác minh schema/FK mapping thực, không thay JPA test. Với PostgreSQL, ID columns thường được JDBC trả dưới kiểu số phù hợp; đừng cast mù quáng `Object[]` phần tử thành `Long` nếu driver có thể trả `Number` khác.
+Native queries verify physical schema/FK mappings without replacing JPA tests. With PostgreSQL, ID columns are usually returned by JDBC as matching numeric types; avoid blindly casting `Object[]` elements to `Long` if a driver may return another `Number`.
 
-### 13.3. Fresh context ngăn L1 che lỗi
+### 13.3. A Fresh Context Prevents L1 from Masking Bugs
 
-Một context mới sau commit không giữ nguyên collection Java của fixture. Kết quả được tải lại từ database.
+A fresh post-commit context holds none of the fixture's Java collections. Results are reloaded from the database.
 
 ---
 
-## 14. Test thay đổi owning association
+## 14. Testing Owning Association Reassignment
 
-Để kiểm tra owning side độc lập, ta có thể tạo một test mapping **không bật orphanRemoval** hoặc thao tác trên association khác khi thực hiện reparenting. Lý do: với `orphanRemoval=true`, chuyển child giữa parents là một bài toán **lifecycle** khác, không chỉ đơn thuần cập nhật FK.
+To test the owning side independently, use a mapping **without `orphanRemoval`** or work on another association suited for reparenting. With `orphanRemoval=true`, moving a child between parents raises a distinct **lifecycle** concern rather than a simple FK update.
 
-Ví dụ mapping riêng dành cho một child có thể chuyển chủ:
+Example dedicated mapping for a movable child:
 
 ```java
 @Entity
@@ -1045,59 +1045,59 @@ class Project {
 }
 ```
 
-Một test kiểm tra:
+A test verifies:
 
-1. Tạo hai projects và một task thuộc project A.
+1. Create two projects and one task under project A.
 2. Commit.
-3. Trong transaction mới, gán owning property `task.assignProject(projectB)`.
-4. Đồng bộ hai inverse collections bằng helper thích hợp.
+3. In a new transaction, set the owning property `task.assignProject(projectB)`.
+4. Synchronize both inverse collections using appropriate helpers.
 5. Commit.
-6. Mở EntityManager mới, xác nhận FK `task.project_id` trỏ tới B.
-7. Xác nhận A/B collections khi đọc lại đúng.
+6. Open a fresh `EntityManager` and verify FK `task.project_id` points to B.
+7. Verify A and B collections upon reload.
 
-### 14.1. Không dùng orphanRemoval để minh họa chuyển child
+### 14.1. Do Not Use orphanRemoval to Demonstrate Reparenting
 
-Nếu child đã bị xem là orphan khi remove khỏi A, JPA portable semantics không bảo đảm bạn có thể gắn ngay child đó vào B rồi mong provider chuyển FK thay vì DELETE.
+Once a child is considered orphaned upon removal from A, portable JPA semantics do not guarantee you can attach it immediately to B and expect an FK update instead of a DELETE.
 
-Tách mô hình **dependent aggregate children** khỏi mô hình **movable associations** giúp test có hợp đồng rõ ràng.
+Separating **dependent aggregate children** from **movable associations** keeps test contracts clear.
 
 ---
 
-## 15. Negative test: chỉ sửa phía inverse
+## 15. Negative Test: Mutating Only the Inverse Side
 
-Với `Task`/`Project` không có orphanRemoval, có thể tạo một negative test mang tính minh họa:
+With `Task`/`Project` lacking `orphanRemoval`, you can craft an illustrative negative test:
 
 ```java
-// Sau khi project A, project B và task thuộc A
-// đã được commit, mở transaction mới.
+// After project A, project B, and task belonging to A
+// have committed, open a new transaction.
 
 Project b = em.find(Project.class, bId);
 Task task = em.find(Task.class, taskId);
 
-// Cố ý tạo Java graph không nhất quán:
+// Intentionally create an inconsistent Java graph:
 b.getTasks().add(task);
 
-// Không gọi task.assignProject(b).
+// Omit calling task.assignProject(b).
 ```
 
-Sau commit, nếu JPA provider không tự cập nhật owning property, task vẫn thuộc A khi tải lại từ DB. Quan trọng hơn, **ứng dụng portable không được dựa vào hành vi provider với graph hai chiều cố ý không nhất quán**.
+After commit, if the JPA provider does not automatically update the owning property, the task still belongs to A when reloaded from the DB. More importantly, **portable applications must never rely on provider behavior for intentionally inconsistent bidirectional graphs**.
 
-### 15.1. Điều phải khẳng định
+### 15.1. What Must Be Emphasized
 
-- Test này là **negative/diagnostic test**, không phải domain workflow hợp lệ.
-- Đừng thiết kế production logic theo expectation về behavior trong trạng thái không nhất quán.
-- Positive test luôn cập nhật cả hai phía.
-- Nếu muốn bảo vệ contract, tập trung test public domain helpers không cho caller sửa inverse collection trực tiếp.
+- This test is a **negative/diagnostic test**, not a valid domain workflow.
+- Do not design production logic around behavior in inconsistent states.
+- Positive tests always update both sides.
+- To protect the contract, focus on testing that public domain helpers prevent callers from mutating inverse collections directly.
 
-### 15.2. Có thể dùng unit test để ngăn sai lầm này
+### 15.2. Unit Tests Can Prevent This Mistake
 
-Expose collection dạng unmodifiable và giới hạn setter owning side, như model `PurchaseOrder`/`OrderLine`, để caller không dễ tạo inconsistency.
+Expose collections as unmodifiable and restrict owning-side setters, just like `PurchaseOrder`/`OrderLine`, so callers cannot easily create inconsistencies.
 
 ---
 
-# Phần V — Cascade PERSIST, MERGE, REMOVE
+# Part V — Cascade PERSIST, MERGE, and REMOVE
 
-## 16. Kiểm thử CascadeType.PERSIST
+## 16. Testing CascadeType.PERSIST
 
 Mapping:
 
@@ -1108,81 +1108,81 @@ Mapping:
 )
 ```
 
-Test tạo parent mới + children mới, chỉ gọi:
+Test creates a new parent + new children, calling only:
 
 ```java
 em.persist(parent);
 ```
 
-Sau commit, kiểm tra children tồn tại và FK đúng.
+After commit, check that children exist and FKs are accurate.
 
-### 16.1. Điều không nên làm
+### 16.1. What Not to Do
 
-Nếu test gọi:
+If a test calls:
 
 ```java
 em.persist(parent);
 em.persist(child);
 ```
 
-thì child vẫn có thể được lưu dù thiếu PERSIST cascade. Bài test đó **không chứng minh PERSIST cascade**.
+the child saves even without `PERSIST` cascade. That test **does not prove PERSIST cascade**.
 
-### 16.2. Negative test khi không có PERSIST cascade
+### 16.2. Negative Test Without PERSIST Cascade
 
-Trong một model khác:
+In another model:
 
 ```java
 @OneToMany(mappedBy = "parent")
 private List<Child> children;
 ```
 
-Khi chỉ persist parent, children mới không tự được persist bởi association này. Tùy owning FK và các thao tác khác, có thể không xuất hiện rows mới hoặc provider ném lỗi về transient reference/unsaved instance.
+Persisting only the parent will not automatically cascade-persist new children via this association. Depending on the owning FK and operations, new rows may not appear or the provider may throw an error regarding transient references / unsaved instances.
 
-Đừng assert một exception class cụ thể nếu không cố định provider và mapping; hãy assert contract dữ liệu cuối và cause phù hợp.
+Do not hardcode a specific exception class unless provider and mapping are fixed; assert the final data contract and appropriate cause.
 
 ---
 
-## 17. Kiểm thử CascadeType.MERGE
+## 17. Testing CascadeType.MERGE
 
-Với graph detached:
+With a detached graph:
 
 ```java
 PurchaseOrder detached = ...;
 ```
 
-`em.merge(detached)` có thể lan truyền merge tới children khi association có `CascadeType.MERGE`.
+`em.merge(detached)` propagates merge to children when the association specifies `CascadeType.MERGE`.
 
-### 17.1. Merge trả managed instance mới
+### 17.1. Merge Returns a New Managed Instance
 
 ```java
 PurchaseOrder managed =
     em.merge(detached);
 ```
 
-`managed` là kết quả cần dùng trong context hiện tại. `detached` không tự trở thành managed chỉ vì gọi merge.
+`managed` is the instance to use inside the current context. `detached` does not become managed merely by calling `merge`.
 
-### 17.2. Test không được che hành vi bằng persist riêng
+### 17.2. Do Not Mask Behavior with Separate Persists
 
-Nếu muốn kiểm tra cascade MERGE, tạo fixture đã commit, đóng context, sửa detached graph một cách hợp lệ, mở transaction mới gọi **chỉ** `em.merge(detached)`, commit và đọc lại bằng context khác.
+To test cascade `MERGE`, commit a fixture, close the context, modify the detached graph validly, open a new transaction calling **only** `em.merge(detached)`, commit, and reload in another context.
 
-### 17.3. Merge detached graph có rủi ro
+### 17.3. Risks of Merging Detached Graphs
 
-- Collection thiếu child có thể bị hiểu là đã bỏ child, tùy graph/state và provider.
-- Với orphanRemoval, merge graph thiếu phần tử có thể dẫn tới DELETE theo semantics được áp dụng.
-- Lazy collection chưa tải không đồng nghĩa người dùng có ý định xóa toàn bộ.
-- Không merge raw DTO từ client thành entity graph mà không kiểm soát ownership, version và authorization.
+- A collection missing a child may be interpreted as removing the child depending on graph/state and provider.
+- With `orphanRemoval`, merging a graph missing elements can trigger DELETE under applicable semantics.
+- An unloaded lazy collection does not mean the user intended to delete everything.
+- Never merge raw client DTOs into an entity graph without controlling ownership, versions, and authorization.
 
-### 17.4. Test update đơn giản
+### 17.4. Simple Update Test
 
-Một biến thể model có setter domain cho `OrderLine.unitPrice` có thể test thay đổi giá của detached child, merge parent, commit, rồi reload giá.
+A model variant with a domain setter on `OrderLine.unitPrice` can test modifying the detached child's price, merging the parent, committing, and reloading the price.
 
-Quan sát cả parent và child từ context mới; không chỉ assert field của detached object.
+Inspect both parent and child from a fresh context; do not assert only fields on the detached object.
 
 ---
 
-## 18. Kiểm thử CascadeType.REMOVE
+## 18. Testing CascadeType.REMOVE
 
-Trong mapping:
+In the mapping:
 
 ```java
 @OneToMany(
@@ -1191,9 +1191,9 @@ Trong mapping:
 )
 ```
 
-`em.remove(order)` lan truyền remove tới lines thuộc association được cascade.
+`em.remove(order)` propagates removal to lines along the cascaded association.
 
-Với model có `CascadeType.ALL`:
+With the `CascadeType.ALL` model:
 
 ```java
 @Test
@@ -1233,62 +1233,62 @@ void removingParentDeletesDependentLines() {
 }
 ```
 
-### 18.1. Test này kiểm tra lifecycle cascade
+### 18.1. This Test Checks Lifecycle Cascade
 
-Parent bị xóa trực tiếp. Đây là trường hợp `CascadeType.REMOVE` có thể phát huy vai trò.
+The parent is deleted directly—the scenario where `CascadeType.REMOVE` applies.
 
-### 18.2. OrphanRemoval cũng có semantics khi parent bị remove
+### 18.2. OrphanRemoval Also Has Semantics When Removing Parent
 
-Trong trường hợp one-to-many/one-to-one có `orphanRemoval = true`, remove operation có thể được cascade tới target theo JPA semantics. Vì vậy với mapping có **cả** `CascadeType.REMOVE` và `orphanRemoval=true`, một test chỉ xóa parent rồi thấy child biến mất không **tách biệt** được đóng góp của từng cơ chế.
+In one-to-many / one-to-one with `orphanRemoval = true`, remove operations can cascade to targets per JPA semantics. Consequently, in a mapping combining **both** `CascadeType.REMOVE` and `orphanRemoval=true`, deleting only the parent and seeing children vanish does not **isolate** each mechanism's individual effect.
 
-Muốn test độc lập từng mechanism, dùng những mapping/fixtures khác nhau:
+To test each mechanism independently, use separate mappings/fixtures:
 
-- Cascade REMOVE bật, orphanRemoval tắt.
-- Cascade REMOVE tắt, orphanRemoval bật.
-- Cả hai tắt.
-- Các database FK behaviors được kiểm soát.
+- Cascade REMOVE enabled, orphanRemoval disabled.
+- Cascade REMOVE disabled, orphanRemoval enabled.
+- Both disabled.
+- Controlled database FK behaviors.
 
-### 18.3. Không đặt REMOVE cascade lên shared entity
+### 18.3. Do Not Place REMOVE Cascade on Shared Entities
 
-Một `PurchaseOrder` tham chiếu `Customer`, `Product` hoặc `Category` dùng chung; xóa order **không được xóa customer/product** nếu các thực thể đó có vòng đời độc lập.
+A `PurchaseOrder` references shared `Customer`, `Product`, or `Category` records; deleting an order **must not delete customers/products** if those entities have independent lifecycles.
 
-Cascade REMOVE nguy hiểm đặc biệt trên `@ManyToMany` nơi target thường được nhiều parents chia sẻ.
+Cascade `REMOVE` is particularly hazardous on `@ManyToMany` where targets are shared across multiple parents.
 
 ---
 
-## 19. CascadeType.ALL và phạm vi vòng đời
+## 19. CascadeType.ALL and Lifecycle Scope
 
-`ALL` thường phù hợp với entity con thật sự thuộc aggregate, ví dụ line items chỉ tồn tại như một phần của order.
+`ALL` typically fits true child entities owned by an aggregate, such as line items existing solely as part of an order.
 
-Nó có thể không phù hợp với:
+It is usually unsuitable for:
 
-- `Order.customer`: customer tồn tại độc lập.
-- `OrderLine.product`: product được nhiều order lines tham chiếu.
-- `Employee.department`: department có vòng đời riêng.
+- `Order.customer`: customers exist independently.
+- `OrderLine.product`: products are referenced by many order lines.
+- `Employee.department`: departments have independent lifecycles.
 - Many-to-many shared tags/categories.
 - Reference/master data.
 
-### 19.1. Test business ownership trước khi chọn cascade
+### 19.1. Test Business Ownership Before Choosing Cascade
 
-Câu hỏi quan trọng:
+Key question:
 
-> Nếu parent bị xóa, target có nên bị xóa khỏi database không?
+> If the parent is deleted, should the target be deleted from the database?
 
-Nếu câu trả lời là **không**, phải cẩn thận với REMOVE/ALL và orphanRemoval.
+If the answer is **no**, be cautious with `REMOVE`/`ALL` and `orphanRemoval`.
 
-### 19.2. Cascade là directional
+### 19.2. Cascade Is Directional
 
-Nếu đặt `cascade=ALL` ở `Order.lines`, không có nghĩa thao tác `em.persist(line)` sẽ tự persist `order` khi phía `line.order` không cấu hình PERSIST cascade.
+Setting `cascade=ALL` on `Order.lines` does not mean `em.persist(line)` automatically persists `order` if `line.order` lacks `PERSIST` cascade.
 
-Không dựa vào ý niệm “quan hệ có cascade ở đâu đó” để suy ra nó truyền hai chiều.
+Never assume "the relationship has cascade somewhere" means it propagates bidirectionally.
 
 ---
 
-# Phần VI — orphanRemoval
+# Part VI — orphanRemoval
 
-## 20. Hợp đồng cơ bản của orphanRemoval
+## 20. The Core Contract of orphanRemoval
 
-Trong mô hình:
+In the model:
 
 ```java
 @OneToMany(
@@ -1299,41 +1299,41 @@ Trong mô hình:
 private List<OrderLine> lines;
 ```
 
-Khi một line **đã được persist** bị tách khỏi association trong một context hợp lệ, nó có thể được đánh dấu để xóa theo JPA orphan-removal semantics khi provider đồng bộ.
+When an **already-persisted** line is detached from the association inside a valid context, it is marked for deletion per JPA orphan-removal semantics when the provider synchronizes.
 
-### 20.1. Xóa khỏi association khác xóa parent
+### 20.1. Removing from Association vs. Removing Parent
 
 ```java
 order.removeLine(line);
 ```
 
-Parent vẫn tồn tại, child được tách ra và có thể bị DELETE.
+The parent survives; the child is detached and may be DELETEd.
 
-Trong khi:
+Whereas:
 
 ```java
 em.remove(order);
 ```
 
-Parent bị xóa, children có thể bị xóa qua cascade/lifecycle semantics.
+The parent is deleted, and children may be deleted via cascade/lifecycle semantics.
 
-### 20.2. orphanRemoval chỉ dành cho quan hệ phù hợp
+### 20.2. orphanRemoval Applies Only to Appropriate Relationships
 
-JPA hỗ trợ orphan removal cho `@OneToOne` và `@OneToMany`.
+JPA supports orphan removal on `@OneToOne` and `@OneToMany`.
 
-Không cấu hình `orphanRemoval` trên `@ManyToMany` hoặc `@ManyToOne` vì chúng không có thuộc tính này trong Jakarta Persistence.
+Do not configure `orphanRemoval` on `@ManyToMany` or `@ManyToOne`, as Jakarta Persistence does not provide that attribute on them.
 
-### 20.3. Đừng suy rằng setting này là database FK ON DELETE
+### 20.3. Do Not Confuse This Setting with DB FK ON DELETE
 
-`orphanRemoval=true` thuộc ORM lifecycle; database `ON DELETE CASCADE` là constraint action khi parent row bị xóa.
+`orphanRemoval=true` belongs to the ORM lifecycle; database `ON DELETE CASCADE` is a constraint action triggered when the parent row is deleted.
 
-Xóa một child khỏi collection mà parent vẫn tồn tại không phải tình huống DB `ON DELETE CASCADE` trực tiếp xử lý.
+Removing a child from a collection while the parent remains is not a case DB `ON DELETE CASCADE` handles directly.
 
 ---
 
-## 21. Test xóa orphan đã tồn tại
+## 21. Testing Deletion of Existing Orphans
 
-Test này đặc biệt quan trọng: child đã được persist và commit ở transaction trước.
+This test is especially critical: the child was persisted and committed in a prior transaction.
 
 ```java
 @Test
@@ -1383,32 +1383,32 @@ void removingPersistedChildDeletesOnlyThatChild() {
 }
 ```
 
-### 21.1. Điều bài test chứng minh
+### 21.1. What the Test Proves
 
-- Parent row vẫn tồn tại.
-- Child đã bỏ khỏi quan hệ không còn trong DB.
-- Child còn lại vẫn tồn tại.
-- Database state được xác minh **sau commit** qua EntityManager mới.
+- The parent row still exists.
+- The child detached from the relationship is gone from the DB.
+- The remaining child still exists.
+- Database state is verified **after commit** via a fresh `EntityManager`.
 
-### 21.2. Vì sao test này tách biệt với CascadeType.REMOVE?
+### 21.2. Why Is This Test Isolated from CascadeType.REMOVE?
 
-Trong transaction này **không gọi `em.remove(order)`**. Chỉ tách child khỏi association.
+Inside this transaction, **`em.remove(order)` is never called**. Only the child is detached from the association.
 
-Do đó nếu child bị DELETE, đó là hành vi phù hợp với orphanRemoval chứ không phải thao tác cascade remove do xóa parent.
+Hence, when the child is DELETEd, it reflects `orphanRemoval` behavior rather than cascade remove triggered by deleting the parent.
 
-### 21.3. Không assert DELETE SQL xảy ra ngay tại removeLine
+### 21.3. Do Not Assert DELETE SQL Runs Immediately Inside removeLine
 
 ```java
 order.removeLine(target);
 ```
 
-chủ yếu cập nhật state trong persistence context. SQL DELETE thường xuất hiện khi flush/commit; thời điểm cụ thể phụ thuộc provider.
+primarily updates state in the persistence context. The SQL DELETE typically occurs at flush or commit; exact timing depends on the provider.
 
 ---
 
-## 22. orphanRemoval=false có khác gì?
+## 22. How Does orphanRemoval=false Differ?
 
-Nếu mapping:
+If the mapping is:
 
 ```java
 @OneToMany(
@@ -1418,33 +1418,33 @@ Nếu mapping:
 private List<OrderLine> lines;
 ```
 
-thì xóa phần tử khỏi collection không có nghĩa ORM phải DELETE row đó.
+removing an element from the collection does not instruct the ORM to DELETE that row.
 
-Nếu helper đồng thời gọi `line.setOrder(null)`:
+If the helper also calls `line.setOrder(null)`:
 
-- Với FK **nullable**, provider có thể UPDATE `order_id` thành NULL khi owning property được đồng bộ.
-- Với FK `NOT NULL`, database có thể từ chối UPDATE.
-- Nếu chỉ sửa inverse collection mà không sửa owning property, database có thể vẫn giữ liên kết cũ.
+- With a **nullable** FK, the provider can UPDATE `order_id` to NULL when the owning property synchronizes.
+- With a `NOT NULL` FK, the database will reject the UPDATE.
+- If only the inverse collection is modified without updating the owning property, the database may retain the old link.
 
-### 22.1. Test cần phù hợp model
+### 22.1. Tests Must Match the Model
 
-Không dùng mapping `nullable=false` rồi kỳ vọng `orphanRemoval=false` biến child thành unattached row `order_id=NULL` hợp lệ.
+Do not map `nullable=false` and expect `orphanRemoval=false` to turn a child into a valid unattached `order_id=NULL` row.
 
-Nếu nghiệp vụ cho phép child tồn tại độc lập, FK và domain invariants phải được thiết kế theo điều đó.
+If business rules permit a child to exist independently, design the FK and domain invariants accordingly.
 
-### 22.2. OrphanRemoval=true giải quyết điều gì?
+### 22.2. What Does orphanRemoval=true Solve?
 
-Nó giúp mô hình hóa **dependent lifecycle**: child không có ý nghĩa tồn tại độc lập khỏi parent.
+It models a **dependent lifecycle**: the child has no meaningful existence separate from its parent.
 
-Không bật chỉ để tránh lỗi NOT NULL mà chưa quyết định chính sách xóa dữ liệu.
+Do not enable it merely to dodge a `NOT NULL` error without deciding on a data-deletion policy.
 
 ---
 
-## 23. Xóa child mới chưa persist
+## 23. Removing a New Unpersisted Child
 
-Theo JPA semantics, orphanRemoval không yêu cầu remove operation đối với target vẫn ở trạng thái **new**, **detached** hoặc **removed** theo các trường hợp được đặc tả.
+Per JPA semantics, `orphanRemoval` does not require a remove operation on targets still in **new**, **detached**, or **removed** states in the specified cases.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-TEMP");
@@ -1460,62 +1460,62 @@ order.removeLine(line);
 em.persist(order);
 ```
 
-Nếu line chỉ là object mới và đã bị bỏ khỏi collection **trước persist**, thường sẽ không có row nào của line cần DELETE.
+If `line` was merely a new object removed from the collection **before persist**, there is normally no row for `line` to DELETE.
 
-### 23.1. Test không nhầm new object với managed persistent orphan
+### 23.1. Do Not Confuse New Objects with Managed Persistent Orphans
 
-Một unit test tạo `new OrderLine` rồi remove khỏi collection và assert không có row không đủ để chứng minh orphan removal hoạt động.
+A unit test creating `new OrderLine`, removing it from the collection, and asserting no row exists is insufficient to prove orphan removal works.
 
-**Test bắt buộc cần child đã persistent** để kiểm chứng DELETE khi orphan được tạo.
+**Tests must use an already-persisted child** to verify DELETE upon orphan creation.
 
 ---
 
-## 24. Không reparent orphan vừa bị tách khi orphanRemoval=true
+## 24. Do Not Reparent an Orphan Immediately When orphanRemoval=true
 
-Một pattern nguy hiểm:
+A hazardous pattern:
 
 ```java
 orderA.removeLine(line);
 orderB.addLine(line);
 ```
 
-Với `orphanRemoval=true`, child có thể đã được xem là orphan khi tách khỏi A. Portable applications **không nên gán lại một entity đã bị orphan sang relationship khác** hoặc cố persist lại nó rồi dựa vào SQL ordering cụ thể.
+With `orphanRemoval=true`, the child may already be treated as orphaned when detached from A. Portable applications **should not reassign an orphaned entity to another relationship** or attempt to re-persist it relying on specific SQL ordering.
 
-### 24.1. Vì sao nguy hiểm?
+### 24.1. Why Is It Dangerous?
 
-- Provider có thể schedule DELETE cho line.
-- FK có thể được cập nhật rồi DELETE, hoặc gặp constraint conflict.
-- In-memory graph có thể trông như child đã chuyển sang B.
-- Database state sau flush/commit có thể không như dự đoán hoặc bị lỗi.
-- Behavior có thể khác giữa providers/versions.
+- The provider may schedule a DELETE for `line`.
+- The FK may be updated and then deleted, or trigger a constraint conflict.
+- The in-memory graph may look as if the child moved to B.
+- Database state after flush/commit may be unpredictable or fail.
+- Behavior may vary across providers and versions.
 
-### 24.2. Nếu business cần chuyển child
+### 24.2. If Business Rules Require Moving a Child
 
-Có ba lựa chọn thiết kế:
+Three design options exist:
 
-1. **Không dùng orphanRemoval** cho association mà child có thể di chuyển, và quản lý reassignment rõ.
-2. Diễn đạt move bằng một workflow khác có lifecycle được kiểm soát, không gắn lại orphan đã schedule delete trong cùng attempt.
-3. Tạo một child mới ở parent B và xóa child cũ ở A nếu business semantics là copy/move data, không phải reuse cùng persistent identity.
+1. **Disable `orphanRemoval`** for associations where children can relocate, and manage reassignment explicitly.
+2. Express the move as a distinct workflow with controlled lifecycle without reattaching a delete-scheduled orphan in the same attempt.
+3. Create a new child on parent B and delete the old child on A if business semantics mean moving/copying data rather than reusing the exact same persistent identity.
 
-Chọn theo domain, không chỉ vì dễ làm Hibernate chạy qua một test.
+Choose based on domain semantics, not just whatever makes Hibernate pass one test.
 
 ---
 
-## 25. `clear()` và thay cả collection
+## 25. `clear()` and Replacing the Entire Collection
 
-Giả sử:
+Suppose:
 
 ```java
 order.getLines().clear();
 ```
 
-Nếu mapping cho phép sửa collection trực tiếp và `orphanRemoval=true`, provider có thể xóa toàn bộ managed children khi đồng bộ association.
+If the mapping allows direct collection mutation and `orphanRemoval=true`, the provider can delete all managed children upon synchronizing the association.
 
-Nhưng pattern này có nguy cơ lớn nếu collection chỉ được **partial load**, DTO thiếu dữ liệu hoặc request update chưa phân biệt “không gửi field” với “muốn xóa hết”.
+However, this pattern carries major risk if the collection was only **partially loaded**, a DTO omitted data, or an update request did not distinguish "field omitted" from "delete all."
 
-### 25.1. Expose domain method rõ ý định
+### 25.1. Expose Intention-Revealing Domain Methods
 
-Thay vì public mutable collection, có thể cung cấp:
+Instead of a public mutable collection, provide:
 
 ```java
 public void removeAllLines() {
@@ -1525,31 +1525,31 @@ public void removeAllLines() {
 }
 ```
 
-Đoạn code minh họa nằm trong `PurchaseOrder` cùng domain helper.
+This illustrative snippet resides inside `PurchaseOrder` alongside the other domain helpers.
 
-### 25.2. Test bulk removal phải xác minh DB
+### 25.2. Bulk Removal Tests Must Verify the DB
 
-Tạo 3 persisted children, gọi `removeAllLines` trong transaction mới, commit, reopen, assert zero children và parent còn tồn tại.
+Create 3 persisted children, call `removeAllLines` in a new transaction, commit, reopen, and assert zero children while the parent remains.
 
-### 25.3. Thay reference collection không luôn vô hại
+### 25.3. Replacing the Collection Reference Is Not Always Harmless
 
-Một số provider như Hibernate quản lý collection wrapper đặc biệt. Thay toàn bộ instance collection bằng:
+Providers like Hibernate manage special collection wrappers. Replacing the entire collection instance via:
 
 ```java
 this.lines = new ArrayList<>(newLines);
 ```
 
-có thể làm orphan tracking hoặc lifecycle hoạt động khác, thậm chí gây provider exception trong một số mappings.
+can alter orphan tracking or lifecycle behavior, and even cause provider exceptions in some mappings.
 
-Ưu tiên mutate managed collection qua domain methods được kiểm soát và test với provider thực tế.
+Prefer mutating managed collections via controlled domain methods and test against the real provider.
 
 ---
 
-# Phần VII — Test flush, commit và rollback
+# Part VII — Testing Flush, Commit, and Rollback
 
-## 26. Flush không phải commit
+## 26. Flush Is Not Commit
 
-Một test có thể làm:
+A test may execute:
 
 ```java
 em.getTransaction().begin();
@@ -1562,9 +1562,9 @@ order.removeLine(target);
 em.flush();
 ```
 
-Sau flush, SQL DELETE có thể đã gửi nhưng transaction vẫn chưa commit.
+After flush, the SQL DELETE may have been sent, yet the transaction has not committed.
 
-### 26.1. Kiểm tra commit bằng context mới
+### 26.1. Verify Commit Using a Fresh Context
 
 ```text
 Tx A:
@@ -1577,13 +1577,13 @@ EM B:
   find deleted line -> null
 ```
 
-Test cần commit thành công rồi query ở EM B để khẳng định persisted state cuối.
+Tests must commit successfully and query in EM B to verify the final persisted state.
 
-### 26.2. L1 có thể tạo kết luận sai
+### 26.2. L1 Can Yield Misleading Conclusions
 
-Sau `em.remove(line)`, `em.find(lineId)` trong cùng context có thể trả giá trị phản ánh removed state, nhưng không chứng minh DB đã commit.
+After `em.remove(line)`, `em.find(lineId)` in the same context can reflect the removed state without proving the DB committed.
 
-### 26.3. Rollback undo DB change, không tự undo Java object
+### 26.3. Rollback Undoes DB Changes, Not Java Objects
 
 ```java
 em.getTransaction().begin();
@@ -1593,50 +1593,50 @@ em.flush();
 em.getTransaction().rollback();
 ```
 
-Sau rollback, DB không giữ DELETE đã rollback. Nhưng Java `order.getLines()` có thể vẫn thiếu line; object graph cũ không tự rewind.
+After rollback, the DB does not retain the rolled-back DELETE. Yet Java `order.getLines()` may still be missing the line; the old object graph does not rewind automatically.
 
-Cần reopen context để kiểm tra state committed.
+Reopen a fresh context to inspect committed state.
 
 ---
 
-## 27. Test rollback không xóa orphan vĩnh viễn
+## 27. Testing That Rollback Does Not Permanently Delete Orphans
 
-Kịch bản:
+Scenario:
 
-1. Tạo order có hai lines, commit.
-2. Transaction A đọc order, remove một line.
+1. Create an order with two lines, commit.
+2. Transaction A loads the order and removes one line.
 3. `flush()`.
-4. Rollback A.
-5. EntityManager B mới đọc order.
-6. Assert cả hai lines vẫn tồn tại trong DB.
+4. Roll back A.
+5. Fresh `EntityManager` B reads the order.
+6. Assert both lines still exist in the DB.
 
-Mục tiêu là phân biệt **SQL đã flush** với **DB đã commit**.
+The goal is separating **flushed SQL** from **committed DB state**.
 
-### 27.1. Tránh dùng cùng Java object để verify
+### 27.1. Avoid Verifying with the Same Java Object
 
-Nếu assert:
+Asserting:
 
 ```java
 assertEquals(1, order.getLines().size());
 ```
 
-ngay sau rollback, đó là state Java, không phải DB.
+right after rollback checks Java state, not the DB.
 
-### 27.2. Khi rollback cũng thất bại
+### 27.2. When Rollback Also Fails
 
-Nếu network/DB connection bị mất, transaction outcome có thể phức tạp. Integration test bình thường có thể assume rollback thành công nhưng production error handling phải xem commit ambiguity và idempotency.
+If network/DB connections drop, transaction outcomes become ambiguous. Standard integration tests assume rollback succeeds, whereas production error handling must account for commit ambiguity and idempotency.
 
 ---
 
-## 28. Exception có thể xuất hiện ở persist, flush hoặc commit
+## 28. Exceptions Can Surface at Persist, Flush, or Commit
 
-Với generated identifiers và database constraints:
+With generated identifiers and database constraints:
 
-- `persist()` có thể gửi INSERT sớm để lấy ID.
-- `flush()` thường là nơi SQL pending được thực thi.
-- `commit()` có thể phát hiện lỗi từ delayed flush hoặc deferred constraints.
+- `persist()` may issue an early INSERT to obtain an ID.
+- `flush()` is typically where pending SQL executes.
+- `commit()` can surface errors from delayed flushes or deferred constraints.
 
-Không viết integration test kiểu:
+Do not write integration tests like:
 
 ```java
 assertThrows(
@@ -1645,9 +1645,9 @@ assertThrows(
 );
 ```
 
-nếu thực tế lỗi chỉ xuất hiện khi flush/commit.
+if the error actually occurs only at flush/commit.
 
-Bọc đúng unit of work:
+Wrap the proper unit of work:
 
 ```java
 assertThrows(
@@ -1660,19 +1660,19 @@ assertThrows(
 );
 ```
 
-Sau đó **phân loại nguyên nhân cụ thể**, không chỉ assert một `RuntimeException` bất kỳ: network error hoặc missing table cũng có thể khiến test xanh giả.
+Then **classify the exact root cause** rather than asserting an arbitrary `RuntimeException`: network errors or missing tables can otherwise produce false greens.
 
-### 28.1. Failed context phải được bỏ
+### 28.1. Discard Failed Contexts
 
-Sau failed flush/commit, transaction có thể rollback-only hoặc aborted. Rollback, close EM và dùng context mới; không cố tiếp tục kiểm tra SQL trong transaction lỗi.
+After a failed flush/commit, the transaction may be rollback-only or aborted. Roll back, close the EM, and open a fresh context; never attempt further SQL checks inside a failed transaction.
 
 ---
 
-# Phần VIII — Test nhiều association types
+# Part VIII — Testing Multiple Association Types
 
-## 29. One-to-one orphanRemoval
+## 29. One-to-One orphanRemoval
 
-Một model:
+A model:
 
 ```java
 @Entity
@@ -1718,30 +1718,30 @@ class AccountProfile {
 }
 ```
 
-Đây là sketch cần constructors/ID generation/DDL tương ứng trước khi chạy.
+This sketch requires matching constructors, ID generation, and DDL before running.
 
-### 29.1. Test case
+### 29.1. Test Case
 
-- Tạo Account + Profile, persist parent, commit.
-- Reload xác nhận profile owning FK đúng.
-- Transaction mới gọi `account.removeProfile()`.
+- Create Account + Profile, persist parent, commit.
+- Reload and verify the profile's owning FK is right.
+- New transaction calls `account.removeProfile()`.
 - Flush/commit.
-- Fresh EM: Account vẫn tồn tại, Profile đã bị xóa.
-- Xác nhận không có Profile row trỏ tới account.
+- Fresh EM: Account still exists, Profile was deleted.
+- Verify no Profile row references the account.
 
-### 29.2. Không test remove bằng cách xóa Account
+### 29.2. Do Not Test Removal by Deleting Account
 
-Nếu test chỉ `em.remove(account)`, không phân biệt orphan deletion do gỡ profile khỏi association.
+Calling only `em.remove(account)` fails to distinguish orphan deletion from detaching the profile.
 
-### 29.3. Thử thay profile mới
+### 29.3. Test Replacing with a New Profile
 
-Test này phải xử lý uniqueness/order-of-SQL constraints như đã nói; không giả định mọi mapping có thể replace old/new trong cùng flush.
+This test must account for uniqueness and SQL ordering constraints as noted earlier; do not assume every mapping can replace old and new in a single flush.
 
 ---
 
-## 30. Many-to-many: không dùng orphanRemoval
+## 30. Many-to-Many: Do Not Use orphanRemoval
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToMany
@@ -1753,35 +1753,35 @@ Ví dụ:
 private Set<Tag> tags = new HashSet<>();
 ```
 
-Một tag có thể được nhiều articles tham chiếu.
+One tag can be referenced by many articles.
 
-### 30.1. Xóa association khác xóa target
+### 30.1. Removing the Association Differs from Deleting the Target
 
 ```java
 article.getTags().remove(tag);
 ```
 
-thường có nghĩa xóa liên kết trong join table, **không** xóa row `tags`.
+normally means deleting the link in the join table, **not** deleting the `tags` row.
 
-### 30.2. `orphanRemoval` không tồn tại ở @ManyToMany
+### 30.2. `orphanRemoval` Does Not Exist on @ManyToMany
 
-Không tìm cách bật nó để tự động xóa Tag. Target có thể còn được sử dụng bởi articles khác.
+Do not look for ways to enable it to auto-delete Tags. Targets may still be used by other articles.
 
-### 30.3. Cascade REMOVE có thể nguy hiểm
+### 30.3. Cascade REMOVE Can Be Dangerous
 
-Nếu một article bị xóa và REMOVE cascade sang tags, database có thể cố xóa các tags đang được articles khác dùng, gây FK errors hoặc mất dữ liệu dùng chung.
+If deleting an article cascades `REMOVE` to tags, the database may try to delete tags still referenced by other articles, causing FK errors or losing shared data.
 
-Test phải xác nhận xóa article **không xóa shared tag** khi domain không cho phép.
+Tests must verify deleting an article **does not delete shared tags** when domain rules forbid it.
 
-### 30.4. Owning side của many-to-many
+### 30.4. Owning Side of Many-to-Many
 
-Một phía sở hữu join table mapping, phía kia dùng `mappedBy`. Dù owner là parent hay child về domain, cần test join table rows sau commit và verify fresh context.
+One side owns the join table mapping while the other uses `mappedBy`. Regardless of which side is domain parent or child, verify join-table rows after commit in a fresh context.
 
 ---
 
-## 31. @ElementCollection không phải orphanRemoval của entity
+## 31. @ElementCollection Is Not Entity orphanRemoval
 
-Ví dụ:
+Example:
 
 ```java
 @ElementCollection
@@ -1793,25 +1793,25 @@ Ví dụ:
 private List<String> notes = new ArrayList<>();
 ```
 
-Các phần tử là **value objects/basic values**, không phải entity có `@Id` và lifecycle độc lập.
+Elements are **value objects / basic values**, not entities with `@Id` and independent lifecycles.
 
-Xóa phần tử khỏi `@ElementCollection` có thể khiến provider cập nhật collection table, nhưng không phải cùng cơ chế `orphanRemoval` trên `@OneToMany` entity association.
+Removing an element from `@ElementCollection` causes the provider to update the collection table, yet it is not the same `orphanRemoval` mechanism as on `@OneToMany` entity associations.
 
-### 31.1. Test theo loại mapping
+### 31.1. Test by Mapping Type
 
-Với value collection: verify row trong collection table.
+For value collections: verify rows in the collection table.
 
-Với dependent entity: verify entity row bị DELETE theo orphanRemoval.
+For dependent entities: verify entity rows are DELETEd per `orphanRemoval`.
 
-Không áp dụng cùng assertion lifecycle cho hai loại.
+Do not apply identical lifecycle assertions to both.
 
 ---
 
-# Phần IX — Spring Data JPA và test transaction
+# Part IX — Spring Data JPA and Test Transactions
 
-## 32. `@DataJpaTest` mặc định có transaction rollback
+## 32. `@DataJpaTest` Defaults to Transaction Rollback
 
-Trong Spring Boot:
+In Spring Boot:
 
 ```java
 @DataJpaTest
@@ -1837,36 +1837,36 @@ class PurchaseOrderRepositoryTest {
 }
 ```
 
-Đây là một test hợp lệ cho nhiều quan sát trong transaction nhưng **thường mặc định rollback khi test kết thúc**.
+This is valid for many in-transaction checks, yet **normally defaults to rolling back when the test finishes**.
 
-### 32.1. Rủi ro khi muốn kiểm tra committed state
+### 32.1. Risk When Verifying Committed State
 
-`persistAndFlush()` **không phải commit**. Nếu chỉ query bằng cùng EntityManager hoặc cùng transaction, test có thể thấy dữ liệu mà transaction khác chưa thấy.
+`persistAndFlush()` **is not commit**. Querying via the same EntityManager or transaction can show data not yet visible to other transactions.
 
-### 32.2. Nếu cần commit thực
+### 32.2. When Real Commits Are Needed
 
-Có thể:
+You can:
 
-- Dùng một test method không có outer test transaction, bao các operations trong `TransactionTemplate`.
-- Dùng `TestTransaction` nếu test framework hỗ trợ và được cấu hình phù hợp.
-- Dùng `@SpringBootTest` với transaction boundary do service thật quản lý.
-- Dùng JPA RESOURCE_LOCAL test như phần trước.
+- Use a test method without an outer test transaction, wrapping operations in `TransactionTemplate`.
+- Use `TestTransaction` if supported by the test framework and properly configured.
+- Use `@SpringBootTest` with real service-managed transaction boundaries.
+- Use JPA `RESOURCE_LOCAL` tests as shown earlier.
 
-Phải thiết kế cleanup/fixture isolation vì rows đã commit sẽ không bị test framework tự rollback.
+Design cleanup/fixture isolation because committed rows will not be rolled back by the test framework.
 
-### 32.3. Không để Spring transaction lồng vô tình
+### 32.3. Avoid Accidental Nested Spring Transactions
 
-Nếu service `@Transactional` được gọi trong outer transactional test, nó có thể tham gia transaction của test thay vì commit độc lập. Điều này làm kiểm thử cascade/orphan persistence sau commit thiếu đáng tin.
+If a `@Transactional` service is invoked inside an outer transactional test, it may join the test's transaction instead of committing independently, undermining post-commit cascade/orphan persistence verification.
 
-### 32.4. TestEntityManager.clear() không commit
+### 32.4. TestEntityManager.clear() Does Not Commit
 
-`clear()` chỉ detach entities. Nó giúp test buộc nạp lại trong cùng transaction ở một số tình huống, nhưng **không biến dữ liệu uncommitted thành committed state**.
+`clear()` only detaches entities. It forces reloads within the same transaction in certain cases, yet **does not turn uncommitted data into committed state**.
 
 ---
 
-## 33. TransactionTemplate tạo hai phases độc lập
+## 33. TransactionTemplate Creates Two Independent Phases
 
-Với Spring JPA:
+With Spring JPA:
 
 ```java
 TransactionTemplate tx =
@@ -1892,9 +1892,9 @@ Long orderId = tx.execute(status -> {
 });
 ```
 
-Sau khi `execute` trả thành công, callback transaction đã kết thúc theo semantics của template.
+Once `execute` returns normally, the callback transaction has completed per template semantics.
 
-Verify trong transaction khác:
+Verify in another transaction:
 
 ```java
 Integer lines = tx.execute(status -> {
@@ -1907,19 +1907,19 @@ Integer lines = tx.execute(status -> {
 assertEquals(1, lines);
 ```
 
-`em` minh họa là Spring-injected transaction-aware EntityManager proxy. Đoạn code cần đứng trong test/service với `transactionManager` phù hợp và **không có outer transaction** vô tình khiến các callbacks cùng tham gia giao dịch.
+`em` illustrates a Spring-injected transaction-aware `EntityManager` proxy. This snippet belongs in a test/service wired with an appropriate `transactionManager` and **no outer transaction** accidentally merging both callbacks into one transaction.
 
-### 33.1. Cẩn thận propagation REQUIRED
+### 33.1. Mind REQUIRED Propagation
 
-`TransactionTemplate` default thường sử dụng propagation REQUIRED; nếu đã có active transaction, nó có thể join thay vì tạo transaction mới.
+`TransactionTemplate` defaults to `REQUIRED` propagation; if an active transaction already exists, it joins rather than creating a new transaction.
 
-Nếu test yêu cầu hai transaction độc lập, cần xác định outer boundary, không chỉ nhìn hai lời gọi `execute()`.
+When a test requires two independent transactions, verify the outer boundary rather than assuming two `execute()` calls guarantee separation.
 
 ---
 
-# Phần X — Những bẫy tạo test xanh giả
+# Part X — Pitfalls Producing False-Green Tests
 
-## 34. Chỉ kiểm tra object graph trong cùng context
+## 34. Inspecting Only the Object Graph in the Same Context
 
 ```java
 order.addLine(line);
@@ -1928,59 +1928,59 @@ assertSame(order, line.getOrder());
 assertEquals(1, order.getLines().size());
 ```
 
-Tốt cho unit test, **không đủ** cho JPA integration test.
+Great for unit tests, **insufficient** for JPA integration tests.
 
-## 35. Chỉ gọi flush, không commit
+## 35. Calling flush Without commit
 
 ```java
 em.persist(order);
 em.flush();
 ```
 
-Chưa chứng minh committed state. Cần commit và đọc từ context mới.
+Does not prove committed state. Commit and read from a fresh context.
 
-## 36. Gọi persist riêng cho child trong bài test cascade
+## 36. Calling persist Separately on Child in a Cascade Test
 
 ```java
 em.persist(order);
 em.persist(line);
 ```
 
-Test có thể xanh dù parent không có cascade PERSIST. Muốn test cascade, chỉ persist root.
+The test passes even if the parent lacks `PERSIST` cascade. To test cascade, persist only the root.
 
-## 37. Chỉ xóa parent khi muốn test orphanRemoval
+## 37. Deleting Only the Parent When Testing orphanRemoval
 
 ```java
 em.remove(order);
 ```
 
-Có thể test cascade REMOVE hoặc DB ON DELETE CASCADE, không chứng minh **xóa child khỏi association khi parent vẫn tồn tại**.
+Tests cascade `REMOVE` or DB `ON DELETE CASCADE`, not **removing a child from the association while the parent survives**.
 
-## 38. Database FK ON DELETE CASCADE che ORM behavior
+## 38. Database FK ON DELETE CASCADE Masking ORM Behavior
 
-Parent xóa, children biến mất vì DB trigger/constraint. Nếu muốn kiểm thử JPA REMOVE cascade riêng, cần kiểm soát schema hoặc inspect provider SQL.
+Parent deleted, children vanish due to a DB trigger/constraint. To test JPA `REMOVE` cascade independently, control the schema or inspect provider SQL.
 
-## 39. Test với child mới chưa persist
+## 39. Testing with a New Unpersisted Child
 
-Tạo line mới rồi bỏ khỏi collection trước khi persist parent: không có persisted orphan để xóa. Không chứng minh orphanRemoval.
+Creating a new line and removing it from the collection before persisting the parent leaves no persisted orphan to delete. Does not prove `orphanRemoval`.
 
-## 40. Chuyển child giữa parents trong orphanRemoval=true
+## 40. Moving a Child Between Parents with orphanRemoval=true
 
-Provider có thể schedule child DELETE. Không coi đây là một portable owner-FK update test.
+The provider may schedule child DELETE. Never treat this as a portable owning-FK update test.
 
-## 41. Không cập nhật owning property
+## 41. Failing to Update the Owning Property
 
-Java inverse collection thay đổi nhưng FK có thể không thay đổi. Public helper phải giữ hai phía đồng bộ.
+The Java inverse collection updates while the FK may remain unchanged. Public helpers must keep both sides synchronized.
 
-## 42. equals/hashCode làm Set.remove thất bại
+## 42. equals/hashCode Causing Set.remove to Fail
 
-Entity chuyển từ ID null sang ID generated có thể đổi hash nếu hashCode dựa trực tiếp vào mutable ID. Khi `Set.remove()` không tìm thấy item, orphan removal không có association change để phát hiện.
+An entity transitioning from null ID to a generated ID can change hash codes if `hashCode` directly uses a mutable ID. When `Set.remove()` fails to locate the item, orphan removal detects no association change.
 
-## 43. Đổi hẳn collection reference
+## 43. Swapping the Collection Reference
 
-Hibernate-managed collection wrapper có tracking semantics. Thay instance collection tùy tiện có thể gây lỗi orphan tracking. Nên dùng domain methods.
+Hibernate-managed collection wrappers carry tracking semantics. Replacing the collection instance carelessly breaks orphan tracking. Use domain methods.
 
-## 44. Query bulk DELETE được coi như em.remove()
+## 44. Treating Bulk DELETE Queries Like em.remove()
 
 ```java
 em.createQuery(
@@ -1990,304 +1990,304 @@ em.createQuery(
 .executeUpdate();
 ```
 
-Bulk JPQL DML không có cùng per-entity lifecycle/cascade semantics. Managed entities có thể stale; không dùng để chứng minh orphanRemoval.
+Bulk JPQL DML lacks per-entity lifecycle/cascade semantics. Managed entities can grow stale; never use bulk queries to test `orphanRemoval`.
 
-## 45. Dùng H2 auto-generated schema để chứng minh PostgreSQL migration
+## 45. Using H2 Auto-Generated Schemas to Prove PostgreSQL Migrations
 
-H2/DDL do ORM tạo có thể khác production FK/unique constraints. Test migration thật nếu mục tiêu là production schema fidelity.
+H2/ORM-generated DDL can differ from production FK/unique constraints. Test real migrations when production schema fidelity matters.
 
-## 46. Assert chính xác thứ tự SQL DELETE/UPDATE một cách portable
+## 46. Asserting Exact SQL DELETE/UPDATE Ordering Portably
 
-JPA không hứa mọi SQL ordering cụ thể. Nếu SQL order là vấn đề optimization/driver riêng, ghi rõ provider/dialect/version và test ở lớp phù hợp.
+JPA does not promise fixed SQL ordering. If SQL order matters for optimization or driver quirks, document provider/dialect/version and test at the right layer.
 
-## 47. Test với outer @Transactional rồi tưởng commit thật
+## 47. Testing with Outer @Transactional Assuming Real Commit
 
-Test framework rollback outer transaction khiến fixtures chưa bao giờ committed. Với các câu hỏi về commit visibility cần boundary độc lập.
+The test framework rolls back the outer transaction, meaning fixtures never committed. Commit visibility questions demand independent boundaries.
 
 ---
 
-# Phần XI — Bảng tình huống và phương án kiểm thử
+# Part XI — Scenario Matrix and Test Strategies
 
-## 48. Ma trận kiểm thử đề xuất
+## 48. Recommended Test Matrix
 
-| Tình huống | Operation chính | Kết quả phải verify sau commit |
+| Scenario | Primary operation | Must verify after commit |
 | --- | --- | --- |
-| Thêm child mới vào parent mới | `parent.addLine(child); em.persist(parent)` | Parent và child tồn tại, FK đúng |
-| Thêm child mới vào parent managed | `addLine` + cascade phù hợp | Child row mới, owning FK đúng |
-| Remove persisted child | `parent.removeLine(child)` | Child bị DELETE, parent vẫn tồn tại |
-| Remove parent | `em.remove(parent)` | Parent mất; children xử lý theo cascade/DB policy |
-| Không có cascade PERSIST | Chỉ persist parent | Không mặc định child được persist |
-| Không có orphanRemoval | Tách child | Không mặc định child bị DELETE |
-| Update owning FK (movable model) | Set owning association | FK chuyển sang parent mới |
-| Chỉ inverse thay đổi | Diagnostic negative test | Không dựa vào graph không nhất quán |
-| One-to-one remove profile | Set inverse/owning null đúng cách | Profile bị DELETE, account còn |
-| Many-to-many remove tag | Remove join association | Join row mất, shared Tag còn |
-| ElementCollection remove | Remove value | Collection table đúng |
-| Remove new transient child | Add rồi remove trước persist | Không cần DELETE persisted row |
-| Orphan remove + rollback | Remove, flush, rollback | DB row vẫn tồn tại |
-| Merge detached parent | Merge graph hợp lệ | Child changes theo cascade MERGE |
-| Bulk DML | JPQL/native UPDATE/DELETE | L1 synchronization riêng, không mặc định cascade |
-| Test schema constraints | Thao tác invalid FK/NOT NULL | DB từ chối đúng constraint |
-| Concurrent edit | Hai transactions | Conflict/rollback theo locking policy |
-| Soft delete | Domain-specific update | Không mặc định orphan removal |
-| Pagination collection | Fetch graph/slice | Không xóa children ngoài phần dữ liệu được update có chủ đích |
+| Add new child to new parent | `parent.addLine(child); em.persist(parent)` | Both parent and child exist, FK accurate |
+| Add new child to managed parent | `addLine` + appropriate cascade | New child row, owning FK accurate |
+| Remove persisted child | `parent.removeLine(child)` | Child DELETEd, parent remains |
+| Remove parent | `em.remove(parent)` | Parent gone; children handled per cascade/DB policy |
+| Missing PERSIST cascade | Persist parent only | Do not assume child persists |
+| Without orphanRemoval | Detach child | Do not assume child DELETEs |
+| Update owning FK (movable model) | Set owning association | FK points to new parent |
+| Inverse-only mutation | Diagnostic negative test | Never rely on inconsistent graphs |
+| One-to-one remove profile | Null both inverse/owning properly | Profile DELETEd, account remains |
+| Many-to-many remove tag | Remove join association | Join row gone, shared Tag remains |
+| ElementCollection remove | Remove value | Collection table accurate |
+| Remove new transient child | Add then remove before persist | No persisted row needs DELETE |
+| Orphan remove + rollback | Remove, flush, rollback | DB row still exists |
+| Merge detached parent | Merge valid graph | Child updates per cascade MERGE |
+| Bulk DML | JPQL/native UPDATE/DELETE | Separate L1 sync, no default cascade |
+| Test schema constraints | Invalid FK/NOT NULL operation | DB rejects with right constraint |
+| Concurrent edits | Two transactions | Conflict/rollback per locking policy |
+| Soft delete | Domain-specific update | No automatic orphan removal |
+| Paginated collection | Fetch graph/slice | Do not delete children outside intentionally updated slice |
 
 ---
 
-## 49. Chẩn đoán lỗi thực tế
+## 49. Practical Fault Diagnosis
 
-### Triệu chứng: child không được insert
+### Symptom: Child Is Not Inserted
 
-Kiểm tra:
+Check:
 
-- Có `CascadeType.PERSIST` ở association được persist không?
-- Đã gọi `em.persist(parent)` hay chỉ dựng object graph?
-- Child có owning property trỏ parent không?
-- Transaction đã flush/commit chưa?
-- Child có thuộc cùng persistence unit và mapping đúng không?
-- Có thiếu FK/NOT NULL value không?
+- Is `CascadeType.PERSIST` present on the persisted association?
+- Was `em.persist(parent)` called, or was only an object graph built?
+- Does the child's owning property reference the parent?
+- Did the transaction flush/commit?
+- Is the child in the same persistence unit with valid mappings?
+- Are FK/NOT NULL values missing?
 
-### Triệu chứng: child tồn tại nhưng order_id NULL
+### Symptom: Child Exists with order_id NULL
 
-Kiểm tra:
+Check:
 
-- `OrderLine.order` có được set không?
-- `mappedBy` có đúng property không?
-- Có chỉ sửa parent inverse collection không?
-- DB FK có nullable sai policy không?
-- Có native DML/bulk update thay state không?
+- Was `OrderLine.order` set?
+- Does `mappedBy` name the right property?
+- Did code mutate only the parent inverse collection?
+- Is the DB FK mistakenly nullable?
+- Did native DML or bulk updates alter state?
 
-### Triệu chứng: remove khỏi collection nhưng DB row còn
+### Symptom: Removed from Collection Yet DB Row Remains
 
-Kiểm tra:
+Check:
 
-- `orphanRemoval=true` có ở association đúng không?
-- Child đã persistent hay còn transient?
-- Collection có thực sự remove item không?
-- Equals/hashCode của Set/List có làm remove thất bại không?
-- Có flush/commit không?
-- Test có đọc từ fresh context không?
-- Helper có update owning side không?
+- Is `orphanRemoval=true` set on the right association?
+- Was the child already persisted or still transient?
+- Did the collection actually remove the element?
+- Did `Set`/`List` `equals/hashCode` prevent removal?
+- Did flush/commit run?
+- Did the test read from a fresh context?
+- Did the helper update the owning side?
 
-### Triệu chứng: FK NOT NULL violation khi remove child
+### Symptom: FK NOT NULL Violation When Removing Child
 
-Có thể mapping `orphanRemoval=false` nhưng helper set child FK null. Nếu domain cho phép child bị xóa, cân nhắc orphanRemoval và test DELETE; nếu domain cho phép child tồn tại độc lập, xem lại nullable FK/policy.
+Likely `orphanRemoval=false` while the helper sets the child's FK to null. If the domain expects child deletion, consider `orphanRemoval` and test DELETE; if children can live independently, revisit nullability/policy.
 
-### Triệu chứng: xóa parent làm mất dữ liệu dùng chung
+### Symptom: Deleting Parent Wipes Shared Data
 
-Có thể cấu hình CascadeType.REMOVE/ALL trên association tới shared entity, hoặc DB `ON DELETE CASCADE` quá rộng. Xem lại domain ownership và test negative cases.
+`CascadeType.REMOVE`/`ALL` may be placed on an association to a shared entity, or DB `ON DELETE CASCADE` is too broad. Revisit domain ownership and test negative cases.
 
-### Triệu chứng: test pass nhưng production khác
+### Symptom: Tests Pass Locally Yet Production Behaves Differently
 
-Có thể:
+Possible causes:
 
-- Hibernate/JPA provider version khác.
-- Test schema do Hibernate tạo thay vì migration.
-- FK ON DELETE khác nhau.
-- DB isolation/collation khác.
-- `@DataJpaTest` rollback và không có commit thật.
-- Test chỉ assert Java collection.
+- Different Hibernate/JPA provider versions.
+- Test schema generated by Hibernate instead of migrations.
+- Different FK `ON DELETE` rules.
+- Different DB isolation/collation.
+- `@DataJpaTest` rolling back without real commits.
+- Tests asserting only Java collections.
 
 ---
 
-# Phần XII — Bài tập có lời giải
+# Part XII — Exercises with Solutions
 
-## 50. Câu hỏi tình huống
+## 50. Scenario Questions
 
-### Bài 1. Bên nào sở hữu FK trong bidirectional OneToMany?
+### Exercise 1. Which side owns the FK in a bidirectional OneToMany?
 
-**Lời giải:** `OrderLine.order` với `@ManyToOne/@JoinColumn`; parent `lines` dùng `mappedBy` là inverse.
+**Solution:** `OrderLine.order` with `@ManyToOne/@JoinColumn`; parent `lines` using `mappedBy` is inverse.
 
-### Bài 2. `mappedBy="order_id"` đúng không?
+### Exercise 2. Is `mappedBy="order_id"` correct?
 
-**Lời giải:** Sai nếu không có Java property tên `order_id`. `mappedBy` trỏ property sở hữu `order`.
+**Solution:** Wrong unless there is a Java property named `order_id`. `mappedBy` points to the owning property `order`.
 
-### Bài 3. `order.getLines().add(line)` đã đủ chưa?
+### Exercise 3. Is `order.getLines().add(line)` enough?
 
-**Lời giải:** Không. Cần cập nhật `line.order` và kiểm thử FK sau commit.
+**Solution:** No. Also update `line.order` and verify the FK after commit.
 
-### Bài 4. Domain helper cần làm gì?
+### Exercise 4. What should domain helpers do?
 
-**Lời giải:** Thêm/xóa collection đồng thời gán/bỏ owning association, giữ Java graph nhất quán.
+**Solution:** Update the collection and set/clear the owning association simultaneously, keeping the Java graph consistent.
 
-### Bài 5. `CascadeType.PERSIST` có làm owner đổi phía không?
+### Exercise 5. Does `CascadeType.PERSIST` switch ownership?
 
-**Lời giải:** Không. Cascade lifecycle độc lập với ownership của association.
+**Solution:** No. Cascade lifecycle propagation is independent of association ownership.
 
-### Bài 6. Chỉ persist parent và child vẫn tồn tại?
+### Exercise 6. Persisting only the parent still saves the child?
 
-**Lời giải:** Đó là hướng kiểm thử PERSIST cascade phù hợp, nếu mapping/graph và transaction đúng.
+**Solution:** That is an appropriate way to test `PERSIST` cascade when mappings, graph, and transactions are right.
 
-### Bài 7. Persist parent rồi persist child riêng?
+### Exercise 7. Persisting parent then persisting child separately?
 
-**Lời giải:** Không chứng minh cascade PERSIST; child tồn tại có thể do lời gọi persist riêng.
+**Solution:** Does not prove `PERSIST` cascade; the child may exist because of the separate `persist` call.
 
-### Bài 8. Xóa parent khiến child biến mất có chứng minh orphanRemoval?
+### Exercise 8. Does deleting parent and seeing child disappear prove orphanRemoval?
 
-**Lời giải:** Không tách biệt được cascade REMOVE, orphan semantics hoặc DB ON DELETE CASCADE.
+**Solution:** It fails to separate `REMOVE` cascade, orphan semantics, or DB `ON DELETE CASCADE`.
 
-### Bài 9. Test orphanRemoval chính xác?
+### Exercise 9. How to accurately test orphanRemoval?
 
-**Lời giải:** Persist/commit parent và child; transaction mới remove child khỏi association, commit; fresh EM xác minh child DELETE, parent tồn tại.
+**Solution:** Persist/commit parent and child; in a new transaction detach the child from the association and commit; fresh EM verifies the child was DELETEd while the parent survived.
 
-### Bài 10. Child new bị remove khỏi collection trước persist?
+### Exercise 10. A new child removed from collection before persist?
 
-**Lời giải:** Không có persisted row phải DELETE; không phải test đủ cho orphanRemoval.
+**Solution:** No persisted row needs DELETE; insufficient to test `orphanRemoval`.
 
-### Bài 11. `orphanRemoval=false`, child FK nullable?
+### Exercise 11. `orphanRemoval=false` with nullable child FK?
 
-**Lời giải:** Khi owning association được set null, DB có thể lưu child không thuộc parent nếu policy/schema cho phép; không tự DELETE.
+**Solution:** When the owning association is set to null, the DB can store an unattached child if policy/schema allow; no automatic DELETE.
 
-### Bài 12. `orphanRemoval=false`, FK NOT NULL?
+### Exercise 12. `orphanRemoval=false` with NOT NULL FK?
 
-**Lời giải:** Tách child bằng cách set FK null có thể gây constraint violation. Cần sửa lifecycle policy hoặc schema.
+**Solution:** Detaching the child by nulling the FK triggers a constraint violation. Fix lifecycle policy or schema.
 
-### Bài 13. Child đã orphan rồi add vào parent khác?
+### Exercise 13. Adding an orphaned child to another parent?
 
-**Lời giải:** Không nên dựa vào behavior này khi orphanRemoval=true. Dùng model cho phép reparent hoặc workflow khác.
+**Solution:** Do not rely on this behavior when `orphanRemoval=true`. Use a model permitting reparenting or a different workflow.
 
-### Bài 14. `CascadeType.REMOVE` ở ManyToOne child→parent?
+### Exercise 14. `CascadeType.REMOVE` on ManyToOne child → parent?
 
-**Lời giải:** Có thể khiến xóa một child lan truyền xóa parent, thường sai business ownership.
+**Solution:** Deleting one child can cascade-delete the parent, which usually violates business ownership.
 
-### Bài 15. `CascadeType.ALL` ở shared Product?
+### Exercise 15. `CascadeType.ALL` on shared Product?
 
-**Lời giải:** Nguy hiểm, đặc biệt REMOVE. Product có vòng đời độc lập với order line.
+**Solution:** Hazardous, especially `REMOVE`. Products have lifecycles independent of order lines.
 
-### Bài 16. Xóa tag khỏi many-to-many?
+### Exercise 16. Removing a tag from many-to-many?
 
-**Lời giải:** Xóa association join row, không tự xóa Tag shared row. `orphanRemoval` không dùng cho ManyToMany.
+**Solution:** Deletes the join row, not the shared `Tag` row. `orphanRemoval` does not apply to `ManyToMany`.
 
-### Bài 17. One-to-one mappedBy ở đâu?
+### Exercise 17. Where does mappedBy go in one-to-one?
 
-**Lời giải:** Phía inverse khai báo `mappedBy` trỏ tới owning property; bên có FK `@JoinColumn` là owning side trong ví dụ.
+**Solution:** The inverse side declares `mappedBy` pointing to the owning property; the side holding the `@JoinColumn` FK is the owning side in the example.
 
-### Bài 18. Thay profile mới bị UNIQUE conflict?
+### Exercise 18. Replacing a profile hits a UNIQUE conflict?
 
-**Lời giải:** Có thể do FK unique và SQL ordering. Test cụ thể DB/provider, thiết kế replacement workflow đúng.
+**Solution:** Likely caused by unique FK and SQL ordering. Test against the real DB/provider and design a proper replacement workflow.
 
-### Bài 19. `@ElementCollection` có phải entity orphanRemoval?
+### Exercise 19. Is `@ElementCollection` entity orphanRemoval?
 
-**Lời giải:** Không. Value collection có lifecycle theo owner nhưng không dùng cùng cơ chế orphanRemoval của entity association.
+**Solution:** No. Value collections follow owner-dependent lifecycles without entity association `orphanRemoval` semantics.
 
-### Bài 20. Flush đã xóa row nhưng rollback?
+### Exercise 20. Flush deleted the row, then rollback happened?
 
-**Lời giải:** DB undo trong transaction rollback; Java graph có thể không tự khôi phục. Verify bằng context mới.
+**Solution:** DB undoes the change on transaction rollback; the Java graph may not revert automatically. Verify via a fresh context.
 
-### Bài 21. `em.contains(line)` chứng minh row committed?
+### Exercise 21. Does `em.contains(line)` prove the row committed?
 
-**Lời giải:** Không. Nó chỉ cho biết membership trong persistence context.
+**Solution:** No. It only reports persistence context membership.
 
-### Bài 22. `getLines().size()` sau remove bằng 1?
+### Exercise 22. `getLines().size()` equals 1 after remove?
 
-**Lời giải:** Chỉ chứng minh Java collection; cần fresh EM hoặc native SELECT sau commit.
+**Solution:** Proves only the Java collection; use a fresh EM or native SELECT after commit.
 
-### Bài 23. Hibernate collection wrapper bị thay mới?
+### Exercise 23. Replacing Hibernate's collection wrapper?
 
-**Lời giải:** Có thể ảnh hưởng orphan tracking. Ưu tiên mutate managed collection qua helpers.
+**Solution:** Can break orphan tracking. Prefer mutating the managed collection via helpers.
 
-### Bài 24. `Set.remove()` không tìm thấy child?
+### Exercise 24. `Set.remove()` fails to find child?
 
-**Lời giải:** Xem equals/hashCode và generated ID/mutable fields; orphanRemoval không thể xử lý một phần tử mà collection không thực sự tách.
+**Solution:** Inspect `equals/hashCode` and generated IDs/mutable fields; `orphanRemoval` cannot act if the collection never actually detached the item.
 
-### Bài 25. `@DataJpaTest` mặc định rollback?
+### Exercise 25. Does `@DataJpaTest` roll back by default?
 
-**Lời giải:** Thường có. PersistAndFlush không chứng minh commit; cần transaction boundary riêng khi test committed state.
+**Solution:** Typically yes. `persistAndFlush` does not prove commit; use separate transaction boundaries when testing committed state.
 
-### Bài 26. Testcontainers H2 hay PostgreSQL?
+### Exercise 26. Testcontainers H2 or PostgreSQL?
 
-**Lời giải:** Chọn DB tương ứng production khi kiểm tra FK/orphan semantics và migration, tránh dựa vào H2 behavior như chuẩn của PostgreSQL.
+**Solution:** Choose the DB matching production when verifying FK/orphan semantics and migrations; avoid treating H2 behavior as PostgreSQL's standard.
 
-### Bài 27. ORM schema create-drop chứng minh Flyway đúng?
+### Exercise 27. Does ORM `create-drop` prove Flyway works?
 
-**Lời giải:** Không. Nó có thể che migration thiếu; test migration riêng trên database sạch.
+**Solution:** No. It can mask missing migrations; test migrations separately against a clean database.
 
-### Bài 28. Query bulk DELETE có gọi cascade REMOVE?
+### Exercise 28. Does a bulk DELETE query trigger cascade REMOVE?
 
-**Lời giải:** Không mặc định; bulk JPQL bypass per-entity lifecycle/cascade. Xem context stale và database constraints.
+**Solution:** Not by default; bulk JPQL bypasses per-entity lifecycle/cascade. Watch for stale context and database constraints.
 
-### Bài 29. SQL DELETE child xuất hiện lúc nào?
+### Exercise 29. When does child SQL DELETE execute?
 
-**Lời giải:** Thường ở flush hoặc commit; không bắt buộc ngay khi gọi helper remove khỏi collection.
+**Solution:** Usually at flush or commit; not necessarily immediately when calling the collection-removal helper.
 
-### Bài 30. Cần test query native order_id?
+### Exercise 30. Should you test native queries on `order_id`?
 
-**Lời giải:** Hữu ích để xác nhận cột FK thực tế, song JPA graph test vẫn cần để kiểm chứng mapping semantics.
+**Solution:** Useful for verifying physical FK columns, though JPA graph tests remain necessary to test mapping semantics.
 
-### Bài 31. Cascade MERGE trả về object nào?
+### Exercise 31. Which object does cascade MERGE return?
 
-**Lời giải:** `em.merge(detached)` trả managed instance; detached input không tự trở thành managed.
+**Solution:** `em.merge(detached)` returns the managed instance; the detached input does not become managed.
 
-### Bài 32. Merge graph từ DTO thiếu children?
+### Exercise 32. Merging a graph from a DTO missing children?
 
-**Lời giải:** Có thể gây xóa ngoài ý muốn nếu orphanRemoval và collection semantics được áp dụng. Dùng domain commands/authorization và test rõ partial update.
+**Solution:** Can trigger unintended deletions if `orphanRemoval` and collection semantics apply. Use domain commands/authorization and explicitly test partial updates.
 
-### Bài 33. Query từ context cũ sau rollback?
+### Exercise 33. Querying from the old context after rollback?
 
-**Lời giải:** Không dùng stale managed state làm bằng chứng DB; mở context mới.
+**Solution:** Do not treat stale managed state as DB proof; open a fresh context.
 
-### Bài 34. Parent xóa child bởi DB ON DELETE CASCADE?
+### Exercise 34. Parent deletes children via DB ON DELETE CASCADE?
 
-**Lời giải:** Đó là DB constraint behavior; không đồng nghĩa JPA đã gọi remove cho từng child.
+**Solution:** That is DB constraint behavior; it does not mean JPA called remove on each child.
 
-### Bài 35. Assertion tối thiểu khi xóa orphan?
+### Exercise 35. Minimal assertions when deleting an orphan?
 
-**Lời giải:** Child đã persist từ trước, parent vẫn có, orphan không còn sau commit, child còn lại vẫn có, xác minh bằng EntityManager mới.
+**Solution:** Child was previously persisted, parent still exists, orphan is gone post-commit, remaining child survives, verified in a fresh `EntityManager`.
 
 ---
 
-## 51. Checklist triển khai và kiểm thử
+## 51. Implementation and Testing Checklist
 
-### Phía sở hữu
+### Owning Side
 
-1. Có xác định `@JoinColumn`/join table và owning side đúng chưa?
-2. `mappedBy` có trỏ đúng Java property?
-3. Domain helper có cập nhật hai phía?
-4. Có tránh public mutable collection không?
-5. Positive test có verify FK bằng context mới?
-6. Negative test có tránh dựa vào behavior graph không nhất quán?
-7. Unidirectional mapping có được kiểm tra DDL riêng?
-8. Many-to-many join table có được kiểm tra đúng?
+1. Are `@JoinColumn`/join table and owning side identified accurately?
+2. Does `mappedBy` point to the exact Java property?
+3. Do domain helpers update both sides?
+4. Are public mutable collections avoided?
+5. Do positive tests verify FKs using a fresh context?
+6. Do negative tests avoid relying on inconsistent-graph behavior?
+7. Are unidirectional mappings verified with dedicated DDL checks?
+8. Are many-to-many join tables tested properly?
 
 ### Cascade
 
-9. Cascade PERSIST được test bằng cách chỉ persist root?
-10. Cascade MERGE được test bằng detached graph hợp lệ?
-11. Cascade REMOVE được test bằng remove parent?
-12. Có tránh REMOVE/ALL trên shared reference entities?
-13. Có phân biệt cascade direction?
-14. Có kiểm tra lifecycle callbacks/soft delete policy?
-15. Có phân biệt JPA cascade và DB ON DELETE CASCADE?
+9. Is cascade PERSIST tested by persisting only the root?
+10. Is cascade MERGE tested with a valid detached graph?
+11. Is cascade REMOVE tested by removing the parent?
+12. Are REMOVE/ALL avoided on shared reference entities?
+13. Is cascade directionality respected?
+14. Are lifecycle callbacks and soft-delete policies checked?
+15. Are JPA cascade and DB `ON DELETE CASCADE` distinguished?
 
 ### orphanRemoval
 
-16. Chỉ dùng cho OneToOne/OneToMany phù hợp?
-17. Có test child **đã persist** rồi bị tách?
-18. Parent có còn tồn tại sau orphan deletion?
-19. Children còn lại có nguyên vẹn?
-20. Có tránh reparent orphan trong cùng workflow?
-21. Có xử lý khác biệt khi orphanRemoval=false?
-22. FK nullable/NOT NULL có khớp business lifecycle?
-23. Có tránh thay collection instance tùy tiện?
-24. Có test equals/hashCode, List/Set remove behavior?
-25. Có kiểm soát detached merge/partial collection update?
+16. Used only on suitable OneToOne/OneToMany associations?
+17. Are **already-persisted** children tested upon detachment?
+18. Does the parent survive after orphan deletion?
+19. Are sibling children intact?
+20. Is reparenting an orphan within the same workflow avoided?
+21. Is behavior accounted for when `orphanRemoval=false`?
+22. Does FK nullability/`NOT NULL` match the business lifecycle?
+23. Is arbitrary replacement of collection instances avoided?
+24. Are `equals/hashCode` and `List`/`Set` removal behaviors tested?
+25. Are detached merges / partial collection updates controlled?
 
-### Transaction và DB
+### Transactions and DB
 
-26. Fixture được commit trước khi test removal?
-27. Có flush/commit đúng ranh giới?
-28. Có verify bằng fresh EntityManager?
-29. Có test rollback giữ DB row?
-30. Có kiểm tra exception ở flush/commit khi cần?
-31. Có dùng DB/provider mục tiêu?
-32. Migrations/FK constraints có được kiểm chứng riêng?
-33. Test có tránh outer transaction mặc định che commit?
-34. Có tránh dùng failed context tiếp sau DB error?
-35. Có test native/bulk paths riêng nếu hệ thống sử dụng?
+26. Are fixtures committed before testing removal?
+27. Do flush/commit occur at the right boundaries?
+28. Are results verified via a fresh `EntityManager`?
+29. Are rollback tests preserving DB rows included?
+30. Are exceptions checked across flush/commit when needed?
+31. Is the target DB/provider used?
+32. Are migrations/FK constraints verified separately?
+33. Do tests avoid outer default transactions masking commits?
+34. Are failed contexts discarded after DB errors?
+35. Are native/bulk paths tested separately if used?
 
 ---
 
-## 52. Sơ đồ tư duy
+## 52. Mind Map
 
 ```text
           JPA relationship behavior
@@ -2299,8 +2299,8 @@ Có thể:
         side          |           |
           |           |           |
           v           v           v
-   Ai ghi liên     persist/     Xóa target
-   kết DB?         merge/       bị loại khỏi
+    Who writes     persist/     Delete target
+    the DB link?   merge/       removed from
                    remove       association?
           |           |           |
           +-----------+-----------+
@@ -2318,34 +2318,34 @@ Có thể:
              Query committed DB state
                       |
                       v
-         Assert FK, child rows, parent rows
+        Assert FK, child rows, parent rows
 ```
 
-Một bài test chỉ assert Java graph mới kiểm tra **nửa đầu** của sơ đồ.
+A test asserting only the Java graph tests only the **top half** of this diagram.
 
 ---
 
-## 53. Kết luận
+## 53. Conclusion
 
-Để kiểm thử **phía sở hữu, cascade và orphanRemoval** đúng trong JPA, cần phân biệt ba lớp:
+To properly test **owning side, cascade, and `orphanRemoval`** in JPA, separate three concerns:
 
-- **Owning side:** xác định property quản lý quan hệ lưu trong database; trong bidirectional `@OneToMany(mappedBy="order")`/`@ManyToOne`, FK do `OrderLine.order` kiểm soát.
-- **Cascade:** quyết định lifecycle operations như `PERSIST`, `MERGE`, `REMOVE` được lan truyền sang target nào, theo hướng mapping đã khai báo.
-- **orphanRemoval:** quản lý vòng đời của child **đã persistent** khi nó bị tách khỏi `@OneToOne`/`@OneToMany` phù hợp, không đơn giản là một tên khác của `CascadeType.REMOVE`.
+- **Owning side:** identifies the property managing the relationship stored in the database; in bidirectional `@OneToMany(mappedBy="order")`/`@ManyToOne`, the FK is governed by `OrderLine.order`.
+- **Cascade:** determines which lifecycle operations—such as `PERSIST`, `MERGE`, and `REMOVE`—propagate to targets along the declared mapping direction.
+- **orphanRemoval:** manages the lifecycle of an **already-persisted** child detached from a compatible `@OneToOne`/`@OneToMany`, rather than simply serving as an alias for `CascadeType.REMOVE`.
 
-Những nguyên tắc quan trọng nhất:
+Key principles:
 
-1. **Luôn giữ hai phía quan hệ đồng bộ qua domain methods.** Đừng chỉ thêm/xóa khỏi inverse collection.
-2. **Test CascadeType.PERSIST bằng cách chỉ persist parent**, không persist child riêng làm che lỗi.
-3. **Test orphanRemoval bằng cách remove persisted child trong khi parent vẫn tồn tại**, sau đó commit.
-4. **Test CascadeType.REMOVE bằng cách xóa parent**, đồng thời biết DB `ON DELETE CASCADE` có thể ảnh hưởng kết quả.
-5. **Đừng chuyển child đã orphan sang parent khác** nếu mapping xem child có vòng đời sở hữu bởi parent.
-6. **Không dùng REMOVE/ALL trên shared entities** khi việc xóa parent không được phép xóa target.
-7. **`flush()` không phải commit; `EntityManager` hiện tại có thể trả object từ L1.**
-8. **Đọc lại bằng EntityManager mới sau commit** để xác nhận FK/DELETE/INSERT thực sự tồn tại trong DB.
-9. **`@DataJpaTest` có thể rollback mặc định**, nên khi kiểm tra committed state phải xác định transaction boundaries.
-10. **Test với database/schema mục tiêu** khi điều quan trọng là FK, DDL, SQL ordering hoặc migration.
-11. **Orphan deletion, association unlink và database ON DELETE CASCADE là ba cơ chế khác nhau**.
-12. **Tránh merge partial detached graph một cách mù quáng** khi orphanRemoval có thể diễn giải missing children như deletion.
+1. **Always keep both sides synchronized via domain methods.** Never add/remove solely on the inverse collection.
+2. **Test `CascadeType.PERSIST` by persisting only the parent**, avoiding separate child persists that hide defects.
+3. **Test `orphanRemoval` by removing a persisted child while the parent stays alive**, then commit.
+4. **Test `CascadeType.REMOVE` by removing the parent**, while accounting for DB `ON DELETE CASCADE` effects.
+5. **Do not move an orphaned child to another parent** when the mapping defines parent-owned child lifecycles.
+6. **Avoid `REMOVE`/`ALL` on shared entities** when deleting the parent must not delete the target.
+7. **`flush()` is not commit; the current `EntityManager` may serve objects from L1.**
+8. **Reload with a fresh `EntityManager` after commit** to verify FKs/DELETEs/INSERTs truly landed in the DB.
+9. **`@DataJpaTest` may roll back by default**, so define explicit transaction boundaries when checking committed state.
+10. **Test against the target database/schema** whenever FKs, DDL, SQL ordering, or migrations matter.
+11. **Orphan deletion, association unlinking, and database `ON DELETE CASCADE` are three distinct mechanisms.**
+12. **Avoid blindly merging partial detached graphs** where `orphanRemoval` might interpret missing children as deletions.
 
-**Một quan hệ JPA chỉ được kiểm thử đầy đủ khi test chứng minh Java graph nhất quán, thao tác lifecycle đúng và database sau commit có đúng các khóa ngoại và rows còn tồn tại theo hợp đồng nghiệp vụ.**
+**A JPA relationship is only thoroughly tested when tests prove the Java graph stays consistent, lifecycle transitions behave properly, and the post-commit database holds the exact foreign keys and surviving rows dictated by the business contract.**

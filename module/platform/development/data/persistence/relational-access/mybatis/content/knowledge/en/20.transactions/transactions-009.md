@@ -1,136 +1,136 @@
-# Ảnh hưởng của giao dịch dài tới kết nối và khóa
+# Impact of long transactions on connections and locks
 
-Một giao dịch có thể chạy các câu SQL rất nhanh nhưng vẫn giữ connection, khóa hoặc snapshot trong nhiều giây vì ứng dụng đang chờ mạng, xử lý CPU hoặc chờ bước tiếp theo. Vì vậy, chỉ tối ưu thời gian từng Mapper chưa đủ để giải quyết việc pool cạn connection hoặc nhiều request bị chặn.
+A transaction can run very fast SQL statements yet still hold connections, locks, or snapshots for seconds because the application is waiting on the network, doing CPU work, or waiting for a subsequent step. Therefore, optimizing individual Mapper timings alone is not enough to solve pool connection exhaustion or widespread request blocking.
 
-Với MyBatis, cần đo từ lúc tài nguyên được mượn và transaction thật sự hoạt động đến khi commit/rollback cùng giải phóng tài nguyên. Phạm vi `SqlSession` và transaction của Spring phải đủ cho nghiệp vụ cần nguyên tử, nhưng không nên bao trùm các công việc không cần giữ tài nguyên database.
+With MyBatis, measure from when the resource is borrowed and the transaction actually becomes active until commit/rollback and resource release. `SqlSession` and Spring transaction scopes must cover the business work requiring atomicity, but should not wrap work that does not need to hold database resources.
 
-## 1. “Giao dịch dài” không đồng nghĩa “câu SQL chậm”
+## 1. "Long transaction" does not mean "slow SQL statement"
 
-Một lịch chạy có vấn đề:
-
-```text
-0 ms      Bắt đầu nghiệp vụ.
-5 ms      UPDATE tồn kho, giữ khóa cần thiết.
-10 ms     Gọi API lấy thông tin bổ sung.
-5.000 ms  API trả kết quả.
-5.010 ms  INSERT đơn hàng.
-5.020 ms  COMMIT.
-```
-
-Hai statement chỉ mất khoảng vài mili giây, nhưng tài nguyên và khóa sau UPDATE có thể tồn tại trong phần lớn năm giây.
-
-Trong thời gian đó, một transaction khác cập nhật cùng tồn kho có thể phải chờ. Transaction đang chờ cũng có thể giữ connection và các khóa nó đã lấy trước đó, tạo một chuỗi chờ lan sang nhiều request.
-
-Không phải cứ tạo một biến `SqlSession` là connection chắc chắn đã được mượn ngay. Một số đường thực thi trì hoãn cấp connection tới khi cần. Vì thế, thời gian method, thời gian transaction và thời gian mượn connection có liên quan nhưng cần được đo riêng.
-
-## 2. Connection bị giữ lâu làm giảm khả năng phục vụ của pool
-
-Một connection đang tham gia công việc chưa hoàn tất thường không thể đồng thời phục vụ một transaction độc lập khác. Khi các connection đều bị giữ, request mới phải xếp hàng chờ mượn tài nguyên.
-
-Có thể dùng một quan hệ trung bình để hình dung trong trạng thái vận hành ổn định:
+A problematic execution timeline:
 
 ```text
-Số connection đang được dùng trung bình
-    ≈ Lưu lượng công việc mỗi giây × Thời gian giữ connection trung bình
+0 ms      Start business operation.
+5 ms      UPDATE inventory, acquiring required locks.
+10 ms     Call API to fetch supplementary info.
+5,000 ms  API returns result.
+5,010 ms  INSERT order.
+5,020 ms  COMMIT.
 ```
 
-Ví dụ minh họa, không phải công thức cấu hình pool cho mọi hệ thống:
+The two statements take only a few milliseconds, yet the resource and locks after the UPDATE may persist for most of five seconds.
 
-| Lưu lượng | Thời gian giữ connection | Nhu cầu đồng thời trung bình xấp xỉ |
+During that time, another transaction updating the same inventory may have to wait. The waiting transaction may also hold a connection and locks it acquired earlier, creating a blocking chain across many requests.
+
+Creating a `SqlSession` variable does not guarantee a connection has immediately been borrowed. Some execution paths defer borrowing a connection until needed. Thus, method duration, transaction duration, and connection hold duration are related but must be measured separately.
+
+## 2. Connections held long reduce pool serving capacity
+
+A connection participating in unfinished work normally cannot concurrently serve another independent transaction. When all connections are held, new requests must queue waiting to borrow a resource.
+
+An average steady-state relationship helps visualize this:
+
+```text
+Average connections in use
+    ≈ Task arrival rate per second × Average connection hold time
+```
+
+Illustrative example, not a pool sizing formula for every system:
+
+| Throughput | Connection hold time | Approximate average concurrency needed |
 |---|---|---|
-| 40 công việc/giây | 50 ms | 2 connection |
-| 40 công việc/giây | 5 giây | 200 connection |
+| 40 tasks/second | 50 ms | 2 connections |
+| 40 tasks/second | 5 seconds | 200 connections |
 
-Lưu lượng không đổi nhưng thời gian giữ tài nguyên tăng một trăm lần làm nhu cầu đồng thời tăng mạnh. Số trung bình còn không mô tả hết các đợt tăng tải và phần đuôi thời gian xử lý.
+Unchanged throughput with a hundredfold increase in resource hold time causes concurrency demand to spike sharply. Averages also fail to capture traffic bursts and tail latencies.
 
-Tăng kích thước pool có thể giảm chờ ở một thời điểm nhưng không làm biến mất transaction dài. Nó có thể đưa thêm công việc và tranh chấp vào database. Cần nhìn đồng thời năng lực database, số connection đang dùng, số request chờ, thời gian mượn và thời gian trả tài nguyên.
+Increasing pool size may reduce queueing momentarily but does not eliminate long transactions. It can push more work and contention into the database. Examine database capacity, active connections, waiting requests, borrow times, and return times together.
 
-## 3. Khóa có thể tồn tại sau khi statement đã chạy xong
+## 3. Locks can persist after a statement has finished running
 
-Nhiều khóa bảo vệ ghi hoặc locking read được giữ tới khi transaction kết thúc. Vì vậy, một câu UPDATE hoàn tất không đồng nghĩa transaction khác đã được phép sửa ngay cùng bản ghi.
+Many write-protecting locks or locking reads are held until the transaction ends. Thus, an UPDATE finishing does not mean another transaction is immediately permitted to modify the same record.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-T1: UPDATE inventory của SKU-A.
-T1: Chờ API ngoài.
-T2: UPDATE inventory của SKU-A -> chờ T1.
-T3: Chờ mượn connection vì pool đang bận.
+T1: UPDATE inventory for SKU-A.
+T1: Wait on external API.
+T2: UPDATE inventory for SKU-A -> waits for T1.
+T3: Waits to borrow connection because pool is busy.
 ```
 
-Đây là khác biệt giữa thời gian chạy statement và thời gian giữ khóa. Phạm vi khóa cụ thể còn phụ thuộc hệ quản trị, isolation, index, điều kiện SQL và loại thao tác.
+This is the difference between statement execution time and lock hold time. Specific lock scope also depends on the DBMS, isolation level, indexes, SQL predicates, and operation type.
 
-SELECT thông thường trong một cơ chế MVCC có thể không chặn UPDATE bằng khóa dòng giống locking read, nhưng không nên kết luận “transaction chỉ đọc không có khóa”. Chẳng hạn PostgreSQL vẫn dùng các khóa bảng thích hợp cho SELECT, có thể xung đột với một số thao tác DDL. Xem [tài liệu khóa PostgreSQL](https://www.postgresql.org/docs/current/explicit-locking.html).
+A plain SELECT in an MVCC engine might not block an UPDATE with row locks the way a locking read does, yet one should not conclude "read-only transactions take no locks." For example, PostgreSQL still acquires appropriate table locks for SELECT, which can conflict with certain DDL operations. See [PostgreSQL explicit locking documentation](https://www.postgresql.org/docs/current/explicit-locking.html).
 
-## 4. Transaction dài làm cửa sổ tranh chấp lớn hơn
+## 4. Long transactions widen the contention window
 
-Khi transaction kéo dài, nhiều giao dịch khác có cơ hội chạm vào các tài nguyên nó đang giữ. Hệ quả có thể là:
+When a transaction stretches out, more concurrent transactions get a chance to touch the resources it holds. Consequences can include:
 
-- Thời gian chờ khóa tăng.
-- Nhiều connection bị chiếm bởi các transaction đang chờ.
-- Tăng cơ hội tạo vòng chờ và deadlock.
-- Lock timeout hoặc request timeout xảy ra trước khi nghiệp vụ hoàn tất.
-- Một thay đổi nhỏ gây chậm cho nhiều ca sử dụng khác cùng truy cập tài nguyên nóng.
+- Increased lock wait times.
+- More connections occupied by waiting transactions.
+- Higher likelihood of wait cycles and deadlocks.
+- Lock timeouts or request timeouts firing before the business operation completes.
+- One small change slowing down many unrelated use cases accessing hot resources.
 
-Không phải mọi chờ khóa là deadlock. Chờ một transaction đang tiến tới commit là blocking; deadlock là một vòng phụ thuộc mà các bên không thể tự tiếp tục theo lịch hiện tại. Cách xử lý và thông tin chẩn đoán cần phân biệt hai tình huống.
+Not every lock wait is a deadlock. Waiting on a transaction progressing toward commit is blocking; a deadlock is a dependency cycle where participants cannot proceed under the current schedule. Remediation and diagnostics must distinguish these two situations.
 
-Khi nhiều transaction sửa nhiều dòng, một thứ tự truy cập nhất quán và index phù hợp có thể giảm phạm vi tranh chấp. MySQL cũng khuyến nghị giữ transaction ngắn, gom đúng nhóm thay đổi liên quan và sửa các tài nguyên theo thứ tự nhất quán trong [hướng dẫn giảm và xử lý deadlock InnoDB](https://dev.mysql.com/doc/refman/8.4/en/innodb-deadlocks-handling.html).
+When multiple transactions modify multiple rows, consistent access ordering and proper indexes can reduce contention scope. MySQL likewise recommends keeping transactions short, grouping related changes properly, and modifying resources in a consistent order in its [InnoDB deadlock handling guide](https://dev.mysql.com/doc/refman/8.4/en/innodb-deadlocks-handling.html).
 
-Không hạ isolation tùy ý chỉ để giảm chờ. Cần giữ đúng điều bất biến nghiệp vụ và kiểm chứng lại các lịch cạnh tranh.
+Do not arbitrarily lower isolation just to reduce waits. Preserve business invariants and re-verify concurrent schedules.
 
-## 5. Với MVCC, snapshot dài còn ảnh hưởng việc dọn phiên bản cũ
+## 5. Under MVCC, long snapshots also affect old-version cleanup
 
-Một transaction đọc lâu có thể giữ quyền nhìn thấy các phiên bản dữ liệu cũ. Database cần giữ các phiên bản còn có thể được snapshot đó sử dụng, nên việc dọn dữ liệu chết hoặc lịch sử phiên bản có thể bị trì hoãn theo cơ chế của hệ quản trị.
+A long-running read transaction can retain visibility of older data versions. The database must keep versions that might still be used by that snapshot, so dead-tuple cleanup or version history pruning can be delayed depending on DBMS mechanics.
 
-Dấu hiệu có thể không phải một UPDATE bị chặn ngay. Nó có thể là tăng lượng phiên bản cũ, tăng công việc bảo trì, thêm áp lực lưu trữ hoặc làm các tác vụ dài ảnh hưởng hiệu năng về sau.
+The symptom might not be an immediately blocked UPDATE. It can manifest as growing old-version bloat, heavier maintenance work, extra storage pressure, or long tasks degrading performance later on.
 
-Trong PostgreSQL, một session ở trạng thái `idle in transaction` có thể vừa giữ khóa vừa cản việc loại bỏ các tuple cũ còn liên quan. Chờ trong ứng dụng mà không chạy SQL vẫn có chi phí database. Xem [tài liệu timeout và transaction nhàn rỗi của PostgreSQL](https://www.postgresql.org/docs/current/runtime-config-client.html).
+In PostgreSQL, an `idle in transaction` session can both hold locks and block removal of old tuples that remain relevant. Waiting inside the application without executing SQL still carries a database cost. See [PostgreSQL client timeout and idle transaction documentation](https://www.postgresql.org/docs/current/runtime-config-client.html).
 
-Mức độ ảnh hưởng tùy snapshot, database và workload. Không suy luận mọi transaction đọc lâu có cùng loại khóa hoặc cùng mức chi phí như một transaction ghi lâu; cần quan sát tài nguyên thực tế.
+Impact varies by snapshot, database, and workload. Do not assume every long read transaction holds the same locks or incurs the same cost as a long write transaction; observe actual resources.
 
-## 6. Những cách vô tình kéo dài transaction trong ứng dụng MyBatis
+## 6. Ways applications accidentally prolong transactions in MyBatis
 
-| Mẫu sử dụng | Vì sao kéo dài phạm vi |
+| Usage pattern | Why it extends scope |
 |---|---|
-| Gọi HTTP sau khi đã ghi dữ liệu | Chờ mạng trong khi connection/khóa vẫn gắn với transaction |
-| Đọc file lớn hoặc tạo báo cáo bên trong transaction | Công việc CPU/I/O giữ phạm vi database lâu hơn cần thiết |
-| Chờ người dùng xác nhận | Không có giới hạn thời gian hợp lý cho tài nguyên đang giữ |
-| Vòng lặp cập nhật hàng triệu dòng trong một transaction | Nhiều công việc, khóa và trạng thái rollback tích lũy |
-| Cursor được tiêu thụ rất chậm | Connection/snapshot có thể phải tồn tại theo quá trình đọc |
-| Lazy loading trong lúc serialize phản hồi | Truy vấn và vòng đời dữ liệu bị dời ra tầng khó kiểm soát |
-| Giữ raw SqlSession trong field dùng chung | Session tồn tại qua các công việc không liên quan |
-| Outer method có transaction bao cả job | Các method con dù ngắn vẫn tham gia transaction ngoài dài |
+| Making HTTP calls after writing data | Waiting on network while connection/locks remain tied to transaction |
+| Reading large files or generating reports inside a transaction | CPU/I/O work holds database scope longer than needed |
+| Waiting for user confirmation | No reasonable time bound on held resources |
+| Looping updates over millions of rows in one transaction | Accumulates work, locks, and rollback state |
+| Consuming a Cursor very slowly | Connection/snapshot may need to stay alive throughout reading |
+| Lazy loading during response serialization | Queries and data lifecycle get pushed to a hard-to-control layer |
+| Storing a raw SqlSession in a shared field | Session persists across unrelated tasks |
+| Outer method holds a transaction spanning an entire job | Short child methods still join the long outer transaction |
 
-Một transaction không còn statement hoạt động nhưng chưa được commit/rollback vẫn có thể là nguồn vấn đề. Không chỉ tìm “SQL chạy lâu nhất” rồi bỏ qua những session đang chờ phía ứng dụng.
+A transaction with no active running statement that has not yet committed or rolled back can still be the source of trouble. Do not search only for "slowest SQL" while ignoring sessions waiting on the application side.
 
-## 7. Tách chuẩn bị bên ngoài và phần ghi cần nguyên tử
+## 7. Separate external preparation from writes requiring atomicity
 
-Giả sử tạo đơn hàng cần nhãn sản phẩm từ một API tra cứu và cần trừ tồn kho cùng tạo đơn nguyên tử.
+Suppose creating an order requires a product label from a lookup API and requires decrementing stock and creating the order atomically.
 
-Một cấu trúc dễ giữ khóa lâu:
+A structure prone to holding locks long:
 
 ```java
 @Transactional
 public void createOrder(CreateOrder request) {
     inventory.reserve(request.tenantId(), request.sku(), request.quantity());
-    ProductInfo info = catalogClient.fetch(request.sku()); // Có thể chờ mạng lâu.
+    ProductInfo info = catalogClient.fetch(request.sku()); // May wait on network long.
     orders.insert(request, info.label());
 }
 ```
 
-Đây là đoạn minh họa luồng, giả định các dependency đã được cung cấp. Có thể tổ chức lại thành hai thành phần:
+This illustrates the flow, assuming dependencies are provided. It can be reorganized into two components:
 
 ```text
-Facade không mở transaction cho toàn bộ thao tác
-    -> Kiểm tra đầu vào và lấy thông tin ngoài database.
-    -> Gọi một service ghi có transaction ngắn.
-        -> Kiểm tra lại điều kiện dữ liệu cần bảo vệ.
-        -> Trừ tồn kho bằng SQL có điều kiện.
-        -> Tạo đơn hàng.
-        -> Hoàn tất transaction.
+Facade does not open a transaction for the entire operation
+    -> Validate input and fetch off-database info.
+    -> Call a write service with a short transaction.
+        -> Re-check data conditions needing protection.
+        -> Deduct stock via conditional SQL.
+        -> Insert order.
+        -> Complete transaction.
 ```
 
-Ví dụ với Java 17:
+Example in Java 17:
 
 ```java
 public record CreateOrder(long orderId, long tenantId, String sku, int quantity) {}
@@ -173,21 +173,21 @@ public class OrderWriter {
         if (request.orderId() <= 0 || request.tenantId() <= 0
                 || request.sku() == null || request.sku().isBlank()
                 || request.quantity() <= 0 || info == null) {
-            throw new IllegalArgumentException("Yêu cầu không hợp lệ");
+            throw new IllegalArgumentException("Invalid request");
         }
         int reserved = inventory.reserve(
                 request.tenantId(), request.sku(), request.quantity());
         if (reserved != 1) {
-            throw new IllegalStateException("Không thể giữ đủ tồn kho");
+            throw new IllegalStateException("Unable to reserve sufficient stock");
         }
         if (orders.insert(request, info.label()) != 1) {
-            throw new IllegalStateException("Không thể tạo đơn hàng");
+            throw new IllegalStateException("Unable to create order");
         }
     }
 }
 ```
 
-Các contract `CatalogClient.fetch`, `InventoryMapper.reserve`, `OrderMapper.insert` đại diện cho dependency của ứng dụng. Câu SQL reserve cần tự kiểm tra tồn kho trong phần ghi, chẳng hạn:
+Contracts `CatalogClient.fetch`, `InventoryMapper.reserve`, and `OrderMapper.insert` represent application dependencies. The reserve SQL should check stock inside the write itself, such as:
 
 ```sql
 UPDATE inventory
@@ -197,83 +197,83 @@ WHERE tenant_id = #{tenantId}
   AND available >= #{quantity};
 ```
 
-Ví dụ giả định Mapper được MyBatis-Spring quản lý, transaction manager đúng datasource và executor cho phép kiểm tra số dòng theo cách thực thi thông thường.
+The example assumes Mappers are managed by MyBatis-Spring, the transaction manager matches the datasource, and the executor allows checking row counts under standard execution.
 
-Service ghi tách thành bean được gọi qua proxy, thay vì tự gọi một method `@Transactional` trong cùng đối tượng rồi mặc định ranh giới mới đã có hiệu lực. Facade cũng không được nằm trong một outer transaction dài bao trùm cả lần gọi nếu mục tiêu là loại phần chờ mạng khỏi transaction.
+The write service is separated into a bean called through a proxy, rather than self-invoking a `@Transactional` method on the same object and assuming the new boundary took effect. The facade must also not sit inside a long outer transaction spanning the entire call if the goal is to exclude network waiting from the transaction.
 
-Không di chuyển các kiểm tra quan trọng ra ngoài rồi dùng mãi dữ liệu cũ. Sau bước chuẩn bị, phần transaction phải đọc/ghi có điều kiện để bảo vệ dữ liệu hiện tại. Nếu kết quả API ngoài có yêu cầu về độ mới hoặc phiên bản, cần một hợp đồng riêng cho yêu cầu đó.
+Do not move critical checks outside and rely indefinitely on stale data. After preparation, the transactional part must perform conditional reads/writes to protect current data. If the external API result has freshness or version requirements, a dedicated contract is needed for that requirement.
 
-## 8. Tác dụng phụ ngoài database cần một quy trình khác
+## 8. External side effects require a different workflow
 
-Nếu lời gọi ngoài không chỉ đọc thông tin mà còn tạo một hành động, việc đưa nó ra trước hoặc sau transaction đều thay đổi kịch bản lỗi. Rollback database không tự hủy hành động đã xảy ra ở hệ thống khác.
+If an external call does not merely read info but also triggers an action, placing it before or after the transaction changes failure scenarios. Database rollback does not undo actions that already occurred in another system.
 
-Một hướng thiết kế có thể là ghi dữ liệu nghiệp vụ cùng một công việc cần phát hành trong cùng transaction, rồi xử lý công việc đó sau commit theo một cơ chế như outbox. Ca sử dụng khác có thể cần trạng thái trung gian, retry hoặc bù trừ.
+One design approach is writing business data along with a task to publish in the same transaction, then processing that task after commit using a mechanism such as an outbox. Other use cases may require intermediate states, retries, or compensation.
 
-Không giữ khóa database trong nhiều giây chỉ để tạo cảm giác tất cả tài nguyên đang ở trong một giao dịch duy nhất khi thực tế chúng không cùng được transaction manager điều phối. Cần công bố rõ trạng thái nghiệp vụ và cách khôi phục.
+Do not hold database locks for several seconds just to create the illusion that all resources are in a single transaction when in reality they are not coordinated by the same transaction manager. Explicitly declare business states and recovery procedures.
 
-## 9. Batch giúp giảm lượt gọi, không tự làm transaction ngắn hơn
+## 9. Batch reduces round trips, does not automatically shorten transactions
 
-`ExecutorType.BATCH` có thể giảm chi phí gửi nhiều statement. Nhưng nếu cả job vẫn commit ở cuối, transaction có thể giữ tài nguyên tới hết job.
+`ExecutorType.BATCH` can reduce the cost of sending many statements. However, if the whole job still commits at the end, the transaction can hold resources until the job finishes.
 
 ```text
-Xếp lệnh -> flush -> xếp tiếp -> flush -> cuối cùng mới commit
+Queue statements -> flush -> queue more -> flush -> commit only at the end
 ```
 
-Flush không tự giải phóng mọi khóa của transaction ghi. Khi batch được thực thi, các khóa liên quan vẫn có thể tồn tại tới quyết định commit/rollback. Một số lỗi cũng chỉ xuất hiện khi flush hoặc commit.
+Flushing does not automatically release all write-transaction locks. Once a batch executes, associated locks may persist until the commit/rollback decision. Some errors also appear only at flush or commit.
 
-Để giảm thời gian giữ tài nguyên trong import lớn, có thể chia chunk nếu nghiệp vụ chấp nhận mỗi chunk là một giao dịch riêng. Khi đó phải có checkpoint, chính sách retry và chống xử lý trùng phù hợp.
+To reduce resource hold time in large imports, you can split into chunks if business rules accept each chunk as its own transaction. In that case, you need checkpoints, a retry policy, and duplicate-processing protection.
 
 ```text
 Chunk 1 -> transaction 1 -> commit
 Chunk 2 -> transaction 2 -> commit
-Chunk 3 -> transaction 3 -> lỗi/rollback
+Chunk 3 -> transaction 3 -> error/rollback
 ```
 
-Kết quả không còn là toàn bộ job “tất cả hoặc không có gì”. Không đặt một transaction ngoài bao cả job rồi kỳ vọng các method con theo propagation mặc định tự commit từng chunk.
+The outcome is no longer "all or nothing" for the whole job. Do not wrap the entire job in an outer transaction and expect child methods using default propagation to commit each chunk independently.
 
-Nếu yêu cầu thực sự cần nguyên tử cho một tập rất lớn, phải đánh giá chi phí và phương án dữ liệu phù hợp thay vì tự chèn commit giữa chừng. Rút ngắn transaction không được làm mất điều kiện nghiệp vụ mà không được nhận biết.
+If requirements truly demand atomicity for a huge set, evaluate the cost and appropriate data strategies rather than inserting commits mid-way. Shortening a transaction must not silently drop business invariants.
 
-## 10. Cursor, fetchSize và xử lý dữ liệu chậm
+## 10. Cursor, fetchSize, and slow data processing
 
-Cursor giúp tránh nạp toàn bộ tập kết quả vào bộ nhớ một lần, nhưng tài nguyên đọc có thể phải giữ tới khi dữ liệu được tiêu thụ hoặc Cursor đóng. Nếu mỗi dòng lại gọi HTTP chậm, transaction/connection có thể bị kéo dài theo tổng thời gian xử lý.
+A Cursor avoids loading an entire result set into memory at once, but read resources may need to remain held until data is consumed or the Cursor is closed. If each row makes a slow HTTP call, the transaction/connection can be stretched across total processing time.
 
-`fetchSize` là gợi ý liên quan cách driver lấy dữ liệu, không phải lệnh giải phóng connection sau mỗi nhóm và không bảo đảm mọi driver hoạt động giống nhau.
+`fetchSize` is a hint regarding how the driver fetches rows, not a command to release the connection after every batch, and does not guarantee identical behavior across all drivers.
 
-Có thể cân nhắc đọc một lượng dữ liệu vừa đủ thành DTO rồi đóng phạm vi đọc trước khi xử lý ngoài database, hoặc dùng keyset/chunking theo hợp đồng phù hợp. Tuy nhiên, chia nhiều lần đọc có thể không giữ cùng snapshot; dữ liệu thay đổi giữa các chunk cần được xử lý có chủ đích.
+Consider reading a bounded slice of data into DTOs and closing the read scope before off-database processing, or using keyset/chunking under an appropriate contract. However, splitting across multiple reads may not preserve the same snapshot; data changing between chunks must be handled deliberately.
 
-Không trả Cursor ra khỏi một khối session đã đóng. Cũng không giữ session mở vô hạn để chờ consumer tùy ý mà không có hợp đồng tài nguyên.
+Do not return a Cursor outside a closed session block. Nor should you hold a session open indefinitely waiting on an arbitrary consumer without a resource contract.
 
-## 11. Phân biệt các lớp timeout
+## 11. Distinguish timeout layers
 
-| Loại giới hạn | Điều nó thường giới hạn |
+| Limit type | What it typically bounds |
 |---|---|
-| Chờ mượn connection từ pool | Thời gian request đợi tài nguyên rảnh |
-| Timeout statement/JDBC | Thời gian statement được phép chạy theo driver và cấu hình |
-| Lock timeout database | Thời gian chờ lấy một khóa theo quy tắc database |
-| Transaction timeout | Thời hạn transaction theo transaction manager/hệ thống bên dưới |
-| Idle-in-transaction timeout | Thời gian session không làm việc nhưng vẫn ở trong transaction |
-| Timeout HTTP/request | Thời gian ở tầng mạng hoặc ứng dụng, không tự tương đương rollback database |
+| Connection pool borrow wait | Time a request waits for a free resource |
+| Statement/JDBC timeout | Time a statement is allowed to run per driver and config |
+| Database lock timeout | Time spent waiting to acquire a lock per database rules |
+| Transaction timeout | Transaction deadline per transaction manager/underlying system |
+| Idle-in-transaction timeout | Time a session sits idle while remaining inside a transaction |
+| HTTP/request timeout | Time at network or application layer; does not automatically equal database rollback |
 
-MyBatis có timeout theo statement, ví dụ `@Options(timeout = 3)` tính theo giây. Spring có thể công bố transaction timeout bằng `@Transactional(timeout = 5)`. Hai giá trị này có vai trò khác nhau và cần được triển khai bởi manager/driver/database thích hợp.
+MyBatis has statement timeouts, such as `@Options(timeout = 3)` in seconds. Spring can declare transaction timeout via `@Transactional(timeout = 5)`. These two values serve different roles and must be enforced by the appropriate manager/driver/database.
 
-Không hiểu timeout transaction như một thread tự động bị dừng chính xác sau năm giây dù đang chạy vòng lặp CPU hoặc chờ một HTTP client không có timeout. Cũng không giả định một request phía client đã timeout thì transaction phía server chắc chắn đã rollback.
+Do not interpret transaction timeout as a thread automatically killed precisely after five seconds even while running a CPU loop or waiting on an HTTP client with no timeout. Nor should you assume a client-side request timeout guarantees the server-side transaction has rolled back.
 
-Thời hạn Spring được áp dụng theo quy tắc transaction thực sự được tạo; tham gia transaction ngoài có thể dùng đặc tính của phạm vi ngoài. Xem [API Transactional](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/annotation/Transactional.html).
+Spring deadlines apply according to the transaction actually created; joining an outer transaction may adopt the outer scope's properties. See [Transactional API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/annotation/Transactional.html).
 
-Các timeout là cơ chế giới hạn và phát hiện, không thay thế thiết kế ranh giới. Cần kiểm chứng lỗi được trả về, việc rollback/close và trạng thái connection sau khi giới hạn kích hoạt.
+Timeouts are bounding and detection mechanisms, not replacements for boundary design. Verify returned errors, rollback/close behavior, and connection health after a limit triggers.
 
-## 12. Quan sát connection, transaction và blocking cùng nhau
+## 12. Observe connections, transactions, and blocking together
 
-Các số đo hữu ích:
+Useful metrics:
 
-- Thời gian toàn bộ transaction, đặc biệt p95/p99 và các transaction lâu nhất.
-- Thời gian connection được mượn, số connection active/idle và số tác vụ chờ pool.
-- Thời gian từng statement cùng số lượt truy vấn.
-- Tuổi transaction và trạng thái đang chạy, chờ khóa hoặc nhàn rỗi trong transaction.
-- Ai đang chặn ai, tài nguyên bị chặn và thứ tự truy cập.
-- Lỗi deadlock, lock timeout, transaction timeout và retry.
+- Full transaction duration, especially p95/p99 and longest-running transactions.
+- Connection borrow duration, active/idle connection counts, and tasks waiting on the pool.
+- Per-statement duration and query counts.
+- Transaction age and state (active, waiting on locks, or idle in transaction).
+- Who is blocking whom, blocked resources, and access ordering.
+- Deadlock, lock timeout, transaction timeout, and retry counts.
 
-Ví dụ truy vấn quan sát dành cho PostgreSQL:
+Example monitoring query for PostgreSQL:
 
 ```sql
 SELECT pid,
@@ -288,28 +288,28 @@ WHERE datname = current_database()
 ORDER BY xact_start;
 ```
 
-Quyền xem dữ liệu giám sát phụ thuộc tài khoản và cấu hình. Cần phân biệt transaction của tác vụ giám sát với transaction đang điều tra; không chỉ nhìn tuổi rồi kết luận đó chắc chắn là nguồn khóa. Các trường hoạt động được mô tả trong [tài liệu pg_stat_activity](https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW).
+Permissions to view monitoring data depend on accounts and configuration. Distinguish the monitoring query's own transaction from transactions under investigation; do not look at age alone and conclude it is definitely the lock source. Activity fields are described in [pg_stat_activity documentation](https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW).
 
-Các database khác có công cụ tương ứng. Dùng công cụ đúng hệ quản trị và liên kết thông tin với tên nghiệp vụ/statement ở phía MyBatis để tìm phần thời gian nằm ngoài SQL.
+Other databases have corresponding tools. Use the right DBMS tool and correlate its output with MyBatis business/statement names to locate time spent outside SQL.
 
-Không tự động hủy mọi transaction lâu mà chưa có chính sách vận hành. Cần biết đó là job hợp lệ, transaction bị bỏ quên hay một request đang chờ tài nguyên khác, cùng hậu quả rollback của nó.
+Do not automatically kill every long transaction without an operational policy. Identify whether it is a valid job, an abandoned transaction, or a request waiting on another resource, along with its rollback impact.
 
-## 13. Kiểm chứng hiệu quả khi rút ngắn phạm vi
+## 13. Verifying effectiveness when shortening scope
 
-Một phép thử có ý nghĩa cần đo cả hiệu năng lẫn tính đúng:
+A meaningful test should measure both performance and correctness:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| API ngoài chậm trong phiên bản cũ | Connection/khóa bị giữ qua phần chờ ở đâu |
-| Chuyển phần chuẩn bị ra ngoài | Thời gian giữ tài nguyên giảm, quyết định ghi vẫn dựa trên dữ liệu phù hợp |
-| Nhiều yêu cầu cùng SKU | Độ dài hàng chờ và kết quả tồn kho vẫn đúng |
-| Lỗi tạo đơn sau khi reserve | Rollback vẫn hủy phần ghi liên quan |
-| Batch nhiều dòng | Flush và commit có thời gian/phạm vi được hiểu riêng |
-| Job chia chunk | Checkpoint và retry không nhân đôi dữ liệu |
-| Timeout kích hoạt | Tài nguyên được kết thúc đúng và trạng thái nghiệp vụ rõ ràng |
-| Cursor xử lý chậm | Vòng đời session/connection không bị mất kiểm soát |
-| Tải cao | Pool wait, transaction p99 và lỗi cạnh tranh được quan sát cùng nhau |
+| Slow external API in old version | Where connections/locks are held across the wait |
+| Move preparation outside | Resource hold time drops; write decisions still rely on valid data |
+| Concurrent requests on same SKU | Queue length and final inventory remain accurate |
+| Order creation fails after reserve | Rollback still cancels related writes |
+| Multi-row batch | Flush and commit timings/scopes understood distinctly |
+| Chunked job | Checkpoints and retries do not duplicate data |
+| Timeout triggers | Resources close properly and business state is clear |
+| Slow Cursor processing | Session/connection lifecycle does not slip out of control |
+| High load | Pool wait, transaction p99, and contention errors observed together |
 
-Đừng chỉ so sánh thời gian một Mapper trước và sau. Có thể câu SQL không đổi nhưng thời gian giữ connection giảm rất nhiều nhờ bỏ phần chờ ngoài database khỏi transaction. Ngược lại, một cải thiện tốc độ không đạt yêu cầu nếu nó làm hai thay đổi cần nguyên tử bị commit riêng ngoài ý định.
+Do not compare only single-Mapper timing before and after. The SQL may be identical while connection hold time drops drastically simply by removing off-database waits from the transaction. Conversely, a speed improvement fails requirements if it causes two changes requiring atomicity to commit separately by accident.
 
-Giao dịch nên giữ tài nguyên database trong thời gian cần để bảo vệ đúng đơn vị công việc. Với MyBatis, điều đó đòi hỏi kiểm soát phạm vi session/transaction, SQL có điều kiện, thời điểm flush/commit và công việc ngoài database, thay vì chỉ cố làm từng statement chạy nhanh hơn.
+Transactions should hold database resources only for the duration needed to protect the proper unit of work. With MyBatis, that requires controlling session/transaction scope, conditional SQL, flush/commit timing, and off-database work, rather than trying only to make individual statements run faster.

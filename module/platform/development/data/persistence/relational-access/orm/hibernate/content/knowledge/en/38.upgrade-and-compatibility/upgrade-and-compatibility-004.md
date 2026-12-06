@@ -1,8 +1,8 @@
-# Nhận diện API cũ như save, update, saveOrUpdate và Criteria Hibernate đời trước
+# Identifying Legacy APIs Such as save, update, saveOrUpdate, and Legacy Hibernate Criteria
 
-## 1. Vì sao cần nhận diện API Hibernate đời trước?
+## 1. Why Must You Identify Legacy Hibernate APIs?
 
-Trong một dự án Java lâu năm, bạn có thể gặp những đoạn code như:
+In a long-lived Java project, you may encounter code like:
 
 ```java
 session.save(order);
@@ -15,52 +15,52 @@ criteria.addOrder(Order.desc("createdAt"));
 List<?> orders = criteria.list();
 ```
 
-Những API này từng rất phổ biến trong Hibernate native API. Khi nâng cấp Hibernate hoặc chuyển code sang JPA, chúng thường xuất hiện trong service, DAO, repository tự viết và test cũ.
+These APIs were once very common in the Hibernate native API. When upgrading Hibernate or migrating code to JPA, they frequently appear in services, DAOs, custom repositories, and old tests.
 
-Vấn đề là các tên method nghe có vẻ tương đương API mới, nhưng **semantics của chúng không giống nhau hoàn toàn**:
+The issue is that the method names sound equivalent to newer APIs, yet **their semantics are not identical**:
 
-- Hibernate native save() không giống hoàn toàn JPA persist().
-- update() đời trước gắn một detached instance vào Session; merge() sao chép trạng thái sang một managed instance.
-- saveOrUpdate() dựa vào việc Hibernate nhận diện transient/detached theo identifier, version và unsaved-value mapping; nó không phải database UPSERT.
-- org.hibernate.Criteria là API riêng của Hibernate, khác hẳn JPA Criteria API.
-- Legacy Hibernate Criteria API đã bị loại bỏ trong Hibernate ORM 6.0; JPA Criteria vẫn tồn tại và được hỗ trợ.
+- Hibernate native `save()` is not identical to JPA `persist()`.
+- Legacy `update()` attaches a detached instance to the `Session`; `merge()` copies state into a managed instance.
+- `saveOrUpdate()` relies on Hibernate detecting transient vs detached state via identifier, version, and `unsaved-value` mapping; it is not a database UPSERT.
+- `org.hibernate.Criteria` is a Hibernate-specific API, completely distinct from the JPA Criteria API.
+- The legacy Hibernate Criteria API was removed in Hibernate ORM 6.0; JPA Criteria still exists and is supported.
 
-Bài này giúp nhận diện code cũ, hiểu hành vi và chọn cách thay thế đúng. Mục tiêu khi migration là giữ nguyên **ý định nghiệp vụ và persistence semantics**, không chỉ đổi tên method để code biên dịch.
+This lesson helps you recognize legacy code, understand its behavior, and choose the right replacement. The goal of migration is to preserve **business intent and persistence semantics**, not just rename methods so the code compiles.
 
-## 2. Phân biệt Hibernate native API và JPA API
+## 2. Distinguishing Hibernate Native API and JPA API
 
-Hibernate cung cấp Session API riêng, đồng thời triển khai chuẩn Jakarta Persistence/JPA qua EntityManager.
+Hibernate provides its own `Session` API while also implementing the Jakarta Persistence/JPA standard via `EntityManager`.
 
-| Hibernate native API | JPA API | Mục đích |
+| Hibernate native API | JPA API | Purpose |
 |---|---|---|
-| Session | EntityManager | Quản lý persistence context/unit of work |
-| Session.persist() | EntityManager.persist() | Đưa entity mới vào trạng thái managed |
-| Session.merge() | EntityManager.merge() | Copy state của entity vào managed instance |
-| Session.remove() | EntityManager.remove() | Đánh dấu managed entity để xóa |
-| Session.get()/find() tùy version | EntityManager.find() | Tải entity theo primary key |
-| Session.createQuery() | EntityManager.createQuery() | HQL/JPQL query |
-| Session.createCriteria() đời cũ | JPA CriteriaBuilder/CriteriaQuery | API truy vấn kiểu criteria; hai API không cùng một loại |
+| `Session` | `EntityManager` | Manage persistence context/unit of work |
+| `Session.persist()` | `EntityManager.persist()` | Transition a new entity into managed state |
+| `Session.merge()` | `EntityManager.merge()` | Copy entity state into a managed instance |
+| `Session.remove()` | `EntityManager.remove()` | Mark a managed entity for deletion |
+| `Session.get()`/`find()` depending on version | `EntityManager.find()` | Load entity by primary key |
+| `Session.createQuery()` | `EntityManager.createQuery()` | HQL/JPQL query |
+| Legacy `Session.createCriteria()` | JPA `CriteriaBuilder`/`CriteriaQuery` | Criteria-style query API; the two APIs are not of the same kind |
 
-Ví dụ lấy Session từ EntityManager:
+Example obtaining `Session` from `EntityManager`:
 
 ```java
 Session session = entityManager.unwrap(Session.class);
 ```
 
-Một dự án có thể dùng cả hai API, nhưng nên thống nhất ranh giới và hiểu rõ method đang gọi thuộc contract nào. Nếu code cần portable JPA, ưu tiên EntityManager và JPA Criteria. Nếu cần tính năng Hibernate-specific, dùng Session API có chủ đích.
+A project may use both APIs, but it should establish clear boundaries and know which contract each method call belongs to. If code needs portable JPA, prefer `EntityManager` and JPA Criteria. If Hibernate-specific features are needed, use the `Session` API intentionally.
 
-## 3. Entity state là nền tảng để hiểu các method cũ
+## 3. Entity State Is the Foundation for Understanding Legacy Methods
 
-Trước khi đọc save, update hay saveOrUpdate, cần hiểu vòng đời entity:
+Before reading `save`, `update`, or `saveOrUpdate`, you need to understand the entity lifecycle:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| Transient/new | Object Java mới, chưa được Persistence Context quản lý và chưa có persistent identity trong DB |
-| Managed/persistent | Entity thuộc Persistence Context hiện tại; Hibernate theo dõi thay đổi |
-| Detached | Entity từng managed nhưng không còn thuộc Persistence Context hiện tại |
-| Removed | Entity managed đã được đánh dấu xóa; DELETE sẽ được đồng bộ khi flush |
+| Transient/new | New Java object, not managed by a Persistence Context and has no persistent identity in the DB |
+| Managed/persistent | Entity belongs to the current Persistence Context; Hibernate tracks changes |
+| Detached | Entity was previously managed but no longer belongs to the current Persistence Context |
+| Removed | Managed entity marked for deletion; `DELETE` will be synchronized on flush |
 
-Sơ đồ:
+Diagram:
 
 ```text
 new object
@@ -75,16 +75,16 @@ detached entity
    |
    | merge()
    v
-managed copy (object khác có thể được trả về)
+managed copy (a different object may be returned)
    |
    | remove()
    v
 removed entity
 ```
 
-Một ID có giá trị không tự chứng minh entity đang managed hoặc chắc chắn đã tồn tại trong database. Với assigned IDs, ứng dụng có thể tạo object mới nhưng đã gán ID trước khi persist.
+A non-null ID by itself does not prove an entity is managed or definitely exists in the database. With assigned IDs, an application can create a new object with its ID already populated before persisting.
 
-## 4. Hibernate Session.save() là gì?
+## 4. What Is Hibernate Session.save()?
 
 Legacy Hibernate native API:
 
@@ -92,9 +92,9 @@ Legacy Hibernate native API:
 Serializable id = session.save(order);
 ```
 
-save() được dùng để lưu một transient object. Nó trả về identifier (kiểu Serializable trong API cũ), thay vì void như JPA persist().
+`save()` was used to save a transient object. It returns the identifier (type `Serializable` in the legacy API), rather than `void` like JPA `persist()`.
 
-Ví dụ đời trước:
+Legacy example:
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
@@ -103,7 +103,7 @@ order.setStatus("NEW");
 Serializable id = session.save(order);
 ```
 
-Trong JPA:
+In JPA:
 
 ```java
 PurchaseOrder order = new PurchaseOrder();
@@ -113,66 +113,66 @@ entityManager.persist(order);
 Long id = order.getId();
 ```
 
-### Khác biệt cần nhớ
+### Differences to Remember
 
-| Đặc điểm | Hibernate save() đời trước | JPA persist() |
+| Characteristic | Legacy Hibernate `save()` | JPA `persist()` |
 |---|---|---|
-| API | Hibernate-specific | Chuẩn JPA |
-| Return | Identifier (Serializable) | void |
-| Mục đích | Lưu transient instance | Làm transient instance thành managed |
-| Có phải commit? | Không | Không |
-| Có đảm bảo SQL chạy ngay? | Phụ thuộc ID strategy/flush timing | Phụ thuộc ID strategy/flush timing |
-| Portable giữa JPA providers? | Không | Có theo chuẩn |
+| API | Hibernate-specific | JPA standard |
+| Return | Identifier (`Serializable`) | `void` |
+| Purpose | Save transient instance | Make transient instance managed |
+| Is it a commit? | No | No |
+| Guarantees SQL runs immediately? | Depends on ID strategy/flush timing | Depends on ID strategy/flush timing |
+| Portable across JPA providers? | No | Yes per standard |
 
-Không hiểu save() là “ghi và commit”. Transaction vẫn cần commit; SQL có thể được phát khi flush hoặc sớm hơn nếu ID generation cần.
+Do not interpret `save()` as "write and commit". The transaction still needs to commit; SQL may be issued at flush or earlier if ID generation requires it.
 
-## 5. Thay save() bằng persist() khi nào?
+## 5. When to Replace save() with persist()?
 
-Nếu code cũ chỉ tạo một entity mới:
+If legacy code simply creates a new entity:
 
 ```java
 Long id = (Long) session.save(order);
 ```
 
-Thường có thể chuyển thành:
+It can usually be converted to:
 
 ```java
 entityManager.persist(order);
 ```
 
-Sau đó lấy ID từ entity:
+Then retrieve the ID from the entity:
 
 ```java
 entityManager.persist(order);
-entityManager.flush(); // Nếu cần bảo đảm INSERT đã được đồng bộ tại đây.
+entityManager.flush(); // If you need to ensure INSERT has been synchronized here.
 Long id = order.getId();
 ```
 
-Không phải mọi ID strategy đều cần explicit flush để lấy ID. Với sequence, ID có thể được cấp trước INSERT; với IDENTITY, provider thường phải INSERT để nhận generated key. Chỉ gọi flush khi cần mốc SQL/constraint rõ ràng, không thêm flush tùy tiện sau mọi persist.
+Not every ID strategy requires an explicit flush to obtain the ID. With sequences, the ID can be allocated before `INSERT`; with `IDENTITY`, the provider usually must execute `INSERT` to obtain the generated key. Call `flush` only when a clear SQL/constraint checkpoint is needed, not arbitrarily after every `persist`.
 
-### persist() không nhận detached object như một object mới
+### persist() Does Not Accept a Detached Object as New
 
-JPA persist() dành cho new/transient entity. Nếu truyền detached entity, provider có thể ném EntityExistsException hoặc persistence exception tại thời điểm persist/flush tùy mapping và provider.
+JPA `persist()` is intended for new/transient entities. Passing a detached entity may cause the provider to throw `EntityExistsException` or a persistence exception at `persist` or `flush` time depending on mapping and provider.
 
-Nếu object đến từ request/DTO hoặc một Session cũ, không gọi persist chỉ vì muốn “lưu lại”. Trước hết xác định đó là tạo mới hay cập nhật entity đã có.
+If an object comes from a request/DTO or an earlier `Session`, do not call `persist` just because you want to "save again". First determine whether the operation creates a new entity or updates an existing one.
 
-## 6. Session.update() đời trước đã làm gì?
+## 6. What Did Legacy Session.update() Do?
 
-Hibernate native API cũ có:
+The legacy Hibernate native API had:
 
 ```java
 session.update(detachedOrder);
 ```
 
-update() được dùng để reattach một detached instance vào Session hiện tại. Hibernate xem object đó là instance managed để theo dõi state và ghi thay đổi khi flush.
+`update()` was used to reattach a detached instance to the current `Session`. Hibernate treats that object as the managed instance to track state and write changes at flush time.
 
-Ví dụ:
+Example:
 
 ```java
 Session firstSession = sessionFactory.openSession();
 PurchaseOrder order =
     firstSession.get(PurchaseOrder.class, 100L);
-firstSession.close(); // order trở thành detached.
+firstSession.close(); // order becomes detached.
 
 order.setStatus("PAID");
 
@@ -183,11 +183,11 @@ tx.commit();
 secondSession.close();
 ```
 
-Sau khi Session đầu đóng, order là detached. Legacy update() cố gắng gắn chính object này vào Session thứ hai.
+After the first `Session` closes, `order` is detached. Legacy `update()` attempts to attach that exact object to the second `Session`.
 
-### Xung đột với object cùng ID đã managed
+### Conflict with an Already-Managed Object of the Same ID
 
-Giả sử Session thứ hai đã tải một instance:
+Suppose the second `Session` has already loaded an instance:
 
 ```java
 PurchaseOrder managed =
@@ -196,21 +196,21 @@ PurchaseOrder managed =
 secondSession.update(detachedOrder);
 ```
 
-Nếu managed và detachedOrder là hai Java objects khác nhau nhưng cùng entity type/identifier, Hibernate không thể quản lý cả hai instance như cùng một identity trong một Persistence Context. Legacy update() thường dẫn tới NonUniqueObjectException.
+If `managed` and `detachedOrder` are two distinct Java objects with the same entity type/identifier, Hibernate cannot manage both instances as the same identity within one Persistence Context. Legacy `update()` commonly leads to `NonUniqueObjectException`.
 
-Đây là một trong các lý do không nên xem update() là thao tác thay thế phổ quát cho mọi “save existing”.
+This is one reason not to treat `update()` as a universal replacement for every "save existing" operation.
 
-## 7. merge() khác update() như thế nào?
+## 7. How Does merge() Differ from update()?
 
-JPA có:
+JPA provides:
 
 ```java
 PurchaseOrder managed = entityManager.merge(detachedOrder);
 ```
 
-merge() copy state của object nguồn vào một managed instance tương ứng trong Persistence Context hiện tại. **Object truyền vào không được biến thành managed chỉ vì gọi merge.** Giá trị trả về mới là managed instance mà ứng dụng nên tiếp tục sử dụng.
+`merge()` copies the state of the source object into a corresponding managed instance in the current Persistence Context. **The passed-in object does not become managed simply by calling `merge`.** The return value is the managed instance that the application should continue using.
 
-Ví dụ:
+Example:
 
 ```java
 PurchaseOrder detached = loadAndDetachOrder();
@@ -222,20 +222,20 @@ assertThat(entityManager.contains(managed)).isTrue();
 assertThat(entityManager.contains(detached)).isFalse();
 ```
 
-Nếu có entity cùng ID đã managed, merge copy state vào instance đó thay vì cố quản lý hai instance riêng.
+If an entity with the same ID is already managed, `merge` copies state into that instance instead of attempting to manage two separate instances.
 
-### Quy tắc quan trọng: dùng giá trị trả về
+### Important Rule: Use the Return Value
 
-Code dễ sai:
+Error-prone code:
 
 ```java
 entityManager.merge(detachedOrder);
 detachedOrder.setStatus("SHIPPED");
 ```
 
-detachedOrder vẫn detached; thay đổi sau merge không tự được dirty checking theo dõi.
+`detachedOrder` remains detached; changes after `merge` are not automatically tracked by dirty checking.
 
-Đúng hơn:
+Better:
 
 ```java
 PurchaseOrder managedOrder =
@@ -244,26 +244,26 @@ PurchaseOrder managedOrder =
 managedOrder.setStatus("SHIPPED");
 ```
 
-Tuy vậy, không nên lạm dụng merge cho mọi update. Phần sau trình bày cách cập nhật entity managed thường an toàn hơn.
+Still, do not overuse `merge` for every update. The next section shows a pattern for updating managed entities that is usually safer.
 
-## 8. Bảng so sánh save, persist, update và merge
+## 8. Comparison Table: save, persist, update, and merge
 
-| API | Đầu vào điển hình | Kết quả | Persistence Context |
+| API | Typical input | Result | Persistence Context |
 |---|---|---|---|
-| Hibernate save() cũ | Transient entity | Identifier | Entity được đưa vào trạng thái persistent theo Hibernate |
-| JPA persist() | Transient entity | Không trả object | Chính instance trở thành managed |
-| Hibernate update() cũ | Detached entity | Không trả object | Cố reattach chính instance; có thể xung đột identity |
-| JPA merge() | Detached hoặc new entity | Managed copy | Copy state vào instance managed; object nguồn vẫn detached |
+| Legacy Hibernate `save()` | Transient entity | Identifier | Entity placed in persistent state per Hibernate |
+| JPA `persist()` | Transient entity | Returns nothing | The passed instance itself becomes managed |
+| Legacy Hibernate `update()` | Detached entity | Returns nothing | Attempts to reattach the instance itself; can conflict on identity |
+| JPA `merge()` | Detached or new entity | Managed copy | Copies state into managed instance; source object stays detached |
 
-Không thể viết một phép thay tên cơ học:
+You cannot perform a mechanical rename:
 
-- save() thường gần với ý định persist().
-- update() có thể gần với merge() nếu mục tiêu là copy state từ detached object.
-- Nhưng nếu mục tiêu là cập nhật một bản ghi hiện có trong business service, **load managed entity rồi thay đổi các field được phép** thường là cách rõ ràng hơn.
+- `save()` is usually close to `persist()` intent.
+- `update()` can be close to `merge()` if the goal is copying state from a detached object.
+- However, if the goal is updating an existing record in a business service, **loading the managed entity and mutating permitted fields** is usually clearer.
 
-## 9. Vì sao merge() không phải lúc nào cũng là cách update tốt nhất?
+## 9. Why Is merge() Not Always the Best Way to Update?
 
-Một request gửi DTO:
+A request sends a DTO:
 
 ```json
 {
@@ -272,7 +272,7 @@ Một request gửi DTO:
 }
 ```
 
-Nếu map DTO thành một entity object mới rồi merge:
+If you map the DTO into a new entity object and then merge:
 
 ```java
 PurchaseOrder detached = new PurchaseOrder();
@@ -282,9 +282,9 @@ detached.setStatus("PAID");
 PurchaseOrder managed = entityManager.merge(detached);
 ```
 
-Các field không được gửi có thể đang là null, 0 hoặc default Java value. Merge copy state theo entity mapping, có nguy cơ ghi đè dữ liệu hiện có bằng những giá trị không được cung cấp trong request.
+Fields not sent in the payload may be `null`, `0`, or Java default values. `merge` copies state per the entity mapping, risking overwriting existing data with values omitted from the request.
 
-Ví dụ entity có:
+For example, the entity has:
 
 ```text
 id = 100
@@ -293,9 +293,9 @@ totalAmount = 250.00
 shippingAddress = "12 Example Street"
 ```
 
-DTO chỉ có id và status. Nếu tạo entity detached với totalAmount = null và shippingAddress = null, merge có thể đưa những giá trị đó vào managed state và sinh UPDATE tương ứng.
+The DTO only carries `id` and `status`. Creating a detached entity with `totalAmount = null` and `shippingAddress = null` allows `merge` to copy those values into the managed state and generate an `UPDATE` accordingly.
 
-### Cách cập nhật thường an toàn hơn
+### Usually Safer Update Pattern
 
 ```java
 @Transactional
@@ -310,39 +310,39 @@ public void changeOrderStatus(long id, ChangeStatusCommand command) {
 }
 ```
 
-Entity được tải trong transaction là managed. Chỉ những thay đổi được domain method cho phép mới được dirty checking ghi xuống DB.
+The entity loaded within the transaction is managed. Only changes permitted by the domain method are written to the DB by dirty checking.
 
-## 10. saveOrUpdate() đời trước là gì?
+## 10. What Was Legacy saveOrUpdate()?
 
-Hibernate native API cũ có:
+The legacy Hibernate native API had:
 
 ```java
 session.saveOrUpdate(order);
 ```
 
-Ý định của method là xử lý entity theo trạng thái:
+The method's intent was to handle an entity according to its state:
 
-- Nếu Hibernate nhận diện object là transient/new, nó thực hiện semantics gần save().
-- Nếu nhận diện object là detached/existing, nó thực hiện semantics gần update().
+- If Hibernate detects the object as transient/new, it performs semantics close to `save()`.
+- If it detects the object as detached/existing, it performs semantics close to `update()`.
 
-Đây là một tiện ích của Hibernate native API, không phải method JPA chuẩn.
+This was a convenience of the Hibernate native API, not a standard JPA method.
 
-### Nó không phải UPSERT ở database
+### It Is Not a Database UPSERT
 
-saveOrUpdate() không tương đương:
+`saveOrUpdate()` is not equivalent to:
 
 ```sql
 INSERT ...
 ON CONFLICT (...) DO UPDATE ...
 ```
 
-Nó không phải một atomic database upsert chống race condition. Việc xác định transient hay detached thường dựa vào identifier, version và unsaved-value mapping; sau đó Hibernate thực hiện persistence operations theo lifecycle của Session.
+It is not an atomic database upsert resilient to race conditions. Determining transient vs detached typically relies on identifier, version, and `unsaved-value` mappings; afterward, Hibernate executes persistence operations per the `Session` lifecycle.
 
-Hai transactions đồng thời có thể cùng nhận định một object là mới rồi cùng INSERT, dẫn đến unique/primary-key violation. Nếu cần atomic upsert theo database, hãy dùng cơ chế DB-specific hoặc thiết kế concurrency/constraint phù hợp.
+Two concurrent transactions can both classify an object as new and both execute `INSERT`, leading to a unique/primary-key violation. If you need atomic database upsert, use a DB-specific mechanism or appropriate concurrency/constraint design.
 
-## 11. Hibernate nhận diện transient và detached như thế nào?
+## 11. How Does Hibernate Distinguish Transient from Detached?
 
-Với entity có generated identifier:
+For an entity with a generated identifier:
 
 ```java
 @Id
@@ -350,28 +350,28 @@ Với entity có generated identifier:
 private Long id;
 ```
 
-id == null thường là dấu hiệu entity mới, nhưng không nên xem đây là quy tắc tổng quát cho mọi mapping.
+`id == null` is usually a sign of a new entity, though this should not be treated as a universal rule for every mapping.
 
-Với assigned identifier:
+For an assigned identifier:
 
 ```java
 @Id
 private String code;
 ```
 
-Một object mới có thể đã có code trước khi được persist. Chỉ nhìn ID khác null không thể phân biệt chắc chắn transient với detached.
+A new object may already have `code` set before being persisted. Merely checking for a non-null ID cannot reliably distinguish transient from detached.
 
-Hibernate có các khái niệm như:
+Hibernate uses concepts such as:
 
-- Unsaved-value.
+- `unsaved-value`.
 - Version property.
 - Identifier generator strategy.
 - Entity persister metadata.
-- Interceptor/unsaved-value customization ở các mapping đời cũ.
+- Interceptor/`unsaved-value` customization in legacy mappings.
 
-Điều này làm saveOrUpdate() tiện dụng nhưng cũng khiến behavior phụ thuộc mapping và cách khởi tạo object.
+This made `saveOrUpdate()` convenient, yet also made behavior dependent on mappings and how objects are initialized.
 
-### Ví dụ assigned ID gây mơ hồ
+### Example: Ambiguous Assigned ID
 
 ```java
 Customer customer = new Customer();
@@ -381,23 +381,23 @@ customer.setName("New customer");
 session.saveOrUpdate(customer);
 ```
 
-Hibernate cần xác định C-100 là một identifier mới hay object detached của row đã tồn tại. Nếu mapping/unsaved-value không thể phân biệt rõ, ứng dụng có thể gặp SELECT kiểm tra tồn tại, INSERT/UPDATE không như mong đợi hoặc exception.
+Hibernate must determine whether `C-100` is a new identifier or a detached object of an existing row. If the mapping/`unsaved-value` cannot distinguish clearly, the application may encounter an existence `SELECT`, unexpected `INSERT`/`UPDATE`, or an exception.
 
-Không viết logic nghiệp vụ dựa vào phỏng đoán “ID khác null chắc chắn là update”.
+Do not write business logic based on the guess "non-null ID definitely means update".
 
-## 12. Thay saveOrUpdate() bằng logic tường minh
+## 12. Replacing saveOrUpdate() with Explicit Logic
 
-Không có một method JPA duy nhất thay thế mọi semantics của saveOrUpdate(). Chọn hành vi theo ý định.
+No single JPA method replaces all semantics of `saveOrUpdate()`. Choose the behavior according to intent.
 
-### Trường hợp A: luôn tạo mới
+### Case A: Always Create New
 
 ```java
 entityManager.persist(newOrder);
 ```
 
-Dùng khi command là create và database/business key uniqueness được kiểm soát.
+Use when the command is a create and database/business key uniqueness is enforced.
 
-### Trường hợp B: cập nhật một entity đã tồn tại
+### Case B: Update an Existing Entity
 
 ```java
 PurchaseOrder managed =
@@ -410,17 +410,17 @@ if (managed == null) {
 managed.changeStatus(newStatus);
 ```
 
-Dùng khi API là update; kiểm tra quyền và domain invariants trên entity managed.
+Use when the API is an update; check permissions and domain invariants on the managed entity.
 
-### Trường hợp C: nhận một detached aggregate hoàn chỉnh
+### Case C: Accept a Complete Detached Aggregate
 
 ```java
 PurchaseOrder managed = entityManager.merge(detachedOrder);
 ```
 
-Chỉ dùng khi semantics copy toàn bộ state detached vào context là chủ đích, dữ liệu đầu vào đầy đủ và cascade MERGE được hiểu rõ.
+Use only when copying the entire detached state into the context is intentional, the input payload is complete, and cascade `MERGE` is well understood.
 
-### Trường hợp D: create-or-update theo business key
+### Case D: Create-or-Update by Business Key
 
 ```java
 PurchaseOrder existing = repository
@@ -434,20 +434,20 @@ if (existing == null) {
 }
 ```
 
-Đây là read-then-write pattern. Nếu nhiều transactions có thể tạo cùng business key đồng thời, cần unique constraint và xử lý conflict/retry; không coi đoạn code này là atomic UPSERT.
+This is a read-then-write pattern. If concurrent transactions can create the same business key simultaneously, you need a unique constraint and conflict/retry handling; do not treat this code as an atomic UPSERT.
 
-## 13. Spring Data repository save() không phải Hibernate Session.save()
+## 13. Spring Data Repository save() Is Not Hibernate Session.save()
 
-Đây là nhầm lẫn phổ biến vì hai API có cùng tên:
+This is a common confusion because both APIs share the same name:
 
 ```java
 session.save(entity);       // Hibernate legacy native API
 repository.save(entity);    // Spring Data repository API
 ```
 
-JpaRepository.save() thường chọn EntityManager.persist() hoặc EntityManager.merge() dựa trên cơ chế xác định entity mới của Spring Data.
+`JpaRepository.save()` typically chooses `EntityManager.persist()` or `EntityManager.merge()` based on Spring Data's new-entity detection mechanism.
 
-Ở dạng khái quát:
+Conceptually:
 
 ```java
 if (entityInformation.isNew(entity)) {
@@ -457,39 +457,39 @@ if (entityInformation.isNew(entity)) {
 return entityManager.merge(entity);
 ```
 
-Đây là mô tả ý tưởng, không phải cam kết toàn bộ implementation nội bộ giống hệt giữa mọi Spring Data version.
+This is a conceptual description, not a guarantee that the internal implementation is identical across every Spring Data version.
 
-### Spring Data xác định entity mới ra sao?
+### How Does Spring Data Detect a New Entity?
 
-Thông thường nó có thể xét:
+Typically it may inspect:
 
-- Một nullable @Version property nếu có.
-- Identifier property.
-- Persistable.isNew() nếu entity tự cung cấp trạng thái new.
+- A nullable `@Version` property, if present.
+- The identifier property.
+- `Persistable.isNew()` if the entity supplies its own new-state check.
 
-Với assigned IDs hoặc domain có ID được tạo trước persist, kiểm tra “ID null” có thể không phản ánh đúng trạng thái new. Khi đó cần hiểu EntityInformation/Persistable strategy của Spring Data version đang dùng.
+With assigned IDs or domains where the ID is created before persisting, checking for a "null ID" may not reflect the true new state. In that case, understand the `EntityInformation`/`Persistable` strategy of your Spring Data version.
 
-### save() trả về giá trị nào?
+### What Value Does save() Return?
 
-Với đường merge, repository thường trả về managed copy. Hãy dùng object được trả về:
+On the `merge` path, the repository usually returns the managed copy. Use the returned object:
 
 ```java
 PurchaseOrder saved = repository.save(detachedOrder);
 ```
 
-Đừng bỏ qua return value nếu entity có thể được merge.
+Do not discard the return value if the entity might be merged.
 
-### saveAndFlush() cũng không phải commit
+### saveAndFlush() Is Not Commit Either
 
 ```java
 PurchaseOrder saved = repository.saveAndFlush(order);
 ```
 
-Method này save rồi yêu cầu flush. Transaction có thể vẫn rollback sau đó; method không tự commit một transaction do caller quản lý.
+This method saves and then requests a flush. The transaction may still roll back afterward; the method does not commit a caller-managed transaction on its own.
 
-## 14. @Version và detached update
+## 14. @Version and Detached Updates
 
-Một entity có optimistic locking:
+An entity with optimistic locking:
 
 ```java
 @Entity
@@ -505,11 +505,11 @@ public class PurchaseOrder {
 }
 ```
 
-Khi detached object được gửi lại sau một thời gian, database có thể đã thay đổi bởi transaction khác.
+When a detached object is submitted back after some time, the database may have been modified by another transaction.
 
-Merge/update cần kiểm soát version để tránh ghi đè âm thầm. Nếu version cũ không còn khớp, Hibernate/JPA có thể phát hiện optimistic locking conflict tại merge, flush hoặc commit tùy provider/timing.
+`merge`/updates need version control to prevent silent overwrites. If the old version no longer matches, Hibernate/JPA can detect an optimistic locking conflict at merge, flush, or commit depending on provider/timing.
 
-### Ví dụ
+### Example
 
 ```text
 Transaction A reads version 4
@@ -519,11 +519,11 @@ A updates -> version 5, commits
 B merges stale version 4 -> optimistic conflict
 ```
 
-Đừng bỏ @Version chỉ để làm test merge hết lỗi. Conflict có thể là tín hiệu đúng để ứng dụng yêu cầu client tải lại dữ liệu hoặc thực hiện conflict resolution.
+Do not remove `@Version` just to stop merge tests from failing. The conflict may be the proper signal for the application to ask the client to reload data or perform conflict resolution.
 
-## 15. Cascade PERSIST và MERGE có ý nghĩa khác nhau
+## 15. Cascade PERSIST and MERGE Have Different Meanings
 
-Ví dụ aggregate:
+Aggregate example:
 
 ```java
 @OneToMany(
@@ -534,31 +534,31 @@ Ví dụ aggregate:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-- CascadeType.PERSIST: persist parent có thể cascade persist đến children theo mapping.
-- CascadeType.MERGE: merge parent có thể cascade merge state đến children.
+- `CascadeType.PERSIST`: persisting the parent can cascade persist to children per mapping.
+- `CascadeType.MERGE`: merging the parent can cascade merge state to children.
 
-Nếu migration từ saveOrUpdate() sang persist() hoặc merge(), cascade configuration ảnh hưởng kết quả. Không thêm CascadeType.ALL chỉ để thay thế một API cũ; cascade phải phản ánh lifecycle ownership.
+When migrating from `saveOrUpdate()` to `persist()` or `merge()`, cascade configuration affects the outcome. Do not add `CascadeType.ALL` just to replace a legacy API; cascades must reflect lifecycle ownership.
 
-### Detached graph không đầy đủ
+### Incomplete Detached Graphs
 
-Nếu merge một parent với collection chỉ chứa một phần children, state collection được copy theo mapping/provider semantics. Có thể phát sinh inserts/updates/deletes ngoài ý định, nhất là khi orphanRemoval=true.
+If you merge a parent whose collection holds only a subset of its children, collection state is copied according to mapping/provider semantics. Unintended inserts/updates/deletes can happen, especially when `orphanRemoval = true`.
 
-Đối với REST partial updates, nên tải aggregate managed và áp dụng command rõ ràng thay vì merge một object graph dựng từ JSON.
+For REST partial updates, load the managed aggregate and apply explicit commands rather than merging an object graph built from JSON.
 
-## 16. Old Hibernate Criteria API là gì?
+## 16. What Is the Old Hibernate Criteria API?
 
-Hibernate từng cung cấp một query API riêng:
+Hibernate previously provided its own query API:
 
-- org.hibernate.Criteria
-- Session.createCriteria(...)
-- Restrictions
-- Order
-- Projections
-- Criterion
-- DetachedCriteria
-- createAlias() và setFetchMode()
+- `org.hibernate.Criteria`
+- `Session.createCriteria(...)`
+- `Restrictions`
+- `Order`
+- `Projections`
+- `Criterion`
+- `DetachedCriteria`
+- `createAlias()` and `setFetchMode()`
 
-Ví dụ Hibernate đời trước:
+Legacy Hibernate example:
 
 ```java
 Criteria criteria =
@@ -573,41 +573,41 @@ criteria.setMaxResults(20);
 List<?> results = criteria.list();
 ```
 
-Đây là **Hibernate native Criteria**, không phải JPA Criteria API.
+This is **Hibernate native Criteria**, not the JPA Criteria API.
 
-Legacy API này từng hữu ích để xây query động mà không nối chuỗi HQL. Nhưng nó là API proprietary, gắn với Hibernate-specific abstractions và đã bị deprecated trước khi bị loại bỏ trong Hibernate ORM 6.0.
+This legacy API was once useful for building dynamic queries without concatenating HQL strings. However, it was proprietary, tied to Hibernate-specific abstractions, and was deprecated before being removed in Hibernate ORM 6.0.
 
-## 17. Mốc phiên bản của Hibernate Criteria đời trước
+## 17. Version Milestones for Legacy Hibernate Criteria
 
-| Dòng Hibernate | Legacy org.hibernate.Criteria |
+| Hibernate line | Legacy `org.hibernate.Criteria` |
 |---|---|
-| Hibernate 4.x | Được sử dụng phổ biến |
-| Hibernate 5.0–5.1 | Vẫn có |
-| Hibernate 5.2–5.6 | Deprecated; nên migration sang JPA Criteria hoặc HQL/JPQL |
-| Hibernate 6.0+ | Legacy Criteria API đã bị loại bỏ |
+| Hibernate 4.x | Widely used |
+| Hibernate 5.0–5.1 | Still present |
+| Hibernate 5.2–5.6 | Deprecated; should migrate to JPA Criteria or HQL/JPQL |
+| Hibernate 6.0+ | Legacy Criteria API removed |
 
-Khi nâng từ 5.x lên 6.x, code gọi Session.createCriteria(), Restrictions hoặc org.hibernate.Criteria có thể không compile vì API đã biến mất.
+When upgrading from 5.x to 6.x, code calling `Session.createCriteria()`, `Restrictions`, or `org.hibernate.Criteria` will fail to compile because the API is gone.
 
-Không nhầm việc loại bỏ legacy Criteria với việc loại bỏ **JPA Criteria API**. JPA Criteria là API chuẩn và tiếp tục tồn tại trong Hibernate 6/7 với package jakarta.persistence.criteria.
+Do not confuse the removal of legacy Criteria with removal of the **JPA Criteria API**. JPA Criteria is the standard API and continues to exist and be supported in Hibernate 6/7 under package `jakarta.persistence.criteria`.
 
-## 18. JPA Criteria API là gì?
+## 18. What Is the JPA Criteria API?
 
-JPA Criteria API là API chuẩn để xây dựng query bằng object model thay vì nối chuỗi JPQL.
+The JPA Criteria API is the standard API for constructing queries using an object model rather than concatenating JPQL strings.
 
-Các thành phần:
+Components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| CriteriaBuilder | Tạo predicates, expressions, ordering và query |
-| CriteriaQuery<T> | Định nghĩa SELECT query trả về kiểu T |
-| Root<T> | Đại diện entity root trong FROM |
-| Join<X,Y> | Biểu diễn join tới association |
-| Predicate | Điều kiện WHERE/HAVING |
-| Path<T> | Truy cập thuộc tính |
-| Order | Thứ tự sắp xếp |
-| TypedQuery<T> | Query đã được tạo từ CriteriaQuery |
+| `CriteriaBuilder` | Creates predicates, expressions, ordering, and queries |
+| `CriteriaQuery<T>` | Defines a `SELECT` query returning type `T` |
+| `Root<T>` | Represents the root entity in `FROM` |
+| `Join<X,Y>` | Represents a join to an association |
+| `Predicate` | `WHERE`/`HAVING` condition |
+| `Path<T>` | Property access |
+| `Order` | Sort ordering |
+| `TypedQuery<T>` | Query created from `CriteriaQuery` |
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -633,28 +633,28 @@ List<PurchaseOrder> results = entityManager
     .getResultList();
 ```
 
-Hibernate 6/7 dùng Jakarta Persistence, vì vậy imports thường bắt đầu bằng jakarta.persistence.criteria.*. Dự án JPA cũ hơn có thể dùng javax.persistence.criteria.*; không trộn hai namespace trong cùng application.
+Hibernate 6/7 uses Jakarta Persistence, so imports usually start with `jakarta.persistence.criteria.*`. Older JPA projects may use `javax.persistence.criteria.*`; do not mix both namespaces in the same application.
 
-## 19. Chuyển Restrictions sang JPA Predicate
+## 19. Migrating Restrictions to JPA Predicates
 
-| Hibernate legacy Criteria | JPA Criteria |
+| Legacy Hibernate Criteria | JPA Criteria |
 |---|---|
-| Restrictions.eq("status", value) | cb.equal(root.get("status"), value) |
-| Restrictions.ne(...) | cb.notEqual(...) |
-| Restrictions.gt(...) | cb.greaterThan(...) |
-| Restrictions.ge(...) | cb.greaterThanOrEqualTo(...) |
-| Restrictions.lt(...) | cb.lessThan(...) |
-| Restrictions.le(...) | cb.lessThanOrEqualTo(...) |
-| Restrictions.between(...) | cb.between(...) |
-| Restrictions.like(...) | cb.like(...) |
-| Restrictions.isNull(...) | cb.isNull(...) |
-| Restrictions.isNotNull(...) | cb.isNotNull(...) |
-| Restrictions.in(...) | path.in(values) |
-| Restrictions.and(a,b) | cb.and(a,b) |
-| Restrictions.or(a,b) | cb.or(a,b) |
-| Restrictions.not(a) | cb.not(a) |
+| `Restrictions.eq("status", value)` | `cb.equal(root.get("status"), value)` |
+| `Restrictions.ne(...)` | `cb.notEqual(...)` |
+| `Restrictions.gt(...)` | `cb.greaterThan(...)` |
+| `Restrictions.ge(...)` | `cb.greaterThanOrEqualTo(...)` |
+| `Restrictions.lt(...)` | `cb.lessThan(...)` |
+| `Restrictions.le(...)` | `cb.lessThanOrEqualTo(...)` |
+| `Restrictions.between(...)` | `cb.between(...)` |
+| `Restrictions.like(...)` | `cb.like(...)` |
+| `Restrictions.isNull(...)` | `cb.isNull(...)` |
+| `Restrictions.isNotNull(...)` | `cb.isNotNull(...)` |
+| `Restrictions.in(...)` | `path.in(values)` |
+| `Restrictions.and(a,b)` | `cb.and(a,b)` |
+| `Restrictions.or(a,b)` | `cb.or(a,b)` |
+| `Restrictions.not(a)` | `cb.not(a)` |
 
-Ví dụ:
+Example:
 
 ```java
 Predicate byStatus = cb.equal(root.get("status"), status);
@@ -664,9 +664,9 @@ Predicate byIds = root.get("id").in(ids);
 cq.where(cb.and(byStatus, byDate, byIds));
 ```
 
-Đây là mapping khái niệm. Kiểu generic của Path và Expression nên được khai báo rõ khi compiler cần type inference chính xác.
+This is a conceptual mapping. Generic types of `Path` and `Expression` should be declared explicitly when the compiler needs precise type inference.
 
-## 20. Chuyển Order, Projections và row count
+## 20. Migrating Order, Projections, and Row Count
 
 Legacy:
 
@@ -681,7 +681,7 @@ JPA Criteria:
 cq.orderBy(cb.desc(root.get("createdAt")));
 ```
 
-Query count:
+Count query:
 
 ```java
 CriteriaQuery<Long> countQuery = cb.createQuery(Long.class);
@@ -695,15 +695,15 @@ Long count = entityManager.createQuery(countQuery)
     .getSingleResult();
 ```
 
-Nếu cần count distinct:
+If count distinct is needed:
 
 ```java
 countQuery.select(cb.countDistinct(countRoot));
 ```
 
-Nếu cần projection nhiều cột, có thể dùng cb.construct(Dto.class, ...), Tuple query hoặc JPQL constructor projection.
+If multi-column projection is needed, you can use `cb.construct(Dto.class, ...)`, a `Tuple` query, or a JPQL constructor projection.
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaQuery<OrderSummary> summaryQuery =
@@ -719,9 +719,9 @@ summaryQuery.select(cb.construct(
 ));
 ```
 
-Không cố chuyển mọi ResultTransformer đời cũ bằng một API duy nhất. Trước hết xác định output shape: entity, DTO, tuple, map hay grouped result.
+Do not try to replace every legacy `ResultTransformer` with a single API. First determine the output shape: entity, DTO, tuple, map, or grouped result.
 
-## 21. Chuyển createAlias() sang Join
+## 21. Migrating createAlias() to Join
 
 Legacy:
 
@@ -740,29 +740,29 @@ Join<PurchaseOrder, Customer> customer =
 cq.where(cb.equal(customer.get("region"), region));
 ```
 
-Có thể dùng LEFT join:
+You can use a `LEFT` join:
 
 ```java
 Join<PurchaseOrder, Customer> customer =
     order.join("customer", JoinType.LEFT);
 ```
 
-Điểm quan trọng là join type có ý nghĩa kết quả. INNER JOIN có thể loại root rows không có association phù hợp; LEFT JOIN giữ root row và cho target null khi không match.
+Importantly, the join type affects the result set. `INNER JOIN` can filter out root rows without a matching association; `LEFT JOIN` keeps the root row and yields `null` for the target when there is no match.
 
-Nếu query legacy có alias reuse, nested alias hoặc multiple joins, cần tái tạo đúng join graph và predicate placement, không chỉ đổi createAlias thành join.
+If the legacy query has alias reuse, nested aliases, or multiple joins, you must faithfully reconstruct the join graph and predicate placement, not just swap `createAlias` for `join`.
 
-## 22. Chuyển DetachedCriteria và query động
+## 22. Migrating DetachedCriteria and Dynamic Queries
 
-Legacy API có DetachedCriteria để dựng criteria tách khỏi Session rồi gắn vào execution context theo cách Hibernate cũ hỗ trợ.
+The legacy API had `DetachedCriteria` to construct criteria decoupled from a `Session` and attach it to an execution context in the legacy Hibernate way.
 
-JPA Criteria không có cùng abstraction DetachedCriteria theo đúng contract đó. Thay thế thường là:
+JPA Criteria does not have the exact same `DetachedCriteria` abstraction under that contract. Common replacements are:
 
-- Viết helper nhận CriteriaBuilder, Root<T> và trả Predicate.
-- Dùng Spring Data Specification<T>.
-- Dùng QueryDSL hoặc query builder được dự án lựa chọn.
-- Dùng JPQL/HQL nếu query có cấu trúc tương đối cố định.
+- Writing helpers that take `CriteriaBuilder` and `Root<T>` and return a `Predicate`.
+- Using Spring Data `Specification<T>`.
+- Using QueryDSL or a project-selected query builder.
+- Using JPQL/HQL if the query has a relatively fixed structure.
 
-Ví dụ helper:
+Helper example:
 
 ```java
 static Predicate statusPredicate(
@@ -778,7 +778,7 @@ static Predicate statusPredicate(
 }
 ```
 
-Khi dựng query:
+Building the query:
 
 ```java
 List<Predicate> predicates = new ArrayList<>();
@@ -788,13 +788,13 @@ predicates.add(cb.equal(root.get("tenantId"), tenantId));
 cq.where(cb.and(predicates.toArray(Predicate[]::new)));
 ```
 
-Helper nên giữ logic domain/query nhỏ, có kiểu dữ liệu rõ và không tạo một framework criteria riêng quá phức tạp.
+Helpers should keep domain/query logic small and strongly typed, without inventing an overly complex custom criteria framework.
 
-## 23. Spring Data Specification là một lựa chọn cho query động
+## 23. Spring Data Specification Is an Option for Dynamic Queries
 
-Nếu ứng dụng dùng Spring Data JPA, Specification<T> có thể gom điều kiện query có thể kết hợp.
+If the application uses Spring Data JPA, `Specification<T>` can compose query conditions.
 
-Ví dụ:
+Example:
 
 ```java
 public static Specification<PurchaseOrder> hasStatus(
@@ -813,7 +813,7 @@ public static Specification<PurchaseOrder> belongsToTenant(
 }
 ```
 
-Kết hợp:
+Composing:
 
 ```java
 Specification<PurchaseOrder> specification =
@@ -823,39 +823,39 @@ Page<PurchaseOrder> page =
     repository.findAll(specification, pageable);
 ```
 
-Repository cần mở rộng JpaSpecificationExecutor<PurchaseOrder>.
+The repository must extend `JpaSpecificationExecutor<PurchaseOrder>`.
 
-Specification phù hợp với filter/search động; không phải lý do để chuyển mọi HQL query sang criteria. Nếu query phức tạp và ít thay đổi, JPQL/HQL rõ ràng có thể dễ bảo trì hơn.
+`Specification` fits dynamic filters/search; it is not a reason to convert every HQL query to criteria. When a query is complex and rarely changes, clear JPQL/HQL can be easier to maintain.
 
-## 24. Static metamodel giúp giảm lỗi tên thuộc tính
+## 24. Static Metamodel Helps Reduce Property-Name Typos
 
-JPA Criteria ví dụ dùng string:
+JPA Criteria examples often use strings:
 
 ```java
 root.get("createdAt")
 ```
 
-Nếu rename field mà không sửa string, lỗi có thể chỉ xuất hiện khi chạy query.
+If a field is renamed without updating the string, the error may surface only when the query runs.
 
-Static metamodel cho phép:
+A static metamodel enables:
 
 ```java
 root.get(PurchaseOrder_.createdAt)
 ```
 
-Metamodel class thường được sinh bởi annotation processor phù hợp với Jakarta Persistence version. Cấu hình build cần khớp namespace jakarta hay javax.
+Metamodel classes are typically generated by an annotation processor matching the Jakarta Persistence version. Build configuration must align with the `jakarta` or `javax` namespace.
 
-Lợi ích:
+Benefits:
 
-- Compiler kiểm tra thuộc tính.
-- IDE refactor tốt hơn.
-- Giảm typo trong query động.
+- Compiler checks property names.
+- Better IDE refactoring.
+- Fewer typos in dynamic queries.
 
-Đừng thêm metamodel generation vào migration chỉ để thay vài query nhỏ nếu dự án chưa có nhu cầu; chọn cách nhất quán với codebase.
+Do not add metamodel generation to a migration just to replace a few small queries if the project does not need it; choose an approach consistent with the codebase.
 
-## 25. Legacy Criteria và HQL/JPQL: không phải lúc nào Criteria cũng tốt hơn
+## 25. Legacy Criteria and HQL/JPQL: Criteria Is Not Always Better
 
-Ví dụ query cố định:
+Fixed query example:
 
 ```java
 select o
@@ -865,7 +865,7 @@ where o.tenantId = :tenantId
 order by o.createdAt desc
 ```
 
-JPQL/HQL thường ngắn và dễ đọc:
+JPQL/HQL is usually concise and readable:
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery("""
@@ -880,88 +880,88 @@ List<PurchaseOrder> orders = entityManager.createQuery("""
     .getResultList();
 ```
 
-Criteria phù hợp khi query structure thực sự được lắp ghép động từ nhiều optional filters, joins và expressions.
+Criteria is appropriate when query structure is genuinely assembled dynamically from many optional filters, joins, and expressions.
 
-| Tình huống | Thường phù hợp |
+| Situation | Usually fits |
 |---|---|
-| Query cố định, dễ đọc | JPQL/HQL |
-| Nhiều điều kiện optional | JPA Criteria/Specification |
-| DTO read model đơn giản | JPQL constructor projection |
-| SQL đặc thù DB | Native SQL có chủ đích |
-| Query type-safe phức tạp | JPA metamodel hoặc QueryDSL theo convention dự án |
+| Fixed, readable query | JPQL/HQL |
+| Many optional conditions | JPA Criteria/`Specification` |
+| Simple DTO read model | JPQL constructor projection |
+| DB-specific SQL | Deliberate native SQL |
+| Complex type-safe queries | JPA metamodel or QueryDSL per project convention |
 
-## 26. Legacy createCriteria() bị loại bỏ: nhận diện lỗi compile khi nâng Hibernate 6
+## 26. Legacy createCriteria() Removed: Recognizing Compile Errors When Upgrading to Hibernate 6
 
-Sau khi nâng dependency từ Hibernate 5.x lên 6.x, code:
+After upgrading dependencies from Hibernate 5.x to 6.x, code like:
 
 ```java
 session.createCriteria(PurchaseOrder.class);
 ```
 
-có thể báo không tìm thấy method. Import:
+will report a missing method. Imports like:
 
 ```java
 import org.hibernate.Criteria;
 import org.hibernate.criterion.Restrictions;
 ```
 
-cũng không còn hợp lệ vì legacy Criteria package/API đã bị loại bỏ.
+also become invalid because the legacy Criteria package/API was removed.
 
-### Cách xử lý
+### How to Handle It
 
-1. Tìm mọi import org.hibernate.Criteria, org.hibernate.criterion.*.
-2. Tìm Session.createCriteria, DetachedCriteria, Restrictions, Projections.
-3. Phân loại query: cố định hay động, entity hay projection, joins/pagination/count.
-4. Chọn JPQL/HQL, JPA Criteria hoặc Spring Data Specification.
-5. Viết test so sánh result semantics trên DB thật.
+1. Find all imports of `org.hibernate.Criteria`, `org.hibernate.criterion.*`.
+2. Find `Session.createCriteria`, `DetachedCriteria`, `Restrictions`, `Projections`.
+3. Classify each query: fixed or dynamic, entity or projection, joins/pagination/count.
+4. Choose JPQL/HQL, JPA Criteria, or Spring Data `Specification`.
+5. Write tests comparing result semantics on a real DB.
 
-Không thêm lại một dependency Hibernate cũ để code compile trong khi application đã chạy Hibernate 6. Trộn Hibernate core versions hoặc cố giữ API đã bị loại bỏ có thể gây incompatibility sâu hơn.
+Do not add an old Hibernate dependency back just to make the code compile while running Hibernate 6. Mixing Hibernate core versions or trying to preserve removed APIs can cause deeper incompatibilities.
 
-## 27. Nhận diện import cũ và namespace javax/jakarta
+## 27. Recognizing Old Imports and the javax/jakarta Namespace
 
-Hibernate 6 chuyển sang Jakarta Persistence namespace.
+Hibernate 6 moved to the Jakarta Persistence namespace.
 
-Code cũ:
+Old code:
 
 ```java
 import javax.persistence.EntityManager;
 import javax.persistence.criteria.CriteriaBuilder;
 ```
 
-Code Hibernate 6+:
+Hibernate 6+ code:
 
 ```java
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.CriteriaBuilder;
 ```
 
-Đây là migration namespace rộng hơn Criteria. Cần đồng bộ JPA annotations, EntityManager/EntityTransaction, Criteria API, persistence exceptions, AttributeConverter và integration libraries.
+This namespace migration is broader than Criteria. You must align JPA annotations, `EntityManager`/`EntityTransaction`, the Criteria API, persistence exceptions, `AttributeConverter`, and integration libraries.
 
-Không import đồng thời javax.persistence.* và jakarta.persistence.* cho cùng model. Chúng là hai package khác nhau, dù tên class giống nhau.
+Do not import both `javax.persistence.*` and `jakarta.persistence.*` for the same model. They are two distinct packages even though class names match.
 
-## 28. Các API đời cũ khác có thể gặp cùng lúc
+## 28. Other Legacy APIs You May Encounter Together
 
-Trong một migration Hibernate 5 → 6, ngoài nhóm API chính, hãy nhận diện:
+During a Hibernate 5 → 6 migration, in addition to the main group, watch for:
 
-| Legacy API/convention | Hướng thay thế cần xem xét |
+| Legacy API/convention | Replacement direction to consider |
 |---|---|
-| Session.save() | persist() cho create |
-| Session.update() | merge() hoặc load managed entity rồi mutate |
-| Session.saveOrUpdate() | Quyết định create/update rõ ràng; không có một phép thay thế duy nhất |
-| Session.delete() | remove() với managed entity |
-| Session.load() | getReference()/find() theo semantics cần thiết |
-| Session.get() | find() nếu cần JPA semantics |
-| Session.createCriteria() | JPA Criteria/HQL/Specification |
-| org.hibernate.Query cũ | org.hibernate.query.Query/JPA Query tùy API |
-| createSQLQuery() | createNativeQuery() |
-| setResultTransformer() | Tuple/constructor projection hoặc transformer API phù hợp version |
-| javax.persistence.* | jakarta.persistence.* |
+| `Session.save()` | `persist()` for create |
+| `Session.update()` | `merge()` or load managed entity then mutate |
+| `Session.saveOrUpdate()` | Decide create/update explicitly; no single drop-in replacement |
+| `Session.delete()` | `remove()` with managed entity |
+| `Session.load()` | `getReference()`/`find()` per required semantics |
+| `Session.get()` | `find()` if JPA semantics are desired |
+| `Session.createCriteria()` | JPA Criteria/HQL/`Specification` |
+| Legacy `org.hibernate.Query` | `org.hibernate.query.Query`/JPA `Query` depending on API |
+| `createSQLQuery()` | `createNativeQuery()` |
+| `setResultTransformer()` | `Tuple`/constructor projection or version-appropriate transformer API |
+| `javax.persistence.*` | `jakarta.persistence.*` |
 
-Không phải mọi mục trong bảng đều bị loại bỏ cùng thời điểm hoặc có semantics hoàn toàn tương đương. Dùng bảng như danh sách nhận diện, rồi tra Javadocs/migration guide đúng phiên bản.
+Not every item in the table was removed at the same time or has completely identical semantics. Use the table as a recognition checklist, then consult Javadocs/migration guides for the exact version.
 
-## 29. Vì sao không nên thay mọi update bằng merge?
+## 29. Why Shouldn't Every Update Be Replaced with merge?
 
-Một service update rõ ràng:
+An explicit update service:
 
 ```java
 @Transactional
@@ -974,20 +974,20 @@ public void renameCustomer(long id, String newName) {
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-- Entity managed nằm trong transaction hiện tại.
-- Chỉ thay field được phép.
-- Không cần tạo detached graph.
-- Dirty checking theo dõi thay đổi.
-- Có thể kiểm tra authorization/domain invariants trước khi mutation.
-- Dễ phối hợp @Version.
+- The entity is managed in the current transaction.
+- Only permitted fields are changed.
+- No need to build a detached graph.
+- Dirty checking tracks changes.
+- Authorization/domain invariants can be checked before mutation.
+- Works naturally with `@Version`.
 
-Merge phù hợp khi cần copy state của detached entity theo đúng semantics. Với API update từ DTO, load managed entity rồi apply patch thường dễ kiểm soát hơn.
+`merge` fits when you intentionally need to copy the state of a detached entity according to merge semantics. For DTO-driven updates, loading the managed entity and applying a patch is usually easier to control.
 
-## 30. Migration save/update cần xét identifier strategy
+## 30. Migrating save/update Requires Checking the Identifier Strategy
 
-Ví dụ generated ID:
+Generated ID example:
 
 ```java
 @Id
@@ -995,43 +995,43 @@ Ví dụ generated ID:
 private Long id;
 ```
 
-Với object mới, persist là ý định rõ ràng.
+For a new object, `persist` is the clear intent.
 
-Với assigned ID:
+Assigned ID example:
 
 ```java
 @Id
 private String externalCode;
 ```
 
-object mới có thể có ID trước persist. Không thể suy luận new/existing chỉ từ id != null.
+A new object can already have an ID before `persist`. You cannot infer new/existing solely from `id != null`.
 
-Các cách:
+Approaches:
 
-- Dùng command create/update tách biệt.
-- Dùng nullable @Version nếu phù hợp domain và Spring Data new detection.
-- Dùng Persistable.isNew() trong Spring Data khi cần custom new-state detection.
-- Dùng repository lookup theo business key và unique constraint.
-- Tránh tự viết heuristic dựa trên giá trị ID nếu mapping phức tạp.
+- Use separate create/update commands.
+- Use a nullable `@Version` if it fits the domain and Spring Data new detection.
+- Use `Persistable.isNew()` in Spring Data when custom new-state detection is needed.
+- Use a repository lookup by business key plus a unique constraint.
+- Avoid writing custom heuristics based on ID values if the mapping is complex.
 
-## 31. Merge và associations: kiểm tra cascade, orphanRemoval, lazy state
+## 31. Merge and Associations: Check Cascade, orphanRemoval, Lazy State
 
-Detached graph có thể không chứa tất cả associations đã tồn tại. Merge sẽ copy state theo mapping và cascade MERGE; behavior của collection có thể làm thay đổi children.
+A detached graph may not contain all existing associations. `merge` copies state according to mapping and `MERGE` cascades; collection behavior can modify children.
 
-Trước khi thay update() bằng merge():
+Before replacing `update()` with `merge()`:
 
-1. Xem cascade trên từng association.
-2. Xem owning side và inverse side.
-3. Xem orphanRemoval.
-4. Xem collection có đầy đủ hay chỉ là subset từ API payload.
-5. Xem optimistic version.
-6. Xem lazy attributes có bị serialize/copy ngoài ý muốn không.
+1. Inspect cascades on each association.
+2. Inspect owning side and inverse side.
+3. Inspect `orphanRemoval`.
+4. Check whether collections are complete or just subsets from an API payload.
+5. Check optimistic `@Version`.
+6. Check whether lazy attributes could be inadvertently serialized/copied.
 
-Không merge một entity graph được dựng từ DTO thiếu fields rồi mong Hibernate tự hiểu field nào “không được gửi”.
+Do not merge an entity graph constructed from a partial DTO hoping Hibernate will guess which fields were "not sent".
 
-## 32. Criteria migration phải giữ nguyên semantics của query
+## 32. Criteria Migration Must Preserve Query Semantics
 
-Một query cũ có thể gồm:
+A legacy query might include:
 
 ```java
 criteria.createAlias("customer", "c");
@@ -1045,41 +1045,41 @@ criteria.setFirstResult(offset);
 criteria.setMaxResults(pageSize);
 ```
 
-Khi chuyển sang JPA Criteria, phải giữ:
+When converting to JPA Criteria, preserve:
 
-- INNER hay LEFT join.
-- Predicate nằm ở WHERE hay join ON.
-- OR/AND grouping.
+- `INNER` vs `LEFT` join.
+- Predicate placement in `WHERE` vs `ON`.
+- `OR`/`AND` grouping.
 - Null semantics.
-- Sort direction và tie-breaker.
+- Sort direction and tie-breakers.
 - Pagination offset/limit.
-- Distinct behavior nếu join collection.
+- `distinct` behavior if joining a collection.
 - Projection/result shape.
 
-Chỉ làm cho query compile không chứng minh query mới trả cùng tập kết quả.
+Making the query compile does not prove the new query returns the same result set.
 
-## 33. Criteria join và pagination có thể tạo duplicate roots
+## 33. Criteria Joins and Pagination Can Produce Duplicate Roots
 
-Nếu join từ Order sang nhiều Lines, một Order có thể xuất hiện nhiều SQL rows. Criteria query có thể cần:
+Joining from `Order` to multiple `Lines` can make one `Order` appear across multiple SQL rows. A Criteria query may need:
 
 ```java
 cq.distinct(true);
 ```
 
-Nhưng distinct ở entity result không phải lúc nào cũng loại bỏ toàn bộ chi phí row multiplication tại database.
+However, `distinct` on entity results does not always eliminate row multiplication costs in the database.
 
-Nếu phân trang trên to-many join, cần kiểm tra:
+When paginating over a to-many join, check:
 
-- Kết quả có duplicate/thiếu root entities không?
-- Count query có đúng không?
-- DB phải sort bao nhiêu rows?
-- Hibernate có cảnh báo hoặc thực hiện pagination trong memory không?
+- Are root entities duplicated or missing in results?
+- Is the count query accurate?
+- How many rows must the DB sort?
+- Does Hibernate log a warning or paginate in memory?
 
-Với page root entities, có thể lấy IDs theo page trước rồi fetch associations cho các IDs đó trong query thứ hai.
+For paged root entities, you can fetch the paged IDs first and then fetch associations for those IDs in a second query.
 
-## 34. Dynamic predicates và null handling
+## 34. Dynamic Predicates and Null Handling
 
-Legacy Criteria thường được dùng để thêm condition nếu request có filter:
+Legacy Criteria was often used to conditionally add filters from a request:
 
 ```java
 if (status != null) {
@@ -1111,20 +1111,20 @@ if (to != null) {
 cq.where(predicates.toArray(Predicate[]::new));
 ```
 
-Nếu list predicates rỗng, không gọi điều kiện tùy tiện như status = null; để query không có WHERE hoặc dùng cb.conjunction() tùy mục đích.
+If the predicates list is empty, do not add an arbitrary condition like `status = null`; leave the query without a `WHERE` clause or use `cb.conjunction()` as intended.
 
-Đặc biệt, IS NULL và = NULL không giống nhau trong SQL. Dùng cb.isNull(path) khi muốn lọc null.
+In particular, `IS NULL` and `= NULL` are not the same in SQL. Use `cb.isNull(path)` when filtering for null.
 
-## 35. Query parameters vẫn phải được bind
+## 35. Query Parameters Must Still Be Bound
 
-Không nối user input vào JPQL/HQL/SQL string:
+Do not concatenate user input into JPQL/HQL/SQL strings:
 
 ```java
-// Tránh:
+// Avoid:
 String hql = "from PurchaseOrder o where o.status = '" + status + "'";
 ```
 
-Dùng parameter:
+Use parameters:
 
 ```java
 entityManager.createQuery(
@@ -1133,23 +1133,23 @@ entityManager.createQuery(
 ).setParameter("status", status);
 ```
 
-Criteria API cũng dùng typed parameters hoặc expressions, giúp tránh string concatenation và hỗ trợ type checking.
+The Criteria API also uses typed parameters or expressions, avoiding string concatenation and supporting type checking.
 
-## 36. Đừng thay Hibernate Criteria bằng native SQL nếu không cần
+## 36. Do Not Replace Hibernate Criteria with Native SQL Unless Needed
 
-Legacy Criteria thường được dùng vì query động. Khi migration, có thể có cám dỗ viết native SQL để tránh học JPA Criteria.
+Legacy Criteria was often used for dynamic queries. During migration, it can be tempting to write native SQL to avoid learning JPA Criteria.
 
-Native SQL phù hợp khi cần DB-specific feature, query cần window functions/CTE/vendor syntax không được ORM biểu diễn tốt, hoặc cần tối ưu query đã đo được bottleneck.
+Native SQL is appropriate when you need DB-specific features, queries require window functions/CTEs/vendor syntax not well expressed by the ORM, or you are optimizing a measured bottleneck query.
 
-Nhưng native SQL cần quản lý mapping result columns, parameter binding, tenant predicates/security, pagination syntax, portability và Persistence Context synchronization với native DML.
+However, native SQL requires managing result column mapping, parameter binding, tenant predicates/security, pagination syntax, portability, and Persistence Context synchronization for native DML.
 
-Không chuyển mọi Criteria query sang native SQL chỉ để giữ cách ghép chuỗi cũ.
+Do not convert every Criteria query to native SQL just to keep old string-building habits.
 
-## 37. Migration theo từng bước
+## 37. Step-by-Step Migration
 
-### Bước 1: inventory
+### Step 1: Inventory
 
-Tìm:
+Search for:
 
 ```text
 session.save(
@@ -1165,52 +1165,52 @@ org.hibernate.criterion
 setResultTransformer(
 ```
 
-Tìm cả import static và DAO wrappers:
+Also search for static imports and DAO wrappers:
 
 ```bash
 rg -n "saveOrUpdate|createCriteria|Restrictions|ResultTransformer" .
 ```
 
-Phân loại vị trí gọi, entity type, transaction boundary và mục đích.
+Classify call sites, entity types, transaction boundaries, and intent.
 
-### Bước 2: xác định entity lifecycle intent
+### Step 2: Identify Entity Lifecycle Intent
 
-Với từng call site, hỏi:
+For each call site, ask:
 
-- Tạo mới?
-- Cập nhật entity đã có?
-- Nhận detached graph?
-- Đồng bộ theo business key?
-- Xóa entity?
+- Creating new?
+- Updating an existing entity?
+- Accepting a detached graph?
+- Syncing by business key?
+- Deleting an entity?
 
-Không thay bằng một API chung khi ý định khác nhau.
+Do not replace distinct intents with a single generic API.
 
-### Bước 3: migrate write operations
+### Step 3: Migrate Write Operations
 
-- Create: persist().
-- Update: load managed entity rồi mutate.
-- Detached full-state copy: merge() và dùng return value.
-- Delete: load managed entity rồi remove().
-- Create-or-update: logic rõ ràng + unique constraint/concurrency handling.
+- Create: `persist()`.
+- Update: load managed entity then mutate.
+- Detached full-state copy: `merge()` and use the return value.
+- Delete: load managed entity then `remove()`.
+- Create-or-update: explicit logic + unique constraint/concurrency handling.
 
-### Bước 4: migrate query operations
+### Step 4: Migrate Query Operations
 
-- Query cố định: JPQL/HQL.
-- Query động: JPA Criteria/Specification.
-- Projection: DTO constructor/Tuple.
-- DB-specific: native SQL có chủ đích.
+- Fixed queries: JPQL/HQL.
+- Dynamic queries: JPA Criteria/`Specification`.
+- Projections: DTO constructor/`Tuple`.
+- DB-specific: deliberate native SQL.
 
-### Bước 5: kiểm tra associations và concurrency
+### Step 5: Check Associations and Concurrency
 
-Review cascade, orphanRemoval, owning side, version, assigned IDs và lazy state.
+Review cascades, `orphanRemoval`, owning side, version, assigned IDs, and lazy state.
 
-### Bước 6: test trước/sau
+### Step 6: Before/After Testing
 
-So sánh result set, SQL behavior, transaction semantics và exception paths trên database mục tiêu.
+Compare result sets, SQL behavior, transaction semantics, and exception paths on the target database.
 
-## 38. Tìm legacy API trong codebase
+## 38. Finding Legacy APIs in the Codebase
 
-Có thể dùng ripgrep:
+You can use ripgrep:
 
 ```bash
 rg -n "session\\.(save|update|saveOrUpdate|delete|createCriteria)\\(" src
@@ -1218,31 +1218,31 @@ rg -n "org\\.hibernate\\.criterion|DetachedCriteria|Restrictions\\.|Projections\
 rg -n "javax\\.persistence" src
 ```
 
-Search results cần được phân loại thủ công:
+Search results must be triaged manually:
 
-- Có thể method tên save thuộc Spring Data repository, không phải Hibernate Session.
-- Có thể Criteria là JPA Criteria hoặc một API khác.
-- Có thể code trong test/legacy module không nằm trong runtime path.
+- A method named `save` might belong to a Spring Data repository rather than a Hibernate `Session`.
+- `Criteria` might be JPA Criteria or another API.
+- Code might live in test/legacy modules outside the runtime path.
 
-Đừng xóa hoặc sửa hàng loạt dựa trên tên method mà chưa xác định type của receiver/import.
+Do not delete or edit calls in bulk based solely on method name without checking the receiver type/imports.
 
-## 39. Ma trận migration theo ý định
+## 39. Intent-Based Migration Matrix
 
-| Code cũ | Ý định thực | Hướng mới |
+| Legacy code | Actual intent | New direction |
 |---|---|---|
-| session.save(newEntity) | Tạo entity mới | entityManager.persist(newEntity) |
-| session.update(detached) | Reattach detached state | merge(detached) nếu copy state là ý định; nếu không, load managed rồi mutate |
-| session.saveOrUpdate(x) | Tự chọn insert/update | Phân biệt create/update rõ; không có thay thế một dòng chung |
-| session.delete(managed) | Xóa entity managed | entityManager.remove(managed) |
-| createCriteria(...).add(Restrictions...) | Query động | JPA Criteria/Specification |
-| Projections.rowCount() | Đếm rows | cb.count(root) |
-| createAlias() | Join association | root.join(...) |
-| setResultTransformer() | Biến đổi result | DTO constructor, Tuple hoặc projection phù hợp |
-| DetachedCriteria | Tái sử dụng điều kiện query | Predicate helper/Specification/JPQL |
+| `session.save(newEntity)` | Create new entity | `entityManager.persist(newEntity)` |
+| `session.update(detached)` | Reattach detached state | `merge(detached)` if copying state is intended; otherwise load managed and mutate |
+| `session.saveOrUpdate(x)` | Auto-choose insert/update | Separate create/update clearly; no single one-line replacement |
+| `session.delete(managed)` | Delete managed entity | `entityManager.remove(managed)` |
+| `createCriteria(...).add(Restrictions...)` | Dynamic query | JPA Criteria/`Specification` |
+| `Projections.rowCount()` | Count rows | `cb.count(root)` |
+| `createAlias()` | Join association | `root.join(...)` |
+| `setResultTransformer()` | Transform result | DTO constructor, `Tuple`, or suitable projection |
+| `DetachedCriteria` | Reuse query conditions | Predicate helper/`Specification`/JPQL |
 
-## 40. Kiểm thử migration cho save/persist
+## 40. Testing Migration for save/persist
 
-Với create:
+For create:
 
 ```java
 entityManager.persist(order);
@@ -1258,11 +1258,11 @@ assertThat(actual).isNotNull();
 assertThat(actual.getStatus()).isEqualTo("NEW");
 ```
 
-Kiểm tra row có được tạo, ID có đúng strategy, cascade children có được persist, unique constraints có hoạt động và transaction rollback/commit đúng.
+Verify the row is created, ID matches strategy, cascaded children are persisted, unique constraints hold, and transaction rollback/commit works properly.
 
-## 41. Kiểm thử migration cho merge
+## 41. Testing Migration for merge
 
-Một test:
+A test:
 
 ```java
 PurchaseOrder original = entityManager.find(PurchaseOrder.class, id);
@@ -1283,57 +1283,57 @@ PurchaseOrder actual =
 assertThat(actual.getStatus()).isEqualTo("PAID");
 ```
 
-Test này làm rõ merge return semantics. Bổ sung tests cho ID không tồn tại, detached entity stale version, association cascade MERGE, collection partial state/orphan removal và object managed cùng ID đã có trong context.
+This test clarifies `merge` return semantics. Add tests for non-existent IDs, stale-version detached entities, `MERGE` association cascades, partial collection state/orphan removal, and an already-managed object with the same ID in the context.
 
-## 42. Kiểm thử Criteria migration bằng result equivalence
+## 42. Testing Criteria Migration via Result Equivalence
 
-Với cùng dataset:
+With the same dataset:
 
-1. Chạy query legacy trên Hibernate version còn hỗ trợ.
-2. Lưu kết quả IDs và thứ tự.
-3. Chạy query JPA Criteria mới.
-4. So sánh IDs, ordering, pagination và count.
-5. Test null values, empty filters, duplicate join rows.
-6. Test tenant scope và authorization predicates.
+1. Run the legacy query on a Hibernate version that still supports it.
+2. Save the resulting IDs and order.
+3. Run the new JPA Criteria query.
+4. Compare IDs, ordering, pagination, and count.
+5. Test null values, empty filters, and duplicate join rows.
+6. Test tenant scope and authorization predicates.
 
-Nếu không thể chạy hai versions song song, tạo fixture xác định và expected results từ business rules. Không dùng snapshot từ legacy query như chân lý nếu query cũ vốn có bug.
+If running both versions side by side is impossible, build deterministic fixtures and expected results from business rules. Do not treat snapshots from a legacy query as ground truth if the old query itself had a bug.
 
-## 43. Bài thực hành 1: save() và persist()
+## 43. Practice Exercise 1: save() and persist()
 
-1. Tạo entity mới với generated ID.
-2. Lưu bằng Hibernate Session API cũ trong một project version phù hợp.
-3. Ghi nhận return type/ID timing.
-4. Chuyển sang JPA persist.
-5. Flush và reload.
-6. So sánh lifecycle và transaction behavior.
+1. Create a new entity with a generated ID.
+2. Save it with the legacy Hibernate `Session` API in a suitable project version.
+3. Observe return type/ID timing.
+4. Migrate to JPA `persist`.
+5. Flush and reload.
+6. Compare lifecycle and transaction behavior.
 
-Giải thích vì sao persist() không trả identifier và vì sao cả hai đều không commit transaction.
+Explain why `persist()` does not return an identifier and why neither commits the transaction.
 
-## 44. Bài thực hành 2: update() và merge()
+## 44. Practice Exercise 2: update() and merge()
 
-1. Load entity trong Session A.
-2. Đóng Session A để tạo detached object.
-3. Thay đổi detached object.
-4. Thử legacy update() trong Session B.
-5. Load cùng ID trước khi update để quan sát identity conflict.
-6. Chuyển sang merge().
-7. Assert object nguồn detached, object trả về managed.
-8. Thử thay đổi object nguồn sau merge và so sánh với managed return value.
+1. Load an entity in Session A.
+2. Close Session A to create a detached object.
+3. Modify the detached object.
+4. Try legacy `update()` in Session B.
+5. Load the same ID before `update` to observe the identity conflict.
+6. Switch to `merge()`.
+7. Assert the source object is detached and the returned object is managed.
+8. Try modifying the source object after `merge` and compare against the managed return value.
 
-## 45. Bài thực hành 3: saveOrUpdate() và assigned identifier
+## 45. Practice Exercise 3: saveOrUpdate() and Assigned Identifier
 
-1. Tạo entity có assigned ID.
-2. Thử lưu object mới với ID đã gán.
-3. Thử detached object có cùng ID.
-4. Quan sát transient/detached detection theo mapping/version.
-5. Thay bằng explicit create/update commands.
-6. Thêm unique constraint và concurrent create test.
+1. Create an entity with an assigned ID.
+2. Try saving a new object with the ID already assigned.
+3. Try a detached object with the same ID.
+4. Observe transient/detached detection per mapping/version.
+5. Replace with explicit create/update commands.
+6. Add a unique constraint and concurrent create test.
 
-Giải thích vì sao saveOrUpdate() không phải atomic database UPSERT.
+Explain why `saveOrUpdate()` is not an atomic database UPSERT.
 
-## 46. Bài thực hành 4: chuyển Hibernate Criteria sang JPA Criteria
+## 46. Practice Exercise 4: Converting Hibernate Criteria to JPA Criteria
 
-Legacy query dùng:
+Legacy query uses:
 
 ```java
 criteria.add(Restrictions.eq("status", "PAID"));
@@ -1341,78 +1341,78 @@ criteria.addOrder(Order.desc("createdAt"));
 criteria.setMaxResults(20);
 ```
 
-Chuyển thành CriteriaBuilder/CriteriaQuery:
+Convert to `CriteriaBuilder`/`CriteriaQuery`:
 
-1. Tạo root.
-2. Tạo status predicate.
-3. Tạo ordering.
+1. Create the root.
+2. Create the status predicate.
+3. Create the ordering.
 4. Set pagination.
-5. Chạy trên cùng dataset.
-6. So sánh result IDs/order/count.
+5. Execute on the same dataset.
+6. Compare result IDs/order/count.
 
-## 47. Bài thực hành 5: join, projection và dynamic filters
+## 47. Practice Exercise 5: Joins, Projections, and Dynamic Filters
 
-1. Tạo legacy alias/customer region criteria.
-2. Chuyển thành root.join("customer").
-3. Chuyển Projections.rowCount() thành cb.count.
-4. Chuyển projection thành DTO constructor.
-5. Thêm optional predicates.
-6. Test INNER/LEFT join, nulls và to-many duplicates.
+1. Create a legacy alias/customer region criteria query.
+2. Convert to `root.join("customer")`.
+3. Convert `Projections.rowCount()` to `cb.count`.
+4. Convert the projection to a DTO constructor.
+5. Add optional predicates.
+6. Test `INNER`/`LEFT` joins, nulls, and to-many duplicates.
 
-## 48. Câu hỏi tự kiểm tra
+## 48. Self-Check Questions
 
-1. Hibernate Session.save() khác EntityManager.persist() thế nào?
-2. Vì sao save() không đồng nghĩa commit?
-3. Entity transient, managed, detached và removed khác nhau ra sao?
-4. Legacy update() làm gì với detached entity?
-5. Vì sao update() có thể ném NonUniqueObjectException?
-6. merge() copy state vào object nào?
-7. Vì sao phải dùng object trả về từ merge()?
-8. Merge một entity dựng từ DTO thiếu fields có rủi ro gì?
-9. Khi nào load managed entity rồi mutate tốt hơn merge?
-10. saveOrUpdate() quyết định insert/update dựa trên thông tin nào?
-11. Vì sao saveOrUpdate() không phải SQL UPSERT?
-12. Assigned ID làm transient detection khó thế nào?
-13. Spring Data repository.save() có phải Hibernate Session.save() không?
-14. Spring Data xác định entity mới bằng những cách nào?
-15. saveAndFlush() có commit không?
-16. Cascade PERSIST khác Cascade MERGE thế nào?
-17. Vì sao detached collection không đầy đủ nguy hiểm với orphanRemoval?
-18. Legacy Hibernate Criteria khác JPA Criteria ở điểm nào?
-19. Legacy org.hibernate.Criteria bị loại bỏ từ Hibernate major version nào?
-20. Hibernate 6 dùng javax hay jakarta persistence namespace?
-21. Restrictions.eq() chuyển sang JPA Criteria thế nào?
-22. createAlias() chuyển sang API nào?
-23. Projections.rowCount() chuyển thành gì?
-24. Vì sao INNER JOIN và LEFT JOIN không thể thay thế tùy tiện?
-25. Khi nào JPQL/HQL dễ bảo trì hơn Criteria?
-26. Vì sao bulk query/criteria migration cần test result equivalence?
-27. Vì sao @Version quan trọng khi merge detached state?
-28. Những call sites nào cần tìm trước khi nâng Hibernate 5 lên 6?
+1. How does Hibernate `Session.save()` differ from `EntityManager.persist()`?
+2. Why does `save()` not mean commit?
+3. How do transient, managed, detached, and removed entity states differ?
+4. What does legacy `update()` do with a detached entity?
+5. Why can `update()` throw `NonUniqueObjectException`?
+6. Which object does `merge()` copy state into?
+7. Why must you use the object returned from `merge()`?
+8. What is the risk of merging an entity constructed from a DTO missing fields?
+9. When is loading a managed entity and mutating it better than `merge`?
+10. What information does `saveOrUpdate()` use to decide insert vs update?
+11. Why is `saveOrUpdate()` not an SQL UPSERT?
+12. How do assigned IDs make transient detection harder?
+13. Is Spring Data `repository.save()` the same as Hibernate `Session.save()`?
+14. How does Spring Data determine whether an entity is new?
+15. Does `saveAndFlush()` commit?
+16. How does `CascadeType.PERSIST` differ from `CascadeType.MERGE`?
+17. Why is an incomplete detached collection dangerous with `orphanRemoval`?
+18. How does legacy Hibernate Criteria differ from JPA Criteria?
+19. In which Hibernate major version was legacy `org.hibernate.Criteria` removed?
+20. Does Hibernate 6 use the `javax` or `jakarta` persistence namespace?
+21. How is `Restrictions.eq()` migrated to JPA Criteria?
+22. Which API replaces `createAlias()`?
+23. What does `Projections.rowCount()` convert to?
+24. Why can't `INNER JOIN` and `LEFT JOIN` be swapped arbitrarily?
+25. When is JPQL/HQL easier to maintain than Criteria?
+26. Why does bulk query/criteria migration require result equivalence tests?
+27. Why is `@Version` important when merging detached state?
+28. Which call sites should be searched before upgrading Hibernate 5 to 6?
 
-**Gợi ý:** (1) native Hibernate, trả ID, so với JPA void; (2) transaction chưa kết thúc; (3) các lifecycle states; (4) reattach chính object; (5) hai instance cùng identity trong một context; (6) managed instance; (7) object nguồn vẫn detached; (8) null/default có thể ghi đè; (9) partial update/domain rules; (10) ID/version/unsaved-value; (11) không atomic DB statement; (12) ID khác null không nói lên trạng thái; (13) không; (14) version/id hoặc Persistable; (15) không; (16) cascade create vs copy state; (17) có thể xóa child ngoài ý muốn; (18) proprietary vs JPA standard; (19) 6.0; (20) jakarta; (21) cb.equal; (22) root.join; (23) cb.count; (24) ảnh hưởng root rows; (25) query cố định; (26) giữ semantics; (27) phát hiện stale writes; (28) save/update/saveOrUpdate/createCriteria/Restrictions/Projections/DetachedCriteria/transformers/javax imports.
+**Hints:** (1) native Hibernate returning ID vs JPA void; (2) transaction has not ended; (3) lifecycle states; (4) reattaches the exact object; (5) two instances with the same identity in one context; (6) managed instance; (7) source object stays detached; (8) nulls/defaults may overwrite; (9) partial updates/domain rules; (10) ID/version/unsaved-value; (11) not an atomic DB statement; (12) non-null ID does not indicate state; (13) no; (14) version/ID or `Persistable`; (15) no; (16) cascade create vs copy state; (17) can unintentionally delete children; (18) proprietary vs JPA standard; (19) 6.0; (20) jakarta; (21) `cb.equal`; (22) `root.join`; (23) `cb.count`; (24) affects root rows; (25) fixed queries; (26) preserve semantics; (27) detects stale writes; (28) `save`/`update`/`saveOrUpdate`/`createCriteria`/`Restrictions`/`Projections`/`DetachedCriteria`/transformers/`javax` imports.
 
-## 49. Nguyên tắc cần ghi nhớ
+## 49. Key Principles to Remember
 
-1. **Hibernate Session.save() là legacy native API; JPA persist() là API chuẩn và không trả identifier.**
-2. **persist() dành cho entity mới.** Đừng dùng nó như một lệnh update detached object.
-3. **Legacy update() cố reattach chính detached instance.** Nó có thể xung đột với instance cùng ID đã managed.
-4. **merge() copy state sang managed instance và trả instance đó.** Object truyền vào vẫn detached; luôn dùng return value.
-5. **Load managed entity rồi mutate thường phù hợp với business updates/partial DTOs**, vì chỉ thay đổi field được phép.
-6. **saveOrUpdate() không phải atomic database UPSERT.** Nó dùng entity-state detection dựa trên identifier/version/unsaved-value và mapping.
-7. **Assigned IDs làm việc xác định transient/detached khó hơn.** Đừng suy luận chỉ từ ID khác null.
-8. **Spring Data repository.save() khác Session.save().** Spring Data có thể chọn persist hoặc merge; dùng return value và hiểu new-entity detection.
-9. **saveAndFlush() flush nhưng không commit.**
-10. **Cascade PERSIST và MERGE là hai lifecycle semantics khác nhau.** Kiểm tra mapping thay vì thêm ALL một cách máy móc.
-11. **Legacy org.hibernate.Criteria khác JPA Criteria.** Legacy API deprecated từ Hibernate 5.2 và bị loại bỏ trong Hibernate 6.0; JPA Criteria vẫn được hỗ trợ.
-12. **Hibernate 6 chuyển từ javax.persistence sang jakarta.persistence.** Đồng bộ annotations, imports và dependencies.
-13. **Criteria migration phải giữ join type, predicates, null semantics, projection, ordering, pagination và count.**
-14. **JPQL/HQL thường rõ hơn cho query cố định; JPA Criteria/Specification hữu ích cho query động.**
-15. **Migration thành công cần tests về lifecycle, concurrency, associations và result equivalence**, không chỉ compile thành công.
+1. **Hibernate `Session.save()` is a legacy native API; JPA `persist()` is the standard API and does not return an identifier.**
+2. **`persist()` is for new entities.** Do not use it as a command to update detached objects.
+3. **Legacy `update()` tries to reattach the detached instance itself.** It can conflict with an already-managed instance of the same ID.
+4. **`merge()` copies state to a managed instance and returns that instance.** The passed object remains detached; always use the return value.
+5. **Loading a managed entity and mutating it usually fits business updates/partial DTOs**, because only permitted fields change.
+6. **`saveOrUpdate()` is not an atomic database UPSERT.** It uses entity-state detection based on identifier/version/`unsaved-value` and mapping.
+7. **Assigned IDs make distinguishing transient from detached harder.** Do not infer state solely from a non-null ID.
+8. **Spring Data `repository.save()` differs from `Session.save()`.** Spring Data may choose `persist` or `merge`; use the return value and understand new-entity detection.
+9. **`saveAndFlush()` flushes, but does not commit.**
+10. **Cascade `PERSIST` and `MERGE` are two distinct lifecycle semantics.** Inspect mappings rather than adding `ALL` mechanically.
+11. **Legacy `org.hibernate.Criteria` differs from JPA Criteria.** The legacy API was deprecated in Hibernate 5.2 and removed in Hibernate 6.0; JPA Criteria remains supported.
+12. **Hibernate 6 moved from `javax.persistence` to `jakarta.persistence`.** Align annotations, imports, and dependencies.
+13. **Criteria migration must preserve join types, predicates, null semantics, projections, ordering, pagination, and counts.**
+14. **JPQL/HQL is usually clearer for fixed queries; JPA Criteria/`Specification` is useful for dynamic queries.**
+15. **Successful migration requires tests for lifecycle, concurrency, associations, and result equivalence**, not just compilation.
 
-Khi nâng cấp một dự án Hibernate, điều quan trọng là xác định code cũ đang muốn **tạo entity, reattach detached state, cập nhật entity hiện có hay xây query động**. Những ý định đó có thể từng được gói trong save, update, saveOrUpdate và createCriteria, nhưng API mới yêu cầu diễn đạt rõ hơn. Chọn persist, merge, managed-entity mutation, JPQL hoặc JPA Criteria theo đúng semantics sẽ giúp migration ít lỗi dữ liệu và dễ bảo trì hơn.
+When upgrading a Hibernate project, what matters is identifying whether legacy code wants to **create an entity, reattach detached state, update an existing entity, or build a dynamic query**. Those intents were once wrapped inside `save`, `update`, `saveOrUpdate`, and `createCriteria`, whereas newer APIs require expressing them more explicitly. Choosing `persist`, `merge`, managed-entity mutation, JPQL, or JPA Criteria according to the right semantics makes migration less error-prone and easier to maintain.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Hibernate ORM 5.6 Javadocs — Session](https://docs.hibernate.org/orm/5.6/javadocs/org/hibernate/Session.html)
 - [Hibernate ORM 6.0 Javadocs — Session](https://docs.hibernate.org/orm/6.0/javadocs/org/hibernate/Session.html)

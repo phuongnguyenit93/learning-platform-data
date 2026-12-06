@@ -1,138 +1,138 @@
-# Quan hệ một–một, một–nhiều và nhiều–nhiều khi ghép
+# One-to-One, One-to-Many, and Many-to-Many Relationships When Joining
 
-> **Ghép và làm giàu · DATA_PROCESSING** — Phép ghép (*join*) bổ sung thông tin từ nhiều nguồn vào một pipeline **chuẩn hóa → lọc → biến đổi → gom nhóm → tổng hợp**. Tuy nhiên, join không chỉ quyết định **trường nào xuất hiện** mà còn có thể thay đổi **số dòng và ý nghĩa của một dòng dữ liệu**. Để kết quả đúng trong Java Collections, Stream API, SQL, batch, streaming hoặc hệ thống phân tán, phải xác định quan hệ khóa là **một–một (1:1)**, **một–nhiều (1:N)**, **nhiều–một (N:1)** hay **nhiều–nhiều (N:M)** trước khi cộng tiền, đếm đơn hoặc xuất báo cáo.
+> **Joining and Enrichment · DATA_PROCESSING** — Joining (*join*) enriches information from multiple sources in a **normalization → filtering → transformation → grouping → aggregation** pipeline. However, a join not only decides **which fields appear** but can also change **the number of rows and the meaning of a single row**. To obtain accurate results in Java Collections, the Stream API, SQL, batch, streaming, or distributed systems, you must determine whether the key relationship is **one-to-one (1:1)**, **one-to-many (1:N)**, **many-to-one (N:1)**, or **many-to-many (N:M)** before summing amounts, counting orders, or publishing reports.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **đơn vị bản ghi**, **khóa chính**, **khóa ngoại**, **khóa nghiệp vụ** và **cardinality** của một phép join.
-2. Dự đoán số dòng của inner join, left join trên dữ liệu **1:1**, **1:N** và **N:M**, kể cả khi thiếu khóa hoặc có khóa tham chiếu trùng.
-3. Phát hiện và ngăn lỗi **nhân doanh thu**, **đếm trùng**, **mất bản ghi sau inner join** và **nhân chéo hai tập con**.
-4. Thiết kế biểu diễn một–nhiều với Java `Map<K,List<V>>` và nhiều–nhiều qua **bảng liên kết** (*bridge/junction table*) có khóa rõ ràng.
-5. Viết ví dụ Java 17 sử dụng Collections, Stream API, `flatMap`, `groupingBy`, `toMap` và `BigDecimal` để ghép và kiểm chứng kết quả.
-6. Giải thích khác biệt giữa join trên snapshot batch và join luồng sự kiện có state, event time, cửa sổ, watermark, replay và backpressure.
+1. Distinguish **record grain**, **primary keys**, **foreign keys**, **business keys**, and **cardinality** in a join.
+2. Predict inner-join and left-join row counts across **1:1**, **1:N**, and **N:M** data, including when keys are missing or reference keys are duplicated.
+3. Detect and prevent **revenue multiplication**, **double counting**, **dropped records after inner joins**, and **cross-multiplication of two child sets**.
+4. Design one-to-many representations using Java `Map<K,List<V>>` and many-to-many relationships through a **bridge/junction table** with explicit keys.
+5. Write Java 17 examples using Collections, the Stream API, `flatMap`, `groupingBy`, `toMap`, and `BigDecimal` to join and verify results.
+6. Explain the differences between joining batch snapshots and joining event streams with state, event time, windows, watermarks, replay, and backpressure.
 
-## 2. Join là gì và “số dòng” phụ thuộc vào điều gì?
+## 2. What Is a Join, and What Determines "Row Count"?
 
-Join kết hợp các bản ghi ở hai tập theo một **điều kiện khớp**. Ví dụ: `orders.customerId = customers.customerId` giúp gắn khu vực của khách vào mỗi đơn hàng.
+A join combines records from two sets based on a **matching condition**. For example, `orders.customerId = customers.customerId` attaches the customer's region to each order.
 
-- **Bên trái (left):** tập đơn hàng, một dòng đại diện một **đơn**.
-- **Bên phải (right):** tập khách hàng, một dòng đại diện một **khách**.
-- **Khóa ghép:** `customerId` xuất hiện ở cả hai phía.
-- **Thuộc tính làm giàu:** `region` lấy từ bản ghi khách hàng.
-- **Đơn vị đầu ra:** nếu khách hàng có một dòng duy nhất, mỗi đơn khớp tạo đúng một đơn đã làm giàu.
+- **Left side:** orders dataset, one row represents one **order**.
+- **Right side:** customers dataset, one row represents one **customer**.
+- **Join key:** `customerId` present on both sides.
+- **Enrichment attribute:** `region` taken from the customer record.
+- **Output unit:** if each customer has a single unique row, each matched order yields one enriched order.
 
-Một điều kiện `join` chỉ nói các bản ghi **có khóa bằng nhau**, chưa bảo đảm một khóa chỉ xuất hiện một lần trong mỗi tập. Nếu có hai dòng khách hàng cùng `customerId`, một đơn có thể tạo thành hai dòng sau join.
+A `join` condition only states that records **have equal keys**; it does not guarantee a key appears only once in each dataset. If two customer rows share the same `customerId`, one order can turn into two post-join rows.
 
-### 2.1. Cardinality không giống loại join
+### 2.1. Cardinality Is Independent of Join Type
 
-Có hai cách phân loại độc lập:
+There are two independent classifications:
 
-| Câu hỏi | Các trường hợp | Quy định điều gì? |
+| Question | Cases | What does it govern? |
 |---|---|---|
-| **Cardinality** | 1:1, 1:N, N:1, N:M | Một khóa có bao nhiêu bản ghi ở mỗi phía? |
-| **Kiểu join** | inner, left outer, right outer, full outer (tùy hệ thống) | Giữ hoặc bỏ các bản ghi **không khớp** như thế nào? |
+| **Cardinality** | 1:1, 1:N, N:1, N:M | How many records share a key on each side? |
+| **Join type** | inner, left outer, right outer, full outer (engine-dependent) | How are **unmatched** records kept or dropped? |
 
-Ví dụ **left join** trên quan hệ **1:N** vẫn có thể làm một đơn thành ba dòng, trong khi **inner join** trên quan hệ **1:1** có thể làm mất đơn không có bản ghi đối ứng. Hai chiều phân loại này không thay thế nhau.
+For example, a **left join** on a **1:N** relationship can still turn one order into three rows, whereas an **inner join** on a **1:1** relationship can drop orders that lack a counterpart. These two dimensions do not replace one another.
 
-### 2.2. Công thức số dòng ở từng khóa
+### 2.2. Row-Count Formula Per Key
 
-Gọi `a(k)` là số dòng bên trái có khóa `k` và `b(k)` là số dòng bên phải có cùng khóa. Với **equality inner join** thông thường, số cặp kết quả tại khóa đó là:
+Let `a(k)` be the number of left rows with key `k` and `b(k)` be the number of right rows with the same key. For a standard **equality inner join**, the number of result pairs for that key is:
 
 \[
 \operatorname{joinRows}(k)=a(k)\times b(k).
 \]
 
-Ví dụ:
+Example:
 
-| Khóa | Số dòng trái `a(k)` | Số dòng phải `b(k)` | Số dòng inner join |
+| Key | Left rows `a(k)` | Right rows `b(k)` | Inner join rows |
 |---|---:|---:|---:|
 | C01 | 2 | 1 | 2 |
 | C02 | 1 | 1 | 1 |
 | C03 | 1 | 0 | 0 |
 | C04 | 2 | 3 | 6 |
 
-Tổng số dòng inner join là tổng các tích trên những khóa có match. Với **left outer join**, mỗi dòng trái **không khớp** sẽ còn một dòng đầu ra với cột bên phải là `NULL`; nếu khớp nhiều dòng, nó vẫn nở thành nhiều dòng.
+The total inner-join row count is the sum of products across all matching keys. With a **left outer join**, each **unmatched** left row keeps one output row with `NULL` right columns; if it matches multiple rows, it still expands into multiple rows.
 
-Công thức trên giả định join theo một khóa bằng nhau với ngữ nghĩa so khớp đã xác định. SQL `NULL = NULL` không tạo match theo `=` thông thường; việc chuẩn hóa, so sánh khóa, collation và quy tắc thời gian có thể thay đổi tập cặp khớp.
+The formula above assumes an equality join with well-defined matching semantics. SQL `NULL = NULL` does not match under standard `=`; normalization, key comparison, collation, and time rules can alter the matched pair set.
 
-## 3. Quan hệ một–một (1:1)
+## 3. One-to-One Relationship (1:1)
 
-Hai bảng có quan hệ **1:1** khi mỗi bản ghi phía A liên hệ với **tối đa một** bản ghi phía B, và ngược lại. Ví dụ hợp đồng đơn giản:
+Two tables have a **1:1** relationship when each record on side A relates to **at most one** record on side B, and vice versa. Simple contract example:
 
-- Bảng `orders`: mỗi `orderId` duy nhất.
-- Bảng `receipts`: mỗi `orderId` xuất hiện **tối đa một** lần, đại diện hóa đơn/biên nhận cuối cùng của đơn.
-- Có đơn chưa có biên nhận, nên ở chiều đơn → biên nhận quan hệ thực tế có thể là **0..1**, không mặc nhiên “chắc chắn một”.
+- Table `orders`: each `orderId` is unique.
+- Table `receipts`: each `orderId` appears **at most once**, representing the final invoice/receipt for the order.
+- Some orders may not have a receipt yet, so in the order → receipt direction the actual relationship can be **0..1**, not automatically "guaranteed one".
 
 ```text
 orders                   receipts
 O-101 ────────────────>  O-101 / R-101
 O-102 ────────────────>  O-102 / R-102
-O-103                     (chưa có)
+O-103                     (none yet)
 ```
 
-Nếu dùng **inner join**, `O-103` bị bỏ; nếu dùng **left join**, `O-103` được giữ với thông tin biên nhận vắng mặt. Có thể tạo lược đồ đầu ra `OrderWithOptionalReceipt` thể hiện biên nhận là tùy chọn.
+With an **inner join**, `O-103` is dropped; with a **left join**, `O-103` is kept with absent receipt info. You can define an output schema `OrderWithOptionalReceipt` to model the receipt as optional.
 
-### Ràng buộc quan trọng
+### Crucial Constraint
 
-Một quan hệ 1:1 đúng **không phải do chúng ta đặt tên như vậy**. Nó cần được bảo vệ bằng ràng buộc dữ liệu, ví dụ `UNIQUE(receipts.order_id)`, cùng ràng buộc định danh `orders.order_id`. Nếu chỉ có khóa ngoại mà không có tính duy nhất bên `receipts`, một đơn vẫn có thể match nhiều biên nhận.
+A valid 1:1 relationship **is not created merely by naming it so**. It must be enforced by data constraints, such as `UNIQUE(receipts.order_id)`, alongside identity constraints on `orders.order_id`. Having only a foreign key without uniqueness on `receipts` still allows one order to match multiple receipts.
 
-Trong một ứng dụng Java dùng `Map<String,Receipt>`, map chỉ giữ một giá trị trên mỗi khóa; nếu đã có nhiều biên nhận khác nhau mà code dùng `(old,newValue)->old` để xây map, bản ghi bị bỏ **âm thầm**. Khi hợp đồng yêu cầu 1:1, nên **phát hiện và xử lý lỗi trùng khóa** thay vì chọn ngẫu nhiên.
+In a Java application using `Map<String,Receipt>`, a map retains only one value per key; if multiple different receipts exist and code builds the map with `(old,newValue)->old`, records are dropped **silently**. When the contract mandates 1:1, **detect and raise an error on duplicate keys** instead of picking arbitrarily.
 
-## 4. Quan hệ một–nhiều (1:N) và nhiều–một (N:1)
+## 4. One-to-Many (1:N) and Many-to-One (N:1) Relationships
 
-Một đơn hàng có thể có nhiều dòng sản phẩm:
+An order can contain multiple line items:
 
 ```text
-order O-101 (một)
+order O-101 (one)
    ├── item L-1: PEN,  2 × 10000  = 20000
    └── item L-2: BOOK, 1 × 100000 = 100000
 
-order O-102 (một)
+order O-102 (one)
    └── item L-1: BAG,  1 × 80000  = 80000
 ```
 
-Ở đây:
+Here:
 
-- Từ `orders` sang `order_items`: **1:N**.
-- Từ `order_items` sang `orders`: **N:1**.
-- `order_items` thường cần khóa `(orderId,lineId)` nếu `lineId` chỉ duy nhất trong từng đơn.
-- Một đơn có **0 dòng sản phẩm** có thể tồn tại theo một số trạng thái nghiệp vụ; làm inner join sẽ làm mất đơn đó.
+- From `orders` to `order_items`: **1:N**.
+- From `order_items` to `orders`: **N:1**.
+- `order_items` typically requires key `(orderId,lineId)` if `lineId` is unique only within each order.
+- An order with **0 line items** may exist in certain business states; an inner join would drop that order.
 
-### 4.1. Vì sao một–nhiều dễ làm nhân tiền?
+### 4.1. Why Does One-to-Many Easily Multiply Money?
 
-Giả sử `orders.amount` đã là **tổng tiền cấp đơn**: đơn `O-101` có `amount=120000`. Nếu ghép với hai dòng sản phẩm:
+Suppose `orders.amount` already holds the **order-level total**: order `O-101` has `amount=120000`. Joining it with two line items produces:
 
 | orderId | order.amount | lineId | item.lineAmount |
 |---|---:|---|---:|
 | O-101 | 120000 | L-1 | 20000 |
 | O-101 | 120000 | L-2 | 100000 |
 
-Sau join, nếu gọi `SUM(order.amount)` trên hai dòng, kết quả sai là `240000`. Nhưng nếu `SUM(item.lineAmount)`, ta được `120000` — trong điều kiện **các item có đủ, không bị trùng và cấu thành đúng tổng tiền đơn hàng**.
+Post-join, calling `SUM(order.amount)` across the two rows yields the wrong result `240000`. Calling `SUM(item.lineAmount)` gives `120000` — provided **items are complete, non-duplicate, and accurately add up to the order total**.
 
-Phải xác định **grain (đơn vị dòng)** ở từng chặng:
+You must determine the **grain (row unit)** at each stage:
 
-| Chặng | Một dòng là gì? | Có thể cộng thuộc tính tiền nào? |
+| Stage | What is one row? | Which monetary field can be summed? |
 |---|---|---|
-| `orders` trước join | Một đơn | `order.amount`, khi đơn duy nhất |
-| `orders JOIN order_items` | Một dòng sản phẩm của một đơn | `item.lineAmount` nếu mỗi item duy nhất |
-| `GROUP BY orderId` sau join | Một đơn đã tổng hợp từ items | Tổng `item.lineAmount`, đối soát với `order.amount` |
-| `GROUP BY region` từ bảng đơn sạch | Một vùng | `SUM(order.amount)` từ tập **đơn** đã khử trùng |
+| `orders` before join | One order | `order.amount`, when orders are unique |
+| `orders JOIN order_items` | One line item of one order | `item.lineAmount` if each item is unique |
+| `GROUP BY orderId` after join | One order aggregated from items | Sum of `item.lineAmount`, reconciled against `order.amount` |
+| `GROUP BY region` from clean orders | One region | `SUM(order.amount)` from the deduplicated **orders** set |
 
-**Quy tắc thực hành:** không cộng một trường số **cấp cha** sau khi cha đã bị nhân thành nhiều dòng con, trừ khi có logic phân bổ hoặc giảm trùng đúng hợp đồng.
+**Practical rule:** never sum a **parent-level** numeric field after the parent has been multiplied into multiple child rows, unless contract-approved allocation or deduplication logic is applied.
 
-### 4.2. Quan hệ đơn → khách hàng thường là N:1
+### 4.2. Order → Customer Is Usually N:1
 
-Nhiều đơn có thể thuộc một khách, nhưng bảng khách chuẩn thường chỉ có một dòng cho mỗi `customerId` trong một snapshot. Nếu `customers` có khóa duy nhất, join đơn với khách sẽ **giữ nguyên số dòng của các đơn có match**.
+Many orders can belong to one customer, whereas a clean customer table typically has only one row per `customerId` in a snapshot. If `customers` has a unique key, joining orders with customers **preserves the row count of matched orders**.
 
-Tuy nhiên, **N:1 về nghiệp vụ** không đảm bảo mọi bản ghi đều có match: `customerId=C99` có thể chưa tồn tại trong snapshot, dẫn đến mất dòng ở inner join. Vì vậy cần đo **matched** và **unmatched**, không chỉ đo tổng doanh thu cuối.
+However, **business-level N:1** does not guarantee every record matches: `customerId=C99` may be absent from the snapshot, causing dropped rows in an inner join. Therefore, track both **matched** and **unmatched** counts, not just final revenue totals.
 
-## 5. Quan hệ nhiều–nhiều (N:M) và bảng liên kết
+## 5. Many-to-Many (N:M) Relationships and Bridge Tables
 
-Một đơn có thể dùng nhiều chương trình khuyến mại; một chương trình khuyến mại có thể áp dụng cho nhiều đơn. Đây là quan hệ **N:M**.
+An order can use multiple promotions; a promotion can apply to multiple orders. This is an **N:M** relationship.
 
-Thay vì nhét danh sách ID vào một trường rồi ghép khó kiểm soát, mô hình quan hệ thông thường dùng **bảng liên kết**:
+Instead of stuffing a list of IDs into a single field and struggling to join it, a standard relational model uses a **bridge table**:
 
 ```text
 orders                       order_promotions                promotions
@@ -149,31 +149,31 @@ O-103 ─────────────────────> (O-103, P
 | O-102 | P20 |
 | O-103 | P10 |
 
-Khóa hợp lý của bảng liên kết trong ví dụ là `(orderId,promoId)`. Một hàng liên kết đại diện việc một khuyến mại áp dụng cho một đơn, **không đại diện một đơn mới**.
+The natural key of the bridge table here is `(orderId,promoId)`. One bridge row represents a promotion applying to an order, **not a new order**.
 
-### 5.1. Chỉ số theo khuyến mại có thể chồng lấp
+### 5.1. Metrics by Promotion Can Overlap
 
-Giả sử ba đơn được chấp nhận có số tiền:
+Suppose three accepted orders have amounts:
 
-| orderId | amount | Các promo |
+| orderId | amount | Promos |
 |---|---:|---|
 | O-101 | 120000 | P10, P20 |
 | O-102 | 80000 | P20 |
 | O-103 | 50000 | P10 |
 
-Nếu mỗi promo báo cáo **tổng doanh thu của các đơn có sử dụng promo đó**:
+If each promo reports the **total revenue of orders using that promo**:
 
 - `P10`: `120000 + 50000 = 170000`.
 - `P20`: `120000 + 80000 = 200000`.
-- Tổng hai chỉ số: `370000`, **lớn hơn** tổng doanh thu thực của ba đơn `250000`.
+- Sum of the two metrics: `370000`, which is **greater than** the actual revenue of the three orders `250000`.
 
-Đây chưa chắc là lỗi: báo cáo **doanh thu gắn với từng promo** có thể **đếm chồng lấp** vì `O-101` thuộc cả hai nhóm. Nhưng nếu công bố số `370000` như **tổng doanh thu không trùng** thì sai.
+This is not necessarily an error: a report of **revenue associated with each promo** can **overlap** because `O-101` belongs to both groups. However, publishing `370000` as **non-overlapping total revenue** is wrong.
 
-Muốn phân bổ không chồng lấp, phải có chính sách nghiệp vụ, ví dụ chia đều `O-101` cho hai promo: `60000` mỗi promo; khi đó `P10 = 60000 + 50000 = 110000`, `P20 = 60000 + 80000 = 140000` và tổng `250000`. Chia đều chỉ là **một quy tắc minh họa**; thực tế có thể dùng attribution theo thứ tự ưu tiên, tỷ trọng giảm giá hoặc quy định khác, kèm cách làm tròn và xử lý đơn không có promo.
+To allocate without overlap, you need a business policy, such as splitting `O-101` evenly across two promos: `60000` each; then `P10 = 60000 + 50000 = 110000`, `P20 = 60000 + 80000 = 140000`, summing to `250000`. Even splitting is merely **one illustrative rule**; real systems may use priority-based attribution, discount weighting, or other policies, along with rounding rules and handling for orders without promos.
 
-### 5.2. Khi ghép hai nhánh con, xảy ra tích Descartes theo từng đơn
+### 5.2. Joining Two Child Branches Causes Per-Order Cartesian Products
 
-Đơn `O-101` có **2 dòng sản phẩm** và **2 liên kết promo**. Nếu cùng lúc join:
+Order `O-101` has **2 line items** and **2 promo links**. Joining both simultaneously:
 
 ```text
 orders
@@ -181,7 +181,7 @@ orders
   JOIN order_promotions ON orders.id = order_promotions.order_id
 ```
 
-thì `O-101` tạo thành `2 × 2 = 4 dòng`:
+causes `O-101` to expand into `2 × 2 = 4 rows`:
 
 | order | item | promo | item.lineAmount |
 |---|---|---|---:|
@@ -190,70 +190,70 @@ thì `O-101` tạo thành `2 × 2 = 4 dòng`:
 | O-101 | L-2 | P10 | 100000 |
 | O-101 | L-2 | P20 | 100000 |
 
-Tổng `item.lineAmount` của bốn dòng là `240000`, gấp đôi tiền sản phẩm thực tế của `O-101`. Đây là **fan-out do ghép hai tập con độc lập**, thường bị nhầm thành lỗi của phép `SUM`.
+The sum of `item.lineAmount` over these four rows is `240000`, double the actual item value of `O-101`. This is **fan-out from joining two independent child sets**, often mistaken for a bug in `SUM`.
 
-**Giải pháp đúng phụ thuộc câu hỏi**: nếu cần doanh thu theo khu vực, hãy tổng hợp ở **cấp đơn hoặc cấp dòng sản phẩm duy nhất**, tránh ghép nhánh promo không cần thiết; nếu cần doanh thu attribution cho từng promo, hãy dùng quy tắc phân bổ rõ ràng **trước khi** tổng hợp.
+**The right solution depends on the question**: if you need revenue by region, aggregate at **order grain or unique line-item grain**, avoiding unnecessary promo joins; if you need attributed revenue per promo, apply an explicit allocation rule **before** aggregating.
 
-## 6. So sánh loại join và hành vi khi không có match
+## 6. Comparing Join Types and Unmatched Behavior
 
-| Loại join | Dòng trái không match | Dòng phải không match | Tình huống điển hình |
+| Join type | Unmatched left row | Unmatched right row | Typical use case |
 |---|---|---|---|
-| **Inner join** | Bị loại | Bị loại | Chỉ tính đơn có khách hàng hợp lệ |
-| **Left outer join** | Được giữ với trường phải `NULL` | Không giữ riêng | Giữ mọi đơn, dù chưa có biên nhận |
-| **Right outer join** | Không giữ riêng | Được giữ với trường trái `NULL` | Giữ mọi bản ghi bên phải (tùy yêu cầu) |
-| **Full outer join** | Được giữ | Được giữ | Đối soát hai nguồn, tìm bản không khớp cả hai phía |
-| **Semi join / EXISTS** | Giữ tối đa một lần nếu có match | Không bổ sung dòng phải | Lọc đơn có ít nhất một promo, **không nhân đơn** |
-| **Anti join / NOT EXISTS** | Giữ nếu không có match | Không bổ sung dòng phải | Tìm đơn thiếu biên nhận/khách tham chiếu |
+| **Inner join** | Dropped | Dropped | Count only orders with valid customers |
+| **Left outer join** | Kept with `NULL` right fields | Not kept separately | Keep all orders, even without receipts |
+| **Right outer join** | Not kept separately | Kept with `NULL` left fields | Keep all right records (per requirement) |
+| **Full outer join** | Kept | Kept | Reconcile two sources, find mismatches on both sides |
+| **Semi join / EXISTS** | Kept at most once if matched | No right rows added | Filter orders with at least one promo, **without multiplying orders** |
+| **Anti join / NOT EXISTS** | Kept if unmatched | No right rows added | Find orders missing receipts/reference customers |
 
-Không phải Java Stream API có sẵn toàn bộ các loại join này; có thể dùng `Map`, `Set`, `flatMap` và `Optional` để triển khai trong bộ nhớ. Đối với dữ liệu lớn, SQL/engine chuyên dụng thường phù hợp hơn vì có optimizer, index, khả năng streaming hoặc join phân tán.
+The Java Stream API does not provide all of these join operators out of the box; you can use `Map`, `Set`, `flatMap`, and `Optional` to implement them in memory. For large data, SQL or dedicated engines are typically better suited thanks to optimizers, indexes, streaming capabilities, and distributed joins.
 
-### Tránh hiểu sai `COUNT(*)` sau left join
+### Avoid Misinterpreting `COUNT(*)` After a Left Join
 
-Khi left join một đơn không có item, SQL vẫn có **một dòng đầu ra** đại diện đơn đó, với trường item `NULL`. Vì vậy:
+When left-joining an order that has no items, SQL still emits **one output row** representing that order, with `NULL` item fields. Therefore:
 
-- `COUNT(*)` đếm dòng đầu ra của join, bao gồm dòng không có item.
-- `COUNT(item.line_id)` chỉ đếm dòng có ID item không `NULL`.
-- `COUNT(DISTINCT order.order_id)` đếm số đơn phân biệt, nhưng **không tự bảo vệ `SUM(order.amount)`** khỏi nhân bản.
+- `COUNT(*)` counts join output rows, including rows without items.
+- `COUNT(item.line_id)` counts only rows with a non-`NULL` item ID.
+- `COUNT(DISTINCT order.order_id)` counts distinct orders, yet **does not protect `SUM(order.amount)`** from multiplication.
 
-Khác biệt giữa `COUNT(*)`, `COUNT(nonNullColumn)` và `COUNT(DISTINCT key)` là điều phải công bố trong hợp đồng báo cáo.
+The distinctions among `COUNT(*)`, `COUNT(nonNullColumn)`, and `COUNT(DISTINCT key)` must be documented in the reporting contract.
 
-## 7. Quy trình thiết kế join an toàn
+## 7. Safe Join Design Workflow
 
 ```mermaid
 flowchart LR
-    A["Xác định grain<br/>và khóa mỗi nguồn"] --> B["Chuẩn hóa + validate<br/>khóa, kiểu, trạng thái"]
-    B --> C["Kiểm tra duy nhất<br/>và version"]
-    C --> D["Xác nhận cardinality<br/>1:1, 1:N, N:M"]
-    D --> E["Chọn inner/outer/<br/>semi/anti join"]
-    E --> F["Ghi matched, unmatched,<br/>fan-out, duplicate keys"]
-    F --> G["Chọn grain tổng hợp"]
-    G --> H["Đối soát số dòng,<br/>số đơn, số tiền"]
+    A["Determine grain<br/>and keys per source"] --> B["Normalize + validate<br/>keys, types, statuses"]
+    B --> C["Verify uniqueness<br/>and version"]
+    C --> D["Confirm cardinality<br/>1:1, 1:N, N:M"]
+    D --> E["Choose inner/outer/<br/>semi/anti join"]
+    E --> F["Track matched, unmatched,<br/>fan-out, duplicate keys"]
+    F --> G["Select aggregation grain"]
+    G --> H["Reconcile row counts,<br/>order counts, amounts"]
 ```
 
-Các bước cần trả lời bằng **hợp đồng dữ liệu**, không chỉ bằng tên trường:
+Each step must be answered by the **data contract**, not merely field names:
 
-1. **Bản ghi đại diện cho điều gì?** Một đơn, một dòng sản phẩm, một sự kiện, một phiên bản khách hàng hay một liên kết?
-2. **Khóa nào đủ để phân biệt bản ghi?** `orderId`, `(orderId,lineId)`, `eventId`, `(customerId,validFrom)`...?
-3. **Khóa có duy nhất thật không?** Có ràng buộc ở database hay kiểm tra trong pipeline trước join?
-4. **Thời điểm tham chiếu là lúc nào?** Join với snapshot hiện tại hay lịch sử có hiệu lực lúc giao dịch xảy ra?
-5. **Khi không có match, bản ghi sẽ ra sao?** Bỏ, cách ly, gắn `UNKNOWN`, hoặc giữ với giá trị tùy chọn?
-6. **Một match có thể tạo nhiều dòng không?** Nếu có, trường số nào được phép cộng và nhóm nào có thể chồng lấp?
-7. **Nếu retry, có nhân đôi join hoặc ghi sink không?** Phải giữ ID, version và chính sách ghi lại.
-8. **Kiểm chứng bằng gì?** Số bản ghi trái/phải, số khóa duy nhất, match, unmatched, fan-out trung bình/tối đa, tổng tiền đúng grain.
+1. **What does a record represent?** An order, a line item, an event, a customer version, or a link?
+2. **Which key uniquely identifies a record?** `orderId`, `(orderId,lineId)`, `eventId`, `(customerId,validFrom)`...?
+3. **Is the key truly unique?** Enforced by database constraints or verified in-pipeline before joining?
+4. **What is the reference point in time?** Join with the current snapshot or the history effective when the transaction occurred?
+5. **When unmatched, what happens to a record?** Dropped, quarantined, tagged `UNKNOWN`, or retained with optional values?
+6. **Can one match produce multiple rows?** If so, which numeric fields may be summed and which groups can overlap?
+7. **On retry, could joins or sink writes duplicate?** Maintain IDs, versions, and rewrite policies.
+8. **How is it verified?** Left/right record counts, unique keys, matched, unmatched, average/max fan-out, and grain-accurate monetary sums.
 
-## 8. Ví dụ Java 17: ba kiểu quan hệ trong cùng một pipeline
+## 8. Java 17 Example: Three Cardinalities in One Pipeline
 
-Ta xây dựng một tập dữ liệu minh họa:
+We construct an illustrative dataset:
 
-- `Order`: một dòng cấp đơn chứa tổng `amount`.
-- `Customer`: một dòng trên mỗi `customerId`; join `Order → Customer` là **N:1**.
-- `Receipt`: tối đa một dòng cho mỗi `orderId`; join `Order ↔ Receipt` là **0..1/1:1 từng phần**.
-- `Item`: nhiều dòng trên mỗi đơn; join `Order → Item` là **1:N**.
-- `OrderPromo`: bảng liên kết `(orderId,promoId)`; tạo quan hệ **N:M** giữa đơn và promo.
+- `Order`: one order-level row containing total `amount`.
+- `Customer`: one row per `customerId`; `Order → Customer` join is **N:1**.
+- `Receipt`: at most one row per `orderId`; `Order ↔ Receipt` join is **partial 0..1/1:1**.
+- `Item`: multiple rows per order; `Order → Item` join is **1:N**.
+- `OrderPromo`: bridge table `(orderId,promoId)`; creates an **N:M** relationship between orders and promos.
 
-**Hợp đồng:** tính doanh thu đơn `PAID` có khu vực tham chiếu; `Order.amount` là tiền đã được đối soát từ các item cho ví dụ; mỗi ID đơn, khách, biên nhận và cặp liên kết là duy nhất đúng phạm vi. Trong môi trường thật cần thêm bước parse/normalize/validate, chọn phiên bản và dòng cách ly trước code dưới đây.
+**Contract:** compute revenue of `PAID` orders that have a reference region; `Order.amount` is pre-reconciled against items for the example; each order ID, customer ID, receipt, and bridge pair is unique within its scope. Production systems must include parsing/normalization/validation, version selection, and quarantine routing ahead of the code below.
 
-### 8.1. Đoạn mã Java 17 độc lập
+### 8.1. Standalone Java 17 Snippet
 
 ```java
 import java.math.BigDecimal;
@@ -327,7 +327,7 @@ public class JoinCardinalityDemo {
             new OrderPromo("O-103", "P10")
         );
 
-        // Kiểm tra khóa cần duy nhất trước khi build Map.
+        // Validate keys requiring uniqueness before building Maps.
         if (orders.stream().map(Order::orderId).distinct().count()
                 != orders.size()) {
             throw new IllegalStateException("DUPLICATE_ORDER_ID");
@@ -342,8 +342,8 @@ public class JoinCardinalityDemo {
             throw new IllegalStateException("DUPLICATE_ITEM_KEY");
         }
 
-        // toMap không có merge function: khóa khách/biên nhận trùng
-        // sẽ bị phát hiện thay vì âm thầm bỏ một dòng.
+        // toMap without a merge function: duplicate customer/receipt keys
+        // are caught instead of silently dropping a row.
         Map<String, Customer> customerById = customers.stream()
             .collect(Collectors.toMap(
                 Customer::customerId, Function.identity()));
@@ -360,7 +360,7 @@ public class JoinCardinalityDemo {
             .filter(order -> order.status().equals("PAID"))
             .toList();
 
-        // N:1 Order -> Customer; inner join: một Order sinh 0 hoặc 1 dòng.
+        // N:1 Order -> Customer; inner join: one Order produces 0 or 1 row.
         List<EnrichedOrder> matched = paid.stream()
             .flatMap(order -> Optional.ofNullable(
                     customerById.get(order.customerId()))
@@ -384,15 +384,15 @@ public class JoinCardinalityDemo {
             )
         );
 
-        // 1:1 từng phần: kiểm tra biên nhận trên các đơn đã match khách.
+        // Partial 1:1: check receipts on orders matched to a customer.
         long receiptMatched = matched.stream()
             .filter(row ->
                 receiptByOrder.containsKey(row.order().orderId()))
             .count();
         long receiptMissing = matched.size() - receiptMatched;
 
-        // 1:N Order -> Item: nên SUM(item.lineAmount),
-        // KHÔNG SUM(order.amount) trên các dòng đã nhân.
+        // 1:N Order -> Item: SUM(item.lineAmount),
+        // DO NOT SUM(order.amount) over multiplied rows.
         List<Item> matchedItems = matched.stream()
             .flatMap(row -> itemsByOrder
                 .getOrDefault(row.order().orderId(), List.of())
@@ -401,7 +401,7 @@ public class JoinCardinalityDemo {
         BigDecimal itemRevenue = sum(matchedItems.stream()
             .map(Item::lineAmount).toList());
 
-        // N:M Order -> Promo qua bridge: một đơn có thể xuất hiện nhiều lần.
+        // N:M Order -> Promo via bridge: one order can appear multiple times.
         List<PromoShare> promoRows = matched.stream()
             .flatMap(row -> promosByOrder
                 .getOrDefault(row.order().orderId(), List.of())
@@ -412,7 +412,7 @@ public class JoinCardinalityDemo {
                     row.order().amount())))
             .toList();
 
-        // Đây là doanh thu của các đơn CÓ promo, có chồng lấp giữa promo.
+        // Revenue of orders WITH promos, overlapping across promos.
         Map<String, Totals> byPromo = promoRows.stream().collect(
             Collectors.toMap(
                 PromoShare::promoId,
@@ -425,7 +425,7 @@ public class JoinCardinalityDemo {
         BigDecimal repeatedOrderRevenue = sum(promoRows.stream()
             .map(PromoShare::orderAmount).toList());
 
-        // Phản ví dụ: ghép đồng thời 2 nhánh con (items x promos).
+        // Counter-example: joining 2 child branches simultaneously (items x promos).
         List<BigDecimal> crossChildAmounts = matched.stream()
             .flatMap(row -> itemsByOrder
                 .getOrDefault(row.order().orderId(), List.of())
@@ -478,7 +478,7 @@ public class JoinCardinalityDemo {
 }
 ```
 
-### 8.2. Kết quả dự kiến
+### 8.2. Expected Output
 
 ```text
 rawOrders=5 paidOrders=4 customerMatched=3 customerUnmatched=1 regions=2
@@ -493,20 +493,20 @@ PROMO P20 orders=2 gross=200000
 UNMATCHED_CUSTOMER O-104
 ```
 
-**Đọc kết quả theo grain:**
+**Reading the output by grain:**
 
-- **5 đơn nguồn**, gồm **4 đơn `PAID`**. `O-105` bị lọc theo nghiệp vụ.
-- **3 đơn `PAID` match khách hàng**, `O-104` thiếu `C99` nên không vào báo cáo vùng: `120000+80000+50000=250000`.
-- **Bắc** có `O-101` và `O-103` → `170000`; **Nam** có `O-102` → `80000`.
-- Trong 3 đơn đã match khách hàng, 2 đơn có biên nhận (`O-101`, `O-102`), còn `O-103` không có.
-- 3 đơn có **4 dòng sản phẩm**: `O-101` hai dòng, `O-102` một dòng, `O-103` một dòng. `SUM(item.lineAmount)=250000`, khớp `SUM(order.amount)` trong tập mẫu.
-- Khi ghép promo, `O-101` xuất hiện hai lần; `SUM(order.amount)` trên **4 dòng promo** cho `370000`, nhưng **doanh thu đơn độc lập** vẫn `250000`.
-- Khi ghép **cả items lẫn promos**, `O-101` tạo 4 dòng thay vì 2; toàn bộ kết quả có **6 dòng** và phép `SUM(item.lineAmount)` sai thành `370000`.
-- Theo promo: `P10=170000` và `P20=200000` là **doanh thu có liên quan tới mỗi promo** (có chồng lấp), **không** được cộng lại và gọi là tổng doanh thu không trùng.
+- **5 source orders**, including **4 `PAID` orders**. `O-105` is filtered by business rule.
+- **3 `PAID` orders matched a customer**; `O-104` lacks `C99` so it is excluded from the region report: `120000+80000+50000=250000`.
+- **Bắc** has `O-101` and `O-103` → `170000`; **Nam** has `O-102` → `80000`.
+- Out of the 3 customer-matched orders, 2 have receipts (`O-101`, `O-102`), while `O-103` has none.
+- The 3 orders have **4 line items**: `O-101` has two, `O-102` has one, `O-103` has one. `SUM(item.lineAmount)=250000`, matching `SUM(order.amount)` in the sample set.
+- When joining promos, `O-101` appears twice; `SUM(order.amount)` over **4 promo rows** gives `370000`, while **standalone order revenue** remains `250000`.
+- When joining **both items and promos**, `O-101` produces 4 rows instead of 2; the entire result has **6 rows** and `SUM(item.lineAmount)` wrongly becomes `370000`.
+- Per promo: `P10=170000` and `P20=200000` are **revenues associated with each promo** (overlapping) and **must not** be added together and called non-overlapping total revenue.
 
-Code giữ dữ liệu trong `List` để minh họa rõ số dòng. Với đầu vào lớn, nên tránh phát sinh toàn bộ các dòng fan-out khi kết quả chỉ cần nhóm ở cấp đơn.
+The code keeps data in `List`s to clearly illustrate row counts. For large inputs, avoid materializing all fan-out rows when output only needs order-level grouping.
 
-### 8.3. Kiểm chứng theo các đẳng thức
+### 8.3. Verification via Identities
 
 ```text
 rawOrders = paidOrders + cancelledOrders
@@ -529,14 +529,14 @@ promoRows = 2 + 1 + 1 = 4
 crossRows = 2*2 + 1*1 + 1*1 = 6
 
 promoGross(P10) + promoGross(P20) = 170000 + 200000 = 370000
-370000 - 250000 = 120000  (O-101 được ghi vào hai promo)
+370000 - 250000 = 120000  (O-101 was recorded under two promos)
 ```
 
-Các bất biến này được xây trên **định nghĩa cụ thể của ví dụ**: khách hàng và biên nhận có khóa duy nhất, mỗi item có khóa `(orderId,lineId)`, mỗi bridge có khóa `(orderId,promoId)`. Nếu điều kiện đó không đúng, cần xem lại công thức đối soát thay vì cố coi `SUM` sau join là chính xác.
+These invariants rest on the **specific definitions of the example**: customers and receipts have unique keys, each item has key `(orderId,lineId)`, and each bridge has key `(orderId,promoId)`. If those conditions fail, revisit the reconciliation formulas instead of assuming post-join `SUM` is right.
 
-## 9. SQL: chọn đúng grain trước khi tổng hợp
+## 9. SQL: Choosing the Right Grain Before Aggregating
 
-### 9.1. Làm giàu đơn bằng bảng khách hàng N:1
+### 9.1. Enriching Orders with an N:1 Customer Table
 
 ```sql
 SELECT
@@ -550,7 +550,7 @@ JOIN customers AS c
 WHERE o.status = 'PAID';
 ```
 
-Đoạn này giữ một dòng trên mỗi đơn `PAID` **khớp khách** chỉ khi `customers.customer_id` là duy nhất. Nếu cần giữ đơn thiếu khách để đối soát:
+This keeps one row per customer-matched `PAID` order **only when `customers.customer_id` is unique**. To retain orders missing customers for reconciliation:
 
 ```sql
 SELECT
@@ -563,11 +563,11 @@ LEFT JOIN customers AS c
 WHERE o.status = 'PAID';
 ```
 
-Tập `c.region IS NULL` có thể bao gồm hai tình huống: **không có khách khớp** hoặc **khách khớp nhưng region chính nó NULL**. Để kiểm tra thiếu match chính xác, hãy kiểm tra một cột khóa bên phải đã biết `NOT NULL`, ví dụ `c.customer_id IS NULL`, chứ không mặc định `region IS NULL` đồng nghĩa không khớp.
+Rows with `c.region IS NULL` can include two cases: **no matching customer** or **customer matched but its region itself is NULL**. To detect missing matches accurately, test a right-side key column known to be `NOT NULL`, such as `c.customer_id IS NULL`, rather than assuming `region IS NULL` means unmatched.
 
-### 9.2. Tổng hợp một–nhiều trước khi nối vào bảng cha
+### 9.2. Aggregating One-to-Many Before Joining to the Parent Table
 
-Nếu muốn kiểm tra tổng dòng sản phẩm theo đơn, hãy **nhóm trước ở khóa `order_id`**:
+To verify line-item totals per order, **group first by `order_id`**:
 
 ```sql
 WITH item_totals AS (
@@ -588,9 +588,9 @@ LEFT JOIN item_totals AS t
     ON t.order_id = o.order_id;
 ```
 
-Ở đây, `item_totals` có **tối đa một dòng trên mỗi `order_id`**, nên phép join trở lại cấp đơn sẽ không làm nhân số tiền đơn. Một đơn không có items trả `t.item_rows=NULL`; nếu nghiệp vụ muốn hiển thị 0, có thể dùng `COALESCE(t.item_rows,0)` sau khi đã phân biệt “chưa có dữ liệu” và “thực sự có 0 item”.
+Here, `item_totals` has **at most one row per `order_id`**, so joining back to order level will not multiply order amounts. An order with no items returns `t.item_rows=NULL`; if the business wants to display 0, use `COALESCE(t.item_rows,0)` after distinguishing "no data yet" from "genuinely 0 items".
 
-### 9.3. N:M qua bảng bridge: đếm đơn phân biệt và tránh link trùng
+### 9.3. N:M via Bridge Table: Counting Distinct Orders and Avoiding Duplicate Links
 
 ```sql
 WITH eligible_orders AS (
@@ -614,13 +614,13 @@ JOIN unique_links AS b
 GROUP BY b.promo_id;
 ```
 
-Ở ví dụ, `eligible_orders` có duy nhất một dòng trên mỗi `order_id`; nếu không, phải xử lý trùng/phiên bản **trước** khi tính. `unique_links` loại bản sao của **cặp liên kết** nhằm tránh nhân thêm dòng vô ý, nhưng không được dùng `DISTINCT` như một cách che giấu xung đột dữ liệu mà chưa điều tra.
+In this example, `eligible_orders` has exactly one row per `order_id`; otherwise, duplicates/versions must be resolved **before** calculating. `unique_links` eliminates duplicate **link pairs** to prevent accidental row multiplication, though `DISTINCT` must not be used to mask data conflicts without investigation.
 
-Kết quả của mỗi promo là doanh thu **có liên quan** tới các đơn dùng promo đó, không phải doanh thu được phân bổ độc quyền. `COUNT(DISTINCT order_id)` hữu ích nếu một phép join khác có thể sinh nhiều dòng trên mỗi đơn, nhưng **không sửa được** `SUM(amount)` bị nhân trùng; muốn tổng hợp không chồng lấp phải thay đổi grain hoặc quy tắc phân bổ.
+Each promo's result is the revenue **associated** with orders using that promo, not exclusively allocated revenue. `COUNT(DISTINCT order_id)` helps when another join might yield multiple rows per order, yet **cannot fix** a multiplied `SUM(amount)`; achieving non-overlapping totals requires changing grain or applying an allocation rule.
 
-### 9.4. Semi join và anti join tránh fan-out không cần thiết
+### 9.4. Semi Join and Anti Join Avoid Unnecessary Fan-Out
 
-Nếu chỉ hỏi “đơn nào có ít nhất một promo?”, dùng `EXISTS` thay vì join nhiều link rồi `DISTINCT`:
+If you only ask "which orders have at least one promo?", use `EXISTS` instead of joining multiple links and applying `DISTINCT`:
 
 ```sql
 SELECT o.order_id, o.amount
@@ -633,191 +633,191 @@ WHERE o.status = 'PAID'
   );
 ```
 
-Nếu muốn “đơn nào chưa có biên nhận?”, có thể dùng `NOT EXISTS` tương ứng. Hai kiểu truy vấn này phù hợp khi mục tiêu là **lọc tồn tại/không tồn tại**, không phải lấy từng bản ghi con.
+If you want "which orders still lack a receipt?", use `NOT EXISTS` accordingly. Both query patterns fit when the goal is **filtering by existence/non-existence**, not fetching every child record.
 
-## 10. Thiết kế mô hình dữ liệu để tránh lỗi join
+## 10. Designing Data Models to Prevent Join Errors
 
-### 10.1. Khóa phải đúng với đơn vị dữ liệu
+### 10.1. Keys Must Match the Data Unit
 
-| Tập dữ liệu | Grain | Khóa được đề xuất trong ví dụ |
+| Dataset | Grain | Recommended key in example |
 |---|---|---|
-| `orders` | Một trạng thái hiện hành của đơn | `orderId` |
-| `customers` | Một khách trong snapshot | `customerId` |
-| `receipts` | Tối đa một biên nhận cuối cho mỗi đơn | `orderId`, kèm định danh biên nhận |
-| `order_items` | Một dòng sản phẩm của một đơn | `(orderId,lineId)` |
-| `order_promotions` | Một cặp đơn–khuyến mại | `(orderId,promoId)` |
-| `region_revenue` | Một vùng trong kỳ báo cáo | `(reportDate,region)` |
+| `orders` | One current state of an order | `orderId` |
+| `customers` | One customer in snapshot | `customerId` |
+| `receipts` | At most one final receipt per order | `orderId`, plus receipt identifier |
+| `order_items` | One product line of an order | `(orderId,lineId)` |
+| `order_promotions` | One order–promotion pair | `(orderId,promoId)` |
+| `region_revenue` | One region in a reporting period | `(reportDate,region)` |
 
-Nếu dữ liệu khách hàng có lịch sử nhiều phiên bản, `customerId` không còn duy nhất trong bảng lịch sử. Có thể dùng `(customerId,validFrom)` để định danh phiên bản, nhưng join phải có **điều kiện thời gian hiệu lực** chứ không được chỉ nối bằng ID.
+If customer data carries multi-version history, `customerId` is no longer unique across the history table. You can use `(customerId,validFrom)` to identify a version, but joins must include an **effective-time condition** rather than joining on ID alone.
 
-### 10.2. Null và khóa không khớp
+### 10.2. Nulls and Unmatched Keys
 
-Đừng xử lý mọi `null` bằng cách gán `"UNKNOWN"` tùy tiện:
+Do not treat every `null` by arbitrarily substituting `"UNKNOWN"`:
 
-- `customerId=null`: không biết khách nào; không thể join xác định.
-- `customerId=C99` nhưng thiếu khách trong snapshot: có khóa nhưng **unmatched**.
-- Khách match nhưng `region=null`: có bản tham chiếu nhưng thuộc tính làm giàu **thiếu**.
-- Một đơn không có item có thể là trạng thái hợp lệ hoặc là dữ liệu đồng bộ chưa hoàn tất; cần chính sách riêng.
+- `customerId=null`: unknown which customer; cannot join deterministically.
+- `customerId=C99` missing from snapshot: key exists, but **unmatched**.
+- Customer matched with `region=null`: reference exists, but the enrichment attribute is **missing**.
+- An order without items may be a valid state or incomplete sync data; define an explicit policy.
 
-Những tình huống này có thể đi tới luồng **quarantine**, danh sách chờ cập nhật tham chiếu hoặc nhóm `UNKNOWN` tùy nghiệp vụ, nhưng phải ghi mã lý do và ảnh hưởng đến báo cáo.
+These situations can route to a **quarantine** stream, a pending-reference list, or an `UNKNOWN` group per business rules, always logging reason codes and reporting impact.
 
-### 10.3. Chuẩn hóa khóa trước khi join
+### 10.3. Normalizing Keys Before Joining
 
-`" c01 "` và `"C01"` có thể được coi là cùng một mã nếu hệ thống công bố quy tắc `strip().toUpperCase(Locale.ROOT)`. Hãy áp dụng nhất quán **ở cả hai phía** trước khi xây map/partition, tránh tỷ lệ unmatched giả tạo.
+`" c01 "` and `"C01"` can be treated as the same code if the system publishes a `strip().toUpperCase(Locale.ROOT)` rule. Apply it consistently **on both sides** before building maps or partitioning to avoid false unmatched rates.
 
-Nhưng việc chuẩn hóa không được làm **gộp hai thực thể khác nhau**: một hệ thống có mã phân biệt chữ hoa/thường không nên tự động `toUpperCase`. Nếu hai ID thô khác nhau sau chuẩn hóa trở thành cùng khóa, cần phân biệt bản sao thực sự với xung đột khóa.
+However, normalization must never **merge two distinct entities**: a system with case-sensitive codes must not blindly run `toUpperCase`. If two distinct raw IDs collapse into the same normalized key, distinguish true duplicates from key collisions.
 
-## 11. Batch: join trên snapshot, đo độ nở và chạy lại an toàn
+## 11. Batch: Joining on Snapshots, Measuring Expansion, and Safe Re-runs
 
-Trong batch, dữ liệu thường đến từ file hoặc cơ sở dữ liệu theo một thời kỳ. Quy trình hữu ích:
+In batch, data typically arrives from files or databases for a period. A useful workflow:
 
-1. Chốt `sourceSnapshotId`, `referenceSnapshotId` và `contractVersion` để lần chạy sau biết đang join những dữ liệu nào.
-2. Chuẩn hóa và kiểm tra khóa từng nguồn; xác minh uniqueness đúng grain trước join.
-3. Đo số dòng nguồn, số khóa phân biệt và phân phối **số bản ghi trên mỗi khóa**.
-4. Chọn join type và chính sách khi thiếu match, dữ liệu lỗi hoặc bảng tham chiếu có nhiều phiên bản.
-5. Sau join, kiểm tra **matched left records**, **unmatched left records**, **joined row count**, **fan-out ratio** và số lượng khóa bị nhân.
-6. Tổng hợp ở đúng grain; không cộng tiền cấp cha nếu join đã biến nó thành nhiều dòng con.
-7. Ghi đầu ra bằng khóa duy nhất/snapshot version để chạy lại không nhân bản.
+1. Pin `sourceSnapshotId`, `referenceSnapshotId`, and `contractVersion` so later runs know which data was joined.
+2. Normalize and validate keys on each source; verify grain uniqueness prior to joining.
+3. Measure source row counts, distinct keys, and the distribution of **records per key**.
+4. Choose the join type and policies for missing matches, invalid data, or multi-versioned reference tables.
+5. Post-join, inspect **matched left records**, **unmatched left records**, **joined row count**, **fan-out ratio**, and count of multiplied keys.
+6. Aggregate at the proper grain; never sum parent-level amounts if a join expanded them into child rows.
+7. Write outputs using unique keys/snapshot versions so re-runs do not duplicate records.
 
-Với dữ liệu lớn, tạo `Map<String,List<Item>>` như demo có thể tốn heap theo số dòng con. Database join với index, external sort/merge join, hash join có memory budget hoặc distributed engine có thể phù hợp hơn. **Pushdown filter** như `status='PAID'` giúp giảm dữ liệu phải join, nhưng chỉ được áp dụng khi không làm mất những bản ghi mà nghiệp vụ vẫn cần kiểm tra chất lượng/đối soát.
+For large datasets, building `Map<String,List<Item>>` as in the demo can exhaust heap memory based on child row counts. Indexed database joins, external sort/merge joins, memory-budgeted hash joins, or distributed engines may fit better. **Filter pushdown** like `status='PAID'` cuts data volume to join, but should be applied only when it does not drop records needed for quality checks or reconciliation.
 
-### Khi join một file 100 GB với bảng tham chiếu nhỏ
+### Joining a 100 GB File with a Small Reference Table
 
-Có thể tải bảng tham chiếu nhỏ thành một `Map` read-only dùng chung, rồi đọc file lớn theo chunk hoặc stream, mỗi bản ghi tra cứu một lần. Cách này tương tự **broadcast lookup join**. Tuy nhiên:
+You can load the small reference table into a shared read-only `Map`, then stream or chunk through the large file, looking up each record once. This resembles a **broadcast lookup join**. However:
 
-- Bảng tham chiếu phải vừa bộ nhớ và có khóa đúng.
-- Phiên bản bảng phải đủ nhất quán; tải lại map giữa chừng có thể làm cùng kỳ báo cáo dùng hai định nghĩa khu vực.
-- Nếu một khóa phải có **nhiều bản ghi con**, dùng `Map<K,List<V>>` hoặc một nguồn join thích hợp; `Map<K,V>` đơn không thể biểu diễn đầy đủ 1:N.
-- Nếu lookup phải gọi API mỗi dòng, có thể gặp N+1 I/O và rate limit; cần cache/batch fetch/snapshot có chính sách nhất quán.
+- The reference table must fit in memory with proper keys.
+- The table version must be consistent; reloading the map mid-run can make the same reporting period mix two region definitions.
+- If a key must hold **multiple child records**, use `Map<K,List<V>>` or a suitable join source; a plain `Map<K,V>` cannot fully model 1:N.
+- If lookup requires an API call per row, you risk N+1 I/O and rate limits; use caching/batch fetching/snapshots with a consistency policy.
 
-## 12. Streaming: join trạng thái và ràng buộc thời gian
+## 12. Streaming: Stateful Joins and Time Constraints
 
-Join trong streaming phức tạp hơn join hai collection cố định, vì dữ liệu có thể **đến trễ, cập nhật, không có thứ tự tổng thể và tiếp tục đến vô hạn**.
+Joining in streaming is harder than joining two fixed collections because data can **arrive late, update, lack a global total order, and continue indefinitely**.
 
-### 12.1. Stream–table join: sự kiện với trạng thái tham chiếu
+### 12.1. Stream–Table Join: Events Against Reference State
 
-Ví dụ mỗi `OrderPaid` từ Kafka được làm giàu bằng vùng của khách hàng. Nếu bảng khách hàng có thể thay đổi, cần trả lời:
+For instance, each `OrderPaid` event from Kafka is enriched with customer region. If the customer table can change, answer:
 
-- Lấy **vùng hiện tại tại thời điểm xử lý** hay **vùng có hiệu lực lúc đơn được tạo**?
-- Nếu sự kiện `OrderPaid` đến trước khi có bản ghi `CustomerCreated`, chờ, bỏ, cách ly hay phát bản kết quả tạm?
-- Nếu vùng của khách thay đổi từ Bắc sang Nam, các đơn lịch sử có bị cập nhật lại báo cáo không?
-- Nếu có hai phiên bản khách hàng cùng lúc trong state, tiêu chí chọn bản nào là đúng?
+- Use the **current region at processing time** or the **region effective when the order was created**?
+- If `OrderPaid` arrives before `CustomerCreated`, wait, drop, quarantine, or emit a provisional result?
+- If a customer's region changes from North to South, should historical orders update their reports?
+- If two customer versions coexist in state, what criterion selects the right one?
 
-Nếu yêu cầu lịch sử, có thể cần **temporal/as-of join**: dùng `customerId` và khoảng hiệu lực, ví dụ `validFrom ≤ order.occurredAt < validTo`. Phải bảo đảm khoảng hiệu lực **không chồng lấn cho cùng khách**, nếu không một đơn có thể match nhiều phiên bản và nhân doanh thu. Engine có thể có semantics riêng cho temporal join; không suy ra khả năng này chỉ từ tên “stream–table join”.
+If historical accuracy is required, you may need a **temporal/as-of join**: using `customerId` and an effective interval, e.g., `validFrom ≤ order.occurredAt < validTo`. Ensure intervals **do not overlap for the same customer**, or an order may match multiple versions and inflate revenue. Engines have specific temporal-join semantics; do not infer that capability solely from the term "stream–table join".
 
-### 12.2. Stream–stream join: cửa sổ và state hai phía
+### 12.2. Stream–Stream Join: Windows and Two-Sided State
 
-Khi join hai luồng, ví dụ `OrderCreated` với `PaymentCaptured`, hai sự kiện có thể đến ở thứ tự khác nhau. Hệ thống thường cần **giữ state từ hai bên** cho đến khi có match trong phạm vi thời gian do nghiệp vụ xác định.
+When joining two streams, such as `OrderCreated` with `PaymentCaptured`, the two events can arrive in either order. Systems typically **hold state from both sides** until a match occurs within a business-defined time range.
 
 ```text
 OrderCreated: orderId=O-101 at 09:00
 PaymentCaptured: orderId=O-101 at 09:03
 
 Join key: orderId
-Join time condition: ví dụ paymentTime trong [orderTime, orderTime+10 phút]
+Join time condition: e.g., paymentTime in [orderTime, orderTime + 10 minutes]
 ```
 
-Một điều kiện khóa bằng nhau **không đủ** để giới hạn state và số match: nếu cùng `orderId` có nhiều sự kiện thanh toán, join có thể cho **1:N** hoặc **N:M** theo số thông điệp. Hãy dùng `eventId`/`transactionId` và quy tắc nghiệp vụ để phân biệt phần thanh toán hợp lệ, retry và hoàn tiền.
+Key equality alone is **not enough** to bound state and match counts: if multiple payment events share an `orderId`, the join can become **1:N** or **N:M** across messages. Use `eventId`/`transactionId` and business rules to distinguish valid payments, retries, and refunds.
 
-### 12.3. Event time, watermark, late events
+### 12.3. Event Time, Watermarks, Late Events
 
-- **Event time:** thời điểm sự kiện xảy ra; thường dùng để xác định cửa sổ hoặc điều kiện temporal join.
-- **Processing time:** lúc operator xử lý; có thể lệch nhiều do mạng/backpressure.
-- **Watermark:** biểu diễn mức tiến triển ước tính của event time; không phải lời hứa rằng mọi sự kiện cũ đã đến.
-- **Late event:** dữ liệu đến sau khi cửa sổ/điều kiện join được coi là đủ hoàn tất; chính sách quyết định có cập nhật, bỏ, cách ly hoặc phát hiệu chỉnh.
+- **Event time:** when the event occurred; typically used to define windows or temporal join conditions.
+- **Processing time:** when the operator processes it; can lag significantly due to network/backpressure.
+- **Watermark:** represents an estimate of event-time progress; it is not a promise that all older events have arrived.
+- **Late event:** data arriving after a window or join condition is deemed sufficiently complete; policy governs whether to update, drop, quarantine, or emit a correction.
 
-Nếu một đơn đã được báo **unmatched** nhưng sau đó nhận được thông tin khách trong thời hạn được cho phép, hệ thống có thể phải sửa trạng thái unmatched và **chuyển tiền vào nhóm khu vực**. Điều đó đòi hỏi cơ chế **upsert/retraction** hoặc kết quả có version, không chỉ append một dòng mới.
+If an order was reported as **unmatched** yet customer info arrives later within the allowed period, the system may have to revise the unmatched status and **move the amount into the region group**. That requires **upsert/retraction** mechanisms or versioned outputs, not merely appending a new row.
 
-### 12.4. Checkpoint, replay và idempotency
+### 12.4. Checkpoints, Replay, and Idempotency
 
-Trong mô hình **at-least-once**, một sự kiện có thể được xử lý lại sau lỗi. Join nhiều nguồn có thể tạo bản kết quả lặp nếu không quản lý đúng state và offset. Cần:
+In an **at-least-once** model, an event can be reprocessed after failure. Multi-source joins can emit duplicate results if state and offsets are not properly managed. You need:
 
-1. Khóa sự kiện và khóa nghiệp vụ đủ để xác định một lần ghép có ý nghĩa.
-2. State hai phía được khôi phục nhất quán với tiến độ đọc theo bảo đảm của engine.
-3. Chính sách giữ state/TTL đủ cho trễ, retry và yêu cầu nghiệp vụ.
-4. Sink có khả năng ghi lại an toàn (`UPSERT`, key ổn định hoặc transaction/outbox phù hợp).
-5. Chỉ số unmatched, late matches, duplicates, retractions và lỗi quá hạn.
+1. Event keys and business keys sufficient to identify a meaningful join result.
+2. Two-sided state restored consistently with source read progress per the engine's guarantees.
+3. State retention/TTL policies covering lateness, retries, and business requirements.
+4. Sinks capable of safe re-writes (`UPSERT`, stable keys, or appropriate transactions/outbox).
+5. Metrics for unmatched, late matches, duplicates, retractions, and expired items.
 
-`java.util.stream.Stream` không tự cung cấp broker, watermark, state bền vững hay exactly-once. Một ứng dụng Java có thể dùng Kafka Streams hoặc engine khác để có các khả năng đó, nhưng vẫn cần kiểm tra phạm vi bảo đảm của connector và sink.
+`java.util.stream.Stream` does not inherently provide brokers, watermarks, durable state, or exactly-once semantics. A Java application can use Kafka Streams or another engine for those capabilities, while still verifying connector and sink guarantee boundaries.
 
-## 13. Phân tán, fan-out, skew và backpressure
+## 13. Distributed Execution, Fan-Out, Skew, and Backpressure
 
-Với join phân tán, các bản ghi cùng khóa có thể phải được đưa đến cùng worker hoặc một phía được broadcast:
+In distributed joins, records sharing a key may need to reach the same worker, or one side must be broadcast:
 
-| Chiến lược | Phù hợp khi | Rủi ro/chi phí |
+| Strategy | Appropriate when | Risks/costs |
 |---|---|---|
-| **Broadcast hash join** | Một phía nhỏ, ổn định, đủ RAM | Mỗi worker giữ một bản sao; cập nhật snapshot phải nhất quán |
-| **Shuffle/hash partition join** | Hai phía lớn, partition theo khóa join | Tốn mạng, skew khi khóa quá nóng |
-| **Sort-merge join** | Dữ liệu lớn và có thể sắp/chia phù hợp | Chi phí sort, I/O và chuẩn hóa khóa |
-| **Stateful stream join** | Luồng liên tục, cần ghép theo key và thời gian | State, TTL, checkpoint, late events, replay |
+| **Broadcast hash join** | One side is small, stable, fits in RAM | Each worker holds a copy; snapshot updates must be consistent |
+| **Shuffle/hash partition join** | Both sides large, partitioned by join key | Network overhead, skew on hot keys |
+| **Sort-merge join** | Large data that can be sorted/partitioned compatibly | Sort, I/O, and key-normalization overhead |
+| **Stateful stream join** | Continuous streams requiring key-and-time matching | State, TTL, checkpoints, late events, replay |
 
-**Skew:** nếu một `customerId` có hàng triệu đơn hoặc một mã promo áp dụng cho phần lớn đơn, worker xử lý khóa đó có thể quá tải. **Fan-out:** nếu mỗi đơn có 100 item và 20 promo, join đồng thời hai nhánh có thể tạo **2.000 dòng trên mỗi đơn**, dù đầu vào chỉ có 121 dòng liên quan ở ba tập (một đơn, 100 item, 20 bridge). Khi tốc độ nguồn vượt khả năng join/ghi kết quả, cần **backpressure**, hạn chế concurrency, giám sát queue lag, state size và lưu trữ.
+**Skew:** if a single `customerId` has millions of orders or a promo code applies to most orders, the worker handling that key can overload. **Fan-out:** if each order has 100 items and 20 promos, joining both branches simultaneously can emit **2,000 rows per order**, even though the inputs contained only 121 related rows across three sets (one order, 100 items, 20 bridge rows). When source rate exceeds join/sink capacity, apply **backpressure**, limit concurrency, and monitor queue lag, state size, and storage.
 
-Đừng dùng `parallelStream()` với một `HashMap` dùng chung và mutate trong lambda để “tăng tốc join” nếu không có giao thức đồng bộ đúng. Song song trong một JVM không thay thế phân phối dữ liệu, khôi phục worker hoặc giao thức checkpoint của hệ thống phân tán.
+Never use `parallelStream()` with a shared `HashMap` mutated inside lambdas to "speed up a join" without proper synchronization protocols. Parallelism inside a single JVM does not replace data distribution, worker recovery, or checkpoint protocols of a distributed system.
 
-## 14. Kiểm chứng trước và sau join
+## 14. Pre- and Post-Join Verification
 
-Một bộ chỉ số tối thiểu cần nhìn được **mỗi ranh giới**:
+A minimal metric suite needs visibility at **every boundary**:
 
-| Chỉ số | Ý nghĩa | Ví dụ |
+| Metric | Meaning | Example |
 |---|---|---:|
-| `source_order_count` | Tổng đơn nguồn | 5 |
-| `eligible_paid_order_count` | Đơn đã thanh toán | 4 |
-| `customer_matched_order_count` | Đơn PAID có đúng một khách match | 3 |
-| `customer_unmatched_order_count` | Đơn PAID thiếu khách tham chiếu | 1 |
-| `matched_order_revenue` | Doanh thu cấp đơn của ba đơn match | 250000 |
-| `item_join_row_count` | Dòng item của ba đơn match | 4 |
-| `matched_item_revenue` | Tổng thành tiền item đúng grain | 250000 |
-| `promo_bridge_row_count` | Số liên kết promo cho ba đơn | 4 |
-| `promo_associated_gross` | Tổng doanh thu theo từng liên kết promo (chồng lấp) | 370000 |
-| `item_promo_cross_row_count` | Dòng khi join cả items và promos | 6 |
-| `cross_join_naive_item_sum` | Tổng sai khi cộng item bị nhân | 370000 |
-| `receipt_matched_count` | Đơn đã match khách và có biên nhận | 2 |
-| `receipt_missing_count` | Đơn đã match khách nhưng thiếu biên nhận | 1 |
+| `source_order_count` | Total source orders | 5 |
+| `eligible_paid_order_count` | Paid orders | 4 |
+| `customer_matched_order_count` | PAID orders with exactly one matching customer | 3 |
+| `customer_unmatched_order_count` | PAID orders missing reference customer | 1 |
+| `matched_order_revenue` | Order-level revenue of the three matched orders | 250000 |
+| `item_join_row_count` | Item rows of the three matched orders | 4 |
+| `matched_item_revenue` | Sum of item amounts at proper grain | 250000 |
+| `promo_bridge_row_count` | Promo links for the three orders | 4 |
+| `promo_associated_gross` | Revenue summed per promo link (overlapping) | 370000 |
+| `item_promo_cross_row_count` | Rows when joining both items and promos | 6 |
+| `cross_join_naive_item_sum` | Wrong sum from adding multiplied items | 370000 |
+| `receipt_matched_count` | Customer-matched orders with a receipt | 2 |
+| `receipt_missing_count` | Customer-matched orders missing a receipt | 1 |
 
-Ngoài số lượng, theo dõi **số khóa tham chiếu bị trùng**, **số dòng tối đa trên một khóa**, **fan-out bình quân và lớn nhất**, tổng doanh thu trước/sau join, tỷ lệ unmatched, và trong streaming là độ trễ ghép, state size, watermark, TTL eviction, replay/retraction.
+Beyond counts, monitor **duplicate reference keys**, **max rows per key**, **average and max fan-out**, pre/post-join revenue totals, unmatched rates, and in streaming: join latency, state size, watermarks, TTL evictions, and replays/retractions.
 
-### Các tình huống thử nghiệm bắt buộc
+### Mandatory Test Scenarios
 
-1. **1:1 đầy đủ:** mỗi đơn có đúng một biên nhận; join không nhân hoặc bỏ dòng.
-2. **1:1 thiếu match:** một đơn chưa có biên nhận; so sánh inner với left join.
-3. **Khóa bên phải trùng:** thêm biên nhận thứ hai cho cùng `orderId`; bộ dựng `Map<K,V>` phải báo lỗi thay vì giấu bản ghi.
-4. **1:N:** một đơn có ba item, kiểm tra số dòng sau join và tiền cấp item.
-5. **Đơn không có item:** inner join bỏ đơn, left join giữ đơn với item vắng; `COUNT(*)` khác `COUNT(itemId)`.
-6. **N:M:** một đơn gắn hai promo, kiểm tra chỉ số từng promo chồng lấp nhưng tổng đơn không bị nhân.
-7. **Hai nhánh con:** 2 item × 2 promo → 4 dòng; không dùng `SUM(itemAmount)` của kết quả đó làm tổng doanh thu thực.
-8. **Thiếu khách:** `C99` được đếm vào `unmatched`; không biến mất âm thầm.
-9. **Lịch sử tham chiếu:** hai phiên bản khách có thời gian hiệu lực liền nhau; mỗi sự kiện phải khớp đúng một phiên bản.
-10. **Replay và sự kiện đến muộn:** thử khôi phục consumer ngay sau khi ghép nhưng trước ghi sink; đảm bảo idempotency và chính sách cập nhật kết quả đúng.
+1. **Complete 1:1:** each order has exactly one receipt; join neither multiplies nor drops rows.
+2. **1:1 missing match:** an order lacks a receipt; compare inner vs. left join.
+3. **Duplicate right key:** add a second receipt for the same `orderId`; `Map<K,V>` builder must throw rather than hide the record.
+4. **1:N:** an order has three items; check post-join row count and item-level amounts.
+5. **Order with no items:** inner join drops the order, left join keeps it with absent items; `COUNT(*)` differs from `COUNT(itemId)`.
+6. **N:M:** an order has two promos; verify per-promo metrics overlap while order totals are not inflated.
+7. **Two child branches:** 2 items × 2 promos → 4 rows; do not use `SUM(itemAmount)` on that result as real revenue.
+8. **Missing customer:** `C99` is counted in `unmatched`; never silently vanishes.
+9. **Reference history:** two customer versions with adjacent effective times; each event must match exactly one version.
+10. **Replay and late events:** test consumer recovery right after joining but before sink commit; ensure idempotency and proper result-update policies.
 
-## 15. Sai lầm phổ biến
+## 15. Common Pitfalls
 
-- **Đồng nhất 1:1 với inner join:** một chiều là cardinality, một chiều là cách giữ dòng không khớp.
-- **Giả định tên khóa giống nhau nghĩa là duy nhất:** khóa tham chiếu trùng có thể nhân doanh thu.
-- **Dùng `Map<K,V>` để che 1:N:** mất các bản ghi con khi chỉ giữ một giá trị.
-- **Cộng `order.amount` sau join với items:** tiền cấp đơn bị lặp theo số item.
-- **Ghép hai danh sách con rồi `SUM` trực tiếp:** mỗi item bị nhân theo số promo và ngược lại.
-- **`COUNT(*)` sau left join là số item:** dòng đơn không có item vẫn được đếm.
-- **Lấy `COUNT(DISTINCT orderId)` làm cách sửa mọi phép cộng:** `SUM(amount)` vẫn có thể bị nhân.
-- **Cộng doanh thu của các promo chồng lấp:** tổng nhiều promo không mặc nhiên bằng tổng doanh thu thực.
-- **Bỏ unmatched âm thầm:** inner join có thể làm mất giao dịch cần điều tra.
-- **Gán `UNKNOWN` không có hợp đồng:** che giấu lỗi tham chiếu và thay đổi ý nghĩa báo cáo.
-- **Lấy snapshot khách hiện tại cho mọi giao dịch lịch sử:** có thể sai vùng tại thời điểm phát sinh đơn.
-- **Không kiểm tra thời gian hiệu lực chồng lấn:** as-of join có thể tạo nhiều match cho một sự kiện.
-- **Quên dedup/replay trước join:** một event giao hai lần làm cả các nhánh join sinh thêm dòng.
-- **Cho rằng checkpoint xử lý mọi side effect:** cần xét cả sink và trạng thái commit cụ thể.
+- **Equating 1:1 with inner join:** one dimension is cardinality, the other is unmatched-row retention.
+- **Assuming identical key names imply uniqueness:** duplicate reference keys can multiply revenue.
+- **Using `Map<K,V>` to mask 1:N:** drops child records by keeping only one value.
+- **Summing `order.amount` after joining items:** order-level amounts repeat per item.
+- **Joining two child lists then running `SUM` directly:** each item multiplies by promo count and vice versa.
+- **Treating `COUNT(*)` after left join as item count:** order rows without items still get counted.
+- **Using `COUNT(DISTINCT orderId)` as a cure-all for sums:** `SUM(amount)` can still be multiplied.
+- **Summing overlapping promo revenues:** the sum across promos does not automatically equal actual total revenue.
+- **Silently dropping unmatched records:** inner joins can lose transactions that require investigation.
+- **Assigning `UNKNOWN` without a contract:** hides referential failures and alters report semantics.
+- **Using the current customer snapshot for all historical transactions:** can assign the wrong region at the time the order occurred.
+- **Failing to check overlapping effective intervals:** as-of joins can produce multiple matches per event.
+- **Forgetting dedup/replay before joining:** a twice-delivered event causes every downstream join branch to emit extra rows.
+- **Assuming checkpoints handle all side effects:** you must also verify the sink and exact commit boundaries.
 
-## 16. Bài tập và câu hỏi tự kiểm tra
+## 16. Practice Exercises and Self-Check Questions
 
-1. Với `orders` có hai dòng cùng `customerId=C01` và `customers` có ba dòng `C01`, inner join theo `customerId` sinh bao nhiêu dòng? Đây có còn là N:1 đúng hợp đồng không?
-2. Phân biệt quan hệ `Order → Receipt` 0..1 với `Order → Item` 1:N. Nếu đơn không có biên nhận hoặc không có item, inner và left join trả gì?
-3. Một đơn có `order.amount=100000` và bốn item. Vì sao `SUM(order.amount)` sau join sai? Nêu phép tổng hợp đúng grain.
-4. Một đơn có ba item và hai promo. Join đồng thời tạo bao nhiêu dòng, và tại sao `DISTINCT` không phải cách chữa chung cho tất cả báo cáo?
-5. Bảng liên kết `(orderId,promoId)` được dùng làm khóa duy nhất. Nếu cùng một cặp xuất hiện hai lần, nên xử lý và kiểm chứng thế nào?
-6. Hãy tính doanh thu có liên quan đến `P10`, `P20` và tổng doanh thu **không trùng** của ví dụ. Vì sao hai tổng khác nhau?
-7. Viết truy vấn SQL sử dụng `EXISTS` để tìm đơn có ít nhất một promo mà không làm tăng số dòng đơn hàng.
-8. Một khách hàng đổi vùng từ Bắc sang Nam. Hãy thiết kế khóa và điều kiện `validFrom ≤ occurredAt < validTo` để join đơn theo khu vực tại thời điểm giao dịch.
-9. Một sự kiện thanh toán đến trước sự kiện tạo đơn trong streaming. Cần giữ state, window và chính sách sự kiện đến muộn thế nào để join không bỏ sót hoặc nhân bản?
-10. Hãy thiết kế phép đối soát: `paidOrders=4`, `customerMatched=3`, `customerUnmatched=1`, `matchedOrderRevenue=250000`, `itemRevenue=250000`, nhưng `promoGross=370000`. Chỉ số nào cảnh báo lỗi, chỉ số nào có thể đúng vì các nhóm chồng lấp?
+1. If `orders` has two rows with `customerId=C01` and `customers` has three rows with `C01`, how many rows does an inner join on `customerId` produce? Is this still a contract-compliant N:1?
+2. Distinguish the 0..1 `Order → Receipt` relationship from the 1:N `Order → Item` relationship. If an order has no receipt or no items, what do inner and left joins return?
+3. An order has `order.amount=100000` and four items. Why is `SUM(order.amount)` post-join wrong? State the grain-appropriate aggregation.
+4. An order has three items and two promos. How many rows does a simultaneous join create, and why is `DISTINCT` not a universal fix for all reports?
+5. A bridge table `(orderId,promoId)` serves as a unique key. If the same pair appears twice, how should it be handled and verified?
+6. Calculate the revenue associated with `P10`, `P20`, and the **non-overlapping** total revenue in the example. Why do the two totals differ?
+7. Write a SQL query using `EXISTS` to find orders with at least one promo without inflating order row counts.
+8. A customer moves from region North to South. Design the key and condition `validFrom ≤ occurredAt < validTo` to join orders by their region at transaction time.
+9. A payment event arrives before an order-creation event in streaming. How should state, windows, and late-event policies be configured so the join neither drops nor duplicates records?
+10. Design a reconciliation check given: `paidOrders=4`, `customerMatched=3`, `customerUnmatched=1`, `matchedOrderRevenue=250000`, `itemRevenue=250000`, but `promoGross=370000`. Which numbers signal an error, and which can be valid due to overlapping groups?
 
-**Ghi nhớ:** Join không chỉ nối cột mà còn quyết định **một bản ghi có thể thành bao nhiêu dòng**. Quan hệ **1:1** giữ tối đa một cặp trên mỗi khóa, **1:N** làm nở dòng con, **N:M** cần bảng liên kết và có thể tạo báo cáo chồng lấp. Luôn xác định **grain, khóa, tính duy nhất, loại join, xử lý unmatched và fan-out** trước khi đếm hoặc cộng tiền. Trong `DATA_PROCESSING`, từ Java Collections/Stream API đến batch, streaming và xử lý phân tán, việc đối soát cardinality, trạng thái, cửa sổ thời gian, backpressure và khả năng chạy lại là điều kiện để kết quả ghép và làm giàu vẫn chính xác.
+**Takeaway:** Joining not only combines columns—it determines **how many rows a single record can become**. A **1:1** relationship keeps at most one pair per key, **1:N** expands child rows, and **N:M** requires a bridge table and can create overlapping reports. Always establish **grain, keys, uniqueness, join type, unmatched handling, and fan-out** before counting or summing money. In `DATA_PROCESSING`, from Java Collections/Stream API to batch, streaming, and distributed processing, reconciling cardinality, state, time windows, backpressure, and re-runs is essential to keep joining and enrichment accurate.

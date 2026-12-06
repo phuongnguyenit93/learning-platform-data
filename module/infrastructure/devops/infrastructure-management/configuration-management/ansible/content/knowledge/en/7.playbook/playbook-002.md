@@ -1,163 +1,163 @@
-# Đặt tên play và task để diễn giải mục đích thay đổi trong Ansible
+# Naming Plays and Tasks to Communicate Change Intent in Ansible
 
-## 1. Vì sao tên play và task là một phần của thiết kế tự động hóa?
+## 1. Why Are Play and Task Names Part of Automation Design?
 
-Khi đọc một playbook, người vận hành cần hiểu **hệ thống nào đang được tác động, trạng thái nào cần đạt và vì sao bước đó tồn tại**. Khi chạy playbook, họ còn cần biết bước nào thành công, bước nào có thay đổi, bước nào bị bỏ qua hoặc thất bại. Trường `name` của **play** và **task** giúp truyền đạt những thông tin ấy ngay trong mã YAML và trong đầu ra thực thi Ansible.
+When reading a playbook, operators need to understand **which systems are being affected, what state needs to be reached, and why the step exists**. When running a playbook, they also need to see which steps succeeded, which changed something, and which were skipped or failed. The `name` field on **plays** and **tasks** communicates this information directly in YAML code and in Ansible execution output.
 
-Trong mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, người học xây dựng năng lực tự động hóa cấu hình qua inventory, kết nối, playbook, module, Jinja2, roles, collections, Vault và các bước kiểm tra thay đổi. Đặt tên rõ ràng là một thói quen xuyên suốt: khi playbook chạy trên nhiều máy, log có tên giàu ý nghĩa sẽ giúp rà soát phạm vi thay đổi, phân tích lỗi và phối hợp vận hành nhất quán.
+In the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module, learners build configuration automation skills across inventory, connections, playbooks, modules, Jinja2, roles, collections, Vault, and pre-change checks. Clear naming is an ongoing habit: when playbooks run across many hosts, meaningful names in logs make it easier to review change scope, troubleshoot errors, and coordinate operations consistently.
 
-So sánh hai dòng log minh họa:
+Compare these two illustrative log lines:
 
 ```text
 TASK [Run command] *******************************************
-TASK [Kiểm tra cú pháp cấu hình Nginx trước khi tải lại] *******
+TASK [Verify Nginx configuration syntax before reloading] *******
 ```
 
-Dòng thứ hai giúp người đọc đoán được mục đích và vị trí của task trong quy trình. Để biết chính xác điều gì xảy ra, vẫn cần nhìn vào module, tham số, điều kiện và trạng thái trả về: tên là **tài liệu vận hành**, không thay thế logic chương trình.
+The second line lets readers infer the task's purpose and place in the workflow. To know exactly what happens, you still have to inspect the module, parameters, conditions, and return state: names are **operational documentation**, not a substitute for program logic.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt ý nghĩa `name` ở cấp play, task, block và handler.
-2. Đặt tên hướng tới **mục tiêu và trạng thái mong muốn**, tránh các tên chung chung như “Run”, “Task 1” hoặc “Fix”.
-3. Viết playbook có đầu ra dễ đọc khi chạy trên nhiều host, kể cả task dùng loop và handler.
-4. Hiểu tác động của tên task với `--list-tasks`, `--step`, `--start-at-task` và công cụ `ansible-lint`.
-5. Review tên trong playbook và role để phát hiện phạm vi mơ hồ, ngụ ý sai hoặc làm lộ dữ liệu nhạy cảm.
+1. Distinguish the meaning of `name` at the play, task, block, and handler levels.
+2. Write names oriented toward **goals and desired state**, avoiding generic names such as "Run", "Task 1", or "Fix".
+3. Write playbooks with readable output across many hosts, including tasks with loops and handlers.
+4. Understand how task names interact with `--list-tasks`, `--step`, `--start-at-task`, and `ansible-lint`.
+5. Review names in playbooks and roles to spot ambiguous scope, misleading implications, or exposed sensitive data.
 
-## 2. Trường name nằm ở đâu?
+## 2. Where Does the `name` Field Appear?
 
-Một **playbook** thường là danh sách các **play** theo thứ tự. Mỗi play chỉ định tập máy đích bằng `hosts`, sau đó chứa các task và có thể chứa handlers, pre_tasks, post_tasks hoặc roles. Trường `name` có thể xuất hiện ở nhiều cấp:
+A **playbook** is typically an ordered list of **plays**. Each play targets a host set using `hosts`, then contains tasks and optionally handlers, `pre_tasks`, `post_tasks`, or roles. The `name` field can appear at multiple levels:
 
 ```yaml
 ---
-- name: Duy trì cấu hình web server của môi trường production  # Tên play
+- name: Maintain web server configuration in production          # Play name
   hosts: web_prod
   become: true
   tasks:
-    - name: Bảo đảm gói Nginx đã được cài đặt             # Tên task
+    - name: Ensure Nginx package is installed                     # Task name
       ansible.builtin.apt:
         name: nginx
         state: present
 
-    - name: Thực hiện các bước kiểm tra cấu hình          # Tên block
+    - name: Perform configuration validation steps                # Block name
       block:
-        - name: Kiểm tra cú pháp file cấu hình Nginx      # Tên task trong block
+        - name: Verify Nginx configuration file syntax            # Task name inside block
           ansible.builtin.command:
             cmd: nginx -t
           changed_when: false
 ```
 
-| Cấp | `name` mô tả điều gì? | Khi quan sát thực thi |
+| Level | What Does `name` Describe? | During Execution Observation |
 | --- | --- | --- |
-| **Play** | Mục tiêu chung và tập hệ thống được tác động | Xuất hiện ở tiêu đề `PLAY [...]`; tập host thực tế lấy từ `hosts` và inventory |
-| **Task** | Một trạng thái hoặc thao tác cụ thể cần thực hiện | Xuất hiện trong `TASK [...]`; kết quả riêng cho từng host có thể là `ok`, `changed`, `failed`, `skipped`... |
-| **Block** | Mục tiêu chung của nhóm task, nhất là khi có `rescue` hoặc `always` | Giúp đọc mã và diễn giải ý định của các bước liên quan; log mặc định chủ yếu hiển thị tên các task bên trong |
-| **Handler** | Hành động phản ứng khi được `notify` sau một thay đổi | Xuất hiện dưới nhãn `RUNNING HANDLER [...]` khi handler được kích hoạt |
+| **Play** | Overall goal and target system group | Appears in the `PLAY [...]` banner; actual host set comes from `hosts` and inventory |
+| **Task** | A specific desired state or operation to perform | Appears in `TASK [...]`; per-host results can be `ok`, `changed`, `failed`, `skipped`, etc. |
+| **Block** | Shared goal of a group of tasks, especially with `rescue` or `always` | Helps code readability and clarifies intent of related steps; default logs mainly display inner task names |
+| **Handler** | Reactive action triggered by `notify` after a change | Appears under `RUNNING HANDLER [...]` when the handler is triggered |
 
-Ansible **cho phép bỏ `name` ở nhiều cấp**, nhưng tài liệu chính thức khuyến nghị đặt tên cho plays, tasks và blocks để dễ đọc, bảo trì và debug. `ansible-lint` còn có những quy tắc kiểm tra riêng về tên.
+Ansible **allows omitting `name` at several levels**, but the official documentation recommends naming plays, tasks, and blocks for readability, maintainability, and debugging. `ansible-lint` also provides dedicated naming rules.
 
-### Tên khác với phần quyết định hành vi
+### Names Are Separate from Behavior-Controlling Fields
 
-Trong ví dụ:
+In this example:
 
 ```yaml
-- name: Bảo đảm gói Nginx đã được cài đặt
+- name: Ensure Nginx package is installed
   ansible.builtin.apt:
     name: nginx
     state: present
 ```
 
-Trường `- name` đầu tiên là tên task cho người đọc; `name: nginx` nằm trong tham số của module `ansible.builtin.apt`, chỉ định **tên gói** cần cài. Hai trường tuy cùng tên `name` nhưng có **vai trò khác nhau và nằm ở hai cấp YAML khác nhau**.
+The first `- name` is the human-readable task name; `name: nginx` is a parameter of the `ansible.builtin.apt` module specifying the **package name** to install. Although both keys are spelled `name`, they have **different roles and sit at different YAML levels**.
 
-Nếu đổi tên task thành “Xóa Nginx” nhưng vẫn giữ `state: present`, Ansible **vẫn bảo đảm gói được cài**. Tên task không thay thế điều kiện thực thi, module hoặc tham số. Cách đặt tên phải luôn khớp hành vi thật để tránh đánh lừa người vận hành.
+If you change the task name to "Remove Nginx" while leaving `state: present`, Ansible **still ensures the package is installed**. A task name does not replace execution conditions, modules, or parameters. Naming must always match actual behavior to avoid misleading operators.
 
-## 3. Một tên tốt trả lời được ba câu hỏi
+## 3. A Good Name Answers Three Questions
 
-Thay vì mô tả thao tác quá chung, hãy thử xây tên bằng công thức:
+Rather than describing an overly generic action, try building names with the formula:
 
-**Động từ/Trạng thái mong muốn + Đối tượng + Ngữ cảnh hoặc mục đích quan trọng**.
+**Desired-state verb + Target object + Important context or purpose**.
 
-Ví dụ:
+Examples:
 
-- **Bảo đảm Nginx đã được cài đặt trên các máy web**.
-- **Duy trì cấu hình NTP theo máy chủ thời gian của tổ chức**.
-- **Triển khai file cấu hình ứng dụng từ template đã được duyệt**.
-- **Kiểm tra cú pháp Nginx trước khi tải lại cấu hình**.
+- **Ensure Nginx is installed on web servers**.
+- **Maintain NTP configuration according to organization time servers**.
+- **Deploy application configuration file from approved template**.
+- **Check Nginx syntax before reloading configuration**.
 
-Đây là **quy tắc diễn đạt**, không phải cú pháp bắt buộc của Ansible. Không cần ép mọi tên có đủ ba thành phần nếu ngữ cảnh đã rõ.
+This is a **phrasing guideline**, not mandatory Ansible syntax. You do not need to force all three parts into every name if the context is already clear.
 
-| Tên mơ hồ | Tên dễ hiểu hơn | Lý do |
+| Vague Name | Clearer Name | Reason |
 | --- | --- | --- |
-| `Setup` | `Bảo đảm Nginx đã được cài đặt trên web server` | Nêu đối tượng và trạng thái kỳ vọng |
-| `Copy file` | `Triển khai cấu hình reverse proxy từ template` | Biết file phục vụ mục đích gì |
-| `Run script` | `Kiểm tra quyền truy cập thư mục dữ liệu trước khi triển khai` | Nêu lý do cần chạy |
-| `Update` | `Cập nhật chỉ số giới hạn kết nối Nginx` | Chỉ ra phần cấu hình sẽ thay đổi |
-| `Restart` | `Tải lại Nginx khi cấu hình được cập nhật` | Phân biệt restart với reload và điều kiện kích hoạt |
-| `Task 3` | `Bảo đảm tài khoản dịch vụ deploy tồn tại` | Có thể tra cứu trong log mà không phải mở file |
-| `Config` | `Duy trì cấu hình logging cho web production` | Cho biết phạm vi và lĩnh vực cấu hình |
+| `Setup` | `Ensure Nginx is installed on web servers` | States target object and expected state |
+| `Copy file` | `Deploy reverse proxy configuration from template` | Clarifies what the file is for |
+| `Run script` | `Verify data directory permissions before deployment` | Explains why it needs to run |
+| `Update` | `Update Nginx connection limit setting` | Pinpoints which configuration changes |
+| `Restart` | `Reload Nginx when configuration is updated` | Distinguishes reload from restart and its trigger |
+| `Task 3` | `Ensure deploy service account exists` | Searchable in logs without opening the file |
+| `Config` | `Maintain logging configuration for production web` | Indicates scope and configuration domain |
 
-Tên task nên đúng mức chi tiết:
+Task names should strike the right level of detail:
 
-- **Quá ngắn:** “Install”, “Configure” hoặc “Fix” khó phân biệt khi có hàng chục task.
-- **Quá dài:** liệt kê đủ đường dẫn, tham số và bối cảnh kỹ thuật vào tên làm log khó đọc; thông tin chi tiết đã có trong module.
-- **Quá hứa hẹn:** “Bảo đảm ứng dụng hoàn toàn an toàn” khi task chỉ thiết lập một quyền file khiến người đọc hiểu sai mức bảo đảm.
-- **Quá gắn triển khai:** “Chạy lệnh apt install nginx” mô tả công cụ hiện tại; “Bảo đảm gói Nginx đã được cài đặt” mô tả trạng thái mong muốn và dễ giữ ý nghĩa nếu module thay đổi.
+- **Too short:** "Install", "Configure", or "Fix" become indistinguishable when there are dozens of tasks.
+- **Too long:** stuffing full paths, parameters, and technical context into the name clutters logs; details already belong in the module block.
+- **Overpromising:** "Ensure application is completely secure" when the task only sets a file permission misleads readers about the guarantee provided.
+- **Overly tied to implementation:** "Run apt install nginx command" describes the current tool; "Ensure Nginx package is installed" describes the desired state and remains accurate if the module changes.
 
-### Chọn động từ nhất quán
+### Choosing Consistent Verbs
 
-| Động từ/nhóm diễn đạt | Dùng khi | Ví dụ |
+| Verb / Phrase Group | Use When | Example |
 | --- | --- | --- |
-| **Bảo đảm / Duy trì** | Module kiểm tra và áp dụng trạng thái mong muốn, có thể không cần thay đổi khi chạy lại | `Bảo đảm dịch vụ Nginx đang chạy` |
-| **Triển khai / Đồng bộ** | Đưa artifact, file hoặc template đến vị trí cần thiết | `Triển khai cấu hình ứng dụng từ template` |
-| **Kiểm tra / Xác minh** | Task chủ yếu đọc hoặc xác nhận điều kiện | `Kiểm tra cú pháp cấu hình trước khi reload` |
-| **Tạo / Xóa / Thu hồi** | Thao tác vòng đời cần được gọi tên chính xác | `Thu hồi tài khoản vận hành đã hết quyền` |
-| **Tải lại / Khởi động lại** | Handler hoặc task điều khiển dịch vụ theo tác động cụ thể | `Tải lại Nginx sau khi file cấu hình đổi` |
-| **Ghi nhận / Thông báo** | Task phục vụ quan sát, không trực tiếp cấu hình dịch vụ | `Ghi nhận phiên bản cấu hình đã triển khai` |
+| **Ensure / Maintain** | Module checks and enforces a desired state, possibly making no changes on re-runs | `Ensure Nginx service is running` |
+| **Deploy / Sync** | Delivering an artifact, file, or template to its destination | `Deploy application configuration from template` |
+| **Check / Verify** | Task primarily reads or validates a condition | `Verify configuration syntax before reload` |
+| **Create / Remove / Revoke** | Lifecycle operations that should be explicitly named | `Revoke expired operator account` |
+| **Reload / Restart** | Handlers or service control tasks with a specific impact | `Reload Nginx after configuration file changes` |
+| **Record / Notify** | Observational tasks that do not directly configure services | `Record deployed configuration version` |
 
-**Phân biệt trạng thái với sự kiện:** với `ansible.builtin.service: state: started`, tên “Bảo đảm dịch vụ đang chạy” chính xác hơn “Khởi động lại dịch vụ” vì module không yêu cầu restart. Ngược lại, `state: restarted` thực sự yêu cầu khởi động lại, kể cả khi dịch vụ đang hoạt động.
+**Distinguish state from action events:** with `ansible.builtin.service: state: started`, the name "Ensure service is running" is more accurate than "Restart service" because the module does not request a restart. Conversely, `state: restarted` actually triggers a restart even if the service is already running.
 
-## 4. Cách đặt tên ở cấp play
+## 4. Naming at the Play Level
 
-Play là **đơn vị điều phối**: nó kết hợp mục đích chung với một tập host và các tác vụ. Tên play nên cho phép người đọc nhận ra giai đoạn, đối tượng hoặc kết quả mong muốn mà chưa cần mở từng task.
+A play is an **orchestration unit**: it pairs an overall goal with a set of hosts and tasks. A play name should let readers recognize the stage, target, or expected outcome without inspecting every task.
 
-Ví dụ một triển khai gồm nhiều play:
+Example of a multi-play deployment:
 
 ```yaml
 ---
-- name: Chuẩn bị cấu hình nền cho các máy web production
+- name: Prepare baseline configuration for production web servers
   hosts: web_prod
   become: true
   tasks:
-    - name: Bảo đảm gói Nginx được cài đặt
+    - name: Ensure Nginx package is installed
       ansible.builtin.package:
         name: nginx
         state: present
 
-- name: Kiểm tra trạng thái dịch vụ trên các máy web production
+- name: Verify service status on production web servers
   hosts: web_prod
   gather_facts: false
   tasks:
-    - name: Đọc trạng thái dịch vụ Nginx để xác minh triển khai
+    - name: Read Nginx service status to verify deployment
       ansible.builtin.command:
         cmd: systemctl is-active nginx
       changed_when: false
 ```
 
-Ví dụ giả định managed node sử dụng systemd và có Nginx; play đầu cần quyền cài gói, play thứ hai chạy lệnh kiểm tra. Trong hệ thống khác, cần thay module và phương thức kiểm tra phù hợp. Việc đặt tên play “Kiểm tra...” giúp đọc log phân biệt rõ **giai đoạn thay đổi** với **giai đoạn xác minh**.
+The example assumes managed nodes use systemd and have Nginx; the first play requires privileges to install packages, while the second runs a verification command. On other systems, substitute appropriate modules and checks. Naming a play "Verify..." helps log readers clearly distinguish **change stages** from **verification stages**.
 
-Một số câu hỏi nên tự đặt trước khi chốt tên play:
+Questions to ask before finalizing a play name:
 
-1. Phạm vi đang chạy thuộc nhóm **web**, **database** hay toàn bộ hạ tầng?
-2. Đây là bước **cài đặt ban đầu**, **duy trì trạng thái**, **chuyển đổi** hay **xác minh**?
-3. Nếu có nhiều môi trường, tên có cần phân biệt **production/staging** không?
-4. Khi chạy từng play theo thứ tự, tên của chúng có kể được tiến trình thay đổi không?
+1. Does this run target **web**, **database**, or the entire infrastructure?
+2. Is this **initial setup**, **state maintenance**, **cutover**, or **verification**?
+3. If there are multiple environments, does the name need to distinguish **production/staging**?
+4. When plays run sequentially, do their names tell the story of the change progression?
 
-Tên play vẫn chỉ là **mô tả**; `hosts` và inventory mới quyết định tập máy thực tế. Một play tên “Triển khai production” nhưng có `hosts: all` sẽ vẫn nhắm đến tất cả host được chọn theo inventory và các giới hạn chạy tương ứng. Luôn kiểm tra host pattern thay vì tin vào tên.
+A play name is still just **descriptive**; `hosts` and the inventory determine the actual machine set. A play named "Deploy production" with `hosts: all` will still target all hosts selected by the inventory and runtime limits. Always inspect the host pattern rather than trusting the name.
 
-## 5. Ví dụ hoàn chỉnh: playbook có tên rõ mục đích
+## 5. Complete Example: Playbook with Clear Purpose-Driven Names
 
-Giả sử tổ chức dùng hai máy Ubuntu thuộc nhóm `web_prod`; control node đã cài Ansible, SSH kết nối được và tài khoản có quyền `sudo`. Đây là ví dụ cấu hình Nginx có thể sử dụng trong môi trường thử nghiệm được phép quản lý.
+Suppose an organization uses two Ubuntu hosts in the `web_prod` group; the control node has Ansible installed, SSH connectivity works, and the account has `sudo` privileges. This is an Nginx configuration example suitable for an authorized test environment.
 
-**File `inventory.ini`** minh họa:
+Illustrative **`inventory.ini`**:
 
 ```ini
 [web_prod]
@@ -165,30 +165,30 @@ web01 ansible_host=192.0.2.11 ansible_user=deploy
 web02 ansible_host=192.0.2.12 ansible_user=deploy
 ```
 
-Các địa chỉ `192.0.2.x` là IP dành cho tài liệu; cần thay bằng địa chỉ máy thật khi muốn chạy. Bản thân ví dụ không chứa khóa riêng hoặc mật khẩu.
+The `192.0.2.x` addresses are documentation IPs; replace them with real machine addresses if running for real. The example itself contains no private keys or passwords.
 
-**File `site.yml`:**
+**`site.yml`:**
 
 ```yaml
 ---
-- name: Duy trì Nginx và cấu hình HTTP chung trên web production
+- name: Maintain Nginx and shared HTTP configuration on production web
   hosts: web_prod
   become: true
 
   tasks:
-    - name: Bảo đảm gói Nginx đã được cài đặt
+    - name: Ensure Nginx package is installed
       ansible.builtin.apt:
         name: nginx
         state: present
         update_cache: true
 
-    - name: Bảo đảm dịch vụ Nginx đang chạy và tự khởi động
+    - name: Ensure Nginx service is running and enabled at boot
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 
-    - name: Triển khai giới hạn dung lượng request HTTP
+    - name: Deploy HTTP request body size limit
       ansible.builtin.copy:
         dest: /etc/nginx/conf.d/30-request-size.conf
         content: |
@@ -197,53 +197,53 @@ Các địa chỉ `192.0.2.x` là IP dành cho tài liệu; cần thay bằng đ
         owner: root
         group: root
         mode: '0644'
-      notify: Tải lại Nginx khi cấu hình HTTP thay đổi
+      notify: Reload Nginx when HTTP configuration changes
 
   handlers:
-    - name: Tải lại Nginx khi cấu hình HTTP thay đổi
+    - name: Reload Nginx when HTTP configuration changes
       ansible.builtin.service:
         name: nginx
         state: reloaded
 ```
 
-**Phân tích cách tên kể câu chuyện thay đổi:**
+**Analyzing how the names tell the change story:**
 
-| Tên | Điều người vận hành đọc được |
+| Name | What the Operator Reads |
 | --- | --- |
-| `Duy trì Nginx và cấu hình HTTP chung trên web production` | Play tác động đến các web server thuộc production để duy trì dịch vụ và cấu hình |
-| `Bảo đảm gói Nginx đã được cài đặt` | Gói có thể đã tồn tại; mục tiêu là `state: present`, không phải buộc cài lại |
-| `Bảo đảm dịch vụ Nginx đang chạy và tự khởi động` | Đúng với `state: started` và `enabled: true` |
-| `Triển khai giới hạn dung lượng request HTTP` | Thao tác ghi file có mục đích điều chỉnh giới hạn request |
-| `Tải lại Nginx khi cấu hình HTTP thay đổi` | Handler reload Nginx khi được notify vì task báo `changed` |
+| `Maintain Nginx and shared HTTP configuration on production web` | Play targets production web servers to maintain the service and config |
+| `Ensure Nginx package is installed` | Package may already exist; intent is `state: present`, not a forced reinstall |
+| `Ensure Nginx service is running and enabled at boot` | Matches `state: started` and `enabled: true` |
+| `Deploy HTTP request body size limit` | File write operation aimed at setting the request size limit |
+| `Reload Nginx when HTTP configuration changes` | Handler reloads Nginx when notified because the task reported `changed` |
 
-Handler được khai báo trong `handlers`. Task `copy` dùng `notify` với tên handler. Khi file không thay đổi, task copy thông thường báo `ok` và không tự phát sinh thông báo mới tới handler. Khi file thay đổi, Ansible đánh dấu handler cần chạy; handler mặc định được chạy ở điểm flush thích hợp của play. Ví dụ này gọi **reload**, không phải restart, nên tên phải phản ánh đúng hành vi `state: reloaded`.
+The handler is declared under `handlers`. The `copy` task uses `notify` with the handler's name. When the file does not change, `copy` normally reports `ok` and does not send a new notification to the handler. When the file changes, Ansible marks the handler to run; handlers run by default at the appropriate flush point of the play. This example calls **reload**, not restart, so the name accurately reflects `state: reloaded`.
 
-Lưu ý `content` trong ví dụ phù hợp cho một directive Nginx được khai báo trong ngữ cảnh `http` qua `conf.d` của bản cài thông dụng. Với cấu trúc Nginx khác, cần xác minh file nào được include và chạy kiểm tra cú pháp trước khi đưa vào hệ thống thật. Dùng `template` thay `copy` khi nội dung có biến Jinja2; mục tiêu đặt tên vẫn như nhau.
+Note that `content` in the example suits an Nginx directive placed in the `http` context via `conf.d` in standard packages. With other Nginx layouts, verify which files are included and run a syntax check before deploying to a live system. Use `template` instead of `copy` when content includes Jinja2 variables; the naming goal remains the same.
 
-### Tên xuất hiện trong đầu ra như thế nào?
+### How Do Names Appear in Output?
 
-Một số dòng **minh họa hình thức** của output:
+Some lines **illustrating the format** of the output:
 
 ```text
-PLAY [Duy trì Nginx và cấu hình HTTP chung trên web production] ***
+PLAY [Maintain Nginx and shared HTTP configuration on production web] ***
 
-TASK [Bảo đảm gói Nginx đã được cài đặt] ***********************
+TASK [Ensure Nginx package is installed] ***********************
 ok: [web01]
 changed: [web02]
 
-TASK [Triển khai giới hạn dung lượng request HTTP] *************
+TASK [Deploy HTTP request body size limit] *********************
 changed: [web01]
 ok: [web02]
 
-RUNNING HANDLER [Tải lại Nginx khi cấu hình HTTP thay đổi] ******
+RUNNING HANDLER [Reload Nginx when HTTP configuration changes] **
 changed: [web01]
 ```
 
-Giá trị `ok` hoặc `changed` trong ví dụ chỉ để đọc cấu trúc log; kết quả thật phụ thuộc trạng thái từng máy và phiên bản Ansible. Tên nhất quán giúp nhanh chóng liên hệ từng dòng output với task trong mã nguồn.
+The `ok` and `changed` values in the example are solely for reading log structure; real results depend on each host's state and Ansible version. Consistent names make it quick to correlate each output line with the task in source code.
 
-## 6. Viết lại task mơ hồ thành task diễn đạt trạng thái
+## 6. Rewriting Vague Tasks into State-Expressing Tasks
 
-### 6.1. Trước: tên chỉ nói “làm gì đó”
+### 6.1. Before: Names Only Say "Do Something"
 
 ```yaml
 ---
@@ -262,41 +262,41 @@ Giá trị `ok` hoặc `changed` trong ví dụ chỉ để đọc cấu trúc l
         enabled: true
 ```
 
-Play không có tên. Hai task đúng cú pháp nhưng phần `name` không cho biết gói hoặc trạng thái dịch vụ, nên log sẽ khó phân biệt khi playbook có nhiều gói và dịch vụ.
+The play has no name. Both tasks are syntactically valid, but their `name` fields reveal neither the package nor the service state, making logs hard to distinguish when a playbook manages many packages and services.
 
-### 6.2. Sau: tên phù hợp hành vi và mục đích
+### 6.2. After: Names Match Behavior and Intent
 
 ```yaml
 ---
-- name: Chuẩn bị và duy trì Nginx trên web production
+- name: Provision and maintain Nginx on production web
   hosts: web_prod
   become: true
   tasks:
-    - name: Bảo đảm gói Nginx hiện diện trên máy web
+    - name: Ensure Nginx package is present on web hosts
       ansible.builtin.apt:
         name: nginx
         state: present
 
-    - name: Bảo đảm Nginx đang chạy và tự khởi động cùng hệ thống
+    - name: Ensure Nginx is running and enabled on boot
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 ```
 
-Ở bản sau, logic module không đổi; chỉ đặt tên để làm rõ **mục tiêu chung** và **trạng thái của từng bước**. Nếu muốn thay hành vi thật, cần sửa module hoặc tham số tương ứng và kiểm thử riêng.
+In the updated version, the module logic is unchanged; only naming is improved to clarify the **overall goal** and **each step's state**. If you want to change actual behavior, modify the corresponding module or parameters and test separately.
 
-## 7. Đặt tên cho vòng lặp: một task, nhiều đối tượng
+## 7. Naming Loops: One Task, Many Targets
 
-Task dùng `loop` có thể áp dụng cho nhiều đối tượng. Nếu tên chung là “Create group”, người xem log chưa biết đối tượng nào đang được xử lý. Có hai kỹ thuật bổ trợ:
+A task using `loop` can apply to many items. If the name is just a generic "Create group", log readers cannot tell which target is being processed. Two complementary techniques help:
 
-1. Đặt tên task mô tả mục tiêu của **toàn bộ vòng lặp**.
-2. Dùng `loop_control.label` để rút gọn thông tin của **từng phần tử** trong log.
+1. Name the task to describe the goal of the **entire loop**.
+2. Use `loop_control.label` to keep output concise for **each item** in the logs.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Bảo đảm các nhóm dịch vụ tồn tại với GID được quy định
+- name: Ensure service groups exist with required GIDs
   ansible.builtin.group:
     name: "{{ item.name }}"
     gid: "{{ item.gid }}"
@@ -310,12 +310,12 @@ Ví dụ:
     label: "{{ item.name }}"
 ```
 
-Trong output, tên task mô tả ý định chung; label giúp hiển thị `appsvc` hoặc `monitor` thay vì in toàn bộ mapping. Dùng FQCN `ansible.builtin.group` để biết chính xác module được gọi. Ví dụ yêu cầu môi trường Linux/Unix hỗ trợ module quản lý group và quyền phù hợp.
+In the output, the task name states the general intent; the label displays `appsvc` or `monitor` instead of dumping the entire mapping. Use the FQCN `ansible.builtin.group` so the exact module being called is clear. The example requires a Linux/Unix environment supporting the group management module and appropriate privileges.
 
-Bạn cũng có thể đưa biến vào cuối tên task:
+You can also place a variable at the end of a task name:
 
 ```yaml
-- name: Bảo đảm gói ứng dụng hiện diện - {{ item }}
+- name: Ensure application package is present - {{ item }}
   ansible.builtin.package:
     name: "{{ item }}"
     state: present
@@ -324,54 +324,54 @@ Bạn cũng có thể đưa biến vào cuối tên task:
     - git
 ```
 
-Tuy nhiên, **đặt tên tĩnh rồi dùng `loop_control.label` thường đáng tin cậy hơn** khi người xem cần tìm task trong log, công cụ tự động hoặc `--start-at-task`. Ansible Lint có quy tắc `name[template]` khuyến nghị, nếu phải dùng biểu thức Jinja2 trong tên, hãy đặt phần template **cuối tên** và giữ một tiền tố tĩnh nhận diện được task; vẫn cần thận trọng vì có những tình huống tên không render được tại thời điểm công cụ phân tích hoặc chạy.
+However, **a static name combined with `loop_control.label` is usually more reliable** when looking up tasks in logs, automation tools, or `--start-at-task`. Ansible Lint's `name[template]` rule recommends that if you must use a Jinja2 expression in a name, place the template part at the **end of the name** and preserve a static prefix identifying the task; still be cautious because in some situations names cannot be rendered during static analysis or execution.
 
-**Lưu ý bảo mật:** `loop_control.label` chỉ giảm độ dài output, **không phải** biện pháp che bí mật. Nếu item có password/token hoặc module xử lý secret, cân nhắc `no_log: true` và chính sách log tương ứng. Không chèn bí mật vào `name` vì tên có thể được lưu trong log và báo cáo thực thi.
+**Security note:** `loop_control.label` only shortens output; it is **not** a mechanism for hiding secrets. If an item contains a password/token or the module handles secrets, consider `no_log: true` and an appropriate logging policy. Never embed secrets in `name`, as names can be stored in logs and execution reports.
 
-## 8. Tên block, rescue, always: diễn giải chuỗi xử lý lỗi
+## 8. Naming `block`, `rescue`, and `always`: Explaining Error-Handling Flows
 
-Khi một quy trình có nhiều bước hoặc đường xử lý lỗi, đặt tên cho block cùng các task bên trong giúp người vận hành nhận ra ý định của từng nhánh.
+When a workflow has multiple steps or error-handling paths, naming the block and its inner tasks helps operators understand the intent of each branch.
 
 ```yaml
-- name: Kiểm tra cấu hình Nginx với thông báo lỗi rõ ràng
+- name: Validate Nginx configuration with clear error reporting
   block:
-    - name: Xác minh cú pháp cấu hình Nginx
+    - name: Verify Nginx configuration syntax
       ansible.builtin.command:
         cmd: nginx -t
       changed_when: false
 
-    - name: Ghi nhận trạng thái cú pháp đã hợp lệ
+    - name: Record valid syntax status
       ansible.builtin.debug:
-        msg: "Cấu hình Nginx hợp lệ"
+        msg: "Nginx configuration is valid"
 
   rescue:
-    - name: Thông báo cấu hình Nginx không đạt kiểm tra cú pháp
+    - name: Report Nginx configuration failed syntax check
       ansible.builtin.debug:
-        msg: "Cần kiểm tra log Nginx và sửa cấu hình trước khi reload"
+        msg: "Inspect Nginx logs and fix configuration before reloading"
 
-    - name: Dừng play trên host có cấu hình Nginx sai
+    - name: Fail play on host with invalid Nginx configuration
       ansible.builtin.fail:
-        msg: "Kiểm tra cú pháp Nginx thất bại"
+        msg: "Nginx syntax check failed"
 
   always:
-    - name: Ghi nhận đã kết thúc bước xác minh cấu hình
+    - name: Record completion of configuration verification step
       ansible.builtin.debug:
-        msg: "Đã xử lý xong bước kiểm tra trên host"
+        msg: "Finished verification step on host"
 ```
 
-Trong ví dụ, `command` dùng `changed_when: false` vì mục đích là kiểm tra và không yêu cầu thay đổi cấu hình. Nhánh `rescue` được kích hoạt khi task trong `block` báo lỗi thuộc loại có thể xử lý; không nên kỳ vọng `rescue` bắt mọi lỗi kết nối hoặc lỗi cú pháp của playbook. Phần `always` chạy sau xử lý thành công hoặc thất bại theo cơ chế block của Ansible. Đoạn mã giả định có Nginx và không nên dùng để thay thế quy trình kiểm tra deploy thật.
+In the example, `command` uses `changed_when: false` because the purpose is checking without modifying configuration. The `rescue` branch triggers when a handleable task failure occurs inside `block`; do not expect `rescue` to catch connection failures or playbook syntax errors. The `always` section runs after success or failure according to Ansible's block semantics. The snippet assumes Nginx is present and should not replace real deployment verification workflows.
 
-Tên block thể hiện **mục đích quy trình**, các tên task nêu rõ **hành vi từng bước**, còn task `fail` làm cho play tiếp tục báo thất bại thay vì vô tình che giấu lỗi.
+The block name expresses the **workflow goal**, inner task names specify **each step's behavior**, and the `fail` task ensures the play still reports failure rather than accidentally masking an error.
 
-## 9. Đặt tên handler, include_tasks, import_tasks và roles
+## 9. Naming Handlers, `include_tasks`, `import_tasks`, and Roles
 
-### 9.1. Handler có tên gắn với notify
+### 9.1. Handler Names Tied to `notify`
 
-Tên handler thường được dùng làm định danh trong `notify`, vì vậy đổi tên handler phải kiểm tra các chỗ tham chiếu. Một handler name chung như `Restart service` có thể trùng khi nhiều role cùng cung cấp handler. Trong phạm vi một play, tên handler nên rõ và duy nhất.
+Handler names are commonly used as identifiers in `notify`, so renaming a handler requires checking all references. A generic handler name like `Restart service` can collide when multiple roles provide handlers. Within a play, handler names should be clear and unique.
 
 ```yaml
 tasks:
-  - name: Triển khai file cấu hình ứng dụng từ template
+  - name: Deploy application configuration file from template
     ansible.builtin.template:
       src: app.conf.j2
       dest: /etc/myapp/app.conf
@@ -379,138 +379,138 @@ tasks:
     notify: app_configuration_changed
 
 handlers:
-  - name: Khởi động lại dịch vụ myapp sau khi cấu hình đổi
+  - name: Restart myapp service after configuration changes
     listen: app_configuration_changed
     ansible.builtin.service:
       name: myapp
       state: restarted
 ```
 
-Đoạn này minh họa cú pháp, cần có template `app.conf.j2` và dịch vụ `myapp` trong môi trường thật. `listen` là **topic** cho các thông báo, cho phép task gửi `notify: app_configuration_changed` mà không phải tham chiếu trực tiếp tên hiển thị của handler. Cách này thuận lợi khi chỉnh câu chữ của tên handler. Tên trong `listen` phải đủ rõ để các role khác không gửi nhầm thông báo; topic không phải biến Jinja2. Một handler có thể được notify nhiều lần nhưng thường chỉ thực thi một lần tại điểm flush tương ứng.
+This snippet illustrates syntax and requires `app.conf.j2` and the `myapp` service in a real environment. `listen` defines a **topic** for notifications, allowing tasks to send `notify: app_configuration_changed` without referencing the handler's display name directly. This is convenient when rewording handler display names. Topic names in `listen` must be distinct enough that other roles do not notify them by mistake; topics are not Jinja2 variables. A handler can be notified multiple times, yet typically executes once at the corresponding flush checkpoint.
 
-### 9.2. Task nạp file hoặc role cũng cần tên
+### 9.2. File-Loading and Role Tasks Need Names Too
 
-Khi playbook lớn, ta tách phần việc thành `tasks/*.yml` hoặc roles. Bước gọi các phần đó cần một tên diễn đạt mục đích:
+As playbooks grow, work is split into `tasks/*.yml` or roles. The step invoking those components needs a name expressing its purpose:
 
 ```yaml
-- name: Áp dụng các tác vụ cấu hình SSH theo chính sách hệ thống
+- name: Apply SSH configuration tasks per system policy
   ansible.builtin.import_tasks: tasks/ssh-policy.yml
 
-- name: Nạp tác vụ kiểm tra ứng dụng khi được yêu cầu
+- name: Load application health check tasks when requested
   ansible.builtin.include_tasks: tasks/app-health.yml
   when: run_app_health_checks | default(false) | bool
 ```
 
-Hai file `tasks/ssh-policy.yml` và `tasks/app-health.yml` là **file giả định**; không có nghĩa Ansible tự tạo chúng. Các task bên trong mỗi file vẫn cần `name` riêng, ví dụ “Bảo đảm chỉ giao thức SSH được phép hoạt động” hoặc “Kiểm tra HTTP health endpoint của ứng dụng”.
+`tasks/ssh-policy.yml` and `tasks/app-health.yml` are **hypothetical files**; Ansible does not create them automatically. Tasks inside each file still need their own `name`, such as "Ensure only allowed SSH protocols are enabled" or "Check application HTTP health endpoint".
 
-`import_tasks` xử lý nội dung tĩnh khi phân tích playbook, còn `include_tasks` nạp nội dung động lúc chạy. Điều này ảnh hưởng khả năng liệt kê task trước chạy và `--start-at-task`: các task bên trong `include_*` động không được hỗ trợ làm điểm bắt đầu bằng `--start-at-task` theo cách của task tĩnh.
+`import_tasks` processes content statically when parsing the playbook, whereas `include_tasks` loads content dynamically at runtime. This affects pre-run task listing and `--start-at-task`: tasks inside dynamic `include_*` files cannot be targeted directly as starting points with `--start-at-task` in the same way static tasks can.
 
-Nếu tổ chức nhiều role như `nginx`, `hardening` và `monitoring`, tên task nên nêu cả **chức năng** lẫn **đối tượng** để tránh nhiều dòng “Copy file” giống nhau. Có thể áp dụng tiền tố như “Nginx | …” hoặc “SSH | …” khi dự án lớn và nhiều role dùng tên tương tự; giữ quy ước nhất quán, đừng thêm tiền tố dài chỉ để trang trí.
+When organizing multiple roles such as `nginx`, `hardening`, and `monitoring`, task names should state both the **function** and the **target** to avoid dozens of identical "Copy file" lines. You can use prefixes like "Nginx | ..." or "SSH | ..." in large projects where roles have similar task names; keep conventions consistent and avoid adding long prefixes purely for decoration.
 
-## 10. Tên giúp debug và kiểm soát thay đổi như thế nào?
+## 10. How Names Aid Debugging and Change Control
 
-Sau khi tạo file inventory và playbook, các lệnh dưới đây chạy trên **control node**:
+After creating the inventory and playbook files, the following commands run on the **control node**:
 
 ```bash
-# Xác minh syntax của playbook, chưa thực thi task
+# Verify playbook syntax without executing tasks
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# Kiểm tra các host thực sự được chọn theo từng play
+# Check which hosts are actually selected by each play
 ansible-playbook -i inventory.ini site.yml --list-hosts
 
-# Liệt kê các task được xác định tĩnh trước khi chạy
+# List statically identifiable tasks before running
 ansible-playbook -i inventory.ini site.yml --list-tasks
 
-# Mô phỏng những thay đổi có thể dự báo; xem diff nếu module hỗ trợ
+# Preview predictable changes; show diff if module supports it
 ansible-playbook -i inventory.ini site.yml --check --diff
 
-# Chạy tương tác, hỏi trước từng task (khi thực sự cần thao tác trên host)
+# Run interactively, prompting before each task (when actually operating on hosts)
 ansible-playbook -i inventory.ini site.yml --step
 
-# Bắt đầu từ một task tĩnh có tên khớp
+# Start from a static task with a matching name
 ansible-playbook -i inventory.ini site.yml \
-  --start-at-task "Triển khai giới hạn dung lượng request HTTP"
+  --start-at-task "Deploy HTTP request body size limit"
 ```
 
-`--list-tasks` không thực thi module và hữu ích để đọc nhanh tên các task mà Ansible có thể xác định trước chạy; các task nạp động qua `include_tasks` có thể chưa xuất hiện đầy đủ. `--step` yêu cầu tương tác để xác nhận từng bước trước khi chạy. `--start-at-task` giúp tiếp tục từ task đã biết, nhưng việc bỏ qua các task trước có thể làm thiếu tiền điều kiện, và tùy chọn này không hoạt động với các task bên trong phần include động. Hãy hiểu trạng thái hệ thống trước khi dùng nó trong production.
+`--list-tasks` does not execute modules and is useful for quickly reviewing task names Ansible can identify before execution; tasks loaded dynamically via `include_tasks` may not appear completely. `--step` requires interactive confirmation before each step. `--start-at-task` lets you resume from a known task, though skipping earlier tasks can omit prerequisites, and the option does not work for tasks inside dynamic includes. Understand system state before using it in production.
 
-Đặc biệt, **`--syntax-check` không xác nhận máy đích truy cập được hoặc hệ thống đáp ứng yêu cầu**, còn `--check` chỉ mô phỏng trong phạm vi module hỗ trợ. Tên tốt cải thiện khả năng rà soát nhưng không thay thế kiểm tra chức năng, idempotency, phân quyền hay đánh giá ảnh hưởng.
+In particular, **`--syntax-check` does not verify that target hosts are reachable or meet requirements**, and `--check` simulates only to the extent supported by each module. Good names improve reviewability, but do not replace functional testing, idempotency checks, access control, or impact assessment.
 
-### Dùng ansible-lint để kiểm tra tên
+### Using `ansible-lint` to Check Names
 
-Nếu đã cài `ansible-lint` trong môi trường phát triển hoặc CI, bạn có thể chạy:
+If `ansible-lint` is installed in your development environment or CI, you can run:
 
 ```bash
 ansible-lint site.yml
 ```
 
-Nhóm quy tắc `name` của ansible-lint có thể phát hiện:
+The `name` rule group in `ansible-lint` can detect:
 
-| Quy tắc | Vấn đề nhận diện |
+| Rule | Issue Detected |
 | --- | --- |
-| `name[missing]` | Task không có tên |
-| `name[play]` | Play không có tên |
-| `name[casing]` | Tên không bắt đầu theo quy ước chữ hoa |
-| `name[unique]` | Tên task trùng trong một play |
-| `name[template]` | Biểu thức Jinja2 nằm ở vị trí gây khó nhận diện task; nên đặt cuối tên nếu cần |
-| `name[prefix]` | Quy ước tiền tố cho task trong file con, là quy tắc **tùy chọn** khi bật |
+| `name[missing]` | Task without a name |
+| `name[play]` | Play without a name |
+| `name[casing]` | Name does not follow capitalization conventions |
+| `name[unique]` | Duplicate task names within a play |
+| `name[template]` | Jinja2 expression positioned where it hinders task identification; place at the end if needed |
+| `name[prefix]` | Prefix convention for tasks in included files, an **optional** rule when enabled |
 
-Lỗi chi tiết và việc quy tắc nào bật mặc định phụ thuộc phiên bản/cấu hình `ansible-lint`. `ansible-lint` là công cụ bổ sung, **không phải một action của `ansible-playbook`**; nếu chưa cài nó thì không thể chạy trực tiếp.
+Exact error behavior and which rules are enabled by default depend on the `ansible-lint` version and configuration. `ansible-lint` is a separate tool, **not a subcommand or flag of `ansible-playbook`**; if it is not installed, it cannot be run directly.
 
-Tên trùng không nhất thiết khiến Ansible thực thi sai mọi trường hợp, nhưng nó gây khó tra log, tìm đúng task để debug và sử dụng `--start-at-task`. Với handler, trùng tên còn có thể khiến một handler che khuất handler khác trong phạm vi xử lý.
+Duplicate names do not necessarily break Ansible execution in every case, but they make log searching, pinpointing failed tasks, and using `--start-at-task` harder. For handlers, duplicate names can also cause one handler to shadow another within the same scope.
 
-## 11. Giữ tên ổn định, đầy đủ và an toàn
+## 11. Keeping Names Stable, Complete, and Safe
 
-### Quy ước nhất quán trong dự án
+### Consistent Project Conventions
 
-Hãy chọn một ngôn ngữ cho phần lớn tên play/task của mỗi dự án (ví dụ tiếng Việt trong tài liệu học hoặc tiếng Anh trong nhóm vận hành quốc tế) và một dạng ngữ pháp tương đối nhất quán. Có thể đặt tên bằng tiếng Việt có dấu vì YAML hỗ trợ Unicode; nên bảo đảm terminal, callback và hệ thống log hiển thị UTF-8 đúng.
+Choose one language for most play/task names in each project (e.g., Vietnamese for local study materials or English for international operations teams) and a fairly consistent grammatical style. Names can use accented Unicode characters since YAML supports Unicode; ensure terminals, callbacks, and logging systems render UTF-8 properly.
 
-Ưu tiên tên **ổn định qua nhiều lần chạy**. Tên chứa timestamp, ID tạm hoặc giá trị biến không có sẵn khi phân tích playbook sẽ gây khó tra cứu. Khi một task xử lý nhiều item, tên tĩnh kết hợp `loop_control.label` thường hữu ích hơn tên thay đổi với từng item.
+Prefer names that remain **stable across runs**. Names containing timestamps, temporary IDs, or variable values unavailable during playbook parsing make log lookup harder. When a task processes multiple items, a static name paired with `loop_control.label` is usually more helpful than a name changing on every item.
 
-### Không đưa secret vào tên
+### Never Put Secrets in Names
 
 ```yaml
-# Không nên: nội dung password có thể bị render trong tên task/log
-- name: Cap nhat mat khau thanh {{ database_password }}
+# Avoid: password value could be rendered in task names/logs
+- name: Update password to {{ database_password }}
   ansible.builtin.debug:
-    msg: "Khong dung mau nay trong code thuc te"
+    msg: "Do not use this pattern in real code"
 
-# Nên: tên mô tả mục đích, không hiển thị secret
-- name: Cập nhật mật khẩu tài khoản dịch vụ database
+# Prefer: name describes intent without exposing the secret
+- name: Update database service account password
   ansible.builtin.debug:
-    msg: "Ví dụ minh họa tên; task thực tế cần module quản lý mật khẩu"
+    msg: "Naming illustration; real tasks require a password management module"
   no_log: true
 ```
 
-Ví dụ thứ hai chỉ minh họa **quy tắc đặt tên**; `debug` không đổi mật khẩu. Trong triển khai thật, dùng module chuyên dụng, Vault hoặc secret manager để quản lý dữ liệu và kiểm soát quyền xem log. `no_log: true` hạn chế lộ tham số/kết quả của task nhưng **không biến các tên, playbook và hệ thống log thành nơi an toàn để lưu mật khẩu**.
+The second example only illustrates **naming conventions**; `debug` does not change passwords. In real deployments, use dedicated modules, Vault, or a secrets manager to handle credentials and restrict log access. `no_log: true` limits exposure of task parameters and results, but **does not make names, playbooks, or logging systems safe places to store passwords**.
 
-### Đừng để tên thay thế các cơ chế kỹ thuật khác
+### Do Not Let Names Substitute for Technical Controls
 
-- **`name`:** mô tả ý định để người đọc và log nhận diện.
-- **`tags`:** chọn tập task khi chạy bằng `--tags` hoặc `--skip-tags`.
-- **`when`:** quyết định task có thực hiện trên từng host/iteration hay không.
-- **`notify`:** kích hoạt handler khi task báo đã thay đổi.
-- **`register`:** lưu kết quả để sử dụng ở task sau.
-- **`changed_when` / `failed_when`:** điều chỉnh cách Ansible diễn giải kết quả.
+- **`name`:** documents intent for readers and log identification.
+- **`tags`:** selects task subsets via `--tags` or `--skip-tags`.
+- **`when`:** decides whether a task runs on a given host or iteration.
+- **`notify`:** triggers a handler when a task reports `changed`.
+- **`register`:** saves results for later tasks.
+- **`changed_when` / `failed_when`:** adjusts how Ansible interprets outcomes.
 
-Ví dụ, task có tên “Chỉ chạy trên production” **không tự có điều kiện**. Bạn phải chọn đúng `hosts` hoặc thêm điều kiện `when` phù hợp, rồi kiểm tra tập host. Nếu tên nói “Không gây thay đổi”, nhưng module thực hiện thay đổi và không có điều kiện đảm bảo điều đó, tên đang mô tả sai.
+For example, a task named "Run only on production" **does not enforce a condition by itself**. You must select the right `hosts` or add an appropriate `when` condition, then verify the host set. If a name says "Makes no changes" while the module makes modifications without conditions preventing them, the name is misleading.
 
-## 12. Checklist review tên trước khi đưa playbook vào CI
+## 12. Name Review Checklist Before Merging Playbooks to CI
 
-| Câu hỏi kiểm tra | Tiêu chí đạt |
+| Review Question | Acceptance Criterion |
 | --- | --- |
-| Mọi play đã có tên chưa? | Nhìn tên hiểu mục tiêu chính và ngữ cảnh hoặc phạm vi cần thiết |
-| Mọi task quan trọng đã có tên chưa? | Tên diễn đạt một hành động/trạng thái có thể quan sát, không phải “Step 1” |
-| Tên có đúng module/parameters không? | `state: started` thì không gọi “restart”; `state: absent` thì nói “xóa/loại bỏ” |
-| Có thể phân biệt hai task tương tự không? | Tránh tên trùng hoặc quá chung trong cùng play/role |
-| Vòng lặp có dễ đọc log không? | Dùng `loop_control.label` phù hợp, không in toàn bộ cấu trúc lớn |
-| Tên handler có ổn định và nhất quán với notify/listen không? | Đổi tên không làm sai liên kết thông báo |
-| Có lộ bí mật hoặc dữ liệu nhạy cảm không? | Không có token, password, khóa riêng trong tên, label hoặc log |
-| Các bước kiểm tra đã chạy chưa? | `--syntax-check`, `--list-hosts`, `--list-tasks` và lint nếu có |
+| Does every play have a name? | Name conveys the main objective and necessary context or scope |
+| Does every significant task have a name? | Name expresses an observable action/state, not "Step 1" |
+| Do names match modules/parameters? | `state: started` is not called "restart"; `state: absent` says "remove/delete" |
+| Can two similar tasks be told apart? | Avoid duplicate or overly generic names within the same play/role |
+| Are loops readable in logs? | Use `loop_control.label` appropriately without printing large structures |
+| Are handler names stable and consistent with `notify`/`listen`? | Renaming does not break notification links |
+| Are secrets or sensitive data exposed? | No tokens, passwords, or private keys in names, labels, or logs |
+| Have verification commands been run? | `--syntax-check`, `--list-hosts`, `--list-tasks`, and lint if available |
 
-## 13. Bài tập: từ tên chung chung đến tên có giá trị vận hành
+## 13. Exercise: From Generic Names to Operationally Valuable Names
 
-Giả sử bạn được giao sửa playbook sau (chỉ là ví dụ để **review tên**, không cần chạy trên máy thật):
+Suppose you are tasked with revising the following playbook (a **name-review exercise** only; no need to run it on a real machine):
 
 ```yaml
 ---
@@ -539,33 +539,33 @@ Giả sử bạn được giao sửa playbook sau (chỉ là ví dụ để **re
         state: restarted
 ```
 
-Bạn cần:
+Your tasks:
 
-1. Đặt tên play diễn tả hoạt động **duy trì cấu hình và quyền thư mục ứng dụng** trên nhóm `app`.
-2. Đổi tên hai task để nêu trạng thái đích: **thư mục log với chủ sở hữu/quyền yêu cầu**, **file cấu hình ứng dụng được triển khai**.
-3. Đổi tên handler thành “Khởi động lại dịch vụ myapp khi cấu hình thay đổi”, đồng thời cập nhật `notify` tương ứng; hoặc dùng một `listen` topic ổn định.
-4. Thêm một task đọc trạng thái dịch vụ mà không khai báo thay đổi giả, đặt tên “Kiểm tra trạng thái dịch vụ myapp sau triển khai”.
-5. Chạy `--syntax-check` và `--list-tasks` nếu có môi trường Ansible, so sánh log dự kiến trước/sau theo khả năng phân biệt các bước.
+1. Name the play to express **maintaining application directory permissions and configuration** on the `app` group.
+2. Rename both tasks to state their target state: **log directory with required owner/permissions**, and **application configuration file deployed**.
+3. Rename the handler to "Restart myapp service when configuration changes" and update the corresponding `notify`; or use a stable `listen` topic.
+4. Add a task that reads service status without falsely reporting a change, named "Check myapp service status after deployment".
+5. Run `--syntax-check` and `--list-tasks` if an Ansible environment is available, comparing expected before/after logs for step distinguishability.
 
-Một lời giải phần tên của ba task chính có thể là:
+A sample solution for the three main names could be:
 
 ```yaml
-# Các dòng minh họa thuộc tính name ở đúng cấp cấu hình
-- name: Bảo đảm thư mục log myapp có chủ sở hữu và quyền truy cập chuẩn
-- name: Triển khai file cấu hình myapp đã được duyệt
-- name: Khởi động lại dịch vụ myapp khi file cấu hình thay đổi
+# Lines illustrating the name attribute at the right configuration levels
+- name: Ensure myapp log directory has standard owner and permissions
+- name: Deploy approved myapp configuration file
+- name: Restart myapp service when configuration file changes
 ```
 
-Ba dòng trên là **phác thảo tên**, không phải task hoàn chỉnh để thực thi; hãy đặt mỗi dòng `- name` vào task/handler tương ứng của ví dụ trước, giữ lại module và tham số hợp lệ.
+These three lines are a **naming outline**, not complete runnable tasks; place each `- name` line into the corresponding task/handler from the earlier example while keeping valid modules and parameters.
 
-**Tiêu chí hoàn thành:** một người chưa viết playbook có thể đọc danh sách tên play/task, nêu đúng ý định thay đổi và bước kiểm tra, xác định nơi cần tìm khi một task thất bại; người đó vẫn có thể đối chiếu tên với module/điều kiện để nhận ra những mô tả không đúng.
+**Completion criterion:** someone who did not write the playbook can read the list of play/task names, accurately state the change intent and verification steps, and locate where to look if a task fails—while still cross-checking names against modules and conditions to spot inaccurate descriptions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Ansible — General tips: Always name plays, tasks, and blocks](https://docs.ansible.com/projects/ansible/latest/user_guide/playbooks_best_practices.html): hướng dẫn dùng tên dễ đọc và phục vụ debug.
-- [Ansible — Ansible playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_intro.html): cấu trúc playbook/play/task và ví dụ kết quả thực thi.
-- [Ansible — Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): định nghĩa `name`, `notify`, `when`, `tags` và các keyword khác.
-- [Ansible — Loops](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html): cách dùng `loop_control.label` để rút gọn thông tin khi lặp.
-- [Ansible — Handlers](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html): `notify`, `listen` và cách đặt tên handler.
-- [Ansible — Executing playbooks for troubleshooting](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_startnstep.html): `--start-at-task`, `--step` và giới hạn với include động.
-- [Ansible Lint — Rule name](https://docs.ansible.com/projects/lint/rules/name/): kiểm tra tính đầy đủ, định dạng, tính duy nhất và Jinja2 trong tên.
+- [Ansible — General tips: Always name plays, tasks, and blocks](https://docs.ansible.com/projects/ansible/latest/user_guide/playbooks_best_practices.html): guidance on readable names for debugging.
+- [Ansible — Ansible playbooks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_intro.html): playbook/play/task structure and execution output examples.
+- [Ansible — Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): definitions of `name`, `notify`, `when`, `tags`, and other keywords.
+- [Ansible — Loops](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_loops.html): using `loop_control.label` to keep loop output concise.
+- [Ansible — Handlers](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html): `notify`, `listen`, and handler naming.
+- [Ansible — Executing playbooks for troubleshooting](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_startnstep.html): `--start-at-task`, `--step`, and limitations with dynamic includes.
+- [Ansible Lint — Rule name](https://docs.ansible.com/projects/lint/rules/name/): checking completeness, formatting, uniqueness, and Jinja2 in names.

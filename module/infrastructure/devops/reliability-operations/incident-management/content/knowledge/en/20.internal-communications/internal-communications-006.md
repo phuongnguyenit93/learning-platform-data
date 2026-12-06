@@ -1,264 +1,264 @@
-# Cập nhật mức nghiêm trọng, phạm vi ảnh hưởng và biện pháp đang áp dụng
+# Updating Severity, Impact Scope, and Active Mitigations
 
-Trong một incident, tình hình thay đổi liên tục: số người dùng bị ảnh hưởng có thể tăng hoặc giảm, severity có thể được nâng/hạ, một biện pháp giảm thiểu có thể được thử nghiệm nhưng chưa chứng minh hiệu quả, và dữ liệu mới có thể bác bỏ giả thuyết ban đầu. Người nhận cần biết chính xác điều gì đã được xác nhận tại thời điểm cập nhật, phần nào vẫn chưa rõ, đội đang làm gì, biện pháp đó có tác dụng đến đâu và khi nào sẽ có thông tin tiếp theo.
+During an incident, conditions change continuously: the number of affected users may rise or fall, severity may be upgraded or downgraded, a mitigation measure may be tested without yet proving effective, and new data may refute initial hypotheses. Recipients need to know exactly what is confirmed at the time of the update, what remains unclear, what the team is doing, how well that measure is working, and when the next update will arrive.
 
-Bài thuộc chương **Truyền thông nội bộ** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn cách xây dựng status update có cấu trúc, phản ánh đúng ba trục: **mức nghiêm trọng**, **phạm vi ảnh hưởng** và **biện pháp đang áp dụng**. Nội dung bao gồm phân biệt severity với impact và incident state; đo phạm vi theo service, journey, region, tenant và nhóm người dùng; mô tả tác động kỹ thuật/nghiệp vụ/dữ liệu; báo cáo mitigation cùng evidence; quản lý known facts, unknowns và confidence; đồng bộ thời gian/nguồn dữ liệu; chọn audience, cadence, approval và correction; cùng các mẫu cập nhật và bài tập thực hành.
+This lesson belongs to the **Internal Communications** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It guides learners in building structured status updates that accurately reflect three axes: **severity**, **impact scope**, and **active mitigations**. Topics include distinguishing severity from impact and incident state; measuring scope by service, journey, region, tenant, and user group; describing technical/business/data impacts; reporting mitigations with evidence; managing known facts, unknowns, and confidence; synchronizing timestamps and data sources; selecting audiences, cadence, approvals, and corrections; along with update templates and practice exercises.
 
-> **Nguyên tắc:** Mỗi status update là ảnh chụp có thời điểm của những gì đội biết và đang làm. Nêu rõ mức nghiêm trọng hiện tại, phạm vi đã xác minh, biện pháp đã thực hiện/đang thử, kết quả quan sát, rủi ro còn lại, người phụ trách và mốc cập nhật tiếp theo. Không dùng một câu “đang xử lý” để thay cho thông tin có thể hành động.
+> **Principle:** Every status update is a timestamped snapshot of what the team knows and is doing. Clearly state current severity, verified scope, measures applied/tested, observed results, remaining risks, accountable owners, and next update milestone. Do not use a single phrase “investigating” in place of actionable information.
 
-Các mức severity, ngưỡng, thời gian và số liệu trong bài là ví dụ đào tạo. Chúng không thay thế severity matrix, SLO, policy truyền thông, nghĩa vụ khách hàng/pháp lý hay quyền phê duyệt của tổ chức. Dùng dữ liệu từ incident record, monitoring và owner có thẩm quyền; nếu chưa có bằng chứng, ghi rõ chưa xác minh.
+Severity levels, thresholds, times, and figures in this lesson are training examples. They do not replace your organization's severity matrix, SLOs, communication policies, customer/legal obligations, or approval authorities. Use data from the incident record, monitoring, and authorized owners; if evidence is missing, state clearly that it is unverified.
 
-## 1. Ba trục thông tin phải được cập nhật riêng
+## 1. Three Information Axes Must Be Updated Separately
 
-| Trục | Câu hỏi cần trả lời | Ví dụ |
+| Axis | Question to Answer | Example |
 |---|---|---|
-| **Severity** | Incident nghiêm trọng đến mức nào theo policy? | SEV2, đang được IC xác nhận |
-| **Impact scope** | Ai/cái gì bị ảnh hưởng, ở đâu, trong khoảng nào? | Checkout tại một region, một phần traffic |
-| **Mitigation/status** | Đội đang làm gì, kết quả ra sao, bước kế tiếp là gì? | Đã giới hạn traffic; error rate giảm nhưng chưa ổn định |
+| **Severity** | How serious is the incident under policy? | SEV2, being confirmed by IC |
+| **Impact scope** | Who/what is affected, where, and over what window? | Checkout in one region, subset of traffic |
+| **Mitigation/status** | What is the team doing, what is the result, what is next? | Traffic capped; error rate dropping but not yet stable |
 
-Ba trục liên quan nhưng không thay thế nhau. Severity cao không tự cho biết bao nhiêu khách hàng bị ảnh hưởng. Impact hẹp không tự chứng minh incident ít nghiêm trọng nếu liên quan payment, safety, security hoặc dữ liệu trọng yếu. Mitigation đã triển khai không đồng nghĩa dịch vụ đã phục hồi.
+The three axes are related, yet none replaces the others. High severity alone does not tell how many customers are affected. Narrow impact does not prove low severity if payments, safety, security, or critical data are involved. An applied mitigation does not mean the service has recovered.
 
-Mỗi bản cập nhật nên ghi cả ba trục, kể cả khi một trục chưa thay đổi. Nếu severity giữ nguyên, nói rõ “severity không đổi”; nếu scope đang được xác minh, nêu phần đã biết và phần chưa biết; nếu mitigation chưa có kết quả, nói rõ đang thử nghiệm.
+Every update should address all three axes, even when one axis has not changed. If severity stays the same, state “severity unchanged”; if scope is being verified, state what is known and unknown; if mitigation has no outcome yet, state it is being tested.
 
-## 2. Phân biệt severity, impact, priority và incident state
+## 2. Distinguishing Severity, Impact, Priority, and Incident State
 
 ### 2.1. Severity
 
-Severity là phân loại mức độ nghiêm trọng theo policy, thường xét mức gián đoạn, critical journey, số lượng/phạm vi người dùng, tác động tài chính, dữ liệu, bảo mật, an toàn và khả năng phục hồi. Incident Commander hoặc vai trò được ủy quyền xác nhận severity.
+Severity is a policy classification of seriousness, typically considering disruption level, critical journeys, user count/scope, financial, data, security, safety impact, and recoverability. The Incident Commander or delegated role confirms severity.
 
 ### 2.2. Impact
 
-Impact là mô tả thực tế hoặc ước tính có nhãn về hậu quả: service nào, hành trình nào, region/tenant nào, người dùng nào, thời điểm nào và chức năng nào bị ảnh hưởng. Impact có thể thay đổi khi điều tra có thêm dữ liệu.
+Impact is a factual or clearly labeled estimated description of consequences: which service, which journey, which region/tenant, which users, when, and which functionality is affected. Impact can evolve as investigation uncovers more data.
 
 ### 2.3. Priority
 
-Priority thường giúp sắp xếp công việc hoặc backlog. Nó không thay thế severity. Một task khắc phục có thể được ưu tiên cao dù incident đã resolved; một incident severity cao không có nghĩa mọi task liên quan đều có cùng priority.
+Priority helps sequence work or backlogs. It does not replace severity. A remediation task may be high priority even after an incident is resolved; a high-severity incident does not mean every related task carries the same priority.
 
-### 2.4. Incident state
+### 2.4. Incident State
 
-State mô tả giai đoạn ứng cứu, ví dụ investigating, mitigating, monitoring, resolved hoặc reopened. State không phải thước đo severity. Incident có thể vẫn SEV1 trong giai đoạn monitoring nếu còn rủi ro lớn hoặc xác nhận khôi phục chưa hoàn tất theo policy.
+State describes the response phase, such as investigating, mitigating, monitoring, resolved, or reopened. State is not a measure of severity. An incident can remain SEV1 during monitoring if major risk persists or recovery verification is incomplete under policy.
 
-### 2.5. Cách viết để tránh nhầm
+### 2.5. Phrasing to Avoid Confusion
 
-| Cách viết dễ gây hiểu nhầm | Cách viết rõ hơn |
+| Misleading Phrasing | Clearer Phrasing |
 |---|---|
-| “SEV2 vì có 2 service lỗi” | “SEV2 theo impact lên checkout journey; hiện ghi nhận hai service có triệu chứng” |
-| “Đã giảm severity vì traffic ít” | “Scope hiện nhỏ hơn; IC đang đánh giá lại severity theo policy” |
-| “Mitigation xong nên incident resolved” | “Mitigation đã triển khai; đang theo dõi SLI và xác minh hành trình trước khi chuyển state” |
-| “Priority cao nên đây là SEV1” | “Work item priority là high; severity incident được đánh giá riêng” |
+| “SEV2 because 2 services are failing” | “SEV2 per impact on checkout journey; currently two services show symptoms” |
+| “Lowered severity because traffic is low” | “Scope is currently smaller; IC is reassessing severity under policy” |
+| “Mitigation done so incident resolved” | “Mitigation deployed; monitoring SLIs and verifying journeys before transitioning state” |
+| “High priority so this is SEV1” | “Work item priority is high; incident severity is assessed separately” |
 
-## 3. Xác định phạm vi ảnh hưởng theo nhiều chiều
+## 3. Determining Impact Scope Across Multiple Dimensions
 
-Một con số tổng không mô tả đủ blast radius. Hãy phân tích ít nhất các chiều sau:
+A single aggregate number does not capture blast radius. Analyze at least these dimensions:
 
-| Chiều | Câu hỏi | Bằng chứng |
+| Dimension | Question | Evidence |
 |---|---|---|
-| **Service/component** | Thành phần nào lỗi hoặc suy giảm? | Service map, alert, logs, traces |
-| **User journey** | Người dùng không hoàn thành được hành động nào? | Synthetic test, funnel, support |
-| **Region/zone** | Khu vực nào bị ảnh hưởng? | Regional SLI, routing, provider status |
-| **Tenant/customer segment** | Nhóm khách hàng nào chịu tác động? | Tenant metrics, entitlement, account signals |
-| **Traffic share** | Bao nhiêu request hoặc phiên bị lỗi? | Request denominator, error ratio |
-| **Time window** | Từ lúc nào, kéo dài bao lâu? | Source timestamps, timeline |
-| **Data domain** | Order, payment, identity, file hay analytics bị ảnh hưởng? | Reconciliation, ledger, audit |
-| **Functionality** | Read, write, search, login hay payment? | End-to-end journey tests |
+| **Service/component** | Which component is failing or degraded? | Service map, alerts, logs, traces |
+| **User journey** | Which user action cannot complete? | Synthetic tests, funnels, support |
+| **Region/zone** | Which geographic area is affected? | Regional SLIs, routing, provider status |
+| **Tenant/customer segment** | Which customer group is impacted? | Tenant metrics, entitlements, account signals |
+| **Traffic share** | How many requests or sessions fail? | Request denominator, error ratio |
+| **Time window** | Since when, and for how long? | Source timestamps, timeline |
+| **Data domain** | Orders, payments, identity, files, or analytics affected? | Reconciliation, ledger, audit |
+| **Functionality** | Read, write, search, login, or payment? | End-to-end journey tests |
 
-Phạm vi nên được biểu diễn theo từng chiều thay vì chỉ nêu “một phần người dùng”. Ví dụ: “Checkout write bị lỗi ở region A; login và lịch sử đơn vẫn hoạt động; chưa xác định đầy đủ số tenant.”
+Scope should be expressed across dimensions rather than just saying “some users.” Example: “Checkout writes are failing in region A; login and order history remain available; exact tenant count not yet determined.”
 
-## 4. Đo phạm vi bằng mẫu số có ý nghĩa
+## 4. Measuring Scope with Meaningful Denominators
 
-### 4.1. Luôn nêu numerator và denominator
+### 4.1. Always State Numerator and Denominator
 
-“5.000 request lỗi” chưa cho biết mức ảnh hưởng nếu không biết tổng request. “10% traffic lỗi” cần nêu time window, journey và region. Dùng tỷ lệ cùng số tuyệt đối khi có thể.
+“5,000 failed requests” does not convey impact without total requests. “10% failing traffic” needs time window, journey, and region. Include ratios alongside absolute numbers whenever possible.
 
-Ví dụ:
+Examples:
 
-- 1.200 request checkout thất bại trên 20.000 request trong 10 phút;
-- 6% request bị ảnh hưởng trong region A;
-- 2 trên 5 region có symptom;
-- 34 tenant đã xác minh có lỗi; danh sách tenant còn tiếp tục đối soát.
+- 1,200 failed checkout requests out of 20,000 requests in 10 minutes;
+- 6% of requests affected in region A;
+- 2 of 5 regions showing symptoms;
+- 34 tenants confirmed experiencing errors; full tenant list still being reconciled.
 
-Không cộng các mẫu số khác nhau hoặc so tỷ lệ giữa các journey có volume khác nhau mà không giải thích.
+Do not add mismatched denominators or compare ratios across journeys of very different volumes without explanation.
 
-### 4.2. Phân biệt request với người dùng
+### 4.2. Distinguish Requests from Users
 
-Một người dùng có thể tạo nhiều request; retry có thể làm số request lỗi cao hơn số phiên hoặc số người bị ảnh hưởng. Không gọi request count là customer count. Nếu chưa có identity-level aggregation an toàn và hợp lệ, dùng “request/transaction” thay vì “khách hàng”.
+One user can generate many requests; retries can push failed request counts above affected session or user counts. Do not call request counts “customer counts.” Without valid, safe identity-level aggregation, say “requests/transactions” instead of “customers.”
 
-### 4.3. Phân biệt affected, degraded và potentially affected
+### 4.3. Distinguish Affected, Degraded, and Potentially Affected
 
-- **Affected:** có bằng chứng hành trình hoặc giao dịch thất bại;
-- **Degraded:** hành trình vẫn dùng được nhưng latency/error/feature bị giới hạn;
-- **Potentially affected:** nằm trong blast radius có thể liên quan, chưa xác minh;
-- **Not observed affected:** trong phạm vi đã kiểm tra chưa thấy tác động, không có nghĩa chắc chắn không bị ảnh hưởng.
+- **Affected:** evidence that a journey or transaction is failing;
+- **Degraded:** journey works, but latency/errors/features are constrained;
+- **Potentially affected:** inside the plausible blast radius, unverified;
+- **Not observed affected:** no impact seen in checked scope, which does not guarantee unaffected.
 
-Nêu định nghĩa trong status update khi các nhóm dễ bị hiểu lẫn.
+Include definitions in status updates when teams risk confusing them.
 
-## 5. Mô tả tác động kỹ thuật và nghiệp vụ
+## 5. Describing Technical and Business Impact
 
-### 5.1. Tác động kỹ thuật
+### 5.1. Technical Impact
 
-Có thể gồm availability, latency, error rate, saturation, queue age, replication lag, dependency failure, data mismatch và degraded mode. Chọn metric trực tiếp phản ánh symptom và journey; tránh đưa hàng chục chỉ số không giúp người đọc hiểu tình hình.
+May include availability, latency, error rate, saturation, queue age, replication lag, dependency failures, data mismatch, and degraded mode. Pick metrics directly reflecting symptoms and journeys; avoid dumping dozens of indicators that obscure the picture.
 
-### 5.2. Tác động nghiệp vụ
+### 5.2. Business Impact
 
-Nêu hành động người dùng không thể hoàn thành, giao dịch chậm hoặc uncertain, đơn hàng bị pending, thanh toán cần đối soát, báo cáo stale hoặc quy trình thủ công đang được sử dụng. Không tự quy đổi thành doanh thu mất đi nếu chưa có phương pháp và nguồn đáng tin cậy.
+State which user actions cannot complete, which transactions are slow or uncertain, pending orders, payments needing reconciliation, stale reports, or manual procedures in use. Do not convert impact into lost revenue without an approved method and reliable source.
 
-### 5.3. Tác động dữ liệu
+### 5.3. Data Impact
 
-Phân biệt data unavailable, stale, missing, duplicate, inconsistent và unknown. Nếu service hoạt động trở lại nhưng data reconciliation còn mở, status phải nói rõ hai trạng thái. Không dùng health check xanh làm bằng chứng dữ liệu đầy đủ.
+Distinguish data unavailable, stale, missing, duplicate, inconsistent, and unknown. If the service returns while data reconciliation remains open, the status must report both states explicitly. Never use green health checks as proof of data completeness.
 
-### 5.4. Tác động bảo mật/riêng tư
+### 5.4. Security/Privacy Impact
 
-Nếu có khả năng data exposure, unauthorized access hoặc tenant isolation issue, truyền thông theo security/privacy incident policy. Giới hạn nội dung chi tiết theo audience; không đưa indicator nhạy cảm hoặc dữ liệu cá nhân vào kênh rộng.
+If data exposure, unauthorized access, or tenant isolation issues are possible, communicate per security/privacy incident policy. Restrict detail by audience; do not put sensitive indicators or personal data in broad channels.
 
-## 6. Mức độ chắc chắn của thông tin
+## 6. Certainty Levels of Information
 
-### 6.1. Phân loại facts
+### 6.1. Fact Classification
 
-| Nhãn | Ý nghĩa | Cách dùng |
+| Label | Meaning | Usage |
 |---|---|---|
-| **Confirmed** | Có evidence và owner/source xác nhận | Có thể nêu như sự thật |
-| **Observed** | Telemetry ghi nhận, chưa xác định nguyên nhân/độ bao phủ | Mô tả đúng nguồn và thời điểm |
-| **Estimated** | Ước tính có phương pháp và khoảng sai số | Nêu rõ là estimate |
-| **Suspected** | Giả thuyết đang kiểm tra | Không viết như kết luận |
-| **Unknown** | Chưa có đủ dữ liệu | Nêu cách và người đang xác minh |
-| **Rejected** | Giả thuyết đã bị evidence bác bỏ | Ghi để tránh lặp lại điều tra |
+| **Confirmed** | Backed by evidence and owner/source verification | Can be stated as fact |
+| **Observed** | Telemetry recorded, cause/coverage not yet confirmed | Describe exact source and timestamp |
+| **Estimated** | Methodical estimate with error margin | Explicitly label as estimate |
+| **Suspected** | Hypothesis under investigation | Do not write as conclusion |
+| **Unknown** | Insufficient data | State method and owner verifying |
+| **Rejected** | Hypothesis refuted by evidence | Record to avoid duplicate investigation |
 
-### 6.2. Confidence không phải severity
+### 6.2. Confidence Is Not Severity
 
-Confidence thấp không tự động làm severity cao hơn hoặc thấp hơn. Nhưng uncertainty về data loss, security exposure hoặc blast radius có thể là yếu tố severity theo policy. Nêu điều chưa biết và cách giảm uncertainty.
+Low confidence does not automatically raise or lower severity. However, uncertainty about data loss, security exposure, or blast radius can itself factor into severity under policy. State what is unknown and how uncertainty is being reduced.
 
-### 6.3. Câu chữ mẫu
+### 6.3. Sample Phrasing
 
-- “Đã xác nhận…” chỉ dùng khi có nguồn và người xác minh;
-- “Monitoring ghi nhận…” khi đang báo cáo observation;
-- “Ước tính…” khi có phương pháp;
-- “Đang kiểm tra giả thuyết…” khi chưa kết luận;
-- “Chưa xác định…” khi thiếu bằng chứng;
-- “Trong phạm vi đã kiểm tra, chưa ghi nhận…” thay cho “không có ảnh hưởng”.
+- “Confirmed…” only with source and verifier;
+- “Monitoring shows…” when reporting observations;
+- “Estimated…” when backed by a method;
+- “Testing hypothesis…” when unconcluded;
+- “Undetermined…” when evidence is missing;
+- “Within checked scope, not observed…” instead of “no impact.”
 
-## 7. Cập nhật severity có giải trình
+## 7. Justified Severity Updates
 
-### 7.1. Khi nào cần đánh giá lại?
+### 7.1. When to Re-Evaluate
 
-Đánh giá lại khi blast radius mở rộng, critical journey bị ảnh hưởng, data/security impact xuất hiện, workaround không còn hiệu quả, service recovery chậm hơn dự kiến, hoặc evidence mới làm thay đổi mức rủi ro.
+Re-evaluate when blast radius grows, a critical journey is affected, data/security impact emerges, a workaround stops working, service recovery lags behind expectations, or new evidence shifts risk.
 
-### 7.2. Nâng severity
+### 7.2. Upgrading Severity
 
-Status update cần nêu:
+The status update must state:
 
-- Severity trước và sau;
-- Thời điểm thay đổi;
-- Evidence hoặc impact mới;
-- Người/role xác nhận;
-- Hệ quả đối với response staffing, bridge và cadence;
-- Quyết định hoặc nguồn lực cần bổ sung.
+- Previous and new severity;
+- Time of change;
+- New evidence or impact;
+- Confirming person/role;
+- Implications for response staffing, bridge, and cadence;
+- Additional decisions or resources needed.
 
-Không chỉ đổi nhãn từ SEV2 sang SEV1 mà không giải thích lý do.
+Do not merely flip the label from SEV2 to SEV1 without explaining why.
 
-### 7.3. Hạ severity
+### 7.3. Downgrading Severity
 
-Hạ severity cần bằng chứng rằng impact giảm bền vững, critical journey được xác minh, rủi ro residual được đánh giá và người có thẩm quyền chấp thuận theo policy. Một khoảng ngắn có error rate thấp hoặc một mitigation vừa chạy không đủ để kết luận.
+Downgrading severity requires evidence of sustained impact reduction, verified critical journeys, assessed residual risk, and authorized approval per policy. A brief dip in error rate or a newly issued mitigation command is insufficient.
 
-### 7.4. Không viết lại lịch sử
+### 7.4. Do Not Rewrite History
 
-Giữ severity history trong timeline: giá trị, thời điểm, actor, reason và evidence. Status hiện tại có thể nói “hiện SEV2, trước đó SEV1 từ 10:14 đến 10:42 UTC” để người đọc hiểu diễn biến.
+Keep severity history in the timeline: value, timestamp, actor, reason, and evidence. Current status can state “currently SEV2, previously SEV1 from 10:14 to 10:42 UTC” so readers understand progression.
 
-## 8. Báo cáo biện pháp đang áp dụng
+## 8. Reporting Active Mitigations
 
-### 8.1. Mỗi mitigation cần có trạng thái
+### 8.1. Every Mitigation Needs a Status
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| **Proposed** | Đang cân nhắc, chưa được duyệt/thực hiện |
-| **Approved** | Đã được phép thực hiện |
-| **In progress** | Đang triển khai |
-| **Applied** | Thao tác đã thực hiện |
-| **Validating** | Đang đo kết quả và rủi ro |
-| **Effective** | Có evidence cho thấy mục tiêu đạt trong phạm vi xác định |
-| **Ineffective** | Không đạt hoặc làm symptom xấu hơn |
-| **Rolled back** | Đã hoàn tác |
-| **Superseded** | Được thay thế bằng biện pháp khác |
+| **Proposed** | Under consideration, not yet approved/executed |
+| **Approved** | Authorized for execution |
+| **In progress** | Currently being deployed |
+| **Applied** | Action has been executed |
+| **Validating** | Measuring outcome and risk |
+| **Effective** | Evidence shows goal achieved within defined scope |
+| **Ineffective** | Did not achieve goal or worsened symptoms |
+| **Rolled back** | Reverted |
+| **Superseded** | Replaced by another measure |
 
-Không dùng “đã áp dụng” thay cho “đã hiệu quả”. Việc chạy xong command hoặc deploy xong chỉ chứng minh thao tác đã thực hiện.
+Do not use “applied” as a synonym for “effective.” Finishing a command or deployment only proves the action was executed.
 
-### 8.2. Mô tả mitigation theo cấu trúc
+### 8.2. Structured Mitigation Description
 
-Một mục mitigation nên có:
+Each mitigation entry should include:
 
-- **Mục tiêu:** giảm symptom hoặc chặn tác động nào;
-- **Phạm vi:** service/region/tenant/journey nào;
-- **Thao tác:** điều gì đã hoặc đang được thực hiện;
-- **Owner:** ai chịu trách nhiệm;
-- **Thời điểm:** bắt đầu/hoàn tất lúc nào;
-- **Kết quả:** metric/journey nào thay đổi;
-- **Rủi ro:** side effect hoặc giới hạn;
-- **Next step:** giữ, mở rộng, rollback hay thử phương án khác.
+- **Goal:** which symptom it reduces or impact it blocks;
+- **Scope:** which service/region/tenant/journey;
+- **Action:** what was or is being done;
+- **Owner:** who is accountable;
+- **Timing:** when started/completed;
+- **Result:** which metrics/journeys changed;
+- **Risk:** side effects or limitations;
+- **Next step:** hold, expand, roll back, or try another option.
 
-### 8.3. Phân biệt containment, mitigation, remediation và recovery
+### 8.3. Distinguish Containment, Mitigation, Remediation, and Recovery
 
-- **Containment:** giới hạn blast radius hoặc ngăn tác động lan rộng;
-- **Mitigation:** giảm tác động trong khi nguyên nhân có thể chưa được xử lý;
-- **Remediation:** sửa nguyên nhân hoặc điểm yếu hệ thống;
-- **Recovery:** xác nhận hành trình/dữ liệu trở lại tiêu chí đã định.
+- **Containment:** limits blast radius or stops impact from spreading;
+- **Mitigation:** reduces impact while the underlying cause may remain unresolved;
+- **Remediation:** fixes the root cause or system weakness;
+- **Recovery:** verifies journeys/data have returned to defined criteria.
 
-Một workaround có thể giúp service hoạt động mà chưa loại bỏ nguyên nhân. Status update nên nói rõ đang ở bước nào.
+A workaround may restore usability without eliminating the cause. Status updates should make clear which step is underway.
 
-## 9. Báo cáo kết quả bằng evidence
+## 9. Reporting Outcomes with Evidence
 
-Không viết “tình hình tốt hơn” nếu có thể nêu số liệu và phạm vi:
+Do not write “things are better” when metrics and scope can be stated:
 
-- Error rate từ 18% xuống 3% trong 10 phút tại region A;
-- Checkout synthetic pass ở canary nhưng chưa mở toàn bộ traffic;
-- Queue age giảm từ 22 phút xuống 8 phút, backlog vẫn còn;
-- Payment uncertain còn 7 giao dịch cần đối soát;
-- Latency p95 trở lại ngưỡng nhưng p99 vẫn cao;
-- Support contacts giảm trong cửa sổ quan sát, nhưng dữ liệu đến trễ.
+- Error rate dropped from 18% to 3% over 10 minutes in region A;
+- Checkout synthetic passes on canary, not yet opened to full traffic;
+- Queue age dropped from 22 minutes to 8 minutes, backlog remains;
+- Uncertain payments down to 7 transactions needing reconciliation;
+- Latency p95 back within threshold, p99 still elevated;
+- Support contacts falling in observation window, though data lags.
 
-Luôn ghi thời điểm đo, dashboard/query reference, phạm vi, mẫu số và giới hạn sampling. Nếu telemetry bị stale hoặc thiếu coverage, nêu rõ.
+Always include measurement time, dashboard/query reference, scope, denominator, and sampling limits. If telemetry is stale or lacks coverage, state it explicitly.
 
-## 10. Trạng thái service và data cần báo riêng
+## 10. Report Service State and Data State Separately
 
-Một dịch vụ có thể phục hồi trong khi data recovery tiếp tục. Ví dụ:
+A service can recover while data recovery continues. Examples:
 
-| Service state | Data state | Cách diễn đạt |
+| Service State | Data State | Phrasing |
 |---|---|---|
-| Degraded | Recovering | Hành trình hoạt động có giới hạn; đối soát dữ liệu đang tiếp tục |
-| Restored with guardrails | Partially verified | Service đã mở theo canary; một số domain đã xác minh |
-| Stable | Residual reconciliation | SLI ổn định; còn giao dịch/tenant cần xử lý |
-| Restored | Verified for defined scope | Service và phạm vi dữ liệu đã đạt tiêu chí xác định |
-| Restored | Unknown/accepted risk | Service hoạt động; phần dữ liệu chưa rõ được quản lý riêng |
+| Degraded | Recovering | Journey works with limits; data reconciliation continues |
+| Restored with guardrails | Partially verified | Service open via canary; certain domains verified |
+| Stable | Residual reconciliation | SLIs stable; remaining transactions/tenants need processing |
+| Restored | Verified for defined scope | Service and data scope met defined criteria |
+| Restored | Unknown/accepted risk | Service operating; unclear data subset managed separately |
 
-Không nói “đã khôi phục hoàn toàn” khi data state vẫn unknown hoặc residual chưa có owner/acceptance.
+Do not say “fully recovered” while data state remains unknown or residuals lack an owner/acceptance.
 
-## 11. Xác định audience nội bộ
+## 11. Identifying Internal Audiences
 
-Các nhóm nội bộ cần mức chi tiết khác nhau:
+Internal groups need different levels of detail:
 
-| Audience | Cần biết | Tránh |
+| Audience | Needs to Know | Avoid |
 |---|---|---|
-| Responders | Metrics, hypothesis, actions, owner, evidence, next decision | Status chung chung |
-| Incident leadership | Severity, impact, business risk, resource/decision needs | Log thô và chi tiết không cần thiết |
-| Service/business owner | Journey, tenant/region scope, workaround, residual risk | Suy đoán chưa được xác nhận |
-| Support/customer operations | Người dùng gặp gì, hướng dẫn đã duyệt, escalation path | Internal speculation |
-| Security/privacy/legal | Data exposure, access scope, evidence preservation, notification trigger | Chi tiết lan truyền sai audience |
-| Executives | Business impact, status, mitigation, risk, decision requested | Technical dump |
+| Responders | Metrics, hypotheses, actions, owners, evidence, next decision | Generic status statements |
+| Incident leadership | Severity, impact, business risk, resource/decision needs | Raw logs and unneeded details |
+| Service/business owners | Journey, tenant/region scope, workarounds, residual risks | Unconfirmed speculation |
+| Support/customer operations | What users see, approved guidance, escalation path | Internal speculation |
+| Security/privacy/legal | Data exposure, access scope, evidence preservation, notification triggers | Spreading details to wrong audience |
+| Executives | Business impact, status, mitigation, risks, requested decisions | Technical dump |
 
-Cùng một fact có thể được diễn đạt khác nhau nhưng không được thay đổi ý nghĩa. Ví dụ responders cần error rate và trace; leadership cần số journey bị ảnh hưởng và quyết định cần hỗ trợ.
+The same fact can be framed differently without changing its meaning. Responders need error rates and traces; leadership needs affected journeys and needed decisions.
 
-## 12. Cấu trúc status update ngắn, dễ quét
+## 12. Scannable, Concise Status Update Structure
 
-Một status update nội bộ thường nên có các phần theo thứ tự:
+An internal status update should typically order sections as:
 
 1. **Header:** incident ID, severity, state, timestamp/timezone;
-2. **Impact:** confirmed scope, estimate và unknown;
-3. **Mitigation:** applied/in progress/validating và outcome;
-4. **Risk:** residual impact, data/security concern, workaround limit;
+2. **Impact:** confirmed scope, estimates, and unknowns;
+3. **Mitigation:** applied/in progress/validating and outcome;
+4. **Risk:** residual impact, data/security concerns, workaround limits;
 5. **Next actions:** action, owner, due/next checkpoint;
-6. **Next update:** thời điểm dự kiến và kênh.
+6. **Next update:** expected time and channel.
 
-Đặt thay đổi mới nhất ở đầu. Nếu người đọc cần timeline đầy đủ, liên kết incident record thay vì chép toàn bộ lịch sử vào mỗi lần update.
+Put the latest changes first. If readers need the full timeline, link to the incident record instead of copying full history into every update.
 
-## 13. Mẫu status update nội bộ
+## 13. Internal Status Update Template
 
 ```text
 [10:45 UTC] INC-2026-042 | SEV2 | MITIGATING
@@ -290,9 +290,9 @@ Next actions:
 Next update: 11:00 UTC in the incident channel.
 ```
 
-Số liệu và mốc thời gian trong mẫu là giả lập. Trong incident thật, thay bằng evidence reference và nguồn đã xác minh.
+Numbers and timestamps in the template are fictional. In real incidents, replace them with verified evidence references and sources.
 
-## 14. Mẫu leadership update
+## 14. Leadership Update Template
 
 ```text
 INC-2026-042 | SEV2 | 10:45 UTC
@@ -312,9 +312,9 @@ No additional executive decision is requested at this time.
 Next update: 11:00 UTC.
 ```
 
-Leadership update nên nêu rõ khi cần quyết định, nguồn lực hoặc chấp nhận rủi ro. Nếu không cần hỗ trợ, nói rõ để tránh tạo cảm giác đang chờ phê duyệt.
+Leadership updates should state clearly when decisions, resources, or risk acceptance are needed. If no support is needed, state so explicitly to avoid leaving the impression that approval is pending.
 
-## 15. Mẫu update cho support/customer operations
+## 15. Update Template for Support/Customer Operations
 
 ```text
 [10:45 UTC] Checkout service update
@@ -326,111 +326,111 @@ If a payment attempt timed out, please check its transaction status using the ap
 The response team is applying a traffic mitigation and validating payment outcomes. The next internal update is scheduled for 11:00 UTC.
 ```
 
-Support-facing text cần hướng dẫn thao tác an toàn đã được duyệt. Không yêu cầu khách hàng retry payment, submit form hoặc thực hiện thao tác có side effect khi trạng thái giao dịch chưa rõ.
+Support-facing text needs approved safe operational steps. Never ask customers to retry payments, resubmit forms, or perform actions with side effects when transaction status is unclear.
 
-## 16. Cadence và event-driven update
+## 16. Cadence and Event-Driven Updates
 
-### 16.1. Cadence theo severity và audience
+### 16.1. Cadence by Severity and Audience
 
-Tổ chức nên định nghĩa cadence riêng theo severity, loại incident và audience. Ví dụ minh họa: incident nghiêm trọng có nhịp cập nhật ngắn hơn incident giới hạn; leadership có thể nhận summary theo mốc; support/customer notice theo trigger đã duyệt.
+Organizations should define separate cadences by severity, incident type, and audience. For illustration: severe incidents have shorter update cycles than contained ones; leadership may receive milestone summaries; support/customer notices follow approved triggers.
 
-Không đặt một chu kỳ chung cho mọi incident. Cân nhắc tốc độ thay đổi, độ chắc chắn của telemetry, mức ảnh hưởng và khả năng tạo thông tin có ích.
+Do not force a single interval for all incidents. Factor in rate of change, telemetry certainty, impact level, and ability to produce useful information.
 
-### 16.2. Trigger cập nhật ngay
+### 16.2. Immediate Update Triggers
 
-Tạo update khi:
+Send an update when:
 
-- Severity tăng/giảm;
-- Blast radius mở rộng/thu hẹp đáng kể;
-- Critical journey mất hoặc phục hồi;
-- Mitigation được áp dụng, thất bại hoặc rollback;
-- Data/security impact được xác nhận;
-- Residual risk hoặc workaround thay đổi;
-- Leadership decision/resource cần thiết;
-- Incident chuyển monitoring, resolved hoặc reopened.
+- Severity increases/decreases;
+- Blast radius expands/narrows significantly;
+- A critical journey breaks or recovers;
+- Mitigation is applied, fails, or is rolled back;
+- Data/security impact is confirmed;
+- Residual risk or workaround changes;
+- Leadership decision/resources are needed;
+- Incident moves to monitoring, resolved, or reopened.
 
-### 16.3. Khi chưa có thay đổi
+### 16.3. When Nothing Changed
 
-Nếu đến mốc update nhưng chưa có thay đổi quan trọng, vẫn xác nhận trạng thái, phần đang kiểm tra, owner và thời điểm tiếp theo. Tránh gửi lại nguyên văn bản cũ; nói rõ điều gì đã được xác minh thêm.
+If a scheduled update arrives without major changes, still confirm current status, what is being checked, owners, and next update time. Avoid resending the exact previous text; state what additional verification occurred.
 
-## 17. Approval, corrections và version history
+## 17. Approvals, Corrections, and Version History
 
-### 17.1. Quyền phê duyệt
+### 17.1. Approval Rights
 
-Incident Commander xác nhận severity/state theo quyền được giao. Technical/service/data owner xác nhận evidence thuộc phạm vi của họ. Communications, support, legal, security hoặc business approver duyệt nội dung theo audience và policy.
+The Incident Commander confirms severity/state within delegated authority. Technical/service/data owners confirm evidence within their scope. Communications, support, legal, security, or business approvers review content by audience and policy.
 
-Không phải mọi internal responder update đều cần approval cấp cao; không phải mọi external statement đều được tự động publish.
+Not every internal responder update needs senior approval; not every external statement can be published automatically.
 
-### 17.2. Sửa sai phải minh bạch
+### 17.2. Transparent Corrections
 
-Nếu status update trước đó sai số liệu, scope hoặc mitigation status:
+If a previous status update contained wrong numbers, scope, or mitigation status:
 
-1. Phát correction rõ ràng;
-2. Nêu phần thông tin cũ cần thay thế;
-3. Cung cấp giá trị đã xác minh và nguồn;
-4. Ghi thời điểm, người xác nhận và ảnh hưởng đến quyết định trước đó;
-5. Cập nhật incident record/timeline.
+1. Issue a clear correction;
+2. State which prior statement is superseded;
+3. Provide verified values and sources;
+4. Record timestamp, verifier, and impact on prior decisions;
+5. Update the incident record/timeline.
 
-Không sửa âm thầm bản đã gửi nếu người nhận có thể đã dựa vào nội dung cũ.
+Do not silently edit published updates if recipients may have acted on the old text.
 
 ### 17.3. Versioning
 
-Mỗi update nên có sequence/version, as-of time, author/automation identity, audience, approval state và reference tới facts snapshot. Giữ lịch sử để postmortem có thể dựng lại đội đã biết gì ở từng thời điểm.
+Every update should carry sequence/version, as-of time, author/automation identity, audience, approval state, and a reference to the facts snapshot. Preserve history so the postmortem can reconstruct what the team knew at each point.
 
-## 18. Ngôn ngữ và cách trình bày
+## 18. Language and Formatting
 
-- Viết câu ngắn, dùng động từ cụ thể;
-- Đưa impact và trạng thái lên đầu;
-- Dùng con số có đơn vị, mẫu số và time window;
-- Phân biệt confirmed, estimated, suspected và unknown;
-- Dùng UTC hoặc timezone ghi rõ;
-- Tránh “đã xử lý xong” khi chỉ mới áp dụng workaround;
-- Tránh “không có ảnh hưởng” nếu coverage chưa đủ;
-- Tránh blame, suy đoán nguyên nhân hoặc hứa thời gian phục hồi không có căn cứ;
-- Giải thích acronym khi audience không chuyên;
-- Liên kết dashboard/runbook/evidence thay vì chép log nhạy cảm vào chat.
+- Write short sentences with concrete verbs;
+- Put impact and status up front;
+- Use numbers with units, denominators, and time windows;
+- Distinguish confirmed, estimated, suspected, and unknown;
+- Use UTC or explicitly labeled timezones;
+- Avoid “fixed” when only a workaround was applied;
+- Avoid “no impact” when coverage is insufficient;
+- Avoid blame, speculating on causes, or ungrounded recovery promises;
+- Explain acronyms for non-specialist audiences;
+- Link dashboards/runbooks/evidence instead of pasting sensitive logs into chat.
 
-## 19. Những lỗi truyền thông thường gặp
+## 19. Common Communication Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ báo severity, không báo impact | Người đọc không hiểu ai bị ảnh hưởng | Thêm service/journey/region/tenant và time window |
-| Chỉ báo impact, không báo uncertainty | Estimate bị hiểu thành fact | Gắn nhãn confirmed/estimated/unknown |
-| Báo mitigation như đã recovery | Tạo kỳ vọng sai và đóng incident sớm | Tách applied, validating và effective |
-| Dùng số request làm số customer | Phóng đại/đánh giá sai impact | Nêu đúng đơn vị và mẫu số |
-| Không cập nhật khi severity đổi | Leadership và responders dùng hai mức khác nhau | Ghi severity history và actor |
-| Dùng dashboard stale | Báo recovery giả | Nêu last sample và telemetry freshness |
-| Chỉ gửi raw technical detail | Audience không biết cần làm gì | Chuyển thành impact, risk, decision và next step |
-| Không có next update time | Người nhận liên tục hỏi trạng thái | Nêu mốc cập nhật kế tiếp |
-| Sửa status cũ âm thầm | Mất audit và niềm tin | Gửi correction có version |
-| Không nêu owner | Không ai chịu trách nhiệm xác minh | Gắn role/team và checkpoint |
+| Reporting severity only, no impact | Readers don't know who is affected | Add service/journey/region/tenant and time window |
+| Reporting impact without uncertainty | Estimates are taken as facts | Label confirmed/estimated/unknown |
+| Reporting mitigation as recovery | False expectations and premature closure | Separate applied, validating, and effective |
+| Using request count as customer count | Exaggerates/misjudges impact | State exact units and denominators |
+| Not updating when severity changes | Leadership and responders use two levels | Record severity history and actor |
+| Using stale dashboards | False recovery reporting | State last sample and telemetry freshness |
+| Sending raw technical details only | Audience doesn't know what to do | Translate into impact, risk, decisions, and next steps |
+| Missing next update time | Recipients keep asking for status | State next update milestone |
+| Silently editing old status | Loss of audit trail and trust | Send versioned correction |
+| Missing owners | No one accountable for verifying | Attach role/team and checkpoint |
 
-## 20. Quản lý thông tin liên phòng ban
+## 20. Cross-Team Information Management
 
-### 20.1. Một nguồn sự thật
+### 20.1. One Source of Truth
 
-Incident record là nguồn có thẩm quyền cho severity history, state, timeline và decision log. Dashboard/telemetry là nguồn cho metrics; business/data owner xác nhận nghiệp vụ; work management system giữ remediation progress. Status update tổng hợp các nguồn nhưng không thay thế chúng.
+The incident record is the authoritative source for severity history, state, timeline, and decision log. Dashboards/telemetry are the source for metrics; business/data owners verify business state; the work management system tracks remediation progress. Status updates synthesize these sources without replacing them.
 
-### 20.2. Handoff giữa ca trực
+### 20.2. Shift Handoff
 
-Khi đổi ca, tóm tắt:
+At shift change, summarize:
 
-- Severity/state và lý do;
-- Impact đã xác minh và phần chưa biết;
-- Mitigation đang chạy, kết quả và stop conditions;
-- Quyết định đã được phê duyệt;
-- Action, owner, deadline;
+- Severity/state and rationale;
+- Verified impact and unknowns;
+- Running mitigations, results, and stop conditions;
+- Approved decisions;
+- Actions, owners, deadlines;
 - Next update due;
-- Evidence links và dashboard freshness;
-- Điều kiện escalation/reopen.
+- Evidence links and dashboard freshness;
+- Escalation/reopen conditions.
 
-Người nhận bàn giao cần xác nhận ownership. Không chỉ gửi link channel và coi như đã bàn giao.
+Incoming recipients must confirm ownership. Never just drop a channel link and treat handoff as complete.
 
-### 20.3. Khi thông tin các nhóm khác nhau
+### 20.3. When Team Figures Differ
 
-Nếu dashboard, support và business owner đưa số liệu khác nhau, ghi rõ nguồn, time window, phương pháp và mức tin cậy. Chỉ hợp nhất khi cùng định nghĩa. Escalate data discrepancy có ảnh hưởng quyết định; không lấy số lớn nhất hoặc mới nhất một cách máy móc.
+If dashboards, support, and business owners report different numbers, record sources, time windows, methods, and confidence. Merge only when definitions match. Escalate data discrepancies affecting decisions; do not mechanically pick the largest or newest figure.
 
-## 21. Mã giả tạo status update có kiểm soát
+## 21. Pseudocode for Controlled Status Update Generation
 
 ```text
 incident = load_authoritative_incident(incident_id)
@@ -467,129 +467,129 @@ else:
 append_update_version_and_evidence_reference(incident, draft)
 ```
 
-Mã giả mô tả logic, không phải code production. Cần timeout, retry, idempotency, approval enforcement, audit và xử lý khi nguồn facts unavailable.
+Pseudocode illustrates logic, not production code. Real implementations require timeouts, retries, idempotency, approval enforcement, auditing, and handling unavailable fact sources.
 
-## 22. Metrics đánh giá chất lượng status communication
+## 22. Metrics for Status Communication Quality
 
-| Metric | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 |---|---|---|
-| **Update timeliness** | Tỷ lệ cập nhật đúng cadence | Phân biệt update hữu ích và spam |
-| **Impact coverage** | Tỷ lệ update có scope theo chiều bắt buộc | Theo service tier/journey |
-| **Evidence traceability** | Tỷ lệ facts có source/time/reference | Không tính link chung không đúng scope |
-| **Severity change latency** | Thời gian phản ánh severity change đã được xác nhận | Đo từ decision tới thông báo |
-| **Mitigation outcome coverage** | Tỷ lệ mitigation có status và kết quả | Phân biệt applied/effective |
-| **Unknown ownership coverage** | Tỷ lệ unknown có owner và next checkpoint | Giảm khoảng trống điều tra |
-| **Correction rate** | Tỷ lệ update cần sửa do sai facts | Phân loại nguyên nhân |
-| **Audience appropriateness** | Tỷ lệ thông tin đúng audience/classification | Theo dõi oversharing |
-| **Next-update adherence** | Tỷ lệ đạt next update due | Không khuyến khích hứa thời gian không thực tế |
-| **Reader actionability** | Người nhận có hiểu decision/action cần thiết | Thu thập phản hồi sau incident |
+| **Update timeliness** | Proportion of updates meeting cadence | Separate useful updates from noise |
+| **Impact coverage** | Proportion of updates with required scope dimensions | By service tier/journey |
+| **Evidence traceability** | Proportion of facts with source/time/reference | Exclude generic out-of-scope links |
+| **Severity change latency** | Time to reflect confirmed severity change | Measure from decision to notice |
+| **Mitigation outcome coverage** | Proportion of mitigations with status and outcome | Separate applied/effective |
+| **Unknown ownership coverage** | Proportion of unknowns with owner and next checkpoint | Reduce investigation gaps |
+| **Correction rate** | Proportion of updates needing factual correction | Classify root causes |
+| **Audience appropriateness** | Proportion of updates matching audience/classification | Watch for oversharing |
+| **Next-update adherence** | Proportion meeting next-update deadline | Discourage unrealistic promises |
+| **Reader actionability** | Whether recipients understood needed decisions/actions | Gather post-incident feedback |
 
-Không tối ưu bằng cách gửi nhiều update hơn. Mục tiêu là thông tin đúng, kịp thời, phù hợp audience và giúp người nhận hành động.
+Do not optimize by sending more updates. The goal is accurate, timely, audience-fit information that enables action.
 
-## 23. Tám tình huống luyện tập
+## 23. Eight Practice Scenarios
 
-### Tình huống A — Severity giữ nguyên nhưng impact mở rộng
+### Scenario A — Severity Unchanged While Impact Expands
 
-**Quan sát:** SEV2 chưa đổi, nhưng thêm một region có checkout degradation.
+**Observation:** SEV2 unchanged, yet an additional region shows checkout degradation.
 
-**Cập nhật:** Giữ severity hiện tại cho tới khi IC đánh giá; nêu region mới, traffic share, thời điểm và owner xác minh. Không tự suy diễn severity từ số region.
+**Update:** Keep current severity until IC assesses; state new region, traffic share, timestamp, and verifying owner. Do not infer severity automatically from region count.
 
-### Tình huống B — Severity được nâng
+### Scenario B — Severity Upgraded
 
-**Quan sát:** Payment intent uncertain tăng và có nguy cơ duplicate capture.
+**Observation:** Uncertain payment intents are growing with duplicate capture risk.
 
-**Cập nhật:** Ghi severity trước/sau, evidence, IC approver, tác động tài chính/dữ liệu, role được gọi bổ sung và cadence mới.
+**Update:** Record before/after severity, evidence, IC approver, financial/data impact, additional roles paged, and new cadence.
 
-### Tình huống C — Mitigation đã apply nhưng chưa effective
+### Scenario C — Mitigation Applied but Not Yet Effective
 
-**Quan sát:** Traffic đã chuyển sang stable pool; error ratio giảm nhưng synthetic journey vẫn fail.
+**Observation:** Traffic shifted to stable pool; error ratio dropped, yet synthetic journey still fails.
 
-**Cập nhật:** Trạng thái mitigation là validating; nêu metric cải thiện và journey chưa đạt; không nói service recovered.
+**Update:** Mitigation status is validating; report improved metric and failing journey; do not call service recovered.
 
-### Tình huống D — Số request lỗi bị hiểu thành số khách hàng
+### Scenario D — Failed Request Count Mistaken for Customer Count
 
-**Quan sát:** Dashboard có 8.000 failed requests, leadership draft ghi 8.000 khách hàng.
+**Observation:** Dashboard shows 8,000 failed requests; leadership draft wrote 8,000 customers.
 
-**Cập nhật:** Sửa correction, nêu request count và mẫu số; customer count vẫn unknown tới khi có aggregation hợp lệ.
+**Update:** Issue correction stating request count and denominator; customer count remains unknown until valid aggregation is available.
 
-### Tình huống E — Data recovery chưa hoàn tất
+### Scenario E — Data Recovery Incomplete
 
-**Quan sát:** API xanh, nhưng 12 payment transaction cần reconciliation.
+**Observation:** API is green, yet 12 payment transactions need reconciliation.
 
-**Cập nhật:** Tách service state và data state; nêu transaction count, owner, next checkpoint và hướng dẫn support đã duyệt.
+**Update:** Separate service state and data state; report transaction count, owner, next checkpoint, and approved support guidance.
 
-### Tình huống F — Dashboard không cập nhật
+### Scenario F — Dashboard Stale
 
-**Quan sát:** Error graph phẳng nhưng last sample đã cũ.
+**Observation:** Error graph is flat, but last sample is old.
 
-**Cập nhật:** Đánh dấu telemetry stale, dùng nguồn khác để xác minh; không dùng graph phẳng làm bằng chứng recovery.
+**Update:** Mark telemetry stale, use alternative sources to verify; do not use a flat graph as proof of recovery.
 
-### Tình huống G — Giả thuyết deployment bị bác bỏ
+### Scenario G — Deployment Hypothesis Rejected
 
-**Quan sát:** Rollout gần thời điểm incident nhưng trace cho thấy dependency DNS mới là symptom path.
+**Observation:** Rollout occurred near incident onset, yet traces show dependency DNS is the symptom path.
 
-**Cập nhật:** Ghi deployment hypothesis là rejected với evidence; tiếp tục kiểm tra dependency; không quy lỗi cho team release.
+**Update:** Mark deployment hypothesis rejected with evidence; continue checking dependency; do not blame the release team.
 
-### Tình huống H — Đến cadence nhưng chưa có thay đổi
+### Scenario H — Cadence Reached with No Change
 
-**Quan sát:** 15 phút trôi qua, mitigation vẫn đang chạy và chưa có kết quả mới.
+**Observation:** 15 minutes passed; mitigation is still running with no new results.
 
-**Cập nhật:** Nêu trạng thái hiện tại, điều gì đang được xác minh, owner, lý do chưa có kết quả và next update time. Không tái sử dụng nội dung cũ mà không cập nhật as-of time.
+**Update:** State current status, what is being verified, owner, why no result yet, and next update time. Do not reuse old text without updating as-of time.
 
-## 24. Diễn tập và postmortem
+## 24. Drills and Postmortems
 
-### 24.1. Sáu bài tabletop
+### 24.1. Six Tabletop Exercises
 
-**Bài tập A — Scope mở rộng theo region.** Nhóm cập nhật impact dimensions và quyết định có cần severity review.
+**Exercise A — Scope expands by region.** Team updates impact dimensions and decides whether severity review is needed.
 
-**Bài tập B — Mitigation không hiệu quả.** Nhóm phân biệt applied với effective, nêu stop condition và phương án tiếp theo.
+**Exercise B — Ineffective mitigation.** Team distinguishes applied from effective, states stop conditions and next options.
 
-**Bài tập C — Unknown payment outcome.** Nhóm báo cáo data risk, owner và hướng dẫn an toàn cho support.
+**Exercise C — Unknown payment outcomes.** Team reports data risk, owner, and safe support guidance.
 
-**Bài tập D — Severity downgrade.** Nhóm xác định evidence, stability window, approver và cách giữ severity history.
+**Exercise D — Severity downgrade.** Team determines evidence, stability window, approver, and preserving severity history.
 
-**Bài tập E — Leadership và responders cần mức chi tiết khác nhau.** Nhóm viết hai update từ cùng facts mà không làm thay đổi ý nghĩa.
+**Exercise E — Leadership and responders need different detail.** Team writes two updates from the same facts without changing meaning.
 
-**Bài tập F — Dashboard stale.** Nhóm sửa status, nêu telemetry gap và chọn evidence thay thế.
+**Exercise F — Stale dashboard.** Team corrects status, states telemetry gap, and picks substitute evidence.
 
-### 24.2. Câu hỏi postmortem
+### 24.2. Postmortem Questions
 
-- Severity có được xác nhận theo policy và có history không?
-- Impact có numerator/denominator, time window và scope dimensions?
-- Request, transaction, session và customer có bị nhầm?
-- Known facts, estimates, hypotheses và unknowns có được phân biệt?
-- Mitigation có trạng thái applied/validating/effective và evidence?
-- Service recovery có bị nhầm với data recovery?
-- Status update có next action, owner và next update time?
-- Audience và approval có phù hợp classification?
-- Correction có minh bạch và giữ version?
-- Dashboard freshness và telemetry gaps có được công bố?
-- Handoff có người nhận xác nhận?
-- Có metric về update quality, traceability và actionability?
+- Was severity confirmed under policy with preserved history?
+- Did impact include numerator/denominator, time window, and scope dimensions?
+- Were requests, transactions, sessions, and customers confused?
+- Were known facts, estimates, hypotheses, and unknowns separated?
+- Did mitigations show applied/validating/effective states with evidence?
+- Was service recovery confused with data recovery?
+- Did status updates have next actions, owners, and next update times?
+- Were audiences and approvals appropriate for classification?
+- Were corrections transparent and versioned?
+- Were dashboard freshness and telemetry gaps disclosed?
+- Did handoffs have explicit receiver confirmation?
+- Were update quality, traceability, and actionability measured?
 
-Hành động cải tiến nên có owner, deadline và tiêu chí nghiệm thu: severity communication policy, impact taxonomy, metric definitions, status templates, source-of-truth mapping, mitigation state model, approval workflow, correction process và tabletop định kỳ. Tập trung cải thiện hệ thống truyền thông và dữ liệu, không quy lỗi cho cá nhân.
+Improvement actions should have owners, deadlines, and acceptance criteria: severity communication policy, impact taxonomy, metric definitions, status templates, source-of-truth mapping, mitigation state model, approval workflow, correction process, and regular tabletops. Focus on improving communication and data systems, not blaming individuals.
 
-## 25. Checklist cho mỗi status update
+## 25. Checklist for Every Status Update
 
-- [ ] Có incident ID, severity, state và as-of timestamp/timezone.
-- [ ] Severity hiện tại được xác nhận; thay đổi có reason, actor và evidence.
-- [ ] Impact nêu service, journey, region, tenant/segment và time window phù hợp.
-- [ ] Số liệu có numerator/denominator, đơn vị và nguồn.
-- [ ] Phân biệt request, transaction, session và customer.
-- [ ] Confirmed, observed, estimated, suspected và unknown được gắn nhãn.
-- [ ] Unknown có owner và checkpoint.
-- [ ] Mitigation nêu mục tiêu, phạm vi, owner và trạng thái.
-- [ ] Applied được phân biệt với validating và effective.
-- [ ] Kết quả có metric/journey evidence và freshness.
-- [ ] Service state và data state được báo riêng khi cần.
-- [ ] Residual risk, workaround limit và stop condition được nêu.
-- [ ] Next action có owner và due/checkpoint.
-- [ ] Next update time được ghi.
-- [ ] Audience/classification và approval phù hợp.
-- [ ] Không có claim recovery/root cause/customer impact chưa được xác minh.
-- [ ] Dashboard/evidence links đúng scope và quyền truy cập.
-- [ ] Correction được gửi khi thông tin cũ sai hoặc thay đổi trọng yếu.
-- [ ] Timeline và severity history được lưu trong incident record.
-- [ ] Handoff có người nhận và ownership rõ.
+- [ ] Incident ID, severity, state, and as-of timestamp/timezone present.
+- [ ] Current severity confirmed; changes include reason, actor, and evidence.
+- [ ] Impact states service, journey, region, tenant/segment, and time window as appropriate.
+- [ ] Figures include numerator/denominator, unit, and source.
+- [ ] Requests, transactions, sessions, and customers are distinguished.
+- [ ] Confirmed, observed, estimated, suspected, and unknown are labeled.
+- [ ] Unknowns have owners and checkpoints.
+- [ ] Mitigation states goal, scope, owner, and status.
+- [ ] Applied is separated from validating and effective.
+- [ ] Results include metric/journey evidence and freshness.
+- [ ] Service state and data state are reported separately when needed.
+- [ ] Residual risks, workaround limits, and stop conditions are stated.
+- [ ] Next actions have owners and due/checkpoints.
+- [ ] Next update time is recorded.
+- [ ] Audience/classification and approvals are appropriate.
+- [ ] No unverified claims of recovery/root cause/customer impact.
+- [ ] Dashboard/evidence links match scope and access controls.
+- [ ] Corrections are sent when old info was wrong or changed materially.
+- [ ] Timeline and severity history are stored in the incident record.
+- [ ] Handoffs have receivers and clear ownership.
 
-**Ghi nhớ:** Một status update tốt trả lời ba câu hỏi theo cùng một mốc thời gian: **incident nghiêm trọng đến đâu, phạm vi nào đã bị ảnh hưởng và đội đang áp dụng biện pháp gì với kết quả ra sao**. Hãy nêu bằng chứng, phân biệt fact với unknown, gắn owner và bước tiếp theo, rồi điều chỉnh mức chi tiết theo audience. Truyền thông chính xác giúp tổ chức phối hợp và ra quyết định mà không phóng đại, che giấu hoặc biến giả thuyết thành sự thật.
+**Key Takeaway:** A good status update answers three questions at the same timestamp: **how severe the incident is, what scope is affected, and what measures the team is applying with what outcome**. Cite evidence, separate facts from unknowns, attach owners and next steps, and adjust detail to the audience. Accurate communication enables the organization to coordinate and decide without exaggerating, concealing, or turning hypotheses into truth.

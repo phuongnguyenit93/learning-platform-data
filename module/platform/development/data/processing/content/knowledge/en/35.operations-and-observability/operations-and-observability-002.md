@@ -1,103 +1,103 @@
-# Theo dõi trạng thái chạy, hoàn thành, thất bại và đã hủy
+# Tracking Running, Completed, Failed, and Cancelled States
 
-## 1. Vì sao pipeline cần trạng thái vận hành rõ ràng?
+## 1. Why Does a Pipeline Need Explicit Operational States?
 
-Trong module **DATA_PROCESSING**, một pipeline đọc dữ liệu, **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** bằng Java Collections và Stream API. Khi triển khai thành batch, luồng sự kiện liên tục hoặc công việc phân tán, hệ thống không chỉ cần biết **kết quả đúng hay sai** mà còn phải trả lời:
+In the **DATA_PROCESSING** module, a pipeline reads data, **normalizes, filters, transforms, joins, groups, and aggregates** using Java Collections and the Stream API. When deployed as batch, continuous event streams, or distributed jobs, the system must not only know **whether the result is right or wrong**, but also answer:
 
-- Công việc đã được tiếp nhận nhưng đang **chờ chạy**, hay thực sự đang dùng CPU/I/O?
-- Bản ghi đã qua bước `filter` nhưng chưa qua `join` có được coi là hoàn thành không?
-- Một tác vụ thất bại vì dữ liệu hỏng, nguồn I/O lỗi hay executor quá tải?
-- Người dùng gửi yêu cầu **hủy** thì chương trình đã dừng thật chưa, hay mới ghi nhận yêu cầu?
-- Kết quả tổng hợp đã tính xong nhưng chưa ghi/commit đến đích có được coi là thành công không?
-- Sau khi worker mất kết nối hoặc tiến trình chết, ai xác định công việc còn chạy hay đã kẹt?
+- Has the job been accepted and is **waiting to run**, or is it actually using CPU/I/O?
+- Should a record that passed `filter` but has not yet passed `join` be considered completed?
+- Did a task fail because of corrupt data, source I/O errors, or an overloaded executor?
+- When a user sends a **cancel** request, has the program actually stopped, or has it only acknowledged the request?
+- If the aggregated result is computed in memory but not yet written/committed to the sink, should it be considered successful?
+- After a worker loses connectivity or a process dies, who determines whether the job is still running or stuck?
 
-Nếu chỉ có cờ `isRunning`, ta không thể phân biệt công việc chưa chạy, thất bại, bị hủy hoặc đã chạy xong. Ngược lại, một dashboard chỉ có số “thành công” mà không ghi lỗi hoặc yêu cầu hủy có thể tạo cảm giác hệ thống khỏe dù dữ liệu đang mất.
+With only an `isRunning` flag, you cannot distinguish a job that has not started, failed, was cancelled, or finished. Conversely, a dashboard showing only a "succeeded" count without recording failures or cancel requests can create the illusion of a healthy system while data is being lost.
 
-**Mục tiêu:** định nghĩa trạng thái có ý nghĩa, quản lý chuyển trạng thái đúng, phát sự kiện/metric để quan sát và phục hồi khi lỗi. Đây là nền tảng cho **vận hành, đối soát chất lượng dữ liệu, điều tiết tải và kiểm chứng kết quả**.
+**Goal:** define meaningful states, manage state transitions properly, emit events/metrics for observability, and recover on failure. This is the foundation for **operations, data quality reconciliation, load shedding/throttling, and result verification**.
 
-## 2. Định nghĩa trạng thái và mốc hoàn thành
+## 2. State Definitions and Completion Milestones
 
-Một mô hình phổ biến dành cho **một lần chạy** (*run*) của pipeline:
+A common model for **one execution** (*run*) of a pipeline:
 
-| Trạng thái | Ý nghĩa | Có kết thúc không? |
+| State | Meaning | Is it terminal? |
 | --- | --- | --- |
-| `QUEUED` | Đã nhận yêu cầu, chưa bắt đầu xử lý; có thể đang chờ executor hoặc hệ thống điều phối | Không |
-| `RUNNING` | Worker đã bắt đầu thực thi công đoạn được giao | Không |
-| `CANCEL_REQUESTED` | Đã nhận yêu cầu hủy nhưng chưa xác nhận việc dừng hoàn tất | Không |
-| `COMPLETED` | Đã đáp ứng **điều kiện thành công được định nghĩa** cho run | Có |
-| `FAILED` | Run không thể hoàn thành đúng hợp đồng và được đánh dấu thất bại | Có |
-| `CANCELLED` | Run không tiếp tục xử lý và việc hủy đã được xác nhận theo hợp đồng | Có |
+| `QUEUED` | Request accepted, processing not started; may be waiting for an executor or orchestrator | No |
+| `RUNNING` | Worker has begun executing the assigned stage | No |
+| `CANCEL_REQUESTED` | Cancellation request received, but full stop is not yet confirmed | No |
+| `COMPLETED` | Met the **defined success criteria** for the run | Yes |
+| `FAILED` | Run could not complete per contract and is marked failed | Yes |
+| `CANCELLED` | Run is no longer processing and cancellation is confirmed per contract | Yes |
 
-**Trạng thái kết thúc (terminal)** là `COMPLETED`, `FAILED` và `CANCELLED`. Với một lần chạy đã đóng sổ, chỉ **một** trong ba kết quả này được ghi nhận.
+**Terminal states** are `COMPLETED`, `FAILED`, and `CANCELLED`. For a closed run, only **one** of these three outcomes is recorded.
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> RUNNING: worker nhận việc
-    QUEUED --> CANCELLED: hủy trước khi chạy
-    QUEUED --> FAILED: từ chối lập lịch / lỗi điều phối
-    RUNNING --> COMPLETED: kết quả đạt điều kiện commit
-    RUNNING --> FAILED: lỗi không phục hồi
-    RUNNING --> CANCEL_REQUESTED: yêu cầu hủy
-    CANCEL_REQUESTED --> CANCELLED: worker dừng và xác nhận
-    CANCEL_REQUESTED --> FAILED: hủy không thực hiện được / lỗi được xác nhận
+    QUEUED --> RUNNING: worker picks up job
+    QUEUED --> CANCELLED: cancelled before running
+    QUEUED --> FAILED: scheduling rejected / orchestration error
+    RUNNING --> COMPLETED: result meets commit condition
+    RUNNING --> FAILED: unrecoverable error
+    RUNNING --> CANCEL_REQUESTED: cancel requested
+    CANCEL_REQUESTED --> CANCELLED: worker stopped and confirmed
+    CANCEL_REQUESTED --> FAILED: cancel could not complete / error confirmed
     COMPLETED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
 ```
 
-Sơ đồ là **hợp đồng trạng thái minh họa**, không phải enum bắt buộc của Java hay mọi framework. Một hệ thống có thể bổ sung `VALIDATING`, `RETRY_WAIT`, `COMMITTING`, `TIMED_OUT`; phải định nghĩa các trạng thái đó có kết thúc hay không và cách chúng chuyển tiếp.
+The diagram is an **illustrative state contract**, not a mandatory enum in Java or every framework. A system may add `VALIDATING`, `RETRY_WAIT`, `COMMITTING`, or `TIMED_OUT`; it must define whether those states are terminal and how they transition.
 
-### Phải định nghĩa “COMPLETED” ở đúng ranh giới
+### Define "COMPLETED" at the Right Boundary
 
-Ví dụ một batch tổng hợp doanh thu gồm:
+For example, a daily revenue aggregation batch consists of:
 
-1. Đọc thành công 10.000 dòng.
-2. Chuẩn hóa/lọc/nhóm và tính xong các kết quả trong RAM.
-3. Ghi kết quả vào database.
-4. Database xác nhận commit.
-5. Ghi nhận run thành công cùng phiên bản dữ liệu đầu ra.
+1. Successfully reading 10,000 rows.
+2. Normalizing/filtering/grouping and computing results in RAM.
+3. Writing results to the database.
+4. Database confirming commit.
+5. Recording the run as succeeded along with the output data version.
 
-Nếu hợp đồng nghiệp vụ yêu cầu báo cáo đã được **commit**, việc hoàn tất bước 2 **chưa đủ** để gọi là `COMPLETED`. Nó mới là `RESULT_READY` hoặc “đã tính toán xong, chờ công bố”. Trạng thái thành công phải gắn với **sản phẩm đầu ra thực sự cần bàn giao**.
+If the business contract requires the report to be **committed**, completing step 2 is **not enough** to call it `COMPLETED`. It is only `RESULT_READY` or "computed, awaiting publication." Success state must be tied to the **actual deliverable output**.
 
-Ngược lại, với một hàm Java chỉ được giao trả `Map<String,Long>`, `COMPLETED` có thể là lúc Future trả map thành công. Hai bài toán dùng mốc hoàn thành khác nhau, nên metric cần ghi rõ phạm vi.
+Conversely, for a Java function whose only job is returning `Map<String,Long>`, `COMPLETED` may be when the Future successfully returns the map. The two problems use different completion milestones, so metrics must explicitly state their scope.
 
-## 3. Chuyển trạng thái phải có người sở hữu và quy tắc
+## 3. State Transitions Must Have an Owner and Rules
 
-Không cho phép bất kỳ thread nào cũng có thể tùy tiện gọi `state = COMPLETED`. Mỗi chuyển trạng thái cần một **điều kiện**, **người hoặc thành phần thực hiện**, **thời điểm** và **dữ liệu chứng minh**.
+No arbitrary thread should be allowed to call `state = COMPLETED` casually. Each state transition needs a **condition**, an **actor or component executing it**, a **timestamp**, and **supporting evidence**.
 
-| Chuyển trạng thái | Điều kiện gợi ý | Thành phần chịu trách nhiệm |
+| State transition | Suggested condition | Responsible component |
 | --- | --- | --- |
-| Nhận việc → `QUEUED` | Đã xác thực request, ghi nhận job và khóa định danh | Scheduler/API |
-| `QUEUED → RUNNING` | Worker nhận ownership/lease hợp lệ | Scheduler/worker |
-| `RUNNING → COMPLETED` | Tất cả bước bắt buộc và commit đầu ra đã thành công | Worker + tầng commit |
-| `RUNNING → FAILED` | Lỗi không thể phục hồi theo chính sách của run | Worker/scheduler |
-| `RUNNING → CANCEL_REQUESTED` | Yêu cầu hủy hợp lệ, run chưa terminal | API/scheduler |
-| `CANCEL_REQUESTED → CANCELLED` | Không còn công việc ảnh hưởng đầu ra, đã dọn dẹp theo hợp đồng | Worker/scheduler |
-| `QUEUED → CANCELLED` | Công việc được loại khỏi khả năng thực thi trước khi chạy | Scheduler |
+| Receive job → `QUEUED` | Request validated, job and identifier key recorded | Scheduler/API |
+| `QUEUED → RUNNING` | Worker acquires valid ownership/lease | Scheduler/worker |
+| `RUNNING → COMPLETED` | All required steps and output commit succeeded | Worker + commit layer |
+| `RUNNING → FAILED` | Unrecoverable error per run policy | Worker/scheduler |
+| `RUNNING → CANCEL_REQUESTED` | Valid cancel request, run not yet terminal | API/scheduler |
+| `CANCEL_REQUESTED → CANCELLED` | No remaining work affects output, cleaned up per contract | Worker/scheduler |
+| `QUEUED → CANCELLED` | Job removed from execution eligibility before running | Scheduler |
 
-Ba nguyên tắc vận hành:
+Three operational principles:
 
-1. **Terminal là trạng thái cuối cùng của cùng một run:** không đổi `FAILED` thành `COMPLETED` sau một retry mà không có mô hình attempt rõ ràng. Nếu chạy lại toàn bộ, tạo `attemptId` mới hoặc run mới theo chính sách.
-2. **Chuyển trạng thái nguyên tử:** dùng khóa đồng bộ, Compare-And-Set hoặc giao dịch trên kho metadata để tránh vừa hủy vừa hoàn thành cùng lúc.
-3. **Bất biến kết quả:** `COMPLETED` chỉ được đánh dấu khi đầu ra đạt hợp đồng; một exception xảy ra sau khi ghi một phần dữ liệu phải được đối soát, không âm thầm gán thành công.
+1. **Terminal is the final state of a given run:** do not change `FAILED` to `COMPLETED` after a retry without an explicit attempt model. If rerunning everything, create a new `attemptId` or a new run per policy.
+2. **Atomic state transitions:** use synchronization locks, Compare-And-Set, or transactions on the metadata store to prevent cancelling and completing simultaneously.
+3. **Result invariant:** `COMPLETED` is only marked when output satisfies the contract; an exception occurring after partial writes must be reconciled rather than silently marking success.
 
-Trên nhiều worker, dùng **version hoặc fencing token**: một worker giữ lease cũ không được phép ghi đè trạng thái mới hay commit kết quả của một attempt đã bị thay thế. Đồng hồ hệ thống có thể lệch giữa máy; các quyết định ownership nên dựa vào cơ chế lưu trữ/lease nhất quán, không chỉ so thời gian từ hai máy.
+Across multiple workers, use a **version or fencing token**: a worker holding a stale lease must not be allowed to overwrite a newer state or commit results for an attempt that has already been superseded. System clocks can drift between machines; ownership decisions should rely on a consistent storage/lease mechanism, not merely comparing timestamps from two machines.
 
-## 4. Phân biệt trạng thái, tiến độ, sức khỏe và kết quả
+## 4. Distinguishing State, Progress, Health, and Outcome
 
-Bốn loại thông tin sau cần được quan sát riêng:
+The following four types of information should be observed separately:
 
-| Nhóm thông tin | Trả lời | Ví dụ |
+| Information group | Answers | Examples |
 | --- | --- | --- |
-| **State/status** | Run đang ở giai đoạn nào, kết thúc bằng kết quả gì? | `RUNNING`, `FAILED` |
-| **Progress** | Đã xử lý bao nhiêu đơn vị so với kế hoạch? | 8.500/10.000 bản ghi, 17/20 partition |
-| **Health/liveness** | Worker còn sống và tạo tiến triển không? | Heartbeat, thời điểm tiến triển gần nhất, lag |
-| **Outcome/artifact** | Đầu ra có hợp lệ và đã công bố chưa? | 6 báo cáo khu vực, checksum, commit ID |
+| **State/status** | Which phase is the run in, and what outcome did it end with? | `RUNNING`, `FAILED` |
+| **Progress** | How many units have been processed compared to the plan? | 8,500/10,000 records, 17/20 partitions |
+| **Health/liveness** | Is the worker still alive and making progress? | Heartbeat, last progress timestamp, lag |
+| **Outcome/artifact** | Is the output valid and published yet? | 6 regional reports, checksum, commit ID |
 
-Một worker có trạng thái `RUNNING` không nhất thiết **đang tiến triển**: nó có thể chờ I/O, deadlock hoặc chờ một partition bị kẹt. Heartbeat vẫn được gửi cũng không chứng minh việc xử lý tiến về phía trước.
+A worker in state `RUNNING` is not necessarily **making progress**: it may be blocked on I/O, deadlocked, or waiting on a stuck partition. Continued heartbeats also do not prove forward processing progress.
 
-Ví dụ:
+Example:
 
 ```text
 jobId: batch-2026-11-29
@@ -105,26 +105,26 @@ state: RUNNING
 inputSeen: 8500
 validRecords: 8420
 rejectedRecords: 80
-expectedRecords: 10000       (nếu nguồn có số lượng chắc chắn)
+expectedRecords: 10000       (if source has a known count)
 activePartitions: 2
 lastProgressAt: 10:14:20Z
 lastHeartbeatAt: 10:14:28Z
 resultsCommitted: 0
 ```
 
-**Không mặc định phần trăm tiến độ luôn biết trước.** Trong streaming, nguồn có thể vô hạn. Với batch đọc từ nhiều file, chỉ số số dòng dự kiến cũng có thể chưa biết hoặc thay đổi nếu nguồn không được đóng băng. Khi đó công bố số bản ghi đã xử lý, watermark/offset hoặc số partition đã chốt thay vì hiển thị “87%” thiếu căn cứ.
+**Do not assume percentage progress is always known in advance.** In streaming, sources can be unbounded. Even in batch reading multiple files, expected row count may be unknown or changing if the source is not frozen. In such cases, report processed record counts, watermarks/offsets, or finalized partitions rather than displaying an unfounded "87%".
 
-## 5. Ví dụ Java 11: theo dõi run trên ExecutorService
+## 5. Java 11 Example: Tracking Runs on ExecutorService
 
-Ví dụ sau dùng **Java 11+ và JDK thuần** để minh họa:
+The following example uses **Java 11+ and plain JDK** to illustrate:
 
-- Một job được ghi nhận ở `QUEUED` rồi chuyển sang `RUNNING` khi worker bắt đầu.
-- Chạy thành công tạo `COMPLETED` và kết quả tổng hợp doanh thu theo khu vực.
-- Dòng CSV sai tạo `FAILED` với mã lỗi đã được giảm thông tin.
-- Một job bị hủy **trước khi bắt đầu** chuyển sang `CANCELLED`.
-- Yêu cầu hủy khi đang chạy chuyển qua `CANCEL_REQUESTED` và worker chỉ xác nhận `CANCELLED` sau khi thoát khỏi vòng xử lý.
+- A job is recorded as `QUEUED` and transitions to `RUNNING` when the worker starts.
+- A successful run produces `COMPLETED` and aggregated revenue by region.
+- A malformed CSV row produces `FAILED` with a sanitized error code.
+- A job cancelled **before starting** transitions to `CANCELLED`.
+- A cancel request while running transitions through `CANCEL_REQUESTED`, and the worker only confirms `CANCELLED` after exiting the processing loop.
 
-Chương trình không có tác dụng phụ bên ngoài: “commit” trong ví dụ là gán kết quả vào đối tượng tracker dưới khóa đồng bộ, **không phải xác nhận ghi database hoặc Kafka**. Trong hệ thống thật, cần mở rộng mốc thành công đến bước công bố theo hợp đồng.
+The program has no external side effects: "commit" in the example assigns the result into the tracker object under a synchronization lock, **not a confirmed database or Kafka write**. In a real system, extend the success milestone to the contractually required publication step.
 
 ```java
 import java.util.Arrays;
@@ -182,7 +182,7 @@ public final class PipelineStatusDemo {
         private final List<String> rows;
         private final CountDownLatch terminated = new CountDownLatch(1);
 
-        // Các trường dưới đây được bảo vệ bằng synchronized(this).
+        // Fields below are guarded by synchronized(this).
         private State state = State.QUEUED;
         private boolean cancelRequested;
         private Thread runner;
@@ -204,20 +204,20 @@ public final class PipelineStatusDemo {
 
         synchronized boolean requestCancel() {
             if (isTerminal(state)) {
-                return false; // Không hủy lại run đã terminal.
+                return false; // Do not re-cancel a terminal run.
             }
             if (state == State.CANCEL_REQUESTED) {
-                return true; // Yêu cầu đã được ghi nhận.
+                return true; // Request already recorded.
             }
 
             cancelRequested = true;
             if (state == State.QUEUED) {
-                state = State.CANCELLED; // Chưa bắt đầu xử lý.
+                state = State.CANCELLED; // Processing not yet started.
                 terminated.countDown();
             } else {
                 state = State.CANCEL_REQUESTED;
                 if (runner != null) {
-                    runner.interrupt(); // Chỉ là yêu cầu dừng.
+                    runner.interrupt(); // Only a stop request.
                 }
             }
             return true;
@@ -243,7 +243,7 @@ public final class PipelineStatusDemo {
         public void run() {
             synchronized (this) {
                 if (state != State.QUEUED) {
-                    return; // Đã bị hủy hoặc bị từ chối trước khi chạy.
+                    return; // Already cancelled or rejected before running.
                 }
                 state = State.RUNNING;
                 runner = Thread.currentThread();
@@ -254,7 +254,7 @@ public final class PipelineStatusDemo {
                 for (String row : rows) {
                     if (shouldCancel()
                             || Thread.currentThread().isInterrupted()) {
-                        throw new InterruptedException("Job được yêu cầu hủy");
+                        throw new InterruptedException("Job cancellation requested");
                     }
 
                     synchronized (this) {
@@ -263,13 +263,13 @@ public final class PipelineStatusDemo {
                     String[] fields = row.split(",", -1);
                     if (fields.length != 2
                             || fields[0].trim().isEmpty()) {
-                        throw new IllegalArgumentException("Sai CSV");
+                        throw new IllegalArgumentException("Invalid CSV");
                     }
                     String region = fields[0].trim()
                             .toUpperCase(Locale.ROOT);
                     long amount = Long.parseLong(fields[1].trim());
                     if (amount < 0) {
-                        throw new IllegalArgumentException("Amount âm");
+                        throw new IllegalArgumentException("Negative amount");
                     }
                     totals.merge(region, amount, Math::addExact);
                     synchronized (this) {
@@ -281,7 +281,7 @@ public final class PipelineStatusDemo {
                     if (cancelRequested) {
                         state = State.CANCELLED;
                     } else {
-                        // Chỉ bàn giao kết quả khi toàn bộ dữ liệu hợp lệ.
+                        // Deliver result only when all data is valid.
                         committed = Collections.unmodifiableMap(
                                 new TreeMap<>(totals));
                         state = State.COMPLETED;
@@ -327,7 +327,7 @@ public final class PipelineStatusDemo {
         TrackedJob stopped = new TrackedJob("job-cancelled",
                 Arrays.asList("HN,999"));
 
-        // Hủy trước khi worker có cơ hội chạy: kết quả có thể dự đoán.
+        // Cancel before worker has a chance to run: predictable outcome.
         stopped.requestCancel();
 
         try {
@@ -338,7 +338,7 @@ public final class PipelineStatusDemo {
             if (!ok.awaitTerminal(5)
                     || !bad.awaitTerminal(5)
                     || !stopped.awaitTerminal(5)) {
-                throw new IllegalStateException("Job chưa terminal");
+                throw new IllegalStateException("Job not terminal");
             }
             System.out.println(ok.snapshot());
             System.out.println(bad.snapshot());
@@ -353,7 +353,7 @@ public final class PipelineStatusDemo {
 }
 ```
 
-Các trạng thái cuối dự kiến (thứ tự xuất theo thứ tự gọi `println`):
+Expected final states (output order follows `println` call order):
 
 ```text
 job=job-ok state=COMPLETED seen=3 accepted=3 error=null result={HCM=80, HN=150}
@@ -361,21 +361,21 @@ job=job-bad state=FAILED seen=2 accepted=1 error=INVALID_DATA_OR_OVERFLOW result
 job=job-cancelled state=CANCELLED seen=0 accepted=0 error=null result={}
 ```
 
-### Những chi tiết cần hiểu
+### Details to Understand
 
-1. Việc tạo `TrackedJob` chỉ đưa vào `QUEUED`. Worker chuyển sang `RUNNING` **trong `run()`**, không phải khi gọi `execute`.
-2. `snapshot()` dùng cùng khóa với các lần cập nhật để tránh đọc trạng thái và bộ đếm nửa chừng. Bộ đếm `seen` biểu diễn các bản ghi worker đã bắt đầu xử lý; `accepted` là các bản ghi đã được chấp nhận.
-3. Bước tổng hợp chỉ lưu trong biến cục bộ. Nếu gặp lỗi hoặc hủy, `committed` vẫn là map rỗng. Điều này giúp tránh **công bố kết quả một phần trong ví dụ**, không giải quyết giao dịch với sink bên ngoài.
-4. `requestCancel()` trên job còn `QUEUED` chuyển trực tiếp sang `CANCELLED`. Runnable có thể vẫn còn trong hàng đợi executor nhưng khi được chạy sẽ thoát ngay, không xử lý bản ghi.
-5. Khi `RUNNING`, yêu cầu hủy ghi nhận `CANCEL_REQUESTED` và gọi `interrupt()`. Worker kiểm tra cờ ở ranh giới mỗi bản ghi rồi xác nhận đã dừng. Một lời gọi I/O không hỗ trợ interrupt có thể không dừng nhanh; trong hệ thống thật còn cần timeout/cơ chế đóng client.
-6. `markRejectedByExecutor()` đảm bảo việc không thể đưa vào executor không bị bỏ lại vô hạn ở `QUEUED`. Đối với hệ thống có retry tiếp nhận, trạng thái và lý do phải phản ánh chính sách thực tế.
-7. Đây là **tracker trong RAM**, không sống qua restart. Khi tiến trình bị chấm dứt bất ngờ, có lỗi dạng `Error` nghiêm trọng hoặc tác vụ bị lấy khỏi queue bởi shutdown, trạng thái có thể không được cập nhật như mong đợi; cần kho trạng thái bền vững và cơ chế reconciliation ở môi trường sản xuất.
+1. Creating a `TrackedJob` only puts it in `QUEUED`. The worker transitions to `RUNNING` **inside `run()`**, not when `execute` is called.
+2. `snapshot()` uses the same lock as updates to avoid reading half-updated state and counters. The `seen` counter represents records the worker started processing; `accepted` represents accepted records.
+3. Aggregation is stored only in a local variable. On error or cancellation, `committed` remains an empty map. This avoids **publishing partial results in the example**, though it does not solve transactions with external sinks.
+4. `requestCancel()` on a job still in `QUEUED` transitions directly to `CANCELLED`. The Runnable may remain in the executor queue, but when executed it exits immediately without processing records.
+5. When `RUNNING`, a cancel request records `CANCEL_REQUESTED` and calls `interrupt()`. The worker checks the flag at each record boundary and confirms stoppage. A non-interruptible I/O call may not stop promptly; in real systems, timeouts/client-close mechanisms are also needed.
+6. `markRejectedByExecutor()` ensures jobs that cannot be submitted to the executor are not left indefinitely in `QUEUED`. For systems with admission retries, state and reason must reflect actual policy.
+7. This is an **in-RAM tracker**, not surviving restarts. When a process is terminated unexpectedly, encounters a severe `Error`, or has tasks drained from the queue on shutdown, state may not update as expected; a durable state store and reconciliation mechanism are needed in production.
 
-Ví dụ ưu tiên minh họa **chuyển trạng thái**; đồng bộ từng bản ghi có thể ảnh hưởng throughput. Trong dịch vụ thực, thường thu thập progress bằng counter thread-safe rồi snapshot theo nhịp, hoặc lưu mốc theo batch/partition để tránh khóa nóng.
+The example prioritizes illustrating **state transitions**; synchronizing per record can hurt throughput. In real services, progress is typically collected via thread-safe counters and snapshotted periodically, or checkpointed by batch/partition to avoid lock contention.
 
-## 6. Kết hợp với CompletableFuture: kết thúc Future chưa chắc kết thúc nghiệp vụ
+## 6. Combining with CompletableFuture: Future Completion Is Not Necessarily Business Completion
 
-`CompletableFuture` có các trạng thái hoàn thành cơ bản: hoàn thành thành công, hoàn thành ngoại lệ hoặc bị hủy. Ta có thể dùng `isDone()`, `isCompletedExceptionally()`, `isCancelled()` để **quan sát Future**, nhưng đây không phải mô hình đầy đủ của một **pipeline có nhiều công đoạn**.
+`CompletableFuture` has basic completion states: completed normally, completed exceptionally, or cancelled. You can use `isDone()`, `isCompletedExceptionally()`, and `isCancelled()` to **observe the Future**, but this is not a complete model of a **multi-stage pipeline**.
 
 ```java
 CompletableFuture<Map<String, Long>> future =
@@ -386,7 +386,7 @@ CompletableFuture<Map<String, Long>> future =
 
 future.whenComplete((result, error) -> {
     if (error == null) {
-        // Hoàn thành phép tính, chưa chắc sink đã commit.
+        // Computation finished; sink may not have committed yet.
         recordStageOutcome("aggregate", "success");
     } else {
         recordStageOutcome("aggregate", "error");
@@ -394,7 +394,7 @@ future.whenComplete((result, error) -> {
 });
 ```
 
-Các hàm `loadAndAggregate`, `recordStageOutcome`, biến `source` và `cpuExecutor` là thành phần giả định để minh họa API, không phải chương trình tự chạy. Nếu bước tiếp theo cần **ghi kết quả bất đồng bộ**, nên nối chúng thành một stage:
+Functions `loadAndAggregate`, `recordStageOutcome`, and variables `source` and `cpuExecutor` are hypothetical components to illustrate the API, not a standalone runnable program. If the next step needs to **write results asynchronously**, chain them into a stage:
 
 ```java
 CompletableFuture<CommitReceipt> completePipeline =
@@ -403,97 +403,97 @@ CompletableFuture<CommitReceipt> completePipeline =
                 .thenCompose(result -> sink.writeAsync(result));
 ```
 
-Ở đây `loadFuture` và `sink` là các thành phần đã được khởi tạo trong ứng dụng; `sink.writeAsync(...)` phải trả Future chỉ hoàn tất khi đạt ranh giới **ghi/ack** đã định nghĩa. Khi đó thành công của `completePipeline` có ý nghĩa mạnh hơn thành công của riêng phép aggregate.
+Here `loadFuture` and `sink` are already-initialized components in the application; `sink.writeAsync(...)` must return a Future that only completes upon reaching the defined **write/ack** boundary. Then success of `completePipeline` carries stronger meaning than success of aggregation alone.
 
-### Những điều không được suy ra từ Future
+### What Must Not Be Inferred from a Future
 
-- `future.isDone() == true` chỉ có nghĩa Future đã hoàn thành dưới một hình thức nào đó, **không đồng nghĩa thành công**.
-- `future.isCompletedExceptionally()` có thể đúng với trường hợp hủy; dùng thêm `isCancelled()` khi muốn phân loại.
-- `join()` và `get()` có thể chặn thread gọi khi chưa có kết quả. Đặt chúng ở ranh giới điều phối phù hợp, không để worker CPU chờ I/O bất lợi.
-- `orTimeout(...)` hoàn tất Future bằng lỗi khi quá hạn, nhưng **không bảo đảm tác vụ I/O nền đã dừng**.
-- `CompletableFuture.cancel(true)` đánh dấu Future bị hủy theo hợp đồng Future; trong triển khai CompletableFuture, cờ `mayInterruptIfRunning` **không điều khiển interrupt của công việc đang chạy**. Không lấy việc Future báo cancelled làm bằng chứng chắc chắn rằng thao tác nguồn/đích đã ngừng.
+- `future.isDone() == true` only means the Future finished in some way, **not synonymous with success**.
+- `future.isCompletedExceptionally()` can be true for cancellation as well; also check `isCancelled()` when classifying.
+- `join()` and `get()` can block the calling thread until a result is ready. Place them at appropriate orchestration boundaries, not blocking CPU workers on I/O unfavorably.
+- `orTimeout(...)` completes the Future exceptionally upon timeout, but **does not guarantee the background I/O task has stopped**.
+- `CompletableFuture.cancel(true)` marks the Future cancelled per the Future contract; in `CompletableFuture`'s implementation, the `mayInterruptIfRunning` flag **does not interrupt the running task**. Do not take Future reporting cancelled as proof that source/sink operations have ceased.
 
-Vì vậy, nếu ứng dụng cần hiển thị rõ `CANCEL_REQUESTED` và `CANCELLED`, hãy có mô hình điều phối/hủy hợp tác riêng; không chỉ copy các cờ của `CompletableFuture` sang dashboard.
+Therefore, if an application needs to clearly display `CANCEL_REQUESTED` and `CANCELLED`, implement an explicit cooperative orchestration/cancellation model; do not simply copy `CompletableFuture` flags onto the dashboard.
 
-## 7. Hủy, timeout và kết thúc một phần
+## 7. Cancellation, Timeouts, and Partial Termination
 
-### Hủy là một quy trình, không chỉ là một lời gọi
+### Cancellation Is a Process, Not a Single Call
 
-Một yêu cầu hủy an toàn có thể đi qua các bước:
+A safe cancel request can go through these steps:
 
-1. Xác thực quyền hủy, kiểm tra run chưa terminal; ghi yêu cầu với `requestId`.
-2. Chuyển `RUNNING → CANCEL_REQUESTED` theo phép cập nhật nguyên tử.
-3. Ngừng lấy thêm đầu vào hoặc phân phát partition; báo worker hủy qua cờ, interrupt, cancellation token hoặc API tương ứng.
-4. Đợi worker hoàn tất các điểm an toàn, giải phóng nguồn I/O, khép các giao dịch đang mở.
-5. Quyết định xử lý **đầu ra đã commit**: giữ, đánh dấu partial, hoặc thực hiện rollback/compensating action theo hợp đồng.
-6. Xác nhận `CANCELLED` khi các điều kiện dừng được đáp ứng; nếu không thể xác nhận, tiếp tục cảnh báo hoặc chuyển trạng thái khác theo chính sách.
+1. Authorize cancel permission, verify the run is not yet terminal; record the request with `requestId`.
+2. Atomically transition `RUNNING → CANCEL_REQUESTED`.
+3. Stop fetching new input or assigning partitions; signal workers to cancel via flag, interrupt, cancellation token, or corresponding API.
+4. Wait for workers to reach safe points, release I/O resources, and close open transactions.
+5. Decide how to handle **already-committed output**: keep, mark partial, or execute rollback/compensating actions per contract.
+6. Confirm `CANCELLED` when stop conditions are met; if confirmation cannot be obtained, continue alerting or transition to another state per policy.
 
-**Một kết quả đã được database commit có thể không thể “hủy” bằng cách interrupt Java thread.** Nếu job tạo báo cáo một phần trước yêu cầu hủy, cần ghi rõ kết quả nào đã tồn tại và cơ chế dọn dẹp nào đã chạy. Không âm thầm ghi `CANCELLED` rồi coi dữ liệu đã tự trở về ban đầu.
+**A result already committed by the database cannot be "cancelled" by interrupting a Java thread.** If a job produced a partial report before cancellation, clearly record which results exist and which cleanup ran. Never silently record `CANCELLED` and assume data automatically reverted.
 
-### Timeout không đồng nghĩa hủy thành công
+### Timeout Does Not Equal Successful Cancellation
 
-| Tình huống | Sự thật quan sát được | Trạng thái/metric nên thể hiện |
+| Scenario | Observable fact | State/metric that should be reflected |
 | --- | --- | --- |
-| `Future.get(5, SECONDS)` hết thời gian chờ | Thread gọi không đợi tiếp; công việc nền có thể vẫn chạy | Timeout của **lời chờ**, không tự đánh dấu job cancelled |
-| HTTP client timeout | Một request lỗi/quá hạn; server ngoài có thể đã thực hiện tác dụng phụ | Lỗi/timeout ở stage I/O, cần đối soát trạng thái đích |
-| `orTimeout` của CompletableFuture | Future hoàn thành ngoại lệ | Không khẳng định underlying task bị ngắt |
-| Người dùng gửi cancel | Đã có yêu cầu hủy | `CANCEL_REQUESTED` cho tới khi xác minh kết quả |
-| Worker dừng thật, output được xử lý đúng hợp đồng | Đã hoàn tất quy trình hủy | `CANCELLED` |
+| `Future.get(5, SECONDS)` times out | Calling thread stops waiting; background work may still be running | Timeout of **the wait**, does not automatically mark job cancelled |
+| HTTP client timeout | One request failed/timed out; external server may have executed side effects | I/O stage error/timeout, requires reconciling sink state |
+| `CompletableFuture.orTimeout` | Future completes exceptionally | Does not assert underlying task was interrupted |
+| User sends cancel | Cancellation request exists | `CANCEL_REQUESTED` until outcome is verified |
+| Worker actually stops, output handled per contract | Cancellation workflow finished | `CANCELLED` |
 
-Muốn hiển thị trạng thái `TIMED_OUT` như một terminal riêng cũng được, nhưng phải định nghĩa rõ: đã chỉ **vượt deadline** hay đã **dừng sạch**? Nếu không, dùng `FAILED` với `failureCode=DEADLINE_EXCEEDED` và tách tiến trình dừng/hủy khi phù hợp.
+You may expose `TIMED_OUT` as a separate terminal state if desired, but you must define clearly: does it only mean **deadline exceeded** or **cleanly stopped**? Otherwise, use `FAILED` with `failureCode=DEADLINE_EXCEEDED` and separate the stop/cleanup process where appropriate.
 
-## 8. Retry: phân biệt một job với các attempt
+## 8. Retries: Distinguishing a Job from Attempts
 
-Retry thường làm sai số liệu nếu chỉ theo dõi một trạng thái duy nhất.
+Retries often skew metrics if only a single state is tracked.
 
-Ví dụ:
+Example:
 
 ```text
 jobId = revenue-day-2026-11-29
 attempt-1: RUNNING -> FAILED       (DB timeout)
 attempt-2: QUEUED -> RUNNING -> COMPLETED
-job cuối cùng: COMPLETED          (theo chính sách retry của workflow)
+final job: COMPLETED               (per workflow retry policy)
 ```
 
-Không nên đổi record của `attempt-1` từ `FAILED` thành `COMPLETED`: việc đó xóa mất lịch sử lỗi và khiến biểu đồ failure rate bị thấp hơn thực tế.
+Do not overwrite `attempt-1`'s record from `FAILED` to `COMPLETED`: doing so erases failure history and makes the failure rate chart appear lower than reality.
 
-Một mô hình dữ liệu:
+A data model:
 
-| Đối tượng | Khóa | Trạng thái, ý nghĩa |
+| Entity | Key | State, meaning |
 | --- | --- | --- |
-| **Logical job** | `jobId` | Mục tiêu nghiệp vụ; có thể retry bằng nhiều attempt |
-| **Run** | `runId` | Một phiên chạy được điều phối; quy ước có thể tách hoặc gộp với job |
-| **Attempt** | `(runId, attemptNo)` | Một lần thực thi thực tế, có thời gian, worker, lỗi và trạng thái riêng |
-| **Stage/partition attempt** | `(runId, stageId, partitionId, attemptNo)` | Từng phần công việc trong hệ thống phân tán |
+| **Logical job** | `jobId` | Business goal; may be retried across multiple attempts |
+| **Run** | `runId` | An orchestrated execution session; convention may separate or merge with job |
+| **Attempt** | `(runId, attemptNo)` | An actual execution attempt, with its own timestamps, worker, error, and state |
+| **Stage/partition attempt** | `(runId, stageId, partitionId, attemptNo)` | Individual slice of work in a distributed system |
 
-Với mô hình retry, hãy chọn chính sách tổng thể:
+With a retry model, define the overall policy:
 
-- Khi một attempt lỗi nhưng còn được phép retry, logical job có thể là `RETRY_WAIT` hoặc `RUNNING` theo thiết kế, **không nhất thiết `FAILED`**.
-- Khi hết retry và không còn khả năng đạt hợp đồng, logical job mới `FAILED`.
-- Nếu một attempt đã ghi một phần đầu ra, retry phải dùng giao dịch, upsert, khóa idempotency hoặc đối soát để tránh cộng trùng.
-- Nếu job đã thành công, request retry cần thành một **run mới có danh tính rõ ràng** khi có chủ đích tính lại, không âm thầm sửa lịch sử của run cũ.
+- When an attempt fails but retries remain permitted, the logical job can be `RETRY_WAIT` or `RUNNING` by design, **not necessarily `FAILED`**.
+- Only when retries are exhausted and the contract can no longer be met does the logical job become `FAILED`.
+- If an attempt wrote partial output, retries must use transactions, upserts, idempotency keys, or reconciliation to avoid double counting.
+- If a job has already succeeded, an intentional recompute request must create a **new run with a distinct identity**, rather than silently rewriting the old run's history.
 
-## 9. Metric cho trạng thái: gauge, counter, histogram
+## 9. State Metrics: Gauges, Counters, Histograms
 
-Một hệ thống quan sát tốt thường dùng kết hợp:
+A well-instrumented observability setup usually combines:
 
-| Loại metric | Ví dụ | Mục đích |
+| Metric type | Example | Purpose |
 | --- | --- | --- |
-| **Gauge** | `jobs_in_state{state="RUNNING"}` | Số job đang có ở mỗi trạng thái |
-| **Counter** | `job_transitions_total{to="COMPLETED"}` | Số chuyển trạng thái đã xác nhận theo thời gian |
-| **Counter** | `job_attempts_total{outcome="FAILED"}` | Theo dõi số attempt thất bại, kể cả có retry |
-| **Counter** | `records_handled_total` | Số bản ghi đã được xử lý theo hợp đồng |
-| **Counter** | `records_rejected_total{reason="INVALID_SCHEMA"}` | Số bản ghi lỗi theo loại đã phân nhóm |
-| **Histogram** | `job_duration_seconds` | Thời lượng mỗi run, từ đó tính phân vị |
-| **Histogram** | `stage_duration_seconds{stage="join"}` | Thời gian từng giai đoạn |
-| **Gauge** | `last_progress_age_seconds` | Khoảng thời gian từ lần tạo tiến triển gần nhất |
-| **Gauge** | `queue_depth`, `consumer_lag` | Phát hiện công việc tồn đọng |
+| **Gauge** | `jobs_in_state{state="RUNNING"}` | Number of jobs currently in each state |
+| **Counter** | `job_transitions_total{to="COMPLETED"}` | Confirmed state transitions over time |
+| **Counter** | `job_attempts_total{outcome="FAILED"}` | Track failed attempts, including retried ones |
+| **Counter** | `records_handled_total` | Number of records processed per contract |
+| **Counter** | `records_rejected_total{reason="INVALID_SCHEMA"}` | Failed records grouped by category |
+| **Histogram** | `job_duration_seconds` | Duration of each run, from which percentiles are derived |
+| **Histogram** | `stage_duration_seconds{stage="join"}` | Duration per stage |
+| **Gauge** | `last_progress_age_seconds` | Elapsed time since the latest progress |
+| **Gauge** | `queue_depth`, `consumer_lag` | Detect queued/backlogged work |
 
-Tên trên là **gợi ý thiết kế**, không phải metric được JDK tự cung cấp. Định nghĩa cách tăng/giảm chính xác, nhãn trạng thái và mức tổng hợp theo service.
+The names above are **design suggestions**, not metrics built into the JDK. Define exact increment/decrement semantics, state labels, and per-service aggregation levels.
 
-### Bất biến kiểm tra số liệu trạng thái
+### Invariants for Verifying State Metrics
 
-Nếu mỗi job có đúng một trạng thái trong một snapshot nhất quán:
+If every job has exactly one state in a consistent snapshot:
 
 \[
 \text{all jobs} =
@@ -502,9 +502,9 @@ Nếu mỗi job có đúng một trạng thái trong một snapshot nhất quán
 \text{COMPLETED} + \text{FAILED} + \text{CANCELLED}
 \]
 
-Nếu lấy số lượng ở nhiều database shard hoặc các bản chụp khác thời điểm, có thể thấy chênh lệch tạm thời; khi đó không dùng công thức trên như bảo đảm tức thời nếu chưa có snapshot nhất quán.
+If counts are pulled across multiple database shards or snapshots taken at different times, temporary discrepancies may appear; do not treat the formula above as an instantaneous guarantee without a consistent snapshot.
 
-Một run ở trạng thái terminal chỉ được tính một lần:
+A terminal run is counted only once:
 
 \[
 \text{terminal runs} =
@@ -513,20 +513,20 @@ Một run ở trạng thái terminal chỉ được tính một lần:
 \text{cancelled runs}
 \]
 
-**Không cộng lẫn số attempt với số logical job**. Một job retry 3 lần có thể có 2 attempt thất bại và 1 attempt thành công, nhưng cuối cùng chỉ có **một job thành công**.
+**Do not mix attempt counts with logical job counts.** A job retried 3 times may have 2 failed attempts and 1 succeeded attempt, yet ultimately has only **one succeeded job**.
 
-### Cẩn trọng với counter khi restart và retry
+### Caveats with Counters on Restarts and Retries
 
-- Counter trong bộ nhớ có thể reset khi process restart; dashboard phải xử lý reset hợp lệ khi tính `rate`.
-- Nếu gửi sự kiện trạng thái lặp do retry, counter tiêu thụ sự kiện có thể tăng hai lần nếu không deduplicate theo `transitionId` hoặc khóa trạng thái.
-- Gauge trạng thái dựa trên sự kiện `+1/-1` có thể lệch nếu mất một sự kiện; định kỳ đối soát với kho job bền vững.
-- Không đưa `jobId`, `orderId` hoặc email làm **label cho từng series metric**, vì cardinality lớn và có thể lộ dữ liệu. Dùng log/tracing có quyền truy cập phù hợp khi cần tra cứu từng run.
+- In-memory counters reset on process restart; dashboards must handle resets properly when computing `rate`.
+- If duplicate state events are emitted on retry, event-consuming counters can increment twice unless deduplicated by `transitionId` or state key.
+- Event-driven `+1/-1` state gauges can drift if an event is dropped; periodically reconcile against the durable job store.
+- Do not put `jobId`, `orderId`, or email as **labels on metric series**, because high cardinality blows up metrics and risks exposing data. Use appropriately access-controlled logs/tracing to inspect individual runs.
 
-## 10. Log có cấu trúc, tracing và audit trail
+## 10. Structured Logs, Tracing, and Audit Trails
 
-Metric cho biết **bao nhiêu** job thất bại; log và trace giúp trả lời **job nào, ở đâu, vì sao**.
+Metrics tell you **how many** jobs failed; logs and traces help answer **which job, where, and why**.
 
-Một sự kiện chuyển trạng thái nên có trường:
+A state transition event should contain fields such as:
 
 ```json
 {
@@ -546,59 +546,59 @@ Một sự kiện chuyển trạng thái nên có trường:
 }
 ```
 
-Đây là dữ liệu **minh họa**, không phải một sự kiện thực. `runId` và `traceId` phải được quản lý theo hợp đồng bảo mật và khả năng liên kết; không chép nguyên payload, token truy cập, email, địa chỉ hoặc dữ liệu khách hàng nhạy cảm vào log.
+This is **illustrative data**, not a real event. `runId` and `traceId` must be managed according to security and correlation contracts; do not copy raw payloads, access tokens, emails, addresses, or sensitive customer data into logs.
 
-Các thực hành hữu ích:
+Useful practices:
 
-1. Mỗi chuyển trạng thái có **timestamp**, `from/to`, `runId`, `attemptId`, `stage` và **mã lỗi chuẩn hóa**; lưu thông báo lỗi kỹ thuật ở nơi có quyền phù hợp.
-2. Trace thể hiện các span `read-source`, `normalize`, `filter`, `join`, `aggregate`, `publish`, với mốc thành công/thất bại của từng giai đoạn.
-3. Dùng correlation ID để theo dấu job qua API, scheduler, worker và sink; không giả định tất cả công đoạn nằm trong cùng thread hoặc JVM.
-4. Đặt chính sách retention, quyền đọc log, bảo vệ PII và số lượng nhãn/thuộc tính. Một alert gửi tới nhóm vận hành không nên chứa toàn bộ dữ liệu bị lỗi.
-5. Nếu hệ thống cần audit chặt, lưu lịch sử chuyển trạng thái theo dạng append-only hoặc kho có kiểm soát phiên bản; cập nhật bản ghi trạng thái hiện tại không thể thay thế hoàn toàn audit trail.
+1. Every transition has a **timestamp**, `from/to`, `runId`, `attemptId`, `stage`, and a **standardized error code**; store deeper technical error details in an appropriately restricted location.
+2. Traces show spans `read-source`, `normalize`, `filter`, `join`, `aggregate`, `publish`, with success/failure markers for each stage.
+3. Use correlation IDs to follow a job across API, scheduler, worker, and sink; do not assume all stages run on the same thread or JVM.
+4. Set retention policies, log read permissions, PII protection, and label/attribute limits. An alert sent to on-call teams should not contain raw failing record payloads.
+5. If strict auditing is required, store state transition history in an append-only log or version-controlled store; updating only the current state row cannot fully replace an audit trail.
 
-**Lưu ý:** một trace kết thúc “thành công” ở phép tổng hợp chưa đủ chứng minh sink đã commit. Muốn theo dõi end-to-end, phải nối tiếp span công bố và xác định ranh giới ghi nhận thành công.
+**Note:** a trace ending "successfully" at the aggregation step does not prove the sink committed. For end-to-end observability, continue the trace through the publication span and define the success milestone explicitly.
 
-## 11. Batch, streaming và phân tán quan sát trạng thái khác nhau
+## 11. Batch, Streaming, and Distributed Systems Observe State Differently
 
-### Batch hữu hạn
+### Finite Batch
 
-Batch có điểm kết thúc tương đối rõ, ví dụ xử lý 100 file CSV. Ta có thể đo:
+Batch has a relatively clear endpoint, e.g., processing 100 CSV files. You can measure:
 
-- Tổng số file đã nhận, đang chạy, hoàn thành, lỗi hoặc bị hủy.
-- Số bản ghi nguồn, số hợp lệ/bị loại, số sau join và tổng kết quả nhóm.
-- Thời gian từng giai đoạn và thời gian end-to-end.
-- Số partition/file đã commit kết quả; file bị lỗi cần retry hoặc cách ly.
+- Total files received, running, completed, failed, or cancelled.
+- Source record counts, valid/rejected counts, post-join counts, and group totals.
+- Per-stage duration and end-to-end duration.
+- Number of partitions/files committed; failed files requiring retry or quarantine.
 
-Tuy nhiên, “đã xử lý 100/100 file” **không đồng nghĩa `COMPLETED`** nếu kết quả chưa được công bố. Có thể thêm trạng thái `COMMITTING` hay `VERIFYING` nếu công việc còn bước xác minh đầu ra.
+However, "processed 100/100 files" **does not equal `COMPLETED`** if results have not yet been published. You may add `COMMITTING` or `VERIFYING` if the job includes an output verification step.
 
-### Streaming liên tục
+### Continuous Streaming
 
-Một ứng dụng streaming **có thể chạy vô hạn** và giữ `RUNNING` nhiều tháng. Không nên đánh giá nó “chưa thành công” vì chưa đạt `COMPLETED`. Hãy theo dõi:
+A streaming application **can run indefinitely** and remain `RUNNING` for months. Do not judge it "not successful" merely because it never reaches `COMPLETED`. Track instead:
 
-- **Sức khỏe của ứng dụng**: liveness, restart count, task failures, last checkpoint.
-- **Tiến trình dữ liệu**: consumer lag, offset/watermark, số sự kiện theo thời gian, thời điểm cuối tạo tiến triển.
-- **Trạng thái cửa sổ**: còn mở, đang giữ sự kiện trễ, đã chốt, đã công bố hay được điều chỉnh.
-- **Tình trạng đầu ra**: số cập nhật trung gian và số kết quả cuối được sink xác nhận.
-- **Tài nguyên**: state size, queue depth, backpressure, memory, I/O.
+- **Application health**: liveness, restart count, task failures, last checkpoint.
+- **Data progress**: consumer lag, offsets/watermarks, event throughput over time, last progress timestamp.
+- **Window state**: open, holding late events, finalized, published, or corrected.
+- **Output status**: intermediate updates and final outputs confirmed by the sink.
+- **Resources**: state size, queue depth, backpressure, memory, I/O.
 
-Một yêu cầu `CANCEL_REQUESTED` cho streaming job cần làm rõ là **dừng nhận sự kiện nhưng lưu checkpoint** hay **xóa toàn bộ trạng thái**. Hai hành động này khác nhau về khả năng phục hồi và phải có quyền/phê duyệt tương ứng.
+A `CANCEL_REQUESTED` for a streaming job must clarify whether to **stop consuming while saving a checkpoint** or **discard all state**. These two actions differ in recoverability and require corresponding permissions/approvals.
 
-### Xử lý phân tán
+### Distributed Processing
 
-Driver/scheduler có thể giữ trạng thái **logical job**, còn mỗi executor giữ trạng thái **task/partition attempt**. Một task lỗi và retry **không nhất thiết khiến job tổng thể thất bại**. Có thể quan sát:
+The driver/scheduler can hold **logical job** state while each executor holds **task/partition attempt** state. A task failing and retrying **does not necessarily fail the overall job**. You can observe:
 
-- Số task/partition `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED` trong từng stage.
-- Số lần retry, partition nóng, thời gian shuffle, task bị treo và xử lý chậm.
-- Tiến độ theo **partition đã commit duy nhất**, không cộng số bản ghi của mọi attempt bị retry.
-- Lease, fencing token, worker heartbeat và dữ liệu checkpoint để phục hồi.
+- Counts of `QUEUED`, `RUNNING`, `COMPLETED`, `FAILED`, and `CANCELLED` tasks/partitions in each stage.
+- Retry counts, hot partitions, shuffle duration, hung tasks, and stragglers.
+- Progress by **unique committed partitions**, not summing record counts across retried attempts.
+- Leases, fencing tokens, worker heartbeats, and checkpoint data for recovery.
 
-Nếu job có 10 partition và một partition chạy lại 3 lần, không được ghi “12/10 partition hoàn thành” bằng cách cộng số attempt. Hãy đo **10 partition logic** riêng với số attempt, và chỉ tăng số partition hoàn thành khi có kết quả hợp lệ đã được chấp nhận cho partition đó.
+If a job has 10 partitions and one partition retries 3 times, do not report "12/10 partitions completed" by summing attempts. Track **10 logical partitions** separately from attempt counts, and only increment completed partitions when a valid result has been accepted for that partition.
 
-## 12. Phát hiện job kẹt, worker chết và trạng thái mồ côi
+## 12. Detecting Stuck Jobs, Dead Workers, and Orphaned States
 
-Vấn đề vận hành phổ biến: kho trạng thái ghi `RUNNING` nhưng worker đã chết trước khi kịp ghi `FAILED`. Mô hình trong RAM ở mục 5 không thể tự giải quyết trường hợp này.
+A common operational issue: the state store records `RUNNING` while the worker died before recording `FAILED`. The in-RAM model in section 5 cannot resolve this on its own.
 
-Một bộ điều phối có thể lưu:
+A coordinator can persist:
 
 ```text
 runId
@@ -616,84 +616,84 @@ failureCode
 updatedAt
 ```
 
-Quy trình reconciliation theo chu kỳ:
+Periodic reconciliation workflow:
 
-1. Tìm job `RUNNING` hoặc `CANCEL_REQUESTED` có lease hết hạn hoặc không có tiến triển vượt ngưỡng.
-2. Kiểm tra trạng thái worker, nguồn và sink nếu có thể; phân biệt I/O chậm hợp lệ với worker chết.
-3. Dùng cập nhật có điều kiện theo `runId + attemptNo + leaseVersion` để giành quyền điều phối và ngăn worker cũ ghi đè.
-4. Theo chính sách, tạo **attempt mới**, đánh dấu thất bại hoặc giữ trạng thái **đang xác minh**, chứ không tự động kết luận mọi job im lặng đều đã chết.
-5. Đối soát output/checkpoint trước retry để tránh ghi trùng hoặc mất dữ liệu.
-6. Ghi audit sự kiện quyết định và phát cảnh báo nếu không thể làm rõ trạng thái.
+1. Find `RUNNING` or `CANCEL_REQUESTED` jobs whose lease expired or whose lack of progress exceeds a threshold.
+2. Check worker, source, and sink status where possible; distinguish legitimate slow I/O from a dead worker.
+3. Use a conditional update on `runId + attemptNo + leaseVersion` to claim coordination authority and prevent the old worker from overwriting.
+4. Per policy, create a **new attempt**, mark failed, or place in **verifying** state—do not automatically conclude every silent job is dead.
+5. Reconcile output/checkpoints before retrying to prevent duplicate writes or data loss.
+6. Audit the decision event and alert if state cannot be clarified.
 
-**Heartbeat không phải progress.** Worker có thể gửi heartbeat đều đặn nhưng bị kẹt tại một lock. Vì vậy cần giám sát cả `lastHeartbeatAt`, `lastProgressAt`, tuổi job, queue wait time và khoảng thời gian chờ ack của I/O.
+**Heartbeat is not progress.** A worker can keep sending heartbeats while deadlocked on a lock. Therefore monitor `lastHeartbeatAt`, `lastProgressAt`, job age, queue wait time, and I/O ack wait duration together.
 
-### Alert nên hành động được
+### Actionable Alerts
 
-| Điều kiện quan sát | Nguyên nhân có thể | Hành động ban đầu |
+| Observed condition | Possible causes | Initial action |
 | --- | --- | --- |
-| Job `QUEUED` quá lâu | Executor/queue đầy, scheduler không phân phối | Kiểm tra queue depth, rejection, workers |
-| `RUNNING` nhưng progress không đổi | I/O blocking, deadlock, hot partition, dữ liệu lệch | Xem trace, thread dump/metrics phù hợp, kiểm tra lease |
-| Tỷ lệ `FAILED` tăng | Dữ liệu lỗi, DB/API outage, schema drift | Phân nhóm `failureCode` và stage |
-| `CANCEL_REQUESTED` kéo dài | Worker không hợp tác, I/O chưa hết timeout | Kiểm tra cancellation hook, thời hạn và cleanup |
-| `COMPLETED` nhưng output không nhìn thấy | Mốc hoàn thành định nghĩa sai hoặc sink/index trễ | Kiểm tra commit receipt, sink visibility |
-| Attempts tăng nhanh nhưng job không terminal | Retry loop, rate limit, thiếu backoff | Giới hạn retry, backpressure, dead-letter |
-| State gauge không khớp job registry | Sự kiện trạng thái mất/trùng, snapshot lệch | Reconcile và đối chiếu transition IDs |
+| Job `QUEUED` too long | Executor/queue full, scheduler not dispatching | Check queue depth, rejections, workers |
+| `RUNNING` with unchanged progress | Blocking I/O, deadlock, hot partition, data skew | Inspect traces, thread dumps/relevant metrics, check lease |
+| Rising `FAILED` rate | Bad data, DB/API outage, schema drift | Group by `failureCode` and stage |
+| Prolonged `CANCEL_REQUESTED` | Uncooperative worker, I/O timeout not reached | Check cancellation hooks, deadlines, and cleanup |
+| `COMPLETED` yet output invisible | Misdefined completion milestone or sink/index lag | Check commit receipt, sink visibility |
+| Attempts rising rapidly without terminal job | Retry loop, rate limit, missing backoff | Cap retries, apply backpressure, dead-letter |
+| State gauge disagrees with job registry | Lost/duplicate state events, snapshot skew | Reconcile and cross-check transition IDs |
 
-Ngưỡng cảnh báo phải gắn với SLA và thời gian xử lý kỳ vọng của loại job. Một batch tổng hợp nhiều terabyte có thể chạy lâu hợp lệ, trong khi job báo cáo 5 phút đứng im 20 phút là bất thường.
+Alert thresholds must be tied to SLAs and expected job durations. A multi-terabyte batch aggregation may legitimately run for hours, whereas a 5-minute reporting job stalled for 20 minutes is abnormal.
 
-## 13. Kiểm thử chuyển trạng thái và kiểm chứng đúng đắn
+## 13. Testing State Transitions and Verifying Correctness
 
-### 13.1. Ma trận tình huống
+### 13.1. Scenario Matrix
 
-| Trường hợp | Trạng thái kỳ vọng | Điều cần kiểm tra |
+| Case | Expected state | What to verify |
 | --- | --- | --- |
-| Job hợp lệ, sink commit thành công | `COMPLETED` | Kết quả đúng, commit ID có thật nếu hợp đồng yêu cầu |
-| Dữ liệu sai định dạng, không thể tiếp tục | `FAILED` | Mã lỗi, số đã xử lý, không công bố kết quả không hợp lệ |
-| Hủy khi còn chờ | `CANCELLED` | Không xử lý dữ liệu; không báo thành công |
-| Hủy khi đang chạy | `CANCEL_REQUESTED → CANCELLED` nếu dừng được | Worker kiểm tra cờ, cleanup, xác minh output một phần |
-| Hủy sau thành công | Giữ `COMPLETED` | API từ chối/không thay đổi terminal |
-| Worker gặp I/O timeout | Theo chính sách retry/failed | Không đánh đồng timeout chờ với cancellation |
-| Executor từ chối nộp việc | `FAILED` hoặc `RETRY_WAIT` theo hợp đồng | Không để job kẹt `QUEUED` |
-| Attempt 1 thất bại, attempt 2 thành công | Logical job thành công, attempt 1 vẫn failed | Không xóa lịch sử retry |
-| Worker chết giữa ghi kết quả | Đang xác minh rồi retry/fail theo chính sách | Idempotency, checkpoint, không báo thành công giả |
-| Nhiều yêu cầu cancel đồng thời | Chỉ một kết quả terminal | Chuyển trạng thái nguyên tử và idempotent |
+| Valid job, sink commit succeeded | `COMPLETED` | Correct result, real commit ID if required by contract |
+| Malformed data, cannot continue | `FAILED` | Error code, processed count, invalid results not published |
+| Cancelled while queued | `CANCELLED` | No data processed; no success reported |
+| Cancelled while running | `CANCEL_REQUESTED → CANCELLED` if stoppable | Worker checks flag, cleans up, partial output verified |
+| Cancelled after completion | Remains `COMPLETED` | API rejects/does not alter terminal state |
+| Worker hits I/O timeout | Per retry/failed policy | Do not conflate wait timeout with cancellation |
+| Executor rejects submission | `FAILED` or `RETRY_WAIT` per contract | Job not left stuck in `QUEUED` |
+| Attempt 1 fails, attempt 2 succeeds | Logical job succeeds, attempt 1 stays failed | Retry history preserved |
+| Worker dies mid-write | Verifying then retry/fail per policy | Idempotency, checkpoint, no false success |
+| Concurrent cancel requests | Only one terminal outcome | Atomic and idempotent state transitions |
 
-### 13.2. Bất biến kiểm thử
+### 13.2. Test Invariants
 
-Đối với một run:
+For a given run:
 
-1. **Không nhảy sai:** một lần chạy không thể có cả `COMPLETED` và `FAILED` là trạng thái cuối.
-2. **Terminal ổn định:** khi đã terminal, yêu cầu hủy hoặc callback đến muộn không làm đổi kết quả của run cũ.
-3. **Không đếm đôi:** `createdRuns = activeRuns + terminalRuns` tại snapshot nhất quán; số terminal theo kết quả không cộng trùng.
-4. **Progress không tự đảo ngược:** số bản ghi đã chấp nhận có thể tăng theo attempt; khi retry phải có quy tắc reset hoặc dùng attempt mới, không gộp sai các bộ đếm.
-5. **Kết quả nghiệp vụ đúng:** khi `COMPLETED`, tổng tiền nhóm bằng tổng những bản ghi hợp lệ đã được chốt, theo giả thiết không trùng và không tràn số.
-6. **Hủy có thể quan sát:** nếu `requestCancel` trả kết quả đã nhận, hệ thống không được bỏ qua mà không có phản hồi trạng thái/dấu vết phù hợp.
-7. **Mốc thành công đúng:** khi yêu cầu output bền vững, trạng thái `COMPLETED` phải gắn với kết quả commit, không chỉ với lời gọi gửi.
+1. **No invalid jumps:** a run cannot have both `COMPLETED` and `FAILED` as final states.
+2. **Stable terminal states:** once terminal, late cancel requests or callbacks cannot alter the old run's outcome.
+3. **No double counting:** `createdRuns = activeRuns + terminalRuns` on a consistent snapshot; terminal outcome counts do not overlap.
+4. **Progress never silently regresses:** accepted record count can rise within an attempt; on retry, have explicit reset rules or use a new attempt rather than mixing counters improperly.
+5. **Correct business result:** when `COMPLETED`, group totals equal the sum of finalized valid records, under assumptions of no duplicates and no overflow.
+6. **Observable cancellation:** if `requestCancel` returns accepted, the system must not ignore it without appropriate state/audit feedback.
+7. **Accurate success milestone:** when durable output is required, `COMPLETED` must be tied to the commit outcome, not just submitting the write call.
 
-Để kiểm thử race giữa **cancel** và **complete**, dùng `CountDownLatch` hoặc cơ chế điều khiển lịch thực thi trong test để giữ worker tại điểm xác định, gửi cancel từ thread khác rồi cho tiếp tục. Không dựa vào `Thread.sleep(100)` như cách duy nhất tạo race: bài test dễ không ổn định giữa máy chạy nhanh/chậm.
+To test races between **cancel** and **complete**, use `CountDownLatch` or deterministic execution scheduling in tests to pause the worker at a known point, send cancel from another thread, and then resume. Do not rely on `Thread.sleep(100)` as the sole way to create races: tests easily become flaky across fast/slow machines.
 
-### 13.3. Fault injection và test phục hồi
+### 13.3. Fault Injection and Recovery Tests
 
-- Ngắt worker giữa bước đọc và phép `groupingBy`: run không được công bố hoàn thành với dữ liệu thiếu.
-- Cho sink trả timeout sau khi đã ghi: đối soát lại thay vì retry mù và ghi hai lần.
-- Cho một partition thất bại rồi chạy lại: số partition hoàn thành logic không vượt tổng partition.
-- Làm checkpoint chậm hoặc nguồn bị trễ: không coi job streaming thất bại chỉ vì tiến độ đợi watermark theo chính sách.
-- Gửi nhiều lệnh hủy cùng lúc: chỉ có một terminal outcome.
-- Khởi động lại scheduler sau khi kho metadata ghi `RUNNING`: reconciliation phải phát hiện attempt không còn owner và xử lý theo lease.
+- Interrupt worker between reading and `groupingBy`: run must not be published as completed with missing data.
+- Make sink return timeout after writing: reconcile rather than blindly retrying and writing twice.
+- Fail a partition and rerun it: completed logical partition count must not exceed total partitions.
+- Slow down checkpoints or delay source data: do not consider a streaming job failed solely because progress waits for watermark per policy.
+- Send multiple concurrent cancel commands: only one terminal outcome occurs.
+- Restart scheduler while metadata store records `RUNNING`: reconciliation must detect the ownerless attempt and handle it per lease policy.
 
-Theo STEP 4, các ví dụ và kế hoạch kiểm thử ở đây phục vụ tài liệu học tập; bước QA chuyên môn/tích hợp sẽ được thực hiện ở giai đoạn đánh giá tương ứng.
+Per STEP 4, the examples and test plans here serve as learning material; specialized/integration QA will be performed during the corresponding evaluation phase.
 
-## 14. Checklist trước khi vận hành pipeline
+## 14. Pre-Operation Pipeline Checklist
 
-1. **Có mô hình trạng thái hữu hạn:** `QUEUED`, `RUNNING`, yêu cầu hủy, ba kết quả terminal và quy tắc chuyển trạng thái.
-2. **Mốc `COMPLETED` rõ:** hoàn thành phép tính, đã ghi đầu ra hay đã commit và kiểm chứng? Chọn một hợp đồng.
-3. **Không đánh đồng progress với status:** theo dõi bản ghi/partition/cửa sổ đã hoàn tất và heartbeat riêng.
-4. **Có quyền sở hữu và chuyển trạng thái nguyên tử:** tránh race giữa worker, scheduler, hủy và retry.
-5. **Có timeout/hủy hợp tác:** phân biệt yêu cầu hủy, Future cancelled, dừng worker và dọn dẹp tác dụng phụ.
-6. **Tách job/run/attempt/stage:** giữ lịch sử lỗi, retry và partition attempt để metrics chính xác.
-7. **Có metric, log, trace, audit:** trạng thái theo số lượng, thời gian, mã lỗi, lag, queue, checkpoint và commit receipt.
-8. **Có reconciliation:** xử lý job `RUNNING` mồ côi khi worker hoặc scheduler chết; không tin cờ trong RAM là bền vững.
-9. **Đối soát đầu ra:** kiểm tra `count`, tổng tiền, số rejected, output đã commit và idempotency khi retry.
-10. **Thử tình huống lỗi:** executor rejection, data error, slow I/O, timeout, cancel chạy dở, restart, partial commit và nhiệm vụ phân tán chậm.
+1. **Finite state model:** `QUEUED`, `RUNNING`, cancel requested, three terminal outcomes, and transition rules.
+2. **Clear `COMPLETED` milestone:** computation done, output written, or committed and verified? Pick one contract.
+3. **Do not equate progress with status:** track completed records/partitions/windows and heartbeats separately.
+4. **Ownership and atomic transitions:** prevent races among workers, scheduler, cancellations, and retries.
+5. **Cooperative timeouts/cancellations:** distinguish cancel request, cancelled Future, stopped worker, and side-effect cleanup.
+6. **Separate job/run/attempt/stage:** preserve failure history, retries, and partition attempts for accurate metrics.
+7. **Metrics, logs, traces, audits:** state counts, durations, error codes, lag, queues, checkpoints, and commit receipts.
+8. **Reconciliation:** handle orphaned `RUNNING` jobs when workers or schedulers die; do not trust in-RAM flags as durable.
+9. **Output reconciliation:** verify `count`, totals, rejected count, committed output, and idempotency on retry.
+10. **Failure testing:** executor rejection, data errors, slow I/O, timeouts, mid-run cancellation, restarts, partial commits, and slow distributed tasks.
 
-**Ghi nhớ:** một trạng thái `RUNNING` chưa chứng minh pipeline có tiến triển; `COMPLETED` chỉ có ý nghĩa khi đáp ứng đúng **ranh giới thành công**; `FAILED` cần giữ được nguyên nhân; và `CANCEL_REQUESTED` **không phải** `CANCELLED`. Theo dõi trạng thái, tiến độ, lỗi, yêu cầu hủy và kết quả công bố như những khía cạnh riêng là điều kiện để vận hành pipeline DATA_PROCESSING một cách có thể kiểm chứng.
+**Takeaway:** a `RUNNING` status does not prove a pipeline is making progress; `COMPLETED` is only meaningful when it satisfies the right **success boundary**; `FAILED` must preserve its cause; and `CANCEL_REQUESTED` is **not** `CANCELLED`. Tracking state, progress, errors, cancel requests, and published outcomes as distinct dimensions is essential for operating DATA_PROCESSING pipelines verifiably.

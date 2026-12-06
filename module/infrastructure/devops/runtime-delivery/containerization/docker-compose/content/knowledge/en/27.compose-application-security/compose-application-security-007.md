@@ -1,73 +1,73 @@
-# Chọn nguồn image đáng tin cậy và kiểm tra cập nhật bảo mật trong Docker Compose
+# Choosing Trusted Image Sources and Checking Security Updates in Docker Compose
 
-Khi dựng ứng dụng nhiều container bằng Docker Compose, file `compose.yaml` thường chỉ định image cho frontend, API, PostgreSQL, Redis, message broker và công cụ kiểm thử. Mỗi image là một tập hợp chương trình, thư viện, công cụ hệ thống và metadata được đưa vào môi trường chạy. **Một YAML hợp lệ và một container đang `healthy` không chứng minh image đáng tin hoặc không có lỗ hổng bảo mật.** Nếu image đến từ nhầm publisher, dùng tag bị thay đổi âm thầm hoặc chứa thành phần chưa được vá, toàn bộ stack có thể mang rủi ro ngay từ trước khi ứng dụng phục vụ request.
+When building a multi-container application with Docker Compose, `compose.yaml` typically specifies images for the frontend, API, PostgreSQL, Redis, message broker, and testing tools. Each image bundles programs, libraries, system utilities, and metadata into the runtime environment. **Valid YAML and a `healthy` container do not prove an image is trustworthy or free of vulnerabilities.** If an image comes from the wrong publisher, uses a tag silently overwritten, or contains unpatched components, the entire stack can carry risk before serving a single request.
 
-Ví dụ, hai khai báo `image: nginx:stable-alpine` và `image: random-account/nginx:stable-alpine` **không có cùng nguồn tin cậy**. Cả hai có thể cùng chạy Nginx và trả HTTP 200, nhưng khác repository, người phát hành, quy trình cập nhật và khả năng xác minh nguồn gốc. Tương tự, tag `stable-alpine` là một tên **có thể được cập nhật để trỏ sang manifest mới**; một container đã tạo từ image cũ không tự được thay bằng image mới khi registry thay đổi.
+For example, `image: nginx:stable-alpine` and `image: random-account/nginx:stable-alpine` **do not share the same trust provenance**. Both may run Nginx and return HTTP 200, yet differ in repository, publisher, update process, and origin verifiability. Likewise, `stable-alpine` is a tag name **that can be updated to point to a new manifest**; an existing container created from an older image does not automatically switch when the registry updates.
 
-Bài này thuộc chương **Bảo mật ứng dụng Compose** của module **DEVOPS_DOCKER_COMPOSE**. Bạn sẽ học cách đánh giá **nguồn image**, **phiên bản/digest**, **chứng cứ provenance/chữ ký**, **SBOM**, **kết quả quét CVE**, **lịch cập nhật**, rồi tổ chức quy trình kiểm tra và cập nhật Compose có thể lặp lại. Lab sử dụng hai Docker Official Images để minh họa việc kiểm kê, pull, kiểm tra digest, chạy smoke test và xác minh một container đã thực sự được tạo từ phiên bản mong muốn.
+This lesson belongs to the **Compose Application Security** chapter of the **DEVOPS_DOCKER_COMPOSE** module. You will learn to evaluate **image sources**, **versions/digests**, **provenance/signature evidence**, **SBOMs**, **CVE scan results**, and **update cadences**, then organize a repeatable Compose verification and update workflow. The lab uses two Docker Official Images to demonstrate inventorying, pulling, checking digests, running smoke tests, and confirming a running container actually uses the intended version.
 
-> **Phạm vi:** đây là hướng dẫn kiểm soát rủi ro supply chain cho development, integration test và CI. Không có một dấu kiểm, scanner hoặc tag nào bảo đảm image “an toàn tuyệt đối”. Các lệnh quét có thể cần công cụ/phần quyền riêng và kết quả CVE thay đổi theo ngày; bài không đưa ra số lượng CVE hiện hành chưa được xác minh.
+> **Scope:** this is a supply-chain risk control guide for development, integration testing, and CI. No single badge, scanner, or tag guarantees an image is "100% secure." Scanning commands may require dedicated tools/permissions and CVE results change daily; this lesson avoids quoting unverified live CVE counts.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Docker Official Image**, image của **Verified Publisher**, image từ **private registry** và image không rõ người duy trì.
-2. Kiểm tra tên registry, namespace, repository, publisher và quy trình cập nhật trước khi đưa image vào Compose.
-3. Giải thích điểm khác nhau giữa **tag có thể thay đổi**, **image digest bất biến theo nội dung** và **image ID/container ID**.
-4. Biết cách đọc metadata của image, kiểm tra manifest nhiều kiến trúc và lưu dấu vết của image đã triển khai.
-5. Phân biệt **chữ ký/provenance**, **SBOM** và **quét lỗ hổng**: chúng bổ sung cho nhau chứ không thay thế nhau.
-6. Thiết kế chính sách đánh giá CVE theo mức độ, bối cảnh sử dụng, bản vá khả dụng và thời hạn xử lý.
-7. Chạy đúng quy trình `pull → xác minh → scan → test → up/recreate → quan sát`, không nhầm cập nhật tag trên registry với cập nhật container đang chạy.
-8. Đối chiếu với service có `build:`: cập nhật image nền và rebuild là một quy trình khác với pull image bên ngoài.
-9. Dùng Compose cùng healthcheck, network, secrets và volume để giảm phạm vi ảnh hưởng trong lúc cập nhật.
-10. Tạo checklist kiểm kê và rollback mà không xóa nhầm dữ liệu PostgreSQL, Redis hoặc RabbitMQ.
+1. Distinguish **Docker Official Images**, **Verified Publisher** images, **private registry** images, and images from unknown maintainers.
+2. Verify registry, namespace, repository, publisher, and update workflows before introducing an image into Compose.
+3. Explain the differences between **mutable tags**, **content-immutable image digests**, and **image IDs / container IDs**.
+4. Inspect image metadata, check multi-architecture manifests, and record provenance of deployed images.
+5. Distinguish **signatures/provenance**, **SBOMs**, and **vulnerability scanning**: they complement rather than replace each other.
+6. Design a CVE evaluation policy based on severity, runtime exposure, available fixes, and remediation SLAs.
+7. Execute the proper `pull → verify → scan → test → up/recreate → observe` workflow without confusing registry tag updates with live container updates.
+8. Contrast `build:` services: updating base images and rebuilding differs from pulling prebuilt external images.
+9. Combine Compose healthchecks, networks, secrets, and volumes to limit blast radius during updates.
+10. Build an inventory and rollback checklist without accidentally deleting PostgreSQL, Redis, or RabbitMQ data.
 
-**Yêu cầu thực hành:** Docker Engine/Docker Desktop với Docker Compose plugin v2. Lab có thể tải image `docker.io/library/nginx:stable-alpine` và `docker.io/library/alpine:3.22`. Có thể dùng cURL trên host để thử HTTP; nếu không có cURL, container smoke test vẫn kiểm tra được. Các công cụ quét như Docker Scout hoặc Trivy là **tùy chọn, không mặc định có sẵn** trên mọi máy.
+**Practice requirements:** Docker Engine or Docker Desktop with Docker Compose plugin v2. The lab pulls `docker.io/library/nginx:stable-alpine` and `docker.io/library/alpine:3.22`. You can use cURL on the host for HTTP checks; without cURL, the smoke test container still verifies HTTP. Scanners such as Docker Scout or Trivy are **optional and not assumed preinstalled** on every machine.
 
-## 2. Mô hình đe dọa: image đến từ đâu và mang theo gì?
+## 2. Threat Model: Where Do Images Come From and What Do They Bring?
 
-Một image có thể đưa vào container:
+An image can introduce into a container:
 
-- Base operating-system packages và thư viện native.
-- Runtime như Java, Python, Node.js hoặc .NET.
-- Dependencies cấp ứng dụng: Python packages, npm modules, JAR files, binary bên thứ ba.
-- Script khởi động, entrypoint, healthcheck và công cụ dòng lệnh.
-- Người dùng mặc định, capabilities và các file có thể chứa credential nếu build sai.
-- Metadata về nguồn build, revision, tags và manifest; có thể có hoặc không có attestations/signatures/SBOM.
+- Base operating-system packages and native libraries.
+- Runtimes such as Java, Python, Node.js, or .NET.
+- Application-level dependencies: Python packages, npm modules, JAR files, third-party binaries.
+- Startup scripts, entrypoints, healthchecks, and CLI tools.
+- Default users, capabilities, and potentially leaked credentials if built improperly.
+- Metadata on build sources, revisions, tags, and manifests—with or without attestations/signatures/SBOMs.
 
-### 2.1. Đường đi của rủi ro
+### 2.1. Risk Flow
 
 ```mermaid
 flowchart LR
-    S["Mã nguồn / dependencies"] --> B["Build image"]
+    S["Source code / dependencies"] --> B["Build image"]
     B --> R["Registry / publisher"]
     R --> P["Compose pull"]
-    P --> C["Container chạy"]
-    V["Scanner / SBOM / signature policy"] -. kiểm tra .-> R
-    V -. kiểm tra .-> P
-    C --> O["Ứng dụng và dữ liệu"]
+    P --> C["Running container"]
+    V["Scanner / SBOM / signature policy"] -. verifies .-> R
+    V -. verifies .-> P
+    C --> O["Application and data"]
 ```
 
-Rủi ro có thể nằm ở **mỗi đoạn**:
+Risks can enter at **every stage**:
 
-| Vị trí | Rủi ro minh họa | Kiểm soát tương ứng |
+| Stage | Illustrative Risk | Corresponding Control |
 | --- | --- | --- |
-| Chọn tên image | Dùng nhầm repository giả mạo, typosquatting | Kiểm tra registry/namespace/publisher từ nguồn chính thức |
-| Build từ source | Dependency độc hại hoặc token bị chép vào layer | Dependency pinning, review, secrets đúng cách, build provenance |
-| Registry | Tag bị thay nội dung, tài khoản phát hành bị xâm nhập | Digest pinning, quyền publish tối thiểu, chữ ký và kiểm tra danh tính |
-| Image đã phát hành | OS/library có CVE, ứng dụng lộ cổng quản trị | SBOM, scanner, bản vá, đánh giá tác động |
-| Runtime | Container chạy quyền cao, mount Docker socket hoặc secrets rộng | User/capability/network/mount hạn chế, runtime monitoring |
-| Cập nhật | Pull được image mới nhưng không recreate container | Quy trình `pull` + `up` + smoke/rollback |
-| Dữ liệu | Dùng `down -v` để “nâng cấp sạch” rồi mất DB | Tách lifecycle container/image và named volumes, backup trước migration |
+| Choosing image name | Imposter repository or typosquatting | Verify registry/namespace/publisher from official docs |
+| Building from source | Malicious dependency or token baked into layer | Dependency pinning, review, proper secrets, build provenance |
+| Registry | Tag overwritten silently, compromised publisher account | Digest pinning, least-privilege publish rights, signatures and identity checks |
+| Released image | OS/library CVEs, app exposing admin ports | SBOM, scanner, patching, exposure assessment |
+| Runtime | High-privilege container, Docker socket or broad secret mounts | Restricted user/capabilities/networks/mounts, runtime monitoring |
+| Updates | Pulled new image yet forgot to recreate container | `pull` + `up` + smoke/rollback workflow |
+| Data | Running `down -v` for a "clean upgrade" and wiping DB | Separate container/image lifecycle from named volumes; backup before migration |
 
-**Nguyên tắc:** tin cậy nguồn cung cấp image và kiểm tra lỗ hổng là **hai bài toán độc lập**. Image đúng publisher vẫn có thể có CVE, còn một scan không tìm thấy CVE không xác thực được nguồn gốc publisher.
+**Principle:** trusting an image source and scanning for vulnerabilities are **two independent problems**. An image from the right publisher can still carry CVEs, while a zero-CVE scan does not authenticate publisher identity.
 
-## 3. Phân loại nguồn image: uy tín không chỉ nằm ở tên gọi
+## 3. Classifying Image Sources: Trust Is Not Just in the Name
 
 ### 3.1. Docker Official Images
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -78,31 +78,31 @@ services:
     image: docker.io/library/postgres:16-alpine
 ```
 
-Trong Docker Hub, các image Official thường nằm dưới namespace `library/`, ví dụ tên rút gọn `nginx:stable-alpine` được hiểu trong ngữ cảnh Docker Hub là `docker.io/library/nginx:stable-alpine`.
+On Docker Hub, Official Images live under the `library/` namespace—for example, shorthand `nginx:stable-alpine` resolves in Docker Hub context to `docker.io/library/nginx:stable-alpine`.
 
-Ưu điểm thường thấy:
+Typical advantages:
 
-- Danh tính repository rõ và được phân phối theo chương trình Docker Official Images.
-- Có tài liệu image, hướng dẫn dùng và quy trình phát hành/duy trì công khai ở mức tương ứng.
-- Thường có nhiều biến thể như `alpine`, `slim` hoặc theo major/minor version.
+- Clear repository identity distributed under the Docker Official Images program.
+- Published image documentation, usage guides, and transparent maintenance processes.
+- Multiple variants such as `alpine`, `slim`, or major/minor version tags.
 
-Nhưng **Official không đồng nghĩa không có CVE**. Cần kiểm tra tag, lịch cập nhật, base OS, phiên bản ứng dụng và chính sách bảo trì. Không chọn image chỉ vì có chữ “official” ở phần mô tả do người khác tự viết.
+However, **Official does not mean CVE-free**. Verify tags, update schedules, base OS, application versions, and support policies. Never trust an image solely because someone wrote "official" in an unverified description.
 
-### 3.2. Verified Publisher và image từ nhà cung cấp
+### 3.2. Verified Publishers and Vendor Images
 
-Một nhà cung cấp phần mềm có thể có Docker Hub **Verified Publisher** hoặc chương trình nội dung đáng tin của registry. Dấu xác minh publisher là một **tín hiệu danh tính của publisher trong hệ sinh thái đó**, không phải cam kết rằng:
+Software vendors may hold Docker Hub **Verified Publisher** status or similar trusted-content badges on a registry. A verified publisher badge is a **publisher identity signal within that registry ecosystem**, not a guarantee that:
 
-- Mọi bản phát hành đều đã được pentest.
-- Không có lỗ hổng Critical/High.
-- Source được build tái lập hoàn toàn.
-- Image nào cũng có chữ ký hoặc SBOM.
-- Các tag không bị cập nhật.
+- Every release has been penetration-tested.
+- Zero Critical/High vulnerabilities exist.
+- Builds are bit-for-bit reproducible.
+- Every image carries signatures or SBOMs.
+- Tags remain immutable.
 
-Hãy đối chiếu tên namespace/repository từ **website/tài liệu chính thức của chính nhà cung cấp**, không dựa duy nhất vào tên image nghe quen.
+Always confirm namespace/repository names on the **vendor's own official website/documentation**, never relying purely on a familiar-sounding image name.
 
-### 3.3. Private registry và mirror của tổ chức
+### 3.3. Private Registries and Organizational Mirrors
 
-Ví dụ mang tính minh họa:
+Illustrative example:
 
 ```yaml
 services:
@@ -110,60 +110,60 @@ services:
     image: registry.example.internal/platform/api:1.8.4
 ```
 
-Registry nội bộ có thể giúp kiểm soát nguồn, quyền push/pull, image đã quét và bản phát hành được phê duyệt. Tuy nhiên nó chỉ thật sự đáng tin khi tổ chức quản lý:
+An internal registry helps control sources, push/pull access, scanned images, and approved releases. Yet it is only as trustworthy as organizational governance:
 
-- Ai được publish, overwrite hoặc delete tag?
-- Registry mirror lấy image từ nguồn nào?
-- Image có được xác minh digest/chữ ký và quét trước khi nhập không?
-- Có retention, audit, access policy và khả năng rollback không?
-- Container runtime có cơ chế chỉ cho phép image đã được phê duyệt không?
+- Who can publish, overwrite, or delete tags?
+- Where do registry mirrors fetch upstream images from?
+- Are digests/signatures verified and scanned before import?
+- Are retention, auditing, access policies, and rollback supported?
+- Does the container runtime restrict execution to approved images?
 
-**Private không tự đồng nghĩa an toàn.** Một private registry bị cấu hình quyền sai hoặc mirror image không rõ nguồn vẫn là rủi ro.
+**"Private" does not automatically mean "safe."** A misconfigured private registry or unverified mirror remains a risk.
 
-### 3.4. Repository cộng đồng/không rõ maintainer
+### 3.4. Community / Unclear-Maintainer Repositories
 
-Không phải image cộng đồng nào cũng nguy hiểm, nhưng cần yêu cầu bằng chứng nhiều hơn nếu image đóng vai trò nhạy cảm:
+Not every community image is malicious, yet sensitive services demand stronger evidence:
 
-- Link tài liệu chính thức từ website sản phẩm đến repository image.
-- Lịch phát hành và cách xử lý security advisory.
-- Source Dockerfile/build workflow và khả năng truy vết commit.
-- Tình trạng hỗ trợ của base OS/runtime và version đang dùng.
-- Chữ ký, attestations và SBOM nếu có.
-- Cách tác giả phản hồi vulnerability disclosure.
+- Direct link from the product's official website to the image repository.
+- Clear release cadence and security advisory handling.
+- Auditable Dockerfile/build workflow traceable to source commits.
+- Active support status of the base OS/runtime and version.
+- Signatures, attestations, and SBOMs if provided.
+- Maintainer responsiveness to vulnerability disclosures.
 
-**Tránh các dấu hiệu cảnh báo:** repository được đặt tên gần giống official nhưng khác namespace; image ít thông tin, không có maintainer rõ; tag `latest` lâu không cập nhật; image yêu cầu `privileged` hoặc mount Docker socket dù chức năng không cần.
+**Avoid red flags:** repositories named almost like official ones under odd namespaces; sparse images lacking maintainer details; stale `latest` tags; images demanding `privileged` or the Docker socket unnecessarily.
 
-### 3.5. Ma trận chọn nguồn cho các service thường gặp
+### 3.5. Source Selection Matrix for Common Services
 
-| Service | Nguồn ưu tiên để bắt đầu đánh giá | Cần kiểm tra thêm |
+| Service | Preferred Starting Source | Additional Checks |
 | --- | --- | --- |
-| PostgreSQL | Official/nhà cung cấp DB uy tín | Major version, bản vá minor, đường dẫn PGDATA, migration/backup |
-| Redis | Official/vendor uy tín | Version, ACL/auth/TLS, cấu hình persistence và hỗ trợ |
-| RabbitMQ | Official/vendor uy tín | Version, plugin enabled, Erlang runtime, upgrade/migration guide |
-| Nginx | Official/vendor uy tín | Nhánh stable/mainline, OS variant, module cần dùng |
-| Ứng dụng API nội bộ | CI build từ repository được kiểm soát | Base image, dependencies, provenance, SBOM, signature/digest |
-| Tool test/migration | Publisher được xác minh và bản phát hành pin | Privilege, quyền truy cập DB/secret, không dùng image lạ cho job đặc quyền |
+| PostgreSQL | Official / reputable DB vendor | Major version, minor patches, PGDATA path, migration/backup |
+| Redis | Official / reputable vendor | Version, ACL/auth/TLS, persistence config, support lifecycle |
+| RabbitMQ | Official / reputable vendor | Version, enabled plugins, Erlang runtime, upgrade/migration guide |
+| Nginx | Official / reputable vendor | Stable/mainline branch, OS variant, needed modules |
+| Internal API app | CI build from controlled repository | Base image, dependencies, provenance, SBOM, signature/digest |
+| Test/migration tools | Verified publisher and pinned release | Privileges, DB/secret access; never run unknown images with high privileges |
 
-**Không suy “càng ít package càng chắc chắn an toàn”.** Image tối giản giảm attack surface nhưng có thể thiếu shell, certs hoặc healthcheck tools; điều quan trọng là **đúng mục đích, được duy trì, kiểm chứng được và cập nhật kịp thời**.
+**Do not assume "fewer packages guarantees security."** Minimal images shrink attack surface yet may lack shells, CA certs, or healthcheck tools; what matters is being **fit for purpose, maintained, verifiable, and patched promptly**.
 
-## 4. Tag, digest và image ID: ba định danh dễ nhầm
+## 4. Tag, Digest, and Image ID: Three Easily Confused Identifiers
 
-Một tham chiếu image có thể có tag hoặc digest.
+An image reference can specify a tag or a digest.
 
 ```text
 docker.io/library/nginx:stable-alpine
-│         │       │     └── tag (có thể được publisher cập nhật)
+│         │       │     └── tag (can be updated by publisher)
 │         │       └──────── repository
 │         └──────────────── namespace
 └────────────────────────── registry
 
-docker.io/library/nginx@sha256:<digest-da-kiem-tra>
-                       └── digest nội dung/manifest
+docker.io/library/nginx@sha256:<verified-digest>
+                       └── content/manifest digest
 ```
 
-Trong ví dụ có `<digest-da-kiem-tra>`, đó là **placeholder**, không phải lệnh dùng được cho đến khi thay bằng digest thật đã xác minh.
+`<verified-digest>` above is a **placeholder**, not a runnable value until replaced by an actual verified digest.
 
-### 4.1. Tag có thể thay đổi
+### 4.1. Tags Are Mutable
 
 ```yaml
 services:
@@ -171,89 +171,89 @@ services:
     image: nginx:stable-alpine
 ```
 
-Một tag có thể trỏ tới manifest khác sau khi maintainer xuất bản bản mới. Điều này tốt để phân phối security fixes, nhưng ảnh hưởng tính tái tạo:
+A tag can point to a different manifest after a maintainer publishes an update. That helps distribute security fixes, yet hurts reproducibility:
 
-- Hai người pull cùng tag ở **hai thời điểm** có thể nhận image khác nhau.
-- Một runner CI dùng cache cũ và runner khác vừa pull mới có thể chạy khác phiên bản dù YAML giống hệt.
-- Lệnh `docker compose restart web` **không tự thay image** của container hiện hữu khi registry cập nhật tag.
+- Two people pulling the same tag at **different times** may get different images.
+- One CI runner using an old cache and another pulling fresh may run different versions despite identical YAML.
+- `docker compose restart web` **does not swap the running container's image** when a registry tag moves.
 
-Tag theo phiên bản cụ thể như `1.2.3` có thể giảm độ rộng thay đổi, nhưng **tag vẫn là tham chiếu có thể bị retag** nếu registry/publisher cho phép. Không đánh đồng version tag với immutability.
+Specific version tags like `1.2.3` narrow drift, yet **a tag remains a mutable pointer that can be retagged** if the registry/publisher permits. Never equate a version tag with immutability.
 
-### 4.2. Digest xác định nội dung được tham chiếu
+### 4.2. Digests Pin the Referenced Content
 
-Ví dụ **chỉ minh họa cấu trúc, không thể chạy khi còn placeholder**:
+Example **showing structure only—not runnable with the placeholder**:
 
 ```yaml
 services:
   web:
-    image: "docker.io/library/nginx@sha256:<digest-manifest-da-xac-minh>"
+    image: "docker.io/library/nginx@sha256:<verified-manifest-or-index-digest>"
 ```
 
-Digest dạng `sha256:...` gắn với nội dung manifest/image index. Khi dùng digest hợp lệ và registry cung cấp nội dung khớp, triển khai không tự chuyển sang bản khác chỉ vì tag đã được cập nhật.
+A `sha256:...` digest binds to the content of a manifest/image index. When using a valid digest and the registry serves matching content, deployments will not silently drift simply because a tag was updated.
 
-**Đánh đổi:** image pin digest **không tự nhận security fixes**. Bạn phải có quy trình tìm bản digest mới, scan, kiểm thử rồi sửa Compose/lock file một cách có kiểm soát.
+**Tradeoff:** digest-pinned images **do not receive security patches automatically**. You need a workflow to discover new candidate digests, scan, test, and update Compose/lock files deliberately.
 
-### 4.3. Image ID không giống container ID hoặc registry digest
+### 4.3. Image ID Is Not Container ID or Registry Digest
 
-| Thành phần | Ví dụ dạng | Ý nghĩa |
+| Component | Example Form | Meaning |
 | --- | --- | --- |
-| Tag | `nginx:stable-alpine` | Tên tham chiếu mutable trong registry |
-| Manifest/index digest | `sha256:...` của registry manifest | Khóa xác định nội dung manifest/index được kéo |
-| Local image ID | `sha256:...` trong `docker image inspect .Id` | Định danh image config cục bộ, không phải container |
-| Container ID | ID từ `docker compose ps -q web` | Định danh một container đã tạo |
-| Container `.Image` | Image ID nội dung container sử dụng | Hữu ích để đối chiếu trước/sau cập nhật |
-| Container `.Config.Image` | Reference lúc tạo container | Có thể vẫn là tag cũ, không chứng minh registry tag hiện trỏ tới gì |
+| Tag | `nginx:stable-alpine` | Mutable reference name in a registry |
+| Manifest/index digest | `sha256:...` of registry manifest | Content-addressed key of pulled manifest/index |
+| Local image ID | `sha256:...` in `docker image inspect .Id` | Local image config identifier, not container |
+| Container ID | ID from `docker compose ps -q web` | Identifier of a created container |
+| Container `.Image` | Image ID used by the container | Useful for before/after update comparisons |
+| Container `.Config.Image` | Reference string at container creation | May stay an old tag string; proves nothing about current registry target |
 
-Không dùng `docker inspect .Config.Image` để kết luận container đã chạy digest mới: tag string có thể y nguyên trong khi nội dung đã đổi.
+Never use `docker inspect .Config.Image` to conclude a container runs a newly patched digest: the tag string stays identical even when underlying content changed.
 
-### 4.4. Image đa kiến trúc: xem đúng digest nào
+### 4.4. Multi-Architecture Images: Know Which Digest You Inspect
 
-Một tag có thể trỏ đến **multi-platform image index** chứa các manifest riêng cho `linux/amd64`, `linux/arm64` và nền tảng khác.
+A tag often points to a **multi-platform image index** referencing separate manifests for `linux/amd64`, `linux/arm64`, and others.
 
-Kiểm tra metadata registry:
+Inspect registry metadata:
 
 ```bash
 docker buildx imagetools inspect docker.io/library/nginx:stable-alpine
 ```
 
-Công cụ này giúp nhìn thấy digest của index/manifest và các platform trong danh sách, nếu Docker Buildx đã được cài và registry truy cập được.
+This reveals the index/manifest digests and supported platforms if Docker Buildx is installed and the registry is reachable.
 
-**Phân biệt:** digest của **image index** không nhất thiết giống digest của manifest theo platform hay local image ID. Khi tạo một reference pin cho CI triển khai nhiều kiến trúc, phải biết mình pin **index** hay **manifest một platform**. Nếu pin manifest chỉ dành cho một kiến trúc, lệnh pull trên kiến trúc khác có thể không dùng được.
+**Distinction:** the **image index** digest does not necessarily equal a single-platform manifest digest or the local image ID. When pinning references for multi-arch CI/deployments, know whether you are pinning the **index** or a **single-platform manifest**. Pinning a single-architecture manifest will fail on other architectures.
 
-### 4.5. Quyết định dùng tag hay digest
+### 4.5. Deciding Between Tags and Digests
 
-| Tình huống | Cách thường phù hợp |
+| Scenario | Typically Appropriate Approach |
 | --- | --- |
-| Lab học hoặc thử tính năng nhanh | Tag phiên bản/nhánh đã được đánh giá, chấp nhận khả năng thay đổi |
-| CI kiểm thử tính tương thích với bản vá mới | Pull tag đã chọn theo lịch và ghi nhận digest thực tế |
-| Release cần tái tạo, rollback chính xác | **Pin digest đã xác minh** cùng policy cập nhật |
-| Nhiều kiến trúc CPU | Pin đúng index/manifest và test các platform |
-| Image tự build trong tổ chức | Publish immutable tag/digest, provenance/SBOM/signature theo quy trình |
-| Cần nhận security fix thường xuyên | Duy trì automation đề xuất **digest mới** rồi review/scan/test trước khi áp dụng |
+| Learning labs or quick feature tests | Vetted version/branch tag, accepting mutability |
+| CI testing compatibility with fresh patches | Scheduled pull of selected tag while recording actual digest |
+| Releases requiring reproducibility and exact rollback | **Pin verified digest** with an active update policy |
+| Multiple CPU architectures | Pin the appropriate index/manifests and test all platforms |
+| Organization-built internal images | Publish immutable tags/digests with provenance/SBOM/signatures per policy |
+| Needing regular security fixes | Automate proposing **new candidate digests**, then review/scan/test before rollout |
 
-**Bảo mật không phải “pin một lần rồi quên”.** Immutability giúp tái tạo nhưng vẫn cần lịch kiểm tra lỗ hổng và chủ động nâng digest.
+**Security is not "pin once and forget."** Immutability ensures reproducibility, yet still demands ongoing CVE checks and proactive digest upgrades.
 
-## 5. Những bằng chứng cần xem ngoài tag
+## 5. Evidence to Check Beyond the Tag
 
-Để chọn image một cách có cơ sở, đừng đặt niềm tin vào một nhãn đơn lẻ.
+To choose images on solid ground, never trust a single label.
 
-### 5.1. Danh tính publisher và nguồn build
+### 5.1. Publisher Identity and Build Origin
 
-Cần đối chiếu:
+Verify:
 
-- Website sản phẩm xác nhận tên registry/repository.
-- Repository source và phiên bản release/tag khớp với sản phẩm.
-- Dockerfile/build workflow hợp lý, không kéo binary từ địa chỉ lạ không kiểm tra.
-- Metadata labels về revision/source nếu có, nhưng **label do người build tự ghi không phải bằng chứng mật mã**.
-- Chuỗi phê duyệt image trong tổ chức: ai được phép import/publish/quản lý signing key.
+- Product website confirming exact registry/repository names.
+- Source repository and release tags matching the product.
+- Sensible Dockerfile/build workflow, avoiding fetching unverified binaries from unknown URLs.
+- Revision/source metadata labels if present, remembering **build labels written by the author are not cryptographic proof**.
+- Organizational image-approval chain: who can import, publish, or manage signing keys.
 
-**Không coi số lượt pull là chữ ký xác minh.** Một image phổ biến có thể được nhiều người dùng nhưng vẫn có CVE hoặc sai cấu hình.
+**Never treat download counts as verification.** Popular images can still contain CVEs or misconfigurations.
 
-### 5.2. Chữ ký image và provenance
+### 5.2. Image Signatures and Provenance
 
-Chữ ký số giúp liên hệ artifact/digest với danh tính hoặc khóa được tin cậy **nếu** bạn có chính sách xác minh đúng khóa/danh tính và registry có cung cấp chữ ký tương ứng.
+Digital signatures link an artifact/digest to a trusted key or identity **if** your verification policy checks the right key/identity and the registry provides matching signatures.
 
-Ví dụ **tùy chọn, cần thay bằng digest và public key thật do tổ chức phê duyệt**:
+Illustrative **optional example—replace with real approved digest and public key**:
 
 ```bash
 cosign verify \
@@ -261,159 +261,159 @@ cosign verify \
   registry.example.internal/platform/api@sha256:<verified-digest>
 ```
 
-Không tự tạo niềm tin bằng cách tải public key từ cùng một URL không được xác thực với artifact đang kiểm tra. Cũng không mặc định mọi Docker Official Image đều có chữ ký tương thích với câu lệnh Cosign trong ví dụ.
+Never establish trust by downloading a public key from the same unauthenticated URL as the artifact under test. Also never assume every Docker Official Image has signatures compatible with that Cosign command.
 
-Với keyless signing/provenance, cần xác minh **đúng danh tính issuer/workflow/repository mong đợi**, không chỉ thấy có một chữ ký hợp lệ của **ai đó**. Chi tiết tùy registry, hệ thống CI và chính sách supply chain của tổ chức.
+With keyless signing/provenance, verify the **exact expected issuer/workflow/repository identity**, not merely that *some* valid signature exists. Details vary by registry, CI platform, and supply-chain policy.
 
-**Phân biệt:**
+**Distinguish:**
 
-- **Signature:** artifact có được ký theo một danh tính/khóa tin cậy?
-- **Provenance/attestation:** artifact được tạo **bởi quy trình nào**, từ source/revision/runner nào theo dữ liệu đã ký?
-- **Policy:** tổ chức có **chấp nhận danh tính, quy trình và digest đó** không?
+- **Signature:** was the artifact signed by a trusted identity/key?
+- **Provenance/attestation:** **which process** built the artifact, from which source/revision/runner per signed metadata?
+- **Policy:** does the organization **accept that identity, workflow, and digest**?
 
-Một chữ ký không tự chứng minh dependencies không chứa lỗ hổng.
+A valid signature alone does not prove dependencies are vulnerability-free.
 
-### 5.3. SBOM: bảng kê các thành phần
+### 5.3. SBOM: Software Bill of Materials
 
-**Software Bill of Materials (SBOM)** liệt kê các package/component và version mà công cụ có thể nhận diện trong image: thư viện OS, runtime, ngôn ngữ ứng dụng, metadata phụ thuộc.
+An **SBOM** lists packages/components and versions detectable in an image: OS libraries, runtimes, language packages, and dependency metadata.
 
-SBOM giúp:
+SBOMs help you:
 
-- Biết image dùng phiên bản OpenSSL, glibc/musl, package Python/npm/JAR nào.
-- Đối chiếu advisory khi xuất hiện CVE mới.
-- So sánh thành phần giữa digest cũ và digest mới.
-- Lưu dấu vết khi audit hoặc điều tra sự cố supply chain.
+- Know which OpenSSL, glibc/musl, or Python/npm/JAR versions the image contains.
+- Cross-reference advisories when new CVEs emerge.
+- Diff components between an old digest and a candidate digest.
+- Maintain an audit trail during supply-chain incident investigations.
 
-Tuy nhiên, SBOM có thể **thiếu thành phần**, đặc biệt với binary đóng gói đặc biệt, file tự copy hoặc dependency được tải khi container chạy. **Có SBOM** không đồng nghĩa SBOM hoàn chỉnh, được ký hoặc có nội dung an toàn.
+However, SBOMs can **miss components**, especially statically linked binaries, manually copied files, or dependencies downloaded at container runtime. **Having an SBOM** does not mean it is complete, signed, or safe.
 
-Nếu có Docker Scout CLI:
+If Docker Scout CLI is available:
 
 ```bash
 docker scout sbom docker.io/library/nginx:stable-alpine
 ```
 
-Lệnh mang tính minh họa: tính khả dụng phụ thuộc Docker Scout plugin, plan/cấu hình và khả năng truy cập registry. Có thể dùng công cụ SBOM khác đã được tổ chức phê duyệt. **Không ép mọi máy chạy lab phải cài scanner để mới kiểm chứng được Compose.**
+This command is illustrative: availability depends on the Docker Scout plugin, plan/config, and registry access. Other organization-approved SBOM tools work too. **Do not require every lab machine to install scanners just to verify Compose behavior.**
 
-## 6. Quét lỗ hổng bảo mật: đọc kết quả như thế nào?
+## 6. Vulnerability Scanning: How to Read Results
 
-Vulnerability scanner thường so sánh packages/versions trong image với cơ sở dữ liệu advisory. Kết quả có thể thay đổi khi phát hành CVE mới hoặc khi bản sửa được cung cấp, **dù digest image không đổi**.
+Vulnerability scanners typically match image packages/versions against advisory databases. Findings change whenever new CVEs are published or fixes ship, **even when the image digest has not changed**.
 
-### 6.1. Quét bằng công cụ có sẵn trong tổ chức
+### 6.1. Scanning with Organizational Tools
 
-Ví dụ Docker Scout, nếu CLI/plugin khả dụng:
+Docker Scout example, if CLI/plugin is available:
 
 ```bash
 docker scout cves docker.io/library/nginx:stable-alpine
 ```
 
-Ví dụ Trivy, nếu Trivy CLI đã được cài và được phép dùng:
+Trivy example, if Trivy CLI is installed and permitted:
 
 ```bash
 trivy image docker.io/library/nginx:stable-alpine
 ```
 
-Một ví dụ **chính sách CI** là yêu cầu exit code khác 0 khi scanner phát hiện vấn đề thuộc mức đã quy định:
+An illustrative **CI policy gate** failing non-zero when issues exceed a threshold:
 
 ```bash
-# Chỉ chạy khi Trivy đã được cài và quy tắc gate đã được phê duyệt.
+# Run only when Trivy is installed and gate rules are approved.
 trivy image \
   --severity HIGH,CRITICAL \
   --exit-code 1 \
   docker.io/library/nginx:stable-alpine
 ```
 
-**Cảnh báo:** ví dụ dùng tag vì dễ đọc. Với pipeline release nghiêm ngặt, **scan đúng digest đã chọn để triển khai**, tránh tag chuyển sang nội dung khác giữa lần scan và lần deploy. Không sao chép một lệnh scanner rồi tuyên bố “đạt chuẩn” khi chưa xác định scanner version, database advisory, scope và chính sách ngoại lệ.
+**Warning:** examples show tags for readability. In strict release pipelines, **scan the exact digest slated for deployment**, avoiding tag drift between scan time and deploy time. Never copy a scanner command and declare "compliant" without knowing scanner version, advisory database freshness, scope, and exception rules.
 
-### 6.2. Đọc CVE theo ngữ cảnh
+### 6.2. Reading CVEs in Context
 
-| Dữ liệu từ scanner | Câu hỏi cần trả lời |
+| Scanner Data | Question to Answer |
 | --- | --- |
-| CVE/advisory ID | Vấn đề áp dụng cho package/component nào? |
-| Mức severity/CVSS | Có tương ứng mức ưu tiên của tổ chức hay không? |
-| Affected version | Package hiện có trong image có thuộc khoảng ảnh hưởng? |
-| Fixed version | Đã có bản sửa chưa? Phải đổi package, base image hay runtime? |
-| Installed path/layer | Component tồn tại ở runtime hay chỉ trong build stage? |
-| Exploitability/exposure | Code có được gọi và bị truy cập qua bề mặt tấn công đó không? |
-| Image digest/platform | Kết quả scan có đúng bản sẽ deploy và đúng OS/CPU không? |
-| False positive/exception | Có bằng chứng được ghi nhận và hạn hết hiệu lực của ngoại lệ không? |
+| CVE/advisory ID | Which package/component does it affect? |
+| Severity/CVSS | Does it match organizational priority tiers? |
+| Affected version | Does the installed package fall in the vulnerable range? |
+| Fixed version | Is a patch out? Must we upgrade a package, base image, or runtime? |
+| Installed path/layer | Is the component present at runtime or only in a build stage? |
+| Exploitability/exposure | Is the code reachable and exposed on this service's attack surface? |
+| Image digest/platform | Does the scan match the exact digest and OS/CPU being deployed? |
+| False positive/exception | Is there documented justification and an expiration date for any waiver? |
 
-### 6.3. Không xử lý chỉ bằng số lượng CVE
+### 6.3. Do Not Triage Solely by Raw CVE Counts
 
-Một image có nhiều CVE mức thấp không nhất thiết ưu tiên hơn image có một CVE nghiêm trọng có khả năng khai thác trực tiếp từ Internet. Ngược lại, không có CVE trong báo cáo **không chứng minh code an toàn**: scanner có thể bỏ sót package hoặc chưa có advisory.
+An image with many Low CVEs is not necessarily higher priority than one with a single remotely exploitable Critical CVE over the Internet. Conversely, zero findings **does not prove code is vulnerability-free**: scanners can miss packages or lack fresh advisories.
 
-Một quyết định có cơ sở nên xét:
+A sound decision considers:
 
-1. **Severity và tính khai thác thực tế**, bao gồm exposure của service.
-2. **Bản vá khả dụng** và nhánh phần mềm được vendor hỗ trợ.
-3. **Thời hạn sửa** theo chính sách tổ chức.
-4. **Ảnh hưởng vận hành** khi nâng version (schema, API compatibility, performance).
-5. **Bằng chứng ngoại lệ** nếu phải tạm chấp nhận rủi ro.
-6. **Ngày scan và digest/platform** để kết quả có thể đối chiếu.
+1. **Severity and practical exploitability**, including service exposure.
+2. **Available fixes** and vendor-supported branches.
+3. **Remediation timelines** under organizational policy.
+4. **Operational impact** of upgrading (schema, API compatibility, performance).
+5. **Documented exception evidence** if temporarily accepting risk.
+6. **Scan date and digest/platform** for traceability.
 
-### 6.4. Mẫu sổ theo dõi cập nhật
+### 6.4. Sample Update Tracking Ledger
 
-| Service | Image ref hiện dùng | Digest hiện triển khai | Scan ngày | Rủi ro cần xử lý | Digest ứng viên | Kết quả test |
+| Service | Current Image Ref | Deployed Digest | Scan Date | Risks to Address | Candidate Digest | Test Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| `frontend` | `nginx:<tag>` | `sha256:<current>` | Ngày chạy scan | Advisory nếu có | `sha256:<candidate>` | pending |
-| `api` | `registry/team/api:<tag>` | `sha256:<current>` | Ngày chạy scan | Runtime/app dependencies | `sha256:<candidate>` | pending |
-| `db` | `postgres:<tag>` | `sha256:<current>` | Ngày chạy scan | DB/OS CVEs | `sha256:<candidate>` | cần migration check |
-| `queue` | `rabbitmq:<tag>` | `sha256:<current>` | Ngày chạy scan | Broker/runtime plugins | `sha256:<candidate>` | cần broker check |
+| `frontend` | `nginx:<tag>` | `sha256:<current>` | Scan run date | Advisories if any | `sha256:<candidate>` | pending |
+| `api` | `registry/team/api:<tag>` | `sha256:<current>` | Scan run date | Runtime/app dependencies | `sha256:<candidate>` | pending |
+| `db` | `postgres:<tag>` | `sha256:<current>` | Scan run date | DB/OS CVEs | `sha256:<candidate>` | needs migration check |
+| `queue` | `rabbitmq:<tag>` | `sha256:<current>` | Scan run date | Broker/runtime plugins | `sha256:<candidate>` | needs broker check |
 
-Các giá trị trong bảng là **placeholders**, không phải advisory hoặc digest có thật. Mục đích là tạo quy trình review được, không giả số liệu hiện hành.
+Values in this table are **placeholders**, not real advisories or digests. The goal is an auditable review process, not fabricated current data.
 
-## 7. Quy trình cập nhật: registry, local image và container đang chạy
+## 7. Update Workflow: Registry, Local Image, and Running Container
 
-Ba trạng thái này không tự đồng bộ với nhau:
+These three states do not stay automatically synchronized:
 
 ```mermaid
 flowchart TD
-    R["Registry: tag trỏ manifest hiện tại"] -->|"docker compose pull"| L["Image đã tải vào Docker Engine"]
-    L -->|"docker compose up -d"| C["Container mới được tạo/recreate"]
+    R["Registry: tag points to current manifest"] -->|"docker compose pull"| L["Image pulled into Docker Engine"]
+    L -->|"docker compose up -d"| C["New container created/recreated"]
     C --> T["Healthcheck + smoke/integration tests"]
-    T -->|"PASS"| A["Ghi nhận digest + theo dõi"]
-    T -->|"FAIL"| B["Rollback digest/image + phục hồi nếu cần"]
+    T -->|"PASS"| A["Record digest + monitor"]
+    T -->|"FAIL"| B["Roll back digest/image + recover if needed"]
 ```
 
-### 7.1. docker compose pull chỉ cập nhật image cục bộ
+### 7.1. `docker compose pull` Updates Only the Local Image
 
 ```bash
 docker compose pull web
 ```
 
-Lệnh này tải image cho service `web` vào image store, theo reference đã khai. **Nó không tự thay container đang chạy.** Container cũ có thể tiếp tục dùng image ID cũ ngay cả khi tag cục bộ đã cập nhật.
+This pulls the image for `web` into the local image store per the declared reference. **It does not replace the running container.** The existing container continues using its old image ID even after the local tag moves.
 
-Cần áp dụng:
+Apply the update with:
 
 ```bash
 docker compose up -d web
 ```
 
-Compose đối chiếu trạng thái/cấu hình và thường recreate container khi image thay đổi. Nếu cần chắc chắn thử một vòng tạo lại trong lab, có thể dùng `--force-recreate` sau khi đánh giá tác động, nhưng không phải bước mặc định cho mọi dịch vụ có dữ liệu.
+Compose compares state/configuration and normally recreates the container when the image changed. To test forced recreation in a lab, `--force-recreate` can be used after checking impact, though it should not be the blind default for stateful services.
 
-### 7.2. restart không lấy bản image mới
+### 7.2. `restart` Does Not Pick Up a New Image
 
 ```bash
-# Không phải lệnh cập nhật phiên bản image:
+# Not an image update command:
 docker compose restart web
 ```
 
-`restart` chỉ restart container đã tạo; nó không thay thế nội dung image nền bằng bản tag vừa được pull. Muốn đổi phiên bản, phải có image mới trong store và **recreate** service.
+`restart` simply restarts the existing container; it does not swap the underlying image for a newly pulled tag. Updating versions requires pulling/building the new image and **recreating** the service.
 
-### 7.3. Pin digest cần sửa reference có chủ đích
+### 7.3. Digest Pinning Requires Intentional Reference Updates
 
-Nếu Compose dùng:
+If Compose uses:
 
 ```yaml
 services:
   web:
-    image: "docker.io/library/nginx@sha256:<digest-da-phe-duyet>"
+    image: "docker.io/library/nginx@sha256:<approved-digest>"
 ```
 
-thì `docker compose pull` sẽ cố dùng **chính digest đã pin**, không tự “nhảy sang bản vá”. Quy trình cập nhật là: tìm **candidate digest** từ nguồn đáng tin → xác minh → scan → test → sửa file/policy → `up` để dùng digest mới.
+then `docker compose pull` fetches **that exact pinned digest**, never jumping automatically to a newer patch. The update flow is: find a **candidate digest** from a trusted source → verify → scan → test → edit Compose/policy → `up` to apply the new digest.
 
-### 7.4. Image có build: là một đường cập nhật khác
+### 7.4. `build:` Services Follow a Separate Update Path
 
-Với image API do nhóm tự build:
+For a custom-built API image:
 
 ```yaml
 services:
@@ -424,47 +424,47 @@ services:
     image: registry.example.internal/team/api:1.8.4
 ```
 
-Có hai loại cập nhật cần tách:
+Separate two types of updates:
 
-- **Base image trong Dockerfile** được cập nhật bằng thay tag/digest hoặc kéo phiên bản mới, rồi **build lại**. Chạy `docker compose pull api` không tự build lại source code.
-- **Image đã publish trên registry** có thể `pull` về, nhưng nếu bạn chọn build local lại, nguồn chạy cuối cùng phụ thuộc quy trình build/up và tag dùng.
+- **Base image in Dockerfile** updates by changing its tag/digest or pulling a newer base, then **rebuilding**. Running `docker compose pull api` does not rebuild source code.
+- **Registry-published image** can be pulled, yet if you rebuild locally, the resulting artifact depends on your build/`up` workflow and tags.
 
-Ví dụ khi **Dockerfile và source thực sự đã tồn tại**:
+When **Dockerfile and source actually exist**:
 
 ```bash
 docker compose build --pull api
 docker compose up -d api
 ```
 
-`build --pull` yêu cầu thử lấy base image mới hơn nếu có, nhưng nếu Dockerfile đã **pin một digest cũ**, lệnh này **không tự thay digest trong Dockerfile**. Nâng cấp có kiểm soát đòi sửa bản pin. Khi yêu cầu reproducibility cao, lưu digest của image được build/push và dùng chính bản đó trong deployment.
+`build --pull` attempts to fetch a newer base image if available, yet if the Dockerfile **pins an old digest**, `build --pull` **does not rewrite that digest in the Dockerfile**. Controlled upgrades require updating the pin. For strict reproducibility, record the built/pushed image digest and deploy that exact reference.
 
-**Đừng lạm dụng `--no-cache`.** Build lại không dùng cache có thể hữu ích khi debug nguồn build nhưng không phải cơ chế tự động vá mọi lỗ hổng; phiên bản base/dependency vẫn có thể cũ hoặc bị pin.
+**Do not overuse `--no-cache`.** Rebuilding without cache helps debug build inputs, yet does not magically patch vulnerabilities if base images or dependencies remain old or pinned.
 
-### 7.5. Cẩn trọng với tags tự cập nhật
+### 7.5. Caution with Auto-Updating Tags
 
-Bạn có thể thấy cấu hình Compose hoặc pipeline đặt pull policy để luôn tìm image mới. Điều đó làm giảm nguy cơ chạy nhầm cache cũ ở môi trường học, nhưng với release cần review, **tự pull mutable tag rồi triển khai ngay** có thể tạo drift hoặc nhận update chưa qua kiểm thử.
+Some Compose setups or pipelines configure pull policies to always check for newer images. That reduces stale caches in learning environments, yet for reviewed releases, **auto-pulling mutable tags straight into deployment** introduces drift and unvetted updates.
 
-**Khuyến nghị vận hành:** cập nhật theo **bản ứng viên được phê duyệt**, quét và chạy integration test, ghi digest rồi triển khai; automation nên tạo đề xuất cập nhật hơn là âm thầm thay image có đặc quyền.
+**Operational recommendation:** update via **approved candidate artifacts**, scan and run integration tests, record the digest, and deploy; automation should propose updates rather than silently swapping privileged images.
 
-## 8. Kết hợp kiểm soát image với phòng thủ runtime
+## 8. Combining Image Controls with Runtime Defenses
 
-Nguồn image tốt không xóa nhu cầu hardening Compose. Ngược lại, một service chạy ít đặc quyền vẫn có thể bị tấn công qua dependency cũ.
+Trusted image sources do not remove the need for Compose hardening. Conversely, a low-privilege service can still be exploited through stale dependencies.
 
-### 8.1. Những lớp bảo vệ bổ sung
+### 8.1. Complementary Defense Layers
 
-| Lớp | Ví dụ Compose/hệ thống | Không thay thế điều gì? |
+| Layer | Compose / System Example | What It Does Not Replace |
 | --- | --- | --- |
-| Chọn publisher | Registry/namespace cho phép | Không thay CVE scan |
-| Pin digest | `image: repo@sha256:...` | Không tự áp bản vá |
-| Signature/provenance | Xác minh người build và workflow | Không thay kiểm thử bảo mật ứng dụng |
-| SBOM/scan | Biết packages và advisory | Không tự đảm bảo signature hoặc runtime an toàn |
-| Network | Chỉ publish frontend, DB nội bộ | Không thay auth/TLS |
-| Runtime permissions | Non-root, drop capabilities, read-only mounts tùy image | Không thay cập nhật image |
-| Secrets | Compose secrets hoặc secret manager | Không thay rotation/quyền cấp phép |
-| Healthcheck | Kiểm tra readiness | Không phát hiện mọi CVE hoặc provenance |
-| Backup | Volume snapshot/backup theo sản phẩm | Không thay patching và rollback image |
+| Publisher selection | Approved registry/namespace | Does not replace CVE scanning |
+| Digest pinning | `image: repo@sha256:...` | Does not apply patches automatically |
+| Signatures/provenance | Verify builder identity and workflow | Does not replace app security testing |
+| SBOM/scanning | Track packages and advisories | Does not guarantee signatures or runtime safety |
+| Networking | Publish only frontend; internal DB | Does not replace auth/TLS |
+| Runtime privileges | Non-root, drop capabilities, read-only mounts where compatible | Does not replace patching images |
+| Secrets | Compose secrets or secret manager | Does not replace rotation or access scoping |
+| Healthchecks | Verify readiness | Does not detect CVEs or verify provenance |
+| Backups | Product-appropriate volume snapshots/backups | Does not replace patching and image rollbacks |
 
-Một Compose model có thể cân nhắc, **nếu ứng dụng tương thích**:
+A Compose model to consider **when the application is compatible**:
 
 ```yaml
 services:
@@ -479,21 +479,21 @@ services:
       - no-new-privileges:true
 ```
 
-Đây là **mẫu hardening**, không phải ví dụ runnable độc lập (image private là placeholder). Một số ứng dụng cần ghi cache, PID file hoặc thư mục runtime, nên phải kiểm tra tương thích trước khi bật `read_only`. Không tự coi cấu hình này là bằng chứng image đã được scan/ký.
+This is a **hardening pattern**, not a standalone runnable example (the private image is a placeholder). Some apps need writable caches, PID files, or runtime dirs, so verify compatibility before enabling `read_only`. Never treat this config as proof the image was scanned or signed.
 
-### 8.2. Không giải quyết CVE bằng quyền root hoặc privileged
+### 8.2. Never Solve Update Permission Errors with Root or `privileged`
 
-Khi nâng image mới dẫn tới lỗi quyền file, **đừng sửa nhanh bằng `privileged: true`**, mount Docker socket hoặc chạy tất cả bằng root. Điều tra UID/GID, filesystem ownership, quyền volume và hành vi entrypoint của image mới.
+When upgrading an image causes file permission errors, **never "fix" it with `privileged: true`**, mounting the Docker socket, or running everything as root. Investigate UID/GID, filesystem ownership, volume permissions, and the new image's entrypoint behavior.
 
-Nếu cập nhật cần thay đổi đường dẫn dữ liệu, phải kiểm tra kỹ trên volume thử nghiệm; **không xóa volume** chỉ để ứng dụng khởi động dễ hơn.
+If an upgrade requires data path adjustments, test thoroughly on a staging/test volume first; **never delete volumes** just to make the app start cleanly.
 
-## 9. Lab runnable: kiểm kê và cập nhật hai image được chọn rõ nguồn
+## 9. Runnable Lab: Inventorying and Updating Two Explicitly Sourced Images
 
-Lab kiểm tra một Nginx service với index tĩnh và một container Alpine làm smoke test. Cả hai dùng tên đầy đủ `docker.io/library/...` để làm rõ nguồn official trên Docker Hub. Phần thực hành dùng **tag** để dễ pull; phần sau hướng dẫn chuyển sang digest pin cho release.
+This lab tests an Nginx service with a static index page and an Alpine smoke-test container. Both use explicit `docker.io/library/...` names to clarify official Docker Hub provenance. The hands-on uses **tags** for easy pulling; the next section shows transitioning to digest pinning for releases.
 
-### 9.1. Cấu trúc
+### 9.1. Structure
 
-Tạo thư mục riêng:
+Create a dedicated directory:
 
 ```text
 trusted-image-lab/
@@ -502,25 +502,25 @@ trusted-image-lab/
     └── index.html
 ```
 
-Tạo `site/index.html`:
+Create `site/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Trusted image lab</title>
 </head>
 <body>
   <h1>trusted-image-lab</h1>
-  <p>Kiểm tra nguồn image, digest và vòng đời container.</p>
+  <p>Inspecting image provenance, digests, and container lifecycle.</p>
 </body>
 </html>
 ```
 
-Trang đơn giản, không có token/cookie hoặc nội dung nhạy cảm.
+A simple page with no tokens, cookies, or sensitive content.
 
-### 9.2. File compose.yaml đầy đủ
+### 9.2. Full `compose.yaml`
 
 ```yaml
 name: trusted-image-lab
@@ -558,20 +558,20 @@ services:
       - "wget -q -O - http://web:80/ | grep -F 'trusted-image-lab'"
 ```
 
-**Vì sao cấu hình này có ý nghĩa bảo mật?**
+**Why is this configuration security-conscious?**
 
-- Hai image khai **registry/namespace tường minh**, dễ kiểm tra publisher thay vì đoán tên rút gọn.
-- Chỉ `web` publish port, giới hạn tại `127.0.0.1` trên host.
-- File HTML là **bind mount read-only** và không chứa secrets.
-- `bind.create_host_path: false` yêu cầu file đầu vào có thật; giúp tránh lỗi mount sai loại khi quên tạo `index.html`.
-- `healthcheck` kiểm tra Nginx có phục vụ HTTP nội bộ, **không đánh giá CVE hoặc signature**.
-- `smoke` là service theo profile `test`; gọi đích danh bằng `docker compose run --rm smoke` khi cần.
-- `web` và `smoke` dùng Docker network mặc định của project, nên smoke truy cập `web:80` mà **không cần host port**.
-- Alpine 3.22 là **một tag ví dụ cho lab**, không phải tuyên bố đây là nhánh mới nhất/an toàn nhất ở mọi thời điểm. Khi làm việc thật, phải tra cứu hỗ trợ và bản vá hiện hành.
+- Both images specify **explicit registry/namespace**, making publisher verification clear instead of guessing shorthand names.
+- Only `web` publishes a port, restricted to `127.0.0.1` on the host.
+- The HTML file is a **read-only bind mount** containing no secrets.
+- `bind.create_host_path: false` requires the input file to exist, catching mount-type errors if `index.html` was forgotten.
+- `healthcheck` verifies Nginx serves HTTP internally—**it does not evaluate CVEs or signatures**.
+- `smoke` uses profile `test`, invoked explicitly with `docker compose run --rm smoke` when needed.
+- `web` and `smoke` share the project's default Docker network, so `smoke` reaches `web:80` **without a host port**.
+- Alpine 3.22 is **an illustrative lab tag**, not a claim it is the latest or safest branch at any given date. In real work, verify active support and current patches.
 
-### 9.3. Preflight và kiểm kê image trước khi chạy
+### 9.3. Preflight and Image Inventory Before Running
 
-Đứng trong thư mục `trusted-image-lab`:
+Inside `trusted-image-lab`:
 
 ```bash
 docker compose version
@@ -579,11 +579,11 @@ docker compose config --quiet
 docker compose config --images
 ```
 
-Kiểm tra các reference được khai. Danh sách có thể phụ thuộc việc Compose xét profile, nhưng **phải hiểu cả hai image trong YAML**, kể cả image của service tùy chọn như smoke.
+Inspect the declared references. Output can depend on active profiles, yet **you must audit both images in the YAML**, including optional profile services like `smoke`.
 
-Đối chiếu bằng tài liệu chính thức của Nginx và Docker Official Images. Không pull image gần giống tên `nginx` từ namespace không rõ nguồn chỉ vì được gợi ý từ một trang tìm kiếm.
+Cross-check against official Nginx and Docker Official Images documentation. Never pull lookalike `nginx` images from unknown namespaces just because a search snippet suggested one.
 
-### 9.4. Pull có chủ đích và kiểm tra metadata
+### 9.4. Intentional Pull and Metadata Inspection
 
 ```bash
 docker compose pull web
@@ -593,80 +593,80 @@ docker image inspect docker.io/library/nginx:stable-alpine \
   --format '{{range .RepoDigests}}{{println .}}{{end}}'
 ```
 
-Trên PowerShell, viết mỗi lệnh trên một dòng hoặc dùng dấu xuống dòng phù hợp với PowerShell, không sao chép dấu `\` cuối dòng của shell POSIX.
+In PowerShell, place each command on one line or use PowerShell line continuation rather than copying POSIX trailing `\` characters.
 
-**Kết quả mong đợi:** image tồn tại cục bộ, có image ID, thường có một hay nhiều RepoDigests. Không có digest cố định nào được đưa sẵn trong bài vì registry có thể đã phát hành bản khác.
+**Expected result:** the image exists locally, has an image ID, and usually one or more `RepoDigests`. No fixed digest is printed in this lesson because the registry may publish newer builds over time.
 
-Tiếp tục kiểm tra thông tin manifest trên registry:
+Next inspect registry manifest details:
 
 ```bash
 docker buildx imagetools inspect docker.io/library/nginx:stable-alpine
 ```
 
-**Cách đọc:**
+**How to read it:**
 
-1. Xem repository thật thuộc `docker.io/library/nginx`.
-2. Xem digest của index/manifest và những platform được hỗ trợ.
-3. Ghi lại digest/metadata **thực tế tại thời điểm pull**.
-4. Không nhầm `.Id` với digest manifest trên registry.
-5. Không coi `RepoDigests` là chữ ký nhà phát hành hay chứng nhận không có CVE.
+1. Verify the actual repository belongs to `docker.io/library/nginx`.
+2. Check the index/manifest digests and supported platforms.
+3. Record the **actual digest/metadata at pull time**.
+4. Do not confuse `.Id` with the registry manifest digest.
+5. Do not treat `RepoDigests` as a publisher signature or CVE-free certification.
 
-### 9.5. Quét image trước khi khởi động (tùy công cụ)
+### 9.5. Scanning the Image Before Startup (Tool-Dependent)
 
-Nếu máy có Docker Scout:
+If Docker Scout is available:
 
 ```bash
 docker scout cves docker.io/library/nginx:stable-alpine
 ```
 
-Hoặc nếu công cụ được tổ chức sử dụng là Trivy:
+Or if your organization uses Trivy:
 
 ```bash
 trivy image docker.io/library/nginx:stable-alpine
 ```
 
-**Không bắt buộc cài cả hai.** Nếu scanner chưa được cài hoặc không có quyền truy cập, ghi nhận `SCAN=NOT_RUN` thay vì kết luận `NO_VULNERABILITIES`. Lab Compose vẫn có thể chạy, nhưng quyết định nâng image cho môi trường thực cần tuân thủ policy của đội.
+**Installing either tool is optional.** If no scanner is installed or authorized, record `SCAN=NOT_RUN` instead of claiming `NO_VULNERABILITIES`. The Compose lab still runs, while real-environment image promotion must follow team policy.
 
-### 9.6. Khởi động service và kiểm tra HTTP
+### 9.6. Starting the Service and Checking HTTP
 
 ```bash
 docker compose up -d --wait web
 docker compose ps
 ```
 
-Kỳ vọng `web` chuyển sang `healthy`. Từ máy host:
+Expect `web` to become `healthy`. From the host:
 
 ```bash
 curl -fsS http://127.0.0.1:8088/
 ```
 
-Response chứa chuỗi:
+Response includes:
 
 ```text
 trusted-image-lab
 ```
 
-Nếu host cài PowerShell có alias `curl`, dùng `curl.exe -fsS http://127.0.0.1:8088/`. Nếu port 8088 bị chiếm, đổi phần **host port** trong `ports` rồi `docker compose up -d web`; không đổi cổng container 80 của Nginx khi chưa sửa healthcheck.
+On PowerShell where `curl` is an alias, use `curl.exe -fsS http://127.0.0.1:8088/`. If port 8088 is occupied, change the **host port** in `ports` and run `docker compose up -d web`; do not change Nginx's container port 80 without updating the healthcheck.
 
-### 9.7. Smoke test bằng image Alpine thứ hai
+### 9.7. Smoke Test Using the Second Alpine Image
 
 ```bash
 docker compose run --rm smoke
 ```
 
-Lệnh `smoke` gọi HTTP tới `http://web:80/` trong **Docker network**, tìm chuỗi xác nhận và thoát `0` nếu kiểm tra thành công. Nếu lỗi DNS, Nginx chưa healthy hoặc nội dung index không đúng, test trả non-zero.
+`smoke` requests `http://web:80/` over the **Docker network**, looks for the expected string, and exits `0` on success. On DNS errors, unhealthy Nginx, or wrong index content, the test exits non-zero.
 
-Với service có profile, việc nhắm đích trực tiếp bằng `run --rm smoke` **khác** với bật toàn bộ profile `test` cho `up`. Không cần publish một cổng riêng cho smoke.
+With profiled services, targeting directly via `run --rm smoke` **differs** from enabling the whole `test` profile for `up`. No separate host port is needed for `smoke`.
 
-### 9.8. Ghi lại image mà container thực tế đang chạy
+### 9.8. Recording Which Image the Container Actually Runs
 
-Lấy container ID đang chạy:
+Retrieve the running container ID:
 
 ```bash
 docker compose ps -q web
 ```
 
-Dùng **ID thật** của output trên (không gõ dấu ngoặc nhọn vào lệnh):
+Substitute the **real ID** from above (do not type angle brackets):
 
 ```bash
 docker inspect <WEB_CONTAINER_ID> \
@@ -675,459 +675,459 @@ docker inspect <WEB_CONTAINER_ID> \
   --format '{{.Image}}'
 ```
 
-Kết quả thứ nhất thường là reference lúc tạo container, kết quả thứ hai là **local image ID** container dùng. Ghi lại trước khi cập nhật để có bằng chứng kỹ thuật.
+The first outputs the reference used when creating the container; the second outputs the **local image ID** the container runs. Record both before updating to maintain technical evidence.
 
-**Chú ý:** scan một tag vừa được pull và xem image ID trong container là hai việc khác nhau. Để bảo đảm chính xác artifact đã scan là artifact được triển khai, nên làm việc theo **digest được phê duyệt** trong pipeline release.
+**Attention:** scanning a freshly pulled tag and checking a container's image ID are separate steps. To guarantee the scanned artifact matches the deployed artifact, release pipelines should operate on an **approved digest**.
 
-### 9.9. Mô phỏng chu kỳ cập nhật đúng cách
+### 9.9. Simulating a Proper Update Cycle
 
-Ở thời điểm sau đó, khi publisher phát hành bản mới dưới tag đang dùng:
+Later, when the publisher releases a new build under the active tag:
 
 ```bash
-# 1. Kéo reference từ registry theo đúng service.
+# 1. Pull the registry reference for the specific service.
 docker compose pull web
 
-# 2. Kiểm tra lại image ID và digests vừa tải.
+# 2. Re-inspect the newly pulled image ID and digests.
 docker image inspect docker.io/library/nginx:stable-alpine \
   --format '{{.Id}}'
 
-# 3. Quét/đánh giá bản ứng viên theo policy trước khi deploy.
-#    Chạy scanner được tổ chức phê duyệt, nếu có.
+# 3. Scan/evaluate the candidate per policy before deploying.
+#    Run your organization's approved scanner, if available.
 
-# 4. Áp dụng image ứng viên nếu đã được phê duyệt.
+# 4. Apply the candidate image once approved.
 docker compose up -d web
 
-# 5. Kiểm tra sau cập nhật.
+# 5. Verify post-update.
 docker compose ps
 docker compose run --rm smoke
 ```
 
-Nếu publisher **chưa thay đổi image**, image ID có thể không đổi; đó không phải lỗi. Nếu đã pull bản mới nhưng container vẫn dùng image ID cũ, kiểm tra lệnh `up`, tên project, service được chọn và trạng thái recreate.
+If the publisher **has not published a new image**, the image ID will remain identical—that is not an error. If a new build was pulled yet the container keeps the old image ID, check the `up` command, project name, targeted service, and recreate status.
 
-**Không coi `docker compose restart web` là bước áp dụng image mới.**
+**Never treat `docker compose restart web` as applying a new image.**
 
-### 9.10. Dọn lab an toàn
+### 9.10. Cleaning Up the Lab Safely
 
 ```bash
 docker compose down
 ```
 
-Lab không khai named volume. Không cần `down -v`. Trong một stack ứng dụng nhiều tầng thật, **tuyệt đối không dùng `down -v` để cập nhật Nginx/API** vì cờ đó có thể xóa dữ liệu PostgreSQL/Redis/RabbitMQ nằm trong named volumes của project.
+The lab defines no named volumes, so `down -v` is unnecessary. In a real multi-tier stack, **never run `down -v` to update Nginx/API**, because that flag can erase PostgreSQL/Redis/RabbitMQ data stored in project named volumes.
 
-## 10. Chuyển từ tag sang digest pin trong release
+## 10. Transitioning from Tags to Digest Pinning in Releases
 
-Sau khi đã xác minh nguồn, scan, chạy smoke/integration test và xác nhận image index/manifest phù hợp, thay reference của service:
+After verifying provenance, scanning, running smoke/integration tests, and confirming the target index/manifest, update the service reference:
 
 ```yaml
 services:
   web:
-    # THAY placeholder bằng digest thực tế đã được xác minh.
+    # REPLACE placeholder with the actual verified digest.
     image: "docker.io/library/nginx@sha256:<verified-manifest-or-index-digest>"
 ```
 
-Đây là **mẫu cấu hình chưa runnable** vì `<verified-manifest-or-index-digest>` là placeholder. Không tự chế một chuỗi hex bất kỳ, và không copy digest từ tag khác/platform khác.
+This is a **non-runnable config pattern** while `<verified-manifest-or-index-digest>` remains a placeholder. Never invent hex strings or copy digests from different tags or platforms.
 
-### 10.1. Quy trình đề xuất cho một PR cập nhật image
+### 10.1. Recommended Workflow for an Image Update PR
 
-1. **Phát hiện candidate:** registry/vendor phát hành tag/digest/bản vá mới.
-2. **Xác minh nguồn:** publisher và artifact thuộc allowlist; signature/provenance nếu policy yêu cầu.
-3. **Gắn định danh:** lưu candidate index/manifest digest đúng kiến trúc.
-4. **SBOM + scan:** lấy danh sách thành phần và advisory của **chính candidate digest**.
-5. **Đánh giá thay đổi:** release notes, breaking changes, OS/runtime, CVEs được sửa hoặc mới xuất hiện.
-6. **Cập nhật file:** đổi tag/digest trong Compose hoặc source Dockerfile/lock file.
-7. **Test:** `config --quiet`, pull/build, startup health, API smoke, integration test, DB migration compatibility nếu có.
-8. **Phê duyệt:** reviewer và CI ghi lại digest đã kiểm tra.
-9. **Triển khai:** dùng artifact đã duyệt, đối chiếu container image ID/digest.
-10. **Theo dõi + rollback:** xác minh log/metrics; nếu lỗi, đưa về digest trước theo kế hoạch, không xóa dữ liệu.
+1. **Detect candidate:** registry/vendor publishes a new tag/digest/patch.
+2. **Verify provenance:** publisher and artifact match allowlist; verify signature/provenance if policy requires.
+3. **Lock identifier:** record the candidate index/manifest digest for target architectures.
+4. **SBOM + scan:** collect component inventory and advisories for **that exact candidate digest**.
+5. **Assess changes:** release notes, breaking changes, OS/runtime changes, fixed or newly introduced CVEs.
+6. **Update files:** update tag/digest in Compose or source Dockerfile/lock files.
+7. **Test:** `config --quiet`, pull/build, startup health, API smoke, integration tests, and DB migration compatibility if applicable.
+8. **Approve:** reviewers and CI record the verified digest.
+9. **Deploy:** deploy the approved artifact and verify running container image ID/digest.
+10. **Monitor + rollback:** inspect logs/metrics; on failure, revert to the prior digest per plan without deleting data.
 
-### 10.2. Ví dụ change log không chứa dữ liệu nhạy cảm
+### 10.2. Example Non-Sensitive Change Log
 
 ```text
 Service: frontend
 Source: docker.io/library/nginx
-Previous digest: sha256:<digest-cu>
-Candidate digest: sha256:<digest-moi>
+Previous digest: sha256:<old-digest>
+Candidate digest: sha256:<new-digest>
 Publisher/source verification: PASS
 SBOM captured: YES
 Vulnerability scan: PASS/APPROVED_EXCEPTION/FAIL
-Platforms tested: linux/amd64, linux/arm64 (nếu ứng dụng cần)
+Platforms tested: linux/amd64, linux/arm64 (if required by app)
 Smoke/integration test: PASS
 Approved by: team/reviewer
-Rollback reference: sha256:<digest-cu>
+Rollback reference: sha256:<old-digest>
 ```
 
-Tất cả digest trên là **placeholders**. Chỉ ghi `PASS` sau khi kiểm tra thật; một scanner không chạy phải ghi `NOT_RUN`, không được viết `PASS`.
+All digests above are **placeholders**. Mark `PASS` only after real checks succeed; an unrun scanner must be recorded as `NOT_RUN`, never `PASS`.
 
-### 10.3. Vì sao digest giúp rollback nhưng chưa đủ?
+### 10.3. Why Digests Aid Rollback, Yet Are Not Enough Alone
 
-Nếu image mới có lỗi, bạn có thể chỉ định lại **digest cũ còn truy cập được** và recreate container. Nhưng:
+If a new image malfunctions, you can revert to a **previously reachable old digest** and recreate the container. However:
 
-- Image cũ có thể đã bị registry xóa do retention policy.
-- Bản mới có thể đã **migration database schema** khiến binary cũ không còn tương thích.
-- Cấu hình/secrets/env có thể đã thay cùng release.
-- Queue messages hoặc cache format có thể thay đổi.
-- Một image cũ có thể chứa CVE khiến rollback trở thành một **ngoại lệ bảo mật có giới hạn thời gian**, không phải trạng thái lâu dài.
+- The old image may have been purged by registry retention policies.
+- The new release may have run **database schema migrations** incompatible with the older binary.
+- Configs, secrets, or environment variables may have changed in the same release.
+- Queue message formats or cache layouts may have changed.
+- The older image may carry a known CVE, making rollback a **time-bounded security exception** rather than a permanent state.
 
-Vì vậy chuẩn bị rollback cùng lúc với kế hoạch update, bao gồm backup/restore và migration strategy nếu tác động tới dữ liệu.
+Prepare rollback steps alongside update plans, including backup/restore and migration strategies when data is touched.
 
-## 11. Kịch bản thực tế cho ứng dụng Compose nhiều tầng
+## 11. Real-World Scenarios for Multi-Tier Compose Apps
 
-### 11.1. Chỉ cập nhật frontend Nginx
+### 11.1. Updating Only the Nginx Frontend
 
-Với stack gồm `frontend`, `api`, `db`, `cache`, `queue`:
+In a stack with `frontend`, `api`, `db`, `cache`, and `queue`:
 
-- Kiểm tra Nginx publisher/tag/digest.
-- Scan image ứng viên và kiểm tra cấu hình Nginx còn tương thích.
-- Pull image ứng viên, recreate **frontend**.
-- Test frontend → API proxy, static assets, HTTP headers, TLS nếu có.
-- Giữ nguyên named volumes của DB/broker.
+- Verify Nginx publisher/tag/digest.
+- Scan the candidate image and confirm Nginx config compatibility.
+- Pull the candidate image and recreate **frontend**.
+- Test frontend → API proxy, static assets, HTTP headers, and TLS if present.
+- Preserve DB/broker named volumes untouched.
 
-Không cần xóa database hay rebuild API khi chỉ sửa CVE trong Nginx, trừ khi có thay đổi phụ thuộc liên quan cần test lại.
+There is no need to wipe databases or rebuild the API merely to patch a CVE in Nginx, unless shared dependencies require retesting.
 
-### 11.2. Cập nhật image API do tổ chức build
+### 11.2. Updating an Organization-Built API Image
 
-Cần kiểm tra **cả image base và ứng dụng**:
+Check **both the base image and the application**:
 
-- Dockerfile `FROM` có pin digest/nhánh còn được hỗ trợ?
-- Python/npm/JAR dependencies có lock đúng phiên bản?
-- Build workflow có dùng secrets an toàn và không chép token vào layer?
-- Image được publish dưới digest/immutable tag nào?
-- Scanner có nhìn thấy dependencies cấp ứng dụng không?
-- Healthcheck và integration test có dùng đúng API schema mới?
-- Signature/provenance có gắn đúng workflow/commit được duyệt?
+- Does the Dockerfile `FROM` pin a supported digest/branch?
+- Are Python/npm/JAR dependencies locked to exact versions?
+- Does the build workflow handle secrets safely without baking tokens into layers?
+- Under what digest/immutable tag is the image published?
+- Does your scanner detect application-level dependencies?
+- Do healthchecks and integration tests match the updated API schema?
+- Do signatures/provenance tie back to the approved workflow and commit?
 
-Một API được build lại từ source cũ và base mới có thể khắc phục OS CVE nhưng vẫn giữ lỗ hổng trong package ứng dụng. **Không gộp hai loại cập nhật thành một kết luận “đã vá hết”.**
+An API rebuilt from old source on a newer base image may patch OS CVEs while retaining vulnerable app packages. **Never conflate those two updates into "everything is patched."**
 
-### 11.3. Cập nhật PostgreSQL, Redis hoặc RabbitMQ
+### 11.3. Updating PostgreSQL, Redis, or RabbitMQ
 
-Image mới có thể liên quan trực tiếp đến **data format/compatibility**:
+Newer images can directly affect **data formats and compatibility**:
 
-| Service | Những điều nên xác nhận trước |
+| Service | Things to Verify Beforehand |
 | --- | --- |
-| PostgreSQL | Major/minor version, extension compatibility, PGDATA, migration và backup/restore |
-| Redis | RDB/AOF compatibility, client protocol, ACL/auth, persistence và cluster mode |
-| RabbitMQ | Broker/Erlang version, plugin, queue type, data store, quorum migration và rolling upgrade policy |
+| PostgreSQL | Major/minor versions, extension compatibility, PGDATA, migrations, backup/restore |
+| Redis | RDB/AOF compatibility, client protocol, ACL/auth, persistence, cluster mode |
+| RabbitMQ | Broker/Erlang version, plugins, queue types, data store, quorum migrations, rolling upgrade policy |
 
-**Đừng chỉ thay tag rồi dùng `down -v` nếu container không lên.** Volume chứa trạng thái bền vững; sự cố nâng version phải được xử lý theo quy trình riêng của sản phẩm, có bản sao dữ liệu/rollback đã kiểm thử.
+**Never swap tags and run `down -v` if the container fails to start.** Volumes hold persistent state; version upgrade errors must follow product-specific upgrade procedures with tested backups and rollback plans.
 
-### 11.4. Cập nhật image test runner/migration tool
+### 11.4. Updating Test Runner / Migration Tool Images
 
-Một image `test` có profile riêng không chạy thường xuyên vẫn là phần của supply chain. Nếu nó có quyền đọc secrets hoặc kết nối DB với quyền cao, việc chọn đúng publisher và pin version càng quan trọng.
+A profiled `test` image that runs rarely is still part of your supply chain. If it reads secrets or connects to databases with elevated privileges, publisher verification and version pinning matter even more.
 
-Kiểm soát:
+Controls:
 
-- Không cho tool không tin cậy mount `/var/run/docker.sock`.
-- Không truyền credential production vào test job của pull request không được tin cậy.
-- Tách project name của CI job để tránh volume/network collision.
-- Chạy scanner và audit những image thuộc profiles được bật theo workflow, không bỏ qua chỉ vì service không chạy mặc định.
+- Never let untrusted tools mount `/var/run/docker.sock`.
+- Never pass production credentials to untrusted pull-request test jobs.
+- Separate CI job project names to avoid volume/network collisions.
+- Scan and audit images in profiles triggered by workflows—never skip them just because they do not run by default.
 
-## 12. Đưa kiểm tra image vào CI mà không gây false confidence
+## 12. Integrating Image Checks Into CI Without Creating False Confidence
 
-Một CI policy thực tế không chỉ có bước “scan tất cả rồi fail nếu thấy bất kỳ CVE nào”. Nó phải mô tả **artifact nào** được scan và **mức rủi ro nào** chặn release.
+A realistic CI policy does more than "scan everything and fail on any CVE." It must specify **which artifact** is scanned and **which risk threshold** blocks release.
 
-### 12.1. Luồng kiểm tra đề xuất
+### 12.1. Recommended Check Flow
 
 ```mermaid
 flowchart TD
-    A["Đề xuất image/tag/digest mới"] --> B["Kiểm tra publisher/allowlist"]
-    B --> C["Xác minh signature/provenance nếu có policy"]
-    C --> D["Scan SBOM/CVE cho candidate digest"]
-    D --> E{"Đạt policy bảo mật?"}
-    E -->|Không| R["Chặn release hoặc xin ngoại lệ có hạn"]
-    E -->|Có| F["Compose config + startup + integration test"]
-    F --> G{"Test PASS?"}
-    G -->|Không| H["Điều tra / rollback candidate"]
-    G -->|Có| I["Duyệt + ghi digest + deploy"]
+    A["Propose new image/tag/digest"] --> B["Check publisher/allowlist"]
+    B --> C["Verify signature/provenance if policy requires"]
+    C --> D["Scan SBOM/CVEs for candidate digest"]
+    D --> E{"Passes security policy?"}
+    E -->|No| R["Block release or request time-bound exception"]
+    E -->|Yes| F["Compose config + startup + integration test"]
+    F --> G{"Tests PASS?"}
+    G -->|No| H["Investigate / roll back candidate"]
+    G -->|Yes| I["Approve + record digest + deploy"]
 ```
 
-### 12.2. Ví dụ các bước dòng lệnh
+### 12.2. Sample Command Steps
 
-Giả sử pipeline đã có tool scanner được quản lý và **không có credential nhạy cảm trong output**:
+Assuming the pipeline provides a managed scanner and **no sensitive credentials appear in output**:
 
 ```bash
-# 1. Kiểm tra Compose model.
+# 1. Validate Compose model.
 docker compose config --quiet
 
-# 2. Xem danh sách image khai trong mô hình.
+# 2. List images declared in the model.
 docker compose config --images
 
-# 3. Pull theo service đã được phê duyệt.
+# 3. Pull the approved service.
 docker compose pull web
 
-# 4. Xác minh metadata/digest theo policy.
+# 4. Verify registry metadata/digest per policy.
 docker buildx imagetools inspect docker.io/library/nginx:stable-alpine
 
-# 5. Scanner phải chạy với reference/digest thực sự đã chọn.
+# 5. Scanner must target the exact selected reference/digest.
 # trivy image --severity HIGH,CRITICAL --exit-code 1 <approved-ref>
 
-# 6. Khi bảo mật PASS, dựng stack và chạy smoke.
+# 6. Once security passes, bring up stack and run smoke test.
 docker compose up -d --wait web
 docker compose run --rm smoke
 
-# 7. Dọn container/network thuộc project CI disposable.
+# 7. Clean up containers/networks of the disposable CI project.
 docker compose down
 ```
 
-**Đây là khung quy trình**, không phải pipeline bảo mật “đạt chứng nhận” vì dòng scanner minh họa đang được comment và chưa có bước kiểm tra chữ ký. Trong CI thật, hãy triển khai kiểm soát cụ thể bằng tool/policy đã phê duyệt và **fail closed** khi thiếu bằng chứng bắt buộc.
+**This is a workflow skeleton**, not a "certified" security pipeline because the scanner line is commented out and signature verification is omitted. In real CI, implement concrete checks with approved tools/policies and **fail closed** when mandatory evidence is missing.
 
-### 12.3. Chặn release đúng cách
+### 12.3. Blocking Releases Properly
 
-| Điều kiện | Hành động khuyến nghị |
+| Condition | Recommended Action |
 | --- | --- |
-| Repository không nằm trong allowlist | Chặn; xác minh nguồn trước |
-| Digest không khớp artifact đã phê duyệt | Chặn; xác định nguyên nhân và pull lại đúng ref |
-| Chữ ký/danh tính bắt buộc nhưng xác minh thất bại | Chặn; không bỏ kiểm tra cho qua |
-| Scanner không chạy được | Ghi `NOT_RUN`; policy nghiêm ngặt có thể chặn release |
-| CVE vượt threshold | Chặn hoặc yêu cầu ngoại lệ có owner, lý do và ngày hết hạn |
-| Không có bản vá nhưng ảnh hưởng ít/khó khai thác | Đánh giá compensating controls, không tự coi là vô hại |
-| Smoke/integration test fail | Chặn; không deploy chỉ vì scan PASS |
-| Bản vá buộc nâng DB major | Yêu cầu kế hoạch migration, backup/restore, rollback riêng |
+| Repository not on allowlist | Block; verify origin first |
+| Digest mismatches approved artifact | Block; investigate and pull exact reference |
+| Required signature/identity check fails | Block; never bypass verification |
+| Scanner fails to run | Record `NOT_RUN`; strict policies should block release |
+| CVEs exceed threshold | Block or require exception with owner, rationale, and expiry date |
+| No fix exists yet, low exposure/exploitability | Evaluate compensating controls; never assume harmless |
+| Smoke/integration tests fail | Block; never deploy solely because scan PASSED |
+| Patch requires DB major upgrade | Require separate migration, backup/restore, and rollback plan |
 
-**Tránh TOCTOU** (*time-of-check to time-of-use*): scan `:latest` lúc 09:00 rồi pull `:latest` lúc 10:00 có thể không còn là cùng artifact. Pin và triển khai theo digest đã kiểm tra.
+**Avoid TOCTOU** (*time-of-check to time-of-use*): scanning `:latest` at 09:00 and pulling `:latest` at 10:00 can yield two different artifacts. Pin and deploy the exact scanned digest.
 
-### 12.4. Lịch kiểm tra bản vá
+### 12.4. Patch Check Cadence
 
-Không nên chỉ scan vào ngày phát hành image. Khi một CVE mới được công bố sau đó, image cũ đang chạy **vẫn có thể trở thành đối tượng ảnh hưởng**.
+Do not scan only on the day an image is built. When a new CVE is disclosed later, running images **can become vulnerable retroactively**.
 
-Một nhóm có thể tổ chức:
+Teams can organize checks:
 
-- **Khi có PR thay image/base/dependency:** scan candidate.
-- **Theo lịch định kỳ:** scan lại digests đang triển khai với advisory database mới.
-- **Khi có cảnh báo critical liên quan:** ưu tiên xác định affected services và khắc phục.
-- **Sau triển khai:** ghi digest thực tế, tiếp tục theo dõi advisory.
-- **Khi hết hỗ trợ upstream:** lập kế hoạch chuyển nhánh trước khi không còn security fixes.
+- **On PRs changing images/bases/dependencies:** scan candidates.
+- **On a recurring schedule:** re-scan currently deployed digests against updated advisory databases.
+- **On critical advisories:** prioritize finding affected services and remediating.
+- **Post-deploy:** log active digests and keep monitoring advisories.
+- **Near upstream end-of-life:** plan branch migrations before security patches cease.
 
-Thời hạn cụ thể phải theo risk policy của tổ chức; không có một SLA chung áp dụng cho mọi ứng dụng và mọi CVE.
+Exact SLAs follow organizational risk policy; no single deadline fits every app and every CVE.
 
-## 13. Troubleshooting khi chọn image hoặc cập nhật bảo mật
+## 13. Troubleshooting Image Selection and Security Updates
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 | --- | --- | --- |
-| `manifest unknown` khi pull | Sai tag, sai repository hoặc digest không tồn tại | Kiểm tra tên registry/namespace và reference từ nguồn chính thức |
-| `pull access denied` / 401 | Private registry cần auth hoặc thiếu quyền | Kiểm tra quyền pull và credential an toàn; không paste token vào logs |
-| Image gần giống official nhưng namespace lạ | Typosquatting hoặc mirror không được phê duyệt | Đối chiếu publisher từ website/tài liệu chính thức |
-| Cùng tag nhưng CI chạy khác bản | Tag mutable, cache/pull thời điểm khác nhau | Ghi digest, pin artifact cho release |
-| `docker compose pull` đã tải bản mới, container vẫn cũ | Chưa recreate sau pull | Chạy `up -d SERVICE`, kiểm tra container image ID |
-| `docker compose restart` không cập nhật | Restart container hiện hữu | Dùng pull/build rồi up/recreate |
-| Pin digest rồi không thấy security fix mới | Pin cố định nên không nhảy sang digest mới | Đề xuất/thẩm định digest mới, cập nhật Compose |
-| Digest từ máy ARM không dùng được trên AMD64 | Pin sai platform manifest | Xác định index/manifest/platform bằng imagetools |
-| `docker scout` hoặc `trivy` không tồn tại | Scanner không được cài hoặc quyền/plan không có | Ghi NOT_RUN, dùng tool được tổ chức phê duyệt |
-| Scanner thấy CVE khác tuần trước | Advisory database cập nhật | Ghi ngày scan, image digest, đánh giá CVE thực sự |
-| Scan PASS nhưng ứng dụng lỗi runtime | Scan không chứng minh tương thích ứng dụng | Chạy healthcheck, smoke/integration test và logs |
-| Signature verify fail | Sai trusted identity/key, thiếu attestation hoặc artifact khác | Kiểm tra policy và nguồn khóa; không tắt verify tùy tiện |
-| Chữ ký hợp lệ nhưng image có lỗ hổng | Signature chỉ xác nhận artifact/danh tính | Vẫn phải scan và vá |
-| SBOM không có package thực tế | Công cụ không nhận dạng hoặc metadata thiếu | Dùng công cụ bổ sung, review build/source |
-| Base image đã vá nhưng app vẫn bị CVE | Package ứng dụng chưa cập nhật | Update dependency, rebuild, scan cả app |
-| Update PostgreSQL làm DB không lên | Major version/data format/extension không tương thích | Theo migration guide, backup, không xóa PGDATA |
-| Nginx healthcheck xanh nhưng API 502 | Frontend sống, upstream API/proxy có lỗi | Xem Nginx config, service DNS, API health/log |
-| Image chạy với quyền root sau cập nhật | Entrypoint/user/permissions thay đổi | Review cấu hình runtime; không dùng privileged để sửa vội |
-| CI lộ registry token trong log | Script in URL/credential/env | Thu hồi token, scrub logs, dùng credential store/secrets đúng cách |
-| Cleanup làm mất dữ liệu | `down -v` xóa named volume | Tách lifecycle image khỏi data, backup và phục hồi theo quy trình |
+| `manifest unknown` on pull | Wrong tag, repository, or nonexistent digest | Verify registry/namespace and reference from official source |
+| `pull access denied` / 401 | Private registry needs auth or lacks permission | Check pull scope and safe credentials; never paste tokens into logs |
+| Image resembles official yet odd namespace | Typosquatting or unapproved mirror | Cross-check publisher on official docs/site |
+| Same tag behaves differently across CI runs | Mutable tag, different cache/pull timestamps | Record digests; pin artifacts for release |
+| `docker compose pull` got new build, container still old | Container not recreated after pull | Run `up -d SERVICE` and inspect container `.Image` |
+| `docker compose restart` did not update | Restarts existing container | Pull/build then `up`/recreate |
+| Digest pinned, missing new security patches | Fixed pin will not jump to newer digest | Evaluate/scan candidate digest and update Compose |
+| Digest from ARM machine fails on AMD64 | Pinned single-platform manifest | Inspect index/manifest/platforms via `imagetools` |
+| `docker scout` or `trivy` missing | Scanner not installed or unauthorized/unlicensed | Record `NOT_RUN`; use org-approved tooling |
+| Scanner reports new CVEs vs. last week | Advisory database updated | Log scan date, digest, and triage real impact |
+| Scan PASSES yet app fails at runtime | Scanning does not prove runtime compatibility | Run healthchecks, smoke/integration tests, and check logs |
+| Signature verification fails | Wrong trusted identity/key, missing attestation, or wrong artifact | Check policy and key source; never disable verify lightly |
+| Valid signature yet image has vulnerabilities | Signature authenticates origin/identity only | Still must scan and patch |
+| SBOM misses an actual package | Tool failed detection or missing metadata | Supplement tooling and review build/source |
+| Base image patched yet app still has CVEs | Application dependencies outdated | Update app deps, rebuild, scan app packages too |
+| PostgreSQL upgrade fails to start DB | Incompatible major version/data format/extensions | Follow upgrade guide, back up; never delete PGDATA |
+| Nginx healthcheck green yet API 502 | Frontend alive, upstream API/proxy failing | Check Nginx config, service DNS, API health/logs |
+| Image runs as root after update | Entrypoint/user/permissions changed | Review runtime config; never use `privileged` as quick fix |
+| CI leaks registry token in logs | Script prints URL/credentials/env | Revoke token, scrub logs, use credential stores/secrets properly |
+| Cleanup destroys data | `down -v` erased named volume | Separate image lifecycle from data; restore backups per runbook |
 
-### 13.1. Điều tra khi image được cập nhật mà container không thay
+### 13.1. Investigating When an Image Updates Yet the Container Does Not
 
-Thực hiện theo thứ tự:
+Follow in order:
 
-1. Xác nhận đúng thư mục, project và file Compose đã dùng.
-2. Xem `docker compose config --quiet` để phát hiện cấu hình sai.
-3. Xem `docker compose config --images` để biết image reference trong model.
-4. Pull lại đúng service/registry nếu chính sách cho phép.
-5. Xem `docker image inspect` và `docker buildx imagetools inspect`, không nhầm ID với digest.
-6. Chạy `docker compose up -d SERVICE` để đối chiếu image/config với container.
-7. Lấy `docker compose ps -q SERVICE` rồi inspect `.Image` của container mới.
-8. Chạy smoke/integration tests và theo dõi health/log.
-9. Nếu lỗi, rollback **đúng digest cũ** theo kế hoạch; không dùng `down -v`.
+1. Verify working directory, project name, and Compose files used.
+2. Run `docker compose config --quiet` to catch config errors.
+3. Run `docker compose config --images` to see declared image references.
+4. Pull the specific service/registry again if policy permits.
+5. Inspect `docker image inspect` and `docker buildx imagetools inspect` without confusing `.Id` with digest.
+6. Run `docker compose up -d SERVICE` to reconcile image/config with the container.
+7. Get `docker compose ps -q SERVICE` and inspect `.Image` on the new container.
+8. Run smoke/integration tests and monitor health/logs.
+9. If broken, roll back to the **exact prior digest** per plan; never use `down -v`.
 
-### 13.2. Không in output nhạy cảm khi xin hỗ trợ
+### 13.2. Never Print Sensitive Output When Asking for Support
 
-Không gửi nguyên văn:
+Never share verbatim:
 
-- Docker config đã nội suy có password/API token.
-- `docker inspect` chứa environment/secrets metadata.
-- `docker login` credential, registry auth configuration.
-- Build logs chứa token hoặc secret bị dùng sai.
-- Private key dùng ký image.
+- Interpolated Docker configs containing passwords or API tokens.
+- `docker inspect` output containing environment/secret metadata.
+- `docker login` credentials or registry auth configurations.
+- Build logs exposing tokens or misused secrets.
+- Private signing keys.
 
-Chỉ chia sẻ registry/repository **không nhạy cảm**, digest, service name, error code, trạng thái health và log đã được làm sạch. Nếu credential đã lộ, phải thu hồi/rotation tại hệ thống cấp phát.
+Share only **non-sensitive** registry/repository names, digests, service names, error codes, health status, and scrubbed logs. If a credential ever leaked, revoke/rotate it at the issuer.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-### 14.1. Tình huống A — image “na ná” chính thức
+### 14.1. Scenario A — Lookalike "Almost Official" Image
 
-Một PR đổi:
+A PR changes:
 
 ```yaml
 image: docker.io/library/nginx:stable-alpine
 ```
 
-thành:
+to:
 
 ```yaml
 image: randomaccount/nginx:stable-alpine
 ```
 
-Lý do trong PR: “Image chạy nhanh hơn và cùng chức năng”.
+PR rationale: "This image runs faster and works the same."
 
-**Cách đánh giá:** yêu cầu xác minh publisher, source, Dockerfile, provenance, SBOM, scan, quyền runtime và lý do dùng repository khác. **Chạy thành công không phải bằng chứng tin cậy.** Nếu không có bằng chứng phù hợp, giữ nguồn đã được phê duyệt.
+**Assessment:** demand proof of publisher, source, Dockerfile, provenance, SBOM, scan, runtime permissions, and justification for leaving the approved repo. **Working functionally is not proof of trustworthiness.** Without sufficient evidence, keep the approved source.
 
-### 14.2. Tình huống B — security fix đã phát hành nhưng hệ thống vẫn cũ
+### 14.2. Scenario B — Security Fix Released, System Still Stale
 
-Registry tag `nginx:stable-alpine` đã trỏ tới bản mới; máy host vừa chạy `docker compose pull web`. Người vận hành chỉ chạy `docker compose restart web` và tuyên bố đã cập nhật.
+Registry tag `nginx:stable-alpine` now points to a patched release; the host ran `docker compose pull web`. The operator ran only `docker compose restart web` and declared the system patched.
 
-**Cách đánh giá:** sai. Pull không thay container, restart chỉ chạy lại container cũ. Cần `docker compose up -d web` để áp dụng image và inspect image ID/digest container, sau đó test.
+**Assessment:** incorrect. `pull` does not replace the container, and `restart` reboots the old container. Run `docker compose up -d web`, verify the container's image ID/digest, and retest.
 
-### 14.3. Tình huống C — image pin digest nhưng có CVE
+### 14.3. Scenario C — Digest-Pinned Image Develops a CVE
 
-Ứng dụng dùng `image: repo@sha256:...` suốt sáu tháng. Lần scan định kỳ mới phát hiện một CVE có bản sửa.
+An application used `image: repo@sha256:...` for six months. A scheduled scan discovers a newly disclosed CVE with an upstream fix.
 
-**Cách đánh giá:** pin digest giúp tái tạo, **không** tự vá. Chọn candidate digest mới từ publisher tin cậy, xác minh/quét/test rồi cập nhật file để triển khai.
+**Assessment:** digest pinning ensures reproducibility, **not automatic patching**. Select a new candidate digest from a trusted publisher, verify/scan/test, and update the file to deploy.
 
-### 14.4. Tình huống D — scanner không tìm thấy CVE
+### 14.4. Scenario D — Scanner Reports Zero CVEs
 
-Một image được scanner báo 0 finding. Có thể cấp quyền mount Docker socket và chạy `privileged: true` không?
+A scanner returns 0 findings for an image. Does that justify mounting the Docker socket and enabling `privileged: true`?
 
-**Cách đánh giá:** không. Scanner không đánh giá đầy đủ mọi rủi ro runtime hoặc danh tính publisher. Quyền Docker socket/privileged cần được đánh giá riêng; đa số frontend/API không cần.
+**Assessment:** no. Scanners do not evaluate runtime privileges or publisher identity. Docker socket and `privileged` access require separate review; most frontends/APIs never need them.
 
-### 14.5. Tình huống E — cập nhật DB nhưng schema/volume cũ
+### 14.5. Scenario E — DB Upgrade Breaks on Old Volume/Schema
 
-Một bản PostgreSQL major mới không mở được data directory từ version cũ. Đồng nghiệp đề nghị `docker compose down -v`.
+A new PostgreSQL major version refuses to open an older PGDATA directory. A teammate suggests `docker compose down -v`.
 
-**Cách đánh giá:** từ chối trên dữ liệu cần giữ. Kiểm tra version compatibility, migration/backup và hướng dẫn nâng cấp chính thức. `down -v` có thể xóa dữ liệu chứ không giải quyết đúng migration.
+**Assessment:** reject on any data worth keeping. Check version compatibility, migration/backup procedures, and official upgrade guides. `down -v` wipes data rather than performing a proper migration.
 
-## 15. Câu hỏi tự kiểm tra và đáp án
+## 15. Self-Check Questions and Answers
 
-**Câu 1.** Hai image có cùng phần tên `nginx` nhưng khác namespace có nhất thiết cùng publisher không?
+**Question 1.** Do two images named `nginx` under different namespaces necessarily share the same publisher?
 
-**Đáp án:** Không. Registry/namespace/repository là một phần định danh nguồn. Phải đối chiếu với nhà phát hành chính thức.
+**Answer:** No. Registry/namespace/repository form part of origin identity. Always confirm against the official publisher.
 
-**Câu 2.** Docker Official Image có bảo đảm không chứa CVE không?
+**Question 2.** Does a Docker Official Image guarantee zero CVEs?
 
-**Đáp án:** Không. Official là tín hiệu về nguồn/quy trình phát hành, không phải lời bảo đảm không có lỗ hổng.
+**Answer:** No. Official status signals curated source/release processes, not immunity from vulnerabilities.
 
-**Câu 3.** Verified Publisher khác với việc image đã được ký bằng khóa được tổ chức tin cậy như thế nào?
+**Question 3.** How does Verified Publisher differ from an image signed with an organization-trusted key?
 
-**Đáp án:** Verified Publisher nói về danh tính publisher trong chương trình registry; chữ ký hợp lệ theo policy gắn artifact/digest với một danh tính/khóa tin cậy. Hai cơ chế không tương đương.
+**Answer:** Verified Publisher reflects publisher identity in a registry program; a policy-verified signature binds an artifact/digest to a trusted cryptographic key/identity. The two are not equivalent.
 
-**Câu 4.** Vì sao `nginx:stable-alpine` có thể tạo ra hai image khác nhau trên hai CI run?
+**Question 4.** Why can `nginx:stable-alpine` produce two different images across two CI runs?
 
-**Đáp án:** Tag mutable có thể trỏ sang manifest mới giữa hai thời điểm pull hoặc mỗi runner dùng cache khác.
+**Answer:** Mutable tags can point to a newer manifest between pulls, or runners may hold different local caches.
 
-**Câu 5.** Digest pin có lợi ích và giới hạn gì?
+**Question 5.** What are the benefits and limits of digest pinning?
 
-**Đáp án:** Nó giúp tham chiếu đúng nội dung/manifest đã chọn, thuận lợi cho reproducibility/rollback; nhưng không tự nhận bản vá mới.
+**Answer:** It pins the exact selected content/manifest for reproducibility and rollbacks, yet never pulls new security fixes automatically.
 
-**Câu 6.** Local image ID và registry manifest digest có luôn là một chuỗi giống nhau không?
+**Question 6.** Are the local image ID and registry manifest digest always the exact same string?
 
-**Đáp án:** Không. Chúng nhận diện các đối tượng khác nhau. Cần xem platform/index/manifest và metadata phù hợp.
+**Answer:** No. They identify different objects. Inspect platform/index/manifest and local metadata appropriately.
 
-**Câu 7.** `docker buildx imagetools inspect` có tự xác minh chữ ký image không?
+**Question 7.** Does `docker buildx imagetools inspect` verify image signatures?
 
-**Đáp án:** Không. Nó cho thông tin manifest/platform từ registry; signature/provenance cần bước xác minh riêng theo chính sách.
+**Answer:** No. It inspects registry manifest/platform metadata; signature/provenance verification requires dedicated policy checks.
 
-**Câu 8.** SBOM có thay thế vulnerability scan không?
+**Question 8.** Does an SBOM replace vulnerability scanning?
 
-**Đáp án:** Không. SBOM là inventory component; scanner đối chiếu phiên bản với advisory và vẫn có thể thiếu thông tin hoặc finding.
+**Answer:** No. An SBOM inventories components; scanners match versions against advisories and still have coverage/timing limits.
 
-**Câu 9.** Scanner trả 0 finding có chứng minh image an toàn tuyệt đối không?
+**Question 9.** Does a 0-finding scan prove an image is completely safe?
 
-**Đáp án:** Không. Có thể chưa có advisory hoặc scanner bỏ sót package/code path; cần các lớp kiểm soát khác.
+**Answer:** No. Advisories may not exist yet or scanners may miss packages/code paths; layered controls remain necessary.
 
-**Câu 10.** `docker compose pull web` có tự thay container `web` đang chạy không?
+**Question 10.** Does `docker compose pull web` replace a running `web` container?
 
-**Đáp án:** Không. Nó cập nhật image cục bộ; cần `up`/recreate để container dùng image mới.
+**Answer:** No. It updates the local image store; `up`/recreation is required for the container to use the new image.
 
-**Câu 11.** Vì sao `docker compose restart web` không phải lệnh cập nhật image?
+**Question 11.** Why isn't `docker compose restart web` an image update command?
 
-**Đáp án:** Vì nó restart container đã tạo chứ không chọn lại image mới cho container.
+**Answer:** It restarts the already-created container rather than recreating it from the newly pulled image.
 
-**Câu 12.** Dockerfile `FROM base@sha256:...` đã pin. Chạy `docker compose build --pull api` có tự nâng base sang digest vá lỗi không?
+**Question 12.** A Dockerfile pins `FROM base@sha256:...`. Does `docker compose build --pull api` upgrade the base to a patched digest?
 
-**Đáp án:** Không. Cần thay bản pin base theo quy trình review, rebuild và kiểm thử.
+**Answer:** No. Update the pinned base reference through review, then rebuild and test.
 
-**Câu 13.** Có nên scan tag vào buổi sáng rồi triển khai tag đó buổi chiều mà không cố định digest không?
+**Question 13.** Should you scan a tag in the morning and deploy that tag in the afternoon without pinning the digest?
 
-**Đáp án:** Không nên. Tag có thể thay giữa thời điểm kiểm tra và triển khai; scan/deploy theo digest đã được xác minh để tránh TOCTOU.
+**Answer:** No. The tag may move between check and deploy; scan and deploy the exact verified digest to prevent TOCTOU.
 
-**Câu 14.** Update frontend image có cần `docker compose down -v` không?
+**Question 14.** Does updating a frontend image require `docker compose down -v`?
 
-**Đáp án:** Không. `down -v` có thể xóa named volumes của database/broker; cập nhật frontend nên giới hạn phạm vi service và kiểm tra tương thích.
+**Answer:** No. `down -v` can erase database/broker named volumes; scope frontend updates to that service and verify compatibility.
 
-**Câu 15.** Một image ký đúng nhưng chứa lỗ hổng Critical có khả năng khai thác. Có được deploy chỉ vì signature pass không?
+**Question 15.** An image has a valid signature yet contains an exploitable Critical CVE. Should it deploy just because signature verification passed?
 
-**Đáp án:** Không. Xác minh nguồn và đánh giá CVE là hai gate khác nhau; release phải đáp ứng cả hai theo policy.
+**Answer:** No. Origin verification and CVE policy are distinct gates; releases must pass both per policy.
 
-**Câu 16.** Nếu scanner chưa được cài, nên ghi `SCAN=PASS` hay `SCAN=NOT_RUN`?
+**Question 16.** If no scanner is installed, should status be recorded as `SCAN=PASS` or `SCAN=NOT_RUN`?
 
-**Đáp án:** `NOT_RUN`. Một bước chưa thực hiện không thể xem là đạt yêu cầu bảo mật.
+**Answer:** `NOT_RUN`. An unexecuted check cannot be reported as passing security requirements.
 
-**Câu 17.** Vì sao phải kiểm tra platform khi pin multi-architecture image?
+**Question 17.** Why check platforms when pinning multi-architecture images?
 
-**Đáp án:** Index có thể tham chiếu manifest cho nhiều CPU/OS; pin sai manifest có thể không chạy được trên platform khác.
+**Answer:** An index references manifests for multiple CPU/OS targets; pinning a single-platform manifest can fail on other architectures.
 
-**Câu 18.** Một image là official nhưng yêu cầu chạy privileged để hoạt động, bạn nên làm gì?
+**Question 18.** An official image demands `privileged` mode to run—what should you do?
 
-**Đáp án:** Điều tra nhu cầu thực sự, phạm vi quyền và phương án giảm privilege. Official không tự hợp thức hóa quyền runtime quá rộng.
-
-**Câu 19.** Vì sao image test runner/migration job cũng cần đánh giá nguồn?
-
-**Đáp án:** Nó có thể nhận quyền kết nối DB, credentials hoặc filesystem đặc quyền dù không chạy mặc định, nên là một mắt xích supply chain quan trọng.
-
-**Câu 20.** Ngoài CVE scan, cần làm gì trước khi cập nhật PostgreSQL/RabbitMQ?
-
-**Đáp án:** Kiểm tra release notes, compatibility dữ liệu, backup/restore, migration, plugin, healthcheck, integration test và rollback strategy.
-
-## 16. Checklist phê duyệt image và bản cập nhật
-
-### Nguồn và artifact
-
-- [ ] Registry, namespace và repository đã được xác minh từ nguồn chính thức/allowlist.
-- [ ] Publisher/maintainer có danh tính và chính sách cập nhật rõ.
-- [ ] Không có dấu hiệu typosquatting hoặc phụ thuộc vào image không rõ nguồn.
-- [ ] Tag/version đang dùng còn được hỗ trợ; không coi `latest` là “mới nhất và an toàn nhất”.
-- [ ] Đã ghi digest thực tế của candidate và platform cần triển khai.
-- [ ] Đã phân biệt image index digest, platform manifest digest và local image ID.
-- [ ] Chữ ký/provenance đã được xác minh nếu tổ chức yêu cầu; khóa/danh tính tin cậy đúng policy.
-- [ ] SBOM có sẵn hoặc có bước tạo inventory; biết giới hạn bao phủ.
-
-### Lỗ hổng và quyết định nâng cấp
-
-- [ ] Scan trên **đúng digest/platform** dự kiến triển khai, có ngày và tool version.
-- [ ] CVE findings được phân loại theo severity, exposure và fixed version.
-- [ ] Không xem `0 CVE` là bằng chứng an toàn tuyệt đối.
-- [ ] Nếu scanner không chạy, trạng thái là `NOT_RUN`, không phải `PASS`.
-- [ ] Ngoại lệ bảo mật có owner, lý do, biện pháp giảm thiểu và ngày hết hạn.
-- [ ] Đã đọc release notes và nhận diện breaking changes.
-- [ ] Với image tự build, đã kiểm tra cả base OS và dependencies ứng dụng.
-- [ ] Không lưu secrets trong Dockerfile/image layers hoặc log build.
-
-### Compose, test và dữ liệu
-
-- [ ] `docker compose config --quiet` PASS với đúng tập file/profile.
-- [ ] Các image refs trong Compose khớp với artifact đã phê duyệt.
-- [ ] `pull/build` và `up/recreate` được thực hiện theo đúng thứ tự; không chỉ `restart`.
-- [ ] Đã kiểm tra image ID của container **thực sự đang chạy** sau deploy.
-- [ ] Healthcheck và smoke/integration test PASS sau cập nhật.
-- [ ] Host ports, network, user/capabilities và mounts không mở rộng đặc quyền ngoài ý muốn.
-- [ ] Secrets dùng cơ chế cấp phát/rotation phù hợp, không in credential vào `config`/log.
-- [ ] PostgreSQL/Redis/RabbitMQ volumes được giữ đúng nguồn và có backup khi cần.
-- [ ] Không sử dụng `down -v` để áp dụng một image update.
-- [ ] Digest cũ, rollback path và migration strategy đã được ghi nhận.
-- [ ] Có lịch scan lại digests đang chạy khi xuất hiện advisory mới.
-
-## 17. Tổng kết
-
-- **Nguồn image đáng tin** bắt đầu từ việc xác định đúng registry, publisher, namespace, repository và quy trình build/phát hành. Official/Verified Publisher là tín hiệu hữu ích nhưng không thay đánh giá bảo mật.
-- **Tag là tham chiếu có thể thay đổi**; **digest giúp xác định nội dung** nhưng không tự nhận security fixes. Cần định kỳ tìm và kiểm thử digest mới.
-- **Image ID/container ID/manifest digest khác nhau**; với multi-platform image phải chọn đúng index/manifest cho môi trường chạy.
-- **Signature/provenance**, **SBOM** và **vulnerability scanner** phục vụ các mục đích khác nhau; kết hợp chúng mới tạo được chuỗi kiểm chứng tốt hơn.
-- **Một kết quả scan không có CVE không phải chứng nhận an toàn tuyệt đối.** Phải xét độ bao phủ, thời điểm, advisory và khả năng khai thác.
-- **`docker compose pull` cập nhật image cục bộ**, **`docker compose up -d` áp dụng image/config cho container**, còn **`restart` chỉ chạy lại container cũ**.
-- Với image tự build, cập nhật **base image và dependencies** rồi rebuild; một digest được pin trong Dockerfile cần **được đổi có chủ đích**.
-- **Cập nhật image phải qua kiểm tra tương thích và integration test**, đặc biệt với DB/broker chứa dữ liệu bền vững.
-- **Không xóa named volumes để “sửa image cũ”.** Dữ liệu và image có vòng đời khác nhau; rollback còn cần kế hoạch migration/backup.
-- **CI nên scan artifact sẽ triển khai, lưu digest, giữ bằng chứng policy và fail closed khi thiếu kiểm tra bắt buộc**, tránh scan một tag rồi deploy nội dung khác.
-
-### Tài liệu chính thức để đọc thêm
+**Answer:** Investigate the underlying need, privilege scope, and privilege-reduction options. Official status does not legitimize overly broad runtime privileges.
+
+**Question 19.** Why must test runner and migration job images also undergo provenance review?
+
+**Answer:** They often receive DB connectivity, credentials, or privileged filesystem mounts despite not running continuously, making them key supply-chain links.
+
+**Question 20.** Beyond CVE scanning, what must be checked before upgrading PostgreSQL or RabbitMQ?
+
+**Answer:** Release notes, data compatibility, backups/restores, migrations, plugins, healthchecks, integration tests, and rollback strategy.
+
+## 16. Image and Update Approval Checklist
+
+### Source and Artifact
+
+- [ ] Registry, namespace, and repository verified against official sources/allowlist.
+- [ ] Publisher/maintainer identity and update cadence are clear.
+- [ ] No signs of typosquatting or reliance on unclear-origin images.
+- [ ] Used tag/version remains actively supported; `latest` is not treated as "newest and safest."
+- [ ] Actual candidate digest and target platforms recorded.
+- [ ] Image index digest, platform manifest digest, and local image ID distinguished properly.
+- [ ] Signatures/provenance verified if required by org policy with trusted keys/identities.
+- [ ] SBOM available or inventory generated, with coverage limits understood.
+
+### Vulnerabilities and Upgrade Decisions
+
+- [ ] Scanned on the **exact digest/platform** slated for deployment, noting scan date and tool version.
+- [ ] CVE findings triaged by severity, exposure, and fixed versions.
+- [ ] `0 CVEs` is not treated as proof of absolute safety.
+- [ ] Unrun scanners recorded as `NOT_RUN`, never `PASS`.
+- [ ] Security exceptions document owner, rationale, compensating controls, and expiration date.
+- [ ] Release notes read and breaking changes identified.
+- [ ] Custom-built images checked for both base OS and application dependencies.
+- [ ] No secrets stored in Dockerfiles, image layers, or build logs.
+
+### Compose, Testing, and Data
+
+- [ ] `docker compose config --quiet` PASSES with exact deployment files and profiles.
+- [ ] Image references in Compose match approved artifacts.
+- [ ] `pull/build` and `up/recreate` executed in proper order; not just `restart`.
+- [ ] Image ID of the **actually running** container verified post-deploy.
+- [ ] Healthchecks and smoke/integration tests PASS after updating.
+- [ ] Host ports, networks, user/capabilities, and mounts did not widen privileges unintentionally.
+- [ ] Secrets use proper provisioning/rotation without printing credentials into `config`/logs.
+- [ ] PostgreSQL/Redis/RabbitMQ volumes preserved on proper sources with backups where needed.
+- [ ] `down -v` never used to apply an image update.
+- [ ] Prior digest, rollback path, and migration strategy documented.
+- [ ] Recurring re-scan scheduled for running digests as new advisories appear.
+
+## 17. Summary
+
+- **Trusted image sourcing** starts by verifying the registry, publisher, namespace, repository, and build/release pipeline. Official/Verified Publisher signals help yet never replace security evaluation.
+- **Tags are mutable pointers**; **digests identify content** without fetching security fixes automatically. Regularly evaluate and test newer digests.
+- **Image ID, container ID, and manifest digests differ**; for multi-platform images, select the right index or platform manifest.
+- **Signatures/provenance**, **SBOMs**, and **vulnerability scanners** serve distinct roles; combining them forms a stronger verification chain.
+- **Zero-CVE scan results do not certify absolute safety.** Factor in coverage, scan timestamp, advisories, and exploitability.
+- **`docker compose pull` updates local images**, **`docker compose up -d` applies images/config to containers**, and **`restart` only reboots stale containers**.
+- For custom-built images, update **base images and dependencies** and rebuild; pinned digests in Dockerfiles must be **updated deliberately**.
+- **Image updates require compatibility and integration testing**, especially for stateful DBs/brokers.
+- **Never delete named volumes to "fix an old image."** Data and images have independent lifecycles; rollbacks also need migration/backup planning.
+- **CI should scan the exact deployed artifact, record digests, preserve policy evidence, and fail closed on missing required checks**, avoiding scanning one tag and deploying another.
+
+### Official Documentation for Further Reading
 
 - [Docker Docs — Docker Hub](https://docs.docker.com/docker-hub/)
 - [Docker Docs — Docker Official Images](https://docs.docker.com/docker-hub/image-library/trusted-content/)
@@ -1142,4 +1142,4 @@ Một bản PostgreSQL major mới không mở được data directory từ vers
 - [Sigstore — Cosign documentation](https://docs.sigstore.dev/cosign/)
 - [Trivy — Container image scanning](https://trivy.dev/latest/docs/target/container_image/)
 
-Chọn đúng image là bước đầu của bảo mật chuỗi cung ứng. Một quy trình đáng tin cậy phải giải thích được **ai phát hành image, artifact nào thực sự được tải và chạy, thành phần nào có rủi ro, bản vá nào đã được kiểm thử và làm sao quay về trạng thái trước khi phát sinh sự cố**. Khi dùng Compose để dựng ứng dụng nhiều container, những kiểm tra này cần được thực hiện nhất quán cho **tất cả service**, kể cả database, cache, message broker và công cụ test chỉ bật theo profile.
+Choosing the right images is step one of supply-chain security. A trustworthy workflow explains **who published the image, which exact artifact was pulled and run, which components carry risk, which patches were tested, and how to revert safely if an incident occurs**. When assembling multi-container apps with Compose, apply these checks consistently across **every service**, including databases, caches, message brokers, and profiled test tools.

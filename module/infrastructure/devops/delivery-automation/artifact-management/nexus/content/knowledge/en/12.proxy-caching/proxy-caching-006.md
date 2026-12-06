@@ -1,38 +1,38 @@
-# Kiểm tra tự động chặn upstream và trạng thái kết nối trong Sonatype Nexus Repository
+# Checking Upstream Auto-Blocking and Connection Status in Sonatype Nexus Repository
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một Maven build có thể tải được thư viện đã từng dùng nhưng thất bại khi cần phiên bản mới. Một lệnh `npm install` có thể gặp lỗi dù giao diện **Sonatype Nexus Repository** vẫn mở bình thường. Một Docker proxy có thể trả image đã cache nhưng không kéo được image chưa từng yêu cầu. Những hiện tượng này có thể xảy ra khi **proxy repository vẫn online với client nhưng kết nối tới upstream bị Nexus tạm chặn tự động**.
+A Maven build can download a previously used library yet fail when it needs a new version. An `npm install` command can fail even while the **Sonatype Nexus Repository** UI opens normally. A Docker proxy can return cached images yet fail to pull an image never requested before. These symptoms can occur when **a proxy repository remains online to clients, while Nexus has automatically temporarily blocked outbound connections to the upstream**.
 
-Bài thuộc chương **Proxy và cache** giải thích cơ chế **auto-blocking**, cách đọc **trạng thái remote**, phân biệt lỗi remote với cache/negative cache, và cách kiểm tra phục hồi mà không vô tình làm gián đoạn CI/CD.
+This lesson in the **Proxy and Cache** chapter explains **auto-blocking**, how to read **remote statuses**, how to distinguish remote failures from caching/negative caching, and how to verify recovery without accidentally disrupting CI/CD.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích vì sao Nexus tự động chặn kết nối tới một upstream không phản hồi và điều gì xảy ra với artifact đã cache.
-2. Phân biệt các trạng thái `Online - Remote Available`, `Online - Remote Auto Blocked and Unavailable`, `Online - Remote Manually Blocked`, `Online - Remote Unavailable` và `Offline - Repository Offline`.
-3. Phân biệt **auto-blocking** với **cấu hình Blocked thủ công**, với **negative cache 404**, và với **metadata/component cache TTL**.
-4. Kiểm tra từ giao diện quản trị, log Nexus và đường mạng **Nexus → upstream**, thay vì chỉ kiểm tra Internet trên máy developer.
-5. Tạo bài thử an toàn chứng minh cache hit vẫn có thể hoạt động khi upstream lỗi, còn cache miss chịu ảnh hưởng.
-6. Đánh giá timeout, retry, HTTP proxy doanh nghiệp, DNS, TLS/truststore và authentication trước khi sửa cấu hình.
-7. Xây dựng runbook theo dõi, cô lập nguyên nhân, khôi phục và kiểm thử lại Maven, npm, Docker trong CI/CD.
+1. Explain why Nexus automatically blocks connections to an unresponsive upstream and what happens to already-cached artifacts.
+2. Distinguish `Online - Remote Available`, `Online - Remote Auto Blocked and Unavailable`, `Online - Remote Manually Blocked`, `Online - Remote Unavailable`, and `Offline - Repository Offline`.
+3. Distinguish **auto-blocking** from **manual Blocked configuration**, **404 negative caching**, and **metadata/component cache TTLs**.
+4. Inspect from the admin UI, Nexus logs, and the **Nexus → upstream** network path instead of just testing Internet access from a developer laptop.
+5. Design a safe test proving cache hits can still work during upstream failures while cache misses are affected.
+6. Evaluate timeouts, retries, corporate HTTP proxies, DNS, TLS/truststores, and authentication before editing configuration.
+7. Build a runbook to monitor, isolate root cause, recover, and retest Maven, npm, and Docker in CI/CD.
 
-> **Phạm vi phiên bản:** Nội dung tham chiếu mô hình Nexus Repository 3 và tài liệu Sonatype được công bố vào thời điểm biên soạn. Tên trường UI, trạng thái, timer, mặc định timeout và API có thể thay đổi theo phiên bản/edition. Cần đối chiếu đúng bản sản phẩm đang vận hành, nhất là trước khi thay đổi cấu hình production.
+> **Version scope:** Content references the Nexus Repository 3 model and Sonatype documentation published at the time of writing. UI field names, status strings, timers, timeout defaults, and APIs may vary by version/edition. Always verify against the exact product version you operate, especially before changing production configurations.
 
-## 1. Proxy cache hoạt động ra sao?
+## 1. How Does a Proxy Cache Work?
 
-**Proxy repository** là một repository Nexus được cấu hình với **Remote Storage URL** trỏ tới upstream phù hợp định dạng, ví dụ:
+A **proxy repository** is a Nexus repository configured with a **Remote Storage URL** pointing to a format-compatible upstream, for example:
 
-- Maven proxy đến `https://repo.maven.apache.org/maven2/`.
-- npm proxy đến `https://registry.npmjs.org/`.
-- Docker proxy đến registry upstream được tổ chức cho phép và cấu hình tương thích.
+- A Maven proxy pointing to `https://repo.maven.apache.org/maven2/`.
+- An npm proxy pointing to `https://registry.npmjs.org/`.
+- A Docker proxy pointing to an organization-approved upstream registry with compatible configuration.
 
-Client tải thông qua Nexus, thường qua **group** chứa proxy hoặc endpoint proxy trực tiếp. Khi artifact chưa có trong cache và chính sách cho phép, Nexus liên hệ upstream để lấy nội dung/metadata. Khi đã có dữ liệu local hợp lệ, Nexus có thể trả từ cache mà không cần tải lại byte.
+Clients download through Nexus, typically via a **group** containing the proxy or via the direct proxy endpoint. When an artifact is not yet cached and policies permit, Nexus contacts the upstream to fetch content/metadata. When valid local data already exists, Nexus can serve from cache without re-downloading bytes.
 
 ~~~mermaid
 flowchart LR
     CI["Developer / Maven / npm / Docker / CI"]
-    G["Nexus group đọc"]
-    H["Hosted nội bộ"]
+    G["Nexus read group"]
+    H["Internal hosted"]
     P["Nexus proxy"]
     C["Cache blob + metadata"]
     U["Upstream remote repository"]
@@ -41,252 +41,252 @@ flowchart LR
     G --> H
     G --> P
     P <--> C
-    P -->|"Chỉ khi cần và remote được phép"| U
+    P -->|"Only when needed and remote permitted"| U
 ~~~
 
-**Lợi ích:** giảm lượt truy cập upstream, chuẩn hóa endpoint, tận dụng cache cho nhiều runner và áp dụng quyền/quy trình vận hành chung. **Giới hạn:** Nexus proxy không tự sao chép toàn bộ Internet hoặc mọi phiên bản từ upstream. Dữ liệu chưa cache vẫn phụ thuộc remote.
+**Benefits:** reduces upstream hits, standardizes endpoints, shares caches across runners, and applies consistent permissions and operational controls. **Limitations:** a Nexus proxy does not automatically mirror the entire Internet or every upstream version. Uncached data still depends on the remote.
 
-### 1.1. Ba trường hợp của một yêu cầu
+### 1.1. Three Cases of a Request
 
-| Tình huống | Nexus có thể xử lý như thế nào? | Phụ thuộc upstream? |
+| Scenario | How Can Nexus Handle It? | Depends on Upstream? |
 | --- | --- | --- |
-| Asset đã cache và còn có thể phục vụ | Trả từ blob/metadata local theo chính sách | Không nhất thiết phải truy vấn ngay |
-| Asset chưa cache | Cần tìm hoặc tải từ upstream nếu remote khả dụng | Thường có |
-| Metadata cũ cần làm mới | Có thể cần kiểm tra remote theo TTL/định dạng | Tùy nội dung và cấu hình |
+| Asset is cached and still servable | Serves from local blob/metadata per policy | Not necessarily queried immediately |
+| Asset is uncached | Must look up or fetch from upstream if remote is available | Typically yes |
+| Stale metadata needs refresh | May need to check remote per TTL/format | Depends on content and configuration |
 
-Trường hợp “đã cache” không phải bảo đảm mọi client request luôn thành công khi remote bị chặn. Metadata mới, quyền, trạng thái datastore/blob, cache age và cách thực thi từng định dạng còn tác động đến kết quả.
+“Already cached” does not guarantee every client request succeeds while the remote is blocked. Fresh metadata, permissions, datastore/blob health, cache age, and format-specific behavior also affect the outcome.
 
-### 1.2. Group không loại bỏ nhu cầu kiểm tra từng proxy
+### 1.2. Groups Do Not Eliminate the Need to Check Individual Proxies
 
-Một Maven group có thể chứa `maven-releases` (hosted) và `maven-central` (proxy). Nếu upstream Central chậm, hosted vẫn có thể phục vụ thư viện nội bộ, trong khi dependency mới từ Central không tải được.
+A Maven group may contain `maven-releases` (hosted) and `maven-central` (proxy). If Maven Central upstream is slow, hosted can still serve internal libraries while new Central dependencies fail to download.
 
-Trong group nhiều thành viên, một proxy upstream chậm có thể khiến các request chờ đợi và gây áp lực lên tài nguyên Nexus. Cơ chế tự động chặn giúp hạn chế tác động dây chuyền này.
+In a multi-member group, one slow upstream proxy can stall requests and strain Nexus resources. Auto-blocking helps contain this cascading impact.
 
-## 2. Auto-blocking là gì và vì sao tồn tại?
+## 2. What Is Auto-Blocking and Why Does It Exist?
 
-Khi **Auto Blocking Enabled** được bật cho một proxy, Nexus có thể **tạm ngừng gửi yêu cầu nội dung ra remote** sau khi xác định remote không phản hồi hoặc không thể truy cập theo logic kiểm tra sức khỏe/timeout. Trong trạng thái bị chặn:
+When **Auto Blocking Enabled** is turned on for a proxy, Nexus can **temporarily halt sending content requests to the remote** after determining the remote is unresponsive or unreachable according to health-check/timeout logic. While blocked:
 
-- Nexus **vẫn có thể phục vụ nội dung đã cache** nếu dữ liệu và chính sách cho phép.
-- Nexus không tiếp tục cố tìm package chưa có ở remote trên mỗi request client.
-- Nexus định kỳ kiểm tra lại sức khỏe remote và **tự bỏ chặn khi kết nối được phục hồi**.
-- Người vận hành cần điều tra **nguyên nhân remote không hoạt động**, không chỉ nhìn thấy chữ “Blocked”.
+- Nexus **can still serve already-cached content** if data and policies allow.
+- Nexus stops repeatedly trying to fetch missing packages from the remote on every client request.
+- Nexus periodically rechecks remote health and **automatically unblocks once connectivity recovers**.
+- Operators must investigate **why the remote is failing**, rather than merely seeing the word “Blocked.”
 
-Đây là cơ chế bảo vệ tài nguyên. Nếu 100 runner cùng cần một dependency và mỗi request chờ upstream lỗi hàng chục giây, request đang chờ có thể tích lũy, làm giảm khả năng phục vụ cả repository khác trên Nexus.
+This is a resource-protection mechanism. If 100 runners simultaneously request a dependency and each waits tens of seconds on a dead upstream, queued requests pile up and degrade other repositories on Nexus.
 
 ~~~mermaid
 flowchart TD
-    REQ["Yêu cầu client cần upstream"]
-    OK{"Remote đang cho phép kết nối?"}
-    HIT{"Nội dung phục vụ được từ cache?"}
-    GET["Truy vấn upstream"]
-    RET["Phục vụ từ cache"]
-    RES["Xử lý phản hồi/cache theo định dạng"]
-    BLOCK["Auto-block: tạm dừng outbound"]
-    HEALTH["Kiểm tra sức khỏe remote định kỳ"]
-    END["Trả kết quả hoặc lỗi phù hợp"]
+    REQ["Client request needing upstream"]
+    OK{"Is remote permitted to connect?"}
+    HIT{"Servable from cache?"}
+    GET["Query upstream"]
+    RET["Serve from cache"]
+    RES["Process response/cache per format"]
+    BLOCK["Auto-block: pause outbound"]
+    HEALTH["Periodic remote health check"]
+    END["Return appropriate result or error"]
 
     REQ --> HIT
-    HIT -->|"Có"| RET
-    HIT -->|"Không / cần refresh"| OK
-    OK -->|"Có"| GET
-    OK -->|"Đang auto-blocked"| BLOCK
-    GET -->|"Remote đáp ứng"| RES --> END
-    GET -->|"Remote không đáp ứng đủ điều kiện"| BLOCK
+    HIT -->|"Yes"| RET
+    HIT -->|"No / needs refresh"| OK
+    OK -->|"Yes"| GET
+    OK -->|"Currently auto-blocked"| BLOCK
+    GET -->|"Remote responds"| RES --> END
+    GET -->|"Remote fails eligibility"| BLOCK
     BLOCK --> END
-    BLOCK -. "Kiểm tra sau khoảng chờ" .-> HEALTH
-    HEALTH -. "Khôi phục" .-> OK
+    BLOCK -. "Check after wait interval" .-> HEALTH
+    HEALTH -. "Recovered" .-> OK
 ~~~
 
-Sơ đồ mô tả logic tổng quát, **không phải mã nguồn nội bộ**. Trật tự quyết định cache, các lỗi kích hoạt block, cách kiểm tra remote và retry phụ thuộc phiên bản, định dạng và policy.
+The diagram shows general logic, **not internal source code**. Cache evaluation order, block-triggering errors, remote check mechanics, and retries depend on version, format, and policy.
 
-### 2.1. Tại sao không nên tắt auto-block một cách vội vàng?
+### 2.1. Why You Should Not Disable Auto-Block Hastily
 
-Nếu tắt auto-block, các yêu cầu đi qua proxy có thể liên tục cố truy cập remote chậm/không hoạt động. Với group đông người dùng, điều này có thể tạo hàng đợi dài và tăng áp lực tài nguyên Nexus. Vì vậy, khuyến nghị thông thường là **giữ auto-blocking bật**, sửa nguyên nhân thực tế về network/upstream/TLS và kiểm tra khả năng phục hồi.
+If auto-block is disabled, proxy requests can repeatedly hammer a slow or dead remote. In busy groups, this builds long queues and exhausts Nexus threads/connections. Thus, the standard recommendation is to **keep auto-blocking enabled**, fix the underlying network/upstream/TLS issue, and verify recovery.
 
-Một ngoại lệ hiếm gặp được Sonatype lưu ý: cơ chế health check không tương thích với hành vi của một remote đặc biệt, chẳng hạn remote từ chối request HEAD đến đường gốc dù các đường package hợp lệ vẫn hoạt động. Trường hợp đó phải **có bằng chứng, thử nghiệm và đánh giá rủi ro**, thay vì mặc định tắt auto-block cho mọi proxy.
+One rare exception noted by Sonatype: health-check behavior can conflict with an unusual remote—for instance, a remote that rejects HEAD requests to its root path even while valid package paths work. Such cases require **evidence, testing, and risk assessment**, rather than disabling auto-block across all proxies by default.
 
-### 2.2. Auto-block không đồng nghĩa cache đã bị xóa
+### 2.2. Auto-Block Does Not Mean Cache Was Deleted
 
-Dấu hiệu `Remote Auto Blocked and Unavailable` không tự cho biết cached asset đã mất. Nếu đã từng tải JAR `commons-lang3` và nội dung/cache còn hợp lệ, việc đọc có thể vẫn thành công trong thời gian remote bị tạm chặn. Nhưng một version chưa được cache có thể fail.
+Seeing `Remote Auto Blocked and Unavailable` does not imply cached assets were lost. If `commons-lang3` JAR was previously downloaded and remains valid in cache, reads can continue succeeding while the remote is temporarily blocked. However, a never-cached version may fail.
 
-Do đó, tình huống **“lệnh cũ chạy, lệnh mới lỗi”** là gợi ý cần kiểm tra trạng thái proxy và cache, không phải bằng chứng duy nhất về nguyên nhân.
+Therefore, **“old build works, new build fails”** is a cue to inspect proxy status and caches, not sole proof of a specific root cause.
 
-## 3. Đọc đúng trạng thái repository và remote
+## 3. Reading Repository and Remote Statuses Accurately
 
-Nexus Repository có **hai khái niệm khác nhau**:
+Nexus Repository has **two distinct concepts**:
 
-- **Repository online/offline:** repository có bật phục vụ client ở lớp Nexus hay không.
-- **Remote connection availability:** proxy có thể hoặc được phép thực hiện outbound request đến upstream hay không.
+- **Repository online/offline:** whether the repository accepts client requests at the Nexus layer.
+- **Remote connection availability:** whether the proxy is able and permitted to send outbound requests to the upstream.
 
-Đọc trạng thái “Online” một cách độc lập có thể dẫn đến kết luận sai rằng upstream hoạt động.
+Reading “Online” by itself can mislead someone into assuming the upstream is healthy.
 
-### 3.1. Các trạng thái proxy thường gặp trong Nexus Repository 3
+### 3.1. Common Proxy Statuses in Nexus Repository 3
 
-| Trạng thái UI | Ý nghĩa vận hành | Cần xử lý thế nào? |
+| UI Status | Operational Meaning | What to Do? |
 | --- | --- | --- |
-| `Online - Uninitialized` | Proxy mới, chưa có trạng thái remote được xác lập | Kiểm cấu hình, thử request hợp lệ và quan sát trạng thái |
-| `Online - Ready to Connect` | Proxy online và sẵn sàng kết nối remote | Thử một tài nguyên hợp lệ nếu cần, không kết luận remote chắc chắn khỏe |
-| `Online - Remote Available` | Đã có yêu cầu/kiểm tra remote thành công | Xác nhận thêm từ workload thực nếu vẫn có lỗi |
-| `Online - Remote Manually Blocked` | Cấu hình **Blocked** thủ công đang ngăn outbound | Kiểm tra lý do và chủ sở hữu thay đổi trước khi bỏ chặn |
-| `Online - Remote Auto Blocked and Unavailable` | Nexus đang tự chặn vì remote không truy cập/không phản hồi | Điều tra log, kết nối, TLS, timeout, proxy outbound; chờ/kiểm tra tự phục hồi |
-| `Online - Remote Unavailable` | Remote không truy cập được nhưng auto-block không được áp dụng | Xác định vì sao cơ chế auto-block không bật/áp dụng; điều tra cùng nguyên nhân remote |
-| `Offline - Repository Offline` | Bản thân repository đã bị đưa offline | Kiểm tra cấu hình Online và quy trình thay đổi; không chỉ xử lý upstream |
+| `Online - Uninitialized` | New proxy; remote state not yet established | Check config, try a valid request, and observe status |
+| `Online - Ready to Connect` | Proxy is online and ready to contact remote | Test a valid resource if needed; do not assume remote is definitely healthy |
+| `Online - Remote Available` | Remote request/check succeeded | Verify with actual workload if errors still occur |
+| `Online - Remote Manually Blocked` | Manual **Blocked** setting is preventing outbound traffic | Check reason and change owner before unblocking |
+| `Online - Remote Auto Blocked and Unavailable` | Nexus auto-blocked because remote is unreachable/unresponsive | Inspect logs, network, TLS, timeouts, outbound proxy; watch/verify auto-recovery |
+| `Online - Remote Unavailable` | Remote unreachable, but auto-block is not applied | Check why auto-block is disabled/not triggered; investigate same remote causes |
+| `Offline - Repository Offline` | The repository itself was placed offline | Check Online setting and change process; do not look only at upstream |
 
-Tên hiển thị có thể khác khi nâng cấp; dùng **trạng thái quan sát được trên phiên bản thật** và log tương ứng. Hosted/group có trạng thái Online/Offline theo cấu hình nhưng **không có remote upstream** giống proxy.
+Exact display labels can change across upgrades; rely on the **status observed in your live version** and matching logs. Hosted and group repositories have Online/Offline states, yet **do not have an upstream remote** like a proxy.
 
-### 3.2. Phân biệt manual block với auto-block
+### 3.2. Distinguishing Manual Block from Auto-Block
 
-| Cơ chế | Ai/điều gì kích hoạt | Khi nào nên bỏ chặn? |
+| Mechanism | Who/What Triggers It | When Should It Be Unblocked? |
 | --- | --- | --- |
-| **Blocked** thủ công | Quản trị viên cấu hình proxy ngừng outbound | Theo change/incident đã phê duyệt, sau khi hiểu lý do |
-| **Auto Blocking Enabled** | Nexus tự phát hiện remote không khỏe theo cơ chế hỗ trợ | Nexus có thể tự mở lại khi health check thành công |
-| **Repository Offline** | Online setting bị tắt | Cần quyết định quản trị để đưa repository trở lại online |
-| **Negative cache** | Nexus cache kết quả không tìm thấy asset, thường 404 | Hết TTL hoặc làm mới cache theo quy trình khi phù hợp |
+| Manual **Blocked** | Administrator configures proxy to halt outbound calls | Under an approved change/incident ticket after understanding why it was set |
+| **Auto Blocking Enabled** | Nexus automatically detects an unhealthy remote per supported checks | Nexus can automatically reopen once health checks pass |
+| **Repository Offline** | Online toggle disabled | Requires administrative decision to bring repository back online |
+| **Negative cache** | Nexus caches a missing-asset result, typically 404 | Expires after TTL or via approved cache invalidation when appropriate |
 
-Một repository **manually blocked** có thể vẫn online để phục vụ cache. Nó không có nghĩa remote đang lỗi, và không nên tự động bỏ block nếu đó là quyết định bảo trì hoặc sự cố bảo mật.
+A **manually blocked** repository can still remain online to serve cached items. It does not mean the remote is failing, and you must not blindly unblock it if it was set for maintenance or a security incident.
 
-## 4. Auto-block, cache TTL và negative cache khác nhau ra sao?
+## 4. How Do Auto-Block, Cache TTL, and Negative Cache Differ?
 
-Đây là ba cơ chế dễ nhầm nhất trong ca trực vận hành.
+These are the three mechanisms most commonly confused during operations shifts.
 
-### 4.1. Component cache và metadata cache
+### 4.1. Component Cache and Metadata Cache
 
-Một Maven proxy có thể đã cache JAR `1.0.0` nhưng chưa biết có version `1.1.0`; npm proxy có thể giữ metadata package cũ; Docker proxy có thể có một manifest/layer nhưng chưa có tag mới.
+A Maven proxy may already cache JAR `1.0.0` while not yet knowing version `1.1.0` exists; an npm proxy may hold old package metadata; a Docker proxy may hold one manifest/layer while lacking a newer tag.
 
-Nexus có những cấu hình dạng **Maximum Component Age** và **Maximum Metadata Age** (tên/đơn vị phụ thuộc phiên bản và format), xác định khi nào cần xem xét lại nội dung hoặc metadata từ remote.
+Nexus provides settings such as **Maximum Component Age** and **Maximum Metadata Age** (exact labels/units depend on version and format) controlling when to recheck cached content or metadata against the remote.
 
-**Không** có một quy tắc “tăng TTL là hết auto-block”. TTL phục vụ chính sách cache; còn auto-block nói về khả năng kết nối remote. TTL quá thấp có thể khiến Nexus gọi upstream nhiều hơn cần thiết, trong khi quá cao có thể làm metadata chậm cập nhật.
+There is **no** rule where “increasing TTL fixes auto-block.” TTLs govern cache freshness policies; auto-block governs remote reachability. Too short a TTL makes Nexus hit upstream unnecessarily often, whereas too long a TTL delays metadata updates.
 
-### 4.2. Negative cache: đã từng không tìm thấy
+### 4.2. Negative Cache: Previously Not Found
 
-Một upstream có thể trả **404 Not Found** khi một GAV/package chưa tồn tại. Nexus proxy có thể cache kết quả “không tìm thấy” trong **Not Found Cache TTL** để tránh hỏi lại remote cho mỗi request.
+An upstream can return **404 Not Found** when a GAV/package does not exist yet. A Nexus proxy can cache that “not found” result for **Not Found Cache TTL** to avoid re-querying the remote on every request.
 
-Ví dụ:
+Example:
 
 ~~~text
-09:00  CI yêu cầu package phiên bản 2.0.0 chưa được publish
-09:00  Upstream trả 404 -> Nexus ghi negative cache theo cấu hình
-09:10  Nhà cung cấp publish phiên bản 2.0.0
-09:12  CI thử lại -> vẫn có thể nhận 404 từ negative cache
-Sau TTL hoặc quy trình làm mới phù hợp -> Nexus kiểm tra remote lại
+09:00  CI requests package version 2.0.0 before it is published
+09:00  Upstream returns 404 -> Nexus stores negative cache per configuration
+09:10  Vendor publishes version 2.0.0
+09:12  CI retries -> may still receive 404 from negative cache
+After TTL or approved refresh -> Nexus re-queries remote
 ~~~
 
-Điều này **khác với auto-blocking**: remote hoàn toàn có thể vẫn khỏe, trạng thái `Remote Available`, nhưng asset vừa xuất hiện chưa được tìm lại vì negative cache chưa hết hạn.
+This **differs from auto-blocking**: the remote can be completely healthy (`Remote Available`), yet a newly appeared asset is not re-fetched until negative cache expires.
 
-### 4.3. Bảng chẩn đoán nhanh
+### 4.3. Quick Diagnostic Table
 
-| Hiện tượng | Nghi vấn ưu tiên | Phân biệt bằng gì? |
+| Symptom | Priority Suspect | How to Distinguish |
 | --- | --- | --- |
-| Tất cả asset chưa cache lỗi khi upstream gặp sự cố | Remote unavailable / auto-block | Proxy remote status, log network/timeout |
-| Một version mới báo 404, version cũ bình thường, remote available | Negative cache hoặc metadata age | TTL, POM/package metadata, request thật |
-| Nhiều version chậm do upstream timeout | Remote chậm, auto-block chưa kích hoạt/không bật | Latency, timeout/retry, trạng thái proxy |
-| Chỉ một user bị 401/403 qua Nexus | Credential/role Nexus | Phân biệt inbound auth với outbound auth upstream |
-| Một package cached tải được nhưng checksum sai kỳ vọng | Version/metadata/cache hoặc nguồn bị thay | So hash, nguồn member, provenance |
-| UI “Online” nhưng new package lỗi | Có thể remote auto-blocked dù repository online | Trạng thái chi tiết proxy, cache miss |
+| All uncached assets fail when upstream has an outage | Remote unavailable / auto-block | Proxy remote status, network/timeout logs |
+| One new version returns 404, old versions work, remote available | Negative cache or metadata age | TTLs, POM/package metadata, real request |
+| Many versions are slow due to upstream timeouts | Slow remote, auto-block not triggered/disabled | Latency, timeouts/retries, proxy status |
+| Only one user gets 401/403 through Nexus | Nexus credentials/roles | Separate inbound auth from outbound upstream auth |
+| A cached package downloads with unexpected checksum | Version/metadata/cache or changed origin | Compare hashes, member source, provenance |
+| UI shows “Online” yet new packages fail | Remote may be auto-blocked even while repo is online | Detailed proxy status, cache-miss test |
 
-Đừng chọn “Invalidate Cache” là phản xạ đầu tiên trong mọi sự cố: nếu remote đang hỏng, xóa/đánh dấu cache không hợp lệ có thể làm tăng request lỗi và giảm khả năng phục vụ dữ liệu cũ.
+Do not make “Invalidate Cache” your first reflex in every incident: if the remote is down, invalidating cache can increase failing requests and reduce the ability to serve warm data.
 
-## 5. Kiểm tra trạng thái từ giao diện quản trị
+## 5. Inspecting Status from the Admin UI
 
-Một quy trình trên Nexus Repository 3 (nhãn giao diện có thể đổi theo phiên bản):
+A workflow in Nexus Repository 3 (UI labels may vary by version):
 
-1. Đăng nhập bằng tài khoản **có quyền xem cấu hình/hoạt động repository**.
-2. Mở khu vực **Administration/Repository/Repositories** hoặc trang repository tương ứng.
-3. Lọc repository loại **proxy**, đúng định dạng Maven/npm/Docker bị ảnh hưởng.
-4. Đọc cột **Status** hoặc thông tin remote status của proxy; ghi chính xác chuỗi trạng thái và thời gian quan sát.
-5. Mở cấu hình proxy, kiểm tra **Online**, **Remote Storage**, **Blocked**, **Auto Blocking Enabled**, thiết lập cache và HTTP request settings.
-6. Ghi lại member group mà client đang sử dụng. Kiểm tra endpoint thực của client (một Maven group có thể chứa nhiều proxy).
-7. Đối chiếu `nexus.log` và các log liên quan quanh thời điểm lỗi, **không chỉ dựa trên một ảnh chụp UI**.
-8. Nếu cần thử lại, dùng một asset đã biết và một asset chưa cache theo **môi trường và quyền được phép**, xem client result cùng remote status.
+1. Log in with an account **authorized to view repository configuration/status**.
+2. Open **Administration/Repository/Repositories** or the corresponding repository page.
+3. Filter for **proxy** repositories matching the affected Maven/npm/Docker format.
+4. Read the **Status** column or remote status detail of the proxy; record the exact status string and observation time.
+5. Open proxy settings and verify **Online**, **Remote Storage**, **Blocked**, **Auto Blocking Enabled**, cache settings, and HTTP request settings.
+6. Record the group members used by the client. Verify the client's actual endpoint (a Maven group can include multiple proxies).
+7. Correlate `nexus.log` and related logs around the failure timestamp—**do not rely on a UI screenshot alone**.
+8. If retesting is needed, test one known cached asset and one uncached asset in an **authorized environment with authorized permissions**, comparing client results with remote status.
 
-### 5.1. Mẫu phiếu quan sát
+### 5.1. Observation Form Template
 
 ~~~text
-Thời điểm (timezone):
+Timestamp (timezone):
 Nexus version/edition:
 Repository name:
 Format/type: Maven/npm/Docker proxy
 Remote Storage URL:
-Online configuration:
+Online setting:
 Blocked (manual) setting:
 Auto Blocking Enabled:
 Remote status text:
 Cache policy / negative cache TTL:
 HTTP proxy / request timeout / retries:
-Group endpoint của client:
-Ví dụ artifact cache hit:
-Ví dụ artifact cache miss:
+Client group endpoint:
+Sample cache-hit artifact:
+Sample cache-miss artifact:
 Client error/HTTP status:
-nexus.log: thời điểm + loại exception (đã loại bí mật)
-Người phụ trách / ticket:
+nexus.log: timestamp + exception type (secrets redacted)
+Owner / ticket:
 ~~~
 
-Bản ghi này giúp phân biệt **cấu hình hiện tại** với **trạng thái remote tạm thời**, và giúp người khác tiếp quản ca trực không phải bắt đầu điều tra từ đầu.
+This record separates **static configuration** from **transient remote state**, and prevents the next on-call engineer from starting the investigation from scratch.
 
-### 5.2. Không nhầm trạng thái tại một thời điểm với SLA
+### 5.2. Do Not Confuse a Point-in-Time Status with an SLA
 
-`Online - Remote Available` cho biết có kết nối/kiểm tra remote thành công, **không bảo đảm** mọi đường dẫn và mọi package đều có sẵn, token luôn hợp lệ hay upstream sẽ không lỗi trong 5 phút tới.
+`Online - Remote Available` means a remote connection/check succeeded; it **does not guarantee** every path and package exists, tokens will stay valid forever, or the upstream won't fail five minutes later.
 
-Ngược lại, `Online - Remote Auto Blocked and Unavailable` mô tả remote đang bị chặn; nó **không có nghĩa toàn bộ Nexus bị down**. Hosted và cached content có thể còn phục vụ tùy trường hợp.
+Conversely, `Online - Remote Auto Blocked and Unavailable` means the remote is currently blocked; it **does not mean all of Nexus is down**. Hosted repositories and cached content may continue serving depending on the case.
 
-## 6. Đọc log để biết vì sao Nexus auto-block
+## 6. Reading Logs to Find Why Nexus Auto-Blocked
 
-Trong nhiều triển khai Nexus Repository 3, log ứng dụng chính thường nằm tại vùng dữ liệu Nexus, ví dụ:
+In many Nexus Repository 3 deployments, the main application log lives under the Nexus data directory, for example:
 
 ~~~text
 <nexus-data-directory>/log/nexus.log
 ~~~
 
-Đường dẫn thực tế khác nhau giữa Docker, VM, Kubernetes và cách cấu hình. Cần đọc log bằng cơ chế log tập trung hoặc quyền vận hành được cấp; không đưa log chứa URL/token nhạy cảm lên nơi công khai.
+Exact paths vary across Docker, VMs, Kubernetes, and custom configurations. Read logs through centralized logging or authorized operational access; never paste logs containing URLs or sensitive tokens into public spaces.
 
-Những nhóm lỗi cần tìm quanh thời điểm status chuyển sang auto-block:
+Error classes to look for around the timestamp status flipped to auto-block:
 
-| Dấu hiệu / lỗi | Nhóm nguyên nhân | Hướng điều tra |
+| Indicator / Error | Root Cause Category | Investigation Direction |
 | --- | --- | --- |
-| `UnknownHostException` | DNS resolution thất bại | DNS từ **máy/pod Nexus**, search domain, DNS policy |
-| `ConnectException`, `Connection refused` | Không thiết lập TCP đến endpoint | Host/port, firewall, upstream listener, network policy |
-| `SocketTimeoutException`, `Read timed out` | Kết nối hoặc response chậm quá timeout | Upstream latency, proxy outbound, retry, tải thực |
-| `NoRouteToHostException` | Route/firewall hoặc hạ tầng mạng | Egress, NAT, routing, network ACL |
-| `SSLHandshakeException`, `PKIX path building failed` | Chứng chỉ/CA/truststore hoặc proxy TLS inspection | Cert chain, hostname, Nexus/JDK truststore |
-| HTTP `401/403` ở remote | Upstream yêu cầu auth, token/ACL sai hoặc hạn chế quyền | Phân biệt outbound credential và inbound Nexus credential |
-| HTTP `407 Proxy Authentication Required` | HTTP proxy doanh nghiệp cần auth | Cấu hình outbound proxy và chính sách xác thực |
-| HTTP `429` hoặc `5xx` | Upstream rate limiting, service unavailable hoặc overloaded | Quota, retry policy, cảnh báo upstream, vendor status |
-| Redirect bất thường / root path bị từ chối | Remote URL sai, auth/health check không tương thích | Response theo đường gốc và đường package, cấu hình remote |
+| `UnknownHostException` | DNS resolution failure | DNS from the **Nexus host/pod**, search domains, DNS policy |
+| `ConnectException`, `Connection refused` | Cannot establish TCP to endpoint | Host/port, firewall, upstream listener, network policy |
+| `SocketTimeoutException`, `Read timed out` | Connection or response exceeded timeout | Upstream latency, outbound proxy, retries, actual load |
+| `NoRouteToHostException` | Routing/firewall or network infrastructure | Egress, NAT, routing, network ACLs |
+| `SSLHandshakeException`, `PKIX path building failed` | Certificate/CA/truststore or TLS inspection proxy | Cert chain, hostname, Nexus/JDK truststore |
+| HTTP `401/403` from remote | Upstream requires auth, wrong token/ACL, or restricted permissions | Separate outbound credentials from inbound Nexus credentials |
+| HTTP `407 Proxy Authentication Required` | Corporate HTTP proxy needs authentication | Outbound proxy config and auth policy |
+| HTTP `429` or `5xx` | Upstream rate limiting, service unavailable, or overloaded | Quotas, retry policy, upstream alerts, vendor status |
+| Abnormal redirects / root path rejected | Wrong remote URL, incompatible auth/health check | Responses on root path vs. package paths, remote config |
 
-**Không** khẳng định từng lỗi trên luôn khiến Nexus auto-block ngay; cơ chế quyết định và HTTP status được coi là remote unavailable tùy phiên bản/định dạng. Chúng là các dấu hiệu cần điều tra, không phải bảng ánh xạ một-một.
+**Do not** claim every error above always triggers immediate auto-block; block triggers and which HTTP statuses count as remote unavailable depend on version and format. Treat them as investigation signals, not a strict 1-to-1 lookup table.
 
-### 6.1. Cách lọc log đọc, không sửa
+### 6.1. Read-Only Log Filtering Without Modifying Files
 
-Trên Linux host/VM được quản trị (thay path bằng data directory thực tế):
+On a managed Linux host/VM (replace the path with your actual data directory):
 
 ~~~bash
 grep -Ei "auto.block|remote|timeout|SSLHandshake|PKIX|UnknownHost|ConnectException" \
   /path/to/nexus-data/log/nexus.log
 ~~~
 
-Tùy cách log và phiên bản, chuỗi hiển thị có thể khác nên phải điều chỉnh bộ lọc; không dùng việc “grep không thấy” để kết luận không có lỗi.
+Depending on log formatting and version, exact strings can vary, so adjust your filter; never conclude “no errors” merely because `grep` returned nothing.
 
-Với Docker lab có tên container được phép xem:
+For a lab Docker container you are authorized to inspect:
 
 ~~~bash
 docker logs --since 30m --tail 300 nexus-lab
 ~~~
 
-**Lưu ý:** `docker logs` chỉ cho biết output mà container gửi ra stdout/stderr; không bảo đảm đã chứa mọi nội dung trong `nexus.log`. Nếu không thấy thông tin, đọc log ứng dụng từ data directory hoặc hệ thống log tập trung được hỗ trợ.
+**Note:** `docker logs` only shows stdout/stderr emitted by the container; it does not guarantee all contents of `nexus.log` appear there. If details are missing, read the application log from the data directory or supported centralized logging.
 
-### 6.2. Bảo vệ thông tin bí mật khi chẩn đoán
+### 6.2. Protecting Secrets During Diagnosis
 
-Ghi lại repository, remote URL **đã bỏ credential/query secret**, thời điểm, mã lỗi và exception; hạn chế xuất username, Bearer token, `Authorization` header, cookies hay private certificate. Nếu log có giá trị nhạy cảm, redact trước khi chia sẻ hoặc gửi vào kênh vận hành được kiểm soát.
+Record the repository, remote URL **stripped of credentials/query secrets**, timestamps, status codes, and exceptions; avoid printing usernames, Bearer tokens, `Authorization` headers, cookies, or private certificates. If logs contain sensitive strings, redact them before sharing or posting in controlled incident channels.
 
-## 7. Kiểm tra kết nối từ đúng vị trí mạng
+## 7. Testing Connectivity from the Right Network Position
 
-**Sai lầm phổ biến:** developer mở Maven Central trên laptop được và kết luận Nexus proxy phải truy cập được. Hai thiết bị có thể dùng DNS, firewall, CA trust, HTTP proxy, NAT hoặc vị trí mạng khác nhau.
+**Common mistake:** a developer opens Maven Central on their laptop and concludes the Nexus proxy must be reachable. Those two machines may use different DNS, firewalls, CA trust, HTTP proxies, NAT, or network zones.
 
-Một luồng kiểm tra thực tế:
+A realistic check flow:
 
 ~~~mermaid
 flowchart LR
-    PC["Laptop developer"]
+    PC["Developer laptop"]
     CI["CI runner"]
     NX["Nexus host / pod"]
     FW["Egress / HTTP proxy / firewall"]
@@ -298,11 +298,11 @@ flowchart LR
     NX --> FW --> DNS --> UP
 ~~~
 
-**Đường cần điều tra khi proxy auto-block là `Nexus → upstream`**, gồm cả outbound HTTP/HTTPS proxy nếu tổ chức dùng. Đường `CI → Nexus` vẫn phải kiểm tra để loại trừ lỗi client, nhưng không thay thế kiểm tra outbound.
+**The path to investigate during proxy auto-block is `Nexus → upstream`**, including any outbound HTTP/HTTPS proxy used by the organization. The `CI → Nexus` path still needs checking to rule out client issues, but cannot replace outbound checks.
 
-### 7.1. Thử DNS và HTTPS có giới hạn
+### 7.1. Scoped DNS and HTTPS Testing
 
-Trên máy hoặc container kiểm thử có **cùng network path với Nexus**, được phép truy cập upstream:
+On a diagnostic machine or container sharing **the same network path as Nexus** and permitted to reach upstream:
 
 ~~~bash
 nslookup repo.maven.apache.org
@@ -310,78 +310,78 @@ curl --verbose --head --connect-timeout 5 --max-time 20 \
   https://repo.maven.apache.org/maven2/
 ~~~
 
-`HEAD` giúp xem cơ bản DNS/TLS/HTTP, nhưng một số upstream có thể **không hỗ trợ hoặc từ chối HEAD tại đường gốc**; `403/405` tại root không đủ kết luận đường package hỏng. Hãy thử một **đường artifact hợp lệ được cho phép** bằng `GET` nếu cần, giới hạn tải và không đặt token trên dòng lệnh.
+`HEAD` gives a basic view of DNS/TLS/HTTP, though some upstreams **do not support or explicitly reject HEAD at the root path**; `403/405` at root does not prove package paths are broken. Test an **authorized valid artifact path** with `GET` when needed, limiting download size and never placing tokens on the command line.
 
-Nexus chạy bằng Java có thể dùng **truststore và outbound proxy configuration khác** với `curl` trong shell. Do đó, `curl` thành công không tự chứng minh kết nối HTTPS từ Nexus cũng sẽ thành công. Cần so sánh cấu hình Java/Nexus và log ứng dụng.
+Nexus runs on Java and may use a **different truststore and outbound proxy configuration** than `curl` in a shell. Therefore, `curl` succeeding does not automatically prove HTTPS from Nexus will succeed. Compare Java/Nexus settings with application logs.
 
-### 7.2. Những câu hỏi về mạng và TLS
+### 7.2. Network and TLS Questions
 
-1. Remote URL có đúng hostname và path upstream cho **format** đó không?
-2. DNS từ Nexus resolve đến IP được phép? Có thay đổi CDN, load balancer hoặc IP range mới không?
-3. Network policy/firewall/security group có cho Nexus ra Internet/remote trên port cần thiết không?
-4. Nếu qua corporate HTTP proxy, Nexus đã cấu hình HTTP/HTTPS proxy, credential và non-proxy hosts đúng chưa?
-5. Chứng chỉ upstream có chain hợp lệ? Nếu doanh nghiệp TLS interception, CA nội bộ được Nexus/JDK tin cậy chưa?
-6. Remote có yêu cầu Basic/Bearer/API credential và token còn hiệu lực không?
-7. Timeout/retry có phù hợp độ trễ upstream thực tế hay đang tạo request tồn đọng?
-8. Có redirect đến hostname hoặc path mà firewall/TLS/proxy không cho phép không?
+1. Does the remote URL use the exact upstream hostname and path for that **format**?
+2. Does DNS from Nexus resolve to permitted IPs? Were there recent CDN, load balancer, or IP range changes?
+3. Do network policies/firewalls/security groups allow Nexus outbound access on the required port?
+4. If routing through a corporate HTTP proxy, does Nexus configure HTTP/HTTPS proxy host, credentials, and non-proxy hosts properly?
+5. Is the upstream certificate chain valid? If the enterprise uses TLS inspection, is the internal CA trusted by Nexus/JDK?
+6. Does the remote require Basic/Bearer/API credentials, and is the token still valid?
+7. Do timeouts/retries fit real upstream latency or are they piling up hanging requests?
+8. Are there redirects to hostnames or paths blocked by firewalls, TLS, or proxies?
 
-**Không** sửa lỗi bằng cách tắt TLS verification, chuyển từ HTTPS sang HTTP hay cấp mở outbound toàn Internet khi chưa đánh giá bảo mật.
+**Never** fix errors by disabling TLS verification, switching HTTPS to HTTP, or opening unrestricted Internet egress without security review.
 
-## 8. HTTP timeout và retry: đừng điều chỉnh theo cảm tính
+## 8. HTTP Timeouts and Retries: Do Not Tune by Guesswork
 
-Nexus có cấu hình outbound HTTP, trong đó các khái niệm quan trọng là:
+Nexus provides outbound HTTP settings with key concepts:
 
-| Thiết lập | Ý nghĩa | Rủi ro khi cấu hình không phù hợp |
+| Setting | Meaning | Risk If Misconfigured |
 | --- | --- | --- |
-| Connection timeout | Chờ thiết lập kết nối TCP/TLS ban đầu | Quá thấp gây lỗi ở mạng xa; quá cao khiến chờ lâu |
-| Request/read timeout | Chờ response sau khi đã kết nối | Quá thấp với upstream chậm; quá cao làm treo request lâu |
-| Retry attempts | Số lần thử lại khi request lỗi phù hợp | Quá nhiều làm tăng tải/rủi ro kéo dài latency |
-| HTTP/HTTPS outbound proxy | Tuyến Nexus đi qua proxy mạng doanh nghiệp | Sai host/auth/non-proxy hosts dẫn tới không kết nối |
-| Per-repository HTTP overrides | Tinh chỉnh riêng một remote | Sai lệch giữa proxy này và proxy khác gây khó chẩn đoán |
+| Connection timeout | Wait time for initial TCP/TLS handshake | Too low fails on high-latency links; too high stalls threads |
+| Request/read timeout | Wait time for response after connecting | Too low fails on slow upstreams; too high hangs requests |
+| Retry attempts | Retries on eligible failed requests | Too many amplifies load and stretches latency |
+| HTTP/HTTPS outbound proxy | Routes Nexus through a corporate proxy | Wrong host/auth/non-proxy hosts breaks connectivity |
+| Per-repository HTTP overrides | Custom tuning for one remote | Drift across proxies makes diagnosis harder |
 
-Sonatype có công bố mặc định thường gặp như timeout 20 giây trong tài liệu một số phiên bản, nhưng **không hardcode mặc định đó thành sự thật cho mọi bản Nexus**. Có tài liệu phân biệt connection/socket timeout với request timeout và retry cấp hệ thống.
+Sonatype documents common defaults such as 20 seconds in certain versions, yet **do not hardcode those defaults as universal facts across all Nexus releases**. Documentation also distinguishes connection/socket timeouts from request timeouts and system-level retries.
 
-### 8.1. Tại sao “tăng timeout lên rất lớn” không phải giải pháp mặc định?
+### 8.1. Why “Crank Timeout Very High” Is Not a Default Fix
 
-Giả sử upstream có 60 giây latency do quá tải, và 40 runner cùng tải dependency mới. Nếu mỗi request có thể treo nhiều phút, thread và connection trong Nexus có thể bị chiếm lâu. Tăng timeout có thể giúp **upstream chậm nhưng vẫn đáp ứng ổn định**, nhưng cũng có thể làm sự cố lan rộng.
+Suppose an upstream has 60-second latency under overload and 40 runners simultaneously pull new dependencies. If each request can hang for minutes, Nexus threads and connections stay tied up. Raising timeouts can help a **slow yet steadily responding upstream**, or widen an outage across Nexus.
 
-Để thay đổi cần:
+To adjust safely:
 
-1. Lấy bằng chứng thời gian phản hồi và loại lỗi từ log/metrics.
-2. Xác định có thực sự timeout do remote hợp lệ phản hồi chậm, thay vì DNS/TLS/credential sai.
-3. Ước lượng số request song song và tổng thời gian chờ sau retry.
-4. Thử mức timeout/retry trên staging với workload đại diện.
-5. Quan sát p95 latency, error rate, queue/backlog và trạng thái auto-block.
-6. Ghi lại quyết định và rollback plan.
+1. Gather response-time and error-type evidence from logs/metrics.
+2. Confirm timeouts stem from a legitimate slow remote rather than broken DNS/TLS/credentials.
+3. Estimate concurrent requests and worst-case wait time including retries.
+4. Test timeout/retry levels on staging with representative load.
+5. Watch p95 latency, error rates, queues/backlogs, and auto-block events.
+6. Record the decision and rollback plan.
 
-**Không cố ép Nexus đánh dấu remote “Available” bằng thay timeout khi nguyên nhân gốc là upstream down.**
+**Do not try to force Nexus to mark a remote “Available” by tweaking timeouts when the root cause is that the upstream is down.**
 
-## 9. Kiểm tra từng định dạng: Maven, npm và Docker
+## 9. Checking Each Format: Maven, npm, and Docker
 
-Mỗi hệ sinh thái gửi loại request khác nhau và có cache metadata khác nhau. Vì vậy, một bài `curl` vào homepage upstream không đủ kiểm tra toàn bộ proxy.
+Each ecosystem issues different request patterns and caches different metadata. Thus, `curl` against an upstream homepage never validates the whole proxy.
 
-### 9.1. Maven proxy
+### 9.1. Maven Proxy
 
-Các request thường liên quan đến POM, JAR và `maven-metadata.xml`. Ví dụ một build dùng dependency:
+Requests typically involve POMs, JARs, and `maven-metadata.xml`. For example, a build using:
 
 ~~~text
 org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-Kiểm tra qua endpoint Maven group hoặc proxy được phép:
+Test through an authorized Maven group or proxy endpoint:
 
 ~~~bash
 curl --fail --location --output commons-lang3-3.14.0.pom \
   "https://nexus.example.internal/repository/maven-public/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom"
 ~~~
 
-Đây là URL minh họa; nếu cần auth, dùng cơ chế credential đọc phù hợp. `curl` kiểm tra được một asset, nhưng chưa chứng minh Maven có thể resolve toàn bộ transitive dependencies/plugin. Cần chạy project/Maven client với local cache riêng khi điều tra.
+This URL is illustrative; supply appropriate read credentials if required. `curl` checks one asset, yet does not prove Maven can resolve all transitive dependencies and plugins. Run a project/Maven client with an isolated local cache when investigating.
 
-Nếu remote auto-blocked, một POM đã cache có thể vẫn tải được, trong khi version chưa từng yêu cầu có thể fail. Nếu chỉ version mới báo 404 và remote đang Available, hãy kiểm **negative cache** và metadata age trước.
+If a remote is auto-blocked, an already-cached POM may still download while a never-requested version fails. If only a new version returns 404 while the remote is Available, check **negative cache** and metadata age first.
 
-### 9.2. npm proxy
+### 9.2. npm Proxy
 
-npm client có thể yêu cầu package metadata và tarball riêng. Thử từ máy CI có quyền truy cập:
+The npm client fetches package metadata and tarballs separately. Test from an authorized CI host:
 
 ~~~bash
 npm view lodash@4.17.21 version \
@@ -391,317 +391,317 @@ npm pack lodash@4.17.21 \
   --registry=https://nexus.example.internal/repository/npm-read/
 ~~~
 
-`npm view` thành công không bảo đảm tarball chắc chắn tải được; `npm pack` giúp kiểm tra byte package. Nếu dùng một package chưa cache, cần kiểm tra hành vi khi remote unavailable trên **lab/staging**. Trong CI production, tránh cố tình xóa cache hoặc tạo hàng loạt request upstream chỉ để mô phỏng lỗi.
+`npm view` succeeding does not guarantee tarballs download; `npm pack` verifies actual package bytes. To test uncached package behavior when the remote is unavailable, use **lab/staging**. In production CI, avoid wiping caches or flooding upstream with test traffic just to simulate failures.
 
-Với package nội bộ có scope, cần xác nhận `.npmrc` theo scope và registry endpoint, tránh nhầm lỗi do cấu hình client với lỗi auto-block.
+For scoped internal packages, verify scoped entries in `.npmrc` and registry endpoints so client misconfiguration is not mistaken for auto-block.
 
-### 9.3. Docker proxy
+### 9.3. Docker Proxy
 
-Docker client thường gọi Registry API qua endpoint riêng, có token/challenge, manifest và layers. Ví dụ registry endpoint đọc đã cấu hình:
+Docker clients call the Registry API via a dedicated endpoint involving tokens/challenges, manifests, and layers. Example configured read registry endpoint:
 
 ~~~bash
 docker pull registry-read.example.internal/library/alpine:3.20
 ~~~
 
-Image và tag trên chỉ là tình huống minh họa; cần chọn một image được tổ chức cho phép và có thật trong upstream được cấu hình. Một lệnh pull có thể tải nhiều blobs, nên sự cố có thể chỉ ảnh hưởng một manifest/layer.
+Image and tag above are illustrative; pick an organization-approved image that actually exists in the configured upstream. One pull transfers multiple blobs, so a failure may affect only one manifest or layer.
 
-**Chú ý:** khi truy cập `https://registry.example/v2/` bằng `curl`, mã `401 Unauthorized` kèm `WWW-Authenticate` có thể là **bước challenge bình thường của Docker Registry API**, chưa chứng minh registry down. Cần kiểm tra bằng Docker/OCI client và cơ chế đăng nhập được hỗ trợ.
+**Note:** hitting `https://registry.example/v2/` with `curl` and seeing `401 Unauthorized` with `WWW-Authenticate` can be a **normal Docker Registry API auth challenge**, not proof the registry is down. Test with an actual Docker/OCI client and supported login mechanism.
 
-Một Docker proxy đến upstream còn có thể phụ thuộc endpoint index/auth riêng. Vì thế lỗi ở Docker proxy có thể đến từ token service, rate limits, network hoặc registry endpoint, không chỉ trạng thái của layer blob.
+A Docker proxy to an upstream can also rely on separate index/auth endpoints. Consequently, Docker proxy failures can originate from token services, rate limits, networking, or registry routing—not solely layer blob status.
 
-## 10. Thử auto-blocking an toàn trong môi trường lab/staging
+## 10. Safely Testing Auto-Blocking in Lab/Staging
 
-Không cần làm hỏng production để học trạng thái remote. Cách tốt nhất là tạo **proxy thử nghiệm** tới một upstream nội bộ mà bạn kiểm soát, cùng các artifact thử nghiệm có thể xóa.
+You do not need to break production to learn remote states. The safest approach is creating a **test proxy** pointing to an internal upstream you control, using disposable test artifacts.
 
-### 10.1. Chuẩn bị
+### 10.1. Preparation
 
-- Dùng Nexus lab/staging với bản và cấu hình tương đương trong phạm vi cần thử.
-- Có một upstream kiểm soát được, trả đúng nội dung Maven/npm/registry cho format đã chọn (ví dụ repository Maven test khác).
-- Tạo proxy thử nghiệm và bật **Auto Blocking Enabled**.
-- Ghi remote URL, request timeout/retry và cache TTL; giữ giá trị xuất phát làm baseline.
-- Chọn **artifact A** có thể cache và **artifact B** chưa từng yêu cầu. Ghi hash và đường dẫn logic.
-- Đảm bảo có quyền điều khiển upstream thử nghiệm, không tác động đến service chung hoặc upstream công khai.
+- Use a Nexus lab/staging instance with comparable version and settings for the tested scope.
+- Set up a controllable upstream serving valid Maven/npm/registry content for the chosen format (e.g., another test Maven repository).
+- Create a test proxy and enable **Auto Blocking Enabled**.
+- Record remote URL, request timeouts/retries, and cache TTLs; preserve initial values as baseline.
+- Pick **artifact A** (to be cached) and **artifact B** (never requested). Record their hashes and logical paths.
+- Ensure you control only the test upstream without affecting shared services or public upstreams.
 
-### 10.2. Quy trình thí nghiệm
+### 10.2. Experiment Sequence
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client lab
+    participant C as Lab client
     participant N as Nexus proxy
-    participant U as Upstream lab
+    participant U as Lab upstream
     C->>N: GET artifact A
-    N->>U: Truy vấn A (cache miss)
-    U-->>N: 200 + nội dung A
-    N-->>C: 200 + nội dung A
-    Note over U: Quản trị viên lab mô phỏng upstream không đáp ứng
-    C->>N: GET artifact B (chưa cache)
-    N->>U: Thử truy vấn / kiểm tra remote
-    Note over N: Nexus có thể auto-block khi đủ điều kiện
-    N-->>C: Lỗi thích hợp cho B
-    C->>N: GET artifact A (đã cache)
-    N-->>C: Có thể trả A từ cache
-    Note over U: Phục hồi upstream
-    N->>U: Health check định kỳ
-    U-->>N: Remote lại có thể truy cập
-    Note over N: Bỏ auto-block khi remote healthy
+    N->>U: Query A (cache miss)
+    U-->>N: 200 + content A
+    N-->>C: 200 + content A
+    Note over U: Lab admin simulates unresponsive upstream
+    C->>N: GET artifact B (uncached)
+    N->>U: Attempt query / remote check
+    Note over N: Nexus may auto-block when conditions met
+    N-->>C: Appropriate error for B
+    C->>N: GET artifact A (cached)
+    N-->>C: May return A from cache
+    Note over U: Restore upstream
+    N->>U: Periodic health check
+    U-->>N: Remote reachable again
+    Note over N: Unblock once remote is healthy
     C->>N: GET artifact B
-    N->>U: Truy vấn B
-    U-->>N: 200 + nội dung B
-    N-->>C: 200 + nội dung B
+    N->>U: Query B
+    U-->>N: 200 + content B
+    N-->>C: 200 + content B
 ~~~
 
-Các mũi tên là minh họa; không đảm bảo số request, thời điểm unblock hoặc HTTP status chính xác ở mọi phiên bản.
+Arrows are illustrative; exact request counts, unblock timing, and HTTP status codes vary by version.
 
-### 10.3. Ghi nhận bằng chứng
+### 10.3. Recording Evidence
 
-| Bước | Điều cần quan sát | Kết quả mong đợi |
+| Step | What to Observe | Expected Result |
 | --- | --- | --- |
-| Upstream khỏe, tải A | Proxy status và checksum | A tải được, kiểm integrity thành công |
-| Ngắt upstream test | Nexus log và remote status | Xuất hiện lỗi kết nối; nếu đủ điều kiện auto-block, status chuyển phù hợp |
-| Yêu cầu B chưa cache | Client error, có outbound request không | B có thể lỗi trong thời gian remote unavailable |
-| Yêu cầu A đã cache | Client result và hash | A có thể tiếp tục được phục vụ từ cache |
-| Phục hồi upstream | Remote health check, status | Nexus có thể tự bỏ chặn sau khi phát hiện remote khỏe |
-| Tải B sau khôi phục | GET/metadata và hash | B tải được; nếu không, kiểm negative cache/TTL/auth |
+| Upstream healthy, download A | Proxy status and checksum | A downloads; integrity check passes |
+| Disconnect test upstream | Nexus logs and remote status | Connection errors appear; when auto-block triggers, status updates accordingly |
+| Request uncached B | Client error, any outbound requests? | B may fail while remote is unavailable |
+| Request cached A | Client result and hash | A can still be served from cache |
+| Restore upstream | Remote health check, status | Nexus can auto-unblock after detecting remote is healthy |
+| Download B after recovery | GET/metadata and hash | B downloads; if not, check negative cache/TTL/auth |
 
-**Đừng** mô phỏng bằng cách chặn Maven Central, npmjs hoặc Docker Hub thật, tấn công mạng hoặc sửa firewall production. Việc kiểm thử lỗi chỉ nên diễn ra ở upstream thử nghiệm đã được cấp quyền.
+**Never** simulate failures by blocking real Maven Central, npmjs, or Docker Hub, running network attacks, or editing production firewalls. Failure testing belongs strictly on an authorized test upstream.
 
-## 11. Thời gian tự phục hồi và kiểm tra lại
+## 11. Self-Recovery Timing and Re-Checking
 
-Sonatype mô tả rằng khi remote bị auto-block, Nexus **định kỳ kiểm tra sức khỏe và tự mở lại** khi remote phục hồi. Một bài hỗ trợ của Sonatype công bố cuối tháng 10/2026 mô tả chuỗi chờ tăng dần ở triển khai liên quan; **khoảng chờ và thuật toán không nên được giả định cố định cho mọi phiên bản**.
+Sonatype documents that when a remote is auto-blocked, Nexus **periodically checks health and automatically re-enables** once the remote recovers. A Sonatype support article published in late October 2026 describes an incremental backoff sequence in relevant implementations; **exact intervals and algorithms should not be assumed fixed across all versions**.
 
-### 11.1. Tại sao upstream đã phục hồi nhưng Nexus vẫn chưa trả ngay?
+### 11.1. Why Hasn't Nexus Recovered Immediately After Upstream Came Back?
 
-Có thể có các nguyên nhân:
+Possible reasons:
 
-1. Nexus chưa đến lượt health check tiếp theo của remote auto-blocked.
-2. Nexus host/pod vẫn không đi được qua DNS, firewall, proxy outbound hoặc TLS dù upstream phục vụ người dùng khác bình thường.
-3. Một URL/path được dùng cho health check vẫn trả response không đúng kỳ vọng, trong khi đường package riêng hoạt động.
-4. Metadata age hoặc negative cache còn giữ kết quả cũ.
-5. Group/format/client local cache đang dùng nguồn khác hoặc chưa yêu cầu lại asset.
-6. Quyền/credential tới remote bị thay đổi hoặc hết hạn.
-7. Bản thân Nexus repository vẫn offline hoặc đang **manually blocked**.
+1. Nexus has not yet reached the next scheduled health check for the auto-blocked remote.
+2. The Nexus host/pod still fails DNS, firewall, outbound proxy, or TLS even though other users reach the upstream normally.
+3. The URL/path used for health checks still returns an unexpected response even though specific package paths work.
+4. Metadata age or negative cache still holds stale results.
+5. Group/format/client local caches are resolving from another source or have not re-requested the asset.
+6. Remote permissions/credentials changed or expired.
+7. The Nexus repository itself remains offline or **manually blocked**.
 
-Vì thế, việc “remote lên rồi” chưa đủ để kết luận auto-block sẽ biến mất ngay lập tức. Ghi **thời điểm upstream phục hồi**, **thời điểm remote status thay đổi** và **kết quả GET/pull**.
+Thus, “the remote is back up” does not guarantee auto-block clears instantaneously. Record **upstream recovery time**, **remote status change time**, and **GET/pull verification results**.
 
-### 11.2. Có nên xóa cache để “bỏ blocked” không?
+### 11.2. Should You Clear Cache to “Remove Blocked”?
 
-Thường **không**. Cache invalidation và remote connection health là hai lớp khác nhau. Xóa/invalidate cache có thể buộc nhiều client phải truy vấn lại một remote chưa khỏe, khiến lỗi tăng. Chỉ thao tác cache khi đã biết có vấn đề **stale metadata/negative cache** và đã đánh giá ảnh hưởng, với tác vụ/API phù hợp phiên bản.
+Usually **no**. Cache invalidation and remote connection health are separate layers. Clearing/invalidating cache can force many clients to re-query an unhealthy remote, increasing errors. Only touch caches when **stale metadata/negative cache** is confirmed and impact has been assessed, using version-supported actions/APIs.
 
-### 11.3. Khi nào cân nhắc chỉnh/tắt auto-block?
+### 11.3. When Should You Consider Tuning or Disabling Auto-Block?
 
-Chỉ khi có bằng chứng remote hoạt động bình thường với request hợp lệ nhưng health detection của Nexus đánh giá sai, đã so sánh log/HEAD/GET, xác nhận giới hạn của upstream và thử trong môi trường an toàn. Nếu cần tắt, phải cân nhắc nguy cơ Nexus bị quá tải bởi remote chậm và quy trình rollback; ưu tiên đối chiếu tài liệu/hỗ trợ Sonatype.
+Only when evidence shows the remote works properly for valid requests while Nexus health detection misclassifies it, after comparing logs/HEAD/GET, confirming upstream constraints, and testing safely. If disabling is considered, weigh the risk of Nexus overloading on a slow remote and define a rollback plan; consult Sonatype docs/support first.
 
-## 12. Giám sát và cảnh báo
+## 12. Monitoring and Alerting
 
-Nếu Nexus là nguồn dependency chung cho CI/CD, sự cố proxy sẽ ảnh hưởng nhiều nhóm. Một runbook chỉ xem UI khi có người báo lỗi là chưa đủ.
+When Nexus serves as the shared dependency hub for CI/CD, proxy outages impact multiple teams. Checking the UI only after someone files a bug is insufficient.
 
-| Tín hiệu | Cách diễn giải | Hành động phù hợp |
+| Signal | Interpretation | Appropriate Action |
 | --- | --- | --- |
-| Proxy status chuyển sang auto-blocked | Remote bị đánh giá không khả dụng | Tạo cảnh báo, kiểm log và upstream từ Nexus network |
-| Số proxy remote unavailable tăng | Sự cố có thể ở DNS/HTTP proxy/TLS/network chung | Kiểm thay đổi hạ tầng egress, CA và upstream |
-| Tỷ lệ build fail khi tải dependency mới | Có thể do cache miss và remote lỗi | Đối chiếu package/CI log với trạng thái proxy |
-| Latency download p95 tăng | Upstream chậm, backend quá tải hoặc retry | Phân tích thời gian theo định dạng và cache hit/miss |
-| 401/403 tăng | Inbound user permission hoặc outbound auth | Phân biệt chiều request và identity |
-| 404 một version mới, remote available | Negative cache, metadata age hoặc package thực sự chưa có | Kiểm timestamp, TTL và upstream đúng path |
-| Lỗi TLS/PKIX | CA/truststore/inspection thay đổi | Kiểm chứng chỉ, Java/Nexus truststore |
-| Disk/blob lỗi hoặc gần đầy | Cache không ghi/đọc ổn định | Kiểm storage, không xóa blob thủ công |
-| Auto-block tái diễn nhiều lần | Upstream chập chờn hoặc config timeout chưa phù hợp | Phân tích xu hướng, latency, retry và vendor status |
+| Proxy status flips to auto-blocked | Remote evaluated as unavailable | Raise alert, check logs and upstream from Nexus network |
+| Multiple proxies report remote unavailable | Likely shared DNS/HTTP proxy/TLS/egress network issue | Check egress infra changes, CAs, and upstream |
+| Build failure rate rises on new dependencies | Likely cache misses hitting remote failures | Correlate failing packages/CI logs with proxy status |
+| Download p95 latency increases | Slow upstream, overloaded backend, or retries | Break down timing by format and cache hit/miss |
+| 401/403 spikes | Inbound user permissions or outbound auth | Separate request direction and identity |
+| 404 on one new version while remote Available | Negative cache, metadata age, or package genuinely missing | Check timestamps, TTLs, and exact upstream path |
+| TLS/PKIX errors | CA/truststore/TLS inspection changes | Inspect certificates, Java/Nexus truststore |
+| Disk/blob errors or near-full storage | Cache cannot read/write reliably | Inspect storage; never delete blobs manually |
+| Frequent recurring auto-blocks | Flaky upstream or ill-suited timeout settings | Analyze trends, latency, retries, and vendor status |
 
-### 12.1. Ngưỡng cảnh báo cần dựa trên ứng dụng
+### 12.1. Alert Thresholds Should Reflect Application Impact
 
-Ví dụ chính sách vận hành do doanh nghiệp tự đặt:
+Illustrative organization-defined operational policy:
 
-- **Warning:** một proxy quan trọng chuyển auto-block lần đầu; hiển thị ticket cùng tên remote.
-- **Critical:** nhiều proxy cốt lõi đồng thời unavailable hoặc CI production không thể resolve những dependency cần thiết trong cửa sổ phát hành.
-- **Recovery:** remote được báo Available và **smoke test từ runner đọc được artifact mới**, không chỉ trạng thái UI đổi.
+- **Warning:** a critical proxy enters auto-block for the first time; open a ticket naming the remote.
+- **Critical:** multiple core proxies become unavailable simultaneously or production CI cannot resolve essential dependencies during a release window.
+- **Recovery:** remote reports Available **and a runner smoke test fetches a new artifact**, not merely a UI status change.
 
-Đây là ví dụ quy trình, **không phải alert threshold có sẵn của Nexus**. Việc xuất số liệu qua API/log/monitoring phụ thuộc công cụ và phiên bản đã triển khai; không tự bịa tên metric hoặc REST endpoint.
+These are workflow examples, **not built-in Nexus alert thresholds**. Metric export via API/logs/monitoring depends on your deployed tools and version; never invent metric names or REST endpoints.
 
-## 13. Thiết kế CI/CD chịu lỗi upstream hợp lý
+## 13. Designing Reasonably Fault-Tolerant CI/CD for Upstream Issues
 
-Tập trung artifact qua Nexus tạo lợi ích cache/kiểm soát nhưng cũng khiến nhiều pipeline phụ thuộc một dịch vụ. Kế hoạch nên tính:
+Centralizing artifacts in Nexus brings caching and governance benefits while introducing a shared dependency. Plans should address:
 
-1. **Dependency lock/version:** Maven dependency/plugin versions và parent/BOM được kiểm soát; npm dùng lockfile/`npm ci` khi phù hợp; Docker pin digest cho bản triển khai cần tái lập.
-2. **Nguồn tin cậy:** chỉ proxy upstream đã được tổ chức phê duyệt; không tự đổi sang public registry không kiểm soát khi Nexus gặp sự cố.
-3. **Caching có giới hạn:** dùng cache hợp lệ nhưng không xem đó là backup của toàn bộ upstream.
-4. **Retry/backoff ở client:** giới hạn số lần, tránh tạo retry storm làm upstream/người dùng khác chịu tải.
-5. **Timeout theo SLO:** pipeline có điều kiện fail rõ ràng và thông báo nguyên nhân, không chờ vô hạn.
-6. **Phân biệt phase:** build thông thường có thể dùng dependency đã cache; release quan trọng phải có bằng chứng artifact/provenance đúng.
-7. **Khôi phục:** backup blob + metadata/cấu hình Nexus theo quy trình được hỗ trợ; có RPO/RTO và restore test.
+1. **Dependency locking/versioning:** pin Maven dependency/plugin versions and parent/BOMs; use npm lockfiles/`npm ci` where appropriate; pin Docker digests for reproducible deployments.
+2. **Trusted sources:** proxy only approved upstreams; never fall back automatically to unvetted public registries during a Nexus incident.
+3. **Bounded caching:** leverage valid caches without treating them as a backup of the entire upstream.
+4. **Client retries/backoff:** bound retry counts to avoid retry storms overloading Nexus or upstreams.
+5. **SLO-aligned timeouts:** pipelines should fail cleanly with clear diagnostics rather than hanging indefinitely.
+6. **Phase separation:** routine builds can rely on cached dependencies; critical releases must verify exact artifact provenance.
+7. **Recovery:** back up Nexus blobs + metadata/config via supported procedures; establish RPO/RTO and test restores.
 
-### 13.1. Không biến cache thành cam kết offline tuyệt đối
+### 13.1. Do Not Turn Cache into an Absolute Offline Promise
 
-Một hệ thống air-gapped hoặc yêu cầu build hoàn toàn offline cần chiến lược **kiểm kê và pre-populate/nhập có kiểm soát** toàn bộ dependency và plugin cần thiết; có thể dùng hosted repository được quản lý theo chính sách. Nexus proxy cache chỉ có các asset đã từng được yêu cầu và còn được lưu.
+Air-gapped environments or strict offline builds require **inventorying and controlled pre-population/import** of all required dependencies and plugins, often using policy-managed hosted repositories. A Nexus proxy cache holds only assets that were previously requested and remain retained.
 
-Nếu nguồn không khả dụng, việc Maven local cache hoặc Nexus proxy cache giúp một số build tiếp tục chạy là hữu ích nhưng không đủ chứng minh **mọi build từ runner mới** sẽ thành công.
+During an outage, local Maven caches or Nexus proxy caches helping some builds succeed is valuable—yet does not prove **every build on a fresh runner** will pass.
 
-## 14. Những tình huống thực tế
+## 14. Real-World Scenarios
 
-### Tình huống A — Maven Central bị chặn, thư viện cũ vẫn tải
+### Scenario A — Maven Central Blocked, Old Libraries Still Download
 
-**Bối cảnh:** 30 pipeline tải dependency qua `maven-public`. Một proxy `maven-central` báo `Online - Remote Auto Blocked and Unavailable`. Dự án dùng `commons-lang3:3.14.0` vẫn build, nhưng thử `commons-lang3` phiên bản mới hơn thất bại.
+**Context:** 30 pipelines pull dependencies via `maven-public`. Proxy `maven-central` shows `Online - Remote Auto Blocked and Unavailable`. Projects using `commons-lang3:3.14.0` still build, whereas newer `commons-lang3` versions fail.
 
-**Giải thích:** bản cũ có thể đã cache, còn version mới cần upstream. Kiểm tra Nexus log, outbound DNS/TLS/network, thời điểm lỗi và remote status. Không xóa proxy cache hoặc tắt auto-block ngay; trước tiên sửa lỗi remote rồi kiểm lại từ runner sạch.
+**Explanation:** the old version is cached, while the new version requires upstream. Check Nexus logs, outbound DNS/TLS/network, error timestamps, and remote status. Do not wipe proxy cache or immediately disable auto-block; fix remote connectivity first, then retest from a clean runner.
 
-### Tình huống B — Package mới xuất hiện ở upstream nhưng Nexus vẫn 404
+### Scenario B — New Package Appears Upstream, Yet Nexus Returns 404
 
-**Bối cảnh:** Vendor vừa publish `org.example:library:2.0.0`; Maven direct upstream đã thấy package. Nexus proxy vẫn trạng thái `Remote Available`, nhưng CI qua proxy nhận 404.
+**Context:** Vendor just published `org.example:library:2.0.0`; Maven queries directly against upstream see it. Nexus proxy still shows `Remote Available`, yet CI through the proxy receives 404.
 
-**Giải thích:** có thể là negative cache từ request trước khi package được publish hoặc metadata chưa đến lúc refresh. Kiểm GAV/path, TTL, log request và thời điểm publish. Không kết luận auto-block khi remote status Available và không có lỗi kết nối.
+**Explanation:** likely negative cache from a request prior to publication, or metadata has not refreshed. Check GAV/path, TTLs, request logs, and publish timestamps. Do not blame auto-block when remote status is Available and no connection errors exist.
 
-### Tình huống C — Proxy npm trả lỗi sau đổi corporate proxy
+### Scenario C — npm Proxy Fails After Corporate Proxy Change
 
-**Bối cảnh:** Nhóm mạng thay HTTP proxy bắt buộc, Nexus không có cấu hình outbound proxy phù hợp. Developer mở npmjs.com bằng laptop bình thường vì máy sử dụng proxy công ty, còn Nexus không ra được.
+**Context:** Network team changed the mandatory HTTP proxy, and Nexus lacks the updated outbound proxy configuration. Developers open npmjs.com normally on laptops using the corporate proxy, while Nexus cannot reach out.
 
-**Hướng xử lý:** kiểm chính đường mạng Nexus → upstream, HTTP/HTTPS proxy settings, authentication, DNS và TLS inspection; test `npm view` cùng tarball download sau khi sửa. Không yêu cầu mọi developer đổi registry ra public để tránh Nexus.
+**Remediation:** inspect the Nexus → upstream path, HTTP/HTTPS proxy settings, authentication, DNS, and TLS inspection; test `npm view` and tarball download afterward. Never tell all developers to bypass Nexus and point directly to public registries.
 
-### Tình huống D — Docker registry trả 401 và bị kết luận down
+### Scenario D — Docker Registry Returns 401 and Is Declared Down
 
-**Bối cảnh:** Người vận hành chạy `curl https://registry.example/v2/` nhận `401`, báo registry down và định tắt auto-block.
+**Context:** An operator runs `curl https://registry.example/v2/`, sees `401`, declares the registry down, and prepares to disable auto-block.
 
-**Đánh giá:** `401` ở `/v2/` có thể là challenge hợp lệ. Cần xem header, thực hiện `docker login` và `docker pull` được phép, kiểm token service/registry endpoints và log proxy. Không dùng một status code thiếu bối cảnh để thay cấu hình.
+**Assessment:** `401` on `/v2/` can be a valid auth challenge. Inspect headers, test authorized `docker login` and `docker pull`, check token service/registry endpoints and proxy logs. Never alter configuration based on a single status code out of context.
 
-### Tình huống E — Upstream tự phục hồi nhưng trạng thái chưa đổi ngay
+### Scenario E — Upstream Recovered, Yet Status Does Not Flip Instantly
 
-**Bối cảnh:** Vendor báo đã khắc phục sau 10 phút, nhưng Nexus vẫn hiển thị auto-blocked tại thời điểm người trực kiểm tra.
+**Context:** Vendor reports recovery after 10 minutes, yet Nexus still shows auto-blocked when the on-call checks.
 
-**Đánh giá:** health check có nhịp riêng; đồng thời Nexus network/TLS vẫn có thể gặp lỗi. Ghi timestamp, theo dõi health status và kiểm đường mạng từ Nexus. Không liên tục clear cache hay restart Nexus chỉ để thúc ép trạng thái khi chưa có bằng chứng.
+**Assessment:** health checks run on their own cadence; moreover, Nexus network/TLS may still have faults. Record timestamps, watch health status, and test network connectivity from Nexus. Do not repeatedly wipe cache or restart Nexus to force a status flip without evidence.
 
-### Tình huống F — Nhầm manual blocked với lỗi remote
+### Scenario F — Confusing Manual Block with Remote Failure
 
-**Bối cảnh:** Proxy được bảo trì và quản trị viên bật `Blocked` thủ công. Người trực sau đó thấy không thể tải dependency mới và nghĩ đây là auto-block.
+**Context:** A proxy was placed under maintenance and an admin manually checked `Blocked`. The next shift sees new dependencies failing and assumes auto-block.
 
-**Đánh giá:** Cần kiểm trạng thái chính xác và lịch sử change. Manual block là quyết định quản trị, không tự bỏ chặn khi upstream phản hồi được. Trước khi đổi cấu hình, xác nhận mục tiêu bảo trì/quyền thay đổi.
+**Assessment:** check exact status text and change history. Manual block is an administrative action and does not auto-unblock when upstream responds. Confirm maintenance goals and change approval before altering settings.
 
-## 15. Runbook xử lý sự cố auto-block production
+## 15. Production Auto-Block Incident Runbook
 
-### Bước 1 — Xác nhận phạm vi ảnh hưởng
+### Step 1 — Confirm Scope of Impact
 
-Thu thập tên proxy, định dạng, group, remote URL đã redact, thời điểm, package/version, CI jobs bị lỗi và loại asset (đã cache hay chưa). Xác định có hosted/repository khác còn phục vụ được không.
+Capture proxy name, format, group, redacted remote URL, timestamp, package/version, failing CI jobs, and asset type (cached vs. uncached). Check whether another hosted/repository can still serve needed items.
 
-### Bước 2 — Đọc trạng thái thật
+### Step 2 — Read True Status
 
-Kiểm tra cả **Repository Online**, **Blocked thủ công**, **Auto Blocking Enabled** và **Remote connection status**. Chụp bằng chứng trước khi chỉnh cấu hình; không tắt/block khi chưa hiểu nguyên nhân.
+Verify **Repository Online**, manual **Blocked**, **Auto Blocking Enabled**, and **Remote connection status**. Capture evidence before touching configuration; never disable blocking without understanding the cause.
 
-### Bước 3 — Phân loại lỗi client
+### Step 3 — Classify Client Errors
 
-- `401/403`: phân biệt credential đọc Nexus với auth outbound upstream.
-- `404`: xác nhận package tồn tại, đúng path, negative cache/metadata TTL.
-- Timeout/`5xx`: kiểm remote response, reverse proxy, network, backend.
-- Docker `401` ở `/v2/`: kiểm auth challenge trước khi xem là lỗi.
+- `401/403`: separate Nexus read credentials from outbound upstream auth.
+- `404`: check package existence, exact path, negative cache/metadata TTL.
+- Timeouts/`5xx`: check remote responses, reverse proxy, network, backend.
+- Docker `401` on `/v2/`: check auth challenge before treating as failure.
 
-### Bước 4 — Đọc log Nexus
+### Step 4 — Inspect Nexus Logs
 
-Dựa trên timestamp và proxy name để tìm DNS, connection, timeout, TLS/truststore, HTTP proxy, upstream status, storage. Không dùng log từ laptop thay cho đường outbound của Nexus.
+Search by timestamp and proxy name for DNS, connection, timeout, TLS/truststore, HTTP proxy, upstream status, and storage events. Never substitute laptop logs for Nexus outbound diagnostics.
 
-### Bước 5 — Thử từ cùng đường mạng Nexus
+### Step 5 — Test from the Nexus Network Path
 
-Kiểm DNS, TLS, HTTP proxy, authentication, firewall, route, upstream health với host/pod tương đương. Dùng request nhỏ, hợp pháp; tránh tạo retry storm.
+Check DNS, TLS, HTTP proxy, authentication, firewall, routing, and upstream health from an equivalent host/pod. Use small legitimate requests; avoid triggering retry storms.
 
-### Bước 6 — Khắc phục nguyên nhân gốc
+### Step 6 — Fix the Root Cause
 
-Ví dụ sửa DNS/proxy outbound, cấp lại credential upstream, cập nhật CA trust được xác minh, xử lý firewall hoặc chờ vendor phục hồi. Nếu là latency có đo lường, thử điều chỉnh timeout/retry trên staging; giữ auto-block trừ khi có ngoại lệ rõ ràng.
+For example: fix DNS/outbound proxy, rotate upstream credentials, update verified CA trust, fix firewall rules, or wait for vendor recovery. If measured latency demands it, tune timeouts/retries in staging; keep auto-block enabled barring a proven exception.
 
-### Bước 7 — Xác nhận phục hồi
+### Step 7 — Verify Recovery
 
-Sau khi remote có thể truy cập và Nexus bỏ auto-block theo cơ chế hỗ trợ, kiểm:
+Once the remote is reachable and Nexus clears auto-block per supported mechanics, verify:
 
-- Tài nguyên **đã cache** vẫn đọc và hash đúng.
-- Tài nguyên **chưa cache** lấy được từ upstream.
-- Maven/npm/Docker client thực chạy được bài test đại diện.
-- Group phục vụ đúng member; quyền và TLS không bị nới lỏng.
-- CI jobs phục hồi với error rate/latency trong mục tiêu.
+- **Already-cached** items still read with matching hashes.
+- **Uncached** items download from upstream.
+- Real Maven/npm/Docker clients pass representative smoke tests.
+- Groups resolve from intended members; permissions and TLS were not weakened.
+- CI jobs recover with error rates and latency within targets.
 
-### Bước 8 — Hậu kiểm
+### Step 8 — Post-Incident Review
 
-Lưu root cause, thời gian downtime, thời điểm auto-block/unblock, ảnh hưởng cache miss, các thay đổi timeout/proxy/TLS, hành động khôi phục, bài test và cải tiến alert. Nếu sự cố lặp lại, cân nhắc năng lực upstream, dependency inventory và kiến trúc cấp phát artifact.
+Document root cause, downtime duration, auto-block/unblock timestamps, cache-miss impact, timeout/proxy/TLS changes, recovery steps, tests, and alerting improvements. For recurring issues, review upstream reliability, dependency inventories, and artifact distribution architecture.
 
-## 16. Ma trận kiểm tra nhanh
+## 16. Quick Verification Matrix
 
-| Câu hỏi | Cách kiểm chứng | Kết quả đủ căn cứ |
+| Question | How to Verify | Sufficient Evidence |
 | --- | --- | --- |
-| Repository của Nexus đang online? | UI/config repository | Không suy chỉ từ HTTP 200 UI |
-| Remote có tự bị chặn? | Remote status, auto-block setting, log | Có status và timestamp tương ứng |
-| Có bị block thủ công? | Blocked setting và lịch sử change | Biết ai/để làm gì |
-| Upstream lỗi thật? | Nexus network, DNS/TLS/HTTP response, vendor status | Phân biệt lỗi mạng, auth, server |
-| Cache hit còn phục vụ? | GET/PULL artifact đã cache, so hash | Byte đúng và quyền đúng |
-| Cache miss có hoạt động? | GET/PULL artifact chưa cache trên lab/staging | Có bằng chứng remote được truy vấn |
-| 404 có phải negative cache? | TTL, thời điểm request đầu, upstream package existence | Không nhầm với auto-block |
-| Maven có tải đủ POM/JAR/plugin? | Maven client cache sạch | Project resolve/build được |
-| npm có đủ metadata/tarball? | `npm view` + `npm pack`/consumer install | Đúng version và package |
-| Docker có pull đầy đủ layers? | Docker/OCI client thật | Manifest và layer truy cập được |
-| Đã phục hồi an toàn? | Status + client smoke test + log | Không chỉ nhìn trạng thái UI |
-| Có phương án rollback thay đổi? | Change record/runbook | Có thể hoàn nguyên cấu hình hợp lệ |
+| Is the Nexus repository online? | UI/repository config | Do not infer solely from UI HTTP 200 |
+| Is the remote auto-blocked? | Remote status, auto-block setting, logs | Matching status text and timestamps |
+| Is it manually blocked? | Blocked setting and change history | Know who set it and why |
+| Is the upstream genuinely failing? | Nexus network, DNS/TLS/HTTP response, vendor status | Distinguish network, auth, and server faults |
+| Are cache hits still served? | GET/PULL cached artifact, compare hash | Exact bytes and valid permissions |
+| Are cache misses working? | GET/PULL uncached artifact in lab/staging | Proof remote was queried |
+| Is 404 caused by negative cache? | TTL, first-request timestamp, upstream existence | Do not confuse with auto-block |
+| Can Maven fetch all POMs/JARs/plugins? | Maven client with clean cache | Project resolves/builds |
+| Can npm fetch metadata/tarballs? | `npm view` + `npm pack`/consumer install | Exact version and package |
+| Can Docker pull all layers? | Real Docker/OCI client | Manifest and layers accessible |
+| Has recovery completed safely? | Status + client smoke test + logs | Not just UI status change |
+| Is there a change rollback plan? | Change record/runbook | Can revert to prior valid config |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài tập 1 — Phân biệt online và auto-blocked
+### Exercise 1 — Distinguishing Online from Auto-Blocked
 
-Một Maven proxy hiển thị `Online - Remote Auto Blocked and Unavailable`. Người vận hành nói: “Repository đang online thì không thể lỗi upstream”.
+A Maven proxy displays `Online - Remote Auto Blocked and Unavailable`. An operator remarks: “If the repository is online, it cannot be an upstream error.”
 
-**Câu hỏi:** Nhận định này sai ở đâu?
+**Question:** Where is this reasoning wrong?
 
-**Gợi ý đáp án:** Online nói về trạng thái phục vụ của repository trong Nexus; remote status nói về kết nối outbound đến upstream. Proxy có thể online nhưng remote bị auto-block, nên package đã cache có thể dùng còn cache miss có thể thất bại.
+**Suggested answer:** Online describes the serving state of the repository inside Nexus; remote status describes outbound connectivity to the upstream. A proxy can be online while its remote is auto-blocked, meaning cached packages still work while cache misses fail.
 
-### Bài tập 2 — Negative cache hay auto-block?
+### Exercise 2 — Negative Cache or Auto-Block?
 
-Ngày thứ nhất một artifact `com.example:lib:1.0.0` chưa được publish, Nexus proxy trả 404. Một giờ sau package xuất hiện trên upstream, nhưng Nexus vẫn trả 404, remote status là Available.
+On day one, `com.example:lib:1.0.0` was unpublished and the Nexus proxy returned 404. An hour later the package appeared upstream, yet Nexus still returns 404 while remote status is Available.
 
-**Câu hỏi:** cần kiểm gì trước?
+**Question:** What should be checked first?
 
-**Gợi ý đáp án:** Tọa độ/path, negative cache TTL, metadata age và thời gian publish. Không tự kết luận remote auto-block. Nếu cần làm mới cache, phải dùng quy trình được phiên bản hỗ trợ, biết tác động và tránh xóa dữ liệu tùy tiện.
+**Suggested answer:** Coordinates/path, negative cache TTL, metadata age, and publish timestamp. Do not assume remote auto-block. If cache refresh is needed, follow version-supported procedures, understand the impact, and avoid arbitrary deletion.
 
-### Bài tập 3 — Timeout tăng có giải quyết mọi vấn đề?
+### Exercise 3 — Will Raising Timeouts Fix Everything?
 
-Một upstream luôn `SSLHandshakeException` vì Nexus không tin CA nội bộ. Nhóm đề xuất nâng request timeout từ 20 lên 120 giây.
+An upstream consistently throws `SSLHandshakeException` because Nexus does not trust an internal CA. The team proposes raising request timeout from 20 to 120 seconds.
 
-**Câu hỏi:** cách này có đúng trọng tâm không?
+**Question:** Does this target the root cause?
 
-**Gợi ý đáp án:** Không. Đây là lỗi TLS trust/CA, không phải remote trả chậm. Cần kiểm cert chain/hostname và truststore Nexus/JDK theo cách an toàn. Tăng timeout không làm chứng chỉ trở nên đáng tin.
+**Suggested answer:** No. That is a TLS trust/CA error, not a slow remote response. Inspect the certificate chain/hostname and Nexus/JDK truststore safely. Increasing timeouts never makes an untrusted certificate trusted.
 
-### Bài tập 4 — Thử cache hit và cache miss
+### Exercise 4 — Testing Cache Hit and Cache Miss
 
-Trong lab, trước khi ngắt upstream, bạn đã tải artifact A từ proxy, còn artifact B chưa từng yêu cầu. Sau khi ngắt upstream, A tải lại được còn B không.
+In a lab, before disconnecting the upstream, you downloaded artifact A through the proxy while never requesting artifact B. After disconnecting the upstream, A still downloads while B fails.
 
-**Câu hỏi:** điều này chứng minh gì, và chưa chứng minh gì?
+**Question:** What does this prove, and what does it not yet prove?
 
-**Gợi ý đáp án:** Phù hợp với cơ chế cache cho A và phụ thuộc remote cho B, nhưng chưa đủ xác định auto-block đã được kích hoạt. Phải kiểm remote status, log, thời điểm, TTL và đường request; đồng thời xác minh checksum của A.
+**Suggested answer:** It aligns with cached serving for A and remote dependency for B, yet does not prove auto-block triggered. Inspect remote status, logs, timestamps, TTLs, and request paths; also verify A's checksum.
 
-### Bài tập 5 — Docker 401 tại `/v2/`
+### Exercise 5 — Docker 401 on `/v2/`
 
-Một `curl` không xác thực đến `https://registry.example/v2/` nhận HTTP 401 cùng `WWW-Authenticate`.
+An unauthenticated `curl` to `https://registry.example/v2/` returns HTTP 401 with `WWW-Authenticate`.
 
-**Câu hỏi:** có được khẳng định remote down không?
+**Question:** Can you declare the remote down?
 
-**Gợi ý đáp án:** Không. Đây có thể là bước xác thực chuẩn của registry. Cần kiểm challenge/token service và chạy pull bằng client/credential hợp lệ, cùng log Nexus nếu proxy vẫn lỗi.
+**Suggested answer:** No. That can be a standard registry auth challenge. Inspect challenge/token services, run pull with a valid client/credentials, and check Nexus logs if the proxy still fails.
 
-### Bài tập 6 — Upstream vừa hồi phục
+### Exercise 6 — Upstream Just Recovered
 
-Remote vendor đã phục hồi sau một sự cố, nhưng proxy vẫn auto-blocked ở lần kiểm tra đầu tiên sau đó.
+A vendor remote recovered after an outage, yet the proxy still shows auto-blocked on the first check afterward.
 
-**Câu hỏi:** nên làm gì?
+**Question:** What should you do?
 
-**Gợi ý đáp án:** Quan sát cơ chế health check và thời điểm unblock, kiểm đường Nexus → remote, DNS/TLS/proxy auth, rồi test asset chưa cache khi trạng thái cho phép. Không restart Nexus/xóa cache liên tục hoặc tắt auto-block vô điều kiện.
+**Suggested answer:** Watch the health-check mechanism and unblock timing, check the Nexus → remote path, DNS/TLS/proxy auth, then test an uncached asset once status allows. Do not repeatedly restart Nexus, wipe caches, or blindly disable auto-block.
 
-### Bài tập 7 — Phạm vi quyền và an toàn khi xử lý
+### Exercise 7 — Permissions and Safety During Incident Response
 
-Pipeline production lỗi, một nhân viên đề xuất dùng admin token vào CI, tắt TLS, tắt auto-block và cho mọi runner truy cập trực tiếp Internet.
+A production pipeline fails, and someone proposes putting an admin token in CI, disabling TLS, turning off auto-block, and giving every runner direct Internet access.
 
-**Câu hỏi:** những rủi ro và phương án phù hợp?
+**Question:** What are the risks and better alternatives?
 
-**Gợi ý đáp án:** Các thay đổi làm mất kiểm soát nguồn, secret và network, đồng thời có thể gia tăng áp lực khi upstream lỗi. Hãy xác định đúng nguyên nhân (inbound auth, outbound remote, TLS, cache) rồi sửa có mục tiêu, dùng tài khoản tối thiểu và quy trình khôi phục đã được phê duyệt.
+**Suggested answer:** Those changes break source governance, secret hygiene, and network controls while amplifying load on failing upstreams. Isolate the true root cause (inbound auth, outbound remote, TLS, or cache) and apply targeted fixes using least-privilege accounts and approved recovery procedures.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Auto-blocking trong Nexus Repository proxy là một cơ chế bảo vệ khi upstream không khả dụng**, nhằm tránh cho các yêu cầu client liên tục chờ remote lỗi hoặc chậm. Trạng thái `Online - Remote Auto Blocked and Unavailable` **không có nghĩa Nexus hoặc toàn bộ dữ liệu cache đã offline**: một số artifact đã cache vẫn có thể tải, trong khi metadata mới hoặc cache miss phụ thuộc kết nối remote.
+**Auto-blocking in a Nexus Repository proxy is a protective mechanism when an upstream becomes unavailable**, preventing client requests from piling up behind a slow or failing remote. Seeing `Online - Remote Auto Blocked and Unavailable` **does not mean Nexus or all cached data is offline**: cached artifacts can often still be served while new metadata or cache misses depend on remote connectivity.
 
-Để xử lý đúng, cần phân biệt **repository online/offline**, **manual block**, **auto-block**, **negative cache 404** và **component/metadata TTL**. Bắt đầu từ trạng thái UI và `nexus.log`, kiểm tra đường mạng **Nexus → upstream**, đối chiếu DNS/TLS/auth/timeout/retry, rồi chờ hoặc xác minh tự phục hồi bằng client thật. Không thay đổi cache, quyền, TLS hoặc cấu hình bảo vệ theo phản xạ.
+To handle incidents accurately, distinguish **repository online/offline**, **manual block**, **auto-block**, **404 negative cache**, and **component/metadata TTLs**. Start from UI status and `nexus.log`, inspect the **Nexus → upstream** network path, check DNS/TLS/auth/timeouts/retries, and wait for or verify recovery using real clients. Never toggle cache, permissions, TLS, or protective controls reflexively.
 
-Một quy trình vận hành đáng tin phải có **bằng chứng trạng thái + log + kiểm thử cache hit/miss + smoke test Maven/npm/Docker + cảnh báo và runbook**, để các pipeline CI/CD tiếp tục sử dụng nguồn artifact được quản lý an toàn ngay cả khi upstream gặp sự cố.
+A reliable operational workflow combines **status evidence + logs + cache hit/miss checks + Maven/npm/Docker smoke tests + alerting and runbooks**, keeping CI/CD pipelines connected to governed artifact sources even during upstream disruptions.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype — Repository Management: Repository States](https://help.sonatype.com/en/repository-management.html) — phân biệt các trạng thái proxy, hosted/group, online/offline.
-- [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — trường `Blocked`, `Auto Blocking Enabled`, cache age và negative cache.
-- [Sonatype Support — Online - Remote Auto Blocked and Unavailable](https://support.sonatype.com/hc/en-us/articles/23276928301971-Repository-A-proxy-repository-is-not-working-status-says-Online-Remote-Auto-Blocked-and-Unavailable) — ý nghĩa trạng thái, tự kiểm tra phục hồi và lưu ý xử lý.
-- [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html) — outbound HTTP proxy, timeout và retry của Nexus.
+- [Sonatype — Repository Management: Repository States](https://help.sonatype.com/en/repository-management.html) — distinguishing proxy, hosted/group, and online/offline states.
+- [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — `Blocked`, `Auto Blocking Enabled`, cache ages, and negative cache fields.
+- [Sonatype Support — Online - Remote Auto Blocked and Unavailable](https://support.sonatype.com/hc/en-us/articles/23276928301971-Repository-A-proxy-repository-is-not-working-status-says-Online-Remote-Auto-Blocked-and-Unavailable) — status meaning, self-recovery checks, and troubleshooting notes.
+- [Sonatype — HTTP Request and Proxy Settings](https://help.sonatype.com/en/http-request-and-proxy-settings.html) — Nexus outbound HTTP proxy, timeouts, and retries.

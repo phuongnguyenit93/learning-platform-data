@@ -1,16 +1,16 @@
-# Đánh giá bộ nhớ, số kết nối và hành vi dưới tải đồng thời
+# Evaluating Memory, Connection Counts, and Behavior Under Concurrent Load
 
-Một ứng dụng Hibernate chạy tốt với vài người dùng thử nghiệm chưa chắc chịu được tải production. Khi concurrency tăng, vấn đề thường xuất hiện ở ba nhóm tài nguyên liên quan:
+A Hibernate application that runs smoothly for a few test users is not guaranteed to withstand production load. As concurrency rises, problems typically surface across three interconnected resource groups:
 
-- **Bộ nhớ:** Session giữ bao nhiêu entity, snapshot dirty checking, collection và kết quả query? JVM có cấp phát quá nhiều object hoặc chạy GC liên tục không?
-- **Kết nối:** Có đủ JDBC connections cho workload không? Request phải chờ pool bao lâu? Connection có bị giữ lâu trong transaction không?
-- **Hành vi đồng thời:** Nhiều transactions cùng đọc/ghi có gây lock contention, deadlock, optimistic-lock failures, connection starvation hoặc latency tăng mạnh không?
+- **Memory:** How many entities, dirty-checking snapshots, collections, and query results is a Session holding? Is the JVM allocating too many objects or running GC constantly?
+- **Connections:** Are there enough JDBC connections for the workload? How long do requests wait on the pool? Are connections held too long inside transactions?
+- **Concurrent behavior:** Do concurrent reads and writes trigger lock contention, deadlocks, optimistic-lock failures, connection starvation, or steep latency spikes?
 
-Đánh giá đúng cần quan sát đồng thời Hibernate, JVM, connection pool và database. Tăng heap hoặc tăng số connections riêng lẻ có thể chỉ chuyển điểm nghẽn sang tầng khác.
+Sound evaluation requires observing Hibernate, the JVM, the connection pool, and the database together. Increasing heap size or raising connection counts in isolation often just shifts the bottleneck to another layer.
 
-Bài thuộc chương **Hiệu năng** của module *Data Persistence Relational Access ORM Hibernate*. Nội dung hướng đến Hibernate ORM 6.x/7.x, JDBC, HikariCP và Spring Boot; tập trung vào cách đo, đọc metrics, thiết kế load test và chọn biện pháp tối ưu dựa trên bằng chứng.
+This lesson belongs to the **Performance** chapter of the *Data Persistence Relational Access ORM Hibernate* module. It targets Hibernate ORM 6.x/7.x, JDBC, HikariCP, and Spring Boot, focusing on measurement, reading metrics, designing load tests, and choosing evidence-backed optimizations.
 
-## 1. Ba nhóm tài nguyên và mối quan hệ
+## 1. Three Resource Groups and Their Relationships
 
 ~~~text
 HTTP / message / batch requests
@@ -36,52 +36,52 @@ HTTP / message / batch requests
    CPU/IO   Locks    Buffer cache
 ~~~
 
-Trong một request:
+Inside a request:
 
-1. Application thread giữ stack và object của request.
-2. Session giữ persistence context và managed entity/collection state.
-3. Hibernate chuẩn bị SQL, dirty checking và action queue.
-4. Transaction cần JDBC connection khi thực hiện database work.
-5. Database xử lý SQL, locks, indexes, I/O và transaction log.
-6. Khi transaction kết thúc, connection được trả về pool; Session được đóng hoặc giải phóng theo scope.
+1. An application thread holds the request's stack and objects.
+2. The Session holds the persistence context and managed entity/collection state.
+3. Hibernate handles SQL generation, dirty checking, and the action queue.
+4. The transaction needs a JDBC connection when executing database work.
+5. The database handles SQL, locks, indexes, I/O, and transaction logs.
+6. When the transaction ends, the connection returns to the pool; the Session closes or releases per its scope.
 
-Một request có thể tiêu thụ heap trong thời gian dài nhưng chỉ giữ connection một phần thời gian, tùy connection handling mode và transaction. Ngược lại, transaction chậm có thể giữ connection trong lúc chờ lock hoặc chờ code ứng dụng, làm pool cạn dù CPU ứng dụng còn rảnh.
+A request can retain heap memory over a long window while holding a JDBC connection for only part of that time, depending on connection handling mode and transaction boundaries. Conversely, a slow transaction can hold a connection while waiting on locks or application code, exhausting the pool even while application CPU sits idle.
 
-## 2. Bộ metrics tối thiểu
+## 2. Minimum Metric Set
 
-| Tầng | Chỉ số | Câu hỏi |
+| Tier | Metric | Question |
 | --- | --- | --- |
-| JVM | Heap used/committed/max | Heap có tăng liên tục hoặc gần giới hạn không? |
-| JVM | Allocation rate, GC pause | Object churn và GC có làm tăng latency không? |
-| JVM | Thread count, blocked threads | Threads có bị block/chờ quá nhiều không? |
-| Hibernate | Entity load/fetch counts | ORM đang nạp bao nhiêu entities? |
-| Hibernate | Query executions, prepared statements | Có N+1 hoặc query lặp không? |
-| Hibernate | Flush count, L2 cache hits/misses | Flush/cache có bất thường không? |
-| Pool | Active, idle, pending | Có request chờ connection không? |
-| Pool | Acquire time, usage time | Lấy và giữ connection mất bao lâu? |
-| Database | Active sessions, CPU, I/O | DB đang bão hòa tài nguyên nào? |
-| Database | Lock waits, deadlocks | Transactions đang tranh chấp gì? |
-| Application | Throughput, p50/p95/p99 | Người dùng thấy độ trễ nào? |
-| Application | Error/timeout rate | Hệ thống thất bại ở mức tải nào? |
+| JVM | Heap used/committed/max | Is heap climbing steadily or nearing limits? |
+| JVM | Allocation rate, GC pause | Are object churn and GC hurting latency? |
+| JVM | Thread count, blocked threads | Are threads blocked or waiting excessively? |
+| Hibernate | Entity load/fetch counts | How many entities is the ORM loading? |
+| Hibernate | Query executions, prepared statements | Is there N+1 or repeated querying? |
+| Hibernate | Flush count, L2 cache hits/misses | Are flushes or caching behaving abnormally? |
+| Pool | Active, idle, pending | Are requests queued waiting for connections? |
+| Pool | Acquire time, usage time | How long does borrowing and holding a connection take? |
+| Database | Active sessions, CPU, I/O | Which DB resource is saturated? |
+| Database | Lock waits, deadlocks | What are transactions contending over? |
+| Application | Throughput, p50/p95/p99 | What latency do users experience? |
+| Application | Error/timeout rate | At what load level does the system fail? |
 
-Metrics phải có cùng time window và timestamp. Một ảnh chụp heap hoặc pool tại một thời điểm thường không đủ để giải thích nguyên nhân.
+Metrics must share aligned time windows and timestamps. A single point-in-time snapshot of heap or pool state rarely suffices to explain root causes.
 
-## 3. Session và persistence context tiêu thụ bộ nhớ
+## 3. Sessions and the Persistence Context Consume Memory
 
-Hibernate **Session** không chỉ là wrapper quanh JDBC connection. Nó quản lý persistence context (first-level cache, L1), identity map, entity state, collection state và các action cần flush.
+A Hibernate **Session** is more than a thin JDBC connection wrapper. It manages the persistence context (first-level cache, L1), identity map, entity state, collection state, and pending flush actions.
 
-Khi load một entity, Hibernate có thể giữ:
+When loading an entity, Hibernate may retain:
 
-- Entity instance trong heap.
-- Entry mô tả entity và trạng thái managed.
-- Snapshot hoặc thông tin cần cho dirty checking.
-- Collection wrappers và collection snapshots.
-- Proxy/bytecode-enhanced state nếu mapping sử dụng.
-- Pending insert/update/delete actions trong action queue.
-- References giữa các entities qua associations.
-- Query result list hoặc DTO/object do application giữ.
+- The entity instance on the heap.
+- An entry describing the entity and its managed status.
+- Snapshots or state needed for dirty checking.
+- Collection wrappers and collection snapshots.
+- Proxy or bytecode-enhanced state if used by mappings.
+- Pending insert/update/delete actions in the action queue.
+- Cross-entity object references via associations.
+- Query result lists or application-held DTOs/objects.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Order> orders = session.createSelectionQuery(
@@ -90,9 +90,9 @@ List<Order> orders = session.createSelectionQuery(
 ).getResultList();
 ~~~
 
-Nếu query trả 200.000 Orders, Session có thể giữ tất cả managed instances và state liên quan. Application còn giữ List kết quả, vì vậy entity không thể được thu hồi chỉ bằng cách kết thúc vòng lặp.
+If this returns 200,000 `Order` instances, the Session can retain every managed instance and its tracking state. The application also holds the result `List`, so entities cannot be garbage-collected merely by finishing a loop iteration.
 
-### Bộ nhớ tăng theo số managed objects
+### Memory Scales with Managed Objects
 
 ~~~text
 Heap used
@@ -106,11 +106,11 @@ Heap used
   + framework/runtime overhead
 ~~~
 
-Không có một con số byte/entity đúng cho mọi mapping. Entity có vài scalar fields khác xa entity có nhiều eager associations và collections lớn. Hãy đo bằng heap profiling với dữ liệu thực tế.
+No single bytes-per-entity number applies universally across mappings. An entity with a few scalar fields looks very different from one with eager associations and large collections. Measure via heap profiling on realistic data.
 
-## 4. L1 cache thuộc về Session
+## 4. L1 Cache Belongs to the Session
 
-Trong một Session, cùng một entity identity thường được đại diện bởi một managed object duy nhất:
+Inside one Session, the same entity identity is generally represented by a single managed instance:
 
 ~~~java
 Product first = session.find(Product.class, 42L);
@@ -119,27 +119,27 @@ Product again = session.find(Product.class, 42L);
 assert first == again;
 ~~~
 
-Hibernate có thể trả cùng instance mà không query database lần nữa.
+Hibernate returns the same instance without querying the database again.
 
-Ưu điểm:
+Benefits:
 
-- Tránh load lặp một entity đã managed.
-- Hỗ trợ dirty checking.
-- Giữ identity semantics trong unit of work.
-- Điều phối cascade và association state.
+- Avoids reloading an already-managed entity.
+- Supports dirty checking.
+- Preserves identity semantics within a unit of work.
+- Coordinates cascades and association state.
 
-Chi phí:
+Costs:
 
-- Entity đã load có thể tiếp tục nằm trong heap tới khi detach/clear/close và không còn reference khác.
-- Session dài hạn có thể tích lũy hàng nghìn hoặc hàng triệu managed objects.
-- Collection lớn có thể giữ cả object graph.
-- Dirty checking trên quá nhiều managed entities làm flush tốn CPU.
+- Loaded entities can stay on the heap until detach/clear/close and all external references vanish.
+- Long-lived Sessions can accumulate thousands or millions of managed objects.
+- Large collections can pin entire object graphs.
+- Dirty checking across too many managed entities turns flushes into CPU hotspots.
 
-**Session nên có scope ngắn, thường tương ứng một unit of work/transaction**, không phải object singleton hoặc Session dùng cho cả ngày.
+**Sessions must be short-lived, typically matching one unit of work / transaction**, never singletons or Sessions kept alive all day.
 
-## 5. Dirty checking và snapshot state
+## 5. Dirty Checking and Snapshot State
 
-Hibernate cần phát hiện thay đổi trên managed entities để tạo UPDATE khi flush. Tùy mapping, bytecode enhancement và read-only mode, Hibernate có thể dùng snapshot/state tracking.
+Hibernate must detect mutations on managed entities to emit UPDATEs during flush. Depending on mappings, bytecode enhancement, and read-only mode, Hibernate uses snapshots or state tracking.
 
 ~~~java
 Product product = session.find(Product.class, 42L);
@@ -148,42 +148,42 @@ product.setName("Updated name");
 transaction.commit();
 ~~~
 
-Khi flush, Hibernate xác định entity thay đổi và tạo SQL phù hợp.
+On flush, Hibernate identifies modified entities and generates the corresponding SQL.
 
-Nếu Session giữ 100.000 managed entities, flush có thể phải kiểm tra một lượng lớn state. Chi phí gồm CPU, allocations, SQL preparation và database work.
+When a Session holds 100,000 managed entities, flushing inspects substantial state—consuming CPU, allocations, SQL preparation, and DB work.
 
-Không giữ toàn bộ entities chỉ để thay đổi vài bản ghi. Dùng query hẹp, DTO hoặc batch/chunk processing.
+Never keep thousands of entities loaded just to update a few records. Use narrow queries, DTOs, or batch/chunk processing.
 
-### Read-only mode
+### Read-Only Mode
 
-Với tác vụ chỉ đọc, có thể xem xét:
+For read-only workflows, consider:
 
 ~~~java
 session.setDefaultReadOnly(true);
 ~~~
 
-hoặc trên query:
+or per query:
 
 ~~~java
 query.setReadOnly(true);
 ~~~
 
-Read-only entities có thể giảm snapshot/dirty-checking work tùy mapping và version. Đây là hợp đồng về cách ứng dụng sử dụng entity: không dựa vào việc sửa các object read-only rồi mong Hibernate tự lưu. Kiểm tra behavior theo Hibernate version, nhất là khi dùng bytecode enhancement và associations.
+Read-only mode can cut snapshot/dirty-checking work depending on mapping and Hibernate version. It is a usage contract: do not mutate read-only objects expecting Hibernate to persist them. Verify exact behavior in your Hibernate version, particularly alongside bytecode enhancement and associations.
 
-Read-only mode không phải database lock và không thay transaction isolation.
+Read-only mode is not a database lock and does not replace transaction isolation.
 
-## 6. Flush không giải phóng persistence context
+## 6. Flush Does Not Free the Persistence Context
 
-Phân biệt:
+Distinguish clearly:
 
-- **flush()** đồng bộ thay đổi pending xuống database.
-- **clear()** detach tất cả entities khỏi persistence context.
-- **close()** kết thúc Session và giải phóng resources theo lifecycle.
-- **commit()** kết thúc transaction thành công; thường dẫn tới flush theo flush mode/contract.
+- **flush()** synchronizes pending changes down to the database.
+- **clear()** detaches all entities from the persistence context.
+- **close()** ends the Session and releases lifecycle resources.
+- **commit()** completes the transaction; generally triggers a flush per flush mode/contract.
 
-**Gọi flush không làm Session quên entities đã load hoặc persist.**
+**Calling `flush()` does not make the Session forget loaded or persisted entities.**
 
-Ví dụ chưa đủ:
+Insufficient example:
 
 ~~~java
 for (int i = 0; i < 100_000; i++) {
@@ -194,9 +194,9 @@ for (int i = 0; i < 100_000; i++) {
 }
 ~~~
 
-Dù flush định kỳ, persistence context vẫn có thể giữ mọi Product.
+Even with periodic flushes, the persistence context still retains all 100,000 `Product` instances.
 
-Với batch insert, cân nhắc flush và clear:
+For batch inserts, combine `flush()` and `clear()`:
 
 ~~~java
 int batchSize = 50;
@@ -214,23 +214,23 @@ session.flush();
 session.clear();
 ~~~
 
-Sau clear, entities trong Session bị detach. Nếu còn pending changes chưa flush, clear có thể làm chúng không được ghi. Vì vậy **flush trước clear** khi cần giữ các thay đổi.
+After `clear()`, entities in the Session are detached. Unflushed changes would be lost on `clear()`, so **flush before clear** whenever pending edits must be persisted.
 
-### Flush/clear không kết thúc transaction
+### `flush`/`clear` Does Not End the Transaction
 
-Nếu một triệu rows vẫn nằm trong một transaction:
+When one million rows still sit inside a single transaction:
 
-- DB transaction log/undo retention có thể lớn.
-- Locks có thể được giữ lâu.
-- Connection có thể bị chiếm lâu.
-- Rollback có thể tốn thời gian.
-- Replication/cleanup có thể bị ảnh hưởng.
+- DB transaction logs / undo retention can balloon.
+- Locks stay held longer.
+- The JDBC connection remains tied up.
+- Rollback can be slow.
+- Replication/cleanup can be impacted.
 
-Nếu nghiệp vụ cho phép, commit theo từng chunk bằng transaction/Session riêng. Nếu cần atomicity toàn bộ, phải chấp nhận chi phí transaction lớn hoặc thiết kế quy trình khác như staging, checkpoint và idempotent chunks.
+Where business rules allow, commit chunk by chunk using separate transactions/Sessions. If whole-job atomicity is mandatory, budget for the large transaction cost or redesign using staging tables, checkpoints, and idempotent chunks.
 
-## 7. Batch insert theo từng chunk
+## 7. Chunked Batch Inserts
 
-Ví dụ native Hibernate:
+Native Hibernate example:
 
 ~~~java
 void insertChunk(
@@ -266,26 +266,26 @@ void insertChunk(
 }
 ~~~
 
-ProductInput là DTO đầu vào minh họa. Caller chia dữ liệu thành chunks và gọi method cho từng chunk.
+`ProductInput` is an illustrative input DTO. The caller slices data into chunks and invokes the method per chunk.
 
-| Một transaction cho toàn batch | Transaction theo từng chunk |
+| Single transaction for the whole batch | One transaction per chunk |
 | --- | --- |
-| Atomicity toàn batch | Mỗi chunk commit độc lập |
-| Rollback có thể rất lớn | Retry/checkpoint dễ hơn |
-| Connection/locks giữ lâu | Giảm thời gian giữ tài nguyên mỗi chunk |
-| Transaction log có thể lớn | Nhiều commits hơn |
-| Khó resume khi thất bại | Có thể tiếp tục từ chunk đã commit |
+| Whole-batch atomicity | Each chunk commits independently |
+| Rollback can be huge | Retries and checkpoints are easier |
+| Long-held connections and locks | Shorter resource hold per chunk |
+| Large transaction logs | More commits |
+| Hard to resume on failure | Can resume from committed chunks |
 
-Nếu chunk 1 đã commit và chunk 2 lỗi, không thể giả định toàn batch rollback. Cần thiết kế idempotency, unique keys và checkpoint.
+If chunk 1 commits and chunk 2 fails, you cannot rely on full-batch rollback. Design idempotency, unique keys, and checkpointing.
 
-## 8. JDBC batching khác fetch size
+## 8. JDBC Batching Differs from Fetch Size
 
-Hai khái niệm thường bị nhầm:
+Two often-confused concepts:
 
-- **JDBC batch size:** gom nhiều DML statements để driver gửi theo batch.
-- **JDBC fetch size:** gợi ý cho driver số rows muốn lấy mỗi lần khi đọc result set.
+- **JDBC batch size:** groups multiple DML statements for batched driver submission.
+- **JDBC fetch size:** hints to the driver how many rows to fetch per trip when reading a result set.
 
-Cấu hình JDBC batching:
+JDBC batching settings:
 
 ~~~properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -293,15 +293,15 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ~~~
 
-hibernate.jdbc.batch_size cho phép Hibernate gom các INSERT/UPDATE tương thích thành JDBC batches. Giá trị 50 chỉ là điểm khởi đầu minh họa; phải đo với driver/database.
+`hibernate.jdbc.batch_size` lets Hibernate group compatible INSERT/UPDATE statements into JDBC batches. A value of 50 is just an illustrative starting point; tune and measure against your driver and database.
 
-### Identifier generator có ảnh hưởng
+### Identifier Generators Matter
 
-Với identity identifier generation, Hibernate thường phải thực thi INSERT để lấy generated key ngay. Do đó JDBC insert batching có thể không hoạt động như mong đợi. Kiểm tra generator strategy và Hibernate version trước khi kết luận batching không có tác dụng.
+With `IDENTITY` ID generation, Hibernate typically must execute each `INSERT` immediately to read the generated key, preventing standard insert batching. Sequence-based generators generally batch much better, subject to DBMS and schema support. Never switch ID strategies without verifying migrations, portability, and semantics.
 
-Property hibernate.jdbc.batch_versioned_data liên quan batching UPDATE/DELETE có version checking. Default và behavior phụ thuộc version/dialect; không thay đổi chỉ dựa trên một ví dụ cũ.
+`hibernate.jdbc.batch_versioned_data` governs batching for version-checked UPDATEs/DELETEs. Defaults and behavior vary by version and dialect; never toggle it blindly based on an outdated example.
 
-## 9. Đọc dữ liệu lớn: tránh materialize toàn bộ List
+## 9. Reading Large Datasets: Avoid Materializing Full Lists
 
 ~~~java
 List<AuditRecord> records = session.createSelectionQuery(
@@ -310,17 +310,17 @@ List<AuditRecord> records = session.createSelectionQuery(
 ).getResultList();
 ~~~
 
-Query trên có thể giữ tất cả kết quả trong List, cộng với managed entity state trong Session.
+This query can retain all rows in the `List` plus managed entity state in the Session.
 
-Các lựa chọn:
+Alternatives:
 
-1. DTO projection nếu không cần entity lifecycle/dirty checking.
-2. Pagination theo key để xử lý từng trang.
-3. Scroll/stream với resource lifecycle được đóng đúng.
-4. Batch read với Session ngắn theo chunk.
-5. Native/JDBC streaming khi cần kiểm soát result set trực tiếp.
+1. DTO projections when entity lifecycle / dirty checking is unneeded.
+2. Keyset pagination to process page by page.
+3. Scrolling/streaming with proper resource closing.
+4. Chunked batch reads across short Sessions.
+5. Native/JDBC streaming for direct result-set control.
 
-Ví dụ DTO projection:
+DTO projection example:
 
 ~~~java
 List<ProductRow> rows = session.createSelectionQuery(
@@ -333,9 +333,9 @@ List<ProductRow> rows = session.createSelectionQuery(
 ).getResultList();
 ~~~
 
-ProductRow là DTO có constructor tương ứng. DTO không cần trở thành managed entity, giúp giảm persistence-context overhead.
+`ProductRow` is a DTO with a matching constructor. DTOs skip managed entity registration, cutting persistence-context overhead.
 
-### Stream phải được đóng
+### Streams Must Be Closed
 
 ~~~java
 try (Stream<Product> stream = session.createSelectionQuery(
@@ -347,11 +347,11 @@ try (Stream<Product> stream = session.createSelectionQuery(
 }
 ~~~
 
-Đóng Stream giúp giải phóng resources liên quan. Tuy nhiên, **đừng mặc định mọi provider/driver đều stream thật sự không buffer**. Kiểm tra Hibernate version, driver fetch behavior, JDBC fetch size và heap profile. Stream vẫn có thể gây memory pressure nếu rows được materialize hoặc application giữ references.
+Closing the `Stream` frees underlying resources. However, **never assume every provider/driver truly streams without buffering**. Check Hibernate version, driver fetch behavior, JDBC fetch size, and heap profiles. Streams can still pressure memory if entities stay retained in the Session or application references accumulate.
 
-## 10. Scroll và JDBC fetch size
+## 10. Scrolling and JDBC Fetch Size
 
-Khi phải đọc rất nhiều rows, Hibernate scroll APIs hoặc JDBC forward-only result processing có thể phù hợp.
+When reading huge volumes, Hibernate scroll APIs or forward-only JDBC result processing can fit.
 
 ~~~java
 query.setFetchSize(500);
@@ -366,13 +366,13 @@ try (ScrollableResults<Product> results =
 }
 ~~~
 
-Chữ ký generic/return type của ScrollableResults khác nhau theo Hibernate major versions; hãy dùng API của phiên bản dự án. Ví dụ minh họa ý tưởng, không bảo đảm compile trên mọi version.
+`ScrollableResults` generic/return signatures differ across Hibernate major versions; check your project's API. This snippet illustrates the concept rather than guaranteeing compilation across versions.
 
-Fetch size là **hint cho JDBC driver**, không phải giới hạn cứng heap. Driver/database có thể diễn giải khác nhau; một số driver cần transaction/cursor settings riêng để stream thật sự.
+Fetch size is a **hint to the JDBC driver**, not a hard heap limit. Drivers and databases interpret it differently; some drivers require specific transaction/cursor modes for genuine streaming.
 
-Khi scroll entity, persistence context vẫn có thể giữ entities đã đọc. Có thể flush/clear theo chunk nếu tác vụ thay đổi dữ liệu và lifecycle cho phép, hoặc dùng scalar/DTO/JDBC khi không cần managed entities.
+When scrolling entities, the persistence context still accumulates read entities. `flush`/`clear` by chunk if modifying data within lifecycle limits, or switch to scalars/DTOs/JDBC when managed entities are unnecessary.
 
-## 11. Pagination: offset và keyset
+## 11. Pagination: Offset vs. Keyset
 
 Offset pagination:
 
@@ -386,7 +386,7 @@ List<Product> page = session.createSelectionQuery(
 .getResultList();
 ~~~
 
-Phù hợp cho trang nhỏ hoặc khi UI cần nhảy tới trang cụ thể. Offset lớn có thể buộc database đọc/bỏ qua nhiều rows; dữ liệu thay đổi giữa các trang cũng có thể gây lặp/bỏ sót.
+Works well for small page counts or arbitrary page jumping in UIs. Large offsets force the DB to scan/skip many rows, and concurrent writes between pages can cause duplicates or skipped items.
 
 Keyset pagination:
 
@@ -404,32 +404,32 @@ List<Product> page = session.createSelectionQuery(
 .getResultList();
 ~~~
 
-Keyset sử dụng giá trị cuối trang trước làm cursor. Cần thứ tự ổn định và cursor đầy đủ. Nếu sort theo nhiều cột như (createdAt, id), cursor phải chứa cả hai và predicate phải thể hiện đúng thứ tự.
+Keyset uses the last row values from the prior page as a cursor. Requires deterministic ordering and a complete cursor. When sorting across multiple columns such as `(createdAt, id)`, include all columns in the cursor and tuple/compound predicate.
 
-Keyset hữu ích cho batch/export và infinite scroll; không thay thế offset trong mọi UI.
+Keyset excels for batch exports and infinite scroll; it does not replace offset in every UI.
 
-## 12. N+1 query và memory pressure
+## 12. N+1 Queries and Memory Pressure
 
-Một query lấy 100 Orders rồi mỗi Order lazy-load Customer riêng có thể tạo:
+Fetching 100 `Order`s followed by lazy-loading each `Order`'s `Customer` separately triggers:
 
 ~~~text
-1 query lấy Orders
-100 queries lấy Customer
-------------------------
+1 query fetching Orders
+100 queries fetching Customer
+-----------------------------
 101 SQL executions
 ~~~
 
-N+1 làm tăng round trips, statement creation, connection usage time, transaction duration, entity hydration và allocations.
+N+1 multiplies round trips, statement preparation, connection hold time, transaction duration, entity hydration, and object allocations.
 
-Các lựa chọn:
+Options:
 
-- Fetch join khi phù hợp.
-- EntityGraph.
-- Batch fetching bằng @BatchSize hoặc hibernate.default_batch_fetch_size.
-- DTO projection.
-- Query riêng cho association cần thiết.
+- Fetch joins where appropriate.
+- EntityGraphs.
+- Batch fetching via `@BatchSize` or `hibernate.default_batch_fetch_size`.
+- DTO projections.
+- Dedicated queries for needed associations.
 
-Ví dụ:
+Example:
 
 ~~~java
 @OneToMany(mappedBy = "order")
@@ -437,45 +437,45 @@ Ví dụ:
 private List<OrderLine> lines;
 ~~~
 
-Hoặc:
+Or:
 
 ~~~properties
 spring.jpa.properties.hibernate.default_batch_fetch_size=32
 ~~~
 
-Batch fetching có thể gom lazy loads thành ít queries hơn. Nhưng batch size cần đo; quá lớn có thể tạo IN lists lớn và memory spike.
+Batch fetching consolidates lazy loads into fewer queries. Measure batch sizes carefully; overly large values create wide `IN` lists and memory spikes.
 
-### Fetch join collection và pagination
+### Collection Fetch Joins and Pagination
 
-Fetch join một collection to-many có thể nhân số rows SQL. Kết hợp collection fetch join với pagination thường gây vấn đề; Hibernate có thể phải paginate trong memory hoặc báo warning/failure tùy configuration/version.
+Fetch-joining a to-many collection multiplies SQL result rows. Combining collection fetch joins with pagination causes well-known problems; Hibernate may paginate in memory or warn/fail depending on config and version.
 
-Có thể bật:
+Enable:
 
 ~~~properties
 spring.jpa.properties.hibernate.query.fail_on_pagination_over_collection_fetch=true
 ~~~
 
-để phát hiện query kiểu này sớm. Thay thế có thể là page IDs trước, rồi fetch associations cho nhóm IDs đó, hoặc dùng DTO query.
+to catch this early. Alternatives include paging IDs first then fetching associations for that ID slice, or using DTO queries.
 
-## 13. Cache và chi phí bộ nhớ
+## 13. Caches and Memory Costs
 
-| Cache | Scope | Tác dụng | Chi phí |
+| Cache | Scope | Purpose | Cost |
 | --- | --- | --- | --- |
-| L1 persistence context | Một Session | Identity map, dirty checking | Tăng theo managed entities |
-| L2 entity cache | SessionFactory/cache provider | Tái sử dụng entity state | Heap/off-heap/remote cache |
-| Collection cache | Cache provider | Collection membership/state | Entries và invalidation |
-| Query cache | Cache provider | Query result information | Memory + invalidation |
-| Application cache | Application | DTO/domain result cache | Do app tự quản lý |
+| L1 persistence context | Single Session | Identity map, dirty checking | Grows with managed entities |
+| L2 entity cache | SessionFactory / cache provider | Reuses entity state | Heap / off-heap / remote cache |
+| Collection cache | Cache provider | Collection membership/state | Entries and invalidation |
+| Query cache | Cache provider | Query result metadata | Memory + invalidation |
+| Application cache | Application | DTO/domain result cache | App-managed |
 
-L2 cache không mặc định luôn tăng hiệu năng. Với dữ liệu thay đổi liên tục hoặc ít được đọc lại, cache có thể tăng memory và invalidation overhead mà không giảm DB load đáng kể.
+L2 caching does not automatically improve performance. On frequently mutated or rarely re-read data, caching adds memory and invalidation overhead without meaningfully cutting DB load.
 
-Query cache cũng không phải cache mọi SQL. Nó cần cache provider/regions và invalidation phù hợp. Bật cache cho tất cả queries có thể làm tăng memory và churn.
+Nor does the query cache simply cache arbitrary SQL. It requires configured cache regions and invalidation. Caching every query inflates memory and churn.
 
-Chỉ cache queries có access pattern lặp lại, dữ liệu phù hợp và hit ratio đo được. Đặt bounds/expiry/eviction trong cache provider.
+Cache only queries with repetitive access patterns, suitable data stability, and measured hit gains. Configure explicit capacity bounds, expiry, and eviction on the provider.
 
-## 14. Đo memory ngoài heap
+## 14. Measuring Off-Heap and Total Process Memory
 
-Process memory không chỉ có Java heap:
+Process memory covers more than Java heap:
 
 ~~~text
 Process memory
@@ -488,32 +488,32 @@ Process memory
   + JVM/native overhead
 ~~~
 
-Heap có thể ổn nhưng container vẫn OOM do direct buffers, thread stacks hoặc native allocations.
+Heap can stay healthy while the container hits OOM from direct buffers, thread stacks, or native allocations.
 
-Theo dõi:
+Monitor:
 
-- Heap used sau GC và xu hướng theo thời gian.
+- Post-GC heap used and long-term trend.
 - Old-generation occupancy.
 - Allocation rate.
 - GC pause p95/p99.
-- GC cycles.
-- Live objects và retained size từ heap dump.
-- Thread count/stack memory.
+- GC cycle frequency.
+- Live objects and retained sizes in heap dumps.
+- Thread count and stack footprint.
 - Direct buffer pool usage.
-- Container RSS/cgroup memory.
-- JDBC driver buffers khi result sets lớn.
+- Container RSS / cgroup memory.
+- JDBC driver buffers on large result sets.
 
-Dùng Java Flight Recorder (JFR), heap dump và profiler để tìm object retention. Không kết luận memory leak chỉ vì heap tăng trong warm-up; hãy xem sau GC và qua chu kỳ workload dài.
+Use Java Flight Recorder (JFR), heap dumps, and profilers to trace retention. Never call rising warm-up heap a memory leak; check post-GC baselines across extended workload cycles.
 
 ## 15. Hibernate Statistics
 
-Bật statistics:
+Enable statistics:
 
 ~~~properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ~~~
 
-Lấy metrics:
+Read metrics:
 
 ~~~java
 Statistics statistics = sessionFactory.getStatistics();
@@ -525,22 +525,22 @@ long preparedStatements = statistics.getPrepareStatementCount();
 long flushes = statistics.getFlushCount();
 ~~~
 
-Một số metrics hữu ích khác tùy Hibernate version:
+Additional useful counters depending on Hibernate version:
 
-- getSecondLevelCacheHitCount()
-- getSecondLevelCacheMissCount()
-- getSecondLevelCachePutCount()
-- getConnectCount()
-- getOptimisticFailureCount()
-- Query statistics theo query key khi được bật.
+- `getSecondLevelCacheHitCount()`
+- `getSecondLevelCacheMissCount()`
+- `getSecondLevelCachePutCount()`
+- `getConnectCount()`
+- `getOptimisticFailureCount()`
+- Per-query statistics when enabled.
 
-Statistics thường là số liệu cấp SessionFactory, không phải dashboard tự động theo từng HTTP request. Trong multi-tenant app, không suy luận tenant-specific performance từ counter toàn cục nếu không có instrumentation bổ sung.
+Statistics are `SessionFactory`-wide counters, not automatic per-HTTP-request dashboards. In multi-tenant apps, do not infer single-tenant behavior from global counters without added instrumentation.
 
-Statistics có overhead; bật có chủ đích trong benchmark/observability và kiểm tra chi phí. Có thể reset giữa benchmark phases để baseline rõ.
+Statistics carry overhead; enable deliberately for benchmarks/observability and check runtime cost. Reset between isolated benchmark phases for clean baselines.
 
-## 16. Kết hợp Hibernate, JVM và database metrics
+## 16. Combining Hibernate, JVM, and Database Metrics
 
-Một query chậm có thể do nhiều tầng:
+Slow queries can originate at several tiers:
 
 ~~~text
 Application:
@@ -562,10 +562,10 @@ Database:
   I/O saturation?
 ~~~
 
-Không kết luận “Hibernate chậm” chỉ từ endpoint latency. Cần phân rã:
+Never blame "Hibernate is slow" from endpoint latency alone. Decompose into:
 
 - Request queue time.
-- Session/transaction initialization.
+- Session/transaction setup.
 - Connection acquisition time.
 - SQL execution time.
 - Result fetch/hydration time.
@@ -573,11 +573,11 @@ Không kết luận “Hibernate chậm” chỉ từ endpoint latency. Cần ph
 - Flush/commit time.
 - Serialization/network.
 
-Tracing/Micrometer/OpenTelemetry có thể liên kết request với JDBC spans. Tránh gắn tenant ID hoặc SQL parameters nhạy cảm vào labels có cardinality quá cao.
+Tracing/Micrometer/OpenTelemetry can correlate requests with JDBC spans. Avoid putting tenant IDs or sensitive SQL parameters into high-cardinality metric labels.
 
-## 17. Connection pool làm nhiệm vụ gì?
+## 17. What Does the Connection Pool Do?
 
-Mở JDBC connection mới có chi phí: network handshake, authentication, TLS, server session setup và resource allocation. Connection pool giữ sẵn connections để nhiều transactions mượn/trả.
+Opening fresh JDBC connections is costly: network handshake, authentication, TLS, server session setup, and resource allocation. Connection pools pre-maintain reusable connections across transactions.
 
 ~~~text
 Hibernate / JDBC
@@ -591,39 +591,39 @@ Connection pool
 Database
 ~~~
 
-Một pool có:
+Pools track:
 
-- Active connections: đang được ứng dụng mượn.
-- Idle connections: đang rảnh.
-- Pending/waiting threads: đang chờ connection.
+- Active connections: currently checked out.
+- Idle connections: waiting ready.
+- Pending/waiting threads: queued for a connection.
 - Maximum pool size.
 - Minimum idle.
 - Acquisition timeout.
 - Connection usage duration.
-- Leak detection/validation metrics.
+- Leak detection / validation metrics.
 
-Trong Spring Boot, HikariCP thường là pool mặc định khi dependency phù hợp có mặt. Không tạo một pool mới mỗi lần mở Session.
+In Spring Boot, HikariCP is typically the default pool when present. Never create a new pool per Session.
 
-## 18. Session không nhất thiết giữ connection suốt vòng đời
+## 18. A Session Does Not Always Hold a Connection for Its Entire Lifetime
 
-Hibernate có connection handling modes và có thể trì hoãn lấy JDBC connection cho tới khi cần thực thi SQL. Connection release timing phụ thuộc transaction mode, provider và configuration.
+Hibernate supports connection handling modes and can delay acquiring a JDBC connection until SQL actually needs execution. Release timing depends on transaction mode, provider, and configuration.
 
-- Mở Session không luôn đồng nghĩa ngay lập tức mượn connection.
-- Transaction đang thực hiện SQL thường cần giữ connection trong thời gian phù hợp với handling mode.
-- Connection có thể được trả về pool khi transaction kết thúc hoặc theo release mode phù hợp.
-- Không giả định Session open/close và connection checkout có thời gian giống hệt nhau.
+- Opening a Session does not automatically mean checking out a connection immediately.
+- An active transaction executing SQL generally holds a connection per its handling mode.
+- Connections return to the pool on transaction completion or per configured release mode.
+- Never assume Session open/close timing equals connection checkout/return timing.
 
-Đo pool metrics thực tế thay vì suy luận chỉ từ số Sessions đang mở.
+Measure live pool metrics rather than guessing from open Session counts.
 
-## 19. Pool size không nên bằng số threads
+## 19. Pool Size Should Not Equal Thread Count
 
-Nếu application có 200 worker threads, không có nghĩa DB nên nhận 200 connections từ instance đó.
+Having 200 application worker threads does not mean the DB should receive 200 connections from that instance.
 
-Nếu database chỉ xử lý hiệu quả 30 concurrent transactions cho workload hiện tại, mở thêm connections có thể tăng context switching, lock contention, memory per database session và latency.
+If the database handles roughly 30 concurrent transactions efficiently for the current workload, opening more connections adds context switching, lock contention, per-session DB memory, and higher latency.
 
-Pool size là quyết định về **capacity của database và thời gian giữ connection**, không phải số thread tối đa của application.
+Pool size is a decision about **database capacity and connection hold time**, not application max thread count.
 
-## 20. Ước lượng concurrency bằng Little's Law
+## 20. Estimating Concurrency with Little's Law
 
 Little's Law:
 
@@ -631,32 +631,32 @@ Little's Law:
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số requests/transactions trung bình đang sử dụng resource.
-- \(\lambda\): throughput trung bình (transactions/second).
-- \(W\): thời gian trung bình giữ resource (seconds).
+- \(L\): average concurrent requests/transactions occupying the resource.
+- \(\lambda\): average throughput (transactions/second).
+- \(W\): average resource hold time (seconds).
 
-Ví dụ giả định:
+Hypothetical example:
 
 - Database throughput: 80 transactions/second.
-- Connection được giữ trung bình: 0,15 giây.
+- Average connection hold time: 0.15 seconds.
 
 \[
 L = 80 \times 0.15 = 12
 \]
 
-Trung bình khoảng 12 connections đang bận. Đây **không phải công thức trực tiếp ra maximum pool size**. Cần tính burst/variance, transaction tail latency, DB capacity, replica count và các workloads khác.
+Roughly 12 connections are busy on average. This is **not a direct formula for maximum pool size**. Factor in bursts/variance, tail transaction latency, DB headroom, instance count, and competing workloads.
 
-Nếu connection được giữ 1 giây thay vì 0,15 giây:
+If connection hold time jumps to 1 second instead of 0.15 seconds:
 
 \[
 L = 80 \times 1 = 80
 \]
 
-Pool pressure tăng dù throughput yêu cầu không đổi. Giảm thời gian giữ connection thường hiệu quả hơn chỉ tăng pool size.
+Pool pressure multiplies even at identical throughput. Cutting connection hold time usually beats simply raising pool size.
 
-## 21. Tổng connection budget trên toàn hệ thống
+## 21. System-Wide Connection Budget
 
 ~~~text
 12 application instances
@@ -666,21 +666,21 @@ Potential pool connections:
 12 × 20 = 240
 ~~~
 
-Database còn cần connections cho migration jobs, admin/monitoring, background workers, reporting và services khác.
+The database also reserves connections for migrations, admin/monitoring, background workers, reporting, and sibling services.
 
-| Thành phần | Instances | Pool max/instance | Tổng tiềm năng |
+| Component | Instances | Pool max/instance | Potential total |
 | --- | ---: | ---: | ---: |
 | API service | 8 | 15 | 120 |
 | Worker service | 3 | 8 | 24 |
 | Reporting service | 2 | 5 | 10 |
 | Migration/admin reserve | — | — | 10 |
-| Tổng dự kiến | | | 164 |
+| Planned total | | | 164 |
 
-Số liệu chỉ minh họa. So sánh tổng pool potential với DB max connections và reserve thực tế. Autoscaling có thể làm tổng connections tăng đột ngột.
+Illustrative numbers only. Compare total pool potential against real DB `max_connections` and safety reserve. Autoscaling can spike total connections unexpectedly.
 
-## 22. HikariCP configuration
+## 22. HikariCP Configuration
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~yaml
 spring:
@@ -695,9 +695,9 @@ spring:
       leak-detection-threshold: 60000
 ~~~
 
-Không copy các giá trị này cho mọi hệ thống. Đối chiếu DB/network idle timeouts, số replicas, DB connection limit, transaction duration và pool metrics.
+Do not copy these figures blindly across systems. Align with DB/network idle timeouts, replica count, DB connection limits, transaction durations, and pool telemetry.
 
-Theo dõi:
+Monitor:
 
 - Active.
 - Idle.
@@ -707,13 +707,13 @@ Theo dõi:
 - Usage time.
 - Timeout count.
 
-Nếu Pending tăng liên tục và Active gần maximum, pool đang chịu pressure. Nguyên nhân có thể là SQL chậm, lock wait, connection leak hoặc transaction giữ connection lâu; tăng max pool chưa chắc giải quyết đúng nguyên nhân.
+When Pending climbs steadily and Active hugs max, the pool is under pressure. Root causes include slow SQL, lock waits, leaks, or overly long transactions holding connections; raising `maximum-pool-size` often misses the real cause.
 
-Leak detection threshold giúp phát hiện connection bị giữ lâu trong môi trường chẩn đoán, nhưng threshold quá thấp có thể tạo cảnh báo false positive. Nó không tự giải phóng connection leak.
+Leak detection thresholds help surface long-held connections in diagnostics, though overly tight thresholds trigger false positives—and leak detection logs warnings rather than closing leaked connections automatically.
 
-## 23. Connection acquisition timeout
+## 23. Connection Acquisition Timeouts
 
-Khi pool hết connections, thread phải chờ tới khi có connection hoặc timeout.
+When the pool is exhausted, threads wait until a connection frees up or timeout expires.
 
 ~~~yaml
 spring:
@@ -722,21 +722,21 @@ spring:
       connection-timeout: 30000
 ~~~
 
-Khi timeout, application có thể nhận exception từ pool. Đừng tăng timeout lên vài phút để che saturation; request threads sẽ bị giữ lâu hơn và queueing có thể lan rộng.
+On timeout, the pool throws an exception. Do not inflate timeouts to several minutes to mask saturation; request threads stay blocked longer and queueing cascades outward.
 
-Chẩn đoán:
+Diagnose:
 
-1. Active có chạm max không?
-2. Pending threads có tăng không?
-3. Usage time có tăng không?
-4. SQL duration/lock wait có tăng không?
-5. Có transaction mở nhưng không thực hiện SQL lâu không?
-6. Có connection leak hoặc resource không được close không?
-7. Tổng pool max của replicas có vượt DB capacity không?
+1. Is Active hitting max?
+2. Are Pending threads climbing?
+3. Is Usage time increasing?
+4. Did SQL duration or lock waits jump?
+5. Are transactions staying open without running SQL?
+6. Is there a connection leak or unclosed resource?
+7. Does summed max pool size across replicas exceed DB capacity?
 
-## 24. Connection leak và transaction quá dài
+## 24. Connection Leaks and Overly Long Transactions
 
-Với JDBC trực tiếp, dùng try-with-resources:
+With raw JDBC, always use try-with-resources:
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -748,14 +748,14 @@ try (Connection connection = dataSource.getConnection();
     statement.setString(1, sku);
 
     try (ResultSet resultSet = statement.executeQuery()) {
-        // Đọc kết quả.
+        // Read results.
     }
 }
 ~~~
 
-Với Hibernate/Spring, thường để framework quản lý connections; không tự lấy connection từ DataSource rồi quên close.
+With Hibernate/Spring, let the framework manage connections; never borrow connections directly from the `DataSource` and forget to close them.
 
-Transaction dài cũng giữ connection lâu dù không phải leak:
+Long transactions also tie up connections without being leaks:
 
 ~~~java
 @Transactional
@@ -767,46 +767,46 @@ public void processOrder(Long id) {
 }
 ~~~
 
-Không gọi remote API hoặc chờ user input trong transaction nếu không cần. Có thể đọc dữ liệu, tính toán ngoài DB, rồi mở transaction ngắn để ghi kết quả; cần xem consistency và optimistic locking nếu dữ liệu có thể đổi giữa hai bước.
+Never call remote APIs or wait on user I/O inside a database transaction unnecessarily. Read data, run off-DB work, then open a brief transaction to persist changes—accounting for consistency and optimistic locking if data can mutate in between.
 
-## 25. Pool starvation với nested transactions
+## 25. Pool Starvation with Nested Transactions
 
-Một tình huống:
+Failure scenario:
 
-- N threads bắt đầu outer transactions.
-- Mỗi thread đang giữ một connection.
-- Mỗi thread gọi REQUIRES_NEW cần connection thứ hai.
-- Pool không còn connection rảnh.
-- Inner transactions chờ trong khi outer transactions chưa thể hoàn tất.
+- N threads start outer transactions.
+- Each thread holds one connection.
+- Each thread invokes `REQUIRES_NEW`, requesting a second connection.
+- No idle connections remain in the pool.
+- Inner transactions block waiting for connections while outer transactions cannot progress.
 
-Điều này có thể gây connection starvation tùy pool size/workload.
+This deadlocks the pool into connection starvation depending on pool sizing and concurrency.
 
-Cân nhắc transaction propagation, tránh giữ outer connection không cần thiết, giảm nested transaction pattern, giới hạn worker concurrency và bảo đảm pool có capacity cho workload thực.
+Review transaction propagation, avoid holding outer connections needlessly, minimize nested `REQUIRES_NEW` patterns, bound worker concurrency, and ensure pool headroom for actual nested needs.
 
-Không giải quyết bằng cách tăng pool vô hạn.
+Do not "solve" it by growing the pool infinitely.
 
-## 26. Database capacity là giới hạn cuối
+## 26. Database Capacity Is the Ultimate Ceiling
 
-Pool có thể cấp 100 connections, nhưng DB có thể chỉ phục vụ tốt 25 concurrent transactions của workload hiện tại.
+A pool can offer 100 connections while the database only serves ~25 concurrent transactions efficiently for that workload.
 
-Khi DB bão hòa:
+When the DB saturates:
 
-- CPU tăng.
-- I/O queue tăng.
-- Lock waits/deadlocks tăng.
-- Query p95/p99 tăng.
-- Buffer cache hit giảm.
-- Transaction log/WAL pressure tăng.
-- Connection usage time tăng.
-- Pool pending tăng theo sau.
+- CPU spikes.
+- I/O queues build.
+- Lock waits and deadlocks climb.
+- Query p95/p99 spikes.
+- Buffer cache hit ratios drop.
+- Transaction log / WAL pressure rises.
+- Connection usage times lengthen.
+- Pool Pending climbs in lockstep.
 
-Nếu pool Active cao và database CPU/locks đã bão hòa, tăng pool max thường làm tình hình tệ hơn. Tối ưu query/index, giảm transaction duration, kiểm soát concurrency hoặc tăng DB capacity mới là hướng cần đo.
+When pool Active is high and DB CPU or locks are already saturated, raising max pool size usually makes matters worse. Tune queries/indexes, shorten transactions, bound concurrency, or scale DB capacity instead.
 
-## 27. Session không thread-safe
+## 27. Sessions Are Not Thread-Safe
 
-Hibernate Session không thread-safe. Không chia sẻ một Session hoặc EntityManager cho nhiều threads.
+Hibernate `Session` is not thread-safe. Never share a single `Session` or `EntityManager` across multiple threads.
 
-Sai:
+Incorrect:
 
 ~~~java
 @Component
@@ -824,20 +824,20 @@ public class SharedRepositoryHelper {
 }
 ~~~
 
-Hai requests đồng thời có thể thao tác cùng persistence context, transaction và JDBC resources.
+Two concurrent requests can corrupt the same persistence context, transaction, and JDBC resources.
 
-Mô hình phù hợp:
+Correct pattern:
 
-- Session/EntityManager theo unit of work.
-- Transaction boundary rõ.
-- SessionFactory được dùng chung bởi nhiều threads.
-- Không truyền Session qua threads.
-- Không giữ managed entity trong singleton application state.
-- Nếu cần truyền dữ liệu, chuyển thành DTO/value object.
+- One Session/EntityManager per unit of work.
+- Explicit transaction boundaries.
+- Share `SessionFactory` safely across threads.
+- Never pass a `Session` across threads.
+- Never store managed entities in singleton application state.
+- Map to DTOs/value objects before passing data outward.
 
-## 28. Optimistic locking với @Version
+## 28. Optimistic Locking with `@Version`
 
-Khi hai transactions cùng cập nhật một entity, optimistic locking giúp phát hiện lost update:
+When two transactions update the same entity concurrently, optimistic locking catches lost updates:
 
 ~~~java
 @Entity
@@ -853,7 +853,7 @@ public class Inventory {
 }
 ~~~
 
-Hai transactions cùng đọc version 5:
+Both transactions read version 5:
 
 ~~~text
 Transaction A: read version 5
@@ -867,13 +867,13 @@ B updates row where version = 5
   -> optimistic lock failure
 ~~~
 
-Hibernate/JPA có thể ném OptimisticLockException hoặc exception tương ứng.
+Hibernate/JPA throws `OptimisticLockException` or a matching wrapper.
 
-Optimistic locking phù hợp khi conflict tương đối hiếm. Nó không tự retry an toàn; retry phải xem nghiệp vụ có idempotent và dữ liệu đầu vào còn hợp lệ không.
+Optimistic locking fits scenarios where conflicts are relatively infrequent. It does not auto-retry safely; retries must verify business idempotency and confirm input data remains valid.
 
-## 29. Pessimistic locking và lock contention
+## 29. Pessimistic Locking and Lock Contention
 
-Hibernate/JPA hỗ trợ lock mode như PESSIMISTIC_WRITE:
+Hibernate/JPA supports lock modes such as `PESSIMISTIC_WRITE`:
 
 ~~~java
 Inventory inventory = entityManager.find(
@@ -883,34 +883,34 @@ Inventory inventory = entityManager.find(
 );
 ~~~
 
-Database có thể khóa row tới khi transaction kết thúc. Điều này giúp tuần tự hóa cập nhật quan trọng nhưng có chi phí:
+The database locks the row until transaction end. This serializes critical updates at clear costs:
 
-- Transactions khác phải chờ.
-- Lock duration tăng khi transaction dài.
-- Deadlock có thể xảy ra nếu thứ tự lock không nhất quán.
-- Throughput giảm ở hot rows.
-- Connection bị giữ trong lúc chờ lock.
+- Concurrent transactions block waiting.
+- Lock durations track transaction duration.
+- Deadlocks occur if lock acquisition order varies.
+- Throughput drops on hot rows.
+- Connections remain held while waiting on locks.
 
-Dùng pessimistic lock khi business semantics cần và đã đo contention. Không khóa tất cả entities chỉ để tránh optimistic-lock exceptions.
+Use pessimistic locks selectively where business semantics require them and contention has been measured. Never lock all entities just to avoid handling optimistic-lock exceptions.
 
-Nếu transaction A lock row 1 rồi row 2, còn B lock row 2 rồi row 1, có thể tạo deadlock. Truy cập rows theo thứ tự ổn định giúp giảm một số deadlocks, nhưng không loại bỏ mọi deadlock.
+If transaction A locks row 1 then row 2 while B locks row 2 then row 1, deadlocks occur. Acquiring rows in a deterministic order reduces some deadlocks, though it cannot prevent every deadlock pattern.
 
-## 30. Isolation level và concurrency
+## 30. Isolation Levels and Concurrency
 
-| Isolation | Ý nghĩa tổng quát |
+| Isolation | General meaning |
 | --- | --- |
-| READ UNCOMMITTED | Có thể thấy dữ liệu chưa commit tùy DB |
-| READ COMMITTED | Mỗi statement chỉ thấy dữ liệu đã commit |
-| REPEATABLE READ | Snapshot/row stability tùy DB |
-| SERIALIZABLE | Cô lập cao, có thể gây serialization failures/retries |
+| READ UNCOMMITTED | May read uncommitted changes depending on DB |
+| READ COMMITTED | Each statement observes committed data |
+| REPEATABLE READ | Snapshot / row stability depending on DB |
+| SERIALIZABLE | Strict isolation; can induce serialization failures/retries |
 
-Hibernate dựa vào isolation do JDBC/database transaction cung cấp. Không giả định cùng tên isolation có semantics giống hệt giữa mọi database.
+Hibernate relies on the isolation semantics provided by JDBC and the database. Never assume identically named isolation levels enforce identical guarantees across different database engines.
 
-Chọn isolation theo business invariant, không chỉ để tăng throughput. Nếu nâng isolation, test lock waits, serialization failures và retry policy.
+Choose isolation based on business invariants rather than throughput alone. Raising isolation requires testing lock waits, serialization failures, and retry handling.
 
-## 31. Flush mode và SQL phát sinh trong transaction
+## 31. Flush Modes and SQL Emitted Inside Transactions
 
-Hibernate có thể flush trước một số queries để query thấy pending changes phù hợp.
+Hibernate may flush before certain queries so those queries see relevant pending edits.
 
 ~~~java
 session.persist(new Product("NEW-1"));
@@ -921,29 +921,29 @@ List<Product> products = session.createSelectionQuery(
 ).getResultList();
 ~~~
 
-Tùy flush mode và query spaces, Hibernate có thể flush pending INSERT trước SELECT.
+Depending on flush mode and touched query spaces, Hibernate may flush the pending `INSERT` ahead of the `SELECT`.
 
-Điều này có thể gây latency bất ngờ nếu Session tích lũy nhiều changes. Không đặt hàng loạt writes rồi query trong cùng Session mà không hiểu flush behavior.
+This can surprise latency if a Session accumulates heavy pending work. Avoid interleaving massive writes and queries in one Session without understanding flush behavior.
 
-Đừng thay flush mode chỉ để che SQL nếu chưa hiểu consistency implications.
+Never alter flush mode solely to suppress SQL without verifying consistency consequences.
 
-## 32. Chọn kỹ thuật theo bottleneck
+## 32. Matching Techniques to the Bottleneck
 
-| Tối ưu | Giải quyết | Không giải quyết |
+| Optimization | Solves | Does not solve |
 | --- | --- | --- |
-| JDBC batching | Giảm round trips cho DML | Không giảm số managed entities |
-| Batch fetching | Giảm N+1 | Không tự giải quyết mọi query plan |
-| Fetch join | Nạp association trong một SQL | Có thể nhân rows/pagination khó |
-| DTO projection | Tránh entity state không cần | Không có dirty checking/lifecycle |
-| Flush/clear | Giới hạn persistence-context growth | Không commit transaction |
-| Pagination | Giới hạn kết quả mỗi chunk | Offset lớn vẫn có thể tốn DB |
-| L2 cache | Giảm DB reads khi dữ liệu phù hợp | Invalidation/memory có chi phí |
+| JDBC batching | Cuts DML round trips | Does not shrink managed entity count |
+| Batch fetching | Mitigates N+1 | Does not optimize arbitrary query plans |
+| Fetch join | Loads associations in one SQL | Can multiply rows and break pagination |
+| DTO projection | Avoids unneeded entity state | No dirty checking / lifecycle |
+| Flush/clear | Caps persistence-context growth | Does not commit transactions |
+| Pagination | Bounds chunk size | Deep OFFSET still costs DB work |
+| L2 cache | Cuts DB reads on suitable data | Memory and invalidation costs remain |
 
-Không bật tất cả options cùng lúc. Xác định bottleneck trước.
+Never flip every switch at once. Isolate the bottleneck first.
 
-## 33. Hibernate settings thường dùng
+## 33. Commonly Tuned Hibernate Settings
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ~~~yaml
 spring:
@@ -961,236 +961,236 @@ spring:
           fail_on_pagination_over_collection_fetch: true
 ~~~
 
-Các giá trị 50/200/32 chỉ minh họa; kiểm tra property binding và Hibernate version.
+Numbers 50/200/32 are illustrative; confirm property bindings and Hibernate version compatibility.
 
-- generate_statistics: bật Hibernate statistics.
-- jdbc.batch_size: JDBC DML batching.
-- jdbc.fetch_size: fetch hint cho JDBC.
-- order_inserts/order_updates: sắp xếp DML để tăng cơ hội batching.
-- default_batch_fetch_size: batch lazy fetch.
-- fail_on_pagination_over_collection_fetch: phát hiện pagination với collection fetch join.
+- `generate_statistics`: turns on Hibernate statistics.
+- `jdbc.batch_size`: JDBC DML batching.
+- `jdbc.fetch_size`: JDBC fetch hint.
+- `order_inserts`/`order_updates`: sorts DML to maximize batch grouping.
+- `default_batch_fetch_size`: batched lazy loading.
+- `fail_on_pagination_over_collection_fetch`: catches pagination paired with collection fetch joins.
 
-Không bật SQL bind parameter TRACE trong production mặc định; có thể log dữ liệu nhạy cảm và tạo I/O overhead lớn.
+Never leave SQL bind-parameter `TRACE` logging enabled permanently in production; it logs sensitive values and incurs heavy I/O overhead.
 
-## 34. Micrometer và connection pool metrics
+## 34. Micrometer and Connection Pool Metrics
 
-Spring Boot Actuator/Micrometer có thể expose metrics cho JVM, HikariCP và datasource tùy dependencies/configuration.
+Spring Boot Actuator / Micrometer expose JVM, HikariCP, and datasource metrics depending on dependencies and configuration.
 
-Dashboard hữu ích gồm:
+A practical dashboard tracks:
 
-- Hikari active/idle/pending/max connections.
+- Hikari active / idle / pending / max connections.
 - Connection acquisition duration.
 - Connection usage duration.
-- JVM heap used/max.
-- GC pause và allocation rate.
-- Thread pool active/queue size.
-- HTTP request p95/p99/error rate.
+- JVM heap used / max.
+- GC pauses and allocation rate.
+- Thread pool active / queue depth.
+- HTTP request p95/p99 and error rates.
 - Hibernate statistics.
-- DB active sessions/locks/slow queries.
+- DB active sessions / locks / slow queries.
 
-Không gắn tenant ID làm metric label nếu số tenants lớn và cardinality không kiểm soát. Có thể dùng sampled logs/traces hoặc nhóm tenants để quan sát.
+Avoid attaching raw tenant IDs as metric labels across unbounded tenant counts. Use sampled logs/traces or tenant tiers instead.
 
-## 35. SQL logging và execution plan
+## 35. SQL Logging and Execution Plans
 
-Trong môi trường phát triển:
+In development environments:
 
 ~~~properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ~~~
 
-Logger và binding behavior tùy Hibernate version. Bind logging có thể lộ dữ liệu nhạy cảm; không bật rộng rãi ở production.
+Logger names and binding output depend on Hibernate version. Bind logs expose sensitive data; do not leave them enabled broadly in production.
 
-Khi query chậm:
+When a query runs slowly:
 
-1. Lấy SQL thực tế và bind types/values an toàn.
-2. Chạy EXPLAIN hoặc execution plan trên DB.
-3. Kiểm tra index, cardinality và selectivity.
-4. Xem join order, sort, scan và temporary work.
-5. Kiểm tra lock waits và transaction duration.
-6. Đối chiếu ORM hydration/object allocations.
-7. So sánh p95/p99 trước và sau thay đổi.
+1. Capture real SQL and bind types/values safely.
+2. Run `EXPLAIN` or capture the DB execution plan.
+3. Inspect indexes, cardinality, and selectivity.
+4. Inspect join order, sorts, scans, and temp spills.
+5. Check lock waits and transaction duration.
+6. Cross-check ORM hydration and object allocations.
+7. Compare p95/p99 before and after changes.
 
-Query có DB execution time thấp nhưng endpoint chậm có thể đang hydrate hàng chục nghìn entities hoặc serialize graph lớn.
+A query with fast DB execution yet slow endpoint latency may be hydrating tens of thousands of entities or serializing a huge graph.
 
-## 36. Thiết kế load test đáng tin cậy
+## 36. Designing Reliable Load Tests
 
-Load test phải phản ánh workload, không chỉ bắn một query lặp vô hạn.
+Load tests must reflect real workloads rather than hammering a single query in an infinite loop.
 
-Xác định read/write mix, query distribution, result sizes, hot rows, tenant/data skew, transaction duration, batch jobs, cache state, số replicas, pool config và database size/index distribution.
+Specify read/write mix, query mix, result sizes, hot rows, tenant/data skew, transaction lengths, background batch jobs, cache states, replica counts, pool config, and realistic DB table sizes/indexes.
 
-Dữ liệu test phải đủ lớn để execution plan, cache và lock behavior gần production. Một bảng 1.000 rows không đại diện cho bảng production 100 triệu rows.
+Test datasets must be large enough for execution plans, caches, and locks to mirror production. A 1,000-row table does not behave like a 100-million-row production table.
 
-## 37. Các pha kiểm thử tải
+## 37. Load Test Phases
 
 ~~~text
 Warm-up
    |
    v
-Ramp-up: tăng dần concurrent users
+Ramp-up: gradually increase concurrent users
    |
    v
-Steady state: giữ tải mục tiêu
+Steady state: hold target load
    |
    v
-Peak/spike: tăng nhanh vượt mức thường
+Peak/spike: surge rapidly above normal
    |
    v
-Soak: duy trì tải lâu
+Soak: sustain load for extended duration
    |
    v
-Recovery: giảm tải và quan sát hồi phục
+Recovery: drop load and observe stabilization
 ~~~
 
-| Pha | Mục tiêu |
+| Phase | Purpose |
 | --- | --- |
-| Warm-up | JIT, connection pools, caches khởi tạo |
-| Ramp-up | Tìm điểm latency bắt đầu tăng |
-| Steady state | Đánh giá throughput ổn định |
-| Spike | Đánh giá burst và queueing |
-| Soak | Tìm memory/connection leaks, cache growth |
-| Recovery | Xem pool/heap/queue có trở lại bình thường không |
+| Warm-up | Warm JIT, connection pools, and caches |
+| Ramp-up | Find where latency begins climbing |
+| Steady state | Measure sustained throughput |
+| Spike | Test burst handling and queueing |
+| Soak | Surface memory/connection leaks and cache growth |
+| Recovery | Verify pool/heap/queues return to normal |
 
-Đừng lấy số liệu warm-up làm kết quả benchmark. Ghi lại duration, concurrency và workload profile mỗi pha.
+Exclude warm-up intervals from benchmark results. Record duration, concurrency, and workload profile for every phase.
 
-## 38. Throughput và latency percentiles
+## 38. Throughput and Latency Percentiles
 
-Ít nhất cần transactions per second, p50, p95, p99, error rate/timeouts, queue/wait time và successful DB commits per second.
+Track at minimum: transactions per second, p50, p95, p99, error/timeout rates, queue/wait times, and successful DB commits per second.
 
-Average latency có thể che tail latency. Nếu p50 là 40 ms nhưng p99 là 4 giây, một nhóm người dùng vẫn có trải nghiệm rất xấu.
+Mean latency hides tail latency. When p50 sits at 40 ms while p99 spikes to 4 seconds, a slice of users suffers terrible responsiveness.
 
 ~~~text
-Concurrency tăng
+Concurrency increases
       |
       v
-Throughput tăng tới saturation point
+Throughput rises toward saturation point
       |
       v
-DB / locks / pool bão hòa
+DB / locks / pool saturate
       |
       v
-Latency và errors tăng
+Latency and errors climb
       |
       v
-Throughput đứng yên hoặc giảm
+Throughput plateaus or drops
 ~~~
 
-Tìm điểm bão hòa thay vì chỉ thử concurrency tối đa.
+Locate the saturation inflection point rather than testing only arbitrary peak concurrency.
 
-## 39. Soak test tìm lỗi dài hạn
+## 39. Soak Tests Catch Long-Horizon Failures
 
-Một test 5 phút có thể không phát hiện Session/entity references bị giữ trong cache, ThreadLocal không cleanup, connection leak hiếm, cache tăng không giới hạn, connection pool churn, GC overhead tăng, DB transaction log/replication lag hoặc background job backlog.
+A 5-minute test can miss retained Session/entity references in caches, uncleaned `ThreadLocal`s, rare connection leaks, unbounded cache growth, pool churn, climbing GC pressure, DB log/replication lag, or growing job backlogs.
 
-Chạy workload ổn định đủ lâu, quan sát heap **sau GC**, active connections, cache sizes, thread count và queue depth. Memory tăng rồi ổn định sau warm-up khác với memory tăng liên tục.
+Run sustained steady load long enough to track **post-GC heap**, active connections, cache sizes, thread counts, and queue depths. Heap stabilizing after warm-up looks very different from heap climbing monotonically.
 
-## 40. Hot spots và data skew
+## 40. Hot Spots and Data Skew
 
-Một load test chỉ truy cập IDs ngẫu nhiên có thể không mô phỏng hot rows. Production có thể có:
+Load tests accessing uniform random IDs fail to reproduce hot rows. Production often exhibits:
 
-- Một inventory row được nhiều buyers cập nhật.
-- Một account balance bị tranh chấp.
-- Một tenant lớn chiếm phần lớn traffic.
-- Một parent entity có collection cực lớn.
-- Một unique key hoặc sequence hot.
-- Một batch job quét bảng cùng lúc API writes.
+- One hot inventory row updated by many buyers.
+- One contended account balance.
+- One giant tenant generating most traffic.
+- One parent entity holding a massive collection.
+- Hot unique keys or sequences.
+- Background batch scans colliding with live API writes.
 
-Tạo workload có phân bố thực tế và test cả skew. Đo lock waits, deadlocks, optimistic failures và p99.
+Model realistic skewed distributions in tests and track lock waits, deadlocks, optimistic failures, and p99.
 
-## 41. Thread pool và connection pool phải phối hợp
+## 41. Coordinating Thread Pools and Connection Pools
 
-Application có thể có 200 worker threads nhưng Hikari pool 20 connections. Nếu mỗi operation giữ một connection, tối đa khoảng 20 DB operations đồng thời từ pool đó.
+An application can run 200 worker threads over a 20-connection Hikari pool. When each DB unit holds one connection, at most ~20 DB operations execute concurrently from that pool.
 
-Điều này không nhất thiết sai. Các threads còn lại có thể làm CPU work hoặc chờ; nhưng nếu tất cả chờ connection, queueing và thread stack memory tăng mà throughput không cải thiện.
+That ratio is not inherently wrong—remaining threads may handle CPU work or async I/O—but if all 200 threads sit blocked waiting for a connection, queueing and stack memory rise with zero throughput gain.
 
-Phân biệt application worker concurrency, concurrent transactions, checked-out connections, DB capacity, async tasks chờ executor và requests đang chờ pool.
+Distinguish app worker concurrency, concurrent transactions, checked-out connections, DB capacity, async executor queues, and threads blocked on the pool.
 
-Nếu worker pool quá lớn, nhiều threads chờ connection có thể làm heap/thread stack tăng. Điều chỉnh admission control/backpressure thay vì chỉ tăng mọi pool.
+Overly wide worker pools holding threads waiting for DB connections increase heap/stack pressure. Apply admission control / backpressure rather than simply enlarging every pool.
 
-## 42. Lock waits và deadlocks
+## 42. Lock Waits and Deadlocks
 
-Khi transaction chờ row/table lock, nó có thể vẫn giữ connection. Connection usage time tăng, pool active tăng, pending requests tăng và application latency tăng dù CPU app thấp.
+Transactions waiting on row/table locks can keep holding JDBC connections. Connection usage time climbs, active pool connections rise, pending requests accumulate, and endpoint latency spikes even with low app CPU.
 
-Đo DB wait events và deadlock logs. Xác định transaction giữ lock, SQL lấy lock và thứ tự truy cập rows.
+Inspect DB wait events and deadlock logs. Identify blocking transactions, locking SQL, and row access order.
 
-Có thể cân nhắc:
+Mitigations include:
 
-- Giảm transaction duration.
-- Cập nhật rows theo thứ tự ổn định.
-- Index đúng để giảm rows scan/lock.
-- Giảm hot-spot contention.
-- Dùng optimistic locking khi phù hợp.
-- Dùng pessimistic locking có chọn lọc.
-- Retry deadlock/serialization failure với backoff và operation idempotent.
+- Shortening transaction duration.
+- Accessing/updating rows in consistent order.
+- Adding targeted indexes to shrink scanned/locked rows.
+- Reducing hot-spot contention.
+- Using optimistic locking where appropriate.
+- Applying pessimistic locking selectively.
+- Retrying deadlocks/serialization failures with backoff when operations are idempotent.
 
-Không retry mọi exception một cách mù quáng; side effects có thể bị lặp.
+Never blindly retry arbitrary exceptions; side effects could repeat.
 
-## 43. Tối ưu write throughput
+## 43. Optimizing Write Throughput
 
-Với batch writes:
+For batch writes:
 
-1. Bật JDBC batching phù hợp.
-2. Kiểm tra identifier generator có cho batching không.
-3. Cân nhắc order inserts/updates.
-4. Flush/clear theo chunk để giới hạn L1.
-5. Giới hạn transaction duration nếu nghiệp vụ cho phép.
-6. Đánh giá indexes/constraints và write amplification.
-7. Đo lock waits và log/WAL throughput.
-8. Dùng bulk DML khi semantics cho phép.
+1. Enable appropriate JDBC batching.
+2. Verify whether the ID generator permits batching.
+3. Consider `order_inserts` / `order_updates`.
+4. `flush`/`clear` per chunk to bound L1.
+5. Limit transaction duration where business semantics permit.
+6. Audit indexes/constraints for write amplification.
+7. Measure lock waits and WAL/transaction-log throughput.
+8. Use bulk DML where semantics allow.
 
-Bulk update có thể nhanh hơn entity-by-entity nhưng bypass callbacks/dirty checking và có thể làm managed entities stale. Sau bulk mutation, xử lý persistence context và cache theo Hibernate semantics.
+Bulk updates can outperform entity-by-entity loops while bypassing callbacks/dirty checking and leaving managed entities stale. Manage persistence contexts and caches carefully afterward per Hibernate semantics.
 
-## 44. Tối ưu read throughput
+## 44. Optimizing Read Throughput
 
-- Chọn DTO projection khi không cần managed entity.
-- Giới hạn columns thay vì load graph lớn.
-- Dùng pagination/keyset cho dữ liệu lớn.
-- Xử lý N+1 bằng batch fetching hoặc fetch plan phù hợp.
-- Dùng index theo execution plan.
-- Tránh fetch join collection rộng.
-- Dùng read-only transaction/hints khi đúng semantics.
-- Cân nhắc L2/query cache cho dữ liệu đọc lặp lại, ít thay đổi.
-- Không giữ Session mở trong lúc gọi remote service hoặc serialize chậm.
+- Pick DTO projections when managed entities are unnecessary.
+- Narrow selected columns instead of loading wide graphs.
+- Use pagination/keyset pagination for large datasets.
+- Fix N+1 via batch fetching or explicit fetch plans.
+- Align indexes with actual execution plans.
+- Avoid wide collection fetch joins.
+- Use read-only transactions/hints when semantically valid.
+- Consider L2/query caches for hot, rarely mutated reads.
+- Never keep a Session open across remote calls or slow serialization.
 
-@Transactional(readOnly=true) không tự bảo đảm database không ghi. Spring/Hibernate có thể tối ưu flush/dirty checking tùy configuration; DB enforcement là chuyện riêng.
+`@Transactional(readOnly=true)` does not guarantee database read-only enforcement on its own. Spring/Hibernate can optimize flushing/dirty checking depending on config; DB-level enforcement is separate.
 
-## 45. Open Session in View và tài nguyên
+## 45. Open Session in View and Resource Lifetimes
 
-Open Session in View (OSIV) giữ persistence context qua controller/view rendering trong một số Spring Boot configurations.
+Open Session in View (OSIV) keeps the persistence context alive through controller/view rendering in certain Spring Boot configurations.
 
-Điều này có thể tiện cho lazy loading nhưng làm Session sống lâu hơn service transaction, lazy SQL phát sinh khi serialize, entity graph được giữ lâu và query count khó dự đoán.
+While convenient for lazy loading, it extends Session lifetimes past service transactions, triggers lazy SQL during serialization, pins entity graphs longer, and makes query counts unpredictable.
 
-Với API cần kiểm soát hiệu năng, thường dễ đo hơn khi service transaction load dữ liệu cần thiết, map DTO và kết thúc Session trước serialization.
+For performance-critical APIs, it is usually cleaner and easier to measure when service transactions load needed data, map DTOs, and close the Session before serialization begins.
 
-Không tắt OSIV một cách mù quáng nếu app đang phụ thuộc lazy loading ngoài service; cần chuyển fetch plan/DTO trước.
+Never turn off OSIV blindly if the application currently relies on out-of-service lazy loading; fix fetch plans and DTOs first.
 
-## 46. Chẩn đoán pool saturation
+## 46. Diagnosing Pool Saturation
 
-| Quan sát | Khả năng | Bước tiếp theo |
+| Observation | Likely cause | Next step |
 | --- | --- | --- |
-| Active gần max, Pending tăng, DB CPU thấp | Connection giữ lâu, leak hoặc transaction chờ app | Xem usage time và traces |
-| Active gần max, DB CPU cao | DB bão hòa query/CPU | Query plan, index, DB capacity |
-| Active gần max, lock waits cao | Transaction contention | Xem blockers, lock order, duration |
-| Pending cao nhưng Active thấp | Connection creation/validation/network issue | Kiểm tra pool logs/network |
-| Connection timeout nhưng DB còn capacity | Pool nhỏ, leak hoặc acquisition path chậm | Xem acquisition/usage |
-| Active thấp, request vẫn chậm | Bottleneck app/CPU/network/serialization | Trace end-to-end |
-| Pool churn cao | Lifetime/idle/network resets | Kiểm tra lifecycle settings |
+| Active near max, Pending rising, low DB CPU | Connections held too long, leak, or tx waiting on app | Inspect usage times and traces |
+| Active near max, high DB CPU | DB query/CPU saturation | Check plans, indexes, DB capacity |
+| Active near max, high lock waits | Transaction contention | Check blockers, lock order, durations |
+| High Pending yet low Active | Connection creation/validation/network failure | Check pool logs and network |
+| Connection timeouts while DB has headroom | Pool too small, leak, or slow acquisition | Inspect acquisition/usage metrics |
+| Low Active yet slow requests | App/CPU/network/serialization bottleneck | Trace end-to-end |
+| High pool churn | Lifetime/idle/network resets | Review pool lifecycle settings |
 
-Đây là heuristic, không phải kết luận tự động. Đối chiếu pool metrics với DB wait events và request traces.
+These are diagnostic heuristics, not automatic verdicts. Correlate pool metrics with DB wait events and request traces.
 
-## 47. Chẩn đoán memory pressure
+## 47. Diagnosing Memory Pressure
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Direction |
 | --- | --- | --- |
-| Heap tăng theo số rows xử lý | L1 persistence context hoặc List giữ toàn bộ | Chunk, DTO, flush/clear |
-| Heap ổn nhưng GC pause cao | Allocation churn hoặc heap sizing | JFR, allocation profile |
-| Heap sau GC tăng liên tục | Retained references/cache leak | Heap dump, dominator tree |
-| Memory tăng khi bật L2 cache | Cache regions quá lớn | Bounds/expiry/eviction |
-| Stream vẫn dùng nhiều heap | Driver/provider buffering hoặc app giữ refs | Kiểm tra fetch behavior |
-| Threads tăng mạnh | Queue/backpressure kém | Giới hạn concurrency |
-| Container OOM dù heap chưa đầy | Native/direct/thread memory | RSS, NMT, direct buffers |
-| Flush CPU tăng theo thời gian | Quá nhiều managed entities | Clear theo chunk, Session ngắn |
+| Heap scales linearly with rows processed | L1 context or full result List retained | Chunking, DTOs, `flush`/`clear` |
+| Steady heap yet heavy GC pauses | Allocation churn or heap sizing | JFR, allocation profiles |
+| Post-GC heap climbs endlessly | Retained references / cache leak | Heap dump, dominator tree |
+| Memory jumps after enabling L2 cache | Oversized cache regions | Bounds / expiry / eviction |
+| Streaming still uses heavy heap | Driver/provider buffering or retained app refs | Inspect fetch behavior |
+| Thread count spikes | Weak queueing / backpressure | Cap concurrency |
+| Container OOM despite spare heap | Native/direct/thread memory | RSS, NMT, direct buffers |
+| Flush CPU climbs over time | Too many managed entities | Chunk clears, shorter Sessions |
 
-## 48. Cấu hình baseline minh họa
+## 48. Illustrative Baseline Configuration
 
 ~~~yaml
 spring:
@@ -1214,147 +1214,147 @@ spring:
           fail_on_pagination_over_collection_fetch: true
 ~~~
 
-Đây là baseline minh họa, không phải cấu hình production phổ quát. Trước khi dùng:
+This is an illustrative starting baseline, not a universal production template. Before adopting:
 
-- Tính tổng connection budget của tất cả replicas.
-- So với database max connections và reserve.
-- Kiểm tra Hibernate/JDBC driver versions.
-- Chạy baseline load test.
-- Quan sát heap/GC/pool/DB.
-- Chỉ thay một nhóm settings mỗi lần.
-- Ghi lại latency, throughput và error rate.
+- Total the connection budget across all replicas.
+- Compare against DB `max_connections` and reserve.
+- Verify Hibernate and JDBC driver versions.
+- Run a baseline load test.
+- Watch heap/GC/pool/DB metrics.
+- Change one setting group at a time.
+- Record latency, throughput, and error rates.
 
-Không bật statistics và SQL logging chi tiết mãi mãi nếu overhead chưa được đánh giá.
+Do not leave statistics and verbose SQL logging enabled indefinitely without measuring overhead.
 
-## 49. Quy trình điều tra endpoint chậm
+## 49. Workflow for Investigating a Slow Endpoint
 
-Giả sử endpoint GET orders có p99 tăng từ 300 ms lên 3 giây khi concurrency tăng.
+Suppose `GET /orders` p99 jumps from 300 ms to 3 seconds under rising concurrency:
 
-1. **Xác nhận latency:** p50/p95/p99, throughput, errors và workload có thay đổi không?
-2. **Xem pool:** active/max/pending/acquisition/usage. Có chờ connection không?
-3. **Xem database:** query duration, CPU, lock waits, I/O, deadlocks.
-4. **Xem Hibernate:** statement count, entity load/fetch, flush count. Có N+1 không?
-5. **Xem JVM:** heap after GC, allocation, pause, blocked threads.
-6. **Xem query plan:** index, join, sort, cardinality.
-7. **Đặt giả thuyết:** ví dụ N+1 làm connection usage tăng.
-8. **Thay một yếu tố:** batch fetch hoặc DTO projection.
-9. **Chạy lại cùng workload:** so sánh p95/p99, throughput, memory và DB CPU.
-10. **Giữ thay đổi khi tổng thể tốt hơn** và correctness vẫn được bảo đảm.
+1. **Verify latency:** check p50/p95/p99, throughput, errors, and whether workload shifted.
+2. **Inspect pool:** active/max/pending/acquisition/usage. Are requests queued on connections?
+3. **Inspect database:** query timings, CPU, lock waits, I/O, deadlocks.
+4. **Inspect Hibernate:** statement counts, entity loads/fetches, flush counts. Is there N+1?
+5. **Inspect JVM:** post-GC heap, allocations, GC pauses, blocked threads.
+6. **Inspect query plans:** indexes, joins, sorts, cardinality estimates.
+7. **Form hypothesis:** e.g., N+1 is inflating connection usage duration.
+8. **Change one variable:** enable batch fetching or switch to DTO projection.
+9. **Re-run the same workload:** compare p95/p99, throughput, memory, and DB CPU.
+10. **Keep the change if overall metrics improve** and correctness holds.
 
-Đừng tăng Hikari max pool chỉ vì Pending cao trước khi biết DB đang làm gì.
+Never raise Hikari `maximum-pool-size` merely because Pending is high before knowing what the database is actually doing.
 
-## 50. Benchmark report có thể lặp lại
+## 50. Reproducible Benchmark Report
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 | --- | --- |
-| Commit/build | Version ứng dụng |
+| Commit/build | Application version |
 | JVM | Version, heap limits, GC |
-| Hibernate | Version và key settings |
+| Hibernate | Version and key settings |
 | JDBC driver | Vendor/version |
 | Database | Version, CPU/RAM, connection limit |
-| Pool | Provider, max/min, timeout |
-| Dataset | Rows, distribution, indexes |
+| Pool | Provider, max/min, timeouts |
+| Dataset | Row counts, skew, indexes |
 | Workload | Read/write mix, query mix |
 | Concurrency | Users/workers/transactions |
-| Warm-up | Duration và cache strategy |
-| Measurement | Duration/steady state |
+| Warm-up | Duration and cache priming strategy |
+| Measurement | Duration / steady-state window |
 | Results | Throughput, p50/p95/p99, errors |
 | Resources | Heap, GC, pool, DB |
-| Changes | Settings đã thay |
+| Changes | Settings altered |
 | Notes | Limits, anomalies, test environment |
 
-Lưu kết quả để so sánh theo thời gian. Không so hai benchmark nếu dataset, cache state, DB resources hoặc concurrency profile khác nhau mà không ghi rõ.
+Archive reports to compare over time. Never compare two benchmarks with different datasets, cache states, DB resources, or concurrency profiles without stating those differences.
 
-## 51. Chọn kỹ thuật theo triệu chứng
+## 51. Choosing Techniques by Symptom
 
-| Vấn đề | Kỹ thuật đáng xem xét |
+| Issue | Technique to consider |
 | --- | --- |
-| Heap tăng khi batch insert | Flush/clear theo chunk, transaction chunks |
-| Nhiều entity không cần update | DTO projection, read-only entities |
-| N+1 | Batch fetching, entity graph, fetch join có chọn lọc |
-| DML round trips nhiều | JDBC batching |
-| Export lớn | Keyset pagination, scroll/JDBC streaming |
-| Pool pending cao | Giảm connection hold time, query/lock tuning, capacity |
-| DB quá nhiều concurrent sessions | Giới hạn pool/workers, backpressure |
-| Optimistic failures | Xem conflict rate, retry semantics, data model |
-| Deadlocks | Lock order, transaction duration, indexes |
-| L2 cache memory tăng | Region bounds/expiry và cache only useful data |
-| Query p99 cao | Execution plan, DB waits, hydration, GC |
+| Heap grows during batch inserts | Chunked `flush`/`clear`, chunked transactions |
+| Many read-only entities never updated | DTO projections, read-only entities |
+| N+1 | Batch fetching, EntityGraphs, selective fetch joins |
+| Many DML round trips | JDBC batching |
+| Large exports | Keyset pagination, scroll / JDBC streaming |
+| High pool Pending | Cut connection hold time, query/lock tuning, DB capacity |
+| Too many concurrent DB sessions | Bound pools/workers, backpressure |
+| Optimistic failures | Review conflict rate, retry semantics, data model |
+| Deadlocks | Lock order, transaction length, targeted indexes |
+| Growing L2 cache memory | Region bounds/expiry, cache only high-value data |
+| High query p99 | Execution plans, DB waits, hydration, GC |
 
-## 52. Những anti-patterns cần tránh
+## 52. Anti-Patterns to Avoid
 
-**Một Session dùng toàn application:**
+**One Session shared across the entire application:**
 
 ~~~java
 static Session session;
 ~~~
 
-Session không thread-safe và persistence context sẽ phình lên.
+`Session` is not thread-safe and the persistence context bloats endlessly.
 
-**Flush nhưng không clear:** flush không giải phóng managed entities.
+**Flushing without clearing:** `flush()` alone does not release managed entities.
 
-**Một transaction cho batch không giới hạn:** có thể giữ locks, connection và transaction log lâu dù đã clear L1.
+**One transaction for an unbounded batch:** holds locks, connections, and transaction logs too long even if L1 is cleared.
 
-**Tăng pool để chữa mọi latency:** nếu DB bão hòa, thêm connections có thể tăng contention.
+**Enlarging the pool to cure every latency spike:** when the DB is saturated, more connections worsen contention.
 
-**Một pool mỗi request hoặc mỗi Session:** tạo connection churn và resource exhaustion.
+**Creating a pool per request or per Session:** causes massive connection churn and resource exhaustion.
 
-**Fetch join tất cả collections:** có thể nhân rows, tăng heap và phá pagination.
+**Fetch-joining all collections:** multiplies rows, bloats heap, and breaks pagination.
 
-**Bật L2 cache cho mọi entity:** cache có cost và invalidation; không phải dữ liệu nào cũng có reuse tốt.
+**Enabling L2 cache on every entity:** caching adds memory and invalidation overhead; not all data enjoys good reuse.
 
-**Gọi remote API trong transaction:** giữ connection/locks trong lúc chờ network.
+**Calling remote APIs inside transactions:** ties up DB connections and locks while waiting on external networks.
 
-**Chia sẻ Session giữa threads:** làm hỏng persistence context và transaction semantics.
+**Sharing Sessions across threads:** corrupts persistence context and transaction semantics.
 
-**Chỉ nhìn average latency:** che tail latency và trải nghiệm p99.
+**Watching average latency alone:** hides tail latency and p99 pain.
 
-## 53. Checklist đo hiệu năng trước production
+## 53. Pre-Production Performance Checklist
 
-- Có workload đại diện read/write mix và dữ liệu production.
-- Có baseline throughput, p50/p95/p99 và error rate.
-- Theo dõi heap sau GC, allocation, GC pauses và container RSS.
-- Đo entity load/fetch, query count, flush count và prepared statements.
-- Đo pool active/idle/pending, acquisition/usage time và timeout.
-- Đo DB CPU, I/O, lock waits, deadlocks và active sessions.
-- Session/EntityManager có scope ngắn và không chia sẻ threads.
-- Batch jobs có flush/clear và transaction chunk policy.
-- Large reads không materialize vô hạn.
-- JDBC batch size/fetch size được đo trên driver thật.
-- N+1 và fetch join pagination được kiểm soát.
-- Tổng pool connections của replicas nằm trong DB budget.
-- Worker concurrency phù hợp pool và DB capacity.
-- Transaction không giữ connection khi chờ remote calls.
-- Optimistic/pessimistic locking phù hợp business invariant.
-- L2/query/application cache có giới hạn và metrics.
-- Load test có warm-up, ramp, steady, spike và soak.
-- Có test hot rows/tenant skew và background jobs đồng thời.
-- Có benchmark report ghi rõ môi trường và settings.
-- Mọi tuning được so sánh trên cùng workload.
+- Representative read/write workload and production-like dataset prepared.
+- Baseline captured for throughput, p50/p95/p99, and error rates.
+- Post-GC heap, allocations, GC pauses, and container RSS monitored.
+- Entity load/fetch counts, query counts, flush counts, and prepared statements tracked.
+- Pool active/idle/pending, acquisition/usage durations, and timeouts tracked.
+- DB CPU, I/O, lock waits, deadlocks, and active sessions monitored.
+- Sessions/EntityManagers short-scoped and never shared across threads.
+- Batch jobs use `flush`/`clear` and defined transaction chunking policies.
+- Large reads avoid unbounded materialization.
+- JDBC batch size and fetch size tuned on the real driver.
+- N+1 and collection-fetch pagination guarded.
+- Summed replica pool caps fit comfortably inside DB connection budget.
+- Worker concurrency aligned with pool and DB capacity.
+- Transactions never hold connections across remote network calls.
+- Optimistic/pessimistic locking aligned with business invariants.
+- L2/query/app caches bounded and monitored.
+- Load tests cover warm-up, ramp-up, steady state, spikes, and soak phases.
+- Hot rows, tenant skew, and concurrent background jobs included in testing.
+- Benchmark report documents environment and exact settings.
+- Every tuning step compared against an identical workload.
 
-## 54. Tổng kết
+## 54. Summary
 
-Đánh giá Hibernate dưới tải cần xem đồng thời **heap/persistence context, connection pool, transaction và database concurrency**.
+Evaluating Hibernate under load requires observing **heap/persistence context, connection pools, transactions, and database concurrency together**.
 
-1. Session giữ L1 persistence context, managed entities, collection state và dirty-check information; Session dài hạn có thể làm heap tăng.
-2. flush() gửi pending changes xuống DB nhưng **không** giải phóng managed objects; dùng clear() sau flush khi xử lý chunks.
-3. Một transaction dài vẫn giữ locks/connection/log resources dù persistence context đã clear.
-4. DTO projection, keyset pagination, scroll/fetch size và batch processing phù hợp cho dữ liệu lớn.
-5. JDBC batch size khác JDBC fetch size; identity generator có thể hạn chế insert batching.
-6. Pool size dựa trên DB capacity và connection hold time, không đơn giản bằng số application threads.
-7. Tổng pool max của mọi replicas phải nằm trong database connection budget.
-8. Pool pending/active cần đối chiếu SQL duration, lock waits và connection leaks.
-9. Session không thread-safe; mỗi unit of work cần persistence context riêng.
-10. Optimistic/pessimistic locking và isolation level có trade-offs về throughput/correctness.
-11. Hibernate statistics, Micrometer, JVM profiling và database metrics phải được quan sát cùng nhau.
-12. Load tests cần realistic dataset, warm-up, ramp, steady, spike và soak phases.
-13. Theo dõi p95/p99, không chỉ average latency.
-14. Tối ưu một giả thuyết mỗi lần và so sánh bằng cùng workload.
-15. Không dùng tăng heap, pool size hoặc cache như cách chữa mọi vấn đề.
+1. Sessions retain the L1 persistence context, managed entities, collection state, and dirty-checking metadata; long-lived Sessions bloat the heap.
+2. `flush()` sends pending changes to the DB but does **not** free managed objects; call `clear()` after `flush()` when processing chunks.
+3. Long transactions still retain locks, connections, and transaction log resources even when the persistence context is cleared.
+4. DTO projections, keyset pagination, scrolling/fetch sizes, and batch chunking suit large datasets.
+5. JDBC batch size differs from JDBC fetch size; `IDENTITY` ID generation can inhibit insert batching.
+6. Size connection pools around DB capacity and connection hold time, not raw application thread count.
+7. Summed max pool sizes across all replicas must stay within the database connection budget.
+8. Correlate pool pending/active counts against SQL durations, lock waits, and connection leaks.
+9. `Session` is not thread-safe; give each unit of work its own persistence context.
+10. Optimistic/pessimistic locking and isolation levels trade throughput against correctness invariants.
+11. Observe Hibernate statistics, Micrometer, JVM profiling, and DB metrics together.
+12. Load tests require realistic datasets plus warm-up, ramp, steady, spike, and soak phases.
+13. Track p95/p99 latency—never average latency alone.
+14. Tune one hypothesis at a time and compare on identical workloads.
+15. Never treat throwing heap, pool size, or cache at a problem as a cure-all.
 
-Mục tiêu không phải làm đẹp một metric riêng lẻ. Mục tiêu là giữ **latency, throughput, memory và correctness ổn định ở concurrency mà hệ thống thực sự cần phục vụ**.
+The objective is not polishing an isolated metric. The objective is keeping **latency, throughput, memory, and correctness steady at the concurrency the system must actually serve**.
 
-## Tài liệu tham khảo
+## References
 
 - [Hibernate ORM 6.6 User Guide — Batch processing](https://docs.hibernate.org/orm/6.6/userguide/html_single/)
 - [Hibernate ORM 7.2 User Guide — Batch processing and fetching](https://docs.hibernate.org/orm/7.2/userguide/html_single/)

@@ -1,26 +1,26 @@
-# Nạp cấu hình từ classpath bằng Resources
+# Loading Configuration from the Classpath with Resources
 
-## 1. Mục tiêu của việc nạp cấu hình
+## 1. Objective of Loading Configuration
 
-Một ứng dụng Java dùng MyBatis cần đọc cấu hình trước khi tạo `SqlSessionFactory`. Cấu hình có thể khai báo nguồn dữ liệu, giao dịch, thiết lập ánh xạ và những Mapper chứa SQL do ứng dụng tự viết.
+A Java application using MyBatis must read its configuration before creating a `SqlSessionFactory`. The configuration can declare data sources, transactions, mapping settings, and Mappers containing SQL written by the application.
 
-Trong chương **Thiết lập** của module **MYBATIS**, lớp `org.apache.ibatis.io.Resources` giúp tìm và mở các tài nguyên của ứng dụng qua classloader. Đây là cách thường dùng để nạp `mybatis-config.xml` từ classpath mà không phụ thuộc thư mục hiện tại của tiến trình.
+In the **Setup** chapter of the **MYBATIS** module, `org.apache.ibatis.io.Resources` helps locate and open application resources via classloaders. This is the common way to load `mybatis-config.xml` from the classpath without depending on the process's current working directory.
 
-Sau bài học, người học cần thực hiện được các việc sau:
+After this lesson, learners should be able to:
 
-- Đặt cấu hình và Mapper XML vào đúng vùng tài nguyên.
-- Phân biệt đường dẫn classpath với đường dẫn hệ thống tệp.
-- Mở cấu hình bằng `Resources` và dựng `SqlSessionFactory`.
-- Chọn đúng cách đọc ký tự và đóng tài nguyên.
-- Xác định lỗi nằm ở việc tìm tài nguyên, phân tích XML, nạp Mapper hay kết nối cơ sở dữ liệu.
+- Place configuration and Mapper XML files into the right resource area.
+- Distinguish classpath paths from filesystem paths.
+- Open configuration via `Resources` and build a `SqlSessionFactory`.
+- Choose proper character decoding and close resources cleanly.
+- Identify whether an error lies in finding the resource, parsing XML, loading Mappers, or connecting to the database.
 
-Nạp được file là bước đầu của chuỗi cấu hình. Để tham số và kết quả được ánh xạ nhất quán, MyBatis còn phải đọc đúng Mapper, tìm đúng kiểu Java và thực thi trên nguồn dữ liệu hợp lệ.
+Loading the file is the first step of the configuration chain. For parameters and results to map consistently, MyBatis must also read the right Mappers, resolve the right Java types, and execute against a valid data source.
 
-## 2. Classpath là gì trong ngữ cảnh này?
+## 2. What Is the Classpath in This Context?
 
-Classpath là các vị trí mà cơ chế nạp của Java sử dụng để tìm lớp và tài nguyên. Một tài nguyên có thể nằm trong thư mục lớp đã biên dịch hoặc bên trong JAR; nó không nhất thiết tồn tại như một file độc lập trên đĩa.
+The classpath consists of the locations Java's loading mechanism searches for classes and resources. A resource can live in a directory of compiled classes or inside a JAR; it does not necessarily exist as a standalone file on disk.
 
-Cấu trúc nguồn thường gặp:
+Common source layout:
 
 ```text
 src/
@@ -37,7 +37,7 @@ src/
         HealthMapper.xml
 ```
 
-Sau bước đóng gói thông thường, các tài nguyên được đưa vào vùng classpath tương ứng:
+After standard packaging, resources are placed into the corresponding classpath space:
 
 ```text
 classpath root/
@@ -47,61 +47,61 @@ classpath root/
   mapper/HealthMapper.xml
 ```
 
-Vì thế, tên tài nguyên để mở là:
+Therefore, the resource name to open is:
 
 ```java
 Resources.getResourceAsReader("mybatis-config.xml");
 ```
 
-Không phải:
+Not:
 
 ```java
 Resources.getResourceAsReader("src/main/resources/mybatis-config.xml");
 ```
 
-`src/main/resources` là vị trí trong cây mã nguồn. Nó thường được công cụ build dùng làm đầu vào để sao chép tài nguyên, không phải một phần của tên tài nguyên lúc ứng dụng chạy.
+`src/main/resources` is a location in the source tree. Build tools normally use it as input for copying resources, not as part of the resource name at runtime.
 
-### Bảng đối chiếu đường dẫn
+### Path Mapping Table
 
-| Tài nguyên trong mã nguồn | Tên dùng khi nạp từ classpath |
+| Resource in Source Code | Name Used to Load from Classpath |
 | --- | --- |
 | `src/main/resources/mybatis-config.xml` | `mybatis-config.xml` |
 | `src/main/resources/mybatis/config.xml` | `mybatis/config.xml` |
 | `src/main/resources/mapper/HealthMapper.xml` | `mapper/HealthMapper.xml` |
 | `src/main/resources/config/database.properties` | `config/database.properties` |
 
-Dùng dấu `/` để phân tách thành phần trong tên tài nguyên, kể cả khi phát triển trên Windows. Không dùng đường dẫn tuyệt đối của máy phát triển làm tên tài nguyên classpath.
+Use `/` to separate segments in resource names, even when developing on Windows. Do not use an absolute path from a development machine as a classpath resource name.
 
-## 3. Resources làm gì và không làm gì?
+## 3. What Resources Does and Does Not Do
 
-`Resources` là lớp tiện ích của MyBatis để mở tài nguyên, URL hoặc nạp một số loại dữ liệu liên quan. Với cấu hình nằm trong classpath, các phương thức thường gặp gồm:
+`Resources` is a MyBatis utility class for opening resources, URLs, or loading certain related data. For resources on the classpath, common methods include:
 
-| Phương thức | Giá trị nhận được | Khi phù hợp |
+| Method | Return Value | When Appropriate |
 | --- | --- | --- |
-| `getResourceAsReader` | `Reader` | Đọc tài nguyên dưới dạng ký tự |
-| `getResourceAsStream` | `InputStream` | Đọc byte hoặc để parser xử lý encoding |
-| `getResourceURL` | `URL` | Kiểm tra vị trí tài nguyên mà classloader tìm thấy |
-| `getResourceAsProperties` | `Properties` | Đọc properties theo quy tắc của phương thức nạp tương ứng |
+| `getResourceAsReader` | `Reader` | Reading a resource as characters |
+| `getResourceAsStream` | `InputStream` | Reading bytes or letting the parser handle encoding |
+| `getResourceURL` | `URL` | Inspecting the location found by the classloader |
+| `getResourceAsProperties` | `Properties` | Loading properties per the corresponding load rules |
 
-`Resources` không tự xây dựng `SqlSessionFactory`, không tự tạo schema và không chứng minh thông tin đăng nhập cơ sở dữ liệu là đúng.
+`Resources` does not build a `SqlSessionFactory`, create schemas, or validate database credentials.
 
-Luồng trách nhiệm có thể biểu diễn như sau:
+The flow of responsibilities can be shown as:
 
 ```mermaid
 flowchart LR
-    A[Tên tài nguyên classpath] --> B[Resources mở Reader hoặc InputStream]
-    B --> C[SqlSessionFactoryBuilder đọc cấu hình]
-    C --> D[Configuration và các Mapper được nạp]
+    A[Classpath resource name] --> B[Resources opens Reader or InputStream]
+    B --> C[SqlSessionFactoryBuilder reads config]
+    C --> D[Configuration and Mappers loaded]
     D --> E[SqlSessionFactory]
-    E --> F[Mở phiên và gọi Mapper]
-    F --> G[JDBC và cơ sở dữ liệu]
+    E --> F[Open session and invoke Mapper]
+    F --> G[JDBC and database]
 ```
 
-Nếu không tìm được file ở bước mở tài nguyên, chưa cần kiểm tra câu SQL nghiệp vụ. Nếu XML đã đọc được nhưng driver không tồn tại, lỗi thuộc giai đoạn sau.
+If the file cannot be found when opening the resource, there is no need to inspect business SQL yet. If XML is read successfully but the driver is missing, the error belongs to a later stage.
 
-## 4. Cách nạp cơ bản bằng Reader
+## 4. Basic Loading with Reader
 
-Mẫu MyBatis thuần thường dùng:
+Common plain MyBatis pattern:
 
 ```java
 import java.io.IOException;
@@ -123,36 +123,36 @@ public final class MyBatisBootstrap {
 }
 ```
 
-Các bước diễn ra:
+What happens step by step:
 
-1. `Resources` tìm `mybatis-config.xml` qua cơ chế classloader mà MyBatis sử dụng.
-2. Một `Reader` được mở để cung cấp ký tự cho builder.
-3. Builder phân tích cấu hình và nạp các Mapper đã khai báo.
-4. Factory được trả về sau khi quá trình dựng thành công.
-5. Tài nguyên đọc được đóng khi kết thúc khối `try`.
+1. `Resources` searches for `mybatis-config.xml` via MyBatis's classloader mechanism.
+2. A `Reader` is opened to supply characters to the builder.
+3. The builder parses the configuration and loads declared Mappers.
+4. The factory is returned once building succeeds.
+5. The read resource is closed at the end of the `try` block.
 
-Không mở một Reader duy nhất rồi giữ lại để nhiều luồng cùng xây cấu hình. Reader có trạng thái vị trí đọc; sau khi đã đọc hoặc đóng, nó không phải nguồn có thể tái sử dụng tùy ý.
+Do not open a single `Reader` and retain it for multiple threads to build configurations concurrently. A `Reader` holds read-position state; once read or closed, it cannot be arbitrarily reused.
 
-Factory đã dựng không cần giữ Reader sống để phục vụ từng truy vấn. Ứng dụng thường giữ factory để mở các phiên ngắn hạn, thay vì đọc lại XML cho mỗi request.
+A built factory does not need to keep the `Reader` alive for individual queries. Applications typically retain the factory to open short-lived sessions rather than re-reading XML on every request.
 
-## 5. Ví dụ có thể ghép thành ứng dụng MyBatis thuần
+## 5. Complete Example of a Plain MyBatis Application
 
-### 5.1. Điều kiện của ví dụ
+### 5.1. Example Prerequisites
 
-Ví dụ dùng:
+The example uses:
 
-- Thư viện MyBatis trong classpath.
-- JDBC driver H2 trong runtime classpath.
-- Cấu hình và Mapper XML được sao chép vào vùng tài nguyên của ứng dụng.
-- Java có hỗ trợ `try-with-resources`.
+- MyBatis library on the classpath.
+- H2 JDBC driver on the runtime classpath.
+- Configuration and Mapper XML copied into the application's resource area.
+- Java with `try-with-resources` support.
 
-Tọa độ thư viện tương ứng là `org.mybatis:mybatis` và `com.h2database:h2`. Phiên bản được chọn theo cơ chế quản lý phụ thuộc của dự án; bài học này tập trung vào nạp tài nguyên, không quy định phiên bản mới nhất.
+Corresponding coordinates are `org.mybatis:mybatis` and `com.h2database:h2`. Versions are chosen via the project's dependency management; this lesson focuses on resource loading and does not prescribe a latest version.
 
-H2 chạy trong bộ nhớ được dùng để giảm phần thiết lập máy chủ cơ sở dữ liệu. Trong ứng dụng thực, thay nguồn dữ liệu theo môi trường và quản lý vòng đời kết nối thích hợp.
+In-memory H2 is used to minimize database server setup. In a real application, substitute the environment's data source and manage connection lifecycles properly.
 
-### 5.2. File mybatis-config.xml
+### 5.2. mybatis-config.xml File
 
-Đặt nội dung dưới đây tại `src/main/resources/mybatis-config.xml` trong ứng dụng minh họa:
+Place the following at `src/main/resources/mybatis-config.xml` in the illustrative application:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -184,15 +184,15 @@ H2 chạy trong bộ nhớ được dùng để giảm phần thiết lập máy
 </configuration>
 ```
 
-Thông tin `sa` và mật khẩu rỗng chỉ thuộc cơ sở dữ liệu H2 cục bộ của ví dụ. `UNPOOLED` được chọn để cấu hình gọn; không suy ra rằng ứng dụng phục vụ tải thực tế nên luôn tạo kết nối theo cách này.
+`sa` and an empty password apply only to the example's local H2 database. `UNPOOLED` is chosen to keep configuration concise; do not infer that production applications handling real traffic should always create connections this way.
 
-`DB_CLOSE_DELAY=-1` giữ cơ sở dữ liệu H2 trong bộ nhớ sau khi kết nối cuối cùng đóng, cho tới khi cơ sở dữ liệu được tắt hoặc tiến trình kết thúc. Với truy vấn hằng số dưới đây, chưa cần tạo bảng.
+`DB_CLOSE_DELAY=-1` keeps the in-memory H2 database alive after the last connection closes, until the database is shut down or the process exits. For the constant query below, no table creation is needed yet.
 
-Thứ tự các nhóm trong `mybatis-config.xml` phải phù hợp cấu trúc XML MyBatis: ví dụ đặt `settings` trước `environments` và `mappers` ở sau.
+The order of sections in `mybatis-config.xml` must conform to MyBatis XML structure: for instance, `settings` comes before `environments` and `mappers` comes after.
 
-### 5.3. Interface Mapper
+### 5.3. Mapper Interface
 
-Đặt lớp trong package `com.example.persistence`:
+Place the class in package `com.example.persistence`:
 
 ```java
 package com.example.persistence;
@@ -202,9 +202,9 @@ public interface HealthMapper {
 }
 ```
 
-### 5.4. File Mapper XML
+### 5.4. Mapper XML File
 
-Đặt tại `src/main/resources/mapper/HealthMapper.xml`:
+Place at `src/main/resources/mapper/HealthMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -218,11 +218,11 @@ public interface HealthMapper {
 </mapper>
 ```
 
-`namespace` trùng tên đầy đủ của interface; `id="ping"` trùng tên phương thức. Trong mô hình đăng ký XML này, MyBatis có thể liên kết namespace với interface tương ứng khi interface tồn tại trong classpath.
+`namespace` matches the interface's fully qualified name; `id="ping"` matches the method name. In this XML registration model, MyBatis can link the namespace to the matching interface when the interface exists on the classpath.
 
-Không cần annotation `@Mapper` của cơ chế quét Spring để chạy ví dụ MyBatis thuần này. Việc nạp đã được thể hiện bằng `<mapper resource="..."/>`.
+Spring's `@Mapper` scanning annotation is not required to run this plain MyBatis example. Loading is handled explicitly via `<mapper resource="..."/>`.
 
-### 5.5. Mã khởi chạy
+### 5.5. Launch Code
 
 ```java
 package com.example;
@@ -250,21 +250,21 @@ public final class App {
             HealthMapper mapper = session.getMapper(HealthMapper.class);
             int result = mapper.ping();
             if (result != 1) {
-                throw new IllegalStateException("Kết quả kiểm tra không đúng");
+                throw new IllegalStateException("Unexpected verification result");
             }
-            System.out.println("MyBatis đã nạp cấu hình và truy vấn thành công");
+            System.out.println("MyBatis loaded configuration and queried successfully");
         }
     }
 }
 ```
 
-Khi chương trình in thông báo thành công, nó đã đi qua nhiều bước: tìm cấu hình, phân tích XML, nạp Mapper, tìm driver, lấy kết nối, thực thi `SELECT 1` và chuyển kết quả về `int`.
+When the program prints the success message, it has passed through several steps: finding the config, parsing XML, loading the Mapper, locating the driver, obtaining a connection, executing `SELECT 1`, and converting the result to `int`.
 
-Truy vấn này chứng minh đường đi cơ bản hoạt động. Nó chưa chứng minh schema nghiệp vụ, giao dịch nhiều bước, TypeHandler tùy chỉnh, cache hoặc truy vấn phức tạp đã đúng.
+This query proves the basic path works. It does not yet prove business schemas, multi-step transactions, custom `TypeHandler`s, caching, or complex queries are correct.
 
-## 6. Đường dẫn Mapper không tự tương đối với file cấu hình
+## 6. Mapper Paths Are Not Relative to the Config File
 
-Giả sử cấu trúc tài nguyên là:
+Suppose the resource layout is:
 
 ```text
 src/main/resources/
@@ -274,13 +274,13 @@ src/main/resources/
       HealthMapper.xml
 ```
 
-Ứng dụng mở cấu hình bằng:
+The application opens the config with:
 
 ```java
 Resources.getResourceAsReader("mybatis/mybatis-config.xml");
 ```
 
-Trong XML, đường dẫn Mapper cần là:
+Inside XML, the Mapper path must be:
 
 ```xml
 <mappers>
@@ -288,25 +288,25 @@ Trong XML, đường dẫn Mapper cần là:
 </mappers>
 ```
 
-Thuộc tính `resource` của Mapper là tên tài nguyên classpath. Không tự hiểu `mapper/HealthMapper.xml` là đường dẫn tương đối với thư mục chứa `mybatis-config.xml`.
+The Mapper's `resource` attribute is a classpath resource name. `mapper/HealthMapper.xml` is not automatically treated as relative to the folder containing `mybatis-config.xml`.
 
-Quy tắc tương tự áp dụng khi dùng `<properties resource="..."/>`: tên được tìm theo cơ chế tài nguyên classpath, không phải dựa vào vị trí file cấu hình hiện tại.
+The same rule applies when using `<properties resource="..."/>`: the name is resolved as a classpath resource, not relative to the current configuration file's location.
 
-Điều này giải thích một lỗi phổ biến: ứng dụng đọc được cấu hình nhưng báo thiếu Mapper sau khi chuyển file cấu hình vào một thư mục con.
+This explains a common mistake: the application reads the configuration yet reports a missing Mapper after moving the config file into a subfolder.
 
-## 7. Reader, InputStream và encoding
+## 7. Reader, InputStream, and Encoding
 
-### 7.1. Reader đã giải mã byte thành ký tự
+### 7.1. Reader Already Decodes Bytes into Characters
 
-Khi builder nhận một `Reader`, dữ liệu đã được giải mã thành ký tự trước khi XML parser sử dụng. Dòng `encoding="UTF-8"` trong XML không thể sửa lại những ký tự đã bị giải mã sai từ trước.
+When the builder receives a `Reader`, bytes have already been decoded into characters before the XML parser sees them. `encoding="UTF-8"` inside the XML cannot fix characters already decoded incorrectly beforehand.
 
-`Resources.getResourceAsReader` sử dụng charset đã thiết lập cho `Resources`, hoặc charset mặc định của môi trường Java khi không chỉ định. Không nên dựa vào việc charset mặc định tình cờ giống nhau giữa máy phát triển và nơi triển khai.
+`Resources.getResourceAsReader` uses the charset configured on `Resources`, or the Java environment's default charset when unspecified. Do not rely on the default charset accidentally matching between development machines and deployment servers.
 
-Nếu XML chỉ chứa ký tự ASCII, lỗi encoding có thể bị che khuất. Khi thêm chú thích hoặc giá trị tiếng Việt, vấn đề mới lộ ra.
+If the XML contains only ASCII characters, encoding bugs can stay hidden. Once Vietnamese comments or values are added, the problem surfaces.
 
-### 7.2. Chỉ định UTF-8 cho lần đọc cụ thể
+### 7.2. Specifying UTF-8 for a Specific Read
 
-Có thể mở byte stream bằng `Resources` rồi tạo Reader với charset tường minh:
+You can open a byte stream via `Resources` and wrap it in a `Reader` with an explicit charset:
 
 ```java
 import java.io.InputStreamReader;
@@ -321,13 +321,13 @@ try (Reader reader = new InputStreamReader(
 }
 ```
 
-Reader bao ngoài sở hữu stream bên dưới; đóng Reader sẽ đóng stream. Cách này cho biết rõ file được lưu UTF-8 và được đọc bằng UTF-8, đồng thời không thay đổi charset dùng chung của lớp `Resources`.
+The outer `Reader` owns the underlying stream; closing the `Reader` closes the stream. This makes explicit that the file is stored as UTF-8 and read as UTF-8, without changing the shared charset of the `Resources` class.
 
-Nếu tài nguyên thực tế dùng encoding khác, phải chọn charset phù hợp hoặc chuẩn hóa file trước. Chỉ thêm `UTF_8` vào mã không tự chuyển dữ liệu cũ thành UTF-8.
+If the resource actually uses another encoding, pick the matching charset or normalize the file first. Adding `UTF_8` in code does not convert legacy data into UTF-8.
 
-### 7.3. Để XML parser đọc trực tiếp InputStream
+### 7.3. Letting the XML Parser Read InputStream Directly
 
-Builder cũng nhận `InputStream`:
+The builder also accepts an `InputStream`:
 
 ```java
 import java.io.InputStream;
@@ -339,35 +339,35 @@ try (InputStream input =
 }
 ```
 
-Trong cách này, XML parser nhận byte và xử lý encoding theo quy tắc XML, bao gồm thông tin khai báo encoding và dấu hiệu nhận diện liên quan.
+In this approach, the XML parser receives raw bytes and handles encoding according to XML rules, including the XML encoding declaration and related markers.
 
-Cần bảo đảm khai báo XML phù hợp với encoding thật của file. Đây là khác biệt quan trọng với Reader: khi nhận Reader, parser không còn quyền chọn cách giải mã byte ban đầu.
+Ensure the XML declaration matches the file's true encoding. This is a key difference from `Reader`: once given a `Reader`, the parser no longer decides how initial bytes are decoded.
 
-### 7.4. Thiết lập charset chung khi bootstrap
+### 7.4. Setting a Shared Charset During Bootstrap
 
-Một lựa chọn khác là:
+Another option is:
 
 ```java
 Resources.setCharset(StandardCharsets.UTF_8);
 ```
 
-Sau đó, các lời gọi `getResourceAsReader` sử dụng charset này. Đây là thiết lập dùng chung của lớp tiện ích trong phạm vi classloader nạp lớp đó, không phải tùy chọn riêng cho một request.
+Afterward, calls to `getResourceAsReader` use this charset. This is a shared setting on the utility class within the classloader that loaded it, not a per-request option.
 
-Nếu chọn cách này, đặt nhất quán trong giai đoạn khởi tạo. Không đổi charset qua lại giữa nhiều request để đọc các file khác encoding; hãy dùng Reader có charset tường minh cho từng tài nguyên cần khác biệt.
+If you choose this approach, set it consistently during initialization. Do not toggle the charset back and forth across requests to read files with different encodings; use a `Reader` with an explicit charset for any resource needing a different encoding.
 
-## 8. Nạp properties và truyền biến môi trường cho builder
+## 8. Loading Properties and Passing Environment Variables to the Builder
 
-### 8.1. Tài nguyên properties trong classpath
+### 8.1. Properties Resource on the Classpath
 
-Giả sử XML thay các giá trị kết nối bằng placeholder:
+Suppose XML replaces connection settings with placeholders:
 
 ```xml
 <properties resource="config/database.properties"/>
 
-<!-- Các phần tử khác của configuration nằm ở đúng thứ tự. -->
+<!-- Other configuration elements placed in proper order. -->
 ```
 
-Trong phần data source:
+Inside the data source section:
 
 ```xml
 <property name="driver" value="${jdbc.driver}"/>
@@ -376,11 +376,11 @@ Trong phần data source:
 <property name="password" value="${jdbc.password}"/>
 ```
 
-File `config/database.properties` cũng phải có trong runtime classpath. Việc tìm được XML chính không chứng minh các tài nguyên mà nó tham chiếu đều tồn tại.
+`config/database.properties` must also exist on the runtime classpath. Finding the main XML does not prove every resource it references exists.
 
-### 8.2. Truyền Properties trực tiếp
+### 8.2. Passing Properties Directly
 
-Có thể đọc giá trị từ môi trường chạy và truyền vào builder:
+You can read values from the runtime environment and pass them to the builder:
 
 ```java
 Properties variables = new Properties();
@@ -397,29 +397,29 @@ try (Reader reader = new InputStreamReader(
 }
 ```
 
-Trong ví dụ này, XML cần có environment `id="production"` và các placeholder tương ứng; đây là biến thể triển khai, không dùng nguyên trạng với environment `local` của ví dụ H2.
+In this example, the XML needs an environment `id="production"` and matching placeholders; this is a deployment variant and is not used verbatim with the `local` environment of the H2 example.
 
-Hàm hỗ trợ có thể là:
+The helper method can be:
 
 ```java
 private static String requireEnvironment(String name) {
     String value = System.getenv(name);
     if (value == null) {
-        throw new IllegalStateException("Thiếu biến môi trường: " + name);
+        throw new IllegalStateException("Missing environment variable: " + name);
     }
     return value;
 }
 ```
 
-`Properties` thuộc `java.util`. Kiểm tra thiếu giá trị trước khi gọi `setProperty` cũng giúp thông báo lỗi dễ hiểu hơn việc để giá trị `null` đi sâu vào quá trình bootstrap.
+`Properties` belongs to `java.util`. Checking for missing values before calling `setProperty` also gives clearer error messages than letting `null` flow deeper into bootstrap.
 
-Với cơ chế properties của MyBatis, giá trị trong nội dung `<properties>` được áp dụng trước, tài nguyên `resource` hoặc `url` được áp dụng tiếp, và `Properties` truyền vào builder được áp dụng sau cùng. Cần phân biệt thứ tự này với cơ chế cấu hình của Spring Boot khi có lớp tích hợp bên ngoài.
+With MyBatis's properties mechanism, values inside `<properties>` are applied first, `resource` or `url` resources next, and `Properties` passed to the builder last. Distinguish this precedence order from Spring Boot's configuration mechanism when an external integration layer is present.
 
-### 8.3. Encoding của file properties là một vấn đề riêng
+### 8.3. Encoding of Properties Files Is a Separate Issue
 
-`Resources.getResourceAsProperties` nạp properties qua cơ chế `Properties.load(InputStream)`. Quy tắc ký tự của API này không giống việc đọc XML UTF-8 bằng Reader; dữ liệu ngoài tập ký tự tương ứng cần được biểu diễn bằng escape Unicode theo quy tắc properties.
+`Resources.getResourceAsProperties` loads properties via `Properties.load(InputStream)`. That API's character rules differ from reading UTF-8 XML with a `Reader`; characters outside the expected character set must be represented with Unicode escapes according to properties rules.
 
-Nếu chủ động đọc một file properties UTF-8, có thể dùng:
+To explicitly read a UTF-8 properties file, you can use:
 
 ```java
 Properties variables = new Properties();
@@ -430,29 +430,29 @@ try (Reader reader = new InputStreamReader(
 }
 ```
 
-Việc gọi `Resources.setCharset(UTF_8)` cho Reader không có nghĩa mọi phương thức nạp properties hoặc mọi tài nguyên tham chiếu trong XML đều đổi cách giải mã theo. Chọn đúng API cho đúng định dạng tài nguyên.
+Calling `Resources.setCharset(UTF_8)` for `Reader` does not mean every properties loading method or every resource referenced in XML changes decoding automatically. Choose the right API for each resource format.
 
-## 9. Classloader và cú pháp tên tài nguyên
+## 9. Classloaders and Resource Name Syntax
 
-### 9.1. Không dùng prefix của framework khác một cách máy móc
+### 9.1. Do Not Mechanically Use Another Framework's Prefixes
 
-Trong một số framework, chuỗi `classpath:mybatis-config.xml` có ý nghĩa đặc biệt. Với `Resources.getResourceAsReader`, nên truyền tên tài nguyên trực tiếp:
+In some frameworks, the string `classpath:mybatis-config.xml` has special meaning. With `Resources.getResourceAsReader`, pass the resource name directly:
 
 ```java
 Resources.getResourceAsReader("mybatis-config.xml");
 ```
 
-Không giả định lớp tiện ích này phân tích prefix `classpath:` giống một bộ nạp tài nguyên của Spring. Tương tự, không truyền `file:` rồi mong API tìm classpath tự chuyển sang đọc file hệ thống.
+Do not assume this utility parses a `classpath:` prefix like a Spring resource loader. Similarly, do not pass `file:` expecting a classpath API to switch to reading a filesystem file.
 
-### 9.2. Dùng tên từ gốc classpath
+### 9.2. Use Names from the Classpath Root
 
-Để cách viết nhất quán, dùng `mybatis/mybatis-config.xml` thay vì dựa vào hành vi chấp nhận dấu `/` đầu chuỗi của từng API nạp tài nguyên.
+For consistency, write `mybatis/mybatis-config.xml` rather than relying on whether a particular loading API accepts a leading `/`.
 
-Các API Java có quy tắc khác nhau: `Class.getResource` có khái niệm tên tương đối theo package, trong khi tên tài nguyên qua classloader thường được hiểu từ gốc. Khi dùng `Resources`, hãy coi tên tài nguyên là tên từ gốc classpath và không suy ra package của lớp gọi sẽ được tự thêm vào.
+Java APIs follow different rules: `Class.getResource` has package-relative names, whereas resource names via a classloader are typically interpreted from the root. When using `Resources`, treat resource names as starting from the classpath root and do not assume the caller's package is prepended automatically.
 
-### 9.3. Classloader tường minh khi cần
+### 9.3. Explicit Classloader When Needed
 
-`Resources` có các overload nhận classloader:
+`Resources` provides overloads accepting a classloader:
 
 ```java
 ClassLoader loader = App.class.getClassLoader();
@@ -463,52 +463,52 @@ try (Reader reader = Resources.getResourceAsReader(
 }
 ```
 
-Cách này có thể hữu ích khi ứng dụng chạy trong môi trường có nhiều classloader. MyBatis còn có cơ chế lựa chọn và thử các classloader liên quan; không nên dựa vào một thứ tự phỏng đoán để xử lý tài nguyên trùng tên.
+This can be useful when the application runs in an environment with multiple classloaders. MyBatis also has mechanisms to pick and try relevant classloaders; do not rely on a guessed lookup order to handle colliding resource names.
 
-Truyền classloader cho lần mở XML chính cũng không nên được hiểu là đã cấu hình tường minh toàn bộ cơ chế nạp lớp và tài nguyên phát sinh ở mọi tầng. Nếu môi trường triển khai có cấu trúc nạp đặc biệt, cần xác nhận cả Mapper, driver và các tài nguyên tham chiếu đều nhìn thấy được khi bootstrap.
+Passing a classloader when opening the main XML should not be viewed as explicitly configuring every class and resource lookup across all layers. If the deployment environment has special classloading structures, verify that Mappers, drivers, and referenced resources are all visible at bootstrap.
 
-## 10. Đóng gói JAR và lý do không chuyển tài nguyên thành File
+## 10. JAR Packaging and Why Not to Convert Resources to File
 
-Một tài nguyên trong thư mục lớp có thể có URL dạng `file:...`, nhưng cùng tài nguyên đó khi đóng gói có thể có URL dạng `jar:...` hoặc dạng do classloader của môi trường chạy cung cấp.
+A resource in a classes directory might have a `file:...` URL, whereas the same resource when packaged may have a `jar:...` URL or a URL provided by the runtime environment's classloader.
 
-Vì vậy, không dùng cách sau như giải pháp chung:
+Therefore, do not use the following as a general solution:
 
 ```java
-// Không phải mọi classpath resource đều là file độc lập.
+// Not every classpath resource is a standalone file.
 URL url = Resources.getResourceURL("mybatis-config.xml");
 File file = new File(url.getFile());
 ```
 
-Đường dẫn lấy từ URL còn có thể được mã hóa. Quan trọng hơn, entry bên trong JAR không phải một file hệ thống riêng để mở theo cách này.
+The path obtained from a URL may also be URL-encoded. More importantly, an entry inside a JAR is not a separate filesystem file you can open that way.
 
-Đọc qua `Reader` hoặc `InputStream` giữ nguyên khả năng làm việc với tài nguyên classpath bất kể nó nằm trong thư mục hay archive.
+Reading via `Reader` or `InputStream` keeps resource loading working regardless of whether the resource lives in a directory or an archive.
 
-### Tài nguyên phải có trong sản phẩm đã đóng gói
+### Resources Must Exist in the Packaged Artifact
 
-Nếu IDE chạy được nhưng bản JAR thất bại, hãy kiểm tra:
+If the IDE runs cleanly yet the JAR fails, check:
 
-- Công cụ build có sao chép `src/main/resources` không.
-- Có cấu hình loại trừ XML hoặc properties khỏi sản phẩm không.
-- Tên file và chữ hoa/thường có khớp không.
-- Có đặt nhầm file chỉ vào `src/test/resources` không.
-- Artifact đang chạy có phải artifact vừa được tạo không.
+- Whether the build tool copies `src/main/resources`.
+- Whether configuration excludes XML or properties from the artifact.
+- Whether filenames and letter casing match.
+- Whether the file was mistakenly placed only in `src/test/resources`.
+- Whether the artifact being executed is the newly built one.
 
-Với JAR thực thi có cấu trúc riêng như ứng dụng Spring Boot, tài nguyên có thể nằm dưới vùng nội bộ như `BOOT-INF/classes`. Tên logic dùng với classloader của ứng dụng vẫn là tên tài nguyên từ gốc ứng dụng, chẳng hạn `mybatis-config.xml`; không tự thêm đường dẫn nội bộ đó vào mọi lời gọi `Resources`.
+In executable JARs with custom layouts like Spring Boot apps, resources may live under an internal area such as `BOOT-INF/classes`. The logical name used with the application's classloader remains the resource name from the application root, such as `mybatis-config.xml`; do not prepend that internal path to every `Resources` call.
 
-## 11. Kiểm tra vị trí tài nguyên trước khi dựng factory
+## 11. Inspecting Resource Locations Before Building the Factory
 
-Khi cần chẩn đoán, có thể quan sát URL mà MyBatis tìm thấy:
+When diagnosing issues, you can inspect the URL MyBatis locates:
 
 ```java
 import java.net.URL;
 
 URL location = Resources.getResourceURL("mybatis-config.xml");
-System.out.println("Vị trí cấu hình: " + location);
+System.out.println("Config location: " + location);
 ```
 
-Thông tin này hữu ích để phát hiện file cấu hình được nạp từ nhầm thư mục test hoặc dependency.
+This helps catch cases where a configuration file is loaded from a test directory or dependency by mistake.
 
-Nếu có nhiều tài nguyên trùng tên, một cách quan sát bổ sung là liệt kê qua classloader được chọn:
+If multiple resources share the same name, an additional check is listing candidates via the chosen classloader:
 
 ```java
 import java.util.Enumeration;
@@ -522,27 +522,27 @@ while (candidates.hasMoreElements()) {
 }
 ```
 
-Danh sách này phản ánh góc nhìn của classloader được sử dụng trong đoạn kiểm tra, không thay thế toàn bộ cơ chế tìm tài nguyên của mọi framework. Khi thấy nhiều bản cùng tên, nên làm rõ cấu trúc đóng gói thay vì phụ thuộc vào việc bản nào tình cờ được ưu tiên.
+This list reflects the perspective of the classloader used in the snippet and does not replace every framework's resource lookup rules. Seeing multiple matches indicates you should clarify packaging layout rather than relying on whichever copy happens to take precedence.
 
-Không ghi toàn bộ XML ra log nếu cấu hình chứa thông tin kết nối nhạy cảm. Thông thường chỉ cần đường dẫn tài nguyên và giai đoạn đang xử lý.
+Do not log the entire XML if the configuration contains sensitive connection details. Normally only the resource path and current stage are needed.
 
-## 12. Phân loại lỗi theo giai đoạn
+## 12. Categorizing Errors by Stage
 
-| Biểu hiện | Giai đoạn cần kiểm tra trước | Hướng xác minh |
+| Symptom | Stage to Check First | Verification Direction |
 | --- | --- | --- |
-| Không tìm thấy `mybatis-config.xml` | Mở tài nguyên classpath | Tên, vị trí sao chép, runtime classpath, artifact thực tế |
-| Đọc được cấu hình nhưng thiếu Mapper XML | Nạp tài nguyên được tham chiếu | `resource` tính từ gốc classpath, tên file, đóng gói |
-| Lỗi phân tích XML | Đọc cấu trúc cấu hình | XML có hợp lệ, thứ tự phần tử, ký tự đặc biệt, encoding |
-| Không tìm thấy lớp hoặc alias | Nạp kiểu Java | Tên đầy đủ, đăng ký alias, dependency trong runtime classpath |
-| Mapper method không có statement tương ứng | Liên kết Mapper với SQL | XML có nạp, namespace và statement ID có khớp |
-| Không tìm thấy JDBC driver | Nạp driver | Dependency driver có ở runtime và tên lớp có đúng |
-| Kết nối bị từ chối hoặc sai mật khẩu | JDBC/cơ sở dữ liệu | URL, máy chủ, cổng, thông tin xác thực |
-| Chỉ sai chữ tiếng Việt | Giải mã ký tự | Encoding thật của file và API Reader/InputStream |
-| IDE chạy được nhưng JAR không chạy | Đóng gói và classloader | Nội dung artifact và môi trường khởi chạy |
+| `mybatis-config.xml` not found | Opening classpath resource | Name, copy location, runtime classpath, actual artifact |
+| Config read, Mapper XML missing | Loading referenced resource | `resource` from classpath root, filename, packaging |
+| XML parsing error | Reading config structure | Valid XML, element order, special characters, encoding |
+| Class or alias not found | Loading Java types | FQCN, alias registration, dependency on runtime classpath |
+| Mapper method lacks matching statement | Binding Mapper to SQL | XML loaded, namespace and statement ID match |
+| JDBC driver not found | Loading driver | Driver dependency at runtime and right class name |
+| Connection refused or wrong password | JDBC/database | URL, host, port, credentials |
+| Only Vietnamese text garbled | Character decoding | True file encoding and Reader/InputStream API |
+| Runs in IDE, fails as JAR | Packaging and classloader | Artifact contents and launch environment |
 
-`Resources` thường báo lỗi không tìm thấy tài nguyên qua `IOException`. Builder có thể báo lỗi cấu hình dưới dạng ngoại lệ runtime kèm nguyên nhân lồng bên trong. Đọc chuỗi nguyên nhân giúp phân biệt “file không tồn tại” với “file tồn tại nhưng nội dung không hợp lệ”.
+`Resources` typically signals missing resources via `IOException`. The builder may report configuration errors as runtime exceptions with nested causes. Reading the cause chain distinguishes "file does not exist" from "file exists but contents are invalid."
 
-Một cách bọc lỗi tại điểm khởi tạo:
+A pattern for wrapping errors at startup:
 
 ```java
 public static SqlSessionFactory createFactory() {
@@ -553,71 +553,71 @@ public static SqlSessionFactory createFactory() {
         return new SqlSessionFactoryBuilder().build(reader);
     } catch (IOException failure) {
         throw new IllegalStateException(
-            "Không mở hoặc đọc được tài nguyên: " + resource,
+            "Failed to open or read resource: " + resource,
             failure
         );
     }
 }
 ```
 
-Giữ nguyên `failure` làm cause để không mất thông tin gốc. Không bắt lỗi rồi trả về `null` như thể factory đã khởi tạo thành công, vì lỗi thật sẽ bị đẩy tới một vị trí khác khó hiểu hơn.
+Preserve `failure` as the cause so original diagnostic detail is not lost. Do not catch the error and return `null` as if the factory initialized cleanly, as the real failure will surface somewhere else that is harder to understand.
 
-## 13. Những điều nạp cấu hình không tự thực hiện
+## 13. What Loading Configuration Does Not Automatically Do
 
-### 13.1. Không tự nạp lại khi sửa file
+### 13.1. Does Not Reload When Files Are Edited
 
-Factory giữ cấu hình đã được xây dựng. Sửa `mybatis-config.xml` trong cây nguồn hoặc trong một thư mục không tự khiến factory đang chạy đọc lại.
+The factory holds the built configuration. Editing `mybatis-config.xml` in the source tree or a folder does not automatically make a running factory re-read it.
 
-Nếu cần cấu hình mới, phải có quy trình khởi tạo hoặc thay factory phù hợp. Khi triển khai bằng JAR, chỉnh file trong mã nguồn càng không trực tiếp thay đổi tài nguyên của tiến trình đang chạy.
+If a new configuration is needed, there must be an initialization or factory replacement workflow. When deployed via JAR, editing files in source code certainly does not alter resources inside the running process.
 
-### 13.2. Không xác nhận toàn bộ SQL nghiệp vụ
+### 13.2. Does Not Verify All Business SQL
 
-Dựng factory thành công không có nghĩa mọi bảng, cột và câu SQL đều đã được chạy thử. Nhiều lỗi SQL chỉ xuất hiện khi gọi Mapper trên cơ sở dữ liệu thật.
+Building the factory successfully does not mean every table, column, and SQL statement has been tested. Many SQL errors appear only when calling Mappers against a live database.
 
-Một truy vấn kiểm tra như `ping` giúp xác nhận đường đi tối thiểu. Sau đó vẫn cần kiểm tra ánh xạ kết quả, tham số, giao dịch và hành vi của các câu SQL nghiệp vụ.
+A probe query like `ping` confirms the minimal path. Afterward, you still need to test result mappings, parameters, transactions, and business SQL behavior.
 
-### 13.3. Không thay thế cấu hình tích hợp Spring
+### 13.3. Does Not Replace Spring Integration Configuration
 
-Khi dùng MyBatis–Spring hoặc Spring Boot, framework có thể đảm nhiệm việc dựng factory và nạp tài nguyên. Không tự tạo một factory thứ hai trong service chỉ vì đã học mẫu `Resources` của MyBatis thuần.
+When using MyBatis–Spring or Spring Boot, the framework can handle building the factory and loading resources. Do not manually instantiate a second factory inside a service just because you learned the plain MyBatis `Resources` pattern.
 
-Cần xác định ứng dụng đang dùng cơ chế bootstrap nào. Nếu factory do Spring quản lý, cấu hình tài nguyên nên đi qua cơ chế tích hợp được dự án sử dụng để Mapper và transaction manager cùng tham chiếu đúng nguồn dữ liệu.
+Identify which bootstrap mechanism the application uses. If Spring manages the factory, resource configuration should go through the project's integration mechanism so Mappers and the transaction manager reference the same data source.
 
-## 14. Bài tập thực hành và tự kiểm tra
+## 14. Practice Exercises and Self-Check
 
-### Bài tập 1: Chuyển cấu hình vào thư mục con
+### Exercise 1: Move Config into a Subdirectory
 
-Chuyển cấu hình minh họa thành `mybatis/mybatis-config.xml`, giữ Mapper ở `mapper/HealthMapper.xml` từ gốc classpath. Cần sửa những đường dẫn nào?
+Move the illustrative config to `mybatis/mybatis-config.xml` while keeping the Mapper at `mapper/HealthMapper.xml` from the classpath root. Which paths need updating?
 
-**Gợi ý:** lời gọi mở cấu hình đổi thành `mybatis/mybatis-config.xml`. Đường dẫn Mapper vẫn là `mapper/HealthMapper.xml` vì nó không tự tương đối theo thư mục cấu hình.
+**Hint:** Change the call opening the config to `mybatis/mybatis-config.xml`. The Mapper path stays `mapper/HealthMapper.xml` because it is not automatically relative to the config directory.
 
-### Bài tập 2: Chẩn đoán lỗi triển khai
+### Exercise 2: Diagnose a Deployment Error
 
-Chương trình dùng `new FileReader("src/main/resources/mybatis-config.xml")` chạy được trong IDE nhưng thất bại khi triển khai JAR. Hãy giải thích và thay bằng mẫu phù hợp.
+A program using `new FileReader("src/main/resources/mybatis-config.xml")` works in the IDE but fails when deployed as a JAR. Explain why and replace it with the right pattern.
 
-**Gợi ý:** đường dẫn đang phụ thuộc thư mục mã nguồn và working directory. Dùng `Resources.getResourceAsReader` hoặc `getResourceAsStream` với tên tài nguyên classpath.
+**Hint:** That path depends on the source tree and working directory. Use `Resources.getResourceAsReader` or `getResourceAsStream` with the classpath resource name.
 
-### Bài tập 3: Kiểm tra encoding
+### Exercise 3: Check Encoding
 
-XML chứa một giá trị tiếng Việt, file được lưu UTF-8 nhưng Reader được tạo bằng charset khác. Thêm `encoding="UTF-8"` vào XML có bảo đảm sửa được kết quả không?
+An XML file contains a Vietnamese value, saved as UTF-8, while the `Reader` is created with another charset. Does adding `encoding="UTF-8"` inside the XML guarantee fixing the result?
 
-**Gợi ý:** không. Reader đã giải mã byte; cần chọn đúng charset khi tạo Reader hoặc đưa InputStream cho XML parser xử lý encoding.
+**Hint:** No. The `Reader` has already decoded the bytes; choose the right charset when creating the `Reader` or pass an `InputStream` for the XML parser to handle encoding.
 
-### Bài tập 4: Phân loại thành công của bootstrap
+### Exercise 4: Classify Bootstrap Success
 
-Factory dựng thành công nhưng Mapper báo thiếu bảng khi chạy truy vấn đầu tiên. Đây có nhất thiết là lỗi `Resources` không?
+The factory builds cleanly, yet the Mapper reports a missing table on the first query. Is this necessarily a `Resources` error?
 
-**Gợi ý:** không. Cấu hình có thể đã được mở và phân tích đúng. Cần kiểm tra schema, nguồn dữ liệu thực tế và SQL được gọi.
+**Hint:** No. The configuration may have opened and parsed properly. Check the schema, actual data source, and executed SQL.
 
-### Bài tập 5: Phát hiện tài nguyên trùng tên
+### Exercise 5: Detect Duplicate Resource Names
 
-Một dependency và ứng dụng đều có `mybatis-config.xml`. Hãy nêu cách quan sát tài nguyên được tìm thấy và cách giảm sự phụ thuộc vào thứ tự classloader.
+Both a dependency and the application contain `mybatis-config.xml`. Explain how to observe which resource is found and how to reduce reliance on classloader order.
 
-**Gợi ý:** quan sát `getResourceURL`, liệt kê các ứng viên bằng classloader thích hợp, rồi tổ chức tên hoặc vị trí cấu hình rõ ràng thay vì dựa vào việc ưu tiên tình cờ.
+**Hint:** Inspect `getResourceURL`, enumerate candidates using the appropriate classloader, and organize configuration names or locations clearly rather than relying on accidental precedence.
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Tên truyền cho `Resources` là tên tài nguyên trong runtime classpath. Nó thường không chứa `src/main/resources`, không phụ thuộc working directory và dùng dấu `/` để thể hiện các thư mục logic.
+Names passed to `Resources` are resource names on the runtime classpath. They normally exclude `src/main/resources`, do not depend on the working directory, and use `/` to express logical folders.
 
-Mở Reader hoặc InputStream trong phạm vi tài nguyên rõ ràng, dựng factory rồi đóng nguồn đọc. Factory được dùng lại; các phiên truy cập dữ liệu được mở và đóng theo công việc.
+Open a `Reader` or `InputStream` in a clear resource scope, build the factory, then close the reader/stream. The factory is reused; data access sessions are opened and closed per task.
 
-Khi gặp lỗi, xác định đúng giai đoạn: tìm tài nguyên, giải mã ký tự, phân tích XML, nạp Mapper, nạp driver hay thực thi SQL. Cách tách này giúp hoàn thiện thiết lập MyBatis và tạo nền tảng ổn định cho ánh xạ, giao dịch, cache, batch và tích hợp ứng dụng Java.
+When errors occur, pinpoint the stage: locating resources, decoding characters, parsing XML, loading Mappers, loading drivers, or executing SQL. This separation completes MyBatis setup and lays a stable foundation for mapping, transactions, caching, batching, and Java application integration.

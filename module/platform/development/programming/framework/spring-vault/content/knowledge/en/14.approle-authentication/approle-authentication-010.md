@@ -1,88 +1,88 @@
-# Tách đơn vị cấp danh tính khỏi tiến trình sử dụng secret
+# Separating the Identity Issuer from the Secret-Consuming Process
 
-## 1. Vấn đề: ai cấp quyền đăng nhập cho ứng dụng?
+## 1. The Problem: Who Grants Login Authority to the Application?
 
-Trong Spring Vault, ứng dụng Java thường truy cập HashiCorp Vault thông qua `VaultTemplate`/`VaultOperations`. Để đọc một bí mật KV, gọi Transit encryption hoặc PKI, ứng dụng cần có **Vault token** mang policy phù hợp. Với một workload không có cơ chế danh tính nền tảng thuận tiện (chẳng hạn máy ảo chạy batch job, ứng dụng bên ngoài Kubernetes hoặc dịch vụ tự quản), **AppRole** là một cách xác thực dành cho máy.
+In Spring Vault, a Java application typically accesses HashiCorp Vault through `VaultTemplate`/`VaultOperations`. To read a KV secret, call Transit encryption, or use PKI, the application needs a **Vault token** carrying the appropriate policy. For a workload without a convenient platform-native identity mechanism (such as a VM running batch jobs, an application outside Kubernetes, or a self-managed service), **AppRole** is an authentication method built for machines.
 
-AppRole sử dụng hai giá trị đầu vào: `role_id` xác định vai trò và `secret_id` làm yếu tố chứng thực. Ứng dụng gửi cặp này tới `auth/approle/login` để đổi lấy client token. Token mới được dùng trong các yêu cầu đọc secret.
+AppRole takes two inputs: `role_id` identifies the role and `secret_id` serves as the proof credential. The application submits this pair to `auth/approle/login` in exchange for a client token. That new token is then used for secret-read requests.
 
-Thiết kế dễ mắc lỗi là để **chính tiến trình sử dụng secret** giữ một Vault token đặc quyền, tự tạo AppRole, tự cấp `secret_id` và tự đọc mọi dữ liệu. Khi tiến trình bị xâm nhập, kẻ tấn công có thể vừa lấy dữ liệu vừa tạo thêm danh tính để duy trì quyền truy cập.
+An error-prone design lets **the secret-consuming process itself** hold a privileged Vault token, create AppRoles, mint `secret_id` values, and read all data on its own. If that process is compromised, an attacker can both exfiltrate data and mint additional identities to maintain persistence.
 
-Giải pháp là phân định rõ:
+The solution is a clear separation of roles:
 
-- **Đơn vị quản trị (administrator/platform):** tạo auth mount, policy và AppRole; quyết định ứng dụng được phép truy cập những path nào.
-- **Đơn vị cấp danh tính (issuer/provisioner):** được ủy quyền tạo `secret_id` cho AppRole đã tồn tại, chuyển thông tin bootstrap qua kênh bảo vệ. Issuer không cần quyền đọc secret nghiệp vụ.
-- **Tiến trình tiêu thụ (consumer):** nhận `role_id` và một `secret_id` còn hiệu lực, đăng nhập lấy Vault token theo policy tối thiểu; dùng token này cho `VaultTemplate`. Consumer không được quyền quản trị AppRole hoặc phát hành thêm `secret_id`.
+- **Administrator / platform unit:** creates auth mounts, policies, and AppRoles; decides which paths the application may access.
+- **Identity issuer / provisioner:** authorized to generate `secret_id` values for an existing AppRole and deliver bootstrap information over a protected channel. The issuer needs no permission to read business secrets.
+- **Consumer process:** receives a `role_id` and a valid `secret_id`, logs in to obtain a least-privilege Vault token, and passes that token to `VaultTemplate`. The consumer has no permission to administer AppRoles or mint additional `secret_id` values.
 
-Tách vai trò **không nhất thiết là ba sản phẩm hoặc ba máy chủ khác nhau**; điều quan trọng là có danh tính, quyền hạn, vòng đời và kênh chuyển giao riêng. Trong thực tế, issuer có thể là một job triển khai, dịch vụ cấp danh tính hoặc thành phần bootstrap có danh tính được xác minh bằng hệ thống bên ngoài.
+Separating roles **does not necessarily require three different products or three separate servers**; what matters is having distinct identities, permissions, lifecycles, and delivery channels. In practice, the issuer may be a deployment job, an identity service, or a bootstrap component whose own identity is verified by an external system.
 
-## 2. Cơ chế AppRole và ba loại thông tin xác thực
+## 2. The AppRole Mechanism and Three Credential Artifacts
 
-| Giá trị | Ai cấp / giữ? | Mức nhạy cảm và vòng đời | Dùng để làm gì? |
+| Value | Who Issues / Holds It? | Sensitivity and Lifecycle | What Is It Used For? |
 | --- | --- | --- | --- |
-| `role_id` | Vault tạo; platform phân phối cho consumer | Là định danh, **không nên coi là mật khẩu**; vẫn nên hạn chế phát tán | Chọn AppRole khi đăng nhập |
-| `secret_id` | Vault tạo theo yêu cầu từ issuer có quyền | **Là bí mật**; có TTL, số lần dùng và có thể bị hủy | Kết hợp với `role_id` để đăng nhập |
-| `client_token` | Vault cấp sau khi AppRole login thành công | **Là bí mật**; mang policy, TTL và khả năng renewal riêng | Xác thực các lệnh đọc/ghi Vault tiếp theo |
+| `role_id` | Created by Vault; distributed to consumer by platform | An identifier, **should not be treated as a password**; still limit unnecessary exposure | Selects the AppRole at login |
+| `secret_id` | Generated by Vault upon request from an authorized issuer | **A secret**; has TTL, use count, and can be destroyed | Paired with `role_id` to log in |
+| `client_token` | Issued by Vault after AppRole login succeeds | **A secret**; carries policies, TTL, and individual renewability | Authenticates subsequent Vault read/write requests |
 
-Cần phân biệt thêm **response wrapping token** với ba giá trị trên. Đây là một token ngắn hạn chỉ được dùng để **mở gói một phản hồi** (ví dụ kết quả tạo `secret_id`) một lần. Issuer có thể giao wrapping token cho consumer thay vì giao trực tiếp `secret_id`.
+Also distinguish a **response-wrapping token** from these three artifacts. It is a short-lived token used solely to **unwrap one response** (such as a `secret_id` creation response) a single time. The issuer can hand a wrapping token to the consumer instead of handing over the `secret_id` directly.
 
-> AppRole không tự kiểm chứng rằng tiến trình nhận `secret_id` là tiến trình hợp pháp. Việc xác minh workload, kiểm soát người nhận và bảo vệ đường chuyển giao vẫn là trách nhiệm của issuer/hạ tầng triển khai.
+> AppRole does not inherently verify that the process receiving a `secret_id` is the legitimate process. Verifying the workload, controlling the recipient, and protecting the delivery channel remain the responsibility of the issuer and deployment infrastructure.
 
-### Luồng đăng nhập
+### Login Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant A as Platform/Admin
-    participant I as Issuer có quyền cấp SecretID
+    participant I as Issuer authorized to issue SecretID
     participant V as HashiCorp Vault
     participant C as Java consumer (Spring Vault)
 
-    A->>V: Cấu hình policy + AppRole
-    I->>V: Xin SecretID của AppRole (issuer token)
-    V-->>I: Wrapping token ngắn hạn
-    I-->>C: Cấp role_id + wrapping token
-    C->>V: Unwrap token một lần
+    A->>V: Configure policy + AppRole
+    I->>V: Request SecretID for AppRole (issuer token)
+    V-->>I: Short-lived wrapping token
+    I-->>C: Deliver role_id + wrapping token
+    C->>V: Unwrap token once
     V-->>C: secret_id
     C->>V: AppRole login (role_id, secret_id)
-    V-->>C: Client token giới hạn quyền
-    C->>V: KV/Transit/PKI request qua VaultTemplate
-    V-->>C: Kết quả theo policy
+    V-->>C: Least-privilege client token
+    C->>V: KV/Transit/PKI requests via VaultTemplate
+    V-->>C: Result per policy
 ```
 
-Các ranh giới bảo mật trong sơ đồ là:
+The security boundaries in this diagram are:
 
-1. **Issuer token** chỉ được dùng cho API cấp `secret_id` của một AppRole cụ thể.
-2. **Wrapping token** chỉ được chuyển cho đúng consumer; hết hạn nhanh và không thể unwrap lần hai.
-3. **Client token của consumer** chỉ có quyền đọc/thực thi nghiệp vụ đã khai báo, không thể tự sửa policy hay tạo `secret_id` mới.
-4. Một consumer bị xâm nhập vẫn có rủi ro mất token hoặc secret đang được phép dùng. Tách issuer giới hạn mức quyền bị lộ và khả năng cấp thêm danh tính, **không loại bỏ hoàn toàn hậu quả xâm nhập**.
+1. **The issuer token** can only call the `secret_id` creation API for one specific AppRole.
+2. **The wrapping token** is delivered strictly to the intended consumer; it expires quickly and cannot be unwrapped twice.
+3. **The consumer's client token** can only read/execute declared business operations and cannot alter policies or create new `secret_id` values.
+4. A compromised consumer still risks exposing the token or secrets it is permitted to access. Separating the issuer limits the blast radius of exposed privileges and stops the consumer from minting extra identities, though it **does not eliminate all consequences of a compromise**.
 
-## 3. Thiết lập policy và AppRole theo nguyên tắc quyền tối thiểu
+## 3. Setting Up Policies and AppRoles with Least Privilege
 
-Ví dụ: ứng dụng `order-service` cần đọc một secret ở KV v2 mount tên `kv`, path logic `apps/order-service`. Nó không cần quyền ghi KV, tạo SecretID, quản trị token, truy cập Transit hay PKI.
+Example: the `order-service` application needs to read one secret at KV v2 mount `kv`, logical path `apps/order-service`. It does not need permission to write KV, create SecretIDs, manage tokens, or access Transit or PKI.
 
-### 3.1. Policy nghiệp vụ dành cho consumer
+### 3.1. Business Policy for the Consumer
 
-Nội dung HCL của policy `order-reader`:
+HCL content of the `order-reader` policy:
 
 ```hcl
-# KV v2: quyền đọc dữ liệu nằm dưới <mount>/data/<logical-path>.
+# KV v2: data read access lives under <mount>/data/<logical-path>.
 path "kv/data/apps/order-service" {
   capabilities = ["read"]
 }
 ```
 
-Một quản trị viên có quyền cấu hình Vault lưu HCL này trong `order-reader.hcl` rồi nạp:
+An administrator authorized to configure Vault saves this HCL in `order-reader.hcl` and loads it:
 
 ```bash
 vault policy write order-reader order-reader.hcl
 ```
 
-Nếu dùng KV v1, path và cách gọi API sẽ khác. Với KV v2, policy cần nhắm tới `kv/data/apps/order-service` dù mã Java gọi đường dẫn logic `apps/order-service`.
+If using KV v1, the path and API calls differ. For KV v2, the policy must target `kv/data/apps/order-service` even though Java code calls the logical path `apps/order-service`.
 
-### 3.2. Tạo AppRole cho consumer
+### 3.2. Creating the AppRole for the Consumer
 
-Người quản trị bật auth method một lần (nếu chưa bật), sau đó tạo AppRole:
+The administrator enables the auth method once (if not already enabled) and creates the AppRole:
 
 ```bash
 vault auth enable approle
@@ -98,24 +98,24 @@ vault write auth/approle/role/order-reader \
 vault read -field=role_id auth/approle/role/order-reader/role-id
 ```
 
-Thao tác `vault auth enable approle` sẽ lỗi nếu mount đó đã tồn tại; trong automation cần kiểm tra trạng thái trước thay vì bật lại mỗi lần.
+`vault auth enable approle` will fail if that mount already exists; in automation, check mount status first instead of re-enabling every run.
 
-Ý nghĩa các tham số quan trọng:
+Meaning of key parameters:
 
-| Tham số | Tác động | Cần chú ý |
+| Parameter | Effect | Important Note |
 | --- | --- | --- |
-| `bind_secret_id=true` | Yêu cầu SecretID cùng RoleID khi login | Tránh vô tình cho phép đăng nhập chỉ bằng RoleID |
-| `token_policies="order-reader"` | Giới hạn quyền của client token mới | Không cấp policy issuer/admin cho consumer |
-| `token_ttl="20m"` | TTL ban đầu được đề xuất cho token | TTL thực tế còn phụ thuộc cấu hình server, mount và policy |
-| `token_max_ttl="1h"` | Giới hạn thời gian gia hạn token theo AppRole | Consumer cần cách xác thực lại khi không thể gia hạn |
-| `secret_id_ttl="10m"` | SecretID hết hạn nếu chưa dùng đúng hạn | Khoảng cấp → chuyển → login phải đủ nhanh |
-| `secret_id_num_uses=1` | SecretID dùng được một lần cho login | Phải cấp SecretID **mới** cho lần đăng nhập lại |
+| `bind_secret_id=true` | Requires SecretID alongside RoleID at login | Prevents accidentally allowing login with RoleID alone |
+| `token_policies="order-reader"` | Restricts permissions of new client tokens | Never attach issuer/admin policies to consumers |
+| `token_ttl="20m"` | Suggested initial TTL for issued tokens | Actual TTL also depends on server, mount, and policy settings |
+| `token_max_ttl="1h"` | AppRole cap on token renewal lifetime | Consumer needs a re-auth path once renewal is exhausted |
+| `secret_id_ttl="10m"` | SecretID expires if unused within window | Issue → transfer → login must complete quickly enough |
+| `secret_id_num_uses=1` | SecretID allows one login | A **fresh** SecretID must be issued for any re-login |
 
-Các giá trị TTL chỉ là **ví dụ bài học**, cần thiết kế theo độ trễ deploy, thời gian sống workload và khả năng nhận lại danh tính. Có thể bổ sung `secret_id_bound_cidrs` hoặc `token_bound_cidrs` khi mạng ổn định và cấu hình NAT/proxy được hiểu rõ. Không dùng CIDR sai khiến job production bị khóa ngoài.
+These TTL values are **lesson examples** and must be tuned for deployment latency, workload lifetime, and re-authentication capabilities. You can add `secret_id_bound_cidrs` or `token_bound_cidrs` once networking is stable and NAT/proxy behavior is well understood. Avoid misconfigured CIDRs that lock out production jobs.
 
-### 3.3. Policy riêng của issuer
+### 3.3. Dedicated Policy for the Issuer
 
-Issuer cần được phép **tạo SecretID của chính role `order-reader`**. Policy minh họa:
+The issuer needs permission to **create SecretIDs specifically for the `order-reader` role**. Illustrative policy:
 
 ```hcl
 path "auth/approle/role/order-reader/secret-id" {
@@ -123,61 +123,61 @@ path "auth/approle/role/order-reader/secret-id" {
 }
 ```
 
-Admin cấp policy này cho danh tính xác thực của issuer (ví dụ một workload trong môi trường CI/CD được Vault tin cậy). Token issuer **không có** quyền đọc `kv/data/apps/order-service` theo policy vừa nêu, và consumer **không được** nhận token issuer.
+The admin attaches this policy to the issuer's authenticated identity (for instance, a CI/CD workload trusted by Vault). Under this policy, the issuer token **cannot** read `kv/data/apps/order-service`, and the consumer **must never** receive the issuer token.
 
-Việc tạo/sửa AppRole, đổi `token_policies` hoặc đổi cấu hình của auth mount là quyền quản trị khác; không thêm chúng vào policy issuer. Để quản lý nhiều dịch vụ, hãy hạn chế path issuer theo từng AppRole, tránh wildcard chung cho cả `auth/approle/role/*`.
+Creating/editing AppRoles, changing `token_policies`, or modifying auth mounts are separate administrative privileges; do not add them to the issuer policy. When managing multiple services, scope issuer paths per AppRole and avoid broad wildcards like `auth/approle/role/*`.
 
-## 4. Cấp SecretID qua response wrapping
+## 4. Issuing SecretIDs via Response Wrapping
 
-Nếu issuer trực tiếp trả `secret_id` qua log deploy, artifact CI, biến môi trường dài hạn hay chat thì các hệ thống trung gian có thể lưu lại bí mật. **Response wrapping** giúp thu hẹp phạm vi lộ secret: Vault giữ phản hồi gốc, trả về một wrapping token có TTL ngắn để consumer tự mở gói.
+If the issuer emits raw `secret_id` values through deploy logs, CI artifacts, long-lived environment variables, or chat, intermediate systems may retain the secret. **Response wrapping** narrows the exposure window: Vault retains the original response and returns a short-TTL wrapping token for the consumer to unwrap itself.
 
-Trên danh tính issuer đã được cấp policy phù hợp:
+Using the issuer identity granted the appropriate policy:
 
 ```bash
-# Ví dụ CLI: yêu cầu Vault wrap phản hồi tạo SecretID trong 5 phút.
+# CLI example: ask Vault to wrap the SecretID creation response for 5 minutes.
 vault write -wrap-ttl=5m -f auth/approle/role/order-reader/secret-id
 ```
 
-Kết quả được wrap chứa thông tin như `wrapping_token` và `wrapping_accessor`. Issuer chỉ chuyển **wrapping token** cùng `role_id` cho đúng consumer qua kênh triển khai có kiểm soát. Không đưa wrapping token vào log, commit Git, tài liệu ticket hoặc message queue không được bảo vệ.
+The wrapped result includes fields such as `wrapping_token` and `wrapping_accessor`. The issuer passes only the **wrapping token** and `role_id` to the intended consumer over a controlled deployment channel. Never place wrapping tokens in logs, Git commits, tickets, or unprotected message queues.
 
-Sau khi nhận, consumer hoặc bootstrap helper thực hiện:
+Upon receipt, the consumer or a bootstrap helper runs:
 
 ```bash
-# Chạy trên nơi nhận, dùng token wrap nhận riêng từ issuer.
+# Run on the recipient using the wrapping token received from the issuer.
 vault unwrap "$WRAPPING_TOKEN"
 ```
 
-Vault trả phản hồi gốc gồm `secret_id` và thông tin liên quan. Unwrap thành công sẽ tiêu thụ wrapping token; dùng lại token này phải thất bại. Consumer phải thực hiện bước này **trước khi wrapping TTL hết hạn**, rồi hoàn tất AppRole login **trước khi SecretID TTL hết hạn**. Hai TTL có ý nghĩa khác nhau.
+Vault returns the original payload containing `secret_id` and related metadata. A successful unwrap consumes the wrapping token; reusing it fails. The consumer must complete this step **before the wrapping TTL expires**, and then complete AppRole login **before the SecretID TTL expires**. The two TTLs govern different windows.
 
-Tách khâu cấp và khâu dùng có thể được hiện thực theo các cách sau:
+Separating issuance from consumption can be implemented in several ways:
 
-- Job triển khai được xác thực tới Vault, cấp một SecretID mới cho mỗi instance, wrap kết quả và đưa wrapping token tới nơi khởi động instance.
-- Một bootstrap helper riêng nhận wrapping token, unwrap trong vùng tin cậy rồi chuyển SecretID cho tiến trình Java qua file tạm có quyền truy cập hạn chế hoặc IPC bảo vệ.
-- Với workload đã có danh tính nền tảng mạnh như Kubernetes service account hoặc cloud IAM, cân nhắc dùng trực tiếp auth method của nền tảng thay cho việc duy trì kênh phân phối SecretID.
+- A deployment job authenticates to Vault, generates a fresh SecretID per instance, wraps the response, and passes the wrapping token to the instance launcher.
+- A separate bootstrap helper receives the wrapping token, unwraps it inside a trusted boundary, and hands the SecretID to the Java process via a permission-restricted temporary file or protected IPC.
+- For workloads with strong platform-native identities such as Kubernetes service accounts or cloud IAM, consider using the platform auth method directly instead of maintaining a SecretID distribution channel.
 
-**Giới hạn:** response wrapping bảo vệ phản hồi trong quá trình chuyển giao và phát hiện được việc unwrap trước đó, nhưng không thay thế xác thực người nhận. Kẻ tấn công lấy được wrapping token còn hiệu lực có thể unwrap trước consumer hợp pháp. Issuer cần xác minh nơi cấp, còn consumer phải báo lỗi rõ khi token đã bị tiêu thụ hay hết hạn.
+**Limitation:** response wrapping protects the payload in transit and detects premature unwrapping, but it does not replace authenticating the recipient. An attacker who intercepts a valid wrapping token can unwrap it before the legitimate consumer. The issuer must verify the destination, and the consumer must fail loudly if a token was already consumed or expired.
 
-## 5. Consumer đăng nhập rồi mới đọc secret
+## 5. Consumer Logs In Before Reading Secrets
 
-### 5.1. Đổi RoleID/SecretID lấy client token
+### 5.1. Exchanging RoleID/SecretID for a Client Token
 
-Sau bootstrap, consumer có cặp `role_id`/`secret_id`. API AppRole login không yêu cầu consumer phải mang sẵn một token issuer:
+After bootstrapping, the consumer holds a `role_id`/`secret_id` pair. The AppRole login API does not require the consumer to hold an issuer token:
 
 ```bash
-# Chỉ minh họa trên môi trường thử nghiệm riêng;
-# tránh nhập bí mật trực tiếp trong shell có lưu history hoặc transcript.
+# For illustration in an isolated test environment only;
+# avoid typing secrets directly in shells that record history or transcripts.
 vault write auth/approle/login \
   role_id="$VAULT_ROLE_ID" \
   secret_id="$VAULT_SECRET_ID"
 ```
 
-Phản hồi có `auth.client_token`, TTL và danh sách policy của token. Spring Vault có thể thực hiện bước đăng nhập này thông qua AppRole authentication và dùng token khi gọi Vault API.
+The response contains `auth.client_token`, TTL, and the token's policy list. Spring Vault performs this login step via AppRole authentication and attaches the token when calling Vault APIs.
 
-Không truyền `role_id`/`secret_id` trong từng request đọc secret; chúng là đầu vào **đăng nhập**, còn token phiên là đầu vào **truy cập dữ liệu**. Không chia sẻ client token của một instance cho tất cả workload khi không có lý do kiến trúc và cơ chế bảo vệ tương ứng.
+Never pass `role_id`/`secret_id` on every secret-read call; they are **login** inputs, whereas the session token is the **data access** input. Never share one instance's client token across all workloads without an explicit architectural justification and matching safeguards.
 
-### 5.2. Tích hợp Spring Cloud Vault
+### 5.2. Spring Cloud Vault Integration
 
-Khi dự án đã dùng Spring Cloud Vault tương thích với phiên bản Spring Boot hiện tại, cấu hình ví dụ:
+When a project uses Spring Cloud Vault compatible with the active Spring Boot version, an example configuration is:
 
 ```yaml
 spring:
@@ -195,15 +195,15 @@ app:
     order-secret-path: apps/order-service
 ```
 
-`VAULT_ROLE_ID` và `VAULT_SECRET_ID` trong YAML là **placeholder**, không phải giá trị thực. Với production, nguồn cung cấp SecretID nên là kết quả bootstrap an toàn và chỉ tồn tại trong thời gian cần thiết; biến môi trường có thể bị lộ qua quyền truy cập tiến trình, dump và công cụ chẩn đoán. Có thể thay property source bằng cơ chế cấp secret tại runtime phù hợp kiến trúc.
+`VAULT_ROLE_ID` and `VAULT_SECRET_ID` in YAML are **placeholders**, not literal values. In production, the SecretID source should come from secure bootstrapping and persist only as long as needed; environment variables can be exposed through process inspection, dumps, and diagnostic tools. You can swap the property source for a runtime secret provider suited to your architecture.
 
-Tùy phiên bản Spring Cloud Vault và cách dùng Vault như nguồn cấu hình ứng dụng, dự án còn cần cấu hình `spring.config.import`/bootstrap. Các property trên mô tả **cách chọn AppRole authentication**; tự chúng không đảm bảo mọi integration mode đều đã được bật.
+Depending on your Spring Cloud Vault version and whether Vault acts as a config source, the project may also require `spring.config.import`/bootstrap configuration. The properties above configure **how AppRole authentication is selected**; on their own they do not guarantee every integration mode is enabled.
 
-Đối với ứng dụng dùng **Spring Vault thuần**, có thể khởi tạo `AppRoleAuthentication` bằng `AppRoleAuthenticationOptions` và `RestOperations` rồi cấp `ClientAuthentication` cho cấu hình Vault. Điểm cốt lõi vẫn là tách code bootstrap nhận SecretID khỏi service đọc dữ liệu; không gọi endpoint tạo SecretID từ trong service nghiệp vụ.
+For applications using **plain Spring Vault**, you can instantiate `AppRoleAuthentication` with `AppRoleAuthenticationOptions` and `RestOperations` and supply `ClientAuthentication` in Vault configuration. The core principle remains separating bootstrap code that obtains SecretID from the data-reading service; never call SecretID creation endpoints from inside business services.
 
-### 5.3. Service nghiệp vụ chỉ nhận VaultOperations
+### 5.3. Business Service Receives Only `VaultOperations`
 
-Ví dụ một service dùng lại `VaultOperations` để đọc KV v2:
+Example service using `VaultOperations` to read KV v2:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -247,103 +247,102 @@ public final class OrderSettingsRepository {
 }
 ```
 
-Service không biết issuer là ai, không đọc `secret_id` và không gọi `auth/approle/role/.../secret-id`. Nó chỉ nhìn thấy API `VaultOperations` và đường dẫn logic đã cấu hình. Nếu đổi cách cấp danh tính sang Kubernetes auth sau này, mã đọc KV có thể giữ nguyên.
+The service does not know who the issuer is, never reads `secret_id`, and never calls `auth/approle/role/.../secret-id`. It sees only the `VaultOperations` API and configured logical path. If identity provisioning later switches to Kubernetes Auth, the KV reading code stays unchanged.
 
-Trong ứng dụng thực, tránh in `response.getData()` hoặc giá trị trả về ra log. Các giá trị như signing key cũng không nên đưa vào exception message, HTTP response hay metric label.
+In real applications, avoid printing `response.getData()` or returned values to logs. Values like a signing key must also stay out of exception messages, HTTP responses, and metric labels.
 
-## 6. Vòng đời danh tính: SecretID một lần và token có TTL
+## 6. Identity Lifecycle: Single-Use SecretIDs and TTL-Bounded Tokens
 
-Tách issuer/consumer chỉ hoàn chỉnh khi có **đường tái cấp danh tính**. Với `secret_id_num_uses=1`, SecretID sẽ bị tiêu thụ khi login đầu tiên thành công. Khi client token bị thu hồi, không thể gia hạn hoặc không thể sử dụng tiếp, consumer không được giả định rằng nó có thể login lại bằng SecretID cũ.
+Separating issuer and consumer is only complete with a **re-issuance path**. With `secret_id_num_uses=1`, the SecretID is consumed on the first successful login. Once the client token is revoked, hits its renewal limit, or otherwise becomes unusable, the consumer must not assume it can re-login with the old SecretID.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Bootstrap: Instance khởi động
-    Bootstrap --> SecretIDMoi: Issuer cấp danh tính
-    SecretIDMoi --> Login: Unwrap + AppRole login
-    Login --> DangHoatDong: Nhận client token
-    DangHoatDong --> DangHoatDong: Renew token nếu được phép
-    DangHoatDong --> CanTaiXacThuc: Hết khả năng renew / token bị thu hồi
-    CanTaiXacThuc --> SecretIDMoi: Bootstrap lại với issuer
-    DangHoatDong --> [*]: Shutdown / revoke có kiểm soát
+    [*] --> Bootstrap: Instance starts
+    Bootstrap --> NewSecretID: Issuer supplies identity
+    NewSecretID --> Login: Unwrap + AppRole login
+    Login --> Active: Receives client token
+    Active --> Active: Renew token if permitted
+    Active --> NeedsReauth: Renewal exhausted / token revoked
+    NeedsReauth --> NewSecretID: Re-bootstrap with issuer
+    Active --> [*]: Controlled shutdown / revocation
 ```
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Token còn hiệu lực và được phép renew | Session manager thực hiện gia hạn theo cấu hình; service tiếp tục dùng Vault |
-| Token hết hạn / hết max TTL | Consumer lấy SecretID mới từ issuer và login lại, hoặc khởi động lại bằng bootstrap mới |
-| SecretID một lần đã dùng | Không dùng lại cùng SecretID để tái xác thực |
-| Instance bị thay thế | Issuer tạo SecretID riêng cho instance mới; nếu cần thì thu hồi token/SecretID cũ |
-| Nhiều instance chạy đồng thời | Không phân phát một SecretID giới hạn một lần dùng cho nhiều instance |
-| Issuer không sẵn sàng | Phải có chiến lược vận hành phù hợp: token còn hạn có thể tiếp tục phục vụ, nhưng bootstrap/re-auth mới sẽ bị ảnh hưởng |
+| Token valid and renewable | Session manager renews per configuration; service continues using Vault |
+| Token expired / reached max TTL | Consumer acquires a fresh SecretID from the issuer and re-logs in, or restarts with a fresh bootstrap |
+| Single-use SecretID already spent | Never reuse the same SecretID to re-authenticate |
+| Instance replaced | Issuer mints a dedicated SecretID for the new instance; revoke old tokens/SecretIDs if needed |
+| Multiple instances running concurrently | Never distribute a single-use SecretID across multiple instances |
+| Issuer unavailable | Operational strategy required: active valid tokens keep working, but new bootstraps/re-auths will be impacted |
 
-Lưu ý một trade-off quan trọng: `secret_id_num_uses=1` giảm khả năng tái sử dụng bí mật bị đánh cắp, nhưng cũng đòi hỏi **mỗi lần xác thực lại có một SecretID mới**. Một tích hợp Spring Vault chỉ nhận SecretID cố định từ biến môi trường lúc khởi động sẽ không tự tạo được SecretID khác. Muốn tự hồi phục sau khi token hết hạn, phải thiết kế lại lớp bootstrap hoặc có một cơ chế phân phối SecretID định kỳ; đừng giả định `VaultTemplate` lo toàn bộ việc này.
+Note an important trade-off: `secret_id_num_uses=1` reduces the reuse window of stolen credentials, yet requires **a fresh SecretID for every re-authentication**. A Spring Vault integration that only reads a static SecretID from a startup environment variable cannot mint another SecretID on its own. To self-recover after token expiration, redesign the bootstrap layer or provide periodic SecretID distribution; do not assume `VaultTemplate` handles all of this automatically.
 
-**Client token renewal** và **dynamic secret lease renewal** là hai vòng đời khác nhau. Nếu ứng dụng còn đọc database credentials động, transit key metadata hoặc chứng chỉ PKI, cần có cơ chế quản lý thời hạn/rotation tương ứng; việc token AppRole còn sống không bảo đảm mọi credential đã cấp còn hợp lệ.
+**Client token renewal** and **dynamic secret lease renewal** are two distinct lifecycles. If the app also reads dynamic database credentials, transit key metadata, or PKI certificates, manage their corresponding leases/rotations separately; a live AppRole token does not guarantee all previously issued secrets remain valid.
 
-## 7. Thu hồi quyền và phản ứng sự cố
+## 7. Revoking Privileges and Incident Response
 
-Một quy trình an toàn cần thu hồi được quyền ở cả nơi cấp và nơi sử dụng:
+A secure workflow must support revocation on both the issuing and consuming sides:
 
-- **Nghi ngờ lộ wrapping token:** nếu token chưa unwrap, cần vô hiệu hóa/chặn quy trình bootstrap và cấp một gói mới; nếu có dấu hiệu đã unwrap, coi SecretID có nguy cơ lộ và xử lý như lộ credential.
-- **Nghi ngờ lộ SecretID:** hủy SecretID qua API quản trị phù hợp và cấp lại cho instance hợp lệ; nếu đã dùng để login, cũng cần xử lý client token được phát hành.
-- **Nghi ngờ lộ client token:** thu hồi token hoặc token accessor bằng danh tính có quyền tương ứng, kiểm tra audit và thay instance/credential khi cần.
-- **Issuer bị xâm nhập:** vô hiệu hóa danh tính issuer, chặn tạo SecretID mới, xem xét các SecretID/token đã phát hành và khôi phục kênh cấp danh tính.
-- **Policy cần giảm quyền:** cập nhật policy một cách kiểm soát, kiểm tra các token đang lưu hành và thu hồi những token cần loại bỏ ngay; chỉ đổi policy cấu hình mà không xét phiên cũ có thể để lại truy cập ngoài ý muốn.
+- **Suspected wrapping token leak:** if not yet unwrapped, halt/invalidate the bootstrap flow and issue a fresh bundle; if signs show it was already unwrapped, treat the SecretID as potentially compromised and respond accordingly.
+- **Suspected SecretID leak:** destroy the SecretID via the appropriate admin API and re-issue for legitimate instances; if already used to log in, also inspect and handle any issued client tokens.
+- **Suspected client token leak:** revoke the token or token accessor using an appropriately authorized identity, review audits, and rotate instances/credentials as needed.
+- **Compromised issuer:** disable the issuer identity, block new SecretID generation, audit issued SecretIDs/tokens, and restore a trusted issuance channel.
+- **Need to tighten policy permissions:** update the policy in a controlled manner, inspect active tokens, and immediately revoke any tokens that must lose access; editing a policy without addressing active sessions can leave stale access if tokens are not evaluated properly.
 
-Không cấp cho consumer quyền `auth/approle/role/<role>/secret-id` hoặc quyền quản trị auth method chỉ để giúp nó “tự phục hồi”. Nếu cần tự động re-bootstrap, cấp quyền hẹp cho một **thành phần danh tính riêng**, được xác thực và giám sát.
+Never grant `auth/approle/role/<role>/secret-id` or auth-method administration permissions to the consumer merely to let it "self-heal." If automated re-bootstrapping is needed, grant narrow permissions to a **separate, authenticated, and monitored identity component**.
 
-## 8. Lỗi thường gặp và cách xác định nguyên nhân
+## 8. Common Errors and Root-Cause Identification
 
-| Triệu chứng | Nguyên nhân thường gặp | Điểm kiểm tra |
+| Symptom | Common Cause | Where to Check |
 | --- | --- | --- |
-| Không unwrap được response | Wrapping token hết hạn, đã unwrap hoặc bị chuyển nhầm | TTL, audit event, kênh chuyển giao và danh tính người nhận |
-| AppRole login thất bại | RoleID/SecretID sai, SecretID hết hạn/đã hết lượt dùng, ràng buộc CIDR không khớp | Trạng thái AppRole, giới hạn sử dụng, IP thực tế sau proxy/NAT |
-| Login thành công nhưng đọc KV lỗi `403` | Token chỉ có policy sai path, nhầm KV v1/v2 hoặc mount | `token_policies`, path `kv/data/...` và quyền đọc |
-| Ứng dụng khởi chạy được nhưng lỗi sau một thời gian | Token hết hạn; không còn cách renew/re-auth; SecretID một lần bị dùng | Token TTL, max TTL, Vault session manager, cơ chế cấp SecretID mới |
-| Một replica chạy, các replica khác lỗi | Một SecretID với `num_uses=1` bị dùng chung | Cấp SecretID riêng cho từng replica/đợt login |
-| Issuer đọc được secret nghiệp vụ | Policy issuer bị cấp quá rộng | Xóa quyền KV/Transit/PKI khỏi danh tính issuer |
-| Consumer tự tạo được SecretID | Policy consumer cấp quyền vào đường dẫn auth AppRole | Tách policy, thu hồi token vi phạm và kiểm tra audit |
-| Có SecretID hoặc token trong log/CI | In phản hồi CLI, debug HTTP, artifact hoặc lưu env không kiểm soát | Redact, giới hạn quyền quan sát, thay credential đã lộ |
+| Cannot unwrap response | Wrapping token expired, already unwrapped, or misdelivered | TTL, audit events, delivery channel, and recipient identity |
+| AppRole login fails | Wrong RoleID/SecretID, expired/exhausted SecretID, CIDR mismatch | AppRole state, use limits, actual IP behind proxy/NAT |
+| Login succeeds, but KV read fails with `403` | Token policy targets wrong path, KV v1/v2 confusion, or wrong mount | `token_policies`, `kv/data/...` path, and read capability |
+| App starts fine, then fails later | Token expired; no renewal/re-auth path; single-use SecretID already spent | Token TTL, max TTL, Vault session manager, fresh SecretID flow |
+| One replica works, others fail | One `num_uses=1` SecretID shared across replicas | Issue per-replica / per-login SecretIDs |
+| Issuer can read business secrets | Issuer policy is overly broad | Remove KV/Transit/PKI permissions from issuer identity |
+| Consumer can mint SecretIDs itself | Consumer policy grants access to AppRole auth paths | Split policies, revoke violating tokens, and review audits |
+| SecretID or token appears in logs/CI | Unredacted CLI output, HTTP debug logs, artifacts, or uncontrolled env | Redact, restrict visibility, rotate exposed credentials |
 
-Khi xử lý lỗi, không tự retry vô hạn các lỗi quyền hoặc SecretID hết hạn. Chỉ retry tạm thời với backoff giới hạn, phân biệt lỗi kết nối với lỗi xác thực, và không đưa secret vào thông báo lỗi.
+When handling errors, never infinitely retry permission errors or expired SecretIDs. Apply bounded backoff only to transient failures, distinguish network errors from auth errors, and keep secrets out of error messages.
 
-## 9. Quan sát, kiểm thử tích hợp và bài thực hành
+## 9. Observability, Integration Testing, and Hands-On Lab
 
-Để xác minh ranh giới issuer/consumer, cần kiểm thử cả **hành vi thành công** lẫn **quyền bị từ chối**. Một kiểm thử chỉ dùng root token rồi đọc được KV sẽ không chứng minh AppRole được phân quyền đúng.
+To verify the issuer/consumer boundary, test both **authorized successes** and **denied actions**. A test that reads KV using a root token does not prove AppRole authorization is configured correctly.
 
-### Kịch bản thực hành trong Vault cô lập
+### Hands-On Scenario in an Isolated Vault
 
-1. Chuẩn bị một Vault thử nghiệm; bật KV v2 tại `kv/`, ghi một dữ liệu thử tại `apps/order-service` (không dùng secret thật).
-2. Admin tạo `order-reader` policy chỉ đọc `kv/data/apps/order-service`, tạo AppRole `order-reader` giới hạn TTL/`num_uses`.
-3. Tạo danh tính issuer với policy chỉ cho phép `update` tại `auth/approle/role/order-reader/secret-id`. Xác nhận issuer **không** đọc được `kv/data/apps/order-service`.
-4. Issuer tạo SecretID với `-wrap-ttl=5m` và chuyển wrapping token cho một consumer thử nghiệm qua kênh bảo vệ. Consumer unwrap một lần rồi login thành công.
-5. Xác minh client token của consumer đọc được key đã cho, nhưng **không** tạo được SecretID mới, không sửa được AppRole, không đọc được đường dẫn KV khác.
-6. Thử unwrap lại token đã tiêu thụ; thử login lại bằng SecretID có `num_uses=1`; ghi nhận hành vi thất bại mong đợi.
-7. Thu hồi client token hoặc để nó hết thời hạn trong một kịch bản có kiểm soát. Kiểm tra quy trình cấp SecretID mới và phục hồi ứng dụng.
-8. Mở rộng sang hai instance: phát riêng hai SecretID, bảo đảm mỗi instance chỉ nhận token quyền tối thiểu của mình.
+1. Prepare a test Vault; enable KV v2 at `kv/` and write dummy data at `apps/order-service` (never use real secrets).
+2. Admin creates the `order-reader` policy allowing reads only on `kv/data/apps/order-service`, and creates AppRole `order-reader` with TTL/`num_uses` limits.
+3. Create an issuer identity with a policy allowing only `update` on `auth/approle/role/order-reader/secret-id`. Confirm the issuer **cannot** read `kv/data/apps/order-service`.
+4. Issuer creates a SecretID with `-wrap-ttl=5m` and passes the wrapping token to a test consumer over a protected channel. Consumer unwraps once and logs in successfully.
+5. Verify the consumer's client token can read the target key, yet **cannot** mint new SecretIDs, edit the AppRole, or read other KV paths.
+6. Attempt to unwrap the consumed token again; attempt to log in again with the `num_uses=1` SecretID; observe the expected failures.
+7. Revoke the client token or let it expire in a controlled scenario. Test issuing a fresh SecretID and recovering the application.
+8. Scale to two instances: issue two separate SecretIDs and verify each instance receives only its own least-privilege token.
 
-### Kiểm thử trong ứng dụng Spring
+### Testing in a Spring Application
 
-Có thể dùng Vault cô lập qua Testcontainers hoặc môi trường integration test tương đương, kết hợp fake issuer/bootstrap helper để kiểm soát vòng đời credential. Các assertion hữu ích:
+You can use an isolated Vault via Testcontainers or an equivalent integration test environment paired with a fake issuer/bootstrap helper to control credential lifecycles. Useful assertions:
 
-- Ứng dụng chỉ cần các property AppRole và nhận `VaultOperations` đã xác thực; service nghiệp vụ không cần Vault admin token.
-- Đọc KV v2 trả giá trị đúng; thử đọc path ngoài policy phải bị Vault từ chối.
-- Client token hết hạn hoặc bị revoke khiến ứng dụng báo lỗi có kiểm soát; tái cấp SecretID được kiểm thử nếu thiết kế có hỗ trợ.
-- Không có log chứa `role_id` kèm `secret_id`, wrapping token, client token, dữ liệu KV hay stack trace làm lộ headers.
-- Hai replica không chia sẻ nhầm SecretID dùng một lần; khi scale và restart, issuer vẫn phân phối danh tính đúng instance.
-- Các thao tác Transit hoặc PKI chỉ thành công nếu đã cấp policy riêng cho chúng; AppRole không mặc nhiên mở quyền các engine.
+- The application needs only AppRole properties and receives an authenticated `VaultOperations`; business services need no Vault admin token.
+- KV v2 reads return expected values; attempts to read out-of-policy paths are rejected by Vault.
+- Expired or revoked client tokens trigger controlled application errors; SecretID re-issuance is tested if supported by the design.
+- No logs contain `role_id` alongside `secret_id`, wrapping tokens, client tokens, KV payloads, or stack traces exposing headers.
+- Two replicas never accidentally share a single-use SecretID; during scaling and restarts, the issuer distributes identities to the right instances.
+- Transit or PKI operations succeed only when dedicated policies are attached; AppRole does not implicitly open all engines.
 
-Về giám sát, nên ghi metric thời gian đăng nhập, tỷ lệ lỗi theo nhóm (unwrap, login, policy denial, Vault unavailable), số lần re-auth, thời gian còn hiệu lực của token nếu hệ thống cung cấp an toàn và trạng thái issuer. Metric/log chỉ dùng **nhãn không nhạy cảm** như tên dịch vụ, auth method và mã lỗi; tránh secret, token và đường dẫn có dữ liệu cá nhân.
+For observability, record login latency, error rates by category (unwrap, login, policy denial, Vault unavailable), re-auth counts, remaining token lifetime if safely exposed, and issuer status. Metrics and logs must use **non-sensitive labels** such as service name, auth method, and error code; avoid secrets, tokens, and paths containing personal data.
 
-## 10. Nguyên tắc thiết kế mang sang production
+## 10. Design Principles to Carry into Production
 
-- Tách **quyền quản trị role**, **quyền cấp SecretID** và **quyền đọc/ghi nghiệp vụ** thành các danh tính và policy có thể audit độc lập.
-- Issuer phải xác minh consumer nhận danh tính. Response wrapping giảm lộ bí mật trên đường chuyển giao nhưng không thay thế kiểm soát người nhận.
-- Cấp SecretID theo instance/phiên, giới hạn TTL/số lần sử dụng và cân nhắc CIDR khi khả thi; bảo vệ cả `role_id` lẫn `secret_id` trong kênh deploy.
-- Thiết kế đường **re-bootstrap** trước khi chọn `secret_id_num_uses=1`; phân biệt gia hạn token với phát hành SecretID mới.
-- Giữ `VaultTemplate`/`VaultOperations` trong lớp truy cập nghiệp vụ, tách khỏi logic cấp danh tính. Không cho phép service tự quản lý AppRole bằng token đặc quyền.
-- Áp dụng least privilege cho KV, Transit và PKI theo từng nhu cầu; tránh dùng root token trong workload.
-- Kiểm tra cả trường hợp bị từ chối và hoạt động sau thu hồi, restart, scale; không chỉ kiểm tra login thành công.
+- Separate **role administration**, **SecretID issuance**, and **business read/write access** into independently auditable identities and policies.
+- The issuer must authenticate the receiving consumer. Response wrapping limits exposure in transit, but does not replace recipient verification.
+- Issue SecretIDs per instance/session, bound TTLs and use counts, and apply CIDRs where feasible; protect both `role_id` and `secret_id` in deployment pipelines.
+- Design a **re-bootstrap** path before adopting `secret_id_num_uses=1`; distinguish token renewal from issuing fresh SecretIDs.
+- Keep `VaultTemplate`/`VaultOperations` inside business data-access layers, separate from identity provisioning logic. Never let services manage AppRoles with privileged tokens.
+- Apply least privilege to KV, Transit, and PKI per workload need; avoid root tokens in workloads.
+- Test denied actions as well as behavior after revocation, restarts, and scaling—not just happy-path logins.
 
-**Ghi nhớ:** Với Spring Vault và AppRole, thiết kế an toàn là **issuer chỉ được cấp danh tính**, còn **consumer chỉ được sử dụng những secret đã được policy cho phép**. Hiệu quả bảo mật phụ thuộc vào chính sách Vault, kênh chuyển giao SecretID, TTL, khả năng tái xác thực và việc thu hồi quyền khi xảy ra sự cố.
-
+**Takeaway:** With Spring Vault and AppRole, a secure architecture ensures **the issuer can only mint identities**, while **the consumer can only use secrets explicitly permitted by policy**. Actual security depends on Vault policies, SecretID delivery channels, TTLs, re-authentication support, and timely revocation during incidents.

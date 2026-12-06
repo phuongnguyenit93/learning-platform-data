@@ -1,19 +1,19 @@
-# TcpClientTransport, TcpServerTransport và truyền tải WebSocket
+# TcpClientTransport, TcpServerTransport, and WebSocket Transport
 
-RSocket Java tách giao thức RSocket khỏi transport bên dưới. Cùng một ứng dụng có thể trao đổi Request-Response, Fire-and-Forget, Request-Stream hoặc Request-Channel qua TCP hoặc WebSocket; phần xử lý payload và route không cần viết lại chỉ vì thay đổi cách kết nối.
+RSocket Java decouples the RSocket protocol from the underlying transport. The same application can exchange Request-Response, Fire-and-Forget, Request-Stream, or Request-Channel over TCP or WebSocket; payload and route handling do not need to be rewritten simply because the connection method changes.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, việc chọn transport ảnh hưởng tới cách client kết nối, cách server bind cổng, khả năng đi qua proxy/firewall và loại client có thể sử dụng. RSocket Java cung cấp `TcpClientTransport` và `TcpServerTransport` cho TCP, cùng `WebsocketClientTransport` và `WebsocketServerTransport` cho WebSocket. Bài viết này trình bày cách khởi tạo hai phía, quản lý vòng đời kết nối và chọn transport phù hợp.
+In the `INTEGRATION_REALTIME_RSOCKET` module, choosing a transport affects how clients connect, how servers bind ports, the ability to traverse proxies/firewalls, and which client types can be used. RSocket Java provides `TcpClientTransport` and `TcpServerTransport` for TCP, along with `WebsocketClientTransport` and `WebsocketServerTransport` for WebSocket. This article presents how to initialize both sides, manage connection lifecycles, and choose an appropriate transport.
 
-## 1. Transport nằm ở đâu trong kiến trúc RSocket?
+## 1. Where Does Transport Sit in the RSocket Architecture?
 
-Một kết nối RSocket có thể nhìn theo ba phần:
+An RSocket connection can be viewed in three layers:
 
-- **Application handler:** xử lý request, route, metadata và payload nghiệp vụ.
-- **RSocket protocol:** quản lý stream, frame, demand/backpressure, cancellation, keepalive và các mô hình tương tác.
-- **Transport:** chuyển frame qua mạng. Trong bài này, transport là TCP hoặc WebSocket.
+- **Application handler:** processes requests, routes, metadata, and business payloads.
+- **RSocket protocol:** manages streams, frames, demand/backpressure, cancellation, keepalive, and interaction models.
+- **Transport:** moves frames across the network. In this article, the transport is TCP or WebSocket.
 
 ```text
-Ứng dụng Java
+Java Application
   RSocketRequester / RSocket API
              |
              v
@@ -40,15 +40,15 @@ Một kết nối RSocket có thể nhìn theo ba phần:
        Application handler
 ```
 
-Transport không quyết định mô hình tương tác. Ví dụ, Request-Channel vẫn là một stream hai chiều dù frame được truyền qua TCP hay được đóng gói trong WebSocket message.
+The transport does not decide the interaction model. For example, Request-Channel remains a bidirectional stream whether frames are transmitted over TCP or encapsulated inside WebSocket messages.
 
-## 2. Kết nối TCP bằng RSocket Java
+## 2. TCP Connections with RSocket Java
 
-TCP là lựa chọn trực tiếp cho giao tiếp giữa các dịch vụ Java hoặc các ứng dụng có thể mở kết nối socket tới nhau. RSocket Java dùng Netty transport để mở kết nối TCP và truyền các frame RSocket qua kết nối đó.
+TCP is a direct choice for communication between Java services or applications that can open socket connections to one another. RSocket Java uses the Netty transport to open TCP connections and transmit RSocket frames over them.
 
-### 2.1. Server với TcpServerTransport
+### 2.1. Server with TcpServerTransport
 
-`TcpServerTransport` bind địa chỉ và cổng mà server lắng nghe. Server cần cung cấp `SocketAcceptor`, tức logic tạo responder cho mỗi kết nối mới.
+`TcpServerTransport` binds the address and port on which the server listens. The server must provide a `SocketAcceptor`, which is the logic that creates a responder for each new connection.
 
 ```java
 import io.rsocket.AbstractRSocket;
@@ -78,15 +78,15 @@ var server = RSocketServer
 server.onClose().block();
 ```
 
-Trong ví dụ, server lắng nghe trên cổng `7000`. `0.0.0.0` cho phép bind trên các interface IPv4 của máy; trong môi trường production cần chọn interface và quy tắc firewall theo kiến trúc mạng. Nếu chỉ thử nghiệm trên máy cá nhân, có thể bind `localhost` để chỉ nhận kết nối loopback.
+In this example, the server listens on port `7000`. `0.0.0.0` allows binding across the machine's IPv4 interfaces; in production environments, select interfaces and firewall rules according to your network architecture. When only testing locally on a personal machine, you can bind `localhost` to accept only loopback connections.
 
-`SocketAcceptor` tạo một responder cho kết nối. `AbstractRSocket` cho phép override mô hình tương tác cần dùng; ví dụ này chỉ cài đặt Request-Response để minh họa. Payload là tài nguyên có thể reference-count, vì vậy handler giải phóng request sau khi đọc data. Trong ứng dụng thật, cần triển khai các phương thức tương ứng với mô hình tương tác của API.
+`SocketAcceptor` creates a responder for the connection. `AbstractRSocket` lets you override the interaction models you need; this example implements only Request-Response for illustration. Payloads can be reference-counted resources, so the handler releases the request after reading its data. In a real application, implement the methods corresponding to your API's interaction models.
 
-`bind(...).block()` trả về `CloseableChannel`. `onClose().block()` giữ server chạy cho đến khi channel đóng. Trong ứng dụng Spring Boot hoặc container có lifecycle riêng, nên gắn channel vào lifecycle của ứng dụng để shutdown có kiểm soát.
+`bind(...).block()` returns a `CloseableChannel`. `onClose().block()` keeps the server running until the channel closes. In a Spring Boot application or a container with its own lifecycle, attach the channel to the application lifecycle for controlled shutdown.
 
-### 2.2. Client với TcpClientTransport
+### 2.2. Client with TcpClientTransport
 
-Client tạo transport tới host và port của server, rồi đưa transport cho `RSocketConnector`:
+The client creates a transport to the server's host and port, then passes the transport to `RSocketConnector`:
 
 ```java
 import io.rsocket.RSocket;
@@ -112,19 +112,19 @@ String reply = socket
 socket.dispose();
 ```
 
-`TcpClientTransport.create("localhost", 7000)` chỉ mô tả địa chỉ remote mà client cần kết nối. `RSocketConnector` thực hiện handshake SETUP và trả về `RSocket` khi kết nối thành công. Khi không còn sử dụng socket, ứng dụng cần dispose/đóng nó để giải phóng transport và tài nguyên liên quan.
+`TcpClientTransport.create("localhost", 7000)` only describes the remote address the client needs to connect to. `RSocketConnector` executes the SETUP handshake and returns `RSocket` once connected. When the socket is no longer needed, the application must dispose/close it to release the transport and associated resources.
 
-Trong service reactive, tránh gọi `.block()` trên event-loop thread. Ví dụ trên minh họa chương trình console hoặc đoạn khởi tạo đồng bộ; ứng dụng reactive nên giữ `Mono<RSocket>` và kết hợp nó vào pipeline thay vì chặn thread.
+In reactive services, avoid calling `.block()` on an event-loop thread. The example above illustrates a console program or synchronous startup snippet; reactive applications should hold `Mono<RSocket>` and compose it into pipelines instead of blocking threads.
 
-## 3. Kết nối WebSocket bằng RSocket Java
+## 3. WebSocket Connections with RSocket Java
 
-WebSocket chạy trên HTTP Upgrade rồi sử dụng WebSocket frames để vận chuyển dữ liệu. RSocket Java đóng gói frame RSocket trong WebSocket message. Transport này hữu ích khi client chạy trong trình duyệt, khi hạ tầng chỉ cho phép đi qua HTTP/HTTPS ingress hoặc khi cần định tuyến qua reverse proxy hỗ trợ WebSocket.
+WebSocket runs over HTTP Upgrade and then uses WebSocket frames to transport data. RSocket Java encapsulates RSocket frames inside WebSocket messages. This transport is useful when clients run in a browser, when infrastructure only permits traffic through HTTP/HTTPS ingress, or when routing through a WebSocket-capable reverse proxy.
 
-WebSocket không biến RSocket thành REST. Sau khi handshake WebSocket hoàn tất, hai bên vẫn trao đổi các frame RSocket và sử dụng cùng các mô hình tương tác, metadata, demand và cancellation.
+WebSocket does not turn RSocket into REST. After the WebSocket handshake completes, both sides still exchange RSocket frames and use the same interaction models, metadata, demand, and cancellation.
 
-### 3.1. Server với WebsocketServerTransport
+### 3.1. Server with WebsocketServerTransport
 
-Server dùng cùng `SocketAcceptor` như TCP; chỉ thay transport khi bind:
+The server uses the same `SocketAcceptor` as TCP; only the transport passed to bind changes:
 
 ```java
 import io.rsocket.core.RSocketServer;
@@ -138,11 +138,11 @@ var server = RSocketServer
 server.onClose().block();
 ```
 
-`socketAcceptor` là handler đã được định nghĩa cho ứng dụng. Ví dụ này bind WebSocket server trên cổng `8080`. Client phải dùng URI WebSocket tương ứng với endpoint mà server công bố. Khi dùng Spring Boot, mapping path có thể được cấu hình riêng; khi dùng transport Netty trực tiếp, cần xác nhận path mặc định hoặc path được cấu hình trong phiên bản thư viện đang dùng.
+`socketAcceptor` is the handler already defined for the application. This example binds a WebSocket server on port `8080`. Clients must use the WebSocket URI matching the endpoint exposed by the server. When using Spring Boot, the mapping path can be configured separately; when using the Netty transport directly, verify the default path or configured path in the library version in use.
 
-### 3.2. Client với WebsocketClientTransport
+### 3.2. Client with WebsocketClientTransport
 
-Client tạo transport từ URI `ws://` hoặc `wss://`:
+The client creates a transport from a `ws://` or `wss://` URI:
 
 ```java
 import io.rsocket.RSocket;
@@ -157,25 +157,25 @@ RSocket socket = RSocketConnector.create()
     .block();
 ```
 
-`ws://` là WebSocket không mã hóa ở tầng transport; `wss://` sử dụng TLS. Địa chỉ, port, path và cấu hình TLS của client phải khớp với WebSocket endpoint phía server hoặc reverse proxy. Nếu proxy công bố path `/rsocket`, client phải kết nối đúng URI có path đó.
+`ws://` is unencrypted WebSocket at the transport layer; `wss://` uses TLS. The client's host, port, path, and TLS configuration must match the server's or reverse proxy's WebSocket endpoint. If the proxy exposes path `/rsocket`, the client must connect to the exact URI with that path.
 
-## 4. So sánh TCP và WebSocket
+## 4. Comparing TCP and WebSocket
 
-| Tiêu chí | TCP | WebSocket |
+| Criterion | TCP | WebSocket |
 |---|---|---|
-| Kết nối | Socket TCP trực tiếp | HTTP Upgrade rồi chuyển sang WebSocket |
-| URI/địa chỉ | Host và port | `ws://` hoặc `wss://` cùng path |
-| Trình duyệt | Không thể mở TCP socket tùy ý từ JavaScript browser | Được hỗ trợ bởi WebSocket API của trình duyệt |
-| Hạ tầng mạng | Cần mở và định tuyến cổng TCP riêng | Có thể đi qua HTTP ingress/proxy hỗ trợ Upgrade |
-| Overhead | Framing trực tiếp, thường ít lớp đóng gói hơn | Có thêm WebSocket framing và chi phí handshake |
-| Định tuyến | Thường theo địa chỉ và port | Có thể theo host/path qua reverse proxy |
-| Trường hợp phù hợp | Service-to-service, mạng nội bộ, client Java/native | Browser client, môi trường chỉ công khai HTTP/HTTPS, proxy/ingress |
+| Connection | Direct TCP socket | HTTP Upgrade then switch to WebSocket |
+| URI/address | Host and port | `ws://` or `wss://` with path |
+| Browsers | Cannot open arbitrary TCP sockets from browser JavaScript | Supported by the browser's WebSocket API |
+| Network infrastructure | Requires opening and routing dedicated TCP ports | Can traverse HTTP ingress/proxies supporting Upgrade |
+| Overhead | Direct framing, typically fewer encapsulation layers | Additional WebSocket framing and handshake cost |
+| Routing | Typically by address and port | Can route by host/path through a reverse proxy |
+| Best-fit scenarios | Service-to-service, internal networks, Java/native clients | Browser clients, HTTP/HTTPS-only environments, proxies/ingress |
 
-Không có transport tốt nhất cho mọi tình huống. Nếu cả client và server đều là service Java trong mạng được kiểm soát, TCP thường đơn giản và trực tiếp. Nếu cần giao tiếp với browser hoặc phải đi qua hạ tầng HTTP, WebSocket thường thuận tiện hơn. Hãy đo latency và throughput trên đường mạng thực tế trước khi quyết định.
+There is no single best transport for every scenario. If both client and server are Java services inside a controlled network, TCP is usually simpler and more direct. If you need to communicate with browsers or traverse HTTP infrastructure, WebSocket is usually more convenient. Measure latency and throughput on the actual network path before deciding.
 
-## 5. Dùng Spring Boot với TCP hoặc WebSocket
+## 5. Using Spring Boot with TCP or WebSocket
 
-Spring Boot có thể tự cấu hình RSocket server từ các thuộc tính `spring.rsocket.server`. Ví dụ server TCP:
+Spring Boot can auto-configure an RSocket server from `spring.rsocket.server` properties. Example TCP server:
 
 ```yaml
 spring:
@@ -185,7 +185,7 @@ spring:
       port: 7000
 ```
 
-Để chạy server qua WebSocket, đổi transport và cấu hình mapping path:
+To run the server over WebSocket, change the transport and configure the mapping path:
 
 ```yaml
 spring:
@@ -196,7 +196,7 @@ spring:
       mapping-path: /rsocket
 ```
 
-Client Spring có thể tạo `RSocketRequester` bằng transport tương ứng:
+A Spring client can create an `RSocketRequester` using the matching transport:
 
 ```java
 import java.net.URI;
@@ -211,70 +211,70 @@ RSocketRequester websocketRequester = RSocketRequester.builder()
     .block();
 ```
 
-Các đoạn `block()` trên phù hợp với ví dụ khởi tạo đồng bộ. Trong ứng dụng Spring reactive, nên tạo requester ở lifecycle phù hợp và không block event loop. Nếu cần tùy chỉnh connector, có thể dùng callback `rsocketConnector(...)` trên builder để cấu hình keepalive, Resume hoặc các thiết lập của RSocket Java.
+The `block()` snippets above suit synchronous startup examples. In reactive Spring applications, create the requester in an appropriate lifecycle and avoid blocking the event loop. If you need to customize the connector, use the `rsocketConnector(...)` callback on the builder to configure keepalive, Resume, or other RSocket Java settings.
 
-`mapping-path` áp dụng cho WebSocket endpoint; TCP dùng địa chỉ và port để kết nối. Khi triển khai client và server ở hai môi trường khác nhau, hãy quản lý host, port, path và scheme bằng cấu hình theo môi trường thay vì hardcode vào code nghiệp vụ.
+`mapping-path` applies to WebSocket endpoints; TCP uses host and port to connect. When deploying clients and servers across different environments, manage host, port, path, and scheme via environment configuration rather than hardcoding them in business code.
 
-## 6. TLS, xác thực và metadata
+## 6. TLS, Authentication, and Metadata
 
-Chọn TCP hay WebSocket không thay thế thiết kế bảo mật. Cần xác định cách bảo vệ transport, xác thực peer và phân quyền từng route:
+Choosing TCP or WebSocket does not replace security design. You must define how to protect the transport, authenticate peers, and authorize each route:
 
-- Với TCP, dùng cấu hình TLS của transport/server khi dữ liệu đi qua mạng không tin cậy hoặc chính sách hạ tầng yêu cầu mã hóa.
-- Với WebSocket, dùng `wss://` để bảo vệ handshake và dữ liệu bằng TLS. Reverse proxy cần chuyển tiếp đúng header Upgrade và bảo toàn kết nối hai chiều.
-- Xác thực danh tính client bằng cơ chế đã thống nhất, chẳng hạn authentication metadata được bảo vệ hoặc cơ chế xác thực ở tầng kết nối.
-- Phân quyền theo route và hành động. Có kết nối hợp lệ không đồng nghĩa client được phép gọi mọi handler.
-- Không đưa token hoặc dữ liệu nhạy cảm vào URL query string hay log của proxy. Bảo vệ metadata theo cơ chế xác thực và mã hóa phù hợp.
-- Giới hạn kích thước payload, số stream, thời gian xử lý và tốc độ gửi để giảm nguy cơ lạm dụng tài nguyên.
+- For TCP, use server/transport TLS configuration when data traverses untrusted networks or infrastructure policy mandates encryption.
+- For WebSocket, use `wss://` to protect the handshake and data with TLS. Reverse proxies must forward the Upgrade headers properly and preserve bidirectional connections.
+- Authenticate client identity using an agreed mechanism, such as protected authentication metadata or connection-layer authentication.
+- Authorize by route and action. Having a valid connection does not mean the client is permitted to invoke every handler.
+- Do not put tokens or sensitive data into URL query strings or proxy logs. Protect metadata with appropriate authentication and encryption mechanisms.
+- Limit payload sizes, stream counts, processing time, and send rates to reduce resource abuse risks.
 
-Với WebSocket qua proxy, kiểm tra idle timeout, giới hạn thời gian kết nối và chính sách đóng socket của load balancer. Với TCP, kiểm tra firewall, NAT timeout và cổng được phép. RSocket KEEPALIVE là frame ở tầng RSocket; nó khác với TCP keepalive và WebSocket Ping/Pong ở tầng transport.
+For WebSocket through a proxy, check idle timeouts, connection duration limits, and socket-closing policies of the load balancer. For TCP, check firewalls, NAT timeouts, and permitted ports. RSocket KEEPALIVE is an RSocket-layer frame; it differs from TCP keepalive and transport-layer WebSocket Ping/Pong.
 
-## 7. Vòng đời kết nối và graceful shutdown
+## 7. Connection Lifecycle and Graceful Shutdown
 
-Transport là tài nguyên có vòng đời. Ứng dụng cần đóng kết nối client và server khi dừng, xử lý lỗi connect và đặt timeout hợp lý.
+A transport is a resource with a lifecycle. Applications must close client and server connections on shutdown, handle connect errors, and set reasonable timeouts.
 
-Đối với client:
+For clients:
 
-- Chỉ tạo một kết nối dùng chung khi nhiều request có thể chia sẻ cùng RSocket session theo thiết kế ứng dụng.
-- Theo dõi `onClose`/availability và xử lý lỗi kết nối.
-- Dispose socket khi ứng dụng hoặc component sở hữu nó dừng.
-- Nếu cần reconnect hoặc Resume, định nghĩa retry/backoff và giữ session state theo khả năng của implementation.
+- Create a shared connection only when multiple requests can share the same RSocket session by application design.
+- Monitor `onClose`/availability and handle connection errors.
+- Dispose the socket when the application or owning component stops.
+- If reconnect or Resume is required, define retry/backoff and maintain session state according to implementation capabilities.
 
-Đối với server:
+For servers:
 
-- Bind trên interface và port đúng với môi trường triển khai.
-- Quản lý `CloseableChannel` trong lifecycle của ứng dụng.
-- Khi shutdown, ngừng nhận kết nối mới, cho các request đang chạy thời gian kết thúc phù hợp rồi đóng channel.
-- Theo dõi số kết nối, số stream, lỗi handshake và lỗi transport.
+- Bind on the interface and port appropriate for the deployment environment.
+- Manage `CloseableChannel` within the application lifecycle.
+- On shutdown, stop accepting new connections, give in-flight requests a suitable grace period to finish, then close the channel.
+- Monitor connection counts, stream counts, handshake errors, and transport errors.
 
-Không tạo một RSocket connection mới cho từng payload nếu có thể tái sử dụng session. Việc tái sử dụng giúp giảm handshake và chi phí socket, nhưng cần giới hạn số kết nối, quản lý concurrency và xử lý lỗi ở cấp session.
+Do not open a new RSocket connection for every payload if sessions can be reused. Reuse reduces handshakes and socket overhead, but requires bounding connection counts, managing concurrency, and handling session-level errors.
 
-## 8. Những lỗi cấu hình thường gặp
+## 8. Common Configuration Mistakes
 
-- **Client và server dùng transport khác nhau:** TCP client không thể kết nối trực tiếp tới WebSocket endpoint và ngược lại.
-- **Sai host/port:** server chỉ bind `localhost` nhưng client ở container hoặc máy khác cần truy cập qua network interface.
-- **Sai WebSocket path:** reverse proxy hoặc Spring Boot dùng `/rsocket` nhưng client lại kết nối `/`.
-- **Dùng `ws://` khi endpoint yêu cầu TLS:** handshake thất bại; cần `wss://` và trust chain phù hợp.
-- **Proxy không hỗ trợ WebSocket Upgrade:** HTTP request có thể tới được ingress nhưng kết nối hai chiều không được thiết lập.
-- **Timeout của proxy ngắn hơn thời gian nhàn rỗi:** kết nối bị đóng dù ứng dụng nghĩ rằng session còn hoạt động; cần phối hợp KEEPALIVE và idle timeout.
-- **Không đóng socket/channel:** tài nguyên Netty, event loop và file descriptor có thể tồn tại lâu hơn vòng đời ứng dụng.
-- **Block trên event loop:** `.block()` trong luồng reactive có thể làm tắc các kết nối và stream khác.
+- **Client and server using different transports:** a TCP client cannot connect directly to a WebSocket endpoint and vice versa.
+- **Wrong host/port:** server binds only `localhost`, while clients in other containers or machines need to reach it via a network interface.
+- **Wrong WebSocket path:** reverse proxy or Spring Boot uses `/rsocket`, while the client connects to `/`.
+- **Using `ws://` when the endpoint requires TLS:** handshake fails; `wss://` and a proper trust chain are required.
+- **Proxy does not support WebSocket Upgrade:** HTTP requests may reach ingress, but the bidirectional connection is never established.
+- **Proxy timeout shorter than idle period:** the connection gets closed even though the application assumes the session is alive; coordinate KEEPALIVE with idle timeouts.
+- **Not closing sockets/channels:** Netty resources, event loops, and file descriptors may outlive the application lifecycle.
+- **Blocking on the event loop:** `.block()` inside reactive flows can stall other connections and streams.
 
-## 9. Kiểm thử TCP và WebSocket
+## 9. Testing TCP and WebSocket
 
-Nên chạy cùng một bộ kiểm thử handler trên cả hai transport để xác nhận logic nghiệp vụ không phụ thuộc vào cách truyền frame:
+Run the same handler test suite over both transports to confirm business logic does not depend on how frames are carried:
 
-1. Khởi động server TCP và kết nối bằng `TcpClientTransport`.
-2. Khởi động server WebSocket và kết nối bằng `WebsocketClientTransport` tới đúng URI/path.
-3. Kiểm tra Request-Response, Fire-and-Forget, Request-Stream và Request-Channel.
-4. Kiểm tra metadata/route, payload lớn, fragmentation và backpressure.
-5. Đóng client đột ngột; xác nhận stream bị hủy và tài nguyên được giải phóng.
-6. Kiểm tra timeout, KEEPALIVE và reconnect/Resume nếu ứng dụng bật các tính năng đó.
-7. Kiểm tra TLS với chứng thư hợp lệ, chứng thư không tin cậy và hostname không khớp.
-8. Với WebSocket, kiểm thử qua reverse proxy/ingress thực tế, bao gồm Upgrade header, path, idle timeout và giới hạn kết nối.
-9. Với TCP, kiểm thử firewall, port mapping, NAT và trường hợp server restart.
+1. Start a TCP server and connect using `TcpClientTransport`.
+2. Start a WebSocket server and connect using `WebsocketClientTransport` to the exact URI/path.
+3. Verify Request-Response, Fire-and-Forget, Request-Stream, and Request-Channel.
+4. Verify metadata/routing, large payloads, fragmentation, and backpressure.
+5. Close the client abruptly; verify streams are cancelled and resources are released.
+6. Verify timeouts, KEEPALIVE, and reconnect/Resume if enabled by the application.
+7. Test TLS with valid certificates, untrusted certificates, and mismatched hostnames.
+8. For WebSocket, test through the real reverse proxy/ingress, including Upgrade headers, paths, idle timeouts, and connection limits.
+9. For TCP, test firewalls, port mappings, NAT, and server restart scenarios.
 
-Trong production, theo dõi số kết nối theo transport, handshake latency, connect failure, thời gian sống socket, số stream hoạt động, throughput, lỗi protocol và số lần reconnect. Đừng chỉ kiểm thử localhost; đường mạng thật có proxy, TLS termination và timeout có thể tạo ra hành vi khác.
+In production, monitor connection counts by transport, handshake latency, connect failures, socket lifetime, active stream counts, throughput, protocol errors, and reconnect counts. Do not test only on localhost; real network paths with proxies, TLS termination, and timeouts can exhibit different behavior.
 
-## 10. Kết luận
+## 10. Conclusion
 
-`TcpClientTransport` và `TcpServerTransport` cung cấp kết nối TCP trực tiếp cho các ứng dụng Java; `WebsocketClientTransport` và `WebsocketServerTransport` đưa frame RSocket qua WebSocket, thuận tiện cho browser và hạ tầng HTTP. Cả hai dùng cùng RSocket protocol và application handler. Hãy chọn transport theo môi trường mạng và loại client, cấu hình host/port/path/TLS nhất quán, quản lý lifecycle của socket/channel và kiểm thử qua đúng proxy hoặc network path sẽ dùng khi triển khai.
+`TcpClientTransport` and `TcpServerTransport` provide direct TCP connections for Java applications; `WebsocketClientTransport` and `WebsocketServerTransport` carry RSocket frames over WebSocket, convenient for browsers and HTTP infrastructure. Both use the same RSocket protocol and application handlers. Choose the transport based on your network environment and client types, configure host/port/path/TLS consistently, manage socket/channel lifecycles, and test through the exact proxy or network path used in deployment.

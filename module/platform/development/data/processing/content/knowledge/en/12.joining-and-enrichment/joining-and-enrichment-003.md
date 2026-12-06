@@ -1,44 +1,44 @@
-# Ghép theo khóa đơn hoặc khóa ghép
+# Joining by Single Key or Composite Key
 
-## 1. Vì sao chọn đúng khóa quan trọng hơn cú pháp JOIN?
+## 1. Why Choosing the Right Key Matters More Than JOIN Syntax
 
-Trong **DATA_PROCESSING**, sau khi đọc, chuẩn hóa và lọc dữ liệu, pipeline thường phải **ghép (join)** dữ liệu giao dịch với một nguồn thông tin khác để **làm giàu (enrichment)**, sau đó mới gom nhóm và tổng hợp. Java Collections, Stream API, SQL và các engine xử lý batch/streaming/phân tán đều hỗ trợ phép ghép; tuy nhiên, một câu lệnh chạy thành công chưa chắc tạo kết quả đúng nghiệp vụ.
+In **DATA_PROCESSING**, after reading, normalizing, and filtering data, pipelines commonly **join** transactional data with another source for **enrichment**, before grouping and aggregating. Java Collections, the Stream API, SQL, and batch/streaming/distributed engines all support joins; however, a query that executes without error does not guarantee business-correct output.
 
-Ví dụ, bảng đơn hàng chỉ lưu mã khách, còn bảng khách hàng lưu hạng thành viên. Muốn tính giá trị đơn theo hạng, pipeline cần tra hạng khách cho từng đơn. Nếu hệ thống nhiều tenant, mã `C01` có thể đồng thời tồn tại ở tenant A và tenant B. Ghép chỉ theo `customerId` sẽ gán nhầm hạng hoặc **nhân đôi số dòng**, từ đó làm sai doanh thu.
+For example, an orders table stores only the customer ID, while a customers table stores membership tier. To calculate order value by tier, the pipeline must look up each order's customer tier. In a multi-tenant system, ID `C01` can exist simultaneously in tenant A and tenant B. Joining solely on `customerId` will assign the wrong tier or **multiply row counts**, corrupting revenue metrics.
 
-Câu hỏi then chốt không phải “viết JOIN như thế nào?” mà là:
+The critical questions are not "how do I write a JOIN?" but:
 
-1. **Mỗi dòng đại diện cho đối tượng gì?** Một đơn, một lần giao, một sự kiện hay một phiên bản lịch sử?
-2. **Trường nào cùng định danh một đối tượng ở hai nguồn?** Một khóa đơn có đủ duy nhất không, hay cần tổ hợp nhiều trường?
-3. **Mỗi khóa được phép khớp bao nhiêu dòng?** Một–một, nhiều–một, một–nhiều hay nhiều–nhiều?
-4. **Đơn vị dữ liệu nào phải được giữ nếu không có kết quả khớp?** Bỏ khỏi đầu ra, giữ với trạng thái “chưa làm giàu” hay đưa vào nhánh lỗi?
-5. **Dữ liệu tham chiếu có thay đổi theo thời gian không?** Nếu có, cần thêm quy tắc phiên bản hoặc khoảng thời gian hiệu lực, không thể chỉ lấy bản ghi “mới nhất”.
+1. **What does each row represent?** An order, a delivery, an event, or a historical version?
+2. **Which fields jointly identify one object across both sources?** Is a single key sufficiently unique, or is a combination of multiple fields needed?
+3. **How many rows may each key match?** One-to-one, many-to-one, one-to-many, or many-to-many?
+4. **Which data unit must be preserved if no match exists?** Drop from output, retain as "unenriched", or route to an error branch?
+5. **Does reference data change over time?** If so, version rules or effective-time intervals are needed rather than simply taking the "latest" record.
 
-**Hợp đồng ghép** (*join contract*) cần quy định các điều kiện đó trước khi dữ liệu đi vào phép tổng hợp.
+A **join contract** must establish these conditions before data enters aggregation.
 
-## 2. Khóa đơn và khóa ghép
+## 2. Single Keys and Composite Keys
 
-### 2.1. Khóa đơn (single-column key)
+### 2.1. Single-column key
 
-Một khóa đơn chỉ gồm **một thuộc tính**, ví dụ `countryCode`, `eventId` hoặc `productSku`, và được dùng khi giá trị đó đủ để xác định đúng thực thể trong phạm vi đã thỏa thuận.
+A single key consists of **one attribute**, such as `countryCode`, `eventId`, or `productSku`, and is used when that single value suffices to pinpoint the exact entity within the agreed scope.
 
-Ví dụ, giả sử danh mục sản phẩm có **mỗi `sku` duy nhất trên toàn hệ thống**:
+For example, suppose a product catalog has **each `sku` globally unique across the entire system**:
 
 ~~~text
 order_item.sku = product.sku
 ~~~
 
-Nếu `sku` thực sự mang phạm vi duy nhất như trên, ghép theo khóa đơn là đủ. Nhưng nếu cùng SKU có thể tái sử dụng theo cửa hàng hoặc nhà cung cấp, điều kiện này không còn đúng.
+If `sku` truly carries that uniqueness scope, joining by a single key suffices. But if the same SKU can be reused across stores or suppliers, this condition no longer holds.
 
-### 2.2. Khóa ghép (composite key)
+### 2.2. Composite key
 
-Một khóa ghép dùng **nhiều thuộc tính kết hợp**, chẳng hạn:
+A composite key combines **multiple attributes**, for instance:
 
 \[
 K_{\text{customer}}=(tenantId,\ customerId)
 \]
 
-Hai bản ghi được coi là có cùng khóa khi **từng thành phần tương ứng đều bằng nhau** theo quy tắc so sánh đã định nghĩa:
+Two records share the same key when **each corresponding component is equal** under the defined comparison rules:
 
 \[
 K(a)=K(b)\iff
@@ -46,66 +46,66 @@ a.tenantId=b.tenantId \land
 a.customerId=b.customerId
 \]
 
-Ví dụ `(A, C01)` và `(B, C01)` là **hai khách khác nhau**, dù cùng `customerId`. Khóa ghép phải đầy đủ: chỉ so `tenantId` sẽ trộn mọi khách trong một tenant; chỉ so `customerId` sẽ trộn khách giữa các tenant.
+For example, `(A, C01)` and `(B, C01)` are **two distinct customers**, despite having the same `customerId`. A composite key must be complete: comparing only `tenantId` mixes all customers within a tenant; comparing only `customerId` mixes customers across tenants.
 
-Một số khóa ghép khác thường gặp:
+Other common composite keys:
 
-| Bài toán | Khóa tiềm năng | Vì sao cần nhiều thành phần? |
+| Problem | Candidate key | Why multiple components are needed? |
 | --- | --- | --- |
-| Khách trong hệ thống nhiều tenant | `(tenantId, customerId)` | ID khách chỉ duy nhất trong từng tenant |
-| Chi tiết từng đơn | `(tenantId, orderId, lineNo)` | Mỗi đơn có nhiều dòng sản phẩm |
-| Số đo thiết bị theo thời điểm | `(deviceId, eventTime, sequence)` | Một thiết bị có nhiều số đo, thậm chí cùng thời gian |
-| Tỷ giá theo loại tiền và ngày | `(currencyCode, businessDate)` | Một loại tiền có nhiều tỷ giá theo ngày |
-| Thuộc tính sản phẩm theo thị trường | `(marketId, productSku)` | SKU có thể được tái sử dụng hoặc có ý nghĩa khác giữa thị trường |
+| Customers in a multi-tenant system | `(tenantId, customerId)` | Customer ID is only unique within each tenant |
+| Order line details | `(tenantId, orderId, lineNo)` | Each order has multiple product lines |
+| Device readings over time | `(deviceId, eventTime, sequence)` | One device emits multiple readings, even at the same timestamp |
+| Exchange rates by currency and date | `(currencyCode, businessDate)` | One currency has multiple rates across dates |
+| Product attributes by market | `(marketId, productSku)` | SKU may be reused or have different meaning across markets |
 
-Đây là **những khóa gợi ý**, không tự chứng minh tính duy nhất. Cần đối chiếu hợp đồng của hệ thống nguồn. Ví dụ `eventTime` có thể không đủ chính xác để làm khóa nếu nhiều sự kiện cùng timestamp.
+These are **suggested keys**, not automatic proofs of uniqueness. Always verify against the source system contract. For example, `eventTime` may lack sufficient precision as a key if multiple events share a timestamp.
 
-### 2.3. Không tự tạo khóa ghép bằng nối chuỗi thiếu quy tắc
+### 2.3. Do Not Build Composite Keys via Unruled String Concatenation
 
-Cách làm sau rất dễ gây va chạm:
+The approach below easily causes collisions:
 
 ~~~java
 String key = tenantId + customerId;
 ~~~
 
-Ví dụ `("AB", "C")` và `("A", "BC")` đều thành `"ABC"`. Thêm dấu phân cách vẫn chưa an toàn nếu giá trị có thể chứa dấu đó:
+For example, `("AB", "C")` and `("A", "BC")` both become `"ABC"`. Adding a delimiter is still unsafe if values can contain that delimiter:
 
 ~~~text
 ("A|B", "C")  -> "A|B|C"
 ("A", "B|C")  -> "A|B|C"
 ~~~
 
-Có thể dùng tuple/record, hoặc một cơ chế mã hóa chiều dài và escape có quy ước rõ. Trong Java 17, `record CustomerKey(String tenantId, String customerId)` cung cấp `equals()` và `hashCode()` dựa trên **từng thành phần**, phù hợp làm khóa của `HashMap`. Cần bảo đảm các thành phần là **giá trị bất biến và đã được chuẩn hóa**.
+Use a tuple/record, or an explicit length-encoding/escaping scheme by convention. In Java 17, `record CustomerKey(String tenantId, String customerId)` provides `equals()` and `hashCode()` based on **each individual component**, suitable as a `HashMap` key. Ensure components are **immutable and already normalized**.
 
-## 3. Trước JOIN phải xác định bội số khớp (cardinality)
+## 3. Determine Match Multiplicity (Cardinality) Before Joining
 
-Đặt `L` là tập dòng phía trái (*fact* hoặc giao dịch), `R` là tập dòng phải (*dimension* hoặc danh mục). Với mỗi dòng `l`, gọi `m(l)` là số dòng của R khớp khóa của nó.
+Let `L` be the left row set (*fact* or transactions), and `R` be the right row set (*dimension* or catalog). For each row `l`, let `m(l)` be the number of R rows matching its key.
 
-- Với **INNER JOIN**, số dòng kết quả là tổng `m(l)` trên mọi dòng trái.
-- Với **LEFT JOIN**, mỗi dòng trái tạo `max(1, m(l))` dòng kết quả.
-- Nếu mỗi khóa bên phải **duy nhất** thì `m(l)` chỉ có thể là 0 hoặc 1. Vì thế LEFT JOIN giữ đúng **một dòng trên mỗi dòng trái**.
-- Nếu bên phải có nhiều dòng cùng khóa, một fact có thể bị **nhân lên**. Dữ liệu đầu ra có thể nhiều hơn đầu vào dù tất cả cú pháp đều đúng.
+- For **INNER JOIN**, the result row count is the sum of `m(l)` over all left rows.
+- For **LEFT JOIN**, each left row produces `max(1, m(l))` result rows.
+- If every right-side key is **unique**, `m(l)` can only be 0 or 1. Thus LEFT JOIN keeps **exactly one row per left row**.
+- If the right side has multiple rows sharing a key, a fact row can be **multiplied**. Output data can exceed input data even when all syntax is valid.
 
-| Quan hệ giữa hai nguồn | Ví dụ | Điều kiện để an toàn |
+| Relationship between sources | Example | Safety condition |
 | --- | --- | --- |
-| Một–một (1:1) | Một đơn ghép với bản ghi thanh toán đã chốt | Cả hai phía có ràng buộc duy nhất phù hợp |
-| Nhiều–một (N:1) | Nhiều đơn ghép với một khách | Phía khách phải duy nhất theo khóa join |
-| Một–nhiều (1:N) | Một đơn ghép với nhiều dòng sản phẩm | Đầu ra chuyển sang **grain dòng sản phẩm**, hoặc phải gom trước |
-| Nhiều–nhiều (N:M) | Nhiều sự kiện ghép nhiều phiên bản danh mục | Cần giải thích mọi kết hợp hoặc đổi thiết kế để tránh nhân bản |
+| One-to-one (1:1) | One order joined with a finalized payment record | Both sides enforce matching uniqueness constraints |
+| Many-to-one (N:1) | Many orders joined with one customer | Customer side must be unique by join key |
+| One-to-many (1:N) | One order joined with multiple product lines | Output shifts to **line-item grain**, or must pre-aggregate |
+| Many-to-many (N:M) | Many events joined with multiple catalog versions | Must account for all combinations or redesign to prevent duplication |
 
-Trong luồng làm giàu đơn hàng, quan hệ thường mong muốn là **nhiều đơn → một dòng khách**. Nếu bảng khách không duy nhất, pipeline phải **báo lỗi, chọn phiên bản hợp lệ theo quy tắc đã chốt, hoặc tái cấu trúc nguồn**, không tùy ý lấy phần tử đầu tiên.
+In order-enrichment flows, the commonly desired relationship is **many orders → one customer row**. If the customer table is not unique, the pipeline must **raise an error, select a valid version per agreed rules, or restructure the source**, never arbitrarily pick the first element.
 
-### 3.1. Một dòng tham chiếu “trùng” không có nghĩa có thể bỏ qua
+### 3.1. A "Duplicate" Reference Row Cannot Simply Be Ignored
 
-Giả sử bảng khách có hai dòng cùng khóa `(A, C01)` nhưng hạng khác nhau: `GOLD` và `SILVER`. Chọn ngẫu nhiên một dòng sẽ làm kết quả phụ thuộc thứ tự đọc. Ngay cả khi hai dòng giống nhau, việc lặng lẽ giữ một bản có thể che lỗi nguồn; hãy định nghĩa rõ có cho phép **dedup bản sao hoàn toàn giống** hay cần từ chối mọi khóa trùng.
+Suppose the customer table has two rows with key `(A, C01)` but differing tiers: `GOLD` and `SILVER`. Picking one randomly makes results depend on read order. Even if two rows are identical, silently keeping one can mask upstream bugs; explicitly define whether **identical copy deduplication** is allowed or if all duplicate keys must be rejected.
 
-Với nguồn có nhiều phiên bản, **tính duy nhất phải được xét trong lát cắt dữ liệu có hiệu lực**, không nhất thiết trên toàn bộ bảng lịch sử. Chủ đề này được làm rõ ở phần ghép theo thời gian.
+For multi-versioned sources, **uniqueness must be evaluated within the effective data slice**, not necessarily across the entire historical table. This topic is detailed in the temporal-joining section.
 
-## 4. Ví dụ xuyên suốt: cùng customerId giữa hai tenant
+## 4. Running Example: Same `customerId` Across Two Tenants
 
-Giả sử có **bốn đơn** đã được chuẩn hóa. Một `orderId` chỉ duy nhất **bên trong tenant**, vì vậy khóa đơn cũng là `(tenantId, orderId)`.
+Suppose there are **four normalized orders**. An `orderId` is unique only **within a tenant**, so the order key is also `(tenantId, orderId)`.
 
-**Bảng đơn hàng (fact):**
+**Orders table (fact):**
 
 | tenantId | orderId | customerId | amountDong |
 | --- | --- | --- | ---: |
@@ -114,7 +114,7 @@ Giả sử có **bốn đơn** đã được chuẩn hóa. Một `orderId` chỉ
 | B | DH01 | C01 | 300000 |
 | B | DH03 | C03 | 400000 |
 
-**Bảng khách hàng (dimension):**
+**Customers table (dimension):**
 
 | tenantId | customerId | tier |
 | --- | --- | --- |
@@ -122,55 +122,55 @@ Giả sử có **bốn đơn** đã được chuẩn hóa. Một `orderId` chỉ
 | A | C02 | SILVER |
 | B | C01 | STANDARD |
 
-Mục tiêu: **giữ mọi đơn hàng**, gắn hạng khách khi tra được, và đánh dấu đơn chưa có khách tương ứng để đối soát.
+Goal: **keep every order**, attach customer tier where found, and flag orders lacking a matching customer for reconciliation.
 
-### 4.1. Sai: ghép chỉ theo customerId
+### 4.1. Wrong: Joining Only on `customerId`
 
-Nếu dùng điều kiện `orders.customerId = customers.customerId`:
+Using condition `orders.customerId = customers.customerId`:
 
-- Đơn `A/DH01` có `C01` sẽ khớp **hai** khách `A/C01` và `B/C01`.
-- Đơn `B/DH01` cũng khớp **hai** khách đó.
-- Đơn `A/DH02` khớp một khách.
-- Đơn `B/DH03` không khớp, nhưng LEFT JOIN vẫn giữ một dòng với thuộc tính khách null.
+- Order `A/DH01` with `C01` matches **two** customers: `A/C01` and `B/C01`.
+- Order `B/DH01` also matches **both** of those customers.
+- Order `A/DH02` matches one customer.
+- Order `B/DH03` matches none, yet LEFT JOIN retains one row with null customer attributes.
 
-Tổng dòng sau **LEFT JOIN sai** là `2 + 1 + 2 + 1 = 6`, thay vì bốn đơn. Nếu cộng `amountDong` trên cả sáu dòng, kết quả là **1400000 VND**, trong khi tổng đầu vào chỉ là **1000000 VND**. Hai đơn thuộc `C01` còn bị gắn hạng khách của tenant khác, tức sai cả **danh tính và quyền tách biệt dữ liệu**.
+Total rows after the **wrong LEFT JOIN** is `2 + 1 + 2 + 1 = 6`, instead of four orders. Summing `amountDong` across all six rows yields **1400000 VND**, whereas total input was only **1000000 VND**. Furthermore, both `C01` orders get assigned tiers from another tenant, violating both **identity and data isolation**.
 
-### 4.2. Đúng: ghép theo (tenantId, customerId)
+### 4.2. Right: Joining on `(tenantId, customerId)`
 
-Điều kiện đúng là:
+The right condition is:
 
 \[
 o.tenantId=c.tenantId \land o.customerId=c.customerId
 \]
 
-Kết quả **LEFT JOIN khóa ghép**:
+**Composite-key LEFT JOIN** result:
 
-| Đơn | Khóa khách | tier | matched | amountDong |
+| Order | Customer key | tier | matched | amountDong |
 | --- | --- | --- | --- | ---: |
 | A/DH01 | (A, C01) | GOLD | true | 100000 |
 | A/DH02 | (A, C02) | SILVER | true | 200000 |
 | B/DH01 | (B, C01) | STANDARD | true | 300000 |
 | B/DH03 | (B, C03) | null | false | 400000 |
 
-Kết quả có **4 dòng**, **3 dòng khớp**, **1 dòng không khớp** và giữ nguyên tổng **1000000 VND**.
+The output has **4 rows**, **3 matched rows**, **1 unmatched row**, and preserves the total of **1000000 VND**.
 
-Lưu ý `tier = null` ở dòng chưa khớp là **trạng thái làm giàu chưa hoàn tất**, không có nghĩa khách thật sự có hạng null. Nếu hạng khách **có thể null hợp lệ**, cần thêm cờ `matched` hoặc trạng thái `joinStatus` để phân biệt “khớp khách có tier null” với “không tìm thấy khách”.
+Note that `tier = null` on the unmatched row represents an **incomplete enrichment state**, not that the customer actually has a null tier. If customer tier **can validly be null**, add a `matched` flag or `joinStatus` to distinguish "matched a customer with null tier" from "customer not found".
 
-### 4.3. Phân biệt loại JOIN
+### 4.3. Distinguishing JOIN Types
 
-| Kiểu | Với ví dụ này | Phù hợp khi |
+| Type | On this example | Appropriate when |
 | --- | --- | --- |
-| **INNER JOIN** | Trả 3 đơn đã khớp, bỏ `B/DH03` | Chỉ quan tâm đơn có khách tham chiếu |
-| **LEFT JOIN** | Giữ cả 4 đơn, dòng chưa khớp có cờ thiếu dimension | Làm giàu và đo chất lượng đầy đủ của fact |
-| **SEMI JOIN** | Chỉ giữ 3 đơn có tồn tại khóa khách, không mang thêm cột dimension | Kiểm tra điều kiện tồn tại |
-| **ANTI JOIN** | Chỉ trả `B/DH03` | Đối soát các khóa không có dimension |
-| **FULL OUTER JOIN** | Giữ cả khóa chỉ có ở fact hoặc chỉ có ở dimension | Đối soát hai tập dữ liệu theo cả hai phía |
+| **INNER JOIN** | Returns 3 matched orders, drops `B/DH03` | Only interested in orders with referenced customers |
+| **LEFT JOIN** | Keeps all 4 orders; unmatched row carries missing-dimension flag | Enriching while measuring fact completeness |
+| **SEMI JOIN** | Keeps only the 3 orders whose customer key exists, without bringing dimension columns | Checking existence conditions |
+| **ANTI JOIN** | Returns only `B/DH03` | Auditing keys missing from the dimension |
+| **FULL OUTER JOIN** | Retains keys present only in facts or only in dimension | Reconciling two datasets from both sides |
 
-Không được dùng INNER JOIN khi mục tiêu là “giữ toàn bộ đơn rồi gắn hạng”, bởi nó sẽ **âm thầm thay mẫu số** khi tính tỷ lệ đơn hợp lệ hoặc tổng doanh thu.
+Never use INNER JOIN when the goal is "keep all orders and attach tier", as it **silently changes the denominator** when computing valid order ratios or total revenue.
 
-## 5. Cú pháp SQL minh họa và điểm đặt điều kiện
+## 5. Illustrative SQL Syntax and Condition Placement
 
-Với dữ liệu đã chuẩn hóa và schema dùng trong ví dụ, ghép đúng khóa ghép:
+With normalized data and the schema used in the example, join using the proper composite key:
 
 ~~~sql
 SELECT
@@ -186,11 +186,11 @@ LEFT JOIN customers AS c
    AND o.customer_id = c.customer_id;
 ~~~
 
-Ví dụ giả định `customers.customer_id` là **NOT NULL** và khóa `(tenant_id, customer_id)` là duy nhất. Nếu cột tham chiếu được phép null, nên dùng một cột định danh không-null hoặc biện pháp kiểm tra khớp khác để tạo cờ `matched`.
+The example assumes `customers.customer_id` is **NOT NULL** and `(tenant_id, customer_id)` is unique. If the referenced column allows null, use a non-null identifier column or another match-check mechanism to derive the `matched` flag.
 
-### 5.1. Đừng biến LEFT JOIN thành INNER JOIN ngoài ý muốn
+### 5.1. Do Not Accidentally Turn a LEFT JOIN into an INNER JOIN
 
-Sai khi muốn giữ tất cả đơn:
+Wrong when aiming to keep all orders:
 
 ~~~sql
 SELECT o.order_id, c.tier
@@ -201,9 +201,9 @@ LEFT JOIN customers c
 WHERE c.tier = 'GOLD';
 ~~~
 
-`WHERE c.tier = 'GOLD'` loại luôn các dòng **không khớp** (vì điều kiện là UNKNOWN/không TRUE trên null), và cả các dòng khớp nhưng tier khác GOLD. Câu truy vấn này có thể phù hợp nếu mục tiêu là “chỉ chọn đơn có khách GOLD”; nó **không** phù hợp nếu mục tiêu là “giữ toàn bộ đơn và chỉ tra thông tin GOLD”.
+`WHERE c.tier = 'GOLD'` eliminates **unmatched** rows (because the predicate evaluates to UNKNOWN/not TRUE on null) as well as matched rows with tiers other than GOLD. This query fits if the goal is "select only orders with GOLD customers"; it does **not** fit if the goal is "keep all orders and look up GOLD info only".
 
-Nếu muốn giữ mọi đơn, chỉ làm giàu khách GOLD khi có:
+To keep all orders and enrich only GOLD customers when present:
 
 ~~~sql
 SELECT o.tenant_id, o.order_id, c.tier
@@ -214,21 +214,21 @@ LEFT JOIN customers c
  AND c.tier = 'GOLD';
 ~~~
 
-Hai câu truy vấn mang **hai ý nghĩa khác nhau**. Trường tier null ở ví dụ thứ hai có thể nghĩa là “không có khách GOLD”, dù khách thuộc SILVER/ STANDARD vẫn tồn tại; vì vậy trạng thái kết quả phải được đặt tên theo **điều kiện thực tế được kiểm tra**.
+These two queries carry **two different meanings**. A null tier in the second example can mean "no GOLD customer", even if a SILVER/STANDARD customer exists; therefore, the output status must be named according to the **actual condition tested**.
 
-### 5.2. Null trong khóa join
+### 5.2. Nulls in Join Keys
 
-Trong SQL thông thường, `NULL = NULL` không trả TRUE, nên hai khóa null **không tự khớp** khi join bằng `=`. Một số cơ sở dữ liệu có phép so sánh null-safe, nhưng sử dụng phép đó chỉ hợp lý nếu **null mang ý nghĩa khóa tương ứng** theo hợp đồng.
+In standard SQL, `NULL = NULL` does not return TRUE, so two null keys **do not auto-match** on `=`. Some databases offer null-safe equality operators, which make sense only if **null carries the meaning of a corresponding key** per contract.
 
-Trong Java, khóa `record` có thể chứa trường null và `Objects.equals` của record có thể coi hai giá trị null bằng nhau. Điều này **khác** hành vi SQL `=` với NULL. Đối với khóa khách bắt buộc, nên **từ chối hoặc cách ly** trường thiếu/null, thay vì coi hai khóa null thuộc cùng khách.
+In Java, a `record` key can hold null fields and `Objects.equals` on the record treats two nulls as equal. This **differs** from SQL `=` behavior on NULL. For mandatory customer keys, **reject or quarantine** missing/null fields rather than treating two null keys as the same customer.
 
-Một cách khác cũng dễ gây lỗi là dùng `COALESCE(customer_id, 'UNKNOWN')` trên cả hai phía: tất cả bản ghi thiếu ID có thể bị ghép nhầm vào một khách `UNKNOWN`. Chỉ dùng sentinel khi miền giá trị, không va chạm và ngữ nghĩa thay thế đã được quy định chặt chẽ.
+Another error-prone shortcut is `COALESCE(customer_id, 'UNKNOWN')` on both sides: all records missing an ID get falsely joined onto a single `UNKNOWN` customer. Use sentinel values only when domain ranges, collision freedom, and substitution semantics are strictly specified.
 
-## 6. Java 17: tra cứu bằng khóa ghép có cấu trúc
+## 6. Java 17: Lookup Using a Structured Composite Key
 
-Với dữ liệu dimension vừa đủ để lập chỉ mục trong bộ nhớ, có thể xây `Map<CustomerKey, Customer>` rồi tra một lần cho mỗi đơn. Java `record` giữ từng thành phần của khóa, tránh va chạm do nối chuỗi.
+When dimension data fits in memory for indexing, build a `Map<CustomerKey, Customer>` and look up once per order. A Java `record` keeps each key component separate, avoiding string-concatenation collisions.
 
-Hợp đồng của ví dụ: input đã chuẩn hóa; mỗi khách chỉ có **một** dòng theo khóa `(tenantId, customerId)`; mỗi đơn chỉ có một dòng theo `(tenantId, orderId)`; amount không âm; khi không tìm thấy khách, giữ fact với `matched=false`, **không tự gán tier giả**.
+Contract for the example: inputs are normalized; each customer has **one** row for `(tenantId, customerId)`; each order has one row for `(tenantId, orderId)`; amount is non-negative; when no customer is found, retain the fact with `matched=false`, **never inventing a fake tier**.
 
 ~~~java
 import java.util.*;
@@ -343,46 +343,46 @@ public final class CompositeKeyJoin {
 }
 ~~~
 
-Ở ví dụ trên, `CustomerKey("A", "C01")` khác `CustomerKey("B", "C01")`. Bộ lọc không hề loại dòng thiếu dimension: `B/DH03` vẫn xuất với `matched=false`. `List.copyOf` trả danh sách không thể chỉnh sửa trực tiếp; các record dùng trong ví dụ là bất biến ở mức các trường đã khai báo.
+In the example above, `CustomerKey("A", "C01")` differs from `CustomerKey("B", "C01")`. No filter drops missing-dimension rows: `B/DH03` is still emitted with `matched=false`. `List.copyOf` returns an unmodifiable list; the records used are immutable at the level of their declared fields.
 
-**Giới hạn của minh họa:** không tự chuẩn hóa mã, không đọc database hay kiểm tra quyền tenant, không giải quyết bảng dimension nhiều phiên bản. Nó giả định danh sách khách đủ nhỏ để tạo `HashMap` trong bộ nhớ; với dữ liệu lớn cần giải pháp join phù hợp. `long` cũng có thể tràn khi cộng tổng tiền trong thực tế; ví dụ chỉ sử dụng các số nhỏ đã kiểm soát. Hệ thống sản xuất nên dùng `Math.addExact`, `BigInteger` hoặc kiểu dữ liệu tài chính đã chốt.
+**Limitations of the illustration:** it does not auto-normalize IDs, read from a database, verify tenant authorization, or resolve multi-versioned dimension tables. It assumes the customer list is small enough to build an in-memory `HashMap`; large datasets need an appropriate join solution. `long` can also overflow when summing amounts in practice; the example only uses small controlled numbers. Production systems should use `Math.addExact`, `BigInteger`, or an agreed financial data type.
 
-### 6.1. Nếu chỉ dùng khóa đơn, lỗi xuất hiện thế nào?
+### 6.1. How Does Error Manifest If Only a Single Key Is Used?
 
-Đoạn mã nguy hiểm:
+Dangerous snippet:
 
 ~~~java
 Map<String, List<Customer>> wrongIndex = customers.stream()
         .collect(Collectors.groupingBy(Customer::customerId));
-// wrongIndex.get("C01") có cả khách A/C01 và B/C01.
+// wrongIndex.get("C01") contains both customers A/C01 and B/C01.
 ~~~
 
-Lấy phần tử đầu danh sách `C01` sẽ có nguy cơ **gán nhầm hạng**; duyệt hết danh sách để ghép sẽ làm **nhân đôi dòng fact**. Muốn tránh, không chỉ sửa cách tra cứu mà phải xác định đúng khóa của thực thể ngay trong hợp đồng.
+Picking the first element of list `C01` risks **assigning the wrong tier**; iterating over the whole list to join will **multiply fact rows**. To avoid this, do not just patch the lookup code—define the exact entity key directly in the contract.
 
-### 6.2. Join trong Stream API không phải chỉ là filter
+### 6.2. Joining in the Stream API Is Not Just Filtering
 
-Một `stream.filter(...)` có thể kiểm tra sự tồn tại của khách nhưng không tự đem các thuộc tính `tier` vào bản ghi. Muốn làm giàu, cần **lookup** rồi **map** tạo bản ghi mới như ví dụ. Có thể dùng `Collectors.toMap` để tạo index với merge function ném lỗi khi khóa dimension trùng, nhưng phải tránh `(a,b) -> a` nếu điều kiện một khóa–một khách là bắt buộc: nó âm thầm che giấu dữ liệu bất thường.
+A `stream.filter(...)` can test whether a customer exists, but cannot bring `tier` attributes onto the record. To enrich, you must **look up** and **map** to a new record as shown. `Collectors.toMap` can build an index with a merge function throwing on duplicate dimension keys, while avoiding `(a,b) -> a` when one-key-one-customer is mandatory, as that silently hides anomalous data.
 
-## 7. Khóa ghép với thời gian hiệu lực: trường hợp không thể chỉ tra một dòng
+## 7. Composite Keys with Effective Time: When a Single Row Lookup Is Not Enough
 
-Bảng khách hàng có thể lưu **lịch sử hạng thành viên**: khách `(A,C01)` là SILVER trước một mốc và GOLD từ mốc đó trở đi. Khi đó khóa `(tenantId, customerId)` **không duy nhất trên toàn bảng lịch sử**, nhưng có thể duy nhất **tại một thời điểm hiệu lực**.
+A customer table may store **membership tier history**: customer `(A,C01)` was SILVER before a cutoff and GOLD from that cutoff onward. In that case, `(tenantId, customerId)` is **not unique across the entire history table**, yet may be unique **at any single effective point in time**.
 
-Giả sử:
+Suppose:
 
 | tenantId | customerId | tier | validFrom (UTC) | validTo (UTC) |
 | --- | --- | --- | --- | --- |
 | A | C01 | SILVER | 01/11/2026 00:00 | 20/11/2026 00:00 |
-| A | C01 | GOLD | 20/11/2026 00:00 | Không có |
+| A | C01 | GOLD | 20/11/2026 00:00 | None |
 
-Với yêu cầu “gắn hạng khách **tại thời điểm đặt đơn**”, một đơn lúc 19/11/2026 phải nhận **SILVER**, một đơn lúc 21/11/2026 nhận **GOLD**. Ghép chỉ trên khóa `(A,C01)` sẽ khớp cả hai dòng và tạo bản sao; chọn hạng “mới nhất” sẽ gắn GOLD sai cho đơn ngày 19/11.
+For the requirement "attach customer tier **at order placement time**", an order at 19/11/2026 must receive **SILVER**, and an order at 21/11/2026 must receive **GOLD**. Joining solely on `(A,C01)` matches both rows and creates duplicates; picking the "latest" tier wrongly assigns GOLD to the 19/11 order.
 
-Dùng **temporal join** với khoảng hiệu lực nửa mở:
+Use a **temporal join** with a half-open effective interval:
 
 \[
 validFrom \le orderTime < validTo
 \]
 
-Nếu `validTo` null có nghĩa hiệu lực vô thời hạn, có thể viết SQL:
+If null `validTo` means open-ended validity, SQL can be written as:
 
 ~~~sql
 SELECT o.tenant_id, o.order_id, o.order_time, c.tier
@@ -394,120 +394,120 @@ LEFT JOIN customer_tier_history c
  AND (c.valid_to IS NULL OR o.order_time < c.valid_to);
 ~~~
 
-Điều kiện bắt buộc: các khoảng hiệu lực của **cùng khóa khách** không được chồng nhau tại một thời điểm nếu hợp đồng yêu cầu một hạng duy nhất. Hai khoảng cùng bao trùm `orderTime` sẽ nhân đôi đơn. Nếu có khoảng trống trong lịch sử, LEFT JOIN giữ đơn với trạng thái không tìm được hạng tại thời điểm đó.
+Mandatory condition: effective intervals for the **same customer key** must not overlap at any point in time if the contract requires a single tier. Two intervals covering `orderTime` will duplicate the order. If there is a gap in history, LEFT JOIN retains the order in a state where no tier was found at that time.
 
-**Khóa ghép thông thường** xác định thực thể; **điều kiện hiệu lực thời gian** xác định phiên bản tham chiếu thích hợp. Có thể coi đây là một hợp đồng ghép nhiều điều kiện, nhưng không được tùy tiện nhét thời gian vào khóa equality nếu bài toán là ghép theo khoảng.
+A **standard composite key** identifies the entity; an **effective-time condition** selects the appropriate reference version. You can view this as a multi-condition join contract, but never blindly cram time into an equality key when the problem calls for interval matching.
 
-Nếu kết quả cần dựa trên “hạng khách tại thời điểm lập báo cáo” thay vì lúc đặt đơn, mốc `asOf` phải được lưu cùng phiên bản báo cáo. Hai ý nghĩa “as-at event time” và “as-of reporting time” có thể cho kết quả khác nhau mà không bên nào sai nếu hợp đồng tương ứng khác nhau.
+If results must reflect "customer tier at report generation time" instead of order placement time, the `asOf` timestamp must be stored with the report version. The two semantics—"as-at event time" and "as-of reporting time"—can yield different outputs with neither being wrong if their respective contracts differ.
 
-## 8. Quy trình thiết kế JOIN trong pipeline DATA_PROCESSING
+## 8. Designing JOINs in a DATA_PROCESSING Pipeline
 
-Một luồng xử lý gợi ý:
+A suggested processing flow:
 
 ~~~mermaid
 flowchart TD
-    A["Fact và dimension từ nguồn"] --> B["Parse / validate schema và khóa"]
-    B --> C["Chuẩn hóa mã, đơn vị, thời gian"]
-    C --> D["Kiểm tra khóa duy nhất hoặc version có hiệu lực"]
-    D --> E{"Đủ điều kiện JOIN?"}
-    E -- "Không" --> F["Quarantine / báo lỗi / đối soát"]
-    E -- "Có" --> G["JOIN khóa đơn/khóa ghép + thời gian nếu cần"]
-    G --> H["Phân loại matched / unmatched / conflicted"]
-    H --> I["Kiểm tra số dòng và mẫu số"]
-    I --> J["GroupBy / aggregate / công bố"]
+    A["Facts and dimensions from sources"] --> B["Parse / validate schema and keys"]
+    B --> C["Normalize codes, units, timestamps"]
+    C --> D["Check key uniqueness or effective version"]
+    D --> E{"Join preconditions met?"}
+    E -- "No" --> F["Quarantine / alert / reconcile"]
+    E -- "Yes" --> G["JOIN single/composite key + time if needed"]
+    G --> H["Classify matched / unmatched / conflicted"]
+    H --> I["Check row counts and denominators"]
+    I --> J["GroupBy / aggregate / publish"]
 ~~~
 
-Thứ tự này giúp phát hiện lỗi **trước khi** tổng hợp, nơi các sai lệch có thể bị che đi bởi một con số cuối cùng.
+This ordering catches errors **before** aggregation, where discrepancies could otherwise be masked by a single final number.
 
-### 8.1. Chuẩn hóa khóa ở cả hai nguồn, nhưng không tự hợp nhất thực thể
+### 8.1. Normalize Keys on Both Sources Without Merging Distinct Entities
 
-Nếu fact có `tenantId = "A"`, dimension có `tenantId = " A "`, có thể cần chuẩn hóa khoảng trắng trước khi so khóa. Tuy nhiên, việc chuyển `customerId = "c01"` thành `"C01"` chỉ đúng nếu nguồn định nghĩa ID **không phân biệt chữ hoa/thường**. Không được “giúp khớp nhiều hơn” bằng quy tắc xóa dấu, bỏ dấu gạch hoặc cắt số 0 đầu mà chưa xác nhận.
+If fact has `tenantId = "A"` and dimension has `tenantId = " A "`, whitespace normalization may be required before comparing keys. However, converting `customerId = "c01"` to `"C01"` is valid only if the source defines IDs as **case-insensitive**. Do not try to "improve match rate" by stripping accents, removing hyphens, or trimming leading zeros without confirmation.
 
-Các trường join cần thống nhất **kiểu, đơn vị và quy tắc biểu diễn**. `customerId` là chuỗi `"0012"` có thể khác số 12; nếu ép sang số sẽ mất số 0 có ý nghĩa. Nếu join theo ngày, phải chốt múi giờ và khái niệm ngày nghiệp vụ. Nếu join theo tỷ giá/giá sản phẩm, phải chốt đơn vị tiền tệ và thời điểm hiệu lực.
+Join fields must agree on **type, units, and representation rules**. String `customerId` `"0012"` may differ from number 12; casting to an integer drops meaningful leading zeros. When joining by date, finalize timezone and business-date definitions. When joining by exchange rate or product price, finalize currency units and effective times.
 
-### 8.2. Bảo vệ grain trước và sau JOIN
+### 8.2. Protecting Grain Before and After JOIN
 
-Với LEFT JOIN **N:1** dự kiến:
+For an expected **N:1** LEFT JOIN:
 
-- Mỗi dòng fact hợp lệ phải xuất hiện **đúng một lần** trong đầu ra.
-- Tổng số dòng sau join bằng tổng số dòng fact hợp lệ.
-- Khóa fact vẫn duy nhất, ví dụ `(tenantId, orderId)`.
-- Trường số đo của fact như `amountDong` không thay đổi khi chỉ thêm thuộc tính dimension.
-- Tổng fact sau join bằng tổng fact trước join, nếu cùng tập và không tràn số.
+- Every valid fact row must appear **exactly once** in the output.
+- Total post-join row count equals valid fact row count.
+- The fact key remains unique, e.g., `(tenantId, orderId)`.
+- Fact measure fields like `amountDong` remain unchanged when only adding dimension attributes.
+- Post-join fact sum equals pre-join fact sum, given the same set and no overflow.
 
-Với INNER JOIN, số dòng có thể giảm do không có dimension. Số dòng trước–sau phải được đối soát với `matchedCount`; không được coi mọi dòng bị mất là “không cần thiết” nếu KPI vẫn dùng chúng trong mẫu số.
+For an INNER JOIN, row counts can shrink due to missing dimensions. Pre/post row counts must reconcile against `matchedCount`; do not treat dropped rows as "unnecessary" if KPIs still include them in the denominator.
 
-Với 1:N chủ đích, các bất biến trên phải được **điều chỉnh theo grain**. Ví dụ một đơn ghép ba dòng sản phẩm tạo ba dòng; muốn tổng tiền đơn sau join, có thể cần tổng hợp dòng sản phẩm về đơn trước, hoặc tính số đo ở đúng cấp dòng sản phẩm thay vì cộng lại số tiền đơn trên từng dòng.
+For an intentional 1:N join, those invariants must be **adapted to the grain**. For instance, an order joining three line items produces three rows; to obtain post-join order amount totals, you may need to aggregate line items back to order level first, or compute measures at the line-item grain rather than re-summing the order amount on every row.
 
-## 9. Batch, streaming và phân tán: cùng khóa nhưng khác điều kiện vận hành
+## 9. Batch, Streaming, and Distributed: Same Key, Different Operational Conditions
 
-### 9.1. Batch: ảnh nguồn và tái lập
+### 9.1. Batch: Source Snapshots and Reproducibility
 
-Trong batch, fact và dimension nên được chốt **cùng phiên bản dữ liệu phù hợp**. Nếu chạy lại báo cáo tuần cũ nhưng tra bảng khách “mới nhất”, một khách đã đổi tier có thể làm báo cáo lịch sử khác dù fact không đổi.
+In batch, facts and dimensions should be pinned to **matching, appropriate data versions**. Re-running an old weekly report against the "latest" customer table means a customer who changed tier could alter historical reports even though facts did not change.
 
-Cần ghi `sourceSnapshot`, `dimensionVersion` hoặc quy tắc temporal join, `joinRuleVersion`, phiên bản chuẩn hóa khóa và tham số thời gian. Một lần backfill với dimension khác phiên bản có thể hợp lệ nhưng phải được xem là **tính lại có chủ đích**, không phải retry kỳ vọng cùng kết quả.
+Record `sourceSnapshot`, `dimensionVersion` or temporal join rule, `joinRuleVersion`, key-normalization version, and time parameters. A backfill using a different dimension version may be valid, but must be treated as an **intentional recalculation**, not a retry expecting identical output.
 
-Kiểm tra ràng buộc duy nhất ở phía dimension trước join. Nếu có dimension thiếu, định nghĩa rõ việc giữ fact chờ bổ sung hay cách ly. Không ghi đè dữ liệu đầu ra đã công bố mà không có phiên bản hoặc cơ chế commit an toàn.
+Check uniqueness constraints on the dimension side before joining. If dimensions are missing, specify clearly whether to hold facts pending backfill or quarantine them. Never overwrite published outputs without versioning or a safe commit mechanism.
 
-### 9.2. Streaming: trạng thái hai phía và bản đến muộn
+### 9.2. Streaming: Two-Sided State and Late Arrivals
 
-Trong streaming, fact và dimension có thể đến **khác thời điểm**. Ví dụ sự kiện đơn `B/DH03` đến trước sự kiện tạo khách `B/C03`. Một phép lookup tại thời điểm nhận đơn sẽ thấy **không khớp**, dù ít phút sau dimension có mặt.
+In streaming, facts and dimensions can arrive at **different times**. For instance, order event `B/DH03` arrives before customer-creation event `B/C03`. A lookup at order arrival time sees **no match**, even though the dimension arrives minutes later.
 
-Các phương án đều cần hợp đồng rõ:
+Every approach requires an explicit contract:
 
-- **Stream–table lookup:** dùng ảnh dimension hiện có; chấp nhận kết quả theo thời điểm lookup hoặc lưu trạng thái để điều chỉnh khi dimension cập nhật.
-- **Stream–stream join:** lưu state cho cả hai phía theo khóa, ghép khi đủ điều kiện và giải quyết **cửa sổ thời gian** nếu nghiệp vụ yêu cầu. Khoảng chờ/TTL phải đủ cho mức trễ đã cam kết.
-- **Temporal/as-of join:** ghép sự kiện với dimension có hiệu lực tại event time hoặc tại mốc đã quy định; cần lịch sử dimension tương ứng, không chỉ giá trị mới nhất.
-- **Phát lại (replay):** khi cùng event đến hai lần, khóa sự kiện và trạng thái sink phải ngăn làm giàu và ghi trùng ngoài ý muốn.
+- **Stream–table lookup:** uses the current dimension snapshot; accepts point-in-lookup results or retains state to adjust when the dimension updates.
+- **Stream–stream join:** stores state for both sides by key, joins when conditions are met, and resolves **time windows** if required by business logic. Wait intervals/TTLs must accommodate committed lateness bounds.
+- **Temporal/as-of join:** joins events with dimensions effective at event time or a defined cutoff; requires corresponding dimension history, not just the latest value.
+- **Replay:** when the same event arrives twice, event keys and sink state must prevent unintended duplicate enrichment and writes.
 
-**Watermark** giúp xác định tiến độ event time và chính sách chấp nhận sự kiện muộn; nó **không xác nhận tính duy nhất của khóa ghép** và cũng không thay thế việc lưu state. Nếu dimension đến sau thời điểm watermark hoặc sau TTL, pipeline phải có chính sách: bỏ qua, làm lại, phát đính chính hoặc đưa vào hàng chờ điều tra.
+**Watermarks** track event-time progress and late-event acceptance policies; they **do not validate join key uniqueness** and do not replace state storage. If a dimension arrives past the watermark or TTL, the pipeline must define a policy: ignore, reprocess, emit corrections, or route to an investigation queue.
 
-Khi một đơn từng được gắn tier SILVER rồi cập nhật thành GOLD theo quy tắc báo cáo, downstream tổng hợp theo tier cần **rút đóng góp khỏi SILVER** và cộng sang GOLD, không chỉ thêm một dòng GOLD mới.
+When an order initially tagged SILVER updates to GOLD per reporting rules, downstream aggregations by tier must **retract the contribution from SILVER** and add it to GOLD, rather than merely adding a new GOLD row.
 
-### 9.3. Xử lý phân tán: phân vùng, shuffle và dữ liệu lệch
+### 9.3. Distributed Processing: Partitioning, Shuffling, and Data Skew
 
-Với join theo khóa ghép, các worker cần **đồng nhất cách chuẩn hóa và hash toàn bộ bộ khóa**. Nếu fact được phân vùng chỉ theo `customerId` còn dimension theo `(tenantId, customerId)`, một phép co-partitioned join có thể không đưa bản ghi tương ứng về cùng task. Engine có thể cần **shuffle** theo cùng khóa hoặc broadcast dimension đủ nhỏ.
+With composite-key joins, workers must **uniformly normalize and hash the full composite key**. If facts are partitioned only by `customerId` while dimensions are partitioned by `(tenantId, customerId)`, a co-partitioned join may fail to route matching records to the same task. The engine may need to **shuffle** by the shared key or broadcast a sufficiently small dimension.
 
-Các lựa chọn phổ biến:
+Common options:
 
-| Chiến lược | Mô tả | Điểm cần đánh giá |
+| Strategy | Description | Aspects to evaluate |
 | --- | --- | --- |
-| Hash join/shuffle join | Phân vùng cả hai phía theo cùng khóa | Chi phí mạng, bộ nhớ, lệch phân phối khóa |
-| Broadcast join | Gửi dimension nhỏ đến các worker xử lý fact | Kích thước dimension và phiên bản nhất quán |
-| Sort-merge join | Hai phía được phân chia/sort theo khóa, sau đó ghép | Quy tắc so sánh và chi phí sort/shuffle |
-| Lookup join | Tra dimension ở kho dữ liệu ngoài | Độ trễ, giới hạn tải, snapshot và timeout |
+| Hash join/shuffle join | Partition both sides by the same key | Network cost, memory, key distribution skew |
+| Broadcast join | Send small dimension to workers processing facts | Dimension size and version consistency |
+| Sort-merge join | Both sides partitioned/sorted by key, then merged | Comparison rules and sort/shuffle overhead |
+| Lookup join | Query dimension in an external data store | Latency, load limits, snapshots, and timeouts |
 
-Nếu một khóa xuất hiện cực nhiều (**data skew**), worker sở hữu khóa đó có thể quá tải. Thay đổi cách chia partition hoặc thêm salt có thể giúp cân bằng tải, nhưng **không được** làm đổi ngữ nghĩa khóa join hoặc bỏ sót cặp khớp. Kỹ thuật salting yêu cầu xử lý tương ứng ở **cả hai phía**, đặc biệt với join N:1.
+If one key appears excessively (**data skew**), the worker owning that key can overload. Adjusting partitioning or adding salt can balance load, but **must not** alter join key semantics or drop matching pairs. Salting requires corresponding handling on **both sides**, especially for N:1 joins.
 
-**Backpressure** và lỗi tra cứu không nên bị biến thành “không tìm thấy khách”. Timeout hoặc lỗi kết nối là **lỗi kỹ thuật**, khác với kết quả tra cứu thành công nhưng không có khóa. Phân biệt ít nhất `MATCHED`, `NOT_FOUND`, `INVALID_KEY`, `LOOKUP_ERROR` để retry và báo cáo đúng.
+**Backpressure** and lookup errors must not be turned into "customer not found". Timeouts or connection errors are **technical failures**, distinct from a successful lookup finding no key. Distinguish at least `MATCHED`, `NOT_FOUND`, `INVALID_KEY`, and `LOOKUP_ERROR` for proper retries and reporting.
 
-## 10. Kiểm thử JOIN theo khóa đơn và khóa ghép
+## 10. Testing Single-Key and Composite-Key JOINs
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| Tình huống | Điều kiện PASS |
+| Scenario | PASS condition |
 | --- | --- |
-| Khóa đơn duy nhất toàn miền | Join theo một trường cho đúng thực thể |
-| ID lặp giữa hai tenant | Không bao giờ ghép nhầm chéo tenant |
-| Khóa ghép khác một thành phần | Không được coi là cùng khóa |
-| Hai chuỗi nối tạo cùng text | Dùng record/tuple nên không va chạm |
-| Dimension không có khách | LEFT JOIN vẫn giữ fact và báo `NOT_FOUND` |
-| Dimension trùng cùng khóa | Phát hiện lỗi hoặc giải quyết version theo hợp đồng |
-| Bản fact lặp do retry | Dedup theo đơn vị nguồn trước khi tính KPI |
-| Một–nhiều ngoài dự kiến | Phát hiện số dòng phình và tổng tiền thay đổi |
-| Null/thiếu một thành phần khóa | Không ghép nhầm vào khóa “không xác định” |
-| Sai kiểu hoặc mã chưa chuẩn hóa | Validation/normalization theo phiên bản luật |
-| Dim có tier null hợp lệ | Cờ matched vẫn phân biệt với không tìm thấy |
-| INNER vs LEFT | Số dòng khớp và không khớp đúng với hợp đồng |
-| Điều kiện dimension ở ON vs WHERE | Không vô tình loại fact cần được giữ |
-| Dimension lịch sử không chồng khoảng | Mỗi fact có tối đa một phiên bản hiệu lực |
-| Sự kiện dimension đến muộn | Hành vi chờ/đính chính/TTL đúng chính sách |
-| Chia lại partition hoặc đổi số worker | Cùng tập bản ghi enriched và các chỉ số |
-| Retry sau ghi output | Không nhân đôi đơn hoặc tổng tiền |
+| Globally unique single key | Single-field join identifies the exact entity |
+| Duplicate ID across two tenants | Never cross-joins across tenants |
+| Composite keys differ in one component | Never treated as the same key |
+| Two concatenated strings yield same text | Record/tuple prevents collision |
+| Dimension lacks customer | LEFT JOIN retains fact and reports `NOT_FOUND` |
+| Dimension duplicates same key | Raises error or resolves version per contract |
+| Fact duplicated by retry | Deduped by source unit before computing KPIs |
+| Unexpected one-to-many | Detects row inflation and changed totals |
+| Null/missing key component | Never falsely matched into an "unknown" key |
+| Wrong type or unnormalized ID | Validation/normalization per rule version |
+| Dimension has valid null tier | `matched` flag still distinguishes from not found |
+| INNER vs LEFT | Matched and unmatched counts match contract |
+| Dimension predicate in ON vs WHERE | Does not accidentally drop facts meant to be kept |
+| Historical dimension has non-overlapping intervals | Each fact has at most one effective version |
+| Late-arriving dimension event | Wait/correction/TTL behavior matches policy |
+| Repartitioning or changing worker count | Identical enriched record set and metrics |
+| Retry after writing output | Does not double orders or total amounts |
 
-### 10.2. Các bất biến nên đo trong vận hành
+### 10.2. Invariants to Measure in Operations
 
-Với hợp đồng LEFT JOIN N:1:
+For an N:1 LEFT JOIN contract:
 
 \[
 N_{\text{output}}=N_{\text{facts}}
@@ -517,13 +517,13 @@ N_{\text{output}}=N_{\text{facts}}
 N_{\text{matched}}+N_{\text{unmatched}}=N_{\text{facts}}
 \]
 
-Nếu chỉ thêm thuộc tính từ dimension, không lọc hoặc thay đổi tiền:
+If only adding attributes from the dimension without filtering or altering amounts:
 
 \[
 \sum amount_{\text{output}}=\sum amount_{\text{facts}}
 \]
 
-Với bộ dữ liệu minh họa:
+On the illustrative dataset:
 
 ~~~text
 facts=4, dimensions=3
@@ -533,15 +533,15 @@ factAmountSum=1000000
 outputAmountSum=1000000
 ~~~
 
-Các bất biến này chỉ đúng với **grain, phạm vi dữ liệu và kiểu join đã định nghĩa**. Nếu pipeline cố ý chuyển từ grain đơn sang dòng sản phẩm, không được dùng công thức số dòng `N_output = N_facts` một cách máy móc; thay bằng điều kiện phù hợp với cardinality dự kiến.
+These invariants hold only for the **defined grain, data scope, and join type**. If a pipeline intentionally shifts from order grain to line-item grain, do not mechanically apply `N_output = N_facts`; substitute conditions matching the expected cardinality.
 
-Ngoài các con số tổng, nên so sánh **từng khóa fact** sau join. Hai phép tính có thể cùng tổng tiền nhưng một đơn bị nhân đôi và một đơn khác bị mất. Đối soát theo khóa sẽ phát hiện sai lệch này.
+Beyond aggregate totals, compare **individual fact keys** post-join. Two runs can yield the same monetary total while one order was doubled and another dropped. Key-level reconciliation catches such discrepancies.
 
-### 10.3. Ví dụ kiểm thử Java
+### 10.3. Java Test Example
 
 ~~~java
-// Đặt trong một phương thức kiểm thử có danh sách orders/customers
-// như ví dụ ở phần 6.
+// Place inside a test method with the orders/customers lists
+// from the example in Section 6.
 var output = CompositeKeyJoin.leftJoin(orders, customers);
 
 if (output.size() != orders.size()) {
@@ -568,11 +568,11 @@ if (missing.matched()) {
 }
 ~~~
 
-Trong dự án thực, nên dùng JUnit hoặc framework tương đương và bổ sung ca trùng khóa dimension, trường null, dữ liệu đến muộn, temporal interval chồng nhau, retry và thay đổi partition. Đoạn mã minh họa không thay thế vòng kiểm định chuyên môn hay kiểm thử tích hợp với database/engine thực tế.
+In real projects, use JUnit or an equivalent framework and add cases for duplicate dimension keys, null fields, late data, overlapping temporal intervals, retries, and partition changes. The illustrative code does not replace domain reviews or integration tests against real databases/engines.
 
-## 11. Bài thực hành tự kiểm tra
+## 11. Self-Check Practice
 
-Giả sử một hệ thống bán hàng có fact:
+Suppose a sales system has facts:
 
 ~~~text
 tenant=A, product=P01, amount=100
@@ -588,16 +588,16 @@ tenant=B, product=P01, category=TOY
 tenant=A, product=P02, category=OFFICE
 ~~~
 
-**Câu hỏi 1.** Ghép chỉ theo `product` có đủ không? — **Không**, vì `P01` có nghĩa khác nhau giữa tenant A và B; hai dòng fact P01 mỗi dòng sẽ khớp hai dòng dimension, vừa sai category vừa nhân dòng.
+**Question 1.** Is joining solely by `product` sufficient? — **No**, because `P01` has different meanings between tenant A and B; each P01 fact row will match two dimension rows, both assigning the wrong category and multiplying rows.
 
-**Câu hỏi 2.** Khóa đúng là gì? — `(tenant, product)` sau khi đã chuẩn hóa kiểu và giá trị theo hợp đồng nguồn.
+**Question 2.** What is the right key? — `(tenant, product)` after normalizing types and values according to the source contract.
 
-**Câu hỏi 3.** Nếu dimension thiếu `(A,P02)` và mục tiêu là giữ mọi fact để báo cáo, dùng join nào? — **LEFT JOIN**, đồng thời gắn trạng thái `NOT_FOUND` để phân biệt đơn chưa làm giàu với đơn đã ghép.
+**Question 3.** If the dimension lacks `(A,P02)` and the goal is to keep all facts for reporting, which join should be used? — **LEFT JOIN**, along with a `NOT_FOUND` status to distinguish unenriched orders from matched ones.
 
-**Câu hỏi 4.** Nếu dimension có hai phiên bản của `(A,P01)`, làm sao chọn? — Cần mốc thời gian và quy tắc version có thẩm quyền, ví dụ khoảng `validFrom <= eventTime < validTo`; kiểm tra không có hai phiên bản cùng hiệu lực.
+**Question 4.** If the dimension has two versions of `(A,P01)`, how do you choose? — You need a timestamp and an authoritative version rule, e.g., interval `validFrom <= eventTime < validTo`; verify that no two versions are effective simultaneously.
 
-**Câu hỏi 5.** Nếu LEFT JOIN mong muốn N:1 nhưng số dòng tăng từ 3 lên 5, nên kiểm tra điều gì? — Kiểm tra **khóa dimension bị trùng**, điều kiện khóa ghép thiếu thành phần, join lịch sử không lọc thời gian, và khả năng fact đã có bản sao. Không tiếp tục tính tổng cho đến khi giải quyết nguyên nhân.
+**Question 5.** If an expected N:1 LEFT JOIN increases row count from 3 to 5, what should be checked? — Check for **duplicate dimension keys**, missing composite key components, un-filtered historical joins, and possible fact duplicates. Do not proceed to sum values until the root cause is resolved.
 
-**Câu hỏi 6.** Trong xử lý phân tán, hai phía dùng cùng dữ liệu và khóa nhưng số partition khác nhau, kết quả nghiệp vụ có được thay đổi không? — **Không**, nếu pipeline thực hiện join đúng, đầy đủ và xử lý retry nhất quán. Có thể cần shuffle hoặc broadcast, nhưng partition không được làm thay đổi quan hệ khớp.
+**Question 6.** In distributed processing, if both sides use the same data and keys but different partition counts, may the business result change? — **No**, provided the pipeline executes the join accurately, completely, and handles retries consistently. Shuffling or broadcasting may be required, but partitioning must not alter match relationships.
 
-Khi thiết kế bước **ghép và làm giàu**, hãy ghi rõ **grain của từng nguồn, khóa đơn hay khóa ghép, phạm vi duy nhất, bội số khớp, xử lý không khớp, quy tắc phiên bản và điều kiện thời gian**. Chỉ sau khi các điều kiện ấy được kiểm tra, phép join bằng Java Stream, SQL, batch, streaming hoặc engine phân tán mới có thể làm giàu dữ liệu mà không nhân bản bản ghi, rò rỉ ngữ cảnh tenant hay làm sai kết quả tổng hợp.
+When designing a **joining and enrichment** step, document the **grain of each source, single vs. composite keys, uniqueness scope, match multiplicity, unmatched handling, versioning rules, and time conditions**. Only once these conditions are verified can joins in Java Streams, SQL, batch, streaming, or distributed engines enrich data without duplicating records, leaking tenant contexts, or corrupting aggregated results.

@@ -1,24 +1,24 @@
-# Chuyển nguồn dữ liệu phản ứng thành request-stream
+# Turning Reactive Data Sources into a Request-Stream
 
-## Bối cảnh: một request có thể mở ra luồng dữ liệu liên tục
+## Context: One Request Can Open a Continuous Data Stream
 
-Trong RSocket, request-stream là interaction trong đó client gửi một request ban đầu và server trả về không, một hoặc nhiều payload theo thời gian. Với Spring, một phương thức xử lý route có thể trả về Flux; Spring kết nối publisher đó với RSocket responder và truyền các phần tử thành response stream.
+In RSocket, request-stream is an interaction in which the client sends an initial request and the server returns zero, one, or more payloads over time. With Spring, a route handler method can return a Flux; Spring connects that publisher to the RSocket responder and streams the elements as the response stream.
 
-Cách này phù hợp khi dữ liệu đã có nguồn reactive, chẳng hạn:
+This approach fits when data already comes from a reactive source, such as:
 
-- Repository dùng R2DBC trả về Flux các bản ghi.
-- WebClient đọc response body thành Flux từ một dịch vụ khác.
-- Reactive Kafka consumer phát các record mới.
-- Nguồn telemetry hoặc event bus phát sự kiện theo thời gian.
-- Một API callback cũ cần được bọc thành Publisher.
+- A repository using R2DBC returning a Flux of records.
+- WebClient reading a response body as a Flux from another service.
+- A reactive Kafka consumer emitting new records.
+- A telemetry source or event bus emitting events over time.
+- A legacy callback API that needs to be wrapped as a Publisher.
 
-Điểm cốt lõi là giữ dữ liệu trong pipeline reactive từ lúc đọc nguồn đến lúc gửi response. Khi client giảm demand hoặc hủy subscription, tín hiệu cần được truyền ngược về publisher nguồn để điều tiết hoặc dừng việc đọc dữ liệu.
+The core idea is keeping data in a reactive pipeline from reading the source to sending the response. When the client reduces demand or cancels the subscription, the signal should propagate back to the source publisher to throttle or stop reading data.
 
-Bài học này trình bày cách chuyển đổi các nguồn dữ liệu đó thành request-stream, chọn giữa nguồn cold và hot, quản lý backpressure, lỗi, cancellation và kiểm thử luồng dữ liệu từ đầu đến cuối.
+This lesson explains how to turn such data sources into a request-stream, choose between cold and hot sources, manage backpressure, errors, cancellation, and test the data flow end-to-end.
 
-## 1. Request-stream nhận một request và trả về nhiều response
+## 1. Request-Stream Takes One Request and Returns Many Responses
 
-Request-stream có một payload request ban đầu. Payload này thường mang tiêu chí truy vấn như sensor ID, khoảng thời gian, bộ lọc hoặc cursor. Server dùng request để tạo một Publisher và phát nhiều response.
+Request-stream has one initial request payload. This payload typically carries query criteria such as a sensor ID, time range, filter, or cursor. The server uses the request to create a Publisher and emit multiple responses.
 
 ~~~mermaid
 sequenceDiagram
@@ -26,7 +26,7 @@ sequenceDiagram
     participant H as Spring Message Handler
     participant S as Reactive Data Source
     C->>H: REQUEST_STREAM sensor.readings
-    H->>S: Tạo Flux theo sensorId
+    H->>S: Create Flux by sensorId
     S-->>H: onNext(event 1)
     H-->>C: PAYLOAD event 1
     C-->>H: REQUEST_N
@@ -36,7 +36,7 @@ sequenceDiagram
     H-->>C: COMPLETE
 ~~~
 
-Ví dụ route có thể được khai báo như sau:
+For example, a route can be declared as follows:
 
 ~~~java
 public record SensorQuery(
@@ -68,7 +68,7 @@ class SensorStreamController {
 }
 ~~~
 
-Client gửi một SensorQuery và nhận nhiều ReadingEvent:
+The client sends one SensorQuery and receives multiple ReadingEvents:
 
 ~~~java
 Flux<ReadingEvent> readings = requester
@@ -81,26 +81,26 @@ Flux<ReadingEvent> readings = requester
     .retrieveFlux(ReadingEvent.class);
 ~~~
 
-Spring dùng kiểu trả về Flux để xác định response là một stream. Mỗi phần tử được encode thành payload riêng. Publisher hoàn tất thì interaction kết thúc bình thường; publisher phát lỗi thì interaction kết thúc bằng lỗi; client hủy subscription thì cancellation được truyền về phía server.
+Spring uses the Flux return type to determine that the response is a stream. Each element is encoded as a separate payload. When the publisher completes, the interaction ends normally; when the publisher emits an error, the interaction terminates with an error; when the client cancels the subscription, cancellation propagates to the server.
 
-### Phân biệt request-stream và request-channel
+### Distinguishing Request-Stream and Request-Channel
 
-Request-stream chỉ có một request payload ban đầu và nhiều response payload. Request-channel cho phép client gửi một Publisher nhiều payload, đồng thời server có thể trả về nhiều payload.
+Request-stream has only one initial request payload and multiple response payloads. Request-channel allows the client to send a Publisher of multiple payloads while the server can also return multiple payloads.
 
-| Nhu cầu | Interaction phù hợp |
+| Need | Suitable interaction |
 |---|---|
-| Gửi một query, nhận nhiều bản ghi | Request-stream |
-| Gửi một command, nhận một kết quả | Request-response |
-| Gửi nhiều command và nhận nhiều acknowledgement | Request-channel |
-| Gửi thông báo không cần response nghiệp vụ | Fire-and-forget |
+| Send one query, receive many records | Request-stream |
+| Send one command, receive one result | Request-response |
+| Send many commands and receive many acknowledgements | Request-channel |
+| Send a notification requiring no business response | Fire-and-forget |
 
-Nếu đầu vào là Flux các truy vấn hoặc command, đó không còn là request-stream thuần túy; hãy xem xét request-channel. Chọn đúng interaction giúp route có hợp đồng dữ liệu rõ ràng.
+If the input is a Flux of queries or commands, it is no longer pure request-stream; consider request-channel. Choosing the right interaction gives the route a clear data contract.
 
-## 2. Chuyển reactive repository thành response stream
+## 2. Turning a Reactive Repository into a Response Stream
 
-Nguồn dễ tích hợp nhất là repository đã trả về Publisher. Với Spring Data R2DBC, một phương thức repository có thể trả Flux các entity phù hợp với điều kiện truy vấn.
+The easiest source to integrate is a repository that already returns a Publisher. With Spring Data R2DBC, a repository method can return a Flux of entities matching query criteria.
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface ReadingRepository
@@ -114,7 +114,7 @@ public interface ReadingRepository
 }
 ~~~
 
-Service chuyển entity thành DTO dùng trên wire:
+The service maps entities to wire DTOs:
 
 ~~~java
 @Service
@@ -145,21 +145,21 @@ class ReadingService {
 }
 ~~~
 
-**Flux.defer** trì hoãn việc gọi repository cho đến khi có subscriber. Điều này hữu ích khi mỗi request-stream cần một lần truy vấn riêng. Hai client đăng ký cùng route sẽ tạo hai subscription và có thể thực hiện hai truy vấn độc lập.
+**Flux.defer** delays invoking the repository until a subscriber arrives. This is useful when each request-stream needs its own query execution. Two clients subscribing to the same route create two subscriptions and can execute two independent queries.
 
-Không nên trả entity persistence trực tiếp nếu nó chứa trường nội bộ, quan hệ lazy hoặc cấu trúc không phải hợp đồng API. Hãy chuyển thành DTO có schema ổn định, có thể thêm version nếu payload được nhiều ứng dụng tiêu thụ.
+Do not return persistence entities directly if they contain internal fields, lazy relationships, or structures that do not belong in the API contract. Map them to a DTO with a stable schema, versioning it if the payload is consumed by multiple applications.
 
-### Nguồn database hữu hạn và nguồn live
+### Finite Database Sources vs. Live Sources
 
-Một truy vấn R2DBC thông thường thường trả về một tập kết quả hữu hạn rồi complete. Nó vẫn có thể được truyền dưới dạng request-stream, nhưng stream sẽ kết thúc khi đọc hết các hàng.
+A typical R2DBC query usually returns a finite result set and then completes. It can still be streamed as a request-stream, but the stream will end once all rows are read.
 
-Nếu muốn gửi dữ liệu mới liên tục, cần một nguồn live như change feed, CDC, reactive message broker hoặc event bus. Không nên giả định Flux từ một truy vấn database tự động theo dõi các hàng mới được insert sau khi query hoàn tất.
+If you want to push new data continuously, you need a live source such as a change feed, CDC, reactive message broker, or event bus. Do not assume a Flux from a database query automatically watches rows inserted after the query completes.
 
-Có thể kết hợp snapshot ban đầu với nguồn cập nhật live, nhưng phải xác định ranh giới nhất quán giữa hai nguồn. Nếu không có cursor hoặc high-watermark chung, event xuất hiện đúng lúc chuyển từ snapshot sang live có thể bị bỏ sót hoặc lặp lại.
+You can combine an initial snapshot with a live update source, but you must define a consistency boundary between the two. Without a shared cursor or high-watermark, events arriving during the handoff from snapshot to live may be missed or duplicated.
 
-## 3. Chuyển response body của WebClient thành request-stream
+## 3. Turning a WebClient Response Body into a Request-Stream
 
-WebClient có thể đọc response body thành Flux. Khi dịch vụ upstream trả về JSON array hoặc stream các phần tử, server RSocket có thể chuyển đổi chúng thành response cho client của mình.
+WebClient can read a response body as a Flux. When an upstream service returns a JSON array or a stream of elements, the RSocket server can transform and forward them to its own client.
 
 ~~~java
 @Service
@@ -188,7 +188,7 @@ class RemoteReadingService {
 }
 ~~~
 
-Handler chỉ cần trả publisher:
+The handler simply returns the publisher:
 
 ~~~java
 @MessageMapping("sensor.remote-readings")
@@ -197,13 +197,13 @@ Flux<ReadingEvent> remoteReadings(@Payload SensorQuery query) {
 }
 ~~~
 
-WebClient và RSocket cùng sử dụng reactive pipeline, nên response từ upstream có thể được chuyển tiếp theo demand downstream. Không cần tạo thread riêng hoặc tự subscribe vào WebClient.
+WebClient and RSocket both use reactive pipelines, so responses from upstream can be forwarded according to downstream demand. There is no need to create extra threads or manually subscribe to WebClient.
 
-Cần cấu hình timeout, xác thực upstream và giới hạn kích thước response phù hợp. Nếu upstream là stream vô hạn, nên có chính sách kết thúc như thời lượng tối đa, cursor hoặc cancellation từ client.
+Configure appropriate timeouts, upstream authentication, and response size limits. If upstream is an infinite stream, define a termination policy such as maximum duration, cursor, or client cancellation.
 
-## 4. Chuyển reactive message consumer thành stream
+## 4. Turning a Reactive Message Consumer into a Stream
 
-Một reactive message broker có thể cung cấp Publisher cho các record mới. Ví dụ với Reactor Kafka, receiver phát các record từ topic:
+A reactive message broker can provide a Publisher for new records. For example, with Reactor Kafka, a receiver emits records from a topic:
 
 ~~~java
 Flux<ReadingEvent> streamKafkaReadings(String sensorId) {
@@ -214,17 +214,17 @@ Flux<ReadingEvent> streamKafkaReadings(String sensorId) {
 }
 ~~~
 
-Đây là ví dụ minh họa nguồn reactive; cấu hình receiver, consumer group, partition assignment và commit offset cần được quản lý theo lifecycle của ứng dụng.
+This illustrates a reactive source; receiver configuration, consumer groups, partition assignment, and offset commits must be managed according to the application lifecycle.
 
-Không nên tự động commit offset Kafka ngay khi map record thành DTO hoặc khi RSocket vừa gửi payload. Việc record đã được phát xuống client không chứng minh client đã commit nghiệp vụ. Nếu cần bảo đảm nghiệp vụ, hãy dùng application ACK/checkpoint riêng và thiết kế quan hệ giữa offset Kafka với trạng thái consumer một cách rõ ràng.
+Do not automatically commit Kafka offsets immediately upon mapping a record to a DTO or right when RSocket sends the payload. Emitting a record to the client does not prove the client committed the business work. If business guarantees are needed, use a dedicated application ACK/checkpoint and explicitly design the relationship between Kafka offsets and consumer state.
 
-Một receiver dùng chung cho nhiều client cần chính sách phân phối phù hợp. Nếu mỗi client phải nhận toàn bộ event, hãy chọn consumer group hoặc fan-out architecture phù hợp; không giả định nhiều subscriber trên cùng một Kafka receiver đều nhận bản sao của mọi record.
+A receiver shared across multiple clients needs an appropriate distribution policy. If each client must receive every event, choose the right consumer group or fan-out architecture; do not assume multiple subscribers on a single Kafka receiver all receive a copy of every record.
 
-## 5. Bọc API callback thành Flux
+## 5. Wrapping a Callback API into a Flux
 
-Không phải nguồn nào cũng hỗ trợ Reactive Streams. Một thư viện telemetry cũ có thể đăng ký listener và gọi callback mỗi khi có dữ liệu. Có thể bọc API đó bằng **Flux.create**.
+Not every source supports Reactive Streams. A legacy telemetry library may register a listener and invoke callbacks whenever data arrives. You can wrap that API using **Flux.create**.
 
-Giả sử API callback có dạng:
+Suppose the callback API looks like this:
 
 ~~~java
 interface EventRegistration {
@@ -240,7 +240,7 @@ interface LegacyEventSource {
 }
 ~~~
 
-Adapter chuyển callback thành Flux:
+Adapter converting the callback into a Flux:
 
 ~~~java
 Flux<Reading> adapt(LegacyEventSource source) {
@@ -256,37 +256,37 @@ Flux<Reading> adapt(LegacyEventSource source) {
 }
 ~~~
 
-Khi downstream hủy hoặc stream kết thúc, callback onDispose hủy đăng ký listener. Điều này giúp tránh listener tiếp tục giữ tham chiếu tới handler sau khi client đã ngắt kết nối.
+When downstream cancels or the stream terminates, the onDispose callback cancels the listener registration. This prevents the listener from continuing to hold references to the handler after the client disconnects.
 
-**Flux.create** phù hợp với callback có thể phát từ nhiều thread. Nếu nguồn bảo đảm chỉ phát trên một thread, Flux.push có thể phù hợp hơn. Chọn adapter theo concurrency contract của nguồn.
+**Flux.create** fits callbacks that may emit from multiple threads. If the source guarantees single-threaded emissions, Flux.push may be more suitable. Choose the adapter according to the source's concurrency contract.
 
-### Adapter không tự tạo backpressure cho API callback
+### An Adapter Does Not Create Backpressure for a Callback API
 
-Flux.create đưa callback vào reactive pipeline, nhưng nguồn callback có thể vẫn phát nhanh hơn demand. Chiến lược overflow trong ví dụ là ERROR: nếu downstream không theo kịp, stream kết thúc bằng lỗi thay vì âm thầm tích lũy dữ liệu vô hạn.
+Flux.create brings callbacks into the reactive pipeline, yet the callback source may still emit faster than demand. The overflow strategy in the example is ERROR: if downstream cannot keep up, the stream terminates with an error instead of silently accumulating unbounded data.
 
-Nếu API callback hỗ trợ pause/resume hoặc yêu cầu thêm dữ liệu theo demand, adapter nên nối nhu cầu của sink tới API đó. Nếu nguồn không thể dừng, phải chọn chính sách rõ ràng:
+If the callback API supports pause/resume or requesting more items on demand, the adapter should connect sink demand to that API. If the source cannot be paused, pick an explicit policy:
 
-- Buffer có giới hạn và xử lý overflow.
-- Drop event khi quá tải nếu dữ liệu có thể mất.
-- Giữ giá trị mới nhất nếu chỉ cần trạng thái hiện tại.
-- Phát lỗi và yêu cầu client đăng ký lại.
-- Ghi event vào durable log trước khi đưa vào stream.
+- Bound the buffer and handle overflow.
+- Drop events on overload if data loss is acceptable.
+- Keep only the latest value if only current state is needed.
+- Emit an error and require the client to resubscribe.
+- Persist events to a durable log before streaming them.
 
-Không dùng buffer vô hạn cho nguồn có tốc độ không kiểm soát. Điều đó có thể làm bộ nhớ tăng liên tục khi client chậm hoặc mất kết nối.
+Never use an unbounded buffer for a source with an uncontrolled rate. Memory can grow continuously when clients are slow or disconnect.
 
-## 6. Phân biệt nguồn cold và hot
+## 6. Distinguishing Cold and Hot Sources
 
-Cold Publisher tạo hoặc đọc dữ liệu riêng cho từng subscription. Hot Publisher phát dữ liệu độc lập với một subscriber cụ thể và có thể được nhiều subscriber cùng quan sát.
+A Cold Publisher generates or reads data separately for each subscription. A Hot Publisher emits data independently of any specific subscriber and can be observed by multiple subscribers at once.
 
-| Đặc điểm | Cold source | Hot source |
+| Characteristic | Cold source | Hot source |
 |---|---|---|
-| Khi bắt đầu | Thường khi có subscription | Có thể phát trước khi có subscriber |
-| Mỗi subscriber | Có thể tạo query hoặc luồng riêng | Có thể cùng nghe một nguồn đang chạy |
-| Ví dụ | R2DBC query, WebClient request | Telemetry bus, event sink, shared feed |
-| Hủy một subscriber | Hủy công việc riêng của subscription đó | Thường chỉ gỡ subscriber đó; nguồn dùng chung vẫn chạy |
-| Rủi ro chính | Nhiều client tạo nhiều truy vấn | Fan-out, buffer và subscriber chậm |
+| When it starts | Typically upon subscription | May emit before any subscriber exists |
+| Per subscriber | May create its own query or stream | May share an already-running stream |
+| Examples | R2DBC query, WebClient request | Telemetry bus, event sink, shared feed |
+| Cancelling one subscriber | Cancels that subscription's own work | Typically only detaches that subscriber; shared source keeps running |
+| Main risk | Many clients trigger many queries | Fan-out, buffering, and slow subscribers |
 
-### Cold source với Flux.defer
+### Cold Source with Flux.defer
 
 ~~~java
 Flux<ReadingEvent> streamForClient(SensorQuery query) {
@@ -296,11 +296,11 @@ Flux<ReadingEvent> streamForClient(SensorQuery query) {
 }
 ~~~
 
-Mỗi lần route được subscribe sẽ tạo nguồn mới. Đây thường là hành vi phù hợp khi mỗi client có filter, quyền truy cập hoặc cursor riêng.
+Each subscription to the route creates a fresh source. This is usually the right behavior when each client has its own filter, access permissions, or cursor.
 
-### Hot source với Reactor Sinks
+### Hot Source with Reactor Sinks
 
-Có thể dùng Sinks.Many để đưa callback hoặc event nội bộ vào một Flux được chia sẻ:
+You can use Sinks.Many to feed callbacks or internal events into a shared Flux:
 
 ~~~java
 class TelemetryEventBus {
@@ -312,7 +312,7 @@ class TelemetryEventBus {
         Sinks.EmitResult result = sink.tryEmitNext(event);
 
         if (result.isFailure()) {
-            // Ghi metrics và áp dụng chính sách overflow/retry.
+            // Record metrics and apply overflow/retry policy.
             log.warn("Cannot publish telemetry event: {}", result);
         }
     }
@@ -323,7 +323,7 @@ class TelemetryEventBus {
 }
 ~~~
 
-Đây là một nguồn hot. Các route có thể lọc dữ liệu theo sensor:
+This is a hot source. Routes can filter data per sensor:
 
 ~~~java
 @MessageMapping("sensor.live")
@@ -334,15 +334,15 @@ Flux<ReadingEvent> live(@Payload SensorQuery query) {
 }
 ~~~
 
-Ví dụ dùng buffer tối đa 256 phần tử và tắt auto-cancel để sink dùng chung vẫn tồn tại khi subscriber cuối cùng rời đi. Khi buffer đầy, tryEmitNext có thể trả về FAIL_OVERFLOW; ứng dụng phải ghi metrics và áp dụng chính sách phù hợp. Nếu muốn sink tự kết thúc khi subscriber cuối cùng hủy, hãy chọn auto-cancel theo đúng lifecycle mong muốn. Một subscriber chậm cũng có thể làm tăng áp lực buffer của multicast sink, vì vậy cần cân nhắc queue riêng cho từng client hoặc chiến lược drop nếu nghiệp vụ cho phép. Nếu mọi event phải được lưu bền vững, một sink trong bộ nhớ không thể thay thế event log hoặc message broker.
+The example uses a bounded buffer of 256 items and disables auto-cancel so the shared sink stays alive when the last subscriber leaves. When the buffer fills up, tryEmitNext may return FAIL_OVERFLOW; the application must record metrics and apply an appropriate policy. If you want the sink to terminate automatically when the last subscriber cancels, choose auto-cancel according to the desired lifecycle. A slow subscriber can also increase buffer pressure on a multicast sink, so consider per-client queues or drop strategies if business rules allow. If every event must be durably stored, an in-memory sink cannot replace an event log or message broker.
 
-Không gọi subscribe trong phương thức publish hoặc trong handler để tạo một luồng nền ẩn. Hãy để Spring/RSocket quản lý subscription của từng request-stream và để một thành phần riêng quản lý lifecycle của nguồn hot.
+Do not call subscribe inside the publish method or handler to spawn a hidden background flow. Let Spring/RSocket manage each request-stream's subscription and let a separate component manage the hot source's lifecycle.
 
-## 7. Áp dụng filter, map, window và buffer trước khi gửi
+## 7. Applying Filter, Map, Window, and Buffer Before Sending
 
-Reactive operator giúp biến nguồn tổng quát thành response phù hợp với hợp đồng route.
+Reactive operators turn a general source into a response matching the route contract.
 
-Ví dụ lọc theo ngưỡng:
+Example threshold filtering:
 
 ~~~java
 Flux<ReadingEvent> stream = source
@@ -350,7 +350,7 @@ Flux<ReadingEvent> stream = source
     .map(this::toPublicEvent);
 ~~~
 
-Ví dụ gom thành batch:
+Example batching:
 
 ~~~java
 Flux<ReadingBatch> batches = source
@@ -359,43 +359,43 @@ Flux<ReadingBatch> batches = source
     .map(ReadingBatch::new);
 ~~~
 
-Batching giảm số payload và overhead giao thức, nhưng làm tăng độ trễ vì server có thể chờ đủ số lượng hoặc timeout. Hãy chọn kích thước batch theo SLA và kích thước payload tối đa.
+Batching reduces payload count and protocol overhead, but increases latency because the server may wait until the batch count or timeout is reached. Choose batch sizes according to SLAs and maximum payload limits.
 
-Có thể giới hạn số phần tử:
+You can cap the number of elements:
 
 ~~~java
 Flux<ReadingEvent> latestWindow = source.take(500);
 ~~~
 
-take(500) phát tối đa 500 event rồi complete. Đây là cách tạo một stream hữu hạn; nếu client muốn tiếp tục, nó có thể mở request-stream mới với cursor tiếp theo.
+take(500) emits at most 500 events and completes. This creates a finite stream; if the client wants to continue, it can open a new request-stream with the next cursor.
 
-Tránh dùng operator làm mất ý nghĩa dữ liệu mà không ghi rõ trong hợp đồng. Ví dụ distinct có thể loại bỏ các event trùng theo equality, nhưng không thay thế idempotency hoặc deduplication bền vững.
+Avoid operators that alter data semantics without documenting them in the contract. For example, distinct removes duplicate events by equality, yet it does not replace idempotency or durable deduplication.
 
-## 8. Backpressure: nối demand từ client tới nguồn dữ liệu
+## 8. Backpressure: Connecting Client Demand to the Data Source
 
-RSocket có flow control dựa trên REQUEST_N. Client cho biết số payload mà nó sẵn sàng nhận; server phát dữ liệu theo credit và demand. Trong Spring, publisher reactive được nối với interaction để demand có thể truyền ngược qua pipeline.
+RSocket has flow control based on REQUEST_N. The client signals how many payloads it is ready to receive; the server emits data according to credits and demand. In Spring, the reactive publisher is wired to the interaction so demand can propagate back through the pipeline.
 
 ~~~mermaid
 flowchart LR
-    A["Client xử lý chậm"] --> B["Giảm demand / REQUEST_N"]
+    A["Slow client"] --> B["Reduces demand / REQUEST_N"]
     B --> C["RSocket response stream"]
-    C --> D["Flux upstream nhận demand"]
-    D --> E["Reactive source đọc theo nhu cầu"]
+    C --> D["Upstream Flux receives demand"]
+    D --> E["Reactive source reads on demand"]
 ~~~
 
-Nếu nguồn là R2DBC, WebClient hoặc một Publisher tuân thủ Reactive Streams, demand có thể được truyền về upstream. Điều này giúp hạn chế việc đọc dữ liệu vượt quá khả năng tiêu thụ.
+If the source is R2DBC, WebClient, or a Reactive Streams-compliant Publisher, demand can propagate upstream. This helps limit reading data beyond consumption capacity.
 
-Một số operator hữu ích:
+Useful operators:
 
-| Operator | Tác dụng | Lưu ý |
+| Operator | Effect | Notes |
 |---|---|---|
-| limitRate(n) | Chia nhỏ request demand upstream | Không thay thế giới hạn tài nguyên nguồn |
-| onBackpressureBuffer(n) | Buffer tối đa n phần tử | Phải xử lý overflow |
-| onBackpressureDrop() | Bỏ phần tử khi downstream không theo kịp | Chỉ phù hợp nếu được phép mất dữ liệu |
-| onBackpressureLatest() | Giữ giá trị mới nhất | Phù hợp trạng thái, không phù hợp event cần đầy đủ |
-| publishOn(scheduler, prefetch) | Chuyển scheduler và tạo hàng đợi prefetch | Tăng queue và bộ nhớ cần quản lý |
+| limitRate(n) | Splits upstream demand requests into smaller chunks | Does not replace source resource limits |
+| onBackpressureBuffer(n) | Buffers up to n elements | Must handle overflow |
+| onBackpressureDrop() | Drops items when downstream cannot keep up | Only suitable when data loss is acceptable |
+| onBackpressureLatest() | Retains only the latest value | Fits state updates, not complete event streams |
+| publishOn(scheduler, prefetch) | Switches scheduler and creates a prefetch queue | Adds a queue and memory to manage |
 
-Ví dụ buffer có giới hạn:
+Bounded buffer example:
 
 ~~~java
 Flux<ReadingEvent> bounded = source
@@ -405,19 +405,19 @@ Flux<ReadingEvent> bounded = source
     );
 ~~~
 
-Nếu buffer đầy, callback overflow được gọi. Ứng dụng cần quyết định có phát lỗi, ghi dead-letter, drop hay dừng nguồn. Với dữ liệu nghiệp vụ không được mất, không nên chọn DROP hoặc LATEST chỉ để tránh lỗi quá tải.
+If the buffer fills up, the overflow callback fires. The application must decide whether to emit an error, write to a dead-letter store, drop, or stop the source. For business data that cannot be lost, do not pick DROP or LATEST merely to avoid overload errors.
 
-### Backpressure không thể sửa một nguồn không chịu điều tiết
+### Backpressure Cannot Fix an Unthrottlable Source
 
-Một callback API có thể đẩy dữ liệu bất kể subscriber có demand hay không. Trong trường hợp đó, Reactor phải buffer hoặc áp dụng overflow policy. Muốn thực sự điều tiết nguồn, adapter cần gọi pause/resume hoặc request(n) trên API nguồn nếu có.
+A callback API may push data regardless of subscriber demand. In that case, Reactor must buffer or apply an overflow policy. To truly throttle the source, the adapter needs to invoke pause/resume or request(n) on the source API if supported.
 
-Không nên thêm publishOn với prefetch lớn ở mọi tầng. Mỗi hàng đợi làm tăng tổng số phần tử có thể nằm trong bộ nhớ. Hãy tính tổng buffer của nguồn, operator, transport và consumer.
+Avoid adding publishOn with large prefetch values at every layer. Each queue increases the total number of items that can sit in memory. Account for the combined buffers across source, operators, transport, and consumer.
 
-## 9. Cancellation và vòng đời nguồn
+## 9. Cancellation and Source Lifecycle
 
-Khi client hủy request-stream, subscription phía server bị cancel. Cancellation cần truyền tới nguồn để dừng truy vấn, hủy listener hoặc ngừng đọc từ broker nếu subscription chỉ phục vụ interaction đó.
+When the client cancels a request-stream, the server-side subscription is cancelled. Cancellation must propagate to the source to stop queries, remove listeners, or stop reading from a broker if the subscription serves only that interaction.
 
-Ví dụ quan sát vòng đời:
+Lifecycle observation example:
 
 ~~~java
 @MessageMapping("sensor.live")
@@ -432,9 +432,9 @@ Flux<ReadingEvent> live(@Payload SensorQuery query) {
 }
 ~~~
 
-doOnCancel và doFinally phù hợp cho metrics và logging. Nếu nguồn sở hữu resource như file, cursor hoặc listener cần đóng, hãy gắn resource vào publisher bằng using/usingWhen hoặc bảo đảm adapter đăng ký cleanup qua onDispose.
+doOnCancel and doFinally fit metrics and logging. If the source owns resources such as files, cursors, or listeners that must be closed, bind the resource to the publisher using using/usingWhen or ensure the adapter registers cleanup via onDispose.
 
-Với tài nguyên đồng bộ:
+For synchronous resources:
 
 ~~~java
 Flux<Reading> readings = Flux.using(
@@ -444,15 +444,15 @@ Flux<Reading> readings = Flux.using(
 );
 ~~~
 
-Với cleanup bất đồng bộ, dùng usingWhen và cung cấp cleanup publisher tương ứng cho complete, error và cancel. Không dùng doFinally để khởi chạy một thao tác cleanup bất đồng bộ rồi giả định Reactor sẽ chờ nó hoàn tất.
+For asynchronous cleanup, use usingWhen and supply cleanup publishers for complete, error, and cancel. Do not use doFinally to fire an asynchronous cleanup call and assume Reactor will wait for it to finish.
 
-Không tự gọi subscribe trong @MessageMapping. Nếu handler subscribe thủ công, pipeline đó có lifecycle riêng và có thể tiếp tục chạy sau khi client hủy stream. Hãy trả Flux trực tiếp để framework sở hữu subscription.
+Do not call subscribe manually inside `@MessageMapping`. If a handler subscribes manually, that pipeline has an independent lifecycle and may keep running after the client cancels the stream. Return the Flux directly so the framework owns the subscription.
 
-## 10. Xử lý lỗi của nguồn dữ liệu
+## 10. Handling Data Source Errors
 
-Lỗi ở nguồn upstream sẽ kết thúc request-stream bằng error nếu không được xử lý. Các nguồn lỗi có thể gồm timeout database, HTTP 5xx, broker disconnect, lỗi giải mã hoặc callback adapter phát lỗi.
+Errors in an upstream source terminate the request-stream with an error unless handled. Failure sources can include database timeouts, HTTP 5xx responses, broker disconnects, decoding errors, or errors emitted by a callback adapter.
 
-Có thể chuyển lỗi kỹ thuật thành lỗi miền:
+Technical errors can be mapped to domain errors:
 
 ~~~java
 Flux<ReadingEvent> stream = source
@@ -465,7 +465,7 @@ Flux<ReadingEvent> stream = source
     );
 ~~~
 
-Nếu có fallback phù hợp, dùng onErrorResume có chủ đích:
+When an appropriate fallback exists, use onErrorResume intentionally:
 
 ~~~java
 Flux<ReadingEvent> stream = primarySource()
@@ -477,27 +477,27 @@ Flux<ReadingEvent> stream = primarySource()
     });
 ~~~
 
-Không dùng onErrorComplete để che giấu lỗi nếu client cần biết stream đã dừng bất thường. Nếu retry, hãy xem xét việc subscribe lại có tạo truy vấn từ đầu hay phát lại event đã gửi trước đó không. Nguồn cần cursor hoặc offset nếu không muốn lặp dữ liệu khi retry.
+Do not use onErrorComplete to hide errors if the client needs to know the stream stopped abnormally. When retrying, consider whether resubscribing re-runs the query from the beginning or replays previously sent events. The source needs a cursor or offset to avoid duplicating data on retry.
 
-Với stream dài hạn, cần timeout, keepalive và reconnect policy ở phía client. Reconnect có thể tạo interaction mới; muốn tiếp tục chính xác cần cursor/checkpoint theo hợp đồng ứng dụng. Không giả định một Flux lỗi sẽ tự nối lại chỉ vì transport có khả năng Resume.
+For long-lived streams, define client-side timeouts, keepalives, and reconnect policies. Reconnecting may create a new interaction; resuming accurately requires an application-contract cursor/checkpoint. Do not assume a failed Flux automatically reconnects simply because the transport supports Resume.
 
-## 11. Kiểm soát subscription và chia sẻ dữ liệu an toàn
+## 11. Controlling Subscriptions and Sharing Data Safely
 
-Mỗi request-stream là một subscription có vòng đời riêng. Nếu route được nhiều client gọi đồng thời, cần xác định dữ liệu được tạo riêng hay chia sẻ.
+Each request-stream is a subscription with its own lifecycle. If a route is invoked concurrently by multiple clients, decide whether data is produced per client or shared.
 
-- Với cold source, mỗi request có thể chạy query riêng. Cần giới hạn số subscription và tải database.
-- Với hot source, nhiều request có thể cùng nhận một nguồn. Cần lọc theo principal và query trước khi gửi dữ liệu.
-- Với nguồn toàn cục, không để một client hủy subscription làm dispose toàn bộ event bus.
-- Với nguồn theo session, hãy đóng resource khi connection hoặc interaction kết thúc.
-- Với nguồn có chi phí cao, có thể chia sẻ upstream nhưng vẫn phải giữ filter, authorization và backpressure phù hợp cho từng subscriber.
+- With cold sources, each request may run its own query. Bound subscription counts and database load.
+- With hot sources, multiple requests may receive from one source. Filter by principal and query before sending data.
+- With global sources, do not let one client cancelling its subscription dispose the entire event bus.
+- With session-scoped sources, close resources when the connection or interaction ends.
+- With expensive sources, you may share upstream while still enforcing per-subscriber filters, authorization, and backpressure.
 
-Không dùng cache hoặc share một cách tùy tiện. cache có thể giữ dữ liệu cũ và replay cho subscriber mới; share/refCount có thể làm upstream bị dispose khi subscriber cuối cùng rời đi. Chọn operator theo semantics mong muốn và kiểm tra hành vi khi subscriber đầu tiên/cuối cùng kết nối.
+Do not use cache or share carelessly. cache can retain stale data and replay it to new subscribers; share/refCount can dispose upstream when the last subscriber leaves. Choose operators according to desired semantics and test behavior when the first and last subscribers connect.
 
-Mọi filter theo tenant, sensor hoặc người dùng phải được kiểm tra phía server. Không chỉ tin giá trị sensorId trong request nếu người gọi không có quyền xem sensor đó.
+All tenant, sensor, or user filters must be enforced server-side. Never trust a sensorId in the request if the caller lacks permission to view that sensor.
 
-## 12. Client tiêu thụ request-stream
+## 12. Client Consumption of Request-Stream
 
-Client nhận nhiều response bằng retrieveFlux:
+Clients receive multiple responses using retrieveFlux:
 
 ~~~java
 Flux<ReadingEvent> stream = requester
@@ -510,7 +510,7 @@ Flux<ReadingEvent> stream = requester
     .retrieveFlux(ReadingEvent.class);
 ~~~
 
-Có thể subscribe để hiển thị hoặc xử lý dữ liệu:
+You can subscribe to display or process data:
 
 ~~~java
 Disposable subscription = stream.subscribe(
@@ -520,21 +520,21 @@ Disposable subscription = stream.subscribe(
 );
 ~~~
 
-Khi người dùng rời màn hình hoặc component bị đóng, dispose subscription:
+When the user leaves the screen or the component closes, dispose the subscription:
 
 ~~~java
 subscription.dispose();
 ~~~
 
-Trong ứng dụng reactive end-to-end, ưu tiên compose Flux thay vì subscribe sớm. Ví dụ service có thể trả stream cho tầng cao hơn; chỉ thành phần sở hữu lifecycle UI hoặc worker mới subscribe và giữ Disposable để hủy.
+In end-to-end reactive applications, prefer composing the Flux rather than subscribing early. For instance, a service can return the stream to a higher layer; only the component owning the UI or worker lifecycle subscribes and holds the Disposable for cancellation.
 
-Nếu consumer xử lý chậm, demand giảm và backpressure có thể truyền về server. Nếu consumer làm tác dụng phụ bất đồng bộ, hãy nối thao tác đó vào pipeline bằng concatMap hoặc flatMap với concurrency giới hạn; không gọi một tác vụ async fire-and-forget trong onNext rồi coi như đã xử lý xong.
+If the consumer processes slowly, demand drops and backpressure can propagate back to the server. If the consumer performs asynchronous side effects, chain them into the pipeline with concatMap or flatMap with bounded concurrency; do not launch fire-and-forget async tasks inside onNext and treat them as completed.
 
-## 13. Kiểm thử chuyển đổi nguồn thành request-stream
+## 13. Testing Source-to-Request-Stream Conversion
 
-Nên kiểm tra pipeline nguồn trước, sau đó kiểm tra route RSocket với transport test.
+Test the source pipeline first, then test the RSocket route over a test transport.
 
-### Unit test với TestPublisher và StepVerifier
+### Unit Testing with TestPublisher and StepVerifier
 
 ~~~java
 @Test
@@ -559,11 +559,11 @@ void mapsReactiveSourceIntoReadingEventsAndPropagatesCancel() {
 }
 ~~~
 
-Test này kiểm tra mapping và cancellation được truyền về publisher. Có thể bổ sung test lỗi bằng TestPublisher.error(...) và test demand bằng StepVerifier với initial request giới hạn.
+This test verifies mapping and that cancellation propagates back to the publisher. You can add error tests with TestPublisher.error(...) and demand tests with StepVerifier using a bounded initial request.
 
-### Kiểm thử route RSocket
+### Testing the RSocket Route
 
-Một integration test nên khởi động responder và requester qua transport thử nghiệm, rồi gọi route:
+An integration test should start the responder and requester over a test transport, then invoke the route:
 
 ~~~java
 StepVerifier.create(
@@ -577,48 +577,48 @@ StepVerifier.create(
 .verifyComplete();
 ~~~
 
-Các trường hợp nên có:
+Cases to cover:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Nguồn phát 3 phần tử | Client nhận đủ 3 payload rồi complete |
-| Nguồn rỗng | Stream complete mà không phát payload |
-| Nguồn phát lỗi | Client nhận lỗi tương ứng |
-| Client cancel sau vài payload | Nguồn upstream nhận cancellation |
-| Client demand thấp | Nguồn không bị đọc vượt quá chính sách |
-| Nhiều client đồng thời | Cold/hot semantics đúng như thiết kế |
-| Client không có quyền | Server từ chối trước khi mở nguồn |
-| Nguồn callback quá nhanh | Overflow policy được thực thi và có metrics |
+| Source emits 3 items | Client receives all 3 payloads and completes |
+| Empty source | Stream completes without emitting payloads |
+| Source errors | Client receives the corresponding error |
+| Client cancels after a few payloads | Upstream source receives cancellation |
+| Low client demand | Source is not read beyond policy |
+| Multiple concurrent clients | Cold/hot semantics match design |
+| Unauthorized client | Server rejects before opening the source |
+| Callback source too fast | Overflow policy is enforced and metrics are recorded |
 
-Đối với nguồn hot, hãy kiểm thử subscriber đến muộn, subscriber chậm và trường hợp không có subscriber. Đối với callback adapter, kiểm tra listener được gỡ khi cancel và khi nguồn complete/error.
+For hot sources, test late subscribers, slow subscribers, and zero subscribers. For callback adapters, verify the listener is removed on cancel as well as on source complete/error.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Remedy |
 |---|---|---|
-| Gọi subscribe trong @MessageMapping | Nguồn chạy tách khỏi request lifecycle | Trả Flux trực tiếp |
-| Dùng request-stream cho nhiều request đầu vào | Sai interaction model | Dùng request-channel |
-| Nghĩ query database tự phát live update | Stream kết thúc sau tập kết quả hiện có | Dùng change feed, broker hoặc event source |
-| Dùng hot source nhưng không định nghĩa fan-out | Client có thể không nhận đúng tập event | Chọn multicast/broadcast và consumer group rõ ràng |
-| Dùng buffer vô hạn | Bộ nhớ tăng khi client chậm | Buffer giới hạn và overflow policy |
-| Chỉ dùng REQUEST_N như application ACK | Nhầm demand với xử lý nghiệp vụ | Dùng ACK/checkpoint riêng nếu cần |
-| Commit Kafka khi mới emit payload | Có thể mất event trước khi client commit | Quản lý offset theo hợp đồng xử lý |
-| Không dọn listener khi cancel | Rò rỉ listener và tiếp tục nhận event | Dùng onDispose/using |
-| Retry stream từ đầu | Phát lặp dữ liệu đã gửi | Tiếp tục từ cursor/offset đã xác nhận |
-| Dùng onErrorComplete để ẩn lỗi | Client tưởng stream hoàn tất bình thường | Trả lỗi hoặc fallback có hợp đồng |
-| Chia sẻ Flux giữa nhiều tenant mà lọc sai chỗ | Rò rỉ dữ liệu giữa client | Xác thực và filter theo principal ở server |
-| Không giới hạn concurrency khi xử lý event | Tăng tải và làm checkpoint sai thứ tự | Giới hạn concurrency, giữ thứ tự theo partition |
+| Calling subscribe inside `@MessageMapping` | Source runs detached from request lifecycle | Return Flux directly |
+| Using request-stream for multiple input requests | Wrong interaction model | Use request-channel |
+| Assuming a database query emits live updates automatically | Stream ends after the existing result set | Use a change feed, broker, or event source |
+| Using a hot source without defining fan-out | Clients may not receive the expected set of events | Explicitly choose multicast/broadcast and consumer groups |
+| Using unbounded buffers | Memory grows when clients are slow | Bounded buffers and overflow policies |
+| Treating REQUEST_N as an application ACK | Confuses demand with business processing | Use a separate ACK/checkpoint if needed |
+| Committing Kafka immediately on emitting payload | Events may be lost before client commits | Manage offsets per processing contract |
+| Not cleaning up listeners on cancel | Listener leaks and keeps receiving events | Use onDispose/using |
+| Retrying a stream from the beginning | Re-emits already-sent data | Resume from a confirmed cursor/offset |
+| Using onErrorComplete to hide errors | Client thinks stream completed normally | Return error or a contracted fallback |
+| Sharing a Flux across tenants with improper filtering | Cross-client data leak | Authenticate and filter by principal on the server |
+| Unbounded concurrency when processing events | Increases load and scrambles checkpoint order | Bound concurrency, preserve ordering per partition |
 
-## Kết luận
+## Conclusion
 
-Chuyển nguồn dữ liệu reactive thành request-stream chủ yếu là giữ Publisher xuyên suốt pipeline và để RSocket quản lý việc phát response theo demand. Một route Spring có thể nhận một query, gọi repository, WebClient, Kafka hoặc callback adapter rồi trả Flux DTO. Client dùng retrieveFlux để tiêu thụ các payload.
+Turning a reactive data source into a request-stream is primarily about preserving the Publisher throughout the pipeline and letting RSocket manage response emission according to demand. A Spring route can take a query, call a repository, WebClient, Kafka, or a callback adapter, and return a Flux of DTOs. Clients use retrieveFlux to consume the payloads.
 
-Hãy phân biệt cold source và hot source trước khi chia sẻ stream; chuyển entity thành DTO; xác định chính sách backpressure cho nguồn không thể điều tiết; truyền cancellation tới database, broker hoặc listener; và xử lý lỗi theo hợp đồng rõ ràng. Không subscribe hoặc block bên trong handler. Kiểm thử cả dữ liệu, demand, lỗi, nhiều subscriber và cancellation để bảo đảm request-stream phản ánh đúng lifecycle của nguồn dữ liệu.
+Distinguish cold sources from hot sources before sharing streams; map entities to DTOs; define backpressure policies for unthrottlable sources; propagate cancellation to databases, brokers, or listeners; and handle errors under an explicit contract. Never call subscribe or block inside handlers. Test data emission, demand, errors, multiple subscribers, and cancellation to ensure the request-stream accurately reflects the data source lifecycle.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — RSocket Messaging](https://docs.spring.io/spring-framework/reference/rsocket.html)
-- [RSocket Protocol — Request Stream và Flow Control](https://rsocket.io/about/protocol/)
+- [RSocket Protocol — Request Stream and Flow Control](https://rsocket.io/about/protocol/)
 - [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/)
 - [Spring Data R2DBC — Reactive Repositories](https://docs.spring.io/spring-data/relational/reference/r2dbc.html)
 - [Spring WebClient — Reactive HTTP Client](https://docs.spring.io/spring-framework/reference/web/webflux-webclient.html)

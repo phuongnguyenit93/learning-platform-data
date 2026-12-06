@@ -1,44 +1,44 @@
-# Testcontainers và Embedded Kafka cho ứng dụng Java, Spring
+# Testcontainers and Embedded Kafka for Java and Spring Applications
 
-Ứng dụng Java/Spring Kafka cần được kiểm thử với broker thật ở những điểm unit test không thể chứng minh: producer ghi đúng topic/key/header, consumer deserialize và commit offset đúng, retry/DLT hoạt động, listener xử lý record theo cấu hình thực tế. Hai lựa chọn phổ biến là **Embedded Kafka** do Spring Kafka cung cấp và **Testcontainers Kafka** chạy broker trong Docker.
+Java/Spring Kafka applications must be tested with a real broker for aspects unit tests cannot prove: that producers write the right topic/key/header, that consumers deserialize and commit offsets properly, that retries/DLTs work, and that listeners process records under actual configuration. Two popular options are **Embedded Kafka** provided by Spring Kafka and **Testcontainers Kafka** running a broker inside Docker.
 
-Embedded Kafka khởi động broker trong tiến trình kiểm thử, phù hợp với test nhanh cho listener, producer và cấu hình Spring. Testcontainers khởi động Kafka trong container, giúp kiểm tra ứng dụng qua network và với Kafka distribution/config gần production hơn. Cả hai đều bổ sung cho unit test, contract test và end-to-end test.
+Embedded Kafka starts a broker in the test process, suited for fast tests of listeners, producers, and Spring configuration. Testcontainers starts Kafka in a container, helping test the application over the network with a Kafka distribution and configuration closer to production. Both complement unit tests, contract tests, and end-to-end tests.
 
-## 1. Chọn đúng tầng kiểm thử
+## 1. Choosing the Right Testing Layer
 
-| Tầng | Mục tiêu | Có cần broker? |
+| Layer | Objective | Broker Needed? |
 |---|---|---|
-| Unit test | Business logic, mapping, validation, key selection, retry classification | Không |
-| Serialization test | Encode/decode, schema evolution, header mapping | Có thể không; cần Registry thật nếu kiểm tra integration |
-| Spring integration test | Wiring bean, listener container, KafkaTemplate, error handler, transaction | Có |
-| Contract test | Schema Registry, compatibility, connector/topic contract | Thường có service phụ trợ |
-| End-to-end test | Source → Kafka → processor → sink/downstream | Có nhiều thành phần |
-| Performance/chaos test | Throughput, latency, rebalance, broker failure, recovery | Cụm gần production |
+| Unit test | Business logic, mapping, validation, key selection, retry classification | No |
+| Serialization test | Encode/decode, schema evolution, header mapping | Maybe not; real Registry needed for integration checks |
+| Spring integration test | Bean wiring, listener container, KafkaTemplate, error handler, transactions | Yes |
+| Contract test | Schema Registry, compatibility, connector/topic contracts | Usually has supporting services |
+| End-to-end test | Source → Kafka → processor → sink/downstream | Yes, multiple components |
+| Performance/chaos test | Throughput, latency, rebalance, broker failure, recovery | Production-like cluster |
 
-Không khởi động broker cho mọi unit test. Tách logic thuần Java để chạy nhanh, dành Embedded Kafka hoặc Testcontainers cho hành vi phụ thuộc Kafka protocol và Spring listener lifecycle.
+Do not start a broker for every unit test. Separate pure Java logic to run fast, and reserve Embedded Kafka or Testcontainers for behavior depending on the Kafka protocol and Spring listener lifecycle.
 
-### Chọn Embedded Kafka khi
+### Choose Embedded Kafka When
 
-- Cần kiểm tra nhanh `@KafkaListener`, `KafkaTemplate`, serialization và consumer configuration.
-- Test tập trung vào ứng dụng với một broker local.
-- CI không có Docker hoặc cần suite chạy nhẹ.
-- Muốn dùng trực tiếp `spring-kafka-test` và JUnit.
+- You need fast checks for `@KafkaListener`, `KafkaTemplate`, serialization, and consumer configuration.
+- Tests focus on the application with a local single broker.
+- CI lacks Docker or needs a lightweight suite.
+- You want to use `spring-kafka-test` and JUnit directly.
 
-### Chọn Testcontainers khi
+### Choose Testcontainers When
 
-- Cần kiểm tra broker qua network và port mapping như ứng dụng production.
-- Cần pin Kafka image/version hoặc broker properties cụ thể.
-- Cần kết hợp Kafka với Schema Registry, database, Kafka Connect hoặc service khác.
-- Cần kiểm tra listener, producer và AdminClient với Kafka distribution thực tế.
-- CI có Docker hoặc môi trường container tương đương.
+- You need to test the broker over real networking and port mapping like production.
+- You need to pin a specific Kafka image/version or broker properties.
+- You need to combine Kafka with Schema Registry, a database, a Kafka Connect worker, or other services.
+- You need to test listeners, producers, and AdminClient with an actual Kafka distribution.
+- CI has Docker or an equivalent container runtime.
 
-Hai cách có thể cùng tồn tại: Embedded Kafka cho suite nhanh, Testcontainers cho integration suite quan trọng hơn.
+Both approaches can coexist: Embedded Kafka for the fast suite, Testcontainers for the deeper integration suite.
 
-## 2. Dependency cho Maven và Gradle
+## 2. Maven and Gradle Dependencies
 
-Với Spring Boot, để dependency management của Spring Boot quản lý version `spring-kafka` và `spring-kafka-test` tương thích. Không tự chọn version Spring Kafka lệch khỏi dependency set của ứng dụng.
+With Spring Boot, let Spring Boot's dependency management control compatible `spring-kafka` and `spring-kafka-test` versions. Do not pick a Spring Kafka version misaligned with the application's dependency set.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependencies>
@@ -65,7 +65,7 @@ Ví dụ Maven:
 </dependencies>
 ~~~
 
-Quản lý Testcontainers bằng BOM để các module dùng cùng version:
+Manage Testcontainers with a BOM so modules share the same version:
 
 ~~~xml
 <dependencyManagement>
@@ -81,9 +81,9 @@ Quản lý Testcontainers bằng BOM để các module dùng cùng version:
 </dependencyManagement>
 ~~~
 
-`testcontainers.version` là property do dự án chọn và pin theo release tương thích. Tên package của `KafkaContainer` thay đổi giữa một số major version Testcontainers; ví dụ dưới đây dùng API module Kafka mới với package `org.testcontainers.kafka.KafkaContainer`. Nếu dự án đang ở major version cũ, kiểm tra import và artifact name trong tài liệu đúng version.
+`testcontainers.version` is a property chosen and pinned by the project to a compatible release. The package name of `KafkaContainer` changed between some Testcontainers major versions; the examples below use the newer Kafka module API with package `org.testcontainers.kafka.KafkaContainer`. If the project is on an older major version, check the imports and artifact names in the docs for that exact version.
 
-Ví dụ Gradle Kotlin DSL:
+Gradle Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -94,11 +94,11 @@ dependencies {
 }
 ~~~
 
-Nếu dùng Gradle, import Testcontainers BOM bằng dependency platform theo cách quản lý version của dự án. `spring-boot-starter-test` cung cấp JUnit Jupiter và thư viện assertion/mock thường dùng.
+If using Gradle, import the Testcontainers BOM via a dependency platform according to your project's version-management convention. `spring-boot-starter-test` provides JUnit Jupiter and common assertion/mocking libraries.
 
-## 3. Embedded Kafka với Spring Kafka
+## 3. Embedded Kafka with Spring Kafka
 
-Spring Kafka cung cấp test support trong artifact `spring-kafka-test`. Annotation `@EmbeddedKafka` khởi tạo broker embedded để test producer/consumer và Spring listener container mà không cần Docker.
+Spring Kafka provides test support in the `spring-kafka-test` artifact. The `@EmbeddedKafka` annotation starts an embedded broker to test producers/consumers and Spring listener containers without Docker.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -115,16 +115,16 @@ class EmbeddedKafkaContextSmokeTest {
 
     @Test
     void applicationContextStartsWithEmbeddedBroker() {
-        // Spring context và listener container đã được khởi tạo.
+        // Spring context and listener container have been initialized.
     }
 }
 ~~~
 
-`bootstrapServersProperty` đưa địa chỉ broker embedded vào property mà Spring Boot dùng để cấu hình producer/consumer. Cách này tránh hard-code port trong `application.yml`.
+`bootstrapServersProperty` injects the embedded broker address into the property Spring Boot uses to configure producers/consumers. This avoids hardcoding ports in `application.yml`.
 
-### Kiểm tra listener thực tế
+### Testing an Actual Listener
 
-Giả sử ứng dụng có listener:
+Suppose the application has a listener:
 
 ~~~java
 @Component
@@ -146,7 +146,7 @@ class OrderCreatedListener {
 }
 ~~~
 
-Có thể thay `OrderService` bằng test double trong test context, gửi event bằng `KafkaTemplate` rồi đợi assertion được gọi. Ví dụ:
+You can replace `OrderService` with a test double in the test context, send an event via `KafkaTemplate`, and wait for the assertion to be satisfied. Example:
 
 ~~~java
 import static org.mockito.Mockito.timeout;
@@ -192,36 +192,36 @@ class OrderListenerEmbeddedKafkaTest {
 }
 ~~~
 
-`@MockBean` minh họa Spring Boot test context; ở các version Spring Boot mới, API mock-bean có thể đã chuyển sang package/module mới. Có thể thay bằng `@MockitoBean` nếu version dự án yêu cầu. Hai snippet là hai test class riêng. Test phải xác nhận kết quả xử lý, không chỉ xác nhận lệnh `send()` hoàn tất.
+`@MockBean` illustrates the Spring Boot test context; in newer Spring Boot versions, the mock-bean API may have moved to a new package/module. You can substitute `@MockitoBean` if your project version requires it. The two snippets are separate test classes. Tests must verify the processing outcome, not only that `send()` completed.
 
-`@DirtiesContext` đóng context sau test class để tránh broker/listener state bị dùng lại ngoài ý muốn. Không gắn annotation này máy móc vào mọi test vì nó làm tăng thời gian suite.
+`@DirtiesContext` closes the context after the test class to avoid unintended reuse of broker/listener state. Do not apply this annotation blindly to every test because it increases suite duration.
 
-### Lưu ý với Embedded Kafka
+### Notes on Embedded Kafka
 
-- Chọn số partition đủ cho tình huống cần kiểm tra; một partition không chứng minh được parallelism nhiều partition.
-- Dùng group ID riêng cho từng test suite để tránh committed offset còn sót.
-- Cấu hình `auto-offset-reset` rõ ràng khi test consumer group mới.
-- Tránh port cố định; để Spring test support công bố bootstrap servers.
-- Không dùng `Thread.sleep()` để chờ listener; dùng Awaitility, latch hoặc Mockito timeout.
-- Đóng consumer, producer và context đúng lifecycle.
-- Kiểm tra `@DirtiesContext` khi suite chạy song song hoặc chia sẻ ApplicationContext.
+- Choose enough partitions for the scenario under test; a single partition does not prove multi-partition parallelism.
+- Use a separate group ID per test suite to avoid leftover committed offsets.
+- Configure `auto-offset-reset` explicitly when testing a new consumer group.
+- Avoid fixed ports; let Spring test support publish bootstrap servers.
+- Do not use `Thread.sleep()` to wait for a listener; use Awaitility, a latch, or Mockito timeout.
+- Close consumers, producers, and contexts per lifecycle.
+- Check `@DirtiesContext` when suites run in parallel or share an ApplicationContext.
 
-Embedded Kafka có thể dùng KRaft hoặc ZooKeeper tùy version Spring Kafka và cấu hình. Những version mới chuyển sang broker embedded KRaft; nếu test phụ thuộc behavior cụ thể của KRaft, hãy kiểm tra version và cấu hình broker embedded đang dùng.
+Embedded Kafka may use KRaft or ZooKeeper depending on the Spring Kafka version and configuration. Newer versions move to an embedded KRaft broker; if a test depends on specific KRaft behavior, verify the version and configuration of the embedded broker in use.
 
-## 4. Testcontainers Kafka với JUnit 5
+## 4. Testcontainers Kafka with JUnit 5
 
-Testcontainers chạy Kafka trong Docker container và cung cấp bootstrap server đã map ra host. Ứng dụng test kết nối qua địa chỉ đó như kết nối broker bên ngoài.
+Testcontainers runs Kafka in a Docker container and exposes a host-mapped bootstrap server. The application under test connects via that address just like an external broker.
 
-Ưu điểm:
+Advantages:
 
-- Dùng image Kafka cụ thể, có thể pin version và cấu hình.
-- Kiểm tra network, listener và client connection thực tế hơn embedded broker.
-- Kết hợp được Kafka, Schema Registry, database, Connect worker hoặc service giả lập.
-- Môi trường được tạo và dọn theo lifecycle của test.
+- Uses a specific Kafka image, allowing version and configuration pinning.
+- Tests networking, listeners, and client connections more realistically than an embedded broker.
+- Combines Kafka, Schema Registry, databases, Connect workers, or mock services.
+- Environments are created and cleaned up according to the test lifecycle.
 
-Đổi lại, test cần Docker daemon, thời gian startup lớn hơn và tài nguyên CI nhiều hơn.
+In return, tests require a Docker daemon, have longer startup times, and consume more CI resources.
 
-Ví dụ dùng module Kafka của Testcontainers:
+Example using Testcontainers' Kafka module:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -253,24 +253,24 @@ class OrderKafkaContainerTest {
 
     @Test
     void contextConnectsToKafkaContainer() {
-        // Spring context dùng bootstrap server của container.
+        // Spring context uses the container's bootstrap server.
     }
 }
 ~~~
 
-Image tag là version minh họa. Chọn tag cụ thể được Testcontainers version đang dùng hỗ trợ, pin digest nếu chính sách CI yêu cầu và ưu tiên đồng bộ với production. Không dùng tag trôi nổi như `latest` vì test có thể thay đổi behavior mà không có commit code nào thay đổi.
+The image tag is illustrative. Choose a specific tag supported by the Testcontainers version in use, pin the digest if CI policy requires it, and prefer alignment with production. Do not use floating tags like `latest` because tests could change behavior without any code commit.
 
-`@Container static` khởi động một container dùng chung trong phạm vi test class. Field không static thường tạo container theo từng test method, phù hợp khi cần isolation mạnh nhưng tốn thời gian hơn.
+`@Container static` starts a single container shared across the test class. Non-static fields typically create a container per test method, suited when strong isolation is needed at the cost of extra runtime.
 
-### Cấp bootstrap server cho Spring Boot
+### Supplying Bootstrap Servers to Spring Boot
 
-`@DynamicPropertySource` đăng ký property động trước khi Spring context tạo bean. Nhờ đó `KafkaTemplate`, `ConsumerFactory`, `KafkaAdmin` và listener container đều dùng đúng broker đang chạy.
+`@DynamicPropertySource` registers dynamic properties before the Spring context creates beans. As a result, `KafkaTemplate`, `ConsumerFactory`, `KafkaAdmin`, and listener containers all use the running broker.
 
-Không ghi `localhost:9092` vào test `application.yml`. Port được Docker map động; địa chỉ do `getBootstrapServers()` trả về mới là endpoint đúng từ JVM test.
+Do not hardcode `localhost:9092` in test `application.yml`. Ports are dynamically mapped by Docker; the address returned by `getBootstrapServers()` is the right endpoint from the test JVM.
 
-### Tạo topic tường minh
+### Creating Topics Explicitly
 
-Trong test có thể tạo topic bằng `KafkaAdmin` và `NewTopic`:
+In tests, topics can be created using `KafkaAdmin` and `NewTopic`:
 
 ~~~java
 import org.apache.kafka.clients.admin.NewTopic;
@@ -291,13 +291,13 @@ class KafkaTestTopics {
 }
 ~~~
 
-Đưa `KafkaTestTopics` vào test context bằng `@Import(KafkaTestTopics.class)` hoặc đặt nó thành nested `@TestConfiguration` trong test class. Ví dụ container chỉ có một broker nên replication factor phải là 1. Không đặt RF=3 trên broker đơn rồi kỳ vọng test kiểm tra replication giống production. Nếu cần kiểm thử ISR, leader election hoặc broker failure, dựng cụm nhiều broker riêng cho suite đó.
+Include `KafkaTestTopics` in the test context using `@Import(KafkaTestTopics.class)` or place it as a nested `@TestConfiguration` in the test class. The container example only has one broker, so the replication factor must be 1. Do not set RF=3 on a single broker and expect the test to verify production-like replication. If you need to test ISR, leader election, or broker failures, spin up a dedicated multi-broker cluster for that suite.
 
-## 5. Kiểm thử producer và consumer qua broker thật
+## 5. Testing Producers and Consumers Through a Real Broker
 
-Một test producer/consumer cần chứng minh record đã được broker lưu và consumer đọc được key, value, header, partition hoặc timestamp cần thiết.
+A producer/consumer test should prove that the record was stored by the broker and that the consumer reads the required key, value, headers, partition, or timestamp.
 
-Ví dụ dùng `KafkaTemplate` và `KafkaConsumer` trực tiếp:
+Example using `KafkaTemplate` and `KafkaConsumer` directly:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -379,62 +379,62 @@ class OrderProducerConsumerTest extends OrderKafkaContainerTest {
 }
 ~~~
 
-Đây là ví dụ về lifecycle consumer thủ công; trong dự án thực tế có thể tách fixture và cấu hình topic vào base test class hoặc `@TestConfiguration`. Nếu dùng Spring context, bảo đảm test class thực sự kế thừa/cấu hình container như ví dụ và không tạo container thứ hai ngoài ý muốn.
+This is an example of manual consumer lifecycle management; in a real project you can extract fixtures and topic configuration into a base test class or `@TestConfiguration`. When using a Spring context, ensure the test class properly inherits/configures the container as shown and does not accidentally start a second container.
 
-Khi test listener của ứng dụng, ưu tiên gửi qua `KafkaTemplate` rồi xác minh side effect ở service/repository hoặc test probe. Điều này bao phủ cả listener container và converter của Spring.
+When testing the application's own listener, prefer sending via `KafkaTemplate` and verifying side effects in the service/repository or a test probe. This covers both Spring's listener container and message converters.
 
-### Kiểm tra key và partition
+### Testing Keys and Partitions
 
-- Hai record cùng key được route đến cùng partition trong cùng topic configuration.
-- Consumer nhìn thấy thứ tự record theo partition.
-- Key serializer không làm thay đổi giá trị key ngoài dự kiến.
-- Null key hoặc key rỗng được xử lý theo policy đã định.
+- Two records with the same key route to the same partition under the same topic configuration.
+- Consumers observe record order per partition.
+- Key serializers do not alter key values unexpectedly.
+- Null keys or empty keys are handled per the defined policy.
 
-Không khẳng định thứ tự toàn cục giữa nhiều partition. Kafka chỉ đảm bảo ordering trong một partition.
+Do not assert global ordering across multiple partitions. Kafka only guarantees ordering within a single partition.
 
-## 6. Kiểm thử Spring Kafka listener và container
+## 6. Testing Spring Kafka Listeners and Containers
 
-Listener có nhiều cấu hình ảnh hưởng behavior:
+A listener has many settings that affect behavior:
 
-- `group.id`, `client.id` và concurrency.
-- Manual/record/batch acknowledgment mode.
-- `ackAfterHandle`, `ackOnError` và commit behavior.
-- Deserializer, message converter và type headers.
-- Error handler, retry, backoff và DLT recoverer.
-- Pause/resume, poll timeout và max poll interval.
-- Transaction manager và isolation level.
+- `group.id`, `client.id`, and concurrency.
+- Manual/record/batch acknowledgment modes.
+- `ackAfterHandle`, `ackOnError`, and commit behavior.
+- Deserializers, message converters, and type headers.
+- Error handlers, retries, backoff, and DLT recoverers.
+- Pause/resume, poll timeout, and max poll interval.
+- Transaction managers and isolation levels.
 
-Integration test nên khởi động Spring context thật để xác minh các bean được wiring như production.
+Integration tests should start a real Spring context to verify that beans are wired as in production.
 
-### Kiểm tra listener không commit khi xử lý thất bại
+### Testing That Listeners Do Not Commit on Processing Failure
 
-Thiết kế test để service ném exception ở lần đầu và xử lý thành công ở lần sau. Sau đó xác minh retry xảy ra đúng số lần, offset chỉ được commit theo semantics mong muốn và record không bị mất.
+Design a test so the service throws an exception on the first attempt and succeeds on a subsequent attempt. Then verify that retries happen the expected number of times, offsets are committed only according to desired semantics, and no record is lost.
 
-Không chỉ verify số lần gọi method. Nếu yêu cầu at-least-once, hãy kiểm tra side effect và record sau retry; nếu yêu cầu idempotency, gửi cùng event nhiều lần và xác nhận kết quả nghiệp vụ chỉ được áp dụng một lần.
+Do not only verify method invocation counts. If at-least-once is required, inspect side effects and records after retry; if idempotency is required, send the same event multiple times and confirm the business outcome is applied only once.
 
-### Kiểm tra batch listener
+### Testing Batch Listeners
 
-Với batch listener, kiểm thử record lỗi nằm ở giữa batch:
+For batch listeners, test a failing record located in the middle of a batch:
 
-- Error handler có retry đúng record hay retry cả batch?
-- Offset commit của record trước/sau record lỗi như thế nào?
-- `BatchListenerFailedException` hoặc cơ chế tương đương có được dùng đúng?
-- Record lỗi có vào DLT cùng metadata cần thiết?
+- Does the error handler retry just that record or the entire batch?
+- How are offsets committed for records before/after the failing record?
+- Is `BatchListenerFailedException` or an equivalent mechanism used properly?
+- Does the failing record go to the DLT with the required metadata?
 
-Behavior phụ thuộc Spring Kafka version, acknowledgment mode và error handler. Test phải khớp cấu hình thực tế.
+Behavior depends on the Spring Kafka version, acknowledgment mode, and error handler. Tests must match the actual configuration.
 
-## 7. Kiểm thử retry, backoff và Dead Letter Topic
+## 7. Testing Retries, Backoff, and Dead Letter Topics
 
-Một retry test nên kiểm tra cả luồng thành công và thất bại cuối cùng:
+A retry test should check both eventual success and terminal failure paths:
 
-1. Gửi một record hợp lệ.
-2. Gửi một record làm handler lỗi tạm thời.
-3. Xác nhận số lần retry và khoảng backoff trong giới hạn cho phép.
-4. Xác nhận record cuối cùng được xử lý hoặc chuyển DLT đúng policy.
-5. Xác nhận header chứa thông tin exception/retry cần thiết.
-6. Xác nhận record DLT giữ key, value và correlation ID.
+1. Send a valid record.
+2. Send a record that causes the handler to fail transiently.
+3. Verify the retry count and backoff intervals fall within allowed bounds.
+4. Verify the record is eventually processed or moved to the DLT per policy.
+5. Verify headers contain required exception/retry information.
+6. Verify the DLT record preserves key, value, and correlation ID.
 
-Không dùng sleep cố định dài để chờ retry. Dùng Awaitility hoặc polling có deadline:
+Do not use long fixed sleeps to wait for retries. Use Awaitility or polling with a deadline:
 
 ~~~java
 await()
@@ -446,83 +446,83 @@ await()
     );
 ~~~
 
-`await()` ở ví dụ là API của Awaitility; thêm dependency test tương ứng nếu dự án chưa có. Đặt timeout đủ lớn cho CI nhưng không biến test thành chờ vô hạn.
+`await()` in the example is Awaitility's API; add the corresponding test dependency if the project does not already have it. Set a timeout large enough for CI without turning the test into an infinite wait.
 
-Kiểm tra DLT:
+Verify the DLT:
 
-- Topic name đúng với naming policy.
-- Record được ghi đúng partition/key.
-- Header retry count, original topic/partition/offset và exception metadata có mặt khi cấu hình yêu cầu.
-- ACL của application cho phép publish DLT.
-- Consumer DLT có thể deserialize payload lỗi hoặc lưu raw bytes để điều tra.
-- Không có vòng lặp DLT-to-main vô hạn.
+- Topic name matches the naming policy.
+- Record is written to the right partition/key.
+- Retry count, original topic/partition/offset, and exception metadata headers are present when configured.
+- The application's ACLs allow publishing to the DLT.
+- DLT consumers can deserialize the failing payload or store raw bytes for investigation.
+- There is no infinite DLT-to-main loop.
 
-## 8. Kiểm thử transaction và processing guarantee
+## 8. Testing Transactions and Processing Guarantees
 
-Với producer transaction, cần xác minh consumer đọc ở `read_committed` chỉ thấy record thuộc transaction đã commit.
+For producer transactions, verify that a consumer configured with `read_committed` sees only records belonging to committed transactions.
 
-Các tình huống nên có:
+Scenarios to include:
 
-- Transaction commit: output records xuất hiện.
-- Transaction abort: output records không xuất hiện với `read_committed`.
-- Producer fencing: producer cũ không thể tiếp tục ghi sau khi bị producer mới thay thế cùng transactional identity.
-- Consume-transform-produce: output và input offsets được commit trong cùng transaction khi dùng Kafka Streams EOS hoặc transactional consume-process-produce pattern phù hợp.
+- Transaction commit: output records appear.
+- Transaction abort: output records do not appear under `read_committed`.
+- Producer fencing: an old producer cannot keep writing after being replaced by a new producer with the same transactional identity.
+- Consume-transform-produce: outputs and input offsets are committed in the same transaction when using Kafka Streams EOS or an appropriate transactional consume-process-produce pattern.
 
-Không suy ra exactly-once end-to-end chỉ vì producer transaction test pass. Side effect ở database hoặc HTTP API cần idempotency, outbox/inbox hoặc transaction coordination riêng.
+Do not infer end-to-end exactly-once just because a producer transaction test passes. Side effects in databases or HTTP APIs require idempotency, outbox/inbox, or separate transaction coordination.
 
-Test transaction nên dùng broker version/config tương thích production, topic phù hợp và consumer `isolation.level=read_committed`. Broker đơn vẫn có thể kiểm tra nhiều transaction semantics, nhưng không kiểm chứng fault tolerance của replication factor nhiều broker.
+Transaction tests should use a broker version/config compatible with production, appropriate topics, and a consumer with `isolation.level=read_committed`. A single broker can verify many transaction semantics, but does not verify fault tolerance across multi-broker replication factors.
 
-## 9. Kiểm thử schema và serialization
+## 9. Testing Schemas and Serialization
 
-**Unit/compatibility test** nên xác minh:
+**Unit/compatibility tests** should verify:
 
-- Avro/JSON/Protobuf object serialize và deserialize đúng.
-- Field default, nullable, enum và logical type đúng.
-- Schema evolution tương thích theo policy.
-- Subject naming strategy đúng.
-- Message key và value dùng đúng serializer.
+- Avro/JSON/Protobuf objects serialize and deserialize properly.
+- Default fields, nullability, enums, and logical types are accurate.
+- Schema evolution is compatible per policy.
+- Subject naming strategy is correct.
+- Message keys and values use the right serializers.
 
-**Integration test với Schema Registry** nên xác minh:
+**Integration tests with Schema Registry** should verify:
 
-- Serializer đăng ký hoặc tìm schema đúng subject.
-- Consumer resolve schema ID được.
-- Schema references được xử lý.
-- Compatibility mode từ chối schema không tương thích.
-- Record đã ghi từ version cũ vẫn decode được.
+- Serializers register or look up schemas under the right subject.
+- Consumers can resolve schema IDs.
+- Schema references are handled.
+- Compatibility mode rejects incompatible schemas.
+- Records written with older versions still decode properly.
 
-Testcontainers Kafka không tự động cung cấp Schema Registry. Nếu ứng dụng dùng Confluent Schema Registry hoặc registry khác, khởi chạy thêm container/service tương thích hoặc dùng registry test chuyên dụng. Pin image version và cấu hình auth/TLS nếu cần kiểm tra contract bảo mật.
+Testcontainers Kafka does not provide Schema Registry automatically. If the application uses Confluent Schema Registry or another registry, start an additional compatible container/service or use a dedicated test registry. Pin the image version and configure auth/TLS if testing security contracts.
 
-Không mock Schema Registry trong test duy nhất rồi kết luận wire format hoạt động. Record có schema ID trong payload cần registry tương ứng để consumer decode.
+Do not mock Schema Registry in your only test and conclude the wire format works. Records carrying schema IDs in payloads require a matching registry for consumers to decode them.
 
-## 10. Kiểm thử consumer group, rebalance và concurrency
+## 10. Testing Consumer Groups, Rebalances, and Concurrency
 
-Các test nên bao gồm:
+Tests should include:
 
-- Một consumer đọc nhiều partition.
-- Nhiều consumer trong cùng group chia partition.
-- Consumer mới tham gia làm rebalance.
-- Consumer rời group hoặc mất heartbeat.
-- Listener concurrency lớn hơn số partition.
-- Partition bị revoke/assign và listener hoàn tất công việc đang xử lý theo policy.
-- Commit offset và xử lý record trong thời gian rebalance.
+- One consumer reading multiple partitions.
+- Multiple consumers in the same group sharing partitions.
+- A new consumer joining and triggering a rebalance.
+- A consumer leaving the group or missing heartbeats.
+- Listener concurrency exceeding the number of partitions.
+- Partitions being revoked/assigned while listeners finish in-flight work per policy.
+- Offset commits and record processing during a rebalance.
 
-Dùng nhiều consumer instance với group ID chung để kiểm tra assignment. Dùng `ConsumerRebalanceListener` hoặc event listener của Spring để quan sát partition assignment/revocation nếu cần.
+Use multiple consumer instances with a shared group ID to test assignment. Use `ConsumerRebalanceListener` or Spring application events to observe partition assignment/revocation when needed.
 
-Không khẳng định concurrency lớn hơn partition count làm tăng throughput tuyến tính. Một consumer group không thể có nhiều consumer đang sở hữu partition hơn số partition; consumer dư sẽ idle.
+Do not assume concurrency higher than the partition count scales throughput linearly. A consumer group cannot have more active partition-owning consumers than partitions; excess consumers remain idle.
 
-Với test rebalance, dùng Awaitility để đợi assignment ổn định và kiểm tra partition ownership. Tránh assert chính xác thời gian rebalance vài mili giây vì CI có thể chịu tải khác nhau.
+For rebalance tests, use Awaitility to wait for assignments to stabilize and check partition ownership. Avoid asserting exact millisecond rebalance durations because CI load varies.
 
-## 11. Kiểm thử AdminClient và topic configuration
+## 11. Testing AdminClient and Topic Configuration
 
-Các bài test provisioning nên xác nhận:
+Provisioning tests should verify:
 
-- Topic được tạo với partition count dự kiến.
-- Replication factor phù hợp môi trường.
-- `cleanup.policy`, `retention.ms`, `retention.bytes`, `min.insync.replicas` và `max.message.bytes` được áp dụng.
-- Topic đã tồn tại được xử lý idempotently.
-- ACL/authorization lỗi được báo rõ.
+- Topics are created with the expected partition count.
+- Replication factor matches the environment.
+- `cleanup.policy`, `retention.ms`, `retention.bytes`, `min.insync.replicas`, and `max.message.bytes` are applied.
+- Already-existing topics are handled idempotently.
+- ACL/authorization errors are reported clearly.
 
-Ví dụ kiểm tra metadata bằng AdminClient:
+Example inspecting metadata with AdminClient:
 
 ~~~java
 import java.util.List;
@@ -543,27 +543,27 @@ try (Admin admin = Admin.create(Map.of(
 }
 ~~~
 
-API `describeTopics` có thể trả về `KafkaFuture`/map method khác đôi chút theo Kafka client version. Dùng API tương ứng dependency của dự án và chờ future với timeout hữu hạn.
+The `describeTopics` API may return slightly different `KafkaFuture`/map methods depending on the Kafka client version. Use the API matching your project's dependency and wait on futures with a finite timeout.
 
-## 12. Kiểm thử bảo mật
+## 12. Security Testing
 
-Broker embedded phù hợp với test logic và listener, nhưng không đại diện đầy đủ cho production TLS/SASL/ACL. Với security integration:
+Embedded brokers suit logic and listener tests, but do not fully represent production TLS/SASL/ACL setups. For security integration:
 
-- Khởi động broker/container với listener và SASL mechanism tương ứng.
-- Dùng test certificate hoặc credential không có quyền truy cập dữ liệu thật.
-- Kiểm tra handshake thành công và thất bại.
-- Kiểm tra principal chỉ có quyền cần thiết.
-- Kiểm tra producer không ghi được topic ngoài scope.
-- Kiểm tra consumer không đọc được group/topic bị cấm.
-- Kiểm tra secret không bị in trong log hoặc exception message.
+- Start a broker/container with the corresponding listeners and SASL mechanisms.
+- Use test certificates or credentials with no access to real data.
+- Test both successful and failed handshakes.
+- Verify principals only have required permissions.
+- Verify producers cannot write to out-of-scope topics.
+- Verify consumers cannot read forbidden groups/topics.
+- Verify secrets are not printed in logs or exception messages.
 
-Không đưa private key production, password thật hoặc token lâu dài vào test fixture. Tạo credential tạm trong CI và xóa sau test.
+Do not place production private keys, real passwords, or long-lived tokens in test fixtures. Generate temporary credentials in CI and delete them after tests.
 
-Một test bảo mật tốt có cả assertion positive và negative: client hợp lệ thực hiện được thao tác cần thiết, client thiếu ACL bị từ chối.
+A good security test has both positive and negative assertions: valid clients perform required operations, while clients lacking ACLs are rejected.
 
-## 13. Testcontainers cho nhiều service
+## 13. Testcontainers for Multiple Services
 
-Khi pipeline dùng Kafka cùng database và Schema Registry, Testcontainers có thể tạo môi trường tích hợp gần production:
+When a pipeline uses Kafka alongside a database and Schema Registry, Testcontainers can create a production-like integration environment:
 
 ~~~mermaid
 flowchart LR
@@ -575,49 +575,49 @@ flowchart LR
     APP --> DB
 ~~~
 
-Tổ chức container bằng `@Container` hoặc container composition theo lifecycle của test. Dùng network chung nếu service cần gọi nhau bằng alias nội bộ; không tự ghép hostname/port trước khi container khởi động.
+Organize containers using `@Container` or container composition matching the test lifecycle. Use a shared Docker network when services call each other via internal aliases; do not construct hostnames/ports manually before containers start.
 
-Một integration test nhiều container cần kiểm tra:
+A multi-container integration test should verify:
 
-- Kafka đã sẵn sàng trước khi app/Connect bắt đầu.
-- Schema Registry kết nối đúng Kafka hoặc storage backend theo cấu hình.
-- Database có schema/table/slot/log retention cần thiết.
-- Connect plugin được cài và connector task chuyển sang RUNNING.
-- Producer/consumer có thể serialize/deserialize và đọc/ghi.
-- Dữ liệu test được dọn hoặc dùng namespace riêng để tránh test phụ thuộc thứ tự.
+- Kafka is ready before the app or Connect starts.
+- Schema Registry connects to the right Kafka cluster or storage backend per configuration.
+- The database has the required schemas, tables, replication slots, or log retention.
+- Connect plugins are installed and connector tasks transition to RUNNING.
+- Producers/consumers can serialize/deserialize and read/write.
+- Test data is cleaned up or uses separate namespaces to prevent test-order dependencies.
 
-Không khởi động toàn bộ stack cho mọi test. Chia suite theo nhóm để thời gian CI và tài nguyên vẫn kiểm soát được.
+Do not start the full stack for every test. Split suites into groups so CI runtime and resource usage stay manageable.
 
-## 14. So sánh Embedded Kafka và Testcontainers
+## 14. Comparing Embedded Kafka and Testcontainers
 
-| Tiêu chí | Embedded Kafka | Testcontainers Kafka |
+| Criterion | Embedded Kafka | Testcontainers Kafka |
 |---|---|---|
-| Khởi động | Trong JVM test | Docker container |
-| Tốc độ | Thường nhanh hơn | Chậm hơn do pull/start container |
-| Docker | Không cần | Cần Docker/runtime tương đương |
-| Network/port mapping | Mô hình local embedded | Gần cách client kết nối broker ngoài |
-| Broker version | Theo dependency Spring Kafka | Chọn image Kafka cụ thể |
-| Nhiều service | Hạn chế, phải tự dựng | Kết hợp container thuận tiện |
-| TLS/SASL/ACL | Có thể cấu hình nhưng không phải mục tiêu mặc định | Phù hợp hơn cho integration test bảo mật |
-| Nhiều broker/failure test | Có thể nhưng phức tạp | Có thể dựng cluster, tốn tài nguyên |
-| Dọn môi trường | Theo lifecycle context | Container được dọn theo lifecycle |
-| Phù hợp | Listener, producer, consumer và Spring wiring | Protocol, broker config, network và service integration |
+| Startup | Inside the test JVM | Docker container |
+| Speed | Usually faster | Slower due to container pull/start |
+| Docker | Not required | Requires Docker or compatible runtime |
+| Network/port mapping | Local embedded model | Closer to how clients connect to external brokers |
+| Broker version | Coupled to Spring Kafka dependency | Select a specific Kafka image |
+| Multiple services | Limited; must set up manually | Convenient multi-container composition |
+| TLS/SASL/ACL | Configurable, though not the default goal | Better suited for security integration tests |
+| Multi-broker/failure tests | Possible but complex | Possible to build clusters, resource-intensive |
+| Environment cleanup | Follows Spring context lifecycle | Containers cleaned up by lifecycle |
+| Best suited for | Listeners, producers, consumers, and Spring wiring | Protocols, broker configs, networking, and service integration |
 
-Không có lựa chọn nào tự động chứng minh production readiness. Testcontainers một broker vẫn không kiểm chứng replica failover, ISR hoặc rack awareness của cụm nhiều broker.
+Neither option automatically proves production readiness. Single-broker Testcontainers still does not verify replica failover, ISR, or rack awareness of a multi-broker cluster.
 
-## 15. Tổ chức test suite trong CI
+## 15. Organizing Test Suites in CI
 
-Một pipeline CI có thể chia thành:
+A CI pipeline can be split into:
 
-1. Unit test chạy ở mọi commit.
-2. Embedded Kafka test chạy cùng bộ integration nhanh.
-3. Testcontainers Kafka chạy trên runner có Docker.
-4. Schema/Connect/DB contract suite chạy khi thay đổi dependency tương ứng.
-5. Performance, multi-broker và chaos test chạy theo lịch hoặc trước release lớn.
+1. Unit tests running on every commit.
+2. Embedded Kafka tests running with the fast integration suite.
+3. Testcontainers Kafka running on runners with Docker.
+4. Schema/Connect/DB contract suites running when relevant dependencies change.
+5. Performance, multi-broker, and chaos tests running on a schedule or before major releases.
 
-### Cấu hình Maven Surefire/Failsafe
+### Maven Surefire/Failsafe Configuration
 
-Theo quy ước Maven, unit test thường chạy qua Surefire; integration test có thể dùng Failsafe với tên class `*IT`. Ví dụ:
+By Maven convention, unit tests usually run via Surefire; integration tests can use Failsafe with `*IT` class names. Example:
 
 ~~~xml
 <plugin>
@@ -635,128 +635,128 @@ Theo quy ước Maven, unit test thường chạy qua Surefire; integration test
 </plugin>
 ~~~
 
-Version plugin cần được pin theo Maven/build policy của dự án. Chạy integration suite bằng:
+The plugin version must be pinned per your project's Maven/build policy. Run the integration suite with:
 
 ~~~bash
 mvn verify
 ~~~
 
-Nếu CI chia stage, bảo đảm `verify` chạy sau `integration-test` để Failsafe tổng hợp kết quả và fail build khi integration test lỗi.
+If CI splits stages, ensure `verify` runs after `integration-test` so Failsafe aggregates results and fails the build when integration tests fail.
 
-### CI cần chuẩn bị gì?
+### What CI Needs Prepared
 
-- Docker daemon khả dụng cho Testcontainers.
-- Quyền pull image từ registry.
-- Cache image/dependency hợp lý để giảm thời gian.
-- Giới hạn CPU/RAM và thời gian startup.
-- Port được map động, không hard-code cổng dùng chung.
-- Test report và log container được lưu khi fail.
-- Credential test tạm thời, không dùng secret production.
-- Parallel execution không chia sẻ topic/group ID gây xung đột.
+- Docker daemon available for Testcontainers.
+- Permissions to pull images from the registry.
+- Sensible image/dependency caching to reduce runtime.
+- CPU/RAM limits and startup timeouts.
+- Dynamically mapped ports; no hardcoded shared ports.
+- Test reports and container logs archived on failure.
+- Temporary test credentials; no production secrets.
+- Parallel execution must not share conflicting topics or group IDs.
 
-Khi chạy test song song, đặt topic và group ID unique theo test run hoặc test class. Không cho hai test cùng reset consumer group hoặc xóa topic mà test khác đang dùng.
+When running tests in parallel, make topic and group IDs unique per test run or test class. Never allow two tests to reset the same consumer group or delete a topic another test is actively using.
 
-## 16. Tránh test flaky
+## 16. Avoiding Flaky Tests
 
-| Nguyên nhân | Cách xử lý |
+| Cause | Mitigation |
 |---|---|
-| Gửi record trước khi consumer subscribe/assign | Khởi tạo consumer, poll đến khi assignment sẵn sàng rồi mới gửi |
-| Consumer group dùng offset cũ | Dùng group ID riêng và reset policy rõ ràng |
-| Chờ bằng `Thread.sleep()` | Dùng Awaitility, latch hoặc polling có deadline |
-| Topic auto-create không ổn định | Tạo topic tường minh bằng AdminClient/KafkaAdmin |
-| Test chia sẻ topic | Dùng topic namespace unique hoặc dọn dữ liệu có kiểm soát |
-| Container chưa ready | Dùng wait strategy và startup timeout phù hợp |
-| Port cố định bị chiếm | Dùng bootstrap server/port mapping động |
-| Test phụ thuộc thứ tự | Mỗi test tự chuẩn bị dữ liệu và state |
-| Assertion chỉ kiểm tra `send()` | Kiểm tra record thực sự được consume hoặc side effect hoàn tất |
-| Timeout quá ngắn trên CI | Chọn deadline theo môi trường, log trạng thái khi timeout |
+| Sending records before consumer subscribes/assigns | Initialize consumer, poll until assignment is ready, then send |
+| Consumer group uses stale offsets | Use a dedicated group ID and explicit reset policy |
+| Waiting with `Thread.sleep()` | Use Awaitility, latches, or polling with a deadline |
+| Unstable auto-created topics | Create topics explicitly via AdminClient/KafkaAdmin |
+| Tests sharing a topic | Use unique topic namespaces or controlled cleanup |
+| Container not ready | Use proper wait strategies and startup timeouts |
+| Fixed port already in use | Use dynamic bootstrap servers and port mapping |
+| Tests depend on execution order | Each test prepares its own data and state |
+| Assertions only check `send()` | Verify records are actually consumed or side effects complete |
+| Timeouts too short in CI | Pick environment-appropriate deadlines and log state on timeout |
 
-Không tăng timeout vô hạn để che lỗi. Khi test timeout, ghi nhận topic, partition, group, offset, container log và listener error để chẩn đoán.
+Do not increase timeouts indefinitely to mask bugs. When a test times out, capture topic, partition, group, offset, container logs, and listener errors for diagnosis.
 
-## 17. Test data và cleanup
+## 17. Test Data and Cleanup
 
-Kafka không có thao tác xóa một record cụ thể khỏi topic. Vì vậy test data nên có namespace riêng:
+Kafka has no operation to delete a specific record from a topic. Therefore, test data should use dedicated namespaces:
 
-- Topic theo test class hoặc UUID.
-- Key có prefix test run.
-- Consumer group ID riêng.
-- Database schema/table riêng hoặc transaction rollback nếu phù hợp.
-- Dọn topic/container sau suite thay vì cố xóa record từng test.
+- Topics scoped to the test class or UUID.
+- Keys prefixed by test run.
+- Dedicated consumer group IDs.
+- Dedicated database schemas/tables or transaction rollbacks where appropriate.
+- Cleaning up topics/containers after the suite instead of trying to delete individual records per test.
 
-Nếu dùng topic cố định để giảm startup, test phải kiểm soát offset và correlation ID. Tránh assert “record đầu tiên” khi topic có thể chứa record từ lần chạy trước.
+If using fixed topics to reduce startup cost, tests must control offsets and correlation IDs. Avoid asserting "the first record" when a topic might contain records from an earlier run.
 
-Với listener ghi database, chỉ kiểm tra database sau khi xác nhận transaction commit. Dùng Awaitility để đợi trạng thái cuối thay vì giả định listener xử lý đồng bộ ngay khi `KafkaTemplate.send()` trả về.
+For listeners writing to a database, inspect the database only after confirming the transaction has committed. Use Awaitility to wait for final state rather than assuming synchronous listener completion when `KafkaTemplate.send()` returns.
 
-## 18. Kiểm thử failure và recovery
+## 18. Testing Failure and Recovery
 
-Một suite gần production nên có các scenario:
+A production-like suite should include scenarios such as:
 
-- Broker container restart trong lúc consumer đang đọc.
-- Producer retry khi broker tạm unavailable.
-- Consumer bị dừng giữa xử lý và khởi động lại.
-- Rebalance khi instance mới tham gia/rời group.
-- DLT unavailable hoặc publish DLT bị từ chối.
-- Schema Registry tạm unavailable.
-- Connect task restart và resume source offset.
-- Kafka Streams restore state từ changelog.
-- Topic hết retention hoặc consumer lag vượt retention.
+- Broker container restarts while a consumer is reading.
+- Producer retries when a broker is temporarily unavailable.
+- Consumer stops mid-processing and restarts.
+- Rebalance when instances join or leave the group.
+- DLT unavailable or DLT publish rejected.
+- Schema Registry temporarily unavailable.
+- Connect task restarts and resumes source offsets.
+- Kafka Streams restores state from changelogs.
+- Topic retention expires or consumer lag exceeds retention.
 
-Những bài test này có thể cần nhiều broker, network fault injection hoặc môi trường staging. Không cố nhồi tất cả vào một unit/integration suite chạy mỗi commit.
+These tests may require multiple brokers, network fault injection, or a staging environment. Do not cram all of them into a unit/integration suite running on every commit.
 
-Khi kiểm tra broker failure, đo:
+When testing broker failures, measure:
 
-- Thời gian phát hiện và phục hồi.
-- Produce/consume error rate.
-- Consumer lag và thời gian catch-up.
-- Partition leader/ISR sau phục hồi.
-- Duplicate/missing theo business invariant.
-- RPO/RTO thực tế so với mục tiêu.
+- Detection and recovery time.
+- Produce/consume error rates.
+- Consumer lag and catch-up duration.
+- Partition leader/ISR after recovery.
+- Duplicates/missing records against business invariants.
+- Actual RPO/RTO compared against targets.
 
-## 19. Checklist chọn công cụ và review test
+## 19. Tool Selection and Test Review Checklist
 
-### Trước khi viết test
+### Before Writing Tests
 
-- [ ] Xác định behavior cần chứng minh và tầng test phù hợp.
-- [ ] Chọn Embedded Kafka hoặc Testcontainers theo dependency.
-- [ ] Pin Spring Kafka, Kafka client, Testcontainers và broker image.
-- [ ] Xác định topic, partition, group ID và retention của test.
-- [ ] Quyết định test cần một broker hay nhiều broker.
-- [ ] Tạo test data có correlation ID và cleanup strategy.
+- [ ] Identify the behavior to prove and the appropriate test layer.
+- [ ] Choose Embedded Kafka or Testcontainers based on dependencies.
+- [ ] Pin Spring Kafka, Kafka client, Testcontainers, and broker image versions.
+- [ ] Define test topics, partitions, group IDs, and retention.
+- [ ] Decide whether the test requires a single broker or multiple brokers.
+- [ ] Create test data with correlation IDs and a cleanup strategy.
 
-### Khi viết test
+### While Writing Tests
 
-- [ ] Cấu hình bootstrap server động.
-- [ ] Tạo topic tường minh khi cần.
-- [ ] Không dùng `Thread.sleep()` làm cơ chế đồng bộ chính.
-- [ ] Chờ kết quả bằng timeout hữu hạn.
-- [ ] Kiểm tra key, value, header, partition và side effect cần thiết.
-- [ ] Xác minh retry, DLT, offset và transaction semantics.
-- [ ] Đóng consumer/producer và container đúng lifecycle.
+- [ ] Configure bootstrap servers dynamically.
+- [ ] Create topics explicitly when needed.
+- [ ] Do not use `Thread.sleep()` as the primary synchronization mechanism.
+- [ ] Wait for outcomes with finite timeouts.
+- [ ] Verify keys, values, headers, partitions, and required side effects.
+- [ ] Verify retry, DLT, offset, and transaction semantics.
+- [ ] Close consumers, producers, and containers per lifecycle.
 
-### Trước khi merge
+### Before Merging
 
-- [ ] Unit và integration suite chạy ổn định nhiều lần.
-- [ ] Testcontainers chạy được trên CI runner.
-- [ ] Test không phụ thuộc thứ tự hoặc dữ liệu tồn dư.
-- [ ] Log và report có đủ thông tin chẩn đoán.
-- [ ] Security test không chứa secret production.
-- [ ] Các giới hạn của broker đơn được ghi rõ.
+- [ ] Unit and integration suites run reliably across multiple runs.
+- [ ] Testcontainers tests run cleanly on CI runners.
+- [ ] Tests do not depend on execution order or leftover data.
+- [ ] Logs and reports contain sufficient diagnostic detail.
+- [ ] Security tests contain no production secrets.
+- [ ] Single-broker limitations are documented clearly.
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-1. Embedded Kafka khác Testcontainers Kafka ở lifecycle và network như thế nào?
-2. Khi nào unit test không cần khởi động broker?
-3. Vì sao phải dùng `@DynamicPropertySource` cho bootstrap server của container?
-4. Vì sao broker đơn không kiểm tra được replication factor 3?
-5. Làm thế nào test `@KafkaListener` của Spring?
-6. Cần kiểm tra gì ngoài việc `KafkaTemplate.send()` hoàn tất?
-7. Làm thế nào test retry, DLT và offset commit?
-8. Vì sao schema registry cần được test riêng với broker?
-9. Làm thế nào tránh consumer đọc nhầm record của test run trước?
-10. Khi nào cần multi-broker hoặc failure test gần production?
+1. How does Embedded Kafka differ from Testcontainers Kafka in lifecycle and networking?
+2. When do unit tests not need to start a broker?
+3. Why must `@DynamicPropertySource` be used for a container's bootstrap server?
+4. Why can't a single broker test replication factor 3?
+5. How do you test a Spring `@KafkaListener`?
+6. What else must be verified beyond `KafkaTemplate.send()` completing?
+7. How do you test retries, DLT, and offset commits?
+8. Why does Schema Registry need to be tested separately alongside the broker?
+9. How do you prevent consumers from accidentally reading records from an earlier test run?
+10. When are multi-broker or production-like failure tests needed?
 
-## Kết luận
+## Conclusion
 
-Embedded Kafka và Testcontainers là hai công cụ bổ sung cho nhau khi kiểm thử ứng dụng Java/Spring Kafka. Embedded Kafka phù hợp với test nhanh cho Spring wiring, listener, producer và consumer. Testcontainers phù hợp khi cần broker trong container, network thực tế hơn, pin image version và phối hợp nhiều service.
+Embedded Kafka and Testcontainers are complementary tools for testing Java/Spring Kafka applications. Embedded Kafka fits fast tests for Spring wiring, listeners, producers, and consumers. Testcontainers fits tests needing a containerized broker, more realistic networking, pinned image versions, and multi-service coordination.
 
-Hãy chọn công cụ theo behavior cần chứng minh. Unit test giữ logic thuần Java chạy nhanh; integration test xác minh broker, listener, serialization, retry, DLT, transaction và offset; contract/E2E test xác minh Schema Registry, Connect, Streams và downstream. Một suite đáng tin cần bootstrap server động, topic/group riêng, chờ bất đồng bộ có timeout, test data cô lập và chạy ổn định trong CI. Với replication, security, performance và broker failure, dùng môi trường nhiều broker gần production thay vì suy luận từ một broker embedded hoặc container đơn.
+Choose tools according to the behavior you need to prove. Keep pure Java unit tests fast; use integration tests to verify brokers, listeners, serialization, retries, DLTs, transactions, and offsets; use contract/E2E tests to verify Schema Registry, Connect, Streams, and downstream systems. A reliable suite requires dynamic bootstrap servers, dedicated topics/groups, timeout-bounded async waits, isolated test data, and stable execution in CI. For replication, security, performance, and broker failures, use a multi-broker production-like environment instead of extrapolating from a single embedded broker or container.

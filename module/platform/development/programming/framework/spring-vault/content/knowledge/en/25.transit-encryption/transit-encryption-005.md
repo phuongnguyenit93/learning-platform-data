@@ -1,67 +1,67 @@
-# Mã hóa và giải mã một giá trị với Spring Vault Transit
+# Encrypting and Decrypting a Value with Spring Vault Transit
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-**Transit Secrets Engine** của HashiCorp Vault cung cấp dịch vụ mật mã qua API: ứng dụng gửi dữ liệu cần mã hóa đến Vault, nhận lại bản mã và có thể yêu cầu Vault giải mã khi được cấp quyền. Khóa mã hóa được quản lý bên trong Vault, giúp ứng dụng Java sử dụng khóa mà không cần đọc, lưu trữ hoặc tự luân chuyển khóa thô.
+HashiCorp Vault's **Transit Secrets Engine** provides cryptographic services via API: the application sends data to be encrypted to Vault, receives ciphertext back, and can request Vault to decrypt it when authorized. The encryption key is managed inside Vault, allowing a Java application to use keys without reading, storing, or rotating raw keys itself.
 
-Trong Spring Vault, nhóm API **VaultTransitOperations**, lấy từ **VaultOperations.opsForTransit()** hoặc **VaultTemplate.opsForTransit()**, giúp thao tác với Transit mà không phải tự ghép HTTP request hay tự mã hóa Base64 cho lời gọi mã hóa chuỗi thông thường.
+In Spring Vault, the **VaultTransitOperations** API, obtained from **VaultOperations.opsForTransit()** or **VaultTemplate.opsForTransit()**, lets you interact with Transit without manually assembling HTTP requests or manually Base64-encoding for standard string encryption calls.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuẩn bị một khóa Transit và chính sách chỉ cho phép mã hóa/giải mã bằng khóa đó.
-- Dùng Spring Vault để mã hóa một chuỗi và nhận ciphertext có định dạng do Vault quản lý.
-- Giải mã ciphertext trở về chuỗi gốc, phân biệt dữ liệu ứng dụng phải lưu với dữ liệu Vault quản lý.
-- Xử lý tình huống sai khóa, thiếu quyền, token hết hạn, Vault không sẵn sàng và kiểm chứng vòng mã hóa–giải mã.
+- Prepare a Transit key and a policy permitting only encryption/decryption with that key.
+- Use Spring Vault to encrypt a string and receive Vault-managed formatted ciphertext.
+- Decrypt ciphertext back to the original string, distinguishing data the application must store from data Vault manages.
+- Handle wrong keys, missing permissions, expired tokens, Vault unavailability, and verify the encrypt–decrypt round trip.
 
-Ví dụ xuyên suốt dùng khóa Transit tên **customer-data** và dữ liệu minh họa **"Mã đơn hàng: DH-2026-001"**. Giá trị này chỉ nhằm minh họa một chuỗi Unicode; không sử dụng dữ liệu bí mật thật trong bản ghi log, commit hoặc bài kiểm thử.
+The running example uses a Transit key named **customer-data** and illustrative data **"Mã đơn hàng: DH-2026-001"**. This value is only meant to illustrate a Unicode string; never use real confidential data in logs, commits, or tests.
 
-## 2. Điều gì diễn ra khi mã hóa và giải mã?
+## 2. What Happens During Encryption and Decryption?
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant Vault as Vault Transit
-    participant Store as Cơ sở dữ liệu
+    participant Store as Database
     App->>Vault: encrypt(customer-data, plaintext)
-    Note over App,Vault: Gửi qua TLS; token phải có quyền encrypt
+    Note over App,Vault: Sent over TLS; token must have encrypt permission
     Vault-->>App: ciphertext = vault:v1:...
-    App->>Store: Lưu ciphertext
-    App->>Store: Đọc ciphertext khi cần
+    App->>Store: Save ciphertext
+    App->>Store: Read ciphertext when needed
     Store-->>App: vault:v1:...
     App->>Vault: decrypt(customer-data, ciphertext)
-    Note over App,Vault: Token phải có quyền decrypt
-    Vault-->>App: plaintext ban đầu
+    Note over App,Vault: Token must have decrypt permission
+    Vault-->>App: original plaintext
 ~~~
 
-Ở chế độ sử dụng Transit thông thường:
+In standard Transit usage:
 
-1. Ứng dụng sở hữu plaintext trước khi mã hóa. Vault nhận plaintext qua kết nối được bảo vệ bằng TLS và dùng phiên bản khóa Transit thích hợp để mã hóa.
-2. Vault trả về một chuỗi ciphertext, chẳng hạn **vault:v1:...**. Tiền tố thể hiện định dạng ciphertext của Vault và phiên bản khóa, không phải bản thân khóa mật mã.
-3. Ứng dụng **tự lưu ciphertext** vào cơ sở dữ liệu hoặc hệ thống lưu trữ. Transit không tự lưu từng bản ghi plaintext/ciphertext hộ ứng dụng.
-4. Khi cần đọc dữ liệu, ứng dụng gửi ciphertext và tên khóa đến Vault để giải mã. Vault sử dụng vật liệu khóa phù hợp rồi trả lại plaintext nếu chính sách, phiên bản khóa và dữ liệu hợp lệ.
+1. The application holds plaintext before encryption. Vault receives plaintext over a TLS-protected connection and encrypts it using the appropriate Transit key version.
+2. Vault returns a ciphertext string, such as **vault:v1:...**. The prefix indicates Vault's ciphertext format and key version, not the cryptographic key itself.
+3. The application **stores the ciphertext itself** in a database or storage system. Transit does not automatically store individual plaintext/ciphertext records on the application's behalf.
+4. When reading data is needed, the application sends the ciphertext and key name to Vault for decryption. Vault uses the corresponding key material and returns the plaintext if the policy, key version, and data are valid.
 
-**Phân biệt mã hóa với Base64:** API HTTP của Transit yêu cầu trường **plaintext** được mã hóa Base64 trước khi gửi. Base64 chỉ là cách biểu diễn byte để truyền qua JSON; nó không bảo mật dữ liệu. Với API mã hóa/giải mã chuỗi của Spring Vault, thư viện đảm nhiệm thao tác chuyển đổi cần thiết; ứng dụng nên truyền chuỗi gốc và xử lý ciphertext được trả về.
+**Distinguishing encryption from Base64:** The Transit HTTP API requires the **plaintext** field to be Base64-encoded before sending. Base64 is only a byte representation for JSON transport; it does not secure data. With Spring Vault's string encrypt/decrypt API, the library handles the necessary encoding conversion; the application should pass the original string and handle the returned ciphertext.
 
-**Phạm vi bảo vệ:** Transit giúp giữ khóa trong Vault, nhưng plaintext vẫn xuất hiện trong bộ nhớ ứng dụng trước khi mã hóa và sau khi giải mã, đồng thời đi qua đường truyền đến Vault. Vì vậy phải dùng TLS, bảo vệ dữ liệu trong bộ nhớ khi phù hợp và không ghi plaintext vào log. Transit cũng không thay thế kiểm soát truy cập vào dữ liệu, sao lưu, phân loại dữ liệu hoặc xác thực người dùng cuối.
+**Scope of protection:** Transit keeps keys inside Vault, yet plaintext still appears in application memory before encryption and after decryption, and travels over the wire to Vault. Therefore, you must use TLS, protect in-memory data where appropriate, and never log plaintext. Transit also does not replace data access controls, backups, data classification, or end-user authentication.
 
-## 3. Chuẩn bị khóa Transit và chính sách truy cập
+## 3. Preparing the Transit Key and Access Policy
 
-Các lệnh dưới đây dành cho môi trường thử nghiệm đã có Vault CLI đăng nhập bằng danh tính **quản trị được phép cấu hình secrets engine**. Không dùng token root trong ứng dụng Java.
+The commands below are for a test environment where the Vault CLI is logged in with an **admin identity permitted to configure secrets engines**. Never use a root token in a Java application.
 
 ~~~bash
-# Ví dụ: một quản trị viên bật Transit tại mount path "transit".
+# Example: an admin enables Transit at mount path "transit".
 vault secrets enable -path=transit transit
 
-# Tạo khóa với tên định danh mà ứng dụng sẽ dùng.
+# Create a key with the identifier the application will use.
 vault write -f transit/keys/customer-data
 
-# Kiểm tra thông tin khóa (không phải vật liệu khóa bí mật).
+# Inspect key metadata (not secret key material).
 vault read transit/keys/customer-data
 ~~~
 
-Chỉ chạy lệnh **secrets enable** khi mount path chưa tồn tại; nếu Transit đã được bật, dùng mount hiện có. Khóa mặc định được Vault giữ và quản lý, thay vì xuất sang mã nguồn ứng dụng.
+Only run **secrets enable** if the mount path does not exist yet; if Transit is already enabled, use the existing mount. By default, keys are held and managed by Vault rather than exported into application source code.
 
-Chính sách HCL tối thiểu cho một service **vừa mã hóa vừa giải mã**:
+Minimal HCL policy for a service that **both encrypts and decrypts**:
 
 ~~~hcl
 path "transit/encrypt/customer-data" {
@@ -73,21 +73,21 @@ path "transit/decrypt/customer-data" {
 }
 ~~~
 
-Quản trị viên lưu chính sách trên vào một file HCL thích hợp, chẳng hạn **transit-customer.hcl**, rồi nạp bằng:
+An administrator saves the policy above into an appropriate HCL file, such as **transit-customer.hcl**, and loads it with:
 
 ~~~bash
 vault policy write transit-customer transit-customer.hcl
 ~~~
 
-Gắn chính sách này với phương thức xác thực workload đang dùng, chẳng hạn Kubernetes authentication hoặc AppRole, để Spring Vault nhận được token có quyền tương ứng. Tên **customer-data** trong Java phải khớp tên khóa đã tạo. Với kiến trúc tách biệt, service chỉ ghi dữ liệu có thể chỉ cần quyền **transit/encrypt/customer-data**; quyền giải mã nên cấp riêng cho service thực sự cần đọc dữ liệu.
+Attach this policy to the workload authentication method in use, such as Kubernetes authentication or AppRole, so Spring Vault receives a token with the corresponding permissions. The **customer-data** name in Java must match the created key name. In a separated architecture, a write-only service may only need **transit/encrypt/customer-data**; decryption permission should be granted separately to services that genuinely need to read data.
 
-Nếu Transit được mount ở một đường dẫn khác, cần điều chỉnh đường dẫn policy và cấu hình Transit operations tương ứng. Ví dụ bên dưới giả định mount path tiêu chuẩn **transit**.
+If Transit is mounted at a different path, adjust the policy paths and Transit operations configuration accordingly. The examples below assume the standard **transit** mount path.
 
-## 4. Mã hóa và giải mã với VaultTemplate
+## 4. Encrypting and Decrypting with VaultTemplate
 
-Ứng dụng cần có dependency **org.springframework.vault:spring-vault-core**, một **VaultOperations/VaultTemplate** được cấu hình đúng Vault endpoint và cơ chế xác thực, cùng token có các quyền ở phần trước. Trong dự án Spring Boot dùng Spring Cloud Vault, có thể để cơ chế cấu hình và xác thực của dự án tạo bean **VaultOperations**; tránh tạo token cố định trong lớp nghiệp vụ.
+The application requires the **org.springframework.vault:spring-vault-core** dependency, a **VaultOperations/VaultTemplate** configured with the proper Vault endpoint and authentication mechanism, and a token with the permissions from the previous section. In a Spring Boot project using Spring Cloud Vault, let the project's configuration and authentication setup create the **VaultOperations** bean; avoid creating hardcoded tokens in business classes.
 
-Ví dụ lớp service:
+Example service class:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -107,63 +107,63 @@ public class CustomerDataCryptoService {
 
     public String encrypt(String plaintext) {
         if (plaintext == null || plaintext.isEmpty()) {
-            throw new IllegalArgumentException("plaintext không được rỗng");
+            throw new IllegalArgumentException("plaintext must not be empty");
         }
         return transit.encrypt(KEY_NAME, plaintext);
     }
 
     public String decrypt(String ciphertext) {
         if (ciphertext == null || ciphertext.isEmpty()) {
-            throw new IllegalArgumentException("ciphertext không được rỗng");
+            throw new IllegalArgumentException("ciphertext must not be empty");
         }
         return transit.decrypt(KEY_NAME, ciphertext);
     }
 }
 ~~~
 
-Giải thích các thành phần:
+Component explanation:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **VaultOperations** | Điểm truy cập các thao tác Vault đã cấu hình endpoint, authentication và kết nối. |
-| **opsForTransit()** | Trả về API thao tác với Transit mount mặc định. |
-| **encrypt(KEY_NAME, plaintext)** | Yêu cầu Vault mã hóa giá trị, trả về chuỗi ciphertext như **vault:v1:...**. |
-| **decrypt(KEY_NAME, ciphertext)** | Yêu cầu Vault giải mã bằng khóa Transit tương ứng, trả lại plaintext. |
-| **KEY_NAME** | Tên khóa trong Transit, không phải khóa thô và không phải mật khẩu. |
+| **VaultOperations** | Entry point for Vault operations configured with endpoint, authentication, and connections. |
+| **opsForTransit()** | Returns the API for operating on the default Transit mount. |
+| **encrypt(KEY_NAME, plaintext)** | Requests Vault to encrypt the value, returning a ciphertext string such as **vault:v1:...**. |
+| **decrypt(KEY_NAME, ciphertext)** | Requests Vault to decrypt using the corresponding Transit key, returning plaintext. |
+| **KEY_NAME** | Key name inside Transit, not a raw key and not a password. |
 
-Sử dụng service trong logic ứng dụng:
+Using the service in application logic:
 
 ~~~java
 String original = "Mã đơn hàng: DH-2026-001";
 
-// Khi ghi dữ liệu: lưu ciphertext vào database.
+// When writing data: store ciphertext in the database.
 String encryptedForStorage = customerDataCryptoService.encrypt(original);
-// Ví dụ dạng kết quả: vault:v1:...
+// Example output format: vault:v1:...
 
-// Khi có yêu cầu nghiệp vụ hợp lệ: lấy ciphertext ra và giải mã.
+// On an authorized business request: retrieve ciphertext and decrypt.
 String restored = customerDataCryptoService.decrypt(encryptedForStorage);
-// restored bằng đúng original.
+// restored equals original exactly.
 ~~~
 
-Không tự lấy phần sau dấu hai chấm của ciphertext để giải mã, không thay đổi tiền tố phiên bản **vault:vN:**, và không lưu khóa mã hóa trong application.properties. Hãy lưu **toàn bộ ciphertext**, gồm tiền tố, dưới dạng chuỗi. Một chuỗi ciphertext đã mã hóa không tự động trở thành plaintext khi nạp từ database; phải gọi đúng Transit **decrypt** khi thật sự cần.
+Do not extract only the portion after the colon to decrypt, do not alter the **vault:vN:** version prefix, and do not store encryption keys in `application.properties`. Store the **entire ciphertext**, including the prefix, as a string. An encrypted ciphertext string does not automatically become plaintext when loaded from the database; you must explicitly call Transit **decrypt** when actually needed.
 
-### Vì sao không tự Base64 dữ liệu trước khi gọi Spring Vault?
+### Why Not Base64-Encode Data Manually Before Calling Spring Vault?
 
-Xét ví dụ:
+Consider this example:
 
 ~~~java
 String plaintext = "Xin chào Vault";
 
-// Đúng: truyền chuỗi plaintext cho Spring Vault.
+// Correct: pass the plaintext string to Spring Vault.
 String ciphertext = transit.encrypt("customer-data", plaintext);
 String restored = transit.decrypt("customer-data", ciphertext);
 ~~~
 
-Với lời gọi chuỗi ở trên, Spring Vault xử lý phần mã hóa dữ liệu truyền đến Vault. Nếu tự Base64 chuỗi trước rồi truyền vào **encrypt**, bạn sẽ mã hóa chính văn bản Base64 đó; khi giải mã sẽ nhận về chuỗi Base64 thay vì giá trị **"Xin chào Vault"**. Đây là một lỗi tích hợp dễ gặp khi chuyển từ ví dụ REST/CLI sang Java API.
+With the string calls above, Spring Vault handles encoding the data sent to Vault. If you Base64-encode the string yourself first and pass it into **encrypt**, you will encrypt that Base64 text itself; on decryption you will get back the Base64 string instead of **"Xin chào Vault"**. This is a common integration mistake when translating REST/CLI examples to the Java API.
 
-## 5. Thử nghiệm trực tiếp bằng Vault CLI để hiểu đầu vào HTTP
+## 5. Testing Directly with Vault CLI to Understand HTTP Inputs
 
-Spring Vault che bớt chi tiết truyền dữ liệu. Với Vault CLI, bạn có thể quan sát rõ ràng trường **plaintext** và **ciphertext**. Ví dụ sau dùng shell Bash và công cụ **jq**; các biến chỉ lưu giá trị minh họa trong phiên thử nghiệm:
+Spring Vault abstracts away transport details. With the Vault CLI, you can clearly inspect the **plaintext** and **ciphertext** fields. The following example uses a Bash shell and **jq**; variables only hold sample values during the test session:
 
 ~~~bash
 PLAIN_B64=$(printf '%s' 'Mã đơn hàng: DH-2026-001' | base64 | tr -d '\r\n')
@@ -173,7 +173,7 @@ CIPHER=$(vault write -format=json \
   plaintext="$PLAIN_B64" | jq -r '.data.ciphertext')
 
 printf '%s\n' "$CIPHER"
-# Dạng: vault:v1:...
+# Format: vault:v1:...
 
 RESTORED_B64=$(vault write -format=json \
   transit/decrypt/customer-data \
@@ -183,43 +183,43 @@ printf '%s' "$RESTORED_B64" | base64 --decode
 # Mã đơn hàng: DH-2026-001
 ~~~
 
-Ở đây, CLI nhận plaintext dưới dạng Base64 và trả plaintext đã giải mã dưới dạng Base64. Chỉ **ciphertext** là dữ liệu đã được mã hóa bằng Transit. Cần tránh bật shell tracing hoặc lưu lịch sử lệnh chứa bí mật thật khi thử nghiệm với dữ liệu nhạy cảm.
+Here, the CLI accepts plaintext in Base64 and returns decrypted plaintext in Base64. Only **ciphertext** is data encrypted by Transit. Avoid enabling shell tracing or saving command history containing real secrets when testing with sensitive data.
 
-Kết quả từ CLI và Java phải tương thích nếu sử dụng cùng Vault, cùng Transit mount, cùng tên khóa và loại ciphertext hợp lệ. Trong ứng dụng, không cần tự gọi CLI hoặc tạo tiến trình hệ điều hành để thực hiện mã hóa; hãy dùng **VaultTransitOperations**.
+Results from the CLI and Java must be compatible when using the same Vault, same Transit mount, same key name, and valid ciphertext type. In applications, never shell out to the CLI or spawn OS processes to perform encryption; use **VaultTransitOperations**.
 
-## 6. Xử lý lỗi và hành vi ở môi trường thực tế
+## 6. Error Handling and Real-World Behavior
 
-Một lời gọi Transit có thể thất bại trước khi Vault mã hóa được dữ liệu, hoặc bị từ chối khi giải mã. Các trường hợp thường gặp:
+A Transit call can fail before Vault encrypts the data, or be rejected on decryption. Common scenarios:
 
-| Tình huống | Biểu hiện | Cách xử lý |
+| Scenario | Symptom | Resolution |
 | --- | --- | --- |
-| Token thiếu quyền encrypt/decrypt | Vault trả lỗi phân quyền, thường là HTTP 403. | Xem policy gắn với workload và path **transit/encrypt/** hoặc **transit/decrypt/**, chỉ cấp capability cần thiết. |
-| Sai tên khóa hoặc Transit mount path | Vault báo path/khóa không tồn tại hoặc request không hợp lệ. | Đối chiếu cấu hình mount, tên khóa và quyền; không tự tạo khóa từ mọi request nghiệp vụ. |
-| Ciphertext bị cắt, sửa hoặc không đúng định dạng | Vault không thể giải mã hợp lệ. | Kiểm tra kiểu cột, dữ liệu lưu và quá trình serialize; không cố sửa chuỗi ciphertext bằng tay. |
-| Dùng sai khóa hoặc phiên bản khóa đã bị chặn giải mã | Decrypt thất bại dù ciphertext có tiền tố trông đúng. | Kiểm tra key mapping và chính sách **min_decryption_version** khi có thay đổi vòng đời khóa. |
-| Token hết hạn, lỗi kết nối, TLS hoặc Vault gián đoạn | Request tới Vault thất bại. | Dùng cơ chế xác thực và gia hạn phiên của Spring Vault phù hợp với workload; theo dõi health/latency và retry có giới hạn ở tầng gọi dịch vụ khi phù hợp. |
+| Token lacks encrypt/decrypt permission | Vault returns an authorization error, usually HTTP 403. | Check policies attached to the workload and paths **transit/encrypt/** or **transit/decrypt/**, granting only needed capabilities. |
+| Wrong key name or Transit mount path | Vault reports non-existent path/key or invalid request. | Cross-check mount config, key name, and permissions; do not auto-create keys on every business request. |
+| Truncated, modified, or malformed ciphertext | Vault cannot validly decrypt. | Inspect column type, stored data, and serialization; never attempt to manually edit ciphertext strings. |
+| Wrong key or key version blocked from decryption | Decrypt fails even though ciphertext prefix looks valid. | Inspect key mapping and **min_decryption_version** policy when key lifecycle changes occur. |
+| Expired token, connection, TLS, or Vault outage | Request to Vault fails. | Use Spring Vault authentication and session renewal suited to the workload; monitor health/latency and apply bounded retries at the service call layer when appropriate. |
 
-Không log plaintext, token, dữ liệu trả về của decrypt hoặc nguyên vẹn ciphertext trong thông báo lỗi. Ghi nhận **loại thao tác**, **tên key không nhạy cảm**, **thời gian**, **mã lỗi** và **correlation ID** để giám sát. Không trả nguyên thông điệp lỗi nội bộ của Vault ra API công khai nếu nó có thể lộ thông tin hệ thống.
+Do not log plaintext, tokens, decrypt return values, or full ciphertexts in error messages. Record **operation type**, **non-sensitive key name**, **timestamp**, **error code**, and **correlation ID** for monitoring. Do not expose raw internal Vault error messages on public APIs if they can reveal system details.
 
-Lưu ý về retry: cần phân biệt một lỗi tạm thời (mạng/Vault gián đoạn) với lỗi 403 hoặc request sai, vì retry lặp lại lỗi quyền sẽ không giúp gì. Khi encrypt được lặp lại sau timeout, có thể tạo ciphertext khác cho cùng plaintext; ứng dụng không được giả định việc gửi lại sẽ cho ra đúng chuỗi ciphertext trước đó.
+Note on retries: distinguish transient errors (network/Vault outages) from 403 errors or invalid requests, as retrying a permission error will not help. When an encrypt call is retried after a timeout, it can produce a different ciphertext for the same plaintext; the application must not assume a retry produces the exact same ciphertext string as before.
 
-## 7. Những quy tắc quan trọng về vòng đời ciphertext
+## 7. Important Rules on the Ciphertext Lifecycle
 
-**Mã hóa cùng giá trị nhiều lần:** với cấu hình mã hóa Transit thông thường, mỗi lần mã hóa có thể sinh ciphertext khác nhau do sử dụng nonce; không dùng phép so sánh trực tiếp hai ciphertext để xác định hai plaintext bằng nhau. Cấu hình convergent encryption là trường hợp chuyên biệt, không mặc định áp dụng cho ví dụ này.
+**Encrypting the same value multiple times:** under standard Transit encryption settings, each encryption can generate a different ciphertext due to nonce usage; do not directly compare two ciphertexts to determine whether two plaintexts are equal. Convergent encryption is a specialized case and does not apply by default to this example.
 
-**Phiên bản khóa:** tiền tố **vault:v1:** chỉ ra phiên bản khóa đã dùng trong ciphertext. Khi quản trị viên rotate khóa, lần encrypt mới có thể nhận phiên bản mới, trong khi ciphertext cũ vẫn có thể giải mã bằng phiên bản khóa còn được phép. Vì vậy không xóa tiền tố hoặc áp đặt ciphertext chỉ được chứa **v1**.
+**Key version:** the **vault:v1:** prefix indicates the key version used in the ciphertext. When an administrator rotates the key, new encryptions can receive a new version, while old ciphertexts can still be decrypted with key versions that remain permitted. Therefore, do not remove the prefix or enforce that ciphertexts may only contain **v1**.
 
-**Quyền giải mã:** nếu nhiều dịch vụ cùng sử dụng dữ liệu, dịch vụ chỉ ghi dữ liệu nên được tách quyền encrypt khỏi quyền decrypt. Một token được phép encrypt không đương nhiên được phép decrypt.
+**Decryption permissions:** if multiple services interact with the data, a write-only service should have encrypt permission separated from decrypt permission. A token permitted to encrypt is not automatically permitted to decrypt.
 
-**Vị trí giải mã:** chỉ giải mã khi cần thực sự sử dụng plaintext, trong phạm vi xử lý được xác thực và phân quyền. Không đưa plaintext vào cache dùng chung, trace, exception message hoặc log để thuận tiện cho việc debug.
+**Where decryption occurs:** only decrypt when plaintext is genuinely needed, within an authenticated and authorized processing scope. Do not place plaintext in shared caches, traces, exception messages, or logs for debugging convenience.
 
-**Chi phí vận hành:** mỗi lần encrypt/decrypt thường cần một request đến Vault; việc mã hóa hàng nghìn trường dữ liệu có thể ảnh hưởng đến độ trễ và thông lượng. Với tập dữ liệu lớn hoặc yêu cầu mã hóa phía ứng dụng, nghiên cứu envelope encryption bằng Transit Data Keys; đó là bài toán khác với mã hóa một giá trị bằng Transit API.
+**Operational cost:** each encrypt/decrypt call typically requires a network request to Vault; encrypting thousands of fields individually can affect latency and throughput. For large datasets or application-side encryption requirements, study envelope encryption with Transit Data Keys; that is a different problem from encrypting a single value via the Transit API.
 
-## 8. Kiểm thử tích hợp vòng mã hóa–giải mã
+## 8. Integration Testing the Encrypt–Decrypt Round Trip
 
-Kiểm thử có ý nghĩa cần chạy với Vault thử nghiệm có bật Transit, đã tạo khóa **customer-data**, và workload test có đủ quyền encrypt/decrypt. Đây là kiểm thử tích hợp thực tế, không chỉ mock kết quả trả về của Vault.
+Meaningful testing must run against a test Vault with Transit enabled, the **customer-data** key created, and a test workload having encrypt/decrypt permissions. This is real integration testing, not merely mocking Vault's return values.
 
-Ví dụ JUnit 5 trong dự án Spring Boot đã cấu hình kết nối Vault cho profile test:
+JUnit 5 example in a Spring Boot project configured with Vault connectivity for the test profile:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -248,16 +248,16 @@ class CustomerDataCryptoServiceIT {
 }
 ~~~
 
-Để kiểm tra giới hạn quyền, chạy thêm một test với danh tính **chỉ có quyền encrypt**: encrypt phải hoạt động và decrypt phải bị Vault từ chối. Kiểm tra ciphertext bị sửa hoặc truyền sai tên khóa phải nhận lỗi có thể quan sát được mà không rò rỉ plaintext. Các test liên quan mất kết nối hoặc token hết hạn nên dùng Vault thử nghiệm/thiết lập tách biệt và giới hạn thời gian chờ.
+To test permission boundaries, run another test with an **encrypt-only** identity: encrypt must succeed and decrypt must be rejected by Vault. Testing modified ciphertext or passing a wrong key name should yield an observable error without leaking plaintext. Tests involving connection loss or expired tokens should use an isolated test Vault/setup with bounded wait times.
 
-Không nên viết assertion bắt buộc hai lần encrypt cùng plaintext phải tạo ciphertext **khác nhau** trong mọi cấu hình, vì cách xử lý nonce và tùy chọn khóa có thể thay đổi theo chính sách sử dụng Transit.
+Do not write assertions requiring two encryptions of the same plaintext to produce **different** ciphertexts across all configurations, as nonce handling and key options can vary by Transit usage policy.
 
-## 9. Checklist thực hành
+## 9. Hands-on Checklist
 
-1. Xác nhận Transit mount, khóa **customer-data** và policy của workload đã tồn tại; token runtime chỉ có quyền cần dùng.
-2. Mã hóa chuỗi có ký tự tiếng Việt qua **opsForTransit().encrypt(...)** và lưu nguyên ciphertext **vault:vN:...**.
-3. Đọc lại ciphertext và gọi **opsForTransit().decrypt(...)** với đúng key; so sánh kết quả byte/chuỗi với dữ liệu gốc.
-4. Thử token không có quyền decrypt hoặc ciphertext không hợp lệ, kiểm tra ứng dụng báo lỗi an toàn.
-5. Kiểm tra log/tracing không chứa plaintext, token hoặc ciphertext đầy đủ; xác nhận kết nối Vault dùng TLS phù hợp.
+1. Confirm the Transit mount, **customer-data** key, and workload policy exist; runtime tokens have only required permissions.
+2. Encrypt a string containing Vietnamese characters via **opsForTransit().encrypt(...)** and store the full **vault:vN:...** ciphertext.
+3. Read back the ciphertext and call **opsForTransit().decrypt(...)** with the right key; compare the resulting bytes/string with the original data.
+4. Test with a token lacking decrypt permission or invalid ciphertext, verifying the application fails safely.
+5. Inspect logs/tracing to confirm no plaintext, tokens, or full ciphertexts appear; verify the Vault connection uses proper TLS.
 
-Khi hoàn thành, bạn đã thực hiện được thao tác cốt lõi của **Spring Vault Transit**: ứng dụng Java mã hóa và giải mã một giá trị qua **VaultTemplate/VaultOperations** với khóa do HashiCorp Vault quản lý, có phân quyền thao tác rõ ràng và cách kiểm thử tích hợp có thể lặp lại.
+Once completed, you have implemented the core operation of **Spring Vault Transit**: a Java application encrypting and decrypting a value via **VaultTemplate/VaultOperations** using a key managed by HashiCorp Vault, with clear operation-level authorization and repeatable integration testing.

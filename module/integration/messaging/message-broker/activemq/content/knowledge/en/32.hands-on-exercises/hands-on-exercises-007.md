@@ -1,119 +1,119 @@
-# Diễn tập broker bị dừng đột ngột rồi kiểm chứng phục hồi và failover
+# Drilling Abrupt Broker Termination and Verifying Recovery and Failover
 
-> **Chương:** Bài tập tổng hợp  
-> **Phạm vi:** Apache ActiveMQ Classic và Artemis; Java/JMS, persistent messages, transaction, broker restart recovery và HA failover. Bài thực hành dùng môi trường sandbox có data directory riêng. Các thao tác dừng cưỡng bức chỉ thực hiện trên broker thử nghiệm.
+> **Chapter:** Hands-on Exercises  
+> **Scope:** Apache ActiveMQ Classic and Artemis; Java/JMS, persistent messages, transactions, broker restart recovery, and HA failover. This exercise uses a sandbox environment with dedicated data directories. Forced termination commands must only be executed on test brokers.
 
-Mục tiêu của bài diễn tập là chứng minh hệ thống giữ được message đã commit khi broker bị dừng đột ngột, khôi phục được trạng thái từ persistent store, và chuyển workload sang node dự phòng khi topology HA được cấu hình đúng. Cần phân biệt hai tình huống:
+The goal of this drill is to prove that the system preserves committed messages when a broker stops abruptly, recovers state from its persistent store, and fails workload over to a standby node when an HA topology is configured correctly. Two scenarios must be distinguished:
 
-- **Crash recovery:** cùng một broker/node khởi động lại và đọc lại journal/store của chính nó.
-- **HA failover:** node đang phục vụ mất khả năng hoạt động; một node dự phòng được kích hoạt và client chuyển kết nối sang node đó.
+- **Crash recovery:** the same broker/node restarts and reads back its own journal/store.
+- **HA failover:** the active node becomes unavailable; a standby node is activated and clients fail over their connections to that node.
 
-Restart recovery không chứng minh failover. Hai tiến trình broker cùng tồn tại cũng không chứng minh HA. Kết quả phải được xác nhận bằng **event IDs, transaction outcomes, queue state, broker role, client reconnect và business effects**.
+Restart recovery does not prove failover. Having two running broker processes does not prove HA either. Results must be verified using **event IDs, transaction outcomes, queue state, broker roles, client reconnects, and business effects**.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài diễn tập, người học phải có bằng chứng cho các kết luận sau:
+After this drill, participants must have evidence supporting the following conclusions:
 
-1. Message **persistent** đã được producer commit được khôi phục sau khi broker process bị kill đột ngột và restart với đúng data directory.
-2. Message đang nằm trong một JMS transaction chưa commit không được coi là đã hoàn tất; sau mất kết nối, transaction được rollback hoặc kết quả gửi phải được phân loại là chưa rõ.
-3. Consumer đã receive nhưng chưa commit/ACK có thể nhận lại message sau crash; consumer phải xử lý redelivery an toàn.
-4. Trong HA pair được cấu hình và đồng bộ đúng, backup có thể tiếp quản khi live node chết; client reconnect theo cơ chế của provider.
-5. Không mất message đã được xác nhận bền vững trong phạm vi failure model của lab; không kết luận exactly-once chỉ từ số lượng queue.
-6. Duplicate delivery và kết quả commit không rõ được phát hiện bằng eventId/inbox, không xử lý trùng side effect.
-7. Sau failover, node cũ khởi động lại theo đúng vai trò/topology, không tạo hai live owners cùng sử dụng một store hoặc cùng phục vụ một workload ngoài thiết kế.
+1. **Persistent** messages committed by a producer are recovered after the broker process is killed abruptly and restarted against the exact same data directory.
+2. Messages inside an uncommitted JMS transaction are not treated as completed; after disconnection, the transaction is rolled back or its send outcome must be classified as indeterminate.
+3. A consumer that received a message without committing/ACKing may receive it again after a crash; the consumer must handle redelivery safely.
+4. In a properly configured and synchronized HA pair, the backup can take over when the live node dies; clients reconnect according to the provider's mechanism.
+5. No durably confirmed messages are lost within the lab's failure model; never infer exactly-once from queue counts alone.
+6. Duplicate deliveries and indeterminate commit outcomes are detected via eventId/inbox without repeating side effects.
+7. After failover, the old node restarts in the proper role/topology, without creating two live owners simultaneously using the same store or serving the same workload outside design.
 
-### 1.1. Phân biệt các mốc
+### 1.1. Distinguishing Checkpoints
 
-| Mốc | Bằng chứng | Điều chưa thể kết luận |
+| Checkpoint | Evidence | What Cannot Be Concluded Yet |
 |---|---|---|
-| Producer gọi send | Ứng dụng đã gọi API | Broker đã nhận hoặc lưu bền vững |
-| Producer transaction commit trả về thành công | JMS provider xác nhận transaction gửi hoàn tất theo contract | Consumer đã nhận hoặc business effect đã commit |
-| Broker restart recovery hoàn tất | Broker mở được store/journal và phục vụ | Một broker khác có thể takeover |
-| Backup được HA protocol xác nhận sẵn sàng | Replica/standby đã bắt kịp theo trạng thái broker | Mọi message chưa xác nhận đều đã được bảo vệ |
-| Client reconnect thành công | Client có session/connection mới hoặc được provider phục hồi | Message trước outage không bị duplicate |
-| Consumer commit receive | Broker có thể hoàn tất delivery theo transaction | DB/API side effect nằm ngoài transaction đã commit |
-| Business outcome được đối soát | Domain record có trạng thái terminal theo eventId | Mọi message trong mọi queue đều đúng |
+| Producer calls send | Application invoked the API | Broker received or durably stored it |
+| Producer transaction commit returns successfully | JMS provider confirms the send transaction completed per contract | Consumer received it or business effect committed |
+| Broker restart recovery completes | Broker opened the store/journal and is serving | Another broker can take over |
+| Backup confirmed ready by HA protocol | Replica/standby caught up per broker state | All unconfirmed messages are protected |
+| Client reconnect succeeds | Client obtained a new or provider-recovered session/connection | Pre-outage messages are free of duplicates |
+| Consumer commits receive | Broker can finalize delivery per transaction | External DB/API side effects committed |
+| Business outcome reconciled | Domain record reached terminal state for eventId | Every message in every queue is correct |
 
-## 2. Crash recovery khác HA failover
+## 2. Crash Recovery vs. HA Failover
 
 ~~~mermaid
 flowchart TD
-    subgraph Recovery["Crash recovery: một node"]
-      A["Broker A live"] --> K["Process bị kill"]
-      K --> S["A restart với cùng persistent store"]
+    subgraph Recovery["Crash recovery: single node"]
+      A["Broker A live"] --> K["Process killed"]
+      K --> S["A restarts with same persistent store"]
       S --> R["Journal/store recovery"]
-      R --> A2["A phục vụ lại"]
+      R --> A2["A resumes serving"]
     end
-    subgraph Failover["HA failover: hai node"]
-      L["Live A"] -->|Replication hoặc shared store| B["Backup B"]
-      L --> X["A mất đột ngột"]
-      X --> P["B được promote/activate"]
+    subgraph Failover["HA failover: two nodes"]
+      L["Live A"] -->|Replication or shared store| B["Backup B"]
+      L --> X["A dies abruptly"]
+      X --> P["B promoted/activated"]
       P --> C["Client reconnect/failover"]
     end
 ~~~
 
-**Crash recovery** trả lời: “Broker A có thể phục hồi dữ liệu của nó sau khi process chết không?”  
-**HA failover** trả lời: “Khi A không còn phục vụ, B có thể tiếp quản dữ liệu/dịch vụ và client có thể tiếp tục không?”
+**Crash recovery** answers: "Can Broker A recover its own data after its process dies?"  
+**HA failover** answers: "When A stops serving, can B take over data/service and can clients continue?"
 
-Một **network of brokers** chỉ forward message theo topology/demand; nó không mặc nhiên là HA replication. Hai brokers với hai KahaDB riêng và cùng tên queue không phải một cặp active/standby. Không được thử failover bằng cách cho hai broker mở chung một thư mục store nếu cơ chế HA của sản phẩm không hỗ trợ đúng mô hình đó.
+A **network of brokers** only forwards messages based on topology/demand; it is not automatically HA replication. Two brokers with two separate KahaDB stores and the same queue name do not form an active/standby pair. Never attempt failover by pointing two brokers at the same store directory unless the product's HA mechanism explicitly supports that model.
 
-### 2.1. Các failure model phải ghi rõ
+### 2.1. Failure Models Must Be Documented Explicitly
 
-| Failure | Crash recovery | HA failover |
+| Failure | Crash Recovery | HA Failover |
 |---|---|---|
-| JVM bị kill, disk còn nguyên | Restart cùng node/store | Backup có thể takeover nếu HA đã đồng bộ |
-| Host mất, volume vẫn truy cập được | Khởi động lại host/node | Shared-store backup có thể lấy lock và activate |
-| Disk/store hỏng hoàn toàn | Không thể tự phục hồi từ cùng store | Replicated backup có thể giúp nếu bản sao còn nhất quán và đủ mới |
-| Network partition giữa live và backup | Node có thể vẫn sống nhưng mất liên lạc | Cần quorum/lock/HA protocol để tránh split brain |
-| Client mất kết nối ngắn | Reconnect/retry tùy client | Failover URI/topology có thể chuyển sang backup |
-| Consumer chết sau DB commit, trước JMS ACK | Broker redelivery | Failover có thể redeliver; inbox/idempotency vẫn cần |
+| JVM killed, disk intact | Restart same node/store | Backup can take over if HA is synchronized |
+| Host lost, volume still accessible | Restart host/node | Shared-store backup can acquire lock and activate |
+| Disk/store completely corrupted | Cannot recover from the same store | Replicated backup can help if its copy is consistent and current enough |
+| Network partition between live and backup | Node may still be alive but unreachable | Requires quorum/lock/HA protocol to prevent split brain |
+| Brief client disconnect | Reconnect/retry per client | Failover URI/topology can switch to backup |
+| Consumer dies after DB commit, before JMS ACK | Broker redelivery | Failover can redeliver; inbox/idempotency still needed |
 
-**Không tuyên bố RPO = 0** chỉ vì backup đã khởi động. Phải biết message nào được producer commit, backup đã nhận replication/lock state nào, và protocol có xác nhận đồng bộ trước khi trả kết quả hay không.
+**Do not claim RPO = 0** merely because a backup started. You must know which messages the producer committed, what replication/lock state the backup had, and whether the protocol confirmed synchronization before returning.
 
-## 3. Thiết kế môi trường sandbox
+## 3. Sandbox Environment Design
 
-Tạo một lab độc lập với hai tầng:
+Create an isolated lab with two tracks:
 
-- **Track A — single broker:** một Classic hoặc Artemis broker, persistent storage riêng; diễn tập kill/restart để kiểm tra crash recovery.
-- **Track B — HA pair:** một cặp Classic shared-store master/slave hoặc Artemis shared-store primary/backup; diễn tập live-node failure và client failover. Artemis replication là biến thể nâng cao khi đã có coordination/quorum hoặc lock manager phù hợp.
+- **Track A — single broker:** one Classic or Artemis broker with dedicated persistent storage; drill kill/restart to verify crash recovery.
+- **Track B — HA pair:** one Classic shared-store master/slave pair or Artemis shared-store primary/backup pair; drill live-node failure and client failover. Artemis replication is an advanced variant once proper coordination/quorum or a lock manager is in place.
 
-Không dùng production data, credentials hoặc shared storage đang phục vụ workload thật.
+Do not use production data, credentials, or shared storage serving real workloads.
 
-### 3.1. Sơ đồ các thành phần
+### 3.1. Component Diagram
 
 ~~~mermaid
 flowchart LR
-    P["Producer test"] --> CF["Failover-aware JMS client"]
+    P["Test producer"] --> CF["Failover-aware JMS client"]
     CF --> A["Live broker A<br/>persistent store"]
-    A <-->|HA replication<br/>hoặc shared-store lock| B["Backup broker B<br/>standby"]
+    A <-->|HA replication<br/>or shared-store lock| B["Backup broker B<br/>standby"]
     A --> Q["Durable queue<br/>LAB.RECOVERY"]
-    B -. "Tiếp quản khi A fail" .-> Q
+    B -. "Takes over when A fails" .-> Q
     Q --> C["Transacted consumer"]
     C --> DB["Test outcome ledger"]
 ~~~
 
-Sơ đồ logic trên có hai dạng HA khác nhau:
+The logical diagram above covers two different HA modes:
 
-- **Artemis shared-store:** primary và backup dùng chung các data directories; backup lấy lock và load store khi primary mất.
-- **Artemis replication:** live broker sao chép journal/state sang backup qua replication channel; backup chỉ được activate theo cơ chế coordination/quorum/lock manager đã cấu hình.
-- **Classic shared-store master/slave:** master và slave dùng chung persistent store được hỗ trợ; chỉ node giữ được lock hợp lệ trở thành master. Đây không phải hai bản sao KahaDB độc lập.
+- **Artemis shared-store:** primary and backup share the data directories; backup acquires the lock and loads the store when primary disappears.
+- **Artemis replication:** the live broker replicates journal/state to the backup over a replication channel; the backup activates only per the configured coordination/quorum/lock-manager mechanism.
+- **Classic shared-store master/slave:** master and slave share a supported persistent store; only the node holding the valid lock becomes master. This is not two independent KahaDB copies.
 
-### 3.2. Chuẩn bị và cô lập
+### 3.2. Preparation and Isolation
 
-- Java runtime và client library phù hợp với broker version.
-- Một queue test tên **LAB.RECOVERY** được provision sẵn.
-- Persistent store nằm trên volume/data directory riêng của lab.
-- HA pair có node IDs, connector/listener ports và credentials riêng.
-- Một client có thể reconnect theo đúng provider HA transport.
-- Một file log hoặc database test ghi eventId, JMSMessageID, thời điểm send/receive/commit và broker endpoint.
-- Đồng hồ các máy được đồng bộ; ghi thời điểm theo UTC để đối chiếu broker/client logs.
-- Đặt giới hạn message count/size và dung lượng disk; dừng producer khi vượt ngưỡng lab.
+- Java runtime and client library matching the broker version.
+- Pre-provisioned test queue named **LAB.RECOVERY**.
+- Persistent store located on a lab-dedicated volume/data directory.
+- HA pair configured with distinct node IDs, connector/listener ports, and credentials.
+- Client configured to reconnect via the proper provider HA transport.
+- Log file or test database recording eventId, JMSMessageID, send/receive/commit timestamps, and broker endpoint.
+- Synchronized clocks across hosts; record timestamps in UTC to correlate broker/client logs.
+- Caps on message count/size and disk space; halt the producer if lab thresholds are exceeded.
 
-**Không dùng queue production để kiểm tra.** Consumer test sẽ ACK message khi commit; browse bằng consumer có thể làm thay đổi trạng thái queue. Dùng management browse/QueueBrowser read-only khi cần xem mà không consume.
+**Do not use production queues for testing.** The test consumer ACKs messages on commit; browsing with a regular consumer alters queue state. Use management browse or read-only QueueBrowser when inspecting without consuming.
 
-### 3.3. Bộ event test có thể đối soát
+### 3.3. Reconcilable Test Event Set
 
-Mỗi message mang ID duy nhất, ví dụ:
+Each message carries a unique ID, for example:
 
 ~~~text
 recovery-run = run-2026-11-17-A
@@ -123,13 +123,13 @@ eventId = run-2026-11-17-A-000002
 eventId = run-2026-11-17-A-001000
 ~~~
 
-Không chỉ đếm 1.000 message. Sau mỗi kịch bản, so sánh **tập eventId đã commit ở producer** với tập eventId được consumer commit; phân loại missing, duplicate, pending, expired và DLQ. Dùng cùng eventId khi retry cùng một thao tác logic.
+Do not just count 1,000 messages. After each scenario, compare **the set of eventIds committed at the producer** against the set committed by the consumer; classify missing, duplicate, pending, expired, and DLQ items. Reuse the exact same eventId when retrying the same logical operation.
 
-## 4. Chuẩn bị broker và persistent queue
+## 4. Preparing Brokers and Persistent Queues
 
 ### 4.1. ActiveMQ Classic
 
-Với Classic, xác nhận broker bật persistence và dùng KahaDB hoặc persistence adapter được hỗ trợ. Ví dụ fragment trong activemq.xml:
+For Classic, confirm persistence is enabled using KahaDB or a supported persistence adapter. Example fragment in activemq.xml:
 
 ~~~xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -147,11 +147,11 @@ Với Classic, xác nhận broker bật persistence và dùng KahaDB hoặc pers
 </broker>
 ~~~
 
-Đây là fragment minh họa cấu hình broker; giữ các plugin, policy, system usage và connector khác đang cần trong lab. Không cho hai broker process độc lập cùng mở một KahaDB directory. Với shared-store master/slave, hai node phải được cấu hình theo cơ chế lock/HA của Classic và cùng truy cập **một shared store được hỗ trợ**.
+This is an illustrative broker configuration fragment; retain other required plugins, policies, system usage settings, and connectors in your lab. Never let two independent broker processes open the same KahaDB directory. For shared-store master/slave, both nodes must be configured with Classic's lock/HA mechanism and access **one supported shared store**.
 
 ### 4.2. ActiveMQ Artemis
 
-Artemis lưu journal/paging data theo thư mục cấu hình của từng broker. Đảm bảo data directory của live và backup đúng với HA policy, và queue test có routing/queue definition phù hợp. Một queue anycast có thể được khai báo trong broker.xml:
+Artemis stores journal/paging data in each broker's configured directories. Ensure live and backup data directories match the HA policy, and the test queue has proper routing/queue definitions. An anycast queue can be declared in broker.xml:
 
 ~~~xml
 <addresses>
@@ -163,26 +163,26 @@ Artemis lưu journal/paging data theo thư mục cấu hình của từng broker
 </addresses>
 ~~~
 
-Đây là fragment addresses đặt bên trong phần tử cấu hình core của broker.xml. Với queue test, bảo đảm message được gửi tới đúng address và queue. **PERSISTENT delivery mode** ở producer và durable queue/address là hai điều kiện khác nhau: queue phải tồn tại theo cấu hình, message phải được gửi persistent để broker lưu theo policy.
+This is an addresses fragment placed inside the core configuration element of broker.xml. Ensure messages are sent to the exact matching address and queue. **PERSISTENT delivery mode** on the producer and durable queue/address configuration are two distinct requirements: the queue must exist as configured, and messages must be sent persistently for the broker to store them per policy.
 
-### 4.3. Không nhầm persistent message với mọi loại message
+### 4.3. Do Not Confuse Persistent Messages with Other Message Types
 
-| Loại | Kỳ vọng sau broker restart |
+| Type | Expectation After Broker Restart |
 |---|---|
-| Persistent message đã commit vào durable queue | Được khôi phục theo persistence store và broker guarantee |
-| Non-persistent message | Không được dựa vào để phục hồi sau crash |
-| Message trong transaction gửi chưa commit | Chưa phải message đã được chấp nhận hoàn tất; transaction có thể rollback |
-| Message đã ACK/commit consume | Không mong message xuất hiện lại như pending |
-| Message trong non-durable topic subscription | Không có bảo đảm giữ khi subscriber offline |
-| Message trong durable subscription | Phụ thuộc durable subscription, persistence và subscription state |
+| Committed persistent message in a durable queue | Recovered per persistence store and broker guarantee |
+| Non-persistent message | Cannot be relied upon to survive a crash |
+| Message in an uncommitted send transaction | Not yet accepted as complete; transaction may roll back |
+| Message already ACKed/committed by consumer | Should not reappear as pending |
+| Message in a non-durable topic subscription | No guarantee of retention while subscriber is offline |
+| Message in a durable subscription | Depends on durable subscription, persistence, and subscription state |
 
-**Không dùng queue depth một mình để xác nhận**: queue có thể rỗng vì message đã được consumer ACK, hết hạn, chuyển DLQ hoặc được route sang destination khác.
+**Never use queue depth alone as proof**: a queue may be empty because messages were ACKed by consumers, expired, moved to DLQ, or routed elsewhere.
 
-## 5. Ứng dụng Java/JMS tạo và kiểm tra message
+## 5. Java/JMS Applications to Produce and Verify Messages
 
-Ví dụ sau dùng Jakarta JMS API, phù hợp với Artemis client Jakarta và các client Classic có hỗ trợ Jakarta. Nếu triển khai Classic client thế hệ javax.jms, thay namespace/import và dependency đồng bộ; không trộn javax.jms với jakarta.jms trong cùng ứng dụng.
+The examples below use the Jakarta JMS API, fitting the Artemis Jakarta client and Jakarta-enabled Classic clients. If using a Classic client generation with javax.jms, update namespaces/imports and dependencies consistently; never mix javax.jms and jakarta.jms in the same application.
 
-### 5.1. Producer transacted, persistent
+### 5.1. Transacted, Persistent Producer
 
 ~~~java
 package com.example.recovery;
@@ -228,7 +228,7 @@ public final class RecoveryProducer {
                             eventId, message.getJMSMessageID());
                     }
 
-                    // Chỉ sau commit mới ghi nhận batch là committed.
+                    // Record batch as committed only after commit succeeds.
                     session.commit();
                     System.out.printf(
                         "PRODUCER_COMMIT runId=%s count=%d%n",
@@ -247,11 +247,11 @@ public final class RecoveryProducer {
 }
 ~~~
 
-**Ghi chú:** chương trình tạo một transaction cho cả batch. Nếu gửi 1.000 message rồi commit, batch là đơn vị commit. Với batch lớn, cân nhắc commit theo nhóm nhỏ và ghi manifest các eventId đã commit; nếu một batch bị timeout ở commit, kết quả có thể không rõ với producer và cần đối soát/retry cùng eventId.
+**Note:** the program creates a single transaction for the whole batch. If sending 1,000 messages and then committing, the batch is the commit unit. For large batches, consider committing in smaller chunks and recording a manifest of committed eventIds; if a batch times out on commit, the outcome is indeterminate to the producer and requires reconciliation/retry with the same eventIds.
 
-Trong ví dụ, JMSMessageID được log để hỗ trợ điều tra; **eventId** mới là khóa logic để so sánh qua retry/replay. Không tạo eventId mới khi chỉ đang retry một batch chưa rõ kết quả.
+In the example, JMSMessageID is logged for troubleshooting; **eventId** is the logical key for comparing across retries/replays. Do not mint a new eventId when merely retrying an indeterminate batch.
 
-### 5.2. Consumer transacted, log redelivery
+### 5.2. Transacted Consumer Logging Redeliveries
 
 ~~~java
 package com.example.recovery;
@@ -304,7 +304,7 @@ public final class RecoveryConsumer {
                     );
 
                     if (failBeforeCommit) {
-                        // Chỉ dùng trong lab để mô phỏng xử lý chưa commit.
+                        // Lab-only simulation of uncommitted processing.
                         session.rollback();
                         System.out.println("ROLLED_BACK_BEFORE_COMMIT");
                         return;
@@ -314,7 +314,7 @@ public final class RecoveryConsumer {
                         System.out.println("BODY=" + text.getText());
                     }
 
-                    // Lab này chưa gọi DB; commit xác nhận receive.
+                    // No DB call in this lab; commit confirms receipt.
                     session.commit();
                     System.out.println("CONSUMER_COMMIT eventId=" + eventId);
                 } finally {
@@ -331,120 +331,120 @@ public final class RecoveryConsumer {
         if (message.propertyExists("JMSXDeliveryCount")) {
             return message.getIntProperty("JMSXDeliveryCount");
         }
-        return -1; // Provider không expose JMSXDeliveryCount.
+        return -1; // Provider does not expose JMSXDeliveryCount.
     }
 }
 ~~~
 
-Ví dụ rollback chủ động thay cho crash consumer; khi cần kiểm tra process death thật, dừng consumer process ngay sau log RECEIVED nhưng trước session.commit(). Giá trị deliveryCount = -1 nghĩa là provider không expose JMSXDeliveryCount; dùng JMSRedelivered và log broker để quan sát redelivery, không suy ra số lần chính xác. Khi kết nối đóng bất thường, broker sẽ giải quyết transaction chưa commit theo semantics của provider. Delivery count/header có thể khác nhau giữa Classic và Artemis; so sánh bằng eventId và log thực tế.
+This example uses explicit rollback in place of a consumer crash; when testing actual process death, kill the consumer process right after the RECEIVED log and before session.commit(). A deliveryCount of -1 indicates the provider did not expose JMSXDeliveryCount; use JMSRedelivered and broker logs to observe redelivery rather than inferring exact counts. When a connection drops abnormally, the broker resolves uncommitted transactions per provider semantics. Delivery counts/headers may differ between Classic and Artemis; compare using eventId and actual logs.
 
-### 5.3. Factory kết nối phải do provider cấu hình
+### 5.3. Connection Factory Must Be Configured Per Provider
 
-Hai provider có cách tạo factory và HA client khác nhau. Đặt ConnectionFactory trong cấu hình ứng dụng theo profile; không dùng một URI failover của Classic cho Artemis.
+The two providers differ in factory construction and HA clients. Configure ConnectionFactory via application profiles; do not pass a Classic failover URI to Artemis.
 
-- **Classic:** client OpenWire dùng ActiveMQConnectionFactory; HA shared-store có thể dùng Failover Transport URI liệt kê endpoint master/slave.
-- **Artemis:** dùng ActiveMQConnectionFactory của Artemis JMS client; HA client phải bật hỗ trợ HA và nhận topology/backup connector theo cấu hình broker. Static failover URI và HA discovery cần được chọn theo phiên bản/cấu trúc mạng.
+- **Classic:** OpenWire clients use ActiveMQConnectionFactory; shared-store HA can use a Failover Transport URI listing master/slave endpoints.
+- **Artemis:** uses the Artemis JMS client's ActiveMQConnectionFactory; HA clients must enable HA support and obtain topology/backup connectors per broker configuration. Static failover URIs and HA discovery must match the version and network layout.
 
-Các phần sau dùng tên biến connectionFactory để giữ code JMS trung lập. Bài lab cần xác nhận factory đang kết nối đúng broker, không chỉ xác nhận constructor không ném exception.
+Subsequent sections use the variable name connectionFactory to keep JMS code neutral. The lab must verify that the factory connects to the intended broker, not merely that the constructor throws no exception.
 
 
-## 6. Track A — broker đơn lẻ bị kill rồi restart
+## 6. Track A — Single Broker Killed and Restarted
 
-Kịch bản này xác minh **journal recovery trên cùng một node**. Không cần HA pair; phải giữ nguyên persistent store qua lần restart.
+This scenario verifies **single-node journal recovery**. No HA pair is needed; the persistent store must be preserved across the restart.
 
-### 6.1. Gửi và xác nhận batch trước khi crash
+### 6.1. Send and Confirm a Batch Before the Crash
 
-1. Start broker sandbox và chờ listener mở, store recovery hoàn tất.
-2. Xác nhận queue LAB.RECOVERY tồn tại và queue depth bằng 0.
-3. Chạy RecoveryProducer gửi 1.000 message với runId duy nhất.
-4. Chờ log PRODUCER_COMMIT; lưu manifest 1.000 eventId đã commit.
-5. Dùng management browse hoặc queue metrics xác nhận 1.000 message pending.
-6. Chưa start consumer; nếu consumer đã nhận/ACK, không còn đủ bằng chứng để test khôi phục backlog.
+1. Start the sandbox broker and wait for listeners to open and store recovery to complete.
+2. Confirm queue LAB.RECOVERY exists with queue depth 0.
+3. Run RecoveryProducer to send 1,000 messages with a unique runId.
+4. Wait for PRODUCER_COMMIT; save a manifest of the 1,000 committed eventIds.
+5. Use management browse or queue metrics to verify 1,000 pending messages.
+6. Do not start the consumer yet; if the consumer already receives/ACKs them, you lose evidence for testing backlog recovery.
 
-| Trường | Giá trị mẫu |
-|---|---:|
+| Field | Sample Value |
+|---|---|
 | Broker identity | recovery-a |
 | Queue | LAB.RECOVERY |
-| Producer committed events | 1.000 |
-| Queue pending | 1.000 |
+| Producer committed events | 1,000 |
+| Queue pending | 1,000 |
 | Consumer committed | 0 |
-| Persistent store free space | Ghi số đo thực |
-| Thời điểm commit cuối | UTC timestamp |
+| Persistent store free space | Record actual measurement |
+| Last commit timestamp | UTC timestamp |
 
-### 6.2. Dừng broker process đột ngột
+### 6.2. Abruptly Stop the Broker Process
 
-Chỉ dùng trong sandbox, sau khi chắc chắn đúng PID/container:
+Use only in the sandbox after verifying the exact PID/container:
 
 ~~~bash
-# Linux: xác định đúng PID của broker lab trước khi chạy
+# Linux: verify the exact PID of the lab broker before running
 kill -KILL <broker-pid>
 ~~~
 
 ~~~powershell
-# Windows PowerShell: xác định đúng PID của tiến trình broker lab
+# Windows PowerShell: verify the exact PID of the lab broker process
 Stop-Process -Id <broker-pid> -Force
 ~~~
 
 ~~~bash
-# Docker: chỉ áp dụng khi broker lab chạy trong container riêng
+# Docker: apply only when the lab broker runs in a dedicated container
 docker kill --signal=KILL <broker-container>
 ~~~
 
-Không dùng lệnh trên môi trường production. Không xóa journal, lock file, paging directory hoặc data directory sau crash. Không chạy một broker process thứ hai với cùng store trong khi process cũ chưa chắc đã dừng hoàn toàn.
+Never run these commands in production. Do not delete journals, lock files, paging directories, or data directories after a crash. Never start a second broker process against the same store while the old process might still be shutting down.
 
-Ghi nhận thời điểm process chết, client disconnect, broker log cuối cùng và tình trạng volume. **SIGKILL không cho broker chạy shutdown hook**; đây là chủ ý của bài test để buộc broker phục hồi từ persistent store.
+Record the process death timestamp, client disconnect, final broker logs, and volume state. **SIGKILL prevents the broker from running shutdown hooks**; this is intentional in the test to force recovery from the persistent store.
 
-### 6.3. Restart cùng node và cùng store
+### 6.3. Restart the Same Node and Same Store
 
-1. Start lại đúng broker instance với đúng broker configuration.
-2. Kiểm tra process mở đúng persistent data directory đã dùng trước crash.
-3. Theo dõi log recovery/journal replay và lỗi store lock, corrupt record hoặc I/O.
-4. Chờ transport connector mở và broker báo trạng thái phục vụ.
-5. Kiểm tra queue LAB.RECOVERY bằng management metrics/browse.
-6. Đối chiếu pending message count với manifest producer.
+1. Start the exact same broker instance with the same broker configuration.
+2. Verify the process opens the exact persistent data directory used prior to the crash.
+3. Watch logs for recovery/journal replay and any store lock, corrupt record, or I/O errors.
+4. Wait for transport connectors to open and the broker to report serving status.
+5. Inspect queue LAB.RECOVERY via management metrics/browse.
+6. Reconcile pending message count against the producer manifest.
 
-**PASS:** tất cả eventId đã commit trước crash vẫn có thể được browse/consume; không có lỗi journal recovery và broker sử dụng đúng data directory.
+**PASS:** all eventIds committed before the crash can still be browsed/consumed; zero journal recovery errors; broker used the right data directory.
 
-**FAIL:** queue rỗng bất thường, broker tạo data directory mới, journal không mở được, hoặc eventId bị thiếu. Trước khi sửa, dừng broker và bảo toàn bản sao store/log phục vụ điều tra.
+**FAIL:** queue is unexpectedly empty, broker initialized a fresh data directory, journal fails to open, or eventIds are missing. Before attempting fixes, stop the broker and preserve a copy of the store/logs for investigation.
 
-### 6.4. Consumer nhận message rồi broker chết trước commit
+### 6.4. Consumer Receives a Message, Then Broker Dies Before Commit
 
-Kịch bản này kiểm tra transaction receive đang mở:
+This scenario tests an open receive transaction:
 
-1. Gửi một message test riêng có eventId crash-inflight-001.
-2. Chạy RecoveryConsumer và đặt breakpoint/pause **sau log RECEIVED nhưng trước session.commit()**.
-3. Xác nhận message đã được dispatch/in-flight; chưa có log CONSUMER_COMMIT.
-4. Kill broker process bằng SIGKILL trong lúc consumer còn giữ session transaction.
-5. Restart broker với cùng persistent store.
-6. Khởi động lại consumer và nhận message có cùng eventId.
-7. Commit receive và xác nhận chỉ có một terminal outcome trong ledger.
+1. Send a dedicated test message with eventId crash-inflight-001.
+2. Run RecoveryConsumer and pause/breakpoint **after the RECEIVED log and before session.commit()**.
+3. Confirm the message is dispatched/in-flight; no CONSUMER_COMMIT log yet.
+4. Kill the broker process with SIGKILL while the consumer still holds the open session transaction.
+5. Restart the broker against the same persistent store.
+6. Restart the consumer and receive the message with the same eventId.
+7. Commit the receive and verify only one terminal outcome exists in the ledger.
 
-Để tạo pause dễ tái hiện, đặt breakpoint ngay trước lệnh commit trong IDE hoặc thêm một latch/sleep chỉ trong test build. Không thêm sleep vô hạn vào listener production.
+To make the pause reproducible, set a breakpoint right before commit in an IDE or add a test-build-only latch/sleep. Never add unbounded sleeps to production listeners.
 
-Message có thể được redeliver vì transaction receive chưa commit. Header JMSRedelivered/JMSXDeliveryCount giúp quan sát nhưng không phải bằng chứng duy nhất; eventId và transaction log mới là khóa đối soát.
+The message should be redelivered because the receive transaction did not commit. Headers JMSRedelivered/JMSXDeliveryCount help observe this, though they are not the sole proof; eventId and transaction logs are the authoritative reconciliation keys.
 
-### 6.5. Producer send nhưng chưa commit khi broker crash
+### 6.5. Producer Sends Without Committing When Broker Crashes
 
-1. Dùng một session transacted mới.
-2. Gửi batch nhỏ với eventId thuộc run riêng.
-3. Tạm dừng producer sau send nhưng trước session.commit().
-4. Kill broker trong khi transaction vẫn mở; dừng producer process trong lab để nó không reconnect rồi tiếp tục session cũ.
-5. Khởi động lại broker và tạo producer session mới.
-6. Kiểm tra các eventId thuộc batch chưa commit không được tính là accepted/committed.
-7. Nếu producer không biết commit trước crash có hoàn tất hay không, phân loại kết quả là **UNKNOWN** và đối soát theo eventId trước khi retry.
+1. Use a fresh transacted session.
+2. Send a small batch with eventIds belonging to a dedicated run.
+3. Pause the producer after send and before session.commit().
+4. Kill the broker while the transaction is still open; stop the lab producer process so it does not reconnect and resume the old session.
+5. Restart the broker and create a new producer session.
+6. Verify that eventIds from the uncommitted batch are not counted as accepted/committed.
+7. If the producer cannot tell whether a pre-crash commit completed, classify the outcome as **UNKNOWN** and reconcile by eventId before retrying.
 
-Không đưa một batch chưa commit vào manifest committed. Một timeout ngay tại lệnh commit cũng không cho phép producer kết luận chắc chắn transaction thất bại; retry cùng eventId và consumer idempotency bảo vệ cửa sổ kết quả không rõ.
+Never place an uncommitted batch into the committed manifest. Even a timeout during the commit call itself does not let the producer conclude the transaction definitely failed; retrying with the same eventIds and consumer idempotency protects the indeterminate window.
 
 
-## 7. Track B1 — ActiveMQ Classic shared-file-system master/slave
+## 7. Track B1 — ActiveMQ Classic Shared-File-System Master/Slave
 
-Classic có mô hình **Shared File System Master Slave**: nhiều broker process dùng chung một persistent store trên shared filesystem; process lấy được exclusive lock trở thành master và mở transport connectors. Các slave chờ lock. Khi master chết và lock được giải phóng, một slave lấy lock rồi trở thành master.
+Classic supports **Shared File System Master Slave**: multiple broker processes share one persistent store on a shared filesystem; whichever process acquires the exclusive lock becomes master and opens its transport connectors. Slaves wait for the lock. When master dies and the lock is released, a slave acquires the lock and becomes master.
 
-Đây là **shared storage**, không phải replication giữa hai KahaDB local độc lập. Hệ thống lưu trữ phải hỗ trợ exclusive file locks đúng cách; không chọn một NFS mount bất kỳ rồi mặc định lock semantics an toàn.
+This is **shared storage**, not replication between two independent local KahaDB directories. The storage system must properly support exclusive file locks; never pick an arbitrary NFS mount and assume safe lock semantics.
 
-### 7.1. Hai node dùng chung KahaDB store
+### 7.1. Two Nodes Sharing One KahaDB Store
 
-Ví dụ persistence fragment trong cấu hình của cả hai node:
+Example persistence fragment in both nodes' configurations:
 
 ~~~xml
 <persistenceAdapter>
@@ -452,61 +452,61 @@ Ví dụ persistence fragment trong cấu hình của cả hai node:
 </persistenceAdapter>
 ~~~
 
-- Node A và node B cùng trỏ đến **một shared path** trên storage hỗ trợ lock.
-- Mỗi node có transport connector phù hợp với hostname/port mà client có thể truy cập, ví dụ A:61616 và B:61617.
-- Cấu hình broker/persistence phải tương thích; chỉ master giữ lock và phục vụ client.
-- Nếu dùng scheduler, audit hoặc data directory ngoài KahaDB, cấu hình các dữ liệu cần thiết theo hướng dẫn HA của Classic.
-- Không để hai process cùng lúc ghi store; không copy KahaDB đang hoạt động để dựng standby.
+- Node A and Node B both point to **the same shared path** on lock-capable storage.
+- Each node has transport connectors matching client-reachable hostnames/ports, e.g., A:61616 and B:61617.
+- Broker/persistence configurations must be compatible; only the master holds the lock and serves clients.
+- If using schedulers, auditing, or data directories outside KahaDB, configure the required data paths per Classic HA guidelines.
+- Never allow two processes to write to the store simultaneously; never copy a live KahaDB directory to spin up a standby.
 
-Với shared filesystem, kiểm tra lock behavior khi client/server/storage mất đột ngột. Một số filesystem/NFS version có thể giữ stale lock lâu hoặc không đáp ứng semantics cần thiết; failover sẽ không hoạt động nếu slave không lấy được lock. Thử nghiệm với đúng loại volume sẽ dùng trong production.
+With shared filesystems, test lock behavior when clients/servers/storage drop abruptly. Some filesystems or NFS versions hold stale locks for a long time or lack required semantics; failover will not work if the slave cannot acquire the lock. Test on the exact volume type intended for production.
 
-### 7.2. Client failover URI của Classic
+### 7.2. Classic Client Failover URI
 
-Dùng ActiveMQ Classic Failover Transport để client thử master trước, sau đó slave:
+Use ActiveMQ Classic Failover Transport so the client tries master first, then slave:
 
 ~~~text
 failover:(tcp://classic-a:61616,tcp://classic-b:61617)?randomize=false&initialReconnectDelay=1000&maxReconnectAttempts=-1
 ~~~
 
-- **randomize=false:** giữ thứ tự URI, thử primary trước.
-- **initialReconnectDelay=1000:** bắt đầu reconnect sau 1 giây; cần tune theo SLO và startup time.
-- **maxReconnectAttempts=-1:** tiếp tục reconnect không giới hạn sau khi đã kết nối thành công; cần timeout/alert ở tầng ứng dụng để request không treo vô hạn.
+- **randomize=false:** preserves URI order, trying primary first.
+- **initialReconnectDelay=1000:** starts reconnecting after 1 second; tune for SLO and startup time.
+- **maxReconnectAttempts=-1:** keeps reconnecting indefinitely after an initial connection succeeds; pair with application-level timeouts/alerts so requests do not hang forever.
 
-Không dùng Failover Transport để thay HA store. URI chỉ giúp client tìm broker đang active; shared lock/master-slave mới quyết định node nào được quyền mở service.
+Do not use Failover Transport as a substitute for an HA store. The URI only helps the client locate the active broker; the shared lock/master-slave election decides which node is permitted to open service.
 
-### 7.3. Diễn tập failover Classic
+### 7.3. Classic Failover Drill
 
-1. Start node A và B cùng shared store; chờ A giữ lock, B ở trạng thái slave/waiting.
-2. Kết nối producer/consumer qua failover URI, không hardcode chỉ một node.
-3. Gửi một batch persistent, transacted; chờ producer commit trả về.
-4. Xác minh A là master, queue pending đúng số lượng và B đang standby.
+1. Start Node A and Node B against the same shared store; wait until A holds the lock and B is slave/waiting.
+2. Connect producer/consumer via the failover URI rather than hardcoding a single node.
+3. Send a persistent, transacted batch; wait for producer commit to return.
+4. Verify A is master, queue pending count matches, and B is standby.
 5. Kill process A.
-6. Quan sát B lấy exclusive lock, load store và mở transport connector.
-7. Quan sát client failover reconnect sang B; ghi thời gian từ A chết đến lần send/receive thành công đầu tiên.
-8. Đối chiếu eventId đã commit, message pending, redelivery và business outcomes.
-9. Khởi động lại A; xác nhận A tham gia lại với vai trò slave, không giành quyền ghi khi B vẫn giữ lock.
-10. Thực hiện failback theo quy trình được hỗ trợ; không kill node đang active tùy tiện để ép đổi vai trò.
+6. Observe B acquire the exclusive lock, load the store, and open its transport connector.
+7. Observe client failover reconnecting to B; measure elapsed time from A's death to the first successful send/receive.
+8. Reconcile committed eventIds, pending messages, redeliveries, and business outcomes.
+9. Restart A; confirm A rejoins as slave and does not claim write access while B holds the lock.
+10. Perform failback via supported procedures; never arbitrarily kill the active node to force a role swap.
 
-**PASS:** chỉ một master active tại một thời điểm; B phục vụ sau khi A chết; client reconnect; persistent messages đã commit được giữ và không có business effect trùng.
+**PASS:** only one master is active at any time; B serves after A dies; clients reconnect; committed persistent messages are preserved with no duplicate business effects.
 
-### 7.4. Những giới hạn phải ghi vào biên bản
+### 7.4. Limitations to Record in the Drill Report
 
-- Shared filesystem là dependency HA trọng yếu; lock không đáng tin thì không có failover an toàn.
-- Một network of brokers/store-and-forward không thay master/slave.
-- Shared store bảo vệ broker process/host failure khi volume còn nguyên; nó không bảo vệ trước việc volume bị xóa/hỏng.
-- Nếu client không dùng failover transport, broker có thể đã phục hồi nhưng ứng dụng vẫn không tự kết nối lại.
-- Client send đang in-flight khi failover có thể có kết quả không rõ; retry cần eventId ổn định và idempotency.
+- The shared filesystem is a critical HA dependency; unreliable locks mean unsafe failover.
+- A network of brokers/store-and-forward does not replace master/slave.
+- Shared store protects against broker process/host failures while the volume remains intact; it does not protect against volume deletion or corruption.
+- Without failover transport on the client, a broker may recover while the application fails to reconnect.
+- Client sends in-flight during failover can have indeterminate outcomes; retries require stable eventIds and idempotency.
 
 
-## 8. Track B2 — ActiveMQ Artemis shared-store HA pair
+## 8. Track B2 — ActiveMQ Artemis Shared-Store HA Pair
 
-Artemis hỗ trợ HA bằng **shared store** hoặc **replication**. Bài lab này chọn shared store để diễn tập primary/backup rõ ràng: hai node dùng chung toàn bộ data directories; backup lấy journal lock sau khi primary thất bại rồi load store và nhận kết nối.
+Artemis supports HA via **shared store** or **replication**. This lab selects shared store to drill primary/backup clearly: both nodes share all data directories; the backup acquires the journal lock after primary failure, loads the store, and accepts connections.
 
-Shared store bao gồm **journal, paging, large messages và bindings journal**, không chỉ một thư mục journal. Hai broker phải cấu hình cùng shared locations. Storage phải bảo đảm locking và I/O semantics phù hợp; không cho hai broker active ghi cùng data directories.
+Shared store encompasses **journal, paging, large messages, and bindings journal**—not just the journal directory. Both brokers must point to the same shared locations. Storage must provide proper locking and I/O semantics; never allow two active brokers to write to the same data directories.
 
-### 8.1. HA policy trên primary và backup
+### 8.1. HA Policy on Primary and Backup
 
-Fragment trong broker.xml của primary:
+Primary broker.xml fragment:
 
 ~~~xml
 <ha-policy>
@@ -516,7 +516,7 @@ Fragment trong broker.xml của primary:
 </ha-policy>
 ~~~
 
-Fragment trong broker.xml của backup:
+Backup broker.xml fragment:
 
 ~~~xml
 <ha-policy>
@@ -528,7 +528,7 @@ Fragment trong broker.xml của backup:
 </ha-policy>
 ~~~
 
-Các node cần cluster configuration và connectors/acceptors đúng để nhận biết topology. Ví dụ minh họa hai connector và cluster connection:
+Nodes need proper cluster configuration and connectors/acceptors to discover topology. Illustrative example with two connectors and a cluster connection:
 
 ~~~xml
 <connectors>
@@ -546,71 +546,71 @@ Các node cần cluster configuration và connectors/acceptors đúng để nh�
 </cluster-connections>
 ~~~
 
-Trên backup, connector-ref phải đại diện endpoint của backup; static connector phải trỏ tới peer tương ứng. Cấu hình acceptor, connector name, cluster connection, credentials và shared directories phải nhất quán với topology thực tế. Đây là các fragment, không phải broker.xml độc lập hoàn chỉnh.
+On the backup, connector-ref must represent the backup's own endpoint, and static-connectors must point to its peer. Acceptors, connector names, cluster connections, credentials, and shared directories must match the real topology. These are fragments, not a complete standalone broker.xml.
 
-### 8.2. Artemis client URL có HA topology
+### 8.2. Artemis Client URL with HA Topology
 
-Artemis Core client có thể nhận topology primary/backup từ cluster. URL minh họa với hai named connectors:
+An Artemis Core client can receive primary/backup topology from the cluster. Illustrative URL with two named connectors:
 
 ~~~text
 (tcp://artemis-a:61616?name=node-0,tcp://artemis-b:61617?name=node-1)?ha=true&reconnectAttempts=-1
 ~~~
 
-Tên trong URL phải khớp connector names được broker announce qua cluster connection. Với JMS client, cấu hình Artemis JMS ConnectionFactory bằng URL HA này theo version client đang dùng. Không thay bằng Classic Failover Transport URI.
+Names in the URL must match the connector names announced by the brokers via cluster connections. For JMS clients, configure the Artemis JMS ConnectionFactory with this HA URL per the client version in use. Do not substitute a Classic Failover Transport URI.
 
-### 8.3. Diễn tập failover Artemis
+### 8.3. Artemis Failover Drill
 
-1. Start primary và backup với cùng shared storage, cấu hình HA policy đúng.
-2. Xác nhận primary active; backup passive và không nhận application traffic.
-3. Đợi backup hoàn tất startup/cluster discovery; xác nhận trạng thái standby.
-4. Kết nối producer/consumer bằng Artemis HA URL.
-5. Gửi batch persistent và commit; ghi eventId/producer transaction.
-6. Kill primary process trong lúc queue còn pending.
-7. Chờ backup lấy lock, load shared store và chuyển sang active.
-8. Quan sát JMS client reconnect, session/consumer phục hồi và transaction in-flight được xử lý theo semantics Artemis.
-9. Đối soát pending, redelivery, DLQ, eventId và business outcome.
-10. Khởi động lại primary cũ; xác nhận nó không mở cùng store khi backup đang active.
-11. Kiểm tra failback theo allow-failback policy; ghi nhận lần chuyển vai trò thứ hai và thời gian gián đoạn.
+1. Start primary and backup with the same shared storage and valid HA policies.
+2. Confirm primary is active, and backup is passive and not accepting application traffic.
+3. Wait for backup to finish startup/cluster discovery; verify standby state.
+4. Connect producer/consumer using the Artemis HA URL.
+5. Send and commit a persistent batch; record eventIds/producer transaction.
+6. Kill the primary process while messages remain pending in the queue.
+7. Wait for backup to acquire the lock, load the shared store, and transition to active.
+8. Observe JMS client reconnect, session/consumer recovery, and handling of in-flight transactions per Artemis semantics.
+9. Reconcile pending, redelivery, DLQ, eventIds, and business outcomes.
+10. Restart the old primary; verify it does not open the same store while backup is active.
+11. Test failback per the allow-failback policy; record the second role transition and interruption duration.
 
-**PASS:** backup chỉ active sau khi primary mất lock/được xác định fail; client reconnect được; persistent messages đã lưu được khôi phục; không có hai node cùng active trên shared store.
+**PASS:** backup activates only after primary loses lock/is confirmed failed; clients reconnect; persisted committed messages are recovered; never are two nodes active on the shared store simultaneously.
 
-### 8.4. Artemis replication không giống shared store
+### 8.4. Artemis Replication Differs from Shared Store
 
-Với **replication**, primary và backup dùng **data directories riêng** và đồng bộ dữ liệu qua mạng. Backup phải hoàn tất initial synchronization trước khi đủ điều kiện thay primary. Cấu hình replication cơ bản chỉ định primary/backup và group-name phù hợp, nhưng **không nên giả định backup tự promote chỉ vì mất kết nối**.
+With **replication**, primary and backup use **separate data directories** and synchronize over the network. The backup must finish initial synchronization before becoming eligible to replace the primary. Basic replication configuration specifies primary/backup and group-name, but **do not assume the backup promotes automatically solely upon connection loss**.
 
-Trong Artemis hiện hành, replication failover cần cơ chế phối hợp phù hợp như **quorum voting hoặc pluggable lock manager** để xử lý quyền active và split brain. Nếu dùng quorum voting, cấu hình check-for-active-server/failback đúng; nếu dùng lock manager, cấu hình coordination service theo hướng dẫn của version. Diễn tập replication là bài nâng cao riêng: phải test mất primary, network partition, quorum/lock manager outage, failback và trạng thái journal mới nhất.
+In current Artemis releases, replication failover requires an appropriate coordination mechanism such as **quorum voting or a pluggable lock manager** to govern active ownership and prevent split brain. If using quorum voting, configure check-for-active-server/failback properly; if using a lock manager, configure the coordination service per version documentation. Drilling replication is an advanced exercise on its own: test primary loss, network partitions, quorum/lock-manager outages, failback, and latest journal state.
 
-Không trộn shared-store fragment với replication fragment. Không đặt hai replication brokers dùng chung journal directory. Nếu lab chỉ có hai node và chưa có coordination/quorum đã được thiết kế, hãy thực hành shared-store HA trước; không bật replication đơn giản rồi tuyên bố failover an toàn.
+Never mix shared-store fragments with replication fragments. Never point two replication brokers at the same journal directory. If a lab has only two nodes without designed coordination/quorum, practice shared-store HA first rather than enabling naive replication and claiming safe failover.
 
 
-## 9. Client failover và transaction đang mở
+## 9. Client Failover and Open Transactions
 
-Broker backup có thể active nhưng client vẫn thất bại nếu factory không biết topology, DNS/ports sai, reconnect budget quá ngắn hoặc ứng dụng không xử lý transaction rollback sau failover.
+A backup broker may become active while clients still fail if the factory lacks topology awareness, DNS/ports are wrong, reconnect budgets are too short, or the application fails to handle transaction rollbacks after failover.
 
 ### 9.1. Classic Failover Transport
 
-Classic client sử dụng Failover Transport để thử các endpoint trong danh sách. Ví dụ đã dùng ở mục 7.2 ưu tiên node A trước node B. Client tự reconnect khi transport bị đứt, nhưng không có nghĩa mọi operation đang in-flight đã hoàn tất.
+Classic clients use Failover Transport to try endpoints from a list. Section 7.2 prioritizes Node A before Node B. The client reconnects automatically when transport breaks, yet that does not mean every in-flight operation succeeded.
 
-Khi failover xảy ra trong lúc send/commit:
+When failover happens during send/commit:
 
-- Producer có thể nhận exception hoặc timeout dù broker đã xử lý commit trước khi connection đứt.
-- Consumer có thể nhận lại message chưa ACK/commit.
-- Session transaction có thể phải rollback và được ứng dụng thực hiện lại.
-- Nếu ứng dụng retry bằng eventId mới, cùng một nghiệp vụ có thể tạo hai message logic khác nhau.
+- The producer may receive an exception or timeout even if the broker committed before the connection dropped.
+- The consumer may receive uncommitted/un-ACKed messages again.
+- The session transaction may require rollback and retry by the application.
+- If the application retries using a new eventId, a single business action can produce two distinct logical messages.
 
-Với Classic, bật các tùy chọn client như message tracking chỉ khi đã hiểu semantics, memory footprint và giới hạn của phiên bản. Bài lab phải có **application-level eventId/idempotency** để xử lý kết quả không rõ; không xem reconnect thành bằng chứng operation trước đã thành công hoặc thất bại.
+With Classic, enable client options such as message tracking only after understanding version-specific semantics, memory footprint, and limits. The lab must have **application-level eventId/idempotency** to handle indeterminate outcomes; never treat reconnect as proof that a prior operation succeeded or failed.
 
-### 9.2. Artemis HA client
+### 9.2. Artemis HA Client
 
-Artemis Core/JMS client có thể nhận topology primary/backup và reconnect sang backup khi failover. Broker tạo lại session/consumer state cần thiết, nhưng không tái tạo toàn bộ trạng thái server của mọi operation in-flight. Message send/ack chưa được ghi bền vững có thể không có ở backup.
+Artemis Core/JMS clients receive primary/backup topology and reconnect to the backup on failover. The broker recreates necessary session/consumer state, but does not reconstruct server state for every in-flight operation. Unpersisted message sends/acks may be absent on the backup.
 
-Với transacted session, nếu failover xảy ra sau khi session đã gửi/ack message trong transaction hiện tại, client có thể bị đánh dấu rollback-only; lệnh commit sau đó có thể ném TransactionRolledBackException. Ứng dụng phải xử lý rollback/retry theo API và version đang dùng.
+With transacted sessions, if failover occurs after a session has sent/acked messages in the current transaction, the client may mark it rollback-only; a subsequent commit call can throw TransactionRolledBackException. Applications must handle rollback/retry per the API and version in use.
 
-**Đặc biệt:** nếu failover xảy ra ngay trong lệnh commit, client có thể không biết commit đã được xử lý trước khi node chết hay chưa. Đây là kết quả UNKNOWN. Dùng eventId ổn định, transaction retry và duplicate detection/inbox ở tầng ứng dụng để bảo vệ side effect.
+**Specifically:** if failover occurs during the commit call itself, the client may not know whether the commit was processed before the node died. This is an UNKNOWN outcome. Use stable eventIds, transaction retries, and application-level duplicate detection/inbox to protect side effects.
 
-### 9.3. Ghi nhận connection failure
+### 9.3. Recording Connection Failures
 
-Có thể gắn JMS ExceptionListener để log mất kết nối/failover. Đây là ví dụ quan sát, không thay logic retry:
+Attach a JMS ExceptionListener to log disconnects/failovers. This is for observation, not a replacement for retry logic:
 
 ~~~java
 import jakarta.jms.Connection;
@@ -625,39 +625,39 @@ connection.setExceptionListener((JMSException error) -> {
 });
 ~~~
 
-Đặt listener ngay sau khi tạo connection và trước khi start workload. Với provider-specific failover, kiểm tra error code/exception details để phân biệt reconnect thành công với trạng thái disconnected. Không log credentials hoặc payload nhạy cảm.
+Register the listener right after creating the connection and before starting workload. For provider-specific failover, inspect error codes/exception details to distinguish successful reconnect from permanent disconnection. Never log credentials or sensitive payloads.
 
-### 9.4. Retry transaction an toàn
+### 9.4. Safe Transaction Retries
 
-Khi commit trả về lỗi trong cửa sổ failover:
+When commit returns an error during a failover window:
 
-1. Đánh dấu transaction attempt là UNKNOWN/ROLLBACK_REQUIRED theo exception semantics.
-2. Không tạo eventId mới cho cùng một thao tác logic.
-3. Tạo session/transaction mới theo hướng dẫn của provider nếu session cũ không còn dùng được.
-4. Retry cùng batch/event IDs với producer idempotency hoặc broker duplicate detection phù hợp.
-5. Consumer dùng inbox/unique constraint để không lặp business effect.
-6. Đối soát producer accepted IDs, broker state và consumer terminal outcomes.
+1. Mark the transaction attempt as UNKNOWN/ROLLBACK_REQUIRED per exception semantics.
+2. Never mint a new eventId for the same logical operation.
+3. Create a new session/transaction per provider guidance if the old session is unusable.
+4. Retry the same batch/event IDs with producer idempotency or appropriate broker duplicate detection.
+5. Consumers use inbox/unique constraints to avoid repeating business effects.
+6. Reconcile producer accepted IDs, broker state, and consumer terminal outcomes.
 
-Không tự động retry mọi exception vô hạn. Phân loại lỗi transient, auth/configuration và permanent; áp dụng backoff và giới hạn thời gian theo SLO.
+Do not blindly retry every exception forever. Classify transient, auth/config, and permanent errors; apply backoff and time bounds per SLO.
 
-## 10. Đo RTO, RPO và kết quả message
+## 10. Measuring RTO, RPO, and Message Outcomes
 
-Một diễn tập chỉ có giá trị khi có timeline và tập IDs để đối chiếu. Đừng chỉ ghi “broker lên lại sau vài giây”.
+A drill is only valuable with a timeline and a set of IDs to reconcile. Do not simply write "the broker came back up in a few seconds."
 
-### 10.1. Các timestamp cần ghi
+### 10.1. Timestamps to Record
 
-| Mốc | Timestamp | Nguồn |
+| Milestone | Timestamp | Source |
 |---|---|---|
-| Producer commit cuối trước sự cố | T0 | Producer log/manifest |
-| Broker process chết | T1 | Process supervisor/container runtime |
-| Client phát hiện disconnect | T2 | JMS ExceptionListener/client log |
-| Backup bắt đầu active | T3 | Broker HA log/management |
-| Client reconnect thành công | T4 | Client log |
-| Send/receive đầu tiên sau failover | T5 | Producer/consumer log |
-| Queue backlog về baseline | T6 | Broker metrics |
-| Business outcomes đối soát xong | T7 | Database/domain ledger |
+| Last producer commit before failure | T0 | Producer log/manifest |
+| Broker process dies | T1 | Process supervisor/container runtime |
+| Client detects disconnect | T2 | JMS ExceptionListener/client log |
+| Backup becomes active | T3 | Broker HA log/management |
+| Client reconnect succeeds | T4 | Client log |
+| First send/receive after failover | T5 | Producer/consumer log |
+| Queue backlog returns to baseline | T6 | Broker metrics |
+| Business outcomes reconciled | T7 | Database/domain ledger |
 
-Các phép đo:
+Measurements:
 
 ~~~text
 Failure detection time = T3 - T1
@@ -667,88 +667,88 @@ Backlog drain time      = T6 - T5
 Business recovery time  = T7 - T1
 ~~~
 
-Đây là số đo của lần chạy lab, không phải guarantee của broker. Chạy nhiều lần dưới tải và với cùng topology để có phân bố p50/p95/p99.
+These are measurements for a single lab run, not broker guarantees. Run multiple times under load on the same topology to build p50/p95/p99 distributions.
 
-### 10.2. Định nghĩa RPO trong bài lab
+### 10.2. Defining RPO in the Lab
 
-Từ manifest các eventId mà producer đã ghi nhận commit thành công trước T1:
+From the manifest of eventIds whose producer commit succeeded before T1:
 
 ~~~text
-committed_before_failure = tập eventId producer commit trước crash
-recovered_after_failover = tập eventId browse/consume được sau recovery
+committed_before_failure = set of eventIds committed by producer before crash
+recovered_after_failover = set of eventIds browsable/consumable after recovery
 missing = committed_before_failure - recovered_after_failover
 ~~~
 
-**RPO message loss count = số eventId missing** trong tập đã được xác nhận commit, sau khi loại trừ expiry, DLQ, routing khác và consumer đã ACK trước đó.
+**RPO message loss count = count of missing eventIds** from the confirmed-committed set, after excluding expiry, DLQ, alternate routing, and previously ACKed messages.
 
-Nếu có message commit response không rõ, tách chúng thành nhóm UNKNOWN; không đưa vào nhóm confirmed committed. Với HA replication, kết quả còn phụ thuộc replication/coordination policy và thời điểm backup sync. Với shared store, volume và lock correctness là điều kiện cốt lõi.
+If any commit responses were indeterminate, separate them into an UNKNOWN bucket; do not include them in confirmed committed. With HA replication, outcomes also depend on replication/coordination policy and backup sync timing. With shared store, volume and lock correctness are foundational.
 
-### 10.3. Đếm duplicate và business effect
+### 10.3. Counting Duplicates and Business Effects
 
 ~~~text
-delivery_attempts(eventId) = số lần consumer nhận eventId
-business_commits(eventId)  = số lần domain effect được commit
+delivery_attempts(eventId) = number of times consumer received eventId
+business_commits(eventId)  = number of times domain effect was committed
 ~~~
 
-Kỳ vọng cho một command idempotent:
+Expectations for an idempotent command:
 
-- delivery_attempts có thể lớn hơn 1 sau rollback/failover.
-- business_commits phải bằng 1 cho eventId đã xử lý thành công.
-- eventId chưa được xử lý có thể còn pending, hoặc ở DLQ/expired theo policy.
-- Không dùng riêng JMSMessageID để đối chiếu producer retry vì mỗi send attempt có thể tạo message ID khác.
+- delivery_attempts may be greater than 1 after rollback/failover.
+- business_commits must equal 1 for every successfully processed eventId.
+- Unprocessed eventIds may remain pending, or sit in DLQ/expired per policy.
+- Do not rely solely on JMSMessageID to track producer retries, as each send attempt can generate a different message ID.
 
-Nếu test chỉ có JMS consumer commit mà không có database ledger, ghi rõ kết quả chỉ xác nhận broker receive transaction, chưa chứng minh external side effect.
+If a test has only JMS consumer commits without a database ledger, explicitly note that results verify only broker receive transactions, not external side effects.
 
-## 11. Ma trận diễn tập và tiêu chí PASS/FAIL
+## 11. Drill Matrix and PASS/FAIL Criteria
 
-Chạy mỗi kịch bản ít nhất ba lần trong sandbox; giữa các lần dùng runId/eventId khác nhau và reset queue theo quy trình có kiểm soát.
+Run each scenario at least three times in the sandbox; between runs use distinct runIds/eventIds and reset queues via a controlled procedure.
 
-| Kịch bản | Tác động | Kết quả mong đợi | Điều kiện FAIL |
+| Scenario | Fault Injected | Expected Result | FAIL Condition |
 |---|---|---|---|
-| Restart graceful | Stop broker bình thường rồi start lại | Store mở lại, queue state nhất quán | Persistent committed IDs bị mất |
-| SIGKILL single broker | Kill process, restart cùng store | Journal recovery, message đã commit còn | Store mới được tạo hoặc committed IDs thiếu |
-| Crash khi consumer in-flight | Kill broker sau receive, trước JMS commit | Message được redeliver | Message biến mất dù chưa commit/ACK |
-| Crash khi producer transaction mở | Kill broker trước commit | Transaction chưa commit không được tính accepted | Producer đánh dấu batch chưa commit là committed |
-| Classic shared-store failover | Kill master A | Slave B lấy lock, client reconnect | Hai master cùng active hoặc B không lấy lock |
-| Artemis shared-store failover | Kill primary A | Backup B activate, client reconnect | Backup không active hoặc store không load |
-| Client reconnect timeout | Rút network ngắn | Client retry trong budget cấu hình | Client bỏ cuộc trước khi backup sẵn sàng |
-| Failback | Khởi động lại node cũ | Node cũ tham gia đúng role, không split brain | Node cũ ghi cùng store khi node mới còn active |
-| Redelivery/duplicate | Crash trong transaction | Duplicate được nhận diện theo eventId | Business side effect chạy hai lần |
-| Storage pressure | Giảm dung lượng sandbox có kiểm soát | Broker báo pressure, không làm hỏng store | Xóa store/lock thủ công hoặc corruption |
+| Graceful restart | Normal broker stop and start | Store reopens, queue state consistent | Persistent committed IDs lost |
+| SIGKILL single broker | Kill process, restart same store | Journal recovery, committed messages intact | New store created or committed IDs missing |
+| Crash while consumer in-flight | Kill broker after receive, before JMS commit | Message redelivered | Message disappears despite no commit/ACK |
+| Crash with open producer transaction | Kill broker before commit | Uncommitted transaction not counted as accepted | Producer marks uncommitted batch as committed |
+| Classic shared-store failover | Kill master A | Slave B acquires lock, client reconnects | Two active masters or B fails to acquire lock |
+| Artemis shared-store failover | Kill primary A | Backup B activates, client reconnects | Backup fails to activate or store fails to load |
+| Client reconnect timeout | Brief network drop | Client retries within configured budget | Client gives up before backup is ready |
+| Failback | Restart old node | Old node rejoins in proper role, no split brain | Old node writes same store while new node is active |
+| Redelivery/duplicate | Crash mid-transaction | Duplicates recognized by eventId | Business side effect executes twice |
+| Storage pressure | Controlled sandbox disk reduction | Broker reports pressure without corrupting store | Manual store/lock deletion or corruption |
 
-### 11.1. PASS về phục hồi
+### 11.1. Recovery PASS Criteria
 
-- Broker restart từ đúng data directory và hoàn tất journal/store recovery.
-- Queue/address và message metadata cần thiết còn nguyên.
-- Event IDs đã commit được tìm thấy hoặc có trạng thái giải thích được (đã ACK, DLQ, expiry).
-- Không có corruption hoặc hai process cùng ghi store.
-- Broker mở listener và management endpoint theo đúng vai trò.
+- Broker restarts from the right data directory and completes journal/store recovery.
+- Queues/addresses and required message metadata remain intact.
+- Committed event IDs are found or accounted for cleanly (ACKed, DLQ, expired).
+- No corruption and no two processes writing the same store.
+- Broker opens listeners and management endpoints in the proper role.
 
-### 11.2. PASS về failover
+### 11.2. Failover PASS Criteria
 
-- Backup chuyển từ passive/standby sang active theo HA policy.
-- Chỉ một node có quyền phục vụ và sở hữu store theo thiết kế.
-- Client tự reconnect hoặc ứng dụng thực hiện reconnect theo contract.
-- Producer/consumer tiếp tục trong thời gian gián đoạn được đo.
-- Không mất message đã xác nhận bền vững trong failure model được kiểm thử.
-- Duplicate deliveries không tạo duplicate business effects.
+- Backup transitions from passive/standby to active per HA policy.
+- Only one node is authorized to serve and own the store per design.
+- Clients reconnect automatically or via application contract.
+- Producers/consumers resume within the measured interruption window.
+- No durably confirmed messages lost under the tested failure model.
+- Duplicate deliveries cause zero duplicate business effects.
 
-### 11.3. FAIL dù broker đã báo started
+### 11.3. FAIL Even When Broker Reports Started
 
-Bài lab vẫn FAIL nếu broker start thành công nhưng:
+The lab still FAILS if the broker starts successfully yet:
 
-- Dùng nhầm data directory trống.
-- Queue test tồn tại nhưng committed eventIds trước crash không còn.
-- Client chỉ kết nối được node cũ, không failover sang backup.
-- Backup active nhưng producer/consumer không thể reconnect.
-- In-flight transaction bị xử lý sai hoặc business side effect trùng.
-- Primary cũ restart và tạo hai node active trên cùng shared store.
-- Chỉ số DLQ/expiry tăng nhưng không được giải thích.
- 
+- Opened a wrong, empty data directory.
+- The test queue exists, but pre-crash committed eventIds are gone.
+- Clients only connect to the old node and fail to fail over to backup.
+- Backup is active, but producers/consumers cannot reconnect.
+- In-flight transactions are mishandled or business side effects duplicate.
+- Old primary restarts and creates two active nodes on the same shared store.
+- DLQ/expiry counts rise without explanation.
 
-## 12. Tạo ConnectionFactory đúng cho từng provider
 
-Code producer/consumer ở mục 5 nhận JMS ConnectionFactory qua tham số. Ứng dụng cần tạo factory theo provider và client API namespace đang triển khai.
+## 12. Creating the Right ConnectionFactory per Provider
+
+The producer/consumer code in section 5 accepts a JMS ConnectionFactory parameter. Applications must build the factory according to the provider and client API namespace in use.
 
 ### 12.1. ActiveMQ Classic
 
@@ -765,7 +765,7 @@ ConnectionFactory connectionFactory =
     new ActiveMQConnectionFactory(brokerUrl);
 ~~~
 
-Đoạn import jakarta.jms chỉ dùng với Classic client release hỗ trợ Jakarta. Nếu dùng Classic client javax.jms, đổi import ConnectionFactory sang javax.jms và dùng dependency tương ứng. URI failover phải trỏ đến các node thuộc cùng HA logical broker; không liệt kê hai brokers độc lập với KahaDB riêng rồi kỳ vọng message state được chia sẻ.
+The jakarta.jms import applies only to Classic client releases supporting Jakarta. If using a javax.jms Classic client, change the ConnectionFactory import to javax.jms and use the matching dependency. The failover URI must point to nodes of the same logical HA broker; never list two independent brokers with separate KahaDB stores expecting shared message state.
 
 ### 12.2. ActiveMQ Artemis
 
@@ -782,125 +782,125 @@ ConnectionFactory connectionFactory =
     new ActiveMQConnectionFactory(brokerUrl);
 ~~~
 
-Tên connector trong URL phải khớp connector topology được broker announce. Artifact JMS client phải tương thích namespace Jakarta/Java version của ứng dụng. Nếu dùng Artemis client phiên bản khác, kiểm tra constructor, failover options và connector topology theo tài liệu đúng release.
+Connector names in the URL must match the connector topology announced by the brokers. The JMS client artifact must match the application's Jakarta/Java namespace version. If using a different Artemis client version, verify constructors, failover options, and connector topology against that release's documentation.
 
-Artemis hiện cung cấp client riêng cho JMS 2.0 (namespace javax.jms) và Jakarta Messaging 3.x (namespace jakarta.jms), ví dụ artifact artemis-jms-client và artemis-jakarta-client. Chọn đúng một artifact/API family; không đưa cả hai namespace vào cùng module chỉ để thử một URL.
+Artemis currently ships separate clients for JMS 2.0 (javax.jms namespace) and Jakarta Messaging 3.x (jakarta.jms namespace), namely artifacts artemis-jms-client and artemis-jakarta-client. Pick one artifact/API family; never pull both namespaces into the same module just to test a URL.
 
-**Không dùng cùng URL cho Classic và Artemis.** Classic dùng Failover Transport scheme; Artemis dùng HA topology/client connector configuration. Hai provider có transaction/failover exception semantics riêng.
+**Do not use the same URL for Classic and Artemis.** Classic uses the Failover Transport scheme; Artemis uses HA topology/client connector configuration. Both providers have distinct transaction/failover exception semantics.
 
-## 13. Runbook khi diễn tập không đạt
+## 13. Runbook When a Drill Fails
 
-### 13.1. Broker restart nhưng queue trống
+### 13.1. Broker Restarts With an Empty Queue
 
-1. Dừng broker; xác nhận không có process khác đang mở store.
-2. Đối chiếu đường dẫn data directory trong cấu hình trước và sau crash.
-3. Kiểm tra quyền filesystem, volume mount, journal files và startup logs.
-4. Kiểm tra queue có bị consumer ACK, expiry, DLQ routing hoặc purge trước crash không.
-5. So sánh eventId manifest với producer commit log; phân loại batch UNKNOWN riêng.
-6. Không tạo store mới hoặc xóa journal để ép broker start trước khi bảo toàn dữ liệu.
-7. Nếu store corruption, giữ bản sao read-only và chuyển sang quy trình restore/incident phù hợp.
+1. Stop the broker; confirm no other process holds the store open.
+2. Compare data directory paths in the configuration before and after the crash.
+3. Check filesystem permissions, volume mounts, journal files, and startup logs.
+4. Check whether messages were consumer-ACKed, expired, DLQ-routed, or purged before the crash.
+5. Compare the eventId manifest with producer commit logs; isolate UNKNOWN batches.
+6. Never initialize a new store or delete journals to force startup before preserving existing data.
+7. If store corruption occurred, keep a read-only copy and follow the appropriate restore/incident procedure.
 
-### 13.2. Backup không activate
+### 13.2. Backup Fails to Activate
 
-- Xác nhận đúng HA policy và broker role; process sống không có nghĩa backup đã sẵn sàng.
-- Với Classic shared filesystem, kiểm tra exclusive lock, stale lock, filesystem semantics và quyền truy cập shared volume.
-- Với Artemis shared store, kiểm tra primary đã nhả lock, backup dùng đúng toàn bộ shared directories và cluster connection đã nhận biết peer.
-- Với Artemis replication, kiểm tra backup đã initial-sync và coordination/quorum/lock manager được cấu hình; backup replication không tự promote chỉ vì không còn thấy primary.
-- Kiểm tra network partition, firewall, DNS, connector names, cluster credentials và port.
-- Không start thêm một node với store đang bị active broker giữ.
+- Verify HA policy and broker role; a live process does not mean the backup is ready.
+- For Classic shared filesystem, check exclusive locks, stale locks, filesystem semantics, and shared volume permissions.
+- For Artemis shared store, verify the primary released the lock, the backup points to all shared directories, and the cluster connection discovered the peer.
+- For Artemis replication, verify the backup completed initial-sync and coordination/quorum/lock manager are configured; a replication backup does not self-promote merely because it loses sight of the primary.
+- Check network partitions, firewalls, DNS, connector names, cluster credentials, and ports.
+- Never start another node against a store currently held by an active broker.
 
-### 13.3. Backup active nhưng client không reconnect
+### 13.3. Backup Is Active, but Clients Do Not Reconnect
 
-1. Kiểm tra client URI/factory có chứa endpoint backup/topology đúng.
-2. Kiểm tra DNS/ports/TLS truststore và broker connector được announce.
-3. Kiểm tra reconnectAttempts/startup retry budget và thời gian timeout ứng dụng.
-4. Xem JMS ExceptionListener, transport logs và exception code.
-5. Xác nhận client namespace/dependency tương thích broker.
-6. Chạy một producer/consumer test mới qua cùng factory sau khi kết nối lại.
+1. Check whether client URIs/factories contain the right backup endpoints/topology.
+2. Check DNS/ports/TLS truststores and announced broker connectors.
+3. Check reconnectAttempts/startup retry budgets and application timeouts.
+4. Inspect JMS ExceptionListener, transport logs, and exception codes.
+5. Confirm client namespace/dependencies match the broker.
+6. Run a fresh producer/consumer test through the same factory after reconnecting.
 
-### 13.4. Message được giao lại hoặc duplicate sau failover
+### 13.4. Messages Redelivered or Duplicated After Failover
 
-- Dùng eventId để gom delivery attempts.
-- Xác định producer commit response có UNKNOWN không.
-- Xác định consumer đã DB commit trước khi JMS ACK hay chưa.
-- Kiểm tra inbox/unique constraint và downstream idempotency key.
-- Không purge message hoặc reset delivery counter để làm dashboard về 0.
-- Replay cùng eventId nếu vẫn là cùng nghiệp vụ; dùng eventId mới chỉ cho một command/event mới.
+- Group delivery attempts using eventId.
+- Determine whether any producer commit response was UNKNOWN.
+- Determine whether the consumer committed its DB before JMS ACK.
+- Check inbox/unique constraints and downstream idempotency keys.
+- Never purge messages or reset delivery counters to clear a dashboard.
+- Replay the same eventId if it is still the same business action; mint a new eventId only for a new command/event.
 
-### 13.5. Failback không đúng vai trò
+### 13.5. Failback Assumes the Wrong Role
 
-Đợi active backup ổn định và xác nhận client traffic đã phục hồi trước khi khởi động node cũ. Đọc log role/lock/synchronization. Với Artemis replication, node primary cũ phải đồng bộ lại journal và thực hiện failback theo policy; không cho nó active độc lập trên dữ liệu cũ. Với Classic shared store, node cũ chỉ được trở lại sau khi lock được giải phóng đúng quy trình. Không ép failback bằng cách kill node đang phục vụ.
+Wait for the active backup to stabilize and confirm client traffic has recovered before starting the old node. Read role/lock/synchronization logs. With Artemis replication, the old primary must resynchronize its journal and fail back per policy; do not let it activate independently on stale data. With Classic shared store, the old node may rejoin only after the lock is released properly. Never force failback by killing the currently serving node.
 
-## 14. Các bài diễn tập mở rộng
+## 14. Extended Drills
 
-### Lab C — Failover khi producer đang gửi liên tục
+### Lab C — Failover During Continuous Producer Sending
 
-1. Chạy producer gửi batch nhỏ liên tục, mỗi eventId ổn định.
-2. Ghi nhận batch commit trước khi failover và batch có kết quả UNKNOWN.
-3. Kill live broker trong lúc producer đang chạy.
-4. Quan sát client exception/reconnect và thời gian send đầu tiên thành công.
-5. Đối soát missing/duplicate eventIds; retry các event UNKNOWN bằng cùng IDs.
-6. Xác minh consumer inbox hoặc ledger chỉ ghi một business effect cho mỗi eventId.
+1. Run a producer sending small batches continuously, each with a stable eventId.
+2. Record batches committed before failover and batches with UNKNOWN outcomes.
+3. Kill the live broker while the producer is running.
+4. Observe client exceptions/reconnects and time until the first successful send.
+5. Reconcile missing/duplicate eventIds; retry UNKNOWN events with the exact same IDs.
+6. Verify the consumer inbox or ledger records only one business effect per eventId.
 
-**Đạt:** phân biệt throughput interruption, commit uncertainty và message loss thực sự.
+**PASS:** distinguishes throughput interruption, commit uncertainty, and actual message loss.
 
-### Lab D — Failover khi consumer đang có in-flight message
+### Lab D — Failover While Consumer Holds an In-Flight Message
 
-1. Start transacted consumer với concurrency nhỏ để dễ quan sát.
-2. Dừng ở breakpoint sau receive nhưng trước commit.
-3. Kill live broker.
-4. Chờ backup active và client reconnect.
-5. Xác minh message được redeliver hoặc transaction rollback theo provider semantics.
-6. Commit lần nhận lại và đối chiếu eventId/business effect.
+1. Start a transacted consumer with low concurrency for clear observation.
+2. Pause at a breakpoint after receive and before commit.
+3. Kill the live broker.
+4. Wait for backup activation and client reconnect.
+5. Verify the message is redelivered or the transaction rolls back per provider semantics.
+6. Commit the redelivered message and reconcile eventId/business effect.
 
-**Đạt:** không mất message chưa ACK và không tạo side effect trùng.
+**PASS:** zero loss of un-ACKed messages and zero duplicate side effects.
 
-### Lab E — Network partition giữa live và backup
+### Lab E — Network Partition Between Live and Backup
 
-Chỉ thực hiện trong sandbox có khả năng khôi phục network:
+Run only in a sandbox where network connectivity can be cleanly restored:
 
-1. Bắt đầu từ HA pair healthy, backup đã sẵn sàng.
-2. Chặn network replication/cluster/lock traffic theo cách có kiểm soát.
-3. Quan sát role, health và broker logs ở cả hai node.
-4. Không gửi thêm traffic nghiệp vụ nếu topology chưa chứng minh được fencing/quorum.
-5. Khôi phục network và xác minh chỉ một node active.
-6. Đối soát eventId trước khi tiếp tục producer.
+1. Start from a healthy HA pair with backup ready.
+2. Block replication/cluster/lock traffic in a controlled manner.
+3. Observe roles, health, and broker logs on both nodes.
+4. Send no further business traffic if the topology has not proven fencing/quorum.
+5. Restore network connectivity and confirm only one node is active.
+6. Reconcile eventIds before resuming the producer.
 
-**Đạt:** giải thích được split brain risk và vai trò của shared lock/quorum/lock manager. Không cố tình partition filesystem production.
+**PASS:** explains split-brain risk and the role of shared locks/quorum/lock managers. Never intentionally partition production filesystems.
 
-### Lab F — Failback và khôi phục node cũ
+### Lab F — Failback and Restoring the Old Node
 
-1. Sau khi backup đã tiếp quản và client hoạt động, giữ workload test ở mức thấp.
-2. Start node cũ với cùng config và store/topology đúng.
-3. Quan sát node cũ join làm passive/backup hoặc bắt đầu synchronization.
-4. Chờ failback policy thực hiện chuyển vai trò nếu được cấu hình.
-5. Ghi thời gian failback và số lần client reconnect.
-6. Xác nhận node active duy nhất, queue state và eventId ledger nhất quán.
+1. After backup takes over and clients are operating, keep test workload low.
+2. Start the old node with matching configuration and proper store/topology.
+3. Observe the old node joining as passive/backup or starting synchronization.
+4. Wait for the failback policy to switch roles if configured.
+5. Record failback duration and client reconnect count.
+6. Verify a single active node, consistent queue state, and consistent eventId ledger.
 
-**Đạt:** khôi phục topology HA hoàn chỉnh, không chỉ đưa một broker process lên lại.
+**PASS:** restores the full HA topology, not merely bringing one broker process back up.
 
-## 15. Checklist trước khi kết thúc diễn tập
+## 15. Pre-Completion Drill Checklist
 
-- [ ] Chỉ chạy kill/restart/failover trên sandbox và xác định đúng PID/container.
-- [ ] Ghi rõ broker product/version, HA policy, client version và persistence adapter.
-- [ ] Queue test được provision sẵn; producer gửi persistent messages và commit trước khi crash.
-- [ ] Manifest eventId phân biệt committed, unknown, pending, consumed, expired và DLQ.
-- [ ] Single-node restart dùng lại đúng persistent store.
-- [ ] Consumer in-flight test dừng trước commit và xác minh redelivery.
-- [ ] Classic shared-store master/slave dùng shared filesystem có exclusive lock được hỗ trợ.
-- [ ] Artemis shared-store primary/backup dùng chung journal, paging, large messages và bindings directories.
-- [ ] Artemis replication có coordination/quorum/lock manager; không giả định backup tự promote.
-- [ ] Client factory dùng đúng provider failover URI/topology, credentials và TLS.
-- [ ] Đo T1–T7, RTO, missing committed IDs, duplicate deliveries và business outcomes.
-- [ ] Có test producer commit UNKNOWN, consumer transaction rollback và downstream idempotency.
-- [ ] Chỉ một node active/owner của store tại mọi thời điểm.
-- [ ] Node cũ restart/failback theo HA policy, không giành quyền ghi ngoài thiết kế.
-- [ ] Có runbook cho store recovery, backup activation, client reconnect, duplicate và failback.
-- [ ] Không xóa DLQ/journal/lock hoặc reset counters trước khi bảo toàn bằng chứng.
+- [ ] Executed kill/restart/failover only in sandbox after verifying exact PIDs/containers.
+- [ ] Documented broker product/version, HA policy, client version, and persistence adapter.
+- [ ] Provisioned test queue; producer sent persistent messages and committed before crash.
+- [ ] eventId manifest distinguishes committed, unknown, pending, consumed, expired, and DLQ.
+- [ ] Single-node restart reused the exact persistent store.
+- [ ] Consumer in-flight test paused before commit and verified redelivery.
+- [ ] Classic shared-store master/slave uses a supported shared filesystem with exclusive locks.
+- [ ] Artemis shared-store primary/backup share journal, paging, large messages, and bindings directories.
+- [ ] Artemis replication uses coordination/quorum/lock manager; does not assume blind backup self-promotion.
+- [ ] Client factory uses the right provider failover URI/topology, credentials, and TLS.
+- [ ] Measured T1–T7, RTO, missing committed IDs, duplicate deliveries, and business outcomes.
+- [ ] Tested UNKNOWN producer commits, consumer transaction rollbacks, and downstream idempotency.
+- [ ] Exactly one node active/owning the store at all times.
+- [ ] Old node restarts/fails back per HA policy without seizing write ownership outside design.
+- [ ] Prepared runbooks for store recovery, backup activation, client reconnect, duplicates, and failback.
+- [ ] Preserved DLQ/journals/locks and counters until all evidence was captured.
 
-**Kết luận:** Diễn tập broker bị dừng đột ngột phải kiểm tra hai năng lực độc lập: **crash recovery** phục hồi store của cùng node và **HA failover** chuyển dịch vụ sang backup đã được chuẩn bị đúng. ActiveMQ Classic shared-file-system master/slave dựa vào shared filesystem lock; Artemis shared-store dùng primary/backup cùng data directories, còn replication cần đồng bộ và cơ chế phối hợp activation. Persistent send phải được commit, client phải reconnect đúng topology, transaction in-flight có thể rollback hoặc có kết quả UNKNOWN, và consumer phải idempotent theo eventId. Chỉ coi diễn tập PASS khi có manifest, timeline, queue/broker evidence và business outcomes đối soát được.
+**Conclusion:** An abrupt broker termination drill must test two independent capabilities: **crash recovery** restoring a single node's store, and **HA failover** transferring service to a properly prepared backup. ActiveMQ Classic shared-file-system master/slave relies on shared filesystem locks; Artemis shared-store uses primary/backup on shared data directories, while replication requires synchronization and an activation coordination mechanism. Persistent sends must be committed, clients must reconnect using the right topology, in-flight transactions may roll back or yield UNKNOWN outcomes, and consumers must be idempotent by eventId. Mark a drill PASS only when backed by a manifest, timeline, queue/broker evidence, and reconciled business outcomes.
 
-## Tài liệu kỹ thuật tham khảo
+## Technical References
 
 - [ActiveMQ Classic — Shared File System Master Slave](https://activemq.apache.org/components/classic/documentation/shared-file-system-master-slave)
 - [ActiveMQ Classic — Failover Transport Reference](https://activemq.apache.org/components/classic/documentation/failover-transport-reference)

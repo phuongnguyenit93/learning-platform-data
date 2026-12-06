@@ -1,125 +1,125 @@
-# Đồng nhất flush với commit hoặc với độ bền trên thiết bị
+# Equating Flush With Commit or With Device Durability
 
-Một lập trình viên gọi `entityManager.flush()` sau khi thêm đơn hàng và thấy câu `INSERT` xuất hiện trong SQL log. Họ kết luận đơn hàng đã lưu an toàn, trả `201 Created` rồi gửi email xác nhận. Ngay sau đó, transaction bị rollback vì một constraint khác hoặc một exception phát sinh khi commit. Email đã gửi, nhưng đơn hàng không tồn tại. Ở tầng thấp hơn, một lời gọi `OutputStream.flush()` có thể làm dữ liệu rời bộ đệm Java mà vẫn chưa bảo đảm dữ liệu sống sót nếu máy mất điện.
+A developer calls `entityManager.flush()` after adding an order and sees the `INSERT` statement appear in the SQL log. They conclude the order is safely saved, return `201 Created`, and send a confirmation email. Immediately afterward, the transaction rolls back due to another constraint or an exception raised at commit time. The email was sent, yet the order does not exist. At a lower layer, an `OutputStream.flush()` call may push data out of a Java buffer without guaranteeing that the data survives a power loss.
 
-Lỗi thiết kế ở đây là dùng một từ **flush** để chỉ ba cam kết rất khác nhau: **đẩy dữ liệu khỏi bộ đệm**, **hoàn tất transaction** và **bảo toàn dữ liệu trên phương tiện lưu trữ sau sự cố**. Chúng không tương đương; để ứng dụng Java hoạt động đúng phải xác định rõ ranh giới nào đang được bảo đảm.
+The design pitfall here is using a single word—**flush**—to mean three very different guarantees: **pushing data out of a buffer**, **completing a transaction**, and **preserving data on storage media after a crash**. They are not equivalent; for a Java application to behave correctly, it must identify exactly which boundary is being guaranteed.
 
-Bài thuộc chương **Lỗi thiết kế** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Mô-đun cung cấp kiến thức về lưu trữ dữ liệu bền vững, từ mô hình dữ liệu, lược đồ, truy vấn, chỉ mục đến transaction, isolation, concurrency; người học thiết kế persistence boundary cho Java, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng. Mục tiêu bài này là **nhận diện sự khác biệt về semantics và thiết kế lời hứa với nghiệp vụ ở đúng ranh giới commit/durability**, chứ không chỉ ghi nhớ tên API.
+This lesson belongs to the **Design Pitfalls** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module covers durable data storage from data models, schemas, queries, and indexes to transactions, isolation, and concurrency; learners design persistence boundaries for Java, handle connection failures, schema evolution, security, backups, and performance tuning. This lesson's goal is to **recognize semantic differences and design business promises at the right commit/durability boundary**, rather than merely memorizing API names.
 
-Ví dụ chính sử dụng Spring, JPA/Hibernate, JDBC và PostgreSQL. Hành vi cụ thể của `flush`, constraint, độ bền và replication phụ thuộc ORM/provider, phiên bản DBMS, cấu hình transaction và hệ thống lưu trữ. Không suy từ một ví dụ PostgreSQL sang tất cả database hoặc tất cả phương tiện lưu trữ.
+The main examples use Spring, JPA/Hibernate, JDBC, and PostgreSQL. Exact behavior of `flush`, constraints, durability, and replication depends on the ORM/provider, DBMS version, transaction configuration, and storage system. Do not generalize from a single PostgreSQL example to all databases or all storage media.
 
-## 1. Nhìn toàn bộ đường đi của một lần ghi
+## 1. Seeing the Full Path of a Write
 
-Một thao tác ghi thông thường đi qua nhiều lớp đệm và nhiều ranh giới xác nhận:
+A typical write operation passes through multiple buffer layers and confirmation boundaries:
 
 ```text
 Java application
-  |  sửa entity / gọi repository.save(...)
+  |  mutate entity / call repository.save(...)
   v
 JPA persistence context (managed state, dirty checking)
-  |  EntityManager.flush(): đồng bộ các thay đổi thành SQL
+  |  EntityManager.flush(): synchronize changes into SQL
   v
 JDBC driver / network / PostgreSQL transaction
-  |  INSERT/UPDATE/DELETE có thể đã thực thi nhưng CHƯA COMMIT
+  |  INSERT/UPDATE/DELETE may have executed but NOT YET COMMITTED
   v
 PostgreSQL shared buffers + WAL buffers
-  |  COMMIT và xử lý WAL theo chính sách đồng bộ
+  |  COMMIT and WAL handling per sync policy
   v
 OS page cache / filesystem / storage controller / device
   |  fsync / write ordering / cache power-loss protection
   v
-Nơi có thể phục hồi dữ liệu sau loại sự cố được giả định
+Where data can be recovered after the assumed failure class
 ```
 
-**Đây là sơ đồ logic, không phải lịch ghi vật lý cố định.** PostgreSQL có thể ghi trang dữ liệu trước hoặc sau commit tùy checkpoint/background writer; quy tắc bảo toàn transaction dựa vào WAL và recovery, không đòi từng data page được ghi ngay khi `COMMIT`. JDBC cũng không nhất thiết có một lớp đệm giống persistence context của JPA.
+**This is a logical diagram, not a fixed physical write schedule.** PostgreSQL may write data pages before or after commit depending on checkpoints/background writer; transaction preservation relies on WAL and recovery, without requiring every data page to be written immediately at `COMMIT`. JDBC also does not necessarily have a buffering layer like JPA's persistence context.
 
-Một sơ đồ ngắn mô tả các thời điểm:
+A short sequence diagram illustrates the timing:
 
 ```mermaid
 sequenceDiagram
     participant Java as Java / JPA
     participant PG as PostgreSQL
     participant Disk as WAL / storage
-    Java->>Java: persist(order), thay đổi managed state
-    Java->>PG: flush() sinh và gửi SQL
-    PG-->>Java: SQL thực thi trong transaction chưa commit
-    Note over PG: Row/lock có thể tồn tại trong transaction
+    Java->>Java: persist(order), mutate managed state
+    Java->>PG: flush() generates and sends SQL
+    PG-->>Java: SQL executes inside uncommitted transaction
+    Note over PG: Rows/locks may exist inside the transaction
     Java->>PG: COMMIT
-    PG->>Disk: Ghi/đồng bộ WAL theo cấu hình
-    Disk-->>PG: Xác nhận ở mức cam kết đã cấu hình
-    PG-->>Java: COMMIT được xác nhận
+    PG->>Disk: Write/sync WAL per configuration
+    Disk-->>PG: Confirmation at configured durability level
+    PG-->>Java: COMMIT acknowledged
 ```
 
-Nếu transaction bị rollback sau `flush`, chuỗi từ `COMMIT` trở xuống **không diễn ra như một commit thành công**. Nếu mất kết nối đúng lúc commit, Java có thể **không biết** database đã commit chưa; ngoại lệ không chứng minh chắc chắn rollback.
+If the transaction rolls back after `flush`, the sequence from `COMMIT` downward **does not occur as a successful commit**. If connectivity drops right at commit, Java may **not know** whether the database committed; an exception does not prove rollback with certainty.
 
-## 2. Bảng đối chiếu: `flush`, SQL execution, `commit`, `fsync`
+## 2. Comparison Table: `flush`, SQL Execution, `commit`, `fsync`
 
-| Mốc | Ý nghĩa | Đã có thể rollback? | Đã công khai cho transaction khác? | Đã bền vững khi mất điện? |
+| Milestone | Meaning | Can It Still Roll Back? | Visible to Other Transactions? | Durable Across Power Loss? |
 |---|---|---|---|---|
-| JPA `persist`/thay đổi entity | Đăng ký trạng thái trong persistence context; SQL có thể chưa chạy | Có, nếu trong transaction | Thông thường chưa | **Không được bảo đảm** |
-| JPA `flush()` hoàn tất | Đồng bộ thay đổi còn chờ thành SQL và thực thi trong transaction | **Có**, nếu chưa commit | Thông thường chưa với PostgreSQL MVCC | **Không được bảo đảm** |
-| JDBC `executeUpdate` trong transaction thủ công | Statement đã được DB xử lý theo kết quả trả về | Có, khi chưa commit | Thông thường chưa | **Không được bảo đảm** |
-| Transaction `COMMIT` thành công | DB kết thúc transaction, áp dụng quy tắc visibility và durability theo cấu hình | Không thể rollback transaction đã commit | Được thấy theo isolation/snapshot và routing phù hợp | **Phụ thuộc chính sách commit và lớp lưu trữ** |
-| WAL flush/fsync thành công | WAL cần thiết được đồng bộ đến tầng lưu trữ theo giao thức OS/DB | Không phải thao tác commit của Java | Không tự làm transaction có thể đọc nếu chưa commit | Là thành phần quan trọng cho **crash durability**, với giả định storage trung thực |
-| File stream `flush()` | Đẩy byte khỏi bộ đệm do stream/writer quản lý | Không phải DB transaction | Phụ thuộc app đọc file | Không tương đương `fsync` |
-| `FileChannel.force(true)` | Yêu cầu đồng bộ nội dung và metadata file theo semantics nền tảng | Không liên quan trực tiếp tới DB rollback | Tùy filesystem | Mạnh hơn `flush`, nhưng vẫn phụ thuộc OS/filesystem/device |
+| JPA `persist`/entity mutation | Registers state in persistence context; SQL may not have run | Yes, if inside transaction | Normally not yet | **Not guaranteed** |
+| JPA `flush()` completes | Syncs pending changes to SQL and executes in transaction | **Yes**, while uncommitted | Normally not under PostgreSQL MVCC | **Not guaranteed** |
+| JDBC `executeUpdate` in manual tx | Statement processed by DB per return count | Yes, while uncommitted | Normally not yet | **Not guaranteed** |
+| Transaction `COMMIT` succeeds | DB ends transaction, applies visibility and durability rules per config | Committed transaction cannot roll back | Visible per appropriate isolation/snapshot and routing | **Depends on commit policy and storage stack** |
+| WAL flush/fsync succeeds | Required WAL synced to storage layer per OS/DB protocol | Not a Java commit operation | Does not make uncommitted tx readable | Critical component for **crash durability**, assuming honest storage |
+| File stream `flush()` | Pushes bytes out of stream/writer-managed buffer | Not a DB transaction | Depends on file-reading app | Not equivalent to `fsync` |
+| `FileChannel.force(true)` | Requests syncing file contents and metadata per platform semantics | Not directly tied to DB rollback | Filesystem-dependent | Stronger than `flush`, still depends on OS/filesystem/device |
 
-**Điểm cốt lõi:** hoàn thành một giai đoạn chỉ chứng minh cam kết của **giai đoạn đó**, không tự nâng lên cam kết ở giai đoạn sau. Ví dụ `flush()` có thể làm lỗi unique xuất hiện sớm, nhưng không phải bằng chứng commit đã thành công; `COMMIT` thành công trên cấu hình bất đồng bộ cũng không luôn đồng nghĩa WAL đã tới storage bền vững theo ngưỡng mà nghiệp vụ kỳ vọng.
+**Core takeaway:** completing one stage proves only **that stage's** guarantee, and does not automatically promote it to a later stage's guarantee. For instance, `flush()` can surface a unique error early, yet is not proof that commit succeeded; a successful `COMMIT` under asynchronous configuration does not always mean WAL has reached durable storage to the level the business expects.
 
-## 3. `EntityManager.flush()` thực sự làm gì?
+## 3. What Does `EntityManager.flush()` Actually Do?
 
-JPA sử dụng **persistence context** để quản lý các entity. Khi code gọi `persist`, `merge`, sửa một managed entity hoặc xóa một entity, provider có thể giữ các thay đổi cho tới khi cần **synchronization** với database. `EntityManager.flush()` yêu cầu provider đồng bộ trạng thái chưa ghi thành những thao tác SQL thích hợp trong **transaction đang hoạt động**.
+JPA uses a **persistence context** to manage entities. When code calls `persist`, `merge`, modifies a managed entity, or removes an entity, the provider can hold changes until **synchronization** with the database is needed. `EntityManager.flush()` instructs the provider to synchronize unwritten state into appropriate SQL operations within the **active transaction**.
 
 ```java
-// Minh họa trong transaction của Spring/JPA
+// Illustration inside a Spring/JPA transaction
 entityManager.persist(order);
 order.setStatus("PENDING");
-entityManager.flush(); // SQL có thể đã được gửi/thực thi.
+entityManager.flush(); // SQL may have been sent/executed.
 
-// Không có COMMIT ở đây; transaction vẫn đang hoạt động.
+// There is no COMMIT here; the transaction is still active.
 ```
 
-Kết quả thường thấy sau `flush`:
+Common outcomes after `flush`:
 
-- Những SQL đang chờ có thể đã chạy; lỗi SQL như vi phạm unique hoặc FK **có thể** xuất hiện tại `flush` thay vì lúc commit.
-- Database có thể đang giữ **row locks, index locks hoặc transaction state** liên quan; transaction khác có thể bị chặn khi tranh chấp.
-- Trong cùng transaction, các câu đọc theo semantics của DB có thể quan sát các thay đổi do chính transaction tạo ra.
-- Với PostgreSQL MVCC, transaction độc lập không được đọc dữ liệu **chưa commit** như một bản ghi đã xác nhận.
-- Nếu transaction rollback, những ghi transactional do `flush` thực thi bị hoàn tác, dù SQL log đã ghi `INSERT` hoặc driver trả về thành công.
+- Pending SQL may have executed; SQL errors such as unique or FK violations **may** surface at `flush` rather than at commit.
+- The database may now hold related **row locks, index locks, or transaction state**; competing transactions can block on contention.
+- Within the same transaction, reads can observe changes made by the transaction itself per DB semantics.
+- Under PostgreSQL MVCC, independent transactions must not read **uncommitted** data as a confirmed record.
+- If the transaction rolls back, transactional writes executed by `flush` are undone, even if SQL logs recorded `INSERT` or the driver returned success.
 
-### 3.1. `flush()` không đồng nghĩa mọi SQL chỉ xuất hiện khi gọi flush
+### 3.1. `flush()` Does Not Mean SQL Only Appears When Calling Flush
 
-Provider có thể tự flush trước một số truy vấn, trước commit hoặc tại những mốc cần có dữ liệu/ID. `FlushModeType.AUTO` cho provider quyền bảo đảm kết quả truy vấn phù hợp với những thay đổi trong persistence context theo hợp đồng; `FlushModeType.COMMIT` có quy tắc quan sát thay đổi khác tùy provider và loại query. Hibernate còn có các chế độ riêng như `ALWAYS` hoặc `MANUAL` theo API của nó.
+The provider may auto-flush before certain queries, before commit, or when data/IDs are needed. `FlushModeType.AUTO` grants the provider authority to keep query results consistent with persistence context changes per contract; `FlushModeType.COMMIT` has different visibility rules depending on provider and query type. Hibernate also has specific modes such as `ALWAYS` or `MANUAL` in its API.
 
-Với một số chiến lược sinh khóa như database `IDENTITY`, provider có thể phải thực hiện `INSERT` sớm để lấy generated ID, **trước một lời gọi flush tường minh**. Vì vậy câu "`save()` luôn chỉ lưu trong RAM cho tới `flush()`" cũng sai. Hãy quan sát SQL thực tế và hiểu strategy cụ thể; không dựa vào số lần gọi `flush()` để đếm SQL đã gửi.
+With certain key-generation strategies like database `IDENTITY`, the provider may have to perform `INSERT` early to fetch the generated ID, **before an explicit flush call**. Thus claiming "`save()` always stays only in RAM until `flush()`" is also wrong. Observe actual SQL and understand the specific strategy; do not count `flush()` calls to count emitted SQL.
 
-### 3.2. `saveAndFlush()` cũng chưa commit
+### 3.2. `saveAndFlush()` Does Not Commit Either
 
-Spring Data JPA cung cấp phương thức như `saveAndFlush`, nhưng ý nghĩa là lưu và kích hoạt flush trong phạm vi transaction thích hợp, **không tự biến một transaction lớn đang mở thành commit**. Nếu service ngoài đã mở `@Transactional`, `repository.saveAndFlush(entity)` tham gia transaction đó; một exception sau đó vẫn có thể khiến toàn bộ công việc rollback.
+Spring Data JPA provides methods like `saveAndFlush`, meaning save and trigger flush within the appropriate transaction scope, **not automatically turning an open larger transaction into a commit**. If an outer service opened `@Transactional`, `repository.saveAndFlush(entity)` joins that transaction; a subsequent exception can still roll back all the work.
 
-Không nên dùng `flush()` sau mỗi lần sửa entity như một cách "chắc ăn". Flush quá nhiều có thể làm giảm khả năng batching, phát SQL sớm, kéo dài lock wait và tăng round trips. Nếu cần phát hiện lỗi constraint sớm trong transaction, flush có thể hữu ích, nhưng **phải chấp nhận transaction chưa hoàn tất và vẫn có thể thất bại sau đó**.
+Do not call `flush()` after every entity change as a "just to be safe" habit. Excessive flushing hurts batching, emits SQL prematurely, prolongs lock waits, and increases round trips. If you need early constraint error detection within a transaction, flushing can help, **but you must accept the transaction is unfinished and can still fail afterward**.
 
-## 4. `COMMIT` xác nhận điều gì trong PostgreSQL?
+## 4. What Does `COMMIT` Confirm in PostgreSQL?
 
-Transaction là đơn vị **atomicity** và **visibility**: PostgreSQL quản lý việc các thay đổi cùng commit hoặc cùng rollback, đồng thời dùng MVCC và isolation để xác định transaction khác được thấy phiên bản hàng nào. `COMMIT` thành công đánh dấu kết thúc transaction ở database. Tuy nhiên, câu hỏi **"thành công" có còn đúng sau mất điện hay failover không?** phải xét chính sách durability đã cấu hình.
+A transaction is the unit of **atomicity** and **visibility**: PostgreSQL ensures changes commit together or roll back together, while using MVCC and isolation to determine which row version other transactions see. A successful `COMMIT` marks the end of the transaction in the database. However, answering **"does 'success' still hold after a power loss or failover?"** requires inspecting the configured durability policy.
 
-### 4.1. Visibility và durability là hai thuộc tính khác nhau
+### 4.1. Visibility and Durability Are Distinct Properties
 
-- **Atomicity:** trong một transaction, không có trạng thái commit nửa bảng A mà rollback nửa bảng B nếu cả hai là thao tác transactional được DB quản lý.
-- **Visibility/isolation:** khi transaction khác thấy phiên bản hàng mới phụ thuộc vào trạng thái commit và snapshot/isolation. Trong PostgreSQL `READ COMMITTED`, câu lệnh mới thường thấy commit đã hoàn tất trước snapshot của câu lệnh đó; một transaction `REPEATABLE READ` với snapshot cũ có thể vẫn thấy phiên bản cũ.
-- **Durability:** với transaction được xác nhận theo mức durability đã cấu hình và giả định storage đáp ứng hợp đồng, WAL/recovery bảo vệ thay đổi trước sự cố thuộc phạm vi hỗ trợ.
+- **Atomicity:** within one transaction, table A cannot end up committed while table B rolls back if both are DB-managed transactional operations.
+- **Visibility/isolation:** when another transaction sees the new row version depends on commit status and snapshot/isolation. Under PostgreSQL `READ COMMITTED`, a new statement generally sees commits completed before that statement's snapshot; a `REPEATABLE READ` transaction with an older snapshot can still see the older version.
+- **Durability:** for transactions acknowledged under the configured durability level and assuming storage honors its contract, WAL/recovery protects changes across crashes within the supported scope.
 
-**Sau `COMMIT`, một replica bất đồng bộ có thể vẫn chưa nhận/applied thay đổi.** Việc đọc replica trả về bản cũ không chứng minh commit trên primary thất bại. Nếu API hứa *read-your-writes*, cần đọc từ nguồn đủ mới hoặc có cơ chế chờ log position/version, không chỉ kiểm tra thời gian SQL.
+**After `COMMIT`, an asynchronous replica may still not have received/applied the change.** Reading stale data from a replica does not prove commit failed on the primary. If an API promises *read-your-writes*, read from a sufficiently fresh source or wait on log position/version rather than checking SQL timing alone.
 
-### 4.2. `COMMIT` vẫn có thể thất bại sau nhiều `flush()` thành công
+### 4.2. `COMMIT` Can Still Fail After Multiple Successful `flush()` Calls
 
-Có thể có lỗi phát sinh ở lúc commit, ví dụ deferred constraint, lỗi I/O hoặc transaction bị đánh dấu rollback-only ở tầng transaction manager. Với Spring, một inner operation lỗi trong transaction `REQUIRED` rồi đánh dấu rollback-only có thể khiến outer service ném `UnexpectedRollbackException` tại ranh giới commit, mặc dù các method repository trước đó đều trả về bình thường.
+Errors can still occur at commit time—for example, deferred constraints, I/O errors, or a transaction marked rollback-only by the transaction manager. In Spring, an inner operation failing inside a `REQUIRED` transaction and marking it rollback-only can cause the outer service to throw `UnexpectedRollbackException` at the commit boundary, even though earlier repository methods returned normally.
 
-Do đó **không phát tín hiệu nghiệp vụ "đã commit" chỉ vì câu SQL cuối hoặc `flush()` hoàn tất**. Bước xác nhận cần đặt tại nơi thực sự sở hữu ranh giới transaction hoặc sau khi một transaction kết thúc thành công; nếu cần tin cậy khi crash, phải thiết kế cơ chế ghi trạng thái/outbox bền vững trong chính transaction.
+Therefore, **never emit a business signal saying "committed" simply because the last SQL statement or `flush()` finished**. Confirmation steps belong where the transaction boundary is genuinely owned or after a transaction finishes cleanly; if crash reliability is required, persist state/outbox intent inside the transaction itself.
 
-## 5. Thử nghiệm Spring/JPA: flush thành công rồi rollback
+## 5. Spring/JPA Experiment: Flush Succeeds, Then Rollback
 
-Xét bảng PostgreSQL đơn giản:
+Consider a simple PostgreSQL table:
 
 ```sql
 CREATE TABLE orders (
@@ -128,7 +128,7 @@ CREATE TABLE orders (
 );
 ```
 
-Entity JPA với khóa được ứng dụng cấp (ví dụ file `OrderEntity.java`):
+JPA entity with application-assigned key (e.g. `OrderEntity.java`):
 
 ```java
 import jakarta.persistence.Column;
@@ -145,7 +145,7 @@ public class OrderEntity {
     @Column(nullable = false)
     private String status;
 
-    protected OrderEntity() {} // JPA cần constructor không đối số.
+    protected OrderEntity() {} // JPA requires a no-arg constructor.
 
     public OrderEntity(Long id, String status) {
         this.id = id;
@@ -154,7 +154,7 @@ public class OrderEntity {
 }
 ```
 
-Service ghi entity rồi cố tình ném lỗi sau flush (ví dụ file `OrderWriteService.java`):
+Service writing an entity then intentionally throwing an error after flush (e.g. `OrderWriteService.java`):
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -170,54 +170,54 @@ public class OrderWriteService {
     @Transactional
     public void createThenFail(long orderId) {
         em.persist(new OrderEntity(orderId, "PENDING"));
-        em.flush(); // INSERT có thể đã chạy; đây KHÔNG PHẢI COMMIT.
+        em.flush(); // INSERT may have run; this is NOT COMMIT.
 
-        // Minh họa một lỗi runtime khác xảy ra sau flush.
+        // Illustrates another runtime error happening after flush.
         throw new IllegalStateException("Business step failed");
     }
 }
 ```
 
-Nếu `createThenFail` được gọi **qua Spring transaction proxy**, không có outer transaction chuyển quyền sở hữu commit, và cấu hình Spring/JPA hoạt động như mong đợi, `IllegalStateException` làm transaction rollback theo quy tắc mặc định cho unchecked exception. Câu `INSERT` có thể nhìn thấy trong log, nhưng sau khi method lỗi, câu đọc từ **transaction/connection khác** sẽ không tìm thấy đơn đã rollback.
+If `createThenFail` is called **through the Spring transaction proxy**, with no outer transaction transferring commit ownership, and Spring/JPA configuration behaves as expected, `IllegalStateException` rolls back the transaction per default unchecked-exception rules. The `INSERT` statement may appear in logs, yet after the method fails, a query from a **different transaction/connection** will not find the rolled-back order.
 
-Điều gì dễ gây hiểu nhầm?
+What easily misleads people?
 
-1. Log `insert into orders...` chỉ chứng minh ORM/driver đã thực thi SQL, không chứng minh dữ liệu đã commit.
-2. Câu `SELECT` chạy ngay trong **chính transaction** có thể thấy bản ghi; đó không phải bằng chứng transaction khác thấy được.
-3. Nếu gọi method bằng **self-invocation** (`this.createThenFail(...)`) thay vì qua Spring proxy, annotation `@Transactional` có thể không được áp dụng theo cách dự kiến. Kiểm tra transaction boundary trong integration test, không suy từ annotation hiện diện.
-4. Nếu ai đó đã gửi email/webhook sau `em.flush()`, rollback database **không thu hồi được** thông điệp đó.
+1. Log `insert into orders...` proves only that the ORM/driver executed SQL, not that data committed.
+2. A `SELECT` executed inside the **same transaction** can see the record; that is not proof another transaction can see it.
+3. Calling the method via **self-invocation** (`this.createThenFail(...)`) instead of through the Spring proxy may prevent `@Transactional` from applying as expected. Verify transaction boundaries in integration tests rather than inferring from annotation presence.
+4. If someone already sent an email/webhook right after `em.flush()`, database rollback **cannot recall** that message.
 
-### 5.1. Cách sử dụng `TransactionTemplate` để kiểm soát ranh giới
+### 5.1. Using `TransactionTemplate` to Control Boundaries
 
-Khi cần xác định rõ điểm kết thúc transaction cho một use-case, có thể dùng Spring `TransactionTemplate` với **đúng `PlatformTransactionManager`**. Ví dụ đoạn sau minh họa logic điều phối bên ngoài transaction:
+When you need to explicitly pinpoint where a transaction ends for a use case, you can use Spring `TransactionTemplate` with the **matching `PlatformTransactionManager`**. The snippet below illustrates orchestration outside the transaction:
 
 ```java
-// Giả định được gọi khi CHƯA có outer transaction và template
-// dùng JpaTransactionManager phù hợp với EntityManager này.
+// Assumes called with NO active outer transaction and template
+// uses the JpaTransactionManager matching this EntityManager.
 Long orderId = transactionTemplate.execute(status -> {
     entityManager.persist(new OrderEntity(501L, "PENDING"));
-    entityManager.flush(); // Kiểm tra sớm một số lỗi SQL.
+    entityManager.flush(); // Early check for some SQL errors.
     return 501L;
-}); // Commit/rollback của transaction do template tạo xảy ra ở đây.
+}); // Commit/rollback of the template-created transaction happens here.
 
-// Điểm này chỉ đạt được nếu transaction do template sở hữu kết thúc thành công.
-// Nhưng gọi HTTP/broker ngay tại đây vẫn có crash window (xem phần outbox).
+// This point is reached only if the template-owned transaction finished cleanly.
+// Calling HTTP/broker right here still has a crash window (see outbox section).
 ```
 
-**Giới hạn quan trọng:** Với propagation `REQUIRED`, `TransactionTemplate` có thể **tham gia transaction đã mở**. Khi đó `execute(...)` trả về **không đồng nghĩa outer transaction đã commit**. Vì vậy ví dụ đặt giả định không có outer transaction và manager tương ứng. `REQUIRES_NEW` có thể tạo transaction độc lập khi được cấu hình đúng, nhưng không dùng nó tùy tiện nếu những thay đổi nghiệp vụ cần atomic với outer transaction.
+**Important limitation:** With propagation `REQUIRED`, `TransactionTemplate` can **join an already-open transaction**. In that case, `execute(...)` returning **does not mean the outer transaction committed**. Hence the example assumes no outer transaction and a matching manager. `REQUIRES_NEW` can create an independent transaction when configured properly, but must not be used casually if business changes must be atomic with the outer transaction.
 
-### 5.2. Flush và commit có thể ném lỗi ở những thời điểm khác nhau
+### 5.2. Flush and Commit Can Throw Errors at Different Times
 
-- Unique constraint **không deferred** thường có thể bị phát hiện trong statement/flush.
-- Optimistic locking/version conflict có thể phát lộ khi ORM flush câu `UPDATE ... WHERE version = ?` và thấy không cập nhật đúng số hàng.
-- Deferred constraint có thể chỉ được kiểm tra khi **commit** (hoặc khi được chuyển sang `IMMEDIATE`), sau khi các `flush` trước đó đều thành công.
-- Các thao tác bên ngoài DB (broker, HTTP) không được transaction manager hoàn tác nếu đã thực hiện riêng.
+- **Non-deferred** unique constraints can typically be caught during statement execution/flush.
+- Optimistic locking/version conflicts can surface when the ORM flushes `UPDATE ... WHERE version = ?` and sees the expected row count was not updated.
+- Deferred constraints may only be checked at **commit** (or when switched to `IMMEDIATE`), after earlier `flush` calls succeeded.
+- Operations outside the DB (brokers, HTTP) are not undone by the transaction manager if already executed separately.
 
-Vì thế cần xử lý và quan sát lỗi **ở cả ranh giới statement/flush lẫn ranh giới transaction**. Bắt exception trong thân method `@Transactional` rồi trả thành công có thể che lỗi thực sự xảy ra khi proxy commit sau khi method target đã return.
+Thus, errors must be handled and observed **at both the statement/flush boundary and the transaction boundary**. Catching exceptions inside a `@Transactional` method body and returning success can hide real errors occurring when the proxy commits after the target method returns.
 
-## 6. JDBC: `executeUpdate`, `executeBatch` và `autoCommit`
+## 6. JDBC: `executeUpdate`, `executeBatch`, and `autoCommit`
 
-Không sử dụng JPA không làm lỗi hiểu nhầm biến mất. Với JDBC và `autoCommit=false`, thực hiện SQL thành công vẫn chưa là commit:
+Not using JPA does not make this confusion disappear. With JDBC and `autoCommit=false`, successful SQL execution still is not a commit:
 
 ```java
 import java.sql.Connection;
@@ -239,12 +239,12 @@ public final class JdbcOrderWriter {
                     "INSERT INTO orders(id, status) VALUES (?, ?)")) {
                 insert.setLong(1, id);
                 insert.setString(2, "PENDING");
-                int rows = insert.executeUpdate(); // Statement thành công.
+                int rows = insert.executeUpdate(); // Statement succeeded.
                 if (rows != 1) {
                     throw new SQLException("Unexpected row count: " + rows);
                 }
 
-                connection.commit(); // Cam kết giao dịch riêng biệt.
+                connection.commit(); // Separate transaction commit.
             } catch (SQLException | RuntimeException failure) {
                 try {
                     connection.rollback();
@@ -258,24 +258,24 @@ public final class JdbcOrderWriter {
 }
 ```
 
-Mẫu này làm rõ: `executeUpdate()` hoàn tất trước `connection.commit()`; statement success không bảo đảm transaction success. Nếu `commit()` ném lỗi kết nối, **outcome có thể chưa xác định**, việc `rollback()` trong `catch` không chứng minh commit chưa xảy ra. Với nghiệp vụ không được lặp, cần operation ID và đối soát thay vì gọi `createOrder` lại bằng ID khác ngay lập tức.
+This pattern clarifies: `executeUpdate()` completes before `connection.commit()`; statement success does not guarantee transaction success. If `commit()` throws a connection error, the **outcome may be unknown**; calling `rollback()` in `catch` does not prove commit never occurred. For non-repeatable business operations, use an operation ID and reconcile rather than immediately retrying `createOrder` with another ID.
 
-`executeBatch()` tương tự: kết quả batch/row counts không phải bằng chứng transaction đã commit. Batch còn có hành vi thất bại giữa chừng phụ thuộc driver và cấu hình; phải xét phạm vi transaction, kết quả statement, rollback và trạng thái connection sau lỗi. Không đọc mỗi mảng `updateCounts` rồi kết luận toàn bộ dữ liệu đã bền vững.
+`executeBatch()` is similar: batch/row-count results are not proof the transaction committed. Batches also have mid-batch failure behaviors depending on driver and configuration; you must inspect transaction scope, statement outcomes, rollback, and post-error connection state. Do not read only the `updateCounts` array and conclude all data is durable.
 
-### 6.1. Nhưng JDBC `autoCommit=true` thì sao?
+### 6.1. What About JDBC `autoCommit=true`?
 
-Theo mặc định JDBC connection thường ở chế độ **auto-commit**: mỗi statement hoàn tất được coi là một transaction và driver/database thực hiện commit theo semantics của statement. Điều này khác với ví dụ `setAutoCommit(false)` ở trên. Tuy nhiên:
+By default, a JDBC connection is often in **auto-commit** mode: each completed statement is treated as a transaction, and the driver/database commits per statement semantics. This differs from the `setAutoCommit(false)` example above. However:
 
-- Không được nói "JDBC `executeUpdate` luôn chưa commit" nếu connection đang `autoCommit=true`.
-- Trên statement trả `ResultSet`, thời điểm statement được xem là hoàn tất theo JDBC có thể liên quan đến việc đọc/đóng kết quả; cần quản lý lifecycle đúng.
-- Có commit ngầm sau statement vẫn **không đồng nghĩa có một transaction chung** bao quanh chuỗi `INSERT` rồi `UPDATE` nếu mỗi câu ở auto-commit riêng.
-- Dù database báo statement/commit thành công, mức crash durability vẫn theo DB, WAL, OS và storage configuration.
+- Do not claim "JDBC `executeUpdate` is always uncommitted" if the connection has `autoCommit=true`.
+- On statements returning a `ResultSet`, when a statement is considered complete under JDBC can relate to reading/closing results; manage lifecycles properly.
+- Implicit commit after a statement still **does not create a shared transaction** wrapping an `INSERT` followed by an `UPDATE` if each runs in separate auto-commits.
+- Even when the database reports statement/commit success, crash durability still follows DB, WAL, OS, and storage configuration.
 
-Trong Spring, `JdbcTemplate` thường tham gia transaction do `DataSourceTransactionManager`/`JdbcTransactionManager` quản lý khi có transaction context phù hợp. Không tự gọi `setAutoCommit(true)` hoặc `commit()` trong repository đang được Spring transaction manager quản lý vì có thể phá ranh giới nhất quán do framework sở hữu.
+In Spring, `JdbcTemplate` normally participates in transactions managed by `DataSourceTransactionManager`/`JdbcTransactionManager` when an appropriate transaction context exists. Do not manually call `setAutoCommit(true)` or `commit()` inside a repository managed by Spring's transaction manager, as doing so can break framework-owned consistency boundaries.
 
-## 7. `flush` của stream/file Java khác `fsync`
+## 7. Java Stream/File `flush` Differs From `fsync`
 
-Từ **flush** còn dễ bị lẫn giữa ORM và file I/O. Với một `BufferedOutputStream`, `flush()` chủ yếu yêu cầu chuyển các byte từ **buffer ở phía Java** xuống stream bên dưới. Nó **không có cùng hợp đồng** với một thao tác force/sync xuống phương tiện lưu trữ:
+The word **flush** is also commonly confused between ORMs and file I/O. With a `BufferedOutputStream`, `flush()` primarily requests transferring bytes from the **Java-side buffer** to the underlying stream. It **does not carry the same contract** as forcing/syncing to storage media:
 
 ```java
 import java.io.BufferedOutputStream;
@@ -286,16 +286,16 @@ public void writeReport(String path, byte[] bytes) throws IOException {
     try (FileOutputStream file = new FileOutputStream(path);
          BufferedOutputStream buffered = new BufferedOutputStream(file)) {
         buffered.write(bytes);
-        buffered.flush(); // Đẩy byte khỏi buffered stream; CHƯA đảm bảo fsync.
+        buffered.flush(); // Pushes bytes out of buffered stream; DOES NOT guarantee fsync.
     }
 }
 ```
 
-Sau `flush()`, byte có thể vẫn nằm trong kernel page cache, storage controller cache hoặc thiết bị với chính sách ghi chưa bền. `close()` cũng không nên được xem như một `fsync` có bảo đảm, trừ khi API/nền tảng cụ thể quy định rõ điều đó.
+After `flush()`, bytes may still sit in kernel page cache, storage controller cache, or a device with non-durable write policies. Nor should `close()` be treated as a guaranteed `fsync`, unless a specific API/platform explicitly defines it that way.
 
-### 7.1. `FileChannel.force(true)` tiến gần hơn đến yêu cầu crash durability
+### 7.1. `FileChannel.force(true)` Moves Closer to Crash Durability
 
-Nếu ghi một file quan trọng trên filesystem, Java NIO cung cấp `FileChannel.force(...)`:
+When writing an important file to a filesystem, Java NIO provides `FileChannel.force(...)`:
 
 ```java
 import java.io.IOException;
@@ -314,64 +314,64 @@ public void writeFile(Path path, byte[] bytes) throws IOException {
         while (buffer.hasRemaining()) {
             channel.write(buffer);
         }
-        channel.force(true); // Yêu cầu force nội dung và metadata theo nền tảng.
+        channel.force(true); // Requests forcing contents and metadata per platform.
     }
 }
 ```
 
-Đây vẫn **chưa phải một giao thức cập nhật file nguyên tử và bền vững hoàn chỉnh**: nếu file cũ bị truncate trước khi ghi mới xong và process/máy sập, nội dung có thể dở dang. Với thay thế file cấu hình hoặc snapshot có yêu cầu mạnh, thường cần **ghi file tạm cùng filesystem, force file, atomic rename nếu hỗ trợ và đồng bộ metadata thư mục chứa** theo khả năng hệ điều hành/filesystem. Java không cung cấp hợp đồng portable đơn giản bảo đảm `fsync` directory trên mọi hệ; NFS/object storage/cloud file semantics cần được kiểm tra riêng.
+This is still **not a complete atomic and durable file-replacement protocol**: if the old file is truncated before the new write finishes and the process/machine crashes, contents can be left partial. For replacing config files or snapshots with strong requirements, you typically need to **write a temp file on the same filesystem, force the file, perform an atomic rename if supported, and sync the parent directory metadata** per OS/filesystem capabilities. Java does not provide a simple portable contract guaranteeing directory `fsync` across all systems; NFS/object storage/cloud file semantics must be verified separately.
 
-**Không suy ra `FileChannel.force(true)` có thể chống mọi dạng mất điện hoặc lỗi firmware.** Nó chỉ yêu cầu hệ thống thực hiện đồng bộ theo API và nền tảng; kết quả phụ thuộc vào storage thật, write cache, battery/power-loss protection, filesystem và đường dẫn từ OS tới thiết bị. Tương tự, `OutputStream.flush()` không phải là tương đương với SQL transaction commit hoặc PostgreSQL WAL flush.
+**Do not deduce that `FileChannel.force(true)` protects against every form of power loss or firmware bug.** It only asks the system to synchronize per the API and platform; actual results depend on real storage, write caches, battery/power-loss protection, filesystem, and the path from OS to device. Similarly, `OutputStream.flush()` is not equivalent to SQL transaction commit or PostgreSQL WAL flush.
 
-## 8. WAL, checkpoint và lý do không cần force từng data page lúc commit
+## 8. WAL, Checkpoints, and Why Data Pages Need Not Be Forced at Commit
 
-PostgreSQL dùng **write-ahead log (WAL)** để bảo vệ tính nhất quán và khả năng khôi phục sau sự cố trong phạm vi đã cấu hình. Khi một transaction sửa một trang dữ liệu, WAL mô tả những thay đổi cần thiết để **redo/recovery**. Nguyên tắc write-ahead là WAL tương ứng phải được đồng bộ theo thứ tự cần thiết **trước khi các trang dữ liệu chứa thay đổi đó được coi là an toàn trên storage**.
+PostgreSQL uses a **write-ahead log (WAL)** to protect consistency and crash recovery within its configured scope. When a transaction modifies a data page, WAL records the changes needed for **redo/recovery**. The write-ahead rule states that the corresponding WAL must be synced in the required order **before data pages containing those changes are considered safe on storage**.
 
-Một dòng thời gian điển hình với local synchronous commit:
+A typical timeline with local synchronous commit:
 
 ```text
 T0  BEGIN
-T1  UPDATE orders ...       -- đổi trạng thái trong transaction
-T2  ORM flush()             -- SQL chạy, WAL records được tạo
+T1  UPDATE orders ...       -- state change inside transaction
+T2  ORM flush()             -- SQL runs, WAL records generated
 T3  COMMIT request
-T4  WAL commit record + WAL flush được xử lý theo cấu hình
-T5  PostgreSQL xác nhận COMMIT với client
-T6  Data pages có thể được ghi lúc sau bởi background writer/checkpoint
+T4  WAL commit record + WAL flush processed per config
+T5  PostgreSQL acknowledges COMMIT to client
+T6  Data pages may be written later by background writer/checkpoint
 ```
 
-T2 **không** đồng nghĩa T5. Và T5 **không** đòi toàn bộ data pages đã được ghi vào nơi lưu trữ bền vững: WAL đã được đồng bộ đúng cách cho phép database phục hồi thay đổi sau restart. Một hệ thống có thể có `shared_buffers` chứa trang mới trong RAM trong khi commit đã được xác nhận, miễn thông tin WAL cần phục hồi đáp ứng mức durability đã cam kết.
+T2 **does not** equal T5. And T5 **does not** require all data pages to already be written to durable storage: properly synced WAL allows the database to recover changes after a restart. A system can have `shared_buffers` holding dirty pages in RAM while commit has been acknowledged, provided the WAL information needed for recovery satisfies the promised durability level.
 
-### 8.1. Ba thao tác thường bị đánh đồng
+### 8.1. Three Operations Frequently Conflated
 
-| Thao tác | Mục tiêu | Tại sao chưa đủ một mình? |
+| Operation | Goal | Why Not Sufficient Alone? |
 |---|---|---|
-| **WAL record generation** | Ghi nhận thay đổi vào cơ chế log logic/vật lý bên trong DB | Log có thể mới nằm trong bộ nhớ, chưa được flush bền vững |
-| **WAL write/flush** | Ghi và đồng bộ thông tin log tới mức bảo đảm được cấu hình | Đủ để hỗ trợ recovery khi kết hợp commit protocol; bản thân WAL write của một transaction chưa commit không làm nó thành committed |
-| **Data page checkpoint/writeback** | Đẩy các data pages bẩn ra storage, giới hạn lượng WAL cần replay | Không thay thế đúng thứ tự WAL; các trang có thể được ghi ở thời điểm khác commit |
+| **WAL record generation** | Record changes in the DB's internal logical/physical log | Log may still reside only in memory, not durably flushed |
+| **WAL write/flush** | Write and sync log info up to configured guarantee | Supports recovery when paired with commit protocol; a WAL write for an uncommitted tx alone does not make it committed |
+| **Data page checkpoint/writeback** | Flush dirty data pages to storage, bounding WAL replay needed | Does not replace WAL ordering; pages can be written at times separate from commit |
 
-PostgreSQL còn có **group commit**, cho phép nhiều transaction chia sẻ công việc WAL flush, giảm số lần đồng bộ vật lý. Vì vậy một câu giải thích "mỗi `COMMIT` luôn gọi một `fsync` riêng cho đúng một transaction" cũng là giản lược sai. Cần phân biệt độ bền đạt được với số lần syscall hoặc số lần flush đếm được.
+PostgreSQL also features **group commit**, allowing multiple transactions to share WAL flush work and reducing physical syncs. Therefore, claiming "every `COMMIT` always issues a dedicated `fsync` for exactly one transaction" is also a false oversimplification. Distinguish achieved durability from raw syscall or flush counts.
 
-### 8.2. `fsync`, `full_page_writes` và giả định về storage
+### 8.2. `fsync`, `full_page_writes`, and Storage Assumptions
 
-Với PostgreSQL, các tham số như `fsync`, `full_page_writes` và cơ chế checkpoint ảnh hưởng an toàn khi crash. **Không tắt `fsync` trong production để lấy thêm throughput**: khi hệ điều hành hoặc phần cứng gặp sự cố, thiếu đồng bộ WAL có thể dẫn tới mất giao dịch và thậm chí hỏng cơ sở dữ liệu không thể phục hồi bình thường. `full_page_writes` hỗ trợ bảo vệ trước các vấn đề ghi trang không nguyên tử; không tùy tiện tắt nó như một phép tối ưu mặc định.
+In PostgreSQL, parameters like `fsync`, `full_page_writes`, and checkpoint settings affect crash safety. **Never disable `fsync` in production for extra throughput**: if the OS or hardware fails, missing WAL sync can lose transactions and even corrupt the database beyond normal recovery. `full_page_writes` helps protect against partial/torn page writes; do not casually disable it as a default optimization.
 
-Ngay cả khi DB cấu hình `fsync=on`, hợp đồng crash durability còn phụ thuộc **filesystem, storage controller và thiết bị thực sự tuân thủ yêu cầu flush/sync**. Một bộ điều khiển báo đã ghi bền vững nhưng giữ dữ liệu trong cache dễ mất điện mà không có bảo vệ có thể phá vỡ giả định của database. Không có cấu hình database đơn lẻ nào bảo vệ được mọi tình huống như mất toàn bộ trung tâm dữ liệu, firmware lỗi, administrator xóa nhầm hoặc ransomware; các rủi ro đó cần replication, backup/PITR và phân tách quyền phù hợp.
+Even when the DB configures `fsync=on`, the crash durability contract still depends on **the filesystem, storage controller, and device actually honoring flush/sync requests**. A controller claiming durable writes while keeping data in volatile cache without power-loss protection can break the database's assumptions. No single database setting protects against every scenario such as losing an entire data center, firmware bugs, accidental admin deletions, or ransomware; those risks require replication, backups/PITR, and proper privilege separation.
 
-## 9. `synchronous_commit` và các mức xác nhận ghi của PostgreSQL
+## 9. `synchronous_commit` and PostgreSQL Write Acknowledgment Levels
 
-Thông số `synchronous_commit` kiểm soát **mốc nào PostgreSQL chờ trước khi xác nhận commit**. Nó không cùng nghĩa với JPA `flush`. Bảng dưới tập trung vào những cách hiểu quan trọng; việc chờ remote chỉ có ý nghĩa đầy đủ khi `synchronous_standby_names` và các standby đồng bộ được cấu hình thích hợp.
+The `synchronous_commit` setting controls **which milestone PostgreSQL waits for before acknowledging commit**. It does not share the same meaning as JPA `flush`. The table below focuses on key interpretations; remote waiting is fully meaningful only when `synchronous_standby_names` and synchronous standbys are configured properly.
 
-| Giá trị `synchronous_commit` | Điều kiện xác nhận chính | Điều không được suy ra |
+| `synchronous_commit` Value | Primary Acknowledgment Condition | What Must Not Be Inferred |
 |---|---|---|
-| `off` | Có thể xác nhận commit **trước khi WAL commit được flush bền vững tại local** | Không được coi mọi commit đã ACK đều sống sót sau OS crash; PostgreSQL vẫn bảo vệ tính nhất quán transaction theo thiết kế, nhưng có thể mất giao dịch gần nhất |
-| `local` | Chờ WAL được flush ở primary/local | Không chờ standby đồng bộ; không cam kết mất region/primary vẫn không mất dữ liệu |
-| `on` | Chờ local WAL flush; nếu có synchronous standbys cấu hình, chờ mức flush remote tương ứng | Không phải mọi read replica đều đã apply dữ liệu; remote ACK tùy cấu hình sync replication |
-| `remote_write` | Khi sync standby được cấu hình, chờ standby ghi WAL tới OS, chưa nhất thiết flush bền vững | Standby OS crash có thể làm mất WAL mới chưa được flush; đừng gọi đây là remote durable flush |
-| `remote_apply` | Khi sync standby được cấu hình, chờ standby apply WAL theo mức xác nhận được yêu cầu | Không bảo đảm mọi replica khác cũng bắt kịp; không thay thế backup hoặc transaction phân tán toàn hệ |
+| `off` | May acknowledge commit **before commit WAL is durably flushed locally** | Do not assume every ACKed commit survives an OS crash; PostgreSQL preserves transactional consistency by design, yet recent transactions can be lost |
+| `local` | Waits for WAL flush on primary/local | Does not wait for synchronous standby; does not promise zero data loss upon region/primary loss |
+| `on` | Waits for local WAL flush; if synchronous standbys configured, waits for corresponding remote flush | Not all read replicas have applied data; remote ACK depends on sync replication setup |
+| `remote_write` | When sync standby configured, waits for standby to write WAL to OS, not necessarily durable flush | Standby OS crash can lose unflushed recent WAL; do not call this remote durable flush |
+| `remote_apply` | When sync standby configured, waits for standby to apply WAL per requested ACK level | Does not guarantee every other replica caught up; does not replace backups or system-wide distributed transactions |
 
-Với `synchronous_standby_names` không được cấu hình, các mức remote **không tự tạo thêm standby đồng bộ**; không nên kết luận `remote_apply` có bảo đảm remote nếu không có cấu hình và mục tiêu phù hợp. Cần kiểm tra cluster settings, số standby/quorum, topology và thực nghiệm failover. Giá trị `on` trong cài đặt thông thường với `fsync=on` và storage đáng tin cậy hỗ trợ **local crash durability** sau commit ACK, nhưng không đồng nghĩa dữ liệu đã tồn tại ở nhiều region.
+Without `synchronous_standby_names` configured, remote modes **do not automatically create synchronous standbys**; do not conclude `remote_apply` gives remote guarantees without proper configuration and targets. Inspect cluster settings, standby count/quorum, topology, and run failover tests. The value `on` in typical setups with `fsync=on` and reliable storage supports **local crash durability** after commit ACK, yet does not mean data exists across multiple regions.
 
-### 9.1. Ví dụ khảo sát cấu hình, không chỉnh tham số bừa bãi
+### 9.1. Example Inspecting Configuration Without Blindly Changing Parameters
 
 ```sql
 SHOW fsync;
@@ -381,7 +381,7 @@ SHOW synchronous_standby_names;
 SHOW wal_level;
 ```
 
-Các lệnh `SHOW` chỉ đọc cấu hình đang có; cần xác minh trên đúng primary/cluster và hiểu quyền/cấu hình động. Trong môi trường có replication, quan sát trạng thái standby:
+`SHOW` commands only read active configuration; verify on the right primary/cluster and understand permissions/dynamic config. In replicated environments, inspect standby state:
 
 ```sql
 SELECT application_name,
@@ -394,47 +394,47 @@ SELECT application_name,
 FROM pg_stat_replication;
 ```
 
-Sự hiện diện của một hàng trong `pg_stat_replication` không chứng minh standby đó đang là synchronous standby theo policy. Cần đọc `sync_state`, config và topology; các LSN là vị trí WAL theo từng giai đoạn **gửi, ghi, flush, replay**. **Replay/apply** khác **flush**, và câu SELECT trên một replica bất đồng bộ còn có độ trễ theo chính nó.
+A row appearing in `pg_stat_replication` does not prove that standby is a synchronous standby per policy. Read `sync_state`, config, and topology; LSNs indicate WAL positions at **sent, write, flush, and replay** stages. **Replay/apply** differs from **flush**, and a SELECT on an asynchronous replica carries its own lag.
 
-### 9.2. Tại sao `synchronous_commit=off` không phải "flush nhanh hơn nhưng vẫn chắc chắn"?
+### 9.2. Why `synchronous_commit=off` Is Not "Faster Flush Yet Still Guaranteed"
 
-Trong chế độ async commit, PostgreSQL có thể phản hồi thành công trước khi WAL commit đã được flush vào storage bền vững. Nếu server/process lỗi theo dạng làm mất những buffer chưa đồng bộ trước lúc WAL writer kịp flush, các transaction đã ACK gần đây **có thể biến mất sau recovery**. PostgreSQL cố gắng bảo toàn trạng thái nhất quán (không tạo một nửa transaction đã commit), nhưng **mất những commit được ứng dụng tin là thành công** có thể không được nghiệp vụ chấp nhận.
+In async commit mode, PostgreSQL can respond with success before the commit WAL record has been flushed to durable storage. If the server/process crashes in a way that loses unsynced buffers before the WAL writer flushes them, recently ACKed transactions **can vanish after recovery**. PostgreSQL strives to preserve consistent state (no half-committed transactions), yet **losing commits the application believed succeeded** may be unacceptable to the business.
 
-Không có một con số cố định "chỉ mất đúng X mili giây" áp dụng cho mọi cấu hình/sự cố. Ngay cả nếu rủi ro nhỏ trong benchmark, với giao dịch tài chính, đặt hàng, phát hành token hoặc cấp quyền, việc trả thành công nhưng không còn bản ghi sau crash có thể phá vỡ hợp đồng API. Chỉ thay đổi mức xác nhận khi đã đánh giá RPO, consistency, failover và sự chấp thuận của owner dữ liệu.
+There is no fixed constant like "only loses exactly X milliseconds" valid across all configurations and failures. Even if the risk appears small in benchmarks, for financial transactions, ordering, token issuance, or granting permissions, returning success with no surviving record after a crash can break the API contract. Only alter acknowledgment levels after evaluating RPO, consistency, failover, and data owner approval.
 
-## 10. Ma trận sự cố: tầng nào đã được bảo đảm?
+## 10. Failure Matrix: Which Layer Is Guaranteed?
 
-| Tình huống | `flush()` hoàn tất nhưng chưa commit | Commit ACK với local WAL flush và storage đúng hợp đồng | Điều cần bổ sung |
+| Scenario | `flush()` Completed, Not Committed | Commit ACK With Local WAL Flush and Compliant Storage | What Must Be Added |
 |---|---|---|---|
-| Exception trong transaction rồi rollback | Các thay đổi transactional bị rollback | Không áp dụng nếu chưa commit | Kiểm tra trạng thái nghiệp vụ và side effects đã phát |
-| Process Java chết trước commit | DB phát hiện kết nối kết thúc và rollback transaction chưa commit theo hành vi transaction | Commit đã hoàn tất trước khi Java chết không bị "uncommit" | Idempotency và đối soát khi caller không nhận ACK |
-| PostgreSQL process crash rồi restart | Thay đổi chưa commit không trở thành committed | WAL recovery thường khôi phục các commit đã xác nhận theo chính sách | Test recovery, backups, quản lý lỗi kết nối |
-| Mất điện OS/host | Flush không bảo vệ những SQL chưa commit | Mong đợi sống sót nếu WAL đã force bền vững và storage tôn trọng flush | Storage power-loss protection, fsync, diễn tập crash |
-| Hỏng toàn bộ disk/host | Không được bảo vệ | Local commit vẫn có thể mất nếu storage vật lý không phục hồi được | Replica đúng cấu hình, backup/PITR ngoài failure domain |
-| Failover sang standby lag | Chưa commit không thể là bản ghi authoritative | Primary có thể đã ACK nhưng standby được promote chưa có commit đó (async replication) | RPO, synchronous replication khi cần, fencing và chọn standby đúng |
-| Người dùng xóa nhầm dữ liệu | Không phải câu hỏi của flush | Lệnh xóa hợp lệ cũng có thể commit và được replicate | Backup lịch sử/PITR, kiểm soát quyền, restore có kiểm chứng |
+| Exception in tx followed by rollback | Transactional changes rolled back | N/A if uncommitted | Verify business state and already-emitted side effects |
+| Java process dies before commit | DB detects closed connection and rolls back uncommitted tx per tx behavior | Commits completed before Java died are not "uncommitted" | Idempotency and reconciliation when caller missed ACK |
+| PostgreSQL process crash then restart | Uncommitted changes do not become committed | WAL recovery typically restores acknowledged commits per policy | Recovery tests, backups, connection-error handling |
+| OS/host power loss | Flush does not protect uncommitted SQL | Expected to survive if WAL forced durably and storage honors flush | Storage power-loss protection, `fsync`, crash drills |
+| Total disk/host failure | Unprotected | Local commits may still be lost if physical storage is unrecoverable | Properly configured replicas, backups/PITR outside failure domain |
+| Failover to lagging standby | Uncommitted cannot be authoritative | Primary may have ACKed while promoted standby lacks that commit (async replication) | RPO, synchronous replication when needed, fencing, proper standby selection |
+| User accidentally deletes data | Not a flush question | Valid deletes commit and replicate as well | Historical backups/PITR, access controls, tested restores |
 
-**Không nhầm process crash với OS/power crash**: dữ liệu đang nằm trong OS page cache có thể còn sau khi chỉ tiến trình Java chết, nhưng không nhất thiết còn sau khi máy mất điện. Tương tự, PostgreSQL process crash có thể recovery từ WAL còn trên disk; mức rủi ro khác với hỏng toàn bộ storage. Mỗi lời hứa "durable" phải nêu rõ **loại sự cố được chịu đựng**.
+**Do not confuse a process crash with an OS/power crash**: data sitting in the OS page cache may survive if only the Java process dies, yet not necessarily survive machine power loss. Likewise, a PostgreSQL process crash can recover from on-disk WAL; its risk profile differs from losing all storage. Every "durable" promise must state **which failure class is tolerated**.
 
-### 10.1. Một hệ thống có nhiều mức bền vững đồng thời
+### 10.1. A System Has Multiple Concurrent Durability Layers
 
-Một yêu cầu có thể đạt **local commit ACK** nhưng chưa đạt các điều kiện khác:
+A request may reach **local commit ACK** while still missing other conditions:
 
-- Chưa sao chép đủ tới vùng khác để đáp ứng RPO thảm họa.
-- Read replica đang phục vụ GET vẫn chưa replay bản ghi.
-- Transactional outbox đã có event nhưng dispatcher chưa publish.
-- Backup gần nhất không có WAL tương ứng với thời điểm commit.
-- Consumer downstream chưa xử lý và vẫn có thể retry hoặc nhận message trùng.
+- Not yet replicated sufficiently to another region to meet disaster RPO.
+- A read replica serving GETs has not replayed the record yet.
+- The transactional outbox holds the event, yet the dispatcher has not published it.
+- The latest backup lacks WAL covering the commit timestamp.
+- Downstream consumers have not processed it yet and may retry or receive duplicates.
 
-Do đó, dùng các trạng thái cụ thể như **`committed_locally`**, **`replicated_to_quorum`** (chỉ khi có bằng chứng và cấu hình), **`published`**, **`consumed`** thay vì một trạng thái mơ hồ `flushed=true`. Không tự coi `replicated_to_quorum` là durable theo mọi loại sự cố nếu hệ thống chưa xác định chính xác mức ACK của quorum.
+Therefore, use explicit states such as **`committed_locally`**, **`replicated_to_quorum`** (only when backed by evidence and configuration), **`published`**, and **`consumed`** rather than an ambiguous `flushed=true`. Do not automatically treat `replicated_to_quorum` as durable against every failure class if the system has not verified the exact quorum ACK level.
 
-## 11. Deferred constraints và giá trị tăng tự động: hai bẫy khi kiểm thử flush
+## 11. Deferred Constraints and Auto-Increment Values: Two Traps When Testing Flush
 
-Một số ràng buộc được kiểm tra ngay khi statement thực thi; những ràng buộc được thiết kế `DEFERRABLE` có thể được kiểm tra **muộn hơn, tại commit**. Vì vậy câu "flush không ném exception thì mọi constraint đã qua" là sai.
+Some constraints are checked immediately when a statement runs; constraints designed as `DEFERRABLE` can be checked **later, at commit**. Therefore, saying "flush threw no exception, so all constraints passed" is false.
 
-### 11.1. Ví dụ foreign key deferred trong PostgreSQL
+### 11.1. Deferred Foreign Key Example in PostgreSQL
 
-Chạy trong một môi trường thử độc lập:
+Run in an isolated test environment:
 
 ```sql
 CREATE TABLE parent_records (
@@ -451,54 +451,54 @@ CREATE TABLE child_records (
 
 BEGIN;
 INSERT INTO child_records(id, parent_id) VALUES (1, 999);
--- INSERT thành công vì FK được hoãn kiểm tra.
+-- INSERT succeeds because the FK check is deferred.
 
 COMMIT;
--- Lỗi foreign_key_violation (23503) vì parent id=999 không tồn tại.
--- Transaction không được commit thành công.
+-- foreign_key_violation (23503) error because parent id=999 does not exist.
+-- Transaction did not commit successfully.
 ```
 
-Với JDBC hoặc JPA, SQL insert có thể đã hoàn tất, nhưng **lỗi xuất hiện tại `COMMIT`**. Nếu chèn bản ghi `parent_records(999)` trước commit thì ràng buộc có thể được thỏa mãn và transaction thành công. Có thể dùng `SET CONSTRAINTS ... IMMEDIATE` trong một transaction khi cần kích hoạt kiểm tra sớm, nhưng **việc kiểm tra sớm không biến transaction thành đã commit**.
+With JDBC or JPA, the SQL insert may have completed, yet the **error surfaces at `COMMIT`**. Inserting `parent_records(999)` before commit satisfies the constraint and allows the transaction to succeed. `SET CONSTRAINTS ... IMMEDIATE` can be used inside a transaction when early checking is needed, yet **checking early does not make the transaction committed**.
 
-PostgreSQL không cho phép tùy ý deferred tất cả loại constraint theo cùng semantics; ví dụ `NOT NULL` và `CHECK` không giống deferred FK/unique constraint. Khi thiết kế test, phải biết ràng buộc nào kiểm tra tại statement, flush hay commit, thay vì nói mọi validation chờ commit.
+PostgreSQL does not allow arbitrarily deferring all constraint types with identical semantics; for example, `NOT NULL` and `CHECK` differ from deferred FK/unique constraints. When designing tests, know which constraints are checked at statement, flush, or commit rather than assuming all validation waits for commit.
 
-### 11.2. Sequence/identity gaps không chứng minh transaction đã commit
+### 11.2. Sequence/Identity Gaps Do Not Prove Transaction Commit
 
-Trong PostgreSQL, `nextval()`/sequence có tính chất **không transactional như INSERT hàng**: giá trị sequence đã cấp có thể không được hoàn trả khi transaction rollback. Vì thế:
+In PostgreSQL, `nextval()`/sequences are **not transactional like row INSERTs**: issued sequence values are generally not rolled back when a transaction rolls back. Thus:
 
 ```sql
 BEGIN;
 SELECT nextval('order_number_seq');
 ROLLBACK;
--- Lần nextval tiếp theo có thể bỏ qua số vừa được cấp.
+-- Next nextval call may skip the number just issued.
 ```
 
-Ví dụ trên giả định `order_number_seq` đã được tạo trước đó. Một số chiến lược IDENTITY/sequence của ORM cũng tạo **khoảng trống ID** khi rollback, failover hoặc cache ID. Không dựa vào số ID liên tục để chứng minh các row đã commit, cũng không coi gap là bằng chứng DB mất dữ liệu. Nếu nghiệp vụ cần mã hóa đơn liên tục theo quy tắc pháp lý, phải thiết kế cơ chế cấp số riêng và đánh giá concurrency/rollback đúng bản chất.
+This example assumes `order_number_seq` was created beforehand. Certain ORM IDENTITY/sequence strategies also produce **ID gaps** on rollback, failover, or ID caching. Do not rely on contiguous ID numbers to prove rows committed, nor treat gaps as evidence of DB data loss. If business rules require gapless invoice numbers for legal compliance, design a dedicated numbering mechanism and evaluate concurrency/rollbacks properly.
 
-### 11.3. Commit thành công không đồng nghĩa mọi việc trong workflow thành công
+### 11.3. Commit Success Does Not Mean Everything in the Workflow Succeeded
 
-Một local transaction có thể commit các bảng `orders` và `order_items`, nhưng việc gửi email hoặc phát thông điệp sau đó có thể thất bại. Ngược lại, một webhook phát **trước** commit có thể đến nơi khi transaction cuối cùng rollback. Cả hai tình huống đều là khoảng trống giữa **database transaction** và **side effect bên ngoài**; việc gọi thêm `flush` không khắc phục chúng.
+A local transaction can commit `orders` and `order_items`, while subsequent email sending or message publishing fails. Conversely, a webhook sent **before** commit can arrive even when the transaction ultimately rolls back. Both cases represent gaps between the **database transaction** and **external side effects**; adding more `flush` calls fixes neither.
 
-## 12. Sửa lỗi thiết kế bằng transactional outbox và ranh giới rõ ràng
+## 12. Fixing the Design Pitfall With Transactional Outbox and Clear Boundaries
 
-Phản ví dụ dễ gặp:
+Common counterexample:
 
 ```java
 @Transactional
 public void createOrder(OrderEntity order) {
     entityManager.persist(order);
     entityManager.flush();
-    externalEmailClient.sendOrderCreated(order); // Sai ranh giới.
+    externalEmailClient.sendOrderCreated(order); // Wrong boundary.
 
-    // Một thao tác khác có thể thất bại, làm DB rollback.
+    // Another operation may fail, rolling back the DB.
 }
 ```
 
-`flush()` không biến email thành một phần của transaction PostgreSQL. Nếu email đã được gửi rồi DB rollback, người nhận có thông báo về đơn hàng không tồn tại. Nếu thay bằng "gửi email sau commit" đơn thuần, vẫn còn tình huống **commit thành công, process chết trước khi gửi email**. `@TransactionalEventListener(phase = AFTER_COMMIT)` có ích để chỉ chạy listener sau commit theo semantics Spring, nhưng một listener chỉ tồn tại trong memory của process **không phải hàng đợi bền vững** nếu process dừng sau commit.
+`flush()` does not make email part of the PostgreSQL transaction. If the email goes out and the DB rolls back, the recipient receives notification for a nonexistent order. Simply moving to "send email after commit" still leaves the **commit succeeds, process dies before sending email** window. `@TransactionalEventListener(phase = AFTER_COMMIT)` helps run listeners only after commit per Spring semantics, yet an in-memory process listener **is not a durable queue** if the process stops after commit.
 
-### 12.1. Outbox: lưu cả dữ liệu nghiệp vụ và ý định phát event trong một transaction
+### 12.1. Outbox: Storing Both Business Data and Event Intent in One Transaction
 
-Các lệnh DDL sau minh họa một **môi trường độc lập** với ví dụ bảng `orders` ở phần 5; nếu đã có bảng thật, chỉ bổ sung bảng outbox và constraint tương thích, không tạo lại `orders`.
+The following DDL commands illustrate an **independent environment** separate from the `orders` table example in Section 5; if real tables already exist, add only the outbox table and compatible constraints without recreating `orders`.
 
 ```sql
 CREATE TABLE orders (
@@ -526,35 +526,35 @@ VALUES ('5d2546ae-6acd-4c51-858b-234b84b438d1',
 COMMIT;
 ```
 
-Trong **cùng một local PostgreSQL transaction**, hai `INSERT` hoặc cùng commit hoặc cùng rollback. Dispatcher chạy sau đó đọc các outbox records đã commit, publish tới broker và đánh dấu trạng thái theo quy tắc được thiết kế. Nếu dispatcher crash sau khi publish nhưng trước khi ghi nhận đã gửi, event có thể được giao lại: consumer phải **idempotent**, thường khử trùng lặp bằng `event_id`.
+Within the **same local PostgreSQL transaction**, both `INSERT`s either commit together or roll back together. A dispatcher running afterward reads committed outbox records, publishes to the broker, and marks status per designed rules. If the dispatcher crashes after publishing but before recording delivery, the event may be redelivered: consumers must be **idempotent**, typically deduplicating via `event_id`.
 
-Outbox không tự bảo đảm `exactly once` cho mọi hệ thống và cũng không tự tạo transaction xuyên hai database. Nó giải quyết **atomicity giữa dữ liệu nghiệp vụ và ý định phát sự kiện trong một DB**; phần publish/consumer cần retry, kiểm soát duplicate, ordering và reconciliation riêng.
+An outbox does not by itself guarantee `exactly once` across all systems, nor does it create a transaction across two databases. It solves **atomicity between business data and event publishing intent inside one DB**; publishing/consuming still requires retries, duplicate handling, ordering, and reconciliation.
 
-### 12.2. Cẩn trọng với `AFTER_COMMIT` và transaction context
+### 12.2. Caution With `AFTER_COMMIT` and Transaction Context
 
-Khi callback sau commit thực thi trong Spring, transaction đã được hoàn tất về mặt commit của transaction manager, nhưng tài nguyên như connection/session có thể chưa được cleanup ở thời điểm callback chạy. Không suy rằng mọi thao tác ghi database trong callback sẽ tự tạo một transaction độc lập, commit mới. Nếu cần ghi trạng thái khác **sau** commit, sử dụng transaction boundary thích hợp (ví dụ `REQUIRES_NEW` qua proxy/TransactionTemplate) và kiểm tra retry; tuy nhiên một write mới vẫn tạo hai transaction có thể không cùng thành công. Với event quan trọng, outbox thường là cơ chế phù hợp hơn chỉ dùng callback trong memory.
+When a post-commit callback executes in Spring, the transaction has completed from the transaction manager's commit perspective, yet resources like connections/sessions may not yet be cleaned up when the callback runs. Do not assume any database operation inside the callback will automatically open an independent transaction and commit anew. If another state write is needed **after** commit, use an appropriate transaction boundary (e.g., `REQUIRES_NEW` via proxy/`TransactionTemplate`) and verify retries; however, a new write still creates two transactions that may not both succeed. For critical events, an outbox is generally more suitable than relying solely on in-memory callbacks.
 
-## 13. Mất kết nối lúc commit: "không nhận ACK" khác "đã rollback"
+## 13. Disconnection at Commit: "No ACK Received" Differs From "Rolled Back"
 
-Thử xét timeline này:
+Consider this timeline:
 
 ```text
 Java                 Network                  PostgreSQL
  | BEGIN/INSERT/flush --------------------------->|
  |<----------- SQL OK ----------------------------|
  | COMMIT --------------------------------------->|
- |                     [Mất kết nối]              | WAL flush / COMMIT
- |<---- Không nhận được ACK                      | Transaction có thể đã commit
+ |                     [Connection lost]          | WAL flush / COMMIT
+ |<---- No ACK received                           | Transaction may have committed
  |
- | SQLException: connection lost                 |
- | Không đủ bằng chứng rằng DB rollback          |
+ | SQLException: connection lost                  |
+ | Insufficient proof that DB rolled back         |
 ```
 
-Từ góc nhìn ứng dụng, kết quả là **unknown commit outcome**. Có ít nhất hai khả năng: PostgreSQL đã commit nhưng phản hồi bị mất, hoặc transaction chưa commit và bị rollback. Gọi `flush()` trước đó không phân biệt được. Một lần `rollback()` sau khi kết nối đã hỏng cũng không tạo ra lời xác nhận đáng tin rằng commit chưa diễn ra.
+From the application's perspective, the outcome is an **unknown commit outcome**. At least two possibilities exist: PostgreSQL committed and the response was lost, or the transaction did not commit and rolled back. Calling `flush()` earlier cannot distinguish them. Calling `rollback()` after the connection already broke does not produce reliable confirmation that commit never happened.
 
-### 13.1. Thiết kế operation ID ổn định và dữ liệu có thẩm quyền
+### 13.1. Designing Stable Operation IDs and Authoritative Data
 
-Một API ghi quan trọng nên nhận hoặc tạo **operation ID ổn định qua những lần retry của cùng yêu cầu**, cùng một cơ chế kiểm tra idempotency:
+A critical write API should accept or generate an **operation ID stable across retries of the same request**, paired with an idempotency checking mechanism:
 
 ```sql
 CREATE TABLE order_requests (
@@ -564,37 +564,37 @@ CREATE TABLE order_requests (
     status TEXT NOT NULL
 );
 
--- Trong cùng transaction tạo đơn, ghi operation ID và trạng thái;
--- cấu trúc bảng orders/outbox cần được thiết kế tương ứng.
+-- In the same transaction creating the order, write operation ID and status;
+-- orders/outbox table structures must be designed accordingly.
 ```
 
-Luồng xử lý gợi ý:
+Suggested handling flow:
 
-1. Client gửi lại cùng `operation_id` khi không nhận được kết quả; server không tạo ID hoàn toàn khác cho một yêu cầu retry.
-2. Server kiểm tra request hash nếu dùng cùng ID để tránh tái sử dụng ID cho payload khác.
-3. Nếu DB xác nhận operation ID đã commit với kết quả đầy đủ, trả kết quả đã lưu; nếu chắc chắn chưa tạo sau khi đối soát với nguồn ghi có thẩm quyền và trạng thái ổn định, mới thực hiện thao tác idempotent theo quy trình.
-4. Nếu vẫn chưa rõ vì failover, replication lag hoặc mất kết nối kéo dài, trả trạng thái **đang đối soát** theo hợp đồng API thay vì đoán thành công/thất bại.
-5. Theo dõi backlog `commit_unknown` và thời gian xác nhận kết quả; không kết luận "không tồn tại" từ replica bất đồng bộ chưa bắt kịp.
+1. Client resends the same `operation_id` when no result was received; server does not mint a completely different ID for a retry request.
+2. Server checks the request hash when reusing the same ID to prevent ID reuse with a different payload.
+3. If the DB confirms the operation ID committed with a complete result, return the saved result; only when certain it was never created after reconciling against the authoritative write source in a stable state should the idempotent operation execute per workflow.
+4. If still unclear due to failover, replication lag, or prolonged disconnection, return a **reconciliation-pending** status per API contract instead of guessing success/failure.
+5. Track `commit_unknown` backlog and result-confirmation duration; do not conclude "does not exist" from an asynchronous replica that has not caught up.
 
-SQLSTATE class `08` mô tả nhóm lỗi kết nối, nhưng một lỗi kết nối **không tự là retryable ở mức business operation** nếu đã có side effect không idempotent. Ngay cả với SQLSTATE `40001` hoặc `40P01` thường cần retry toàn transaction, phải giới hạn số lần, backoff/jitter và tránh lặp gửi HTTP hoặc email ngoài DB.
+SQLSTATE class `08` describes connection errors, yet a connection error is **not automatically retryable at the business operation level** if non-idempotent side effects may have occurred. Even with SQLSTATE `40001` or `40P01` which typically require retrying the entire transaction, you must cap attempts, apply backoff/jitter, and avoid repeatedly sending external HTTP requests or emails outside the DB.
 
-## 14. Quan sát đúng: đo flush, commit, WAL và kết quả nghiệp vụ riêng
+## 14. Proper Observability: Measure Flush, Commit, WAL, and Business Outcomes Separately
 
-Một dashboard chỉ có `sql_execution_ms` hoặc log `Hibernate: insert ...` không đủ để chứng minh durability. Những tín hiệu có ý nghĩa cần được gắn vào **ranh giới** cụ thể:
+A dashboard showing only `sql_execution_ms` or `Hibernate: insert ...` logs is insufficient to prove durability. Meaningful signals must be tied to specific **boundaries**:
 
-| Tín hiệu / metric gợi ý | Đo ở đâu? | Ý nghĩa và giới hạn |
+| Suggested Signal / Metric | Where Measured? | Meaning and Limitations |
 |---|---|---|
-| `orm_flush_duration` | JPA/Hibernate instrumentation | Thời gian flush/synchronization; không phải transaction commit latency |
-| `db_statement_duration` | JDBC/driver/DB trace | Thời gian statement; có thể gồm network/fetch tùy instrumentation |
-| `db_transaction_commit_duration` | Transaction manager/driver có instrumentation thật | Thời gian xử lý commit và nhận ACK; không chứng minh toàn cụm/region an toàn |
-| `db_transactions_committed_total` | Nguồn DB hoặc transaction manager với định nghĩa rõ | Đếm commit; nếu lấy từ app phải phân biệt commit outcome unknown |
-| `db_transactions_rolled_back_total` | DB hoặc transaction manager | Đếm rollback, không suy ra mọi rollback là lỗi hệ thống |
-| `commit_unknown_total` | Ranh giới API/service khi mất ACK | Cần đối soát, không tự tăng success/failure business một cách chắc chắn |
-| WAL bytes / flush / sync time | PostgreSQL statistics và OS/storage metrics | Giúp tìm bottleneck log; **không thay thế kiểm thử crash durability** |
-| Replica write/flush/replay LSN | PostgreSQL replication statistics | Biết standby ở giai đoạn nào; không phải kết quả read trên mọi replica |
-| Outbox backlog age / publish retries | Dispatcher và broker | Bước downstream chưa hoàn tất dù DB đã commit |
+| `orm_flush_duration` | JPA/Hibernate instrumentation | Time to flush/synchronize; not transaction commit latency |
+| `db_statement_duration` | JDBC/driver/DB trace | Statement duration; may include network/fetch depending on instrumentation |
+| `db_transaction_commit_duration` | Properly instrumented transaction manager/driver | Time to process commit and receive ACK; does not prove whole cluster/region safety |
+| `db_transactions_committed_total` | DB source or clearly defined transaction manager | Commit count; if collected from app, must separate unknown commit outcomes |
+| `db_transactions_rolled_back_total` | DB or transaction manager | Rollback count; do not infer all rollbacks are system failures |
+| `commit_unknown_total` | API/service boundary upon lost ACK | Requires reconciliation; do not automatically increment definite business success/failure |
+| WAL bytes / flush / sync time | PostgreSQL statistics and OS/storage metrics | Helps locate log bottlenecks; **does not replace crash-durability testing** |
+| Replica write/flush/replay LSN | PostgreSQL replication statistics | Shows standby stage; not read freshness on every replica |
+| Outbox backlog age / publish retries | Dispatcher and broker | Downstream steps remain unfinished despite DB commit |
 
-Trong PostgreSQL, có thể đọc những chỉ số transaction tích lũy:
+In PostgreSQL, cumulative transaction counters can be read via:
 
 ```sql
 SELECT datname,
@@ -606,26 +606,26 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ```
 
-**Đây là counter tích lũy**, không phải số transaction/s. Muốn tính rate cần so sánh hai thời điểm hoặc dùng hệ metrics có xử lý reset. Các view như `pg_stat_wal`, `pg_stat_io`, `pg_stat_checkpointer` có thể cung cấp thêm thông tin tùy phiên bản PostgreSQL; cần kiểm tra sự tồn tại, quyền truy cập và cấu hình thu thập số liệu trước khi dùng. Kết hợp thời gian commit của ứng dụng với WAL sync latency và I/O metrics, nhưng **không suy ra causal relationship chỉ vì hai đường biểu đồ tăng cùng lúc**.
+**These are cumulative counters**, not transactions/s. Computing rates requires comparing two timestamps or using a metrics system that handles counter resets. Views such as `pg_stat_wal`, `pg_stat_io`, and `pg_stat_checkpointer` can provide additional details depending on PostgreSQL version; check existence, permissions, and collection configuration before relying on them. Correlate application commit duration with WAL sync latency and I/O metrics, **but do not infer causation merely because two chart lines rise together**.
 
-### 14.1. Không đo commit bằng timer nằm trong thân `@Transactional` một cách máy móc
+### 14.1. Do Not Mechanically Measure Commit With a Timer Inside `@Transactional`
 
-Với Spring proxy-based transaction thông thường:
+With standard Spring proxy-based transactions:
 
 ```text
-Caller -> TransactionInterceptor mở transaction
-           -> target service method chạy và trả về
-           -> TransactionInterceptor commit/rollback
-        -> Caller nhận kết quả hoặc exception
+Caller -> TransactionInterceptor opens transaction
+           -> target service method runs and returns
+           -> TransactionInterceptor commits/rolls back
+        -> Caller receives result or exception
 ```
 
-Một timer đặt **bên trong method target** có thể dừng **trước** khi transaction interceptor thực hiện commit, bỏ sót commit latency và exception xuất hiện tại commit. Đặt timer ở caller **bên ngoài proxy sở hữu transaction**, hoặc instrument chính transaction manager ở vị trí đáng tin; chú ý propagation `REQUIRED` có thể tham gia một transaction lớn hơn do caller bên ngoài sở hữu.
+A timer placed **inside the target method** can stop **before** the transaction interceptor executes commit, missing commit latency and exceptions raised at commit time. Place the timer in the caller **outside the proxy owning the transaction**, or instrument the transaction manager itself reliably; note that propagation `REQUIRED` can join a larger transaction owned by an outer caller.
 
-Đừng gọi metric `flush_success_total` là `durable_writes_total`; đây là **sai hợp đồng dữ liệu quan sát** và có thể khiến cảnh báo hay quyết định khôi phục dựa trên lời hứa không có thật. Nếu cần SLO nghiệp vụ, tính thành công sau outcome đủ tin cậy, xử lý trường hợp commit unknown theo chính sách thay vì đếm mọi SQL success thành business success.
+Do not label a `flush_success_total` metric as `durable_writes_total`; that is an **invalid observability data contract** and can drive alerts or recovery decisions on false promises. For business SLOs, count success only after a sufficiently reliable outcome, handling unknown commits per policy rather than counting every SQL success as business success.
 
-## 15. Kiểm thử từng ranh giới và diễn tập sự cố
+## 15. Testing Each Boundary and Practicing Failure Drills
 
-Để tự kiểm chứng flush khác commit, có thể dùng **hai phiên PostgreSQL độc lập** với isolation mặc định `READ COMMITTED`. Chạy các lệnh trên **database test** đã có bảng `orders`, với ID chưa tồn tại:
+To independently verify flush differs from commit, you can use **two independent PostgreSQL sessions** at default `READ COMMITTED` isolation. Run these commands on a **test database** containing the `orders` table with a nonexistent ID:
 
 **Session A (connection A):**
 
@@ -633,88 +633,84 @@ Một timer đặt **bên trong method target** có thể dừng **trước** kh
 BEGIN;
 INSERT INTO orders(id, status) VALUES (2002, 'PENDING');
 SELECT id, status FROM orders WHERE id = 2002;
--- A nhìn thấy hàng do A vừa ghi.
+-- A sees the row A just wrote.
 
--- Giữ transaction mở trong lúc B đọc.
+-- Keep transaction open while B reads.
 ```
 
-**Session B (connection B, trong lúc A chưa commit):**
+**Session B (connection B, while A has not committed):**
 
 ```sql
 SELECT id, status FROM orders WHERE id = 2002;
--- 0 hàng: không thể thấy INSERT chưa commit của A.
+-- 0 rows: cannot see A's uncommitted INSERT.
 ```
 
-**Quay lại Session A:**
+**Back to Session A:**
 
 ```sql
 ROLLBACK;
--- Thay đổi transactional đã bị hủy.
+-- Transactional change canceled.
 ```
 
-**Session B đọc lại:**
+**Session B reads again:**
 
 ```sql
 SELECT id, status FROM orders WHERE id = 2002;
--- Vẫn 0 hàng, dù INSERT ở A từng hoàn tất.
+-- Still 0 rows, even though INSERT in A previously completed.
 ```
 
-Thí nghiệm này chứng minh **SQL statement success và khả năng nhìn thấy trong cùng transaction không đồng nghĩa commit**, nhưng nó **chưa kiểm tra WAL fsync**. Để thử crash durability, cần phương pháp fail-stop/restart có kiểm soát trên hệ test cùng cấu hình storage, theo đúng khả năng của công cụ và nền tảng. Không tắt nguồn, vô hiệu hóa `fsync` hoặc cố ý phá database production để "kiểm chứng".
+This experiment proves **SQL statement success and same-transaction visibility do not equal commit**, though it **does not test WAL fsync**. To test crash durability, controlled fail-stop/restart methods on a test system matching storage configuration are required, per tool and platform capabilities. Never pull the plug, disable `fsync`, or intentionally break a production database to "verify".
 
-### 15.1. Ma trận kiểm thử cho ứng dụng Java và PostgreSQL
+### 15.1. Test Matrix for Java and PostgreSQL Applications
 
-| Kịch bản | Cách tạo trong môi trường thử | Điều cần xác minh |
+| Scenario | How to Reproduce in Test Environment | What to Verify |
 |---|---|---|
-| JPA flush rồi ném RuntimeException | Gọi `createThenFail` qua Spring proxy | SQL có thể được ghi log nhưng hàng không tồn tại sau rollback |
-| Chỉ nhìn trong transaction A | Chạy SQL hai session như trên | A thấy hàng chưa commit; B không thấy với isolation phù hợp |
-| `saveAndFlush` trong outer `@Transactional` | Flush thành công rồi làm outer fail | Không có commit độc lập chỉ vì repository `saveAndFlush` |
-| Deferred FK | Chạy ví dụ phần 11 | INSERT thành công, commit lỗi và transaction không được xác nhận |
-| Auto-commit JDBC | Đối chiếu `autoCommit=true` và `false` | Chú thích đúng ranh giới transaction của mỗi chế độ |
-| Sequence gap | Gọi `nextval` rồi rollback | Giá trị cấp tiếp theo có thể bị nhảy dù hàng rollback |
-| File stream flush rồi process crash | Ghi thử ở sandbox với close/force khác nhau | Không tuyên bố file crash-durable chỉ dựa trên stream flush |
-| Local synchronous commit crash recovery | Dùng PostgreSQL/volume test có chính sách flush xác định | Đối chiếu các commit đã xác nhận sau recovery, log và WAL |
-| `synchronous_commit=off` trong test | Tạo workload được phép mất dữ liệu, mô phỏng crash an toàn | Nhận diện rủi ro ACK trước WAL flush; không dùng kết quả làm cam kết production |
-| Failover async standby lag | Thử promotion có kiểm soát khi standby chưa bắt kịp | Không suy primary ACK nghĩa standby được chọn đã có bản ghi |
-| Mất kết nối đúng lúc commit | Fault injection ở proxy/network test và operation ID ổn định | Không khẳng định rollback từ exception, truy vấn nguồn authoritative và không tạo duplicate |
-| Event đã gửi trước commit | Publisher test, cố ý rollback DB | Tìm ra event sai, chứng minh cần outbox hoặc protocol thích hợp |
-| Outbox dispatcher crash | Publish rồi dừng trước khi đánh dấu sent | Event có thể lặp và consumer khử trùng lặp theo `event_id` |
+| JPA flush then throw `RuntimeException` | Call `createThenFail` via Spring proxy | SQL may be logged yet row does not exist after rollback |
+| Visible only inside transaction A | Run two-session SQL as above | A sees uncommitted row; B does not under proper isolation |
+| `saveAndFlush` in outer `@Transactional` | Flush succeeds then outer fails | No independent commit just from repository `saveAndFlush` |
+| Deferred FK | Run Section 11 example | INSERT succeeds, commit fails, transaction not confirmed |
+| JDBC auto-commit | Compare `autoCommit=true` and `false` | Document exact transaction boundary of each mode |
+| Sequence gap | Call `nextval` then roll back | Subsequent issued value can skip despite row rollback |
+| File stream flush then process crash | Test in sandbox with varying close/force | Do not claim file is crash-durable from stream flush alone |
+| Local synchronous commit crash recovery | Use test PostgreSQL/volume with defined flush policy | Reconcile acknowledged commits after recovery, logs, and WAL |
+| `synchronous_commit=off` in test | Create loss-tolerant workload, simulate safe crash | Identify risk of ACK before WAL flush; do not generalize as production guarantee |
+| Async standby lag failover | Controlled promotion while standby lags | Do not infer primary ACK means promoted standby has the record |
+| Disconnect right at commit | Fault injection on test proxy/network + stable operation ID | Do not assert rollback from exception; query authoritative source and avoid duplicates |
+| Event sent before commit | Publisher test, force DB rollback | Detect ghost event, proving need for outbox or proper protocol |
+| Outbox dispatcher crash | Publish then stop before marking sent | Event may repeat and consumer deduplicates by `event_id` |
 
-Với Spring integration test, chú ý `@Transactional` đặt trên **test method** có thể khiến framework tự rollback sau test; test như vậy có thể không đi qua commit thật hoặc che lỗi deferred constraint ở commit. Muốn kiểm tra commit boundary, thực thi nghiệp vụ qua transaction manager trong test, **kết thúc transaction thật** và đọc kết quả từ connection/transaction độc lập. Với race condition, dùng latch/barrier thay vì chỉ `Thread.sleep` và hy vọng thứ tự thực thi ngẫu nhiên phù hợp.
+In Spring integration tests, note that `@Transactional` placed on a **test method** can make the framework auto-roll back after the test; such tests may skip real commit or mask deferred constraint failures at commit. To test commit boundaries, execute business logic via the transaction manager in the test, **actually end the transaction**, and read results from an independent connection/transaction. For race conditions, use latches/barriers rather than `Thread.sleep` hoping for lucky execution order.
 
-### 15.2. Các câu khẳng định sai cần loại khỏi code review
+### 15.2. False Claims to Eliminate During Code Review
 
-- **“Đã `flush()` nên dữ liệu chắc chắn nằm trên đĩa.”** Sai với JPA flush và stream flush; ngay cả force/sync có hợp đồng riêng.
-- **“Hibernate đã log INSERT nên đơn hàng đã được tạo thành công.”** Chưa chắc; transaction có thể rollback hoặc commit lỗi.
-- **“`saveAndFlush` là cách ép Spring commit.”** Không; nó không thay ranh giới transaction đang mở.
-- **“`executeBatch` trả update counts thì đã bền vững.”** Không với manual transaction chưa commit.
-- **“`COMMIT` thành công nghĩa mọi read replica đã thấy dữ liệu.”** Không với replication bất đồng bộ hoặc snapshot cũ.
-- **“WAL flush nghĩa mọi data page đã được ghi lên disk.”** Không; recovery từ WAL cho phép page writeback muộn hơn.
-- **“`synchronous_commit=off` vẫn an toàn như `on` chỉ nhanh hơn.”** Không; ACK có thể xuất hiện trước WAL flush bền vững.
-- **“`fsync=off` chỉ mất vài transaction cuối.”** Rất nguy hiểm: có thể làm hỏng database không thể phục hồi bình thường sau crash.
-- **“Không có exception ở `flush()` thì chắc chắn commit sẽ thành công.”** Sai với deferred constraints, rollback-only hoặc lỗi tại commit.
-- **“Mất kết nối lúc commit chứng minh DB chưa ghi.”** Sai; outcome có thể chưa xác định.
-- **“Chạy `ROLLBACK` sau lỗi commit là đủ để biết không có dữ liệu.”** Không nếu commit đã hoàn tất hoặc connection không còn đáng tin.
-- **“Phát event sau flush là an toàn.”** Không; event không được rollback cùng DB và có thể được thấy trước khi dữ liệu commit.
+- **"Called `flush()`, so data is definitely on disk."** False for JPA flush and stream flush; even force/sync carries platform-specific contracts.
+- **"Hibernate logged INSERT, so the order was created successfully."** Not certain; the transaction can roll back or fail at commit.
+- **"`saveAndFlush` is how to force Spring to commit."** No; it does not alter an open transaction boundary.
+- **"`executeBatch` returned update counts, so it is durable."** False for uncommitted manual transactions.
+- **"`COMMIT` succeeded, meaning every read replica sees the data."** False with asynchronous replication or stale snapshots.
+- **"WAL flush means all data pages are written to disk."** No; WAL recovery allows later page writeback.
+- **"`synchronous_commit=off` is just as safe as `on`, only faster."** No; ACK can arrive before durable WAL flush.
+- **"`fsync=off` only loses the last few transactions."** Very dangerous: can corrupt the database beyond normal recovery after a crash.
+- **"No exception on `flush()` means commit will definitely succeed."** False with deferred constraints, rollback-only, or commit-time errors.
+- **"Disconnection at commit proves the DB did not write."** False; the outcome may be unknown.
+- **"Running `ROLLBACK` after a commit error is enough to know no data exists."** No, if commit actually completed or the connection is no longer reliable.
+- **"Publishing an event after flush is safe."** No; events do not roll back with the DB and can be observed before data commits.
 
-## 16. Checklist thiết kế để không đồng nhất flush, commit và durability
+## 16. Design Checklist to Avoid Conflating Flush, Commit, and Durability
 
-1. **Đã xác định API `flush` nào chưa?** `EntityManager.flush`, stream `flush`, JDBC batch flush hay WAL flush có hợp đồng khác nhau.
-2. **Ai sở hữu transaction?** Spring proxy, `TransactionTemplate`, JDBC manual transaction hay auto-commit? Có outer transaction làm đổi mốc commit không?
-3. **Một `flush()` thành công được dùng làm bằng chứng gì?** Chỉ SQL synchronization/early error detection hay đã bị hiểu sai là business success?
-4. **Đã phân biệt visibility và durability?** Có biết transaction khác chỉ thấy dữ liệu theo commit/snapshot/isolation, không phải theo SQL log?
-5. **Deferred constraints và lỗi commit được xử lý chưa?** Test ràng buộc deferred, rollback-only và lỗi ngoài thân `@Transactional` chưa?
-6. **Cấu hình durability PostgreSQL có được xác minh?** `fsync`, `synchronous_commit`, WAL, storage flush semantics, group commit và checkpoint được hiểu đúng chưa?
-7. **RPO/RTO gồm loại sự cố nào?** Process crash, mất điện, mất disk, mất region và lỗi logic có cơ chế riêng chưa?
-8. **Replica nào có thể phục hồi/đọc kết quả mới?** `write_lsn`/`flush_lsn`/`replay_lsn`, synchronous standby policy và failover đã được thử chưa?
-9. **Có side effect trước commit không?** Email, HTTP, broker, cache, ledger ngoài DB có được tách/điều phối qua outbox/idempotency không?
-10. **Commit outcome chưa rõ có đường đối soát không?** Operation ID, nguồn ghi có thẩm quyền, unique constraint, retry budget và khả năng tránh ghi trùng?
-11. **Mốc đo telemetry có đúng không?** SQL duration, flush duration, transaction commit duration và business outcome có được gắn nhãn chính xác?
-12. **File persistence có yêu cầu bền vững riêng không?** Stream flush, `FileChannel.force`, atomic rename, directory metadata và storage controller đã được xét đúng?
-13. **Kiểm thử có đi qua commit thật không?** Hai connection, rollback sau flush, deferred constraint, crash recovery và failover được kiểm chứng ở test/staging?
-14. **Backup/PITR đã được diễn tập chưa?** Local crash durability và replication không thay thế lịch sử backup, phân tách failure domain và quyền restore.
+1. **Have you identified which `flush` API?** `EntityManager.flush`, stream `flush`, JDBC batch flush, and WAL flush have different contracts.
+2. **Who owns the transaction?** Spring proxy, `TransactionTemplate`, manual JDBC transaction, or auto-commit? Could an outer transaction shift the commit point?
+3. **What is a successful `flush()` used to prove?** Only SQL synchronization/early error detection, or is it misused as business success?
+4. **Are visibility and durability separated?** Is it clear other transactions only see data per commit/snapshot/isolation, not SQL logs?
+5. **Are deferred constraints and commit errors handled?** Have deferred constraints, rollback-only, and errors outside the `@Transactional` body been tested?
+6. **Is PostgreSQL durability configuration verified?** Are `fsync`, `synchronous_commit`, WAL, storage flush semantics, group commit, and checkpoints properly understood?
+7. **Which failure classes do RPO/RTO cover?** Do process crashes, power loss, disk loss, region loss, and logic errors each have dedicated mechanisms?
+8. **Which replica can recover/serve new results?** Have `write_lsn`/`flush_lsn`/`replay_lsn`, synchronous standby policy, and failover been tested?
+9. **Are there side effects before commit?** Are external emails, HTTP calls, brokers, caches, and ledgers separated/coordinated via outbox/idempotency?
+10. **Is there a reconciliation path for unknown commit outcomes?** Operation IDs, authoritative write source, unique constraints, retry budgets, and duplicate prevention?
+11. **Are telemetry milestones accurate?** Are SQL duration, flush duration, transaction commit duration, and business outcomes labeled accurately?
+12. **Does file persistence have distinct durability requirements?** Have stream flush, `FileChannel.force`, atomic rename, directory metadata, and storage controller been considered properly?
+13. **Do tests go through actual commit?** Are two connections, rollback after flush, deferred constraints, crash recovery, and failover verified in test/staging?
+14. **Have backups/PITR been rehearsed?** Local crash durability and replication do not replace backup history, failure-domain separation, and restore permissions.
 
-**Kết luận:** Trong thiết kế persistence, **flush là đồng bộ một lớp trạng thái hoặc bộ đệm; commit là kết thúc một transaction; còn durability là bảo đảm có thể phục hồi theo chính sách WAL, đồng bộ storage và loại sự cố được giả định**. Chúng liên quan nhưng không thay thế nhau. Khi phát triển Java với JDBC/JPA/Spring và PostgreSQL, chỉ xác nhận thành công nghiệp vụ ở ranh giới phù hợp, không phát side effect dựa vào `flush()`, xử lý commit outcome chưa rõ bằng idempotency và đối soát, đồng thời thử nghiệm crash/failover với đúng yêu cầu RPO/RTO. Đó là cách tránh biến một thao tác SQL chạy thành công thành **lời hứa bền vững mà hệ thống chưa thực sự bảo đảm**.
-
-
-
-
+**Conclusion:** In persistence design, **flush synchronizes a state or buffer layer; commit completes a transaction; and durability is the guarantee of recoverability under the WAL policy, storage sync behavior, and assumed failure class**. They are related, not interchangeable. When building Java with JDBC/JPA/Spring and PostgreSQL, confirm business success only at the appropriate boundary, never trigger side effects from `flush()`, handle unknown commit outcomes with idempotency and reconciliation, and test crashes/failovers against true RPO/RTO requirements. That avoids turning a successful SQL execution into **a durability promise the system does not actually uphold**.

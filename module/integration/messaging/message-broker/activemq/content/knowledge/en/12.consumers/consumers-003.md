@@ -1,10 +1,10 @@
-# Selector, cú pháp biểu thức và ảnh hưởng đến phân phối thông điệp
+# Selectors, Expression Syntax, and Impact on Message Distribution
 
-## 1. Selector tác động vào bước nào của consumer?
+## 1. At Which Step of the Consumer Does a Selector Take Effect?
 
-**JMS message selector** là điều kiện lọc được cung cấp khi tạo **MessageConsumer/JMSConsumer**. Provider sử dụng biểu thức để chọn message có **JMS headers** hoặc **message properties** phù hợp; selector chuẩn không phân tích JSON, XML hay Java object nằm trong body. Với ActiveMQ Classic và Artemis, sự khác biệt giữa **lọc delivery tới consumer** và **lọc lúc broker route message vào queue** quyết định message không khớp có còn nằm chờ hay không.
+A **JMS message selector** is a filter condition provided when creating a **MessageConsumer/JMSConsumer**. The provider uses the expression to select messages with matching **JMS headers** or **message properties**; standard selectors do not parse JSON, XML, or Java objects inside the body. With ActiveMQ Classic and Artemis, the difference between **filtering delivery to a consumer** and **filtering when the broker routes messages into a queue** determines whether unmatched messages remain waiting.
 
-Ví dụ queue **orders.in** chứa sáu thông điệp:
+For example, the **orders.in** queue contains six messages:
 
 | Message | region | amount (JMS numeric property) | eventType |
 | --- | --- | ---: | --- |
@@ -13,7 +13,7 @@ Ví dụ queue **orders.in** chứa sáu thông điệp:
 | M3 | SG | 700 | OrderPaid |
 | M4 | SG | 400 | OrderCancelled |
 | M5 | TH | 600 | OrderPaid |
-| M6 | VN | *thiếu property* | OrderPaid |
+| M6 | VN | *missing property* | OrderPaid |
 
 Selector:
 
@@ -21,24 +21,24 @@ Selector:
 region = 'VN' AND amount >= 500
 ~~~
 
-chỉ khớp **M1**. M2 không đạt ngưỡng; M3/M4/M5 khác vùng; M6 thiếu amount nên điều kiện amount trả **UNKNOWN**. Khi một queue consumer không nhận M2–M6, các message đó **không tự bị ACK, xóa hoặc gửi DLQ**. Chúng có thể tiếp tục chờ consumer phù hợp.
+matches only **M1**. M2 does not meet the threshold; M3/M4/M5 are from different regions; M6 lacks `amount`, so the `amount` condition evaluates to **UNKNOWN**. When a queue consumer does not receive M2–M6, those messages **are not automatically ACKed, deleted, or sent to a DLQ**. They can remain waiting for a matching consumer.
 
 ~~~mermaid
 flowchart TB
     Q[("Queue orders.in<br/>M1 M2 M3 M4 M5 M6")]
     Q --> A["Consumer A selector<br/>region='VN' AND amount>=500"]
     Q --> B["Consumer B selector<br/>region='SG'"]
-    A --> M1["Nhận M1"]
-    B --> M34["Nhận M3, M4"]
-    Q --> R[("M2 M5 M6 còn chờ")]
-    R --> C["Consumer phù hợp khác<br/>nhận phần dư"]
+    A --> M1["Receives M1"]
+    B --> M34["Receives M3, M4"]
+    Q --> R[("M2 M5 M6 remain waiting")]
+    R --> C["Another matching consumer<br/>receives the remainder"]
 ~~~
 
-Bài thuộc chương **Consumer** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. Phạm vi là cách viết biểu thức đúng, cách JMS đánh giá TRUE/FALSE/UNKNOWN và tác động lên queue/topic, kèm thử nghiệm cụ thể bằng Java/JMS.
+This article belongs to the **Consumer** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. Its scope covers writing valid expressions, how JMS evaluates TRUE/FALSE/UNKNOWN, and effects on queues/topics, along with concrete Java/JMS experiments.
 
-## 2. Khai báo selector đúng API và đúng thời điểm
+## 2. Declaring Selectors with the Right API and Timing
 
-Với **Jakarta Messaging/JMSContext**:
+With **Jakarta Messaging/JMSContext**:
 
 ~~~java
 Queue queue = context.createQueue("orders.in");
@@ -47,7 +47,7 @@ JMSConsumer consumer = context.createConsumer(
         "eventType = 'OrderPaid' AND region = 'VN' AND amount >= 500");
 ~~~
 
-Với API **javax.jms** của Classic 5.x hoặc API Connection/Session tương ứng:
+With the **javax.jms** API of Classic 5.x or equivalent Connection/Session APIs:
 
 ~~~java
 Session session = connection.createSession(
@@ -58,20 +58,20 @@ MessageConsumer consumer = session.createConsumer(
         "eventType = 'OrderPaid' AND region = 'VN' AND amount >= 500");
 ~~~
 
-**Selector được chọn lúc tạo consumer**; các lời gọi **receive()** sau đó dùng điều kiện ấy. JMS không cung cấp cách portable để sửa trực tiếp selector của consumer đang mở. Muốn đổi, đóng consumer hiện tại và tạo consumer mới, tính đến message đang in-flight và transaction/ACK chưa hoàn tất.
+**The selector is chosen when the consumer is created**; subsequent **receive()** calls use that condition. JMS provides no portable way to directly modify the selector of an open consumer. To change it, close the current consumer and create a new one, accounting for in-flight messages and incomplete transactions/ACKs.
 
-Một số provider có thể triển khai selector tại broker để giảm dữ liệu truyền tới client. Nhưng hiệu quả tối ưu này **không đổi ý nghĩa JMS**: message trên **queue** không khớp selector không bị coi là đã xử lý.
+Some providers can evaluate selectors at the broker to reduce data sent to the client. However, this optimization **does not alter JMS semantics**: messages on a **queue** that do not match the selector are not considered processed.
 
-### Phải đặt JMS properties, không chỉ JSON
+### You Must Set JMS Properties, Not Just JSON
 
-Giả sử producer gửi:
+Suppose the producer sends:
 
 ~~~java
 TextMessage message = context.createTextMessage(
         "{\"eventType\":\"OrderPaid\",\"region\":\"VN\",\"amount\":800}");
 ~~~
 
-Selector chuẩn **không truy cập trường bên trong TextMessage**. Producer cần gắn các property độc lập:
+Standard selectors **do not access fields inside a TextMessage**. The producer must attach independent properties:
 
 ~~~java
 message.setStringProperty("eventType", "OrderPaid");
@@ -80,38 +80,38 @@ message.setIntProperty("amount", 800);
 message.setBooleanProperty("urgent", true);
 ~~~
 
-Các property này phải là **hợp đồng giữa producer và consumer**, gồm tên, kiểu, đơn vị và quy tắc khi thiếu giá trị. Không giả định broker tự sao chép các field JSON thành properties.
+These properties must form a **contract between producer and consumer**, including names, types, units, and rules for missing values. Do not assume the broker automatically copies JSON fields into properties.
 
-## 3. Cú pháp SQL-92 subset của JMS selector
+## 3. SQL-92 Subset Syntax of JMS Selectors
 
-Ngôn ngữ selector lấy cảm hứng từ **SQL-92 conditional expressions**, không phải SQL truy vấn database đầy đủ. Không sử dụng **SELECT**, **JOIN**, subquery, stored procedure, JSON path hoặc hàm SQL tùy ý.
+The selector language is inspired by **SQL-92 conditional expressions**, not full database query SQL. Do not use **SELECT**, **JOIN**, subqueries, stored procedures, JSON paths, or arbitrary SQL functions.
 
-| Nhóm điều kiện | Ví dụ | Ý nghĩa |
+| Condition group | Example | Meaning |
 | --- | --- | --- |
-| Bằng, khác | **region = 'VN'**; **status <> 'CANCELLED'** | So sánh giá trị |
-| So sánh số | **amount > 500**, **amount <= 1000** | Numeric comparison |
-| AND/OR/NOT | **urgent = TRUE AND region = 'VN'** | Logic Boolean ba giá trị |
-| IN | **region IN ('VN', 'SG')** | Thuộc danh sách literal |
-| BETWEEN | **amount BETWEEN 100 AND 1000** | Khoảng có bao gồm hai đầu |
-| LIKE | **orderCode LIKE 'ORD-%'** | Mẫu chuỗi |
-| IS NULL | **amount IS NULL** | Thiếu/chưa xác định |
-| IS NOT NULL | **amount IS NOT NULL** | Có giá trị |
+| Equality, inequality | **region = 'VN'**; **status <> 'CANCELLED'** | Value comparison |
+| Numeric comparison | **amount > 500**, **amount <= 1000** | Numeric comparison |
+| AND/OR/NOT | **urgent = TRUE AND region = 'VN'** | Three-valued Boolean logic |
+| IN | **region IN ('VN', 'SG')** | Membership in a literal list |
+| BETWEEN | **amount BETWEEN 100 AND 1000** | Inclusive range |
+| LIKE | **orderCode LIKE 'ORD-%'** | String pattern |
+| IS NULL | **amount IS NULL** | Missing/undefined |
+| IS NOT NULL | **amount IS NOT NULL** | Has value |
 
-Các dạng phủ định như **NOT IN**, **NOT BETWEEN**, **NOT LIKE** cũng có thể được sử dụng. Viết ngoặc khi điều kiện kết hợp nhiều toán tử để tránh diễn giải sai.
+Negated forms such as **NOT IN**, **NOT BETWEEN**, and **NOT LIKE** can also be used. Use parentheses when combining multiple operators to prevent misinterpretation.
 
-**Chuỗi phải đặt trong dấu nháy đơn**, ví dụ **'VN'**, còn **TRUE/FALSE** là literal boolean và **500** là numeric literal. Nếu chuỗi chứa dấu nháy đơn, biểu diễn bằng cách nhân đôi:
+**Strings must be enclosed in single quotes**, such as **'VN'**, while **TRUE/FALSE** are boolean literals and **500** is a numeric literal. If a string contains a single quote, escape it by doubling:
 
 ~~~sql
 customerName = 'O''Brien'
 ~~~
 
-Không dùng **!=**, **ILIKE**, **REGEXP**, **JSON_VALUE**, **CAST** hoặc **COALESCE** như thể đó là cú pháp JMS selector portable. Provider có thể có extension riêng, nhưng cần ghi rõ phạm vi phiên bản và kiểm tra tính tương thích khi dùng.
+Do not use **!=**, **ILIKE**, **REGEXP**, **JSON_VALUE**, **CAST**, or **COALESCE** as if they were portable JMS selector syntax. A provider may have proprietary extensions, so document the version scope and verify compatibility when using them.
 
-### LIKE và ký tự đặc biệt
+### LIKE and Special Characters
 
-- **%** khớp không hoặc nhiều ký tự.
-- **_** khớp đúng một ký tự.
-- **ESCAPE** khai báo một ký tự thoát để so khớp literal wildcard.
+- **%** matches zero or more characters.
+- **_** matches exactly one character.
+- **ESCAPE** declares an escape character to match literal wildcards.
 
 ~~~sql
 orderCode LIKE 'ORD-%'
@@ -119,25 +119,25 @@ orderCode LIKE 'A_'
 orderCode LIKE 'INV!_%' ESCAPE '!'
 ~~~
 
-Biểu thức cuối khớp các mã bắt đầu bằng **INV_** với dấu gạch dưới thật, ví dụ **INV_1001**. Nếu thiếu ESCAPE, dấu **_** là wildcard. Giá trị chuỗi thường phân biệt chữ hoa/chữ thường; chuẩn hóa eventType, region và tên code ở producer.
+The last expression matches codes starting with **INV_** with a literal underscore, such as **INV_1001**. Without ESCAPE, **_** acts as a wildcard. String values are typically case-sensitive; normalize `eventType`, `region`, and code names at the producer.
 
-### Tên property và giá trị
+### Property Names and Values
 
-Dùng những identifier hợp lệ và ổn định như **eventType**, **region**, **amount**, **tenantId**. Tránh tên chứa dấu gạch nối, khoảng trắng, dấu chấm hoặc trùng từ khóa selector. Không đặt tên application property trong vùng tên hệ thống như **JMSX...**.
+Use valid, stable identifiers such as **eventType**, **region**, **amount**, and **tenantId**. Avoid names with hyphens, spaces, dots, or collisions with selector keywords. Do not name application properties in system namespaces like **JMSX...**.
 
-Các toán tử so sánh và LIKE thao tác trên giá trị của property, **không tính toán trực tiếp nội dung payload**. Một selector dài ghép nhiều biểu thức có thể khó kiểm thử; khi điều kiện nghiệp vụ phức tạp, producer nên xác định property phân loại rõ ràng, ví dụ **riskBand='HIGH'**.
+Comparison operators and LIKE operate on property values, **not directly on payload content**. A long selector chaining many expressions can be hard to test; when business conditions are complex, the producer should compute an explicit classification property, such as **riskBand='HIGH'**.
 
-## 4. TRUE, FALSE, UNKNOWN: vì sao message thiếu property không khớp?
+## 4. TRUE, FALSE, UNKNOWN: Why Do Messages Missing a Property Not Match?
 
-JMS selector sử dụng logic ba giá trị **TRUE**, **FALSE**, **UNKNOWN**. Message **chỉ khớp khi toàn bộ biểu thức trả TRUE**. Một property không tồn tại thường dẫn đến UNKNOWN khi so sánh thông thường.
+JMS selectors use three-valued logic: **TRUE**, **FALSE**, and **UNKNOWN**. A message **only matches when the entire expression evaluates to TRUE**. A non-existent property generally evaluates to UNKNOWN in ordinary comparisons.
 
-M6 có **region='VN'**, nhưng không có **amount**:
+M6 has **region='VN'**, but lacks **amount**:
 
 ~~~sql
 region = 'VN' AND amount >= 500
 ~~~
 
-Điều kiện đầu trả TRUE; điều kiện thứ hai UNKNOWN; **TRUE AND UNKNOWN = UNKNOWN**, nên M6 không được consumer chọn.
+The first condition evaluates to TRUE; the second evaluates to UNKNOWN; **TRUE AND UNKNOWN = UNKNOWN**, so M6 is not selected by the consumer.
 
 | A | B | A AND B | A OR B |
 | --- | --- | --- | --- |
@@ -146,19 +146,19 @@ region = 'VN' AND amount >= 500
 | UNKNOWN | UNKNOWN | UNKNOWN | UNKNOWN |
 | TRUE | FALSE | FALSE | TRUE |
 
-**NOT UNKNOWN vẫn UNKNOWN**. Bởi vậy:
+**NOT UNKNOWN remains UNKNOWN**. Therefore:
 
 ~~~sql
 NOT (region = 'VN')
 ~~~
 
-không lấy những message thiếu **region**. Muốn lấy cả message không có region, phải biểu diễn rõ:
+does not select messages missing **region**. To include messages without `region`, express it explicitly:
 
 ~~~sql
 region <> 'VN' OR region IS NULL
 ~~~
 
-**Đừng so sánh NULL bằng = NULL hoặc <> NULL**; hai phép so sánh này không trả TRUE cho trường hợp thiếu. Dùng:
+**Do not compare NULL using = NULL or <> NULL**; neither comparison evaluates to TRUE for missing values. Use:
 
 ~~~sql
 amount IS NULL
@@ -166,9 +166,9 @@ amount IS NOT NULL
 amount IS NOT NULL AND amount >= 500
 ~~~
 
-### Ưu tiên AND/OR và dấu ngoặc
+### Precedence of AND/OR and Parentheses
 
-Thứ tự ưu tiên logic: **NOT > AND > OR**. Hai biểu thức sau có ý nghĩa khác nhau:
+Logical precedence order: **NOT > AND > OR**. The following two expressions have different meanings:
 
 ~~~sql
 region = 'VN' OR region = 'SG' AND amount >= 500
@@ -178,27 +178,27 @@ region = 'VN' OR region = 'SG' AND amount >= 500
 (region = 'VN' OR region = 'SG') AND amount >= 500
 ~~~
 
-Câu đầu cho qua **mọi message VN** kể cả amount nhỏ. Câu sau chỉ cho qua VN/SG có amount đủ lớn. Với selector kết hợp tenant, eventType, SLA hoặc mức ưu tiên, **luôn dùng ngoặc** để làm rõ ý định.
+The first allows **all VN messages** even with small amounts. The second only allows VN/SG messages with sufficiently large amounts. For selectors combining tenant, eventType, SLA, or priority, **always use parentheses** to make intent clear.
 
-## 5. JMS property type và header được phép lọc
+## 5. JMS Property Types and Filterable Headers
 
-Nếu producer gọi:
+If the producer calls:
 
 ~~~java
 message.setIntProperty("amount", 800);
 ~~~
 
-thì **amount >= 500** có ngữ nghĩa so sánh số. Nếu producer lại gọi:
+then **amount >= 500** has numeric comparison semantics. If instead the producer calls:
 
 ~~~java
 message.setStringProperty("amount", "800");
 ~~~
 
-thì property mang kiểu **String**. Không dựa vào chuyển đổi ngầm giữa String "800" và numeric 800 trong biểu thức: tùy provider, việc so sánh có thể không match. Hợp đồng property nên chốt kiểu dữ liệu, đơn vị và quy tắc null.
+then the property has type **String**. Do not rely on implicit conversion between String `"800"` and numeric `800` in expressions: depending on the provider, the comparison may fail to match. The property contract should lock down data types, units, and null rules.
 
-Các kiểu properties phổ biến là **boolean, byte, short, int, long, float, double, String**. Tránh dùng float/double cho số tiền nghiệp vụ cần chính xác; dùng đơn vị nguyên nhỏ nhất và kiểu long nếu giới hạn phù hợp.
+Common property types are **boolean, byte, short, int, long, float, double, String**. Avoid float/double for monetary values requiring precision; use the smallest integer unit and type `long` where range permits.
 
-JMS selector có thể tham chiếu một số **JMS header fields**, ví dụ:
+A JMS selector can reference certain **JMS header fields**, for example:
 
 ~~~sql
 JMSPriority >= 7
@@ -208,47 +208,47 @@ JMSType = 'OrderPaid'
 JMSCorrelationID = 'workflow-821'
 ~~~
 
-Ở selector, **JMSDeliveryMode** dùng tên chuỗi **'PERSISTENT'** hoặc **'NON_PERSISTENT'**; trong Java, **getJMSDeliveryMode()** lại trả về giá trị int theo hằng số DeliveryMode. **JMSPriority** là numeric, **JMSRedelivered** là boolean.
+In selectors, **JMSDeliveryMode** uses the string names **'PERSISTENT'** or **'NON_PERSISTENT'**; in Java, **getJMSDeliveryMode()** returns an int matching the `DeliveryMode` constants. **JMSPriority** is numeric, and **JMSRedelivered** is boolean.
 
-Các trường như **JMSMessageID**, **JMSTimestamp**, **JMSExpiration** cũng thuộc metadata JMS; việc dùng chúng phải xét thời điểm provider gán và ngữ nghĩa thực tế. **JMSXDeliveryCount** là JMSX property có thể được provider cung cấp để quan sát giao lại; không nên dùng selector **JMSXDeliveryCount >= 3** để thay cơ chế retry/DLQ của broker vì giá trị và thời điểm đánh giá có thể thay đổi trong quá trình giao.
+Fields such as **JMSMessageID**, **JMSTimestamp**, and **JMSExpiration** are also JMS metadata; using them must account for when the provider assigns them and their actual semantics. **JMSXDeliveryCount** is a JMSX property that providers may supply to observe redeliveries; do not use selector **JMSXDeliveryCount >= 3** to replace the broker's retry/DLQ mechanism because its value and evaluation timing can vary during delivery.
 
-## 6. Queue: lọc consumer, không tạo bản sao message
+## 6. Queues: Consumer Filtering Does Not Duplicate Messages
 
-Với queue, mỗi message được giao cho **một consumer đủ điều kiện tại một thời điểm**, kể cả khi có nhiều consumer cùng đọc queue đó. Nếu hai selector **cùng khớp** một message, broker chọn một consumer theo chính sách dispatch; không có hai bản sao độc lập.
+With a queue, each message is delivered to **one eligible consumer at a time**, even when multiple consumers read the same queue. If two selectors **both match** a message, the broker picks one consumer per its dispatch policy; two independent copies are not created.
 
-Ví dụ queue **orders.in** có ba consumer:
+For example, queue **orders.in** has three consumers:
 
-| Consumer | Selector | Đủ điều kiện |
+| Consumer | Selector | Eligible |
 | --- | --- | --- |
 | A | **region = 'VN' AND amount >= 500** | M1 |
 | B | **region = 'SG'** | M3, M4 |
-| C | Không selector | M1–M6 |
+| C | No selector | M1–M6 |
 
-Nếu C hoạt động đồng thời với A và B, C **có thể lấy M1/M3/M4 trước**. Selector cụ thể hơn không mang quyền ưu tiên so với selector catch-all. Để kiểm chứng message còn lại trong queue, cần cho A/B xử lý rồi đóng, **sau đó** mới mở C.
+If C runs concurrently with A and B, C **can take M1/M3/M4 first**. A more specific selector carries no priority over a catch-all selector. To verify remaining messages in a queue, let A/B finish and close, **then** open C.
 
-Khi queue chỉ có consumer nhận **region='VN'** nhưng message mới toàn **region='TH'**, message có thể tích lũy backlog. Broker không tự ACK, hủy hoặc chuyển DLQ chỉ vì chúng **không khớp selector**. Hãy quan sát queue depth và oldest-message age; nếu luồng được phân tách ổn định, cân nhắc nhiều queue với routing phù hợp thay vì đặt một selector quá hẹp trên queue tổng.
+When a queue only has consumers accepting **region='VN'** while incoming messages are all **region='TH'**, messages can accumulate in a backlog. The broker does not automatically ACK, discard, or move them to DLQ simply because they **do not match a selector**. Monitor queue depth and oldest-message age; if streams are stably separated, consider multiple queues with appropriate routing rather than placing an overly narrow selector on a shared queue.
 
-**Selector không bảo đảm FIFO toàn cục.** Prefetch, nhiều consumer, priority, rollback, redelivery và độ trễ nghiệp vụ làm thứ tự hoàn thành khác thứ tự gửi. Nếu cần xử lý tuần tự theo orderId, phải dùng cơ chế grouping/ordering hoặc kiểm tra version nghiệp vụ thích hợp.
+**Selectors do not guarantee global FIFO.** Prefetch, multiple consumers, priority, rollbacks, redeliveries, and business latency cause completion order to differ from send order. If sequential processing per `orderId` is required, use grouping/ordering mechanisms or appropriate business version checks.
 
-## 7. Topic: selector thuộc về subscription, không phải message chung
+## 7. Topics: Selectors Belong to Subscriptions, Not Shared Messages
 
-Trên JMS Topic **orders.events**, các subscription độc lập có thể dùng selector khác nhau:
+On JMS Topic **orders.events**, independent subscriptions can use different selectors:
 
 - Billing VN: **eventType = 'OrderPaid' AND region = 'VN'**.
-- Audit: không selector.
+- Audit: no selector.
 - Fraud: **amount >= 10000**.
 
-Một OrderPaid VN amount=12000 có thể được phân phối cho **cả ba subscription**. Một OrderPaid SG amount=12000 có thể vào Audit và Fraud, không vào Billing VN. Mỗi subscription có trạng thái nhận/ACK riêng.
+An `OrderPaid` VN message with `amount=12000` can be distributed to **all three subscriptions**. An `OrderPaid` SG message with `amount=12000` can go to Audit and Fraud, not Billing VN. Each subscription maintains its own receive/ACK state.
 
 ~~~mermaid
 flowchart LR
     P["Producer"] --> T(("Topic orders.events"))
     T --> B["Billing VN<br/>eventType='OrderPaid' AND region='VN'"]
-    T --> A["Audit<br/>không selector"]
+    T --> A["Audit<br/>no selector"]
     T --> F["Fraud<br/>amount>=10000"]
 ~~~
 
-Tạo subscription không bền bằng Jakarta Messaging:
+Creating a non-durable subscription with Jakarta Messaging:
 
 ~~~java
 Topic topic = context.createTopic("orders.events");
@@ -257,16 +257,16 @@ JMSConsumer billing = context.createConsumer(
         "eventType = 'OrderPaid' AND region = 'VN'");
 ~~~
 
-Với **non-durable subscription**, message publish khi subscription không hoạt động không được tự lưu để phát bù sau reconnect. Với **durable subscription**, broker có thể lưu những message phù hợp từ thời điểm subscription đã tồn tại, tùy TTL, storage và policy.
+With a **non-durable subscription**, messages published while the subscription is inactive are not retained for catch-up after reconnect. With a **durable subscription**, the broker can retain matching messages from the time the subscription existed, subject to TTL, storage, and policies.
 
-Nếu thay selector của một **durable subscription**, định nghĩa subscription có thể bị thay đổi hoặc tạo lại, ảnh hưởng backlog hiện tại theo quy tắc JMS/provider. Hãy kiểm thử và có kế hoạch migration trước khi đổi ở production. Với **shared subscription**, nhiều consumer chia nhau message **của cùng subscription**, không phải mỗi consumer nhận một bản sao độc lập.
+If you change the selector of a **durable subscription**, the subscription definition may be altered or recreated, affecting existing backlog per JMS/provider rules. Test thoroughly and prepare a migration plan before changing it in production. With a **shared subscription**, multiple consumers share messages **belonging to the same subscription**, rather than each consumer receiving an independent copy.
 
-## 8. Artemis: queue filter lúc route khác consumer selector lúc dispatch
+## 8. Artemis: Queue Filter at Routing vs. Consumer Selector at Dispatch
 
-Artemis cho phép khai báo **queue filter** trong broker.xml. Nó quyết định message **được enqueue vào queue từ đầu** hay không, khác consumer selector chỉ xác định message đủ điều kiện nhận tại consumer.
+Artemis allows declaring a **queue filter** in `broker.xml`. It determines whether a message **is enqueued into the queue in the first place**, unlike a consumer selector which only determines eligibility at delivery time.
 
 ~~~xml
-<!-- Đoạn nằm trong phần addresses của broker.xml hiện có. -->
+<!-- Fragment inside the addresses section of an existing broker.xml. -->
 <address name="orders.events">
     <multicast>
         <queue name="billing.vn" durable="true">
@@ -277,11 +277,11 @@ Artemis cho phép khai báo **queue filter** trong broker.xml. Nó quyết đị
 </address>
 ~~~
 
-Nếu producer publish **OrderPaid region=SG**, queue **billing.vn** không nhận một bản phân phối nào; queue **audit.all** vẫn nhận. Consumer dùng selector rộng hơn sau đó cũng **không thể lấy hồi tố message chưa từng vào billing.vn**.
+If a producer publishes **OrderPaid region=SG**, queue **billing.vn** receives no delivery at all; queue **audit.all** still receives it. A consumer later using a broader selector **cannot retroactively fetch messages that never entered billing.vn**.
 
-Nếu consumer đọc **billing.vn** rồi thêm selector **amount >= 500**, message phải đáp ứng **cả queue filter lúc route và consumer selector lúc delivery**.
+If a consumer reads **billing.vn** and adds selector **amount >= 500**, messages must satisfy **both the queue filter at routing and the consumer selector at delivery**.
 
-Với Artemis JMS client, có thể chọn queue cụ thể bằng **FQQN**:
+With the Artemis JMS client, you can select a specific queue using **FQQN**:
 
 ~~~java
 Queue billingQueue =
@@ -290,27 +290,27 @@ JMSConsumer consumer =
         context.createConsumer(billingQueue, "amount >= 500");
 ~~~
 
-**FQQN = address::queue**. Khi dùng JMS Topic hoặc giao thức ngoài JMS, cần xác định routing type (MULTICAST/ANYCAST) và binding tương ứng; tránh vô tình tạo queue khác qua auto-create.
+**FQQN = address::queue**. When using JMS Topics or non-JMS protocols, verify the routing type (`MULTICAST`/`ANYCAST`) and bindings; avoid inadvertently creating another queue via auto-create.
 
-### Escape XML cho filter
+### XML Escaping for Filters
 
-Nếu XML attribute chứa dấu **<** hoặc **&**, viết bằng entity:
+If an XML attribute contains **<** or **&**, write them as entities:
 
 ~~~xml
 <filter string="amount &lt; 500 AND region = 'VN'"/>
 ~~~
 
-Nội dung filter thực sau parse là **amount < 500 AND region = 'VN'**. Queue filter và JMS selector dùng cú pháp biểu thức tương tự ở các phép so sánh thường gặp, nhưng extension riêng của Artemis không bảo đảm tương thích với ActiveMQ Classic.
+The actual filter content after parsing is **amount < 500 AND region = 'VN'**. Queue filters and JMS selectors share similar expression syntax for common comparisons, but Artemis-specific extensions are not guaranteed compatible with ActiveMQ Classic.
 
-## 9. Lab Jakarta JMS: hai selector và message vẫn nằm chờ
+## 9. Jakarta JMS Lab: Two Selectors and Remaining Waiting Messages
 
-Thí nghiệm gửi sáu message vào **một queue ANYCAST**. Consumer A với **region='VN' AND amount>=500** nhận M1, B với **region='SG'** nhận M3/M4. Sau khi A và B đóng, consumer C với selector chỉ giới hạn **runId** nhận **M2/M5/M6**. Đây là phép kiểm chứng rằng không match selector không đồng nghĩa message bị xóa.
+This experiment sends six messages to **one ANYCAST queue**. Consumer A with **region='VN' AND amount>=500** receives M1, and B with **region='SG'** receives M3/M4. After A and B close, consumer C with a selector restricted only to **runId** receives **M2/M5/M6**. This verifies that failing to match a selector does not mean messages are deleted.
 
-### 9.1. Điều kiện trước khi chạy
+### 9.1. Prerequisites
 
-Cần JDK 17+, Maven, broker ActiveMQ Artemis và credential có quyền **send/consume**. Đặt **BROKER_URL** theo cổng host; ví dụ **tcp://127.0.0.1:61617** nếu Artemis chạy cùng Classic theo Docker Compose.
+Requires JDK 17+, Maven, an ActiveMQ Artemis broker, and credentials with **send/consume** permissions. Set **BROKER_URL** to match the host port; for example, **tcp://127.0.0.1:61617** if Artemis runs alongside Classic in Docker Compose.
 
-Demo tạo queue riêng có tên ngẫu nhiên; nếu broker cấm auto-create ANYCAST queue, hãy tạo queue test trước và sửa queueName. Dùng project Maven với dependency **artemis-jakarta-client** phù hợp broker. POM ví dụ:
+The demo creates a dedicated queue with a random name; if the broker disables auto-creating ANYCAST queues, pre-create a test queue and update `queueName`. Use a Maven project with the **artemis-jakarta-client** dependency matching your broker. Example POM:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -349,9 +349,9 @@ Demo tạo queue riêng có tên ngẫu nhiên; nếu broker cấm auto-create A
 </project>
 ~~~
 
-### 9.2. Code hoàn chỉnh
+### 9.2. Complete Code
 
-Tạo **src/main/java/SelectorQueueLab.java**:
+Create **src/main/java/SelectorQueueLab.java**:
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -415,7 +415,7 @@ public final class SelectorQueueLab {
             vnConsumer.close();
             sgConsumer.close();
 
-            // Catch-all được tạo sau khi hai consumer chuyên biệt đóng.
+            // Catch-all created after the two specialized consumers close.
             JMSConsumer remaining = rest.createConsumer(queue, scope);
             expect(rest, remaining, Set.of("M2", "M5", "M6"), "remaining");
             remaining.close();
@@ -470,11 +470,11 @@ public final class SelectorQueueLab {
 }
 ~~~
 
-Trong demo, **M6 thiếu property amount**, được xử lý theo UNKNOWN ở biểu thức so sánh. Các context khác nhau có transaction JMS riêng; commit của VN không ACK message đang chờ SG hoặc catch-all.
+In the demo, **M6 lacks the `amount` property**, which evaluates to UNKNOWN in the comparison expression. Different contexts have separate JMS transactions; VN's commit does not ACK messages waiting for SG or the catch-all consumer.
 
-### 9.3. Chạy và kết quả mong đợi
+### 9.3. Running and Expected Output
 
-Trong PowerShell tại thư mục Maven demo:
+In PowerShell inside the Maven demo directory:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61617"
@@ -484,9 +484,9 @@ $env:BROKER_PASSWORD = "<your-artemis-password>"
 mvn -q compile exec:java "-Dexec.mainClass=SelectorQueueLab"
 ~~~
 
-Thay password placeholder bằng credential thật, và đổi URL nếu Artemis được publish tại cổng khác. Docker Compose **.env** không tự động trở thành environment variables của lệnh Maven trên host.
+Replace the password placeholder with real credentials, and adjust the URL if Artemis is published on another port. Docker Compose **.env** files do not automatically become environment variables for Maven commands on the host.
 
-Đầu ra điển hình:
+Typical output:
 
 ~~~text
 SEND M1 region=VN amount=800
@@ -504,13 +504,13 @@ remaining RECEIVED M6
 PASS: 3 matched, 3 remained in queue
 ~~~
 
-Chương trình so sánh **tập eventId**, không khẳng định thứ tự tuyệt đối; thứ tự nhận M3/M4 và các message còn lại có thể phụ thuộc broker. **Consumer catch-all** chỉ được mở sau khi hai consumer đầu đã hoàn tất, để tránh tranh quyền với chúng.
+The program compares **sets of eventIds** without asserting strict order; receive order for M3/M4 and the remaining messages can depend on the broker. The **catch-all consumer** is opened only after the first two consumers finish to avoid competing with them.
 
-Đây là bài lab **selector và transaction JMS**, không có database side effect. Trong sản phẩm thật, commit nghiệp vụ bền vững và idempotency phải xảy ra trước khi commit JMS. Queue thử nghiệm có tên ngẫu nhiên nên cần quản lý/xóa các queue lab không còn sử dụng; không xóa nhầm destination sản xuất.
+This is a lab on **selectors and JMS transactions**, with no database side effects. In real production applications, durable business commits and idempotency must happen before JMS commit. Because the test queue has a random name, clean up/delete unused lab queues; do not accidentally delete production destinations.
 
-## 10. Classic javax.jms: cùng quy tắc selector
+## 10. Classic javax.jms: Same Selector Rules
 
-Với **ActiveMQ Classic 5.x**, dùng **org.apache.activemq:activemq-client** và package **javax.jms**. Đoạn code trong phương thức có **user/password** đã cung cấp:
+With **ActiveMQ Classic 5.x**, use **org.apache.activemq:activemq-client** and the **javax.jms** package. Code snippet inside a method where **user/password** are provided:
 
 ~~~java
 import javax.jms.Connection;
@@ -537,7 +537,7 @@ try {
             if (message != null) {
                 System.out.println(
                         message.getStringProperty("eventId"));
-                // Xử lý dữ liệu thành công rồi mới xác nhận JMS.
+                // Process data successfully before confirming JMS.
                 session.commit();
             }
         } finally {
@@ -551,94 +551,94 @@ try {
 }
 ~~~
 
-JMS selector giữ ngữ nghĩa ngôn ngữ chuẩn ở Classic và Artemis; khả năng tối ưu ở broker, prefetch, expiry hoặc redelivery policy có thể khác theo sản phẩm và phiên bản. Đừng trộn các import **javax.jms** của Classic với **jakarta.jms** của Artemis client trong cùng source/demo.
+JMS selectors retain standard language semantics across Classic and Artemis; broker-side optimization, prefetch, expiry, or redelivery policies may differ by product and version. Never mix Classic **javax.jms** imports with Artemis client **jakarta.jms** imports in the same source/demo.
 
-## 11. ACK, rollback và retry không do selector quyết định
+## 11. ACK, Rollback, and Retries Are Not Decided by Selectors
 
-| Sự kiện | Hệ quả |
+| Event | Consequence |
 | --- | --- |
-| Message không match selector | Có thể vẫn chờ trong queue, chưa được consumer ACK |
-| Consumer nhận message phù hợp và commit JMS | Message được xác nhận trên queue/subscription đó |
-| Consumer rollback message đã nhận | Broker có thể redeliver theo policy |
-| Message quá TTL khi chờ | Broker có thể expire; selector không ngăn expiration |
-| Message hỏng bị retry nhiều lần | DLQ do redelivery/dead-letter policy, không do selector |
-| Producer gửi hai JMS messages trùng eventId | Cả hai có thể match selector; cần idempotency |
+| Message does not match selector | May remain waiting in queue, unacknowledged by consumer |
+| Consumer receives matching message and commits JMS | Message is acknowledged on that queue/subscription |
+| Consumer rolls back received message | Broker may redeliver per policy |
+| Message exceeds TTL while waiting | Broker may expire it; selector does not prevent expiration |
+| Broken message retried multiple times | DLQ is governed by redelivery/dead-letter policy, not selectors |
+| Producer sends two JMS messages with duplicate eventId | Both may match the selector; idempotency is required |
 
-Không nên dùng selector **JMSRedelivered = FALSE** để ngăn xử lý trùng: một message chưa xử lý xong được broker phát lại có thể không được consumer nào nhận, tạo backlog. Hãy để broker quản lý retry/DLQ và dùng **eventId** ổn định để deduplicate khi ghi nghiệp vụ.
+Do not use selector **JMSRedelivered = FALSE** to prevent duplicate processing: an unfinished message redelivered by the broker might never be picked up by any consumer, creating a backlog. Let the broker manage retries/DLQ and use a stable **eventId** to deduplicate during business writes.
 
-Consumer không được dựa hoàn toàn vào **amount/tenantId** trên message properties để quyết định quyền thực thi side effect. Header và properties là dữ liệu đầu vào; business handler vẫn cần xác thực payload và trạng thái nghiệp vụ.
+Consumers must not rely solely on **amount/tenantId** in message properties to authorize side effects. Headers and properties are input data; business handlers still need to validate payloads and business state.
 
-## 12. Hiệu năng, backlog và bảo mật
+## 12. Performance, Backlog, and Security
 
-Consumer selector phù hợp khi các message chung queue được nhiều worker xử lý theo điều kiện khác nhau, nhưng phải bảo đảm có consumer bao phủ dữ liệu cần xử lý. Khi queue chứa nhiều message không match, **queue depth/oldest-message age có thể tăng** dù consumer đang online.
+Consumer selectors fit when messages in a shared queue are handled by different workers based on conditions, provided consumers cover all data needing processing. When a queue accumulates many unmatched messages, **queue depth/oldest-message age can climb** even while consumers are online.
 
-Những chỉ số cần kiểm tra:
+Metrics to check:
 
-| Tín hiệu | Vì sao hữu ích |
+| Signal | Why it is useful |
 | --- | --- |
-| Pending/queue depth | Phát hiện message không match hoặc không được xử lý |
-| In-flight/delivering | Phân biệt message đã dispatch với message đang chờ |
-| Consumer count/selector | Đối soát nhóm đang online và điều kiện hiện hành |
-| Oldest-message age | Nhận diện nhóm bị bỏ quên lâu |
-| Expiry/DLQ count | Phân biệt lỗi/timeout với không match |
-| Phân bố property | Phát hiện sai tên, sai kiểu, thiếu vùng hoặc eventType |
-| Tốc độ xử lý theo consumer | Phát hiện bất cân bằng do selector/độ trễ nghiệp vụ |
+| Pending/queue depth | Detects unmatched or unprocessed messages |
+| In-flight/delivering | Distinguishes dispatched messages from waiting ones |
+| Consumer count/selector | Reconciles online groups and active conditions |
+| Oldest-message age | Identifies groups left unhandled for too long |
+| Expiry/DLQ count | Separates errors/timeouts from non-matches |
+| Property distribution | Detects wrong names, wrong types, missing region, or eventType |
+| Per-consumer processing rate | Detects imbalances from selectors or business latency |
 
-Một biểu thức dài kết hợp nhiều điều kiện, đặc biệt LIKE với wildcard đầu, có thể tốn chi phí đánh giá. Khi số lượng nhóm ổn định và backlog cần tách biệt, dùng **nhiều queue / routing filter** thích hợp hơn. Nếu cần mỗi nhóm nhận một bản phân phối độc lập, dùng **topic/multicast** với subscription queue riêng.
+A long expression combining many conditions, especially LIKE with leading wildcards, can be costly to evaluate. When group counts are stable and backlogs need isolation, **multiple queues / routing filters** are more appropriate. If each group needs an independent delivery copy, use **topic/multicast** with separate subscription queues.
 
-**Selector không phải cơ chế phân quyền.** Nếu một account được phép consume toàn bộ queue nhưng UI chỉ mở consumer **tenantId='A'**, account đó vẫn có thể tạo consumer không lọc nếu broker không hạn chế. Hãy dùng **authentication, authorization, quyền destination, tách queue/topic** cho tenant isolation; dùng selector để lọc trong phạm vi đã được cấp quyền.
+**Selectors are not an authorization mechanism.** If an account is allowed to consume the entire queue while the UI only opens a **tenantId='A'** consumer, that account can still create an unfiltered consumer unless restricted by the broker. Use **authentication, authorization, destination permissions, and separate queues/topics** for tenant isolation; use selectors only to filter within already-authorized scope.
 
-## 13. Cách chẩn đoán selector không nhận message
+## 13. Diagnosing Why a Selector Receives No Messages
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách kiểm chứng |
+| Symptom | Likely cause | How to verify |
 | --- | --- | --- |
-| Có message trong queue nhưng receive timeout | Property không match, thiếu/sai kiểu, hoặc selector sai | Browse headers/properties và đánh giá từng điều kiện |
-| **amount >= 500** không chọn String **"800"** | Type mismatch | Dùng numeric setter trong producer |
-| **region <> 'VN'** không chọn message thiếu region | UNKNOWN, không phải TRUE | Dùng **OR region IS NULL** nếu có chủ đích |
-| Consumer A/B nhận message “không đúng nhóm” | Selector chồng lấp hoặc một consumer catch-all | Xem tập điều kiện, các consumer đang online |
-| Topic consumer mới không thấy event cũ | Subscription được tạo sau lúc publish | Kiểm tra durable/non-durable và lifecycle |
-| Consumer selector rộng hơn vẫn không lấy message | Queue filter đã không enqueue message | Phân biệt thời điểm route và delivery |
-| Hàng chờ tăng nhưng consumer vẫn hoạt động | Không consumer nào match nhóm backlog | Kiểm tra phân bố metadata và selector |
-| Không nhận message redelivered | Selector đã loại **JMSRedelivered = TRUE** | Kiểm tra retry, delivery count và selector |
-| broker.xml không parse filter | Dấu **<** hoặc **&** chưa escape | Đổi sang **&lt;**, **&amp;** trong XML |
+| Messages in queue but receive times out | Property mismatch, missing/wrong type, or bad selector | Browse headers/properties and evaluate each condition |
+| **amount >= 500** ignores String **"800"** | Type mismatch | Use numeric setter in producer |
+| **region <> 'VN'** ignores messages missing region | UNKNOWN, not TRUE | Use **OR region IS NULL** if intentional |
+| Consumer A/B receives "wrong group" messages | Overlapping selectors or a catch-all consumer | Inspect condition sets and online consumers |
+| New topic consumer misses past events | Subscription created after publish | Check durable/non-durable and lifecycle |
+| Broader consumer selector still misses messages | Queue filter never enqueued the message | Distinguish routing time vs. delivery time |
+| Queue grows while consumers stay active | No consumer matches the backlog group | Inspect metadata distribution and selectors |
+| Redelivered messages never received | Selector excluded **JMSRedelivered = TRUE** | Inspect retries, delivery count, and selector |
+| `broker.xml` fails to parse filter | Unescaped **<** or **&** | Switch to **&lt;**, **&amp;** in XML |
 
-Quy trình điều tra: xác nhận **broker/destination** → lấy selector nguyên văn → quan sát **JMS properties và kiểu** của một eventId → tính TRUE/FALSE/UNKNOWN → kiểm tra consumer cạnh tranh → phân biệt pending/in-flight/ACK/expiry/DLQ → kiểm tra topic subscription hoặc Artemis queue filter.
+Investigation flow: confirm **broker/destination** → obtain exact selector → inspect **JMS properties and types** for an `eventId` → evaluate TRUE/FALSE/UNKNOWN → check competing consumers → distinguish pending/in-flight/ACK/expiry/DLQ → check topic subscriptions or Artemis queue filters.
 
-Không suy rằng consumer selector đã được áp dụng chỉ vì nhìn thấy điều kiện trong code; broker/client có thể đang chạy bản cấu hình cũ, consumer được tạo với selector khác hoặc đang đọc queue khác.
+Do not assume a consumer selector is active just because you see the condition in source code; the broker/client may be running an older configuration, the consumer may have been created with a different selector, or it may be reading a different queue.
 
-## 14. Bài tập củng cố và tiêu chí nghiệm thu
+## 14. Reinforcement Exercises and Acceptance Criteria
 
-**Thực hành A — NULL và type.** Gửi lần lượt amount numeric **500**, numeric **499**, thiếu amount và amount String **"800"**. Dự đoán kết quả của **amount >= 500** rồi đối chiếu. Dùng thêm **amount IS NULL** để chọn trường hợp thiếu.
+**Exercise A — NULL and types.** Send numeric `amount` **500**, numeric **499**, missing `amount`, and String `amount` **"800"**. Predict the outcome for **amount >= 500** and compare. Add **amount IS NULL** to select the missing case.
 
-**Thực hành B — Dấu ngoặc.** Gửi VN amount 100, SG amount 100 và SG amount 800. So sánh kết quả:
+**Exercise B — Parentheses.** Send VN amount 100, SG amount 100, and SG amount 800. Compare results of:
 
 ~~~sql
 region = 'VN' OR region = 'SG' AND amount >= 500
 ~~~
 
-với:
+with:
 
 ~~~sql
 (region = 'VN' OR region = 'SG') AND amount >= 500
 ~~~
 
-Dùng hai queue thử nghiệm riêng để message của hai consumer không tranh nhau.
+Use two separate test queues so the two consumers do not compete for the same messages.
 
-**Thực hành C — LIKE và ESCAPE.** Gửi mã **INV_01**, **INV001**, **INV_A**, **INV-01**. Tạo selector **orderCode LIKE 'INV!_%' ESCAPE '!'**. Giải thích vì sao chỉ các mã có dấu gạch dưới thật ngay sau INV mới match.
+**Exercise C — LIKE and ESCAPE.** Send codes **INV_01**, **INV001**, **INV_A**, **INV-01**. Create selector **orderCode LIKE 'INV!_%' ESCAPE '!'**. Explain why only codes with a literal underscore immediately after `INV` match.
 
-**Thực hành D — Queue filter.** Trên Artemis, tạo hai queue MULTICAST: một filter **region='VN'**, một không filter. Publish message VN và SG. Chứng minh tạo consumer selector rộng hơn sau đó không thể lấy các message mà queue filter không nhận từ lúc route.
+**Exercise D — Queue filter.** On Artemis, create two MULTICAST queues: one with filter **region='VN'**, one without a filter. Publish VN and SG messages. Prove that creating a consumer with a broader selector later cannot retrieve messages rejected by the queue filter at routing time.
 
-**Thực hành E — Selector chồng lấp.** Trên một queue, mở A selector **amount>=500** và B selector **region='VN'**. Publish VN amount 800. Kiểm tra message được giao cho một consumer theo dispatch, không tự tạo hai bản sao. Dùng hai subscription queue nếu cả hai nhóm cần nhận độc lập.
+**Exercise E — Overlapping selectors.** On one queue, open A with selector **amount>=500** and B with selector **region='VN'**. Publish VN amount 800. Verify the message is delivered to one consumer per dispatch, without creating two copies. Use two subscription queues if both groups must receive independently.
 
-| Tiêu chí nghiệm thu | Cần chứng minh |
+| Acceptance criterion | What must be demonstrated |
 | --- | --- |
-| Viết đúng cú pháp | Toán tử, quote, IN/BETWEEN/LIKE và dấu ngoặc |
-| Hiểu ba giá trị | UNKNOWN không match; kiểm tra NULL bằng IS NULL |
-| Đúng kiểu dữ liệu | String và numeric property không bị giả định tương đương |
-| Hiểu queue | Message không match vẫn có thể chờ consumer khác |
-| Hiểu topic | Selector thuộc từng subscription, không ảnh hưởng độc lập của subscriber khác |
-| Hiểu Artemis | Queue filter áp dụng lúc route, consumer selector lúc delivery |
-| Biết vận hành | Quan sát backlog, in-flight, expiry/DLQ và loại consumer |
-| Bảo mật phù hợp | Selector không thay cho authorization |
+| Valid syntax | Operators, quoting, IN/BETWEEN/LIKE, and parentheses |
+| Three-valued logic | UNKNOWN does not match; check NULL with IS NULL |
+| Correct data types | String and numeric properties are not assumed equivalent |
+| Queue understanding | Unmatched messages can remain waiting for other consumers |
+| Topic understanding | Selectors belong to each subscription, without affecting independent subscribers |
+| Artemis understanding | Queue filters apply at routing; consumer selectors at delivery |
+| Operational awareness | Observe backlog, in-flight, expiry/DLQ, and consumer types |
+| Proper security | Selectors do not replace authorization |
 
-**JMS selector giúp consumer chọn message qua metadata**, với cú pháp SQL-92 subset và logic ba giá trị. Để hệ thống ActiveMQ Classic/Artemis đáng tin cậy, phải phân biệt **consumer filtering**, **queue filtering lúc routing** và **quyết định ACK/retry sau xử lý**, đồng thời bảo đảm message không được chọn vẫn có một đường xử lý hợp lệ.
+**JMS selectors allow consumers to pick messages via metadata**, using a SQL-92 subset and three-valued logic. For reliable ActiveMQ Classic/Artemis systems, you must distinguish **consumer filtering**, **queue filtering during routing**, and **post-processing ACK/retry decisions**, while ensuring unselected messages still have a valid processing path.

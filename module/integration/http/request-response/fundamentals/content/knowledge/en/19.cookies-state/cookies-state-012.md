@@ -1,18 +1,18 @@
-# Ảnh hưởng của cookie đến quyền riêng tư, bộ nhớ đệm và yêu cầu liên nguồn
+# Impact of Cookies on Privacy, Caching, and Cross-Origin Requests
 
-Trong hành trình HTTP request–response, cookie giúp server nhận ra những yêu cầu có liên quan đến cùng một phiên đăng nhập hoặc một lựa chọn của người dùng. Nhưng mỗi khi trình duyệt lưu và gửi cookie, ba câu hỏi mới xuất hiện:
+In the HTTP request–response journey, cookies help the server recognize requests tied to the same login session or user preference. Yet every time a browser stores and sends a cookie, three new questions emerge:
 
-1. **Quyền riêng tư:** Cookie chứa định danh gì, được gửi đến ai và có thể dùng để theo dõi người dùng đến mức nào?
-2. **Bộ nhớ đệm (cache):** Phản hồi có phụ thuộc vào cookie không, và có nguy cơ trả dữ liệu của người A cho người B không?
-3. **Yêu cầu liên nguồn (cross-origin):** Khi trang web gọi API ở nguồn khác, trình duyệt có gửi cookie, chấp nhận `Set-Cookie` và cho JavaScript đọc phản hồi không?
+1. **Privacy:** What identifier does the cookie hold, who receives it, and how far can it track the user?
+2. **Caching:** Does the response depend on cookies, and is there a risk of serving user A's data to user B?
+3. **Cross-origin requests:** When a web page calls an API on another origin, will the browser send cookies, accept `Set-Cookie`, and let JavaScript read the response?
 
-Ba câu hỏi có liên quan nhưng được điều khiển bởi những cơ chế khác nhau: thuộc tính cookie và chính sách trình duyệt; `Cache-Control`/`Vary` và cách cấu hình cache; cuối cùng là Fetch, CORS và các quy tắc bảo vệ chống CSRF.
+These three questions are related, yet governed by distinct mechanisms: cookie attributes and browser policies; `Cache-Control`/`Vary` and cache configuration; and finally Fetch, CORS, and anti-CSRF rules.
 
-## 1. Cookie nằm ở đâu trong vòng đời request–response?
+## 1. Where do cookies fit in the request–response lifecycle?
 
-HTTP tự nó không yêu cầu server phải nhớ các request trước. Ứng dụng tạo trạng thái phiên bằng cách gửi một giá trị nhận diện qua header `Set-Cookie` trong response, rồi nhận lại giá trị ấy trong header `Cookie` của các request phù hợp.
+HTTP itself does not require the server to remember earlier requests. Applications create session state by sending an identifying value in the `Set-Cookie` response header, then receiving that value back in the `Cookie` header of eligible requests.
 
-Ví dụ, khi đăng nhập thành công:
+For example, upon successful login:
 
 ```http
 HTTP/1.1 200 OK
@@ -20,10 +20,10 @@ Content-Type: application/json
 Cache-Control: no-store
 Set-Cookie: __Host-session=s_7fK9opaque; Path=/; Secure; HttpOnly; SameSite=Lax
 
-{"message":"Đăng nhập thành công"}
+{"message":"Login successful"}
 ```
 
-Sau khi lưu cookie, trình duyệt có thể gửi:
+After storing the cookie, the browser can send:
 
 ```http
 GET /account HTTP/1.1
@@ -32,84 +32,84 @@ Cookie: __Host-session=s_7fK9opaque
 Accept: application/json
 ```
 
-Server tra mã phiên `s_7fK9opaque` trong kho phiên để xác định người dùng. Giá trị minh họa ở đây là **mã phiên không đoán được**, không phải mật khẩu hoặc thông tin cá nhân ở dạng rõ. Một response có thể chứa nhiều header `Set-Cookie` riêng biệt; request thường gom các cặp `tên=giá trị` vào một header `Cookie`.
+The server looks up session code `s_7fK9opaque` in the session store to identify the user. The illustrative value here is an **unguessable session code**, not a plaintext password or personal information. A response can contain multiple separate `Set-Cookie` headers; requests typically group `name=value` pairs into a single `Cookie` header.
 
-Trình duyệt chỉ gửi cookie khi request thỏa **phạm vi host/domain, đường dẫn, HTTPS khi có `Secure`, thời hạn, `SameSite`, chính sách cookie và (nếu có) phân vùng cookie**. Server không thể giả định rằng mọi cookie từng cấp đều sẽ quay lại.
+Browsers send cookies only when the request satisfies **host/domain scope, path, HTTPS when `Secure` is set, lifetime, `SameSite`, cookie policies, and (where applicable) cookie partitioning**. The server cannot assume every issued cookie will come back.
 
-| Thuộc tính | Tác dụng khi xử lý cookie | Điều cần nhớ |
+| Attribute | Effect on Cookie Handling | Key Reminder |
 |---|---|---|
-| Không có `Domain` | Cookie chỉ thuộc host đã cấp (host-only). | Cookie từ `api.example.com` không tự gửi đến `app.example.com`. |
-| `Domain=example.com` | Có thể gửi tới `example.com` và các subdomain phù hợp. | Mở rộng phạm vi, cần cân nhắc khi nhiều subdomain có mức tin cậy khác nhau. |
-| `Path=/account` | Giới hạn các URL path được gửi cookie. | `Path` không phải ranh giới bảo mật giữa các ứng dụng trên cùng origin. |
-| `Max-Age`, `Expires` | Quy định thời hạn; `Max-Age` được ưu tiên khi cả hai cùng tồn tại. | Cookie phiên không có thời hạn cố định có thể được khôi phục qua tính năng restore session của trình duyệt. |
-| `Secure` | Chỉ gửi qua kết nối bảo mật phù hợp, thông thường HTTPS. | Không thay thế việc phục vụ toàn bộ ứng dụng qua HTTPS. |
-| `HttpOnly` | Ngăn JavaScript đọc cookie qua `document.cookie`. | Cookie vẫn có thể được gửi kèm request do JavaScript kích hoạt. |
-| `SameSite=Strict/Lax/None` | Điều chỉnh khi nào cookie được gửi trong ngữ cảnh khác site. | Khác với CORS: `SameSite` chi phối gửi cookie, CORS chi phối việc JavaScript đọc phản hồi. |
-| `Partitioned` | Yêu cầu lưu cookie theo phân vùng gắn với top-level site ở các trình duyệt hỗ trợ. | Phù hợp một số thành phần nhúng liên site; vẫn chịu chính sách riêng tư của trình duyệt. |
+| No `Domain` | Cookie belongs only to issuing host (host-only). | Cookies from `api.example.com` do not automatically go to `app.example.com`. |
+| `Domain=example.com` | Can be sent to `example.com` and matching subdomains. | Broadens scope; weigh carefully when subdomains have differing trust levels. |
+| `Path=/account` | Restricts which URL paths receive the cookie. | `Path` is not a security boundary between apps on the same origin. |
+| `Max-Age`, `Expires` | Sets lifetime; `Max-Age` takes precedence when both exist. | Session cookies without fixed expiry can be restored via browser session restore. |
+| `Secure` | Sent only over eligible secure connections, normally HTTPS. | Does not replace serving the entire app over HTTPS. |
+| `HttpOnly` | Stops JavaScript from reading the cookie via `document.cookie`. | Cookies can still accompany requests triggered by JavaScript. |
+| `SameSite=Strict/Lax/None` | Controls when cookies are sent in cross-site contexts. | Differs from CORS: `SameSite` governs sending cookies, CORS governs JS reading responses. |
+| `Partitioned` | Requests storing the cookie in a partition keyed by top-level site in supporting browsers. | Suits some cross-site embeds; still subject to browser privacy policies. |
 
-**Lưu ý:** `HttpOnly`, `Secure`, `SameSite` và `Partitioned` được khai báo trong **`Set-Cookie` của response**, không phải là những cờ mà client gửi lại trong `Cookie`. Server phải nhớ mình đã đặt cookie với thuộc tính nào.
+**Note:** `HttpOnly`, `Secure`, `SameSite`, and `Partitioned` are declared in **response `Set-Cookie`**, not flags the client sends back in `Cookie`. The server must remember which attributes it set on its cookies.
 
-## 2. Quyền riêng tư: cookie có thể trở thành định danh theo dõi
+## 2. Privacy: cookies can become tracking identifiers
 
-Cookie có thể phục vụ mục đích cần thiết như giữ đăng nhập, lưu ngôn ngữ hoặc giỏ hàng. Tuy nhiên, một định danh ổn định được gửi qua nhiều request cũng cho phép bên nhận liên kết các lần truy cập thành lịch sử hành vi. Nguy cơ tăng lên khi giá trị tồn tại lâu, được chia sẻ giữa nhiều dịch vụ hoặc được kết hợp với dữ liệu khác.
+Cookies can serve essential purposes like maintaining logins, saving language choices, or tracking shopping carts. However, a stable identifier sent across many requests also lets recipients link visits into a behavioral history. Risk rises when values live long, are shared across multiple services, or are combined with other datasets.
 
-### First-party và third-party phụ thuộc vào bối cảnh truy cập
+### First-party vs third-party depends on access context
 
-Giả sử người dùng đang mở trang `https://news.example.com`:
+Suppose a user is viewing `https://news.example.com`:
 
-- Cookie do `news.example.com` sử dụng trong ngữ cảnh trang này thường được xem là **first-party**.
-- Một iframe hoặc tài nguyên từ `https://metrics.other.test` trên trang đó có thể hoạt động trong **ngữ cảnh third-party**; việc gửi/lưu cookie của nó phụ thuộc `SameSite` và chính sách chặn/phân vùng cookie của trình duyệt.
-- Nếu người dùng trực tiếp mở `https://metrics.other.test` ở tab chính thì cùng host đó lại ở ngữ cảnh first-party.
+- Cookies used by `news.example.com` within this page's context are normally considered **first-party**.
+- An iframe or resource from `https://metrics.other.test` on that page operates in a **third-party context**; whether its cookies are sent/stored depends on `SameSite` and the browser's cookie blocking/partitioning policies.
+- If the user opens `https://metrics.other.test` directly in a main tab, that same host is in a first-party context.
 
-Vì vậy, “cookie của bên thứ ba” mô tả **quan hệ giữa bên cung cấp cookie và top-level site đang được xem**, không phải một loại cú pháp cookie riêng. Chính sách các trình duyệt khác nhau và có thể thay đổi; không được thiết kế chức năng quan trọng dựa trên giả định cookie third-party luôn hoạt động.
+Thus, "third-party cookie" describes **the relationship between the cookie issuer and the top-level site being viewed**, not a separate cookie syntax. Browser policies vary and evolve; never design critical features assuming third-party cookies always work.
 
-### Giảm lượng dữ liệu và hạn chế quyền truy cập
+### Minimizing data and limiting access
 
-Với cookie xác thực, một cấu hình mặc định thường phù hợp là:
+For authentication cookies, a sensible default configuration is:
 
 ```http
 Set-Cookie: __Host-session=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800
 ```
 
-Trong đó, tiền tố `__Host-` yêu cầu cookie có `Secure`, `Path=/` và **không có `Domain`** ở các trình duyệt hỗ trợ quy tắc tiền tố. Điều này giúp tránh vô tình mở rộng phạm vi cookie phiên sang subdomain khác.
+Here, the `__Host-` prefix requires `Secure`, `Path=/`, and **no `Domain`** in prefix-aware browsers. This avoids accidentally expanding session cookie scope to other subdomains.
 
-Một thiết kế tôn trọng quyền riêng tư cần:
+A privacy-respecting design should:
 
-- Chỉ lưu dữ liệu thật sự cần; với phiên đăng nhập, ưu tiên **mã phiên ngẫu nhiên** thay vì nhét email, vai trò, địa chỉ hoặc thông tin nhạy cảm vào cookie.
-- Dùng HTTPS và `Secure` để giảm rủi ro lộ cookie trên đường truyền; thêm `HttpOnly` cho cookie mà JavaScript không cần đọc.
-- Đặt thời hạn tương xứng với chức năng, xoay/thu hồi mã phiên khi cần (ví dụ sau đăng nhập hoặc đăng xuất), giới hạn lưu trữ log có chứa header `Cookie` và `Set-Cookie`.
-- Phân biệt cookie cần thiết với cookie đo lường/quảng cáo; thực hiện lựa chọn, minh bạch mục đích, thời hạn và cách xóa theo yêu cầu quyền riêng tư và quy định áp dụng.
-- Tránh mở rộng `Domain` hoặc đặt `SameSite=None` chỉ để “chữa” lỗi tích hợp mà chưa hiểu request có thực sự cần liên site hay không.
+- Store only genuinely necessary data; for login sessions, prefer a **random session ID** instead of stuffing emails, roles, addresses, or sensitive info into cookies.
+- Use HTTPS and `Secure` to reduce wire exposure; add `HttpOnly` for cookies JavaScript does not need to read.
+- Set lifetimes proportionate to purpose, rotate/revoke session IDs when needed (e.g., post-login or logout), and restrict log retention containing `Cookie` and `Set-Cookie` headers.
+- Separate essential cookies from analytics/advertising cookies; honor consent choices and clearly disclose purpose, duration, and deletion per privacy requirements and regulations.
+- Avoid broadening `Domain` or setting `SameSite=None` just to "fix" an integration bug before confirming cross-site access is truly needed.
 
-`HttpOnly` ngăn script đọc **giá trị cookie**, nhưng một script độc hại chạy trong trang vẫn có thể gọi API bằng phiên hiện có. Do đó cần kiểm soát XSS, phân quyền phía server và các cơ chế chống CSRF phù hợp; không có một thuộc tính cookie nào giải quyết mọi rủi ro.
+`HttpOnly` stops scripts from reading **cookie values**, yet malicious scripts running on the page can still call APIs using the active session. Hence XSS controls, server-side authorization, and anti-CSRF protections remain necessary; no single cookie attribute solves every risk.
 
-## 3. Cookie làm thay đổi cách nghĩ về bộ nhớ đệm HTTP
+## 3. Cookies change how you think about HTTP caching
 
-Một cache có thể nằm trong trình duyệt (private cache) hoặc tại proxy, gateway, CDN (shared cache). Request thường trông giống nhau ở URL và method, nhưng cookie có thể làm response khác nhau:
+A cache may sit in the browser (private cache) or at a proxy, gateway, or CDN (shared cache). Requests often look identical in URL and method, yet cookies can change the response:
 
 ```text
-GET /dashboard + Cookie: session=alice  -> nội dung của Alice
-GET /dashboard + Cookie: session=bob    -> nội dung của Bob
+GET /dashboard + Cookie: session=alice  -> Alice's content
+GET /dashboard + Cookie: session=bob    -> Bob's content
 ```
 
-Nếu shared cache lưu response cho Alice rồi trả lại cho Bob chỉ vì cả hai cùng yêu cầu `GET /dashboard`, dữ liệu riêng tư sẽ bị lộ.
+If a shared cache stores Alice's response and serves it to Bob simply because both requested `GET /dashboard`, private data leaks.
 
-**Hai suy luận dễ sai:**
+**Two common false assumptions:**
 
-1. Request có header `Cookie` **không tự động** làm response trở thành “không thể cache” theo ngữ nghĩa HTTP. Cache vẫn xử lý theo quy tắc caching, header response và cấu hình thực tế.
-2. Response có `Set-Cookie` **không tự động** cấm cache lưu phản hồi. Phải đặt chỉ dẫn cache chính xác cho dữ liệu có trạng thái hoặc cá nhân hóa.
+1. A request containing a `Cookie` header **does not automatically** make a response "uncacheable" under HTTP semantics. Caches still follow caching rules, response headers, and actual configurations.
+2. A response containing `Set-Cookie` **does not automatically** forbid caches from storing the response. You must attach accurate cache directives for stateful or personalized data.
 
-### Các chỉ dẫn cache thường gặp
+### Common cache directives
 
-| Header của response | Ý nghĩa chính | Khi nên dùng |
+| Response Header | Main Meaning | When to Use |
 |---|---|---|
-| `Cache-Control: no-store` | Yêu cầu cache tuân thủ chuẩn không lưu request/response để tái sử dụng. | Dữ liệu tài khoản, thông tin nhạy cảm, phản hồi đăng nhập. |
-| `Cache-Control: private` | Shared cache không được lưu response; private cache có thể lưu nếu không bị cấm bởi chỉ dẫn khác. | Nội dung cá nhân hóa được phép lưu ở phía trình duyệt. |
-| `Cache-Control: no-cache` | Có thể lưu nhưng phải xác thực lại với origin trước khi sử dụng. | Khi cần kiểm tra tính mới; **không đồng nghĩa `no-store`**. |
-| `Cache-Control: public, max-age=3600` | Cho phép cache phản hồi phù hợp trong thời hạn khai báo, kể cả shared cache. | Tài nguyên thật sự dùng chung, không chứa dữ liệu riêng theo cookie. |
-| `Vary: Cookie` | Yêu cầu cache phân biệt response theo giá trị header `Cookie` của request. | Chỉ khi có chiến lược cache theo cookie rõ ràng; dễ sinh rất nhiều biến thể. |
+| `Cache-Control: no-store` | Tells compliant caches not to store the request/response for reuse. | Account data, sensitive info, login responses. |
+| `Cache-Control: private` | Shared caches must not store the response; private caches may store if not barred by other directives. | Personalized content permitted in browser cache. |
+| `Cache-Control: no-cache` | May be stored, yet must revalidate with origin before reuse. | When freshness verification is needed; **not synonymous with `no-store`**. |
+| `Cache-Control: public, max-age=3600` | Permits eligible caching for the declared duration, including shared caches. | Truly shared resources with no cookie-specific data. |
+| `Vary: Cookie` | Instructs caches to differentiate responses by the request's `Cookie` header value. | Only with an explicit cookie-caching strategy; easily fragments into many variants. |
 
-Ví dụ response của endpoint tài khoản:
+Example response for an account endpoint:
 
 ```http
 HTTP/1.1 200 OK
@@ -117,59 +117,59 @@ Content-Type: application/json
 Cache-Control: no-store
 Vary: Origin
 
-{"displayName":"Người dùng hiện tại"}
+{"displayName":"Current user"}
 ```
 
-Với tài nguyên công khai như CSS có tên phiên bản, có thể dùng:
+For public assets like versioned CSS, you can use:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/css
 Cache-Control: public, max-age=3600
 
-/* CSS công khai, không phụ thuộc cookie */
+/* Public CSS, independent of cookies */
 ```
 
-`Vary: Cookie` có thể giúp giữ các biến thể đúng về mặt giao thức, nhưng không phải biện pháp thay thế cho `private` hoặc `no-store` trên dữ liệu nhạy cảm. Cookie thường chứa nhiều giá trị thay đổi liên tục, khiến khóa cache trở nên phân mảnh và tỷ lệ cache hit thấp. Một số CDN còn có quy tắc tùy chỉnh về bỏ qua cookie, chọn cookie tham gia cache key hoặc bỏ qua `Vary`; do đó phải kiểm tra cấu hình triển khai thực tế.
+`Vary: Cookie` can preserve protocol-correct variants, yet is not a substitute for `private` or `no-store` on sensitive data. Cookies often carry constantly changing values, fragmenting cache keys and lowering cache hit rates. Some CDNs also apply custom rules to ignore cookies, pick specific cookies for the cache key, or ignore `Vary`; always verify actual deployment settings.
 
-Đặc biệt chú ý endpoint trả trang HTML cá nhân hóa sau đăng nhập, endpoint đổi phiên, redirect có `Set-Cookie` và phản hồi lỗi tiết lộ thông tin cá nhân. Không chỉ các response `200 OK` mới cần xem xét caching. Với dữ liệu công khai lẫn dữ liệu riêng trên cùng URL, nên tách route/tài nguyên hoặc định nghĩa rõ điều kiện cache và đảm bảo không có nhầm lẫn người dùng.
+Pay special attention to endpoints returning personalized HTML after login, session-switching endpoints, redirects carrying `Set-Cookie`, and error responses leaking personal info. Caching concerns apply beyond `200 OK` responses. When public and private data share a URL, separate routes/resources or define strict cache conditions to guarantee no user cross-contamination.
 
-### Cache và CORS có thể tác động lẫn nhau
+### Caching and CORS can interact
 
-Khi server phản hồi `Access-Control-Allow-Origin` bằng cách chọn từ danh sách origin hợp lệ, giá trị header này phụ thuộc header `Origin` của request. Nếu response được cache, cần bảo đảm các biến thể được tách đúng; `Vary: Origin` là chỉ dẫn thường cần trong trường hợp phản hồi thay đổi theo `Origin`.
+When a server picks `Access-Control-Allow-Origin` from an allowed origin list, that header value depends on the request's `Origin` header. If the response is cached, variants must stay isolated; `Vary: Origin` is typically required when responses vary by `Origin`.
 
-`Vary: Origin` giải quyết biến thể chính sách CORS, **không** tự xử lý nội dung riêng theo cookie. Hai vấn đề phải được xem xét độc lập.
+`Vary: Origin` handles CORS policy variants, **not** personalized cookie content. Both concerns must be evaluated independently.
 
-## 4. “Same-origin” và “same-site” là hai khái niệm khác nhau
+## 4. "Same-origin" and "same-site" are two distinct concepts
 
-**Origin** gồm bộ ba **scheme + host + port**. Chỉ cần một thành phần khác là cross-origin. **Site** trong cách xác định `SameSite` hiện đại thường là **scheme + registrable domain** (miền đăng ký được, có xét public suffix); port không làm đổi site.
+**Origin** comprises the triple **scheme + host + port**. Differing in just one component makes it cross-origin. **Site** in modern `SameSite` evaluation is typically **scheme + registrable domain** (accounting for public suffixes); ports do not change the site.
 
-| Trang đang mở | Đích request | So sánh |
+| Open Page | Request Target | Comparison |
 |---|---|---|
-| `https://app.example.com` | `https://api.example.com` | **Cross-origin, same-site**: khác host, cùng scheme và site. |
-| `https://app.example.com` | `https://login.other.test` | **Cross-origin, cross-site**: khác site. |
-| `https://app.example.com` | `http://app.example.com` | **Cross-origin, cross-site** theo cách xét site có scheme. |
-| `https://app.example.com` | `https://app.example.com:8443` | **Cross-origin, same-site**: khác port nhưng cùng site. |
+| `https://app.example.com` | `https://api.example.com` | **Cross-origin, same-site**: different host, same scheme and site. |
+| `https://app.example.com` | `https://login.other.test` | **Cross-origin, cross-site**: different site. |
+| `https://app.example.com` | `http://app.example.com` | **Cross-origin, cross-site** under schemeful site checks. |
+| `https://app.example.com` | `https://app.example.com:8443` | **Cross-origin, same-site**: different port yet same site. |
 
-Điều này rất quan trọng khi ứng dụng frontend ở `app.example.com` gọi API `api.example.com`: đó vẫn là **cross-origin nên chịu CORS**, nhưng cookie `SameSite=Lax` có thể được gửi vì request **same-site**, nếu các điều kiện cookie khác thỏa mãn.
+This matters greatly when a frontend at `app.example.com` calls API `api.example.com`: it is still **cross-origin and therefore subject to CORS**, yet a `SameSite=Lax` cookie can be sent because the request is **same-site**, provided other cookie conditions match.
 
-### `SameSite` quyết định gửi cookie trong ngữ cảnh nào
+### `SameSite` controls when cookies are sent across contexts
 
-| Giá trị | Ý nghĩa thực hành |
+| Value | Practical Meaning |
 |---|---|
-| `Strict` | Không gửi cookie trên request cross-site; phù hợp thao tác cần ràng buộc chặt với site. |
-| `Lax` | Gửi trên request same-site và một số điều hướng top-level cross-site bằng method an toàn (điển hình `GET`). Không gửi trong phần lớn `fetch`/iframe cross-site hoặc cross-site `POST`. |
-| `None` | Cho phép gửi trong cả ngữ cảnh cross-site nếu đáp ứng các điều kiện khác; phải đi cùng `Secure` trên trình duyệt hiện đại. |
+| `Strict` | Withholds cookie on cross-site requests; suits actions requiring tight site binding. |
+| `Lax` | Sends on same-site requests and certain cross-site top-level navigations with safe methods (typically `GET`). Omitted on most cross-site `fetch`/iframes or cross-site `POST`. |
+| `None` | Allows sending in cross-site contexts if other conditions hold; must include `Secure` on modern browsers. |
 
-Khi không ghi `SameSite`, nhiều trình duyệt áp dụng mặc định gần với `Lax`, nhưng các chi tiết và ngoại lệ có thể khác nhau; hãy ghi rõ giá trị mong muốn. Không dùng `GET` để thay đổi trạng thái chỉ vì `Lax` cho phép cookie đi cùng một số điều hướng cross-site bằng `GET`.
+When `SameSite` is omitted, many browsers apply a default close to `Lax`, though details and exceptions vary; declare the desired value explicitly. Never use `GET` to mutate state merely because `Lax` lets cookies accompany certain cross-site `GET` navigations.
 
-**`SameSite` giúp giảm CSRF nhưng không thay thế token CSRF, kiểm tra `Origin`/`Referer` khi phù hợp và thiết kế endpoint đúng method.** CORS cũng không phải cơ chế chống CSRF hoàn chỉnh.
+**`SameSite` reduces CSRF yet does not replace CSRF tokens, `Origin`/`Referer` checks where appropriate, and proper endpoint HTTP methods.** CORS is also not a complete anti-CSRF mechanism.
 
-## 5. Cookie trong `fetch` liên nguồn: phải qua nhiều “cửa”
+## 5. Cookies in cross-origin `fetch`: passing multiple "gates"
 
-Xét trang chạy tại `https://app.example.com` gọi `https://api.example.com/profile`. Hai host là cross-origin nhưng same-site.
+Consider a page on `https://app.example.com` calling `https://api.example.com/profile`. The two hosts are cross-origin yet same-site.
 
-### Cửa 1: Cấu hình credentials của Fetch
+### Gate 1: Fetch credentials configuration
 
 ```javascript
 const response = await fetch("https://api.example.com/profile", {
@@ -178,22 +178,22 @@ const response = await fetch("https://api.example.com/profile", {
 });
 
 if (!response.ok) {
-  throw new Error("Không tải được hồ sơ");
+  throw new Error("Could not load profile");
 }
 const profile = await response.json();
 ```
 
-Các giá trị `credentials` thường gặp:
+Common `credentials` values:
 
-- `same-origin`: giá trị mặc định của `fetch`; cookie chỉ được gửi/tiếp nhận trong request same-origin, **không đủ** cho `app.example.com` gọi `api.example.com`.
-- `include`: cho phép gửi cookie phù hợp và xử lý `Set-Cookie` trong tương tác cross-origin, nhưng vẫn chịu `SameSite`, `Secure`, chính sách cookie và quy tắc trình duyệt.
-- `omit`: bỏ credentials; không dùng cookie cho request và không nhận cookie từ response theo cơ chế Fetch.
+- `same-origin`: default value of `fetch`; cookies are sent/accepted only for same-origin requests—**insufficient** when `app.example.com` calls `api.example.com`.
+- `include`: allows sending eligible cookies and processing `Set-Cookie` in cross-origin interactions, still subject to `SameSite`, `Secure`, cookie policies, and browser rules.
+- `omit`: omits credentials; sends no cookies on the request and ignores cookies from the response per Fetch.
 
-Thuộc tính `credentials: "include"` **không biến cookie bị chặn thành cookie hợp lệ**. Cookie host-only cấp bởi `api.example.com` chỉ được gửi đến host phù hợp; cookie có `SameSite=Strict/Lax` sẽ không được gửi cho những request cross-site mà giá trị ấy cấm.
+`credentials: "include"` **does not turn a blocked cookie into a valid one**. Host-only cookies issued by `api.example.com` go only to the matching host; `SameSite=Strict/Lax` cookies are withheld from cross-site requests disallowed by those values.
 
-### Cửa 2: Server cho phép JavaScript đọc response bằng CORS
+### Gate 2: Server allows JavaScript to read the response via CORS
 
-Với request credentialed cross-origin, API cần trả những header tương ứng, ví dụ:
+For credentialed cross-origin requests, the API must return matching headers, e.g.:
 
 ```http
 HTTP/1.1 200 OK
@@ -206,34 +206,34 @@ Content-Type: application/json
 {"id":"u123","displayName":"An"}
 ```
 
-- `Access-Control-Allow-Origin` phải là một origin cụ thể được cho phép, **không thể dùng `*` cho response credentialed để JavaScript đọc được**.
-- `Access-Control-Allow-Credentials` phải có giá trị `true` khi cho phép truy cập credentials.
-- Nếu origin được lựa chọn động, phải kiểm tra allowlist chính xác và xử lý cache theo `Origin` (thường có `Vary: Origin`).
-- JavaScript không thể đọc header `Set-Cookie` trực tiếp bằng `response.headers.get("set-cookie")`; đây là response header bị chặn khỏi giao diện JavaScript. Thêm `Access-Control-Expose-Headers` cũng không cho phép đọc nó.
+- `Access-Control-Allow-Origin` must be an explicit permitted origin; **`*` cannot be used for credentialed responses for JavaScript to read them**.
+- `Access-Control-Allow-Credentials` must be `true` when credential access is allowed.
+- If the origin is chosen dynamically, validate against an exact allowlist and cache per `Origin` (usually with `Vary: Origin`).
+- JavaScript cannot read the `Set-Cookie` header directly via `response.headers.get("set-cookie")`; it is a response header blocked from the JavaScript interface. Adding `Access-Control-Expose-Headers` still does not expose it.
 
-CORS điều khiển **quyền đọc kết quả từ JavaScript**, không phải danh sách tất cả request được phép rời trình duyệt. Một số cross-origin request đơn giản có thể đã được gửi đến server dù response bị CORS chặn khi JavaScript cố đọc. Vì vậy endpoint thay đổi trạng thái vẫn phải tự kiểm tra xác thực, phân quyền và CSRF.
+CORS governs **JavaScript's right to read results**, not the list of all requests allowed to leave the browser. Certain simple cross-origin requests can reach the server even when CORS blocks JavaScript from reading the response. Thus state-changing endpoints must still verify authentication, authorization, and CSRF independently.
 
-### Cửa 3: Cross-site cần chính sách cookie phù hợp
+### Gate 3: Cross-site calls need an appropriate cookie policy
 
-Nếu frontend `https://portal.other.test` gọi API `https://api.example.com` và thực sự cần cookie trên request cross-site, cookie thường phải được khai báo:
+If frontend `https://portal.other.test` calls API `https://api.example.com` and genuinely needs cookies on cross-site requests, the cookie normally must declare:
 
 ```http
 Set-Cookie: session=opaque; Path=/; Secure; HttpOnly; SameSite=None
 ```
 
-Ngay cả khi `credentials: "include"`, `SameSite=None; Secure` và CORS đều đúng, trình duyệt **vẫn có thể chặn hoặc phân vùng cookie third-party** do cài đặt bảo vệ quyền riêng tư. Đây là quyết định lưu/gửi cookie, khác với việc server cho phép CORS. Nếu chức năng quan trọng, cân nhắc thiết kế luồng xác thực first-party hoặc kiến trúc giảm phụ thuộc vào cookie third-party.
+Even when `credentials: "include"`, `SameSite=None; Secure`, and CORS are all right, browsers **may still block or partition third-party cookies** due to privacy protections. That is a cookie storage/sending decision, separate from the server allowing CORS. For critical features, consider first-party authentication flows or architectures less reliant on third-party cookies.
 
-Với một widget cần giữ trạng thái riêng khi được nhúng trên nhiều top-level site, ở môi trường trình duyệt hỗ trợ cookie phân vùng có thể dùng:
+For a widget needing isolated state when embedded on multiple top-level sites, in browsers supporting partitioned cookies you can use:
 
 ```http
 Set-Cookie: __Host-widget=opaque; Path=/; Secure; HttpOnly; SameSite=None; Partitioned
 ```
 
-Cookie `Partitioned` không mang một danh tính chung đi qua tất cả top-level site: bản lưu được tách theo site cấp trên. Hỗ trợ và giới hạn thực tế khác nhau giữa trình duyệt; cần kiểm tra đúng môi trường sản phẩm.
+A `Partitioned` cookie does not carry a shared identity across all top-level sites: storage is keyed per top-level site. Actual support and limits vary across browsers; test in the real production environment.
 
-### Cửa 4: Preflight của CORS đối với request không đơn giản
+### Gate 4: CORS preflight for non-simple requests
 
-Một `POST` gửi JSON là ví dụ thường kích hoạt preflight:
+A `POST` sending JSON commonly triggers a preflight:
 
 ```javascript
 await fetch("https://api.example.com/preferences", {
@@ -244,7 +244,7 @@ await fetch("https://api.example.com/preferences", {
 });
 ```
 
-Trình duyệt gửi request thăm dò (thường **không kèm cookie**) trước:
+The browser sends an exploratory request (normally **without cookies**) first:
 
 ```http
 OPTIONS /preferences HTTP/1.1
@@ -254,7 +254,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type
 ```
 
-Server có thể trả:
+The server may return:
 
 ```http
 HTTP/1.1 204 No Content
@@ -266,83 +266,83 @@ Access-Control-Max-Age: 600
 Vary: Origin
 ```
 
-Khi preflight được chấp nhận, trình duyệt mới gửi request `POST` thực. Nếu server yêu cầu cookie xác thực **ngay ở preflight** thì dễ gây lỗi, vì preflight CORS thông thường không mang credentials. Đồng thời response của request thực vẫn cần header CORS hợp lệ; cho phép OPTIONS không tự động cho phép JavaScript đọc response POST.
+Once the preflight is accepted, the browser sends the actual `POST` request. If the server demands authentication cookies **on the preflight itself**, errors happen easily because standard CORS preflights carry no credentials. Meanwhile, the actual request's response still needs valid CORS headers; allowing OPTIONS does not automatically let JavaScript read the POST response.
 
-## 6. Redirect: mỗi chặng tự áp dụng phạm vi cookie
+## 6. Redirects: each hop applies cookie scope independently
 
-Xét luồng:
+Consider the flow:
 
 ```text
 GET https://app.example.com/account
   -> 302 Location: https://login.other.test/start
 GET https://login.other.test/start
-  -> 200 trang đăng nhập
+  -> 200 login page
 ```
 
-Cookie của `app.example.com` không được “mang hộ” sang `login.other.test`. Trình duyệt xét cookie riêng cho **mỗi URL đích** dựa trên domain, path, scheme, `SameSite` và bối cảnh điều hướng. Cookie cấp bởi server ở chặng redirect cũng phải tuân các quy tắc tiếp nhận cookie.
+Cookies of `app.example.com` are not "carried over" to `login.other.test`. The browser evaluates cookies separately for **each target URL** based on domain, path, scheme, `SameSite`, and navigation context. Cookies set by servers during redirect hops must also satisfy acceptance rules.
 
-Khi debug, cần phân biệt **điều hướng top-level** đến trang đăng nhập với **`fetch` cross-origin** theo redirect: chúng có ngữ nghĩa credentials và CORS khác nhau. Nếu một request `POST` nhận redirect, loại status (ví dụ `302` hay `307/308`) còn ảnh hưởng đến việc method/body có được giữ ở chặng sau hay không; vì thế không nên suy luận về việc cookie “mất” nếu chưa xem toàn bộ chuỗi request.
+When debugging, distinguish a **top-level navigation** to a login page from a **cross-origin `fetch`** following redirects: they have different credentials and CORS semantics. If a `POST` receives a redirect, the status code (e.g., `302` vs `307/308`) also affects whether method/body are preserved on the next hop; never guess why a cookie "disappeared" without inspecting the entire request chain.
 
-## 7. Đọc trace và chẩn đoán lỗi trong trình duyệt
+## 7. Reading traces and diagnosing errors in the browser
 
-Mở Developer Tools → **Network**, chọn request/response cụ thể; nếu cần kiểm tra lưu trữ cookie thì mở **Application/Storage → Cookies**. Tìm theo đúng URL, host, scheme, redirect chain và từng request trong chuỗi.
+Open Developer Tools → **Network**, select the specific request/response; to inspect cookie storage, open **Application/Storage → Cookies**. Trace by exact URL, host, scheme, redirect chain, and each request in sequence.
 
-| Hiện tượng | Giả thuyết cần kiểm tra | Dấu hiệu hữu ích |
+| Symptom | Hypothesis to Check | Helpful Clues |
 |---|---|---|
-| API cross-origin trả `401` dù người dùng đã đăng nhập | `fetch` đang dùng `credentials: "same-origin"`; cookie sai domain/path, hết hạn hoặc bị `SameSite`/third-party policy chặn. | Xem Request Headers → `Cookie` và lý do cookie bị loại trong DevTools. |
-| Có `Set-Cookie` trong Network nhưng cookie không được lưu | `SameSite=None` thiếu `Secure`, `Domain` không hợp lệ, HTTPS không phù hợp, prefix sai hoặc bị chính sách trình duyệt chặn. | Xem mục Cookies/Issues của response và trạng thái cookie bị từ chối. |
-| Server log cho thấy HTTP `200` nhưng frontend báo lỗi CORS | Thiếu `Access-Control-Allow-Origin`, origin không khớp, dùng `*` với credentials, thiếu `Access-Control-Allow-Credentials`, hoặc preflight thất bại. | Xem Console và request `OPTIONS` nếu có; đối chiếu cả response thực. |
-| Người dùng thấy dữ liệu cũ hoặc dữ liệu người khác | Cache đã tái sử dụng response phụ thuộc cookie, cache key thiếu chiều trạng thái hoặc dùng sai `Cache-Control`. | Xem `Age`, `Cache-Control`, `Vary`, header CDN và cấu hình shared cache. |
-| Cookie xuất hiện ở nhiều subdomain ngoài dự kiến | Cookie được đặt `Domain` quá rộng. | So sánh cookie host-only với cookie có `Domain`; kiểm tra prefix `__Host-`. |
-| Đăng nhập chạy được khi mở trực tiếp nhưng hỏng trong iframe bên thứ ba | Khác bối cảnh first-party/third-party; `SameSite` hoặc chính sách chặn/phân vùng cookie. | So sánh top-level site, cookie bị loại và các lựa chọn kiến trúc xác thực. |
+| Cross-origin API returns `401` despite logged-in user | `fetch` uses `credentials: "same-origin"`; cookie has wrong domain/path, expired, or blocked by `SameSite`/third-party policy. | Check Request Headers → `Cookie` and cookie rejection reasons in DevTools. |
+| `Set-Cookie` appears in Network yet cookie is not stored | `SameSite=None` missing `Secure`, invalid `Domain`, improper HTTPS, wrong prefix, or blocked by browser policy. | Inspect Cookies/Issues tab on the response and rejected cookie status. |
+| Server logs show HTTP `200` yet frontend reports CORS error | Missing `Access-Control-Allow-Origin`, origin mismatch, `*` with credentials, missing `Access-Control-Allow-Credentials`, or failed preflight. | Inspect Console and `OPTIONS` request if present; compare actual response too. |
+| User sees stale data or another user's data | Cache reused a cookie-dependent response, cache key lacked state dimension, or wrong `Cache-Control`. | Inspect `Age`, `Cache-Control`, `Vary`, CDN headers, and shared cache config. |
+| Cookie appears on unexpected subdomains | Cookie was set with an overly broad `Domain`. | Compare host-only vs `Domain` cookies; check `__Host-` prefix. |
+| Login works when opened directly yet fails in third-party iframe | First-party vs third-party context; `SameSite` or cookie blocking/partitioning policy. | Compare top-level site, dropped cookies, and auth architecture choices. |
 
-Có thể dùng `curl` để xem header HTTP:
+You can use `curl` to inspect HTTP headers:
 
 ```bash
 curl -i https://api.example.com/profile
 curl -i -H "Origin: https://app.example.com" https://api.example.com/profile
 ```
 
-Tuy nhiên `curl` **không tái hiện chính sách CORS, `SameSite`, chặn third-party cookie hoặc Fetch credentials của trình duyệt**. Một lệnh `curl` nhận được `200` không chứng minh rằng JavaScript trên trang web sẽ được đọc response hay cookie sẽ được gửi.
+However, `curl` **does not replicate browser CORS, `SameSite`, third-party cookie blocking, or Fetch credentials policies**. A `curl` command receiving `200` does not prove JavaScript on a web page can read the response or that cookies will be sent.
 
-Đặc biệt, `document.cookie` không hiển thị cookie `HttpOnly`. Không thấy cookie bằng JavaScript **không đủ** để kết luận trình duyệt chưa lưu cookie đó.
+In particular, `document.cookie` hides `HttpOnly` cookies. Not seeing a cookie in JavaScript **is not enough** to conclude the browser has not stored it.
 
-## 8. Ba tình huống ghép cơ chế
+## 8. Three scenarios combining mechanisms
 
-### Tình huống A — Frontend và API khác subdomain
+### Scenario A — Frontend and API on different subdomains
 
-Frontend `https://app.example.com` gửi `GET` đến `https://api.example.com/me`. Cookie phiên được host API cấp với `Secure; HttpOnly; SameSite=Lax`, không có `Domain`.
+Frontend `https://app.example.com` sends `GET` to `https://api.example.com/me`. The session cookie is issued by the API host with `Secure; HttpOnly; SameSite=Lax`, and no `Domain`.
 
-- Hai origin khác nhau nên frontend cần `credentials: "include"` và API cần CORS credentialed hợp lệ.
-- Hai địa chỉ cùng site nên `SameSite=Lax` không tự chặn request vì lý do cross-site.
-- Cookie host-only thuộc `api.example.com` vẫn có thể gửi tới API mà không cần chia sẻ cookie cho `app.example.com`.
-- Response `/me` mang thông tin người dùng: dùng `Cache-Control: no-store` (hoặc một chiến lược private cache được kiểm soát chặt) để tránh rò dữ liệu qua shared cache.
+- The two origins differ, so the frontend needs `credentials: "include"` and the API needs valid credentialed CORS.
+- The two addresses share a site, so `SameSite=Lax` does not block the request as cross-site.
+- The host-only cookie belonging to `api.example.com` can still reach the API without sharing cookies with `app.example.com`.
+- The `/me` response carries user info: use `Cache-Control: no-store` (or a tightly controlled private cache strategy) to avoid leaking data via shared caches.
 
-### Tình huống B — Widget nhúng trên website đối tác
+### Scenario B — Embedded widget on a partner website
 
-Một iframe từ `https://widget.example.com` được nhúng trong `https://merchant.other.test` và muốn giữ phiên riêng cho widget.
+An iframe from `https://widget.example.com` is embedded in `https://merchant.other.test` and needs its own session for the widget.
 
-- Request từ iframe đến host widget nằm trong bối cảnh cross-site so với trang cấp trên. Cookie `SameSite=Lax` thường không phù hợp cho request subresource/iframe cross-site.
-- `SameSite=None; Secure` cho phép cookie được xét gửi trong bối cảnh này, nhưng chính sách cookie third-party vẫn có thể chặn.
-- Nếu phù hợp, cookie `Partitioned` có thể giữ trạng thái widget tách biệt theo từng top-level site. Không giả định widget sẽ dùng chung một cookie định danh giữa các đối tác.
-- Nếu iframe gọi API ở origin khác của nó, còn phải xử lý `credentials` và CORS cho lời gọi ấy.
+- Requests from the iframe to the widget host occur in a cross-site context relative to the top-level page. `SameSite=Lax` cookies normally do not suit cross-site subresource/iframe requests.
+- `SameSite=None; Secure` lets the cookie be considered in this context, yet third-party cookie policies may still block it.
+- Where appropriate, `Partitioned` cookies can isolate widget state per top-level site. Never assume the widget will share one tracking/identity cookie across partners.
+- If the iframe calls an API on a different origin from itself, `credentials` and CORS must also be handled for that call.
 
-### Tình huống C — CDN cache nhầm trang cá nhân hóa
+### Scenario C — CDN mistakenly caching a personalized page
 
-`GET /home` trả lời chào theo tài khoản dựa trên `Cookie: session=...` nhưng cấu hình CDN cache HTML theo URL mà không tính đến người dùng.
+`GET /home` returns an account greeting based on `Cookie: session=...`, yet the CDN is configured to cache HTML by URL without accounting for users.
 
-- Người A truy cập trước; response cá nhân hóa bị lưu vào shared cache.
-- Người B truy cập sau cùng URL và nhận dữ liệu của A: vấn đề nằm ở **chính sách/cache key**, không được giải quyết bằng `HttpOnly` hoặc `SameSite`.
-- Cách xử lý tốt là tách nội dung công khai có thể cache khỏi phần riêng, đồng thời trả `Cache-Control: private` hoặc `no-store` cho nội dung phụ thuộc phiên. Kiểm tra lại quy tắc CDN và khả năng dữ liệu đã lưu phải được vô hiệu hóa.
+- User A visits first; the personalized response gets stored in the shared cache.
+- User B visits the same URL later and receives A's data: the flaw lies in **cache policy/cache key**, unfixable by `HttpOnly` or `SameSite`.
+- The proper fix is separating cacheable public content from private content while returning `Cache-Control: private` or `no-store` for session-dependent output. Audit CDN rules and invalidate any already-cached entries.
 
-## 9. Quy tắc thiết kế cho từng loại endpoint
+## 9. Design rules for each endpoint type
 
-| Loại endpoint | Cookie/credentials | Cache | Liên nguồn |
+| Endpoint Type | Cookies / Credentials | Caching | Cross-Origin |
 |---|---|---|---|
-| `POST /login`, `POST /logout` | Cookie phiên bảo mật; thu hồi hoặc xóa đúng scope khi đăng xuất. | `no-store` cho phản hồi nhạy cảm. | Chỉ mở CORS khi thực sự cần; chống CSRF và kiểm tra origin phù hợp. |
-| `GET /me`, `GET /account` | Phiên theo host đúng; `HttpOnly; Secure; SameSite` phù hợp. | Thường `no-store`; tránh shared cache. | Với frontend khác origin: `credentials: "include"` và CORS credentialed chính xác. |
-| `GET /assets/app.hash.js` | Không nên phụ thuộc vào cookie. | Có thể dùng cache công khai dài hạn khi tên file mang phiên bản. | Nếu cần chia sẻ cross-origin, thường không cần credentials. |
-| API công khai có CORS | Không nên yêu cầu cookie nếu tài nguyên thực sự công khai. | Có thể cache công khai theo thời hạn phù hợp. | Có thể dùng `Access-Control-Allow-Origin: *` khi không dùng credentials và dữ liệu cho phép công khai. |
-| Widget/iframe liên site | Xác định rõ first-party, third-party, `SameSite=None` và khả năng `Partitioned`. | Không cache chung nội dung phiên. | Phải xử lý riêng việc nhúng iframe, quyền đọc API và chính sách cookie. |
+| `POST /login`, `POST /logout` | Secure session cookies; revoke or delete with matching scope on logout. | `no-store` for sensitive responses. | Open CORS only when truly needed; enforce CSRF and origin checks. |
+| `GET /me`, `GET /account` | Session on the right host; appropriate `HttpOnly; Secure; SameSite`. | Usually `no-store`; avoid shared caches. | For cross-origin frontends: `credentials: "include"` and exact credentialed CORS. |
+| `GET /assets/app.hash.js` | Should not depend on cookies. | Long-lived public caching when filenames are versioned. | If cross-origin sharing is needed, usually no credentials required. |
+| Public API with CORS | Should not require cookies if resource is truly public. | Publicly cacheable for appropriate duration. | `Access-Control-Allow-Origin: *` allowed when no credentials used and data is public. |
+| Cross-site widget/iframe | Clarify first-party, third-party, `SameSite=None`, and `Partitioned` viability. | Never share-cache session content. | Handle iframe embedding, API read permissions, and cookie policies separately. |
 
-Khi đọc một vấn đề HTTP liên quan đến cookie, hãy đặt lần lượt các câu hỏi: **Cookie có được lưu không?** → **Request hiện tại có được gửi cookie đó không?** → **Response có thể bị cache và tái sử dụng cho ai?** → **Nếu gọi cross-origin, JavaScript có được đọc response không?** → **Request thay đổi trạng thái đã được bảo vệ trước CSRF chưa?** Thứ tự này giúp xác định đúng tầng gây lỗi, thay vì đổi `SameSite`, mở CORS hoặc tắt cache một cách mò mẫm.
+When analyzing an HTTP cookie issue, ask in order: **Was the cookie stored?** → **May the current request send that cookie?** → **Could the response be cached and reused for someone else?** → **If cross-origin, may JavaScript read the response?** → **Are state-changing requests protected against CSRF?** This sequence pinpoints the exact failing layer instead of guessing blindly with `SameSite`, opening CORS, or disabling caching.

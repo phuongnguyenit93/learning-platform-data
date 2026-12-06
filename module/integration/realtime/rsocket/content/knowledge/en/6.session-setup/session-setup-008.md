@@ -1,18 +1,18 @@
-# Thời điểm cho phép gửi yêu cầu sau khi thiết lập kết nối
+# When Requests Are Allowed to Be Sent After Connection Setup
 
-Khi một client mở kết nối TCP hoặc WebSocket tới RSocket server, việc transport đã kết nối chưa có nghĩa là ứng dụng đã hoàn tất thiết lập phiên RSocket. Trên kết nối mới, bên khởi tạo phải gửi frame `SETUP` để thống nhất tham số giao thức. Sau đó, thời điểm được phép gửi request phụ thuộc vào việc kết nối có bật cơ chế cấp quyền bằng `LEASE` hay không và ứng dụng có bước khởi tạo phiên riêng hay không.
+When a client opens a TCP or WebSocket connection to an RSocket server, having the transport connected does not mean the application has finished establishing the RSocket session. On a new connection, the initiator must send a `SETUP` frame to agree on protocol parameters. After that, when requests are allowed to be sent depends on whether the connection enables `LEASE`-based permissioning and whether the application has a separate session-initialization step.
 
-Hiểu đúng các mốc này giúp tránh gửi request quá sớm, tránh chờ một tín hiệu không tồn tại và xử lý chính xác trường hợp server từ chối thiết lập phiên.
+Understanding these milestones helps avoid sending requests too early, avoid waiting for a nonexistent signal, and properly handle cases where the server rejects session setup.
 
-## 1. Phân biệt kết nối transport và phiên RSocket
+## 1. Distinguishing Transport Connection from RSocket Session
 
-Một phiên RSocket qua TCP hoặc WebSocket có thể được nhìn theo các mốc sau:
+An RSocket session over TCP or WebSocket can be viewed through the following milestones:
 
-1. **Transport connected:** TCP socket hoặc WebSocket đã mở. Hai bên có kênh truyền frame, nhưng giao thức RSocket chưa nhất thiết được thiết lập.
-2. **SETUP sent/received:** bên khởi tạo gửi frame `SETUP` đầu tiên; bên nhận đọc frame này để biết các tham số của phiên.
-3. **SETUP accepted or rejected:** bên nhận kiểm tra tham số và chính sách kết nối. Nếu chấp nhận, hai phía có thể tiến tới trao đổi request theo quy tắc giao thức. Nếu từ chối, bên nhận gửi `ERROR` ở cấp kết nối rồi đóng kết nối.
-4. **Lease granted (nếu bật leasing):** requester chỉ được gửi request khi nhận được `LEASE` còn hiệu lực và còn hạn mức.
-5. **Application ready:** các bước khởi tạo nghiệp vụ như xác thực, đăng ký session, nạp ngữ cảnh tenant hoặc chuẩn bị tài nguyên đã hoàn tất.
+1. **Transport connected:** the TCP socket or WebSocket is open. Both sides have a channel for transmitting frames, but the RSocket protocol is not necessarily established yet.
+2. **SETUP sent/received:** the initiator sends the first `SETUP` frame; the receiver reads this frame to learn the session parameters.
+3. **SETUP accepted or rejected:** the receiver validates parameters and connection policy. If accepted, both sides can proceed to exchange requests per protocol rules. If rejected, the receiver sends a connection-level `ERROR` and closes the connection.
+4. **Lease granted (if leasing is enabled):** the requester may only send requests upon receiving a valid `LEASE` with remaining quota.
+5. **Application ready:** business initialization steps such as authentication, session registration, loading tenant context, or preparing resources have completed.
 
 ```text
 Client / requester                         Server / responder
@@ -22,59 +22,59 @@ Client / requester                         Server / responder
        |--------------- SETUP -------------------->|
        |       (MIME types, keepalive, metadata)   |
        |                                           |
-       |                         kiểm tra SETUP    |
+       |                         validate SETUP    |
        |                                           |
-       |<----------- ERROR (nếu từ chối) -----------|  -> đóng kết nối
+       |<----------- ERROR (if rejected) ----------|  -> close connection
        |                                           |
-       |        Nếu không dùng LEASE:               |
-       |---- REQUEST_* có thể gửi sau SETUP ------->|
+       |        If LEASE is not used:              |
+       |---- REQUEST_* can be sent after SETUP --->|
        |                                           |
-       |        Nếu dùng LEASE:                     |
+       |        If LEASE is used:                  |
        |<--------------- LEASE --------------------|
-       |---- REQUEST_* trong hạn mức ------------->|
+       |---- REQUEST_* within quota -------------->|
        |                                           |
        |<---------- PAYLOAD / COMPLETE ------------|
 ```
 
-Transport connected chỉ xác nhận tầng vận chuyển đã mở. Ứng dụng vẫn cần xử lý lỗi thiết lập RSocket, chính sách lease và trạng thái sẵn sàng nghiệp vụ.
+Transport connected only confirms the transport layer is open. The application still must handle RSocket setup errors, lease policies, and business readiness state.
 
-## 2. SETUP là frame đầu tiên của một kết nối mới
+## 2. SETUP Is the First Frame of a New Connection
 
-Trong một kết nối RSocket mới, client khởi tạo phải gửi `SETUP` với stream ID bằng `0`. Frame này mang các tham số để hai phía thống nhất cách vận hành, thường gồm:
+In a new RSocket connection, the initiating client must send `SETUP` with stream ID equal to `0`. This frame carries parameters so both sides agree on how to operate, typically including:
 
-- Phiên bản hoặc các tham số giao thức cần thiết.
-- Data MIME type và metadata MIME type.
-- Khoảng thời gian keepalive và giới hạn thời gian sống của kết nối.
-- Cờ cho biết requester có sử dụng cơ chế leasing hay không.
-- Setup payload tùy chọn, có thể mang dữ liệu hoặc metadata cấp kết nối.
+- Protocol version or required protocol parameters.
+- Data MIME type and metadata MIME type.
+- Keepalive interval and connection lifetime limit.
+- Flag indicating whether the requester uses the leasing mechanism.
+- Optional setup payload, which may carry connection-level data or metadata.
 
-`SETUP` là frame đầu tiên trên kết nối mới. Server cần xử lý frame này trước khi xử lý các request tiếp theo. Nếu nội dung không hợp lệ hoặc có tham số không được hỗ trợ, server có thể từ chối thiết lập.
+`SETUP` is the first frame on a new connection. The server must process this frame before handling subsequent requests. If the contents are invalid or contain unsupported parameters, the server can reject setup.
 
-Một điểm dễ nhầm: giao thức RSocket không định nghĩa frame `SETUP_ACK` riêng. Vì vậy client không nên chờ một thông điệp có tên `SETUP_ACK` trước khi gửi request. Khi không dùng leasing, giao thức cho phép client gửi request sau khi đã gửi `SETUP`; các frame được giữ đúng thứ tự trên transport nên server nhận `SETUP` trước request. Nếu server từ chối, nó trả về lỗi ở cấp kết nối.
+A common point of confusion: the RSocket protocol does not define a separate `SETUP_ACK` frame. Therefore, the client should not wait for a message named `SETUP_ACK` before sending requests. When leasing is not used, the protocol permits the client to send requests right after sending `SETUP`; frames stay ordered on the transport so the server receives `SETUP` before the requests. If the server rejects it, it returns a connection-level error.
 
-## 3. Không bật LEASE: có thể gửi request sau SETUP
+## 3. LEASE Disabled: Requests Can Be Sent After SETUP
 
-Nếu cờ `L` trong frame `SETUP` không được bật, requester không yêu cầu peer cấp lease để điều tiết số request mới. Khi đó:
+If the `L` flag in the `SETUP` frame is not set, the requester does not require the peer to grant leases to throttle new requests. In that case:
 
-- Client-side requester có thể gửi request ngay sau khi gửi `SETUP`; không cần đợi một frame xác nhận setup riêng.
-- Server-side requester có thể bắt đầu gửi request sau khi server đã nhận và chấp nhận `SETUP`.
-- Nếu server không chấp nhận setup, server gửi `ERROR` có stream ID `0` và đóng kết nối. Request đang được gửi hoặc chờ phản hồi phải được xử lý như lỗi kết nối.
+- The client-side requester can send requests immediately after sending `SETUP`; there is no need to wait for a separate setup-acknowledgment frame.
+- The server-side requester can start sending requests after the server has received and accepted `SETUP`.
+- If the server does not accept setup, the server sends `ERROR` with stream ID `0` and closes the connection. Requests currently being sent or awaiting responses must be handled as connection errors.
 
-Trình tự không dùng lease:
+Sequence without lease:
 
 ```mermaid
 sequenceDiagram
     participant C as Client requester
     participant S as Server responder
-    C->>S: Mở transport TCP/WebSocket
+    C->>S: Open TCP/WebSocket transport
     C->>S: SETUP (L = 0)
-    Note over C,S: Client có thể gửi request sau SETUP
+    Note over C,S: Client can send requests after SETUP
     C->>S: REQUEST_RESPONSE
-    Note over S: Server kiểm tra và chấp nhận SETUP trước khi xử lý request
+    Note over S: Server validates and accepts SETUP before processing request
     S-->>C: PAYLOAD response
 ```
 
-Nếu server từ chối thiết lập:
+If the server rejects setup:
 
 ```mermaid
 sequenceDiagram
@@ -83,65 +83,65 @@ sequenceDiagram
     C->>S: SETUP (L = 0)
     C->>S: REQUEST_STREAM
     S-->>C: ERROR (stream ID = 0)
-    S-xC: Đóng kết nối
+    S-xC: Close connection
 ```
 
-Client có thể nhận ra setup được chấp nhận khi nhận response cho một request, nhận `LEASE`, hoặc nhận được một request do phía kia khởi tạo. Ngược lại, `ERROR` ở stream ID `0` báo lỗi cấp kết nối, trong đó có thể là lỗi thiết lập phiên. Vì không có setup acknowledgment riêng, ứng dụng phải quan sát kết quả giao tiếp và lỗi kết nối thay vì đợi một ACK giả định.
+The client can recognize setup was accepted when it receives a response to a request, receives `LEASE`, or receives a request initiated by the other side. Conversely, `ERROR` on stream ID `0` indicates a connection-level error, which may be a session setup error. Since there is no separate setup acknowledgment, the application must observe communication outcomes and connection errors rather than waiting for an imaginary ACK.
 
-## 4. Bật LEASE: phải chờ quyền gửi request
+## 4. LEASE Enabled: Must Wait for Permission to Send Requests
 
-Leasing là cơ chế để một phía giới hạn số request mới mà phía còn lại được phép khởi tạo trong một khoảng thời gian. Khi requester bật cờ `L` trong `SETUP`, requester cam kết tuân thủ lease do peer cấp.
+Leasing is a mechanism for one side to limit the number of new requests the other side is allowed to initiate within a time window. When a requester sets the `L` flag in `SETUP`, the requester commits to honoring leases granted by the peer.
 
-Một frame `LEASE` cung cấp hai thông tin quan trọng:
+A `LEASE` frame provides two key pieces of information:
 
-- **TTL:** khoảng thời gian lease còn hiệu lực.
-- **Request count:** số request tối đa được phép khởi tạo trong lease đó.
+- **TTL:** duration the lease remains valid.
+- **Request count:** maximum number of requests allowed to be initiated under that lease.
 
-Khi cờ `L` được bật:
+When the `L` flag is set:
 
-- Client requester phải đợi server responder gửi `LEASE` trước khi client gửi request.
-- Nếu server requester muốn gửi request ngược về client, server cũng phải đợi client responder cấp `LEASE`.
-- Client responder phải gửi `LEASE` sau khi nhận `SETUP` có bật cờ `L`.
-- Khi lease hết hạn hoặc đã dùng hết số request được cấp, requester phải đợi lease tiếp theo trước khi khởi tạo request mới.
+- The client requester must wait for the server responder to send `LEASE` before the client sends requests.
+- If the server requester wants to send requests back to the client, the server must also wait for the client responder to grant `LEASE`.
+- The client responder must send `LEASE` after receiving `SETUP` with the `L` flag enabled.
+- When a lease expires or its granted request count is exhausted, the requester must wait for the next lease before initiating new requests.
 
-Trình tự cơ bản với lease:
+Basic sequence with lease:
 
 ```mermaid
 sequenceDiagram
     participant C as Client requester
     participant S as Server responder
-    C->>S: Mở transport
+    C->>S: Open transport
     C->>S: SETUP (L = 1)
-    Note over C: Chưa được gửi request
-    S->>S: Chấp nhận SETUP
+    Note over C: Not yet allowed to send requests
+    S->>S: Accept SETUP
     S-->>C: LEASE (TTL, request count)
-    Note over C: Có quyền gửi trong TTL và hạn mức
+    Note over C: Allowed to send within TTL and quota
     C->>S: REQUEST_RESPONSE
     S-->>C: PAYLOAD response
 ```
 
-Ví dụ server cấp lease có TTL 10 giây và hạn mức 20 request. Client có thể khởi tạo tối đa 20 request trong khoảng lease còn hiệu lực. Nếu đã dùng hết 20 request trước khi hết 10 giây, client vẫn phải chờ lease mới. Nếu 10 giây trôi qua khi mới dùng 5 request, các quyền còn lại cũng hết hiệu lực.
+For example, the server grants a lease with a 10-second TTL and a quota of 20 requests. The client can initiate up to 20 requests while the lease remains valid. If all 20 requests are used before 10 seconds elapse, the client still has to wait for a new lease. If 10 seconds pass when only 5 requests have been used, the remaining allowance also expires.
 
-Lease điều tiết số request mới được khởi tạo, không thay thế backpressure của Reactive Streams. Với `REQUEST_STREAM` hoặc `REQUEST_CHANNEL`, demand vẫn điều khiển số phần tử dữ liệu mà responder được phát trong stream. Một request stream có thể phát nhiều phần tử nhưng chỉ tiêu thụ một quyền request khi được khởi tạo theo lease.
+Lease throttles new request initiations; it does not replace Reactive Streams backpressure. For `REQUEST_STREAM` or `REQUEST_CHANNEL`, demand still controls how many data items the responder may emit within a stream. One request stream can emit many items while consuming only one request allowance under the lease when initiated.
 
-## 5. Hai chiều có thể khởi tạo request
+## 5. Both Directions Can Initiate Requests
 
-Sau khi thiết lập, RSocket là giao thức hai chiều. Vai trò client và server chỉ mô tả bên khởi tạo kết nối ban đầu; cả hai phía đều có thể trở thành requester hoặc responder cho từng stream.
+Once established, RSocket is a bidirectional protocol. Client and server roles only describe which side initiated the underlying connection; both sides can act as requester or responder for individual streams.
 
-Vì vậy cần xét riêng quyền gửi request ở mỗi chiều:
+Therefore, request-sending permission must be considered separately for each direction:
 
-| Chiều request | Không bật leasing | Bật leasing |
+| Request Direction | Leasing Disabled | Leasing Enabled |
 | --- | --- | --- |
-| Client gửi request tới server | Client có thể gửi sau khi gửi `SETUP`; server xử lý sau khi chấp nhận setup | Client đợi `LEASE` do server gửi |
-| Server gửi request tới client | Server có thể gửi sau khi nhận và chấp nhận `SETUP` | Server đợi `LEASE` do client gửi |
+| Client sends request to server | Client can send after sending `SETUP`; server processes after accepting setup | Client waits for `LEASE` sent by server |
+| Server sends request to client | Server can send after receiving and accepting `SETUP` | Server waits for `LEASE` sent by client |
 
-Không nên hiểu `LEASE` server gửi cho client là quyền hai chiều. Mỗi responder cấp lease cho requester ở phía đối diện; mỗi hướng có hạn mức và thời gian hiệu lực riêng.
+Do not treat a `LEASE` sent by the server to the client as bidirectional permission. Each responder grants leases to the requester on the opposite side; each direction has its own quota and validity window.
 
-## 6. Spring RSocket: requester được tạo chưa chắc đã kết nối
+## 6. Spring RSocket: Creating a Requester Does Not Mean Connected
 
-Trong Spring, `RSocketRequester` cung cấp API mức cao để gửi object và nhận response. Cần phân biệt việc tạo requester với việc mở kết nối thực tế.
+In Spring, `RSocketRequester` provides a high-level API for sending objects and receiving responses. Distinguish creating a requester from actually opening a connection.
 
-Ví dụ:
+Example:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
@@ -153,15 +153,15 @@ Mono<OrderView> response = requester
         .retrieveMono(OrderView.class);
 ```
 
-Trong cách dùng builder này, requester có thể được tạo trước; kết nối được thiết lập một cách lười khi có request được subscribe. Vì vậy việc khởi tạo biến `requester` không chứng minh transport đã kết nối hoặc phiên đã sẵn sàng. Khi `response` được subscribe, Spring thực hiện kết nối và gửi request theo vòng đời RSocket.
+In this builder usage, the requester can be constructed upfront; the connection is established lazily when a request is subscribed to. Therefore, initializing the `requester` variable does not prove the transport is connected or the session is ready. When `response` is subscribed, Spring performs the connection and sends the request according to the RSocket lifecycle.
 
-Với ứng dụng cần quản lý vòng đời kết nối rõ ràng, hãy theo dõi các tín hiệu kết nối, lỗi và đóng kết nối mà API của phiên bản Spring/RSocket đang dùng cung cấp. Tránh dùng `Thread.sleep` hoặc một khoảng delay cố định để phỏng đoán rằng setup đã hoàn tất; độ trễ mạng và thời gian xử lý phía server không cố định.
+For applications requiring explicit connection lifecycle management, observe the connection, error, and close signals provided by the Spring/RSocket version API in use. Avoid using `Thread.sleep` or a fixed delay to guess that setup has completed; network latency and server processing times are not constant.
 
-## 7. @ConnectMapping và readiness phía server
+## 7. @ConnectMapping and Server-Side Readiness
 
-Spring hỗ trợ `@ConnectMapping` để xử lý sự kiện thiết lập kết nối và nội dung của frame `SETUP`. Đây là nơi phù hợp để xác thực dữ liệu setup, đăng ký session, tạo ngữ cảnh kết nối hoặc chuẩn bị tài nguyên cần thiết.
+Spring supports `@ConnectMapping` to handle connection setup events and the contents of the `SETUP` frame. This is the appropriate place to validate setup data, register the session, build connection context, or prepare required resources.
 
-Ví dụ một handler chỉ hoàn tất khi quá trình chuẩn bị session hoàn thành:
+Example of a handler that completes only once session preparation finishes:
 
 ```java
 @Controller
@@ -180,18 +180,18 @@ public class SessionController {
 }
 ```
 
-`@ConnectMapping` xử lý setup ở cấp ứng dụng. Spring cần hoàn tất việc xử lý kết nối này trước khi bắt đầu xử lý các request thông thường trên kết nối. Vì thế, nếu session cần xác thực hoặc khởi tạo bất đồng bộ, hãy trả về `Mono<Void>` đại diện cho toàn bộ công việc cần hoàn thành. Nếu quá trình này lỗi, lỗi phải được xử lý như lỗi thiết lập kết nối.
+`@ConnectMapping` handles setup at the application level. Spring must complete this connection handling before beginning to process regular requests on the connection. Thus, if the session needs asynchronous authentication or initialization, return a `Mono<Void>` representing all the work that must finish. If this process errors, the error must be treated as a connection setup failure.
 
-Không nên chờ một request khác hoàn tất ngay bên trong chính `@ConnectMapping` nếu request đó cần được xử lý trên cùng kết nối. Request sẽ phụ thuộc vào việc hoàn tất handler setup, tạo ra tình huống chờ lẫn nhau. Nếu cần khởi chạy một request ngay khi kết nối được tạo, hãy tách việc khởi chạy đó khỏi luồng hoàn tất của handler setup và xử lý bất đồng bộ theo mô hình phù hợp.
+Do not wait for another request to complete inside `@ConnectMapping` itself if that request needs to be processed on the same connection. The request would depend on the setup handler finishing, creating a mutual wait condition. If a request needs to be launched right when the connection is created, decouple that launch from the setup handler's completion flow and handle it asynchronously using an appropriate pattern.
 
-## 8. Khi nào cần một tín hiệu READY ở cấp ứng dụng?
+## 8. When Is an Application-Level READY Signal Needed?
 
-RSocket protocol readiness và business readiness là hai khái niệm khác nhau.
+RSocket protocol readiness and business readiness are two distinct concepts.
 
-- Protocol readiness cho biết kết nối đã vượt qua các quy tắc `SETUP` và `LEASE` cần thiết để khởi tạo request.
-- Business readiness cho biết ứng dụng đã xác thực danh tính, nạp quyền, đăng ký topic, tải cấu hình tenant hoặc chuẩn bị tài nguyên nghiệp vụ.
+- Protocol readiness indicates the connection has satisfied the `SETUP` and `LEASE` rules required to initiate requests.
+- Business readiness indicates the application has authenticated identity, loaded permissions, subscribed to topics, loaded tenant configuration, or prepared business resources.
 
-Nếu client cần biết chắc server đã hoàn tất các bước nghiệp vụ trước khi gửi lệnh quan trọng, hãy thiết kế một tín hiệu ở cấp ứng dụng. Ví dụ, server có thể cung cấp route `session.ready` trả về thông tin phiên sau khi khởi tạo xong; client chỉ bắt đầu gửi lệnh nghiệp vụ sau khi nhận kết quả thành công.
+If the client needs to be certain the server has completed business steps before sending critical commands, design an application-level signal. For example, the server can expose a `session.ready` route returning session info once initialization finishes; the client begins sending business commands only after receiving a successful result.
 
 ```text
 Transport connected
@@ -200,66 +200,66 @@ Transport connected
 SETUP sent / accepted
         |
         v
-LEASE received (nếu bật)
+LEASE received (if enabled)
         |
         v
 Request session.ready
         |
         v
-Server xác thực và chuẩn bị nghiệp vụ
+Server authenticates and prepares business state
         |
         v
 Response READY
         |
         v
-Cho phép gửi lệnh nghiệp vụ
+Allowed to send business commands
 ```
 
-Không cần thêm route READY nếu việc hoàn tất `@ConnectMapping` đã đáp ứng yêu cầu và client không cần tín hiệu xác nhận riêng. Chỉ thêm bước handshake nghiệp vụ khi client thực sự phải biết trạng thái đó để quyết định hành động.
+Do not add a READY route if completing `@ConnectMapping` already satisfies requirements and the client does not need a separate confirmation signal. Add a business handshake step only when the client truly needs to know that state to decide its actions.
 
-## 9. Xử lý từ chối setup, timeout và đóng kết nối
+## 9. Handling Setup Rejection, Timeouts, and Connection Close
 
-Server có thể từ chối `SETUP` vì nhiều lý do:
+The server can reject `SETUP` for several reasons:
 
-- Phiên bản hoặc nội dung setup không hợp lệ.
-- Data MIME type hoặc metadata MIME type không được hỗ trợ.
-- Metadata xác thực không hợp lệ hoặc không đủ quyền tạo session.
-- Chính sách server không cho phép kết nối mới.
-- Quá trình chuẩn bị session trong handler setup thất bại.
+- Invalid setup version or content.
+- Unsupported data MIME type or metadata MIME type.
+- Invalid authentication metadata or insufficient permissions to create a session.
+- Server policy disallows new connections.
+- Session preparation in the setup handler fails.
 
-Lỗi setup là lỗi cấp kết nối, thường được biểu diễn bằng frame `ERROR` có stream ID `0`, sau đó kết nối bị đóng. Ứng dụng nên phân loại lỗi để quyết định có thử lại hay không. Ví dụ, lỗi do token hết hạn cần lấy thông tin xác thực mới; lỗi do MIME type không hỗ trợ cần sửa cấu hình; lỗi tạm thời có thể thử lại với backoff.
+Setup errors are connection-level errors, typically represented by an `ERROR` frame with stream ID `0`, followed by closing the connection. Applications should classify the error to decide whether to retry. For instance, an expired-token error requires obtaining fresh credentials; an unsupported MIME type requires fixing configuration; transient errors can be retried with backoff.
 
-Không nên retry vô hạn hoặc retry dồn dập. Hãy đặt timeout cho kết nối và bước khởi tạo nghiệp vụ, dùng backoff có jitter cho lỗi tạm thời, giới hạn số lần thử và giải phóng tài nguyên của kết nối cũ trước khi tạo kết nối mới.
+Do not retry infinitely or aggressively. Set timeouts for connecting and business initialization, use backoff with jitter for transient errors, cap retry attempts, and release resources of the old connection before creating a new one.
 
-Khi kết nối bị đóng hoặc mất mạng, trạng thái lease cũ không nên được xem là quyền vô thời hạn. Khi tạo kết nối mới, client phải thực hiện quy trình `SETUP` mới; nếu sử dụng session resumption thì phải tuân theo quy trình `RESUME` và trạng thái phiên được giao thức hỗ trợ. Việc khôi phục transport không đồng nghĩa mọi quyền nghiệp vụ hoặc đăng ký ứng dụng đều tự động còn hiệu lực.
+When a connection is closed or loses network connectivity, old lease state must not be treated as perpetual permission. When creating a new connection, the client must run a new `SETUP` flow; if using session resumption, it must follow the `RESUME` flow and the session state supported by the protocol. Restoring transport does not mean all business permissions or application subscriptions automatically remain valid.
 
-## 10. Kiểm thử thời điểm được phép gửi request
+## 10. Testing When Requests Are Allowed to Be Sent
 
-Kiểm thử cần xác minh cả thứ tự frame và hành vi ứng dụng, không chỉ kiểm tra rằng một request cuối cùng nhận được response.
+Tests must verify both frame ordering and application behavior, not merely check that a request eventually receives a response.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Setup hợp lệ, không bật `L` | Client có thể gửi request sau `SETUP`; server xử lý setup trước request |
-| Setup không hợp lệ | Server gửi lỗi cấp kết nối và đóng kết nối; request thất bại rõ ràng |
-| Bật `L`, chưa nhận `LEASE` | Requester chưa khởi tạo request mới |
-| Bật `L`, đã nhận `LEASE` | Requester chỉ gửi trong TTL và hạn mức được cấp |
-| Lease hết hạn hoặc hết count | Request mới chờ lease tiếp theo |
-| Requester hai chiều | Mỗi chiều tuân thủ lease do responder đối diện cấp |
-| `@ConnectMapping` đang chạy | Handler nghiệp vụ thông thường chưa được xử lý trước khi setup handler hoàn tất |
-| Khởi tạo nghiệp vụ lỗi | Kết nối hoặc handshake nghiệp vụ báo lỗi đúng chính sách |
-| TCP và WebSocket | Cả hai transport có cùng hành vi giao thức quan sát được |
+| Valid setup, `L` disabled | Client can send requests after `SETUP`; server processes setup before requests |
+| Invalid setup | Server sends connection-level error and closes connection; request fails clearly |
+| `L` enabled, `LEASE` not yet received | Requester has not initiated new requests |
+| `L` enabled, `LEASE` received | Requester sends only within granted TTL and quota |
+| Lease expired or count exhausted | New requests wait for the next lease |
+| Bidirectional requester | Each direction honors leases granted by the opposing responder |
+| `@ConnectMapping` running | Regular business handlers are not processed before setup handler completes |
+| Business initialization failure | Connection or business handshake errors according to policy |
+| TCP and WebSocket | Both transports exhibit the same observable protocol behavior |
 
-Với kiểm thử tích hợp, có thể ghi lại timestamp và loại sự kiện ở hai phía: transport connected, `SETUP` received, setup handler completed, `LEASE` received, request accepted và session ready. Log nên dùng correlation ID và tránh ghi token hoặc metadata nhạy cảm.
+In integration tests, you can record timestamps and event types on both sides: transport connected, `SETUP` received, setup handler completed, `LEASE` received, request accepted, and session ready. Logs should use correlation IDs and avoid recording tokens or sensitive metadata.
 
-## 11. Quy tắc thực hành
+## 11. Practical Rules
 
-- Không xem sự kiện TCP/WebSocket connected là bằng chứng phiên RSocket đã sẵn sàng.
-- Gửi `SETUP` làm frame đầu tiên của kết nối RSocket mới.
-- Không chờ `SETUP_ACK`, vì giao thức không có frame xác nhận riêng này.
-- Không bật leasing: client có thể gửi request sau khi gửi `SETUP`; server chỉ xử lý sau khi chấp nhận setup.
-- Có bật leasing: chỉ gửi request sau khi nhận `LEASE` còn hiệu lực và còn hạn mức từ peer tương ứng.
-- Để `@ConnectMapping` hoàn tất xác thực và chuẩn bị session trước khi xử lý request thông thường.
-- Nếu nghiệp vụ cần xác nhận trạng thái sẵn sàng, định nghĩa tín hiệu READY riêng và chỉ dùng khi cần thiết.
-- Xử lý `ERROR` stream ID `0`, timeout, đóng kết nối và reconnect như các sự kiện vòng đời phiên.
+- Do not treat a TCP/WebSocket connected event as proof that the RSocket session is ready.
+- Send `SETUP` as the first frame of a new RSocket connection.
+- Do not wait for `SETUP_ACK`, because the protocol has no separate acknowledgment frame by that name.
+- Leasing disabled: the client can send requests after sending `SETUP`; the server processes them only after accepting setup.
+- Leasing enabled: send requests only after receiving a valid `LEASE` with remaining quota from the corresponding peer.
+- Let `@ConnectMapping` finish authentication and session preparation before handling regular requests.
+- If business logic requires confirming ready status, define a separate READY signal and use it only when needed.
+- Handle `ERROR` stream ID `0`, timeouts, connection close, and reconnect as session lifecycle events.
 
-Thời điểm gửi request vì vậy không được quyết định bằng một khoảng chờ tùy ý. Hãy dựa vào trạng thái giao thức (`SETUP`, `LEASE`), trạng thái khởi tạo của Spring và điều kiện sẵn sàng mà nghiệp vụ thực sự yêu cầu.
+The moment requests may be sent is therefore not decided by an arbitrary wait duration. Rely on protocol state (`SETUP`, `LEASE`), Spring's initialization state, and the readiness conditions the business logic genuinely requires.

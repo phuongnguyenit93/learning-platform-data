@@ -1,25 +1,25 @@
-# Container truy cập Internet qua proxy và cấu hình DNS phù hợp
+# Container Internet Access via Proxy and Proper DNS Configuration
 
-Container cần truy cập Internet để tải package, gọi API bên ngoài, lấy image nền hoặc gửi dữ liệu đến dịch vụ khác. Trong mạng doanh nghiệp, lưu lượng outbound thường phải đi qua HTTP/HTTPS proxy; ở một số môi trường, DNS cũng phải sử dụng resolver nội bộ để phân giải tên miền riêng và tên miền Internet theo chính sách của tổ chức. Cấu hình đúng cần phân biệt proxy của Docker daemon, proxy dành cho lệnh build và proxy của tiến trình đang chạy trong container. DNS cũng có thể được cấu hình ở cấp daemon, từng container hoặc Docker Compose.
+Containers need Internet access to download packages, call external APIs, pull base images, or send data to external services. In corporate networks, outbound traffic often must pass through an HTTP/HTTPS proxy; in some environments, DNS must also use an internal resolver to resolve private domains and Internet domains per organizational policy. Proper configuration requires distinguishing the Docker daemon proxy, the proxy for build commands, and the proxy for processes running inside containers. DNS can likewise be configured at the daemon level, per container, or in Docker Compose.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này trình bày đường đi của lưu lượng outbound, cách cấu hình proxy và DNS ở đúng lớp, cách giữ credential an toàn, cách kiểm tra resolver và xử lý các lỗi thường gặp khi container không truy cập được Internet.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles. This lesson covers the path of outbound traffic, how to configure proxies and DNS at the right layer, how to keep credentials secure, how to inspect resolvers, and how to troubleshoot common errors when containers cannot reach the Internet.
 
-## 1. Đường đi của một yêu cầu từ container ra Internet
+## 1. Path of a Request from a Container to the Internet
 
-Một ứng dụng trong container có thể truy cập Internet trực tiếp qua gateway/NAT của Docker hoặc gửi request đến proxy được cấu hình. DNS phân giải tên máy chủ cần truy cập; routing và firewall quyết định lưu lượng có thể đi ra ngoài hay không.
+An application inside a container can reach the Internet directly via Docker's gateway/NAT or send requests to a configured proxy. DNS resolves the target hostname; routing and firewalls decide whether traffic is permitted to leave.
 
-Luồng trực tiếp qua bridge network:
+Direct path through a bridge network:
 
 ~~~text
-Ứng dụng trong container
+Application in container
         |
         | DNS lookup
         v
-Resolver của container
+Container resolver
         |
-        | IP đích
+        | Destination IP
         v
-Routing trong network namespace
+Routing in network namespace
         |
         v
 Docker bridge -> host routing/NAT -> firewall
@@ -28,56 +28,56 @@ Docker bridge -> host routing/NAT -> firewall
 Internet
 ~~~
 
-Luồng qua HTTP/HTTPS proxy:
+Path through an HTTP/HTTPS proxy:
 
 ~~~text
-Ứng dụng trong container
+Application in container
         |
         | HTTP_PROXY / HTTPS_PROXY
         v
 Proxy server
         |
-        | proxy phân giải và kết nối tới đích
+        | proxy resolves and connects to target
         v
 Internet service
 ~~~
 
-Trong luồng qua proxy, container vẫn phải phân giải được hostname của proxy và kết nối được tới địa chỉ/cổng proxy. Với HTTPS CONNECT, proxy thường thiết lập tunnel đến máy chủ đích; DNS của hostname đích có thể được thực hiện ở phía proxy. Hành vi cụ thể còn tùy giao thức proxy và client.
+In the proxy path, the container still must resolve the proxy's hostname and connect to the proxy address/port. With HTTPS CONNECT, the proxy usually establishes a tunnel to the target server; DNS resolution for the target hostname may happen on the proxy side. Exact behavior depends on the proxy protocol and client.
 
-Proxy và DNS giải quyết hai vấn đề khác nhau:
+Proxy and DNS solve two different problems:
 
-- **Proxy** điều khiển nơi ứng dụng gửi request outbound, có thể thực hiện xác thực, lọc URL, ghi log và kiểm soát truy cập.
-- **DNS** chuyển hostname thành địa chỉ IP và cung cấp khả năng phân giải tên nội bộ.
+- **Proxy** controls where the application sends outbound requests and may perform authentication, URL filtering, logging, and access control.
+- **DNS** translates hostnames to IP addresses and provides internal name resolution.
 
-Chỉ cấu hình proxy không sửa được lỗi không phân giải hostname của chính proxy. Chỉ cấu hình DNS cũng không vượt qua được firewall hoặc chính sách bắt buộc dùng proxy.
+Configuring only a proxy will not fix a failure to resolve the proxy's own hostname. Configuring only DNS will not bypass a firewall or policy mandating proxy usage.
 
-## 2. Phân biệt proxy của Docker daemon, build và container runtime
+## 2. Distinguishing Docker Daemon, Build, and Container Runtime Proxies
 
-Đây là điểm dễ gây nhầm lẫn nhất. Có ba ngữ cảnh proxy riêng:
+This is the most common source of confusion. There are three distinct proxy contexts:
 
-| Ngữ cảnh | Dùng khi nào? | Cấu hình thường gặp |
+| Context | When is it used? | Common configuration |
 |---|---|---|
-| **Docker daemon** | Daemon pull/push image, truy cập registry hoặc tải tài nguyên phục vụ engine | Docker Desktop settings, daemon proxy config hoặc environment của dịch vụ dockerd |
-| **Image build** | Lệnh RUN trong Dockerfile tải package hoặc gọi dịch vụ bên ngoài | BuildKit predefined proxy build args hoặc cấu hình proxy của Docker CLI |
-| **Tiến trình trong container** | Ứng dụng đang chạy gọi API, tải dữ liệu hoặc kết nối dịch vụ qua proxy | HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY trong environment của container |
+| **Docker daemon** | Daemon pulls/pushes images, accesses registries, or fetches engine resources | Docker Desktop settings, daemon proxy config, or dockerd service environment |
+| **Image build** | Dockerfile RUN instructions download packages or call external services | BuildKit predefined proxy build args or Docker CLI proxy config |
+| **Process inside container** | Running application calls APIs, fetches data, or connects through proxy | HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY in container environment |
 
-Đăng nhập registry và pull image diễn ra thông qua Docker daemon/registry client path. Biến HTTP_PROXY được đặt bên trong một container không tự cấu hình proxy cho daemon. Tương tự, cấu hình proxy của daemon không bảo đảm ứng dụng trong container nhận được biến môi trường proxy.
+Registry login and image pulls go through the Docker daemon/registry client path. Setting HTTP_PROXY inside a container does not configure the proxy for the daemon. Conversely, configuring the daemon proxy does not guarantee applications inside containers receive proxy environment variables.
 
-Hãy xác định thành phần nào đang phát sinh request trước khi chỉnh cấu hình. Ví dụ:
+Identify which component is originating the request before editing configuration. For example:
 
-- **docker pull** thất bại khi lấy image: kiểm tra proxy của daemon và DNS của host/daemon.
-- **docker build** thất bại ở RUN apt-get hoặc npm install: kiểm tra proxy build và DNS mà build step sử dụng.
-- Container chạy rồi nhưng ứng dụng gọi API thất bại: kiểm tra environment proxy, DNS và network của container.
+- **docker pull** fails while fetching an image: check the daemon proxy and host/daemon DNS.
+- **docker build** fails on RUN apt-get or npm install: check the build proxy and DNS used by build steps.
+- Container is running, yet the application fails to call an API: check container proxy environment, DNS, and container networking.
 
-## 3. Cấu hình proxy cho Docker daemon
+## 3. Configuring a Proxy for the Docker Daemon
 
-Docker daemon cần proxy khi chính daemon phải truy cập registry hoặc tài nguyên bên ngoài. Cách cấu hình phụ thuộc nền tảng:
+The Docker daemon needs a proxy when the daemon itself must reach registries or external resources. Configuration depends on the platform:
 
-- Docker Desktop: cấu hình proxy trong phần Settings/Resources/Proxies theo phiên bản Desktop đang dùng.
-- Docker Engine chạy như dịch vụ Linux: cấu hình proxy cho daemon bằng cấu hình được phiên bản hỗ trợ hoặc environment của service manager.
-- Môi trường cài đặt riêng: dùng cơ chế quản lý dịch vụ của hệ điều hành và xác nhận daemon thực sự nhận được biến cấu hình.
+- Docker Desktop: configure proxy under Settings/Resources/Proxies according to your Desktop version.
+- Docker Engine running as a Linux service: configure proxy for the daemon via supported config or the service manager environment.
+- Custom setups: use the OS service management mechanism and verify the daemon actually receives the configuration variables.
 
-Trên Docker Engine hỗ trợ cấu hình proxy trong daemon.json, có thể khai báo:
+On Docker Engine supporting proxy settings in daemon.json, you can declare:
 
 ~~~json
 {
@@ -89,9 +89,9 @@ Trên Docker Engine hỗ trợ cấu hình proxy trong daemon.json, có thể kh
 }
 ~~~
 
-Đây là cấu hình cho daemon, không phải environment mặc định của mọi ứng dụng trong container. Kiểm tra tài liệu phiên bản Docker Engine và cấu hình hiện có trước khi sửa daemon.json; file JSON phải hợp lệ và không được ghi đè các trường khác đang sử dụng.
+This is configuration for the daemon, not the default environment of every application inside containers. Check Docker Engine version documentation and existing configuration before editing daemon.json; the JSON file must be valid and must not overwrite other fields in use.
 
-Một cách khác trên Linux là cung cấp environment cho dịch vụ dockerd qua systemd drop-in:
+An alternative on Linux is supplying environment variables to the dockerd service via a systemd drop-in:
 
 ~~~ini
 [Service]
@@ -100,19 +100,19 @@ Environment="HTTPS_PROXY=http://proxy.example.internal:3128"
 Environment="NO_PROXY=localhost,127.0.0.1,.example.internal"
 ~~~
 
-Sau khi thay đổi cấu hình dịch vụ, cần reload systemd và khởi động lại Docker daemon theo quy trình quản trị của host. Việc restart daemon có thể ảnh hưởng workload đang chạy; thực hiện trong maintenance window phù hợp.
+After changing service configuration, reload systemd and restart the Docker daemon per host administration procedures. Restarting the daemon can disrupt running workloads; perform it during an appropriate maintenance window.
 
-Kiểm tra trạng thái daemon:
+Inspect daemon status:
 
 ~~~bash
 docker info
 ~~~
 
-Một số phiên bản hiển thị thông tin proxy trong phần Client hoặc Server của output. Không coi việc biến môi trường có mặt trong shell hiện tại là bằng chứng dockerd đã nhận cấu hình; daemon là một tiến trình/dịch vụ riêng.
+Some versions display proxy information under the Client or Server section of the output. Do not treat the presence of environment variables in your current shell as proof that dockerd received the config; the daemon is a separate process/service.
 
-## 4. Cấu hình proxy cho lệnh build
+## 4. Configuring a Proxy for Build Commands
 
-Khi Dockerfile có lệnh tải package, ví dụ apt, apk, npm, pip, Maven hoặc Go module, bước RUN cần biết proxy. Docker BuildKit hỗ trợ các predefined proxy build arguments như:
+When a Dockerfile runs package downloads—such as apt, apk, npm, pip, Maven, or Go modules—the RUN step needs proxy settings. Docker BuildKit supports predefined proxy build arguments such as:
 
 - HTTP_PROXY
 - HTTPS_PROXY
@@ -121,7 +121,7 @@ Khi Dockerfile có lệnh tải package, ví dụ apt, apk, npm, pip, Maven ho�
 - NO_PROXY
 - http_proxy, https_proxy, ftp_proxy, all_proxy, no_proxy
 
-Có thể truyền giá trị khi build:
+You can pass values at build time:
 
 ~~~bash
 docker buildx build \
@@ -132,31 +132,31 @@ docker buildx build \
   -t app:1.0 .
 ~~~
 
-Các predefined proxy args được BuildKit xử lý đặc biệt và mặc định không được đưa vào image history hoặc cache key theo cách thông thường. Tránh khai báo chúng thành ARG trong Dockerfile nếu không có lý do rõ ràng, vì việc đưa proxy args vào build definition có thể làm thay đổi cách chúng xuất hiện trong history/cache và làm lộ thông tin.
+Predefined proxy args receive special handling from BuildKit and by default are excluded from image history or cache keys in the usual way. Avoid declaring them as ARG in the Dockerfile without a clear reason, as placing proxy args inside the build definition can alter how they appear in history/cache and leak information.
 
-Docker CLI cũng hỗ trợ cấu hình proxy trong config.json để tự động cung cấp proxy args cho build. Cấu hình này thuận tiện cho máy phát triển, nhưng cần hiểu rõ phạm vi áp dụng và không nhầm nó với proxy của daemon.
+Docker CLI also supports proxy configuration in config.json to supply proxy args automatically for builds. This is convenient on developer machines, though its scope must be understood and not confused with the daemon proxy.
 
-Ví dụ Dockerfile cài package:
+Example Dockerfile installing packages:
 
 ~~~dockerfile
 FROM alpine:3.20
 RUN apk add --no-cache curl
 ~~~
 
-Lệnh build truyền proxy qua build args. Không cần ghi địa chỉ proxy cố định vào Dockerfile nếu cùng image được build ở nhiều môi trường có proxy khác nhau.
+The build command passes the proxy via build args. Do not hardcode proxy addresses into the Dockerfile when the same image is built across multiple environments with different proxies.
 
-Nếu build chạy trên remote builder, hãy xác nhận builder có thể kết nối đến proxy và proxy hostname được phân giải từ môi trường builder. Proxy trên laptop không tự động bảo đảm remote builder cũng truy cập được địa chỉ đó.
+If builds run on a remote builder, confirm the builder can reach the proxy and that the proxy hostname resolves from the builder's environment. A proxy reachable on your laptop does not automatically guarantee a remote builder can reach that address.
 
-## 5. Cấu hình proxy cho ứng dụng trong container
+## 5. Configuring a Proxy for Applications Inside Containers
 
-Ứng dụng thường đọc biến môi trường chuẩn để biết proxy:
+Applications typically read standard environment variables for proxy settings:
 
-- HTTP_PROXY / http_proxy: proxy cho HTTP.
-- HTTPS_PROXY / https_proxy: proxy cho HTTPS.
-- ALL_PROXY / all_proxy: proxy mặc định cho client hỗ trợ biến này, thường dùng với SOCKS.
-- NO_PROXY / no_proxy: danh sách hostname, domain hoặc địa chỉ không đi qua proxy.
+- HTTP_PROXY / http_proxy: proxy for HTTP.
+- HTTPS_PROXY / https_proxy: proxy for HTTPS.
+- ALL_PROXY / all_proxy: default proxy for clients supporting this variable, commonly used with SOCKS.
+- NO_PROXY / no_proxy: list of hostnames, domains, or addresses that bypass the proxy.
 
-Ví dụ chạy container:
+Example running a container:
 
 ~~~bash
 docker run -d --name api-client \
@@ -166,9 +166,9 @@ docker run -d --name api-client \
   my-api:1.0
 ~~~
 
-Giá trị proxy phải là địa chỉ mà container có thể truy cập. Nếu proxy ở máy host, không mặc định dùng 127.0.0.1:3128: địa chỉ loopback bên trong container trỏ về chính container đó, không phải host.
+The proxy value must be an address reachable from the container. If the proxy runs on the host machine, do not default to 127.0.0.1:3128: the loopback address inside a container points to that container itself, not the host.
 
-Với Docker Desktop, hostname **host.docker.internal** thường được cung cấp để container truy cập dịch vụ trên host:
+With Docker Desktop, hostname **host.docker.internal** is normally provided for containers to reach services on the host:
 
 ~~~bash
 docker run --rm \
@@ -177,7 +177,7 @@ docker run --rm \
   https://example.com
 ~~~
 
-Trên Docker Engine Linux, có thể cần thêm mapping host gateway:
+On Linux Docker Engine, adding a host-gateway mapping may be required:
 
 ~~~bash
 docker run --rm \
@@ -187,33 +187,33 @@ docker run --rm \
   https://example.com
 ~~~
 
-Mapping này chỉ giải quyết tên host gateway; proxy vẫn phải lắng nghe trên interface mà container có thể kết nối. Nếu proxy chỉ bind vào 127.0.0.1 của host, container có thể không truy cập được qua gateway.
+This mapping resolves only the host gateway name; the proxy must still listen on an interface the container can reach. If the proxy binds only to host 127.0.0.1, the container cannot reach it via the gateway.
 
-## 6. Dùng NO_PROXY đúng cách
+## 6. Using NO_PROXY Properly
 
-NO_PROXY liệt kê các đích mà client không nên gửi qua proxy. Ví dụ:
+NO_PROXY lists destinations that clients should not send through the proxy. Example:
 
 ~~~text
 NO_PROXY=localhost,127.0.0.1,.example.internal,10.20.0.0/16
 ~~~
 
-Danh sách có thể gồm:
+The list can include:
 
-- localhost và loopback.
-- Domain nội bộ cần truy cập trực tiếp.
-- Tên dịch vụ hoặc hostname trong Docker network.
-- Địa chỉ IP của dịch vụ nội bộ.
-- CIDR subnet nếu client/library hỗ trợ.
+- localhost and loopback.
+- Internal domains requiring direct access.
+- Service names or hostnames inside Docker networks.
+- IP addresses of internal services.
+- CIDR subnets if supported by the client/library.
 
-Định dạng NO_PROXY không hoàn toàn giống nhau giữa mọi ngôn ngữ và HTTP client. Có client hiểu domain suffix bắt đầu bằng dấu chấm, có client xử lý wildcard hoặc CIDR khác nhau. Hãy kiểm tra tài liệu của thư viện đang dùng và thử một hostname đại diện.
+NO_PROXY formatting is not identical across all languages and HTTP clients. Some clients recognize domain suffixes starting with a dot, while others handle wildcards or CIDRs differently. Consult documentation for the library in use and test a representative hostname.
 
-Nếu thiếu NO_PROXY, request đến database nội bộ hoặc service name trong Docker Compose có thể bị gửi tới proxy. Proxy thường không biết tên service chỉ tồn tại trong Docker network, dẫn đến lỗi DNS hoặc kết nối. Nếu NO_PROXY quá rộng, request có thể đi thẳng ra ngoài và bỏ qua chính sách proxy. Cần xác định danh sách nội bộ vừa đủ.
+If NO_PROXY is missing entries, requests to an internal database or a Docker Compose service name may be routed to the proxy. The proxy usually has no knowledge of names existing only inside Docker networks, causing DNS or connection errors. If NO_PROXY is overly broad, requests may go out directly and bypass proxy policies. Keep the internal exclusion list accurately scoped.
 
-Khi một client nhận cả biến viết hoa và viết thường, quy tắc ưu tiên có thể phụ thuộc implementation. Để tránh xung đột, đặt các biến tương ứng nhất quán và không khai báo hai giá trị khác nhau.
+When a client sees both uppercase and lowercase variables, precedence rules can depend on implementation. To prevent conflicts, set matching variables consistently and avoid declaring two differing values.
 
-## 7. Lưu proxy trong Docker CLI config.json
+## 7. Storing Proxy Settings in Docker CLI config.json
 
-Docker CLI hỗ trợ mục **proxies** trong config.json để cung cấp các biến proxy mặc định cho container và build. Ví dụ:
+The Docker CLI supports a **proxies** section in config.json to supply default proxy variables for containers and builds. Example:
 
 ~~~json
 {
@@ -227,21 +227,21 @@ Docker CLI hỗ trợ mục **proxies** trong config.json để cung cấp các 
 }
 ~~~
 
-Khi tạo container hoặc build bằng cấu hình này, Docker CLI có thể tự cung cấp các biến proxy tương ứng cho workload. Đây là cấu hình client, thường nằm trong thư mục Docker của người dùng, và không cấu hình proxy outbound của Docker daemon.
+When creating containers or running builds with this configuration, the Docker CLI can supply the corresponding proxy variables to workloads automatically. This is a client configuration, typically located in the user's Docker directory, and does not configure the Docker daemon's outbound proxy.
 
-Lưu ý:
+Notes:
 
-- Cấu hình có thể ảnh hưởng nhiều container/build do cùng người dùng thực hiện.
-- Giá trị proxy có username/password sẽ trở thành dữ liệu nhạy cảm trong config.json; bảo vệ file và ưu tiên cơ chế cấp credential an toàn.
-- Không commit config.json vào repository.
-- Cần kiểm tra Docker CLI đang dùng đúng DOCKER_CONFIG.
-- Có thể override proxy theo từng container bằng environment khi cần.
+- The setting can affect multiple containers/builds run by the same user.
+- Proxy values containing usernames/passwords become sensitive data in config.json; protect the file and prefer secure credential delivery mechanisms.
+- Never commit config.json to a repository.
+- Verify the Docker CLI uses the intended DOCKER_CONFIG.
+- You can override proxy settings per container via environment variables when needed.
 
-Đối với cấu hình dự án, Docker Compose có thể làm rõ proxy theo từng service thay vì phụ thuộc hoàn toàn vào cấu hình cá nhân của developer.
+For project-level configuration, Docker Compose makes proxy settings explicit per service instead of relying entirely on a developer's personal config.
 
-## 8. Cấu hình proxy trong Docker Compose
+## 8. Configuring Proxies in Docker Compose
 
-Trong Compose, truyền proxy vào environment của service:
+In Compose, pass proxy variables into a service's environment:
 
 ~~~yaml
 services:
@@ -260,9 +260,9 @@ services:
     image: redis:7
 ~~~
 
-Ở đây, API đi qua proxy cho request Internet nhưng bỏ qua proxy khi kết nối các service nội bộ db và redis. Nếu proxy cần thông tin xác thực, không ghi password trực tiếp trong file Compose được commit; dùng secret manager hoặc cơ chế cấp credential phù hợp với ứng dụng và môi trường triển khai.
+Here, the API uses the proxy for Internet requests while bypassing the proxy when connecting to internal services db and redis. If the proxy requires credentials, do not write passwords directly into a committed Compose file; use a secret manager or an appropriate credential mechanism for your application and deployment environment.
 
-Compose cũng có thể cấu hình DNS riêng cho một service:
+Compose can also configure dedicated DNS for a service:
 
 ~~~yaml
 services:
@@ -278,17 +278,17 @@ services:
       - attempts:3
 ~~~
 
-Các trường proxy environment và DNS network config có mục đích riêng. DNS không phải là biến proxy, và proxy không thay thế DNS resolver của container.
+Proxy environment fields and DNS network config serve separate purposes. DNS is not a proxy variable, and a proxy does not replace a container's DNS resolver.
 
-## 9. Cấu hình DNS ở cấp container
+## 9. Configuring DNS at the Container Level
 
-Docker cho phép chỉ định resolver cho từng container bằng các tùy chọn:
+Docker lets you specify resolvers per container with these options:
 
-- **--dns:** địa chỉ DNS server.
-- **--dns-search:** domain search suffix.
-- **--dns-option:** tùy chọn resolver như timeout hoặc attempts.
+- **--dns:** DNS server address.
+- **--dns-search:** Domain search suffix.
+- **--dns-option:** Resolver options such as timeout or attempts.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d --name internal-client \
@@ -300,21 +300,21 @@ docker run -d --name internal-client \
   my-client:1.0
 ~~~
 
-Địa chỉ DNS phải reachable từ network namespace của container. Nếu DNS server chỉ cho phép truy vấn từ một subnet cụ thể, cần cho phép subnet Docker hoặc cấu hình routing phù hợp.
+The DNS addresses must be reachable from the container's network namespace. If the DNS server accepts queries only from specific subnets, allow the Docker subnet or configure appropriate routing.
 
-Kiểm tra resolver file trong container:
+Inspect the resolver file inside the container:
 
 ~~~bash
 docker exec internal-client cat /etc/resolv.conf
 ~~~
 
-Tệp này cho biết nameserver, search domain và options mà container nhận được. Nội dung có thể do Docker tạo hoặc quản lý theo network mode; không nên sửa trực tiếp bên trong container vì thay đổi có thể bị ghi đè khi container được tạo lại.
+This file shows the nameservers, search domains, and options received by the container. Its contents may be generated or managed by Docker according to network mode; avoid editing it directly inside the container since changes can be overwritten when the container is recreated.
 
-Với một số network mode hoặc cấu hình đặc biệt, resolver hoạt động khác nhau. Hãy kiểm tra network mode và file resolv.conf thực tế thay vì giả định mọi container đều dùng cùng một nameserver.
+With certain network modes or specialized configurations, the resolver behaves differently. Inspect the actual network mode and resolv.conf file rather than assuming every container uses the same nameserver.
 
-## 10. Cấu hình DNS mặc định cho Docker daemon
+## 10. Configuring Default DNS for the Docker Daemon
 
-Nếu nhiều container cần dùng cùng DNS resolver nội bộ, có thể cấu hình DNS mặc định ở cấp Docker daemon. Trên Docker Engine Linux, cấu hình trong daemon.json có thể gồm:
+If many containers need the same internal DNS resolver, default DNS can be configured at the Docker daemon level. On Linux Docker Engine, daemon.json settings can include:
 
 ~~~json
 {
@@ -324,15 +324,15 @@ Nếu nhiều container cần dùng cùng DNS resolver nội bộ, có thể c�
 }
 ~~~
 
-Đây là ví dụ các trường cấu hình daemon. Trước khi áp dụng, kiểm tra daemon.json hiện tại và tài liệu phiên bản Docker Engine. Sau khi thay đổi, cần restart daemon theo quy trình vận hành; container được tạo mới sẽ nhận cấu hình mặc định tương ứng. Tùy chọn --dns của từng container có thể ghi đè cấu hình mặc định.
+These are example daemon configuration fields. Before applying, check the current daemon.json and Docker Engine version documentation. After editing, restart the daemon per operational procedures; newly created containers will receive the updated defaults. Per-container `--dns` options override the daemon defaults.
 
-Trên Docker Desktop, cấu hình mạng và DNS có thể phụ thuộc lớp ảo hóa và cài đặt Desktop. Thay đổi DNS trên host không phải lúc nào cũng lập tức phản ánh giống nhau trong mọi container đang chạy; kiểm tra /etc/resolv.conf bên trong container và thực hiện recreate khi cần.
+On Docker Desktop, networking and DNS configuration may depend on the virtualization layer and Desktop settings. DNS changes on the host do not always reflect immediately in every running container; inspect /etc/resolv.conf inside containers and recreate when necessary.
 
-## 11. DNS embedded trên user-defined network
+## 11. Embedded DNS on User-Defined Networks
 
-Container tham gia user-defined bridge thường sử dụng DNS embedded của Docker tại địa chỉ **127.0.0.11** trong network namespace. Resolver này hỗ trợ phân giải tên container và network alias trong phạm vi network, đồng thời chuyển tiếp truy vấn bên ngoài đến upstream DNS phù hợp.
+Containers on a user-defined bridge usually use Docker's embedded DNS at address **127.0.0.11** inside their network namespace. This resolver handles container name and network alias resolution within the network and forwards external queries to appropriate upstream DNS servers.
 
-Mô hình:
+Model:
 
 ~~~text
 Container app
@@ -341,40 +341,40 @@ Container app
     v
 127.0.0.11 (Docker embedded DNS)
     |
-    +---- tên container/alias trong network -> endpoint IP
+    +---- container name/alias on network -> endpoint IP
     |
-    +---- truy vấn bên ngoài -> upstream resolver
+    +---- external query -> upstream resolver
 ~~~
 
-Vì vậy, khi xem /etc/resolv.conf trên user-defined bridge, có thể thấy nameserver 127.0.0.11 thay vì DNS server nội bộ trực tiếp. Đây là hành vi bình thường. Cấu hình upstream DNS ở cấp daemon hoặc per-container vẫn có thể ảnh hưởng cách truy vấn bên ngoài được forward.
+Thus, viewing /etc/resolv.conf on a user-defined bridge commonly shows nameserver 127.0.0.11 instead of the internal DNS server directly. This is normal behavior. Daemon-level or per-container upstream DNS configuration still affects how external queries are forwarded.
 
-Trên default bridge, cơ chế phân giải tên không giống user-defined bridge. Không nên kỳ vọng tên container tự động phân giải như service name trên user-defined bridge.
+On the default bridge, name resolution differs from user-defined bridges. Do not expect container names to resolve automatically like service names on a user-defined bridge.
 
-## 12. DNS trên host dùng systemd-resolved
+## 12. DNS on Hosts Using systemd-resolved
 
-Một số Linux host dùng systemd-resolved và đặt /etc/resolv.conf trỏ tới stub resolver cục bộ như 127.0.0.53. Địa chỉ loopback đó chỉ có ý nghĩa trong network namespace của host. Nếu container nhận trực tiếp nameserver 127.0.0.53, container có thể truy vấn loopback của chính nó và không tìm thấy resolver đang chạy trên host.
+Some Linux hosts use systemd-resolved and point /etc/resolv.conf to a local stub resolver such as 127.0.0.53. That loopback address is meaningful only inside the host's network namespace. If a container directly receives nameserver 127.0.0.53, the container queries its own loopback and fails to find the resolver running on the host.
 
-Docker Engine có thể phát hiện một số cấu hình stub và lựa chọn upstream resolver, nhưng hành vi phụ thuộc cách /etc/resolv.conf được liên kết, phiên bản Docker và cấu hình host. Khi container không phân giải được tên:
+Docker Engine can detect certain stub configurations and select upstream resolvers, though behavior depends on how /etc/resolv.conf is linked, the Docker version, and host setup. When containers cannot resolve names:
 
-1. Xem /etc/resolv.conf trên host.
-2. Xem /etc/resolv.conf trong container.
-3. Xác định nameserver trong container có thể truy cập từ network namespace hay không.
-4. Cấu hình DNS server reachable bằng daemon.json hoặc --dns nếu cần.
-5. Kiểm tra firewall cho UDP/TCP port 53 và routing đến resolver.
+1. Check /etc/resolv.conf on the host.
+2. Check /etc/resolv.conf inside the container.
+3. Verify whether the nameserver inside the container is reachable from the network namespace.
+4. Configure a reachable DNS server via daemon.json or `--dns` if needed.
+5. Check firewall rules for UDP/TCP port 53 and routing to the resolver.
 
-Không sao chép máy móc địa chỉ 127.0.0.53 từ host vào tùy chọn --dns của container.
+Do not mechanically copy 127.0.0.53 from the host into a container's `--dns` option.
 
-## 13. DNS search domain và phân giải tên nội bộ
+## 13. DNS Search Domains and Internal Name Resolution
 
-Search domain giúp resolver thử thêm hậu tố khi ứng dụng truy vấn hostname ngắn. Ví dụ:
+A search domain lets the resolver append suffixes when an application queries a short hostname. Example:
 
 ~~~text
 search example.internal
 ~~~
 
-Nếu ứng dụng truy vấn **artifact**, resolver có thể thử **artifact.example.internal** theo quy tắc search của hệ điều hành.
+If an application queries **artifact**, the resolver may try **artifact.example.internal** according to OS search rules.
 
-Có thể cấu hình:
+You can configure it:
 
 ~~~bash
 docker run --rm \
@@ -384,43 +384,43 @@ docker run --rm \
   cat /etc/resolv.conf
 ~~~
 
-Search suffix có thể làm tăng số truy vấn hoặc khiến hostname ngắn được phân giải sang một domain ngoài dự kiến. Với dịch vụ quan trọng, dùng FQDN rõ ràng trong cấu hình ứng dụng khi có thể.
+Search suffixes can increase query volume or cause short hostnames to resolve to unintended domains. For critical services, use explicit FQDNs in application configuration whenever possible.
 
-Trong Docker Compose user-defined network, service name được Docker DNS xử lý trong network. Search domain của doanh nghiệp thường phục vụ tên nội bộ ngoài Docker và không thay thế DNS service discovery của Compose.
+On a Docker Compose user-defined network, service names are handled by Docker DNS within the network. Corporate search domains usually serve internal names outside Docker and do not replace Compose DNS service discovery.
 
-## 14. DNS, proxy và NO_PROXY phối hợp với nhau
+## 14. How DNS, Proxy, and NO_PROXY Work Together
 
-Khi ứng dụng gọi một URL, client thường cần phân tích URL, chọn proxy theo scheme, xác định request có thuộc NO_PROXY không, rồi thực hiện DNS và kết nối theo hành vi của HTTP client.
+When an application calls a URL, the HTTP client typically parses the URL, selects a proxy by scheme, checks whether the request matches NO_PROXY, and then performs DNS resolution and connection according to client behavior.
 
-Ví dụ:
+Example:
 
 ~~~text
 HTTPS_PROXY=http://proxy.example.internal:3128
 NO_PROXY=localhost,127.0.0.1,db,.example.internal
 ~~~
 
-- Gọi https://public.example.com: client gửi request qua proxy.
-- Gọi https://service.example.internal: client bỏ qua proxy nếu thư viện nhận diện suffix đó trong NO_PROXY.
-- Gọi http://db: client kết nối trực tiếp đến service db trong Docker network nếu DNS và network membership cho phép.
-- Để dùng proxy, container vẫn cần phân giải và kết nối được proxy.example.internal.
+- Calling https://public.example.com: the client sends the request via the proxy.
+- Calling https://service.example.internal: the client bypasses the proxy if the library recognizes that suffix in NO_PROXY.
+- Calling http://db: the client connects directly to service db on the Docker network if DNS and network membership allow.
+- To use the proxy, the container still needs to resolve and connect to proxy.example.internal.
 
-Nếu proxy hostname không phân giải được, kiểm tra DNS trước. Nếu proxy phân giải được nhưng TCP connection timeout, kiểm tra route, firewall và proxy listener. Nếu kết nối proxy thành công nhưng request đích bị từ chối, kiểm tra authentication, policy và allowlist của proxy.
+If the proxy hostname fails to resolve, inspect DNS first. If the proxy resolves but the TCP connection times out, inspect routes, firewalls, and the proxy listener. If the proxy connection succeeds yet the target request is rejected, inspect proxy authentication, policies, and allowlists.
 
-Với SOCKS proxy, một số client phân biệt chế độ phân giải DNS local và remote. URI dạng socks5h thường yêu cầu proxy phân giải hostname đích; socks5 có thể khiến client phân giải ở local. Hãy kiểm tra tài liệu client đang dùng vì hỗ trợ và quy tắc này không giống nhau ở mọi thư viện.
+With SOCKS proxies, some clients distinguish local vs. remote DNS resolution. A URI like socks5h normally instructs the proxy to resolve the destination hostname; socks5 may cause the client to resolve locally. Check documentation for your client library, as support and behavior vary across libraries.
 
-## 15. Proxy có xác thực và chứng chỉ TLS
+## 15. Authenticated Proxies and TLS Certificates
 
-Proxy có thể yêu cầu username/password hoặc token. URI proxy có thể mang credential:
+A proxy may require a username/password or token. A proxy URI can include credentials:
 
 ~~~text
 http://username:password@proxy.example.internal:3128
 ~~~
 
-Đây là định dạng minh họa, không nên ghi URI chứa bí mật trực tiếp vào Dockerfile, file Compose commit vào Git, command line hoặc log. Một số ký tự đặc biệt trong username/password cần URL-encode; tốt hơn là dùng secret manager hoặc cơ chế credential riêng của ứng dụng nếu được hỗ trợ.
+This is an illustrative format; never write URIs containing secrets directly into Dockerfiles, Compose files committed to Git, command lines, or logs. Special characters in usernames/passwords may require URL-encoding; prefer using a secret manager or application-specific credential mechanisms where supported.
 
-Trong môi trường proxy giải mã và kiểm tra TLS, proxy có thể ký lại chứng chỉ bằng CA nội bộ. Container cần trust CA đó nếu ứng dụng phải xác thực chứng chỉ của dịch vụ được proxy kiểm tra.
+In environments with TLS-inspecting proxies, the proxy may re-sign certificates using an internal CA. Containers must trust that CA if applications validate certificates of proxied services.
 
-Có thể cài CA vào trust store của image theo hệ điều hành:
+You can install a CA into the image's trust store according to the OS:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -429,110 +429,110 @@ COPY company-proxy-ca.crt /usr/local/share/ca-certificates/company-proxy-ca.crt
 RUN update-ca-certificates
 ~~~
 
-Đường dẫn và lệnh cập nhật CA khác nhau giữa Alpine, Debian/Ubuntu, RHEL và các image tối giản. Chỉ đưa CA đã được tổ chức xác minh vào image và cập nhật theo chính sách chứng chỉ.
+Paths and CA update commands differ across Alpine, Debian/Ubuntu, RHEL, and minimal images. Only include organization-verified CAs in images and rotate them according to certificate policy.
 
-Không tắt kiểm tra TLS hoặc dùng tùy chọn insecure để che lỗi trust chain trong production. Điều đó làm giảm khả năng xác thực máy chủ và có thể khiến thông tin xác thực bị đánh cắp.
+Do not disable TLS verification or use insecure flags to hide trust-chain errors in production. That undermines server authentication and can expose credentials to theft.
 
-## 16. Cấu hình proxy cho package manager và công cụ phổ biến
+## 16. Configuring Proxies for Common Package Managers and Tools
 
-Nhiều công cụ đọc các biến proxy chuẩn, nhưng một số cần cấu hình riêng:
+Many tools honor standard proxy variables, while some require dedicated configuration:
 
-| Công cụ | Cách cấu hình thường gặp |
+| Tool | Common configuration |
 |---|---|
-| curl | HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY hoặc tùy chọn proxy |
+| curl | HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY, or proxy flags |
 | wget | http_proxy, https_proxy, no_proxy |
-| npm | Biến proxy hoặc cấu hình npm config |
-| pip | HTTP_PROXY/HTTPS_PROXY hoặc tùy chọn proxy |
-| apt | Cấu hình Acquire::http::Proxy và Acquire::https::Proxy |
-| Git | http.proxy hoặc environment proxy |
-| Maven | Proxy trong settings.xml |
-| Go | HTTP_PROXY/HTTPS_PROXY và NO_PROXY cho module fetch |
+| npm | Proxy variables or npm config settings |
+| pip | HTTP_PROXY/HTTPS_PROXY or proxy flags |
+| apt | Acquire::http::Proxy and Acquire::https::Proxy settings |
+| Git | http.proxy or proxy environment variables |
+| Maven | Proxy configuration in settings.xml |
+| Go | HTTP_PROXY/HTTPS_PROXY and NO_PROXY for module fetching |
 
-Ví dụ cấu hình Git trong một bước build:
+Example configuring Git in a build step:
 
 ~~~bash
 git config --global http.proxy "$HTTP_PROXY"
 ~~~
 
-Chỉ thêm cấu hình riêng khi công cụ không tự đọc environment hoặc có yêu cầu đặc thù. Tránh lưu proxy có credential trong file cấu hình được COPY vào image cuối.
+Add tool-specific configuration only when a tool does not read environment variables automatically or has special requirements. Avoid leaving proxy credentials in config files copied into the final image.
 
-Với apt, có thể dùng file cấu hình tạm trong build stage rồi xóa sau khi cài package. Nếu thông tin proxy chứa bí mật, dùng secret mount và bảo đảm command không ghi secret vào layer hoặc log.
+With apt, you can use a temporary configuration file during a build stage and remove it after installing packages. If proxy details contain secrets, use secret mounts and ensure commands do not leak secrets into layers or logs.
 
-## 17. Chẩn đoán proxy và DNS theo từng lớp
+## 17. Layered Proxy and DNS Troubleshooting
 
-Khi container không truy cập được Internet, tránh thay đổi proxy và DNS cùng lúc. Kiểm tra theo trình tự để xác định lớp gây lỗi:
+When a container cannot reach the Internet, avoid changing proxy and DNS settings simultaneously. Inspect step by step to isolate the failing layer:
 
-### Bước 1: Kiểm tra environment của ứng dụng
+### Step 1: Check the Application's Environment
 
 ~~~bash
 docker exec app env | grep -i proxy
 ~~~
 
-Không dùng lệnh này để xuất log công khai nếu proxy URI chứa username/password. Có thể chỉ in tên biến hoặc che giá trị khi chia sẻ kết quả.
+Do not print this to public logs if proxy URIs contain usernames/passwords. Print variable names only or mask values when sharing output.
 
-### Bước 2: Kiểm tra resolver
+### Step 2: Check the Resolver
 
 ~~~bash
 docker exec app cat /etc/resolv.conf
 ~~~
 
-Xác nhận nameserver và search domain hợp lý. Trên user-defined bridge, 127.0.0.11 có thể là DNS embedded bình thường.
+Confirm nameservers and search domains look reasonable. On a user-defined bridge, 127.0.0.11 is normal embedded DNS.
 
-### Bước 3: Kiểm tra phân giải hostname
+### Step 3: Check Hostname Resolution
 
-Nếu image có getent:
+If the image includes getent:
 
 ~~~bash
 docker exec app getent hosts proxy.example.internal
 ~~~
 
-Nếu không có công cụ, chạy container chẩn đoán trên cùng network với một image có công cụ DNS phù hợp. Không cài tiện ích chẩn đoán vĩnh viễn vào production image chỉ để kiểm tra một lần.
+If tools are missing, run a diagnostic container on the same network using an image with appropriate DNS utilities. Do not permanently install diagnostic tools in production images for one-off checks.
 
-### Bước 4: Kiểm tra kết nối TCP tới proxy
+### Step 4: Check TCP Connectivity to the Proxy
 
 ~~~bash
 docker exec app sh -c 'nc -vz proxy.example.internal 3128'
 ~~~
 
-Lệnh cần công cụ nc trong image. Nếu DNS thành công nhưng TCP thất bại, kiểm tra địa chỉ proxy, listener, routing và firewall.
+Requires nc inside the image. If DNS succeeds while TCP fails, check the proxy address, listener, routing, and firewall.
 
-### Bước 5: Kiểm tra request HTTP/HTTPS qua proxy
+### Step 5: Test an HTTP/HTTPS Request Through the Proxy
 
 ~~~bash
 docker exec app curl -v https://example.com
 ~~~
 
-Đọc phần verbose để phân biệt lỗi resolve proxy, kết nối TCP, proxy authentication, CONNECT tunnel và TLS certificate. Che thông tin nhạy cảm trước khi chia sẻ output.
+Read the verbose output to separate proxy resolution failures, TCP connection issues, proxy authentication, CONNECT tunnels, and TLS certificate errors. Redact sensitive info before sharing output.
 
-### Bước 6: So sánh với request không qua proxy
+### Step 6: Compare with a Non-Proxied Request
 
-Chỉ thử bypass proxy khi chính sách mạng cho phép và đích thử nghiệm an toàn:
+Only test bypassing the proxy if network policy allows and the test target is safe:
 
 ~~~bash
 docker exec app curl --noproxy '*' -v https://example.com
 ~~~
 
-Nếu request trực tiếp thành công nhưng qua proxy thất bại, tập trung vào proxy URL, authentication, NO_PROXY và policy. Nếu cả hai thất bại, kiểm tra DNS, routing, firewall hoặc kết nối outbound của host.
+If direct requests succeed while proxied requests fail, focus on proxy URL, authentication, NO_PROXY, and proxy policy. If both fail, inspect DNS, routing, firewalls, or the host's outbound connectivity.
 
-## 18. Các lỗi thường gặp
+## 18. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Could not resolve proxy | DNS không phân giải được hostname proxy | Kiểm tra resolver và hostname proxy |
-| Connection timed out tới proxy | Sai IP/port, firewall hoặc route không cho phép | Kiểm tra TCP reachability và network policy |
-| Connection refused | Proxy host reachable nhưng không có listener ở port đó | Kiểm tra proxy service và port |
-| 407 Proxy Authentication Required | Thiếu hoặc sai credential | Kiểm tra token/user/password và cơ chế xác thực |
-| Certificate signed by unknown authority | Container thiếu CA của proxy hoặc CA chain sai | Cài CA đã xác minh vào trust store |
-| Tên service nội bộ bị gửi qua proxy | NO_PROXY thiếu hostname/service domain | Thêm tên service/domain nội bộ phù hợp |
-| Docker pull không dùng proxy đã đặt trong container | Proxy được cấu hình sai lớp | Cấu hình proxy của Docker daemon |
-| Build RUN không truy cập Internet | Build step không nhận proxy hoặc builder không tới được proxy | Truyền build args, kiểm tra BuildKit builder và DNS |
-| Host phân giải được nhưng container không | Container nhận resolver không reachable hoặc network bị chặn | Kiểm tra resolv.conf trong container, --dns và firewall |
-| DNS query timeout | UDP/TCP 53 bị chặn hoặc resolver không phản hồi | Kiểm tra route, firewall và resolver |
-| Chỉ một số domain phân giải sai | Search suffix hoặc split DNS không phù hợp | Dùng FQDN và kiểm tra upstream DNS policy |
+| Could not resolve proxy | DNS cannot resolve the proxy hostname | Check resolver and proxy hostname |
+| Connection timed out to proxy | Wrong IP/port, firewall, or disallowed route | Check TCP reachability and network policy |
+| Connection refused | Proxy host is reachable, but nothing listens on that port | Check proxy service and port |
+| 407 Proxy Authentication Required | Missing or wrong credentials | Check token/user/password and auth scheme |
+| Certificate signed by unknown authority | Container lacks proxy CA or wrong CA chain | Install verified CA in trust store |
+| Internal service names sent to proxy | NO_PROXY missing internal hostnames/service domains | Add matching internal service names/domains |
+| Docker pull ignores proxy set in container | Proxy configured at wrong layer | Configure proxy on the Docker daemon |
+| Build RUN has no Internet access | Build step lacks proxy or builder cannot reach proxy | Pass build args, check BuildKit builder and DNS |
+| Host resolves names, container does not | Container receives unreachable resolver or blocked network | Check container resolv.conf, --dns, and firewall |
+| DNS query timeout | UDP/TCP 53 blocked or resolver unresponsive | Check routing, firewall, and resolver |
+| Only some domains resolve wrong | Inappropriate search suffix or split DNS | Use FQDNs and check upstream DNS policy |
 
-## 19. Ví dụ triển khai Compose với proxy và DNS nội bộ
+## 19. Compose Deployment Example with Proxy and Internal DNS
 
-Ví dụ một ứng dụng API cần gọi Internet qua proxy, đồng thời kết nối database bằng tên service:
+Example where an API needs to call the Internet through a proxy while connecting to a database by service name:
 
 ~~~yaml
 services:
@@ -564,28 +564,28 @@ networks:
     driver: bridge
 ~~~
 
-Trong môi trường thực tế, nếu proxy là service trong cùng Compose network, API có thể dùng hostname **proxy** thay cho hostname bên ngoài. Khi đó cần bảo đảm proxy service thực sự lắng nghe đúng port và có khả năng forward request ra ngoài. Nếu proxy là hạ tầng doanh nghiệp bên ngoài, dùng hostname/IP được cấp và DNS resolver có thể phân giải tên đó.
+In practice, if the proxy is a service on the same Compose network, the API can use hostname **proxy** instead of an external hostname. Ensure the proxy service listens on the right port and can forward requests outward. If the proxy is external corporate infrastructure, use the provided hostname/IP and ensure DNS resolvers can resolve it.
 
-Nếu proxy yêu cầu credential, cấp chúng qua secret manager hoặc cơ chế secret phù hợp; không ghi trực tiếp password trong file Compose được quản lý bằng source control. Cấu hình DNS ở service api chỉ có tác dụng khi resolver 10.20.0.53 reachable từ network của container.
+If the proxy requires credentials, supply them through a secret manager or appropriate secret mechanism; avoid putting passwords directly in Compose files tracked in source control. The DNS setting on the api service works only when resolver 10.20.0.53 is reachable from the container's network.
 
-## 20. Checklist trước khi triển khai container trong mạng có proxy
+## 20. Checklist Before Deploying Containers in a Proxied Network
 
-Trước khi build hoặc chạy ứng dụng, xác nhận:
+Before building or running applications, confirm:
 
-- Đã xác định request phát sinh từ Docker daemon, build step hay tiến trình runtime.
-- Proxy server hostname và port có thể truy cập từ đúng môi trường phát sinh request.
-- Daemon proxy được cấu hình riêng nếu cần pull/push image qua proxy.
-- BuildKit nhận proxy args phù hợp khi RUN tải dependency.
-- Container runtime nhận HTTP_PROXY/HTTPS_PROXY/ALL_PROXY nếu ứng dụng cần proxy.
-- NO_PROXY bao gồm loopback và các service/domain nội bộ cần truy cập trực tiếp.
-- DNS resolver của container reachable và phân giải được proxy hostname.
-- DNS search domain không làm thay đổi ngoài ý muốn cách phân giải tên.
-- Docker embedded DNS trên user-defined network hoạt động cho service discovery.
-- Firewall cho phép lưu lượng tới proxy và DNS resolver.
-- CA nội bộ được xác minh và cài đúng trust store nếu proxy kiểm tra TLS.
-- Credential proxy được cấp qua secret manager và không xuất hiện trong image, source hoặc log.
-- Đã kiểm tra request qua proxy, request nội bộ bypass proxy và log lỗi theo từng lớp.
+- Identified whether requests originate from the Docker daemon, a build step, or a runtime process.
+- Proxy server hostname and port are reachable from the exact environment making requests.
+- Daemon proxy is configured separately if pulling/pushing images requires a proxy.
+- BuildKit receives appropriate proxy args when RUN downloads dependencies.
+- Container runtime receives HTTP_PROXY/HTTPS_PROXY/ALL_PROXY if the application requires a proxy.
+- NO_PROXY covers loopback and internal services/domains needing direct access.
+- Container DNS resolver is reachable and resolves the proxy hostname.
+- DNS search domains do not unintentionally alter name resolution.
+- Docker embedded DNS on user-defined networks works for service discovery.
+- Firewalls allow traffic to the proxy and DNS resolvers.
+- Internal CAs are verified and installed in the right trust store if the proxy inspects TLS.
+- Proxy credentials are supplied via a secret manager and never appear in images, source code, or logs.
+- Tested proxied requests, direct internal requests bypassing the proxy, and layered error logs.
 
-## Kết luận
+## Conclusion
 
-Container truy cập Internet có thể đi trực tiếp qua bridge/NAT hoặc gửi request qua proxy. Cần cấu hình đúng nơi phát sinh lưu lượng: Docker daemon cho pull/push image, BuildKit cho các bước build và environment của container cho ứng dụng runtime. DNS phải phân giải được proxy hostname, tên dịch vụ nội bộ và các domain cần thiết; trên user-defined bridge, Docker embedded DNS thường xuất hiện tại 127.0.0.11. Dùng NO_PROXY để giữ lưu lượng nội bộ đi đúng đường, bảo vệ credential, cài CA nội bộ đã xác minh khi cần và chẩn đoán lần lượt environment, resolver, kết nối TCP, proxy authentication cùng TLS. Phân tách các lớp này giúp xử lý lỗi mạng có hệ thống và giữ chính sách outbound nhất quán.
+Containers accessing the Internet can go directly through bridge/NAT or send requests via a proxy. Configure the exact layer where traffic originates: Docker daemon for image pulls/pushes, BuildKit for build steps, and container environment variables for runtime applications. DNS must resolve the proxy hostname, internal service names, and required domains; on a user-defined bridge, Docker embedded DNS typically appears at 127.0.0.11. Use NO_PROXY to keep internal traffic on the right path, protect credentials, install verified internal CAs when required, and diagnose environment variables, resolvers, TCP reachability, proxy authentication, and TLS in sequence. Separating these layers enables systematic network troubleshooting and consistent outbound policies.

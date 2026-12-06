@@ -1,53 +1,53 @@
-# Thu hồi journal, page và dữ liệu thông điệp không còn tham chiếu
+# Reclaiming journals, pages, and unreferenced message data
 
-> **Chương:** Lưu trữ Artemis  
-> **Học phần:** INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ — tìm hiểu ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue/topic, routing và JMS; producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Phạm vi:** Apache ActiveMQ **Artemis**, cụ thể là vòng đời của record journal, page files và large-message files sau khi thông điệp không còn tham chiếu. Ví dụ dùng Artemis 2.x, Java 17 và Jakarta JMS. Các cơ chế và tham số của ActiveMQ Classic KahaDB **không** được dùng thay cho Artemis.
+> **Chapter:** Artemis Storage  
+> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ — exploring ActiveMQ Classic and Artemis for asynchronous communication via queues/topics, routing, and JMS; Java producers/consumers, acknowledgments, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Scope:** Apache ActiveMQ **Artemis**, specifically the lifecycle of journal records, page files, and large-message files after messages are no longer referenced. Examples use Artemis 2.x, Java 17, and Jakarta JMS. ActiveMQ Classic KahaDB mechanisms and parameters **must not** be substituted for Artemis.
 
-## 1. Queue đã rỗng nhưng ổ đĩa vẫn lớn: đây có phải rò rỉ?
+## 1. Queue is empty yet disk usage stays high: is this a leak?
 
-Một broker Artemis vận hành queue **orders.work**. Trong giờ cao điểm, hàng triệu message persistent đến nhanh hơn consumer; address chuyển sang paging và dung lượng lưu trữ tăng. Sau khi các consumer xử lý xong, queue message count giảm về 0 nhưng thư mục journal còn nhiều file và thư mục paging có thể chưa giảm ngay.
+An Artemis broker runs queue **orders.work**. During peak hours, millions of persistent messages arrive faster than consumers; the address enters paging and storage usage climbs. Once consumers catch up, queue message count drops to 0, yet the journal directory still has many files and the paging directory may not shrink immediately.
 
-Ba kết luận sai thường gặp:
+Three common wrong conclusions:
 
-1. **ACK là xóa file ngay lập tức.** Thực tế ACK/commit giải phóng trách nhiệm giao lại của broker ở **tầng logic**. Không có ánh xạ một message thành một file độc lập phải bị xóa tức thời.
-2. **Một queue rỗng nghĩa là message không còn tham chiếu.** Với multicast hoặc nhiều subscription, message có thể còn được một queue khác tham chiếu; DLQ và expiry queue cũng có thể lưu message.
-3. **Có thể xóa journal/page files cũ để giảm dung lượng.** Các file này liên quan đến record recovery, transaction, cursor và tham chiếu; xóa thủ công có thể gây mất message hoặc không khôi phục được broker.
+1. **ACK means immediate file deletion.** In reality, ACK/commit releases the broker's redelivery obligation at the **logical layer**. There is no 1-to-1 mapping of one message to one independent file that must be deleted immediately.
+2. **An empty queue means the message has no remaining references.** With multicast or multiple subscriptions, a message may still be referenced by another queue; DLQs and expiry queues can also retain messages.
+3. **Old journal/page files can be deleted to free space.** These files tie into recovery records, transactions, cursors, and references; manual deletion can lose messages or prevent broker recovery.
 
 ~~~mermaid
 flowchart TD
     P["Persistent send"] --> R["Address routing"]
-    R --> Q["Một hoặc nhiều queue reference"]
-    Q --> A{"Tất cả reference đã kết thúc hợp lệ?"}
-    A -->|Chưa| K["Phải giữ message/metadata cần thiết"]
-    A -->|Rồi| L["Message logic không còn sống"]
-    L --> J["Journal: reclaim, reuse hoặc compact"]
+    R --> Q["One or more queue references"]
+    Q --> A{"Have all references validly finished?"}
+    A -->|No| K["Must retain required message/metadata"]
+    A -->|Yes| L["Message is logically no longer live"]
+    L --> J["Journal: reclaim, reuse, or compact"]
     L --> G["Paging: page cursor cleanup"]
     L --> M["Large-message: body cleanup"]
-    J --> D["Dung lượng file vật lý có thể vẫn được giữ"]
+    J --> D["Physical file space may still be retained"]
     G --> D
     M --> D
 ~~~
 
-**Luận điểm chính:** cần phân biệt ba mốc: **message hết tham chiếu**, **dữ liệu đủ điều kiện thu hồi/tái sử dụng**, và **block đĩa thực sự được trả cho filesystem**. Những mốc này không nhất thiết xảy ra cùng một thời điểm.
+**Core thesis:** distinguish three milestones: **message has zero references**, **data is eligible for reclamation/reuse**, and **disk blocks are actually returned to the filesystem**. These milestones do not necessarily happen at the same instant.
 
-## 2. Artemis lưu những loại dữ liệu nào?
+## 2. What types of data does Artemis store?
 
-Các thư mục thường thuộc broker instance và được định nghĩa trong cấu hình broker.xml; đường dẫn thực có thể khác trên Docker, Kubernetes, Linux hoặc Windows.
+These directories usually belong to the broker instance and are defined in `broker.xml`; actual paths may differ on Docker, Kubernetes, Linux, or Windows.
 
-| Khu vực | Thành phần cấu hình Artemis | Vai trò | Hành vi thu hồi |
+| Region | Artemis configuration element | Role | Reclamation behavior |
 |---|---|---|---|
-| **Message journal** | journal-directory | Record message persistent, reference, ACK, transaction và metadata thông điệp | Record hết hiệu lực; file được reclaim, compact hoặc tái dùng |
-| **Bindings journal** | bindings-directory | Queue, binding và metadata topology | Không biến mất chỉ vì message count bằng 0 |
-| **Paging store** | paging-directory | Page files theo address khi broker paging | Cleanup page khi các subscription/cursor không còn cần message trên page |
-| **Large message store** | large-messages-directory | Nội dung large message được lưu riêng | Xử lý theo vòng đời tham chiếu/message và cleanup |
-| **Các nơi khác** | log, snapshot, backup, PVC, volume | Dữ liệu ngoài vòng đời ACK message | Cần chính sách retention/volume riêng |
+| **Message journal** | `journal-directory` | Persistent message records, references, ACKs, transactions, and message metadata | Records become obsolete; files are reclaimed, compacted, or reused |
+| **Bindings journal** | `bindings-directory` | Queues, bindings, and topology metadata | Does not vanish merely because message count is 0 |
+| **Paging store** | `paging-directory` | Per-address page files when broker pages | Pages cleaned up once subscriptions/cursors no longer need messages on them |
+| **Large-message store** | `large-messages-directory` | Separately stored large-message bodies | Handled by reference/message lifecycle and cleanup |
+| **Other areas** | logs, snapshots, backups, PVCs, volumes | Data outside message ACK lifecycle | Requires separate retention/volume policies |
 
-Không suy dung lượng broker chỉ từ một folder. **Bindings**, **journal**, **paging** và **large messages** có trách nhiệm khác nhau.
+Do not judge broker disk usage from a single folder. **Bindings**, **journal**, **paging**, and **large messages** have distinct responsibilities.
 
-### 2.1. Tham chiếu tồn tại ở đâu?
+### 2.1. Where do references live?
 
-Một message được route tới một hoặc nhiều queue. Với address **MULTICAST**, hai queue có thể cùng cần message M1:
+A message routes to one or more queues. With a **MULTICAST** address, two queues can both require message M1:
 
 ~~~text
                 Address invoice.events
@@ -57,38 +57,38 @@ Một message được route tới một hoặc nhiều queue. Với address **M
      Queue accounting          Queue analytics
         reference M1              reference M1
            |                         |
-      ACK thành công        consumer offline, chưa ACK
+       ACK succeeded        consumer offline, un-ACKed
            |                         |
-       hết reference        reference M1 vẫn còn
+     reference cleared       reference M1 still active
            +------------+------------+
                         |
-             M1 chưa thể coi là
-             hoàn toàn không còn dùng
+             M1 cannot yet be considered
+             completely unused
 ~~~
 
-Nếu consumer accounting xử lý xong mà consumer analytics chưa xử lý, broker không được làm mất payload cần giao cho analytics.
+If the accounting consumer finishes while the analytics consumer has not yet processed it, the broker must not lose the payload needed by analytics.
 
-Đây là lý do bài toán thu hồi phải kiểm tra **toàn bộ queue/subscription được bind tới address**, không chỉ queue mà đội ứng dụng hay nhìn trên dashboard.
+That is why reclamation troubleshooting must inspect **every queue/subscription bound to the address**, not just the queue the app team watches on a dashboard.
 
-### 2.2. Những trường hợp chưa thể giải phóng
+### 2.2. Cases where data cannot be freed yet
 
-- **Message được dispatch nhưng chưa ACK**: consumer có thể chết, broker phải có khả năng redelivery.
-- **JMS transaction chưa commit**: ACK chưa trở thành kết quả cuối cùng; rollback có thể khiến message được giao lại.
-- **Prepared XA transaction**: broker có trách nhiệm recovery, không thể dọn tùy tiện record liên quan.
-- **Durable subscription offline**: message vẫn có thể chờ subscriber quay lại.
-- **Message bị chuyển sang DLQ/expiry queue**: message có thể đã rời queue gốc nhưng vẫn còn reference ở queue đích.
-- **Scheduled delivery hoặc state đặc biệt**: message chưa tới thời điểm giao vẫn có thể phải được giữ.
-- **Các page subscription/cursor**: broker vẫn cần page để phục vụ queue chưa đi hết dữ liệu.
+- **Dispatched message not yet ACKed**: the consumer might die, so the broker must stay capable of redelivery.
+- **Uncommitted JMS transaction**: ACK is not final yet; rollback can make the message eligible for redelivery.
+- **Prepared XA transaction**: the broker owns recovery obligations and cannot arbitrarily discard related records.
+- **Offline durable subscription**: messages may remain waiting for the subscriber to return.
+- **Messages moved to DLQ/expiry queue**: the message left its original queue but still holds a reference in the target queue.
+- **Scheduled delivery or special states**: messages whose delivery time has not arrived must still be retained.
+- **Page subscriptions/cursors**: the broker still needs pages to serve queues that have not finished reading them.
 
-Đặc biệt, **received** không phải **acknowledged**. Một log consumer cho thấy message đã nhận chưa chứng minh journal/page đủ điều kiện thu hồi.
+Specifically, **received** is not **acknowledged**. A consumer log showing a message was received does not prove journal/page space is eligible for reclamation.
 
-## 3. Thu hồi journal: record logic chết nhưng file không nhất thiết mất
+## 3. Journal reclamation: logical records die, yet files do not necessarily vanish
 
-### 3.1. Journal không lưu một file cho mỗi message
+### 3.1. The journal does not store one file per message
 
-Artemis journal là dạng ghi record tuần tự. Các bản ghi mô tả thêm message, thêm reference, xác nhận, transaction và trạng thái cần recovery. Khi ACK đến, broker không bắt buộc cắt ngay bytes của message bên trong file journal.
+The Artemis journal writes records sequentially. Records represent message additions, reference additions, acknowledgments, transactions, and recovery state. When an ACK arrives, the broker is not forced to immediately truncate the message's bytes inside the journal file.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 File J1:
@@ -98,32 +98,32 @@ File J1:
   ADD message M2
   ACK M1 on queue A
   ACK M2 on queue A
-  ... các record tiếp theo ...
+  ... subsequent records ...
 
-Tại thời điểm này:
-  - Reference M1 -> queue B vẫn còn sống.
-  - Nhiều record khác đã hết vai trò logic.
-  - File J1 vẫn là một file vật lý hợp lệ.
+At this moment:
+  - Reference M1 -> queue B is still live.
+  - Several other records are logically obsolete.
+  - File J1 remains a valid physical file.
 ~~~
 
-Artemis có thể dùng các record để tái dựng state sau broker restart. **Xóa một file vì thấy nó có nhiều record cũ có thể làm hỏng recovery**.
+Artemis can use these records to rebuild state after a broker restart. **Deleting a file because it contains many old records can corrupt recovery.**
 
-### 3.2. Reclaim, reuse và compaction là ba điều khác nhau
+### 3.2. Reclaim, reuse, and compaction are three different things
 
-| Cơ chế | Ý nghĩa | Hệ quả quan sát |
+| Mechanism | Meaning | Observed effect |
 |---|---|---|
-| **Reclaim journal file** | File không còn record sống cần giữ nên có thể trở lại tập file khả dụng | Không đòi xóa file ngay |
-| **Reuse / journal file pool** | File được giữ để ghi mới, giảm tạo/xóa file liên tục | Số byte trong journal directory có thể ổn định sau khi queue rỗng |
-| **Compaction** | Tổ chức lại record sống từ các file thưa record để các file khác có thể được giải phóng/tái dùng | Có thể tốn I/O và không chạy sau từng ACK |
-| **Filesystem release** | File được xóa/truncate hoặc block được OS/volume trả lại | Không theo tỷ lệ 1:1 với message ACK |
+| **Reclaim journal file** | File holds no live records needing retention, so it can return to the available file set | Does not require immediate file deletion |
+| **Reuse / journal file pool** | File is kept for new writes, avoiding constant file creation/deletion | Byte count in journal directory may stay steady after queues empty |
+| **Compaction** | Consolidates live records out of sparsely populated files so other files can be freed/reused | Can incur I/O and does not run after every ACK |
+| **Filesystem release** | Files are deleted/truncated or blocks are returned to OS/volume | Not in a 1:1 ratio with message ACKs |
 
-**Dấu hiệu có thể lành mạnh:** sau một đợt load, journal directory còn lớn nhưng ổn định trong nhiều chu kỳ gửi/nhận tiếp theo. Broker có thể **tái sử dụng dung lượng** thay vì trả toàn bộ cho OS.
+**Potentially healthy sign:** after a load burst, the journal directory stays large yet remains flat across subsequent send/receive cycles. The broker is **reusing space** rather than returning all of it to the OS.
 
-**Dấu hiệu cần điều tra:** queue/backlog được xác nhận đã hết, nhưng journal, paging hoặc large-message directory vẫn tăng không giới hạn qua nhiều chu kỳ tương đương. Khi đó cần tìm reference chưa giải phóng, transaction/cursor bị giữ hoặc lỗi vận hành.
+**Sign requiring investigation:** queues/backlogs are confirmed empty, yet journal, paging, or large-message directories grow unboundedly across comparable cycles. In that case, look for unreleased references, stuck transactions/cursors, or operational faults.
 
-### 3.3. Các cấu hình ảnh hưởng journal
+### 3.3. Configurations affecting the journal
 
-Mảnh XML dưới đây dùng cho **Artemis broker.xml**, trong vị trí hợp lệ của phần tử broker:
+The XML fragment below is for **Artemis `broker.xml`**, in a valid broker element position:
 
 ~~~xml
 <journal-file-size>10485760</journal-file-size>
@@ -132,36 +132,36 @@ Mảnh XML dưới đây dùng cho **Artemis broker.xml**, trong vị trí hợp
 <journal-compact-percentage>30</journal-compact-percentage>
 ~~~
 
-Giải thích:
+Explanation:
 
-- **journal-file-size**: kích thước file journal; ví dụ 10 MiB. Không dùng việc đổi thông số này như lệnh shrink một journal đang chứa dữ liệu.
-- **journal-min-files**: journal giữ số file tối thiểu; vì thế thư mục journal có thể không trở về 0 byte.
-- **journal-compact-min-files**: điều kiện về lượng file để xét compact, không có nghĩa cứ đủ N file là chúng bị xóa ngay.
-- **journal-compact-percentage**: một tiêu chí compactor dùng khi đánh giá mật độ record còn sống; giá trị 30 không đồng nghĩa đã ACK 30% thì đĩa tự giải phóng 30%.
+- **`journal-file-size`**: size of each journal file; e.g., 10 MiB. Never treat changing this parameter as a command to shrink a populated journal.
+- **`journal-min-files`**: keeps a minimum number of journal files; therefore, the journal directory may never drop to 0 bytes.
+- **`journal-compact-min-files`**: file-count threshold to consider compaction; it does not mean reaching N files deletes them immediately.
+- **`journal-compact-percentage`**: a compactor criterion evaluating live-record density; a value of 30 does not mean ACKing 30% frees 30% of disk automatically.
 
-Các giá trị trên **chỉ minh họa**, không phải khuyến nghị production. Cần xét storage backend, file pool, workload, version và cấu hình thực tế trước khi thay đổi.
+These values are **illustrative only**, not production recommendations. Consider storage backend, file pool, workload, version, and active config before tuning.
 
-### 3.4. Khi nào journal file chưa reclaim được?
+### 3.4. When can a journal file not be reclaimed yet?
 
-Một file có thể chứa **record còn sống**, dù nhiều message trong đó đã ACK. Broker vẫn cần những record đó cho recovery. Trong trường hợp này, việc thu hồi phụ thuộc vào journal lifecycle/compaction, chứ không thể cắt tùy tiện bytes giữa file.
+A file may still contain **live records**, even if many messages inside it were ACKed. The broker still needs those records for recovery. In that case, reclamation depends on the journal lifecycle/compaction rather than slicing bytes out of the middle of a file.
 
-Những tình huống cần kiểm tra:
+Conditions to check:
 
-1. Có queue hoặc durable subscription nào còn giữ reference không?
-2. Có message unacked/delivering, scheduled, DLQ, expiry queue không?
-3. Có transaction chưa commit hoặc prepared XA không?
-4. Journal đang giữ file để **reuse** hay compactor chưa đến ngưỡng?
-5. Producers vẫn ghi message mới trong khi bạn đo hay không?
+1. Do any queues or durable subscriptions still hold references?
+2. Are there un-ACKed/delivering, scheduled, DLQ, or expiry-queue messages?
+3. Are there uncommitted transactions or prepared XA transactions?
+4. Is the journal retaining files for **reuse** or has the compactor not reached its threshold?
+5. Are producers still writing new messages while you measure?
 
-**Không chạy lệnh xóa journal file trực tiếp**, kể cả khi broker đã stop. Cần runbook backup/restore và công cụ chính thức phù hợp phiên bản nếu có yêu cầu bảo trì thực sự.
+**Never run commands to delete journal files directly**, even when the broker is stopped. Follow backup/restore runbooks and version-appropriate official tools if real maintenance is needed.
 
-## 4. Paging: page file tồn tại theo tiến độ của nhiều queue
+## 4. Paging: page files persist based on progress across multiple queues
 
-### 4.1. Khi nào Artemis paging?
+### 4.1. When does Artemis page?
 
-Với **address-full-policy = PAGE**, khi address đạt điều kiện đầy theo address settings, Artemis có thể chuyển message sang page files thay vì giữ toàn bộ backlog trong bộ nhớ.
+With **`address-full-policy = PAGE`**, when an address meets its full condition per address settings, Artemis can move messages into page files instead of keeping the whole backlog in memory.
 
-Cấu hình lab ví dụ đặt trong phần **address-settings** hiện hữu:
+Example lab configuration placed in the existing **`address-settings`** section:
 
 ~~~xml
 <address-setting match="lab.storage.jobs">
@@ -171,17 +171,17 @@ Cấu hình lab ví dụ đặt trong phần **address-settings** hiện hữu:
 </address-setting>
 ~~~
 
-Đây là threshold nhỏ để chủ động quan sát paging:
+This uses small thresholds to actively observe paging:
 
-- **max-size-bytes = 2 MiB**: ngưỡng kích thước address theo cơ chế broker; **không phải quota đĩa cố định**.
-- **page-size-bytes = 1 MiB**: kích thước mục tiêu cho mỗi page file; kích thước file thực có thể bị ảnh hưởng bởi record và kích thước message.
-- **PAGE**: chiến lược khi address đạt điều kiện theo cấu hình.
+- **`max-size-bytes` = 2 MiB**: address size threshold per broker accounting; **not a hard disk quota**.
+- **`page-size-bytes` = 1 MiB**: target size per page file; actual file size can be influenced by records and message sizes.
+- **`PAGE`**: strategy when the address meets the configured condition.
 
-Nếu address cũng có những policy khác hoặc match rule tổng quát, hãy **hợp nhất cấu hình**, không đặt hai rule trùng rồi đoán rule nào được áp dụng. Đừng copy ngưỡng lab vào production.
+If the address also matches other policies or wildcard rules, **merge the configuration** rather than creating duplicate rules and guessing which applies. Do not copy lab thresholds into production.
 
-### 4.2. Vì sao một page không thể xóa khi chỉ một queue đã ACK?
+### 4.2. Why can a page not be deleted when only one queue has ACKed?
 
-Page files là dữ liệu theo **address**, còn tiến độ tiêu thụ được theo dõi qua **page subscription/cursor** của các queue.
+Page files are stored per **address**, whereas consumption progress is tracked via each queue's **page subscription/cursor**.
 
 ~~~text
                        Address A
@@ -190,40 +190,40 @@ Page files là dữ liệu theo **address**, còn tiến độ tiêu thụ đư�
                +----------+-----------+
                |                      |
           Queue fast              Queue slow
-        đã ACK hết P           còn M60 chưa ACK
+        ACKed all of P        still needs M60
                |                      |
-            cursor qua P       cursor còn cần P
+          cursor past P        cursor still needs P
                +----------+-----------+
                           |
-                  Page P vẫn có dữ liệu
-                  cần giữ cho Queue slow
+                  Page P still has data
+                  needed for Queue slow
 ~~~
 
-Một page cần đủ điều kiện cleanup theo **mọi cursor/subscription liên quan**, không phải chỉ theo queue fast. Việc xóa page có thể xảy ra theo bước và có độ trễ so với commit ACK cuối.
+A page must become eligible for cleanup across **all related cursors/subscriptions**, not just the fast queue. Page deletion can occur in steps and lag behind the final ACK commit.
 
-**Ví dụ đặc biệt:** page chứa 1.000 message, 999 đã ACK nhưng một message vẫn được một durable subscription giữ lại. Page file chưa nhất thiết đủ điều kiện thu hồi; không có chuyện được xóa 99,9% bytes của file theo tỷ lệ số ACK.
+**Edge case example:** a page holds 1,000 messages; 999 are ACKed, yet one message is held by a durable subscription. The page file is not necessarily eligible for reclamation yet; there is no mechanism that deletes 99.9% of the file's bytes proportionally to ACKs.
 
-### 4.3. Tắt trạng thái paging không có nghĩa page directory rỗng
+### 4.3. Exiting paging state does not mean the page directory is empty
 
-Cần phân biệt:
+Distinguish:
 
-- Address **đang page message mới** hay không.
-- Có **page files chưa được dọn** hay không.
-- Mỗi queue có bao nhiêu message **ready/delivering**.
-- Các cursor đã hoàn tất những page nào.
-- Có queue giữ message **expired**, **DLQ**, hoặc đang chờ redelivery không.
+- Whether the address **is currently paging new messages**.
+- Whether **uncleaned page files** still exist.
+- How many **ready/delivering** messages each queue has.
+- Which pages each cursor has finished.
+- Whether any queue holds **expired**, **DLQ**, or redelivery-pending messages.
 
-Một address có thể không còn ở trạng thái paging khi áp lực bộ nhớ giảm nhưng vẫn còn **paged backlog**. Vì vậy dashboard cần cả **address/page metrics và queue metrics**, không chỉ một cờ isPaging.
+An address can leave active paging mode once memory pressure drops while still having a **paged backlog**. Dashboards therefore need both **address/page metrics and queue metrics**, not just a single `isPaging` flag.
 
-### 4.4. Vì sao không xóa thủ công page files?
+### 4.4. Why never delete page files manually?
 
-Page files và state của page subscriptions/cursors có quan hệ với các record broker. Xóa file còn được tham chiếu có thể gây lỗi đọc, mất message hoặc lỗi recovery.
+Page files and page subscription/cursor states are tied to broker records. Deleting referenced files can cause read errors, message loss, or recovery failures.
 
-Những thao tác như xóa toàn bộ thư mục paging, journal hoặc large messages **không phải cách sửa cleanup**. Khi cần hủy message theo chính sách nghiệp vụ, phải dùng API quản trị broker phù hợp, xác nhận đúng queue/address, backup và impact analysis.
+Actions like deleting the entire paging, journal, or large-messages directory are **not cleanup fixes**. When messages must be purged per business policy, use the appropriate broker management API, confirm the exact queue/address, take backups, and conduct an impact analysis.
 
-## 5. Large message: body file có vòng đời riêng
+## 5. Large messages: body files have their own lifecycle
 
-Một số message lớn được Artemis xử lý qua **large-message mechanism**, lưu phần body riêng tại **large-messages-directory**; journal giữ các dữ kiện cần thiết để quản lý message/reference. Ngưỡng xác định large message liên quan đến client/protocol/configuration, nên đừng khẳng định mọi message vượt một kích thước cố định đều có cùng đường đi trong mọi môi trường.
+Some large messages are handled by Artemis's **large-message mechanism**, storing bodies separately in **`large-messages-directory`** while the journal keeps the data needed to manage messages/references. The large-message threshold relates to client/protocol/configuration, so never assume every message above one fixed size takes the exact same path in all environments.
 
 ~~~text
 Message metadata / queue references
@@ -232,34 +232,34 @@ Message metadata / queue references
             |
             +---- Large-message body file
                          |
-              còn reference cần dữ liệu?
+              any reference still needs data?
                 |                  |
-               Có                 Không
+               Yes                 No
                 |                  |
-            Tiếp tục giữ        Đủ điều kiện cleanup
+            Keep retained      Eligible for cleanup
 ~~~
 
-Với multicast, hai queue có thể cùng tham chiếu một message. Khi queue A ACK còn queue B offline, broker vẫn cần body để giao cho B. Chỉ khi không còn reference cần giữ và các điều kiện lưu trữ phù hợp đã kết thúc, body mới đủ điều kiện cleanup.
+With multicast, two queues can reference the same message. When queue A ACKs while queue B is offline, the broker still needs the body to deliver to B. Only when no retaining references remain and storage conditions conclude does the body become eligible for cleanup.
 
-**Tồn tại file lớn không tự động là leak.** Có thể còn message live hoặc công việc cleanup chưa hoàn tất. Ngược lại, khi không thấy file cũng không nên suy rằng mọi metadata/transaction đã ổn nếu chưa xác minh broker state.
+**Existing large files are not automatically a leak.** Messages may still be live or cleanup may still be pending. Conversely, seeing no files does not prove all metadata/transactions are clean without checking broker state.
 
-### 5.1. So sánh dấu hiệu theo thư mục
+### 5.1. Comparing symptoms by directory
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Likely conditions to inspect |
 |---|---|
-| Journal directory không giảm sau ACK | File reuse/pool, record sống còn xen kẽ, compaction threshold |
-| Paging directory còn nhiều file | Chưa ACK hết ở mọi queue, durable subscription offline, page cursor chưa giải phóng |
-| Large-message directory còn file body | Message/reference còn sống hoặc cleanup chưa hoàn tất |
-| Bindings directory còn file | Queue/binding metadata là phần lưu trữ riêng, không gắn 1:1 với message count |
-| df báo đầy nhưng du nhỏ | File đã unlink nhưng còn process mở, snapshot/volume accounting hoặc path/volume đo không đúng |
+| Journal directory does not shrink after ACK | File reuse/pool, interleaved live records, compaction thresholds |
+| Paging directory still has many files | Not all queues ACKed, offline durable subscriptions, unreleased page cursors |
+| Large-message directory still has body files | Live message/references or pending cleanup |
+| Bindings directory has files | Queue/binding metadata is stored separately, not tied 1:1 to message count |
+| `df` reports full while `du` is small | Unlinked files still open by a process, snapshot/volume accounting, or checking wrong path/volume |
 
-## 6. Lab có thể chạy: tạo paging rồi rút message qua JMS transaction
+## 6. Runnable lab: trigger paging then drain via JMS transactions
 
-Mục tiêu lab: **tách thời điểm backlog tăng/ACK kết thúc khỏi thời điểm file được reuse/cleanup**. Dùng broker Artemis đã khởi động; không tạo lại môi trường và không thao tác trên queue production.
+Lab goal: **separate the moment backlog grows/ACK completes from when files are reused/cleaned up**. Use an already-started Artemis broker; do not recreate the environment and never touch production queues.
 
-### 6.1. Queue và chính sách paging
+### 6.1. Queue and paging policy
 
-Mảnh cấu hình trong **addresses** của Artemis broker.xml:
+Fragment inside **`addresses`** of Artemis `broker.xml`:
 
 ~~~xml
 <address name="lab.storage.jobs">
@@ -269,7 +269,7 @@ Mảnh cấu hình trong **addresses** của Artemis broker.xml:
 </address>
 ~~~
 
-Mảnh cấu hình trong **address-settings**:
+Fragment inside **`address-settings`**:
 
 ~~~xml
 <address-setting match="lab.storage.jobs">
@@ -279,11 +279,11 @@ Mảnh cấu hình trong **address-settings**:
 </address-setting>
 ~~~
 
-Nếu queue hoặc rule đã tồn tại, **không thêm trùng**. Cấu hình cần được nạp theo quy trình broker. User lab phải có quyền send/consume. Đảm bảo trước khi chạy không có consumer khác của queue.
+If the queue or rule already exists, **do not add duplicates**. Reload/apply configuration per broker procedures. Lab user needs send/consume permissions. Ensure no other consumers are attached to the queue before starting.
 
 ### 6.2. Maven
 
-Dự án:
+Project layout:
 
 ~~~text
 artemis-storage-lab/
@@ -333,9 +333,9 @@ artemis-storage-lab/
 </project>
 ~~~
 
-### 6.3. Java producer và consumer theo lô
+### 6.3. Batched Java producer and consumer
 
-Tạo file **src/main/java/lab/StorageLifecycleLab.java**:
+Create **`src/main/java/lab/StorageLifecycleLab.java`**:
 
 ~~~java
 package lab;
@@ -359,7 +359,7 @@ public final class StorageLifecycleLab {
     public static void main(String[] args) throws Exception {
         if (args.length != 1
                 || (!"send".equals(args[0]) && !"drain".equals(args[0]))) {
-            throw new IllegalArgumentException("Chạy mode send hoặc drain");
+            throw new IllegalArgumentException("Run in send or drain mode");
         }
 
         String url = System.getenv().getOrDefault(
@@ -434,25 +434,25 @@ public final class StorageLifecycleLab {
     private static String requiredEnv(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Thiếu biến " + key);
+            throw new IllegalArgumentException("Missing env var " + key);
         }
         return value;
     }
 }
 ~~~
 
-**Đọc đúng ví dụ:**
+**Reading the example accurately:**
 
-- Mỗi message khoảng **32 KiB body ASCII**, tổng 150 message khoảng **4,7 MiB body**, cộng overhead. Ngưỡng address 2 MiB dùng để tăng khả năng thấy paging; số page file thực tế phụ thuộc cách broker vận hành.
-- Producer gửi **persistent** và commit JMS mỗi 10 message. Send trong transaction chưa đủ cho tới khi commit.
-- Consumer dùng **SESSION_TRANSACTED** và commit ACK mỗi 10 message. Nếu process chết giữa lô, message chưa commit có thể redeliver.
-- Code **không** xử lý database nghiệp vụ; log ACK chỉ phản ánh transaction JMS.
-- Một lần chạy **drain** chỉ xử lý tối đa 150 message. Không chạy **send** nhiều lần rồi mong một lần drain xóa hết dữ liệu đã seed.
-- Payload có thể được nén/serialize theo cách client/provider; hãy xác nhận paging bằng **metrics và page files** thay vì chỉ tính kích thước body.
+- Each message has roughly **32 KiB ASCII body**, totaling 150 messages or about **4.7 MiB body** plus overhead. The 2 MiB address threshold makes paging likely; actual page file count depends on broker runtime behavior.
+- Producer sends **persistent** messages and commits JMS every 10 messages. Sending inside a transaction is incomplete until commit.
+- Consumer uses **`SESSION_TRANSACTED`** and commits ACKs every 10 messages. If the process dies mid-batch, uncommitted messages can redeliver.
+- The code does **not** touch a business database; ACK logs reflect only the JMS transaction.
+- One **`drain`** run processes at most 150 messages. Do not run **`send`** multiple times and expect one drain to clear all seeded data.
+- Payloads may be compressed/serialized depending on client/provider; confirm paging via **metrics and page files** rather than raw body math alone.
 
-### 6.4. Các pha nghiệm thu
+### 6.4. Acceptance phases
 
-Đặt biến môi trường PowerShell phù hợp broker lab:
+Set PowerShell environment variables matching the lab broker:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
@@ -461,147 +461,147 @@ $env:BROKER_PASSWORD = "mat-khau-lab"
 mvn -q -DskipTests package
 ~~~
 
-**Pha A — trước gửi:** đảm bảo queue lab rỗng, không có consumer khác; ghi lại queue message count, delivering count, address size, trạng thái paging, page count, và dung lượng các vùng lưu trữ.
+**Phase A — before sending:** ensure the lab queue is empty with no other consumers; record queue message count, delivering count, address size, paging status, page count, and sizes of all storage areas.
 
-**Pha B — tạo backlog:**
+**Phase B — build backlog:**
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.StorageLifecycleLab" "-Dexec.args=send"
 ~~~
 
-Xác minh producer in **SEND_COMMITTED** theo lô, queue backlog tăng. Với policy PAGE được áp dụng, broker có thể tạo page files khi address vượt ngưỡng lab.
+Verify the producer prints **`SEND_COMMITTED`** in batches and queue backlog grows. With `PAGE` applied, the broker can create page files once the address exceeds the lab threshold.
 
-**Pha C — rút và ACK:**
+**Phase C — drain and ACK:**
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.StorageLifecycleLab" "-Dexec.args=drain"
 ~~~
 
-Kỳ vọng có dòng **ACK_COMMITTED count=150**, sau đó **DRAIN_FINISHED received=150** nếu toàn bộ message còn chờ và không bị client khác lấy. Queue count có thể về 0.
+Expect **`ACK_COMMITTED count=150`**, followed by **`DRAIN_FINISHED received=150`** if all messages were still pending and untouched by other clients. Queue count can drop to 0.
 
-**Pha D — đo lại:** so sánh page count, journal directory, paging directory, large-message directory, và filesystem space ở nhiều thời điểm. Không kỳ vọng journal folder sẽ biến thành 0 byte. Nếu page cleanup chưa xảy ra ngay, kiểm tra các queue/cursor liên quan và chờ thời điểm xử lý cleanup hợp lệ, không xóa file bằng tay.
+**Phase D — re-measure:** compare page count, journal directory, paging directory, large-message directory, and filesystem space across multiple timestamps. Do not expect the journal folder to drop to 0 bytes. If page cleanup has not occurred immediately, check related queues/cursors and wait for valid cleanup rather than deleting files manually.
 
-**Pha E — nhận chưa commit:** trong môi trường lab riêng, mô phỏng consumer chết trước một lần commit; kiểm tra redelivery và dữ liệu chưa ACK vẫn cần được broker giữ.
+**Phase E — uncommitted receive:** in an isolated lab, simulate consumer death before a commit; verify redelivery and that un-ACKed data remains preserved by the broker.
 
-### 6.5. Lệnh đo chỉ đọc ở môi trường Docker
+### 6.5. Read-only measurement command in Docker
 
-Nếu image lab thực sự dùng data path **/var/lib/artemis-instance/data**, có thể chạy trên host:
+If your lab image actually uses data path **`/var/lib/artemis-instance/data`**, you can run on the host:
 
 ~~~powershell
 docker exec amq-lab sh -c 'du -sh /var/lib/artemis-instance/data/journal /var/lib/artemis-instance/data/paging /var/lib/artemis-instance/data/largemessages /var/lib/artemis-instance/data/bindings'
 ~~~
 
-**Phải lấy đường dẫn thực từ broker.xml/runtime configuration**, vì image, volume và instance có thể khác. Lệnh trên chỉ quan sát dung lượng folder; không đo đầy đủ block của PVC hoặc backup/snapshot. Kết hợp file count, queue/management metrics và timestamp để hiểu xu hướng.
+**You must confirm actual paths from `broker.xml`/runtime configuration**, as images, volumes, and instances vary. The command only measures folder usage; it does not capture full PVC blocks or backups/snapshots. Combine file counts, queue/management metrics, and timestamps to understand trends.
 
-**Tuyệt đối không** chạy lệnh xóa trực tiếp file journal/page/large-message, dù file có ngày sửa cũ hoặc queue count đã về 0.
+**Never** run commands that directly delete journal/page/large-message files, even if timestamps look old or queue count is 0.
 
-## 7. Ba lớp số liệu phải theo dõi riêng
+## 7. Three layers of metrics to monitor separately
 
-### 7.1. Message và queue state
+### 7.1. Message and queue state
 
-- Message count của **từng queue**, delivering/in-flight và consumer count.
-- Address size, page state, page count, page subscriptions/cursor state khi management API hỗ trợ.
-- Durable subscription offline, DLQ và expiry queue.
-- Transaction chưa commit/rollback, prepared XA và scheduled message.
-- Enqueue/dequeue/ACK counters: phân biệt **counter lịch sử** với message chờ hiện tại.
+- Per-queue **message count**, delivering/in-flight count, and consumer count.
+- Address size, paging state, page count, and page subscription/cursor state where supported by management APIs.
+- Offline durable subscriptions, DLQs, and expiry queues.
+- Uncommitted/unrolled-back transactions, prepared XA, and scheduled messages.
+- Enqueue/dequeue/ACK counters: distinguish **historical counters** from currently pending messages.
 
 ### 7.2. Storage file state
 
-- Dung lượng journal và số file dùng/tái dùng.
-- Page files theo address, page cleanup sau khi cursor đi qua.
-- Large message files và loại payload đang giữ reference.
-- Storage errors, journal errors, paging cleanup warnings.
-- IO latency, disk pressure, phần trăm volume trống.
+- Journal size and count of active/reusable files.
+- Per-address page files and page cleanup after cursors advance.
+- Large-message files and payload types holding references.
+- Storage errors, journal errors, and paging cleanup warnings.
+- I/O latency, disk pressure, and percentage of free volume space.
 
 ### 7.3. Filesystem/volume state
 
-- **du** thường phản ánh dung lượng của các file hiện thấy dưới đường dẫn.
-- **df** phản ánh lượng block của toàn filesystem; có thể khác du do file còn descriptor mở, snapshot, reserved blocks, overlay filesystem hoặc path đang ở volume khác.
-- PVC/disk quota và dữ liệu backup/log có thể chiếm chỗ ngoài thư mục broker data.
+- **`du`** typically reflects sizes of visible files under a path.
+- **`df`** reflects block usage across the whole filesystem; it can differ from `du` due to unlinked open file descriptors, snapshots, reserved blocks, overlay filesystems, or paths sitting on different volumes.
+- PVC/disk quotas and backups/logs can consume space outside the broker data directory.
 
-Ví dụ: queue về 0 và page directory giảm, nhưng df vẫn gần đầy vì journal pool, snapshot hoặc log tăng. Đó không phải bằng chứng page cleanup thất bại.
+Example: queue hits 0 and page directory shrinks, yet `df` stays nearly full due to the journal pool, snapshots, or growing logs. That is not evidence of failed page cleanup.
 
-## 8. Runbook chẩn đoán khi dung lượng không giảm
+## 8. Diagnostic runbook when disk usage does not drop
 
-### Bước 1 — xác định đúng storage path
+### Step 1 — identify exact storage paths
 
-Kiểm tra config runtime cho **journal-directory**, **bindings-directory**, **paging-directory**, **large-messages-directory**; trong Docker/Kubernetes xác định mount/PVC đúng. Không so sánh dữ liệu trên host với một thư mục khác trong container.
+Check runtime config for **`journal-directory`**, **`bindings-directory`**, **`paging-directory`**, and **`large-messages-directory`**; in Docker/Kubernetes verify exact mounts/PVCs. Do not compare host data against a different directory inside a container.
 
-### Bước 2 — chứng minh backlog thực sự đã hết
+### Step 2 — prove the backlog is truly gone
 
-Xem **mọi queue bind cùng address**, cả durable subscription không online; kiểm tra delivering, scheduled, redelivery, DLQ/expiry và transaction chưa commit. Không lấy một queue count bằng 0 làm nguồn sự thật toàn address.
+Inspect **every queue bound to the same address**, including offline durable subscriptions; check delivering, scheduled, redeliveries, DLQs/expiry, and uncommitted transactions. Never treat one queue count of 0 as the truth for the entire address.
 
-### Bước 3 — xác định *vùng* đang chiếm đĩa
+### Step 3 — identify which *region* consumes disk
 
-| Vùng tăng | Điều tra ưu tiên |
+| Growing region | Priority investigation |
 |---|---|
-| **Journal** | Live records, min-files/pool, compaction threshold, prepared transaction, tốc độ ghi mới |
-| **Paging** | Slow subscription, paged backlog, cursor chưa đi qua page, page cleanup error |
-| **Large messages** | Large-message references, body file cleanup, message tồn trên queue khác |
-| **Bindings** | Queue/topology metadata, journal file reuse; không liên hệ trực tiếp mỗi ACK |
-| **Ngoài broker data** | Snapshot, log, heap dump, filesystem block accounting |
+| **Journal** | Live records, `min-files`/pool, compaction thresholds, prepared transactions, new write rate |
+| **Paging** | Slow subscriptions, paged backlog, cursors not past pages, page cleanup errors |
+| **Large messages** | Large-message references, body file cleanup, messages remaining on other queues |
+| **Bindings** | Queue/topology metadata, journal file reuse; not tied directly to each ACK |
+| **Outside broker data** | Snapshots, logs, heap dumps, filesystem block accounting |
 
-### Bước 4 — lấy số liệu nhiều thời điểm
+### Step 4 — sample metrics across multiple timestamps
 
-Một lần nhìn thấy journal 20 file khi queue rỗng không đủ chứng minh leak. Chạy vài chu kỳ thử tương đương, đo byte của từng directory. Nếu dung lượng **ổn định** và tái dùng, có thể là trạng thái bình thường; nếu tăng liên tục dù không còn reference, cần thu thập logs/metrics để điều tra.
+Seeing 20 journal files once when the queue is empty does not prove a leak. Run several equivalent send/drain cycles and measure bytes per directory. If usage **stabilizes** and reuses space, that may be normal; if it climbs continuously even with zero remaining references, collect logs/metrics to investigate.
 
-### Bước 5 — chỉ thay cấu hình khi biết nguyên nhân
+### Step 5 — change config only after knowing the root cause
 
-Chỉnh threshold compaction, page size hay address limit có thể ảnh hưởng I/O/latency và recovery. Thay đổi trong broker lab, chạy test có fault injection, ghi nhận SLO, backup và lộ trình triển khai. Đừng giảm journal-min-files quá mức chỉ để làm đẹp con số du.
+Adjusting compaction thresholds, page size, or address limits can impact I/O/latency and recovery. Test changes in a lab broker with fault injection, and document SLOs, backups, and rollout plan. Never shrink `journal-min-files` excessively just to make `du` numbers look smaller.
 
-### Bước 6 — sử dụng API quản trị chính thức nếu phải xóa dữ liệu
+### Step 6 — use official management APIs if data must be deleted
 
-Purge/delete queue hoặc expiry có thể hợp lệ theo yêu cầu retention, nhưng là **thao tác làm mất dữ liệu**. Phải có scope, phê duyệt và backup; kiểm tra tác động tới những queue/subscription khác. Không thay bằng xóa file thuộc data directory.
+Purging/deleting queues or expiring messages may be valid per retention rules, but it is a **destructive operation**. Require scope, approvals, and backups; verify impact on other queues/subscriptions. Never substitute file deletion inside data directories.
 
-### Bước 7 — nghiệm thu
+### Step 7 — verify acceptance
 
-Sau can thiệp, xác nhận đồng thời: queue count, delivering, DLQ/expiry, page metrics, journal file stability, dung lượng volume và thử send/consume persistent + broker restart (nếu nằm trong kế hoạch kiểm thử). Mục tiêu là **recovery đúng và không mất message**, không chỉ giảm dung lượng đĩa.
+After intervention, confirm together: queue counts, delivering, DLQs/expiry, page metrics, journal file stability, volume free space, and a persistent send/consume + broker restart test (if part of the test plan). The goal is **correct recovery without message loss**, not merely lowering disk numbers.
 
-## 9. Năm tình huống thường gây hiểu nhầm
+## 9. Five scenarios that commonly cause confusion
 
-**Tình huống A — queue fast rỗng nhưng page file còn.**  
-Một address MULTICAST có queue fast và queue slow. Fast đã ACK hết, slow còn message. Page file có thể vẫn cần cho slow. Đo riêng fast không đủ.
+**Scenario A — fast queue is empty yet page files remain.**  
+A MULTICAST address has a fast queue and a slow queue. Fast ACKed everything; slow still has messages. Page files may still be needed by slow. Checking fast alone is insufficient.
 
-**Tình huống B — DLQ tăng sau retry.**  
-Message đã rời queue gốc nhưng vẫn ở DLQ. Đây là **di chuyển trách nhiệm lưu trữ**, không nhất thiết là giải phóng payload khỏi storage.
+**Scenario B — DLQ grows after retries.**  
+Messages left the original queue but now sit in the DLQ. That **transfers storage responsibility**, rather than necessarily freeing payloads from storage.
 
-**Tình huống C — queue rỗng nhưng journal directory còn cố định.**  
-Journal có file pool/min-files và có thể giữ record/file để tái sử dụng. Cần xem xu hướng, không đòi thư mục 0 byte.
+**Scenario C — queue is empty yet journal directory stays constant.**  
+The journal maintains a file pool/`min-files` and retains records/files for reuse. Watch the trend rather than demanding a 0-byte folder.
 
-**Tình huống D — đã receive nhưng transaction chưa commit.**  
-Consumer nhận message, crash trước JMS commit. Broker có thể redeliver; dữ liệu vẫn cần được giữ.
+**Scenario D — received, but transaction has not committed.**  
+Consumer received messages and crashed before JMS commit. The broker can redeliver; the data must still be retained.
 
-**Tình huống E — không paging nữa nhưng vẫn có page files.**  
-Address giảm áp lực và ngừng ghi page mới, nhưng queue/page cursor chưa tiêu thụ hết page cũ. Không xóa page theo cờ isPaging đơn lẻ.
+**Scenario E — no longer paging, yet page files remain.**  
+The address eased off and stopped writing new pages, but queue/page cursors have not finished consuming older pages. Do not delete pages based solely on the `isPaging` flag.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-check exercises
 
-1. **Journal lifecycle:** Vì sao sau khi ACK 150 message, file journal vẫn còn? Hãy phân biệt record live/dead, min-files, reuse và compaction.
-2. **Nhiều queue:** Một message được route đến hai subscription. Một subscription ACK, subscription kia offline. Có thể coi message không còn tham chiếu không? Hãy vẽ các reference còn lại.
-3. **Paging:** Trong page có 1.000 message, 999 đã ACK. Vì sao page file vẫn có thể được giữ?
-4. **Transaction:** Consumer đã nhận 20 message nhưng chưa commit. Điều gì xảy ra nếu broker/consumer crash?
-5. **Large message:** File body lớn còn trên đĩa sau khi queue A rỗng. Cần xem những queue/transaction nào trước khi nghi cleanup lỗi?
-6. **Sự khác biệt du/df:** Nếu page file biến mất nhưng filesystem vẫn đầy, có thể là những nguyên nhân nào ngoài message live?
-7. **An toàn thao tác:** Vì sao không nên tự xóa tệp journal/page ngay cả khi broker đang stop?
-8. **Đo thực tế:** Chạy một chu kỳ send/drain và đo 3 lần sau khi ACK. Điều gì là bằng chứng của file reuse ổn định, điều gì đáng nghi là tăng trưởng không giới hạn?
+1. **Journal lifecycle:** Why do journal files remain after ACKing 150 messages? Distinguish live/dead records, `min-files`, reuse, and compaction.
+2. **Multiple queues:** A message routes to two subscriptions. One ACKs; the other is offline. Can the message be treated as unreferenced? Sketch the remaining references.
+3. **Paging:** A page holds 1,000 messages, 999 ACKed. Why might the page file still be kept?
+4. **Transactions:** A consumer received 20 messages without committing. What happens if the broker or consumer crashes?
+5. **Large messages:** Large body files remain on disk after queue A empties. Which queues/transactions must you check before suspecting broken cleanup?
+6. **`du`/`df` discrepancy:** If page files disappeared yet the filesystem remains full, what causes could exist besides live messages?
+7. **Operational safety:** Why must you never delete journal/page files manually even when the broker is stopped?
+8. **Real measurement:** Run one send/drain cycle and measure 3 times after ACK. What evidences stable file reuse, versus suspicious unbounded growth?
 
-## 11. Checklist vận hành
+## 11. Operational checklist
 
-- [ ] Đã xác định đúng data directory và volume của instance Artemis.
-- [ ] Đã hiểu khác biệt giữa ACK logic và physical file cleanup.
-- [ ] Đã kiểm tra mọi queue/subscription của address, kể cả durable subscription offline.
-- [ ] Đã kiểm tra delivering, scheduled, transaction/rollback, prepared XA nếu có.
-- [ ] Đã kiểm tra DLQ và expiry queue; không coi chúng là dữ liệu đã biến mất.
-- [ ] Đã kiểm tra journal min-files/pool/compaction threshold.
-- [ ] Đã kiểm tra page subscriptions/cursors và các page còn reference.
-- [ ] Đã phân biệt large-message files với journal và page files.
-- [ ] Đã đối chiếu du, df, snapshot và PVC quota.
-- [ ] Đã thử send/drain trên queue lab với persistent/transaction.
-- [ ] Không xóa file journal/page/large-message trực tiếp để giảm disk.
-- [ ] Có cảnh báo disk headroom, backlog tuổi cao, page growth và lỗi storage.
+- [ ] Identified the exact data directory and volume of the Artemis instance.
+- [ ] Understood the difference between logical ACK and physical file cleanup.
+- [ ] Checked every queue/subscription on the address, including offline durable subscriptions.
+- [ ] Checked delivering, scheduled, transactions/rollbacks, and prepared XA if applicable.
+- [ ] Checked DLQs and expiry queues; did not treat them as vanished data.
+- [ ] Checked journal `min-files`/pool/compaction thresholds.
+- [ ] Checked page subscriptions/cursors and pages with remaining references.
+- [ ] Distinguished large-message files from journal and page files.
+- [ ] Cross-checked `du`, `df`, snapshots, and PVC quotas.
+- [ ] Tested send/drain on a lab queue with persistent messages and transactions.
+- [ ] Never directly deleted journal/page/large-message files to free disk.
+- [ ] Configured alerts on disk headroom, oldest message age, page growth, and storage errors.
 
-## 12. Kết luận
+## 12. Conclusion
 
-**Thu hồi dữ liệu trong Artemis được quyết định trước hết bởi các tham chiếu và trạng thái commit, không phải bởi một lần nhìn thấy ACK rồi lập tức xóa file.** Journal có thể tái sử dụng file và compaction theo điều kiện; paging chỉ cleanup page khi các queue/cursor liên quan không còn cần dữ liệu; body large message có vòng đời riêng.
+**Data reclamation in Artemis is governed first by references and commit state, not by seeing an ACK and immediately deleting files.** The journal reuses files and compacts conditionally; paging cleans up pages only once all involved queues/cursors no longer need the data; large-message bodies have their own lifecycle.
 
-Khi queue đã rỗng mà ổ đĩa vẫn lớn, hãy phân biệt **reference còn sống, file pool được giữ hợp lệ, page cursor chưa hoàn tất và filesystem accounting**. Độ tin cậy không nằm ở việc ép thư mục dữ liệu rỗng, mà ở chỗ **message cần giữ không bị mất, dữ liệu hết vai trò được thu hồi hoặc tái sử dụng an toàn, và dung lượng không tăng vượt kiểm soát**.
+When queues are empty yet disk stays large, distinguish **live references, legitimately retained file pools, incomplete page cursors, and filesystem accounting**. Reliability does not come from forcing data folders empty, but from ensuring **messages that must stay are never lost, obsolete data is safely reclaimed or reused, and storage does not grow out of control**.

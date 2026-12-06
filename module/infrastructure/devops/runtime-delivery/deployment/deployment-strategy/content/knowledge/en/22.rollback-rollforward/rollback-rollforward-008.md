@@ -1,83 +1,83 @@
-# Kiểm chứng dịch vụ đã phục hồi thay vì chỉ kiểm tra lệnh hoàn thành
+# Verifying Service Recovery Instead of Only Checking Command Completion
 
-**Chương: Rollback và Roll-forward**
+**Chapter: Rollback and Roll-forward**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, trong đó người học so sánh Recreate, Rolling Update, Blue-Green và Canary, thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+This lesson belongs to `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, where learners compare Recreate, Rolling Update, Blue-Green, and Canary, and practice traffic shifting, health checks, release observation, data compatibility, and rolling back on Kubernetes or cloud.
 
-Khi một lần triển khai gặp sự cố, pipeline có thể báo lệnh rollback đã chạy thành công, Deployment có thể hiển thị rollout hoàn tất, hoặc load balancer có thể đánh dấu target cũ Healthy. Những tín hiệu đó chỉ xác nhận một phần thao tác điều phối. Chúng chưa chứng minh người dùng đã truy cập được dịch vụ, giao dịch đã hoàn tất đúng, dữ liệu không bị mất, queue đang xử lý bình thường hay các region đã hội tụ.
+When a deployment fails, the pipeline might report that the rollback command exited cleanly, the Deployment might show rollout complete, or the load balancer might mark the old targets Healthy. Those signals confirm only part of the orchestration step. They do not prove users can reach the service, transactions complete accurately, data is intact, queues are draining normally, or all regions have converged.
 
-**Rollback command completed không đồng nghĩa service recovered.** Phục hồi phải được xác minh từ nhiều lớp: trạng thái release và routing, traffic thực tế, SLI/SLO, giao dịch tổng hợp, tính đúng đắn của dữ liệu, dependency, background job và hành vi ở các region. Chỉ kết thúc incident khi có bằng chứng đủ mới, đủ phạm vi và ổn định trong một cửa sổ quan sát đã xác định.
+**Rollback command completed does not mean service recovered.** Recovery must be verified across multiple layers: release and routing state, actual traffic, SLIs/SLOs, synthetic transactions, data correctness, dependencies, background jobs, and regional behavior. Close an incident only with sufficiently fresh, broad-coverage evidence holding steady over a defined observation window.
 
-## 1. Phân biệt thao tác rollback với kết quả phục hồi
+## 1. Distinguishing rollback execution from recovery outcome
 
-Rollback là hành động đưa code, configuration, image, routing hoặc workload về trạng thái trước đó. Roll-forward là hành động phát hành một phiên bản sửa lỗi hoặc thay đổi tương thích để đưa hệ thống về trạng thái hoạt động đúng.
+Rollback is the action of reverting code, configuration, images, routing, or workloads to a prior state. Roll-forward is the action of releasing a fix or compatible change to bring the system back to proper operation.
 
-Hai hành động này có thể hoàn tất ở tầng điều khiển nhưng dịch vụ vẫn chưa phục hồi:
+Either action can finish at the control plane while the service remains broken:
 
-- Pipeline trả exit code 0 nhưng traffic vẫn đi đến Candidate.
-- Deployment đã dùng image cũ nhưng một số Pod chưa Ready hoặc còn xử lý request bằng connection cũ.
-- Blue đã nhận traffic lại nhưng database đã được thay đổi bởi Green.
-- Canary weight đã về 0 nhưng worker Candidate vẫn tiêu thụ message.
-- Pod Ready nhưng payment provider hoặc database vẫn lỗi.
-- Error rate giảm vì traffic bị chặn, không phải vì request thành công.
-- Queue depth giảm do message bị xóa hoặc dead-letter sai, không phải do xử lý thành công.
-- Một region đã rollback nhưng region khác vẫn chạy release lỗi.
+- Pipeline returns exit code 0, yet traffic still hits the Candidate.
+- Deployment runs the old image, yet some Pods are not Ready or still handle requests on old connections.
+- Blue receives traffic again, yet the database was mutated by Green.
+- Canary weight is set to 0, yet Candidate workers keep consuming messages.
+- Pods are Ready, yet the payment provider or database is still failing.
+- Error rate drops only because traffic is blocked, not because requests succeed.
+- Queue depth drops because messages were purged or dead-lettered erroneously, not processed successfully.
+- One region rolled back while another still runs the faulty release.
 
-Vì vậy, cần theo dõi riêng:
+Therefore, track each layer separately:
 
-| Lớp | Câu hỏi xác minh |
+| Layer | Verification question |
 |---|---|
-| Command/pipeline | Thao tác có được thực thi và kết thúc đúng không? |
-| Control plane | Desired release, config và rollout state đã về mục tiêu chưa? |
-| Data plane | Proxy, Service, LB và worker ownership đã chuyển đúng chưa? |
-| User-facing service | Người dùng có hoàn tất luồng nghiệp vụ thành công không? |
-| Data integrity | Giao dịch, schema và dữ liệu đã nhất quán chưa? |
-| Dependencies | Database, cache, broker và provider có hoạt động trong ngưỡng không? |
-| Regional state | Mọi region/cluster bắt buộc đã hội tụ chưa? |
-| Stability | Các chỉ số có duy trì ổn định đủ lâu không? |
+| Command/pipeline | Did the operation execute and finish cleanly? |
+| Control plane | Have desired release, config, and rollout state reverted to target? |
+| Data plane | Have proxies, Services, LBs, and worker ownership switched properly? |
+| User-facing service | Can users complete business workflows successfully? |
+| Data integrity | Are transactions, schemas, and records consistent? |
+| Dependencies | Are databases, caches, brokers, and providers within thresholds? |
+| Regional state | Have all mandatory regions/clusters converged? |
+| Stability | Do metrics hold steady long enough? |
 
-## 2. Định nghĩa Recovery Contract trước khi thực hiện rollback
+## 2. Defining a Recovery Contract before rolling back
 
-Recovery Contract là tập bằng chứng và điều kiện để tuyên bố dịch vụ đã phục hồi. Nó cần được xác định theo dịch vụ, mức độ quan trọng và loại sự cố.
+A Recovery Contract is the set of evidence and criteria required to declare a service recovered. Define it per service, criticality, and incident type.
 
-Một contract nên nêu rõ:
+A contract should specify:
 
-| Thuộc tính | Nội dung cần xác định |
+| Property | What to define |
 |---|---|
-| Service scope | Service, environment, region, cluster và route bị ảnh hưởng |
-| Target release | Release ID, image digest và config revision cần phục hồi |
-| Traffic owner | Version hoặc pool nào được phép nhận traffic production |
-| User-facing SLI | Availability, latency, transaction success hoặc metric nghiệp vụ |
-| Data invariants | Các điều kiện dữ liệu bắt buộc phải đúng |
-| Dependency health | Database, broker, cache và external provider cần kiểm tra |
-| Async processing | Queue lag, oldest age, retry và DLQ |
-| Coverage | Region, route, tenant/cohort hoặc partition bắt buộc |
-| Freshness | Tuổi tối đa của evidence |
-| Sample/window | Minimum sample và thời gian ổn định |
-| Threshold | Ngưỡng tuyệt đối và so sánh với baseline |
-| Owner | Người chịu trách nhiệm xác nhận |
-| Stop condition | Điều kiện phải dừng, rollback tiếp hoặc mở incident |
-| Audit | Thời điểm, kết quả, truy vấn và quyết định |
+| Service scope | Affected service, environment, regions, clusters, and routes |
+| Target release | Release ID, image digest, and config revision to restore |
+| Traffic owner | Which version or pool is permitted to take production traffic |
+| User-facing SLIs | Availability, latency, transaction success, or business metrics |
+| Data invariants | Mandatory data correctness conditions |
+| Dependency health | Databases, brokers, caches, and external providers to inspect |
+| Async processing | Queue lag, oldest message age, retries, and DLQs |
+| Coverage | Mandatory regions, routes, tenants/cohorts, or partitions |
+| Freshness | Maximum acceptable age of evidence |
+| Sample/window | Minimum samples and stability duration |
+| Thresholds | Absolute limits and baseline comparisons |
+| Owner | Accountable verifier |
+| Stop condition | Criteria to halt, roll back further, or keep incident open |
+| Audit | Timestamps, results, queries, and decisions |
 
-Không dùng cùng một recovery contract cho API đọc catalog, hệ thống thanh toán và worker xử lý hóa đơn. API có thể phục hồi khi availability/latency ổn định; payment còn cần xác minh transaction correctness, duplicate charge và reconciliation.
+Never apply the exact same recovery contract to a catalog read API, a payment system, and an invoicing worker. A read API may recover once availability/latency stabilize; payments also require transaction correctness, zero duplicate charges, and reconciliation.
 
-## 3. Các trạng thái phục hồi cần phân biệt
+## 3. Recovery states to distinguish
 
-Một mô hình trạng thái hữu ích:
+A useful state model:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 |---|---|---|
-| ROLLBACK_REQUESTED | Đã quyết định rollback | Bắt đầu thao tác |
-| ROLLBACK_IN_PROGRESS | Workload hoặc routing đang chuyển về target | Theo dõi controller và traffic |
-| CONTROL_PLANE_RESTORED | Desired release/config đã về target | Tiếp tục kiểm tra data plane |
-| TRAFFIC_RESTORED | Traffic mới đi đến target mong muốn | Kiểm tra user-facing SLI |
-| FUNCTIONALLY_RECOVERED | Luồng nghiệp vụ quan trọng hoạt động đúng | Kiểm tra data integrity và async work |
-| STABILIZING | Các chỉ số đang được quan sát trong recovery window | Chưa đóng incident |
-| RECOVERED | Mọi điều kiện bắt buộc đạt và ổn định | Có thể kết thúc phục hồi |
-| INCONCLUSIVE | Evidence thiếu, stale hoặc chưa đủ mẫu | Giữ incident mở và thu thập thêm |
-| RECOVERY_FAILED | Target không phục hồi hoặc guardrail tiếp tục vi phạm | Escalate, roll-forward hoặc phương án DR |
+| `ROLLBACK_REQUESTED` | Decision made to roll back | Begin execution |
+| `ROLLBACK_IN_PROGRESS` | Workloads or routing shifting to target | Monitor controllers and traffic |
+| `CONTROL_PLANE_RESTORED` | Desired release/config back at target | Continue verifying data plane |
+| `TRAFFIC_RESTORED` | New traffic flows to intended target | Check user-facing SLIs |
+| `FUNCTIONALLY_RECOVERED` | Critical business flows succeed | Verify data integrity and async work |
+| `STABILIZING` | Metrics observed over recovery window | Do not close incident yet |
+| `RECOVERED` | All mandatory criteria met and stable | Can conclude recovery |
+| `INCONCLUSIVE` | Evidence missing, stale, or undersampled | Keep incident open and gather more |
+| `RECOVERY_FAILED` | Target fails to recover or guardrails fail | Escalate, roll forward, or invoke DR |
 
-Không nên nhảy từ ROLLBACK_IN_PROGRESS thẳng sang RECOVERED chỉ vì command trả về thành công. Một số trạng thái có thể được gộp trong hệ thống thực tế, nhưng evidence của từng lớp vẫn cần được kiểm tra.
+Do not jump straight from `ROLLBACK_IN_PROGRESS` to `RECOVERED` just because a command succeeded. Some states may be combined in practice, yet evidence from every layer must still be checked.
 
 ~~~mermaid
 stateDiagram-v2
@@ -96,21 +96,21 @@ stateDiagram-v2
     RECOVERED --> [*]
 ~~~
 
-## 4. Control plane đã đúng chưa?
+## 4. Is the control plane right?
 
-Trước tiên xác nhận hệ thống điều phối đã đạt desired state:
+First confirm orchestration systems reached desired state:
 
-- Deployment/StatefulSet/DaemonSet đang tham chiếu image và config revision mục tiêu.
-- Số replica desired, updated, ready và available phù hợp.
-- Không còn rollout cũ đang tiếp tục hoặc controller khác ghi đè.
-- Pod mới đã qua startup và readiness.
-- Không có CrashLoopBackOff, ImagePullBackOff hoặc restart bất thường.
-- ConfigMap, Secret reference và feature flag ở đúng revision.
-- Autoscaler không liên tục scale do thiếu capacity.
-- GitOps controller không tự áp dụng lại Candidate.
-- Job migration hoặc release hook đã ở trạng thái mong muốn.
+- Deployments/StatefulSets/DaemonSets reference the target image and config revision.
+- Desired, updated, ready, and available replica counts align.
+- No older rollout is still progressing or being overwritten by another controller.
+- New Pods passed startup and readiness probes.
+- No CrashLoopBackOff, ImagePullBackOff, or abnormal restarts.
+- ConfigMaps, Secret references, and feature flags match the intended revision.
+- Autoscalers are not thrashing due to insufficient capacity.
+- GitOps controllers are not reapplying the Candidate.
+- Migration jobs or release hooks are in the expected state.
 
-Ví dụ Kubernetes:
+Kubernetes examples:
 
 ~~~bash
 kubectl rollout status deployment/catalog-api -n production
@@ -121,23 +121,23 @@ kubectl describe deployment catalog-api -n production
 kubectl get events -n production --sort-by=.lastTimestamp
 ~~~
 
-Các lệnh này giúp xác nhận trạng thái workload. Chúng không xác minh request thực tế đã đi đúng version hoặc nghiệp vụ đã hoạt động. Ghi lại image digest, revision và thời điểm quan sát; không chỉ dựa vào tag có thể bị thay đổi.
+These commands confirm workload status. They do not prove actual requests hit the right version or business flows work. Record image digests, revisions, and observation timestamps; never rely solely on mutable tags.
 
-## 5. Data plane và traffic đã chuyển về đúng target chưa?
+## 5. Have the data plane and traffic shifted to the intended target?
 
-Sau khi control plane hội tụ, kiểm tra các thành phần thực sự phân phối traffic:
+Once the control plane converges, inspect the components actually routing traffic:
 
-- Service selector và EndpointSlice.
-- Ingress route, Gateway API hoặc service mesh destination.
-- Cloud load balancer target health và listener/rule.
-- Canary weight, header routing, cookie affinity hoặc feature flag.
-- DNS/global traffic manager nếu có.
-- Connection pool, keep-alive, HTTP/2 và WebSocket connection cũ.
-- Consumer group, queue subscription và partition ownership đối với worker.
+- Service selectors and EndpointSlices.
+- Ingress routes, Gateway API, or service mesh destinations.
+- Cloud load balancer target health and listeners/rules.
+- Canary weights, header routing, cookie affinity, or feature flags.
+- DNS/global traffic managers if applicable.
+- Connection pools, keep-alives, HTTP/2, and existing WebSocket connections.
+- Consumer groups, queue subscriptions, and partition ownership for workers.
 
-Một cấu hình route hiển thị Candidate weight bằng 0 chưa chứng minh không còn request đến Candidate. Có thể tồn tại connection đã thiết lập, cache route, sticky session, retry hoặc một worker độc lập.
+A routing config displaying Candidate weight 0 does not prove zero requests reach the Candidate. Open connections, cached routes, sticky sessions, retries, or standalone workers may still send work there.
 
-Kiểm tra bằng cả cấu hình và telemetry thực tế:
+Inspect both configuration and live telemetry:
 
 ~~~bash
 kubectl get service catalog-api -n production -o yaml
@@ -145,74 +145,74 @@ kubectl get endpointslice -n production   -l kubernetes.io/service-name=catalog-
 kubectl get pods -n production -l app=catalog-api -o 'custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[*].image,READY:.status.containerStatuses[*].ready'
 ~~~
 
-Đối chiếu access log/trace có release ID để xác nhận request mới thực sự đi đến target. Với traffic toàn cầu, kiểm tra từng region và resolver/routing layer liên quan.
+Cross-check access logs/traces tagged with release IDs to verify new requests truly land on the target. For global traffic, inspect every region and relevant resolver/routing layer.
 
-## 6. Kiểm chứng bằng user-facing SLI
+## 6. Verifying via user-facing SLIs
 
-Một service có thể có đủ Pod và target Healthy nhưng vẫn không đáp ứng người dùng. Recovery cần đánh giá các SLI phản ánh kết quả thực tế.
+A service can have plenty of Healthy Pods and targets yet still fail users. Recovery must evaluate SLIs reflecting real user outcomes.
 
-Các nhóm SLI phổ biến:
+Common SLI categories:
 
-| SLI | Cách đo | Câu hỏi |
+| SLI | How measured | Question |
 |---|---|---|
-| Availability | Request thành công / request hợp lệ | Người dùng có truy cập được không? |
-| Latency | p50/p95/p99 theo route | Request có hoàn tất đủ nhanh không? |
-| Correctness | Kết quả nghiệp vụ đúng / giao dịch được xác minh | Kết quả có chính xác không? |
-| Freshness | Tuổi dữ liệu được phục vụ | Người dùng có nhận dữ liệu đủ mới không? |
-| Throughput | Công việc hoàn tất trên một đơn vị thời gian | Hệ thống có xử lý được nhu cầu không? |
-| Durability | Giao dịch đã commit và còn tồn tại khi đọc lại | Dữ liệu có được lưu bền vững không? |
-| Queue health | Lag và oldest message age | Công việc nền có đang bắt kịp không? |
+| Availability | Successful requests / valid requests | Can users reach the service? |
+| Latency | p50/p95/p99 by route | Do requests finish fast enough? |
+| Correctness | Valid business outcomes / verified transactions | Are results accurate? |
+| Freshness | Age of served data | Do users receive sufficiently fresh data? |
+| Throughput | Work completed per unit time | Does the system handle demand? |
+| Durability | Committed transactions still present on readback | Is data durably stored? |
+| Queue health | Lag and oldest message age | Is background work keeping up? |
 
-Đánh giá theo route và loại nghiệp vụ. Một endpoint health 200 không chứng minh checkout, login hoặc export hoạt động. Synthetic transaction nên đi qua đường đi gần giống người dùng và kiểm tra kết quả cuối, nhưng cần dùng dữ liệu test và tài khoản được cô lập.
+Evaluate by route and business flow. A 200 health endpoint does not prove checkout, login, or export works. Synthetic transactions should traverse user-like paths and verify end outcomes using isolated test data and accounts.
 
-### 6.1. So sánh với baseline và SLO
+### 6.1. Comparing against baseline and SLOs
 
-Đừng chỉ nhìn metric hiện tại có màu xanh. So sánh:
+Do not just check if current metrics look green. Compare:
 
-- Trước sự cố.
-- Trong thời gian release lỗi.
-- Sau khi rollback/roll-forward.
-- Stable cohort và Candidate cohort nếu cả hai còn tồn tại.
-- Region hoặc route bị ảnh hưởng với nhóm không bị ảnh hưởng.
+- Pre-incident baseline.
+- During the faulty release.
+- After rollback/roll-forward.
+- Stable cohort vs. Candidate cohort if both still exist.
+- Affected regions/routes vs. unaffected ones.
 
-Sử dụng cả ngưỡng tuyệt đối và tương đối. Ví dụ p95 phải dưới SLO và không cao hơn baseline quá mức cho phép. Error rate có thể dưới ngưỡng nhưng business success vẫn thấp do lỗi nghiệp vụ không trả HTTP 5xx.
+Use both absolute and relative thresholds. For example, p95 must stay below SLO and within allowable drift from baseline. Error rate can sit below threshold while business success drops due to logic failures returning HTTP 200.
 
-## 7. Dùng synthetic transaction để xác minh luồng quan trọng
+## 7. Using synthetic transactions to verify critical flows
 
-Synthetic check nên kiểm tra kết quả nghiệp vụ end-to-end thay vì chỉ gọi một health endpoint.
+Synthetic checks should validate end-to-end business outcomes rather than hitting only a health endpoint.
 
-Ví dụ checkout test:
+Checkout check example:
 
-1. Tạo một cart bằng dữ liệu test.
-2. Thêm sản phẩm thử nghiệm.
-3. Tính tổng tiền và kiểm tra currency/tax.
-4. Gửi yêu cầu checkout tới sandbox hoặc payment test provider.
-5. Xác nhận order được tạo đúng một lần.
-6. Đọc lại order và trạng thái payment.
-7. Xác nhận event cần thiết được phát.
-8. Dọn dữ liệu test theo policy.
+1. Create a cart with test data.
+2. Add a test product.
+3. Compute totals and verify currency/tax.
+4. Submit checkout to a sandbox or test payment provider.
+5. Confirm exactly one order is created.
+6. Read back the order and payment status.
+7. Verify required events are emitted.
+8. Clean up test data per policy.
 
-Với login, kiểm tra token được cấp và có thể dùng để truy cập một resource thử nghiệm. Với catalog, kiểm tra record đã cập nhật và đọc được qua đường đi phục vụ thực tế.
+For login, verify tokens are issued and grant access to a test resource. For catalog, confirm updated records are readable via the real serving path.
 
-Synthetic test phải có timeout, retry giới hạn và idempotency. Không để test tự tạo giao dịch thật hoặc gây side effect không thể đảo ngược.
+Synthetic checks must enforce timeouts, bounded retries, and idempotency. Never allow checks to create real transactions or irreversible side effects.
 
-## 8. Xác minh dữ liệu và side effect sau rollback
+## 8. Verifying data and side effects post-rollback
 
-Rollback code không tự đảo ngược mọi thay đổi dữ liệu. Nếu release lỗi đã ghi dữ liệu, phát event, gửi email hoặc gọi payment provider, đưa image cũ trở lại không làm các side effect đó biến mất.
+Code rollback does not automatically reverse data mutations. If the faulty release wrote data, published events, sent emails, or called payment providers, restoring the old image does not erase those side effects.
 
-Kiểm tra:
+Check:
 
-- Database schema và migration version.
-- Số transaction tạo mới, cập nhật, hủy hoặc duplicate.
-- Unique constraint và referential integrity.
-- Dữ liệu được ghi bởi Candidate trong cửa sổ sự cố.
-- Event đã phát và consumer đã xử lý.
-- Payment/refund hoặc external side effect cần reconciliation.
-- Cache invalidation và materialized view.
-- CDC/replication lag và consistency giữa region.
-- Backup, snapshot hoặc audit record cần thiết.
+- Database schema and migration version.
+- Counts of created, updated, canceled, or duplicate transactions.
+- Unique constraints and referential integrity.
+- Records written by the Candidate during the incident window.
+- Published events and consumer processing status.
+- Payments/refunds or external side effects needing reconciliation.
+- Cache invalidation and materialized views.
+- CDC/replication lag and cross-region consistency.
+- Required backups, snapshots, or audit records.
 
-Ví dụ một invariant:
+Example invariant check:
 
 ~~~sql
 SELECT order_id, COUNT(*) AS payment_count
@@ -222,129 +222,129 @@ GROUP BY order_id
 HAVING COUNT(*) > 1;
 ~~~
 
-Query trên chỉ minh họa việc tìm payment record trùng theo order trong dữ liệu thử nghiệm. Trong production cần dùng khóa nghiệp vụ đúng, phân biệt retry hợp lệ với duplicate thực sự và không chạy query nặng trên bảng lớn khi hệ thống đang phục hồi.
+This query illustrates finding duplicate payment records per order in test data. In production, use proper business keys, distinguish valid retries from true duplicates, and avoid heavy full-table queries during active recovery.
 
-Nếu migration đã contract schema hoặc dữ liệu mới không tương thích với code cũ, rollback ứng dụng có thể không an toàn. Cần chọn roll-forward, adapter, backfill/compensation hoặc restore theo kế hoạch đã được đánh giá. Không chạy migration down tự động khi chưa xác minh khả năng mất dữ liệu.
+If a migration contracted the schema or new data is incompatible with old code, application rollback may be unsafe. Choose roll-forward, an adapter, backfill/compensation, or a vetted restore plan. Never run automated down migrations without verifying data-loss risks.
 
-## 9. Kiểm tra queue và background worker
+## 9. Checking queues and background workers
 
-Dịch vụ API có thể trở lại bình thường trong khi backlog vẫn tăng. Worker cần được kiểm tra riêng:
+API endpoints may return to normal while background backlogs keep climbing. Inspect workers separately:
 
-- Consumer đang dùng release/version mục tiêu.
-- Worker không tiếp tục nhận job từ Candidate ngoài ý muốn.
-- Queue depth và oldest message age đang giảm hoặc nằm trong SLO.
-- Consumer lag theo group/partition đã ổn định.
-- Retry rate và DLQ không tăng bất thường.
-- Message được ack/commit sau khi side effect hoàn tất.
-- Job đang chạy trước rollback đã hoàn tất hoặc checkpoint đúng.
-- Không có duplicate business operation sau redelivery.
-- Producer và consumer tương thích schema message.
+- Consumers run the target release/version.
+- Workers are not unexpectedly picking up jobs from Candidate code.
+- Queue depth and oldest message age are shrinking or within SLO.
+- Consumer lag by group/partition is steady.
+- Retry rates and DLQs are not spiking abnormally.
+- Messages are acked/committed only after side effects complete.
+- Jobs started prior to rollback completed or checkpointed cleanly.
+- No duplicate business operations occur upon redelivery.
+- Producers and consumers agree on message schemas.
 
-Queue depth giảm chưa chắc là phục hồi: message có thể bị drop, expire hoặc dead-letter. Phải kiểm tra completed count, failure count, DLQ và business outcome.
+Dropping queue depth alone does not prove recovery: messages might be dropped, expired, or dead-lettered. Inspect completion counts, failure counts, DLQs, and business outcomes.
 
-Với Kafka, xác minh offset theo group và partition. Với RabbitMQ, kiểm tra unacked, redelivery và DLQ. Với SQS, xem visible/in-flight count, age of oldest message và redrive/DLQ.
+For Kafka, inspect offsets by group and partition. For RabbitMQ, inspect unacked counts, redeliveries, and DLQs. For SQS, inspect visible/in-flight counts, oldest message age, and redrive/DLQ state.
 
-## 10. Dependency và capacity đã phục hồi chưa?
+## 10. Have dependencies and capacity recovered?
 
-Rollback có thể giảm tải lên dependency nhưng cũng có thể tạo tải mới do reconnect, cache cold hoặc retry storm.
+Rollback can relieve load on dependencies, yet can also trigger fresh load from reconnects, cold caches, or retry storms.
 
-Kiểm tra:
+Check:
 
-- Database latency, connection count, lock wait và replication.
-- Cache hit ratio, miss rate và eviction.
-- Message broker throughput, lag và connection.
-- External API latency, error, timeout và rate limit.
+- Database latency, connection counts, lock waits, and replication.
+- Cache hit ratios, miss rates, and evictions.
+- Message broker throughput, lag, and connections.
+- External API latency, errors, timeouts, and rate limits.
 - DNS/TLS/connectivity.
-- CPU throttling, memory pressure, OOM và node capacity.
+- CPU throttling, memory pressure, OOMs, and node capacity.
 - Connection pool saturation.
-- Retry volume và circuit breaker state.
+- Retry volume and circuit breaker states.
 
-Nếu Candidate đã làm tăng số connection hoặc tạo retry, sau rollback các kết nối cũ có thể chưa đóng ngay. Đừng chỉ nhìn CPU giảm để kết luận mọi dependency đã bình thường.
+If the Candidate opened extra connections or triggered retries, old connections may linger post-rollback. Do not conclude dependencies are healthy simply because CPU fell.
 
-## 11. Session và kết nối lâu dài
+## 11. Sessions and long-lived connections
 
-Các session đã được thiết lập trước rollback có thể tiếp tục gắn với instance cũ hoặc route cũ:
+Sessions established prior to rollback may stay pinned to old instances or routes:
 
-- HTTP keep-alive connection.
+- HTTP keep-alive connections.
 - HTTP/2/gRPC streams.
-- WebSocket.
-- Sticky session/cookie.
-- Client cache hoặc DNS cache.
-- Connection pool trong service-to-service traffic.
+- WebSockets.
+- Sticky sessions/cookies.
+- Client caches or DNS caches.
+- Connection pools in service-to-service traffic.
 
-Cần xác minh:
+Verify:
 
-- Request mới được route đến target mong muốn.
-- Connection cũ được drain hoặc đóng theo policy.
-- Client reconnect không tạo reconnect storm.
-- Session/token format tương thích với version phục hồi.
-- Không có session state chỉ tồn tại trong memory của Candidate.
-- WebSocket/gRPC client có reconnect/resume đúng cách.
+- New requests route to the target.
+- Old connections drain or close per policy.
+- Client reconnects do not trigger a reconnect storm.
+- Session/token formats work with the restored version.
+- No session state existed solely in Candidate memory.
+- WebSocket/gRPC clients reconnect/resume cleanly.
 
-Nếu session state không được chia sẻ hoặc không tương thích, rollback có thể khiến người dùng phải đăng nhập lại hoặc mất một phiên làm việc. Đây là một tác động cần đo và thông báo theo incident policy.
+If session state is unshared or incompatible, rollback may force users to re-authenticate or lose active sessions. Measure and communicate that impact per incident policy.
 
-## 12. Xác minh theo từng region và cluster
+## 12. Verifying per region and cluster
 
-Một release đa vùng chỉ được xem là phục hồi khi tất cả scope bắt buộc đạt target hoặc có ngoại lệ được chấp thuận.
+A multi-region release is recovered only when every mandatory scope meets target or has an approved exception.
 
-Bảng theo dõi:
+Tracking table:
 
 | Region | Target release | Traffic owner | Ready capacity | SLI | Data/queue | Result |
 |---|---|---|---|---|---|---|
-| ap-southeast-1 | stable-4.8.1 | Stable | Đủ | Đạt | Đạt | PASS |
-| ap-northeast-1 | stable-4.8.1 | Stable | Đủ | Đạt | Đạt | PASS |
-| eu-west-1 | candidate-4.8.2 | Candidate | Đủ | Chưa rõ | Chưa rõ | UNKNOWN |
+| ap-southeast-1 | stable-4.8.1 | Stable | Sufficient | Pass | Pass | PASS |
+| ap-northeast-1 | stable-4.8.1 | Stable | Sufficient | Pass | Pass | PASS |
+| eu-west-1 | candidate-4.8.2 | Candidate | Sufficient | Unknown | Unknown | UNKNOWN |
 
-Ví dụ cho thấy hai region đã rollback nhưng một region vẫn chạy Candidate. Tổng hợp toàn cục không được PASS nếu region thứ ba nằm trong phạm vi bắt buộc.
+This example shows two regions rolled back while a third still runs Candidate. Global status cannot be `PASS` while a mandatory region remains outside target.
 
-Kiểm tra DNS/global load balancing, failover routing, replication lag và traffic shift. Nếu một region được cố ý giữ ở trạng thái degraded, phải ghi rõ scope, owner, user impact và điều kiện đóng ngoại lệ.
+Verify DNS/global load balancing, failover routing, replication lag, and traffic shifts. If one region is intentionally held degraded, document scope, owner, user impact, and exception closure criteria.
 
-## 13. Định nghĩa recovery window và tiêu chí ổn định
+## 13. Defining the recovery window and stability criteria
 
-Một snapshot tốt tại một thời điểm không chứng minh hệ thống đã ổn định. Recovery window là khoảng thời gian mà các điều kiện phục hồi phải tiếp tục đạt.
+A healthy snapshot at one instant does not prove sustained stability. The recovery window is the interval during which recovery gates must keep passing.
 
-Chọn recovery window dựa trên:
+Choose the recovery window based on:
 
-- Chu kỳ traffic và business workload.
-- SLO evaluation window.
-- Thời gian retry/visibility timeout của queue.
-- Thời gian hoàn tất các batch hoặc scheduled job.
-- Độ trễ của business outcome.
-- Số mẫu tối thiểu cần quan sát.
-- Đặc tính cache warm-up và autoscaling.
+- Traffic patterns and business workload cycles.
+- SLO evaluation windows.
+- Queue retry/visibility timeouts.
+- Batch or scheduled job completion times.
+- Latency until business outcomes finalize.
+- Minimum sample size required.
+- Cache warm-up and autoscaling dynamics.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
-| Điều kiện | Ngưỡng ví dụ |
+| Criterion | Example threshold |
 |---|---|
-| Availability | Đạt SLO trong toàn bộ recovery window |
-| p95 latency | Dưới ngưỡng route-specific |
-| Error rate | Dưới hard threshold và gần baseline |
-| Synthetic transaction | Thành công liên tiếp theo lịch kiểm tra |
-| Ready capacity | Đủ capacity, không có restart bất thường |
-| Queue oldest age | Không tăng liên tục và dưới SLO |
-| Data invariant | Không phát hiện sai lệch chưa xử lý |
-| Dependency | Không có saturation hoặc timeout kéo dài |
-| Evidence freshness | Dữ liệu còn trong freshness limit |
-| Coverage | Tất cả region/route bắt buộc có evidence |
+| Availability | Meets SLO across the entire recovery window |
+| p95 latency | Below route-specific limit |
+| Error rate | Below hard threshold and near baseline |
+| Synthetic transaction | Succeeds consecutively on schedule |
+| Ready capacity | Sufficient capacity, no abnormal restarts |
+| Queue oldest age | Not growing continuously and below SLO |
+| Data invariants | No unresolved discrepancies detected |
+| Dependencies | No sustained saturation or timeouts |
+| Evidence freshness | Data within freshness limit |
+| Coverage | All mandatory regions/routes have evidence |
 
-Không dùng nguyên xi một khoảng 5 hoặc 10 phút cho mọi dịch vụ. Ví dụ trên cần điều chỉnh theo SLO và độ trễ của nghiệp vụ. Với payment, cần đủ thời gian để đối soát kết quả; với API đọc, recovery window có thể ngắn hơn nếu tải và SLO cho phép.
+Do not copy a fixed 5- or 10-minute window for every service. Adjust to each service's SLO and business settlement lag. Payments need time to reconcile outcomes; read APIs may use shorter windows if traffic volume and SLOs permit.
 
-## 14. Recovery gate: PASS, FAIL, INCONCLUSIVE và UNKNOWN
+## 14. Recovery gates: PASS, FAIL, INCONCLUSIVE, and UNKNOWN
 
-Mỗi điều kiện phục hồi cần trả trạng thái có ý nghĩa:
+Each recovery check should yield an explicit status:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 |---|---|---|
-| PASS | Evidence mới, đủ phạm vi và điều kiện đạt | Tiếp tục xác minh các gate khác |
-| FAIL | Có bằng chứng hợp lệ cho thấy dịch vụ chưa an toàn | Giữ incident mở; sửa tiếp hoặc rollback/roll-forward |
-| INCONCLUSIVE | Có dữ liệu nhưng chưa đủ mẫu hoặc thời gian | Tiếp tục quan sát trong giới hạn đã định |
-| UNKNOWN | Thiếu hoặc không xác minh được evidence | Không tuyên bố recovered; khôi phục nguồn |
-| STALE | Evidence đã quá cũ | Thu thập dữ liệu mới |
+| `PASS` | Fresh evidence, full coverage, criterion met | Proceed verifying other gates |
+| `FAIL` | Valid evidence shows service is unsafe | Keep incident open; fix further or roll back/roll forward |
+| `INCONCLUSIVE` | Data exists, but sample size or duration is insufficient | Keep observing within defined bounds |
+| `UNKNOWN` | Evidence missing or unverifiable | Do not declare recovered; restore telemetry source |
+| `STALE` | Evidence is too old | Collect fresh data |
 
-Không ép UNKNOWN thành PASS. Nếu metrics pipeline bị lỗi, cần sửa telemetry hoặc dùng nguồn dự phòng đã được policy công nhận. Một health endpoint trả 200 không thay thế được business transaction hoặc data integrity gate.
+Never coerce `UNKNOWN` into `PASS`. If the metrics pipeline is broken, repair telemetry or use a policy-approved secondary source. A 200 health check does not substitute for business transaction or data integrity gates.
 
-Tổng hợp recovery:
+Aggregating recovery status:
 
 ~~~text
 if any critical recovery gate == FAIL:
@@ -359,110 +359,110 @@ else:
     recovery = NOT_CONFIRMED
 ~~~
 
-Hard safety evidence như duplicate charge đã xác minh có thể tạo FAIL ngay cả khi chưa đủ số mẫu thống kê cho metric tổng hợp. Ngược lại, tỷ lệ lỗi bằng 0 với denominator bằng 0 không thể tạo PASS.
+Verified hard safety evidence such as a duplicate charge triggers `FAIL` even before aggregate metrics reach statistical sample thresholds. Conversely, a 0% error rate with denominator 0 can never yield `PASS`.
 
-## 15. Rollback và roll-forward: chọn cách nào để phục hồi?
+## 15. Rollback vs. roll-forward: which path to recover?
 
-Rollback phù hợp khi target cũ vẫn tương thích với schema, dữ liệu và dependency hiện tại, đồng thời có thể khôi phục traffic an toàn.
+Rollback fits when the old target remains compatible with current schema, data, and dependencies, and traffic can be shifted safely.
 
-Roll-forward phù hợp khi:
+Roll-forward fits when:
 
-- Schema đã thay đổi theo cách code cũ không thể sử dụng.
-- Dữ liệu mới không thể chuyển ngược an toàn.
-- Lỗi có thể được sửa bằng một release nhỏ hơn.
-- Rollback sẽ làm mất cập nhật hoặc phá vỡ workflow.
-- Một config/feature flag fix có thể giảm rủi ro nhanh hơn.
+- The schema changed such that old code cannot run against it.
+- New data cannot be safely downgraded.
+- The bug can be fixed via a smaller release.
+- Rollback would lose updates or break workflows.
+- A config/feature flag fix cuts risk faster.
 
-Có thể kết hợp: giảm Candidate traffic, giữ schema mở rộng, triển khai hotfix tương thích và sau đó mở traffic dần. Không xem roll-forward là lý do để bỏ qua recovery verification; phiên bản sửa lỗi cũng phải qua cùng evidence gates.
+Hybrid approaches work too: reduce Candidate traffic, retain the expanded schema, deploy a compatible hotfix, and gradually reopen traffic. Never treat roll-forward as an excuse to skip recovery verification; the fixed version must clear the exact same evidence gates.
 
-Trước khi chọn, đánh giá:
+Before choosing, evaluate:
 
 - Code/schema compatibility.
-- Side effect đã xảy ra.
-- Khả năng phục hồi dữ liệu.
+- Side effects already executed.
+- Data recoverability.
 - Traffic ownership.
-- Thời gian triển khai và blast radius.
-- Khả năng rollback lần nữa nếu hotfix không đạt.
+- Deployment time and blast radius.
+- Ability to recover again if the hotfix also fails.
 
-## 16. Runbook xác minh phục hồi sau rollback
+## 16. Post-rollback recovery verification runbook
 
-**Bước 1 – Ghi nhận target và phạm vi**
+**Step 1 – Record target and scope**
 
-- Ghi incident ID, release lỗi và target release.
-- Ghi image digest, config revision và feature flag state.
-- Liệt kê region, cluster, route, worker và dependency bị ảnh hưởng.
-- Chỉ định recovery owner và người xác nhận.
+- Record incident ID, faulty release, and target release.
+- Record image digest, config revision, and feature flag state.
+- List affected regions, clusters, routes, workers, and dependencies.
+- Assign recovery owner and verifier.
 
-**Bước 2 – Xác minh control plane**
+**Step 2 – Verify control plane**
 
-- Kiểm tra Deployment/StatefulSet revision và image digest.
-- Kiểm tra replica desired/ready/available.
-- Kiểm tra Pod restart, events và readiness.
-- Kiểm tra GitOps hoặc controller không áp dụng lại release lỗi.
+- Check Deployment/StatefulSet revisions and image digests.
+- Check desired/ready/available replica counts.
+- Check Pod restarts, events, and readiness.
+- Confirm GitOps or other controllers are not reapplying the faulty release.
 
-**Bước 3 – Xác minh data plane**
+**Step 3 – Verify data plane**
 
-- Kiểm tra Service/EndpointSlice.
-- Kiểm tra Ingress/Gateway/service mesh route.
-- Kiểm tra cloud LB target health và traffic weight.
-- Kiểm tra access logs/trace để xác nhận request mới đến đúng version.
-- Kiểm tra worker/consumer ownership và partition assignment.
+- Inspect Services/EndpointSlices.
+- Inspect Ingress/Gateway/service mesh routes.
+- Inspect cloud LB target health and traffic weights.
+- Inspect access logs/traces to confirm new requests hit the intended version.
+- Inspect worker/consumer ownership and partition assignments.
 
-**Bước 4 – Kiểm tra user-facing behavior**
+**Step 4 – Verify user-facing behavior**
 
-- Chạy synthetic transaction cho luồng quan trọng.
-- Theo dõi availability, latency và error theo route.
-- So sánh với baseline và SLO.
-- Kiểm tra client/session reconnect nếu có.
+- Run synthetic transactions for critical flows.
+- Track availability, latency, and errors per route.
+- Compare against baseline and SLOs.
+- Check client/session reconnects if applicable.
 
-**Bước 5 – Kiểm tra data integrity**
+**Step 5 – Verify data integrity**
 
-- Đối soát transaction trong cửa sổ sự cố.
-- Kiểm tra duplicate/missing record và business invariant.
-- Xác minh schema và migration compatibility.
-- Kiểm tra event/outbox/CDC và replication.
-- Xử lý compensation hoặc reconciliation nếu cần.
+- Reconcile transactions inside the incident window.
+- Check duplicate/missing records and business invariants.
+- Verify schema and migration compatibility.
+- Inspect events/outbox/CDC and replication.
+- Execute compensation or reconciliation if needed.
 
-**Bước 6 – Kiểm tra async workload và dependency**
+**Step 6 – Verify async workloads and dependencies**
 
-- Xem queue lag, oldest age, retry, unacked và DLQ.
-- Kiểm tra database/cache/provider và connection pool.
-- Xác minh job đang chạy đã hoàn tất hoặc checkpoint.
-- Kiểm tra capacity và autoscaling.
+- Check queue lag, oldest age, retries, unacked messages, and DLQs.
+- Check databases/caches/providers and connection pools.
+- Confirm running jobs finished or checkpointed cleanly.
+- Check capacity and autoscaling.
 
-**Bước 7 – Chạy recovery window**
+**Step 7 – Run the recovery window**
 
-- Đợi đủ sample và chu kỳ nghiệp vụ.
-- Xác minh evidence freshness/completeness.
-- Theo dõi mọi gate bắt buộc liên tục.
-- Nếu gate FAIL, tiếp tục xử lý; nếu UNKNOWN/INCONCLUSIVE, giữ incident mở.
+- Wait for adequate samples and business cycles.
+- Confirm evidence freshness/completeness.
+- Monitor all mandatory gates continuously.
+- If any gate is `FAIL`, keep remediating; if `UNKNOWN`/`INCONCLUSIVE`, keep incident open.
 
-**Bước 8 – Ghi nhận và đóng incident**
+**Step 8 – Document and close incident**
 
-- Lưu query, dashboard, trace và kết quả synthetic test.
-- Ghi rõ gate PASS/FAIL/UNKNOWN và ngoại lệ.
-- Xác nhận mọi region trong scope.
-- Ghi thời điểm phục hồi được xác nhận và người phê duyệt.
-- Chỉ đóng incident khi recovery contract đạt.
+- Save queries, dashboards, traces, and synthetic test results.
+- Record explicit PASS/FAIL/UNKNOWN gate outcomes and exceptions.
+- Confirm every region in scope.
+- Record recovery confirmation timestamp and approver.
+- Close incident only when the recovery contract is satisfied.
 
-## 17. Các dấu hiệu phục hồi giả thường gặp
+## 17. Common false-recovery signals
 
-| Dấu hiệu dễ gây nhầm | Vì sao chưa đủ | Bằng chứng cần bổ sung |
+| Misleading signal | Why insufficient | Required additional evidence |
 |---|---|---|
-| Rollback command exit code 0 | Chỉ cho biết command không báo lỗi | Desired state, traffic và user-facing SLI |
-| kubectl rollout status thành công | Controller thấy rollout hoàn tất | Synthetic transaction và request theo release |
-| Pod Ready | Probe có thể chỉ kiểm tra process | Business path, dependency và data correctness |
-| LB target Healthy | Health path có thể không đại diện route thật | End-to-end request và traffic share |
-| Error rate bằng 0 | Có thể không có traffic hoặc telemetry bị mất | Denominator, freshness và synthetic test |
-| CPU giảm | Traffic có thể bị chặn hoặc queue đang dừng | Throughput, completion và user success |
-| Queue depth giảm | Message có thể bị drop/expire/DLQ | Completed jobs, DLQ và business reconciliation |
-| Candidate weight bằng 0 | Connection cũ hoặc worker vẫn chạy | Access trace, connection state và consumer ownership |
-| Region chính đã ổn định | Region khác vẫn chạy release lỗi | Per-region release, route và SLI |
-| Không còn alert | Alert/telemetry có thể bị mất hoặc bị mute | Alert pipeline health và evidence source |
+| Rollback command exits 0 | Confirms only the command returned without error | Desired state, traffic, and user-facing SLIs |
+| `kubectl rollout status` succeeds | Controller saw Pod rollout finish | Synthetic transactions and per-release requests |
+| Pod Ready | Probe may only check process liveness | Business paths, dependencies, and data correctness |
+| LB target Healthy | Health path may not represent real routes | End-to-end requests and traffic share |
+| Error rate is 0 | May indicate zero traffic or lost telemetry | Denominator, freshness, and synthetic checks |
+| CPU dropped | Traffic may be blocked or queues stalled | Throughput, completions, and user success |
+| Queue depth dropped | Messages may be dropped/expired/DLQed | Completed jobs, DLQs, and business reconciliation |
+| Candidate weight is 0 | Existing connections or workers still run | Access traces, connection state, consumer ownership |
+| Primary region stabilized | Other regions still run faulty release | Per-region releases, routes, and SLIs |
+| No active alerts | Alerting/telemetry may be broken or muted | Alert pipeline health and evidence sources |
 
-## 18. Ví dụ recovery report
+## 18. Sample recovery report
 
-Một báo cáo phục hồi nên trình bày kết quả và evidence:
+A recovery report should present outcomes alongside evidence:
 
 ~~~yaml
 recovery:
@@ -499,94 +499,94 @@ recovery:
   reason: required dataIntegrity gate is inconclusive
 ~~~
 
-Đây là cấu trúc báo cáo minh họa, không phải schema Kubernetes chuẩn. Image digest và evidence cần được thay bằng giá trị thực; không dùng placeholder để tuyên bố hoàn thành. Trong ví dụ, phần lớn gate PASS nhưng data integrity chưa kết luận nên overall vẫn NOT_CONFIRMED.
+This is an illustrative report schema, not a standard Kubernetes resource. Replace image digests and evidence with real values; never use placeholders to declare completion. In the example, most gates are `PASS`, yet `dataIntegrity` remains inconclusive so overall status stays `NOT_CONFIRMED`.
 
-## 19. Bài thực hành: chứng minh dịch vụ đã phục hồi
+## 19. Lab exercise: proving a service has recovered
 
-Thực hiện trong lab hoặc staging với một API, database test, queue và hai release Stable/Candidate. Dùng dữ liệu giả lập và side effect sandbox.
+Perform in a lab or staging environment with an API, test database, queue, and Stable/Candidate releases. Use synthetic data and sandboxed side effects.
 
-**Bước 1 – Tạo trạng thái trước sự cố**
+**Step 1 – Establish pre-incident baseline**
 
-- Deploy Stable và ghi image digest/config revision.
-- Ghi baseline availability, p95, error rate và throughput.
-- Chạy synthetic transaction thành công.
-- Ghi queue lag và data invariant.
+- Deploy Stable and record image digest/config revision.
+- Record baseline availability, p95, error rate, and throughput.
+- Run a successful synthetic transaction.
+- Record queue lag and data invariants.
 
-**Bước 2 – Mô phỏng release lỗi**
+**Step 2 – Simulate faulty release**
 
-- Deploy Candidate có lỗi được kiểm soát trong một route.
-- Cho một phần traffic tổng hợp đi đến Candidate.
-- Ghi release label, error, latency và business result.
-- Phát một số message thử nghiệm để kiểm tra worker behavior.
+- Deploy Candidate containing a controlled bug on one route.
+- Route a fraction of synthetic traffic to Candidate.
+- Record release labels, errors, latency, and business outcomes.
+- Emit test messages to observe worker behavior.
 
-**Bước 3 – Thực hiện rollback**
+**Step 3 – Execute rollback**
 
-- Chuyển routing hoặc workload về Stable.
-- Ghi command result và controller status.
-- Không đánh dấu service recovered tại bước này.
+- Shift routing or workloads back to Stable.
+- Record command output and controller status.
+- Do not mark the service recovered at this step.
 
-**Bước 4 – Xác minh control plane và data plane**
+**Step 4 – Verify control plane and data plane**
 
-- Kiểm tra image/config target.
-- Kiểm tra Pod Ready/Available và EndpointSlice.
-- Kiểm tra LB/Ingress route và traffic share.
-- Kiểm tra không còn request mới đến Candidate.
+- Check target image/config.
+- Check Pod Ready/Available and EndpointSlices.
+- Check LB/Ingress routes and traffic shares.
+- Confirm no new requests reach Candidate.
 
-**Bước 5 – Kiểm tra nghiệp vụ và dữ liệu**
+**Step 5 – Verify business flows and data**
 
-- Chạy synthetic transaction qua đường đi thật của lab.
-- Đọc lại record đã tạo và xác minh trạng thái.
-- Kiểm tra duplicate/missing side effect.
-- Đối chiếu event và queue completion.
+- Run synthetic transactions along the lab's real path.
+- Read back created records and confirm status.
+- Check for duplicate/missing side effects.
+- Reconcile events and queue completions.
 
-**Bước 6 – Theo dõi recovery window**
+**Step 6 – Monitor recovery window**
 
-- Thu thập đủ request và sample.
-- Theo dõi availability, p95, error, dependency và queue lag.
-- Kiểm tra telemetry freshness/completeness.
-- Giữ một gate ở trạng thái INCONCLUSIVE để xác minh overall không thể PASS.
+- Collect sufficient requests and samples.
+- Track availability, p95, errors, dependencies, and queue lag.
+- Check telemetry freshness/completeness.
+- Intentionally hold one gate as `INCONCLUSIVE` to verify overall cannot become `PASS`.
 
-**Bước 7 – Hoàn tất**
+**Step 7 – Finalize**
 
-- Khôi phục evidence còn thiếu.
-- Chạy lại recovery window.
-- Chỉ đánh dấu RECOVERED khi mọi gate bắt buộc PASS.
-- Lưu recovery report, dashboard query và audit record.
+- Restore the missing evidence.
+- Re-run the recovery window.
+- Mark `RECOVERED` only once all mandatory gates are `PASS`.
+- Save recovery report, dashboard queries, and audit records.
 
-### Phiếu ghi nhận
+### Record sheet
 
-| Nội dung | Kết quả cần ghi |
+| Section | Result to record |
 |---|---|
 | Incident/release | Incident ID, failed release, target release |
 | Artifact/config | Image digest, config revision, feature flag |
 | Control plane | Revision, desired/ready/available replicas |
-| Data plane | EndpointSlice, route, LB health và traffic share |
-| User-facing | Availability, latency, error và synthetic result |
-| Data integrity | Duplicate/missing record, transaction reconciliation |
-| Async work | Queue lag, oldest age, retry, DLQ và completion |
-| Dependencies | DB, cache, broker và provider |
-| Region coverage | Target release và gate result từng region |
-| Recovery window | Thời lượng, sample và evidence freshness |
+| Data plane | EndpointSlices, routes, LB health, traffic share |
+| User-facing | Availability, latency, errors, synthetic results |
+| Data integrity | Duplicate/missing records, transaction reconciliation |
+| Async work | Queue lag, oldest age, retries, DLQs, completions |
+| Dependencies | DB, cache, broker, providers |
+| Region coverage | Target release and gate results per region |
+| Recovery window | Duration, samples, evidence freshness |
 | Decision | RECOVERED / NOT_CONFIRMED / RECOVERY_FAILED |
-| Sign-off | Recovery owner, approver và thời điểm |
+| Sign-off | Recovery owner, approver, timestamp |
 
-## 20. Tiêu chí hoàn thành
+## 20. Completion criteria
 
-Dịch vụ chỉ được xác nhận đã phục hồi khi nhóm vận hành chứng minh được:
+A service is confirmed recovered only when operations proves:
 
-- Target release, image digest và config revision đúng ở mọi scope bắt buộc.
-- Control plane đã hội tụ và không còn controller ghi đè ngoài ý muốn.
-- Endpoint, route, load balancer và worker ownership đã chuyển đúng.
-- Request mới thực tế đi đến target mong muốn.
-- User-facing SLI đạt SLO hoặc recovery threshold đã định nghĩa.
-- Synthetic transaction hoàn tất đúng luồng nghiệp vụ.
-- Data integrity, schema compatibility và side effect đã được kiểm tra.
-- Queue, worker, retry và DLQ không che giấu công việc bị mất.
-- Database, cache và external dependency có capacity và latency phù hợp.
-- Session/connection cũ được drain hoặc xử lý theo policy.
-- Tất cả region/cluster trong phạm vi có evidence mới và đầy đủ.
-- Recovery window đạt đủ thời gian và sample.
-- Không có gate bắt buộc ở trạng thái UNKNOWN, STALE hoặc INCONCLUSIVE.
-- Recovery report, evidence và sign-off được lưu lại.
+- Target release, image digest, and config revision are accurate across all mandatory scopes.
+- Control plane converged without unintended controller overwrites.
+- Endpoints, routes, load balancers, and worker ownership shifted accurately.
+- New requests actually land on the intended target.
+- User-facing SLIs meet SLOs or defined recovery thresholds.
+- Synthetic transactions complete end-to-end business flows.
+- Data integrity, schema compatibility, and side effects are verified.
+- Queues, workers, retries, and DLQs are not hiding lost work.
+- Databases, caches, and external dependencies have healthy capacity and latency.
+- Old sessions/connections are drained or handled per policy.
+- All regions/clusters in scope have fresh, complete evidence.
+- Recovery window ran for sufficient duration and samples.
+- No mandatory gate sits in `UNKNOWN`, `STALE`, or `INCONCLUSIVE`.
+- Recovery report, evidence, and sign-off are archived.
 
-Rollback và roll-forward là thao tác khôi phục trạng thái triển khai. Phục hồi dịch vụ là kết quả phải được chứng minh bằng hành vi thực tế, tính đúng đắn của dữ liệu và sự ổn định trong thời gian quan sát. Khi kiểm tra đủ control plane, data plane, user-facing SLI, dependency, queue và từng region, nhóm vận hành mới có cơ sở kết luận người dùng đã nhận lại dịch vụ an toàn.
+Rollback and roll-forward are operations that restore deployment state. Service recovery is an outcome proven by live behavior, data correctness, and stability over an observation window. Only by verifying control plane, data plane, user-facing SLIs, dependencies, queues, and every region can operations confirm users are safely served again.

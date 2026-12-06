@@ -1,54 +1,54 @@
-# Khai báo dependency tới core services qua registerInit
+# Declaring Dependencies on Core Services via registerInit
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của registerInit trong vòng đời backend plugin.
-2. Khai báo dependency bằng deps và coreServices từ package @backstage/backend-plugin-api.
-3. Nhận service đã được inject trong tham số init.
-4. Sử dụng logger, root config, HTTP router, database, cache và các core services thường gặp.
-5. Phân biệt service reference, service implementation và plugin-scoped/root-scoped service.
-6. Hiểu cách backend giải quyết dependency và xử lý lỗi khi thiếu service.
-7. Kiểm thử plugin với startTestBackend và mockServices.
-8. Tránh các lỗi phổ biến khi khai báo dependency trong backend system mới.
+1. Explain the role of registerInit in a backend plugin's lifecycle.
+2. Declare dependencies using deps and coreServices from the @backstage/backend-plugin-api package.
+3. Receive injected services in the init parameter.
+4. Use logger, root config, HTTP router, database, cache, and other common core services.
+5. Distinguish between a service reference, a service implementation, and plugin-scoped vs. root-scoped services.
+6. Understand how the backend resolves dependencies and handles errors when a service is missing.
+7. Test plugins using startTestBackend and mockServices.
+8. Avoid common mistakes when declaring dependencies in the new backend system.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Developer portal kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Backend plugin kết nối các năng lực này với hệ thống bên ngoài. Khai báo core service qua registerInit giúp plugin dùng chung logging, configuration, database, HTTP routing và các tiện ích nền tảng theo cách có kiểu dữ liệu, dễ kiểm thử và dễ thay thế implementation.
+> **DEVOPS_BACKSTAGE Context:** A developer portal combines the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, while also integrating DevOps tools, identity management, and secure deployments. Backend plugins connect these capabilities to external systems. Declaring core services via registerInit lets plugins share logging, configuration, databases, HTTP routing, and foundational utilities in a strongly typed, testable way where implementations can be easily swapped.
 
-## 1. Vì sao plugin cần khai báo dependency?
+## 1. Why Do Plugins Need to Declare Dependencies?
 
-Một backend plugin thường cần một số năng lực nền tảng:
+A backend plugin typically requires several foundational capabilities:
 
-- Ghi log khi khởi động, xử lý request hoặc gặp lỗi.
-- Đọc cấu hình theo môi trường.
-- Đăng ký HTTP route để frontend hoặc plugin khác gọi.
-- Lưu dữ liệu vào database.
-- Cache dữ liệu lấy từ hệ thống bên ngoài.
-- Lập lịch công việc nền.
-- Đọc identity của user và kiểm tra quyền.
-- Đọc nội dung từ repository hoặc URL được phép.
+- Writing logs during startup, request handling, or failures.
+- Reading environment-specific configuration.
+- Registering HTTP routes for the frontend or other plugins to call.
+- Persisting data to a database.
+- Caching data fetched from external systems.
+- Scheduling background jobs.
+- Reading user identity and checking permissions.
+- Reading content from permitted repositories or URLs.
 
-Backstage cung cấp các năng lực này qua **backend services**. Plugin yêu cầu service bằng service reference, sau đó backend cung cấp implementation phù hợp khi plugin khởi tạo.
+Backstage provides these capabilities through **backend services**. A plugin requests a service using a service reference, and the backend supplies the appropriate implementation when the plugin initializes.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
     DEF[createBackendPlugin] --> REG[register callback]
-    REG --> DECL[registerInit: khai báo deps]
+    REG --> DECL[registerInit: declare deps]
     DECL --> RESOLVE[Backend resolves ServiceRefs]
-    RESOLVE --> INIT[init nhận các service instances]
-    INIT --> USE[Plugin dùng logger/config/database/http]
-    USE --> RUN[Backend phục vụ request và tác vụ]
+    RESOLVE --> INIT[init receives service instances]
+    INIT --> USE[Plugin uses logger/config/database/http]
+    USE --> RUN[Backend serves requests and tasks]
 ```
 
-Điểm cốt lõi: plugin mô tả **cần service nào**; backend chịu trách nhiệm tìm và khởi tạo implementation. Plugin không tự tạo logger, database connection hoặc HTTP server trong hàm register.
+The key point: the plugin describes **which services it needs**; the backend is responsible for locating and instantiating the implementations. A plugin does not instantiate its own logger, database connection, or HTTP server inside the register function.
 
-## 2. Cấu trúc registerInit
+## 2. Structure of registerInit
 
-Trong backend system mới, plugin thường được tạo bằng createBackendPlugin. Callback register khai báo bề mặt plugin, bao gồm initialization function thông qua env.registerInit.
+In the new backend system, a plugin is typically created with createBackendPlugin. The register callback declares the plugin's surface, including its initialization function via env.registerInit.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```ts
 import {
@@ -73,20 +73,20 @@ export const examplePlugin = createBackendPlugin({
 });
 ```
 
-Có bốn phần cần phân biệt:
+There are four parts to distinguish:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| register(env) | Khai báo plugin, service dependencies và extension points |
-| env.registerInit(...) | Đăng ký hàm khởi tạo sẽ chạy khi backend khởi động |
-| deps | Ánh xạ tên dependency sang một service reference |
-| init({ ... }) | Nhận các implementation đã được backend resolve và thực hiện khởi tạo |
+| register(env) | Declares the plugin, service dependencies, and extension points |
+| env.registerInit(...) | Registers the initialization function to run when the backend starts |
+| deps | Maps dependency names to service references |
+| init({ ... }) | Receives resolved implementations from the backend and performs initialization |
 
-registerInit nhận một object có deps và init. Hàm init có thể là async để plugin chờ khởi tạo database client, router hoặc các tài nguyên cần thiết.
+registerInit takes an object containing deps and init. The init function can be async so the plugin can await database clients, routers, or other required resources.
 
-### 2.1. Tên trong deps trở thành tên trong init
+### 2.1. Keys in deps Become Keys in init
 
-Ví dụ:
+Example:
 
 ```ts
 env.registerInit({
@@ -98,84 +98,84 @@ env.registerInit({
 
   async init({ logger, config, http }) {
     logger.info(config.getString('backend.baseUrl'));
-    // Dùng http để đăng ký router.
+    // Use http to register the router.
   },
 });
 ```
 
-Trong ví dụ trên:
+In the example above:
 
-- logger là tên alias do plugin chọn, giá trị là coreServices.logger.
-- config là alias của coreServices.rootConfig.
-- http là alias của coreServices.httpRouter.
+- logger is the alias chosen by the plugin, mapped to coreServices.logger.
+- config is the alias for coreServices.rootConfig.
+- http is the alias for coreServices.httpRouter.
 
-Tên key trong deps phải khớp với thuộc tính được destructure trong tham số init. TypeScript suy luận kiểu của service từ ServiceRef tương ứng.
+Key names in deps must match the properties destructured in the init parameter. TypeScript infers each service's type from its corresponding ServiceRef.
 
-Bạn có thể đặt alias dễ hiểu cho plugin. Ví dụ database: coreServices.database sẽ tạo thuộc tính database trong init; không cần đặt tên key giống tên biến export coreServices.
+You can choose aliases that make sense for your plugin. For example, database: coreServices.database creates a database property in init; you do not have to match the exact property name exported on coreServices.
 
-### 2.2. Chỉ khai báo dependency thực sự cần
+### 2.2. Declare Only the Dependencies You Actually Need
 
-Một plugin chỉ ghi log thì chỉ cần coreServices.logger. Không cần yêu cầu database, cache hoặc user identity nếu plugin không sử dụng chúng.
+A plugin that only logs needs only coreServices.logger. Do not request database, cache, or user identity if the plugin does not use them.
 
-Khai báo dependency tối thiểu giúp:
+Declaring minimal dependencies helps:
 
-- Làm rõ trách nhiệm của plugin.
-- Giảm số service cần mock trong test.
-- Giảm coupling với hạ tầng.
-- Giúp người đọc biết plugin cần năng lực nào.
-- Phát hiện dependency thiếu ngay khi backend resolve graph.
+- Clarify the plugin's responsibilities.
+- Reduce the number of services that must be mocked in tests.
+- Lower coupling to infrastructure.
+- Make it immediately obvious to readers which capabilities the plugin requires.
+- Detect missing dependencies early when the backend resolves the graph.
 
-## 3. Service reference và dependency injection
+## 3. Service References and Dependency Injection
 
-### 3.1. ServiceRef là gì?
+### 3.1. What Is a ServiceRef?
 
-ServiceRef là tham chiếu có tên và kiểu dữ liệu tới một service interface. Nó không phải implementation đang chạy.
+A ServiceRef is a named, typed reference to a service interface. It is not the running implementation itself.
 
-Ví dụ:
+For example:
 
-- coreServices.logger là reference tới LoggerService.
-- coreServices.database là reference tới DatabaseService.
-- coreServices.httpRouter là reference tới HttpRouterService.
+- coreServices.logger is a reference to LoggerService.
+- coreServices.database is a reference to DatabaseService.
+- coreServices.httpRouter is a reference to HttpRouterService.
 
-Backend dùng reference để tìm service factory cung cấp implementation tương ứng. Sau khi resolve, backend truyền instance đó vào init.
+The backend uses the reference to locate a service factory that provides the corresponding implementation. After resolving it, the backend passes that instance into init.
 
-Cách này tạo dependency injection: plugin phụ thuộc vào interface của service thay vì tự khởi tạo một class cụ thể.
+This establishes dependency injection: the plugin depends on a service interface rather than instantiating a concrete class directly.
 
-### 3.2. Service factory
+### 3.2. Service Factories
 
-Một service factory chịu trách nhiệm tạo implementation cho ServiceRef. Backend cài các factory vào backend instance. Với core services, backend mặc định đã cung cấp factory tương ứng.
+A service factory is responsible for creating the implementation for a ServiceRef. The backend installs factories into the backend instance. For core services, the default backend already supplies the corresponding factories.
 
-Nếu một plugin phụ thuộc vào service tự định nghĩa hoặc service bên thứ ba, backend cần cài factory cung cấp service đó. Nếu không có factory nào cung cấp reference, backend không thể resolve dependency và quá trình khởi động sẽ thất bại.
+If a plugin depends on a custom or third-party service, the backend must install the factory providing that service. If no factory provides a reference, the backend cannot resolve the dependency and startup fails.
 
-Với backend chuẩn được tạo bằng createBackend từ @backstage/backend-defaults, các core service factories đã được cài mặc định. Bạn chỉ cần khai báo reference trong deps; không cần tự đăng ký factory cho logger, database hoặc HTTP router. Với ServiceRef tự định nghĩa, backend phải cài factory tương ứng bằng backend.add(...).
+With a standard backend created via createBackend from @backstage/backend-defaults, core service factories are installed by default. You only need to declare the references in deps; you do not need to manually register factories for logger, database, or HTTP router. For a custom ServiceRef, the backend must install its corresponding factory via backend.add(...).
 
-### 3.3. Core services có sẵn
+### 3.3. Available Core Services
 
-Các core service được export qua object coreServices từ package @backstage/backend-plugin-api. Một số service thường dùng:
+Core services are exported via the coreServices object from @backstage/backend-plugin-api. Commonly used services include:
 
-| Service reference | Công dụng |
+| Service reference | Purpose |
 | --- | --- |
-| coreServices.logger | Logger gắn ngữ cảnh plugin |
-| coreServices.rootConfig | Đọc cấu hình từ app-config |
-| coreServices.httpRouter | Đăng ký HTTP routes của plugin |
-| coreServices.database | Lấy Knex client cho database riêng của plugin |
-| coreServices.cache | Cache key/value theo namespace plugin |
-| coreServices.scheduler | Đăng ký tác vụ chạy theo lịch |
-| coreServices.discovery | Tìm base URL của plugin/backend khác |
-| coreServices.urlReader | Đọc nội dung từ URL hoặc repository được phép |
-| coreServices.httpAuth | Xác thực credentials của HTTP request |
-| coreServices.userInfo | Lấy thông tin User và ownership claims |
-| coreServices.auth | Tạo và xác minh credentials/service token |
-| coreServices.permissions | Tích hợp permission framework |
-| coreServices.auditor | Ghi audit event theo quy ước của backend |
+| coreServices.logger | Plugin-scoped logger |
+| coreServices.rootConfig | Reads configuration from app-config |
+| coreServices.httpRouter | Registers the plugin's HTTP routes |
+| coreServices.database | Obtains a Knex client for the plugin's own database |
+| coreServices.cache | Key/value cache namespaced to the plugin |
+| coreServices.scheduler | Registers scheduled tasks |
+| coreServices.discovery | Resolves base URLs of other plugins/backends |
+| coreServices.urlReader | Reads content from permitted URLs or repositories |
+| coreServices.httpAuth | Authenticates HTTP request credentials |
+| coreServices.userInfo | Retrieves user info and ownership claims |
+| coreServices.auth | Issues and verifies credentials/service tokens |
+| coreServices.permissions | Integrates with the permission framework |
+| coreServices.auditor | Records audit events following backend conventions |
 
-Danh sách và API có thể thay đổi theo Backstage release. Hãy đối chiếu tài liệu core services và package version của Backstage instance đang dùng trước khi thêm dependency.
+The list and APIs can vary across Backstage releases. Check the core services documentation and package versions of your Backstage instance before adding dependencies.
 
-Một số service cũ như identity hoặc tokenManager đã được đánh dấu deprecated trong tài liệu mới; với authentication và service credentials, hãy dùng auth, httpAuth và userInfo theo use case.
+Some older services such as identity or tokenManager are deprecated in current documentation; for authentication and service credentials, use auth, httpAuth, and userInfo depending on the use case.
 
-## 4. Ví dụ: logger, config và HTTP router
+## 4. Example: Logger, Config, and HTTP Router
 
-Một plugin backend thường cần log, đọc cấu hình và đăng ký route. Ví dụ sau gom ba dependency vào một registerInit.
+A backend plugin commonly needs logging, configuration reading, and route registration. The following example combines these three dependencies in a single registerInit.
 
 ```ts
 import {
@@ -218,11 +218,11 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ```
 
-Khi backend mount HTTP router của plugin deployment, route /status được phục vụ dưới prefix /api/deployment. Vì vậy frontend có thể gọi endpoint /api/deployment/status.
+When the backend mounts the HTTP router of the deployment plugin, the /status route is served under the /api/deployment prefix. Therefore, the frontend can call /api/deployment/status.
 
-### 4.1. Cấu hình plugin
+### 4.1. Plugin Configuration
 
-Theo convention, cấu hình của plugin nên nằm dưới key trùng với plugin ID:
+By convention, a plugin's configuration should sit under a key matching its plugin ID:
 
 ```yaml
 deployment:
@@ -230,7 +230,7 @@ deployment:
   refreshIntervalSeconds: 60
 ```
 
-Plugin đọc giá trị bằng root config service:
+The plugin reads values through the root config service:
 
 ```ts
 const enabled =
@@ -241,15 +241,15 @@ const refreshInterval = config.getOptionalNumber(
 ) ?? 60;
 ```
 
-rootConfig đọc cấu hình tổng thể của Backstage. Plugin chỉ nên đọc các key thuộc phạm vi mà nó cần và nên định nghĩa configuration schema cho các key riêng của mình để Backstage kiểm tra cấu hình lúc khởi động.
+rootConfig reads the overall Backstage configuration. A plugin should read only keys within its own scope and define a configuration schema for its keys so Backstage can validate configuration at startup.
 
-Không log token, password hoặc nội dung secret khi đọc config. Nếu một giá trị nhạy cảm được đưa vào cấu hình, chỉ chuyển nó đến client cần dùng và không trả về frontend.
+Never log tokens, passwords, or secret contents when reading config. If a sensitive value is supplied via configuration, pass it only to the client that needs it and never return it to the frontend.
 
-### 4.2. HTTP router và authentication
+### 4.2. HTTP Router and Authentication
 
-coreServices.httpRouter cung cấp router riêng cho plugin. Route được mount dưới prefix /api/ theo plugin ID thực tế, ví dụ /api/deployment, và có auth policy mặc định yêu cầu credentials hợp lệ, thường chấp nhận user hoặc service credentials.
+coreServices.httpRouter provides a dedicated router for the plugin. Routes are mounted under /api/ followed by the actual plugin ID—for example, /api/deployment—and carry a default auth policy requiring valid credentials, typically accepting user or service credentials.
 
-Ví dụ, route thông thường không cần mở unauthenticated:
+For example, normal routes do not need to be opened as unauthenticated:
 
 ```ts
 const router = Router();
@@ -261,11 +261,11 @@ router.get('/status', (_req, res) => {
 http.use(router);
 ```
 
-Chỉ mở unauthenticated cho route thực sự công khai, ví dụ health endpoint được hạ tầng giám sát gọi mà không có token. Việc thêm auth policy unauthenticated làm thay đổi ranh giới truy cập và cần được review cẩn thận.
+Only allow unauthenticated access for genuinely public routes, such as a health endpoint called by monitoring infrastructure without a token. Adding an unauthenticated auth policy changes the access boundary and should be reviewed carefully.
 
-## 5. Sử dụng database service
+## 5. Using the Database Service
 
-Plugin có nhu cầu lưu trữ nên dùng coreServices.database thay vì tự tạo kết nối database riêng.
+A plugin that needs persistence should use coreServices.database instead of creating its own database connection.
 
 ```ts
 import {
@@ -290,24 +290,24 @@ export const deploymentPlugin = createBackendPlugin({
 
         logger.info('Deployment database client initialized');
 
-        // Đăng ký router hoặc service nội bộ sử dụng model.
+        // Register routers or internal services that use model.
       },
     });
   },
 });
 ```
 
-database.getClient() trả về Knex client mà plugin dùng để thực hiện truy vấn. Backstage quản lý kết nối và cấu hình database theo plugin; cấu hình chung nằm dưới backend.database trong app-config.
+database.getClient() returns a Knex client that the plugin uses to run queries. Backstage manages database connections and configuration per plugin; shared configuration lives under backend.database in app-config.
 
-Mỗi plugin có database logic riêng theo plugin ID. Cách tổ chức này giúp dữ liệu của các plugin được tách biệt và cho phép operator quản lý cấu hình kết nối tập trung.
+Each plugin receives its own logical database keyed by plugin ID. This organization isolates plugin data and lets operators manage connection settings centrally.
 
-Lưu ý: database service không tự quản lý schema migration cho plugin. Plugin cần chọn và triển khai cơ chế migration của mình, ví dụ Knex migrations, đồng thời có kế hoạch backup và nâng cấp schema tương thích.
+Note: the database service does not automatically manage schema migrations for a plugin. The plugin must choose and implement its own migration mechanism, such as Knex migrations, along with backup and compatible schema upgrade plans.
 
-## 6. Một số core services khác
+## 6. Other Common Core Services
 
-### 6.1. Cache service
+### 6.1. Cache Service
 
-Cache service cung cấp key/value store theo namespace của plugin:
+The Cache service provides a key/value store namespaced to the plugin:
 
 ```ts
 env.registerInit({
@@ -327,11 +327,11 @@ env.registerInit({
 });
 ```
 
-TTL trong ví dụ được tính bằng milliseconds. Cache phù hợp với dữ liệu có thể tái tạo, kết quả truy vấn tạm thời hoặc dữ liệu cần giảm tải hệ thống bên ngoài. Không dùng cache làm nơi lưu dữ liệu bền vững duy nhất.
+TTL in the example is in milliseconds. Caching is suitable for reproducible data, temporary query results, or reducing load on external systems. Do not use cache as the sole durable store for persistent data.
 
-### 6.2. Scheduler service
+### 6.2. Scheduler Service
 
-Nếu plugin cần công việc nền, có thể khai báo scheduler service và đăng ký task trong init. Ví dụ khái quát:
+If a plugin needs background tasks, declare the scheduler service and register tasks in init. Conceptual example:
 
 ```ts
 env.registerInit({
@@ -353,21 +353,21 @@ env.registerInit({
 });
 ```
 
-Ví dụ chỉ minh họa dependency và vị trí đăng ký task. Trong plugin thực tế, hãy dùng API scheduler phù hợp với Backstage release, xác định task ID ổn định, retry, timeout và hành vi khi có nhiều backend replica. Không tạo một timer riêng trong từng process nếu công việc cần phối hợp trên nhiều replica.
+This example only illustrates the dependency and where tasks are registered. In a real plugin, use the scheduler API matching your Backstage release, define a stable task ID, and configure retries, timeouts, and behavior across multiple backend replicas. Do not create separate in-process timers if the job must be coordinated across multiple replicas.
 
-### 6.3. Discovery service
+### 6.3. Discovery Service
 
-coreServices.discovery dùng để tìm URL của plugin backend khác. Khi plugin cần gọi API của Catalog hoặc Scaffolder, hãy dùng service discovery thay vì hard-code base URL trong code.
+coreServices.discovery is used to resolve URLs of other backend plugins. When a plugin needs to call the Catalog or Scaffolder API, use service discovery instead of hard-coding base URLs in code.
 
-### 6.4. URL reader service
+### 6.4. URL Reader Service
 
-coreServices.urlReader đọc nội dung từ URL/repository theo cấu hình reader provider của Backstage. Nó hữu ích cho plugin cần truy xuất tài liệu hoặc metadata từ Git provider. Cần tôn trọng allowlist, credential và network restrictions của URL reader.
+coreServices.urlReader reads content from URLs/repositories according to Backstage's configured reader providers. It is useful for plugins that fetch documentation or metadata from Git providers. Respect the URL reader's allowlist, credentials, and network restrictions.
 
-### 6.5. HTTP auth và user info
+### 6.5. HTTP Auth and User Info
 
-coreServices.httpAuth xác thực credentials của request. coreServices.userInfo có thể đổi user credentials thành User entity reference và ownership claims.
+coreServices.httpAuth authenticates request credentials. coreServices.userInfo resolves user credentials into a User entity reference and ownership claims.
 
-Ví dụ:
+Example:
 
 ```ts
 env.registerInit({
@@ -398,55 +398,55 @@ env.registerInit({
 });
 ```
 
-allow: ['user'] yêu cầu request có user credentials. Nếu endpoint chấp nhận service credentials hoặc các loại principal khác, hãy thiết kế policy phù hợp và không giả định mọi request đều đại diện cho một người dùng.
+allow: ['user'] requires the request to carry user credentials. If an endpoint accepts service credentials or other principal types, design an appropriate policy and do not assume every request represents an individual user.
 
-Việc lấy identity không tự động cấp quyền đọc hoặc ghi dữ liệu. Plugin vẫn phải thực hiện authorization cho resource/action theo Permission Framework và quyền ở hệ thống đích.
+Retrieving identity does not automatically grant read or write access to data. The plugin must still enforce authorization for resources/actions via the Permission Framework and target-system permissions.
 
-## 7. Service scope và lifecycle
+## 7. Service Scope and Lifecycle
 
-### 7.1. Plugin-scoped và root-scoped
+### 7.1. Plugin-Scoped and Root-Scoped
 
-Backend services có thể có scope:
+Backend services can have one of two scopes:
 
-| Scope | Ý nghĩa |
+| Scope | Meaning |
 | --- | --- |
-| plugin | Instance riêng cho mỗi plugin |
-| root | Instance dùng chung trong một backend instance |
+| plugin | Separate instance per plugin |
+| root | Shared instance across a backend instance |
 
-Nhiều core service có plugin-scoped instance. Ví dụ coreServices.logger cung cấp logger có ngữ cảnh plugin, giúp log line gắn plugin ID. coreServices.rootLogger là logger cấp backend; trong plugin thông thường, nên dùng coreServices.logger.
+Many core services have plugin-scoped instances. For example, coreServices.logger provides a logger bound to the plugin context so log lines include the plugin ID. coreServices.rootLogger is the backend-level logger; in regular plugins, prefer coreServices.logger.
 
-coreServices.rootConfig là service cấp root vì cấu hình là dữ liệu chung của backend. Một số service có cặp root/plugin-scoped để hỗ trợ việc tạo implementation dùng chung và instance theo plugin.
+coreServices.rootConfig is a root-scoped service because configuration is shared across the backend. Some services exist as root/plugin-scoped pairs to support shared implementations with per-plugin instances.
 
-Service scope cũng ảnh hưởng dependency graph: root-scoped service chỉ có thể phụ thuộc vào root-scoped services; plugin-scoped service có thể phụ thuộc vào cả root-scoped và plugin-scoped services. Với plugin thông thường, hãy ưu tiên service plugin-scoped khi có lựa chọn phù hợp.
+Service scope also affects the dependency graph: root-scoped services can depend only on root-scoped services, whereas plugin-scoped services can depend on both root-scoped and plugin-scoped services. In regular plugins, prefer plugin-scoped services when a choice is available.
 
-### 7.2. Backend giải quyết dependency
+### 7.2. How the Backend Resolves Dependencies
 
-Khi backend khởi động:
+When the backend starts:
 
-1. Backend đã thu thập plugin, module và service factory được đăng ký.
-2. Mỗi plugin khai báo ServiceRef trong deps.
-3. Backend tìm factory cung cấp từng reference.
-4. Backend tạo các service theo dependency graph và scope.
-5. Backend truyền các instance đã resolve vào init.
-6. Plugin thực hiện khởi tạo, đăng ký router hoặc task cần thiết.
+1. The backend collects all registered plugins, modules, and service factories.
+2. Each plugin declares its ServiceRefs in deps.
+3. The backend finds the factory providing each reference.
+4. The backend instantiates services according to the dependency graph and scopes.
+5. The backend passes the resolved instances into init.
+6. Each plugin performs initialization and registers its routers or tasks.
 
-Nếu dependency không có provider hoặc dependency graph có vòng lặp không hợp lệ, backend không thể khởi tạo thành công. Hãy xem lỗi startup để xác định service reference nào chưa được cung cấp.
+If a dependency lacks a provider or the dependency graph contains an invalid cycle, the backend cannot initialize successfully. Check startup errors to see which service reference has no provider.
 
-### 7.3. register và init không phải cùng một giai đoạn
+### 7.3. register and init Are Different Phases
 
-register dùng để khai báo plugin và dependency. Không gọi service instance trong register, vì các instance chỉ được backend cung cấp trong init.
+register is used to declare the plugin and its dependencies. Never invoke service instances inside register, because instances are only supplied by the backend during init.
 
-init chạy khi backend khởi động và có thể thực hiện công việc async. Nếu plugin cần tài nguyên được chuẩn bị trước khi phục vụ request, hãy khởi tạo trong init và để promise hoàn tất trước khi backend chuyển sang phục vụ.
+init runs when the backend starts and can perform async work. If a plugin needs resources ready before serving requests, initialize them inside init and await the promises so they complete before the backend begins handling traffic.
 
-Với backend module, module có thể mở rộng plugin thông qua extension point. Các module của plugin được khởi tạo trước plugin đích để plugin có thể nhận cấu hình mở rộng đã đăng ký. Đây là cơ chế khác với việc plugin trực tiếp phụ thuộc một core service.
+With backend modules, a module can extend a plugin through an extension point. Modules for a plugin are initialized before the target plugin so the plugin can receive the registered extensions. This mechanism differs from a plugin directly depending on a core service.
 
-Trong module, deps có thể kết hợp core service references và extension points mà plugin đích export. Backend plugin khác không được import implementation nội bộ để gọi trực tiếp; các plugin giao tiếp với nhau qua HTTP API. Khi cần mở rộng một plugin, hãy dùng backend module và extension point được công bố cho mục đích đó.
+Inside a module, deps can combine core service references and extension points exported by the target plugin. Other backend plugins must never import internal implementations to call directly; plugins communicate over HTTP APIs. When you need to extend a plugin, use a backend module and the extension point published for that purpose.
 
-## 8. Kiểm thử registerInit và service injection
+## 8. Testing registerInit and Service Injection
 
-Backstage cung cấp package @backstage/backend-test-utils. startTestBackend khởi động một backend harness có các mock core services; test có thể override service cần kiểm soát.
+Backstage provides the @backstage/backend-test-utils package. startTestBackend boots a backend harness populated with mocked core services; tests can override any services they need to control.
 
-Ví dụ kiểm thử config và HTTP route:
+Example testing configuration and an HTTP route:
 
 ```ts
 import { mockServices, startTestBackend } from '@backstage/backend-test-utils';
@@ -478,51 +478,51 @@ describe('deploymentPlugin', () => {
 });
 ```
 
-Test này kiểm tra nhiều điều trong cùng một luồng:
+This single test verifies multiple aspects in one flow:
 
-- Plugin được đăng ký vào test backend.
-- rootConfig mock cung cấp dữ liệu test.
-- registerInit nhận config dependency đã được resolve.
-- HTTP router đăng ký route đúng prefix.
-- Endpoint trả về response như mong đợi.
+- The plugin is registered in the test backend.
+- The rootConfig mock supplies test data.
+- registerInit receives the resolved config dependency.
+- The HTTP router mounts the route under the right prefix.
+- The endpoint returns the expected response.
 
-Có thể dùng mockServices.logger.mock() để xác nhận log call hoặc mockServices.database.factory(...) để cấp Knex instance kiểm thử. Với HTTP call tới hệ thống bên ngoài, nên intercept request bằng MSW để test không gửi traffic thật ra ngoài.
+You can use mockServices.logger.mock() to assert log calls or mockServices.database.factory(...) to provide a test Knex instance. For HTTP calls to external systems, intercept requests with MSW so tests never send real external traffic.
 
-## 9. Lỗi thường gặp
+## 9. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| TypeScript báo property không tồn tại trong init | Tên destructure không khớp key trong deps | Đồng bộ alias giữa deps và tham số init |
-| Backend báo không resolve được service | ServiceRef không có factory provider | Kiểm tra core service hoặc cài custom service factory |
-| Plugin không đọc được config | Dùng sai key hoặc sai config path | Kiểm tra plugin ID và key trong app-config |
-| Route không xuất hiện | Chưa inject HTTP router hoặc chưa gọi http.use | Kiểm tra coreServices.httpRouter và router mounting |
-| Route trả 401 | Request không có credentials hợp lệ | Kiểm tra auth policy và token của request |
-| Database không kết nối | Backend database config hoặc credentials sai | Kiểm tra backend.database và môi trường triển khai |
-| Migration không chạy | Nghĩ rằng database service tự migrate schema | Thêm migration logic vào plugin |
-| Task nền chạy nhiều lần | Mỗi replica tự tạo timer riêng | Dùng scheduler service và task ID ổn định |
-| Test không dùng config giả | Quên override rootConfig factory trong test | Dùng mockServices.rootConfig.factory |
-| Plugin khởi động quá sớm hoặc lỗi init | Async initialization bị bỏ qua hoặc throw | Await công việc cần thiết và kiểm tra log startup |
+| TypeScript reports property does not exist in init | Destructured name does not match key in deps | Align aliases between deps and init parameters |
+| Backend fails to resolve a service | ServiceRef has no factory provider | Check core service or install the custom service factory |
+| Plugin fails to read config | Wrong key or wrong config path | Check plugin ID and key in app-config |
+| Route does not appear | HTTP router not injected or http.use not called | Check coreServices.httpRouter and router mounting |
+| Route returns 401 | Request lacks valid credentials | Check auth policy and request token |
+| Database fails to connect | Incorrect backend database config or credentials | Check backend.database and deployment environment |
+| Migrations do not run | Assuming database service migrates schemas automatically | Add migration logic to the plugin |
+| Background task runs multiple times | Each replica creates its own timer | Use the scheduler service with a stable task ID |
+| Test ignores fake config | Forgot to override rootConfig factory in test | Use mockServices.rootConfig.factory |
+| Plugin starts too early or fails init | Async initialization not awaited or throws | Await necessary work and inspect startup logs |
 
-## 10. Bài thực hành: plugin Deployment dùng nhiều core services
+## 10. Hands-on Exercise: Deployment Plugin Using Multiple Core Services
 
-**Bối cảnh:** DEVOPS_BACKSTAGE cần một backend plugin nội bộ để cung cấp trạng thái deployment cho frontend. Plugin đọc cấu hình, ghi log, expose HTTP API và lưu lần refresh gần nhất vào cache.
+**Context:** DEVOPS_BACKSTAGE needs an internal backend plugin to expose deployment status to the frontend. The plugin reads configuration, writes logs, exposes an HTTP API, and caches the latest refresh timestamp.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo plugin backend có pluginId: deployment.
-2. Trong register, gọi env.registerInit.
-3. Khai báo logger, config, httpRouter và cache trong deps.
-4. Trong init, kiểm tra deployment.enabled từ root config.
-5. Nếu plugin bị disable, ghi log và kết thúc init.
-6. Nếu enabled, đăng ký route /status qua HTTP router service.
-7. Ghi timestamp refresh gần nhất vào cache với TTL.
-8. Thêm database dependency nếu muốn lưu lịch sử deployment bền vững.
-9. Kiểm thử route bằng startTestBackend và mockServices.rootConfig.factory.
-10. Kiểm tra request không có credentials và request có credentials.
-11. Thử cấu hình thiếu key và xác định default behavior.
-12. Ghi lại các dependency và lý do mỗi dependency cần thiết.
+1. Create a backend plugin with pluginId: deployment.
+2. Inside register, call env.registerInit.
+3. Declare logger, config, httpRouter, and cache in deps.
+4. Inside init, check deployment.enabled from root config.
+5. If the plugin is disabled, log it and return from init.
+6. If enabled, register the /status route via the HTTP router service.
+7. Write the latest refresh timestamp to cache with a TTL.
+8. Add the database dependency if you want to persist deployment history.
+9. Test the route using startTestBackend and mockServices.rootConfig.factory.
+10. Test requests without credentials and requests with credentials.
+11. Test configuration missing keys and verify default behavior.
+12. Document the dependencies and why each one is required.
 
-Mẫu ghi chép:
+Documentation template:
 
 ```markdown
 # Deployment Plugin Core Service Dependencies
@@ -559,41 +559,41 @@ Operational notes:
 - Startup failure handling:
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-- Khai báo đúng deps bằng ServiceRef từ coreServices.
-- Tên alias trong deps khớp với thuộc tính trong init.
-- Không sử dụng service instance trong register.
-- Đọc config theo plugin ID và có default rõ ràng.
-- HTTP route được đăng ký qua coreServices.httpRouter.
-- Database và cache chỉ được thêm khi use case cần.
-- Hiểu backend tự resolve service dependencies khi khởi động.
-- Kiểm thử được injection bằng startTestBackend và mock services.
+- Correctly declare deps using ServiceRefs from coreServices.
+- Alias names in deps match properties destructured in init.
+- No service instances used inside register.
+- Configuration read under the plugin ID with clear defaults.
+- HTTP routes registered via coreServices.httpRouter.
+- Database and cache added only when required by the use case.
+- Understand that the backend resolves service dependencies automatically at startup.
+- Injection verified via startTestBackend and mock services.
 
-## 11. Kết nối với các năng lực DEVOPS_BACKSTAGE
+## 11. Connection to DEVOPS_BACKSTAGE Capabilities
 
-Khai báo dependency core services là nền tảng để các backend plugin của developer portal hoạt động nhất quán:
+Declaring core service dependencies is the foundation for consistent backend plugins in the developer portal:
 
-- **Software Catalog:** plugin có thể đọc metadata, xử lý entity và công bố API riêng.
-- **Software Templates:** backend action có thể dùng logger, config, database và permission service.
-- **TechDocs:** plugin tích hợp repository hoặc tài liệu có thể dùng URL reader và cache.
-- **API Catalog:** backend service có thể expose route để truy xuất API metadata.
-- **Identity và Permission:** plugin dùng HTTP auth, user info và permission service để xác thực, phân quyền.
-- **CI/CD và cloud integrations:** plugin dùng scheduler, database, cache, discovery và auth để kết nối hệ thống vận hành.
-- **Platform operations:** core services giúp thống nhất logging, cấu hình, database connection, health và lifecycle.
+- **Software Catalog:** plugins can read metadata, process entities, and expose custom APIs.
+- **Software Templates:** backend actions can use logger, config, database, and permission services.
+- **TechDocs:** plugins integrating repositories or documentation can use URL reader and cache.
+- **API Catalog:** backend services can expose routes to query API metadata.
+- **Identity and Permission:** plugins use HTTP auth, user info, and permission services for authentication and authorization.
+- **CI/CD and cloud integrations:** plugins use scheduler, database, cache, discovery, and auth to integrate operational systems.
+- **Platform operations:** core services standardize logging, configuration, database connections, health checks, and lifecycle management.
 
-Khi plugin khai báo rõ dependency trong registerInit, backend có thể quản lý vòng đời và implementation của các dịch vụ dùng chung. Cấu trúc này giúp plugin dễ kiểm thử, dễ thay thế service trong môi trường test và dễ vận hành trong DEVOPS_BACKSTAGE.
+When plugins clearly declare dependencies in registerInit, the backend can manage the lifecycle and implementations of shared services. This structure makes plugins easier to test, easier to mock in test environments, and easier to operate in DEVOPS_BACKSTAGE.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu chính thức của Backstage:
+Official Backstage documentation:
 
-- [Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/): createBackendPlugin, registerInit, deps và init.
-- [Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/): cấu trúc plugin, khai báo dependency và sử dụng service.
-- [Backend Services](https://backstage.io/docs/backend-system/architecture/services/): ServiceRef, service factory, dependency injection và service scope.
-- [Core Services](https://backstage.io/docs/backend-system/core-services/): danh mục core services và hướng dẫn sử dụng.
-- [Root Config Service](https://backstage.io/docs/backend-system/core-services/root-config/): đọc cấu hình app-config qua coreServices.rootConfig.
-- [HTTP Router Service](https://backstage.io/docs/backend-system/core-services/http-router/): đăng ký HTTP route và auth policy.
-- [Database Service](https://backstage.io/docs/backend-system/core-services/database/): truy cập database và connection pool.
-- [Cache Service](https://backstage.io/docs/backend-system/core-services/cache/): cache theo namespace plugin.
-- [Testing Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/testing/): startTestBackend, mockServices và kiểm thử HTTP/API.
+- [Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/): createBackendPlugin, registerInit, deps, and init.
+- [Building Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/): plugin structure, dependency declarations, and service usage.
+- [Backend Services](https://backstage.io/docs/backend-system/architecture/services/): ServiceRef, service factories, dependency injection, and service scopes.
+- [Core Services](https://backstage.io/docs/backend-system/core-services/): core services catalog and usage guide.
+- [Root Config Service](https://backstage.io/docs/backend-system/core-services/root-config/): reading app-config via coreServices.rootConfig.
+- [HTTP Router Service](https://backstage.io/docs/backend-system/core-services/http-router/): registering HTTP routes and auth policies.
+- [Database Service](https://backstage.io/docs/backend-system/core-services/database/): database access and connection pools.
+- [Cache Service](https://backstage.io/docs/backend-system/core-services/cache/): plugin-namespaced caching.
+- [Testing Backend Plugins and Modules](https://backstage.io/docs/backend-system/building-plugins-and-modules/testing/): startTestBackend, mockServices, and HTTP/API testing.

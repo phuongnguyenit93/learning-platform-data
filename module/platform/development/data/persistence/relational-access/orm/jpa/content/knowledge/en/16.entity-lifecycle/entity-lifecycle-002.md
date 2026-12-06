@@ -1,20 +1,20 @@
-# Lưu entity mới bằng persist trong JPA
+# Persisting a New Entity with persist in JPA
 
-Trong Java Persistence API (JPA), đối tượng Java được tạo bằng `new` chưa tự động trở thành một hàng trong cơ sở dữ liệu. Khi ứng dụng muốn **tạo một entity mới**, phương thức trung tâm là **`EntityManager.persist(entity)`**. Lời gọi này là điểm chuyển từ trạng thái **new/transient** sang **managed** trong một **persistence context**.
+In the Java Persistence API (JPA), a Java object created with `new` does not automatically become a row in the database. When an application wants to **create a new entity**, the central method is **`EntityManager.persist(entity)`**. This call is the transition point from the **new/transient** state to **managed** within a **persistence context**.
 
-Tuy nhiên, ba sự kiện sau **không đồng nghĩa**:
+However, the following three events are **not synonymous**:
 
-1. `persist`: JPA nhận quản lý một entity mới.
-2. `INSERT`: provider gửi lệnh ghi dữ liệu vào database ở thời điểm thích hợp.
-3. `COMMIT`: transaction được xác nhận thành công.
+1. `persist`: JPA takes management of a new entity.
+2. `INSERT`: the provider sends the data write statement to the database at an appropriate time.
+3. `COMMIT`: the transaction is confirmed successfully.
 
-Hiểu đúng sự khác biệt giúp tránh các lỗi phổ biến: cho rằng có ID nghĩa là row đã lưu, quên mở transaction, gọi `persist` trên entity detached, không lưu được entity con do thiếu cascade, hoặc phát thông báo thành công trước khi database commit.
+Understanding the difference correctly helps avoid common mistakes: assuming having an ID means the row is saved, forgetting to open a transaction, calling `persist` on a detached entity, failing to save child entities due to missing cascade, or emitting a success notification before the database commits.
 
-Bài học thuộc chương **Vòng đời entity** trong chủ đề *Data Persistence Relational Access ORM JPA*, tập trung vào cách sử dụng `persist` với entity mới, sinh định danh, transaction, persistence context, quan hệ và những tình huống triển khai thực tế.
+This lesson belongs to the **Entity Lifecycle** chapter in the *Data Persistence Relational Access ORM JPA* topic, focusing on using `persist` with new entities, identifier generation, transactions, the persistence context, relationships, and real-world deployment scenarios.
 
-## 1. Từ một Java object đến một managed entity
+## 1. From a Java Object to a Managed Entity
 
-Giả sử ứng dụng tạo khách hàng:
+Suppose the application creates a customer:
 
 ```java
 Customer customer = new Customer(
@@ -23,52 +23,52 @@ Customer customer = new Customer(
 );
 ```
 
-Sau lệnh `new`:
+After the `new` statement:
 
-- Java đã cấp phát một đối tượng trong heap.
-- Các field mang dữ liệu tên và email.
-- Chưa có lời gọi persistence để quản lý đối tượng.
-- Không có cơ sở để kết luận database đã có row tương ứng.
-- Nếu dùng ID tự sinh, `customer.getId()` thường là `null`.
+- Java has allocated an object on the heap.
+- Fields hold the name and email data.
+- No persistence call has been made to manage the object yet.
+- There is no basis to conclude the database has a corresponding row.
+- If using an auto-generated ID, `customer.getId()` is usually `null`.
 
-Khi gọi:
+When calling:
 
 ```java
 entityManager.persist(customer);
 ```
 
-đối tượng mới được chuyển sang trạng thái **managed** nếu thao tác hợp lệ. Provider biết cần lưu trạng thái persistent của đối tượng trong transaction thích hợp.
+the new object transitions to the **managed** state if the operation is valid. The provider knows it must save the persistent state of the object in an appropriate transaction.
 
 ```text
              new Customer(...)
                     |
                     v
               NEW / TRANSIENT
-           Chưa được JPA quản lý
+           Not yet managed by JPA
                     |
                     | em.persist(customer)
                     v
                  MANAGED
-           Thuộc persistence context
-           Có thể đang chờ INSERT
+           Belongs to persistence context
+           May be waiting for INSERT
                     |
-                    | flush / INSERT (thời điểm tùy provider)
+                    | flush / INSERT (timing depends on provider)
                     v
-          ROW TRONG TRANSACTION
+          ROW IN TRANSACTION
                 /        \
                /          \
           rollback       commit
              |              |
              v              v
-        Không xác nhận    Dữ liệu được
-        thay đổi         xác nhận trong DB
+        Changes not      Data confirmed
+        confirmed        in the DB
 ```
 
-**Kết luận quan trọng:** `persist` mô tả hành vi của **vòng đời entity**, không chỉ là cách viết khác của `INSERT INTO` trong SQL.
+**Key takeaway:** `persist` describes **entity lifecycle** behavior, not merely another way to write SQL `INSERT INTO`.
 
-## 2. Khai báo entity Customer có thể persist
+## 2. Declaring a Persistable Customer Entity
 
-### 2.1. Entity đầy đủ
+### 2.1. Complete Entity
 
 ```java
 package com.example.shop.persistence;
@@ -95,18 +95,18 @@ public class Customer {
     private String email;
 
     protected Customer() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Customer(String fullName, String email) {
         if (fullName == null || fullName.isBlank()) {
             throw new IllegalArgumentException(
-                "Tên khách hàng không hợp lệ"
+                "Invalid customer name"
             );
         }
         if (email == null || email.isBlank()) {
             throw new IllegalArgumentException(
-                "Email không hợp lệ"
+                "Invalid email"
             );
         }
 
@@ -129,7 +129,7 @@ public class Customer {
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
             throw new IllegalArgumentException(
-                "Tên khách hàng không hợp lệ"
+                "Invalid customer name"
             );
         }
         this.fullName = newName;
@@ -137,22 +137,22 @@ public class Customer {
 }
 ```
 
-Các annotation có vai trò riêng:
+Each annotation has a specific role:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| `@Entity` | Lớp được JPA ánh xạ thành entity |
-| `@Table` | Tên bảng đích |
-| `@Id` | Thuộc tính định danh entity |
-| `@GeneratedValue` | ID được sinh theo chiến lược cấu hình |
-| `@Column(nullable = false)` | Diễn đạt ràng buộc non-null cho mapping/schema |
-| `@Column(unique = true)` | Diễn đạt uniqueness trên cột khi tạo schema |
-| Constructor `protected Customer()` | Cho phép JPA tạo entity instance |
-| Constructor nghiệp vụ | Bảo đảm dữ liệu ban đầu hợp lệ |
+| `@Entity` | Class mapped as a JPA entity |
+| `@Table` | Target table name |
+| `@Id` | Entity identifier attribute |
+| `@GeneratedValue` | ID generated according to the configured strategy |
+| `@Column(nullable = false)` | Expresses non-null constraint for mapping/schema |
+| `@Column(unique = true)` | Expresses uniqueness on the column during schema generation |
+| Constructor `protected Customer()` | Allows JPA to instantiate the entity |
+| Business constructor | Ensures valid initial data |
 
-Với `@Id` đặt trên field, entity mặc định dùng **field access**; JPA có thể truy cập trực tiếp các field persistent thay vì cần setter công khai. Constructor không tham số public/protected là một phần hợp đồng cơ bản của JPA entity kiểu lớp thông thường.
+With `@Id` placed on a field, the entity defaults to **field access**; JPA can access persistent fields directly instead of requiring public setters. A public/protected no-argument constructor is a basic part of the standard class-based JPA entity contract.
 
-### 2.2. Schema SQL minh họa
+### 2.2. Illustrative SQL Schema
 
 ```sql
 CREATE TABLE customer (
@@ -163,19 +163,19 @@ CREATE TABLE customer (
 );
 ```
 
-Đây là **DDL khái niệm**. Cú pháp identity, cách sinh sequence, loại cột và chi tiết SQL khác theo database và dialect. Trong dự án dùng migration (Flyway/Liquibase), schema thực tế phải tương thích với mapping entity.
+This is **conceptual DDL**. Identity syntax, sequence generation, column types, and SQL details vary by database and dialect. In projects using migrations (Flyway/Liquibase), the actual schema must match the entity mapping.
 
-Khi lưu thành công, row có thể là:
+When saved successfully, a row might look like:
 
 | id | full_name | email |
 |---:|---|---|
 | 101 | Nguyễn An | an@example.com |
 
-Giá trị ID 101 chỉ để minh họa; không có cam kết JPA sẽ cấp đúng số đó.
+The ID value 101 is illustrative only; there is no guarantee JPA will assign that exact number.
 
-## 3. Persist với resource-local transaction
+## 3. Persisting with a Resource-Local Transaction
 
-Một ứng dụng Java SE dùng application-managed `EntityManager` có thể viết:
+A Java SE application using an application-managed `EntityManager` might write:
 
 ```java
 package com.example.shop.service;
@@ -205,7 +205,7 @@ public class CustomerService {
                 Customer customer = new Customer(name, email);
                 em.persist(customer);
 
-                // Đồng bộ có chủ đích trong ví dụ.
+                // Intentional synchronization in the example.
                 em.flush();
                 Long createdId = customer.getId();
 
@@ -224,59 +224,59 @@ public class CustomerService {
 }
 ```
 
-Luồng diễn ra:
+The flow proceeds as follows:
 
-1. `EntityManagerFactory` tạo `EntityManager` cho đơn vị công việc.
-2. `tx.begin()` mở transaction resource-local.
-3. Constructor tạo Customer ở trạng thái **new**.
-4. `em.persist(customer)` đưa Customer vào trạng thái **managed**.
-5. `em.flush()` đồng bộ các thay đổi chờ trong transaction với database.
-6. `customer.getId()` đọc ID đã được provider cấp theo mapping.
-7. `tx.commit()` xác nhận transaction.
-8. `em.close()` kết thúc lifecycle của EntityManager do ứng dụng tạo.
+1. `EntityManagerFactory` creates an `EntityManager` for the unit of work.
+2. `tx.begin()` opens a resource-local transaction.
+3. The constructor creates `Customer` in the **new** state.
+4. `em.persist(customer)` puts `Customer` into the **managed** state.
+5. `em.flush()` synchronizes pending changes in the transaction with the database.
+6. `customer.getId()` reads the ID assigned by the provider according to the mapping.
+7. `tx.commit()` confirms the transaction.
+8. `em.close()` ends the lifecycle of the application-managed `EntityManager`.
 
-Trong code thực tế, `EntityManagerFactory` thường được dùng chung lâu dài; không tạo/đóng factory mỗi lần đăng ký khách hàng.
+In production code, `EntityManagerFactory` is usually shared long-term; do not create/close the factory for every customer registration.
 
-### 3.1. Có phải luôn gọi flush trước commit?
+### 3.1. Should You Always Call flush Before commit?
 
-**Không.** Trong giao dịch CRUD thông thường, JPA/provider đồng bộ dữ liệu khi transaction commit phù hợp. `flush` thủ công dùng khi cần điểm đồng bộ rõ ràng, chẳng hạn để phát hiện constraint violation sớm hơn hoặc lấy trạng thái từ database trước các thao tác kế tiếp.
+**No.** In normal CRUD transactions, JPA/the provider synchronizes data when the transaction commits appropriately. Manual `flush` is used when an explicit synchronization point is needed, such as detecting a constraint violation earlier or fetching database-generated state before subsequent operations.
 
-Với `GenerationType.IDENTITY`, provider có thể phải **INSERT sớm** để lấy ID tự sinh. Vì vậy trong một số môi trường, SQL INSERT có thể xuất hiện ngay trong hoặc gần lời gọi `persist` mà không đợi `flush`.
+With `GenerationType.IDENTITY`, the provider may have to **INSERT early** to retrieve the auto-generated ID. Thus, in some environments, SQL INSERT can appear immediately at or near the `persist` call without waiting for `flush`.
 
-Ngược lại, với cơ chế sequence hoặc cấp ID trước, provider có thể biết ID mà vẫn chưa INSERT row.
+Conversely, with sequence or pre-allocation mechanisms, the provider may know the ID while still not having inserted the row yet.
 
-### 3.2. Vì sao phải xử lý lỗi bao quanh cả commit?
+### 3.2. Why Must Error Handling Encompass commit?
 
-Một lỗi SQL hoặc ràng buộc thường **không nhất thiết ném ra tại dòng `persist`**. Nó có thể xuất hiện ở `flush` hoặc `commit`, nên ranh giới bắt lỗi phải bao trùm toàn bộ transaction.
+A SQL or constraint error is **not necessarily thrown at the `persist` line**. It may surface at `flush` or `commit`, so the error-handling boundary must cover the entire transaction.
 
-Sau khi transaction rollback do lỗi persistence, không nên giữ nguyên EntityManager và mặc định state cũ tiếp tục an toàn cho một lượt ghi mới. Hãy kết thúc đơn vị công việc rồi tạo transaction/context mới theo thiết kế.
+After a transaction rolls back due to a persistence error, you should not keep the same `EntityManager` and assume the old state remains safe for a new write attempt. End the unit of work and create a new transaction/context according to your design.
 
-## 4. Phân biệt new, managed và dữ liệu đã commit
+## 4. Distinguishing New, Managed, and Committed Data
 
-### 4.1. Các mốc thời gian
+### 4.1. Timeline Milestones
 
 ```text
 T0: customer = new Customer(...)
     -> NEW / TRANSIENT
 
 T1: em.persist(customer)
-    -> MANAGED trong persistence context
+    -> MANAGED in persistence context
 
-T2: Provider thực thi SQL INSERT
-    -> Thay đổi được DB xử lý trong transaction
+T2: Provider executes SQL INSERT
+    -> Change processed by DB within transaction
 
-T3: tx.commit() thành công
-    -> Transaction được xác nhận
+T3: tx.commit() succeeds
+    -> Transaction is confirmed
 ```
 
-| Mốc | Có thể khẳng định | Chưa thể khẳng định |
+| Milestone | What Can Be Affirmed | What Cannot Yet Be Affirmed |
 |---|---|---|
-| Sau `new` | Java instance đã được tạo | Có row mới trong database |
-| Sau `persist` | Instance mới trở thành managed nếu hợp lệ | SQL đã chạy và được commit |
-| Sau `flush` | Dữ liệu chờ được đồng bộ trong transaction | Transaction đã commit |
-| Sau `commit` | Transaction được xác nhận thành công | Các side effect ở hệ thống ngoài DB đã tự động đồng bộ |
+| After `new` | Java instance has been created | A new row exists in the database |
+| After `persist` | New instance becomes managed if valid | SQL has run and been committed |
+| After `flush` | Pending data is synchronized within the transaction | Transaction has committed |
+| After `commit` | Transaction is confirmed successfully | External side effects outside the DB are automatically synchronized |
 
-Ví dụ:
+Example:
 
 ```java
 tx.begin();
@@ -288,9 +288,9 @@ em.flush();
 tx.rollback();
 ```
 
-Dù `INSERT` có thể đã được thực thi, **rollback hủy kết quả ghi trong transaction**. Vì vậy `flush()` không phải `commit()`.
+Even though `INSERT` may have executed, **rollback cancels the write result in the transaction**. Thus `flush()` is not `commit()`.
 
-### 4.2. EntityManager.contains kiểm tra trạng thái managed
+### 4.2. EntityManager.contains Checks Managed State
 
 ```java
 Customer customer = new Customer("An", "an@example.com");
@@ -302,9 +302,9 @@ em.persist(customer);
 System.out.println(em.contains(customer)); // true.
 ```
 
-`contains` trả lời câu hỏi **instance này có thuộc persistence context hiện tại không?**; nó không xác thực transaction đã commit.
+`contains` answers the question **does this instance belong to the current persistence context?**; it does not verify that the transaction has committed.
 
-Một object khác, dù có dữ liệu giống hệt, không tự được quản lý:
+Another object, even with identical data, is not automatically managed:
 
 ```java
 Customer a = new Customer("An", "an@example.com");
@@ -316,9 +316,9 @@ System.out.println(em.contains(a)); // true.
 System.out.println(em.contains(b)); // false.
 ```
 
-Đừng nhầm sự bằng nhau của email hay tên với identity của entity trong JPA.
+Do not confuse equality of email or name with JPA entity identity.
 
-### 4.3. Identity map sau khi được cấp ID
+### 4.3. Identity Map After ID Assignment
 
 ```java
 em.persist(customer);
@@ -329,13 +329,13 @@ Customer found = em.find(Customer.class, customer.getId());
 System.out.println(found == customer); // true.
 ```
 
-Trong cùng persistence context, mỗi persistent identity có một managed Java instance. `find` có thể trả lại chính entity đã persist, thay vì tạo thêm object khác.
+Within the same persistence context, each persistent identity has one managed Java instance. `find` can return the exact persisted entity rather than creating another object.
 
-Tuy nhiên, đọc lại ngay trong **cùng context** không phải bằng chứng row đã commit. Để kiểm chứng dữ liệu bền vững, commit rồi đọc từ một context mới.
+However, re-reading immediately in the **same context** is not proof that the row is committed. To verify durable data, commit and then read from a new context.
 
-## 5. Dirty checking sau persist
+## 5. Dirty Checking After Persist
 
-Một ưu điểm quan trọng của trạng thái managed:
+An important advantage of the managed state:
 
 ```java
 tx.begin();
@@ -352,21 +352,21 @@ customer.rename("Nguyễn An");
 tx.commit();
 ```
 
-Sau `persist`, Customer được quản lý. Khi ứng dụng đổi `fullName`, provider có thể nhận ra state mới và đồng bộ khi flush/commit. Không cần gọi `persist` lần nữa sau mỗi setter.
+After `persist`, `Customer` is managed. When the application changes `fullName`, the provider can recognize the new state and synchronize it at flush/commit. There is no need to call `persist` again after every setter.
 
-SQL có thể khác tùy thời điểm INSERT:
+The SQL may vary depending on INSERT timing:
 
 ```text
-Trường hợp A: INSERT bị trì hoãn
-    persist -> rename -> INSERT với full_name cuối
+Case A: Delayed INSERT
+    persist -> rename -> INSERT with final full_name
 
-Trường hợp B: IDENTITY cần INSERT sớm
-    persist -> INSERT ban đầu -> rename -> UPDATE nếu cần
+Case B: IDENTITY requiring early INSERT
+    persist -> initial INSERT -> rename -> UPDATE if needed
 ```
 
-Không suy ra rằng một lệnh gọi `persist` chắc chắn phát đúng một SQL statement. **Hành vi được quan tâm là state cuối được đồng bộ hợp lệ**, không phải số INSERT/UPDATE cố định.
+Do not assume a single `persist` call definitely emits exactly one SQL statement. **The behavior that matters is that the final state is validly synchronized**, not a fixed number of INSERT/UPDATE statements.
 
-### 5.1. Sau detach, sửa không tự lưu
+### 5.1. After Detach, Edits Are Not Automatically Saved
 
 ```java
 em.persist(customer);
@@ -375,15 +375,15 @@ em.detach(customer);
 
 System.out.println(em.contains(customer)); // false.
 
-customer.rename("Tên khi detached");
-// Context cũ không tự dirty-check thay đổi này.
+customer.rename("Name while detached");
+// Old context does not automatically dirty-check this change.
 ```
 
-Tương tự, `em.clear()` detach mọi entity đang managed; khi application-managed `EntityManager` đóng, instance không còn được context đó quản lý. Muốn cập nhật detached entity, cần tìm managed instance hoặc dùng `merge` đúng mục đích.
+Similarly, `em.clear()` detaches all managed entities; when an application-managed `EntityManager` closes, instances are no longer managed by that context. To update a detached entity, find a managed instance or use `merge` intentionally.
 
-## 6. Định danh và chiến lược sinh khóa
+## 6. Identifiers and Key Generation Strategies
 
-ID được ánh xạ bằng `@Id`. `@GeneratedValue` xác định cách provider sinh ID cho entity mới.
+The ID is mapped with `@Id`. `@GeneratedValue` specifies how the provider generates IDs for new entities.
 
 ### 6.1. IDENTITY
 
@@ -393,20 +393,20 @@ ID được ánh xạ bằng `@Id`. `@GeneratedValue` xác định cách provide
 private Long id;
 ```
 
-Cơ chế thường dùng identity/auto-increment của database. Một diễn biến có thể là:
+Typically uses the database's identity/auto-increment mechanism. A sequence of events might be:
 
 ```text
 new Customer(id = null)
        |
        | persist
        v
-INSERT vào database -> database sinh id
+INSERT into database -> database generates id
        |
        v
 customer.id = 101
 ```
 
-Provider có thể cần phát INSERT sớm để lấy ID. Điều này có thể ảnh hưởng khả năng JDBC batch insert.
+The provider may need to issue INSERT early to obtain the ID. This can affect JDBC batch insert capabilities.
 
 ### 6.2. SEQUENCE
 
@@ -424,9 +424,9 @@ Provider có thể cần phát INSERT sớm để lấy ID. Điều này có th�
 private Long id;
 ```
 
-Với database hỗ trợ sequence, provider có thể cấp ID trước INSERT, đôi khi lấy trước một vùng ID để giảm round trip.
+With databases supporting sequences, the provider can allocate IDs before INSERT, sometimes pre-allocating a block of IDs to reduce round trips.
 
-`allocationSize` cần phù hợp schema/sequence thật. Các khoảng trống trong chuỗi ID sau rollback hoặc khi provider cấp phát trước là bình thường; không dùng ID làm số thứ tự liên tục của nghiệp vụ.
+`allocationSize` must match the actual schema/sequence. Gaps in the ID sequence after rollbacks or due to provider pre-allocation are normal; do not use IDs as contiguous business sequence numbers.
 
 ### 6.3. TABLE
 
@@ -436,7 +436,7 @@ Với database hỗ trợ sequence, provider có thể cấp ID trước INSERT,
 private Long id;
 ```
 
-Provider sử dụng bảng phát định danh; cách này có thể tạo thêm tranh chấp và thao tác database so với sequence/identity, tùy hệ quản trị.
+The provider uses an identifier-generation table; this approach can introduce extra contention and database operations compared to sequence/identity, depending on the DBMS.
 
 ### 6.4. AUTO
 
@@ -446,11 +446,11 @@ Provider sử dụng bảng phát định danh; cách này có thể tạo thêm
 private Long id;
 ```
 
-Provider lựa chọn chiến lược phù hợp. Không thể đoán chính xác DDL, thời điểm cấp ID hay SQL nếu chưa biết provider/dialect.
+The provider chooses an appropriate strategy. You cannot accurately predict DDL, ID assignment timing, or SQL without knowing the provider/dialect.
 
 ### 6.5. UUID
 
-Trong các phiên bản Jakarta Persistence hỗ trợ chiến lược UUID, chẳng hạn Jakarta Persistence 3.1 trở lên, có thể dùng:
+In Jakarta Persistence versions supporting the UUID strategy, such as Jakarta Persistence 3.1 and later, you can use:
 
 ```java
 @Id
@@ -458,23 +458,23 @@ Trong các phiên bản Jakarta Persistence hỗ trợ chiến lược UUID, ch�
 private java.util.UUID id;
 ```
 
-Không giả định `GenerationType.UUID` tồn tại trong mọi dự án dùng JPA cũ/`javax.persistence`. ID UUID có thể xuất hiện trong Java trước khi SQL INSERT, nhưng entity vẫn cần `persist` và commit thành công để lưu dữ liệu.
+Do not assume `GenerationType.UUID` exists in older JPA/`javax.persistence` projects. A UUID ID may appear in Java before SQL INSERT, yet the entity still needs `persist` and a successful commit to save data.
 
-### 6.6. Bảng so sánh
+### 6.6. Comparison Table
 
-| Strategy | Nguồn ID điển hình | Điểm ảnh hưởng đến persist |
+| Strategy | Typical ID Source | Impact on persist |
 |---|---|---|
-| `IDENTITY` | DB sinh lúc INSERT | Có thể cần INSERT sớm; có thể hạn chế insert batching |
-| `SEQUENCE` | DB sequence/cấp phát trước | Có thể có ID trước INSERT; hỗ trợ batching trong một số môi trường |
-| `TABLE` | Bảng phát ID | Thêm thao tác/khả năng contention |
-| `AUTO` | Provider chọn | Không cố định hành vi giữa DB |
-| `UUID` | Provider sinh UUID | Phụ thuộc phiên bản, kiểu cột và mapping |
+| `IDENTITY` | DB generates at INSERT | May require early INSERT; may limit insert batching |
+| `SEQUENCE` | DB sequence / pre-allocation | ID may be available before INSERT; supports batching in some environments |
+| `TABLE` | ID generation table | Additional operations / potential contention |
+| `AUTO` | Chosen by provider | Behavior varies across DBs |
+| `UUID` | Provider generates UUID | Depends on version, column type, and mapping |
 
-**ID khác null không có nghĩa transaction đã commit.** Ngay cả ID được ứng dụng gán trước vẫn không làm entity tự managed.
+**A non-null ID does not mean the transaction has committed.** Even an application pre-assigned ID does not make an entity automatically managed.
 
-## 7. Lưu entity có ID do ứng dụng gán
+## 7. Saving an Entity with an Application-Assigned ID
 
-Không phải mọi ID đều phải tự sinh. Ví dụ mã quốc gia:
+Not all IDs need to be auto-generated. For example, a country code:
 
 ```java
 import jakarta.persistence.Column;
@@ -503,62 +503,62 @@ public class Country {
 }
 ```
 
-Tạo mới:
+Creating a new one:
 
 ```java
-Country country = new Country("VN", "Việt Nam");
+Country country = new Country("VN", "Vietnam");
 em.persist(country);
 ```
 
-Lời gọi `persist` vẫn cần thiết, bởi object có ID thủ công **không tự trở thành managed**.
+The `persist` call is still required, because an object with a manual ID **does not automatically become managed**.
 
-Nếu database đã có `Country(code="VN")`, gọi persist một entity mới cùng ID có thể khiến provider ném `EntityExistsException` ngay hoặc `PersistenceException` khi flush/commit do ràng buộc khóa chính. Không dùng `persist` như một “insert nếu chưa có, update nếu đã có”.
+If the database already contains `Country(code="VN")`, persisting a new entity with the same ID may cause the provider to throw `EntityExistsException` immediately or `PersistenceException` on flush/commit due to a primary key constraint. Do not use `persist` as an "insert if absent, update if present".
 
-Lưu ý khóa nghiệp vụ như `code` phải được thiết kế **ổn định**; việc tùy ý thay primary key của managed entity không phải phương thức sửa một thuộc tính thông thường.
+Note that a business key like `code` should be designed to be **immutable/stable**; arbitrarily changing the primary key of a managed entity is not a normal attribute modification.
 
-## 8. Persist và merge khác nhau như thế nào?
+## 8. How Do Persist and Merge Differ?
 
-### 8.1. Trạng thái đầu vào và instance đầu ra
+### 8.1. Input State and Output Instance
 
-| Thao tác | Đầu vào điển hình | Instance managed sau lời gọi | Mục đích |
+| Operation | Typical Input | Managed Instance After Call | Purpose |
 |---|---|---|---|
-| `em.persist(x)` | New entity | **Chính x** | Bắt đầu persistent lifecycle của entity mới |
-| `em.merge(x)` | Detached hoặc new entity | **Instance trả về**, có thể khác x | Copy state sang managed instance |
-| `em.find(T.class, id)` | Entity type + ID | Instance được trả về | Tải/tìm managed entity |
-| `em.remove(x)` | Managed entity | Đưa vào removed lifecycle | Yêu cầu xóa row |
+| `em.persist(x)` | New entity | **x itself** | Starts the persistent lifecycle of a new entity |
+| `em.merge(x)` | Detached or new entity | **Returned instance**, may differ from x | Copies state to a managed instance |
+| `em.find(T.class, id)` | Entity type + ID | Returned instance | Loads/finds a managed entity |
+| `em.remove(x)` | Managed entity | Moved to removed lifecycle | Requests row deletion |
 
-`EntityManager.persist` có kiểu trả về **`void`**:
+`EntityManager.persist` has a **`void`** return type:
 
 ```java
 em.persist(customer);
 
-// Không hợp lệ: persist không trả về Customer.
+// Invalid: persist does not return Customer.
 // Customer saved = em.persist(customer);
 ```
 
-Khác `merge`:
+Unlike `merge`:
 
 ```java
 Customer managed = em.merge(detached);
 ```
 
-`merge` không “chuyển chính detached instance đầu vào thành managed” một cách tổng quát, mà trả instance managed để tiếp tục thao tác.
+`merge` does not generally "turn the input detached instance itself into managed", but rather returns a managed instance for further operations.
 
-### 8.2. Vì sao không dùng merge làm upsert mặc định?
+### 8.2. Why Not Use Merge as a Default Upsert?
 
-`merge` có thể nhận một entity new và tạo managed copy, nhưng điều đó không biến merge thành upsert atomic trong mọi tình huống. Với detached object có ID, provider phải giải quyết identity và trạng thái hiện hữu. Cascade graph cũng có thể ảnh hưởng nhiều entity.
+`merge` can take a new entity and create a managed copy, but that does not turn merge into an atomic upsert in all situations. For a detached object with an ID, the provider must resolve identity and existing state. Cascade graphs can also affect multiple entities.
 
-Một service có mục đích **tạo khách hàng mới** nên dùng `persist` để diễn đạt ý định rõ ràng. Service có mục đích **sửa khách hàng đã có** thường nên tải managed entity theo ID rồi áp những field được phép sửa.
+A service whose purpose is **creating a new customer** should use `persist` to express intent clearly. A service whose purpose is **editing an existing customer** should usually load the managed entity by ID and apply the permitted fields.
 
-### 8.3. Persist entity detached có thể lỗi
+### 8.3. Persisting a Detached Entity Can Fail
 
 ```java
 Customer detached = loadInPreviousRequest();
 
-em.persist(detached); // Không phải cách reattach portable.
+em.persist(detached); // Not a portable reattach approach.
 ```
 
-Provider có thể ném exception vì detached entity đã có persistent identity. Để cập nhật, dùng:
+The provider may throw an exception because a detached entity already has a persistent identity. To update, use:
 
 ```java
 Customer managed = em.find(
@@ -569,31 +569,31 @@ Customer managed = em.find(
 managed.rename(newName);
 ```
 
-hoặc `merge` khi thật sự cần copy detached state, nhưng không bỏ qua validation, authorization và optimistic locking.
+or `merge` when copying detached state is truly needed, without bypassing validation, authorization, and optimistic locking.
 
-### 8.4. Spring Data save không phải EntityManager.persist
+### 8.4. Spring Data save Is Not EntityManager.persist
 
-`customerRepository.save(customer)` thuộc Spring Data JPA, không phải API `EntityManager` chuẩn. Tùy chiến lược xác định entity mới (ID, version, `Persistable`...), repository có thể chọn persist hoặc merge.
+`customerRepository.save(customer)` belongs to Spring Data JPA, not the standard `EntityManager` API. Depending on the new-entity detection strategy (ID, version, `Persistable`, etc.), the repository may choose persist or merge.
 
-Do đó không đồng nhất:
+Therefore, do not equate:
 
 ```java
 repository.save(customer);
 ```
 
-với:
+with:
 
 ```java
 em.persist(customer);
 ```
 
-trong mọi trường hợp. Nếu dùng ID tự gán hoặc entity không có version, cần xem cách repository nhận diện entity mới.
+in every case. If using self-assigned IDs or entities without a version, check how the repository detects new entities.
 
-## 9. Transaction trong Spring hoặc Jakarta EE
+## 9. Transactions in Spring or Jakarta EE
 
-### 9.1. Jakarta EE và JTA
+### 9.1. Jakarta EE and JTA
 
-Trong môi trường container-managed JTA:
+In a container-managed JTA environment:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -610,7 +610,7 @@ public class CustomerRegistrationService {
         Customer customer = new Customer(fullName, email);
         em.persist(customer);
 
-        // Có thể flush nếu use case cần đồng bộ sớm.
+        // Can flush if the use case requires early synchronization.
         em.flush();
 
         return customer.getId();
@@ -618,11 +618,11 @@ public class CustomerRegistrationService {
 }
 ```
 
-Transaction được quản lý bởi container. Không gọi `em.getTransaction().begin()/commit()` hoặc `em.close()` trên container-managed EntityManager như ở resource-local.
+The transaction is managed by the container. Do not call `em.getTransaction().begin()/commit()` or `em.close()` on a container-managed `EntityManager` as you would in resource-local mode.
 
-Ngay cả khi phương thức trả về ID, việc commit có thể diễn ra ở interceptor/container sau khi body phương thức kết thúc. Nếu commit thất bại, ngoại lệ phải được xử lý theo contract của service.
+Even when the method returns the ID, the commit may happen in the interceptor/container after the method body finishes. If commit fails, exceptions must be handled according to the service contract.
 
-### 9.2. Spring service
+### 9.2. Spring Service
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -645,21 +645,21 @@ public class CustomerRegistrationService {
 }
 ```
 
-`@Transactional` ở đây là annotation Spring, không phải một phương thức JPA. Framework phối hợp transaction và EntityManager/context.
+`@Transactional` here is a Spring annotation, not a JPA method. The framework coordinates the transaction and the `EntityManager`/context.
 
-Trong thiết lập Spring dùng proxy-based transaction, **self-invocation** (một phương thức trong cùng bean gọi trực tiếp phương thức khác có `@Transactional`) có thể không đi qua transaction interceptor. Khi đó code tưởng có transaction nhưng thực tế không được kích hoạt như mong muốn. Đây là vấn đề về transaction boundary, không phải hành vi đặc biệt của persist.
+In a Spring setup using proxy-based transactions, **self-invocation** (one method in the same bean directly calling another `@Transactional` method) may bypass the transaction interceptor. In that case, code appears to have a transaction but it is not activated as intended. This is a transaction boundary issue, not a special behavior of persist.
 
-### 9.3. Transaction scope và thời gian sống của managed entity
+### 9.3. Transaction Scope and Lifetime of Managed Entities
 
-Một entity được persist trong một transaction-scoped persistence context có thể trở thành detached khi transaction/context kết thúc. Nếu trả entity ra khỏi service, việc sửa nó ở request khác không còn được context cũ tự dirty-check.
+An entity persisted in a transaction-scoped persistence context may become detached when the transaction/context ends. If you return the entity out of the service, modifying it in another request is no longer automatically dirty-checked by the old context.
 
-Đừng giữ application-managed `EntityManager` làm singleton giữa nhiều request. `EntityManager` không được thiết kế thread-safe như `EntityManagerFactory`; trong Spring/Jakarta EE, một proxy được inject có thể điều phối context theo transaction/thread khác với việc giữ một EntityManager instance dùng chung.
+Do not keep an application-managed `EntityManager` as a singleton across multiple requests. `EntityManager` is not designed to be thread-safe like `EntityManagerFactory`; in Spring/Jakarta EE, an injected proxy coordinates the context per transaction/thread, unlike holding a shared `EntityManager` instance.
 
-## 10. Cascade PERSIST: lưu entity mới có entity con
+## 10. Cascade PERSIST: Saving a New Entity with Child Entities
 
-Giả sử hệ thống tạo một `PurchaseOrder` cùng các dòng hàng `OrderLine`. Khi một đơn được tạo, những dòng hàng mới thuộc về chính đơn đó.
+Suppose the system creates a `PurchaseOrder` along with `OrderLine` items. When an order is created, the new lines belong to that order.
 
-### 10.1. Entity PurchaseOrder
+### 10.1. PurchaseOrder Entity
 
 ```java
 package com.example.shop.persistence;
@@ -707,7 +707,7 @@ public class PurchaseOrder {
 
         if (line.getOrder() != null && line.getOrder() != this) {
             throw new IllegalStateException(
-                "Dòng hàng đã thuộc đơn hàng khác"
+                "Order line already belongs to another order"
             );
         }
 
@@ -723,7 +723,7 @@ public class PurchaseOrder {
 }
 ```
 
-### 10.2. Entity OrderLine
+### 10.2. OrderLine Entity
 
 ```java
 package com.example.shop.persistence;
@@ -762,7 +762,7 @@ public class OrderLine {
     public OrderLine(String sku, int quantity) {
         if (sku == null || sku.isBlank() || quantity <= 0) {
             throw new IllegalArgumentException(
-                "Dữ liệu dòng hàng không hợp lệ"
+                "Invalid order line data"
             );
         }
         this.sku = sku;
@@ -779,14 +779,14 @@ public class OrderLine {
 }
 ```
 
-Phân tích:
+Analysis:
 
-- `OrderLine.order` là **owning side** của khóa ngoại `order_id`.
-- `PurchaseOrder.lines` là phía inverse với `mappedBy = "order"`.
-- `cascade = PERSIST` cho phép thao tác persist Order truyền sang các `OrderLine` mới.
-- Cascade **không** có nghĩa JPA tự gán owner. Helper `addLine` phải thiết lập `line.order`.
+- `OrderLine.order` is the **owning side** of the `order_id` foreign key.
+- `PurchaseOrder.lines` is the inverse side with `mappedBy = "order"`.
+- `cascade = PERSIST` allows persisting `Order` to propagate to new `OrderLine` instances.
+- Cascade does **not** mean JPA automatically assigns the owner. The `addLine` helper must set `line.order`.
 
-### 10.3. Persist một aggregate mới
+### 10.3. Persisting a New Aggregate
 
 ```java
 PurchaseOrder order = new PurchaseOrder("PO-001");
@@ -799,11 +799,11 @@ order.addLine(line2);
 
 em.persist(order);
 
-// Cascade PERSIST đưa cả line1 và line2 mới
-// vào lifecycle managed theo mapping.
+// Cascade PERSIST brings both new line1 and line2
+// into the managed lifecycle per mapping.
 ```
 
-SQL khái niệm:
+Conceptual SQL:
 
 ```sql
 INSERT INTO purchase_order(order_code)
@@ -816,13 +816,13 @@ INSERT INTO order_line(order_id, sku, quantity)
 VALUES (?, 'PEN-02', 4);
 ```
 
-Provider điều phối thứ tự SQL và ID để thỏa FK, chứ không nhất thiết chạy INSERT đúng thứ tự Java constructor xuất hiện.
+The provider coordinates SQL ordering and IDs to satisfy FKs, rather than necessarily running INSERTs in the exact order Java constructors appeared.
 
-Nếu bỏ cascade PERSIST, gọi `em.persist(order)` **không mặc định** persist các OrderLine mới. Khi đó cần persist riêng từng child hoặc cấu hình cascade phù hợp với vòng đời nghiệp vụ.
+If `cascade = PERSIST` is omitted, calling `em.persist(order)` **does not by default** persist new `OrderLine` instances. In that case, each child must be persisted individually or cascade must be configured appropriately for the business lifecycle.
 
-## 11. Cascade không nên đặt bừa lên mọi association
+## 11. Do Not Place Cascade Indiscriminately on Every Association
 
-Giả sử OrderLine tham chiếu Product:
+Suppose `OrderLine` references `Product`:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -830,40 +830,40 @@ Giả sử OrderLine tham chiếu Product:
 private Product product;
 ```
 
-`Product` thường là entity danh mục **đã tồn tại**. Tạo OrderLine mới không đồng nghĩa tạo Product mới.
+`Product` is usually an **existing** catalog entity. Creating a new `OrderLine` does not mean creating a new `Product`.
 
-Hướng làm rõ ràng:
+A clear approach:
 
 ```java
 Product product = em.find(Product.class, productId);
 
 if (product == null) {
-    throw new IllegalArgumentException("Sản phẩm không tồn tại");
+    throw new IllegalArgumentException("Product not found");
 }
 
-// Tạo OrderLine có tham chiếu product, rồi persist Order/Line.
-// Không cần persist lại Product đã managed.
+// Create OrderLine referencing product, then persist Order/Line.
+// No need to re-persist an already managed Product.
 ```
 
-Không thêm `cascade = PERSIST` lên Product chỉ để “tránh lỗi transient”, vì nó có thể khiến provider cố tạo Product ngoài ý định. Với entity dùng chung như Product/Role/Category, quản lý vòng đời độc lập thường an toàn hơn.
+Do not add `cascade = PERSIST` onto `Product` just to "avoid transient errors", because it can cause the provider to attempt creating unintended `Product` rows. For shared entities such as `Product`/`Role`/`Category`, independent lifecycle management is usually safer.
 
-Trong `@ManyToMany` giữa các entity độc lập, càng cần thận trọng với `CascadeType.ALL` vì ALL bao gồm REMOVE: xóa một User không nên xóa cả Role được các User khác sử dụng.
+In `@ManyToMany` between independent entities, be even more cautious with `CascadeType.ALL` because `ALL` includes `REMOVE`: deleting a `User` should not delete a `Role` used by other users.
 
-### 11.1. Cascade và owning side trả lời câu hỏi khác nhau
+### 11.1. Cascade and Owning Side Answer Different Questions
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 |---|---|
-| Cascade PERSIST | Persist entity chủ có lan truyền tới entity liên quan không? |
-| Owning side | Thuộc tính nào quyết định FK hoặc join table khi ghi? |
-| `optional = false` | Association có bắt buộc tồn tại theo mapping? |
-| `nullable = false` | Cột FK có yêu cầu non-null ở DB schema? |
-| Orphan removal | Loại entity con khỏi quan hệ sở hữu vòng đời có xóa child không? |
+| Cascade PERSIST | Does persisting the parent entity propagate to the related entity? |
+| Owning side | Which attribute determines the FK or join table when writing? |
+| `optional = false` | Is the association required to exist in the mapping? |
+| `nullable = false` | Does the FK column require non-null in the DB schema? |
+| Orphan removal | Does removing a child entity from a lifecycle-owning relationship delete the child? |
 
-`cascade = PERSIST` không thay đổi phía ownership, không sửa object graph hai chiều và không vượt qua FK/unique constraints.
+`cascade = PERSIST` does not change ownership, does not fix a bidirectional object graph, and does not bypass FK/unique constraints.
 
-## 12. Persist với entity liên kết đã tồn tại
+## 12. Persisting with an Existing Associated Entity
 
-Tạo một đơn hàng mới cho Customer đã có:
+Creating a new order for an existing `Customer`:
 
 ```java
 Customer existingCustomer =
@@ -871,30 +871,30 @@ Customer existingCustomer =
 
 if (existingCustomer == null) {
     throw new IllegalArgumentException(
-        "Khách hàng không tồn tại"
+        "Customer does not exist"
     );
 }
 
-// Giả định Order có constructor phù hợp nhận Customer.
+// Assumes Order has an appropriate constructor taking Customer.
 Order order = new Order("PO-002", existingCustomer);
 
 em.persist(order);
 ```
 
-`existingCustomer` đang managed; `order` mới cần persist. Không gọi `em.persist(existingCustomer)` lần nữa chỉ để gán FK.
+`existingCustomer` is managed; the new `order` needs to be persisted. Do not call `em.persist(existingCustomer)` again just to assign the FK.
 
-Trong trường hợp chỉ cần FK và đã biết ID, có thể dùng:
+When only the FK is needed and the ID is already known, you can use:
 
 ```java
 Customer reference =
     em.getReference(Customer.class, customerId);
 ```
 
-Provider có thể sử dụng reference/proxy mà chưa SELECT đầy đủ Customer. Nhưng `getReference` không thay thế xác thực dữ liệu/quyền truy cập và có thể chỉ báo lỗi không tồn tại khi truy cập reference hoặc flush FK. Nếu nghiệp vụ yêu cầu kiểm tra customer hiện hữu, dùng `find` hoặc kiểm tra rõ ràng.
+The provider may use a reference/proxy without immediately selecting the full `Customer`. However, `getReference` does not replace data/permission validation and may only report non-existence when the reference is accessed or the FK is flushed. If the business logic requires verifying the customer exists, use `find` or an explicit check.
 
-## 13. @PrePersist và @PostPersist trong vòng đời tạo mới
+## 13. `@PrePersist` and `@PostPersist` in the Creation Lifecycle
 
-### 13.1. @PrePersist điền metadata trước khi lưu
+### 13.1. `@PrePersist` Populates Metadata Before Saving
 
 ```java
 import jakarta.persistence.Column;
@@ -934,27 +934,27 @@ public class Note {
 }
 ```
 
-`@PrePersist` có thể được dùng để khởi tạo trạng thái đơn giản như `createdAt`. Không nên viết callback phụ thuộc việc đã có ID từ IDENTITY: ID do database tạo có thể chưa sẵn ở thời điểm callback.
+`@PrePersist` can be used to initialize simple state such as `createdAt`. Do not write callbacks that depend on already having an ID from `IDENTITY`: a database-generated ID may not yet be available at callback time.
 
-### 13.2. @PostPersist không phải after commit
+### 13.2. `@PostPersist` Is Not After Commit
 
 ```java
 @PostPersist
 void afterPersist() {
-    // Sự kiện lifecycle post-persist,
-    // KHÔNG bảo đảm transaction đã commit.
+    // Post-persist lifecycle event,
+    // DOES NOT guarantee the transaction has committed.
 }
 ```
 
-`@PostPersist` được gọi theo lifecycle persistence, nhưng thời điểm gọi có thể gắn với việc provider thực thi INSERT trong `persist`, `flush` hoặc quá trình trước commit. Sau callback, transaction vẫn có thể rollback.
+`@PostPersist` is invoked according to the persistence lifecycle, but its invocation timing may be tied to when the provider executes INSERT during `persist`, `flush`, or pre-commit processing. After the callback, the transaction can still roll back.
 
-Vì thế không dùng `@PostPersist` làm cơ chế phát email, thực hiện thanh toán hoặc publish sự kiện ngoài DB rồi mặc định chúng có thể rollback cùng transaction. Khi cần phát sau commit, dùng transaction synchronization, outbox hoặc thiết kế event tương ứng.
+Therefore, do not use `@PostPersist` to send emails, execute payments, or publish external events while assuming they can roll back with the transaction. When post-commit execution is needed, use transaction synchronization, an outbox, or an appropriate event design.
 
-Lifecycle callbacks cũng không phải nơi phù hợp để tự thực hiện query và các `EntityManager` operation phức tạp. Nên giữ callback đơn giản với state của chính entity.
+Lifecycle callbacks are also not an appropriate place to perform queries or complex `EntityManager` operations. Keep callbacks simple and focused on the entity's own state.
 
-### 13.3. Bean Validation là một tầng khác
+### 13.3. Bean Validation Is a Separate Layer
 
-Nếu ứng dụng tích hợp Jakarta Bean Validation:
+If the application integrates Jakarta Bean Validation:
 
 ```java
 @NotBlank
@@ -966,113 +966,113 @@ private String fullName;
 private String email;
 ```
 
-các constraint với import `jakarta.validation.constraints` có thể giúp kiểm tra state. Nhưng:
+constraints imported from `jakarta.validation.constraints` can help validate state. However:
 
-- Bean Validation không thay business authorization.
-- `@Column(nullable = false)` không tự kiểm tra mọi request trước persist.
-- Unique constraint tại database vẫn cần để chống race condition.
-- Lỗi có thể chỉ xuất hiện tại flush/commit.
+- Bean Validation does not replace business authorization.
+- `@Column(nullable = false)` does not automatically validate every request before persist.
+- A database unique constraint is still needed to prevent race conditions.
+- Errors may still surface only at flush/commit.
 
-## 14. Những lỗi persist thường gặp
+## 14. Common Persist Errors
 
-### 14.1. Persist entity đã tồn tại
+### 14.1. Persisting an Already Existing Entity
 
 ```java
-Country country = new Country("VN", "Việt Nam");
+Country country = new Country("VN", "Vietnam");
 
-// DB đã có row Country("VN").
+// DB already has row Country("VN").
 em.persist(country);
 ```
 
-Provider có thể ném `EntityExistsException` ngay hoặc `PersistenceException` khi flush/commit. Không dùng persist để ghi đè row cũ.
+The provider may throw `EntityExistsException` immediately or `PersistenceException` on flush/commit. Do not use persist to overwrite an existing row.
 
-### 14.2. Persist detached entity
+### 14.2. Persisting a Detached Entity
 
 ```java
 Customer detached = loadInOldContext();
 
-em.persist(detached); // Không phải thao tác reattach portable.
+em.persist(detached); // Not a portable reattach operation.
 ```
 
-Nếu muốn cập nhật, tìm managed Customer rồi sửa hoặc dùng merge khi phù hợp.
+If you want to update, find a managed `Customer` and edit it, or use `merge` when appropriate.
 
-### 14.3. Thiếu transaction
+### 14.3. Missing Transaction
 
 ```java
 EntityManager em = emf.createEntityManager();
 em.persist(new Customer("An", "an@example.com"));
 
-// Không mở/commit transaction resource-local.
+// No resource-local transaction opened/committed.
 ```
 
-Không thể xem thao tác là lưu bền vững. Với một số lifecycle/context, lời gọi persist có thể thay đổi managed state mà chưa được đồng bộ; transaction hợp lệ vẫn là điều kiện để ghi commit.
+This operation cannot be considered durably saved. In some lifecycles/contexts, calling persist may alter managed state without being synchronized; a valid transaction remains required to commit writes.
 
-### 14.4. UNIQUE/NOT NULL violation
+### 14.4. UNIQUE / NOT NULL Violation
 
-Hai Customer có cùng email có thể đều được `persist` nhận vào context, rồi chỉ một INSERT thành công khi DB kiểm tra uniqueness. Lỗi có thể phát sinh ở `flush` hoặc `commit`, không nhất thiết tại `persist`.
+Two Customers with the same email may both be accepted into the context by `persist`, and then only one INSERT succeeds when the DB checks uniqueness. Errors can occur at `flush` or `commit`, not necessarily at `persist`.
 
-### 14.5. FK tới entity chưa persist
+### 14.5. FK to an Unpersisted Entity
 
-Nếu new OrderLine tham chiếu new Product nhưng không persist/cascade Product phù hợp, flush có thể báo lỗi transient reference hoặc FK. Hãy xác định Product được tạo mới cùng transaction hay đã tồn tại để chọn cách quản lý.
+If a new `OrderLine` references a new `Product` without persisting/cascading `Product` appropriately, flush may report a transient reference or FK error. Determine whether `Product` is created in the same transaction or already exists in order to choose the right management approach.
 
-### 14.6. Constructor JPA không phù hợp
+### 14.6. Improper JPA Constructor
 
-Entity thiếu constructor không tham số public/protected theo hợp đồng entity thông thường có thể không được provider khởi tạo đúng. Hãy giữ constructor phù hợp, dù constructor nghiệp vụ có kiểm tra điều kiện riêng.
+An entity lacking a public/protected no-arg constructor as required by the standard entity contract may not be instantiated properly by the provider. Keep an appropriate constructor, even when business constructors enforce their own validations.
 
-### 14.7. Rollback xong tiếp tục dùng context cũ
+### 14.7. Reusing the Old Context After Rollback
 
-Sau lỗi persistence/rollback, state trong context có thể khác DB. Không mặc định retry ngay trên cùng context và object graph; cần tạo unit of work mới khi thiết kế retry.
+After a persistence/rollback error, context state may diverge from the DB. Do not assume retrying immediately on the same context and object graph is safe; create a new unit of work when designing retries.
 
-### 14.8. `persist` lặp lại trên cùng managed instance
+### 14.8. Repeated `persist` on the Same Managed Instance
 
 ```java
 em.persist(customer);
 em.persist(customer);
 ```
 
-Nếu entity đã managed, lời gọi thêm không có nghĩa tạo thêm một row. Tuy nhiên cascade PERSIST có thể vẫn được áp dụng theo mapping; không cần gọi persist lặp lại mỗi lần sửa.
+If an entity is already managed, an extra call does not mean creating another row. However, cascade PERSIST may still be applied per mapping; there is no need to call persist repeatedly after every edit.
 
-## 15. Unique constraint và tạo entity đồng thời
+## 15. Unique Constraints and Concurrent Entity Creation
 
-Giả sử hai request cùng tạo email `an@example.com`:
+Suppose two requests concurrently create email `an@example.com`:
 
 ```text
 Transaction A                  Transaction B
 ----------------------------   ----------------------------
-SELECT kiểm tra email rỗng     SELECT kiểm tra email rỗng
+SELECT checks email empty      SELECT checks email empty
 new Customer A                 new Customer B
 persist(A)                     persist(B)
-INSERT email trùng             INSERT email trùng
-commit                         commit hoặc UNIQUE conflict
+INSERT duplicate email         INSERT duplicate email
+commit                         commit or UNIQUE conflict
 ```
 
-Việc kiểm tra `existsByEmail` trước persist không bảo đảm tính duy nhất khi có concurrency. Cần:
+Checking `existsByEmail` before persist does not guarantee uniqueness under concurrency. You need:
 
-1. Unique constraint ở DB.
-2. Validation thân thiện ở service nhưng không coi pre-check là bảo đảm tuyệt đối.
-3. Xử lý constraint conflict tại transaction boundary, quy đổi thành lỗi nghiệp vụ.
-4. Không retry mù quáng trên context đã lỗi.
-5. Nếu cần upsert thực sự, dùng cơ chế DB/locking/transaction được thiết kế riêng.
+1. A unique constraint in the DB.
+2. Friendly validation in the service, without treating pre-checks as an absolute guarantee.
+3. Handling constraint conflicts at the transaction boundary, translating them into business errors.
+4. No blind retries on a failed context.
+5. If true upsert is needed, use a dedicated DB/locking/transaction mechanism.
 
-`persist` không phải atomic upsert. Nó có nghĩa “tạo mới entity” trong lifecycle JPA.
+`persist` is not an atomic upsert. It means "create a new entity" in the JPA lifecycle.
 
-## 16. Flush mode và thời điểm INSERT
+## 16. Flush Mode and INSERT Timing
 
-JPA có:
+JPA provides:
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 em.setFlushMode(FlushModeType.COMMIT);
 ```
 
-Tổng quan:
+Overview:
 
-| Flush mode | Ý nghĩa |
+| Flush mode | Meaning |
 |---|---|
-| `AUTO` | Provider bảo đảm thay đổi liên quan được phản ánh trong những query phù hợp, có thể flush trước query hoặc dùng cơ chế khác |
-| `COMMIT` | Đồng bộ ở commit là trọng tâm; cách query trước commit thấy thay đổi chưa flush không được xác định hoàn toàn portable |
+| `AUTO` | Provider ensures relevant changes are reflected in appropriate queries; may flush before queries or use another mechanism |
+| `COMMIT` | Synchronization at commit is the focus; whether queries before commit see unflushed changes is not fully portable |
 
-Ví dụ:
+Example:
 
 ```java
 em.persist(new Customer("An", "an@example.com"));
@@ -1083,13 +1083,13 @@ long count = em.createQuery(
 ).getSingleResult();
 ```
 
-Không suy ra chính xác query có thấy row mới hay đã phát SQL nào mà không biết transaction, strategy, flush mode và provider. `FlushModeType.AUTO` giúp bảo đảm ngữ nghĩa truy vấn theo contract, nhưng không quy định một danh sách SQL cố định.
+Do not deduce precisely whether the query sees the new row or which SQL statements ran without knowing the transaction, strategy, flush mode, and provider. `FlushModeType.AUTO` helps guarantee query semantics per contract, but does not mandate a fixed SQL sequence.
 
-**Điều không đổi:** transaction phải commit thành công để thay đổi được xác nhận; flush mode không tạo autocommit cho persist.
+**What never changes:** the transaction must commit successfully for changes to be confirmed; flush mode does not create autocommit for persist.
 
-## 17. Persist số lượng lớn và quản lý persistence context
+## 17. Persisting Large Volumes and Managing the Persistence Context
 
-Import hàng chục nghìn entity:
+Importing tens of thousands of entities:
 
 ```java
 for (int i = 0; i < 100_000; i++) {
@@ -1100,9 +1100,9 @@ for (int i = 0; i < 100_000; i++) {
 }
 ```
 
-Nếu tất cả được giữ managed trong một context, bộ nhớ có thể tăng vì entity instances, identity map, snapshots và pending operations.
+If all are kept managed in one context, memory can grow due to entity instances, identity maps, snapshots, and pending operations.
 
-Một hướng với transaction đang mở:
+One approach within an open transaction:
 
 ```java
 int batchSize = 100;
@@ -1123,18 +1123,18 @@ em.flush();
 em.clear();
 ```
 
-`flush` đồng bộ pending changes; `clear` detach managed entities để hạn chế kích thước context. Tuy nhiên:
+`flush` synchronizes pending changes; `clear` detaches managed entities to bound context size. However:
 
-- `clear` trước khi flush có thể làm mất pending changes.
-- `clear` detach **mọi** entity, kể cả instance khác service còn cần.
-- Flush/clear không commit hoặc rút ngắn một transaction dài.
-- Nếu chia thành nhiều transaction theo batch, phải chấp nhận commit từng phần.
-- IDENTITY có thể làm giảm lợi ích JDBC insert batching trong một số provider.
-- Batch size tối ưu phụ thuộc database, driver, schema và workload; cần đo thay vì đoán.
+- `clear` before flush can lose pending changes.
+- `clear` detaches **every** entity, including other instances the service may still need.
+- Flush/clear does not commit or shorten a long transaction.
+- If splitting into multiple batch transactions, you must accept partial commits.
+- `IDENTITY` may reduce JDBC insert batching benefits in some providers.
+- Optimal batch size depends on database, driver, schema, and workload; measure rather than guess.
 
-## 18. Tạo entity và side effect ngoài database
+## 18. Creating Entities and External Side Effects Outside the Database
 
-Một ví dụ nguy hiểm:
+A risky example:
 
 ```java
 em.persist(customer);
@@ -1142,20 +1142,20 @@ emailService.sendWelcome(customer.getEmail());
 tx.commit();
 ```
 
-Email gửi ra hệ thống ngoài không rollback cùng transaction DB. Nếu commit thất bại, email có thể vẫn được gửi.
+An email sent to an external system does not roll back with the DB transaction. If commit fails, the email may still have been sent.
 
-Các hướng giải quyết:
+Solutions:
 
-- Phát side effect sau khi transaction commit thành công bằng cơ chế synchronization của framework.
-- Dùng **transactional outbox**: ghi row sự kiện vào DB cùng transaction tạo Customer; worker phát message sau.
-- Dùng idempotency và retry để tránh gửi lặp.
-- Với hệ thống phân tán phức tạp, thiết kế compensation/saga theo nghiệp vụ.
+- Emit side effects after the transaction commits successfully using the framework's synchronization mechanism.
+- Use a **transactional outbox**: write an event row to the DB in the same transaction that creates `Customer`; a worker publishes the message afterward.
+- Use idempotency and retries to prevent duplicate sends.
+- For complex distributed systems, design compensation/sagas according to business rules.
 
-`@PostPersist` không phải after-commit hook; không dựa vào callback để bảo đảm hệ thống ngoài đồng bộ nguyên tử với database.
+`@PostPersist` is not an after-commit hook; do not rely on callbacks to guarantee external systems synchronize atomically with the database.
 
-## 19. Kiểm thử trạng thái managed và dữ liệu đã lưu
+## 19. Testing Managed State and Saved Data
 
-### 19.1. Chỉ kiểm tra contains là chưa đủ
+### 19.1. Checking `contains` Alone Is Not Enough
 
 ```java
 Customer customer = new Customer("An", "an@example.com");
@@ -1165,9 +1165,9 @@ em.persist(customer);
 boolean after = em.contains(customer);   // true
 ```
 
-Đây là kiểm tra **lifecycle state**, không phải chứng minh row đã commit.
+This checks **lifecycle state**, not proof that the row committed.
 
-### 19.2. Đọc lại trong cùng context có thể lấy first-level cache
+### 19.2. Re-reading in the Same Context Can Hit the First-Level Cache
 
 ```java
 em.persist(customer);
@@ -1177,15 +1177,15 @@ Customer same = em.find(Customer.class, customer.getId());
 System.out.println(same == customer); // true
 ```
 
-`find` có thể lấy chính managed instance từ persistence context. Để kiểm chứng dữ liệu bền vững:
+`find` can return the same managed instance from the persistence context. To verify durable persistence:
 
-1. Commit transaction tạo mới.
-2. Kết thúc hoặc clear context phù hợp.
-3. Mở EntityManager mới.
-4. Đọc lại theo ID và so sánh dữ liệu.
-5. Kiểm tra constraint và relationship thực tế khi cần.
+1. Commit the creation transaction.
+2. End or clear the context appropriately.
+3. Open a new `EntityManager`.
+4. Read back by ID and compare data.
+5. Check actual constraints and relationships when needed.
 
-### 19.3. Mẫu kiểm tra sau commit
+### 19.3. Post-Commit Verification Pattern
 
 ```java
 Long createdId;
@@ -1222,7 +1222,7 @@ try {
 
     if (reloaded == null) {
         throw new AssertionError(
-            "Không tìm thấy Customer sau commit"
+            "Customer not found after commit"
         );
     }
 } finally {
@@ -1230,123 +1230,123 @@ try {
 }
 ```
 
-Đây là mã minh họa, chưa thay thế test framework, cleanup hoặc transaction isolation của môi trường kiểm thử. Test thực tế cũng cần dữ liệu đầu vào duy nhất giữa các lần chạy và xử lý rollback như mong muốn.
+This is illustrative code, not a replacement for a test framework, cleanup, or test environment transaction isolation. Real tests also need unique inputs across runs and intentional rollback handling.
 
-### 19.4. Quan sát SQL log
+### 19.4. Observing SQL Logs
 
-SQL logging của Hibernate hoặc provider khác giúp thấy:
+SQL logging from Hibernate or another provider helps reveal:
 
-- Provider lấy ID khi nào.
-- `INSERT` xảy ra ở persist, flush hay commit.
-- Có thêm SQL sequence/table generator không.
-- Cascade có ghi entity con không.
-- Constraint violation xuất hiện tại bước nào.
+- When the provider obtains the ID.
+- Whether `INSERT` occurs at persist, flush, or commit.
+- Whether extra sequence/table generator SQL is issued.
+- Whether cascades write child entities.
+- At which step constraint violations occur.
 
-Các log khác nhau giữa Hibernate/EclipseLink, phiên bản và dialect là bình thường. Đừng biến log một môi trường thành “luật chung” của JPA.
+Log differences across Hibernate/EclipseLink, versions, and dialects are normal. Do not turn one environment's logs into a "universal rule" of JPA.
 
-## 20. Những ngộ nhận phổ biến về persist
+## 20. Common Misconceptions About Persist
 
-### 20.1. “Persist luôn INSERT và commit ngay”
+### 20.1. "Persist Always INSERTs and Commits Immediately"
 
-**Sai.** Persist đưa entity mới vào managed lifecycle. SQL và commit là các bước riêng.
+**False.** Persist puts a new entity into the managed lifecycle. SQL and commit are separate steps.
 
-### 20.2. “Persist trả entity được lưu”
+### 20.2. "Persist Returns the Saved Entity"
 
-**Sai.** `EntityManager.persist` trả `void`; chính instance được truyền vào trở thành managed nếu hợp lệ.
+**False.** `EntityManager.persist` returns `void`; the passed-in instance itself becomes managed if valid.
 
-### 20.3. “Đã có ID là đã commit”
+### 20.3. "Having an ID Means It Is Committed"
 
-**Sai.** ID có thể đến từ sequence, UUID, IDENTITY trước commit hoặc do ứng dụng tự gán.
+**False.** An ID can come from a sequence, UUID, `IDENTITY` before commit, or application assignment.
 
-### 20.4. “Phải gọi persist mỗi khi sửa entity”
+### 20.4. "You Must Call Persist Every Time You Modify an Entity"
 
-**Sai.** Managed entity được dirty-check, không cần persist lại sau mỗi setter.
+**False.** Managed entities are dirty-checked; there is no need to re-persist after each setter.
 
-### 20.5. “Có thể dùng persist để cập nhật detached entity”
+### 20.5. "You Can Use Persist to Update a Detached Entity"
 
-**Sai.** Persist dành cho new entity; detached cần find/merge và logic cập nhật đúng.
+**False.** Persist is for new entities; detached entities require `find`/`merge` and proper update logic.
 
-### 20.6. “Persist và merge khác nhau chỉ ở tên”
+### 20.6. "Persist and Merge Differ Only in Name"
 
-**Sai.** Persist quản lý instance mới; merge trả managed instance đã copy state.
+**False.** Persist manages the new instance; merge returns a managed instance with copied state.
 
-### 20.7. “Flush rồi thì rollback không thể hủy row”
+### 20.7. "Once Flushed, Rollback Cannot Cancel the Row"
 
-**Sai.** Flush không đồng nghĩa commit.
+**False.** Flush does not mean commit.
 
-### 20.8. “Không cần transaction khi persist”
+### 20.8. "No Transaction Is Needed When Persisting"
 
-**Sai về kết quả bền vững.** Phải có transaction hợp lệ để ghi/commit dữ liệu.
+**False for durable results.** A valid transaction is required to write/commit data.
 
-### 20.9. “Mọi object liên kết sẽ tự persist”
+### 20.9. "Every Linked Object Automatically Persists"
 
-**Sai.** Chỉ những entity được persist rõ ràng hoặc cascade phù hợp mới vào lifecycle managed theo thao tác đó.
+**False.** Only explicitly persisted entities or appropriately cascaded ones enter the managed lifecycle through that operation.
 
-### 20.10. “Cascade PERSIST quyết định phía sở hữu FK”
+### 20.10. "Cascade PERSIST Determines the FK Owning Side"
 
-**Sai.** Cascade và owning side khác mục đích; FK vẫn dựa trên owning association.
+**False.** Cascade and owning side serve different purposes; the FK still depends on the owning association.
 
-### 20.11. “CascadeType.ALL luôn thuận tiện và an toàn”
+### 20.11. "CascadeType.ALL Is Always Convenient and Safe"
 
-**Sai.** Nó gồm REMOVE, có thể xóa nhầm entity độc lập như Product/Role.
+**False.** It includes `REMOVE`, which can accidentally delete independent entities like `Product`/`Role`.
 
-### 20.12. “@PrePersist chắc chắn có ID do IDENTITY sinh”
+### 20.12. "`@PrePersist` Definitely Has an IDENTITY-Generated ID"
 
-**Sai.** Với IDENTITY, ID có thể chưa sẵn ở `@PrePersist`.
+**False.** With `IDENTITY`, the ID may not yet be ready in `@PrePersist`.
 
-### 20.13. “@PostPersist là sau commit”
+### 20.13. "`@PostPersist` Means After Commit"
 
-**Sai.** Callback lifecycle có thể chạy trước commit, transaction vẫn có thể rollback.
+**False.** Lifecycle callbacks can run before commit, and the transaction can still roll back.
 
-### 20.14. “Unique constraint luôn được kiểm tra ở lời gọi persist”
+### 20.14. "Unique Constraints Are Always Checked at the Persist Call"
 
-**Sai.** Lỗi có thể chỉ xuất hiện ở flush/commit khi thực thi SQL.
+**False.** Errors may only appear at flush/commit when SQL executes.
 
-### 20.15. “contains true chứng minh row tồn tại”
+### 20.15. "`contains` True Proves the Row Exists"
 
-**Sai.** `contains` kiểm tra managed instance trong context.
+**False.** `contains` checks whether the instance is managed in the context.
 
-### 20.16. “Hai new Customer cùng email sẽ được JPA tự gộp”
+### 20.16. "Two New Customers with the Same Email Will Be Auto-Merged by JPA"
 
-**Sai.** JPA không dùng email tự gộp new instances. Uniqueness thuộc DB constraint/business logic.
+**False.** JPA does not merge new instances by email. Uniqueness belongs to DB constraints/business logic.
 
-### 20.17. “Rollback xong cứ retry trên cùng context”
+### 20.17. "After Rollback, Just Retry on the Same Context"
 
-**Không nên giả định.** Exception persistence có thể khiến context/transaction không còn trạng thái đáng tin cho lần ghi mới.
+**Should not be assumed.** A persistence exception can leave the context/transaction in an unreliable state for a new write.
 
-### 20.18. “Clear sau persist sẽ lưu mọi thứ rồi dọn bộ nhớ”
+### 20.18. "Clear After Persist Saves Everything and Cleans Memory"
 
-**Sai.** `clear` detach entities; pending changes chưa flush có thể mất.
+**False.** `clear` detaches entities; unflushed pending changes can be lost.
 
-### 20.19. “Có thể gọi persist trong callback để orchestration cả graph”
+### 20.19. "You Can Call Persist Inside a Callback to Orchestrate a Whole Graph"
 
-**Không portable và khó kiểm soát.** Nên để orchestration nhiều entity ở service/domain.
+**Non-portable and hard to control.** Multi-entity orchestration belongs in the service/domain layer.
 
-### 20.20. “Một test gọi persist không lỗi thì dữ liệu đã lưu bền vững”
+### 20.20. "A Test Calling Persist Without Errors Means Data Is Durably Saved"
 
-**Sai.** Cần kiểm tra commit và đọc lại từ context mới khi mục tiêu là persistence.
+**False.** You need to verify commit and read back from a new context when testing persistence.
 
-## 21. Quy trình tạo mới entity trong ứng dụng thực tế
+## 21. Workflow for Creating a New Entity in a Real Application
 
 ```text
-           Nhận yêu cầu tạo mới
+           Receive creation request
                     |
                     v
-       Kiểm tra dữ liệu và quyền
+       Validate data and permissions
                     |
                     v
-       Bắt đầu transaction phù hợp
+        Start appropriate transaction
                     |
                     v
-        Tải các reference đã tồn tại
-        (Customer/Product/Role...) nếu có
+         Load existing references
+         (Customer/Product/Role...) if any
                     |
                     v
-             new Entity(...)
+              new Entity(...)
                     |
                     v
-         Thiết lập association hợp lệ
-         + cập nhật owning side
+         Set valid associations
+         + update owning side
                     |
                     v
               em.persist(root)
@@ -1354,37 +1354,37 @@ Các log khác nhau giữa Hibernate/EclipseLink, phiên bản và dialect là b
            +--------+--------+
            |                 |
            v                 v
-    cascade PERSIST    persist rõ ràng entity
-    với thành phần     mới độc lập nếu cần
-    cùng lifecycle
+    cascade PERSIST    explicitly persist
+    for same-lifecycle new independent
+    components         entities if needed
            |                 |
            +--------+--------+
                     |
                     v
-          flush nếu thật sự cần
+          flush if truly needed
                     |
                     v
-             commit thành công?
+             commit succeeded?
                /           \
-             Không         Có
+             No            Yes
               |             |
               v             v
-        rollback và      Trả ID/DTO
-        xử lý lỗi       /phát event sau commit
+        rollback and     Return ID/DTO
+        handle error     /emit post-commit event
 ```
 
-Khi xây dựng service, hãy tách rõ trách nhiệm:
+When building a service, clearly separate responsibilities:
 
-- Constructor/factory tạo trạng thái ban đầu hợp lệ.
-- Service kiểm tra quyền và những business invariant cần query database.
-- JPA quản lý managed state, cascade và SQL đồng bộ.
-- Database constraints bảo vệ tính toàn vẹn trước cạnh tranh.
-- Transaction boundary quyết định xác nhận hay rollback.
-- API trả DTO hoặc ID sau thao tác thành công; không dựa vào entity được persist như bằng chứng commit khi transaction chưa kết thúc.
+- Constructors/factories create a valid initial state.
+- Services check permissions and business invariants that require database queries.
+- JPA manages managed state, cascades, and SQL synchronization.
+- Database constraints protect integrity under concurrency.
+- Transaction boundaries determine commit or rollback.
+- APIs return a DTO or ID after a successful operation; do not rely on a persisted entity as proof of commit before the transaction finishes.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài 1: Chọn thao tác để tạo Customer
+### Exercise 1: Choosing the Operation to Create a Customer
 
 ```java
 Customer customer = new Customer(
@@ -1393,11 +1393,11 @@ Customer customer = new Customer(
 );
 ```
 
-**Câu hỏi:** Thao tác JPA nào phù hợp để tạo row mới?
+**Question:** Which JPA operation is appropriate to create a new row?
 
-**Gợi ý:** Trong transaction hợp lệ, gọi `em.persist(customer)`. Sau persist hợp lệ, instance customer trở thành managed; commit xác nhận row.
+**Hint:** Within a valid transaction, call `em.persist(customer)`. After a valid persist, the `customer` instance becomes managed; commit confirms the row.
 
-### Bài 2: Đã có ID có phải đã commit?
+### Exercise 2: Does Having an ID Mean Committed?
 
 ```java
 tx.begin();
@@ -1407,64 +1407,64 @@ Long id = customer.getId();
 tx.rollback();
 ```
 
-**Gợi ý:** Không. ID có thể có trước commit. Rollback không xác nhận row.
+**Hint:** No. An ID may exist before commit. Rollback does not confirm the row.
 
-### Bài 3: Hai Customer trùng email
+### Exercise 3: Two Customers with Duplicate Email
 
 ```java
 em.persist(new Customer("Lan A", "lan@example.com"));
 em.persist(new Customer("Lan B", "lan@example.com"));
 ```
 
-**Gợi ý:** Unique constraint ở DB có thể khiến một INSERT thất bại. JPA không gộp theo email.
+**Hint:** A DB unique constraint may cause one INSERT to fail. JPA does not merge by email.
 
-### Bài 4: Persist detached
+### Exercise 4: Persisting a Detached Entity
 
 ```java
 Customer detached = loadInAnotherRequest();
 em.persist(detached);
 ```
 
-**Gợi ý:** Persist dành cho new entity; cập nhật detached bằng find managed rồi áp thay đổi hoặc merge phù hợp.
+**Hint:** Persist is for new entities; update detached entities by finding a managed entity and applying changes, or merging appropriately.
 
-### Bài 5: Persist Order cùng OrderLine
+### Exercise 5: Persisting Order with OrderLine
 
 ```java
 @OneToMany(mappedBy = "order", cascade = CascadeType.PERSIST)
 private List<OrderLine> lines;
 ```
 
-**Câu hỏi:** Vì sao cần `line.order = order` khi đã có cascade?
+**Question:** Why is `line.order = order` still needed when cascade is present?
 
-**Gợi ý:** Cascade truyền lifecycle persist. FK `order_id` do owning side `OrderLine.order` quyết định.
+**Hint:** Cascade propagates the persist lifecycle. The `order_id` FK is governed by the owning side `OrderLine.order`.
 
-### Bài 6: Product đã tồn tại
+### Exercise 6: Existing Product
 
-`OrderLine` mới tham chiếu Product hiện hữu.
+A new `OrderLine` references an existing `Product`.
 
-**Gợi ý:** Tìm Product managed/reference theo ID, không cascade PERSIST vào Product danh mục chỉ để tạo OrderLine mới.
+**Hint:** Find a managed `Product`/reference by ID; do not cascade PERSIST onto catalog `Product` just to create a new `OrderLine`.
 
-### Bài 7: Số INSERT với IDENTITY
+### Exercise 7: Number of INSERTs with IDENTITY
 
 ```java
 em.persist(customer);
-customer.rename("Tên cuối");
+customer.rename("Final Name");
 em.flush();
 ```
 
-**Gợi ý:** Không chắc chỉ một INSERT. Provider có thể INSERT sớm để lấy ID rồi UPDATE sau khi đổi name; phải quan sát SQL thật.
+**Hint:** Not guaranteed to be just one INSERT. The provider may INSERT early to get the ID and then UPDATE after renaming; observe actual SQL.
 
-### Bài 8: @PrePersist có dùng gửi email không?
+### Exercise 8: Should `@PrePersist` Send Emails?
 
-**Gợi ý:** Không nên. Callback không bảo đảm transaction commit. Dùng after-commit hoặc transactional outbox.
+**Hint:** Should not. Callbacks do not guarantee transaction commit. Use after-commit hooks or a transactional outbox.
 
-### Bài 9: Kiểm tra exists trước persist đã đủ?
+### Exercise 9: Is Checking exists Before Persist Enough?
 
-Hai transaction đều thấy email chưa tồn tại rồi cùng insert.
+Two transactions both see the email does not exist yet and both insert.
 
-**Gợi ý:** Chưa đủ; cần DB unique constraint và xử lý conflict.
+**Hint:** Not enough; a DB unique constraint and conflict handling are needed.
 
-### Bài 10: Đọc lại trong cùng context
+### Exercise 10: Re-reading in the Same Context
 
 ```java
 em.persist(customer);
@@ -1472,24 +1472,24 @@ em.flush();
 Customer same = em.find(Customer.class, customer.getId());
 ```
 
-**Gợi ý:** `find` có thể trả managed instance từ first-level cache. Muốn chứng minh đã commit, dùng context mới đọc sau commit.
+**Hint:** `find` can return the managed instance from the first-level cache. To prove commit, use a new context to read after commit.
 
-### Bài 11: Clear trước flush
+### Exercise 11: Clear Before Flush
 
 ```java
 em.persist(customer);
 em.clear();
 ```
 
-**Gợi ý:** Clear có thể làm mất pending changes chưa flush. Với batch processing, cần flush rồi clear và quản lý transaction.
+**Hint:** Clear can lose unflushed pending changes. In batch processing, flush then clear and manage the transaction.
 
-### Bài 12: Persist khác upsert
+### Exercise 12: Persist vs. Upsert
 
-Database đã có Country code VN, ứng dụng tạo Country mới cũng có code VN.
+The database already has Country code `VN`; the application creates a new `Country` also with code `VN`.
 
-**Gợi ý:** Persist không tự update row cũ; có thể gây lỗi khóa chính. Upsert đòi hỏi workflow hoặc cơ chế DB phù hợp.
+**Hint:** Persist does not automatically update old rows; it can cause a primary key error. Upsert requires an appropriate workflow or DB mechanism.
 
-### Bài 13: Ý nghĩa contains
+### Exercise 13: Meaning of contains
 
 ```java
 boolean before = em.contains(customer);
@@ -1497,41 +1497,41 @@ em.persist(customer);
 boolean after = em.contains(customer);
 ```
 
-**Gợi ý:** Với entity mới hợp lệ, trước false và sau true. Đây là trạng thái managed, không phải trạng thái commit.
+**Hint:** For a valid new entity, false before and true after. This is managed state, not committed state.
 
-### Bài 14: Spring Data save
+### Exercise 14: Spring Data save
 
 ```java
 customerRepository.save(customer);
 ```
 
-**Gợi ý:** `save` không phải method chuẩn của EntityManager; Spring Data có thể chọn persist hoặc merge theo metadata nhận biết entity mới.
+**Hint:** `save` is not a standard `EntityManager` method; Spring Data may choose persist or merge based on new-entity detection metadata.
 
-### Bài 15: Phát thông báo trước commit
+### Exercise 15: Emitting Notifications Before Commit
 
-Service persist Customer, gửi mail chào mừng rồi commit thất bại.
+A service persists `Customer`, sends a welcome email, and then commit fails.
 
-**Gợi ý:** Phát sau commit hoặc ghi outbox trong cùng transaction, sau đó phát message có retry/idempotency.
+**Hint:** Emit after commit or write to an outbox in the same transaction, then publish the message with retry/idempotency.
 
-## 23. Ghi nhớ cuối bài
+## 23. Final Summary Notes
 
-| Câu hỏi | Câu trả lời |
+| Question | Answer |
 |---|---|
-| Đối tượng mới có state gì? | New/transient |
-| Dùng API nào để lưu entity mới? | `EntityManager.persist(entity)` |
-| `persist` trả về gì? | `void` |
-| Instance nào trở thành managed? | Chính instance được persist nếu hợp lệ |
-| SQL INSERT có luôn chạy tại persist? | Không; phụ thuộc ID strategy, provider, flush và transaction |
-| ID có thể có trước commit không? | Có |
-| `contains(entity)` có chứng minh commit? | Không |
-| Lúc nào dữ liệu được xác nhận? | Commit transaction thành công |
-| Sau persist sửa field có phải persist lại? | Không nếu entity vẫn managed |
-| Entity detached có nên dùng persist để cập nhật? | Không; dùng find/merge phù hợp |
-| Persist entity con như thế nào? | Persist rõ ràng hoặc cascade PERSIST được cấu hình đúng |
-| Cascade có tự đặt FK? | Không; owning side phải đúng |
-| `@PostPersist` có phải after commit? | Không |
-| `flush` có thay commit không? | Không |
-| Cần DB unique constraint dù đã validate? | Có, để bảo vệ concurrency |
-| Persist nhiều row có thể tăng bộ nhớ? | Có; cân nhắc flush/clear theo batch |
+| What state does a new object have? | New/transient |
+| Which API saves a new entity? | `EntityManager.persist(entity)` |
+| What does `persist` return? | `void` |
+| Which instance becomes managed? | The persisted instance itself if valid |
+| Does SQL INSERT always run at persist? | No; depends on ID strategy, provider, flush, and transaction |
+| Can an ID exist before commit? | Yes |
+| Does `contains(entity)` prove commit? | No |
+| When is data confirmed? | Successful transaction commit |
+| After persist, must you re-persist on field changes? | No, if the entity remains managed |
+| Should persist be used to update a detached entity? | No; use appropriate find/merge |
+| How are child entities persisted? | Explicit persist or properly configured cascade PERSIST |
+| Does cascade automatically set the FK? | No; the owning side must be set properly |
+| Is `@PostPersist` after commit? | No |
+| Does `flush` replace commit? | No |
+| Is a DB unique constraint needed despite validation? | Yes, to protect under concurrency |
+| Can persisting many rows increase memory usage? | Yes; consider batched flush/clear |
 
-**Kết luận:** `EntityManager.persist` là thao tác cốt lõi để **đưa một entity mới vào persistence context** và bắt đầu vòng đời managed của nó trong JPA. Từ đó provider có thể theo dõi state, sinh ID và thực thi INSERT theo mapping/transaction. Tuy nhiên, **managed không đồng nghĩa INSERT đã chạy, INSERT không đồng nghĩa commit và có ID không đồng nghĩa lưu thành công**. Khi kết hợp transaction hợp lệ, cascade có chủ đích, owning side nhất quán, ràng buộc database và kiểm tra kết quả sau commit, việc tạo entity mới bằng `persist` sẽ rõ ràng, dễ dự đoán và an toàn hơn.
+**Conclusion:** `EntityManager.persist` is the core operation to **bring a new entity into a persistence context** and begin its managed lifecycle in JPA. From there, the provider can track state, generate IDs, and execute INSERTs according to mapping/transaction rules. However, **managed does not mean INSERT has run, INSERT does not mean committed, and having an ID does not mean successfully saved**. When combined with valid transactions, intentional cascades, consistent owning sides, database constraints, and post-commit verification, creating new entities with `persist` becomes clear, predictable, and safer.

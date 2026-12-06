@@ -1,27 +1,27 @@
-# Đo tải cơ sở dữ liệu, cache và kết nối tới dịch vụ ngoài
+# Measuring Database, Cache, and External Service Load
 
-Backstage là một ứng dụng tổng hợp nhiều backend plugin và hệ thống tích hợp. Một thao tác tưởng như đơn giản trên portal, chẳng hạn tìm service trong Software Catalog, mở TechDocs hoặc chạy Software Template, có thể tạo truy vấn database, đọc cache, gọi Git provider, tải nội dung repository và tương tác với nhiều dịch vụ bên ngoài. Khi portal chậm, CPU của Backstage chưa chắc là nguyên nhân; bottleneck có thể nằm ở connection pool, query database, cache miss, DNS/TLS, API quota hoặc dịch vụ phụ thuộc.
+Backstage is an application combining many backend plugins and integrated systems. A seemingly simple action on the portal—such as searching for a service in the Software Catalog, opening TechDocs, or running a Software Template—can trigger database queries, cache reads, Git provider calls, repository fetches, and interactions with multiple external services. When the portal slows down, Backstage CPU is not always the culprit; the bottleneck may sit in the connection pool, database queries, cache misses, DNS/TLS, API quotas, or downstream dependencies.
 
-Bài học này thuộc chương **Quan sát và hiệu năng** của module DEVOPS_BACKSTAGE. Module hướng dẫn xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn. Người học sẽ đo tải database, cache và kết nối tới dịch vụ ngoài trong kiến trúc Backstage; xây baseline, đọc metric/log/trace, xác định bottleneck, ước lượng capacity và kiểm chứng bằng bài load test có kiểm soát.
+This lesson belongs to the **Observability and Performance** chapter of the DEVOPS_BACKSTAGE module. The module teaches building a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, alongside plugin development, DevOps tool integration, identity management, and secure portal deployment. Learners will measure database, cache, and external service load in a Backstage architecture; build baselines, read metrics/logs/traces, pinpoint bottlenecks, estimate capacity, and validate with controlled load tests.
 
-## 1. Mục tiêu thực hành
+## 1. Practical Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân rã một thao tác Backstage thành các bước frontend, backend plugin và dependency.
-2. Đo database connection pool, query latency, active sessions, lock wait và transaction.
-3. Đánh giá cache hit/miss, latency, eviction, memory và tính đúng đắn của invalidation.
-4. Đo outbound connection tới Git provider, Kubernetes API, object storage, identity provider và dịch vụ khác.
-5. Phân biệt latency của ứng dụng với latency của dependency.
-6. Dùng metrics, structured logs và distributed traces để tìm bottleneck.
-7. Ước lượng connection budget, concurrency và headroom.
-8. Thiết kế load test phản ánh hành vi thực tế của developer portal.
-9. Đề xuất tuning an toàn cho pool, cache, timeout, retry và concurrency.
-10. Xác minh hiệu quả sau thay đổi bằng cùng workload và cùng cửa sổ đo.
+1. Break a Backstage operation down into frontend, backend plugin, and dependency steps.
+2. Measure database connection pools, query latency, active sessions, lock waits, and transactions.
+3. Evaluate cache hit/miss ratios, latency, evictions, memory, and invalidation correctness.
+4. Measure outbound connections to Git providers, Kubernetes APIs, object storage, identity providers, and other services.
+5. Separate application latency from dependency latency.
+6. Use metrics, structured logs, and distributed traces to pinpoint bottlenecks.
+7. Estimate connection budgets, concurrency, and headroom.
+8. Design load tests reflecting realistic developer portal behavior.
+9. Propose safe tuning for pools, caches, timeouts, retries, and concurrency.
+10. Verify improvements after changes using matching workloads and measurement windows.
 
-## 2. Vì sao phải đo cả ba nhóm dependency?
+## 2. Why Measure All Three Dependency Groups?
 
-Backstage backend thường dựa vào database để lưu trạng thái Catalog, Scaffolder và dữ liệu plugin; cache để tránh tính toán hoặc truy vấn lặp; và các kết nối outbound để lấy thông tin từ hệ thống khác.
+The Backstage backend typically relies on a database to store Catalog state, Scaffolder state, and plugin data; a cache to avoid repeated computation or queries; and outbound connections to fetch data from external systems.
 
 ~~~mermaid
 flowchart TD
@@ -37,127 +37,127 @@ flowchart TD
     P --> O["Other External Services"]
 ~~~
 
-Các triệu chứng có thể giống nhau nhưng nguyên nhân khác nhau:
+Symptoms can look identical while root causes differ:
 
-- Database pool cạn: request chờ lấy connection dù query thực tế nhanh.
-- Query chậm: connection đã được cấp nhưng database mất nhiều thời gian xử lý.
-- Cache miss tăng: request phải đọc database hoặc gọi dịch vụ ngoài nhiều hơn.
-- Cache stale: portal phản hồi nhanh nhưng hiển thị metadata cũ.
-- External API chậm: backend giữ connection và worker lâu hơn, kéo theo pool cạn.
-- Rate limit: Git provider trả 429, retry làm tăng thêm tải.
-- DNS/TLS lỗi: kết nối thất bại trước khi request tới ứng dụng đích.
+- Exhausted database pool: requests wait for a connection even though actual queries are fast.
+- Slow queries: connections are granted, but the database takes a long time to execute.
+- Rising cache misses: requests fall back to hitting the database or calling external services more often.
+- Stale cache: the portal responds quickly, but shows outdated metadata.
+- Slow external APIs: the backend holds connections and workers longer, eventually draining the pool.
+- Rate limits: Git providers return 429, and retries amplify load.
+- DNS/TLS errors: connections fail before reaching the target application.
 
-Nếu chỉ nhìn CPU hoặc request latency tổng, nhóm khó phân biệt các trường hợp này. Cần đo riêng từng hop và liên kết chúng bằng trace/correlation ID.
+Looking solely at CPU or total request latency makes it hard to tell these cases apart. Measure each hop individually and link them via trace/correlation IDs.
 
-## 3. Mô hình tải của developer portal
+## 3. Developer Portal Workload Model
 
-Không phải mọi thao tác Backstage đều tạo tải giống nhau.
+Not every Backstage action generates the same load.
 
-| Hành vi | Công việc backend có thể phát sinh | Dependency thường liên quan |
+| Action | Potential backend work | Commonly involved dependencies |
 | --- | --- | --- |
-| Mở Catalog entity | Đọc entity, relations và metadata | Database, cache |
-| Tìm kiếm Catalog | Query/filter/pagination | Database, search backend nếu có |
-| Refresh entity | Đọc repository, parse descriptor, xử lý relations | Git provider, database |
-| Mở TechDocs | Tìm metadata và tải tài liệu đã build | Database, object storage |
-| Chạy Software Template | Tạo task, fetch skeleton, publish repository, register entity | Database, Git provider, Scaffolder actions |
-| Xem Kubernetes plugin | Đọc cluster/resource state | Kubernetes API, cache |
-| Đăng nhập | Xác thực và đồng bộ profile/group | Identity provider, database/cache |
-| Mở plugin DevOps | Lấy build/deploy/quality data | API của công cụ ngoài |
+| Open Catalog entity | Read entity, relations, and metadata | Database, cache |
+| Search Catalog | Query/filter/pagination | Database, search backend if configured |
+| Refresh entity | Read repository, parse descriptor, process relations | Git provider, database |
+| Open TechDocs | Look up metadata and fetch built docs | Database, object storage |
+| Run Software Template | Create task, fetch skeleton, publish repository, register entity | Database, Git provider, Scaffolder actions |
+| View Kubernetes plugin | Read cluster/resource state | Kubernetes API, cache |
+| Sign in | Authenticate and sync profile/groups | Identity provider, database/cache |
+| Open DevOps plugin | Fetch build/deploy/quality data | External tool APIs |
 
-Một portal có thể phục vụ nhiều nhóm người dùng và nhiều kiểu tải:
+A portal can serve multiple user groups and workload patterns:
 
-- Tải tương tác: mở trang, tìm kiếm, điều hướng.
-- Tải nền: Catalog refresh, provider sync, scheduled task.
-- Tải burst: onboarding campaign hoặc nhiều template chạy cùng lúc.
-- Tải tích hợp: plugin gọi Git, CI, Kubernetes hoặc cloud APIs.
-- Tải quản trị: import hàng loạt entity, migration hoặc reindex.
+- Interactive load: opening pages, searching, navigating.
+- Background load: Catalog refresh, provider sync, scheduled tasks.
+- Burst load: onboarding campaigns or many templates running concurrently.
+- Integration load: plugins calling Git, CI, Kubernetes, or cloud APIs.
+- Administrative load: bulk entity imports, migrations, or reindexing.
 
-Đo tải phải bao gồm cả request tương tác và background workload. Một dashboard chỉ đo HTTP request từ browser có thể bỏ sót provider sync hoặc task nền gây áp lực database.
+Load measurement must cover both interactive requests and background workloads. A dashboard tracking only browser HTTP requests can miss provider syncs or background jobs pressuring the database.
 
-## 4. Xác định SLI và baseline trước khi tuning
+## 4. Establishing SLIs and Baselines Before Tuning
 
-Baseline là tập số liệu đại diện cho trạng thái hoạt động bình thường trước khi thay đổi. Không chọn một khoảng thời gian bất thường hoặc chỉ đo khi portal ít người dùng.
+A baseline is a set of measurements representing normal operating behavior prior to making changes. Do not pick an anomalous period or measure only when portal usage is minimal.
 
-### SLI cần theo dõi
+### SLIs to Monitor
 
-| Nhóm | SLI gợi ý |
+| Group | Suggested SLIs |
 | --- | --- |
 | User experience | HTTP latency p50/p95/p99, error rate, page/API success |
 | Database | Pool acquire wait, query latency, active connections, lock wait |
-| Cache | Hit ratio, miss rate, operation latency, eviction |
-| External calls | Connect time, request latency, timeout, 429/5xx |
+| Cache | Hit ratio, miss rate, operation latency, evictions |
+| External calls | Connect time, request latency, timeouts, 429/5xx |
 | Background work | Task duration, queue age, provider refresh duration |
 | Capacity | CPU, memory, file descriptors, sockets, DB connection budget |
-| Correctness | Catalog freshness, entity processing error, task completion |
+| Correctness | Catalog freshness, entity processing errors, task completion |
 
-### Ghi lại điều kiện đo
+### Recording Measurement Conditions
 
-Mỗi baseline nên có:
+Every baseline should record:
 
-- Thời gian bắt đầu/kết thúc và timezone.
-- Backstage version và plugin versions.
-- Số backend replicas/processes.
-- Database engine, size và pool configuration.
+- Start/end times and timezone.
+- Backstage version and plugin versions.
+- Number of backend replicas/processes.
+- Database engine, size, and pool configuration.
 - Cache implementation/topology.
-- External provider quota/region.
-- Số user hoạt động và request mix.
-- Background refresh/task schedule.
-- Thay đổi triển khai hoặc incident đang diễn ra.
+- External provider quotas/regions.
+- Active user count and request mix.
+- Background refresh/task schedules.
+- Any deployments or ongoing incidents.
 
-Không so sánh hai lần đo nếu một lần chạy 1 backend replica, lần khác chạy 5 replica mà không chuẩn hóa request volume và concurrency.
+Do not compare two runs where one used 1 backend replica and the other used 5 replicas without normalizing request volume and concurrency.
 
-### Đọc percentile thay vì chỉ mean
+### Reading Percentiles Instead of Only the Mean
 
-Mean latency có thể che giấu một nhóm request chậm. Theo dõi p50, p95 và p99 cùng request count. Với histogram phân tán qua nhiều instance, aggregate buckets trước khi tính percentile; không lấy trung bình p95 của từng instance.
+Mean latency can hide a slow subset of requests. Track p50, p95, and p99 alongside request counts. For histograms distributed across multiple instances, aggregate buckets before computing percentiles; never average per-instance p95 values.
 
-## 5. Đo database connection pool
+## 5. Measuring the Database Connection Pool
 
-Backstage backend dùng database service để các plugin truy cập database. Nhiều triển khai dùng PostgreSQL và connection pool do database client quản lý. Pool giúp tái sử dụng connection, giảm chi phí thiết lập kết nối, nhưng giới hạn pool quá thấp có thể khiến request chờ; quá cao có thể làm database quá tải.
+The Backstage backend uses a database service so plugins can access the database. Many deployments use PostgreSQL with a connection pool managed by the database client. Pooling reuses connections and cuts connection setup cost, but setting the pool limit too low queues requests, while setting it too high can overload the database.
 
-### Các số liệu quan trọng
+### Key Metrics
 
-| Metric | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signs to investigate |
 | --- | --- | --- |
-| Pool size / max | Số connection tối đa trong pool | Luôn chạm max |
-| Active connections | Connection đang được sử dụng | Tăng liên tục hoặc giữ lâu |
-| Idle connections | Connection sẵn sàng tái sử dụng | Quá nhiều so với nhu cầu |
-| Pending acquires | Request đang chờ connection | Tăng khi traffic tăng |
-| Acquire wait p95/p99 | Thời gian lấy connection | Tăng dù query latency không đổi |
-| Connection create rate | Tốc độ mở connection mới | Cao bất thường, churn |
-| Connection errors | Lỗi tạo hoặc dùng connection | Timeout, refused, auth failure |
-| Transaction duration | Thời gian transaction giữ connection | Transaction dài hoặc bị treo |
+| Pool size / max | Maximum connections in the pool | Continuously hitting max |
+| Active connections | Connections currently in use | Steadily rising or held long |
+| Idle connections | Connections ready for reuse | Excessive compared to demand |
+| Pending acquires | Requests waiting for a connection | Rising as traffic increases |
+| Acquire wait p95/p99 | Time spent obtaining a connection | Rising even when query latency is flat |
+| Connection create rate | Rate of opening new connections | Unusually high churn |
+| Connection errors | Errors creating or using connections | Timeouts, refused, auth failures |
+| Transaction duration | Time a transaction holds a connection | Long-running or hung transactions |
 
-### Phân biệt pool wait và query time
+### Separating Pool Wait from Query Time
 
-Thời gian database operation từ góc nhìn backend có thể gồm:
+From the backend's perspective, database operation time can consist of:
 
 \[
 T_{db\_operation} = T_{pool\_wait} + T_{query} + T_{result\_handling}
 \]
 
-Nếu pool wait tăng nhưng query time ổn định, tăng pool chưa chắc là giải pháp tốt; cần xem connection bị giữ lâu, transaction mở quá lâu hoặc external call đang nằm bên trong transaction.
+If pool wait rises while query time stays flat, increasing pool size is not necessarily the right fix; check for long-held connections, long-open transactions, or external calls placed inside transactions.
 
-Nếu query time tăng trong khi pool wait thấp, điều tra query plan, index, lock, I/O và database saturation.
+If query time rises while pool wait stays low, investigate query plans, indexes, locks, I/O, and database saturation.
 
-### Ước lượng connection budget
+### Estimating the Connection Budget
 
-Tổng connection tối đa từ ứng dụng gần đúng:
+Approximate maximum total connections from the application:
 
 \[
 C_{app,max} = N_{replicas} \times P_{max}
 \]
 
-Nếu Backstage chạy 4 backend replicas và mỗi replica có pool max 10, ứng dụng có thể mở tới 40 connection cho pool đó. Cần cộng các pool khác, migration jobs, admin clients, monitoring và ứng dụng dùng chung database.
+If Backstage runs 4 backend replicas and each has a pool max of 10, the application can open up to 40 connections for that pool. Add other pools, migration jobs, admin clients, monitoring, and shared applications using the same database.
 
-Ngân sách database:
+Database budget:
 
 \[
 C_{db,total} = C_{backstage} + C_{plugins} + C_{jobs} + C_{other} + C_{admin}
 \]
 
-Không đặt pool max bằng toàn bộ giới hạn kết nối của PostgreSQL. Database cần connection cho replication, maintenance, monitoring và các workload khác. Giữ headroom theo capacity plan.
+Never set pool max equal to PostgreSQL's total connection limit. The database needs connections for replication, maintenance, monitoring, and other workloads. Reserve headroom according to your capacity plan.
 
-### Ví dụ cấu hình khái niệm
+### Conceptual Configuration Example
 
 ~~~yaml
 backend:
@@ -168,18 +168,18 @@ backend:
       port: 5432
       database: backstage
       user: backstage
-      # Secret lấy từ secret manager hoặc env injection
-    # Pool options phụ thuộc database client và phiên bản Backstage.
-    # Chỉ đặt min/max sau khi kiểm tra schema cấu hình đang dùng.
+      # Secret sourced from secret manager or env injection
+    # Pool options depend on database client and Backstage version.
+    # Set min/max only after verifying the active config schema.
 ~~~
 
-Ví dụ trên minh họa cấu trúc database config, không phải một pool profile hoàn chỉnh. Cách khai báo pool và tên option cần được xác nhận theo Backstage version, database client và schema config hiện tại. Không đưa password thật vào file cấu hình được commit.
+This example illustrates database config structure, not a complete pool profile. Pool declarations and option names must be confirmed against your Backstage version, database client, and current config schema. Never put real passwords in committed configuration files.
 
-## 6. Đo tải PostgreSQL
+## 6. Measuring PostgreSQL Load
 
-Khi dùng PostgreSQL, có thể kết hợp database statistics, query telemetry và dashboard của managed database.
+With PostgreSQL, combine database statistics, query telemetry, and managed database dashboards.
 
-### Connection state
+### Connection States
 
 ~~~sql
 SELECT
@@ -191,7 +191,7 @@ GROUP BY state
 ORDER BY connections DESC;
 ~~~
 
-Truy vấn này cho biết số session theo state trong database hiện tại. Có thể xem thêm application_name, wait_event_type, wait_event và thời gian transaction để tìm session chờ lâu.
+This query shows session counts by state in the current database. You can also inspect `application_name`, `wait_event_type`, `wait_event`, and transaction duration to spot long-waiting sessions.
 
 ~~~sql
 SELECT
@@ -209,9 +209,9 @@ WHERE datname = current_database()
 ORDER BY query_start NULLS LAST;
 ~~~
 
-Không công khai query text nếu có thể chứa dữ liệu nhạy cảm. Hạn chế quyền đọc view và chỉ hiển thị thông tin cần thiết.
+Do not expose query text if it may contain sensitive data. Restrict access to these views and display only necessary fields.
 
-### Transaction và lock
+### Transactions and Locks
 
 ~~~sql
 SELECT
@@ -226,9 +226,9 @@ WHERE xact_start IS NOT NULL
 ORDER BY xact_start;
 ~~~
 
-Transaction giữ connection lâu có thể làm pool cạn. Đặc biệt kiểm tra code giữ transaction trong lúc gọi Git provider, object storage hoặc API bên ngoài. Transaction database nên được giữ ngắn và không bao quanh network call chậm nếu không có lý do rõ ràng.
+Long-held transactions can exhaust the connection pool. In particular, inspect code that holds a transaction open while calling a Git provider, object storage, or an external API. Keep database transactions short and avoid wrapping slow network calls inside them without clear justification.
 
-### Database-level counters
+### Database-Level Counters
 
 ~~~sql
 SELECT
@@ -244,11 +244,11 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ~~~
 
-Đây là counter tích lũy từ khi statistics được reset hoặc database khởi động. Để tính rate, lấy delta theo thời gian và xử lý trường hợp reset/restart. blks_hit và blks_read ở cấp database không thay thế đầy đủ metric cache của hệ điều hành hoặc storage.
+These are cumulative counters since statistics were reset or the database started. To compute rates, take deltas over time and handle resets/restarts. Database-level `blks_hit` and `blks_read` do not fully replace OS or storage cache metrics.
 
-### Query performance
+### Query Performance
 
-Nếu đã bật và được phép sử dụng pg_stat_statements, có thể xếp hạng query theo tổng thời gian hoặc mean execution time:
+If `pg_stat_statements` is enabled and authorized for use, rank queries by total time or mean execution time:
 
 ~~~sql
 SELECT
@@ -262,79 +262,79 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ~~~
 
-Extension pg_stat_statements cần được cài đặt/cấu hình bởi database administrator. Query text có thể chứa thông tin nhạy cảm tùy cách query được tạo; áp dụng quyền và redaction phù hợp.
+The `pg_stat_statements` extension must be installed/configured by a database administrator. Query text may contain sensitive details depending on how queries are constructed; enforce appropriate permissions and redaction.
 
-### Những dấu hiệu bottleneck
+### Bottleneck Indicators
 
-- Active connection gần giới hạn và pending acquire tăng.
-- Query p95 tăng cùng lock wait.
-- Transaction idle-in-transaction kéo dài.
-- Rollback hoặc deadlock tăng.
-- Buffer/cache hit giảm cùng I/O tăng.
-- Một query chiếm phần lớn total execution time.
-- Connection churn cao do pool bị tạo/hủy liên tục.
+- Active connections near the limit with rising pending acquires.
+- Query p95 increasing alongside lock waits.
+- Long-lived `idle-in-transaction` sessions.
+- Rising rollbacks or deadlocks.
+- Falling buffer/cache hits alongside rising I/O.
+- One query dominating total execution time.
+- High connection churn from pools constantly creating/tearing down connections.
 
-Không tăng giới hạn kết nối hoặc pool size trước khi hiểu nguyên nhân. Nhiều connection đồng thời có thể làm tăng context switching, memory và lock contention.
+Never raise connection limits or pool sizes before understanding the cause. More concurrent connections can increase context switching, memory usage, and lock contention.
 
-## 7. Đo cache hit, miss và eviction
+## 7. Measuring Cache Hits, Misses, and Evictions
 
-Backstage có cache service abstraction để plugin lưu dữ liệu tạm hoặc kết quả tính toán. Backend có thể dùng implementation trong memory hoặc một cache service phân tán tùy cấu hình và plugin. Không mặc định mọi Backstage instance đều dùng Redis.
+Backstage provides a cache service abstraction so plugins can store temporary data or computed results. Depending on configuration and plugins, the backend may use an in-memory implementation or a distributed cache service. Do not assume every Backstage instance uses Redis.
 
-### Metric cache cần có
+### Essential Cache Metrics
 
-| Metric | Ý nghĩa | Cách đọc |
+| Metric | Meaning | How to interpret |
 | --- | --- | --- |
-| Hits | Cache trả được dữ liệu | Tăng khi workload lặp lại |
-| Misses | Không có entry phù hợp | Tăng có thể làm database/external load tăng |
-| Hit ratio | Tỷ lệ hit trên tổng lookup | Cần xem theo cache scope và workload |
-| Get/set latency | Thời gian đọc/ghi cache | Tách client latency và server latency nếu có |
-| Evictions | Entry bị loại do memory/policy | Tăng có thể gây miss storm |
-| Expirations | Entry hết TTL | Tăng đồng loạt có thể tạo thundering herd |
-| Memory usage | Bộ nhớ cache sử dụng | Cần headroom cho peak |
-| Connection count | Client connection tới cache | So với pool/limit của cache server |
-| Error/timeout | Cache không truy cập được | Xem fallback và dependency impact |
+| Hits | Cache served the data | Rises for repetitive workloads |
+| Misses | No matching entry found | Rises can increase DB/external load |
+| Hit ratio | Hits divided by total lookups | Evaluate per cache scope and workload |
+| Get/set latency | Time to read/write cache | Separate client vs. server latency if available |
+| Evictions | Entries removed due to memory/policy | Spikes can cause miss storms |
+| Expirations | Entries reaching TTL | Simultaneous expirations can cause thundering herds |
+| Memory usage | Memory consumed by cache | Needs headroom for peaks |
+| Connection count | Client connections to cache | Compare against cache server pool/limits |
+| Errors/timeouts | Cache unreachable | Review fallbacks and dependency impact |
 
-Hit ratio thường được tính:
+Hit ratio is commonly computed as:
 
 \[
 HitRatio = \frac{Hits}{Hits + Misses}
 \]
 
-Chỉ số này có ý nghĩa khi hits và misses cùng cache scope, cùng time window và cùng semantics. Một hit ratio cao không bảo đảm cache đúng hoặc response mới; cần kiểm tra freshness và invalidation.
+This metric is meaningful only when hits and misses share the same cache scope, time window, and semantics. A high hit ratio does not guarantee correctness or freshness; check freshness and invalidation.
 
-### Cache key design
+### Cache Key Design
 
-Cache key cần:
+Cache keys should:
 
-- Có namespace để tránh va chạm giữa plugin.
-- Chứa những dimension ảnh hưởng kết quả.
-- Không chứa secret hoặc raw PII.
-- Có version khi schema/cache value thay đổi.
-- Có TTL phù hợp.
-- Tránh key cardinality không giới hạn.
+- Include a namespace to prevent collisions between plugins.
+- Include dimensions that affect the result.
+- Contain no secrets or raw PII.
+- Include a version when the schema/cached value changes.
+- Have an appropriate TTL.
+- Avoid unbounded key cardinality.
 
-Ví dụ key có thể gồm plugin, entity reference và version. Không cache dữ liệu theo một key chung nếu kết quả phụ thuộc user permission hoặc tenant scope; điều đó có thể làm rò rỉ dữ liệu giữa người dùng.
+For example, keys can include plugin, entity reference, and version. Never cache data under a shared key if the output depends on user permissions or tenant scope; doing so can leak data between users.
 
-### TTL và invalidation
+### TTL and Invalidation
 
-TTL dài giảm external calls nhưng tăng nguy cơ stale data. TTL ngắn tăng freshness nhưng có thể tạo tải lớn khi nhiều key hết hạn cùng lúc. Kết hợp TTL jitter, explicit invalidation khi metadata thay đổi và cache stampede protection.
+Long TTLs cut external calls at the cost of higher staleness risk. Short TTLs improve freshness but can create heavy load when many keys expire together. Combine TTL jitter, explicit invalidation on metadata changes, and cache stampede protection.
 
-Cache không nên là nguồn dữ liệu chuẩn cho Catalog ownership, identity hoặc authorization. Khi cache unavailable, fallback phải giữ đúng security semantics.
+Caches should not be the system of record for Catalog ownership, identity, or authorization. When the cache is unavailable, fallbacks must preserve proper security semantics.
 
-## 8. Đo Redis nếu cache implementation dùng Redis
+## 8. Measuring Redis When Redis Backs the Cache
 
-Nếu triển khai cache backend bằng Redis hoặc dịch vụ tương thích, có thể theo dõi:
+If your cache backend uses Redis or a compatible service, monitor:
 
-- used_memory và memory fragmentation.
-- connected_clients.
-- blocked_clients.
-- keyspace_hits và keyspace_misses.
-- Evicted keys và expired keys.
-- Command latency và slow log.
+- `used_memory` and memory fragmentation.
+- `connected_clients`.
+- `blocked_clients`.
+- `keyspace_hits` and `keyspace_misses`.
+- Evicted keys and expired keys.
+- Command latency and slow logs.
 - Network throughput.
-- CPU và persistence activity nếu có.
+- CPU and persistence activity if enabled.
 
-Một số thông tin có thể lấy bằng INFO trong môi trường được phép:
+Some metrics can be retrieved via `INFO` in permitted environments:
 
 ~~~bash
 redis-cli INFO stats
@@ -342,46 +342,46 @@ redis-cli INFO memory
 redis-cli INFO clients
 ~~~
 
-Lệnh trên là ví dụ cho Redis CLI. Dịch vụ managed có thể giới hạn command hoặc cung cấp metric qua cloud monitoring. Không chạy lệnh quản trị trên production nếu chưa có quyền và runbook.
+These commands illustrate Redis CLI usage. Managed services may restrict commands or expose metrics via cloud monitoring. Never run administrative commands in production without authorization and a runbook.
 
-### Tính hit ratio từ counter
+### Computing Hit Ratio from Counters
 
-Nếu cache server cung cấp keyspace hits và misses:
+If the cache server exposes keyspace hits and misses:
 
 \[
 HitRatio = \frac{keyspace\_hits}{keyspace\_hits + keyspace\_misses}
 \]
 
-Nên tính delta giữa hai lần scrape để tránh counter tích lũy bị hiểu sai khi reset/restart. Không trộn counter từ nhiều cluster nếu chưa tổng hợp đúng.
+Compute deltas between scrapes to avoid misinterpreting cumulative counters after resets/restarts. Do not mix counters from separate clusters unless aggregated properly.
 
-### Phân tích eviction
+### Analyzing Evictions
 
-Eviction tăng có thể do:
+Rising evictions can result from:
 
-- Memory limit quá thấp.
-- Cache key cardinality tăng.
-- TTL không hợp lý.
-- Cache value quá lớn.
-- Một plugin ghi cache không có giới hạn.
-- Một workload burst làm đầy cache.
+- Memory limits set too low.
+- Growing cache key cardinality.
+- Improper TTLs.
+- Oversized cache values.
+- A plugin writing unbounded cache entries.
+- A workload burst filling the cache.
 
-Trước khi tăng memory, xem keyspace, TTL, value size và cache policy. Tăng memory có chi phí và không giải quyết được cache key leak.
+Before increasing memory, inspect the keyspace, TTLs, value sizes, and eviction policy. Adding memory costs money and will not fix a cache key leak.
 
-## 9. Đo kết nối tới dịch vụ ngoài
+## 9. Measuring External Service Connections
 
-Backstage plugin thường gọi các dịch vụ bên ngoài qua HTTP/gRPC hoặc SDK:
+Backstage plugins frequently call external services over HTTP/gRPC or SDKs:
 
-- GitHub/GitLab/Bitbucket để đọc repository, pull request và metadata.
-- Kubernetes API để hiển thị cluster/resource.
-- Object storage để tải TechDocs hoặc artifact.
-- Identity provider để đăng nhập và đồng bộ group.
-- CI/CD và quality tools để lấy build/deployment status.
-- Container registry và cloud APIs.
-- SMTP hoặc notification service.
+- GitHub/GitLab/Bitbucket to read repositories, pull requests, and metadata.
+- Kubernetes API to display clusters and resources.
+- Object storage to fetch TechDocs or artifacts.
+- Identity providers to authenticate and sync groups.
+- CI/CD and quality tools for build/deployment status.
+- Container registries and cloud APIs.
+- SMTP or notification services.
 
-### Phân rã thời gian outbound
+### Outbound Time Breakdown
 
-Một outbound request có thể gồm:
+An outbound request can consist of:
 
 \[
 T_{outbound} =
@@ -389,142 +389,142 @@ T_{pool\_wait} + T_{dns} + T_{connect} + T_{tls} +
 T_{server} + T_{transfer}
 \]
 
-Các thư viện không phải lúc nào cũng cung cấp đủ từng thành phần. Nếu chỉ có tổng duration, dùng trace span hoặc client instrumentation để tách connect, TLS, server wait và transfer.
+Libraries do not always expose every component. When only total duration is available, use trace spans or client instrumentation to separate connect, TLS, server wait, and transfer.
 
-### Metric cần thu thập
+### Metrics to Collect
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Request count | Số call theo dependency/operation |
-| Request latency p50/p95/p99 | Độ trễ phía client |
-| Connect latency | Thời gian thiết lập TCP/TLS |
-| Connection pool wait | Thời gian chờ lấy connection |
-| Active/idle connections | Số connection đang dùng và nhàn rỗi |
-| Timeout count | Request hết deadline |
-| Error rate | Lỗi network, protocol hoặc HTTP |
-| 429/rate limit | Provider giới hạn tốc độ |
-| Retry count | Số lần thử lại |
-| Circuit breaker state | Dependency bị mở circuit hay không |
-| Response bytes | Payload và băng thông |
+| Request count | Calls by dependency/operation |
+| Request latency p50/p95/p99 | Client-side latency |
+| Connect latency | TCP/TLS setup time |
+| Connection pool wait | Time spent waiting for a connection |
+| Active/idle connections | In-use and idle connections |
+| Timeout count | Requests hitting deadline |
+| Error rate | Network, protocol, or HTTP errors |
+| 429/rate limits | Provider throttling |
+| Retry count | Number of retry attempts |
+| Circuit breaker state | Whether dependency circuit is open |
+| Response bytes | Payload size and bandwidth |
 
-Phân nhóm theo dependency host/service và operation. Không đưa access token, URL chứa secret, raw user ID hoặc query string nhạy cảm vào labels/logs.
+Group metrics by dependency host/service and operation. Never put access tokens, URLs containing secrets, raw user IDs, or sensitive query strings into labels or logs.
 
-## 10. Connection pooling, keep-alive và socket churn
+## 10. Connection Pooling, Keep-Alive, and Socket Churn
 
-Tạo kết nối mới cho mọi request có thể làm tăng DNS lookup, TCP handshake, TLS handshake và áp lực file descriptor. HTTP keep-alive hoặc connection pool giúp tái sử dụng kết nối nhưng phải có giới hạn.
+Opening a new connection for every request increases DNS lookups, TCP handshakes, TLS handshakes, and file descriptor pressure. HTTP keep-alive or connection pooling reuses connections, though pools must still be bounded.
 
-Theo dõi:
+Monitor:
 
-- Số connection active/idle.
-- Connection creation/close rate.
+- Active/idle connection counts.
+- Connection creation/close rates.
 - Pool acquire wait.
 - Connection lifetime.
-- Stale connection/reset.
-- Socket errors và file descriptor usage.
+- Stale connections/resets.
+- Socket errors and file descriptor usage.
 - DNS lookup latency/cache behavior.
 
-### Khi pool quá nhỏ
+### When the Pool Is Too Small
 
-- Request xếp hàng chờ connection.
-- Latency tăng dù dependency server khỏe.
-- Throughput bị giới hạn.
+- Requests queue waiting for connections.
+- Latency rises even though the dependency server is healthy.
+- Throughput is throttled.
 
-### Khi pool quá lớn
+### When the Pool Is Too Large
 
-- Dependency bị quá nhiều concurrent request.
-- Connection idle chiếm tài nguyên.
-- File descriptor và memory tăng.
-- Retry hoặc burst có thể khuếch đại tải.
+- Dependencies face excessive concurrent requests.
+- Idle connections consume resources.
+- File descriptors and memory climb.
+- Retries or bursts can amplify load.
 
-Pool size phải phù hợp concurrency, timeout và quota của dependency. Một pool riêng cho mỗi backend replica cần tính tổng across replicas.
+Pool size must match concurrency, timeouts, and dependency quotas. Remember to sum per-replica pools across all backend replicas.
 
-## 11. Timeout, retry và circuit breaker
+## 11. Timeouts, Retries, and Circuit Breakers
 
-Một external service chậm có thể giữ worker và connection trong thời gian dài. Timeout phải được đặt theo deadline của thao tác và budget end-to-end.
+A slow external service can tie up workers and connections for extended periods. Set timeouts aligned with operation deadlines and end-to-end budgets.
 
-### Timeout layers
+### Timeout Layers
 
-- Connection timeout: giới hạn thời gian thiết lập kết nối.
-- TLS handshake timeout: giới hạn thương lượng TLS nếu client hỗ trợ riêng.
-- Request/read timeout: giới hạn chờ response.
-- Overall deadline: giới hạn tổng thời gian workflow.
-- Pool acquire timeout: giới hạn chờ lấy connection.
+- Connection timeout: limits time to establish a connection.
+- TLS handshake timeout: limits TLS negotiation if the client supports it separately.
+- Request/read timeout: limits time waiting for a response.
+- Overall deadline: limits total workflow duration.
+- Pool acquire timeout: limits time waiting for a connection.
 
-Không đặt timeout vô hạn. Cũng không đặt timeout quá ngắn khiến request bình thường bị retry không cần thiết.
+Never use infinite timeouts. Nor should timeouts be so tight that normal requests trigger unnecessary retries.
 
-### Retry policy
+### Retry Policy
 
-Retry chỉ phù hợp với lỗi tạm thời và thao tác có thể lặp an toàn:
+Retries apply only to transient errors and safely repeatable operations:
 
-- Dùng exponential backoff và jitter.
-- Giới hạn số lần retry và tổng deadline.
-- Tôn trọng Retry-After khi provider trả.
-- Không retry mọi lỗi 4xx.
-- Không retry write không idempotent nếu chưa có idempotency key.
-- Giới hạn retry concurrency để tránh retry storm.
+- Use exponential backoff and jitter.
+- Cap retry counts and total deadline.
+- Honor `Retry-After` when returned by the provider.
+- Do not retry all 4xx errors.
+- Do not retry non-idempotent writes without an idempotency key.
+- Bound retry concurrency to avoid retry storms.
 
-### Circuit breaker
+### Circuit Breakers
 
-Khi dependency lỗi liên tục, circuit breaker có thể ngừng gửi request trong một khoảng thời gian, sau đó cho phép probe. Cần hiển thị trạng thái circuit và fallback behavior.
+When a dependency fails continuously, a circuit breaker stops sending requests for a cooldown period before permitting probes. Expose circuit state and fallback behavior.
 
-Fallback không được bỏ qua authorization hoặc trả dữ liệu stale vượt policy. Nếu không có dữ liệu an toàn để trả, hiển thị trạng thái unavailable có thể hiểu được.
+Fallbacks must never bypass authorization or serve stale data beyond policy. If no safe data exists to return, display a clear unavailable state.
 
-## 12. Rate limit và quota của provider
+## 12. Provider Rate Limits and Quotas
 
-Git provider, cloud API hoặc Kubernetes API có thể giới hạn request theo token, user, organization, cluster hoặc thời gian.
+Git providers, cloud APIs, and Kubernetes APIs may throttle requests per token, user, organization, cluster, or time window.
 
-Theo dõi:
+Monitor:
 
 - Remaining quota.
 - Reset time.
 - 429 response count.
-- Retry-After.
-- Request rate theo plugin/operation.
-- Số repository/cluster được đồng bộ.
-- Concurrency và batch size.
+- `Retry-After`.
+- Request rate by plugin/operation.
+- Number of repositories/clusters synced.
+- Concurrency and batch size.
 
-### Cách giảm áp lực
+### Ways to Reduce Pressure
 
-- Cache metadata phù hợp.
-- Dùng webhook/event thay polling dày nếu provider hỗ trợ.
-- Poll theo lịch và stagger giữa repository/organization.
-- Dùng pagination và conditional request/ETag.
-- Giới hạn concurrency.
-- Chỉ refresh entity cần thiết.
-- Tránh retry đồng loạt sau outage.
+- Cache metadata appropriately.
+- Use webhooks/events instead of tight polling where supported.
+- Poll on schedules staggered across repositories/organizations.
+- Use pagination and conditional requests/ETags.
+- Limit concurrency.
+- Refresh only necessary entities.
+- Avoid synchronized retries right after an outage.
 
-Không dùng một token chia sẻ quyền rộng cho mọi plugin nếu có thể tách identity/scope. Khi provider quota dùng chung, cần có budget giữa interactive requests và background sync để một job không làm portal mất khả năng phục vụ developer.
+Avoid sharing one broad-scoped token across every plugin if identities/scopes can be separated. When provider quota is shared, allocate separate budgets between interactive requests and background syncs so a background job cannot starve developer-facing portal requests.
 
-## 13. Tương quan database, cache và external calls
+## 13. Correlating Database, Cache, and External Calls
 
-Các dependency ảnh hưởng lẫn nhau. Một external API chậm có thể khiến backend giữ worker lâu hơn; cache miss tăng làm số query database và outbound request tăng; database chậm làm cache refresh bị chậm.
+Dependencies affect one another. A slow external API holds backend workers longer; rising cache misses increase database queries and outbound calls; a slow database slows cache refreshes.
 
-Ví dụ:
+Example:
 
 ~~~text
-Cache miss tăng
+Cache misses increase
      |
      v
-Database lookup tăng
+Database lookups increase
      |
      v
-Pool acquire wait tăng
+Pool acquire wait increases
      |
      v
-Backend request latency tăng
+Backend request latency increases
      |
      v
-Client retry / user reload
+Client retries / user reloads
      |
      v
-Tải tăng thêm
+Load increases further
 ~~~
 
-Đây là vòng khuếch đại tải. Chỉ tăng pool hoặc bật retry có thể làm tình trạng xấu hơn.
+This is a load amplification loop. Simply enlarging pools or enabling retries can make the situation worse.
 
-### Phân tích bằng trace
+### Trace Analysis
 
-Một trace ví dụ:
+Example trace:
 
 ~~~text
 GET /api/catalog/entities
@@ -537,13 +537,13 @@ GET /api/catalog/entities
     response serialize: 45 ms
 ~~~
 
-Trong ví dụ, database acquire wait và Git provider call chiếm phần lớn thời gian. Query time 110 ms không phải bottleneck duy nhất. Cần xác minh trace spans có overlap hay không trước khi cộng thời gian.
+In this example, database acquire wait and the Git provider call account for most of the duration. The 110 ms query time is not the primary bottleneck. Always check whether trace spans overlap before summing durations.
 
-### Correlation fields
+### Correlation Fields
 
-Giữ các thuộc tính có ích:
+Retain useful attributes:
 
-- trace_id/correlation_id.
+- `trace_id`/`correlation_id`.
 - plugin/service name.
 - operation/route.
 - dependency name.
@@ -552,128 +552,128 @@ Giữ các thuộc tính có ích:
 - release/version.
 - cache outcome.
 
-Không dùng user ID, repository URL đầy đủ có token, raw entity payload hoặc query text nhạy cảm làm metric labels.
+Never put user IDs, full repository URLs with tokens, raw entity payloads, or sensitive query text into metric labels.
 
-## 14. Metrics cho Backstage backend và plugin
+## 14. Metrics for the Backstage Backend and Plugins
 
-Backstage version, backend system và plugin có thể expose metrics khác nhau. Không giả định một tên metric chuẩn tồn tại trên mọi instance.
+Different Backstage versions, backend systems, and plugins expose different metrics. Do not assume a single standard metric name exists on every instance.
 
-### Các nhóm metric cần instrument
+### Metric Groups to Instrument
 
 **HTTP/backend**
 
-- Request count theo route/method/status class.
+- Request count by route/method/status class.
 - Duration histogram.
 - In-flight requests.
-- Event loop/thread pool hoặc worker utilization tùy runtime.
-- Process CPU, memory và event loop lag.
+- Event loop/thread pool or worker utilization depending on runtime.
+- Process CPU, memory, and event loop lag.
 
-**Plugin**
+**Plugins**
 
-- Catalog ingestion/refresh duration và processing errors.
-- Scaffolder task count, duration, step failure.
+- Catalog ingestion/refresh duration and processing errors.
+- Scaffolder task count, duration, and step failures.
 - TechDocs build/publish duration.
-- Kubernetes/Git provider API call latency và error.
+- Kubernetes/Git provider API call latency and errors.
 - Background task queue age.
 
-**Dependency**
+**Dependencies**
 
 - Database pool wait/query duration.
-- Cache hit/miss/latency.
-- External request latency/error/timeout/rate limit.
+- Cache hits/misses/latency.
+- External request latency/errors/timeouts/rate limits.
 
 ### Instrumentation
 
-Có thể dùng metrics instrumentation sẵn có của Backstage/plugin, Prometheus exporter hoặc OpenTelemetry instrumentation theo kiến trúc tổ chức. Trước khi bổ sung instrumentation, kiểm tra plugin đã phát metric/log/trace nào để tránh thu thập trùng hoặc tạo cardinality cao.
+Use built-in Backstage/plugin metrics instrumentation, Prometheus exporters, or OpenTelemetry instrumentation aligned with your organization's architecture. Before adding instrumentation, check which metrics/logs/traces plugins already emit to avoid duplicate collection or high cardinality.
 
-### Dashboard nên có
+### Recommended Dashboards
 
-1. Portal overview: request latency/error/throughput.
-2. Database: pool, query, lock, connections.
-3. Cache: hit ratio, miss, latency, eviction, memory.
-4. External dependencies: latency, error, timeout, quota.
+1. Portal overview: request latency/errors/throughput.
+2. Database: pools, queries, locks, connections.
+3. Cache: hit ratio, misses, latency, evictions, memory.
+4. External dependencies: latency, errors, timeouts, quotas.
 5. Background work: refresh, Scaffolder, TechDocs.
 6. Runtime: CPU, memory, restarts, file descriptors.
-7. User journey: Catalog search, entity detail, template completion.
+7. User journeys: Catalog search, entity detail, template completion.
 
-## 15. Logging và tracing an toàn
+## 15. Secure Logging and Tracing
 
-Metrics giúp nhận biết xu hướng; logs và traces giúp tìm request cụ thể.
+Metrics reveal trends; logs and traces isolate individual requests.
 
-### Structured logs
+### Structured Logs
 
-Ghi các trường:
+Include fields:
 
-- timestamp.
-- severity.
-- service/plugin.
-- operation.
-- trace_id.
-- dependency.
-- duration_ms.
-- status/error_class.
-- retry_attempt.
+- `timestamp`.
+- `severity`.
+- `service`/`plugin`.
+- `operation`.
+- `trace_id`.
+- `dependency`.
+- `duration_ms`.
+- `status`/`error_class`.
+- `retry_attempt`.
 
-Tránh ghi:
+Avoid logging:
 
-- Authorization header hoặc access token.
-- Password, private key, cookie.
-- Payload có PII hoặc dữ liệu business nhạy cảm.
-- URL chứa signed query string.
-- SQL bind values nhạy cảm.
+- `Authorization` headers or access tokens.
+- Passwords, private keys, cookies.
+- Payloads containing PII or sensitive business data.
+- URLs with signed query strings.
+- Sensitive SQL bind values.
 
-### Distributed tracing
+### Distributed Tracing
 
-Trace cần nối từ inbound request qua plugin và dependency. Dùng span attributes có giới hạn, thống nhất tên dependency và operation. Khi gọi external service, ghi status class và duration; không ghi secret hoặc body đầy đủ.
+Traces should connect inbound requests through plugins and dependencies. Use bounded span attributes with consistent dependency and operation names. When calling external services, record status class and duration; never record secrets or full bodies.
 
 ### Sampling
 
-Head-based sampling có thể bỏ qua request lỗi nếu tỷ lệ thấp. Tail-based sampling có thể giữ trace chậm/lỗi nhưng cần pipeline và capacity. Trong incident, tăng sampling có kiểm soát cho route/dependency liên quan và đặt thời gian kết thúc.
+Head-based sampling can miss failed requests when sampling rates are low. Tail-based sampling can retain slow/errored traces, but requires pipeline capacity. During incidents, raise sampling temporarily in a controlled manner for the affected route/dependency with an explicit end time.
 
-## 16. Load test cho Backstage
+## 16. Load Testing Backstage
 
-Load test cần mô phỏng hành vi người dùng và workload nền, không chỉ gửi cùng một GET endpoint hàng nghìn lần.
+Load tests must simulate user behavior and background workloads rather than hammering a single GET endpoint thousands of times.
 
-### Workload model
+### Workload Model
 
-Ví dụ một giờ cao điểm:
+Example peak hour:
 
-| Hành vi | Tỷ trọng request | Đặc điểm |
+| Action | Request share | Characteristics |
 | --- | ---: | --- |
-| Catalog browse/search | 40% | Nhiều read, filter và pagination |
-| Entity detail | 25% | Read entity, relations, annotations |
-| TechDocs | 15% | Metadata lookup và object storage |
+| Catalog browse/search | 40% | Read-heavy, filters, and pagination |
+| Entity detail | 25% | Entity, relations, and annotation reads |
+| TechDocs | 15% | Metadata lookup and object storage |
 | Plugin integrations | 10% | Outbound APIs |
-| Scaffolder | 5% | Task create và nhiều bước bất đồng bộ |
-| Background refresh | 5% workload tương đương | Polling/provider processing |
+| Scaffolder | 5% | Task creation and multi-step async work |
+| Background refresh | 5% equivalent load | Polling/provider processing |
 
-Tỷ trọng chỉ là ví dụ. Thu thập traffic thực tế hoặc phỏng vấn nhóm sử dụng để xây workload mix. Không tạo tải production bằng tài khoản thật hoặc dữ liệu nhạy cảm.
+Percentages are illustrative. Collect actual traffic metrics or interview user teams to construct your workload mix. Never generate production load using real accounts or sensitive data.
 
-### Các kịch bản
+### Scenarios
 
-- Baseline: tải bình thường trong thời gian đủ dài.
-- Peak: tải cao điểm dự kiến.
-- Burst: nhiều developer mở portal hoặc tạo template cùng lúc.
-- Soak: tải ổn định trong thời gian dài để phát hiện leak/churn.
-- Dependency degradation: Git provider hoặc database chậm có kiểm soát.
-- Cache cold: cache rỗng hoặc key hết hạn.
-- Recovery: provider phục hồi và backlog được xử lý.
+- Baseline: normal load over a sufficient duration.
+- Peak: expected peak traffic.
+- Burst: many developers opening the portal or running templates simultaneously.
+- Soak: steady load over an extended duration to uncover leaks/churn.
+- Dependency degradation: controlled slowdown of Git provider or database.
+- Cold cache: empty cache or expired keys.
+- Recovery: provider recovers and backlog drains.
 
-### Chỉ số kết quả
+### Output Metrics
 
-- Throughput và concurrency.
+- Throughput and concurrency.
 - p50/p95/p99 latency.
-- Error/timeout rate.
-- Pool wait và active connections.
-- Cache hit/miss/eviction.
-- External call rate và quota.
+- Error/timeout rates.
+- Pool wait and active connections.
+- Cache hits/misses/evictions.
+- External call rates and quotas.
 - CPU/memory/file descriptors.
 - Background task duration/queue age.
-- Catalog freshness và Scaffolder completion.
+- Catalog freshness and Scaffolder completion.
 
-## 17. Dùng k6 để tạo tải HTTP có kiểm soát
+## 17. Using k6 for Controlled HTTP Load
 
-Ví dụ script tối giản cho môi trường test:
+Minimal script example for a test environment:
 
 ~~~javascript
 import http from 'k6/http';
@@ -697,7 +697,7 @@ export default function () {
     {
       headers: {
         Accept: 'application/json',
-        // Token lấy từ secret environment của runner test.
+        // Token pulled from the test runner's secret environment.
       },
     },
   );
@@ -710,320 +710,320 @@ export default function () {
 }
 ~~~
 
-Đây là ví dụ cần điều chỉnh cho API, authentication và phiên bản k6 đang dùng. Không commit token vào script. Endpoint/filter phải được xác nhận trên môi trường test; tránh vô tình gọi API import, refresh hoặc mutation trong load test.
+Adapt this example to your API, authentication, and k6 version. Never commit tokens into scripts. Confirm endpoints/filters in the test environment; avoid accidentally triggering import, refresh, or mutation APIs during load tests.
 
-### Vì sao HTTP load test chưa đủ?
+### Why HTTP Load Testing Alone Is Not Enough
 
-Một GET Catalog không mô phỏng đầy đủ:
+A single Catalog GET does not cover:
 
 - Git provider discovery/refresh.
-- Scaffolder task chạy nhiều bước.
-- TechDocs build.
-- Cache cold start.
-- Database migration.
-- Kubernetes plugin gọi nhiều cluster.
+- Multi-step Scaffolder tasks.
+- TechDocs builds.
+- Cache cold starts.
+- Database migrations.
+- Kubernetes plugin multi-cluster calls.
 
-Bổ sung workload nền riêng hoặc dùng test harness phù hợp cho từng plugin. Không chạy tác vụ tạo repository hàng loạt trên organization thật nếu chưa có sandbox và cleanup plan.
+Add separate background workloads or plugin-specific test harnesses. Never run bulk repository-creation jobs against real organizations without a sandbox and cleanup plan.
 
-## 18. Đo tải Scaffolder và TechDocs
+## 18. Measuring Scaffolder and TechDocs Load
 
-Hai workload này có thể tạo burst và nhiều bước bất đồng bộ.
+Both workloads can create bursts and multi-step asynchronous execution.
 
 ### Scaffolder
 
-Theo dõi:
+Monitor:
 
 - Task submissions/minute.
 - Concurrent tasks.
 - Queue/wait duration.
-- Step duration theo action.
+- Step duration by action.
 - Repository publish latency.
 - Catalog registration latency.
-- Task failure/retry.
+- Task failures/retries.
 - Backend worker/connection utilization.
 
-Một template có thể gọi Git provider nhiều lần. Nếu 20 developer cùng tạo service, outbound API và database load có thể tăng đột biến.
+A single template can call the Git provider many times. If 20 developers create services concurrently, outbound API and database loads can spike sharply.
 
-Giới hạn concurrency, quota theo user/team nếu cần, và bảo đảm action có retry/idempotency. Khi publish repository thành công nhưng Catalog registration thất bại, không tạo repository thứ hai chỉ vì người dùng bấm retry.
+Cap concurrency, apply per-user/team quotas if needed, and ensure actions implement retries/idempotency. When repository publishing succeeds but Catalog registration fails, do not create a second repository simply because the user clicked retry.
 
 ### TechDocs
 
-Phân biệt:
+Separate:
 
 - Build generation time.
 - Storage upload/download time.
 - Metadata lookup time.
 - Browser asset load time.
-- Cache/CDN hit ratio nếu có.
+- Cache/CDN hit ratio if used.
 
-Nếu tài liệu đã build được lưu ở object storage, mở TechDocs thường không nên kích hoạt build mới mỗi lần. Kiểm tra builder/publisher strategy và cache behavior của triển khai cụ thể.
+When built docs are stored in object storage, opening TechDocs should normally not trigger a fresh build every time. Verify the builder/publisher strategy and cache behavior of your deployment.
 
-## 19. Phân tích bottleneck theo triệu chứng
+## 19. Symptom-Based Bottleneck Analysis
 
-| Triệu chứng | Dấu hiệu phụ trợ | Hướng điều tra |
+| Symptom | Supporting signs | Investigation path |
 | --- | --- | --- |
-| Backend latency cao, DB pool wait cao | Active connection gần max | Pool sizing, transaction duration, leak |
-| Backend latency cao, query time cao | Lock/I/O/CPU database tăng | Query plan, index, lock, storage |
-| Cache miss tăng cùng DB load | Eviction/TTL spike | Cache size, key churn, TTL jitter |
-| Portal chậm khi Git provider gọi | Outbound latency/429 tăng | Quota, concurrency, cache, polling |
-| Request timeout nhưng backend CPU thấp | Pool wait hoặc network wait cao | Database/external dependency |
-| Scaffolder task queue tăng | Concurrent task vượt capacity | Step latency, worker/action capacity |
-| TechDocs mở chậm | Object storage latency/cache miss | Storage, CDN, asset size |
-| CPU cao sau cache hit giảm | Nhiều parse/transform lặp lại | Cache effectiveness, CPU profiling |
-| Connection reset tăng | Socket churn hoặc idle timeout mismatch | Keep-alive, pool lifetime, proxy |
-| Memory tăng theo thời gian | Cache growth hoặc retained objects | Heap profile, key cardinality, leak |
+| High backend latency, high DB pool wait | Active connections near max | Pool sizing, transaction duration, leaks |
+| High backend latency, high query time | Rising DB locks/I/O/CPU | Query plans, indexes, locks, storage |
+| Rising cache misses alongside DB load | Eviction/TTL spikes | Cache size, key churn, TTL jitter |
+| Portal slow when calling Git provider | Rising outbound latency/429s | Quota, concurrency, caching, polling |
+| Request timeouts despite low backend CPU | High pool wait or network wait | Database/external dependencies |
+| Growing Scaffolder task queue | Concurrent tasks exceed capacity | Step latency, worker/action capacity |
+| Slow TechDocs opening | Object storage latency/cache misses | Storage, CDN, asset sizes |
+| High CPU after cache hits drop | Repeated parsing/transforms | Cache effectiveness, CPU profiling |
+| Rising connection resets | Socket churn or idle timeout mismatch | Keep-alive, pool lifetime, proxies |
+| Memory growing over time | Cache growth or retained objects | Heap profiles, key cardinality, leaks |
 
-Không kết luận từ một metric. Tìm bằng chứng tương quan cùng timestamp và cùng operation.
+Never draw conclusions from a single metric. Look for correlated evidence matching the same timestamp and operation.
 
-## 20. Tuning theo thứ tự an toàn
+## 20. Safe Tuning Order
 
-Khi đã xác định bottleneck, thay đổi từng nhóm nhỏ để biết tác động.
+Once the bottleneck is confirmed, change one small group of settings at a time to observe its impact.
 
 ### Database
 
-- Rút ngắn transaction.
-- Loại bỏ external call khỏi transaction.
-- Tối ưu query/index sau khi xem plan.
-- Giới hạn pagination và query fan-out.
-- Điều chỉnh pool theo tổng connection budget.
-- Dùng read replica khi workload và consistency cho phép.
-- Theo dõi lock và connection churn.
+- Shorten transactions.
+- Remove external calls from transactions.
+- Optimize queries/indexes after inspecting execution plans.
+- Bound pagination and query fan-out.
+- Tune pools within total connection budgets.
+- Use read replicas where workloads and consistency permit.
+- Monitor locks and connection churn.
 
 ### Cache
 
-- Cache dữ liệu đọc lặp lại và không quá nhạy freshness.
-- Thiết kế key có namespace và bounded cardinality.
-- Chọn TTL theo yêu cầu freshness.
-- Thêm jitter và stampede protection.
-- Giới hạn value size và memory.
-- Invalidate khi nguồn dữ liệu thay đổi.
-- Không cache quyết định authorization sai scope.
+- Cache frequently read data that is not overly freshness-sensitive.
+- Design namespaced keys with bounded cardinality.
+- Choose TTLs matching freshness requirements.
+- Add jitter and stampede protection.
+- Cap value sizes and memory.
+- Invalidate when source data changes.
+- Never cache authorization decisions under the wrong scope.
 
-### External calls
+### External Calls
 
-- Reuse connection và bật keep-alive theo client.
-- Đặt timeout theo deadline.
-- Retry có backoff/jitter và idempotency.
-- Giới hạn concurrency và tôn trọng quota.
-- Cache metadata phù hợp.
-- Dùng webhook/event thay polling nếu có.
-- Tách interactive budget khỏi background sync.
+- Reuse connections and enable keep-alive per client.
+- Set deadline-aligned timeouts.
+- Retry with backoff/jitter and idempotency.
+- Limit concurrency and respect quotas.
+- Cache metadata appropriately.
+- Prefer webhooks/events over polling where available.
+- Separate interactive budgets from background syncs.
 
-### Backend/runtime
+### Backend/Runtime
 
-- Scale replica khi workload có thể scale ngang.
-- Giới hạn task/background concurrency.
-- Kiểm tra CPU/memory và event loop/worker utilization.
-- Không scale app để che bottleneck database hoặc provider.
-- Giữ dashboard và alert theo từng dependency.
+- Scale replicas when workloads scale horizontally.
+- Bound task/background concurrency.
+- Monitor CPU/memory and event loop/worker utilization.
+- Never scale the app to mask database or provider bottlenecks.
+- Keep dashboards and alerts per dependency.
 
-## 21. Đánh giá cache correctness và consistency
+## 21. Evaluating Cache Correctness and Consistency
 
-Cache có thể cải thiện latency nhưng tạo lỗi nếu key hoặc invalidation không đúng.
+Caching improves latency, yet causes bugs when keys or invalidations are wrong.
 
-### Những câu hỏi phải trả lời
+### Questions to Answer
 
-- Dữ liệu có thể stale trong bao lâu?
-- Cache key có bao gồm tenant/permission scope không?
-- Ai invalidate khi Catalog entity thay đổi?
-- Cache có shared giữa nhiều replica không?
-- Khi cache unavailable, fallback có gây DB overload không?
-- Có chống cache stampede không?
-- Có thể xóa cache an toàn khi đổi schema không?
+- How stale can the data be?
+- Does the cache key include tenant/permission scope?
+- What invalidates the cache when a Catalog entity changes?
+- Is the cache shared across multiple replicas?
+- When the cache is unavailable, will fallbacks overload the DB?
+- Is cache stampede protection in place?
+- Can the cache be safely cleared on schema changes?
 
-### Cache stampede
+### Cache Stampedes
 
-Khi nhiều request cùng miss một key vừa hết TTL, tất cả có thể gọi database/external service. Biện pháp:
+When multiple requests miss a key whose TTL just expired simultaneously, all of them may hit the database/external service. Mitigations:
 
 - Single-flight/request coalescing.
 - TTL jitter.
-- Stale-while-revalidate nếu dữ liệu và policy cho phép.
-- Lock ngắn có timeout.
+- Stale-while-revalidate when data and policy allow.
+- Short locks with timeouts.
 - Background refresh.
-- Giới hạn concurrency tới nguồn dữ liệu.
+- Concurrency caps toward data sources.
 
-Không trả stale metadata nếu có thể ảnh hưởng quyền truy cập hoặc quyết định bảo mật.
+Never return stale metadata if it could affect access permissions or security decisions.
 
-## 22. Capacity planning và headroom
+## 22. Capacity Planning and Headroom
 
-Capacity planning phải xét tổng tải từ interactive request, plugin calls và background jobs.
+Capacity planning must account for total load from interactive requests, plugin calls, and background jobs.
 
-### Connection budget cho database
+### Database Connection Budget
 
-Giả sử:
+Suppose:
 
 - 3 backend replicas.
-- Mỗi replica có pool max 8.
-- 2 background worker pools, mỗi pool có 4 connection.
-- 5 connection dành cho admin/monitoring/migration.
+- Each replica has pool max 8.
+- 2 background worker pools, each with 4 connections.
+- 5 connections reserved for admin/monitoring/migrations.
 
-Khi đó:
+Then:
 
 \[
 C_{expected,max} = 3 \times 8 + 2 \times 4 + 5 = 37
 \]
 
-Con số 37 chưa bao gồm các ứng dụng khác dùng chung database. So sánh với connection budget được DBA cấp và giữ headroom cho burst/recovery.
+The figure 37 excludes other applications sharing the database. Compare against the DBA-approved connection budget and keep headroom for bursts/recovery.
 
-### Outbound concurrency
+### Outbound Concurrency
 
-Nếu mỗi backend replica có thể tạo 20 outbound request đồng thời tới Git provider và chạy 4 replicas, peak concurrency có thể đạt 80 request. Cần đối chiếu provider quota, connection pool và số request phát sinh mỗi user action.
+If each backend replica can issue 20 concurrent outbound requests to a Git provider and 4 replicas run, peak concurrency can reach 80 requests. Check against provider quotas, connection pools, and requests spawned per user action.
 
 ### Headroom
 
-Đặt headroom dựa trên:
+Size headroom based on:
 
-- Peak traffic dự kiến.
-- Background refresh schedule.
-- Recovery/retry burst.
-- Rolling deployment surge.
-- Một replica hoặc dependency bị mất.
-- Quota và giới hạn managed service.
+- Expected peak traffic.
+- Background refresh schedules.
+- Recovery/retry bursts.
+- Rolling deployment surges.
+- Loss of a replica or dependency.
+- Managed service quotas and limits.
 
-Không dùng một phần trăm headroom cố định cho mọi hệ thống. Chọn theo SLO, biến động tải và khả năng scale của dependency.
+Do not apply a fixed headroom percentage to every system. Choose based on SLOs, load variance, and dependency scaling behavior.
 
-## 23. Alerting có thể hành động
+## 23. Actionable Alerting
 
-Alert nên chỉ ra dependency nào đang ảnh hưởng user và bước đầu cần kiểm tra.
+Alerts should indicate which dependency is impacting users and what to inspect first.
 
-| Alert | Điều kiện gợi ý | Hành động |
+| Alert | Suggested condition | Action |
 | --- | --- | --- |
-| DB pool saturation | Pending acquire kéo dài, active gần max | Kiểm tra transaction, query và pool budget |
-| DB query latency | p95/p99 vượt baseline | Xem query stats, lock và I/O |
-| Cache miss spike | Miss rate tăng cùng downstream load | Kiểm tra TTL/eviction/key churn |
-| Cache unavailable | Error/timeout tăng | Kiểm tra cache service và fallback load |
-| External API throttling | 429 tăng hoặc quota gần hết | Giảm concurrency, backoff và poll |
-| External timeout | Timeout/latency vượt budget | Kiểm tra DNS/connect/server latency |
-| Scaffolder queue delay | Task wait tăng | Kiểm tra worker/action capacity |
-| Catalog refresh delay | Entity freshness vượt mục tiêu | Kiểm tra provider/API quota/database |
-| Connection churn | Open/close rate bất thường | Kiểm tra keep-alive và pool lifecycle |
+| DB pool saturation | Sustained pending acquires, active near max | Inspect transactions, queries, and pool budget |
+| DB query latency | p95/p99 above baseline | Check query stats, locks, and I/O |
+| Cache miss spike | Miss rate rises alongside downstream load | Check TTLs/evictions/key churn |
+| Cache unavailable | Rising errors/timeouts | Check cache service and fallback load |
+| External API throttling | Rising 429s or depleted quota | Reduce concurrency, adjust backoff and polling |
+| External timeouts | Timeouts/latency exceed budget | Check DNS/connect/server latency |
+| Scaffolder queue delay | Rising task wait | Check worker/action capacity |
+| Catalog refresh delay | Entity freshness exceeds target | Check providers/API quotas/database |
+| Connection churn | Abnormal open/close rate | Check keep-alive and pool lifecycle |
 
-Alert threshold cần dựa trên baseline và SLO. Dùng duration window, error budget/burn rate khi phù hợp; tránh alert mỗi khi có một spike ngắn không ảnh hưởng người dùng.
+Alert thresholds should derive from baselines and SLOs. Use duration windows and error budget/burn rates where suitable; avoid firing on brief non-impactful spikes.
 
-## 24. Bài thực hành: tìm bottleneck khi Catalog và Scaffolder chậm
+## 24. Lab: Finding Bottlenecks When Catalog and Scaffolder Are Slow
 
-**Tình huống:** Developer báo Backstage chậm vào đầu giờ làm việc. Catalog search mất 2,5 giây ở p95 và Scaffolder task tạo repository thường chờ lâu. Backend CPU dưới 50%, nhưng database connection count và Git provider API latency có dấu hiệu tăng.
+**Scenario:** Developers report Backstage is slow at the start of the workday. Catalog search hits 2.5 seconds at p95, and repository-creating Scaffolder tasks often wait a long time. Backend CPU is below 50%, yet database connection counts and Git provider API latency show signs of climbing.
 
-### Phần A — Thu thập baseline
+### Part A — Collect a Baseline
 
-1. Ghi Backstage version, plugin versions và backend replicas.
-2. Ghi request rate, p50/p95/p99 và error rate.
-3. Ghi database pool max, active, idle, pending acquire.
-4. Ghi query latency, lock wait và transaction age.
-5. Ghi cache hits/misses/evictions và operation latency.
-6. Ghi Git provider request rate, p95, 429, timeout và connection reuse.
-7. Ghi Catalog refresh và Scaffolder task duration theo step.
+1. Record Backstage version, plugin versions, and backend replicas.
+2. Record request rate, p50/p95/p99, and error rate.
+3. Record database pool max, active, idle, and pending acquires.
+4. Record query latency, lock waits, and transaction age.
+5. Record cache hits/misses/evictions and operation latency.
+6. Record Git provider request rate, p95, 429s, timeouts, and connection reuse.
+7. Record Catalog refresh and Scaffolder task durations per step.
 
-### Phần B — Phân tích database
+### Part B — Analyze the Database
 
-1. Kiểm tra pending acquire có tăng cùng request latency không.
-2. So sánh pool wait với query duration.
-3. Dùng pg_stat_activity tìm transaction dài và wait event.
-4. Nếu có pg_stat_statements, xếp hạng query theo total time/calls.
-5. Xác định query hoặc plugin operation tạo fan-out.
-6. Ước lượng connection budget khi chạy nhiều replicas.
+1. Check whether pending acquires rise alongside request latency.
+2. Compare pool wait against query duration.
+3. Use `pg_stat_activity` to locate long transactions and wait events.
+4. If `pg_stat_statements` is available, rank queries by total time/calls.
+5. Identify queries or plugin operations causing fan-out.
+6. Estimate the connection budget across multiple replicas.
 
-**Câu hỏi:** Nếu pool wait chiếm 600 ms nhưng query chỉ 80 ms, cần điều tra gì trước khi tăng pool max?
+**Question:** If pool wait accounts for 600 ms while queries take only 80 ms, what must you investigate before raising pool max?
 
-### Phần C — Phân tích cache
+### Part C — Analyze the Cache
 
-1. So sánh hit ratio trước và trong giờ cao điểm.
-2. Kiểm tra miss theo plugin/cache namespace.
-3. Kiểm tra eviction, expiration và memory.
-4. Đối chiếu cache miss với database query rate.
-5. Xác định key có TTL đồng loạt hoặc cardinality tăng.
-6. Kiểm tra cache invalidation sau Catalog refresh.
+1. Compare hit ratio before and during peak hours.
+2. Check misses by plugin/cache namespace.
+3. Check evictions, expirations, and memory.
+4. Correlate cache misses with database query rate.
+5. Identify keys with synchronized TTLs or rising cardinality.
+6. Verify cache invalidation after Catalog refreshes.
 
-**Câu hỏi:** Nếu hit ratio giảm đồng thời với database load tăng, dữ liệu nào giúp phân biệt cache cold start với key churn?
+**Question:** If hit ratio drops simultaneously with rising database load, what data distinguishes a cache cold start from key churn?
 
-### Phần D — Phân tích outbound connections
+### Part D — Analyze Outbound Connections
 
-1. Nhóm request theo Git provider operation.
-2. Đo connect time, request latency, 429 và retry.
-3. Kiểm tra connection pool/keep-alive.
-4. So sánh interactive calls với background refresh.
-5. Xác định có nhiều repository refresh đồng thời không.
-6. Đề xuất stagger polling hoặc giới hạn concurrency.
+1. Group requests by Git provider operation.
+2. Measure connect time, request latency, 429s, and retries.
+3. Inspect connection pooling/keep-alive.
+4. Compare interactive calls against background refreshes.
+5. Check whether many repositories refresh concurrently.
+6. Propose staggered polling or concurrency caps.
 
-**Câu hỏi:** Vì sao tăng retry khi Git provider trả 429 có thể làm Scaffolder chậm hơn?
+**Question:** Why can increasing retries when the Git provider returns 429 make Scaffolder even slower?
 
-### Phần E — Thử nghiệm một thay đổi
+### Part E — Test One Change
 
-Chọn một thay đổi có giả thuyết rõ ràng, ví dụ giảm refresh concurrency hoặc thêm cache cho metadata đọc lặp lại. Trước khi thay:
+Pick one change backed by a clear hypothesis—such as lowering refresh concurrency or adding caching for repeatedly read metadata. Before changing:
 
-- Ghi baseline và thời gian đo.
-- Định nghĩa metric thành công.
-- Xác định rủi ro và rollback.
-- Chỉ thay một nhóm cấu hình.
+- Record the baseline and measurement window.
+- Define success metrics.
+- Identify risks and rollback steps.
+- Modify only one configuration group.
 
-Sau thay đổi:
+After changing:
 
-1. Chạy lại workload tương đương.
-2. So sánh p95/p99 và error rate.
-3. So sánh DB pool/query, cache và outbound metrics.
-4. Kiểm tra Catalog freshness và Scaffolder success.
-5. Xác minh không có stale data hoặc permission leakage.
-6. Giữ thay đổi chỉ khi kết quả có lợi và không vi phạm SLO.
+1. Re-run an equivalent workload.
+2. Compare p95/p99 and error rate.
+3. Compare DB pool/query, cache, and outbound metrics.
+4. Check Catalog freshness and Scaffolder success.
+5. Verify no stale data or permission leakage occurs.
+6. Keep the change only if results improve without violating SLOs.
 
-### Phần F — Viết kết luận
+### Part F — Write Conclusions
 
-Ghi:
+Document:
 
-- Bottleneck chính và bằng chứng.
-- Dependency liên quan.
-- Tác động tới developer journey.
-- Thay đổi đã thử.
-- Kết quả trước/sau.
-- Rủi ro còn lại.
-- Owner và hành động tiếp theo.
+- Primary bottleneck and supporting evidence.
+- Related dependencies.
+- Impact on developer journeys.
+- Change tested.
+- Before/after results.
+- Remaining risks.
+- Owner and follow-up actions.
 
-## 25. Checklist vận hành hằng ngày
+## 25. Daily Operations Checklist
 
-- [ ] Backend request latency/error/throughput bình thường.
-- [ ] Database pool acquire wait không tăng kéo dài.
-- [ ] Active connections còn trong budget.
-- [ ] Query latency và lock wait ổn định.
-- [ ] Cache hit/miss/eviction trong baseline.
-- [ ] Cache memory và connection còn headroom.
-- [ ] External API latency/error/429 trong quota.
-- [ ] DNS/TLS/connect errors không tăng.
-- [ ] Catalog refresh và entity freshness đạt mục tiêu.
-- [ ] Scaffolder task queue và step duration bình thường.
-- [ ] TechDocs build/publish và object storage hoạt động.
-- [ ] Logs/traces không chứa secret hoặc PII ngoài policy.
+- [ ] Backend request latency/error/throughput are normal.
+- [ ] Database pool acquire wait is not climbing persistently.
+- [ ] Active connections remain within budget.
+- [ ] Query latency and lock waits are stable.
+- [ ] Cache hits/misses/evictions match baseline.
+- [ ] Cache memory and connections maintain headroom.
+- [ ] External API latency/errors/429s stay within quota.
+- [ ] DNS/TLS/connect errors are not increasing.
+- [ ] Catalog refresh and entity freshness meet targets.
+- [ ] Scaffolder task queue and step durations are normal.
+- [ ] TechDocs build/publish and object storage are operational.
+- [ ] Logs/traces contain no secrets or policy-violating PII.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better practice |
 | --- | --- | --- |
-| Chỉ nhìn CPU backend | Bỏ sót pool wait và network wait | Đo từng dependency |
-| Chỉ nhìn số DB connections | Không biết connection đang chạy hay idle/chờ | Kết hợp pool wait, query, transaction và lock |
-| Tăng pool max tùy ý | Database quá tải hoặc hết connection | Tính tổng budget across replicas |
-| Dùng mean latency | Tail latency bị che khuất | Theo dõi p95/p99 và sample count |
-| Gộp mọi external API | Không biết provider nào gây chậm | Phân nhóm theo dependency/operation |
-| Retry mọi lỗi | Retry storm và quota exhaustion | Timeout, backoff, jitter, idempotency |
-| Cache mọi dữ liệu | Stale data, permission leakage và memory growth | Cache theo freshness/security semantics |
-| Chỉ xem hit ratio | Không thấy eviction, stale hoặc key churn | Xem latency, eviction, freshness và memory |
-| Load test một endpoint duy nhất | Không phản ánh Catalog/Scaffolder/TechDocs | Mô hình hóa user journey và background jobs |
-| Chạy test trên production không kiểm soát | Ảnh hưởng người dùng và provider quota | Test environment, rate cap và cleanup |
-| Log toàn bộ request/response | Lộ token hoặc dữ liệu nhạy cảm | Structured logs và redaction |
-| Scale backend để che dependency | Tăng connection và outbound pressure | Xử lý bottleneck gốc trước |
+| Looking only at backend CPU | Misses pool wait and network wait | Measure each dependency |
+| Looking only at DB connection counts | Hides whether connections are active, idle, or waiting | Combine pool wait, queries, transactions, and locks |
+| Raising pool max arbitrarily | Overloads database or exhausts connections | Calculate total budget across replicas |
+| Using mean latency | Tail latency stays hidden | Track p95/p99 and sample counts |
+| Aggregating all external APIs | Hides which provider is slow | Group by dependency/operation |
+| Retrying all errors | Retry storms and quota exhaustion | Timeouts, backoff, jitter, idempotency |
+| Caching everything | Stale data, permission leakage, memory growth | Cache per freshness/security semantics |
+| Watching only hit ratio | Misses evictions, staleness, or key churn | Watch latency, evictions, freshness, and memory |
+| Load-testing a single endpoint | Fails to reflect Catalog/Scaffolder/TechDocs | Model user journeys and background jobs |
+| Running uncontrolled tests in production | Impacts users and provider quotas | Use test environments, rate caps, and cleanup |
+| Logging full requests/responses | Leaks tokens or sensitive data | Use structured logs and redaction |
+| Scaling backend to mask dependencies | Increases connections and outbound pressure | Fix the root bottleneck first |
 
-## 27. Tiêu chí hoàn thành bài thực hành
+## 27. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Vẽ dependency map cho một user journey của Backstage.
-2. Thiết lập baseline và SLI cho database, cache và external calls.
-3. Đọc connection pool wait và phân biệt với query latency.
-4. Dùng PostgreSQL statistics để kiểm tra connection, transaction, lock và query.
-5. Đánh giá cache hit/miss, eviction, TTL và invalidation.
-6. Đo outbound connection, DNS/TLS, timeout, retry và rate limit.
-7. Liên kết metrics/logs/traces theo operation và dependency.
-8. Tính connection budget và concurrency across backend replicas.
-9. Thiết kế load test cho Catalog, Scaffolder, TechDocs và background refresh.
-10. Chẩn đoán bottleneck bằng bằng chứng trước khi tuning.
-11. Thử một thay đổi và so sánh kết quả trước/sau.
-12. Bảo vệ secret, PII, authorization và cache correctness trong quá trình quan sát.
+1. Draw a dependency map for a Backstage user journey.
+2. Establish baselines and SLIs for database, cache, and external calls.
+3. Read connection pool wait and distinguish it from query latency.
+4. Use PostgreSQL statistics to inspect connections, transactions, locks, and queries.
+5. Evaluate cache hits/misses, evictions, TTLs, and invalidation.
+6. Measure outbound connections, DNS/TLS, timeouts, retries, and rate limits.
+7. Correlate metrics/logs/traces by operation and dependency.
+8. Calculate connection budgets and concurrency across backend replicas.
+9. Design load tests for Catalog, Scaffolder, TechDocs, and background refreshes.
+10. Diagnose bottlenecks with evidence prior to tuning.
+11. Test one change and compare before/after results.
+12. Protect secrets, PII, authorization, and cache correctness throughout observability.
 
-Hiệu năng Backstage phụ thuộc vào toàn bộ đường đi từ thao tác developer qua backend plugin tới database, cache và dịch vụ ngoài. Đo riêng pool wait, query time, cache behavior và outbound latency giúp phân biệt nơi request đang chờ; kết hợp chúng với workload thực tế, capacity budget và business outcome sẽ cho phép nhóm tối ưu đúng bottleneck mà không làm quá tải dependency hoặc giảm tính đúng đắn và bảo mật của developer portal.
+Backstage performance depends on the entire path from developer action through backend plugins to databases, caches, and external services. Measuring pool wait, query time, cache behavior, and outbound latency separately reveals exactly where requests wait; combining them with realistic workloads, capacity budgets, and business outcomes lets teams optimize the true bottleneck without overloading dependencies or compromising portal correctness and security.

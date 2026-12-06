@@ -1,220 +1,220 @@
-# Ứng phó lỗi migration và thay đổi schema không tương thích
+# Responding to Migration Failures and Incompatible Schema Changes
 
-Một lần triển khai schema thành công ở database vẫn có thể gây sự cố ngay sau đó: ứng dụng cũ đọc cột vừa bị đổi tên, worker nền tiếp tục ghi theo định dạng cũ, migration giữ khóa khiến API timeout, hoặc backfill làm sai dữ liệu dù tất cả câu lệnh đều chạy xong. Trong sự cố kiểu này, quyết định “rollback ngay” nghe hợp lý nhưng có thể nguy hiểm nếu **schema mới đã nhận ghi hợp lệ** mà ứng dụng cũ không hiểu hoặc nếu thay đổi dữ liệu **không thể đảo ngược bằng một lệnh down migration**.
+A database schema deployment that succeeds at the DB layer can still trigger an incident immediately afterward: old application instances read a newly renamed column, background workers keep writing in the old format, the migration holds locks causing API timeouts, or a backfill corrupts data even though every statement ran to completion. In such incidents, deciding to "roll back immediately" sounds sensible yet can be dangerous if the **new schema already accepted valid writes** that old app versions cannot interpret, or if data transformations **cannot be reversed by a down migration**.
 
-Bài thuộc chương **Sự cố dữ liệu** của module **DEVOPS_INCIDENT_MANAGEMENT**, phục vụ năng lực phát hiện và phân cấp tác động, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập.
+This lesson belongs to the **Data Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, supporting skills in detection and impact classification, Incident Command organization, investigation, mitigation and recovery verification, emergency communication, blameless postmortems, runbook improvements, and drills.
 
-> **Nguyên tắc:** Ứng phó lỗi migration phải bảo vệ đồng thời ba thứ: **khả năng phục vụ của các phiên bản ứng dụng còn đang chạy**, **tính đúng đắn của dữ liệu đã được commit**, và **khả năng quay lại/tiến tới một trạng thái tương thích đã kiểm chứng**. “Migration tool báo success”, “pod Ready” hoặc “rollback code hoàn tất” không tự chứng minh ba điều này.
+> **Principle:** Responding to a migration failure must simultaneously protect three things: **availability of still-running application versions**, **correctness of committed data**, and **the path back to or forward to a verified compatible state**. "Migration tool reported success," "pods Ready," or "code rollback finished" do not independently prove those three conditions.
 
-Các tên trạng thái, mốc thời gian, mức SEV và ví dụ PostgreSQL dưới đây là **minh họa huấn luyện**, không phải quy trình production được ủy quyền. Mọi thay đổi DDL/DML, dừng job, rollback, restore hoặc sửa dữ liệu phải được người có thẩm quyền phê duyệt theo policy, có đánh giá rủi ro và kế hoạch kiểm chứng.
+Status names, timestamps, SEV levels, and PostgreSQL examples below are **training illustrations**, not authorized production procedures. Any DDL/DML changes, job stops, rollbacks, restores, or data repairs must be approved by authorized roles per policy, with risk assessments and verification plans.
 
-## 1. Hiểu đúng ba lớp thay đổi thường bị gộp thành “migration”
+## 1. Properly Separating the Three Layers Often Lumped Under "Migration"
 
-### 1.1. DDL, chuyển đổi dữ liệu và chuyển đổi ứng dụng là ba công việc khác nhau
+### 1.1. DDL, Data Conversion, and App Rollout Are Three Distinct Tasks
 
-| Lớp | Ví dụ | Có thể thất bại thế nào? |
+| Layer | Examples | How It Can Fail |
 |---|---|---|
-| **Schema / DDL** | Thêm/xóa/đổi tên cột, sửa kiểu, thêm constraint/index, đổi view, phân vùng bảng | Khóa bảng, timeout, schema không tương thích, constraint reject ghi, index lỗi |
-| **Data migration / backfill** | Sao chép giá trị sang cột mới, đổi đơn vị, hợp nhất entity, gán khóa ngoại, rebuild projection | Ghi sai, ghi một phần, mất thông tin cũ, retry trùng, khối lượng WAL lớn |
-| **Application / consumer rollout** | Đổi ORM model, SQL, serializer, prepared statements, CDC schema, job/export | App cũ gặp cột mất, app mới giả định dữ liệu đã đầy, worker/đối tác không hiểu event mới |
+| **Schema / DDL** | Add/drop/rename columns, alter types, add constraints/indexes, update views, partition tables | Table locks, timeouts, incompatible schema, constraints rejecting writes, invalid indexes |
+| **Data migration / backfill** | Copy values to new columns, convert units, merge entities, set foreign keys, rebuild projections | Bad writes, partial writes, lost legacy info, duplicate retries, heavy WAL volume |
+| **Application / consumer rollout** | Change ORM models, SQL, serializers, prepared statements, CDC schemas, jobs/exports | Old apps hit missing columns, new apps assume populated data, workers/partners break on new events |
 
-Một sự cố có thể bắt đầu từ DDL nhưng phần khó xử lý nhất lại là **dữ liệu đã được chuyển đổi hoặc ghi sau DDL**. Vì vậy, phải xác định chính xác **bước nào đã commit** và **phiên bản nào còn hoạt động**, không chỉ xem “migration số 42 đang chạy”.
+An incident may begin with DDL, yet the hardest part to fix is often **data already transformed or written after the DDL**. Pinpoint **which steps actually committed** and **which versions remain active**, rather than merely noting "migration #42 is running."
 
-### 1.2. Những từ cần phân biệt trong incident
+### 1.2. Terms to Distinguish During an Incident
 
-- **Migration declared complete:** công cụ đánh dấu một bước đã hoàn tất theo semantics của nó.
-- **Schema applied:** catalog database đã phản ánh thay đổi; có thể một phần thay đổi đã commit.
-- **Backfill complete:** dữ liệu thuộc phạm vi chuyển đổi đã được điền; chưa mặc nhiên đúng.
-- **Compatibility verified:** phiên bản ứng dụng, worker, query, báo cáo, CDC đang được hỗ trợ vẫn đọc/ghi đúng.
-- **User recovery verified:** hành trình người dùng được phục vụ với dữ liệu đúng, đủ, đủ mới và ổn định.
-- **Rollback app:** đưa code hoặc feature flag về phiên bản trước; **không tự đảo DDL/DML**.
-- **Down migration:** cố gắng đảo schema; **không bảo đảm khôi phục dữ liệu bị xóa hoặc chuyển đổi mất thông tin**.
-- **Roll-forward:** sửa schema/code/data để tiến tới một trạng thái tương thích mới mà không cố trả mọi thứ về quá khứ.
+- **Migration declared complete:** tooling marks a step finished per its own semantics.
+- **Schema applied:** the database catalog reflects changes; partial changes may have committed.
+- **Backfill complete:** data within conversion scope was populated; not automatically correct.
+- **Compatibility verified:** supported app versions, workers, queries, reports, and CDC pipelines still read/write properly.
+- **User recovery verified:** user journeys operate with accurate, complete, fresh, and stable data.
+- **Rollback app:** revert code or feature flags to the previous version; **does not undo DDL/DML**.
+- **Down migration:** attempts to reverse schema changes; **does not guarantee recovery of dropped or lossily converted data**.
+- **Roll-forward:** modify schema, code, or data to advance to a new compatible state rather than trying to turn everything back.
 
-Một trong những lỗi điều phối phổ biến nhất là nói “đã rollback” nhưng không nêu **đã rollback cái gì**, ai xác nhận và dữ liệu đang ở trạng thái nào.
+One of the most common coordination mistakes is reporting "rolled back" without stating **what was rolled back**, who verified it, and what state the data is in.
 
-## 2. Lập ma trận tương thích phiên bản trước khi chọn cách khống chế
+## 2. Building a Version-Compatibility Matrix Before Choosing Containment
 
-### 2.1. Ma trận ứng dụng–schema
+### 2.1. App–Schema Matrix
 
-Giả sử hai phiên bản ứng dụng `App v1` và `App v2`, cùng hai trạng thái database `Schema S1` và `Schema S2`.
+Suppose two application versions `App v1` and `App v2`, alongside two database states `Schema S1` and `Schema S2`.
 
-| Phối hợp | Cần xác minh | Ví dụ nguy cơ |
+| Combination | Must Verify | Example Risk |
 |---|---|---|
-| **App v1 + S1** | Baseline cũ có hoạt động đúng không? | Có thể ổn nếu dữ liệu chưa bị sửa bởi v2 |
-| **App v1 + S2** | S2 còn giữ cột, default, constraint và semantics v1 cần không? | Rename/drop cột, `NOT NULL` mới khiến v1 insert lỗi |
-| **App v2 + S1** | App mới có thể khởi chạy trước khi schema mở rộng không? | SQL tham chiếu cột mới chưa tồn tại |
-| **App v2 + S2** | Dữ liệu cũ đã backfill đủ và semantics mới đúng chưa? | App v2 đọc `NULL` hoặc giá trị chưa chuyển đổi |
-| **Worker/ETL/CDC cũ + S2** | Consumer ngoài API đã chuyển chưa? | Batch đêm, ORM migration job, BI view hoặc connector phá vỡ |
+| **App v1 + S1** | Does the old baseline work properly? | Likely fine unless v2 already modified data |
+| **App v1 + S2** | Does S2 keep columns, defaults, constraints, and semantics v1 needs? | Dropped/renamed columns or new `NOT NULL` break v1 inserts |
+| **App v2 + S1** | Can the new app boot before schema expansion? | SQL references non-existent new columns |
+| **App v2 + S2** | Is old data sufficiently backfilled and are new semantics right? | App v2 reads `NULL` or unconverted values |
+| **Old Worker/ETL/CDC + S2** | Have non-API consumers switched yet? | Weekly batches, ORM migration jobs, BI views, or connectors break |
 
-Trong một rollout cuốn chiếu, **App v1 + S2** và **App v2 + S2** có thể cùng tồn tại hàng phút hoặc lâu hơn. Ngay cả khi ứng dụng chính đã nâng hết, job chạy theo lịch tuần, đối tác xuất file, read replica, prepared statement cache hoặc worker ít traffic có thể vẫn dùng schema cũ.
+During a rolling rollout, **App v1 + S2** and **App v2 + S2** coexist for minutes or longer. Even after the main app upgrades completely, weekly cron jobs, partner exports, read replicas, prepared-statement caches, or low-traffic workers may still expect the old schema.
 
-Không mặc định “phiên bản cũ đã hết” từ việc một deployment cho thấy 100% pod mới; cần kiểm tra **mọi đường đọc/ghi và tác vụ phụ**.
+Never assume "old versions are gone" just because one deployment shows 100% new pods; check **all read/write paths and secondary tasks**.
 
-### 2.2. Tương thích đọc và ghi phải đánh giá riêng
+### 2.2. Read and Write Compatibility Must Be Evaluated Separately
 
-Một thay đổi có thể đọc được nhưng ghi lỗi:
+A change can be readable yet fail writes:
 
-- Thêm cột `NOT NULL` không có giá trị phù hợp cho writer cũ: **INSERT bị từ chối**.
-- App cũ đọc được view chứa cột mới, nhưng serializer không hiểu kiểu enum vừa thêm.
-- App mới dùng cột mới nhưng backfill mới một phần: **đọc sai hoặc thiếu**.
-- App cũ tiếp tục ghi cột cũ trong khi app mới chỉ đọc cột mới: **dữ liệu phân kỳ**.
-- Cấu trúc response API vẫn hợp lệ nhưng tính toán tiền/thuế đã đổi semantics: **đúng kiểu nhưng sai nghiệp vụ**.
+- Adding a `NOT NULL` column without a default usable by old writers: **INSERTs rejected**.
+- Old app reads a view with a new column, yet its serializer rejects a newly added enum value.
+- New app uses the new column while backfill is only partial: **wrong or missing reads**.
+- Old app keeps writing the old column while new app reads only the new column: **data divergence**.
+- API response shape remains valid, yet tax/pricing semantics changed: **valid types, wrong business logic**.
 
-Cần ghi **read-compatibility**, **write-compatibility** và **data-semantic compatibility**, thay vì một trường `compatible: true`.
+Track **read-compatibility**, **write-compatibility**, and **data-semantic compatibility** separately instead of one `compatible: true` field.
 
-### 2.3. Luồng triển khai minh họa
+### 2.3. Illustrative Deployment Flow
 
 ```mermaid
 flowchart LR
-    A["App v1 + Schema S1"] --> B["Expand schema S1.1 (tương thích cũ)"]
-    B --> C["App v1 và v2 cùng hoạt động"]
-    C --> D["Backfill + đối soát có kiểm soát"]
-    D --> E["App/worker/consumer mới đọc ghi ổn định"]
-    E --> F["Chờ hết rollback horizon + dependencies cũ"]
+    A["App v1 + Schema S1"] --> B["Expand schema S1.1 (backward-compatible)"]
+    B --> C["App v1 and v2 coexist"]
+    C --> D["Controlled backfill + reconciliation"]
+    D --> E["New apps/workers/consumers read/write stably"]
+    E --> F["Wait out rollback horizon + legacy dependencies"]
     F --> G["Contract schema S2"]
 ```
 
-Điểm quan trọng: **Contract** (xóa cột cũ, ép ràng buộc, xóa view compatibility) phải diễn ra sau khi không còn consumer cần giao diện cũ và dữ liệu mới đã được kiểm chứng. Nếu phải rollback từ giữa luồng, cần biết **mốc nào còn tương thích ngược**.
+Key point: **Contract** (dropping old columns, tightening constraints, removing compatibility views) must wait until no consumers rely on the old interface and new data is verified. If forced to roll back mid-stream, know **which milestones remain backward-compatible**.
 
-## 3. Những thay đổi schema dễ gây incident
+## 3. Schema Changes Likely to Cause Incidents
 
-| Thay đổi | Rủi ro tương thích | Rủi ro dữ liệu/hiệu năng |
+| Change | Compatibility Risk | Data / Performance Risk |
 |---|---|---|
-| **Drop/rename column** | SQL, ORM, view, job, prepared statement cũ không tìm thấy cột | Dữ liệu cũ có thể mất; rollback app không mang cột về |
-| **Đổi kiểu (type conversion)** | Decoder/driver không tương thích, query cast sai | Tràn số, mất precision, chuyển đổi không khả nghịch, scan/rewrite lớn |
-| **Thêm `NOT NULL` / CHECK / FK** | Writer cũ không cung cấp dữ liệu hợp lệ | Dữ liệu lịch sử chưa đạt constraint, lock/validation có thể lâu |
-| **Thêm unique constraint/index** | Ghi trùng hợp lệ trước đây bị từ chối | Duplicates lịch sử khiến build thất bại, index invalid cần xử lý |
-| **Đổi default** | App cũ dựa vào default cũ, app mới dựa default mới | Dữ liệu mới có ý nghĩa khác nhau qua thời gian |
-| **Thêm/đổi enum hoặc trạng thái** | App cũ không hiểu một giá trị mới dù column tồn tại | Consumer xử lý sai nhánh, workflow không thể đảo |
-| **Đổi khóa chính/khóa ngoại** | API/ORM/CDC dựa ID cũ bị lỗi | Mapping không một-một, orphan, sai tenant |
-| **Đổi bảng phân vùng / routing** | Query chỉ đọc partition cũ | Thiếu/nhân bản dữ liệu, khóa sai, retention rủi ro |
-| **Migration trigger/dual-write** | Hai phiên bản cùng ghi đường khác nhau | Đệ quy, duplicate, race, thứ tự cập nhật sai |
-| **Thay view/materialized view** | Consumer phụ thuộc tên và kiểu cột | Kết quả stale, thiếu nhóm dữ liệu hoặc sai tổng |
-| **Thay schema CDC/event** | Consumer cũ không decode/deserialize | DLQ, backlog, skip event, sai projection downstream |
+| **Drop/rename column** | Legacy SQL, ORMs, views, jobs, prepared statements miss column | Old data may be lost; app rollback cannot bring column back |
+| **Type conversion** | Decoders/drivers incompatible; cast failures | Overflow, precision loss, irreversible conversion, large table scan/rewrite |
+| **Add `NOT NULL` / CHECK / FK** | Old writers omit valid data | Historical rows fail constraint; validation/locking can take long |
+| **Add unique constraint/index** | Previously allowed duplicate writes rejected | Historical duplicates fail build; invalid index artifacts need cleanup |
+| **Change default** | Old app relies on old default; new relies on new | New rows carry shifting semantics over time |
+| **Add/change enum or status** | Old app fails on new value despite column existing | Consumers take wrong branches; irreversible workflow states |
+| **Change primary/foreign keys** | Key-based APIs/ORMs/CDC fail | Broken 1:1 mappings, orphans, wrong tenant links |
+| **Change partitioning / routing** | Queries hit only old partitions | Missing/duplicated data, wrong keys, retention hazards |
+| **Migration triggers / dual-writes** | Two paths writing differently | Recursion, duplicates, races, wrong update order |
+| **Change views / materialized views** | Consumers depend on column names and types | Stale results, missing groups, or wrong totals |
+| **Change CDC/event schema** | Old consumers fail to decode/deserialize | DLQs, backlogs, skipped events, wrong downstream projections |
 
-Không phải mọi thay đổi trên đều nguy hiểm trong mọi engine/version. Ví dụ một số phiên bản PostgreSQL tối ưu việc thêm cột với default hằng nên không cần rewrite toàn bảng, nhưng vẫn có **DDL lock và yêu cầu tương thích**; không suy từ tối ưu đó rằng thao tác luôn không gây gián đoạn.
+Not all changes above are equally risky across engines/versions. For instance, modern PostgreSQL optimizes adding a column with a constant default without rewriting the table, yet **DDL locks and compatibility requirements** still apply—never assume an optimization guarantees zero disruption.
 
-## 4. Các đường gây ảnh hưởng cần vẽ trước khi can thiệp
+## 4. Impact Paths to Map Before Intervening
 
-### 4.1. Bản đồ ảnh hưởng từ schema đến người dùng
+### 4.1. Impact Map from Schema to Users
 
 ```mermaid
 flowchart TD
     D["DDL / schema version / migration runner"] --> DB["Primary DB"]
-    DB --> API["API/ORM - phiên bản cũ và mới"]
-    DB --> W["Batch/worker/scheduler"]
-    DB --> R["Read replica/cache/view"]
-    DB --> CDC["Outbox/CDC/connector"]
-    CDC --> Q["Queue / events"]
-    Q --> PROJ["Search / Analytics / Đối tác"]
-    API --> UX["Hành trình người dùng"]
+    DB --> API["API/ORM - old and new versions"]
+    DB --> W["Batches/workers/schedulers"]
+    DB --> R["Read replicas/caches/views"]
+    DB --> CDC["Outbox/CDC/connectors"]
+    CDC --> Q["Queues / events"]
+    Q --> PROJ["Search / Analytics / Partners"]
+    API --> UX["User journeys"]
     W --> UX
     R --> UX
     PROJ --> UX
-    DB --> AUD["Audit/WAL/backup"]
+    DB --> AUD["Audits/WAL/backups"]
 ```
 
-Một thay đổi thành công ở primary có thể gây lỗi ở **một replica chưa áp dụng WAL**, một worker chưa restart hoặc connector không hiểu schema mới. Phải biết hệ thống nào là **nguồn chuẩn**, đâu là projection/cache và ai là owner của mỗi đường phụ thuộc.
+A successful change on the primary can break **a replica that hasn't applied WAL yet**, an un-restarted worker, or a connector failing on the new schema. Know which system is the **system of record**, which are projections/caches, and who owns each dependency.
 
-### 4.2. Thu thập metadata theo chiều đúng
+### 4.2. Gathering Metadata Along the Right Dimensions
 
-| Chiều | Dữ liệu cần lấy | Câu hỏi |
+| Dimension | Data to Collect | Questions |
 |---|---|---|
-| **Thay đổi** | Migration ID, checksum, thứ tự step, SQL/logic, version công cụ | Bước nào đã start/commit/failed? |
-| **Ứng dụng** | Versions, feature flags, pod/worker, canary/region | Còn code nào dùng hợp đồng cũ? |
-| **Database** | Schema catalog, constraint/index state, DB role, transaction/lock | DDL đang giữ lock, đã commit chưa, có phần không áp dụng? |
-| **Dữ liệu** | Khóa entity, before/after, backfill checkpoint, bất biến, transaction IDs | Tập nào đúng/sai/chưa chuyển đổi? |
-| **Replication/CDC** | WAL/LSN, standby apply, slot/queue, consumer schema, DLQ | Bản mới đã lan đến đâu? |
-| **Nghiệp vụ** | Hành trình, deadline, lỗi commit, tính tiền, quyền tenant | Hậu quả đã xác nhận và rủi ro khó đảo ngược là gì? |
-| **Thẩm quyền** | IC, DBA/data owner, người phê duyệt rollback/DDL, security | Ai có quyền dừng, sửa hoặc mở lại? |
+| **Change** | Migration ID, checksum, step order, SQL/logic, tool version | Which steps started/committed/failed? |
+| **Application** | Versions, feature flags, pods/workers, canary/region | Which code still relies on the old contract? |
+| **Database** | Schema catalog, constraint/index state, DB roles, transactions/locks | Is DDL holding locks, committed, or partially unapplied? |
+| **Data** | Entity keys, before/after, backfill checkpoints, invariants, transaction IDs | Which subsets are valid/corrupted/unconverted? |
+| **Replication/CDC** | WAL/LSN, standby apply, slots/queues, consumer schemas, DLQs | How far has the new state propagated? |
+| **Business** | Journeys, deadlines, commit errors, billing, tenant permissions | Confirmed consequences and hard-to-reverse risks? |
+| **Authority** | IC, DBA/data owner, rollback/DDL approvers, security | Who holds authority to stop, repair, or reopen? |
 
-Cần ghi cả **điều chưa biết**: một migration runner đánh dấu `failed` không chứng minh “không có DDL nào đã commit”, và một log `success` không chứng minh mọi bản ghi đúng.
+Record **unknowns** too: a migration runner reporting `failed` does not prove "no DDL committed," and a `success` log does not prove every record is right.
 
-## 5. Triage: xác định lớp đang hỏng thay vì chỉ đọc lỗi SQL
+## 5. Triage: Pinpointing the Broken Layer Instead of Reading SQL Errors Alone
 
-### 5.1. Bảng đối chiếu triệu chứng và giả thuyết
+### 5.1. Symptom-to-Hypothesis Matrix
 
-| Triệu chứng | Khả năng cần kiểm tra | Bằng chứng xác minh |
+| Symptom | Possibilities to Check | Verification Evidence |
 |---|---|---|
-| `column does not exist` / `relation does not exist` | App chạy trước DDL, schema/search_path khác, rename/drop, replica chưa bắt kịp | App version, node/role DB, catalog của từng đích |
-| `null value violates not-null constraint` | Writer cũ chưa truyền trường, backfill/default chưa phù hợp | Version writer, DDL constraint, dữ liệu và INSERT shape |
-| `duplicate key violates unique constraint` | Dữ liệu lịch sử trùng, retry không idempotent, migration tạo key mới sai | Tập khóa trùng, transaction IDs, thời điểm constraint có hiệu lực |
-| `invalid input value for enum` / cast error | Giá trị mới không được DB/app decoder hiểu | Enum/schema, version client, serialization path |
-| API latency/timeout tăng đúng lúc DDL | DDL chờ/giữ lock, table scan/rewrite, WAL/IO pressure | Wait events, blocking sessions, migration step, CPU/IO |
-| Job backfill “xong” nhưng kết quả sai | Mapping sai, race với ghi mới, skip/duplicate, thiếu idempotency | Reconciliation theo key/version và checkpoint |
-| API OK nhưng CDC/analytics thiếu | Connector/schema registry mismatch, WAL/queue lag, consumer fail | DLQ, apply offset, schema version và nguồn chuẩn |
-| Rollback app khiến lỗi tăng | Schema hoặc dữ liệu mới không còn tương thích v1 | Compatibility matrix, writes do v2 thực hiện, feature state |
-| Một tenant lỗi, phần còn lại bình thường | Phân vùng/feature flag/row-level constraint khác nhau | Tenant routing, schema version, dữ liệu cũ chưa chuyển |
-| Metric đẹp nhưng user data sai | Vi phạm bất biến mà không có 5xx | So sánh key/version, nghiệp vụ, transaction reconciliation |
+| `column does not exist` / `relation does not exist` | App booted ahead of DDL, wrong schema/`search_path`, rename/drop, lagging replica | App versions, DB node/role, catalog at each target |
+| `null value violates not-null constraint` | Old writer omits field, backfill/default inadequate | Writer version, DDL constraints, data and INSERT shape |
+| `duplicate key violates unique constraint` | Historical duplicates, non-idempotent retries, migration mis-generating keys | Duplicate key sets, transaction IDs, constraint activation time |
+| `invalid input value for enum` / cast error | New value unknown to DB/app decoder | Enums/schemas, client versions, serialization path |
+| API latency/timeouts spike right during DDL | DDL waiting on/holding locks, table scan/rewrite, WAL/I/O pressure | Wait events, blocking sessions, migration step, CPU/I/O |
+| Backfill job "finished" yet outputs wrong | Faulty mapping, race with live writes, skips/duplicates, missing idempotency | Key/version reconciliation and checkpoints |
+| API OK yet CDC/analytics missing | Connector/schema registry mismatch, WAL/queue lag, consumer crashes | DLQs, apply offsets, schema versions, system of record |
+| App rollback increases errors | New schema or data incompatible with v1 | Compatibility matrix, v2-written rows, feature flags |
+| Single tenant errors while others normal | Tenant-specific partitions/flags/row constraints | Tenant routing, schema versions, unconverted legacy rows |
+| Green metrics yet wrong user data | Invariant violations without 5xx | Key/version checks, business logic, transaction reconciliation |
 
-Một error message là **triệu chứng tại điểm phát hiện**, không luôn là **nguyên nhân gốc**. Ví dụ `column does not exist` trên một read replica có thể do **apply lag**, không phải primary chưa chạy migration.
+An error message is a **symptom at the detection point**, not always the **root cause**. For example, `column does not exist` on a read replica may reflect **apply lag**, not an unrun migration on the primary.
 
-### 5.2. Sáu câu hỏi đầu tiên
+### 5.2. First Six Questions
 
-1. **Người dùng đang không làm được gì?** Đọc, ghi, hoàn tất đơn, thanh toán, xuất báo cáo hay tính toán đúng?
-2. **Bước schema/data migration nào gần đây?** Đang chạy, đã commit, thất bại hay mới chuẩn bị?
-3. **Có đồng thời App v1 và v2 không?** Kể cả job/consumer chạy hiếm và phiên bản vùng khác?
-4. **Có nguy cơ dữ liệu đang tiếp tục bị ghi sai/xóa không?** Nếu có, xác định biện pháp containment đã được ủy quyền.
-5. **Điểm nào bảo đảm an toàn để rollback?** Schema tương thích, dữ liệu đã ghi, snapshot và quyền phê duyệt.
-6. **Cần bằng chứng nào để xác nhận phục hồi?** Hành trình người dùng, data correctness, replication và deadline.
+1. **What can users no longer do?** Read, write, complete orders, pay, export reports, or compute right values?
+2. **Which schema/data migration steps ran recently?** Running, committed, failed, or queued?
+3. **Do App v1 and v2 coexist?** Including rare cron jobs/consumers and other regions?
+4. **Is data at risk of ongoing bad writes/deletes?** If yes, identify authorized containment.
+5. **What point is guaranteed safe to roll back to?** Schema compatibility, committed data, snapshots, and approvals.
+6. **What evidence confirms recovery?** User journeys, data correctness, replication, and deadlines.
 
-Không chờ tìm root cause hoàn chỉnh mới gán owner, phân cấp tạm thời hoặc ngăn một luồng ghi phá hủy đang hoạt động theo quyền hạn.
+Never wait for full root-cause analysis before assigning owners, setting provisional severity, or halting an active destructive write flow within your authority.
 
-## 6. Phân cấp severity và ưu tiên khi schema migration gây lỗi
+## 6. Classifying Severity and Priority When Schema Migrations Fail
 
-### 6.1. Severity dựa tác động, không dựa lỗi của migration tool
+### 6.1. Severity Based on Impact, Not Migration Tool Error Codes
 
-Các yếu tố nên xét:
+Factors to weigh:
 
-- Bao nhiêu **người dùng, tenant, vùng và hành trình** bị lỗi; đếm theo đối tượng đủ điều kiện.
-- Hành trình trọng yếu có bị **mất khả dụng** không?
-- Có **mất dữ liệu, ghi sai tiền, sai quyền, sai tenant** hoặc ảnh hưởng bất khả nghịch không?
-- Một số phiên bản app còn ghi dữ liệu theo schema cũ, gây phân kỳ không?
-- Sự cố còn **đang lan rộng** vì rollout, backfill, CDC hoặc scheduler?
-- Có deadline thanh toán, chốt sổ, nghĩa vụ báo cáo/đối tác hoặc an toàn?
-- Độ chắc chắn về phạm vi và nguồn quan sát đến đâu?
+- How many **users, tenants, regions, and journeys** fail, measured on eligible cohorts.
+- Are critical journeys **unavailable**?
+- Is there **data loss, wrong money, wrong permissions, wrong tenant**, or irreversible damage?
+- Are some app versions still writing under the old schema, causing divergence?
+- Is the incident **actively spreading** via rollouts, backfills, CDC, or schedulers?
+- Are payment, accounting close, reporting/partner, or safety deadlines approaching?
+- What is our confidence in scope and observability coverage?
 
-Một migration hỏng ở bảng log không trọng yếu có thể khác hoàn toàn migration đổi khóa của hệ thanh toán. Severity theo **policy chính thức**, không đặt quy tắc “DDL error = SEV1”. Khi có dấu hiệu sai dữ liệu nhạy cảm, phải kích hoạt nhánh security/privacy tương ứng.
+A broken migration on a minor logging table differs completely from one altering keys on a payment system. Follow **official policy**, not a blanket "DDL error = SEV1" rule. Engage security/privacy immediately if sensitive data exposure is indicated.
 
-### 6.2. Priority hành động có thể cao dù hiện mới ảnh hưởng nhỏ
+### 6.2. Action Priority Can Be High Even If Current Impact Looks Small
 
-Một thay đổi chưa làm mất khả dụng diện rộng nhưng **sắp chạy contract step xóa cột** có thể cần hành động ưu tiên cao để dừng lịch tiếp theo. Ngược lại, một DDL lock đã giải phóng nhưng các bản ghi tiền sai còn tồn tại thì ưu tiên chuyển sang **data reconciliation**. Không hạ mức chỉ vì query latency trở lại bình thường nếu correctness chưa đạt.
+A change causing minimal disruption now that is **about to execute a contract step dropping columns** may need high-priority action to halt the next step. Conversely, once a DDL lock clears yet wrong monetary records remain, priority shifts to **data reconciliation**. Never downgrade merely because query latency normalized if correctness is unmet.
 
-### 6.3. Ghi riêng các trạng thái
+### 6.3. Tracking Separate Status Dimensions
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 |---|---|---|
-| `severity_current` | Theo policy, tạm thời | Mức tác động hiện tại được đánh giá |
-| `severity_peak` | Mức cao nhất đã xác nhận | Lịch sử không mất khi giảm tác động |
-| `incident_state` | `investigating / mitigating / monitoring / resolved` | Giai đoạn xử lý |
-| `migration_state` | `planned / executing / partial / applied / blocked` | Tiến độ thay đổi DB |
-| `data_state` | `confirmed_good / suspect / corrupted / unknown` | Tính đúng đắn dữ liệu theo phạm vi |
-| `compatibility_state` | `v1+S2=FAIL; v2+S2=PASS` | Tương thích của từng nhóm |
-| `confidence` | Thấp/trung bình/cao | Chất lượng bằng chứng |
+| `severity_current` | Per policy, provisional | Assessed current impact level |
+| `severity_peak` | Highest confirmed level | Historical record preserved even as impact drops |
+| `incident_state` | `investigating / mitigating / monitoring / resolved` | Handling stage |
+| `migration_state` | `planned / executing / partial / applied / blocked` | DB change progress |
+| `data_state` | `confirmed_good / suspect / corrupted / unknown` | Scoped data correctness |
+| `compatibility_state` | `v1+S2=FAIL; v2+S2=PASS` | Per-cohort compatibility |
+| `confidence` | Low/medium/high | Evidence quality |
 
-Một trường `migration_status=SUCCESS` không thay được toàn bộ bảng trạng thái này.
+A single `migration_status=SUCCESS` field cannot replace this status table.
 
-## 7. DDL lock và “migration treo”: đánh giá trước khi hủy
+## 7. DDL Locks and "Hung Migrations": Evaluate Before Killing
 
-### 7.1. Vì sao DDL nhỏ vẫn làm outage?
+### 7.1. Why Even Small DDLs Cause Outages
 
-Một số lệnh `ALTER TABLE` cần khóa mạnh ở PostgreSQL. Nếu transaction đang đọc/ghi giữ lock xung đột, DDL có thể **chờ**. Những transaction đến sau lại có thể bị xếp hàng sau yêu cầu khóa DDL, dẫn tới **lock queue amplification** và API timeout ngay cả khi chưa có schema change nào hoàn tất.
+Some `ALTER TABLE` commands require strong locks in PostgreSQL. If active reads/writes hold conflicting locks, the DDL **waits**. Subsequent transactions can then queue behind that pending DDL lock request, causing **lock queue amplification** and API timeouts even before any schema change finishes.
 
-Các rủi ro khác:
+Other hazards:
 
-- Scan hoặc rewrite bảng lớn làm I/O/CPU tăng, WAL tăng mạnh.
-- Constraint validation tạo tải, backlog và contention.
-- Index build cạnh tranh tài nguyên; trạng thái build có thể để lại artifact.
-- DDL ở primary được nhân bản sang standby, làm replay chậm; query đọc dài trên standby có thể gây recovery conflict.
-- Transaction DDL dài giữ lock lâu do gộp quá nhiều bước trong một transaction.
-- Migration runner có timeout/lease nhưng DB transaction vẫn đang xử lý hoặc đang rollback.
+- Large table scans or rewrites spike I/O, CPU, and WAL volume.
+- Constraint validation generates load, backlogs, and contention.
+- Index builds compete for resources; failed builds can leave artifacts.
+- Primary DDL replicates to standbys, slowing replay; long standby reads trigger recovery conflicts.
+- Long DDL transactions hold locks excessively when bundling multiple steps.
+- Migration runners may time out or lose leases while the DB transaction continues executing or rolling back.
 
-**Không suy “DDL đơn giản” = “không cần xem lock”**; semantics tùy lệnh, dữ liệu và phiên bản DB.
+**Never equate "simple DDL" with "lock-free"**—semantics depend on the statement, data, and DB version.
 
-### 7.2. PostgreSQL: quan sát session đang chờ khóa
+### 7.2. PostgreSQL: Observing Lock-Waiting Sessions
 
-Các ví dụ SQL chỉ dành cho **quan sát read-only**, theo quyền giám sát được phê duyệt. Không chạy full-table scan, DML, terminate session hay thay cấu hình trong bài tập. Thông tin `application_name`, session và query có thể nhạy cảm; lưu có kiểm soát.
+SQL examples are **read-only observations** under approved monitoring permissions. Do not run full-table scans, DML, session terminations, or config edits during drills. `application_name`, sessions, and queries may hold sensitive info—store under controlled access.
 
 ```sql
 SELECT
@@ -237,9 +237,9 @@ ORDER BY transaction_age DESC NULLS LAST
 LIMIT 50;
 ```
 
-**Giải thích:** `pg_blocking_pids` xác định PID liên quan tới chặn khóa theo thời điểm quan sát. `query_age` chỉ có nghĩa trong ngữ cảnh trạng thái session; một session `idle in transaction` có thể giữ lock dù câu SQL cuối đã ngừng chạy. Phải phân biệt **blocker**, **waiter**, transaction owner và tác động nếu rollback.
+**Explanation:** `pg_blocking_pids` identifies PIDs blocking a session at snapshot time. `query_age` is meaningful only alongside session state; an `idle in transaction` session can hold locks even though its last SQL finished. Distinguish **blockers**, **waiters**, transaction owners, and rollback impacts.
 
-### 7.3. PostgreSQL: quan sát nhóm khóa chưa được cấp
+### 7.3. PostgreSQL: Observing Ungranted Locks
 
 ```sql
 SELECT
@@ -258,27 +258,27 @@ ORDER BY l.pid
 LIMIT 50;
 ```
 
-`pg_locks` có thể phản ánh lock đang chờ trên đối tượng khác quan hệ bảng; `relation_name` có thể NULL. Đây không phải công cụ dựng đầy đủ dependency graph hay bằng chứng session nào “có lỗi”. Không hủy mọi PID có `granted=false` để làm giảm số khóa: chính phiên chờ có thể không phải nguồn chặn.
+`pg_locks` can show waits on non-relation objects, leaving `relation_name` NULL. It neither builds a complete dependency graph nor proves which session is "at fault." Never kill every PID with `granted=false` to shrink lock counts: waiting sessions are rarely the root blocker.
 
-### 7.4. Thận trọng khi cân nhắc hủy DDL hay transaction
+### 7.4. Caution Before Canceling DDL or Transactions
 
-Trước khi cancel/terminate (bằng công cụ được ủy quyền), cần hỏi:
+Before canceling/terminating (via authorized tools), ask:
 
-- DDL **chưa được cấp khóa**, đang chạy, hay đã commit một số step?
-- DB có hỗ trợ **transactional DDL** cho thao tác này không? Lệnh nào không thể chạy trong transaction block?
-- Hủy sẽ rollback bao lâu, có bỏ lại index invalid hoặc cấu trúc dở không?
-- Có transaction nghiệp vụ cần hoàn tất trước; có side effects ngoài DB không?
-- Nếu DDL bị hủy, app v2 có cần schema mới để hoạt động không?
-- Có cách **dừng rollout/traffic** ít nguy hiểm hơn không?
-- Ai có thẩm quyền can thiệp và kế hoạch xác minh sau đó?
+- Is the DDL **still waiting for a lock**, actively running, or partially committed across steps?
+- Does the DB support **transactional DDL** for this statement? Which commands cannot run inside a transaction block?
+- How long will rollback take, and could it leave invalid indexes or half-done artifacts?
+- Must business transactions finish first; are external side effects involved?
+- If DDL is canceled, does App v2 require the new schema to function?
+- Is there a safer option to **halt rollouts/traffic** instead?
+- Who holds intervention authority and the post-action verification plan?
 
-Ở PostgreSQL, `CREATE INDEX CONCURRENTLY` là ví dụ có semantics riêng, **không chạy trong transaction block** và thất bại có thể để lại **index không hợp lệ** cần xử lý theo quy trình. Không coi trạng thái runner `FAILED` là bằng chứng mọi artifact đã tự biến mất.
+In PostgreSQL, `CREATE INDEX CONCURRENTLY` has special semantics: it **cannot run inside a transaction block** and failure can leave an **invalid index** requiring cleanup per runbook. Never assume runner `FAILED` means all artifacts vanished automatically.
 
-## 8. Kiểm tra schema, constraint và index bằng truy vấn đọc
+## 8. Checking Schemas, Constraints, and Indexes with Read Queries
 
-### 8.1. Thực tế schema so với kỳ vọng của ứng dụng
+### 8.1. Actual Schema vs. Application Expectations
 
-Giả định có quyền đọc catalog phù hợp và biến `:schema_name` / `:table_name` được công cụ truy vấn truyền dưới dạng parameter đáng tin:
+Assuming read catalog access and safely parameterized `:schema_name` / `:table_name`:
 
 ```sql
 SELECT
@@ -294,9 +294,9 @@ WHERE table_schema = :schema_name
 ORDER BY ordinal_position;
 ```
 
-Đây là snapshot catalog **trên node/kết nối hiện tại**. Với replica, read routing hoặc schema theo tenant, phải xác định đúng node và `search_path`. Không dùng kết quả primary để chứng minh mọi consumer trên replica đều đã thấy cùng schema.
+This snapshots the catalog **on the current node/connection**. With replicas, read routing, or per-tenant schemas, verify the right node and `search_path`. Never use primary catalog output to prove replica consumers see the same schema.
 
-### 8.2. Xác minh constraint và trạng thái validation
+### 8.2. Verifying Constraints and Validation State
 
 ```sql
 SELECT
@@ -308,9 +308,9 @@ WHERE conrelid = to_regclass(:qualified_table)
 ORDER BY conname;
 ```
 
-`:qualified_table` là tên bảng được chủ hệ thống cung cấp (ví dụ chuỗi định danh đã kiểm soát). `convalidated=false` có thể xuất hiện trong quá trình áp constraint theo kiểu `NOT VALID`. Không suy “không validated” nghĩa là **không kiểm tra các ghi mới**: với một số loại constraint như CHECK/FK được thêm theo `NOT VALID`, dữ liệu hiện hữu chưa được validate nhưng dữ liệu mới vẫn có thể bị kiểm tra. Phải hiểu loại constraint và phiên bản DB.
+`:qualified_table` is a system-owner-supplied table identifier. `convalidated=false` appears when constraints are added with `NOT VALID`. Never assume "not validated" means **new writes are unchecked**: for `CHECK` or `FK` constraints added `NOT VALID`, existing rows remain unvalidated while new writes are still enforced. Know constraint types and DB version behavior.
 
-### 8.3. Xác minh trạng thái index sau migration
+### 8.3. Verifying Index State Post-Migration
 
 ```sql
 SELECT
@@ -322,11 +322,11 @@ WHERE indrelid = to_regclass(:qualified_table)
 ORDER BY index_name;
 ```
 
-Một index có `indisvalid=false` có thể là artifact của build chưa hoàn tất/thất bại; không giả định optimizer sử dụng nó hoặc có thể xóa an toàn ngay. Cần DBA xem trạng thái chính xác, phụ thuộc, tác động ghi và kế hoạch rebuild/cleanup được phê duyệt.
+An index with `indisvalid=false` may be an incomplete/failed build artifact; never assume the optimizer uses it or that dropping it immediately is safe. Have a DBA check exact state, dependencies, write overhead, and an approved rebuild/cleanup plan.
 
-### 8.4. Quan sát áp lực nhân bản khi migration tạo WAL
+### 8.4. Observing Replication Pressure When Migrations Generate WAL
 
-Trên primary phù hợp:
+On the appropriate primary:
 
 ```sql
 SELECT
@@ -341,370 +341,370 @@ FROM pg_stat_replication
 ORDER BY application_name;
 ```
 
-Lag có thể tăng khi migration/batch tạo nhiều WAL hoặc standby bị nghẽn replay. `replay_lag` có thể NULL; không coi NULL là 0. LSN chỉ so khi đúng timeline/lineage, và replication bắt kịp **không chứng minh dữ liệu nghiệp vụ đúng**.
+Lag can climb when migrations/batches produce heavy WAL or standbys hit replay bottlenecks. `replay_lag` may be NULL; never treat NULL as 0. Compare LSNs only on valid timelines/lineages, and replication catch-up **does not prove business data is right**.
 
-### 8.5. Giới hạn bằng chứng catalog
+### 8.5. Limitations of Catalog Evidence
 
-Catalog cho biết **cấu trúc hiện tại**, không kể toàn bộ lịch sử: DDL nào đã được commit trước/sau một lần retry, giá trị nào đã bị chuyển đổi mất thông tin, hay app nào vẫn dùng prepared statements cũ. Cần kết hợp:
+Catalogs reflect **current structure**, not full history: which DDL committed before/after a retry, which values were lossily converted, or which apps hold old prepared statements. Combine with:
 
-- Migration runner/audit và transaction timeline;
-- App/deployment history;
-- DB logs, lock and wait metrics;
-- Schema registry/connector state;
-- Data before/after, backup/restore candidates;
-- Kết quả kiểm thử nghiệp vụ và các ID đã commit.
+- Migration runner/audit logs and transaction timelines;
+- App/deployment histories;
+- DB logs, lock, and wait metrics;
+- Schema registry/connector states;
+- Before/after data and backup/restore candidates;
+- Business test outcomes and committed IDs.
 
-Không gửi nguyên query chứa thông tin nhạy cảm sang kênh công khai chỉ để hỏi nguyên nhân.
+Never paste queries containing sensitive details into public channels just to ask what went wrong.
 
-## 9. Thao tác khống chế: dừng ở đâu để không tạo thêm lỗi dữ liệu?
+## 9. Containment Actions: Where to Stop Without Creating More Data Errors
 
-### 9.1. Bảng chọn containment
+### 9.1. Containment Option Table
 
-| Tình huống | Biện pháp có thể cân nhắc | Điều kiện/rủi ro |
+| Situation | Candidate Measures | Conditions / Risks |
 |---|---|---|
-| App mới lỗi với schema chưa mở rộng | Dừng rollout mới, route về app đã biết tương thích khi có căn cứ | Phiên bản cũ có còn tương thích với dữ liệu mới không? |
-| App cũ lỗi vì cột bị rename/drop | Giảm traffic tới app cũ; phục hồi compatibility layer hoặc roll-forward schema theo duyệt | App cũ có đang ghi và gây corruption? |
-| Migration DDL đang chờ/giữ lock | Tạm hoãn các bước kế tiếp, DBA điều phối transaction/DDL đúng quyền | Hủy/rollback có thể giữ tài nguyên và trạng thái dở |
-| Backfill đang ghi sai | Dừng writer/job gây sai và retry path, bảo toàn audit | Dừng scheduler không dừng task đang chạy; kiểm tra in-flight |
-| Constraint mới làm lỗi INSERT cũ | Tạm chặn writer không tương thích hoặc cung cấp giá trị hợp lệ theo thiết kế | Không nới constraint một cách mù quáng nếu bảo vệ tính đúng đắn |
-| CDC không hiểu event/schema mới | Cô lập event lỗi, giữ queue/DLQ và sửa mapping | Không skip offset hoặc xóa DLQ để giảm lag |
-| Migration tạo quá nhiều WAL/load | Giảm batch/concurrency được ủy quyền, hạn chế report cạnh tranh | Cần xét deadline, backlog/retention và primary/replica capacity |
-| Đã mất/corrupt dữ liệu | Bảo vệ bản đúng, snapshot và log; lập phương án sửa/restore riêng | Không restore đè toàn DB khi có ghi hợp lệ sau snapshot |
+| New app failing against unexpanded schema | Halt new rollout; route to known-compatible app where supported | Is the old version still compatible with newly written data? |
+| Old app failing on renamed/dropped column | Drain traffic off old app; restore compatibility layer or roll-forward schema per approval | Is the old app actively writing and causing corruption? |
+| Migration DDL waiting/holding locks | Defer subsequent steps; DBA manages transaction/DDL per authority | Canceling/rolling back can consume resources and leave partial states |
+| Backfill writing bad data | Stop faulty writer/job and retries; preserve audits | Disabling scheduler leaves running tasks active; check in-flight work |
+| New constraint breaking old INSERTs | Temporarily block incompatible writers or supply valid defaults per design | Never weaken data-integrity constraints blindly |
+| CDC failing on new event/schema | Isolate bad events, retain queue/DLQ, fix mapping | Never skip offsets or purge DLQ just to shrink lag |
+| Migration generating excessive WAL/load | Throttle batch/concurrency under authority; pause competing reports | Weigh deadlines, backlog/retention, and primary/replica capacity |
+| Data already lost/corrupted | Protect good copies, snapshots, and logs; plan separate repair/restore | Never overwrite entire DB if valid post-snapshot writes exist |
 
-Khống chế có thể được thực hiện **trước khi xác định nguyên nhân gốc hoàn chỉnh** nếu cần ngăn hại khẩn trong quyền đã cấp. Nhưng **không lấy quyền dừng một job làm quyền sửa hoặc phục hồi dữ liệu hàng loạt**.
+Containment may run **before complete root-cause analysis** if needed to stop harm under delegated authority. However, **authority to pause a job never grants authority to perform bulk data edits or restores**.
 
-### 9.2. Xác minh thực sự đã dừng
+### 9.2. Verifying Execution Truly Stopped
 
-- Đã dừng **scheduler** chưa đủ; job hiện tại hoặc worker clone có thể vẫn chạy.
-- Đã rollback **deployment** chưa đủ; prepared statement/session cũ hoặc consumer khác còn dùng schema mới/cũ.
-- Đã vô hiệu **feature flag** chưa đủ; propagation lag, request in-flight hoặc cached config có thể còn ghi.
-- **Control plane ACK** khác với **không còn commit sai**.
-- DB connection giảm không chứng minh **dữ liệu đúng** hoặc migration step chưa commit.
+- Disabling the **scheduler** is insufficient; active runs or cloned workers may keep running.
+- Rolling back a **deployment** is insufficient; old prepared statements/sessions or other consumers may still use old/new schemas.
+- Disabling a **feature flag** is insufficient; propagation lag, in-flight requests, or cached configs may keep writing.
+- **Control-plane ACK** differs from **zero new bad commits**.
+- Dropping DB connections does not prove **data is right** or that migration steps did not commit.
 
-Cần log **command sent, ACK, transaction cuối, last bad commit, containment verified** và phạm vi quan sát để không cắt mất cửa sổ ảnh hưởng.
+Log **command sent, ACK, final transaction, last bad commit, containment verified**, and observation scope so the impact window is never truncated.
 
-### 9.3. Bảo vệ phần dữ liệu chưa bị ảnh hưởng
+### 9.3. Protecting Unaffected Data
 
-Không restore toàn bộ database về trước migration khi một nhóm bản ghi đã bị chuyển đổi sai và các tenant khác vẫn có ghi hợp lệ. Nên:
+Never restore the entire database to pre-migration when one group of records converted badly while other tenants wrote valid transactions. Instead:
 
-1. Xác định writer/version, cửa sổ, tenant và tập entity nguy cơ.
-2. Bảo toàn snapshot, WAL/CDC, audit và schema hiện tại.
-3. Xác định **confirmed corrupted / potentially affected / verified unaffected / unknown**.
-4. Đánh dấu dữ liệu không được phép sửa bằng **allowlist ID, cột, version** trong kế hoạch repair.
-5. Thử repair trên bản tách biệt; xem diff ngoài allowlist.
-6. Kiểm tra optimistic concurrency/precondition để không ghi đè cập nhật mới hợp lệ.
-7. Đối soát downstream, cache, index và giao dịch đã gửi đối tác.
+1. Identify writer/version, window, tenants, and at-risk entity sets.
+2. Preserve snapshots, WAL/CDC, audits, and current schema.
+3. Classify **confirmed corrupted / potentially affected / verified unaffected / unknown**.
+4. Protect untouched records using an **ID, column, and version allowlist** in the repair plan.
+5. Dry-run repair on an isolated copy; inspect diffs outside the allowlist.
+6. Enforce optimistic concurrency/preconditions to avoid overwriting valid newer updates.
+7. Reconcile downstreams, caches, indexes, and partner-sent transactions.
 
-Không coi phần bù của tập đã tìm thấy sai là **verified unaffected** nếu audit chưa đủ độ bao phủ.
+Never treat the complement of confirmed bad records as **verified unaffected** unless audit coverage is complete.
 
-## 10. Chiến lược triển khai tương thích: expand → migrate → contract
+## 10. Compatible Rollout Strategy: Expand → Migrate → Contract
 
-### 10.1. Một ví dụ đơn giản: chuyển `orders.status_text` sang `orders.status_code`
+### 10.1. Simple Example: Migrating `orders.status_text` to `orders.status_code`
 
-Giả định ứng dụng v1 lưu trạng thái ở `status_text`. Nhóm muốn dùng `status_code` trong v2. Cách chuyển trực tiếp bằng rename/drop sẽ khiến v1 lỗi khi cả hai phiên bản còn chạy.
+Suppose App v1 stores state in `status_text`, and the team wants `status_code` in v2. Directly renaming/dropping breaks v1 while both coexist.
 
-Một kế hoạch theo pha:
+Phased plan:
 
-| Pha | Schema/data | Ứng dụng/consumer | Cổng kiểm tra |
+| Phase | Schema / Data | App / Consumers | Verification Gate |
 |---|---|---|---|
-| **E1 — Expand** | Thêm `status_code` dạng cho phép giá trị chưa có; giữ `status_text` | v1 tiếp tục hoạt động, v2 chưa bắt buộc đọc field mới | App v1 đọc/ghi bình thường, DDL lock chấp nhận |
-| **E2 — Compatible write** | Thiết kế đồng bộ hai biểu diễn hoặc chuyển đổi đáng tin trong transaction/đường event | v1 và v2 cùng được hỗ trợ có điều kiện | Không lệch giá trị mới, không duplicate/race |
-| **M1 — Backfill** | Chuyển các record lịch sử theo mapping có version | Job có checkpoint, retry idempotent, giới hạn tài nguyên | Đủ coverage, invariant và counts theo ID |
-| **M2 — Read switch** | `status_code` đã có trên tập đủ điều kiện | v2 đọc mã mới, có fallback/khả năng quan sát theo thiết kế | Khớp source, không mất hành trình hoặc enum mismatch |
-| **C1 — Drain old consumers** | Giữ hai field tạm thời | Tắt/upgrade v1, batch, BI, CDC/export cũ | Không còn reader/writer dựa `status_text` |
-| **C2 — Contract** | Chỉ lúc an toàn mới xem xét xóa field cũ, siết constraint | v2 và consumer đã tương thích | Rollback horizon kết thúc, có recovery plan, validation |
+| **E1 — Expand** | Add nullable/defaulted `status_code`; keep `status_text` | v1 runs normally; v2 not yet forced onto new field | App v1 reads/writes fine; DDL lock acceptable |
+| **E2 — Compatible write** | Sync both representations or convert reliably inside transactions/events | v1 and v2 both conditionally supported | No value drift on new writes; no duplicates/races |
+| **M1 — Backfill** | Convert historical records via versioned mapping | Checkpointed job, idempotent retries, resource throttles | Full coverage, invariants, and ID counts pass |
+| **M2 — Read switch** | `status_code` populated for eligible set | v2 reads new code with designed fallback/observability | Matches source; no lost journeys or enum mismatches |
+| **C1 — Drain old consumers** | Keep both fields temporarily | Upgrade/retire v1, batches, BI, legacy CDC/exports | Zero readers/writers left on `status_text` |
+| **C2 — Contract** | Only when safe, drop legacy field and tighten constraints | v2 and all consumers compatible | Rollback horizon passed, recovery plan ready, validation passes |
 
-**Dual-write không tự động an toàn.** Hai ghi riêng biệt không cùng transaction có thể lệch; trigger có thể tạo vòng lặp; old writer không biết field mới. Tùy dữ liệu, có thể dùng **một nguồn chuẩn và derived projection**, transaction atomic nếu cùng DB, outbox với idempotent consumer hoặc compatibility view có thiết kế rõ. Mọi lựa chọn phải kiểm chứng ordering, retry và lỗi giữa chừng.
+**Dual-writes are not automatically safe.** Separate non-transactional writes can drift; triggers can loop; old writers ignore new fields. Depending on data, use **a single source of truth with derived projections**, atomic same-DB transactions, outboxes with idempotent consumers, or well-designed compatibility views—verifying ordering, retries, and partial failures.
 
-### 10.2. Sơ đồ kiểm chứng qua từng pha
+### 10.2. Phase-by-Phase Verification Diagram
 
 ```mermaid
 flowchart TD
-    A["Baseline v1/S1 đúng"] --> B["Expand schema, giữ giao diện cũ"]
-    B --> C{"v1 còn đọc/ghi đúng?"}
-    C -->|"Không"| X["Dừng rollout, containment và xem compatibility"]
-    C -->|"Có"| D["Chuyển writer với kiểm chứng atomicity/idempotency"]
-    D --> E["Backfill giới hạn, checkpoint và đối soát"]
-    E --> F{"Coverage, correctness, freshness đạt?"}
-    F -->|"Không"| Y["Pause backfill, giữ dữ liệu và sửa mapping"]
-    F -->|"Có"| G["Switch reader, quan sát mọi consumer"]
-    G --> H{"Còn reader/writer phụ thuộc schema cũ?"}
-    H -->|"Có"| I["Giữ compatibility, cập nhật phụ thuộc"]
+    A["Baseline v1/S1 healthy"] --> B["Expand schema, preserve legacy interface"]
+    B --> C{"Does v1 still read/write properly?"}
+    C -->|"No"| X["Halt rollout, contain, inspect compatibility"]
+    C -->|"Yes"| D["Switch writers with verified atomicity/idempotency"]
+    D --> E["Throttled backfill, checkpoints, and reconciliation"]
+    E --> F{"Coverage, correctness, freshness met?"}
+    F -->|"No"| Y["Pause backfill, preserve data, fix mapping"]
+    F -->|"Yes"| G["Switch readers, watch all consumers"]
+    G --> H{"Any reader/writer still on legacy schema?"}
+    H -->|"Yes"| I["Keep compatibility, update dependencies"]
     I --> H
-    H -->|"Không"| J["Phê duyệt contract sau rollback horizon"]
-    J --> K["Contract từng bước, xác minh dữ liệu và user journeys"]
+    H -->|"No"| J["Approve contract after rollback horizon"]
+    J --> K["Contract step by step, verify data & user journeys"]
 ```
 
-Pha contract cần runbook riêng. **Không gộp expand, backfill hàng triệu row và drop old column vào một migration không có cổng dừng**, đặc biệt nếu muốn zero/low downtime.
+The contract phase needs its own runbook. **Never bundle expand, multi-million-row backfill, and dropping the old column into one ungated migration**, especially if zero/low downtime is required.
 
-### 10.3. Backfill an toàn phải nghĩ đến cập nhật đồng thời
+### 10.3. Safe Backfills Must Account for Concurrent Updates
 
-Một record được backfill lúc 10:00 có thể được người dùng sửa hợp lệ lúc 10:01. Job retry lúc 10:02 nếu dùng giá trị snapshot cũ có thể **ghi đè phiên bản mới**. Cần:
+A record backfilled at 10:00 can be validly edited by a user at 10:01. A job retry at 10:02 reading stale snapshot values can **overwrite the newer version**. Require:
 
-- Điều kiện version/commit marker, khóa idempotency và xử lý conflict.
-- Chia batch có giới hạn và checkpoint bền vững.
-- Đo progress theo **key coverage**, không chỉ số câu lệnh chạy thành công.
-- Rà soát mapping và các giá trị không có phép chuyển đổi 1-1.
-- Theo dõi WAL, lock, CPU/IO, lag replica và tác động OLTP.
-- Đối soát giá trị mới với bất biến nghiệp vụ, không chỉ `IS NOT NULL`.
-- Lưu before/after và quyền phê duyệt cho dữ liệu tài chính/nhạy cảm.
+- Version/commit-marker preconditions, idempotency keys, and conflict handling.
+- Bounded batching with durable checkpoints.
+- Progress tracked by **key coverage**, not just successful statements.
+- Review of mappings and values lacking 1-to-1 reversibility.
+- Monitoring WAL, locks, CPU/I/O, replica lag, and OLTP impact.
+- Reconciling new values against business invariants—not just `IS NOT NULL`.
+- Preserving before/after values and obtaining approval for financial/sensitive data.
 
-“Backfill complete” phải có nghĩa được định nghĩa: **đã quét**, **đã ghi**, **đã kiểm tra**, hay **đã nhìn thấy ở mọi consumer**? Các mốc này khác nhau.
+"Backfill complete" must have an explicit meaning: **scanned**, **written**, **verified**, or **visible across all consumers**? These milestones differ.
 
-## 11. Quyết định rollback, roll-forward hay giữ nguyên để khống chế
+## 11. Deciding Between Rollback, Roll-Forward, or Holding Steady to Contain
 
-### 11.1. Ma trận quyết định
+### 11.1. Decision Matrix
 
-| Trạng thái | Có thể cân nhắc | Tránh suy diễn |
+| State | Consider | Avoid Assuming |
 |---|---|---|
-| Migration chưa commit, chỉ đang đợi lock | Xem xét hủy/chờ theo DBA, dừng release mới, giảm lock pressure | “Failed” = chắc chắn DB không đổi |
-| Expand tương thích đã commit, app v2 lỗi | Rollback app/feature flag về v1 **nếu v1+S2 đã kiểm chứng** | Rollback app tự đảo DDL |
-| Drop/rename phá v1, DDL đã commit | Roll-forward compatibility hoặc chuyển toàn bộ consumer theo plan | Chạy lại v1 sẽ tự hoạt động |
-| Backfill mới một phần | Tạm dừng job, giữ checkpoint, sửa mapping/retry có điều kiện | Chạy lại toàn bộ an toàn dù không idempotent |
-| Thay đổi kiểu làm mất precision/thông tin | Dùng nguồn tốt/audit, sửa chọn lọc có phê duyệt | Downcast tự khôi phục giá trị gốc |
-| Thêm constraint phá writer cũ | Sửa writer hoặc kế hoạch constraint có kiểm soát | Thả constraint luôn an toàn dữ liệu |
-| Index concurrent build thất bại | DBA kiểm tra artifact, plan và trạng thái index | Runner failed = không có index invalid |
-| CDC/consumer phá vì schema version | Compatibility adapter, sửa decoder, reprocess có kiểm soát | Queue rỗng chứng minh downstream đúng |
-| Failover trong khi migration đang chạy | Bảo toàn timeline, kiểm tra DDL/commit/replay/role | Replica có thể tự nhận mọi thay đổi |
+| Migration uncommitted, waiting on locks | DBA evaluates cancel vs. wait, halt new releases, cut lock pressure | "Failed" means DB definitely unchanged |
+| Compatible expand committed, App v2 buggy | Roll back app/flag to v1 **if v1+S2 is verified** | App rollback undoes DDL |
+| Drop/rename broke v1, DDL committed | Compatibility roll-forward or migrate remaining consumers per plan | Restarting v1 will work |
+| Backfill partially completed | Pause job, preserve checkpoints, fix mapping / conditional retry | Blind full rerun is safe without idempotency |
+| Type change lost precision/information | Recover from good source/audits, approved selective repair | Downcast restores original values |
+| New constraint broke old writers | Fix writer or apply controlled constraint plan | Dropping constraints is always data-safe |
+| Concurrent index build failed | DBA inspects artifacts, query plans, and index state | Runner failed means no invalid index exists |
+| CDC/consumers broke on schema version | Compatibility adapter, fix decoder, controlled reprocess | Empty queue proves downstream is right |
+| Failover occurred mid-migration | Preserve timelines, inspect DDL/commits/replay/roles | Replicas automatically received every change |
 
-**Rollback dữ liệu** có chi phí cao hơn rollback code. Nếu restore snapshot trước sự cố, mọi giao dịch hợp lệ xảy ra sau snapshot có thể mất; PITR thường nên được **thử ở môi trường cô lập** để dựng bản ứng viên/đối soát trước khi quyết định merge hoặc phục hồi.
+**Data rollback** carries far higher cost than code rollback. Restoring a pre-incident snapshot risks erasing valid transactions committed afterward; PITR should usually be **tested in isolation** to build a candidate/reconciliation copy before deciding to merge or restore.
 
-### 11.2. Down migration không phải “undo” đáng tin cậy
+### 11.2. Down Migrations Are Not Reliable "Undos"
 
-Ví dụ rủi ro:
+Hazardous cases:
 
-- `DROP COLUMN` có thể loại bỏ dữ liệu cũ.
-- Đổi kiểu với làm tròn/cắt ngắn có thể làm mất precision.
-- Hợp nhất hai entity hoặc hai bảng không có ánh xạ ngược duy nhất.
-- Migration sửa tiền/đơn đã được gửi sang hệ thống đối tác.
-- Thay enum và nghiệp vụ khiến giá trị mới không có tương đương cũ.
-- Rollback schema trong khi App v2 vẫn ghi có thể tạo sự cố lần hai.
+- `DROP COLUMN` may have discarded legacy data.
+- Type conversions with rounding/truncation lose precision.
+- Merging two entities or tables lacks a unique inverse mapping.
+- Migrations updated monetary/order values already sent to partners.
+- Enum and business-logic changes give new values no legacy equivalent.
+- Rolling back schema while App v2 still writes triggers a second incident.
 
-Muốn quay về trạng thái cũ cần chứng minh **reversibility của schema**, **reversibility của dữ liệu** và **compatibility của mọi writer/consumer**. Cùng một nút rollback không thể thay ba phép kiểm tra.
+Returning to an old state requires proving **schema reversibility**, **data reversibility**, and **writer/consumer compatibility**. One rollback button cannot substitute for those three checks.
 
-### 11.3. Quyền phê duyệt và điều kiện hành động
+### 11.3. Approval Authority and Action Preconditions
 
-IC phối hợp:
+The IC coordinates:
 
-- **Technical Lead / on-call** đề xuất lựa chọn và rủi ro.
-- **DBA / Data Owner** xác minh trạng thái DDL, dữ liệu, backup, RPO.
-- **Business owner** xác nhận mức chấp nhận gián đoạn hoặc chỉnh dữ liệu.
-- **Security/Privacy** tham gia nếu sai quyền, tenant hoặc thông tin nhạy cảm.
-- **Approver theo policy** quyết định thao tác vượt quyền, đặc biệt DDL phá dữ liệu/restore toàn cụm.
+- **Technical Lead / on-call** proposes options and technical risks.
+- **DBA / Data Owner** verifies DDL state, data, backups, and RPO.
+- **Business Owner** confirms acceptable disruption or data-repair terms.
+- **Security/Privacy** joins if wrong permissions, cross-tenant writes, or sensitive data apply.
+- **Policy Approver** signs off on privileged actions, especially destructive DDL or cluster-wide restores.
 
-Nếu có emergency control đã được ủy quyền trước, có thể dùng để **khống chế tổn hại đang diễn ra**, với audit và hậu kiểm. Không tự dùng quyền shell để thay thế thẩm quyền phê duyệt.
+Pre-authorized emergency controls may be used to **contain active harm**, subject to audit and post-review. Never treat shell access as a substitute for approval authority.
 
-## 12. Bảo toàn dữ liệu và bằng chứng trước khi sửa
+## 12. Preserving Data and Evidence Before Fixing
 
-### 12.1. Những thứ nên giữ
+### 12.1. What to Retain
 
-- **Migration manifest:** ID, checksum, các step, trạng thái runner, version script.
-- **Catalog snapshot:** schema, constraint/index state, default, view/function, DB role.
-- **Transaction/WAL/CDC:** mốc commit, event IDs, offsets, replication LSN/timeline nếu liên quan.
-- **App/deploy:** version, feature flags, từng pool/worker, request/trace IDs, lỗi.
-- **Data before/after:** khóa entity, tenant, cửa sổ, bản tốt ứng viên, kết quả bất biến.
-- **Backup/PITR:** điểm khôi phục và kết quả test restore; **có backup không đồng nghĩa restore được**.
-- **Side effects:** thanh toán, email, export, đối tác và những giao dịch đã ACK nhưng client timeout.
-- **Decision log:** ai cho phép dừng, rollback, sửa dữ liệu; tại sao và phạm vi.
-- **Tập dữ liệu:** confirmed bad, potential, unknown, verified unaffected theo điều kiện đo.
-- **Telemetry coverage:** nguồn còn sống, sampling, độ mới của log và vùng chưa quan sát.
+- **Migration manifest:** ID, checksum, steps, runner state, script version.
+- **Catalog snapshot:** schema, constraint/index states, defaults, views/functions, DB roles.
+- **Transactions/WAL/CDC:** commit markers, event IDs, offsets, replication LSNs/timelines if relevant.
+- **App/deploy:** versions, feature flags, per-pool/worker states, request/trace IDs, errors.
+- **Before/after data:** entity keys, tenants, windows, candidate good copies, invariant checks.
+- **Backups/PITR:** recovery points and restore-test results; **having a backup does not guarantee restorability**.
+- **Side effects:** payments, emails, exports, partners, and ACKed-but-timed-out client transactions.
+- **Decision log:** who authorized pauses, rollbacks, or data fixes, why, and scope.
+- **Data sets:** confirmed bad, potential, unknown, and verified unaffected with measurement conditions.
+- **Telemetry coverage:** live sources, sampling, log freshness, and unobserved areas.
 
-Không sao chép bản dump nhạy cảm lên incident chat không được phép. Bằng chứng phải có quyền truy cập, thời điểm, checksum/ID và retention theo quy trình của tổ chức.
+Never paste sensitive dumps into unauthorized incident chats. Evidence requires access controls, timestamps, checksums/IDs, and retention per organizational policy.
 
-### 12.2. Tách snapshot phục vụ điều tra với nguồn được phép phục hồi
+### 12.2. Separating Investigative Snapshots from Approved Recovery Sources
 
-Một snapshot chụp **sau khi migration lỗi** có thể đã chứa dữ liệu hỏng; nó vẫn hữu ích để rollback một thao tác repair hoặc điều tra timeline. Bản trước migration có thể **thiếu giao dịch hợp lệ phát sinh sau đó**. Vì vậy:
+A snapshot taken **after a faulty migration** may hold corrupted data; it remains useful for rolling back a repair script or tracing timelines. Pre-migration snapshots **miss subsequent valid transactions**. Therefore:
 
-1. Không coi snapshot mới nhất là nguồn đúng.
-2. Không coi snapshot cũ nhất là bản có thể khôi phục đè production.
-3. Thử khôi phục trong môi trường cô lập với kiểm tra consistency point.
-4. Dựng kế hoạch **selective merge / correction / backfill** theo source of truth và business invariants.
-5. Kiểm soát phiên bản entity để không ghi đè cập nhật hợp lệ.
-6. Xác minh downstream/đối tác sau khi sửa.
+1. Never treat the newest snapshot as automatically right.
+2. Never treat the oldest snapshot as safe to overwrite production.
+3. Test restores in an isolated environment verifying consistency points.
+4. Build a **selective merge / correction / backfill** plan anchored on the system of record and business invariants.
+5. Enforce entity version checks so valid updates are not overwritten.
+6. Verify downstreams and partners post-fix.
 
-Một data repair thành công phải chứng minh **các bản ghi sai đã đúng** *và* **các bản ghi lành không bị sửa nhầm**.
+A successful data repair must prove **bad records are fixed** *and* **clean records were not accidentally modified**.
 
-## 13. Incident Command: phối hợp các luồng công việc
+## 13. Incident Command: Coordinating Workstreams
 
-### 13.1. Phân vai
+### 13.1. Role Assignment
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Đánh giá tác động và severity, điều phối ưu tiên, người ra quyết định, nhịp cập nhật và tiêu chí recovery |
-| **Release/Application Lead** | Lập ma trận phiên bản, xác định active writers/readers, rollback code/flag an toàn, kiểm tra client |
-| **DBA/Schema Lead** | Kiểm tra lock, DDL commit state, catalog/index/constraint, WAL/replay, đề xuất xử lý schema |
-| **Data/Backfill Lead** | Định lượng phạm vi đã chuyển đổi, mapping, checkpoint, tính đúng đắn và kế hoạch repair |
-| **Impact/Observability Lead** | Đo user journey, tenant/vùng, phân biệt confirmed/potential/unknown và telemetry coverage |
-| **Business Owner** | Xác nhận bất biến, deadline, nghĩa vụ và quyền sửa các kết quả nghiệp vụ |
-| **Security/Privacy Lead** | Chỉ huy nhánh sai quyền/tenant/dữ liệu nhạy cảm theo policy |
-| **Communications Lead / Scribe** | Ghi timeline, quyết định, đối tượng truyền thông, lần cập nhật tiếp |
+| **Incident Commander (IC)** | Assess impact and severity, coordinate priorities, decision-making, update cadence, recovery criteria |
+| **Release/Application Lead** | Build version matrix, locate active writers/readers, execute safe code/flag rollbacks, verify clients |
+| **DBA/Schema Lead** | Inspect locks, DDL commit state, catalogs/indexes/constraints, WAL/replay, propose schema actions |
+| **Data/Backfill Lead** | Measure converted scope, mappings, checkpoints, correctness, and repair plans |
+| **Impact/Observability Lead** | Measure user journeys, tenants/regions, distinguish confirmed/potential/unknown and telemetry coverage |
+| **Business Owner** | Confirm invariants, deadlines, obligations, and authority to adjust business outcomes |
+| **Security/Privacy Lead** | Lead permission/tenant/sensitive-data tracks per policy |
+| **Communications Lead / Scribe** | Log timeline, decisions, target audiences, and next updates |
 
-Một nhóm nhỏ có thể kiêm vai trò; một sự cố phức tạp nên tách **containment**, **schema compatibility**, **data reconciliation**, **downstream** và **communications**. Tránh nhiều DBA/engineer chạy migration sửa đồng thời mà không có một Technical Lead điều phối.
+Small teams can combine roles; complex incidents should separate **containment**, **schema compatibility**, **data reconciliation**, **downstream**, and **communications**. Avoid multiple DBAs/engineers running competing migrations without Technical Lead coordination.
 
-### 13.2. Quy trình phối hợp
+### 13.2. Coordination Workflow
 
 ```mermaid
 flowchart TD
-    A["Báo lỗi sau deploy/migration"] --> B["IC xác minh impact, versions và schema state"]
-    B --> C{"Có ghi sai/xóa sai hoặc nguy cơ lan nhanh?"}
-    C -->|"Có"| D["Khống chế trong quyền, giữ WAL/audit/snapshot"]
-    C -->|"Không rõ"| E["Điều tra DDL/lock/app/consumer song song"]
+    A["Errors reported post-deploy/migration"] --> B["IC verifies impact, versions, and schema state"]
+    B --> C{"Bad writes/deletes or rapid spread?"}
+    C -->|"Yes"| D["Contain within authority; preserve WAL/audits/snapshots"]
+    C -->|"Unclear"| E["Investigate DDL/locks/app/consumers in parallel"]
     D --> E
-    E --> F["Lập ma trận app versions + schema + data state"]
-    F --> G{"Phương án quay về có tương thích và bảo toàn dữ liệu?"}
-    G -->|"Có, được duyệt"| H["Rollback phần phù hợp với verification gates"]
-    G -->|"Không/chưa biết"| I["Roll-forward/compatibility layer có kiểm soát"]
-    H --> J["Đối soát data, CDC, transaction và user journey"]
+    E --> F["Build matrix of app versions + schema + data state"]
+    F --> G{"Is rollback compatible and data-preserving?"}
+    G -->|"Yes, approved"| H["Roll back appropriate layer with verification gates"]
+    G -->|"No / unknown"| I["Controlled roll-forward / compatibility layer"]
+    H --> J["Reconcile data, CDC, transactions, and user journeys"]
     I --> J
-    J --> K{"Đạt correctness + availability + stability?"}
-    K -->|"Chưa"| E
-    K -->|"Có"| L["Monitoring/handoff, truyền thông và postmortem"]
+    J --> K{"Correctness + availability + stability met?"}
+    K -->|"No"| E
+    K -->|"Yes"| L["Monitoring/handoff, comms, and postmortem"]
 ```
 
-Nếu một lệnh DDL đang làm nghẽn hàng nghìn request, có thể cần khống chế trước khi hoàn thành toàn bộ root-cause analysis; nhưng **hủy transaction hoặc DDL** vẫn phải xem rủi ro và quyền.
+If DDL locks block thousands of requests, containment may precede full root-cause analysis, though **canceling transactions or DDLs** still requires weighing risks and authority.
 
-### 13.3. Timeline minh họa
+### 13.3. Illustrative Timeline
 
-| Thời điểm ICT | Phát hiện/quyết định | Điều cần chứng minh |
+| Time (ICT) | Detection / Decision | What Must Be Proven |
 |---|---|---|
-| **09:00** | Bắt đầu expand schema cho đơn hàng | Schema cũ vẫn phục vụ App v1 |
-| **09:04** | DDL đợi lock, API checkout bắt đầu timeout | Có blocker chain hay do query khác? |
-| **09:07** | IC mở incident, dừng rollout app v2 | Còn pod/worker nào đã chạy v2? |
-| **09:12** | DBA đánh giá xử lý DDL theo quyền | DDL đã commit hay đang rollback? |
-| **09:18** | Schema đạt trạng thái phù hợp, app v1 còn lỗi INSERT | Constraint/default đã khiến v1 không tương thích? |
-| **09:24** | Chọn compatibility fix thay vì rollback schema mù quáng | Dữ liệu v2 đã ghi có bảo toàn được? |
-| **09:40** | Checkout hai phiên bản kiểm tra end-to-end | Giao dịch timeout đã commit/trùng chưa? |
-| **10:15** | Sau ổn định, chuyển monitoring có bàn giao | Backfill, CDC, replicas và dữ liệu tồn dư có owner? |
+| **09:00** | Started expand schema for orders | Old schema still serves App v1 |
+| **09:04** | DDL waits on lock; checkout API starts timing out | Is there a blocker chain or another query? |
+| **09:07** | IC opens incident, halts App v2 rollout | Are any pods/workers already running v2? |
+| **09:12** | DBA evaluates DDL handling per authority | Did DDL commit or is it rolling back? |
+| **09:18** | Schema reaches target state; App v1 still fails INSERTs | Did a constraint/default break v1 compatibility? |
+| **09:24** | Chose compatibility fix over blind schema rollback | Can v2-written data be preserved? |
+| **09:40** | Both app versions pass end-to-end checkout | Were timed-out transactions committed or duplicated? |
+| **10:15** | Stable; transitioned to monitoring with handoff | Do backfill, CDC, replicas, and residual items have owners? |
 
-Các mốc là giả định, không phải SLA. Nếu sự cố thực có deadline nghiệp vụ hoặc policy cập nhật khác, dùng nhịp đã được phê duyệt.
+Timestamps are illustrative, not SLAs. Real incidents with business cutoffs or distinct policies follow approved cadences.
 
-## 14. Tám tình huống ứng cứu có tính phân biệt
+## 14. Eight Diagnostic Response Scenarios
 
-### Tình huống A — Rename cột khi ứng dụng cũ còn sống
+### Scenario A — Column Renamed While Old App Still Live
 
-**Quan sát:** Migration đổi `customers.email` thành `customers.email_address`; 30% pods App v1 còn dùng `email` nên API lỗi.
+**Observation:** Migration renamed `customers.email` to `customers.email_address`; 30% of App v1 pods still reference `email` and APIs error.
 
-**Phân loại:** **Incompatibility giữa app version và schema**, có thể gây availability; chưa có cơ sở nói mất dữ liệu.
+**Classification:** **App version and schema incompatibility** causing availability impact; no evidence of data loss.
 
-**Ứng cứu:** Dừng rollout/route các phiên bản không tương thích; DBA/data owner xác minh DDL đã commit, compatibility adapter/roll-forward và dữ liệu. Không tự restore DB chỉ vì cột đổi tên.
+**Response:** Halt rollout/route away from incompatible versions; DBA/data owner verify committed DDL, compatibility adapter/roll-forward, and data. Never restore the DB merely because a column was renamed.
 
-**Khôi phục:** Kiểm tra đọc/ghi email qua mọi phiên bản còn phục vụ, worker/BI/CDC, dữ liệu có đủ và đúng; xác nhận không còn consumer bị bỏ sót.
+**Recovery:** Verify email reads/writes across all active versions, workers/BI/CDC, confirming data completeness and correctness with zero overlooked consumers.
 
-### Tình huống B — Thêm `NOT NULL` khi writer cũ không gửi field
+### Scenario B — Added `NOT NULL` While Legacy Writer Omits Field
 
-**Quan sát:** Cột `region_code` mới không cho NULL, một batch cũ ghi thiếu trường; INSERT bị từ chối. App v2 bình thường.
+**Observation:** New `region_code` column disallows NULLs; a legacy batch omits it and INSERTs fail. App v2 works fine.
 
-**Phân loại:** **Write compatibility failure** tập trung ở batch, không nhất thiết schema bị hỏng.
+**Classification:** **Write compatibility failure** localized to the batch, not necessarily a broken schema.
 
-**Ứng cứu:** Pause batch nguy cơ, tìm contract và dữ liệu hợp lệ cần cung cấp; xem trạng thái constraint/default, tránh tự ý bỏ constraint nếu nó bảo vệ tính đúng đắn.
+**Response:** Pause the failing batch, verify contract and valid values to supply, inspect constraint/default states, and avoid dropping constraints blindly if they guard integrity.
 
-**Khôi phục:** Batch tạo record hợp lệ, các record thất bại được xử lý idempotent, không thiếu/trùng, không còn writer khác bị chặn.
+**Recovery:** Batch inserts valid records, failed records process idempotently without missing/duplicate rows, and no other writers remain blocked.
 
-### Tình huống C — DDL chờ lock tạo hàng dài timeout
+### Scenario C — DDL Lock Wait Triggers Long Timeout Queue
 
-**Quan sát:** `ALTER TABLE` ngắn trên lý thuyết nhưng chờ transaction báo cáo kéo dài, các request sau bị xếp hàng.
+**Observation:** A theoretically brief `ALTER TABLE` queues behind a long reporting transaction, piling up subsequent requests.
 
-**Phân loại:** **Availability/performance incident do lock contention**, không tự kết luận corruption.
+**Classification:** **Availability/performance incident from lock contention**, not automatic corruption.
 
-**Ứng cứu:** DBA xác định blocker/waiter, transaction owner và tác động hủy/chờ; IC ra quyết định theo policy, tránh kill session không rõ.
+**Response:** DBA identifies blockers/waiters, transaction owners, and cancel/wait trade-offs; IC decides per policy, avoiding blind session kills.
 
-**Khôi phục:** Hết lock queue, API/DB latency và user journey phục hồi, schema step state rõ, không có transaction tiền pending chưa đối soát.
+**Recovery:** Lock queue clears, API/DB latency and user journeys recover, schema step state is clear, and no pending monetary transactions remain unreconciled.
 
-### Tình huống D — Backfill đổi đơn vị tiền sai
+### Scenario D — Backfill Converts Currency Units Wrongly
 
-**Quan sát:** Migration chuyển `amount_cents` sang `amount_units` nhưng mapping chia sai hoặc làm tròn không phù hợp; nhiều row có kiểu hợp lệ nhưng số tiền sai.
+**Observation:** Migration converts `amount_cents` to `amount_units` with bad division or rounding; rows match column types yet amounts are wrong.
 
-**Phân loại:** **Data corruption**, không chỉ migration exception; có thể liên quan nghĩa vụ tài chính.
+**Classification:** **Data corruption**, not merely a migration exception; carries financial obligations.
 
-**Ứng cứu:** Ngăn job ghi sai và đường publish theo quyền, bảo toàn bản tốt/audit; xác định committed IDs, rule đúng và hệ thống đã tiêu thụ.
+**Response:** Halt bad-write jobs and publishing paths per authority, preserve good copies/audits, and map committed IDs, right formulas, and consuming systems.
 
-**Khôi phục:** Repair chọn lọc có phê duyệt và version precondition, đối soát tiền/đối tác, xác minh phần chưa sai không đổi. Không cho down migration tự động nếu precision đã mất.
+**Recovery:** Approved selective repair with version preconditions, financial/partner reconciliation, and verification that clean records stayed untouched. Never run automatic down migrations if precision was lost.
 
-### Tình huống E — Concurrent index build thất bại nhưng artifact còn
+### Scenario E — Concurrent Index Build Fails Leaving Artifact
 
-**Quan sát:** Migration runner báo thất bại trong `CREATE INDEX CONCURRENTLY`; query vẫn chậm, catalog thấy index `indisvalid=false`.
+**Observation:** Migration runner reports failure during `CREATE INDEX CONCURRENTLY`; queries stay slow and catalog shows `indisvalid=false`.
 
-**Phân loại:** **Index migration chưa đạt**, cần xem ảnh hưởng hiệu năng và trạng thái artifact, không phải mất bảng.
+**Classification:** **Incomplete index migration** impacting performance and artifact hygiene—not table loss.
 
-**Ứng cứu:** DBA xác minh index state, lock/resource, kế hoạch xử lý/rebuild theo quy trình. Không tự đánh dấu migration complete, không drop bừa khi chưa biết phụ thuộc.
+**Response:** DBA checks index state, locks/resources, and cleanup/rebuild procedures. Never manually mark migration complete or drop blindly without checking dependencies.
 
-**Khôi phục:** Index cuối có trạng thái hợp lệ, workload query/insert không suy giảm, chạy lại theo điều kiện đã thử và được duyệt.
+**Recovery:** Final index is valid, query/insert workloads remain healthy, and rebuild runs under tested, approved conditions.
 
-### Tình huống F — Enum mới khiến consumer cũ dừng xử lý
+### Scenario F — New Enum Value Stalls Legacy Consumer
 
-**Quan sát:** App v2 ghi `order_state=REVIEW_REQUIRED`, consumer v1 không có nhánh xử lý trạng thái này và DLQ tăng.
+**Observation:** App v2 writes `order_state=REVIEW_REQUIRED`; consumer v1 lacks that branch and DLQ grows.
 
-**Phân loại:** **Semantic incompatibility ở downstream** dù DB và API đều có thể 200.
+**Classification:** **Downstream semantic incompatibility** even while DB and API return 200.
 
-**Ứng cứu:** Khoanh nhóm event, giữ DLQ/offset, cập nhật decoder/logic hoặc compatibility mapping có policy, không skip event chưa xử lý.
+**Response:** Quarantine affected events, preserve DLQ/offsets, update decoders/logic or compatibility mappings per policy—never skip unprocessed events.
 
-**Khôi phục:** Event IDs được apply đúng, không duplicate, ordering và business invariants đạt; dashboard/đối tác thấy trạng thái đúng, đủ mới.
+**Recovery:** Event IDs apply accurately without duplicates, ordering and invariants hold, and dashboards/partners show fresh, accurate states.
 
-### Tình huống G — App rollback nhưng schema và dữ liệu đã đổi
+### Scenario G — App Rolled Back After Schema and Data Already Changed
 
-**Quan sát:** App v2 triển khai và ghi một số record theo field mới; app rollback về v1 ngay, rồi v1 đọc nhầm hoặc ghi thiếu dữ liệu mới.
+**Observation:** App v2 deployed and wrote records using new fields; team immediately rolled back to v1, which misreads or omits new fields.
 
-**Phân loại:** **Rollback không an toàn do data/compatibility state**, nguy cơ sai dữ liệu mới.
+**Classification:** **Unsafe rollback due to data/compatibility state**, risking new data corruption.
 
-**Ứng cứu:** Dừng rollback thêm nếu gây hại, đánh giá matrix v1+S2; lựa chọn roll-forward compatibility hoặc chuyển về phiên bản có thể đọc cả hai định dạng.
+**Response:** Stop further harmful rollbacks, evaluate the v1+S2 matrix, and select compatibility roll-forward or a version capable of reading both formats.
 
-**Khôi phục:** Các record do v2 tạo được v1/v2 xử lý đúng theo kế hoạch, không mất ghi đã ACK; có cổng phê duyệt trước khi contract.
+**Recovery:** Records created by v2 are handled properly by v1/v2 per plan, zero ACKed writes lost, and contract step gated behind approvals.
 
-### Tình huống H — Migration hoàn tất primary nhưng read replica/CDC chậm
+### Scenario H — Migration Complete on Primary, Read Replicas/CDC Lagging
 
-**Quan sát:** Primary đã có cột mới, standby hoặc logical consumer vẫn chưa áp dụng đủ thay đổi; API đọc một vùng báo lỗi/hiển thị cũ.
+**Observation:** Primary has the new column, yet standbys or logical consumers have not applied it; regional read APIs error or show stale views.
 
-**Phân loại:** Có thể là **replication/apply lag hoặc incompatibility của consumer**, không mặc định phải chạy lại DDL.
+**Classification:** Likely **replication/apply lag or consumer incompatibility**, not an unrun DDL to re-execute blindly.
 
-**Ứng cứu:** Xác định đường đọc, timeline/LSN, trạng thái receiver/CDC, schema registry và tính đúng của read routing; chọn mitigation không làm quá tải primary.
+**Response:** Check read routing, timelines/LSNs, receiver/CDC states, schema registries, and routing correctness; pick mitigations that avoid overloading the primary.
 
-**Khôi phục:** App từng vùng đọc/ghi đúng, replica/consumer bắt kịp mục tiêu, tập key/version khớp data contract; không chỉ thấy WAL lag giảm.
+**Recovery:** All regions read/write accurately, replicas/consumers catch up to target, and keys/versions match the data contract—beyond WAL lag dropping.
 
-## 15. Truyền thông trong incident migration
+## 15. Communicating During Migration Incidents
 
-### 15.1. Cập nhật cần tách điều đã xác nhận và giả thuyết
+### 15.1. Updates Must Separate Verified Facts from Hypotheses
 
-| Câu thiếu căn cứ | Cách viết tốt hơn |
+| Unsubstantiated Statement | Better Phrasing |
 |---|---|
-| “DB bị hỏng do migration” khi API báo thiếu cột | “Một số phiên bản ứng dụng không tương thích với schema hiện tại; đang kiểm tra tác động dữ liệu” |
-| “Rollback đã hoàn tất nên dữ liệu an toàn” | “Đã khôi phục phiên bản ứng dụng; đang xác minh những bản ghi đã commit và khả năng đọc/ghi tương thích” |
-| “Không mất dữ liệu vì có backup” | “Có bản phục hồi ứng viên; đang thử restore và đối soát giao dịch trong cửa sổ sự cố” |
-| “Migration success nên lỗi từ app” | “Runner báo áp dụng schema xong; đang kiểm tra constraint, client versions và dữ liệu nghiệp vụ” |
-| “CDC đã bắt kịp nên không thiếu record” | “Tiến độ consumer đạt theo chỉ số; đang đối chiếu key/version và event đã bị reject” |
-| “Bỏ constraint là sửa xong” | “Thay đổi constraint có thể khôi phục khả dụng nhưng cần đánh giá tính đúng đắn và quyền phê duyệt” |
+| "DB broke due to migration" when API reports missing column | "Some app versions are incompatible with the current schema; inspecting data impact" |
+| "Rollback complete so data is safe" | "Application version reverted; verifying committed records and read/write compatibility" |
+| "No data lost because backups exist" | "Recovery candidate available; testing restore and reconciling incident-window transactions" |
+| "Migration succeeded so it's an app bug" | "Runner reported schema applied; inspecting constraints, client versions, and business data" |
+| "CDC caught up so zero missing records" | "Consumer progress metrics caught up; reconciling keys/versions and rejected events" |
+| "Dropping the constraint fixes it" | "Altering the constraint may restore availability, pending correctness review and approval" |
 
-### 15.2. Mẫu cập nhật nội bộ
+### 15.2. Internal Update Template
 
-> **09:26 ICT — INC-SCHEMA-EXAMPLE — Đang giảm thiểu**
+> **09:26 ICT — INC-SCHEMA-EXAMPLE — Mitigating**
 >
-> **Đã xác nhận:** Checkout vùng Đông có tỷ lệ thất bại tăng từ 09:04. Một số pod App v1 còn tạo INSERT không tương thích với constraint mới trên `orders`. Migration DDL đã hoàn tất phần schema, nhưng trạng thái batch và CDC đang kiểm chứng.
+> **Confirmed:** East checkout failure rate rose since 09:04. Some App v1 pods generate INSERTs incompatible with the new constraint on `orders`. Migration DDL completed schema updates, though batch and CDC states remain under check.
 >
-> **Điều chưa biết:** Bao nhiêu giao dịch client timeout thực tế đã commit; có các worker ít hoạt động còn dùng schema cũ không; có dữ liệu ghi sai không.
+> **Unknowns:** How many client-timed-out transactions actually committed; whether low-traffic workers still use the old schema; whether any bad data was written.
 >
-> **Mitigation:** Đã dừng rollout tiếp, cô lập đường write không tương thích và triển khai compatibility fix sau phê duyệt. Không restore database.
+> **Mitigation:** Halted further rollout, isolated incompatible write paths, and deploying approved compatibility fix. No database restore initiated.
 >
-> **Workstreams:** App owner xác minh toàn bộ versions/flags; DBA kiểm tra constraint và lock; data owner đối soát transaction IDs; impact lead đo user journey; IC cập nhật severity và cadence.
+> **Workstreams:** App owner auditing all versions/flags; DBA checking constraints and locks; data owner reconciling transaction IDs; impact lead measuring user journeys; IC updating severity and cadence.
 >
-> **Cập nhật tiếp:** Sau kiểm chứng ghi end-to-end và đối soát dữ liệu trong cửa sổ 09:04–09:26.
+> **Next update:** Following end-to-end write checks and data reconciliation for 09:04–09:26.
 
-Đối với khách hàng, ưu tiên diễn đạt **chức năng nào bị ảnh hưởng, trạng thái xử lý, có cần tránh retry không nếu đã được nghiệp vụ phê duyệt và mốc cập nhật tiếp**. Không công bố SQL, dữ liệu cá nhân hoặc giả thuyết “mất tiền/mất dữ liệu” khi chưa có căn cứ.
+For customers, prioritize **affected features, handling status, whether to avoid retries if confirmed by business owners, and next update time**. Never disclose raw SQL, PII, or unconfirmed "lost funds/data" hypotheses.
 
-### 15.3. Giữ một nguồn trạng thái chung
+### 15.3. Keeping a Single Source of Truth
 
-Khi nhiều nhóm cùng tham gia, một **communications lead** cần tổng hợp tình trạng từ IC, app, DBA, data và downstream. Tránh mỗi nhóm thông báo “đã xong” theo chỉ số riêng:
+When multiple teams engage, a **communications lead** synthesizes status from IC, app, DBA, data, and downstream owners. Avoid fragmented team updates claiming "done" on narrow metrics:
 
-- App team nói code rollback xong.
-- DBA nói DDL commit hoàn tất.
-- Data team nói backfill còn một phần.
-- CDC team nói consumer chưa decode được event mới.
+- App team says code rollback finished.
+- DBA says DDL committed.
+- Data team says backfill is partial.
+- CDC team says consumers cannot decode new events.
 
-Bản tin tổng thể chỉ xác nhận **recovery** sau khi các cổng có ý nghĩa nghiệp vụ đạt hoặc phần tồn dư được bàn giao minh bạch theo policy.
+Overall updates declare **recovery** only after meaningful business gates pass or residual items are transparently handed off per policy.
 
-## 16. Hồ sơ runbook: ánh xạ quyền, tương thích, dữ liệu và quyết định
+## 16. Runbook Record: Mapping Authority, Compatibility, Data, and Decisions
 
-### 16.1. YAML mẫu dùng trong diễn tập
+### 16.1. Sample YAML Used in Drills
 
-Ví dụ là **hồ sơ học tập**, không phải schema có hiệu lực hoặc lệnh vận hành:
+This is a **learning record**, not an active schema or operational command:
 
 ```yaml
 incident_id: INC-SCHEMA-COMPAT-EXAMPLE
@@ -712,8 +712,8 @@ module: DEVOPS_INCIDENT_MANAGEMENT
 state: mitigating
 
 classification:
-  severity_current: "Theo policy"
-  severity_peak: "Lưu theo chính sách"
+  severity_current: "Per policy"
+  severity_peak: "Retained per policy"
   confidence: medium
   affected_journey: checkout
 
@@ -736,7 +736,7 @@ compatibility:
   cdc_subscribers: under_review
 
 impact:
-  affected_tenants: "Đang phân loại"
+  affected_tenants: "Classifying"
   acknowledged_transactions_reconciled: false
   potential_data_corruption: unknown
   replica_apply_state: under_review
@@ -753,9 +753,9 @@ decision:
   data_owner: data-oncall
   database_owner: database-oncall
   selected_path: "Compatibility roll-forward"
-  reason: "Rollback app về v1 chưa được chứng minh write-safe"
+  reason: "App rollback to v1 not yet proven write-safe"
   database_restore_authorized: false
-  next_review: "Sau khi kiểm tra v1/v2 và batch"
+  next_review: "After inspecting v1/v2 and batches"
 
 recovery_gates:
   no_new_incompatible_writes: pending
@@ -766,9 +766,9 @@ recovery_gates:
   residual_work_has_owner: pending
 ```
 
-Trong hồ sơ thật, dùng timestamps tuyệt đối có timezone, ID bằng chứng, quyền truy cập và mã phê duyệt. `unknown` và `pending` **không phải** `false` hay `PASS`. Không ghi dữ liệu bí mật/khách hàng vào tệp trạng thái chia sẻ rộng.
+Real records require timezone-aware absolute timestamps, evidence IDs, access controls, and approval codes. `unknown` and `pending` **never equal** `false` or `PASS`. Never put secrets or customer data in widely shared status files.
 
-### 16.2. Mã giả kiểm soát quyết định
+### 16.2. Decision-Control Pseudocode
 
 ```text
 impact = assess_user_journeys_and_data_harm()
@@ -803,89 +803,89 @@ verify_no_new_bad_writes_and_stability()
 record_current_severity_peak_severity_owner_and_next_update()
 ```
 
-Đây là mã giả, không tự phê duyệt hay thực hiện bất kỳ DDL/DML nào. Chọn rollback và roll-forward dựa **bằng chứng tương thích/dữ liệu hiện tại**, không chỉ tốc độ thao tác.
+This is pseudocode and neither authorizes nor runs any DDL/DML. Choose rollback vs. roll-forward based on **current compatibility and data evidence**, not speed alone.
 
-## 17. Cổng kiểm chứng phục hồi trước khi hạ SEV hoặc đóng incident
+## 17. Recovery Verification Gates Before Lowering SEV or Closing Incident
 
-### 17.1. Bảy cổng cần có
+### 17.1. Seven Required Gates
 
-| Cổng | Bằng chứng tối thiểu | Không đủ để kết luận |
+| Gate | Minimum Evidence | Insufficient to Conclude |
 |---|---|---|
-| **G1 — Schema state** | Catalog, constraint, index, migration steps đạt trạng thái được lựa chọn | Chỉ một dòng `migration success` |
-| **G2 — Compatibility** | Các app/worker/consumer còn chạy đọc/ghi đúng với schema hiện tại | Một pod mới `Ready` |
-| **G3 — User journey** | Người dùng/tenant/vùng bị ảnh hưởng hoàn tất thao tác theo SLO | API 200 một lần |
-| **G4 — Data correctness** | Bất biến, key/version, transaction IDs và mapping sau backfill được đối soát | Đếm số hàng hoặc `NOT NULL` đơn lẻ |
-| **G5 — Durability** | Ghi đã ACK trong cửa sổ được xác minh, không mất/trùng ngoài phương án được duyệt | Có backup hoặc WAL chưa thử |
-| **G6 — Downstream/freshness** | CDC, replicas, index, report/đối tác nhận định dạng đúng và đủ mới | Queue lag=0, không còn lỗi trong app chính |
-| **G7 — Stability/handoff** | Không còn đường lỗi đang hoạt động, đã qua cửa sổ rủi ro, việc tồn dư có owner và trigger tái escalation | Rollback/DDL kết thúc chưa đầy vài phút |
+| **G1 — Schema state** | Catalog, constraints, indexes, and migration steps match chosen state | A single `migration success` line |
+| **G2 — Compatibility** | Active apps, workers, and consumers read/write cleanly against current schema | One new pod `Ready` |
+| **G3 — User journeys** | Affected users/tenants/regions complete journeys within SLO | One HTTP 200 |
+| **G4 — Data correctness** | Invariants, keys/versions, transaction IDs, and post-backfill mappings reconciled | Row counts or `NOT NULL` alone |
+| **G5 — Durability** | Window-ACKed writes verified; zero unapproved loss or duplication | Untested backups or WAL |
+| **G6 — Downstream/freshness** | CDC, replicas, indexes, reports/partners receive right formats on time | Queue lag=0 or zero main-app errors |
+| **G7 — Stability/handoff** | Faulty paths stopped, risk window cleared, residual tasks owned with re-escalation triggers | DDL/rollback ended a few minutes ago |
 
-Một sự cố có thể chuyển `monitoring` theo policy khi kỹ thuật đã ổn nhưng còn xử lý hậu quả được quản lý rõ. Không gọi **resolved** nếu có dữ liệu tiền sai hoặc ghi đã ACK bị thiếu mà chưa có quyết định và người chịu trách nhiệm.
+Incidents may transition to `monitoring` per policy once technical paths stabilize while managed follow-up continues. Never mark **resolved** while wrong financial records or missing ACKed writes lack an owner and decision.
 
-### 17.2. Điều kiện đánh giá lại severity
+### 17.2. Conditions to Re-Evaluate Severity
 
-- **Nâng mức** khi phạm vi mở rộng, ghi sai/lộ dữ liệu, migration phá nhiều reader/writer, hoặc việc sửa tạo hậu quả khó đảo ngược.
-- **Giữ mức** khi đã stop rollout nhưng vẫn có dữ liệu sai, transaction pending, CDC không tương thích hoặc rủi ro constraint chưa kiểm chứng.
-- **Giảm tác động hiện tại** sau khi xác nhận hành trình, correctness và ổn định; nếu chính sách giữ severity đỉnh, cập nhật state/current impact thay vì đổi lịch sử.
-- **Chuyển cấp lại** khi batch kế tiếp chạy lỗi, worker cũ hoạt động trở lại, lock queue tái xuất hiện, replication lag tăng hoặc bất biến sai trở lại.
+- **Escalate** if scope widens, bad writes/exposure emerge, migration breaks more readers/writers, or fixes cause hard-to-reverse harm.
+- **Hold** once rollout stops if bad data, pending transactions, incompatible CDC, or unverified constraints remain.
+- **Lower current impact** after verifying journeys, correctness, and stability; if policy preserves peak severity, update state/current impact without rewriting history.
+- **Re-escalate** if the next batch fails, legacy workers return, lock queues reappear, replication lags, or invariant failures return.
 
-Khi severity thay đổi, IC phải xem lại **lực lượng, cadence truyền thông, quyền phê duyệt và các đường chuyển cấp**.
+Whenever severity shifts, the IC must review **staffing, update cadence, approval authorities, and escalation paths**.
 
-## 18. Diễn tập ứng cứu và postmortem không đổ lỗi
+## 18. Response Drills and Blameless Postmortems
 
-### 18.1. Năm bài tập tabletop
+### 18.1. Five Tabletop Exercises
 
-**Bài tập A — Rename trong rolling deployment.** App v1 còn 30% traffic, schema đã drop cột cũ; một số request ghi mới đã commit. Nhóm xây ma trận v1/v2 × S2, quyết định rollback hay compatibility roll-forward và cách kiểm chứng dữ liệu.
+**Exercise A — Column Rename Mid-Rolling Deploy.** App v1 still holds 30% traffic while schema dropped the old column; some new writes already committed. Build the v1/v2 × S2 matrix, choose rollback vs. compatibility roll-forward, and plan data checks.
 
-**Bài tập B — DDL lock chain.** Migration `ALTER TABLE` chờ một transaction `idle in transaction` và checkout timeout tăng. Nhóm xác định blocker, quyền xử lý, rủi ro cancel và điều kiện hết ảnh hưởng.
+**Exercise B — DDL Lock Chain.** `ALTER TABLE` blocks behind an `idle in transaction` session while checkout timeouts spike. Identify blockers, intervention authority, cancel risks, and clearance criteria.
 
-**Bài tập C — Backfill sai tiền.** Script chuyển đơn vị tiền chạy 40%, có 2.000 order nghi sai và 100.000 order lành. Nhóm phân loại candidate/confirmed/unknown/verified unaffected, thiết kế selective repair không ghi đè dữ liệu lành.
+**Exercise C — Backfill Corrupts Monetary Units.** Currency-conversion script ran 40%, leaving 2,000 suspect orders and 100,000 clean ones. Classify candidate/confirmed/unknown/verified unaffected and design selective repair without touching clean data.
 
-**Bài tập D — Constraint bật sớm.** `NOT NULL` làm batch đêm thất bại, nhưng App v2 online vẫn tốt. Nhóm phải phát hiện dependency ít hoạt động, giữ retry/idempotency và quyết định cách khôi phục write compatibility.
+**Exercise D — Premature `NOT NULL` Constraint.** `NOT NULL` breaks a nightly batch while online App v2 passes. Spot the low-frequency dependency, protect retries/idempotency, and restore write compatibility.
 
-**Bài tập E — CDC schema mismatch.** Primary và app OK, consumer cũ không hiểu enum mới; queue backlog tăng. Nhóm xác minh schema contract, tránh skip offset, lựa chọn adapter/upgrade và đối soát downstream.
+**Exercise E — CDC Schema Mismatch.** Primary and app look healthy while old consumers choke on a new enum and queues back up. Verify schema contracts, avoid skipping offsets, pick adapters/upgrades, and reconcile downstream.
 
-Bài tập nên chấm theo **độ chính xác của bằng chứng, khả năng khoanh vùng, tác động dữ liệu sạch, quyền thao tác, quality of handoff và user recovery**, không theo việc nhớ tên một câu SQL.
+Grade on **evidence accuracy, scoping, clean-data protection, action authority, handoff quality, and user recovery**, not memorizing SQL syntax.
 
-### 18.2. Câu hỏi postmortem
+### 18.2. Postmortem Questions
 
-- Vì sao migration không được chia **expand/migrate/contract** với cổng tương thích?
-- Có kiểm thử **App v1 + S2** và **App v2 + S1/S2**, cả đọc lẫn ghi không?
-- Danh sách worker/cron/CDC/BI/đối tác có đủ để quyết định contract không?
-- Hệ thống có giới hạn lock/DDL time và thử migration trên dữ liệu đại diện không?
-- Có phát hiện sớm **constraint/index state, long transaction, WAL/replication lag** không?
-- Backfill có idempotency, version precondition, dry-run và đo invariants không?
-- Có nhầm **rollback code**, **down schema** và **khôi phục dữ liệu** thành một thao tác không?
-- Có đường truy cập backup/PITR đã thử ở môi trường cô lập không?
-- Bước emergency pause/kill có đúng người được ủy quyền và có audit không?
-- Vì sao người dùng hoặc một consumer downstream phát hiện sai trước monitor nghiệp vụ?
-- Truyền thông có tách confirmed/potential/unknown và nêu mốc đánh giá mới không?
-- Cần thêm công cụ gì để phát hiện **schema drift, version skew và các consumer ít hoạt động**?
+- Why wasn't the migration split into **expand/migrate/contract** with compatibility gates?
+- Were **App v1 + S2** and **App v2 + S1/S2** tested for both reads and writes?
+- Was the inventory of workers, crons, CDC, BI, and partners complete before contracting?
+- Were lock/DDL timeouts enforced and migrations tested on representative data?
+- Were **constraint/index states, long transactions, and WAL/replication lag** detected early?
+- Did backfills include idempotency, version preconditions, dry-runs, and invariant checks?
+- Did responders conflate **code rollback**, **schema down-migration**, and **data recovery** into one action?
+- Were backup/PITR paths tested in an isolated environment?
+- Did emergency pauses/kills follow delegated authority and audit logging?
+- Why did users or downstream consumers detect corruption before business monitors?
+- Did comms separate confirmed/potential/unknown and state next review times?
+- What tooling is needed to catch **schema drift, version skew, and infrequent consumers**?
 
-Đầu ra phải có **owner, hạn và tiêu chí nghiệm thu**: compatibility tests, schema contract registry, migration linter, rollout gates, lock-timeout policy, backup/restore rehearsal, dry-run selective repair, validation SLI, on-call drill và quyền emergency control được diễn tập. Postmortem xem xét điều kiện hệ thống khiến quyết định khó, **không quy lỗi cho cá nhân** vì một giả định thiết kế chưa được tài liệu hóa.
+Outputs need **owners, due dates, and acceptance criteria**: compatibility tests, schema contract registries, migration linters, rollout gates, lock-timeout policies, backup/restore rehearsals, dry-run selective repairs, validation SLIs, on-call drills, and rehearsed emergency controls. Postmortems examine systemic conditions making decisions hard, **never blaming individuals** for undocumented design assumptions.
 
-## 19. Checklist ứng cứu lỗi migration/schema incompatibility
+## 19. Checklist for Migration Failure and Schema Incompatibility Response
 
-- [ ] Đã xác định **user journey, phạm vi tenant/vùng, thời điểm và rủi ro nghiệp vụ**.
-- [ ] Đã tách **DDL/schema migration, backfill/data migration và app/consumer rollout**.
-- [ ] Đã lấy **migration step/ID, trạng thái commit, catalog hiện tại, version ứng dụng và worker**.
-- [ ] Có **ma trận đọc/ghi/semantic compatibility** cho những phiên bản đang tồn tại.
-- [ ] Đã kiểm tra **DDL lock/blocker, transaction age, constraint/index state** bằng nguồn phù hợp.
-- [ ] Đã xác định **schema trên đúng DB/node/replica** thay vì chỉ nhìn primary.
-- [ ] Đã phân biệt **lỗi không truy cập, ghi sai, dữ liệu mất và dữ liệu chậm**.
-- [ ] Đã phân cấp severity theo **hậu quả**, không theo mã lỗi của migration tool.
-- [ ] Đã xác định **writer/job/CDC còn gây hại** và cách khống chế trong đúng thẩm quyền.
-- [ ] Đã giữ **audit, WAL/CDC, snapshot, backup, transaction IDs và timeline quyết định**.
-- [ ] Đã đánh giá phương án **rollback app, down migration, roll-forward, compatibility shim** với dữ liệu thật.
-- [ ] Không khẳng định rollback app sẽ tự đảo schema/dữ liệu.
-- [ ] Không restore toàn DB hoặc chạy DML hàng loạt khi chưa bảo vệ ghi hợp lệ sau snapshot.
-- [ ] Backfill/repair có **allowlist, idempotency, version guard, checkpoint và dry-run diff**.
-- [ ] Đã kiểm tra **constraint/default/enum/type**, old writers và consumers ít hoạt động.
-- [ ] Đã xác minh **CDC/replica, DLQ, schema registry, views, BI và đối tác** khi liên quan.
-- [ ] Đã đo **transaction ACK nhưng client timeout**, kiểm tra mất/trùng nếu thao tác nhạy cảm.
-- [ ] Có **IC, DBA/data owner, application owner, impact lead và communications owner** phù hợp.
-- [ ] Truyền thông tách **đã xác nhận / có nguy cơ / chưa biết**, nêu hành động và mốc tiếp.
-- [ ] Sau mitigation, đã kiểm chứng **user journey, compatibility, data correctness, durability, freshness và stability**.
-- [ ] Việc còn lại có **owner, deadline, trigger tái escalation**, không đóng chỉ vì runner báo success.
-- [ ] Đã ghi cải tiến từ postmortem không đổ lỗi và diễn tập thực tế.
+- [ ] Identified **user journeys, tenant/region scope, timestamps, and business risks**.
+- [ ] Separated **DDL/schema migration, backfill/data migration, and app/consumer rollout**.
+- [ ] Collected **migration step/ID, commit state, current catalog, app versions, and workers**.
+- [ ] Built a **read/write/semantic compatibility matrix** across all living versions.
+- [ ] Checked **DDL locks/blockers, transaction ages, and constraint/index states** via proper sources.
+- [ ] Verified **schemas on the exact DB/node/replica** rather than checking primary alone.
+- [ ] Distinguished **unavailability, bad writes, data loss, and stale data**.
+- [ ] Classified severity by **consequences**, not migration tool error codes.
+- [ ] Identified **harmful writers/jobs/CDC** and how to contain them within authority.
+- [ ] Preserved **audits, WAL/CDC, snapshots, backups, transaction IDs, and decision timelines**.
+- [ ] Evaluated **app rollback, down migration, roll-forward, and compatibility shims** against real data.
+- [ ] Did not claim code rollback automatically reverses schemas or data.
+- [ ] Avoided full DB restores or bulk DML without protecting post-snapshot valid writes.
+- [ ] Backfills/repairs enforce **allowlists, idempotency, version guards, checkpoints, and dry-run diffs**.
+- [ ] Checked **constraints/defaults/enums/types**, legacy writers, and low-frequency consumers.
+- [ ] Verified **CDC/replicas, DLQs, schema registries, views, BI, and partners** where relevant.
+- [ ] Reconciled **ACKed-but-timed-out client transactions** for loss or duplication on sensitive flows.
+- [ ] Assigned **IC, DBA/data owner, application owner, impact lead, and comms owner**.
+- [ ] Communications separate **confirmed / potential / unknown**, stating actions and next updates.
+- [ ] Post-mitigation verified **user journeys, compatibility, correctness, durability, freshness, and stability**.
+- [ ] Residual items have **owners, deadlines, and re-escalation triggers**—never closed merely on runner success.
+- [ ] Recorded owned improvements from blameless postmortems and practical drills.
 
-**Ghi nhớ:** Khi migration gây incident, câu hỏi không phải đơn giản **“làm sao hoàn tác script?”** mà là **“những phiên bản nào đang đọc/ghi trên schema nào, dữ liệu nào đã đổi thật, điểm khôi phục nào bảo toàn ghi hợp lệ và ai có quyền quyết định?”**. Tách schema, dữ liệu và code; ngăn tác động tiếp diễn; dùng ma trận tương thích và bằng chứng transaction; chọn rollback hoặc roll-forward có kiểm soát; và chỉ tuyên bố khôi phục khi **người dùng dùng được dịch vụ với dữ liệu đúng và các consumer quan trọng đã được xác minh**.
+**Remember:** When a migration triggers an incident, the question is never simply **"how do we undo the script?"**—it is **"which versions are reading/writing which schema, what data actually changed, which recovery point preserves valid writes, and who holds decision authority?"** Separate schema, data, and code; contain ongoing harm; rely on compatibility matrices and transaction evidence; choose controlled rollback or roll-forward; and declare recovery only when **users succeed with accurate data and critical consumers are verified**.

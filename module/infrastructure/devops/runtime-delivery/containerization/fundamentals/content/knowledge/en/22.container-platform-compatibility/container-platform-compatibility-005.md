@@ -1,51 +1,51 @@
-# Build và phát hành image index cho nhiều nền tảng
+# Building and Publishing Multi-Platform Image Indexes
 
-Trong chương **Tính tương thích giữa kiến trúc CPU và hệ điều hành**, một image container cần chạy được trên các môi trường có kiến trúc CPU và hệ điều hành khác nhau. Máy phát triển có thể dùng x86-64, máy chủ production dùng ARM64, còn một số thiết bị biên dùng ARM 32-bit. Nếu chỉ build image cho một platform, registry sẽ không có artifact phù hợp cho các máy còn lại. OCI image index giải quyết vấn đề này bằng cách gom nhiều image manifest theo platform vào một tham chiếu phát hành chung.
+In the **CPU Architecture and Operating System Compatibility** chapter, a container image needs to run in environments with different CPU architectures and operating systems. Development machines might use x86-64, production servers ARM64, and some edge devices 32-bit ARM. If an image is only built for one platform, registries will lack matching artifacts for the remaining machines. OCI image indexes solve this by grouping multiple platform-specific image manifests under a single shared release reference.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào quy trình build, kiểm thử và phát hành image đa nền tảng bằng Docker Buildx, OCI image index, registry digest và metadata tương ứng.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups; while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. This lesson focuses on building, testing, and publishing multi-platform images using Docker Buildx, OCI image indexes, registry digests, and corresponding metadata.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích quan hệ giữa OCI image index, image manifest, config và layers.
-- Đọc platform tuple gồm OS, architecture và variant.
-- Cấu hình Buildx để build nhiều platform trong một lần phát hành.
-- Phân biệt QEMU emulation, native multi-node builder và cross-compilation.
-- Viết Dockerfile tận dụng BUILDPLATFORM và TARGETPLATFORM.
-- Phát hành image index lên registry và kiểm tra các manifest thành phần.
-- Ghi nhận digest của index và digest của từng platform.
-- Kiểm thử image trên đúng kiến trúc mục tiêu.
-- Phát hành provenance, SBOM và metadata cho image đa nền tảng.
-- Triển khai theo digest để giữ đúng artifact đã kiểm thử.
+- Explain relationships among OCI image index, image manifest, config, and layers.
+- Read platform tuples consisting of OS, architecture, and variant.
+- Configure Buildx to build multiple platforms in a single release.
+- Distinguish QEMU emulation, native multi-node builders, and cross-compilation.
+- Write Dockerfiles leveraging BUILDPLATFORM and TARGETPLATFORM.
+- Publish image indexes to registries and inspect constituent manifests.
+- Record index digests and per-platform digests.
+- Test images on matching target architectures.
+- Publish provenance, SBOMs, and metadata for multi-platform images.
+- Deploy by digest to preserve exact tested artifacts.
 
-## 1. Vì sao cần image đa nền tảng?
+## 1. Why Are Multi-Platform Images Needed?
 
-Một image được build cho Linux/AMD64 có thể chạy trên máy Linux dùng CPU x86-64, nhưng không tự động chạy được trên Linux/ARM64. Kiến trúc CPU khác nhau có tập lệnh và quy ước nhị phân khác nhau. Hệ điều hành và ABI cũng ảnh hưởng khả năng thực thi.
+An image built for Linux/AMD64 can run on Linux machines using x86-64 CPUs, but cannot automatically run on Linux/ARM64. Different CPU architectures have different instruction sets and binary conventions. Operating systems and ABIs also impact executability.
 
-Ví dụ, một nhóm phát triển có thể cần phát hành cùng một ứng dụng cho:
+For instance, a development team might need to release the same application for:
 
-| Platform | Môi trường thường gặp |
+| Platform | Common Environment |
 |---|---|
-| linux/amd64 | Server và workstation x86-64 |
-| linux/arm64 | Server ARM64, máy tính ARM và thiết bị edge |
-| linux/arm/v7 | Một số thiết bị ARM 32-bit |
-| windows/amd64 | Windows container trên host Windows tương thích |
+| linux/amd64 | x86-64 servers and workstations |
+| linux/arm64 | ARM64 servers, ARM computers, and edge devices |
+| linux/arm/v7 | Some 32-bit ARM devices |
+| windows/amd64 | Windows containers on compatible Windows hosts |
 
-Nếu chỉ đẩy image AMD64 nhưng máy chạy là ARM64, runtime có thể báo lỗi dạng exec format error khi cố chạy binary không tương thích. Có thể dùng emulation trong một số trường hợp, nhưng đó không thay thế việc phát hành đúng artifact cho platform đích.
+If only AMD64 images are pushed while the target host is ARM64, the runtime may report errors like exec format error when attempting to run incompatible binaries. Emulation can help in some cases, yet it is no substitute for releasing the proper artifact for the target platform.
 
-Mục tiêu của multi-platform image là để người dùng tham chiếu cùng một repository và tag hoặc digest; registry trả về index, sau đó runtime chọn manifest phù hợp với platform của máy.
+The goal of multi-platform images is for consumers to reference the same repository and tag or digest; the registry returns an index, and the runtime then chooses the manifest matching the machine's platform.
 
-## 2. Cấu trúc OCI image index
+## 2. OCI Image Index Structure
 
-OCI image distribution có nhiều lớp metadata:
+OCI image distribution involves multiple metadata layers:
 
-- **OCI image index:** danh sách các manifest và thông tin platform tương ứng.
-- **Image manifest:** tham chiếu image configuration và các layer.
-- **Image configuration:** thông tin hệ điều hành, kiến trúc, environment, entrypoint, history và root filesystem diff IDs.
-- **Layers:** các nội dung filesystem được phân phối dưới dạng blob.
+- **OCI image index:** a list of manifests and their corresponding platform information.
+- **Image manifest:** references the image configuration and layers.
+- **Image configuration:** operating system, architecture, environment, entrypoint, history, and root filesystem diff IDs.
+- **Layers:** filesystem contents distributed as blobs.
 
 ~~~mermaid
 flowchart TD
-    TAG["Repository:tag hoặc repository@digest"] --> INDEX["OCI image index"]
+    TAG["Repository:tag or repository@digest"] --> INDEX["OCI image index"]
     INDEX --> AMD["Manifest linux/amd64"]
     INDEX --> ARM["Manifest linux/arm64"]
     INDEX --> WIN["Manifest windows/amd64"]
@@ -57,87 +57,87 @@ flowchart TD
     WIN --> WINLAYERS["Layers Windows"]
 ~~~
 
-Index không chứa toàn bộ filesystem của tất cả platform. Nó chứa descriptor trỏ tới manifest tương ứng. Mỗi manifest lại tham chiếu config và các layer của platform đó.
+An index does not contain the entire filesystem of all platforms. It contains descriptors pointing to corresponding manifests. Each manifest in turn references that platform's config and layers.
 
-Khi client pull một image reference:
+When a client pulls an image reference:
 
-1. Registry trả index nếu reference trỏ tới image đa nền tảng.
-2. Runtime hoặc client đọc danh sách platform trong index.
-3. Client chọn manifest phù hợp với OS/architecture/variant của môi trường.
-4. Client tải config và các layer của manifest đã chọn.
-5. Container runtime tạo container từ image platform đó.
+1. The registry returns an index if the reference points to a multi-platform image.
+2. The runtime or client reads the platform list inside the index.
+3. The client selects the manifest matching the environment's OS/architecture/variant.
+4. The client downloads the config and layers of the selected manifest.
+5. The container runtime creates a container from that platform image.
 
-## 3. Platform được xác định bằng những trường nào?
+## 3. Which Fields Identify a Platform?
 
-Một platform thường được biểu diễn bằng:
+A platform is commonly represented as:
 
 os/architecture[/variant]
 
-Ví dụ:
+Examples:
 
-| Platform | Ý nghĩa |
+| Platform | Meaning |
 |---|---|
-| linux/amd64 | Linux trên x86-64 |
-| linux/arm64 | Linux trên ARM 64-bit |
-| linux/arm/v7 | Linux trên ARM 32-bit variant v7 |
-| linux/arm/v6 | Linux trên ARM 32-bit variant v6 |
-| linux/386 | Linux trên x86 32-bit |
-| windows/amd64 | Windows trên x86-64 |
+| linux/amd64 | Linux on x86-64 |
+| linux/arm64 | Linux on 64-bit ARM |
+| linux/arm/v7 | Linux on 32-bit ARM v7 variant |
+| linux/arm/v6 | Linux on 32-bit ARM v6 variant |
+| linux/386 | Linux on 32-bit x86 |
+| windows/amd64 | Windows on x86-64 |
 
-Không phải mọi kiến trúc đều cần variant. Với ARM, variant có thể phân biệt mức instruction set hoặc ABI. Một image linux/arm/v7 không mặc nhiên tương thích với mọi thiết bị ARM.
+Not every architecture needs a variant. For ARM, variants can distinguish instruction set levels or ABIs. A linux/arm/v7 image is not implicitly compatible with every ARM device.
 
-Đối với Windows container, compatibility còn phụ thuộc phiên bản Windows base image và host OS build. Chỉ ghi windows/amd64 chưa đủ để bảo đảm mọi Windows host đều chạy được image; cần kiểm tra yêu cầu version compatibility của Windows container.
+For Windows containers, compatibility also depends on the Windows base image version and host OS build. Specifying windows/amd64 alone does not guarantee every Windows host can run the image; check Windows container version compatibility requirements.
 
-## 4. Image index khác với nhiều tag riêng lẻ
+## 4. Image Index vs. Multiple Individual Tags
 
-Có thể phát hành từng platform bằng tag riêng:
+Platforms can be released under separate tags:
 
 ~~~text
 api:2.4.1-amd64
 api:2.4.1-arm64
 ~~~
 
-Người triển khai phải tự chọn tag đúng. Cách này có thể dùng được nhưng tạo thêm logic lựa chọn platform ở mỗi nơi sử dụng image.
+Deployers must manually choose the right tag. While workable, this adds platform-selection logic everywhere the image is used.
 
-Với image index, có thể phát hành một tag chung:
+With an image index, a single shared tag can be published:
 
 ~~~text
 api:2.4.1
 ~~~
 
-Tag đó trỏ tới index chứa nhiều manifest. Runtime chọn manifest tương ứng với máy. Điều này giúp deployment manifest thống nhất giữa các kiến trúc.
+That tag points to an index containing multiple manifests. The runtime selects the manifest matching the machine. This keeps deployment manifests uniform across architectures.
 
-Image index không làm binary trở thành portable. Nó chỉ cung cấp một tham chiếu phân phối chung tới các image đã được build riêng cho từng platform.
+An image index does not make binaries portable. It simply offers one shared distribution reference pointing to images built individually for each platform.
 
-## 5. Docker Buildx và BuildKit
+## 5. Docker Buildx and BuildKit
 
-Docker Buildx là CLI plugin mở rộng khả năng build image, sử dụng BuildKit làm build engine. Buildx hỗ trợ:
+Docker Buildx is a CLI plugin extending image build capabilities, using BuildKit as the build engine. Buildx supports:
 
-- Chọn nhiều platform trong một lệnh build.
-- Dùng QEMU emulation khi builder được cấu hình hỗ trợ.
-- Dùng nhiều builder node có kiến trúc native khác nhau.
-- Cross-compile binary trong build stage.
-- Push image index lên registry.
-- Xuất metadata build, provenance và SBOM.
+- Selecting multiple platforms in a single build command.
+- Using QEMU emulation when builders are configured to support it.
+- Using multiple builder nodes with different native architectures.
+- Cross-compiling binaries during build stages.
+- Pushing image indexes to registries.
+- Exporting build metadata, provenance, and SBOMs.
 
-Kiểm tra Buildx:
+Inspect Buildx:
 
 ~~~bash
 docker buildx version
 docker buildx ls
 ~~~
 
-Chọn builder:
+Bootstrap/inspect builder:
 
 ~~~bash
 docker buildx inspect --bootstrap
 ~~~
 
-Builder cần driver và môi trường phù hợp. Driver docker-container thường được dùng cho BuildKit builder riêng và hỗ trợ các tính năng build nâng cao. Docker Desktop cũng tích hợp Buildx/BuildKit; môi trường Linux server có thể cần tạo builder riêng.
+Builders require suitable drivers and environments. The docker-container driver is commonly used for isolated BuildKit builders and supports advanced build features. Docker Desktop also includes Buildx/BuildKit; Linux server environments may require creating a dedicated builder.
 
-## 6. Tạo builder dùng docker-container driver
+## 6. Creating a Builder with the docker-container Driver
 
-Tạo builder:
+Create the builder:
 
 ~~~bash
 docker buildx create \
@@ -146,25 +146,25 @@ docker buildx create \
   --use
 ~~~
 
-Khởi tạo BuildKit:
+Initialize BuildKit:
 
 ~~~bash
 docker buildx inspect --bootstrap
 ~~~
 
-Xem builder đang dùng:
+Check the active builder:
 
 ~~~bash
 docker buildx ls
 ~~~
 
-Driver docker-container chạy BuildKit trong container riêng. Nó cho phép cấu hình builder độc lập với Docker daemon image store mặc định và thường phù hợp với build đa nền tảng.
+The docker-container driver runs BuildKit inside its own container. It allows configuring a builder independently from the default Docker daemon image store and is generally well suited for multi-platform builds.
 
-Một builder có thể sử dụng emulation nếu môi trường hỗ trợ QEMU/binfmt, hoặc có thể được mở rộng bằng các node native.
+A builder can utilize emulation if the environment supports QEMU/binfmt, or it can be extended with native nodes.
 
-## 7. Build nhiều platform bằng một lệnh
+## 7. Building Multiple Platforms in One Command
 
-Ví dụ build và push image cho AMD64 và ARM64:
+Example building and pushing an image for AMD64 and ARM64:
 
 ~~~bash
 docker buildx build \
@@ -174,9 +174,9 @@ docker buildx build \
   .
 ~~~
 
-Buildx thực hiện build cho các platform được yêu cầu rồi phát hành index lên registry. Registry reference api:2.4.1 sẽ trỏ tới image index có manifest của từng platform nếu builder tạo output đa nền tảng thành công.
+Buildx builds for the requested platforms and publishes the index to the registry. The registry reference api:2.4.1 will point to an image index containing manifests for each platform if the builder succeeds in producing multi-platform output.
 
-Có thể thêm tag commit:
+You can also add a commit tag:
 
 ~~~bash
 docker buildx build \
@@ -187,11 +187,11 @@ docker buildx build \
   .
 ~~~
 
-Tag theo release và commit cần tuân theo chính sách registry. Với production, lưu digest của index sau push và dùng digest trong deployment manifest.
+Release and commit tags must follow registry policy. For production, record the index digest after pushing and use that digest in deployment manifests.
 
-## 8. Vì sao --push thường phù hợp với multi-platform build?
+## 8. Why Is --push Typically Preferred for Multi-Platform Builds?
 
-Buildx có nhiều output type. --push là cách viết tắt cho output registry, đưa kết quả lên registry.
+Buildx offers multiple output types. --push is shorthand for registry output, sending results to a registry.
 
 ~~~bash
 docker buildx build \
@@ -201,9 +201,9 @@ docker buildx build \
   .
 ~~~
 
-Một số local image store kiểu truyền thống không thể lưu đồng thời image index cùng toàn bộ manifest platform như registry. Vì vậy, --load có thể không phù hợp cho multi-platform output hoặc chỉ nạp một platform tùy builder và image store.
+Some traditional local image stores cannot simultaneously hold an image index alongside all platform manifests the way a registry does. Thus, --load may be unsuitable for multi-platform output or may load only one platform depending on the builder and image store.
 
-Đối với phát hành, push thẳng lên registry thường rõ ràng hơn. Nếu cần artifact offline, có thể dùng output OCI archive khi builder hỗ trợ:
+For releases, pushing directly to a registry is usually clearer. If offline artifacts are needed, you can use OCI archive output when supported by the builder:
 
 ~~~bash
 docker buildx build \
@@ -212,43 +212,43 @@ docker buildx build \
   .
 ~~~
 
-OCI archive có thể chứa index và các manifest được tham chiếu. Kiểm tra archive bằng công cụ OCI phù hợp trước khi chuyển sang môi trường khác.
+An OCI archive can contain the index and referenced manifests. Inspect the archive with compatible OCI tools before transferring it to another environment.
 
-## 9. Ba cách tạo image đa nền tảng
+## 9. Three Ways to Create Multi-Platform Images
 
-Có ba chiến lược phổ biến:
+There are three common strategies:
 
-| Chiến lược | Cách hoạt động | Điểm cần cân nhắc |
+| Strategy | How It Works | Considerations |
 |---|---|---|
-| QEMU emulation | Chạy lệnh build của kiến trúc khác thông qua giả lập | Dễ thiết lập nhưng có thể chậm và có giới hạn tương thích |
-| Native multi-node | Dùng builder node chạy trực tiếp trên từng kiến trúc | Hiệu năng và tính tương thích tốt hơn, cần quản lý nhiều node |
-| Cross-compilation | Dùng compiler trên build host tạo binary cho target | Nhanh với ngôn ngữ hỗ trợ cross-compile, cần quản lý toolchain và ABI |
+| QEMU emulation | Runs cross-architecture build commands via emulation | Easy to set up, but can be slow and has compatibility limits |
+| Native multi-node | Uses builder nodes running directly on each architecture | Better performance and compatibility; requires managing multiple nodes |
+| Cross-compilation | Uses a compiler on the build host to create target binaries | Fast for languages supporting cross-compile; requires managing toolchains and ABIs |
 
-Có thể kết hợp các chiến lược. Ví dụ, build binary bằng cross-compilation rồi chạy test integration trên native ARM64 node.
+Strategies can be combined. For instance, compile binaries via cross-compilation, then run integration tests on a native ARM64 node.
 
-## 10. QEMU emulation và binfmt_misc
+## 10. QEMU Emulation and binfmt_misc
 
-QEMU có thể giả lập kiến trúc CPU khác để thực thi binary trong môi trường build. Trên Linux, binfmt_misc cho phép kernel chuyển binary có định dạng phù hợp tới emulator đã đăng ký.
+QEMU can emulate another CPU architecture to execute binaries inside a build environment. On Linux, binfmt_misc allows the kernel to route binaries of matching formats to a registered emulator.
 
-Một số môi trường Docker Desktop đã tích hợp khả năng emulation. Trên Linux server, quản trị viên có thể cần đăng ký QEMU handlers. Một cách thiết lập thường dùng trong môi trường lab:
+Some Docker Desktop environments already integrate emulation capabilities. On Linux servers, administrators may need to register QEMU handlers. A common setup command in lab environments:
 
 ~~~bash
 docker run --privileged --rm tonistiigi/binfmt --install all
 ~~~
 
-Lệnh trên yêu cầu quyền privileged và thay đổi cấu hình binfmt trên host. Chỉ chạy trên builder host được quản trị và theo chính sách của tổ chức.
+The command above requires privileged access and modifies binfmt configuration on the host. Only run it on managed builder hosts and according to organizational policy.
 
-Kiểm tra các platform builder hỗ trợ:
+Check platforms supported by the builder:
 
 ~~~bash
 docker buildx inspect --bootstrap
 ~~~
 
-QEMU tiện khi dự án nhỏ, build không thường xuyên hoặc cần kiểm tra nhanh image trên platform khác mà không có sẵn máy native. QEMU có thể chậm đáng kể với compile nặng, xử lý compression hoặc thao tác syscall đặc thù. Một số build script có thể phụ thuộc hành vi CPU hoặc kernel không được giả lập hoàn toàn. Vì vậy, build thành công dưới QEMU không thay thế kiểm thử trên phần cứng đích.
+QEMU is handy for small projects, infrequent builds, or quick checks on another platform without native hardware. QEMU can be noticeably slow for heavy compiles, compression, or specialized syscalls. Some build scripts may rely on CPU or kernel behavior not fully emulated. Therefore, a successful QEMU build does not replace testing on target hardware.
 
-## 11. Native multi-node builder
+## 11. Native Multi-Node Builders
 
-Với dự án build thường xuyên hoặc có compile nặng, có thể kết hợp các node native. Ví dụ có một Docker context trỏ tới builder AMD64 và một context trỏ tới builder ARM64:
+For projects that build frequently or perform heavy compilation, native nodes can be combined. Suppose one Docker context points to an AMD64 builder and another points to an ARM64 builder:
 
 ~~~bash
 docker buildx create \
@@ -268,29 +268,29 @@ docker buildx use native-multiarch
 docker buildx inspect --bootstrap
 ~~~
 
-Tên context-amd64 và context-arm64 là Docker contexts đã được cấu hình trước để kết nối tới host tương ứng. Builder node cần có Docker/BuildKit runtime tương thích và quyền truy cập registry.
+context-amd64 and context-arm64 are Docker contexts preconfigured to connect to the respective hosts. Builder nodes need compatible Docker/BuildKit runtimes and registry access.
 
-Ưu điểm:
+Advantages:
 
-- Lệnh build chạy trực tiếp trên CPU native.
-- Giảm chi phí emulation.
-- Có thể chạy test native trên từng node.
-- Phù hợp pipeline build nhiều lần trong ngày.
+- Build commands run directly on native CPUs.
+- Eliminates emulation overhead.
+- Allows running native tests on each node.
+- Fits pipelines building many times per day.
 
-Đổi lại, nhóm phải quản lý bảo mật kết nối, phiên bản BuildKit, cache, dung lượng đĩa và trạng thái các node.
+In trade-off, teams must manage connection security, BuildKit versions, caches, disk space, and node health.
 
-## 12. Cross-compilation với BUILDPLATFORM và TARGETPLATFORM
+## 12. Cross-Compilation with BUILDPLATFORM and TARGETPLATFORM
 
-BuildKit cung cấp các predefined build arguments:
+BuildKit provides predefined build arguments:
 
-- BUILDPLATFORM: platform của builder đang thực hiện build stage.
-- BUILDOS, BUILDARCH, BUILDVARIANT: các thành phần platform của builder.
-- TARGETPLATFORM: platform được yêu cầu cho output.
-- TARGETOS, TARGETARCH, TARGETVARIANT: các thành phần platform đích.
+- BUILDPLATFORM: platform of the builder executing the build stage.
+- BUILDOS, BUILDARCH, BUILDVARIANT: builder platform components.
+- TARGETPLATFORM: requested output platform.
+- TARGETOS, TARGETARCH, TARGETVARIANT: target platform components.
 
-Các predefined args có sẵn ở global scope. Để dùng trong RUN của một stage, khai báo ARG tương ứng trong stage đó.
+Predefined args exist in global scope. To use them in a stage's RUN instructions, declare the matching ARG inside that stage.
 
-Ví dụ Dockerfile Go:
+Go Dockerfile example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -313,7 +313,7 @@ USER nonroot:nonroot
 ENTRYPOINT ["/api"]
 ~~~
 
-Build stage chạy trên BUILDPLATFORM để compiler không cần được giả lập. Compiler Go tạo binary theo TARGETOS và TARGETARCH. Final stage mặc định dùng target platform mà build yêu cầu.
+The build stage runs on BUILDPLATFORM so the compiler avoids emulation. The Go compiler creates binaries matching TARGETOS and TARGETARCH. The final stage defaults to the target platform requested by the build.
 
 Build:
 
@@ -325,24 +325,24 @@ docker buildx build \
   .
 ~~~
 
-Ví dụ trên giả định ứng dụng Go không cần CGO. Nếu bật CGO, cần toolchain và thư viện hệ thống cho target architecture, hoặc dùng native builder phù hợp.
+This example assumes the Go application does not need CGO. If CGO is enabled, you need toolchains and system libraries for the target architecture, or a suitable native builder.
 
-### Xử lý ARM variant
+### Handling ARM Variants
 
-Với ARM 32-bit, chỉ TARGETARCH có thể chưa đủ. Cần kiểm tra TARGETVARIANT và cấu hình compiler tương ứng, ví dụ GOARM cho Go. Không mặc định mọi binary ARM đều tương thích với mọi ARM variant.
+For 32-bit ARM, TARGETARCH alone may not suffice. Check TARGETVARIANT and configure the compiler accordingly, such as GOARM for Go. Do not assume all ARM binaries are compatible with all ARM variants.
 
-## 13. Cross-compilation không áp dụng giống nhau cho mọi ngôn ngữ
+## 13. Cross-Compilation Does Not Apply Equally to All Languages
 
-Một số compiler có hỗ trợ target architecture rõ ràng:
+Some compilers explicitly support target architectures:
 
-- Go: GOOS và GOARCH.
-- Rust: target triple và target linker.
-- C/C++: cross compiler, sysroot và toolchain file.
-- Java: bytecode thường portable hơn, nhưng JNI/native library vẫn phụ thuộc OS/architecture.
-- Node.js: JavaScript portable, nhưng native npm modules có thể phụ thuộc platform và ABI.
-- Python: source Python có thể portable, nhưng wheel chứa extension native cần đúng platform/ABI.
+- Go: GOOS and GOARCH.
+- Rust: target triple and target linker.
+- C/C++: cross-compiler, sysroot, and toolchain file.
+- Java: bytecode is usually more portable, though JNI/native libraries still depend on OS/architecture.
+- Node.js: JavaScript is portable, though native npm modules may depend on platform and ABI.
+- Python: pure Python source can be portable, though wheels containing native extensions require matching platform/ABI.
 
-Với C/C++, cần chọn compiler và sysroot phù hợp. Ví dụ dùng BuildKit target args:
+For C/C++, pick the appropriate compiler and sysroot. Example using BuildKit target args:
 
 ~~~dockerfile
 FROM --platform=$BUILDPLATFORM debian:bookworm AS build
@@ -354,37 +354,37 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /src
 COPY . .
 
-# Placeholder: chọn cross compiler và sysroot theo TARGETARCH.
+# Placeholder: select cross-compiler and sysroot according to TARGETARCH.
 RUN ./build-for-target.sh "$TARGETARCH"
 ~~~
 
-Đoạn script build-for-target.sh cần được dự án cung cấp và chọn toolchain tương ứng. Chỉ đặt TARGETARCH không tự cài cross compiler hoặc chuyển đổi dependency.
+The build-for-target.sh script must be provided by the project to select matching toolchains. Setting TARGETARCH alone does not install cross-compilers or convert dependencies.
 
-## 14. Chọn base image đúng platform
+## 14. Selecting Right-Platform Base Images
 
-Với Dockerfile thông thường:
+In a standard Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.21
 ~~~
 
-Nếu registry cung cấp image index cho Alpine, BuildKit chọn manifest phù hợp với target platform. Không phải mọi tag base image đều hỗ trợ mọi kiến trúc.
+If the registry provides an image index for Alpine, BuildKit chooses the manifest matching the target platform. Not every base image tag supports every architecture.
 
-Kiểm tra platform được hỗ trợ:
+Check supported platforms:
 
 ~~~bash
 docker buildx imagetools inspect alpine:3.21
 ~~~
 
-Nếu một base image không có manifest cho platform cần build, build sẽ thất bại ở bước resolve hoặc pull. Cần chọn base image khác hoặc tự build base image cho platform đó.
+If a base image lacks a manifest for the platform being built, the build fails at the resolve or pull step. Choose a different base image or build a base image for that platform yourself.
 
-Pin base image theo digest giúp cố định nội dung, nhưng với multi-platform base index cần hiểu digest đang pin là index digest hay manifest digest. Nếu pin index digest, registry/runtime vẫn có thể chọn manifest theo platform từ index đó.
+Pinning base images by digest locks content, though with a multi-platform base index you must know whether the pinned digest is an index digest or a manifest digest. If pinning an index digest, the registry/runtime can still choose platform-specific manifests from that index.
 
-## 15. Phát hành image index từ các image đã build riêng
+## 15. Publishing an Image Index from Separately Built Images
 
-Không nhất thiết phải build mọi platform trong cùng một job. Một pipeline có thể build và push từng platform riêng, sau đó tạo index chung.
+You do not have to build every platform within the same job. A pipeline can build and push each platform separately, then create a combined index.
 
-Ví dụ build AMD64:
+Example AMD64 build:
 
 ~~~bash
 docker buildx build \
@@ -394,7 +394,7 @@ docker buildx build \
   .
 ~~~
 
-Build ARM64:
+ARM64 build:
 
 ~~~bash
 docker buildx build \
@@ -404,7 +404,7 @@ docker buildx build \
   .
 ~~~
 
-Sau khi kiểm thử từng image, tạo index:
+After testing each image, create the index:
 
 ~~~bash
 docker buildx imagetools create \
@@ -413,71 +413,71 @@ docker buildx imagetools create \
   registry.example.com/team/api:2.4.1-arm64
 ~~~
 
-Lệnh tạo một index mới tham chiếu tới các manifest đầu vào. Cần bảo đảm các reference đầu vào đúng image đã kiểm thử, không chỉ dựa vào tag có thể bị ghi đè. Với quy trình nghiêm ngặt, dùng digest của từng manifest làm input.
+This creates a new index referencing the input manifests. Ensure input references point to the exact tested images rather than relying solely on tags that could be overwritten. In strict workflows, pass each manifest's digest as input.
 
-## 16. Kiểm tra image index sau khi push
+## 16. Inspecting the Image Index After Push
 
-Dùng:
+Use:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:2.4.1
 ~~~
 
-Kết quả cần cho thấy:
+Output should show:
 
-- Media type của index hoặc manifest list.
-- Digest của index.
-- Danh sách platform.
-- Digest tương ứng với từng platform.
+- Media type of the index or manifest list.
+- Digest of the index.
+- Platform list.
+- Corresponding digest for each platform.
 
-Có thể inspect một image cụ thể với:
+You can also inspect a specific image with:
 
 ~~~bash
 docker manifest inspect --verbose registry.example.com/team/api:2.4.1
 ~~~
 
-Lệnh manifest inspect là công cụ Docker CLI khác để xem manifest; output và khả năng hiển thị tùy phiên bản. Buildx imagetools thường thuận tiện hơn trong workflow Buildx.
+manifest inspect is another Docker CLI tool for viewing manifests; output and display capabilities vary by version. Buildx imagetools is generally more convenient in Buildx workflows.
 
-Kiểm tra rằng mọi platform dự kiến đều xuất hiện. Một index chỉ có AMD64 dù tag được đặt tên multiarch vẫn không đáp ứng yêu cầu.
+Verify that all expected platforms appear. An index containing only AMD64 fails requirements even if the tag is named multiarch.
 
-## 17. Chọn platform khi pull và chạy
+## 17. Selecting Platform When Pulling and Running
 
-Thông thường Docker tự chọn platform phù hợp với host:
+Normally, Docker automatically selects the platform matching the host:
 
 ~~~bash
 docker pull registry.example.com/team/api:2.4.1
 docker run --rm registry.example.com/team/api:2.4.1
 ~~~
 
-Có thể chỉ định platform:
+You can specify a platform:
 
 ~~~bash
 docker pull --platform linux/arm64 registry.example.com/team/api:2.4.1
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 docker run --rm --platform linux/arm64 registry.example.com/team/api:2.4.1
 ~~~
 
-Chỉ định platform hữu ích khi kiểm thử hoặc khi cần xác nhận manifest được chọn. Nếu host không có CPU phù hợp hoặc emulation chưa được cấu hình, chạy binary khác kiến trúc có thể thất bại.
+Specifying a platform is useful during testing or when confirming which manifest is selected. If the host lacks a matching CPU or configured emulation, running cross-architecture binaries may fail.
 
-Lệnh pull chỉ tải image; nó không chứng minh ứng dụng hoạt động đúng trên kiến trúc đó. Cần chạy test trên native host hoặc môi trường emulation được đánh giá phù hợp.
+pull only downloads the image; it does not prove the application functions correctly on that architecture. Run tests on a native host or an appropriately evaluated emulation environment.
 
-## 18. Kiểm thử từng platform
+## 18. Testing Each Platform
 
-Một quy trình multi-platform không nên chỉ kiểm tra index tồn tại. Cần xác minh từng manifest:
+A multi-platform workflow should not merely check that the index exists. Verify each manifest:
 
-1. Build image cho platform.
-2. Kiểm tra architecture/OS trong image configuration.
-3. Chạy smoke test.
-4. Chạy integration test phù hợp.
-5. Kiểm tra native dependencies và executable format.
-6. Ghi digest của image platform đã test.
-7. Chỉ tạo index từ những manifest đạt yêu cầu.
+1. Build the image for the platform.
+2. Inspect architecture/OS in the image configuration.
+3. Run smoke tests.
+4. Run appropriate integration tests.
+5. Check native dependencies and executable formats.
+6. Record the digest of the tested platform image.
+7. Only create the index from manifests that passed verification.
 
-Kiểm tra config local:
+Inspect local config:
 
 ~~~bash
 docker image inspect \
@@ -485,61 +485,61 @@ docker image inspect \
   registry.example.com/team/api:2.4.1
 ~~~
 
-Đối với image được lưu trên registry, xem platform qua:
+For images stored in a registry, inspect platforms via:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:2.4.1
 ~~~
 
-### Những lỗi chỉ xuất hiện trên một kiến trúc
+### Errors Appearing on Only One Architecture
 
-- Native library được build sai architecture.
-- Dependency chỉ phát hành binary cho AMD64.
-- Script tải binary theo tên platform sai.
-- ARM variant không tương thích với CPU đích.
-- Giả định alignment hoặc instruction set không đúng.
-- Khác biệt endianness trong một số hệ thống đặc thù.
-- Lỗi race hoặc timing chỉ xuất hiện khi hiệu năng CPU khác.
-- Base image không cung cấp package cho platform đó.
+- Native libraries built for the wrong architecture.
+- Dependencies publishing binaries only for AMD64.
+- Scripts downloading binaries using the wrong platform name.
+- Incompatible ARM variant for the target CPU.
+- Incorrect alignment or instruction set assumptions.
+- Endianness differences in specialized systems.
+- Race or timing bugs appearing only under different CPU performance.
+- Base images lacking packages for that platform.
 
-Vì vậy, test trên QEMU nên được bổ sung bằng native test cho các platform quan trọng.
+Therefore, QEMU testing should be supplemented with native testing for critical platforms.
 
-## 19. Registry và khả năng lưu trữ image index
+## 19. Registries and Storing Image Indexes
 
-Registry cần hỗ trợ OCI image index hoặc Docker manifest list để lưu và phân phối image đa nền tảng. Các registry phổ biến hiện nay thường hỗ trợ, nhưng cấu hình proxy, mirror hoặc registry nội bộ cũ có thể xử lý không đầy đủ.
+Registries must support OCI image indexes or Docker manifest lists to store and distribute multi-platform images. Modern popular registries generally support them, though proxies, mirrors, or legacy internal registries may handle them incompletely.
 
-Khi gặp lỗi:
+When troubleshooting errors:
 
-- Kiểm tra registry có hỗ trợ media type OCI index không.
-- Kiểm tra proxy/cache có làm biến đổi hoặc loại bỏ manifest không.
-- Kiểm tra quyền push cho manifest và các blob liên quan.
-- Kiểm tra retention policy có xóa manifest con không.
-- Kiểm tra client/runtime có hỗ trợ định dạng được phát hành không.
+- Check whether the registry supports OCI index media types.
+- Check whether proxies/caches alter or strip manifests.
+- Verify push permissions for manifests and associated blobs.
+- Check whether retention policies prune child manifests.
+- Verify client/runtime support for the published format.
 
-Không kết luận Buildx tạo sai index chỉ từ lỗi pull. Hãy inspect registry output và so sánh digest/manifest.
+Do not assume Buildx created a broken index purely from a pull error. Inspect registry output and compare digests/manifests.
 
-## 20. Metadata, provenance và SBOM cho từng platform
+## 20. Metadata, Provenance, and SBOMs per Platform
 
-Một image index có thể chứa nhiều manifest. Metadata nên giúp xác định:
+An image index can contain multiple manifests. Metadata should help identify:
 
-- Release version chung.
-- Source revision chung.
-- Platform cụ thể.
-- Digest của manifest platform.
-- Digest của index.
-- Builder và workflow tạo artifact.
-- Thời điểm build và dependency.
+- Common release version.
+- Common source revision.
+- Specific platform.
+- Platform manifest digest.
+- Index digest.
+- Builder and workflow producing the artifact.
+- Build timestamp and dependencies.
 
-OCI labels thường nằm trong image configuration của từng platform. OCI annotations có thể được gắn ở index hoặc manifest tùy công cụ. Vì vậy, metadata của index và metadata của các image con có thể khác nhau.
+OCI labels usually reside inside each platform's image configuration. OCI annotations may attach to the index or manifests depending on tooling. Thus, index metadata and child image metadata can differ.
 
-Với provenance và SBOM:
+For provenance and SBOMs:
 
-- Subject digest phải khớp artifact được mô tả.
-- Nếu mỗi platform được build riêng, provenance có thể được tạo riêng cho từng manifest.
-- Index-level metadata cần liên kết được tới các manifest con.
-- Khi xác minh release, kiểm tra cả index digest và bằng chứng của platform được triển khai.
+- Subject digests must match the described artifact.
+- If each platform is built separately, provenance can be generated separately per manifest.
+- Index-level metadata must link back to child manifests.
+- When verifying a release, check both the index digest and evidence for the deployed platform.
 
-Ví dụ Buildx phát hành provenance và SBOM:
+Example Buildx publishing provenance and SBOM:
 
 ~~~bash
 docker buildx build \
@@ -551,17 +551,17 @@ docker buildx build \
   .
 ~~~
 
-Không mặc định mọi registry hoặc consumer đều hiển thị attestation theo cùng cách. Xác minh bằng công cụ tương thích và kiểm tra subject digest thực tế.
+Do not assume every registry or consumer displays attestations identically. Verify with compatible tools and check actual subject digests.
 
-## 21. Ghi nhận digest và release manifest
+## 21. Recording Digests and Release Manifests
 
-Sau khi index được push, lưu digest của index:
+After pushing the index, save the index digest:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:2.4.1
 ~~~
 
-Một release manifest có thể ghi:
+A release manifest might record:
 
 ~~~yaml
 release:
@@ -581,65 +581,65 @@ release:
         test: passed
 ~~~
 
-Các digest trong ví dụ là placeholder minh họa, không phải digest thực. Pipeline phải lấy digest từ registry/build output và lưu vào manifest tự động.
+The digests in the example are illustrative placeholders, not real digests. Pipelines must retrieve actual digests from registry/build outputs and populate the manifest automatically.
 
-Manifest giúp:
+The manifest helps:
 
-- Biết platform nào đã được phát hành.
-- Đối chiếu test result với digest.
-- Triển khai theo index digest.
-- Điều tra một platform cụ thể.
-- Rollback về release trước.
+- Identify which platforms were released.
+- Correlate test results with digests.
+- Deploy by index digest.
+- Investigate a specific platform.
+- Roll back to a previous release.
 
-Không ghi kết quả test passed nếu test chỉ chạy trên một kiến trúc nhưng manifest có nhiều platform.
+Never mark tests passed if testing only ran on one architecture while the manifest covers multiple platforms.
 
-## 22. Triển khai và rollback theo index digest
+## 22. Deploying and Rolling Back by Index Digest
 
-Tham chiếu bằng tag:
+Referencing by tag:
 
 ~~~text
 registry.example.com/team/api:2.4.1
 ~~~
 
-Tham chiếu bằng index digest:
+Referencing by index digest:
 
 ~~~text
 registry.example.com/team/api@sha256:<INDEX_DIGEST>
 ~~~
 
-Digest giúp khóa index cụ thể, bao gồm tập manifest platform mà index tham chiếu. Khi triển khai trên AMD64 hoặc ARM64, runtime chọn manifest con từ index đã khóa.
+Digests lock a specific index, including the set of platform manifests it references. When deploying on AMD64 or ARM64, the runtime chooses the child manifest from that locked index.
 
-Trong production, nên:
+In production, follow these practices:
 
-1. Build và push index.
-2. Kiểm tra platform list.
-3. Test từng platform theo chính sách.
-4. Xác minh provenance/signature.
-5. Ghi index digest vào release manifest.
-6. Promote cùng digest qua staging và production.
-7. Rollback bằng digest index của release trước.
+1. Build and push the index.
+2. Verify the platform list.
+3. Test each platform per policy.
+4. Verify provenance/signatures.
+5. Record the index digest in the release manifest.
+6. Promote the exact same digest across staging and production.
+7. Roll back using the previous release's index digest.
 
-Nếu chỉ rollback bằng tag stable hoặc latest, registry có thể đã di chuyển tag sang index khác.
+Rolling back using a stable or latest tag is risky because the registry might have moved the tag to another index.
 
-## 23. Lỗi thường gặp khi build đa nền tảng
+## 23. Common Multi-Platform Build Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| exec format error | Binary hoặc image không đúng kiến trúc | Kiểm tra platform, compiler và manifest |
-| Build rất chậm trên ARM64 giả lập | QEMU emulation tốn thời gian | Dùng native builder hoặc cross-compile |
-| Thiếu manifest cho platform | Base image hoặc output không hỗ trợ target | Kiểm tra index của base image và build target |
-| Image index chỉ có một platform | Build/push không tạo đủ output | Kiểm tra --platform, builder và registry |
-| Native module không load | Dependency binary sai architecture/ABI | Build dependency theo target hoặc dùng native node |
-| Build Go thành công nhưng runtime lỗi | CGO hoặc thư viện native không tương thích | Kiểm tra target linker, libc và runtime base |
-| Pull chọn sai variant | Platform metadata hoặc client không phù hợp | Inspect index và chỉ định platform để kiểm chứng |
-| Registry từ chối manifest | Media type hoặc quyền push không tương thích | Kiểm tra OCI index support và registry policy |
-| Index có manifest nhưng test không có | Pipeline chỉ test một platform | Bổ sung matrix test trước khi publish |
+| exec format error | Wrong architecture binary or image | Check platform, compiler, and manifest |
+| Very slow builds on emulated ARM64 | QEMU emulation overhead | Use native builders or cross-compilation |
+| Missing manifest for platform | Base image or output lacks target support | Inspect base image index and build target |
+| Image index contains only one platform | Build/push didn't produce all outputs | Check --platform, builder, and registry |
+| Native module fails to load | Dependency binary wrong architecture/ABI | Build dependencies for target or use native node |
+| Go build passes but runtime fails | Incompatible CGO or native libraries | Check target linker, libc, and runtime base |
+| Pull selects wrong variant | Platform metadata or client mismatch | Inspect index and specify platform explicitly to verify |
+| Registry rejects manifest | Incompatible media type or push permissions | Check OCI index support and registry policy |
+| Index has manifests but tests are missing | Pipeline tested only one platform | Add matrix tests before publishing |
 
-## 24. Thực hành: build và phát hành API cho AMD64 và ARM64
+## 24. Lab Exercise: Building and Releasing an API for AMD64 and ARM64
 
-Giả sử nhóm phát hành API version 2.4.1 cho server AMD64 và ARM64. Dockerfile dùng Go cross-compilation để tạo binary theo target.
+Suppose a team is releasing API version 2.4.1 for AMD64 and ARM64 servers. The Dockerfile uses Go cross-compilation to produce target-specific binaries.
 
-### Bước 1: Kiểm tra builder
+### Step 1: Check Builder
 
 ~~~bash
 docker buildx version
@@ -647,9 +647,9 @@ docker buildx create --name api-multiarch --driver docker-container --use
 docker buildx inspect --bootstrap
 ~~~
 
-Xác nhận builder hỗ trợ platform yêu cầu hoặc đã có node/emulation phù hợp.
+Verify the builder supports required platforms or has matching nodes/emulation.
 
-### Bước 2: Dùng Dockerfile hỗ trợ target platform
+### Step 2: Use a Target-Platform-Aware Dockerfile
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -670,7 +670,7 @@ USER nonroot:nonroot
 ENTRYPOINT ["/api"]
 ~~~
 
-### Bước 3: Build và push index
+### Step 3: Build and Push Index
 
 ~~~bash
 docker buildx build \
@@ -683,71 +683,71 @@ docker buildx build \
   .
 ~~~
 
-### Bước 4: Inspect index
+### Step 4: Inspect Index
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:2.4.1
 ~~~
 
-Xác nhận có cả linux/amd64 và linux/arm64, đồng thời ghi digest index và digest từng manifest.
+Confirm both linux/amd64 and linux/arm64 are listed, and record the index digest and each manifest digest.
 
-### Bước 5: Test từng platform
+### Step 5: Test Each Platform
 
-Trên runner AMD64:
+On an AMD64 runner:
 
 ~~~bash
 docker run --rm --platform linux/amd64 \
   registry.example.com/team/api:2.4.1 --version
 ~~~
 
-Trên runner ARM64:
+On an ARM64 runner:
 
 ~~~bash
 docker run --rm --platform linux/arm64 \
   registry.example.com/team/api:2.4.1 --version
 ~~~
 
-Sau smoke test, chạy integration test trên môi trường native tương ứng. Nếu chỉ dùng QEMU, ghi rõ đây là test emulated.
+After smoke tests, run integration tests in matching native environments. If only QEMU was used, explicitly mark the tests as emulated.
 
-### Bước 6: Tạo release manifest
+### Step 6: Create Release Manifest
 
-Ghi version, full commit SHA, index digest, từng platform digest và kết quả test. Chỉ đánh dấu platform đạt khi test trên platform đó đã hoàn tất.
+Record version, full commit SHA, index digest, each platform digest, and test results. Mark a platform passed only after testing on that platform finishes.
 
-### Bước 7: Deploy theo digest
+### Step 7: Deploy by Digest
 
-Dùng index digest trong manifest triển khai. Xác minh staging và production chạy cùng digest đã được kiểm tra.
+Use the index digest in deployment manifests. Verify staging and production run the exact tested digest.
 
-## 25. Kiểm tra mức độ hiểu bài
+## 25. Comprehension Check
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or perform the following scenarios:
 
-1. OCI image index khác image manifest và image configuration ở điểm nào?
-2. Khi runtime pull một index có AMD64 và ARM64, nó chọn manifest như thế nào?
-3. Vì sao một image AMD64 không tự chạy trên ARM64?
-4. Platform tuple gồm những trường nào? Khi nào cần variant?
-5. So sánh QEMU emulation, native multi-node builder và cross-compilation.
-6. Vì sao QEMU build thành công chưa đủ chứng minh image hoạt động đúng trên phần cứng đích?
-7. Vai trò của BUILDPLATFORM và TARGETPLATFORM trong Dockerfile là gì?
-8. Vì sao phải khai báo ARG TARGETARCH trong build stage trước khi dùng trong RUN?
-9. Khi nào cross-compilation cần toolchain hoặc sysroot riêng?
-10. Vì sao --push thường phù hợp với multi-platform output hơn --load?
-11. Làm thế nào tạo image index từ hai manifest đã build riêng?
-12. Cần kiểm tra những gì trong buildx imagetools inspect?
-13. Vì sao cần test từng platform trước khi gắn trạng thái release passed?
-14. Phân biệt index digest và platform manifest digest.
-15. Vì sao deployment production nên khóa index bằng digest?
+1. How does an OCI image index differ from an image manifest and an image configuration?
+2. When a runtime pulls an index containing AMD64 and ARM64, how does it select a manifest?
+3. Why doesn't an AMD64 image run natively on ARM64?
+4. Which fields make up a platform tuple? When is a variant needed?
+5. Compare QEMU emulation, native multi-node builders, and cross-compilation.
+6. Why is a successful QEMU build insufficient to prove an image runs properly on target hardware?
+7. What are the roles of BUILDPLATFORM and TARGETPLATFORM in a Dockerfile?
+8. Why must ARG TARGETARCH be declared in a build stage before using it in RUN?
+9. When does cross-compilation require a dedicated toolchain or sysroot?
+10. Why is --push generally more suitable than --load for multi-platform outputs?
+11. How do you create an image index from two separately built manifests?
+12. What should you inspect in buildx imagetools inspect output?
+13. Why must each platform be tested before marking a release passed?
+14. Distinguish an index digest from a platform manifest digest.
+15. Why should production deployments lock indexes using digests?
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-- OCI image index liên kết nhiều image manifest theo OS, architecture và variant.
-- Runtime chọn manifest phù hợp với platform của máy; index không biến một binary thành portable.
-- Buildx dùng BuildKit để build nhiều platform và phát hành index lên registry.
-- QEMU thuận tiện nhưng có thể chậm; native multi-node phù hợp build nặng; cross-compilation hiệu quả khi toolchain hỗ trợ.
-- Dùng BUILDPLATFORM cho build stage và TARGETPLATFORM/TARGETARCH cho artifact đích.
-- Kiểm tra base image có manifest cho mọi platform cần phát hành.
-- Với multi-platform output, push lên registry hoặc xuất OCI archive; hiểu giới hạn của local image store và --load.
-- Dùng imagetools inspect để xác nhận index và manifest thành phần.
-- Test từng platform, ưu tiên native runner cho workload quan trọng.
-- Ghi index digest và platform digest vào release manifest cùng kết quả test.
-- Provenance, SBOM, signature và metadata cần gắn đúng subject digest.
-- Build một lần, kiểm thử các platform, rồi promote cùng index digest qua các môi trường.
+- An OCI image index links multiple image manifests by OS, architecture, and variant.
+- Runtimes pick the manifest matching the machine's platform; an index does not make binaries portable.
+- Buildx uses BuildKit to build multiple platforms and publish indexes to registries.
+- QEMU is convenient yet can be slow; native multi-node fits heavy builds; cross-compilation is efficient when toolchains support it.
+- Use BUILDPLATFORM for build stages and TARGETPLATFORM/TARGETARCH for target artifacts.
+- Check that base images provide manifests for all release platforms.
+- For multi-platform output, push to a registry or export an OCI archive; understand local image store and --load limits.
+- Use imagetools inspect to confirm the index and constituent manifests.
+- Test each platform, preferring native runners for critical workloads.
+- Record index digests and platform digests in release manifests along with test results.
+- Provenance, SBOMs, signatures, and metadata must attach to the correct subject digest.
+- Build once, test all platforms, and promote the same index digest across environments.

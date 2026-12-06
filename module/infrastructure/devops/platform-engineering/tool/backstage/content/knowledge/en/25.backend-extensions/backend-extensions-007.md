@@ -1,39 +1,39 @@
-# Lựa chọn core service dùng sẵn hoặc service riêng theo nhu cầu
+# Choosing Built-in Core Services or Custom Services Based on Need
 
-> **Chương: Mở rộng backend.** Trong **DEVOPS_BACKSTAGE**, backend plugin cần các năng lực nền như logging, cấu hình, database, authentication, HTTP routing và lập lịch tác vụ. Backstage cung cấp core services để các plugin dùng chung những năng lực này. Khi nghiệp vụ cần một contract riêng, có thể tạo custom service và đăng ký implementation qua dependency injection. Bài này hướng dẫn chọn đúng mức mở rộng, phân biệt custom service với plugin/module extension point, và thiết kế service có thể kiểm thử, thay thế, vận hành an toàn.
+> **Chapter: Backend Extensions.** In **DEVOPS_BACKSTAGE**, backend plugins need foundational capabilities such as logging, configuration, databases, authentication, HTTP routing, and task scheduling. Backstage provides core services so plugins can share these capabilities. When business logic requires a custom contract, you can create a custom service and register its implementation via dependency injection. This lesson guides choosing the right extension level, distinguishing custom services from plugin/module extension points, and designing services that are testable, replaceable, and safe to operate.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện core services và chọn service phù hợp với nhu cầu.
-2. Phân biệt core service, custom service, plugin, module và extension point.
-3. Biết khi nào chỉ cần static configuration hoặc helper class nội bộ.
-4. Khai báo service contract bằng TypeScript interface.
-5. Tạo ServiceRef bằng createServiceRef và implementation bằng createServiceFactory.
-6. Inject service vào backend plugin qua deps và init.
-7. Chọn plugin scope hoặc root scope đúng với vòng đời và phạm vi sử dụng.
-8. Override core service khi cần thay đổi hành vi toàn backend.
-9. Dùng extension point và backend module để mở rộng một plugin cụ thể.
-10. Giữ ranh giới giữa các plugin và tránh phụ thuộc trực tiếp vào implementation nội bộ.
-11. Kiểm thử plugin và service bằng @backstage/backend-test-utils.
-12. Quản lý cấu hình, credentials, lỗi, startup và nâng cấp service.
+1. Identify core services and select the service that fits your requirement.
+2. Distinguish core services, custom services, plugins, modules, and extension points.
+3. Know when static configuration or an internal helper class is sufficient.
+4. Declare a service contract using a TypeScript interface.
+5. Create a ServiceRef with createServiceRef and an implementation with createServiceFactory.
+6. Inject services into a backend plugin via deps and init.
+7. Choose plugin scope or root scope appropriate to lifecycle and usage boundaries.
+8. Override a core service when backend-wide behavior must change.
+9. Use extension points and backend modules to extend a specific plugin.
+10. Maintain boundaries between plugins and avoid direct dependencies on internal implementations.
+11. Test plugins and services using @backstage/backend-test-utils.
+12. Manage configuration, credentials, errors, startup, and service upgrades.
 
-## 2. Backend service là gì?
+## 2. What Is a Backend Service?
 
-Backend service là một contract mà plugin hoặc module yêu cầu để sử dụng một năng lực. Contract mô tả các phương thức mà consumer được phép gọi; implementation thực tế được backend cung cấp khi khởi động.
+A backend service is a contract requested by a plugin or module to use a capability. The contract defines the methods consumers may call; the actual implementation is supplied by the backend at startup.
 
-Backend system dùng dependency injection. Mỗi backend instance đóng vai trò container, quản lý service references, service factories và các dependency giữa chúng.
+The backend system uses dependency injection. Each backend instance acts as a container managing service references, service factories, and the dependencies among them.
 
-### 2.1 Ba thành phần của một service
+### 2.1 Three parts of a service
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Service interface | Định nghĩa hành vi consumer được dùng | `DeploymentService.getByEntity()` |
-| Service reference | Định danh contract để khai báo dependency | `deploymentServiceRef` |
-| Service factory | Tạo implementation và inject dependency | `deploymentServiceFactory` |
+| Service interface | Defines the behavior consumers can call | `DeploymentService.getByEntity()` |
+| Service reference | Identifies the contract to declare a dependency | `deploymentServiceRef` |
+| Service factory | Creates the implementation and injects dependencies | `deploymentServiceFactory` |
 
-Plugin khai báo dependency qua service reference. Khi backend khởi động, framework tìm factory tương ứng, khởi tạo dependency trước rồi truyền implementation vào hàm init.
+A plugin declares dependencies via service references. When the backend starts, the framework locates the corresponding factory, initializes its dependencies first, and passes the implementation into init.
 
 ```mermaid
 flowchart TD
@@ -46,164 +46,164 @@ flowchart TD
   PLUGIN --> ROUTE["HTTP route / job / business operation"]
 ```
 
-### 2.2 Service không đồng nghĩa với mọi class có hậu tố Service
+### 2.2 Not every class ending in Service needs to be a ServiceRef
 
-Một class nội bộ có thể được gọi là service theo cách đặt tên của ứng dụng, nhưng chưa chắc cần đăng ký vào Backstage dependency injection.
+An internal class may be named with a Service suffix per application naming habits, yet not necessarily belong in Backstage dependency injection.
 
-Chỉ tạo ServiceRef khi có nhu cầu rõ ràng về contract và cách cung cấp implementation, chẳng hạn:
+Create a ServiceRef only when there is a clear need for a contract and pluggable implementation, such as:
 
-- Nhiều thành phần cần phụ thuộc vào cùng một API nghiệp vụ.
-- Muốn thay implementation mà không sửa consumer.
-- Muốn inject dependency có thể mock trong test.
-- Muốn cho integrator cài factory riêng hoặc override implementation.
-- Muốn chia rõ interface công khai và implementation cụ thể.
+- Multiple components need to depend on the same business API.
+- You want to swap implementations without modifying consumers.
+- You want to inject dependencies that can be mocked in tests.
+- You want integrators to install custom factories or override implementations.
+- You want a clean boundary between a public interface and concrete implementations.
 
-Nếu một class chỉ phục vụ một route hoặc một plugin và không cần thay thế, có thể giữ nó là class nội bộ rồi inject dependency qua constructor thông thường.
+If a class only serves one route or one plugin and does not need to be swapped, keep it as an internal class and pass dependencies via its regular constructor.
 
-## 3. Core services có sẵn trong Backstage
+## 3. Built-in Core Services in Backstage
 
-Core services cung cấp các năng lực dùng chung cho backend plugins và modules. Với backend được tạo bằng createBackend từ @backstage/backend-defaults, các core service cần thiết được đăng ký sẵn. Tham chiếu của chúng được export trong namespace coreServices từ @backstage/backend-plugin-api.
+Core services supply shared capabilities to backend plugins and modules. In a backend created with createBackend from @backstage/backend-defaults, the essential core services are registered by default. Their references are exported under the coreServices namespace from @backstage/backend-plugin-api.
 
-Ví dụ import:
+Example import:
 
 ```ts
 import { coreServices } from '@backstage/backend-plugin-api';
 ```
 
-### 3.1 Nhóm cấu hình, logging và vận hành
+### 3.1 Configuration, logging, and operations group
 
-| Core service | Vai trò | Khi nào dùng |
+| Core service | Role | When to use |
 |---|---|---|
-| `rootConfig` | Truy cập cấu hình tĩnh của backend | Đọc URL provider, timeout, feature settings |
-| `logger` | Logger gắn ngữ cảnh plugin | Ghi log từ route, service và worker |
-| `rootLogger` | Logger cấp backend | Hạ tầng dùng ở root scope |
-| `lifecycle` | Hook startup/shutdown của plugin | Đóng client, flush buffer, dọn tài nguyên |
-| `rootLifecycle` | Hook vòng đời cấp backend | Tác vụ khởi động hoặc dừng ở root scope |
-| `rootHealth` | Health endpoints cho backend | Báo trạng thái health tổng thể |
-| `pluginMetadata` | Metadata của plugin hiện tại | Gắn plugin ID vào logic hoặc telemetry |
-| `rootInstanceMetadata` | Metadata của backend instance | Phân biệt instance trong môi trường nhiều backend |
+| `rootConfig` | Access static backend configuration | Reading provider URLs, timeouts, feature settings |
+| `logger` | Plugin-contextualized logger | Logging from routes, services, and workers |
+| `rootLogger` | Backend-level logger | Infrastructure running at root scope |
+| `lifecycle` | Plugin startup/shutdown hooks | Closing clients, flushing buffers, cleaning resources |
+| `rootLifecycle` | Backend-level lifecycle hooks | Startup or shutdown tasks at root scope |
+| `rootHealth` | Health endpoints for the backend | Reporting overall backend health status |
+| `pluginMetadata` | Metadata of the current plugin | Attaching plugin ID to logic or telemetry |
+| `rootInstanceMetadata` | Metadata of the backend instance | Distinguishing instances in multi-backend deployments |
 
-`logger` thường là lựa chọn phù hợp cho plugin. Nó giúp log mang theo plugin context. Chỉ dùng `rootLogger` khi một service root-scoped cần logger ở cùng scope.
+`logger` is usually the right choice for plugins because it attaches plugin context to logs. Use `rootLogger` only when a root-scoped service needs a logger in the same scope.
 
-### 3.2 Nhóm dữ liệu và tác vụ nền
+### 3.2 Data and background tasks group
 
-| Core service | Vai trò | Khi nào dùng |
+| Core service | Role | When to use |
 |---|---|---|
-| `database` | Truy cập database theo abstraction của Backstage | Lưu dữ liệu plugin, chạy query và migration |
-| `cache` | Key-value cache | Cache dữ liệu provider hoặc kết quả tính toán |
-| `scheduler` | Lập lịch tác vụ nền phân tán | Đồng bộ Catalog, refresh trạng thái, polling provider |
+| `database` | Access database via Backstage abstraction | Storing plugin data, running queries and migrations |
+| `cache` | Key-value cache | Caching provider responses or computed results |
+| `scheduler` | Distributed background task scheduling | Syncing Catalog, refreshing statuses, polling providers |
 
-Dùng `database` để lấy database client theo cách Backstage quản lý, thay vì tự mở connection riêng cho mỗi plugin. Dùng `cache` cho dữ liệu có thể tái tạo và có TTL phù hợp. Với tác vụ nền chạy định kỳ, ưu tiên scheduler thay vì tự tạo `setInterval` trong plugin.
+Use `database` to obtain a Backstage-managed database client rather than opening separate connection pools per plugin. Use `cache` for reproducible data with appropriate TTLs. For periodic background work, prefer scheduler over creating raw `setInterval` timers inside plugins.
 
-### 3.3 Nhóm HTTP, authentication và identity
+### 3.3 HTTP, authentication, and identity group
 
-| Core service | Vai trò | Khi nào dùng |
+| Core service | Role | When to use |
 |---|---|---|
-| `httpRouter` | Đăng ký route của plugin | Tạo REST API cho plugin |
-| `rootHttpRouter` | Đăng ký route cho root-scoped services | Endpoint cấp backend, không thuộc riêng một plugin |
-| `httpAuth` | Xác thực credentials từ HTTP request | Lấy principal và credentials đáng tin cậy |
-| `auth` | Authentication và token credentials | Tạo/kiểm tra token theo auth flow của Backstage |
-| `userInfo` | Lấy thông tin user đã xác thực | Đọc user entity ref và identity metadata |
-| `discovery` | Tìm base URL của backend plugin khác | Gọi API plugin qua network |
+| `httpRouter` | Register plugin HTTP routes | Building a plugin's REST API |
+| `rootHttpRouter` | Register routes for root-scoped services | Backend-wide endpoints not tied to a single plugin |
+| `httpAuth` | Authenticate credentials from HTTP requests | Extracting trusted principals and credentials |
+| `auth` | Authentication and token credentials | Issuing/verifying tokens via Backstage auth flows |
+| `userInfo` | Fetch authenticated user info | Reading user entity ref and identity metadata |
+| `discovery` | Resolve base URLs of other backend plugins | Calling another plugin's API over the network |
 
-Không tự parse JWT hoặc lấy danh tính bằng cách tin một trường trong request body. Dùng `httpAuth`, `auth` và `userInfo` theo đúng use case. Khi gọi backend plugin khác, dùng `discovery` để tìm endpoint thay vì hardcode URL.
+Never manually parse JWTs or trust identity fields supplied in a request body. Use `httpAuth`, `auth`, and `userInfo` for their intended use cases. When calling another backend plugin, use `discovery` to look up the endpoint instead of hardcoding URLs.
 
-### 3.4 Nhóm authorization và truy cập tài nguyên
+### 3.4 Authorization and resource access group
 
-| Core service | Vai trò | Khi nào dùng |
+| Core service | Role | When to use |
 |---|---|---|
-| `permissions` | Tích hợp Permission Framework | Kiểm tra quyền của caller |
-| `permissionsRegistry` | Đăng ký permissions, resource types và rules | Công bố permission do plugin hỗ trợ |
-| `auditor` | Ghi audit event | Theo dõi hành động nhạy cảm hoặc thay đổi trạng thái |
+| `permissions` | Integrate with the Permission Framework | Checking caller permissions |
+| `permissionsRegistry` | Register permissions, resource types, and rules | Exposing permissions supported by a plugin |
+| `auditor` | Record audit events | Tracking sensitive actions or state changes |
 
-Nếu plugin tạo API có side effect, dùng permission framework để kiểm tra quyền trước khi thực hiện hành động. Audit service phù hợp để ghi lại actor, operation và kết quả mà không ghi secret.
+If a plugin exposes APIs with side effects, use the permission framework to check authorization before executing actions. The auditor service is suited for recording actors, operations, and outcomes without logging secrets.
 
-### 3.5 Nhóm tích hợp nội dung và service khác
+### 3.5 Content integration and other services group
 
-| Core service | Vai trò | Khi nào dùng |
+| Core service | Role | When to use |
 |---|---|---|
-| `urlReader` | Đọc nội dung từ nguồn bên ngoài theo integration | Đọc file hoặc metadata từ SCM/source location |
-| `tokenManager` | Service token authentication cũ | Không chọn cho thiết kế mới; dùng `auth` |
-| `identity` | User authentication API cũ | Không chọn cho thiết kế mới; dùng `auth` và `userInfo` |
+| `urlReader` | Read external content via integrations | Reading files or metadata from SCM/source locations |
+| `tokenManager` | Legacy service token authentication | Do not choose for new designs; use `auth` |
+| `identity` | Legacy user authentication API | Do not choose for new designs; use `auth` and `userInfo` |
 
-Tài liệu Core Services hiện đánh dấu `identity` và `tokenManager` là deprecated. Hãy dùng Auth Service cho authentication và quản lý credentials theo hướng dẫn hiện hành.
+Current Core Services documentation marks `identity` and `tokenManager` as deprecated. Use the Auth Service for authentication and credential management following current guidance.
 
-### 3.6 API đang ở trạng thái alpha
+### 3.6 APIs currently marked alpha
 
-Một số core services được tài liệu hiện hành đánh dấu Alpha, ví dụ:
+Some core services are marked Alpha in current documentation, such as:
 
 - `metrics`: plugin-scoped metrics instrumentation.
 - `tracing`: plugin-scoped trace span emission.
-- `actions` và `actionsRegistry`: action registry/runtime APIs.
+- `actions` and `actionsRegistry`: action registry/runtime APIs.
 
-Chỉ dùng các API này khi chấp nhận được mức độ thay đổi của alpha API. Kiểm tra tài liệu và package version đang cài trước khi đưa vào một contract nội bộ lâu dài.
+Use these APIs only when you accept the potential churn of alpha APIs. Check documentation and installed package versions before adopting them into long-lived internal contracts.
 
-## 4. Quy trình quyết định: dùng core service hay tạo service riêng?
+## 4. Decision Flow: Core Service or Custom Service?
 
-Hãy bắt đầu bằng cách xác định nhu cầu thuộc loại nào.
+Start by classifying what the requirement actually needs.
 
-### 4.1 Ma trận lựa chọn
+### 4.1 Selection matrix
 
-| Nhu cầu | Lựa chọn nên xem xét trước | Ví dụ |
+| Requirement | Option to consider first | Example |
 |---|---|---|
-| Logging, config, database, cache, scheduler, auth | Core service | Dùng `coreServices.logger` hoặc `coreServices.database` |
-| Chỉ đổi URL, timeout hoặc feature setting | Static configuration | `app-config.yaml` |
-| Thêm provider/action/processor vào một plugin hiện có | Extension point + backend module | Thêm Catalog entity provider |
-| Một nghiệp vụ riêng cần interface và implementation có thể thay thế | Custom service | `DeploymentService` |
-| Cung cấp API độc lập cho consumer hoặc ranh giới triển khai riêng | Backend plugin | Plugin quản lý deployment |
-| Logic nhỏ chỉ dùng trong một route | Class/helper nội bộ | Hàm chuyển đổi status |
+| Logging, config, database, cache, scheduler, auth | Core service | Using `coreServices.logger` or `coreServices.database` |
+| Only changing URLs, timeouts, or feature settings | Static configuration | `app-config.yaml` |
+| Adding providers/actions/processors to an existing plugin | Extension point + backend module | Adding a Catalog entity provider |
+| Custom business domain needing an injectable, swappable interface | Custom service | `DeploymentService` |
+| Independent API for consumers or separate deployment boundary | Backend plugin | A deployment management plugin |
+| Small helper logic used within a single route | Internal class/helper | Status formatting helper |
 
-### 4.2 Cây quyết định
+### 4.2 Decision tree
 
 ```mermaid
 flowchart TD
-  START["Có nhu cầu backend mới"] --> CORE{"Core service đã đáp ứng chưa?"}
-  CORE -->|"Có"| USECORE["Inject coreServices"]
-  CORE -->|"Chỉ cần đổi cấu hình"| CONFIG["Dùng static configuration"]
-  CORE -->|"Không"| EXIST{"Đang mở rộng plugin có sẵn?"}
-  EXIST -->|"Có"| EXT{"Plugin có extension point?"}
-  EXT -->|"Có"| MODULE["Tạo backend module"]
-  EXT -->|"Không"| CUSTOMIZE["Đề xuất API extension point hoặc custom plugin"]
-  EXIST -->|"Không"| SHARED{"Cần contract nghiệp vụ được inject/thay thế?"}
-  SHARED -->|"Có"| SERVICE["Tạo ServiceRef + ServiceFactory"]
-  SHARED -->|"Không"| LOCAL["Dùng class/helper nội bộ"]
-  SERVICE --> API{"Cần API độc lập hoặc boundary riêng?"}
-  API -->|"Có"| PLUGIN["Tạo backend plugin và giao tiếp qua HTTP"]
-  API -->|"Không"| DONE["Dùng service trong plugin"]
+  START["New backend requirement"] --> CORE{"Already covered by a core service?"}
+  CORE -->|"Yes"| USECORE["Inject coreServices"]
+  CORE -->|"Only config values change"| CONFIG["Use static configuration"]
+  CORE -->|"No"| EXIST{"Extending an existing plugin?"}
+  EXIST -->|"Yes"| EXT{"Does the plugin have an extension point?"}
+  EXT -->|"Yes"| MODULE["Create a backend module"]
+  EXT -->|"No"| CUSTOMIZE["Propose extension point API or custom plugin"]
+  EXIST -->|"No"| SHARED{"Need an injectable/swappable business contract?"}
+  SHARED -->|"Yes"| SERVICE["Create ServiceRef + ServiceFactory"]
+  SHARED -->|"No"| LOCAL["Use internal class/helper"]
+  SERVICE --> API{"Need an independent API or separate boundary?"}
+  API -->|"Yes"| PLUGIN["Create backend plugin and communicate via HTTP"]
+  API -->|"No"| DONE["Use service inside the plugin"]
 ```
 
-### 4.3 Các câu hỏi cần trả lời trước khi viết code
+### 4.3 Questions to answer before writing code
 
-- Năng lực này đã có trong `coreServices` chưa?
-- Đây là cấu hình, hành vi mở rộng của plugin, hay nghiệp vụ mới?
-- Consumer là một route trong cùng plugin, một module, hay nhiều plugin?
-- Có cần thay implementation theo môi trường hoặc tổ chức không?
-- Service có cần state hoặc database riêng không?
-- Có cần API contract để consumer ở backend khác gọi không?
-- Có cần scale, deploy hoặc phân quyền độc lập không?
-- Ai sở hữu interface, versioning và hỗ trợ khi lỗi?
+- Does this capability already exist in `coreServices`?
+- Is this configuration, a plugin behavioral extension, or a new business capability?
+- Is the consumer a single route inside one plugin, a module, or multiple plugins?
+- Does the implementation need to vary by environment or organization?
+- Does the service require its own state or database?
+- Do consumers in other backends need an API contract to call?
+- Does it need independent scaling, deployment, or authorization?
+- Who owns the interface, versioning, and failure support?
 
-Câu trả lời quyết định nên dùng core service, config, extension point, custom service, helper nội bộ hay backend plugin.
+The answers determine whether to use a core service, config, extension point, custom service, internal helper, or backend plugin.
 
-## 5. Khi nào dùng core service?
+## 5. When to Use a Core Service
 
-Dùng core service khi nhu cầu trùng với một năng lực nền tảng đã được Backstage cung cấp.
+Use a core service whenever the requirement matches a platform capability already provided by Backstage.
 
-Ví dụ trong DEVOPS_BACKSTAGE:
+Examples in DEVOPS_BACKSTAGE:
 
-- Plugin Catalog đọc cấu hình provider bằng `rootConfig`.
-- Backend route ghi log bằng `logger`.
-- Plugin deployment dùng `database` để lưu metadata deployment.
-- Plugin CI dùng `cache` để cache kết quả truy vấn build.
-- Worker đồng bộ trạng thái dùng `scheduler`.
-- Route cần xác thực user dùng `httpAuth`.
-- Policy enforcement dùng `permissions`.
-- Plugin đọc source file dùng `urlReader`.
-- Plugin gọi API backend khác dùng `discovery`.
+- Catalog plugin reads provider config using `rootConfig`.
+- Backend routes write logs using `logger`.
+- Deployment plugin uses `database` to persist deployment metadata.
+- CI plugin uses `cache` to cache build query results.
+- Status sync worker uses `scheduler`.
+- Routes authenticating users use `httpAuth`.
+- Policy enforcement uses `permissions`.
+- Plugins reading source files use `urlReader`.
+- Plugins calling another backend API use `discovery`.
 
-### 5.1 Inject core service trong backend plugin
+### 5.1 Injecting core services in a backend plugin
 
-Ví dụ plugin chỉ cần logger và cấu hình:
+Example plugin needing only logger and configuration:
 
 ```ts
 import {
@@ -231,35 +231,35 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ```
 
-Đây là ví dụ minh họa dependency injection. Trong production, chỉ log thông tin cấu hình không nhạy cảm; không ghi token hoặc secret ra log.
+This illustrates dependency injection. In production, log only non-sensitive configuration details; never log tokens or secrets.
 
-### 5.2 Dùng core service đúng scope
+### 5.2 Using core services at the right scope
 
-Một số service có cặp plugin/root scope:
+Some services come in plugin/root scope pairs:
 
-- `logger` là plugin-scoped, còn `rootLogger` là root-scoped.
-- `lifecycle` là plugin-scoped, còn `rootLifecycle` là root-scoped.
+- `logger` is plugin-scoped, while `rootLogger` is root-scoped.
+- `lifecycle` is plugin-scoped, while `rootLifecycle` is root-scoped.
 
-Ưu tiên service plugin-scoped cho code thuộc plugin. Service root-scoped dành cho chức năng backend-wide thực sự cần khởi tạo một lần và không phụ thuộc plugin context.
+Prefer plugin-scoped services for plugin code. Root-scoped services are meant for truly backend-wide functionality initialized once without plugin context.
 
-### 5.3 Đừng tự xây lại năng lực framework đã có
+### 5.3 Avoid rebuilding built-in framework capabilities
 
-Một số ví dụ thường gặp:
+Common anti-patterns:
 
-- Tạo logger riêng bằng thư viện logging khác trong khi plugin chỉ cần `logger`.
-- Tự tạo timer trong mỗi replica để chạy job định kỳ thay vì dùng `scheduler`.
-- Tự mở database pool riêng thay vì dùng `database`.
-- Hardcode URL của plugin khác thay vì dùng `discovery`.
-- Tự đọc token header thay vì dùng `httpAuth` và `auth`.
-- Tự xây cache in-memory trong từng instance thay vì dùng `cache`.
+- Creating a custom logger with another logging library when the plugin only needs `logger`.
+- Spawning timers in every replica for periodic jobs instead of using `scheduler`.
+- Opening a custom database pool instead of using `database`.
+- Hardcoding URLs for other plugins instead of using `discovery`.
+- Manually parsing token headers instead of using `httpAuth` and `auth`.
+- Building an in-memory cache per instance instead of using `cache`.
 
-Các cách làm này thường gây trùng chức năng, khó kiểm thử hoặc tạo khác biệt giữa các backend replicas.
+These shortcuts duplicate functionality, complicate testing, or introduce inconsistencies across backend replicas.
 
-## 6. Khi nào chỉ cần static configuration?
+## 6. When Static Configuration Is Enough
 
-Nếu integrator chỉ cần thay đổi giá trị hoặc bật/tắt hành vi đã được plugin hỗ trợ, static configuration thường là lựa chọn đơn giản nhất.
+If integrators only need to change values or toggle built-in plugin behavior, static configuration is usually the simplest option.
 
-Ví dụ:
+Example:
 
 ```yaml
 deployment:
@@ -268,7 +268,7 @@ deployment:
   enabled: true
 ```
 
-Plugin đọc cấu hình qua `coreServices.rootConfig`:
+The plugin reads configuration via `coreServices.rootConfig`:
 
 ```ts
 const baseUrl = config.getString('deployment.baseUrl');
@@ -276,27 +276,27 @@ const timeoutMs = config.getNumber('deployment.requestTimeoutMs');
 const enabled = config.getOptionalBoolean('deployment.enabled') ?? false;
 ```
 
-Tên key và kiểu đọc phải khớp schema của plugin. Nếu cấu hình có credential, dùng secret/environment substitution theo quy ước triển khai của Backstage và không đưa giá trị bí mật vào frontend configuration.
+Key names and types must match the plugin's config schema. If configuration holds credentials, use Backstage's secret/environment substitution conventions and keep secret values out of frontend configuration.
 
-Dùng configuration khi cần thay giá trị. Nếu cần thêm logic mới, provider mới hoặc thuật toán tùy chỉnh, hãy xem extension point hoặc custom service.
+Use configuration when values change. When new logic, new providers, or custom algorithms are needed, look at extension points or custom services.
 
-## 7. Khi nào tạo custom service?
+## 7. When to Create a Custom Service
 
-Tạo custom service khi có một contract nghiệp vụ riêng cần được inject, thay implementation hoặc dùng ở nhiều điểm trong backend.
+Create a custom service when a dedicated business contract needs to be injected, swapped across implementations, or reused in multiple backend components.
 
-Ví dụ `DeploymentService` có thể:
+For example, `DeploymentService` can:
 
-- Chuẩn hóa trạng thái deployment từ nhiều provider.
-- Lấy deployment theo entity ref.
-- Trigger deployment theo môi trường được phép.
-- Ẩn khác biệt API giữa Argo CD và một deployment provider nội bộ.
-- Cung cấp implementation giả lập trong test.
+- Normalize deployment statuses across multiple providers.
+- Fetch deployments by entity ref.
+- Trigger deployments for permitted environments.
+- Abstract API differences between Argo CD and an internal deployment provider.
+- Supply fake implementations in tests.
 
-Custom service không cần được tạo chỉ vì một route có vài dòng logic. Nó có giá trị khi contract ổn định hơn implementation và có consumer thực sự.
+Do not create a custom service merely to wrap a few lines of logic for a single route. It adds value when the contract is more stable than its implementations and has real consumers.
 
-### 7.1 Thiết kế service interface
+### 7.1 Designing the service interface
 
-Ví dụ package `plugins/deployment-node/src/types.ts`:
+Example package `plugins/deployment-node/src/types.ts`:
 
 ```ts
 export type DeploymentEnvironment = 'development' | 'staging' | 'production';
@@ -323,13 +323,13 @@ export interface DeploymentService {
 }
 ```
 
-Interface nên gọn, thể hiện nghiệp vụ mà consumer cần, không phơi bày HTTP client, database table hoặc kiểu dữ liệu riêng của provider.
+The interface should be concise, capturing the business operations consumers need without leaking HTTP clients, database tables, or provider-specific types.
 
-Các phương thức async với options object giúp dễ mở rộng parameter và có thể trả result object rõ ràng.
+Async methods accepting options objects make parameters easy to extend and return clearly typed result objects.
 
-### 7.2 Tạo service reference
+### 7.2 Creating the service reference
 
-Tạo `plugins/deployment-node/src/serviceRef.ts`:
+Create `plugins/deployment-node/src/serviceRef.ts`:
 
 ```ts
 import { createServiceRef } from '@backstage/backend-plugin-api';
@@ -340,13 +340,13 @@ export const deploymentServiceRef = createServiceRef<DeploymentService>({
 });
 ```
 
-Service ID phải duy nhất trong backend instance. Quy ước thông dụng là `'<pluginId>.<serviceName>'`.
+Service IDs must be unique within a backend instance. The common convention is `'<pluginId>.<serviceName>'`.
 
-Mặc định, service ref có scope `plugin`. Điều đó có nghĩa mỗi plugin consumer có implementation instance riêng, được tạo từ factory tương ứng. Không mặc định rằng nhiều plugin sẽ cùng nhận một singleton service instance.
+By default, a service ref has `plugin` scope. This means each consumer plugin receives its own implementation instance created by the corresponding factory. Never assume multiple plugins will share one singleton service instance.
 
-### 7.3 Tạo implementation
+### 7.3 Creating the implementation
 
-Ví dụ `plugins/deployment-backend/src/service/DefaultDeploymentService.ts`:
+Example `plugins/deployment-backend/src/service/DefaultDeploymentService.ts`:
 
 ```ts
 import type {
@@ -388,11 +388,11 @@ export class DefaultDeploymentService implements DeploymentService {
 }
 ```
 
-`DeploymentApiClient` đại diện cho adapter kết nối provider. Implementation của service chỉ điều phối nghiệp vụ và gọi adapter; chi tiết HTTP, retry, serialization và authentication được giữ trong client riêng.
+`DeploymentApiClient` represents the provider adapter. The service implementation orchestrates business logic and delegates to the adapter; HTTP details, retries, serialization, and authentication stay encapsulated inside the client.
 
-### 7.4 Tạo service factory
+### 7.4 Creating the service factory
 
-Factory chịu trách nhiệm tạo implementation và inject các dependency cần thiết:
+The factory is responsible for creating the implementation and injecting required dependencies:
 
 ```ts
 import {
@@ -421,15 +421,15 @@ export const deploymentServiceFactory = createServiceFactory({
 });
 ```
 
-`service` chỉ ra contract factory cung cấp. `deps` liệt kê các service khác mà factory cần. `factory` nhận các dependency đã được resolve và trả implementation tương thích với interface.
+`service` identifies the contract the factory implements. `deps` lists other services the factory needs. `factory` receives resolved dependencies and returns an object matching the interface.
 
-Trong một backend instance, mỗi service ref chỉ có một factory implementation được chọn. Nếu integrator đăng ký factory riêng, factory đó có thể thay implementation mặc định; vì vậy cần thống nhất factory ownership và tránh đăng ký nhiều factory cạnh tranh cho cùng một service.
+In a backend instance, each service ref has only one selected factory implementation. If an integrator registers a custom factory, it can replace the default implementation; therefore, establish clear factory ownership and avoid registering competing factories for the same service.
 
-Nếu việc khởi tạo client cần kết nối hoặc đọc metadata bất đồng bộ, `factory` có thể khai báo `async` và trả về Promise.
+If client setup needs asynchronous connections or metadata reads, `factory` can be declared `async` and return a Promise.
 
-### 7.5 Inject custom service vào plugin
+### 7.5 Injecting the custom service into a plugin
 
-Trong backend plugin:
+In the backend plugin:
 
 ```ts
 import {
@@ -450,19 +450,19 @@ export const deploymentPlugin = createBackendPlugin({
       async init({ logger, deploymentService }) {
         logger.info('Deployment plugin initialized');
 
-        // Route handler và background task dùng deploymentService.
-        // Business logic được đặt trong service implementation.
+        // Route handlers and background tasks use deploymentService.
+        // Business logic lives inside the service implementation.
       },
     });
   },
 });
 ```
 
-Plugin chỉ phụ thuộc vào `DeploymentService` interface. Nó không cần biết implementation đang dùng Argo CD, API nội bộ hay fake service trong test.
+The plugin depends solely on the `DeploymentService` interface. It does not need to know whether the active implementation uses Argo CD, an internal API, or a fake service in tests.
 
-### 7.6 Đăng ký factory và plugin vào backend
+### 7.6 Registering the factory and plugin in the backend
 
-Trong `packages/backend/src/index.ts`:
+In `packages/backend/src/index.ts`:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -475,22 +475,22 @@ backend.add(deploymentPlugin);
 backend.start();
 ```
 
-Đăng ký factory cung cấp implementation trước khi backend khởi động. Nếu không có factory nào cung cấp service ref và cũng không có default factory, backend không thể resolve dependency đó.
+Register the factory providing the implementation before starting the backend. If no factory provides a service ref and no default factory exists, the backend cannot resolve that dependency.
 
-Trong code thực tế, import factory và plugin từ package nội bộ đã build hoặc workspace package tương ứng. Ví dụ trên tập trung vào quan hệ đăng ký.
+In real code, import the factory and plugin from built internal packages or workspace packages. The example above focuses on registration relationships.
 
-## 8. Chọn plugin scope hay root scope
+## 8. Choosing Plugin Scope vs. Root Scope
 
-Backstage service có hai scope: `plugin` và `root`.
+Backstage services have two scopes: `plugin` and `root`.
 
-| Scope | Vòng đời | Dependency có thể dùng | Khi phù hợp |
+| Scope | Lifecycle | Allowed dependencies | When appropriate |
 |---|---|---|---|
-| `plugin` | Một instance theo plugin context; module của plugin đích dùng service của plugin đó | Root và plugin-scoped services | Service nghiệp vụ hoặc adapter theo plugin |
-| `root` | Một instance cho toàn backend instance; luôn được khởi tạo | Chỉ root-scoped services | Năng lực hạ tầng thực sự dùng chung ở backend root |
+| `plugin` | One instance per plugin context; modules of the target plugin share that plugin's instance | Root and plugin-scoped services | Business services or per-plugin adapters |
+| `root` | One instance per backend instance; always initialized | Root-scoped services only | Truly shared infrastructure at the backend root |
 
-### 8.1 Plugin scope là mặc định
+### 8.1 Plugin scope is the default
 
-Ví dụ service ref không khai báo `scope`:
+Example service ref omitting `scope`:
 
 ```ts
 export const deploymentServiceRef = createServiceRef<DeploymentService>({
@@ -498,11 +498,11 @@ export const deploymentServiceRef = createServiceRef<DeploymentService>({
 });
 ```
 
-Đây là plugin-scoped service. Nó phù hợp khi implementation phụ thuộc plugin context, cấu hình riêng, logger riêng hoặc credentials của plugin.
+This is a plugin-scoped service. It fits when the implementation relies on plugin context, plugin-specific config, plugin-tagged logger, or plugin credentials.
 
-### 8.2 Root scope chỉ dành cho backend-wide concern
+### 8.2 Root scope is strictly for backend-wide concerns
 
-Nếu thật sự cần một instance dùng chung:
+If a single shared instance is genuinely required:
 
 ```ts
 export const rootDeploymentRegistryRef = createServiceRef<DeploymentRegistry>({
@@ -511,57 +511,57 @@ export const rootDeploymentRegistryRef = createServiceRef<DeploymentRegistry>({
 });
 ```
 
-Root service chỉ có thể phụ thuộc vào root-scoped services. Nó được khởi tạo ngay cả khi không có plugin nào yêu cầu. Vì vậy, không nên đặt mọi custom service ở root chỉ để “dùng chung”.
+A root service can depend only on root-scoped services. It is initialized even when no plugin requests it. Consequently, do not place custom services in root scope simply to "share" them.
 
-Root-scoped service có thể vô tình trở thành nơi chia sẻ mutable business state giữa các plugin. Backstage khuyến nghị giữ plugin isolation; không dùng root scope để các plugin giao tiếp trực tiếp hoặc chia sẻ state nghiệp vụ trong production.
+Root-scoped services can inadvertently become a channel for sharing mutable business state across plugins. Backstage recommends preserving plugin isolation; never use root scope for direct inter-plugin communication or shared business state in production.
 
-### 8.3 Service factory có root context
+### 8.3 Service factories with root context
 
-Một plugin-scoped factory có thể dùng `createRootContext` cho facility cần chia sẻ khi khởi tạo các instance, ví dụ connection pool hoặc một client factory dùng chung.
+A plugin-scoped factory can use `createRootContext` for a facility shared across instance creation, such as a connection pool or shared client factory.
 
-Root context chỉ nhận root-scoped dependencies. Nó không phải cơ chế để chia sẻ trạng thái nghiệp vụ giữa các plugin.
+Root context accepts only root-scoped dependencies. It is not a mechanism for sharing business state across plugins.
 
-Chỉ áp dụng pattern này khi có lý do đo được về tài nguyên hoặc khởi tạo; nếu không, factory đơn giản sẽ dễ hiểu và vận hành hơn.
+Use this pattern only when there is a measurable resource or initialization reason; otherwise, a straightforward factory is easier to understand and operate.
 
-## 9. Custom service hay backend plugin?
+## 9. Custom Service vs. Backend Plugin
 
-Hai lựa chọn này phục vụ hai ranh giới khác nhau.
+These two options serve different boundaries.
 
-| Tiêu chí | Custom service | Backend plugin |
+| Criterion | Custom service | Backend plugin |
 |---|---|---|
-| Vai trò | Cung cấp contract nghiệp vụ/infrastructure cho code backend | Cung cấp một capability/API độc lập |
-| Consumer | Plugin hoặc module khai báo ServiceRef dependency | Client gọi API qua network |
-| Giao tiếp | Dependency injection trong backend instance | HTTP/network |
-| Có route riêng? | Không bắt buộc | Thường có API route hoặc feature endpoint |
-| Có thể deploy riêng? | Không độc lập với backend instance chứa factory | Có thể đặt trong backend instance riêng |
-| Phù hợp | Reuse logic, adapter hoặc abstraction | Tính năng độc lập, ranh giới security/scaling riêng |
+| Role | Provides business/infrastructure contract to backend code | Provides an independent capability/API |
+| Consumer | Plugin or module declaring a ServiceRef dependency | Clients calling APIs over the network |
+| Communication | Dependency injection inside a backend instance | HTTP/network |
+| Own routes? | Not required | Usually exposes API routes or feature endpoints |
+| Independently deployable? | Coupled to the backend instance containing the factory | Can run in a separate backend instance |
+| Best suited for | Reusing logic, adapters, or abstractions | Standalone features with separate security/scaling boundaries |
 
-Ví dụ:
+Examples:
 
-- `DeploymentService` dùng trong các route và job của deployment plugin: custom service nội bộ là hợp lý.
-- `Deployment backend` cung cấp API mà frontend hoặc backend khác cần gọi: tạo backend plugin.
-- Plugin A cần đọc trạng thái của plugin B: gọi API của plugin B qua network, dùng discovery để tìm URL. Không import implementation nội bộ của plugin B rồi gọi trực tiếp.
+- `DeploymentService` used across routes and jobs of the deployment plugin: an internal custom service makes sense.
+- `Deployment backend` exposing APIs consumed by the frontend or other backends: create a backend plugin.
+- Plugin A needs to read state from Plugin B: call Plugin B's API over the network using discovery to find its URL. Never import Plugin B's internal implementation and call it directly.
 
-Backend plugins được thiết kế để hoạt động độc lập và giao tiếp với nhau qua network. Một service không nên trở thành đường vòng để phá ranh giới đó.
+Backend plugins are designed to run independently and communicate over the network. A service should never become a backdoor bypassing that boundary.
 
-## 10. Khi nào dùng extension point và backend module?
+## 10. When to Use Extension Points and Backend Modules
 
-Nếu mục tiêu là mở rộng một plugin đã tồn tại, hãy kiểm tra extension point trước khi tạo custom service.
+If the goal is to extend an existing plugin, check for an extension point before creating a custom service.
 
-### 10.1 Static config, extension point và service khác nhau
+### 10.1 Differences among static config, extension points, and services
 
-| Cách mở rộng | Dùng khi | Ví dụ |
+| Extension approach | Use when | Example |
 |---|---|---|
-| Static configuration | Thay đổi giá trị hoặc bật/tắt behavior có sẵn | Đặt provider URL |
-| Extension point + module | Thêm hành vi vào plugin cụ thể | Thêm Catalog entity provider |
-| Custom service | Cần contract có implementation được inject | Deployment lookup service |
-| Backend plugin | Cần capability/API độc lập | Deployment API |
+| Static configuration | Changing values or toggling existing behavior | Setting a provider URL |
+| Extension point + module | Adding behavior to a specific plugin | Adding a Catalog entity provider |
+| Custom service | Need a contract with an injectable implementation | Deployment lookup service |
+| Backend plugin | Need an independent capability/API | Deployment API |
 
-Extension point được plugin cung cấp và chỉ module mở rộng plugin đó mới có thể dùng. Nó không có service factory như `ServiceRef`.
+Extension points are provided by a plugin and usable only by modules extending that plugin. They do not have service factories like `ServiceRef`.
 
-### 10.2 Ví dụ extension point cho provider
+### 10.2 Example extension point for providers
 
-Plugin có thể công bố extension point để module đăng ký provider:
+A plugin can publish an extension point for modules to register providers:
 
 ```ts
 import { createExtensionPoint } from '@backstage/backend-plugin-api';
@@ -581,9 +581,9 @@ export const deploymentProvidersExtensionPoint =
   });
 ```
 
-Plugin đăng ký implementation của extension point trong `register`:
+The plugin registers the extension point implementation inside `register`:
 
-Đoạn dưới đây minh họa phần đăng ký thay thế trong plugin ở ví dụ này; trong dự án, giữ một plugin instance và gộp extension point vào cùng `register` callback.
+The snippet below illustrates the alternative registration in this example plugin; in a real project, keep one plugin instance and merge the extension point into the same `register` callback.
 
 ```ts
 import {
@@ -612,14 +612,14 @@ export const deploymentPlugin = createBackendPlugin({
           count: providers.length,
         });
 
-        // Khởi tạo consumer từ danh sách providers đã đăng ký.
+        // Initialize consumers from the list of registered providers.
       },
     });
   },
 });
 ```
 
-Module có thể thêm provider bằng extension point này:
+A module can add a provider using this extension point:
 
 ```ts
 import { createBackendModule } from '@backstage/backend-plugin-api';
@@ -641,23 +641,23 @@ export const githubDeploymentModule = createBackendModule({
 });
 ```
 
-Đây là ví dụ minh họa extension point do plugin tự định nghĩa. Provider class và lifecycle thực tế cần được triển khai theo contract của hệ thống.
+This illustrates a custom extension point defined by a plugin. Actual provider classes and lifecycles should be implemented according to system contracts.
 
-### 10.3 Quy tắc của backend module
+### 10.3 Rules for backend modules
 
-- Module luôn được cài trong cùng backend instance với plugin mà nó mở rộng.
-- Một module chỉ mở rộng một plugin.
-- Module giao tiếp với plugin qua extension points mà plugin công bố.
-- Module có thể inject core services và các service mà plugin đích cung cấp.
-- Module được khởi tạo trước plugin đích để plugin có thể sử dụng các extension đã đăng ký.
+- Modules are always installed in the same backend instance as the plugin they extend.
+- One module extends only one plugin.
+- Modules communicate with the plugin via extension points exposed by the plugin.
+- Modules can inject core services and services provided by the target plugin.
+- Modules initialize before the target plugin so the plugin can use registered extensions.
 
-Plugin nên export extension point qua node library package để module không cần phụ thuộc trực tiếp vào package plugin runtime.
+Plugins should export extension points via a node library package so modules do not depend directly on the runtime plugin package.
 
-## 11. Override core service khi nào?
+## 11. When to Override a Core Service
 
-Core service mặc định đã đáp ứng nhu cầu phổ biến. Override chỉ nên thực hiện khi hành vi cần thay đổi trên phạm vi backend và contract hiện tại vẫn phù hợp.
+Default core services cover common requirements. Overrides should only be done when behavior must change across the entire backend and the existing contract still fits.
 
-Ví dụ, Backstage cho phép thay đổi cách tạo Root Config Service bằng factory có sẵn:
+For example, Backstage allows customizing how the Root Config Service is constructed using a built-in factory:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -672,31 +672,31 @@ backend.add(
 );
 ```
 
-Cách này tùy biến việc tải remote configuration mà không phải tự viết lại toàn bộ service.
+This customizes remote configuration reloading without rewriting the entire service.
 
-### 11.1 Khi cần implementation riêng
+### 11.1 When a custom implementation is needed
 
-Có thể đăng ký custom factory cho một core service bằng `createServiceFactory`. Factory phải thực hiện đúng interface và giữ các semantics mà consumer kỳ vọng.
+You can register a custom factory for a core service with `createServiceFactory`. The factory must implement the interface accurately and preserve semantics expected by consumers.
 
-Trước khi override, kiểm tra:
+Before overriding, check:
 
-- Thay đổi có cần áp dụng cho toàn backend không?
-- Có factory có sẵn hỗ trợ options phù hợp không?
-- Có ảnh hưởng plugin khác hoặc module khác không?
-- Có giữ behavior về lifecycle, error handling và scope không?
-- Có cần compatibility test với toàn bộ backend không?
+- Does the change need to apply across the entire backend?
+- Does a built-in factory already support suitable options?
+- Will it affect other plugins or modules?
+- Does it preserve lifecycle, error handling, and scope behavior?
+- Do compatibility tests need to run against the entire backend?
 
-`PluginMetadataService` là service framework cung cấp và không thể override.
+`PluginMetadataService` is framework-supplied and cannot be overridden.
 
-### 11.2 Tránh override để giải quyết một nhu cầu cục bộ
+### 11.2 Avoid overriding for a local requirement
 
-Nếu chỉ deployment plugin cần một behavior riêng, hãy tạo custom service hoặc adapter riêng cho plugin đó. Không thay `coreServices.logger`, `coreServices.database` hoặc `coreServices.auth` trên toàn backend chỉ để phục vụ một use case cục bộ.
+If only the deployment plugin needs custom behavior, create a custom service or adapter scoped to that plugin. Do not replace `coreServices.logger`, `coreServices.database`, or `coreServices.auth` globally across the backend for a single local use case.
 
-## 12. Default factory cho service được export
+## 12. Default Factories for Exported Services
 
-Nếu package của bạn công bố một service để plugin khác có thể sử dụng, có thể định nghĩa `defaultFactory` trong `createServiceRef`. Khi consumer dùng service mà không đăng ký factory riêng, backend sẽ dùng implementation mặc định.
+If your package publishes a service for other plugins to use, you can define `defaultFactory` inside `createServiceRef`. When a consumer uses the service without registering a custom factory, the backend uses the default implementation.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```ts
 import {
@@ -715,17 +715,17 @@ export const reportServiceRef = createServiceRef<ReportService>({
 });
 ```
 
-Trong callback `defaultFactory`, dùng tham số `service` được truyền vào để tạo factory. Không tham chiếu trực tiếp `reportServiceRef` bên trong callback vì có thể tạo circular reference.
+Inside the `defaultFactory` callback, pass the `service` parameter into `createServiceFactory`. Do not reference `reportServiceRef` directly inside the callback, as that can create a circular reference.
 
-Default factory hữu ích với service public mà consumer cần dùng ngay. Tuy nhiên, tài liệu Backstage cảnh báo dependency version ranges có thể khiến một service package được cài thành nhiều bản, dẫn đến nhiều implementation instance. Nếu service yêu cầu singleton tuyệt đối hoặc shared root context duy nhất, cân nhắc bắt consumer đăng ký factory tường minh thay vì cung cấp default factory.
+Default factories are convenient for public services that consumers should use immediately. However, Backstage documentation warns that dependency version ranges can cause a service package to be installed in multiple copies, yielding multiple implementation instances. If a service requires a strict singleton or a single shared root context, consider requiring consumers to register the factory explicitly instead of providing a default factory.
 
-## 13. Dependency graph và lỗi startup
+## 13. Dependency Graph and Startup Errors
 
-Backend system khởi tạo service theo dependency graph. Nếu factory phụ thuộc service chưa được đăng ký, backend không thể khởi tạo consumer.
+The backend system initializes services according to the dependency graph. If a factory depends on an unregistered service, the backend cannot initialize its consumers.
 
-Circular dependencies giữa các service factories cũng không được hỗ trợ.
+Circular dependencies between service factories are also unsupported.
 
-Ví dụ quan hệ hợp lệ:
+Example valid graph:
 
 ```mermaid
 flowchart TD
@@ -735,62 +735,62 @@ flowchart TD
   SERVICE --> PLUGIN["Deployment Plugin"]
 ```
 
-Quan hệ không hợp lệ thường xuất hiện khi:
+Invalid graphs typically occur when:
 
-- Service A phụ thuộc Service B.
-- Service B lại phụ thuộc Service A.
-- Plugin A inject service chưa có factory.
-- Factory yêu cầu plugin-scoped service trong khi chính factory đang ở root scope.
-- Module phụ thuộc extension point của plugin khác.
+- Service A depends on Service B.
+- Service B in turn depends on Service A.
+- Plugin A injects a service with no registered factory.
+- A factory requests a plugin-scoped service while the factory itself is root-scoped.
+- A module depends on an extension point belonging to a different plugin.
 
-Khi backend khởi động thất bại, đọc lỗi dependency resolution trước khi điều chỉnh business logic. Đừng chữa lỗi bằng cách tạo thêm factory trùng ID hoặc đăng ký nhiều implementation cho cùng một singleton service.
+When backend startup fails, inspect dependency resolution errors before tweaking business logic. Never work around errors by creating duplicate factory IDs or registering multiple implementations for the same singleton service.
 
-## 14. Bảo mật và cấu hình service
+## 14. Security and Service Configuration
 
-Custom service thường là nơi gọi provider, database hoặc API nội bộ. Cần thiết kế rõ ranh giới dữ liệu và credentials.
+Custom services often call providers, databases, or internal APIs. Design data boundaries and credentials carefully.
 
-### 14.1 Không đưa secret vào service interface
+### 14.1 Keep secrets out of service interfaces
 
-Interface nên nhận business input như `entityRef`, `environment` hoặc `operationId`. Credential nên được inject qua auth/client abstraction, không truyền token tùy ý từ frontend.
+Interfaces should accept business inputs such as `entityRef`, `environment`, or `operationId`. Credentials should be injected through auth/client abstractions rather than passing arbitrary tokens from the frontend.
 
-Không log API token, OAuth secret, private key, Authorization header, raw configuration chứa secret hoặc response provider có thông tin nhạy cảm.
+Never log API tokens, OAuth secrets, private keys, Authorization headers, raw configuration objects containing secrets, or provider responses holding sensitive data.
 
-### 14.2 Dùng quyền tối thiểu
+### 14.2 Apply least privilege
 
-- Mỗi provider integration nên dùng service account phù hợp.
-- Tách credentials theo môi trường nếu quyền khác nhau.
-- Chỉ cấp quyền đọc hoặc thao tác mà service thực sự cần.
-- Có cơ chế rotate và revoke.
-- Không dùng shared admin token cho mọi plugin nếu có thể giới hạn quyền.
+- Each provider integration should use an appropriately scoped service account.
+- Separate credentials per environment when privileges differ.
+- Grant only the read or action permissions the service genuinely requires.
+- Maintain rotation and revocation procedures.
+- Do not use a shared admin token across plugins when permissions can be scoped.
 
-### 14.3 Giữ tenant và plugin context
+### 14.3 Preserve tenant and plugin context
 
-Nếu service đọc dữ liệu theo tenant, namespace hoặc entity owner, validate scope ở backend. Không tin tenant ID hoặc owner ref do client gửi nếu chưa đối chiếu với resource và caller identity.
+If a service reads data by tenant, namespace, or entity owner, validate scope on the backend. Never trust a client-supplied tenant ID or owner ref without verifying it against the resource and caller identity.
 
-Nếu service được dùng từ nhiều plugin, contract phải nêu rõ caller context, resource scope và permission responsibility. Đừng dựa vào việc mọi consumer đều có cùng quyền.
+If a service is shared across multiple plugins, the contract must specify caller context, resource scope, and permission responsibilities. Do not assume all consumers share the same privileges.
 
-### 14.4 Xử lý lỗi provider
+### 14.4 Handling provider errors
 
-Service cần chuẩn hóa lỗi provider thành kết quả hoặc exception có ý nghĩa với consumer:
+Services should normalize provider failures into meaningful results or exceptions for consumers:
 
-- Timeout và network unavailable.
-- Authentication/authorization failure từ provider.
+- Timeouts and network unavailability.
+- Authentication/authorization failures from the provider.
 - Resource not found.
-- Rate limit.
-- Conflict hoặc trạng thái không hợp lệ.
-- Provider response không đúng schema.
+- Rate limits.
+- Conflicts or invalid states.
+- Provider responses failing schema validation.
 
-Không trả raw upstream error có thể lộ URL nội bộ, header hoặc token. Ghi correlation ID để truy vết giữa Backstage và provider.
+Never return raw upstream errors that might expose internal URLs, headers, or tokens. Log correlation IDs to trace requests between Backstage and the provider.
 
-## 15. Kiểm thử custom service và plugin
+## 15. Testing Custom Services and Plugins
 
-Backstage cung cấp `@backstage/backend-test-utils` để kiểm thử backend plugins, modules và service factories.
+Backstage provides `@backstage/backend-test-utils` for testing backend plugins, modules, and service factories.
 
-### 15.1 Dùng mock core services
+### 15.1 Using mock core services
 
-`mockServices` cung cấp factory và mock cho nhiều core services. Có thể truyền mock vào `startTestBackend` để kiểm tra plugin thực sự sử dụng dependency như mong muốn.
+`mockServices` offers factories and mocks for many core services. Pass mocks into `startTestBackend` to verify plugins interact with dependencies as expected.
 
-Ví dụ:
+Example:
 
 ```ts
 import {
@@ -830,159 +830,159 @@ it('starts with test configuration', async () => {
 });
 ```
 
-Ví dụ giả định plugin đăng ký route health tương ứng. Trong test thực tế, dùng route và payload của plugin đang xây dựng.
+This example assumes the plugin registers a corresponding health route. In real tests, use the routes and payloads of the plugin you are building.
 
-### 15.2 Test service implementation độc lập
+### 15.2 Testing service implementations independently
 
-Với `DeploymentService`, kiểm tra:
+For `DeploymentService`, test:
 
-- Chuẩn hóa status từ provider.
-- Entity ref không hợp lệ.
-- Provider timeout hoặc rate limit.
-- Trigger thành công và thất bại.
-- Idempotency khi request được gửi lại.
-- Không ghi secret vào log.
-- Không trả raw provider response ra API.
+- Status normalization from the provider.
+- Invalid entity refs.
+- Provider timeouts or rate limits.
+- Successful and failed triggers.
+- Idempotency when requests are retried.
+- No secrets written to logs.
+- No raw provider responses leaked to the API.
 
-### 15.3 Test dependency injection
+### 15.3 Testing dependency injection
 
-Kiểm tra plugin khởi động khi có factory, báo lỗi rõ ràng khi thiếu factory bắt buộc, factory nhận đúng config/logger/client, override factory thay implementation như mong muốn, không có circular dependency, service scope tạo instance đúng phạm vi và module được khởi tạo trước plugin đích.
+Verify that the plugin starts when a factory is registered, produces a clear error when a required factory is missing, passes expected config/logger/client to the factory, swaps implementations when overridden, has no circular dependencies, instantiates plugin-scoped services per scope, and initializes modules before their target plugin.
 
-### 15.4 Mock HTTP integration bằng MSW
+### 15.4 Mocking HTTP integrations with MSW
 
-Nếu service gọi HTTP provider, có thể dùng MSW để intercept request thật của client và trả response giả. Cách này kiểm tra URL, method, headers, payload và error mapping mà không gọi nhầm hệ thống production.
+If a service calls an HTTP provider, use MSW to intercept actual client requests and return stubbed responses. This tests URLs, methods, headers, payloads, and error mapping without hitting production systems.
 
-## 16. Vận hành và nâng cấp service
+## 16. Operations and Upgrading Services
 
-Service contract là API mà consumer phụ thuộc. Khi thay đổi interface, cần xem xét tác động đến mọi plugin và module đang dùng service đó.
+A service contract is an API that consumers rely on. When modifying the interface, evaluate the impact on all plugins and modules using that service.
 
-### 16.1 Versioning contract
+### 16.1 Contract versioning
 
-- Ưu tiên options object thay vì thêm nhiều positional parameters.
-- Trả result object có kiểu rõ ràng.
-- Giữ interface nhỏ và tập trung.
-- Thêm method mới theo cách tương thích khi có thể.
-- Khi cần breaking change, có thể tạo contract/ref mới và migration path.
-- Export interface và service ref từ package node/library phù hợp.
+- Prefer options objects over adding positional parameters.
+- Return clearly typed result objects.
+- Keep interfaces small and focused.
+- Add new methods backward-compatibly whenever possible.
+- When breaking changes are required, introduce a new contract/ref and migration path.
+- Export interfaces and service refs from an appropriate node/library package.
 
-### 16.2 Quản lý tài nguyên
+### 16.2 Resource management
 
-Service có thể sở hữu HTTP client, connection pool hoặc background resource. Dùng lifecycle hooks phù hợp để đóng tài nguyên khi plugin/backend shutdown.
+Services may own HTTP clients, connection pools, or background resources. Use appropriate lifecycle hooks to close resources on plugin/backend shutdown.
 
-Không tạo một client hoặc timer mới cho mỗi request nếu có thể tái sử dụng an toàn theo scope. Đồng thời, không lưu mutable business state trong process memory nếu backend có nhiều replica.
+Do not create a new client or timer per request when one can be safely reused per scope. Likewise, do not store mutable business state in process memory if the backend runs multiple replicas.
 
-### 16.3 Theo dõi service
+### 16.3 Monitoring services
 
-Ghi log có cấu trúc, correlation ID, provider name và operation. Theo dõi latency, error rate, timeout, provider rate limits, database pool saturation, cache hit/miss và background job failures.
+Emit structured logs with correlation IDs, provider names, and operations. Monitor latency, error rates, timeouts, provider rate limits, database pool saturation, cache hit/miss ratios, and background job failures.
 
-Metrics/tracing APIs có trạng thái alpha trong tài liệu hiện hành; kiểm tra version và readiness trước khi dùng làm nền tảng telemetry lâu dài.
+Metrics/tracing APIs are currently alpha in the documentation; check version readiness before building long-term telemetry foundations on them.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Backend không resolve service | Chưa đăng ký factory và không có default factory | Đăng ký factory trong backend instance |
-| Service dependency không khởi tạo | Dependency chưa được cung cấp | Kiểm tra `deps` và factory tương ứng |
-| Backend báo circular dependency | Service A và B phụ thuộc lẫn nhau | Tách contract hoặc đảo chiều dependency |
-| Consumer nhận instance khác dự kiến | Service ref plugin-scoped tạo instance riêng | Kiểm tra scope và số consumer |
-| State bị chia sẻ ngoài dự kiến | Dùng root scope hoặc root context sai mục đích | Giữ plugin scope và không chia sẻ business state |
-| Custom service bị dùng thay cho plugin API | Dùng DI để gọi trực tiếp implementation plugin khác | Expose API và gọi qua network/discovery |
-| Module không được khởi tạo | Module target sai plugin hoặc plugin đích không có mặt | Cài module cùng backend instance với plugin đích |
-| Extension point không resolve | Plugin chưa đăng ký extension point hoặc ID không khớp | Kiểm tra contract và `registerExtensionPoint` |
-| Config key không có giá trị | Sai path hoặc thiếu config schema/value | Đối chiếu key và `rootConfig` |
-| Test gọi ra provider thật | HTTP request chưa được mock | Dùng MSW và reject request không có handler |
-| Override core service ảnh hưởng plugin khác | Thay implementation ở phạm vi toàn backend | Chỉ override khi thay đổi là cross-cutting |
-| Service factory tạo nhiều instance | Default factory và package versions khác nhau | Đánh giá singleton assumption và factory registration |
-| Plugin shutdown không đóng client | Thiếu lifecycle cleanup | Đăng ký shutdown hook và đóng tài nguyên |
-| Core service deprecated | Dùng API cũ như `identity` hoặc `tokenManager` | Chuyển sang `auth` và `userInfo` phù hợp |
+| Backend fails to resolve service | No factory registered and no default factory | Register a factory in the backend instance |
+| Service dependency fails to initialize | Missing dependency provider | Check `deps` and corresponding factories |
+| Backend reports circular dependency | Service A and Service B depend on each other | Split contracts or invert the dependency |
+| Consumer gets unexpected instance | Plugin-scoped service ref creates separate instances | Inspect scope and consumer count |
+| State shared unexpectedly | Misusing root scope or root context | Keep plugin scope and avoid sharing business state |
+| Custom service used instead of plugin API | Using DI to call another plugin's implementation directly | Expose an API and call via network/discovery |
+| Module fails to initialize | Module targets wrong plugin or target plugin missing | Install module in same backend instance as target plugin |
+| Extension point fails to resolve | Plugin did not register extension point or ID mismatch | Check contract and `registerExtensionPoint` |
+| Config key has no value | Wrong path or missing config schema/value | Verify key and `rootConfig` |
+| Tests hit real provider | HTTP requests not mocked | Use MSW and reject unhandled requests |
+| Core service override affects other plugins | Implementation replaced backend-wide | Override only for truly cross-cutting changes |
+| Service factory creates multiple instances | Default factory with multiple package versions | Review singleton assumptions and explicit factory registration |
+| Plugin shutdown leaves client open | Missing lifecycle cleanup | Register shutdown hook to close resources |
+| Deprecated core service warning | Using older APIs like `identity` or `tokenManager` | Migrate to `auth` and `userInfo` as appropriate |
 
-## 18. Bài thực hành: chọn core service hay custom service cho Deployment
+## 18. Hands-on Practice: Choosing Core vs. Custom Services for Deployment
 
-### Bối cảnh
+### Context
 
-DEVOPS_BACKSTAGE cần hiển thị deployment status của Component và cho phép service owner trigger staging deployment. Provider bên ngoài là một deployment API nội bộ. Plugin cần đọc cấu hình, ghi log, gọi provider, lưu operation metadata và chạy một tác vụ refresh định kỳ.
+DEVOPS_BACKSTAGE needs to display deployment status for Components and allow service owners to trigger staging deployments. The external provider is an internal deployment API. The plugin must read config, write logs, call the provider, store operation metadata, and run a periodic refresh task.
 
-### Phần A — Phân loại nhu cầu
+### Part A — Classifying requirements
 
-| Nhu cầu | Lựa chọn |
+| Requirement | Choice |
 |---|---|
-| Đọc provider base URL | `coreServices.rootConfig` |
-| Ghi log | `coreServices.logger` |
-| Lưu operation metadata | `coreServices.database` |
-| Cache trạng thái provider | `coreServices.cache` |
-| Refresh định kỳ | `coreServices.scheduler` |
-| Xác thực request user | `coreServices.httpAuth` |
-| Kiểm tra quyền trigger | `coreServices.permissions` |
-| Gọi deployment API | Custom `DeploymentApiClient` |
-| Chuẩn hóa nghiệp vụ deployment | Custom `DeploymentService` |
+| Read provider base URL | `coreServices.rootConfig` |
+| Write logs | `coreServices.logger` |
+| Persist operation metadata | `coreServices.database` |
+| Cache provider status | `coreServices.cache` |
+| Periodic refresh | `coreServices.scheduler` |
+| Authenticate user requests | `coreServices.httpAuth` |
+| Check trigger authorization | `coreServices.permissions` |
+| Call deployment API | Custom `DeploymentApiClient` |
+| Normalize deployment business logic | Custom `DeploymentService` |
 
-### Phần B — Xây dựng custom service
+### Part B — Building the custom service
 
-1. Tạo `DeploymentService` interface trong package node.
-2. Tạo `deploymentServiceRef`.
-3. Viết `DefaultDeploymentService` sử dụng provider client.
-4. Tạo `deploymentServiceFactory` inject config và logger.
-5. Inject service ref vào deployment backend plugin.
-6. Đăng ký factory và plugin trong backend entry point.
+1. Create the `DeploymentService` interface in the node package.
+2. Create `deploymentServiceRef`.
+3. Implement `DefaultDeploymentService` using the provider client.
+4. Create `deploymentServiceFactory` injecting config and logger.
+5. Inject the service ref into the deployment backend plugin.
+6. Register the factory and plugin in the backend entry point.
 
-### Phần C — Xây dựng route
+### Part C — Building routes
 
-1. Tạo route đọc deployment theo entity ref.
-2. Validate entity ref và environment.
-3. Gọi `deploymentService.getByEntity`.
-4. Dùng permission framework nếu dữ liệu bị giới hạn theo owner hoặc team.
-5. Không trả provider credential hoặc raw response về frontend.
+1. Create a route to read deployments by entity ref.
+2. Validate entity ref and environment.
+3. Call `deploymentService.getByEntity`.
+4. Use the permission framework if data is restricted by owner or team.
+5. Never return provider credentials or raw responses to the frontend.
 
-### Phần D — Xây dựng trigger flow
+### Part D — Building the trigger flow
 
-1. Tạo endpoint trigger staging.
-2. Xác thực caller bằng `httpAuth`.
-3. Kiểm tra `deployment.trigger` permission.
-4. Lấy actor từ trusted user context.
-5. Gọi `deploymentService.trigger`.
-6. Lưu operation ID và trạng thái bằng database service.
-7. Trả HTTP 202 và operation ID.
-8. Dùng scheduler để refresh trạng thái theo policy vận hành.
+1. Create a staging trigger endpoint.
+2. Authenticate the caller using `httpAuth`.
+3. Check the `deployment.trigger` permission.
+4. Extract the actor from the trusted user context.
+5. Call `deploymentService.trigger`.
+6. Persist the operation ID and status via the database service.
+7. Return HTTP 202 with the operation ID.
+8. Use the scheduler to refresh status according to operational policy.
 
-### Phần E — Kiểm thử và quyết định mở rộng
+### Part E — Testing and extension decisions
 
-1. Mock `rootConfig` và `logger` trong `startTestBackend`.
-2. Mock HTTP provider bằng MSW.
-3. Test timeout, 401, 403, 404 và rate limit.
-4. Test permission DENY không trigger provider.
-5. Test service factory và dependency resolution.
-6. Nếu cần thêm provider mới cho cùng plugin, đánh giá extension point và module.
-7. Nếu một hệ thống khác cần truy cập deployment capability, cân nhắc backend API qua network.
+1. Mock `rootConfig` and `logger` in `startTestBackend`.
+2. Mock the HTTP provider with MSW.
+3. Test timeouts, 401, 403, 404, and rate limits.
+4. Test that permission DENY does not trigger the provider.
+5. Test the service factory and dependency resolution.
+6. If additional providers are needed for the same plugin, evaluate extension points and modules.
+7. If other systems need access to deployment capabilities, consider exposing a backend API over the network.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Nhận diện đúng core services cho config, logging, database, cache, scheduler, auth và permission.
-- Biết khi nào static configuration là đủ.
-- Phân biệt custom service với backend plugin.
-- Định nghĩa service interface và ServiceRef.
-- Tạo service factory và inject core dependencies.
-- Chọn plugin scope/root scope hợp lý.
-- Biết khi nào dùng extension point và module.
-- Giữ plugin isolation và gọi API qua network khi cần.
-- Kiểm thử bằng mock core services và HTTP stubs.
-- Có kế hoạch xử lý secret, lifecycle, lỗi và nâng cấp contract.
+- Correctly identify core services for config, logging, database, cache, scheduler, auth, and permissions.
+- Know when static configuration is sufficient.
+- Distinguish custom services from backend plugins.
+- Define service interfaces and ServiceRefs.
+- Create service factories and inject core dependencies.
+- Choose plugin scope vs. root scope appropriately.
+- Know when to use extension points and modules.
+- Preserve plugin isolation and call APIs over the network when needed.
+- Test with mock core services and HTTP stubs.
+- Plan for secrets, lifecycles, errors, and contract upgrades.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Core service là gì và được truy cập qua object nào?
-2. Vì sao nên dùng `coreServices.database` thay vì tự mở database connection?
-3. Khi nào static configuration đủ đáp ứng nhu cầu?
-4. `ServiceRef` và service factory khác nhau ở vai trò nào?
-5. Vì sao service interface nên nhỏ và dùng options object?
-6. Service scope `plugin` khác `root` ở đâu?
-7. Vì sao root-scoped service chỉ được phụ thuộc root-scoped services?
-8. Khi nào nên tạo backend plugin thay vì custom service?
-9. Extension point khác service reference ở điểm nào?
-10. Vì sao backend module phải cài cùng plugin đích?
-11. Vì sao không dùng custom service để gọi trực tiếp implementation của plugin khác?
-12. `startTestBackend` và `mockServices` hỗ trợ kiểm thử ra sao?
+1. What is a core service and through which object is it accessed?
+2. Why use `coreServices.database` instead of opening your own database connection?
+3. When is static configuration enough to meet a requirement?
+4. How do `ServiceRef` and service factory differ in responsibility?
+5. Why should service interfaces stay small and use options objects?
+6. How does `plugin` service scope differ from `root`?
+7. Why can a root-scoped service depend only on root-scoped services?
+8. When should you build a backend plugin instead of a custom service?
+9. How does an extension point differ from a service reference?
+10. Why must a backend module be installed alongside its target plugin?
+11. Why shouldn't a custom service be used to call another plugin's implementation directly?
+12. How do `startTestBackend` and `mockServices` support testing?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - [Backstage — Backend Services](https://backstage.io/docs/backend-system/architecture/services/)
 - [Backstage — Core Backend Service APIs](https://backstage.io/docs/backend-system/core-services/)
@@ -994,5 +994,4 @@ DEVOPS_BACKSTAGE cần hiển thị deployment status của Component và cho ph
 - [Backstage — Core Service APIs](https://backstage.io/api/stable/modules/_backstage_backend-plugin-api.index.coreServices.html)
 - [Backstage — createServiceRef API](https://backstage.io/api/stable/functions/_backstage_backend-plugin-api.index.createServiceRef.html)
 
-> **Lưu ý phiên bản:** Core service list, API status và package exports có thể thay đổi theo release. Tài liệu hiện hành đánh dấu `identity` và `tokenManager` deprecated; `metrics`, `tracing` và một số Actions APIs ở trạng thái alpha. Kiểm tra API docs và package version đang dùng trước khi triển khai. Bài này tập trung vào lựa chọn và thiết kế service; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** The list of core services, API statuses, and package exports may vary by release. Current documentation marks `identity` and `tokenManager` deprecated; `metrics`, `tracing`, and certain Actions APIs are in alpha. Verify API docs and installed package versions before implementing. This lesson focuses on service selection and design and has not undergone a dedicated Content QA pass.

@@ -1,76 +1,76 @@
-# Phân biệt ingestion, processing và stitching trong Backstage Software Catalog
+# Distinguishing Ingestion, Processing, and Stitching in Backstage Software Catalog
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò riêng của **ingestion**, **processing** và **stitching** trong pipeline dữ liệu của Backstage Software Catalog.
-2. Lần theo một entity từ nguồn ban đầu như **catalog-info.yaml**, repository Git hoặc hệ thống bên ngoài đến bản ghi có thể truy vấn trong Catalog.
-3. Phân biệt **Location**, **Entity Provider**, **Entity Processor** và entity đã được Catalog xử lý.
-4. Giải thích cách metadata như **spec.owner**, **spec.system**, **spec.dependsOn** tạo ngữ cảnh và quan hệ giữa các thành phần.
-5. Chẩn đoán lỗi ở đúng giai đoạn: không phát hiện nguồn, xử lý descriptor thất bại, tham chiếu không hợp lệ hoặc entity chưa được stitch hoàn chỉnh.
-6. Thiết kế luồng nạp dữ liệu có nguồn gốc rõ ràng, cập nhật được, an toàn và phù hợp với Software Catalog, metadata sở hữu, Software Templates, TechDocs và plugin DevOps.
+1. Explain the distinct roles of **ingestion**, **processing**, and **stitching** in the Backstage Software Catalog data pipeline.
+2. Trace an entity from its original source such as **catalog-info.yaml**, a Git repository, or an external system to a queryable record in the Catalog.
+3. Distinguish between **Location**, **Entity Provider**, **Entity Processor**, and a Catalog-processed entity.
+4. Explain how metadata such as **spec.owner**, **spec.system**, and **spec.dependsOn** build context and relationships among components.
+5. Diagnose failures at the right stage: source not discovered, descriptor processing failure, invalid reference, or incomplete entity stitching.
+6. Design an ingestion flow with clear provenance, maintainability, security, and alignment with the Software Catalog, ownership metadata, Software Templates, TechDocs, and DevOps plugins.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Module hướng tới cổng thông tin lập trình viên kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn. Chất lượng các trải nghiệm này phụ thuộc vào việc dữ liệu được thu thập, xử lý và hợp nhất chính xác.
+> **DEVOPS_BACKSTAGE Context:** This module focuses on a developer portal combining the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, while practicing plugin development, DevOps tool integration, identity management, and secure portal deployment. The quality of these experiences depends on accurate collection, processing, and consolidation of data.
 
-## 1. Bức tranh tổng thể: dữ liệu đi từ nguồn đến Catalog như thế nào?
+## 1. The Big Picture: How Data Flows from Source to Catalog
 
-Software Catalog không đơn giản là một danh sách file YAML. Nó là một hệ thống thu thập, chuẩn hóa, liên kết và lưu trữ thông tin về các thực thể phần mềm trong tổ chức, chẳng hạn:
+The Software Catalog is not simply a list of YAML files. It is a system that collects, normalizes, links, and stores information about software entities across an organization, such as:
 
-- **Component:** service, website, library hoặc một thành phần phần mềm.
-- **API:** API được cung cấp hoặc sử dụng bởi các component.
-- **System:** nhóm các component có liên quan trong một hệ thống lớn hơn.
-- **Domain:** miền nghiệp vụ hoặc kỹ thuật.
-- **Group** và **User:** nhóm và người dùng chịu trách nhiệm.
-- **Resource:** tài nguyên hạ tầng hoặc tài nguyên phụ trợ.
+- **Component:** a service, website, library, or software unit.
+- **API:** an API provided or consumed by components.
+- **System:** a group of related components forming a larger system.
+- **Domain:** a business or technical domain.
+- **Group** and **User:** teams and individuals with ownership.
+- **Resource:** infrastructure resources or supporting assets.
 
-Một entity có thể được khai báo trong **catalog-info.yaml** của repository, được tìm thấy qua một **Location**, được đồng bộ bởi một **Entity Provider** hoặc được tạo ra từ một nguồn dữ liệu tích hợp. Sau khi được Catalog tiếp nhận, entity đi qua chuỗi xử lý để trở thành dữ liệu có cấu trúc, có thể liên kết với entity khác và được truy vấn từ portal.
+An entity can be declared in a repository's **catalog-info.yaml**, discovered via a **Location**, synchronized by an **Entity Provider**, or produced from an integrated data source. Once accepted by the Catalog, the entity passes through a processing chain to become structured data that can link with other entities and be queried from the portal.
 
-Ở mức khái niệm, pipeline có ba giai đoạn chính:
+Conceptually, the pipeline has three main stages:
 
-1. **Ingestion — tiếp nhận:** tìm và đưa nguồn/entity vào phạm vi quản lý của Catalog.
-2. **Processing — xử lý:** đọc, kiểm tra, chuẩn hóa, làm giàu và chuyển đổi entity thông qua các processor và chính sách.
-3. **Stitching — hợp nhất:** kết hợp kết quả xử lý thành entity cuối cùng, tổng hợp các quan hệ và trạng thái cần thiết để lưu trữ, truy vấn.
+1. **Ingestion:** locates and introduces sources/entities into the Catalog's management scope.
+2. **Processing:** reads, validates, normalizes, enriches, and transforms entities through processors and policies.
+3. **Stitching:** combines processing outputs into the final entity, aggregating relationships and state required for storage and querying.
 
 ```mermaid
 flowchart LR
-    SRC[Repository / Git / hệ thống bên ngoài] --> ING[Ingestion]
+    SRC[Repository / Git / external systems] --> ING[Ingestion]
     LOC[Location / Entity Provider] --> ING
-    ING --> RAW[Entity descriptor / dữ liệu đầu vào]
+    ING --> RAW[Entity descriptor / input data]
     RAW --> PROC[Processing pipeline]
-    PROC --> VALID[Entity hợp lệ + dữ liệu được làm giàu]
+    PROC --> VALID[Valid entity + enriched data]
     VALID --> STITCH[Stitching]
     STITCH --> FINAL[Final entity + relations]
     FINAL --> DB[(Catalog database)]
     DB --> UI[Catalog UI / API / plugins]
 ```
 
-Ba giai đoạn liên quan chặt chẽ nhưng giải quyết ba câu hỏi khác nhau:
+These three stages are closely connected yet answer three different questions:
 
-- **Ingestion:** Catalog biết cần lấy dữ liệu từ đâu?
-- **Processing:** Dữ liệu lấy được có ý nghĩa gì, có hợp lệ và cần bổ sung thông tin gì?
-- **Stitching:** Các kết quả đã xử lý được hợp nhất thành entity và quan hệ nhất quán như thế nào?
+- **Ingestion:** How does the Catalog know where to fetch data from?
+- **Processing:** What does the fetched data mean, is it valid, and what information needs to be added?
+- **Stitching:** How are processed results merged into consistent entities and relationships?
 
-Không nên dùng từ “đã ingest” để kết luận entity đã sẵn sàng xuất hiện trong giao diện. Một nguồn được đăng ký thành công vẫn có thể thất bại ở bước đọc descriptor, validation, processor hoặc stitching.
+Never use the phrase "ingested" to conclude an entity is ready to appear in the UI. A successfully registered source can still fail at descriptor reading, validation, processing, or stitching.
 
-## 2. Ingestion: tiếp nhận nguồn dữ liệu và khám phá entity
+## 2. Ingestion: Accepting Data Sources and Discovering Entities
 
-### 2.1. Mục đích của ingestion
+### 2.1. Purpose of Ingestion
 
-Ingestion xác định **nguồn dữ liệu** mà Catalog sẽ theo dõi và cách các entity được đưa vào pipeline. Nguồn có thể là:
+Ingestion identifies the **data sources** the Catalog will track and how entities enter the pipeline. Sources can be:
 
-- Một file **catalog-info.yaml** được đăng ký trực tiếp.
-- Một repository Git chứa descriptor của một hoặc nhiều entity.
-- Một danh sách repository được khám phá từ GitHub, GitLab hoặc SCM khác.
-- Một hệ thống quản lý nhân sự hoặc danh tính cung cấp User và Group.
-- Một hệ thống hạ tầng cung cấp Resource, cluster hoặc workload.
-- Một dịch vụ nội bộ cung cấp dữ liệu qua API.
+- A directly registered **catalog-info.yaml** file.
+- A Git repository containing descriptors for one or more entities.
+- A list of repositories discovered from GitHub, GitLab, or another SCM.
+- An HR or identity management system supplying Users and Groups.
+- An infrastructure system supplying Resources, clusters, or workloads.
+- An internal service supplying data via API.
 
-Ingestion không có nhiệm vụ đảm bảo toàn bộ metadata đã chính xác. Nó tập trung vào việc **phát hiện và tiếp nhận dữ liệu đầu vào**, đồng thời xác định nguồn nào đang sở hữu hoặc cung cấp các entity đó.
+Ingestion is not responsible for ensuring all metadata is completely accurate. It focuses on **discovering and accepting input data**, while identifying which source owns or provides those entities.
 
-### 2.2. Location là gì?
+### 2.2. What Is a Location?
 
-Trong Catalog, **Location** mô tả một vị trí hoặc nguồn có thể được đọc để tìm entity descriptor. Ví dụ một URL trỏ tới file YAML:
+In the Catalog, a **Location** describes a place or source that can be read to find entity descriptors. Example URL pointing to a YAML file:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -82,13 +82,13 @@ spec:
   target: https://git.example.org/platform/payment-api/blob/main/catalog-info.yaml
 ```
 
-**Location là entity điều khiển việc tìm dữ liệu. Nó không phải bản thân Component** đại diện cho service payment-api.
+**A Location is an entity that directs where to look for data. It is not the Component itself** representing the `payment-api` service.
 
-Một Location có thể trỏ tới một file descriptor hoặc một nguồn có khả năng phát hiện thêm entity. Việc URL có đọc được hay không còn phụ thuộc loại location, integration, URL reader và quyền truy cập tương ứng.
+A Location can point to a descriptor file or a source capable of discovering additional entities. Whether the URL is readable depends on the location type, integration, URL reader, and corresponding access permissions.
 
-Có thể đăng ký location bằng API hoặc cấu hình **catalog.locations** trong **app-config.yaml**, tùy cách quản lý nguồn của tổ chức.
+Locations can be registered via API or configured under **catalog.locations** in **app-config.yaml**, depending on how the organization manages sources.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```yaml
 catalog:
@@ -97,87 +97,87 @@ catalog:
       target: https://git.example.org/platform/payment-api/blob/main/catalog-info.yaml
 ```
 
-Khi sử dụng cấu hình tĩnh, cần xác định ai được quyền sửa danh sách location, cách review URL mới và quy trình xóa location cũ. Một danh sách URL được cấu hình không tự bảo đảm mọi file ở đó đều hợp lệ.
+When using static configuration, define who can edit the location list, how new URLs are reviewed, and the process for removing old locations. A configured list of URLs does not guarantee every file at those URLs is valid.
 
-### 2.3. Entity Provider là gì?
+### 2.3. What Is an Entity Provider?
 
-**Entity Provider** là thành phần cung cấp entity vào Catalog từ một nguồn dữ liệu. Provider hữu ích khi nguồn có số lượng entity lớn, thay đổi thường xuyên hoặc cần được đồng bộ theo lịch/sự kiện.
+An **Entity Provider** is a component that supplies entities to the Catalog from a data source. Providers are useful when a source has many entities, changes frequently, or needs scheduled/event-driven synchronization.
 
-Ví dụ:
+Examples:
 
-| Provider hoặc nguồn dữ liệu | Dữ liệu có thể cung cấp | Cách sử dụng |
+| Provider or Data Source | Data Supplied | Usage |
 | --- | --- | --- |
-| SCM organization provider | Repository và descriptor trong tổ chức Git | Khám phá service từ nhiều repository |
-| LDAP/identity provider | User, Group, quan hệ thành viên | Đồng bộ danh tính và ownership |
-| Cloud inventory provider | Cluster, database, bucket, resource | Hiển thị tài nguyên hạ tầng |
-| Internal service registry | Danh sách service và owner | Đồng bộ danh mục từ hệ thống nội bộ |
-| Kubernetes integration | Workload và metadata triển khai | Liên kết workload với component nếu có mapping phù hợp |
+| SCM organization provider | Repositories and descriptors in a Git org | Discovering services across many repositories |
+| LDAP/identity provider | Users, Groups, memberships | Syncing identities and ownership |
+| Cloud inventory provider | Clusters, databases, buckets, resources | Surfacing infrastructure resources |
+| Internal service registry | Service list and owners | Syncing catalog from an internal system |
+| Kubernetes integration | Workloads and deployment metadata | Linking workloads to components with proper mapping |
 
-Provider chịu trách nhiệm lấy dữ liệu từ hệ thống nguồn và thông báo các entity mà nó quản lý. Với các provider hỗ trợ cập nhật tăng dần hoặc đầy đủ, provider cũng cần truyền đạt những thay đổi và việc entity không còn thuộc nguồn đó.
+A provider is responsible for fetching data from the source system and reporting the entities it manages. For providers supporting incremental or full updates, the provider must also communicate changes and when entities no longer belong to that source.
 
-Một provider được thiết kế tốt cần có:
+A well-designed provider needs:
 
-- Định danh ổn định cho từng entity.
-- Quy tắc ánh xạ dữ liệu nguồn sang entity Backstage.
-- Chu kỳ đồng bộ hoặc cơ chế nhận sự kiện rõ ràng.
-- Cách xử lý lỗi nguồn, timeout, rate limit và dữ liệu thiếu.
-- Quy tắc cập nhật/xóa entity khi dữ liệu nguồn thay đổi.
-- Ranh giới ownership để không vô tình xóa entity do provider khác quản lý.
+- Stable identifiers for each entity.
+- Rules for mapping source data to Backstage entities.
+- A clear sync schedule or event-handling mechanism.
+- Handling for source errors, timeouts, rate limits, and missing data.
+- Rules for updating/deleting entities when source data changes.
+- Ownership boundaries to avoid accidentally deleting entities managed by other providers.
 
-**Provider khác Location:** Location thường mô tả vị trí để đọc descriptor; provider chủ động tích hợp với hệ thống nguồn và cung cấp tập entity mà nó quản lý. Cả hai đều có thể đưa entity vào Catalog nhưng phù hợp với kiểu nguồn và cách vận hành khác nhau.
+**Providers vs. Locations:** A Location typically describes where to read descriptors; a provider actively integrates with a source system and supplies the set of entities it manages. Both can bring entities into the Catalog, but suit different source types and operational models.
 
-### 2.4. Chọn Location hay Entity Provider?
+### 2.4. Choosing Location or Entity Provider?
 
-| Tình huống | Cách tiếp cận phù hợp | Lý do |
+| Scenario | Suitable Approach | Rationale |
 | --- | --- | --- |
-| Một vài repository đã biết, ít thay đổi | Location khai báo tường minh | Đơn giản, dễ review và theo dõi |
-| Hàng trăm repository, liên tục có repo mới | Provider khám phá SCM | Không phải đăng ký thủ công từng repository |
-| User/Group đến từ IdP hoặc LDAP | Provider chuyên biệt | Có thể đồng bộ thành viên và thông tin tổ chức |
-| Dữ liệu service đến từ registry nội bộ | Provider tùy chỉnh | Ánh xạ nguồn dữ liệu có sẵn vào entity Catalog |
-| Một nhóm cần kiểm soát chặt các descriptor cụ thể | Location hoặc quy trình đăng ký được phê duyệt | Ranh giới nguồn rõ và có thể review |
+| A few known repositories, rarely changing | Explicit Location | Simple, easy to review and track |
+| Hundreds of repositories, new repos added continually | SCM discovery provider | Eliminates manual per-repo registration |
+| Users/Groups come from an IdP or LDAP | Dedicated provider | Syncs memberships and organizational hierarchy |
+| Service data comes from an internal registry | Custom provider | Maps existing data source into Catalog entities |
+| A team needs tight control over specific descriptors | Location or approved registration flow | Clear source boundary and reviewable |
 
-Không nên dùng provider chỉ vì có nhiều entity. Cần xem nguồn có API ổn định, dữ liệu có thể ánh xạ, cách đồng bộ có kiểm soát và ai chịu trách nhiệm cho chất lượng nguồn.
+Do not adopt a provider solely because there are many entities. Evaluate whether the source has a stable API, mappable data, controllable sync, and clear accountability for source quality.
 
-## 3. Processing: đọc, kiểm tra và làm giàu entity
+## 3. Processing: Reading, Validating, and Enriching Entities
 
-### 3.1. Processing giải quyết điều gì?
+### 3.1. What Does Processing Solve?
 
-Sau khi Catalog tiếp nhận một entity descriptor hoặc dữ liệu từ provider, dữ liệu cần được chuyển thành entity theo mô hình Backstage. Processing pipeline thực hiện các công việc như:
+After the Catalog receives an entity descriptor or data from a provider, that data must be turned into entities conforming to Backstage's model. The processing pipeline performs tasks such as:
 
-1. Đọc descriptor và phân tích cú pháp YAML/JSON.
-2. Kiểm tra cấu trúc entity và các trường theo schema.
-3. Áp dụng entity policy để xác định entity có đáp ứng quy tắc của Catalog hay không.
-4. Chạy các entity processor được cài đặt để chuẩn hóa hoặc bổ sung thông tin.
-5. Xử lý các tham chiếu/annotation và có thể phát hiện entity liên quan hoặc nguồn cần tiếp tục đọc.
-6. Ghi nhận lỗi xử lý để người vận hành có thể chẩn đoán.
+1. Reading descriptors and parsing YAML/JSON.
+2. Checking entity structure and fields against schemas.
+3. Applying entity policies to determine whether an entity meets Catalog rules.
+4. Running installed entity processors to normalize or enrich information.
+5. Handling references/annotations and potentially discovering related entities or additional sources to read.
+6. Recording processing errors so operators can diagnose issues.
 
-Processor là các thành phần mở rộng pipeline. Một processor có thể kiểm tra, bổ sung hoặc chuyển đổi dữ liệu; processor khác có thể khám phá entity bổ sung từ nguồn được tham chiếu. Chi tiết hook/API và thứ tự chạy cụ thể phụ thuộc phiên bản Backstage và processor được cài đặt.
+Processors are pipeline extension points. One processor may inspect, enrich, or transform data; another may discover additional entities from referenced sources. Specific hook/API details and execution order depend on the Backstage version and installed processors.
 
-### 3.2. Entity Policy và Entity Processor khác nhau ra sao?
+### 3.2. How Do Entity Policies and Entity Processors Differ?
 
-Hai khái niệm thường bị nhầm:
+Two concepts are frequently confused:
 
-- **Entity Policy** áp dụng quy tắc chấp nhận/kiểm tra entity. Ví dụ, từ chối entity thiếu định danh hợp lệ hoặc không tuân theo quy ước bắt buộc của tổ chức.
-- **Entity Processor** thực hiện công việc xử lý trên entity. Ví dụ, chuẩn hóa dữ liệu, đọc annotation, phân tích quan hệ hoặc tìm entity được tham chiếu.
+- **Entity Policy** enforces acceptance/validation rules on entities. For example, rejecting an entity missing a valid identifier or violating mandatory organizational conventions.
+- **Entity Processor** performs processing work on entities. For example, normalizing data, reading annotations, parsing relationships, or discovering referenced entities.
 
-| Thành phần | Trọng tâm | Ví dụ |
+| Component | Focus | Example |
 | --- | --- | --- |
-| Entity Policy | Entity có được chấp nhận theo quy tắc không? | Không chấp nhận entity thiếu metadata.name hoặc dùng kind ngoài danh sách cho phép |
-| Entity Processor | Cần xử lý/thêm thông tin gì? | Phân tích spec.owner, đọc location annotation hoặc phát hiện descriptor liên quan |
-| Processing engine | Điều phối các policy/processor | Đưa entity qua chuỗi xử lý và ghi nhận kết quả |
+| Entity Policy | Is the entity accepted according to rules? | Reject an entity missing `metadata.name` or using an unpermitted kind |
+| Entity Processor | What needs to be processed/added? | Parse `spec.owner`, read location annotations, or discover related descriptors |
+| Processing engine | Coordinates policies/processors | Passes entities through the processing chain and records outcomes |
 
-Policy và processor có thể phối hợp nhưng không thay thế lẫn nhau. Việc thêm một processor không tự động có nghĩa là đã có chính sách quản trị dữ liệu đầy đủ.
+Policies and processors work together but do not replace each other. Adding a processor does not automatically provide complete data governance policies.
 
-### 3.3. Ví dụ một Component đi qua processing
+### 3.3. Example of a Component Going Through Processing
 
-Giả sử repository payment-api có descriptor:
+Suppose the `payment-api` repository has the descriptor:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payment-api
-  description: API xử lý nghiệp vụ thanh toán
+  description: Payment processing API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -187,68 +187,68 @@ spec:
   system: checkout
 ```
 
-Khi processing, Catalog có thể thực hiện các bước khái niệm sau:
+During processing, the Catalog conceptually performs these steps:
 
-- Parse YAML và xác định entity kind là Component.
-- Chuẩn hóa entity reference, namespace và metadata theo quy tắc của Catalog.
-- Kiểm tra các trường bắt buộc và policy của tổ chức.
-- Phân tích annotation TechDocs để nhận biết vị trí tài liệu.
-- Ghi nhận owner trỏ tới group:default/payments.
-- Ghi nhận system trỏ tới system:default/checkout.
-- Chuẩn bị dữ liệu và tham chiếu để bước stitching có thể tạo entity cuối cùng và quan hệ.
+- Parse YAML and identify entity kind as `Component`.
+- Normalize entity reference, namespace, and metadata according to Catalog rules.
+- Validate required fields and organizational policies.
+- Parse the TechDocs annotation to identify documentation location.
+- Record owner pointing to `group:default/payments`.
+- Record system pointing to `system:default/checkout`.
+- Prepare data and references so the stitching step can build the final entity and relations.
 
-Nếu metadata.name không hợp lệ, YAML lỗi cú pháp hoặc policy từ chối entity, processing không thể tạo kết quả hợp lệ. Nếu Group hoặc System được tham chiếu chưa có trong Catalog, Component vẫn có thể được xử lý và relation có thể chứa entity reference tới đối tượng đó, nhưng chưa có entity đích để điều hướng hoặc hiển thị đầy đủ ngữ cảnh. Cần kiểm tra relation trên entity cuối và trạng thái của entity đích thay vì giả định mọi tham chiếu thiếu đều làm Component bị loại bỏ.
+If `metadata.name` is invalid, YAML has syntax errors, or a policy rejects the entity, processing cannot produce a valid outcome. If the referenced Group or System is not yet in the Catalog, the Component can still be processed and relations can hold the entity reference to that target, though the target entity does not yet exist for navigation or full context display. Check relations on the final entity and the target entity's state rather than assuming every missing reference drops the Component.
 
-### 3.4. Processor có thể phát hiện entity khác
+### 3.4. Processors Can Discover Other Entities
 
-Một descriptor có thể tham chiếu đến file hoặc entity khác. Ví dụ, một Location có thể dẫn đến descriptor bổ sung, hoặc annotation cho biết vị trí tài liệu. Processor thích hợp có thể đọc nguồn được tham chiếu và đưa entity liên quan vào pipeline.
+A descriptor can reference other files or entities. For instance, a Location can lead to additional descriptors, or an annotation can indicate a documentation location. Appropriate processors can read referenced sources and feed related entities into the pipeline.
 
-Điều này tạo thành một mạng nguồn dữ liệu:
+This forms a graph of data sources:
 
 ```mermaid
 flowchart TD
-    ROOT[Location gốc] --> A[catalog-info.yaml của payment-api]
+    ROOT[Root Location] --> A[payment-api catalog-info.yaml]
     A --> COMP[Component payment-api]
     A --> DOC[TechDocs source]
-    ROOT --> B[Descriptor của Group]
+    ROOT --> B[Group descriptor]
     B --> GROUP[Group payments]
-    ROOT --> C[Descriptor của System]
+    ROOT --> C[System descriptor]
     C --> SYSTEM[System checkout]
-    COMP --> REF[Tham chiếu owner/system]
+    COMP --> REF[owner/system references]
     REF --> GROUP
     REF --> SYSTEM
 ```
 
-Không phải mọi annotation hoặc URL đều tự động được đọc. Chỉ những loại tham chiếu mà processor hoặc integration tương ứng hỗ trợ mới được xử lý. Nguồn được tham chiếu cũng phải đáp ứng quyền truy cập, allowlist và chính sách bảo mật.
+Not every annotation or URL is automatically read. Only reference types supported by an active processor or integration are processed. Referenced sources must also satisfy access permissions, allowlists, and security policies.
 
-### 3.5. Processing errors và dữ liệu không hợp lệ
+### 3.5. Processing Errors and Invalid Data
 
-Một số lỗi phổ biến:
+Common errors include:
 
-- YAML sai cú pháp hoặc encoding.
-- Entity thiếu apiVersion, kind hoặc metadata.name.
-- Kind hoặc spec không tuân theo schema.
-- URL nguồn không truy cập được hoặc bị từ chối quyền.
-- Annotation có format không được processor hỗ trợ.
-- Processor không gọi được API bên ngoài hoặc bị rate limit.
-- Entity policy từ chối dữ liệu.
-- Processor tùy chỉnh ném exception hoặc trả kết quả không hợp lệ.
+- Invalid YAML syntax or encoding.
+- Entity missing `apiVersion`, `kind`, or `metadata.name`.
+- `kind` or `spec` violating the schema.
+- Source URL unreachable or permission denied.
+- Annotation formatted in a way unsupported by the processor.
+- Processor unable to reach an external API or encountering rate limits.
+- Entity policy rejecting the data.
+- Custom processor throwing an exception or returning an invalid result.
 
-Cần phân biệt **entity processing error** với **entity không được tìm thấy trong nguồn**. Trường hợp đầu có thể đã có dữ liệu đầu vào nhưng xử lý thất bại; trường hợp sau có thể do ingestion/provider chưa phát hiện nguồn hoặc chưa phát hiện entity.
+Distinguish between an **entity processing error** and an **entity not found in the source**. In the first case, input data exists but processing failed; in the second, ingestion/provider may not have discovered the source or entity yet.
 
-## 4. Stitching: hợp nhất entity và tạo quan hệ có thể truy vấn
+## 4. Stitching: Consolidating Entities and Creating Queryable Relations
 
-### 4.1. Stitching là gì?
+### 4.1. What Is Stitching?
 
-Stitching là giai đoạn Catalog kết hợp kết quả đã được xử lý thành **entity cuối cùng** để lưu trữ và phục vụ truy vấn. Ở mức khái niệm, nó tổng hợp các phần dữ liệu mà processing pipeline tạo ra, bao gồm metadata đã chuẩn hóa và các quan hệ được xác định từ entity hoặc processor.
+Stitching is the stage where the Catalog combines processed outputs into the **final entity** for storage and querying. Conceptually, it aggregates all pieces produced by the processing pipeline, including normalized metadata and relationships identified from the entity or processors.
 
-Một entity đầu vào có thể được bổ sung thông tin bởi nhiều processor. Stitching giúp kết quả đó trở thành một representation nhất quán, đồng thời xây dựng/cập nhật quan hệ với các entity khác trong Catalog.
+An input entity can be enriched by multiple processors. Stitching turns those outputs into one consistent representation while building/updating relationships with other entities in the Catalog.
 
-Stitching không phải là một lần “đọc file YAML” khác. Nó xử lý **kết quả của processing** và xây dựng hình dạng dữ liệu cuối cùng mà Catalog sử dụng.
+Stitching is not another "YAML file read." It operates on **processing outputs** and builds the final data shape used by the Catalog.
 
-### 4.2. Vì sao cần stitching?
+### 4.2. Why Is Stitching Needed?
 
-Giả sử payment-api khai báo:
+Suppose `payment-api` declares:
 
 ```yaml
 spec:
@@ -258,151 +258,151 @@ spec:
     - component:default/payment-ledger
 ```
 
-Các trường này thể hiện các tham chiếu. Người dùng portal cần truy vấn được:
+These fields express references. Portal users need to query:
 
-- Nhóm payments sở hữu payment-api.
-- payment-api thuộc hệ thống checkout.
-- payment-api phụ thuộc payment-ledger.
-- Từ trang Group có thể lần ngược ra các Component do nhóm quản lý.
-- Từ trang System có thể khám phá các thành phần thuộc hệ thống.
+- Group `payments` owns `payment-api`.
+- `payment-api` belongs to system `checkout`.
+- `payment-api` depends on `payment-ledger`.
+- From the Group page, trace back to all Components managed by the team.
+- From the System page, discover all components belonging to that system.
 
-Stitching góp phần biến các khai báo/tham chiếu thành tập quan hệ nhất quán trên entity cuối cùng, giúp UI và API truy vấn được cả hai chiều của mối quan hệ khi quan hệ đó được hỗ trợ.
+Stitching helps turn these declarations/references into a consistent set of relations on the final entity, allowing the UI and API to query both directions of a relationship when supported.
 
-### 4.3. Entity fields và relations
+### 4.3. Entity Fields and Relations
 
-Cần phân biệt **field khai báo trong spec** với **relation được Catalog tạo ra**.
+Distinguish between **fields declared in `spec`** and **relations generated by the Catalog**.
 
-| Khai báo trong entity | Ý nghĩa | Quan hệ thường được biểu diễn |
+| Entity Declaration | Meaning | Commonly Represented Relations |
 | --- | --- | --- |
-| spec.owner: group:default/payments | Nhóm chịu trách nhiệm cho Component | Component ownedBy Group; Group ownerOf Component |
-| spec.system: checkout | Component thuộc System checkout | Component partOf System; System hasPart Component |
-| spec.dependsOn: [component:default/payment-ledger] | Component phụ thuộc Component khác | dependsOn và quan hệ ngược tương ứng |
-| spec.providesApis | Component cung cấp API | Quan hệ tới API entity |
-| spec.consumesApis | Component sử dụng API | Quan hệ tới API entity |
+| `spec.owner: group:default/payments` | Team responsible for the Component | Component `ownedBy` Group; Group `ownerOf` Component |
+| `spec.system: checkout` | Component belongs to System `checkout` | Component `partOf` System; System `hasPart` Component |
+| `spec.dependsOn: [component:default/payment-ledger]` | Component depends on another Component | `dependsOn` and corresponding inverse relation |
+| `spec.providesApis` | Component provides an API | Relation to API entity |
+| `spec.consumesApis` | Component consumes an API | Relation to API entity |
 
-Tên relation cụ thể và các quan hệ ngược phụ thuộc mô hình entity, processor và phiên bản Catalog. Hãy kiểm tra entity cuối cùng và relation thực tế trong API/UI của dự án khi triển khai.
+Exact relation names and inverse relations depend on the entity model, processors, and Catalog version. Inspect the actual final entity and relations in your project's API/UI during implementation.
 
-Ví dụ một entity Group:
+Example Group entity:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: payments
-  description: Nhóm phát triển nền tảng thanh toán
+  description: Payment platform engineering team
 spec:
   type: team
   children: []
 ```
 
-Và entity System:
+And System entity:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: System
 metadata:
   name: checkout
-  description: Hệ thống xử lý checkout
+  description: Checkout processing system
 spec:
   owner: group:default/payments
 ```
 
-Để quan hệ điều hướng tới Group hoặc System hoạt động đầy đủ, entity đích cần được ingest và có entity reference đúng. Việc Component có owner: group:default/payments không tự tạo ra Group payments nếu Group chưa được ingest từ một nguồn hợp lệ.
+For navigation relations to Group or System to work completely, the target entity must be ingested and have the matching entity reference. A Component declaring `owner: group:default/payments` does not automatically create Group `payments` if that Group has not been ingested from a valid source.
 
-### 4.4. Stitching và trạng thái nhất quán
+### 4.4. Stitching and Consistency States
 
-Kết quả hiển thị và điều hướng qua relation còn phụ thuộc vào việc entity đích có xuất hiện trong Catalog hay không. Khi entity đích được ingest hoặc cập nhật, Catalog có thể xử lý và stitch lại các entity liên quan theo chu kỳ refresh. Ví dụ:
+Relation display and navigation also depend on whether the target entity exists in the Catalog. When a target entity is ingested or updated, the Catalog can reprocess and re-stitch related entities on refresh cycles. For example:
 
-1. payment-api được ingest trước.
-2. Processing nhận ra owner là group:default/payments.
-3. Group payments chưa có trong Catalog.
-4. Component vẫn có thể được lưu và relation có thể mang reference tới Group, nhưng entity Group đích chưa tồn tại để điều hướng hoặc hiển thị đầy đủ ngữ cảnh.
-5. Khi provider đưa Group vào Catalog và pipeline xử lý lại các entity liên quan, relation có thể được cập nhật.
+1. `payment-api` is ingested first.
+2. Processing recognizes owner as `group:default/payments`.
+3. Group `payments` is not yet in the Catalog.
+4. The Component can still be saved and relations can hold the reference to the Group, though the target Group entity does not yet exist to navigate to or show full context.
+5. Once a provider brings the Group into the Catalog and the pipeline reprocesses related entities, relations can be updated.
 
-Điều này cho thấy Catalog hoạt động theo cơ chế cập nhật bất đồng bộ. Trong khoảng thời gian giữa các lần refresh, dữ liệu UI có thể chưa phản ánh ngay thay đổi mới nhất từ hệ thống nguồn. Không nên thiết kế quy trình phụ thuộc vào giả định “đăng ký URL xong là mọi relation đã sẵn sàng ngay lập tức”.
+This illustrates that the Catalog operates asynchronously. Between refresh cycles, the UI may not immediately reflect the latest upstream change. Do not design workflows assuming "once a URL is registered, every relation is ready immediately."
 
-## 5. So sánh ba giai đoạn trên cùng một ví dụ
+## 5. Comparing the Three Stages on One Example
 
-Giả sử một repository mới payment-api được tạo trong Git và chứa catalog-info.yaml.
+Suppose a new repository `payment-api` is created in Git and contains `catalog-info.yaml`.
 
-| Giai đoạn | Đầu vào | Công việc chính | Đầu ra kỳ vọng | Lỗi điển hình |
+| Stage | Input | Main Work | Expected Output | Typical Failure |
 | --- | --- | --- | --- | --- |
-| Ingestion | URL repository, Location hoặc dữ liệu từ provider | Phát hiện và tiếp nhận nguồn/entity | Entity descriptor được đưa vào Catalog pipeline | Provider chưa chạy, URL sai, quyền SCM thiếu |
-| Processing | Descriptor YAML/JSON | Parse, validate, áp dụng policy, chạy processor và làm giàu dữ liệu | Entity đã qua xử lý, metadata và tham chiếu được chuẩn bị | YAML lỗi, schema/policy fail, processor lỗi |
-| Stitching | Kết quả xử lý từ các processor | Hợp nhất dữ liệu, xử lý relation và tạo representation cuối | Final entity và relation được lưu để truy vấn | Tham chiếu không giải quyết được, dữ liệu liên quan chưa có hoặc pipeline cập nhật chưa hoàn tất |
+| Ingestion | Repository URL, Location, or provider data | Discover and accept source/entity | Entity descriptor enters Catalog pipeline | Provider hasn't run, wrong URL, missing SCM permission |
+| Processing | YAML/JSON descriptor | Parse, validate, apply policies, run processors, enrich data | Processed entity, metadata, and references prepared | Invalid YAML, schema/policy fail, processor error |
+| Stitching | Processing outputs from processors | Consolidate data, resolve relations, build final representation | Final entity and relations stored for querying | Unresolved reference, related data missing, or update pipeline incomplete |
 
-Có thể mô tả kết quả theo câu hỏi:
+You can summarize the outcome by the question each stage answers:
 
-- Ingestion trả lời: **“Catalog tìm thấy dữ liệu này từ đâu?”**
-- Processing trả lời: **“Dữ liệu này có hợp lệ và mang ý nghĩa gì?”**
-- Stitching trả lời: **“Dữ liệu cuối cùng liên kết với phần còn lại của Catalog ra sao?”**
+- Ingestion answers: **"Where does the Catalog find this data?"**
+- Processing answers: **"Is this data valid and what does it mean?"**
+- Stitching answers: **"How does the final data connect to the rest of the Catalog?"**
 
-## 6. Theo dõi nguồn gốc và quyền sở hữu dữ liệu
+## 6. Tracking Provenance and Data Ownership
 
-### 6.1. Entity source và ownership
+### 6.1. Entity Source and Ownership
 
-Một entity có thể được cung cấp từ nhiều nguồn. Ví dụ, Component được mô tả trong repository, Group được đồng bộ từ identity provider và System đến từ service registry nội bộ.
+An entity can come from multiple sources. For example, a Component is described in a repository, a Group is synced from an identity provider, and a System comes from an internal service registry.
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- **Business/technical ownership:** ai chịu trách nhiệm cho service, thường được biểu diễn qua spec.owner.
-- **Ingestion/source ownership:** provider hoặc location nào chịu trách nhiệm cung cấp entity cho Catalog.
+- **Business/technical ownership:** who is responsible for the service, usually expressed via `spec.owner`.
+- **Ingestion/source ownership:** which provider or location is responsible for supplying the entity to the Catalog.
 
-Hai loại ownership này không giống nhau. spec.owner không nói lên provider nào có quyền cập nhật/xóa entity; provider ownership phục vụ quản lý nguồn dữ liệu và vòng đời bản ghi trong Catalog.
+These two types of ownership are not the same. `spec.owner` does not determine which provider has permission to update/delete the entity; provider ownership governs data source management and record lifecycle in the Catalog.
 
-Khi thiết kế nguồn, hãy ghi lại:
+When designing sources, document:
 
-| Dữ liệu | Source of truth đề xuất | Nơi nạp | Người chịu trách nhiệm |
+| Data | Recommended Source of Truth | Where Ingested | Accountable Party |
 | --- | --- | --- | --- |
-| Component metadata | catalog-info.yaml trong repository | Location hoặc SCM provider | Nhóm sở hữu service |
-| Group và membership | IdP/LDAP hoặc directory nội bộ | Identity/Group provider | Nhóm IAM hoặc quản trị danh tính |
-| System/Domain | Service registry hoặc repository được quản trị | Location/provider | Platform architecture |
-| CI/CD status | Công cụ CI/CD | Backend plugin hoặc provider chuyên biệt | Platform/DevOps team |
-| TechDocs content | Tài liệu trong repository | TechDocs pipeline | Nhóm sở hữu service |
+| Component metadata | `catalog-info.yaml` in repository | Location or SCM provider | Service-owning team |
+| Groups and memberships | IdP/LDAP or internal directory | Identity/Group provider | IAM or identity admin team |
+| System/Domain | Service registry or governed repo | Location/provider | Platform architecture |
+| CI/CD status | CI/CD tool | Dedicated backend plugin or provider | Platform/DevOps team |
+| TechDocs content | Documentation in repository | TechDocs pipeline | Service-owning team |
 
-Catalog thường đóng vai trò **chỉ mục hợp nhất** cho portal, còn source of truth của từng trường có thể nằm ở hệ thống khác. Tránh sửa tay một entity trong Catalog nếu dữ liệu gốc thuộc repository hoặc IdP, vì lần đồng bộ tiếp theo có thể ghi đè.
+The Catalog typically acts as a **consolidated index** for the portal, while the source of truth for individual fields may reside in other systems. Avoid manually editing an entity in the Catalog if the authoritative data lives in a repository or IdP, as the next sync will overwrite it.
 
-### 6.2. Cập nhật và xóa entity
+### 6.2. Updating and Deleting Entities
 
-Khi entity thay đổi ở nguồn, ingestion/provider phải phát hiện thay đổi để pipeline xử lý lại. Khi entity không còn được cung cấp từ một nguồn, Catalog cần biết nguồn đó đã ngừng sở hữu entity để quản lý việc loại bỏ hoặc giữ lại dữ liệu dựa trên các nguồn còn lại.
+When an entity changes at the source, ingestion/providers must detect the change so the pipeline reprocesses it. When an entity is no longer supplied by a source, the Catalog needs to know that source stopped owning the entity so it can manage removal or retention based on remaining sources.
 
-Ví dụ:
+Example:
 
-- Pull request thay đổi spec.owner từ group:default/payments sang group:default/commerce.
-- SCM provider phát hiện commit mới và cập nhật entity descriptor.
-- Catalog xử lý lại entity và cập nhật relation owner.
-- Trang Component và Group phản ánh quan hệ mới sau khi pipeline hoàn tất.
+- A pull request changes `spec.owner` from `group:default/payments` to `group:default/commerce`.
+- The SCM provider detects the new commit and updates the entity descriptor.
+- The Catalog reprocesses the entity and updates the owner relation.
+- Component and Group pages reflect the new relationship once the pipeline completes.
 
-Nếu một entity được nhiều nguồn cung cấp, cần hiểu rõ semantics ownership của provider/location trước khi xóa nguồn. Không nên giả định gỡ một URL sẽ luôn xóa entity khỏi Catalog ngay, hoặc xóa entity sẽ an toàn khi một provider khác vẫn đang cung cấp nó.
+If an entity is supplied by multiple sources, understand provider/location ownership semantics before deleting a source. Do not assume removing one URL always deletes an entity immediately, or that deleting an entity is safe while another provider still supplies it.
 
-### 6.3. Tránh hai nguồn cùng ghi một dữ liệu
+### 6.3. Preventing Two Sources from Writing the Same Data
 
-Nếu catalog-info.yaml khai báo owner là payments nhưng HR provider lại cập nhật owner theo mapping khác, tổ chức cần quy định nguồn nào có quyền quyết định trường đó.
+If `catalog-info.yaml` declares owner `payments` while an HR provider updates owner using a different mapping, the organization must establish which source has authority over that field.
 
-Các cách kiểm soát có thể gồm:
+Controls may include:
 
-- Chỉ định source of truth theo từng loại entity hoặc trường dữ liệu.
-- Quy định provider nào tạo entity và provider nào chỉ bổ sung entity liên quan.
-- Dùng policy/processor để kiểm tra dữ liệu xung đột.
-- Đưa thay đổi metadata qua pull request và review của owner.
-- Theo dõi lỗi duplicate entity reference và xung đột định danh.
+- Designating a source of truth per entity type or field.
+- Specifying which provider creates the entity and which only supplies related entities.
+- Using policies/processors to check for conflicting data.
+- Routing metadata changes through pull requests and owner review.
+- Monitoring duplicate entity reference errors and identity collisions.
 
-Định danh entity phải ổn định. Thông thường entity được nhận diện bằng bộ ba kind, namespace, name; hai nguồn tạo cùng bộ ba này có thể cùng nói về một entity hoặc tạo xung đột tùy cách quản lý nguồn.
+Entity identifiers must be stable. Typically an entity is identified by the triplet `kind`, `namespace`, `name`; two sources creating the same triplet may either refer to the same entity or conflict depending on source management.
 
-## 7. Ví dụ luồng dữ liệu hoàn chỉnh cho DEVOPS_BACKSTAGE
+## 7. End-to-End Data Flow Example for DEVOPS_BACKSTAGE
 
-Giả sử nhóm nền tảng muốn đưa service thanh toán vào Catalog, đồng bộ owner từ directory và hiển thị tài liệu vận hành.
+Suppose the platform team wants to bring the payments service into the Catalog, sync owners from a directory, and display operational documentation.
 
-### 7.1. Nguồn Component từ repository
+### 7.1. Component Source from Repository
 
-Repository payment-api chứa:
+The `payment-api` repository contains:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payment-api
-  description: API xử lý nghiệp vụ thanh toán
+  description: Payment processing API
   annotations:
     backstage.io/source-location: url:https://git.example.org/platform/payment-api
     backstage.io/techdocs-ref: dir:.
@@ -413,11 +413,11 @@ spec:
   system: checkout
 ```
 
-SCM provider hoặc Location tìm thấy descriptor. Ingestion đưa entity vào Catalog pipeline.
+The SCM provider or Location finds the descriptor. Ingestion places the entity into the Catalog pipeline.
 
-### 7.2. Nguồn Group từ directory
+### 7.2. Group Source from Directory
 
-Một provider khác đồng bộ nhóm:
+Another provider syncs the team:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -429,22 +429,22 @@ spec:
   children: []
 ```
 
-Provider ánh xạ team từ directory sang entity Group. Cần xác định cách ánh xạ namespace, tên nhóm, thành viên và chu kỳ đồng bộ. Không nên dùng email hoặc tên hiển thị làm định danh nếu hệ thống nguồn có ID ổn định hơn.
+The provider maps the directory team to a Group entity. You must define how namespace, group name, members, and sync cadence are mapped. Avoid using email or display name as an identifier if the source system has a more stable ID.
 
-### 7.3. Processing và stitching
+### 7.3. Processing and Stitching
 
-- Component descriptor được parse và kiểm tra schema.
-- Group descriptor được parse và kiểm tra schema.
-- Entity policies xác định dữ liệu có đáp ứng quy ước tổ chức không.
-- Processor xử lý các trường và tham chiếu được hỗ trợ.
-- Stitching tạo entity cuối cùng và relation giữa Component, Group, System khi các entity tham chiếu đã có mặt.
-- Catalog lưu entity để trang Component và Group có thể truy vấn.
+- The Component descriptor is parsed and schema-validated.
+- The Group descriptor is parsed and schema-validated.
+- Entity policies verify whether data complies with organizational conventions.
+- Processors handle supported fields and references.
+- Stitching creates final entities and relations among Component, Group, and System once referenced entities are present.
+- The Catalog stores entities so Component and Group pages can query them.
 
-### 7.4. TechDocs và plugin DevOps
+### 7.4. TechDocs and DevOps Plugins
 
-TechDocs có pipeline tài liệu riêng để xây dựng và lưu trữ nội dung. Annotation trong Component giúp chỉ ra vị trí tài liệu, nhưng việc ingest Component không đồng nghĩa tài liệu đã build thành công.
+TechDocs has its own documentation pipeline to build and store content. The annotation on the Component points to the documentation location, but ingesting the Component does not mean the docs have built successfully.
 
-Tương tự, plugin CI/CD có thể đọc pipeline status từ backend integration. Catalog cung cấp định danh và metadata Component để plugin biết service nào đang được xem; việc lấy trạng thái pipeline là một luồng tích hợp riêng. Không trộn CI status vào metadata tĩnh nếu dữ liệu đó thay đổi liên tục và có source of truth riêng.
+Similarly, a CI/CD plugin can read pipeline status from a backend integration. The Catalog provides the Component identity and metadata so the plugin knows which service is being viewed; fetching pipeline status is a separate integration flow. Avoid mixing CI status into static metadata if that data changes continuously and has its own source of truth.
 
 ```mermaid
 flowchart TD
@@ -463,144 +463,144 @@ flowchart TD
     UI --> API
 ```
 
-Sơ đồ này thể hiện các luồng có liên quan nhưng độc lập: Catalog ingestion tạo entity index; TechDocs xây dựng tài liệu; plugin DevOps truy vấn hệ thống CI/CD. Portal liên kết chúng qua metadata và API.
+This diagram shows related yet independent flows: Catalog ingestion builds the entity index; TechDocs builds documentation; DevOps plugins query the CI/CD system. The portal links them through metadata and APIs.
 
-## 8. Quan sát pipeline và chẩn đoán lỗi
+## 8. Observing the Pipeline and Diagnosing Failures
 
-### 8.1. Kiểm tra từ nguồn vào
+### 8.1. Checking from the Input Source
 
-Khi entity không xuất hiện trong Catalog, bắt đầu từ đầu vào:
+When an entity does not appear in the Catalog, start from the input:
 
-1. URL/repository có tồn tại và truy cập được không?
-2. Location đã được đăng ký chưa, hoặc provider có đang chạy không?
-3. Provider có phát hiện đúng repository/entity không?
-4. File descriptor có đúng tên và đúng vị trí mà integration mong đợi không?
-5. Provider có lỗi xác thực, rate limit hoặc network không?
+1. Does the URL/repository exist and is it reachable?
+2. Is the Location registered, or is the provider running?
+3. Did the provider discover the right repository/entity?
+4. Does the descriptor file have the exact name and path expected by the integration?
+5. Does the provider have authentication, rate-limit, or network errors?
 
-Nếu ingestion không phát hiện entity, processing và stitching không có dữ liệu để làm việc.
+If ingestion never discovers the entity, processing and stitching have no data to work on.
 
-### 8.2. Kiểm tra processing
+### 8.2. Checking Processing
 
-Nếu nguồn đã được phát hiện nhưng entity không hợp lệ:
+If the source was discovered but the entity is invalid:
 
-- Kiểm tra YAML/JSON parse.
-- Kiểm tra apiVersion, kind, metadata.name, namespace và spec.
-- Xem lỗi policy/schema.
-- Kiểm tra processor tùy chỉnh, annotation và URL được tham chiếu.
-- Kiểm tra quyền đọc nguồn bên ngoài và log backend.
+- Check YAML/JSON parsing.
+- Check `apiVersion`, `kind`, `metadata.name`, `namespace`, and `spec`.
+- Check policy/schema errors.
+- Check custom processors, annotations, and referenced URLs.
+- Check external source read permissions and backend logs.
 
-Backstage Catalog UI thường hiển thị thông tin entity và processing errors phù hợp. Khi cần điều tra sâu, xem log backend và trạng thái entity qua Catalog API theo quyền vận hành của dự án.
+The Backstage Catalog UI typically surfaces entity info and relevant processing errors. For deeper investigation, inspect backend logs and entity status via the Catalog API according to project operational permissions.
 
-### 8.3. Kiểm tra stitching và relations
+### 8.3. Checking Stitching and Relations
 
-Nếu Component đã xuất hiện nhưng trang không hiển thị owner, System hoặc dependency như mong đợi:
+If the Component appears but its page does not show the expected owner, System, or dependencies:
 
-- Kiểm tra entity reference có đúng kind:namespace/name không.
-- Xác minh entity đích (Group/System/API/Component) đã được ingest và xử lý chưa.
-- Kiểm tra các relation thực tế trên entity cuối cùng.
-- Xem có processor/policy tùy chỉnh làm thay đổi hoặc loại bỏ dữ liệu không.
-- Đợi chu kỳ refresh phù hợp hoặc kích hoạt refresh theo quy trình được hỗ trợ, sau đó kiểm tra lại.
+- Verify the entity reference uses the right `kind:namespace/name`.
+- Verify the target entity (Group/System/API/Component) has been ingested and processed.
+- Inspect the actual relations on the final entity.
+- Check whether any custom processor/policy modifies or drops data.
+- Wait for an appropriate refresh cycle or trigger a refresh via supported procedures, then re-verify.
 
-Ví dụ spec.owner: payments có thể được hiểu theo namespace mặc định; viết rõ group:default/payments giúp người đọc nhận biết chính xác loại và namespace mà descriptor muốn tham chiếu.
+For example, `spec.owner: payments` may be interpreted under the default namespace; writing `group:default/payments` explicitly helps readers recognize the exact kind and namespace the descriptor intends to reference.
 
-### 8.4. Bảng lỗi theo giai đoạn
+### 8.4. Failure Table by Stage
 
-| Triệu chứng | Giai đoạn nghi ngờ | Kiểm tra đầu tiên |
+| Symptom | Suspected Stage | First Check |
 | --- | --- | --- |
-| Repository mới không được khám phá | Ingestion | SCM provider, bộ lọc repository, quyền token, lịch đồng bộ |
-| Location báo lỗi đọc URL | Ingestion | URL, loại Location, integration và quyền truy cập |
-| Entity không xuất hiện dù file YAML tồn tại | Ingestion hoặc processing | Provider có phát hiện không; sau đó kiểm tra parse/policy |
-| Entity báo lỗi YAML/schema | Processing | Nội dung descriptor, schema và entity policy |
-| Processor timeout hoặc API 429 | Processing | Log processor, timeout, retry/backoff, rate limit |
-| Component có nhưng owner không điều hướng/hiển thị đúng | Stitching hoặc tham chiếu | Group entity, owner ref và relation trên entity cuối |
-| Owner đúng trong repo nhưng UI vẫn cũ | Ingestion/refresh/processing/stitching | Lần đồng bộ gần nhất, trạng thái xử lý và cache/UI |
-| Xóa một Location nhưng entity vẫn tồn tại | Source ownership/lifecycle | Entity còn được provider/location khác cung cấp không |
-| Entity trùng định danh | Ingestion/ownership | Nhiều nguồn tạo cùng kind/namespace/name |
-| Component có nhưng TechDocs không có nội dung | TechDocs pipeline | Docs source, builder/publisher, storage và annotation |
-| Plugin CI không tìm được service | Mapping/integration | Component ref, annotation/mapping và backend API |
+| New repository not discovered | Ingestion | SCM provider, repository filters, token permissions, sync schedule |
+| Location reports URL read error | Ingestion | URL, Location type, integration, and access permissions |
+| Entity missing despite YAML file existing | Ingestion or processing | Did the provider find it; then check parsing/policies |
+| Entity reports YAML/schema error | Processing | Descriptor content, schema, and entity policies |
+| Processor timeout or API 429 | Processing | Processor logs, timeouts, retry/backoff, rate limits |
+| Component exists but owner navigation/display is broken | Stitching or reference | Group entity, owner ref, and relations on final entity |
+| Owner updated in repo but UI is stale | Ingestion/refresh/processing/stitching | Last sync time, processing state, and cache/UI |
+| Location deleted but entity persists | Source ownership/lifecycle | Is the entity still supplied by another provider/location |
+| Duplicate entity identity | Ingestion/ownership | Multiple sources creating the same `kind/namespace/name` |
+| Component exists but TechDocs has no content | TechDocs pipeline | Docs source, builder/publisher, storage, and annotation |
+| CI plugin cannot find service | Mapping/integration | Component ref, annotations/mapping, and backend API |
 
-## 9. Thiết kế ingestion pipeline đáng tin cậy
+## 9. Designing a Reliable Ingestion Pipeline
 
-### 9.1. Xác định source of truth
+### 9.1. Define the Source of Truth
 
-Với mỗi trường dữ liệu, hãy chỉ ra hệ thống chịu trách nhiệm cuối cùng. Ví dụ owner có thể do repository quản lý, Group membership do IdP quản lý, còn deployment status do CI/CD quản lý.
+For every data field, designate the ultimately responsible system. For instance, owner may be managed in the repository, Group membership by the IdP, and deployment status by CI/CD.
 
-Không để hai nguồn cùng ghi một trường mà không có quy tắc ưu tiên. Khi có xung đột, phải có cách xác định dữ liệu nào đúng và ai giải quyết.
+Never let two sources write the same field without precedence rules. When conflicts occur, there must be a way to determine which data is correct and who resolves it.
 
-### 9.2. Dùng định danh ổn định
+### 9.2. Use Stable Identifiers
 
-Entity reference cần ổn định qua các lần đồng bộ. Tránh đổi metadata.name tùy tiện vì các Component khác, API hoặc plugin có thể tham chiếu tới entity đó. Nếu đổi tên, cần có kế hoạch cập nhật các tham chiếu và liên kết liên quan.
+Entity references must stay stable across syncs. Avoid arbitrarily changing `metadata.name` because other Components, APIs, or plugins may reference that entity. If renaming is necessary, plan updates for all related references and links.
 
-### 9.3. Thiết kế provider có thể phục hồi
+### 9.3. Design Resilient Providers
 
-Provider nên xử lý được:
+Providers should handle:
 
-- API tạm thời không khả dụng.
-- Rate limit và retry có backoff.
-- Một phần dữ liệu nguồn lỗi trong khi phần còn lại vẫn hợp lệ.
-- Entity mới, entity thay đổi và entity bị loại khỏi nguồn.
-- Đồng bộ lặp lại mà không tạo entity trùng.
-- Quan sát được lần chạy cuối, số entity phát hiện và số lỗi.
+- Temporary API unavailability.
+- Rate limits and retries with backoff.
+- Partial source record failures while remaining records stay valid.
+- New entities, modified entities, and entities removed from the source.
+- Repeated syncs without creating duplicate entities.
+- Observability into last run time, discovered entity counts, and error counts.
 
-Đồng bộ định kỳ cần có chu kỳ phù hợp với mức thay đổi và giới hạn API. Dữ liệu ít thay đổi không nhất thiết phải poll liên tục; dữ liệu quan trọng có thể cần sự kiện hoặc chu kỳ ngắn hơn.
+Periodic sync needs a frequency matched to change rate and API limits. Infrequently changing data does not need constant polling; critical data may warrant events or shorter intervals.
 
-### 9.4. Giữ processor có trách nhiệm rõ
+### 9.4. Keep Processor Responsibilities Focused
 
-Processor tùy chỉnh nên tập trung vào một loại công việc có thể kiểm tra. Tránh nhồi toàn bộ logic đồng bộ, gọi nhiều hệ thống, mapping ownership và kiểm tra quyền vào một processor duy nhất.
+Custom processors should focus on a single testable responsibility. Avoid cramming sync logic, calls to multiple systems, ownership mapping, and permission checks into one processor.
 
-Nếu cần gọi API bên ngoài, phải tính đến timeout, retry, cache phù hợp, giới hạn concurrency và log có thể truy vết. Không để một API chậm làm nghẽn toàn bộ pipeline xử lý entity.
+If external API calls are required, account for timeouts, retries, appropriate caching, concurrency limits, and traceable logging. Do not let a slow API stall the entire entity processing pipeline.
 
-### 9.5. Bảo vệ nguồn và credential
+### 9.5. Protect Sources and Credentials
 
-- Chỉ cho phép nguồn được phê duyệt; hạn chế đăng ký URL tùy ý.
-- Không đưa token/secret vào entity annotation hoặc catalog-info.yaml.
-- Cấp credential đọc repository theo nguyên tắc đặc quyền tối thiểu.
-- Không cho processor truy cập tùy ý các địa chỉ nội bộ nhạy cảm; kiểm soát URL reader và egress.
-- Xem dữ liệu Catalog là metadata có thể được hiển thị cho nhiều người dùng; không ingest thông tin bí mật.
-- Kiểm tra quyền của plugin/backend khi đọc nguồn bên ngoài và khi hiển thị dữ liệu.
+- Allow only approved sources; restrict arbitrary URL registration.
+- Never put tokens/secrets in entity annotations or `catalog-info.yaml`.
+- Grant repository read credentials following the principle of least privilege.
+- Prevent processors from accessing arbitrary sensitive internal addresses; control URL readers and egress.
+- Treat Catalog data as metadata visible to many users; do not ingest confidential data.
+- Verify plugin/backend permissions both when reading external sources and when serving data.
 
-## 10. Quan hệ với Software Templates, TechDocs và metadata sở hữu
+## 10. Relationship to Software Templates, TechDocs, and Ownership Metadata
 
-Ingestion, processing và stitching là nền tảng dữ liệu cho nhiều tính năng khác nhau:
+Ingestion, processing, and stitching form the data foundation for many features:
 
-| Tính năng | Phụ thuộc vào Catalog ra sao? | Điều cần kiểm soát |
+| Feature | How It Depends on the Catalog | What to Control |
 | --- | --- | --- |
-| Software Catalog UI | Hiển thị entity cuối và relation | Entity có nguồn, metadata và relation đúng |
-| Ownership | Dùng spec.owner và entity Group | Group được đồng bộ, owner reference hợp lệ |
-| Software Templates | Có thể tạo repo/descriptor rồi đưa entity vào Catalog | Template sinh metadata đúng và nguồn được đăng ký/khám phá |
-| TechDocs | Component metadata trỏ tới vị trí tài liệu | Annotation, repository docs và TechDocs build/publish |
-| Plugin CI/CD | Dùng entity ref/annotation để ánh xạ service với pipeline | Mapping ổn định và backend integration có quyền |
-| Search và discovery | Tìm entity theo metadata đã được xử lý | Metadata đầy đủ, tên và tag nhất quán |
+| Software Catalog UI | Displays final entities and relations | Entities have accurate sources, metadata, and relations |
+| Ownership | Uses `spec.owner` and Group entities | Groups are synced, owner references are valid |
+| Software Templates | Can create repo/descriptor and add entity to Catalog | Template generates valid metadata and source is registered/discovered |
+| TechDocs | Component metadata points to docs location | Annotations, repository docs, and TechDocs build/publish |
+| CI/CD plugins | Use entity ref/annotations to map services to pipelines | Stable mapping and authorized backend integration |
+| Search and discovery | Finds entities via processed metadata | Complete metadata, consistent names and tags |
 
-Ví dụ khi Software Template tạo service mới:
+Example when a Software Template creates a new service:
 
-1. Scaffolder tạo repository.
-2. Template sinh catalog-info.yaml có kind, metadata.name, spec.owner và các metadata cần thiết.
-3. Template đăng ký location hoặc provider khám phá repository theo cơ chế đã cấu hình.
-4. Ingestion tiếp nhận descriptor.
-5. Processing kiểm tra và làm giàu entity.
-6. Stitching tạo final entity và relation.
-7. Component xuất hiện trong Catalog; TechDocs và plugin khác có thể sử dụng metadata đó.
+1. Scaffolder creates the repository.
+2. The template generates `catalog-info.yaml` with `kind`, `metadata.name`, `spec.owner`, and required metadata.
+3. The template registers the location or a provider discovers the repository via the configured mechanism.
+4. Ingestion accepts the descriptor.
+5. Processing validates and enriches the entity.
+6. Stitching builds the final entity and relations.
+7. The Component appears in the Catalog; TechDocs and other plugins can then consume that metadata.
 
-Việc template báo tác vụ thành công không đồng nghĩa entity đã xuất hiện trong Catalog. Cần theo dõi cả hai luồng: **tạo tài nguyên** và **nạp entity**.
+A template task reporting success does not mean the entity has already appeared in the Catalog. Track both flows: **resource creation** and **entity ingestion**.
 
-## 11. Bài thực hành: truy vết một Component từ Git đến Catalog
+## 11. Hands-On Exercise: Tracing a Component from Git to Catalog
 
-**Bối cảnh:** Tổ chức có repository payment-api, nhóm payments, hệ thống checkout và một pipeline CI/CD. Developer portal cần hiển thị Component, owner, System, tài liệu và đường dẫn pipeline.
+**Scenario:** An organization has a `payment-api` repository, a `payments` team, a `checkout` system, and a CI/CD pipeline. The developer portal needs to display the Component, owner, System, documentation, and pipeline links.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xác định nguồn của payment-api: Location tĩnh hay SCM provider? Ghi lại URL, quyền đọc và chu kỳ cập nhật.
-2. Viết descriptor Component có owner, system, lifecycle, type và TechDocs annotation phù hợp.
-3. Xác định nguồn cung cấp entity Group payments và System checkout. Ghi source of truth của từng entity.
-4. Mô tả các bước processing cần thiết: parse, schema/policy, processor, tham chiếu và lỗi có thể xảy ra.
-5. Vẽ quan hệ dự kiến giữa payment-api, payments, checkout và một dependency khác.
-6. Nêu kết quả cần kiểm tra trên entity cuối cùng sau stitching: metadata, owner/system relation và dependency relation.
-7. Giả lập ba lỗi: URL Git không truy cập được, owner Group chưa tồn tại, và YAML sai schema. Phân loại lỗi vào giai đoạn phù hợp.
-8. Mô tả cách cập nhật owner và cách xóa repository khỏi Catalog mà không làm mất entity vẫn được nguồn khác quản lý.
-9. Nêu cách xác nhận TechDocs đã build và plugin CI đã đọc đúng pipeline; giải thích vì sao hai việc này không đồng nghĩa với ingestion thành công.
+1. Identify the source for `payment-api`: static Location or SCM provider? Document URL, read permissions, and update cadence.
+2. Write a Component descriptor with appropriate `owner`, `system`, `lifecycle`, `type`, and TechDocs annotation.
+3. Identify the sources supplying Group `payments` and System `checkout`. Record the source of truth for each entity.
+4. Describe the necessary processing steps: parsing, schema/policy, processors, references, and potential errors.
+5. Draw the expected relations among `payment-api`, `payments`, `checkout`, and another dependency.
+6. List what to verify on the final entity after stitching: metadata, owner/system relations, and dependency relations.
+7. Simulate three errors: unreachable Git URL, non-existent owner Group, and invalid YAML schema. Classify each error into the right stage.
+8. Describe how to update an owner and how to remove a repository from the Catalog without losing entities still managed by another source.
+9. Explain how to confirm TechDocs built and the CI plugin read the right pipeline; explain why neither guarantees Catalog ingestion succeeded.
 
-Mẫu ghi chép:
+Notes template:
 
 ```markdown
 # Catalog ingestion trace
@@ -636,28 +636,28 @@ Verification:
 - CI/CD mapping: ...
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-- Phân biệt được Location với Component và Entity Provider.
-- Nêu được dữ liệu đầu vào và đầu ra của từng giai đoạn.
-- Không đồng nhất spec.owner với ownership của nguồn ingestion.
-- Giải thích được vì sao Component có thể tồn tại dù Group tham chiếu chưa được giải quyết.
-- Kiểm tra relation trên entity cuối cùng, không chỉ nhìn YAML nguồn.
-- Theo dõi riêng luồng Catalog, TechDocs và CI/CD.
-- Có cách xử lý cập nhật/xóa và nguồn dữ liệu xung đột.
+- Distinguish Location from Component and Entity Provider.
+- Identify inputs and outputs for each stage.
+- Do not equate `spec.owner` with ingestion source ownership.
+- Explain why a Component can exist even if its referenced Group is not resolved yet.
+- Inspect relations on the final entity, not just the source YAML.
+- Track Catalog, TechDocs, and CI/CD flows separately.
+- Have a strategy for updates/deletions and conflicting data sources.
 
-## 12. Kết nối với các chủ đề tiếp theo
+## 12. Connecting to Upcoming Topics
 
-Khi hiểu ingestion, processing và stitching, bạn có thể thiết kế nguồn dữ liệu và metadata đáng tin cậy cho **DEVOPS_BACKSTAGE**. Các bài tiếp theo có thể đi sâu vào entity providers, processors tùy chỉnh, policies, relation modeling, Catalog refresh và cách tích hợp dữ liệu từ Git/SCM, identity provider, cloud inventory hoặc hệ thống DevOps.
+Once you understand ingestion, processing, and stitching, you can design reliable data sources and metadata for **DEVOPS_BACKSTAGE**. Subsequent lessons can dive deeper into entity providers, custom processors, policies, relation modeling, Catalog refresh, and integrating data from Git/SCM, identity providers, cloud inventories, or DevOps systems.
 
-Hãy luôn truy ngược một entity từ trang portal về nguồn gốc, rồi đi xuôi qua các giai đoạn để giải thích vì sao dữ liệu cuối cùng có hình dạng hiện tại. Cách truy vết này giúp tìm đúng nguyên nhân khi Catalog thiếu entity, owner sai, relation chưa có hoặc dữ liệu chưa cập nhật.
+Always trace an entity backward from the portal page to its source, then forward through the stages to explain why the final data has its current shape. This tracing habit pinpoints root causes whenever the Catalog is missing entities, shows wrong owners, lacks relations, or holds stale data.
 
-## Tài liệu tham khảo
+## References
 
-Các trang chính thức của Backstage sau mô tả mô hình Catalog, nguồn entity và các điểm mở rộng. API cụ thể cần đối chiếu theo phiên bản Backstage đang triển khai:
+The following official Backstage pages describe the Catalog model, entity sources, and extension points. Verify specific APIs against your deployed Backstage version:
 
-- [Backstage Software Catalog](https://backstage.io/docs/features/software-catalog/): mô hình entity, location, ingestion và Catalog.
-- [Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): cấu trúc entity descriptor và các trường metadata/spec.
-- [Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): vòng đời entity trong Catalog.
-- [Catalog Backend](https://backstage.io/docs/features/software-catalog/configuration/): cấu hình Catalog và các nguồn dữ liệu.
-- [External Integrations](https://backstage.io/docs/features/software-catalog/external-integrations/): các hướng tích hợp nguồn dữ liệu và mở rộng Catalog.
+- [Backstage Software Catalog](https://backstage.io/docs/features/software-catalog/): entity model, locations, ingestion, and Catalog.
+- [Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): entity descriptor structure and metadata/spec fields.
+- [Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): entity lifecycle in the Catalog.
+- [Catalog Backend](https://backstage.io/docs/features/software-catalog/configuration/): Catalog configuration and data sources.
+- [External Integrations](https://backstage.io/docs/features/software-catalog/external-integrations/): approaches for integrating data sources and extending the Catalog.

@@ -1,12 +1,12 @@
-# Đánh giá JSON, CBOR và Protobuf theo chi phí mã hóa và kích thước
+# Evaluating JSON, CBOR, and Protobuf by Encoding Cost and Size
 
-Định dạng payload ảnh hưởng trực tiếp tới số byte truyền qua mạng, CPU dành cho encode/decode, số object được cấp phát và khả năng tương thích giữa client với server. JSON dễ đọc và có hệ sinh thái rộng; CBOR biểu diễn dữ liệu theo dạng nhị phân nhưng vẫn giữ mô hình dữ liệu linh hoạt; Protobuf dùng schema và field number để tạo payload gọn, phù hợp với contract được quản lý chặt.
+Payload format directly affects the number of bytes transmitted over the network, CPU spent on encoding/decoding, object allocations, and interoperability between client and server. JSON is human-readable and has a broad ecosystem; CBOR represents data in binary form while preserving a flexible data model; Protobuf uses schemas and field numbers to produce compact payloads, suited to strictly managed contracts.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, client và server có thể trao đổi các payload qua Request-Response, Fire-and-Forget, Request-Stream và Request-Channel. Chọn JSON, CBOR hay Protobuf cần xét toàn bộ workload realtime: payload nhỏ hay lớn, tần suất gửi, số subscriber, khả năng dùng chung schema, browser/native client, CPU, memory và yêu cầu tiến hóa contract. Không có định dạng luôn nhanh nhất hoặc nhỏ nhất trong mọi trường hợp.
+In the `INTEGRATION_REALTIME_RSOCKET` module, client and server can exchange payloads via Request-Response, Fire-and-Forget, Request-Stream, and Request-Channel. Choosing JSON, CBOR, or Protobuf requires evaluating the entire realtime workload: small or large payloads, send frequency, subscriber count, ability to share schemas, browser/native clients, CPU, memory, and contract evolution requirements. No single format is always the fastest or smallest in every scenario.
 
-## 1. Định dạng dữ liệu ảnh hưởng tới RSocket ở đâu?
+## 1. Where Data Format Affects RSocket
 
-RSocket truyền data và metadata trong payload. Trước khi gửi, ứng dụng chuyển DTO hoặc object nghiệp vụ thành bytes; phía nhận giải mã bytes thành kiểu dữ liệu tương ứng. Quá trình này nằm ở tầng codec, bên trên RSocket framing và transport.
+RSocket carries data and metadata inside payloads. Before sending, the application converts DTOs or business objects into bytes; the receiving side decodes bytes into corresponding types. This process sits at the codec layer, above RSocket framing and transport.
 
 ```text
 Application DTO
@@ -21,25 +21,25 @@ Encoded data bytes + RSocket metadata
 RSocket frames
       |
       v
-TCP hoặc WebSocket
+TCP or WebSocket
       |
       v
 RSocket frames
       |
       v
-Decoder (cùng MIME type / schema contract)
+Decoder (matching MIME type / schema contract)
       |
       v
 Application DTO
 ```
 
-Định dạng data không thay đổi interaction model. Request-Stream vẫn là một request mở đầu và nhiều response; Request-Channel vẫn trao đổi payload hai chiều. Codec chỉ quyết định cách biểu diễn nội dung của payload.
+Data format does not change the interaction model. Request-Stream remains an opening request followed by multiple responses; Request-Channel still exchanges payloads bidirectionally. The codec only determines how payload contents are represented.
 
-RSocket SETUP có thông tin MIME type mặc định cho data và metadata của kết nối. Với Spring `RSocketRequester`, `dataMimeType(...)` khai báo MIME type của data; metadata MIME type là một cấu hình riêng. Client và server phải thống nhất MIME type và có codec tương ứng. Không đặt MIME type của data thành JSON/CBOR/Protobuf rồi nhầm nó với MIME type định tuyến hoặc composite metadata.
+RSocket SETUP carries default MIME type information for the connection's data and metadata. With Spring `RSocketRequester`, `dataMimeType(...)` declares the data MIME type; metadata MIME type is configured separately. Client and server must agree on MIME types and register matching codecs. Do not set data MIME type to JSON/CBOR/Protobuf and confuse it with routing MIME type or composite metadata.
 
-## 2. JSON: dễ đọc, dễ tích hợp
+## 2. JSON: Readable and Easy to Integrate
 
-JSON là định dạng text biểu diễn object, array, string, number, boolean và null. Một payload telemetry có thể trông như sau:
+JSON is a text format representing objects, arrays, strings, numbers, booleans, and null. A telemetry payload might look like:
 
 ```json
 {
@@ -50,69 +50,69 @@ JSON là định dạng text biểu diễn object, array, string, number, boolea
 }
 ```
 
-### 2.1. Chi phí mã hóa và kích thước
+### 2.1. Encoding Cost and Size
 
-JSON thường có một số chi phí:
+JSON typically carries several costs:
 
-- Tên field được gửi lặp lại trong mỗi message.
-- Dấu ngoặc, dấu phẩy, dấu hai chấm và dấu nháy chiếm thêm byte.
-- Số được biểu diễn dưới dạng text, cần parse thành kiểu số ở phía nhận.
-- Binary data thường phải encode Base64 hoặc một biểu diễn text khác, làm tăng kích thước.
-- Decoder phải phân tích cú pháp và ánh xạ tên field vào thuộc tính object.
+- Field names are repeated in every message.
+- Braces, commas, colons, and quotes consume extra bytes.
+- Numbers are represented as text, requiring parsing into numeric types on the receiving side.
+- Binary data usually must be Base64-encoded or represented in another text encoding, increasing size.
+- The decoder must parse syntax and map field names to object properties.
 
-Với message nhỏ và ít field, phần overhead có thể không đáng kể so với chi phí kết nối, TLS và RSocket framing. Với stream có hàng triệu message lặp cùng cấu trúc, việc gửi tên field ở mỗi message có thể làm tổng byte tăng đáng kể.
+For small messages with few fields, the overhead may be negligible compared to connection, TLS, and RSocket framing costs. For streams with millions of structurally repetitive messages, sending field names in every message can raise total bytes significantly.
 
-### 2.2. Điểm mạnh và giới hạn
+### 2.2. Strengths and Limitations
 
-| Điểm mạnh | Giới hạn |
+| Strengths | Limitations |
 |---|---|
-| Con người đọc và debug dễ dàng. | Thường lớn hơn định dạng nhị phân tương đương. |
-| Hỗ trợ rộng ở browser, Java, mobile và hệ thống bên ngoài. | Parse text và chuyển kiểu có thể tốn CPU. |
-| Không bắt buộc có schema compiler. | Contract field/type phải được quản lý bằng quy ước hoặc schema riêng. |
-| Dễ tích hợp REST API, log và công cụ quan sát. | Binary data, số nguyên lớn và độ chính xác số cần chú ý. |
+| Easy for humans to read and debug. | Usually larger than equivalent binary formats. |
+| Broad support across browsers, Java, mobile, and external systems. | Text parsing and type conversion can consume CPU. |
+| No schema compiler required. | Field/type contracts must be managed by convention or separate schemas. |
+| Easy to integrate with REST APIs, logs, and observability tools. | Binary data, large integers, and numeric precision require care. |
 
-JSON thường là lựa chọn tốt khi tính tương thích, khả năng debug và tốc độ phát triển quan trọng hơn việc giảm tối đa từng byte.
+JSON is often a good choice when compatibility, debuggability, and development velocity matter more than shaving off every possible byte.
 
-### 2.3. Những lưu ý về kiểu dữ liệu
+### 2.3. Data Type Considerations
 
-- JavaScript `Number` không biểu diễn chính xác mọi số nguyên lớn hơn `2^53 - 1`. ID hoặc sequence 64-bit cần đi qua browser nên cân nhắc biểu diễn bằng string hoặc quy ước protobuf JSON phù hợp.
-- Tiền tệ không nên dùng floating point nhị phân tùy tiện; dùng integer theo đơn vị nhỏ nhất hoặc decimal có quy tắc rõ.
-- Phân biệt field bị thiếu, `null`, giá trị mặc định và giá trị rỗng.
-- Quy định format timestamp, timezone, enum và naming convention.
-- Đặt giới hạn kích thước body, độ sâu object và số phần tử array khi decode dữ liệu không tin cậy.
+- JavaScript `Number` does not accurately represent all integers larger than `2^53 - 1`. 64-bit IDs or sequences passing through browsers should consider string representation or appropriate Protobuf JSON conventions.
+- Monetary values should not arbitrarily use binary floating point; use integer smallest-unit values or decimals with explicit rules.
+- Distinguish missing fields, `null`, default values, and empty values.
+- Standardize timestamp formats, timezones, enums, and naming conventions.
+- Enforce body size, object nesting depth, and array element count limits when decoding untrusted data.
 
-## 3. CBOR: biểu diễn nhị phân của mô hình dữ liệu linh hoạt
+## 3. CBOR: Binary Representation of a Flexible Data Model
 
-CBOR (Concise Binary Object Representation) biểu diễn các kiểu dữ liệu như integer, floating point, byte string, text string, array, map, boolean và null dưới dạng binary. Nó giữ mô hình dữ liệu tổng quát tương tự JSON nhưng không phải serialize thành text JSON.
+CBOR (Concise Binary Object Representation) represents data types such as integers, floating-point numbers, byte strings, text strings, arrays, maps, booleans, and null in binary form. It keeps a general data model similar to JSON without serializing to JSON text.
 
-Với cùng dữ liệu ví dụ, một map CBOR có thể chứa các key dạng text như `deviceId`, `sequence`, `temperature` và `active`; giá trị số được biểu diễn theo kiểu nhị phân thay vì chuỗi ký tự. CBOR cũng hỗ trợ key dạng integer, nhưng ứng dụng phải thống nhất schema/contract nếu muốn tận dụng cách này.
+With the same example data, a CBOR map can contain text keys like `deviceId`, `sequence`, `temperature`, and `active`; numeric values are encoded in binary rather than character strings. CBOR also supports integer keys, though applications must agree on a schema/contract to take advantage of them.
 
-### 3.1. Chi phí và kích thước
+### 3.1. Cost and Size
 
-- Integer nhỏ có thể được biểu diễn rất gọn bằng mã hóa độ dài biến thiên.
-- Floating point được biểu diễn theo dạng binary; độ dài phụ thuộc kiểu được chọn.
-- Byte string mang dữ liệu nhị phân trực tiếp, tránh Base64.
-- Map dùng key text vẫn phải gửi tên key, dù encoding của chúng có thể gọn hơn JSON.
-- Nếu dùng integer key theo schema, có thể giảm thêm kích thước nhưng giảm tính tự mô tả và khả năng debug.
+- Small integers can be encoded very compactly using variable-length encoding.
+- Floating-point numbers are represented in binary; length depends on the chosen precision.
+- Byte strings carry binary data directly, avoiding Base64.
+- Maps using text keys still transmit key names, though their encoding may be more compact than JSON.
+- Using integer keys via a schema can shrink size further at the expense of self-description and debuggability.
 
-CBOR thường giảm kích thước so với JSON cho payload có nhiều số, boolean hoặc binary data. Tuy nhiên, kết quả phụ thuộc cấu trúc map, key, kiểu số, thư viện và cấu hình. Không mặc định mọi CBOR message đều nhỏ hơn hoặc encode nhanh hơn JSON.
+CBOR often reduces size compared to JSON for payloads containing many numbers, booleans, or binary data. However, outcomes depend on map structure, keys, numeric types, libraries, and configuration. Never assume every CBOR message is smaller or faster to encode than JSON.
 
-### 3.2. Điểm mạnh và giới hạn
+### 3.2. Strengths and Limitations
 
-| Điểm mạnh | Giới hạn |
+| Strengths | Limitations |
 |---|---|
-| Binary, thường gọn hơn JSON cho dữ liệu có cấu trúc. | Khó đọc trực tiếp khi debug. |
-| Có byte string native cho dữ liệu nhị phân. | Map key dạng text vẫn tạo overhead lặp lại. |
-| Không bắt buộc dùng schema compiler. | Contract và cách xử lý field tùy chọn vẫn cần quy ước. |
-| Hỗ trợ nhiều kiểu dữ liệu hơn JSON thuần. | Cần kiểm tra codec hỗ trợ và tính tương thích giữa các client. |
+| Binary, often more compact than JSON for structured data. | Harder to read directly when debugging. |
+| Native byte strings for binary data. | Text map keys still incur repeated overhead. |
+| No mandatory schema compiler. | Contracts and optional-field handling still require conventions. |
+| Supports richer types than plain JSON. | Codec support and cross-client compatibility must be verified. |
 
-CBOR phù hợp khi cần giảm overhead so với JSON nhưng vẫn muốn giữ mô hình dữ liệu linh hoạt, đặc biệt với thiết bị, gateway hoặc client có payload nhị phân.
+CBOR fits when you need lower overhead than JSON while keeping a flexible data model, particularly for devices, gateways, or clients with binary payloads.
 
-## 4. Protobuf: schema-first và wire format gọn
+## 4. Protobuf: Schema-First with a Compact Wire Format
 
-Protocol Buffers (Protobuf) dùng schema `.proto` để định nghĩa message. Mỗi field có số hiệu (field number) và kiểu wire; tên field không được gửi lặp lại trong từng message. Code được sinh từ schema giúp client/server có kiểu dữ liệu rõ ràng.
+Protocol Buffers (Protobuf) use `.proto` schemas to define messages. Each field has a field number and wire type; field names are not repeated inside every message. Code generated from the schema provides strongly typed structures for client and server.
 
-Ví dụ schema:
+Example schema:
 
 ```protobuf
 syntax = "proto3";
@@ -131,7 +131,7 @@ message TelemetryReading {
 }
 ```
 
-Sau khi sinh Java class, ứng dụng tạo message:
+After generating Java classes, the application constructs messages:
 
 ```java
 TelemetryReading reading = TelemetryReading.newBuilder()
@@ -146,66 +146,66 @@ byte[] encoded = reading.toByteArray();
 TelemetryReading decoded = TelemetryReading.parseFrom(encoded);
 ```
 
-### 4.1. Vì sao Protobuf thường gọn?
+### 4.1. Why Protobuf Is Usually Compact
 
-- Field được nhận diện bằng số thay vì tên chuỗi.
-- Tag kết hợp field number và wire type.
-- Integer có thể dùng varint, nên giá trị nhỏ thường chiếm ít byte.
-- String và bytes dùng dạng length-delimited.
-- Repeated scalar có thể được mã hóa packed.
-- Field mặc định trong proto3 thường được lược bỏ khỏi wire khi không có presence riêng.
+- Fields are identified by numbers instead of string names.
+- Tags combine the field number and wire type.
+- Integers can use varint encoding, so small values take fewer bytes.
+- Strings and bytes use length-delimited encoding.
+- Repeated scalars can be packed-encoded.
+- Default-valued fields in proto3 are typically omitted from the wire when explicit presence is not enabled.
 
-Protobuf đặc biệt hiệu quả với message có nhiều field lặp, số nguyên, enum và cấu trúc đã được schema hóa. Tuy nhiên, không phải mọi field đều rất nhỏ: `double`/`fixed64` chiếm 8 byte, `fixed32` chiếm 4 byte, string/bytes cần length prefix, còn nested message cần tag và length. Với message cực nhỏ hoặc schema phức tạp, overhead vẫn cần được đo.
+Protobuf is particularly effective for messages with many repeated fields, integers, enums, and formalized schemas. However, not every field is tiny: `double`/`fixed64` takes 8 bytes, `fixed32` takes 4 bytes, strings/bytes require a length prefix, and nested messages need tags and lengths. For very small messages or complex schemas, overhead still needs measurement.
 
-### 4.2. Điểm mạnh và giới hạn
+### 4.2. Strengths and Limitations
 
-| Điểm mạnh | Giới hạn |
+| Strengths | Limitations |
 |---|---|
-| Wire format thường nhỏ và decode hiệu quả. | Cần quản lý schema và sinh code. |
-| Kiểu dữ liệu và contract rõ ràng. | Khó đọc trực tiếp nếu không có schema/tooling. |
-| Có quy tắc tương thích schema khi thêm/bỏ field đúng cách. | Thay đổi field number hoặc tái sử dụng field number có thể phá tương thích. |
-| Hỗ trợ bytes, repeated, nested message, oneof và enum. | Client browser cần runtime/generated code tương ứng. |
+| Typically small wire format and efficient decoding. | Requires schema management and code generation. |
+| Explicit data types and contracts. | Harder to inspect directly without schemas/tooling. |
+| Clear schema compatibility rules when adding/removing fields properly. | Changing or reusing field numbers can break compatibility. |
+| Supports bytes, repeated fields, nested messages, oneof, and enums. | Browser clients need matching runtimes/generated code. |
 
-Protobuf phù hợp với service-to-service hoặc hệ thống có nhiều message lặp tần suất cao, schema được quản lý theo version và các team có quy trình code generation.
+Protobuf suits service-to-service communication or systems with high-frequency repetitive messages, versioned schemas, and teams equipped with code-generation workflows.
 
-## 5. So sánh cùng một payload
+## 5. Comparing the Same Payload
 
-Giả sử ứng dụng gửi một telemetry record gồm `deviceId`, `sequence`, `temperature`, `active` và `rawSample`.
+Suppose the application sends a telemetry record containing `deviceId`, `sequence`, `temperature`, `active`, and `rawSample`.
 
-| Thuộc tính | JSON | CBOR | Protobuf |
+| Property | JSON | CBOR | Protobuf |
 |---|---|---|---|
-| Tên field trên wire | Có, thường lặp lại | Có nếu dùng text map key; có thể dùng integer key | Không; dùng field number |
-| Integer | Text decimal | Binary integer | Varint hoặc fixed-width theo kiểu/schema |
-| Floating point | Text decimal | Binary float | `float`/`double` theo wire type |
-| Binary data | Thường Base64 | Byte string native | `bytes` length-delimited |
-| Schema compiler | Không bắt buộc | Không bắt buộc | Thường có `.proto` và code generation |
-| Debug bằng mắt | Dễ | Cần decoder/tool | Cần schema/tool |
-| Evolution | Linh hoạt nhưng phụ thuộc contract | Linh hoạt nhưng phụ thuộc contract | Có quy tắc field number/presence/unknown field |
-| Tính tương thích browser | Rất rộng | Cần CBOR library | Cần Protobuf runtime/generated code |
+| Field names on the wire | Yes, typically repeated | Yes if using text map keys; integer keys are possible | No; uses field numbers |
+| Integers | Decimal text | Binary integer | Varint or fixed-width per type/schema |
+| Floating point | Decimal text | Binary float | `float`/`double` per wire type |
+| Binary data | Usually Base64 | Native byte string | Length-delimited `bytes` |
+| Schema compiler | Not required | Not required | Typically `.proto` and code generation |
+| Visual debugging | Easy | Requires decoder/tool | Requires schema/tool |
+| Evolution | Flexible, relies on contract | Flexible, relies on contract | Field number/presence/unknown field rules |
+| Browser compatibility | Very wide | Requires CBOR library | Requires Protobuf runtime/generated code |
 
-Xu hướng thường gặp:
+Common tendencies:
 
-- JSON có kích thước lớn hơn do key và cú pháp text, nhưng có thể nén rất tốt khi key lặp lại.
-- CBOR giảm overhead text và hỗ trợ binary native; lợi ích phụ thuộc key và cấu trúc map.
-- Protobuf thường rất gọn khi schema có nhiều field với tên dài/lặp lại, integer nhỏ dùng varint, repeated scalar hoặc binary field. Với `double`/`fixed64`, mỗi giá trị vẫn cần 8 byte; CBOR có thể dùng float ngắn hơn nếu giá trị và encoder cho phép, nên không thể mặc định Protobuf nhỏ nhất cho mọi payload numeric.
+- JSON is larger due to keys and text syntax, yet compresses very well when keys repeat.
+- CBOR reduces text overhead and natively supports binary; gains depend on keys and map layout.
+- Protobuf is typically very compact when schemas contain many fields with long/repeated names, small varint integers, repeated scalars, or binary fields. For `double`/`fixed64`, each value still requires 8 bytes; CBOR may use shorter floats if values and encoder permit, so you cannot assume Protobuf is always smallest for every numeric payload.
 
-Đây là xu hướng, không phải kết quả benchmark cố định. Một payload JSON rất nhỏ có thể cạnh tranh với CBOR/Protobuf; một payload JSON nén gzip tốt có thể gần kích thước wire của định dạng nhị phân. Chỉ số quyết định phải đến từ payload thực tế và cấu hình production.
+These are tendencies, not fixed benchmark results. A tiny JSON payload can rival CBOR/Protobuf; well-compressed gzip JSON can approach binary wire sizes. Decisive numbers must come from real payloads and production settings.
 
-## 6. Cấu hình MIME type và codec trong Spring RSocket
+## 6. Configuring MIME Type and Codecs in Spring RSocket
 
-`RSocketRequester.Builder` cho phép cấu hình `RSocketStrategies` và data MIME type. Server cũng cần decoder/encoder tương ứng. MIME type của data phải khớp với định dạng bytes mà hai bên sử dụng.
+`RSocketRequester.Builder` lets you configure `RSocketStrategies` and the data MIME type. The server also needs matching encoders/decoders. The data MIME type must match the byte format used by both sides.
 
-| Định dạng | MIME type thường dùng | Codec Spring thường gặp |
+| Format | Common MIME type | Common Spring codecs |
 |---|---|---|
 | JSON | `application/json` | `Jackson2JsonEncoder` / `Jackson2JsonDecoder` |
 | CBOR | `application/cbor` | `Jackson2CborEncoder` / `Jackson2CborDecoder` |
 | Protobuf | `application/x-protobuf` | `ProtobufEncoder` / `ProtobufDecoder` |
 
-Tên class/package và MIME type được hỗ trợ cần được xác nhận theo phiên bản Spring Framework và codec dependency của dự án. Hai phía phải dùng cùng MIME contract; chỉ đổi MIME string mà không đăng ký codec phù hợp sẽ khiến encode/decode thất bại.
+Supported class/package names and MIME types must be verified against your project's Spring Framework version and codec dependencies. Both sides must share the same MIME contract; changing only the MIME string without registering the corresponding codec will fail encoding/decoding.
 
 ### 6.1. JSON
 
-Với Spring Boot có Jackson trên classpath, JSON thường đã được hỗ trợ bởi strategies mặc định:
+In Spring Boot with Jackson on the classpath, JSON is typically supported by default strategies:
 
 ```java
 RSocketRequester requester = RSocketRequester.builder()
@@ -214,7 +214,7 @@ RSocketRequester requester = RSocketRequester.builder()
     .block();
 ```
 
-Ví dụ gọi route:
+Example route call:
 
 ```java
 Mono<DeviceStatus> status = requester
@@ -225,7 +225,7 @@ Mono<DeviceStatus> status = requester
 
 ### 6.2. CBOR
 
-Khi Spring version và dependency hỗ trợ Jackson CBOR codec, đăng ký encoder/decoder và chọn `application/cbor`:
+When your Spring version and dependencies support Jackson CBOR codecs, register the encoder/decoder and select `application/cbor`:
 
 ```java
 RSocketStrategies cborStrategies = RSocketStrategies.builder()
@@ -240,11 +240,11 @@ RSocketRequester requester = RSocketRequester.builder()
     .block();
 ```
 
-Phía server cần có CBOR decoder/encoder tương ứng trong `RSocketStrategies`. Nếu dùng WebSocket, chỉ thay transport URI; codec và MIME contract vẫn giữ nguyên.
+The server side needs the corresponding CBOR decoder/encoder in `RSocketStrategies`. Over WebSocket, only the transport URI changes; the codec and MIME contract stay the same.
 
 ### 6.3. Protobuf
 
-Với Spring Protobuf codec và class được sinh từ `.proto`, có thể đăng ký encoder/decoder:
+With Spring Protobuf codecs and classes generated from `.proto`, register the encoder/decoder:
 
 ```java
 RSocketStrategies protobufStrategies = RSocketStrategies.builder()
@@ -259,7 +259,7 @@ RSocketRequester requester = RSocketRequester.builder()
     .block();
 ```
 
-Ví dụ gửi message đã sinh:
+Example sending a generated message:
 
 ```java
 Mono<DeviceAck> ack = requester
@@ -268,37 +268,37 @@ Mono<DeviceAck> ack = requester
     .retrieveMono(DeviceAck.class);
 ```
 
-Nếu dùng Fire-and-Forget, thay `retrieveMono(...)` bằng `.send()` theo hợp đồng nghiệp vụ. Protobuf encoder/decoder phải nhận đúng kiểu generated message; DTO Java tùy ý không tự động trở thành Protobuf message.
+If using Fire-and-Forget, replace `retrieveMono(...)` with `.send()` per the business contract. The Protobuf encoder/decoder must receive generated message types; arbitrary Java DTOs do not automatically become Protobuf messages.
 
-### 6.4. MIME type của metadata là cấu hình riêng
+### 6.4. Metadata MIME Type Is Configured Separately
 
-Route của Spring RSocket thường nằm trong routing metadata/composite metadata. Data MIME type `application/json`, `application/cbor` hoặc `application/x-protobuf` không thay đổi MIME type của routing metadata. Khi tùy chỉnh metadata, giữ nguyên contract route/authentication và chỉ đổi data codec nếu có lý do.
+Spring RSocket routes usually live inside routing metadata/composite metadata. A data MIME type of `application/json`, `application/cbor`, or `application/x-protobuf` does not alter the routing metadata MIME type. When customizing metadata, keep the route/authentication contract intact and only change data codecs when justified.
 
-## 7. Tiến hóa schema và tương thích client/server
+## 7. Schema Evolution and Client/Server Compatibility
 
-Hiệu năng không phải tiêu chí duy nhất. Một định dạng tốt phải cho phép client và server triển khai khác version mà vẫn hiểu dữ liệu.
+Performance is not the sole criterion. A good format allows clients and servers deployed at different versions to still understand the data.
 
 ### 7.1. JSON
 
-- Thêm field tùy chọn thường dễ tương thích nếu decoder bỏ qua field không biết.
-- Xóa hoặc đổi tên field có thể làm client cũ mất dữ liệu hoặc decode sai.
-- Thay kiểu dữ liệu, ví dụ number thành string, cần versioning hoặc migration.
-- Cần quy định xử lý field thiếu, null, default và unknown property.
+- Adding optional fields is usually backward-compatible if decoders ignore unknown fields.
+- Removing or renaming fields can cause older clients to lose data or mis-decode.
+- Changing data types, such as number to string, requires versioning or migration.
+- Policies are needed for missing fields, `null`, defaults, and unknown properties.
 
 ### 7.2. CBOR
 
-CBOR không bắt buộc schema, nhưng ứng dụng vẫn cần contract về key, kiểu dữ liệu và ý nghĩa field. Thêm key có thể tương thích nếu decoder bỏ qua key không biết; đổi key hoặc thay kiểu vẫn có thể phá client cũ. Nếu dùng integer key để tiết kiệm byte, cần quản lý bảng key ổn định.
+CBOR does not mandate schemas, yet applications still require contracts around keys, types, and field semantics. Adding keys can remain compatible if decoders ignore unknown keys; renaming keys or altering types can still break older clients. If using integer keys to save bytes, maintain a stable key registry.
 
 ### 7.3. Protobuf
 
-- Không thay đổi field number đã phát hành.
-- Không tái sử dụng field number của field đã xóa; dùng `reserved` cho number/name đã bỏ.
-- Thêm field mới thường tương thích nếu field được thiết kế optional/default phù hợp.
-- Cẩn thận với presence: trong proto3, scalar mặc định có thể không phân biệt được “không gửi” và “gửi giá trị mặc định” nếu không dùng `optional`, `oneof` hoặc message wrapper phù hợp.
-- Không đổi kiểu field tùy tiện chỉ vì hai kiểu có wire type tương tự; tương thích wire không đồng nghĩa tương thích ngữ nghĩa.
-- Thêm enum value cần xử lý unknown enum ở client cũ.
+- Never change published field numbers.
+- Never reuse field numbers of deleted fields; mark deleted numbers/names with `reserved`.
+- Adding new fields is generally compatible when designed with appropriate optional/default semantics.
+- Watch out for presence: in proto3, default scalars may not distinguish "omitted" from "sent default value" unless using `optional`, `oneof`, or wrapper messages appropriately.
+- Never change field types arbitrarily just because two types share a wire type; wire compatibility does not equal semantic compatibility.
+- Adding enum values requires handling unknown enums on older clients.
 
-Ví dụ dành chỗ field đã xóa:
+Example reserving a removed field:
 
 ```protobuf
 message TelemetryReading {
@@ -312,41 +312,41 @@ message TelemetryReading {
 }
 ```
 
-Không tái dùng số `3` cho một field mới. Schema registry hoặc quy trình review `.proto` có thể tự động kiểm tra breaking change trước khi publish.
+Never reuse number `3` for a new field. A schema registry or `.proto` review process can automatically check for breaking changes before publishing.
 
-## 8. Compression có thể thay đổi kết quả so sánh
+## 8. Compression Can Change Comparison Outcomes
 
-Kích thước sau serialization không nhất thiết là số byte cuối cùng trên mạng. TLS, RSocket framing, WebSocket framing và compression có thể thêm hoặc giảm byte.
+Serialized size is not necessarily the final byte count on the wire. TLS, RSocket framing, WebSocket framing, and compression can add or remove bytes.
 
-- JSON có key và cú pháp lặp lại nên thường nén tốt bằng gzip/deflate.
-- CBOR và Protobuf đã gọn hơn ở nhiều cấu trúc; compression bổ sung có thể đem lại lợi ích nhỏ hơn nhưng vẫn phụ thuộc dữ liệu.
-- Với message rất nhỏ, header và chi phí compression có thể lớn hơn phần byte tiết kiệm.
-- Compression tốn CPU và có thể tăng latency; không bật cho mọi payload theo mặc định.
-- Compression ở proxy, WebSocket per-message compression và compression ở application layer là các lớp khác nhau; xác nhận chính xác lớp nào được bật.
+- JSON has repeating keys and syntax, so it usually compresses well with gzip/deflate.
+- CBOR and Protobuf are already denser in many structures; extra compression may yield smaller gains depending on the data.
+- For tiny messages, compression headers and overhead can exceed saved bytes.
+- Compression costs CPU and can add latency; do not enable it by default for every payload.
+- Proxy compression, WebSocket per-message compression, and application-layer compression operate at different layers; verify exactly which layer is enabled.
 
-Đo riêng ba con số: bytes sau codec, bytes sau compression và bytes trên transport. Không so JSON đã nén với Protobuf chưa nén rồi kết luận định dạng nào tốt hơn.
+Measure three numbers separately: bytes after codec, bytes after compression, and bytes on the transport. Do not compare compressed JSON against uncompressed Protobuf to declare a winner.
 
-## 9. Thiết kế benchmark công bằng
+## 9. Designing a Fair Benchmark
 
-Benchmark cần dùng cùng một tập dữ liệu và cùng yêu cầu ngữ nghĩa cho ba định dạng. Nếu JSON bỏ field còn Protobuf gửi đủ field, kết quả kích thước không thể so sánh công bằng.
+Benchmarks must use the same dataset and the same semantic requirements across all three formats. If JSON omits fields while Protobuf sends them all, size comparisons are invalid.
 
-### 9.1. Chuẩn bị payload đại diện
+### 9.1. Preparing Representative Payloads
 
-Tạo corpus gồm nhiều nhóm:
+Build a corpus covering multiple categories:
 
-- **Message nhỏ:** vài field scalar, giống status/ack.
-- **Message điển hình:** payload thực tế trung bình của telemetry hoặc command.
-- **Message lớn:** nested object, array hoặc nhiều field.
-- **Binary-heavy:** bytes/image/chunk hoặc dữ liệu nhị phân.
-- **Numeric-heavy:** sequence, timestamp, metric và repeated values.
-- **Sparse/optional:** nhiều field không có hoặc dùng giá trị mặc định.
-- **Worst case:** payload gần giới hạn kích thước và độ sâu được cho phép.
+- **Small messages:** a few scalar fields, like status/ack.
+- **Typical messages:** average real telemetry or command payloads.
+- **Large messages:** nested objects, arrays, or many fields.
+- **Binary-heavy:** bytes/images/chunks or binary blobs.
+- **Numeric-heavy:** sequences, timestamps, metrics, and repeated values.
+- **Sparse/optional:** many absent or default-valued fields.
+- **Worst case:** payloads near maximum allowed size and nesting depth.
 
-Mỗi nhóm cần có dữ liệu giống nhau về giá trị và semantics. Với Protobuf, tạo message từ schema; với JSON/CBOR, tạo object tương đương. Xác nhận round-trip cho kết quả nghiệp vụ giống nhau trước khi đo tốc độ.
+Each group must have identical values and semantics. For Protobuf, build messages from the schema; for JSON/CBOR, build equivalent objects. Verify round-trip business equivalence before measuring speed.
 
-### 9.2. Đo encode/decode riêng bằng JMH
+### 9.2. Isolating Encode/Decode with JMH
 
-JMH phù hợp để đo chi phí codec trong JVM. Ví dụ khung benchmark:
+JMH fits well for measuring codec cost inside the JVM. Example benchmark harness:
 
 ```java
 @State(Scope.Thread)
@@ -408,110 +408,110 @@ public class SerializationBenchmark {
 }
 ```
 
-`TelemetryDto`, `sampleDto()` và `toProtobuf(...)` là phần fixture của benchmark. Cần khai báo dependency JMH, Jackson CBOR và Protobuf tương ứng trong project benchmark. Ví dụ trên chỉ là khung; hãy kiểm tra compiler, generated class và phiên bản codec đang sử dụng.
+`TelemetryDto`, `sampleDto()`, and `toProtobuf(...)` are benchmark fixtures. Declare JMH, Jackson CBOR, and Protobuf dependencies in the benchmark project. This example is a skeleton; verify compilers, generated classes, and codec versions in use.
 
-Không tạo `ObjectMapper`, `CBORFactory` hoặc schema descriptor trong mỗi lần benchmark. Khởi tạo chúng ở setup để đo encode/decode thay vì đo chi phí tạo cấu hình. Dùng JMH Blackhole hoặc trả kết quả để tránh dead-code elimination; chạy profiler GC để đo allocation.
+Do not instantiate `ObjectMapper`, `CBORFactory`, or schema descriptors inside each benchmark invocation. Initialize them in setup to measure encode/decode rather than configuration construction. Use JMH `Blackhole` or return results to avoid dead-code elimination; run the GC profiler to measure allocations.
 
-### 9.3. Các chỉ số cần thu thập
+### 9.3. Metrics to Collect
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Encoded bytes/message | Kích thước sau serialization. |
-| Encode time/op | CPU/thời gian chuyển object thành bytes. |
-| Decode time/op | CPU/thời gian chuyển bytes thành object. |
-| Throughput | Số message xử lý mỗi giây. |
-| Allocation bytes/op | Lượng bộ nhớ cấp phát mỗi message. |
-| GC frequency/pause | Tác động của allocation tới garbage collection. |
-| p50/p95/p99 end-to-end | Độ trễ thật qua RSocket và transport. |
-| CPU và memory ở tải đồng thời | Chi phí khi nhiều stream/subscriber hoạt động. |
+| Encoded bytes/message | Size after serialization. |
+| Encode time/op | CPU/time to convert object to bytes. |
+| Decode time/op | CPU/time to convert bytes to object. |
+| Throughput | Messages processed per second. |
+| Allocation bytes/op | Memory allocated per message. |
+| GC frequency/pause | Impact of allocations on garbage collection. |
+| p50/p95/p99 end-to-end | Real latency over RSocket and transport. |
+| CPU and memory under concurrent load | Cost when many streams/subscribers are active. |
 
-Không chỉ báo cáo trung bình. Realtime thường nhạy với tail latency và GC pause; p95/p99 có thể quan trọng hơn throughput tối đa.
+Do not report averages alone. Realtime workloads are often sensitive to tail latency and GC pauses; p95/p99 can matter more than peak throughput.
 
-## 10. Benchmark tích hợp qua RSocket
+## 10. Integration Benchmarking Over RSocket
 
-JMH chỉ đo codec trong JVM, chưa đo toàn bộ đường truyền. Sau benchmark micro, chạy load test qua RSocket TCP và/hoặc WebSocket với cùng server, route, payload và concurrency.
+JMH only measures codecs inside the JVM, not the full transmission path. After microbenchmarking, run load tests over RSocket TCP and/or WebSocket with the same server, routes, payloads, and concurrency.
 
-Một kế hoạch kiểm thử:
+Test plan:
 
-1. Chạy JSON, CBOR và Protobuf trên cùng phiên bản JVM, CPU, heap và network.
-2. Dùng cùng tập payload và cùng số field có ý nghĩa.
-3. Dùng cùng transport, TLS, compression và RSocket interaction model.
-4. Tạo số lượng client/stream đồng thời gần production.
-5. Đo bytes trên wire, CPU, heap/direct memory, GC và latency p50/p95/p99.
-6. Chạy riêng Request-Response và Request-Stream/Channel vì pattern gửi/nhận khác nhau.
-7. Kiểm tra backpressure khi producer nhanh hơn consumer.
-8. Chạy warm-up đủ lâu, lặp nhiều lần và so sánh cùng điều kiện.
-9. Ghi lại phiên bản Spring, RSocket, Jackson, CBOR library, Protobuf runtime, JDK và cấu hình compression.
+1. Run JSON, CBOR, and Protobuf on the same JVM version, CPU, heap, and network.
+2. Use the same payload set and meaningful field count.
+3. Use the same transport, TLS, compression, and RSocket interaction model.
+4. Generate concurrent client/stream counts close to production.
+5. Measure wire bytes, CPU, heap/direct memory, GC, and p50/p95/p99 latency.
+6. Run Request-Response and Request-Stream/Channel separately due to distinct send/receive patterns.
+7. Verify backpressure when producer is faster than consumer.
+8. Warm up sufficiently, repeat multiple times, and compare under identical conditions.
+9. Record Spring, RSocket, Jackson, CBOR library, Protobuf runtime, JDK versions, and compression settings.
 
-Không so một JSON codec reflection chưa tối ưu với Protobuf generated code đã warm-up rồi kết luận khác biệt chỉ đến từ định dạng. Cần tối ưu hợp lý cả ba implementation và giữ semantics tương đương.
+Do not compare an unoptimized reflection-based JSON codec against warmed-up generated Protobuf code and claim the difference comes purely from the format. Tune all three implementations reasonably and keep semantics equivalent.
 
-### 10.1. Ví dụ bảng kết quả để điền sau khi đo
+### 10.1. Example Results Table to Fill After Measurement
 
-| Định dạng | Bytes/message | Encode µs/op | Decode µs/op | Allocation B/op | p99 end-to-end |
+| Format | Bytes/message | Encode µs/op | Decode µs/op | Allocation B/op | p99 end-to-end |
 |---|---:|---:|---:|---:|---:|
-| JSON | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| CBOR | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
-| Protobuf | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế |
+| JSON | Measure | Measure | Measure | Measure | Measure |
+| CBOR | Measure | Measure | Measure | Measure | Measure |
+| Protobuf | Measure | Measure | Measure | Measure | Measure |
 
-Không điền số benchmark giả định vào tài liệu. Kết quả cần được tạo từ payload và môi trường triển khai của hệ thống.
+Do not populate synthetic benchmark numbers into documentation. Results must come from your system's actual payloads and deployment environment.
 
-## 11. Ảnh hưởng của payload tới lựa chọn
+## 11. How Payload Characteristics Guide Format Selection
 
-| Đặc điểm workload | Lựa chọn nên thử trước | Lý do |
+| Workload characteristic | Option to benchmark first | Reason |
 |---|---|---|
-| API nội bộ, payload nhỏ, cần debug nhanh | JSON | Đơn giản và dễ quan sát; overhead có thể không đáng kể. |
-| Browser client đa dạng, contract thay đổi thường xuyên | JSON | Hệ sinh thái parser rộng và không cần code generation. |
-| Payload có binary data hoặc số liệu nhiều | CBOR hoặc Protobuf | Binary native, tránh Base64 và giảm text parsing. |
-| Nhiều service dùng schema ổn định, message rate cao | Protobuf | Field number, generated code và wire format gọn. |
-| Gateway/IoT cần format linh hoạt nhưng gọn | CBOR | Binary và không bắt buộc schema compiler. |
-| Đối tác bên ngoài cần khả năng đọc trực tiếp | JSON | Dễ tích hợp và debug qua nhiều nền tảng. |
-| Cần browser và backend dùng cùng Protobuf contract | Protobuf nếu có generated JS/runtime phù hợp | Giảm khác biệt schema nhưng tăng yêu cầu tooling ở browser. |
+| Internal APIs, small payloads, fast debugging needed | JSON | Simple and observable; overhead may be negligible. |
+| Diverse browser clients, frequently changing contracts | JSON | Broad parser ecosystem and no code generation required. |
+| Payloads with binary data or heavy numerics | CBOR or Protobuf | Native binary avoids Base64 and reduces text parsing. |
+| Many services sharing stable schemas, high message rates | Protobuf | Field numbers, generated code, and compact wire format. |
+| Gateways/IoT needing flexible yet compact format | CBOR | Binary without requiring a schema compiler. |
+| External partners needing direct readability | JSON | Easy cross-platform integration and debugging. |
+| Browsers and backend sharing a Protobuf contract | Protobuf if suitable generated JS/runtime exists | Reduces schema drift, though increases browser tooling requirements. |
 
-Đây là các lựa chọn để benchmark trước, không phải quy tắc cứng. Nếu JSON đã đáp ứng SLO và chi phí mạng thấp, chuyển sang binary có thể không đáng với chi phí schema, debug và tương thích.
+These are starting points for benchmarking, not rigid rules. If JSON already meets SLOs and network cost is low, migrating to binary may not justify the added schema, debugging, and compatibility overhead.
 
-## 12. Các sai lầm khi tối ưu serialization
+## 12. Common Serialization Optimization Mistakes
 
-- **Chọn Protobuf vì nghĩ luôn nhanh nhất:** kết quả phụ thuộc message shape, runtime và codec.
-- **Chỉ đo kích thước payload:** bỏ qua CPU, allocation, GC, TLS, framing và compression.
-- **So dữ liệu không tương đương:** field bị thiếu hoặc precision khác làm kết quả vô nghĩa.
-- **Tạo mapper mỗi request:** đo chi phí khởi tạo thay vì codec và tạo allocation không cần thiết.
-- **Bỏ qua field presence:** JSON `null`, field thiếu và Protobuf default có thể mang ý nghĩa khác nhau.
-- **Đổi field number Protobuf:** phá contract với client cũ.
-- **Dùng integer key CBOR không có schema quản lý:** giảm byte nhưng làm contract khó hiểu và dễ xung đột.
-- **Nén mọi message:** CPU và framing compression có thể lớn hơn lợi ích với payload nhỏ.
-- **Chỉ benchmark localhost:** bỏ qua proxy, TLS, WebSocket và concurrency production.
-- **Quên MIME type:** client gửi CBOR nhưng server decode JSON sẽ lỗi dù bytes được truyền thành công.
+- **Picking Protobuf assuming it is always fastest:** outcomes depend on message shape, runtime, and codecs.
+- **Measuring only payload size:** ignores CPU, allocations, GC, TLS, framing, and compression.
+- **Comparing non-equivalent data:** missing fields or differing precision invalidate comparisons.
+- **Creating mappers per request:** measures initialization cost instead of codec work and creates unnecessary allocations.
+- **Ignoring field presence:** JSON `null`, missing fields, and Protobuf defaults can carry different meanings.
+- **Changing Protobuf field numbers:** breaks contracts with older clients.
+- **Using CBOR integer keys without managed schemas:** saves bytes yet makes contracts opaque and prone to collisions.
+- **Compressing every message:** compression CPU and framing can exceed gains on small payloads.
+- **Benchmarking only on localhost:** ignores proxies, TLS, WebSocket, and production concurrency.
+- **Forgetting MIME types:** client sending CBOR while server decodes JSON fails even though bytes arrive intact.
 
-## 13. Bảo mật và giới hạn khi decode
+## 13. Security and Decoding Limits
 
-JSON, CBOR và Protobuf đều là định dạng dữ liệu, không phải cơ chế bảo mật. Dùng TLS để bảo vệ dữ liệu trên đường truyền và authentication/authorization để bảo vệ quyền truy cập. Binary không có nghĩa là dữ liệu được mã hóa hoặc đáng tin cậy.
+JSON, CBOR, and Protobuf are data formats, not security mechanisms. Use TLS to protect data in transit and authentication/authorization to enforce access control. Binary does not imply data is encrypted or trusted.
 
-Đối với payload không tin cậy:
+For untrusted payloads:
 
-- Giới hạn kích thước message và số phần tử lặp.
-- Giới hạn độ sâu nested object và số lượng map/array entry.
-- Đặt timeout cho decode/validation khi cần.
-- Kiểm tra range, enum, string length và business invariant sau decode.
-- Không deserialize thành class tùy ý hoặc bật polymorphic typing không kiểm soát.
-- Kiểm tra unknown field/unknown enum theo chính sách tương thích.
-- Theo dõi lỗi decode và tỷ lệ payload bị từ chối mà không log raw payload nhạy cảm.
+- Limit message size and repeated element counts.
+- Limit nested object depth and map/array entry counts.
+- Set decode/validation timeouts where needed.
+- Validate ranges, enums, string lengths, and business invariants after decoding.
+- Do not deserialize into arbitrary classes or enable uncontrolled polymorphic typing.
+- Check unknown fields/unknown enums per compatibility policy.
+- Track decode errors and rejected payload rates without logging sensitive raw payloads.
 
-Protobuf schema giúp xác định kiểu và field nhưng không thay thế validation nghiệp vụ. JSON/CBOR linh hoạt cũng cần giới hạn parser và input.
+Protobuf schemas enforce types and fields, yet do not replace business validation. Flexible JSON/CBOR also require parser and input bounds.
 
-## 14. Checklist trước khi chọn định dạng
+## 14. Pre-Selection Checklist
 
-- Đã xác định payload thực tế và tần suất gửi theo từng interaction model.
-- Đã đo kích thước sau codec và sau compression riêng biệt.
-- Đã đo encode/decode CPU, allocation, GC và p95/p99 latency.
-- Client và server thống nhất data MIME type trong RSocket SETUP.
-- `RSocketStrategies` có encoder/decoder tương ứng ở cả hai phía.
-- Metadata MIME type và routing metadata được giữ đúng contract riêng.
-- Schema/field evolution có quy tắc tương thích và kiểm thử version.
-- Browser client có parser/runtime phù hợp nếu dùng CBOR hoặc Protobuf.
-- Có giới hạn payload và parser cho dữ liệu không tin cậy.
-- Đã kiểm thử qua TCP/WebSocket và hạ tầng thực tế.
-- Chỉ chuyển định dạng khi lợi ích đo được đáp ứng mục tiêu hiệu năng hoặc vận hành.
+- Actual payloads and send rates identified per interaction model.
+- Post-codec size and post-compression size measured separately.
+- Encode/decode CPU, allocations, GC, and p95/p99 latency measured.
+- Client and server agree on data MIME type in RSocket SETUP.
+- `RSocketStrategies` configured with matching encoders/decoders on both sides.
+- Metadata MIME type and routing metadata kept on their own contract.
+- Schema/field evolution has compatibility rules and version testing.
+- Browser clients have appropriate parsers/runtimes if using CBOR or Protobuf.
+- Payload and parser limits enforced for untrusted input.
+- Tested over TCP/WebSocket and realistic infrastructure.
+- Switch formats only when measured gains serve performance or operational goals.
 
-## 15. Kết luận
+## 15. Conclusion
 
-JSON ưu tiên khả năng đọc, tích hợp và phát triển nhanh; CBOR cung cấp biểu diễn nhị phân linh hoạt với byte string native; Protobuf dùng schema và field number để tạo wire format gọn, phù hợp với contract ổn định và message rate cao. Kích thước và tốc độ thực tế phụ thuộc cấu trúc payload, codec, runtime, compression và transport. Trong RSocket, hãy cấu hình đúng data MIME type và codec ở cả client/server, giữ metadata MIME type riêng, rồi benchmark công bằng bằng JMH và load test qua transport thực. Chọn định dạng đáp ứng SLO với chi phí tương thích và vận hành thấp nhất, thay vì mặc định một định dạng luôn thắng.
+JSON prioritizes readability, integration, and rapid development; CBOR provides a flexible binary representation with native byte strings; Protobuf uses schemas and field numbers for a compact wire format suited to stable contracts and high message rates. Actual size and speed depend on payload structure, codecs, runtime, compression, and transport. In RSocket, configure the right data MIME type and codecs on both client and server, keep metadata MIME types separate, and benchmark fairly using JMH and load tests over real transports. Choose the format that meets SLOs with the lowest compatibility and operational cost, rather than assuming one format always wins.

@@ -1,77 +1,77 @@
-# Lựa chọn hàng đợi, workflow engine hoặc bộ điều khiển đối soát theo bài toán
+# Choosing a Queue, Workflow Engine, or Reconciliation Controller by Problem Type
 
-Trong **Internal Developer Platform (IDP)**, một nút **Create service**, **Provision database** hoặc **Deploy** trên cổng self-service có thể kích hoạt nhiều công việc phía sau: tạo repository từ template, kiểm tra chính sách, cấp tài nguyên, cấu hình pipeline, triển khai ứng dụng và chờ hệ thống đích hội tụ. Vì các tác vụ này có thể kéo dài, thất bại hoặc phải thực hiện lại, IDP cần cơ chế xử lý bất đồng bộ.
+In an **Internal Developer Platform (IDP)**, a **Create service**, **Provision database**, or **Deploy** button on the self-service portal can trigger many background tasks: creating a repository from a template, checking policies, provisioning resources, configuring pipelines, deploying applications, and waiting for target systems to converge. Because these tasks can be long-running, fail, or need retries, an IDP needs asynchronous execution mechanisms.
 
-Ở phạm vi mô-đun **`DEVOPS_INTERNAL_DEVELOPER_PLATFORM`**, mục tiêu không chỉ là chọn công nghệ tạo job. IDP là một **sản phẩm nội bộ**: lập trình viên phải biết yêu cầu của mình đã đến đâu, khi nào cần hành động, kết quả có thể tin cậy đến mức nào và ai chịu trách nhiệm khi hệ thống lệch trạng thái. Cần lựa chọn mô hình phù hợp với service catalog, template, self-service API, chính sách bảo vệ, vận hành nền tảng và các chỉ số trải nghiệm developer.
+Within the **`DEVOPS_INTERNAL_DEVELOPER_PLATFORM`** module, the goal is not merely choosing a job-execution technology. An IDP is an **internal product**: developers must know where their request stands, when action is needed, how reliable the outcome is, and who is responsible when the system drifts out of state. The chosen model must align with the service catalog, templates, self-service API, policy guardrails, platform operations, and developer experience metrics.
 
-Ba công cụ thường được xem xét là:
+Three tools are commonly considered:
 
-- **Hàng đợi và worker (queue + worker):** truyền tín hiệu có việc cần làm, phân phối tải và chạy những tác vụ tương đối độc lập.
-- **Workflow engine:** quản lý tiến trình nhiều bước, các trạng thái chờ, retry, timeout và lịch sử thực thi có thể phục hồi.
-- **Bộ điều khiển đối soát (reconciliation controller):** liên tục so sánh **trạng thái mong muốn** với **trạng thái quan sát được**, rồi thực hiện hành động để thu hẹp sai lệch.
+- **Queue and workers (queue + worker):** transmit signals that work needs to be done, distribute load, and run relatively independent tasks.
+- **Workflow engine:** manage multi-step processes, wait states, retries, timeouts, and recoverable execution history.
+- **Reconciliation controller:** continuously compare **desired state** against **observed state**, then take action to close the gap.
 
-**Ba mô hình không loại trừ nhau.** Một IDP có thể dùng queue để phát sự kiện, workflow engine để điều phối quy trình cấp dịch vụ, rồi dùng controller để duy trì tài nguyên sau khi được tạo. Quyết định đúng bắt đầu bằng việc nhận diện *loại bài toán và nguồn chân lý của trạng thái*, trước khi chọn sản phẩm hoặc thư viện.
+**These three models are not mutually exclusive.** An IDP can use a queue to emit events, a workflow engine to orchestrate service onboarding, and a controller to maintain resources after creation. Making the right choice starts by identifying *the problem type and the source of truth for state* before picking a product or library.
 
-## 1. Ba câu hỏi xác định mô hình
+## 1. Three questions that determine the model
 
-Xét ba yêu cầu có vẻ giống nhau trên giao diện:
+Consider three requests that look similar in the UI:
 
-1. **“Quét image sau khi build.”** Mỗi image digest kích hoạt một công việc quét bảo mật. Có thể thêm worker để xử lý nhiều image song song. Nếu quét lỗi tạm thời, có thể thử lại; sau khi có kết quả, công việc kết thúc.
-2. **“Tạo dịch vụ mới cho một nhóm.”** Quy trình tạo repository, thiết lập CI, yêu cầu phê duyệt production database, cấp tài nguyên rồi chờ xác nhận có thể kéo dài hàng giờ hoặc hàng ngày. Các bước có phụ thuộc và cần nhớ bước nào đã hoàn thành.
-3. **“Luôn giữ ứng dụng có 3 replica và cấu hình chuẩn.”** Sau khi cấu hình đích được lưu, tài nguyên có thể bị xóa hoặc chỉnh tay. Hệ thống cần phát hiện và sửa sai lệch trong suốt vòng đời ứng dụng, không chỉ vào thời điểm nhận yêu cầu.
+1. **"Scan an image after build."** Each image digest triggers a security scan job. More workers can be added to scan many images in parallel. If a scan fails transiently, it can be retried; once results arrive, the job finishes.
+2. **"Create a new service for a team."** Creating a repository, setting up CI, requesting production database approval, provisioning resources, and waiting for confirmation can span hours or days. Steps have dependencies, and the system must remember which steps finished.
+3. **"Keep the application at 3 replicas with standard configuration."** After the target configuration is saved, resources may be deleted or edited manually. The system must detect and fix drift throughout the application's lifecycle, not just at request intake time.
 
-Trường hợp thứ nhất nghiêng về **queue**, thứ hai nghiêng về **workflow**, thứ ba nghiêng về **controller**. Khác biệt cốt lõi là công việc muốn **hoàn thành một lần**, **đi qua một chuỗi bước có trạng thái** hay **duy trì một bất biến theo thời gian**.
+The first case leans toward a **queue**, the second toward a **workflow**, and the third toward a **controller**. The core distinction is whether the work aims to **complete once**, **progress through a stateful sequence of steps**, or **maintain an invariant over time**.
 
-| Tiêu chí | Queue + worker | Workflow engine | Reconciliation controller |
+| Criterion | Queue + worker | Workflow engine | Reconciliation controller |
 | --- | --- | --- | --- |
-| Câu hỏi trọng tâm | “Ai sẽ xử lý công việc này?” | “Quy trình đang ở bước nào, tiếp tục thế nào?” | “Thực tế đã khớp trạng thái mong muốn chưa?” |
-| Dữ liệu trung tâm | Job/event và kết quả | Workflow instance, lịch sử bước, timer/signal | Desired state, observed state, điều kiện hội tụ |
-| Kiểu công việc mạnh nhất | Độc lập, có thể chạy lại, tải cao | Nhiều bước, phụ thuộc, chờ lâu, phê duyệt | Tài nguyên sống lâu, cần sửa drift |
-| Kích hoạt | Message, outbox event, lịch chạy | Request, event/signal, lịch/timer | Thay đổi desired state, event/watch, resync |
-| Sau khi “xong” | Job kết thúc | Workflow instance kết thúc | Controller vẫn đối soát khi tài nguyên còn tồn tại |
-| Retry | Ở worker/broker hoặc job store | Theo từng bước/activity với policy | Requeue hoặc lần đối soát kế tiếp |
-| Trạng thái tiến trình | Tự thiết kế job state machine | Engine lưu lịch sử tiến trình | `status`/conditions phản ánh mức độ hội tụ |
-| Điểm cần chú ý | At-least-once, trùng lặp, DLQ, thứ tự | Versioning, lịch sử dài, side effect, bù trừ | Idempotency, drift, vòng lặp, resource ownership |
-| Độ phức tạp vận hành | Thường thấp hơn nếu đã có broker | Cao hơn do engine, worker, history, versioning | Cao hơn do watch/cache, RBAC, CRD, reconcile loop |
-| Không phù hợp khi | Phải tự mã hóa quá nhiều bước chờ | Chỉ cần một job độc lập rất đơn giản | Không có trạng thái mong muốn cần duy trì |
+| Core question | "Who will process this task?" | "Which step is the process on, and how should it continue?" | "Does reality match the desired state yet?" |
+| Central data | Job/event and outcome | Workflow instance, step history, timers/signals | Desired state, observed state, convergence conditions |
+| Best-fit workload | Independent, retryable, high-throughput | Multi-step, dependent, long-waiting, approvals | Long-lived resources needing drift correction |
+| Trigger | Message, outbox event, schedule | Request, event/signal, schedule/timer | Desired state change, event/watch, resync |
+| After "completion" | Job ends | Workflow instance ends | Controller keeps reconciling while the resource exists |
+| Retries | In worker/broker or job store | Per step/activity with policy | Requeue or next reconciliation pass |
+| Progress state | Custom job state machine | Engine stores execution history | `status`/conditions reflect convergence level |
+| Watch out for | At-least-once, duplicates, DLQ, ordering | Versioning, long history, side effects, compensation | Idempotency, drift, loops, resource ownership |
+| Operational complexity | Usually lower if a broker already exists | Higher due to engine, workers, history, versioning | Higher due to watch/cache, RBAC, CRDs, reconcile loops |
+| Poor fit when | Encoding too many waiting steps manually | Only a single simple independent job is needed | There is no desired state to maintain |
 
-Bảng phản ánh **đặc trưng thiết kế**, không phải ranh giới tuyệt đối. Queue có thể xử lý pipeline qua nhiều job, workflow engine có thể tạo tài nguyên Kubernetes, controller có thể điều phối từng bước. Vấn đề là mức độ công sức để giữ đúng tính chất của bài toán khi hệ thống gặp lỗi.
+This table reflects **design characteristics**, not absolute boundaries. A queue can chain pipelines across multiple jobs, a workflow engine can create Kubernetes resources, and a controller can coordinate multi-step logic. The real question is how much effort it takes to preserve the problem's semantics when failures happen.
 
-## 2. Tư duy lựa chọn theo vòng đời và nguồn chân lý
+## 2. Selecting by lifecycle and source of truth
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu: một khả năng self-service của IDP"] --> B{"Tài nguyên phải liên tục hội tụ về trạng thái mong muốn?"}
-    B -->|Có| C["Chọn reconciliation controller làm cơ chế duy trì trạng thái"]
-    B -->|Không| D{"Có nhiều bước phụ thuộc, chờ phê duyệt hoặc timer dài?"}
-    D -->|Có| E["Chọn workflow engine để điều phối"]
-    D -->|Không| F{"Tác vụ độc lập, chạy lại được, cần phân phối tải?"}
-    F -->|Có| G["Chọn queue + worker"]
-    F -->|Không| H["Xem lại bài toán: có thật sự cần bất đồng bộ?"]
-    C --> I{"Có bước onboarding/phê duyệt trước khi tạo desired state?"}
-    I -->|Có| J["Kết hợp workflow tạo/đổi desired state; controller duy trì"]
-    I -->|Không| K["API ghi desired state; controller đối soát"]
+    A["Start: an IDP self-service capability"] --> B{"Must the resource continuously converge to desired state?"}
+    B -->|Yes| C["Choose a reconciliation controller to maintain state"]
+    B -->|No| D{"Are there dependent steps, approvals, or long timers?"}
+    D -->|Yes| E["Choose a workflow engine for orchestration"]
+    D -->|No| F{"Independent, retryable task needing load distribution?"}
+    F -->|Yes| G["Choose queue + worker"]
+    F -->|No| H["Re-examine problem: is async really needed?"]
+    C --> I{"Are onboarding/approval steps needed before creating desired state?"}
+    I -->|Yes| J["Combine workflow to create/update desired state; controller maintains it"]
+    I -->|No| K["API writes desired state; controller reconciles"]
 ~~~
 
-Hãy trả lời bốn câu trước khi tạo repository hoặc chọn công cụ:
+Answer four questions before creating a repository or choosing tools:
 
-- **Đích thành công là gì?** Job trả kết quả một lần, một quy trình hoàn tất, hay tài nguyên luôn hội tụ?
-- **Trạng thái có thể kéo dài bao lâu?** Vài giây/phút, nhiều ngày vì người phê duyệt, hay suốt vòng đời service?
-- **Ai là nguồn chân lý?** Bản ghi job, lịch sử workflow hay khai báo desired state trong Git/CRD/database?
-- **Điều gì xảy ra khi hệ thống đích thay đổi ngoài luồng?** Không làm gì, khởi động yêu cầu mới, hay tự đối soát lại?
+- **What defines success?** A job returning a one-off result, a process completing, or a resource staying converged?
+- **How long can state last?** Seconds/minutes, days waiting for approvers, or the entire service lifecycle?
+- **Who is the source of truth?** A job record, workflow history, or a desired-state declaration in Git/CRD/database?
+- **What happens when the target changes out-of-band?** Do nothing, trigger a new request, or reconcile automatically?
 
-Không thể quyết định chỉ từ thời lượng chạy. Một task quét image mất 30 phút vẫn có thể phù hợp queue nếu độc lập và chạy lại an toàn. Một quy trình chờ phê duyệt 2 ngày không nên giữ một worker chiếm slot trong suốt thời gian đợi. Một Deployment hội tụ sau 15 giây vẫn cần controller nếu mục tiêu là **giữ** trạng thái đó trong nhiều tháng.
+Duration alone does not decide. A 30-minute image scan still fits a queue if it is independent and safe to rerun. A process waiting 2 days for approval must not hold a worker slot idle the entire time. A Deployment that converges in 15 seconds still needs a controller if the goal is to **keep** that state for months.
 
-## 3. Hàng đợi và worker: phân phối công việc độc lập
+## 3. Queue and workers: distributing independent work
 
-### Khi nào chọn?
+### When to choose it?
 
-Queue là lựa chọn tốt cho những tác vụ có **đầu vào rõ, đầu ra rõ**, tương đối độc lập với nhau và có thể retry theo chính sách đơn giản:
+A queue is a good fit for tasks with **clear inputs and clear outputs**, relatively independent of one another, and retryable under straightforward policies:
 
-- Quét image theo digest; kiểm tra license hoặc SBOM sau build.
-- Tạo báo cáo chi phí theo namespace; đồng bộ một bản ghi service catalog.
-- Chạy một tác vụ cấu hình đã được phê duyệt và có thể kiểm tra kết quả.
-- Gửi thông báo công việc hoặc tạo artifact, với cơ chế chống gửi trùng phù hợp.
+- Scanning images by digest; checking licenses or SBOMs after build.
+- Generating nightly per-namespace cost reports; syncing a service catalog record.
+- Running a pre-approved configuration task whose outcome can be verified.
+- Sending job notifications or building artifacts, with appropriate deduplication.
 
 ~~~mermaid
 sequenceDiagram
@@ -79,29 +79,29 @@ sequenceDiagram
     participant API as Self-service API
     participant DB as Job store / outbox
     participant Queue as Broker
-    participant Worker as Worker quyền giới hạn
-    participant Target as Hệ thống đích
+    participant Worker as Least-privilege worker
+    participant Target as Target system
 
     Developer->>API: POST /scans (image digest, idempotency key)
-    API->>DB: Transaction: ghi job + outbox
+    API->>DB: Transaction: write job + outbox
     API-->>Developer: 202 Accepted + jobId
-    DB-->>Queue: Outbox relay publish jobId
-    Queue->>Worker: Giao jobId
-    Worker->>DB: Claim lease, đọc job
-    Worker->>Target: Quét image theo chính sách
-    Target-->>Worker: Kết quả
-    Worker->>DB: Lưu kết quả SUCCEEDED / FAILED
-    Worker-->>Queue: Ack sau khi lưu bền vững
+    DB-->>Queue: Outbox relay publishes jobId
+    Queue->>Worker: Deliver jobId
+    Worker->>DB: Claim lease, read job
+    Worker->>Target: Scan image per policy
+    Target-->>Worker: Result
+    Worker->>DB: Persist SUCCEEDED / FAILED
+    Worker-->>Queue: Ack after durable write
     Developer->>API: GET /jobs/{jobId}
-    API->>DB: Đọc job có kiểm tra quyền
-    API-->>Developer: Trạng thái và kết quả
+    API->>DB: Read job with authz check
+    API-->>Developer: Status and result
 ~~~
 
-**Lưu ý:** broker thường bảo đảm việc **giao** message theo hợp đồng của nó; broker không tự bảo đảm rằng side effect bên ngoài chạy chính xác một lần. Thiết kế ứng dụng phải dự phòng message bị phát lặp, worker crash hoặc việc đích đã xong nhưng chưa ack. Chính sách retry cần gắn với cả loại lỗi và độ an toàn của thao tác.
+**Note:** a broker typically guarantees message **delivery** under its contract; it does not guarantee external side effects execute exactly once. Application design must account for duplicate deliveries, worker crashes, or target completion before ack. Retry policies must reflect both error category and operation safety.
 
-### Job store và transactional outbox
+### Job store and transactional outbox
 
-Một thiết kế vững chắc giữ **job store là nguồn chân lý**, queue chuyển tham chiếu `jobId`. API ghi job và sự kiện outbox **trong một transaction** để không mất công việc khi tiến trình API dừng giữa việc ghi database và publish message.
+A solid design keeps the **job store as the source of truth** while the queue carries `jobId` references. The API writes the job and outbox event **in a single transaction** so work is never lost if the API process crashes between writing the database and publishing the message.
 
 ~~~sql
 BEGIN;
@@ -120,26 +120,26 @@ VALUES
 COMMIT;
 ~~~
 
-Đây là SQL minh họa; triển khai thực tế cần ràng buộc unique theo phạm vi tenant/chủ thể và idempotency key, transaction isolation phù hợp, index và cơ chế cleanup. Relay đọc outbox để publish; nếu publish đã thành công nhưng relay chưa đánh dấu, message có thể xuất hiện lại, và worker phải chấp nhận điều đó.
+This SQL is illustrative; a real implementation needs a unique constraint scoped by tenant/subject and idempotency key, appropriate transaction isolation, indexes, and cleanup. The relay reads the outbox to publish; if publishing succeeds before the relay marks it sent, the message may reappear, and workers must tolerate that.
 
-Message nên tối giản:
+Messages should stay minimal:
 
 ~~~json
 {"schemaVersion": 1, "jobId": "job_scan_73d"}
 ~~~
 
-Worker lấy dữ liệu đã chuẩn hóa từ job store, xác thực loại job, điều kiện chính sách và quyền tenant trước khi thực thi. **Không** nhét token người dùng, kubeconfig hay lệnh shell tự do vào message.
+Workers fetch normalized data from the job store and validate job type, policy conditions, and tenant permissions before executing. **Never** put user tokens, kubeconfigs, or arbitrary shell commands inside messages.
 
-### Claim, retry và dead-letter
+### Claim, retry, and dead-letter
 
-Worker cần *claim* bằng thao tác lưu trữ có điều kiện và dùng lease/fencing token để nhiều worker không cùng ghi trạng thái. Mã giả:
+Workers should *claim* via conditional storage operations and use leases/fencing tokens so multiple workers do not overwrite state concurrently. Pseudocode:
 
 ~~~python
 async def consume(message):
     ref = parse_versioned_job_reference(message)
     lease = await jobs.try_claim(ref.job_id)
     if not lease:
-        return  # Job đã hoàn thành hoặc có worker khác giữ lease.
+        return  # Job already completed or another worker holds the lease.
 
     try:
         job = lease.job
@@ -152,46 +152,46 @@ async def consume(message):
         await jobs.fail_if_lease_owner(job.id, lease.token, exc.safe_code)
 ~~~
 
-Cần phân loại lỗi: lỗi mạng tạm thời có thể retry với exponential backoff và jitter; `POLICY_DENIED`, payload sai hoặc tài nguyên bị cấm nên dừng. Job vượt deadline hoặc số lần thử phải chuyển sang trạng thái cuối/DLQ được vận hành và kiểm soát re-drive. Timeout của một API call **không chứng minh** side effect chưa xảy ra; worker phải kiểm tra hệ thống đích trước khi lặp lại.
+Errors must be classified: transient network errors can retry with exponential backoff and jitter; `POLICY_DENIED`, invalid payloads, or forbidden resources should stop. Jobs exceeding their deadline or attempt limit must move to a terminal state/DLQ with ownership and controlled re-drive. An API call timeout **does not prove** the side effect did not occur; workers must inspect the target system before retrying.
 
-**Giới hạn của queue:** nếu một quy trình có 12 bước, 3 sự kiện callback, 2 lần phê duyệt và cơ chế bù trừ, tự nối nhiều queue, bảng trạng thái và timer có thể biến ứng dụng thành một workflow engine tự chế. Lúc đó cần cân nhắc mô hình thứ hai.
+**Queue limits:** if a flow has 12 steps, 3 callbacks, 2 approvals, and compensation logic, wiring multiple queues, state tables, and timers manually turns the application into a homegrown workflow engine. At that point, consider the second model.
 
-## 4. Workflow engine: điều phối quy trình nhiều bước và chờ lâu
+## 4. Workflow engine: orchestrating multi-step and long-waiting processes
 
-### Khi nào chọn?
+### When to choose it?
 
-Workflow engine phù hợp khi IDP cần **nhớ vị trí của quy trình**, chờ sự kiện, thực hiện các bước có phụ thuộc, retry từng bước và khôi phục sau khi worker/process khởi động lại.
+A workflow engine fits when the IDP needs to **remember where a process is**, wait for events, execute dependent steps, retry per step, and recover across worker/process restarts.
 
-Một yêu cầu **Create service từ template** có thể gồm:
+A **Create service from template** request might involve:
 
-1. Xác thực quyền tạo service theo nhóm và tên dịch vụ.
-2. Dựng repository từ template chuẩn.
-3. Đăng ký service catalog và chủ sở hữu.
-4. Thiết lập pipeline hoặc cấu hình GitOps.
-5. Chờ phê duyệt production database; có thể mất nhiều ngày.
-6. Khi phê duyệt hợp lệ, yêu cầu cấp tài nguyên.
-7. Chờ tài nguyên đạt trạng thái `Ready`.
-8. Xuất đường dẫn repository, pipeline và thông tin môi trường về portal.
+1. Validating service creation permission for the team and service name.
+2. Scaffolding a repository from a standard template.
+3. Registering the service catalog entry and owner.
+4. Setting up the pipeline or GitOps configuration.
+5. Waiting for production database approval, which can take days.
+6. Once approved, submitting a resource provisioning request.
+7. Waiting for the resource to reach `Ready`.
+8. Exposing the repository URL, pipeline, and environment details back to the portal.
 
-Các bước có thời gian chờ và loại lỗi khác nhau. Một workflow engine cho phép tách **logic điều phối** khỏi **activity thực hiện tác động**. Activity chạy bằng worker có quyền riêng; workflow không nên chứa secret hoặc lời gọi API tùy ý từ người dùng.
+Steps have different timeouts and failure modes. A workflow engine separates **orchestration logic** from **side-effect activities**. Activities run on workers with dedicated permissions; workflows must not embed secrets or arbitrary user-supplied API calls.
 
 ~~~mermaid
 flowchart TD
-    S["CreateService workflow"] --> V["Kiểm tra policy và template"]
-    V --> R["Activity: tạo repository"]
-    R --> C["Activity: đăng ký catalog"]
-    C --> A{"Production DB cần phê duyệt?"}
-    A -->|Có| H["Chờ signal phê duyệt có thời hạn"]
-    A -->|Không| P["Activity: ghi yêu cầu cấp tài nguyên"]
-    H -->|Được duyệt| P
-    H -->|Từ chối / quá hạn| F["Đóng workflow, lưu trạng thái và hành động khắc phục"]
-    P --> W["Chờ tài nguyên Ready"]
-    W --> D["Hoàn tất và trả thông tin truy cập"]
+    S["CreateService workflow"] --> V["Check policy and template"]
+    V --> R["Activity: create repository"]
+    R --> C["Activity: register catalog"]
+    C --> A{"Production DB needs approval?"}
+    A -->|Yes| H["Wait for bounded approval signal"]
+    A -->|No| P["Activity: submit resource request"]
+    H -->|Approved| P
+    H -->|Rejected / expired| F["Close workflow, store status and remediation"]
+    P --> W["Wait for resource Ready"]
+    W --> D["Complete and return access details"]
 ~~~
 
-### Mã giả một workflow bền vững
+### Pseudocode for a durable workflow
 
-Ví dụ dưới đây là **mã giả độc lập công nghệ**. `workflow.call_activity`, `workflow.wait_for_signal` và `workflow.wait_for_condition` tượng trưng cho năng lực phải được ánh xạ sang API cụ thể của engine được chọn.
+The example below is **technology-agnostic pseudocode**. `workflow.call_activity`, `workflow.wait_for_signal`, and `workflow.wait_for_condition` represent capabilities that must be mapped to the chosen engine's API.
 
 ~~~python
 async def create_service_workflow(request):
@@ -242,51 +242,51 @@ async def create_service_workflow(request):
     return {"status": "SUCCEEDED", "repository": repository}
 ~~~
 
-Đầu vào yêu cầu dùng định danh ổn định; mỗi activity có cách lặp lại an toàn. Cần kiểm tra policy và hiệu lực phê duyệt **ngay trước** bước tác động có quyền cao, vì quyền có thể thay đổi trong lúc workflow chờ. Signal phê duyệt phải xác thực người phê duyệt, quyền phê duyệt và gắn với đúng workflow; không chấp nhận tín hiệu từ một caller chỉ biết workflow ID.
+Request inputs use stable identifiers; each activity has a safe way to repeat. Policy and approval validity must be checked **immediately before** high-privilege steps because permissions can change while the workflow waits. Approval signals must authenticate the approver, verify approval authority, and bind to the exact workflow; never accept signals from a caller that only knows the workflow ID.
 
-### Những đặc trưng cần hiểu trước khi dùng
+### Characteristics to understand before adopting
 
-- **Durable progress:** engine lưu đủ trạng thái/lịch sử để quy trình tiếp tục sau restart. Cách thực thi khác nhau theo engine, không mặc định có một worker liên tục chạy.
-- **Timer và signal:** có thể chờ hàng giờ/ngày mà không giữ kết nối HTTP hoặc chiếm một worker đang chạy; nguồn tín hiệu phải được xác thực.
-- **Retry theo activity:** bước tạo repository và bước kiểm tra `Ready` có thể có timeout, số lần thử và logic bù trừ khác nhau.
-- **Lịch sử, versioning và replay:** nhiều engine tái dựng tiến trình từ event history; những thay đổi không tương thích trong workflow code có thể làm lỗi instance đang chạy. Cần chiến lược versioning, patch/migration hoặc giữ worker tương thích.
-- **Bù trừ (compensation):** khi các side effect thuộc nhiều hệ thống không chung một transaction, có thể cần Saga. Ví dụ thất bại khi tạo pipeline có thể đánh dấu repository cần cleanup, nhưng xóa repository không phải lúc nào cũng là bù trừ an toàn nếu người dùng đã đẩy commit.
-- **Cancellation và deadline:** yêu cầu hủy không làm biến mất các thao tác đã thành công. Cần xác định hành động nào có thể ngừng và trạng thái nào vẫn phải đối soát tiếp.
+- **Durable progress:** the engine persists enough state/history for execution to resume after restarts. Execution mechanics vary by engine; do not assume a single worker stays continuously running.
+- **Timers and signals:** workflows can wait hours/days without holding an HTTP connection or occupying a live worker; signal sources must be authenticated.
+- **Per-activity retries:** creating a repository and polling `Ready` can have different timeouts, attempt caps, and compensation logic.
+- **History, versioning, and replay:** many engines reconstruct progress from event history; incompatible changes in workflow code can break in-flight instances. You need a versioning, patching/migration, or worker-compatibility strategy.
+- **Compensation:** when side effects span multiple systems outside a single transaction, Sagas may be needed. For example, failing to create a pipeline might mark a repository for cleanup, though deleting a repository is not always safe compensation if users have already pushed commits.
+- **Cancellation and deadlines:** a cancel request does not erase already succeeded actions. You must define which actions can stop and which states still require reconciliation.
 
-**Điểm dễ nhầm:** “Workflow chạy bền vững” không đồng nghĩa “mọi activity exactly-once”. Activity vẫn có thể được thực hiện lại nếu worker chết ở ranh giới lưu kết quả. Mỗi tác động ra bên ngoài phải idempotent, có khóa thao tác hoặc có cách phát hiện đã làm.
+**Common misconception:** "durable workflow" does not mean "every activity is exactly-once". An activity can still rerun if a worker dies at the result-commit boundary. Every external effect must be idempotent, locked by operation key, or detectable as already done.
 
-### Khi không nên dùng workflow engine?
+### When should you avoid a workflow engine?
 
-Nếu mỗi request chỉ là một tác vụ quét độc lập có một kết quả, việc thêm engine, event history, versioning và runtime riêng có thể tốn công hơn giá trị thu được. Ngược lại, nếu nguồn chân lý cuối là một khai báo “cần 3 replica” tồn tại lâu dài, workflow một lần chỉ đạt trạng thái ban đầu và **không tự giải quyết drift phát sinh sau khi instance kết thúc**.
+If every request is an independent scan job with a single output, adding an engine, event history, versioning, and separate runtime can cost more than it returns. Conversely, if the ultimate source of truth is a long-lived declaration like "keep 3 replicas," a one-shot workflow only achieves the initial state and **will not automatically resolve drift after the instance completes**.
 
-## 5. Reconciliation controller: giữ tài nguyên hội tụ theo desired state
+## 5. Reconciliation controller: keeping resources converged to desired state
 
-### Khi nào chọn?
+### When to choose it?
 
-Controller phù hợp khi IDP quản lý một **tài nguyên tồn tại lâu dài**, ví dụ:
+A controller fits when the IDP manages a **long-lived resource**, such as:
 
-- `AppService`: service phải có namespace, Deployment, Service, policy và quota đúng cấu hình.
-- `ManagedDatabase`: một cơ sở dữ liệu phải duy trì tier, phiên bản, hạn mức và trạng thái sẵn sàng theo khai báo được cho phép.
-- `PreviewEnvironment`: môi trường tạm phải tồn tại khi yêu cầu còn hiệu lực và được dọn khi hết hạn.
+- `AppService`: a service must keep its namespace, Deployment, Service, policies, and quotas properly configured.
+- `ManagedDatabase`: a database must maintain its tier, version, limits, and readiness according to an allowed declaration.
+- `PreviewEnvironment`: an ephemeral environment must exist while valid and be cleaned up upon expiration.
 
-Người dùng hoặc workflow ghi **desired state**; controller đọc trạng thái thực tế, tính độ lệch và hành động hội tụ. Khi người khác chỉnh tay một thuộc tính được controller sở hữu hoặc một tài nguyên bị xóa, controller có thể đưa nó về cấu hình mong muốn vào lần đối soát kế tiếp.
+A user or workflow writes **desired state**; the controller reads actual state, computes the diff, and acts to converge. When someone manually edits a controller-owned field or deletes a resource, the controller can restore the desired configuration on the next reconciliation pass.
 
 ~~~mermaid
 flowchart LR
-    U["Developer / GitOps / Workflow"] --> S["Desired state: CRD hoặc database"]
+    U["Developer / GitOps / Workflow"] --> S["Desired state: CRD or database"]
     S --> C["Reconcile loop"]
     O["Observed state: K8s / cloud API"] --> C
-    C --> P{"Có sai lệch?"}
-    P -->|Có| X["Áp thay đổi được phép, có idempotency"]
+    C --> P{"Any drift?"}
+    P -->|Yes| X["Apply allowed changes idempotently"]
     X --> O
-    P -->|Không| K["Cập nhật status / Ready condition"]
+    P -->|No| K["Update status / Ready condition"]
     K --> S
     O -. watch / resync .-> C
 ~~~
 
-Trong Kubernetes, mô hình này thường được hiện thực bằng **Custom Resource Definition (CRD) và controller/operator**. Tuy nhiên reconciliation không giới hạn ở Kubernetes: một dịch vụ quản trị tài nguyên có database làm nguồn chân lý cũng có thể chạy vòng đối soát theo nguyên tắc tương tự.
+In Kubernetes, this pattern is commonly implemented with **Custom Resource Definitions (CRDs) and controllers/operators**. However, reconciliation is not limited to Kubernetes: a resource-management service backed by a database as the source of truth can run the same reconciliation loop principles.
 
-### Ví dụ tài nguyên khai báo cho IDP
+### Example declarative resource for an IDP
 
 ~~~yaml
 apiVersion: platform.example.internal/v1alpha1
@@ -301,9 +301,9 @@ spec:
   exposure: internal
 ~~~
 
-Đây là CRD **minh họa**, không phải tài nguyên Kubernetes có sẵn. API server chỉ nhận nó nếu nền tảng đã đăng ký CRD tương ứng. Cấu hình sản xuất cần validation schema, defaulting và admission/policy thích hợp, đồng thời không cho phép người dùng tự vượt giới hạn của tenant.
+This is an **illustrative** CRD, not a built-in Kubernetes resource. The API server only accepts it if the platform has registered the corresponding CRD. Production setups require schema validation, defaulting, and appropriate admission/policy controls, preventing users from bypassing tenant limits.
 
-Controller có thể ghi `status` như sau:
+The controller can write `status` like this:
 
 ~~~yaml
 status:
@@ -317,15 +317,15 @@ status:
   observedImage: "registry.example.internal/orders-api@sha256:<digest>"
 ~~~
 
-`metadata.generation` tăng khi desired state thay đổi; `status.observedGeneration` cho biết controller đã xem xét phiên bản cấu hình nào. Người dùng cần đối chiếu **condition Ready và observedGeneration** với phiên bản hiện tại, thay vì coi `Ready=True` cũ là bằng chứng cấu hình mới đã được triển khai.
+`metadata.generation` increments whenever desired state changes; `status.observedGeneration` shows which configuration version the controller has processed. Consumers must compare the **Ready condition and observedGeneration** against the current generation instead of treating an old `Ready=True` as proof the new configuration was deployed.
 
-### Mẫu vòng đối soát
+### Reconciliation loop pattern
 
 ~~~python
 async def reconcile(key):
     desired = await api.get_app_service(key)
     if desired is None:
-        return  # Tài nguyên đã không còn, tùy cơ chế cleanup.
+        return  # Resource no longer exists, handle cleanup as configured.
 
     if desired.metadata.deletion_timestamp:
         await cleanup_managed_resources_safely(desired)
@@ -349,38 +349,38 @@ async def reconcile(key):
     )
 ~~~
 
-Hàm `ensure_*` phải **idempotent**: chạy lại với desired state không đổi không được tạo thêm tài nguyên ngoài ý muốn. Controller cần gắn nhãn/owner reference phù hợp, tuân theo cơ chế cập nhật trường được sở hữu và tránh ghi đè thuộc tính do các controller khác quản lý.
+`ensure_*` functions must be **idempotent**: running again with unchanged desired state must not create extra unintended resources. The controller should attach appropriate labels/owner references, follow field-ownership rules, and avoid overwriting fields managed by other controllers.
 
-Một controller có thể bị gọi nhiều lần, nhận event trùng, dùng cache chưa kịp cập nhật hoặc bị lỗi mạng. Vì thế mỗi lần reconcile phải tự đọc đủ trạng thái cần thiết và có thể chạy lại. Watch giúp phản ứng nhanh; **resync hoặc requeue định kỳ** xử lý trường hợp bỏ lỡ event và kiểm tra drift, với tần suất phù hợp tránh gây tải.
+A controller may be invoked repeatedly, receive duplicate events, read a slightly stale cache, or hit transient network errors. Therefore each reconcile pass must read sufficient current state and be safe to re-run. Watches enable fast reaction; **periodic resyncs or requeues** cover missed events and drift checks at a frequency tuned to avoid overload.
 
-### Finalizer, xóa tài nguyên và ranh giới quyền
+### Finalizers, deletion, and privilege boundaries
 
-Khi xóa `AppService`, cần quyết định cleanup theo chính sách: tài nguyên nào thuộc sở hữu IDP, tài nguyên nào phải giữ để bảo vệ dữ liệu. **Finalizer** cho phép controller hoàn tất cleanup cần thiết trước khi API server xóa CR, nhưng một finalizer kẹt có thể khiến người dùng không xóa được tài nguyên. Phải có timeout, hướng dẫn xử lý và quan sát rõ nguyên nhân.
+When deleting an `AppService`, cleanup policies must decide which resources belong to the IDP and which must be preserved to protect data. **Finalizers** let the controller finish necessary cleanup before the API server removes the CR, but a stuck finalizer can block users from deleting resources. Timeouts, troubleshooting guidance, and clear visibility into blockers are essential.
 
-Controller thường hoạt động lâu dài và có quyền sửa tài nguyên, nên cần giới hạn quyền Kubernetes RBAC, namespace, cloud role và network access. Admission/policy tại điểm ghi desired state giúp chặn cấu hình nguy hiểm; controller vẫn phải xác minh ranh giới tenant khi thực thi. Một CRD không nên trở thành cửa hậu để người dùng yêu cầu controller tạo đối tượng tùy ý bằng danh tính có quyền cao.
+Controllers are long-running and hold resource-modification rights, so Kubernetes RBAC, namespaces, cloud roles, and network access must be strictly scoped. Admission/policy at desired-state write time blocks dangerous configurations; the controller must still verify tenant boundaries at execution time. A CRD must never become a backdoor letting users ask a privileged controller to create arbitrary objects.
 
-**Điểm dễ nhầm:** controller không bảo đảm hội tụ tức thì. Quá trình này thường mang tính **eventual consistency**. Nếu spec liên tục bị hai tác nhân ghi đè, controller sẽ dao động; nếu hệ thống đích lỗi kéo dài, status phải mô tả rõ `Progressing`/`Degraded` chứ không hứa hội tụ thành công.
+**Common misconception:** controllers do not guarantee instant convergence. Convergence is typically **eventual consistency**. If two actors continuously overwrite the spec, the controller will thrash; if the target system fails persistently, status must clearly report `Progressing`/`Degraded` rather than promising imminent success.
 
-## 6. Ma trận quyết định cho các chức năng IDP
+## 6. Decision matrix for IDP capabilities
 
-| Tính năng self-service | Mô hình thường phù hợp | Vì sao | Lưu ý thực thi |
+| Self-service capability | Usually suitable model | Why | Implementation notes |
 | --- | --- | --- | --- |
-| Quét image sau build | **Queue + worker** | Tác vụ đơn lẻ, khối lượng cao, dễ phân phối | Deduplicate theo digest, giới hạn retry |
-| Sinh báo cáo chi phí hằng đêm | **Queue + worker** kèm scheduler | Các job có đầu vào và đầu ra độc lập | Cửa sổ dữ liệu rõ, kiểm soát re-run |
-| Khởi tạo repo từ template | **Queue** nếu chỉ một bước; **workflow** nếu kèm CI/catalog/approval | Độ phức tạp phụ thuộc số bước và trạng thái chờ | Dùng `service_id` ổn định để tránh repo trùng |
-| Onboard service: repo → CI → secret policy → môi trường | **Workflow engine** | Nhiều bước phụ thuộc, rollback/bù trừ và trạng thái hiển thị | Mỗi activity có idempotency và retry riêng |
-| Chờ phê duyệt cấp DB production | **Workflow engine** | Chờ tín hiệu bên ngoài và có deadline | Kiểm quyền người phê duyệt khi nhận signal |
-| Duy trì Deployment, Service và policy trên Kubernetes | **Reconciliation controller** | Tài nguyên tồn tại lâu, có drift sau khi tạo | CRD/status, ownership, RBAC, finalizer |
-| Duy trì cấu hình database managed service | **Controller**, có thể kèm workflow khi khởi tạo | Cần giữ cấu hình theo desired state | Phân biệt thay đổi an toàn với thao tác phá hủy dữ liệu |
-| Cấp môi trường preview có ngày hết hạn | **Controller** cho tồn tại/cleanup; **workflow** nếu onboarding nhiều bước | Có vòng đời mong muốn và thời điểm hết hạn | Quy tắc TTL, cleanup và giữ dữ liệu rõ ràng |
-| Deploy production cần approval, canary và chờ SLO | **Workflow** cho rollout; **controller** cho trạng thái đích | Có checkpoints/signal và nhu cầu duy trì sau rollout | Quy định một chủ sở hữu đối với trường thay đổi |
-| Thông báo developer khi job hoàn tất | **Queue + worker** | Tác vụ fan-out độc lập | Chống gửi trùng, không làm thất bại job chính |
+| Scan image after build | **Queue + worker** | Single task, high volume, easy to distribute | Deduplicate by digest, bound retries |
+| Generate nightly cost reports | **Queue + worker** with scheduler | Jobs have independent inputs and outputs | Clear data window, control re-runs |
+| Initialize repo from template | **Queue** if single-step; **workflow** if paired with CI/catalog/approval | Complexity depends on step count and wait states | Use stable `service_id` to prevent duplicate repos |
+| Onboard service: repo → CI → secret policy → environment | **Workflow engine** | Multiple dependent steps, rollback/compensation, progress visibility | Give each activity its own idempotency and retries |
+| Wait for production DB approval | **Workflow engine** | Waits for external signal with deadline | Verify approver permissions when signal arrives |
+| Maintain Kubernetes Deployment, Service, and policies | **Reconciliation controller** | Long-lived resources subject to post-creation drift | CRD/status, ownership, RBAC, finalizers |
+| Maintain managed database configuration | **Controller**, optionally with workflow at initialization | Must keep configuration aligned with desired state | Distinguish safe changes from data-destructive actions |
+| Provision preview environment with expiration date | **Controller** for lifecycle/cleanup; **workflow** if onboarding has many steps | Has desired lifecycle and expiration timestamp | Clear TTL, cleanup, and data-retention rules |
+| Production deploy requiring approval, canary, and SLO wait | **Workflow** for rollout; **controller** for target state | Has checkpoints/signals plus ongoing post-rollout convergence | Establish a single owner for mutable fields |
+| Notify developer when job finishes | **Queue + worker** | Independent fan-out task | Deduplicate sends, never fail the main job |
 
-**Lưu ý:** từ “deploy” không đủ để quyết định. *Deploy một phiên bản rồi chờ kết quả và kết thúc* có thể là workflow. *Duy trì service ở phiên bản đã khai báo lâu dài* cần một controller/GitOps reconciler. Một sản phẩm IDP tốt có thể dùng cả hai nếu hợp đồng ownership rõ ràng.
+**Note:** the word "deploy" alone is not enough to decide. *Deploying one version, waiting for the outcome, and finishing* can be a workflow. *Maintaining a service at a declared version over time* requires a controller/GitOps reconciler. A good IDP product can combine both if the ownership contract is explicit.
 
-## 7. Kết hợp ba mô hình mà không tạo hai nguồn chân lý
+## 7. Combining the three models without creating two sources of truth
 
-Mô hình kết hợp thường hợp lý với các lộ trình chuẩn có cả **quy trình xét duyệt** và **tài nguyên cần duy trì**:
+A hybrid model often makes sense for golden paths that have both **an approval process** and **resources to maintain**:
 
 ~~~mermaid
 sequenceDiagram
@@ -392,41 +392,41 @@ sequenceDiagram
     participant Ctrl as Reconciliation controller
     participant Infra as Kubernetes/Cloud
 
-    Dev->>API: Yêu cầu service mới
-    API->>WF: Khởi tạo workflow có idempotency key
-    WF->>Policy: Kiểm tra quyền và template
-    WF-->>Dev: Trạng thái chờ phê duyệt trên portal
-    Dev->>API: Quyết định phê duyệt từ người có quyền
-    API->>WF: Signal đã xác thực
-    WF->>Policy: Kiểm tra lại quyền và hiệu lực
-    WF->>Desired: Ghi desired state được duyệt
+    Dev->>API: Request new service
+    API->>WF: Start workflow with idempotency key
+    WF->>Policy: Check permissions and template
+    WF-->>Dev: Pending approval status on portal
+    Dev->>API: Approval decision from authorized approver
+    API->>WF: Authenticated signal
+    WF->>Policy: Recheck permissions and validity
+    WF->>Desired: Write approved desired state
     Desired-->>Ctrl: Watch / reconcile
-    Ctrl->>Infra: Cấp/cập nhật tài nguyên trong phạm vi
+    Ctrl->>Infra: Provision/update scoped resources
     Infra-->>Ctrl: Observed state
     Ctrl->>Desired: Status Ready, observedGeneration
-    WF->>Desired: Theo dõi condition của generation tương ứng
-    Desired-->>WF: Ready và đã quan sát generation mới
-    WF-->>API: Hoàn tất onboarding
-    API-->>Dev: URL, catalog entry, kết quả
+    WF->>Desired: Monitor condition for corresponding generation
+    Desired-->>WF: Ready and new generation observed
+    WF-->>API: Onboarding complete
+    API-->>Dev: URL, catalog entry, outcome
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **Workflow engine** sở hữu trình tự onboarding, phê duyệt, deadline và câu chuyện nghiệp vụ “đã hoàn tất”.
-- **Controller** sở hữu triển khai/cấu hình các tài nguyên đã được khai báo, kể cả sau khi onboarding kết thúc.
-- **Desired state** là nguồn chân lý cho cấu hình cần duy trì. Workflow **không trực tiếp patch** Deployment sau khi giao ownership cho controller.
-- **Queue/outbox** có thể chuyển các tín hiệu như `ServiceRequested`, `ReadyConditionChanged` hoặc thông báo, nhưng không thay thế các bản ghi trạng thái bền vững.
+- **Workflow engine** owns the onboarding sequence, approvals, deadlines, and the business concept of "completed."
+- **Controller** owns deploying/configuring the declared resources, including after onboarding finishes.
+- **Desired state** is the source of truth for maintained configuration. The workflow **must not directly patch** the Deployment once ownership belongs to the controller.
+- **Queue/outbox** can carry signals like `ServiceRequested`, `ReadyConditionChanged`, or notifications, without replacing durable state records.
 
-Có hai sai lầm thiết kế dễ dẫn đến xung đột:
+Two design mistakes commonly cause conflicts:
 
-1. Workflow và controller **cùng sửa một trường** của Deployment. Workflow đang rollout image `A` trong khi controller thấy spec mong muốn `B` và liên tục đưa image về `B`. Cần xác lập owner rõ: workflow cập nhật desired state, controller thực thi thay đổi.
-2. Workflow đợi “có `Ready=True`” mà không đối chiếu generation. Condition từ phiên bản cũ có thể khiến workflow tuyên bố xong khi phiên bản vừa yêu cầu vẫn chưa áp dụng.
+1. Workflow and controller **modify the same field** of a Deployment. The workflow rolls out image `A` while the controller sees desired spec `B` and continuously reverts it to `B`. Establish clear ownership: the workflow updates desired state, and the controller executes the infrastructure change.
+2. Workflow waits for "`Ready=True`" without checking generation. A condition from a previous version can trick the workflow into declaring success before the newly requested version is applied.
 
-Nếu quản lý cấu hình bằng GitOps, Git có thể là nơi khai báo desired state; bộ điều khiển GitOps đối soát xuống Kubernetes. Khi đó phải quy định liệu workflow tạo PR và chờ merge hay chỉnh trực tiếp custom resource. Tránh hai luồng cập nhật cạnh tranh mà không có cơ chế kiểm soát thứ tự và quyền ghi.
+When managing configuration with GitOps, Git can declare desired state while a GitOps controller reconciles down to Kubernetes. You must decide whether the workflow opens a PR and waits for merge or edits a custom resource directly. Avoid two competing update paths lacking ordering and write-permission controls.
 
-## 8. Thiết kế hợp đồng trạng thái cho người dùng
+## 8. Designing a unified status contract for users
 
-Dù chọn mô hình nào, portal và CLI cần một hợp đồng thống nhất để người dùng biết điều gì đang diễn ra. Một API nhận yêu cầu thường trả:
+Regardless of the underlying model, the portal and CLI need a consistent contract so users know what is happening. An intake API typically returns:
 
 ~~~http
 POST /v1/service-requests HTTP/1.1
@@ -445,9 +445,9 @@ Content-Type: application/json
 {"operationId":"op_41e","status":"ACCEPTED"}
 ~~~
 
-`202 Accepted` nghĩa là **yêu cầu đã được tiếp nhận để xử lý**, không phải tài nguyên đã sẵn sàng. Chỉ nên trả 202 sau khi có bản ghi yêu cầu bền vững hoặc cam kết tiếp nhận tương đương theo thiết kế hệ thống.
+`202 Accepted` means **the request has been accepted for processing**, not that the resource is ready. Return 202 only after a durable request record or equivalent intake commit exists in the system design.
 
-Một hợp đồng đọc trạng thái có thể ánh xạ cả ba mô hình:
+One status contract can map across all three models:
 
 ~~~json
 {
@@ -465,121 +465,121 @@ Một hợp đồng đọc trạng thái có thể ánh xạ cả ba mô hình:
 }
 ~~~
 
-Đây là schema minh họa, không phải tiêu chuẩn chung. Các state công khai nên ít, nhất quán, có mã lỗi ổn định và không tiết lộ secret. Có thể bổ sung phần trăm tiến trình **chỉ nếu** có phép đo hợp lý; tỷ lệ 80% trên workflow nhiều nhánh thường gây hiểu nhầm.
+This is an illustrative schema, not a universal standard. Public states should be few, consistent, paired with stable error codes, and never leak secrets. Percentage progress may be added **only if** backed by a meaningful measurement; showing 80% on a branching workflow often misleads users.
 
-Ánh xạ ví dụ:
+Example mapping:
 
-| Trạng thái phía portal | Queue | Workflow | Controller |
+| Portal status | Queue | Workflow | Controller |
 | --- | --- | --- | --- |
-| `ACCEPTED` / `QUEUED` | Job đã ghi, chờ worker | Instance đã tạo, chờ bước đầu | Desired state đã ghi, chưa có observed status mới |
-| `RUNNING` | Worker có lease | Đang chạy activity | `Progressing=True` cho generation hiện tại |
-| `WAITING_FOR_APPROVAL` | Cần tự xây logic riêng | Chờ signal có timeout | Không phải năng lực cốt lõi của controller |
-| `SUCCEEDED` / `READY` | Job đã lưu kết quả | Workflow kết thúc thành công | `Ready=True` và `observedGeneration` khớp |
-| `FAILED` / `DEGRADED` | Job hết retry/lỗi vĩnh viễn | Workflow thất bại hoặc bước bị chặn | Condition báo không hội tụ, có thể tiếp tục đối soát |
+| `ACCEPTED` / `QUEUED` | Job persisted, awaiting worker | Instance created, awaiting first step | Desired state written, no new observed status yet |
+| `RUNNING` | Worker holds lease | Activity executing | `Progressing=True` for current generation |
+| `WAITING_FOR_APPROVAL` | Requires custom logic | Waiting for signal with timeout | Not a core controller capability |
+| `SUCCEEDED` / `READY` | Job persisted result | Workflow finished successfully | `Ready=True` and `observedGeneration` matches |
+| `FAILED` / `DEGRADED` | Job exhausted retries / permanent error | Workflow failed or step blocked | Condition reports non-convergence; may continue reconciling |
 
-Với controller, **`Ready` là trạng thái tài nguyên tại thời điểm quan sát**, không nhất thiết là kết quả vĩnh viễn. Một API hoàn tất “yêu cầu tạo service” có thể đóng operation khi Ready, nhưng trang service vẫn phải hiển thị tình trạng hiện tại và thay đổi sau đó.
+For a controller, **`Ready` is the resource state at observation time**, not necessarily a permanent outcome. An API finishing a "create service request" may close the operation when Ready, while the service page continues showing live health and subsequent changes.
 
-API đọc operation/resource phải kiểm tra quyền theo **tenant, team và từng tài nguyên**; không coi ID khó đoán là kiểm soát truy cập. Log và event phải có correlation ID để liên kết request, workflow/job, controller và thay đổi ở hạ tầng.
+APIs reading operations/resources must authorize by **tenant, team, and individual resource**; never treat hard-to-guess IDs as access control. Logs and events must carry a correlation ID linking requests, workflows/jobs, controllers, and infrastructure changes.
 
-## 9. Kiểm soát độ bền, an toàn và quyền hạn
+## 9. Durability, safety, and privilege controls
 
-### Các kiểu lỗi đặc trưng
+### Characteristic failure modes
 
-| Tình huống | Queue + worker | Workflow engine | Controller |
+| Scenario | Queue + worker | Workflow engine | Controller |
 | --- | --- | --- | --- |
-| Process chết giữa chừng | Re-deliver và claim lại; kiểm tra side effect | Engine phục hồi tiến trình; activity vẫn có thể chạy lại | Reconcile tiếp trên trạng thái quan sát mới |
-| Message/event bị lặp | Job/idempotency/fencing | Signal/command phải có khóa chống trùng | Reconcile idempotent, event lặp không đáng ngại |
-| Đích timeout sau khi đã nhận yêu cầu | Đọc lại đích rồi quyết định retry | Activity kiểm tra kết quả trước khi lặp | Vòng sau so sánh desired/observed |
-| Người dùng mất quyền khi đang chờ | Worker recheck trước thực thi | Recheck trước activity đặc quyền | Policy khi ghi desired state và kiểm tra ranh giới khi reconcile |
-| Hai yêu cầu thay đổi cùng service | Khóa/version theo service/environment | Serialize hoặc kiểm soát phiên bản workflow | Resource version/field ownership/generation |
-| Không còn worker/controller | Queue backlog tăng | Workflow chờ worker, activity/timer không tiến | Drift tồn tại tới khi controller hoạt động lại |
-| Lỗi kéo dài | DLQ, cảnh báo, re-drive kiểm soát | Timeout, escalation, trạng thái chờ can thiệp | Conditions Degraded, cảnh báo, requeue phù hợp |
+| Process crashes mid-work | Redeliver and re-claim; verify side effects | Engine recovers progress; activity may still rerun | Reconcile continues on latest observed state |
+| Duplicate message/event | Job/idempotency/fencing | Signals/commands need deduplication keys | Reconcile is idempotent; duplicate events are benign |
+| Target times out after accepting request | Re-read target before deciding retry | Activity checks outcome before repeating | Next loop compares desired/observed |
+| User loses permission while waiting | Worker rechecks before execution | Recheck before privileged activity | Policy on desired-state write plus boundary check on reconcile |
+| Two requests modify the same service | Lock/version by service/environment | Serialize or version-control workflows | Resource version/field ownership/generation |
+| No workers/controllers running | Queue backlog grows | Workflows wait on workers; activities/timers stall | Drift persists until controller returns |
+| Prolonged failure | DLQ, alerts, controlled re-drive | Timeout, escalation, manual-intervention state | Degraded conditions, alerts, backoff requeue |
 
-**Không mô hình nào tự thay thế kiểm soát quyền.** IDP phải tách danh tính người yêu cầu, API, workflow/worker và controller. Khi một workflow activity cần ghi CRD, nó chỉ nên có quyền tạo/sửa đúng resource phù hợp; controller mới có quyền tác động lên hệ thống đích trong namespace/tài khoản đã được giới hạn. Với hạ tầng đám mây, dùng workload identity và token ngắn hạn khi có thể, không truyền credential qua queue hay lưu trong workflow history.
+**No model replaces access control.** The IDP must separate identities for requesters, APIs, workflows/workers, and controllers. When a workflow activity writes a CRD, it should only have permission to create/update that specific resource; the controller holds permission to act on target infrastructure within a scoped namespace/account. For cloud infrastructure, use workload identity and short-lived tokens where possible—never pass credentials through queues or store them in workflow history.
 
-Chính sách phải kiểm tra tại **điểm thực thi** cho các thao tác đặc quyền, đặc biệt khi chờ approval lâu. Cần giữ audit về người yêu cầu, người phê duyệt, version của template/policy, resource đích, quyết định chấp thuận và kết quả; không ghi bí mật. Workflow history và custom resource status cũng là dữ liệu có thể nhạy cảm, phải áp dụng quyền đọc/retention phù hợp.
+Policies must be evaluated at **execution time** for privileged operations, especially after long approval waits. Retain audit records of requester, approver, template/policy versions, target resource, approval decision, and outcome—without logging secrets. Workflow history and custom resource status can also contain sensitive data and must have appropriate read permissions and retention.
 
-### Chọn cơ chế retry theo bản chất sai lệch
+### Choosing retry behavior by failure nature
 
-- **Lỗi tạm thời:** mạng ngắt, API đích `429` hoặc `5xx` có thể retry với backoff, jitter và deadline.
-- **Lỗi vĩnh viễn hoặc chính sách:** thiếu quyền, schema sai, approval hết hạn nên dừng hoặc chuyển trạng thái cần can thiệp, không retry vô hạn.
-- **Tác động không thể hoàn tác:** xóa database, gửi email, tạo tài khoản tính phí phải có bước xác nhận, khóa idempotency và kế hoạch bù trừ rõ ràng nếu được phép.
-- **Drift liên tục:** controller tiếp tục hội tụ nếu an toàn; nếu tài nguyên bị khóa hoặc người quản trị tạm dừng, nên biểu đạt `Paused`/`Degraded` có lý do, không tạo vòng lặp phá thay đổi thủ công một cách bất ngờ.
+- **Transient failures:** network blips, target API `429`, or `5xx` can retry with backoff, jitter, and deadlines.
+- **Permanent or policy failures:** missing permissions, invalid schema, or expired approvals should stop or transition to an intervention state—never retry endlessly.
+- **Irreversible effects:** deleting databases, sending emails, or creating billable accounts require confirmation steps, idempotency keys, and explicit compensation plans where allowed.
+- **Continuous drift:** controllers keep converging when safe; if a resource is locked or paused by an operator, surface `Paused`/`Degraded` with a reason rather than creating a loop that unexpectedly clobbers manual fixes.
 
-Đặt quota theo tenant, giới hạn concurrency cho từng hệ thống đích, circuit breaker nếu cần và giới hạn tuổi job/workflow. Tránh một đợt tạo hàng nghìn môi trường làm nghẽn API hạ tầng và ảnh hưởng nhóm khác.
+Enforce per-tenant quotas, per-target concurrency limits, circuit breakers where appropriate, and job/workflow age limits. Prevent a burst creating thousands of environments from saturating infrastructure APIs and impacting other teams.
 
-## 10. Chi phí vận hành và cách đo trải nghiệm developer
+## 10. Operational cost and measuring developer experience
 
-Chọn mô hình phù hợp còn là quyết định về **độ phức tạp nền tảng**. Việc vận hành queue, workflow engine hoặc controller cần quan sát, xử lý lỗi và quản lý nâng cấp tương ứng.
+Choosing the right model is also a decision about **platform complexity**. Operating a queue, workflow engine, or controller requires matching observability, failure handling, and upgrade management.
 
-| Góc đo | Queue | Workflow engine | Controller |
+| Dimension | Queue | Workflow engine | Controller |
 | --- | --- | --- | --- |
-| Khả năng quan sát | Queue depth, lag, DLQ, retry, thời gian job | Số instance đang chờ, thời gian từng bước, timeout/signal | Reconcile duration, error rate, drift, condition |
-| Nguy cơ nghẽn | Backlog, hot partition, worker thiếu tải | Activity worker thiếu năng lực, history/timer tăng | Watch/cache áp lực, API rate limit, vòng lặp reconcile |
-| Chi phí lưu trạng thái | Job store, broker retention | Workflow history và metadata instance | Desired/observed resource, event và status |
-| Khó khăn khi nâng cấp | Schema message, tương thích producer/consumer | Versioning workflow cho instance sống lâu | CRD schema conversion, controller/field ownership |
-| Trải nghiệm developer | Thời gian bắt đầu và kết quả job | Bước nào đang chạy/chờ, ai phải phê duyệt | Mức hội tụ hiện tại và lý do chưa Ready |
+| Observability | Queue depth, lag, DLQ, retries, job duration | Waiting instances, per-step duration, timeouts/signals | Reconcile duration, error rate, drift, conditions |
+| Bottleneck risks | Backlog, hot partitions, under-provisioned workers | Activity worker capacity, history/timer growth | Watch/cache pressure, API rate limits, reconcile loops |
+| State storage cost | Job store, broker retention | Workflow history and instance metadata | Desired/observed resources, events, status |
+| Upgrade challenges | Message schemas, producer/consumer compatibility | Workflow versioning for long-lived instances | CRD schema conversion, controller/field ownership |
+| Developer experience | Start time and job outcome | Which step is running/waiting, who must approve | Current convergence level and why not Ready |
 
-Những chỉ số đáng theo dõi xuyên suốt sản phẩm IDP:
+Metrics worth tracking across the IDP product:
 
-- **Time to first useful result:** từ yêu cầu tạo service đến khi developer có repository, pipeline hoặc URL chạy được.
-- **Queue wait / workflow wait / reconcile latency:** phân rã thời gian chờ để sửa đúng nút thắt.
-- **Self-service success rate:** tỷ lệ yêu cầu hợp lệ hoàn tất mà không cần hỗ trợ thủ công.
-- **Policy-denied và manual-intervention rate:** phân biệt từ chối chính sách hợp lệ với lỗi quy trình thiếu rõ ràng.
-- **Drift and convergence:** tỷ lệ tài nguyên Ready, tuổi của sai lệch và thời gian phục hồi.
-- **Developer feedback:** nguyên nhân hủy request, mức độ hiểu được status/lỗi, số lần phải mở ticket.
+- **Time to first useful result:** from service creation request until the developer has a working repository, pipeline, or URL.
+- **Queue wait / workflow wait / reconcile latency:** break down waiting times to fix the real bottleneck.
+- **Self-service success rate:** percentage of valid requests completing without manual intervention.
+- **Policy-denied and manual-intervention rates:** distinguish valid policy rejections from unclear process failures.
+- **Drift and convergence:** percentage of Ready resources, drift age, and recovery time.
+- **Developer feedback:** request cancellation reasons, clarity of statuses/errors, ticket deflection rate.
 
-SLO phải được định nghĩa theo loại tác vụ và kỳ vọng thực tế. Ví dụ *để thảo luận* có thể đặt “95% job quét image bắt đầu trong 1 phút” và “95% AppService hợp lệ có `Ready` trong 5 phút khi hạ tầng bình thường”. Đây **không** phải ngưỡng mặc định của các công cụ; cần điều chỉnh theo khối lượng, hạn mức, loại môi trường và đo đạc thực tế.
+SLOs must match task types and realistic expectations. An *illustrative* example for discussion might set "95% of image scan jobs start within 1 minute" and "95% of valid `AppService` instances reach `Ready` within 5 minutes under normal infrastructure conditions." These are **not** default tool thresholds; tune them to volume, quotas, environment tier, and measured baselines.
 
-## 11. Checklist ra quyết định trước khi triển khai
+## 11. Pre-implementation decision checklist
 
-Dùng các câu hỏi dưới đây trong thiết kế một self-service capability mới:
+Use these questions when designing a new self-service capability:
 
-| Câu hỏi | Nếu câu trả lời là… | Hàm ý thiết kế |
+| Question | If the answer is… | Design implication |
 | --- | --- | --- |
-| Tác vụ chạy một lần rồi kết thúc? | Có; dễ lặp lại và không có bước chờ phức tạp | Bắt đầu với queue + worker |
-| Có nhiều bước phải nhớ tiến độ? | Có; cần chờ callback/approval/timer | Workflow engine là ứng viên chính |
-| Có desired state phải duy trì lâu dài? | Có; cần tự khắc phục drift | Controller/reconciler là ứng viên chính |
-| Có cả approval rồi duy trì tài nguyên? | Có | Workflow đặt desired state, controller duy trì |
-| Nhiều yêu cầu cùng thay một resource? | Có | Quy định resource ownership, concurrency/version trước |
-| Tác động ngoài hệ thống có thể lặp lại an toàn? | Chưa | Thiết kế idempotency/reconciliation trước khi mở rộng worker |
-| Người dùng cần xem trạng thái gì? | Bước xử lý hay độ hội tụ hiện tại | Chọn API status khớp với mô hình thực tế |
-| Ai vận hành khi job/controller kẹt? | Chưa rõ | Bổ sung alert, runbook, thao tác re-drive hoặc unstick có kiểm soát |
+| Does the task run once and finish? | Yes; easily repeatable without complex wait steps | Start with queue + worker |
+| Must multiple steps remember progress? | Yes; needs to wait for callbacks/approvals/timers | Workflow engine is the primary candidate |
+| Is there desired state to maintain long-term? | Yes; needs automatic drift remediation | Controller/reconciler is the primary candidate |
+| Both approvals and long-lived resource maintenance? | Yes | Workflow sets desired state; controller maintains it |
+| Can multiple requests modify the same resource? | Yes | Define resource ownership and concurrency/versioning upfront |
+| Are external effects safe to repeat? | Not yet | Design idempotency/reconciliation before scaling workers |
+| What status do users need to see? | Step progress vs. current convergence | Align API status with the actual execution model |
+| Who operates stuck jobs/controllers? | Unclear | Add alerts, runbooks, and controlled re-drive or unstick procedures |
 
-**Quy tắc tránh phức tạp không cần thiết:** bắt đầu bằng cơ chế đơn giản nhất đáp ứng đúng ngữ nghĩa. Ví dụ nếu chỉ có một activity độc lập, queue + job store đủ cho phiên bản đầu; thêm workflow khi xuất hiện nhiều bước chờ và phụ thuộc thực sự. Nếu cần duy trì trạng thái lâu dài, đưa ownership về controller phù hợp thay vì chạy một cron “deploy lại mọi thứ” không có desired state và điều kiện hội tụ rõ.
+**Rule against unnecessary complexity:** start with the simplest mechanism that satisfies the exact semantics. For instance, if there is only one independent activity, a queue + job store suffices for v1; introduce workflows when genuine multi-step waits and dependencies emerge. When long-term state maintenance is needed, give ownership to a proper controller instead of running a cron job that "redeploys everything" without desired state and convergence conditions.
 
-### Bài tập tình huống: “Create preview environment”
+### Scenario exercise: "Create preview environment"
 
-Portal có nút **Create preview**. Hệ thống phải chuẩn bị một namespace tạm, deploy image đã duyệt, cung cấp URL, tự sửa khi Pod bị xóa, và xóa môi trường sau 48 giờ. Có thể đôi lúc cần phê duyệt vì vượt quota.
+The portal has a **Create preview** button. The system must prepare a temporary namespace, deploy an approved image, expose a URL, self-heal if a Pod is deleted, and delete the environment after 48 hours. Occasionally, approval is required when exceeding quota.
 
-Một thiết kế hợp lý:
+A sound design:
 
-1. API tiếp nhận request, xác thực team, kiểm tra quota và ghi operation bền vững.
-2. **Workflow** xử lý nhánh phê duyệt nếu vượt quota, timeout sau một khoảng định trước và theo dõi yêu cầu tạo môi trường.
-3. Workflow (hoặc API nếu không cần workflow) tạo khai báo **`PreviewEnvironment`** chứa image digest, owner, `expiresAt` và hạn mức đã duyệt.
-4. **Controller** cấp các Kubernetes resource được phép và ghi `Ready/Degraded` cùng `observedGeneration`; nó cũng đảm bảo môi trường trở lại trạng thái mong muốn khi xảy ra drift.
-5. Khi hết hạn, controller thực hiện cleanup theo chính sách dữ liệu và hoàn tất deletion; portal thể hiện trạng thái thật. **Queue** có thể dùng để gửi thông báo môi trường sắp hết hạn hoặc đã xóa, với idempotency chống gửi trùng.
+1. The API receives the request, authenticates the team, checks quota, and writes a durable operation.
+2. **Workflow** handles the approval branch if quota is exceeded, enforces a pre-defined timeout, and tracks the environment creation request.
+3. The workflow (or API when no workflow is needed) creates a **`PreviewEnvironment`** declaration containing the image digest, owner, `expiresAt`, and approved limits.
+4. **Controller** provisions the permitted Kubernetes resources and reports `Ready/Degraded` with `observedGeneration`; it also ensures the environment returns to desired state if drift occurs.
+5. Upon expiration, the controller executes cleanup per data policy and completes deletion; the portal reflects true state. A **queue** can send expiration-warning or deletion notifications with deduplication against duplicate sends.
 
-Nếu hệ thống chỉ cần chạy một lệnh script tạo môi trường rồi bỏ mặc, queue có thể tạo ra tài nguyên ban đầu nhưng không đáp ứng yêu cầu **tự sửa drift và quản lý vòng đời đến hết hạn**. Nếu dùng workflow giữ một timer 48 giờ để xóa mà không có controller, cần bổ sung cơ chế phát hiện drift, cleanup khi workflow lỗi và đảm bảo không còn tài nguyên mồ côi. Cách chọn phụ thuộc vào nghĩa vụ vận hành thật sự của IDP.
+If the system only needed to run a one-off creation script and forget it, a queue could create initial resources but would fail the requirements for **self-healing drift and lifecycle management through expiration**. Using a workflow with a 48-hour delete timer without a controller would still require adding drift detection, cleanup on workflow failure, and orphan-resource prevention. The choice depends on the IDP's actual operational obligations.
 
-### Tự kiểm tra
+### Self-check
 
-**Câu 1.** Một tác vụ scan image mất 40 phút và có thể chạy lại. Có bắt buộc cần workflow engine vì nó chạy lâu?  
-**Trả lời:** Không. Độ dài thời gian chưa đủ; queue với worker, deadline, retry và state store có thể phù hợp.
+**Question 1.** An image scan task takes 40 minutes and is safe to rerun. Is a workflow engine mandatory just because it runs long?  
+**Answer:** No. Duration alone is insufficient; a queue with workers, deadlines, retries, and a state store can fit well.
 
-**Câu 2.** Sau khi workflow báo cấp database thành công, ai bảo đảm cấu hình database không bị thay đổi trái phép vào ngày hôm sau?  
-**Trả lời:** Cần nguồn desired state và reconciliation/kiểm soát drift tương ứng; một workflow đã kết thúc không tự duy trì cấu hình.
+**Question 2.** After a workflow reports database provisioning succeeded, what ensures the database configuration is not altered without authorization the next day?  
+**Answer:** You need a desired-state source and corresponding reconciliation/drift control; a completed workflow does not continuously maintain configuration.
 
-**Câu 3.** Một controller thấy `Ready=True` sau khi người dùng nâng image, liệu UI có thể lập tức báo deploy mới thành công?  
-**Trả lời:** Chưa. Phải kiểm tra condition hiện hành ứng với `metadata.generation` mới và observed state liên quan.
+**Question 3.** A controller sees `Ready=True` after a user upgrades the image. Can the UI immediately report the new deploy succeeded?  
+**Answer:** Not yet. You must check that the current condition corresponds to the new `metadata.generation` and observed state.
 
-**Câu 4.** Workflow đã chờ phê duyệt ba ngày; quyền của người yêu cầu bị thu hồi trong thời gian đó. Có nên thực hiện activity cấp tài nguyên?  
-**Trả lời:** Phải kiểm tra lại quyền và hiệu lực approval/policy ngay trước tác động; khi không còn hợp lệ, dừng hoặc chuyển sang trạng thái cần xử lý theo chính sách.
+**Question 4.** A workflow waited three days for approval; the requester's permissions were revoked during that time. Should the resource provisioning activity still run?  
+**Answer:** Permissions and approval/policy validity must be rechecked immediately before taking action; if no longer valid, stop or transition to an intervention state per policy.
 
-## Ghi nhớ
+## Takeaways
 
-- **Queue + worker** giải quyết bài toán *phân phối và chạy công việc*.
-- **Workflow engine** giải quyết bài toán *điều phối quy trình nhiều bước và chờ bền vững*.
-- **Reconciliation controller** giải quyết bài toán *duy trì tài nguyên theo trạng thái mong muốn*.
+- **Queue + worker** solves *distributing and executing work*.
+- **Workflow engine** solves *orchestrating multi-step processes and durable waits*.
+- **Reconciliation controller** solves *maintaining resources according to desired state*.
 
-IDP thường dùng các mô hình theo lớp: API tiếp nhận ý định, workflow quản lý lộ trình nghiệp vụ khi cần, controller duy trì tài nguyên, queue chuyển tín hiệu/tác vụ độc lập. Chất lượng thiết kế được quyết định bởi **trạng thái và ownership minh bạch, quyền tối thiểu, idempotency, khả năng phục hồi và trải nghiệm theo dõi của developer** hơn là tên của sản phẩm điều phối được chọn.
+IDPs typically layer these models: an API accepts intent, a workflow manages business processes when needed, a controller maintains resources, and a queue carries signals or independent tasks. Design quality is determined by **transparent state and ownership, least privilege, idempotency, recoverability, and developer visibility** far more than by the name of the chosen orchestration product.

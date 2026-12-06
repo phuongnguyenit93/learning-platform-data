@@ -1,150 +1,150 @@
-# Thiết kế cách thay thế bí mật và thu hồi giá trị cũ trong Docker Compose
+# Designing Secret Rotation and Revoking Old Values in Docker Compose
 
-Trong một stack Docker Compose, API có thể dùng token để gọi dịch vụ ngoài, worker cần mật khẩu database, còn reverse proxy sử dụng khóa riêng để thiết lập kết nối TLS. Những bí mật này **không nên tồn tại mãi mãi**. Chúng có thể hết hạn, bị nghi lộ, cần thay theo lịch hoặc phải thu hồi khi nhân sự, quyền truy cập và hệ thống tích hợp thay đổi.
+In a Docker Compose stack, an API may use a token to call external services, a worker needs a database password, and a reverse proxy uses a private key for TLS connections. These secrets **should not live forever**. They can expire, become suspected of compromise, require scheduled rotation, or need revocation when personnel, access rights, or integrations change.
 
-Một lỗi phổ biến khi vận hành là **chỉ thay giá trị trong file `.env` hoặc file Compose secret rồi nghĩ credential cũ đã bị thu hồi**. Việc cập nhật file trên host, việc tiến trình container đọc được giá trị mới và việc hệ thống xác thực **không còn chấp nhận giá trị cũ** là **ba trạng thái khác nhau**. Thiếu một bước, hệ thống có thể mất kết nối hoặc vẫn để một khóa cũ còn hiệu lực.
+A common operational mistake is **merely changing a value in `.env` or a Compose secret file and thinking the old credential has been revoked**. Updating a host file, having a container process read the new value, and having the authentication system **stop accepting the old value** are **three distinct states**. Skipping a step can break connectivity or leave an old key valid.
 
-Bài học thuộc chương **Configs và secrets** của module **DEVOPS_DOCKER_COMPOSE**. Trọng tâm là thiết kế **rotation (thay thế)** và **revocation (thu hồi)** một cách có thể kiểm chứng trong stack nhiều service có network, volume, biến môi trường, healthcheck và phụ thuộc khởi động. Phần thực hành dùng **token giả**, file-based Compose secrets và một API thử nghiệm để quan sát các giai đoạn chấp nhận khóa cũ/mới mà không in giá trị bí mật ra log.
+This lesson belongs to the **Configs and secrets** chapter of the **DEVOPS_DOCKER_COMPOSE** module. It focuses on designing verifiable **rotation** and **revocation** in a multi-service stack with networks, volumes, environment variables, healthchecks, and startup dependencies. The hands-on section uses **dummy tokens**, file-based Compose secrets, and a test API to observe old/new key acceptance stages without printing secret values to logs.
 
-## 1. Mục tiêu và ranh giới trách nhiệm
+## 1. Objectives and Responsibility Boundaries
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cấp credential mới**, **phân phối**, **kích hoạt**, **chuyển consumer**, **thu hồi credential cũ** và **dọn bản sao**.
-2. Hiểu rõ bí mật nằm ở **nguồn cấp/quyền xác thực** (*authority*), ở **file/secret manager** và trong **bộ nhớ của tiến trình**, với những vòng đời riêng.
-3. Thiết kế quá trình thay khóa theo **giai đoạn chồng lấn** để giảm gián đoạn khi hệ thống hỗ trợ hai khóa.
-4. Xử lý trường hợp **không hỗ trợ nhiều credential** hoặc phải thu hồi ngay vì đã bị lộ.
-5. Dùng Compose `secrets:` để cấp file cho đúng service, thay vì đưa mật khẩu vào `environment:` hay lệnh CLI.
-6. Biết khi nào phải `docker compose up -d --force-recreate SERVICE`, khi nào cần ứng dụng tự reload và vì sao `restart` không phải cơ chế rotation hoàn chỉnh.
-7. Kiểm tra **cả kết quả xác thực bằng khóa mới và việc khóa cũ bị từ chối**, thay vì chỉ nhìn service có trạng thái `healthy`.
-8. Thiết kế checklist CI/CD, cảnh báo, audit log, rollback và ứng cứu khi nghi credential bị lộ.
+1. Distinguish **issuing a new credential**, **distributing**, **activating**, **migrating consumers**, **revoking the old credential**, and **cleaning up copies**.
+2. Understand that secrets exist at the **issuing/authentication authority**, in **files/secret managers**, and in **process memory**, each with its own lifecycle.
+3. Design key rotation using an **overlap window** to minimize downtime when systems support two active keys.
+4. Handle cases **that do not support multiple credentials** or require immediate revocation due to exposure.
+5. Use Compose `secrets:` to grant files to the right services instead of putting passwords in `environment:` or CLI commands.
+6. Know when to run `docker compose up -d --force-recreate SERVICE`, when an app must reload itself, and why `restart` is not a complete rotation mechanism.
+7. Verify **both successful authentication with the new key and rejection of the old key**, instead of looking only at whether a service shows `healthy`.
+8. Design checklists for CI/CD, alerting, audit logs, rollbacks, and emergency response when credentials are suspected of exposure.
 
-**Phạm vi:** Docker Compose điều phối cấu hình, container, mạng và cơ chế cấp file secret. Compose **không phải** một hệ thống quản lý danh tính hay nhà cung cấp credential. Muốn **thu hồi thực sự** mật khẩu/token, phải thao tác với hệ thống phát hành/xác thực tương ứng (database, cloud IAM, API provider, PKI, secret manager hoặc application auth server).
+**Scope:** Docker Compose orchestrates configuration, containers, networks, and secret file delivery. Compose is **not** an identity management system or credential issuer. To **truly revoke** a password or token, you must act on the issuing/authentication authority (database, cloud IAM, API provider, PKI, secret manager, or application auth server).
 
-## 2. Rotation khác revocation như thế nào?
+## 2. How Does Rotation Differ from Revocation?
 
-| Khái niệm | Ý nghĩa | Ví dụ | Ai quyết định? |
+| Concept | Meaning | Example | Who Decides? |
 | --- | --- | --- | --- |
-| **Provision** | Tạo credential mới | Tạo API key B với quyền tối thiểu | API provider/secret authority |
-| **Distribute** | Đưa credential mới tới nơi consumer có thể đọc | Cấp file secret mới cho worker | Secret manager, CI/CD và host provisioning |
-| **Activate** | Dịch vụ bắt đầu dùng credential mới | Worker chuyển từ key A sang B | Ứng dụng + quy trình rollout |
-| **Overlap** | Tạm thời chấp nhận A và B | Server cho phép hai key trong lúc chuyển đổi | Bên xác thực, nếu hỗ trợ |
-| **Revoke** | Chấm dứt hiệu lực A tại nguồn xác thực | Vô hiệu hóa key A ở API provider | **Authority** chứ không phải `docker compose down` |
-| **Retire/cleanup** | Xóa bản sao cũ không cần thiết | Xóa secret file A, artifact CI và bản sao có thể xử lý | Đội vận hành theo chính sách retention |
+| **Provision** | Create a new credential | Issue API key B with least privilege | API provider / secret authority |
+| **Distribute** | Deliver new credential where consumers can read it | Write new secret file for worker | Secret manager, CI/CD, and host provisioning |
+| **Activate** | Service begins using new credential | Worker switches from key A to B | Application + rollout workflow |
+| **Overlap** | Temporarily accept both A and B | Server accepts two keys during transition | Authentication authority, if supported |
+| **Revoke** | End validity of A at auth source | Disable key A at API provider | **Authority**, not `docker compose down` |
+| **Retire/cleanup** | Delete unneeded old copies | Remove secret file A, CI artifacts, and reachable copies | Operations team per retention policy |
 
-**Điểm mấu chốt:** *xóa file cũ* chỉ dọn một **bản sao**. Nếu token A vẫn được API provider chấp nhận, người đã có bản sao A vẫn có thể sử dụng nó. Ngược lại, nếu provider đã revoke A nhưng worker vẫn đọc A, worker có thể bị lỗi xác thực cho tới khi chuyển sang B.
+**Key takeaway:** *deleting the old file* only removes one **copy**. If token A is still accepted by the API provider, anyone holding a copy of A can keep using it. Conversely, if the provider revokes A while the worker still reads A, the worker fails authentication until switched to B.
 
-### 2.1. Ba lớp trạng thái phải cùng đúng
+### 2.1. Three State Layers Must All Align
 
 ```mermaid
 flowchart LR
-    A["Nguồn phát hành / nơi xác thực"] -->|"Tạo và cho phép B; thu hồi A"| B["Secret store hoặc file trên host"]
-    B -->|"Compose cấp /run/secrets/..."| C["Container consumer"]
-    C -->|"Đọc hoặc reload B"| D["Tiến trình dùng B"]
-    D -->|"Gọi API/DB"| A
+    A["Issuing / auth authority"] -->|"Issues & allows B; revokes A"| B["Secret store or host file"]
+    B -->|"Compose grants /run/secrets/..."| C["Consumer container"]
+    C -->|"Reads or reloads B"| D["Process uses B"]
+    D -->|"Calls API/DB"| A
 ```
 
-Một vòng thay khóa hoàn tất khi:
+A rotation cycle is complete only when:
 
-- **Authority:** B có hiệu lực, A đã bị thu hồi theo chính sách.
-- **Phân phối:** các consumer còn hoạt động được cấp đúng B; không còn đường triển khai vô tình đưa A trở lại.
-- **Tiến trình:** application/connection pool đã thật sự dùng B, không chỉ có file B trong filesystem.
-- **Xác minh:** thao tác nghiệp vụ với B thành công; thử nghiệm kiểm soát bằng A bị từ chối hoặc có bằng chứng tương đương từ authority.
-- **Lưu vết:** ghi lại phiên bản credential, thời điểm cắt chuyển và kết quả, **không ghi giá trị**.
+- **Authority:** B is active, and A is revoked per policy.
+- **Distribution:** all active consumers receive B; no deployment path accidentally re-injects A.
+- **Processes:** applications/connection pools actively use B, not merely have file B on the filesystem.
+- **Verification:** business operations succeed with B; controlled test using A fails or equivalent proof exists from the authority.
+- **Traceability:** credential version, cutover timestamp, and outcomes are recorded **without logging values**.
 
-## 3. Kiểm kê trước khi đổi bí mật
+## 3. Inventory Before Changing Secrets
 
-Không nên bắt đầu rotation bằng cách sửa đại một file. Trước tiên hãy xác định:
+Never start rotation by blindly editing a single file. First identify:
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why Does It Matter? |
 | --- | --- |
-| Credential do hệ thống nào tạo và kiểm tra? | Xác định chỗ **thu hồi thật sự** |
-| Có bao nhiêu consumer và replica? | Tránh sót container, job nền, CI runner hoặc môi trường cũ |
-| Credential được đọc lúc startup hay mỗi request? | Quyết định cần reload, restart hoặc recreate |
-| Authority có cho phép hai khóa cùng hoạt động không? | Quyết định có thể dùng giai đoạn overlap hay phải cutover chặt |
-| Credential có scope, TTL, audience hoặc ngày hết hạn không? | Giảm rủi ro và hoạch định thời gian chuyển đổi |
-| Có cache credential hoặc connection pool không? | Tránh trạng thái file đã mới nhưng kết nối vẫn dùng A |
-| Có token đã ký, session hoặc JWT sống lâu không? | Revoke signing key không đồng nghĩa mọi token đã phát hành lập tức hết hiệu lực |
-| Bí mật từng xuất hiện ở đâu? | Xác định log, Git, artifact, backup, image, clipboard cần xử lý |
-| Đường rollback có tương thích với trạng thái đã thu hồi không? | Không “rollback” bằng cách kích hoạt lại khóa bị nghi lộ |
+| Which system issues and validates the credential? | Identifies where to **truly revoke** |
+| How many consumers and replicas exist? | Prevents missing containers, background jobs, CI runners, or older environments |
+| Is the credential read at startup or per request? | Determines whether reload, restart, or recreation is needed |
+| Does the authority allow two keys active simultaneously? | Determines whether an overlap window or hard cutover is needed |
+| Does the credential have scopes, TTL, audience, or expiry? | Reduces risk and guides transition scheduling |
+| Are credentials cached or held in connection pools? | Prevents having a fresh file while connections remain on A |
+| Are there signed tokens, sessions, or long-lived JWTs? | Revoking a signing key does not immediately invalidate all previously issued tokens |
+| Where has the secret ever appeared? | Identifies logs, Git, artifacts, backups, images, clipboards needing cleanup |
+| Is rollback compatible with revoked state? | Never "roll back" by re-enabling a suspected compromised key |
 
-Ví dụ với một worker sử dụng PostgreSQL:
+Example for a worker using PostgreSQL:
 
-- **Authority** là database có role/mật khẩu đã được thiết lập.
-- **Nguồn phân phối** có thể là secret manager hoặc file trên Docker host.
-- **Consumer** là worker đọc file secret rồi kết nối qua hostname service `db`.
-- **Volume** database lưu data directory, độc lập với file secret của worker.
-- **Healthcheck** cho database có thể báo healthy ngay cả khi mật khẩu của worker đã sai.
+- **Authority** is the database holding configured roles/passwords.
+- **Distribution source** may be a secret manager or a file on the Docker host.
+- **Consumer** is the worker reading the secret file and connecting to service hostname `db`.
+- **Volume** stores the database data directory independently from the worker's secret file.
+- **Healthcheck** on the database can report healthy even when the worker's password is wrong.
 
-Nếu bỏ bước kiểm kê, một thay đổi credential có thể làm `api` chạy được nhưng `scheduler`, `migration` hoặc một CI job dùng credential A tiếp tục thất bại.
+Skipping inventory can leave `api` working while `scheduler`, `migration`, or a CI job using credential A fails.
 
-## 4. Chiến lược ưu tiên: hai credential hoạt động trong cửa sổ ngắn
+## 4. Preferred Strategy: Two Active Credentials During a Short Window
 
-Khi authority cho phép tạo hai key hoặc hai danh tính có quyền tương đương, chọn chiến lược **phát hành B → chuyển consumer → thu hồi A**.
+When the authority supports issuing two equivalent keys or identities, choose **issue B → migrate consumers → revoke A**.
 
 ```mermaid
 sequenceDiagram
     participant O as Operator / CI
-    participant Auth as Nguồn xác thực
-    participant C as Consumer Compose
-    O->>Auth: Cấp key B (giới hạn quyền/TTL)
-    Auth-->>O: Key B hoạt động, A vẫn hoạt động
-    O->>C: Cấp B vào secret store/file
-    O->>C: Reload hoặc recreate consumer
-    C->>Auth: Thử thao tác bằng B
-    Auth-->>C: Thành công
-    O->>Auth: Thu hồi key A
-    O->>Auth: Xác minh A không còn hợp lệ
-    Auth-->>O: A bị từ chối
-    O->>O: Dọn bản sao A và lưu audit không chứa secret
+    participant Auth as Auth Authority
+    participant C as Compose Consumer
+    O->>Auth: Provision key B (scoped/TTL)
+    Auth-->>O: Key B active, A still active
+    O->>C: Deliver B to secret store/file
+    O->>C: Reload or recreate consumer
+    C->>Auth: Test operation with B
+    Auth-->>C: Success
+    O->>Auth: Revoke key A
+    O->>Auth: Verify A is no longer valid
+    Auth-->>O: A rejected
+    O->>O: Clean up copies of A and save non-secret audit
 ```
 
-### 4.1. Các giai đoạn và điều kiện chuyển tiếp
+### 4.1. Phases and Transition Criteria
 
-| Giai đoạn | Authority chấp nhận | Consumer chủ động dùng | Điều kiện hoàn thành |
+| Phase | Authority Accepts | Active Consumers Use | Exit Criterion |
 | --- | --- | --- | --- |
-| S0 — Trước rotation | **A** | A | Có baseline thành công |
-| S1 — Cấp mới | **A + B** | A | B được tạo, scope/TTL đúng, quyền được kiểm chứng |
-| S2 — Chuyển dần | **A + B** | Một số A, một số B | Toàn bộ replica/job được theo dõi; có cửa sổ an toàn |
-| S3 — Hoàn tất chuyển | **A + B** | **B** | Smoke/integration test B pass; không còn consumer A |
-| S4 — Thu hồi | **B** | B | A bị authority từ chối, B tiếp tục pass |
-| S5 — Dọn dẹp | **B** | B | Xóa bản sao A không cần thiết, cảnh báo/audit hoàn tất |
+| S0 — Pre-rotation | **A** | A | Healthy baseline exists |
+| S1 — Provision new | **A + B** | A | B created with right scope/TTL and verified permissions |
+| S2 — Gradual cutover | **A + B** | Mix of A and B | All replicas/jobs tracked; safe transition window |
+| S3 — Cutover complete | **A + B** | **B** | Smoke/integration tests with B pass; zero consumers on A |
+| S4 — Revoke | **B** | B | Authority rejects A; B continues passing |
+| S5 — Cleanup | **B** | B | Unneeded copies of A removed; alerts/audit finalized |
 
-**Đặt thời hạn cho overlap.** Khoảng chồng lấn càng dài, credential A càng tiếp tục là rủi ro. Nhưng thu hồi A quá sớm có thể làm các replica/job còn dùng A gián đoạn. Thời lượng cần dựa vào quy mô rollout, độ trễ quan sát, TTL của client cache, thời gian xử lý job và mức độ nhạy cảm.
+**Set a deadline on overlap.** The longer the overlap window, the longer credential A remains a risk. Yet revoking A too early breaks replicas/jobs still on A. Base duration on rollout scale, observability lag, client cache TTLs, job durations, and sensitivity.
 
-**Chỉ dùng overlap khi A chưa bị nghi xâm phạm và chính sách cho phép.** Nếu A có dấu hiệu bị lộ, mục tiêu đầu tiên là giảm thời gian kẻ tấn công sử dụng được A; xem phần ứng cứu khẩn cấp bên dưới.
+**Use overlap only when A is not suspected of compromise and policy allows it.** If A shows signs of exposure, the top priority is minimizing attacker use of A; see emergency response below.
 
-### 4.2. Đừng tái sử dụng một tên key mà thiếu lịch sử phiên bản
+### 4.2. Do Not Reuse One Key Name Without Version History
 
-Trong registry/secret store, giữ thông tin không nhạy cảm như:
+In registries/secret stores, track non-sensitive metadata such as:
 
-- `credential_id` hoặc version: `payment-api-2026-11`.
-- Chủ sở hữu, môi trường, service sử dụng, scope, thời điểm tạo và hết hạn.
-- Trạng thái `issued`, `active`, `deprecated`, `revoked`.
-- Kế hoạch rollback, liên hệ trực vận hành và audit ID.
+- `credential_id` or version: `payment-api-2026-11`.
+- Owner, environment, consuming services, scopes, creation time, and expiration.
+- Status: `issued`, `active`, `deprecated`, `revoked`.
+- Rollback plan, on-call contact, and audit ID.
 
-**Không ghi chính giá trị token/mật khẩu** vào issue, Git commit, dashboard, label container hoặc log. Một nhãn version thường đủ để chẩn đoán service đang dùng bản nào mà không lộ secret.
+**Never record the token/password value itself** in issues, Git commits, dashboards, container labels, or logs. A version label is usually enough to diagnose which version a service uses without exposing the secret.
 
-## 5. Nếu không có khả năng chấp nhận A và B cùng lúc?
+## 5. What If A and B Cannot Be Accepted Simultaneously?
 
-Không phải dịch vụ nào cũng hỗ trợ nhiều API key hoặc nhiều tài khoản tương đương.
+Not every service supports multiple API keys or equivalent accounts.
 
-### 5.1. Cơ chế single-password
+### 5.1. Single-Password Mechanisms
 
-Nếu authority chỉ cho phép một mật khẩu cho một tài khoản:
+If an authority allows only one password per account:
 
-1. Tạo một kế hoạch cutover có kiểm soát và thời gian bảo trì nếu cần.
-2. Chuẩn bị credential mới theo cơ chế dịch vụ hỗ trợ; tránh in nó trong command/log.
-3. Đưa cấu hình mới tới consumer theo cách có thể áp dụng ngay.
-4. Đổi credential thực tế tại authority và cập nhật/recreate consumer trong cửa sổ ngắn.
-5. Kiểm tra cả quyền kết nối và tác vụ nghiệp vụ; theo dõi lỗi xác thực.
-6. Nếu thất bại, dùng **quy trình thay mật khẩu an toàn** tại authority, không chỉ chỉnh file để “rollback”.
+1. Create a controlled cutover plan and schedule a maintenance window if needed.
+2. Prepare the new credential per service mechanisms; avoid printing it in commands/logs.
+3. Deliver the new configuration to consumers in a ready-to-apply form.
+4. Change the credential at the authority and update/recreate consumers within a tight window.
+5. Verify both connectivity and business operations; watch for auth errors.
+6. If it fails, execute a **safe password-change workflow** at the authority rather than editing files alone to "roll back."
 
-Nếu có thể, thay một tài khoản dùng chung bằng **hai tài khoản/role** được cấp quyền tương đương nhưng tách biệt: tạo role B, chuyển client, sau đó vô hiệu hóa role A. Việc này phụ thuộc chính sách của database và quyền được phép tạo role; không phải lúc nào cũng khả thi.
+Where possible, replace a shared account with **two separate accounts/roles** having equivalent permissions: create role B, migrate clients, then disable role A. This depends on database policy and role-creation privileges; it is not always possible.
 
-### 5.2. Mật khẩu PostgreSQL không đổi chỉ vì Compose file đổi
+### 5.2. PostgreSQL Password Does Not Change Just Because the Compose File Changed
 
-Ví dụ một database đã có dữ liệu trong named volume:
+Example of a database already holding data in a named volume:
 
 ```yaml
 services:
@@ -159,24 +159,24 @@ volumes:
   pgdata:
 ```
 
-Giá trị `POSTGRES_PASSWORD` trong image PostgreSQL chính thức thường được dùng **khi khởi tạo cluster mới với data directory trống**. Đổi biến Compose rồi `up -d` không tự đổi mật khẩu của role đã tồn tại trong database trên `pgdata`. Rotation thực sự phải thay credential **trong database** bằng quy trình quản trị được phê duyệt, đồng thời chuyển các client.
+`POSTGRES_PASSWORD` in the official PostgreSQL image is normally used **when initializing a fresh cluster with an empty data directory**. Changing the Compose variable and running `up -d` does not alter the password of an existing role stored in `pgdata`. Real rotation must update the credential **inside the database** via an approved admin procedure alongside updating clients.
 
-**Tuyệt đối không xóa `pgdata` chỉ để đổi mật khẩu.** Dữ liệu bền vững và trạng thái xác thực là hai mảng cần được quản trị có kế hoạch.
+**Never delete `pgdata` just to rotate a password.** Persistent data and authentication state are separate concerns requiring planned management.
 
-### 5.3. JWT, signing key và token đã phát hành
+### 5.3. JWTs, Signing Keys, and Issued Tokens
 
-Nếu thay khóa ký JWT:
+When rotating a JWT signing key:
 
-- Cần phân biệt **khóa dùng để ký token mới** với **khóa dùng để xác minh token cũ**.
-- Chuyển khóa ký có thể yêu cầu giai đoạn bộ xác minh chấp nhận cả key ID cũ và mới.
-- Xóa khóa cũ có thể khiến token cũ bị từ chối, nhưng kết quả còn phụ thuộc kiến trúc xác minh, cache và danh sách khóa tin cậy.
-- Nếu hệ thống cho phép token cũ tiếp tục đến khi hết hạn, **đó không đồng nghĩa thu hồi tức thời**.
+- Distinguish the **key used to sign new tokens** from **keys used to verify existing tokens**.
+- Switching signing keys may require verifiers to accept both old and new key IDs during a transition window.
+- Removing the old key can reject old tokens, though behavior depends on verifier architecture, caches, and trusted key lists.
+- If the system lets old tokens remain valid until expiry, **that is not instant revocation**.
 
-Không sử dụng ví dụ file secret trong bài như một cơ chế quản lý khóa ký/JWT hoàn chỉnh. Cần một thiết kế riêng cho JWKS, key ID, TTL, revocation list và đồng bộ giữa các service.
+Do not treat the file-secret example in this lesson as a complete JWT/signing-key management design. JWKS, key IDs, TTLs, revocation lists, and cross-service synchronization require dedicated architecture.
 
-## 6. Compose secrets, configs và môi trường: chọn đúng kênh
+## 6. Compose Secrets, Configs, and Environment: Choosing the Right Channel
 
-Compose có thể cấp **secret qua file** cho service:
+Compose can deliver **secrets as files** to services:
 
 ```yaml
 services:
@@ -190,22 +190,22 @@ secrets:
     file: ./secrets/api_token.txt
 ```
 
-Cú pháp trên minh họa cấu trúc; image `example/api:1.0` là placeholder. Trên container Linux, secret thường xuất hiện ở `/run/secrets/api_token`. Ứng dụng cần **chủ động đọc file** (hoặc dùng cơ chế `*_FILE` nếu image chính thức hỗ trợ), thay vì chờ Compose tự biến file thành environment variable.
+This syntax illustrates the structure; `example/api:1.0` is a placeholder. On Linux containers, the secret usually appears at `/run/secrets/api_token`. The app must **actively read the file** (or use `*_FILE` if supported by an official image), rather than waiting for Compose to convert the file into an environment variable.
 
-### 6.1. Điểm cần hiểu về Compose cục bộ
+### 6.1. Key Facts About Local Compose
 
-- File-based Compose secret giúp **không cần đưa giá trị secret vào `environment:` hoặc YAML đã nội suy**.
-- Compose cấp secret cho **những service được khai báo** trong `services.<name>.secrets`, không tự cấp cho mọi service cùng project.
-- Trên cách chạy Compose cục bộ với Docker Engine, secret từ file thường dựa trên cơ chế **file mount từ host**. Đây **không tự động là một vault mã hóa** hay một dịch vụ quản lý secret tập trung.
-- Người có quyền cao trên Docker host/daemon hoặc trên file nguồn vẫn có thể truy cập nội dung. Không đưa secret thật vào Git hoặc thư mục build context.
-- File secret được mount vào container không đảm bảo ứng dụng **tự reload** khi giá trị thay đổi. Nhiều ứng dụng đọc một lần lúc startup.
-- Cách cập nhật file nguồn (ghi tại chỗ hay thay bằng file mới), hệ điều hành host và cơ chế mount có thể ảnh hưởng việc container thấy thay đổi. **Recreate container có kiểm soát** thường rõ ràng hơn khi cần chắc chắn nạp bản mới.
+- File-based Compose secrets avoid **putting secret values into `environment:` or interpolated YAML**.
+- Compose grants secrets only to **services declared** in `services.<name>.secrets`, not automatically to every service in the project.
+- In local Compose on Docker Engine, file-sourced secrets rely on **host file mounts**. This is **not automatically an encrypted vault** or a centralized secret management service.
+- Privileged users on the Docker host/daemon or with access to source files can still read the contents. Keep real secrets out of Git and build contexts.
+- Mounting a secret file does not guarantee the app **auto-reloads** when values change. Many apps read once at startup.
+- How source files are updated (in-place write vs. new file replacement), host OS, and mount behavior affect whether containers see updates. **Controlled container recreation** is usually clearer when ensuring the new version is loaded.
 
-**Đừng đánh đồng Docker Compose cục bộ với Docker Swarm secrets.** Swarm có cơ chế quản lý và phân phối secret riêng; việc tạo một secret Swarm mới, gắn version mới và gỡ secret cũ là một quy trình khác. Một lệnh hay bảo đảm của Swarm không mặc nhiên áp dụng cho Compose chạy trên một Engine thường.
+**Do not equate local Docker Compose with Docker Swarm secrets.** Swarm manages and distributes secrets differently; creating a new Swarm secret, attaching the new version, and removing the old secret is a distinct workflow. Commands or guarantees from Swarm do not automatically apply to Compose on a standalone Engine.
 
-### 6.2. Config không phải secret
+### 6.2. Configs Are Not Secrets
 
-Compose `configs:` phù hợp với **cấu hình không nhạy cảm**, ví dụ feature flags hoặc file cấu hình route:
+Compose `configs:` suits **non-sensitive configuration**, such as feature flags or routing config files:
 
 ```yaml
 services:
@@ -219,12 +219,12 @@ configs:
     file: ./config/settings.yaml
 ```
 
-Config có thể được cấp cho service dưới dạng file; nhưng **không dùng `configs` như kho bí mật chỉ vì nó là file mount**. Những nơi có thể in cấu hình, quyền đọc và quy trình xuất bản vẫn cần xét riêng. File định tuyến hoặc HTTP timeout là config; API token, private key, mật khẩu là secret.
+Configs can be delivered to services as files, yet **never use `configs` as a secret store just because it mounts files**. Config display surfaces, read permissions, and publishing workflows require separate consideration. Routing tables or HTTP timeouts are configs; API tokens, private keys, and passwords are secrets.
 
-### 6.3. Những cách dễ làm lộ credential
+### 6.3. Ways Credentials Easily Leak
 
 ```yaml
-# KHÔNG DÙNG với credential thật.
+# DO NOT USE with real credentials.
 services:
   api:
     image: busybox:1.36
@@ -232,34 +232,34 @@ services:
       API_TOKEN: "${API_TOKEN:?missing API_TOKEN}"
 ```
 
-Giá trị nội suy có thể hiển thị qua `docker compose config` và nằm trong môi trường container mà người có quyền Docker phù hợp có thể đọc bằng `docker inspect`. `.env`, `env_file` và `--env-file` không phải công cụ mã hóa.
+Interpolated values can appear in `docker compose config` and reside in container environments readable via `docker inspect` by anyone with Docker access. `.env`, `env_file`, and `--env-file` are not encryption tools.
 
-Tương tự, **không** ghi token vào:
+Likewise, **never** write tokens into:
 
-- `build.args` hoặc Dockerfile `ARG`; với build cần xác thực, ưu tiên BuildKit secret/SSH mount.
-- URL có query string hoặc tham số dòng lệnh hiển thị trong process list và shell history.
-- Image tag, label, tên volume, tên file hoặc tên service.
-- stdout/stderr, log HTTP, stack trace, log CI hoặc artifact hỗ trợ sự cố.
+- `build.args` or Dockerfile `ARG`; for authenticated builds, prefer BuildKit secret/SSH mounts.
+- URLs with query strings or CLI arguments visible in process lists and shell history.
+- Image tags, labels, volume names, filenames, or service names.
+- stdout/stderr, HTTP logs, stack traces, CI logs, or incident support bundles.
 
-Có thể dùng `docker compose config --quiet` để kiểm tra cú pháp mà không in toàn bộ cấu hình. Nhưng `--quiet` **không phải cơ chế che giấu secret tuyệt đối**, và lỗi/trace vẫn có thể chứa dữ liệu nhạy cảm.
+You can run `docker compose config --quiet` to check syntax without printing the whole configuration. However, `--quiet` **is not an absolute secret-hiding mechanism**, and errors or traces can still contain sensitive data.
 
-## 7. Lab: thay token A bằng B rồi chứng minh A bị từ chối
+## 7. Lab: Replacing Token A with B and Proving A Is Rejected
 
-Lab này mô phỏng một **authority đơn giản** là HTTP API do ta tự viết, chấp nhận token có trong file `accepted_keys.txt`. Client đọc token hiện hành từ file secret khác. Ta thực hiện chính xác trạng thái:
+This lab simulates a **simple authority** as a custom HTTP API accepting tokens listed in `accepted_keys.txt`. Clients read their active token from another secret file. We walk through the exact states:
 
 ```text
-S0: API chấp nhận A         | Client dùng A       → HTTP 200
-S1: API chấp nhận A + B     | Client vẫn dùng A   → HTTP 200
-S2: API chấp nhận A + B     | Client chuyển sang B → HTTP 200
-S3: API chỉ chấp nhận B     | Client dùng B       → HTTP 200
-S4: API chỉ chấp nhận B     | Legacy client dùng A → HTTP 401
+S0: API accepts A          | Client uses A        → HTTP 200
+S1: API accepts A + B      | Client still uses A  → HTTP 200
+S2: API accepts A + B      | Client switches to B → HTTP 200
+S3: API accepts only B     | Client uses B        → HTTP 200
+S4: API accepts only B     | Legacy client uses A → HTTP 401
 ```
 
-**Các token chỉ là chuỗi giả không có quyền truy cập thật.** HTTP trong lab chỉ chạy trên Docker network nội bộ và **không publish cổng ra host**. Đây là minh họa quản lý vòng đời credential, **không phải cơ chế xác thực production**: một hệ thống thật cần TLS, bảo vệ chống replay, quản lý tài khoản/khóa, rate limiting, audit và chính sách xác thực được thiết kế chuyên nghiệp.
+**These tokens are dummy strings holding no real access.** HTTP in the lab runs only on the internal Docker network and **publishes no host ports**. This demonstrates credential lifecycle management, **not production authentication**: real systems require TLS, replay protection, account/key governance, rate limiting, auditing, and professionally designed authentication policies.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
-Tạo một thư mục `compose-secret-rotation-lab`:
+Create a `compose-secret-rotation-lab` directory:
 
 ```text
 compose-secret-rotation-lab/
@@ -273,7 +273,7 @@ compose-secret-rotation-lab/
     └── legacy_key.txt
 ```
 
-**File `.gitignore`:**
+**`.gitignore` file:**
 
 ```gitignore
 secrets/
@@ -283,9 +283,9 @@ secrets/
 __pycache__/
 ```
 
-Dùng `.gitignore` để tránh commit nhầm các file được tạo **mới**; nó không xóa credential đã commit khỏi lịch sử Git. Với dự án dùng Docker build context, cần thêm `.dockerignore` tương ứng để tránh `COPY` nhầm secret vào image; lab chỉ dùng image Python có sẵn nên không có bước build.
+Use `.gitignore` to avoid accidentally committing **newly created** files; it does not erase credentials already committed to Git history. For projects with Docker build contexts, add a matching `.dockerignore` to prevent `COPY`ing secrets into images; this lab uses standard Python images with no build step.
 
-Tạo nội dung **đúng một dòng** cho các file thử nghiệm:
+Create **exact single-line** contents for the test files:
 
 **`secrets/accepted_keys.txt`:**
 
@@ -305,16 +305,16 @@ training-token-A-not-real
 training-token-A-not-real
 ```
 
-File `legacy_key.txt` **chỉ phục vụ kiểm tra khóa cũ bị từ chối trong lab**, không nên giữ lại bản sao credential đã thu hồi trong triển khai thực tế. Với secret thật, tạo file từ secret manager hoặc provisioning có kiểm soát, đặt quyền đọc phù hợp và tránh in nội dung vào terminal.
+`legacy_key.txt` **exists solely to test old-key rejection in the lab**; in real deployments, never keep copies of revoked credentials lying around. For real secrets, generate files from a secret manager or controlled provisioning, restrict read permissions, and avoid printing contents in terminals.
 
-### 7.2. server.py: chỉ chấp nhận những key đã cấp
+### 7.2. `server.py`: Accepts Only Provisioned Keys
 
 ```python
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import hmac
 
-# Đọc một lần lúc khởi động; đổi file cần recreate/reload service.
+# Read once at startup; file edits require recreating/reloading the service.
 path = Path("/run/secrets/accepted_keys")
 accepted = tuple(
     item.strip()
@@ -352,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200 if allowed else 401, "allowed" if allowed else "denied")
 
     def log_message(self, fmt: str, *args: object) -> None:
-        # Không ghi request headers, URL chứa token hoặc nội dung key.
+        # Never log request headers, URLs carrying tokens, or key contents.
         print("HTTP request processed", flush=True)
 
 
@@ -360,17 +360,17 @@ print("API ready; credentials loaded", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
 ```
 
-Giải thích:
+Explanation:
 
-- Server đọc `/run/secrets/accepted_keys` khi **khởi động**, sau đó giữ danh sách chấp nhận trong bộ nhớ.
-- `/health` trả trạng thái liveness đơn giản **không cần token**; endpoint này không xác nhận một credential cụ thể còn hiệu lực.
-- `/private` đọc header Authorization và trả **200** nếu token khớp danh sách, hoặc **401** nếu bị từ chối.
-- Dùng `hmac.compare_digest` để tránh so sánh chuỗi thông thường trong demo; đó **không** biến ứng dụng minh họa thành giải pháp xác thực production.
-- Log chỉ ghi một thông điệp không nhạy cảm; **không ghi giá trị token**.
+- Server reads `/run/secrets/accepted_keys` at **startup**, then keeps the accepted list in memory.
+- `/health` returns a simple liveness response **requiring no token**; this endpoint does not verify whether any specific credential remains valid.
+- `/private` reads the Authorization header and returns **200** if the token matches the list, or **401** if rejected.
+- `hmac.compare_digest` avoids naive string comparison in the demo; that **does not** make this illustrative app a production auth solution.
+- Logs emit only a non-sensitive message; **token values are never logged**.
 
-Vì server đọc secret **một lần**, trong lab ta cố ý **recreate API** sau mỗi thay đổi `accepted_keys.txt`. Điều này làm cho hành vi nạp credential mới rõ ràng và không phụ thuộc vào chi tiết đồng bộ bind mount giữa các nền tảng.
+Because the server reads the secret **once**, in this lab we deliberately **recreate the API** after each edit to `accepted_keys.txt`. That makes loading new credentials explicit and independent of cross-platform bind-mount sync details.
 
-### 7.3. client.py: gửi credential nhưng chỉ in mã HTTP
+### 7.3. `client.py`: Sends Credential Yet Prints Only HTTP Status Code
 
 ```python
 from pathlib import Path
@@ -393,11 +393,11 @@ except HTTPError as error:
     print("HTTP status:", error.code)
 ```
 
-Client đọc file secret riêng, gọi service bằng **hostname `api`** trên network Compose và chỉ hiển thị **mã HTTP**. Trong demo, không mở cổng `8080` ra host vì chỉ cần kết nối nội bộ.
+Client reads its own secret file, calls the service via **hostname `api`** on the Compose network, and prints only the **HTTP status code**. In this demo, port `8080` is not published to the host since only internal connectivity is needed.
 
-**Lưu ý bảo mật:** Gửi bearer token bằng HTTP không mã hóa chỉ chấp nhận được trong bài thực hành biệt lập có token giả. Với hệ thống thật, dùng HTTPS/TLS và cơ chế xác thực phù hợp; đừng đưa token thật qua kết nối plaintext hoặc in request headers.
+**Security note:** Sending bearer tokens over unencrypted HTTP is acceptable only in an isolated lab using dummy tokens. In real systems, use HTTPS/TLS and proper authentication; never transmit real tokens in plaintext or print request headers.
 
-### 7.4. compose.yaml: cấp secret theo đúng service
+### 7.4. `compose.yaml`: Granting Secrets to the Right Services
 
 ```yaml
 name: compose-secret-rotation-lab
@@ -472,22 +472,22 @@ secrets:
     file: ./secrets/legacy_key.txt
 ```
 
-**Phân biệt các vai trò:**
+**Distinguishing the roles:**
 
-| Thành phần | Secret được thấy | Vai trò |
+| Component | Secret Seen | Role |
 | --- | --- | --- |
-| `api` | `/run/secrets/accepted_keys` | Danh sách token mà API chấp nhận ở giai đoạn hiện hành |
-| `client` | `/run/secrets/client_key` | Token **đang được consumer sử dụng** |
-| `legacy-check` | `/run/secrets/client_key`, nhưng nguồn từ file legacy | Công cụ chứng minh token A bị từ chối sau revocation |
-| Host | Cả ba file giả trong thư mục `secrets/` | Nguồn file của lab; cần bảo vệ nếu là secret thật |
+| `api` | `/run/secrets/accepted_keys` | List of tokens accepted by API in the current phase |
+| `client` | `/run/secrets/client_key` | Token **currently used by active consumers** |
+| `legacy-check` | `/run/secrets/client_key`, sourced from legacy file | Tool proving token A is rejected after revocation |
+| Host | All three dummy files under `secrets/` | Lab source files; require protection if holding real secrets |
 
-Hai client dùng **cùng chương trình**, nhưng được cấp **nguồn secret khác nhau**. Đây là ví dụ về cách Compose giới hạn secret theo service và đặt tên target file phù hợp với giao diện ứng dụng.
+Both clients run the **same program**, yet receive **different secret sources**. This illustrates how Compose scopes secrets per service and maps target filenames to fit the application's interface.
 
-`profiles: ["tools"]` giúp hai client không tự chạy khi `docker compose up -d` mặc định. Gọi đích danh bằng `docker compose run --rm client` hoặc `legacy-check` sẽ chạy mỗi client một lần; Compose xử lý dependency `api` theo khai báo. Không có named volume và không publish port ra host trong lab này.
+`profiles: ["tools"]` prevents both clients from starting automatically during default `docker compose up -d`. Running `docker compose run --rm client` or `legacy-check` launches each client once; Compose handles the `api` dependency as declared. This lab uses no named volumes and publishes no host ports.
 
-### 7.5. Giai đoạn S0: token A còn hiệu lực
+### 7.5. Phase S0: Token A Is Valid
 
-Trong thư mục dự án:
+In the project directory:
 
 ```bash
 docker compose version
@@ -497,73 +497,73 @@ docker compose ps
 docker compose run --rm client
 ```
 
-Kết quả mong đợi từ client:
+Expected output from client:
 
 ```text
 HTTP status: 200
 ```
 
-Đây là baseline: API đang chấp nhận A, client đang dùng A. Để quan sát sức khỏe:
+This is the baseline: API accepts A, client uses A. To observe health:
 
 ```bash
 docker compose logs --tail=20 api
 ```
 
-API chỉ log `API ready; credentials loaded` và thông báo request đã xử lý. **Không cần in token** để chứng minh một request đã được chấp nhận.
+API logs only `API ready; credentials loaded` and processed-request notices. **You do not need to print tokens** to prove a request was accepted.
 
-### 7.6. Giai đoạn S1: cấp thêm B nhưng chưa bỏ A
+### 7.6. Phase S1: Add B Without Removing A Yet
 
-Mở **trên host** tệp `secrets/accepted_keys.txt` và đổi thành:
+Open `secrets/accepted_keys.txt` **on the host** and change it to:
 
 ```text
 training-token-A-not-real
 training-token-B-not-real
 ```
 
-Giữ nguyên `secrets/client_key.txt` đang chứa A. Recreate API để tiến trình đọc lại danh sách:
+Leave `secrets/client_key.txt` holding A. Recreate API so the process re-reads the list:
 
 ```bash
 docker compose up -d --force-recreate api
 docker compose run --rm client
 ```
 
-Kết quả:
+Output:
 
 ```text
 HTTP status: 200
 ```
 
-**Ý nghĩa:** API đã ở giai đoạn chấp nhận **A và B**; một consumer cũ còn dùng A vẫn hoạt động. Đây là cửa sổ chuyển tiếp để cập nhật consumer, chứ chưa phải revocation.
+**Meaning:** API is now in the phase accepting **both A and B**; an older consumer still using A continues working. This is the transition window for updating consumers, not revocation yet.
 
-Không nên kéo dài cửa sổ này vô hạn. Với token thật, authority phải cấp B với quyền/TTL đúng và giới hạn thời gian A còn hoạt động.
+Do not extend this window indefinitely. With real tokens, the authority must issue B with proper scopes/TTL and bound how long A stays active.
 
-### 7.7. Giai đoạn S2: chuyển consumer sang B
+### 7.7. Phase S2: Switch Consumer to B
 
-Sửa **trên host** tệp `secrets/client_key.txt` thành:
+Edit `secrets/client_key.txt` **on the host** to:
 
 ```text
 training-token-B-not-real
 ```
 
-Gọi một container client **mới**:
+Run a **new** client container:
 
 ```bash
 docker compose run --rm client
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 HTTP status: 200
 ```
 
-Vì `docker compose run --rm client` tạo một container one-off mới, client đọc file secret ở thời điểm chạy. Trong hệ thống thật, consumer có thể là một service chạy nền hoặc nhiều replica; phải **reload/recreate** đúng tất cả phiên bản đang chạy, sau đó xác minh chúng thực sự dùng B.
+Because `docker compose run --rm client` creates a fresh one-off container, the client reads the secret file at launch. In real systems, consumers may be long-running services or multiple replicas; you must **reload/recreate** every running instance and verify they actually use B.
 
-**Mốc quyết định trước thu hồi:** không còn consumer A nào ngoài các bản test có kiểm soát. Một HTTP 200 của **một client** chưa đủ chứng minh mọi replica/job đã chuyển.
+**Pre-revocation gate:** zero active consumers still rely on A aside from controlled tests. A single HTTP 200 from **one client** does not prove every replica or job has migrated.
 
-### 7.8. Giai đoạn S3: thu hồi A tại authority mô phỏng
+### 7.8. Phase S3: Revoke A at the Simulated Authority
 
-Sửa **trên host** file `secrets/accepted_keys.txt` thành **chỉ còn B**:
+Edit `secrets/accepted_keys.txt` **on the host** so **only B remains**:
 
 ```text
 training-token-B-not-real
@@ -575,307 +575,307 @@ Recreate API:
 docker compose up -d --force-recreate api
 ```
 
-Xác nhận B vẫn được chấp nhận:
+Confirm B is still accepted:
 
 ```bash
 docker compose run --rm client
 ```
 
-Kết quả:
+Output:
 
 ```text
 HTTP status: 200
 ```
 
-Sau đó dùng riêng client legacy, nơi file secret **vẫn giữ A giả chỉ phục vụ bài tập**:
+Next run the dedicated legacy client, whose secret file **still holds dummy A solely for this exercise**:
 
 ```bash
 docker compose run --rm legacy-check
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 HTTP status: 401
 ```
 
-**Đây là phép thử quan trọng nhất của bài:** A **không còn được authority mô phỏng chấp nhận**, trong khi B tiếp tục dùng được. Nếu chỉ thay file client sang B mà **không** xóa A khỏi danh sách accepted, token A vẫn hợp lệ và công việc revocation **chưa hoàn tất**.
+**This is the most important test of the lesson:** A **is no longer accepted by the simulated authority**, while B continues working. If you only changed the client file to B **without** removing A from the accepted list, token A would still be valid and revocation would be **incomplete**.
 
-Trong production, thu hồi A phải là thao tác **tại nhà cung cấp quyền xác thực** (ví dụ disable/revoke API key hoặc thay/khóa credential database). Việc sửa file accepted chỉ là cách mô phỏng hành vi authority trong lab.
+In production, revoking A must happen **at the authentication provider** (e.g., disabling/revoking an API key or changing/locking a database credential). Editing the accepted file only simulates authority behavior in the lab.
 
-### 7.9. Giai đoạn S4: dọn bản sao và kết thúc
+### 7.9. Phase S4: Clean Up Copies and Finish
 
-Trong một hệ thống thật, sau khi xác minh A đã bị revoke:
+In a real system, after verifying A is revoked:
 
-- Xóa hoặc vô hiệu hóa bản sao A khỏi secret manager/CI variable/host file theo quyền và chính sách.
-- Kiểm tra image layers, build logs, artifact, issue và các bản sao không cần thiết khác nếu từng bị ghi nhầm.
-- Chắc chắn không có job tự động cũ hoặc bản Compose khác còn cấu hình để sử dụng A.
-- Ghi lại credential ID/version và kết quả xác minh, **không lưu giá trị A/B** trong báo cáo.
+- Delete or disable copies of A in secret managers, CI variables, and host files per permissions and policy.
+- Inspect image layers, build logs, artifacts, issues, and other unneeded copies if ever recorded by mistake.
+- Ensure no stale automated job or other Compose file remains configured to use A.
+- Record credential ID/version and verification outcome **without storing A/B values** in reports.
 
-Trong **lab**, file `legacy_key.txt` chỉ là token giả, có thể để lại đến khi kết thúc bài nhằm kiểm chứng kết quả. Sau khi hoàn thành:
+In the **lab**, `legacy_key.txt` is just a dummy token and can remain until the exercise ends to re-verify results. Once finished:
 
 ```bash
 docker compose down
 ```
 
-Các file trong `secrets/` là **file trên host**, nên `docker compose down` **không xóa chúng**. Muốn dọn file lab, hãy xóa riêng trong thư mục thực hành bằng thao tác quản lý file thông thường; không chạy lệnh xóa đệ quy ngoài thư mục lab.
+Files under `secrets/` are **host files**, so `docker compose down` **does not delete them**. To clean up lab files, remove them explicitly inside the lab folder using normal file operations; never run recursive deletes outside the lab folder.
 
-### 7.10. Những gì lab chứng minh và chưa chứng minh
+### 7.10. What the Lab Proves and Does Not Prove
 
-**Lab chứng minh** mối quan hệ:
+**The lab proves** these relationships:
 
-- File được Compose cấp cho container theo từng service.
-- API đọc danh sách credential ở startup và cần recreate để nạp thay đổi.
-- Client hiện hành có thể chuyển A → B trước khi A bị thu hồi.
-- Sau khi authority mô phỏng chỉ chấp nhận B, yêu cầu bằng A trả 401.
+- Compose grants files to containers per service.
+- API reads the credential list at startup and requires recreation to load updates.
+- Active clients can transition A → B before A is revoked.
+- Once the simulated authority accepts only B, requests using A return 401.
 
-**Lab không chứng minh** độ an toàn của một hệ thống quản lý token production, TLS, HA/rolling deployment không gián đoạn, khóa riêng, chống phát lại request, bảo vệ host hoặc chính sách thu hồi credential của dịch vụ ngoài. Các ví dụ giá trị A/B chỉ là **dữ liệu học tập**, không phải bí mật cần bảo vệ thực sự.
+**The lab does not prove** the security of a production token manager, TLS, zero-downtime HA/rolling deployments, private keys, anti-replay protections, host hardening, or external provider revocation policies. Values A/B are **study data**, not real secrets requiring protection.
 
-## 8. Quyết định reload, restart hay recreate khi secret thay đổi
+## 8. Deciding Between Reload, Restart, or Recreate When Secrets Change
 
-Không có một lệnh duy nhất làm đúng cho mọi image và mọi hệ thống xác thực.
+No single command fits every image and authentication system.
 
-| Tình huống | Hành động thường cần | Điều phải kiểm chứng |
+| Situation | Action Usually Needed | What Must Be Verified |
 | --- | --- | --- |
-| Ứng dụng đọc file secret **mỗi request** | Có thể không cần restart nếu nội dung mount mới đã hiển thị đúng | Chứng minh ứng dụng thấy bản mới trên đúng nền tảng/mount |
-| Ứng dụng đọc secret **một lần lúc startup** | Restart/recreate hoặc cơ chế reload do ứng dụng hỗ trợ | Tiến trình mới thật sự dùng B |
-| File secret trên host được **thay thế bằng file mới** | Thường nên recreate service để đảm bảo mount mới được gắn | Không dựa vào đồng bộ file mount không được kiểm chứng |
-| Thay nguồn/đường dẫn secret trong `compose.yaml` | `docker compose up -d SERVICE` để cập nhật cấu hình, có thể cần recreate | Container nhận đúng file target và mount |
-| Secret manager hỗ trợ **versioned dynamic secrets** | Đồng bộ phiên bản, restart/reload theo integration | Consumer nhận đúng version/TTL |
-| API provider revoke key A | Cập nhật **authority**, độc lập với container | A thật sự bị từ chối ở điểm xác thực |
-| Đổi `POSTGRES_PASSWORD` với named volume DB đã tồn tại | Quy trình đổi credential **trong database** + client | Không nghĩ Compose env tự sửa role password |
-| Token JWT cũ còn hạn | Quy trình thu hồi token/signing key tương ứng | Xác định rõ khi nào token cũ không còn được chấp nhận |
+| App reads secret file **on every request** | May need no restart if updated mount content appears cleanly | Prove the app sees the new version on that platform/mount |
+| App reads secret **once at startup** | Restart/recreate or app-supported reload mechanism | New process actually uses B |
+| Host secret file was **replaced with a new file** | Usually recreate service to guarantee fresh mount attachment | Do not rely on unverified mount sync |
+| Changed secret source/path in `compose.yaml` | `docker compose up -d SERVICE` to apply config; may recreate | Container gets the right target file and mount |
+| Secret manager supports **versioned dynamic secrets** | Sync version, restart/reload per integration | Consumer receives right version/TTL |
+| API provider revokes key A | Update at **authority**, independent of containers | A is actually rejected at the auth endpoint |
+| Changed `POSTGRES_PASSWORD` with existing DB named volume | Credential update workflow **inside database** + clients | Do not assume Compose env alters existing role passwords |
+| Old JWTs still unexpired | Corresponding token/signing-key revocation process | Know clearly when old tokens stop being accepted |
 
-`docker compose restart SERVICE` **không áp dụng các thay đổi cấu hình Compose cần tạo lại container**, và không được coi là biện pháp cập nhật file mount theo mọi cơ chế. Nếu thao tác file/secret đang mơ hồ, dùng rollout/recreate có kiểm soát, quan sát image/config và kiểm tra auth ở tầng ứng dụng.
+`docker compose restart SERVICE` **does not apply Compose configuration changes requiring container recreation**, and must not be assumed to refresh file mounts across all mechanisms. Whenever file/secret behavior is ambiguous, use controlled rollout/recreation, inspect images/configs, and test auth at the application layer.
 
-`docker compose up -d --force-recreate SERVICE` là cách rõ ràng trong lab này để nạp file secret khi server chỉ đọc một lần. Tuy nhiên, nó có thể gây gián đoạn service trong một project Compose đơn lẻ. Khi cần HA/zero-downtime, phải dùng chiến lược phân phối nhiều replica, load balancing và readiness phù hợp thay vì giả định Compose tự đảm bảo rolling update an toàn.
+`docker compose up -d --force-recreate SERVICE` is an explicit way in this lab to reload secret files when the server reads only once. However, it can interrupt service in a single-instance Compose project. When HA/zero-downtime is required, use multiple replicas, load balancing, and readiness checks rather than assuming Compose guarantees seamless rolling updates.
 
-### 8.1. Healthcheck không thay thế phép thử quyền truy cập
+### 8.1. Healthchecks Do Not Replace Access Verification
 
-Healthcheck `/health` trong lab trả 200 miễn API đang chạy, **kể cả khi client đang dùng token sai**. Vì vậy:
+The `/health` check in the lab returns 200 as long as API is running, **even if clients are sending the wrong token**. Therefore:
 
-- `healthy` không chứng minh consumer đã nhận credential B.
-- HTTP 200 của **request được xác thực bằng B** là phép kiểm tra khác.
-- HTTP 401 của **request dùng A sau revoke** là phép kiểm tra khác nữa.
-- Trong DB, `pg_isready` chủ yếu đo database có nhận kết nối hay không; nó không thay thế phép đăng nhập/quyền thực hiện truy vấn nghiệp vụ bằng mật khẩu mới.
+- `healthy` does not prove consumers received credential B.
+- HTTP 200 on a **request authenticated with B** is a separate check.
+- HTTP 401 on a **request using A after revocation** is yet another check.
+- On a DB, `pg_isready` mostly checks if the database accepts connections; it does not replace logging in and running business queries with the new password.
 
-Giữ các phép kiểm tra riêng để khi lỗi xảy ra có thể biết vấn đề nằm ở **availability**, **network/DNS**, **credential** hay **phân quyền**.
+Keep these checks separate so when something breaks, you know whether the fault lies in **availability**, **network/DNS**, **credentials**, or **authorization**.
 
-## 9. Quy trình vận hành cho stack nhiều service
+## 9. Operational Workflow for Multi-Service Stacks
 
-Giả sử một project có `api`, `worker`, `db` và `redis`:
+Suppose a project has `api`, `worker`, `db`, and `redis`:
 
 ```mermaid
 flowchart TD
-    A["Secret authority / manager"] -->|"Credential version B"| C["Provision trên Docker host/CI"]
-    C -->|"Mount đúng service"| API["api"]
-    C -->|"Mount đúng service"| W["worker"]
+    A["Secret authority / manager"] -->|"Credential version B"| C["Provisioned on Docker host/CI"]
+    C -->|"Mounted to right service"| API["api"]
+    C -->|"Mounted to right service"| W["worker"]
     API -->|"DNS db:5432"| DB[("PostgreSQL / named volume")]
     W -->|"DNS db:5432"| DB
     API --> R["Redis"]
 ```
 
-Quy trình được đề xuất:
+Recommended workflow:
 
-1. **Inventory:** xác định cả API, worker, migration job, scheduler, CI job và replica đang dùng credential A.
-2. **Cấp B:** tạo credential mới ở authority, giới hạn scope/TTL; không ghi B vào Git hay tài liệu.
-3. **Distribute:** cập nhật version mới ở secret store/file được cấp cho đúng service; kiểm soát quyền đọc trên host.
-4. **Rollout:** cập nhật từng consumer, không kéo cả database xuống nếu không cần; sử dụng `up -d --no-deps SERVICE` khi dependency đã được quản lý và sẵn sàng.
-5. **Verify:** chạy smoke/integration test xác thực bằng B, kiểm tra log lỗi `401`/`403`/database auth và métrics theo **credential ID/version**.
-6. **Revoke A:** thu hồi ở authority sau khi xác nhận không còn client hợp lệ cần A (hoặc ngay lập tức nếu là sự cố).
-7. **Verify deny:** yêu cầu kiểm soát bằng A phải bị từ chối; kiểm tra thời gian lan truyền trạng thái revoke và token cache/TTL nếu có.
-8. **Cleanup + audit:** gỡ mọi bản sao A còn có thể xử lý và cập nhật hồ sơ rotation.
+1. **Inventory:** identify every API, worker, migration job, scheduler, CI job, and replica using credential A.
+2. **Provision B:** create the new credential at the authority with scoped permissions/TTL; never put B in Git or docs.
+3. **Distribute:** update the new version in the secret store/files granted to the right services; lock down host read permissions.
+4. **Rollout:** update consumers incrementally without taking down the database unnecessarily; use `up -d --no-deps SERVICE` when dependencies are already managed and healthy.
+5. **Verify:** run smoke/integration tests authenticating with B, watch logs for `401`/`403`/DB auth errors, and track metrics by **credential ID/version**.
+6. **Revoke A:** revoke at the authority once confirmed no valid clients still need A (or immediately in an incident).
+7. **Verify deny:** controlled requests with A must fail; verify revocation propagation and token caches/TTLs if applicable.
+8. **Cleanup + audit:** remove any reachable copies of A and finalize the rotation record.
 
-Các yếu tố Compose cần phối hợp:
+Compose components to coordinate:
 
-- **Network:** API/worker truy cập dịch vụ bằng tên service `db`, không hard-code IP container.
-- **Volumes:** data directory của DB tiếp tục tồn tại qua recreate consumer; tuyệt đối không dùng `down -v` để thay credential.
-- **Healthcheck/depends_on:** phục vụ điều phối khởi động, không kiểm chứng quyền.
-- **Secrets:** cấp theo service, không in vào `environment`/logs.
-- **Configs:** dùng cho tham số không nhạy cảm như tên endpoint, timeout, version label.
-- **Image:** khi cần restart/recreate consumer, xác định rõ image đã triển khai; không tự đổi sang tag mới không được phê duyệt chỉ vì đang rotation secret.
+- **Networks:** API/worker reach services via service name `db`, never hardcoded container IPs.
+- **Volumes:** the DB data directory persists across consumer recreations; never run `down -v` to rotate credentials.
+- **Healthchecks/`depends_on`:** coordinate startup ordering, not authorization proofs.
+- **Secrets:** grant per service, never emit into `environment`/logs.
+- **Configs:** use for non-sensitive parameters like endpoint names, timeouts, and version labels.
+- **Images:** when restarting/recreating consumers, know the exact deployed image; never drift onto an unapproved tag during a secret rotation.
 
-### 9.1. Rollback cần phân biệt thời điểm
+### 9.1. Rollback Depends on Timing
 
-| Lúc xảy ra lỗi | Có thể quay lại A không? | Hướng xử lý |
+| When Failure Occurs | Can You Fall Back to A? | Resolution |
 | --- | --- | --- |
-| Trước khi revoke A, không nghi lộ | **Có thể**, nếu chính sách cho phép và authority vẫn chấp nhận A | Dừng rollout B, xác định lỗi, khôi phục consumer có kiểm soát |
-| Sau khi revoke A | **Không nên dựa vào A** như phương án rollback | Sửa cấu hình B hoặc **cấp credential C mới** nếu B lỗi |
-| A bị nghi lộ/đã lộ | **Không** nên khôi phục A | Thu hồi A khẩn cấp; thay bằng credential sạch mới |
-| Cả A và B đều lỗi sau thay đổi authority | Không được xóa DB/volume để “reset” | Dùng quyền quản trị khẩn cấp theo chính sách, khôi phục truy cập an toàn rồi kiểm tra dữ liệu |
+| Before revoking A, no suspected leak | **Possible**, if policy allows and authority still accepts A | Halt B rollout, diagnose bug, restore consumers safely |
+| After revoking A | **Do not rely on A** for rollback | Fix B configuration or **issue a fresh credential C** if B is broken |
+| A suspected or confirmed leaked | **Never** restore A | Revoke A immediately; replace with a clean new credential |
+| Both A and B fail after authority change | Never wipe DB/volume to "reset" | Use emergency admin access per policy, restore safe access, verify data |
 
-Quy trình rollback code/image không tự rollback trạng thái database hay secret authority. Khi A đã bị thu hồi, cố “quay về image cũ” có thể khiến container đó vẫn tìm A và thất bại. Các phiên bản phần mềm cần tương thích với **cách lấy credential hiện hành**, không được bake A vào image.
+Rolling back code or images does not roll back database or secret-authority state. Once A is revoked, "reverting to an old image" may leave containers still looking for A and failing. Software versions should stay compatible with **current credential fetching**, never baking A into images.
 
-## 10. Ứng cứu khẩn cấp khi nghi credential bị lộ
+## 10. Emergency Response When a Credential Is Suspected of Exposure
 
-Chiến lược overlap thích hợp cho **rotation có kế hoạch**, không phải lúc nào cũng phù hợp cho **incident response**.
+Overlap strategies suit **planned rotation**, not always **incident response**.
 
-Khi A có dấu hiệu bị lộ:
+When A shows signs of exposure:
 
-1. **Đánh giá và khoanh vùng:** xác định credential bị ảnh hưởng, scope, nơi từng được cấp và mức độ truy cập bất thường.
-2. **Thu hồi/disable A tại authority càng sớm càng khả thi**, theo quy trình ứng cứu và cân nhắc tác động dịch vụ. Không giữ A còn hiệu lực chỉ để tránh lỗi của một consumer cũ.
-3. **Cấp B hoặc C sạch với quyền tối thiểu**, khác giá trị A; nếu cần, giảm quyền hoặc chặn đường truy cập bị lạm dụng.
-4. **Đưa credential mới tới mọi consumer** và reload/recreate theo kế hoạch khẩn cấp.
-5. **Xác minh:** credential mới chạy được, A bị từ chối, không còn job tự cấp lại A, và không còn hoạt động bất thường.
-6. **Xử lý bề mặt rò rỉ:** CI logs, chat, issue, artifact, Git history, environment, image build args và các bản backup có quyền truy cập không phù hợp.
-7. **Audit và phòng ngừa:** lưu timestamp, credential ID, thay đổi quyền, log đã làm sạch và hành động cải tiến.
+1. **Assess and contain:** identify the affected credential, scope, everywhere it was granted, and any unusual activity.
+2. **Revoke/disable A at the authority as soon as practicable**, following incident procedures and weighing service impact. Do not keep A valid merely to avoid breaking an old consumer.
+3. **Issue a clean B or C with least privilege**, distinct from A; tighten permissions or block abused paths if needed.
+4. **Deliver the new credential to all consumers** and reload/recreate under emergency procedures.
+5. **Verify:** new credential works, A is rejected, no job re-provisions A automatically, and unusual activity stops.
+6. **Remediate exposure surfaces:** CI logs, chat, issues, artifacts, Git history, environments, image build args, and overly permissive backups.
+7. **Audit and prevent:** record timestamps, credential IDs, permission changes, scrubbed logs, and preventive improvements.
 
-Nếu credential xuất hiện trong file đã commit vào Git, chỉ thêm `.gitignore` hoặc xóa commit mới **không thu hồi** credential đã lộ. Tương tự, chỉ xóa một artifact CI **không** chắc đã xóa bản sao từ log aggregator hoặc người đã tải về. Thu hồi tại authority và phân tích tác động vẫn là phần quan trọng nhất.
+If a credential appeared in a committed Git file, adding `.gitignore` or amending a later commit **does not revoke** the exposed credential. Likewise, deleting a CI artifact **does not** erase copies already ingested by log aggregators or downloaded by someone. Authority-level revocation and impact analysis remain paramount.
 
-### 10.1. Không log secret khi đang điều tra
+### 10.1. Never Log Secrets While Investigating
 
-Tránh các thao tác sau với credential thật:
+Avoid these commands with real credentials:
 
 ```bash
-# KHÔNG CHẠY khi môi trường có secrets thật:
+# DO NOT RUN when the environment holds real secrets:
 docker compose config --environment
 docker compose config
 docker inspect <CONTAINER_ID>
 ```
 
-Output các lệnh này có thể chứa biến môi trường, URL, đường dẫn và metadata nhạy cảm tùy stack. Với Compose secrets dạng file, giá trị không cần xuất hiện trong model, nhưng **ứng dụng, shell trace hoặc công cụ debug vẫn có thể in ra**.
+Output from these commands can expose environment variables, URLs, paths, and sensitive metadata depending on the stack. With file-based Compose secrets, values need not appear in the model, yet **applications, shell traces, or debug tools can still print them**.
 
-Nếu cần biết version đang dùng, log một **version ID không nhạy cảm** (được quản lý riêng) và kết quả xác thực, không in token, header Authorization hay connection string có mật khẩu. Secret manager/CI masking là lớp hỗ trợ, không phải bảo đảm rằng mọi biến thể mã hóa/cắt ghép của token đều được che.
+To know which version is active, log a **non-sensitive version ID** (managed separately) and authentication outcomes—never tokens, Authorization headers, or connection strings with passwords. Secret manager/CI log masking helps, yet does not guarantee every encoded or sliced variant of a token gets masked.
 
-## 11. Kiểm thử và quan sát để biết rotation thực sự thành công
+## 11. Testing and Observing to Confirm Rotation Truly Succeeded
 
-Một phương án xác minh tốt cần hai chiều:
+A solid verification plan checks both directions:
 
-| Kiểm tra | Kỳ vọng sau rotation | Vì sao cần |
+| Check | Expected After Rotation | Why Needed |
 | --- | --- | --- |
-| Consumer mới dùng B | **Thành công** | Chứng minh B được cấp và ứng dụng đang sử dụng |
-| Consumer legacy dùng A | **Bị từ chối** | Chứng minh revocation có hiệu lực |
-| Healthcheck service | **Healthy** | Loại trừ service chết/hết khả dụng |
-| Log authentication error | Không còn lỗi do consumer hợp lệ dùng A | Phát hiện job/replica bị bỏ sót |
-| Audit của authority | A ở trạng thái revoked/disabled | Bằng chứng tại điểm ra quyết định |
-| Token TTL/cache | Trạng thái thu hồi lan truyền như chính sách | Tránh “revoke trên dashboard” nhưng hệ thống vẫn chấp nhận token cũ |
-| Log/artifact | Không chứa giá trị credential | Không tạo rò rỉ mới trong lúc khắc phục |
-| Data/volume | Không bị sửa/xóa ngoài ý muốn | Rotation không được làm mất dữ liệu bền vững |
+| Active consumer uses B | **Succeeds** | Proves B is delivered and used by the application |
+| Legacy consumer uses A | **Rejected** | Proves revocation took effect |
+| Service healthcheck | **Healthy** | Rules out dead/unavailable services |
+| Auth error logs | Zero errors from legitimate consumers still using A | Catches missed jobs/replicas |
+| Authority audit | A shows revoked/disabled | Proof at the decision point |
+| Token TTL/cache | Revocation propagates per policy | Avoids "revoked on dashboard" while system still accepts old tokens |
+| Logs/artifacts | Zero credential values | Avoids creating new leaks during remediation |
+| Data/volumes | Untouched by unintended edits/deletes | Rotation must never lose persistent data |
 
-**Không đánh giá thành công chỉ vì** `docker compose ps` báo `running`. Một tiến trình vẫn có thể chạy và liên tục nhận HTTP 401 từ dịch vụ ngoài. Phép thử xác thực bằng B và sự từ chối A phải là **tín hiệu tường minh**.
+**Do not declare success merely because** `docker compose ps` shows `running`. A process can keep running while continuously receiving HTTP 401 from an external service. Authenticated tests with B and rejection tests with A must be **explicit signals**.
 
-### 11.1. Phát hiện consumer bị bỏ sót
+### 11.1. Catching Missed Consumers
 
-Ví dụ một worker chỉ chạy vào ban đêm có thể chưa sử dụng credential mới trong thời gian bạn kiểm tra ban ngày. Trước revocation, cần xem xét:
+For instance, a worker running only nightly might not use the new credential during daytime verification. Before revoking, check for:
 
-- Job scheduler, CI task, migration job, cron job hoặc một replica không nhận rollout.
-- Cache kết nối và credential được giữ trong bộ nhớ của ứng dụng.
-- Các môi trường staging/test có thể đang dùng nhầm credential production.
-- Job thất bại và retry queue có tham chiếu file/secret cũ.
-- Các kết nối kéo dài cần mở lại sau khi credential thay đổi.
+- Schedulers, CI tasks, migration jobs, cron jobs, or replicas missed during rollout.
+- Connection caches and credentials held in application memory.
+- Staging/test environments accidentally using production credentials.
+- Failed jobs and retry queues referencing old files/secrets.
+- Long-lived connections needing reconnection after credentials change.
 
-Nếu toàn bộ consumer không thể được quan sát, đặt **deadline, alerting và kế hoạch cắt chuyển** rõ ràng. Không kéo dài key A vô hạn vì sợ một job hiếm khi chạy.
+If not all consumers can be observed immediately, set a clear **deadline, alerting, and cutover plan**. Never leave key A valid indefinitely out of fear of a rare job.
 
-## 12. Rủi ro và cách xử lý thường gặp
+## 12. Common Risks and Resolutions
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Thay file secret nhưng app vẫn dùng A | App đọc file lúc startup hoặc mount chưa nhận nội dung mới | Reload/recreate service và xác minh auth bằng B |
-| Cập nhật `.env` nhưng provider vẫn nhận A | Chỉ đổi bản sao ở client, chưa revoke tại authority | Thu hồi A ở provider/DB, xác minh A bị từ chối |
-| Server cho B dùng được nhưng A vẫn dùng được | Chưa kết thúc overlap hoặc cache xác thực còn A | Kiểm tra authority, cache/TTL, thời điểm revoke và thử A kiểm soát |
-| Sau khi revoke A, job đêm bắt đầu lỗi 401 | Một consumer cũ chưa chuyển sang B | Inventory/rollout đủ job, cảnh báo theo credential ID |
-| `docker compose restart` nhưng config mới không được áp dụng | Restart giữ config container cũ; mount/file có cơ chế đọc riêng | Dùng `up -d` hoặc recreate theo thay đổi và ứng dụng |
-| Thay `POSTGRES_PASSWORD` mà DB vẫn dùng mật khẩu cũ | Data directory volume không trống, lệnh init không chạy lại | Đổi credential **trong database** theo quy trình DB, chuyển client |
-| Healthcheck healthy nhưng request thất bại 401 | Readiness không kiểm tra token hiện hành | Smoke test xác thực bằng B và xác minh A bị từ chối |
-| Token bị lộ trong log CI khi xoay khóa | Dump config/env/trace shell hoặc request headers | Dừng log rò rỉ, revoke secret, làm sạch và sửa pipeline |
-| Xóa file A làm container lỗi ngay | App chưa chuyển sang B hoặc cần A để giải mã dữ liệu cũ | Kiểm tra use case, thiết kế giai đoạn overlap/chuyển dữ liệu trước khi revoke |
-| Bị lỗi do permission khi đọc secret | File host/mount target hoặc user của container không có quyền đọc phù hợp | Kiểm tra quyền tối thiểu, path và hỗ trợ của image; không `chmod 777` bừa bãi |
-| CI runner mới không có secret | Secret chỉ tồn tại trên host dev hoặc sai đường dẫn/biến môi trường | Dùng secret store/provisioning per environment, kiểm tra preflight không in value |
-| Cấp lại cùng giá trị A bằng tên file mới | “Rotation” chỉ đổi tên/tham chiếu, không đổi credential | Cấp **giá trị mới thật sự** ở authority rồi revoke A |
-| Rollback image làm app ngừng xác thực | Image cũ vẫn mong A đã revoked | Dùng ứng dụng/config tương thích B hoặc tạo C; không bật lại A bị lộ |
-| Hai dự án dùng chung một file secret mà không biết | Thay file ảnh hưởng cùng lúc nhiều consumer | Kiểm kê owner, scope, project và rollout theo phiên bản |
-| Xóa volume PostgreSQL để “reset secret” | Nhầm data persistence với credential state | Dừng thao tác phá hủy; phục hồi dữ liệu nếu đã xóa và sửa credential tại authority |
+| Edited secret file yet app still uses A | App reads file at startup or mount missed update | Reload/recreate service and verify auth with B |
+| Updated `.env` yet provider still accepts A | Changed only client copy, not revoked at authority | Revoke A at provider/DB, verify A is rejected |
+| Server accepts B yet A still works | Overlap window still open or auth cache holds A | Check authority, cache/TTL, revocation time, and test A cleanly |
+| After revoking A, nightly job fails with 401 | An old consumer never switched to B | Inventory/roll out all jobs; alert by credential ID |
+| `docker compose restart` ran yet new config ignored | Restart keeps old container spec; file reads have own rules | Run `up -d` or recreate based on change and app |
+| Changed `POSTGRES_PASSWORD` yet DB keeps old password | Volume data directory non-empty; init did not re-run | Change credential **in database** per DB workflow, migrate clients |
+| Healthcheck healthy yet requests fail 401 | Readiness does not test active token | Run authenticated smoke test with B and confirm A rejected |
+| Token leaked in CI logs during key rotation | Config/env dump, shell trace, or request headers logged | Stop leaking logs, revoke secret, scrub and fix pipeline |
+| Deleting file A breaks container immediately | App not migrated to B yet or needs A to decrypt old data | Review use case; design overlap/data re-encryption before revoking |
+| Permission error reading secret | Host file/mount target or container user lacks read access | Check minimal permissions, paths, and image support; never `chmod 777` blindly |
+| New CI runner lacks secret | Secret existed only on dev host or wrong path/env var | Use per-environment secret store/provisioning; preflight without printing values |
+| Re-issued same value A under a new filename | "Rotation" only renamed/re-referenced without changing credential | Issue a **genuinely new value** at authority, then revoke A |
+| Image rollback breaks app auth | Old image expects revoked A | Use app/config compatible with B or issue C; never re-enable exposed A |
+| Two projects unknowingly shared one secret file | Editing file breaks multiple consumers at once | Inventory owners, scopes, projects, and roll out by version |
+| Deleted PostgreSQL volume to "reset secret" | Confused data persistence with credential state | Stop destructive actions; restore data if wiped and fix credential at authority |
 
-## 13. Mẫu runbook rotation cho nhóm vận hành
+## 13. Sample Rotation Runbook for Operations Teams
 
-Có thể dùng mẫu sau như checklist trước, trong và sau thay đổi. Không điền **giá trị bí mật** vào runbook; chỉ dùng ID/version và link tới secret manager hoặc change ticket có quyền truy cập thích hợp.
+Use the following template as a pre-, during-, and post-change checklist. Never put **secret values** in the runbook; reference only IDs/versions and links to the secret manager or properly scoped change tickets.
 
-### Trước khi thay
+### Before Change
 
-- [ ] Xác nhận owner, authority, quyền cần cấp, TTL và lý do rotation.
-- [ ] Kiểm kê mọi service, replica, job, CI và môi trường dùng A.
-- [ ] Xác định có hỗ trợ hai credential đồng thời không.
-- [ ] Ghi nhận baseline: healthcheck, authentication test, tỷ lệ lỗi, trạng thái DB/network.
-- [ ] Chuẩn bị rollback trước revoke và phương án cấp C sau revoke.
-- [ ] Kiểm tra quyền secret store, host file, đường dẫn mount và quyền người vận hành.
-- [ ] Quy định deadline cho overlap và thời điểm revoke A.
+- [ ] Confirm owner, authority, required permissions, TTL, and rotation reason.
+- [ ] Inventory all services, replicas, jobs, CI pipelines, and environments using A.
+- [ ] Determine whether concurrent dual credentials are supported.
+- [ ] Record baseline: healthchecks, auth tests, error rates, DB/network state.
+- [ ] Prepare pre-revocation rollback and post-revocation C-issuance fallback.
+- [ ] Verify secret store permissions, host files, mount paths, and operator access.
+- [ ] Set deadlines for overlap and A revocation.
 
-### Trong khi thay
+### During Change
 
-- [ ] Cấp B mới tại authority với scope/TTL tối thiểu.
-- [ ] Cập nhật nguồn phân phối secret mà không in giá trị.
-- [ ] Reload/recreate consumer theo chiến lược rollout đã chọn.
-- [ ] Kiểm tra từng nhóm consumer dùng B thành công.
-- [ ] Xác nhận không còn consumer hợp lệ dùng A.
-- [ ] Revoke A tại authority trong thời hạn đã đặt.
-- [ ] Kiểm tra request bằng A bị từ chối; B vẫn thành công.
-- [ ] Theo dõi auth errors, queue backlog, healthcheck và log đã làm sạch.
+- [ ] Provision fresh B at the authority with minimal scope/TTL.
+- [ ] Update secret distribution sources without printing values.
+- [ ] Reload/recreate consumers following the chosen rollout strategy.
+- [ ] Verify each consumer group succeeds using B.
+- [ ] Confirm no valid consumer still uses A.
+- [ ] Revoke A at the authority within the scheduled deadline.
+- [ ] Verify requests using A are rejected while B continues succeeding.
+- [ ] Monitor auth errors, queue backlogs, healthchecks, and scrubbed logs.
 
-### Sau khi thay
+### After Change
 
-- [ ] Dọn file, CI variable, artifact và bản sao A còn có thể xử lý.
-- [ ] Cập nhật tài liệu **version/ID và trạng thái**, không ghi giá trị B.
-- [ ] Kiểm tra lịch rotation tiếp theo và cảnh báo trước khi B hết hạn.
-- [ ] Rà soát audit log, sự cố và các consumer bị bỏ sót.
-- [ ] Xác nhận không có thay đổi ngoài ý muốn với volume và dữ liệu bền vững.
+- [ ] Clean up files, CI variables, artifacts, and reachable copies of A.
+- [ ] Update documentation with **version/ID and status**, never value B.
+- [ ] Verify the next rotation schedule and expiry alerts for B.
+- [ ] Review audit logs, incidents, and any missed consumers.
+- [ ] Confirm no unintended changes occurred to volumes or persistent data.
 
-**Với môi trường production:** cần thêm quy trình phê duyệt, phân quyền tách nhiệm vụ và chiến lược HA phù hợp. Compose là công cụ dựng/vận hành stack, không thay thế quy trình bảo mật và quản trị credential cấp tổ chức.
+**For production environments:** add formal approval workflows, separation of duties, and appropriate HA strategies. Compose is a stack deployment/runtime tool, not a replacement for enterprise security and credential governance processes.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Test Exercises
 
-**Câu 1.** Bạn thay `./secrets/api_token.txt` từ A sang B rồi recreate API. Có thể nói A đã bị thu hồi chưa?
+**Question 1.** You replace `./secrets/api_token.txt` from A to B and recreate the API. Can you say A has been revoked?
 
-**Đáp án:** Chưa. Bạn mới thay bản sao mà API/consumer đọc. Nếu hệ thống xác thực bên ngoài vẫn chấp nhận A thì A chưa được revoke. Phải thao tác tại authority và xác minh A bị từ chối.
+**Answer:** Not yet. You only replaced the copy read by the API/consumer. If the external auth system still accepts A, A is not revoked. You must revoke at the authority and verify A is rejected.
 
-**Câu 2.** Trong rotation có kế hoạch, vì sao nên cho phép A và B cùng hoạt động trong một khoảng ngắn nếu hệ thống hỗ trợ?
+**Question 2.** In planned rotation, why allow both A and B to work during a short window when supported?
 
-**Đáp án:** Để có thời gian chuyển tất cả consumer/replica từ A sang B mà không làm service ngừng xác thực. Khoảng overlap phải có deadline, giám sát và kết thúc bằng revoke A.
+**Answer:** To give time for all consumers/replicas to migrate from A to B without interrupting service authentication. The overlap must have a deadline, monitoring, and end with revoking A.
 
-**Câu 3.** Nếu A bị nghi đã lộ công khai, có nên kéo dài overlap một tuần để các job cũ vẫn chạy không?
+**Question 3.** If A is suspected of public exposure, should you keep overlap open for a week so old jobs keep running?
 
-**Đáp án:** Không nên. Ưu tiên thu hồi A khẩn cấp theo quy trình ứng cứu, cấp credential sạch và cập nhật các consumer. Việc kéo dài hiệu lực A tăng cửa sổ rủi ro.
+**Answer:** No. Prioritize emergency revocation of A per incident response, provision a clean credential, and update consumers. Extending A's validity enlarges the risk window.
 
-**Câu 4.** `docker compose ps` báo API healthy sau khi thay file secret. Đây có đủ bằng chứng rotation hoàn tất không?
+**Question 4.** `docker compose ps` reports API healthy after changing the secret file. Is that sufficient proof rotation succeeded?
 
-**Đáp án:** Không. Phải kiểm tra request xác thực bằng B thành công và request bằng A bị từ chối; healthy chỉ phản ánh phép kiểm tra sức khỏe đã khai báo.
+**Answer:** No. You must verify authenticated requests succeed with B and fail with A; `healthy` only reflects the declared healthcheck command.
 
-**Câu 5.** Vì sao dùng `docker compose restart api` có thể không đủ sau khi thay secret?
+**Question 5.** Why might `docker compose restart api` be insufficient after changing a secret?
 
-**Đáp án:** Ứng dụng có thể cần được tạo lại để nhận mount/file nguồn mới hoặc thay đổi cấu hình Compose; restart không áp dụng mọi thay đổi của mô hình container. Cần hiểu cơ chế đọc secret và dùng reload/recreate phù hợp.
+**Answer:** The container may need recreation to pick up fresh mounts/source files or Compose config updates; restart does not apply all container-model changes. Understand how the app reads secrets and use appropriate reload/recreation.
 
-**Câu 6.** Đổi `POSTGRES_PASSWORD` trong Compose với named volume DB đã có data có tự cập nhật mật khẩu database không?
+**Question 6.** Does changing `POSTGRES_PASSWORD` in Compose with a populated named DB volume update the database password?
 
-**Đáp án:** Không. Biến khởi tạo của image PostgreSQL thường chỉ có hiệu lực khi cluster mới được tạo từ data directory trống. Phải đổi credential trong database và chuyển các client.
+**Answer:** No. Official PostgreSQL image initialization variables generally apply only when a cluster is created from an empty data directory. You must change credentials inside the database and update clients.
 
-**Câu 7.** Sau khi đã revoke A, rollback một image cũ chỉ đọc A có an toàn không?
+**Question 7.** After revoking A, is it safe to roll back to an old image that only reads A?
 
-**Đáp án:** Không. Image cũ có thể bị lỗi xác thực; khôi phục A, đặc biệt nếu A bị nghi lộ, là sai hướng. Cần phiên bản ứng dụng tương thích B hoặc cấp credential sạch C khi cần.
+**Answer:** No. The old image will fail authentication; re-enabling A—especially if suspected of compromise—is wrong. Deploy an app/config compatible with B or issue a clean credential C when needed.
 
-**Câu 8.** Lab cho thấy `legacy-check` nhận HTTP 401 trong khi `client` nhận HTTP 200. Nó chứng minh điều gì?
+**Question 8.** The lab shows `legacy-check` receiving HTTP 401 while `client` receives HTTP 200. What does that prove?
 
-**Đáp án:** Với authority mô phỏng, B còn hợp lệ và A đã bị từ chối; đó là bằng chứng ở **tầng xác thực**, mạnh hơn việc chỉ kiểm tra file đã thay.
+**Answer:** Against the simulated authority, B is valid and A is rejected; that is **authentication-layer** proof, stronger than merely checking that the file changed.
 
-**Câu 9.** Vì sao không nên dùng `environment: API_TOKEN: ${API_TOKEN}` nếu có cơ chế cấp secrets qua file phù hợp?
+**Question 9.** Why should you avoid `environment: API_TOKEN: ${API_TOKEN}` when file-based secret delivery is viable?
 
-**Đáp án:** Giá trị có thể xuất hiện trong output đã nội suy, cấu hình container hoặc log debug. File-based secrets giúp tách nội dung khỏi environment, dù vẫn cần quyền file/host và kiểm soát ứng dụng không in secret.
+**Answer:** Values can appear in interpolated outputs, container config metadata, or debug logs. File-based secrets separate contents from environment variables, though file/host permissions and non-logging app behavior remain necessary.
 
-**Câu 10.** Sau khi revoke A tại provider, chỉ xóa một file A trên host có hoàn tất cleanup không?
+**Question 10.** After revoking A at the provider, does deleting file A on one host complete cleanup?
 
-**Đáp án:** Chưa chắc. A có thể còn trong CI variables, Git history, artifact, log, backup, image, terminal hoặc một host khác. Cần kiểm kê bản sao, thu hồi quyền, quản lý retention và xác minh không có cấu hình tự cấp lại A.
+**Answer:** Not necessarily. A may remain in CI variables, Git history, artifacts, logs, backups, images, terminal history, or other hosts. Inventory copies, revoke privileges, manage retention, and ensure no config automatically re-provisions A.
 
-## 15. Tổng kết
+## 15. Summary
 
-- **Rotation khác revocation:** thay file secret và recreate container không đồng nghĩa giá trị cũ đã hết hiệu lực tại nguồn xác thực.
-- **Quản lý ba lớp trạng thái:** authority, nguồn phân phối secret và tiến trình consumer. Rotation chỉ hoàn tất khi ba lớp phù hợp và đã kiểm chứng.
-- **Ưu tiên hai credential trong cửa sổ ngắn** khi A không bị nghi lộ và authority hỗ trợ: cấp B → chuyển consumer → verify B → revoke A → verify A bị từ chối.
-- **Không kéo dài hiệu lực credential bị nghi lộ** vì thuận tiện triển khai. Trường hợp khẩn cấp cần containment, revoke và điều phối ứng cứu.
-- **Compose secrets là cơ chế cấp file theo service**, không tự thành secret vault, không tự làm ứng dụng reload và không tự revoke credential của provider.
-- **Healthcheck không chứng minh credential hợp lệ**. Cần xác minh cả B thành công và A thất bại ở tầng xác thực.
-- **Không dùng `down -v` hoặc xóa dữ liệu DB để thay mật khẩu**. Volume, network, image và credential có vòng đời khác nhau.
-- **Đừng rollback về A đã thu hồi**; thiết kế phần mềm và quy trình theo credential version, có phương án cấp credential mới khi cần.
-- **Bảo mật cả quá trình rotation:** không in secrets vào log, CI artifact, Dockerfile, Compose config hoặc Docker inspect.
+- **Rotation differs from revocation:** swapping a secret file and recreating a container does not invalidate the old value at the authentication source.
+- **Manage three state layers:** authority, secret distribution source, and consumer processes. Rotation finishes only when all three align and are verified.
+- **Prefer dual credentials for a short window** when A is uncompromised and the authority supports it: issue B → migrate consumers → verify B → revoke A → verify A is rejected.
+- **Never prolong validity of suspected compromised credentials** for deployment convenience. Emergencies require containment, revocation, and incident coordination.
+- **Compose secrets are a per-service file delivery mechanism**, not automatically a secret vault, an app reloader, or a provider credential revoker.
+- **Healthchecks do not prove credential validity.** Verify both B succeeding and A failing at the authentication layer.
+- **Never use `down -v` or delete DB data to rotate passwords.** Volumes, networks, images, and credentials have separate lifecycles.
+- **Do not roll back to revoked A**; design software and processes around credential versions with a plan to issue fresh credentials when needed.
+- **Secure the entire rotation process:** never print secrets in logs, CI artifacts, Dockerfiles, Compose configs, or Docker inspect output.
 
-### Tài liệu chính thức tham khảo
+### Official References
 
 - [Docker Docs — Manage secrets securely in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/)
 - [Docker Docs — Compose secrets top-level element](https://docs.docker.com/reference/compose-file/secrets/)
@@ -885,4 +885,4 @@ Có thể dùng mẫu sau như checklist trước, trong và sau thay đổi. Kh
 - [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/)
 - [Docker Docs — Manage sensitive data with Docker Swarm](https://docs.docker.com/engine/swarm/secrets/)
 
-Một kế hoạch tốt không kết thúc ở câu “container đã thấy token mới”, mà ở kết quả **đúng service dùng được credential mới, credential cũ không còn hiệu lực, dữ liệu bền vững được giữ nguyên và không tạo thêm nơi lộ bí mật trong quá trình thay đổi**.
+A solid plan does not end at "the container sees the new token," but at the verified state where **the right services use the new credential, the old credential is no longer valid, persistent data remains intact, and no extra secret exposure paths were created during the change**.

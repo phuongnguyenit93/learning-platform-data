@@ -1,48 +1,48 @@
-# Cài CLI tương thích và kiểm tra các thành phần hoạt động
+# Installing a Compatible CLI and Verifying Component Health
 
-Cài được lệnh `argocd` trên máy mới chứng minh binary client chạy được. Để kết luận môi trường Argo CD sẵn sàng cho bài thực hành, cần xác minh thêm kết nối API, tài khoản, thành phần trong cluster và một luồng đọc nguồn–đồng bộ có phạm vi rõ ràng.
+Getting the `argocd` command running locally only proves the client binary executes. To conclude an Argo CD environment is ready for hands-on labs, you must also verify API connectivity, accounts, cluster components, and a clearly scoped source-read and sync flow.
 
-Bài học thuộc chương **Cài đặt** của module `DEVOPS_ARGO_CD`. Bạn sẽ cài CLI theo phiên bản đã chọn, phân biệt context Kubernetes với context Argo CD và kiểm tra môi trường trước khi học Application, ApplicationSet, Helm/Kustomize và xử lý drift.
+This lesson belongs to the **Installation** chapter of the `DEVOPS_ARGO_CD` module. You will install the CLI matching your chosen version, distinguish Kubernetes contexts from Argo CD contexts, and validate the environment before learning Application, ApplicationSet, Helm/Kustomize, and drift handling.
 
-## 1. Chuẩn bị thông tin trước khi tải CLI
+## 1. Gathering Details Before Downloading the CLI
 
-Ghi lại:
+Record:
 
-| Thông tin | Ví dụ trong bài |
+| Item | Lesson Example |
 |---|---|
-| Phiên bản server dự kiến/đang chạy | `v3.6.3` |
-| Hệ điều hành và CPU máy chạy CLI | Windows AMD64, Linux AMD64, macOS ARM64… |
-| Namespace cài Argo CD | `argocd` |
-| Kubernetes context của cluster quản lý | Context lab đã xác minh |
-| Cách truy cập API | Endpoint TLS của lab hoặc port-forward |
-| Cách đăng nhập | Tài khoản được cấp, SSO hoặc bootstrap admin cho lab mới |
-| Thành phần dự kiến | Theo bộ cài thực tế: multi-tenant/Core, Redis bên trong/bên ngoài, SSO… |
+| Target/running server version | `v3.6.3` |
+| OS and CPU architecture of CLI machine | Windows AMD64, Linux AMD64, macOS ARM64... |
+| Argo CD installation namespace | `argocd` |
+| Management cluster Kubernetes context | Verified lab context |
+| API access method | Lab TLS endpoint or port-forward |
+| Authentication method | Assigned account, SSO, or bootstrap admin for a fresh lab |
+| Expected components | Per actual install: multi-tenant/Core, internal/external Redis, SSO... |
 
-`v3.6.3` là tag cụ thể dùng để tái hiện các ví dụ. Thay bằng phiên bản đã được đối chiếu cho môi trường của bạn. Để giảm khác biệt trong lab, có thể chọn CLI cùng tag server; đây là lựa chọn vận hành cho bài học, không phải tuyên bố mọi tổ hợp khác tag đều không hoạt động.
+`v3.6.3` is a concrete tag used to make the examples reproducible. Substitute the version verified for your environment. To reduce discrepancies in a lab, you can pick the CLI matching the server tag; this is an operational choice for the lesson, not a claim that mismatched tags never work.
 
-Nếu dùng bản Argo CD được nhà cung cấp đóng gói, đọc quy tắc CLI của bản phân phối đó. Không áp dụng máy móc một cam kết tương thích của nhà cung cấp này cho mọi bản upstream.
+If using a vendor-packaged Argo CD distribution, read that distribution's CLI compatibility rules. Do not blindly apply one vendor's compatibility guarantee to all upstream releases.
 
-## 2. Chọn đúng binary và nguồn phát hành
+## 2. Selecting the Right Binary and Release Source
 
-Argo CD phát hành CLI cho nhiều hệ điều hành/kiến trúc. Hướng dẫn cài đặt chính thức có ví dụ tải một tag cụ thể, thay vì chỉ tải tham chiếu di động. [Argo CD CLI Installation](https://argo-cd.readthedocs.io/en/stable/cli_installation/)
+Argo CD releases CLI binaries for multiple OS/architectures. Official installation guides show downloading a specific tag rather than only a moving reference. [Argo CD CLI Installation](https://argo-cd.readthedocs.io/en/stable/cli_installation/)
 
-| Máy chạy CLI | Asset cần tìm trong release |
+| CLI Host Machine | Release Asset to Look For |
 |---|---|
 | Windows x86-64 | `argocd-windows-amd64.exe` |
 | Linux/WSL x86-64 | `argocd-linux-amd64` |
-| Linux ARM64 | `argocd-linux-arm64` nếu release đã chọn cung cấp |
+| Linux ARM64 | `argocd-linux-arm64` if provided by the chosen release |
 | macOS Intel | `argocd-darwin-amd64` |
 | macOS Apple Silicon | `argocd-darwin-arm64` |
 
-Kiến trúc ở đây là của máy chạy CLI, không phải kiến trúc node Kubernetes. Khi chạy trong WSL, chọn binary Linux cho môi trường WSL; không suy ra phải dùng file Windows chỉ vì máy vật lý chạy Windows.
+The architecture here is that of the machine running the CLI, not the Kubernetes node architecture. When running inside WSL, choose the Linux binary for the WSL environment; do not assume you must use the Windows binary just because the physical machine runs Windows.
 
-Tải từ trang release/tag của dự án hoặc kênh phân phối đã được tổ chức kiểm soát. Ghi lại URL, tag và asset để điều tra khi phiên bản thực tế khác dự kiến.
+Download from the project's release/tag page or an organization-controlled distribution channel. Record the URL, tag, and asset to investigate if the observed version differs from expectations.
 
-## 3. Cài CLI trên Windows bằng PowerShell
+## 3. Installing the CLI on Windows with PowerShell
 
-Ví dụ dưới đây dùng thư mục riêng theo phiên bản trong tài khoản người dùng. Nó không cần ghi vào thư mục hệ thống.
+The example below uses a versioned folder under the user profile. It does not require writing to system directories.
 
-### Bước 1 — Tải binary và checksum cùng release
+### Step 1 — Download Binary and Checksums From the Same Release
 
 ```powershell
 $argoVersion = 'v3.6.3'
@@ -56,20 +56,20 @@ Invoke-WebRequest -Uri "$argoReleaseBase/$argoAsset" -OutFile $argoDownload
 Invoke-WebRequest -Uri "$argoReleaseBase/cli_checksums.txt" -OutFile $argoChecksumFile
 ```
 
-### Bước 2 — Đối chiếu checksum trước khi chạy
+### Step 2 — Verify Checksum Before Executing
 
 ```powershell
 Get-FileHash -LiteralPath $argoDownload -Algorithm SHA256
 Select-String -LiteralPath $argoChecksumFile -SimpleMatch $argoAsset
 ```
 
-So sánh hash tính được với dòng đúng asset. Nếu không khớp, dừng dùng file đó và kiểm tra lại nguồn/tag/tệp tải; không coi việc tải xong hoặc file có đuôi `.exe` là đủ xác minh.
+Compare the computed hash with the line for the exact asset. If they do not match, stop using the file and re-check the source/tag/download; do not treat download completion or a `.exe` extension as sufficient verification.
 
-Release assets có checksum và CLI attestation. Checksum giúp đối chiếu nội dung tệp; khi cần kiểm chứng nguồn build, dùng hướng dẫn provenance/SLSA của dự án theo đúng tag. [Verification of Argo CD Artifacts](https://argo-cd.readthedocs.io/en/stable/operator-manual/signed-release-assets/)
+Release assets include checksums and CLI attestations. Checksums verify file contents; when build provenance verification is required, follow the project's provenance/SLSA guide for the exact tag. [Verification of Argo CD Artifacts](https://argo-cd.readthedocs.io/en/stable/operator-manual/signed-release-assets/)
 
-### Bước 3 — Tạo tên lệnh và chạy kiểm tra cục bộ
+### Step 3 — Create Command Name and Run Local Check
 
-Sau khi xác minh đạt:
+After verification passes:
 
 ```powershell
 $argoExecutable = Join-Path $argoBinDir 'argocd.exe'
@@ -80,15 +80,15 @@ Get-Command argocd -All
 argocd version --client
 ```
 
-Thay đổi `Path` trên chỉ áp dụng cho PowerShell hiện tại. Để dùng ở terminal mới, thêm chính thư mục `$argoBinDir` vào **User Path** qua phần Environment Variables của Windows, mở terminal mới rồi kiểm tra lại.
+Modifying `Path` above applies only to the current PowerShell session. To make it available in new terminals, add `$argoBinDir` to **User Path** in Windows Environment Variables, open a new terminal, and verify again.
 
-`Get-Command argocd -All` giúp phát hiện nhiều bản CLI trên PATH. Nếu bạn vừa tải bản mới nhưng `argocd version --client` vẫn in bản cũ, kiểm tra đường dẫn được chọn trước khi tải lại hoặc kết luận server lỗi.
+`Get-Command argocd -All` detects multiple CLI copies on `PATH`. If you just downloaded a new version yet `argocd version --client` still prints an old one, check which path is resolved before re-downloading or blaming the server.
 
-## 4. Cài CLI trên Linux/WSL hoặc macOS
+## 4. Installing the CLI on Linux/WSL or macOS
 
-### Bước 1 — Chọn tag và asset
+### Step 1 — Choose Tag and Asset
 
-Ví dụ Bash cho Linux AMD64:
+Bash example for Linux AMD64:
 
 ```bash
 argo_version=v3.6.3
@@ -98,11 +98,11 @@ curl --fail --location --output cli_checksums.txt "https://github.com/argoproj/a
 sha256sum "$argo_asset"
 ```
 
-Đối chiếu hash với dòng asset tương ứng trong `cli_checksums.txt`. Trên macOS, chọn asset Darwin phù hợp và dùng `shasum -a 256 "$argo_asset"` để tính hash. Nếu cần xác minh provenance, dùng cùng CLI attestation của release.
+Compare the hash against the matching asset line in `cli_checksums.txt`. On macOS, select the appropriate Darwin asset and run `shasum -a 256 "$argo_asset"` to compute the hash. If provenance verification is needed, use the release's CLI attestation.
 
-### Bước 2 — Cài file đã xác minh vào PATH
+### Step 2 — Install Verified Binary into PATH
 
-Sau khi hash/provenance cần thiết đã đạt:
+Once required hash/provenance checks pass:
 
 ```bash
 sudo install -m 755 "$argo_asset" /usr/local/bin/argocd
@@ -110,13 +110,13 @@ command -v argocd
 argocd version --client
 ```
 
-Lệnh install này cập nhật file `/usr/local/bin/argocd` nếu đã có. Trong môi trường cần giữ nhiều phiên bản, đặt chúng vào thư mục riêng và chọn PATH rõ ràng như cách làm trên Windows.
+The `install` command updates `/usr/local/bin/argocd` if it already exists. In environments needing multiple versions side-by-side, place them in separate directories and set `PATH` explicitly as in the Windows example.
 
-Package manager có thể thuận tiện nhưng phiên bản được cung cấp có thể khác server đã chọn. Dù cài bằng cách nào, luôn đọc kết quả `argocd version --client` và đường dẫn binary thực sự được gọi.
+Package managers can be convenient, though the version they provide may differ from your chosen server. Regardless of installation method, always inspect `argocd version --client` and the actual binary path invoked.
 
-## 5. Kiểm tra cluster trước khi đăng nhập Argo CD
+## 5. Checking the Cluster Before Logging Into Argo CD
 
-### 5.1. Xác nhận đúng Kubernetes context
+### 5.1. Confirm the Right Kubernetes Context
 
 ```bash
 kubectl config current-context
@@ -127,11 +127,11 @@ kubectl -n argocd get pods -o wide
 kubectl -n argocd get services
 ```
 
-Namespace và tên tài nguyên có thể khác theo Helm release hoặc bản phân phối. Khi không thấy tài nguyên, xác minh context/namespace và bộ cài trước khi kết luận cài đặt thất bại.
+Namespace and resource names may vary by Helm release or distribution. If resources are missing, verify context/namespace and installation bundle before concluding the install failed.
 
-### 5.2. Kiểm tra các CRD dự kiến
+### 5.2. Check Expected CRDs
 
-Với bản cài có Application, ApplicationSet và AppProject:
+For installations including Application, ApplicationSet, and AppProject:
 
 ```bash
 kubectl get crd applications.argoproj.io applicationsets.argoproj.io appprojects.argoproj.io
@@ -140,11 +140,11 @@ kubectl wait --for=condition=Established --timeout=60s crd/applicationsets.argop
 kubectl wait --for=condition=Established --timeout=60s crd/appprojects.argoproj.io
 ```
 
-CRD là tài nguyên cấp cluster. Nếu tài khoản không được đọc chúng, cần người có quyền phù hợp xác minh; không suy từ lỗi `Forbidden` rằng CRD chắc chắn thiếu.
+CRDs are cluster-scoped resources. If your account cannot read them, have someone with appropriate permissions verify them; do not infer from a `Forbidden` error that the CRDs are missing.
 
-### 5.3. Chờ Ready theo thành phần
+### 5.3. Wait for Component Readiness
 
-Trước tiên xem Pod tồn tại và label thực tế. Với label chuẩn:
+First verify Pods exist and check their actual labels. With standard labels:
 
 ```bash
 kubectl -n argocd get pods -l app.kubernetes.io/name=argocd-server
@@ -153,57 +153,57 @@ kubectl -n argocd wait --for=condition=Ready pod -l app.kubernetes.io/name=argoc
 kubectl -n argocd wait --for=condition=Ready pod -l app.kubernetes.io/name=argocd-application-controller --timeout=180s
 ```
 
-Lặp lại với thành phần còn lại đúng topology của bạn. Nếu selector không chọn được Pod nào, phải sửa selector/tên thành phần; “không có tài nguyên để chờ” không phải kết quả đạt.
+Repeat for remaining components matching your topology. If a selector matches no Pods, fix the selector/component name; "no matching resources" is not a passing check.
 
-`kubectl wait` chờ điều kiện được chỉ định và trả kết quả theo timeout; nó không tự sửa tài nguyên. Pod ở phase `Running` cũng chưa đủ để kết luận container đã Ready hoặc toàn bộ đường xử lý hoạt động. [kubectl wait](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/)
+`kubectl wait` waits for the specified condition and returns based on timeout; it does not repair resources. A Pod in `Running` phase alone also does not guarantee containers are Ready or the full processing path works. [kubectl wait](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/)
 
-## 6. Đăng nhập qua endpoint hoặc port-forward
+## 6. Logging In via Endpoint or Port-Forward
 
-### 6.1. Truy cập endpoint TLS đã được cấu hình
+### 6.1. Accessing a Configured TLS Endpoint
 
-Với hostname thật của môi trường:
+With your environment's real hostname:
 
 ```bash
 argocd login argocd.lab.example --username learner --name lab
 ```
 
-Nhập mật khẩu tại prompt. `argocd.lab.example` và `learner` là ví dụ, thay bằng endpoint/tài khoản đã được cấp. Khi dùng SSO:
+Enter the password at the prompt. `argocd.lab.example` and `learner` are examples; replace them with your assigned endpoint/account. When using SSO:
 
 ```bash
 argocd login argocd.lab.example --sso --name lab
 ```
 
-CLI cần đến được API server; cách đăng nhập username/password và SSO là các luồng được hỗ trợ riêng. [argocd login](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/)
+The CLI must reach the API server; username/password login and SSO are distinct supported flows. [argocd login](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/)
 
-### 6.2. Port-forward cho lab chưa có endpoint ngoài
+### 6.2. Port-Forward for Labs Without an External Endpoint
 
-Trong terminal giữ kết nối:
+In a terminal keeping the connection open:
 
 ```bash
 kubectl -n argocd port-forward svc/argocd-server 8080:443
 ```
 
-Trong terminal khác, đăng nhập đến `localhost:8080`. Với lab dùng certificate tự ký của bản cài mới và đường loopback đã được kiểm soát:
+In another terminal, log in to `localhost:8080`. For a lab using a fresh install's self-signed certificate over a controlled loopback path:
 
 ```bash
 argocd login localhost:8080 --username admin --name lab-local --insecure
 ```
 
-`--insecure` bỏ kiểm tra certificate/hostname của kết nối CLI. Chỉ dùng cho tình huống lab nêu trên; với endpoint vận hành, cấu hình certificate và CA được tin cậy để xác minh server. Nó khác `--plaintext`, vốn tắt TLS.
+`--insecure` skips certificate/hostname verification on the CLI connection. Use it only for the lab scenario above; for operational endpoints, configure trusted certificates and CAs to verify the server. It differs from `--plaintext`, which disables TLS entirely.
 
-Port-forward là đường từ máy bạn đến API, không chứng minh repo-server kết nối được Git hay controller kết nối được các cluster đích. Dừng terminal port-forward sẽ ngắt đường truy cập này.
+Port-forward provides a path from your machine to the API; it does not prove repo-server can reach Git or the controller can reach destination clusters. Stopping the port-forward terminal terminates this access path.
 
-### 6.3. Bootstrap admin cho bản cài lab mới
+### 6.3. Bootstrap Admin for a Fresh Lab Install
 
-Nếu bản cài còn dùng cơ chế mật khẩu admin ban đầu và bạn có quyền đọc Secret tương ứng:
+If the installation still uses the initial admin password mechanism and you have permission to read its Secret:
 
 ```bash
 argocd admin initial-password -n argocd
 ```
 
-Đây là thao tác in thông tin nhạy cảm: dùng tại terminal riêng, không ghi kết quả vào repo hoặc báo cáo. Sau khi đăng nhập, đổi mật khẩu bằng `argocd account update-password`, rồi xử lý initial admin Secret theo hướng dẫn bootstrap của môi trường. Với tài khoản/SSO do tổ chức cấp, dùng quy trình đăng nhập đã được cấp thay vì tìm lại mật khẩu bootstrap. [Argo CD Getting Started](https://argo-cd.readthedocs.io/en/stable/getting_started/)
+This prints sensitive information: run it in a private terminal and do not record the output in repos or reports. After logging in, change the password with `argocd account update-password`, then handle the initial admin Secret per your environment's bootstrap guide. With organization-provided accounts/SSO, follow your assigned login flow rather than looking for a bootstrap password. [Argo CD Getting Started](https://argo-cd.readthedocs.io/en/stable/getting_started/)
 
-## 7. Kiểm tra danh tính, context và phiên bản client/server
+## 7. Checking Identity, Context, and Client/Server Versions
 
 ```bash
 argocd context
@@ -212,58 +212,58 @@ argocd version
 argocd app list
 ```
 
-`argocd context` liệt kê/chuyển context CLI Argo CD; nó không phải danh sách context trong kubeconfig. [argocd context](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_context/)
+`argocd context` lists/switches Argo CD CLI contexts; it is not the list of contexts in kubeconfig. [argocd context](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_context/)
 
-`argocd account get-user-info` giúp xem danh tính đang đăng nhập. Danh sách ứng dụng rỗng có thể hoàn toàn bình thường ở hệ thống mới, hoặc phản ánh phạm vi quyền của người dùng; không tự coi đó là lỗi controller. [argocd account get-user-info](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_get-user-info/)
+`argocd account get-user-info` shows the active logged-in identity. An empty application list can be completely normal on a fresh system or reflect user permissions; do not automatically assume a controller error. [argocd account get-user-info](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_get-user-info/)
 
-Phân biệt hai kết quả version:
+Distinguish the two version outputs:
 
-| Lệnh | Bằng chứng cung cấp |
+| Command | Evidence Provided |
 |---|---|
-| `argocd version --client` | Binary local chạy được, in phiên bản client |
-| `argocd version` | Có thể lấy thông tin client/server qua cách kết nối hiện hành |
+| `argocd version --client` | Local binary executes and prints client version |
+| `argocd version` | Retrieves client/server info via the active connection |
 
-Lệnh client-only không kết nối server. Khi kiểm tra môi trường, phải ghi rõ dòng nào thuộc client, dòng nào thuộc server. [argocd version](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_version/)
+The client-only command does not contact the server. When auditing an environment, clearly note which lines belong to the client and which belong to the server. [argocd version](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_version/)
 
-Nếu server/CLI khác phiên bản dự kiến, kiểm tra context, PATH, gói cài và các override. Đừng áp dụng quy tắc version-skew của `kubectl` để tự suy tương thích của Argo CD CLI.
+If server/CLI versions differ from expectations, check contexts, `PATH`, installed packages, and overrides. Do not apply `kubectl`'s version-skew rule to infer Argo CD CLI compatibility.
 
-## 8. Mỗi thành phần cần bằng chứng gì?
+## 8. What Evidence Is Needed for Each Component?
 
-| Thành phần | Kiểm tra nền tảng | Bằng chứng chức năng cần thêm |
+| Component | Baseline Checks | Additional Functional Evidence |
 |---|---|---|
-| `argocd-server` | Pod/Service/endpoint, readiness, log | CLI đăng nhập và đọc dữ liệu được phép |
-| `argocd-repo-server` | Pod Ready, không lỗi render/kết nối trong log | Application lấy nguồn và tạo desired manifests đúng |
-| Application controller | Pod Ready, không lỗi watch/cluster liên tục | Có đối chiếu mới và thực hiện sync lab |
-| Redis hoặc Redis HA bên ngoài | Topology/endpoint, readiness theo cách triển khai | Client đọc/ghi cache không lỗi, dữ liệu ứng dụng được trả ổn định |
-| ApplicationSet controller | Nếu bộ cài/tính năng có dùng: Pod Ready, log | Một ApplicationSet lab được xử lý và sinh Application đúng |
-| Dex hoặc SSO provider | Nếu được cấu hình: endpoint và log phù hợp | Luồng SSO hoàn tất, danh tính/quyền đúng |
-| Notifications controller | Nếu có sử dụng: Pod/config/log | Một thông báo thử theo cấu hình được cho phép |
+| `argocd-server` | Pod/Service/endpoint, readiness, logs | CLI logs in and reads permitted data |
+| `argocd-repo-server` | Pod Ready, no render/connect errors in logs | Application fetches source and renders desired manifests accurately |
+| Application controller | Pod Ready, no persistent watch/cluster errors | Performs fresh reconciliation and executes a lab sync |
+| Redis or external Redis HA | Topology/endpoint, readiness per deployment | Clients read/write cache without errors, app data returned reliably |
+| ApplicationSet controller | If used by install/feature: Pod Ready, logs | A lab ApplicationSet processes and generates Applications correctly |
+| Dex or SSO provider | If configured: endpoint and healthy logs | SSO flow completes with expected identity/permissions |
+| Notifications controller | If used: Pod/config/logs | A test notification fires as permitted by config |
 
-API server, repo-server và application controller có trách nhiệm khác nhau: đăng nhập được API không kiểm chứng thay cho dựng manifest và đối chiếu cluster. [Argo CD Architectural Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/)
+API server, repo-server, and application controller have distinct responsibilities: logging into the API does not validate manifest rendering or cluster reconciliation. [Argo CD Architectural Overview](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/)
 
-Bộ cài Core không có đầy đủ API/UI như multi-tenant. Redis bên ngoài không tạo Pod Redis trong namespace Argo CD. Vì vậy, danh sách “thành phần bắt buộc phải thấy” phải dựa vào topology đã chọn, không dựa vào ảnh chụp của một hướng dẫn khác.
+A Core install lacks the full API/UI of multi-tenant installs. External Redis does not create a Redis Pod inside the Argo CD namespace. Therefore, your "required components" checklist must reflect your chosen topology, not a screenshot from another guide.
 
-Nếu đã có repo/cluster được khai báo và tài khoản được phép đọc:
+If repos/clusters are already registered and your account can read them:
 
 ```bash
 argocd repo list
 argocd cluster list
 ```
 
-Danh sách trống chưa phải bằng chứng hỏng nếu chưa cấu hình nguồn/cluster tương ứng. Trạng thái kết nối được hiển thị cũng cần đọc trong ngữ cảnh thời điểm quan sát; `repo list --refresh hard` có thể yêu cầu làm mới kiểm tra kết nối repo. [argocd repo list](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_repo_list/)
+Empty lists are not failures if no sources/clusters have been configured yet. Displayed connection status must also be read in context of the observation time; `repo list --refresh hard` can force refreshing repository connectivity checks. [argocd repo list](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_repo_list/)
 
-## 9. Phép thử chức năng nhỏ: đọc Git và sync một ConfigMap
+## 9. Minimal Functional Test: Reading Git and Syncing a ConfigMap
 
-Phép thử này dành cho lab được phép tạo tài nguyên. Nó kiểm tra một đường xử lý cụ thể; không chứng minh mọi ứng dụng, mọi plugin hoặc mọi cluster đích đều hoạt động.
+This test is for labs authorized to create resources. It verifies one specific execution path; it does not prove every application, plugin, or destination cluster works.
 
-### 9.1. Điều kiện
+### 9.1. Prerequisites
 
-- Namespace đích `argocd-lab` đã tồn tại trong cluster lab.
-- Có repo lab mà Argo CD đọc được, và project cho phép nguồn/đích/tài nguyên cần dùng.
-- Tên Application `cli-check` chưa được dùng cho ứng dụng khác.
-- Tài khoản được phép tạo/sync Application; Argo CD có quyền tạo ConfigMap ở namespace đích.
+- Destination namespace `argocd-lab` exists in the lab cluster.
+- A lab repository readable by Argo CD exists, and the project permits the required source/destination/resources.
+- Application name `cli-check` is unused.
+- Your account can create/sync Applications; Argo CD has permission to create ConfigMaps in the destination namespace.
 
-Trong repo lab, tạo `apps/cli-check/configmap.yaml`:
+In the lab repository, create `apps/cli-check/configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -274,15 +274,15 @@ data:
   MESSAGE: "CLI and reconciliation check"
 ```
 
-Commit/push và ghi SHA chứa file. Tạo Application trỏ đúng nguồn. Trong lệnh sau, thay `REPO_URL` và `COMMIT_SHA` bằng giá trị thực; tên project cũng phải đúng môi trường:
+Commit/push and record the commit SHA containing the file. Create an Application pointing to the exact source. In the command below, replace `REPO_URL` and `COMMIT_SHA` with real values; ensure the project name matches your environment:
 
 ```bash
 argocd app create cli-check --repo REPO_URL --revision COMMIT_SHA --path apps/cli-check --dest-server https://kubernetes.default.svc --dest-namespace argocd-lab --project default
 ```
 
-Đây là thao tác tạo Application; không dùng tên đang thuộc ứng dụng khác hoặc thêm tùy chọn ghi đè chỉ để làm lệnh thành công. CLI hỗ trợ xác định repo, revision, path và destination khi tạo ứng dụng. [argocd app create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_create/)
+This creates the Application; do not reuse a name belonging to another application or pass overwrite flags just to force success. The CLI supports specifying repo, revision, path, and destination at creation. [argocd app create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_create/)
 
-### 9.2. Quan sát trước và sau sync
+### 9.2. Observing Before and After Sync
 
 ```bash
 argocd app get cli-check --refresh --show-operation
@@ -292,30 +292,30 @@ argocd app get cli-check --refresh --show-operation
 kubectl -n argocd-lab get configmap cli-check -o yaml
 ```
 
-Ở bước cuối, kubectl phải trỏ đến đúng cluster đích của Application. Xác nhận revision được quan sát, desired/live khớp và dữ liệu `MESSAGE` đúng.
+In the last step, `kubectl` must point to the Application's destination cluster. Confirm the observed revision, matching desired/live states, and correct `MESSAGE` data.
 
-Từ phép thử, bạn có bằng chứng CLI/API nhận thao tác, nguồn được đọc, manifest được đối chiếu và controller áp dụng tài nguyên vào cluster lab. ConfigMap không có rollout container, nên phép thử này chưa kiểm chứng readiness, image pull, Service hoặc nghiệp vụ ứng dụng.
+From this test, you gain evidence that the CLI/API accepts operations, sources are read, manifests are diffed, and the controller applies resources into the lab cluster. A ConfigMap has no container rollout, so this test does not validate readiness, image pulls, Services, or application business logic.
 
-Giữ fixture làm tài nguyên lab hoặc dọn theo chính sách khóa học. Trước khi xóa Application/tài nguyên, hiểu cấu hình cascade/finalizer và giới hạn đúng phạm vi fixture.
+Keep the fixture as a lab resource or clean it up per course policy. Before deleting Applications/resources, understand cascade/finalizer settings and stay strictly within fixture scope.
 
-## 10. Điều tra khi một bước không đạt
+## 10. Investigating When a Step Fails
 
-| Triệu chứng | Kiểm tra trước | Chưa nên làm |
+| Symptom | Check First | Avoid Doing |
 |---|---|---|
-| Không tìm thấy lệnh `argocd` | PATH, tên file và terminal mới | Cài lại server |
-| Binary không chạy/exec format error | OS, kiến trúc, checksum | Đổi cấu hình cluster |
-| Client vẫn in version cũ | Binary được PATH chọn | Nâng cấp server theo suy đoán |
-| Kết nối CLI timeout/refused | Endpoint, port-forward, Service và mạng | Reset mật khẩu ngay |
-| Certificate không được tin cậy | Hostname, CA và chain TLS | Thêm `--insecure` cho mọi endpoint |
-| UI được nhưng CLI qua proxy lỗi | HTTP/2/gRPC và cấu hình proxy | Kết luận tài khoản bị khóa |
-| Login được nhưng thao tác bị từ chối | Danh tính, Argo CD RBAC và AppProject | Cấp cluster-admin cho mọi bên |
-| Pod Pending/ImagePullBackOff/CrashLoopBackOff | Events, describe, image, tài nguyên và log | Sync ứng dụng liên tục |
-| Application render lỗi | Repo, revision, path, Helm/Kustomize và repo-server | Restart tất cả thành phần |
-| Sync bị Kubernetes từ chối | Quyền cluster, schema, admission, quota | Coi CLI không tương thích khi chưa có bằng chứng |
+| `argocd` command not found | `PATH`, filename, and new terminal | Reinstalling the server |
+| Binary won't run / exec format error | OS, architecture, checksum | Changing cluster configuration |
+| Client still prints old version | Which binary `PATH` resolves | Guessing you need a server upgrade |
+| CLI connection timeout/refused | Endpoint, port-forward, Service, and network | Resetting password immediately |
+| Untrusted certificate | Hostname, CA, and TLS chain | Adding `--insecure` to every endpoint |
+| UI works but CLI fails via proxy | HTTP/2/gRPC and proxy configuration | Concluding the account is locked |
+| Login succeeds but actions denied | Identity, Argo CD RBAC, and AppProject | Granting cluster-admin to everyone |
+| Pod Pending/ImagePullBackOff/CrashLoopBackOff | Events, describe, images, resources, and logs | Repeatedly syncing applications |
+| Application render error | Repo, revision, path, Helm/Kustomize, and repo-server | Restarting all components |
+| Sync rejected by Kubernetes | Cluster permissions, schema, admission, quota | Calling CLI incompatible without evidence |
 
-Với proxy không hỗ trợ HTTP/2 như đường CLI cần dùng, `--grpc-web` là tùy chọn kết nối được hỗ trợ. Chỉ thêm sau khi xác định vấn đề giao thức/đường proxy; nó không bỏ qua RBAC hoặc sửa template. [Các tùy chọn CLI](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/)
+For proxies that do not support HTTP/2 as needed by the CLI, `--grpc-web` is a supported connection option. Add it only after confirming a protocol/proxy path issue; it does not bypass RBAC or fix templates. [CLI Options](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_login/)
 
-Khi Pod không Ready, chọn đúng Pod từ `kubectl get pods`, rồi đọc:
+When a Pod is not Ready, select the specific Pod from `kubectl get pods`, then inspect:
 
 ```bash
 kubectl -n argocd describe pod POD_NAME
@@ -323,19 +323,19 @@ kubectl -n argocd logs POD_NAME --all-containers=true --tail=100
 kubectl -n argocd get events --sort-by=.metadata.creationTimestamp
 ```
 
-`POD_NAME` là placeholder. Nếu container restart, xem thêm log lần trước của đúng container khi cần. Trước khi chia sẻ log, loại token, mật khẩu và dữ liệu Secret.
+`POD_NAME` is a placeholder. If a container restarted, check previous container logs when needed. Before sharing logs, strip tokens, passwords, and Secret data.
 
-## 11. Ghi kết quả để tiếp tục bài thực hành
+## 11. Recording Results to Continue Hands-On Labs
 
-Một bản ghi ngắn nên có:
+A short record should contain:
 
-| Mục | Nội dung cần lưu |
+| Item | Details to Record |
 |---|---|
-| Client | Tag, OS/architecture, đường binary và kết quả xác minh artifact |
-| Kết nối | Tên context Argo CD, endpoint, cách TLS/SSO; không lưu token |
-| Server | Phiên bản đọc được, namespace và Kubernetes context quản lý |
-| Thành phần | Danh sách dự kiến, Ready/restart và lỗi còn tồn tại |
-| Chức năng | Repo/revision fixture, kết quả diff/sync và live ConfigMap |
-| Giới hạn | Cluster/tích hợp/tính năng nào chưa được thử |
+| Client | Tag, OS/architecture, binary path, and artifact verification result |
+| Connection | Argo CD context name, endpoint, TLS/SSO method; never store tokens |
+| Server | Observed version, namespace, and management Kubernetes context |
+| Components | Expected list, Ready/restart state, and any remaining errors |
+| Functionality | Fixture repo/revision, diff/sync results, and live ConfigMap |
+| Limitations | Which clusters/integrations/features remain untested |
 
-Bạn hoàn thành bài khi phân biệt được ba mức: **client chạy**, **API truy cập được** và **luồng đối soát/đồng bộ được kiểm chứng**. Bằng chứng theo từng mức giúp các bài Application và xử lý sự cố sau đó bắt đầu từ một môi trường đã hiểu rõ.
+You complete this lesson when you can distinguish three levels: **client runs**, **API is reachable**, and **reconciliation/sync flow is verified**. Level-by-level evidence ensures subsequent Application and troubleshooting labs begin from a well-understood environment.

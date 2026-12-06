@@ -1,170 +1,170 @@
-# Bài toán phân tán thông tin, quyền sở hữu và công cụ phát triển
+# Fragmentation of Information, Ownership, and Development Tools
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện ba dạng phân mảnh phổ biến trong một tổ chức kỹ thuật: **thông tin về phần mềm**, **quyền sở hữu/trách nhiệm** và **công cụ phát triển**.
-- Giải thích vì sao việc có đủ Git, CI/CD, monitoring và wiki vẫn chưa bảo đảm lập trình viên tìm được thông tin cần thiết đúng lúc.
-- Phân biệt **chủ sở hữu dịch vụ** với người viết mã, người trực vận hành và người có quyền truy cập hệ thống.
-- Mô tả vai trò của **Backstage Software Catalog**, **Software Templates**, **TechDocs**, plugin và tích hợp trong việc xây dựng cổng thông tin lập trình viên (developer portal).
-- Đề xuất cách tổ chức metadata, quy trình duy trì thông tin và chỉ số đánh giá một cổng tự phục vụ.
+- Identify three common types of fragmentation in an engineering organization: **software information**, **ownership/accountability**, and **development tools**.
+- Explain why having Git, CI/CD, monitoring, and a wiki does not guarantee developers can find what they need when they need it.
+- Distinguish **service owner** from code author, on-call responder, and system access administrator.
+- Describe the roles of **Backstage Software Catalog**, **Software Templates**, **TechDocs**, plugins, and integrations in building a developer portal.
+- Propose how to organize metadata, maintain data freshness, and define evaluation metrics for a self-service portal.
 
-## 1. Một tổ chức có nhiều công cụ vẫn có thể thiếu một điểm bắt đầu
+## 1. An Organization with Many Tools Can Still Lack a Starting Point
 
-Giả sử một công ty có nhiều nhóm phát triển và vài chục dịch vụ. Mã nguồn nằm trên Git, pipeline chạy ở hệ thống CI, ứng dụng được triển khai lên Kubernetes, log được lưu ở một nền tảng quan sát, dashboard nằm ở nơi khác, còn tài liệu được viết trên wiki và trong các repository. Mỗi công cụ đều giải quyết tốt một phần việc, nhưng không công cụ đơn lẻ nào trả lời trọn vẹn câu hỏi:
+Suppose a company has multiple development teams and dozens of services. Source code lives in Git, pipelines run in a CI system, applications deploy to Kubernetes, logs are stored in an observability platform, dashboards reside elsewhere, and documentation is written in wikis and repositories. Each tool handles its own part well, yet no single tool fully answers the question:
 
-> “Dịch vụ này làm gì, ai chịu trách nhiệm, nó liên quan đến những hệ thống nào, tài liệu ở đâu và tôi phải đi đến đâu để thao tác tiếp?”
+> "What does this service do, who is responsible for it, which systems does it relate to, where is its documentation, and where do I go to take the next step?"
 
-Ví dụ: lúc 9 giờ, cảnh báo về lỗi thanh toán xuất hiện. Kỹ sư trực vận hành biết tên deployment `checkout-api`, nhưng dashboard không chỉ rõ repository. Repository có nhiều người đóng góp, song chưa rõ nhóm nào đang sở hữu dịch vụ. Tài liệu xử lý sự cố nằm trong một trang wiki đã đổi tên; đường dẫn pipeline nằm trong tin nhắn cũ. Việc đầu tiên của cả nhóm trở thành **truy tìm thông tin** trước khi có thể **giải quyết sự cố**.
+Example: At 9:00 AM, an alert fires for a payment error. The on-call engineer knows the deployment name `checkout-api`, but the dashboard does not indicate the repository. The repository has many contributors, yet it is unclear which team currently owns the service. The incident runbook sits on a renamed wiki page; the pipeline URL is buried in an old chat thread. The team's first task becomes **hunting down information** before they can **resolve the incident**.
 
-Đây là bài toán mà một *internal developer portal* như **Backstage** hướng tới: tạo điểm truy cập nhất quán để lập trình viên khám phá phần mềm, hiểu trách nhiệm, tìm tài liệu và đi tới các công cụ hoặc quy trình tự phục vụ. Backstage không tự động sửa toàn bộ quy trình kỹ thuật; hiệu quả phụ thuộc vào dữ liệu, tích hợp và cách tổ chức duy trì chúng.
+This is the problem an *internal developer portal* like **Backstage** addresses: creating a consistent entry point for developers to discover software, understand accountability, locate docs, and navigate to tools or self-service workflows. Backstage does not automatically fix broken engineering processes; its effectiveness depends on data, integrations, and how the organization maintains them.
 
-## 2. Ba dạng phân mảnh cần giải quyết
+## 2. Three Types of Fragmentation to Solve
 
-### 2.1. Phân tán thông tin: biết dữ liệu tồn tại nhưng không biết tìm ở đâu
+### 2.1. Information Fragmentation: Knowing Data Exists but Not Where to Find It
 
-Thông tin quan trọng thường xuất hiện ở nhiều nơi, theo những cấu trúc khác nhau:
+Critical information often appears across many places in inconsistent formats:
 
-| Câu hỏi của lập trình viên | Nguồn thường gặp | Khó khăn khi thiếu kết nối |
+| Developer Question | Common Sources | Pain Point Without Connection |
 | --- | --- | --- |
-| Dịch vụ này dùng để làm gì? | README, wiki, tài liệu kiến trúc | Mô tả khác nhau hoặc đã lỗi thời |
-| Mã nguồn và API ở đâu? | Git, API gateway, OpenAPI | Khó nối tên triển khai với tên repository |
-| Phiên bản đang chạy là gì? | CI/CD, môi trường triển khai | Phải biết đúng project, cluster hoặc namespace |
-| Tình trạng vận hành ra sao? | Log, metrics, tracing, cảnh báo | Phải tự ghép nhiều liên kết, thiếu ngữ cảnh dịch vụ |
-| Làm thế nào để thay đổi an toàn? | Runbook, quy định, lịch sử sự cố | Quy trình phân tán và khó xác định bản mới nhất |
+| What is this service used for? | README, wiki, architecture docs | Conflicting or outdated descriptions |
+| Where are the source code and APIs? | Git, API gateway, OpenAPI | Hard to map deployment names to repository names |
+| Which version is currently running? | CI/CD, deployment environments | Must know the exact project, cluster, or namespace |
+| What is the operational health? | Logs, metrics, tracing, alerts | Must manually piece together links without service context |
+| How to make changes safely? | Runbooks, policies, incident history | Scattered procedures and difficulty identifying the latest version |
 
-Vấn đề cốt lõi không chỉ là số lượng tài liệu. Đó còn là thiếu **định danh chung** cho cùng một thực thể phần mềm. Một dịch vụ có thể được gọi là `checkout-api` trong mã nguồn, `payment-gateway` trên dashboard và `checkout-service` trong tài liệu. Nếu không có quy ước ánh xạ, người dùng phải tự suy luận rằng các tên này liên quan đến nhau.
+The core problem is not just the volume of documentation. It is also the lack of a **shared identifier** for the same software entity. A service might be named `checkout-api` in source code, `payment-gateway` on dashboards, and `checkout-service` in docs. Without a mapping convention, users must deduce on their own that these names refer to the same thing.
 
-Một cổng thông tin hữu ích cần có danh mục thực thể, metadata đủ tin cậy và các liên kết dẫn đến nguồn gốc thông tin. **Cổng là điểm khám phá; repository, CI/CD và hệ thống quan sát vẫn có thể là nguồn dữ liệu gốc** của từng loại thông tin.
+A useful portal needs an entity directory, sufficiently reliable metadata, and links pointing back to authoritative sources. **The portal is the discovery point; Git repositories, CI/CD, and observability systems can remain the systems of record** for each type of information.
 
-### 2.2. Phân tán quyền sở hữu: “Ai chịu trách nhiệm?” không có câu trả lời rõ ràng
+### 2.2. Ownership Fragmentation: "Who Is Responsible?" Has No Clear Answer
 
-Một repository có người tạo, người duyệt pull request, người quản trị quyền truy cập và một nhóm vận hành. Những vai trò đó có thể khác với **nhóm chịu trách nhiệm dài hạn cho dịch vụ**.
+A repository has a creator, pull request reviewers, access administrators, and an operations team. Those roles can differ from the **team with long-term accountability for the service**.
 
-Phân biệt các khái niệm:
+Distinguish these concepts:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Service owner** (nhóm sở hữu dịch vụ) | Ai chịu trách nhiệm về vòng đời, chất lượng và sự duy trì của dịch vụ? | `team-checkout` |
-| **Code maintainer/reviewer** | Ai thường bảo trì mã và đánh giá thay đổi? | Nhóm reviewer được cấu hình trong repository |
-| **On-call responder** | Ai đang trực để tiếp nhận sự cố ở thời điểm này? | Người trực trong lịch phân ca |
-| **Access administrator** | Ai có quyền cấp hoặc thu hồi quyền trên công cụ? | Quản trị viên nền tảng hoặc bảo mật |
-| **Business stakeholder** | Ai đại diện cho nhu cầu nghiệp vụ và mức ưu tiên? | Chủ sản phẩm thanh toán |
+| **Service owner** | Who is accountable for the lifecycle, quality, and maintenance of the service? | `team-checkout` |
+| **Code maintainer/reviewer** | Who regularly maintains code and reviews changes? | Reviewer group configured in the repository |
+| **On-call responder** | Who is currently on rotation to respond to incidents right now? | Person on duty in the on-call schedule |
+| **Access administrator** | Who has authority to grant or revoke tool permissions? | Platform or security administrator |
+| **Business stakeholder** | Who represents business needs and priorities? | Payments product owner |
 
-Nếu không xác định owner, những câu hỏi như “ai duyệt nâng cấp?”, “ai cập nhật runbook?” hoặc “ai phản hồi khi có lỗ hổng bảo mật?” sẽ bị chuyển qua nhiều nhóm. Trách nhiệm dễ bị đứt đoạn khi nhân sự thay đổi hoặc khi một dự án chuyển từ giai đoạn xây dựng sang vận hành.
+Without a defined owner, questions like "who approves upgrades?", "who updates the runbook?", or "who responds to a security vulnerability?" get bounced across multiple teams. Accountability breaks down easily during staff turnover or when a project transitions from build phase to operations.
 
-Metadata `spec.owner` trong Backstage Software Catalog biểu diễn **mối quan hệ sở hữu được tổ chức khai báo**. Nó hỗ trợ khám phá và điều phối trách nhiệm, nhưng **không tự cấp quyền**, không thay thế RBAC, lịch trực hoặc quy trình phê duyệt. Cần thiết kế quản lý danh tính và phân quyền riêng cho portal và các hệ thống được tích hợp.
+The `spec.owner` metadata in the Backstage Software Catalog represents the **declared organizational ownership relationship**. It supports discovery and responsibility routing, but **does not grant permissions itself**, nor does it replace RBAC, on-call schedules, or approval workflows. Identity management and authorization must be designed separately for the portal and integrated systems.
 
-### 2.3. Phân tán công cụ: cùng một tác vụ phải qua nhiều giao diện
+### 2.3. Tooling Fragmentation: A Single Task Requires Multiple Interfaces
 
-Vòng đời một dịch vụ thường trải qua:
+A service's lifecycle typically passes through:
 
 ```mermaid
 flowchart LR
-    A[Khởi tạo dự án] --> B[Viết mã và review]
-    B --> C[Build và kiểm thử]
-    C --> D[Triển khai]
-    D --> E[Quan sát và xử lý sự cố]
-    E --> F[Cập nhật tài liệu]
+    A[Project initialization] --> B[Coding and review]
+    B --> C[Build and test]
+    C --> D[Deployment]
+    D --> E[Observability and incident response]
+    E --> F[Documentation updates]
     F --> B
 ```
 
-Mỗi bước có thể thuộc một hệ thống với tài khoản, cách đặt tên, cấu trúc phân quyền và cách điều hướng riêng. Người mới cần học không chỉ cách dùng công cụ mà còn **cách tìm đúng tài nguyên trong từng công cụ**. Khi nhiều nhóm tự xây script và tài liệu hướng dẫn riêng, cùng một nhiệm vụ như tạo dịch vụ mới có thể dẫn đến các kết quả rất khác nhau.
+Each step may belong to a separate system with its own accounts, naming schemes, permission models, and navigation. Newcomers must learn not only how to use each tool, but also **how to locate the right resource inside each tool**. When different teams write their own scripts and guides, the same task—such as creating a new service—can yield widely varying results.
 
-Hệ quả là *context switching* (chuyển ngữ cảnh liên tục), quy trình thủ công lặp lại, khả năng bỏ sót bước bảo mật và khó duy trì một chuẩn kỹ thuật chung. Mục tiêu của developer portal là tạo một điểm xuất phát thống nhất, kết nối các công cụ và tự động hóa những luồng thao tác được lựa chọn. Không nhất thiết phải đưa mọi chức năng của từng công cụ vào portal.
+The consequences are constant *context switching*, repetitive manual processes, higher risk of skipping security steps, and difficulty upholding shared engineering standards. The goal of a developer portal is to establish a unified starting point, connect tools, and automate selected workflows. It is not necessary to bring every feature of every tool into the portal.
 
-## 3. Tác động lên công việc hằng ngày
+## 3. Impact on Day-to-Day Work
 
-Ba dạng phân mảnh thường cùng xuất hiện, khiến một vấn đề nhỏ kéo theo nhiều bước tìm kiếm và xác nhận.
+All three forms of fragmentation often appear together, turning a small task into multiple rounds of searching and confirmation.
 
-| Tình huống | Khi thông tin bị phân mảnh | Kết quả mong muốn |
+| Scenario | When Information Is Fragmented | Desired Outcome |
 | --- | --- | --- |
-| Một kỹ sư mới tiếp quản dịch vụ | Hỏi đồng nghiệp để tìm repo, dashboard, môi trường và runbook | Mở trang dịch vụ, đọc mô tả, owner, tài liệu và các liên kết liên quan |
-| Nhận cảnh báo sản xuất | Không rõ tên triển khai tương ứng với dịch vụ và nhóm nào | Đi từ thực thể dịch vụ tới nhóm sở hữu, dashboard và runbook |
-| Tạo một API mới | Tự sao chép dự án cũ, thiết lập CI và tài liệu bằng tay | Chọn một mẫu đã thống nhất, nhập tham số, nhận cấu trúc dự án ban đầu |
-| Đánh giá một thay đổi kiến trúc | Không rõ các dịch vụ phụ thuộc hoặc API liên quan | Tra cứu mối quan hệ đã khai báo giữa các thực thể |
-| Rà soát tiêu chuẩn kỹ thuật | Thiếu danh sách dịch vụ và dữ liệu owner/lifecycle nhất quán | Lọc catalog theo nhóm, loại dịch vụ, giai đoạn vòng đời |
+| New engineer onboarding to a service | Ask colleagues to locate repos, dashboards, environments, and runbooks | Open the service page, read description, owner, docs, and relevant links |
+| Receiving a production alert | Unclear which service and team correspond to the deployment name | Navigate from the service entity to owning team, dashboards, and runbook |
+| Creating a new API | Copy an old project manually, set up CI and docs by hand | Pick an agreed template, enter parameters, receive initial project structure |
+| Assessing an architectural change | Unclear which dependent services or APIs are affected | Look up declared relationships among entities |
+| Auditing engineering standards | No consistent list of services or owner/lifecycle data | Filter the catalog by team, service type, and lifecycle stage |
 
-Những tổn thất có thể quan sát gồm thời gian tìm đúng người, thời gian đưa lập trình viên mới vào dự án, số bước thủ công để tạo dịch vụ, thời gian phản hồi sự cố và số thành phần không có người chịu trách nhiệm. Không nên gán sẵn các con số cải thiện: cần đo đường cơ sở của chính tổ chức trước khi triển khai.
+Observable costs include time spent finding the right person, time to onboard new developers, manual steps to create a service, incident response time, and number of unowned components. Avoid assuming fixed improvement percentages upfront: measure your organization's own baseline before rollout.
 
-## 4. Gốc rễ không chỉ nằm ở việc thiếu một công cụ mới
+## 4. Root Causes Go Beyond Simply Lacking a New Tool
 
-Các nguyên nhân phổ biến có thể nhóm thành bốn lớp:
+Common root causes fall into four categories:
 
-1. **Thiếu mô hình phần mềm thống nhất.** Không có danh sách chuẩn cho dịch vụ, website, thư viện, API, hệ thống và đội nhóm; mỗi công cụ dùng một định danh khác nhau.
-2. **Thiếu trách nhiệm duy trì metadata.** Có thông tin lúc tạo dự án nhưng không ai cập nhật khi repo đổi tên, hệ thống ngừng hoạt động hoặc ownership chuyển nhóm.
-3. **Công cụ được triển khai theo từng nhu cầu cục bộ.** Các nhóm chọn CI, dashboard, wiki hoặc script riêng mà không có trải nghiệm liên thông cho người dùng.
-4. **Quy trình tự phục vụ chưa được chuẩn hóa.** Tạo dự án, đăng ký dịch vụ, cấp tài nguyên hay công bố tài liệu phụ thuộc vào người có kinh nghiệm và các bước làm bằng tay.
+1. **Lack of a unified software model.** No standard registry exists for services, websites, libraries, APIs, systems, and teams; each tool uses a different identifier.
+2. **Lack of accountability for metadata maintenance.** Details exist at project creation time, but nobody updates them when a repo is renamed, a system is retired, or ownership shifts.
+3. **Tools adopted for isolated local needs.** Teams pick separate CI, dashboards, wikis, or scripts without a connected user experience.
+4. **Unstandardized self-service workflows.** Project creation, service registration, resource provisioning, or documentation publishing depend on experienced individuals and manual steps.
 
-Một trang tổng hợp đường dẫn có thể giảm thời gian tìm kiếm ban đầu, nhưng khó giải quyết những nguyên nhân này nếu nó không có mô hình thực thể, cơ chế duy trì dữ liệu và quy trình phối hợp rõ ràng.
+A static page of links can reduce initial lookup time, but it fails to address these root causes without an entity model, data maintenance mechanisms, and clear coordination processes.
 
-## 5. Backstage giải quyết phần nào của bài toán?
+## 5. Which Parts of the Problem Does Backstage Solve?
 
-Backstage là nền tảng để xây dựng **developer portal**. Trong phạm vi module `DEVOPS_BACKSTAGE`, portal được hình dung như trải nghiệm tự phục vụ kết hợp các khả năng sau:
+Backstage is a platform for building a **developer portal**. Within the `DEVOPS_BACKSTAGE` module, the portal is envisioned as a self-service experience combining the following capabilities:
 
-| Khả năng | Vai trò trong bài toán | Điều kiện để hữu ích |
+| Capability | Role in Addressing the Problem | Conditions to Be Effective |
 | --- | --- | --- |
-| **Software Catalog** | Mô hình hóa, tìm kiếm và liên kết các thực thể phần mềm, nhóm, hệ thống, API | Có metadata, định danh và quy trình duy trì đáng tin cậy |
-| **Metadata sở hữu** | Hiển thị ai chịu trách nhiệm, trạng thái vòng đời, loại thành phần và các quan hệ | Team/Group được định nghĩa rõ và cập nhật khi đổi tổ chức |
-| **Software Templates** | Cung cấp luồng khởi tạo, cấu hình và đăng ký dự án theo mẫu | Template thể hiện chuẩn thực sự được duy trì, có quyền phù hợp |
-| **TechDocs** | Đưa tài liệu kỹ thuật đến cùng ngữ cảnh với thực thể phần mềm | Nội dung tài liệu có người chịu trách nhiệm và được xuất bản đúng quy trình |
-| **Plugin và tích hợp DevOps** | Hiển thị hoặc liên kết trạng thái Git, CI/CD, triển khai, giám sát và các công cụ khác | Tích hợp có cấu hình, phân quyền và cách xử lý lỗi rõ ràng |
-| **Danh tính và bảo mật** | Xác thực người dùng, áp dụng chính sách truy cập và kiểm soát hành động | Có mô hình danh tính, phân quyền và quản lý bí mật thích hợp |
+| **Software Catalog** | Model, search, and link software entities, groups, systems, and APIs | Reliable metadata, identifiers, and maintenance processes |
+| **Ownership metadata** | Display who is accountable, lifecycle status, component type, and relationships | Teams/Groups are well-defined and updated upon org changes |
+| **Software Templates** | Provide flows to scaffold, configure, and register projects from templates | Templates reflect maintained standards and have proper permissions |
+| **TechDocs** | Bring technical documentation into the same context as the software entity | Documentation content has owners and is published via a proper workflow |
+| **Plugins and DevOps integrations** | Surface or link Git, CI/CD, deployment, monitoring, and other tool status | Integrations have configuration, authorization, and clear error handling |
+| **Identity and security** | Authenticate users, enforce access policies, and control actions | Suitable identity model, authorization, and secrets management |
 
-Một mô hình kết nối khái niệm:
+A conceptual connection model:
 
 ```mermaid
 flowchart TB
-    Dev[Lập trình viên] --> Portal[Backstage Developer Portal]
+    Dev[Developer] --> Portal[Backstage Developer Portal]
     Portal --> Catalog[Software Catalog]
     Portal --> Templates[Software Templates]
     Portal --> TechDocs[TechDocs]
-    Portal --> Plugins[Plugins và tích hợp]
-    Repo[Repository và metadata] --> Catalog
+    Portal --> Plugins[Plugins and integrations]
+    Repo[Repositories and metadata] --> Catalog
     Repo --> TechDocs
     Templates --> Repo
-    Plugins --> Tools[Git, CI/CD, triển khai, quan sát]
-    Catalog --- Groups[Nhóm sở hữu và quan hệ phần mềm]
+    Plugins --> Tools[Git, CI/CD, deployment, observability]
+    Catalog --- Groups[Owning groups and software relations]
 ```
 
-Sơ đồ thể hiện các vai trò điển hình, không phải luồng dữ liệu bắt buộc của mọi bản cài đặt. Ví dụ, template có thể tạo repository và đăng ký thực thể, còn tài liệu TechDocs có thể được xây dựng trong một pipeline riêng tùy kiến trúc triển khai.
+The diagram shows typical roles rather than a mandatory data flow for every installation. For instance, templates can create repositories and register entities, while TechDocs documentation might be built in a separate pipeline depending on deployment architecture.
 
-### 5.1. Software Catalog: một bản đồ dịch vụ có ngữ cảnh
+### 5.1. Software Catalog: A Contextual Map of Services
 
-Catalog giúp trả lời các câu hỏi “có những gì?”, “thuộc nhóm nào?” và “liên quan đến nhau như thế nào?”. Các loại thực thể thường gặp gồm:
+The Catalog helps answer "what exists?", "who owns it?", and "how are things related?". Common entity kinds include:
 
-- `Component`: một thành phần phần mềm như backend service, website hoặc thư viện.
-- `API`: giao diện được cung cấp hoặc tiêu thụ bởi thành phần phần mềm.
-- `System`: nhóm các thành phần hợp tác để thực hiện một chức năng lớn hơn.
-- `Domain`: phạm vi nghiệp vụ hoặc kỹ thuật dùng để phân nhóm các hệ thống.
-- `Group` và `User`: nhóm và người trong tổ chức, phục vụ hiển thị quan hệ trách nhiệm.
-- `Resource`: tài nguyên hạ tầng như cơ sở dữ liệu hoặc hàng đợi, khi tổ chức chọn mô hình hóa chúng.
+- `Component`: A software piece such as a backend service, website, or library.
+- `API`: An interface provided or consumed by a software component.
+- `System`: A group of components working together to perform a larger function.
+- `Domain`: A business or technical boundary used to group systems.
+- `Group` and `User`: Teams and individuals in the organization, used to display accountability relationships.
+- `Resource`: Infrastructure resources such as databases or queues, when the organization chooses to model them.
 
-Không phải thực thể nào cũng cần khai báo mọi quan hệ ngay từ đầu. Chọn dữ liệu tối thiểu có thể quản trị và chỉ mở rộng khi có nhu cầu tra cứu rõ ràng.
+Not every entity needs every relationship declared upfront. Choose the minimum manageable data and expand only when there is a clear lookup need.
 
-### 5.2. Software Templates: chuẩn hóa thao tác lặp lại
+### 5.2. Software Templates: Standardizing Repetitive Actions
 
-Một template có thể hướng dẫn người dùng nhập tên dự án, nhóm sở hữu và tham số cần thiết, sau đó tạo cấu trúc repository hoặc thực hiện các bước tự động hóa đã cấu hình. Giá trị nằm ở **quy trình có thể lặp lại**, chẳng hạn tạo kèm cấu hình kiểm thử, tệp metadata và khung tài liệu chuẩn.
+A template can guide users to enter a project name, owning team, and required parameters, then generate repository structure or execute configured automation steps. The value lies in a **repeatable process**, such as generating test configurations, metadata files, and starter doc skeletons together.
 
-Tuy nhiên, template không bảo đảm mọi dịch vụ cũ tự trở nên nhất quán; cần có chiến lược tiếp nhận những dịch vụ đã tồn tại và bảo trì các template khi tiêu chuẩn thay đổi.
+However, templates do not automatically bring legacy services into consistency; a separate strategy is needed to onboard existing services and maintain templates as standards evolve.
 
-### 5.3. TechDocs và plugin: thông tin đi cùng thực thể
+### 5.3. TechDocs and Plugins: Information Living Alongside the Entity
 
-TechDocs giúp người dùng đọc hướng dẫn kỹ thuật trong ngữ cảnh trang của một thành phần. Một plugin có thể bổ sung trạng thái pipeline hoặc liên kết tới hệ thống quan sát tương ứng. Hai khả năng này tạo lợi ích khi liên kết giữa tài liệu, dashboard và thực thể **đúng và được duy trì**. Nếu đường dẫn đã hỏng hoặc metadata sai, việc hiển thị chúng trong một giao diện đẹp không giải quyết được vấn đề gốc.
+TechDocs lets users read technical guides within the context of a component page. A plugin can add pipeline status or links to the corresponding observability system. Both capabilities deliver value when links between documentation, dashboards, and entities are **accurate and maintained**. If links are broken or metadata is wrong, presenting them in a polished UI does not fix the underlying problem.
 
-## 6. Ví dụ: xác định owner cho `checkout-api`
+## 6. Example: Defining Ownership for `checkout-api`
 
-Giả sử tổ chức thống nhất rằng `team-checkout` chịu trách nhiệm dài hạn về dịch vụ `checkout-api`. Trong Backstage, một thành phần có thể được mô tả bằng metadata khai báo như sau:
+Suppose the organization agrees that `team-checkout` has long-term responsibility for the `checkout-api` service. In Backstage, a component can be described with declarative metadata as follows:
 
 ```yaml
-# catalog-info.yaml trong repository checkout-api (ví dụ minh họa)
+# catalog-info.yaml in the checkout-api repository (illustrative example)
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: checkout-api
   title: Checkout API
-  description: Dịch vụ xử lý luồng thanh toán của đơn hàng
+  description: Service handling the order payment flow
   tags:
     - java
     - spring-boot
@@ -175,18 +175,18 @@ spec:
   system: checkout
 ```
 
-Các trường mang ý nghĩa:
+Field meanings:
 
-| Trường | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `kind: Component` | Xác định đây là thành phần phần mềm | Loại thực thể cần phù hợp mục đích |
-| `metadata.name` | Định danh ổn định của thành phần trong catalog | Nên có quy ước đặt tên và tránh trùng lặp |
-| `spec.type: service` | Phân loại thành phần là dịch vụ | Giá trị type là quy ước mà tổ chức duy trì |
-| `spec.lifecycle: production` | Cho biết giai đoạn vòng đời được khai báo | Phải cập nhật khi thực tế thay đổi |
-| `spec.owner` | Tham chiếu tới Group chịu trách nhiệm | Group đó cần được đăng ký/đồng bộ để điều hướng hữu ích |
-| `spec.system` | Gắn thành phần vào hệ thống nghiệp vụ/kỹ thuật | Hệ thống `checkout` cần có định nghĩa phù hợp |
+| `kind: Component` | Identifies this as a software component | Entity kind should match the purpose |
+| `metadata.name` | Stable identifier of the component in the catalog | Follow naming conventions and avoid duplicates |
+| `spec.type: service` | Classifies the component as a service | Type values are conventions maintained by the organization |
+| `spec.lifecycle: production` | Indicates the declared lifecycle stage | Must be updated when reality changes |
+| `spec.owner` | References the accountable Group | That Group must be registered/synced for useful navigation |
+| `spec.system` | Associates the component with a business/technical system | The `checkout` system needs a matching definition |
 
-Một thực thể Group tương ứng có thể được khai báo hoặc đưa vào catalog qua cơ chế đồng bộ tổ chức:
+A corresponding Group entity can be declared or ingested into the catalog via an org sync mechanism:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -200,111 +200,111 @@ spec:
   children: []
 ```
 
-Ví dụ chỉ minh họa **mô hình metadata**; để xuất hiện trong portal, các thực thể phải được Backstage đăng ký hoặc nạp qua provider và xử lý thành công. Giá trị `default` là namespace được dùng trong ví dụ; môi trường thực tế có thể có quy ước namespace khác. Trường `system: checkout` cũng cần được nhất quán với thực thể System tương ứng. Không đặt token, mật khẩu hoặc dữ liệu bí mật vào tệp catalog.
+This example only illustrates the **metadata model**; to appear in the portal, entities must be registered or ingested via a provider and processed successfully by Backstage. The `default` value is the namespace used in the example; real environments may follow different namespace conventions. The `system: checkout` field should also align with a matching System entity. Never store tokens, passwords, or secrets in catalog files.
 
-Khi trang `checkout-api` có owner và liên kết được cấu hình đầy đủ, người dùng có thể bắt đầu từ tên dịch vụ để biết nhóm phụ trách, tìm mã nguồn, tài liệu kỹ thuật, dashboard hoặc pipeline. Backstage đóng vai trò **điểm nối ngữ cảnh**; việc chỉnh sửa mã, triển khai hay xử lý cảnh báo vẫn tuân theo quyền và quy trình của công cụ liên quan.
+Once the `checkout-api` page has its owner and links fully configured, users can start from the service name to see the responsible team, find source code, technical documentation, dashboards, or pipelines. Backstage serves as the **context hub**; modifying code, deploying, or handling alerts still follows the permissions and procedures of the respective tools.
 
-## 7. Thiết kế một “nguồn sự thật” có thể duy trì
+## 7. Designing a Maintainable "Source of Truth"
 
-Cụm từ *single source of truth* thường gây hiểu nhầm rằng mọi dữ liệu phải được sao chép về một cơ sở dữ liệu trung tâm. Với developer portal, cách tiếp cận thực tế hơn là **một điểm khám phá thống nhất, nhiều nguồn dữ liệu có thẩm quyền**:
+The phrase *single source of truth* is often misunderstood to mean all data must be copied into one central database. For a developer portal, a more practical approach is **a single discovery point with multiple authoritative sources**:
 
-- Repository hoặc catalog provider có thể là nguồn chuẩn cho định danh dịch vụ, metadata và liên kết.
-- Hệ thống nhân sự/danh tính hoặc dữ liệu tổ chức có thể là nguồn chuẩn cho nhóm và thành viên.
-- Hệ thống CI/CD là nguồn chuẩn cho trạng thái build và triển khai.
-- Hệ thống giám sát là nguồn chuẩn cho metrics, log và cảnh báo.
-- Repository tài liệu và quy trình xuất bản là nguồn chuẩn cho nội dung kỹ thuật.
+- Repositories or catalog providers can be the authoritative source for service identifiers, metadata, and links.
+- HR/identity systems or org directories can be the authoritative source for teams and members.
+- CI/CD systems are the authoritative source for build and deployment status.
+- Monitoring systems are the authoritative source for metrics, logs, and alerts.
+- Documentation repositories and publishing workflows are the authoritative source for technical content.
 
-Để các nguồn hoạt động cùng nhau, cần có **quy tắc sở hữu dữ liệu**. Ví dụ: khi đổi nhóm phụ trách, team chuyển giao phải cập nhật `spec.owner` trong cùng quy trình thay đổi; khi service ngừng chạy, trạng thái lifecycle phải được chỉnh sửa; khi dashboard chuyển vị trí, người sở hữu service hoặc tích hợp phải sửa liên kết.
+To make these sources work together, **data ownership rules** are needed. For example: when transferring ownership, the handing-over team must update `spec.owner` in the same change workflow; when a service is decommissioned, its lifecycle status must be updated; when a dashboard moves, the service or integration owner must fix the link.
 
-Nên làm rõ từ đầu bốn câu hỏi quản trị:
+Clarify four governance questions early on:
 
-1. Ai tạo bản ghi dịch vụ và ai có quyền sửa nó?
-2. Thay đổi nào bắt buộc cập nhật metadata hoặc tài liệu?
-3. Dữ liệu được kiểm tra tự động ở đâu: schema, tham chiếu owner, liên kết hay quy trình review?
-4. Ai phát hiện và xử lý bản ghi lỗi thời, không có owner hoặc không còn tồn tại?
+1. Who creates a service record and who has permission to edit it?
+2. Which changes require updating metadata or documentation?
+3. Where is data validated automatically: schemas, owner references, links, or review workflows?
+4. Who detects and cleans up stale, orphaned, or decommissioned records?
 
-Nếu thiếu các quy tắc này, catalog dễ trở thành một danh bạ cũ khác. Nếu dữ liệu được duy trì gần với quy trình tạo, sửa và ngừng hoạt động của phần mềm, chất lượng sẽ bền vững hơn.
+Without these rules, the catalog easily becomes yet another outdated directory. When data is maintained close to the workflows that create, modify, and retire software, quality remains sustainable.
 
-## 8. Ba hành trình tự phục vụ cần ưu tiên
+## 8. Three Self-Service Journeys to Prioritize
 
-### Hành trình A: tìm hiểu một dịch vụ đang tồn tại
+### Journey A: Understanding an Existing Service
 
-Người dùng tìm `checkout-api` trong catalog, xác nhận mô tả và vòng đời, mở trang nhóm owner, đọc TechDocs, sau đó đi tới repository hoặc dashboard liên quan. Hành trình này kiểm tra chất lượng tìm kiếm, metadata và liên kết giữa các công cụ.
+A user searches for `checkout-api` in the catalog, verifies its description and lifecycle, opens the owning team's page, reads TechDocs, and then navigates to the related repository or dashboard. This journey tests search quality, metadata accuracy, and cross-tool links.
 
-**Tiêu chí đạt:** một kỹ sư không quen dự án có thể xác định đúng nhóm chịu trách nhiệm và tìm được hướng dẫn chính mà không cần hỏi qua nhiều kênh chat.
+**Success criteria:** An engineer unfamiliar with the project can identify the right accountable team and find primary documentation without asking across multiple chat channels.
 
-### Hành trình B: tạo dịch vụ mới theo chuẩn tổ chức
+### Journey B: Creating a New Service According to Organizational Standards
 
-Người dùng chọn Software Template phù hợp, nhập tên dịch vụ, owner và các tham số cần thiết. Workflow tự động hóa tạo bộ khung dự án; quy trình đăng ký đưa thành phần vào catalog; hướng dẫn ban đầu chỉ ra bước kiểm thử, triển khai và viết tài liệu.
+A user selects the appropriate Software Template and enters the service name, owner, and required parameters. The automated workflow scaffolds the project; the registration step adds the component to the catalog; starter docs outline testing, deployment, and documentation steps.
 
-**Tiêu chí đạt:** dự án mới có định danh và owner rõ ràng, có các thành phần cơ bản đúng tiêu chuẩn, đồng thời người dùng biết bước tiếp theo để đưa dự án vào vận hành. Các hành động nhạy cảm vẫn phải tuân theo quyền truy cập và phê duyệt được thiết kế.
+**Success criteria:** The new project has a clear identifier and owner, contains standard baseline components, and the user knows the next steps to bring it into operation. Sensitive actions must still obey designed access permissions and approvals.
 
-### Hành trình C: ứng phó một sự cố
+### Journey C: Responding to an Incident
 
-Từ tên dịch vụ xuất hiện trong cảnh báo, người trực mở catalog để xác nhận hệ thống và owner, truy cập dashboard hoặc runbook, rồi chuyển sang công cụ quan sát để điều tra. Nếu dữ liệu đáng tin cậy, việc tìm người và tìm tài liệu sẽ ít phụ thuộc hơn vào trí nhớ cá nhân.
+From a service name appearing in an alert, the on-call engineer opens the catalog to verify the system and owner, accesses the dashboard or runbook, and switches to the observability tool to investigate. When data is reliable, finding people and docs depends less on personal memory.
 
-**Tiêu chí đạt:** thông tin trên trang dịch vụ dẫn tới đúng đầu mối và đúng nguồn vận hành; mọi thay đổi khắc phục sự cố được thực hiện qua hệ thống có thẩm quyền.
+**Success criteria:** Information on the service page points to the right contacts and authoritative operational sources; all incident remediation changes are executed through authoritative systems.
 
-## 9. Cách bắt đầu triển khai để giải đúng nhu cầu
+## 9. How to Start Implementing to Solve the Right Needs
 
-Một chương trình áp dụng Backstage có thể bắt đầu hẹp rồi mở rộng:
+A Backstage adoption program can start narrow and expand:
 
-| Giai đoạn | Việc cần thực hiện | Kết quả có thể kiểm tra |
+| Phase | Actions to Take | Verifiable Outcome |
 | --- | --- | --- |
-| **Khảo sát** | Liệt kê các câu hỏi mất nhiều thời gian nhất; chọn một nhóm dịch vụ đại diện | Có hành trình hiện tại, điểm nghẽn và số đo ban đầu |
-| **Chuẩn hóa metadata** | Thống nhất tên, loại, lifecycle, owner và quy tắc tham chiếu | Các dịch vụ mẫu có bản ghi catalog và owner có thể truy cập |
-| **Kết nối tài liệu/công cụ** | Thêm liên kết repository, TechDocs, CI/CD, dashboard theo nhu cầu ưu tiên | Người dùng hoàn thành được hành trình tìm hiểu dịch vụ |
-| **Thêm tự phục vụ** | Xây một Software Template cho trường hợp tạo dự án thường gặp | Dự án mới được tạo nhất quán và đăng ký được vào catalog |
-| **Vận hành và mở rộng** | Rà soát dữ liệu lỗi thời, kiểm soát quyền, theo dõi mức sử dụng và phản hồi | Chất lượng thông tin được duy trì khi số dịch vụ tăng |
+| **Discovery** | List the most time-consuming questions; pick a representative group of services | Documented current journeys, bottlenecks, and baseline measurements |
+| **Standardize metadata** | Agree on naming, type, lifecycle, owner, and reference rules | Pilot services have catalog records and reachable owners |
+| **Connect docs/tools** | Add repository links, TechDocs, CI/CD, and dashboards based on priority needs | Users can complete the service-discovery journey |
+| **Add self-service** | Build one Software Template for a common project-creation case | New projects are created consistently and registered in the catalog |
+| **Operate and scale** | Audit stale data, enforce permissions, track usage and feedback | Information quality holds steady as service count grows |
 
-Không nên bắt đầu bằng việc tích hợp mọi công cụ chỉ vì có plugin. Mỗi tích hợp cần trả lời một câu hỏi cụ thể của người dùng và có người chịu trách nhiệm vận hành. Chẳng hạn, nếu vấn đề lớn nhất là không tìm được owner, chuẩn hóa ownership và catalog có thể tạo ra giá trị trước khi đầu tư vào một bảng điều khiển triển khai phức tạp.
+Do not start by integrating every tool just because a plugin exists. Every integration must answer a specific user question and have an operational owner. For example, if the biggest pain point is not being able to find owners, standardizing ownership and the catalog delivers value before investing in a complex deployment dashboard.
 
-**Khía cạnh bảo mật:** portal tập hợp các liên kết và thao tác có giá trị, vì vậy cần xác thực phù hợp, kiểm soát truy cập, quản lý thông tin nhạy cảm và phân quyền cho các hành động tự động hóa. Không được suy ra rằng người có thể xem một bản ghi catalog cũng có quyền triển khai hoặc đọc bí mật của dịch vụ đó.
+**Security aspect:** The portal brings together valuable links and actions, so it needs proper authentication, access controls, sensitive data handling, and authorization for automated actions. Never assume that someone who can view a catalog record also has permission to deploy or read secrets for that service.
 
-## 10. Đo lường hiệu quả bằng chỉ số thực tế
+## 10. Measuring Effectiveness with Practical Metrics
 
-Tăng số lượng plugin hoặc số trang dịch vụ chưa chứng minh trải nghiệm tốt hơn. Nên đo cả **độ phủ dữ liệu** và **khả năng hoàn thành công việc**.
+Increasing the number of plugins or service pages does not prove a better experience. Measure both **data coverage** and **task completion**.
 
-| Chỉ số | Cách định nghĩa gợi ý | Điều cần chú ý |
+| Metric | Suggested Definition | What to Watch Out For |
 | --- | --- | --- |
-| Tỷ lệ dịch vụ có owner hợp lệ | Số dịch vụ đang quản lý có owner tham chiếu được / tổng số dịch vụ trong phạm vi | Phải định nghĩa rõ danh sách dịch vụ gốc để tránh mẫu số sai |
-| Tỷ lệ metadata được cập nhật | Số bản ghi được kiểm tra và xác nhận trong chu kỳ / tổng số bản ghi thuộc phạm vi | “Có trường dữ liệu” không đồng nghĩa với “dữ liệu đúng” |
-| Thời gian tìm owner và runbook | Thời gian người tham gia hoàn thành bài tra cứu mẫu | Đo cùng tác vụ trước và sau thay đổi |
-| Thời gian khởi tạo dịch vụ | Từ lúc bắt đầu quy trình tới khi có repository/cấu trúc ban đầu theo chuẩn | Phân biệt thời gian tạo khung với thời gian sẵn sàng production |
-| Tỷ lệ dùng template | Số dịch vụ mới tạo qua template / tổng số dịch vụ mới cùng loại | Cần xem thêm số trường hợp phải sửa thủ công sau tạo |
-| Mức độ thành công của hành trình | Tỷ lệ người dùng tìm được thông tin hoặc hoàn tất tác vụ tự phục vụ | Kết hợp quan sát thực tế và phản hồi người dùng |
+| Percentage of services with valid owner | Managed services with a resolvable owner / total services in scope | Define the authoritative service list clearly to avoid a flawed denominator |
+| Percentage of up-to-date metadata | Records reviewed and verified in cycle / total records in scope | "Field populated" does not equal "accurate data" |
+| Time to find owner and runbook | Time for participants to complete a sample lookup exercise | Measure the same task before and after changes |
+| Time to initialize a service | From workflow start to having a standard initial repository/structure | Distinguish skeleton creation time from production readiness time |
+| Template adoption rate | New services created via templates / total new services of the same type | Also track how many required manual fixes afterward |
+| Journey success rate | Percentage of users who find information or complete self-service tasks | Combine practical observation with user feedback |
 
-Ví dụ, nếu một nhóm có 20 dịch vụ trong phạm vi thử nghiệm và 15 dịch vụ có owner hợp lệ, tỷ lệ bao phủ owner là `15 / 20 = 75%`. Đây chỉ là **ví dụ minh họa phép đo**, không phải số liệu về hiệu quả của Backstage. Mục tiêu tiếp theo là xác định năm bản ghi còn thiếu và lý do chưa thể gán owner, thay vì chỉ báo cáo tỷ lệ.
+For example, if a team has 20 services in a pilot scope and 15 have valid owners, owner coverage is `15 / 20 = 75%`. This is only an **illustrative calculation**, not data on Backstage's effectiveness. The next step is identifying the five missing records and why owners could not be assigned, rather than merely reporting the percentage.
 
-## 11. Những ngộ nhận và sai lầm thường gặp
+## 11. Common Misconceptions and Mistakes
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Cài Backstage là có ngay bản đồ toàn bộ hệ thống.” | Catalog cần dữ liệu được khai báo, thu thập hoặc đồng bộ; chất lượng phụ thuộc vào nguồn và quy trình vận hành. |
-| “`spec.owner` cho biết ai đang trực sự cố hoặc ai có quyền production.” | Owner thể hiện trách nhiệm được khai báo; lịch trực và quyền truy cập là các khái niệm khác. |
-| “Càng nhiều plugin càng tốt.” | Chỉ tích hợp khi giúp giải quyết hành trình cụ thể; plugin cũng cần bảo trì, cấu hình và kiểm soát truy cập. |
-| “Chỉ cần đăng ký metadata một lần.” | Dịch vụ thay đổi liên tục; cần cập nhật khi đổi owner, lifecycle, phụ thuộc hoặc liên kết. |
-| “Portal thay thế Git, CI/CD, monitoring và tài liệu nguồn.” | Portal chủ yếu tổ chức trải nghiệm, dẫn đường và kết nối; nhiều thao tác và dữ liệu gốc vẫn nằm ở công cụ chuyên trách. |
-| “Template bảo đảm mọi dự án đều chuẩn mãi mãi.” | Template chuẩn hóa lúc tạo; kiểm soát vòng đời, cập nhật và tuân thủ về sau vẫn cần quy trình riêng. |
+| "Installing Backstage immediately gives a complete map of the system." | The Catalog requires declared, ingested, or synced data; quality depends on sources and operational processes. |
+| "`spec.owner` tells you who is on call or who has production access." | Owner represents declared accountability; on-call schedules and access permissions are separate concepts. |
+| "More plugins are always better." | Only integrate when it solves a specific journey; plugins also require maintenance, configuration, and access control. |
+| "Metadata only needs to be registered once." | Services change continuously; updates are required when owners, lifecycles, dependencies, or links change. |
+| "The portal replaces Git, CI/CD, monitoring, and source docs." | The portal primarily organizes experience, navigation, and connections; many actions and authoritative data stay in specialized tools. |
+| "Templates guarantee every project stays standard forever." | Templates standardize at creation time; ongoing lifecycle, updates, and compliance still need separate processes. |
 
-## 12. Bài tập áp dụng: thiết kế điểm bắt đầu cho một dịch vụ
+## 12. Applied Exercise: Designing a Starting Point for a Service
 
-Chọn một dịch vụ giả định hoặc một dịch vụ được phép sử dụng trong môi trường học tập. Hoàn thiện bảng sau:
+Choose a hypothetical service or one permitted in your learning environment. Complete the following table:
 
-| Câu hỏi khảo sát | Thông tin cần điền |
+| Discovery Question | Details to Fill In |
 | --- | --- |
-| Dịch vụ có tên chuẩn nào? | Tên ổn định trong catalog và các tên khác đang được dùng |
-| Ai sở hữu dịch vụ? | Tên Group, đầu mối cập nhật metadata và quy tắc chuyển giao |
-| Dịch vụ thuộc hệ thống nào? | Tên System và những quan hệ quan trọng cần thể hiện |
-| Người mới bắt đầu ở đâu? | Trang catalog, tài liệu giới thiệu, repository và hướng dẫn chạy cục bộ |
-| Khi có sự cố thì mở gì? | Runbook, dashboard, nơi xem log/tracing và lịch trực nếu có |
-| Tạo dịch vụ tương tự bằng cách nào? | Template hoặc các bước hiện có cần được chuẩn hóa |
-| Dữ liệu nào có thể lỗi thời? | Owner, lifecycle, đường dẫn tài liệu, dashboard, trạng thái hệ thống |
+| What is the service's canonical name? | Stable name in the catalog and any aliases currently in use |
+| Who owns the service? | Group name, point of contact for metadata updates, and handover rules |
+| Which system does the service belong to? | System name and key relationships to represent |
+| Where does a newcomer start? | Catalog page, overview docs, repository, and local run guide |
+| What to open during an incident? | Runbook, dashboards, log/tracing location, and on-call schedule if any |
+| How to create a similar service? | Template or existing steps that need standardization |
+| Which data could go stale? | Owner, lifecycle, doc paths, dashboards, system status |
 
-Từ kết quả đó, hãy phác thảo một trang catalog tối thiểu cho dịch vụ và chọn **một hành trình** cần cải thiện trước. Đặt một tiêu chí đo được, chẳng hạn: “Kỹ sư mới tìm được owner và runbook trong một bài kiểm tra tra cứu mà không cần hỏi đồng nghiệp.” Sau đó chỉ ra ai chịu trách nhiệm cập nhật từng loại thông tin.
+From those findings, sketch a minimal catalog page for the service and choose **one journey** to improve first. Set a measurable criterion, such as: "A new engineer finds the owner and runbook in a lookup test without asking colleagues." Then specify who is responsible for keeping each piece of information updated.
 
-## 13. Những điểm cần nắm
+## 13. Key Takeaways
 
-Sự phân mảnh làm tổ chức tốn công **tìm đúng thông tin, xác định đúng người và điều hướng giữa các công cụ**. Software Catalog giúp mô hình hóa thực thể và ownership; TechDocs đưa tài liệu vào ngữ cảnh dịch vụ; Software Templates chuẩn hóa những bước khởi tạo lặp lại; plugin kết nối các hệ thống DevOps cần thiết. Để một portal hữu ích lâu dài, tổ chức còn phải có quy ước metadata, quy trình duy trì dữ liệu, danh tính và phân quyền phù hợp, cùng các chỉ số phản ánh công việc thực tế của lập trình viên.
+Fragmentation costs organizations effort in **finding accurate information, identifying the right people, and navigating across tools**. The Software Catalog models entities and ownership; TechDocs brings documentation into service context; Software Templates standardize repetitive initialization steps; plugins connect needed DevOps systems. For a portal to remain useful long term, the organization also needs metadata conventions, data maintenance processes, appropriate identity and authorization, and metrics reflecting developers' actual work.
 
-Kiến thức này là nền tảng để tiếp tục học cách xây dựng Software Catalog, phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai Backstage an toàn trong module `DEVOPS_BACKSTAGE`.
+This knowledge forms the foundation for learning how to build the Software Catalog, develop plugins, integrate DevOps tools, manage identity, and deploy Backstage securely in the `DEVOPS_BACKSTAGE` module.

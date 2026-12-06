@@ -1,142 +1,142 @@
-# Theo dõi container kết thúc bằng `wait` và phân biệt với chờ trạng thái sẵn sàng
+# Tracking Container Completion with `wait` and Distinguishing It from Readiness Waiting
 
-## 1. Hai câu hỏi khác nhau trong vòng đời container
+## 1. Two Different Questions in the Container Lifecycle
 
-Khi vận hành ứng dụng nhiều container bằng **Docker Compose**, cùng một từ “chờ” có thể mang hai ý nghĩa rất khác nhau:
+When operating multi-container applications with **Docker Compose**, the same word “wait” can mean two very different things:
 
-- **“Khi nào service sẵn sàng để nhận yêu cầu?”** Ví dụ, Nginx phải trả HTTP thành công hoặc PostgreSQL phải chấp nhận kết nối trước khi bài kiểm thử bắt đầu. Đây là bài toán **readiness**, thường được xử lý bằng `healthcheck`, `depends_on: condition: service_healthy` và `docker compose up --wait`.
-- **“Khi nào một công việc trong container kết thúc?”** Ví dụ, service chạy migration, import dữ liệu hoặc kiểm thử tích hợp phải hoàn tất trước khi pipeline đi tiếp. Đây là bài toán **completion**, và `docker compose wait` giúp **chặn việc thực thi tiếp cho đến khi container dừng**.
+- **“When is a service ready to receive requests?”** For example, Nginx must return HTTP responses successfully or PostgreSQL must accept connections before tests begin. This is a **readiness** problem, typically handled using `healthcheck`, `depends_on: condition: service_healthy`, and `docker compose up --wait`.
+- **“When does a task inside a container finish?”** For example, a service running migrations, data imports, or integration tests must finish before the pipeline moves on. This is a **completion** problem, and `docker compose wait` **blocks further execution until the container stops**.
 
-Hai trạng thái không tương đương. Một web server có thể đã **healthy** nhưng sẽ tiếp tục chạy nhiều ngày; chờ nó **kết thúc** thường không hợp lý. Ngược lại, một job kiểm thử có thể chạy xong với **exit code khác 0**; việc container đã dừng không đồng nghĩa bài kiểm thử đã thành công.
+These two states are not equivalent. A web server can already be **healthy** yet keep running for days; waiting for it to **finish** usually makes no sense. Conversely, a test job can finish with a **non-zero exit code**; the container having stopped does not mean the test succeeded.
 
-Bài học thuộc chương **Vòng đời và lệnh CLI** của module **DEVOPS_DOCKER_COMPOSE**. Sau bài này, bạn có thể:
+This lesson belongs to the **CLI and Lifecycle** chapter of the **DEVOPS_DOCKER_COMPOSE** module. After this lesson, you will be able to:
 
-1. Dùng `docker compose wait [SERVICE...]` để theo dõi một hoặc nhiều service **kết thúc**.
-2. Dùng `docker compose up -d --wait` để chờ service **running/healthy** trước khi thực hiện bước tiếp theo.
-3. Kiểm tra đúng **exit code của tiến trình chính** trong container và không nhầm nó với **trạng thái healthcheck**.
-4. Xây dựng luồng phát triển hoặc kiểm thử tích hợp có thể tái tạo: khởi động phụ thuộc, đợi sẵn sàng, chạy job, lấy kết quả, lưu log và dọn đúng project.
-5. Nhận diện bẫy thường gặp khi đợi service chạy dài hạn, khi job tự khởi động lại, khi container unhealthy, hoặc khi cấu hình có secrets và dữ liệu bền vững.
+1. Use `docker compose wait [SERVICE...]` to watch one or more services **finish**.
+2. Use `docker compose up -d --wait` to wait for services to reach **running/healthy** before running the next step.
+3. Inspect the **main process exit code** inside a container properly without confusing it with **healthcheck status**.
+4. Build reproducible development or integration-testing flows: start dependencies, wait for readiness, run jobs, capture results, save logs, and clean up the right project.
+5. Spot common traps when waiting on long-running services, when jobs auto-restart, when containers go unhealthy, or when configs include secrets and persistent data.
 
-> **Phạm vi:** Ví dụ dùng cú pháp Docker Compose V2 (`docker compose`) trên một Docker Engine. Hãy thao tác trong project lab riêng. Không dùng lệnh xóa volume trên stack có dữ liệu cần giữ.
+> **Scope:** Examples use Docker Compose V2 (`docker compose`) syntax on a single Docker Engine. Work inside a dedicated lab project. Do not run volume-deletion commands on stacks holding data you must preserve.
 
-## 2. Sơ đồ vòng đời: “đã chạy”, “healthy” và “đã kết thúc”
+## 2. Lifecycle Diagram: “Running”, “Healthy”, and “Finished”
 
-Hãy tưởng tượng project có hai service:
+Imagine a project with two services:
 
-- `web`: Nginx làm server HTTP, được kỳ vọng **tiếp tục chạy**.
-- `job`: Một chương trình gọi `web`, thực hiện công việc ngắn rồi **thoát**.
+- `web`: Nginx acting as an HTTP server, expected to **keep running**.
+- `job`: A program calling `web`, performing a short task, and **exiting**.
 
 ```mermaid
 flowchart TD
-    A["Tạo và khởi động container"] --> B["Tiến trình chính đang chạy"]
-    B --> C{"Có healthcheck?"}
-    C -->|Có| D["starting → healthy hoặc unhealthy"]
-    C -->|Không| E["running; không có tín hiệu healthy"]
-    D --> F["Service tiếp tục hoạt động"]
+    A["Create and start container"] --> B["Main process running"]
+    B --> C{"Has healthcheck?"}
+    C -->|Yes| D["starting → healthy or unhealthy"]
+    C -->|No| E["running; no healthy signal"]
+    D --> F["Service keeps running"]
     E --> F
-    F --> G["Tiến trình chính kết thúc"]
-    G --> H["Container stopped/exited<br/>ghi nhận exit code"]
-    W["up --wait"] -.->|"Chờ running/healthy"| D
-    X["compose wait"] -.->|"Chờ container dừng"| H
+    F --> G["Main process exits"]
+    G --> H["Container stopped/exited<br/>records exit code"]
+    W["up --wait"] -.->|"Waits for running/healthy"| D
+    X["compose wait"] -.->|"Waits for container stop"| H
 ```
 
-Sơ đồ là mô hình khái niệm: nếu tiến trình chính kết thúc trước khi healthcheck hoàn thành thì container có thể chuyển thẳng sang `exited`; healthcheck không phải một bước bắt buộc của mọi container.
+The diagram is a conceptual model: if the main process exits before the healthcheck completes, the container can transition directly to `exited`; a healthcheck is not mandatory for every container.
 
-| Điều quan sát | Ý nghĩa | Dùng để kết luận gì? |
+| Observation | Meaning | What Can You Conclude? |
 | --- | --- | --- |
-| Container `running` | Tiến trình chính còn chạy | Không đủ để khẳng định ứng dụng đã phục vụ được |
-| Health `starting` | Chưa đạt kết luận healthcheck | Chưa thể kết luận sẵn sàng |
-| Health `healthy` | Lệnh healthcheck đã thành công theo chính sách cấu hình | Sẵn sàng **theo tiêu chí đã khai báo**, chưa chắc mọi chức năng nghiệp vụ đều tốt |
-| Health `unhealthy` | Healthcheck thất bại liên tiếp đủ số lần | Cần điều tra nguyên nhân; tiến trình chính vẫn có thể `running` |
-| Container `exited (0)` | Tiến trình chính đã kết thúc, exit code bằng 0 | Thường là hoàn tất thành công theo quy ước của chương trình |
-| Container `exited (N)`, N khác 0 | Tiến trình chính đã kết thúc với mã khác 0 | Thường là lỗi; cần xem logs và ý nghĩa mã của chương trình |
+| Container `running` | Main process is still running | Not sufficient to confirm the application is ready to serve |
+| Health `starting` | Healthcheck has not reached a verdict yet | Cannot conclude readiness yet |
+| Health `healthy` | Healthcheck command succeeded per configured policy | Ready **per declared criteria**, not guaranteed every business feature works |
+| Health `unhealthy` | Healthcheck failed consecutively enough times | Must investigate cause; main process can still be `running` |
+| Container `exited (0)` | Main process finished with exit code 0 | Typically successful completion per program convention |
+| Container `exited (N)`, N != 0 | Main process finished with non-zero code | Typically an error; inspect logs and the program's code meaning |
 
-**Hai trục phải tách riêng:** `healthy/unhealthy` nói về kiểm tra tình trạng phục vụ khi container còn chạy; `ExitCode` nói về kết quả kết thúc của tiến trình chính. Một job hợp lệ có thể `exited (0)` mà không bao giờ có trạng thái `healthy`, bởi nó không cần healthcheck.
+**Keep two axes separate:** `healthy/unhealthy` concerns serving status while the container is running; `ExitCode` concerns the outcome when the main process finishes. A valid job can be `exited (0)` without ever having a `healthy` state, since it does not need a healthcheck.
 
-## 3. `docker compose wait`: đợi container dừng
+## 3. `docker compose wait`: Wait for Containers to Stop
 
-Cú pháp:
+Syntax:
 
 ```bash
 docker compose wait [SERVICE...]
 ```
 
-Ý nghĩa: **Chặn lệnh tại terminal hiện tại cho đến khi các container thuộc tất cả hoặc các service được chỉ định dừng**. Nếu cung cấp tên service, bạn thu hẹp phạm vi theo dõi. Nếu bỏ qua tên service, phạm vi có thể gồm các container của toàn bộ project đang được Compose nhận diện; điều này thường không phù hợp với project có web server chạy dài hạn.
+Meaning: **Blocks the current terminal until containers of all or the specified services stop**. Supplying service names narrows the watch scope. Omitting service names can include containers across the entire recognized project, which is usually unsuitable for projects with long-running web servers.
 
-Ví dụ:
+Example:
 
 ```bash
-# Chờ job kết thúc; đặt tên project rõ ràng
+# Wait for job to finish; specify project name explicitly
 docker compose -p wait-lab wait job
 ```
 
-**Không được suy ra** chỉ từ việc lệnh `wait` hoàn tất rằng:
+**Do not infer** merely from `wait` completing that:
 
-- Job đã thành công: container có thể dừng với mã lỗi.
-- Service phụ thuộc đã sẵn sàng: container dừng có thể là do cấu hình sai hoặc crash.
-- Stack đã được dọn: `wait` không phải lệnh thay thế `down`.
+- The job succeeded: the container may have stopped with an error code.
+- Dependent services are ready: the container may have stopped due to misconfiguration or crashing.
+- The stack was cleaned up: `wait` is not a substitute for `down`.
 
-Để xác định thành công/thất bại của job, hãy **kiểm tra exit code của container**, hoặc dùng một phương án điều phối CI truyền mã thoát có chủ đích như `docker compose up --exit-code-from <service>` hay `docker compose run --rm <service>`. Không nên xây pipeline chỉ dựa vào việc lệnh `wait` trả quyền điều khiển.
+To determine job pass/fail, **inspect the container's exit code**, or use a CI orchestration option that intentionally propagates exit codes such as `docker compose up --exit-code-from <service>` or `docker compose run --rm <service>`. Never build a pipeline relying solely on `wait` returning control.
 
-### Điều xảy ra nếu chờ một server chạy dài hạn
+### What Happens If You Wait on a Long-Running Server?
 
 ```bash
-# CHỈ minh họa — không chạy trong lúc bạn cần web hoạt động liên tục
+# ILLUSTRATION ONLY — do not run while expecting web to stay running continuously
 docker compose -p wait-lab wait web
 ```
 
-Nếu `web` vẫn chạy, lệnh trên **tiếp tục đợi**. Nó không trả về khi Nginx khỏe mạnh; nó cũng không tự biến healthcheck thành tín hiệu kết thúc. Điều này giải thích tại sao một quy trình triển khai có thể có vẻ “treo mãi” khi dùng `compose wait web` thay cho `up --wait`.
+While `web` keeps running, that command **keeps waiting**. It does not return when Nginx becomes healthy, nor does it turn a healthcheck into a completion signal. This explains why a deployment workflow can appear “hung forever” when using `compose wait web` instead of `up --wait`.
 
-### Lưu ý về `--down-project`
+### Note on `--down-project`
 
-Một số phiên bản Compose V2 hỗ trợ:
+Some Compose V2 versions support:
 
 ```bash
 docker compose wait --help
 ```
 
-Trong đó `--down-project` là tùy chọn gắn với việc **hạ project khi container dừng** theo ngữ nghĩa phiên bản CLI. Không sử dụng tùy chọn này trong lab vì nó có thể dừng cả service bạn vẫn đang cần để điều tra, thu log hoặc kiểm tra dữ liệu. Khi cần cleanup, hãy gọi `down` có chủ đích sau khi thu thập kết quả. Kiểm tra `--help` của phiên bản Compose đang chạy thay vì giả định mọi bản cài có cùng bộ cờ.
+In which `--down-project` is an option tied to **tearing down the project when containers stop** per CLI version semantics. Do not use this option in the lab because it can stop services you still need for investigation, log collection, or data verification. When cleanup is needed, run `down` deliberately after gathering results. Check `--help` on your actual Compose version instead of assuming every install shares the exact same flags.
 
-## 4. `docker compose up --wait`: đợi service đang chạy hoặc healthy
+## 4. `docker compose up --wait`: Wait for Services to Be Running or Healthy
 
-Cú pháp thường dùng:
+Common syntax:
 
 ```bash
 docker compose up -d --wait --wait-timeout 60 web
 ```
 
-Các thành phần:
+Components:
 
-- `up` tạo/chạy service theo cấu hình; có thể tạo lại container nếu cấu hình hoặc image thay đổi.
-- `-d` chạy ở chế độ detached. `--wait` cũng hàm ý chế độ detached trong các phiên bản hỗ trợ.
-- `--wait` chờ các service được khởi động đạt trạng thái **running** hoặc **healthy**, tùy việc service có khai báo healthcheck hay không.
-- `--wait-timeout 60` giới hạn thời gian chờ theo giây; nếu service không đạt điều kiện trong thời gian yêu cầu, lệnh có thể thất bại.
+- `up` creates/runs services per configuration; can recreate containers if config or image changed.
+- `-d` runs in detached mode. `--wait` also implies detached mode in supported versions.
+- `--wait` waits for started services to reach **running** or **healthy**, depending on whether the service declares a healthcheck.
+- `--wait-timeout 60` limits wait time in seconds; if services fail to satisfy the condition in time, the command can fail.
 
-Với `web` có healthcheck HTTP, `up --wait` hữu ích để bảo đảm healthcheck đã báo healthy trước bước kế tiếp. Với service **không có healthcheck**, việc đạt `running` **chưa chứng minh** nó có thể kết nối database, xử lý request hay hoàn tất khởi tạo.
+For `web` with an HTTP healthcheck, `up --wait` helps ensure the healthcheck reports healthy before the next step. For a service **without a healthcheck**, reaching `running` **does not prove** it can reach its database, handle requests, or finish initialization.
 
-### Bảng so sánh quan trọng
+### Key Comparison Table
 
-| Lệnh | Đợi sự kiện nào? | Phù hợp với | Không tự đảm bảo |
+| Command | Which Event Does It Wait For? | Fits For | Does Not Automatically Guarantee |
 | --- | --- | --- | --- |
-| `docker compose wait job` | Container của `job` **dừng** | Job hữu hạn: migration, batch, kiểm thử | Exit code = 0, ứng dụng khác sẵn sàng |
-| `docker compose up -d --wait web` | `web` đạt **running/healthy** | Khởi động server, database, hạ tầng phụ thuộc | Chờ job hữu hạn hoàn tất, kiểm thử nghiệp vụ toàn diện |
-| `docker compose up -d web` | Lệnh gửi yêu cầu tạo/chạy rồi trả quyền điều khiển | Khởi động nền, sau đó tự quan sát | Sẵn sàng nếu không thêm bước kiểm tra |
-| `docker compose restart web` | Khởi động lại container hiện tại | Restart tiến trình với cấu hình container đang có | Áp dụng YAML mới, xác nhận readiness |
-| `docker compose up --exit-code-from job` | Chạy stack và trả **exit code** của service được chọn | Pipeline có service job/test | Tự lưu artifact hoặc tự xóa đúng dữ liệu cần giữ |
-| `docker compose run --rm job` | Chạy một container one-off với lệnh của service và trả kết quả chạy | Job gọi theo nhu cầu, CI đơn giản | Tự dọn mọi service phụ thuộc/volume của project |
+| `docker compose wait job` | `job` container **stops** | Finite jobs: migrations, batch, tests | Exit code = 0, other apps ready |
+| `docker compose up -d --wait web` | `web` reaches **running/healthy** | Starting servers, databases, supporting infra | Waiting for finite jobs to finish, full business tests |
+| `docker compose up -d web` | Sends create/run request and returns prompt | Background startup followed by manual observation | Readiness without extra checks |
+| `docker compose restart web` | Restarts current container | Restarting process with existing container config | Applying new YAML, verifying readiness |
+| `docker compose up --exit-code-from job` | Runs stack and returns **exit code** of selected service | Pipelines with job/test services | Saving artifacts or preserving right data |
+| `docker compose run --rm job` | Runs a one-off container with service command and returns run result | On-demand jobs, simple CI | Cleaning up all project dependencies/volumes |
 
-Hai lệnh có chữ “wait” nhưng **không thay thế nhau**. Trong quy trình hoàn chỉnh, bạn có thể dùng `up --wait` cho service phụ thuộc, rồi `compose wait` cho job.
+Both commands contain the word “wait” yet **do not replace each other**. In a complete workflow, you can use `up --wait` for dependent services, followed by `compose wait` for a job.
 
-## 5. Lab: một web server cần healthy và một job cần kết thúc
+## 5. Lab: One Web Server Needing Healthy and One Job Needing Completion
 
-Lab này mô tả rõ hai luồng:
+This lab clearly demonstrates both flows:
 
-1. Khởi động Nginx và đợi HTTP healthcheck đạt `healthy`.
-2. Khởi động một job BusyBox gọi Nginx, đợi job dừng, xem `ExitCode` và log.
+1. Start Nginx and wait for its HTTP healthcheck to reach `healthy`.
+2. Start a BusyBox job that calls Nginx, wait for the job to stop, and inspect `ExitCode` and logs.
 
-### 5.1. Chuẩn bị
+### 5.1. Preparation
 
-Yêu cầu Docker Engine đang hoạt động, Docker Compose V2 và kết nối đến registry để tải hai image. Tạo thư mục **`compose-wait-lab/`** riêng, bên trong lưu file `compose.yaml`:
+Requires a running Docker Engine, Docker Compose V2, and registry access to pull two images. Create a dedicated **`compose-wait-lab/`** directory and save `compose.yaml` inside:
 
 ```yaml
 name: compose-wait-lab
@@ -183,99 +183,99 @@ networks:
   backend:
 ```
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-- `web` là service lâu dài, chạy Nginx trên cổng **80 nội bộ**. `wget` của image Nginx Alpine được dùng để kiểm tra HTTP ngay trong container. Nếu thay image, phải kiểm tra công cụ healthcheck có tồn tại.
-- `job` là tác vụ hữu hạn: ghi log, chờ 5 giây, gửi HTTP đến `http://web/` qua DNS service trên network `backend`, rồi thoát 0 nếu thành công hoặc 5 nếu không gọi được web.
-- `depends_on: condition: service_healthy` cho `job` yêu cầu Compose **đợi healthcheck của `web` thành công** khi dựng service phụ thuộc. Điều này phối hợp thứ tự khởi tạo; nếu kết nối hỏng sau đó, ứng dụng vẫn phải tự xử lý.
-- `restart: "no"` tránh tự khởi chạy lại job sau khi đã kết thúc, giúp kiểm tra completion rõ ràng.
-- `failing-job` thuộc profile `failure`, không chạy trong `up` bình thường. Nó có chủ ý trả mã 7 để minh họa **dừng không đồng nghĩa thành công**.
-- Không khai báo `ports` vì `job` giao tiếp trực tiếp với `web` trên network Compose. Không cần publish cổng web ra host.
+- `web` is a long-lived service running Nginx on **internal port 80**. `wget` inside the Nginx Alpine image checks HTTP locally inside the container. If you change images, verify the healthcheck tool exists.
+- `job` is a finite task: prints log, sleeps 5 seconds, sends an HTTP request to `http://web/` via service DNS on the `backend` network, and exits 0 on success or 5 if `web` is unreachable.
+- `depends_on: condition: service_healthy` on `job` tells Compose to **wait for `web`'s healthcheck to pass** when bringing up dependent services. This coordinates startup order; if connections break later, the app must still handle errors itself.
+- `restart: "no"` prevents auto-restarting `job` after it finishes, making completion checks clear.
+- `failing-job` belongs to profile `failure` and does not run during normal `up`. It deliberately returns code 7 to illustrate **stopping does not mean succeeding**.
+- No `ports` are declared because `job` talks directly to `web` on the Compose network. Publishing web ports to the host is unnecessary.
 
-Để không vô tình kiểm tra nhầm project ở thư mục khác, mọi lệnh bên dưới dùng `-p wait-lab`. Cờ này có ưu tiên cao hơn top-level `name: compose-wait-lab`.
+To avoid accidentally checking a project in another directory, all commands below pass `-p wait-lab`. This flag takes precedence over top-level `name: compose-wait-lab`.
 
-### 5.2. Bước A — đợi web sẵn sàng
+### 5.2. Step A — Wait for `web` to Be Ready
 
-Trong thư mục có `compose.yaml`:
+In the directory containing `compose.yaml`:
 
 ```bash
-# Kiểm tra file trước khi áp dụng
+# Validate file before applying
 docker compose -p wait-lab config --quiet
 
-# Chỉ khởi động web và chờ running/healthy theo cấu hình
+# Start only web and wait for running/healthy per configuration
 docker compose -p wait-lab up -d --wait --wait-timeout 60 web
 
-# Quan sát trạng thái và log
+# Observe status and logs
 docker compose -p wait-lab ps -a
 docker compose -p wait-lab logs --tail=30 web
 ```
 
-**Kết quả mong đợi:** `web` có trạng thái `running` và health `healthy`. `job` chưa được yêu cầu khởi động ở bước này. Lệnh `up --wait` trả quyền điều khiển khi điều kiện sẵn sàng được thỏa mãn; **Nginx vẫn tiếp tục chạy**.
+**Expected outcome:** `web` shows state `running` and health `healthy`. `job` was not asked to start in this step. `up --wait` returns control once readiness criteria are met; **Nginx keeps running**.
 
-Nếu `up --wait` trả về lỗi hoặc timeout, dùng `ps -a`, `logs web` và kiểm tra healthcheck trước khi tiếp tục. Không coi việc chạy đến dòng lệnh kế tiếp là bằng chứng web đã healthy nếu lệnh `up` đã thất bại.
+If `up --wait` errors or times out, inspect `ps -a`, `logs web`, and the healthcheck before continuing. Do not treat reaching the next shell line as proof `web` is healthy if `up` failed.
 
-### 5.3. Bước B — khởi chạy job và đợi nó kết thúc
+### 5.3. Step B — Start `job` and Wait for It to Finish
 
 ```bash
-# Khởi động job ở chế độ nền; web phụ thuộc đã chạy
+# Start job in background; dependent web is already running
 docker compose -p wait-lab up -d job
 
-# Chờ container của service job dừng
+# Wait for the job service's container to stop
 docker compose -p wait-lab wait job
 
-# Xem container đã dừng và log của job
+# View stopped container and job logs
 docker compose -p wait-lab ps -a job
 docker compose -p wait-lab logs --tail=30 job
 ```
 
-Tùy tốc độ máy và thời gian bạn gõ lệnh, `job` có thể đã kết thúc **trước lúc** gọi `wait`; việc kiểm tra một container đã dừng sẽ hoàn tất nhanh. Trong lần chạy này, `wait` **không đợi `web` dừng**, vì bạn đã chỉ định service `job`.
+Depending on machine speed and how fast you type commands, `job` may already finish **before** `wait` is called; checking an already-stopped container finishes quickly. In this run, `wait` **does not wait for `web` to stop**, because you specified service `job`.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Log `job` có `Job started` và `Job completed`.
-- Container `job` kết thúc bằng exit code **0** nếu request đến Nginx thành công.
-- `web` vẫn chạy và healthy sau khi `job` dừng.
+- `job` logs contain `Job started` and `Job completed`.
+- Container `job` exits with exit code **0** if the request to Nginx succeeded.
+- `web` stays running and healthy after `job` stops.
 
-Đối chiếu sau khi đợi:
+Cross-check after waiting:
 
 ```bash
 docker compose -p wait-lab ps -a
 docker compose -p wait-lab logs --tail=30 web
 ```
 
-| Service | Trước khi đợi job | Sau khi `wait job` | Giải thích |
+| Service | Before Waiting for `job` | After `wait job` | Explanation |
 | --- | --- | --- | --- |
-| `web` | `running (healthy)` | Thường vẫn `running (healthy)` | Server lâu dài không bị `wait job` dừng |
-| `job` | `running` hoặc đã kịp `exited` | `exited (0)` trong lần chạy thành công | Job là công việc hữu hạn |
-| Lệnh `wait job` | Đang chờ nếu job còn chạy | Trả quyền điều khiển khi job dừng | Đồng bộ theo **completion**, không theo HTTP readiness |
+| `web` | `running (healthy)` | Usually still `running (healthy)` | Long-lived server is not stopped by `wait job` |
+| `job` | `running` or already `exited` | `exited (0)` on a successful run | Job is finite work |
+| Command `wait job` | Waiting if job still runs | Returns control when job stops | Synchronizes on **completion**, not HTTP readiness |
 
-### 5.4. Bước C — kiểm tra mã thoát từ Docker Engine
+### 5.4. Step C — Inspect Exit Code from Docker Engine
 
-`docker compose ps -a` hiển thị thông tin container đã kết thúc. Nếu cần kiểm tra chính xác bằng công cụ, lấy ID container theo **service và project**, sau đó dùng `docker inspect`.
+`docker compose ps -a` shows finished container info. To inspect accurately with tooling, grab the container ID by **service and project**, then use `docker inspect`.
 
-Trên **bash/zsh**:
+On **bash/zsh**:
 
 ```bash
 cid="$(docker compose -p wait-lab ps -a -q job)"
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$cid"
 ```
 
-Trên **Windows PowerShell**:
+On **Windows PowerShell**:
 
 ```powershell
 $jobContainerId = docker compose -p wait-lab ps -a -q job
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' $jobContainerId
 ```
 
-Với job chạy thành công, kết quả dự kiến chứa `exited 0`. `.State.Status` và `.State.ExitCode` là thuộc tính trạng thái container Docker, khác với trạng thái healthcheck.
+For a succeeding job, expected output contains `exited 0`. `.State.Status` and `.State.ExitCode` are Docker container state properties, distinct from healthcheck status.
 
-Nếu không nhận được container ID, kiểm tra xem bạn có dùng đúng project, file Compose và Docker context không; service có thể chưa được tạo, hoặc container one-off đã bị xóa khi dùng `run --rm`.
+If no container ID is returned, check whether you are using the right project, Compose file, and Docker context; the service may not have been created, or a one-off container may have been removed by `run --rm`.
 
-**Lưu ý về exit code:** Chúng ta đọc `.State.ExitCode` của **container `job`** để xác định kết quả. Không mặc nhiên lấy exit code của bản thân lệnh `docker compose wait` làm kết quả kiểm thử nếu chưa kiểm chứng rõ hành vi CLI/phiên bản. Để chuyển kết quả test vào pipeline, phần 8 giới thiệu lệnh trả mã thoát theo service một cách tường minh.
+**Note on exit codes:** Here we read `.State.ExitCode` of **the `job` container** to determine the outcome. Do not blindly treat `docker compose wait`'s own exit code as the test result without verifying your CLI/version behavior. For passing test outcomes into pipelines, Section 8 introduces commands that return service exit codes explicitly.
 
-## 6. Thí nghiệm lỗi: container dừng với exit code khác 0
+## 6. Failure Experiment: Container Stops with a Non-Zero Exit Code
 
-Để thấy rằng hoàn tất không đồng nghĩa thành công, chạy service `failing-job` đã khai báo trong profile `failure`:
+To see that completion does not equal success, run `failing-job` declared under profile `failure`:
 
 ```bash
 docker compose -p wait-lab --profile failure up -d failing-job
@@ -284,26 +284,26 @@ docker compose -p wait-lab --profile failure ps -a failing-job
 docker compose -p wait-lab --profile failure logs failing-job
 ```
 
-Service này chờ 2 giây rồi `exit 7`. Kết quả mong đợi:
+This service waits 2 seconds and runs `exit 7`. Expected results:
 
-- `wait failing-job` hoàn tất khi container dừng.
-- `ps -a` cho thấy service `failing-job` đã kết thúc.
-- `docker inspect` cho biết `ExitCode` là **7**, tức công việc thất bại theo mã mà ví dụ chủ động tạo ra.
+- `wait failing-job` completes once the container stops.
+- `ps -a` shows `failing-job` has exited.
+- `docker inspect` shows `ExitCode` is **7**, meaning the task failed with the code intentionally produced by the example.
 
-Kiểm tra mã thoát bằng bash/zsh:
+Check exit code in bash/zsh:
 
 ```bash
 cid="$(docker compose -p wait-lab --profile failure ps -a -q failing-job)"
 docker inspect --format '{{.State.ExitCode}}' "$cid"
 ```
 
-Điểm cần nhận ra: nếu chỉ viết “`docker compose wait failing-job` chạy xong thì test PASS”, bạn sẽ báo thành công sai. Quy trình đúng cần **đợi dừng và phân loại kết quả**; hai nhiệm vụ này có thể được thực hiện bằng các lệnh khác nhau.
+Key takeaway: if you wrote “`docker compose wait failing-job` finished, so test PASS”, you would falsely report success. Proper workflows must **wait for stop and classify the result**; those two steps can be handled by separate commands.
 
-## 7. Healthcheck và phụ thuộc: vì sao “sẵn sàng” khó hơn “running”
+## 7. Healthchecks and Dependencies: Why “Ready” Is Harder Than “Running”
 
-### 7.1. Healthcheck đo một tiêu chí cụ thể
+### 7.1. A Healthcheck Measures One Specific Criterion
 
-Với `web` trong lab:
+For `web` in the lab:
 
 ```yaml
 healthcheck:
@@ -314,17 +314,17 @@ healthcheck:
   start_period: 5s
 ```
 
-Docker định kỳ chạy lệnh trong container:
+Docker periodically runs the command inside the container:
 
-- Lệnh trả mã **0** → lần kiểm tra được coi là thành công.
-- Lệnh lỗi nhiều lần theo `retries` và các quy tắc thời gian → có thể thành `unhealthy`.
-- `start_period` tạo khoảng ân hạn khi service mới khởi động; các thất bại trong giai đoạn này không được tính giống giai đoạn ổn định.
+- Command returns **0** → check counts as passing.
+- Command fails repeatedly per `retries` and timing rules → can become `unhealthy`.
+- `start_period` gives a grace window when the service starts; failures during this window do not count the same as during steady state.
 
-Healthcheck báo healthy **không có nghĩa** database đã migrate xong, người dùng có thể đăng nhập hay mọi đường dẫn HTTP đều ổn. Với service thật, thiết kế endpoint readiness phản ánh điều kiện thiết yếu trước khi nhận traffic hoặc chạy test.
+A `healthy` healthcheck **does not mean** database migrations finished, users can log in, or every HTTP route works. For real services, design readiness endpoints that reflect essential conditions before receiving traffic or running tests.
 
-### 7.2. `depends_on` chờ đúng service
+### 7.2. `depends_on` Waits for the Right Service
 
-Trong lab:
+In the lab:
 
 ```yaml
 job:
@@ -333,44 +333,44 @@ job:
       condition: service_healthy
 ```
 
-Tham chiếu `web` là **tên service**, không phải container ID hoặc hostname. Khi dựng `job` cùng dependency, Compose đợi healthcheck của `web` đáp ứng điều kiện đã khai báo. Sau khi job bắt đầu, `depends_on` **không tự xử lý lỗi HTTP trong quá trình job đang chạy**. Bởi vậy command của `job` vẫn xử lý `wget` thất bại bằng `exit 5`.
+The `web` reference is a **service name**, not a container ID or hostname. When bringing up `job` with dependencies, Compose waits for `web`'s healthcheck to satisfy the declared condition. Once `job` starts, `depends_on` **does not handle HTTP errors while `job` is running**. That is why `job`'s command still handles failed `wget` with `exit 5`.
 
-Nếu service phụ thuộc là PostgreSQL, `pg_isready` thường chỉ kiểm tra database đang nhận kết nối; migration, seed dữ liệu và schema cần có bước riêng. Nếu là Redis, `redis-cli ping` thể hiện khả năng phản hồi cơ bản, không bảo đảm logic nghiệp vụ của ứng dụng.
+If the dependent service is PostgreSQL, `pg_isready` usually only checks whether the database accepts connections; migrations, data seeding, and schemas require separate steps. For Redis, `redis-cli ping` shows basic responsiveness without guaranteeing application business logic.
 
-### 7.3. Tại sao không dùng `up --wait` để chờ job kết thúc?
+### 7.3. Why Not Use `up --wait` to Wait for a Job to Finish?
 
-Giả sử job chỉ mất vài giây:
+Suppose a job takes just a few seconds:
 
 ```bash
-# Không dùng như một cơ chế bảo đảm job đã hoàn thành
+# Do not use as a guarantee that the job has finished
 docker compose -p wait-lab up -d --wait job
 ```
 
-`up --wait` chủ yếu đợi service **đang chạy/healthy**. Một job hữu hạn có thể đang `running` vào lúc lệnh trả quyền điều khiển, nhưng **chưa hoàn tất**. Nếu job kết thúc quá nhanh trước khi đạt điều kiện chờ, lệnh có thể báo lỗi thay vì xác nhận job thành công. Vì vậy, nó không thay thế `wait job` hoặc cơ chế đọc exit code.
+`up --wait` primarily waits for services to be **running/healthy**. A finite job can be `running` when the command returns control, yet **not finished**. If the job exits too fast before the wait condition settles, the command can error instead of confirming job success. Hence it does not replace `wait job` or exit-code checks.
 
-Ngược lại, lệnh `docker compose wait web` có thể chặn vô hạn trong thời gian Nginx hoạt động ổn định; nó không giúp biết web đã sẵn sàng.
+Conversely, `docker compose wait web` can block indefinitely while Nginx runs stably; it does not tell you when `web` is ready.
 
-## 8. Dùng đúng công cụ trong CI/CD và kiểm thử tích hợp
+## 8. Using the Right Tool in CI/CD and Integration Testing
 
-Trong pipeline, ngoài việc xác nhận container dừng, quan trọng nhất là **truyền kết quả thành công/thất bại cho hệ thống CI**. Có ít nhất hai cách triển khai phổ biến, tùy bạn muốn điều phối toàn stack hay chạy một job riêng.
+In pipelines, beyond confirming a container stopped, the most important requirement is **propagating pass/fail outcomes to the CI system**. There are at least two common patterns, depending on whether you orchestrate the whole stack or run an individual job.
 
-### 8.1. Chạy toàn stack với `--exit-code-from`
+### 8.1. Run the Whole Stack with `--exit-code-from`
 
-Trên một project CI mới, không dùng trùng project của lab đang hoạt động:
+On a fresh CI project, avoiding name collisions with any active lab project:
 
 ```bash
 docker compose -p wait-ci-001 \
   up --abort-on-container-exit --exit-code-from job
 ```
 
-Các đặc điểm:
+Characteristics:
 
-- `up` chạy ở chế độ attached để theo dõi các container thuộc stack.
-- `--exit-code-from job` chỉ định dùng **exit code của container service `job`** làm kết quả lệnh `up`; tùy chọn này cũng kéo theo hành vi dừng khi container kết thúc.
-- `--abort-on-container-exit` yêu cầu dừng các container còn lại khi một container thuộc stack kết thúc. Trong mô hình `web` lâu dài + `job` ngắn hạn, thường là job kết thúc và Compose dừng web.
-- Vì `job` có `depends_on: service_healthy`, Compose chờ web healthy trước khi tạo/chạy job theo điều kiện.
+- `up` runs in attached mode to track stack containers.
+- `--exit-code-from job` designates using **service `job`'s container exit code** as `up`'s return code; this option also triggers stopping when a container exits.
+- `--abort-on-container-exit` stops remaining stack containers when any container exits. In a long-lived `web` + short-lived `job` setup, typically `job` exits and Compose stops `web`.
+- Since `job` has `depends_on: service_healthy`, Compose waits for `web` to become healthy before creating/running `job` per condition.
 
-Sau lệnh, lưu log hoặc báo cáo trước khi dọn:
+After the command, save logs or reports before cleaning up:
 
 ```bash
 docker compose -p wait-ci-001 ps -a
@@ -378,129 +378,129 @@ docker compose -p wait-ci-001 logs --no-color --timestamps job
 docker compose -p wait-ci-001 down
 ```
 
-**Trong CI thật:** Bước cleanup cần chạy **kể cả khi test thất bại**, còn exit code của bước test phải được giữ nguyên làm kết quả job. Nhiều nền tảng CI cung cấp `finally`, `always()` hoặc bước hậu xử lý tương đương. Nếu shell pipeline được cấu hình dừng ngay ở lỗi, hãy đặt cleanup trong cơ chế bảo đảm chạy cuối, và không để exit code của `down` ghi đè kết quả kiểm thử.
+**In real CI:** The cleanup step must run **even if tests fail**, while the test step's exit code must be preserved as the job result. Many CI platforms provide `finally`, `always()`, or equivalent post-steps. If a shell pipeline is set to exit immediately on error, wrap cleanup in a guaranteed teardown hook and do not let `down`'s exit code overwrite the test outcome.
 
-Lưu ý nếu một container khác **crash trước `job`**, điều đó cũng có thể khiến `--abort-on-container-exit` kết thúc stack. Thiết kế test phải giám sát phụ thuộc và đánh giá kết quả chính xác; không chỉ xem job có được tạo hay không. Khi nhiều service cần hoàn thành độc lập, hãy tổ chức chúng thành các bước/job rõ ràng.
+Note that if another container **crashes before `job`**, `--abort-on-container-exit` can also stop the stack. Test designs must monitor dependencies and evaluate outcomes accurately, not merely check whether `job` was created. When multiple services must complete independently, structure them as explicit steps/jobs.
 
-### 8.2. Chạy một tác vụ one-off với `run --rm`
+### 8.2. Run a One-Off Task with `run --rm`
 
-Khi muốn CI chạy một container `job` và nhận trực tiếp mã thoát của tác vụ:
+When CI should run one `job` container and directly receive the task's exit code:
 
 ```bash
 docker compose -p wait-ci-run-001 run --rm job
 ```
 
-`run` tạo container one-off từ khai báo service `job`. Theo mặc định, Compose có thể khởi động các service phụ thuộc đã khai báo nếu chưa chạy (trừ khi chọn bỏ phụ thuộc); `--rm` xóa **container one-off** khi nó thoát, không có nghĩa xóa volume hoặc toàn bộ project.
+`run` creates a one-off container from `job`'s service declaration. By default, Compose can start declared dependent services if not running yet (unless skipped); `--rm` deletes **the one-off container** upon exit, not volumes or the whole project.
 
-Ưu điểm: CLI trả kết quả của lần chạy job một cách trực tiếp, phù hợp với kiểm thử hoặc migration ngắn. Tuy nhiên, nếu bạn đã chạy `up -d job` rồi tiếp tục `run --rm job`, bạn sẽ thực thi **thêm một lần job** trong container mới. Chọn một chiến lược thực thi để tránh import/migration bị chạy trùng.
+Advantage: the CLI returns the job run's result directly, suiting short tests or migrations. However, if you already ran `up -d job` and then run `run --rm job`, you will execute **the job a second time** in a new container. Pick one execution strategy to avoid running imports/migrations twice.
 
-Sau khi lưu kết quả, dọn riêng project CI:
+After saving results, clean up the specific CI project:
 
 ```bash
 docker compose -p wait-ci-run-001 down
 ```
 
-Nếu pipeline cần **database sạch mỗi lượt**, dùng project name duy nhất cho từng job và quản lý volume test riêng. Chỉ dùng `down --volumes` sau khi chắc chắn volume là dữ liệu test tạm thời và đã lưu artifact cần giữ. Không áp dụng quy tắc xóa dữ liệu test cho stack triển khai trên máy chủ thật.
+If a pipeline requires a **fresh database each run**, assign a unique project name per job and manage test volumes separately. Only run `down --volumes` once certain the volumes hold disposable test data and needed artifacts were saved. Never apply test data-wipe rules to live server stacks.
 
-### 8.3. Lựa chọn nhanh theo mục đích
+### 8.3. Quick Choice by Goal
 
-| Nhu cầu | Gợi ý thao tác | Vì sao? |
+| Need | Suggested Action | Why? |
 | --- | --- | --- |
-| Dev muốn web và DB sẵn sàng để bắt đầu gõ API | `up -d --wait` + healthcheck | Chờ điều kiện phục vụ |
-| Script muốn biết batch import đã chạy xong | `up -d import` → `wait import` → kiểm tra `ExitCode` | Theo dõi kết thúc rồi phân loại kết quả |
-| CI muốn mã thoát của job test trực tiếp | `up --exit-code-from test` hoặc `run --rm test` | Đưa pass/fail vào pipeline |
-| Giám sát service chạy liên tục | Healthcheck + logs + giám sát/alerts | `wait` chỉ báo lúc dừng, không phát hiện mọi lỗi chất lượng phục vụ |
-| Dừng stack sau khi có kết quả test | Thu log/artifact → `down` đúng project | Tránh dọn quá sớm hoặc làm mất dữ liệu |
+| Dev wants `web` and DB ready before hitting APIs | `up -d --wait` + healthcheck | Waits for serving conditions |
+| Script needs to know batch import finished | `up -d import` → `wait import` → check `ExitCode` | Tracks completion then classifies outcome |
+| CI wants test job exit code directly | `up --exit-code-from test` or `run --rm test` | Passes pass/fail directly into pipeline |
+| Monitoring continuous services | Healthcheck + logs + monitoring/alerts | `wait` only signals stopping; misses live quality errors |
+| Stop stack after obtaining test results | Collect logs/artifacts → `down` on right project | Prevents premature cleanup or data loss |
 
-## 9. Những lỗi phổ biến và cách xử lý
+## 9. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `docker compose wait web` chờ mãi | `web` là server chạy dài hạn, chưa dừng | Dùng `up --wait` để chờ readiness; dùng healthcheck/giám sát cho service lâu dài |
-| `up --wait` xong nhưng API vẫn lỗi | Không có healthcheck hoặc healthcheck quá nông | Định nghĩa readiness thực sự, thử request end-to-end và xử lý phụ thuộc |
-| `up --wait` timeout dù container `running` | Healthcheck thất bại hoặc chưa đạt yêu cầu trước timeout | Xem `ps -a`, `logs`, healthcheck, timeout/start_period |
-| `wait job` xong mà job thất bại | Job dừng với mã khác 0 | Dùng `ps -a`/`docker inspect` và logs; truyền exit code đúng cho CI |
-| Job không bao giờ dừng | Lệnh job chạy vòng lặp vô hạn, tiến trình không thoát hoặc restart policy | Kiểm tra command/entrypoint, log và `restart`; dùng timeout cấp job/pipeline |
-| `wait` theo dõi sai stack | Khác `-p`, file `-f` hoặc Docker context so với khi `up` | Dùng cùng project, cùng file config và cùng Engine |
-| `wait job` báo không có container để theo dõi | Service chưa được tạo hoặc container đã bị `run --rm` dọn | Dựng đúng service bằng `up`, hoặc theo dõi kết quả trực tiếp từ `run` |
-| Health `unhealthy` nhưng tiến trình vẫn chạy | Healthcheck và trạng thái chạy là hai cơ chế khác nhau | Kiểm tra lệnh healthcheck ngay trong image và dependency |
-| CI báo PASS khi test đã lỗi | Chỉ chờ hoàn tất, không kiểm tra exit code, hoặc cleanup che mất mã lỗi | Dùng `--exit-code-from`/`run --rm`; lưu mã thoát trước cleanup |
-| Job chạy lại nhiều lần sau khi kết thúc | `restart: always`, `unless-stopped` hoặc cơ chế retry bên ngoài | Job hữu hạn nên dùng restart policy phù hợp và retry có kiểm soát |
-| Báo cáo test biến mất sau cleanup | Artifact nằm trong container/volume bị xóa | Xuất hoặc lưu artifact trước `down`; có chính sách volume/backup rõ ràng |
+| `docker compose wait web` waits forever | `web` is a long-running server that has not stopped | Use `up --wait` to wait for readiness; use healthchecks/monitoring for long-lived services |
+| `up --wait` finishes yet API still errors | Missing healthcheck or healthcheck too shallow | Define real readiness, test end-to-end requests, and handle dependencies |
+| `up --wait` times out even though container is `running` | Healthcheck failed or did not pass before timeout | Inspect `ps -a`, `logs`, healthcheck, timeout/start_period |
+| `wait job` completes even though job failed | Job stopped with non-zero exit code | Use `ps -a`/`docker inspect` and logs; pass actual exit code to CI |
+| Job never stops | Job runs infinite loop, process won't exit, or restart policy | Check command/entrypoint, logs, and `restart`; enforce job/pipeline timeouts |
+| `wait` watches the wrong stack | Different `-p`, `-f` files, or Docker context than `up` | Use identical project, config files, and Engine |
+| `wait job` reports no container to watch | Service never created or container already removed by `run --rm` | Start properly via `up`, or capture result directly from `run` |
+| Health `unhealthy` while process stays running | Healthcheck and running status are separate mechanisms | Test healthcheck command directly inside the image and check dependencies |
+| CI reports PASS when test failed | Only waited for completion, skipped exit code check, or cleanup masked failure | Use `--exit-code-from`/`run --rm`; save exit code before cleanup |
+| Job reruns repeatedly after finishing | `restart: always`, `unless-stopped`, or external retry loop | Finite jobs need appropriate restart policies and controlled retries |
+| Test report vanishes after cleanup | Artifact stayed inside removed container/volume | Export or save artifacts before `down`; define explicit volume/backup policies |
 
-### Bộ lệnh điều tra hữu ích
+### Useful Diagnostic Command Set
 
 ```bash
-# Xác nhận model Compose hiệu lực
+# Confirm effective Compose model
 docker compose -p wait-lab config
 
-# Xem cả container đã dừng
+# Show stopped containers as well
 docker compose -p wait-lab ps -a
 
-# Log các service liên quan
+# Logs for relevant services
 docker compose -p wait-lab logs --tail=100 web
 docker compose -p wait-lab logs --tail=100 job
 
-# Lấy ID container job đã dừng
+# Get stopped job container ID
 docker compose -p wait-lab ps -a -q job
 
-# Kiểm tra phiên bản và các cờ CLI đang hỗ trợ
+# Check CLI version and supported flags
 docker compose version
 docker compose wait --help
 docker compose up --help
 ```
 
-Các lệnh `config` và `logs` có thể hiển thị dữ liệu nhạy cảm nếu ứng dụng in secrets hoặc cấu hình nội suy credentials. Không công khai output chứa mật khẩu, token hoặc thông tin nội bộ. Với kết nối service-to-service, dùng DNS tên service trong network Compose; publish cổng host chỉ khi thực sự cần.
+`config` and `logs` can expose sensitive data if apps print secrets or configs interpolate credentials. Never publish outputs containing passwords, tokens, or internal details. For service-to-service connections, use service DNS names on the Compose network; publish host ports only when genuinely needed.
 
-## 10. Tự luyện tập phân biệt completion và readiness
+## 10. Practice Distinguishing Completion vs. Readiness
 
-### Câu 1. Service web khỏe mạnh nhưng lệnh không trả về
+### Question 1. Web service is healthy yet command never returns
 
-Một developer chạy `docker compose wait web`. Service Nginx vẫn healthy và phục vụ request, nhưng terminal tiếp tục chờ. Nguyên nhân và lệnh phù hợp hơn là gì?
+A developer runs `docker compose wait web`. Nginx is healthy and serving requests, yet the terminal keeps waiting. What is the cause and the better command?
 
-**Gợi ý đáp án:** `wait` đang đợi **container dừng**, nên hành vi này đúng với server chạy dài hạn. Nếu mục tiêu là chờ web sẵn sàng, dùng `docker compose up -d --wait web` với healthcheck phản ánh readiness.
+**Suggested answer:** `wait` waits for **the container to stop**, so this behavior is expected for a long-running server. If the goal is waiting for `web` to be ready, use `docker compose up -d --wait web` with a healthcheck reflecting readiness.
 
-### Câu 2. Job đã kết thúc có chắc thành công?
+### Question 2. Finished job guarantees success?
 
-Job migration kết thúc và `docker compose wait migrate` trả quyền điều khiển. `docker inspect` cho thấy `.State.ExitCode = 42`. Có nên báo pipeline thành công không?
+A migration job finishes and `docker compose wait migrate` returns control. `docker inspect` shows `.State.ExitCode = 42`. Should the pipeline report success?
 
-**Gợi ý đáp án:** Không. `wait` chỉ đồng bộ theo **kết thúc**; mã 42 khác 0 thường biểu thị lỗi theo quy ước chương trình. Phải điều tra log và đưa đúng exit code vào pipeline. Có thể dùng `--exit-code-from migrate` hoặc `run --rm migrate` trong luồng phù hợp.
+**Suggested answer:** No. `wait` only synchronizes on **completion**; code 42 is non-zero, typically indicating an error by program convention. Inspect logs and feed the actual exit code to the pipeline. You can use `--exit-code-from migrate` or `run --rm migrate` in an appropriate workflow.
 
-### Câu 3. `running` khác `healthy` thế nào?
+### Question 3. How does `running` differ from `healthy`?
 
-PostgreSQL container đang `running`, nhưng ứng dụng không kết nối được; healthcheck `pg_isready` còn thất bại. Có nên bắt đầu test tích hợp chỉ vì container running không?
+A PostgreSQL container is `running`, yet the application cannot connect; the `pg_isready` healthcheck is still failing. Should integration tests start merely because the container is running?
 
-**Gợi ý đáp án:** Chưa. `running` chỉ cho biết tiến trình còn chạy. Dùng healthcheck và `depends_on: condition: service_healthy`, hoặc `up --wait` để phối hợp readiness; sau đó còn phải bảo đảm migration/fixture sẵn sàng và code xử lý mất kết nối.
+**Suggested answer:** Not yet. `running` only indicates the process is active. Use healthchecks and `depends_on: condition: service_healthy`, or `up --wait`, to coordinate readiness; afterward also ensure migrations/fixtures are ready and code handles disconnects.
 
-### Câu 4. Vì sao `up --wait job` không thay cho `wait job`?
+### Question 4. Why doesn't `up --wait job` replace `wait job`?
 
-Job xử lý dữ liệu mất 40 giây, không có healthcheck. `up --wait job` trả về khi job mới chạy được vài giây. Có thể coi job đã hoàn tất không?
+A data-processing job takes 40 seconds and has no healthcheck. `up --wait job` returns after the job has only run for a few seconds. Can the job be considered complete?
 
-**Gợi ý đáp án:** Không. `up --wait` chỉ nhắm đến `running/healthy`; job còn đang chạy. Cần theo dõi đến khi container dừng và kiểm tra exit code.
+**Suggested answer:** No. `up --wait` only checks for `running/healthy`; the job is still running. You must watch until the container stops and inspect its exit code.
 
-### Câu 5. Chạy nhiều job CI trên cùng một Engine
+### Question 5. Running multiple CI jobs on the same Engine
 
-Job CI A và B đều có service `web + test`, phụ thuộc database và dùng named volume. Làm sao tránh ảnh hưởng nhau và bảo toàn kết quả?
+CI jobs A and B both have `web + test` services, depend on a database, and use named volumes. How do you prevent interference and preserve results?
 
-**Gợi ý đáp án:** Mỗi lượt CI có project name duy nhất qua `-p`; tránh host port, `container_name` và external volume trùng; chờ dependencies healthy, chạy test rồi truyền exit code; thu log/artifact trước cleanup; chỉ xóa volume test tạm thuộc project đó.
+**Suggested answer:** Give each CI run a unique project name via `-p`; avoid colliding host ports, `container_name`, and external volumes; wait for dependencies to be healthy, run tests and propagate exit codes; collect logs/artifacts before cleanup; only remove temporary test volumes belonging to that project.
 
-### Câu 6. Thêm tùy chọn `--down-project` có lợi hay hại?
+### Question 6. Is adding `--down-project` helpful or harmful?
 
-Nhóm muốn giữ Nginx hoạt động để kiểm tra một job thất bại, nhưng định dùng `docker compose wait --down-project`. Có nên dùng không?
+A team wants to keep Nginx alive to inspect a failing job, yet plans to run `docker compose wait --down-project`. Should they use it?
 
-**Gợi ý đáp án:** Không phù hợp mục tiêu quan sát vì việc hạ project có thể dừng Nginx và gỡ tài nguyên phục vụ điều tra. Đợi job kết thúc, thu trạng thái, exit code và logs; sau đó chủ động `down` đúng project khi đã xong.
+**Suggested answer:** Unsuitable for investigation because tearing down the project can stop Nginx and remove resources needed for debugging. Wait for the job to finish, capture status, exit code, and logs; then explicitly run `down` on the right project once done.
 
-## 11. Checklist áp dụng trong thực tế
+## 11. Practical Application Checklist
 
-- [ ] Tôi phân biệt mục tiêu **đợi sẵn sàng** với mục tiêu **đợi hoàn tất**.
-- [ ] Với server chạy dài hạn, tôi dùng healthcheck phù hợp và `up --wait` khi cần.
-- [ ] Với job hữu hạn, tôi dùng `wait <service>` hoặc cơ chế one-off và kiểm tra exit code.
-- [ ] Tôi không coi `wait` kết thúc là bằng chứng kiểm thử thành công.
-- [ ] Tôi không coi trạng thái `running` là bằng chứng mọi endpoint đã sẵn sàng.
-- [ ] Tôi hiểu `depends_on: condition: service_healthy` chỉ phối hợp điều kiện khởi tạo và không thay thế retry trong ứng dụng.
-- [ ] Pipeline giữ nguyên exit code của test khi thực hiện các bước lấy log và cleanup.
-- [ ] Tôi giữ tên project, bộ file Compose và Docker context nhất quán giữa `up`, `wait`, `ps`, `logs` và `down`.
-- [ ] Tôi không vô tình đặt restart policy khiến job hữu hạn chạy lại liên tục.
-- [ ] Tôi bảo vệ secrets, báo cáo test và volume chứa dữ liệu cần giữ trước khi xóa project.
+- [ ] I distinguish **waiting for readiness** from **waiting for completion**.
+- [ ] For long-running servers, I use proper healthchecks and `up --wait` when needed.
+- [ ] For finite jobs, I use `wait <service>` or one-off mechanisms and inspect exit codes.
+- [ ] I do not treat `wait` finishing as proof that tests passed.
+- [ ] I do not treat `running` as proof that all endpoints are ready.
+- [ ] I understand `depends_on: condition: service_healthy` only coordinates startup conditions and does not replace application retries.
+- [ ] Pipelines preserve test exit codes across log collection and cleanup steps.
+- [ ] I keep project names, Compose files, and Docker contexts consistent across `up`, `wait`, `ps`, `logs`, and `down`.
+- [ ] I do not accidentally set restart policies that cause finite jobs to loop endlessly.
+- [ ] I protect secrets, test reports, and volumes containing data that must be kept before deleting a project.
 
-**Ghi nhớ:** `docker compose wait` là công cụ **chờ container dừng**; `docker compose up --wait` là công cụ **chờ service đang chạy hoặc healthy**. Để quyết định một tác vụ đã **thành công**, phải đọc **exit code** hoặc dùng lệnh điều phối truyền exit code phù hợp. Phân biệt đúng ba điều kiện — *đã chạy*, *đã sẵn sàng*, *đã kết thúc thành công* — giúp stack phát triển, kiểm thử tích hợp và triển khai một máy chủ hoạt động đáng tin cậy hơn.
+**Takeaway:** `docker compose wait` is a tool to **wait for containers to stop**; `docker compose up --wait` is a tool to **wait for services to be running or healthy**. To decide whether a task **succeeded**, read its **exit code** or use an orchestration command that propagates exit codes appropriately. Clearly distinguishing these three conditions—*running*, *ready*, and *completed successfully*—makes development stacks, integration testing, and single-host deployments far more reliable.

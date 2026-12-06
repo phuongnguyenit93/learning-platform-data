@@ -1,96 +1,96 @@
-# Root filesystem chỉ đọc và các điểm ghi cần cấp riêng
+# Read-Only Root Filesystems and Dedicated Writable Points
 
-Trong chương **Bảo mật runtime và giảm quyền của container**, module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Một biện pháp hardening quan trọng là chạy container với root filesystem chỉ đọc, sau đó cấp riêng những vị trí mà ứng dụng thật sự cần ghi.
+In the **Container Runtime Security and Privilege Reduction** chapter, the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. An important hardening measure is running a container with a read-only root filesystem, and then explicitly providing only the locations where the application genuinely needs to write.
 
-Khi root filesystem chỉ đọc, tiến trình không thể tùy ý sửa file trong filesystem gốc của container. Các điểm ghi cần thiết như dữ liệu nghiệp vụ, file tạm, socket runtime, cache hoặc upload được cung cấp qua volume, bind mount hay tmpfs. Cách tổ chức này giảm khả năng attacker sửa binary, thay cấu hình, cài persistence hoặc ghi file vào các thư mục không dự kiến sau khi khai thác ứng dụng.
+When the root filesystem is read-only, processes cannot arbitrarily modify files in the container's base filesystem. Necessary write points such as business data, temporary files, runtime sockets, caches, or uploads are provided via volumes, bind mounts, or `tmpfs`. This organization reduces an attacker's ability to alter binaries, change configs, install persistence, or write files into unexpected directories after exploiting an application.
 
-Read-only root filesystem không có nghĩa toàn bộ filesystem mà container nhìn thấy đều chỉ đọc. Một volume được mount ở chế độ ghi vẫn ghi được; tmpfs vẫn nhận dữ liệu tạm; bind mount cũng có thể ghi nếu không đặt read-only. Vì vậy, cần lập danh sách điểm ghi có chủ đích, gắn đúng loại mount và kiểm tra quyền của user chạy ứng dụng.
+A read-only root filesystem does not mean the entire filesystem visible to the container is read-only. A volume mounted in writable mode can still accept writes; `tmpfs` still receives temporary data; bind mounts are also writable unless configured as read-only. Therefore, you must inventory intentional write points, attach the appropriate mount type, and verify permissions for the user running the application.
 
-## 1. Root filesystem của container gồm những gì?
+## 1. What Does a Container's Root Filesystem Contain?
 
-Image được tạo từ các layer filesystem. Khi tạo container, runtime kết hợp các layer image với filesystem layer dành cho container và các mount được cấu hình lúc chạy. Trong chế độ mặc định, tiến trình thường có thể ghi vào writable layer của container. Khi bật read-only root filesystem, runtime mount filesystem gốc của container ở chế độ chỉ đọc.
+Images are built from filesystem layers. When creating a container, the runtime combines the image layers with a container-specific filesystem layer and any runtime-configured mounts. In default mode, processes can usually write to the container's writable layer. When a read-only root filesystem is enabled, the runtime mounts the container's root filesystem in read-only mode.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
 Container filesystem view
 ├── /usr                 image files, read-only
 ├── /bin                 image files, read-only
-├── /etc                 image files, read-only (trừ mount riêng)
+├── /etc                 image files, read-only (except dedicated mounts)
 ├── /opt/app             application binaries, read-only
-├── /var/lib/app         named volume, writable nếu được cấp
-├── /tmp                 tmpfs, writable và tạm thời
-├── /run/app             tmpfs, writable và tạm thời
-└── /etc/app             bind mount cấu hình, thường read-only
+├── /var/lib/app         named volume, writable if granted
+├── /tmp                 tmpfs, writable and temporary
+├── /run/app             tmpfs, writable and temporary
+└── /etc/app             config bind mount, typically read-only
 ~~~
 
-Root filesystem là lớp nền chứa các đường dẫn như /usr, /etc, /opt và các thư mục khác của image. Mount được gắn vào một đường dẫn sẽ che khuất nội dung bên dưới tại mount point đó. Do đó, volume hoặc tmpfs có thể ghi dù root filesystem được đặt read-only.
+The root filesystem is the base layer containing paths such as `/usr`, `/etc`, `/opt`, and other image directories. A mount attached at a path obscures the underlying contents at that mount point. Consequently, volumes or `tmpfs` remain writable even when the root filesystem is set to read-only.
 
 ~~~mermaid
 flowchart TD
-    A[Image filesystem] --> B[Root filesystem của container]
+    A[Image filesystem] --> B[Container root filesystem]
     B --> C[Read-only mount]
-    C --> D[/usr, /etc, /opt/app: chỉ đọc]
-    C --> E[/var/lib/app: volume riêng]
-    C --> F[/tmp và /run/app: tmpfs riêng]
-    C --> G[/etc/app: bind mount chỉ đọc]
-    E --> H[Dữ liệu cần giữ lâu dài]
-    F --> I[Dữ liệu tạm theo vòng đời container]
-    G --> J[Cấu hình được quản lý bên ngoài]
+    C --> D[/usr, /etc, /opt/app: read-only]
+    C --> E[/var/lib/app: dedicated volume]
+    C --> F[/tmp and /run/app: dedicated tmpfs]
+    C --> G[/etc/app: read-only bind mount]
+    E --> H[Data needing long-term persistence]
+    F --> I[Temporary data scoped to container lifecycle]
+    G --> J[Externally managed configuration]
 ~~~
 
-Read-only root filesystem làm giảm vùng mà tiến trình có thể thay đổi, nhưng không tự bảo vệ dữ liệu trên volume được cấp quyền ghi. Nếu ứng dụng bị khai thác, attacker vẫn có thể sửa hoặc xóa dữ liệu trong các mount ghi mà tiến trình được phép truy cập.
+A read-only root filesystem shrinks the area a process can alter, but does not automatically protect data on mounts granted write access. If the application is exploited, an attacker can still modify or delete data inside writable mounts accessible to the process.
 
-## 2. Vì sao nên bật read-only root filesystem?
+## 2. Why Enable a Read-Only Root Filesystem?
 
-Trong container thông thường, attacker chiếm được process có thể tìm cách ghi file vào writable layer: thay binary, sửa script, tạo file cấu hình, cài công cụ hoặc lưu payload để tồn tại qua một số thao tác vận hành. Nếu root filesystem chỉ đọc, nhiều thao tác ghi này sẽ thất bại.
+In a standard container, an attacker who compromises a process may try to write files to the writable layer: replacing binaries, modifying scripts, creating config files, installing tools, or storing payloads to survive certain operational actions. If the root filesystem is read-only, many of these write operations fail.
 
-Các lợi ích chính:
+Key benefits:
 
-- **Giảm persistence trong filesystem gốc:** process bị chiếm khó ghi binary hoặc script vào /usr, /bin, /opt và các vị trí không được cấp mount ghi.
-- **Giảm thay đổi ngoài dự kiến:** ứng dụng chỉ ghi được vào những đường dẫn đã thiết kế.
-- **Làm rõ ranh giới dữ liệu:** cấu hình, dữ liệu lâu dài và dữ liệu tạm được tách khỏi image.
-- **Hỗ trợ tái tạo container:** trạng thái ứng dụng được lưu trong volume hoặc dịch vụ dữ liệu có chủ đích.
-- **Phát hiện giả định sai của ứng dụng:** lỗi ghi vào rootfs chỉ ra những thư mục runtime cần được cấp riêng.
+- **Reduces persistence in the root filesystem:** compromised processes cannot easily write binaries or scripts into `/usr`, `/bin`, `/opt`, or locations without writable mounts.
+- **Reduces unexpected modifications:** the application can only write to designed paths.
+- **Clarifies data boundaries:** configuration, persistent data, and temporary data are separated from the image.
+- **Supports container recreation:** application state lives in intentional volumes or data services.
+- **Surfaces hidden application assumptions:** write errors against rootfs pinpoint runtime directories that should be provisioned explicitly.
 
-Read-only rootfs là một lớp hardening. Nó không thay thế non-root, capabilities tối thiểu, seccomp, AppArmor/SELinux, network policy, resource limits hay cập nhật image/kernel.
+Read-only rootfs is one hardening layer. It does not replace non-root execution, minimal capabilities, seccomp, AppArmor/SELinux, network policies, resource limits, or image/kernel patching.
 
-## 3. Phân loại các điểm ghi của ứng dụng
+## 3. Classifying Application Write Points
 
-Trước khi bật read-only, cần xác định mọi đường dẫn ứng dụng có thể ghi. Có thể phân loại thành ba nhóm:
+Before enabling read-only mode, identify every path the application may write to. They can be grouped into categories:
 
-| Nhóm dữ liệu | Ví dụ đường dẫn | Loại mount thường phù hợp | Vòng đời |
+| Data Category | Example Paths | Typically Suitable Mount Type | Lifecycle |
 | --- | --- | --- | --- |
-| Dữ liệu nghiệp vụ lâu dài | /var/lib/app, database data directory, upload | Named volume hoặc storage ngoài | Cần tồn tại qua recreate |
-| Dữ liệu tạm | /tmp, /var/tmp, file giải nén | tmpfs | Có thể mất khi container dừng |
-| Runtime state | /run/app, PID file, Unix socket | tmpfs hoặc volume tùy nhu cầu | Thường chỉ cần khi process đang chạy |
-| Cache có thể tạo lại | /var/cache/app, package/runtime cache | tmpfs hoặc volume cache | Có thể xóa và tái tạo |
-| Log | stdout/stderr hoặc /var/log/app | Logging driver hoặc volume | Theo chính sách lưu log |
-| Cấu hình | /etc/app, certificate, config file | Bind mount/secret chỉ đọc | Được quản lý bên ngoài image |
-| File upload | /srv/app/uploads | Named volume hoặc object storage | Cần tồn tại qua lần triển khai |
-| PID và lock | /run/app/app.pid, lock file | tmpfs | Không cần giữ sau khi process kết thúc |
+| Persistent business data | `/var/lib/app`, database data directory, uploads | Named volume or external storage | Must survive recreation |
+| Temporary data | `/tmp`, `/var/tmp`, extracted files | `tmpfs` | Can be lost when container stops |
+| Runtime state | `/run/app`, PID files, Unix sockets | `tmpfs` or volume depending on need | Usually needed only while process runs |
+| Reconstructible cache | `/var/cache/app`, package/runtime caches | `tmpfs` or cache volume | Can be cleared and rebuilt |
+| Logs | stdout/stderr or `/var/log/app` | Logging driver or volume | Per log retention policy |
+| Configuration | `/etc/app`, certificates, config files | Read-only bind mount/secret | Managed outside the image |
+| File uploads | `/srv/app/uploads` | Named volume or object storage | Must survive deployments |
+| PID and lock files | `/run/app/app.pid`, lock files | `tmpfs` | Not needed after process exits |
 
-Không phải mọi thư mục có tên cache đều có thể xóa tùy ý; một số ứng dụng lưu trạng thái quan trọng trong cache. Hãy đọc tài liệu ứng dụng và quan sát hành vi thực tế trước khi chọn loại mount.
+Not every directory named `cache` can be safely discarded; some applications store important state in caches. Read application documentation and observe actual runtime behavior before choosing mount types.
 
-### Các đường dẫn thường cần chú ý
+### Paths Commonly Requiring Attention
 
-- /tmp: file tạm, socket tạm hoặc file được tạo trong quá trình xử lý request.
-- /var/tmp: dữ liệu tạm có thể tồn tại lâu hơn /tmp theo quy ước hệ thống; trong container, cần xác định ứng dụng có dựa vào semantics này không.
-- /run và /var/run: PID file, Unix socket và runtime state; /var/run thường là symlink tới /run.
-- /var/cache: cache ứng dụng hoặc thư viện.
-- /var/log: file log nếu ứng dụng không ghi stdout/stderr.
-- $HOME: cache, config người dùng, history hoặc file runtime của thư viện.
-- /dev/shm: shared memory; Docker thường cấp tmpfs riêng và có thể điều chỉnh bằng --shm-size.
+- `/tmp`: temporary files, temporary sockets, or files created during request handling.
+- `/var/tmp`: temporary data that may persist longer than `/tmp` by system convention; in containers, verify whether the application relies on those semantics.
+- `/run` and `/var/run`: PID files, Unix sockets, and runtime state; `/var/run` is often a symlink to `/run`.
+- `/var/cache`: application or library caches.
+- `/var/log`: log files if the application does not log to stdout/stderr.
+- `$HOME`: caches, user configs, history, or library runtime files.
+- `/dev/shm`: shared memory; Docker usually provides a dedicated `tmpfs`, adjustable with `--shm-size`.
 
-Với ứng dụng Java, java.io.tmpdir thường trỏ tới /tmp. Một số thư viện native hoặc công cụ có thể giải nén file vào thư mục tạm; cần kiểm thử nếu mount /tmp dùng noexec. Ứng dụng Node.js, Python, .NET hoặc Go cũng có thể ghi cache, file tạm hay runtime state theo cấu hình riêng.
+For Java applications, `java.io.tmpdir` usually points to `/tmp`. Some native libraries or tools may extract files into the temp directory; test compatibility if `/tmp` is mounted with `noexec`. Node.js, Python, .NET, or Go applications may also write caches, temp files, or runtime state based on their own settings.
 
-## 4. Chọn đúng loại mount cho từng điểm ghi
+## 4. Choosing the Right Mount Type for Each Write Point
 
-Ba loại mount thường dùng để cấp điểm ghi:
+Three mount types are commonly used to provide write points:
 
-### Named volume
+### Named Volume
 
-Named volume phù hợp với dữ liệu cần tồn tại qua việc xóa và tạo lại container. Docker quản lý vòng đời volume độc lập với container.
+Named volumes suit data that must persist across container deletion and recreation. Docker manages the volume lifecycle independently of the container.
 
 ~~~bash
 docker volume create app-data
@@ -102,13 +102,13 @@ docker run -d \
   example/app:1.0
 ~~~
 
-Root filesystem chỉ đọc, còn /var/lib/app có thể ghi vào volume app-data theo quyền filesystem. Khi container bị xóa và tạo lại với cùng volume, dữ liệu vẫn còn.
+The root filesystem is read-only, while `/var/lib/app` can write to the `app-data` volume subject to filesystem permissions. When the container is removed and recreated with the same volume, the data remains.
 
-Named volume không tự động backup hoặc mã hóa. Cần có chính sách backup, quyền truy cập và retention phù hợp.
+Named volumes are not automatically backed up or encrypted. Put appropriate backup, access control, and retention policies in place.
 
 ### tmpfs
 
-tmpfs tạo filesystem tạm trong bộ nhớ cho đường dẫn cần ghi nhưng không cần giữ qua vòng đời container.
+`tmpfs` creates a temporary in-memory filesystem for paths requiring writes that do not need to persist across the container's lifecycle.
 
 ~~~bash
 docker run -d \
@@ -119,22 +119,22 @@ docker run -d \
   example/app:1.0
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- /tmp được cấp tmpfs tối đa 64 MiB và mode 1777.
-- /run/app có tmpfs tối đa 16 MiB, owner UID/GID 10001 và mode 0750.
-- noexec, nosuid và nodev giảm một số cách sử dụng mount.
-- Nội dung tmpfs mất khi mount/container kết thúc.
+- `/tmp` gets a `tmpfs` capped at 64 MiB with mode `1777`.
+- `/run/app` gets a `tmpfs` capped at 16 MiB, owner UID/GID 10001, and mode `0750`.
+- `noexec`, `nosuid`, and `nodev` restrict certain uses of the mount.
+- `tmpfs` contents are lost when the mount/container ends.
 
-Dung lượng tmpfs tiêu thụ bộ nhớ và có thể chịu ảnh hưởng bởi memory cgroup và swap policy. size là giới hạn tối đa, không nhất thiết được cấp phát toàn bộ ngay khi tạo. Không đặt kích thước quá lớn mà không tính vào ngân sách memory của host.
+`tmpfs` capacity consumes memory and can be subject to memory cgroups and swap policies. `size` is a maximum limit, not necessarily pre-allocated upfront. Do not set overly large sizes without accounting for them in the host's memory budget.
 
-Tùy chọn noexec có thể làm hỏng ứng dụng giải nén rồi chạy helper binary từ thư mục tạm. Chỉ bật khi đã kiểm thử. nosuid và nodev cũng cần được đánh giá theo nhu cầu ứng dụng.
+The `noexec` option can break applications that extract and execute helper binaries from a temporary directory. Enable it only after testing. `nosuid` and `nodev` should also be evaluated against application requirements.
 
-### Bind mount
+### Bind Mount
 
-Bind mount dùng một đường dẫn cụ thể trên host. Nó phù hợp với cấu hình, certificate hoặc dữ liệu do hệ thống bên ngoài quản lý.
+Bind mounts use a specific path on the host. They suit configurations, certificates, or data managed by external systems.
 
-Mount cấu hình ở chế độ chỉ đọc:
+Mount configurations in read-only mode:
 
 ~~~bash
 docker run -d \
@@ -144,23 +144,23 @@ docker run -d \
   example/app:1.0
 ~~~
 
-Container có thể đọc file cấu hình nhưng không sửa được thư mục nguồn qua mount này. Bind mount ghi có thể được dùng cho dữ liệu cần trao đổi với host, nhưng làm tăng coupling và cần kiểm soát owner, permission, SELinux label và đường dẫn nguồn.
+The container can read config files, but cannot modify the source directory via this mount. Writable bind mounts can be used for data exchanged with the host, though they increase coupling and require controlling owner, permissions, SELinux labels, and source paths.
 
-### Bảng lựa chọn
+### Selection Table
 
-| Nhu cầu | Lựa chọn phù hợp | Lý do |
+| Need | Suitable Choice | Reason |
 | --- | --- | --- |
-| Database hoặc dữ liệu người dùng | Named volume hoặc storage chuyên dụng | Cần tồn tại độc lập với container |
-| File tạm trong request | tmpfs | Không cần giữ sau vòng đời container |
-| PID/socket runtime | tmpfs tại /run/... | Trạng thái chỉ cần khi process chạy |
-| Cấu hình do operator quản lý | Bind mount read-only hoặc secret mount | Container chỉ cần đọc |
-| Log | stdout/stderr và logging driver | Tách log khỏi filesystem container |
-| Cache tái tạo được | tmpfs hoặc volume cache | Chọn theo dung lượng và khả năng tạo lại |
-| File upload lớn | Named volume hoặc object storage | Cần dung lượng và chính sách retention rõ ràng |
+| Database or user data | Named volume or dedicated storage | Needs to persist independently of the container |
+| Per-request temp files | `tmpfs` | No need to keep after container lifecycle |
+| Runtime PID/socket | `tmpfs` at `/run/...` | State only needed while process runs |
+| Operator-managed config | Read-only bind mount or secret mount | Container only needs read access |
+| Logs | stdout/stderr and logging driver | Decouples logs from container filesystem |
+| Reconstructible cache | `tmpfs` or cache volume | Choose based on size and rebuild cost |
+| Large file uploads | Named volume or object storage | Needs clear capacity and retention policy |
 
-## 5. Bật read-only root filesystem bằng Docker CLI
+## 5. Enabling Read-Only Root Filesystem via Docker CLI
 
-Docker hỗ trợ --read-only khi tạo container:
+Docker supports `--read-only` at container creation:
 
 ~~~bash
 docker run -d \
@@ -176,34 +176,34 @@ docker run -d \
   example/web:1.0
 ~~~
 
-Lệnh giả định:
+This command assumes:
 
-- Volume web-data đã được tạo hoặc Docker có thể tạo theo cách mount đã chọn.
-- Thư mục config tồn tại trên host.
-- Ứng dụng chạy bằng UID/GID 10001 và lắng nghe cổng 8080.
-- Ứng dụng chỉ cần ghi vào /tmp và /var/lib/web.
-- Cấu hình trong /etc/web chỉ cần đọc.
+- The `web-data` volume already exists or Docker can create it per the mount configuration.
+- The `config` directory exists on the host.
+- The application runs under UID/GID 10001 and listens on port 8080.
+- The application only needs to write to `/tmp` and `/var/lib/web`.
+- Configs in `/etc/web` only need read access.
 
-Nếu ứng dụng cần ghi vào /run, /var/cache hoặc $HOME, phải cấp mount tương ứng. Không nên tắt --read-only chỉ để bỏ qua một lỗi Read-only file system; hãy xác định đường dẫn nào cần ghi và chọn loại mount đúng.
+If the application needs to write to `/run`, `/var/cache`, or `$HOME`, provide matching mounts. Do not disable `--read-only` just to bypass a `Read-only file system` error; identify which path needs writes and choose the right mount type.
 
-Tạo volume trước nếu muốn quản lý rõ ràng:
+Create the volume beforehand if you want explicit management:
 
 ~~~bash
 docker volume create web-data
 ~~~
 
-Kiểm tra cấu hình sau khi tạo:
+Inspect configuration after creation:
 
 ~~~bash
 docker inspect web --format '{{.HostConfig.ReadonlyRootfs}}'
 docker inspect web --format '{{json .Mounts}}'
 ~~~
 
-ReadonlyRootfs phải là true; danh sách mount cho biết target nào có thể ghi hoặc chỉ đọc theo cấu hình.
+`ReadonlyRootfs` must be `true`; the mount list shows which targets are writable or read-only as configured.
 
-## 6. Cấu hình trong Docker Compose
+## 6. Configuring in Docker Compose
 
-Compose hỗ trợ thuộc tính read_only cho service, cùng tmpfs và volumes để cấp các điểm ghi riêng.
+Compose supports the `read_only` attribute on a service, alongside `tmpfs` and `volumes` to provide dedicated write points.
 
 ~~~yaml
 services:
@@ -216,7 +216,7 @@ services:
     security_opt:
       - no-new-privileges:true
     tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
       - /run/app:rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=0750
     volumes:
       - type: volume
@@ -233,15 +233,15 @@ volumes:
   app-data:
 ~~~
 
-Trong cấu hình:
+In this configuration:
 
-- read_only: true đặt root filesystem của service ở chế độ chỉ đọc.
-- tmpfs cấp vùng ghi tạm cho /tmp và /run/app.
-- Named volume app-data giữ dữ liệu tại /var/lib/app.
-- Bind mount ./config chỉ cho phép đọc.
-- cap_drop: ALL và no-new-privileges là các lớp hardening bổ sung, cần kiểm thử tương thích ứng dụng.
+- `read_only: true` places the service's root filesystem in read-only mode.
+- `tmpfs` provides temporary write space for `/tmp` and `/run/app`.
+- Named volume `app-data` persists data at `/var/lib/app`.
+- Bind mount `./config` allows read-only access.
+- `cap_drop: ALL` and `no-new-privileges` are additional hardening layers that must be tested for application compatibility.
 
-Cú pháp tmpfs và các tùy chọn mount phụ thuộc nền tảng/runtime. Hãy kiểm tra Compose file bằng docker compose config và thử khởi động trên đúng môi trường triển khai.
+`tmpfs` syntax and mount options depend on the platform/runtime. Validate the Compose file with `docker compose config` and test launching in the actual deployment environment.
 
 ~~~bash
 docker compose config
@@ -250,13 +250,13 @@ docker compose ps
 docker compose logs --tail=100 api
 ~~~
 
-Nếu một service có nhiều điểm ghi, khai báo mount riêng cho từng đường dẫn thay vì cấp quyền ghi rộng cho /var hoặc /home.
+If a service has multiple write points, declare dedicated mounts for each path rather than granting broad write access to `/var` or `/home`.
 
-## 7. Chuẩn bị quyền ghi cho non-root user
+## 7. Preparing Write Permissions for a Non-Root User
 
-Read-only rootfs thường được triển khai cùng non-root user. Khi đó, không chỉ cần mount writable mà còn phải bảo đảm UID/GID của tiến trình có quyền ghi vào mount.
+A read-only rootfs is commonly deployed alongside a non-root user. In that setup, not only must the mount be writable, the process's UID/GID must also have permission to write to the mount.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -274,11 +274,11 @@ USER 10001:10001
 ENTRYPOINT ["/opt/app/app"]
 ~~~
 
-Ứng dụng chạy bằng UID/GID 10001. Tuy nhiên, khi mount volume lên /var/lib/app, quyền của volume thực tế sẽ quyết định process có ghi được hay không. Với named volume rỗng, Docker có thể khởi tạo nội dung từ mount point trong image theo hành vi copy-up; volume đã có dữ liệu thì quyền hiện tại của volume được giữ.
+The application runs under UID/GID 10001. However, when mounting a volume onto `/var/lib/app`, the actual volume's permissions determine whether the process can write. With an empty named volume, Docker can initialize contents from the image's mount point via copy-up behavior; if the volume already has data, the volume's existing permissions are preserved.
 
-Nếu volume được tạo sẵn hoặc được provision từ storage bên ngoài, cần chuẩn bị ownership phù hợp. Có thể dùng init job hoặc thao tác quản trị storage để thiết lập quyền trước khi ứng dụng chạy. Không nên chạy ứng dụng bằng root chỉ để sửa quyền mỗi lần khởi động.
+If the volume is pre-created or provisioned from external storage, prepare appropriate ownership beforehand. You can use an init job or storage administration operation to set permissions before the application runs. Avoid running the application as root just to fix permissions on every startup.
 
-### Kiểm tra UID/GID và permission
+### Checking UID/GID and Permissions
 
 ~~~bash
 docker exec api id
@@ -286,25 +286,25 @@ docker exec api ls -ldn /var/lib/app /run/app /tmp
 docker exec api sh -c 'touch /var/lib/app/write-test'
 ~~~
 
-Nếu image không có shell hoặc lệnh id, ls, touch, dùng một helper container được kiểm soát gắn cùng volume hoặc công cụ chẩn đoán trên host.
+If the image lacks a shell or `id`, `ls`, `touch`, use a controlled helper container attached to the same volume or host diagnostic tools.
 
-### Rootless và user namespace
+### Rootless and User Namespaces
 
-Với rootless Docker hoặc user namespace remapping, UID/GID trong container có thể được ánh xạ sang ID khác trên host. Bind mount đặc biệt nhạy cảm với mapping này. Cần kiểm tra quyền từ góc nhìn của tiến trình trong container và quyền thực tế trên host; không giả định UID 10001 trong container luôn là UID 10001 trên host.
+With rootless Docker or user namespace remapping, UIDs/GIDs inside the container can map to different IDs on the host. Bind mounts are especially sensitive to this mapping. Check permissions from the container process's perspective and actual host permissions; do not assume UID 10001 inside the container is always UID 10001 on the host.
 
-## 8. Thiết kế điểm ghi cho các loại ứng dụng
+## 8. Designing Write Points for Different Application Types
 
-### API stateless
+### Stateless APIs
 
-API stateless thường không cần lưu trạng thái nghiệp vụ trong rootfs. Có thể:
+Stateless APIs generally do not need to store business state in the rootfs. You can:
 
-- Đặt rootfs read-only.
-- Dùng tmpfs cho /tmp và /run/app.
-- Ghi log ra stdout/stderr.
-- Lưu upload hoặc dữ liệu cần giữ vào object storage hoặc volume riêng.
-- Mount cấu hình và certificate ở chế độ chỉ đọc.
+- Set the rootfs to read-only.
+- Use `tmpfs` for `/tmp` and `/run/app`.
+- Log to stdout/stderr.
+- Store uploads or persistent data in object storage or dedicated volumes.
+- Mount configs and certificates in read-only mode.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -322,11 +322,11 @@ services:
         read_only: true
 ~~~
 
-Nếu ứng dụng ghi cache hoặc file upload, phải cấp vị trí riêng hoặc chuyển sang storage ngoài.
+If the application writes caches or uploaded files, provide a dedicated location or offload to external storage.
 
-### Database
+### Databases
 
-Database cần ghi vào data directory và có thể cần thêm WAL, transaction log, socket hoặc file tạm. Ví dụ PostgreSQL:
+Databases must write to a data directory and may also need WAL, transaction logs, sockets, or temporary files. PostgreSQL example:
 
 ~~~yaml
 services:
@@ -354,11 +354,11 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Ví dụ minh họa các điểm ghi thường gặp; data directory, socket và temp directory thực tế phụ thuộc image và cấu hình PostgreSQL. Phải kiểm thử đúng image/version trước khi bật read-only rootfs. Không đưa WAL hoặc tablespace sang mount khác nếu chưa có thiết kế backup và recovery phù hợp.
+This example illustrates common write points; actual data directories, sockets, and temp directories depend on the PostgreSQL image and configuration. Test the exact image/version before enabling read-only rootfs. Do not move WAL or tablespaces onto different mounts without an appropriate backup and recovery design.
 
-### Worker xử lý file
+### File-Processing Workers
 
-Worker có thể cần thư mục tạm để giải nén hoặc xử lý file lớn. Dữ liệu đầu vào/đầu ra cần giữ phải được mount riêng; vùng staging có thể dùng tmpfs nếu giới hạn dung lượng phù hợp.
+Workers may need a temporary directory to extract or process large files. Input/output data needing persistence must be mounted separately; staging areas can use `tmpfs` if capacity limits are appropriate.
 
 ~~~yaml
 services:
@@ -381,61 +381,61 @@ volumes:
   job-data:
 ~~~
 
-Không dùng tmpfs cho file lớn nếu nó có thể làm memory pressure hoặc OOM. Với dữ liệu staging lớn, dùng volume tạm có quota hoặc storage riêng.
+Do not use `tmpfs` for large files if it could trigger memory pressure or OOMs. For large staging data, use a temporary volume with quotas or dedicated storage.
 
-## 9. Log, cache và thư mục home
+## 9. Logs, Caches, and Home Directories
 
-### Log
+### Logs
 
-Ứng dụng container nên ưu tiên ghi log ra stdout/stderr để Docker logging driver hoặc nền tảng thu thập log quản lý. Nếu ứng dụng bắt buộc ghi file, cấp volume hoặc tmpfs cho đúng thư mục log và thiết lập rotation/retention. Không mount toàn bộ /var/log ở chế độ ghi nếu chỉ một service cần một thư mục con.
+Containerized applications should prefer writing logs to stdout/stderr so Docker logging drivers or log collection platforms can manage them. If an application must write files, provision a volume or `tmpfs` for that exact log directory and configure rotation/retention. Do not mount all of `/var/log` as writable if a single service only needs one subdirectory.
 
-### Cache
+### Caches
 
-Cache có thể được tạo lại thường phù hợp với tmpfs nếu nhỏ và không cần giữ. Cache lớn hoặc tốn chi phí tạo lại có thể cần volume riêng. Trước khi xóa cache, xác nhận nó không chứa trạng thái quan trọng hoặc dữ liệu cần giữ.
+Reconstructible caches are often suited for `tmpfs` if small and disposable. Large caches or ones expensive to rebuild may need a dedicated volume. Before discarding a cache, confirm it holds no critical state or data requiring persistence.
 
 ### HOME
 
-Một số runtime và thư viện ghi vào $HOME, ví dụ .cache, .config, history hoặc file runtime của thư viện. Nếu HOME trỏ tới /root trong khi process chạy non-root và rootfs read-only, ứng dụng có thể lỗi. Có thể đặt HOME vào thư mục tạm:
+Some runtimes and libraries write into `$HOME`, such as `.cache`, `.config`, history, or library runtime files. If `HOME` points to `/root` while the process runs as non-root and rootfs is read-only, the application may fail. You can point `HOME` to a temporary directory:
 
 ~~~dockerfile
 ENV HOME=/tmp/app-home
 ~~~
 
-Sau đó tạo thư mục với permission phù hợp lúc khởi động hoặc dùng tmpfs riêng cho đường dẫn đó. Nếu nội dung trong HOME cần tồn tại, cấp volume riêng thay vì tmpfs.
+Then create the directory with appropriate permissions at startup or mount a dedicated `tmpfs` at that path. If contents in `HOME` must persist, provide a dedicated volume instead of `tmpfs`.
 
-## 10. Các điểm ghi đặc thù cần kiểm tra
+## 10. Specialized Write Points to Check
 
-| Thành phần | Điểm ghi có thể phát sinh | Cách xử lý |
+| Component | Potential Write Point | Handling Approach |
 | --- | --- | --- |
-| PID file | /run, /var/run | tmpfs tại đúng runtime directory |
-| Unix socket | /run/app, /var/run/app | tmpfs hoặc socket mount được quản lý |
-| Java temp | /tmp, java.io.tmpdir | tmpfs đủ dung lượng; kiểm tra noexec |
-| JVM crash dump | Đường dẫn dump cấu hình | Tắt nếu không cần hoặc cấp mount có quota |
-| Python bytecode/cache | __pycache__, $HOME/.cache | Đặt cache vào tmpfs hoặc cấu hình không ghi bytecode nếu phù hợp |
-| Node cache | $HOME/.npm, cache thư viện | Tắt cache runtime hoặc cấp volume/cache riêng |
-| File upload | Thư mục upload ứng dụng | Named volume hoặc object storage |
-| Database temp | Thư mục tạm của engine | tmpfs hoặc storage tạm đủ dung lượng |
-| Package manager | /var/cache, /var/lib | Không chạy cài package khi runtime; chuẩn bị trong image build |
-| Core dump | Working directory hoặc cấu hình kernel | Tắt hoặc cấp vị trí có kiểm soát |
-| Shared memory | /dev/shm | Điều chỉnh --shm-size khi cần |
-| Certificate update | /etc/ssl, trust store | Build vào image hoặc mount cấu hình read-only đã chuẩn bị |
+| PID file | `/run`, `/var/run` | `tmpfs` at the exact runtime directory |
+| Unix socket | `/run/app`, `/var/run/app` | `tmpfs` or managed socket mount |
+| Java temp | `/tmp`, `java.io.tmpdir` | Sufficiently sized `tmpfs`; test `noexec` |
+| JVM crash dump | Configured dump path | Disable if unneeded or provide a quota-bound mount |
+| Python bytecode/cache | `__pycache__`, `$HOME/.cache` | Place cache on `tmpfs` or disable bytecode writing if appropriate |
+| Node cache | `$HOME/.npm`, library caches | Disable runtime caching or provision a dedicated cache volume |
+| File uploads | Application upload directory | Named volume or object storage |
+| Database temp | Engine temp directory | `tmpfs` or temporary storage with sufficient capacity |
+| Package manager | `/var/cache`, `/var/lib` | Do not install packages at runtime; prepare during image build |
+| Core dumps | Working directory or kernel config | Disable or provide a controlled location |
+| Shared memory | `/dev/shm` | Adjust `--shm-size` when needed |
+| Certificate updates | `/etc/ssl`, trust store | Build into image or mount prepared read-only configuration |
 
-Ứng dụng có thể có đường dẫn ghi riêng do framework hoặc biến môi trường điều khiển. Hãy kiểm tra tài liệu và log khi chạy với rootfs read-only để xác định chính xác.
+Applications may have custom write paths governed by frameworks or environment variables. Inspect documentation and logs when running with a read-only rootfs to identify them accurately.
 
-## 11. Read-only rootfs không làm mọi mount thành read-only
+## 11. Read-Only Rootfs Does Not Make Every Mount Read-Only
 
-Một container có thể đồng thời có:
+A container can simultaneously have:
 
-- Root filesystem chỉ đọc.
-- Volume dữ liệu đọc/ghi.
-- tmpfs đọc/ghi.
-- Bind mount cấu hình chỉ đọc.
-- Secret mount chỉ đọc.
-- Một số mount đặc biệt do runtime quản lý.
+- A read-only root filesystem.
+- Read/write data volumes.
+- Read/write `tmpfs`.
+- Read-only configuration bind mounts.
+- Read-only secret mounts.
+- Special runtime-managed mounts.
 
-Quyền của từng mount được quyết định riêng. Vì vậy, câu “container chạy read-only” thường là cách nói tắt cho rootfs chỉ đọc, không có nghĩa process không thể ghi bất kỳ dữ liệu nào.
+Each mount's permissions are determined independently. Therefore, saying "the container runs read-only" is shorthand for a read-only rootfs, not that the process cannot write any data anywhere.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --read-only \
@@ -445,81 +445,81 @@ docker run --read-only \
   example/app:1.0
 ~~~
 
-Trong cấu hình này, process có thể ghi vào /var/lib/app và /tmp, đọc cấu hình tại /etc/app, nhưng không thể ghi tùy ý vào phần root filesystem còn lại.
+In this setup, the process can write to `/var/lib/app` and `/tmp`, read configs at `/etc/app`, and cannot arbitrarily write to the rest of the root filesystem.
 
-Nếu mount volume ở chế độ read-only, ứng dụng sẽ không ghi được vào đó dù volume vốn có thể ghi. Với --mount, dùng thuộc tính readonly hoặc read-only theo cú pháp CLI được hỗ trợ; với Compose, dùng read_only: true trên volume entry.
+If a volume is mounted in read-only mode, the application cannot write to it even though the volume itself is writable. With `--mount`, use the `readonly` or `read-only` attribute per supported CLI syntax; in Compose, use `read_only: true` on the volume entry.
 
-## 12. Kiểm chứng read-only root filesystem
+## 12. Verifying a Read-Only Root Filesystem
 
-Sau khi chạy container, kiểm tra cấu hình runtime:
+After starting the container, check the runtime configuration:
 
 ~~~bash
 docker inspect app --format '{{.HostConfig.ReadonlyRootfs}}'
 docker inspect app --format '{{json .Mounts}}'
 ~~~
 
-Thử ghi vào một đường dẫn thuộc rootfs:
+Try writing to a path inside the rootfs:
 
 ~~~bash
 docker exec app sh -c 'touch /etc/read-only-probe'
 ~~~
 
-Với rootfs read-only, thao tác trên dự kiến thất bại với lỗi Read-only file system hoặc lỗi quyền tương ứng. Để phân biệt lỗi mount với lỗi permission, xem thông báo cụ thể và mount options.
+With a read-only rootfs, this operation is expected to fail with `Read-only file system` or an equivalent permission error. To distinguish mount errors from permission errors, read the specific message and mount options.
 
-Thử ghi vào tmpfs:
+Try writing to `tmpfs`:
 
 ~~~bash
 docker exec app sh -c 'touch /tmp/write-probe && ls -l /tmp/write-probe'
 ~~~
 
-Thử ghi vào volume:
+Try writing to the volume:
 
 ~~~bash
 docker exec app sh -c 'touch /var/lib/app/write-probe && ls -l /var/lib/app/write-probe'
 ~~~
 
-Hai thao tác sau chỉ thành công nếu mount tồn tại, ở chế độ ghi và UID/GID của process có quyền. Nếu image không có shell hoặc lệnh touch, dùng một helper container phù hợp hoặc kiểm tra từ host.
+The latter two operations succeed only if the mount exists, is writable, and the process's UID/GID has permission. If the image lacks a shell or `touch`, use a suitable helper container or check from the host.
 
-Kiểm tra mount table trong container:
+Inspect the mount table inside the container:
 
 ~~~bash
 docker exec app sh -c 'cat /proc/self/mountinfo'
 ~~~
 
-findmnt có thể trình bày dễ đọc hơn nếu image có công cụ đó. Trên host, có thể kết hợp docker inspect, mount và thông tin runtime để xác minh mount source, target và read-only flag.
+`findmnt` may present a more readable view if the image includes it. On the host, combine `docker inspect`, `mount`, and runtime info to verify mount source, target, and read-only flags.
 
-## 13. Chẩn đoán lỗi sau khi bật read-only
+## 13. Troubleshooting After Enabling Read-Only
 
-Các lỗi thường gặp:
+Common errors:
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Read-only file system khi khởi động | Ứng dụng ghi vào rootfs | Xác định path và cấp tmpfs/volume phù hợp |
-| Permission denied trên volume | UID/GID hoặc mode không cho phép ghi | Kiểm tra owner, group, ACL và user namespace |
-| API chạy nhưng request upload lỗi | Thư mục upload chưa được mount | Cấp named volume hoặc object storage |
-| Database không khởi động | Data, WAL, socket hoặc temp path chưa được cấp | Kiểm tra cấu hình engine và mount từng path cần thiết |
-| Ứng dụng không tạo PID/socket | /run hoặc thư mục con chỉ đọc | Cấp tmpfs với owner/mode đúng |
-| Java không chạy helper trong /tmp | tmpfs có noexec nhưng ứng dụng cần thực thi file tạm | Bỏ noexec cho mount cụ thể sau đánh giá rủi ro hoặc đổi đường dẫn |
-| Cache bị mất sau restart | Cache nằm trên tmpfs | Chấp nhận tái tạo hoặc chuyển sang volume nếu cần giữ |
-| Container khởi động được nhưng mất dữ liệu sau recreate | Dữ liệu ghi vào tmpfs hoặc writable layer | Chuyển dữ liệu lâu dài sang volume/storage ngoài |
-| Volume ghi được nhưng rootfs vẫn thay đổi | Mount đang che một phần đường dẫn; cấu hình read-only chưa bật | Kiểm tra ReadonlyRootfs và mount list |
-| Compose báo cấu hình mount sai | Cú pháp hoặc tính năng không được phiên bản hỗ trợ | Chạy docker compose config, kiểm tra phiên bản |
+| `Read-only file system` at startup | App writes to rootfs | Identify path and provision matching `tmpfs`/volume |
+| `Permission denied` on volume | UID/GID or mode disallows writes | Check owner, group, ACLs, and user namespace |
+| API runs, but upload requests fail | Upload directory is not mounted | Provision a named volume or object storage |
+| Database fails to start | Data, WAL, socket, or temp path not provisioned | Check engine config and mount each required path |
+| App cannot create PID/socket | `/run` or subdirectory is read-only | Provision `tmpfs` with proper owner/mode |
+| Java cannot run helper in `/tmp` | `tmpfs` has `noexec`, yet app executes temp files | Remove `noexec` on that mount after risk review or change path |
+| Cache lost after restart | Cache resides on `tmpfs` | Accept rebuilding or move to a volume if persistence is needed |
+| Container starts, yet loses data on recreate | Data written to `tmpfs` or writable layer | Move persistent data to a volume/external storage |
+| Volume is writable, yet rootfs still changes | Mount obscures only part of a path; read-only not enabled | Check `ReadonlyRootfs` and mount list |
+| Compose reports invalid mount config | Syntax or feature unsupported by version | Run `docker compose config`, check version |
 
-### Tìm đường dẫn đang bị ghi
+### Finding Which Path Is Being Written To
 
-Có thể dùng nhiều cách:
+Several approaches can help:
 
-- Đọc log ứng dụng để tìm EROFS (read-only filesystem), EACCES hoặc Permission denied.
-- Chạy ứng dụng trong môi trường thử nghiệm với strace -f -e trace=file nếu công cụ và quyền cho phép.
-- Kiểm tra cấu hình framework như temp directory, cache path, upload path và log path.
-- So sánh mount table trước/sau khi chạy.
-- Tạo test với rootfs read-only rồi bổ sung từng mount một để xác định đúng điểm ghi.
+- Read application logs for `EROFS` (read-only filesystem), `EACCES`, or `Permission denied`.
+- Run the application in a test environment under `strace -f -e trace=file` if tools and permissions permit.
+- Inspect framework configurations such as temp directory, cache path, upload path, and log path.
+- Compare the mount table before/after running.
+- Run a test with a read-only rootfs and add mounts one by one to isolate exact write points.
 
-Không nên cấp quyền ghi cho toàn bộ /var, /etc hoặc / chỉ để làm ứng dụng chạy. Hãy cấp đúng thư mục nhỏ nhất và kiểm tra lại.
+Do not grant write access to all of `/var`, `/etc`, or `/` just to get the application running. Grant only the smallest directory and re-verify.
 
-## 14. Read-only rootfs trong Kubernetes
+## 14. Read-Only Rootfs in Kubernetes
 
-Kubernetes có thuộc tính readOnlyRootFilesystem trong securityContext của container. Những điểm ghi cần thiết được cấp qua volumeMounts, ví dụ emptyDir cho dữ liệu tạm và PersistentVolumeClaim cho dữ liệu lâu dài.
+Kubernetes provides the `readOnlyRootFilesystem` attribute in a container's `securityContext`. Necessary write points are provisioned via `volumeMounts`, such as `emptyDir` for temporary data and `PersistentVolumeClaim` for persistent data.
 
 ~~~yaml
 apiVersion: v1
@@ -550,73 +550,73 @@ spec:
         claimName: web-data
 ~~~
 
-emptyDir với medium Memory dùng tmpfs; dữ liệu bị xóa khi Pod bị loại bỏ. PersistentVolumeClaim cung cấp storage có vòng đời riêng theo chính sách storage class và reclaim policy. Các mount này có thể ghi dù root filesystem của container chỉ đọc.
+`emptyDir` with `medium: Memory` uses `tmpfs`; data is removed when the Pod is deleted. `PersistentVolumeClaim` provides storage with an independent lifecycle governed by storage class and reclaim policies. These mounts remain writable even when the container's root filesystem is read-only.
 
-Kubernetes manifest là ví dụ khái niệm; cần cấu hình StorageClass/PVC và quyền filesystem phù hợp. Với nhiều container cùng mount volume, cần xác định access mode và hành vi driver.
+The Kubernetes manifest is a conceptual example; configure an appropriate StorageClass/PVC and filesystem permissions. When multiple containers mount the same volume, verify access modes and driver behavior.
 
-## 15. Rủi ro và giới hạn của các điểm ghi riêng
+## 15. Risks and Limits of Dedicated Write Points
 
-Read-only rootfs giảm khả năng sửa filesystem nền, nhưng mount ghi vẫn là bề mặt tấn công:
+Read-only rootfs reduces the ability to modify the base filesystem, but writable mounts remain an attack surface:
 
-- Volume chứa dữ liệu nhạy cảm có thể bị đọc hoặc xóa nếu process bị chiếm.
-- Bind mount ghi có thể làm thay đổi file trên host.
-- tmpfs có thể bị lấp đầy, gây memory pressure.
-- Volume cache hoặc upload có thể tăng dung lượng tới khi hết storage.
-- Mount có quyền quá rộng có thể cho phép process sửa file của workload khác.
-- Dữ liệu tạm có thể vô tình chứa token hoặc secret.
+- Volumes holding sensitive data can still be read or deleted if the process is compromised.
+- Writable bind mounts can modify files on the host.
+- `tmpfs` can fill up, causing memory pressure.
+- Cache or upload volumes can grow until storage runs out.
+- Overly permissive mounts can let a process alter files belonging to another workload.
+- Temporary data may inadvertently store tokens or secrets.
 
-Biện pháp giảm rủi ro:
+Risk mitigation measures:
 
-1. Chỉ mount thư mục cần thiết.
-2. Dùng read-only cho config, certificate và input không cần sửa.
-3. Chọn tmpfs cho dữ liệu tạm và đặt size limit.
-4. Đặt quota/monitoring cho volume nếu storage hỗ trợ.
-5. Dùng UID/GID và permission tối thiểu.
-6. Tách volume theo ứng dụng hoặc loại dữ liệu.
-7. Không mount host root hoặc Docker socket.
-8. Sao lưu volume dữ liệu lâu dài.
-9. Giám sát disk usage, inode và memory.
-10. Kiểm thử restore và vòng đời dữ liệu.
+1. Mount only required directories.
+2. Use read-only mounts for configs, certificates, and inputs that do not need edits.
+3. Choose `tmpfs` for temporary data and set a size limit.
+4. Set quotas/monitoring for volumes if supported by storage.
+5. Use minimal UID/GID and permissions.
+6. Separate volumes by application or data category.
+7. Do not mount host root or the Docker socket.
+8. Back up persistent data volumes.
+9. Monitor disk usage, inodes, and memory.
+10. Test restores and data lifecycles.
 
-## 16. Checklist triển khai read-only root filesystem
+## 16. Checklist for Deploying Read-Only Root Filesystems
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Confirmation Question |
 | --- | --- |
-| Root filesystem | read_only/--read-only đã bật chưa? |
-| User | Ứng dụng có chạy bằng non-root UID/GID không? |
-| /tmp | Có cần ghi không, dung lượng tối đa bao nhiêu, noexec có tương thích không? |
-| /run | PID/socket cần ở đâu, owner và mode có đúng không? |
-| $HOME | Runtime có ghi cache/config vào home không? |
-| Cache | Cache có thể tái tạo hay cần volume riêng? |
-| Logs | Ứng dụng ghi stdout/stderr hay file? |
-| Database/data | Dữ liệu lâu dài đã mount vào named volume/storage riêng chưa? |
-| Upload | File người dùng có được giữ qua recreate không? |
-| Config/secrets | Mount có read-only và quyền đọc tối thiểu không? |
-| Permissions | UID/GID có ghi được đúng mount không? |
-| tmpfs | Size limit và memory budget đã được tính chưa? |
-| Bind mount | Source path trên host có đúng và được bảo vệ không? |
-| Runtime | Đã kiểm tra docker inspect và mount table chưa? |
-| Restore | Dữ liệu volume có backup và quy trình phục hồi không? |
-| Compatibility | Đã thử startup, request, shutdown và recreate với rootfs read-only chưa? |
+| Root filesystem | Are `read_only`/`--read-only` enabled? |
+| User | Does the application run under a non-root UID/GID? |
+| `/tmp` | Are writes needed, what is the max size, and is `noexec` compatible? |
+| `/run` | Where are PIDs/sockets needed, and are owner and mode correct? |
+| `$HOME` | Does the runtime write caches/configs into home? |
+| Cache | Can the cache be rebuilt or does it need a dedicated volume? |
+| Logs | Does the application write to stdout/stderr or files? |
+| Database/data | Is persistent data mounted onto a dedicated named volume/storage? |
+| Uploads | Must user files survive container recreation? |
+| Config/secrets | Are mounts read-only with minimal read permissions? |
+| Permissions | Can the UID/GID write to the intended mounts? |
+| `tmpfs` | Are size limits and memory budgets accounted for? |
+| Bind mounts | Are host source paths accurate and protected? |
+| Runtime | Have `docker inspect` and the mount table been verified? |
+| Restore | Do data volumes have backups and a recovery procedure? |
+| Compatibility | Have startup, requests, shutdown, and recreation been tested with read-only rootfs? |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“Bật --read-only là container không ghi được ở bất kỳ đâu.”** Root filesystem chỉ đọc; volume và tmpfs được mount ở chế độ ghi vẫn có thể nhận dữ liệu.
+**"Enabling `--read-only` means the container cannot write anywhere."** The root filesystem is read-only; volumes and `tmpfs` mounted in writable mode can still accept data.
 
-**“Chỉ cần cấp volume cho /var.”** Mount rộng làm tăng bề mặt ghi và che khuất nhiều nội dung image. Hãy cấp từng đường dẫn ứng dụng thực sự cần.
+**"Just give a volume to `/var`."** Broad mounts expand the writable surface and obscure large portions of image contents. Provision only the exact paths the application actually needs.
 
-**“tmpfs phù hợp với mọi dữ liệu tạm, không cần giới hạn.”** tmpfs dùng bộ nhớ và có thể gây memory pressure. Cần đặt size và tính vào memory budget.
+**"`tmpfs` works for all temporary data, no limit needed."** `tmpfs` consumes memory and can cause memory pressure. Set a size and factor it into the memory budget.
 
-**“Volume có thể ghi thì process nào cũng ghi được.”** UID/GID, mode, ACL, user namespace và mount options vẫn quyết định quyền truy cập.
+**"If a volume is writable, any process can write to it."** UID/GID, modes, ACLs, user namespaces, and mount options still govern access.
 
-**“Rootfs read-only thay thế non-root.”** Process chạy root vẫn có quyền rộng trên các mount được cấp và có thể có capabilities nhạy cảm. Nên kết hợp non-root và giảm capabilities.
+**"Read-only rootfs replaces non-root."** A root process still holds broad privileges over granted mounts and may hold sensitive capabilities. Combine non-root execution with reduced capabilities.
 
-**“Log phải ghi vào /var/log.”** Container thường có thể ghi log ra stdout/stderr để logging driver thu thập, tránh cần mount ghi chỉ cho log file.
+**"Logs must be written to `/var/log`."** Containers can typically log to stdout/stderr for a logging driver to collect, avoiding writable mounts solely for log files.
 
-**“Lỗi Read-only file system có nghĩa phải tắt read-only.”** Thường chỉ ra một điểm ghi chưa được thiết kế. Hãy xác định path và cấp mount nhỏ nhất phù hợp.
+**"A `Read-only file system` error means read-only must be turned off."** It usually indicates an unprovisioned write point. Identify the path and provide the smallest suitable mount.
 
-## Kết luận
+## Conclusion
 
-Read-only root filesystem giúp giới hạn nơi tiến trình container có thể thay đổi sau khi khởi chạy. Để ứng dụng hoạt động, hãy phân loại đường dẫn ghi thành dữ liệu lâu dài, dữ liệu tạm, runtime state, cache và log; sau đó cấp named volume, bind mount hoặc tmpfs đúng vị trí và quyền. Cấu hình non-root, ownership phù hợp, mount read-only cho dữ liệu chỉ đọc và giới hạn dung lượng giúp giảm rủi ro từ các điểm ghi được cấp.
+A read-only root filesystem restricts where container processes can make changes after launch. For applications to work, classify write paths into persistent data, temporary data, runtime state, caches, and logs; then provision named volumes, bind mounts, or `tmpfs` at the right locations with proper permissions. Configuring non-root execution, proper ownership, read-only mounts for read-only data, and capacity limits reduces risks from granted write points.
 
-Trước khi triển khai, kiểm tra hành vi ghi của ứng dụng, xác minh ReadonlyRootfs, mount list, UID/GID và thử các thao tác ghi trong môi trường thử nghiệm. Dữ liệu cần giữ phải nằm trong volume hoặc storage có backup; dữ liệu tạm có thể đặt trên tmpfs với giới hạn phù hợp. Kết hợp read-only rootfs với capabilities tối thiểu, seccomp, LSM và giám sát tạo ra một cấu hình runtime dễ kiểm soát và dễ tái tạo hơn.
+Before deploying, audit the application's write behavior, verify `ReadonlyRootfs`, the mount list, and UID/GID, and test write operations in a staging environment. Data that must persist should reside in volumes or storage with backups; temporary data can reside on `tmpfs` with appropriate limits. Combining read-only rootfs with minimal capabilities, seccomp, LSMs, and monitoring creates a more controllable and reproducible runtime configuration.

@@ -1,56 +1,56 @@
-# Thiết lập cảnh báo và hướng dẫn xử lý cho từng khả năng nền tảng
+# Configuring Alerts and Runbooks for Each Platform Capability
 
-> **Chương:** Quan sát và hiệu năng. **Học phần:** DEVOPS_BACKSTAGE — xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn. Bài học hướng dẫn thiết kế cảnh báo có thể hành động và runbook cho từng khả năng của developer portal, từ Software Catalog, Scaffolder và TechDocs đến plugin, tích hợp SCM/CI/CD, identity và chính Backstage backend/frontend.
+> **Chapter:** Observability and Performance. **Module:** DEVOPS_BACKSTAGE — building a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience; developing plugins, integrating DevOps tools, managing identity, and deploying the portal securely. This lesson explains how to design actionable alerts and runbooks for each developer portal capability, from Software Catalog, Scaffolder, and TechDocs to plugins, SCM/CI/CD integrations, identity, and the Backstage backend/frontend itself.
 
-## 1. Mục tiêu và nguyên tắc vận hành
+## 1. Objectives and Operational Principles
 
-Developer portal là một nền tảng gồm nhiều khả năng phụ thuộc lẫn nhau. Portal có thể vẫn mở được nhưng Catalog không cập nhật, template không tạo repository, TechDocs không build, plugin không gọi được API hoặc đăng nhập bị lỗi. Một cảnh báo chỉ dựa trên trạng thái process sẽ bỏ sót các sự cố này.
+A developer portal is a platform made of interdependent capabilities. The portal may still open while the Catalog stops updating, templates fail to create repositories, TechDocs fails to build, plugins fail to call APIs, or logins fail. An alert based solely on process status misses these failures.
 
-Mục tiêu của observability là phát hiện sớm tác động tới công việc của developer, xác định đúng thành phần gây lỗi và cung cấp bước xử lý an toàn. Mỗi cảnh báo cần trả lời được:
+Observability aims to detect impact on developer workflows early, pinpoint the failing component, and provide safe remediation steps. Every alert should answer:
 
-- Khả năng nào đang bị ảnh hưởng?
-- Người dùng hoặc workflow nào không hoàn thành được?
-- Mức độ ảnh hưởng và phạm vi ra sao?
-- Tín hiệu nào chứng minh sự cố?
-- Ai là owner và ai cần được thông báo?
-- Hành động đầu tiên để giảm tác động là gì?
-- Cách xác minh phục hồi và điều kiện đóng incident là gì?
+- Which capability is impacted?
+- Which users or workflows cannot complete?
+- What is the severity and blast radius?
+- Which signals prove the incident?
+- Who is the owner and who must be notified?
+- What is the first action to mitigate impact?
+- How is recovery verified and what are the incident closure criteria?
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xây dựng service map cho Backstage portal và các dependency.
-2. Chọn SLI/SLO theo trải nghiệm người dùng và khả năng nền tảng.
-3. Thiết kế cảnh báo cho Catalog, Scaffolder, TechDocs, plugin, SCM/CI/CD integration, identity và portal runtime.
-4. Viết rule dựa trên error rate, latency, saturation, freshness và workflow outcome.
-5. Thiết lập severity, ownership, routing, deduplication và escalation.
-6. Viết runbook có trigger, triage, mitigation, recovery và verification.
-7. Kiểm thử alert bằng synthetic probe và failure drill trong môi trường lab.
-8. Giảm alert fatigue, bảo vệ dữ liệu telemetry và cải thiện runbook từ incident thực tế.
+1. Build a service map for the Backstage portal and its dependencies.
+2. Select SLIs/SLOs aligned with user experience and platform capabilities.
+3. Design alerts for Catalog, Scaffolder, TechDocs, plugins, SCM/CI/CD integrations, identity, and portal runtime.
+4. Write rules based on error rate, latency, saturation, freshness, and workflow outcomes.
+5. Configure severity, ownership, routing, deduplication, and escalation.
+6. Write runbooks covering triggers, triage, mitigation, recovery, and verification.
+7. Test alerts using synthetic probes and failure drills in a lab environment.
+8. Reduce alert fatigue, protect telemetry data, and improve runbooks from real incidents.
 
-**Nguyên tắc:** cảnh báo theo tác động và triệu chứng có thể hành động; dashboard dùng để điều tra; runbook dẫn tới hành động và xác minh. Không tạo cảnh báo chỉ vì một metric thay đổi nếu không có ý nghĩa vận hành.
+**Principle:** alert on user impact and actionable symptoms; use dashboards for investigation; let runbooks guide action and verification. Do not create alerts merely because a metric moves if it carries no operational meaning.
 
-## 2. Bản đồ khả năng và dependency
+## 2. Capability and Dependency Map
 
-Trước khi viết alert, lập bản đồ những phần mà developer portal cung cấp và các hệ thống phụ thuộc.
+Before writing alerts, map what the developer portal provides and which systems it depends on.
 
-| Khả năng | Thành phần Backstage thường liên quan | Dependency bên ngoài | Tác động khi lỗi |
+| Capability | Typical Backstage components | External dependencies | Impact when failing |
 |---|---|---|---|
-| Portal UI | Frontend, backend proxy, routing | Browser, ingress, DNS, TLS | Người dùng không truy cập hoặc thao tác được |
-| Software Catalog | Catalog backend, providers, processors | SCM, database, identity source | Service/owner/relations stale hoặc không tìm thấy |
-| Software Templates | Scaffolder backend, task workers, actions | SCM, CI/CD, cloud, secret manager | Không tạo được service hoặc resource |
-| TechDocs | TechDocs backend, generator/publisher | SCM, object storage, search | Tài liệu không build hoặc không hiển thị |
-| Search | Search backend, collators, index | Catalog, TechDocs, search engine | Không tìm thấy service/tài liệu |
-| Plugin | Frontend extension, backend plugin | Plugin API, internal services | Một chức năng cụ thể lỗi |
-| SCM integration | Integration config/provider | GitHub/GitLab/Bitbucket | Discovery, fetch hoặc scaffolding lỗi |
-| CI/CD integration | Plugin/backend proxy | CI system, webhook/API | Trạng thái pipeline không cập nhật |
-| Identity/permissions | Auth providers, permission framework | IdP, group/role source | Login hoặc quyền truy cập sai |
-| Runtime | Node.js process, database pool, cache | Kubernetes/VM, network, database | Portal chậm, crash hoặc mất khả năng phục vụ |
+| Portal UI | Frontend, backend proxy, routing | Browsers, ingress, DNS, TLS | Users cannot access or interact |
+| Software Catalog | Catalog backend, providers, processors | SCM, database, identity source | Services/owners/relations stale or missing |
+| Software Templates | Scaffolder backend, task workers, actions | SCM, CI/CD, cloud, secret manager | Unable to scaffold services or resources |
+| TechDocs | TechDocs backend, generator/publisher | SCM, object storage, search | Documentation fails to build or render |
+| Search | Search backend, collators, index | Catalog, TechDocs, search engine | Services/docs cannot be found |
+| Plugins | Frontend extensions, backend plugins | Plugin APIs, internal services | Specific feature fails |
+| SCM integration | Integration configs/providers | GitHub/GitLab/Bitbucket | Discovery, fetch, or scaffolding fails |
+| CI/CD integration | Plugins/backend proxies | CI systems, webhooks/APIs | Pipeline status stops updating |
+| Identity/permissions | Auth providers, permission framework | IdP, group/role sources | Broken logins or wrong access permissions |
+| Runtime | Node.js processes, DB pools, caches | Kubernetes/VMs, network, database | Portal slow, crashing, or unavailable |
 
-Một khả năng có thể phụ thuộc nhiều service. Ví dụ Catalog discovery cần credential SCM, provider scheduler, GitHub API, Catalog processing và database. Alert “Catalog sync failed” nên giúp xác định bước nào lỗi thay vì chỉ thông báo chung chung.
+One capability can depend on multiple services. For example, Catalog discovery needs SCM credentials, a provider scheduler, GitHub API, Catalog processing, and the database. A "Catalog sync failed" alert should help identify which step failed rather than issuing a vague notice.
 
-### 2.1. Vẽ critical path
+### 2.1. Mapping the Critical Path
 
-Ví dụ hành trình tạo service:
+Example service-creation journey:
 
 ~~~mermaid
 flowchart LR
@@ -67,121 +67,121 @@ flowchart LR
     K --> L["TechDocs"]
 ~~~
 
-Khi workflow lỗi, runbook phải chỉ ra critical path và điểm cần kiểm tra. Không quy mọi lỗi về frontend nếu request đã tới backend và thất bại ở SCM API.
+When a workflow fails, the runbook must identify the critical path and checkpoints. Do not blame the frontend if the request reached the backend and failed at the SCM API.
 
-### 2.2. Xác định service owner
+### 2.2. Identifying Service Owners
 
-Mỗi capability cần có owner kỹ thuật và escalation path. Catalog owner có thể khác owner của identity provider hoặc GitHub integration. Dùng Catalog ownership metadata để liên kết service, nhưng phải có fallback khi chính Catalog đang lỗi.
+Every capability needs a technical owner and escalation path. The Catalog owner may differ from the identity provider or GitHub integration owner. Use Catalog ownership metadata to link services, while keeping fallback contacts outside the portal for when the Catalog itself is down.
 
-## 3. Phân biệt metrics, logs, traces và synthetic checks
+## 3. Distinguishing Metrics, Logs, Traces, and Synthetic Checks
 
-| Loại telemetry | Dùng để trả lời | Ví dụ |
+| Telemetry type | Answers | Examples |
 |---|---|---|
-| Metrics | Vấn đề xảy ra bao nhiêu, kéo dài bao lâu, mức độ lớn thế nào? | Request rate, error ratio, p95 latency, queue depth |
-| Logs | Request/task cụ thể thất bại vì sao? | Provider error, task step failure, API response |
-| Traces | Request đi qua những service nào và chậm ở đâu? | UI → backend → plugin proxy → SCM API |
-| Synthetic checks | Một hành trình quan trọng có thực sự hoàn thành không? | Login, tìm entity, mở TechDocs, tạo template thử nghiệm |
-| Events/audit | Ai thay đổi gì và khi nào? | Permission update, provider config change, template execution |
+| Metrics | How often, how long, and how large is the problem? | Request rate, error ratio, p95 latency, queue depth |
+| Logs | Why did a specific request/task fail? | Provider errors, task step failures, API responses |
+| Traces | Which services did a request traverse and where was it slow? | UI → backend → plugin proxy → SCM API |
+| Synthetic checks | Do critical journeys actually complete? | Login, search entity, open TechDocs, run test template |
+| Events/audit | Who changed what and when? | Permission updates, provider config changes, template runs |
 
-Không dùng một loại telemetry thay thế tất cả. Metrics phát hiện nhanh; logs/traces hỗ trợ chẩn đoán; synthetic checks chứng minh journey; audit cho biết thay đổi vận hành.
+Do not substitute one telemetry type for all others. Metrics detect quickly; logs/traces aid diagnosis; synthetic checks prove journeys; audit logs track operational changes.
 
-### 3.1. Correlation identifiers
+### 3.1. Correlation Identifiers
 
-Dùng request ID, trace ID, task ID, entity ref và release/config revision để nối các tín hiệu. Những identifier chi tiết phù hợp với log/trace; không đưa user ID, token hoặc request ID có cardinality cao vào metric labels.
+Use request ID, trace ID, task ID, entity ref, and release/config revision to link signals. Detailed identifiers belong in logs/traces; never put high-cardinality user IDs, tokens, or request IDs into metric labels.
 
-## 4. Xây dựng SLI và SLO cho portal
+## 4. Defining SLIs and SLOs for the Portal
 
-SLI là phép đo chất lượng dịch vụ; SLO là mục tiêu cần đạt trong một khoảng thời gian. Chọn SLI phản ánh điều người dùng cần hoàn thành.
+An SLI measures service quality; an SLO sets the target over a time window. Choose SLIs reflecting what users need to accomplish.
 
-| SLI | Cách đo | Ví dụ SLO minh họa |
+| SLI | How to measure | Illustrative SLO example |
 |---|---|---|
-| Portal availability | Request hợp lệ tới UI/API nhận phản hồi thành công | 99,9% trong 30 ngày |
-| API latency | p95/p99 theo route quan trọng | p95 dưới 500 ms cho route nội bộ đã xác định |
-| Catalog freshness | Tuổi của dữ liệu source-to-entity | 95% entity critical cập nhật trong 60 phút |
-| Catalog query success | Tỷ lệ truy vấn entity thành công | 99,5% |
-| Scaffolder success | Tỷ lệ task hoàn thành hợp lệ | 98% task đủ điều kiện |
-| TechDocs availability | Tỷ lệ trang docs được tải thành công | 99,5% |
-| Search success | Tỷ lệ truy vấn trả kết quả phù hợp theo tiêu chí | Theo baseline và relevance review |
-| Login success | Tỷ lệ login hợp lệ thành công | Theo SLO identity của tổ chức |
+| Portal availability | Valid UI/API requests receiving successful responses | 99.9% over 30 days |
+| API latency | p95/p99 across critical routes | p95 under 500 ms for defined internal routes |
+| Catalog freshness | Source-to-entity data age | 95% of critical entities updated within 60 minutes |
+| Catalog query success | Successful entity query ratio | 99.5% |
+| Scaffolder success | Ratio of eligible tasks completing validly | 98% of eligible tasks |
+| TechDocs availability | Ratio of docs pages loading successfully | 99.5% |
+| Search success | Queries returning relevant results per criteria | Per baseline and relevance reviews |
+| Login success | Valid logins completing successfully | Aligned with the organization's identity SLO |
 
-Các con số chỉ là ví dụ khởi đầu. Chọn mục tiêu dựa trên baseline, criticality, giờ hỗ trợ, dependency và cam kết nội bộ. Không coi một ngưỡng mẫu là SLO mặc định của Backstage.
+These numbers are starting examples. Pick targets from baselines, criticality, support hours, dependencies, and internal commitments. Do not treat sample thresholds as Backstage default SLOs.
 
-### 4.1. Chọn denominator chính xác
+### 4.1. Choosing Accurate Denominators
 
-Ví dụ availability không nên tính cả request bị client hủy trước khi tới backend nếu không phản ánh lỗi server. Scaffolder success không nên coi task bị user chủ động hủy là lỗi nền tảng. Catalog freshness cần xác định entity nào thuộc scope và timestamp nào đại diện cho source update/processing completion.
+Availability should exclude client-aborted requests before reaching the backend if they do not reflect server faults. Scaffolder success should not count user-cancelled tasks as platform failures. Catalog freshness must specify which entities are in scope and which timestamps mark source updates and processing completion.
 
-### 4.2. SLO theo khả năng
+### 4.2. Per-Capability SLOs
 
-Portal có thể đạt availability tổng thể nhưng một plugin quan trọng không đạt SLO. Thiết lập SLO cho các capability quan trọng và SLI tổng hợp để có cái nhìn toàn portal. Không tạo quá nhiều SLO nhỏ đến mức không thể duy trì.
+The portal can meet overall availability while a critical plugin misses its SLO. Define SLOs for core capabilities alongside composite SLIs for a portal-wide view. Avoid creating so many granular SLOs that maintaining them becomes unmanageable.
 
-## 5. Alert theo triệu chứng và error budget
+## 5. Alerting on Symptoms and Error Budgets
 
-Cảnh báo nên ưu tiên triệu chứng ảnh hưởng người dùng:
+Prioritize user-impacting symptoms:
 
-- Tỷ lệ request lỗi tăng.
-- Latency vượt ngưỡng đủ lâu.
-- Journey quan trọng không hoàn thành.
-- Catalog freshness vượt ngưỡng.
-- Scaffolder task thất bại tăng.
-- TechDocs không thể publish hoặc tải.
-- Login/authorization thất bại trên diện rộng.
-- Dependency saturation làm mất khả năng phục vụ.
+- Rising request error ratio.
+- Sustained latency above threshold.
+- Critical journeys failing to complete.
+- Catalog freshness exceeding limits.
+- Rising Scaffolder task failures.
+- TechDocs unable to publish or load.
+- Widespread login/authorization failures.
+- Dependency saturation causing loss of serving capacity.
 
-Error budget thể hiện mức lỗi còn được phép trong SLO window. Khi burn rate cao, ưu tiên khôi phục độ tin cậy và giảm thay đổi rủi ro. Alert burn rate nhanh có thể báo sự cố trước khi toàn bộ error budget bị tiêu thụ.
+An error budget represents allowable failures within an SLO window. When burn rate is high, prioritize reliability restoration and freeze risky changes. Fast burn-rate alerts can catch outages before the entire error budget is exhausted.
 
-### 5.1. Burn rate
+### 5.1. Burn Rate
 
-Burn rate = error rate thực tế / error budget error rate cho cùng SLO. Dùng nhiều cửa sổ thời gian để phát hiện cả sự cố nhanh và sự cố kéo dài. Chọn cửa sổ/threshold theo traffic và policy; tránh cảnh báo từ một spike ngắn không ảnh hưởng đáng kể.
+Burn rate = actual error rate / error budget error rate for the same SLO. Combine multiple time windows to detect both sudden outages and slow leaks. Choose windows and thresholds based on traffic and policy; avoid firing on brief non-impactful spikes.
 
-### 5.2. Alert không đồng nghĩa incident
+### 5.2. Alerts Do Not Equal Incidents
 
-Một cảnh báo có thể là tín hiệu cần điều tra, nhưng incident cần đánh giá impact, severity và response owner. Alert rule nên mô tả symptom, threshold, duration và link runbook; on-call xác nhận phạm vi và mở incident theo policy.
+An alert signals something requiring investigation, whereas an incident requires assessing impact, severity, and a response owner. Alert rules should specify symptom, threshold, duration, and runbook link; on-call engineers confirm scope and open incidents per policy.
 
-## 6. Thiết kế severity và routing
+## 6. Designing Severity and Routing
 
-Một hệ thống severity rõ giúp người trực biết mức độ khẩn cấp.
+A clear severity scheme tells responders how urgent the issue is.
 
-| Severity | Mức ảnh hưởng | Ví dụ | Phản ứng |
+| Severity | Impact | Examples | Response |
 |---|---|---|---|
-| SEV1 / Critical | Portal hoặc capability critical ngừng trên diện rộng, có rủi ro bảo mật/dữ liệu nghiêm trọng | Login toàn hệ thống hỏng, permission bypass, mất dữ liệu Catalog | Paging ngay, incident commander, ưu tiên mitigation |
-| SEV2 / High | Nhiều team không hoàn thành workflow quan trọng | Scaffolder hỏng cho phần lớn service template | Paging/on-call theo policy, cập nhật stakeholder |
-| SEV3 / Medium | Một capability suy giảm, có workaround | TechDocs build chậm, một provider sync trễ | Ticket/notification và xử lý trong giờ hỗ trợ |
-| SEV4 / Low | Vấn đề nhỏ hoặc không ảnh hưởng trực tiếp | Một repository metadata warning | Theo dõi backlog, xử lý theo lịch |
+| SEV1 / Critical | Portal or critical capability broadly down, or severe security/data risk | Portal-wide login broken, permission bypass, Catalog data loss | Immediate page, incident commander, prioritize mitigation |
+| SEV2 / High | Multiple teams blocked on critical workflows | Scaffolder broken for most service templates | Page/on-call per policy, stakeholder updates |
+| SEV3 / Medium | Single capability degraded with workaround | Slow TechDocs builds, single provider sync delayed | Ticket/notification handled during support hours |
+| SEV4 / Low | Minor issue without direct workflow impact | Single repository metadata warning | Track in backlog, fix on schedule |
 
-Severity cần căn cứ blast radius, criticality, duration, workaround và risk. Một lỗi chỉ ảnh hưởng một plugin nhưng plugin đó dùng cho thao tác production-critical có thể cần severity cao hơn lỗi diện rộng nhưng không ảnh hưởng công việc.
+Severity depends on blast radius, criticality, duration, workarounds, and risk. A bug affecting only one plugin that handles production-critical actions may warrant higher severity than a broad issue with negligible impact.
 
 ### 6.1. Routing
 
 - Catalog alerts → Catalog/platform catalog owner.
 - Scaffolder alerts → Developer experience/platform automation owner.
 - TechDocs alerts → Documentation platform owner.
-- SCM/CI/CD integration alerts → Integration owner và SCM/CI owner khi dependency lỗi.
+- SCM/CI/CD integration alerts → Integration owner and SCM/CI owner when the external dependency fails.
 - Identity/permission alerts → Identity/security on-call.
 - Runtime/database alerts → Platform infrastructure/SRE.
-- Security/privacy alert → Security incident process.
+- Security/privacy alerts → Security incident process.
 
-Mỗi alert cần fallback route nếu owner chính không phản hồi. Không phụ thuộc duy nhất vào link Catalog owner khi Catalog đang không truy cập được; duy trì contact map/runbook ngoài portal.
+Every alert needs a fallback route if the primary owner does not respond. Never rely solely on Catalog owner links when the Catalog is unreachable; maintain contact maps/runbooks outside the portal.
 
-### 6.2. Deduplication và grouping
+### 6.2. Deduplication and Grouping
 
-Gom alert theo capability, provider, environment hoặc incident ID. Tránh một lỗi GitHub API tạo hàng trăm alert giống nhau cho từng repository. Giữ thông tin repository/entity cụ thể trong annotations/logs, còn alert group theo nguyên nhân chung.
+Group alerts by capability, provider, environment, or incident ID. Prevent one GitHub API outage from firing hundreds of identical per-repository alerts. Keep repository/entity specifics in annotations/logs while grouping alerts around the shared cause.
 
-## 7. Chuẩn hóa nội dung một alert
+## 7. Standardizing Alert Payloads
 
-Mỗi alert nên có:
+Every alert should include:
 
-- Tên mô tả symptom và capability.
-- Severity và environment.
-- Summary ngắn, không suy đoán nguyên nhân.
-- Description gồm metric/query, threshold, duration và impact.
-- Owner/team và escalation route.
-- Runbook URL hoặc mã runbook.
-- Dashboard và log/trace query.
-- Entity/service/provider identifier phù hợp.
-- Điều kiện resolve/clear.
-- Link incident/change nếu có.
+- Name describing the symptom and capability.
+- Severity and environment.
+- Short summary without speculating on root cause.
+- Description stating metric/query, threshold, duration, and impact.
+- Owner/team and escalation route.
+- Runbook URL or runbook ID.
+- Dashboard and log/trace query links.
+- Relevant entity/service/provider identifier.
+- Resolve/clear condition.
+- Link to related incident/change if any.
 
-Ví dụ annotation:
+Example annotations:
 
 ~~~yaml
 labels:
@@ -195,280 +195,280 @@ annotations:
   dashboard_url: "https://grafana.example.internal/d/backstage-catalog"
 ~~~
 
-Tên label, routing key và URL là ví dụ. Thay bằng quy ước alerting của tổ chức.
+Label names, routing keys, and URLs are examples. Replace them with your organization's alerting conventions.
 
-## 8. Cảnh báo Software Catalog
+## 8. Software Catalog Alerts
 
-Catalog cần quan sát cả query path lẫn data ingestion path.
+The Catalog needs monitoring on both the query path and the data ingestion path.
 
-### 8.1. Các tín hiệu quan trọng
+### 8.1. Key Signals
 
-| Tín hiệu | Phát hiện |
+| Signal | Detects |
 |---|---|
-| Entity query error ratio | Developer không tìm hoặc mở entity được |
-| Catalog API latency | Trang entity/list chậm |
-| Provider run failure | Discovery từ SCM thất bại |
-| Provider schedule lag | Provider không chạy đúng lịch |
-| Catalog processing error | Descriptor không parse/validate được |
-| Entity freshness age | Metadata stale so với source |
-| Unresolved owner references | Ownership relation không resolve |
-| Location count anomaly | Nguồn catalog tăng/giảm bất thường |
-| Duplicate entity refs | Nhiều source khai báo cùng identity |
-| Database pool saturation | Catalog query/processing bị nghẽn |
+| Entity query error ratio | Developers cannot search or open entities |
+| Catalog API latency | Slow entity/list pages |
+| Provider run failures | SCM discovery failures |
+| Provider schedule lag | Providers not running on schedule |
+| Catalog processing errors | Descriptors failing parse/validation |
+| Entity freshness age | Metadata stale relative to source |
+| Unresolved owner references | Broken ownership relations |
+| Location count anomalies | Unexpected jumps or drops in catalog sources |
+| Duplicate entity refs | Multiple sources declaring the same identity |
+| Database pool saturation | Catalog queries/processing throttled |
 
-### 8.2. Phân biệt discovery và processing
+### 8.2. Separating Discovery and Processing
 
-Provider discovery tìm repository/location. Catalog processing fetch descriptor, validate schema và resolve references. Hai giai đoạn có lịch và trạng thái khác nhau. Nếu repository mới không xuất hiện, điều tra provider, credential, filter, branch và path. Nếu location có nhưng entity processing error, điều tra descriptor, processor và owner/System references.
+Provider discovery locates repositories/locations. Catalog processing fetches descriptors, validates schemas, and resolves references. Both phases have separate schedules and states. If a new repository does not appear, inspect providers, credentials, filters, branches, and paths. If the location exists yet entity processing errors appear, inspect descriptors, processors, and owner/System references.
 
-### 8.3. Runbook: Catalog freshness vượt ngưỡng
+### 8.3. Runbook: Catalog Freshness Exceeding Threshold
 
-**Trigger:** entity critical không được cập nhật trong thời gian mục tiêu hoặc provider không có lần chạy thành công gần đây.
+**Trigger:** critical entities have not updated within target time or a provider has no recent successful run.
 
 **Triage:**
 
-1. Xác định phạm vi: một entity, một provider hay toàn Catalog.
-2. Kiểm tra provider last-run, duration, schedule lag và error.
-3. Kiểm tra SCM status, credential, rate limit và network.
-4. Xác minh repository, branch, descriptor path và commit.
-5. Kiểm tra Catalog Location và processing errors.
-6. Kiểm tra owner/System entity có tồn tại.
-7. Xem database pool, queue/backlog và backend health.
+1. Scope the issue: one entity, one provider, or the entire Catalog.
+2. Check provider last-run, duration, schedule lag, and errors.
+3. Check SCM status, credentials, rate limits, and network.
+4. Verify repository, branch, descriptor path, and commit.
+5. Inspect Catalog Locations and processing errors.
+6. Confirm owner/System entities exist.
+7. Check database pool, queue/backlog, and backend health.
 
 **Mitigation:**
 
-- Nếu credential hết hạn, rotate theo runbook SCM và rollout backend.
-- Nếu provider filter sai, sửa config qua review và deploy.
-- Nếu descriptor lỗi, sửa source YAML và refresh location.
-- Nếu rate limit, giảm scan scope/frequency và tôn trọng reset time.
-- Nếu backlog lớn, xử lý capacity/queue theo giới hạn an toàn.
+- If credentials expired, rotate per the SCM runbook and roll out the backend.
+- If provider filters are wrong, fix config via review and deploy.
+- If a descriptor is broken, fix the source YAML and refresh the location.
+- If rate-limited, narrow scan scope/frequency and honor reset times.
+- If backlogged, manage capacity/queues within safe bounds.
 
 **Verification:**
 
-- Provider run thành công.
-- Repository/location được phát hiện.
-- Entity processing hoàn tất.
-- Metadata khớp commit source.
+- Provider run succeeds.
+- Repository/location is discovered.
+- Entity processing completes.
+- Metadata matches the source commit.
 - Owner/System relations resolve.
-- Freshness age giảm về trong mục tiêu.
+- Freshness age drops back within target.
 
-Không xóa entity/location hàng loạt để ép Catalog đồng bộ.
+Never delete entities/locations in bulk to force Catalog synchronization.
 
-## 9. Cảnh báo Software Templates và Scaffolder
+## 9. Software Templates and Scaffolder Alerts
 
-Scaffolder là workflow nhiều bước, có thể gọi SCM, CI/CD, cloud, secret manager và custom actions. Chỉ nhìn HTTP response của Scaffolder API sẽ không đủ; cần quan sát task lifecycle và từng step.
+Scaffolder is a multi-step workflow that can invoke SCM, CI/CD, cloud, secret managers, and custom actions. Watching only HTTP responses from the Scaffolder API is insufficient; observe the task lifecycle and individual steps.
 
-### 9.1. Tín hiệu
+### 9.1. Signals
 
-- Task success/failure/cancel rate.
+- Task success/failure/cancel rates.
 - Task duration p50/p95.
-- Queue depth và oldest task age.
-- Step failure theo action ID.
-- SCM repository creation failure.
-- CI/CD bootstrap failure.
-- Cloud provisioning failure.
-- Secret lookup/permission error.
-- Retry count và duplicate resource creation.
-- Task stuck hoặc không có heartbeat/progress.
+- Queue depth and oldest task age.
+- Step failures by action ID.
+- SCM repository creation failures.
+- CI/CD bootstrap failures.
+- Cloud provisioning failures.
+- Secret lookup/permission errors.
+- Retry counts and duplicate resource creation.
+- Stuck tasks or missing heartbeats/progress.
 
-Không giả định tất cả metric này có sẵn mặc định. Có thể cần instrument task events, action wrapper hoặc log-based metrics theo phiên bản Backstage.
+Do not assume all these metrics exist out of the box. You may need to instrument task events, action wrappers, or log-based metrics depending on your Backstage version.
 
-### 9.2. Runbook: Scaffolder task failure tăng
+### 9.2. Runbook: Rising Scaffolder Task Failures
 
-**Trigger:** tỷ lệ task thất bại vượt baseline hoặc một action critical lỗi liên tục.
+**Trigger:** task failure rate exceeds baseline or a critical action fails continuously.
 
 **Triage:**
 
-1. Xác định template name/version, task ID và step/action thất bại.
-2. Phân biệt user input validation với lỗi hệ thống.
-3. Kiểm tra Scaffolder backend logs và task event timeline.
-4. Kiểm tra SCM token/App permission và repository naming/policy.
-5. Kiểm tra CI/CD API, cloud quota, secret manager và network.
-6. Kiểm tra thay đổi template/action gần nhất.
-7. Kiểm tra task retry có tạo resource trùng không.
+1. Identify template name/version, task ID, and failing step/action.
+2. Separate user input validation errors from system errors.
+3. Inspect Scaffolder backend logs and task event timelines.
+4. Check SCM token/App permissions and repository naming/policies.
+5. Check CI/CD APIs, cloud quotas, secret managers, and network.
+6. Inspect recent template/action changes.
+7. Check whether task retries created duplicate resources.
 
 **Mitigation:**
 
-- Tạm dừng template/action bị lỗi nếu có nguy cơ tạo resource sai.
-- Roll back template version hoặc action package theo release policy.
-- Khôi phục credential/permission qua quy trình quản trị.
-- Xử lý task dở dang bằng task ID và idempotency key.
-- Thông báo workaround có kiểm soát cho developer.
+- Pause failing templates/actions if they risk creating broken resources.
+- Roll back template version or action package per release policy.
+- Restore credentials/permissions via administrative procedures.
+- Clean up partial tasks using task IDs and idempotency keys.
+- Communicate a controlled workaround to developers.
 
 **Verification:**
 
-- Một task thử nghiệm hoàn thành từ đầu đến cuối.
-- Repository/resource chỉ được tạo một lần.
-- Catalog descriptor hợp lệ và owner resolve.
-- Pipeline được khởi tạo và trả link đúng.
-- Không có task backlog bất thường.
+- A test task completes end-to-end.
+- Repositories/resources are created exactly once.
+- Catalog descriptor is valid and ownership resolves.
+- Pipeline initializes and returns a valid link.
+- No abnormal task backlog remains.
 
-Không tự động retry mọi task thất bại nếu action có side effect không idempotent.
+Never auto-retry all failed tasks if actions carry non-idempotent side effects.
 
-## 10. Cảnh báo TechDocs
+## 10. TechDocs Alerts
 
-TechDocs có thể thất bại ở bước đọc source, build docs, publish artifact, lưu object storage, indexing hoặc render trang.
+TechDocs can fail during source fetching, docs building, artifact publishing, object storage persistence, indexing, or page rendering.
 
-### 10.1. Tín hiệu
+### 10.1. Signals
 
 - Docs build failure rate.
-- Build duration và queue age.
-- Publish/upload failure.
-- Artifact missing hoặc version mismatch.
-- Object storage latency/error.
+- Build duration and queue age.
+- Publish/upload failures.
+- Missing artifacts or version mismatches.
+- Object storage latency/errors.
 - Search indexing lag.
-- Docs page load error/latency.
-- Repository source fetch failure.
+- Docs page load errors/latency.
+- Repository source fetch failures.
 
-### 10.2. Runbook: TechDocs build hoặc publish lỗi
+### 10.2. Runbook: TechDocs Build or Publish Failure
 
 **Triage:**
 
-1. Xác định entity ref, repository, docs path và commit.
-2. Xác định lỗi xảy ra ở fetch, generator, plugin, publish hay render.
-3. Kiểm tra mkdocs.yml, dependencies và plugin version.
-4. Kiểm tra builder image/toolchain.
-5. Kiểm tra object storage permission/quota/network.
-6. Kiểm tra artifact path và cache.
-7. Kiểm tra TechDocs backend logs và build output đã redact.
+1. Identify `entityRef`, repository, docs path, and commit.
+2. Pinpoint whether the error occurred during fetch, generator, plugin, publish, or render.
+3. Check `mkdocs.yml`, dependencies, and plugin versions.
+4. Inspect the builder image/toolchain.
+5. Check object storage permissions/quotas/network.
+6. Check artifact paths and caches.
+7. Inspect TechDocs backend logs and redacted build output.
 
 **Mitigation:**
 
-- Khôi phục dependency/plugin version tương thích.
-- Sửa docs config qua pull request.
-- Khôi phục storage permission hoặc quota.
-- Rebuild một entity trước khi chạy hàng loạt.
-- Giữ bản docs cuối cùng còn hợp lệ nếu policy cho phép.
+- Restore compatible dependency/plugin versions.
+- Fix docs config via pull request.
+- Restore storage permissions or quotas.
+- Rebuild a single entity before triggering bulk runs.
+- Retain the last valid docs version if policy permits.
 
 **Verification:**
 
-- Build hoàn tất với commit dự kiến.
-- Artifact được publish và đọc được.
-- Entity link mở đúng tài liệu.
-- Search index cập nhật theo policy.
-- Không lộ nội dung private trong public docs.
+- Build completes on the expected commit.
+- Artifact publishes and is readable.
+- Entity link opens the right documentation.
+- Search index updates per policy.
+- Private content is not exposed in public docs.
 
-Nếu chỉ một repository lỗi build, không paging toàn platform trừ khi lỗi chỉ ra regression ở builder dùng chung.
+If only one repository fails to build, do not page the whole platform team unless the error points to a shared builder regression.
 
-## 11. Cảnh báo Search và discoverability
+## 11. Search and Discoverability Alerts
 
-Search phụ thuộc vào collator, index backend, dữ liệu Catalog/TechDocs và query API.
+Search depends on collators, the index backend, Catalog/TechDocs data, and the query API.
 
-Tín hiệu cần theo dõi:
+Signals to monitor:
 
-- Search request error ratio và latency.
-- Indexing/collation job failure.
-- Index freshness hoặc lag.
-- Document count bất thường.
-- Search zero-result rate theo query class.
+- Search request error ratio and latency.
+- Indexing/collation job failures.
+- Index freshness or lag.
+- Abnormal document counts.
+- Search zero-result rate by query class.
 - Backend/search engine saturation.
 
-### Runbook: Search không trả kết quả mới
+### Runbook: Search Missing New Results
 
-1. Xác định query và loại entity/document bị thiếu.
-2. Kiểm tra entity có tồn tại trong Catalog không.
-3. Kiểm tra collator source và lần chạy gần nhất.
-4. Kiểm tra indexer/search backend và queue.
-5. Kiểm tra filter, permission và document visibility.
-6. Reindex phạm vi nhỏ trước khi chạy toàn bộ.
-7. Xác minh kết quả không làm lộ tài liệu private.
+1. Identify the query and missing entity/document type.
+2. Verify the entity exists in the Catalog.
+3. Check the collator source and most recent run.
+4. Check the indexer/search backend and queue.
+5. Check filters, permissions, and document visibility.
+6. Reindex a narrow scope before reindexing everything.
+7. Confirm results do not leak private documents.
 
-Zero-result không phải lúc nào cũng là lỗi. Phân biệt query không có kết quả hợp lệ với dữ liệu bị mất khỏi index.
+Zero results is not always an error. Distinguish valid empty queries from data missing from the index.
 
-## 12. Cảnh báo plugin và tích hợp DevOps
+## 12. Plugin and DevOps Integration Alerts
 
-Plugin có thể có frontend route, backend plugin, proxy và external API. Một plugin lỗi không nhất thiết làm toàn portal ngừng hoạt động.
+Plugins can span frontend routes, backend plugins, proxies, and external APIs. One broken plugin should not bring down the entire portal.
 
-### 12.1. Tín hiệu
+### 12.1. Signals
 
 - Plugin route/API error ratio.
 - External dependency latency.
-- Proxy timeout và connection error.
-- Webhook delivery lag/failure.
-- API quota/rate limit.
-- Data freshness của trạng thái build/deploy.
+- Proxy timeouts and connection errors.
+- Webhook delivery lag/failures.
+- API quotas/rate limits.
+- Data freshness of build/deployment status.
 - Plugin-specific task/job failures.
-- Frontend JavaScript error theo release/browser.
+- Frontend JavaScript errors by release/browser.
 
-### 12.2. Runbook: Plugin không hiển thị trạng thái CI/CD
+### 12.2. Runbook: Plugin Fails to Display CI/CD Status
 
-1. Xác định plugin, entity/service và CI project.
-2. Kiểm tra entity annotation/project mapping.
-3. Kiểm tra backend proxy route và URL config.
-4. Kiểm tra credential, scope và external API status.
-5. Kiểm tra webhook delivery hoặc polling schedule.
-6. Kiểm tra response schema/API version.
-7. Xác định lỗi có ảnh hưởng một project hay toàn integration.
+1. Identify the plugin, entity/service, and CI project.
+2. Check entity annotations/project mappings.
+3. Check backend proxy routes and URL configs.
+4. Check credentials, scopes, and external API status.
+5. Check webhook delivery or polling schedules.
+6. Check response schemas/API versions.
+7. Determine if the failure affects one project or the whole integration.
 
-Mitigation có thể là khôi phục mapping, credential hoặc API config; giảm polling; dùng link trực tiếp tới CI system trong lúc plugin phục hồi. Không giả lập trạng thái build thành công khi integration không lấy được dữ liệu.
+Mitigations include restoring mappings, credentials, or API configs; reducing polling; or offering direct links to the CI system while the plugin recovers. Never fabricate successful build statuses when an integration cannot fetch data.
 
-Verification cần chứng minh plugin hiển thị đúng pipeline/build ID và timestamp mới nhất, đồng thời không truy cập vượt quyền người dùng.
+Verification must confirm the plugin displays the right pipeline/build ID and latest timestamp without exceeding user permissions.
 
-## 13. Cảnh báo Identity và Permission
+## 13. Identity and Permission Alerts
 
-Identity failure có thể ảnh hưởng toàn portal và có rủi ro bảo mật. Tách login availability khỏi authorization correctness.
+Identity failures can affect the entire portal and introduce security risks. Separate login availability from authorization correctness.
 
-### 13.1. Tín hiệu
+### 13.1. Signals
 
-- Login success/failure rate.
-- OIDC/SAML callback error.
-- Token exchange/refresh failure.
+- Login success/failure rates.
+- OIDC/SAML callback errors.
+- Token exchange/refresh failures.
 - Group sync lag.
-- Permission evaluation error/latency.
-- Unexpected deny spike.
-- Unexpected allow/policy bypass signal.
-- Session/cookie validation error.
+- Permission evaluation errors/latency.
+- Unexpected deny spikes.
+- Unexpected allow/policy bypass signals.
+- Session/cookie validation errors.
 
-### 13.2. Runbook: Login failure tăng
+### 13.2. Runbook: Rising Login Failures
 
-1. Xác định IdP và phạm vi user/tenant/region.
-2. Kiểm tra callback URL, certificate, client configuration và clock.
-3. Kiểm tra IdP status, DNS/network và token endpoint.
-4. Kiểm tra backend auth logs đã redact.
-5. Kiểm tra thay đổi gần nhất ở auth provider/config.
-6. Dùng account test được phê duyệt để xác minh.
-7. Nếu cần, bật phương án đăng nhập dự phòng đã được security phê duyệt.
+1. Identify the IdP and affected user/tenant/region scope.
+2. Check callback URLs, certificates, client config, and clocks.
+3. Check IdP status, DNS/network, and token endpoints.
+4. Inspect redacted backend auth logs.
+5. Review recent auth provider/config changes.
+6. Verify using an approved test account.
+7. If needed, enable a security-approved fallback login method.
 
-Không tắt authentication hoặc permission policy để khôi phục nhanh. Không ghi access token, refresh token, session cookie hoặc assertion vào log.
+Never disable authentication or permission policies for quick recovery. Never log access tokens, refresh tokens, session cookies, or assertions.
 
-### 13.3. Runbook: Permission sai
+### 13.3. Runbook: Incorrect Permissions
 
-Nếu người dùng bị deny bất thường, kiểm tra identity/group sync, policy condition, resource reference và plugin permission integration. Nếu phát hiện truy cập trái phép, xử lý theo security incident process, preserve audit evidence và thu hồi session/credential khi được chỉ định.
+If users hit unexpected denials, inspect identity/group sync, policy conditions, resource references, and plugin permission integrations. If unauthorized access is detected, follow the security incident process, preserve audit evidence, and revoke sessions/credentials as directed.
 
-## 14. Cảnh báo portal runtime và database
+## 14. Portal Runtime and Database Alerts
 
-Quan sát backend/frontend runtime, container/VM, database và network.
+Monitor backend/frontend runtimes, containers/VMs, databases, and networks.
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Process restart/OOM | Runtime mất ổn định |
-| CPU throttling | Request xử lý chậm do thiếu CPU |
-| Heap/GC pressure | Node.js memory pressure và latency |
-| Event loop lag | Backend không xử lý callback kịp |
-| DB pool wait/exhaustion | Request chờ connection |
-| DB query latency/error | Catalog/task/query chậm hoặc lỗi |
-| Cache hit/miss/eviction | Tăng tải lên dependency |
-| Network/DNS/TLS error | Không gọi được SCM/IdP/storage |
-| Disk/object storage saturation | Build/publish hoặc logging bị ảnh hưởng |
+| Process restarts/OOM | Runtime instability |
+| CPU throttling | Requests slowed by CPU starvation |
+| Heap/GC pressure | Node.js memory pressure and latency |
+| Event loop lag | Backend unable to drain callbacks promptly |
+| DB pool wait/exhaustion | Requests queuing for connections |
+| DB query latency/errors | Slow or failing Catalog/task/queries |
+| Cache hits/misses/evictions | Increased downstream dependency load |
+| Network/DNS/TLS errors | Cannot reach SCM/IdP/storage |
+| Disk/object storage saturation | Builds/publishing or logging impacted |
 
-### 14.1. Runbook: API latency tăng
+### 14.1. Runbook: Rising API Latency
 
-1. Xác định route, percentile và environment bị ảnh hưởng.
-2. So sánh request rate, error rate và latency theo backend replica.
-3. Mở trace để tìm span chậm.
-4. Kiểm tra event loop lag, CPU, heap/GC và connection pool.
-5. Kiểm tra database query, cache, SCM/IdP/external API.
-6. Đối chiếu deployment/config change gần nhất.
-7. Scale hoặc rollback theo evidence và capacity policy.
+1. Identify affected routes, percentiles, and environments.
+2. Compare request rates, error rates, and latency across backend replicas.
+3. Open traces to pinpoint slow spans.
+4. Inspect event loop lag, CPU, heap/GC, and connection pools.
+5. Inspect database queries, caches, and SCM/IdP/external APIs.
+6. Cross-check recent deployments/config changes.
+7. Scale or roll back based on evidence and capacity policy.
 
-Không scale backend vô hạn nếu database pool là bottleneck; việc tăng replica có thể làm số connection đồng thời vượt giới hạn database.
+Do not scale the backend indefinitely when the database pool is the bottleneck; adding replicas can push total concurrent connections past database limits.
 
-### 14.2. Readiness và liveness
+### 14.2. Readiness and Liveness
 
-Probe phải phản ánh đúng mục đích. Liveness xác định process cần restart; readiness xác định instance có thể nhận traffic. Không đưa dependency chập chờn vào liveness nếu điều đó khiến toàn bộ Pod restart dây chuyền. Health endpoint và semantics cụ thể phụ thuộc Backstage app/deployment implementation; xác minh route thực tế trước khi cấu hình probe.
+Probes must align with their purpose. Liveness decides when a process needs restarting; readiness decides when an instance can take traffic. Avoid wiring flaky external dependencies into liveness if doing so triggers Pod restart loops. Exact health endpoints and semantics depend on your Backstage app/deployment implementation; verify actual routes before configuring probes.
 
-## 15. Ví dụ Prometheus alert rules
+## 15. Example Prometheus Alert Rules
 
-Ví dụ sau giả định hệ thống đã instrument các metric tương ứng. Tên metric/labels là minh họa, không phải cam kết rằng Backstage phát ra sẵn các metric này.
+The following examples assume your system instruments matching metrics. Metric and label names are illustrative, not a guarantee that Backstage emits them out of the box.
 
 ~~~yaml
 groups:
@@ -529,25 +529,25 @@ groups:
           runbook_url: "https://runbooks.example.internal/backstage/techdocs"
 ~~~
 
-### 15.1. Kiểm tra rule trước khi bật paging
+### 15.1. Validating Rules Before Enabling Paging
 
-- Metric có thực sự được export không?
-- Label và status code có đúng schema instrumentation không?
-- Counter có reset theo process restart đúng cách không?
-- Query có chia cho zero hoặc thiếu series không?
-- Traffic thấp có làm ratio nhiễu không?
-- Alert có fire khi không có data không?
-- Rule có chạy đúng environment và scrape interval không?
+- Are the metrics actually exported?
+- Do labels and status codes match the instrumentation schema?
+- Do counters handle process restarts cleanly?
+- Can queries divide by zero or drop series?
+- Does low traffic make ratios noisy?
+- Does the alert fire or stay silent when data is missing?
+- Does the rule run in the right environment and scrape interval?
 
-Dùng promtool hoặc cơ chế validation của monitoring platform để kiểm tra syntax. Chạy thử query trên dữ liệu lab trước khi route paging production.
+Use `promtool` or your monitoring platform's validation tool to check syntax. Test queries against lab data before routing production pages.
 
-### 15.2. Không có data
+### 15.2. Handling No Data
 
-No data khác zero. Nếu metric biến mất do exporter chết, query có thể trả rỗng và không kích hoạt alert như mong muốn. Tạo alert riêng cho target down, scrape failure hoặc telemetry pipeline failure.
+No data is not zero. If a metric disappears because an exporter crashed, queries may return empty sets and fail to fire as expected. Create dedicated alerts for target down, scrape failures, or telemetry pipeline outages.
 
-## 16. Ví dụ Alertmanager routing
+## 16. Example Alertmanager Routing
 
-Cấu hình minh họa cho grouping và routing theo capability/team:
+Illustrative configuration for grouping and routing by capability/team:
 
 ~~~yaml
 route:
@@ -581,311 +581,311 @@ receivers:
   - name: platform-pager
 ~~~
 
-Đây là skeleton; bổ sung receiver integration, inhibition, mute timing và matcher syntax theo phiên bản Alertmanager. Kiểm tra thứ tự route và continue behavior để tránh alert bị bắt ở route trước mà không tới escalation route dự kiến.
+This is a skeleton; add receiver integrations, inhibition, mute timings, and matcher syntax matching your Alertmanager version. Verify route ordering and `continue` behavior so alerts are not swallowed by an earlier route before reaching intended escalation routes.
 
 ### 16.1. Inhibition
 
-Nếu toàn bộ Backstage backend down, có thể tạo nhiều alert con như Catalog API, Scaffolder API và TechDocs API. Dùng inhibition để giảm noise khi có alert cha đã xác nhận, nhưng không che security alert hoặc dependency issue độc lập.
+If the entire Backstage backend is down, child alerts such as Catalog API, Scaffolder API, and TechDocs API may all fire at once. Use inhibition to suppress noise once a parent alert is active, without silencing security alerts or independent dependency issues.
 
-## 17. Runbook chuẩn cho mọi cảnh báo
+## 17. Standard Runbook Structure for All Alerts
 
-Một runbook nên có cấu trúc thống nhất để người trực không phải tự suy luận khi đang xử lý incident.
+Runbooks should share a consistent structure so on-call responders do not have to guess during an incident.
 
 ### 17.1. Header
 
-- Tên capability và alert.
+- Capability and alert name.
 - Severity, service/environment.
-- Owner chính và fallback.
-- Dashboard, logs, traces và liên kết liên quan.
-- Ngày cập nhật và người review.
-- Preconditions/permission cần thiết.
+- Primary owner and fallback contact.
+- Dashboard, log, trace, and related links.
+- Last updated date and reviewer.
+- Required preconditions/permissions.
 
-### 17.2. Trigger và impact
+### 17.2. Trigger and Impact
 
-Mô tả chính xác điều kiện alert, threshold, duration và người dùng bị ảnh hưởng. Phân biệt triệu chứng đã quan sát với giả thuyết nguyên nhân.
+State the exact alert condition, threshold, duration, and affected users. Separate observed symptoms from hypotheses about root cause.
 
 ### 17.3. Triage
 
-1. Xác nhận alert còn firing và dữ liệu telemetry có mới không.
-2. Xác định blast radius theo user/team/region/capability.
-3. Kiểm tra dependency và thay đổi gần nhất.
-4. Thu thập request/task/entity ID và trace.
-5. Chọn nhánh điều tra theo lỗi.
-6. Ghi incident timeline và decision.
+1. Confirm the alert is still firing and telemetry is fresh.
+2. Determine blast radius by user/team/region/capability.
+3. Check dependencies and recent changes.
+4. Gather request/task/entity IDs and traces.
+5. Follow the matching diagnostic branch.
+6. Log an incident timeline and decisions.
 
 ### 17.4. Mitigation
 
-Nêu hành động có thể giảm impact, người được phép thực hiện, điều kiện trước khi chạy và tác động phụ. Ví dụ disable một template lỗi, giảm provider concurrency hoặc chuyển sang link trực tiếp tới CI system.
+List safe actions that reduce impact, who is authorized to run them, prerequisites, and side effects—such as disabling a broken template, lowering provider concurrency, or directing users to the CI system directly.
 
-Không đặt lệnh destructive hoặc credential trong runbook công khai. Hành động có quyền cao cần approval/audit theo policy.
+Never place destructive commands or credentials in public runbooks. High-privilege actions require policy-mandated approval and auditing.
 
-### 17.5. Recovery và verification
+### 17.5. Recovery and Verification
 
-- Điều kiện dependency đã phục hồi.
-- Synthetic test cần chạy.
-- Metric cần trở về ngưỡng nào và trong bao lâu.
-- Task/queue backlog cần xử lý ra sao.
-- Data consistency cần đối soát thế nào.
-- RTO: ghi thời gian từ lúc phát hiện/khởi tạo response đến khi journey quan trọng thực sự phục hồi; tách detection, triage, mitigation và verification.
-- RPO: ghi mức mất dữ liệu nghiệp vụ có thể chấp nhận; với task hoặc provisioning đã tạo side effect, đối soát theo task ID/idempotency key trước khi retry.
-- Khi nào alert có thể resolve.
-- Ai xác nhận incident đóng.
+- Conditions confirming dependencies have recovered.
+- Synthetic tests to run.
+- Which metrics must return within thresholds and for how long.
+- How task/queue backlogs should be drained.
+- How data consistency should be reconciled.
+- RTO: record elapsed time from detection/response start until critical journeys truly recover; separate detection, triage, mitigation, and verification.
+- RPO: record acceptable business data loss; for tasks or provisioning with side effects, reconcile by task ID/idempotency key before retrying.
+- When the alert can resolve.
+- Who signs off on closing the incident.
 
-### 17.6. Follow-up
+### 17.6. Follow-Up
 
-Ghi root cause, contributing factors, detection gap, thời gian phát hiện/khôi phục, alert quality và action item có owner/deadline. Cập nhật runbook khi bước xử lý đã thay đổi.
+Record root cause, contributing factors, detection gaps, detection/recovery times, alert quality, and action items with owners and deadlines. Update runbooks whenever remediation steps change.
 
-## 18. Synthetic monitoring cho developer journey
+## 18. Synthetic Monitoring for Developer Journeys
 
-Metrics có thể xanh trong khi journey vẫn lỗi do cấu hình hoặc permission. Synthetic checks thực hiện hành động an toàn để kiểm tra outcome.
+Metrics may stay green while user journeys fail due to configuration or permissions. Synthetic checks execute safe actions to verify outcomes.
 
 | Journey | Synthetic check | Guardrail |
 |---|---|---|
-| Login | Account test đăng nhập qua auth flow | Chỉ dùng account test, không ghi token |
-| Catalog search | Tìm entity test đã biết | Không tạo tải lớn hoặc truy vấn dữ liệu nhạy cảm |
-| Entity detail | Mở entity và kiểm tra owner relation | Dùng fixture ổn định |
-| Scaffolder | Chạy template test trong sandbox | Không tạo resource production |
-| TechDocs | Mở trang docs test và kiểm tra nội dung marker | Không truy cập private docs trái quyền |
-| CI/CD plugin | Đọc trạng thái pipeline test | Credential read-only |
-| Permission | Kiểm tra allow/deny test cases | Không dùng account thật để thử bypass |
+| Login | Test account completes auth flow | Use test accounts only, never log tokens |
+| Catalog search | Search for a known test entity | Avoid heavy load or querying sensitive data |
+| Entity detail | Open entity and check owner relation | Use stable fixtures |
+| Scaffolder | Run a sandbox test template | Never create production resources |
+| TechDocs | Open test docs page and verify content marker | Never access private docs without authorization |
+| CI/CD plugin | Read test pipeline status | Read-only credentials |
+| Permissions | Test allow/deny test cases | Never use real accounts to test bypasses |
 
-Synthetic account cần quyền tối thiểu, dữ liệu test riêng và cleanup. Tần suất probe phải đủ phát hiện lỗi nhưng không tạo load hoặc resource trùng.
+Synthetic accounts require minimal permissions, isolated test data, and cleanup. Probe frequency should catch issues promptly without generating excessive load or duplicate resources.
 
-## 19. Alert fatigue và chất lượng cảnh báo
+## 19. Alert Fatigue and Alert Quality
 
-Alert fatigue làm người trực bỏ qua tín hiệu quan trọng. Đánh giá từng alert định kỳ:
+Alert fatigue causes responders to ignore critical signals. Audit alerts periodically:
 
-- Có từng yêu cầu hành động không?
-- Có phát hiện impact người dùng hay chỉ metric dao động?
-- Có duplicate với alert khác không?
-- Threshold có quá nhạy hoặc quá chậm không?
-- Owner và runbook còn đúng không?
-- Alert có false positive hoặc missing data không?
-- Có thể thay bằng dashboard/ticket thay vì paging không?
+- Has this alert ever required action?
+- Does it detect user impact or merely metric jitter?
+- Does it duplicate another alert?
+- Is the threshold too sensitive or too slow?
+- Are the owner and runbook still accurate?
+- Does it suffer from false positives or missing data?
+- Should it be a dashboard/ticket instead of a page?
 
-### 19.1. Chọn channel theo urgency
+### 19.1. Choosing Channels by Urgency
 
-- Page: cần phản ứng ngay ngoài giờ.
-- Chat/notification: cần nhận biết trong giờ hỗ trợ.
-- Ticket: cần điều tra hoặc cải thiện theo backlog.
-- Dashboard only: tín hiệu tham khảo, không cần hành động tức thời.
+- Page: requires immediate out-of-hours response.
+- Chat/notification: awareness needed during support hours.
+- Ticket: investigation or improvement tracked in the backlog.
+- Dashboard only: informational signal requiring no immediate action.
 
-Không page cho mọi lần provider retry thành công hoặc từng repository thiếu descriptor nếu đó là trạng thái hợp lệ.
+Do not page on every successful provider retry or every repository missing a descriptor when that is a valid state.
 
-### 19.2. Review alert sau incident
+### 19.2. Post-Incident Alert Review
 
-Sau mỗi incident, hỏi:
+After each incident, ask:
 
-- Alert có fire đủ sớm không?
-- Alert có chỉ đúng capability không?
-- Runbook có đưa tới đúng owner không?
-- Có thiếu signal hoặc có quá nhiều noise?
-- Mitigation có an toàn và hiệu quả không?
-- Điều gì cần tự động hóa hoặc thêm synthetic check?
+- Did the alert fire early enough?
+- Did it pinpoint the right capability?
+- Did the runbook route to the right owner?
+- Were signals missing or overly noisy?
+- Were mitigations safe and effective?
+- What should be automated or covered by synthetic checks?
 
-## 20. Bảo mật và privacy trong observability
+## 20. Security and Privacy in Observability
 
-Portal có thể xử lý metadata nội bộ, tên service, user identity và thông tin tích hợp. Telemetry phải tuân theo data classification.
+The portal handles internal metadata, service names, user identities, and integration details. Telemetry must follow data classification rules:
 
-- Không ghi access/refresh token, session cookie, private key hoặc password.
-- Không log request body có PII/secret nếu không cần thiết.
-- Redact Authorization, cookie và credential fields.
-- Giới hạn access tới log/trace theo role.
-- Đặt retention phù hợp mục đích điều tra.
-- Pseudonymize user identifier khi phân tích journey.
-- Không dùng user ID, entity ID không giới hạn hoặc request ID làm metric label nếu gây cardinality cao.
-- Audit quyền truy cập dashboard và alert destinations.
-- Không gửi nội dung nhạy cảm tới channel/chat bên ngoài phạm vi được phép.
+- Never log access/refresh tokens, session cookies, private keys, or passwords.
+- Never log request bodies containing PII/secrets unnecessarily.
+- Redact `Authorization`, cookies, and credential fields.
+- Restrict log/trace access by role.
+- Set retention matching investigative needs.
+- Pseudonymize user identifiers in journey analytics.
+- Avoid putting user IDs, unbounded entity IDs, or request IDs into metric labels if it drives high cardinality.
+- Audit access to dashboards and alert destinations.
+- Never send sensitive content to external chat channels outside approved scopes.
 
-Runbook phải chỉ ra cách thu thập evidence đã redact và nơi lưu incident artifact.
+Runbooks must specify how to collect redacted evidence and where to store incident artifacts.
 
-## 21. Capacity và performance signals
+## 21. Capacity and Performance Signals
 
-Alert không chỉ báo lỗi sau khi xảy ra; cần cảnh báo saturation trước khi portal mất khả năng phục vụ.
+Alerts should not only report errors after they happen; warn on saturation before the portal loses availability.
 
-Theo dõi:
+Monitor:
 
-- CPU usage/throttling theo replica.
-- Memory/heap/GC và OOM restart.
+- CPU usage/throttling per replica.
+- Memory/heap/GC and OOM restarts.
 - Event loop lag.
-- Database connection pool và query latency.
-- Cache hit rate/eviction.
-- Request concurrency và queue depth.
-- SCM/IdP/API latency, quota và timeout.
+- Database connection pools and query latency.
+- Cache hit rates/evictions.
+- Request concurrency and queue depth.
+- SCM/IdP/API latency, quotas, and timeouts.
 - TechDocs build worker capacity.
 - Scaffolder task queue age.
 - Storage/network throughput.
 
-### 21.1. Capacity runbook
+### 21.1. Capacity Runbook
 
-1. Xác định thành phần saturated và thời điểm bắt đầu.
-2. Kiểm tra traffic growth và workload mix.
-3. Tìm downstream bottleneck trước khi scale frontend/backend.
-4. Kiểm tra quota, pool size và concurrency limit.
-5. Giảm batch/concurrency nếu job nền làm ảnh hưởng request interactive.
-6. Scale theo capacity model và quan sát dependency.
-7. Kiểm tra p95/p99 và workflow success sau thay đổi.
+1. Identify the saturated component and when saturation started.
+2. Inspect traffic growth and workload mix.
+3. Locate downstream bottlenecks before scaling frontend/backend.
+4. Check quotas, pool sizes, and concurrency limits.
+5. Lower batch/concurrency if background jobs degrade interactive requests.
+6. Scale according to your capacity model while watching dependencies.
+7. Verify p95/p99 and workflow success after changes.
 
-Scale một tầng có thể chuyển bottleneck sang database hoặc SCM API. Thực hiện theo từng bước và theo dõi toàn critical path.
+Scaling one tier can shift the bottleneck to the database or SCM API. Scale incrementally and watch the entire critical path.
 
-## 22. Bài thực hành: thiết lập alert và runbook cho Backstage
+## 22. Lab: Setting Up Alerts and Runbooks for Backstage
 
-### Mục tiêu
+### Objectives
 
-- Xây service map và chọn SLI/SLO.
-- Thiết lập alert cho các capability.
-- Định tuyến theo owner/severity.
-- Viết runbook có thể thực thi.
-- Chạy synthetic checks và failure drill.
-- Đánh giá alert noise và xác minh phục hồi.
+- Build a service map and define SLIs/SLOs.
+- Set up alerts for platform capabilities.
+- Route by owner/severity.
+- Write executable runbooks.
+- Run synthetic checks and failure drills.
+- Evaluate alert noise and verify recovery.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Backstage sandbox có Catalog, Scaffolder và TechDocs.
-- Prometheus/Grafana hoặc hệ thống metrics tương đương.
-- Alertmanager hoặc alert routing platform.
-- Log/trace backend nếu có.
-- Repository/template/docs test.
-- Account test và credential read-only.
-- Runbook storage có quyền truy cập phù hợp.
-- Không inject lỗi vào production hoặc dùng secret thật trong log.
+- Backstage sandbox with Catalog, Scaffolder, and TechDocs.
+- Prometheus/Grafana or equivalent metrics stack.
+- Alertmanager or alert routing platform.
+- Log/trace backend if available.
+- Test repositories/templates/docs.
+- Test accounts and read-only credentials.
+- Access-controlled runbook storage.
+- Never inject faults into production or place real secrets in logs.
 
-### Thực hành A — Lập service map
+### Practice A — Build the Service Map
 
-1. Liệt kê frontend, backend, Catalog, Scaffolder, TechDocs, Search và plugin.
-2. Liệt kê SCM, CI/CD, IdP, database, cache và storage dependency.
-3. Xác định owner và fallback contact.
-4. Đánh dấu critical journey và failure mode.
-5. Ghi đường đi của request/task.
+1. List frontend, backend, Catalog, Scaffolder, TechDocs, Search, and plugins.
+2. List SCM, CI/CD, IdP, database, cache, and storage dependencies.
+3. Assign owners and fallback contacts.
+4. Mark critical journeys and failure modes.
+5. Trace request and task paths.
 
-### Thực hành B — Định nghĩa SLI/SLO
+### Practice B — Define SLIs/SLOs
 
-1. Chọn ít nhất một SLI cho availability/latency.
-2. Chọn một SLI cho Catalog freshness.
-3. Chọn một SLI cho Scaffolder task success.
-4. Chọn một SLI cho TechDocs build/publish.
-5. Xác định denominator, window và exclusion.
-6. Chọn SLO từ baseline lab và ghi rõ đây là mục tiêu thử nghiệm.
+1. Pick at least one SLI for availability/latency.
+2. Pick one SLI for Catalog freshness.
+3. Pick one SLI for Scaffolder task success.
+4. Pick one SLI for TechDocs build/publish.
+5. Define denominators, windows, and exclusions.
+6. Pick SLOs from lab baselines and mark them as experimental targets.
 
-### Thực hành C — Tạo alert rules
+### Practice C — Create Alert Rules
 
-1. Instrument hoặc xác nhận metric có sẵn.
-2. Tạo alert cho API error/latency.
-3. Tạo alert cho Catalog provider failure/freshness.
-4. Tạo alert cho Scaffolder task failure.
-5. Tạo alert cho TechDocs build failure.
-6. Tạo alert riêng cho telemetry target down/no data.
-7. Validate syntax và chạy query thử.
+1. Instrument or verify available metrics.
+2. Create alerts for API errors/latency.
+3. Create alerts for Catalog provider failures/freshness.
+4. Create alerts for Scaffolder task failures.
+5. Create alerts for TechDocs build failures.
+6. Create dedicated alerts for telemetry target down/no data.
+7. Validate syntax and run test queries.
 
-### Thực hành D — Routing và runbook
+### Practice D — Routing and Runbooks
 
-1. Gán severity và capability label.
-2. Định tuyến về team owner.
-3. Cấu hình grouping/deduplication.
-4. Viết runbook cho từng alert.
-5. Thêm dashboard/log/trace links.
-6. Kiểm tra escalation và fallback owner.
-7. Review quyền truy cập runbook.
+1. Attach severity and capability labels.
+2. Route to team owners.
+3. Configure grouping/deduplication.
+4. Write a runbook for each alert.
+5. Add dashboard/log/trace links.
+6. Test escalation and fallback owners.
+7. Review runbook access permissions.
 
-### Thực hành E — Failure drill
+### Practice E — Failure Drills
 
-1. Làm provider test fail bằng credential test không hợp lệ.
-2. Tạo một Scaffolder task thất bại trong sandbox.
-3. Làm TechDocs build test lỗi cấu hình.
-4. Làm synthetic check phát hiện login/catalog test failure.
-5. Xác nhận đúng alert fire và đúng owner nhận.
-6. Thực hiện mitigation theo runbook.
-7. Chạy lại synthetic check và xác minh alert resolve.
+1. Break a test provider with invalid test credentials.
+2. Trigger a failed Scaffolder task in the sandbox.
+3. Break a test TechDocs build via invalid config.
+4. Have synthetic checks catch a login/catalog test failure.
+5. Confirm the right alerts fire and reach the right owners.
+6. Execute mitigations per runbooks.
+7. Re-run synthetic checks and verify alerts resolve.
 
-### Thực hành F — Review chất lượng
+### Practice F — Quality Review
 
-1. Ghi alert nào false positive hoặc không actionable.
-2. Kiểm tra alert nào thiếu no-data detection.
-3. Kiểm tra dashboard có phân đoạn capability/environment không.
-4. Xác nhận log không chứa secret.
-5. Điều chỉnh threshold/window theo dữ liệu lab.
-6. Ghi action item và owner.
+1. Record which alerts were false positives or unactionable.
+2. Check which alerts lacked no-data detection.
+3. Verify dashboards slice by capability/environment.
+4. Confirm logs contain no secrets.
+5. Tune thresholds/windows from lab data.
+6. Record action items and owners.
 
-### Nhật ký lab
+### Lab Log
 
-| Hạng mục | Evidence | Trạng thái |
+| Item | Evidence | Status |
 |---|---|---|
-| Service map | Component/dependency/owner map | Hoàn tất/chưa |
-| SLI/SLO | Query, denominator, window, target | Hoàn tất/chưa |
-| Alert rules | Rule file và validation output | Hoàn tất/chưa |
-| Routing | Severity/team/grouping | Hoàn tất/chưa |
-| Runbooks | Trigger, triage, mitigation, verification | Hoàn tất/chưa |
-| Synthetic checks | Journey result | Hoàn tất/chưa |
-| Failure drills | Alert event và incident timeline | Hoàn tất/chưa |
-| Security review | Redaction, access, retention | Hoàn tất/chưa |
+| Service map | Component/dependency/owner map | Complete/pending |
+| SLI/SLO | Queries, denominators, windows, targets | Complete/pending |
+| Alert rules | Rule files and validation output | Complete/pending |
+| Routing | Severity/team/grouping | Complete/pending |
+| Runbooks | Trigger, triage, mitigation, verification | Complete/pending |
+| Synthetic checks | Journey results | Complete/pending |
+| Failure drills | Alert events and incident timeline | Complete/pending |
+| Security review | Redaction, access, retention | Complete/pending |
 
-## 23. Deliverables và tiêu chí nghiệm thu
+## 23. Deliverables and Acceptance Criteria
 
-| Deliverable | Tiêu chí nghiệm thu |
+| Deliverable | Acceptance criteria |
 |---|---|
-| Service map | Có capability, dependency, owner và critical path |
-| SLI/SLO catalog | Có định nghĩa, denominator, window, target và source |
-| Alert rules | Query hợp lệ, có threshold/duration/labels/annotations |
-| Alert routing | Severity, team, grouping, fallback và escalation |
-| Catalog runbook | Discovery, processing, freshness và owner resolution |
-| Scaffolder runbook | Task/step, side effect, retry và verification |
-| TechDocs runbook | Fetch/build/publish/render và storage |
-| Identity/plugin runbook | Auth/permission và external integration |
-| Synthetic suite | Kiểm tra các journey quan trọng bằng test identity |
-| Failure drill report | Có trigger, alert, mitigation và recovery evidence |
-| Security review | Không lộ secret/PII, retention và access phù hợp |
-| Improvement backlog | Có owner và deadline cho alert/runbook gaps |
+| Service map | Includes capabilities, dependencies, owners, and critical paths |
+| SLI/SLO catalog | Includes definitions, denominators, windows, targets, and sources |
+| Alert rules | Valid queries with thresholds/durations/labels/annotations |
+| Alert routing | Severity, team, grouping, fallback, and escalation |
+| Catalog runbook | Covers discovery, processing, freshness, and owner resolution |
+| Scaffolder runbook | Covers tasks/steps, side effects, retries, and verification |
+| TechDocs runbook | Covers fetch/build/publish/render and storage |
+| Identity/plugin runbook | Covers auth/permissions and external integrations |
+| Synthetic suite | Verifies critical journeys with test identities |
+| Failure drill report | Includes triggers, alerts, mitigations, and recovery evidence |
+| Security review | Zero leaked secrets/PII, proper retention and access |
+| Improvement backlog | Owners and deadlines for alert/runbook gaps |
 
-### 23.1. Điều kiện không được bỏ qua
+### 23.1. Non-Negotiable Rules
 
-- Không page khi không có hành động rõ ràng.
-- Không coi no-data là zero error.
-- Không route mọi lỗi về cùng một owner.
-- Không dùng metric names minh họa như metric mặc định nếu chưa instrument.
-- Không log token, cookie hoặc private key.
-- Không tự động retry action có side effect không idempotent.
-- Không đóng incident chỉ vì alert đã resolve; phải xác minh journey.
+- Never page when there is no clear action to take.
+- Never treat no-data as zero errors.
+- Never route every failure to a single owner.
+- Never assume illustrative metric names are built-in defaults without instrumenting.
+- Never log tokens, cookies, or private keys.
+- Never auto-retry actions with non-idempotent side effects.
+- Never close an incident solely because an alert resolved; verify the journey.
 
-## 24. Sai lầm thường gặp
+## 24. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chỉ monitor process up/down | Bỏ sót Catalog/Scaffolder/TechDocs lỗi | Theo dõi workflow outcome |
-| Chỉ có aggregate portal error rate | Một capability lỗi bị che bởi traffic phần còn lại | Segment theo capability/route |
-| Không có owner/runbook | Alert không dẫn tới hành động | Bắt buộc owner và runbook URL |
-| Page cho mọi warning | Alert fatigue | Phân loại severity và channel |
-| Coi no-data là zero | False healthy | Alert riêng cho scrape/telemetry loss |
-| Không theo dõi freshness | Metadata stale kéo dài | Đo source-to-entity age |
-| Retry Scaffolder mù quáng | Tạo resource trùng hoặc side effect lặp | Idempotency và task-level recovery |
-| Gộp discovery với processing | Điều tra sai lớp | Tách provider và entity processing |
-| Không kiểm tra external API quota | Tăng retry và rate limit | Theo dõi quota/reset và concurrency |
-| Scale backend mà không xem DB | Database quá tải hơn | Theo dõi critical path và pool |
-| Liveness phụ thuộc mọi external service | Restart loop | Tách liveness/readiness semantics |
-| Runbook chỉ ghi lý thuyết | On-call không biết cách xác minh | Có command/query, permission và expected result |
-| Log toàn bộ request | Lộ secret/PII | Redaction và data minimization |
-| Không review alert sau incident | Noise và detection gap lặp lại | Post-incident alert review |
+| Monitoring only process up/down | Misses broken Catalog/Scaffolder/TechDocs | Monitor workflow outcomes |
+| Using only aggregate portal error rate | A broken capability is masked by remaining traffic | Segment by capability/route |
+| Missing owners/runbooks | Alerts lead to no clear action | Require owners and runbook URLs |
+| Paging on every warning | Alert fatigue | Classify severity and channels |
+| Treating no-data as zero | False healthy state | Alert separately on scrape/telemetry loss |
+| Ignoring freshness | Prolonged stale metadata | Measure source-to-entity age |
+| Blindly retrying Scaffolder | Duplicate resources or repeated side effects | Idempotency and task-level recovery |
+| Conflating discovery and processing | Investigating the wrong layer | Separate providers and entity processing |
+| Ignoring external API quotas | Escalating retries and rate limits | Monitor quota/resets and concurrency |
+| Scaling backend without checking DB | Further database overload | Monitor critical path and pools |
+| Tying liveness to all external services | Restart loops | Separate liveness and readiness semantics |
+| Writing purely theoretical runbooks | On-call cannot verify fixes | Include commands/queries, permissions, and expected results |
+| Logging full requests | Leaks secrets/PII | Redaction and data minimization |
+| Skipping post-incident alert reviews | Recurring noise and detection gaps | Conduct post-incident alert reviews |
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Vì sao process up không chứng minh Backstage portal đang hoạt động tốt?
-2. Phân biệt metrics, logs, traces và synthetic checks.
-3. SLI khác SLO như thế nào?
-4. Vì sao Catalog cần đo freshness ngoài API availability?
-5. Tại sao Scaffolder cần task/step-level telemetry?
-6. Những giai đoạn nào có thể làm TechDocs build/publish thất bại?
-7. Làm sao phân biệt plugin lỗi với external API lỗi?
-8. Vì sao login success và authorization correctness cần theo dõi riêng?
-9. Severity nên dựa trên những yếu tố nào?
-10. Một alert actionable cần có những thông tin gì?
-11. Vì sao no-data phải được xử lý riêng?
-12. Khi nào nên dùng inhibition và grouping?
-13. Vì sao không nên retry tự động mọi Scaffolder task?
-14. Liveness và readiness probe có mục đích khác nhau thế nào?
-15. Những thông tin nào không được đưa vào logs/metrics?
-16. Bằng chứng nào cho thấy incident thực sự đã phục hồi?
+1. Why does a running process not prove the Backstage portal is healthy?
+2. Distinguish metrics, logs, traces, and synthetic checks.
+3. How does an SLI differ from an SLO?
+4. Why does the Catalog need freshness metrics in addition to API availability?
+5. Why does Scaffolder need task/step-level telemetry?
+6. Which stages can cause TechDocs build/publish failures?
+7. How do you distinguish a plugin bug from an external API failure?
+8. Why must login success and authorization correctness be monitored separately?
+9. Which factors should determine severity?
+10. What information does an actionable alert require?
+11. Why must no-data be handled separately?
+12. When should inhibition and grouping be used?
+13. Why shouldn't every Scaffolder task be retried automatically?
+14. How do liveness and readiness probes differ in purpose?
+15. Which data must never enter logs or metrics?
+16. What evidence proves an incident has truly recovered?
 
-**Gợi ý đối chiếu:** (1) Process sống nhưng dependency hoặc workflow có thể lỗi. (2) Metrics định lượng, logs ghi sự kiện, traces theo request path, synthetic kiểm tra journey. (3) SLI là phép đo; SLO là mục tiêu cho phép đo. (4) Entity query có thể tốt trong khi metadata vẫn cũ. (5) Task gồm nhiều step và external side effect khác nhau. (6) Fetch, generator, plugin, publish, storage, indexing và render. (7) Correlate route/proxy error với external status/latency. (8) Login thành công không đảm bảo policy cấp quyền đúng. (9) Blast radius, criticality, duration, workaround và security risk. (10) Symptom, threshold, duration, impact, owner, runbook, dashboard và resolve condition. (11) Exporter/telemetry chết có thể khiến query rỗng. (12) Giảm duplicate khi alert cha đã bao phủ symptom con, không che lỗi độc lập. (13) Action có side effect có thể tạo resource trùng. (14) Liveness quyết định restart process; readiness quyết định nhận traffic. (15) Token, cookie, private key, password, PII không cần thiết và identifier cardinality cao. (16) Synthetic journey thành công, metrics phục hồi, backlog xử lý và data integrity được xác minh.
+**Answer key:** (1) The process may be alive while dependencies or workflows are failing. (2) Metrics quantify, logs record events, traces follow request paths, synthetic checks validate journeys. (3) An SLI is the measurement; an SLO is the target for that measurement. (4) Entity queries may succeed while metadata is stale. (5) Tasks span multiple steps with distinct external side effects. (6) Fetch, generator, plugins, publish, storage, indexing, and render. (7) Correlate route/proxy errors with external status/latency. (8) Successful login does not guarantee authorization policies grant the right permissions. (9) Blast radius, criticality, duration, workarounds, and security risk. (10) Symptom, threshold, duration, impact, owner, runbook, dashboard, and resolve condition. (11) Dead exporters/telemetry can yield empty query results. (12) Suppress duplicate child alerts when a parent alert covers them, without masking independent errors. (13) Actions with side effects can create duplicate resources. (14) Liveness governs process restarts; readiness governs traffic routing. (15) Tokens, cookies, private keys, passwords, unnecessary PII, and high-cardinality identifiers. (16) Passing synthetic journeys, recovered metrics, drained backlogs, and verified data integrity.
 
 ---
 
-**Nguyên tắc vận hành:** mỗi khả năng nền tảng cần một SLI phản ánh kết quả người dùng, alert có owner và runbook cụ thể. Tách discovery khỏi processing, task khỏi từng action, login khỏi authorization và portal runtime khỏi dependency. Khi cảnh báo, xác minh impact, giảm tác động bằng hành động an toàn, kiểm tra lại journey và cập nhật runbook sau incident.
+**Operational principle:** every platform capability needs an SLI reflecting user outcomes, plus alerts with specific owners and runbooks. Separate discovery from processing, tasks from individual actions, login from authorization, and portal runtime from dependencies. When an alert fires, verify user impact, mitigate safely, re-test journeys, and update runbooks after every incident.

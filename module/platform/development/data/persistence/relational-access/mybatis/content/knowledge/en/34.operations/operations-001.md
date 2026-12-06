@@ -1,60 +1,60 @@
-# Lựa chọn logging framework và mức log theo môi trường
+# Choosing a Logging Framework and Log Levels by Environment
 
-Logging của MyBatis giúp quan sát SQL được chuẩn bị, tham số được gán và kết quả được đọc. Nhưng bật log chi tiết cho mọi truy vấn có thể tạo lượng dữ liệu lớn, tăng độ trễ và đưa thông tin nhạy cảm vào hệ thống log. Một cấu hình vận hành tốt cần chọn rõ đường đi của log, phạm vi logger và mức chi tiết cho từng môi trường.
+MyBatis logging helps observe prepared SQL statements, bound parameters, and read results. However, enabling detailed logging for every query can generate large amounts of data, increase latency, and introduce sensitive information into the logging system. A sound operational configuration must clearly choose the log pipeline, logger scope, and level of detail for each environment.
 
-Bài học thuộc chương **Vận hành** của module **MYBATIS**. Mục tiêu là tích hợp logging với ứng dụng Java/Spring Boot một cách nhất quán, bật đúng logger khi chẩn đoán Mapper và `SqlSession`, đồng thời giữ log hữu ích cho SQL động, ánh xạ và giao dịch mà không dựa vào việc in mọi dữ liệu.
+This lesson belongs to the **Operations** chapter of the **MYBATIS** module. The goal is to integrate logging consistently with a Java/Spring Boot application, enable the right loggers when diagnosing Mappers and `SqlSession`, and keep logs useful for dynamic SQL, mapping, and transactions without relying on printing all data.
 
-## 1. Phân biệt API log, adapter và backend
+## 1. Distinguishing the Log API, Adapter, and Backend
 
-Một đường đi phổ biến:
+A common pipeline:
 
 ```text
 MyBatis
-  -> adapter logging của MyBatis
+  -> MyBatis logging adapter
   -> SLF4J
-  -> backend như Logback hoặc Log4j2
-  -> console/tệp/hệ thống thu thập log
+  -> backend such as Logback or Log4j2
+  -> console/file/log collection system
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+The components have different responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| MyBatis logging adapter | Chuyển sự kiện MyBatis sang API logging đã chọn |
-| SLF4J | API trung gian mà code có thể gọi |
-| Logback/Log4j2 hoặc backend tương ứng | Quyết định level, định dạng, appender và xử lý sự kiện |
-| Hệ thống thu thập | Tập trung, tìm kiếm, lưu giữ và phân quyền log |
+| MyBatis logging adapter | Forwards MyBatis events to the chosen logging API |
+| SLF4J | Intermediate API that code can call |
+| Logback/Log4j2 or equivalent backend | Decides levels, formatting, appenders, and event processing |
+| Collection system | Centralizes, searches, retains, and manages access to logs |
 
-Chọn `SLF4J` làm adapter không có nghĩa là MyBatis tự cấu hình backend, rotation hoặc nơi lưu log. Cũng không cần đưa nhiều backend vào classpath để có “dự phòng”; phải có cấu hình provider/binding nhất quán với phiên bản thư viện của ứng dụng.
+Choosing `SLF4J` as the adapter does not mean MyBatis automatically configures the backend, rotation, or log destination. Nor is it necessary to put multiple backends on the classpath as a "fallback"; there must be a provider/binding configuration consistent with the application's library versions.
 
-Nếu ứng dụng đã dùng một hệ logging chuẩn, ưu tiên cho MyBatis đi qua cùng đường đó để quản lý level, mã tương quan và lưu giữ thống nhất.
+If the application already uses a standard logging system, prioritize routing MyBatis through that same path to manage levels, correlation IDs, and retention uniformly.
 
-## 2. Các lựa chọn logImpl thường gặp
+## 2. Common logImpl Options
 
-MyBatis có cơ chế tự phát hiện logging khi không cấu hình rõ. Kết quả phụ thuộc thư viện có mặt trên classpath, nên việc đổi dependency hoặc môi trường container có thể làm đường đi thực tế khác với dự kiến.
+MyBatis has an auto-detection mechanism for logging when not explicitly configured. The result depends on the libraries present on the classpath, so changing dependencies or the container environment can make the actual path differ from expectations.
 
-Các lựa chọn thường dùng gồm:
+Commonly used options include:
 
-| Lựa chọn | Khi có ích | Điều cần biết |
+| Option | When Useful | What to Know |
 | --- | --- | --- |
-| `SLF4J` | Ứng dụng dùng hệ logging qua SLF4J | Cần backend/provider phù hợp |
-| `LOG4J2` | Dự án chủ động dùng adapter Log4j2 | Cần dependency và cấu hình tương ứng |
-| `JDK_LOGGING` | Hệ thống dùng Java Util Logging | Level và handler thuộc cơ chế JUL |
-| `COMMONS_LOGGING` | Môi trường đã chuẩn hóa theo cơ chế này | Kiểm tra cách bridge và phát hiện thực tế |
-| `STDOUT_LOGGING` | Thử nghiệm cục bộ rất ngắn | In trực tiếp, không được quản lý như logger ứng dụng thông thường |
-| `NO_LOGGING` | Chủ đích tắt sự kiện qua adapter này | Không tắt log của ứng dụng, driver hoặc công cụ bọc JDBC khác |
+| `SLF4J` | The application logs via SLF4J | Requires a matching backend/provider |
+| `LOG4J2` | The project actively uses the Log4j2 adapter | Requires corresponding dependencies and configuration |
+| `JDK_LOGGING` | The system uses Java Util Logging | Levels and handlers belong to the JUL mechanism |
+| `COMMONS_LOGGING` | The environment is standardized on this mechanism | Check bridging and actual detection behavior |
+| `STDOUT_LOGGING` | Very short local experiments | Prints directly; not managed like standard application loggers |
+| `NO_LOGGING` | Intentionally disables events through this adapter | Does not disable logs from the application, driver, or other JDBC wrappers |
 
-Không chọn adapter chỉ vì một ví dụ trên mạng đang dùng nó. Cần dựa vào hệ logging của project và cách artifact được triển khai.
+Do not choose an adapter just because an online example uses it. Base the choice on the project's logging system and how the artifact is deployed.
 
-### Tránh nhầm STDOUT_LOGGING với SLF4J gửi ra console
+### Avoid Confusing STDOUT_LOGGING with SLF4J Console Output
 
-Logback gửi sự kiện ra console vẫn có thể áp dụng level, format và filter của backend. `STDOUT_LOGGING` là adapter in trực tiếp của MyBatis; đổi `logging.level...` của Spring không có cùng tác dụng điều khiển như khi dùng logger qua SLF4J.
+Logback sending events to the console can still apply the backend's levels, formats, and filters. `STDOUT_LOGGING` is MyBatis's direct printing adapter; changing Spring's `logging.level...` does not have the same controlling effect as when using a logger via SLF4J.
 
-Nếu muốn quản lý log theo môi trường, nên dùng adapter gắn với framework logging của ứng dụng. `STDOUT_LOGGING` phù hợp hơn cho minh họa hoặc thử ngắn trên dữ liệu đã kiểm soát.
+If you want to manage logs by environment, use an adapter tied to the application's logging framework. `STDOUT_LOGGING` is better suited for demonstrations or brief tests on controlled data.
 
-## 3. Cấu hình MyBatis thuần
+## 3. Pure MyBatis Configuration
 
-Trong file cấu hình MyBatis XML:
+In the MyBatis XML configuration file:
 
 ```xml
 <configuration>
@@ -64,15 +64,15 @@ Trong file cấu hình MyBatis XML:
 </configuration>
 ```
 
-Đoạn này chọn adapter. Mức log và appender vẫn được đặt trong backend tương ứng.
+This snippet selects the adapter. Log levels and appenders are still set in the corresponding backend.
 
-Nếu cấu hình bằng Java, cần chọn adapter trước thời điểm các thành phần liên quan được khởi tạo và sử dụng. Không đổi adapter muộn rồi giả định mọi logger đã tạo trước đó sẽ tự thay thế theo cùng cách.
+If configuring via Java, select the adapter before the relevant components are initialized and used. Do not change the adapter late and assume all previously created loggers will automatically replace themselves in the same way.
 
-Không cần vừa cấu hình XML, vừa gọi API chọn implementation ở nhiều nơi nếu không có lý do cụ thể. Một nguồn cấu hình rõ giúp dễ kiểm tra môi trường thật đang dùng gì.
+There is no need to both configure XML and call the API to select an implementation in multiple places without a specific reason. A single clear source of configuration makes it easy to verify what the real environment is using.
 
-## 4. Cấu hình Spring Boot qua SLF4J
+## 4. Spring Boot Configuration via SLF4J
 
-Ví dụ ứng dụng dùng starter MyBatis và hệ logging của Spring Boot:
+Example of an application using the MyBatis starter and Spring Boot's logging system:
 
 ```yaml
 mybatis:
@@ -85,21 +85,21 @@ logging:
     com.example.user.UserMapper: DEBUG
 ```
 
-Đường dẫn cấu hình trên giả định project dùng cơ chế binding cấu hình tương ứng của MyBatis Spring Boot starter. Với factory/datasource tự tạo hoặc nhiều factory, cần kiểm tra cấu hình đã được áp vào đúng `Configuration` mà mapper sử dụng.
+The configuration path above assumes the project uses the corresponding configuration binding mechanism of the MyBatis Spring Boot starter. With custom-built factories/datasources or multiple factories, verify that the configuration is applied to the exact `Configuration` used by the mapper.
 
-Đây là cách cấu hình qua properties; nếu project quản lý MyBatis bằng một file cấu hình XML riêng, phải theo cơ chế cấu hình của project thay vì khai báo trùng ở hai nguồn có thể xung đột.
+This is the properties-based configuration approach; if the project manages MyBatis via a separate XML configuration file, follow the project's configuration mechanism instead of declaring duplicates across two sources that may conflict.
 
-Trong cấu hình minh họa:
+In the illustrative configuration:
 
-- MyBatis phát sự kiện qua SLF4J.
-- Logger `UserMapper` được cho phép mức DEBUG.
-- Các logger khác vẫn theo mức được cấu hình hoặc kế thừa.
+- MyBatis emits events through SLF4J.
+- The `UserMapper` logger is allowed at the DEBUG level.
+- Other loggers still follow their configured or inherited levels.
 
-Nếu backend có filter/appender threshold khác, một sự kiện được logger cho phép vẫn có thể không xuất hiện ở nơi bạn đang xem. Cần kiểm tra cả đường đi tới appender.
+If the backend has a different filter/appender threshold, an event permitted by the logger may still not appear where you are looking. Check the entire path to the appender as well.
 
-## 5. Logger của SQL gắn với namespace và statement
+## 5. SQL Loggers Bound to Namespace and Statement
 
-Với XML:
+With XML:
 
 ```xml
 <mapper namespace="com.example.user.UserMapper">
@@ -109,13 +109,13 @@ Với XML:
 </mapper>
 ```
 
-Logger statement thường gắn với định danh như:
+The statement logger is typically bound to an identifier such as:
 
 ```text
 com.example.user.UserMapper.findById
 ```
 
-Trong hệ logger có phân cấp theo dấu chấm, đặt level ở namespace có thể bao phủ các statement bên dưới:
+In a dot-hierarchical logger system, setting a level on the namespace can cover the statements underneath:
 
 ```yaml
 logging:
@@ -123,7 +123,7 @@ logging:
     com.example.user.UserMapper: DEBUG
 ```
 
-Muốn khoanh vùng hẹp hơn:
+To narrow the scope further:
 
 ```yaml
 logging:
@@ -131,15 +131,15 @@ logging:
     com.example.user.UserMapper.findById: DEBUG
 ```
 
-Đừng chỉ bật `org.apache.ibatis` rồi mặc định mọi SQL của mapper ứng dụng đều xuất hiện. Logger nội bộ của thư viện và logger statement có thể nằm ở các tên khác nhau.
+Do not just enable `org.apache.ibatis` and assume all SQL from application mappers will appear. The library's internal loggers and statement loggers may reside under different names.
 
-Nếu project dùng `logPrefix`, tên logger statement có thêm tiền tố đã cấu hình. Khi không thấy log, đối chiếu tên logger thực tế trước khi mở DEBUG toàn bộ ứng dụng.
+If the project uses `logPrefix`, the statement logger name includes the configured prefix. When logs do not appear, cross-check the actual logger name before turning on DEBUG for the entire application.
 
-Mapper annotation cũng tạo mapped statement có namespace gắn với mapper tương ứng. Nguyên tắc khoanh vùng theo mapper/statement vẫn hữu ích, dù SQL không nằm trong XML.
+Annotation-based mappers also create mapped statements with namespaces bound to the corresponding mapper. The principle of scoping by mapper/statement remains useful even though the SQL is not in XML.
 
-## 6. DEBUG và TRACE có thể chứa những gì?
+## 6. What Can DEBUG and TRACE Contain?
 
-Trong logging JDBC tiêu chuẩn mà MyBatis cung cấp, thường thấy các dòng dạng:
+In standard JDBC logging provided by MyBatis, lines like these are commonly seen:
 
 ```text
 Preparing: SELECT id, name FROM app_user WHERE id = ?
@@ -147,48 +147,48 @@ Parameters: 42(Long)
 Total: 1
 ```
 
-Ở mức chi tiết hơn có thể có tên cột và từng hàng kết quả. Cấu trúc, prefix và nội dung cụ thể còn phụ thuộc adapter, backend và đường thực thi.
+At a more detailed level, column names and individual result rows may appear. The exact structure, prefixes, and content also depend on the adapter, backend, and execution path.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- DEBUG thường đã có thể chứa giá trị tham số.
-- TRACE có thể làm lộ dữ liệu từng hàng và tăng lượng log rất mạnh.
-- Placeholder `?` trong dòng SQL không làm các dòng tham số bên cạnh trở nên vô hại.
-- Tắt TRACE chưa có nghĩa là không có dữ liệu nhạy cảm trong DEBUG.
-- Lỗi được ghi ở WARN/ERROR vẫn có thể chứa SQL hoặc thông báo database có giá trị dữ liệu.
+- DEBUG can already contain parameter values.
+- TRACE can expose row-by-row data and drastically increase log volume.
+- `?` placeholders in the SQL line do not make the adjacent parameter lines harmless.
+- Disabling TRACE does not mean there is no sensitive data in DEBUG.
+- Errors logged at WARN/ERROR can still contain SQL or database messages with data values.
 
-Vì vậy, lựa chọn level và bảo vệ dữ liệu phải được thiết kế cùng nhau. Không có một level nào tự bảo đảm mọi thông báo đều đã được che dữ liệu.
+Therefore, level selection and data protection must be designed together. No single level guarantees on its own that every message is masked.
 
-## 7. Mức log theo môi trường
+## 7. Log Levels by Environment
 
-Một chính sách khởi điểm có thể là:
+A starting policy could be:
 
-| Môi trường | Mức mặc định | Chi tiết SQL khi cần |
+| Environment | Default Level | SQL Detail When Needed |
 | --- | --- | --- |
-| Local với dữ liệu giả | INFO cho ứng dụng | DEBUG một mapper; TRACE ngắn khi kiểm tra ánh xạ |
-| Test tự động | INFO/WARN theo nhu cầu bộ test | Bật riêng test/mapper đang điều tra |
-| Staging | Gần production để phản ánh chi phí thật | DEBUG có phạm vi và thời gian rõ |
-| Production | INFO cho sự kiện vận hành cần thiết | Khoanh một statement/nhóm tác vụ theo quy trình chẩn đoán |
+| Local with dummy data | INFO for application | DEBUG on one mapper; brief TRACE when checking mapping |
+| Automated tests | INFO/WARN per test suite needs | Enable individually for the test/mapper under investigation |
+| Staging | Close to production to reflect true cost | DEBUG with clear scope and duration |
+| Production | INFO for necessary operational events | Scope one statement/task group per diagnostic procedure |
 
-Đây là chính sách tham khảo; dữ liệu và nhu cầu của hệ thống quyết định cấu hình cuối.
+This is a reference policy; the system's data and needs determine the final configuration.
 
 ### Local
 
-Bật DEBUG một mapper giúp kiểm tra SQL động và parameter binding. TRACE có ích khi cần xem cột/giá trị đã được ánh xạ, nhưng nên dùng dữ liệu giả và tập kết quả nhỏ.
+Enabling DEBUG on a single mapper helps verify dynamic SQL and parameter binding. TRACE is useful when inspecting mapped columns/values, but should use dummy data and small result sets.
 
-Không bật TRACE toàn bộ project chỉ để xác nhận một dấu phẩy trong SQL. `BoundSql` hoặc một test có đầu vào cụ thể đôi khi cho bằng chứng rõ hơn với ít nhiễu hơn.
+Do not turn on TRACE for the entire project just to verify a single comma in SQL. `BoundSql` or a test with specific inputs sometimes provides clearer evidence with less noise.
 
-### Test tự động
+### Automated Tests
 
-Log cần hỗ trợ khi test thất bại mà không làm mỗi lần CI xuất hàng triệu dòng. Có thể giữ cấu hình mặc định gọn và chạy lại test được chọn với mức chi tiết cao hơn.
+Logs should assist when tests fail without causing CI to emit millions of lines on every run. You can keep the default configuration compact and re-run selected tests with a higher level of detail.
 
-Đừng để một test thành công chỉ vì kiểm tra “có dòng Preparing”. Cần kiểm tra dữ liệu và hành vi giao dịch; log là bằng chứng hỗ trợ chẩn đoán.
+Do not let a test pass solely by asserting "there is a Preparing line." Verify the actual data and transaction behavior; logs are supporting diagnostic evidence.
 
 ### Production
 
-Không dùng log mọi SQL làm hệ thống đo hiệu năng duy nhất. Dùng metric cho xu hướng, trace cho đường thực thi và log có cấu trúc cho sự kiện quan trọng/lỗi. Khi cần SQL chi tiết, giới hạn mapper, thời gian, tập yêu cầu và dữ liệu được phép ghi.
+Do not use logging every SQL statement as the sole performance measurement system. Use metrics for trends, traces for execution paths, and structured logs for important events/errors. When detailed SQL is needed, limit the mapper, duration, request subset, and permitted data.
 
-Một cấu hình gọn minh họa:
+An illustrative compact configuration:
 
 ```yaml
 logging:
@@ -198,21 +198,21 @@ logging:
     com.example.user.UserMapper: WARN
 ```
 
-Mức WARN ở mapper chặn phần lớn SQL DEBUG/TRACE của mapper đó. Nó không tắt log lỗi mà service, Spring, driver hoặc công cụ quan sát khác ghi lại.
+Setting WARN on the mapper suppresses most SQL DEBUG/TRACE logs from that mapper. It does not turn off error logs recorded by services, Spring, drivers, or other observability tools.
 
-## 8. Đừng ghi dữ liệu nhạy cảm rồi hy vọng filter sẽ hiểu mọi trường hợp
+## 8. Do Not Log Sensitive Data Hoping Filters Will Catch Every Case
 
-Log tham số tích hợp thường không mang đủ ngữ nghĩa để biết giá trị nào là mật khẩu, token, email hay nội dung tự do của người dùng. Một regex tổng quát trên chuỗi SQL cũng khó che đúng mọi dạng dữ liệu mà không làm mất thông tin cần thiết.
+Built-in parameter logging usually lacks enough semantic context to know which values are passwords, tokens, emails, or free-form user content. A generic regex over SQL strings is also unlikely to mask all data formats accurately without destroying needed information.
 
-Các lựa chọn cần cân nhắc:
+Options to consider:
 
-- Không bật log tham số cho luồng chứa dữ liệu không được phép ghi.
-- Ghi tên/kiểu tham số, trạng thái null và kích thước collection thay cho giá trị.
-- Dùng sự kiện ứng dụng được thiết kế sẵn với trường đã được xử lý.
-- Áp dụng cơ chế redaction có ngữ cảnh nếu cần chi tiết hơn.
-- Phân quyền và thời gian lưu phù hợp với loại dữ liệu trong log.
+- Do not enable parameter logging for flows containing data not permitted to be logged.
+- Log parameter names/types, null status, and collection sizes instead of values.
+- Use pre-designed application events with sanitized fields.
+- Apply context-aware redaction mechanisms if more detail is needed.
+- Set access controls and retention periods appropriate for the types of data in the logs.
 
-Ví dụ sự kiện chẩn đoán có cấu trúc:
+Example of a structured diagnostic event:
 
 ```json
 {
@@ -228,15 +228,15 @@ Ví dụ sự kiện chẩn đoán có cấu trúc:
 }
 ```
 
-Các giá trị trên minh họa cấu trúc, không phải kết quả thực tế của một driver. Event không cần chứa toàn bộ danh sách id để cho biết nhánh IN đang có 20 phần tử.
+The values above illustrate the structure, not actual output from a driver. The event does not need to contain the entire list of IDs to show that the IN branch has 20 elements.
 
-Không ghi connection URL chứa credential, token xác thực hoặc toàn bộ đối tượng request chỉ để nối một lỗi MyBatis với người dùng. Mã tương quan thường là cách phù hợp hơn.
+Do not log connection URLs containing credentials, authentication tokens, or entire request objects just to link a MyBatis error to a user. A correlation ID is usually a more appropriate approach.
 
-## 9. Mã tương quan giúp nối log SQL với một yêu cầu
+## 9. Correlation IDs Link SQL Logs to a Request
 
-Khi nhiều request chạy song song, log SQL không có trace id có thể xen kẽ và gây hiểu nhầm về thứ tự.
+When multiple requests run concurrently, SQL logs without a trace ID can interleave and mislead about execution order.
 
-Có thể dùng MDC của hệ logging để đưa mã tương quan vào format. Ví dụ scope xử lý đồng bộ:
+You can use the logging system's MDC to include a correlation ID in the format. Example of a synchronous processing scope:
 
 ```java
 MDC.put("traceId", traceId);
@@ -247,93 +247,93 @@ try {
 }
 ```
 
-`MDC` ở đây là API SLF4J. Nếu luồng có thể đã có giá trị `traceId` trước đó, cần lưu và khôi phục giá trị cũ hoặc dùng cơ chế scope phù hợp của hạ tầng, thay vì luôn xóa vô điều kiện.
+`MDC` here is the SLF4J API. If the thread might already have a `traceId` value beforehand, save and restore the previous value or use an appropriate infrastructure scoping mechanism, rather than always removing it unconditionally.
 
-Cấu hình backend phải đưa trường MDC vào output thì nó mới hiển thị. Chỉ gọi `MDC.put` không tự đổi format log.
+The backend configuration must include the MDC field in its output for it to appear. Calling `MDC.put` alone does not automatically change the log format.
 
-Với executor, callback hoặc tác vụ bất đồng bộ, MDC không tự được bảo đảm truyền và dọn theo đúng yêu cầu trên mọi framework. Sử dụng cơ chế truyền context của hệ thống và kiểm tra không để thông tin request này dính sang request khác.
+With executors, callbacks, or asynchronous tasks, MDC is not automatically guaranteed to propagate and clean up as required across all frameworks. Use the system's context propagation mechanism and verify that information from one request does not leak into another.
 
-MDC giúp liên kết sự kiện; không biến log của một statement thành bằng chứng rằng mọi truy vấn lazy vẫn cùng giao dịch. Khi điều tra, cần quan sát cả mốc begin/end và luồng thực tế.
+MDC helps correlate events; it does not turn a statement log into proof that all lazy queries remain within the same transaction. During investigation, observe both begin/end markers and the actual execution thread.
 
-## 10. Chi phí của log cần được đo
+## 10. Logging Costs Must Be Measured
 
-Bật chi tiết SQL có thể tạo chi phí ở nhiều nơi:
+Enabling SQL details can incur costs in several places:
 
-- Định dạng SQL và tham số thành chuỗi.
-- Duyệt collection hoặc gọi `toString()` trên đối tượng.
-- Đồng bộ hoặc chờ appender.
-- Ghi console/tệp và gửi sang hệ thống thu thập.
-- Lưu trữ, index và tìm kiếm lượng log lớn.
+- Formatting SQL and parameters into strings.
+- Iterating collections or calling `toString()` on objects.
+- Synchronization or waiting on appenders.
+- Writing to console/files and shipping to a collection system.
+- Storing, indexing, and searching large log volumes.
 
-Appender bất đồng bộ không làm chi phí biến mất. Khi queue đầy, hành vi có thể là chặn, bỏ sự kiện hoặc cơ chế khác theo cấu hình backend. Cần chọn rõ theo loại log và mục tiêu vận hành.
+An asynchronous appender does not make the cost disappear. When the queue is full, behavior may be blocking, dropping events, or another mechanism depending on backend configuration. Choose explicitly according to log type and operational goals.
 
-Không coi log DEBUG của MyBatis là bộ đếm chính xác thời gian database. Dòng “Preparing” và “Total” phản ánh các mốc logging, không tự tách chờ pool, execute, fetch và ánh xạ. Muốn đo hiệu năng, dùng timer/trace có ranh giới đã xác định.
+Do not treat MyBatis DEBUG logs as an accurate database timer. The "Preparing" and "Total" lines reflect logging checkpoints, and do not automatically separate pool wait, execute, fetch, and mapping. To measure performance, use timers/traces with well-defined boundaries.
 
-Khi benchmark mapper hoặc executor, giữ cấu hình log tương đương giữa các phương án. Một phương án in từng hàng còn phương án kia không in sẽ làm phép so sánh lệch.
+When benchmarking mappers or executors, keep logging configurations equivalent across options. One option printing every row while another does not will skew the comparison.
 
-## 11. Bật log chi tiết để điều tra một sự cố
+## 11. Enabling Detailed Logs to Investigate an Incident
 
-Một quy trình có thể lặp lại:
+A repeatable procedure:
 
-1. Xác định câu hỏi: SQL động sai, tham số sai, N+1 hay lỗi ánh xạ?
-2. Chọn một namespace hoặc statement liên quan.
-3. Xác định dữ liệu nào được phép ghi và phạm vi request cần quan sát.
-4. Chọn DEBUG trước; chỉ dùng TRACE khi thật sự cần dữ liệu kết quả và được phép.
-5. Đặt thời hạn hoặc điều kiện kết thúc rõ ràng cho cấu hình chi tiết.
-6. Thu log cùng trace id, cause JDBC và ngữ cảnh giao dịch cần thiết.
-7. Khôi phục mức log ban đầu và xác nhận đã ngừng phát chi tiết.
+1. Clarify the question: wrong dynamic SQL, wrong parameters, N+1, or mapping error?
+2. Select one relevant namespace or statement.
+3. Determine which data is permitted to be logged and the request scope to observe.
+4. Choose DEBUG first; only use TRACE when result data is genuinely needed and permitted.
+5. Set a clear time limit or end condition for the detailed configuration.
+6. Collect logs along with trace IDs, JDBC causes, and necessary transaction context.
+7. Restore the original log level and confirm detailed emission has stopped.
 
-Khả năng đổi level động phụ thuộc backend và cơ chế vận hành mà ứng dụng cung cấp. Không giả định mọi project đều có endpoint quản trị hoặc endpoint đó được phép mở công khai.
+The ability to change levels dynamically depends on the backend and operational mechanisms the application provides. Do not assume every project has an administrative endpoint or that such an endpoint is permitted to be exposed publicly.
 
-Nếu bật mức log qua cấu hình triển khai, phải hiểu phạm vi: một instance hay toàn bộ replica, có cần restart không và cấu hình có tồn tại sau lần deploy kế tiếp không.
+If enabling log levels via deployment configuration, understand the scope: one instance or all replicas, whether a restart is required, and whether the configuration persists after the next deploy.
 
-Không dùng broad DEBUG làm trạng thái lâu dài chỉ vì nó giúp thấy lỗi trong một lần điều tra. Kết quả cần được chuyển thành bản sửa hoặc quan sát có mục tiêu.
+Do not leave broad DEBUG on as a permanent state just because it helped spot a bug during one investigation. Findings should be turned into a fix or targeted observability.
 
-## 12. Khi không thấy SQL hoặc thấy log trùng
+## 12. When SQL Does Not Appear or Duplicate Logs Appear
 
-| Hiện tượng | Kiểm tra |
+| Symptom | Check |
 | --- | --- |
-| Không có SQL dù đã bật DEBUG | Adapter thực tế, logger statement, prefix, backend filter và config của đúng factory |
-| Chỉ có log nội bộ MyBatis | Có thể chưa bật namespace mapper ứng dụng |
-| Log xuất hiện dù logger mapper đã giảm level | `STDOUT_LOGGING`, công cụ JDBC khác hoặc logger khác đang phát |
-| Một SQL hiện hai lần | MyBatis và JDBC proxy cùng ghi, appender/additivity hoặc bridge chồng lấn |
-| Có Preparing nhưng không có toàn bộ kết quả | Level TRACE, cursor chưa tiêu thụ hết hoặc lỗi xảy ra giữa chừng |
-| Có ít SQL hơn số lời gọi mapper | Cache hoặc đường thực thi chưa đi tới JDBC |
-| Khác nhau giữa local và server | Classpath, provider, file cấu hình và cấu hình môi trường |
+| No SQL despite DEBUG enabled | Actual adapter, statement logger, prefix, backend filters, and config on the right factory |
+| Only internal MyBatis logs appear | The application mapper namespace might not be enabled |
+| Logs appear even after lowering mapper logger level | `STDOUT_LOGGING`, another JDBC tool, or another logger emitting |
+| Same SQL appears twice | Both MyBatis and a JDBC proxy logging, appender/additivity, or overlapping bridges |
+| Preparing appears without full results | TRACE level, unconsumed cursor, or mid-execution error |
+| Fewer SQL statements than mapper calls | Caching or an execution path that did not reach JDBC |
+| Differences between local and server | Classpath, provider, configuration files, and environment configuration |
 
-Khi xử lý dependency logging, tránh tạo vòng bridge giữa hai hệ thống. Kiểm tra cây dependency và hướng chuyển tiếp đã được project chọn thay vì bổ sung nhiều bridge cho đến khi thấy log.
+When resolving logging dependencies, avoid creating bridge loops between two systems. Inspect the dependency tree and the forwarding direction chosen by the project instead of adding multiple bridges until logs appear.
 
-Log trùng không chỉ gây phiền; nó còn làm sai bộ đếm truy vấn dựa trên log. Trước khi kết luận có N+1, xác nhận mỗi dòng thực sự đại diện một lần thực thi khác nhau.
+Duplicate logs are not merely annoying; they also distort log-based query counters. Before concluding there is an N+1 issue, verify that each line actually represents a distinct execution.
 
-## 13. Ghi lỗi mà giữ được chuỗi nguyên nhân
+## 13. Logging Errors While Preserving the Cause Chain
 
-Một lỗi MyBatis có thể được bọc qua Spring và service. Chỉ ghi `getMessage()` có thể mất stack trace và cause JDBC:
+A MyBatis error may be wrapped through Spring and services. Logging only `getMessage()` can lose the stack trace and JDBC cause:
 
 ```java
-// Thiếu thông tin để lần theo nguyên nhân.
+// Missing information to trace the root cause.
 log.error(failure.getMessage());
 ```
 
-Khi chính sách log cho phép nội dung ngoại lệ và dữ liệu đã được xử lý phù hợp, logger có thể nhận trực tiếp Throwable để giữ chuỗi nguyên nhân. Nếu thông báo có dữ liệu cần che, cần cơ chế tạo bản ghi chẩn đoán phù hợp thay vì in nguyên trạng.
+When logging policy permits exception content and data has been handled appropriately, the logger can accept the `Throwable` directly to preserve the cause chain. If the message contains data that must be masked, use an appropriate mechanism to build a diagnostic record instead of printing verbatim.
 
-Các trường thường hữu ích cho lỗi truy cập dữ liệu gồm:
+Fields commonly useful for data-access errors include:
 
-- Trace id và thao tác nghiệp vụ.
-- Statement id đã xác định đáng tin cậy.
-- Loại ngoại lệ, `SQLState` và mã lỗi nhà cung cấp nếu có.
-- Giai đoạn: bind, execute, map result, flush batch hoặc commit.
+- Trace ID and business operation.
+- Reliably identified statement ID.
+- Exception type, `SQLState`, and vendor error code if present.
+- Phase: bind, execute, map result, flush batch, or commit.
 
-Không ghi cùng stack trace ở mọi tầng rồi tiếp tục ném lên mà không thêm thông tin. Chọn ranh giới chịu trách nhiệm ghi lỗi, còn khi cần bọc ngoại lệ thì giữ `cause` để không đứt chuỗi.
+Do not log the same stack trace at every layer and then rethrow without adding information. Choose a boundary responsible for logging errors, and when wrapping exceptions is necessary, preserve `cause` so the chain is not broken.
 
-## 14. Checklist cấu hình vận hành
+## 14. Operational Configuration Checklist
 
-1. Chọn một đường logging nhất quán với hệ thống Java hiện có.
-2. Xác nhận adapter và backend/provider thực tế trong artifact chạy.
-3. Đặt mức mặc định theo môi trường và khoanh SQL theo namespace/statement.
-4. Nhớ rằng DEBUG đã có thể chứa tham số và TRACE có thể chứa từng hàng.
-5. Thiết kế trace id/context cùng format output và tác vụ bất đồng bộ.
-6. Dùng metric/trace cho số đo, log có cấu trúc cho sự kiện và lỗi.
-7. Khi bật chi tiết, có phạm vi, thời hạn và bước khôi phục rõ.
-8. Kiểm tra dữ liệu, chi phí log, retention và đường phát trùng.
+1. Choose a logging pipeline consistent with the existing Java system.
+2. Verify the actual adapter and backend/provider in the running artifact.
+3. Set default levels by environment and scope SQL by namespace/statement.
+4. Remember that DEBUG can already contain parameters and TRACE can contain individual rows.
+5. Design trace ID/context together with output formatting and asynchronous tasks.
+6. Use metrics/traces for measurements and structured logs for events and errors.
+7. When enabling details, define clear scope, duration, and rollback steps.
+8. Check data exposure, log cost, retention, and duplicate emission paths.
 
-Lựa chọn logging framework chỉ là điểm đầu. Hiệu quả vận hành đến từ việc MyBatis phát đúng sự kiện vào hệ thống log chung, đúng mức chi tiết và đúng phạm vi, để một lỗi SQL hay ánh xạ có thể được điều tra mà không biến mọi truy vấn thành một luồng dữ liệu khó kiểm soát.
+Choosing a logging framework is only the starting point. Operational effectiveness comes from MyBatis emitting the right events into the shared logging system at the right detail level and scope, so that an SQL or mapping error can be investigated without turning every query into an unmanageable stream of data.

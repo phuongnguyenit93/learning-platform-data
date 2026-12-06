@@ -1,8 +1,8 @@
-# Mock server, SDK sinh tự động và giới hạn của các công cụ theo đặc tả
+# Mock Servers, Auto-Generated SDKs, and the Limits of Spec-Driven Tools
 
-## 1. SDK chạy được với mock không đồng nghĩa tích hợp thật đã an toàn
+## 1. An SDK Working Against a Mock Does Not Mean Real Integration Is Safe
 
-Một nhóm đang xây API quản lý đơn hàng cho đối tác. Nhóm API viết tài liệu OpenAPI, sinh mock server và tạo SDK TypeScript từ cùng bản đặc tả. Trong buổi demo, client gửi:
+A team is building an order management API for partners. The API team writes OpenAPI documentation, generates a mock server, and generates a TypeScript SDK from the same specification. During the demo, the client sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -16,7 +16,7 @@ Idempotency-Key: partner-order-001
 }
 ```
 
-Mock trả ngay:
+The mock immediately returns:
 
 ```http
 HTTP/1.1 201 Created
@@ -30,115 +30,115 @@ Location: /v1/orders/ORD-100
 }
 ```
 
-SDK parse được response, không báo lỗi kiểu, và màn hình hiển thị “Tạo đơn thành công”. Thế nhưng trên server thật, hai yêu cầu song song cùng `externalOrderId` có thể tạo trùng, kho có thể hết hàng sau khi client đọc catalog, token có thể không có quyền trong tenant đó, hoặc response đã commit nhưng bị mất khiến client retry và tạo đơn thứ hai.
+The SDK parses the response without type errors, and the screen displays “Order created successfully”. However, on the real server, two concurrent requests with the same `externalOrderId` might create duplicate orders, inventory might run out after the client reads the catalog, the token might lack permissions in that tenant, or the response might have been committed and lost, causing the client to retry and create a second order.
 
-**Mock đã chứng minh điều gì?** Với cách cấu hình phù hợp, mock chứng minh client biết **gọi đúng URI/method, gửi fields đúng hình dạng và đọc một response được mô phỏng theo contract**. Nó **không tự chứng minh** transaction, authorization, concurrency, idempotency, hiệu năng, consistency và hoạt động của hạ tầng sản xuất.
+**What did the mock prove?** With appropriate configuration, the mock proves that the client knows how to **call the right URI/method, send fields in the right shape, and read a response simulated according to the contract**. It does **not automatically prove** transactions, authorization, concurrency, idempotency, performance, consistency, or production infrastructure behavior.
 
-Trong chương **Đặc tả và tài liệu phục vụ tích hợp** thuộc module `INTEGRATION_API_FUNDAMENTALS`, bài này trình bày cách khai thác **mock server**, **SDK sinh tự động** và **đặc tả API** để phát triển song song, nhưng vẫn giữ tư duy API là **hợp đồng giao tiếp giữa các hệ thống**. Các lựa chọn phải được cân nhắc theo nhu cầu tích hợp, độ tin cậy, bảo mật, hiệu năng và khả năng tương thích.
+In the **API Specifications and Documentation for Integration** chapter of the `INTEGRATION_API_FUNDAMENTALS` module, this lesson presents how to leverage **mock servers**, **auto-generated SDKs**, and **API specifications** for parallel development while maintaining the mindset that an API is a **communication contract between systems**. Choices must be weighed against integration needs, reliability, security, performance, and compatibility.
 
-**Luận điểm chính:** **Đặc tả giúp thống nhất điều các bên kỳ vọng; công cụ giúp tăng tốc và kiểm tra một phần hợp đồng; hành vi thật phải được kiểm chứng trên implementation và các đường lỗi thực.**
+**Main thesis:** **Specifications align what the parties expect; tools accelerate work and verify part of the contract; real behavior must be verified against the implementation and real failure paths.**
 
-## 2. Bản đồ vai trò: specification, documentation, mock, SDK và implementation
+## 2. Role Map: Specification, Documentation, Mock, SDK, and Implementation
 
-| Thành phần | Trả lời câu hỏi | Giá trị chính | Giới hạn |
+| Component | Question Answered | Primary Value | Limitations |
 | --- | --- | --- | --- |
-| **API specification** | Có endpoints, parameters, schemas, security schemes, statuses nào? | Hợp đồng máy đọc được, đầu vào cho review/tooling. | Không tự chạy domain logic. |
-| **Human documentation** | Khi nào gọi, ví dụ gì, retry/permissions/consistency thế nào? | Truyền đạt ý nghĩa và quy trình. | Có thể lệch thực tế nếu không kiểm chứng. |
-| **Mock server** | Nếu gửi request như vậy, một response giả định sẽ ra sao? | Frontend/consumer phát triển song song, demo, thử negative cases. | Có thể tĩnh, không có state/race/backend. |
-| **Generated SDK** | Làm sao gọi HTTP và ánh xạ types/models theo spec? | Giảm code lặp, tăng discoverability/type safety. | Không hiểu business intent; có thể cần sửa cấu hình và wrapper. |
-| **Server stub/scaffold** | Làm sao tạo router/interfaces cho provider triển khai? | Khởi tạo server nhanh, ràng buộc signatures. | Chưa có domain service, policies và persistence. |
-| **Conformance/contract tests** | Implementation thật có tuân những cam kết được kiểm tra không? | Phát hiện drift giữa spec, SDK và server. | Chỉ bao phủ trường hợp được kiểm thử; không chứng minh toàn bộ hệ thống. |
-| **Production API** | Dưới lỗi mạng và tải thật, cam kết có được duy trì? | Hành vi có thẩm quyền với dữ liệu thật. | Cần quan sát, bảo trì, versioning và test liên tục. |
+| **API specification** | Which endpoints, parameters, schemas, security schemes, and statuses exist? | Machine-readable contract, input for review/tooling. | Does not execute domain logic on its own. |
+| **Human documentation** | When to call, what examples look like, how retry/permissions/consistency work? | Communicates semantics and workflows. | Can drift from reality if unverified. |
+| **Mock server** | Given such a request, what would a simulated response look like? | Parallel frontend/consumer development, demos, testing negative cases. | May be static, lacking state/races/backend. |
+| **Generated SDK** | How to make HTTP calls and map types/models according to the spec? | Reduces boilerplate, improves discoverability/type safety. | Does not understand business intent; may need configuration fixes and wrappers. |
+| **Server stub/scaffold** | How to generate routers/interfaces for the provider to implement? | Fast server scaffolding, enforces signatures. | Lacks domain services, policies, and persistence. |
+| **Conformance/contract tests** | Does the real implementation honor the tested commitments? | Detects drift between spec, SDK, and server. | Only covers tested cases; does not prove the entire system. |
+| **Production API** | Under network failures and real load, are commitments upheld? | Authoritative behavior with real data. | Requires continuous observability, maintenance, versioning, and testing. |
 
-Một workflow phổ biến:
+A common workflow:
 
 ```mermaid
 flowchart LR
-    R["Nhu cầu tích hợp"] --> S["Đặc tả + mô tả ngữ nghĩa"]
+    R["Integration needs"] --> S["Specification + semantic description"]
     S --> M["Mock server"]
-    S --> K["Sinh SDK/client"]
+    S --> K["Generate SDK/client"]
     S --> P["Server implementation"]
     M --> C["Consumer development"]
     K --> C
     P --> V["Contract/integration tests"]
     C --> V
-    V --> O["Triển khai & quan sát"]
+    V --> O["Deployment & observability"]
     O --> S
 ```
 
-Không phải lúc nào cũng đi theo đúng thứ tự này. Đội code-first có thể xây server trước, rồi trích xuất spec; đội contract-first chốt spec sớm. **Điều quan trọng là có một quy trình phát hiện và xử lý drift**, không tranh luận rằng tên gọi “spec-first” tự làm ra chất lượng.
+Teams do not always follow this exact order. A code-first team might build the server first and then extract the spec; a contract-first team locks the spec early. **What matters is having a process to detect and handle drift**, rather than arguing that the label “spec-first” creates quality by itself.
 
-## 3. OpenAPI mô tả được gì và không mô tả được gì?
+## 3. What Can OpenAPI Describe and What Can It Not?
 
-OpenAPI 3.1 có thể mô tả đường dẫn, HTTP methods, parameters, request body, response statuses, media types, security scheme requirements, schemas dựa trên JSON Schema và examples.
+OpenAPI 3.1 can describe paths, HTTP methods, parameters, request bodies, response statuses, media types, security scheme requirements, JSON Schema-based schemas, and examples.
 
-Ví dụ các câu hỏi có thể được mô tả rõ:
+Examples of questions that can be clearly described:
 
-- `POST /v1/orders` nhận `application/json` có `externalOrderId` và `items`.
-- `GET /v1/orders/{orderId}` nhận path parameter `orderId`.
-- `201` có body `Order` và `Location`; `409` có body `application/problem+json`.
-- `quantity` là integer dương; `status` thuộc tập giá trị công bố.
-- Operation cần bearer security scheme theo tài liệu.
+- `POST /v1/orders` accepts `application/json` containing `externalOrderId` and `items`.
+- `GET /v1/orders/{orderId}` takes the `orderId` path parameter.
+- `201` has an `Order` body and `Location`; `409` has an `application/problem+json` body.
+- `quantity` is a positive integer; `status` belongs to the published set of values.
+- The operation requires a bearer security scheme according to the documentation.
 
-Những điều **không tự được thực thi chỉ nhờ OpenAPI**:
+Things **not automatically enforced by OpenAPI alone**:
 
-- Có thật sự xác minh chữ ký/access-token, audience và scope không?
-- Caller có được quyền trên **đơn hàng cụ thể** và tenant của nó không?
-- Hai requests đồng thời có tạo cùng business key hoặc vượt tồn kho không?
-- Idempotency key có được lưu atomically và replay đúng sau mất response không?
-- `409 INSUFFICIENT_STOCK` được trả trong điều kiện nghiệp vụ nào?
-- Collection sort theo gì khi query liên tục thay đổi? Cursor gắn với filter/tenant ra sao?
-- Service có p99 latency và rate limits đúng yêu cầu không?
-- Webhook có chữ ký đúng và được xử lý idempotently không?
-- Nếu gateway trả HTML/`502` thay vì Problem Details thì SDK xử lý thế nào?
+- Does the server actually verify the signature/access-token, audience, and scope?
+- Does the caller have permission on that **specific order** and its tenant?
+- Can two concurrent requests create the same business key or exceed inventory?
+- Is the idempotency key stored atomically and replayed properly after a lost response?
+- Under what business conditions is `409 INSUFFICIENT_STOCK` returned?
+- How is a collection sorted when queries are continuously changing? How is the cursor bound to the filter/tenant?
+- Does the service meet required p99 latency and rate limits?
+- Do webhooks carry valid signatures and get processed idempotently?
+- If the gateway returns HTML/`502` instead of Problem Details, how does the SDK handle it?
 
-**OpenAPI `description` và extension fields có thể ghi những quy tắc trên bằng lời**, nhưng không có nghĩa mọi generator/mock/test tool sẽ hiểu hoặc thực thi chúng. Đây là ranh giới giữa **mô tả hợp đồng** và **bảo đảm hành vi ở runtime**.
+**OpenAPI `description` and extension fields can state these rules in prose**, but that does not mean every generator, mock, or test tool will understand or enforce them. This is the boundary between **describing a contract** and **guaranteeing runtime behavior**.
 
-### 3.1. “Đúng schema” mới là điều kiện cần
+### 3.1. “Matching the Schema” Is Only a Necessary Condition
 
-Một response:
+A response:
 
 ```json
 {"id":"ORD-100","status":"created"}
 ```
 
-có thể đúng schema `Order`, nhưng sai nghiệp vụ nếu order đó không thực sự được commit, không thuộc caller có quyền, hoặc đã bị cancelled trước khi response được gửi. Vì vậy, contract test phải bao gồm **preconditions, state transitions, side effects và negative paths** khi có thể, chứ không chỉ validate body.
+can match the `Order` schema, yet be wrong in business terms if that order was not actually committed, does not belong to an authorized caller, or was cancelled before the response was sent. Therefore, contract tests must include **preconditions, state transitions, side effects, and negative paths** whenever possible, not just body validation.
 
-### 3.2. Ba nguồn nội dung dễ bị lệch
+### 3.2. Three Content Sources That Easily Drift Apart
 
 ```text
-OpenAPI nói: POST orders có thể trả 409 + code DUPLICATE_ORDER
-Document web nói: Duplicate tự trả order cũ với 200
-Server thật:       Database unique violation thành 500
+OpenAPI says: POST orders may return 409 + code DUPLICATE_ORDER
+Web docs say: Duplicate automatically returns existing order with 200
+Real server:  Database unique violation becomes 500
 ```
 
-Consumer không biết phải tin nguồn nào. Một quy trình tốt định nghĩa **thứ gì là source of truth**, build docs/SDK/mock từ bản có version, và dùng tests kiểm tra behavior thật. Khi thực tế khác spec, sửa đúng nguồn rồi kiểm lại, không chỉnh tài liệu để hợp thức hóa một bug không được cho phép.
+Consumers do not know which source to trust. A good process defines **what serves as the source of truth**, builds docs/SDK/mocks from a versioned revision, and uses tests to verify real behavior. When reality differs from the spec, fix the appropriate source and re-verify—do not edit documentation just to legitimize an unintended bug.
 
-## 4. Ba cách tạo mock server và phạm vi tin cậy
+## 4. Three Ways to Build Mock Servers and Their Scope of Trust
 
-| Loại | Cách hoạt động | Hợp cho | Rủi ro |
+| Type | How It Works | Best For | Risks |
 | --- | --- | --- | --- |
-| **Example-based static mock** | Chọn response đã khai báo trong spec/fixtures. | Demo, frontend dựng UI, xem shape/status. | Luôn trả cùng order/status, không có state và concurrency. |
-| **Schema-driven dynamic mock** | Sinh values thỏa types/constraints; có thể chọn ví dụ. | Kiểm deserializer với input đa dạng, phát triển sớm. | Dữ liệu ngẫu nhiên có thể vô lý về quan hệ nghiệp vụ; response vẫn chỉ “đúng shape”. |
-| **Stateful / scenario mock** | Có lưu trạng thái hoặc kịch bản transition riêng. | Workflow create→get→cancel, retry/invalid state, consumer test. | Trở thành implementation thứ hai dễ lệch server thật; chưa chứng minh production. |
+| **Example-based static mock** | Selects a response declared in the spec/fixtures. | Demos, frontend UI layout, inspecting shape/status. | Always returns the same order/status, with no state or concurrency. |
+| **Schema-driven dynamic mock** | Generates values satisfying types/constraints; can pick examples. | Testing deserializers with diverse inputs, early development. | Random data may make no business sense relationally; responses are still only “right shape”. |
+| **Stateful / scenario mock** | Maintains state or dedicated transition scenarios. | Create→get→cancel workflows, retry/invalid states, consumer tests. | Becomes a second implementation prone to drifting from the real server; does not prove production. |
 
-Ngoài ra còn **service virtualization/proxy record-replay**, ghi/diễn lại các interactions với hệ thống thật. Phương pháp này hữu ích cho môi trường thiếu upstream, nhưng phải loại bỏ secrets/PII, biết dữ liệu đã stale, quản lý quyền ghi/đọc recordings và tránh giả định các lỗi mới đều có trong bản ghi.
+There is also **service virtualization / proxy record-replay**, which records and replays interactions with a real system. This approach is useful for environments lacking upstream dependencies, but you must strip secrets/PII, recognize stale data, manage read/write access to recordings, and avoid assuming new error modes are present in the recordings.
 
-### 4.1. Mock fidelity có nhiều chiều
+### 4.1. Mock Fidelity Has Multiple Dimensions
 
-Một mock có thể có:
+A mock can have:
 
-- **Shape fidelity:** đúng URI, fields, media types và status.
-- **Behavior fidelity:** hiểu state transitions, validation và business errors.
-- **Temporal fidelity:** mô phỏng timeout, delay, retry, eventual consistency.
-- **Security fidelity:** mô phỏng deny/allow theo identity và tenant.
-- **Operational fidelity:** rate limits, quotas, paging, load shedding, backend failures.
+- **Shape fidelity:** right URIs, fields, media types, and statuses.
+- **Behavior fidelity:** understands state transitions, validation, and business errors.
+- **Temporal fidelity:** simulates timeouts, delays, retries, and eventual consistency.
+- **Security fidelity:** simulates allow/deny by identity and tenant.
+- **Operational fidelity:** rate limits, quotas, paging, load shedding, and backend failures.
 
-Không phải mock nào cũng cần mô phỏng đủ năm chiều. Nhưng tài liệu/test report phải nói **chiều nào đang được kiểm tra**, tránh ghi “integration passed” khi thực ra mới test response examples.
+Not every mock needs to simulate all five dimensions. However, documentation and test reports must state **which dimension is being tested**, avoiding claiming “integration passed” when only response examples were tested.
 
-## 5. Ví dụ OpenAPI 3.1 làm nguồn cho mock và SDK
+## 5. OpenAPI 3.1 Example as Source for Mocks and SDKs
 
-Đây là một đặc tả **rút gọn, có cấu trúc** cho Orders API; các URI/IDs và domain rules đều là ví dụ. Ta dùng cùng file này để giải thích giới hạn của mock và code generation.
+Below is a **concise, structured** specification for an Orders API; all URIs, IDs, and domain rules are illustrative. We will use this same file to explain the limits of mocks and code generation.
 
 ```yaml
 openapi: 3.1.0
@@ -146,9 +146,9 @@ info:
   title: Partner Orders API
   version: 1.0.0
   description: >
-    API minh họa để tạo, đọc và liệt kê đơn hàng.
-    Một số quy tắc idempotency, authorization và consistency
-    được mô tả bằng văn bản nhưng phải thực thi tại runtime.
+    Illustrative API to create, read, and list orders.
+    Certain idempotency, authorization, and consistency rules
+    are described in prose but must be enforced at runtime.
 servers:
   - url: https://api.shop.example/v1
 security:
@@ -160,8 +160,8 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: >
-        Bearer credentials cho resource server. bearerFormat là
-        gợi ý tài liệu, không tự xác minh chữ ký hoặc JWT claims.
+        Bearer credentials for the resource server. bearerFormat is a
+        documentation hint and does not automatically verify signatures or JWT claims.
   schemas:
     OrderLine:
       type: object
@@ -232,16 +232,16 @@ components:
           type: string
         code:
           type: string
-          description: Extension ứng dụng, không phải member bắt buộc RFC 9457.
+          description: Application extension, not a required RFC 9457 member.
 paths:
   /orders:
     post:
       operationId: createOrder
-      summary: Tạo một đơn hàng
+      summary: Create an order
       description: >
-        externalOrderId là unique theo tenant. Cùng Idempotency-Key,
-        cùng logical request trong TTL của hợp đồng không tạo đơn thứ hai.
-        201 chỉ khi order resource đã được tạo.
+        externalOrderId is unique per tenant. With the same Idempotency-Key,
+        the same logical request within the contract TTL does not create a second order.
+        201 is returned only when the order resource has been created.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -249,7 +249,7 @@ paths:
           schema:
             type: string
             minLength: 1
-          description: Key cho một logical operation trong phạm vi tenant.
+          description: Key for a logical operation within the tenant scope.
       requestBody:
         required: true
         content:
@@ -258,7 +258,7 @@ paths:
               $ref: "#/components/schemas/CreateOrder"
             examples:
               simple:
-                summary: Tạo đơn hàng một mặt hàng
+                summary: Create a single-item order
                 value:
                   externalOrderId: WEB-001
                   items:
@@ -266,10 +266,10 @@ paths:
                       quantity: 2
       responses:
         "201":
-          description: Đơn hàng được tạo
+          description: Order created
           headers:
             Location:
-              description: URI của order resource mới tạo
+              description: URI of the newly created order resource
               schema:
                 type: string
           content:
@@ -284,13 +284,13 @@ paths:
                     status: created
                     createdAt: "2026-11-27T09:00:00Z"
         "400":
-          description: Request malformed
+          description: Malformed request
         "401":
-          description: Credential không hợp lệ hoặc thiếu
+          description: Invalid or missing credentials
         "403":
-          description: Caller không được phép tạo order
+          description: Caller is not allowed to create orders
         "409":
-          description: Business key hoặc idempotency conflict
+          description: Business key or idempotency conflict
           content:
             application/problem+json:
               schema:
@@ -299,17 +299,17 @@ paths:
                 duplicateReference:
                   value:
                     type: https://api.shop.example/problems/order-duplicate
-                    title: External reference đã được sử dụng
+                    title: External reference already used
                     status: 409
                     code: EXTERNAL_ORDER_DUPLICATE
         "422":
-          description: Nội dung hợp lệ về syntax nhưng sai semantic
+          description: Syntactically valid content but semantically invalid
         "429":
-          description: Vượt quota gọi API
+          description: API call quota exceeded
   /orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Tra cứu một đơn hàng
+      summary: Look up an order
       parameters:
         - name: orderId
           in: path
@@ -318,21 +318,21 @@ paths:
             type: string
       responses:
         "200":
-          description: Order trong phạm vi caller được phép đọc
+          description: Order within the scope the caller is allowed to read
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Order"
         "404":
-          description: Không tồn tại hoặc không được tiết lộ
+          description: Does not exist or is not disclosed
   /orders/search:
     get:
       operationId: searchOrders
-      summary: Liệt kê orders theo cursor
+      summary: List orders by cursor
       description: >
-        Default sort minh họa: createdAt DESC, id DESC.
-        Cursor opaque, ràng buộc tenant/filter/sort, không hứa
-        snapshot bất biến khi dữ liệu liên tục thay đổi.
+        Illustrative default sort: createdAt DESC, id DESC.
+        Opaque cursor bound to tenant/filter/sort; does not promise an
+        immutable snapshot while data changes continuously.
       parameters:
         - name: limit
           in: query
@@ -347,37 +347,37 @@ paths:
             type: string
       responses:
         "200":
-          description: Trang kết quả (kể cả items rỗng)
+          description: Page of results (including empty items)
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/OrderPage"
         "400":
-          description: Invalid cursor hoặc query
+          description: Invalid cursor or query
 ```
 
-### 5.1. Điều spec đang làm tốt
+### 5.1. What the Spec Does Well
 
-Spec trên cho generator biết:
+The spec above tells a generator:
 
-1. Có các operations `createOrder`, `getOrder`, `searchOrders`.
-2. `Idempotency-Key` bắt buộc cho tạo đơn (ở mức contract khai báo).
-3. Request field `quantity` là integer dương.
-4. Mã thành công/tình huống lỗi có hình dạng dự kiến.
-5. `OrderPage.pageInfo.nextCursor` chấp nhận string hoặc `null` trong JSON Schema của OpenAPI 3.1.
-6. Có ví dụ `201` và `409` để mock server hoặc docs dùng.
+1. There are operations `createOrder`, `getOrder`, `searchOrders`.
+2. `Idempotency-Key` is required for order creation (at the declared contract level).
+3. Request field `quantity` is a positive integer.
+4. Success codes and error cases have expected shapes.
+5. `OrderPage.pageInfo.nextCursor` accepts a string or `null` in OpenAPI 3.1 JSON Schema.
+6. There are `201` and `409` examples for mock servers or docs to use.
 
-### 5.2. Điều spec không thể tự quyết định
+### 5.2. What the Spec Cannot Decide on Its Own
 
-OpenAPI không biết `SKU-12` có tồn kho không, `WEB-001` đã tồn tại trong tenant hay chưa, `JWT` có đúng signature/audience/scope không, hay với 10 calls đồng thời có một order trùng bị commit không. `description` tuyên bố business rule nhưng cần storage constraints và logic xác minh riêng.
+OpenAPI does not know whether `SKU-12` is in stock, whether `WEB-001` already exists in the tenant, whether a `JWT` has a valid signature/audience/scope, or whether 10 concurrent calls commit a duplicate order. `description` states the business rule, but storage constraints and separate verification logic are required.
 
-### 5.3. Những chỗ cố ý chưa đầy đủ
+### 5.3. Intentional Omissions
 
-Ví dụ rút gọn chưa mô tả đầy đủ tất cả 5xx, Error Problem schemas cho mọi status, caching/pagination TTL, scope-based authorization và error recovery policy. **Không coi ví dụ là production-ready API**. Mục đích là nhận diện phần công cụ có thể sinh và phần bắt buộc con người thiết kế/thử nghiệm.
+The abridged example does not fully describe all 5xx errors, Error Problem schemas for every status, caching/pagination TTLs, scope-based authorization, and error recovery policies. **Do not treat the example as a production-ready API.** Its purpose is to distinguish what tools can generate from what humans must design and test.
 
-## 6. Static mock sử dụng response examples như thế nào?
+## 6. How Do Static Mocks Use Response Examples?
 
-Với một công cụ mock dựa trên OpenAPI, ta có thể gửi:
+With an OpenAPI-based mocking tool, you can send:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -388,11 +388,11 @@ Idempotency-Key: example-K
 {"externalOrderId":"WEB-001","items":[{"sku":"SKU-12","quantity":2}]}
 ```
 
-và nhận một response `201` theo example đã khai báo. Đây là tình huống **minh họa luồng phát triển local**, không phải cam kết mọi mock framework đều chọn response theo cách giống nhau. Một số cho phép yêu cầu status cụ thể qua configuration/header riêng; một số chỉ trả response default.
+and receive a `201` response matching the declared example. This scenario **illustrates a local development workflow**, not a guarantee that every mock framework selects responses in the same way. Some allow requesting a specific status via configuration or custom headers; others only return the default response.
 
-### 6.1. Mock có thể không đọc body
+### 6.1. A Mock May Not Read the Body
 
-Một static mock đơn giản có thể vẫn trả `201` cho:
+A simple static mock might still return `201` for:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -401,91 +401,91 @@ Content-Type: application/json
 {"externalOrderId":"","items":[]}
 ```
 
-mặc dù payload không thỏa schema. Đừng giả định công cụ đang **validate request** chỉ vì nó đã được cấp OpenAPI file; cần bật validation mode và test cả trường hợp sai. Kể cả khi validate được schema, điều kiện “external reference phải unique” vẫn nằm ngoài khả năng thuần schema.
+even though the payload violates the schema. Never assume a tool is **validating requests** simply because it was given an OpenAPI file; enable validation mode and test invalid cases as well. Even when schema validation is enabled, rules like “the external reference must be unique” remain beyond pure schema capabilities.
 
-### 6.2. Một example thường là “happy path”
+### 6.2. A Single Example Is Usually the “Happy Path”
 
-Nếu spec chỉ có `201` example, consumer có thể hoàn tất UI tạo đơn nhưng chưa hề xử lý `401`, `409`, `429` hay `503`. Cần **nhiều examples/scenarios**, và khuyến khích test cố tình lỗi:
+If the spec only contains a `201` example, a consumer might finish the order-creation UI without ever handling `401`, `409`, `429`, or `503`. You need **multiple examples/scenarios**, and intentionally testing error paths is strongly encouraged:
 
-| Scenario | Response mong đợi | Consumer phải chứng minh |
+| Scenario | Expected Response | What the Consumer Must Prove |
 | --- | --- | --- |
-| Valid order | `201` + `Location`/`Order` | Lưu order ID và trạng thái. |
-| Missing/invalid token | `401` + error | Không leak bearer token; auth recovery đúng. |
-| Tenant không có quyền | `403` hoặc `404` theo policy | Không đọc lén tài nguyên. |
-| Duplicate external ref | `409 EXTERNAL_ORDER_DUPLICATE` | Không tạo đơn thứ hai hoặc retry mù. |
-| Malformed JSON | `400` | Hiển thị input error. |
-| Quantity/semantic invalid | `422` theo contract | Sửa request, không thử lại nguyên payload. |
-| Rate quota | `429` + optional `Retry-After` | Backoff và retry budget. |
-| Gateway failure | `502/503/504` hoặc timeout | Không giả định luôn có Problem JSON; đối soát operation. |
+| Valid order | `201` + `Location`/`Order` | Stores order ID and status. |
+| Missing/invalid token | `401` + error | Does not leak bearer token; proper auth recovery. |
+| Unauthorized tenant | `403` or `404` per policy | Does not snoop on resources. |
+| Duplicate external ref | `409 EXTERNAL_ORDER_DUPLICATE` | Does not create a second order or blindly retry. |
+| Malformed JSON | `400` | Displays input error. |
+| Invalid quantity/semantics | `422` per contract | Fixes the request instead of retrying the same payload. |
+| Rate quota | `429` + optional `Retry-After` | Backoff and retry budget. |
+| Gateway failure | `502/503/504` or timeout | Does not assume Problem JSON is always present; reconciles the operation. |
 
-### 6.3. Không nhầm expected mock result với tính đúng của provider
+### 6.3. Do Not Confuse Expected Mock Results With Provider Correctness
 
-Nếu mock luôn trả `201`, không suy rằng API thật sẽ luôn thành công. Nếu mock trả `409` theo fixture, không suy rằng transaction thật bảo vệ uniqueness đúng khi nhiều requests cạnh tranh. Mock là **bộ ví dụ/hệ thay thế**; chỉ server thật có domain authority.
+If the mock always returns `201`, do not conclude the real API will always succeed. If the mock returns `409` from a fixture, do not conclude real transactions protect uniqueness properly under competing requests. A mock is a **set of examples or a stand-in system**; only the real server holds domain authority.
 
-## 7. Stateful mock: mô phỏng quy trình mà không tạo ảo tưởng độ tin cậy
+## 7. Stateful Mocks: Simulating Workflows Without Creating an Illusion of Reliability
 
-Một kịch bản hữu ích:
+A useful scenario:
 
 ```text
-Trạng thái mock ban đầu: không có ORD-100
+Initial mock state: ORD-100 does not exist
 
 POST /orders (WEB-001)  → 201 + ORD-100, status=created
 GET  /orders/ORD-100   → 200 + created
 POST /orders (WEB-001) → 409 + EXTERNAL_ORDER_DUPLICATE
-POST /orders/ORD-100/cancellations → 200/202 theo contract
+POST /orders/ORD-100/cancellations → 200/202 per contract
 GET  /orders/ORD-100   → 200 + cancelled
 ```
 
-Muốn làm vậy, mock cần logic state, identity/scope và transition. Điều này tốt cho end-to-end UI tests, nhưng càng nhiều business rules trong mock thì càng có nguy cơ **maintain hai implementations khác nhau**.
+To achieve this, the mock needs state, identity/scope, and transition logic. This works well for end-to-end UI tests, but the more business rules you put in the mock, the higher the risk of **maintaining two diverging implementations**.
 
-### 7.1. Nên mô phỏng gì?
+### 7.1. What Should Be Simulated?
 
-- **Những trạng thái consumer phải xử lý:** created, confirmed, cancelled, failed.
-- **Luồng giao tiếp:** create, read, update, list, pagination, error paths.
-- **Timing:** độ trễ và kết quả không đến ngay trong async tasks.
-- **Response variability:** missing optional fields, null, unknown enum và HTTP errors.
-- **Failure modes:** timeout trước/ sau khi mock lưu operation, duplicate deliveries, malformed gateway body.
+- **States the consumer must handle:** created, confirmed, cancelled, failed.
+- **Communication flows:** create, read, update, list, pagination, error paths.
+- **Timing:** latency and delayed results in async tasks.
+- **Response variability:** missing optional fields, null, unknown enums, and HTTP errors.
+- **Failure modes:** timeouts before/after the mock stores an operation, duplicate deliveries, malformed gateway bodies.
 
-Không nhất thiết mô phỏng thuật toán phân bổ tồn kho thật trong mock frontend. Khi mô hình domain phức tạp, nên có **test environment tích hợp thật** thay vì gán cho mock nhiệm vụ chứng minh correctness.
+There is no need to simulate real inventory allocation algorithms inside a frontend mock. When the domain model is complex, provide a **real integration test environment** rather than tasking the mock with proving correctness.
 
-### 7.2. Replay không luôn idempotent
+### 7.2. Replay Is Not Always Idempotent
 
-Nếu mock lưu record trong memory và restart, state bị mất; cùng POST với key cũ có thể tạo order mới. Nếu test không bật persistence, một “idempotency test” có thể chỉ có ý nghĩa trong cùng một process. Với transaction/restart/lease tests, cần môi trường lưu trữ thật hoặc đủ tương đương.
+If a mock stores records in memory and restarts, its state is lost; the same POST with the old key may create a new order. If tests do not enable persistence, an “idempotency test” may only hold within a single process. For transaction, restart, and lease tests, you need real storage or an equivalent environment.
 
-## 8. Mô phỏng lỗi theo tầng: schema error, HTTP error và network failure
+## 8. Simulating Layered Failures: Schema Errors, HTTP Errors, and Network Failures
 
-Một API consumer cần phân biệt:
+An API consumer must distinguish:
 
 ```text
-1. Request validation error → có response HTTP 400/422.
-2. Domain conflict           → có response HTTP 409 + code.
-3. Authentication failure    → có response HTTP 401/403.
-4. Overload/rate limiting    → có response HTTP 429/503.
-5. Gateway error             → có response 502/503/504, body có thể HTML.
-6. Network timeout/drop      → không nhất thiết nhận được response HTTP.
-7. Partial/truncated body    → có thể nhận headers rồi mất kết nối giữa body.
-8. Successful commit, lost response → client không biết đã thành công.
+1. Request validation error → receives HTTP 400/422 response.
+2. Domain conflict          → receives HTTP 409 + code.
+3. Authentication failure   → receives HTTP 401/403.
+4. Overload/rate limiting   → receives HTTP 429/503.
+5. Gateway error            → receives 502/503/504, body may be HTML.
+6. Network timeout/drop     → may not receive an HTTP response at all.
+7. Partial/truncated body   → may receive headers then drop mid-body.
+8. Successful commit, lost response → client does not know if it succeeded.
 ```
 
-**Không thể thay tình huống “không có HTTP response” bằng một mock `HTTP 500`** rồi gọi là đã test timeout đúng. Client handling cần thử network drop, abort, DNS/TLS/connect timeout theo môi trường cho phép, và phải xem một POST có thể đã commit trước khi response mất.
+**You cannot replace a “no HTTP response” scenario with a mock `HTTP 500`** and claim timeouts were tested properly. Client handling needs tests for network drops, aborts, and DNS/TLS/connect timeouts as supported by the environment, and must treat a POST as potentially committed before the response was lost.
 
-### 8.1. Gắn mô phỏng với mục tiêu kiểm thử
+### 8.1. Align Simulation With Testing Goals
 
-| Mục tiêu | Cơ chế thích hợp |
+| Goal | Appropriate Mechanism |
 | --- | --- |
-| Xem UI validation | Static mock với `400/422`. |
-| SDK phân biệt lỗi | Fixture/generator trả nhiều statuses/media types. |
-| Retry `429` | Mock hỗ trợ `Retry-After` và xác nhận số attempts/backoff. |
-| Client timeout | Proxy/fault injection cắt kết nối hoặc trì hoãn vượt deadline. |
-| Server crash sau commit | Integration environment + storage + kill/fault injection. |
-| Race duplicate order | Concurrency test trên DB/service thật. |
-| Webhook redelivery | Event sender test phát lại cùng event ID. |
+| Check UI validation | Static mock returning `400/422`. |
+| SDK error differentiation | Fixture/generator returning multiple statuses/media types. |
+| Retry on `429` | Mock supporting `Retry-After` and asserting attempts/backoff. |
+| Client timeout | Proxy/fault injection dropping connections or delaying past deadline. |
+| Server crash after commit | Integration environment + storage + kill/fault injection. |
+| Race duplicate order | Concurrency test on real DB/service. |
+| Webhook redelivery | Event sender test replaying the same event ID. |
 
-Mock tốt khi làm rõ **giới hạn của giả lập**, không khi nó che đi những phần chưa được kiểm chứng.
+A mock is valuable when it clarifies the **boundaries of simulation**, not when it hides unverified parts of the system.
 
-## 9. Mock authentication khác bảo mật thật
+## 9. Mock Authentication Differs From Real Security
 
-Khai báo:
+Declaring:
 
 ```yaml
 security:
@@ -498,25 +498,25 @@ components:
       bearerFormat: JWT
 ```
 
-không làm server tự xác minh token, issuer, audience, expiry, signature, key rotation hoặc principal. Một mock thường chỉ kiểm có header `Authorization`, có khi không kiểm gì.
+does not make the server verify tokens, issuer, audience, expiry, signature, key rotation, or principal on its own. A mock often only checks whether an `Authorization` header exists, or checks nothing at all.
 
-### 9.1. Những bài test phải có ở môi trường có enforcement
+### 9.1. Tests Required in an Enforced Environment
 
-1. Không token → `401` theo contract.
-2. Token hết hạn/sai audience/issuer → từ chối.
-3. Token đúng nhưng thiếu scope/action → `403` hoặc policy tương ứng.
-4. Caller tenant A dùng order ID tenant B → không đọc/ghi được.
-5. User không được xem details về order khác → errors không làm lộ existence/state.
-6. Resource URL hoặc signed download URL không vượt qua quyền đã thu hồi.
-7. Gateway và application cùng kiểm claims phù hợp; không tin `tenantId` tự khai từ request.
+1. No token → `401` per contract.
+2. Expired token / wrong audience/issuer → rejected.
+3. Valid token but missing scope/action → `403` or corresponding policy.
+4. Tenant A caller using tenant B's order ID → cannot read or write.
+5. Users barred from viewing details about other orders → errors do not leak existence/state.
+6. Resource URLs or signed download URLs do not bypass revoked permissions.
+7. Gateway and application both verify appropriate claims; never trust a self-declared `tenantId` from the request.
 
-### 9.2. Mock public là một bề mặt phơi lộ
+### 9.2. A Public Mock Is an Exposure Surface
 
-Không đưa production secrets, live access tokens, khách hàng thật hay đầy đủ response PII vào examples/fixtures public. Nếu mock server được host trên Internet, cần auth/rate limits riêng, log redaction, giới hạn dữ liệu và kiểm quyền. Một mock chứa trích xuất dữ liệu production đã được “thay tên” qua loa vẫn có thể lộ thông tin nhạy cảm.
+Do not put production secrets, live access tokens, real customers, or full PII responses into public examples/fixtures. If a mock server is hosted on the Internet, apply dedicated auth/rate limits, log redaction, data minimization, and access controls. A mock containing production extracts that were casually “renamed” can still leak sensitive information.
 
-## 10. Giới hạn của mock về idempotency và đồng thời
+## 10. Mock Limitations on Idempotency and Concurrency
 
-Một response `201` chính xác theo schema **không chứng minh** at-most-one business effect:
+A schema-valid `201` response **does not prove** an at-most-one business effect:
 
 ```mermaid
 sequenceDiagram
@@ -533,34 +533,34 @@ sequenceDiagram
     A-->>C: Replay/result per contract
 ```
 
-Một mock tĩnh có thể trả cùng `ORD-100` cả hai lần **mà không hề xử lý persistence**. Điều đó không chứng minh service thật có idempotency record, key scope, fingerprint, TTL, concurrent insert protection hoặc crash recovery.
+A static mock can return the same `ORD-100` both times **without handling persistence at all**. That does not prove the real service has an idempotency record, key scoping, fingerprinting, TTL, concurrent insert protection, or crash recovery.
 
-### 10.1. Một bài kiểm tra thật
+### 10.1. A Real Test
 
-Chạy nhiều requests đồng thời:
+Run concurrent requests:
 
 ```text
-POST K, body A   đồng thời x 10
-→ đúng một logical order/business effect
-→ các phản hồi replay/in-progress theo contract
-→ DB constraint và outbox không tạo 10 đơn hoặc 10 events khác nghĩa
+POST K, body A   concurrently x 10
+→ exactly one logical order/business effect
+→ replay/in-progress responses follow the contract
+→ DB constraints and outbox do not create 10 orders or 10 distinct events
 
-POST K, body B (khác fingerprint) 
-→ conflict theo contract, không chấp nhận như replay A
+POST K, body B (different fingerprint)
+→ conflict per contract, not accepted as replay of A
 
-POST K sau response lost
-→ tra lại operation/result cũ, không tạo thứ hai trong TTL
+POST K after lost response
+→ looks up old operation/result, does not create a second one within TTL
 ```
 
-Một provider có thể chọn HTTP status replay khác theo contract, nhưng invariants cần đúng. Không dựa vào mock response body giống nhau để kết luận “idempotency passed”.
+A provider may choose different replay HTTP statuses according to its contract, but the invariants must hold. Never rely on matching mock response bodies to conclude “idempotency passed”.
 
-### 10.2. Hai operation khác key vẫn cần business constraints
+### 10.2. Operations With Different Keys Still Need Business Constraints
 
-Nếu `K1` và `K2` cùng tạo `externalOrderId=WEB-001`, idempotency **theo key** không tự chặn duplication business key. Cần unique constraint `(tenantId, externalOrderId)` hoặc cơ chế tương đương và map conflict đúng. Mock “trả 409 trên request thứ hai” có thể tập client behavior; production cần bảo vệ race.
+If `K1` and `K2` both create `externalOrderId=WEB-001`, **key-based** idempotency does not automatically prevent business-key duplication. You need a unique constraint on `(tenantId, externalOrderId)` or an equivalent mechanism and proper conflict mapping. A mock “returning 409 on the second request” can exercise client behavior; production requires race protection.
 
-## 11. Mock pagination: hình dạng trang chưa chứng minh duyệt dữ liệu đúng
+## 11. Mock Pagination: Page Shape Does Not Prove Correct Data Traversal
 
-Một static mock có thể dùng:
+A static mock might use:
 
 ```json
 {
@@ -579,21 +579,21 @@ Một static mock có thể dùng:
 }
 ```
 
-Nếu `GET ...?cursor=mock-next` vẫn trả cùng body, consumer có thể lặp vô hạn. Trong mock, cần **tối thiểu hai pages và một trang cuối**, cố tình cho nhiều records có timestamp trùng nhau, một trang ít hơn limit nhưng vẫn còn next page, và kiểm client không dựa vào `items.length < limit` để dừng.
+If `GET ...?cursor=mock-next` keeps returning the same body, the consumer can enter an infinite loop. In mocks, provide **at least two pages and a final page**, intentionally include multiple records with identical timestamps and a page with fewer items than `limit` while still having a next page, and verify the client does not rely on `items.length < limit` to stop.
 
-### 11.1. Những semantics không tự đến từ schema
+### 11.1. Semantics That Do Not Come Automatically From Schema
 
-- Thứ tự mặc định và tie-breaker có bảo đảm không?
-- Cursor có opaque, ràng buộc tenant/filter/sort không?
-- Cursor expired được biểu diễn bằng mã gì?
-- Collection là live hay snapshot? Khi có insert/delete giữa pages thì sao?
-- Có exact `total`, estimated total hay không có?
-- Client có trách nhiệm dedup/reconciliation không?
-- Page size nào được cho phép và có bị clamp không?
+- Are the default sort order and tie-breaker guaranteed?
+- Is the cursor opaque and bound to tenant/filter/sort?
+- What code represents an expired cursor?
+- Is the collection live or snapshot-based? What happens on inserts/deletes between pages?
+- Is there an exact `total`, an estimated total, or none?
+- Is the client responsible for deduplication/reconciliation?
+- Which page sizes are allowed, and are they clamped?
 
-Một `OrderPage` JSON Schema chỉ mô tả `items[]` và `pageInfo`, **không chứng minh data completeness hoặc ordering correctness**. Đối với đồng bộ hệ thống quan trọng, cần integration tests trên dữ liệu đang biến động và có checkpoint/sequence theo business contract.
+An `OrderPage` JSON Schema only describes `items[]` and `pageInfo`; **it does not prove data completeness or ordering correctness**. For critical system synchronization, run integration tests against changing data with checkpoints/sequences defined by the business contract.
 
-### 11.2. Test mock với cố định scenarios
+### 11.2. Testing Mocks With Fixed Scenarios
 
 ```text
 Request 1: GET /orders/search?limit=2
@@ -606,14 +606,14 @@ Request 3: GET /orders/search?cursor=BAD
 Response: 400 INVALID_CURSOR
 
 Request 4: GET /orders/search?limit=2&cursor=C1&sort=other
-Response: 400 CURSOR_SCOPE_MISMATCH hoặc policy-defined error
+Response: 400 CURSOR_SCOPE_MISMATCH or policy-defined error
 ```
 
-Đó là contract scenarios, không phải một token format chuẩn. Cần verify với server thật rằng cursor logic nhất quán trên data set, tenant isolation và các chuyển đổi state.
+These are contract scenarios, not a standard token format. Verify against the real server that cursor logic stays consistent across the dataset, tenant isolation, and state transitions.
 
-## 12. Mock async operations và webhooks: các trạng thái không thể suy từ 202
+## 12. Mocking Async Operations and Webhooks: States Cannot Be Inferred From 202
 
-API báo cáo có thể trả:
+A reporting API might return:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -623,37 +623,37 @@ Content-Type: application/json
 {"id":"OP-42","status":"queued"}
 ```
 
-Mock có thể cho client poll:
+A mock can let the client poll:
 
 ```text
-GET OP-42 lần 1 → queued
-GET OP-42 lần 2 → running
-GET OP-42 lần 3 → succeeded + result URI
+GET OP-42 attempt 1 → queued
+GET OP-42 attempt 2 → running
+GET OP-42 attempt 3 → succeeded + result URI
 ```
 
-Nhưng server thật có thể retry attempts, ngừng vì quota, bị cancel giữa lúc hoàn thành, gọi downstream timeout, hoặc webhook đến hai lần/sai thứ tự. Không được coi `202` là `succeeded`; không dùng mock “đến lần 3 luôn thành công” làm cơ sở cho SLO hoặc consistency.
+But the real server can retry attempts, stop due to quota, get cancelled mid-completion, suffer downstream timeouts, or deliver webhooks twice or out of order. Never treat `202` as `succeeded`; never use a mock that “always succeeds on attempt 3” as the basis for SLOs or consistency.
 
-### 12.1. Webhook events cần hợp đồng riêng
+### 12.1. Webhook Events Need Their Own Contract
 
-Webhook không tự được mô tả hoàn chỉnh bởi request/response paths thông thường; OpenAPI 3.1 có cơ chế mô tả `webhooks` nhưng người dùng vẫn phải định nghĩa **event schema, ký payload, event ID, delivery retries, authentication, out-of-order, retention và idempotent receiving**.
+Webhooks are not automatically described in full by ordinary request/response paths; OpenAPI 3.1 provides a `webhooks` mechanism, yet you still must define the **event schema, payload signing, event ID, delivery retries, authentication, out-of-order handling, retention, and idempotent receiving**.
 
-Một mock webhook receiver/sender có thể giúp thử serializer, HTTP callback và SDK webhook handler. Nó không chứng minh production secret rotation, network firewall, dead-letter queue hoặc transactional outbox.
+A mock webhook receiver/sender helps test serializers, HTTP callbacks, and SDK webhook handlers. It does not prove production secret rotation, network firewalls, dead-letter queues, or transactional outboxes.
 
-### 12.2. Cancellation race
+### 12.2. Cancellation Races
 
-Mock kịch bản hủy nên gồm ít nhất:
+Mock cancellation scenarios should cover at least:
 
-- Cancel trước khi worker start → `cancelled`.
-- Cancel lúc running → `cancellation_requested`, sau đó `cancelled` hoặc success/failure theo contract.
-- Cancel khi đã succeeded → conflict hoặc trả current state theo contract, **không giả hủy thành công**.
+- Cancel before the worker starts → `cancelled`.
+- Cancel while running → `cancellation_requested`, then `cancelled` or success/failure per contract.
+- Cancel after already succeeded → conflict or returning current state per contract, **not falsely pretending cancellation succeeded**.
 
-Ở production, state transitions phải được bảo vệ bằng transaction/expected version/lease fencing, không chỉ dựa vào một script mock tuần tự.
+In production, state transitions must be protected by transactions, expected versions, or lease fencing—not just a sequential mock script.
 
-## 13. SDK sinh tự động giúp gì trong tích hợp API?
+## 13. How Do Auto-Generated SDKs Help in API Integration?
 
-SDK (*Software Development Kit*) thường bao gồm models/types, methods gọi endpoints, phần xây URL/query, serialize body, đặt headers, và parse responses. Công cụ **OpenAPI Generator**, **Swagger Codegen** hoặc một số generator được duy trì khác có thể biến OpenAPI document thành client code cho những ngôn ngữ/runtime đã được hỗ trợ.
+An SDK (*Software Development Kit*) typically includes models/types, endpoint call methods, URL/query construction, body serialization, header setting, and response parsing. Tools like **OpenAPI Generator**, **Swagger Codegen**, or other maintained generators can turn an OpenAPI document into client code for supported languages and runtimes.
 
-Một bộ client TypeScript sinh ra có thể cung cấp giao diện tương tự:
+A generated TypeScript client might expose an interface like:
 
 ```typescript
 interface CreateOrderRequest {
@@ -678,26 +678,26 @@ interface OrdersApi {
 }
 ```
 
-**Đây là interface minh họa**, không phải cấu trúc hàm/method signature được mọi generator tạo giống hệt. Cùng một spec, các generator/language templates có thể đặt tên class, property, options object và HTTP result wrapper khác nhau.
+**This is an illustrative interface**, not a function or method signature produced identically by every generator. From the same spec, different generators and language templates may name classes, properties, options objects, and HTTP result wrappers differently.
 
-### 13.1. Lợi ích thiết thực
+### 13.1. Practical Benefits
 
-- **Discoverability:** IDE gợi ý operations, parameters, request types.
-- **Ít boilerplate:** giảm việc tự nối URI, encode path/query, set media type và parse response.
-- **Consistency:** nhiều consumer có cùng nguyên tắc serialize và error handling mặc định.
-- **Speed:** frontend/mobile/backend có thể bắt đầu từ spec trước khi provider hoàn tất.
-- **Versioning:** có thể phát hành SDK theo một phiên bản OpenAPI được chốt.
-- **Contract drift signal:** thay đổi schema làm code generation/typecheck lộ sai khác, tùy generator.
+- **Discoverability:** IDEs autocomplete operations, parameters, and request types.
+- **Less boilerplate:** reduces manual URI concatenation, path/query encoding, media type setting, and response parsing.
+- **Consistency:** multiple consumers share default serialization and error-handling conventions.
+- **Speed:** frontend, mobile, and backend teams can start from the spec before the provider finishes.
+- **Versioning:** SDKs can be published against a locked OpenAPI version.
+- **Contract drift signal:** schema changes cause code generation or typechecking to surface discrepancies, depending on the generator.
 
-Lợi ích chỉ thành hiện thực khi generator **hỗ trợ đúng OpenAPI version/features** và generated code được review/test trên runtime đích.
+These benefits materialize only when the generator **properly supports the OpenAPI version/features used** and the generated code is reviewed and tested on the target runtime.
 
-### 13.2. SDK không phải service
+### 13.2. An SDK Is Not a Service
 
-SDK là **một cách gọi API**, không thay authentication/authorization của resource server, transaction, retry policies nghiệp vụ, snapshot consistency hay monitoring. Một lỗi phổ biến là “chúng ta có SDK, vậy client chắc chắn gửi đúng mọi thứ”. Thực tế SDK có thể cho caller truyền giá trị ngoài business range khi runtime không validate, hoặc token vẫn hết hạn giữa hai requests.
+An SDK is **a way to call an API**; it does not replace resource-server authentication/authorization, transactions, business retry policies, snapshot consistency, or monitoring. A common mistake is thinking “we have an SDK, so the client definitely sends everything right.” In reality, an SDK can let callers pass values outside business ranges if not validated at runtime, or a token can still expire between two requests.
 
-## 14. Quy trình sinh SDK có thể tái lập và kiểm soát
+## 14. Reproducible and Controlled SDK Generation Pipelines
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ```mermaid
 flowchart TD
@@ -711,9 +711,9 @@ flowchart TD
     H --> I["Release notes + consumer upgrades"]
 ```
 
-### 14.1. Minh họa command
+### 14.1. Example Command
 
-Ví dụ lệnh với một cấu hình OpenAPI Generator CLI phù hợp:
+Example command with a matching OpenAPI Generator CLI configuration:
 
 ```bash
 openapi-generator-cli generate \
@@ -722,38 +722,38 @@ openapi-generator-cli generate \
   -o generated/orders-client
 ```
 
-Lệnh chỉ **minh họa workflow**, không có nghĩa máy hiện tại đã có CLI, template hoặc phiên bản phù hợp. Trong CI, cần **pin version** của generator và image/runtime, template/custom config; không luôn lấy bản “latest” rồi mong output diff chỉ đến từ OpenAPI.
+This command only **illustrates the workflow**; it does not mean the current machine has the CLI, template, or matching version installed. In CI, **pin the versions** of the generator, container image/runtime, templates, and custom configs; do not pull “latest” and expect output diffs to come solely from OpenAPI.
 
-### 14.2. Chốt nguồn sinh SDK
+### 14.2. Lock Down the SDK Generation Inputs
 
-Để có một build có thể tái lập, ghi:
+To achieve a reproducible build, record:
 
-| Thuộc tính | Ví dụ cần lưu |
+| Attribute | Example to Record |
 | --- | --- |
-| **OpenAPI revision** | Commit hash/tag của đặc tả đã review. |
-| **Generator name/version** | Công cụ và phiên bản chính xác. |
-| **Templates/config** | Flags như cách map nullable/enum/date và custom codegen. |
+| **OpenAPI revision** | Commit hash/tag of the reviewed specification. |
+| **Generator name/version** | Exact tool and version. |
+| **Templates/config** | Flags such as nullable/enum/date mapping and custom codegen settings. |
 | **Target runtime** | Node/browser/JVM, HTTP client, module format, TypeScript version. |
 | **Dependencies** | Lockfile, transitive deps, security scan. |
-| **Artifact version** | SDK version tương ứng contract API và change log. |
+| **Artifact version** | SDK version aligned with API contract and changelog. |
 | **Validation results** | Spec lint, typecheck, unit/integration tests. |
 
-### 14.3. Regenerate có thể ghi đè sửa tay
+### 14.3. Regeneration Can Overwrite Manual Edits
 
-Nếu developer sửa trực tiếp file generated để vá một URL encoder, lần sinh sau có thể xóa mất. Hãy ưu tiên:
+If a developer directly edits a generated file to patch a URL encoder, the next generation pass may wipe it out. Prefer:
 
-- Sửa spec nếu nguyên nhân là contract.
-- Sửa cấu hình/template hoặc report lỗi upstream nếu generator có bug.
-- Đặt custom logic vào **handwritten wrapper/middleware** bên ngoài generated directory.
-- Dùng post-generation patch có kiểm soát nếu bắt buộc, kèm test/owner, không vá âm thầm.
+- Fixing the spec if the root cause is the contract.
+- Fixing templates/config or reporting an upstream issue if the generator has a bug.
+- Placing custom logic in a **handwritten wrapper/middleware** outside the generated directory.
+- Using controlled post-generation patches with tests and an owner if unavoidable, never silent hotfixes.
 
-Generated code là **artifact cần quản trị**, không phải vùng mà ai cũng có thể chỉnh tùy ý rồi quên cập nhật nguồn sinh.
+Generated code is a **governed artifact**, not a scratch area where anyone can make ad-hoc edits and forget to update the source of generation.
 
-## 15. Mức hỗ trợ OpenAPI/JSON Schema có thể khác theo công cụ
+## 15. OpenAPI/JSON Schema Support Varies by Tool
 
-OpenAPI 3.1 liên kết với **JSON Schema Draft 2020-12** thông qua dialect của OAS; nhiều generator/mocking tools có lịch sử hỗ trợ OpenAPI 3.0 hoặc JSON Schema không đồng đều. Cần thử tính năng **được dùng trong spec thực tế**, không chỉ kiểm công cụ “mở được file”.
+OpenAPI 3.1 aligns with **JSON Schema Draft 2020-12** through the OAS dialect; many generators and mocking tools have uneven historical support for OpenAPI 3.0 or JSON Schema features. Always test the features **actually used in your spec**, rather than merely checking whether the tool “can open the file”.
 
-### 15.1. Type và null trong OpenAPI 3.1
+### 15.1. Types and Null in OpenAPI 3.1
 
 ```yaml
 properties:
@@ -765,36 +765,36 @@ properties:
 required: [approvedAt]
 ```
 
-Ba trạng thái không giống nhau:
+Three states are distinct:
 
-1. Không có key `approvedAt` → sai schema nếu field required.
-2. `"approvedAt": null` → hợp lệ với union type trên.
-3. `"approvedAt": "2026-11-27T09:00:00Z"` → hợp lệ nếu đúng format.
+1. Missing key `approvedAt` → invalid schema if the field is required.
+2. `"approvedAt": null` → valid under the union type above.
+3. `"approvedAt": "2026-11-27T09:00:00Z"` → valid if properly formatted.
 
-Nếu SDK sinh thành `approvedAt?: string` (optional string) và **không cho `null`**, đã mất thông tin contract. Nếu generator chuyển mọi field nullable thành optional, nó có thể khiến client gửi thiếu field mà server yêu cầu.
+If the generated SDK emits `approvedAt?: string` (an optional string) and **disallows `null`**, contract semantics have been lost. If a generator turns every nullable field into an optional one, it may cause the client to omit a field the server requires.
 
-### 15.2. `nullable` của OAS 3.0 không phải cách chuẩn trong 3.1
+### 15.2. OAS 3.0 `nullable` Is Not the Standard Way in 3.1
 
-Trong OpenAPI 3.0 có keyword `nullable: true`. Với OAS 3.1 và JSON Schema union type, dùng `type: [string, "null"]` theo dialect phù hợp. Công cụ upgrade từ 3.0 lên 3.1 có thể diễn giải không chính xác hoặc bỏ qua keyword nếu vẫn theo schema cũ.
+OpenAPI 3.0 had the `nullable: true` keyword. With OAS 3.1 and JSON Schema union types, use `type: [string, "null"]` under the appropriate dialect. Tools upgraded from 3.0 to 3.1 may misinterpret or ignore keywords if they still follow older schema logic.
 
-### 15.3. `readOnly`/`writeOnly` không phải “đổi tên field”
+### 15.3. `readOnly`/`writeOnly` Does Not Mean “Rename Field”
 
-`readOnly` biểu thị field dùng cho response, `writeOnly` biểu thị field dùng cho request theo semantics schema. Một generator có thể tách request/response model hoặc tái sử dụng type, tùy khả năng. Nếu dùng chung type cho `CreateOrder` và `Order` rồi đánh dấu ID là required/readOnly mà không test, SDK có thể **yêu cầu caller cung cấp server-issued ID** sai.
+`readOnly` indicates a field used in responses, while `writeOnly` indicates a field used in requests per schema semantics. A generator may split request/response models or reuse types depending on its capabilities. If it shares one type between `CreateOrder` and `Order` and marks ID as required/readOnly without testing, the SDK may wrongly **force callers to supply a server-issued ID**.
 
-### 15.4. `additionalProperties` và client forward compatibility
+### 15.4. `additionalProperties` and Client Forward Compatibility
 
-`additionalProperties: false` áp vào schema object đang kiểm và có thể ngăn thêm fields trong validation; một SDK strict có thể loại/drop unknown response fields. Nếu provider muốn tiến hóa theo additive fields mà vẫn tương thích, cần cân nhắc:
+`additionalProperties: false` applies to the schema object being validated and can prevent adding fields under validation; a strict SDK may strip or drop unknown response fields. If a provider wants to evolve with additive fields while staying compatible, consider:
 
-- Input object có cần chặn unknown fields vì bảo mật và ý định caller không?
-- Output object có cho phép consumer bỏ qua fields mới không?
-- Client SDK serializer/deserializer có hoạt động “tolerant reader” không?
-- Mỗi loại schema request và response có chính sách khác nhau không?
+- Should input objects block unknown fields for security and caller intent?
+- Should output objects let consumers ignore new fields?
+- Do client SDK serializers/deserializers act as a “tolerant reader”?
+- Do request and response schemas have different policies?
 
-Không nói “thêm field luôn tương thích” nếu chính generated SDK bị cấu hình reject unknown fields.
+Never claim “adding a field is always compatible” if your generated SDK itself is configured to reject unknown fields.
 
-## 16. `oneOf`, `anyOf`, `allOf` và polymorphism
+## 16. `oneOf`, `anyOf`, `allOf`, and Polymorphism
 
-Một API có nhiều loại thanh toán:
+An API supports multiple payment types:
 
 ```yaml
 PaymentMethod:
@@ -808,46 +808,46 @@ PaymentMethod:
       bank_transfer: "#/components/schemas/BankTransferMethod"
 ```
 
-Để ví dụ có ý nghĩa, các schemas tham chiếu phải định nghĩa `kind` và fields tương ứng một cách nhất quán. `oneOf` đòi hỏi instance khớp **đúng một** schema theo JSON Schema semantics; `anyOf` cần ít nhất một; `allOf` đòi hỏi thỏa **tất cả**. Không được hiểu `allOf` đơn giản là “kế thừa class” ở mọi runtime.
+For the example to make sense, the referenced schemas must consistently define `kind` and their respective fields. `oneOf` requires an instance to match **exactly one** schema under JSON Schema semantics; `anyOf` requires at least one; `allOf` requires satisfying **all** of them. Do not naively interpret `allOf` as “class inheritance” in every runtime.
 
-### 16.1. Các kiểu lỗi codegen
+### 16.1. Common Codegen Failure Modes
 
-- Sinh union type nhưng mất discriminator mapping.
-- Coi `oneOf` như interface rất rộng, không validate variant.
-- Ép optional fields từ variant này thành required trong variant khác.
-- Khi gặp variant mới, deserializer ném lỗi thay vì có fallback được định nghĩa.
-- Tạo models bị trùng tên hoặc cycle references do tool limitations.
+- Generating a union type while losing the discriminator mapping.
+- Treating `oneOf` as a wide-open interface without variant validation.
+- Turning optional fields from one variant into required fields in another.
+- Throwing an exception on encountering a new variant instead of a defined fallback.
+- Producing duplicate model names or cyclic references due to tool limitations.
 
-### 16.2. Cách kiểm thử
+### 16.2. How to Test
 
-Tạo fixtures cho **mỗi variant**, missing discriminator, unknown discriminator, ambiguous schema matching và nested unions. Test SDK serialize→HTTP→deserialize với server thật/validator, không chỉ typecheck. Với payment/identity, đừng để một variant mới tự được xử lý như loại cũ sai semantics.
+Create fixtures for **each variant**, missing discriminators, unknown discriminators, ambiguous schema matches, and nested unions. Test SDK serialize→HTTP→deserialize against the real server/validator, not just typechecking. For payments or identity, never let a new variant silently get handled as an older type with the wrong semantics.
 
-## 17. Kiểu số, timestamp, binary và mối nguy mất dữ liệu
+## 17. Numbers, Timestamps, Binaries, and Data-Loss Risks
 
-Thực tế API có dữ liệu không biểu diễn an toàn bằng những types mặc định phổ biến.
+Real APIs carry data that cannot be safely represented using common default types.
 
-| Đặc trưng hợp đồng | Rủi ro codegen/runtime | Hướng xử lý |
+| Contract Characteristic | Codegen/Runtime Risk | Handling Strategy |
 | --- | --- | --- |
-| `integer` lớn/`int64` | JavaScript `number` không biểu diễn chính xác mọi integer trên 2^53−1. | Chọn string/BigInt-aware mapping và wire contract rõ. |
-| Tiền thập phân | Binary floating point có sai số. | Integer minor units hoặc decimal representation/codec chính xác. |
-| ISO date-time | Timezone offsets bị bỏ/làm tròn; parser khác nhau. | RFC 3339 với timezone, mapping/tolerance được test. |
-| `format: uuid` | Một số generator coi như string, không validate. | Runtime validation nếu cần; không suy UUID là auth. |
-| Binary file | Generator buffer toàn body vào memory. | Dùng streaming client hoặc endpoint file API thích hợp. |
-| `application/x-ndjson` | SDK mặc định gọi JSON parser cho một JSON document. | Hỗ trợ incremental parser riêng. |
-| Map/object keys | Serializer đổi casing hoặc bỏ field null/undefined. | Test exact wire representation và semantics null/absent. |
-| Header enum/HTTP-date | Tool map thành string mà không parse hoặc escape đúng. | Tests cho headers/status/codec và client clock skew. |
+| Large `integer`/`int64` | JavaScript `number` cannot accurately represent integers beyond 2^53−1. | Choose string/BigInt-aware mapping and an explicit wire contract. |
+| Decimal money | Binary floating point introduces precision errors. | Integer minor units or exact decimal representations/codecs. |
+| ISO date-time | Timezone offsets get dropped or rounded; parsers differ. | RFC 3339 with timezone, tested mapping/tolerance. |
+| `format: uuid` | Some generators treat it as plain string without validating. | Runtime validation if needed; never treat a UUID as authentication. |
+| Binary file | Generator buffers the entire body into memory. | Use streaming clients or an appropriate file API endpoint. |
+| `application/x-ndjson` | Default SDK calls a JSON parser for a single JSON document. | Support a dedicated incremental parser. |
+| Map/object keys | Serializer changes casing or strips null/undefined fields. | Test exact wire representation and null/absent semantics. |
+| Header enum/HTTP-date | Tool maps to string without proper parsing or escaping. | Tests for headers/status/codecs and client clock skew. |
 
-### 17.1. `format: int64` không phải giải pháp tự động cho JS
+### 17.1. `format: int64` Is Not an Automatic Solution for JS
 
-OpenAPI có các `format` metadata phổ biến, nhưng không bảo đảm SDK JavaScript dùng `bigint` trên wire hoặc chính xác khi parse JSON number lớn. Nếu client cần giữ chính xác IDs, account numbers hoặc minor units lớn, **hãy chọn representation và serializer có kiểm thử**. Với các ID dạng chuỗi, tuyệt đối không chuyển sang number làm mất leading zeros.
+OpenAPI includes common `format` metadata, but that does not guarantee a JavaScript SDK uses `bigint` on the wire or preserves precision when parsing large JSON numbers. If clients must preserve exact IDs, account numbers, or large minor units, **choose a tested representation and serializer**. For string-based IDs, never coerce them into numbers and strip leading zeros.
 
-### 17.2. Timestamp không tự quy định nguồn thời gian
+### 17.2. Timestamps Do Not Define the Source of Time
 
-Một `format: date-time` cho biết hình thức thời gian, không cho biết là **server commit time**, **client event time** hay **business effective time**. Nếu SDK biến mọi timestamp thành `Date` rồi serialize về UTC, cần đảm bảo điều đó không đổi ý nghĩa wall-time local (ví dụ khung giờ giao hàng).
+A `format: date-time` describes the shape of a timestamp, not whether it is **server commit time**, **client event time**, or **business effective time**. If an SDK converts every timestamp into a `Date` and serializes back to UTC, ensure that does not alter local wall-time semantics (for example, delivery windows).
 
-## 18. Sinh SDK không tự tạo authorization và quản lý secret đúng
+## 18. Generating an SDK Does Not Implement Authorization and Secret Management Correctly
 
-Một SDK generator có thể thêm bearer token vào header:
+An SDK generator may inject a bearer token into a header:
 
 ```typescript
 const client = new OrdersClient({
@@ -856,98 +856,98 @@ const client = new OrdersClient({
 });
 ```
 
-Đây **chỉ là ví dụ API cấu hình SDK**, không đại diện mọi generator. SDK biết **gửi credential** nhưng không tự:
+This is **only an example SDK configuration API**, not representative of every generator. The SDK knows how to **send credentials**, but does not automatically:
 
-- Kiểm issuer, audience, signature và scope tại server.
-- Thiết kế OAuth/OIDC flow, PKCE, client credentials hoặc secret rotation đúng ứng dụng.
-- Đảm bảo token được lưu an toàn trên web/mobile/server.
-- Chặn browser code vô tình nhúng **client secret** hoặc service account key.
-- Ngăn token bị forward tới URL bên ngoài qua redirect hoặc link trả về.
-- Kiểm object-level authorization và tenant isolation.
+- Verify issuer, audience, signature, and scope on the server.
+- Design the right OAuth/OIDC flow, PKCE, client credentials, or secret rotation for the app.
+- Ensure tokens are stored securely on web, mobile, or server.
+- Prevent browser code from accidentally embedding a **client secret** or service account key.
+- Prevent tokens from being forwarded to external URLs via redirects or returned links.
+- Enforce object-level authorization and tenant isolation.
 
-### 18.1. Base URL và redirect
+### 18.1. Base URL and Redirects
 
-Một generated SDK có thể cho caller chọn `baseUrl`. Đừng đưa `Authorization` tới URL lấy trực tiếp từ user hoặc đối tượng response chưa xác minh origin. Nếu API trả `next`/`Location` absolute URI, wrapper cần **validate scheme/origin/allowlist** trước khi gửi credential; một số SDK/network stacks xử lý redirect khác nhau.
+A generated SDK may let callers configure `baseUrl`. Never send `Authorization` to a URL taken directly from user input or an unverified response object. If an API returns absolute `next`/`Location` URIs, wrappers must **validate scheme/origin/allowlist** before attaching credentials; SDKs and network stacks handle redirects differently.
 
-### 18.2. Header logging và tracing
+### 18.2. Header Logging and Tracing
 
-Generated HTTP client có thể hỗ trợ debug logs; nếu bật verbose mà log raw `Authorization`, `Cookie`, API keys, request body nhạy cảm hoặc signed URLs, nguy cơ rò credentials rất lớn. Cần redaction, audit policy và sandbox test không dùng dữ liệu thật.
+Generated HTTP clients may support debug logs; enabling verbose mode that logs raw `Authorization`, `Cookie`, API keys, sensitive request bodies, or signed URLs creates severe credential leakage risk. Enforce redaction, audit policies, and sandbox tests free of real data.
 
-### 18.3. “Security scheme required” không đồng nghĩa mọi consumer có quyền
+### 18.3. “Security Scheme Required” Does Not Mean Every Consumer Is Authorized
 
-`security: [{bearerAuth: []}]` ghi rằng operation yêu cầu bearer authentication theo contract, nhưng server vẫn phải kiểm **resource-level permissions**. Với `GET /orders/{orderId}`, một bearer token hợp lệ của tenant B không có quyền đọc order tenant A; mock không có store/tenant có thể không phát hiện.
+`security: [{bearerAuth: []}]` states that the operation requires bearer authentication per contract, yet the server must still check **resource-level permissions**. For `GET /orders/{orderId}`, a valid bearer token for tenant B is not authorized to read tenant A's order; mocks without a tenant-aware store may miss this.
 
-## 19. Error handling: SDK sinh ra thường không biết sửa nghiệp vụ
+## 19. Error Handling: Generated SDKs Rarely Know Business Remediation
 
-Một SDK có thể ném exception khi HTTP non-2xx hoặc trả một result wrapper chứa status/body/headers. Nhưng nó không tự biết:
+An SDK may throw an exception on non-2xx HTTP responses or return a result wrapper containing status, body, and headers. Yet it does not know on its own:
 
-- `409 EXTERNAL_ORDER_DUPLICATE` có thể yêu cầu **đối soát reference**, không retry như `503`.
-- `412 Precondition Failed` cần re-fetch ETag và review state, không ép version mới.
-- `422 INVALID_QUANTITY` cần sửa input.
-- `429`/`503` cần backoff có giới hạn và `Retry-After` khi có.
-- `504`/network timeout khi POST có thể xảy ra **sau commit**.
-- `GET /operations/{id}` trả `200 + status:"failed"` nghĩa GET thành công, nhưng business operation thất bại.
-- Gateway có thể trả HTML hoặc empty body thay Problem Details mà spec mô tả ở app server.
+- `409 EXTERNAL_ORDER_DUPLICATE` may require **reconciling the reference**, not retrying like `503`.
+- `412 Precondition Failed` requires re-fetching the ETag and reviewing state, not forcing a new version.
+- `422 INVALID_QUANTITY` requires fixing input.
+- `429`/`503` require bounded backoff and respecting `Retry-After` when present.
+- `504`/network timeouts on POST may occur **after commit**.
+- `GET /operations/{id}` returning `200 + status:"failed"` means the GET succeeded, while the business operation failed.
+- A gateway may return HTML or an empty body instead of the Problem Details described for the app server.
 
-### 19.1. Error contracts ở hai lớp
+### 19.1. Two-Layer Error Contracts
 
 ```text
 HTTP response status: 409
 Content-Type: application/problem+json
 Problem type/code: EXTERNAL_ORDER_DUPLICATE
-  → caller nên tra business key và xử lý conflict
+  → caller should look up the business key and resolve the conflict
 
 HTTP response status: 503
 Content-Type: text/html (gateway)
-  → caller không giả định res.json() thành công
-  → retry GET an toàn theo budget; POST phải dùng idempotency
+  → caller must not assume res.json() will succeed
+  → safely retry GET within budget; POST must use idempotency
 
-Network error: response không đến
-  → không biết HTTP status và operation commit outcome
-  → đối soát theo key/operation ID thay vì tạo logical operation mới
+Network error: no response arrives
+  → HTTP status and operation commit outcome are unknown
+  → reconcile by key/operation ID rather than creating a new logical operation
 ```
 
-### 19.2. SDK abstraction có thể làm mất headers quan trọng
+### 19.2. SDK Abstractions Can Hide Important Headers
 
-Nếu generated method chỉ trả `Promise<Order>` và bỏ `Location`, `ETag`, `Retry-After`, `Link` hoặc `X-Request-ID`, consumer mất tín hiệu để điều khiển workflow. Nên kiểm SDK có **raw response/with-http-info** hoặc middleware để đọc status/headers; chọn generator/template phù hợp.
+If a generated method only returns `Promise<Order>` and discards `Location`, `ETag`, `Retry-After`, `Link`, or `X-Request-ID`, consumers lose signals needed to drive workflows. Check whether the SDK provides **raw response / with-http-info** access or middleware to read statuses and headers; choose an appropriate generator or template.
 
-Không phải lúc nào cũng cần expose mọi header công khai; cần giữ **những tín hiệu contract yêu cầu consumer sử dụng**.
+Exposing every header publicly is not always necessary; preserve **the signals the contract requires consumers to use**.
 
-## 20. Retry, timeout và idempotency nên ở lớp policy có kiểm chứng
+## 20. Retries, Timeouts, and Idempotency Belong in a Verified Policy Layer
 
-Một anti-pattern thường gặp:
+A common anti-pattern:
 
 ```typescript
-// Nguy hiểm: tự động retry tất cả lỗi HTTP trên mọi phương thức.
+// Dangerous: automatically retrying all HTTP errors across every method.
 async function callWithInfiniteRetry(action: () => Promise<unknown>) {
   for (;;) {
     try {
       return await action();
     } catch {
-      // Không giới hạn attempts, không phân biệt lỗi/side effects.
+      // Unbounded attempts, no distinction between errors or side effects.
     }
   }
 }
 ```
 
-Nếu `POST /orders` đã commit nhưng response bị mất, retry với **Idempotency-Key mới** có thể tạo đơn thứ hai. Nếu `429` được retry đồng loạt tức thì, hàng trăm client có thể gây retry storm.
+If `POST /orders` already committed but the response was lost, retrying with a **new Idempotency-Key** can create a second order. If `429` triggers immediate synchronized retries, hundreds of clients can cause a retry storm.
 
-### 20.1. Một retry policy cần quyết định rõ
+### 20.1. Decisions a Retry Policy Must Make Explicitly
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| Idempotency | Method/operation nào an toàn khi retry? Có key/fingerprint/TTL? |
-| Error classification | Network timeout, 429/503, 409, 401/403/422 khác nhau ra sao? |
-| Attempt budget | Tối đa bao nhiêu lần thử cho một logical operation? |
-| Total deadline | Khi nào dừng dù còn attempts? |
-| Backoff/jitter | Giảm trùng thời điểm retry thế nào? |
-| `Retry-After` | Parse delta-seconds/HTTP-date và phối hợp backoff ra sao? |
-| Cancellation | Caller abort có cắt chờ, đóng kết nối đúng không? |
-| Observability | Correlation/operation ID, số attempts và kết quả cuối được lưu thế nào? |
+| Idempotency | Which methods/operations are safe to retry? Are there keys/fingerprints/TTLs? |
+| Error classification | How do network timeouts, 429/503, 409, and 401/403/422 differ? |
+| Attempt budget | Maximum attempts for a single logical operation? |
+| Total deadline | When to stop even if attempts remain? |
+| Backoff/jitter | How to avoid synchronized retry bursts? |
+| `Retry-After` | How to parse delta-seconds/HTTP-date and coordinate with backoff? |
+| Cancellation | Does caller abort stop waiting and close connections properly? |
+| Observability | How are correlation/operation IDs, attempt counts, and final outcomes recorded? |
 
-`Idempotency-Key` là một convention được nhiều APIs sử dụng, nhưng **không phải một cơ chế thần kỳ áp lên mọi POST**. Scope, fingerprint, TTL, concurrent replay và kết quả khi key reuse phải được server thực thi/công bố.
+`Idempotency-Key` is a convention used by many APIs, **not magic automatically applied to every POST**. Scope, fingerprinting, TTL, concurrent replay, and key-reuse outcomes must be enforced and documented by the server.
 
-### 20.2. Một wrapper minh họa không tự retry POST
+### 20.2. An Illustrative Wrapper That Does Not Blindly Retry POST
 
 ```typescript
 async function readOrderSafely(
@@ -955,85 +955,85 @@ async function readOrderSafely(
   token: string,
   fetchOrder: (id: string, token: string) => Promise<Order>
 ): Promise<Order> {
-  // GET thường idempotent theo HTTP semantics, nhưng retry vẫn cần
-  // classify failures, total deadline, backoff và endpoint auth.
+  // GET is generally idempotent under HTTP semantics, yet retries still need
+  // failure classification, a total deadline, backoff, and endpoint auth.
   try {
     return await fetchOrder(orderId, token);
   } catch (err) {
-    // Domain-specific error adapter nên giữ HTTP status, headers,
-    // Problem Details và correlation ID khi có.
+    // A domain-specific error adapter should preserve HTTP status, headers,
+    // Problem Details, and correlation ID when available.
     throw normalizeClientError(err);
   }
 }
 ```
 
-Ví dụ này **không triển khai retry**, chỉ minh họa tách error normalization khỏi generated client. `normalizeClientError` phải do ứng dụng định nghĩa. Với POST có side effects, policy cần logic riêng; đừng dùng generic retry wrapper thiếu contract.
+This example **does not implement retries**; it only illustrates separating error normalization from the generated client. `normalizeClientError` must be defined by the application. For POSTs with side effects, the policy needs dedicated logic; never wrap it in a generic retry helper lacking contract rules.
 
-## 21. Pagination, streaming và binary: SDK thường cần lớp hỗ trợ bổ sung
+## 21. Pagination, Streaming, and Binaries: SDKs Often Need a Supporting Layer
 
-Một client sinh từ `GET /orders/search` có thể hỗ trợ từng request:
+A client generated from `GET /orders/search` may handle individual requests:
 
 ```typescript
 const page = await api.searchOrders({ limit: 20, cursor: "..." });
 ```
 
-Nó chưa chắc hỗ trợ đúng **duyệt tất cả pages** hoặc dữ liệu có biến động.
+It does not necessarily handle **traversing all pages** or mutable data properly.
 
-### 21.1. Pagination iterator không chỉ là vòng lặp
+### 21.1. A Pagination Iterator Is More Than a Loop
 
-Một iterable cần:
+An iterable needs to:
 
-1. Dùng đúng `nextCursor`/`hasNextPage` theo contract, không tự tăng number.
-2. Giữ filter, sort, tenant, credential và page policy nhất quán.
-3. Phát hiện cursor lặp hoặc hết hạn, có max pages/deadline để tránh vòng lặp vô hạn.
-4. Xử lý `429`/`503` theo retry budget, không làm mất checkpoint.
-5. Không ghép các pages từ snapshot khác nhau nếu workflow cần nhất quán.
-6. Dedup theo stable ID và version/event ID khi cần business processing.
-7. Không giữ hàng triệu records trong memory nếu workload lớn.
+1. Use `nextCursor`/`hasNextPage` strictly per contract rather than incrementing numbers.
+2. Keep filters, sorting, tenant, credentials, and paging policies consistent.
+3. Detect repeated or expired cursors, with a max-pages/deadline cap to prevent infinite loops.
+4. Handle `429`/`503` within retry budgets without losing the checkpoint.
+5. Avoid stitching pages across mismatched snapshots if the workflow requires consistency.
+6. Deduplicate by stable ID and version/event ID when business processing requires it.
+7. Avoid holding millions of records in memory under large workloads.
 
-Một SDK không có iterator có thể vẫn dùng được, nhưng consumer phải tạo logic đó. **Generator không thể suy toàn bộ paging semantics chỉ từ `items[]` và `nextCursor` type.**
+An SDK without a built-in iterator can still work, but the consumer must build that logic. **Generators cannot infer full pagination semantics from `items[]` and a `nextCursor` type alone.**
 
-### 21.2. Streaming và multipart responses
+### 21.2. Streaming and Multipart Responses
 
-Nếu endpoint trả NDJSON, SSE hoặc file 5 GiB, generated SDK có thể:
+If an endpoint returns NDJSON, SSE, or a 5 GiB file, a generated SDK might:
 
-- Cố parse body như một JSON document duy nhất.
-- Buffer toàn file trước khi trả object.
-- Bỏ qua backpressure hoặc cancellation.
-- Không expose HTTP range/ETag để resume.
-- Không xử lý signed download URI có TTL hoặc khác origin an toàn.
+- Try to parse the entire body as one JSON document.
+- Buffer the entire file before returning an object.
+- Ignore backpressure or cancellation.
+- Fail to expose HTTP range/ETag headers for resuming.
+- Mishandle signed download URIs with short TTLs or different origins.
 
-Hãy thử đường dữ liệu lớn thật; có thể cần dùng low-level HTTP streaming API thay cho generated model parser, hoặc tạo dedicated wrapper. `206 Partial Content` cho byte ranges khác với page logic của `GET /orders?cursor`.
+Test real large-data paths; you may need a low-level HTTP streaming API instead of the generated model parser, or a dedicated wrapper. `206 Partial Content` for byte ranges differs from cursor pagination on `GET /orders?cursor`.
 
-### 21.3. Nén/Content-Encoding
+### 21.3. Compression / Content-Encoding
 
-Generator thường không quyết định hoàn toàn gzip/Brotli/HTTP/2; HTTP runtime/proxy có thể tự xử lý compression. Client phải biết runtime có auto-decompress không, không double decode. Mock server tĩnh trả JSON thuần không chứng minh SDK hoạt động với gzip response và ETag/cache variants thật.
+Generators typically do not control gzip/Brotli/HTTP/2 end-to-end; the HTTP runtime or proxy may handle compression transparently. Clients must know whether the runtime auto-decompresses so they do not double-decode. Static mock servers returning plain JSON do not prove an SDK handles real gzip responses, ETags, and cache variants.
 
-## 22. Browser, Node.js, mobile và server: generated code cần đúng runtime
+## 22. Browser, Node.js, Mobile, and Server: Generated Code Must Match the Runtime
 
-Một SDK TypeScript chạy tốt trên Node 22 chưa chắc chạy tương tự trong browser:
+A TypeScript SDK that works cleanly on Node 22 may behave very differently in a browser:
 
-| Yếu tố | Browser | Server/Node |
+| Factor | Browser | Server/Node |
 | --- | --- | --- |
-| CORS | Fetch chịu CORS/preflight và exposed response headers. | Thường không có browser CORS enforcement. |
-| Secrets | Không chứa confidential client secret. | Có thể dùng secrets trong secret manager, không hardcode. |
-| Cookie/session | SameSite/credentials, CSRF protections. | Cookie jar và auth config riêng. |
-| Streaming | ReadableStream hỗ trợ tùy runtime/browser. | Node streams/Fetch/HTTP clients khác nhau. |
-| TLS/proxy | Quản lý chủ yếu bởi browser/OS. | Có cấu hình proxy/CA/TLS cần kiểm tra. |
-| Redirect | Browser có các hạn chế/cơ chế khác. | HTTP client có policy riêng; phải ngăn token leakage. |
-| Package | ESM/CJS, bundling, tree-shaking và globals. | Node version, module system và dependencies. |
+| CORS | Fetch is subject to CORS/preflight and exposed response headers. | Usually has no browser CORS enforcement. |
+| Secrets | Must not contain confidential client secrets. | Can use secrets from a secret manager, never hardcoded. |
+| Cookie/session | SameSite/credentials, CSRF protections. | Dedicated cookie jar and auth configuration. |
+| Streaming | ReadableStream support varies by runtime/browser. | Node streams/Fetch/HTTP clients differ. |
+| TLS/proxy | Managed mostly by browser/OS. | Custom proxy/CA/TLS configs require verification. |
+| Redirect | Browsers impose specific restrictions/mechanisms. | HTTP clients have their own policies; must prevent token leakage. |
+| Package | ESM/CJS, bundling, tree-shaking, and globals. | Node version, module system, and dependencies. |
 
-### 22.1. CORS không phải authorization
+### 22.1. CORS Is Not Authorization
 
-Một mock server có thể bật `Access-Control-Allow-Origin: *` để demo. Production có thể yêu cầu origin allowlist, credential restrictions và preflight response. CORS chỉ là **cơ chế browser** quyết định JavaScript cross-origin được đọc response theo policy; nó không thay object-level auth và không chặn non-browser caller.
+A mock server might enable `Access-Control-Allow-Origin: *` for demos. Production may require origin allowlists, credential restrictions, and preflight responses. CORS is solely a **browser mechanism** governing whether cross-origin JavaScript can read responses under policy; it does not replace object-level auth and does not block non-browser callers.
 
-### 22.2. Generated SDK là phần mềm cần bảo trì
+### 22.2. Generated SDKs Are Maintainable Software
 
-Theo dõi dependency vulnerabilities, module format breakages, runtime minimum versions, package integrity/signing, changelog và API compatibility. Đừng phát hành SDK chỉ vì generator trả exit code 0; cần build/test/import smoke test trong runtime mục tiêu.
+Track dependency vulnerabilities, module format breakages, minimum runtime versions, package integrity/signing, changelogs, and API compatibility. Never publish an SDK just because the generator exited with code 0; run build, test, and import smoke tests in the target runtime.
 
-## 23. Khi nào cần custom SDK wrapper thay vì sửa trực tiếp generated code?
+## 23. When to Write a Custom SDK Wrapper Instead of Editing Generated Code Directly
 
-Một kiến trúc hay dùng:
+A common architecture:
 
 ```mermaid
 flowchart TD
@@ -1047,9 +1047,9 @@ flowchart TD
     B --> I["Error mapping/telemetry"]
 ```
 
-**Generated client** chịu trách nhiệm chuyển các operation/fields theo spec thành requests/responses. **Adapter viết tay** áp business policies và những điều generator không biết. Cách chia này giúp regenerate SDK an toàn mà không xóa logic quan trọng.
+**The generated client** translates spec operations and fields into requests and responses. **The handwritten adapter** applies business policies and rules the generator cannot know. This separation lets you regenerate the SDK safely without wiping critical logic.
 
-### 23.1. Một ví dụ wrapper cho nghiệp vụ đặt hàng
+### 23.1. Example Wrapper for Order Placement
 
 ```typescript
 type CreateOrderIntent = {
@@ -1073,8 +1073,8 @@ async function submitOrder(
   } catch (error) {
     const normalized = normalizeClientError(error);
     if (normalized.code === "EXTERNAL_ORDER_DUPLICATE") {
-      // Tra cứu reference đã tồn tại theo policy và kiểm thuộc tenant.
-      // Không tự coi mọi conflict là request trước đã thành công.
+      // Look up the existing reference per policy and verify tenant ownership.
+      // Do not assume every conflict means the prior request succeeded.
       throw new Error("Order reference conflict: reconcile before retry");
     }
     throw normalized;
@@ -1082,32 +1082,32 @@ async function submitOrder(
 }
 ```
 
-Các types/functions `GeneratedOrdersApi` và `normalizeClientError` là **mã minh họa**. Production phải xác định idempotency key scope, fingerprint, TTL, persisted intent và quy trình phục hồi khi connection mất. Key không được chứa dữ liệu nhạy cảm hay phụ thuộc thời gian hiện tại ở mỗi retry.
+Types and functions such as `GeneratedOrdersApi` and `normalizeClientError` are **illustrative code**. Production implementations must establish idempotency key scope, fingerprinting, TTL, persisted intent, and recovery workflows on connection loss. Keys must never contain sensitive data or depend on the current timestamp on each retry.
 
-### 23.2. Wrapper không nên âm thầm che contract drift
+### 23.2. Wrappers Must Not Silently Hide Contract Drift
 
-Nếu server trả mã lỗi hoặc schema khác spec, đừng bắt mọi lỗi trong wrapper rồi biến thành `null`/`[]` để UI không văng. Điều đó làm sai behavior nghiệp vụ và mất tín hiệu drift. Nên normalize nhưng giữ status/code/correlation, báo metrics và test độ lệch.
+If the server returns an unexpected error code or schema diverging from the spec, do not catch every error in a wrapper and turn it into `null`/`[]` just to keep the UI from throwing. Doing so corrupts business behavior and hides drift signals. Normalize while preserving status, code, and correlation metadata, emit metrics, and test for discrepancies.
 
-## 24. “Contract test” gồm những mức kiểm chứng khác nhau
+## 24. “Contract Tests” Span Multiple Distinct Verification Levels
 
-Nói “đã có contract tests” vẫn chưa đủ. Một hợp đồng API có **cú pháp, schema, behavior và vận hành**, nên bộ kiểm chứng cũng cần nhiều lớp.
+Saying “we have contract tests” is still not specific enough. An API contract covers **syntax, schema, behavior, and operations**, so verification needs multiple layers as well.
 
-| Mức | Mục đích | Ví dụ | Không tự chứng minh |
+| Level | Purpose | Example | Does Not Prove on Its Own |
 | --- | --- | --- | --- |
-| **Spec lint** | OpenAPI hợp lệ, naming/style thống nhất. | Không trùng `operationId`, mọi `$ref` trỏ được. | Server thật thực thi đúng. |
-| **Schema validation** | Body/request khớp declared JSON Schema. | `quantity` integer ≥ 1. | Uniqueness trong DB hoặc quyền tenant. |
-| **Example verification** | Examples có khớp response schema? | `201` example có `createdAt` required. | Business result thật sự đã commit. |
-| **Mock contract test** | Consumer xử lý được shape/status được mô phỏng. | `201`, `409`, `429`, `204`. | Timeout sau commit, race hoặc gateway behavior thật. |
-| **Provider contract test** | Server thật trả đúng method/status/schema/headers. | `409` có Problem Details khi trùng business key. | Mọi lỗi đồng thời, scale hoặc bảo mật nếu chưa test. |
-| **Consumer-driven contract test** | Provider đáp ứng nhu cầu hợp đồng mà consumer cụ thể sử dụng. | Consumer A cần `Order.id` và `status`. | Những endpoints/flows ngoài scenarios của consumer đó. |
-| **Integration/E2E test** | Các components thật phối hợp đúng. | DB unique + outbox + auth + retry. | Toàn bộ điều kiện production và SLO nếu môi trường nhỏ. |
-| **Non-functional/security tests** | Capacity, tenant isolation, fault tolerance. | Races, rate limits, malformed input. | Một chứng minh toán học cho mọi execution. |
+| **Spec lint** | Valid OpenAPI, consistent naming/style. | No duplicate `operationId`, every `$ref` resolves. | That the real server implements it right. |
+| **Schema validation** | Body/requests match declared JSON Schema. | `quantity` integer ≥ 1. | DB uniqueness or tenant permissions. |
+| **Example verification** | Do examples match response schemas? | `201` example contains required `createdAt`. | That a business result actually committed. |
+| **Mock contract test** | Consumer handles simulated shapes/statuses. | `201`, `409`, `429`, `204`. | Post-commit timeouts, races, or real gateway behavior. |
+| **Provider contract test** | Real server returns right method/status/schema/headers. | `409` includes Problem Details on business key collision. | All concurrency, scale, or security cases unless explicitly tested. |
+| **Consumer-driven contract test** | Provider meets contract needs used by a specific consumer. | Consumer A needs `Order.id` and `status`. | Endpoints/flows outside that consumer's scenarios. |
+| **Integration/E2E test** | Real components work together properly. | DB unique + outbox + auth + retry. | Full production scale and SLOs if environment is small. |
+| **Non-functional/security tests** | Capacity, tenant isolation, fault tolerance. | Races, rate limits, malformed input. | A mathematical proof across all executions. |
 
-Một spec linter kiểm chữ `format: date-time` không thay việc đo hệ thống có trả đúng UTC/offset. Một consumer test `GET /orders/ORD-100` không thay kiểm `GET /orders/ORD-OTHER-TENANT` được từ chối.
+A spec linter checking the string `format: date-time` does not replace verifying whether the system emits valid UTC/offsets. A consumer test calling `GET /orders/ORD-100` does not replace checking that `GET /orders/ORD-OTHER-TENANT` is rejected.
 
-### 24.1. Mock pass + provider pass là hai assertions khác nhau
+### 24.1. Mock Pass + Provider Pass Are Two Different Assertions
 
-Giả sử test cùng một request:
+Suppose you test the same request:
 
 ```text
 Against mock:
@@ -1122,20 +1122,20 @@ Against provider:
   PASS: selected business/transport contract conditions hold
 ```
 
-Một assertion `Order.status` thuộc enum chưa chứng minh cả workflow; cần chọn **observables** phù hợp cho mỗi loại postcondition.
+Asserting that `Order.status` belongs to an enum does not prove the whole workflow; choose appropriate **observables** for each kind of postcondition.
 
-## 25. Provider contract verification: kiểm chính server thật
+## 25. Provider Contract Verification: Testing the Real Server
 
-Một provider test tạo order ở môi trường kiểm thử có thể:
+A provider test creating an order in a test environment can:
 
-1. Đọc một version OpenAPI đã chốt.
-2. Chuẩn bị actor/tenant, auth và test data có thể cô lập.
-3. Gửi HTTP qua đúng route/gateway cần kiểm.
-4. Đối chiếu status, media type, body, headers với contract.
-5. Truy vấn/kiểm business state nếu contract cam kết side effect.
-6. Cleanup dữ liệu có kiểm soát, không tác động tài khoản thật.
+1. Read a pinned OpenAPI version.
+2. Provision isolated actors/tenants, auth, and test data.
+3. Send HTTP requests through the exact route/gateway under test.
+4. Compare status, media type, body, and headers against the contract.
+5. Query/inspect business state if the contract promises side effects.
+6. Clean up data safely without touching real accounts.
 
-### 25.1. Ví dụ test bằng pseudocode
+### 25.1. Pseudocode Test Example
 
 ```typescript
 test("createOrder keeps a stable idempotent result", async () => {
@@ -1156,7 +1156,7 @@ test("createOrder keeps a stable idempotent result", async () => {
     headers: { "Idempotency-Key": key },
     auth: testTenantCredential
   });
-  // Exact replay status có thể là 200 hoặc 201 theo contract API.
+  // Exact replay status may be 200 or 201 depending on the API contract.
   expect([200, 201]).toContain(replay.status);
   expect(replay.body.id).toBe(first.body.id);
 
@@ -1167,19 +1167,19 @@ test("createOrder keeps a stable idempotent result", async () => {
 });
 ```
 
-Các helpers `uniqueTestId`, `api`, `testTenantCredential` và `adminTestHarness` là **mã giả lập**, cần được triển khai an toàn trong test environment. Nếu provider chọn trả `202`/operation resource, test phải đổi theo **contract thật**, không ép mọi API dùng 201 và body identical.
+Helpers like `uniqueTestId`, `api`, `testTenantCredential`, and `adminTestHarness` are **illustrative pseudocode** and must be implemented safely in a test environment. If a provider returns `202` and an operation resource instead, adjust tests to match the **real contract** rather than forcing every API to use 201 and identical bodies.
 
-### 25.2. Khi validate response phải biết content negotiation
+### 25.2. Response Validation Must Account for Content Negotiation
 
-Nếu consumer gửi `Accept: application/json`, provider không được trả `application/xml` chỉ vì response vẫn mang nội dung cùng nghĩa. Nếu response có `Content-Encoding: gzip`, validator cần xử lý content coding đúng; `204` không có body để validate như JSON. Với errors từ gateway, phải tách **contract của application** và **contract error envelope của gateway**.
+If a consumer sends `Accept: application/json`, the provider must not return `application/xml` simply because the response carries equivalent meaning. If a response has `Content-Encoding: gzip`, validators must decode content encoding properly; `204` has no body to validate as JSON. For gateway errors, separate the **application contract** from the **gateway error envelope contract**.
 
-### 25.3. Status code không chỉ là số
+### 25.3. Status Codes Are More Than Numbers
 
-Một provider trả `HTTP 200 {"status":"failed"}` có thể hợp lệ khi đây là **GET operation monitor**, nhưng không thể tự thay `HTTP 409` của `POST /orders` bằng body `{"success":false}` mà vẫn tuyên bố giữ nguyên contract. Test cần hiểu **HTTP method và operation semantics**, không so status tách rời ngữ cảnh.
+A provider returning `HTTP 200 {"status":"failed"}` can be valid for a **GET operation monitor**, yet it cannot arbitrarily replace `HTTP 409` on `POST /orders` with a `{"success":false}` body while claiming the contract stayed intact. Tests must understand **HTTP methods and operation semantics**, not evaluate status codes out of context.
 
-## 26. Consumer-driven contract: xác minh điểm giao nhau thực sự
+## 26. Consumer-Driven Contracts: Verifying the Real Intersection
 
-Thay vì provider giả định khách hàng dùng toàn bộ API, một consumer có thể công bố những interactions quan trọng:
+Instead of the provider guessing whether clients use the entire API, a consumer can publish its critical interactions:
 
 ```text
 Consumer: Mobile Checkout
@@ -1200,28 +1200,28 @@ Expected:
   400 + INVALID_CURSOR → restart safely
 ```
 
-Những interactions có thể được biểu diễn bằng một framework consumer-driven contract (ví dụ Pact trong các hệ phù hợp), hoặc fixtures/tests có version và review chung. Không có framework nào thay thế việc **định nghĩa semantic expectations chính xác**.
+These interactions can be expressed with a consumer-driven contract framework (such as Pact where appropriate) or versioned, jointly reviewed fixtures/tests. No framework replaces **defining accurate semantic expectations**.
 
-### 26.1. Lợi ích
+### 26.1. Benefits
 
-- Provider biết field/status nào consumer thực sự phụ thuộc.
-- Breaking changes có thể được phát hiện **trước release**.
-- Các bên trao đổi bằng test cases cụ thể thay vì câu “sẽ tương thích”.
-- Cấu trúc contract là tài sản có thể chạy lại khi thay provider version.
+- Providers know which fields and statuses consumers actually depend on.
+- Breaking changes can be caught **before release**.
+- Teams communicate using concrete test cases instead of vague promises that “it will stay compatible.”
+- Contract artifacts become repeatable checks across provider versions.
 
-### 26.2. Giới hạn
+### 26.2. Limitations
 
-Một consumer contract không kiểm những trường hợp nó chưa khai báo. Nếu tất cả consumers chỉ test `201` happy path, `409`/timeout/tenant leaks vẫn có thể xảy ra. Nếu chỉ có một mock broker đưa ra interaction, chưa chắc server production chạy provider verification theo đúng version hoặc deployment topology.
+A consumer contract does not test cases it never declared. If all consumers only test the `201` happy path, `409`/timeout/tenant leaks can still occur. If only a mock broker records interactions, there is no guarantee the production server runs provider verification against the right version or deployment topology.
 
-### 26.3. Tránh để consumer test khóa chặt chi tiết không được hứa
+### 26.3. Avoid Letting Consumer Tests Lock Down Unpromised Details
 
-Nếu spec nói `Order` có thể chứa optional fields thêm về sau, test consumer không nên assert **body phải có đúng ba keys, không hơn** trừ khi đó là cam kết có lý do. Consumer-driven tests nên tập trung vào những **required observables** và constraints thật, không biến serialization order hoặc human-readable `detail` thành giao thức ngầm.
+If the spec says `Order` may gain optional fields later, consumer tests should not assert that **the body must contain strictly three keys and no more**, unless that is an explicit commitment. Consumer-driven tests should focus on **required observables** and real constraints, not turn JSON key serialization order or human-readable `detail` strings into an implicit protocol.
 
-## 27. Kiểm thử những gì OpenAPI khó diễn đạt: states, races và dữ liệu động
+## 27. Testing What OpenAPI Struggles to Express: State, Races, and Dynamic Data
 
-### 27.1. Domain invariants
+### 27.1. Domain Invariants
 
-Một business constraint như “tổng refunds thành công và đang được giữ không vượt captured amount” cần test **transactional behavior**:
+A business constraint like “the sum of succeeded and held refunds must not exceed the captured amount” requires testing **transactional behavior**:
 
 ```text
 Given payment captured=500000 minor units
@@ -1234,9 +1234,9 @@ And refunded + held <= captured remains true
 And the rejected operation returns its documented conflict
 ```
 
-Mock stateful có thể minh họa `409` cho consumer, nhưng DB transaction/isolation thật mới quyết định invariant dưới concurrency.
+A stateful mock can demonstrate `409` to a consumer, but real DB transactions and isolation enforce the invariant under concurrency.
 
-### 27.2. Event/webhook ordering
+### 27.2. Event/Webhook Ordering
 
 ```text
 Received: operation.succeeded(version=7)
@@ -1245,38 +1245,38 @@ Then received: operation.running(version=5)
 Expected: consumer does not overwrite version 7 with 5
 ```
 
-Một OpenAPI `webhooks` schema có thể validate event structure, nhưng **không ép receiver dedup theo eventId** hoặc apply version ordering. Cần scenario tests có duplicate, delays, invalid signature và failed ACK.
+An OpenAPI `webhooks` schema can validate event structure, yet **does not force receivers to deduplicate by eventId** or apply version ordering. Scenario tests covering duplicates, delays, invalid signatures, and failed ACKs are essential.
 
-### 27.3. Pagination consistency
+### 27.3. Pagination Consistency
 
-Test nhiều records có timestamp bằng nhau; thêm/xóa/cập nhật sort key giữa hai pages. Nếu API hứa snapshot, phải chứng minh cursor giữ cùng dataset/version theo semantics. Nếu live, cần tài liệu về duplicates/missing và consumer reconciliation; không hứa “exactly once” chỉ vì page iterator trong SDK đi hết vòng lặp.
+Test multiple records sharing identical timestamps, plus inserts, deletes, and updates to sort keys between pages. If the API promises a snapshot, prove the cursor preserves the same dataset/version under those semantics. If live, document duplicates/missing items and consumer reconciliation; never promise “exactly once” just because an SDK page iterator loops to completion.
 
-### 27.4. Lỗi hạ tầng giữa các commits
+### 27.4. Infrastructure Failures Mid-Commit
 
-Đặc biệt với POST:
+Especially for POST:
 
 ```text
-T1: DB commit order
-T2: Server chuẩn bị trả 201
-T3: Connection bị cắt
-T4: Client không nhận HTTP response
-T5: Client retry POST cùng key
+T1: DB commits order
+T2: Server prepares to return 201
+T3: Connection drops
+T4: Client receives no HTTP response
+T5: Client retries POST with same key
 ```
 
-Mock static không thể chứng minh crash recovery, vì nó chưa thật sự commit. Test có fault injection + storage thật sẽ làm rõ idempotency semantics và khả năng lookup operation.
+A static mock cannot prove crash recovery because it never actually commits. Tests using fault injection and real storage clarify idempotency semantics and operation lookup capability.
 
-## 28. CI/CD: phát hiện drift trước khi phát hành
+## 28. CI/CD: Detecting Drift Before Release
 
-Một pipeline gợi ý:
+A recommended pipeline:
 
 ```mermaid
 flowchart TD
-    A["PR thay OpenAPI hoặc server"] --> B["Parse + lint spec"]
+    A["PR changing OpenAPI or server"] --> B["Parse + lint spec"]
     B --> C["Check references + examples"]
     C --> D["Compatibility diff vs released contract"]
-    D --> E{"Breaking change được phê duyệt?"}
-    E -->|Không| X["Fail PR / sửa contract"]
-    E -->|Có| F["Generate SDK + compile"]
+    D --> E{"Approved breaking change?"}
+    E -->|No| X["Fail PR / fix contract"]
+    E -->|Yes| F["Generate SDK + compile"]
     F --> G["Mock-based consumer tests"]
     G --> H["Provider verification on test deployment"]
     H --> I["Security + concurrency + fault tests"]
@@ -1284,142 +1284,142 @@ flowchart TD
     J --> K["Release with observability"]
 ```
 
-### 28.1. Lint và diff là điều kiện cần, không phải phán quyết cuối
+### 28.1. Linting and Diffing Are Necessary, Not the Final Verdict
 
-Một tool so sánh OpenAPI versions có thể phát hiện:
+A tool comparing OpenAPI versions can detect:
 
-- Xóa endpoint/HTTP method/parameter.
-- Biến optional field thành required.
-- Đổi enum response/request.
-- Xóa response status hoặc schema property.
-- Đổi media type hoặc security requirement.
+- Removed endpoints, HTTP methods, or parameters.
+- Changing an optional field to required.
+- Modifying response or request enums.
+- Removing response statuses or schema properties.
+- Changing media types or security requirements.
 
-Nhưng có thể **không phát hiện**:
+Yet it may **miss**:
 
-- Đổi default ordering trong `description` hoặc implementation.
-- Đổi business semantics của `409` mà vẫn giữ code.
-- Hạ TTL cursor/idempotency key.
-- Thay response latency 200 ms → 30 s.
-- Không kiểm tenant isolation ở server thật.
-- Đổi behavior retry side effects sau timeout.
+- Changing default ordering in `description` or implementation.
+- Changing business semantics of `409` while keeping the same status code.
+- Shortening cursor or idempotency key TTLs.
+- Increasing response latency from 200 ms to 30 s.
+- Missing tenant isolation checks on the real server.
+- Changing retry/side-effect behavior after timeouts.
 
-Vì vậy, **tool diff report là input cho review**, không thay con người đánh giá hành vi và consumer compatibility.
+Thus, **diff reports are input for human review**, not a substitute for evaluating behavioral and consumer compatibility.
 
-### 28.2. Tránh quá tin auto-fix spec
+### 28.2. Do Not Over-Trust Auto-Fixed Specs
 
-Tool lint có thể sửa tên `operationId` hay điền default missing status, nhưng những thay đổi đó có thể đổi public SDK method names. Không auto-merge “format-only” changes vào released spec nếu làm generated SDK khác API surface.
+Lint tools can rewrite `operationId` names or populate default missing statuses, yet those edits can change public SDK method names. Never auto-merge “format-only” edits into a released spec if they alter the generated SDK's API surface.
 
-### 28.3. Spec và generated artifacts phải cùng commit/release
+### 28.3. Keep Specs and Generated Artifacts Aligned to the Same Commit/Release
 
-Nếu mock deploy từ spec commit A, SDK package từ spec B và server từ release C, kết quả test dễ bị giả. Nên gắn **spec revision/generator version/server release** với build metadata và logs để xác định những components nào đang được so sánh.
+If the mock deploys from spec commit A, the SDK package builds from spec B, and the server runs release C, test results become misleading. Tag **spec revision, generator version, and server release** in build metadata and logs so you know exactly which components are being compared.
 
-## 29. Giới hạn của “lint xanh”, “mock xanh” và “compile xanh”
+## 29. Limits of “Lint Green”, “Mock Green”, and “Compile Green”
 
-Ba câu dưới đây có ý nghĩa khác nhau:
+These statements mean very different things:
 
 ```text
 OpenAPI lint PASS
-  → tài liệu đạt tập quy tắc lint đã bật
+  → document meets enabled lint rules
 
 Generated SDK TypeScript compile PASS
-  → code được sinh thỏa typechecking/build trong môi trường đó
+  → generated code passes typechecking/build in that environment
 
 Mock-based client tests PASS
-  → client xử lý được những mock scenarios đã cấu hình
+  → client handles the configured mock scenarios
 
 Provider integration tests PASS
-  → một tập expectations đã được kiểm trên provider test environment
+  → a set of expectations passed against the provider test environment
 
 Production SLO/security PASS
-  → cần quan sát/đánh giá riêng với tải, dữ liệu và quyền thật
+  → requires separate observation/evaluation under real load, data, and permissions
 ```
 
-### 29.1. Những false positives điển hình
+### 29.1. Typical False Positives
 
-| Báo cáo “PASS” | Vì sao vẫn chưa đủ? |
+| “PASS” Report | Why It Is Still Not Enough |
 | --- | --- |
-| Generated SDK method có đúng tên | HTTP path/query encoding có thể sai với reserved characters. |
-| Create request compile được | API có thể trả `409` do business state không được mô phỏng. |
-| Mock auth pass với chuỗi "token" | Server thật kiểm scope/audience/tenant. |
-| Mock trả cùng order khi retry | Service thật chưa atomic dedup dưới race. |
-| SDK parse trang 1 | Trang 2 có thể lặp, cursor hết hạn hoặc filter đổi. |
-| Swagger UI hiển thị 201 | Gateway có thể trả 502 HTML hoặc network timeout. |
-| Server response đúng schema | Side effect có thể tạo trùng hoặc dữ liệu ngoài quyền. |
-| Contract diff không thấy breaking | Default sort, TTL, semantics error có thể đã đổi. |
+| Generated SDK has the right method name | HTTP path/query encoding may fail on reserved characters. |
+| Create request compiles cleanly | API may return `409` due to unsimulated business state. |
+| Mock auth passes with string `"token"` | Real server checks scope, audience, and tenant. |
+| Mock returns the same order on retry | Real service lacks atomic deduplication under races. |
+| SDK parses page 1 | Page 2 may loop, expire cursors, or change filters. |
+| Swagger UI shows 201 | Gateway may return 502 HTML or network timeout. |
+| Server response matches schema | Side effect may duplicate data or cross authorization boundaries. |
+| Contract diff reports no breaking change | Default sort, TTL, or error semantics may have changed. |
 
-### 29.2. Những false negatives có thể gặp
+### 29.2. Possible False Negatives
 
-Một spec validation tool có thể báo lỗi vì chưa hỗ trợ JSON Schema features được dùng hợp lệ trong OAS 3.1; generator có thể thiếu `type: ["string","null"]` dù server thực thi đúng. Khi đó cần **xác minh tool compatibility**, không phá contract có chủ đích chỉ để qua một tool cũ.
+A spec validation tool might report an error because it does not yet support valid OAS 3.1 JSON Schema features; a generator might choke on `type: ["string","null"]` even though the server enforces it properly. In those cases, **verify tool compatibility** rather than intentionally degrading your contract just to appease an outdated tool.
 
-## 30. Quản lý phiên bản spec, mock, SDK và server
+## 30. Managing Versions Across Specs, Mocks, SDKs, and Servers
 
-Một hệ thống có thể có nhiều version **không đồng nhất**:
+A system can have multiple **independent** version axes:
 
-| Thứ được version | Ví dụ | Điều cần biết |
+| Versioned Item | Example | What to Know |
 | --- | --- | --- |
-| API contract | `/v1`, `/v2` hoặc date/media header. | Những requests/responses/semantics nào được hỗ trợ. |
-| OpenAPI document | `info.version: 1.2.0`, source revision. | Tài liệu có thể thay vì sửa lỗi mà không đổi endpoint major. |
-| Generated SDK package | `@shop/orders-sdk@3.1.0`. | API của chính thư viện, runtime dependency và generator output. |
-| Mock fixture/scenarios | `mock-cases@5`. | Những test cases/mode đang mô phỏng. |
-| Provider deployment | `orders-service 2026.11.27.2`. | Code đã deploy và migrations đã áp dụng. |
+| API contract | `/v1`, `/v2` or date/media headers. | Which requests, responses, and semantics are supported. |
+| OpenAPI document | `info.version: 1.2.0`, source revision. | Docs can change for bugfixes without bumping the major endpoint version. |
+| Generated SDK package | `@shop/orders-sdk@3.1.0`. | API of the library itself, runtime dependencies, and generator output. |
+| Mock fixtures/scenarios | `mock-cases@5`. | Which test cases/modes are being simulated. |
+| Provider deployment | `orders-service 2026.11.27.2`. | Deployed code and applied migrations. |
 
-**Không giả định SDK v3 có nghĩa chỉ gọi HTTP API v3.** SDK major version có thể tăng do đổi TypeScript exports, runtime minimum hoặc cách biểu diễn errors mà không đổi protocol version. Ngược lại, API v2 có thể được hỗ trợ bởi cùng một SDK package nếu generator/wrapper thiết kế vậy.
+**Never assume SDK v3 means it only calls HTTP API v3.** An SDK major version might increment due to TypeScript export changes, minimum runtime bumps, or error representations without changing the wire protocol version. Conversely, API v2 can be supported within the same SDK package if designed that way.
 
-### 30.1. Breaking changes khi regenerate SDK
+### 30.1. Breaking Changes When Regenerating SDKs
 
-Không chỉ thay OpenAPI mới làm SDK breaking:
+Changing OpenAPI is not the only thing that breaks an SDK:
 
-- Generator update đổi signature từ positional args sang request object.
-- Date mapping từ string sang `Date`.
-- Exception type/name đổi, callers catch không còn đúng.
-- HTTP client dependency đổi redirect/retry defaults.
-- Package đổi ESM-only, phá môi trường CommonJS cũ.
-- Enum từ string union sang enum object, breaking tại compile/runtime.
-- Tên operation thay đổi vì chỉnh `operationId`.
-- SDK bắt đầu reject unknown fields trước đây bỏ qua.
+- A generator upgrade switches signatures from positional args to a request object.
+- Date mapping switches from string to `Date`.
+- Exception types/names change, breaking callers' catch blocks.
+- HTTP client dependencies change default redirect/retry behavior.
+- Package switches to ESM-only, breaking legacy CommonJS environments.
+- Enums shift from string unions to enum objects, breaking compile/runtime usage.
+- Operation names change due to `operationId` tweaks.
+- The SDK starts rejecting unknown fields it previously ignored.
 
-Vì vậy, cần **changelog của SDK** và semver/version policy phù hợp ngay cả khi provider API không đổi.
+Maintain an **SDK changelog** and appropriate semver/version policies even when the provider HTTP API remains unchanged.
 
-### 30.2. Deprecation và migration
+### 30.2. Deprecation and Migration
 
-Nếu API sắp ngừng hỗ trợ một field/endpoint, đừng chỉ xóa nó khỏi generated SDK mới. Hãy công bố thời điểm, alternative, migration guide, SDK version mapping, cảnh báo sử dụng phiên bản cũ và contract tests trong giai đoạn chuyển đổi. Với HTTP, `Deprecation` và `Sunset` có các RFC riêng, nhưng headers không thay tài liệu và trao đổi với đối tác.
+When deprecating a field or endpoint, do not simply delete it from the newly generated SDK. Announce timelines, alternatives, migration guides, SDK version mappings, deprecation warnings in older versions, and transition contract tests. For HTTP, `Deprecation` and `Sunset` have dedicated RFCs, yet headers never replace clear documentation and partner communication.
 
-### 30.3. Multiple SDK languages
+### 30.3. Multiple SDK Languages
 
-Không phải vì TypeScript generator test pass mà Java/Kotlin/Python/C# cũng đúng. Ngôn ngữ khác nhau ở nullability, integer precision, time type, HTTP stack, async IO và error handling. Chọn **mỗi runtime/ngôn ngữ quan trọng ít nhất một consumer smoke/integration suite** thay vì giả mọi generated outputs tương đương.
+Passing TypeScript generator tests does not mean Java, Kotlin, Python, or C# SDKs are correct. Languages differ in nullability, integer precision, time types, HTTP stacks, async IO, and error handling. Run **at least one consumer smoke/integration suite per key language/runtime** instead of assuming all generated outputs behave identically.
 
-## 31. Bảo vệ chuỗi công cụ và mã sinh
+## 31. Securing the Toolchain and Generated Code
 
-Generator, spec và template là một phần của **software supply chain**:
+Generators, specs, and templates are part of your **software supply chain**:
 
-1. **Spec input không phải code đáng tin tuyệt đối.** Có thể có remote `$ref`, URLs, example payload và vendor extensions đến từ nguồn không đáng tin.
-2. **Templates/codegen** có thể tạo source code hoặc build scripts; chỉ chạy từ dependencies/templates được review và pin version.
-3. **Plugins/packages** có transitive dependencies và lỗ hổng; scan, lock, review licenses và provenance.
-4. **Mock server public** có thể nhận traffic độc hại; đặt rate limits, không mở các admin/test routes ở production.
-5. **Example credentials** không được là secret thật; không commit access tokens, private keys hay production PII trong OpenAPI examples.
-6. **Generated code** vẫn cần SAST/lint/dependency scan; output tự động không đồng nghĩa an toàn.
-7. **CI permissions** phải tối thiểu: job generate docs/SDK không cần quyền production database/secrets.
-8. **Remote refs** có thể đổi độc lập; bundle hoặc pin source theo quy trình, tránh build từ nội dung bất ngờ ở URL bên ngoài.
+1. **Spec inputs are not implicitly trusted code.** They may contain remote `$ref` targets, URLs, example payloads, and vendor extensions from untrusted sources.
+2. **Templates/codegen** emit source code or build scripts; execute only reviewed, version-pinned dependencies and templates.
+3. **Plugins/packages** bring transitive dependencies and vulnerabilities; scan, lock, and review licenses and provenance.
+4. **Public mock servers** can receive malicious traffic; set rate limits and never expose admin/test routes in production.
+5. **Example credentials** must never be real secrets; never commit access tokens, private keys, or production PII in OpenAPI examples.
+6. **Generated code** still requires SAST, linting, and dependency scanning; automated output does not guarantee security.
+7. **CI permissions** should be least-privilege: doc/SDK generation jobs do not need production database or secret access.
+8. **Remote refs** can change independently; bundle or pin sources by process to avoid building from unexpected external URL content.
 
-### 31.1. Lỗi đường dẫn và header injection
+### 31.1. Path and Header Injection Bugs
 
-Nếu generator encode path parameters sai, một `externalOrderId` chứa `/`, `?`, `#` hoặc Unicode đặc biệt có thể làm thay đổi target URI. Cần test percent encoding, query arrays/repeated parameters, header escaping và path template precedence (`/orders/search` so với `/orders/{orderId}`). Không tin input được SDK encode đúng chỉ vì type là `string`.
+If a generator encodes path parameters improperly, an `externalOrderId` containing `/`, `?`, `#`, or special Unicode characters can alter the target URI. Test percent-encoding, query arrays/repeated parameters, header escaping, and path template precedence (`/orders/search` vs `/orders/{orderId}`). Never assume inputs are properly encoded by an SDK solely because their type is `string`.
 
-### 31.2. Supply chain của examples
+### 31.2. Example Supply Chain Risks
 
-Tài liệu công khai thường được index/copy rộng rãi. Đưa token production vào `example` có thể làm lộ bí mật dù sau đó xóa khỏi Git. Dùng placeholder rõ ràng và quy trình secret scanning, đồng thời đặt fixtures synthetic cho data có vẻ thật.
+Public documentation is widely indexed and copied. Putting a production token in an `example` leaks credentials even if later removed from Git. Use clear placeholders, secret scanning, and synthetic fixtures for realistic-looking data.
 
-### 31.3. Mock endpoint và SSRF
+### 31.3. Mock Endpoints and SSRF
 
-Một số test/mocking harness cho phép chuyển tiếp request hoặc gọi callback URL do cấu hình nhập. Nếu URL bị lấy trực tiếp từ user, có thể tạo SSRF tới metadata service/nội bộ. Cần kiểm allowlist/origin, DNS/IP/redirects và egress policy. Mock không nên có quyền network rộng chỉ để phục vụ demo.
+Some test/mocking harnesses allow forwarding requests or calling configured callback URLs. If URLs come directly from user input, that can enable SSRF against internal or metadata services. Enforce allowlists/origins, DNS/IP/redirect checks, and egress policies. Mocks should never hold broad network access solely for demos.
 
-## 32. Case study: SDK và mock đều xanh nhưng đối tác tạo đơn trùng
+## 32. Case Study: Both SDK and Mock Are Green, Yet Partners Create Duplicate Orders
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Một nền tảng thương mại điện tử tích hợp với đối tác ERP. Provider công bố OpenAPI và sinh SDK TypeScript, đồng thời đưa đối tác một mock server.
+An e-commerce platform integrates with an ERP partner. The provider publishes OpenAPI, generates a TypeScript SDK, and gives the partner a mock server.
 
-Hợp đồng công khai:
+Published contract:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -1432,7 +1432,7 @@ Content-Type: application/json
 }
 ```
 
-Mock luôn trả:
+The mock always returns:
 
 ```http
 HTTP/1.1 201 Created
@@ -1447,7 +1447,7 @@ Content-Type: application/json
 }
 ```
 
-Đối tác chạy unit tests và mock integration: tất cả xanh. Provider cũng có một test tạo order tuần tự, nhưng không kiểm hai requests đồng thời hoặc response mất. Khi triển khai thật, giao thức xảy ra:
+The partner runs unit tests and mock integration: all green. The provider also has a sequential order-creation test, but never tests two concurrent requests or lost responses. In real deployment, this happens:
 
 ```mermaid
 sequenceDiagram
@@ -1462,53 +1462,53 @@ sequenceDiagram
     A->>D: INSERT Order ORD-202
     D-->>A: Commit
     A-->>C: 201 ORD-202
-    Note over C,D: Hai orders do không bảo vệ uniqueness trong scope
+    Note over C,D: Two orders due to missing scoped uniqueness protection
 ```
 
-Một vấn đề phụ: SDK consumer cố parse `externalOrderId="00017"` thành number `17` để “đồng bộ kiểu”, làm mất leading zeros. Sau đó client không tìm đúng reference khi đối soát.
+A secondary issue: the consumer SDK parses `externalOrderId="00017"` into the number `17` to “normalize types,” stripping leading zeros. Later, the client fails to reconcile references properly.
 
-### 32.2. Vì sao từng công cụ không phát hiện?
+### 32.2. Why Each Tool Missed It
 
-| Công cụ/kiểm thử | Điều đã kiểm | Điều bị bỏ sót |
+| Tool/Test | What Was Checked | What Was Missed |
 | --- | --- | --- |
-| OpenAPI lint | Paths, types và refs hợp lệ. | `externalOrderId` được giữ như opaque string trong mọi hệ thống không? |
-| Static mock | `201` body deserialize thành công. | Có lưu state/idempotency key không? |
-| Generated SDK | Request/response type compile. | Client tự đổi key khi retry, tự ép ID thành number. |
-| Provider happy-path test | Một order được tạo. | Duplicate concurrent insert, DB unique constraint và lost response. |
-| UI demo | Có trang xác nhận đơn. | Hai order đã được commit trong DB với cùng business reference. |
-| HTTP monitoring | Tỷ lệ `201` cao. | Business duplication và đối soát sai. |
+| OpenAPI lint | Valid paths, types, and refs. | Is `externalOrderId` preserved as an opaque string across all systems? |
+| Static mock | `201` body deserializes cleanly. | Are state and idempotency keys persisted? |
+| Generated SDK | Request/response types compile. | Client generates a new key on retry, coerces ID to number. |
+| Provider happy-path test | One order gets created. | Concurrent duplicate inserts, DB unique constraints, and lost responses. |
+| UI demo | Confirmation page appears. | Two orders committed in the DB with the same business reference. |
+| HTTP monitoring | High `201` rate. | Business duplication and reconciliation mismatch. |
 
-### 32.3. Sửa hợp đồng và implementation
+### 32.3. Fixing the Contract and Implementation
 
 **Provider:**
 
-1. Định nghĩa `externalOrderId` là **opaque string** với uniqueness theo `(tenantId, externalOrderId)`.
-2. Tạo unique constraint ở storage, không chỉ query “đã tồn tại?” trước insert.
-3. Ràng buộc `Idempotency-Key` với tenant, operation type và request fingerprint trong TTL được công bố.
-4. Lưu operation record và order business effect atomically hoặc có recovery protocol.
-5. Map business duplicate sang `409` với stable Problem Details code; xác định rõ replay cùng key trả thế nào.
-6. Thêm negative examples vào spec và stateful mock để consumer luyện handling.
-7. Kiểm concurrency trên DB thật, crash sau commit/trước response, isolation và downstream outbox.
+1. Define `externalOrderId` as an **opaque string** unique per `(tenantId, externalOrderId)`.
+2. Enforce a unique constraint in storage, not just a pre-insert “does it exist?” query.
+3. Bind `Idempotency-Key` to tenant, operation type, and request fingerprint within a published TTL.
+4. Persist the operation record and order business effect atomically or with a recovery protocol.
+5. Map business duplicates to `409` with a stable Problem Details code; specify how same-key replays respond.
+6. Add negative examples to the spec and stateful mock so consumers can practice error handling.
+7. Test concurrency on a real DB, crashes after commit/before response, isolation, and downstream outboxes.
 
 **Consumer:**
 
-1. Lưu một stable logical operation ID/key **trước lần gửi đầu**, dùng lại khi retry.
-2. Không tự tạo key mới khi timeout, không suy timeout là operation thất bại.
-3. Giữ `externalOrderId` dưới dạng string cả khi đọc/ghi database, không cắt leading zeros.
-4. Phân biệt `409` vì business key conflict với replay hợp lệ cùng key.
-5. Khi trạng thái mơ hồ, dùng lookup/reference và đối soát theo contract.
-6. Thêm test client với mock/network fault injection và integration environment thật.
+1. Persist a stable logical operation ID/key **before the first attempt**, and reuse it across retries.
+2. Never mint a new key on timeout; never assume a timeout means the operation failed.
+3. Preserve `externalOrderId` as a string across database reads/writes without stripping leading zeros.
+4. Distinguish `409` business-key conflicts from valid same-key replays.
+5. On ambiguous status, look up by reference and reconcile per contract.
+6. Add client tests with mock/network fault injection and a real integration environment.
 
-### 32.4. Chạy kiểm thử hồi quy
+### 32.4. Running Regression Tests
 
 ```text
 Test A — SDK serialize:
   input externalOrderId = "00017"
-  wire body vẫn chứa "00017", không phải 17
+  wire body still contains "00017", not 17
 
 Test B — same key replay:
   N concurrent POST same key + same fingerprint
-  at most one logical order được commit
+  at most one logical order is committed
 
 Test C — business-key collision:
   two distinct keys with same tenant+externalOrderId
@@ -1519,48 +1519,48 @@ Test D — crash-after-commit:
   retry using same key obtains reference to original order
 
 Test E — token scope:
-  tenant B cannot fetch/create/reconcile orders của tenant A
+  tenant B cannot fetch/create/reconcile orders of tenant A
 
 Test F — 429/503:
   client respects retry budget and Retry-After without minting new key
 ```
 
-Chỉ sau các tests trên mới có bằng chứng mạnh hơn về contract thực thi. Một bộ mock tốt giúp consumer phát triển sớm; **trách nhiệm bảo đảm tính nhất quán vẫn thuộc provider có storage có thẩm quyền**, và consumer phải dùng key/reference đúng.
+Only after these tests do you have strong evidence of contract enforcement. A good mock helps consumers start early; **responsibility for consistency remains with the provider holding authoritative storage**, and consumers must manage keys and references properly.
 
-## 33. Ma trận thực hành: công cụ nào kiểm được điều gì?
+## 33. Practical Matrix: Which Tool Verifies What?
 
-| Tình huống | Static/schema mock | Stateful mock | Generated SDK test | Provider/integration test |
+| Scenario | Static/Schema Mock | Stateful Mock | Generated SDK Test | Provider/Integration Test |
 | --- | --- | --- | --- | --- |
-| URI, method, query names | Tốt nếu spec/tool đúng. | Tốt. | Tốt với wire assertions. | Cần kiểm gateway/routing thật. |
-| Response JSON schema | Tốt. | Tốt. | Deserialize/type assertions. | Cần validate provider output. |
-| Request `required`/minLength | Chỉ nếu validation bật. | Có thể. | Có thể compile, runtime chưa chắc. | Bắt buộc test validator thật. |
-| `null` vs missing | Chỉ nếu fixtures đa dạng. | Có thể. | Đặc biệt hữu ích cho type/serialization. | Kiểm server contract thật. |
-| `oneOf`/discriminator | Có thể không đầy đủ. | Cần script. | Kiểm mapping generator. | Validate variants thực. |
-| `204` no body | Tốt nếu chọn scenario. | Tốt. | Kiểm parser branch. | Xác minh server/gateway. |
-| `409` Problem Details | Fixture có thể. | Mô phỏng domain conflict. | Kiểm lỗi/status/code. | Bảo đảm conflict thật. |
-| `429 Retry-After` | Fixture headers. | Có thể mô phỏng quota. | Kiểm backoff policy. | Quota/gateway behavior thật. |
-| Invalid/expired token | Thường không có auth thật. | Có thể giả lập. | Kiểm auth header handling. | Bắt buộc security verification. |
-| Cross-tenant ID access | Không tự có. | Cần identity model. | SDK không bảo đảm. | Auth/object-level test thật. |
-| Concurrent duplicate keys | Thường không. | Giới hạn fidelity. | Client có thể phát đồng thời. | DB unique/transaction test thật. |
-| Idempotency after crash | Không. | Thường không bền. | Client reuse key test. | Storage + fault injection. |
-| Paginated response shape | Có. | Có. | Có. | Có. |
-| Stable pagination under mutations | Không. | Cần model phức tạp. | Logic checkpoint test. | Data/state/DB test thật. |
-| Async `202` operation lifecycle | Fixture từng trạng thái. | Tốt cho UI flow. | Polling handler test. | Worker/queue/outbox test thật. |
-| Webhook duplicate/order | Chủ yếu manual fixture. | Có thể phát events. | Receiver logic test. | Signature/delivery integration. |
-| Compression/streaming | Hạn chế theo tool. | Hạn chế. | Runtime decode/parser tests. | Proxy/CDN/large data test. |
-| Gateway HTML/timeout | Cần fault proxy. | Cần mock nâng cao. | Network failure handling. | Đường lỗi qua gateway thật. |
-| p95/p99 performance | Không đại diện. | Không đại diện. | Microbenchmark không đủ. | Load/observability thật. |
-| Security của SDK dependencies | Không. | Không. | SCA/SAST/toolchain scan. | Kiểm provider khác. |
+| URI, method, query names | Good if spec/tool is right. | Good. | Good with wire assertions. | Must verify real gateway/routing. |
+| Response JSON schema | Good. | Good. | Deserialization/type assertions. | Must validate provider output. |
+| Request `required`/minLength | Only if validation is enabled. | Possible. | May compile, runtime uncertain. | Must test real validator. |
+| `null` vs missing | Only with diverse fixtures. | Possible. | Especially useful for type/serialization. | Test real server contract. |
+| `oneOf`/discriminator | May be incomplete. | Needs scripts. | Verifies generator mapping. | Validate real variants. |
+| `204` no body | Good if scenario selected. | Good. | Verifies parser branch. | Verify server/gateway. |
+| `409` Problem Details | Possible via fixture. | Simulates domain conflict. | Verifies errors/status/code. | Ensures real conflict handling. |
+| `429 Retry-After` | Fixture headers. | Can simulate quota. | Verifies backoff policy. | Real quota/gateway behavior. |
+| Invalid/expired token | Usually lacks real auth. | Can simulate. | Verifies auth header handling. | Security verification required. |
+| Cross-tenant ID access | Not built in. | Needs identity model. | SDK does not guarantee it. | Real auth/object-level test. |
+| Concurrent duplicate keys | Usually no. | Limited fidelity. | Client can issue concurrently. | Real DB unique/transaction test. |
+| Idempotency after crash | No. | Usually not durable. | Tests client key reuse. | Storage + fault injection. |
+| Paginated response shape | Yes. | Yes. | Yes. | Yes. |
+| Stable pagination under mutations | No. | Needs complex model. | Tests checkpoint logic. | Real data/state/DB test. |
+| Async `202` operation lifecycle | Per-state fixtures. | Good for UI flows. | Tests polling handler. | Real worker/queue/outbox test. |
+| Webhook duplicate/order | Mostly manual fixtures. | Can emit events. | Tests receiver logic. | Signature/delivery integration. |
+| Compression/streaming | Limited by tool. | Limited. | Runtime decode/parser tests. | Proxy/CDN/large-data test. |
+| Gateway HTML/timeout | Needs fault proxy. | Needs advanced mock. | Tests network failure handling. | Real failure path via gateway. |
+| p95/p99 performance | Not representative. | Not representative. | Microbenchmarks insufficient. | Real load/observability testing. |
+| Security of SDK dependencies | No. | No. | SCA/SAST/toolchain scan. | Provider checks differ. |
 
-Ma trận là **định hướng chọn kỹ thuật**, không nói một công cụ cụ thể chắc chắn có/không mọi tính năng. Một mock framework chuyên sâu có thể hỗ trợ fault injection và stateful scripts, nhưng mức tương đồng production vẫn phải được đánh giá theo implementation thực.
+This matrix is **guidance for selecting techniques**, not a claim that a specific tool definitely does or does not support every feature. An advanced mocking framework may support fault injection and stateful scripts, yet similarity to production must still be assessed against the real implementation.
 
-### 33.1. Một test plan tối thiểu cho API đơn hàng
+### 33.1. A Minimum Test Plan for an Orders API
 
-Để không chỉ test happy path, chọn ít nhất:
+To avoid testing only the happy path, include at least:
 
 ```text
 Transport/schema:
-  GET/POST đúng path, params, Content-Type, Accept, headers, 201/409.
+  GET/POST right path, params, Content-Type, Accept, headers, 201/409.
 
 Validation:
   quantity 0, missing items, unknown field, null vs absent,
@@ -1586,136 +1586,136 @@ Evolution:
   spec change + regenerated SDK across runtimes.
 ```
 
-## 34. Bài tập vận dụng
+## 34. Practice Exercises
 
-**Bài 1 — Giới hạn mock.** Client gửi POST và static mock trả 201 với order ID. Điều gì được kiểm, điều gì chưa thể kết luận về backend thật?
+**Exercise 1 — Mock limitations.** A client sends a POST and a static mock returns 201 with an order ID. What has been verified, and what cannot yet be concluded about the real backend?
 
-**Bài 2 — Contract shape vs domain.** `quantity=2` thỏa schema nhưng kho không còn hàng. Mock trả 201 có chứng minh nghiệp vụ đúng không?
+**Exercise 2 — Contract shape vs domain.** `quantity=2` passes schema validation, yet inventory is out of stock. Does the mock returning 201 prove the business logic is valid?
 
-**Bài 3 — OpenAPI security.** `security: [{bearerAuth: []}]` có khiến server tự xác thực JWT và kiểm tenant không? Cần test gì?
+**Exercise 3 — OpenAPI security.** Does `security: [{bearerAuth: []}]` cause the server to validate JWTs and check tenants automatically? What tests are needed?
 
-**Bài 4 — Status handling.** SDK gọi `response.json()` trên mọi `2xx`. Nó sẽ gặp vấn đề gì nếu server trả `204 No Content`?
+**Exercise 4 — Status handling.** An SDK calls `response.json()` on every `2xx`. What problem will it hit if the server returns `204 No Content`?
 
-**Bài 5 — HTTP errors.** Mock chỉ trả JSON Problem Details, gateway thật đôi khi trả HTML `502`. SDK cần phản ứng thế nào?
+**Exercise 5 — HTTP errors.** The mock only returns JSON Problem Details, whereas the real gateway occasionally returns HTML `502`. How should the SDK react?
 
-**Bài 6 — Missing/null.** OpenAPI 3.1 định nghĩa `approvedAt` là required với `type:[string,"null"]`. Generated SDK tạo `approvedAt?: string`. Điểm sai là gì?
+**Exercise 6 — Missing/null.** OpenAPI 3.1 defines `approvedAt` as required with `type:[string,"null"]`. The generated SDK emits `approvedAt?: string`. What is wrong here?
 
-**Bài 7 — oneOf.** `PaymentMethod` có variants card và bank transfer. Generator chọn model đầu tiên cho mọi payload. Cần test nào?
+**Exercise 7 — oneOf.** `PaymentMethod` has card and bank transfer variants. The generator picks the first model for all payloads. Which tests are needed?
 
-**Bài 8 — Số lớn.** `externalOrderId="00017"` được SDK chuyển sang integer. Những lỗi gì có thể xuất hiện?
+**Exercise 8 — Large numbers.** `externalOrderId="00017"` is converted into an integer by the SDK. What bugs can occur?
 
-**Bài 9 — Int64.** Backend trả số 9007199254740993 trong JSON, SDK JavaScript map thành `number`. Vì sao nguy hiểm?
+**Exercise 9 — Int64.** The backend returns 9007199254740993 in JSON, and a JavaScript SDK maps it to `number`. Why is this dangerous?
 
-**Bài 10 — Retry.** Client POST tạo đơn, server commit rồi connection mất. SDK retry với key mới. Điều gì có thể xảy ra và cách sửa?
+**Exercise 10 — Retries.** A client sends a POST to create an order, the server commits, and then the connection drops. The SDK retries with a new key. What can happen, and how do you fix it?
 
-**Bài 11 — Error code.** SDK switch theo `problem.detail`. Provider đổi ngôn ngữ thông điệp. Cách thiết kế tốt hơn?
+**Exercise 11 — Error codes.** An SDK switches on `problem.detail`. The provider changes the message language. What is a better design?
 
-**Bài 12 — Mock state.** Vì sao mock tĩnh trả `ORD-100` nhiều lần không chứng minh tính idempotent sau restart?
+**Exercise 12 — Mock state.** Why does a static mock returning `ORD-100` multiple times fail to prove idempotency across restarts?
 
-**Bài 13 — Cursor.** Mock trả `hasNextPage:true` và cùng `nextCursor` mãi. Client cần bảo vệ gì?
+**Exercise 13 — Cursors.** A mock returns `hasNextPage:true` and the same `nextCursor` indefinitely. What protections does the client need?
 
-**Bài 14 — Pagination consistency.** Dùng keyset cursor và stable sort, có thể khẳng định mỗi record được thấy đúng một lần khi `updatedAt` liên tục đổi không?
+**Exercise 14 — Pagination consistency.** Using a keyset cursor and stable sort, can you guarantee every record is seen exactly once when `updatedAt` changes continuously?
 
-**Bài 15 — SDK headers.** Generator chỉ trả `Order`, bỏ `ETag`/`Retry-After`. Những hành vi nào bị ảnh hưởng?
+**Exercise 15 — SDK headers.** A generator only returns `Order`, dropping `ETag`/`Retry-After`. Which behaviors are affected?
 
-**Bài 16 — CORS.** Browser không gọi được API vì CORS, Node SDK vẫn chạy. Có phải API authorization đúng không?
+**Exercise 16 — CORS.** A browser cannot call the API because of CORS, while the Node SDK still succeeds. Does that mean API authorization is working properly?
 
-**Bài 17 — Spec diff.** Tool báo không breaking vì schema không đổi, nhưng provider đổi default sort từ `createdAt DESC` sang `updatedAt DESC`. Có thể breaking không?
+**Exercise 17 — Spec diff.** A tool reports no breaking changes because schemas are unchanged, yet the provider changes the default sort from `createdAt DESC` to `updatedAt DESC`. Can this be breaking?
 
-**Bài 18 — Test scope.** Provider contract test chỉ kiểm `201` happy path. Vì sao `409` conflict và cross-tenant vẫn có thể sai?
+**Exercise 18 — Test scope.** Provider contract tests only check the `201` happy path. Why can `409` conflicts and cross-tenant isolation still be broken?
 
-**Bài 19 — Packaging.** SDK regenerate bằng generator mới, đổi ESM/CJS dù OpenAPI không đổi. Có cần version/release note riêng cho SDK không?
+**Exercise 19 — Packaging.** The SDK is regenerated with a newer generator, changing ESM/CJS exports even though OpenAPI did not change. Does the SDK need its own version and release note?
 
-**Bài 20 — SSRF.** Test harness cho phép nhập callback URL để gửi webhook; attacker đưa private metadata endpoint. Rủi ro và biện pháp?
+**Exercise 20 — SSRF.** A test harness accepts a callback URL for sending webhooks; an attacker supplies a private metadata endpoint. What are the risks and mitigations?
 
-**Bài 21 — Async.** Mock trả `202 + operationId` và lần poll thứ ba luôn succeeded. Client có được coi `202` là business success không?
+**Exercise 21 — Async.** A mock returns `202 + operationId` and always returns `succeeded` on the third poll. Can the client treat `202` as business success?
 
-**Bài 22 — Credential leak.** SDK tự động forward bearer token khi redirect tới URL do response cung cấp. Vấn đề gì và cách phòng?
+**Exercise 22 — Credential leaks.** An SDK automatically forwards bearer tokens when following redirects to a URL provided in a response. What is the issue, and how do you prevent it?
 
-**Bài 23 — Contract-driven workflow.** Hãy nêu tối thiểu bốn lớp kiểm tra từ OpenAPI source đến release SDK.
+**Exercise 23 — Contract-driven workflow.** Name at least four verification layers from the OpenAPI source to SDK release.
 
-**Bài 24 — Consumer-driven contract.** Nếu một consumer chỉ yêu cầu `Order.id` và `status`, provider có được xóa `createdAt` đã cam kết trong public spec không?
+**Exercise 24 — Consumer-driven contracts.** If one consumer only requires `Order.id` and `status`, can the provider drop `createdAt` that was promised in the public spec?
 
-**Bài 25 — File lớn.** Endpoint trả NDJSON hàng GiB nhưng generated SDK tự parse toàn response như JSON object. Cần thay đổi gì?
+**Exercise 25 — Large files.** An endpoint streams multi-GiB NDJSON, but the generated SDK buffers and parses the whole response as a single JSON object. What needs to change?
 
-**Bài 26 — Sửa mismatch.** Mock, docs và server trả ba loại lỗi khác nhau cho duplicate order. Bước đầu nên làm gì thay vì sửa mock để luôn trả 201?
+**Exercise 26 — Fixing mismatches.** The mock, docs, and server return three different error shapes for a duplicate order. What should you do first instead of editing the mock to always return 201?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answers</summary>
 
-1. Chỉ chứng minh một interaction mock đúng hình dạng/parse được theo cấu hình; chưa chứng minh domain write, auth, uniqueness, concurrency, durability hay performance.
-2. Không. Schema chỉ kiểm shape/range của input; business inventory cần trạng thái thật và atomic enforcement; mock có thể dùng 409 scenario để luyện client.
-3. Không. Đây là khai báo yêu cầu bảo mật; server phải xác minh token/claims/quyền; kiểm 401/403, audience/scope, object/tenant-level access.
-4. `204` không có response content; parse JSON sẽ lỗi. SDK cần branch theo status/Content-Type và contract.
-5. Không giả định luôn Problem JSON; kiểm status/content-type, giữ raw diagnostic an toàn, retry/abort theo policy và không che lỗi thành business success.
-6. Field **required** nghĩa phải xuất hiện; union string/null nghĩa giá trị có thể là null. Optional string cho phép thiếu và không cho null, sai cả hai hướng.
-7. Test fixtures của từng variant, discriminator/unknown values, malformed/ambiguous variants, serialize/deserialize qua API thật.
-8. Mất leading zeros, đổi identity/business key, lookup/uniqueness sai, có thể gom các IDs khác nhau thành một.
-9. `number` không giữ chính xác mọi integer vượt Number.MAX_SAFE_INTEGER; cần wire representation và mapping chính xác như string/BigInt-aware codec.
-10. Có thể tạo order thứ hai nếu không bảo vệ business key; giữ stable idempotency key/fingerprint/scope và lookup operation khi response ambiguous.
-11. Dùng stable Problem `type`/`code` kết hợp HTTP status; `detail` dành cho người đọc và có thể được localize.
-12. Mock có thể luôn trả cùng fixture mà không lưu state; restart/race/transaction không được kiểm.
-13. Max pages, detect repeated cursor, deadline, pagination invariant và bảo vệ khỏi infinite loop; kiểm server thật về continuation.
-14. Không. Mutable sort keys có thể khiến records di chuyển qua cursor; cần snapshot/change feed/reconciliation đúng mục tiêu.
-15. Conditional update/ETag, cache revalidation, retry `429/503` và diagnostics có thể sai/thiếu; cần raw-response access/wrapper.
-16. Không. CORS là chính sách browser, không thay authentication/authorization; Node không chịu cùng browser CORS enforcement.
-17. Có. Thứ tự là behavioral contract và ảnh hưởng pagination/sync; schema diff không thấy mọi thay đổi semantics.
-18. Một success test không bao gồm conflicts, tenant leaks, state validation, retry sau timeout; cần negative/concurrency/security suites.
-19. Có. SDK có API surface/runtime compatibility riêng, cần version và changelog dù HTTP API không đổi.
-20. SSRF đến metadata/nội bộ; validate callback destinations/redirects/DNS/IP, egress allowlist và quyền truy cập/rate limits.
-21. Không. `202` chỉ xác nhận chấp nhận xử lý, có thể thất bại hoặc bị hủy; cần theo dõi operation tới terminal và xem postcondition.
-22. Bearer token bị lộ sang host ngoài; validate trusted origin/TLS, disable hoặc kiểm redirect, không tự forward credentials tới arbitrary URL.
-23. Parse/lint spec, schema/example validation, compatibility diff, generate+compile SDK, mock consumer tests, provider verification, security/race tests, publish versioned artifact.
-24. Không chỉ dựa vào một consumer test. Public contract có thể cam kết `createdAt` cho consumers khác; xóa field là breaking trừ khi có version/migration thích hợp.
-25. Dùng stream parser/NDJSON handling với backpressure, memory bound, abort, checkpoint và completeness verification; có thể cần low-level HTTP wrapper.
-26. Xác định canonical contract và consumer expectations, so nguồn lệch, chọn behavior đúng ngữ nghĩa, bổ sung tests/fixtures rồi sửa implementation/docs/mock nhất quán.
+1. It only proves one mocked interaction has the right shape and parses as configured; it does not prove domain writes, auth, uniqueness, concurrency, durability, or performance.
+2. No. Schema only checks input shape and ranges; business inventory requires real state and atomic enforcement; mocks can provide a 409 scenario to exercise the client.
+3. No. It is a security requirement declaration; the server must validate tokens, claims, and permissions; test 401/403, audience/scope, and object/tenant-level access.
+4. `204` has no response content; parsing JSON will fail. The SDK must branch on status/Content-Type and contract rules.
+5. Do not assume Problem JSON is always returned; inspect status/content-type, preserve safe raw diagnostics, retry/abort per policy, and never mask errors as business success.
+6. A **required** field means it must be present; a string/null union means its value may be null. An optional string allows omission and forbids null—wrong in both directions.
+7. Test fixtures for each variant, valid/unknown discriminators, malformed/ambiguous variants, and round-trip serialize/deserialize against the real API.
+8. Stripped leading zeros, altered identity/business key, broken lookup/uniqueness, potentially collapsing distinct IDs into one.
+9. `number` cannot accurately represent every integer beyond `Number.MAX_SAFE_INTEGER`; use an exact wire representation and mapping such as string or a BigInt-aware codec.
+10. A second order may be created without business-key protection; retain a stable idempotency key/fingerprint/scope and look up the operation when outcomes are ambiguous.
+11. Use stable Problem `type`/`code` fields combined with HTTP status; `detail` is human-readable and may be localized.
+12. A mock may simply return the same fixture repeatedly without persisting state; restarts, races, and transactions remain untested.
+13. Max-page caps, repeated-cursor detection, deadlines, pagination invariants, and infinite-loop guards; test continuation on the real server.
+14. No. Mutable sort keys can cause records to shift across cursors; use snapshots, change feeds, or reconciliation suited to the goal.
+15. Conditional updates/ETags, cache revalidation, `429/503` retries, and diagnostics can break or go missing; expose raw-response access or a wrapper.
+16. No. CORS is a browser policy, not a substitute for authentication/authorization; Node is not bound by browser CORS enforcement.
+17. Yes. Ordering is part of the behavioral contract and affects pagination/sync; schema diffs miss semantic changes.
+18. A single success test misses conflicts, tenant leaks, state validation, and retries after timeouts; dedicated negative, concurrency, and security suites are required.
+19. Yes. The SDK has its own API surface and runtime compatibility, requiring versioning and changelogs even when the HTTP API stays unchanged.
+20. SSRF to metadata or internal endpoints; validate callback destinations, redirects, DNS/IPs, egress allowlists, access permissions, and rate limits.
+21. No. `202` only acknowledges acceptance and can still fail or be cancelled; track the operation to a terminal state and inspect postconditions.
+22. Bearer tokens leak to external hosts; validate trusted origins/TLS, disable or control redirects, and never auto-forward credentials to arbitrary URLs.
+23. Parse/lint spec, schema/example validation, compatibility diff, generate+compile SDK, mock consumer tests, provider verification, security/race tests, and publish versioned artifacts.
+24. Do not rely on a single consumer test. The public contract may commit `createdAt` to other consumers; removing a field is breaking unless properly versioned/migrated.
+25. Use a streaming/NDJSON parser with backpressure, bounded memory, abort support, checkpoints, and completeness checks; a low-level HTTP wrapper may be required.
+26. Identify the canonical contract and consumer expectations, compare diverging sources, choose the semantically right behavior, add tests/fixtures, and update implementation, docs, and mocks consistently.
 
 </details>
 
-## 35. Checklist dùng mock server và generated SDK có trách nhiệm
+## 35. Checklist for Responsible Use of Mock Servers and Generated SDKs
 
-1. **Mục tiêu:** đang kiểm UI shape, runtime semantics, security hay business effects? Có nói rõ test scope?
-2. **Nguồn chân lý:** OpenAPI, tài liệu và server có quy trình reconcile drift hay không?
-3. **Spec validity:** OAS version, refs, parameters, media types, errors và examples được parse/lint đúng?
-4. **OpenAPI 3.1 features:** generator/mock tool hỗ trợ đúng JSON Schema union/null/oneOf/allOf/discriminator?
-5. **Examples:** có ít nhất happy path, auth errors, validation, conflicts, rate/overload và empty collection?
-6. **Mock mode:** static/dynamic/stateful/record-replay và những fidelity dimensions được công bố?
-7. **Mock security:** không có real secrets/PII, có giới hạn public traffic và callback URL safety?
-8. **Business state:** không coi example `201` là bằng chứng DB đã commit hoặc authorization đúng?
-9. **Idempotency:** scope/key/fingerprint/TTL/replay, concurrent race và lost response có tests thật?
-10. **SDK generation:** pin spec revision, generator version/templates, dependencies và build target?
-11. **Custom logic:** wrapper riêng cho authentication, idempotency, retry, polling, pagination và telemetry?
-12. **Data types:** null/missing, int64, decimals, timestamps, opaque IDs và enum unknown có test wire fidelity?
-13. **HTTP:** `200/201/202/204/409/412/422/429/503`, media types, headers và empty response được xử lý đúng?
-14. **Errors:** app Problem Details, gateway HTML/empty response, network timeout có fallback an toàn?
-15. **Retries:** không retry non-idempotent operations mù; có deadline/backoff/jitter/Retry-After?
-16. **Client runtime:** browser CORS, Node/mobile streams, TLS, module format và redirects đã thử?
-17. **Pagination:** default sort, cursor binding/expiry, terminal pages, mutations, dedup và checkpoint semantics rõ?
-18. **Async/webhooks:** `202` không đồng nghĩa success; event signature/ordering/dedup/cancel race được test?
-19. **Large data:** SDK không buffer file/NDJSON vượt giới hạn RAM, hỗ trợ abort/streaming khi cần?
-20. **Provider tests:** server thật được kiểm schema, status, headers và business effects trong scope test?
-21. **Consumer contracts:** các interactions quan trọng được version và chạy verification trên provider?
-22. **Security:** object-level auth, tenant isolation, secret redaction, arbitrary URL/SSRF được kiểm?
-23. **CI/CD:** spec diff, examples validation, SDK generation/compile, mock tests và provider tests đều chạy?
-24. **Versioning:** API version khác SDK package version; thay generator/runtime cũng được review như một release?
-25. **Observability:** detect drift, unknown codes, retries, cursor failures và SDK adoption trong production?
-26. **Review:** có phân biệt “tool PASS” với “implementation đáp ứng contract và business invariants” không?
+1. **Goal:** Are you testing UI shapes, runtime semantics, security, or business effects? Is the test scope stated clearly?
+2. **Source of truth:** Do OpenAPI, docs, and the server have a process to reconcile drift?
+3. **Spec validity:** Are OAS version, refs, parameters, media types, errors, and examples parsed and linted cleanly?
+4. **OpenAPI 3.1 features:** Do your generator and mock tools handle JSON Schema unions, nulls, `oneOf`, `allOf`, and discriminators properly?
+5. **Examples:** Are there at least happy paths, auth errors, validation errors, conflicts, rate/overload responses, and empty collections?
+6. **Mock mode:** Are static/dynamic/stateful/record-replay modes and covered fidelity dimensions documented?
+7. **Mock security:** Are mocks free of real secrets/PII, with public traffic limits and callback URL safeguards?
+8. **Business state:** Do you avoid treating a mocked `201` example as proof of DB commits or authorization?
+9. **Idempotency:** Are scope, keys, fingerprints, TTLs, replays, concurrent races, and lost responses tested on real storage?
+10. **SDK generation:** Are spec revision, generator version/templates, dependencies, and build targets pinned?
+11. **Custom logic:** Is there a dedicated wrapper for authentication, idempotency, retries, polling, pagination, and telemetry?
+12. **Data types:** Are null/missing, int64, decimals, timestamps, opaque IDs, and unknown enums tested for wire fidelity?
+13. **HTTP:** Are `200/201/202/204/409/412/422/429/503`, media types, headers, and empty bodies handled properly?
+14. **Errors:** Do app Problem Details, gateway HTML/empty responses, and network timeouts have safe fallbacks?
+15. **Retries:** Are non-idempotent operations protected from blind retries, with deadlines, backoff, jitter, and `Retry-After`?
+16. **Client runtime:** Have browser CORS, Node/mobile streams, TLS, module formats, and redirects been tested?
+17. **Pagination:** Are default sorts, cursor binding/expiry, terminal pages, mutations, dedup, and checkpoint semantics clear?
+18. **Async/webhooks:** Do consumers avoid treating `202` as success, and are event signatures, ordering, dedup, and cancel races tested?
+19. **Large data:** Does the SDK avoid buffering files/NDJSON beyond RAM limits and support abort/streaming where needed?
+20. **Provider tests:** Is the real server tested for schemas, statuses, headers, and business effects within test scope?
+21. **Consumer contracts:** Are key interactions versioned and verified against the provider?
+22. **Security:** Are object-level auth, tenant isolation, secret redaction, and arbitrary URL/SSRF protections tested?
+23. **CI/CD:** Do spec diffs, example validation, SDK generation/compile, mock tests, and provider tests all run?
+24. **Versioning:** Are API versions separated from SDK package versions, and are generator/runtime upgrades reviewed like releases?
+25. **Observability:** Can production detect drift, unknown codes, retries, cursor failures, and SDK adoption?
+26. **Review:** Does the team distinguish “tool PASS” from “implementation satisfies contract and business invariants”?
 
-## 36. Tài liệu tham khảo và kết luận
+## 36. References and Conclusion
 
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): định nghĩa OpenAPI document, operations, security schemes, examples, schemas, callbacks/webhooks và constraints của đặc tả.
-- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): cơ sở cho schema validation, `type` union, composition keywords và handling null.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, status codes, media types, content negotiation, validators, `202`, `204`, `409`, `412` và retry concerns.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): định dạng phản hồi lỗi chuẩn và extension members; tránh logic theo text `detail`.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` và `429 Too Many Requests`.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache controls, validators và privacy.
-- [OpenAPI Generator](https://openapi-generator.tech/): hệ sinh thái sinh client SDK/server stubs từ OpenAPI, với những generators/templates khác nhau.
-- [Swagger Codegen](https://github.com/swagger-api/swagger-codegen): công cụ sinh mã dựa trên OpenAPI/Swagger; cần kiểm mức hỗ trợ spec version thực tế.
-- [Stoplight Prism](https://github.com/stoplightio/prism): ví dụ công cụ API mocking/validation dựa trên API descriptions; tính năng phụ thuộc phiên bản/cấu hình.
-- [WireMock](https://wiremock.org/): ví dụ công cụ HTTP stubbing/mocking có thể dùng cho scenarios và fault testing; không tự biểu diễn business invariants của hệ thống thật.
-- [Pact](https://docs.pact.io/): tài liệu về consumer-driven contract testing; provider verification vẫn cần chạy trên implementation phù hợp.
-- [OWASP API Security Top 10 (2023)](https://owasp.org/API-Security/editions/2023/en/0x11-t10/): các nguy cơ object-level auth, data exposure, resource consumption và API inventory.
-- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): tham khảo các thực hành bảo mật HTTP API, credentials, validation và logging.
-- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/): đọc mở rộng về concurrency, failure semantics, event ordering và consistency xuyên hệ thống.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): defines OpenAPI documents, operations, security schemes, examples, schemas, callbacks/webhooks, and specification constraints.
+- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): foundation for schema validation, `type` unions, composition keywords, and null handling.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP methods, status codes, media types, content negotiation, validators, `202`, `204`, `409`, `412`, and retry considerations.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): standard error response format and extension members; avoid branching logic on `detail` prose.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required` and `429 Too Many Requests`.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache controls, validators, and privacy.
+- [OpenAPI Generator](https://openapi-generator.tech/): ecosystem for generating client SDKs and server stubs from OpenAPI with varied generators and templates.
+- [Swagger Codegen](https://github.com/swagger-api/swagger-codegen): OpenAPI/Swagger code generation tool; verify real spec version support.
+- [Stoplight Prism](https://github.com/stoplightio/prism): example API mocking and validation tool driven by API descriptions; features depend on version and configuration.
+- [WireMock](https://wiremock.org/): example HTTP stubbing/mocking tool usable for scenarios and fault testing; does not model real-system business invariants automatically.
+- [Pact](https://docs.pact.io/): documentation on consumer-driven contract testing; provider verification still must run against the real implementation.
+- [OWASP API Security Top 10 (2023)](https://owasp.org/API-Security/editions/2023/en/0x11-t10/): risks covering object-level authorization, data exposure, resource consumption, and API inventory.
+- [OWASP REST Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html): reference for HTTP API security practices, credentials, validation, and logging.
+- [Martin Kleppmann — Designing Data-Intensive Applications](https://dataintensive.net/): further reading on concurrency, failure semantics, event ordering, and cross-system consistency.
 
-**Điểm ghi nhớ:** **Mock server** giúp các bên phát triển sớm, kiểm shape và luyện những kịch bản đã cấu hình; **SDK sinh tự động** giúp giảm boilerplate, hỗ trợ type checking và tăng tính nhất quán khi gọi API. Nhưng **cả hai không phải bằng chứng backend đã thực thi đúng hợp đồng nghiệp vụ**. OpenAPI giúp các bên nói cùng một ngôn ngữ về path, schema, response và security requirements; những cam kết như **authorization theo tài nguyên, uniqueness, idempotency, retry sau timeout, state transitions, pagination consistency, webhook delivery và SLO** phải được thiết kế, triển khai và kiểm bằng provider/consumer contract tests, integration/security tests cùng quan sát thực tế. Công cụ mạnh nhất khi **biết chính xác nó đang kiểm điều gì — và chưa kiểm điều gì**.
+**Key takeaway:** **Mock servers** let teams develop early, check shapes, and practice configured scenarios; **auto-generated SDKs** cut boilerplate, enable type checking, and improve call consistency. Yet **neither proves the backend executes the business contract properly**. OpenAPI gives all parties a shared vocabulary for paths, schemas, responses, and security requirements; commitments like **resource-level authorization, uniqueness, idempotency, retries after timeouts, state transitions, pagination consistency, webhook delivery, and SLOs** must be designed, implemented, and proven with provider/consumer contract tests, integration/security tests, and real observability. Tools work best when you **know precisely what they verify — and what they leave unverified**.

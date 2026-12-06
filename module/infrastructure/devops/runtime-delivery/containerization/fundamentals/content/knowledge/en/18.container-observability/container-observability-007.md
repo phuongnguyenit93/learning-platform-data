@@ -1,94 +1,94 @@
-# Quan sát trạng thái, log và dấu vết vận hành
+# Observing Operational State, Logs, and Traces
 
-## Quan sát tiến trình bằng `docker top` và đối chiếu với góc nhìn trong container
+## Observing Processes with `docker top` and Comparing with the In-Container View
 
-Khi điều tra một container, cần biết tiến trình nào đang chạy, process chính có tạo tiến trình con hay không, và các tiến trình đó xuất hiện như thế nào từ host và từ bên trong container. `docker top` cung cấp danh sách process của container thông qua Docker Engine, còn `ps` chạy bên trong container hiển thị process theo PID namespace mà container đang sử dụng. Hai góc nhìn này mô tả cùng một workload nhưng PID, PPID, user name và tập process hiển thị có thể khác nhau.
+When investigating a container, you need to know which processes are running, whether the main process spawned child processes, and how those processes appear both from the host and from inside the container. `docker top` retrieves the container's process list via the Docker Engine, whereas running `ps` inside the container displays processes from the container's PID namespace. Both views describe the same workload, yet PIDs, PPIDs, usernames, and the visible set of processes can differ.
 
-Khác biệt quan trọng nhất là PID namespace. Tiến trình trong container thường có PID riêng bắt đầu từ `1`, trong khi cùng tiến trình đó có PID khác trên host. `docker top` thường hiển thị PID/PPID theo góc nhìn host; `docker exec ... ps` hiển thị PID/PPID theo góc nhìn bên trong container. Không nên đối chiếu hai danh sách chỉ bằng cột PID. Hãy dùng `NSpid` trong `/proc/<host-pid>/status`, process start time, command và quan hệ cha-con để xác định đúng tiến trình.
+The most important difference is the PID namespace. A process inside a container typically receives its own PID starting from `1`, while that exact same process holds a different PID on the host. `docker top` generally displays PIDs/PPIDs from the host perspective; `docker exec ... ps` displays PIDs/PPIDs from inside the container. Do not match the two lists by PID column alone. Use `NSpid` in `/proc/<host-pid>/status`, process start times, commands, and parent-child relationships to identify processes accurately.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Quan sát process từ hai phía giúp hiểu PID namespace, xác minh tiến trình chính, điều tra child process bị treo, nhận diện process zombie và xử lý sự cố mà không nhầm PID trong container với PID trên host.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images as well as managing networking, storage, resources, security, and deployment lifecycles. Observing processes from both sides clarifies PID namespaces, verifies the main process, diagnoses hung child processes, identifies zombie processes, and prevents confusing container PIDs with host PIDs during troubleshooting.
 
-### 1. `docker top` dùng để làm gì?
+### 1. What Is `docker top` Used For?
 
-Lệnh `docker top` hiển thị các tiến trình đang chạy trong một container:
+The `docker top` command lists the running processes inside a container:
 
 ```bash
 docker top orders-api
 ```
 
-Lệnh này được gọi từ Docker CLI, gửi yêu cầu tới Docker Engine và trả về danh sách process của container. Nó hữu ích khi:
+Invoked from the Docker CLI, this sends a request to the Docker Engine and returns the container's running processes. It is useful when:
 
-- Image tối giản không có `ps`, `top` hoặc shell.
-- Không muốn cài thêm công cụ debug vào image production.
-- Cần xem PID host để đối chiếu với `/proc`, host metrics hoặc kernel log.
-- Muốn xác nhận tiến trình chính và các tiến trình con thực sự tồn tại.
-- Cần xem process sau khi ứng dụng bị treo nhưng container vẫn ở trạng thái `running`.
+- A minimal image lacks `ps`, `top`, or a shell.
+- You do not want to install debug tools into a production image.
+- You need host PIDs to correlate with `/proc`, host metrics, or kernel logs.
+- You want to confirm the main process and its child processes actually exist.
+- You need to inspect processes when the application hangs while the container remains `running`.
 
-`docker top` cần container đang chạy. Nếu container đã thoát hoặc bị xóa, hãy dùng `docker ps -a`, `docker inspect` và log đã lưu để điều tra lần chạy trước; không thể xem process tree hiện tại của một container đã kết thúc.
+`docker top` requires a running container. If the container has exited or been removed, use `docker ps -a`, `docker inspect`, and saved logs to investigate the prior run; you cannot view a live process tree for a terminated container.
 
-### 2. Cú pháp và tùy chọn format
+### 2. Syntax and Format Options
 
-Cú pháp:
+Syntax:
 
 ```bash
 docker top CONTAINER [ps OPTIONS]
 ```
 
-Ví dụ xem danh sách mặc định:
+Example displaying the default list:
 
 ```bash
 docker top orders-api
 ```
 
-Có thể truyền tùy chọn tương thích với lệnh `ps` của host:
+You can pass options compatible with the host's `ps` command:
 
 ```bash
 docker top orders-api -eo pid,ppid,user,stat,comm,args
 ```
 
-Các cột hữu ích:
+Useful columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| `PID` | Process ID theo góc nhìn host trong kết quả `docker top` |
-| `PPID` | Parent PID theo góc nhìn host |
-| `USER` | User name được host `ps` phân giải từ UID/GID nếu có |
-| `STAT` | Trạng thái process theo cách `ps` của host biểu diễn |
-| `COMM` | Tên executable/process ngắn |
-| `ARGS` | Command line và tham số process |
-| `%CPU`, `%MEM` | Một số implementation `ps` có thể cung cấp mức sử dụng tương ứng |
+| `PID` | Process ID from the host perspective in `docker top` output |
+| `PPID` | Parent PID from the host perspective |
+| `USER` | Username resolved by the host `ps` from UID/GID if available |
+| `STAT` | Process state as represented by host `ps` |
+| `COMM` | Short executable/process name |
+| `ARGS` | Command line and process arguments |
+| `%CPU`, `%MEM` | Resource usage reported by some `ps` implementations |
 
-Các cột và option được hỗ trợ phụ thuộc implementation `ps` trên host và nền tảng Docker Engine. Trên Linux, ví dụ `-eo ...` thường hoạt động; cú pháp `ps` trên macOS, BusyBox hoặc các hệ thống khác có thể khác. Nếu một option không được hỗ trợ, bắt đầu bằng `docker top CONTAINER` rồi điều chỉnh theo host.
+Supported columns and flags depend on the host `ps` implementation and Docker Engine platform. On Linux, `-eo ...` typically works; `ps` syntax on macOS, BusyBox, or other systems may differ. If an option is unsupported, start with `docker top CONTAINER` and adjust for the host.
 
-`ARGS` có thể chứa token hoặc password nếu ứng dụng truyền secret qua command line. Hạn chế chia sẻ output nguyên văn; không thiết kế ứng dụng để đặt secret trong argument.
+`ARGS` can expose tokens or passwords if the application receives secrets via command-line arguments. Restrict sharing raw output verbatim, and never design applications to pass secrets on the command line.
 
-### 3. Xem process từ bên trong container
+### 3. Viewing Processes from Inside the Container
 
-Nếu image có công cụ `ps`, có thể xem process theo PID namespace của container:
+If the image includes `ps`, you can view processes within the container's PID namespace:
 
 ```bash
 docker exec orders-api ps -ef
 ```
 
-Hoặc dùng định dạng tùy chọn của procps trên Linux:
+Or use procps formatting options on Linux:
 
 ```bash
 docker exec orders-api ps -eo pid,ppid,user,stat,comm,args
 ```
 
-Trong container có BusyBox, cú pháp có thể ngắn hơn:
+In BusyBox-based containers, syntax may be simpler:
 
 ```bash
 docker exec orders-api ps
 ```
 
-Không phải mọi image đều có `ps`. Distroless và nhiều image production tối giản không chứa shell hay procps để giảm kích thước và bề mặt tấn công. Khi đó, `docker top` là cách quan sát hữu ích từ host; có thể đọc `/proc` nếu được mount và có quyền truy cập, hoặc dùng ephemeral debug container theo cơ chế của nền tảng điều phối.
+Not every image contains `ps`. Distroless and many minimal production images omit shells and procps to shrink image size and attack surface. In those cases, `docker top` provides host-side visibility; you can also inspect `/proc` if mounted and permitted, or attach an ephemeral debug container if supported by the orchestration platform.
 
-`docker exec` tạo một process mới trong container đang chạy. Lệnh `ps` được thực thi trong PID namespace của container, nên PID `1` thường là tiến trình init của container, không phải PID `1` của host.
+`docker exec` spawns a new process inside the running container. `ps` executes inside the container's PID namespace, so PID `1` is the container's init process rather than the host's PID `1`.
 
-### 4. PID namespace tạo ra hai số PID cho cùng một process
+### 4. PID Namespaces Assign Two PIDs to the Same Process
 
-Linux PID namespace cho phép một process có PID khác nhau ở từng cấp namespace. Ví dụ:
+Linux PID namespaces allow a single process to hold different PIDs across namespace levels. Example:
 
 ```text
 Host PID namespace                 Container PID namespace
@@ -99,22 +99,22 @@ PID 2517 java -jar app.jar          PID 1  (same Java process)
 PID 2530 worker-thread/process      PID 14 worker process
 ```
 
-Sơ đồ chỉ minh họa quan hệ PID; PID cụ thể phụ thuộc host và runtime. Cùng một process Java có thể được host nhìn thấy là PID `2517`, trong khi bên trong container nó là PID `1`.
+This diagram illustrates PID relationships only; exact PIDs depend on the host and runtime. The same Java process can appear as PID `2517` on the host while appearing as PID `1` inside the container.
 
-Khi chạy:
+When running:
 
 ```bash
 docker top orders-api -eo pid,ppid,comm,args
 docker exec orders-api ps -eo pid,ppid,comm,args
 ```
 
-Hai lệnh có thể liệt kê cùng tiến trình nhưng cột `PID` khác nhau. Đó là hành vi bình thường của PID namespace, không phải Docker tạo hai bản sao của process.
+Both commands list the same processes with different `PID` values. That is normal PID namespace behavior, not Docker running two duplicate processes.
 
-### 5. Dùng `NSpid` để đối chiếu PID host và PID container
+### 5. Using `NSpid` to Map Host PIDs and Container PIDs
 
-Trên Linux host, file `/proc/<host-pid>/status` có thể chứa trường `NSpid`. Trường này liệt kê PID của process qua các cấp PID namespace, từ namespace ngoài cùng mà procfs đang thể hiện tới namespace sâu hơn.
+On a Linux host, `/proc/<host-pid>/status` can include the `NSpid` field. This lists the process's PID across PID namespace levels, from the outermost namespace visible to procfs down to deeper namespaces.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Name:   java
@@ -123,9 +123,9 @@ PPid:   2480
 NSpid:  2517 1
 ```
 
-Trong ví dụ, process có PID `2517` trên host và PID `1` trong PID namespace của container. Nếu có nhiều lớp PID namespace lồng nhau, `NSpid` có thể có nhiều số hơn.
+Here, the process has PID `2517` on the host and PID `1` inside the container's PID namespace. With nested PID namespaces, `NSpid` lists additional numbers.
 
-Lấy PID init của container từ Docker:
+Retrieve the container's init PID from Docker:
 
 ```bash
 PID=$(docker inspect --format '{{.State.Pid}}' orders-api)
@@ -133,15 +133,15 @@ printf 'Host PID: %s\n' "$PID"
 grep -E '^(Name|Pid|PPid|NSpid):' "/proc/$PID/status"
 ```
 
-`State.Pid` trong inspect là PID init của container theo host. Trên Linux, có thể dùng PID đó để đọc `/proc/<pid>/status`, `/proc/<pid>/cmdline` hoặc `/proc/<pid>/stat`, tùy quyền của người vận hành và chính sách host.
+`State.Pid` in inspect is the host PID of the container's init process. On Linux, you can use that PID to read `/proc/<pid>/status`, `/proc/<pid>/cmdline`, or `/proc/<pid>/stat`, subject to operator permissions and host security policies.
 
-Nếu container không chạy, `.State.Pid` thường là `0`; không dùng giá trị đó để truy cập `/proc/0`. Kiểm tra `.State.Running` hoặc `docker ps` trước khi đọc process state.
+If the container is not running, `.State.Pid` is usually `0`; never use `0` to read `/proc/0`. Verify `.State.Running` or `docker ps` before reading process state.
 
-### 6. PPID và cây tiến trình
+### 6. PPID and the Process Tree
 
-`PPID` cho biết process cha. Khi đọc `docker top`, PPID thường ở host PID namespace; khi đọc `ps` bên trong container, PPID ở PID namespace container. Vì vậy, cùng một cây process có thể mang số PID/PPID khác nhau ở hai góc nhìn.
+`PPID` identifies the parent process. In `docker top`, `PPID` is in the host PID namespace; in `ps` inside the container, `PPID` is in the container PID namespace. Thus, the same process tree carries different PID/PPID numbers across the two views.
 
-Ví dụ trong container:
+Inside the container:
 
 ```text
 PID  PPID  COMMAND
@@ -150,7 +150,7 @@ PID  PPID  COMMAND
 14   7     /app/worker
 ```
 
-Góc nhìn host có thể hiển thị:
+The host view may show:
 
 ```text
 PID   PPID  COMMAND
@@ -159,32 +159,32 @@ PID   PPID  COMMAND
 2530  2521  /app/worker
 ```
 
-Các PID khác nhau nhưng quan hệ cha-con tương ứng. Để xem cây process, `ps` trong container có thể hỗ trợ:
+The PIDs differ, yet the parent-child hierarchy aligns. To visualize the tree inside the container, `ps` may support:
 
 ```bash
 docker exec orders-api ps -eo pid,ppid,stat,comm,args --forest
 ```
 
-Tùy procps/BusyBox, option `--forest` có thể không tồn tại. Trên host, có thể dùng:
+Depending on procps or BusyBox, `--forest` might not be available. On the host, use:
 
 ```bash
 docker top orders-api -eo pid,ppid,stat,comm,args
 ```
 
-`docker top` không đảm bảo mọi implementation sẽ vẽ cây như `ps --forest`; nó cung cấp dữ liệu process để người vận hành đối chiếu.
+`docker top` does not guarantee every `ps` implementation draws trees like `ps --forest`; it provides the process fields for operators to correlate.
 
-### 7. PID 1 bên trong container có vai trò đặc biệt
+### 7. PID 1 Inside a Container Has a Special Role
 
-Process đầu tiên trong PID namespace thường nhận PID `1`. Nó có vai trò quan trọng:
+The first process in a PID namespace normally receives PID `1`. It plays a critical role:
 
-- Là tiến trình gốc của cây process trong namespace.
-- Nhận tín hiệu gửi tới PID 1 trong container, chẳng hạn tín hiệu stop từ runtime sau khi Docker gửi stop signal.
-- Có trách nhiệm thu nhận (reap) các process con mồ côi được chuyển về cho nó trong namespace.
-- Khi PID 1 kết thúc, các process còn lại trong PID namespace thường bị kernel kết thúc theo cơ chế PID namespace.
+- It is the root of the process tree within that namespace.
+- It receives signals sent to container PID 1, such as stop signals forwarded by the runtime when Docker stops the container.
+- It is responsible for reaping orphaned child processes reparented to it within the namespace.
+- When PID 1 exits, the kernel terminates any remaining processes in that PID namespace.
 
-Nếu ứng dụng chạy trực tiếp bằng `exec` làm PID 1, nó cần xử lý tín hiệu và thu dọn child process đúng cách. Nếu entrypoint khởi chạy ứng dụng như process con nhưng shell không `exec`, shell có thể trở thành PID 1 và không chuyển tiếp tín hiệu như mong muốn.
+If the application runs directly via `exec` as PID 1, it must handle signals and reap child processes properly. If an entrypoint launches the application as a child without `exec`, the shell remains PID 1 and may fail to forward signals as expected.
 
-Ví dụ entrypoint tốt:
+Example of a clean entrypoint:
 
 ```sh
 #!/bin/sh
@@ -192,17 +192,17 @@ set -eu
 exec java -jar /app/app.jar
 ```
 
-Lệnh `exec` thay thế shell bằng Java, giúp Java nhận tín hiệu trực tiếp. Nếu ứng dụng cần quản lý nhiều process con, cân nhắc một init nhỏ như `tini` hoặc cơ chế init phù hợp; không mặc định mọi ứng dụng chỉ cần một process đều cần supervisor.
+`exec` replaces the shell with Java so Java receives signals directly. If an application spawns multiple child processes, consider a lightweight init like `tini` or an appropriate init mechanism; do not assume every single-process application requires a full process supervisor.
 
-### 8. Quan sát process khi image không có `ps`
+### 8. Observing Processes When the Image Lacks `ps`
 
-Image tối giản có thể không chứa shell, `ps`, `top`, `grep` hoặc package manager. Điều này không ngăn người vận hành xem process từ host:
+Minimal images often omit shells, `ps`, `top`, `grep`, and package managers. That does not prevent inspecting processes from the host:
 
 ```bash
 docker top orders-api
 ```
 
-Trên Linux host, có thể đọc thông tin của process qua `/proc`:
+On a Linux host, read process details from `/proc`:
 
 ```bash
 PID=$(docker inspect --format '{{.State.Pid}}' orders-api)
@@ -213,82 +213,82 @@ tr '\0' ' ' < "/proc/$PID/cmdline"
 cat "/proc/$PID/cgroup"
 ```
 
-`/proc/<pid>/cmdline` phân tách argument bằng byte NUL; dùng `tr` trong ví dụ để hiển thị thành một dòng. Command line có thể chứa thông tin nhạy cảm, nên không lưu output này vào log chung nếu chưa kiểm tra.
+`/proc/<pid>/cmdline` separates arguments with NUL bytes; `tr` converts them into a readable single line here. Command lines can contain sensitive values, so do not paste raw output into shared logs without reviewing it first.
 
-Để xem các process con, cần lấy danh sách PID thuộc container từ `docker top`, sau đó đọc `/proc/<pid>/status` hoặc `/proc/<pid>/stat` tương ứng. Trên host, quyền truy cập `/proc` có thể bị hạn chế bởi UID, `hidepid`, ptrace access checks, LSM policy hoặc container/runtime security configuration.
+To inspect child processes, fetch the container's host PIDs from `docker top`, then inspect `/proc/<pid>/status` or `/proc/<pid>/stat` for each PID. On the host, `/proc` access may be restricted by UID, `hidepid`, ptrace checks, LSM policies, or runtime security settings.
 
-### 9. Đối chiếu UID và USER giữa host và container
+### 9. Comparing UID and USER Between Host and Container
 
-Cột `USER` của `docker top` được tạo bởi công cụ `ps` trên host. Cột `USER` của `ps` trong container được phân giải theo `/etc/passwd` trong filesystem container. Vì vậy, cùng một UID số có thể hiển thị tên khác nhau:
+The `USER` column in `docker top` is resolved by the host's `ps` utility. The `USER` column in `ps` inside the container is resolved against `/etc/passwd` inside the container filesystem. Consequently, the same numeric UID can display different names:
 
 ```text
 Host ps:       USER=231072
 Container ps:  USER=app
 ```
 
-Điều này có thể xảy ra khi container dùng user namespace remapping hoặc host không có tên account tương ứng. Khi đối chiếu quyền, UID/GID số thường đáng tin cậy hơn user name hiển thị.
+This occurs when user namespace remapping is active or the host lacks an account matching that numeric UID. When comparing permissions, numeric UIDs and GIDs are more reliable than displayed usernames.
 
-Kiểm tra danh tính trong container:
+Check identity inside the container:
 
 ```bash
 docker exec orders-api id
 docker exec orders-api sh -c 'grep -E "^(Uid|Gid|NSpid):" /proc/1/status'
 ```
 
-Kiểm tra process từ host:
+Check the process from the host:
 
 ```bash
 PID=$(docker inspect --format '{{.State.Pid}}' orders-api)
 grep -E '^(Uid|Gid|NSpid):' "/proc/$PID/status"
 ```
 
-Nếu user namespace mapping được bật, UID trong container có thể ánh xạ sang subordinate UID trên host. Đừng kết luận process là root host chỉ vì `ps` trong container hiển thị `root` hoặc UID `0`.
+When user namespace remapping is enabled, container UIDs map to subordinate UIDs on the host. Never conclude a process runs as host root just because in-container `ps` prints `root` or UID `0`.
 
-### 10. Process state: running, sleeping, stopped và zombie
+### 10. Process States: Running, Sleeping, Stopped, and Zombie
 
-`ps` có thể hiển thị trạng thái process trong cột `STAT`. Các ký tự thường gặp trên Linux:
+`ps` reports process states in the `STAT` column. Common Linux state codes:
 
-| Ký hiệu | Ý nghĩa khái quát |
+| Code | General Meaning |
 |---|---|
-| `R` | Đang chạy hoặc sẵn sàng chạy trên CPU |
-| `S` | Interruptible sleep, thường chờ event/I/O |
-| `D` | Uninterruptible sleep, thường liên quan I/O hoặc kernel wait |
-| `T` | Stopped hoặc bị job control/debugger dừng |
-| `Z` | Zombie: process đã kết thúc nhưng entry chưa được parent thu nhận |
-| `I` | Idle kernel thread trên một số kernel |
+| `R` | Running or runnable on CPU |
+| `S` | Interruptible sleep, typically waiting for an event or I/O |
+| `D` | Uninterruptible sleep, typically waiting on storage I/O or kernel calls |
+| `T` | Stopped or paused by job control or a debugger |
+| `Z` | Zombie: process terminated, awaiting parent to reap its exit entry |
+| `I` | Idle kernel thread on some kernels |
 
-Có thể xem state:
+Check state with:
 
 ```bash
 docker top orders-api -eo pid,ppid,stat,comm,args
 docker exec orders-api ps -eo pid,ppid,stat,comm,args
 ```
 
-Một process ở trạng thái `D` kéo dài có thể gợi ý storage/network filesystem hoặc kernel I/O bị kẹt. Process `Z` không còn thực thi; nó chờ parent gọi `wait()` để thu nhận exit status. Nhiều zombie có thể cho thấy ứng dụng hoặc init không reap child process đúng cách.
+A process stuck in `D` state for a long time can indicate stalled storage, network filesystems, or kernel I/O. A `Z` process is no longer executing; it is waiting for its parent to call `wait()` to collect its exit status. Accumulating zombies suggests the application or init process is not reaping children properly.
 
-Không kết luận lỗi chỉ từ một snapshot `STAT`. Cần xem trạng thái theo thời gian, log ứng dụng, I/O metrics và quan hệ PPID.
+Do not diagnose an incident from a single `STAT` snapshot. Observe state over time alongside application logs, I/O metrics, and PPID relationships.
 
-### 11. Thread và process có thể được hiển thị khác nhau
+### 11. Threads and Processes May Display Differently
 
-Trên Linux, thread là task có chung một số tài nguyên với thread group. Công cụ `ps` có thể mặc định hiển thị process leader, hoặc hiển thị thread khi dùng tùy chọn tương ứng. Ví dụ với procps:
+On Linux, threads are tasks sharing resources within a thread group. `ps` defaults to showing the process leader unless asked to list individual threads. For example, with procps:
 
 ```bash
 docker exec orders-api ps -eLf
 ```
 
-Hoặc từ host, tùy implementation:
+Or from the host, depending on implementation:
 
 ```bash
 docker top orders-api -eLf
 ```
 
-Không phải mọi phiên bản `docker top`/host `ps` hỗ trợ cùng option. Số dòng lớn hơn khi hiển thị thread không nhất thiết có nghĩa ứng dụng tạo thêm process độc lập. Với Java, một process JVM có thể có nhiều thread; cần phân biệt PID/TID và process count khi điều tra `pids_limit` hoặc thread exhaustion.
+Not every `docker top` or host `ps` version supports identical flags. Seeing more rows when threads are listed does not mean the application forked independent processes. A single JVM process can spawn dozens of threads; distinguish PID/TID from process count when debugging `pids_limit` or thread exhaustion.
 
-### 12. Góc nhìn `/proc` trong container và trên host
+### 12. `/proc` Inside the Container vs. on the Host
 
-`/proc` là procfs cung cấp thông tin về process và kernel. Khi procfs được mount trong PID namespace container, các entry process thường phản ánh những PID nhìn thấy trong namespace đó.
+`/proc` (procfs) exposes process and kernel information. When procfs is mounted inside the container's PID namespace, process entries reflect only the PIDs visible inside that namespace.
 
-Trong container:
+Inside the container:
 
 ```bash
 docker exec orders-api sh -c 'ls /proc | head'
@@ -296,7 +296,7 @@ docker exec orders-api cat /proc/1/status
 docker exec orders-api cat /proc/1/cgroup
 ```
 
-Trên host:
+On the host:
 
 ```bash
 PID=$(docker inspect --format '{{.State.Pid}}' orders-api)
@@ -304,19 +304,19 @@ cat "/proc/$PID/status"
 cat "/proc/$PID/cgroup"
 ```
 
-Container có thể nhìn thấy `/proc/1` là process chính của mình, trong khi host nhìn thấy process đó bằng PID lớn hơn. Các trường `NSpid`, `NStgid` và `NSpgid` (nếu kernel cung cấp) giúp hiểu mapping giữa namespace.
+The container sees `/proc/1` as its main process, while the host sees that same process under a higher PID. `NSpid`, `NStgid`, and `NSpgid` (where provided by the kernel) clarify namespace mappings.
 
-Không mount `/proc` của host vào container chỉ để debug; điều đó có thể làm lộ process và thông tin host. Dùng `docker top`, `docker inspect`, host `/proc` với quyền phù hợp hoặc công cụ debug được kiểm soát.
+Never mount the host's `/proc` into a container just for debugging; doing so leaks host processes and sensitive host metadata. Use `docker top`, `docker inspect`, host `/proc` with proper privileges, or controlled debug tooling.
 
-### 13. Đối chiếu một process cụ thể qua hai góc nhìn
+### 13. Correlating a Specific Process Across Both Views
 
-Giả sử `docker top` cho thấy Java có PID host `2521`. Đọc thông tin process từ host:
+Suppose `docker top` shows Java running with host PID `2521`. Read process details from the host:
 
 ```bash
 grep -E '^(Name|Pid|PPid|NSpid|Uid|Gid):' /proc/2521/status
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 Name:   java
@@ -327,76 +327,76 @@ Gid:    10001 10001 10001 10001
 NSpid:  2521 7
 ```
 
-Trong container, process đó có PID `7`:
+Inside the container, that process has PID `7`:
 
 ```bash
 docker exec orders-api ps -p 7 -o pid,ppid,user,stat,comm,args
 ```
 
-Kết quả có thể cho thấy PID `7`, PPID `1`, tên user `app`. Trên host, cùng process là PID `2521`, PPID `2517`, user có thể được hiển thị là UID số. Đây là cùng một process được quan sát từ hai namespace.
+Output shows PID `7`, PPID `1`, and username `app`. On the host, that same process is PID `2521`, PPID `2517`, and user may display as numeric UID. It is the exact same process viewed from two namespaces.
 
-Nếu process đã kết thúc giữa hai lệnh, PID có thể được tái sử dụng. Khi cần đối chiếu chính xác trong điều tra race condition, ghi nhận process start time từ `/proc/<pid>/stat` hoặc dùng công cụ tracing có định danh process phù hợp; không chỉ dựa vào PID.
+If a process exits between commands, its PID may be reused by the OS. When precision is required during race investigations, check the process start time in `/proc/<pid>/stat` or use tracing tools with proper process identifiers rather than matching on PID alone.
 
-### 14. Khi `docker top` và `ps` hiển thị danh sách khác nhau
+### 14. Why `docker top` and `ps` May Show Different Lists
 
-Một số nguyên nhân có thể xảy ra:
+Several causes explain differences:
 
-- **Khác PID namespace:** một danh sách hiển thị PID host, danh sách kia hiển thị PID container.
-- **Khác thời điểm:** process có thể sinh ra hoặc kết thúc giữa hai lệnh.
-- **Khác tùy chọn `ps`:** một lệnh hiển thị thread, process con hoặc user format khác lệnh kia.
-- **Khác quyền quan sát:** host/container có giới hạn truy cập `/proc` hoặc process metadata.
-- **Process namespace sharing:** container dùng `--pid=host` hoặc `--pid=container:<id>` nên góc nhìn không còn là PID namespace riêng.
-- **Tool implementation:** procps, BusyBox và `ps` trên host có option, format khác nhau.
-- **Container state thay đổi:** container bị restart/recreate giữa lúc thu thập; PID và process tree đã thay đổi.
+- **Different PID namespaces:** one lists host PIDs, the other lists container PIDs.
+- **Timing differences:** processes may spawn or exit between commands.
+- **Different `ps` flags:** one lists threads, child processes, or formats users differently.
+- **Observation permissions:** host or container restrictions limit access to `/proc` or process metadata.
+- **PID namespace sharing:** the container uses `--pid=host` or `--pid=container:<id>`, so its view is no longer an isolated namespace.
+- **Tool implementation differences:** procps, BusyBox, and host `ps` differ in supported flags and output formatting.
+- **Container state change:** the container restarted or was recreated mid-investigation, changing PIDs and the process tree.
 
-Quy trình so sánh:
+Comparison workflow:
 
-1. Ghi container ID và timestamp của cả hai lần quan sát.
-2. Xác nhận container đang chạy và PID namespace mode bằng `docker inspect`.
-3. Chọn cùng nhóm cột: PID, PPID, state, command.
-4. Dùng `NSpid` để ánh xạ host PID sang PID trong container.
-5. Xác nhận process start time nếu nghi ngờ PID được tái sử dụng.
-6. Kiểm tra có thread listing hoặc filter khác nhau không.
+1. Record the container ID and timestamp of both observations.
+2. Confirm the container is running and check its PID namespace mode with `docker inspect`.
+3. Standardize columns: PID, PPID, state, and command.
+4. Use `NSpid` to map host PIDs to container PIDs.
+5. Check process start time if PID reuse is suspected.
+6. Check whether thread listing or filters differed.
 
-### 15. Namespace sharing làm thay đổi góc nhìn
+### 15. Namespace Sharing Changes the View
 
-Container mặc định thường có PID namespace riêng, nhưng có thể chia sẻ PID namespace theo cấu hình:
+By default, containers receive an isolated PID namespace, though PID namespaces can be shared via configuration:
 
 ```bash
-# Dùng PID namespace của host
+# Share the host PID namespace
 docker run --pid=host image:tag
 
-# Chia sẻ PID namespace của container khác
+# Share another container's PID namespace
 docker run --pid=container:target-container image:tag
 ```
 
-Với `--pid=host`, process trong container có thể nhìn thấy nhiều process host qua `/proc` và `ps`, tùy quyền truy cập. Với `--pid=container:target-container`, hai container chia sẻ cùng PID namespace; chúng có thể nhìn thấy process của nhau theo quy tắc namespace và quyền kernel.
+With `--pid=host`, processes inside the container can see host processes via `/proc` and `ps`, subject to access permissions. With `--pid=container:target-container`, both containers share the same PID namespace and can see each other's processes according to namespace and kernel permission rules.
 
-Kiểm tra mode:
+Check the mode:
 
 ```bash
 docker inspect --format 'PidMode={{.HostConfig.PidMode}}' orders-api
 ```
 
-Giá trị rỗng thường biểu thị dùng PID namespace riêng mặc định, nhưng cần đối chiếu cấu hình runtime và nền tảng. Host PID mode làm giảm mức cô lập; chỉ sử dụng khi workload có yêu cầu cụ thể như một số agent giám sát host.
+An empty value usually indicates the default isolated PID namespace, though you should verify against runtime and platform configuration. Host PID mode weakens isolation; use it only when a workload specifically requires it, such as host monitoring agents.
 
-### 16. Giới hạn quan sát bởi quyền và security policy
+### 16. Visibility Limits from Permissions and Security Policies
 
-Không phải process nào cũng có thể đọc đầy đủ thông tin của process khác. Các kiểm soát có thể ảnh hưởng gồm:
+Not every process can read full details of every other process. Controls that restrict visibility include:
 
-- UID/GID và DAC permission.
+- UID/GID and DAC permissions.
 - User namespace mapping.
-- `hidepid` mount option của procfs.
-- ptrace access checks và Yama policy.
-- AppArmor/SELinux policy.
-- Capability như `CAP_SYS_PTRACE` trong phạm vi được phép.
-- Quyền truy cập Docker daemon/API.
+- The `hidepid` mount option on procfs.
+- `ptrace` access checks and Yama policy.
+- AppArmor/SELinux policies.
+- Capabilities such as `CAP_SYS_PTRACE` where permitted.
+- Docker daemon/API access permissions.
 
-Không cấp `CAP_SYS_PTRACE` hoặc `--privileged` chỉ để làm `ps` hiển thị thêm thông tin. Trước tiên xác định process nào cần quan sát, từ host hay container, và dùng công cụ có quyền tối thiểu. Người có quyền truy cập Docker daemon rootful vốn đã có quyền rất rộng; bảo vệ Docker socket là một phần của bảo vệ host.
+Never grant `CAP_SYS_PTRACE` or `--privileged` merely to make `ps` display extra details. Determine first which process needs observation—from the host or from inside the container—and use least-privilege tools. Access to a rootful Docker daemon already grants broad privileges; protecting the Docker socket is essential to protecting the host.
 
-### 17. Dùng `docker inspect` để xác định process init và PID mode
+### 17. Using `docker inspect` to Find the Init Process and PID Mode
 
-Inspect cung cấp trạng thái và PID init của container:
+Inspect provides the container's state and init host PID:
 
 ```bash
 docker inspect --format \
@@ -404,37 +404,37 @@ docker inspect --format \
   orders-api
 ```
 
-`State.Pid` là PID host của process init khi container đang chạy. `HostConfig.PidMode` cho biết container có chia sẻ PID namespace hay không. Có thể dùng thông tin này để bắt đầu đối chiếu với `docker top` và `/proc`.
+`State.Pid` is the host PID of the init process while the container is running. `HostConfig.PidMode` shows whether the container shares a PID namespace. Use these values as the starting point for correlating with `docker top` and `/proc`.
 
-Không nhầm `State.Pid` với PID container. Nếu PID namespace riêng, process init thường là PID `1` bên trong container nhưng có PID lớn hơn trên host. Nếu container chia sẻ PID namespace, ý nghĩa PID sẽ khác.
+Do not confuse `State.Pid` with the container PID. In an isolated PID namespace, the init process is PID `1` inside the container while holding a larger PID on the host. If sharing a PID namespace, PID semantics differ.
 
-### 18. Công cụ bổ sung khi cần điều tra sâu
+### 18. Additional Tools for Deep Investigation
 
-Nếu `docker top` và `ps` chưa đủ, có thể dùng công cụ host phù hợp:
+When `docker top` and `ps` are insufficient, appropriate host tools include:
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 |---|---|
-| `pstree` | Xem cây process và quan hệ cha-con |
-| `pidstat` | Theo dõi CPU, memory fault và I/O theo process |
-| `top`/`htop` | Quan sát process và tài nguyên tương tác |
-| `strace` | Quan sát system call của process khi được phép |
-| `nsenter` | Vào namespace của process để kiểm tra góc nhìn tương ứng |
-| `procfs` | Đọc status, cmdline, cgroup và process metadata |
+| `pstree` | Visualize the process tree and parent-child hierarchy |
+| `pidstat` | Monitor CPU, page faults, and I/O per process |
+| `top`/`htop` | Interactive process and resource monitoring |
+| `strace` | Trace process system calls when permitted |
+| `nsenter` | Enter a process's namespaces to inspect its view |
+| `procfs` | Read `status`, `cmdline`, `cgroup`, and process metadata |
 
-Ví dụ dùng `nsenter` trên Linux host để vào PID namespace của container:
+Example using `nsenter` on a Linux host to enter a container's PID namespace:
 
 ```bash
 PID=$(docker inspect --format '{{.State.Pid}}' orders-api)
 sudo nsenter --target "$PID" --pid --mount -- ps -ef
 ```
 
-Tùy cách mount namespace và procfs, để `ps` thấy đúng PID namespace cần gắn mount namespace tương ứng và bảo đảm procfs phản ánh PID namespace đó. Câu lệnh ví dụ minh họa cách tiếp cận; trên host production cần kiểm tra option `nsenter` và quyền phù hợp trước khi dùng.
+Depending on mount namespaces and procfs mounts, seeing the container's exact PID namespace in `ps` requires entering the matching mount namespace so `/proc` reflects that PID namespace. This example illustrates the technique; on production hosts, verify `nsenter` flags and permissions before executing.
 
-Không chạy `strace`, `gdb` hoặc attach debugger vào process production nếu chưa đánh giá tác động hiệu năng, quyền và dữ liệu nhạy cảm. Tracing có thể làm process chậm hoặc làm lộ argument, payload và nội dung bộ nhớ.
+Do not attach `strace`, `gdb`, or debuggers to production processes without evaluating performance impact, permissions, and sensitive data exposure. Tracing can stall processes and expose arguments, payloads, and memory contents.
 
-### 19. Bài thực hành: so sánh `docker top` và `ps` trong container
+### 19. Practice Lab: Comparing `docker top` and In-Container `ps`
 
-Chạy một container có shell và procps để quan sát:
+Run a container with a shell and procps/BusyBox `ps` to observe:
 
 ```bash
 docker run -d --name process-lab \
@@ -442,64 +442,64 @@ docker run -d --name process-lab \
   sh -c 'sleep 600 & wait'
 ```
 
-Image Alpine mặc định có BusyBox `ps`; cú pháp output có thể khác procps. Xem process từ host:
+Alpine images include BusyBox `ps` by default; output syntax differs from procps. View processes from the host:
 
 ```bash
 docker top process-lab
 ```
 
-Xem process từ trong container:
+View processes from inside the container:
 
 ```bash
 docker exec process-lab ps
 ```
 
-Lấy PID init host và mapping:
+Get the host init PID and namespace mapping:
 
 ```bash
 PID=$(docker inspect --format '{{.State.Pid}}' process-lab)
 grep -E '^(Name|Pid|PPid|NSpid):' "/proc/$PID/status"
 ```
 
-Quan sát rằng init process có PID `1` bên trong container nhưng PID khác trên host. Process `sleep` cũng có hai PID tương ứng ở hai namespace.
+Observe that the init process has PID `1` inside the container but a different PID on the host. The `sleep` process also has two corresponding PIDs across the two namespaces.
 
-Kết thúc lab:
+Clean up the lab:
 
 ```bash
 docker rm -f process-lab
 ```
 
-Nếu không muốn pull image mới trong môi trường thực tế, dùng image lab đã có sẵn và được phê duyệt. Không chạy lệnh lab trên host production.
+If pulling new images is restricted in your environment, use an approved local lab image. Never run lab exercises on production hosts.
 
-### 20. Các lỗi thường gặp
+### 20. Common Issues
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| PID trong `docker top` khác PID trong `docker exec ps` | Hai lệnh nhìn từ host PID namespace và container PID namespace | Dùng `NSpid` và PID mapping để đối chiếu |
-| `docker exec ... ps` báo `ps: not found` | Image tối giản không chứa procps/BusyBox ps | Dùng `docker top` hoặc công cụ host; không thêm debug package vào production tùy tiện |
-| `docker top` không chạy với container đã thoát | Không còn process đang chạy để liệt kê | Dùng inspect, logs, events và dữ liệu đã lưu |
-| User name khác nhau giữa hai danh sách | Host và container dùng `/etc/passwd` khác nhau hoặc UID remap | So sánh UID/GID số và mapping |
-| PPID không khớp | PPID được biểu diễn ở hai namespace khác nhau hoặc process thay đổi giữa hai lần đọc | Dùng cùng thời điểm, `NSpid`, process start time |
-| Không thấy process host từ trong container | PID namespace riêng là hành vi cô lập mặc định | Kiểm tra PID mode; không bật host PID chỉ để debug |
-| Nhiều dòng process hơn dự kiến | Một lệnh hiển thị thread, lệnh kia chỉ hiển thị process leader | Chuẩn hóa option `ps` và phân biệt PID/TID |
-| Process `Z` tích tụ | Parent không thu nhận child exit status | Kiểm tra init/supervisor và logic `wait()` |
-| Process `D` kéo dài | Có thể đang chờ I/O hoặc kernel operation | Kiểm tra storage, network filesystem, kernel và I/O metrics |
-| Không đọc được `/proc/<pid>` trên host | Thiếu quyền, hidepid, ptrace/LSM policy hoặc process đã kết thúc | Xác minh quyền và PID; không cấp privileged một cách mặc định |
+| PIDs in `docker top` differ from `docker exec ps` | Host PID namespace vs. container PID namespace views | Map with `NSpid` and namespace PID mapping |
+| `docker exec ... ps` reports `ps: not found` | Minimal image omits procps/BusyBox `ps` | Use `docker top` or host tools; do not add debug packages casually to prod |
+| `docker top` fails on an exited container | No live processes remain to list | Use `inspect`, `logs`, `events`, and saved telemetry |
+| Usernames differ between lists | Host and container use different `/etc/passwd` files or UID remapping | Compare numeric UIDs/GIDs and mappings |
+| PPIDs do not match | PPIDs belong to different namespaces or processes changed between reads | Sample at same time; check `NSpid` and process start times |
+| Host processes invisible from inside container | Isolated PID namespace is default isolation behavior | Check `PidMode`; do not enable host PID just for debugging |
+| More rows than expected | One command displays threads while the other shows process leaders | Standardize `ps` flags and distinguish PID vs. TID |
+| `Z` processes accumulate | Parent is not reaping child exit statuses | Inspect init/supervisor and `wait()` handling |
+| Persistent `D` state | Waiting on storage, network filesystem, or kernel I/O | Check storage, network mounts, kernel, and I/O metrics |
+| Cannot read `/proc/<pid>` on host | Missing permissions, `hidepid`, ptrace/LSM policy, or exited process | Verify permissions and PID; never grant `--privileged` by default |
 
-### 21. Checklist quan sát process
+### 21. Process Observation Checklist
 
-- [ ] Xác định đúng container name/ID và xác nhận container đang chạy.
-- [ ] Dùng `docker top` để lấy process list từ host.
-- [ ] Dùng `docker exec ... ps` nếu image có công cụ và cần góc nhìn container.
-- [ ] Chuẩn hóa các cột PID, PPID, STAT, USER, COMM và ARGS.
-- [ ] Ghi timestamp và container ID để tránh so sánh hai lần chạy khác nhau.
-- [ ] Dùng `docker inspect` lấy `State.Pid` và `HostConfig.PidMode`.
-- [ ] Dùng `/proc/<host-pid>/status` và `NSpid` để đối chiếu PID namespace.
-- [ ] So sánh UID/GID số thay vì chỉ dựa vào user name.
-- [ ] Kiểm tra PID 1, child process, zombie và trạng thái `D` kéo dài.
-- [ ] Phân biệt process leader với thread khi số dòng không khớp.
-- [ ] Không bật host PID namespace hoặc cấp `CAP_SYS_PTRACE` chỉ để debug thông thường.
-- [ ] Không lưu command line có thể chứa secret vào log chia sẻ.
-- [ ] Dùng công cụ tracing/debug sâu trên staging hoặc theo quy trình được phê duyệt.
+- [ ] Identified the exact container name/ID and confirmed it is running.
+- [ ] Used `docker top` to list processes from the host view.
+- [ ] Used `docker exec ... ps` if tools exist in the image and container view is needed.
+- [ ] Standardized columns: PID, PPID, STAT, USER, COMM, and ARGS.
+- [ ] Recorded timestamps and container IDs to avoid comparing separate runs.
+- [ ] Used `docker inspect` to retrieve `State.Pid` and `HostConfig.PidMode`.
+- [ ] Used `/proc/<host-pid>/status` and `NSpid` to correlate PID namespaces.
+- [ ] Compared numeric UIDs/GIDs instead of relying solely on usernames.
+- [ ] Checked PID 1, child processes, zombies, and persistent `D` states.
+- [ ] Distinguished process leaders from threads when row counts differed.
+- [ ] Avoided enabling host PID namespace or `CAP_SYS_PTRACE` for routine debugging.
+- [ ] Avoided saving command lines containing potential secrets into shared logs.
+- [ ] Reserved deep tracing/debugging tools for staging or approved workflows.
 
-`docker top` cho phép quan sát process của container từ host mà không phụ thuộc công cụ debug có trong image. `ps` chạy bên trong container cho góc nhìn theo PID namespace của container, nơi process init thường là PID `1`. Hai danh sách có thể khác PID, PPID và user name dù đang mô tả cùng tiến trình. Khi đối chiếu bằng container ID, timestamp, `State.Pid`, `NSpid`, UID/GID và process state, người vận hành có thể xác định đúng process tree, hiểu vai trò PID namespace và điều tra lỗi tiến trình mà không cần nới lỏng ranh giới bảo mật.
+`docker top` lets you observe a container's processes from the host without depending on debug tools inside the image. `ps` run inside the container presents the container's PID namespace view, where the init process is normally PID `1`. Both lists can show different PIDs, PPIDs, and usernames while describing the exact same processes. By correlating container IDs, timestamps, `State.Pid`, `NSpid`, numeric UIDs/GIDs, and process states, operators can reconstruct the true process tree, understand PID namespaces, and diagnose process issues without weakening security boundaries.

@@ -1,8 +1,8 @@
-# Nén bằng gzip hoặc br và ảnh hưởng đến kích thước truyền
+# Compression with gzip or br and Its Impact on Transfer Size
 
-## 1. Vấn đề thực tế: JSON 100 KB có nhất thiết phải truyền 100 KB?
+## 1. The real-world problem: does 100 KB of JSON have to transmit 100 KB?
 
-Một trang quản trị gọi API lấy danh sách sản phẩm:
+An admin dashboard calls an API to fetch a product list:
 
 ```http
 GET /v1/products?limit=500 HTTP/1.1
@@ -12,130 +12,130 @@ Accept-Encoding: gzip, br
 
 ```
 
-Giả sử API serialize danh sách thành **100.000 byte UTF-8**. Trong đó nhiều tên trường như `"id"`, `"sku"`, `"price"` lặp đi lặp lại. Server có thể dùng **gzip** hoặc **Brotli** (mã HTTP là `br`) để giảm số byte phải gửi trên kết nối.
+Suppose the API serializes the list into **100,000 UTF-8 bytes**. Many field names such as `"id"`, `"sku"`, and `"price"` repeat over and over. The server can use **gzip** or **Brotli** (HTTP token `br`) to reduce the number of bytes sent over the connection.
 
-Ví dụ số liệu **giả định để học cách tính**, không phải kết quả benchmark một sản phẩm thực:
+Example numbers **assumed for learning how to calculate**, not benchmark results from a real product:
 
-| Biến thể representation | Số byte content minh họa | Giảm so với JSON gốc |
+| Representation variant | Illustrative content bytes | Reduction vs. original JSON |
 |---|---:|---:|
-| JSON không nén (identity) | 100.000 | 0% |
-| JSON gzip | 30.000 | 70% |
-| JSON Brotli (`br`) | 25.000 | 75% |
+| Uncompressed JSON (identity) | 100,000 | 0% |
+| gzip JSON | 30,000 | 70% |
+| Brotli (`br`) JSON | 25,000 | 75% |
 
-Với cùng một JSON, số byte *content* có thể rất khác. Nhưng server vẫn cần gửi HTTP headers, framing, TLS records và packets; client vẫn cần thời gian giải nén và parse. Vì vậy **“giảm 75% content bytes” không đồng nghĩa “toàn bộ giao dịch mạng nhanh hơn đúng 75%”**.
+For the exact same JSON, *content* bytes can differ greatly. Yet the server still must send HTTP headers, framing, TLS records, and packets; the client still needs time to decompress and parse. Hence **"75% fewer content bytes" does not mean "the entire network transaction is 75% faster."**
 
-> **Cốt lõi:** gzip và `br` là **content codings**, giảm số byte của representation được truyền trong HTTP. Tính hiệu quả phải nhìn đồng thời **bytes, CPU, memory, latency, caching, loại dữ liệu và tương thích client**, không chỉ nhìn phần trăm file nén nhỏ hơn.
+> **Core idea:** gzip and `br` are **content codings** that reduce the byte count of the representation transmitted in HTTP. Evaluating effectiveness requires looking simultaneously at **bytes, CPU, memory, latency, caching, data type, and client compatibility**, not merely smaller compressed percentages.
 
-Bài thuộc chương **Truyền nội dung** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Phạm vi module là hiểu đầy đủ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành đọc thông điệp, phân tích cache, redirect, content negotiation và lỗi truyền tải để tích hợp client–server đúng ngữ nghĩa.
+This lesson belongs to the **Content Transfer** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module's scope is understanding the full HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections; practicing message reading, caching, redirects, content negotiation, and transport errors for semantically sound client–server integration.
 
-### Kết quả cần đạt
+### Intended learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích gzip và Brotli là gì, điểm giống/khác và trường hợp nên cân nhắc.
-2. Tính **compression ratio**, **percent savings** và phân biệt **giảm byte tuyệt đối** với **giảm tương đối**.
-3. Đọc chính xác `Accept-Encoding`, `Content-Encoding`, `Vary` và `Content-Length`.
-4. Phân biệt bytes JSON trước nén, bytes content đã nén, overhead HTTP/1.1 chunked và bytes transport.
-5. Đánh giá thời gian nén/giải nén, network throughput, TTFB, tổng thời gian tải và cache.
-6. Hiểu tác động của gzip/br lên ETag, `304`, HEAD, byte-range download, proxy/CDN và HTTP/2–3.
-7. Dùng Java, `curl` và DevTools để đo đúng tầng; nhận diện payload bị cắt, gzip/br không hợp lệ và nguy cơ giải nén quá lớn.
+1. Explain what gzip and Brotli are, their similarities/differences, and when to consider each.
+2. Compute **compression ratio**, **percent savings**, and distinguish **absolute byte reduction** from **relative reduction**.
+3. Accurately read `Accept-Encoding`, `Content-Encoding`, `Vary`, and `Content-Length`.
+4. Distinguish pre-compression JSON bytes, compressed content bytes, HTTP/1.1 chunked overhead, and transport bytes.
+5. Evaluate compression/decompression time, network throughput, TTFB, total download time, and caching.
+6. Understand the impact of gzip/br on ETag, `304`, HEAD, byte-range downloads, proxies/CDNs, and HTTP/2–3.
+7. Use Java, `curl`, and DevTools to measure at the right layer; recognize truncated payloads, invalid gzip/br, and decompression-bomb risks.
 
-## 2. Hành trình bytes: từ object Java tới JSON mà client đọc
+## 2. The byte journey: from Java object to the JSON the client reads
 
-Một response JSON có thể đi qua chuỗi xử lý:
+A JSON response can pass through the following pipeline:
 
 ```mermaid
 flowchart TD
-    A["Object sản phẩm / tập record trong ứng dụng"] --> B["Serialize thành JSON text"]
-    B --> C["Encode JSON thành UTF-8 bytes"]
-    C --> D{"Chọn content coding?"}
-    D -- "Không: identity" --> E["Content bytes JSON nguyên bản"]
-    D -- "gzip hoặc br" --> F["Nén UTF-8 bytes thành encoded content"]
-    E --> G["HTTP version và message framing"]
+    A["Product object / record set in application"] --> B["Serialize into JSON text"]
+    B --> C["Encode JSON into UTF-8 bytes"]
+    C --> D{"Choose content coding?"}
+    D -- "No: identity" --> E["Original JSON content bytes"]
+    D -- "gzip or br" --> F["Compress UTF-8 bytes into encoded content"]
+    E --> G["HTTP version and message framing"]
     F --> G
-    G --> H["HTTP/1.1 CL/chunked hoặc HTTP/2–3 DATA/stream"]
-    H --> I["TCP/TLS hoặc QUIC truyền dữ liệu"]
-    I --> J["HTTP client khôi phục content bytes"]
-    J --> K["Giải content coding nếu có"]
-    K --> L["Giải mã UTF-8 và parse JSON"]
-    L --> M["Validate schema / xử lý nghiệp vụ"]
+    G --> H["HTTP/1.1 CL/chunked or HTTP/2–3 DATA/stream"]
+    H --> I["TCP/TLS or QUIC transmits data"]
+    I --> J["HTTP client recovers content bytes"]
+    J --> K["Decode content coding if present"]
+    K --> L["Decode UTF-8 and parse JSON"]
+    L --> M["Validate schema / run business logic"]
 ```
 
-**Ba lớp phải phân biệt rõ:**
+**Three layers that must be clearly separated:**
 
-- **`Content-Type: application/json`:** kiểu của representation sau khi giải các content coding tương ứng.
-- **`Content-Encoding: gzip` hoặc `br`:** cách representation được mã hóa/nén.
-- **`Transfer-Encoding: chunked`:** một cơ chế **HTTP/1.1** phân định message trong lúc truyền; nó không có nghĩa nội dung đã gzip.
+- **`Content-Type: application/json`:** the type of the representation after decoding any applicable content codings.
+- **`Content-Encoding: gzip` or `br`:** how the representation is encoded/compressed.
+- **`Transfer-Encoding: chunked`:** an **HTTP/1.1** mechanism for delimiting a message during transfer; it does not mean the content is gzipped.
 
-Nén gzip hay Brotli không biến các record nghiệp vụ thành “mỗi chunk một record”. Một block/mảnh nén, một HTTP chunk và một `InputStream.read()` đều **không bảo đảm** trùng ranh giới JSON object, CSV row hay SSE event.
+Gzip or Brotli compression does not turn business records into "one record per chunk." Neither a compressed block/slice, an HTTP chunk, nor an `InputStream.read()` is **guaranteed** to align with JSON objects, CSV rows, or SSE events.
 
-## 3. gzip hoạt động như thế nào ở mức cần biết khi dùng HTTP?
+## 3. How does gzip work at the level needed for HTTP?
 
-**gzip** là một định dạng nén không mất dữ liệu sử dụng cơ chế **DEFLATE** cho phần dữ liệu nén, có phần header và trailer theo format gzip. Khi giải nén hợp lệ, client khôi phục đúng bytes ban đầu.
+**gzip** is a lossless compression format using **DEFLATE** for compressed data, along with a gzip header and trailer. Upon valid decompression, the client recovers the exact original bytes.
 
-### Những thành phần đáng chú ý
+### Notable components
 
-| Thành phần của gzip stream | Vai trò |
+| Component of a gzip stream | Role |
 |---|---|
-| Header gzip | Nhận diện format và chứa thông tin điều khiển |
-| DEFLATE-compressed payload | Biểu diễn dữ liệu có thể nén bằng kỹ thuật từ điển/entropy |
-| Trailer gồm CRC32 và ISIZE | Giúp decoder kiểm tra một số lỗi content và kích thước uncompressed modulo 2³² |
+| gzip header | Identifies format and holds control information |
+| DEFLATE-compressed payload | Represents compressible data via dictionary/entropy techniques |
+| Trailer with CRC32 and ISIZE | Lets decoder verify certain content errors and uncompressed size modulo 2³² |
 
-Header gzip tối thiểu thường có **10 byte**, trailer có **8 byte**, chưa tính compressed DEFLATE data; do đó gzip có overhead nội tại. Với một body cực nhỏ, **gzip có thể lớn hơn dữ liệu gốc**.
+A minimal gzip header is normally **10 bytes** and the trailer is **8 bytes**, excluding compressed DEFLATE data; thus gzip carries built-in overhead. For a tiny body, **gzip can be larger than the original data**.
 
 ```mermaid
 flowchart LR
     A["UTF-8 JSON bytes"] --> B["gzip header"]
     A --> C["DEFLATE payload"]
     A --> D["gzip trailer: CRC32 + ISIZE"]
-    B --> E["Một gzip stream"]
+    B --> E["Single gzip stream"]
     C --> E
     D --> E
 ```
 
-Sơ đồ thể hiện các phần logic; không hàm ý nén byte JSON thành ba luồng độc lập. **CRC32 không phải chữ ký số hoặc cơ chế xác thực nguồn gốc.** Gzip giúp phát hiện một số lỗi byte nhưng không thay HTTPS, xác thực thông điệp, phân quyền hoặc checksum được ứng dụng tin cậy qua hợp đồng.
+The diagram shows logical parts; it does not imply compressing JSON bytes into three independent streams. **CRC32 is not a digital signature or origin authentication mechanism.** Gzip detects certain byte corruptions yet never replaces HTTPS, message authentication, authorization, or application-trusted checksums per contract.
 
-### Khi nào gzip hữu ích?
+### When is gzip useful?
 
-Gzip thường đem lại lợi ích với **HTML, CSS, JavaScript, JSON, XML, CSV, SVG và các định dạng text lặp lại**. Nó đã được hỗ trợ rộng rãi trong hệ sinh thái HTTP, thư viện Java và tooling.
+Gzip usually provides strong benefits for **HTML, CSS, JavaScript, JSON, XML, CSV, SVG, and repetitive text formats**. It enjoys broad support across the HTTP ecosystem, Java libraries, and tooling.
 
-Không có tỷ lệ nén cố định cho “mọi JSON”. Một tài liệu JSON toàn ID ngẫu nhiên hoặc chuỗi đã mã hóa có thể kém nén hơn một JSON lặp nhiều object có cùng keys.
+There is no fixed compression ratio for "all JSON." A JSON document full of random IDs or already-encoded strings may compress much less than JSON repeating many objects with identical keys.
 
-## 4. Brotli (`br`) khác gzip ở điểm nào?
+## 4. How does Brotli (`br`) differ from gzip?
 
-**Brotli** là thuật toán nén không mất dữ liệu, có cách mã hóa và các kỹ thuật từ điển/ngữ cảnh khác DEFLATE. Trên HTTP, token content coding là **`br`**, không viết `Content-Encoding: brotli`.
+**Brotli** is a lossless compression algorithm with its own encoder and dictionary/context modeling techniques distinct from DEFLATE. In HTTP, the content coding token is **`br`**, never `Content-Encoding: brotli`.
 
 ```http
 Content-Encoding: br
 ```
 
-Brotli thường cho **representation text của web** nhỏ hơn gzip ở các cấu hình phù hợp, nhất là tài nguyên tĩnh đã được nén trước. Nhưng điều đó **không phải định luật** cho mọi loại dữ liệu hoặc mọi mức chất lượng nén.
+Brotli often yields smaller **web text representations** than gzip at matching configurations, especially for precompressed static assets. Yet that is **not a universal law** across every data type or compression quality level.
 
-| Tiêu chí | gzip | Brotli (`br`) |
+| Criterion | gzip | Brotli (`br`) |
 |---|---|---|
-| Họ thuật toán | DEFLATE trong container gzip | Brotli với bộ mã hóa/từ điển/ngữ cảnh riêng |
+| Algorithm family | DEFLATE in gzip container | Brotli with its own encoder/dictionary/context |
 | HTTP content coding | `gzip` | `br` |
-| Lợi thế thường thấy | Tương thích cao, tốc độ tốt ở cấu hình phổ biến | Thường đạt kích thước nhỏ hơn trên web text tại một số mức chất lượng |
-| Chi phí encode | Phụ thuộc mức nén, CPU và dữ liệu | Mức quality cao có thể đắt CPU/thời gian hơn |
-| Decode | Cần gzip decoder | Cần Brotli decoder |
-| Hỗ trợ Java JDK tiêu chuẩn | Có `GZIPInputStream`/`GZIPOutputStream` | **Không có decoder/encoder Brotli mặc định trong Java 11 standard library** |
-| Tài nguyên tĩnh | Phù hợp | Rất đáng cân nhắc precompress |
-| JSON phát sinh tức thời | Thường là baseline dễ triển khai | Cần benchmark quality/CPU/latency |
+| Typical advantage | High compatibility, good speed at common settings | Often achieves smaller sizes on web text at certain quality levels |
+| Encode cost | Depends on compression level, CPU, and data | High quality levels can be much more CPU/time expensive |
+| Decoding | Needs gzip decoder | Needs Brotli decoder |
+| Standard Java JDK support | Has `GZIPInputStream`/`GZIPOutputStream` | **No built-in Brotli decoder/encoder in Java 11 standard library** |
+| Static assets | Suitable | Very worth considering precompression |
+| Dynamically generated JSON | Often an easy baseline | Needs quality/CPU/latency benchmarking |
 
-**Không dùng “Brotli tốt hơn gzip” như một cấu hình áp dụng cho tất cả.** Tại cùng mức CPU/throughput cho phép, gzip có thể hợp lý hơn với API động, payload nhỏ hoặc hạ tầng còn hạn chế. Mức chất lượng nén Brotli cao có thể thích hợp khi **precompress tệp tĩnh một lần rồi phục vụ nhiều lần**.
+**Never treat "Brotli is better than gzip" as a blanket setting for everything.** Within the same CPU/throughput budget, gzip may make more sense for dynamic APIs, small payloads, or constrained infrastructure. High Brotli quality levels shine when **precompressing static files once and serving many times**.
 
-### `br` không đồng nghĩa “đuôi file .br”
+### `br` is not synonymous with "`.br` file extension"
 
-HTTP `Content-Encoding: br` là metadata representation. Một số build/CDN có thể lưu asset đã nén sẵn với tên kết thúc bằng `.br`, nhưng **tên file không thay thế HTTP header**. Client giải mã dựa vào coding đã công bố và decoder hỗ trợ, không dựa vào đường dẫn có đuôi nào.
+HTTP `Content-Encoding: br` is representation metadata. Some build pipelines/CDNs store precompressed assets with names ending in `.br`, yet **filenames never replace HTTP headers**. Clients decode based on the announced coding and supported decoder, not on URL path extensions.
 
-## 5. Bốn chỉ số tính hiệu quả nén phải dùng chính xác
+## 5. Four compression metrics you must use accurately
 
-Giả sử:
+Suppose:
 
-- `U` = số byte uncompressed representation.
-- `C` = số byte compressed representation (gzip hoặc br).
+- `U` = uncompressed representation byte count.
+- `C` = compressed representation byte count (gzip or br).
 
-Các công thức:
+Formulas:
 
 ```text
 Compression ratio (C/U)   = C / U
@@ -144,136 +144,136 @@ Savings percent           = (U - C) / U × 100%
 Compression factor (U/C)  = U / C
 ```
 
-Tên “compression ratio” trong các tài liệu khác có thể dùng **U/C** thay cho **C/U**. Vì vậy báo cáo kỹ thuật nên ghi rõ công thức hoặc viết **encoded/original bytes**, tránh tranh luận do khác quy ước.
+The term "compression ratio" in other documents sometimes uses **U/C** instead of **C/U**. Technical reports should state the formula explicitly or write **encoded/original bytes** to avoid confusion over conventions.
 
-### Ví dụ tính thật trên số giả định
+### Concrete calculation on hypothetical numbers
 
-Cho cùng 100.000 byte JSON:
+Given the same 100,000 bytes of JSON:
 
-| Metric | gzip: 30.000 byte | br: 25.000 byte |
+| Metric | gzip: 30,000 bytes | br: 25,000 bytes |
 |---|---:|---:|
-| `C/U` | 0,30 | 0,25 |
-| Tiết kiệm so với original | 70.000 byte | 75.000 byte |
-| Phần trăm tiết kiệm | 70% | 75% |
-| `U/C` | ≈ 3,33 lần | 4 lần |
+| `C/U` | 0.30 | 0.25 |
+| Savings vs. original | 70,000 bytes | 75,000 bytes |
+| Percent savings | 70% | 75% |
+| `U/C` | ≈ 3.33× | 4× |
 
-Chênh lệch Brotli so với gzip: `30.000 − 25.000 = 5.000` byte. Có hai cách trình bày **đều đúng nhưng khác mẫu số**:
+Difference of Brotli vs. gzip: `30,000 − 25,000 = 5,000` bytes. There are two **valid ways to state this with different denominators**:
 
-- **5 điểm phần trăm** tiết kiệm thêm so với original: 75% − 70%.
-- **≈16,7% ít byte hơn gzip**: 5.000 / 30.000 × 100%.
+- **5 percentage points** extra savings vs. original: 75% − 70%.
+- **≈16.7% fewer bytes than gzip**: 5,000 / 30,000 × 100%.
 
-**Không viết “Brotli giảm thêm 16,7 điểm phần trăm”**: đó là nhầm lẫn giữa % so với gzip và **percentage points** so với dữ liệu gốc.
+**Never write "Brotli saved 16.7 percentage points more"**: that confuses % relative to gzip with **percentage points** relative to the original data.
 
-### Quan trọng: chỉ đang đo content
+### Crucial: measuring content only
 
-Các con số trên **không bao gồm** byte của HTTP status/headers, H1 chunk-size/CRLF, HTTP/2 frame metadata, TCP/IP headers, TLS records hay QUIC. Đây là **ước lượng payload savings**, không phải chính xác số byte trên đường truyền.
+The figures above **exclude** HTTP status/header bytes, H1 chunk-size/CRLF, HTTP/2 frame metadata, TCP/IP headers, TLS records, or QUIC. These are **payload savings estimates**, not exact wire-transferred byte counts.
 
-## 6. Kích thước truyền thực tế gồm những gì?
+## 6. What does actual transfer size include?
 
-Với HTTP/1.1:
+In HTTP/1.1:
 
 ```text
 HTTP/1.1 message bytes
  = status-line + header section + CRLF + transfer-coded body
 ```
 
-Nếu body truyền bằng `Content-Length`, transfer-coded body về cơ bản chính là **content bytes** với length đã định. Nếu body dùng `Transfer-Encoding: chunked`, nó còn có **chunk-size lines, CRLF, last chunk và trailer fields**.
+If the body uses `Content-Length`, the transfer-coded body is essentially the **content bytes** of the declared length. If the body uses `Transfer-Encoding: chunked`, it also includes **chunk-size lines, CRLFs, last chunk, and trailer fields**.
 
 ```text
-Ví dụ H1 chunked body:
+H1 chunked body example:
 5\r\nhello\r\n0\r\n\r\n
 ```
 
-| Loại byte | Số byte |
+| Byte category | Byte count |
 |---|---:|
 | Content `hello` | 5 |
 | `5\r\n`, `\r\n`, `0\r\n\r\n` | 10 |
 | **Transfer-coded body** | **15** |
 
-Khi gửi gzip hoặc br dưới chunked, tương tự có overhead chunk metadata, nhưng **chunk-size là số byte encoded content**, không phải số ký tự JSON sau giải nén.
+When sending gzip or br under chunked, chunk metadata overhead similarly applies, yet **chunk-size is the encoded content byte count**, not decompressed JSON character count.
 
-### HTTP/2 và HTTP/3
+### HTTP/2 and HTTP/3
 
-H2/H3 dùng **DATA frames / kết thúc stream**, không sử dụng `Transfer-Encoding: chunked`. Byte header có thể còn được nén ở tầng **header compression** (HPACK đối với H2, QPACK đối với H3), đây lại là **khái niệm khác** với `Content-Encoding: gzip/br`. Không được cộng/chuyển các byte header-compression vào `Content-Length`.
+H2/H3 use **DATA frames / stream termination**, without `Transfer-Encoding: chunked`. Header bytes may also be compressed at the **header compression** layer (HPACK for H2, QPACK for H3), which is a **different concept** from `Content-Encoding: gzip/br`. Never add or convert header-compression bytes into `Content-Length`.
 
 ### TLS, TCP, QUIC
 
-Gói tin, mã hóa đường truyền, retry packet và handshake làm tổng byte truyền trên mạng có thể nhiều hơn content bytes. Một HTTP/2 connection multiplex nhiều streams nên đo byte theo từng request còn cần quan sát đúng tầng đo.
+Packet headers, transport encryption, retransmissions, and handshakes can push total network bytes above content bytes. An HTTP/2 connection multiplexes multiple streams, so measuring per-request bytes also requires observing at the proper layer.
 
-> **Khi lập dashboard:** đặt tên metric rõ như `uncompressed_payload_bytes`, `encoded_content_bytes`, `http_wire_bytes` và `decoded_output_bytes`. Không dùng nhãn chung “response size” mà không định nghĩa.
+> **When building dashboards:** name metrics unambiguously such as `uncompressed_payload_bytes`, `encoded_content_bytes`, `http_wire_bytes`, and `decoded_output_bytes`. Never use a vague label like "response size" undefined.
 
-## 7. Dữ liệu nào đáng nén và dữ liệu nào thường kém lợi ích?
+## 7. Which data is worth compressing and which usually yields little benefit?
 
-| Dạng nội dung | Tiềm năng lợi ích | Lý do chính |
+| Content form | Potential benefit | Main reason |
 |---|---|---|
-| HTML, CSS, JavaScript dạng text | Thường cao | Nhiều từ khóa, cấu trúc và phần lặp |
-| JSON danh sách nhiều object | Thường cao | Field names và pattern lặp |
-| XML, CSV và log text | Thường cao | Lặp cấu trúc/cột |
-| SVG dạng text | Thường cao | XML-like và path/text lặp |
-| JSON chỉ vài chục byte | Có thể **âm** | Header/stream overhead của nén |
-| JPEG, PNG, WebP, AVIF | Thường không đáng nén thêm | Đã có nén chuyên dụng; phải đo |
-| MP4, MP3, ZIP, PDF có luồng nén | Thường kém hoặc thay đổi tùy nội dung | Entropy đã cao; PDF có thể chứa phần text chưa nén nên cần thử |
-| Chuỗi random/token/base64 khó nén | Thường kém, tùy nguồn | Ít pattern lặp hữu ích |
-| Response chứa secret xen với input không tin cậy | Cân nhắc **không nén** | Có thể tạo side channel qua kích thước |
+| Textual HTML, CSS, JavaScript | Usually high | Many repeated keywords, structures, and patterns |
+| Multi-object JSON lists | Usually high | Repeated field names and patterns |
+| XML, CSV, and text logs | Usually high | Repeated structure/columns |
+| Textual SVG | Usually high | XML-like with repeated paths/text |
+| JSON of only a few dozen bytes | Can be **negative** | Compression header/stream overhead |
+| JPEG, PNG, WebP, AVIF | Usually not worth extra compression | Already domain-compressed; measure first |
+| MP4, MP3, ZIP, PDF with compressed streams | Usually poor or varies by content | Entropy already high; PDFs may hold uncompressed text streams worth testing |
+| Random/token/base64 strings | Usually poor, depends on source | Few useful repeating patterns |
+| Responses mixing secrets with untrusted input | Consider **not compressing** | Size side-channel risks |
 
-**Không suy từ MIME type một cách tuyệt đối.** Ví dụ file PDF có thể có nhiều object/streams đã nén hoặc chưa nén; một PNG nhiều metadata có thể có chút lợi ích, nhưng nén thêm thường tăng CPU và ít tiết kiệm. **Đo payload mẫu của chính hệ thống.**
+**Never assume rigidly from MIME type.** For instance, a PDF may contain many compressed or uncompressed object streams; a metadata-heavy PNG might shrink slightly, yet compressing again burns CPU for tiny savings. **Measure sample payloads from your own system.**
 
-### JSON và tính lặp lại
+### JSON and repetition
 
-Hai JSON cùng dài 50 KB có thể nén rất khác:
+Two 50 KB JSON payloads can compress very differently:
 
-- JSON A: 500 record giống cấu trúc, các key `"id"`, `"name"`, `"price"` lặp thường xuyên.
-- JSON B: một field chứa chuỗi token ngẫu nhiên dài hoặc dữ liệu vốn đã nén rồi mã hóa base64.
+- JSON A: 500 identically structured records with repeating keys `"id"`, `"name"`, `"price"`.
+- JSON B: one field holding long random tokens or already-compressed base64 data.
 
-Bản chất content chứ không riêng tổng độ dài gốc quyết định khả năng nén.
+Content structure, not raw length alone, governs compressibility.
 
-## 8. Payload nhỏ: nén có thể làm body lớn hơn
+## 8. Small payloads: compression can make the body larger
 
-Nén không phải miễn phí. Gzip có header/trailer; Brotli cũng có coding overhead và chi phí khởi tạo/decoder. Với `{"ok":true}` chỉ 11 byte ASCII, không thể mặc định representation gzip sẽ nhỏ hơn 11 byte.
+Compression is not free. Gzip has header/trailer bytes; Brotli also has coding overhead and encoder/decoder initialization costs. For `{"ok":true}` at just 11 ASCII bytes, you cannot assume the gzip representation will be smaller than 11 bytes.
 
-Chi phí khi bật nén cho mọi response:
+Costs of enabling compression on every response:
 
-1. CPU để tạo compressed stream.
-2. Khởi tạo encoder/decoder, bộ nhớ phụ.
-3. Metadata hoặc overhead format.
-4. Khả năng trì hoãn byte đầu tiên do buffering.
-5. Cache phải lưu/quan lý nhiều variants.
+1. CPU to produce the compressed stream.
+2. Encoder/decoder initialization and extra memory.
+3. Format metadata or framing overhead.
+4. Possible first-byte delay due to buffering.
+5. Caches having to store/manage multiple variants.
 
-Một chiến lược thường dùng là **ngưỡng tối thiểu**: chỉ nén khi response đủ lớn, có loại dữ liệu phù hợp và client hỗ trợ. Nhưng giá trị ngưỡng (vài trăm byte, vài KB...) phải được **benchmark trên traffic thực**, không có một con số chính xác cho mọi hệ thống.
+A common strategy is a **minimum threshold**: compress only when the response is large enough, has an appropriate data type, and the client supports it. However, the threshold value (a few hundred bytes, a few KB...) must be **benchmarked on real traffic**; no universal number fits every system.
 
-### Không đánh đổi CPU vô hạn lấy vài byte
+### Do not trade unbounded CPU for a few bytes
 
-Nếu một JSON body 200 byte chỉ giảm 10 byte nhưng tốn thời gian nén trên mỗi request, giải pháp tốt hơn có thể là **không nén**. Ngược lại, asset JavaScript 400 KB được cache lâu và phục vụ hàng triệu lần rất đáng được nén chất lượng cao **một lần tại build time**.
+If a 200-byte JSON body shrinks by only 10 bytes yet costs compression CPU on every request, **not compressing** may be better. Conversely, a 400 KB JavaScript asset cached long-term and served millions of times is well worth high-quality compression **once at build time**.
 
-## 9. Mức nén, CPU, bộ nhớ và độ trễ
+## 9. Compression level, CPU, memory, and latency
 
-gzip và Brotli đều có các mức cấu hình ảnh hưởng tỉ lệ nén và chi phí:
+Both gzip and Brotli have configuration levels trading off compression ratio against cost:
 
-| Mục tiêu | Lựa chọn đáng thử | Lưu ý |
+| Goal | Worth testing | Notes |
 |---|---|---|
-| API động, phản hồi nhanh | gzip hoặc br ở mức encode vừa phải | Xem CPU/P95/P99 latency |
-| File JS/CSS tĩnh, ít cập nhật | Precompress Brotli với quality cao | Encode một lần, serve nhiều lần |
-| CPU server đã quá tải | Dùng cache/precompressed assets, giảm quality hoặc tắt nén cho payload nhỏ | Đừng chỉ tối ưu network bytes |
-| Đường truyền di động chậm | Thường đáng giảm bytes cho content text | Phải đo cả decode/render time |
-| Payload đã nén (JPEG/ZIP/video) | Thường bỏ qua content compression | Kiểm tra MIME và kết quả thực |
-| Hàng triệu response tương tự | CDN cache compressed variants | Phân biệt `Vary` và validators |
+| Dynamic API, fast response | Moderate encode level gzip or br | Watch CPU and P95/P99 latency |
+| Static JS/CSS files, rarely updated | High-quality precompressed Brotli | Encode once, serve many times |
+| Server CPU already saturated | Serve cached/precompressed assets, lower quality, or disable for small payloads | Do not optimize network bytes alone |
+| Slow mobile links | Usually worthwhile to shrink text bytes | Measure decode/render time too |
+| Already-compressed payloads (JPEG/ZIP/video) | Usually skip HTTP compression | Check MIME and actual results |
+| Millions of similar responses | CDN caches compressed variants | Handle `Vary` and validators properly |
 
-### Phép ước lượng thời gian: giúp quyết định, không thay benchmark
+### Time estimation model: aids decisions, never replaces benchmarks
 
-Một mô hình giản lược:
+A simplified model:
 
 ```text
 T_raw ≈ T_network(U) + T_other
 T_compressed ≈ T_encode(U) + T_network(C) + T_decode(C) + T_other
 ```
 
-Mô hình này bỏ qua overlap/pipelining, handshake, congestion, proxy buffering, cache, flow control và HTTP framing. Với streaming, nén và truyền tải có thể **chạy chồng thời gian**, nên không nên lấy mô hình cộng thẳng làm kết quả đo thật.
+This model ignores overlap/pipelining, handshakes, congestion, proxy buffering, caching, flow control, and HTTP framing. With streaming, compression and transmission can **run concurrently**, so simple additive math should not pass for real measurements.
 
-**Thước đo nên xem:** encoded bytes/request, compression CPU time, throughput, memory, TTFB, total download time, P95/P99 end-to-end latency và tỷ lệ lỗi giải nén.
+**Metrics to inspect:** encoded bytes/request, compression CPU time, throughput, memory, TTFB, total download time, P95/P99 end-to-end latency, and decompression error rate.
 
-## 10. Negotiation: client yêu cầu gzip/br bằng `Accept-Encoding`
+## 10. Negotiation: client requests gzip/br via `Accept-Encoding`
 
-Client thông báo những content codings mình chấp nhận:
+The client advertises which content codings it accepts:
 
 ```http
 GET /v1/products?limit=500 HTTP/1.1
@@ -283,7 +283,7 @@ Accept-Encoding: br, gzip
 
 ```
 
-Server có thể chọn Brotli:
+The server may choose Brotli:
 
 ```http
 HTTP/1.1 200 OK
@@ -293,42 +293,42 @@ Vary: Accept-Encoding
 Cache-Control: private, max-age=30
 Content-Length: 25000
 
-[25.000 byte Brotli content theo ví dụ giả định]
+[25,000 bytes of Brotli content per hypothetical example]
 ```
 
-Đây là **sơ đồ**, không phải byte-for-byte HTTP response: dấu ngoặc vuông là chú thích và dữ liệu 25.000 byte là ví dụ giả định ở mục 1. Dù server chọn Brotli, `Content-Type` vẫn là `application/json`.
+This is a **schematic**, not a byte-for-byte HTTP response: the bracketed line is a comment and the 25,000-byte figure is the hypothetical example from section 1. Even when the server selects Brotli, `Content-Type` remains `application/json`.
 
-### q-values là mức chấp nhận, không phải mức nén
+### q-values indicate preference weight, not compression level
 
 ```http
 Accept-Encoding: br;q=1.0, gzip;q=0.7, identity;q=0.3
 ```
 
-Diễn giải:
+Interpretation:
 
-- Client ưu tiên `br` với trọng số 1,0.
-- Client vẫn chấp nhận `gzip` với trọng số 0,7.
-- Client còn chấp nhận không nén (identity) với trọng số 0,3.
-- `q=0` biểu thị coding tương ứng không được chấp nhận.
+- Client prefers `br` with weight 1.0.
+- Client also accepts `gzip` with weight 0.7.
+- Client still accepts uncompressed (`identity`) with weight 0.3.
+- `q=0` indicates the coding is not acceptable.
 
-Server **không bắt buộc** luôn chọn coding có q cao nhất nếu có những cân nhắc hợp lệ khác (policy/khả năng phục vụ). Nhưng server không được bỏ qua `q=0` chỉ vì header **có chứa chuỗi** `"gzip"`.
+The server is **not forced** to always pick the highest-q coding if valid considerations (policy/capability) dictate otherwise. However, the server must never ignore `q=0` just because the header **contains the substring** `"gzip"`.
 
-### Identity, dấu `*` và header vắng mặt
+### Identity, `*`, and absent header
 
-`identity` chỉ không áp dụng content coding. Header vắng mặt, danh sách rỗng, wildcard `*` và `identity;q=0` có các quy tắc chấp nhận khác nhau theo HTTP semantics; parser production phải áp dụng toàn bộ quy tắc, không suy “không thấy br thì buộc gzip”.
+`identity` means no content coding is applied. An absent header, empty list, wildcard `*`, and `identity;q=0` follow distinct acceptability rules in HTTP semantics; production parsers must apply full rules rather than guessing "no br seen so force gzip."
 
-Trong trường hợp server không có selected representation chấp nhận được, nó có thể trả `406 Not Acceptable` theo chính sách/semantics. Không coi `Accept-Encoding` là cam kết bắt buộc server nén.
+If the server has no acceptable selected representation, it may return `406 Not Acceptable` per policy/semantics. Never treat `Accept-Encoding` as an obligation forcing the server to compress.
 
-### Phân biệt `Accept` và `Accept-Encoding`
+### Distinguishing `Accept` and `Accept-Encoding`
 
-- `Accept: application/json`: chọn **media type**.
-- `Accept-Encoding: br, gzip`: chọn **content coding**.
-- `Content-Type: application/json`: media type server đã chọn.
-- `Content-Encoding: br`: coding thực tế server đã áp dụng.
+- `Accept: application/json`: negotiates **media type**.
+- `Accept-Encoding: br, gzip`: negotiates **content coding**.
+- `Content-Type: application/json`: media type selected by server.
+- `Content-Encoding: br`: actual coding applied by server.
 
-## 11. Browser tự nén request hay tự giải nén response?
+## 11. Does the browser compress requests or decompress responses automatically?
 
-Trong browser phổ biến, user agent quản lý `Accept-Encoding` và giải các content codings mà nó hỗ trợ khi nhận response. JavaScript qua `fetch()` thường nhận **content đã giải nén**, không nhận một raw gzip/br stream.
+In common browsers, the user agent manages `Accept-Encoding` and decodes supported content codings when receiving responses. JavaScript via `fetch()` normally receives **already-decompressed content**, not a raw gzip/br stream.
 
 ```javascript
 async function loadProducts() {
@@ -351,21 +351,21 @@ async function loadProducts() {
 }
 ```
 
-**Cảnh báo khi đọc số liệu:**
+**Warnings when reading numbers:**
 
-- Browser JavaScript không được tùy ý đặt `Accept-Encoding` như request header thông thường; user agent kiểm soát.
-- `response.json()` làm việc với nội dung sau các bước xử lý của browser, không bảo đảm exposing raw gzip/br bytes.
-- `Content-Length` của response nén, nếu có, mô tả **encoded content bytes**, không phải kích thước JSON object trong JS.
-- CORS có thể giới hạn khả năng script đọc một số response headers. DevTools thấy header không đồng nghĩa JavaScript được đọc mọi field.
-- Browser có thể dùng cache; một response được lấy từ cache không tương đương một lượt tải toàn bộ bytes trên mạng.
+- Browser JavaScript cannot arbitrarily set `Accept-Encoding` as an ordinary request header; the user agent controls it.
+- `response.json()` operates on content after browser processing steps and does not expose raw gzip/br bytes.
+- `Content-Length` on a compressed response, if present, describes **encoded content bytes**, not the JS JSON object size.
+- CORS may restrict which response headers scripts can read. Seeing a header in DevTools does not mean JavaScript can read every field.
+- The browser may serve from cache; a cached response does not equal transferring all bytes over the network.
 
-### Đọc số liệu trong DevTools
+### Reading metrics in DevTools
 
-Các panel thường phân biệt **Transferred/Transfer Size** và **Resource Size/Decoded Body Size**, nhưng cách tính có thể khác theo browser, cache, Service Worker và HTTP version. Hãy đọc định nghĩa cột của công cụ đang dùng. Không lấy kích thước một object JavaScript trong memory làm số byte đã truyền.
+Panels typically distinguish **Transferred / Transfer Size** from **Resource Size / Decoded Body Size**, though exact calculations vary across browsers, caches, Service Workers, and HTTP versions. Check the column definitions for your tool. Never use an in-memory JavaScript object size as the transferred byte count.
 
-## 12. `Content-Length` khi đã nén: tính bằng encoded bytes
+## 12. `Content-Length` when compressed: count encoded bytes
 
-Giả sử JSON gốc 100.000 byte, server nén gzip thành **30.000 byte**. Nếu dùng HTTP/1.1 `Content-Length`, header đúng sẽ mô tả **30.000 byte encoded content**:
+Suppose raw JSON is 100,000 bytes and the server compresses with gzip down to **30,000 bytes**. With HTTP/1.1 `Content-Length`, the right header describes the **30,000 encoded content bytes**:
 
 ```http
 HTTP/1.1 200 OK
@@ -373,30 +373,30 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: 30000
 
-[30.000 byte gzip content]
+[30,000 bytes gzip content]
 ```
 
-Không dùng `Content-Length: 100000` khi **thực tế truyền gzip 30000 byte**. Nếu client đọc theo CL=100000, nó có thể chờ thêm, phát hiện incomplete body hoặc diễn giải sai các byte message kế tiếp.
+Never send `Content-Length: 100000` when **actually sending 30,000 gzip bytes**. If the client reads per CL=100000, it may wait for more bytes, report an incomplete body, or misread subsequent message bytes.
 
-### UTF-8 còn tạo một tầng chênh lệch trước nén
+### UTF-8 introduces an earlier discrepancy layer before compression
 
-Ví dụ `Sổ tay A5`:
+Example `Sổ tay A5`:
 
-| Biểu diễn | Độ dài |
+| Representation | Length |
 |---|---:|
-| Java/JS string theo UTF-16 code units | 9 |
+| Java/JS string in UTF-16 code units | 9 |
 | UTF-8 bytes | 11 |
-| Gzip bytes | Tùy encoder và dữ liệu thực; **không suy ra từ 9 hoặc 11** |
+| Gzip bytes | Depends on encoder and actual data; **cannot derive from 9 or 11** |
 
-Số byte trước nén phải được tính sau **serialization + charset encoding**. Số byte sau nén phải đo trên **encoded representation** được phát ra HTTP stack.
+Pre-compression byte count must be measured after **serialization + charset encoding**. Post-compression byte count must be measured on the **encoded representation** handed to the HTTP stack.
 
-### Khi không biết trước encoded size
+### When encoded size is unknown upfront
 
-Server tạo báo cáo lớn rồi nén theo luồng thường không biết tổng số byte gzip/br trước khi gửi headers. HTTP/1.1 có thể dùng `Transfer-Encoding: chunked`; HTTP/2/3 có stream framing riêng. Đừng buffer toàn bộ chỉ để tính CL nếu điều đó làm tăng RAM/latency không cần thiết.
+A server generating a large report and compressing as a stream often does not know total gzip/br bytes before sending headers. HTTP/1.1 can use `Transfer-Encoding: chunked`; HTTP/2/3 use their own stream framing. Avoid buffering everything just to compute CL if doing so adds unnecessary RAM or latency.
 
-## 13. Gzip/br và HTTP/1.1 chunked: hai công việc khác nhau
+## 13. Gzip/br and HTTP/1.1 chunked: two different jobs
 
-Giả sử server đã nén JSON thành 30.000 byte gzip nhưng tạo bytes dần. Nó có thể trả:
+Suppose the server compresses JSON to 30,000 gzip bytes yet produces bytes incrementally. It can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -405,25 +405,25 @@ Content-Encoding: gzip
 Transfer-Encoding: chunked
 Vary: Accept-Encoding
 
-[các chunk chứa bytes gzip; last chunk có size 0]
+[chunks containing gzip bytes; last chunk has size 0]
 ```
 
-Đây là **ký hiệu minh họa**, không phải raw HTTP message có chunk-size hợp lệ. Chuỗi byte thực phải gồm chunk-size hệ 16, CRLF, chính xác N byte chunk-data, CRLF, last chunk `0` và trailer section kết thúc.
+This is **illustrative notation**, not a valid raw HTTP message with real chunk-sizes. The real byte stream must have hex chunk-sizes, CRLFs, exact N bytes of chunk-data, CRLF, last chunk `0`, and trailer termination.
 
-### Thứ tự ở phía server
+### Order on the server side
 
-1. Serialize JSON thành UTF-8.
-2. **Nén** UTF-8 thành gzip/br content bytes.
-3. Giao các content bytes đã nén cho HTTP/1.1 stack.
-4. HTTP stack **đóng chunk** cho bytes được gửi.
-5. Đóng gzip/br stream đúng cách để xuất phần kết thúc của content coding, rồi kết thúc H1 chunked message.
+1. Serialize JSON into UTF-8.
+2. **Compress** UTF-8 into gzip/br content bytes.
+3. Hand the compressed content bytes to the HTTP/1.1 stack.
+4. HTTP stack **chunks** the transmitted bytes.
+5. Close the gzip/br stream properly to flush the content coding footer, then terminate the H1 chunked message.
 
-### Thứ tự ở phía client
+### Order on the client side
 
-1. HTTP parser xác định body theo **chunked framing**, đọc hết last chunk và trailers.
-2. Dechunk để khôi phục chuỗi **gzip/br content bytes**.
-3. Gỡ content coding bằng decoder tương ứng.
-4. Decode UTF-8 rồi parse JSON hoặc format nghiệp vụ.
+1. HTTP parser reads body per **chunked framing**, up through last chunk and trailers.
+2. Dechunk to recover the **gzip/br content bytes**.
+3. Remove content coding with the matching decoder.
+4. Decode UTF-8 and parse JSON or business format.
 
 ```mermaid
 flowchart LR
@@ -433,26 +433,26 @@ flowchart LR
     D -->|"gzip/br decode"| E["UTF-8 JSON"]
 ```
 
-**Không được** gửi cả `Transfer-Encoding: chunked` và `Content-Length` trong cùng message do HTTP/1.1 sender tạo ra. Xung đột này là vấn đề **HTTP framing** và có thể tạo khác biệt parser ở proxy/origin.
+**Must not** send both `Transfer-Encoding: chunked` and `Content-Length` in the same HTTP/1.1 sender-generated message. That conflict is an **HTTP framing** error and can cause proxy/origin parser divergence.
 
-### Chunked có nén không?
+### Does chunked compress?
 
-Không. `Transfer-Encoding: chunked` dùng size metadata để xác định độ dài message. Một chunked response hoàn toàn có thể mang content identity (không nén), gzip hoặc br. Một gzip response hoàn toàn có thể dùng CL mà **không chunked**.
+No. `Transfer-Encoding: chunked` uses size metadata to delimit a message. A chunked response can carry identity (uncompressed), gzip, or br content. A gzip response can use CL **without chunked**.
 
-## 14. HTTP/2 và HTTP/3: vẫn gzip/br nhưng không có chunk-size
+## 14. HTTP/2 and HTTP/3: still gzip/br, yet no chunk-sizes
 
-HTTP/2 và HTTP/3 giữ nguyên ngữ nghĩa HTTP content coding nhưng có **stream framing** khác H1:
+HTTP/2 and HTTP/3 retain HTTP content coding semantics while changing **stream framing**:
 
-| Nội dung | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Item | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| `Content-Encoding: gzip/br` | Có | Có | Có |
-| `Accept-Encoding` | Có | Có | Có |
-| `Content-Length` | Có khi áp dụng; có thể quyết định H1 message length | Có thể có để đối chiếu content length | Có thể có để đối chiếu content length |
-| `Transfer-Encoding: chunked` | Có cho message thích hợp | **Không** | **Không** |
-| Kết thúc content | CL, chunked, close và ngoại lệ | DATA/HEADERS và `END_STREAM` | DATA/HEADERS và QUIC stream end |
-| Header compression | Không có HPACK/QPACK | **HPACK** | **QPACK** |
+| `Content-Encoding: gzip/br` | Yes | Yes | Yes |
+| `Accept-Encoding` | Yes | Yes | Yes |
+| `Content-Length` | Yes when applicable; can determine H1 message length | May appear to verify content length | May appear to verify content length |
+| `Transfer-Encoding: chunked` | Yes for applicable messages | **No** | **No** |
+| End of content | CL, chunked, close, and exceptions | DATA/HEADERS and `END_STREAM` | DATA/HEADERS and QUIC stream end |
+| Header compression | No HPACK/QPACK | **HPACK** | **QPACK** |
 
-Ví dụ logic HTTP/2:
+Logical HTTP/2 example:
 
 ```text
 :status: 200
@@ -461,19 +461,19 @@ content-encoding: br
 content-length: 25000
 vary: accept-encoding
 
-DATA frames: tổng 25000 byte Brotli content
+DATA frames: total 25000 bytes Brotli content
 END_STREAM
 ```
 
-Đây là sơ đồ ngữ nghĩa, không phải raw H2 frame dump. H2/H3 **không dùng last chunk `0\r\n\r\n`**. HPACK/QPACK nén **headers**, không phải JSON body; không so kích thước HPACK/QPACK với `Content-Encoding: br`.
+This is a semantic diagram, not a raw H2 frame dump. H2/H3 **do not use last chunk `0\r\n\r\n`**. HPACK/QPACK compress **headers**, not the JSON body; never compare HPACK/QPACK size with `Content-Encoding: br`.
 
-### Chuyển đổi HTTP version qua gateway
+### HTTP version translation via gateway
 
-Gateway nhận H2 `br` có thể gửi cùng encoded content bytes sang một origin H1 bằng `Content-Length` hoặc chunked tùy tình huống. Nó phải dựng framing H1 đúng; **không tạo ra `Transfer-Encoding` trong H2/H3**. Nếu gateway giải nén/transcode, đó là một phép biến đổi representation **khác** với chuyển H2 DATA sang H1 chunked.
+A gateway receiving H2 `br` can send those exact encoded content bytes to an H1 origin using `Content-Length` or chunked depending on context. It must build valid H1 framing; **never emit `Transfer-Encoding` inside H2/H3**. If the gateway decompresses/transcodes, that is a representation transformation **distinct** from converting H2 DATA to H1 chunked.
 
-## 15. Streaming và TTFB: nén có thể làm người dùng đợi lâu hơn
+## 15. Streaming and TTFB: compression can make users wait longer
 
-Một báo cáo lớn được sinh dần:
+A large report generated incrementally:
 
 ```mermaid
 sequenceDiagram
@@ -481,38 +481,38 @@ sequenceDiagram
     participant C as Compression encoder
     participant H as HTTP stack / proxy
     participant B as Browser
-    A->>C: Phần CSV đầu tiên
-    Note over C: Encoder có thể buffer để nén hiệu quả
-    C->>H: Encoded bytes đầu tiên khi sẵn sàng
-    H-->>B: Truyền một phần response
-    A->>C: Các phần CSV tiếp theo
-    C->>H: Thêm encoded bytes
-    H-->>B: Thêm encoded content
-    A->>C: Hết báo cáo
-    C->>H: Kết thúc encoder / footer
-    H-->>B: Kết thúc HTTP message/stream
-    Note over B: Decode hoàn chỉnh, parse và xác minh dữ liệu
+    A->>C: First CSV portion
+    Note over C: Encoder may buffer to compress efficiently
+    C->>H: First encoded bytes when ready
+    H-->>B: Deliver partial response
+    A->>C: Subsequent CSV portions
+    C->>H: More encoded bytes
+    H-->>B: More encoded content
+    A->>C: End of report
+    C->>H: Finish encoder / footer
+    H-->>B: End HTTP message/stream
+    Note over B: Complete decode, parse, and verify data
 ```
 
-### Hai độ trễ khác nhau
+### Two different latencies
 
-- **TTFB (Time To First Byte):** thời gian tới byte response đầu tiên mà công cụ đo xác định, có thể bao gồm headers và phụ thuộc proxy.
-- **Thời gian tới record đầu tiên có thể xử lý:** còn phụ thuộc encoder flush, content decoder, delimiter NDJSON/CSV/SSE và thời điểm parser có dữ liệu hoàn chỉnh.
+- **TTFB (Time To First Byte):** time to the first response byte as defined by the measurement tool, which may include headers and depends on proxies.
+- **Time to first processable record:** also depends on encoder flushing, content decoder, NDJSON/CSV/SSE delimiters, and when the parser gets complete records.
 
-Gzip/Brotli encoder có thể giữ bytes trong buffer trước khi xuất dữ liệu có ích. `flush()` ở tầng ứng dụng **không bảo đảm** client nhận record ngay: còn compressor, HTTP stack, TLS, proxy và hệ điều hành.
+Gzip/Brotli encoders may buffer bytes before emitting useful output. An application-level `flush()` **does not guarantee** the client receives a record right away: compressor, HTTP stack, TLS, proxies, and OS all sit in between.
 
-### Kết thúc encoder là bắt buộc
+### Finalizing the encoder is mandatory
 
-- Gzip stream cần kết thúc đúng để ghi trailer và cho decoder kiểm chứng.
-- Brotli stream cũng cần được hoàn tất đúng theo API/codec, không thể coi “đã thấy vài byte giải nén được” là representation hoàn chỉnh.
-- Với H1 chunked, cần thêm last chunk hợp lệ; nếu không có, HTTP message chưa hoàn tất ngay cả khi decoder vừa tạo được một số text.
-- Với H2/H3, cần stream end hợp lệ; stream reset là lỗi, không phải dấu kết thúc thành công.
+- A gzip stream must be finalized properly to write the trailer for decoder verification.
+- A Brotli stream must also be closed cleanly per the API/codec; seeing "some bytes decoded" does not mean the representation is complete.
+- In H1 chunked, a valid last chunk is also required; without it, the HTTP message is incomplete even if the decoder produced some text.
+- In H2/H3, valid stream termination is required; a stream reset is an error, not a successful completion signal.
 
-**Lựa chọn chất lượng nén rất cao có thể tăng startup latency.** Với SSE hoặc NDJSON real-time, hãy thử mức encode phù hợp, flush policy của codec và cả trường hợp **không nén**. Tối ưu byte đơn thuần có thể làm xấu độ trễ người dùng nhìn thấy.
+**Choosing very high compression quality can increase startup latency.** For real-time SSE or NDJSON, test appropriate encode levels, codec flush policies, and even **no compression**. Purely optimizing byte count can worsen user-perceived latency.
 
-## 16. Tốc độ mạng: công thức ước lượng tiết kiệm thời gian
+## 16. Network speed: formula for estimating time savings
 
-Giả sử response JSON 100.000 byte, br còn 25.000 byte; mạng có tốc độ tải **1.000.000 bit/giây**, không tính protocol overhead, RTT hoặc congestion.
+Suppose a JSON response is 100,000 bytes, br shrinks it to 25,000 bytes, and the link downloads at **1,000,000 bits/second**, ignoring protocol overhead, RTT, and congestion.
 
 ```text
 Raw transfer time   = (100000 × 8) / 1000000 = 0.80 s
@@ -520,24 +520,24 @@ Br transfer time    = ( 25000 × 8) / 1000000 = 0.20 s
 Network saving      = ( 75000 × 8) / 1000000 = 0.60 s
 ```
 
-Nếu nén + giải nén tiêu tốn tổng **0,08 giây và không chồng lấp thời gian truyền**, lợi ích lý thuyết còn khoảng **0,52 giây** trước các chi phí khác. Đây là **ví dụ tính giả định**, không phải dự đoán chắc chắn cho hệ thống thực.
+If compression + decompression costs **0.08 seconds total without overlapping transmission**, the theoretical benefit is roughly **0.52 seconds** before other costs. This is a **hypothetical calculation example**, not a guaranteed prediction for real systems.
 
-Giữ nguyên số byte tiết kiệm nhưng nâng tốc độ lên **100 Mbps**, lợi ích truyền tải chỉ còn khoảng **0,006 giây**; lúc này CPU encode/latency có thể chiếm ưu thế.
+Keeping the same byte savings while raising link speed to **100 Mbps**, the transfer benefit drops to only **0.006 seconds**; at that point encode CPU/latency can dominate.
 
-| Bối cảnh | Yếu tố dễ chi phối |
+| Context | Factor likely to dominate |
 |---|---|
-| Mạng chậm, JSON lớn | Số bytes giảm đáng kể |
-| Mạng nhanh, payload nhỏ | Encode CPU/TTFB và overhead |
-| Asset tĩnh được cache nhiều | Precompression thường đem lợi ích cao |
-| API streaming record theo thời gian thực | Buffering, flush và latency của record |
-| Client yếu CPU hoặc pin hạn chế | Decode cost cần đo |
-| Proxy/CDN nằm gần client | Cache hit, edge compression, TLS và RTT |
+| Slow network, large JSON | Byte reduction is significant |
+| Fast network, small payload | Encode CPU/TTFB and overhead |
+| Heavily cached static assets | Precompression usually pays off strongly |
+| Real-time record-streaming API | Buffering, flush, and per-record latency |
+| Weak-CPU or battery-constrained clients | Decode cost needs measurement |
+| Proxy/CDN close to client | Cache hits, edge compression, TLS, and RTT |
 
-**Không áp mô hình cộng thời gian một cách máy móc:** encode, network và decode có thể overlap; throughput còn thay đổi theo congestion, TCP/TLS/QUIC và trình duyệt. Benchmark với cùng payload/hạ tầng, ghi P50/P95/P99 thay vì chỉ một trung bình.
+**Do not apply additive timing models mechanically:** encode, network, and decode can overlap; throughput also varies with congestion, TCP/TLS/QUIC, and browser behavior. Benchmark with identical payloads/infrastructure, reporting P50/P95/P99 rather than just a single mean.
 
-## 17. Cache và `Vary: Accept-Encoding`: lưu đúng biến thể
+## 17. Caching and `Vary: Accept-Encoding`: storing the right variant
 
-Một origin có thể phục vụ **cùng URI** bằng hai representations:
+An origin can serve the **same URI** with two representations:
 
 ```http
 HTTP/1.1 200 OK
@@ -547,10 +547,10 @@ ETag: "products-v12-gzip"
 Vary: Accept-Encoding
 Cache-Control: public, max-age=600
 
-[bytes gzip]
+[gzip bytes]
 ```
 
-Hoặc:
+Or:
 
 ```http
 HTTP/1.1 200 OK
@@ -560,39 +560,39 @@ ETag: "products-v12-br"
 Vary: Accept-Encoding
 Cache-Control: public, max-age=600
 
-[bytes Brotli]
+[Brotli bytes]
 ```
 
-Hai ví dụ là **sơ đồ**, lược bỏ framing và dùng nội dung chú thích thay raw binary. `Vary: Accept-Encoding` cho cache biết header request này tham gia lựa chọn representation.
+Both examples are **schematics**, omitting framing and using descriptive comments in place of raw binary. `Vary: Accept-Encoding` tells caches that this request header participates in representation selection.
 
-### Nếu thiếu Vary phù hợp
+### If an appropriate Vary is missing
 
-Một cache có thể trả body br cho client không hỗ trợ br, hoặc dùng sai encoded representation để xác thực ETag/range. Hậu quả có thể là lỗi decode, body sai hoặc cache behavior bất thường.
+A cache could serve a br body to a client that does not support br, or validate ETag/range against the wrong encoded representation. Consequences include decoding failures, corrupted bodies, or erratic cache behavior.
 
-### Strong và weak validators
+### Strong and weak validators
 
-Nếu hai variants có **byte representation khác nhau**, không nên gán **cùng một strong ETag** như thể bytes giống nhau. Weak ETag có quy tắc weak comparison thể hiện sự tương đương ngữ nghĩa trong một số trường hợp; chọn validator theo HTTP semantics và caching design.
+If two variants have **different byte representations**, you should not assign the **exact same strong ETag** as if their bytes were identical. Weak ETags have weak-comparison rules representing semantic equivalence in certain cases; pick validators per HTTP semantics and caching design.
 
-**Điểm quan trọng:** gzip/br không tự làm response cacheable. Caching còn phụ thuộc status, method, `Cache-Control`, `Expires`, validator, authentication, privacy và các quy tắc HTTP cache khác.
+**Important point:** gzip/br does not automatically make a response cacheable. Cacheability still depends on status, method, `Cache-Control`, `Expires`, validators, authentication, privacy, and HTTP caching rules.
 
-### Chọn static precompression hay dynamic compression
+### Choosing static precompression vs. dynamic compression
 
-Một CDN có thể lưu sẵn gzip và br của file JS/CSS, hoặc origin tạo variants theo yêu cầu. Hệ thống nên quyết định nơi đặt chi phí CPU để không nén lại cùng nội dung liên tục ở nhiều hop. Nếu CDN tự nén/giải nén, cần kiểm tra `Vary`, `ETag` và metadata theo variant.
+A CDN can store prebuilt gzip and br files for JS/CSS, or the origin can generate variants on demand. Systems should decide where CPU cost belongs so the same content is not recompressed repeatedly across hops. If a CDN compresses/decompresses itself, inspect `Vary`, `ETag`, and per-variant metadata.
 
-## 18. `304 Not Modified`, HEAD, `204`: không phải lúc nào có content để giải nén
+## 18. `304 Not Modified`, HEAD, `204`: there is not always content to decompress
 
-Response không có body phải được xử lý **theo request method/status trước khi đọc Content-Length hoặc Content-Encoding**:
+No-body responses must be handled **by request method/status before reading Content-Length or Content-Encoding**:
 
-| Tình huống | Response body? | Điều nên đọc |
+| Case | Response body? | What should be read |
 |---|---|---|
-| `HEAD 200` | **Không có** | Content-Type, Encoding, Length, ETag, Cache-Control của GET tương ứng khi có |
-| `304 Not Modified` | **Không có** | Validators/metadata để dùng cached representation |
-| `204 No Content` | **Không có** | Status và metadata phù hợp; không được gửi CL/TE |
-| `1xx Informational` | **Không có** | Thông tin tạm, có thể còn final response |
-| `205 Reset Content` | Không được tạo content | Zero-length được biểu thị theo quy tắc H1 |
-| `2xx CONNECT` truyền thống H1 | Không có HTTP response body thông thường | Sau headers chuyển sang tunnel |
+| `HEAD 200` | **None** | Content-Type, Encoding, Length, ETag, Cache-Control of corresponding GET if present |
+| `304 Not Modified` | **None** | Validators/metadata to use cached representation |
+| `204 No Content` | **None** | Status and appropriate metadata; must not send CL/TE |
+| `1xx Informational` | **None** | Provisional info; final response may follow |
+| `205 Reset Content` | Must not generate content | Zero-length expressed per H1 rules |
+| Traditional H1 `2xx CONNECT` | No ordinary HTTP response body | Switches to tunnel after headers |
 
-Ví dụ HEAD:
+HEAD example:
 
 ```http
 HEAD /v1/products?limit=500 HTTP/1.1
@@ -611,13 +611,13 @@ Vary: Accept-Encoding
 
 ```
 
-**Không tải 25.000 byte Brotli trong response HEAD.** `Content-Length` trên HEAD, khi hợp lệ, mô tả độ dài hypothetical GET representation. Client kết thúc response ở header section. HEAD có thể bỏ CL khi chưa xác định được độ dài, **không được suy CL vắng mặt là 0**.
+**Do not download 25,000 Brotli bytes in a HEAD response.** `Content-Length` on HEAD, when valid, describes the length of a hypothetical GET representation. The client finishes the response at the header section. HEAD may omit CL when length is unknown; **never infer an absent CL means 0**.
 
-Tương tự, `304` có thể mang metadata liên quan encoded representation nhưng **không có body mới** để giải nén. Cache dùng lại representation đã lưu thích hợp. Client tự quản lý cache mà không còn body cũ phải có chiến lược lấy lại content.
+Similarly, `304` may carry metadata related to the encoded representation yet **has no new body** to decompress. The cache reuses the appropriate stored representation. A client managing its own cache without a stored body must have a strategy to re-fetch content.
 
-## 19. Byte ranges: offset của gzip/br khác offset JSON sau giải nén
+## 19. Byte ranges: gzip/br offsets differ from decompressed JSON offsets
 
-Một request GET range:
+A range GET request:
 
 ```http
 GET /v1/reports/R-42/download HTTP/1.1
@@ -627,60 +627,60 @@ Accept-Encoding: identity
 
 ```
 
-Nếu server trả `206 Partial Content`, `Content-Range` chỉ vị trí **theo bytes của selected representation**. Nếu selected representation có `Content-Encoding: gzip` hoặc `br`, dải bytes thuộc **encoded representation**, không phải offset trong text JSON/CSV đã giải nén.
+If the server returns `206 Partial Content`, `Content-Range` indicates positions **in bytes of the selected representation**. If the selected representation has `Content-Encoding: gzip` or `br`, the byte range belongs to the **encoded representation**, not an offset inside decompressed JSON/CSV text.
 
-### Hệ quả khi resume download
+### Consequences when resuming downloads
 
-1. Một slice giữa gzip/br stream thường không thể giải nén độc lập từ byte đầu tiên của slice.
-2. Byte offset `100` của gzip/br **không đồng nghĩa** byte offset `100` của JSON.
-3. Client phải ghép các đoạn từ **cùng representation version và cùng content coding**.
-4. Dùng strong validator và `If-Range` thích hợp khi cần chắc chắn cùng phiên bản dữ liệu.
-5. Nếu server bỏ qua Range và trả `200 OK`, không nối response toàn phần vào file cũ như một dải tiếp tục.
+1. A slice from the middle of a gzip/br stream normally cannot decompress standalone from its first byte.
+2. Byte offset `100` of gzip/br **does not mean** byte offset `100` of JSON.
+3. Clients must combine slices from the **same representation version and same content coding**.
+4. Use strong validators and `If-Range` appropriately when ensuring the exact same data version.
+5. If the server ignores Range and returns `200 OK`, never append the full response to an existing partial file as a continuation range.
 
-Đối với API streaming records, một HTTP byte range cũng có thể cắt **giữa JSON line hoặc UTF-8 character**, nên tầng record parser phải xử lý ranh giới riêng.
+For record-streaming APIs, an HTTP byte range can also cut **mid-JSON line or mid-UTF-8 character**, so the record parser layer must handle boundaries separately.
 
-### Tại sao người dùng thường chọn identity cho tải dải?
+### Why is identity often chosen for range downloads?
 
-Một số hệ thống chọn không nén hoặc phục vụ định dạng hỗ trợ random access để tải tiếp thuận lợi hơn. Đó là **quyết định thiết kế/hợp đồng**, không phải quy tắc bắt buộc cho mọi Range request. `Accept-Encoding: identity` có thể thể hiện ưu tiên/giới hạn coding, nhưng cần xem response thực tế được chọn.
+Some systems choose uncompressed representations or random-access-friendly formats to make resuming easier. That is a **design/contract decision**, not a mandatory rule for all Range requests. `Accept-Encoding: identity` expresses preference/restriction, yet you must inspect the actual selected response.
 
-## 20. Proxy/CDN reframe và transcode: hai thay đổi khác nhau
+## 20. Proxy/CDN reframing and transcoding: two different changes
 
-Giả sử có tuyến:
+Suppose the path is:
 
 ```mermaid
 flowchart LR
-    B["Browser HTTP/2"] --> E["Edge CDN"]
+    B["HTTP/2 Browser"] --> E["Edge CDN"]
     E --> G["API Gateway"]
-    G --> O["Java origin HTTP/1.1"]
+    G --> O["HTTP/1.1 Java origin"]
     O --> G
     G --> E
     E --> B
 ```
 
-**Reframing** là thay đổi cách **truyền cùng encoded content bytes**. Ví dụ upstream H1 chunked gzip → downstream H2 DATA gzip. Nội dung gzip giữ nguyên, còn chunk-size lines biến mất ở H2.
+**Reframing** changes how **the same encoded content bytes are transmitted**. For example, upstream H1 chunked gzip → downstream H2 DATA gzip. The gzip content stays intact while chunk-size lines disappear in H2.
 
-**Transcoding** là thay đổi **content coding/representation bytes**. Ví dụ origin gzip → CDN giải nén → CDN Brotli → browser. Khi đó encoded bytes khác hẳn, dù JSON đã giải nén là cùng nội dung nghiệp vụ.
+**Transcoding** changes **content coding / representation bytes**. For example, origin gzip → CDN decompresses → CDN Brotli → browser. Then the encoded bytes differ completely, even though decompressed JSON conveys the same business data.
 
-| Gateway/CDN thực hiện | Việc phải kiểm tra |
+| Action by Gateway/CDN | What must be checked |
 |---|---|
-| H1 chunked → H2 | Dechunk, dùng H2 DATA/END_STREAM, không giữ `Transfer-Encoding: chunked` |
-| H2 → H1 chưa biết tổng bytes | Có thể gửi chunked H1 hợp lệ |
-| gzip → br | Cập nhật `Content-Encoding`, CL nếu có, ETag/Vary/cache và range metadata |
-| gzip → identity | Bỏ/đổi `Content-Encoding`, đo đúng bytes mới |
-| identity → gzip | Thêm `Content-Encoding: gzip`, chọn validator phù hợp và Vary nếu negotiation |
-| Nén xong rồi buffer toàn bộ | CL có thể là encoded byte length thực |
-| Vừa nén streaming vừa gửi H1 | Chunked thích hợp hơn khi không biết trước encoded size |
-| Upstream lỗi giữa stream | Không coi message incomplete là cached representation hợp lệ |
+| H1 chunked → H2 | Dechunk, use H2 DATA/END_STREAM, never keep `Transfer-Encoding: chunked` |
+| H2 → H1 unknown total bytes | Can send valid H1 chunked |
+| gzip → br | Update `Content-Encoding`, CL if present, ETag/Vary/cache, and range metadata |
+| gzip → identity | Strip/change `Content-Encoding`, measure exact new bytes |
+| identity → gzip | Add `Content-Encoding: gzip`, pick matching validator and Vary if negotiated |
+| Compress completely then buffer | CL can be actual encoded byte length |
+| Stream-compress while sending H1 | Chunked is more suitable when encoded size is unknown upfront |
+| Upstream fails mid-stream | Never treat an incomplete message as a valid cached representation |
 
-**Không được** giữ CL cũ sau khi đổi content coding. Trong HTTP/1.1, sender không được gửi đồng thời `Transfer-Encoding` và `Content-Length`. Nếu các hop parse ranh giới khác nhau, rủi ro request/response desynchronization xuất hiện.
+**Never** retain an old CL after changing content coding. In HTTP/1.1, senders must not send both `Transfer-Encoding` and `Content-Length`. If hops parse boundaries differently, request/response desynchronization risks arise.
 
-### Một kết nối HTTP không phải toàn bộ hành trình
+### One HTTP connection is not the entire journey
 
-Nội dung thực có thể đi qua nhiều HTTP connections và versions. Không suy rằng vì browser thấy HTTP/2 thì Java origin cũng dùng HTTP/2. Khi chẩn đoán kích thước truyền, ghi rõ **hop nào**, **coding nào**, **framing nào** và **content bytes trước/sau transformation**.
+Actual traffic can cross multiple HTTP connections and versions. Never assume that because the browser sees HTTP/2, the Java origin also uses HTTP/2. When diagnosing transfer sizes, record **which hop**, **which coding**, **which framing**, and **content bytes before/after transformation**.
 
-## 21. Client cũng có thể nén request body, không chỉ server nén response
+## 21. Clients can also compress request bodies, not just servers compressing responses
 
-Hầu hết ví dụ HTTP tập trung vào **response compression**, nhưng một API nhập dữ liệu có thể nhận request content đã gzip hoặc br khi hợp đồng cho phép.
+Most HTTP examples focus on **response compression**, yet an ingestion API can accept gzip- or br-compressed request content when permitted by contract.
 
 ```http
 POST /v1/imports HTTP/1.1
@@ -689,28 +689,28 @@ Content-Type: application/json
 Content-Encoding: gzip
 Content-Length: N
 
-[N byte request content đã gzip]
+[N bytes of gzipped request content]
 ```
 
-Đây là **sơ đồ**, không phải message byte-for-byte. Một request thực tế cần thay N bằng số byte gzip hợp lệ và thay dòng chú thích bằng bytes thật.
+This is a **schematic**, not a byte-for-byte message. A real request must replace N with the valid gzip byte count and the comment line with real bytes.
 
-### Server xử lý theo thứ tự nào?
+### In what order does the server process it?
 
-1. HTTP parser xác minh **framing hợp lệ**: Content-Length, chunked hoặc stream framing theo phiên bản.
-2. Đọc đủ **encoded request content** trong giới hạn được phép.
-3. Kiểm tra `Content-Encoding` được server hỗ trợ.
-4. Giải nén có **giới hạn decoded size/CPU/time**, rồi mới decode UTF-8 và parse JSON.
-5. Validate schema, kiểm tra quyền truy cập, chính sách idempotency và xử lý nghiệp vụ.
+1. HTTP parser verifies **valid framing**: Content-Length, chunked, or version-specific stream framing.
+2. Reads full **encoded request content** within allowed limits.
+3. Verifies `Content-Encoding` is supported by the server.
+4. Decompresses with **limits on decoded size/CPU/time**, then decodes UTF-8 and parses JSON.
+5. Validates schema, checks authorization, applies idempotency policy, and runs business logic.
 
-Nếu server không hỗ trợ content coding của request, `415 Unsupported Media Type` có thể là status thích hợp. **Không** dùng `406 Not Acceptable` một cách máy móc: 406 thường liên quan việc server không thể tạo một *response representation* mà client chấp nhận.
+If the server does not support the request's content coding, `415 Unsupported Media Type` may be the right status. **Do not** mechanically use `406 Not Acceptable`: 406 normally concerns the server's inability to produce a *response representation* acceptable to the client.
 
-### Nén request có tự động xảy ra khi gửi `Accept-Encoding`?
+### Does request compression happen automatically when sending `Accept-Encoding`?
 
-**Không.** `Accept-Encoding` trong request thông báo coding client muốn **nhận ở response**. Nó không có nghĩa JSON client đang gửi đã gzip. Muốn gửi request đã gzip, client/HTTP library phải tạo bytes đã nén và khai báo `Content-Encoding: gzip` đúng cách theo API contract.
+**No.** `Accept-Encoding` in a request announces codings the client wants to **receive in the response**. It does not mean the JSON the client is sending is gzipped. To send a gzipped request, the client/HTTP library must generate compressed bytes and properly declare `Content-Encoding: gzip` per the API contract.
 
-## 22. Java: đo gzip trên cùng một payload, không đo bằng `String.length()`
+## 22. Java: measure gzip on the exact payload, not using `String.length()`
 
-JDK 11 có `GZIPOutputStream` và `GZIPInputStream`. Ví dụ độc lập sau **tạo dữ liệu JSONL lặp lại**, đo byte trước/sau gzip, kiểm tra giải nén khôi phục đúng dữ liệu:
+JDK 11 provides `GZIPOutputStream` and `GZIPInputStream`. The standalone example below **generates repetitive JSONL data**, measures bytes before/after gzip, and verifies decompression restores exact original data:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -734,13 +734,13 @@ public class GzipSizeDemo {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         try (GZIPOutputStream gzip = new GZIPOutputStream(buffer)) {
             gzip.write(raw);
-        } // close() hoàn tất gzip stream và ghi trailer.
+        } // close() finalizes gzip stream and writes trailer.
         byte[] encoded = buffer.toByteArray();
 
         byte[] decoded;
         try (GZIPInputStream gzip = new GZIPInputStream(
                 new ByteArrayInputStream(encoded))) {
-            decoded = gzip.readAllBytes(); // Chỉ dùng cho demo nhỏ.
+            decoded = gzip.readAllBytes(); // Use only for small demos.
         }
 
         if (!Arrays.equals(raw, decoded)) {
@@ -757,29 +757,29 @@ public class GzipSizeDemo {
 }
 ```
 
-### Vì sao ví dụ này đáng tin hơn việc đo chuỗi?
+### Why is this example more reliable than measuring strings?
 
-- `raw.length` là **bytes UTF-8 thật** sau serialization.
-- `encoded.length` là **gzip bytes thật** của encoder JDK chạy trong phiên đó.
-- `Arrays.equals(raw, decoded)` kiểm tra **roundtrip không mất dữ liệu**.
-- Kết quả số byte gzip **không được đoán trước** trong tài liệu; nó phụ thuộc dữ liệu và encoder.
-- Không có HTTP ở đây, do đó chưa tính HTTP headers/framing, TLS hay cache.
+- `raw.length` is **actual UTF-8 bytes** after serialization.
+- `encoded.length` is **actual gzip bytes** produced by the JDK encoder in that run.
+- `Arrays.equals(raw, decoded)` verifies **lossless roundtrip**.
+- The resulting gzip byte count **is not guessed in advance** in the docs; it depends on the data and encoder.
+- No HTTP is involved here, so HTTP headers/framing, TLS, and caching are excluded.
 
-### Không hiểu nhầm độ nén cực cao
+### Do not misinterpret extremely high compression ratios
 
-5.000 bản ghi giống hệt nhau dễ nén rất mạnh. Dữ liệu sản phẩm thực tế có tên/ID/mô tả khác nhau, có thể nén kém hơn đáng kể. Để benchmark công bằng, dùng **mẫu dữ liệu đại diện**, không lấy một tệp toàn ký tự lặp hoặc 5.000 record giống nhau rồi ngoại suy cho mọi API.
+5,000 identical records compress very aggressively. Real product data with varied names/IDs/descriptions may compress noticeably less. For fair benchmarks, use **representative sample payloads**, not an all-repeating file or 5,000 identical records extrapolated to every API.
 
-**Giới hạn ví dụ:** `ByteArrayOutputStream` và `readAllBytes()` giữ toàn bộ bytes trong RAM; không dùng thẳng cho request/body kích thước không tin cậy. Production cần streaming decoder, hard limits và cancellation.
+**Example limitations:** `ByteArrayOutputStream` and `readAllBytes()` hold all bytes in RAM; never use them directly for untrusted request/body sizes. Production needs streaming decoders, hard limits, and cancellation.
 
-## 23. Java HttpServer: quan sát gzip + Content-Length và gzip + chunked
+## 23. Java HttpServer: observing gzip + Content-Length and gzip + chunked
 
-Một server demo loopback cung cấp ba endpoints:
+A loopback demo server exposes three endpoints:
 
-| Endpoint | Content coding | Framing HTTP/1.1 |
+| Endpoint | Content coding | HTTP/1.1 framing |
 |---|---|---|
-| `/identity` | Không nén | Content-Length bằng độ dài JSON UTF-8 |
-| `/gzip-fixed` | gzip | Content-Length bằng độ dài gzip bytes |
-| `/gzip-stream` | gzip | Transfer-Encoding: chunked, không Content-Length |
+| `/identity` | Uncompressed | Content-Length equal to UTF-8 JSON length |
+| `/gzip-fixed` | gzip | Content-Length equal to gzip byte length |
+| `/gzip-stream` | gzip | Transfer-Encoding: chunked, no Content-Length |
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -836,8 +836,8 @@ public class GzipHttpServerDemo {
             }
 
             if (mode == Mode.GZIP_STREAM) {
-                // JDK HttpServer: 0 nghĩa là stream/chunked H1,
-                // KHÔNG phải HTTP header Content-Length: 0.
+                // JDK HttpServer: 0 means H1 stream/chunked,
+                // NOT HTTP header Content-Length: 0.
                 ex.sendResponseHeaders(200, 0);
                 try (GZIPOutputStream encoder = new GZIPOutputStream(
                         ex.getResponseBody())) {
@@ -858,29 +858,29 @@ public class GzipHttpServerDemo {
 }
 ```
 
-Để chạy trên JDK có module HTTP server:
+To run on a JDK with the HTTP server module:
 
 ```bash
 javac --add-modules jdk.httpserver GzipHttpServerDemo.java
 java --add-modules jdk.httpserver GzipHttpServerDemo
 ```
 
-### Những giới hạn phải nắm
+### Limitations to keep in mind
 
-- Server chỉ mở loopback `127.0.0.1:8099` để thực hành, không có TLS/auth/rate limits/shutdown mềm như production.
-- Endpoint `/gzip-fixed` và `/gzip-stream` **bắt buộc gửi gzip** để quan sát, **không thực hiện `Accept-Encoding` negotiation**; không coi là mẫu cấu hình thực tế cho mọi client.
-- Ví dụ này dùng gzip vì Java 11 standard library có encoder. **Không có Brotli encoder chuẩn đi kèm JDK 11**; muốn thử `br` cần thư viện phù hợp hoặc reverse proxy/CDN thực sự hỗ trợ.
-- `GZIPOutputStream.close()` hoàn tất gzip stream. HTTP stack đóng chunked message khi response body stream được đóng.
-- Một lần `encoder.write(json)` **không bảo đảm** tạo đúng một gzip block, một HTTP chunk hay một TCP packet.
-- Body JSON gốc của endpoint là **28 byte UTF-8**; gzip body thực tế có thể **lớn hơn 28 byte** vì payload quá nhỏ.
+- The server binds only to loopback `127.0.0.1:8099` for practice, lacking production TLS/auth/rate limits/graceful shutdown.
+- `/gzip-fixed` and `/gzip-stream` **always force gzip** for observation and **do not perform `Accept-Encoding` negotiation**; do not treat this as a real-world configuration template for all clients.
+- This example uses gzip because Java 11's standard library includes an encoder. **No standard Brotli encoder ships with JDK 11**; testing `br` requires a suitable library or a reverse proxy/CDN that supports it.
+- `GZIPOutputStream.close()` finishes the gzip stream. The HTTP stack closes the chunked message when the response body stream closes.
+- A single `encoder.write(json)` **does not guarantee** one gzip block, one HTTP chunk, or one TCP packet.
+- The endpoint's raw JSON body is **28 UTF-8 bytes**; the actual gzip body may be **larger than 28 bytes** because the payload is tiny.
 
-### Vì sao không cần set thủ công Content-Length và Transfer-Encoding?
+### Why not set Content-Length and Transfer-Encoding manually?
 
-JDK `HttpServer` quyết định headers/framing theo `sendResponseHeaders` và response stream. Tự chèn CL/TE vào header khi thư viện đã quản lý có thể gây mâu thuẫn. Với server production, ưu tiên middleware/server connector có triển khai chuẩn HTTP.
+JDK `HttpServer` determines headers/framing from `sendResponseHeaders` and the response stream. Manually injecting CL/TE headers when the library manages them can create conflicts. For production servers, rely on middleware/server connectors with standard HTTP implementations.
 
-## 24. Java HttpClient: đọc đúng bytes gzip rồi decode
+## 24. Java HttpClient: read exact gzip bytes then decode
 
-Ví dụ Java 11+ nhận byte content của endpoint gzip và giải mã **một lần**, sau khi HTTP client đã xử lý message framing:
+Java 11+ example receiving content bytes of the gzip endpoint and decoding **once**, after the HTTP client has handled message framing:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -921,7 +921,7 @@ public class GzipHttpClientDemo {
         if ("gzip".equalsIgnoreCase(coding.trim())) {
             try (InputStream decoded = new GZIPInputStream(
                     new ByteArrayInputStream(content))) {
-                plain = decoded.readAllBytes(); // Demo nhỏ.
+                plain = decoded.readAllBytes(); // Small demo.
             }
         } else if ("identity".equalsIgnoreCase(coding.trim())) {
             plain = content;
@@ -937,59 +937,59 @@ public class GzipHttpClientDemo {
 }
 ```
 
-**Điều kiện của ví dụ:** JDK HttpClient được sử dụng theo cách nhận bytes content chưa được tự giải `Content-Encoding`. Với thư viện client khác hoặc middleware có **automatic decompression**, `response.body()` có thể đã chứa bytes giải nén. **Không bọc thêm GZIPInputStream khi client đã decode**, nếu không sẽ gặp lỗi như “Not in GZIP format”.
+**Conditions of the example:** JDK HttpClient is used in a mode that delivers content bytes without automatically stripping `Content-Encoding`. With other client libraries or middleware featuring **automatic decompression**, `response.body()` may already hold decompressed bytes. **Never wrap another GZIPInputStream when the client already decoded**, or you will hit errors like "Not in GZIP format."
 
-### Với Brotli trong Java thì sao?
+### What about Brotli in Java?
 
-Java 11 standard library không cung cấp `BrotliInputStream`. Cần **một implementation Brotli được bảo trì** hoặc một HTTP client có content decoding hỗ trợ br. API, package và dependency khác nhau theo thư viện; không thể thay đơn giản tên `GZIPInputStream` thành `BrotliInputStream` khi JDK không có lớp đó.
+Java 11's standard library does not provide `BrotliInputStream`. You need a **maintained Brotli implementation** or an HTTP client with br content-decoding support. APIs, packages, and dependencies vary by library; you cannot simply swap the name `GZIPInputStream` for `BrotliInputStream` when the JDK lacks that class.
 
-**Trên production**, tránh `ofByteArray()` + `readAllBytes()` cho body lớn: áp giới hạn encoded và decoded bytes, streaming, cancellation và deadline. Đo CPU/memory giải mã trên thiết bị và dữ liệu thực.
+**In production**, avoid `ofByteArray()` + `readAllBytes()` for large bodies: enforce encoded and decoded byte limits, streaming, cancellation, and deadlines. Measure decode CPU/memory on real devices and data.
 
-## 25. `curl`: đo và quan sát gzip/br mà không lẫn số byte
+## 25. `curl`: measuring and observing gzip/br without mixing byte counts
 
-Trong môi trường test, sau khi Java server ở mục 23 đang chạy:
+In your test environment, while the Java server from section 23 is running:
 
 ```bash
-# JSON gốc: xem headers và body identity
+# Raw JSON: inspect headers and identity body
 curl --http1.1 -i http://127.0.0.1:8099/identity
 
-# Gzip fixed-length: --compressed yêu cầu và giải content coding được hỗ trợ
+# Gzip fixed-length: --compressed requests and decodes supported content codings
 curl --http1.1 --compressed -i http://127.0.0.1:8099/gzip-fixed
 
-# Gzip streaming/chunked: curl dechunk và decode content
+# Gzip streaming/chunked: curl dechunks and decodes content
 curl --http1.1 --compressed -i http://127.0.0.1:8099/gzip-stream
 
-# Chỉ quan sát headers, tránh in gzip binary lên terminal
+# Inspect headers only, avoiding printing binary gzip to terminal
 curl --http1.1 -sS -D - -o /dev/null http://127.0.0.1:8099/gzip-stream
 ```
 
-Với Windows PowerShell 5.1, `curl` có thể là alias `Invoke-WebRequest`; nếu muốn dùng đúng curl binary:
+With Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; to run the real curl binary:
 
 ```powershell
 curl.exe --http1.1 --compressed -i http://127.0.0.1:8099/gzip-fixed
 curl.exe --http1.1 -sS -D - -o NUL http://127.0.0.1:8099/gzip-stream
 ```
 
-### Các cờ có ý nghĩa gì?
+### What do these flags mean?
 
-| Tùy chọn | Mục đích |
+| Option | Purpose |
 |---|---|
-| `--http1.1` | Giữ H1 để quan sát CL hoặc chunked |
-| `-i` | In status/headers với body |
-| `-D -` | In response headers ra stdout |
-| `-o /dev/null`/`-o NUL` | Không in binary ra màn hình |
-| `--compressed` | Gửi danh sách codings curl hỗ trợ và tự giải content coding khi nhận |
-| `--raw` | Không tự decode transfer/content coding; dùng cẩn trọng khi cần byte thô |
-| `-v` | Xem metadata kết nối và request/response headers |
-| `-w` | Xuất số liệu đo có tên, ví dụ bytes/thời gian theo định nghĩa của curl |
+| `--http1.1` | Forces H1 to observe CL or chunked |
+| `-i` | Prints status/headers with body |
+| `-D -` | Prints response headers to stdout |
+| `-o /dev/null`/`-o NUL` | Suppresses binary output on screen |
+| `--compressed` | Sends curl-supported coding list and automatically decodes received content coding |
+| `--raw` | Disables automatic transfer/content decoding; use carefully when inspecting raw bytes |
+| `-v` | Views connection metadata and request/response headers |
+| `-w` | Outputs named metrics, e.g., bytes/timing per curl's definitions |
 
-### Vì sao `--raw` cần hiểu rõ?
+### Why must `--raw` be understood carefully?
 
-Nếu kết hợp `--raw` với response **chunked + gzip**, raw output có thể còn **chunk-size lines/CRLF**. Nó **không phải** một file gzip sạch; trước tiên phải dechunk bằng parser H1 rồi mới giải gzip. Không đưa byte raw chunked trực tiếp vào gzip decoder.
+If you combine `--raw` with a **chunked + gzip** response, raw output may still contain **chunk-size lines/CRLF**. It is **not** a clean gzip file; you must dechunk with an H1 parser first before gzip decompression. Never feed raw chunked bytes directly into a gzip decoder.
 
-### Đo bằng curl với cùng URL và những header khác nhau
+### Measuring with curl using the same URL and different headers
 
-Đối với **một endpoint thật có hỗ trợ chọn gzip/br** trong môi trường đã được cấp quyền, có thể đo:
+Against a **live endpoint that supports gzip/br negotiation** in an authorized environment, you can measure:
 
 ```bash
 curl -sS -H 'Accept-Encoding: identity' -o /dev/null \
@@ -1005,78 +1005,78 @@ curl -sS -H 'Accept-Encoding: br' -o /dev/null \
   'https://api.example.test/v1/reports/R-42'
 ```
 
-**Các lệnh này là hướng dẫn minh họa**, tên miền `api.example.test` không phải API hoạt động sẵn. Khi đo thật, kiểm tra **response status, Content-Encoding, Vary và Content-Length** trước khi gắn nhãn “gzip/br”, vì server có thể chọn identity. Đồng thời kiểm tra phiên bản curl/metric `size_download` mà công cụ công bố: nó là số liệu download của curl, **không được tự coi là toàn bộ bytes TCP/TLS trên dây**.
+**These commands are illustrative instructions**; `api.example.test` is not a live API. When measuring for real, inspect **response status, Content-Encoding, Vary, and Content-Length** before labeling something "gzip/br," since the server might pick identity. Also verify how your curl version defines `size_download`: it is curl's reported download metric, **not automatically equal to total TCP/TLS wire bytes**.
 
-Để so sánh công bằng, dùng cùng resource version/ETag, cùng query, authentication, cache policy, HTTP version khi có thể, và đo lặp nhiều lần. Một lần kết nối hoặc cache hit không thể chứng minh compression algorithm nào nhanh hơn.
+For fair comparisons, keep the same resource version/ETag, query, authentication, cache policy, and HTTP version where possible, and run multiple iterations. A single connection or cache hit cannot prove which compression algorithm is faster.
 
-### Không dùng `curl -I` để tính body đã tải
+### Do not use `curl -I` to measure downloaded body size
 
-`curl -I` gửi HEAD; có thể thấy `Content-Encoding: br` và `Content-Length` của hypothetical GET nhưng **không tải representation bytes**. Dùng GET khi muốn quan sát payload transfer thật.
+`curl -I` sends HEAD; you may see `Content-Encoding: br` and `Content-Length` of a hypothetical GET, yet **no representation bytes are downloaded**. Use GET to observe real payload transfer.
 
-## 26. Khi body nén bị hỏng hoặc chưa hoàn tất: phân biệt tầng lỗi
+## 26. When compressed bodies are corrupted or incomplete: separate error layers
 
-Nén tạo thêm một lớp decoder, nên khi request/response thất bại cần phân loại lỗi trước khi retry:
+Compression adds an extra decoder layer, so when a request/response fails, classify the error before retrying:
 
-| Tình huống | Tầng lỗi chủ yếu | Không được kết luận |
+| Scenario | Primary error layer | Must not conclude |
 |---|---|---|
-| H1 CL=30.000 nhưng EOF sau 20.000 byte | HTTP message incomplete | “Có thể giải được một phần nên đã đủ body” |
-| H1 chunked thiếu last chunk | HTTP transfer framing | “Socket đóng là kết thúc chunked hợp lệ” |
-| H2/H3 stream reset | HTTP/transport stream | “Đã nhận status 200 thì tải xong” |
-| H1 close-delimited kết thúc bằng EOF | Có thể hoàn tất theo framing | “Gzip/JSON/nghiệp vụ chắc đã đầy đủ” |
-| Gzip trailer/CRC không đúng | Content decoder hoặc bytes đã hỏng | “Lỗi JSON parser đơn thuần” |
-| Header `Content-Encoding: br` nhưng thực gửi gzip | Metadata/content coding mismatch | “Tự thử mọi decoder rồi bỏ qua hợp đồng” |
-| Header `Content-Encoding` khai gzip nhưng client đã auto-decode | Double-decompression | “Server nhất thiết gửi gzip hỏng” |
-| JSON parse lỗi sau giải nén hợp lệ | Media type/schema/content | “HTTP framing chắc chắn sai” |
-| Có lỗi DNS/TLS trước response | Network/security connection | “Server đã trả HTTP 500” |
+| H1 CL=30,000 yet EOF after 20,000 bytes | Incomplete HTTP message | "Partial decompression worked so body was enough" |
+| H1 chunked missing last chunk | HTTP transfer framing | "Socket closing is a valid chunked end" |
+| H2/H3 stream reset | HTTP/transport stream | "Received status 200 so download finished" |
+| H1 close-delimited ended via EOF | May be framing-complete | "Gzip/JSON/business data must be complete" |
+| Invalid gzip trailer/CRC | Content decoder or corrupted bytes | "Merely a JSON parser error" |
+| Header `Content-Encoding: br` yet gzip sent | Metadata/content coding mismatch | "Try every decoder and ignore contract" |
+| Header `Content-Encoding` says gzip yet client auto-decoded | Double-decompression | "Server definitely sent corrupt gzip" |
+| JSON parse failed after valid decompression | Media type/schema/content | "HTTP framing is definitely broken" |
+| DNS/TLS error before response | Network/security connection | "Server returned HTTP 500" |
 
-**Có thể có HTTP response status mà body vẫn chưa hoàn tất.** Ví dụ Java HttpClient có thể nhận headers/response metadata trước khi đọc stream body; lỗi gzip hoặc chunked xảy ra sau đó.
+**An HTTP response status can arrive while the body remains incomplete.** For example, Java HttpClient can receive headers/metadata before reading the body stream; gzip or chunked errors surface afterward.
 
-### Không tự gán status cho lỗi mạng
+### Do not invent statuses for network errors
 
-`502 Bad Gateway` hoặc `504 Gateway Timeout` là **HTTP statuses** khi gateway thực sự tạo response. DNS failure, TCP reset, TLS handshake failure hay client timeout có thể xảy ra **trước khi có status HTTP**. Một request `POST` bị timeout **không chứng minh server chưa commit**; cần chính sách idempotency/status lookup riêng.
+`502 Bad Gateway` or `504 Gateway Timeout` are **HTTP statuses** emitted when a gateway actually produces a response. DNS failure, TCP reset, TLS handshake failure, or client timeouts can happen **before any HTTP status exists**. A timed-out `POST` request **does not prove the server did not commit**; a dedicated idempotency/status lookup policy is needed.
 
-### Cache và incomplete encoded representation
+### Caches and incomplete encoded representations
 
-Không cache một representation mà HTTP framing chưa hoàn tất hoặc codec báo lỗi. Ngay cả khi gzip CRC hợp lệ, ứng dụng còn phải kiểm tra số record, schema, checksum nghiệp vụ hoặc version khi contract yêu cầu; codec không biết server **định tạo bao nhiêu sản phẩm**.
+Never cache a representation whose HTTP framing is incomplete or whose codec reports an error. Even when gzip CRC passes, the application must still verify record count, schema, business checksum, or version when required by contract; the codec has no idea how many products the server **intended to generate**.
 
-## 27. Bảo mật: decompression bomb, side channel và nội dung không tin cậy
+## 27. Security: decompression bombs, side channels, and untrusted content
 
-### 27.1. Nén mạnh có thể tạo tỉ lệ giải nén cực lớn
+### 27.1. Strong compression can produce extreme expansion ratios
 
-Giả sử một request gzip chỉ **20 KB** nhưng sau giải nén thành **200 MB**. Giới hạn `Content-Length <= 1 MB` của **encoded body** không bảo vệ server khỏi dung lượng output 200 MB.
+Suppose a gzip request is only **20 KB** yet decompresses to **200 MB**. A `Content-Length <= 1 MB` limit on the **encoded body** does not protect the server from 200 MB of decoded output.
 
-Cần giới hạn ít nhất:
+At minimum, enforce limits on:
 
-1. **Encoded bytes** nhận theo HTTP.
-2. **Decoded bytes** được phép sinh ra.
-3. CPU time và memory của decoder.
-4. Tỷ lệ giãn nở quá lớn nếu phù hợp.
-5. Độ lớn JSON array/string, số bản ghi, độ sâu cấu trúc và concurrency.
+1. **Encoded bytes** received over HTTP.
+2. **Decoded bytes** allowed to be produced.
+3. Decoder CPU time and memory.
+4. Excessive expansion ratio where appropriate.
+5. JSON array/string sizes, record counts, structural depth, and concurrency.
 
-Đặt giới hạn ở nhiều hop: edge, gateway, HTTP server, content decoder và application validator. Một body mã hóa hợp lệ **không có nghĩa** an toàn để xử lý không giới hạn.
+Place limits across hops: edge, gateway, HTTP server, content decoder, and application validator. A validly encoded body **does not mean** it is safe to process unbounded.
 
-### 27.2. Compression side-channel dù đã dùng HTTPS
+### 27.2. Compression side channels even with HTTPS
 
-Khi một response trộn **secret** (ví dụ một token nhạy cảm) với **text do bên không tin cậy có thể điều khiển**, kích thước ciphertext sau nén có thể rò rỉ quan hệ giữa input và secret trong một số mô hình tấn công. TLS mã hóa **nội dung**, nhưng không nhất thiết che được **kích thước**.
+When a response mixes a **secret** (such as a sensitive token) with **text controllable by an untrusted party**, compressed ciphertext size can leak relationships between input and secret under certain attack models. TLS encrypts **content**, yet does not necessarily conceal **size**.
 
-Biện pháp giảm thiểu tùy thiết kế:
+Design-dependent mitigations:
 
-- Không phản chiếu input attacker và secret trong cùng response được nén khi có nguy cơ.
-- Cân nhắc tắt compression cho endpoint nhạy cảm cụ thể.
-- Tránh đưa token/credential vào HTML/JSON không cần thiết; sử dụng CSRF/authorization controls đúng cách.
-- Đánh giá mô hình đe dọa thực tế thay vì tắt nén cho toàn bộ ứng dụng vô điều kiện.
+- Avoid reflecting attacker input and secrets in the same compressed response when risk exists.
+- Consider disabling compression on specific sensitive endpoints.
+- Avoid embedding tokens/credentials unnecessarily in HTML/JSON; apply proper CSRF/authorization controls.
+- Evaluate your real threat model rather than unconditionally disabling compression app-wide.
 
-### 27.3. Metadata và framing không nhất quán
+### 27.3. Inconsistent metadata and framing
 
-Gateway đổi content coding mà quên CL, server gửi đồng thời H1 CL/TE, hoặc proxy/origin parse duplicate headers khác nhau có thể gây desynchronization. Giải pháp: dùng HTTP parser chuẩn, **không chấp nhận framing mơ hồ**, reframe đúng theo từng hop, không trả connection lỗi về pool.
+A gateway changing content coding while forgetting CL, a server sending both H1 CL/TE, or a proxy/origin parsing duplicate headers differently can cause desynchronization. Solution: use standard HTTP parsers, **reject ambiguous framing**, reframe properly per hop, and never return errored connections to pools.
 
-### 27.4. Log và dữ liệu cá nhân
+### 27.4. Logs and personal data
 
-Đừng log raw body gzip/br, cookie, `Authorization` hay dữ liệu khách hàng chỉ để đo compression ratio. Ghi **metrics tổng hợp** theo media type, route, coding và byte counts; che dữ liệu nhạy cảm khi chụp trace. Payload nén không phải một biện pháp bảo mật thông tin.
+Do not log raw gzip/br bodies, cookies, `Authorization`, or customer data merely to measure compression ratios. Record **aggregated metrics** by media type, route, coding, and byte counts; redact sensitive fields when capturing traces. Compressed payloads are not a data-confidentiality control.
 
-## 28. Kịch bản tích hợp: CDN chọn Brotli, origin Java chọn gzip
+## 28. Integration scenario: CDN chooses Brotli, Java origin chooses gzip
 
-Một ứng dụng có hai loại nội dung: **tài nguyên giao diện tĩnh** (JS/CSS) và **API sản phẩm động**. Nhóm vận hành muốn giảm chi phí băng thông mà không làm API chậm.
+An application serves two kinds of content: **static UI assets** (JS/CSS) and **dynamic product APIs**. Operations wants to reduce bandwidth costs without slowing down the API.
 
 ```mermaid
 sequenceDiagram
@@ -1085,219 +1085,219 @@ sequenceDiagram
     participant D as CDN
     participant A as Java API
     B->>D: GET /assets/app.js, Accept-Encoding br/gzip
-    Note over D: Asset tĩnh đã precompress br
-    D-->>B: 200 + Content-Encoding br + bytes nhỏ
+    Note over D: Static asset already precompressed with br
+    D-->>B: 200 + Content-Encoding br + fewer bytes
     B->>D: GET /v1/products?limit=500
-    D->>A: Request tới origin
-    A-->>D: JSON content gzip theo hợp đồng
-    Note over D: CDN có thể giữ gzip hoặc transcode nếu được phép
-    D-->>B: 200 + selected content coding đúng
-    Note over B: Browser tự decode; ứng dụng parse JSON
+    D->>A: Request to origin
+    A-->>D: Gzip JSON content per contract
+    Note over D: CDN may keep gzip or transcode if permitted
+    D-->>B: 200 + valid selected content coding
+    Note over B: Browser auto-decodes; app parses JSON
 ```
 
-### Quyết định kiến trúc đề xuất theo từng loại nội dung
+### Recommended architectural choices per content type
 
-| Tài nguyên | Ưu tiên thử | Vì sao |
+| Resource | Worth trying first | Why |
 |---|---|---|
-| JS/CSS phiên bản hóa và cache dài | Precompressed `br`, fallback gzip/identity | Encoder quality cao làm một lần, serve nhiều lần |
-| HTML động, có yếu tố nhạy cảm | gzip/br quality vừa phải hoặc tắt khi có side-channel risk | Đánh đổi byte/CPU/latency/bảo mật |
-| JSON nhiều record, ít thay đổi | gzip/br + cache với `Vary: Accept-Encoding` phù hợp | Có thể giảm byte đáng kể |
-| JSON cực nhỏ / health response | Thường không nén | Overhead và CPU có thể lớn hơn lợi ích |
-| Video/ảnh/ZIP | Thường bỏ compression HTTP thêm | Dữ liệu đã nén chuyên dụng |
-| SSE/NDJSON liên tục | Thử no-compression hoặc codec/flush strategy phù hợp | Cần độ trễ record và backpressure ổn định |
+| Versioned, long-cached JS/CSS | Precompressed `br`, fallback gzip/identity | High-quality encode once, serve many times |
+| Dynamic HTML with sensitive elements | Moderate gzip/br quality or off if side-channel risk | Balances bytes/CPU/latency/security |
+| Multi-record, rarely changing JSON | gzip/br + cache with proper `Vary: Accept-Encoding` | Can cut bytes significantly |
+| Tiny JSON / health responses | Usually uncompressed | Overhead and CPU can outweigh savings |
+| Video/images/ZIP | Usually skip extra HTTP compression | Data already domain-compressed |
+| Continuous SSE/NDJSON | Test no-compression or tuned codec/flush strategy | Needs predictable record latency and backpressure |
 
-**Kế hoạch đo** nên gồm cùng phiên bản payload và các biến thể identity, gzip, br: encoded byte count; CPU encode/decode; P50/P95/P99 latency; cache hit; tỷ lệ lỗi và throughput. Chỉ bật rộng khi đạt các mục tiêu công suất và độ trễ của sản phẩm.
+**Measurement plans** should test the same payload version across identity, gzip, and br variants: encoded byte count; encode/decode CPU; P50/P95/P99 latency; cache hit rate; error rate; and throughput. Roll out broadly only after meeting capacity and latency goals.
 
-### Nếu CDN quyết định chuyển gzip từ origin sang br cho browser
+### If the CDN decides to convert origin gzip to br for the browser
 
-Không chỉ thay header `Content-Encoding: gzip` thành `br`. CDN phải **giải gzip rồi mã hóa Brotli thật**; cập nhật kích thước, validator/ETag, Vary/cache và range metadata theo representation mới. Nếu CDN không đổi bytes thì **không được nói coding khác**.
+Never just swap the header `Content-Encoding: gzip` to `br`. The CDN must **decompress gzip and genuinely Brotli-encode**; updating size, validator/ETag, Vary/cache, and range metadata for the new representation. If the CDN did not alter bytes, it **must not claim a different coding**.
 
-## 29. Những hiểu lầm thường gặp
+## 29. Common misconceptions
 
-| Nhận định | Đúng/sai | Giải thích |
+| Claim | True/False | Explanation |
 |---|---|---|
-| “Gzip luôn giảm 70% JSON.” | **Sai** | Tỷ lệ phụ thuộc dữ liệu và encoder |
-| “Brotli luôn nhỏ hơn gzip.” | **Sai** | Thường tốt với một số web text/cấu hình, nhưng phải đo |
-| “Nén 75% nghĩa tải nhanh hơn 75%.” | **Sai** | Còn CPU/RTT/TLS/proxy/cache/latency |
-| “Brotli quality cao là lựa chọn mặc định cho mọi POST API.” | **Sai** | Encode cost có thể quá lớn, không hợp real-time |
-| “Gzip body luôn nhỏ hơn original.” | **Sai** | Payload nhỏ chịu format overhead |
-| “Content-Length của gzip = JSON UTF-8 length.” | **Sai** | CL dùng encoded content byte length khi áp dụng |
-| “Content-Length là số ký tự hiển thị.” | **Sai** | Byte khác Unicode code unit |
-| “Chunked và gzip là cùng một loại nén.” | **Sai** | Chunked là H1 transfer framing |
-| “HTTP/2/3 dùng Transfer-Encoding: chunked.” | **Sai** | H2/H3 dùng stream framing |
-| “HPACK/QPACK nén JSON body.” | **Sai** | Chúng nén header fields |
-| “Header `Accept-Encoding: br` chắc chắn nhận br.” | **Sai** | Server quyết định selected representation theo semantics |
-| “Client gửi `Accept-Encoding` nghĩa request body đã gzip.” | **Sai** | Muốn nén request phải áp dụng coding và khai CE |
-| “Browser fetch phải tự GZIPInputStream cho response.” | **Sai** | Browser thường auto decode response |
-| “Strong ETag có thể dùng chung tùy ý cho gzip/br.” | **Sai** | Encoded representation bytes khác nhau |
-| “Range offset sau giải nén bằng offset gzip/br.” | **Sai** | Range tính trên selected representation bytes |
-| “HEAD có CL là đã tải content.” | **Sai** | HEAD không có body |
-| “304 có Content-Encoding là có gzip body mới.” | **Sai** | 304 không có response content |
-| “CRC32 của gzip thay được chữ ký số.” | **Sai** | CRC chỉ phát hiện một số lỗi, không xác thực |
-| “Gzip 20 KB giải ra 200 MB vẫn an toàn vì CL nhỏ.” | **Sai** | Phải giới hạn decoded output và CPU |
-| “HTTPS loại bỏ mọi compression side-channel.” | **Sai** | Kích thước vẫn có thể lộ trong một số mô hình |
-| “Một HTTP chunk là một record JSON.” | **Sai** | Framing và record parsing là hai tầng |
+| "Gzip always shrinks JSON by 70%." | **False** | Ratio depends on data and encoder |
+| "Brotli is always smaller than gzip." | **False** | Often better on certain web text/settings, yet must be measured |
+| "75% compression means 75% faster download." | **False** | CPU/RTT/TLS/proxy/cache/latency still apply |
+| "Maximum Brotli quality is a good default for every POST API." | **False** | Encode cost can be prohibitive for real-time |
+| "A gzip body is always smaller than the original." | **False** | Small payloads suffer format overhead |
+| "Content-Length of gzip = JSON UTF-8 length." | **False** | CL uses encoded content byte length when applicable |
+| "Content-Length is visible character count." | **False** | Bytes differ from Unicode code units |
+| "Chunked and gzip are the same kind of compression." | **False** | Chunked is H1 transfer framing |
+| "HTTP/2/3 use Transfer-Encoding: chunked." | **False** | H2/H3 use stream framing |
+| "HPACK/QPACK compress JSON bodies." | **False** | They compress header fields |
+| "Sending `Accept-Encoding: br` guarantees receiving br." | **False** | Server selects representation per semantics |
+| "Client sending `Accept-Encoding` means request body is gzipped." | **False** | Request compression requires applying coding and declaring CE |
+| "Browser fetch must wrap `GZIPInputStream` on responses." | **False** | Browsers usually auto-decode responses |
+| "The same strong ETag can be shared arbitrarily across gzip/br." | **False** | Encoded representation bytes differ |
+| "Post-decompression range offset equals gzip/br offset." | **False** | Ranges apply to selected representation bytes |
+| "HEAD having CL means content was downloaded." | **False** | HEAD has no body |
+| "304 having Content-Encoding means there is a new gzip body." | **False** | 304 has no response content |
+| "Gzip CRC32 replaces digital signatures." | **False** | CRC detects certain errors, not authenticity |
+| "20 KB gzip expanding to 200 MB is safe since CL is small." | **False** | Must bound decoded output and CPU |
+| "HTTPS eliminates all compression side channels." | **False** | Size can still leak in certain models |
+| "One HTTP chunk is one JSON record." | **False** | Framing and record parsing are separate layers |
 
-## 30. Bài tập tự kiểm tra và đáp án gợi ý
+## 30. Self-check exercises and suggested answers
 
-### Bài 1 — tỷ lệ tiết kiệm
+### Exercise 1 — savings rate
 
-JSON gốc 100.000 byte, gzip 30.000 byte. Gzip tiết kiệm bao nhiêu byte và bao nhiêu phần trăm?
+Original JSON is 100,000 bytes, gzip is 30,000 bytes. How many bytes and what percentage does gzip save?
 
-**Đáp án:** 70.000 byte và 70% so với original.
+**Answer:** 70,000 bytes and 70% vs. original.
 
-### Bài 2 — chênh lệch Brotli và gzip
+### Exercise 2 — Brotli vs. gzip difference
 
-Với original 100.000 byte, gzip 30.000 byte, br 25.000 byte: Brotli giảm bao nhiêu **điểm phần trăm tiết kiệm** và bao nhiêu **phần trăm bytes so với gzip**?
+With original 100,000 bytes, gzip 30,000 bytes, br 25,000 bytes: by how many **percentage points of savings** and what **percentage fewer bytes vs. gzip** does Brotli reduce?
 
-**Đáp án:** 5 điểm phần trăm; ít hơn gzip khoảng 16,7% (5.000/30.000).
+**Answer:** 5 percentage points; about 16.7% fewer bytes than gzip (5,000/30,000).
 
-### Bài 3 — compression ratio
+### Exercise 3 — compression ratio
 
-`C/U = 0,25` nghĩa là gì?
+What does `C/U = 0.25` mean?
 
-**Đáp án:** Encoded content còn 25% số byte original, giảm 75%; muốn diễn đạt `U/C` thì bằng 4 lần. Phải nói rõ quy ước ratio.
+**Answer:** Encoded content is 25% of original bytes, a 75% reduction; expressed as `U/C` that is 4×. Always state the ratio convention.
 
-### Bài 4 — Content-Length khi gzip
+### Exercise 4 — Content-Length with gzip
 
-UTF-8 JSON dài 100.000 byte, gzip body thật dài 30.000 byte, HTTP/1.1 dùng CL. Header cần là bao nhiêu?
+UTF-8 JSON is 100,000 bytes, actual gzip body is 30,000 bytes, HTTP/1.1 uses CL. What must the header be?
 
-**Đáp án:** `Content-Length: 30000`, nếu đúng 30.000 byte encoded content được gửi.
+**Answer:** `Content-Length: 30000`, if exact 30,000 bytes of encoded content are sent.
 
-### Bài 5 — gzip và chunked
+### Exercise 5 — gzip and chunked
 
-Server gửi `Content-Encoding: gzip` với `Transfer-Encoding: chunked`. Client gỡ cái nào trước?
+Server sends `Content-Encoding: gzip` with `Transfer-Encoding: chunked`. Which does the client strip first?
 
-**Đáp án:** Dechunk ở HTTP layer rồi giải gzip, decode charset và parse dữ liệu.
+**Answer:** Dechunk at the HTTP layer, then decompress gzip, decode charset, and parse data.
 
-### Bài 6 — overhead chunked
+### Exercise 6 — chunked overhead
 
-Wire body `5\r\nhello\r\n0\r\n\r\n` có bao nhiêu byte transfer-coded và bao nhiêu content?
+Wire body `5\r\nhello\r\n0\r\n\r\n` has how many transfer-coded bytes and how many content bytes?
 
-**Đáp án:** 15 byte transfer-coded body, 5 byte content.
+**Answer:** 15 transfer-coded body bytes, 5 content bytes.
 
-### Bài 7 — payload nhỏ
+### Exercise 7 — small payload
 
-Body `{"ok":true}` dài 11 byte ASCII. Có chắc gzip sẽ nhỏ hơn không?
+Body `{"ok":true}` is 11 ASCII bytes. Will gzip definitely be smaller?
 
-**Đáp án:** Không. Format gzip có overhead, có thể lớn hơn original.
+**Answer:** No. Gzip format overhead can make it larger than the original.
 
-### Bài 8 — ngưỡng nén
+### Exercise 8 — compression threshold
 
-Tại sao không bật chất lượng Brotli cao nhất cho mọi response động?
+Why not enable maximum Brotli quality for every dynamic response?
 
-**Đáp án:** Encode cost/CPU, memory và TTFB có thể làm chậm ứng dụng; cần benchmark, xét tĩnh/động và network savings.
+**Answer:** Encode CPU cost, memory, and TTFB can slow the app down; benchmark while weighing static/dynamic and network savings.
 
-### Bài 9 — `Accept-Encoding`
+### Exercise 9 — `Accept-Encoding`
 
-Client gửi `Accept-Encoding: br, gzip`. Có bắt buộc server trả Brotli không?
+Client sends `Accept-Encoding: br, gzip`. Must the server return Brotli?
 
-**Đáp án:** Không. Nó nói codings client chấp nhận; server chọn representation theo semantics/chính sách.
+**Answer:** No. It lists codings the client accepts; the server selects representation per semantics/policy.
 
-### Bài 10 — q=0
+### Exercise 10 — q=0
 
-Client gửi `Accept-Encoding: gzip;q=0`. Chỉ kiểm tra chuỗi `includes("gzip")` rồi nén gzip có đúng không?
+Client sends `Accept-Encoding: gzip;q=0`. Is checking `includes("gzip")` and compressing with gzip valid?
 
-**Đáp án:** Không. q=0 biểu thị coding không được chấp nhận; cần parser negotiation chuẩn.
+**Answer:** No. q=0 marks the coding unacceptable; a standard negotiation parser is needed.
 
-### Bài 11 — API request gzip
+### Exercise 11 — gzipped request API
 
-Client gửi `Accept-Encoding: gzip` nhưng request JSON vẫn uncompressed. Điều gì còn thiếu nếu muốn **gửi** request nén?
+Client sends `Accept-Encoding: gzip` yet the JSON request remains uncompressed. What is missing to **send** a compressed request?
 
-**Đáp án:** Cần thực sự nén request content bytes và khai `Content-Encoding: gzip` theo hợp đồng; không nhầm với Accept-Encoding của response.
+**Answer:** Actually compress request content bytes and declare `Content-Encoding: gzip` per contract; do not confuse with response Accept-Encoding.
 
-### Bài 12 — media type
+### Exercise 12 — media type
 
-Response có `Content-Type: application/json` và `Content-Encoding: br`. Bên nhận có parse raw br bytes thành JSON trực tiếp được không?
+Response has `Content-Type: application/json` and `Content-Encoding: br`. Can the receiver parse raw br bytes straight as JSON?
 
-**Đáp án:** Không. Phải giải content coding br trước.
+**Answer:** No. Content coding br must be decoded first.
 
-### Bài 13 — cache
+### Exercise 13 — caching
 
-Same URL có variants gzip và br. Header quan trọng để cache phân biệt theo request header nào?
+Same URL has gzip and br variants. Which header is critical so caches distinguish by the request header?
 
-**Đáp án:** `Vary: Accept-Encoding` nếu selection thực sự phụ thuộc Accept-Encoding; validators/ETag cũng cần phù hợp.
+**Answer:** `Vary: Accept-Encoding` if selection actually depends on Accept-Encoding; validators/ETags must also align.
 
-### Bài 14 — strong ETag
+### Exercise 14 — strong ETag
 
-Hai variants gzip và br chứa JSON tương đương nhưng bytes khác nhau. Có nên dùng cùng strong ETag?
+Two variants gzip and br hold equivalent JSON yet different bytes. Should they share the same strong ETag?
 
-**Đáp án:** Không tùy tiện. Strong validator cần tuân thủ semantics của representation; thường cần strong ETags riêng cho encoded variants.
+**Answer:** Not arbitrarily. Strong validators must follow representation semantics; distinct strong ETags are normally needed for encoded variants.
 
-### Bài 15 — Range
+### Exercise 15 — Range
 
-Client muốn tiếp tục ở byte thứ 100 của JSON đã giải nén, gửi `Range: bytes=100-199` tới gzip representation. Đây có phải vị trí tương ứng?
+Client wants to resume at byte 100 of decompressed JSON and sends `Range: bytes=100-199` to a gzip representation. Is that the matching position?
 
-**Đáp án:** Không. Range dùng offset của **encoded selected representation**, không phải plaintext offset.
+**Answer:** No. Range uses offsets of the **encoded selected representation**, not plaintext offsets.
 
-### Bài 16 — HEAD
+### Exercise 16 — HEAD
 
-HEAD trả `Content-Encoding: br`, `Content-Length: 25000`. Client có thực nhận 25.000 byte compressed body không?
+HEAD returns `Content-Encoding: br`, `Content-Length: 25000`. Does the client actually receive 25,000 compressed body bytes?
 
-**Đáp án:** Không. HEAD không có body; metadata mô tả GET hypothetical khi hợp lệ.
+**Answer:** No. HEAD has no body; metadata describes a hypothetical GET when valid.
 
-### Bài 17 — stream lỗi
+### Exercise 17 — errored stream
 
-Gzip data có thể giải được vài record, nhưng HTTP/1.1 chunked thiếu last chunk. Message đã hoàn tất chưa?
+Gzip data decodes a few records, yet HTTP/1.1 chunked is missing the last chunk. Is the message complete?
 
-**Đáp án:** Chưa. Phải kiểm tra framing đầy đủ và codec kết thúc hợp lệ; record đã nhận không chứng minh toàn bộ message hoàn tất.
+**Answer:** No. Full framing and valid codec termination must both be verified; received records do not prove the whole message finished.
 
-### Bài 18 — Java Brotli
+### Exercise 18 — Java Brotli
 
-Java 11 có sẵn `BrotliInputStream` giống `GZIPInputStream` không?
+Does Java 11 include a built-in `BrotliInputStream` like `GZIPInputStream`?
 
-**Đáp án:** Không trong standard library. Cần implementation/thư viện hoặc HTTP client/edge có hỗ trợ Brotli.
+**Answer:** Not in the standard library. Needs a Brotli implementation/library or an HTTP client/edge with Brotli support.
 
-### Bài 19 — side channel
+### Exercise 19 — side channel
 
-Tại sao TLS không tự loại bỏ mọi nguy cơ nén response chứa secret và input attacker?
+Why doesn't TLS automatically eliminate every risk of compressing a response mixing secrets and attacker input?
 
-**Đáp án:** Độ dài encoded/ciphertext có thể quan sát được trong một số mô hình; nén làm độ dài phụ thuộc nội dung, cần đánh giá và tách/tắt nén khi phù hợp.
+**Answer:** Encoded/ciphertext length remains observable in some models; compression makes length content-dependent, requiring evaluation and isolation/disabling compression where appropriate.
 
-### Bài 20 — bandwidth
+### Exercise 20 — bandwidth
 
-Giảm từ 100.000 byte xuống 25.000 byte ở mạng lý tưởng 1 Mbps tiết kiệm bao nhiêu thời gian **chỉ tính bytes content**?
+Shrinking from 100,000 bytes to 25,000 bytes over an ideal 1 Mbps link saves how much time **counting content bytes alone**?
 
-**Đáp án:** 75.000 byte × 8 / 1.000.000 bit/s = **0,6 giây**, chưa tính encode/decode và overhead.
+**Answer:** 75,000 bytes × 8 / 1,000,000 bit/s = **0.6 seconds**, excluding encode/decode and overhead.
 
-### Bài 21 — gateway
+### Exercise 21 — gateway
 
-Gateway giải gzip rồi nén lại br, giữ nguyên `Content-Length` của gzip. Đúng hay sai?
+A gateway decompresses gzip and recompresses with br, keeping gzip's old `Content-Length`. True or false?
 
-**Đáp án:** Sai. Nó đã đổi representation bytes; phải kiểm tra và tạo CL/Content-Encoding/ETag/Vary/cache/range metadata phù hợp.
+**Answer:** False. It altered representation bytes; it must check and emit matching CL/Content-Encoding/ETag/Vary/cache/range metadata.
 
-### Bài 22 — decompression bomb
+### Exercise 22 — decompression bomb
 
-Encoded request 20 KB giải ra 200 MB. Đặt max body size 1 MB ở HTTP parser đã đủ?
+A 20 KB encoded request expands to 200 MB. Is a 1 MB max body size at the HTTP parser enough?
 
-**Đáp án:** Chưa đủ. Cần giới hạn decoded bytes, CPU/time, memory và schema/record limits sau giải nén.
+**Answer:** Not enough. Decoded bytes, CPU/time, memory, and post-decompression schema/record limits are needed.
 
-## 31. Checklist chọn, triển khai và đo gzip/br
+## 31. Checklist for choosing, implementing, and measuring gzip/br
 
-1. **Chủ đề content:** Đây là JSON/text thực sự dễ nén hay JPEG/ZIP/video đã nén?
-2. **Encoded variants:** Có nắm `Content-Encoding: gzip` và `br` khác identity ra sao không?
-3. **Byte accounting:** Đã đo UTF-8 raw bytes, encoded bytes và network overhead thành ba lớp riêng chưa?
-4. **Compression math:** Có phân biệt tỷ lệ tiết kiệm, compression factor và percentage points không?
-5. **Độ nhỏ:** Response nhỏ có lợi ích vượt compression overhead/CPU không?
-6. **Encode quality:** Đã benchmark gzip/br quality trên representative payload thay vì giả định br luôn tốt?
-7. **Static/dynamic:** Asset tĩnh có thể precompress; response động cần đo CPU/TTFB?
-8. **Latency:** Có đo TTFB, time-to-first-record, total time và P95/P99 không?
-9. **Negotiation:** `Accept-Encoding` và q-values được xử lý đúng, không chỉ tìm chuỗi `gzip`?
-10. **Selected representation:** `Content-Encoding` công bố chính xác bytes đang gửi?
-11. **CL:** `Content-Length` khi áp dụng bằng **encoded content bytes**, không phải text length?
-12. **H1 framing:** CL và TE không cùng gửi; chunked có last chunk/trailers đúng?
-13. **H2/H3:** Không sử dụng chunked, có stream end hợp lệ và kiểm tra CL consistency?
-14. **Cache:** Có `Vary: Accept-Encoding` nếu lựa chọn coding phụ thuộc header; ETags phù hợp variants?
-15. **HEAD/304:** Không đọc body của HEAD, 304 hoặc 204; không nhầm metadata với content?
-16. **Ranges:** Resume theo byte offset của đúng selected encoded representation và validator?
-17. **Proxy/CDN:** Reframe khác transcode; sau biến đổi có cập nhật CL/CE/ETag/Vary/Range đúng?
-18. **Request compression:** Có hỗ trợ/giới hạn encoded+decoded body, và trả lỗi khi coding không được hỗ trợ?
-19. **Client behavior:** Browser có auto-decode; Java library có auto-decode hay cần decoder cụ thể?
-20. **Brotli support:** Java/JDK hoặc tooling thực tế có decoder/encoder Brotli tương thích không?
-21. **Stream completeness:** H1 last chunk, CL byte count, H2/H3 stream end và gzip/br stream end đều được kiểm tra?
-22. **Resource limits:** Giới hạn decoded output, CPU, RAM, thời gian, concurrency và record sizes?
-23. **Security:** Response có trộn secret với input không tin cậy cần cân nhắc tắt nén?
-24. **Observability:** Metric định nghĩa đúng tầng; log đủ coding/version/hop nhưng không lộ token hoặc body?
-25. **Nghiệp vụ:** JSON/schema/count/validator và trạng thái commit có được kiểm tra sau decoding?
+1. **Content profile:** Is this truly compressible JSON/text or already-compressed JPEG/ZIP/video?
+2. **Encoded variants:** Do you know how `Content-Encoding: gzip` and `br` differ from identity?
+3. **Byte accounting:** Did you measure raw UTF-8 bytes, encoded bytes, and network overhead as three distinct layers?
+4. **Compression math:** Did you distinguish savings percent, compression factor, and percentage points?
+5. **Small payloads:** Do small responses save enough to outweigh compression overhead/CPU?
+6. **Encode quality:** Did you benchmark gzip/br quality on representative payloads instead of assuming br always wins?
+7. **Static/dynamic:** Can static assets be precompressed; do dynamic responses measure CPU/TTFB?
+8. **Latency:** Did you measure TTFB, time-to-first-record, total time, and P95/P99?
+9. **Negotiation:** Are `Accept-Encoding` and q-values handled accurately rather than substring-matching `gzip`?
+10. **Selected representation:** Does `Content-Encoding` accurately reflect the bytes being sent?
+11. **CL:** Does `Content-Length` (when applicable) equal **encoded content bytes**, not text length?
+12. **H1 framing:** Are CL and TE never sent together; does chunked have valid last chunk/trailers?
+13. **H2/H3:** Avoid chunked; verify valid stream end and CL consistency?
+14. **Cache:** Is `Vary: Accept-Encoding` present when coding selection depends on the header; do ETags match variants?
+15. **HEAD/304:** Do you avoid reading bodies on HEAD, 304, or 204 and avoid confusing metadata with content?
+16. **Ranges:** Does resume use byte offsets of the right selected encoded representation and validators?
+17. **Proxy/CDN:** Reframing differs from transcoding; after transforms, are CL/CE/ETag/Vary/Range updated properly?
+18. **Request compression:** Are encoded+decoded bodies supported/bounded, returning errors on unsupported codings?
+19. **Client behavior:** Does the browser auto-decode; does your Java library auto-decode or need an explicit decoder?
+20. **Brotli support:** Does your Java/JDK or tooling actually have a compatible Brotli decoder/encoder?
+21. **Stream completeness:** Are H1 last chunk, CL byte count, H2/H3 stream end, and gzip/br stream end all verified?
+22. **Resource limits:** Are decoded output, CPU, RAM, time, concurrency, and record sizes bounded?
+23. **Security:** Should compression be disabled on responses mixing secrets with untrusted input?
+24. **Observability:** Are metrics defined at the right layer; do logs capture coding/version/hop without leaking tokens or bodies?
+25. **Business logic:** Are JSON/schema/counts/validators and commit status checked after decoding?
 
-**Điểm cần ghi nhớ:** gzip và Brotli (`br`) có thể giảm rất nhiều **byte representation**, đặc biệt với JSON, HTML, CSS và JavaScript lặp cấu trúc; tuy nhiên **mức tiết kiệm không cố định và không tỷ lệ trực tiếp với tốc độ**. Hãy phân biệt **UTF-8 bytes chưa nén**, **encoded content bytes**, **HTTP framing overhead** và **network bytes**. `Content-Encoding` cho biết coding được áp dụng; `Accept-Encoding` hỗ trợ lựa chọn; `Content-Length` khi có phải khớp encoded content bytes; H1 chunked và H2/H3 stream framing là các cơ chế khác. Chỉ chọn gzip/br sau khi đo trên dữ liệu và hạ tầng thực, đồng thời bảo vệ cache variants, byte ranges, stream completeness, giới hạn giải nén và dữ liệu nhạy cảm.
+**Key takeaway:** gzip and Brotli (`br`) can greatly reduce **representation bytes**, especially for structurally repetitive JSON, HTML, CSS, and JavaScript; however, **savings are not fixed and do not scale linearly with speed**. Distinguish **uncompressed UTF-8 bytes**, **encoded content bytes**, **HTTP framing overhead**, and **network bytes**. `Content-Encoding` indicates applied coding; `Accept-Encoding` assists selection; `Content-Length` when present must match encoded content bytes; H1 chunked and H2/H3 stream framing are separate mechanisms. Choose gzip/br only after measuring on real data and infrastructure, while safeguarding cache variants, byte ranges, stream completeness, decompression limits, and sensitive data.

@@ -1,38 +1,38 @@
-# HTTPS và phạm vi bảo vệ của mã hóa trên đường truyền
+# HTTPS and the Scope of Transport-Layer Encryption Protection
 
-## 1. Vì sao API tích hợp cần HTTPS?
+## 1. Why Do Integration APIs Need HTTPS?
 
-Một ứng dụng bán hàng gọi API đối tác giao vận để tạo đơn giao hàng. Request có mã đơn, tên người nhận, địa chỉ và một access token dùng để xác thực ứng dụng. Nếu gửi bằng HTTP không có bảo vệ phù hợp, dữ liệu trên đường truyền có thể bị đọc hoặc sửa bởi một bên kiểm soát mạng trung gian. Hậu quả không chỉ là lộ địa chỉ: token bị đánh cắp có thể được sử dụng để gọi API, còn địa chỉ bị thay đổi có thể làm kiện hàng chuyển tới sai nơi.
+A sales application calls a shipping partner's API to create a delivery order. The request includes an order ID, recipient name, delivery address, and an access token used to authenticate the application. If sent over unprotected HTTP, data in transit can be read or altered by a party controlling an intermediary network. The consequence is not just exposing the address: a stolen token can be replayed to call the API, and a modified address can divert the package to the wrong destination.
 
-**HTTPS (HTTP Secure)** là cách trao đổi HTTP qua một kênh được bảo vệ bằng **TLS (Transport Layer Security)**. Trong phạm vi một kết nối TLS được thiết lập và xác minh đúng, HTTPS đem lại ba thuộc tính chính:
+**HTTPS (HTTP Secure)** is the exchange of HTTP over a channel protected by **TLS (Transport Layer Security)**. Within the scope of a properly established and verified TLS connection, HTTPS provides three main properties:
 
-1. **Bí mật trên đường truyền (confidentiality):** người chỉ quan sát luồng mạng không đọc được nội dung HTTP đang được mã hóa.
-2. **Toàn vẹn trên đường truyền (integrity):** thay đổi trái phép đối với dữ liệu được TLS bảo vệ sẽ bị phát hiện, thay vì được chấp nhận như thông điệp hợp lệ.
-3. **Xác thực đầu kết nối (authentication):** client thông thường kiểm tra chứng chỉ và danh tính máy chủ mà mình đang kết nối; với **mTLS**, máy chủ cũng xác thực danh tính client ở lớp TLS.
+1. **Confidentiality in transit:** someone merely observing the network traffic cannot read the encrypted HTTP content.
+2. **Integrity in transit:** unauthorized modifications to TLS-protected data are detected rather than accepted as valid messages.
+3. **Endpoint authentication:** the client normally verifies the certificate and identity of the server it is connecting to; with **mTLS**, the server also authenticates the client's identity at the TLS layer.
 
-Ba thuộc tính này cực kỳ quan trọng nhưng **không đồng nghĩa với việc toàn bộ hệ thống hoặc toàn bộ hành trình dữ liệu đã an toàn**. HTTPS bảo vệ thông tin trong phạm vi các đầu cuối của kết nối TLS. Khi thông tin đã đến máy chủ, gateway hoặc một proxy kết thúc TLS, dữ liệu được giải mã để bên đó có thể xử lý. Các biện pháp khác phải bảo vệ quyền truy cập, xử lý nghiệp vụ, dữ liệu lưu trữ và các kết nối tiếp theo.
+These three properties are critical, yet **they do not mean the entire system or the entire data journey is secure**. HTTPS protects information between the endpoints of a TLS connection. Once data reaches a server, gateway, or TLS-terminating proxy, the data is decrypted so that party can process it. Other controls must protect access permissions, business processing, stored data, and downstream connections.
 
-Trong mô-đun thiết kế API như hợp đồng giao tiếp giữa các hệ thống, cần xác định rõ **bên nào là đầu cuối TLS, dữ liệu nào được bảo vệ, ai có thể đọc sau khi giải mã và giới hạn trách nhiệm của HTTPS nằm ở đâu**. Đó là thông tin nền tảng để lựa chọn cách xác thực, phân quyền, ghi log, lưu trữ, kiểm soát hiệu năng và vận hành dịch vụ.
+In this module on designing APIs as communication contracts between systems, you must clearly identify **which party is the TLS endpoint, which data is protected, who can read it after decryption, and where HTTPS's responsibility ends**. That is foundational for choosing authentication, authorization, logging, storage, performance tuning, and service operations.
 
-## 2. HTTPS nằm ở đâu trong cấu trúc trao đổi HTTP?
+## 2. Where Does HTTPS Sit in the HTTP Exchange Stack?
 
-HTTP mô tả request, response, phương thức, URI, header, mã trạng thái và ngữ nghĩa trao đổi. TLS bảo vệ kênh truyền mà các thông điệp đó đi qua. Trong mô hình phổ biến với HTTP/1.1 hoặc HTTP/2, HTTPS thường dùng TLS chạy trên TCP. Với **HTTP/3**, TLS 1.3 được tích hợp vào **QUIC** (thường dùng UDP), thay vì đặt TLS record layer truyền thống trực tiếp trên TCP.
+HTTP defines requests, responses, methods, URIs, headers, status codes, and exchange semantics. TLS protects the transport channel through which those messages travel. In common deployments with HTTP/1.1 or HTTP/2, HTTPS typically uses TLS running over TCP. With **HTTP/3**, TLS 1.3 is integrated into **QUIC** (typically over UDP), rather than placing a traditional TLS record layer directly on top of TCP.
 
 ```mermaid
 flowchart LR
-    C["Ứng dụng gọi API"] -->|Thiết lập kết nối được xác thực| T["TLS / QUIC có TLS 1.3"]
-    T -->|HTTP được bảo vệ trên kết nối| S["Máy chủ HTTPS"]
-    S -->|Giải mã để xử lý| A["Ứng dụng API"]
+    C["API Client Application"] -->|Establish authenticated connection| T["TLS / QUIC with TLS 1.3"]
+    T -->|HTTP protected over connection| S["HTTPS Server"]
+    S -->|Decrypt to process| A["API Application"]
     A -->|HTTP response| S
-    S -->|Dữ liệu phản hồi được mã hóa| T
+    S -->|Encrypted response data| T
     T --> C
 ```
 
-Sơ đồ cho thấy hai việc cần phân biệt: **HTTP quyết định điều gì được trao đổi**; **TLS bảo vệ đường truyền giữa những đầu kết nối đã xác định**. TLS không tự định nghĩa một trường JSON có nghĩa gì, không biết user nào được xem đơn hàng và không quyết định `409 Conflict` có ý nghĩa nghiệp vụ ra sao.
+The diagram highlights two things to separate: **HTTP determines what is exchanged**; **TLS protects the path between identified connection endpoints**. TLS does not define what a JSON field means, does not know which user is allowed to view an order, and does not decide the business meaning of `409 Conflict`.
 
-### 2.1. HTTP và HTTPS nhìn từ một request
+### 2.1. HTTP and HTTPS from the Perspective of a Request
 
-Hai request có thể có cùng nội dung HTTP:
+Two requests can carry identical HTTP content:
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -50,227 +50,227 @@ Accept: application/json
 }
 ```
 
-Nếu truy cập địa chỉ `http://shipping.example.test/v1/shipments` qua một kết nối HTTP không bảo vệ, nội dung HTTP nói trên có thể bị quan sát trên đường truyền. Nếu dùng `https://shipping.example.test/v1/shipments` và TLS được xác minh đúng, nội dung HTTP được bảo vệ trong kết nối TLS **đến đầu cuối TLS tương ứng**.
+If accessed at `http://shipping.example.test/v1/shipments` over an unprotected HTTP connection, that HTTP content can be observed on the wire. If using `https://shipping.example.test/v1/shipments` with properly verified TLS, the HTTP content is protected within the TLS connection **up to the corresponding TLS endpoint**.
 
-Ở mức ứng dụng, bên gọi vẫn có nghĩa vụ gửi đúng schema, mang token hợp lệ, được phân quyền tạo đơn giao và xử lý phản hồi. HTTPS **không tự biến request sai hợp đồng thành request đúng**.
+At the application level, the caller is still obligated to send a valid schema, present a valid token, be authorized to create shipments, and handle the response. HTTPS **does not turn a contract-invalid request into a valid one**.
 
-### 2.2. Cổng, địa chỉ và giao thức
+### 2.2. Ports, Addresses, and Protocols
 
-URL `https://` yêu cầu client thực hiện trao đổi qua HTTPS. Cổng mặc định thường là **443**, còn HTTP không mã hóa thường sử dụng cổng **80**; thực tế có thể cấu hình cổng khác. **Số cổng không chứng minh một kết nối đã dùng TLS**: dịch vụ trên cổng 443 phải thực sự thực hiện giao thức TLS phù hợp và được client xác minh.
+An `https://` URL instructs the client to communicate via HTTPS. The default port is usually **443**, whereas unencrypted HTTP typically uses port **80**; other ports can be configured in practice. **A port number does not prove a connection uses TLS**: the service on port 443 must actually run the appropriate TLS protocol and be verified by the client.
 
-Không nên suy ra “đã ở mạng nội bộ” hoặc “đã mở qua VPN” thì HTTPS không cần thiết. TLS giải quyết một phần rủi ro khác với phân đoạn mạng và VPN; nhiều hệ thống dùng cả các cơ chế này.
+Do not conclude that "being on an internal network" or "going over a VPN" makes HTTPS unnecessary. TLS addresses a different set of risks than network segmentation and VPNs; many systems use both.
 
-## 3. TLS tạo kênh bảo vệ như thế nào?
+## 3. How Does TLS Establish a Protected Channel?
 
-Khi client kết nối bằng HTTPS, quá trình thiết lập kênh bảo vệ diễn ra trước khi ứng dụng có thể trao đổi phần lớn nội dung HTTP một cách an toàn. Trong mô hình cơ bản:
+When a client connects over HTTPS, establishing the protected channel takes place before the application can securely exchange most HTTP content. In the basic model:
 
-1. **Client liên hệ máy chủ** và đề xuất các thông số giao thức được hỗ trợ, ví dụ phiên bản TLS và nhóm thuật toán.
-2. **Máy chủ gửi thông tin xác thực**, thông thường là chuỗi chứng chỉ X.509 chứng minh quyền sử dụng tên miền dự kiến, cùng những thông tin phục vụ bắt tay.
-3. **Client xác minh máy chủ**, gồm danh tính hostname, chuỗi tin cậy, thời hạn và các yêu cầu kiểm tra khác do triển khai, chính sách quyết định. Nếu không đạt, kết nối phải bị từ chối.
-4. **Hai phía thiết lập khóa phiên**, trong TLS hiện đại thường thông qua trao đổi khóa tạm thời và cơ chế xác thực bắt tay.
-5. **Dữ liệu ứng dụng được bảo vệ** bằng khóa phiên và cơ chế mã hóa có xác thực, giúp giữ bí mật và phát hiện thay đổi trái phép.
+1. **The client contacts the server** and proposes supported protocol parameters, such as TLS version and cipher suites.
+2. **The server sends authentication credentials**, typically an X.509 certificate chain proving authority over the intended domain, along with handshake data.
+3. **The client verifies the server**, including hostname identity, trust chain, validity period, and other policy-driven checks. If verification fails, the connection must be rejected.
+4. **Both sides establish session keys**, in modern TLS typically via ephemeral key exchange and authenticated handshake messages.
+5. **Application data is protected** using session keys and authenticated encryption, preserving confidentiality and detecting unauthorized tampering.
 
 ```mermaid
 sequenceDiagram
     participant C as HTTPS Client
     participant S as TLS Server
-    C->>S: ClientHello (tham số, key share...)
-    S-->>C: ServerHello và thông tin bắt tay
-    S-->>C: Chứng chỉ + bằng chứng sở hữu khóa
-    Note over C: Kiểm tra hostname, chuỗi tin cậy, chính sách TLS
-    C-->>S: Hoàn tất bắt tay được bảo vệ
-    C->>S: HTTP request qua kênh đã bảo vệ
-    S-->>C: HTTP response qua kênh đã bảo vệ
+    C->>S: ClientHello (parameters, key share...)
+    S-->>C: ServerHello and handshake info
+    S-->>C: Certificate + proof of key possession
+    Note over C: Verify hostname, trust chain, TLS policy
+    C-->>S: Complete protected handshake
+    C->>S: HTTP request over protected channel
+    S-->>C: HTTP response over protected channel
 ```
 
-Sơ đồ mô tả **luồng khái niệm của một bắt tay TLS hiện đại**, không phải đầy đủ mọi bản tin của TLS 1.2, TLS 1.3 hay QUIC. Chi tiết về thời điểm mã hóa từng bản tin, tiếp tục phiên và xác thực client tùy phiên bản/giao thức.
+The diagram shows the **conceptual flow of a modern TLS handshake**, not every single message of TLS 1.2, TLS 1.3, or QUIC. Details of when each message is encrypted, session resumption, and client authentication depend on the version and protocol.
 
-### 3.1. Vai trò của chứng chỉ số
+### 3.1. The Role of Digital Certificates
 
-Chứng chỉ máy chủ thường chứa khóa công khai, tên miền được chứng nhận và thông tin về tổ chức cấp chứng chỉ (CA). Client kiểm tra tính hợp lệ của chuỗi chứng chỉ tới một gốc tin cậy phù hợp và xác minh **hostname** muốn truy cập có nằm trong các danh tính của chứng chỉ.
+A server certificate typically contains a public key, certified domain names, and information about the Certificate Authority (CA). The client validates the certificate chain up to an appropriate trust root and verifies that the **hostname** it intends to reach matches one of the identities in the certificate.
 
-Ví dụ, client gọi `https://shipping.example.test` phải xác minh chứng chỉ phù hợp với `shipping.example.test`. Chứng chỉ hợp lệ cho một tên miền khác **không đủ** để xác thực endpoint này. Việc client kiểm tra cũng có thể bao gồm chính sách về thời hạn, thuật toán, mục đích sử dụng, thu hồi chứng chỉ hoặc những ràng buộc khác.
+For example, a client calling `https://shipping.example.test` must verify a certificate valid for `shipping.example.test`. A certificate valid for a different domain is **not sufficient** to authenticate this endpoint. Client verification may also enforce policies on expiration, algorithms, key usage, certificate revocation, or other constraints.
 
-**Có chứng chỉ hợp lệ không chứng minh mọi nội dung của API là đúng sự thật hoặc doanh nghiệp đứng sau là đáng tin cho mọi mục đích.** Chứng chỉ giúp xác minh đầu kết nối theo mô hình tin cậy đã thiết lập; các quyết định về sử dụng dịch vụ, hợp đồng kinh doanh và phân quyền nghiệp vụ phải được đánh giá riêng.
+**Having a valid certificate does not prove all API content is truthful or that the business behind it is trustworthy for every purpose.** A certificate verifies the connection endpoint under an established trust model; decisions about service usage, business agreements, and authorization must be evaluated separately.
 
-Một sai lầm nguy hiểm là đặt client ở chế độ bỏ qua kiểm tra chứng chỉ, bỏ qua hostname hoặc chấp nhận mọi chứng chỉ vì môi trường kiểm thử gặp lỗi TLS. Cách này **loại bỏ một phần bảo đảm quan trọng của HTTPS** và có thể khiến client kết nối nhầm máy chủ do kẻ tấn công kiểm soát.
+A dangerous mistake is configuring clients to skip certificate validation, disable hostname verification, or accept any certificate because a test environment hit a TLS error. Doing so **strips away a vital guarantee of HTTPS** and can allow the client to connect unknowingly to an attacker-controlled server.
 
-### 3.2. Khóa công khai và khóa phiên làm việc khác nhau
+### 3.2. Public Keys and Working Session Keys Differ
 
-Ở TLS hiện đại, chứng chỉ và khóa riêng tương ứng giúp **xác thực máy chủ** trong quá trình bắt tay. Sau đó dữ liệu HTTP thường được mã hóa bằng **khóa đối xứng của phiên**, hiệu quả hơn cho truyền dữ liệu lớn. Không nên hiểu máy chủ dùng khóa công khai trong chứng chỉ để “mã hóa từng byte JSON”.
+In modern TLS, the certificate and its corresponding private key serve to **authenticate the server** during the handshake. Afterward, HTTP data is encrypted using **symmetric session keys**, which are far more efficient for bulk transfer. Do not think the server uses the certificate's public key to "encrypt every byte of JSON".
 
-Những bộ thuật toán hiện đại sử dụng trao đổi khóa tạm thời, tạo đặc tính **forward secrecy** khi cấu hình đúng: việc khóa dài hạn của máy chủ bị lộ về sau không tự động cho phép giải mã tất cả phiên đã ghi lại trước đó. Đây không phải lời cam kết rằng dữ liệu đã lưu ở máy chủ, log hoặc bộ nhớ của client sẽ không bị lộ.
+Modern cipher suites use ephemeral key exchange, providing **forward secrecy** when properly configured: later compromise of the server's long-term key does not automatically allow decrypting previously recorded sessions. This is not a guarantee that data already stored on the server, in logs, or in client memory cannot be leaked.
 
-### 3.3. TLS bảo vệ cả hướng request lẫn response
+### 3.3. TLS Protects Both Request and Response Directions
 
-TLS bảo vệ các dữ liệu ứng dụng trao đổi giữa hai đầu kết nối đã được xác thực theo cơ chế của phiên. Nghĩa là body chứa địa chỉ được bảo vệ khi gửi đến server, và body response chứa mã vận đơn cũng được bảo vệ trên đường quay lại. Không cần triển khai một cơ chế riêng chỉ để “mã hóa response HTTP” trên cùng kết nối HTTPS; nhưng nếu ứng dụng yêu cầu bảo vệ dữ liệu **qua nhiều miền trung gian**, có thể cần thiết kế thêm ở lớp ứng dụng.
+TLS protects application data exchanged between two authenticated connection endpoints according to session mechanisms. That means the request body containing a delivery address is protected on its way to the server, and the response body containing a tracking number is protected on its way back. You do not need a separate mechanism just to "encrypt HTTP responses" on the same HTTPS connection; however, if an application needs data protection **across multiple intermediate domains**, additional application-layer protection may be needed.
 
-## 4. Chính xác những thông tin nào được mã hóa?
+## 4. What Information Is Actually Encrypted?
 
-Trong một kết nối HTTPS đã thiết lập, các thành phần HTTP như **method, path, query string, header HTTP (gồm `Authorization`, `Cookie`, `Host` khi có) và body** đều được truyền như dữ liệu ứng dụng được TLS bảo vệ. Tuy nhiên, không phải mọi thông tin mạng hoặc metadata phục vụ thiết lập kết nối đều được che.
+Once an HTTPS connection is established, HTTP components such as **method, path, query string, HTTP headers (including `Authorization`, `Cookie`, and `Host` when present), and body** are transmitted as TLS-protected application data. However, not all network information or connection-setup metadata is hidden.
 
-| Thông tin | Trên đường truyền HTTPS | Giới hạn cần nhớ |
+| Information | On the HTTPS Wire | Limits to Remember |
 | --- | --- | --- |
-| Method: `GET`, `POST`, ... | Được bảo vệ trong nội dung HTTP | Đầu cuối TLS có thể đọc và ghi log |
-| URL path: `/v1/orders/ORD-5831` | Được bảo vệ trong HTTP | Browser history, server log, proxy đã giải mã có thể lưu |
-| Query: `?customerId=...` | Được bảo vệ trên kết nối TLS | Có thể lộ qua lịch sử truy cập, log hoặc cơ chế chia sẻ URL khác |
-| Header `Authorization` | Được bảo vệ khi đang truyền trên kết nối TLS | Token vẫn có thể lộ tại client, gateway, log hoặc sau khi giải mã |
-| Header `Cookie` và body JSON | Được bảo vệ trong nội dung HTTP | Endpoint nhận sẽ xử lý dữ liệu đã giải mã |
-| Tên miền máy chủ | Có thể xuất hiện trong DNS, TLS SNI hoặc metadata khác | **Không mặc định được giấu**; ECH hoặc DNS mã hóa chỉ bảo vệ một số trường hợp nếu được hỗ trợ/cấu hình |
-| Địa chỉ IP đích/nguồn | Cần cho định tuyến; thường quan sát được trên mạng | HTTPS không ẩn IP của các đầu kết nối mạng |
-| Thời gian, số lượng, kích thước gói | Có thể quan sát một phần | Phân tích lưu lượng vẫn có thể suy ra đặc điểm sử dụng |
-| Dữ liệu ở máy chủ sau khi giải mã | Không thuộc phạm vi bảo vệ của kết nối TLS đó | Cần phân quyền, kiểm soát lưu trữ/log và bảo vệ kết nối kế tiếp |
+| Method: `GET`, `POST`, ... | Protected within HTTP content | TLS endpoint can read and log it |
+| URL path: `/v1/orders/ORD-5831` | Protected within HTTP | Browser history, server logs, or decrypting proxies may store it |
+| Query: `?customerId=...` | Protected on the TLS connection | Can leak via access history, logs, or URL sharing mechanisms |
+| `Authorization` header | Protected while in transit on TLS | Tokens can still leak at client, gateway, logs, or after decryption |
+| `Cookie` header and JSON body | Protected within HTTP content | Receiving endpoint processes the decrypted data |
+| Server domain name | May appear in DNS, TLS SNI, or other metadata | **Not hidden by default**; ECH or encrypted DNS only protect specific cases if supported/configured |
+| Source/destination IP addresses | Needed for routing; usually observable on the network | HTTPS does not hide network endpoint IPs |
+| Timing, count, packet sizes | Partially observable | Traffic analysis can still infer usage patterns |
+| Data on server after decryption | Outside the scope of that TLS connection | Requires authorization, storage/log controls, and protection for subsequent hops |
 
-### 4.1. Path và query được mã hóa, nhưng vẫn không nên chứa bí mật
+### 4.1. Path and Query Are Encrypted, Yet Still Should Not Hold Secrets
 
-Ví dụ:
+Example:
 
 ```text
 https://api.example.test/v1/reset-password?token=secret-value
 ```
 
-Token trong URL không bị “hiển thị công khai trên dây mạng” chỉ vì nó là query string khi dùng HTTPS hợp lệ. Tuy nhiên, URL có thể bị lưu trong lịch sử trình duyệt, log truy cập, hệ thống phân tích, ảnh chụp màn hình, bản sao link hoặc thông tin tham chiếu trong những điều kiện nhất định. Vì vậy, **không đưa access token hay bí mật sử dụng dài hạn vào path/query** chỉ vì HTTPS có mã hóa.
+A token in a URL is not "broadcast in plaintext on the wire" merely because it is in the query string when using valid HTTPS. However, URLs can be stored in browser history, access logs, analytics systems, screenshots, copied links, or referrer headers under certain conditions. Therefore, **do not place access tokens or long-lived secrets in the path or query** just because HTTPS encrypts the connection.
 
-Khi API dùng bearer token, cách phổ biến là truyền qua `Authorization: Bearer <token>` và bảo vệ cách tạo, lưu, thu hồi token. HTTPS bảo vệ token **đang truyền trên kênh**, còn quản lý vòng đời token là trách nhiệm riêng.
+When an API uses bearer tokens, the common practice is passing them in `Authorization: Bearer <token>` and protecting how tokens are issued, stored, and revoked. HTTPS protects the token **while in transit on the channel**, whereas token lifecycle management is a separate responsibility.
 
-### 4.2. HTTP header có được mã hóa không?
+### 4.2. Are HTTP Headers Encrypted?
 
-Trong HTTPS, **header HTTP** cũng nằm trong nội dung được TLS bảo vệ. Điều dễ gây nhầm là **header HTTP** khác các trường **bắt tay TLS**, thông tin **DNS**, **IP** và metadata giao vận. Server Name Indication (SNI) trong các thiết lập TLS thông thường có thể cho biết tên miền đích trước khi nội dung HTTP được gửi. **Encrypted ClientHello (ECH)** có thể giúp bảo vệ một phần thông tin ClientHello khi cả hạ tầng và client hỗ trợ, nhưng không có nghĩa kết nối HTTPS bất kỳ đều tự động che mọi metadata.
+In HTTPS, **HTTP headers** are inside the TLS-protected content. A common confusion is conflating **HTTP headers** with **TLS handshake fields**, **DNS**, **IP**, and transport metadata. Server Name Indication (SNI) in standard TLS setups may reveal the target domain name before HTTP content is sent. **Encrypted ClientHello (ECH)** can help protect parts of ClientHello when both infrastructure and client support it, but that does not mean any arbitrary HTTPS connection automatically hides all metadata.
 
-### 4.3. HTTPS không phải công cụ giấu danh tính truy cập
+### 4.3. HTTPS Is Not an Anonymity Tool
 
-Một nhà quan sát mạng có thể vẫn biết một thiết bị đang liên lạc với một địa chỉ IP, thời điểm và lưu lượng dữ liệu ước lượng. Dữ liệu DNS có thể bị quan sát nếu dùng phương thức phân giải không mã hóa. Vì vậy, không nên quảng bá API chỉ dùng HTTPS như một kênh “ẩn hoàn toàn điểm đến” hoặc bảo vệ quyền riêng tư toàn diện.
+A network observer can still see that a device is communicating with an IP address, when, and roughly how much data is flowing. DNS lookups can be observed if unencrypted resolution is used. Therefore, an HTTPS-only API should not be marketed as "completely hiding the destination" or providing total privacy protection.
 
-## 5. Ranh giới quan trọng nhất: TLS kết thúc ở đâu?
+## 5. The Most Important Boundary: Where Does TLS Terminate?
 
-Nhiều hệ thống không để client kết nối TLS trực tiếp tới ứng dụng nghiệp vụ cuối cùng. Kết nối thường đi qua CDN, reverse proxy, load balancer hoặc API gateway. Những thành phần này có thể **kết thúc TLS (TLS termination)**: xác minh/giải mã dữ liệu để định tuyến, áp dụng chính sách hoặc ghi nhận chỉ số, sau đó tạo **một kết nối khác** đến dịch vụ bên trong.
+Many systems do not let clients connect via TLS directly to the final business application. Traffic commonly passes through a CDN, reverse proxy, load balancer, or API gateway. These components may perform **TLS termination**: verifying/decrypting data to route, apply policies, or record metrics, then opening **another connection** to an internal service.
 
 ```mermaid
 flowchart LR
-    C["Ứng dụng đối tác"] -->|"HTTPS: TLS #1"| G["API Gateway<br/>kết thúc TLS #1"]
-    G -->|"HTTPS: TLS #2"| S["Shipment Service<br/>kết thúc TLS #2"]
-    S -->|"Kết nối DB được bảo vệ riêng"| D[("Cơ sở dữ liệu")]
-    Note["Gateway có thể đọc HTTP đã giải mã để kiểm tra token, định tuyến, log"]
+    C["Partner Application"] -->|"HTTPS: TLS #1"| G["API Gateway<br/>terminates TLS #1"]
+    G -->|"HTTPS: TLS #2"| S["Shipment Service<br/>terminates TLS #2"]
+    S -->|"Separately protected DB connection"| D[("Database")]
+    Note["Gateway can read decrypted HTTP to validate tokens, route, and log"]
     G -.-> Note
 ```
 
-Ở kiến trúc trên, đây là **hai kết nối TLS độc lập**. TLS #1 bảo vệ dữ liệu giữa client và gateway. TLS #2 bảo vệ dữ liệu giữa gateway và dịch vụ. Gateway là một đầu cuối tin cậy cần được đưa vào mô hình rủi ro; nó **có khả năng nhìn thấy nội dung HTTP** khi giải mã. Dịch vụ có thể tiếp tục cần kiểm tra quyền trên từng đơn/kiện hàng vì gateway không nhất thiết có đủ ngữ cảnh nghiệp vụ.
+In this architecture, there are **two independent TLS connections**. TLS #1 protects data between the client and the gateway. TLS #2 protects data between the gateway and the service. The gateway is a trusted endpoint that must be included in the threat model; it **has visibility into the HTTP content** upon decryption. The service may still need per-order/per-shipment authorization checks because the gateway does not necessarily have full business context.
 
-### 5.1. Mã hóa chặng đầu không bảo vệ tự động chặng tiếp theo
+### 5.1. First-Hop Encryption Does Not Automatically Protect Subsequent Hops
 
-Nếu gateway nhận HTTPS từ bên ngoài nhưng gọi backend bằng HTTP thuần trên mạng nội bộ, HTTPS phía ngoài **không tự bảo vệ** dữ liệu trên chặng gateway → backend. Trong những trường hợp cụ thể, tổ chức có thể chấp nhận thiết kế riêng theo mô hình đe dọa, nhưng phải **nhận diện ranh giới và đánh giá rủi ro rõ ràng** thay vì nói cả luồng “đã dùng HTTPS” một cách chung chung.
+If a gateway receives HTTPS from outside yet calls the backend over plain HTTP on an internal network, outer HTTPS **does not protect** data on the gateway → backend hop. Under specific threat models an organization might accept a tailored design, but it must **identify boundaries and assess risks explicitly** instead of claiming broadly that the whole flow "uses HTTPS".
 
-Nếu gateway chuyển request qua HTTPS tới backend, cần xác minh danh tính backend và cấu hình TLS đúng cho chặng đó. “Re-encryption” bảo vệ đường truyền mới, nhưng gateway vẫn có thể nhìn được dữ liệu tại điểm chuyển tiếp; nó **không tạo mã hóa đầu cuối từ client đến ứng dụng cuối**.
+If the gateway forwards requests over HTTPS to the backend, it must verify the backend's identity and configure TLS properly for that hop. "Re-encryption" protects the new link, yet the gateway can still inspect data at the forwarding point; it **does not create end-to-end encryption from client to final application**.
 
-### 5.2. TLS giữa ứng dụng và cơ sở dữ liệu
+### 5.2. TLS Between Application and Database
 
-HTTPS chỉ mô tả HTTP qua TLS. Kết nối từ ứng dụng tới cơ sở dữ liệu, queue hoặc một giao thức khác có thể dùng TLS theo cách tương ứng của giao thức đó, nhưng **không gọi mọi kết nối mã hóa là HTTPS**. Nếu dịch vụ đã giải mã nội dung HTTP rồi ghi vào cơ sở dữ liệu, cần thiết kế riêng cho quyền DB, mã hóa dữ liệu khi lưu, sao lưu và quản lý khóa.
+HTTPS only describes HTTP over TLS. Connections from an application to a database, message queue, or another protocol may use TLS according to that protocol's mechanisms, but **not every encrypted connection should be called HTTPS**. Once a service decrypts HTTP content and writes it to a database, separate design is needed for DB permissions, encryption at rest, backups, and key management.
 
-### 5.3. Ai có thể xem dữ liệu tại gateway?
+### 5.3. Who Can See Data at the Gateway?
 
-Vì gateway có thể nhìn thấy header, query và body đã giải mã, người quản trị cấu hình gateway, hệ thống log hoặc công cụ giám sát có thể tiếp cận dữ liệu nếu các quyền và chính sách không đủ chặt. Những kiểm soát cần cân nhắc là: phân quyền cấu hình, không ghi token thô, che trường nhạy cảm, giới hạn lưu log, bảo vệ log và kiểm toán quyền truy cập.
+Because the gateway can see decrypted headers, queries, and bodies, gateway configuration admins, logging systems, or monitoring tools can access sensitive data if permissions and policies are lax. Controls to consider include: configuration RBAC, never logging raw tokens, masking sensitive fields, limiting log retention, securing logs, and auditing access.
 
-Khi bên cung cấp dùng CDN hoặc gateway của bên thứ ba, phạm vi chia sẻ và trách nhiệm quản lý dữ liệu của thành phần trung gian là một phần quan trọng khi xác định hợp đồng tích hợp.
+When a provider uses a third-party CDN or gateway, the intermediary's data visibility and governance responsibilities are an important part of defining the integration contract.
 
-## 6. HTTPS bảo vệ điều gì và không bảo vệ điều gì?
+## 6. What Does HTTPS Protect, and What Does It Not?
 
-| Rủi ro hoặc yêu cầu | HTTPS/TLS giúp gì? | Cần làm thêm |
+| Risk or Requirement | How Does HTTPS/TLS Help? | What Else Is Needed? |
 | --- | --- | --- |
-| Kẻ quan sát mạng đọc body chứa địa chỉ giao hàng | Bảo vệ bí mật dữ liệu giữa hai đầu TLS khi kết nối hợp lệ | Bảo vệ endpoint và các chặng tiếp theo |
-| Kẻ trung gian sửa HTTP request khi truyền | TLS có cơ chế toàn vẹn giúp phát hiện thay đổi trái phép | Kiểm tra schema, ngữ nghĩa và quyền tại server |
-| Client kết nối nhầm máy chủ giả mạo | Xác minh chứng chỉ/hostname giúp phát hiện | Bảo vệ CA trust, cấu hình và không bỏ xác minh TLS |
-| User A đọc đơn hàng của user B | **Không giải quyết** | Xác thực ứng dụng/người dùng và phân quyền theo tài nguyên |
-| API nhận `quantity` âm hoặc JSON sai | **Không giải quyết** | Validation cấu trúc và nghiệp vụ |
-| Server ghi nguyên token hoặc dữ liệu cá nhân vào log | **Không giải quyết** | Kiểm soát logging và dữ liệu lưu trữ |
-| Server hoặc client bị chiếm quyền | Không ngăn bên đã kiểm soát endpoint đọc dữ liệu tại endpoint | Bảo vệ hệ điều hành, ứng dụng, bí mật, quyền và quan sát |
-| Client gặp timeout sau lệnh tạo thanh toán | Không chứng minh lệnh chưa chạy | Idempotency, truy vấn trạng thái, quy tắc retry |
-| Đối tác gửi dữ liệu nghiệp vụ sai nhưng kết nối HTTPS hợp lệ | Không chứng minh dữ liệu đúng | Kiểm chứng nguồn dữ liệu, quyền, trạng thái và bất biến nghiệp vụ |
-| API chậm, trả 503 hoặc quá tải | HTTPS không bảo đảm SLA hay khả năng sẵn sàng | Timeout, rate limit, monitoring, capacity và thiết kế phục hồi |
+| Network eavesdropper reading body containing delivery address | Protects data confidentiality between the two TLS endpoints when properly connected | Protect endpoints and subsequent hops |
+| Man-in-the-middle modifying HTTP request in transit | TLS integrity mechanisms detect unauthorized changes | Validate schema, semantics, and permissions on the server |
+| Client connecting to an impostor server | Certificate/hostname verification detects it | Protect CA trust, configuration, and never disable TLS verification |
+| User A reading User B's order | **Does not solve** | Application/user authentication and resource-level authorization |
+| API receiving negative `quantity` or invalid JSON | **Does not solve** | Structural and business validation |
+| Server writing raw tokens or personal data into logs | **Does not solve** | Logging controls and data-at-rest governance |
+| Server or client compromised | Does not stop a party controlling an endpoint from reading data there | OS, application, secret, access, and observability security |
+| Client timing out after a create-payment call | Does not prove the command did not run | Idempotency, status lookup, retry rules |
+| Partner sending wrong business data over valid HTTPS | Does not prove data is valid | Source verification, permissions, state checks, and business invariants |
+| API slow, returning 503, or overloaded | HTTPS does not guarantee SLA or availability | Timeouts, rate limits, monitoring, capacity, and resilience design |
 
-### 6.1. Xác thực server khác xác thực người dùng
+### 6.1. Server Authentication Differs from User Authentication
 
-Với HTTPS phổ biến, **client xác minh danh tính server** thông qua TLS và chứng chỉ. Điều đó không nói server đã biết người đang gọi API là ai. API vẫn thường cần access token, cookie phiên hoặc cơ chế xác thực phù hợp. Sau khi xác thực, server còn cần phân quyền theo **đối tượng và thao tác**.
+In standard HTTPS, the **client verifies the server's identity** via TLS and certificates. That does not mean the server knows who is calling the API. APIs still typically require access tokens, session cookies, or an appropriate authentication scheme. After authentication, the server must also enforce authorization per **object and operation**.
 
-Ví dụ: token hợp lệ có scope `orders:read` vẫn chưa đủ để đọc `/v1/orders/ORD-5831` nếu đơn thuộc người khác. Đây là lỗi **phân quyền cấp tài nguyên**; TLS vẫn có thể hoạt động hoàn toàn đúng trong khi API tiết lộ dữ liệu trái phép.
+For example, a valid token with scope `orders:read` is still insufficient to read `/v1/orders/ORD-5831` if that order belongs to someone else. That is a **resource-level authorization** bug; TLS can be working flawlessly while the API leaks unauthorized data.
 
-### 6.2. HTTPS không bảo đảm tính đúng đắn nghiệp vụ
+### 6.2. HTTPS Does Not Guarantee Business Correctness
 
-Nếu client gửi `amount: 100000` nhưng bên gọi hiểu đơn vị là VND còn bên nhận hiểu là xu, TLS chỉ bảo đảm những byte đó không bị thay đổi trái phép trên đường truyền. Hợp đồng API phải xác định loại tiền, đơn vị, quy tắc tính và thông điệp lỗi. Mã hóa không sửa được **sự khác biệt ngữ nghĩa** giữa hai hệ thống.
+If a client sends `amount: 100000` assuming VND while the receiver assumes cents/xu, TLS only guarantees those bytes were not tampered with in transit. The API contract must define currency, units, calculation rules, and error messages. Encryption cannot fix **semantic mismatches** between two systems.
 
-### 6.3. HTTPS không giải quyết phát lại yêu cầu nghiệp vụ
+### 6.3. HTTPS Does Not Solve Business Request Replay
 
-Một kết nối HTTPS được thiết lập đúng không làm cho `POST /payments` mặc nhiên idempotent. Client có thể gửi lại do timeout, hoặc một bên có quyền có thể phát hành hai request riêng biệt có cùng nội dung. Nếu thao tác có tác dụng phụ, hợp đồng cần cơ chế **idempotency key**, kiểm tra trạng thái hoặc chống trùng theo nghiệp vụ. Với TLS 1.3, các trường hợp dùng **0-RTT early data** cũng có cân nhắc riêng về khả năng phát lại; không nên cho phép các thao tác ghi không an toàn được xử lý ở 0-RTT khi chưa có thiết kế kiểm soát phù hợp.
+A properly established HTTPS connection does not make `POST /payments` idempotent by default. A client may retry after a timeout, or an authorized caller may issue two separate requests with identical content. For operations with side effects, the contract needs an **idempotency key**, state checks, or business deduplication. In TLS 1.3, scenarios using **0-RTT early data** also carry replay considerations; unsafe write operations should not be processed in 0-RTT without appropriate replay-mitigation controls.
 
-## 7. mTLS bổ sung gì trong tích hợp giữa các hệ thống?
+## 7. What Does mTLS Add in System-to-System Integration?
 
-**Mutual TLS (mTLS)** là mô hình TLS hai chiều, trong đó **máy chủ cũng yêu cầu và xác minh chứng chỉ của client** theo chính sách tin cậy. Nó thường hữu ích cho giao tiếp dịch vụ–dịch vụ hoặc tích hợp đối tác cần định danh workload/ứng dụng ở lớp kết nối.
+**Mutual TLS (mTLS)** is a bidirectional TLS model in which **the server also requests and verifies the client's certificate** according to trust policy. It is especially useful for service-to-service communication or partner integrations requiring workload/application identity at the connection layer.
 
 ```mermaid
 sequenceDiagram
-    participant C as Ứng dụng đối tác
+    participant C as Partner Application
     participant S as API Gateway
-    C->>S: Bắt tay TLS
-    S-->>C: Chứng chỉ máy chủ
-    Note over C: Xác minh danh tính gateway
-    S->>C: Yêu cầu chứng chỉ client
-    C-->>S: Chứng chỉ và chứng minh sở hữu khóa
-    Note over S: Xác minh danh tính ứng dụng đối tác
-    C->>S: HTTP request trên kết nối mTLS
-    S-->>C: HTTP response được bảo vệ
+    C->>S: TLS Handshake
+    S-->>C: Server certificate
+    Note over C: Verify gateway identity
+    S->>C: Request client certificate
+    C-->>S: Certificate and proof of key possession
+    Note over S: Verify partner application identity
+    C->>S: HTTP request over mTLS connection
+    S-->>C: Protected HTTP response
 ```
 
-Đây là mô hình minh họa; trình tự và vị trí bản tin cụ thể phụ thuộc phiên bản TLS và cấu hình.
+This is an illustrative model; exact message sequencing and placement depend on TLS version and configuration.
 
-| Câu hỏi | TLS một chiều phổ biến | mTLS |
+| Question | Standard One-Way TLS | mTLS |
 | --- | --- | --- |
-| Client xác minh server? | Có, khi triển khai đúng | Có |
-| Server xác minh chứng chỉ client ở lớp TLS? | Thường không bắt buộc | Có |
-| Có thể phân biệt ứng dụng đối tác theo danh tính chứng chỉ? | Không tự động | Có, khi mapping chứng chỉ/danh tính được thiết kế |
-| Tự cho phép đọc mọi đơn của đối tác? | Không | **Không** |
-| Có thay thế access token và phân quyền nghiệp vụ? | Không | Không mặc nhiên; có thể kết hợp tùy thiết kế |
+| Does the client verify the server? | Yes, when implemented properly | Yes |
+| Does the server verify a client certificate at the TLS layer? | Usually not required | Yes |
+| Can partner apps be distinguished by certificate identity? | Not automatically | Yes, when certificate/identity mapping is designed |
+| Automatically authorizes reading all partner orders? | No | **No** |
+| Replaces access tokens and business authorization? | No | Not by default; can be combined depending on design |
 
-Chứng chỉ client xác minh một **danh tính kết nối hoặc workload**, nhưng server vẫn phải quyết định chứng chỉ đó có được phép gọi thao tác nào, đọc kiện hàng nào và trong thời hạn nào. Quản lý mTLS còn đòi hỏi quy trình cấp, luân chuyển, thu hồi chứng chỉ và xử lý sự cố khi danh tính bị lộ.
+A client certificate verifies a **connection or workload identity**, yet the server must still decide which operations that certificate may call, which shipments it may read, and within what time window. Managing mTLS also requires processes for certificate issuance, rotation, revocation, and incident response if an identity is compromised.
 
-Nếu mTLS chỉ được thiết lập giữa client và gateway, backend cần được truyền thông tin danh tính đã kiểm chứng qua một **kênh nội bộ đáng tin và được bảo vệ**. Không nên tin bất kỳ header `X-Client-Identity` nào do client bên ngoài tự gửi; gateway phải có cơ chế loại bỏ/ghi đè và backend phải xác minh nguồn tin cậy.
+If mTLS is terminated at a gateway, the backend must receive verified identity information over a **trusted, protected internal channel**. Never trust an arbitrary `X-Client-Identity` header sent directly by an external client; the gateway must strip/overwrite it and the backend must verify the trusted source.
 
-## 8. Những lỗi cấu hình làm suy yếu HTTPS
+## 8. Configuration Mistakes That Weaken HTTPS
 
-### 8.1. Chuyển hướng từ HTTP sang HTTPS không thay thế việc gọi HTTPS trực tiếp
+### 8.1. Redirecting HTTP to HTTPS Does Not Replace Calling HTTPS Directly
 
-Một website có thể trả redirect từ `http://...` sang `https://...`. Tuy nhiên, lần kết nối HTTP ban đầu không được TLS bảo vệ; kẻ kiểm soát mạng có thể can thiệp vào đoạn trước khi redirect trong một số mô hình tấn công. Với API, client nên **cấu hình URL `https://` ngay từ đầu** và không gửi bí mật vào địa chỉ HTTP.
+A website might return a redirect from `http://...` to `https://...`. However, the initial HTTP connection is unprotected by TLS; a network attacker could intercept it before the redirect under certain attack models. For APIs, clients should **configure `https://` URLs from the start** and never send secrets to an HTTP address.
 
-**HSTS (HTTP Strict Transport Security)** giúp các user agent có hỗ trợ ghi nhớ chính sách chỉ dùng HTTPS cho hostname sau khi nhận được HSTS hợp lệ qua HTTPS; danh sách preload có thể bổ sung bảo vệ trước lần truy cập đầu nếu domain tham gia. HSTS là biện pháp hữu ích cho trình duyệt nhưng không nên mặc định mọi HTTP client trong tích hợp server–server đều có hành vi HSTS giống trình duyệt.
+**HSTS (HTTP Strict Transport Security)** helps supporting user agents remember an HTTPS-only policy for a hostname after receiving a valid HSTS header over HTTPS; preload lists can add protection before the first visit if a domain participates. HSTS is a valuable browser safeguard, but do not assume every HTTP client in server-to-server integrations implements browser-like HSTS behavior.
 
-### 8.2. Chấp nhận chứng chỉ không hợp lệ
+### 8.2. Accepting Invalid Certificates
 
-Một lời gọi thất bại vì chứng chỉ hết hạn, sai hostname hoặc không được tin cậy phải được xem là lỗi xác minh danh tính cần điều tra. Không đặt tùy chọn kiểu “ignore TLS errors” hoặc tắt hostname verification trong client sản xuất. Hãy kiểm tra chain, SAN/hostname, thời gian hệ thống, trust store, chứng chỉ trung gian và cách dịch vụ được triển khai.
+A call failing due to an expired certificate, hostname mismatch, or untrusted CA must be treated as an identity verification error to investigate. Do not enable "ignore TLS errors" or disable hostname verification in production clients. Check the chain, SAN/hostname, system clock, trust store, intermediate certificates, and service deployment.
 
-### 8.3. Trộn nội dung hoặc chuyển dữ liệu ra endpoint khác
+### 8.3. Mixed Content or Forwarding Data to Other Endpoints
 
-Một trang HTTPS gọi tài nguyên qua HTTP có thể bị trình duyệt chặn như **mixed content**, hoặc tạo rủi ro khi phần dữ liệu không được bảo vệ. Với API gọi nhiều dịch vụ, chỉ cấu hình HTTPS cho điểm vào ngoài cùng là chưa đủ: phải xác định từng chặng và nơi kết thúc TLS.
+An HTTPS page loading resources over HTTP can be blocked by browsers as **mixed content**, or create risk when parts of the data are unprotected. For APIs calling multiple services, configuring HTTPS only at the outermost ingress is not enough: every hop and TLS termination point must be accounted for.
 
-### 8.4. Cấu hình phiên bản và thuật toán lỗi thời
+### 8.4. Outdated Versions and Cipher Configurations
 
-Việc dùng TLS với cấu hình lỗi thời hoặc chứng chỉ, khóa yếu có thể làm giảm khả năng bảo vệ. Nên ưu tiên các phiên bản và bộ thuật toán được chính sách an toàn hiện hành của tổ chức cho phép, kiểm soát quản lý khóa, vòng đời chứng chỉ và tương thích client. **Không đổi cấu hình bảo mật để hỗ trợ một client cũ theo cách hạ thấp an toàn cho toàn bộ hệ thống** mà chưa đánh giá rủi ro, phạm vi và phương án nâng cấp.
+Using TLS with outdated configurations or weak certificates/keys can weaken protection. Prefer TLS versions and cipher suites permitted by your organization's current security policy, and manage keys, certificate lifecycles, and client compatibility carefully. **Do not weaken security settings to accommodate one legacy client in a way that degrades safety across the entire system** without evaluating risk, scope, and an upgrade path.
 
-## 9. Thiết kế hợp đồng API khi có HTTPS
+## 9. Designing an API Contract with HTTPS
 
-Một API được công bố là “sử dụng HTTPS” cần có những ràng buộc cụ thể để bên tiêu thụ tích hợp đúng. Ví dụ cho API tạo giao hàng:
+An API published as "using HTTPS" needs concrete constraints so consumers integrate properly. Example for a shipment creation API:
 
-| Nội dung trong hợp đồng | Quy tắc minh họa |
+| Contract Element | Illustrative Rule |
 | --- | --- |
-| Địa chỉ công bố | `https://shipping.example.test/v1/shipments` |
-| Vận chuyển | Chỉ hỗ trợ HTTPS; từ chối kênh không bảo vệ theo chính sách |
-| Danh tính server | Chứng chỉ phải hợp lệ với hostname mà client truy cập |
-| Xác thực ứng dụng | Bearer token với audience/scope phù hợp; nếu áp dụng mTLS phải mô tả thêm danh tính client |
-| Phân quyền | Token chỉ được tạo giao hàng thuộc phạm vi của ứng dụng đối tác |
-| Dữ liệu trao đổi | Request và response JSON theo schema, có quy tắc đối với trường cá nhân |
-| Dữ liệu nhạy cảm | Không ghi token thô; giới hạn trường trong log, thời hạn lưu và bên được xem |
-| Proxy/gateway | Chỉ rõ thành phần xử lý dữ liệu đã giải mã và bảo vệ các chặng nội bộ cần thiết |
-| Retry | Quy tắc timeout và idempotency để không tạo giao hàng trùng khi mất phản hồi |
-| Tính tương thích | Có kế hoạch khi thay yêu cầu TLS, chứng chỉ client hoặc chính sách xác thực |
+| Published address | `https://shipping.example.test/v1/shipments` |
+| Transport | HTTPS only; reject unprotected channels per policy |
+| Server identity | Certificate must be valid for the hostname the client accesses |
+| App authentication | Bearer token with matching audience/scopes; if mTLS applies, describe client identity as well |
+| Authorization | Token may only create shipments within the partner application's scope |
+| Exchanged data | Request and response JSON per schema, with rules for personal fields |
+| Sensitive data | Never log raw tokens; restrict logged fields, retention, and viewer access |
+| Proxy/gateway | Specify components handling decrypted data and protect internal hops as needed |
+| Retries | Timeout and idempotency rules to avoid duplicate shipments on lost responses |
+| Compatibility | Plan ahead when changing TLS requirements, client certs, or auth policies |
 
-### 9.1. Request và response minh họa
+### 9.1. Illustrative Request and Response
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -300,64 +300,64 @@ Cache-Control: no-store
 }
 ```
 
-Các thông điệp được minh họa ở **dạng đã giải mã để đọc hiểu**; trên đường truyền HTTPS, nội dung HTTP của chúng được bảo vệ theo kết nối TLS. Trong một ứng dụng thực, request sẽ gắn với URL `https://` tại client, và những giá trị cá nhân, định dạng JSON, mã lỗi, quyền và giới hạn phải theo hợp đồng cụ thể.
+These messages are illustrated in **decrypted form for readability**; on an HTTPS wire, their HTTP content is protected by the TLS connection. In a real application, the request uses an `https://` URL at the client, and personal fields, JSON formats, error codes, permissions, and limits must follow the concrete contract.
 
-`Cache-Control: no-store` yêu cầu các cache tuân thủ HTTP không lưu phản hồi; nó **không bảo đảm** dịch vụ nhận hoặc ứng dụng đối tác không lưu dữ liệu sau khi xử lý. Nếu cần giới hạn thời hạn lưu hoặc xóa, phải có chính sách dữ liệu và kiểm soát riêng.
+`Cache-Control: no-store` instructs HTTP-compliant caches not to store the response; it **does not guarantee** the receiving service or partner application will not store data after processing. If retention limits or deletion are required, separate data policies and controls are needed.
 
-### 9.2. Thay đổi yêu cầu TLS có thể ảnh hưởng client
+### 9.2. Changes to TLS Requirements Can Affect Clients
 
-Khi nâng mức TLS tối thiểu, thay chuỗi chứng chỉ, chuyển sang mTLS hoặc thay chính sách xác thực, một số client cũ có thể không kết nối được. Đây là **thay đổi khả năng tương thích ở tầng kết nối và bảo mật**, dù URI, schema JSON và ý nghĩa nghiệp vụ vẫn giữ nguyên.
+When raising the minimum TLS version, rotating certificate chains, adopting mTLS, or changing auth policies, older clients may fail to connect. This is a **compatibility change at the connection and security layer**, even if URIs, JSON schemas, and business semantics stay unchanged.
 
-Chủ sở hữu API, đội cung cấp và đội tiêu thụ cần phối hợp thông báo, kiểm thử môi trường tích hợp, đánh giá tác động và thời hạn chuyển đổi. Không nên để lỗi bắt tay TLS chỉ được phát hiện khi triển khai sản xuất.
+API owners, provider teams, and consumer teams should coordinate announcements, test in integration environments, assess impact, and set transition windows. Never let TLS handshake failures first surface in production deployments.
 
-## 10. Kiểm tra bảo vệ HTTPS theo những ranh giới có thể quan sát
+## 10. Verifying HTTPS Protection Along Observable Boundaries
 
-Trong một bài kiểm thử tích hợp, hãy đặt câu hỏi theo từng lớp:
+In an integration test plan, ask questions at each layer:
 
-| Bài kiểm tra | Kỳ vọng | Loại rủi ro phát hiện |
+| Test Case | Expectation | Risk Detected |
 | --- | --- | --- |
-| Client truy cập hostname với chứng chỉ đúng | Bắt tay TLS và xác minh danh tính thành công | Sai cấu hình endpoint/chứng chỉ |
-| Client gặp chứng chỉ sai hostname hoặc không tin cậy | Kết nối bị từ chối, có lỗi TLS rõ ràng | Bỏ qua kiểm tra danh tính |
-| Client gọi HTTP không bảo vệ tới API chỉ cho phép HTTPS | Không gửi dữ liệu nhạy cảm; server từ chối hoặc xử lý theo chính sách | Kênh không bảo vệ |
-| Gateway → backend qua kết nối riêng | Chặng này được đánh giá và bảo vệ đúng chính sách | Lỗ hổng giữa các đầu TLS |
-| Token hợp lệ nhưng đọc đơn thuộc người khác | Bị từ chối theo quyền trên tài nguyên | Ngộ nhận HTTPS thay cho phân quyền |
-| Gateway nhận request chứa token | Log không ghi token thô; quyền xem log được giới hạn | Rò rỉ sau giải mã |
-| Gửi lại `POST` sau timeout | Không tạo tác dụng phụ trùng nếu hợp đồng có idempotency | Ngộ nhận TLS đảm bảo exactly-once |
-| Kiểm tra thay đổi tối thiểu phiên bản TLS | Client được thông báo và thử kết nối trước phát hành | Gián đoạn khả năng tương thích |
+| Client accesses hostname with valid certificate | TLS handshake and identity verification succeed | Misconfigured endpoint/certificate |
+| Client encounters wrong hostname or untrusted cert | Connection rejected with a clear TLS error | Disabled identity verification |
+| Client makes unprotected HTTP call to HTTPS-only API | Sensitive data not sent; server rejects or handles per policy | Unprotected channel |
+| Gateway → backend over private link | Hop is evaluated and protected per policy | Gap between TLS endpoints |
+| Valid token attempts to read another party's order | Denied by resource-level authorization | Mistaking HTTPS for authorization |
+| Gateway receives request containing token | Logs do not record raw tokens; log access restricted | Post-decryption leakage |
+| Retrying `POST` after timeout | No duplicate side effects if API supports idempotency | Mistaking TLS for exactly-once delivery |
+| Testing minimum TLS version change | Clients notified and connectivity tested pre-release | Compatibility outage |
 
-Ví dụ kiểm tra tên miền và chứng chỉ trên một môi trường được cấp phép:
+Example checking domain and certificate in an authorized environment:
 
 ```bash
 curl -v https://shipping.example.test/health
 ```
 
-`-v` giúp quan sát một số thông tin về kết nối và TLS trong công cụ, tùy phiên bản và thư viện TLS. Lệnh chỉ mang tính minh họa với domain giả định; không có nghĩa một endpoint `/health` nhất định đang tồn tại. Đừng dùng tùy chọn bỏ xác minh chứng chỉ để làm cho kiểm thử “đạt”. Hãy kiểm tra cấu hình proxy và chính sách xác thực nếu kết quả không như mong đợi.
+`-v` lets you observe connection and TLS details in the tool, depending on version and TLS library. This command is illustrative with a fictional domain; it does not imply a specific `/health` endpoint exists. Do not pass options that disable certificate verification just to make a test "pass". Check proxy configuration and trust policies if results differ from expectations.
 
-### 10.1. Dùng sơ đồ ranh giới khi review kiến trúc
+### 10.1. Use a Boundary Diagram During Architecture Reviews
 
-Với mỗi đường đi của dữ liệu, vẽ các điểm sau:
+For each data path, map out the following points:
 
-1. **Nguồn dữ liệu và người gọi:** ai gửi request, mang thông tin nhạy cảm nào?
-2. **Điểm bắt đầu và kết thúc TLS:** client kết nối với gateway hay service?
-3. **Các thành phần được xem dữ liệu đã giải mã:** CDN, gateway, proxy, API service và log liên quan.
-4. **Những chặng tiếp theo:** gateway → backend, backend → queue, backend → DB có dùng cơ chế bảo vệ nào?
-5. **Quyền và thời hạn giữ dữ liệu:** hệ thống nào có quyền đọc/sửa, lưu bao lâu, thu hồi thế nào?
-6. **Khi thất bại:** lỗi bắt tay TLS, mất response, retry và việc truy vết xảy ra ở chặng nào?
+1. **Data source and caller:** who sends the request, carrying what sensitive data?
+2. **TLS start and termination points:** does the client connect to a gateway or directly to the service?
+3. **Components that see decrypted data:** CDN, gateway, proxy, API service, and associated logs.
+4. **Subsequent hops:** what protection applies to gateway → backend, backend → queue, and backend → DB?
+5. **Permissions and data retention:** which systems can read/modify, how long is it kept, and how is it revoked?
+6. **Failure modes:** where do TLS handshake failures, lost responses, retries, and tracing happen?
 
-Bản đồ này giúp người thiết kế nói chính xác “dữ liệu được bảo vệ trên những kết nối nào”, thay cho câu chung chung “hệ thống có HTTPS nên an toàn”.
+This map enables architects to state precisely "data is protected over these connections", rather than vaguely saying "the system uses HTTPS so it's secure".
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-Check Scenarios
 
-**Tình huống A.** Client gửi bearer token trong header `Authorization` qua HTTPS. Một người chỉ quan sát đường truyền ngoài mạng công ty có đọc trực tiếp token trong nội dung HTTP được không? **Không, nếu kết nối TLS được thiết lập và xác minh đúng và người quan sát không kiểm soát đầu cuối TLS.** Nhưng gateway kết thúc TLS, ứng dụng nhận và những nơi log dữ liệu đã giải mã vẫn có thể tiếp cận token nếu cấu hình không phù hợp.
+**Scenario A.** A client sends a bearer token in the `Authorization` header over HTTPS. Can an observer watching traffic outside the corporate network directly read the token in the HTTP content? **No, provided the TLS connection is properly established and verified and the observer does not control a TLS endpoint.** However, a TLS-terminating gateway, receiving application, and places logging decrypted data can still access the token if misconfigured.
 
-**Tình huống B.** API gateway nhận HTTPS từ đối tác, sau đó gọi backend bằng HTTP thuần. Có thể nói toàn bộ hành trình đã mã hóa không? **Không.** Đoạn đối tác → gateway được TLS bảo vệ; đoạn gateway → backend là một ranh giới khác cần đánh giá và bảo vệ riêng.
+**Scenario B.** An API gateway accepts HTTPS from partners, then calls the backend over plain HTTP. Can we say the entire journey is encrypted? **No.** The partner → gateway leg is TLS-protected; the gateway → backend leg is a separate boundary needing its own assessment and protection.
 
-**Tình huống C.** Đối tác có chứng chỉ client mTLS hợp lệ, nhưng cố đọc kiện hàng do một đối tác khác phụ trách. Có được cho phép không? **Không chỉ vì mTLS thành công.** Dịch vụ cần kiểm tra quyền trên chính kiện hàng và loại thao tác.
+**Scenario C.** A partner holds a valid mTLS client certificate, yet tries to read a shipment managed by another partner. Should it be allowed? **Not solely because mTLS succeeded.** The service must check permissions on the specific shipment and operation type.
 
-**Tình huống D.** Đưa `access_token` vào query string của URL HTTPS có hoàn toàn an toàn không? **Không.** Query được mã hóa trên đường truyền TLS, nhưng URL vẫn có thể xuất hiện tại log, lịch sử truy cập hoặc nơi khác. Cần dùng kênh truyền và quy tắc quản lý credential phù hợp.
+**Scenario D.** Is placing an `access_token` in the query string of an HTTPS URL completely safe? **No.** The query is encrypted on the TLS wire, yet URLs can still appear in logs, access history, or elsewhere. Use appropriate transport channels and credential management rules.
 
-**Tình huống E.** Client nhận timeout sau khi gửi `POST /payments` qua HTTPS. HTTPS có chứng minh tiền chưa bị trừ không? **Không.** TLS bảo vệ đường truyền; trạng thái nghiệp vụ sau timeout chưa rõ. Phải tra cứu kết quả hoặc dùng cơ chế idempotency đã công bố.
+**Scenario E.** A client hits a timeout after sending `POST /payments` over HTTPS. Does HTTPS prove no money was deducted? **No.** TLS protects the transport channel; business status after a timeout is unknown. You must query the outcome or use a published idempotency mechanism.
 
-**Tình huống F.** Một dịch vụ đổi từ TLS một chiều sang bắt buộc mTLS mà không thông báo client. JSON và endpoint giữ nguyên, vậy hợp đồng không bị ảnh hưởng? **Không đúng.** Client chưa có chứng chỉ phù hợp sẽ không kết nối được; đây là thay đổi yêu cầu giao tiếp có tác động tương thích cần quản lý.
+**Scenario F.** A service switches from one-way TLS to mandatory mTLS without notifying clients. JSON and endpoints stay the same, so the contract is unaffected? **Incorrect.** Clients lacking appropriate client certificates will fail to connect; this is a communication requirement change with compatibility impact that must be managed.
 
-HTTPS là nền tảng của API tích hợp hiện đại vì giúp **bảo vệ nội dung HTTP trên đường truyền và xác minh đầu kết nối theo cơ chế TLS**. Nhưng phạm vi bảo vệ luôn có điểm bắt đầu và kết thúc: DNS/IP và một số metadata có thể lộ; gateway hoặc máy chủ nhận sẽ đọc nội dung đã giải mã; dữ liệu lưu trữ, quyền truy cập, ngữ nghĩa nghiệp vụ, khả năng retry và hiệu năng cần các kiểm soát riêng. Thiết kế API tốt phải thể hiện rõ những ranh giới này trong hợp đồng giữa các bên để vừa bảo vệ dữ liệu vừa vận hành tích hợp đáng tin cậy.
+HTTPS is foundational to modern integration APIs because it **protects HTTP content in transit and verifies connection endpoints via TLS**. Yet its scope always has a start and an end: DNS/IP and some metadata can be visible; gateways or receiving servers read decrypted content; and stored data, access control, business semantics, retry behavior, and performance require separate controls. Good API design documents these boundaries clearly in the contract between parties so data is protected and integrations operate reliably.

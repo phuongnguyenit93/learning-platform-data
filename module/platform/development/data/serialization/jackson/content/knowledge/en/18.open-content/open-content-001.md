@@ -1,14 +1,14 @@
-# Thu thập thuộc tính mở rộng bằng JsonAnySetter
+# Collecting Extension Properties with JsonAnySetter
 
-Trong một hệ thống trao đổi JSON, đôi khi một lớp Java chỉ biết trước các field cốt lõi nhưng vẫn cần tiếp nhận những field bổ sung mà client hoặc phiên bản dịch vụ khác gửi tới. Ví dụ, một sự kiện có các thuộc tính cố định như `eventId`, `eventType` và `occurredAt`, đồng thời có thể mang thêm metadata tùy theo loại sự kiện. Một cấu hình thiết bị có thể có các thuộc tính chung như `deviceId`, `name`, nhưng mỗi loại thiết bị lại gửi các tùy chọn riêng.
+In a JSON exchange system, a Java class sometimes knows its core fields in advance but still needs to accept additional fields sent by clients or other service versions. For example, an event may have fixed properties such as `eventId`, `eventType`, and `occurredAt`, while also carrying extra metadata depending on the event type. A device configuration might share common properties like `deviceId` and `name`, yet each device model sends its own options.
 
-Jackson cung cấp annotation **`@JsonAnySetter`** để thu thập những thuộc tính JSON mà lớp đích không nhận diện thành các giá trị mở rộng. Annotation này thường được đặt trên một phương thức nhận tên property và giá trị, hoặc trên một field `Map`. Khi Jackson gặp một property không khớp với property thông thường, any-setter có thể tiếp nhận nó thay vì để thao tác giải tuần tự hóa thất bại vì unknown property.
+Jackson provides the **`@JsonAnySetter`** annotation to collect JSON properties that the target class does not recognize as extension values. This annotation is typically placed on a method that accepts a property name and value, or on a `Map` field. When Jackson encounters a property that does not match a regular property, the any-setter can accept it instead of letting deserialization fail with an unknown property error.
 
-`@JsonAnySetter` hữu ích khi schema có một phần cố định và một phần mở rộng. Nó cho phép giữ lại dữ liệu mà phiên bản hiện tại chưa hiểu, hỗ trợ tích hợp tiến hóa theo thời gian và tránh phải thêm một field Java mới mỗi khi JSON xuất hiện một thuộc tính phụ. Tuy nhiên, cần chọn kiểu dữ liệu lưu trữ, giới hạn tên/value được chấp nhận và xác định cách xuất lại các thuộc tính đó.
+`@JsonAnySetter` is useful when a schema has both a fixed part and an extensible part. It allows preserving data that the current version does not yet understand, supports schema evolution over time, and avoids having to add a new Java field every time an auxiliary property appears in JSON. However, you need to choose the storage data type, constrain accepted names/values, and decide how those properties will be emitted again.
 
-## 1. Vấn đề: JSON có thuộc tính mà lớp Java chưa biết
+## 1. The Problem: JSON Has Properties Unknown to the Java Class
 
-Giả sử ứng dụng nhận một cấu hình thiết bị:
+Suppose an application receives a device configuration:
 
 ```json
 {
@@ -23,7 +23,7 @@ Giả sử ứng dụng nhận một cấu hình thiết bị:
 }
 ```
 
-Lớp Java hiện tại có thể chỉ khai báo hai thuộc tính:
+The current Java class might declare only two properties:
 
 ```java
 public class DeviceConfig {
@@ -48,18 +48,18 @@ public class DeviceConfig {
 }
 ```
 
-Nếu mapper bật `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` (mặc định thường bật), Jackson có thể ném `UnrecognizedPropertyException` khi gặp `samplingInterval`, `calibrationMode` hoặc `vendorOptions`. Nếu tắt feature này, các thuộc tính không biết thường bị bỏ qua; ứng dụng không giữ được dữ liệu mở rộng để xử lý hoặc ghi lại sau đó.
+If the mapper has `DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` enabled (usually enabled by default), Jackson may throw an `UnrecognizedPropertyException` when encountering `samplingInterval`, `calibrationMode`, or `vendorOptions`. If this feature is disabled, unknown properties are usually ignored; the application cannot retain the extension data for later processing or recording.
 
-Khi muốn giữ các thuộc tính chưa được mô hình hóa, ta có thể thêm một vùng lưu trữ mở rộng và đánh dấu phương thức tiếp nhận bằng `@JsonAnySetter`.
+When you want to retain unmodeled properties, you can add an extension storage area and mark the receiving method with `@JsonAnySetter`.
 
-## 2. Dùng `@JsonAnySetter` trên phương thức
+## 2. Using `@JsonAnySetter` on a Method
 
-Phương thức any-setter thường có hai tham số:
+An any-setter method typically takes two parameters:
 
-- Tham số thứ nhất là tên JSON property (`String`).
-- Tham số thứ hai là giá trị của property, với kiểu do ứng dụng lựa chọn.
+- The first parameter is the JSON property name (`String`).
+- The second parameter is the property value, with a type chosen by the application.
 
-Ví dụ, dùng `JsonNode` để giữ nguyên cấu trúc dữ liệu JSON:
+For example, using `JsonNode` to preserve the JSON data structure:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAnySetter;
@@ -100,7 +100,7 @@ public class DeviceConfig {
 }
 ```
 
-Đọc JSON:
+Reading JSON:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -113,36 +113,36 @@ System.out.println(interval.intValue());
 System.out.println(vendorOptions.path("precision").intValue());
 ```
 
-Jackson ánh xạ `deviceId` và `name` bằng setter thông thường. Các property chưa được nhận diện sẽ được chuyển đến `addExtension(name, value)`. Với kiểu tham số `JsonNode`, giá trị có thể là node number, string, boolean, null, object hoặc array; cấu trúc lồng nhau được giữ trong cây node.
+Jackson maps `deviceId` and `name` using regular setters. Unrecognized properties are passed to `addExtension(name, value)`. With the `JsonNode` parameter type, the value can be a number, string, boolean, null, object, or array node; nested structures are preserved in the node tree.
 
-`LinkedHashMap` giữ thứ tự chèn của các thuộc tính mở rộng. Điều này hữu ích khi cần đầu ra dễ đọc hoặc cần thứ tự ổn định trong các tình huống kiểm thử. JSON object về mặt chuẩn không nên được xem là một cấu trúc mà thứ tự property mang ý nghĩa nghiệp vụ; consumer không nên phụ thuộc vào thứ tự đó.
+`LinkedHashMap` preserves the insertion order of extension properties. This is useful when readable output or stable ordering in test scenarios is needed. By standard, a JSON object should not be treated as a structure where property order carries business meaning; consumers should not depend on that order.
 
-## 3. Jackson gọi any-setter vào thời điểm nào?
+## 3. When Does Jackson Invoke the Any-Setter?
 
-Khi giải tuần tự hóa một JSON object, Jackson trước tiên tìm property thông thường mà lớp đích có thể nhận diện thông qua field, setter, getter có thể ghi, creator hoặc annotation. Nếu tên property không khớp property đã biết và cũng không bị cấu hình bỏ qua, Jackson có thể chuyển giá trị tới any-setter.
+When deserializing a JSON object, Jackson first looks for regular properties that the target class can recognize via fields, setters, writable getters, creators, or annotations. If a property name does not match a known property and is not configured to be ignored, Jackson can pass the value to the any-setter.
 
 ```mermaid
 flowchart TD
-    A[Đọc FIELD_NAME trong JSON] --> B{Lớp đích có property tương ứng?}
-    B -->|Có| C[Ánh xạ theo setter/field/creator thông thường]
-    B -->|Không| D{Property được khai báo bỏ qua?}
-    D -->|Có| E[Bỏ qua theo chính sách ignorals]
-    D -->|Không| F{Có @JsonAnySetter?}
-    F -->|Có| G[Truyền tên và giá trị vào any-setter]
-    F -->|Không| H{FAIL_ON_UNKNOWN_PROPERTIES bật?}
-    H -->|Có| I[Phát sinh lỗi unknown property]
-    H -->|Không| J[Bỏ qua property không biết]
+    A[Read FIELD_NAME in JSON] --> B{Does target class have matching property?}
+    B -->|Yes| C[Map via regular setter/field/creator]
+    B -->|No| D{Is property declared as ignored?}
+    D -->|Yes| E[Ignore per ignorals policy]
+    D -->|No| F{Is @JsonAnySetter present?}
+    F -->|Yes| G[Pass name and value to any-setter]
+    F -->|No| H{Is FAIL_ON_UNKNOWN_PROPERTIES enabled?}
+    H -->|Yes| I[Throw unknown property error]
+    H -->|No| J[Ignore unknown property]
 ```
 
-Any-setter là cơ chế dự phòng cho property chưa được nhận diện. Nó không thay thế setter thông thường và không tự động thu thập mọi property. Các field đã khai báo như `deviceId` vẫn được gán vào thuộc tính tương ứng.
+The any-setter is a fallback mechanism for unrecognized properties. It does not replace regular setters and does not automatically collect every property. Already declared fields such as `deviceId` are still assigned to their corresponding properties.
 
-Nếu một tên property được đánh dấu rõ ràng là bị bỏ qua bằng cấu hình ignorals, nó được xử lý theo chính sách bỏ qua tương ứng, không nên dựa vào any-setter để thu thập lại. Khi cần lưu một field mở rộng, hãy tránh đồng thời khai báo field đó là ignored.
+If a property name is explicitly marked to be ignored via ignorals configuration, it is handled according to the corresponding ignore policy; you should not rely on the any-setter to collect it again. When you need to store an extension field, avoid simultaneously declaring that field as ignored.
 
-## 4. Chọn kiểu cho giá trị mở rộng
+## 4. Choosing a Type for Extension Values
 
-Kiểu của tham số thứ hai quyết định cách Jackson biểu diễn các giá trị không biết. Đây là quyết định quan trọng vì nó ảnh hưởng tới khả năng xử lý, độ chính xác số và việc ghi lại JSON sau này.
+The type of the second parameter determines how Jackson represents unknown values. This is an important decision because it affects processing capability, numeric precision, and later JSON serialization.
 
-### 4.1. Dùng `JsonNode` khi cần giữ cấu trúc JSON
+### 4.1. Using `JsonNode` When You Need to Preserve JSON Structure
 
 ```java
 @JsonAnySetter
@@ -151,7 +151,7 @@ public void addExtension(String name, JsonNode value) {
 }
 ```
 
-`JsonNode` phù hợp khi giá trị mở rộng có thể là bất kỳ loại JSON nào:
+`JsonNode` is suitable when extension values can be any JSON type:
 
 ```json
 {
@@ -167,11 +167,11 @@ public void addExtension(String name, JsonNode value) {
 }
 ```
 
-Mỗi value được lưu dưới dạng node phù hợp. Có thể kiểm tra `isNumber()`, `isTextual()`, `isArray()`, `isObject()` hoặc `isNull()` trước khi sử dụng. Kiểu này giúp giữ sự khác biệt giữa JSON number, string, boolean, object, array và null.
+Each value is stored as an appropriate node. You can check `isNumber()`, `isTextual()`, `isArray()`, `isObject()`, or `isNull()` before using it. This type preserves the distinction between JSON numbers, strings, booleans, objects, arrays, and null.
 
-### 4.2. Dùng `Object` khi muốn cấu trúc Java động
+### 4.2. Using `Object` When You Want Dynamic Java Structures
 
-Có thể khai báo vùng mở rộng là `Map<String, Object>`:
+You can declare the extension area as `Map<String, Object>`:
 
 ```java
 private final Map<String, Object> extensions = new LinkedHashMap<>();
@@ -182,29 +182,29 @@ public void addExtension(String name, Object value) {
 }
 ```
 
-Jackson sử dụng untyped deserializer để tạo các giá trị Java thông dụng. Tùy loại JSON và cấu hình, kết quả thường là:
+Jackson uses an untyped deserializer to produce common Java values. Depending on the JSON type and configuration, the result is typically:
 
-| JSON | Giá trị Java thường gặp |
+| JSON | Typical Java Value |
 |---|---|
 | string | `String` |
 | boolean | `Boolean` |
-| integer | `Integer`, `Long` hoặc kiểu số nguyên phù hợp với kích thước/cấu hình |
-| floating-point number | Thường là `Double` |
+| integer | `Integer`, `Long`, or an integer type suited to size/configuration |
+| floating-point number | Usually `Double` |
 | object | `Map` |
 | array | `List` |
 | null | Java `null` |
 
-Ưu điểm của `Object` là thuận tiện khi ứng dụng muốn thao tác bằng collection và kiểu Java thông thường. Nhược điểm là kiểu cụ thể có thể không rõ ràng, đặc biệt với số thập phân. Nếu cần giữ độ chính xác thập phân trong dữ liệu không định kiểu, có thể cấu hình `DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS` hoặc chọn `JsonNode`.
+The advantage of `Object` is convenience when the application wants to work with standard Java collections and types. The disadvantage is that the concrete type can be unclear, especially for decimal numbers. If you need to preserve decimal precision in untyped data, you can configure `DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS` or choose `JsonNode`.
 
-### 4.3. Dùng kiểu cụ thể nếu mọi extension có cùng cấu trúc
+### 4.3. Using a Concrete Type If All Extensions Share the Same Structure
 
-Nếu mỗi giá trị mở rộng luôn là chuỗi, có thể dùng `String`. Nếu tất cả extension là một kiểu cấu hình đã định nghĩa, dùng lớp cụ thể có thể giúp kiểm tra kiểu tốt hơn. Tuy nhiên, nếu JSON có thể chứa nhiều loại giá trị khác nhau, kiểu tham số quá hẹp sẽ khiến databinding thất bại.
+If every extension value is always a string, you can use `String`. If all extensions are a defined configuration type, using a concrete class can provide better type checking. However, if JSON can contain multiple different value types, a parameter type that is too narrow will cause databinding to fail.
 
-Chọn kiểu theo hợp đồng thực tế. Đừng chọn `String` chỉ vì dễ lưu nếu client có thể gửi object hoặc number; đừng chọn `Object` nếu ứng dụng cần một schema extension được kiểm soát và có kiểu rõ ràng.
+Choose the type according to the actual contract. Do not choose `String` just because it is easy to store if clients can send objects or numbers; do not choose `Object` if the application needs a controlled, strongly typed extension schema.
 
-## 5. Dùng `@JsonAnySetter` trên field Map
+## 5. Using `@JsonAnySetter` on a Map Field
 
-Jackson cũng hỗ trợ đặt `@JsonAnySetter` trực tiếp trên một field `Map` trong các phiên bản có hỗ trợ field any-setter:
+Jackson also supports placing `@JsonAnySetter` directly on a `Map` field in versions that support field any-setters:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAnySetter;
@@ -233,18 +233,18 @@ public class PartnerMessage {
 }
 ```
 
-Jackson đưa các property không được nhận diện vào map được đánh dấu. Cách này ít mã hơn nếu chỉ cần lưu trữ. Dùng phương thức any-setter khi cần thêm logic cho từng giá trị, ví dụ kiểm tra tên, từ chối key không cho phép, chuẩn hóa tên hoặc ghi nhận metadata.
+Jackson puts unrecognized properties into the annotated map. This approach requires less boilerplate if you only need storage. Use an any-setter method when you need to add per-value logic, such as validating names, rejecting disallowed keys, normalizing names, or recording metadata.
 
-Lưu ý rằng field được đánh dấu phải có thể được Jackson sử dụng làm nơi lưu trữ phù hợp; kiểu `Map` là lựa chọn điển hình. Nếu cần hỗ trợ nhiều phiên bản Jackson hoặc muốn code dễ đọc, phương thức hai tham số là cách thể hiện rõ ràng và phổ biến.
+Note that the annotated field must be usable by Jackson as an appropriate storage target; a `Map` type is the typical choice. If you need to support multiple Jackson versions or want clearer readability, the two-parameter method is a clear and widely used approach.
 
-## 6. Kết hợp thuộc tính cố định và thuộc tính mở rộng
+## 6. Combining Fixed Properties and Extension Properties
 
-Một lớp thường có hai vùng dữ liệu:
+A class often has two data areas:
 
-- **Core properties:** các field đã biết, có kiểu và validation rõ ràng.
-- **Extension properties:** các field bổ sung được lưu theo tên và giá trị động.
+- **Core properties:** known fields with clear types and validation.
+- **Extension properties:** additional fields stored by dynamic name and value.
 
-Ví dụ:
+Example:
 
 ```java
 public class IntegrationEvent {
@@ -253,7 +253,7 @@ public class IntegrationEvent {
     private Instant occurredAt;
     private final Map<String, JsonNode> extensions = new LinkedHashMap<>();
 
-    // Getter/setter cho các thuộc tính cố định.
+    // Getters/setters for fixed properties.
 
     @JsonAnySetter
     public void addExtension(String name, JsonNode value) {
@@ -282,13 +282,13 @@ JSON:
 }
 ```
 
-Jackson ánh xạ ba field cốt lõi vào các thuộc tính cố định, còn `firmwareVersion`, `signalStrength` và `vendorPayload` được đưa vào map extensions. Ứng dụng có thể xử lý field cốt lõi theo kiểu an toàn và chỉ truy cập extension khi hiểu ý nghĩa của key đó.
+Jackson maps the three core fields to the fixed properties, while `firmwareVersion`, `signalStrength`, and `vendorPayload` are placed into the extensions map. The application can process core fields in a type-safe manner and access an extension only when it understands the meaning of that key.
 
-Trong ví dụ rút gọn trên, cần bổ sung constructor và getter/setter phù hợp với cách tạo object của dự án, đồng thời đăng ký module Java Time nếu sử dụng `Instant` với Jackson Databind.
+In the abbreviated example above, you should add constructors and getters/setters matching your project's object creation style, as well as register the Java Time module if using `Instant` with Jackson Databind.
 
-## 7. `@JsonAnySetter` không tự động ghi extension ra JSON
+## 7. `@JsonAnySetter` Does Not Automatically Write Extensions Out to JSON
 
-`@JsonAnySetter` chỉ xác định cách **đọc** các property không biết khi giải tuần tự hóa. Nếu muốn các giá trị đã thu thập được xuất trở lại thành property cấp cao nhất, Jackson có annotation đi kèm là **`@JsonAnyGetter`**.
+`@JsonAnySetter` only defines how to **read** unknown properties during deserialization. If you want the collected values to be emitted back as top-level properties, Jackson has a companion annotation, **`@JsonAnyGetter`**.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
@@ -319,7 +319,7 @@ public class DeviceConfig {
 }
 ```
 
-Khi serialize, các entry trong map được đưa vào cùng cấp với property thông thường:
+When serialized, entries in the map are emitted at the same level as regular properties:
 
 ```json
 {
@@ -333,18 +333,18 @@ Khi serialize, các entry trong map được đưa vào cùng cấp với proper
 }
 ```
 
-Nếu không có `@JsonAnyGetter`, map `extensions` có thể được serialize như một property bình thường tên `extensions` (tùy getter/visibility và annotation), thay vì trải các entry thành field cấp cao nhất. Vì vậy, cần phân biệt rõ hai mục tiêu:
+Without `@JsonAnyGetter`, the `extensions` map may be serialized as a regular property named `extensions` (depending on getters/visibility and annotations), instead of flattening its entries into top-level fields. Therefore, clearly distinguish between the two goals:
 
-- Muốn giữ extension trong một object lồng nhau có tên `extensions`: dùng getter thông thường cho map.
-- Muốn trải từng entry ra cùng cấp với core properties: dùng `@JsonAnyGetter`.
+- Want to keep extensions inside a nested object named `extensions`: use a regular getter for the map.
+- Want to flatten each entry to the same level as core properties: use `@JsonAnyGetter`.
 
-## 8. Xử lý xung đột tên property
+## 8. Handling Property Name Collisions
 
-Khi `@JsonAnyGetter` trải các entry ra cấp cao nhất, tên key trong map có thể xung đột với tên property cố định. Ví dụ map extension chứa key `deviceId`, trong khi lớp cũng có field `deviceId`.
+When `@JsonAnyGetter` flattens entries to the top level, a key name in the map can collide with a fixed property name. For example, the extension map contains the key `deviceId`, while the class also has a `deviceId` field.
 
-Không nên dựa vào thứ tự serialize để giải quyết xung đột. JSON object có thể chứa tên trùng lặp về mặt cú pháp ở một số parser, nhưng hành vi của consumer khi gặp key trùng không thống nhất; nhiều parser chỉ giữ một giá trị. Điều đó làm dữ liệu mơ hồ và có thể tạo rủi ro bảo mật.
+Do not rely on serialization order to resolve conflicts. A JSON object can syntactically contain duplicate names in some parsers, but consumer behavior upon encountering duplicate keys is inconsistent; many parsers keep only one value. That makes the data ambiguous and can introduce security risks.
 
-Hãy dành một namespace cho extension, ví dụ:
+Reserve a namespace for extensions, for example:
 
 ```json
 {
@@ -357,7 +357,7 @@ Hãy dành một namespace cho extension, ví dụ:
 }
 ```
 
-Nếu hợp đồng yêu cầu trải extension ở cấp cao nhất, hãy từ chối những key trùng với tên core property và các tên dành riêng như `id`, `type`, `version`. Có thể kiểm tra ngay trong any-setter:
+If the contract requires flattening extensions at the top level, reject keys that match core property names and reserved names such as `id`, `type`, and `version`. You can check right inside the any-setter:
 
 ```java
 private static final Set<String> RESERVED_NAMES = Set.of(
@@ -375,11 +375,11 @@ public void addExtension(String name, JsonNode value) {
 }
 ```
 
-Danh sách reserved phải phản ánh hợp đồng thật của lớp. Nếu naming strategy hoặc `@JsonProperty` đổi tên JSON, hãy kiểm tra key theo tên JSON công khai tương ứng, không chỉ tên field Java.
+The reserved list must reflect the actual contract of the class. If a naming strategy or `@JsonProperty` renames the JSON property, check the key against the corresponding public JSON name, not just the Java field name.
 
-## 9. Xử lý key trùng lặp trong JSON
+## 9. Handling Duplicate Keys in JSON
 
-JSON text có thể chứa cùng một property name nhiều lần, ví dụ:
+JSON text may contain the same property name multiple times, for example:
 
 ```json
 {
@@ -389,7 +389,7 @@ JSON text có thể chứa cùng một property name nhiều lần, ví dụ:
 }
 ```
 
-Với map thông thường, nếu any-setter được gọi nhiều lần cho cùng key, thao tác `put()` sau thường ghi đè giá trị trước. Nếu dữ liệu đầu vào không được phép có duplicate keys, hãy bật cơ chế phát hiện duplicate property ở parser phù hợp với phiên bản Jackson, chẳng hạn `StreamReadFeature.STRICT_DUPLICATE_DETECTION` khi xây dựng `JsonFactory`.
+With a standard map, if the any-setter is called multiple times for the same key, the later `put()` operation usually overwrites the earlier value. If duplicate keys are not allowed in the input data, enable duplicate property detection at the parser level appropriate for your Jackson version, such as `StreamReadFeature.STRICT_DUPLICATE_DETECTION` when building `JsonFactory`.
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -399,38 +399,38 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Kiểm tra duplicate keys có thể tăng chi phí parsing, nên lựa chọn theo yêu cầu hợp đồng và nguồn dữ liệu. Với dữ liệu nhạy cảm hoặc cấu hình điều khiển hành vi, từ chối key trùng thường dễ dự đoán hơn việc phụ thuộc vào quy tắc “giá trị cuối thắng”.
+Checking duplicate keys can increase parsing overhead, so choose based on contract requirements and data sources. For sensitive data or behavior-controlling configurations, rejecting duplicate keys is usually more predictable than relying on a "last value wins" rule.
 
-## 10. Khác biệt giữa `@JsonAnySetter` và bỏ qua unknown properties
+## 10. Differences Between `@JsonAnySetter` and Ignoring Unknown Properties
 
-Hai cơ chế này giải quyết hai nhu cầu khác nhau:
+These two mechanisms solve different needs:
 
-| Cơ chế | Hành vi với property không biết | Có giữ dữ liệu không? |
+| Mechanism | Behavior on Unknown Property | Retains Data? |
 |---|---|---:|
-| `@JsonAnySetter` | Chuyển tên và value tới phương thức/map mở rộng | Có |
-| `FAIL_ON_UNKNOWN_PROPERTIES` bật, không có any-setter | Phát sinh lỗi unknown property | Không |
-| `FAIL_ON_UNKNOWN_PROPERTIES` tắt, không có any-setter | Bỏ qua property không biết | Không |
-| `@JsonIgnoreProperties(ignoreUnknown = true)` | Bỏ qua property không được nhận diện | Không |
-| `@JsonIgnoreProperties({"legacyField"})` | Bỏ qua property được chỉ định | Không |
+| `@JsonAnySetter` | Passes name and value to extension method/map | Yes |
+| `FAIL_ON_UNKNOWN_PROPERTIES` enabled, no any-setter | Throws unknown property error | No |
+| `FAIL_ON_UNKNOWN_PROPERTIES` disabled, no any-setter | Ignores unknown property | No |
+| `@JsonIgnoreProperties(ignoreUnknown = true)` | Ignores unrecognized property | No |
+| `@JsonIgnoreProperties({"legacyField"})` | Ignores specified property | No |
 
-Nếu mục tiêu là **tương thích bằng cách giữ lại dữ liệu mới**, dùng any-setter. Nếu mục tiêu là **chấp nhận và bỏ qua dữ liệu ngoài schema**, dùng ignore unknown. Nếu mục tiêu là **từ chối schema ngoài dự kiến**, giữ `FAIL_ON_UNKNOWN_PROPERTIES` và không khai báo any-setter cho kiểu đó.
+If the goal is **compatibility by preserving new data**, use an any-setter. If the goal is **accepting and discarding out-of-schema data**, use ignore unknown. If the goal is **rejecting unexpected schemas**, keep `FAIL_ON_UNKNOWN_PROPERTIES` enabled and do not declare an any-setter for that type.
 
-Không nên bật `ignoreUnknown = true` rồi kỳ vọng các field đó vẫn được any-setter thu thập. Khi đã chủ động đánh dấu property cần bỏ qua, Jackson xử lý theo chính sách ignorals; hãy chọn một chính sách rõ ràng cho từng lớp.
+Do not enable `ignoreUnknown = true` and expect those fields to still be collected by the any-setter. Once a property is explicitly marked to be ignored, Jackson handles it according to the ignorals policy; choose a clear policy for each class.
 
-## 11. Kiểm tra và giới hạn dữ liệu mở rộng
+## 11. Validating and Limiting Extension Data
 
-Thu thập mọi property không biết rất linh hoạt, nhưng cũng có nghĩa input có thể mở rộng phạm vi dữ liệu mà ứng dụng lưu trong bộ nhớ hoặc phát lại. Không nên coi mọi extension là đáng tin cậy chỉ vì parser đọc được nó.
+Collecting every unknown property is flexible, but it also means input can expand the scope of data the application stores in memory or replays. Never treat every extension as trustworthy simply because the parser could read it.
 
-Các kiểm soát hữu ích:
+Useful controls:
 
-- **Allowlist key:** chỉ nhận các extension prefix hoặc key đã được đăng ký, ví dụ `vendor_` hoặc các key trong catalog tích hợp.
-- **Giới hạn kích thước:** giới hạn tổng kích thước request, độ sâu lồng nhau, độ dài chuỗi và số phần tử trong collection theo khả năng của parser và tầng HTTP.
-- **Kiểm tra kiểu:** nếu `samplingInterval` phải là số nguyên, kiểm tra node bằng `isIntegralNumber()` trước khi sử dụng.
-- **Không bind extension thành hành động tùy ý:** không dùng key do client gửi để chọn class cần khởi tạo, tên method cần gọi hoặc đường dẫn file.
-- **Không ghi secret:** lọc token, password, credential và dữ liệu cá nhân khỏi extension trước khi log hoặc phát lại.
-- **Xác định chính sách lưu trữ:** extension có được giữ nguyên qua lần cập nhật hay chỉ tồn tại trong lần request hiện tại?
+- **Key allowlist:** accept only registered extension prefixes or keys, such as `vendor_` or keys in an integration catalog.
+- **Size limits:** limit total request size, nesting depth, string length, and collection element count as supported by the parser and HTTP layer.
+- **Type checks:** if `samplingInterval` must be an integer, verify the node with `isIntegralNumber()` before using it.
+- **Do not bind extensions to arbitrary actions:** do not use client-supplied keys to choose a class to instantiate, a method name to invoke, or a file path.
+- **Do not log secrets:** filter tokens, passwords, credentials, and personal data out of extensions before logging or replaying.
+- **Define retention policy:** should extensions be preserved across updates or exist only for the current request?
 
-Ví dụ kiểm tra một extension:
+Example of validating an extension:
 
 ```java
 JsonNode interval = extensions.get("samplingInterval");
@@ -450,13 +450,13 @@ if (interval != null) {
 }
 ```
 
-Việc thu thập bằng `@JsonAnySetter` chỉ là bước binding. Validation cấu trúc và nghiệp vụ vẫn cần được thực hiện sau đó.
+Collecting via `@JsonAnySetter` is only the binding step. Structural and business validation still need to be performed afterward.
 
-## 12. Dùng `@JsonAnySetter` khi schema tiến hóa
+## 12. Using `@JsonAnySetter` During Schema Evolution
 
-Một lợi ích của any-setter là giúp phiên bản consumer cũ tiếp nhận field mới mà không phải thay đổi lớp mỗi lần schema mở rộng.
+One benefit of an any-setter is allowing older consumer versions to accept new fields without modifying the class every time the schema expands.
 
-Ví dụ phiên bản đầu của message:
+For example, the first version of a message:
 
 ```json
 {
@@ -466,7 +466,7 @@ Ví dụ phiên bản đầu của message:
 }
 ```
 
-Phiên bản sau bổ sung:
+A later version adds:
 
 ```json
 {
@@ -481,13 +481,13 @@ Phiên bản sau bổ sung:
 }
 ```
 
-Consumer cũ có thể tiếp tục đọc các field cốt lõi và lưu `humidity`, `firmware` trong extension map. Nếu sau này consumer cần xử lý `humidity` như dữ liệu cốt lõi, có thể thêm property có kiểu rõ ràng. Khi đó, field `humidity` sẽ được ánh xạ vào property thông thường thay vì any-setter.
+Older consumers can continue reading the core fields and store `humidity` and `firmware` in the extension map. If the consumer later needs to process `humidity` as core data, a strongly typed property can be added. At that point, the `humidity` field will be mapped to the regular property instead of the any-setter.
 
-Any-setter hỗ trợ khả năng tương thích về mặt kỹ thuật, nhưng không tự giải quyết mọi vấn đề versioning. Nếu field mới thay đổi ý nghĩa của field cũ, thay đổi semantics của enum hoặc yêu cầu hành vi bắt buộc mới, consumer cũ vẫn có thể xử lý sai dù parser không báo lỗi. Hợp đồng event/API vẫn cần quy tắc version và tài liệu hóa.
+An any-setter supports technical compatibility, but it does not automatically solve all versioning issues. If a new field changes the meaning of an old field, alters enum semantics, or introduces new mandatory behavior, an older consumer can still process data incorrectly even if the parser reports no error. Event/API contracts still need versioning rules and documentation.
 
-## 13. Tái phát JSON với `@JsonAnyGetter`
+## 13. Re-emitting JSON with `@JsonAnyGetter`
 
-Khi hệ thống đóng vai trò gateway hoặc proxy, có thể cần đọc một message, thay đổi field cốt lõi rồi ghi lại toàn bộ extension chưa biết. Kết hợp `@JsonAnySetter` và `@JsonAnyGetter` giúp thực hiện điều đó:
+When a system acts as a gateway or proxy, it may need to read a message, modify core fields, and then write back all unknown extensions. Combining `@JsonAnySetter` and `@JsonAnyGetter` makes this straightforward:
 
 ```java
 DeviceConfig config = mapper.readValue(incomingJson, DeviceConfig.class);
@@ -497,32 +497,32 @@ config.setName("Normalized device name");
 String outgoingJson = mapper.writeValueAsString(config);
 ```
 
-Các field mở rộng được xuất lại cùng cấp nếu map được expose bằng `@JsonAnyGetter`. Dù vậy, round-trip không đảm bảo giữ nguyên văn bản nguồn:
+Extension fields are emitted back at the same level if the map is exposed via `@JsonAnyGetter`. Even so, a round-trip does not guarantee preservation of the original text:
 
-- Khoảng trắng và format ban đầu không được giữ.
-- Cách biểu diễn số có thể được chuẩn hóa.
-- Thứ tự field có thể khác.
-- Các field bị ignore hoặc đã được chuyển vào property thông thường có thể có cách xuất khác.
-- Duplicate key có thể đã bị gộp nếu map lưu theo key.
+- Original whitespace and formatting are not preserved.
+- Number representations may be normalized.
+- Field ordering may differ.
+- Fields that were ignored or moved into regular properties may be emitted differently.
+- Duplicate keys may have been merged if the map stores entries by key.
 
-Nếu yêu cầu là giữ nguyên byte JSON gốc, Tree Model hoặc POJO có any-setter không phải giải pháp lưu trữ raw document; cần lưu nguyên byte/string hoặc thiết kế một tầng proxy không parse phần body.
+If the requirement is to preserve the exact original JSON bytes, Tree Model or a POJO with an any-setter is not a raw document storage solution; you need to store the raw bytes/string or design a proxy layer that does not parse the body.
 
-## 14. Khi nào nên dùng `@JsonAnySetter` và khi nào nên chọn cách khác?
+## 14. When Should You Use `@JsonAnySetter` vs. Other Approaches?
 
-| Tình huống | Cách tiếp cận phù hợp |
+| Scenario | Appropriate Approach |
 |---|---|
-| Có core fields ổn định và một số field mở rộng không biết trước | `@JsonAnySetter` với `Map<String, JsonNode>` |
-| Cần lưu extension thành kiểu Java động | `Map<String, Object>` và cân nhắc coercion số |
-| Cần bỏ qua mọi field ngoài schema | `FAIL_ON_UNKNOWN_PROPERTIES` tắt hoặc `@JsonIgnoreProperties(ignoreUnknown = true)` |
-| Cần từ chối field ngoài schema | Giữ `FAIL_ON_UNKNOWN_PROPERTIES` bật và không dùng any-setter |
-| Extension có schema cố định, quan trọng với nghiệp vụ | Tạo property/DTO có kiểu rõ ràng hoặc lớp extension riêng |
-| Cần ghi extension ra cùng cấp với core properties | Kết hợp `@JsonAnyGetter` |
-| Cần giữ nguyên JSON text/byte | Lưu raw input; không dựa vào round-trip qua object/tree |
-| Cần xử lý cấu trúc động lớn theo luồng | Dùng Streaming API và xử lý token có chọn lọc |
+| Stable core fields plus some unknown extension fields | `@JsonAnySetter` with `Map<String, JsonNode>` |
+| Need to store extensions as dynamic Java types | `Map<String, Object>` and consider numeric coercion |
+| Need to ignore all out-of-schema fields | Disable `FAIL_ON_UNKNOWN_PROPERTIES` or use `@JsonIgnoreProperties(ignoreUnknown = true)` |
+| Need to reject out-of-schema fields | Keep `FAIL_ON_UNKNOWN_PROPERTIES` enabled and do not use an any-setter |
+| Extensions have a fixed schema important to business logic | Create strongly typed properties/DTOs or a dedicated extension class |
+| Need to write extensions at the same level as core properties | Combine with `@JsonAnyGetter` |
+| Need to preserve exact JSON text/bytes | Store raw input; do not rely on round-tripping through objects/trees |
+| Need to stream large dynamic structures | Use the Streaming API and process tokens selectively |
 
-## 15. Ví dụ hoàn chỉnh: thu thập và ghi lại extension
+## 15. Complete Example: Collecting and Re-emitting Extensions
 
-Ví dụ sau dùng `JsonNode` để giữ kiểu JSON, `@JsonAnySetter` để nhận field lạ và `@JsonAnyGetter` để ghi chúng trở lại cùng cấp:
+The following example uses `JsonNode` to preserve JSON types, `@JsonAnySetter` to capture unknown fields, and `@JsonAnyGetter` to write them back at the same level:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
@@ -597,36 +597,36 @@ class Example {
 }
 ```
 
-Trong code thực tế, nên đặt `ExtensibleMessage` và lớp chạy ví dụ ở các file riêng; đoạn trên ghép chúng lại để minh họa. Nếu dùng Java module hoặc package riêng, bổ sung import và visibility phù hợp. Có thể thêm validation cho `id`, `type` và các extension được phép trước khi xử lý hoặc phát lại message.
+In production code, `ExtensibleMessage` and the example runner class should be placed in separate files; the snippet above combines them for illustration. If using Java modules or separate packages, add appropriate imports and visibility. You can add validation for `id`, `type`, and allowed extensions before processing or re-emitting the message.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-### 16.1. Mong đợi any-setter được gọi cho property đã biết
+### 16.1. Expecting the Any-Setter to Be Called for Known Properties
 
-Các property thông thường được ánh xạ theo setter/field/creator. Any-setter chỉ là đường dự phòng cho property chưa được nhận diện. Nếu muốn thay đổi cách xử lý field đã khai báo, hãy dùng setter, custom deserializer hoặc cơ chế phù hợp với property đó.
+Regular properties are mapped via setters/fields/creators. The any-setter is only a fallback path for unrecognized properties. If you want to customize how a declared field is handled, use a setter, custom deserializer, or an appropriate mechanism for that property.
 
-### 16.2. Dùng `Map<String, Object>` rồi giả định mọi số là `BigDecimal`
+### 16.2. Using `Map<String, Object>` and Assuming All Numbers Are `BigDecimal`
 
-Giá trị floating-point trong untyped binding thường thành `Double`. Nếu cần decimal chính xác, bật `USE_BIG_DECIMAL_FOR_FLOATS` hoặc dùng `JsonNode` và lấy `decimalValue()` khi node là số.
+Floating-point values in untyped binding typically become `Double`. If exact decimals are required, enable `USE_BIG_DECIMAL_FOR_FLOATS` or use `JsonNode` and call `decimalValue()` when the node is numeric.
 
-### 16.3. Quên `@JsonAnyGetter` khi muốn ghi extension ở cấp cao nhất
+### 16.3. Forgetting `@JsonAnyGetter` When Wanting Top-Level Output
 
-Any-setter chỉ thu thập dữ liệu khi đọc. Muốn trải map thành các property JSON cùng cấp, cần `@JsonAnyGetter`. Nếu không, map có thể được ghi như một field lồng nhau tùy getter và visibility.
+The any-setter only collects data when reading. To flatten the map into sibling JSON properties, `@JsonAnyGetter` is required. Otherwise, the map may be written as a nested field depending on getters and visibility.
 
-### 16.4. Để key extension ghi đè hoặc trùng core property
+### 16.4. Allowing Extension Keys to Overwrite or Duplicate Core Properties
 
-Tên field trùng có thể tạo JSON mơ hồ hoặc khiến consumer chọn giá trị khác nhau. Hãy dành namespace, kiểm tra reserved names và tránh duplicate keys.
+Duplicate field names can produce ambiguous JSON or cause consumers to pick different values. Reserve namespaces, check reserved names, and avoid duplicate keys.
 
-### 16.5. Thu thập dữ liệu không giới hạn
+### 16.5. Collecting Data Without Limits
 
-Một client có thể gửi rất nhiều key hoặc object lồng sâu. Giới hạn kích thước request, độ sâu, số phần tử và danh sách key được phép; không lưu mọi dữ liệu tùy ý vào database hoặc log.
+A client could send a huge number of keys or deeply nested objects. Limit request size, depth, element counts, and allowed keys; do not store arbitrary unvalidated data into databases or logs.
 
-### 16.6. Nhầm thu thập extension với xác thực extension
+### 16.6. Confusing Extension Collection with Extension Validation
 
-Jackson chỉ chuyển dữ liệu vào map. Nó không biết `samplingInterval` có nằm trong khoảng cho phép hay `vendorOptions` có cấu trúc hợp lệ theo hợp đồng đối tác hay không. Hãy kiểm tra kiểu và quy tắc nghiệp vụ sau binding.
+Jackson only moves data into the map. It does not know whether `samplingInterval` is within the allowed range or whether `vendorOptions` has a valid structure under the partner contract. Perform type checks and business rule validation after binding.
 
-### 16.7. Nghĩ rằng round-trip giữ nguyên văn bản JSON
+### 16.7. Thinking That Round-Trip Preserves Original JSON Text
 
-Any-setter lưu cấu trúc giá trị, không lưu nguyên văn bản. Nếu cần giữ chính xác khoảng trắng, thứ tự, duplicate key hoặc cách viết số, cần lưu raw JSON riêng.
+The any-setter stores the value structure, not the original text. If you need to preserve exact whitespace, ordering, duplicate keys, or numeric formatting, store the raw JSON separately.
 
-`@JsonAnySetter` tạo một điểm tiếp nhận có kiểm soát cho những property mà mô hình Java hiện tại chưa biết. Kết hợp một vùng lưu trữ như `Map<String, JsonNode>` giúp giữ cấu trúc JSON linh hoạt; dùng `Map<String, Object>` khi muốn kiểu Java động và chấp nhận các quy tắc untyped binding. Nếu cần xuất lại các entry thành property cấp cao nhất, kết hợp `@JsonAnyGetter`. Hãy giữ các field cốt lõi có kiểu rõ ràng, bảo vệ tên reserved, giới hạn key/value mở rộng và xác thực dữ liệu trước khi dùng. Any-setter giúp schema tiến hóa dễ hơn, nhưng không thay thế việc thiết kế version, authorization và validation cho hợp đồng JSON.
+`@JsonAnySetter` creates a controlled intake point for properties that the current Java model does not yet know. Combining it with a storage area like `Map<String, JsonNode>` preserves JSON structure flexibly; use `Map<String, Object>` when you want dynamic Java types and accept untyped binding rules. If you need to emit entries back as top-level properties, pair it with `@JsonAnyGetter`. Keep core fields strongly typed, protect reserved names, constrain extension keys/values, and validate data before use. An any-setter makes schema evolution easier, but it does not replace versioning, authorization, and validation design for your JSON contract.

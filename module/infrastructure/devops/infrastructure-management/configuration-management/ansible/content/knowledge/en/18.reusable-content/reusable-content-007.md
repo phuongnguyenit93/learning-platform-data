@@ -1,15 +1,15 @@
-# Chọn phần thực thi bằng --tags hoặc --skip-tags
+# Selecting Execution Scope with `--tags` or `--skip-tags`
 
-Trong một playbook Ansible dùng lại cho nhiều môi trường, không phải lần chạy nào cũng cần cài gói, cập nhật cấu hình, triển khai ứng dụng và kiểm tra dịch vụ. **Tag** là nhãn gắn vào task hoặc nhóm task để người vận hành chọn phần công việc cần chạy. Hai tùy chọn **--tags** và **--skip-tags** của lệnh **ansible-playbook** cho phép chọn hoặc loại trừ các phần đó mà không phải sao chép, xóa hay tạm bình luận task.
+In an Ansible playbook reused across multiple environments, not every run needs to install packages, update configurations, deploy applications, and verify services. A **tag** is a label attached to a task or group of tasks so operators can choose which part of the work to run. The two **`ansible-playbook`** options **`--tags`** and **`--skip-tags`** let you include or exclude those parts without copying, deleting, or temporarily commenting out tasks.
 
-Bài học thuộc chương **Tái sử dụng** của nội dung quản lý cấu hình hạ tầng bằng Ansible. Mục tiêu là tổ chức cùng một playbook/role thành những phần có thể gọi lại an toàn trên nhiều máy chủ, kết hợp được với inventory, biến, module, kiểm tra trước khi áp dụng thay đổi và cách vận hành nhất quán.
+This lesson belongs to the **Reusable Content** chapter of the Ansible infrastructure configuration management track. The goal is to organize the same playbook or role into parts that can be safely re-invoked across multiple hosts, integrating with inventories, variables, modules, pre-change checks, and consistent operational practices.
 
-## 1. Tag thay đổi *task nào được chạy*, không thay đổi thứ tự task
+## 1. Tags Change *Which Tasks Run*, Not Task Order
 
-Mỗi task có thể mang một hoặc nhiều nhãn:
+Each task can carry one or more labels:
 
 ~~~yaml
-- name: Cài gói phục vụ vận hành
+- name: Install operational packages
   ansible.builtin.package:
     name: curl
     state: present
@@ -18,63 +18,63 @@ Mỗi task có thể mang một hoặc nhiều nhãn:
     - baseline
 ~~~
 
-Trong ví dụ, task có cả hai tag **packages** và **baseline**. Có thể chọn task bằng một trong hai nhãn. Khi một task mang nhiều tag, việc chọn dùng điều kiện *khớp ít nhất một tag*; việc loại trừ bằng **--skip-tags** có hiệu lực nếu *khớp bất kỳ tag nào cần bỏ qua*.
+In this example, the task has both the **packages** and **baseline** tags. You can select the task with either label. When a task carries multiple tags, selection matches *at least one tag*; exclusion via **`--skip-tags`** takes effect if *any skipped tag matches*.
 
-- **Không truyền --tags**: chạy các task thông thường, trừ task có tag đặc biệt **never** (xem mục 4) và các task bị loại bởi **--skip-tags**.
-- **--tags tên_tag**: chỉ chọn các task phù hợp tên tag được yêu cầu; task **always** là ngoại lệ quan trọng.
-- **--tags tag_a,tag_b**: chọn hợp của hai nhóm tag, không đòi task phải có đủ cả hai.
-- **--skip-tags tên_tag**: loại task mang tag đó khỏi tập task sẽ chạy.
-- **Kết hợp cả hai**: chọn bằng **--tags**, sau đó loại bằng **--skip-tags**; loại trừ được ưu tiên ngay cả khi task đồng thời có một tag được chọn.
+- **Without `--tags`**: runs regular tasks, except tasks with the special **`never`** tag (see Section 4) and tasks excluded by **`--skip-tags`**.
+- **`--tags tag_name`**: selects only tasks matching the requested tag name; **`always`** tasks are an important exception.
+- **`--tags tag_a,tag_b`**: selects the union of both tag groups, without requiring a task to have both.
+- **`--skip-tags tag_name`**: removes tasks carrying that tag from the execution set.
+- **Combining both**: selects via **`--tags`**, then excludes via **`--skip-tags`**; exclusion takes precedence even when a task also carries a selected tag.
 
-Tag **không** thay thế điều kiện **when**, phạm vi máy trong **hosts**/**--limit**, quyền truy cập, kết quả kiểm tra **check mode**, hoặc thứ tự task trong playbook. Task được chọn vẫn chỉ chạy trên host thuộc play và chỉ khi những điều kiện áp dụng cho nó cho phép.
+Tags do **not** replace **`when`** conditionals, host scope in **`hosts`**/**`--limit`**, access permissions, **check mode** evaluation, or task order in the playbook. A selected task still runs only on hosts belonging to the play and only when all applicable conditions allow it.
 
-## 2. Thực hành với playbook có thể chạy trên localhost
+## 2. Practice with a Playbook That Runs on `localhost`
 
-Tạo tệp **demo-tags.yml** sau. Các task chỉ in thông báo bằng module **ansible.builtin.debug**, nên có thể quan sát bộ lọc tag trước khi áp dụng vào hạ tầng thật.
+Create the following **`demo-tags.yml`** file. The tasks only print messages using **`ansible.builtin.debug`**, allowing you to observe tag filtering before applying it to real infrastructure.
 
 ~~~yaml
 ---
-- name: Minh họa bộ lọc tag
+- name: Demonstrate tag filtering
   hosts: all
   gather_facts: false
 
   tasks:
-    - name: A - Cài đặt gói
+    - name: A - Install packages
       ansible.builtin.debug:
         msg: "packages"
       tags: [packages, baseline]
 
-    - name: B - Cập nhật cấu hình
+    - name: B - Update configuration
       ansible.builtin.debug:
         msg: "config"
       tags: [config, baseline]
 
-    - name: C - Triển khai ứng dụng
+    - name: C - Deploy application
       ansible.builtin.debug:
         msg: "deploy"
       tags: [deploy]
 
-    - name: D - Kiểm tra sau triển khai
+    - name: D - Post-deployment checks
       ansible.builtin.debug:
         msg: "verify"
       tags: [verify]
 
-    - name: E - Kiểm tra bắt buộc
+    - name: E - Mandatory check
       ansible.builtin.debug:
         msg: "preflight"
       tags: [always]
 
-    - name: F - Thao tác bảo trì thủ công
+    - name: F - Manual maintenance operation
       ansible.builtin.debug:
         msg: "manual"
       tags: [never, manual]
 
-    - name: G - Task không gắn tag
+    - name: G - Untagged task
       ansible.builtin.debug:
         msg: "untagged"
 ~~~
 
-Dùng inventory nội tuyến **localhost,** cùng kết nối local:
+Use the inline inventory **`localhost,`** with local connection:
 
 ~~~bash
 ansible-playbook -i 'localhost,' -c local demo-tags.yml
@@ -85,22 +85,22 @@ ansible-playbook -i 'localhost,' -c local demo-tags.yml --tags baseline --skip-t
 ansible-playbook -i 'localhost,' -c local demo-tags.yml --tags manual
 ~~~
 
-Với playbook minh họa trên, kết quả chọn task là:
+With the demo playbook above, the task selection results are:
 
-| Cách gọi | Task được thực thi | Lý do |
+| Invocation | Tasks Executed | Reason |
 | --- | --- | --- |
-| Không có bộ lọc tag | A, B, C, D, E, G | F mang **never** nên bị bỏ qua theo mặc định. |
-| **--tags config** | B, E | B khớp **config**; E mang **always**. |
-| **--tags baseline** | A, B, E | A và B có **baseline**; E mang **always**. |
-| **--skip-tags deploy** | A, B, D, E, G | C bị loại; F vẫn bị bỏ qua. |
-| **--tags baseline --skip-tags config** | A, E | B có cả **baseline** và **config**, nhưng bị loại bởi **--skip-tags config**. |
-| **--tags manual** | E, F | F được yêu cầu tường minh qua tag **manual** dù có **never**. |
+| No tag filter | A, B, C, D, E, G | F carries **`never`**, so it is skipped by default. |
+| **`--tags config`** | B, E | B matches **`config`**; E carries **`always`**. |
+| **`--tags baseline`** | A, B, E | A and B have **`baseline`**; E carries **`always`**. |
+| **`--skip-tags deploy`** | A, B, D, E, G | C is excluded; F remains skipped. |
+| **`--tags baseline --skip-tags config`** | A, E | B has both **`baseline`** and **`config`**, but is excluded by **`--skip-tags config`**. |
+| **`--tags manual`** | E, F | F is explicitly requested via **`manual`** despite having **`never`**. |
 
-**Điểm cần hiểu:** một task không gắn tag, như G, được chạy trong lần chạy thông thường nhưng không tự động được chọn khi giới hạn bằng **--tags config**. Ngược lại, **--skip-tags config** chỉ loại những task mang **config**; các task khác vẫn đủ điều kiện chạy.
+**Key point to understand:** an untagged task, such as G, runs during a normal run but is not automatically selected when filtering with **`--tags config`**. Conversely, **`--skip-tags config`** only excludes tasks carrying **`config`**; all other tasks remain eligible to run.
 
-## 3. Cú pháp dòng lệnh và cách phối hợp
+## 3. Command-Line Syntax and Combinations
 
-Khi cần triển khai vài công đoạn, truyền nhiều tag cách nhau bằng dấu phẩy:
+When you need to execute several stages, pass multiple tags separated by commas:
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml --tags "packages,config"
@@ -108,37 +108,37 @@ ansible-playbook -i inventory.ini site.yml --skip-tags "deploy,restart"
 ansible-playbook -i inventory.ini site.yml --tags "baseline,verify" --skip-tags "restart"
 ~~~
 
-Có thể sử dụng các tag đặc biệt phục vụ việc lựa chọn:
+Special tag selectors are also available for selection:
 
-| Giá trị | Ý nghĩa thực hành |
+| Value | Practical Meaning |
 | --- | --- |
-| **--tags all** | Yêu cầu nhóm task thông thường theo cách chạy toàn bộ; quy tắc của **never** vẫn cần được lưu ý. |
-| **--tags tagged** | Chọn các task có gắn tag, với các quy tắc đặc biệt của **always** và **never**. |
-| **--tags untagged** | Chọn task không được gắn tag; task **always** vẫn có cơ chế ưu tiên riêng. |
-| **--tags never** | Chủ động chọn các task có tag **never**. |
+| **`--tags all`** | Requests normal tasks for a full run; **`never`** rules still apply. |
+| **`--tags tagged`** | Selects tasks that have tags, subject to **`always`** and **`never`** rules. |
+| **`--tags untagged`** | Selects tasks with no tags; **`always`** tasks still have special precedence. |
+| **`--tags never`** | Explicitly selects tasks carrying the **`never`** tag. |
 
-Trong vận hành, nên dùng nhãn có ý nghĩa nghiệp vụ hoặc công đoạn, như **packages**, **config**, **deploy**, **verify**, **database**, **web**. Tên tag phân biệt chữ hoa/chữ thường; duy trì một quy ước chữ thường, dấu gạch dưới cho các nhãn gồm nhiều từ, và ghi lại nhóm tag hỗ trợ trong tài liệu vận hành.
+In operations, use labels with business or phase meaning, such as **`packages`**, **`config`**, **`deploy`**, **`verify`**, **`database`**, and **`web`**. Tag names are case-sensitive; stick to lowercase with underscores for multi-word labels, and document supported tags in operational guides.
 
-## 4. Hai tag đặc biệt: always và never
+## 4. Two Special Tags: `always` and `never`
 
-### always: task được ưu tiên ngay cả khi giới hạn tag
+### `always`: Task Prioritized Even When Filtering Tags
 
-Task có **tags: always** thường vẫn chạy khi người vận hành gọi **--tags web**, **--tags deploy** hoặc một nhóm tag bất kỳ khác. Để bỏ qua nó, có thể chỉ rõ **--skip-tags always**:
+A task with **`tags: always`** typically still runs when operators pass **`--tags web`**, **`--tags deploy`**, or any other tag group. To skip it, explicitly pass **`--skip-tags always`**:
 
 ~~~bash
 ansible-playbook -i 'localhost,' -c local demo-tags.yml --tags config --skip-tags always
 ~~~
 
-Với ví dụ này, chỉ còn task B. Hành vi **always** không vượt qua điều kiện **when: false**, task include động không được nạp hoặc play không áp dụng cho host. Trong các play có **gather_facts: true**, bước thu thập facts cũng thường được Ansible xử lý theo cơ chế **always**; do đó giới hạn tag không đồng nghĩa tự động bỏ qua việc thu thập facts. Nếu không cần facts, có thể đặt **gather_facts: false** một cách có chủ đích.
+In this example, only task B remains. **`always`** behavior does not override **`when: false`**, unloaded dynamic includes, or plays that do not apply to a host. In plays with **`gather_facts: true`**, the fact-gathering step is also normally treated by Ansible with **`always`** semantics; thus, filtering by tags does not automatically skip fact gathering. If facts are unnecessary, explicitly set **`gather_facts: false`**.
 
-Chỉ dùng **always** cho bước thực sự phải có ở hầu hết lượt chạy, chẳng hạn xác minh điều kiện đầu vào. Lạm dụng nó khiến các lần chạy chọn lọc vẫn thực hiện nhiều việc ngoài dự kiến.
+Use **`always`** only for steps that truly belong in nearly every run, such as validating input preconditions. Overusing it causes selective runs to perform unexpected work.
 
-### never: task phải được chọn tường minh
+### `never`: Task Must Be Explicitly Selected
 
-Task có **tags: never** được bỏ qua trong lượt chạy bình thường; nó chỉ phù hợp với những thao tác người vận hành chủ động gọi đến, chẳng hạn tái khởi động có kiểm soát hoặc một bước bảo trì đặc biệt:
+A task with **`tags: never`** is skipped in normal runs; it fits operations that operators intentionally invoke, such as controlled service restarts or special maintenance steps:
 
 ~~~yaml
-- name: Chủ động khởi động lại dịch vụ web
+- name: Intentionally restart web service
   ansible.builtin.service:
     name: nginx
     state: restarted
@@ -147,83 +147,83 @@ Task có **tags: never** được bỏ qua trong lượt chạy bình thường;
     - manual_restart
 ~~~
 
-Muốn chọn task đó:
+To select that task:
 
 ~~~bash
 ansible-playbook -i inventory.ini site.yml --tags manual_restart
 ~~~
 
-Việc chọn **manual_restart** chỉ tác động đến bộ lọc task, **không** xác nhận rằng khởi động lại là an toàn trên tất cả host. Vẫn cần giới hạn host phù hợp, kiểm tra trạng thái và bảo đảm quyền thực thi.
+Selecting **`manual_restart`** only affects the task filter; it does **not** verify that restarting is safe across all hosts. You still need appropriate host limits, health checks, and execution permissions.
 
-## 5. Tag được kế thừa trong play, block và role như thế nào?
+## 5. How Are Tags Inherited Across Plays, Blocks, and Roles?
 
-Tag có thể đặt ở cấp task hoặc cấp rộng hơn. Đặt tag cho **play** hay **block** làm các task bên trong thừa hưởng tag. Ví dụ:
+Tags can be placed at the task level or broader levels. Placing a tag on a **play** or **block** causes tasks inside it to inherit the tag. Example:
 
 ~~~yaml
-- name: Chuẩn hóa nhóm web
+- name: Standardize web group
   hosts: web
   become: true
   tags: [web]
 
   tasks:
-    - name: Cài nginx
+    - name: Install nginx
       ansible.builtin.package:
         name: nginx
         state: present
       tags: [packages]
 
-    - name: Cấu hình và khởi động dịch vụ
+    - name: Configure and start service
       block:
-        - name: Bật nginx khi khởi động
+        - name: Enable nginx on boot
           ansible.builtin.service:
             name: nginx
             enabled: true
 
-        - name: Bảo đảm nginx đang chạy
+        - name: Ensure nginx is running
           ansible.builtin.service:
             name: nginx
             state: started
       tags: [service]
 ~~~
 
-Tất cả task trong play được thừa hưởng **web**. Task cài gói có cả **web** và **packages**; hai task dịch vụ có cả **web** và **service**. Vì vậy **--tags web** chọn tất cả các task trong play, trong khi **--tags service** chỉ chọn hai task thuộc block dịch vụ. Một lưu ý thiết kế: nếu gắn một tag quá rộng trên toàn play, việc dùng tag đó sẽ khó phân biệt các công đoạn nhỏ.
+All tasks in the play inherit **`web`**. The package installation task has both **`web`** and **`packages`**; the two service tasks have both **`web`** and **`service`**. Therefore, **`--tags web`** selects every task in the play, while **`--tags service`** selects only the two tasks in the service block. One design note: attaching an overly broad tag across an entire play makes it harder to distinguish smaller phases with that tag.
 
-Đối với role được khai báo tĩnh trong **roles:**, tag đặt ở lời khai báo role cũng được truyền đến các task của role:
+For roles declared statically under **`roles:`**, tags placed on the role declaration are also passed to the role's tasks:
 
 ~~~yaml
-- name: Áp dụng baseline
+- name: Apply baseline
   hosts: servers
   roles:
     - role: common
       tags: [baseline]
 ~~~
 
-Các lệnh nạp tĩnh như **ansible.builtin.import_tasks** và **ansible.builtin.import_role** cũng kế thừa tag vào task được nhập:
+Static import directives such as **`ansible.builtin.import_tasks`** and **`ansible.builtin.import_role`** likewise propagate tags into imported tasks:
 
 ~~~yaml
-- name: Nạp các task web theo cách tĩnh
+- name: Statically load web tasks
   ansible.builtin.import_tasks: tasks/web.yml
   tags: [web]
 ~~~
 
-Với cách tổ chức này, **--tags web** chọn các task trong tệp **tasks/web.yml**. Tag là một phương tiện để tổ chức nội dung dùng lại cùng với role/collection, nhưng thiết kế role vẫn cần idempotent và khai báo phụ thuộc rõ ràng.
+With this structure, **`--tags web`** selects tasks inside **`tasks/web.yml`**. Tags help organize reusable content alongside roles and collections, though roles still need to be designed idempotently with clear dependency declarations.
 
-## 6. Cẩn thận với include động: include_tasks và include_role
+## 6. Watch Out for Dynamic Includes: `include_tasks` and `include_role`
 
-**ansible.builtin.include_tasks** và **ansible.builtin.include_role** nạp nội dung **lúc chạy**. Tag đặt trên câu lệnh include động mặc định chỉ điều khiển *chính câu lệnh include*, không tự động truyền tag đó cho các task bên trong. Đây là nguyên nhân phổ biến khiến lệnh **--tags web** có vẻ đã nạp được tệp nhưng task trong tệp không chạy.
+**`ansible.builtin.include_tasks`** and **`ansible.builtin.include_role`** load content **at runtime**. A tag placed on a dynamic include statement defaults to controlling *the include statement itself* rather than automatically propagating to the inner tasks. This is a common reason why **`--tags web`** appears to load a file yet tasks inside it do not run.
 
-Ví dụ dễ gây hiểu nhầm:
+Misleading example:
 
 ~~~yaml
-- name: Nạp bước kiểm tra web
+- name: Load web verification steps
   ansible.builtin.include_tasks: tasks/verify-web.yml
   tags: [verify]
 ~~~
 
-Nếu các task trong **tasks/verify-web.yml** không có tag **verify**, chúng có thể bị lọc ra khi chạy **--tags verify**. Cách xử lý là gắn tag phù hợp cho task bên trong, hoặc dùng tham số **apply** để truyền tag cho nội dung được include:
+If tasks in **`tasks/verify-web.yml`** do not carry the **`verify`** tag, they can be filtered out when running **`--tags verify`**. Fix this by tagging the inner tasks directly, or using the **`apply`** parameter to pass tags to the included content:
 
 ~~~yaml
-- name: Nạp và gắn tag cho các bước kiểm tra web
+- name: Load and tag web verification steps
   ansible.builtin.include_tasks:
     file: tasks/verify-web.yml
     apply:
@@ -231,10 +231,10 @@ Nếu các task trong **tasks/verify-web.yml** không có tag **verify**, chúng
   tags: [verify]
 ~~~
 
-Lúc này tag ở dòng include giúp câu lệnh nạp được chọn, còn **apply.tags** gắn **verify** vào các task được nạp. Tương tự với role động:
+Here, the tag on the include line ensures the loading task is selected, while **`apply.tags`** attaches **`verify`** to the loaded tasks. The same applies to dynamic roles:
 
 ~~~yaml
-- name: Nạp role web theo yêu cầu
+- name: Load web role on demand
   ansible.builtin.include_role:
     name: web
     apply:
@@ -242,85 +242,85 @@ Lúc này tag ở dòng include giúp câu lệnh nạp được chọn, còn **
   tags: [web]
 ~~~
 
-Một cách khác là gắn **always** cho câu lệnh include và tag chi tiết cho task bên trong, nhưng phải cân nhắc vì include sẽ được xử lý trong nhiều lượt chạy hơn. Ưu tiên **import** khi cần kế thừa tag tĩnh đồng nhất; dùng **include** khi thật sự cần nạp động theo điều kiện hoặc vòng lặp, đồng thời thiết kế tag cho cả lời gọi và phần nội dung.
+Another option is tagging the include statement **`always`** while placing granular tags on inner tasks, though you should evaluate this carefully since the include will be processed on more runs. Prefer **`import`** when uniform static tag inheritance is desired; use **`include`** when dynamic conditional or looped loading is genuinely needed, and design tags for both the call and the inner content.
 
-**Giới hạn khi xem trước:** **--list-tasks** và **--list-tags** không thể luôn hiển thị đầy đủ các task/tag sẽ xuất hiện bên trong include động, do nội dung đó chỉ được xác định trong lúc chạy.
+**Preview limitation:** **`--list-tasks`** and **`--list-tags`** cannot always display all tasks/tags inside dynamic includes because that content is determined only at runtime.
 
-## 7. Áp dụng vào quy trình vận hành nhiều máy
+## 7. Applying Tags to Multi-Host Operations
 
-Giả sử một hệ thống dùng các nhóm inventory **web**, **app**, **db** và playbook **site.yml** có task gắn tag **packages**, **config**, **deploy**, **verify**. Khi chỉ cần cập nhật cấu hình trên một nhóm web, quy trình có thể như sau:
+Suppose a system uses inventory groups **`web`**, **`app`**, and **`db`**, and playbook **`site.yml`** tags tasks with **`packages`**, **`config`**, **`deploy`**, and **`verify`**. When only configuration updates on the web tier are needed, the workflow can look like this:
 
 ~~~bash
-# Kiểm tra cú pháp playbook
+# Check playbook syntax
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# Xem các host trong phạm vi, rồi xem task/tag có thể liệt kê được
+# Inspect hosts in scope, then listable tasks and tags
 ansible-playbook -i inventory.ini site.yml --limit web --list-hosts
 ansible-playbook -i inventory.ini site.yml --tags config --list-tasks
 ansible-playbook -i inventory.ini site.yml --list-tags
 
-# Xem trước thay đổi cho một máy, nếu module hỗ trợ check/diff
+# Preview changes on a single host, if modules support check/diff
 ansible-playbook -i inventory.ini site.yml --limit web-canary --tags config --check --diff
 
-# Thực thi sau khi đã kiểm tra; mở rộng phạm vi theo kế hoạch
+# Execute after verification; expand scope per rollout plan
 ansible-playbook -i inventory.ini site.yml --limit web --tags config
 ~~~
 
-Đây là ví dụ quy trình; **web-canary** phải tồn tại trong inventory thực tế. Tùy môi trường, có thể cần thêm tham số SSH, sudo, Ansible Vault hay biến đầu vào tương ứng với playbook.
+This is an example workflow; **`web-canary`** must exist in your actual inventory. Depending on the environment, SSH parameters, sudo options, Ansible Vault credentials, or playbook input variables may also be required.
 
-Các tham số đảm nhiệm những vai trò khác nhau:
+Each parameter serves a distinct role:
 
-| Thành phần | Câu hỏi được giải quyết |
+| Component | Question Addressed |
 | --- | --- |
-| **-i inventory.ini** | Kết nối với tập host nào và dùng cấu hình inventory nào? |
-| **--limit web** | Thu hẹp lượt chạy còn những host nào? |
-| **--tags config** | Chạy nhóm task nào trong playbook? |
-| **--skip-tags deploy** | Loại công đoạn nào khỏi lượt chạy? |
-| **--check** | Thử mô phỏng thay đổi ở những module có hỗ trợ check mode ra sao? |
-| **--diff** | Hiển thị khác biệt nội dung ở những module có hỗ trợ diff ra sao? |
-| **--list-hosts**, **--list-tasks**, **--list-tags** | Kiểm tra phạm vi tĩnh trước khi chạy đến đâu? |
+| **`-i inventory.ini`** | Which host inventory and configuration are used? |
+| **`--limit web`** | Which hosts is this run narrowed down to? |
+| **`--tags config`** | Which task group in the playbook runs? |
+| **`--skip-tags deploy`** | Which stage is excluded from the run? |
+| **`--check`** | How are changes simulated for modules supporting check mode? |
+| **`--diff`** | How are content differences shown for modules supporting diff? |
+| **`--list-hosts`**, **`--list-tasks`**, **`--list-tags`** | What static scope can be inspected prior to running? |
 
-**--check** không bảo đảm mô phỏng đầy đủ: một số module không hỗ trợ, hoặc task sau phụ thuộc vào thay đổi chưa thực sự xảy ra. **--diff** cũng chỉ hiển thị khi module hỗ trợ; cần chú ý dữ liệu nhạy cảm có thể xuất hiện trong đầu ra diff. Với secrets hãy dùng Vault, chính sách truy cập phù hợp và **no_log** cho task cần thiết; tag không phải cơ chế bảo vệ bí mật.
+**`--check`** does not guarantee full simulation: some modules do not support it, or later tasks depend on changes that have not actually occurred. **`--diff`** likewise displays output only when supported; watch out for sensitive data appearing in diff output. For secrets, use Vault, proper access controls, and **`no_log`** where needed; tags are not a secret-protection mechanism.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-| Hiện tượng | Nguyên nhân điển hình | Cách khắc phục |
+| Symptom | Typical Cause | Fix |
 | --- | --- | --- |
-| Chạy **--tags config** rồi task thất bại vì gói chưa được cài | Tag chỉ chọn task, không tự chạy công đoạn phụ thuộc | Tạo baseline trước; xác định trạng thái tiên quyết; hoặc thiết kế task/role idempotent có thể chạy độc lập. |
-| **--tags web** không chạy task bên trong **include_tasks** | Tag chỉ gắn trên include động | Gắn tag vào task con hoặc dùng **apply.tags** cùng tag trên include. |
-| **--tags baseline** vẫn chạy task dự kiến chỉ dành cho web | Có tag được kế thừa từ play, block hoặc role | Kiểm tra các tag khai báo ở cấp cha; đặt tag theo phạm vi thực sự cần. |
-| Một task đã được chọn nhưng vẫn bị bỏ qua | Task có **when** không thỏa, host bị giới hạn hoặc có **--skip-tags** | Xem điều kiện, inventory, tag được thừa hưởng và các bộ lọc dòng lệnh. |
-| **--list-tasks** thiếu task sẽ xuất hiện lúc chạy | Nạp nội dung động | Kiểm tra **include_tasks/include_role**, đánh giá riêng nội dung động. |
-| Task được gắn **never** vẫn chạy trong một lượt chọn lọc | Người vận hành đã chọn một tag khác cũng có trên task | Kiểm tra toàn bộ tag trên task, đặc biệt thao tác bảo trì. |
-| Chạy riêng tag làm dịch vụ không được restart như dự kiến | Task thay đổi hoặc task thông báo cho handler không chạy; handler chỉ chạy khi được thông báo theo điều kiện của Ansible | Xem luồng **notify/handlers** và thử quy trình trọn vẹn ở môi trường an toàn. |
+| Running **`--tags config`** fails because a package is not installed | Tags only select tasks; they do not run prerequisite stages | Build the baseline first, enforce prerequisites, or design idempotent standalone tasks/roles. |
+| **`--tags web`** skips tasks inside **`include_tasks`** | Tag was only placed on the dynamic include | Tag child tasks or use **`apply.tags`** alongside the tag on the include. |
+| **`--tags baseline`** runs tasks meant only for web | Tag was inherited from a play, block, or role | Inspect parent-level tags; scope tags strictly where needed. |
+| A selected task is still skipped | Task has an unmet **`when`**, host is limited out, or **`--skip-tags`** applies | Inspect conditions, inventory, inherited tags, and CLI filters. |
+| **`--list-tasks`** misses tasks that appear at runtime | Content is loaded dynamically | Check **`include_tasks`/`include_role`** and evaluate dynamic content separately. |
+| A task tagged **`never`** runs during a selective run | Operator selected another tag also present on the task | Audit all tags on the task, especially maintenance operations. |
+| Running a single tag fails to restart a service as expected | The modifying or notifying task did not run; handlers only run when notified per Ansible rules | Review the **`notify`/`handlers`** flow and test the full workflow safely. |
 
-Nên tổ chức tag theo các công đoạn có ý nghĩa và có thể thử độc lập. Tránh coi tag là công tắc đảm bảo an toàn tuyệt đối: các phần được chọn vẫn phải có đầu vào hợp lệ, phụ thuộc rõ ràng và hành vi lặp lại nhất quán. Nếu một nhóm task chỉ chạy đúng sau một chuỗi bước bắt buộc, hãy biểu diễn phụ thuộc đó trong thiết kế playbook/role hoặc quy trình thực thi.
+Organize tags into meaningful stages that can be tested independently. Avoid treating tags as an absolute safety switch: selected parts still require valid inputs, explicit dependencies, and consistent idempotent behavior. If a group of tasks only works after a mandatory sequence of steps, represent that dependency in the playbook/role design or execution workflow.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-Dựa trên **demo-tags.yml** ở mục 2, dự đoán và sau đó kiểm chứng bằng **--list-tasks** hoặc chạy local:
+Based on **`demo-tags.yml`** in Section 2, predict and then verify with **`--list-tasks`** or a local run:
 
-1. Lệnh nào chỉ chọn task triển khai C cùng với task **always** E?
-2. Lệnh nào chạy các task mặc định nhưng bỏ qua phần **config**?
-3. Vì sao kết hợp **--tags baseline --skip-tags packages** không chạy task A dù A có **baseline**?
-4. Nếu chuyển task D vào **tasks/verify.yml** và nạp bằng **include_tasks**, cần làm gì để **--tags verify** vẫn chạy D?
-5. Nếu muốn chạy đúng task không gắn tag G (ngoại trừ cơ chế đặc biệt **always**), dùng giá trị tag đặc biệt nào?
+1. Which command selects only deployment task C along with **`always`** task E?
+2. Which command runs default tasks while skipping the **`config`** section?
+3. Why does **`--tags baseline --skip-tags packages`** skip task A even though A has **`baseline`**?
+4. If task D is moved into **`tasks/verify.yml`** and loaded via **`include_tasks`**, what must be done so **`--tags verify`** still runs D?
+5. To run only untagged task G (aside from **`always`** behavior), which special tag value should you pass?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answers</summary>
 
-1. Dùng **--tags deploy**; C khớp **deploy**, E có **always**.
-2. Dùng **--skip-tags config**; task B bị loại, các task thông thường khác vẫn được xét.
-3. **--skip-tags packages** loại A vì A mang tag **packages**, bất kể còn mang **baseline**.
-4. Gắn **verify** vào task D, hoặc cấu hình **apply.tags: [verify]** trên include và **tags: [verify]** cho chính câu lệnh include.
-5. Dùng **--tags untagged**; quy tắc riêng của **always** vẫn có thể khiến E chạy.
+1. Use **`--tags deploy`**; C matches **`deploy`**, and E has **`always`**.
+2. Use **`--skip-tags config`**; task B is excluded while other normal tasks remain eligible.
+3. **`--skip-tags packages`** excludes A because A carries **`packages`**, regardless of also having **`baseline`**.
+4. Tag task D with **`verify`**, or configure **`apply.tags: [verify]`** on the include along with **`tags: [verify]`** on the include statement itself.
+5. Use **`--tags untagged`**; special **`always`** rules may still cause E to run.
 
 </details>
 
-## 10. Ghi nhớ khi tái sử dụng playbook
+## 10. Takeaways for Reusing Playbooks
 
-- **--tags** chọn công đoạn; **--skip-tags** loại công đoạn. Khi cả hai cùng áp dụng, tag bị bỏ qua thắng tag được chọn.
-- Tag có thể đến từ task hoặc cấp cha; **import** tĩnh truyền tag xuống task, còn **include** động cần xử lý rõ tag của lời gọi và task được nạp.
-- **always** và **never** là hai ngoại lệ quan trọng phải được kiểm tra khi chọn một phần playbook.
-- Kết hợp tag với **inventory**, **--limit**, **--list-tasks**, **--check** và **--diff** để thu hẹp phạm vi, dự đoán và kiểm tra thay đổi trước khi tác động lên nhiều host.
-- Viết các task/role theo hướng **idempotent** và quản lý phụ thuộc tường minh; tag giúp tái sử dụng cùng playbook nhưng không tự bảo đảm từng phần có thể chạy độc lập.
+- **`--tags`** selects stages; **`--skip-tags`** excludes stages. When both apply, skipped tags override selected tags.
+- Tags can originate from a task or a parent scope; static **`import`** passes tags down to tasks, while dynamic **`include`** requires explicit handling for both the call and loaded tasks.
+- **`always`** and **`never`** are two critical exceptions to verify when running partial playbooks.
+- Combine tags with **inventory**, **`--limit`**, **`--list-tasks`**, **`--check`**, and **`--diff`** to narrow scope, preview, and verify changes before impacting multiple hosts.
+- Author **idempotent** tasks/roles and manage dependencies explicitly; tags make a single playbook reusable but do not guarantee every subset can run in isolation.

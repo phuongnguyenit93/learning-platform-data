@@ -1,16 +1,16 @@
-# Rủi ro mount Docker socket hoặc đường dẫn nhạy cảm của host
+# Risks of Mounting the Docker Socket or Sensitive Host Paths
 
-Bind mount cho phép container truy cập một file hoặc thư mục nằm trên host. Cơ chế này hữu ích khi ứng dụng cần đọc cấu hình, ghi dữ liệu hoặc dùng một socket Unix để giao tiếp với dịch vụ bên ngoài. Tuy nhiên, mount các đường dẫn quản trị như Docker socket, container runtime socket, thư mục gốc của host, thư mục chứa credential hoặc các filesystem hệ thống có thể làm mất phần lớn ranh giới cô lập mà container cung cấp.
+Bind mounts let a container access a file or directory located on the host. This mechanism is useful when an application needs to read configurations, write data, or use a Unix socket to communicate with an external service. However, mounting administrative paths such as the Docker socket, container runtime sockets, the host's root directory, directories holding credentials, or system filesystems can erase much of the isolation boundary a container provides.
 
-Đặc biệt, quyền truy cập vào Docker socket của một daemon rootful thường tương đương quyền quản trị rất cao trên host. Client có thể gọi Docker API để tạo, điều khiển container và yêu cầu daemon mount đường dẫn host. Việc mount socket với tùy chọn chỉ đọc không biến API thành giao diện chỉ đọc: tiến trình vẫn có thể kết nối socket và gửi các request được daemon cho phép. Tương tự, mount một thư mục host ở chế độ read-only vẫn có thể làm lộ dữ liệu nhạy cảm mà ứng dụng trong container không cần biết.
+In particular, access to the Docker socket of a rootful daemon is typically equivalent to very high administrative privileges on the host. A client can call the Docker API to create and control containers and instruct the daemon to mount host paths. Mounting the socket with a read-only option does not turn the API into a read-only interface: a process can still connect to the socket and send any request permitted by the daemon. Likewise, mounting a host directory in read-only mode can still expose sensitive data that the containerized application has no business knowing.
 
-Trong chương **Bảo mật runtime và giảm quyền của container**, người học tìm hiểu cách giới hạn quyền, kiểm soát mount và giảm bề mặt tấn công của workload. Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+In the **Container Runtime Security and Privilege Reduction** chapter, learners explore how to limit privileges, control mounts, and shrink a workload's attack surface. This content belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle.
 
-## 1. Bind mount mở rộng quyền truy cập của container
+## 1. Bind Mounts Expand Container Access Scope
 
-Container có filesystem riêng được tạo từ image và các lớp ghi. Khi bind mount một đường dẫn host vào container, runtime làm cho đối tượng trên host xuất hiện tại một vị trí trong filesystem của container.
+A container has its own filesystem built from image layers and writable layers. When bind-mounting a host path into a container, the runtime makes the host object appear at a location inside the container's filesystem.
 
-Ví dụ một cấu hình chỉ đọc:
+Example of a read-only configuration:
 
 ~~~bash
 docker run --rm \
@@ -18,64 +18,64 @@ docker run --rm \
   example/orders-api:1.0
 ~~~
 
-Ứng dụng nhìn thấy nội dung của /srv/orders/config tại /etc/orders. Mount chỉ đọc ngăn thao tác ghi qua mount đó từ container thông thường, nhưng tiến trình vẫn đọc được mọi file mà quyền Unix và chính sách bảo mật cho phép. Nếu thư mục nguồn chứa token, private key hoặc file cấu hình có mật khẩu, dữ liệu đó vẫn có thể bị đọc và gửi ra ngoài qua một kênh mạng khác.
+The application sees the contents of `/srv/orders/config` at `/etc/orders`. A read-only mount prevents write operations through that mount from a standard container, yet the process can still read any file permitted by Unix permissions and security policies. If the source directory contains tokens, private keys, or config files with passwords, that data can still be read and exfiltrated over another network channel.
 
-Bind mount còn có thể mở đường ghi vào host nếu được khai báo writable. Khi container có quyền ghi vào thư mục host, ứng dụng có thể sửa, tạo hoặc xóa file trong phạm vi quyền của mount và quyền filesystem. Nếu mount một thư mục rộng như /etc, /root hoặc toàn bộ /, hậu quả có thể ảnh hưởng cấu hình, credential và hoạt động của host.
+Bind mounts can also open a write path onto the host if declared writable. When a container has write access to a host directory, the application can modify, create, or delete files within the bounds of the mount and filesystem permissions. Mounting a broad directory such as `/etc`, `/root`, or all of `/` can affect host configurations, credentials, and stability.
 
-### 1.1. Phạm vi quyền được cấp bởi mount
+### 1.1. Scope of Access Granted by a Mount
 
-Đánh giá mount cần trả lời bốn câu hỏi:
+Evaluating a mount requires answering four questions:
 
-- **Nguồn:** đường dẫn nào trên host được đưa vào container?
-- **Đích:** tiến trình nào trong container có thể truy cập đường dẫn đó?
-- **Chế độ:** mount cho phép đọc, ghi hay thực hiện thao tác đặc biệt?
-- **Nội dung:** bên trong nguồn có file, socket, thiết bị, submount hoặc credential nào?
+- **Source:** which path on the host is being exposed into the container?
+- **Destination:** which processes inside the container can access that path?
+- **Mode:** does the mount permit reading, writing, or special operations?
+- **Contents:** what files, sockets, devices, submounts, or credentials reside inside the source?
 
-Tên đích trong container không làm giảm độ nhạy của nguồn. Mount /root/.ssh vào /tmp/keys vẫn đang cấp quyền đọc các khóa SSH của host nếu quyền truy cập cho phép.
+The destination name inside the container does not reduce the sensitivity of the source. Mounting `/root/.ssh` to `/tmp/keys` still grants read access to the host's SSH keys if permissions allow.
 
-### 1.2. Read-only không đồng nghĩa dữ liệu bí mật
+### 1.2. Read-Only Does Not Mean Secret Confidentiality
 
-Read-only bảo vệ tính toàn vẹn của nguồn khỏi thao tác ghi qua mount đó; nó không cung cấp tính bí mật. Một tiến trình bị xâm nhập vẫn có thể đọc dữ liệu và gửi nội dung ra mạng nếu được cấp quyền đọc và có kết nối phù hợp.
+Read-only protects the source's integrity against writes via that mount; it does not provide confidentiality. A compromised process can still read data and send its contents over the network if granted read permissions and network connectivity.
 
-Ngược lại, mount writable có thể cho phép tiến trình bị xâm nhập sửa cấu hình hoặc thay executable trên host. Vì vậy, phải giới hạn cả phạm vi nguồn lẫn chế độ truy cập; chỉ thêm readonly không đủ nếu nguồn vốn chứa dữ liệu không nên lộ cho workload.
+Conversely, a writable mount can let a compromised process alter configs or replace executables on the host. Therefore, you must restrict both the source scope and access mode; simply adding `readonly` is insufficient if the source contains data that should never be exposed to the workload.
 
-## 2. Docker socket là gì?
+## 2. What Is the Docker Socket?
 
-Docker Engine thường cung cấp Docker API qua một Unix domain socket. Trên nhiều cài đặt Linux rootful, đường dẫn phổ biến là /var/run/docker.sock, thường liên kết đến /run/docker.sock. Client như Docker CLI kết nối socket để gửi request quản lý image, container, network, volume và các tài nguyên khác.
+Docker Engine typically exposes the Docker API over a Unix domain socket. On many rootful Linux installations, the common path is `/var/run/docker.sock`, often symlinked to `/run/docker.sock`. Clients such as the Docker CLI connect to this socket to send requests managing images, containers, networks, volumes, and other resources.
 
-Socket không phải một file dữ liệu thông thường. Nó là điểm giao tiếp với một dịch vụ quản trị đang chạy. Tiến trình có quyền kết nối socket có thể gọi các endpoint mà daemon cho phép, trong phạm vi quyền của daemon và cấu hình authorization.
+A socket is not an ordinary data file. It is the communication endpoint for a running administrative service. A process with permission to connect to the socket can invoke endpoints permitted by the daemon, within the daemon's privileges and authorization configuration.
 
-Kiểm tra socket trên host:
+Inspect the socket on the host:
 
 ~~~bash
 stat -c '%A %U:%G %n' /var/run/docker.sock
 ~~~
 
-Trên cài đặt rootful phổ biến, socket thường thuộc root và nhóm docker, với quyền nhóm cho phép kết nối. Cấu hình thực tế phụ thuộc bản phân phối và cách cài Docker.
+On common rootful setups, the socket is typically owned by `root` and the `docker` group, with group permissions allowing connections. Exact configuration depends on the distribution and how Docker was installed.
 
-### 2.1. Vì sao quyền truy cập socket có thể tương đương root?
+### 2.1. Why Can Socket Access Equal Root?
 
-Docker daemon rootful thường có quyền quản trị host để tạo namespace, mount filesystem, cấu hình network và quản lý container. Người dùng có quyền gửi request quản trị tới daemon có thể yêu cầu daemon thực hiện thao tác dưới quyền của nó.
+A rootful Docker daemon normally holds host administrative privileges to create namespaces, mount filesystems, configure networking, and manage containers. Anyone authorized to send administrative requests to the daemon can instruct the daemon to perform actions under its own privileges.
 
-Một client được cấp quyền Docker API có thể:
+A client granted Docker API access can:
 
-- Liệt kê, tạo, dừng và xóa container.
-- Tạo hoặc thay đổi network và volume.
-- Yêu cầu container mới dùng quyền cao hoặc cấu hình đặc biệt.
-- Yêu cầu daemon bind mount đường dẫn host vào một container.
-- Truy cập dữ liệu hoặc tài nguyên host mà daemon có thể quản lý.
+- List, create, stop, and remove containers.
+- Create or modify networks and volumes.
+- Request new containers with elevated privileges or special configurations.
+- Instruct the daemon to bind mount host paths into a container.
+- Access host data or resources managed by the daemon.
 
-Do đó, mount Docker socket vào một ứng dụng không tin cậy có thể biến ứng dụng đó thành một bên điều khiển Docker daemon. Nếu daemon chạy rootful, rủi ro có thể mở rộng tới toàn host.
+Therefore, mounting the Docker socket into an untrusted application turns that application into a controller of the Docker daemon. If the daemon runs rootful, the risk extends to the entire host.
 
-### 2.2. Nhóm docker thường có quyền rất cao
+### 2.2. The docker Group Carries Very High Privileges
 
-Trên cấu hình Docker rootful phổ biến, thành viên nhóm docker có thể kết nối tới socket của daemon. Vì daemon có quyền root, quyền thành viên nhóm này thường được xem là tương đương quyền quản trị root trên host về mặt an ninh.
+In standard rootful Docker setups, members of the `docker` group can connect to the daemon's socket. Because the daemon holds root privileges, membership in this group is generally treated as equivalent to root administrative privileges on the host from a security standpoint.
 
-Không thêm người dùng hoặc service account vào nhóm docker chỉ để tránh dùng sudo. Hãy cấp quyền Docker daemon như cấp quyền quản trị host: có phê duyệt, mục đích rõ ràng, kiểm soát danh tính và audit.
+Do not add users or service accounts to the `docker` group merely to avoid typing `sudo`. Grant Docker daemon access the same way you grant host administrative access: with approval, clear justification, identity controls, and auditing.
 
-### 2.3. Docker socket trong container
+### 2.3. The Docker Socket Inside Containers
 
-Một số công cụ giám sát, dashboard, automation hoặc CI runner mount socket host để điều khiển Docker:
+Some monitoring tools, dashboards, automation tools, or CI runners mount the host socket to control Docker:
 
 ~~~yaml
 services:
@@ -85,15 +85,15 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ~~~
 
-Container automation có thể dùng Docker API của daemon trên host. Đây là một quyền quản trị mạnh, không chỉ là quyền đọc trạng thái. Nếu ứng dụng, plugin hoặc người dùng của ứng dụng bị xâm nhập, kẻ tấn công có thể tận dụng quyền API được cấp.
+The `automation` container can use the host daemon's Docker API. This is a powerful administrative capability, not merely read-only status access. If the application, a plugin, or a user of the application is compromised, an attacker can exploit the granted API access.
 
-Chỉ dùng mẫu này khi chức năng thực sự cần điều khiển daemon và workload được tin cậy ở mức tương đương người quản trị Docker host. Không mount socket vào web application thông thường, ứng dụng nhận mã người dùng hoặc container chạy tác vụ không tin cậy.
+Use this pattern only when the functionality genuinely requires controlling the daemon and the workload is trusted at the level of a Docker host administrator. Do not mount the socket into ordinary web applications, apps handling user-supplied code, or containers running untrusted tasks.
 
-## 3. Mount socket ở chế độ readonly vẫn không biến API thành read-only
+## 3. Mounting the Socket Readonly Does Not Make the API Read-Only
 
-Một nhầm lẫn phổ biến là dùng hậu tố :ro hoặc thuộc tính read_only cho Docker socket rồi cho rằng container chỉ có thể đọc thông tin. Read-only mount áp dụng cho thao tác filesystem trên mount point. Nó không phải bộ lọc HTTP/API và không phân tích phương thức hoặc endpoint Docker API.
+A common misconception is adding the `:ro` suffix or `read_only` attribute to the Docker socket and assuming the container can only read information. A read-only mount applies to filesystem operations on the mount point. It is not an HTTP/API filter and does not inspect Docker API methods or endpoints.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -106,161 +106,161 @@ services:
         read_only: true
 ~~~
 
-Thuộc tính read_only có thể ngăn container thay thế hoặc xóa đường dẫn socket qua mount. Tuy nhiên, tiến trình vẫn có thể mở kết nối Unix socket và gửi request đến daemon nếu quyền truy cập socket cho phép. Nó có thể thực hiện các thao tác API mà daemon cho phép, kể cả thao tác thay đổi tài nguyên.
+The `read_only` attribute can stop the container from replacing or deleting the socket path through the mount. However, the process can still open a Unix socket connection and send requests to the daemon if socket permissions allow. It can invoke any API operation permitted by the daemon, including operations that mutate resources.
 
-Muốn giới hạn API, cần một lớp kiểm soát API riêng như authorization plugin hoặc proxy có whitelist endpoint và phương thức được phép. Một proxy chỉ lọc đường dẫn cũng cần được đánh giá kỹ: endpoint tưởng như chỉ đọc có thể trả dữ liệu nhạy cảm; endpoint quản trị được cho phép có thể mở đường tới thao tác mạnh hơn.
+To restrict the API, you need a separate API control layer such as an authorization plugin or a proxy with an allowlist of permitted endpoints and methods. Even a path-filtering proxy must be evaluated carefully: endpoints that look read-only may return sensitive data, and permitted administrative endpoints may open paths to stronger operations.
 
-### 3.1. Phân biệt quyền filesystem với quyền giao thức
+### 3.1. Distinguishing Filesystem Permissions from Protocol Permissions
 
-| Cấu hình | Kiểm soát điều gì? | Không bảo đảm điều gì? |
+| Configuration | What It Controls | What It Does Not Guarantee |
 |---|---|---|
-| Bind mount readonly | Ghi/xóa/thay đổi mount point qua filesystem mount | Không giới hạn API request trên Unix socket |
-| Socket permission | Ai được kết nối socket theo quyền hệ thống | Không giới hạn endpoint sau khi kết nối |
-| API authorization | Endpoint hoặc thao tác mà client được phép gọi | Không thay thế bảo vệ host path và daemon |
-| Proxy API có whitelist | Chuyển tiếp tập request đã chọn | Không tự động an toàn nếu whitelist quá rộng hoặc proxy bị chiếm quyền |
+| Read-only bind mount | Writing/deleting/altering the mount point via the filesystem mount | Does not restrict API requests over the Unix socket |
+| Socket permissions | Who can connect to the socket per OS permissions | Does not restrict endpoints after connecting |
+| API authorization | Which endpoints or operations a client can invoke | Does not replace protecting host paths and the daemon |
+| Allowlisting API proxy | Forwards a selected set of requests | Not automatically safe if the allowlist is too broad or the proxy is compromised |
 
-### 3.2. Khi cần quan sát Docker, hãy cấp giao diện hẹp
+### 3.2. When Observing Docker Is Needed, Expose a Narrow Interface
 
-Nếu service chỉ cần hiển thị số lượng container hoặc metrics, cân nhắc:
+If a service only needs to display container counts or metrics, consider:
 
-- Dùng exporter chuyên biệt chỉ thu thập các chỉ số cần thiết.
-- Đặt một API proxy với danh sách endpoint tối thiểu và kiểm thử từng request.
-- Thu thập metrics từ agent chạy trên host rồi gửi tới hệ thống giám sát.
-- Dùng log, event stream hoặc telemetry đã được lọc thay vì cấp quyền điều khiển daemon.
-- Tách thành phần quản trị khỏi ứng dụng phục vụ người dùng.
+- Using a dedicated exporter that collects only the needed metrics.
+- Placing an API proxy with a minimal endpoint allowlist and testing every request.
+- Collecting metrics from a host-level agent and forwarding them to a monitoring system.
+- Using filtered logs, event streams, or telemetry instead of granting daemon control.
+- Separating administrative components from user-facing applications.
 
-Một proxy socket không tự động biến Docker API thành an toàn. Cần xem xét ai có thể gọi proxy, endpoint nào được mở, thông tin nào được trả về và liệu request được phép có thể dẫn đến quyền cao hơn hay không.
+A socket proxy does not automatically make the Docker API safe. Evaluate who can call the proxy, which endpoints are exposed, what information is returned, and whether permitted requests can lead to higher privileges.
 
-## 4. Các đường dẫn host nhạy cảm thường gặp
+## 4. Common Sensitive Host Paths
 
-Không chỉ Docker socket mới nguy hiểm. Các đường dẫn sau thường chứa dữ liệu hoặc giao diện quản trị có độ nhạy cao:
+The Docker socket is not the only dangerous path. The following paths often hold high-sensitivity data or administrative interfaces:
 
-| Đường dẫn trên host | Rủi ro khi mount vào container |
+| Host Path | Risk When Mounted into a Container |
 |---|---|
-| / | Có thể lộ hoặc cho phép sửa gần như toàn bộ filesystem host tùy chế độ mount |
-| /etc | Cấu hình hệ thống, thông tin mạng, tài khoản dịch vụ và một số credential |
-| /root | SSH keys, shell history, cấu hình quản trị và file riêng của root |
-| /home | Dữ liệu người dùng, SSH keys, token và file cá nhân |
-| /var/run hoặc /run | Unix socket, PID file và giao diện quản trị của dịch vụ |
-| /var/lib/docker | Metadata, layer, volume và dữ liệu nội bộ Docker Engine |
-| /run/containerd/containerd.sock | API quản trị containerd trên các host dùng containerd |
-| /run/crio/crio.sock | API quản trị CRI-O trên các host dùng CRI-O |
-| /proc | Thông tin tiến trình và kernel; nội dung phụ thuộc namespace/mount |
-| /sys | Thông tin và một số giao diện điều khiển thiết bị/kernel/cgroup |
-| /dev | Device node có thể cho phép tương tác phần cứng hoặc kernel interface |
-| /var/lib/kubelet | Dữ liệu và cấu hình liên quan workload Kubernetes trên node |
-| Thư mục credential cloud/CI | Token, key hoặc thông tin xác thực có thể cấp quyền ra hệ thống bên ngoài |
+| `/` | Can expose or allow modifying nearly the entire host filesystem depending on mount mode |
+| `/etc` | System configurations, network info, service accounts, and certain credentials |
+| `/root` | SSH keys, shell history, administrative configs, and root's private files |
+| `/home` | User data, SSH keys, tokens, and personal files |
+| `/var/run` or `/run` | Unix sockets, PID files, and service administrative interfaces |
+| `/var/lib/docker` | Docker Engine metadata, layers, volumes, and internal data |
+| `/run/containerd/containerd.sock` | containerd administrative API on containerd hosts |
+| `/run/crio/crio.sock` | CRI-O administrative API on CRI-O hosts |
+| `/proc` | Process and kernel info; contents depend on namespaces/mounts |
+| `/sys` | Device/kernel/cgroup info and certain control interfaces |
+| `/dev` | Device nodes that can allow hardware or kernel interface interaction |
+| `/var/lib/kubelet` | Data and configs related to Kubernetes workloads on the node |
+| Cloud/CI credential directories | Tokens, keys, or auth info that can grant access to external systems |
 
-Danh sách này không bao quát mọi môi trường. Một thư mục ứng dụng cũng có thể nhạy cảm nếu chứa file cấu hình production, signing key, backup database hoặc token.
+This list does not cover every environment. An application directory can also be sensitive if it holds production config files, signing keys, database backups, or tokens.
 
-### 4.1. Mount toàn bộ root filesystem
+### 4.1. Mounting the Entire Root Filesystem
 
-Mount root filesystem của host vào container tạo phạm vi truy cập rất rộng. Nếu writable, tiến trình có thể sửa file host trong phạm vi quyền mount và quyền kernel cho phép. Nếu readonly, tiến trình vẫn có thể đọc cấu hình, dữ liệu người dùng, khóa và credential có thể truy cập được.
+Mounting the host's root filesystem into a container creates a very broad access scope. If writable, processes can alter host files within mount and kernel permissions. If read-only, processes can still read accessible configurations, user data, keys, and credentials.
 
-Không dùng bind mount root host chỉ để container đọc một vài thông tin. Hãy xác định đúng file hoặc thư mục tối thiểu cần thiết, tạo một giao diện dữ liệu hẹp và mount riêng.
+Do not bind mount the host root just so a container can read a few pieces of information. Identify the minimal file or directory required, create a narrow data interface, and mount it individually.
 
-### 4.2. Mount /proc và /sys
+### 4.2. Mounting /proc and /sys
 
-/proc và /sys là các filesystem đặc biệt cung cấp thông tin tiến trình, kernel, thiết bị và cgroup. Container thường có các mount proc/sys được cấu hình phù hợp với namespace của nó. Mount trực tiếp cây host vào container có thể làm lộ thông tin tiến trình hoặc giao diện kernel vượt phạm vi cần thiết.
+`/proc` and `/sys` are special filesystems exposing process, kernel, device, and cgroup information. Containers usually receive `proc`/`sys` mounts configured for their namespaces. Directly mounting the host's trees into a container can leak process info or kernel interfaces beyond what is needed.
 
-Một số file trong /sys có thể cho phép thay đổi trạng thái hệ thống nếu có quyền phù hợp. Việc ghi vào chúng có thể ảnh hưởng host hoặc thiết bị. Không mount toàn bộ /proc hoặc /sys từ host vào container chỉ để đọc một chỉ số; ưu tiên API hoặc metric exporter.
+Some files under `/sys` allow altering system state if permissions permit. Writing to them can affect the host or devices. Do not mount all of `/proc` or `/sys` from the host into a container just to read a single metric; prefer APIs or metric exporters.
 
-### 4.3. Mount /dev và thiết bị
+### 4.3. Mounting /dev and Devices
 
-Device node cho phép tiến trình tương tác với thiết bị hoặc driver. Cấp một device có thể cần thiết cho GPU, accelerator hoặc phần cứng cụ thể, nhưng nên dùng cơ chế device request và quyền tối thiểu được runtime hỗ trợ. Không mount toàn bộ /dev hoặc chạy privileged chỉ để làm cho một thiết bị xuất hiện.
+Device nodes allow processes to interact with devices or drivers. Exposing a device may be required for GPUs, accelerators, or specific hardware, but should use runtime-supported device requests and minimal permissions. Do not mount all of `/dev` or run `privileged` just to make one device appear.
 
-Kiểm soát thiết bị cần phối hợp device cgroup, quyền Unix, capability và driver. Một thiết bị được cấp cho container vẫn có thể có bề mặt tấn công ở kernel hoặc firmware.
+Device control requires coordinating device cgroups, Unix permissions, capabilities, and drivers. Even a single device exposed to a container can carry kernel or firmware attack surface.
 
-## 5. Socket runtime khác cũng là giao diện quản trị
+## 5. Other Runtime Sockets Are Also Administrative Interfaces
 
-Host có thể chạy containerd, CRI-O hoặc runtime khác. Socket của chúng cung cấp API quản lý container, task, image hoặc sandbox. Mount các socket này vào workload có thể trao quyền điều khiển runtime ở mức cao.
+Hosts may run containerd, CRI-O, or other runtimes. Their sockets expose APIs for managing containers, tasks, images, or sandboxes. Mounting these sockets into workloads can grant high-level runtime control.
 
-Ví dụ các socket thường gặp:
+Common socket examples:
 
-- /run/containerd/containerd.sock
-- /var/run/containerd/containerd.sock
-- /var/run/crio/crio.sock
-- Socket của Kubernetes CRI hoặc runtime tùy cấu hình node
+- `/run/containerd/containerd.sock`
+- `/var/run/containerd/containerd.sock`
+- `/var/run/crio/crio.sock`
+- Kubernetes CRI or runtime sockets depending on node configuration
 
-Tên và vị trí socket phụ thuộc bản phân phối và cấu hình runtime. Hãy kiểm kê tất cả Unix socket được mount, không chỉ tìm đúng chuỗi docker.sock.
+Exact names and locations depend on the distribution and runtime config. Inventory all mounted Unix sockets, not just literal `docker.sock` strings.
 
-### 5.1. Vì sao không nên cấp runtime socket cho workload ứng dụng?
+### 5.1. Why Should Runtime Sockets Not Be Given to App Workloads?
 
-Một workload ứng dụng thường chỉ cần phục vụ request hoặc xử lý dữ liệu. Nó không cần tạo task container, tải image, thay đổi runtime hay truy cập metadata của workload khác. Cấp runtime socket làm tăng quyền của ứng dụng vượt xa chức năng nghiệp vụ.
+An application workload normally only needs to serve requests or process data. It has no need to spawn container tasks, pull images, alter the runtime, or access metadata of other workloads. Granting a runtime socket inflates the application's privileges far beyond its business function.
 
-Nếu cần một controller điều khiển runtime, tách nó thành thành phần quản trị riêng, xác thực client, giới hạn API và lưu audit log. Không dùng chung socket quản trị với container tiếp nhận input không tin cậy.
+If a controller must manage the runtime, isolate it into a dedicated administrative component, authenticate clients, restrict the API, and retain audit logs. Do not share administrative sockets with containers receiving untrusted inputs.
 
-## 6. Rủi ro theo chế độ mount
+## 6. Risks by Mount Mode
 
-### 6.1. Writable bind mount
+### 6.1. Writable Bind Mounts
 
-Writable bind mount cho phép container ghi vào nguồn host nếu quyền filesystem và chính sách bảo mật cho phép. Hậu quả có thể gồm:
+Writable bind mounts let containers write to host sources when filesystem permissions and security policies allow. Consequences can include:
 
-- Thay đổi cấu hình host hoặc service khác.
-- Ghi đè executable, script hoặc file được host thực thi sau đó.
-- Xóa dữ liệu hoặc làm hỏng file.
-- Thêm nội dung vào thư mục được hệ thống khác tin cậy.
-- Ghi credential mới hoặc sửa file cấu hình để duy trì truy cập.
+- Altering host or other service configurations.
+- Overwriting executables, scripts, or files later executed by the host.
+- Deleting data or corrupting files.
+- Inserting content into directories trusted by other systems.
+- Writing new credentials or altering configs to maintain persistence.
 
-Hạn chế writable mount vào đúng thư mục dữ liệu mà ứng dụng cần ghi. Không mount /etc, /usr, /bin, /root hoặc root host writable cho ứng dụng thông thường.
+Restrict writable mounts to the exact data directories the application must write to. Do not mount `/etc`, `/usr`, `/bin`, `/root`, or host root as writable for ordinary applications.
 
-### 6.2. Read-only bind mount
+### 6.2. Read-Only Bind Mounts
 
-Read-only mount ngăn ghi qua mount trong điều kiện container không có quyền đặc biệt để thay đổi mount. Nhưng dữ liệu vẫn có thể bị đọc; tiến trình có thể sao chép nội dung ra mạng hoặc log. Một thư mục nguồn có submount cũng cần kiểm tra recursive mount behavior và trạng thái của từng submount.
+Read-only mounts prevent writes through the mount when the container lacks special privileges to alter mounts. However, data can still be read; processes can copy contents out over the network or into logs. Source directories containing submounts must also have their recursive mount behavior and per-submount states checked.
 
-Trên Linux, tùy chọn bind-recursive=readonly của Docker yêu cầu kernel hỗ trợ recursive read-only mount, thường cần kernel 5.12 trở lên. Hành vi và khả năng hỗ trợ phải được kiểm tra trên runtime thực tế. Không giả định mount cha readonly luôn làm mọi submount chỉ đọc trên mọi kernel.
+On Linux, Docker's `bind-recursive=readonly` option requires kernel support for recursive read-only mounts, typically kernel 5.12 or newer. Actual behavior and support must be verified on the target runtime. Do not assume a read-only parent mount always makes every submount read-only across all kernels.
 
-### 6.3. Mount file đơn lẻ
+### 6.3. Mounting Single Files
 
-Mount riêng file cấu hình có thể hẹp hơn mount cả thư mục. Tuy nhiên, nếu file chứa password hoặc token, ứng dụng vẫn được quyền đọc nội dung. Mount file readonly không ngăn tiến trình gửi secret ra ngoài. Cần cấp secret theo service, giới hạn quyền đọc và xoay vòng credential.
+Mounting a single config file can be narrower than mounting a whole directory. Still, if the file holds passwords or tokens, the application remains permitted to read the contents. Mounting a file read-only does not stop a process from exfiltrating secrets. Provision secrets per service, restrict read permissions, and rotate credentials.
 
-### 6.4. Mount propagation
+### 6.4. Mount Propagation
 
-Bind mount có thể dùng các chế độ propagation như private, rprivate, shared, rshared, slave hoặc rslave. Propagation quyết định sự kiện mount/unmount có lan giữa các mount namespace hay không. Dùng chế độ chia sẻ rộng có thể làm thay đổi mount nhìn thấy giữa host và container.
+Bind mounts can use propagation modes such as `private`, `rprivate`, `shared`, `rshared`, `slave`, or `rslave`. Propagation governs whether mount/unmount events propagate across mount namespaces. Using broad sharing modes can alter visible mounts between the host and containers.
 
-Phần lớn ứng dụng không cần mount propagation đặc biệt. Giữ mặc định phù hợp của runtime; chỉ dùng shared/slave khi có yêu cầu rõ ràng như một hệ thống quản lý mount hoặc storage plugin, và đánh giá chiều lan truyền cùng quyền mount.
+Most applications do not need special mount propagation. Keep the runtime's suitable default; use `shared`/`slave` only with an explicit requirement such as a mount manager or storage plugin, after assessing propagation direction and mount privileges.
 
-## 7. Mối liên hệ với privileged, capabilities và namespace
+## 7. Relationship with Privileged, Capabilities, and Namespaces
 
-Bind mount nhạy cảm thường trở nên nguy hiểm hơn khi kết hợp với quyền runtime rộng:
+Sensitive bind mounts become even riskier when combined with broad runtime privileges:
 
-- --privileged cấp nhiều quyền và thiết bị hơn đáng kể so với container thông thường.
-- CAP_SYS_ADMIN bao gồm nhiều thao tác quản trị kernel và mount, có bề mặt quyền rất rộng.
-- --pid=host chia sẻ PID namespace với host, làm thay đổi phạm vi quan sát tiến trình.
-- --network=host chia sẻ network namespace trên Linux host mode.
-- User namespace remapping hoặc rootless có thể giảm tác động của một số quyền root trong container, nhưng không làm an toàn một Docker socket rootful được cấp cho container.
-- Mount Docker socket cho phép gọi API daemon; capability trong container không phải lớp lọc API của daemon.
+- `--privileged` grants significantly more privileges and devices than a standard container.
+- `CAP_SYS_ADMIN` covers numerous kernel and mount admin operations with a very broad privilege surface.
+- `--pid=host` shares the PID namespace with the host, widening process observation.
+- `--network=host` shares the host network namespace in Linux host mode.
+- User namespace remapping or rootless mode can reduce the impact of some root rights inside a container, but does not make exposing a rootful Docker socket safe.
+- Mounting the Docker socket allows calling the daemon API; capabilities inside the container do not filter the daemon's API.
 
-Không dùng --privileged để xử lý lỗi permission denied trước khi hiểu chính xác quyền nào đang thiếu. Ưu tiên chạy bằng user không đặc quyền, loại bỏ capability không cần thiết và cấp một device hoặc mount cụ thể nếu runtime hỗ trợ.
+Do not use `--privileged` to resolve `permission denied` errors before understanding exactly which permission is missing. Prefer running as an unprivileged user, dropping unnecessary capabilities, and granting a specific device or mount if supported by the runtime.
 
-### 7.1. Root trong container không phải lúc nào cũng là root host
+### 7.1. Container Root Is Not Always Host Root
 
-Với user namespace remapping hoặc rootless container, UID 0 bên trong container có thể được ánh xạ sang UID không đặc quyền trên host. Điều này giảm một số tác động của việc chiếm quyền root trong container.
+With user namespace remapping or rootless containers, UID 0 inside the container can map to an unprivileged UID on the host. This reduces certain impacts of gaining root inside the container.
 
-Tuy nhiên, nếu container được cấp socket của daemon rootful, client vẫn có thể gửi yêu cầu tới daemon đang có quyền host. User namespace của tiến trình client không biến Docker API thành một API giới hạn. Rootless Docker giảm phạm vi quyền của daemon xuống user chạy daemon, nhưng kẻ kiểm soát daemon vẫn có thể truy cập dữ liệu và tiến trình thuộc phạm vi user đó.
+However, if the container is given the socket of a rootful daemon, the client can still send requests to a daemon holding host privileges. The client process's user namespace does not turn the Docker API into a restricted API. Rootless Docker limits the daemon's scope to the user running it, yet anyone controlling that daemon can still access data and processes within that user's scope.
 
-### 7.2. Quyền Docker daemon và multi-tenancy
+### 7.2. Docker Daemon Privileges and Multi-Tenancy
 
-Trên một host dùng chung, người có quyền điều khiển Docker daemon có thể ảnh hưởng container của nhóm khác. Không coi project name, container user hoặc network riêng là ranh giới giữa các tenant nếu họ vẫn chia sẻ cùng một daemon quản trị.
+On a shared host, anyone with control over the Docker daemon can affect containers belonging to other groups. Do not treat project names, container users, or separate networks as tenant boundaries if they still share the same administrative daemon.
 
-Với workload không tin cậy hoặc tenant có mức tin cậy khác nhau, cân nhắc daemon riêng, VM riêng, runner ephemeral hoặc nền tảng sandbox chuyên biệt.
+For untrusted workloads or tenants with differing trust levels, consider separate daemons, dedicated VMs, ephemeral runners, or specialized sandboxing platforms.
 
-## 8. Nguyên tắc thiết kế mount an toàn
+## 8. Principles for Designing Secure Mounts
 
-Một mount an toàn bắt đầu từ nhu cầu của ứng dụng:
+A secure mount starts from the application's requirements:
 
-1. Xác định file hoặc thư mục ứng dụng thực sự cần.
-2. Dùng nguồn chuyên biệt, không mount cả thư mục cha nếu không cần.
-3. Chọn readonly nếu ứng dụng chỉ đọc.
-4. Cấp writable chỉ cho thư mục dữ liệu mà ứng dụng phải ghi.
-5. Không mount socket quản trị vào workload không cần điều khiển runtime.
-6. Kiểm tra nội dung nguồn có secret, symlink hoặc submount không.
-7. Chạy ứng dụng bằng UID/GID không đặc quyền và quyền đọc tối thiểu.
-8. Bỏ capability không cần, bật no-new-privileges và dùng seccomp/AppArmor/SELinux phù hợp.
-9. Đặt root filesystem readonly nếu ứng dụng cho phép, rồi cấp tmpfs/volume hẹp cho vị trí cần ghi.
-10. Kiểm tra mount thực tế sau khi container được tạo.
+1. Identify the exact files or directories the application genuinely needs.
+2. Use a dedicated source; do not mount an entire parent directory unnecessarily.
+3. Choose `readonly` if the application only reads.
+4. Grant writable access only to data directories the application must write to.
+5. Do not mount administrative sockets into workloads that do not need to control the runtime.
+6. Check source contents for secrets, symlinks, or submounts.
+7. Run the application with an unprivileged UID/GID and minimal read permissions.
+8. Drop unneeded capabilities, enable `no-new-privileges`, and apply suitable seccomp/AppArmor/SELinux policies.
+9. Set the root filesystem to `readonly` if supported by the application, then provision narrow `tmpfs`/volumes for required write locations.
+10. Inspect actual mounts after container creation.
 
-### 8.1. Ví dụ mount cấu hình hẹp
+### 8.1. Narrow Config Mount Example
 
 ~~~bash
 docker run -d \
@@ -274,9 +274,9 @@ docker run -d \
   example/orders-api:1.0
 ~~~
 
-Ví dụ này không cấp Docker socket hoặc root host path. Ứng dụng chỉ đọc thư mục cấu hình được chọn, root filesystem readonly và /tmp là vùng tạm riêng. Cần bảo đảm UID 10001 có quyền đọc file; nếu ứng dụng cần ghi dữ liệu bền vững, cấp named volume hoặc bind mount riêng đúng thư mục dữ liệu.
+This example grants neither the Docker socket nor host root paths. The application only reads the selected config directory, has a read-only root filesystem, and uses `/tmp` as a private temp area. Ensure UID 10001 can read the files; if the application needs persistent writes, provide a named volume or dedicated bind mount for that exact data directory.
 
-### 8.2. Mount thư mục dữ liệu cần ghi
+### 8.2. Mounting a Writable Data Directory
 
 ~~~bash
 docker run -d \
@@ -289,123 +289,123 @@ docker run -d \
   example/report-worker:1.0
 ~~~
 
-Trong ví dụ, chỉ thư mục output được cấp quyền ghi. Người vận hành cần tạo thư mục nguồn, gán quyền sở hữu hoặc ACL phù hợp và kiểm tra ứng dụng không ghi ra đường dẫn host khác.
+In this example, only the output directory is granted write access. The operator must create the source directory, assign appropriate ownership or ACLs, and confirm the application does not write to other host paths.
 
-## 9. Quản lý Docker socket an toàn
+## 9. Managing the Docker Socket Safely
 
-Ưu tiên không cấp socket host cho container. Nếu có yêu cầu quản trị thực sự, hãy tách chức năng đó thành một thành phần tin cậy và giới hạn quyền.
+Prefer not giving the host socket to containers at all. If there is a genuine administrative requirement, isolate that function into a trusted component and constrain its privileges.
 
-### 9.1. Không mount socket nếu chỉ cần metrics
+### 9.1. Do Not Mount the Socket If Only Metrics Are Needed
 
-Nếu mục tiêu là giám sát:
+If the goal is monitoring:
 
-- Dùng exporter chỉ công bố metrics cần thiết.
-- Thu thập metrics từ host agent hoặc hệ thống monitoring.
-- Không để web UI công khai giữ socket quản trị.
-- Giới hạn quyền truy cập endpoint metrics và loại bỏ dữ liệu nhạy cảm.
+- Use an exporter publishing only required metrics.
+- Collect metrics from a host agent or monitoring system.
+- Do not let a public web UI hold the administrative socket.
+- Restrict access to metrics endpoints and scrub sensitive data.
 
-### 9.2. Dùng proxy API có whitelist khi không thể tránh socket
+### 9.2. Use an Allowlisting API Proxy When the Socket Cannot Be Avoided
 
-Một proxy có thể chỉ cho phép một số endpoint cần thiết, chẳng hạn một tập request liệt kê trạng thái. Nhưng cần kiểm tra:
+A proxy can permit only selected endpoints, such as a subset of status-listing requests. However, check:
 
-- Endpoint và HTTP method được cho phép.
-- Request body có thể tạo tài nguyên hoặc thay đổi trạng thái không.
-- Response có lộ environment, command, mount path hoặc metadata nhạy cảm không.
-- Client có thể gửi path hoặc tham số làm proxy vượt whitelist không.
-- Proxy có quyền truy cập socket gốc rộng đến mức nào.
-- Ai có thể gọi proxy và cách xác thực/audit.
+- Allowed endpoints and HTTP methods.
+- Whether request bodies can create resources or mutate state.
+- Whether responses leak environment variables, commands, mount paths, or sensitive metadata.
+- Whether a client can craft paths or parameters to bypass the proxy's allowlist.
+- How broad the proxy's own access to the underlying socket is.
+- Who can call the proxy, plus authentication and auditing.
 
-Không dùng một proxy với quyền truy cập API rộng rồi chỉ dựa vào nhãn read-only trong tên service. Kiểm thử whitelist bằng các request bị cấm và xác minh daemon không nhận chúng.
+Do not deploy a proxy with broad API access and rely solely on a "read-only" label in the service name. Test the allowlist with forbidden requests and verify the daemon never receives them.
 
 ### 9.3. Rootless Docker
 
-Rootless Docker chạy daemon và container trong phạm vi user không đặc quyền, giảm mức ảnh hưởng nếu daemon hoặc container bị xâm nhập so với daemon rootful. Socket rootless thường nằm dưới runtime directory của user, chẳng hạn /run/user/UID/docker.sock.
+Rootless Docker runs the daemon and containers under an unprivileged user, reducing blast radius if the daemon or a container is compromised compared to a rootful daemon. The rootless socket normally resides under the user's runtime directory, such as `/run/user/UID/docker.sock`.
 
-Rootless không loại bỏ mọi rủi ro:
+Rootless does not eliminate all risks:
 
-- Daemon vẫn có quyền trong phạm vi user sở hữu nó.
-- Dữ liệu trong home directory và credential của user vẫn có thể bị lộ.
-- Quyền truy cập socket rootless vẫn cho phép điều khiển daemon đó.
-- Một số tính năng network, storage hoặc device có thể khác rootful mode.
+- The daemon still holds privileges within the scope of its owning user.
+- Data in the user's home directory and user credentials remain exposed if accessible.
+- Access to the rootless socket still allows controlling that daemon.
+- Some network, storage, or device features may differ from rootful mode.
 
-Dùng user riêng cho daemon rootless, hạn chế dữ liệu trong home và không cấp socket cho workload không tin cậy.
+Use a dedicated user for the rootless daemon, minimize data stored in its home directory, and do not expose the socket to untrusted workloads.
 
 ### 9.4. Remote Docker API
 
-Không expose Docker API qua TCP không mã hóa hoặc không xác thực. Cổng TCP 2375 thường được dùng cho API không TLS; nếu mở ra mạng, client có thể có quyền quản trị daemon mà không có lớp bảo vệ phù hợp.
+Do not expose the Docker API over unencrypted or unauthenticated TCP. TCP port 2375 is commonly used for non-TLS APIs; if exposed to a network, clients can gain administrative daemon privileges without proper protection.
 
-Nếu cần điều khiển daemon từ xa, ưu tiên Docker context qua SSH hoặc API TLS với certificate client được quản lý an toàn. Hạn chế network reachability, xác thực danh tính, ghi audit log và không chia sẻ private key giữa các workload.
+If remote daemon control is required, prefer Docker contexts over SSH or TLS APIs with securely managed client certificates. Restrict network reachability, authenticate identities, retain audit logs, and avoid sharing private keys across workloads.
 
-## 10. Bảo vệ đường dẫn host nhạy cảm
+## 10. Protecting Sensitive Host Paths
 
-### 10.1. Không mount thư mục rộng để lấy một file
+### 10.1. Do Not Mount a Broad Directory to Fetch One File
 
-Nếu ứng dụng chỉ cần một chứng chỉ CA, mount đúng file chứng chỉ hoặc một thư mục chỉ chứa CA công khai đã chọn. Không mount toàn bộ /etc/ssl hoặc /etc nếu ứng dụng không cần mọi nội dung trong đó.
+If an application needs only a CA certificate, mount that exact certificate file or a directory containing only chosen public CAs. Do not mount all of `/etc/ssl` or `/etc` if the application does not need everything inside.
 
-Nếu cần timezone, chỉ cấp file hoặc cơ chế phù hợp của image. Nếu cần cấu hình DNS, dùng cơ chế resolver của runtime thay vì mount toàn bộ /etc.
+If timezone info is needed, provide only the specific file or image mechanism. If DNS configuration is needed, use the runtime's resolver mechanisms rather than mounting all of `/etc`.
 
-### 10.2. Credential và private key
+### 10.2. Credentials and Private Keys
 
-Không mount toàn bộ /root/.ssh, home directory của operator hoặc thư mục credential cloud vào container. Cấp đúng secret cho đúng service bằng secret manager, Compose secrets hoặc một file mount hẹp với quyền đọc giới hạn.
+Do not mount all of `/root/.ssh`, an operator's home directory, or cloud credential directories into containers. Provision exact secrets to the exact service using a secret manager, Compose secrets, or a narrow file mount with restricted read permissions.
 
-Private key cần quyền sở hữu, mode và vòng đời riêng. Không cho phép container ghi đè key trên host; không dùng chung một key quản trị cho nhiều workload. Ghi nhận nơi secret được mount và thu hồi credential khi workload không còn cần.
+Private keys require dedicated ownership, modes, and lifecycles. Do not permit containers to overwrite host keys; do not share a single administrative key across multiple workloads. Track where secrets are mounted and revoke credentials when no longer needed by the workload.
 
-### 10.3. Runtime data và Docker storage
+### 10.3. Runtime Data and Docker Storage
 
-Không mount /var/lib/docker hoặc thư mục data của containerd vào ứng dụng. Đây là vùng nội bộ của runtime; thay đổi trực tiếp có thể làm hỏng metadata, layer, snapshot hoặc volume. Nếu cần backup hoặc quan sát, dùng công cụ và API được runtime hỗ trợ.
+Do not mount `/var/lib/docker` or containerd's data directory into applications. These are internal runtime areas; direct modifications can corrupt metadata, layers, snapshots, or volumes. For backups or inspection, use runtime-supported tools and APIs.
 
-### 10.4. Symlink, submount và đường dẫn được tính động
+### 10.4. Symlinks, Submounts, and Dynamically Computed Paths
 
-Một đường dẫn nguồn có thể chứa symlink hoặc mount point lồng. Nếu pipeline tạo đường dẫn mount từ input bên ngoài, cần chuẩn hóa và xác minh nó nằm trong thư mục cho phép trước khi gọi Docker. Không nối chuỗi path từ dữ liệu không tin cậy rồi mount thẳng vào host.
+A source path may contain symlinks or nested mount points. If a pipeline builds mount paths from external inputs, canonicalize and verify that the path falls inside an allowed directory before invoking Docker. Never concatenate paths from untrusted data and mount them straight onto the host.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 realpath /srv/orders/config
 findmnt -R /srv/orders/config
 ~~~
 
-Xác minh đường dẫn canonical, chủ sở hữu, quyền và các submount. Nếu cần bảo đảm cây mount chỉ đọc, kiểm tra hỗ trợ recursive readonly trên kernel/runtime tương ứng.
+Verify the canonical path, owner, permissions, and any submounts. If you need to ensure an entire mount tree is read-only, check recursive readonly support on the target kernel/runtime.
 
-## 11. Kiểm kê mount và socket trong container
+## 11. Inventorying Mounts and Sockets in Containers
 
-Kiểm tra cấu hình thực tế bằng Docker inspect:
+Check actual configuration with Docker inspect:
 
 ~~~bash
 docker inspect -f '{{range .Mounts}}{{println .Type .Source "->" .Destination "RW=" .RW}}{{end}}' orders-api
 ~~~
 
-Lệnh hiển thị loại mount, nguồn host, đích trong container và cờ RW. Cần đọc từng dòng để xác định socket hoặc host path nhạy cảm.
+This command prints mount type, host source, container destination, and the `RW` flag. Read every line to identify sockets or sensitive host paths.
 
-Xem các bind khai báo:
+View declared binds:
 
 ~~~bash
 docker inspect -f '{{json .HostConfig.Binds}}' orders-api
 ~~~
 
-Xem capabilities và privileged:
+View capabilities and `privileged`:
 
 ~~~bash
 docker inspect -f 'privileged={{.HostConfig.Privileged}} capAdd={{json .HostConfig.CapAdd}} capDrop={{json .HostConfig.CapDrop}}' orders-api
 ~~~
 
-Xem security options:
+View security options:
 
 ~~~bash
 docker inspect -f '{{json .HostConfig.SecurityOpt}}' orders-api
 ~~~
 
-Trong container Linux, có thể xem mount table:
+Inside a Linux container, inspect the mount table:
 
 ~~~bash
 cat /proc/self/mountinfo
 ~~~
 
-Không phải image nào cũng có findmnt hoặc các tiện ích shell. Có thể lấy metadata từ host bằng Docker CLI mà không cần cài công cụ vào image.
+Not every image has `findmnt` or shell utilities. You can collect metadata from the host via the Docker CLI without installing tools into images.
 
-### 11.1. Tìm mount rủi ro trong Compose
+### 11.1. Finding Risky Mounts in Compose
 
-Khi review file Compose hoặc cấu hình triển khai, tìm các pattern cần giải thích:
+When reviewing Compose files or deployment configs, watch for patterns requiring explanation:
 
 ~~~text
 /var/run/docker.sock
@@ -424,22 +424,22 @@ network_mode: host
 pid: host
 ~~~
 
-Đây là danh sách tín hiệu để review, không phải kết luận tự động rằng mọi cấu hình đều sai. Ví dụ một agent hạ tầng có thể cần một device cụ thể hoặc host PID namespace; khi đó phải ghi rõ mục đích, quyền tối thiểu và cách cô lập bổ sung.
+This is a list of review signals, not an automatic verdict that every configuration is wrong. For example, an infrastructure agent might need a specific device or the host PID namespace; in that case, document the purpose, minimal privileges, and compensating isolation measures.
 
-### 11.2. Xác định ai có quyền socket
+### 11.2. Identifying Who Has Socket Permissions
 
-Trên host Linux:
+On a Linux host:
 
 ~~~bash
 stat -c '%A %U:%G %n' /var/run/docker.sock
 getent group docker
 ~~~
 
-Kiểm tra thành viên nhóm docker và các service account có thể truy cập socket. Nếu socket được bind vào container, kiểm tra UID/GID bên trong container và quyền truy cập thực tế. Không thay mode socket thành 0666 để khắc phục permission denied.
+Check members of the `docker` group and any service accounts able to access the socket. If the socket is bind-mounted into a container, check UID/GID inside the container and actual access rights. Never change the socket mode to `0666` to fix permission denied.
 
-## 12. Docker Compose: cấu hình cần review
+## 12. Docker Compose: Configurations Requiring Review
 
-Một service thông thường không nên mount Docker socket:
+An ordinary service should not mount the Docker socket:
 
 ~~~yaml
 services:
@@ -462,9 +462,9 @@ services:
           create_host_path: false
 ~~~
 
-Ví dụ cấp cấu hình hẹp, root filesystem readonly và giảm quyền. Cần xác nhận ứng dụng có thể chạy với UID 10001, cấu hình có quyền đọc và các thư mục ghi cần thiết đã được cấp riêng.
+This example provides a narrow config mount, read-only root filesystem, and reduced privileges. Confirm the application can run as UID 10001, configs are readable, and required write directories are provisioned separately.
 
-Một cấu hình cần review kỹ:
+A configuration needing thorough review:
 
 ~~~yaml
 services:
@@ -476,76 +476,76 @@ services:
     privileged: true
 ~~~
 
-Cấu hình này cấp đồng thời Docker API, root filesystem host và quyền privileged. Tác động vượt xa nhu cầu của một ứng dụng thông thường và có thể cho phép thành phần controller điều khiển daemon cùng truy cập dữ liệu host rộng. Không triển khai cấu hình như vậy nếu chưa có threat model, biện pháp cô lập riêng và phê duyệt quản trị rõ ràng.
+This configuration simultaneously grants the Docker API, the host root filesystem, and `privileged` rights. Its impact goes far beyond a normal application and lets the `controller` component control the daemon and access broad host data. Do not deploy such a configuration without a threat model, dedicated isolation controls, and explicit administrative approval.
 
-## 13. Quy trình review một mount
+## 13. Mount Review Workflow
 
-Khi gặp một bind mount hoặc socket mount, thực hiện lần lượt:
+When encountering a bind mount or socket mount, walk through these steps:
 
-1. Xác định service và chức năng cần mount.
-2. Xác minh đường dẫn nguồn canonical trên host.
-3. Liệt kê nội dung nhạy cảm trong nguồn và các symlink/submount.
-4. Xác định service có cần đọc, ghi hay chỉ giao tiếp qua socket.
-5. Nếu là socket, xác định API mà client có thể gọi và quyền của daemon đích.
-6. Thu hẹp nguồn và đích; bỏ các mount không cần thiết.
-7. Chuyển sang readonly nếu chỉ cần đọc, nhưng vẫn đánh giá rủi ro lộ dữ liệu.
-8. Dùng secret manager hoặc secret mount thay cho mount home/credential directory.
-9. Kiểm tra user, group, capabilities, privileged, namespaces và security profile.
-10. Kiểm tra mount propagation và recursive submount nếu có.
-11. Xác minh bằng docker inspect sau khi triển khai.
-12. Ghi nhận chủ sở hữu, mục đích, thời hạn và cách thu hồi quyền mount.
+1. Identify the service and function requiring the mount.
+2. Verify the canonical source path on the host.
+3. Inventory sensitive contents in the source, as well as symlinks/submounts.
+4. Determine whether the service needs read, write, or only socket communication.
+5. For sockets, identify which APIs the client can invoke and the target daemon's privileges.
+6. Narrow sources and targets; remove unnecessary mounts.
+7. Switch to `readonly` if only reading is needed, while still evaluating data exposure risks.
+8. Use a secret manager or secret mount instead of mounting home/credential directories.
+9. Check user, group, capabilities, `privileged`, namespaces, and security profiles.
+10. Check mount propagation and recursive submounts if applicable.
+11. Verify with `docker inspect` after deployment.
+12. Document owner, purpose, expiration, and revocation procedure for the mount privilege.
 
-## 14. Kịch bản rủi ro và cách giảm thiểu
+## 14. Risk Scenarios and Mitigations
 
-| Kịch bản | Tác động | Biện pháp giảm thiểu |
+| Scenario | Impact | Mitigation |
 |---|---|---|
-| Web app mount Docker socket | Lỗ hổng web có thể trở thành quyền điều khiển daemon | Bỏ socket; dùng API/metrics hẹp |
-| CI runner dùng chung socket rootful | Pipeline không tin cậy có thể tác động host hoặc job khác | Runner ephemeral, daemon riêng hoặc builder cô lập |
-| Mount /root/.ssh readonly | Secret SSH có thể bị đọc và gửi ra ngoài | Không mount; cấp key riêng qua secret mechanism |
-| Mount /etc writable | Có thể thay đổi cấu hình host | Không mount; cấp đúng file cần đọc ở readonly |
-| Mount /var/lib/docker | Lộ và có thể làm hỏng dữ liệu nội bộ runtime | Dùng API và công cụ backup chính thức |
-| Mount /proc hoặc /sys của host | Lộ thông tin tiến trình/kernel hoặc giao diện điều khiển | Dùng namespace mặc định và exporter |
-| Mount /dev rộng | Mở quyền truy cập thiết bị và driver | Chỉ cấp device cụ thể, quyền tối thiểu |
-| Dùng socket proxy quá rộng | Proxy trở thành đường điều khiển daemon | Whitelist hẹp, xác thực, audit và test endpoint |
-| Dùng rootless nhưng mount home rộng | Dữ liệu user sở hữu daemon vẫn có thể bị lộ | User riêng, home tối thiểu và mount hẹp |
+| Web app mounts Docker socket | Web vulnerability becomes daemon control | Remove socket; use narrow API/metrics |
+| CI runners share a rootful socket | Untrusted pipelines can affect host or other jobs | Ephemeral runners, dedicated daemons, or isolated builders |
+| Mount `/root/.ssh` readonly | SSH secrets can be read and exfiltrated | Do not mount; provision dedicated keys via secret mechanism |
+| Mount `/etc` writable | Host configuration can be altered | Do not mount; provide only needed config files as readonly |
+| Mount `/var/lib/docker` | Exposes and risks corrupting internal runtime data | Use official APIs and backup tools |
+| Mount host `/proc` or `/sys` | Leaks process/kernel info or exposes control interfaces | Use default namespaces and exporters |
+| Broad `/dev` mount | Opens access to devices and drivers | Grant only specific devices with minimal rights |
+| Overly broad socket proxy | Proxy becomes a path to control the daemon | Narrow allowlist, auth, auditing, and endpoint testing |
+| Rootless with broad home mount | Data of user owning daemon remains exposed | Dedicated user, minimal home, and narrow mounts |
 
-## 15. Lỗi cấu hình và dấu hiệu cần điều tra
+## 15. Misconfigurations and Signals to Investigate
 
-| Dấu hiệu | Câu hỏi cần đặt ra |
+| Signal | Question to Ask |
 |---|---|
-| Container có /var/run/docker.sock | Ứng dụng có thực sự cần điều khiển Docker không? Ai có thể gửi request tới nó? |
-| Socket được mount :ro | Có nhầm read-only filesystem với read-only API không? |
-| Container chạy privileged | Chức năng nào cần quyền này? Có thể thay bằng device/capability cụ thể không? |
-| Mount /:/host | Tại sao cần toàn bộ root filesystem? Có thể cấp một file hoặc thư mục hẹp hơn không? |
-| Mount /root hoặc /home | Có credential hoặc dữ liệu cá nhân nào bị lộ không? |
-| Mount containerd/CRI socket | Workload có quyền tạo hoặc quản lý workload khác không? |
-| Mount writable tới /etc hoặc /usr | Container có thể thay đổi cấu hình hoặc executable host nào? |
-| Socket TCP Docker mở trên host | Có TLS, xác thực, firewall và giới hạn mạng không? |
-| Thành viên nhóm docker không rõ mục đích | Vì sao tài khoản đó cần quyền tương đương quản trị daemon? |
+| Container has `/var/run/docker.sock` | Does the app truly need to control Docker? Who can send requests to it? |
+| Socket mounted `:ro` | Is a read-only filesystem mount being confused with a read-only API? |
+| Container runs `privileged` | Which function needs this? Can a specific device/capability replace it? |
+| Mount `/:/host` | Why is the entire root filesystem needed? Can a narrower file or directory be given? |
+| Mount `/root` or `/home` | Are credentials or personal data exposed? |
+| Mount containerd/CRI socket | Does the workload have rights to create or manage other workloads? |
+| Writable mount to `/etc` or `/usr` | Which host configs or executables can the container alter? |
+| Docker TCP socket open on host | Are TLS, authentication, firewalls, and network restrictions in place? |
+| Unexplained `docker` group members | Why does that account need privileges equivalent to daemon administration? |
 
-## 16. Checklist bảo mật trước khi phát hành
+## 16. Pre-Release Security Checklist
 
-- Không mount Docker socket vào workload ứng dụng thông thường.
-- Mọi socket runtime được mount đều có chủ sở hữu, mục đích và quyền API được ghi nhận.
-- Không xem :ro trên Docker socket là bộ lọc API chỉ đọc.
-- Không expose Docker API qua TCP không xác thực hoặc không mã hóa.
-- Không mount root filesystem, home, credential hoặc thư mục hệ thống rộng nếu không có yêu cầu được phê duyệt.
-- Mỗi bind mount chỉ cấp đúng file/thư mục cần thiết.
-- Mount chỉ đọc khi workload không cần ghi; đánh giá riêng nguy cơ đọc/lộ dữ liệu.
-- Writable mount giới hạn vào đúng thư mục dữ liệu.
-- Đã kiểm tra symlink, submount và mount propagation.
-- Container chạy bằng user không đặc quyền khi có thể.
-- Capability được drop tối đa; privileged chỉ dùng khi có lý do đặc biệt.
-- Bật no-new-privileges và security profile phù hợp.
-- Rootless daemon hoặc daemon riêng được cân nhắc cho workload cần quyền runtime.
-- Docker group và quyền socket được quản lý như quyền quản trị host.
-- docker inspect xác nhận mount thực tế khớp cấu hình đã review.
-- Có audit log, quy trình thu hồi quyền và kiểm tra định kỳ.
+- Do not mount the Docker socket into ordinary application workloads.
+- Every mounted runtime socket has a documented owner, purpose, and API scope.
+- Do not treat `:ro` on the Docker socket as a read-only API filter.
+- Do not expose the Docker API over unauthenticated or unencrypted TCP.
+- Do not mount the root filesystem, home, credentials, or broad system directories without an approved requirement.
+- Each bind mount exposes only the exact file/directory required.
+- Use read-only mounts when the workload does not need writes; separately assess read/exposure risk.
+- Restrict writable mounts to the exact data directory.
+- Check symlinks, submounts, and mount propagation.
+- Run containers as an unprivileged user whenever possible.
+- Drop capabilities maximally; use `privileged` only with special justification.
+- Enable `no-new-privileges` and appropriate security profiles.
+- Consider rootless daemons or dedicated daemons for workloads needing runtime privileges.
+- Manage the `docker` group and socket access like host administrative privileges.
+- Confirm via `docker inspect` that actual mounts match the reviewed configuration.
+- Maintain audit logs, privilege revocation workflows, and periodic reviews.
 
-## 17. Nguyên tắc kết luận
+## 17. Concluding Principles
 
-Mount Docker socket có thể trao cho container quyền điều khiển Docker daemon; với daemon rootful, quyền này thường tương đương quyền quản trị rất cao trên host. Tùy chọn readonly trên mount point không biến Docker API thành API chỉ đọc. Muốn giới hạn thao tác phải dùng authorization hoặc proxy API được thiết kế và kiểm thử chặt chẽ, đồng thời ưu tiên không cấp socket nếu ứng dụng chỉ cần metrics hoặc trạng thái.
+Mounting the Docker socket can grant a container control over the Docker daemon; with a rootful daemon, that privilege is typically equivalent to very high administrative rights on the host. Adding `readonly` on the mount point does not make the Docker API read-only. To restrict operations, you must use authorization or a tightly designed and tested API proxy, while preferring not to grant the socket at all if an application only needs metrics or status.
 
-Mount đường dẫn host nhạy cảm cũng làm giảm cô lập. Read-only vẫn có thể làm lộ credential và dữ liệu; writable có thể cho phép thay đổi cấu hình hoặc file host. Hãy cấp đúng file/thư mục tối thiểu, quản lý secret riêng, kiểm tra socket, symlink và submount, chạy container với user và capability tối thiểu, rồi xác minh cấu hình runtime bằng Docker inspect.
+Mounting sensitive host paths also weakens isolation. Read-only mounts can still expose credentials and data; writable mounts can permit altering host configs or files. Provision only the minimal files/directories needed, manage secrets separately, inspect sockets, symlinks, and submounts, run containers with minimal user and capability privileges, and verify runtime configuration with `docker inspect`.
 
-Project, network riêng hoặc tên container không thay thế ranh giới quyền của Docker daemon. Với workload không tin cậy, hãy dùng daemon/runner cô lập hoặc VM riêng và tránh chia sẻ giao diện quản trị host.
+Project names, isolated networks, or container names do not replace Docker daemon privilege boundaries. For untrusted workloads, use isolated daemons/runners or dedicated VMs and avoid sharing host administrative interfaces.

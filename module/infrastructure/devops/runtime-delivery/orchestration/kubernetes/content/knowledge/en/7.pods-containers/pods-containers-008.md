@@ -1,40 +1,40 @@
-# Init container chạy đến hoàn tất trước khi ứng dụng sẵn sàng
+# Init Containers Running to Completion Before the Application Is Ready
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Kubernetes, một Pod có thể cần **chuẩn bị điều kiện chạy** trước khi ứng dụng chính khởi động: tạo tệp cấu hình, kiểm tra tài nguyên phụ thuộc, nạp dữ liệu khởi tạo hoặc xác minh rằng một dịch vụ bên ngoài đã sẵn sàng. **Init container thông thường** thực hiện công việc chuẩn bị đó và phải **kết thúc thành công** trước khi Kubernetes bắt đầu container ứng dụng.
+In Kubernetes, a Pod may need to **prepare runtime prerequisites** before the main application starts: generate configuration files, verify dependent resources, load initialization data, or confirm that an external service is reachable. **Regular init containers** perform that preparatory work and must **terminate successfully** before Kubernetes starts the application containers.
 
-Bài này thuộc phần **Pod và container**, liên kết kiến thức về Pod, Deployment, Service, network, lưu trữ và trạng thái mong muốn với việc triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster.
+This lesson belongs to the **Pods and Containers** section, connecting knowledge of Pods, Deployments, Services, networking, storage, and desired state with deploying, updating, monitoring, and troubleshooting workloads on a cluster.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò, thứ tự chạy và điều kiện thành công của init container thông thường.
-2. Phân biệt init container, container ứng dụng, container phụ trợ cùng Pod và sidecar dạng restartable init container.
-3. Viết manifest Pod/Deployment có nhiều init container; truyền kết quả cho ứng dụng bằng volume chia sẻ.
-4. Hiểu cơ chế retry, giới hạn tài nguyên, scheduling và tác động khi init container thất bại.
-5. Quan sát `status.initContainerStatuses`, điều kiện `Initialized`, Events và logs để chẩn đoán các trạng thái `Init:...`.
-6. Chọn trường hợp sử dụng phù hợp, thiết kế thao tác khởi tạo an toàn, có thể chạy lại và tránh giữ quyền quản trị lâu dài không cần thiết.
+1. Explain the role, execution order, and completion criteria of regular init containers.
+2. Distinguish init containers, application containers, co-located supporting containers, and restartable-init sidecars.
+3. Author Pod/Deployment manifests with multiple init containers and pass results to the app via shared volumes.
+4. Understand retry behavior, resource limits, scheduling, and the impact of init container failures.
+5. Inspect `status.initContainerStatuses`, the `Initialized` condition, Events, and logs to diagnose `Init:...` states.
+6. Choose appropriate use cases, design safe, repeatable initialization steps, and avoid retaining unnecessary administrative privileges.
 
-## 1. Init container giải quyết vấn đề gì?
+## 1. What Problem Do Init Containers Solve?
 
-Một container ứng dụng nên có hợp đồng khởi động rõ ràng: khi nó bắt đầu chạy, những điều kiện **bắt buộc để chạy** đã được chuẩn bị. Init container cho phép gói phần chuẩn bị thành một hoặc nhiều container độc lập với image ứng dụng.
+An application container should have a clear startup contract: when it starts running, the prerequisites **required to run** are already prepared. Init containers let you package preparation into one or more containers independent from the application image.
 
 ~~~mermaid
 flowchart LR
-    P["Pod được tạo"]
-    I1["Init 1: chuẩn bị cấu hình"]
-    I2["Init 2: kiểm tra điều kiện"]
-    A["Container ứng dụng bắt đầu"]
-    R["Readiness đạt<br/>Pod có thể phục vụ"]
+    P["Pod created"]
+    I1["Init 1: prepare config"]
+    I2["Init 2: check preconditions"]
+    A["App container starts"]
+    R["Readiness achieved<br/>Pod can serve"]
     P --> I1
     I1 -->|"exit code 0"| I2
     I2 -->|"exit code 0"| A
-    A -->|"probe và điều kiện Ready"| R
-    I1 -.->|"thất bại: retry theo policy"| I1
-    I2 -.->|"thất bại: retry theo policy"| I2
+    A -->|"probes and Ready condition"| R
+    I1 -.->|"failure: retry per policy"| I1
+    I2 -.->|"failure: retry per policy"| I2
 ~~~
 
-Một Pod có thể khai báo danh sách `spec.initContainers` bên cạnh `spec.containers`:
+A Pod can declare `spec.initContainers` alongside `spec.containers`:
 
 ~~~yaml
 apiVersion: v1
@@ -54,54 +54,54 @@ spec:
       image: nginx:stable
 ~~~
 
-Đối với init container **thông thường** ở trên:
+For the **regular** init container above:
 
-- Kubelet chạy `prepare` trước khi khởi động `app`.
-- Lệnh `echo` thành công và thoát với mã `0`, nên init container được xem là đã hoàn tất.
-- Kubelet tiếp tục khởi động ứng dụng theo Pod spec.
-- Nếu init container thất bại, việc xử lý lại phụ thuộc `restartPolicy` của Pod, lỗi thực tế và cơ chế backoff.
+- Kubelet runs `prepare` before starting `app`.
+- The `echo` command succeeds and exits with code `0`, so the init container is considered completed.
+- Kubelet proceeds to start the application according to the Pod spec.
+- If an init container fails, retry behavior depends on the Pod's `restartPolicy`, the actual error, and backoff mechanics.
 
-Init container phù hợp khi công việc chuẩn bị có thể **hoàn thành hữu hạn** và ứng dụng không nên khởi động trước khi công việc đó xong. Nó không tự động giải quyết vấn đề vòng đời của hệ thống phụ thuộc trong suốt thời gian ứng dụng chạy.
+Init containers fit when preparation work can **finish in finite time** and the application should not start until that work is done. They do not automatically solve dependency lifecycle issues throughout the entire time the application runs.
 
-### Init container và readiness khác nhau
+### Init Containers and Readiness Are Different
 
-**Kết thúc init thành công** chỉ nói rằng công việc chuẩn bị đã xong. **Ứng dụng sẵn sàng (Ready)** là điều kiện riêng, thường được kiểm tra sau khi container ứng dụng đã bắt đầu.
+**Init completion** only states that preparation finished. **Application readiness (`Ready`)** is a separate condition typically checked after the application container starts.
 
-Ví dụ, init container tạo được file cấu hình nhưng Nginx vẫn có thể lỗi do cổng bị chiếm, file cấu hình không hợp lệ hoặc thiếu tài nguyên. Khi đó init đã thành công, còn Pod vẫn có thể chưa Ready.
+For example, an init container generates a config file, yet Nginx can still fail due to an occupied port, invalid configuration syntax, or insufficient resources. In that case init succeeded, while the Pod remains not Ready.
 
-Ngược lại, một ứng dụng có thể tự retry kết nối tới database và chỉ đánh dấu Ready khi kết nối được. Trường hợp đó không nhất thiết cần init container chờ database ngay từ đầu.
+Conversely, an application might retry database connections on its own and only report Ready once connected. Such cases do not necessarily need an init container waiting on the database upfront.
 
-## 2. Vòng đời của init container trong một Pod
+## 2. Lifecycle of Init Containers Inside a Pod
 
-### 2.1. Thực thi tuần tự, từng bước một
+### 2.1. Sequential Execution, One Step at a Time
 
-Với **init container thông thường**, Kubernetes thực hiện các mục trong `initContainers` **theo đúng thứ tự khai báo**:
+With **regular init containers**, Kubernetes executes entries in `initContainers` **strictly in declared order**:
 
-1. Kubelet chuẩn bị sandbox mạng, volume và các điều kiện cần để chạy Pod trên node được chọn.
-2. Kubelet tạo và chạy init container thứ nhất.
-3. Nếu init container thứ nhất thoát thành công, kubelet mới chạy init container thứ hai.
-4. Lặp lại đến khi **tất cả init container thông thường** kết thúc thành công.
-5. Kubelet bắt đầu các container trong `containers`; các container ứng dụng không có bảo đảm khởi động tuần tự như danh sách init.
+1. Kubelet prepares the network sandbox, volumes, and prerequisites for running the Pod on the assigned node.
+2. Kubelet creates and runs the first init container.
+3. Only after the first init container exits successfully does kubelet run the second init container.
+4. This repeats until **all regular init containers** complete successfully.
+5. Kubelet starts containers in `containers`; application containers have no sequential startup guarantee like the init list.
 
-Ví dụ `initContainers: [check-config, prepare-data]` nghĩa là `prepare-data` không chạy trước khi `check-config` hoàn thành. Điều này thuận tiện cho phụ thuộc nhiều bước, nhưng số bước quá dài cũng khiến thời gian khởi động Pod tăng.
+For example, `initContainers: [check-config, prepare-data]` means `prepare-data` does not run before `check-config` finishes. This is convenient for multi-step dependencies, though overly long init chains also lengthen Pod startup times.
 
-### 2.2. Mã thoát, restartPolicy và retry
+### 2.2. Exit Codes, `restartPolicy`, and Retries
 
-Một init container thông thường cần kết thúc thành công (thường exit code `0`). Nếu chương trình kết thúc khác `0`, kubelet xử lý theo chính sách khởi động lại Pod và cơ chế thử lại:
+A regular init container must exit successfully (typically exit code `0`). If the program exits non-zero, kubelet handles it according to the Pod's restart policy and retry mechanics:
 
-| `Pod.spec.restartPolicy` | Khi init container thông thường thất bại |
+| `Pod.spec.restartPolicy` | When a Regular Init Container Fails |
 |---|---|
-| `Always` | Kubelet tiếp tục thử lại theo cơ chế backoff khi đủ điều kiện; Deployment thường dùng chính sách này. |
-| `OnFailure` | Kubelet thử lại container thất bại theo chính sách tương ứng. |
-| `Never` | Khi init container thất bại trong lúc khởi tạo, Pod được đánh dấu Failed thay vì tiếp tục chạy các bước sau. |
+| `Always` | Kubelet continues retrying with backoff when eligible; Deployments normally use this policy. |
+| `OnFailure` | Kubelet retries the failed container per policy. |
+| `Never` | When an init container fails during initialization, the Pod is marked Failed instead of continuing to later steps. |
 
-Khi lặp lại lỗi, khoảng chờ khởi động lại tăng theo **backoff**; do đó một Pod có thể ở `Init:CrashLoopBackOff` và chưa hề chạy container ứng dụng.
+On repeated failures, restart wait intervals grow via **backoff**; thus a Pod can sit in `Init:CrashLoopBackOff` without ever starting application containers.
 
-**Không xem init container là thao tác "chạy đúng một lần vĩnh viễn".** Kubernetes có thể phải chạy lại việc khởi tạo khi Pod bị tạo lại, được thay thế trong rollout, hoặc trong một số tình huống khởi động lại/khôi phục ở cấp Pod. Vì vậy, thao tác khởi tạo nên **idempotent**: chạy lặp lại không gây hỏng dữ liệu hay tạo kết quả trái mong muốn.
+**Do not treat init containers as "run strictly once forever" operations.** Kubernetes may have to re-run initialization when a Pod is recreated, replaced during a rollout, or during certain Pod-level restarts/recoveries. Therefore, initialization logic should be **idempotent**: re-running must not corrupt data or produce unintended side effects.
 
-### 2.3. Trạng thái Pod khi đang init
+### 2.3. Pod Status During Initialization
 
-Bạn có thể thấy `kubectl get pods` hiển thị một trạng thái dễ nhận diện:
+You may see `kubectl get pods` display recognizable statuses:
 
 ~~~text
 NAME         READY   STATUS                 RESTARTS   AGE
@@ -111,33 +111,33 @@ web-ghi789   0/1     Init:CrashLoopBackOff  3          1m
 web-jkl012   1/1     Running                0          2m
 ~~~
 
-Đây là **đầu ra minh họa**, không phải kết quả của cluster thực. `Init:0/2` nghĩa là chưa có init container thông thường nào hoàn thành trong tổng số hai init container cần hoàn tất. `Init:1/2` nghĩa là một bước đã xong. `Init:CrashLoopBackOff` cho biết một init container đang liên tục thất bại và phải chờ giữa các lần thử.
+This is **illustrative output**, not output from a live cluster. `Init:0/2` means zero regular init containers have completed out of two that must finish. `Init:1/2` means one step is done. `Init:CrashLoopBackOff` shows an init container is repeatedly failing and waiting between retries.
 
-Không đồng nhất cột `STATUS` trong bảng `kubectl get pods` với trường `status.phase` của Kubernetes API. Cột STATUS có thể hiện *reason* cụ thể như `Init:ImagePullBackOff`, trong khi Pod phase vẫn có thể là `Pending`.
+Do not equate the `STATUS` column in `kubectl get pods` with `status.phase` in the Kubernetes API. The STATUS column can show a specific *reason* such as `Init:ImagePullBackOff` while the Pod phase is still `Pending`.
 
-### 2.4. Pod Initialized không đồng nghĩa Pod Ready
+### 2.4. Pod Initialized Does Not Mean Pod Ready
 
-Kubernetes cung cấp các condition và trạng thái container riêng:
+Kubernetes exposes separate conditions and container statuses:
 
-| Trường/condition | Vai trò |
+| Field / Condition | Role |
 |---|---|
-| `status.conditions[type=Initialized]` | Cho biết quá trình khởi tạo Pod đạt điều kiện của kubelet. |
-| `status.initContainerStatuses` | Trạng thái từng init container: Waiting, Running, Terminated, lastState, restartCount... |
-| `status.containerStatuses` | Trạng thái các container ứng dụng sau khi bắt đầu. |
-| `status.conditions[type=ContainersReady]` | Các container ứng dụng được xét đã Ready hay chưa. |
-| `status.conditions[type=Ready]` | Pod sẵn sàng theo các điều kiện, readiness gates và probe liên quan. |
+| `status.conditions[type=Initialized]` | Indicates Pod initialization satisfies kubelet's criteria. |
+| `status.initContainerStatuses` | Per-init-container state: Waiting, Running, Terminated, `lastState`, `restartCount`, etc. |
+| `status.containerStatuses` | Status of application containers once started. |
+| `status.conditions[type=ContainersReady]` | Whether application containers are considered Ready. |
+| `status.conditions[type=Ready]` | Whether the Pod is ready per conditions, readiness gates, and probes. |
 
-Đối với Pod chỉ dùng init container thông thường, `Initialized=True` nghĩa là các init container đã hoàn thành thành công. Dù vậy, container ứng dụng vẫn cần khởi động; readiness probe và các điều kiện khác phải đạt trước khi Pod Ready.
+For Pods using only regular init containers, `Initialized=True` means the init containers completed successfully. Even so, application containers still must start; readiness probes and other conditions must pass before the Pod is Ready.
 
-> **Ngoại lệ quan trọng:** Kubernetes hỗ trợ **sidecar container** khai báo trong `initContainers` với `restartPolicy: Always` của riêng container. Đây là loại *restartable init container*: nó được khởi động trong trình tự init nhưng tiếp tục chạy cùng container ứng dụng. Vì vậy, phát biểu “mọi phần tử trong initContainers đều phải thoát” **không đúng** với loại sidecar này; xem mục 6.
+> **Important exception:** Kubernetes supports **sidecar containers** declared in `initContainers` with container-level `restartPolicy: Always`. This is a *restartable init container*: it starts in the init sequence yet keeps running alongside application containers. Therefore, the statement "every entry in `initContainers` must exit" **is false** for this kind of sidecar; see Section 6.
 
-## 3. Dữ liệu và tài nguyên nào được chia sẻ?
+## 3. Which Data and Resources Are Shared?
 
-### 3.1. Chia sẻ volume, không chia sẻ image filesystem
+### 3.1. Volumes Are Shared; Image Filesystems Are Not
 
-Init container và container ứng dụng thuộc **cùng một Pod**, có thể mount **cùng một volume** để trao đổi dữ liệu. Mỗi container vẫn có filesystem từ image riêng; ghi file vào layer riêng của init container không tự làm file xuất hiện trong filesystem ứng dụng.
+Init containers and application containers belong to the **same Pod** and can mount the **same volume** to exchange data. Each container still has its own image filesystem; writing a file to the init container's own layer does not make it appear in the application's filesystem.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -160,64 +160,64 @@ spec:
       emptyDir: {}
 ~~~
 
-Ở đây `/work/state.txt` và `/data/state.txt` là **cùng một file trong volume** dù đường dẫn mount khác nhau. Nếu bỏ hai `volumeMounts`, file do init container tạo không tự có ở ứng dụng.
+Here `/work/state.txt` and `/data/state.txt` are the **exact same file on the volume** despite different mount paths. Removing those two `volumeMounts` would prevent the app from seeing the file created by the init container.
 
-`emptyDir` được tạo khi Pod được gán vào node và tồn tại trong vòng đời của **Pod** trên node đó. Nó có thể tồn tại qua lần restart container ứng dụng, nhưng bị xóa khi Pod bị loại khỏi node. Không dùng `emptyDir` để lưu dữ liệu cần tồn tại sau khi Pod bị thay thế.
+`emptyDir` is created when the Pod is bound to a node and persists for the **Pod's** lifetime on that node. It survives application container restarts, yet is deleted when the Pod leaves the node. Do not use `emptyDir` to store data that must survive Pod replacement.
 
-### 3.2. Mạng, danh tính và môi trường
+### 3.2. Networking, Identity, and Environment
 
-Các container trong một Pod dùng chung **network namespace** và thường cùng địa chỉ Pod IP. Init container có thể gọi Service khác qua DNS cluster, nhưng container ứng dụng **chưa chạy** khi init thông thường đang thực thi; do đó chờ ứng dụng ở `localhost` ngay trong init dễ tạo deadlock.
+Containers in a Pod share the **network namespace** and typically the same Pod IP address. An init container can call other Services via cluster DNS, yet application containers **are not running yet** while a regular init container executes; waiting on the app at `localhost` inside an init container easily causes a deadlock.
 
-Init container có thể dùng image, command, environment, volume mounts, security context và resource limits riêng với ứng dụng. Các trường của từng container phải được khai báo rõ; biến môi trường không tự sao chép từ init sang ứng dụng. Muốn truyền kết quả, dùng volume chia sẻ hoặc một cơ chế được thiết kế rõ ràng.
+Init containers can have separate images, commands, environments, volume mounts, security contexts, and resource limits from the application. Each container's fields must be declared explicitly; environment variables do not automatically copy from init to app. To pass results, use a shared volume or an explicitly designed mechanism.
 
-ServiceAccount của Pod có thể cung cấp danh tính cho các container nếu token được mount. Nếu init container cần gọi Kubernetes API, phải áp dụng RBAC tối thiểu, tránh cấp quyền rộng cho cả Pod chỉ vì một tác vụ khởi tạo nhỏ. Không đưa token hay mật khẩu ra stdout của init container.
+The Pod's ServiceAccount can provide an identity to containers if its token is mounted. If an init container needs to call the Kubernetes API, apply least-privilege RBAC and avoid granting broad permissions to the whole Pod just for a small initialization step. Never print tokens or passwords to an init container's stdout.
 
-### 3.3. Tài nguyên init container ảnh hưởng scheduling
+### 3.3. Init Container Resources Affect Scheduling
 
-Scheduler cần tính đủ tài nguyên cho giai đoạn khởi tạo, **ngay cả khi giai đoạn ấy chỉ diễn ra trong thời gian ngắn**.
+The scheduler must account for sufficient resources for the initialization phase, **even when that phase lasts only briefly**.
 
-Với **init container thông thường** (không tính sidecar restartable), xét từng tài nguyên như CPU hoặc memory:
+For **regular init containers** (excluding restartable sidecars), considering each resource like CPU or memory:
 
-- **Effective init request:** mức request **lớn nhất** trong các init container tuần tự.
-- **Application request:** **tổng** requests của các container ứng dụng dự kiến cùng chạy.
-- **Effective Pod request** dùng trong scheduling về cơ bản là **giá trị lớn hơn** giữa hai mức trên, có thể cộng thêm Pod overhead nếu được cấu hình.
+- **Effective init request:** the **maximum** request among sequential init containers.
+- **Application request:** the **sum** of requests of application containers expected to run concurrently.
+- **Effective Pod request** used in scheduling is essentially the **greater** of the two, plus Pod overhead if configured.
 
-Ví dụ:
+Example:
 
-| Container | CPU request | Memory request |
+| Container | CPU Request | Memory Request |
 |---|---:|---:|
 | Init `prepare-data` | 500m | 512Mi |
 | Init `check-config` | 100m | 64Mi |
 | App `web` | 200m | 128Mi |
 | App `metrics` | 100m | 64Mi |
-| **Effective request của Pod** | **500m** | **512Mi** |
+| **Effective Pod request** | **500m** | **512Mi** |
 
-Ứng dụng cộng lại chỉ cần 300m CPU và 192Mi RAM, nhưng Pod cần ít nhất 500m CPU và 512Mi RAM để đáp ứng giai đoạn init lớn nhất. Nếu node không còn đủ tài nguyên tương ứng, Pod có thể `Pending` vì `FailedScheduling` dù init container chưa kịp chạy.
+Combined application containers only need 300m CPU and 192Mi RAM, yet the Pod requires at least 500m CPU and 512Mi RAM to accommodate the largest init step. If nodes lack that capacity, the Pod can stay `Pending` with `FailedScheduling` before the init container even runs.
 
-Giới hạn tài nguyên `limits` và công thức tính thực tế cũng ảnh hưởng bởi các loại container trong Pod. **Sidecar restartable** có thể chạy đồng thời với các container phía sau, vì vậy không áp dụng máy móc công thức `max(init, sum(app))` đơn giản cho Pod có sidecar dạng `initContainers`.
+`limits` and actual scheduling formulas are also influenced by container types inside the Pod. **Restartable sidecars** can run concurrently with subsequent containers, so do not mechanically apply the simple `max(init, sum(app))` formula to Pods containing `initContainers`-based sidecars.
 
-**Thực hành an toàn:** đặt request/limit theo nhu cầu thật, tránh cấp cho init container request quá cao chỉ vì nó chạy ngắn. Ngược lại, request thấp hơn thực tế có thể dẫn đến OOM hoặc làm node quá tải khi khởi tạo đồng loạt.
+**Safe practice:** size requests/limits to real needs; avoid giving init containers needlessly inflated requests just because they run briefly. Conversely, requests lower than actual consumption can lead to OOM kills or node overload during simultaneous startups.
 
-## 4. Ví dụ thực tế: init tạo nội dung để Nginx phục vụ
+## 4. Practical Example: Init Generates Content for Nginx to Serve
 
-Giả sử muốn ứng dụng Nginx phục vụ một file HTML được tạo khi Pod bắt đầu. Image Nginx không cần chứa script tạo file; ta dùng BusyBox trong init container và chia sẻ kết quả bằng `emptyDir`.
+Suppose you want Nginx to serve an HTML file generated when the Pod starts. The Nginx image does not need file-generation scripts; we use BusyBox in an init container and share the result via `emptyDir`.
 
 ~~~mermaid
 flowchart LR
     P["Pod web"]
-    I["initContainer: prepare-site<br/>ghi /work/index.html"]
+    I["initContainer: prepare-site<br/>writes /work/index.html"]
     V[("emptyDir: site-files")]
-    N["container: nginx<br/>đọc /usr/share/nginx/html/index.html"]
+    N["container: nginx<br/>reads /usr/share/nginx/html/index.html"]
     S["Service web<br/>ClusterIP:80"]
     P --> I
-    I -->|"ghi file"| V
-    V -->|"mount ở thư mục HTML"| N
-    S -->|"định tuyến tới backend"| N
+    I -->|"writes file"| V
+    V -->|"mounted at HTML dir"| N
+    S -->|"routes to backend"| N
 ~~~
 
-### Manifest Deployment và Service
+### Deployment and Service Manifest
 
-Lưu nội dung sau vào `web.yaml` khi thực hành trên cluster thử nghiệm:
+Save the following as `web.yaml` when practicing on a test cluster:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -298,50 +298,50 @@ spec:
       targetPort: http
 ~~~
 
-**Điều gì xảy ra khi Pod bắt đầu?**
+**What happens when a Pod starts?**
 
-1. Scheduler gán Pod vào node có đủ tài nguyên và đáp ứng ràng buộc.
-2. Kubelet chuẩn bị volume `site-files` rồi chạy init container `prepare-site`.
-3. BusyBox tạo `/work/index.html`, kiểm tra file không rỗng và kết thúc với exit code `0`.
-4. Kubelet chạy container `nginx`, mount cùng volume vào `/usr/share/nginx/html`.
-5. Nginx phục vụ nội dung file tại `/`; readiness probe kiểm tra HTTP trả về trạng thái thành công.
-6. Khi Pod Ready và được chọn bởi Service, lưu lượng tới Service có thể được chuyển tới Pod đó.
+1. The scheduler binds the Pod to a node with sufficient resources and matching constraints.
+2. Kubelet prepares the `site-files` volume and runs init container `prepare-site`.
+3. BusyBox creates `/work/index.html`, verifies it is non-empty, and exits with code `0`.
+4. Kubelet starts container `nginx`, mounting the same volume at `/usr/share/nginx/html`.
+5. Nginx serves the file at `/`; the readiness probe checks HTTP and returns success.
+6. Once the Pod is Ready and selected by the Service, traffic to the Service can route to that Pod.
 
-Hai Pod từ Deployment **mỗi Pod có một `emptyDir` riêng** và init container riêng. Init **không chạy một lần duy nhất cho toàn Deployment**. Vì vậy, script ghi file trong ví dụ chỉ cần thao tác trên volume của từng Pod, không tranh chấp tài nguyên dùng chung.
+The two Pods from the Deployment **each have their own `emptyDir`** and their own init container. Init **does not run once across the whole Deployment**. Thus, the file-writing script here operates only on each Pod's local volume without competing for shared external resources.
 
-Image tag `nginx:stable` và `busybox:1.36` dùng để minh họa; môi trường production cần kiểm soát image version/digest và provenance để bảo đảm tái lập. Ví dụ sử dụng HTTP nội bộ và không cấu hình NetworkPolicy hay quyền hạ tầng ngoài phạm vi bài lab.
+Image tags `nginx:stable` and `busybox:1.36` are illustrative; production environments require image version/digest controls and provenance for reproducibility. The example uses internal HTTP and does not configure NetworkPolicies or infrastructure permissions beyond the lab scope.
 
-## 5. Khi nào nên và không nên dùng init container?
+## 5. When Should and Shouldn't You Use Init Containers?
 
-### Trường hợp phù hợp
+### Appropriate Use Cases
 
-| Nhu cầu | Init container thực hiện | Lợi ích |
+| Need | What Init Container Does | Benefit |
 |---|---|---|
-| Tạo cấu hình từ dữ liệu có sẵn | Render template ra shared volume, kiểm tra định dạng | Image ứng dụng gọn, tách công cụ chuẩn bị. |
-| Chuẩn bị file cục bộ | Tạo thư mục, copy dữ liệu mẫu, kiểm tra file | Ứng dụng không cần quyền hoặc công cụ thao tác này khi chạy lâu dài. |
-| Kiểm tra điều kiện bắt buộc | Kiểm tra cấu hình, quyền truy cập tới phụ thuộc có tính ổn định | Chặn startup nếu điều kiện tối thiểu chưa đạt. |
-| Tải dữ liệu nhỏ, có kiểm soát | Kiểm tra hash, tải asset và đặt vào volume Pod | Dữ liệu sẵn trước khi ứng dụng khởi động; cần timeout, retry, xác minh nguồn. |
-| Chạy công cụ bổ trợ một lần cho **mỗi Pod** | Sinh file hỗ trợ ứng dụng rồi thoát | Tách logic chuẩn bị khỏi image ứng dụng. |
+| Generate config from available inputs | Renders templates to shared volume, validates format | Keeps app image lean, isolates prep tools. |
+| Prepare local files | Creates directories, copies seed data, checks files | App needs neither those tools nor long-lived permissions. |
+| Verify mandatory preconditions | Checks config, verifies access to stable dependencies | Blocks startup if minimal conditions are unmet. |
+| Fetch small, controlled assets | Verifies hash, downloads asset into Pod volume | Data ready before app starts; needs timeouts, retries, source verification. |
+| Run helper tooling once **per Pod** | Produces helper files for app then exits | Decouples prep logic from app image. |
 
-### Các trường hợp cần cân nhắc lựa chọn khác
+### Cases Requiring Alternatives
 
-**1. Chờ một dịch vụ khác mãi mãi.** Nếu chỉ để “đợi database sẵn sàng”, init container có thể khiến hàng loạt Pod mắc kẹt khi dependency lỗi. Ứng dụng cũng thường cần khả năng retry kết nối **sau khi đã khởi động** vì database có thể mất kết nối bất kỳ lúc nào.
+**1. Waiting on another service forever.** If used merely to "wait until the database is ready," init containers can leave many Pods stuck whenever a dependency glitches. Applications also normally need connection retry logic **after startup** because a database can drop connections at any time.
 
-Thay vì luôn chặn startup, cân nhắc client retry có backoff, readiness/startup probe phù hợp và kiểm soát lưu lượng Service. Init có thể kiểm tra điều kiện **thật sự chỉ cần tại thời điểm khởi tạo**, nhưng không phải cơ chế bảo đảm dependency luôn khỏe trong toàn vòng đời Pod.
+Instead of always blocking startup, consider client retries with backoff, appropriate readiness/startup probes, and Service traffic control. Init can verify conditions **truly required only at startup**, not guarantee dependency health for the entire Pod lifetime.
 
-**2. Database migration chỉ nên chạy một lần cho cả release.** Nếu đặt migration trong Deployment có ba replica, **mỗi Pod** đều có thể chạy migration. Các Pod được tạo lại hoặc rollout có thể chạy lại lần nữa. Điều này dễ gây race condition, schema conflict hoặc lock kéo dài.
+**2. Database migrations meant to run once per release.** If placed in a Deployment with three replicas, **every Pod** can run the migration. Recreated or rolled-out Pods can re-run it too, risking race conditions, schema conflicts, or long locks.
 
-Với migration quy mô release, thường dùng **Job riêng**, pipeline deployment hoặc cơ chế migration có khóa/đảm bảo concurrency phù hợp. Cần đánh giá rollback và tương thích schema trước khi triển khai phiên bản ứng dụng mới.
+For release-wide migrations, use a **dedicated Job**, deployment pipeline, or migration tooling with proper locking/concurrency control. Evaluate rollback and schema compatibility before deploying new application versions.
 
-**3. Chạy dịch vụ lâu dài.** Nếu cần log shipper, proxy hoặc sidecar luôn chạy, init container thông thường không phù hợp vì nó **phải kết thúc** trước khi app khởi động. Dùng sidecar container có vòng đời phù hợp, hoặc cơ chế restartable init container khi runtime/phiên bản cluster hỗ trợ.
+**3. Running long-lived services.** If you need a continuously running log shipper, proxy, or sidecar, a regular init container does not fit because it **must exit** before the app starts. Use a sidecar container with an appropriate lifecycle, or a restartable init container when your runtime/cluster version supports it.
 
-**4. Chạy thay đổi hạ tầng nguy hiểm.** Không dùng init container có quyền root/privileged để sửa host firewall, filesystem host hoặc cluster RBAC nếu tác vụ chỉ cần chuẩn bị file cục bộ. Áp dụng nguyên tắc đặc quyền tối thiểu và tách trách nhiệm phù hợp.
+**4. Making risky infrastructure changes.** Do not give an init container root/privileged access to alter host firewalls, host filesystems, or cluster RBAC when the task only needs local file preparation. Apply least privilege and clear separation of responsibilities.
 
-## 6. Phân biệt init thông thường với sidecar dạng restartable init container
+## 6. Distinguishing Regular Init From Restartable Init Sidecar Containers
 
-Trong Kubernetes hiện đại, sidecar có thể được khai báo dưới `spec.initContainers` với **`restartPolicy: Always` ở cấp container**. Đây là **restartable init container**. Nó bắt đầu theo thứ tự init, nhưng kubelet cho phép chuyển sang container tiếp theo khi sidecar đã được xác nhận khởi động theo cơ chế startup, **không yêu cầu sidecar kết thúc**.
+In modern Kubernetes, sidecars can be declared under `spec.initContainers` with **container-level `restartPolicy: Always`**. This is a **restartable init container**. It starts in init order, yet kubelet proceeds to subsequent containers once the sidecar is confirmed started via startup mechanics, **without requiring the sidecar to exit**.
 
-Ví dụ minh họa cấu trúc (image `registry.example.com/helper:1.0` là placeholder; không triển khai nguyên xi):
+Illustrative structural example (image `registry.example.com/helper:1.0` is a placeholder; do not deploy verbatim):
 
 ~~~yaml
 spec:
@@ -358,35 +358,35 @@ spec:
       image: nginx:stable
 ~~~
 
-Với cấu trúc này, sidecar có thể tiếp tục chạy trong khi container `app` chạy. Điều kiện startup của sidecar quyết định thời điểm các bước phía sau được bắt đầu. Nếu sidecar có readiness probe, readiness của nó còn có thể tham gia đánh giá Pod Ready.
+With this structure, the sidecar keeps running while container `app` runs. The sidecar's startup condition gates when later steps begin. If the sidecar has a readiness probe, its readiness also contributes to Pod Ready status.
 
-| Tiêu chí | Init container thông thường | Restartable init / sidecar |
+| Criterion | Regular Init Container | Restartable Init / Sidecar |
 |---|---|---|
-| Nơi khai báo | `spec.initContainers` | `spec.initContainers` |
-| `restartPolicy` ở cấp container | Không đặt `Always` riêng như sidecar | `restartPolicy: Always` |
-| Kết thúc trước khi app khởi động | **Có**, phải kết thúc thành công | **Không**, vẫn có thể tiếp tục chạy |
-| Công việc thường làm | Chuẩn bị một lần cho từng Pod | Proxy, helper/agent cần chạy song song |
-| Probe trên container | Init thông thường không dùng liveness/readiness/startup probes như app | Hỗ trợ các probe phù hợp với sidecar |
-| Tính tài nguyên | Đỉnh tài nguyên theo các init tuần tự | Phải tính thời gian sidecar chạy đồng thời với container khác |
+| Where declared | `spec.initContainers` | `spec.initContainers` |
+| Container-level `restartPolicy` | Not set to `Always` as a sidecar | `restartPolicy: Always` |
+| Exits before app starts | **Yes**, must exit successfully | **No**, continues running |
+| Typical workload | One-time prep per Pod | Proxy, helper/agent running concurrently |
+| Probes on container | Regular init does not use app-style liveness/readiness/startup probes | Supports probes appropriate for sidecars |
+| Resource calculation | Peak across sequential inits | Must account for sidecar running concurrently with other containers |
 
-Một điểm dễ nhầm: condition `Initialized` của Pod có restartable init container **không có nghĩa** mọi phần tử `initContainers` đã thoát; sidecar có thể tiếp tục chạy cho tới khi Pod kết thúc.
+Common misconception: `Initialized=True` on a Pod with a restartable init container **does not mean** all items in `initContainers` have exited; the sidecar can stay running until the Pod terminates.
 
-Không dùng `restartPolicy: Always` ở cấp init container chỉ để “chữa lỗi init chưa thoát”: việc đổi sang sidecar làm thay đổi hẳn vòng đời và phép tính tài nguyên. Cần lựa chọn theo nhu cầu nghiệp vụ.
+Do not set `restartPolicy: Always` on an init container just to "work around an init that won't exit": switching to a sidecar fundamentally changes lifecycle and resource accounting. Choose based on actual functional requirements.
 
-## 7. Chẩn đoán Pod bị kẹt ở giai đoạn init
+## 7. Diagnosing a Pod Stuck in the Init Phase
 
-### 7.1. Bắt đầu từ Pod và Events
+### 7.1. Start From the Pod and Events
 
-Đối với một Pod chưa chạy được ứng dụng:
+For a Pod whose application is not running yet:
 
 ~~~bash
 kubectl -n init-lab get pods -o wide
-kubectl -n init-lab describe pod TEN_POD
-kubectl -n init-lab get pod TEN_POD -o yaml
+kubectl -n init-lab describe pod POD_NAME
+kubectl -n init-lab get pod POD_NAME -o yaml
 kubectl -n init-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Thay `TEN_POD` bằng tên lấy từ `get pods`. Khi xem YAML, quan sát:
+Replace `POD_NAME` with the name from `get pods`. In YAML output, inspect:
 
 ~~~yaml
 status:
@@ -401,43 +401,43 @@ status:
           reason: CrashLoopBackOff
 ~~~
 
-Đây là **trích đoạn minh họa**. `Initialized=False` cho thấy Pod chưa qua giai đoạn khởi tạo theo điều kiện của kubelet; `restartCount: 2` cho thấy init container đã khởi động lại nhiều lần, còn `state.waiting.reason` là gợi ý trực tiếp để chẩn đoán.
+This is an **illustrative excerpt**. `Initialized=False` shows the Pod has not passed initialization per kubelet conditions; `restartCount: 2` shows the init container has restarted multiple times, and `state.waiting.reason` gives a direct diagnostic clue.
 
-### 7.2. Xem log đúng init container
+### 7.2. View Logs of the Right Init Container
 
 ~~~bash
-# Log lần chạy init container gần nhất hoặc hiện tại nếu còn có log
-kubectl -n init-lab logs TEN_POD -c prepare-site
+# Logs from the most recent or current init container run if available
+kubectl -n init-lab logs POD_NAME -c prepare-site
 
-# Log lần trước nếu init container đã restart và log còn khả dụng
-kubectl -n init-lab logs TEN_POD -c prepare-site --previous
+# Previous logs if the init container restarted and logs are still available
+kubectl -n init-lab logs POD_NAME -c prepare-site --previous
 ~~~
 
-Không mặc định dùng `kubectl logs TEN_POD` khi Pod có nhiều container, vì lệnh có thể chọn container mặc định không phải init container đang lỗi. Nếu init container chưa được tạo hoặc chưa bao giờ chạy (ví dụ lỗi kéo image), có thể **không có log**, cần đọc Events/describe.
+Do not blindly run `kubectl logs POD_NAME` on multi-container Pods, as it may pick a default container other than the failing init container. If the init container has never been created or started (e.g., image pull failure), there may be **no logs at all**; read Events/`describe` instead.
 
-### 7.3. Đọc triệu chứng theo nguyên nhân
+### 7.3. Mapping Symptoms to Causes
 
-| Triệu chứng | Khả năng cần xem | Hướng kiểm tra |
+| Symptom | Likely Areas | What to Check |
 |---|---|---|
-| `Pending` và `FailedScheduling` | Requests của init quá lớn, taints/tolerations, affinity, quota hoặc storage chưa đáp ứng | Events của Pod, resource requests, node allocatable, PVC. |
-| `Init:ImagePullBackOff` | Sai image/tag, registry lỗi, DNS, TLS hoặc imagePullSecrets | `describe pod`, image name, quyền truy cập registry, mạng node. |
-| `Init:CrashLoopBackOff` | Script trả exit code khác 0, config sai, quyền ghi volume, dependency không sẵn | `logs -c ten-init`, `--previous`, command/env/volumeMounts. |
-| `Init:0/2` kéo dài | Bước init đầu chưa kết thúc hoặc kẹt do chờ bên ngoài | Log init đầu, timeout, dependency và network policy. |
-| `Init:1/2` kéo dài | Bước init thứ hai chưa hoàn thành | Xác định tên init thứ hai qua spec và statuses, đọc log đúng container. |
-| Init thành công nhưng Pod chưa Ready | Lỗi app container, readiness/startup, image/volume hoặc network | `status.containerStatuses`, readiness probe, app logs. |
-| Pod tạo lại rồi phải init từ đầu | Deployment rollout, eviction, thay node, Pod replacement | Events, ReplicaSet, owner references và lịch sử rollout. |
+| `Pending` and `FailedScheduling` | Init requests too large, taints/tolerations, affinity, quota, or unbound storage | Pod Events, resource requests, node allocatable, PVCs. |
+| `Init:ImagePullBackOff` | Wrong image/tag, registry error, DNS, TLS, or `imagePullSecrets` | `describe pod`, image name, registry permissions, node network. |
+| `Init:CrashLoopBackOff` | Script returns non-zero exit code, bad config, volume write permissions, unready dependency | `logs -c init-name`, `--previous`, command/env/volumeMounts. |
+| Prolonged `Init:0/2` | First init step hasn't exited or is hanging on external wait | Logs of first init, timeouts, dependencies, network policies. |
+| Prolonged `Init:1/2` | Second init step hasn't completed | Identify second init name via spec/statuses, read its logs. |
+| Init succeeded yet Pod not Ready | App container error, readiness/startup, image/volume, or networking | `status.containerStatuses`, readiness probe, app logs. |
+| Pod recreated and re-runs init | Deployment rollout, eviction, node replacement, Pod replacement | Events, ReplicaSet, ownerReferences, rollout history. |
 
-### 7.4. Lỗi liên quan file và volume
+### 7.4. File and Volume Errors
 
-Nếu script init ghi vào đường dẫn không nằm trên volume chung, ứng dụng sẽ không đọc được kết quả. Nếu mount đúng nhưng không có quyền ghi, init có thể lỗi `Permission denied`. Nếu file bị ghi một phần và script vẫn thoát thành công, app có thể khởi động với dữ liệu sai.
+If the init script writes to a path outside the shared volume, the application will not see the output. If the mount path is right yet lacks write permission, init may fail with `Permission denied`. If a file is partially written and the script still exits `0`, the app may start with corrupt data.
 
-Đối với file quan trọng, dùng cách ghi an toàn: ghi vào file tạm trong **cùng filesystem**, kiểm tra nội dung/checksum rồi chuyển tên bằng thao tác phù hợp trước khi kết thúc. Tránh đánh dấu init thành công khi dữ liệu chưa được xác minh.
+For critical files, write safely: write to a temporary file on the **same filesystem**, verify contents/checksum, and rename atomically before exiting. Avoid letting init exit `0` before output has been validated.
 
-## 8. Thực hành lab: quan sát init và ứng dụng Nginx
+## 8. Hands-On Lab: Observing Init and the Nginx App
 
-**Điều kiện:** có cluster thử nghiệm (ví dụ kind hoặc minikube), kubeconfig đúng, `kubectl` và quyền tạo namespace, Deployment, Service. Không dùng môi trường production để thử nghiệm. Các bước tạo và xóa duy nhất namespace `init-lab` do bạn sở hữu.
+**Prerequisites:** a test cluster (e.g., kind or minikube), valid kubeconfig, `kubectl`, and permissions to create namespaces, Deployments, and Services. Never test in production. Steps below create and delete only the `init-lab` namespace you own.
 
-### Bước 1 — Xác nhận context và quyền
+### Step 1 — Confirm Context and Permissions
 
 ~~~bash
 kubectl config current-context
@@ -445,15 +445,15 @@ kubectl cluster-info
 kubectl auth can-i create namespaces
 ~~~
 
-Nếu kết quả `current-context` không trỏ đúng cluster lab, dừng thao tác ghi và chọn lại context phù hợp. Nếu không có quyền tạo namespace, nhờ quản trị viên cấp namespace lab và cập nhật tên namespace trong manifest theo phạm vi được phép.
+If `current-context` does not point to your lab cluster, stop write operations and switch to the right context. If you lack permission to create namespaces, ask an admin for a lab namespace and update the namespace name in the manifest to match your allowed scope.
 
 ~~~bash
 kubectl create namespace init-lab
 ~~~
 
-### Bước 2 — Xem trước và triển khai
+### Step 2 — Preview and Deploy
 
-Lưu YAML từ mục 4 vào file `web.yaml` trên máy lab, rồi:
+Save the YAML from Section 4 into `web.yaml` on your lab machine, then:
 
 ~~~bash
 kubectl apply --dry-run=server -f web.yaml
@@ -461,15 +461,15 @@ kubectl diff -f web.yaml
 kubectl apply -f web.yaml
 ~~~
 
-`kubectl diff` trả exit code `1` khi có khác biệt dự kiến; đây không tự động là lỗi. `kubectl apply` thành công chỉ xác nhận yêu cầu tạo/cập nhật đối tượng đã được chấp nhận, chưa khẳng định Pod đã Ready.
+`kubectl diff` returns exit code `1` when expected differences exist; that is not automatically an error. A successful `kubectl apply` only confirms the create/update request was accepted, not that Pods are Ready.
 
-### Bước 3 — Theo dõi Pod từ Init đến Running
+### Step 3 — Watch Pods Transition From Init to Running
 
 ~~~bash
 kubectl -n init-lab get pods -l app=web --watch
 ~~~
 
-Mở terminal thứ hai:
+Open a second terminal:
 
 ~~~bash
 kubectl -n init-lab get deployment web
@@ -478,51 +478,51 @@ kubectl -n init-lab get pods -l app=web -o wide
 kubectl -n init-lab rollout status deployment/web --timeout=180s
 ~~~
 
-Nếu init rất nhanh, `--watch` có thể không kịp hiển thị trạng thái `Init:0/1`. Điều đó không có nghĩa init bị bỏ qua: kiểm tra `initContainerStatuses` và log để xác nhận nó đã chạy.
+If init finishes very quickly, `--watch` might miss showing `Init:0/1`. That does not mean init was skipped: inspect `initContainerStatuses` and logs to confirm it ran.
 
-### Bước 4 — Đọc trạng thái và log của init container
+### Step 4 — Read Init Container Status and Logs
 
-Lấy một tên Pod từ `kubectl get pods`, rồi chạy:
+Get a Pod name from `kubectl get pods`, then run:
 
 ~~~bash
-kubectl -n init-lab describe pod TEN_POD
-kubectl -n init-lab get pod TEN_POD -o jsonpath='{.status.initContainerStatuses}'
-kubectl -n init-lab logs TEN_POD -c prepare-site
+kubectl -n init-lab describe pod POD_NAME
+kubectl -n init-lab get pod POD_NAME -o jsonpath='{.status.initContainerStatuses}'
+kubectl -n init-lab logs POD_NAME -c prepare-site
 ~~~
 
-Trong bản YAML của Pod, tìm `status.initContainerStatuses` với `state.terminated.reason: Completed` và `exitCode: 0`. Nếu dữ liệu đã cập nhật, condition `Initialized` sẽ có `status: "True"`. Lệnh `logs` có thể không có output nếu init container ghi file thành công mà không in thông báo; điều đó bình thường.
+In the Pod YAML, look for `status.initContainerStatuses` showing `state.terminated.reason: Completed` and `exitCode: 0`. Once updated, the `Initialized` condition will show `status: "True"`. `logs` may output nothing if the init container wrote the file successfully without printing messages; that is normal.
 
-Lệnh JSONPath ở trên dùng dấu nháy đơn theo Bash/zsh. Với PowerShell/CMD, cú pháp quoting có thể cần điều chỉnh theo shell đang dùng.
+The JSONPath command above uses single quotes for Bash/zsh. In PowerShell/CMD, adjust quoting syntax for your shell.
 
-### Bước 5 — Kiểm tra file mà ứng dụng đang phục vụ
+### Step 5 — Verify the File Served by the Application
 
 ~~~bash
-# Tới container ứng dụng trong một Pod của Deployment đã Ready
+# Reach the app container in a Ready Pod of the Deployment
 kubectl -n init-lab exec deployment/web -c nginx -- \
   cat /usr/share/nginx/html/index.html
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Hello from a Kubernetes init container
 ~~~
 
-Tiếp tục thử truy cập nội dung qua Service bằng port-forward cục bộ:
+Next, test accessing content via the Service with local port-forwarding:
 
 ~~~bash
-# Terminal 1: giữ lệnh này chạy
+# Terminal 1: keep this running
 kubectl -n init-lab port-forward service/web 8080:80
 
-# Terminal 2: sau khi port-forward sẵn sàng
+# Terminal 2: once port-forward is ready
 curl http://127.0.0.1:8080/
 ~~~
 
-Nếu cổng `8080` đã bị chiếm, chọn cổng local khác. `port-forward` chủ yếu phục vụ lab/diagnostic, không thay thế cơ chế công bố dịch vụ production. Muốn truy cập được, Pod backend phải khởi động và API server hỗ trợ kết nối cần thiết.
+If port `8080` is occupied, choose another local port. `port-forward` is primarily for lab/diagnostics, not a replacement for production service exposure. Backend Pods must be running and the API server must permit the required connection.
 
-### Bước 6 — Xem init chạy lại khi Pod được thay thế
+### Step 6 — Observe Init Re-Running When Pods Are Replaced
 
-Trong cluster lab, khi muốn quan sát một vòng khởi động mới:
+In the lab cluster, when you want to observe a fresh startup cycle:
 
 ~~~bash
 kubectl -n init-lab rollout restart deployment/web
@@ -530,11 +530,11 @@ kubectl -n init-lab rollout status deployment/web --timeout=180s
 kubectl -n init-lab get pods -l app=web -o wide
 ~~~
 
-`rollout restart` làm Pod template thay đổi để tạo Pod mới theo chiến lược rollout của Deployment. **Mỗi Pod mới** chạy lại init container của nó; các container ứng dụng cũ có thể tiếp tục phục vụ trong lúc rollout tùy strategy và tình trạng readiness. Đừng dùng cách này cho workload production nếu chưa đánh giá mức gián đoạn.
+`rollout restart` updates the Pod template to create new Pods per the Deployment's rollout strategy. **Each new Pod** runs its own init container again; old app containers can continue serving during the rollout depending on strategy and readiness. Do not run this on production workloads without evaluating disruption impact.
 
-### Bước 7 — Dọn dẹp
+### Step 7 — Cleanup
 
-Dừng `--watch` và `port-forward` bằng Ctrl+C. Xác nhận namespace đúng là môi trường lab do bạn tạo, không chứa tài nguyên của người khác:
+Stop `--watch` and `port-forward` with `Ctrl+C`. Confirm the namespace is the lab environment you created and holds no one else's resources:
 
 ~~~bash
 kubectl config current-context
@@ -542,21 +542,21 @@ kubectl -n init-lab get deployments,services,pods
 kubectl delete namespace init-lab
 ~~~
 
-Xóa namespace sẽ yêu cầu xóa tất cả tài nguyên namespaced bên trong; đây là lý do chỉ sử dụng tên namespace riêng cho bài thực hành.
+Deleting a namespace requests deletion of all namespaced resources inside it; this is why you should only use a dedicated namespace name for practice.
 
-## 9. Thiết kế init container an toàn cho workload thực
+## 9. Designing Safe Init Containers for Real Workloads
 
-### 9.1. Tính idempotent và xử lý lỗi
+### 9.1. Idempotency and Error Handling
 
-Một thao tác chuẩn bị tốt cần:
+Good preparation logic should be:
 
-- **Chạy lại an toàn:** tạo/ghi lại kết quả theo hướng có kiểm soát, tránh thêm dữ liệu trùng hoặc phá trạng thái khi kubelet retry.
-- **Có điều kiện thành công rõ:** trả exit code `0` chỉ sau khi kiểm tra đủ kết quả cần thiết.
-- **Có timeout hợp lý:** gọi mạng không nên treo vô hạn. Dùng timeout, số lần thử và backoff có giới hạn ở mức lệnh; nếu điều kiện chưa đạt thì thoát lỗi để kubelet xử lý.
-- **Có log chẩn đoán ngắn gọn:** ghi lý do lỗi nhưng không in secret, private key hay dữ liệu nhạy cảm.
-- **Có cách rollback/phục hồi:** với thay đổi dữ liệu ở nơi dùng chung, phải biết trạng thái trước và sau khi retry.
+- **Safe to re-run:** write/overwrite output cleanly without duplicating entries or corrupting state on kubelet retries.
+- **Clear success condition:** exit `0` only after verifying all required output exists.
+- **Reasonable timeouts:** network calls must not hang forever. Use timeouts, bounded attempts, and limited backoff in commands; if preconditions aren't met, exit non-zero so kubelet handles retries.
+- **Concise diagnostic logs:** log failure reasons without printing secrets, private keys, or sensitive data.
+- **Recovery/rollback aware:** for shared external state, know before/after states across retries.
 
-Ví dụ vòng kiểm tra phụ thuộc bên ngoài bằng BusyBox (chỉ minh họa, cần điều chỉnh endpoint và policy retry cho ứng dụng):
+Example external dependency polling loop in BusyBox (illustrative only; tune endpoint and retry policy for your app):
 
 ~~~sh
 #!/bin/sh
@@ -574,61 +574,61 @@ echo "Dependency did not become reachable" >&2
 exit 1
 ~~~
 
-Nếu container ứng dụng của chính Pod là dependency được đợi thì nó sẽ chưa được khởi động, dẫn đến deadlock. Với phụ thuộc ngoài Pod, một lần kiểm tra thành công cũng không bảo đảm dependency luôn khỏe về sau: ứng dụng vẫn phải xử lý mất kết nối và readiness tương ứng.
+If the dependency being waited on is the Pod's own app container, it will not have started yet, causing a deadlock. For dependencies outside the Pod, one successful check at startup does not guarantee the dependency stays healthy later: the app must still handle disconnections and manage readiness accordingly.
 
-### 9.2. Quyền và secret
+### 9.2. Permissions and Secrets
 
-Không mặc định chạy init container ở chế độ `privileged` hoặc với quyền root chỉ vì cần ghi file. Cân nhắc securityContext, runAsUser, volume ownership, `fsGroup`, readOnlyRootFilesystem và network policies theo yêu cầu thực tế.
+Do not default to running init containers in `privileged` mode or as root just to write files. Configure `securityContext`, `runAsUser`, volume ownership, `fsGroup`, `readOnlyRootFilesystem`, and network policies per actual requirements.
 
-Nếu bắt buộc dùng secret:
+When secrets are strictly required:
 
-- Mount secret/đọc cấu hình bằng cơ chế được hỗ trợ, không hard-code credential trong manifest hoặc script log.
-- Chỉ cấp RBAC/ServiceAccount và quyền filesystem tối thiểu cần cho tác vụ.
-- Không copy secret vào image layer hoặc volume có phạm vi rộng hơn cần thiết.
-- Khi workload dùng Secret có vòng đời thay đổi, hãy thiết kế cách cập nhật/rotation; init chạy xong sẽ **không tự động** sinh lại tệp cấu hình khi Secret thay đổi.
+- Mount secrets / read configs via supported mechanisms; never hard-code credentials in manifests or log them in scripts.
+- Grant only minimal RBAC/ServiceAccount and filesystem permissions needed for the step.
+- Do not copy secrets into image layers or unnecessarily broad volumes.
+- When workloads use Secrets that rotate, design how updates happen; a completed init container **will not automatically** regenerate config files when a Secret changes.
 
-### 9.3. Tính toán tài nguyên và khả năng mở rộng
+### 9.3. Resource Planning and Scalability
 
-Một Deployment `replicas: 10` có thể đồng thời tạo mười init container chuẩn bị dữ liệu. Nếu mỗi init tải file lớn từ một nguồn bên ngoài, nguồn đó có thể bị quá tải. Đặt request/limit phù hợp, tránh tác vụ khởi tạo nặng lặp lại cho từng Pod; cân nhắc cache, init Job riêng, hoặc pipeline chuẩn bị artifact.
+A Deployment with `replicas: 10` can spin up ten init containers preparing data simultaneously. If each init downloads a large file from an external source, that source can get overloaded. Set appropriate requests/limits and avoid repeating heavy initialization per Pod; consider caching, a separate init Job, or pre-building artifacts in pipelines.
 
-Nếu tăng số replica nhờ HPA, **Pod mới cũng phải qua giai đoạn init** trước khi Ready. Thời gian khởi tạo kéo dài có thể làm chậm việc đáp ứng tải đột biến; vì vậy cần quan sát latency từ Pod được tạo đến Ready và các nguyên nhân khiến init bị chờ.
+When HPA scales replicas up, **new Pods must also pass through the init phase** before becoming Ready. Slow initialization can delay responding to traffic spikes; monitor Pod-creation-to-Ready latency and causes of init delays.
 
-### 9.4. Không biến init container thành phụ thuộc quá cứng
+### 9.4. Do Not Turn Init Containers Into Brittle Dependencies
 
-Một số điều kiện nên kiểm tra **trước startup**, như định dạng file cấu hình; một số nên được xử lý trong vòng đời ứng dụng, như kết nối mạng có thể mất rồi hồi phục. Nếu init container chặn trên dependency không ổn định, kubelet không có khả năng “vượt qua” bước init để đưa app vào chạy: Pod sẽ mắc kẹt trước khi có endpoint sẵn sàng.
+Some checks belong **before startup**, such as validating config file syntax; others belong in the application's runtime lifecycle, such as network connections that can drop and recover. If an init container blocks on an unstable dependency, kubelet cannot "skip" init to start the app: the Pod remains stuck with no ready endpoints.
 
-Thiết kế tốt thường kết hợp:
+Good design typically combines:
 
-1. Init để tạo hoặc kiểm tra dữ liệu nền cần thiết khi bắt đầu.
-2. Startup/readiness probe ở container ứng dụng để phản ánh khả năng phục vụ.
-3. Retry/circuit breaker trong ứng dụng đối với phụ thuộc bên ngoài trong suốt vòng đời.
-4. Quan sát bằng metrics, logs và Events để xác định lỗi ở giai đoạn init hay giai đoạn ứng dụng.
+1. Init to generate or validate baseline data needed at startup.
+2. Startup/readiness probes on the app container to reflect serving readiness.
+3. Retries/circuit breakers inside the app for external dependencies throughout its lifetime.
+4. Observability via metrics, logs, and Events to distinguish init-phase from runtime-phase failures.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Init container chạy xong nghĩa là Pod Ready.” | Init thành công chỉ hoàn tất chuẩn bị; app vẫn phải khởi động và đạt readiness. |
-| “Các init container chạy song song.” | Init thông thường chạy **tuần tự theo thứ tự khai báo**. |
-| “Init chỉ chạy một lần cho cả Deployment.” | **Mỗi Pod** chạy init của riêng nó; Pod mới/retry có thể chạy lại. |
-| “Ghi file trong init image là ứng dụng đọc được.” | Phải dùng volume chia sẻ hoặc cơ chế truyền dữ liệu rõ ràng. |
-| “ImagePullBackOff ở init là lỗi script.” | Container có thể chưa chạy vì không kéo được image; xem Events và registry/network. |
-| “Muốn ứng dụng chạy, cứ đổi init thành sidecar restartPolicy Always.” | Sidecar có vòng đời, probe và tài nguyên khác; phải đúng mục đích mới sử dụng. |
-| “Các Pod cùng Deployment chia sẻ emptyDir.” | `emptyDir` thuộc **mỗi Pod**, không chia sẻ giữa các Pod. |
-| “Init có thể đảm bảo database luôn sẵn sàng.” | Kiểm tra tại startup không bảo đảm dependency không lỗi sau đó. |
-| “Chạy database migration trong init một Pod là chạy đúng một lần toàn hệ thống.” | Replica/retry/rollout có thể lặp lại migration; dùng cơ chế đồng bộ riêng. |
+| "Init containers finished means the Pod is Ready." | Init success only finishes prep; the app still has to start and pass readiness. |
+| "Init containers run in parallel." | Regular init containers run **sequentially in declared order**. |
+| "Init runs only once for the entire Deployment." | **Each Pod** runs its own init; new Pods or retries can run it again. |
+| "Writing a file inside the init image makes it readable by the app." | You must use a shared volume or explicit data-transfer mechanism. |
+| "`Init:ImagePullBackOff` means a script bug." | The container could not run because its image failed to pull; check Events and registry/network. |
+| "To make the app run, just turn init into a `restartPolicy: Always` sidecar." | Sidecars have different lifecycles, probes, and resource demands; use only when functionally appropriate. |
+| "Pods in the same Deployment share `emptyDir`." | `emptyDir` belongs to **each Pod**, never shared across Pods. |
+| "Init guarantees the database stays available." | Checking at startup does not prevent dependencies from failing later. |
+| "Running a DB migration in a Pod's init guarantees once-per-system execution." | Multiple replicas/retries/rollouts can re-run migrations; use dedicated coordination. |
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Một Pod có ba init container thông thường; bước thứ hai thất bại. Bước thứ ba và container ứng dụng có bắt đầu không? Điều gì xảy ra tiếp theo với `restartPolicy: Always`?
-2. Vì sao `Init:CrashLoopBackOff` không phải lúc nào cũng được tìm thấy trong logs của container ứng dụng?
-3. Bạn muốn init sinh file cấu hình và Nginx đọc file đó. Tại sao cần `volumeMounts` ở cả hai container?
-4. Pod có một init request 700m CPU và một app request 100m CPU. Scheduler sẽ phải xét CPU request ít nhất bao nhiêu (bỏ qua Pod overhead và sidecar)?
-5. Sự khác nhau giữa `Initialized=True` và `Ready=True` là gì? Khi Pod dùng restartable sidecar, cần đọc `Initialized` ra sao?
-6. Một Deployment có năm replica, mỗi Pod dùng init để cập nhật chung schema database. Những rủi ro concurrency và retry nào xuất hiện? Có lựa chọn triển khai nào phù hợp hơn?
-7. Vì sao một init container chờ HTTP endpoint của chính app trong Pod có thể không bao giờ hoàn thành?
-8. Khi rollout bị kẹt ở `Init:ImagePullBackOff`, bạn cần xem gì trước khi sửa script init?
-9. `emptyDir` có còn dữ liệu khi container Nginx restart không? Điều gì xảy ra khi Pod bị xóa và tạo Pod thay thế?
-10. Khi HPA scale từ hai lên mười Pod, thời gian và chi phí của bước init có thể ảnh hưởng khả năng đáp ứng tải như thế nào?
+1. A Pod has three regular init containers; the second step fails. Will the third step and the app container start? What happens next with `restartPolicy: Always`?
+2. Why isn't `Init:CrashLoopBackOff` always visible in the application container's logs?
+3. You want init to generate a config file and Nginx to read it. Why are `volumeMounts` required on both containers?
+4. A Pod has one init container requesting 700m CPU and one app container requesting 100m CPU. What is the minimum CPU request the scheduler must consider (ignoring Pod overhead and sidecars)?
+5. What is the difference between `Initialized=True` and `Ready=True`? When a Pod uses a restartable sidecar, how should `Initialized` be interpreted?
+6. A Deployment has five replicas, each with an init container updating the same database schema. What concurrency and retry risks arise? What deployment option fits better?
+7. Why might an init container waiting on an HTTP endpoint of the Pod's own app never finish?
+8. When a rollout gets stuck at `Init:ImagePullBackOff`, what should you inspect before editing the init script?
+9. Does `emptyDir` retain data when the Nginx container restarts? What happens when the Pod is deleted and a replacement Pod is created?
+10. When HPA scales from two to ten Pods, how can init duration and cost affect responsiveness to load?
 
-**Ghi nhớ:** init container thông thường là một **cổng khởi tạo theo thứ tự**: hoàn thành thành công thì container ứng dụng mới được khởi động. Nó giúp tách phần chuẩn bị khỏi ứng dụng nhưng không thay thế readiness, retry trong ứng dụng hay điều phối dữ liệu dùng chung. Khi thiết kế và vận hành, hãy theo dõi trạng thái init, quản lý volume/tài nguyên đúng cách, viết tác vụ idempotent và phân biệt rõ sidecar restartable để triển khai Kubernetes an toàn, có thể quan sát và khắc phục sự cố.
+**Takeaway:** a regular init container is an **ordered initialization gate**: once it completes successfully, application containers are allowed to start. It cleanly separates setup from application code, yet does not replace readiness checks, in-app retries, or shared-data coordination. When designing and operating workloads, track init statuses, manage volumes/resources properly, write idempotent tasks, and clearly distinguish restartable sidecars to run Kubernetes safely, observably, and debuggably.

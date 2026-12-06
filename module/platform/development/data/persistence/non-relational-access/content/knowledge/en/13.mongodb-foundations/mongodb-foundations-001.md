@@ -1,10 +1,10 @@
-# Cơ sở dữ liệu, collection, tài liệu BSON và định danh _id
+# Databases, Collections, BSON Documents, and the `_id` Identifier
 
-## 1. MongoDB tổ chức dữ liệu như thế nào?
+## 1. How Does MongoDB Organize Data?
 
-Trong ứng dụng Java bán hàng, ta thường cần lưu khách hàng, sản phẩm và đơn hàng. Với MongoDB, dữ liệu được biểu diễn thành các **document** có cấu trúc trường–giá trị linh hoạt, nhóm trong **collection**, và các collection thuộc một **database**. Đây là nền tảng của phần **MongoDB căn bản** trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, nơi ứng dụng Java học cách truy cập NoSQL dạng document, key-value, wide-column, graph qua MongoDB, Redis, Cassandra và Neo4j, đồng thời đánh giá thiết kế đọc/ghi, chỉ mục, giao dịch, nhất quán, mở rộng và xử lý lỗi.
+In a Java e-commerce application, we often need to store customers, products, and orders. With MongoDB, data is represented as **documents** with a flexible field–value structure, grouped into **collections**, and collections belong to a **database**. This is the foundation of the **MongoDB Foundations** chapter in the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, where Java applications learn how to access document, key-value, wide-column, and graph NoSQL stores via MongoDB, Redis, Cassandra, and Neo4j, while evaluating read/write design, indexes, transactions, consistency, scaling, and error handling.
 
-Một ví dụ:
+An example:
 
 ~~~javascript
 // Collection commerce.orders
@@ -26,17 +26,17 @@ Một ví dụ:
 }
 ~~~
 
-Document này là một **giá trị BSON**, không chỉ là chuỗi JSON. Nó có trường `_id` để nhận diện một bản ghi trong collection, các trường lồng nhau như `customer`, mảng `items` và kiểu thời gian, số nguyên 64-bit do BSON hỗ trợ.
+This document is a **BSON value**, not just a JSON string. It has an `_id` field to identify a record in the collection, nested fields such as `customer`, an `items` array, and date/time and 64-bit integer types supported by BSON.
 
-Mục tiêu sau bài:
+Objectives after this lesson:
 
-1. Phân biệt database, collection, document, field và đường dẫn field lồng nhau.
-2. Hiểu BSON khác JSON; chọn đúng kiểu cho số, ngày, ObjectId, UUID, giá trị null và mảng.
-3. Biết cách MongoDB gán và kiểm tra `_id`, tính duy nhất, tính bất biến và những sai lầm khi chọn khóa.
-4. Viết các thao tác cơ bản bằng `mongosh` và MongoDB Java Sync Driver mà không trộn kiểu ID hoặc ghép truy vấn từ đầu vào không tin cậy.
-5. Thiết kế một document đơn giản có giới hạn kích thước, chỉ mục và cơ chế schema validation phù hợp.
+1. Distinguish between database, collection, document, field, and nested field paths.
+2. Understand how BSON differs from JSON; choose the right types for numbers, dates, ObjectId, UUID, null values, and arrays.
+3. Know how MongoDB assigns and checks `_id`, uniqueness, immutability, and common pitfalls when choosing a key.
+4. Write basic operations with `mongosh` and the MongoDB Java Sync Driver without mixing ID types or concatenating queries from untrusted input.
+5. Design a simple document with size limits, indexes, and an appropriate schema validation mechanism.
 
-## 2. Tầng cấu trúc: database → collection → document
+## 2. Structural Hierarchy: database → collection → document
 
 ~~~mermaid
 flowchart TD
@@ -55,11 +55,11 @@ flowchart TD
     C1 --> D2
 ~~~
 
-### 2.1. Database là phạm vi namespace
+### 2.1. A Database Is a Namespace Scope
 
-Một **database** là nhóm các collection và đối tượng quản trị liên quan. Ví dụ database `commerce` chứa `orders`, `customers` và `products`; database `analytics` có thể chứa các collection dẫn xuất cho báo cáo.
+A **database** is a group of related collections and administrative objects. For example, the `commerce` database contains `orders`, `customers`, and `products`; an `analytics` database might contain derived collections for reporting.
 
-Trong `mongosh`:
+In `mongosh`:
 
 ~~~javascript
 use commerce
@@ -67,28 +67,28 @@ db.getName()
 db.getCollectionNames()
 ~~~
 
-Lệnh `use commerce` **chuyển ngữ cảnh shell**, không nhất thiết ngay lập tức tạo database vật lý có dữ liệu. Trong các tình huống thông thường, database/collection chưa tồn tại có thể được tạo khi thao tác tạo collection hoặc ghi đầu tiên thành công. Vì vậy `show dbs` không hiển thị một tên vừa `use` nhưng chưa có dữ liệu không đồng nghĩa với lỗi kết nối.
+The `use commerce` command **switches the shell context**; it does not necessarily create a physical database with data immediately. In typical scenarios, a non-existent database/collection may be created when a collection-creation operation or the first write succeeds. Therefore, `show dbs` not displaying a name you just `use`d without data does not mean a connection error.
 
-Database không phải “một transaction lớn” hoặc “một file chứa các bảng”. Chọn database theo nhu cầu quản trị, phân quyền, môi trường và ranh giới dữ liệu, không chọn ngẫu nhiên theo mỗi HTTP request.
+A database is not "one big transaction" or "a file containing tables." Choose databases based on administrative needs, access control, environments, and data boundaries—not arbitrarily per HTTP request.
 
-### 2.2. Collection tương tự bảng nhưng không đồng nghĩa bảng quan hệ
+### 2.2. A Collection Is Analogous to a Table, Not Synonymous with a Relational Table
 
-Collection là nơi chứa **các document** cùng mục đích. Chẳng hạn:
+A collection is where **documents** serving the same purpose are stored. For example:
 
-| Database | Collection | Document đại diện | Truy vấn điển hình |
+| Database | Collection | Representative Document | Typical Queries |
 |---|---|---|---|
-| `commerce` | `orders` | Một đơn hàng, khách và danh sách mặt hàng tại thời điểm đặt | Tìm đơn theo ID, khách hàng, trạng thái |
-| `commerce` | `products` | Một sản phẩm và thuộc tính đang có hiệu lực | Tìm theo SKU, danh mục, giá |
-| `commerce` | `customers` | Một khách hàng và thông tin hồ sơ | Đọc theo customer ID |
-| `commerce` | `order_events` | Một sự kiện thay đổi của đơn hàng | Đọc lịch sử theo order ID và thời gian |
+| `commerce` | `orders` | An order, customer, and line items at placement time | Find orders by ID, customer, status |
+| `commerce` | `products` | A product and its currently effective attributes | Search by SKU, category, price |
+| `commerce` | `customers` | A customer and profile information | Read by customer ID |
+| `commerce` | `order_events` | A change event for an order | Read history by order ID and time |
 
-Không như bảng SQL với lược đồ cột cố định theo mặc định, collection thông thường có thể chứa các document khác cấu trúc. Điều này giúp phát triển schema linh hoạt, nhưng **không** có nghĩa nên bỏ validation hoặc để mọi writer ghi trường và kiểu tùy ý.
+Unlike SQL tables with a fixed column schema by default, a regular collection can hold documents with different structures. This enables flexible schema evolution, but it **does not** mean you should omit validation or let every writer store arbitrary fields and types.
 
-MongoDB cũng có các loại collection và tính năng chuyên biệt như time-series, capped collection, view và collection có validator; những loại này có quy tắc sử dụng khác collection thông thường. Bài này dùng **collection thông thường** để học nền tảng.
+MongoDB also has specialized collection types and features such as time-series collections, capped collections, views, and collections with validators; these have different usage rules from regular collections. This lesson uses **regular collections** to teach the fundamentals.
 
-### 2.3. Document là đơn vị dữ liệu hình cây
+### 2.3. A Document Is a Tree-Shaped Unit of Data
 
-Một document gồm các cặp **field name → BSON value**:
+A document consists of **field name → BSON value** pairs:
 
 ~~~javascript
 {
@@ -103,15 +103,15 @@ Một document gồm các cặp **field name → BSON value**:
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `status` là trường chuỗi.
-- `shippingAddress` là **embedded document** chứa các trường con.
-- `tags` là **BSON array**.
-- `paidAt: null` nghĩa là trường hiện diện với giá trị null; khác với trường **không tồn tại**, dù một số kiểu query có thể khớp cả hai nếu không đặt điều kiện chặt.
-- `_id` là trường định danh đặc biệt.
+- `status` is a string field.
+- `shippingAddress` is an **embedded document** containing subfields.
+- `tags` is a **BSON array**.
+- `paidAt: null` means the field is present with a null value; this differs from a **missing field**, even though some query patterns may match both if conditions are not written strictly.
+- `_id` is the special identifier field.
 
-Trong truy vấn, có thể dùng **dotted path** để nói đến trường lồng nhau:
+In queries, you can use a **dotted path** to refer to a nested field:
 
 ~~~javascript
 db.orders.find({
@@ -119,23 +119,23 @@ db.orders.find({
 });
 ~~~
 
-Dấu chấm trong query path dùng để đi vào cấu trúc nested. Không nên tự dùng tên field tùy ý chứa dấu chấm hoặc ký tự `$` trong dữ liệu người dùng; một số phiên bản MongoDB cho phép các tên đó trong phạm vi nhất định nhưng chúng có những hạn chế thao tác/index/import. Hãy kiểm soát tên field theo schema thay vì nhận raw key từ client.
+Dots in a query path traverse into nested structures. You should not use arbitrary field names containing dots or `$` characters from user data; some MongoDB versions allow such names within certain limits, but they carry operational, indexing, and import restrictions. Control field names via schema rather than accepting raw keys from clients.
 
-### 2.4. Namespace và phân quyền
+### 2.4. Namespace and Authorization
 
-Một collection có tên đầy đủ dạng `commerce.orders`. Hai collection khác nhau có thể có document cùng `_id` mà không xung đột, ví dụ `commerce.orders` có `_id="X"` và `commerce.products` cũng có `_id="X"`.
+A collection has a fully qualified name in the form `commerce.orders`. Two different collections can have documents with the same `_id` without conflict—for example, `commerce.orders` can have `_id="X"` and `commerce.products` can also have `_id="X"`.
 
-Trong hệ đa tenant, chỉ vì collection dùng chung không có nghĩa mọi người dùng được phép truy cập mọi document. Ứng dụng thường cần đưa `tenantId` đã xác thực vào bộ lọc truy vấn và quyết định phân quyền ở tầng nghiệp vụ. `_id` **không phải token bí mật** và không thay thế authorization.
+In a multi-tenant system, simply sharing a collection does not mean every user is allowed to access every document. Applications typically must include the authenticated `tenantId` in query filters and enforce authorization decisions at the business layer. `_id` is **not a secret token** and does not replace authorization.
 
-## 3. JSON và BSON: giống cú pháp, khác kiểu dữ liệu
+## 3. JSON and BSON: Similar Syntax, Different Data Types
 
-### 3.1. BSON là gì?
+### 3.1. What Is BSON?
 
-**BSON (Binary JSON)** là định dạng nhị phân dạng document mà MongoDB sử dụng để lưu và trao đổi các giá trị có cấu trúc. Nó không phải một file JSON UTF-8 thông thường. BSON hỗ trợ các kiểu không có trong JSON chuẩn như `ObjectId`, `Date`, `Decimal128`, số nguyên 32/64-bit, binary và một số kiểu chuyên biệt.
+**BSON (Binary JSON)** is the binary document-oriented format MongoDB uses to store and exchange structured values. It is not a plain UTF-8 JSON file. BSON supports types not present in standard JSON, such as `ObjectId`, `Date`, `Decimal128`, 32/64-bit integers, binary data, and several specialized types.
 
-JSON thông thường chỉ có object, array, string, number, Boolean, null. Khi nhìn dữ liệu từ `mongosh`, những biểu diễn như `ObjectId(...)`, `ISODate(...)`, `NumberLong(...)` là cách **shell trình bày/khởi tạo giá trị**, không phải JSON chuẩn có thể gửi nguyên văn cho API REST.
+Standard JSON only has object, array, string, number, Boolean, and null. When viewing data in `mongosh`, representations like `ObjectId(...)`, `ISODate(...)`, and `NumberLong(...)` are how **the shell displays/constructs values**, not standard JSON that can be sent verbatim to a REST API.
 
-**Extended JSON (EJSON)** là cách thể hiện giá trị BSON dưới dạng JSON có ký hiệu kiểu:
+**Extended JSON (EJSON)** is a way of representing BSON values in JSON with type notation:
 
 ~~~json
 {
@@ -145,54 +145,54 @@ JSON thông thường chỉ có object, array, string, number, Boolean, null. Kh
 }
 ~~~
 
-Đây là ví dụ Extended JSON, không phải REST payload bắt buộc. Nếu API nhận JSON thường từ client, nó có thể dùng chuỗi ISO-8601, UUID và số nguyên theo hợp đồng riêng rồi để tầng Java chuyển sang BSON. Không tự giả định một JSON object chứa `"$oid"` sẽ được mọi JSON parser tự hiểu là `ObjectId`.
+This is an Extended JSON example, not a mandatory REST payload format. If an API receives plain JSON from clients, it can use ISO-8601 strings, UUIDs, and integers under its own contract and let the Java layer convert them to BSON. Do not assume that any JSON object containing `"$oid"` will automatically be interpreted as an `ObjectId` by every JSON parser.
 
-### 3.2. Bảng kiểu dữ liệu quan trọng
+### 3.2. Key Data Types Table
 
-| Ý nghĩa | BSON type | Java thường dùng | Lưu ý |
+| Meaning | BSON Type | Typical Java Type | Notes |
 |---|---|---|---|
-| Chuỗi | String | `String` | Có thể chứa Unicode; phải kiểm tra độ dài và hợp đồng chuẩn hóa |
-| Boolean | Boolean | `boolean`/`Boolean` | Phân biệt false với null/không có field |
-| Số nguyên 32-bit | Int32 | `int`/`Integer` | Giới hạn ±2,147,483,647 |
-| Số nguyên 64-bit | Int64 | `long`/`Long` | Phù hợp nhiều bộ đếm/đơn vị tiền nguyên |
-| Số thực nhị phân | Double | `double`/`Double` | Không phù hợp khi yêu cầu thập phân chính xác tuyệt đối |
-| Thập phân | Decimal128 | `Decimal128` / `BigDecimal` có chuyển đổi codec | Chú ý precision, scale và khả năng biểu diễn |
-| Thời điểm | BSON Date | `java.util.Date` hoặc ánh xạ `Instant` phù hợp | Lưu epoch milliseconds, không lưu timezone gốc |
-| ID dạng ObjectId | ObjectId | `org.bson.types.ObjectId` | Kiểu BSON riêng, không phải Java `String` |
-| ID dạng UUID | Binary subtype UUID theo convention | `UUID` với codec cấu hình tương ứng | Kiểm tra `UuidRepresentation` khi dùng codec/legacy data |
-| Dữ liệu nhị phân | Binary | `byte[]` / `Binary` | Không dùng một document cho blob quá lớn |
-| Document lồng nhau | Document | `Document`, POJO, `BsonDocument` | Chú ý schema evolution và kích thước |
-| Mảng | Array | `List<T>` và codec tương ứng | Tránh mảng tăng không giới hạn |
-| Giá trị null | Null | `null` | Phân biệt với field thiếu trong nghiệp vụ |
+| String | String | `String` | May contain Unicode; validate length and normalization contract |
+| Boolean | Boolean | `boolean`/`Boolean` | Distinguish false from null/missing field |
+| 32-bit integer | Int32 | `int`/`Integer` | Range ±2,147,483,647 |
+| 64-bit integer | Int64 | `long`/`Long` | Suitable for many counters and integer minor currency units |
+| Binary floating-point | Double | `double`/`Double` | Unsuitable when exact decimal precision is required |
+| Decimal | Decimal128 | `Decimal128` / `BigDecimal` with codec conversion | Watch precision, scale, and representability |
+| Point in time | BSON Date | `java.util.Date` or appropriate `Instant` mapping | Stores epoch milliseconds; does not store original timezone |
+| ObjectId identifier | ObjectId | `org.bson.types.ObjectId` | Dedicated BSON type, not Java `String` |
+| UUID identifier | Binary subtype UUID by convention | `UUID` with configured codec | Check `UuidRepresentation` when using codecs/legacy data |
+| Binary data | Binary | `byte[]` / `Binary` | Do not use a single document for oversized blobs |
+| Embedded document | Document | `Document`, POJO, `BsonDocument` | Watch schema evolution and size |
+| Array | Array | `List<T>` and corresponding codec | Avoid unbounded array growth |
+| Null value | Null | `null` | Distinguish from missing field in business logic |
 
-**Ví dụ về số tiền:** nếu sản phẩm giá 120.000 VND và ứng dụng quy định giá là **số nguyên đơn vị đồng**, `long priceMinor` là một lựa chọn. Nếu lưu giá có phần thập phân cần chính xác, xem xét `BigDecimal` ↔ `Decimal128` và validate phạm vi. Không dùng `double` để cộng dồn tiền khi hợp đồng không chấp nhận sai số dấu phẩy động.
+**Example with monetary amounts:** if a product costs 120,000 VND and the application defines prices as **integer units of dong**, `long priceMinor` is one option. If storing prices with fractional digits requiring exactness, consider `BigDecimal` ↔ `Decimal128` and validate ranges. Do not use `double` to accumulate money when the contract cannot tolerate floating-point rounding errors.
 
-### 3.3. Kiểu lưu khác kiểu đọc: bẫy âm thầm
+### 3.3. Stored Type vs. Read Type: A Silent Trap
 
 ~~~javascript
-// Cùng ý nghĩa số học trong nhiều phép so sánh, nhưng BSON types khác nhau:
+// Same numeric meaning in many comparisons, but different BSON types:
 { count: NumberInt(5) }
 { count: NumberLong("5") }
 { count: NumberDecimal("5.00") }
 ~~~
 
-MongoDB có quy tắc so sánh giữa các kiểu số, nhưng Java mapping vẫn phải tuân theo kiểu thực được giải mã. Ví dụ `Document.getInteger("count")` không phải giải pháp an toàn nếu document cũ lưu `Long`. Khi migrate schema, hãy chuẩn hóa kiểu hoặc xử lý chuyển đổi có kiểm soát thay vì ép kiểu cứng.
+MongoDB has comparison rules across numeric types, but Java mapping still has to obey the actual decoded type. For example, `Document.getInteger("count")` is not a safe solution if legacy documents store `Long`. When migrating schemas, normalize types or perform controlled conversions instead of blind casting.
 
-Tương tự, nếu `createdAt` được lưu là BSON Date, filter truyền `"2026-11-29T03:00:00Z"` (chuỗi) không thể được hiểu ngầm thành đúng cùng kiểu Date cho mọi phép toán.
+Similarly, if `createdAt` is stored as a BSON Date, passing `"2026-11-29T03:00:00Z"` (a string) in a filter cannot be implicitly treated as the same Date type for all operations.
 
-### 3.4. Date, timezone và độ chính xác
+### 3.4. Dates, Timezones, and Precision
 
-MongoDB BSON Date biểu diễn số mili giây tính từ Unix epoch. `ISODate("...Z")` là cách hiển thị ngày UTC trong `mongosh`. Một `Instant` Java có độ chính xác nano giây có thể mất phần dưới mili giây khi chuyển thành BSON Date.
+A MongoDB BSON Date represents milliseconds since the Unix epoch. `ISODate("...Z")` is how `mongosh` displays UTC dates. A Java `Instant` with nanosecond precision can lose sub-millisecond parts when converted to BSON Date.
 
-Nếu ứng dụng cần biết múi giờ gốc `Asia/Ho_Chi_Minh` để hiển thị theo chính sách thời gian địa phương, lưu timezone hoặc offset như metadata riêng. Chỉ có BSON Date không cho biết người dùng đã nhập giờ địa phương nào.
+If the application needs to know the original `Asia/Ho_Chi_Minh` timezone to render according to a local-time policy, store the timezone or offset as separate metadata. A BSON Date alone does not tell you which local time the user entered.
 
-## 4. Thiết kế document: embed hay tham chiếu?
+## 4. Document Design: Embed or Reference?
 
-Document có thể biểu diễn dữ liệu liên quan **bên trong** một bản ghi hoặc tham chiếu tới document khác. Đây là khác biệt quan trọng so với việc suy nghĩ “mỗi đối tượng Java phải là một bảng/collection”.
+A document can represent related data **inside** one record or reference another document. This is a key difference from thinking "every Java object must be a table/collection."
 
-### 4.1. Embed khi vòng đời và truy vấn gắn chặt
+### 4.1. Embed When Lifecycles and Queries Are Tightly Coupled
 
-Một đơn hàng thường cần ghi **ảnh chụp tên và đơn giá** của mặt hàng tại lúc mua, vì giá sản phẩm có thể đổi sau này:
+An order usually needs to record a **snapshot of the item's name and unit price** at purchase time, because product prices can change later:
 
 ~~~javascript
 {
@@ -210,17 +210,17 @@ Một đơn hàng thường cần ghi **ảnh chụp tên và đơn giá** của
 }
 ~~~
 
-Ưu điểm của embed:
+Advantages of embedding:
 
-- Đọc một document đơn hàng có đủ dữ liệu cần hiển thị, ít round-trip.
-- Những field liên quan có thể được cập nhật nguyên tử trong phạm vi **một document** khi dùng thao tác ghi phù hợp.
-- Giữ snapshot nghiệp vụ tại thời điểm đặt hàng, không vô tình hiển thị lại giá hiện hành.
+- Reading one order document retrieves all needed display data with fewer round trips.
+- Related fields can be updated atomically within the scope of **a single document** when using appropriate write operations.
+- Preserves the business snapshot at order placement time without accidentally showing the current catalog price.
 
-Nhược điểm: dữ liệu bị lặp, cập nhật đồng loạt khó hơn, document có thể lớn và những mảng tăng liên tục có thể vượt giới hạn.
+Trade-offs: data duplication, harder bulk updates across documents, larger documents, and continuously growing arrays can hit limits.
 
-### 4.2. Reference khi dữ liệu lớn hoặc có vòng đời độc lập
+### 4.2. Reference When Data Is Large or Has an Independent Lifecycle
 
-Một `Product` thuộc collection `products` có thể được nhiều order tham chiếu bằng `sku`/`productId`. Danh mục sản phẩm có vòng đời riêng; không nên nhúng toàn bộ tất cả lần mua và đánh giá của người dùng vào một document sản phẩm.
+A `Product` in the `products` collection may be referenced by many orders via `sku`/`productId`. The product catalog has its own lifecycle; you should not embed every user's purchase and review into a single product document.
 
 ~~~javascript
 // products
@@ -230,7 +230,7 @@ Một `Product` thuộc collection `products` có thể được nhiều order t
   currentPriceMinor: NumberLong("130000")
 }
 
-// orders (ảnh chụp giá ở thời điểm mua)
+// orders (price snapshot at purchase time)
 {
   _id: ObjectId("6749d7a1234567890abcde01"),
   items: [
@@ -239,57 +239,57 @@ Một `Product` thuộc collection `products` có thể được nhiều order t
 }
 ~~~
 
-Reference không tạo foreign key ràng buộc tự động theo kiểu SQL. Nếu xóa `Product`, document `Order` vẫn có giá trị `sku` đã lưu. Đây có thể là điều **đúng** cho lịch sử đơn hàng; những trường hợp khác có thể cần cleanup, kiểm tra quyền hoặc quy trình đồng bộ.
+References do not create automatic SQL-style foreign key constraints. If you delete a `Product`, the `Order` document still retains the stored `sku` value. That may be **desirable** for order history; other cases may require cleanup, permission checks, or synchronization workflows.
 
-### 4.3. Giới hạn kích thước và mảng tăng vô hạn
+### 4.3. Size Limits and Unbounded Arrays
 
-**Kích thước tối đa của một document BSON thông thường là 16 MiB.** MongoDB cũng có giới hạn độ sâu lồng nhau và các giới hạn với tên field, index/key. Không nên dùng một document làm nơi tích lũy một danh sách vô hạn:
+**The maximum size of a standard BSON document is 16 MiB.** MongoDB also enforces nesting depth limits and limits on field names and index keys. You should not use a single document as an accumulator for an unbounded list:
 
 ~~~javascript
-// Không phù hợp nếu append mãi mãi:
+// Unsuitable if appended to forever:
 {
   _id: "product:BOOK-01",
-  allViews: [ /* hàng triệu lần xem */ ],
-  allReviews: [ /* hàng chục nghìn đánh giá */ ]
+  allViews: [ /* millions of views */ ],
+  allReviews: [ /* tens of thousands of reviews */ ]
 }
 ~~~
 
-Thay vào đó, tách event/review thành collection theo access pattern, có index, phân trang và chính sách retention. Không phải lúc nào chỉ kích thước cuối cùng mới đáng lo: cùng một document bị cập nhật liên tục còn có thể thành điểm tranh chấp ghi (hot document).
+Instead, separate events/reviews into collections tailored to access patterns, with indexes, pagination, and retention policies. Final document size is not the only concern: repeatedly updating the same document also turns it into a write contention hotspot (hot document).
 
-Một quy tắc gợi ý: **embed những dữ liệu có kích thước giới hạn và thường được đọc cùng nhau; tham chiếu hoặc tách collection với dữ liệu tăng độc lập/không giới hạn.** Cần kiểm tra trên workload cụ thể.
+A guiding rule: **embed bounded data that is frequently read together; reference or split into another collection when data grows independently or without bound.** Always validate against the concrete workload.
 
-## 5. Trường `_id`: danh tính của document
+## 5. The `_id` Field: Document Identity
 
-### 5.1. Những quy tắc bắt buộc nhớ
+### 5.1. Mandatory Rules to Remember
 
-Mỗi document trong collection có một trường **`_id`**:
+Every document in a collection has an **`_id`** field:
 
-- `_id` là **khóa chính định danh document** trong collection.
-- Với collection thông thường, MongoDB tự tạo index duy nhất cho `_id`; hai document không thể cùng giá trị `_id` trong phạm vi ràng buộc index được thực thi.
-- `_id` **bất biến**: không cập nhật giá trị `_id` của một document bằng `$set`. Nếu thật sự thay định danh, cần thiết kế tạo bản ghi mới/chuyển tham chiếu với xử lý nhất quán phù hợp.
-- Có thể cung cấp `_id` trước khi insert. Nếu không cung cấp, driver thường tạo giá trị `ObjectId` và bổ sung vào document khi insert; phải xem hợp đồng cụ thể của API/codec.
-- `_id` không bắt buộc là ObjectId: có thể dùng chuỗi, UUID (với BSON binary representation phù hợp), số hoặc một document khóa tổng hợp nếu thiết kế hợp lệ.
-- Tính duy nhất **không trải qua mọi collection/database**. Trong collection sharded, cần đặc biệt kiểm tra khả năng MongoDB thực thi tính duy nhất `_id` **toàn cluster** khi `_id` không phải shard key.
+- `_id` is the **primary key identifying the document** within the collection.
+- For regular collections, MongoDB automatically creates a unique index on `_id`; two documents cannot share the same `_id` value within the enforced index scope.
+- `_id` is **immutable**: you cannot update a document's `_id` value with `$set`. If you genuinely need to change an identifier, design a new record creation / reference migration workflow with appropriate consistency handling.
+- You can supply `_id` before inserting. If omitted, drivers typically generate an `ObjectId` and attach it to the document on insert; check the exact API/codec contract.
+- `_id` does not have to be an ObjectId: you can use a string, UUID (with an appropriate BSON binary representation), number, or composite key document if the design is valid.
+- Uniqueness **does not span across all collections/databases**. In a sharded collection, specifically verify how MongoDB enforces cluster-wide `_id` uniqueness when `_id` is not the shard key.
 
-MongoDB không tự biến một trường `email`, `sku` hay `orderNumber` thành duy nhất. Nếu nghiệp vụ cần khóa duy nhất khác `_id`, phải tạo **unique index** đúng phạm vi, kiểm tra schema và concurrency.
+MongoDB does not automatically make `email`, `sku`, or `orderNumber` unique. If the domain requires a unique key other than `_id`, create a **unique index** with the proper scope and check schema and concurrency behavior.
 
-### 5.2. ObjectId là gì?
+### 5.2. What Is `ObjectId`?
 
-`ObjectId` là một BSON type thường dùng để tạo định danh. Một giá trị ObjectId có **12 byte** và thường được in thành **24 ký tự hex**:
+`ObjectId` is a BSON type commonly used for generating identifiers. An ObjectId value is **12 bytes** long and is typically printed as **24 hexadecimal characters**:
 
 ~~~text
 ObjectId("6749d7a1234567890abcde01")
          |------ 24 hex -------|
 ~~~
 
-Cấu trúc ObjectId hiện đại gồm thông tin thời gian theo **giây**, phần ngẫu nhiên theo quá trình sinh ID và bộ đếm. Nhờ vậy có thể tạo ID ở client trước khi ghi và thường thấy tính gần đúng theo thời điểm tạo.
+Modern ObjectId structure includes a **second-resolution** timestamp, a random value per process/generator, and an incrementing counter. This allows IDs to be generated client-side before writing and generally gives an approximate creation-time ordering.
 
-Tuy nhiên:
+However:
 
-- **ObjectId không phải UUID.** Một chuỗi hex 24 ký tự chưa tự được xem là UUID hay ObjectId nếu codec lưu nó thành String.
-- Không dùng ObjectId làm bằng chứng thứ tự toàn cục tuyệt đối: nhiều process sinh trong cùng giây, đồng hồ khác nhau và counter không cho thứ tự nghiệp vụ/commit tuyệt đối.
-- Không suy ra `createdAt` có độ chính xác mili giây hoặc thứ tự xử lý chỉ từ ObjectId; muốn truy vấn theo thời gian nghiệp vụ hãy lưu trường thời gian và tạo index.
-- ObjectId không phải dữ liệu bí mật; không dựa vào việc “ID khó đoán” để bảo vệ tài nguyên của tenant khác.
+- **ObjectId is not a UUID.** A 24-character hex string is neither a UUID nor an ObjectId if a codec stores it as a String.
+- Do not use ObjectId as proof of strict global ordering: multiple processes generate IDs in the same second, clocks differ, and counters do not give absolute business/commit order.
+- Do not infer millisecond-precision `createdAt` or processing order solely from ObjectId; to query by business time, store a dedicated timestamp field and index it.
+- ObjectId is not a secret; do not rely on "unpredictable IDs" to protect another tenant's resources.
 
 Java:
 
@@ -299,45 +299,45 @@ import org.bson.types.ObjectId;
 ObjectId newId = new ObjectId();
 String publicText = newId.toHexString();
 
-ObjectId parsed = new ObjectId(publicText); // Throw nếu chuỗi sai định dạng.
+ObjectId parsed = new ObjectId(publicText); // Throws if format is invalid.
 boolean looksValid = ObjectId.isValid(publicText);
 ~~~
 
-`ObjectId.isValid` chỉ kiểm tra **định dạng**; nó không chứng minh document tồn tại hoặc người gọi được phép truy cập.
+`ObjectId.isValid` checks **format only**; it does not prove that the document exists or that the caller is authorized to access it.
 
-### 5.3. Một giá trị hiển thị, hai kiểu BSON khác nhau
+### 5.3. One Display Value, Two Different BSON Types
 
-Hai document dưới đây có **`_id` khác nhau**:
+The two documents below have **different `_id` values**:
 
 ~~~javascript
-// ObjectId BSON thực sự:
+// Actual BSON ObjectId:
 { _id: ObjectId("6749d7a1234567890abcde01"), name: "Product A" }
 
-// Chuỗi UTF-8 chứa cùng 24 ký tự:
+// UTF-8 string containing the same 24 characters:
 { _id: "6749d7a1234567890abcde01", name: "Product B" }
 ~~~
 
-Truy vấn:
+Queries:
 
 ~~~javascript
 db.products.findOne({ _id: ObjectId("6749d7a1234567890abcde01") });
 db.products.findOne({ _id: "6749d7a1234567890abcde01" });
 ~~~
 
-Hai truy vấn không nên được coi là tương đương. Đây là lỗi phổ biến khi controller nhận `String id` rồi repository gọi `Filters.eq("_id", id)` trong khi dữ liệu được lưu dưới dạng `ObjectId`.
+These two queries should not be treated as equivalent. This is a common bug when a controller accepts `String id` and the repository calls `Filters.eq("_id", id)` while the stored data uses `ObjectId`.
 
-**Quy tắc tốt:** xác định kiểu `_id` một lần trong mô hình dữ liệu, chuẩn hóa ở ranh giới API và dùng đúng kiểu khi filter. Không thử cả ObjectId lẫn String một cách vô điều kiện trong mọi truy vấn; điều đó có thể che giấu schema không đồng nhất hoặc gây hiểu nhầm danh tính.
+**Good rule:** decide the `_id` type once in the data model, normalize at the API boundary, and filter using the exact type. Do not blindly try both ObjectId and String in every query; doing so can mask inconsistent schemas or cause identity confusion.
 
-### 5.4. Chọn kiểu `_id` theo nghiệp vụ
+### 5.4. Choosing an `_id` Type by Domain Needs
 
-| Phương án | Ví dụ | Lợi ích | Đánh đổi |
+| Option | Example | Benefits | Trade-offs |
 |---|---|---|---|
-| ObjectId | `ObjectId("...")` | Gọn, tạo client-side, phổ biến trong MongoDB | Định danh không có ý nghĩa nghiệp vụ, cần parse/serialize chuẩn |
-| UUID | `UUID` lưu BSON binary theo codec | Dễ chia sẻ định danh giữa dịch vụ và hệ khác | Phải thống nhất binary subtype/representation, migration dữ liệu cũ |
-| Chuỗi nghiệp vụ | `"ORD-2026-001"` | Dễ đối chiếu bên ngoài | Phải kiểm soát uniqueness, format, thay đổi quy tắc cấp số, độ dài |
-| Khóa tổng hợp dạng document | `{tenantId: "...", sku: "..."}` | Biểu đạt phạm vi định danh ngay trong `_id` | Query/serialize/canonicalize phức tạp, thứ tự field ở BSON document cần nhất quán |
+| ObjectId | `ObjectId("...")` | Compact, client-side generation, idiomatic in MongoDB | No business meaning; requires consistent parsing/serialization |
+| UUID | `UUID` stored as BSON binary via codec | Easy to share identifiers across services and external systems | Must align binary subtype/representation and legacy data migration |
+| Business string | `"ORD-2026-001"` | Easy external reconciliation | Must control uniqueness, format, numbering rule changes, length |
+| Composite key document | `{tenantId: "...", sku: "..."}` | Expresses identity scope directly in `_id` | Complex querying/serialization/canonicalization; BSON document field order must be consistent |
 
-Nếu dùng document làm `_id`:
+If using a document as `_id`:
 
 ~~~javascript
 {
@@ -346,13 +346,13 @@ Nếu dùng document làm `_id`:
 }
 ~~~
 
-Đặt **thứ tự field** trong compound `_id` ổn định giữa mọi writer vì BSON document có thứ tự và so sánh document có thể nhạy cảm với thứ tự các field. Một lựa chọn khác là dùng `_id` đơn giản và unique index trên `(tenantId, sku)`, thường dễ làm việc hơn với nhiều API.
+Keep **field order** in a compound `_id` consistent across all writers because BSON documents are ordered and document comparisons can be sensitive to field order. An alternative is using a simple `_id` with a unique index on `(tenantId, sku)`, which is often easier to work with across APIs.
 
-Không dùng email, số điện thoại hoặc dữ liệu cá nhân làm `_id` chỉ để “khỏi cần trường ID khác”, trừ khi đã cân nhắc thay đổi, quyền riêng tư và tác động index/URL/log.
+Do not use email addresses, phone numbers, or personal data as `_id` just to "avoid another ID field," unless you have accounted for mutability, privacy, and index/URL/logging impacts.
 
-## 6. Thao tác đầu tiên với `mongosh`
+## 6. First Operations with `mongosh`
 
-### 6.1. Tạo collection và ghi document
+### 6.1. Creating a Collection and Writing a Document
 
 ~~~javascript
 use commerce
@@ -373,18 +373,18 @@ const result = db.orders.insertOne({
 print(result.insertedId);
 ~~~
 
-Trong collection thông thường, cũng có thể **insert trước** để MongoDB tạo collection khi ghi đầu tiên nếu chưa tồn tại. `createCollection` hữu ích khi cần đặt tùy chọn collection/validator trước; khi triển khai production, phải dùng migration có kiểm soát thay vì chạy mù quáng mọi lần startup.
+In a regular collection, you can also **insert first** so MongoDB creates the collection on the first write if it does not yet exist. `createCollection` is useful when configuring collection options or validators beforehand; in production deployments, use controlled migrations rather than running blindly on every startup.
 
-### 6.2. Truy vấn, cập nhật và xóa theo khóa
+### 6.2. Querying, Updating, and Deleting by Key
 
 ~~~javascript
-// Đọc theo bộ lọc có tenant:
+// Read with a tenant-scoped filter:
 db.orders.find({
   tenantId: "TENANT-A",
   orderNumber: "ORD-2026-001"
 });
 
-// Chỉ cập nhật đơn đang PENDING:
+// Update only while PENDING:
 db.orders.updateOne(
   {
     tenantId: "TENANT-A",
@@ -394,47 +394,47 @@ db.orders.updateOne(
   { $set: { status: "PAID" } }
 );
 
-// Xóa một document cụ thể (chỉ làm khi nghiệp vụ cho phép).
+// Delete a specific document (only when permitted by business rules).
 db.orders.deleteOne({
   tenantId: "TENANT-A",
   orderNumber: "ORD-2026-001"
 });
 ~~~
 
-`updateOne` không tự bắt buộc `orderNumber` là duy nhất; nếu bộ lọc khớp nhiều document, chỉ một document được cập nhật theo hành vi của lệnh. Muốn “một order number chỉ có một document trong tenant” phải có unique index. Trong nghiệp vụ phức tạp, cập nhật có điều kiện/trạng thái/phiên bản giúp tránh ghi đè từ các request cạnh tranh.
+`updateOne` does not enforce `orderNumber` uniqueness by itself; if the filter matches multiple documents, only one document is updated according to the command's behavior. To guarantee "one order number has at most one document per tenant," you must have a unique index. In complex business logic, conditional/state/versioned updates prevent concurrent requests from overwriting each other.
 
-### 6.3. Nhận diện document bằng `_id`
+### 6.3. Identifying a Document by `_id`
 
 ~~~javascript
 const id = ObjectId("6749d7a1234567890abcde01");
 db.orders.findOne({ _id: id, tenantId: "TENANT-A" });
 
-// Ví dụ không hợp lệ: không được thay _id bằng update.
+// Invalid example: _id cannot be changed via update.
 // db.orders.updateOne({ _id: id }, { $set: { _id: ObjectId() } });
 ~~~
 
-Các command trong bài là **ví dụ để học**; không chạy delete hay update trên dữ liệu thật nếu chưa chọn đúng database, collection và điều kiện nghiệp vụ.
+The commands in this lesson are **learning examples**; never run delete or update commands on real data without verifying the database, collection, and business predicates.
 
-## 7. Java Sync Driver: từ `MongoClient` đến `MongoCollection`
+## 7. Java Sync Driver: From `MongoClient` to `MongoCollection`
 
-### 7.1. Tài nguyên dùng chung và phạm vi truy vấn
+### 7.1. Shared Resources and Query Scope
 
-Trong Java, các lớp thường gặp:
+Commonly used classes in Java:
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `com.mongodb.client.MongoClient` | Client dùng chung, quản lý topology và connection pools |
-| `MongoDatabase` | Handle trỏ tới database |
-| `MongoCollection<Document>` | Handle trỏ tới collection với codec cho `Document` |
-| `org.bson.Document` | Cấu trúc BSON dạng map thuận tiện ở Java |
-| `org.bson.BsonDocument` | Cấu trúc BSON dùng những `BsonValue` tường minh |
-| `org.bson.types.ObjectId` | Kiểu ObjectId |
-| `Filters`, `Updates`, `Sorts`, `Indexes` | Builders tạo filter/update/sort/index mà không tự ghép JSON |
-| `MongoCursor` | Duyệt kết quả; cần đóng khi dừng trước khi hết dữ liệu |
+| `com.mongodb.client.MongoClient` | Shared client managing topology and connection pools |
+| `MongoDatabase` | Handle pointing to a database |
+| `MongoCollection<Document>` | Handle pointing to a collection with the `Document` codec |
+| `org.bson.Document` | Convenient map-like BSON structure in Java |
+| `org.bson.BsonDocument` | BSON structure using explicit `BsonValue` types |
+| `org.bson.types.ObjectId` | ObjectId type |
+| `Filters`, `Updates`, `Sorts`, `Indexes` | Builders for filters, updates, sorts, and indexes without manual JSON concatenation |
+| `MongoCursor` | Result iterator; must be closed when stopping early before exhaustion |
 
-`MongoClient`, `MongoDatabase` và `MongoCollection` (Sync Driver) có thể được chia sẻ giữa nhiều thread theo hợp đồng driver. Không tạo `MongoClient` mới trong mỗi HTTP request. Trong ứng dụng thật, dependency injection tạo một client khi startup và đóng nó khi shutdown.
+`MongoClient`, `MongoDatabase`, and `MongoCollection` (Sync Driver) can be shared across multiple threads per the driver contract. Do not create a new `MongoClient` per HTTP request. In real applications, dependency injection creates one client at startup and closes it at shutdown.
 
-Ví dụ độc lập mở/đóng client:
+Standalone example opening and closing a client:
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -460,9 +460,9 @@ public final class MongoStart {
 }
 ~~~
 
-`getDatabase` / `getCollection` trả về **handle**, không phải lệnh chứng minh database/collection tồn tại hay connection đang khỏe. Một thao tác server thực sự (ví dụ command phù hợp) mới xác minh khả năng kết nối/truy cập. Không log URI có credential, và production cần TLS, authentication, timeout, pool và cấu hình topology đúng môi trường.
+`getDatabase` / `getCollection` return **handles**, not commands proving that the database/collection exists or that connections are healthy. Only an actual server operation (such as an appropriate command) verifies connectivity and access. Do not log URIs containing credentials, and production deployments require TLS, authentication, timeouts, pool sizing, and topology settings suited to the environment.
 
-### 7.2. Java: insert với `ObjectId` rõ ràng
+### 7.2. Java: Inserting with an Explicit `ObjectId`
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -496,9 +496,9 @@ public final class OrderWriter {
 }
 ~~~
 
-Tạo `ObjectId` trước `insertOne` giúp phương thức biết chính xác ID sau khi ghi. Nếu insert lỗi hoặc timeout, **không được tự kết luận** đã ghi hay chưa; ứng dụng cần idempotency/business key và chính sách tra cứu/đối soát khi retry. `orderNumber` và `tenantId` vẫn cần validate, phân quyền và unique index nếu phải duy nhất trong tenant.
+Generating `ObjectId` before `insertOne` lets the method know the exact ID upon writing. If the insert errors or times out, **do not assume** whether the write succeeded or failed; the application needs idempotency/business keys and lookup/reconciliation policies on retry. `orderNumber` and `tenantId` still require validation, authorization, and a unique index if they must be unique within a tenant.
 
-### 7.3. Java: đọc và cập nhật đúng kiểu ID
+### 7.3. Java: Reading and Updating with the Right ID Type
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -553,21 +553,21 @@ public final class OrderRepository {
 }
 ~~~
 
-Đoạn mã minh họa hai nguyên tắc: **`_id` ObjectId phải được parse thành `ObjectId`** trước khi filter; **tenant** đến từ danh tính đã xác thực và có trong filter. Cập nhật theo `status + version` giúp tránh ghi đè khi hai request cùng sửa. Để xử lý thanh toán thật, cần thêm validation nghiệp vụ, idempotency và xử lý kết quả commit không rõ khi timeout.
+This snippet illustrates two principles: **an `ObjectId` `_id` must be parsed into `ObjectId`** before filtering; **tenant** comes from the authenticated identity and is included in the filter. Updating with `status + version` prevents concurrent requests from overwriting each other. Real payment processing also requires business validation, idempotency, and handling ambiguous commit outcomes on timeout.
 
-Nếu document lưu `version` dưới BSON Int64, phía Java nên đọc dưới kiểu `Long` hoặc dùng conversion có kiểm soát. Không giả định mọi số đọc bằng `Document.getInteger`.
+If the document stores `version` as BSON Int64, Java should read it as `Long` or perform a controlled conversion. Do not assume every number can be read via `Document.getInteger`.
 
-### 7.4. Java: dùng `Filters` và `Updates` thay vì nối chuỗi
+### 7.4. Java: Use `Filters` and `Updates` Instead of String Concatenation
 
-Không làm thế này:
+Do not do this:
 
 ~~~java
-// Không an toàn/khó kiểm soát: xây query JSON từ đầu vào chưa validate.
+// Unsafe/hard to control: building JSON queries from unvalidated input.
 String rawFilter = "{ tenantId: '" + tenantIdFromRequest
         + "', status: '" + statusFromRequest + "' }";
 ~~~
 
-Thay bằng:
+Instead, do this:
 
 ~~~java
 import static com.mongodb.client.model.Filters.and;
@@ -580,19 +580,19 @@ var filter = and(
 var results = orders.find(filter);
 ~~~
 
-Lý do không chỉ là tránh injection: BSON builder giữ **kiểu dữ liệu** đúng, giảm rủi ro quote/escape sai và giúp query đọc được. Không cho request tự cung cấp nguyên một MongoDB filter/operator map nếu API chỉ cho phép tìm theo một vài trường; cần allowlist field, operator và kiểu đầu vào.
+The reason is not only injection prevention: BSON builders preserve accurate **data types**, reduce quoting/escaping bugs, and keep queries readable. Do not let a request supply an entire MongoDB filter/operator map directly when an API only permits searching on specific fields; allowlist fields, operators, and input types.
 
-## 8. Index `_id` và unique index nghiệp vụ
+## 8. The `_id` Index and Business Unique Indexes
 
-### 8.1. Index mặc định trên `_id`
+### 8.1. The Default Index on `_id`
 
-MongoDB tạo index `_id` cho collection thông thường; truy vấn bằng `_id` thường là cách nhận diện một document hiệu quả. Có thể xem index:
+MongoDB creates an `_id` index for regular collections; querying by `_id` is typically an efficient way to locate a single document. You can inspect indexes:
 
 ~~~javascript
 db.orders.getIndexes();
 ~~~
 
-Nhưng không phải mọi truy vấn đều dùng index `_id`. Truy vấn lịch sử theo khách hoặc liệt kê đơn mới nhất theo tenant cần index theo **access pattern**.
+However, not every query uses the `_id` index. Querying customer order history or listing the newest orders per tenant needs indexes tailored to the **access pattern**.
 
 ~~~javascript
 db.orders.createIndex(
@@ -601,9 +601,9 @@ db.orders.createIndex(
 );
 ~~~
 
-Index này minh họa truy vấn lọc `tenantId/customerId` và sắp xếp theo `createdAt`, `_id`. Không có một index “đúng cho mọi query”; index tăng tốc đọc nhưng tốn dung lượng và tăng chi phí ghi.
+This index illustrates filtering by `tenantId/customerId` and sorting by `createdAt`, `_id`. There is no single index that is "right for every query"; indexes speed up reads but consume storage and add write overhead.
 
-### 8.2. Một mã đơn trong tenant phải duy nhất
+### 8.2. An Order Number Within a Tenant Must Be Unique
 
 ~~~javascript
 db.orders.createIndex(
@@ -612,39 +612,39 @@ db.orders.createIndex(
 );
 ~~~
 
-Với index này, hai yêu cầu ghi đồng thời cùng `(tenantId, orderNumber)` không thể cùng tạo hai document được index chấp nhận trong phạm vi MongoDB thực thi ràng buộc. Nếu trùng, ứng dụng có thể gặp duplicate key error (thường code `11000`); phải phân biệt request retry của chính mình và đơn do người khác tạo.
+With this index, two concurrent write requests with the same `(tenantId, orderNumber)` cannot both create two documents accepted by the index within the scope where MongoDB enforces the constraint. On collision, the application may receive a duplicate key error (commonly code `11000`); you must distinguish a retry of your own request from an order created by someone else.
 
-Việc kiểm tra `find({orderNumber})` trước `insertOne` **không thay thế** unique index vì hai request có thể cùng thấy “chưa tồn tại”.
+Checking `find({orderNumber})` before `insertOne` **does not replace** a unique index because two requests can both observe "does not exist yet."
 
-### 8.3. Cân nhắc sharding và trường unique
+### 8.3. Sharding Considerations and Unique Fields
 
-Khi collection được shard, giới hạn enforce uniqueness của các index phải phù hợp với **shard key và phiên bản MongoDB**. Đặc biệt, chỉ dựa vào index `_id` với `_id` không nằm trong shard key có thể không bảo đảm `_id` duy nhất **trên toàn bộ các shard** như người mới học mặc định. Đừng chọn shard key trước rồi sau đó phát hiện unique index nghiệp vụ không thể được thực thi theo ràng buộc mong muốn.
+When a collection is sharded, index uniqueness enforcement constraints must align with the **shard key and MongoDB version**. In particular, relying solely on the `_id` index when `_id` is not part of the shard key may not guarantee **cluster-wide** `_id` uniqueness as beginners often assume. Do not choose a shard key first and only later discover that a required business unique index cannot be enforced as intended.
 
-Trong hệ đơn giản chưa shard, có thể bắt đầu với một `_id` ổn định và composite unique index cho business key, rồi đo throughput/partition trước khi quyết định sharding.
+In a simple unsharded system, you can start with a stable `_id` and composite unique indexes for business keys, then measure throughput and partitioning before deciding on sharding.
 
-## 9. Schema linh hoạt nhưng vẫn phải có hợp đồng
+## 9. Flexible Schema Still Requires a Contract
 
-### 9.1. Collection không có schema cố định không có nghĩa “kiểu nào cũng được”
+### 9.1. A Schemaless Collection Does Not Mean "Any Type Goes"
 
-Một document có thể lưu `totalMinor` là `Long`, document khác lại lưu `"255000"` dạng `String`. Cả hai có thể được chấp nhận trong collection thông thường, nhưng code báo cáo và mapper Java sẽ khó hoạt động nhất quán.
+One document might store `totalMinor` as `Long`, while another stores `"255000"` as a `String`. A regular collection may accept both, but reporting code and Java mappers will struggle to operate consistently.
 
-Ví dụ hợp đồng ứng dụng cho `orders`:
+Example application contract for `orders`:
 
 ~~~text
-_id           : ObjectId, bắt buộc, bất biến
-tenantId      : String, bắt buộc
-orderNumber   : String, bắt buộc, duy nhất trong tenant
+_id           : ObjectId, required, immutable
+tenantId      : String, required
+orderNumber   : String, required, unique within tenant
 status        : PENDING | PAID | CANCELLED
 version       : Int64 >= 1
 totalMinor    : Int64 >= 0
-items         : Array, số phần tử giới hạn theo nghiệp vụ
+items         : Array, bounded element count per business rules
 createdAt     : BSON Date, UTC semantics
-schemaVersion : Integer, phục vụ migration nếu cần
+schemaVersion : Integer, for migration support if needed
 ~~~
 
-Các quy tắc này được áp dụng ở API/domain và có thể được tăng cường bởi **collection validator** ở database.
+These rules are enforced in the API/domain layer and can be reinforced by a database **collection validator**.
 
-### 9.2. MongoDB `$jsonSchema` validation
+### 9.2. MongoDB `$jsonSchema` Validation
 
 ~~~javascript
 db.createCollection("validated_orders", {
@@ -666,13 +666,13 @@ db.createCollection("validated_orders", {
 });
 ~~~
 
-Đoạn mã giả định tên `validated_orders` chưa tồn tại; nếu collection đã có, cần kế hoạch migration/`collMod` phù hợp. Dữ liệu bị validator từ chối gây lỗi ghi thay vì âm thầm thành một document sai kiểu.
+This snippet assumes `validated_orders` does not exist yet; if the collection already exists, use an appropriate migration/`collMod` plan. Data rejected by the validator fails the write instead of silently becoming a malformed document.
 
-Validator không thay thế toàn bộ logic nghiệp vụ: nó chưa chứng minh tenant có quyền với đơn, không tự xử lý mọi chuyển trạng thái và không tạo index unique cho `orderNumber`. Khi phát triển schema, phải xét tương thích giữa document cũ/mới, mapper, index và job migration.
+A validator does not replace all business logic: it does not prove a tenant owns an order, does not enforce every state transition, and does not create a unique index for `orderNumber`. As the schema evolves, verify compatibility across old/new documents, mappers, indexes, and migration jobs.
 
-### 9.3. Thiết kế version để nâng cấp schema
+### 9.3. Designing Versions for Schema Upgrades
 
-Một dữ liệu tồn tại nhiều năm có thể qua nhiều phiên bản:
+Long-lived data can span multiple schema versions:
 
 ~~~javascript
 // V1
@@ -686,32 +686,32 @@ Một dữ liệu tồn tại nhiều năm có thể qua nhiều phiên bản:
 }
 ~~~
 
-Migrations phải chuyển kiểu có kiểm soát và không làm mất ý nghĩa đơn vị tiền. Trong giai đoạn chuyển tiếp, Java có thể cần reader chấp nhận cả hai dạng theo phiên bản, nhưng **writer mới** nên dùng một biểu diễn được công bố. Không dùng `Double` để “ép cho chạy” nếu làm mất chính xác.
+Migrations must convert types in a controlled manner without losing the monetary unit semantics. During a transition phase, Java readers may need to accept both shapes by version, while **new writers** should emit a single published representation. Do not use `Double` just to "make it run" if doing so loses precision.
 
-## 10. Các lỗi thường gặp với database, BSON và `_id`
+## 10. Common Mistakes with Databases, BSON, and `_id`
 
-| Tình huống | Hậu quả | Cách xử lý |
+| Scenario | Consequence | How to Handle |
 |---|---|---|
-| `use commerce` rồi không thấy database ở `show dbs` | Tưởng tạo database thất bại | Hiểu `use` chỉ đổi ngữ cảnh; cần tạo collection/ghi dữ liệu thành công |
-| Lưu `_id` là ObjectId, tìm bằng String | `find` không khớp | Parse `ObjectId` và thống nhất kiểu ID |
-| Gọi `$set` để thay `_id` | Lỗi immutable field | Chọn ID ổn định trước insert, thiết kế migration khi thật sự cần đổi |
-| Cho hai document cùng `_id` | Duplicate key error | Sinh ID đúng và xử lý retry/duplicate |
-| Chỉ unique theo `orderNumber` khi nghiệp vụ là theo tenant | Chặn nhầm đơn của tenant khác | Unique index `(tenantId, orderNumber)` |
-| Không tạo business unique index, chỉ “đọc trước rồi insert” | Race tạo dữ liệu trùng | Unique index hoặc thao tác điều kiện tại kho có thẩm quyền |
-| Ghi giá tiền bằng `double` | Sai số biểu diễn | Dùng số nguyên đơn vị nhỏ hoặc Decimal128 theo hợp đồng |
-| Đọc `getInteger` khi dữ liệu lưu `Long` | Runtime type/cast problem | Chuẩn hóa kiểu, có mapper/migration rõ ràng |
-| Lưu timestamp là chuỗi thay vì BSON Date | Query/sort theo ngày không nhất quán | Parse từ API thành thời điểm tuyệt đối rồi lưu BSON Date |
-| Nhúng mảng event không giới hạn | Document lớn/hot và có thể vượt 16 MiB | Tách collection theo access pattern, dùng index và pagination |
-| Tin `_id` là bí mật | Lộ dữ liệu qua truy cập ID của tenant khác | Authorization và tenant filter trên mọi đường đọc/ghi |
-| Tạo `MongoClient` mỗi request | Tốn connection pool, tăng latency | Client chia sẻ được tạo một lần |
-| Không đóng cursor duyệt dở | Giữ tài nguyên phía driver/server lâu hơn cần thiết | `try-with-resources` với `MongoCursor` |
-| Tự nhận JSON string thành BSON khi xây query | Dễ sai kiểu/escape/operator | Dùng BSON builders, DTO validation, allowlist |
+| Running `use commerce` and not seeing the database in `show dbs` | Thinking database creation failed | Understand `use` only switches context; a collection creation or successful write is needed |
+| Storing `_id` as ObjectId, querying with String | `find` does not match | Parse `ObjectId` and keep ID types consistent |
+| Calling `$set` to change `_id` | Immutable field error | Choose a stable ID before insert; design a migration when a change is truly needed |
+| Giving two documents the same `_id` | Duplicate key error | Generate IDs properly and handle retries/duplicates |
+| Enforcing uniqueness on `orderNumber` alone when scoped per tenant | Wrongly blocks orders from other tenants | Unique index on `(tenantId, orderNumber)` |
+| No business unique index, only "read first then insert" | Race creates duplicate data | Unique index or conditional operation at the authoritative store |
+| Writing money amounts as `double` | Representation rounding errors | Use integer minor units or Decimal128 per contract |
+| Calling `getInteger` when data stores `Long` | Runtime type/cast problem | Standardize types with clear mappers/migrations |
+| Storing timestamps as strings instead of BSON Date | Inconsistent date queries/sorts | Parse from API into absolute instant and store BSON Date |
+| Embedding unbounded event arrays | Large/hot documents that can exceed 16 MiB | Split into a collection matching access patterns with indexes and pagination |
+| Treating `_id` as a secret | Data leak via accessing another tenant's ID | Authorization and tenant filters on all read/write paths |
+| Creating `MongoClient` per request | Exhausts connection pools, increases latency | Create a shared client once |
+| Not closing a cursor after partial iteration | Holds driver/server resources longer than necessary | `try-with-resources` with `MongoCursor` |
+| Parsing raw JSON strings into BSON when building queries | Prone to type/escaping/operator bugs | Use BSON builders, DTO validation, allowlists |
 
-## 11. Một thiết kế hoàn chỉnh cho ứng dụng Java bán hàng
+## 11. A Complete Design for a Java E-Commerce Application
 
-### 11.1. Xác định nguồn dữ liệu và luồng xử lý
+### 11.1. Defining the Source of Truth and Processing Flow
 
-Giả sử MongoDB là **nguồn có thẩm quyền** cho đơn hàng; Redis chỉ cache chi tiết đơn, Cassandra có projection truy vấn lịch sử theo khách, Neo4j biểu diễn quan hệ khách–sản phẩm.
+Suppose MongoDB is the **authoritative source** for orders; Redis only caches order details, Cassandra holds a customer order-history projection, and Neo4j models customer–product relationships.
 
 ~~~mermaid
 flowchart LR
@@ -727,86 +727,86 @@ flowchart LR
     MDB -.->|"outbox / event"| G
 ~~~
 
-Lưu ý: `_id` là định danh MongoDB của đơn; Redis key hay Cassandra partition key **có thể sử dụng bản biểu diễn của ID đó**, nhưng phải có hợp đồng serialize rõ ràng. Không mặc định kiểu BSON ObjectId tồn tại nguyên dạng ở mọi kho.
+Note: `_id` is the order's MongoDB identifier; a Redis key or Cassandra partition key **may use a representation of that ID**, but there must be an explicit serialization contract. Do not assume BSON ObjectId exists natively across every store.
 
-### 11.2. Quyết định về một document `orders`
+### 11.2. Decisions for an `orders` Document
 
-| Thành phần | Quyết định minh họa | Lý do |
+| Component | Illustrative Decision | Rationale |
 |---|---|---|
-| `_id` | ObjectId | Định danh MongoDB sinh client-side, không gắn dữ liệu cá nhân |
-| `tenantId` | String từ server auth context | Scope truy cập và business uniqueness |
-| `orderNumber` | String do hệ thống cấp | ID hiển thị cho người dùng, có index unique theo tenant |
-| `items` | Mảng được giới hạn | Đọc một đơn đủ dữ liệu, snapshot giá lúc mua |
-| `totalMinor` | BSON Int64 | Tiền nguyên theo đơn vị quy định, tránh Double |
-| `status` | Enum biểu diễn chuỗi | Có validation và conditional transition |
-| `version` | BSON Int64 | Hỗ trợ optimistic concurrency |
-| `createdAt` | BSON Date | Truy vấn theo thời gian, không dùng ObjectId làm timestamp nghiệp vụ |
-| `schemaVersion` | Int32 | Quản lý thay đổi schema khi lưu dài hạn |
+| `_id` | ObjectId | Client-generated MongoDB identifier, free of personal data |
+| `tenantId` | String from server auth context | Access scope and business uniqueness |
+| `orderNumber` | System-assigned String | User-facing ID with unique index per tenant |
+| `items` | Bounded array | Single read gets full order, snapshots purchase prices |
+| `totalMinor` | BSON Int64 | Exact integer minor currency units, avoids Double |
+| `status` | String-represented enum | Validated and guarded by conditional transitions |
+| `version` | BSON Int64 | Supports optimistic concurrency |
+| `createdAt` | BSON Date | Time-range queries; avoids using ObjectId as business timestamp |
+| `schemaVersion` | Int32 | Manages schema changes over long-term storage |
 
-### 11.3. Kiểm chứng trước khi mở chức năng ghi
+### 11.3. Verification Before Opening Write Paths
 
-1. **Kiểu:** Insert xong, đọc lại `_id` đúng `ObjectId`, `createdAt` đúng BSON Date, `totalMinor` đúng Int64.
-2. **Uniqueness:** Hai request đồng thời cùng `orderNumber` và tenant phải được MongoDB phân xử; không tạo hai đơn.
-3. **Quyền:** Lấy một ObjectId có thật từ tenant A rồi truy vấn bằng tenant B: không trả dữ liệu.
-4. **Concurrency:** Hai request sửa `version=1` đồng thời: tối đa một lần cập nhật theo điều kiện phiên bản.
-5. **Giới hạn:** Request với `items` cực lớn bị từ chối trước khi cố ghi quá 16 MiB.
-6. **Legacy:** Đọc document cũ thiếu `schemaVersion` và có kiểu tiền cũ theo chính sách migration.
-7. **Index:** Dùng `explain` cho các query thật: theo `_id`, theo khách và theo `orderNumber` trong tenant.
-8. **Khả năng khôi phục:** Cấu hình write concern, backup/replication và xử lý timeout theo SLA, không suy diễn từ `insertOne` một lần trên máy local.
+1. **Types:** After insert, read back `_id` as `ObjectId`, `createdAt` as BSON Date, and `totalMinor` as Int64.
+2. **Uniqueness:** Two concurrent requests with the same `orderNumber` and tenant must be arbitrated by MongoDB; never create two orders.
+3. **Authorization:** Take a real ObjectId from tenant A and query as tenant B: return no data.
+4. **Concurrency:** Two requests editing `version=1` concurrently: at most one version-conditioned update succeeds.
+5. **Limits:** Requests with oversized `items` are rejected before attempting to write past 16 MiB.
+6. **Legacy:** Read older documents missing `schemaVersion` and using older money types according to migration policy.
+7. **Indexes:** Run `explain` on real queries: by `_id`, by customer, and by `orderNumber` within a tenant.
+8. **Recoverability:** Configure write concern, backup/replication, and timeout handling per SLA rather than extrapolating from a single local `insertOne`.
 
-## 12. Bài tập và đáp án định hướng
+## 12. Exercises and Guided Answers
 
-### Bài tập 1 — Phân biệt ba tầng
+### Exercise 1 — Distinguishing the Three Tiers
 
-Cho `commerce.orders`, `commerce.products` và một document `{_id: ..., orderNumber: ...}`. Chỉ ra database, collection và document; một `_id` có thể giống nhau ở `orders` và `products` không?
+Given `commerce.orders`, `commerce.products`, and a document `{_id: ..., orderNumber: ...}`: identify the database, collections, and document; can the same `_id` value exist in both `orders` and `products`?
 
-**Gợi ý:** `commerce` là database, `orders`/`products` là collection, mỗi object là một document. `_id` có thể cùng giá trị ở hai collection khác nhau; không phải định danh toàn database.
+**Hint:** `commerce` is the database, `orders`/`products` are collections, and each object is a document. `_id` can have the same value in two different collections; it is not a database-wide identifier.
 
-### Bài tập 2 — Sai kiểu `_id`
+### Exercise 2 — Mismatched `_id` Type
 
-API nhận `"6749d7a1234567890abcde01"`, repository gọi `find(eq("_id", idText))` nhưng document lưu `ObjectId`. Vì sao không tìm thấy?
+An API receives `"6749d7a1234567890abcde01"`, and the repository calls `find(eq("_id", idText))`, but the document stores an `ObjectId`. Why is it not found?
 
-**Gợi ý:** String và BSON ObjectId khác kiểu. Parse bằng `ObjectId` sau validation; vẫn phải có tenant filter.
+**Hint:** String and BSON ObjectId are different types. Parse into `ObjectId` after validation; still include the tenant filter.
 
-### Bài tập 3 — JSON hay BSON?
+### Exercise 3 — JSON or BSON?
 
-Document có `createdAt` là Date và `amount` là Decimal128. JSON chuẩn có thể biểu diễn trực tiếp hai kiểu đó với nghĩa BSON không?
+A document has `createdAt` as a Date and `amount` as a Decimal128. Can standard JSON directly represent those two types with BSON semantics?
 
-**Gợi ý:** Không. Cần representation/conversion xác định, như Extended JSON cho xuất nhập BSON, hoặc DTO API với chuỗi ISO-8601/số theo hợp đồng.
+**Hint:** No. An explicit representation/conversion is required, such as Extended JSON for BSON import/export, or API DTOs with ISO-8601 strings and contract-defined numbers.
 
-### Bài tập 4 — Chọn kiểu `_id`
+### Exercise 4 — Choosing the `_id` Type
 
-Một đơn có mã hiển thị `ORD-2026-001` và cần chuyển đơn giữa dịch vụ. Nên dùng chuỗi đó hay ObjectId làm `_id`?
+An order has display code `ORD-2026-001` and needs to be referenced across services. Should you use that string or an ObjectId as `_id`?
 
-**Gợi ý:** Không có đáp án duy nhất. ObjectId cho ID nội bộ ổn định và tách biệt business rule; orderNumber có thể là unique business key. Nếu dùng orderNumber làm `_id`, phải xét khả năng đổi format, cấp số, uniqueness, tenant, sharding và tích hợp.
+**Hint:** There is no single answer. ObjectId provides a stable internal ID decoupled from business rules; `orderNumber` can be a unique business key. If using `orderNumber` as `_id`, evaluate format changes, generation rules, uniqueness, tenant scope, sharding, and integrations.
 
-### Bài tập 5 — Embed hay collection riêng?
+### Exercise 5 — Embed or Separate Collection?
 
-Một sản phẩm có 10 triệu lượt xem và mỗi lượt cần lưu timestamp để làm phân tích. Có nên nhét hết `views[]` vào document `products`?
+A product receives 10 million views and each view needs a timestamp stored for analytics. Should all `views[]` be placed inside the `products` document?
 
-**Gợi ý:** Không. Dùng collection sự kiện hoặc datastore phù hợp access pattern; giới hạn 16 MiB và hot document khiến embedding không giới hạn là thiết kế kém.
+**Hint:** No. Use an events collection or a datastore matching the access pattern; the 16 MiB limit and hot-document contention make unbounded embedding a poor design.
 
-### Bài tập 6 — Duy nhất theo tenant
+### Exercise 6 — Uniqueness Per Tenant
 
-Hai tenant được phép có cùng `orderNumber="001"`, nhưng trong một tenant không có hai đơn trùng. Index nên tạo thế nào?
+Two tenants are allowed to have the same `orderNumber="001"`, but within one tenant there cannot be two duplicate orders. How should the index be created?
 
-**Gợi ý:** Composite unique index trên `{tenantId:1, orderNumber:1}`; query và phân quyền cũng dùng tenant. Với sharding, kiểm tra điều kiện unique index phù hợp shard key.
+**Hint:** A composite unique index on `{tenantId: 1, orderNumber: 1}`; queries and authorization also filter by tenant. With sharding, verify that the unique index constraints align with the shard key.
 
-### Bài tập 7 — Bảo vệ cập nhật
+### Exercise 7 — Protecting Updates
 
-Hai worker cùng đọc `status=PENDING, version=1` rồi muốn chuyển sang hai trạng thái khác nhau. Tại sao update chỉ theo `_id` có thể sai?
+Two workers both read `status=PENDING, version=1` and want to transition to two different statuses. Why can updating by `_id` alone go wrong?
 
-**Gợi ý:** Worker thứ hai có thể ghi đè kết quả của worker thứ nhất. Đưa trạng thái mong đợi và `version` vào filter, dùng cập nhật nguyên tử và xử lý conflict theo nghiệp vụ.
+**Hint:** The second worker can overwrite the first worker's result. Include the expected status and `version` in the filter, use an atomic update, and handle conflicts according to business rules.
 
-## 13. Checklist ghi nhớ
+## 13. Memory Checklist
 
-- **Database → collection → document** là ba tầng lưu trữ của MongoDB. Collection chứa BSON document, không mặc định buộc mọi document có cùng schema.
-- **BSON không phải JSON thuần:** ObjectId, Date, Int64, Decimal128, Binary và embedded document cần Java mapping đúng kiểu.
-- **`_id` định danh document trong collection**, có index, là bất biến và có thể do driver sinh ObjectId; `_id` không bắt buộc là ObjectId.
-- **ObjectId khác String**, dù hai giá trị có thể in giống nhau. Cũng đừng dùng ObjectId như khóa bí mật hoặc timestamp nghiệp vụ có thứ tự tuyệt đối.
-- **Embed có giới hạn**, reference khi dữ liệu phát triển độc lập hoặc quá lớn. Một BSON document thông thường bị giới hạn **16 MiB**.
-- **Unique business key cần index riêng**: ví dụ `(tenantId, orderNumber)`. Kiểm tra trước rồi insert không chống race; sharding cần đánh giá quy tắc uniqueness.
-- **Java MongoClient/collection handle dùng lại được**, query dùng `Filters`/`Updates`, luôn kiểm tra tenant và dữ liệu đầu vào.
-- **Schema linh hoạt không thay thế validation**. Hãy thiết kế kiểu trường, index và quy tắc cập nhật trước khi mở các đường ghi.
+- **Database → collection → document** is MongoDB's three-tier storage hierarchy. Collections hold BSON documents and do not force every document to share a fixed schema by default.
+- **BSON is not plain JSON:** ObjectId, Date, Int64, Decimal128, Binary, and embedded documents require type-safe Java mapping.
+- **`_id` identifies a document within a collection**, is indexed, is immutable, and may have an ObjectId generated by the driver; `_id` does not have to be an ObjectId.
+- **ObjectId differs from String**, even when both print identically. Also do not treat ObjectId as a secret key or a strictly globally ordered business timestamp.
+- **Embed within limits**; reference when data grows independently or without bound. A standard BSON document is limited to **16 MiB**.
+- **Business unique keys need their own indexes**, such as `(tenantId, orderNumber)`. Checking before inserting does not prevent races; sharding requires evaluating uniqueness rules.
+- **Java `MongoClient`/collection handles are reusable**; build queries with `Filters`/`Updates`, and always validate tenant scope and input data.
+- **Flexible schemas do not replace validation.** Design field types, indexes, and update rules before opening write paths.
 
-**Kết luận:** Nắm chắc database, collection, BSON document và `_id` giúp ứng dụng Java chọn đúng cấu trúc, kiểu dữ liệu và cách truy vấn MongoDB. Đây là nền tảng để tiến tới mô hình document, index, giao dịch, consistency và scale mà không vướng lỗi sai kiểu ID, trường tăng vô hạn hay thiếu ràng buộc nghiệp vụ.
+**Conclusion:** Mastering databases, collections, BSON documents, and `_id` helps Java applications choose the right structure, data types, and query patterns in MongoDB. This is the foundation for advancing to document modeling, indexing, transactions, consistency, and scaling without stumbling over ID type mismatches, unbounded fields, or missing business constraints.

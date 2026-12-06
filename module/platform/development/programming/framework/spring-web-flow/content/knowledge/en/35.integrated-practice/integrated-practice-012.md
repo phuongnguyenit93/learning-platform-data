@@ -1,52 +1,52 @@
-# Đánh giá thiết kế bằng sơ đồ, hợp đồng dữ liệu và bằng chứng kiểm thử
+# Evaluating a Design Using Diagrams, Data Contracts, and Test Evidence
 
-Một thiết kế Spring Web Flow không được chứng minh chỉ bằng XML hợp lệ, một sơ đồ đẹp hoặc một bộ test toàn màu xanh. Cần chỉ ra rằng hành trình đáp ứng yêu cầu nghiệp vụ, dữ liệu đi qua các bước theo hợp đồng rõ ràng và kiểm thử thực sự quan sát được những điều thiết kế tuyên bố.
+A Spring Web Flow design is not proven merely by valid XML, a clean diagram, or an all-green test suite. You must show that the journey satisfies business requirements, data moves across steps under an explicit contract, and tests actually observe the guarantees the design claims.
 
-Trong chương **Thực hành tổng hợp** của module **SPRING_WEB_FLOW**, bài học này dùng một hành trình đăng ký chương trình học để đánh giá thiết kế qua ba loại tài liệu: sơ đồ điều phối, hợp đồng dữ liệu và bằng chứng kiểm thử. Các phần phải liên kết với nhau: mỗi invariant có nơi được thực thi, mỗi transition có điều kiện xác định và mỗi kết luận quan trọng có bằng chứng phù hợp.
+In the **Integrated Practice** chapter of the **SPRING_WEB_FLOW** module, this lesson uses a course registration journey to evaluate a design through three artifacts: orchestration diagrams, data contracts, and test evidence. The pieces must connect: every invariant has an enforcement point, every transition has explicit conditions, and every critical claim has matching evidence.
 
-Ví dụ là một thiết kế tham chiếu cho bài thực hành, không phải báo cáo đã chạy một ứng dụng cụ thể. Các mã yêu cầu, test và biểu mẫu bên dưới dùng để tổ chức việc đánh giá.
+The example serves as a reference design for this exercise rather than a test report from a live application. Requirement IDs, test IDs, and templates below exist to structure the evaluation.
 
-## 1. Bắt đầu bằng invariant, không bắt đầu bằng số lượng state
+## 1. Start with Invariants, Not State Counts
 
-### Bối cảnh bài thực hành
+### Exercise Context
 
-Người dùng đã đăng nhập mở một bản nháp đăng ký, chỉnh thông tin, kiểm tra điều kiện tham gia qua subflow, xem lại và xác nhận. Người dùng có thể quay lại sửa, hủy trước xác nhận hoặc tiếp tục từ bản nháp nếu execution không còn.
+An authenticated user opens a registration draft, edits information, checks eligibility via a subflow, reviews, and confirms. The user can go back to edit, cancel prior to confirmation, or resume from the draft if the execution is gone.
 
-Bản nháp được lưu bền vững; execution là trạng thái điều phối tạm thời. Một bản nháp chỉ được tạo một đăng ký hoàn tất theo quy tắc của bài tập.
+The draft is persisted durably; the execution is transient orchestration state. A single draft may produce at most one completed registration under the exercise rules.
 
-Các yêu cầu được đánh số để truy vết:
+Requirements are numbered for traceability:
 
-| Mã | Invariant cần bảo vệ | Ví dụ vi phạm |
+| ID | Invariant to Protect | Example Violation |
 | --- | --- | --- |
-| R1 | Chỉ chủ sở hữu hợp lệ được đọc và xác nhận bản nháp | Đổi `draftId` trên URL để mở bản nháp của người khác |
-| R2 | Dữ liệu sai không đi tiếp tới kiểm tra điều kiện hoặc xác nhận | Email sai nhưng vẫn tới review |
-| R3 | Kết quả kiểm tra điều kiện gắn với đúng phiên bản dữ liệu | Sửa bản nháp nhưng dùng lại token của phiên bản cũ |
-| R4 | Subflow trả outcome và output theo hợp đồng | Outcome bị từ chối nhưng parent vẫn sang review |
-| R5 | Xác nhận lặp cùng ý định không tạo đăng ký thứ hai | Double-click tạo hai bản ghi |
-| R6 | Chỉ báo hoàn tất khi đã có kết quả nghiệp vụ xác định | Timeout chưa rõ commit nhưng trang báo thành công |
-| R7 | Quay lại, hủy và hết execution có hành vi rõ ràng | Cancel cố bind dữ liệu lỗi rồi không thoát được |
-| R8 | Phiên và dữ liệu của các hành trình không bị dùng lẫn | Hai tab đọc nhầm form hoặc kết quả xác nhận |
+| R1 | Only the rightful owner may read and confirm a draft | Changing `draftId` in the URL opens someone else's draft |
+| R2 | Invalid input never proceeds to eligibility checks or confirmation | Invalid email still reaches review |
+| R3 | Eligibility check results belong to the exact data version | Editing the draft while reusing a token from an older version |
+| R4 | Subflow returns outcomes and outputs per contract | Outcome is rejected, yet parent still enters review |
+| R5 | Repeated confirmation for the same intent never creates a second registration | Double-clicking creates two records |
+| R6 | Completion is reported only after a definite business outcome | Timeout with unknown commit status shows a success page |
+| R7 | Back, cancel, and expired execution have clear behavior | Cancel tries to bind invalid fields and traps the user |
+| R8 | Sessions and data across journeys never leak or mix | Two tabs read the wrong form or confirmation result |
 
-Các invariant này thuộc thiết kế ứng dụng, không phải mọi dòng đều là hành vi Web Flow tự cung cấp. Người đánh giá cần xác định framework làm phần nào và service, database hoặc lớp tích hợp phải làm phần nào.
+These invariants belong to application design—not every line is provided automatically by Web Flow. Evaluators must identify what the framework handles versus what services, the database, or the integration layer must enforce.
 
-Một yêu cầu như “dùng `flowScope` đúng” còn quá chung. Hãy chuyển thành điều quan sát được: dữ liệu cần qua nhiều state vẫn còn khi quay lại, subflow không vô tình sửa form của cha và hai execution không dùng chung một mutable bean không phù hợp.
+A requirement like "use `flowScope` properly" is too vague. Translate it into observable criteria: data needed across states survives back navigation, a subflow does not accidentally mutate the parent's form, and two executions never share an unsafe mutable bean.
 
-## 2. Dùng sơ đồ trạng thái để đánh giá khả năng đi và về
+## 2. Using State Diagrams to Evaluate Forward and Backward Paths
 
-Sơ đồ cần dùng tên state và event có thể đối chiếu với cấu hình thật. Mỗi nút phải cho biết nó là bước tương tác, thao tác service, subflow hay điểm kết thúc.
+Diagrams must use state and event names traceable to real configuration. Each node must indicate whether it is an interactive step, service action, subflow, or terminal point.
 
 ```mermaid
 stateDiagram-v2
     [*] --> loadDraft
     loadDraft --> details: loaded
     loadDraft --> denied: missingOrDenied
-    details --> saveDraft: next, dữ liệu hợp lệ
+    details --> saveDraft: next, valid data
     details --> cancelled: cancel
     saveDraft --> checkEligibility: saved
     saveDraft --> conflict: stale
     checkEligibility --> prepareReview: verified
     prepareReview --> review: prepared
-    checkEligibility --> details: rejected hoặc cancelled
+    checkEligibility --> details: rejected or cancelled
     review --> details: edit
     review --> cancelled: cancel
     review --> confirmRegistration: confirm
@@ -64,139 +64,139 @@ stateDiagram-v2
     denied --> [*]
 ```
 
-Phân loại các state trong thiết kế tham chiếu:
+Classification of states in the reference design:
 
-| State | Vai trò |
+| State | Role |
 | --- | --- |
-| `loadDraft`, `saveDraft` | Action đọc/lưu bản nháp có kiểm tra quyền và phiên bản |
-| `details`, `review` | View-state nhận tương tác |
-| `checkEligibility` | Subflow kiểm tra điều kiện của bản nháp đã lưu |
-| `prepareReview` | Action kiểm tra output và chuẩn bị ý định xác nhận trước review |
-| `confirmRegistration`, `lookupResult` | Action gọi service xác nhận hoặc tra kết quả |
-| `conflict`, `recovery` | View-state cung cấp lựa chọn phục hồi có kiểm soát |
-| `completed`, `cancelled`, `denied` | End-state với ý nghĩa khác nhau |
+| `loadDraft`, `saveDraft` | Actions reading/saving the draft with permission and version checks |
+| `details`, `review` | Interactive `view-state`s |
+| `checkEligibility` | Subflow checking eligibility of the persisted draft |
+| `prepareReview` | Action checking outputs and preparing the confirmation intent before review |
+| `confirmRegistration`, `lookupResult` | Actions invoking confirmation or result-lookup services |
+| `conflict`, `recovery` | `view-state`s offering controlled recovery choices |
+| `completed`, `cancelled`, `denied` | `end-state`s with distinct semantics |
 
-Sơ đồ trên tập trung vào các nhánh nghiệp vụ và nhánh chưa biết kết quả xác nhận. Lỗi hạ tầng khi load/save/kiểm tra điều kiện vẫn cần chính sách riêng ở phần 8; không xem nhánh bị lược khỏi hình là nhánh được phép bỏ qua.
+The diagram focuses on business branches and uncertain confirmation outcomes. Infrastructure errors during load/save/eligibility checks still require their own policy in Section 8; never treat branches omitted from the diagram as safe to ignore.
 
-Khi đánh giá, kiểm tra:
+When evaluating, check:
 
-- Mọi state chính có thể đi tới từ start state không?
-- Có đường thoát hợp lý khỏi view-state phục hồi không?
-- Event từ người dùng có bị nhầm với outcome của action hoặc subflow không?
-- Một vòng quay lại có làm mất dữ liệu hoặc tạo tác dụng phụ ngoài ý định không?
-- Có đường nào tới `completed` mà không qua kết quả xác nhận hoặc tra cứu thành công không?
+- Are all primary states reachable from the start state?
+- Is there a sensible exit from every recovery `view-state`?
+- Are user events confused with action or subflow outcomes?
+- Does a back-navigation loop drop data or trigger unintended side effects?
+- Can any path reach `completed` without a successful confirmation or lookup outcome?
 
-Trong mô hình Web Flow, định nghĩa flow có một start state và các state mang hành vi khác nhau. Sơ đồ nên phản ánh cấu trúc đó thay vì chỉ liệt kê các trang. Xem [API FlowDefinition](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/definition/FlowDefinition.html).
+In Web Flow's model, a flow definition has one start state and states carrying distinct behaviors. Diagrams should reflect that structure rather than merely listing pages. See [FlowDefinition API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/definition/FlowDefinition.html).
 
-## 3. Bổ sung bảng transition để hình vẽ trở thành hợp đồng
+## 3. Adding a Transition Table So Diagrams Become Contracts
 
-Nhãn `next` hoặc `success` không đủ để giải thích điều kiện và dữ liệu. Bảng transition làm rõ phần hình vẽ khó biểu diễn.
+Labels like `next` or `success` cannot explain conditions and data on their own. A transition table clarifies what diagrams leave implicit.
 
-| Mã | Nguồn và tín hiệu | Điều kiện/hành động | Đích | Yêu cầu |
+| ID | Source & Signal | Condition / Action | Target | Requirement |
 | --- | --- | --- | --- | --- |
-| T01 | Khởi chạy với `draftId` | Service kiểm tra quyền đọc | `details` hoặc `denied` | R1 |
-| T02 | `details/next` | Bind field được phép, conversion và validation thành công | `saveDraft` | R2 |
-| T03 | `details/next` với dữ liệu sai | Hiển thị lỗi, không gọi bước lưu/kiểm tra điều kiện | Vẫn `details` | R2 |
-| T04 | `saveDraft/saved` | Nhận snapshot và version mới; vô hiệu kết quả kiểm tra cũ | `checkEligibility` | R3 |
-| T05 | `checkEligibility/verified` | Output token đúng bản nháp và version; chuẩn bị ý định xác nhận | `review` | R3, R4 |
-| T06 | `checkEligibility/rejected` hoặc `cancelled` | Không giữ token hợp lệ từ lần trước | `details` | R4 |
-| T07 | `review/edit` | Xóa trạng thái xác nhận tạm không còn hợp lệ | `details` | R3, R7 |
-| T08 | `review/confirm` | Không bind lại dữ liệu tùy ý từ review; service kiểm tra invariant | `confirmRegistration` | R1, R3, R5 |
-| T09 | `confirmRegistration/committed` | Có receipt hợp lệ | `completed` | R5, R6 |
-| T10 | Kết quả `stale` | Không ghi đè thay đổi của tab khác | `conflict` | R3, R8 |
-| T11 | Kết quả `verificationRequired` | Cần kiểm tra lại điều kiện cho dữ liệu hiện tại | `checkEligibility` | R3 |
-| T12 | Kết quả `unknown` | Giữ định danh ý định để tra cứu, không tự gửi lại vô điều kiện | `recovery` | R5, R6 |
-| T13 | `lookupResult/found` | Tra được receipt thuộc đúng chủ thể và ý định | `completed` | R1, R6 |
-| T14 | `lookupResult/definitelyNotCommitted` | Service xác nhận có thể thử lại; vẫn dùng cùng ý định thích hợp | `review` | R5, R6 |
-| T15 | Cancel trước xác nhận | Bỏ binding/validation không cần thiết; không tạo đăng ký | `cancelled` | R7 |
+| T01 | Start with `draftId` | Service checks read permission | `details` or `denied` | R1 |
+| T02 | `details/next` | Permitted fields bound, conversion and validation succeed | `saveDraft` | R2 |
+| T03 | `details/next` with invalid data | Display errors; skip save/eligibility steps | Stay in `details` | R2 |
+| T04 | `saveDraft/saved` | Receives new snapshot and version; invalidates stale check tokens | `checkEligibility` | R3 |
+| T05 | `checkEligibility/verified` | Output token matches draft and version; prepares confirm intent | `review` | R3, R4 |
+| T06 | `checkEligibility/rejected` or `cancelled` | Does not retain prior valid token | `details` | R4 |
+| T07 | `review/edit` | Clears stale transient confirmation state | `details` | R3, R7 |
+| T08 | `review/confirm` | Disallows arbitrary re-binding from review; service checks invariants | `confirmRegistration` | R1, R3, R5 |
+| T09 | `confirmRegistration/committed` | Valid receipt returned | `completed` | R5, R6 |
+| T10 | `stale` outcome | Never overwrites another tab's edits | `conflict` | R3, R8 |
+| T11 | `verificationRequired` outcome | Eligibility must be re-checked for current data | `checkEligibility` | R3 |
+| T12 | `unknown` outcome | Keeps intent ID for lookup; never retries blindly | `recovery` | R5, R6 |
+| T13 | `lookupResult/found` | Receipt located matching owner and intent | `completed` | R1, R6 |
+| T14 | `lookupResult/definitelyNotCommitted` | Confirmation service may retry using the same appropriate intent | `review` | R5, R6 |
+| T15 | Cancel before confirmation | Skips unnecessary binding/validation; creates no registration | `cancelled` | R7 |
 
-T03 thường là kết quả xử lý view/binding/validation ở lại state, không nhất thiết là một `<transition>` có nhãn riêng trong XML. Mã T dùng để truy vết hành vi, không buộc mỗi hàng tương ứng một phần tử XML.
+T03 is typically the result of view/binding/validation keeping execution in the same state rather than a separate labeled `<transition>` in XML. Transition IDs trace behavior rather than forcing a 1:1 mapping to XML elements.
 
-T14 cần được hiểu chặt chẽ: một lần lookup không thấy hàng chưa luôn chứng minh thao tác trước đó không thể commit muộn. Nếu kết quả còn pending hoặc chưa đối soát được, tiếp tục `recovery` thay vì kết luận thất bại và sinh yêu cầu mới.
+T14 must be interpreted strictly: a single lookup finding no row does not always prove the prior operation cannot still commit late. If the outcome is pending or unreconciled, stay in `recovery` rather than declaring failure and generating a fresh request.
 
-## 4. Dùng sơ đồ tương tác để kiểm tra quyền sở hữu công việc
+## 4. Using Sequence Diagrams to Verify Ownership of Work
 
-Sơ đồ trạng thái mô tả điều phối. Sơ đồ tương tác cho biết ai kiểm tra dữ liệu, ai commit và khi nào có thể báo hoàn tất.
+State diagrams describe orchestration. Sequence diagrams show who validates data, who commits, and when completion can be reported.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant F as Flow gốc
+    participant U as User
+    participant F as Root Flow
     participant D as DraftService
-    participant E as Eligibility subflow/service
+    participant E as Eligibility Subflow/Service
     participant C as ConfirmationService
     participant B as Database
-    U->>F: next với thông tin hợp lệ
+    U->>F: next with valid details
     F->>D: saveOwned(owner, draftId, expectedVersion, form)
-    D->>B: Lưu nếu version còn đúng
-    B-->>D: Snapshot version v mới
-    D-->>F: draftId, v và dữ liệu chuẩn
-    F->>E: Kiểm tra draftId, v
-    E-->>F: verified và eligibilityToken
-    F-->>U: Hiển thị review
+    D->>B: Save if version still matches
+    B-->>D: New snapshot version v
+    D-->>F: draftId, v, and canonical data
+    F->>E: Check draftId, v
+    E-->>F: verified and eligibilityToken
+    F-->>U: Render review
     U->>F: confirm
-    F->>C: Xác nhận ý định K cho draftId, v
-    C->>B: Kiểm tra invariant và ghi nguyên tử
-    B-->>C: Receipt R đã commit
+    F->>C: Confirm intent K for draftId, v
+    C->>B: Check invariants and write atomically
+    B-->>C: Committed receipt R
     C-->>F: committed, R
     F-->>U: completed
 ```
 
-Trong thiết kế này, form được lưu thành bản nháp có version **trước khi** kiểm tra điều kiện. Vì vậy, token và thao tác confirm cùng tham chiếu dữ liệu chuẩn đã lưu. Nếu kiểm tra một object form đang thay đổi trong bộ nhớ nhưng confirm lại đọc một bản nháp khác ở database, hợp đồng dữ liệu chưa khép kín.
+In this design, the form is saved into a versioned draft **before** eligibility checking. Consequently, the token and the confirmation command reference the same canonical persisted data. Checking a mutable in-memory form object while confirming against a different database draft leaves the data contract open.
 
-Các câu hỏi đánh giá quan trọng:
+Key evaluation questions:
 
-- Chủ thể được lấy từ phiên xác thực phía server hay từ một hidden input?
-- Quyền đọc và quyền xác nhận có được kiểm tra tại service không?
-- Review đang hiển thị snapshot nào, có cùng version với command confirm không?
-- Receipt chỉ được trả sau commit, hay service còn tham gia transaction bên ngoài chưa hoàn tất?
-- Nếu response mất sau commit, định danh nào giúp tra lại kết quả?
+- Is the actor taken from server-side authentication or from a hidden input?
+- Are both read and confirm permissions verified inside the service?
+- Which snapshot does review display, and does it share the exact version used by confirm?
+- Is the receipt returned only after commit, or does the service participate in an uncommitted outer transaction?
+- If the response drops after commit, which identifier enables looking up the outcome?
 
-Action của Web Flow đóng vai trò cầu nối gọi lớp service và trả event logic để flow quyết định đường đi. Không đưa việc chọn view vào service hoặc buộc controller tự nối các bước của hành trình. Xem [API Action](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/Action.html).
+Web Flow actions bridge to the service layer and return logical events so the flow decides navigation. Never put view selection into services or force controllers to stitch journey steps manually. See [Action API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/Action.html).
 
-## 5. Viết hợp đồng dữ liệu đủ để phát hiện sai scope và sai nguồn tin
+## 5. Writing Data Contracts Thorough Enough to Catch Scope and Trust Errors
 
-Mỗi trường quan trọng cần có kiểu, nguồn, chủ sở hữu, vòng đời, người được sửa và quy tắc khi dữ liệu thay đổi.
+Every critical field needs a type, source, owner, lifecycle, authorized mutators, and change-handling rule.
 
-| Dữ liệu | Nguồn và quyền sửa | Nơi giữ đề xuất | Điều phải kiểm chứng |
+| Data | Source & Write Rules | Suggested Location | What Must Be Verified |
 | --- | --- | --- | --- |
-| `draftId` | Input ngoài cung cấp định danh, service xác minh quyền | `flowScope` và bản nháp bền vững | Biết ID không đồng nghĩa có quyền |
-| `owner` | Ngữ cảnh xác thực phía server | Lấy khi gọi service | Không bind từ form |
-| `form.displayName`, `form.email` | Người dùng sửa tại details | `flowScope.form` | Chỉ field được cho phép mới được bind |
-| `draftVersion` | Snapshot do service trả về | `flowScope` | Không lấy version có thẩm quyền từ hidden field |
-| `eligibilityToken` | Service kiểm tra điều kiện phát hành | `flowScope` | Gắn owner, draft, version và hiệu lực; không bind từ trình duyệt |
-| `submissionId` | Server gắn với ý định xác nhận cụ thể | Có thể tìm lại bền vững | Giữ nguyên qua retry của cùng ý định |
-| `receiptId` | Service/database xác nhận kết quả | Output của flow và dữ liệu bền vững | Chỉ có khi kết quả xác định, có thể kiểm tra quyền khi tra lại |
-| Lỗi binding/validation | Hệ thống xử lý request | Theo cơ chế message/view của framework | Không giả làm dữ liệu nghiệp vụ đã lưu |
-| Danh sách gợi ý của màn hình | Service tra cứu | `viewScope` nếu chỉ cần trong view | Có thể tái tạo, không giữ quá vòng đời cần thiết |
+| `draftId` | External input supplies ID; service verifies ownership | `flowScope` and durable draft | Knowing an ID does not grant access |
+| `owner` | Server-side authentication context | Resolved on service calls | Never bound from forms |
+| `form.displayName`, `form.email` | Edited by user in `details` | `flowScope.form` | Only whitelisted fields may bind |
+| `draftVersion` | Snapshot returned by service | `flowScope` | Authoritative version never comes from hidden fields |
+| `eligibilityToken` | Issued by eligibility service | `flowScope` | Bound to owner, draft, version, and TTL; never browser-bound |
+| `submissionId` | Server-bound to a specific confirm intent | Durably queryable | Stable across retries of the same intent |
+| `receiptId` | Confirmed by service/database | Flow output and durable store | Exists only after definite outcome; checked on lookup |
+| Binding/validation errors | Request processing layer | Framework message/view mechanism | Never masquerades as saved business data |
+| Screen suggestion lists | Lookup service | `viewScope` if view-only | Reconstructible; never held past needed lifecycle |
 
-`RequestContext` cung cấp các scope và thông tin execution/event trong request Web Flow. Khi đánh giá, đối chiếu mỗi lần đọc/ghi với vòng đời scope thay vì chỉ nhìn tên biến. Xem [API RequestContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/RequestContext.html).
+`RequestContext` exposes scopes and execution/event metadata inside Web Flow requests. During evaluation, check every read/write against scope lifetimes instead of just reading variable names. See [RequestContext API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/RequestContext.html).
 
-### Những quy tắc cần nói rõ bằng văn bản
+### Rules to State Explicitly in Writing
 
-1. Form mutable của flow gốc không được tự động dùng như flow scope của subflow; truyền dữ liệu cần thiết bằng input/output có chủ đích.
-2. Một object truyền qua input có thể vẫn là cùng tham chiếu mutable nếu implementation không tạo bản sao. Hợp đồng tách biệt không được suy ra chỉ từ việc có hai scope.
-3. `conversationScope` phù hợp với dữ liệu cần chia sẻ trong cùng tương tác cha/con, nhưng không thay thế hợp đồng kiểu và không phải nơi mặc định cho mọi dữ liệu.
-4. Execution/session có thể hết hạn; dữ liệu cần phục hồi phải có nguồn bền vững ngoài các scope tạm.
-5. Không giữ service, servlet request hoặc object graph lớn không cần thiết trong form có thể được snapshot.
+1. The parent flow's mutable form must not automatically serve as the subflow's flow scope; pass required data via explicit inputs/outputs.
+2. An object passed via input may still share the same mutable reference unless copied. Isolation cannot be inferred merely from having two scopes.
+3. `conversationScope` suits data shared across one parent/child interaction, yet never replaces type contracts and is not the default bucket for everything.
+4. Executions and sessions can expire; recoverable data must have durable backing outside transient scopes.
+5. Never store services, servlet requests, or huge object graphs inside forms eligible for snapshotting.
 
-Nếu sửa form rồi lưu thành version mới, token kiểm tra điều kiện cũ không được tiếp tục dùng. Ý định xác nhận của phiên bản cũ cũng không được âm thầm đổi payload dưới cùng `submissionId`. Có thể tạo ý định mới phía server cho revision mới; ràng buộc “một đăng ký cho một bản nháp” vẫn bảo vệ ở tầng nghiệp vụ.
+If the user edits the form and saves a new version, old eligibility tokens must not remain usable. An older version's confirmation intent must also never silently swap payloads under the same `submissionId`. The server can issue a fresh intent for the new revision while the "one registration per draft" constraint still protects the business layer.
 
-## 6. Đánh giá subflow bằng input, outcome và output cụ thể
+## 6. Evaluating Subflows by Explicit Inputs, Outcomes, and Outputs
 
-Đối với subflow `eligibility`, hợp đồng tối thiểu của bài tập là:
+For the `eligibility` subflow, the minimum contract in this exercise is:
 
-| Thành phần | Hợp đồng |
+| Element | Contract |
 | --- | --- |
-| Input `draftId` | Chuỗi bắt buộc, định danh bản nháp |
-| Input `draftVersion` | Số nguyên phiên bản dữ liệu đã lưu |
-| Ngữ cảnh chủ thể | Xác minh qua server; không tin actor ID từ request |
-| Outcome `verified` | Có token gắn đúng bản nháp/version và chủ thể |
-| Outcome `rejected` | Không có token hợp lệ; parent không được tới review |
-| Outcome `cancelled` | Chỉ hủy bước kiểm tra; parent trở về details theo thiết kế |
-| Lỗi hạ tầng | Không được đổi thành `verified` hoặc kết quả từ chối nghiệp vụ giả |
+| Input `draftId` | Required string identifying the draft |
+| Input `draftVersion` | Integer version of the persisted data |
+| Actor context | Server-verified; never trust a request-supplied actor ID |
+| Outcome `verified` | Includes a token bound to the exact draft/version and actor |
+| Outcome `rejected` | No valid token; parent must not reach review |
+| Outcome `cancelled` | Cancels only the check step; parent returns to `details` per design |
+| Infrastructure failure | Never mapped to `verified` or a fake business rejection |
 
-Trích đoạn XML minh họa điểm nối ở flow gốc:
+XML excerpt illustrating the parent flow wiring:
 
 ```xml
 <subflow-state id="checkEligibility" subflow="eligibility">
@@ -210,15 +210,15 @@ Trích đoạn XML minh họa điểm nối ở flow gốc:
 </subflow-state>
 ```
 
-State `prepareReview` trong sơ đồ kiểm tra output theo hợp đồng, chuẩn bị ý định xác nhận rồi mới vào view `review`. Outcome `verified` nhưng thiếu token hợp lệ là lỗi hợp đồng cần xử lý, không được tự coi là đã chuẩn bị review thành công. Khi thay đổi các bước này trong implementation, cập nhật sơ đồ và bảng transition tương ứng.
+The `prepareReview` state in the diagram verifies the contract output and prepares the confirmation intent before entering `review`. A `verified` outcome lacking a valid token is a contract violation that must be handled rather than treated as review preparation succeeding. Whenever you alter these steps in code, update the diagram and transition table together.
 
-Tại flow con, khai báo input và output theo outcome, ví dụ các trích đoạn:
+In the child flow, declare inputs and outputs per outcome, for example:
 
 ```xml
 <input name="draftId" type="java.lang.String" required="true"/>
 <input name="draftVersion" type="java.lang.Long" required="true"/>
 
-<!-- Các state của subflow thực hiện kiểm tra và đặt token khi hợp lệ. -->
+<!-- Subflow states perform checks and set the token when valid. -->
 
 <end-state id="verified">
     <output name="eligibilityToken" value="flowScope.eligibilityToken"/>
@@ -228,13 +228,13 @@ Tại flow con, khai báo input và output theo outcome, ví dụ các trích đ
 <end-state id="cancelled"/>
 ```
 
-Đây là trích đoạn hợp đồng, không phải file flow hoàn chỉnh. Cần vô hiệu token cũ trước lần kiểm tra mới và trên các đường edit/rejected/cancelled thích hợp. Output bị thiếu không có nghĩa một giá trị cũ ở parent tự động bị xóa.
+This is a contract excerpt, not a complete flow file. Invalidate old tokens before re-checking and along appropriate edit/rejected/cancelled paths. An omitted output does not automatically clear an older value held in the parent.
 
-Ở mức runtime, một flow kết thúc có outcome ID và output riêng. Test cần kiểm tra cả hai nếu output quyết định bước tiếp theo, thay vì chỉ kiểm tra end-state đã được gọi. Xem [API FlowExecutionOutcome](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionOutcome.html).
+At runtime, a finished flow carries an outcome ID and separate outputs. Tests must assert both when outputs drive subsequent steps rather than only asserting which end-state was reached. See [FlowExecutionOutcome API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionOutcome.html).
 
-## 7. Kiểm tra binding và validation tại đúng ranh giới
+## 7. Verifying Binding and Validation at the Right Boundaries
 
-Trích đoạn MVC view-state minh họa field được phép:
+MVC `view-state` excerpt illustrating allowed fields:
 
 ```xml
 <view-state id="details" model="form">
@@ -258,23 +258,23 @@ Trích đoạn MVC view-state minh họa field được phép:
 </view-state>
 ```
 
-Binder tường minh giới hạn các property được bind ở view. Web Flow hỗ trợ validation model và tắt binding/validation theo transition khi phù hợp. Xem phần [Binding và Validation trong hướng dẫn Web Flow](https://docs.spring.io/spring-webflow/docs/current/reference/).
+An explicit binder restricts which properties bind at the view. Web Flow supports model validation and disabling binding/validation per transition where appropriate. See [Binding and Validation in the Web Flow Guide](https://docs.spring.io/spring-webflow/docs/current/reference/).
 
-`validate="false"` ở review chỉ hợp lý khi review không nhận chỉnh sửa và dữ liệu đã được kiểm tra, lưu đúng ở bước trước. Nó không cho phép bỏ kiểm tra quyền, version, điều kiện tham gia hoặc idempotency tại service confirm.
+Setting `validate="false"` on `review` makes sense only when `review` accepts no edits and data was already validated and persisted in the preceding step. It never excuses skipping permission, version, eligibility, or idempotency checks inside the confirmation service.
 
-Các phép thử cần phân biệt:
+Tests must distinguish:
 
-- Chuỗi không chuyển được sang kiểu đích: lỗi conversion.
-- Giá trị đúng kiểu nhưng vi phạm quy tắc form: lỗi validation.
-- Giá trị form hợp lệ nhưng dữ liệu đã đổi ở tab khác: xung đột version.
-- Dữ liệu hiện tại không đủ điều kiện nghiệp vụ: kết quả service kiểm tra điều kiện.
-- Thêm field `ownerId`, `draftVersion` hoặc `eligibilityToken` vào request: không được thay dữ liệu có thẩm quyền phía server.
+- String cannot convert to target type: conversion error.
+- Value has valid type but breaks form rules: validation error.
+- Form values valid, yet record changed in another tab: version conflict.
+- Current data fails business eligibility: eligibility service outcome.
+- Extra `ownerId`, `draftVersion`, or `eligibilityToken` injected in request: must never replace authoritative server values.
 
-Một test Cancel nên bắt đầu với dữ liệu form không hợp lệ để chứng minh đường thoát thật sự không bị validation chặn. Một test confirm phải xác nhận service được gọi với dữ liệu chuẩn đã lưu, không phải các hidden field do client tự sửa.
+A Cancel test should start with invalid form values to prove the exit path is genuinely unblocked by validation. A confirm test must assert the service receives the canonical persisted data rather than client-tampered hidden fields.
 
-## 8. Xác định hợp đồng service, tác dụng phụ và lỗi chưa biết kết quả
+## 8. Defining Service Contracts, Side Effects, and Unknown Outcomes
 
-Ví dụ hợp đồng Java ở mức thiết kế ứng dụng:
+Application-design-level Java contract example:
 
 ```java
 public record ConfirmationCommand(
@@ -295,102 +295,102 @@ public record ConfirmationResult(
         String receiptId) {}
 ```
 
-Các kiểu trên mô tả giao thức của ví dụ, không phải lớp có sẵn trong Spring Web Flow. Chúng chưa tự cưỡng chế invariant; implementation nên dùng factory hoặc kiểu kết quả chặt hơn để ngăn các tổ hợp không hợp lệ.
+These types describe the example's protocol, not built-in Spring Web Flow classes. They do not enforce invariants by themselves; implementations should use factories or stricter result types to prevent invalid combinations.
 
-| Kết quả | Dữ liệu bắt buộc | Hành vi của flow |
+| Outcome | Required Data | Flow Behavior |
 | --- | --- | --- |
-| `COMMITTED` | Receipt thuộc đúng chủ thể/ý định | Tới completed hoặc trả kết quả đã có |
-| `STALE_DRAFT` | Thông tin lỗi đủ để tải lại phù hợp | Tới conflict, không ghi đè dữ liệu mới |
-| `VERIFICATION_REQUIRED` | Lý do kiểm tra lại có thể hiển thị | Chạy lại bước kiểm tra điều kiện |
-| `UNKNOWN` | Định danh ý định để đối soát | Tới recovery, không báo thành công/thất bại nghiệp vụ giả |
+| `COMMITTED` | Receipt belonging to the right owner/intent | Moves to `completed` or returns existing result |
+| `STALE_DRAFT` | Error info sufficient for safe reload | Moves to `conflict` without overwriting newer data |
+| `VERIFICATION_REQUIRED` | Displayable reason for re-verification | Re-runs eligibility step |
+| `UNKNOWN` | Intent identifier for reconciliation | Moves to `recovery` without faking success or business failure |
 
-Service confirm cần làm rõ:
+The confirmation service must enforce:
 
-1. Chủ thể được xác thực và có quyền với bản nháp.
-2. Với ý định đã hoàn tất hợp lệ, trả lại receipt cũ theo hợp đồng replay.
-3. Với ý định mới, kiểm tra version, trạng thái bản nháp và token điều kiện còn đúng.
-4. Ghi dữ liệu với transaction và ràng buộc duy nhất đủ bảo vệ nhiều request/instance.
-5. Không tạo đăng ký thứ hai cho cùng bản nháp nếu quy tắc bài tập chỉ cho phép một.
-6. Khi cùng key được dùng cho payload/version khác, báo xung đột theo hợp đồng.
+1. Actor is authenticated and authorized for the draft.
+2. For an already-completed valid intent, return the prior receipt per replay contract.
+3. For a new intent, verify version, draft status, and valid eligibility token.
+4. Write data with transactions and unique constraints strong enough across concurrent requests/instances.
+5. Never create a second registration for the same draft if exercise rules allow only one.
+6. When the same key is reused with a different payload/version, report a conflict per contract.
 
-Replay của kết quả đã commit cần được xét khác với một yêu cầu mới có token hết hạn. Nếu luôn kiểm tra version/token trước khi tìm receipt cũ, lần retry sau thành công có thể bị từ chối dù kết quả đã tồn tại. Vẫn phải kiểm tra quyền truy cập receipt ở mọi đường.
+Replays of an already-committed outcome must be handled differently from a fresh request carrying an expired token. Always checking version/token before looking up an existing receipt can cause a retry after a successful commit to fail even though the result exists. Keep enforcing read authorization on every receipt lookup path.
 
-### Phân biệt lỗi theo giai đoạn
+### Distinguishing Errors by Phase
 
-| Giai đoạn | Điều đã biết | Chính sách cần thiết |
+| Phase | What Is Known | Required Policy |
 | --- | --- | --- |
-| Load bản nháp thất bại do hạ tầng | Chưa đủ dữ liệu để chỉnh | Cho thử tải lại hoặc thoát, không giả thành bản nháp rỗng |
-| Lưu bản nháp rollback | Bản sửa chưa được commit | Giữ dữ liệu nhập phù hợp, giải thích và cho thử lại |
-| Kiểm tra điều kiện không truy cập được | Chưa có kết luận hợp lệ | Giữ nhánh lỗi kỹ thuật riêng, không coi là verified |
-| Confirm thất bại chắc chắn trước commit | Chưa tạo đăng ký | Thử lại theo hợp đồng với cùng ý định nếu còn hợp lệ |
-| Không biết confirm đã commit chưa | Kết quả chưa xác định | Tra cứu/đối soát, không sinh ý định mới vô điều kiện |
-| Mất execution sau commit | Flow tạm mất nhưng nghiệp vụ có thể đã xong | Tra kết quả bằng định danh bền vững và quyền sở hữu |
+| Draft load fails due to infrastructure | Insufficient data to edit | Allow reload retry or exit; never fake an empty draft |
+| Draft save rolls back | Edits were not committed | Retain valid input safely, explain, and allow retry |
+| Eligibility service unreachable | No valid conclusion yet | Keep dedicated technical error path; never treat as `verified` |
+| Confirm fails definitively before commit | No registration created | Retry per contract with the same intent if still valid |
+| Uncertain whether confirm committed | Outcome undetermined | Query/reconcile; never blindly issue a new intent |
+| Execution lost after commit | Transient flow lost, yet business op may have succeeded | Look up outcome by durable ID and ownership |
 
-Repository Web Flow quản lý lưu, phục hồi và khóa execution. Hợp đồng đó không chứng minh transaction nghiệp vụ chỉ commit một lần; cần bằng chứng riêng ở service/database. Xem [API FlowExecutionRepository](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html).
+The Web Flow repository manages saving, restoring, and locking executions. That contract does not prove business transactions commit at most once; separate proof is required at the service/database layer. See [FlowExecutionRepository API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html).
 
-## 9. Chọn đúng tầng kiểm thử cho từng tuyên bố
+## 9. Picking the Right Test Layer for Every Claim
 
-| Tầng | Chứng minh tốt điều gì? | Chưa chứng minh được điều gì? |
+| Layer | What It Proves Well | What It Does Not Prove |
 | --- | --- | --- |
-| Unit test validator/action | Quy tắc cục bộ, ánh xạ kết quả thành event | Registry, request thật hoặc commit database |
-| Flow execution test với stub | State, transition, subflow contract và scope theo kịch bản | MVC mapping, filter, snapshot thực tế hoặc JavaScript |
-| MVC/Web Flow integration test | Request, event, binding, validation, session và adapter được nối đúng | Giao diện động trên browser nếu chưa chạy client thật |
-| Service/database integration test | Constraint, transaction, version và idempotency | Màn hình hoặc browser gửi đúng request |
-| Browser test | Nút bấm, DOM, Ajax và hành trình người dùng | Mọi lịch cạnh tranh hoặc mọi invariant service |
+| Validator/action unit tests | Local rules, mapping outcomes to events | Registry wiring, real HTTP requests, or database commits |
+| Flow execution tests with stubs | States, transitions, subflow contracts, and scripted scopes | MVC mappings, filters, real snapshots, or JavaScript |
+| MVC/Web Flow integration tests | Requests, events, binding, validation, session, and adapters wired properly | Dynamic browser UI unless a real client runs |
+| Service/database integration tests | Constraints, transactions, versions, and idempotency | Screens or browsers sending the right requests |
+| Browser tests | Buttons, DOM, Ajax, and user journeys | Every concurrency schedule or every service invariant |
 
-`AbstractXmlFlowExecutionTests` hỗ trợ dựng flow từ XML và đăng ký các phụ thuộc cần thiết. Nếu flow có inheritance, cần nạp model cha tương ứng; test chỉ nạp flow con không đại diện đủ định nghĩa. Xem [API AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
+`AbstractXmlFlowExecutionTests` supports building flows from XML and registering dependencies. If a flow uses inheritance, load parent models accordingly; loading only a child flow omits part of the definition. See [AbstractXmlFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
 
-`AbstractFlowExecutionTests` cung cấp các thao tác start/resume, đặt state và assertion về state/outcome. Khi đánh giá bằng chứng khởi tạo, ưu tiên đường start thật; việc ép state có thể bỏ qua chính action hoặc input mapping cần kiểm tra. Xem [API AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html).
+`AbstractFlowExecutionTests` provides start/resume operations, state forcing, and state/outcome assertions. When verifying startup evidence, prefer real start paths; forcing a state skips the very `on-start` actions or input mappings you need to test. See [AbstractFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html).
 
-Đối với tầng MVC, `MockMvc` gọi qua DispatcherServlet với Servlet API giả lập. Context test vẫn phải chứa runtime Web Flow cần thiết, thay vì chỉ khởi tạo một controller rồi giả định đã kiểm tra toàn bộ hành trình. Xem [tổng quan MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc/overview.html).
+At the MVC layer, `MockMvc` dispatches through `DispatcherServlet` with mocked Servlet APIs. Test contexts must still include the real Web Flow runtime rather than instantiating a lone controller and assuming the entire journey was tested. See [MockMvc Overview](https://docs.spring.io/spring-framework/reference/testing/mockmvc/overview.html).
 
-### Danh mục bằng chứng tối thiểu cho bài tập
+### Minimum Evidence Catalog for the Exercise
 
-| Test | Tình huống | Assertion quan trọng | Yêu cầu |
+| Test | Scenario | Key Assertion | Requirement |
 | --- | --- | --- | --- |
-| E01 | Mở bản nháp của chủ thể khác | Không lộ dữ liệu, không gọi confirm, không ghi đăng ký | R1 |
-| E02 | Next với email sai | Còn details, có lỗi trường, không chạy save/eligibility | R2 |
-| E03 | Subflow verified | Input đúng draft/version; output token được parent nhận; tới review | R3, R4 |
-| E04 | Subflow rejected hoặc cancelled sau lần verified trước | Không dùng token cũ, quay đúng state, không confirm | R3, R4 |
-| E05 | Review edit rồi lưu sửa đổi | Version mới, token cũ bị loại, phải kiểm tra lại | R3, R7 |
-| E06 | Confirm lặp tuần tự | Cùng receipt; một đăng ký sau commit | R5 |
-| E07 | Hai confirm đồng thời | Thu kết quả cả hai; không có đăng ký trùng | R5, R8 |
-| E08 | Mất phản hồi sau commit | Lookup/retry nhận đúng receipt đã tồn tại | R5, R6 |
-| E09 | Cancel với form sai | Kết thúc cancelled, không bị validation chặn, không ghi đăng ký | R7 |
-| E10 | Hai tab cùng sửa version cũ | Bản mới không bị ghi đè; tab sau nhận conflict | R3, R8 |
-| E11 | Session/execution hết hạn | Phản hồi đúng chính sách; bản nháp/kết quả vẫn tra được khi có quyền | R6, R7 |
-| E12 | Request sửa field nội bộ | Owner/version/token phía server không bị request thay thế | R1, R3 |
+| E01 | Open another user's draft | Zero data leaked, confirm not called, zero registrations written | R1 |
+| E02 | `next` with invalid email | Stays in `details`, field error present, save/eligibility skipped | R2 |
+| E03 | Subflow `verified` | Exact draft/version passed; parent receives output token; reaches `review` | R3, R4 |
+| E04 | Subflow `rejected` or `cancelled` after prior `verified` | Old token discarded, returns to expected state, no confirm | R3, R4 |
+| E05 | `review` then `edit` and save changes | Version increments, stale token cleared, re-verification required | R3, R7 |
+| E06 | Sequential duplicate confirms | Same receipt returned; single registration after commit | R5 |
+| E07 | Two concurrent confirms | Outcomes collected for both; zero duplicate registrations | R5, R8 |
+| E08 | Response lost after commit | Lookup/retry retrieves the existing receipt | R5, R6 |
+| E09 | Cancel with invalid form | Ends in `cancelled`, unblocked by validation, zero registrations written | R7 |
+| E10 | Two tabs editing old version | Newer data not overwritten; second tab sees `conflict` | R3, R8 |
+| E11 | Session/execution expired | Response follows policy; draft/result still accessible when authorized | R6, R7 |
+| E12 | Request injects internal fields | Server-side owner/version/token unaffected by request | R1, R3 |
 
-Đây là danh mục cần hiện thực, chưa phải danh sách test đã PASS. Trong hồ sơ thật, mỗi test phải dẫn tới tên test và kết quả chạy cụ thể.
+This is an implementation checklist, not a list of already-passing tests. In a real dossier, each entry must link to a concrete test name and execution run.
 
-## 10. Bằng chứng kiểm thử phải có đầu vào, assertion và nguồn gốc
+## 10. Test Evidence Requires Inputs, Assertions, and Provenance
 
-Một bằng chứng đủ để người khác đánh giá cần tối thiểu:
+Evidence sufficient for peer review requires at minimum:
 
-- Phiên bản mã nguồn và cấu hình đã chạy.
-- Fixture và điều kiện ban đầu.
-- Đường gọi đi qua những tầng nào, tầng nào được stub/mock.
-- Chuỗi event/request hoặc lịch cạnh tranh đã dùng.
-- Assertion kiểm tra state, dữ liệu hoặc kết quả bền vững nào.
-- Kết quả chạy và artifact có thể truy lại.
-- Giới hạn của kết luận.
+- Source revision and configuration executed.
+- Fixtures and initial conditions.
+- Which layers the call traversed and which layers were stubbed/mocked.
+- Event/request sequence or concurrency schedule exercised.
+- Which states, data, or durable outcomes were asserted.
+- Execution outcome and traceable artifact.
+- Limitations of the conclusion.
 
-### 10.1. Ví dụ đặc tả test E05 trước khi hiện thực
+### 10.1. Example Specification for Test E05 Before Implementation
 
 ```gherkin
-Given bản nháp D thuộc người dùng U ở version 7
-And lần kiểm tra điều kiện cho D/version 7 đã trả token T7
-And flow đang ở review
-When người dùng chọn edit
-And sửa email rồi lưu thành version 8
-Then token T7 không được dùng cho lần xác nhận version 8
-And subflow được gọi với D/version 8
-And service confirm chưa được gọi trước kết quả verified mới
+Given draft D owned by user U is at version 7
+And eligibility check for D/version 7 returned token T7
+And flow is currently at review
+When user selects edit
+And modifies email and saves version 8
+Then token T7 is not used for confirming version 8
+And subflow is invoked with D/version 8
+And confirmation service is not called before a new verified outcome
 ```
 
-Đặc tả này làm rõ dữ liệu và ranh giới cần quan sát. Nó chưa phải bằng chứng thực thi. Nếu test chỉ tự gán `draftVersion=8` rồi assert một biến bằng `null`, nó chưa kiểm tra đường edit, lưu bản nháp hoặc mapping subflow thật.
+This spec clarifies the data and boundaries to observe. It is not execution evidence yet. If a test merely sets `draftVersion=8` manually and asserts a variable is `null`, it has not tested the edit path, draft saving, or real subflow mapping.
 
-### 10.2. Ví dụ hồ sơ bằng chứng chưa chạy
+### 10.2. Example Unrun Evidence Record
 
 ```yaml
 evidenceId: E05
@@ -415,114 +415,114 @@ limitations:
   - doesNotProveBrowserBinding
 ```
 
-Đây là biểu mẫu hồ sơ của bài thực hành, không phải cấu hình Web Flow hoặc kết quả được tạo sẵn. Chỉ đổi `NOT_RUN` thành trạng thái thành công sau một lần chạy thật có thể truy lại.
+This is a practice dossier template, not a Web Flow configuration or pre-generated test result. Change `NOT_RUN` to a passing status only after an actual, traceable run.
 
-### 10.3. Với dữ liệu bền vững, phải kiểm tra đúng ranh giới transaction
+### 10.3. For Durable Data, Assert Across the Real Transaction Boundary
 
-Một assertion `verify(save, times(1))` chỉ đếm lời gọi mock. Một assertion đọc entity còn trong persistence context cũng chưa chắc đã buộc SQL và constraint chạy.
+A `verify(save, times(1))` assertion only counts mock invocations. Reading an entity still inside the same persistence context may not even force SQL and constraints to execute.
 
-Khi tuyên bố không ghi lặp sau commit, test phải thực hiện transaction thích hợp rồi truy vấn kết quả đã commit. Với ORM, cần flush khi mục tiêu đòi hỏi kiểm tra SQL/constraint; flush không đồng nghĩa commit. Transaction test của Spring thường rollback mặc định và gắn với thread hiện tại, nên worker thread không tự tham gia transaction test bên ngoài. Xem [transaction trong Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
+When claiming no duplicate writes after commit, tests must execute real transactions and query committed results. With ORMs, flush when checking SQL/constraints—remembering flush is not commit. Spring test transactions roll back by default and bind to the calling thread, so worker threads do not automatically join an outer test transaction. See [Transaction Management in Spring TestContext](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html).
 
-Với E07, lấy kết quả hoặc exception của mọi worker trước khi kết luận. Nếu chỉ thấy một hàng nhưng worker thứ hai lỗi ngoài hợp đồng, test chưa đạt yêu cầu. Một barrier ở đầu lời gọi giúp tạo cạnh tranh nhưng chưa chứng minh mọi lịch liên node; ghi giới hạn đó trong bằng chứng.
+For E07, collect results or exceptions from every worker before concluding. Seeing a single row while the second worker crashed unexpectedly does not pass the test. A barrier at entry creates concurrency, yet still does not prove every cross-node schedule; document that limitation in your evidence.
 
-## 11. Đánh giá tính nhất quán và ghi nhận phát hiện có thể sửa
+## 11. Evaluating Consistency and Logging Actionable Findings
 
-### 11.1. Đối chiếu theo chuỗi truy vết
-
-```text
-R3: token phải đúng phiên bản
-  -> sơ đồ: edit quay lại details, save trước eligibility
-  -> dữ liệu: token gắn draftId/version; version do service cấp
-  -> cấu hình: edit xóa token, parent map input/output rõ ràng
-  -> service: confirm kiểm tra token và version thực tế
-  -> E03/E04/E05/E10/E12: kiểm tra đường hợp lệ và đường phá invariant
-  -> artifact kết quả: chỉ bổ sung sau khi chạy thật
-```
-
-Nếu một mắt xích không tồn tại, ghi rõ phần còn thiếu. Ví dụ, có service kiểm tra version nhưng sơ đồ không có đường conflict thì thiết kế điều phối chưa hoàn chỉnh. Ngược lại, có state conflict nhưng service không phát hiện stale data thì hình vẽ chưa được hiện thực.
-
-Một tỷ lệ bao phủ có ích cho bài tập:
+### 11.1. Cross-Checking Along Traceability Chains
 
 ```text
-Bao phủ yêu cầu có bằng chứng
-  = số yêu cầu có test phù hợp đã PASS và artifact truy lại được
-    / tổng số yêu cầu cần nghiệm thu
+R3: token must match exact version
+  -> diagram: edit returns to details, save precedes eligibility
+  -> data: token bound to draftId/version; version issued by service
+  -> config: edit clears token, parent maps input/output explicitly
+  -> service: confirm verifies token and live version
+  -> E03/E04/E05/E10/E12: test valid path and invariant-breaking paths
+  -> result artifact: attach only after real execution
 ```
 
-Đừng tính một test stub làm bằng chứng commit thật hoặc dùng cùng một happy path để đánh dấu mọi yêu cầu. Transition coverage có thể bổ sung việc đánh giá, nhưng không thay thế kiểm tra dữ liệu, quyền và tác dụng phụ.
+If any link is missing, document the gap explicitly. For instance, if the service checks versions while the diagram lacks a conflict path, orchestration design is incomplete. Conversely, having a `conflict` state while the service never detects stale data means the diagram was never implemented.
 
-### 11.2. Mẫu ghi phát hiện
+A helpful coverage ratio for the exercise:
 
-Một phát hiện nên có trigger, hành vi sai, invariant bị ảnh hưởng, bằng chứng và hướng sửa có thể kiểm chứng.
+```text
+Evidence-backed requirement coverage
+  = count of requirements with appropriate PASSing tests and traceable artifacts
+    / total requirements in scope
+```
 
-Ví dụ:
+Never count a stubbed test as proof of real database commits, nor reuse one happy path to tick off every requirement. Transition coverage complements evaluation, yet never replaces verifying data, permissions, and side effects.
 
-> Khi người dùng chọn edit sau một lần verified rồi lưu thành version mới, parent vẫn giữ token của version cũ. Điều này vi phạm R3 nếu confirm không đối chiếu token với version hiện tại. Bổ sung việc loại token trên đường edit/lưu revision và kiểm tra tại service; dùng E05 cùng E12 để chứng minh.
+### 11.2. Template for Writing Findings
 
-Tránh chỉ ghi “scope sai” hoặc “cần thêm test”. Những nhận xét đó không nói rõ điều kiện gây lỗi và kết quả nào chứng minh bản sửa.
+Each finding should state its trigger, faulty behavior, violated invariant, evidence, and verifiable fix.
 
-### 11.3. Thang điểm tham khảo
+Example:
 
-| Hạng mục | Trọng số |
+> When the user clicks `edit` after a `verified` check and saves a new version, the parent retains the stale version's token. This violates R3 if confirm fails to validate the token against the live version. Add token clearing on the edit/revision-save path and enforce it in the service; verify using E05 and E12.
+
+Avoid vague comments like "wrong scope" or "needs more tests". Those remarks fail to state the failure trigger or what outcome proves the fix.
+
+### 11.3. Reference Scoring Rubric
+
+| Category | Weight |
 | --- | --- |
-| Sơ đồ và bảng transition nhất quán, có đường đi và phục hồi | 20 |
-| Hợp đồng dữ liệu, quyền sở hữu, version và vòng đời rõ ràng | 20 |
-| Binding, validation và scope phù hợp | 15 |
-| Subflow/service có input, output, outcome và invariant cụ thể | 15 |
-| Bằng chứng kiểm thử đúng tầng, có thể chạy lại và truy vết | 20 |
-| Chính sách phiên, lỗi chưa biết kết quả và vận hành | 10 |
+| Consistent diagram and transition table with forward and recovery paths | 20 |
+| Clear data contract, ownership, versioning, and lifecycle | 20 |
+| Appropriate binding, validation, and scoping | 15 |
+| Subflow/service with explicit inputs, outputs, outcomes, and invariants | 15 |
+| Layer-appropriate, repeatable, traceable test evidence | 20 |
+| Session policies, unknown outcomes, and operational readiness | 10 |
 
-Với mỗi hạng mục, chấm mức 0–3:
+Score each category from 0 to 3:
 
-- **0:** chưa có hoặc mâu thuẫn nghiêm trọng.
-- **1:** đã mô tả nhưng thiếu hiện thực hoặc bằng chứng phù hợp.
-- **2:** có hiện thực và bằng chứng cho phần chính, còn giới hạn được ghi rõ.
-- **3:** nhất quán, có bằng chứng cho nhánh hợp lệ và nhánh lỗi quan trọng, có thể tái chạy.
+- **0:** missing or severely contradictory.
+- **1:** described, yet missing implementation or matching evidence.
+- **2:** implemented and evidenced for core paths, with limitations clearly noted.
+- **3:** consistent, evidenced across both valid and key failure paths, and repeatable.
 
-Điểm quy đổi của một hạng mục bằng `trọng số × mức / 3`. Đây là rubric tham khảo cho bài học, không phải tiêu chuẩn của Spring.
+Weighted score per category equals `weight × level / 3`. This is an illustrative lesson rubric, not an official Spring standard.
 
-Không dùng tổng điểm để bù cho một invariant cốt lõi chưa được đáp ứng. Nếu còn đường đọc bản nháp của người khác, xác nhận lặp tạo hai đăng ký hoặc báo completed khi kết quả chưa biết, phải xử lý hoặc thu hẹp phạm vi tuyên bố trước khi coi thiết kế đạt yêu cầu.
+Never let a high total score mask an unfulfilled core invariant. If another user's draft can still be read, duplicate confirms create two registrations, or `completed` is shown while outcome is unknown, fix the flaw or narrow your claims before marking the design acceptable.
 
-## 12. Bài thực hành đánh giá và sản phẩm bàn giao
+## 12. Evaluation Practice and Deliverables
 
-### Đề bài
+### Problem Statement
 
-Đánh giá một thiết kế flow đăng ký có các thiếu sót ban đầu:
+Evaluate a registration flow design containing these initial flaws:
 
 ```text
-- Sơ đồ chỉ có details -> review -> done.
-- Review cho bind mọi property của form.
-- Subflow trả verified nhưng chưa mô tả output.
-- Token được giữ lại khi người dùng quay về sửa dữ liệu.
-- Confirm sinh submissionId mới mỗi lần gọi.
-- Bộ test ép current state sang review rồi chỉ kiểm tra outcome completed.
-- Khi request timeout, controller tự gửi lại confirm.
+- Diagram only shows details -> review -> done.
+- Review allows binding all form properties.
+- Subflow returns verified without specifying outputs.
+- Token is preserved when the user goes back to edit data.
+- Confirm generates a new submissionId on every call.
+- Test suite forces current state to review and checks only outcome completed.
+- When a request times out, the controller automatically retries confirm.
 ```
 
-Đây là dữ kiện giả định của bài tập. Không suy ra một ứng dụng thật có các lỗi đó chỉ vì dùng cùng tên state hoặc pattern.
+These are hypothetical exercise defects. Never assume a live application suffers from these bugs merely because it uses similar state names or patterns.
 
-### Các bước thực hiện
+### Execution Steps
 
-1. Viết các invariant tương ứng R1–R8 và đánh dấu phần chưa có thông tin.
-2. Mở rộng sơ đồ để có lưu bản nháp, subflow, xung đột phiên bản và phục hồi kết quả chưa xác định.
-3. Viết bảng transition và danh mục field có nguồn, scope, quyền sửa và version.
-4. Chốt contract của subflow, service confirm và đường tra kết quả.
-5. Giới hạn binding, xác định validation và hành vi Cancel/Edit.
-6. Lập ma trận E01–E12 hoặc bộ test tương đương, chỉ rõ tầng thật và tầng giả lập.
-7. Chạy kiểm thử trong dự án thực hành, gắn kết quả với đúng revision và fixture.
-8. Ghi phát hiện còn tồn tại, sửa phần thuộc phạm vi rồi cập nhật sơ đồ/contract/evidence đồng bộ.
+1. Write invariants matching R1–R8 and flag missing details.
+2. Expand the diagram to include draft saving, the subflow, version conflicts, and unknown-outcome recovery.
+3. Author the transition table and field catalog with source, scope, mutability, and versioning.
+4. Finalize contracts for the subflow, confirmation service, and result lookup path.
+5. Restrict binding, specify validation, and define Cancel/Edit behavior.
+6. Build an E01–E12 matrix or equivalent test suite, distinguishing real layers from mocked ones.
+7. Run tests in the practice project, linking results to exact revisions and fixtures.
+8. Record remaining findings, fix issues within scope, and update diagrams/contracts/evidence in sync.
 
-### Hồ sơ cần bàn giao
+### Required Deliverables
 
-| Tài liệu | Nội dung bắt buộc |
+| Artifact | Mandatory Contents |
 | --- | --- |
-| Sơ đồ | State, event/outcome, subflow, ranh giới service và đường phục hồi |
-| Bảng transition | Điều kiện, hành động, dữ liệu bị đổi và state đích |
-| Hợp đồng dữ liệu | Input/output, kiểu, scope, quyền sở hữu, version, mutability và lifetime |
-| Ma trận truy vết | Yêu cầu → thiết kế/cấu hình → test → kết quả |
-| Bằng chứng chạy | Tên test, revision, fixture, tầng tham gia, kết quả và artifact |
-| Báo cáo đánh giá | Phát hiện cụ thể, mức ảnh hưởng, hướng sửa và giới hạn còn lại |
+| Diagram | States, events/outcomes, subflows, service boundaries, and recovery paths |
+| Transition table | Conditions, actions, mutated data, and target states |
+| Data contract | Inputs/outputs, types, scopes, ownership, versions, mutability, and lifetimes |
+| Traceability matrix | Requirement → design/config → test → outcome |
+| Run evidence | Test names, revision, fixtures, participating layers, results, and artifacts |
+| Evaluation report | Concrete findings, impact severity, fix guidance, and remaining limitations |
 
-Một thiết kế có thể được đánh giá tốt ngay cả khi chưa hỗ trợ mọi tình huống triển khai, miễn là phạm vi được nêu đúng và không tuyên bố vượt bằng chứng. Ví dụ, “chống ghi lặp đã được kiểm tra với hai transaction độc lập trên database mục tiêu” cụ thể hơn “đã xử lý mọi double-click trên mọi node”.
+A design can receive a strong evaluation even before supporting every deployment topology, provided its scope is stated honestly and claims never outrun evidence. For example, "deduplication verified with two independent transactions on the target database" is far more accurate than "handles all double-clicks across every cluster node".
 
-Thiết kế đạt mục tiêu khi người đánh giá lần theo được từ yêu cầu đến state/transition, từ state đến dữ liệu có thẩm quyền và từ dữ liệu đến assertion có kết quả thật. Ba loại tài liệu cùng mô tả một hành trình sẽ giúp phát hiện lỗi điều phối, sai hợp đồng và khoảng trống kiểm thử trước khi chúng trở thành sự cố khó phục hồi.
+A design achieves its goal when an evaluator can trace cleanly from requirements to states/transitions, from states to authoritative data, and from data to assertions backed by real runs. Having all three artifacts describe the same journey catches orchestration flaws, broken contracts, and test gaps before they turn into hard-to-recover production incidents.

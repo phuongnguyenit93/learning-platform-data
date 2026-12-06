@@ -1,153 +1,153 @@
-# Dừng một node, mất leader và hành vi quan sát từ client trong RabbitMQ
+# Stopping a Node, Losing a Leader, and Client-Observed Behavior in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một cluster RabbitMQ gồm nhiều node có thể tiếp tục phục vụ khi một node bị dừng, nhưng **không phải mọi thành phần đều chuyển đổi tức thì và không phải mọi queue đều có bản sao dữ liệu**. Trong lúc failover, ứng dụng Java hoặc Spring AMQP có thể thấy kết nối TCP bị mất, publisher confirm đến chậm, consumer tạm ngừng nhận message hoặc cùng một message được giao lại.
+A multi-node RabbitMQ cluster can continue serving when a node stops, yet **not every component switches instantaneously and not every queue holds replicated data**. During failover, Java or Spring AMQP applications may experience dropped TCP connections, delayed publisher confirms, paused consumer deliveries, or redelivery of the same message.
 
-Bài học thuộc chương **Cụm và tính sẵn sàng** của module RabbitMQ về hệ thống nhắn tin bất đồng bộ. Kiến thức liên quan trực tiếp đến exchange, queue, binding, routing, publisher confirm, consumer acknowledgement, retry, dead-letter và quorum queue.
+This lesson belongs to the **Clustering and Availability** chapter of the RabbitMQ module on asynchronous messaging systems. The concepts connect directly to exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, and quorum queues.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **node nhận kết nối client**, **node chứa queue leader**, **replica follower** và **đa số (quorum)**.
-2. Dự đoán điều gì xảy ra khi dừng một node follower, dừng node leader, hoặc mất số node khiến queue không còn quorum.
-3. Giải thích hành vi client: kết nối bị đóng, tự kết nối lại, publish chậm/nack/timeout, consumer tạm ngừng nhận, redelivery và delivery tag.
-4. Thực hiện bài kiểm thử planned maintenance trong môi trường staging bằng các bước có kiểm soát và lệnh kiểm tra chính xác.
-5. Xây dựng publisher/consumer Java hoặc Spring AMQP chịu được failover mà vẫn bảo đảm dữ liệu nghiệp vụ không bị xử lý sai.
+1. Distinguish the **client connection node**, the **queue leader node**, **follower replicas**, and **majority (quorum)**.
+2. Predict what happens when a follower node stops, a leader node stops, or enough nodes fail that a queue loses quorum.
+3. Explain client-side behavior: closed connections, automatic reconnection, slow/nacked/timed-out publishes, paused consumer deliveries, redeliveries, and delivery tags.
+4. Execute planned maintenance drills in staging using controlled steps and exact verification commands.
+5. Build Java or Spring AMQP publishers/consumers that survive failover without corrupting business state.
 
-> **Phạm vi:** Ví dụ minh họa cluster RabbitMQ 4.x gồm ba node. Các hành vi cụ thể còn phụ thuộc phiên bản, loại queue/stream, quorum replica placement, cách tạo kết nối và thời điểm node bị dừng. “Tự phục hồi” không đồng nghĩa “exactly-once processing” hoặc “không có gián đoạn”.
+> **Scope:** Examples depict a three-node RabbitMQ 4.x cluster. Exact behavior also depends on version, queue/stream type, quorum replica placement, connection setup, and the moment the node stops. "Auto-recovery" does not mean "exactly-once processing" or "zero interruption."
 
-## 1. Ba vai trò khác nhau trong một luồng AMQP
+## 1. Three Distinct Roles in an AMQP Flow
 
-Giả sử ứng dụng đơn hàng dùng vhost `orders-prod`, direct exchange `orders.events` và quorum queue `orders.created.q` với ba replica trên node A, B, C:
+Suppose an orders application uses vhost `orders-prod`, direct exchange `orders.events`, and quorum queue `orders.created.q` with three replicas across nodes A, B, C:
 
 ```text
-                       Client Java/Spring AMQP
+                       Java/Spring AMQP Client
                  publisher             consumer
                      |                     |
-             TCP/AMQP tới B        TCP/AMQP tới C
+             TCP/AMQP to B         TCP/AMQP to C
                      |                     |
     +----------------+---------------------+-------------------+
     |                  RabbitMQ cluster                       |
     |                                                           |
     |   Node A                 Node B                 Node C      |
-    |   [leader của Q] <-----> [follower của Q] <-----> [follower] |
+    |   [leader of Q] <------> [follower of Q] <-----> [follower] |
     |       ^                         ^                    ^      |
     |       +----- Erlang distribution + replication -----+      |
     |                                                           |
     +-----------------------------------------------------------+
-         Q = orders.created.q, loại quorum, replicas A/B/C
+         Q = orders.created.q, quorum type, replicas A/B/C
 ```
 
-**Điểm dễ nhầm:** publisher kết nối vào **B** nhưng queue leader của `orders.created.q` lại nằm trên **A**. Consumer kết nối vào **C** nhưng delivery của quorum queue vẫn được leader điều phối. Client thông thường không phải chủ động kết nối trực tiếp tới đúng node chứa leader: RabbitMQ định tuyến các thao tác qua các node trong cluster.
+**Common pitfall:** the publisher connects to **B** while the queue leader of `orders.created.q` sits on **A**. The consumer connects to **C**, yet quorum queue deliveries are still coordinated by the leader. Regular clients do not have to connect directly to whichever node hosts the leader: RabbitMQ routes operations across cluster nodes.
 
-| Khái niệm | Chức năng | Khi node bị dừng |
+| Concept | Function | When that node stops |
 | --- | --- | --- |
-| **Node nhận kết nối (connection node)** | Giữ socket TCP, connection và channel AMQP của ứng dụng | Nếu node này ngừng chạy hoặc listener bị đóng, client phải **kết nối lại** node khác |
-| **Quorum queue leader** | Dẫn dắt các thao tác enqueue, delivery và đồng thuận của queue | Các follower có thể **bầu leader mới** nếu còn đa số replica liên lạc |
-| **Quorum queue follower** | Giữ bản sao trạng thái/log và tham gia bỏ phiếu | Mất một follower có thể ít ảnh hưởng đến client nếu queue vẫn còn leader và quorum |
-| **Cluster metadata** | Exchange, binding, vhost, users, queue definitions... | Việc một node vẫn reachable không bảo đảm mọi queue đang sẵn sàng phục vụ |
-| **Client library** | Phát hiện lỗi TCP/heartbeat, khôi phục connection/channel/consumer tùy cấu hình | Có thể tự phục hồi hạ tầng kết nối, **không tự giải quyết message chưa có publisher confirm** |
+| **Connection node** | Holds the app's TCP socket, AMQP connection, and channels | If this node stops or closes listeners, the client must **reconnect** to another node |
+| **Quorum queue leader** | Coordinates enqueue, delivery, and consensus operations for the queue | Followers can **elect a new leader** if a reachable replica majority remains |
+| **Quorum queue follower** | Holds a replicated state/log copy and votes | Losing one follower typically has minimal client impact while leader and quorum hold |
+| **Cluster metadata** | Exchanges, bindings, vhosts, users, queue definitions... | One node staying reachable does not guarantee every queue is ready to serve |
+| **Client library** | Detects TCP/heartbeat failures and recovers connections/channels/consumers per config | Can recover connection plumbing, **cannot automatically resolve unconfirmed messages** |
 
-Trong RabbitMQ, **mỗi quorum queue là một nhóm replica riêng**. Không được lấy số node còn sống trong *toàn cluster* thay cho số replica còn sống của *queue cụ thể*.
+In RabbitMQ, **each quorum queue is its own replica group**. Never substitute the number of live nodes in the *entire cluster* for the number of live replicas of a *specific queue*.
 
-## 2. Leader election và điều kiện đa số của quorum queue
+## 2. Leader Election and Quorum Queue Majority Conditions
 
-Quorum queue dùng cơ chế đồng thuận dựa trên **Raft**. Với nhóm có `N` replica, số replica phải đồng ý tối thiểu là:
+Quorum queues use **Raft**-based consensus. For a group of `N` replicas, the minimum agreeing replicas is:
 
 ```text
 majority(N) = floor(N / 2) + 1
 
-N = 1 -> cần 1, chịu được 0 replica mất
-N = 3 -> cần 2, chịu được 1 replica mất
-N = 5 -> cần 3, chịu được 2 replica mất
+N = 1 -> needs 1, tolerates 0 lost replicas
+N = 3 -> needs 2, tolerates 1 lost replica
+N = 5 -> needs 3, tolerates 2 lost replicas
 ```
 
-Một cluster ba node có **quorum queue ba replica A/B/C** thường chịu được **một node hỏng** mà queue vẫn tiếp tục hoạt động sau khi leader mới được bầu nếu cần. Nhưng nếu queue chỉ có **một replica**, việc cluster có ba node sẽ không tự tạo thêm khả năng chịu lỗi cho queue đó.
+A three-node cluster hosting a **three-replica quorum queue A/B/C** generally tolerates **one node failure** and keeps serving after electing a new leader if needed. Yet if a queue has only **one replica**, having three nodes in the cluster grants zero extra fault tolerance to that queue.
 
-### 2.1. Dừng follower, leader vẫn sống
+### 2.1. Stopping a Follower While Leader Remains Up
 
-Ví dụ: leader ở A, follower B và C, client kết nối A hoặc C. Khi **B ngừng chạy**:
+Example: leader on A, followers B and C, clients connected to A or C. When **B stops**:
 
-- Queue có thể tiếp tục nhận publish và phục vụ consumer vì A và C còn đa số (`2/3`).
-- **Không cần leader election** nếu A vẫn là leader và mạng giữa A/C bình thường.
-- Client có TCP connection đến B bị ngắt; client khác kết nối A/C có thể không thấy mất socket.
-- Các message được xác nhận bởi publisher confirm khi đã đạt điều kiện an toàn của quorum queue sẽ tiếp tục được bảo vệ theo bảo đảm của cơ chế quorum.
-- Khi B trở lại, replica có thể đồng bộ phần log còn thiếu. Không có gì bảo đảm client thấy hiệu năng hoàn toàn không đổi trong lúc chỉ còn hai replica.
+- The queue continues accepting publishes and serving consumers because A and C hold majority (`2/3`).
+- **No leader election is needed** while A stays leader and networking between A/C is healthy.
+- Clients with TCP connections to B drop; clients on A/C do not lose their sockets.
+- Messages confirmed via publisher confirms under quorum queue safety rules remain protected by quorum guarantees.
+- When B returns, its replica catches up on missing logs. Performance is not guaranteed to remain identical while running on only two replicas.
 
-### 2.2. Dừng leader, còn đa số: có thể bầu leader mới
+### 2.2. Stopping the Leader With Majority Remaining: New Leader Can Be Elected
 
-Ví dụ: leader A ngừng chạy; B và C vẫn kết nối được. Raft phát hiện leader mất và tiến hành election. Trong khoảng chưa có leader:
+Example: leader A stops while B and C remain connected. Raft detects leader loss and runs an election. While no leader is active:
 
-- **Publish/ghi mới có thể bị trì hoãn, tạm từ chối hoặc nhận `basic.nack`** tùy thời điểm và đường đi của message.
-- **Quorum queue tạm ngừng giao message mới cho consumer** cho đến khi leader mới sẵn sàng.
-- Một số consumer acknowledgements và publish operations có thể được giữ lại rồi chuyển tiếp khi leader mới xuất hiện; không nên suy ra cứ mất leader là mọi thao tác đều lỗi lập tức.
-- Nếu client socket kết nối tới **B hoặc C** còn sống, nó có thể **giữ nguyên TCP connection và channel**, nhưng các thao tác qua leader cũ vẫn bị ảnh hưởng.
-- Nếu client socket kết nối trực tiếp tới **A** (node đã dừng), socket sẽ ngắt; client cần phục hồi connection trên B/C và đăng ký lại các consumer nếu thư viện hỗ trợ.
-- Sau khi bầu leader mới, hệ thống phục vụ trở lại; thường mất vài giây trong điều kiện thuận lợi nhưng **không có SLA cố định**, phụ thuộc tải, mạng, disk và cấu hình.
+- **New publishes/writes may be delayed, temporarily rejected, or receive `basic.nack`** depending on timing and message path.
+- **The quorum queue pauses delivering new messages to consumers** until the new leader is ready.
+- Some consumer acknowledgements and publish operations can be buffered and forwarded once the new leader takes over; never assume every operation fails instantly on leader loss.
+- Clients with TCP sockets on surviving **B or C** can **keep their TCP connection and channel intact**, though operations through the old leader are impacted.
+- Clients with TCP sockets directly on **A** (the stopped node) lose their socket; they must recover connections on B/C and re-register consumers if supported by the client library.
+- Once a new leader is elected, service resumes; typically taking a few seconds under normal conditions, though **with no fixed SLA**, depending on load, network, disk, and config.
 
 ```mermaid
 sequenceDiagram
-    participant P as Publisher (TCP tới B)
+    participant P as Publisher (TCP to B)
     participant B as Node B (follower)
     participant A as Node A (leader)
     participant C as Node C (follower)
-    participant U as Consumer (TCP tới C)
+    participant U as Consumer (TCP to C)
     P->>B: basic.publish (message M)
-    B->>A: Chuyển yêu cầu cho leader
-    Note over A: Node A ngừng hoạt động
-    Note over B,C: Phát hiện leader mất, bầu leader mới nếu đủ quorum
-    Note over U,C: Consumer quorum queue tạm không nhận delivery mới
-    C-->>B: B/C xác lập leader mới
-    B-->>P: confirm trễ / nack / timeout (tùy trạng thái M)
-    Note over P: Nếu M chưa có confirm: kết quả có thể không rõ
-    C-->>U: Tiếp tục delivery; message chưa ack có thể được giao lại
+    B->>A: Forward request to leader
+    Note over A: Node A stops operating
+    Note over B,C: Detect leader loss, elect new leader if quorum holds
+    Note over U,C: Quorum queue consumer pauses receiving new deliveries
+    C-->>B: B/C establish new leader
+    B-->>P: delayed confirm / nack / timeout (depends on state of M)
+    Note over P: If M lacks confirm: outcome may be unknown
+    C-->>U: Resume deliveries; unacked messages may be redelivered
 ```
 
-**Không đồng nhất sự kiện mất leader với sự kiện mất kết nối AMQP.** Connection đang mở trên B có thể không ngắt khi leader A mất; trái lại, connection trên A bắt buộc phải được mở lại ở node khác, dù queue leader đã chuyển đi trước đó.
+**Do not equate leader loss with AMQP connection loss.** An open connection on B may stay open when leader A fails; conversely, a connection on A must reopen on another node even if the queue leader already moved elsewhere.
 
-### 2.3. Mất quorum: không thể tự “bầu leader bằng mọi giá”
+### 2.3. Losing Quorum: Cannot "Elect a Leader at All Costs"
 
-Nếu chỉ còn **một trong ba replica A/B/C** online, nhóm không có đa số (`1/3 < 2/3`). Quorum queue không thể tiếp tục các thao tác cần đồng thuận. Dù ứng dụng kết nối thành công tới một RabbitMQ node còn sống, thao tác publish/consume trên queue đó vẫn có thể bị chặn hoặc thất bại.
+If only **one of three replicas A/B/C** remains online, the group lacks a majority (`1/3 < 2/3`). The quorum queue cannot continue consensus-dependent operations. Even if an application connects cleanly to a surviving RabbitMQ node, publishes/consumes on that queue stall or fail.
 
-Đây là cơ chế **ưu tiên nhất quán và an toàn dữ liệu**, không phải lỗi cần sửa bằng cách cho phía thiểu số ghi tiếp. Khôi phục replica/quorum hoặc thực hiện quy trình phục hồi đã được chuẩn bị; không xóa/reset node tùy tiện.
+This behavior **prioritizes consistency and data safety**, not a bug to work around by letting the minority keep writing. Restore replicas/quorum or follow a prepared recovery procedure; never delete/reset nodes casually.
 
-### 2.4. Khi node cũ trở lại
+### 2.4. When the Old Node Returns
 
-Replica A có thể gia nhập lại nhóm và bắt kịp log của leader mới. **Leader không nhất thiết tự chuyển về A** chỉ vì A là leader trước khi hỏng. Khi triển khai rolling upgrade hoặc chuyển tải, leader có thể lệch phân bố; operator có thể đánh giá cần rebalance sau khi cluster đã ổn định.
+Replica A rejoins the group and catches up with the new leader's log. **Leadership does not automatically move back to A** just because A was leader before failing. During rolling upgrades or load shifts, leaders can become skewed; operators can evaluate rebalancing once the cluster stabilizes.
 
-## 3. So sánh hành vi theo loại queue/stream
+## 3. Comparing Behavior by Queue/Stream Type
 
-| Tài nguyên | Nếu node chứa queue leader hoặc dữ liệu ngừng | Điều client có thể thấy | Ý nghĩa dữ liệu |
+| Resource | If node hosting leader or data stops | What clients observe | Data implications |
 | --- | --- | --- | --- |
-| **Classic queue (RabbitMQ 4.x)** | Classic queue **không có replica nội dung** theo mặc định; queue phụ thuộc vào node giữ dữ liệu | Queue có thể không phục vụ cho đến khi node trở lại, dù AMQP connection sang node khác vẫn thông | Cluster không tự nhân bản message classic queue; `durable` chỉ liên quan lưu bền trên node lưu dữ liệu |
-| **Quorum queue, còn đa số** | Raft bầu leader mới nếu leader mất; nếu follower mất thì có thể không cần election | Pause delivery, confirm trễ/nack, rồi phục hồi; socket có thể giữ nguyên hoặc bị ngắt tùy node client kết nối | Message **đã được confirm** được bảo vệ theo điều kiện quorum; message chưa confirm có trạng thái bất định |
-| **Quorum queue, mất đa số** | Không thể bầu leader/commit an toàn | Publisher/consumer không tiếp tục thao tác cần quorum, dù một số broker node vẫn mở port AMQP | Không ép phía thiểu số ghi; phải khôi phục quorum |
-| **Stream, còn đa số** | Leader stream được bầu lại; producer writes tạm gián đoạn | Producer có thể trễ/thất bại tạm thời; consumer có khả năng đọc dữ liệu đã được replicate từ replica còn truy cập được | Semantics offset/retention khác queue; kiểm tra stream client riêng |
-| **Temporary/exclusive/auto-delete queue** | Gắn với connection/owner hoặc quy tắc xóa riêng | Có thể bị xóa và cần tạo lại sau mất connection | Không thiết kế lưu message bền qua failover bằng queue tạm |
+| **Classic queue (RabbitMQ 4.x)** | Classic queues have **no content replicas** by default; queue depends on its data-holding node | Queue may be unavailable until the node returns, even though AMQP connections to other nodes succeed | Cluster does not replicate classic messages; `durable` applies only to storage on that node |
+| **Quorum queue, majority intact** | Raft elects a new leader if leader failed; follower loss may need no election | Delivery pauses, delayed confirms/nacks, then recovery; sockets stay or drop depending on entry node | **Confirmed** messages protected per quorum guarantees; unconfirmed messages have uncertain status |
+| **Quorum queue, majority lost** | Cannot elect a leader or commit safely | Publishers/consumers cannot proceed with quorum operations even if some brokers keep AMQP ports open | Never force minority writes; restore quorum |
+| **Stream, majority intact** | Stream leader re-elected; producer writes pause briefly | Producers see temporary delays/errors; consumers can read already-replicated data from reachable replicas | Offset/retention semantics differ from queues; inspect stream client behavior |
+| **Temporary/exclusive/auto-delete queue** | Tied to connection/owner or deletion rules | May be deleted and require recreation after disconnect | Never rely on temporary queues for durable failover |
 
-**Không dùng mô hình HA classic mirrored queues từ tài liệu cũ để áp dụng nguyên xi cho RabbitMQ 4.x:** cơ chế classic queue mirroring cũ đã bị loại bỏ ở RabbitMQ 4.0. Nếu ưu tiên an toàn dữ liệu khi mất node, chọn quorum queue hoặc stream phù hợp và kiểm tra member placement thực tế.
+**Do not apply legacy HA classic mirrored queue assumptions to RabbitMQ 4.x:** classic queue mirroring was removed in RabbitMQ 4.0. When data safety during node loss matters, choose quorum queues or streams and verify actual member placement.
 
-## 4. Hành vi quan sát được từ publisher
+## 4. Publisher-Observed Behavior
 
-### 4.1. Publisher confirm là ranh giới tin cậy
+### 4.1. Publisher Confirms Are the Trust Boundary
 
-Trong AMQP 0-9-1, `basic.publish` **không đồng nghĩa** broker đã lưu message an toàn. Publisher cần bật **publisher confirms** và theo dõi từng message (hoặc batch) cho đến khi nhận kết quả.
+In AMQP 0-9-1, `basic.publish` returning **does not mean** the broker safely stored the message. Publishers must enable **publisher confirms** and track every message (or batch) until receiving an outcome.
 
-Với **quorum queue**, RabbitMQ chỉ phát publisher confirm khi message đã được chấp nhận theo cơ chế replication/commit của đa số replica. Khi node leader chết đúng lúc publish, có ba nhóm kết quả:
+With **quorum queues**, RabbitMQ emits a publisher confirm only after the message is accepted per majority replica replication/commit mechanics. When the leader dies mid-publish, three outcome categories emerge:
 
-| Kết quả nhìn thấy ở publisher | Có thể kết luận gì? | Hành động hợp lý |
+| Outcome seen by publisher | What can be concluded? | Reasonable action |
 | --- | --- | --- |
-| Nhận **`basic.ack` publisher confirm** cho M | Broker đã nhận trách nhiệm xử lý M theo semantics của queue đích (với quorum: đạt quorum) | Đánh dấu M đã được broker chấp nhận |
-| Nhận **`basic.nack`** cho M | Broker không thể xử lý M thành công và từ chối trách nhiệm | Giữ M để retry theo chính sách với backoff và idempotency |
-| **Timeout, connection đóng, mất confirm** | **Không biết chắc** M chưa đến, đã đến, hay confirm đến nhưng thất lạc | Giữ M ở trạng thái chưa xác nhận; retry an toàn có thể tạo bản sao, nên cần message ID + consumer idempotent |
+| **`basic.ack` publisher confirm** received for M | Broker accepted responsibility for M per target queue semantics (for quorum: quorum reached) | Mark M as broker-accepted |
+| **`basic.nack`** received for M | Broker could not handle M and declined responsibility | Keep M to retry per policy with backoff and idempotency |
+| **Timeout, closed connection, lost confirm** | **Uncertain** whether M never arrived, arrived, or confirm was lost in transit | Keep M unconfirmed; safe retries can create duplicates, so use message ID + idempotent consumers |
 
-Đặc biệt, **một message có thể được commit trong queue nhưng publisher không nhận được confirm** do socket đứt ngay sau khi broker phát confirm. Nếu gửi lại nguyên message, hệ thống có thể giao **hai bản sao**. Đó là lý do thiết kế at-least-once thường cần xử lý trùng lặp ở business layer.
+Notably, **a message can commit in the queue yet the publisher misses its confirm** if the socket snaps right after the broker emits the confirm. Resending the message can deliver **two copies**. That is why at-least-once systems handle duplicates at the business layer.
 
-Nếu publisher dùng `mandatory = true`, `basic.return` cho biết message không định tuyến được tới queue; **publisher confirm có thể vẫn là ack đối với message unroutable**. Cần theo dõi cả return và confirm nếu nghiệp vụ yêu cầu message đến đúng queue.
+If the publisher sets `mandatory = true`, `basic.return` indicates the message could not route to any queue; **the publisher confirm can still be an ack for an unroutable message**. Monitor both returns and confirms when business rules require messages to enter target queues.
 
-### 4.2. Ví dụ Java publisher dùng confirm
+### 4.2. Java Publisher Confirm Example
 
-Ví dụ sau minh họa một publisher dùng **RabbitMQ Java Client** và topology đã khai báo sẵn; giả sử `orders.created.q` là quorum queue, được binding từ exchange `orders.events` bằng routing key `orders.created`.
+The example below illustrates a publisher using the **RabbitMQ Java Client** with pre-declared topology; assume `orders.created.q` is a quorum queue bound to `orders.events` via routing key `orders.created`.
 
 ```java
 import com.rabbitmq.client.Address;
@@ -164,7 +164,7 @@ factory.setVirtualHost("orders-prod");
 factory.setRequestedHeartbeat(20);
 factory.setConnectionTimeout(10_000);
 
-// Explicit để ví dụ rõ nghĩa; Java Client hiện đại bật recovery mặc định.
+// Explicit for clarity; modern Java Client enables recovery by default.
 factory.setAutomaticRecoveryEnabled(true);
 factory.setTopologyRecoveryEnabled(true);
 factory.setNetworkRecoveryInterval(5_000);
@@ -178,8 +178,8 @@ Address[] nodes = {
 byte[] body = "{\"orderId\":\"order-1001\"}"
         .getBytes(StandardCharsets.UTF_8);
 
-// Minh họa một lần gửi trên một channel; không chia sẻ channel
-// để publish đồng thời giữa nhiều thread.
+// Illustrates a single send on one channel; never share a channel
+// concurrently across threads for publishing.
 try (Connection connection = factory.newConnection(nodes);
      Channel channel = connection.createChannel()) {
 
@@ -191,53 +191,53 @@ try (Connection connection = factory.newConnection(nodes);
         body
     );
 
-    // Chỉ xác nhận thành công khi RabbitMQ gửi confirm.
-    // Nếu timeout, nack hoặc connection mất: chưa rõ trạng thái message.
+    // Treat as confirmed only when RabbitMQ returns confirm.
+    // On timeout, nack, or connection loss: message status is uncertain.
     channel.waitForConfirmsOrDie(10_000);
 }
 ```
 
-**Giới hạn của ví dụ:** message ID/payload được viết trực tiếp để tập trung vào confirm. Production cần lưu trạng thái sự kiện vào **transactional outbox/durable store**, đặt `messageId` ổn định, theo dõi confirm theo publish sequence number, giới hạn số message in flight, xử lý retry có backoff và điều kiện routing/return. Đừng dựa vào exception của `waitForConfirmsOrDie` để khẳng định message chưa được broker lưu. Ví dụ dùng cổng 5672 cho lab nội bộ; production nên dùng TLS 5671 và xác minh danh tính broker theo chính sách bảo mật.
+**Example limitations:** message ID/payload are inline to focus on confirms. Production must persist event state in a **transactional outbox/durable store**, set a stable `messageId`, track confirms by publish sequence number, bound in-flight messages, handle backoff retries, and handle routing/returns. Never infer from a `waitForConfirmsOrDie` exception that the broker definitely did not persist the message. The example uses port 5672 for an internal lab; production should use TLS 5671 and verify broker identity per security policy.
 
-### 4.3. Automatic recovery không phải message spool
+### 4.3. Automatic Recovery Is Not a Message Spool
 
-RabbitMQ Java Client có **automatic connection recovery và topology recovery** trên các phiên bản hiện đại. Nó có thể mở lại connection/channel, khôi phục thiết lập như confirm mode và đăng ký lại consumer. Nhưng:
+Modern RabbitMQ Java Client provides **automatic connection recovery and topology recovery**. It can reopen connections/channels, restore settings like confirm mode, and re-register consumers. However:
 
-- Không tự lưu các message đã publish trong lúc socket hỏng để gửi lại sau khi recovery.
-- Không bảo toàn trạng thái nghiệp vụ của các publisher confirms còn pending.
-- Không đảm bảo mọi connection mới sẽ tới node khỏe nếu ứng dụng chỉ cấu hình **một địa chỉ** của node đã chết.
-- Không tự sửa lỗi xác thực, quyền, queue bị xóa, topology không tương thích hoặc quorum bị mất.
-- **Lỗi ở lần kết nối đầu tiên** không được cơ chế automatic recovery xử lý như một connection đã từng được thiết lập thành công; ứng dụng phải có bootstrap retry có giới hạn.
+- It does not buffer messages published while the socket was broken to resend after recovery.
+- It does not preserve business state of pending publisher confirms.
+- It cannot reach healthy nodes if the app configured **only one address** for a dead node.
+- It cannot fix auth/permission errors, deleted queues, incompatible topology, or lost quorum.
+- **Initial connection failures** are not handled by automatic recovery the way an established connection drop is; apps need bounded bootstrap retries.
 
-Cung cấp nhiều broker address hoặc load balancer có health check phù hợp. Nếu dùng `Address[]`, client có thể thử lần lượt các node; cần kiểm tra thứ tự lựa chọn và phương thức connection recovery của phiên bản thư viện thật.
+Provide multiple broker addresses or a properly health-checked load balancer. With `Address[]`, the client tries nodes sequentially; verify selection order and connection-recovery details for your exact library version.
 
-## 5. Hành vi quan sát được từ consumer và acknowledgement
+## 5. Consumer-Observed Behavior and Acknowledgements
 
-### 5.1. Chuyện gì xảy ra với message đang xử lý?
+### 5.1. What Happens to In-Flight Messages?
 
-Giả sử consumer đọc `order-1001`, gọi hệ thống thanh toán và chưa gửi `basic.ack` khi node leader A bị dừng:
+Suppose a consumer reads `order-1001`, calls the payment system, and hasn't sent `basic.ack` when leader node A stops:
 
-- Nếu **connection hoặc channel của consumer cũng bị mất**, những delivery **chưa được broker ghi nhận ack** sẽ được đưa trở lại queue và có thể giao cho consumer khác khi queue hoạt động.
-- Nếu consumer vẫn giữ **connection tới C** nhưng quorum queue đang bầu leader, việc giao message mới tạm ngừng. Một số acknowledgment operation có thể được giữ lại/chuyển tiếp tới leader mới; không phải cứ mất leader là consumer lập tức phải kết nối lại.
-- Một delivery đã xử lý business thành công nhưng ack thất lạc có thể xuất hiện lại; consumer phải **idempotent** để không tạo hai lần thanh toán, ghi đơn hoặc gửi email trùng.
-- Cờ `redeliver` của AMQP là tín hiệu hỗ trợ nhận biết redelivery, **không thay thế khóa idempotency**.
+- If the **consumer's connection or channel also drops**, deliveries **not yet acked at the broker** return to the queue and can be delivered to another consumer once the queue operates.
+- If the consumer keeps an open **connection to C** while the quorum queue elects a leader, new deliveries pause briefly. Some acknowledgements can buffer/forward to the new leader; leader loss does not always force consumer reconnection.
+- A delivery whose business logic already succeeded while its ack was lost can reappear; consumers must be **idempotent** so payments, orders, or emails never double-execute.
+- AMQP's `redeliver` flag is a helpful hint of redelivery, **not a substitute for an idempotency key**.
 
-Nếu consumer dùng `autoAck = true` (tự động xác nhận ngay khi gửi), message có thể được coi là xử lý xong trước khi logic nghiệp vụ hoàn tất. Với tác vụ quan trọng nên dùng **manual acknowledgements**, ack sau khi transaction nghiệp vụ commit thành công.
+If a consumer uses `autoAck = true` (auto-acknowledging immediately on dispatch), messages can be marked done before business logic finishes. Use **manual acknowledgements** for critical work, acking only after business transactions commit.
 
-### 5.2. Delivery tag chỉ có hiệu lực trên channel tương ứng
+### 5.2. Delivery Tags Are Valid Only on Their Originating Channel
 
-AMQP delivery tag tăng theo từng channel và **chỉ hợp lệ trên chính channel đó**. Khi connection mất rồi recovery, một channel mới có thể được tạo; ứng dụng không được giữ delivery tag của channel cũ rồi ack trên channel mới. Làm vậy có thể gây `PRECONDITION_FAILED - unknown delivery tag` và đóng channel.
+AMQP delivery tags increment per channel and **are valid only on that exact channel**. After connection loss and recovery, a new channel is created; applications must never save an old channel's delivery tag and ack it on a new channel. Doing so raises `PRECONDITION_FAILED - unknown delivery tag` and closes the channel.
 
-Quy tắc xử lý:
+Handling rules:
 
-1. Mỗi callback xử lý delivery sử dụng đúng channel và delivery tag của lần giao đó.
-2. Hoàn tất transaction nghiệp vụ theo khóa idempotency ổn định trước khi gửi ack.
-3. Nếu channel/connection đã chết, **không cố “ack bù” bằng channel mới**; chờ redelivery.
-4. Nếu lỗi có thể retry, cân nhắc chính sách retry/delay/DLQ và số lần giao lại; tránh vòng `nack(requeue=true)` liên tục làm quá tải broker.
+1. Each delivery callback uses the exact channel and delivery tag from that delivery.
+2. Commit the business transaction with a stable idempotency key before sending ack.
+3. If the channel/connection died, **never attempt a "catch-up ack" on a new channel**; wait for redelivery.
+4. On retryable errors, apply retry/delay/DLQ policies and delivery limits; avoid tight `nack(requeue=true)` loops overloading the broker.
 
-### 5.3. Minh họa idempotent consumer
+### 5.3. Idempotent Consumer Illustration
 
-Một phương án thiết kế đơn hàng là lưu bảng `processed_messages` hoặc dùng unique constraint theo `eventId`. Business transaction và dấu đã xử lý cần được commit **cùng nhau** trong cùng kho dữ liệu nghiệp vụ.
+One order-processing pattern stores a `processed_messages` table or uses a unique constraint on `eventId`. Both the business transaction and the processed marker must commit **together** inside the same business data store.
 
 ```text
 onDelivery(event):
@@ -245,102 +245,102 @@ onDelivery(event):
 
     beginDatabaseTransaction()
         if processed_messages contains eventId:
-            # Sự kiện được giao lại; nghiệp vụ đã hoàn tất trước đây
+            # Redelivered event; business logic already completed earlier
             commit()
-            basicAck(deliveryTag)  # trên channel nhận message này
+            basicAck(deliveryTag)  # on the channel that received this message
             return
 
-        updateOrderState(event)       # ví dụ chuyển trạng thái đơn
+        updateOrderState(event)       # e.g. transition order state
         insert processed_messages(eventId)
     commit()
 
     basicAck(deliveryTag)
 
-Nếu connection/channel mất sau DB commit nhưng trước basicAck:
-    -> RabbitMQ có thể redeliver event
-    -> unique constraint/processed_messages ngăn xử lý lại nghiệp vụ
-    -> consumer mới basicAck event đã hoàn tất
+If connection/channel drops after DB commit but before basicAck:
+    -> RabbitMQ can redeliver event
+    -> unique constraint/processed_messages blocks duplicate business work
+    -> consumer sends basicAck for the completed event
 ```
 
-Đây là **pseudocode** mô tả thứ tự transaction; `basicAck` không thuộc database transaction. Chính khoảng trống giữa DB commit và ack làm cho idempotency quan trọng. Với payment hoặc tác dụng phụ bên ngoài DB, cần thêm idempotency key/outbox và thiết kế transaction phù hợp.
+This **pseudocode** illustrates transaction ordering; `basicAck` is outside the database transaction. That gap between DB commit and ack is why idempotency matters. For payments or side effects outside the DB, combine idempotency keys/outboxes with proper transaction boundaries.
 
-## 6. Planned maintenance: dừng một node có kiểm soát
+## 6. Planned Maintenance: Stopping a Node Under Control
 
-Khi bảo trì một node, mục tiêu là làm giảm ảnh hưởng đến client và giữ quorum cho mọi queue/stream đang phục vụ. RabbitMQ cung cấp **maintenance mode** qua `rabbitmq-upgrade drain` để chủ động đóng listener, chuyển vai trò leader quorum queue nếu có thể và cho client reconnect trước khi node thực sự dừng.
+When maintaining a node, the goal is minimizing client disruption and preserving quorum for every active queue/stream. RabbitMQ offers **maintenance mode** via `rabbitmq-upgrade drain` to close client listeners proactively, transfer quorum queue leaders where possible, and encourage clients to reconnect before the node stops.
 
-### 6.1. Trước khi dừng: kiểm tra quorum và trạng thái cluster
+### 6.1. Before Stopping: Check Quorum and Cluster State
 
-Giả sử ba node:
+Suppose three nodes:
 
-- `rabbit@rmq-a` (dự kiến bảo trì)
+- `rabbit@rmq-a` (scheduled for maintenance)
 - `rabbit@rmq-b`
 - `rabbit@rmq-c`
 
-Đọc-only checks:
+Read-only checks:
 
 ```bash
-# Chạy ở môi trường có quyền CLI; phải định danh đúng node
+# Run in an environment with CLI access; target exact node name
 rabbitmqctl -n rabbit@rmq-a cluster_status
 
-# Quorum-queue member list, leader và trạng thái replica
+# Quorum-queue member list, leader, and replica state
 rabbitmq-queues -n rabbit@rmq-a \
   quorum_status --vhost orders-prod orders.created.q
 
-# Cảnh báo nếu dừng A sẽ làm mất online quorum
+# Warn if stopping A would break online quorum
 rabbitmq-diagnostics -n rabbit@rmq-a \
   check_if_node_is_quorum_critical
 
-# Quan sát hoạt động queue và consumer trước khi bảo trì
+# Inspect queues and consumers prior to maintenance
 rabbitmqctl -n rabbit@rmq-a -p orders-prod \
   list_queues name type state messages_ready messages_unacknowledged consumers
 
-# Trạng thái kết nối, alarms và listener node
+# Connection status, alarms, and node listeners
 rabbitmq-diagnostics -n rabbit@rmq-a alarms
 rabbitmq-diagnostics -n rabbit@rmq-a listeners
 ```
 
-**Điều kiện dừng:** nếu `check_if_node_is_quorum_critical` trả mã lỗi, cần xác định queue/stream hoặc thành phần nội bộ sẽ mất đa số. **Không tiếp tục dừng node** cho đến khi đã phục hồi replica đủ điều kiện và có phương án vận hành an toàn.
+**Stop gate:** if `check_if_node_is_quorum_critical` returns a non-zero exit code, identify which queue/stream or internal component would lose majority. **Do not proceed with stopping the node** until healthy replicas are restored and an operational plan is safe.
 
-Kiểm tra thêm rằng hai node còn lại đủ CPU/RAM/disk/connection capacity để gánh workload, health check của LB có thể loại node bảo trì, publisher/consumer có reconnect và producer đã bật publisher confirms.
+Also verify the remaining two nodes have sufficient CPU/RAM/disk/connection headroom, LB health checks pull the maintained node out of rotation, publishers/consumers handle reconnect, and producers enable publisher confirms.
 
-### 6.2. Drain: chuyển trách nhiệm trước khi stop
+### 6.2. Drain: Hand Off Responsibilities Before Stopping
 
-Trên môi trường staging hoặc theo runbook production đã được duyệt:
+In staging or an approved production runbook:
 
 ```bash
-# Bước có tác động: đưa node A vào maintenance mode
+# State-changing step: put node A into maintenance mode
 rabbitmq-upgrade -n rabbit@rmq-a drain
 
-# Quan sát việc loại node A khỏi phục vụ client và chuyển queue leader
+# Observe node A leaving client service and shifting queue leaders
 rabbitmqctl -n rabbit@rmq-b cluster_status
 rabbitmq-queues -n rabbit@rmq-b \
   quorum_status --vhost orders-prod orders.created.q
 ```
 
-Tác động của maintenance mode (theo tài liệu RabbitMQ):
+Effects of maintenance mode (per RabbitMQ docs):
 
-- Tạm dừng các client connection listener trên node cần bảo trì.
-- **Đóng các client connection đang tồn tại trên node đó**; các ứng dụng phải khôi phục connection tới node khác.
-- Chuyển primary/leader replicas của quorum queues đang ở node đó khi có thể thực hiện an toàn và tránh để node bảo trì tham gia các election kế tiếp.
-- Đánh dấu node đang trong maintenance mode; đây là giai đoạn ngắn trước khi stop/restart, không phải cấu hình để chạy lâu dài.
+- Pauses client connection listeners on the maintained node.
+- **Closes existing client connections on that node**; applications must recover connections to other nodes.
+- Transfers primary/leader replicas of quorum queues off that node when safely possible and prevents it from entering subsequent elections.
+- Marks the node in maintenance mode; intended as a brief step prior to stop/restart, not a long-term state.
 
-**Drain không làm connection client “di chuyển” trong cùng một TCP socket.** Một connection đã bị đóng phải được ứng dụng tạo mới qua cơ chế reconnect/recovery. Dù leader được chuyển có kế hoạch, các message đang gửi/nhận vẫn phải được xử lý theo publisher confirm và consumer acknowledgement.
+**Drain does not "migrate" client connections inside the same TCP socket.** Closed connections must be recreated by application reconnect/recovery logic. Even when leaders shift gracefully, in-flight messages still rely on publisher confirms and consumer acknowledgements.
 
-### 6.3. Dừng và khởi động lại từng node
+### 6.3. Stopping and Restarting Each Node
 
-Sau khi drain, đã kiểm tra quorum và client phục hồi trên các peer, dừng node bằng **cơ chế quản lý dịch vụ của môi trường đó**. Ví dụ trên Linux có systemd:
+After draining and confirming healthy quorum and client recovery on peers, stop the node via **the environment's service manager**. Example on systemd Linux:
 
 ```bash
-# Thực hiện tại host của node A, sau khi đã xác nhận các bước trước
+# Run on node A's host after confirming prior steps
 sudo systemctl stop rabbitmq-server
 
-# Sau khi hoàn tất công việc bảo trì và hệ thống sẵn sàng
+# After maintenance finishes and the system is ready
 sudo systemctl start rabbitmq-server
 ```
 
-Các hệ thống container/Kubernetes nên dùng quy trình rolling restart, PodDisruptionBudget và preStop/Operator tích hợp phù hợp. Không thay các thao tác bảo trì bằng việc xóa pod/volume hay reset node.
+Container/Kubernetes deployments should use rolling restarts, PodDisruptionBudgets, and appropriate preStop/Operator hooks. Never replace maintenance steps by deleting pods/volumes or resetting nodes.
 
-Sau khi node A trở lại:
+Once node A returns:
 
 ```bash
 rabbitmq-diagnostics -n rabbit@rmq-a status
@@ -350,50 +350,50 @@ rabbitmq-queues -n rabbit@rmq-b \
 rabbitmq-diagnostics -n rabbit@rmq-b alarms
 ```
 
-Đợi replica bắt kịp, quorum/availability được xác nhận và ứng dụng publish/consume ổn định **trước khi bảo trì node tiếp theo**. Một node vừa restart sẽ tự thoát maintenance mode; nếu cần **hủy kế hoạch drain mà không restart**, có thể sử dụng `rabbitmq-upgrade revive` theo runbook.
+Wait for replicas to catch up, quorum/availability to be confirmed, and app publish/consume flows to stabilize **before maintaining the next node**. A restarted node exits maintenance mode automatically; to **cancel a planned drain without restarting**, run `rabbitmq-upgrade revive` per runbook.
 
-Sau rolling maintenance, leader có thể phân bố không đều; `rabbitmq-queues rebalance all` là thao tác điều chỉnh có tác động, chỉ dùng khi có căn cứ và trong cửa sổ vận hành thích hợp. Không chạy vì tưởng leader bắt buộc phải trở lại node ban đầu.
+After rolling maintenance, leaders may be unevenly distributed; `rabbitmq-queues rebalance all` is an impactful operation to run only when justified and inside a proper window—never run it believing leaders must return to their original node.
 
-## 7. Thí nghiệm failover an toàn trong staging
+## 7. Safe Failover Experiments in Staging
 
-Không thực hiện mô phỏng lỗi trên cluster production đang phục vụ giao dịch thật. Thực hành nên dùng **cluster staging độc lập** có dữ liệu test, ba node, quorum queue ba replica và hệ thống quan sát được các tín hiệu ở cả broker/client.
+Never inject failures into a production cluster serving live traffic. Practice on an **isolated staging cluster** with test data, three nodes, a three-replica quorum queue, and visibility into both broker and client telemetry.
 
-### 7.1. Chuẩn bị bài test
+### 7.1. Test Preparation
 
-1. Khai báo exchange `orders.events`, quorum queue `orders.created.q` với ba replica và binding routing key `orders.created`.
-2. Producer gắn `messageId`/`eventId`, bật publisher confirm và lưu trạng thái pending.
-3. Consumer sử dụng manual ack và idempotent handler; cố ý thêm một bước xử lý mất vài giây để tạo delivery đang in flight.
-4. Mỗi client ghi nhận `connection_name`/remote node, reconnect count, confirm latency/nack/timeout, messageId, redelivery và độ trễ xử lý.
-5. Ghi trạng thái leader/member bằng `rabbitmq-queues quorum_status`; xác nhận health check `check_if_node_is_quorum_critical` thành công trước khi tiếp tục.
+1. Declare exchange `orders.events`, quorum queue `orders.created.q` with three replicas, and binding key `orders.created`.
+2. Producer attaches `messageId`/`eventId`, enables publisher confirms, and records pending states.
+3. Consumer uses manual ack and an idempotent handler; intentionally add a multi-second processing delay to keep deliveries in flight.
+4. Each client logs `connection_name`/remote node, reconnect count, confirm latency/nacks/timeouts, messageId, redeliveries, and processing latency.
+5. Record leader/member state via `rabbitmq-queues quorum_status`; ensure `check_if_node_is_quorum_critical` passes before proceeding.
 
-### 7.2. Ba kịch bản bắt buộc
+### 7.2. Three Mandatory Scenarios
 
-| Kịch bản | Thao tác trong staging | Điều cần quan sát |
+| Scenario | Action in staging | What to observe |
 | --- | --- | --- |
-| **A. Dừng follower** | Dừng node không giữ leader của queue (sau khi kiểm tra quorum) | Leader không cần đổi; producer/consumer trên node khác có thể tiếp tục; client socket trên node bị dừng phải reconnect |
-| **B. Dừng leader** | Dừng node đang giữ leader, đảm bảo hai replica khác online | Leader chuyển sang B/C; confirm có thể trễ/nack/timeout; delivery tạm dừng rồi phục hồi; socket có thể vẫn mở nếu client kết nối node khác |
-| **C. Mất đa số** | Chỉ trong lab cách ly, cho hai trong ba replica không hoạt động hoặc dùng mô phỏng partition an toàn | Quorum queue không phục vụ thao tác cần quorum; client không được coi chỉ số TCP/AMQP “connected” là thành công nghiệp vụ |
+| **A. Stop a follower** | Stop a node not holding the queue leader (after checking quorum) | Leader stays unchanged; producers/consumers on other nodes continue; sockets on stopped node reconnect |
+| **B. Stop the leader** | Stop the node holding the leader while two replicas stay online | Leader moves to B/C; confirms may delay/nack/timeout; delivery pauses then recovers; sockets on other nodes may stay open |
+| **C. Lose majority** | Only in isolated lab: take two of three replicas down or safely simulate a partition | Quorum queue refuses quorum-dependent operations; clients must not equate "TCP/AMQP connected" with business success |
 
-Kịch bản C cần môi trường hoàn toàn có thể tái tạo. Không thực hiện bằng cách xóa dữ liệu quorum, xóa PVC, `forget_cluster_node` hoặc reset cluster đang chứa dữ liệu thật.
+Scenario C requires a fully disposable environment. Never execute it by deleting quorum data, deleting PVCs, running `forget_cluster_node`, or resetting clusters holding real data.
 
-### 7.3. Kết quả cần thu thập
+### 7.3. Results to Collect
 
-| Chỉ báo | Trước | Trong failover | Sau |
+| Indicator | Before | During failover | After |
 | --- | --- | --- | --- |
-| Running nodes và partitions | Ba node khỏe | Một node down hoặc partition | Các node đã phục hồi, không có partition bất thường |
-| Quorum queue leader | A | A mất; chưa có leader rồi B/C | Leader mới rõ ràng, có đủ member online |
-| Publisher confirm | Đến đều | Có thể chậm/nack/timeout | Khôi phục; pending có kết luận hoặc được retry an toàn |
-| Consumer deliveries | Liên tục | Tạm ngừng khi không có leader | Tiếp tục; kiểm soát redelivery/duplicate |
-| Connection recoveries | Ổn định | Tăng đối với client trên node bị dừng | Kết nối được tạo lại tới node khỏe |
-| Business duplicate count | 0 tác dụng phụ trùng | Có thể tăng **số lần giao**, không tăng **xử lý thành công trùng** | Không phát sinh tác dụng phụ trùng do idempotency |
+| Running nodes and partitions | Three healthy nodes | One node down or partitioned | Nodes recovered, no abnormal partitions |
+| Quorum queue leader | A | A lost; briefly leaderless then B/C | Clear new leader, sufficient online members |
+| Publisher confirms | Steady | May slow/nack/timeout | Recovered; pending resolved or safely retried |
+| Consumer deliveries | Continuous | Paused while leaderless | Resumed; redeliveries/duplicates controlled |
+| Connection recoveries | Stable | Incremented for clients on stopped node | Reconnected to healthy node |
+| Business duplicate count | 0 duplicate side effects | **Delivery count** may rise, **duplicate business success** stays 0 | Zero duplicate side effects thanks to idempotency |
 
-Không khẳng định trước một con số “failover đúng 1 giây” hoặc “không mất một confirm nào”. Thời gian thực là chỉ số đo tại môi trường đang vận hành, bị ảnh hưởng bởi tải, phân bố replica, mạng, storage và cấu hình client.
+Never assert fixed figures upfront like "failover takes exactly 1 second" or "zero confirms lost." Real timings depend on your runtime environment's load, replica layout, network, storage, and client config.
 
-## 8. Ví dụ Spring Boot / Spring AMQP
+## 8. Spring Boot / Spring AMQP Example
 
-Với Spring AMQP, client được quản lý qua `CachingConnectionFactory`, `RabbitTemplate` và listener container. Ứng dụng cần cấu hình địa chỉ broker có khả năng failover và publisher confirms/returns khi phù hợp.
+With Spring AMQP, clients run through `CachingConnectionFactory`, `RabbitTemplate`, and listener containers. Configure failover broker addresses plus publisher confirms/returns as appropriate.
 
-Ví dụ `application.yml` (minh họa môi trường lab, production cần TLS/secrets):
+Example `application.yml` (lab illustration; production needs TLS/secrets):
 
 ```yaml
 spring:
@@ -415,17 +415,17 @@ spring:
         concurrency: 2
 ```
 
-Các lựa chọn trên mang ý nghĩa:
+These choices mean:
 
-- `addresses` giúp connection factory biết nhiều node thay thế nếu node đang được chọn ngừng hoạt động.
-- `publisher-confirm-type: correlated` cho phép gắn confirm callback với một lần gửi; nghiệp vụ vẫn cần lưu và quản lý các message chưa được confirm qua disconnect.
-- `publisher-returns` + `mandatory` hỗ trợ phát hiện message không thể route tới queue dù exchange chấp nhận publish.
-- `acknowledge-mode: manual` yêu cầu ứng dụng ack sau khi xử lý business thành công.
-- `prefetch` kiểm soát số message chưa ack trên mỗi consumer, tránh giữ quá nhiều work in flight khi node gặp lỗi.
+- `addresses` supplies the connection factory with alternate nodes if the active node stops.
+- `publisher-confirm-type: correlated` attaches confirm callbacks per send; business code must still persist and manage unconfirmed messages across disconnects.
+- `publisher-returns` + `mandatory` detects messages that failed to route to any queue despite exchange acceptance.
+- `acknowledge-mode: manual` requires the app to ack after business processing succeeds.
+- `prefetch` caps unacked messages per consumer, limiting in-flight work disrupted when a node fails.
 
-**Lưu ý phiên bản:** thuộc tính và cơ chế khôi phục cụ thể phụ thuộc Spring Boot/Spring AMQP đang dùng; cần kiểm tra version và tránh **hai tầng recovery cùng khai báo consumer trùng**. Nếu dùng Spring-managed listener container, thông thường để Spring quản lý kết nối và listener lifecycle; không tự thêm một vòng reconnect mở các consumer trùng lên cùng queue.
+**Version note:** specific properties and recovery mechanics depend on your Spring Boot/Spring AMQP version; verify versions and avoid **two recovery layers registering duplicate consumers**. With Spring-managed listener containers, let Spring manage connections and listener lifecycles; never add an extra manual reconnect loop spawning duplicate consumers on the same queue.
 
-Ví dụ logic ở một `@RabbitListener` dùng manual ack:
+Example logic in a `@RabbitListener` using manual ack:
 
 ```java
 @RabbitListener(queues = "orders.created.q")
@@ -436,102 +436,102 @@ public void receive(
     long tag = message.getMessageProperties().getDeliveryTag();
     String eventId = message.getMessageProperties().getMessageId();
 
-    // Hàm nghiệp vụ được giả định có transactional idempotency:
-    // chỉ thay đổi đơn hàng một lần cho mỗi eventId.
+    // Business method assumed to have transactional idempotency:
+    // modifies order state at most once per eventId.
     orderService.processOnce(eventId, message.getBody());
 
-    // Ack trên channel nhận delivery sau khi commit nghiệp vụ.
+    // Ack on the receiving channel after business commit.
     channel.basicAck(tag, false);
 }
 ```
 
-Đoạn mã giả định đã import đúng lớp `Message`, `Channel`, `@RabbitListener` và `IOException`, đã có bean `orderService` với idempotency thật. Lỗi từ `processOnce` cần được phân loại để retry/DLQ theo chính sách ứng dụng; ví dụ không trình bày toàn bộ error handler. **Không giữ delivery tag để ack trên connection/channel mới sau khi node failover.**
+The snippet assumes proper imports for `Message`, `Channel`, `@RabbitListener`, and `IOException`, plus a genuinely idempotent `orderService` bean. Errors from `processOnce` must be classified for retry/DLQ per application policy; this snippet omits full error handling. **Never retain a delivery tag to ack on a new connection/channel after node failover.**
 
-Nếu production dùng TLS, cấu hình AMQPS/SSL trust store và kiểm tra hostname cho mọi địa chỉ broker, thay vì chỉ đổi port 5672 thành 5671 rồi bỏ qua kiểm tra certificate.
+In production with TLS, configure AMQPS/SSL trust stores and hostname verification for all broker addresses rather than merely switching port 5672 to 5671 and skipping certificate checks.
 
-## 9. Tình huống chẩn đoán thực tế
+## 9. Practical Diagnostic Scenarios
 
-### 9.1. Client báo mất connection nhưng quorum queue vẫn available
+### 9.1. Client Reports Connection Loss While Quorum Queue Stays Available
 
-**Dấu hiệu:** Java publisher mất socket đến A; `quorum_status` cho thấy leader của queue vẫn ở B và B/C còn đủ quorum.
+**Symptom:** Java publisher drops socket to A; `quorum_status` shows the queue leader is on B and B/C hold quorum.
 
-**Giải thích:** node nhận **client connection** hỏng, nhưng queue không nhất thiết hỏng. Sửa địa chỉ failover/recovery của client, kiểm tra heartbeat/reconnect và xử lý message pending confirm. Không reset quorum queue.
+**Explanation:** the **client connection** node failed, not necessarily the queue. Fix client failover addresses/recovery, inspect heartbeats/reconnects, and reconcile pending confirms. Never reset the quorum queue.
 
-### 9.2. Client vẫn `connected` nhưng confirm timeout và consumer không nhận message
+### 9.2. Client Stays `connected` Yet Confirms Time Out and Consumers Receive Nothing
 
-**Dấu hiệu:** client đang kết nối B, leader queue ở A vừa mất, B/C đang election hoặc queue không đủ quorum.
+**Symptom:** client is connected to B, queue leader on A just died, B/C are in election or queue lacks quorum.
 
-**Giải thích:** TCP/AMQP connection còn mở không bảo đảm queue đã có leader. Kiểm tra `quorum_status`, member online và log election; phân biệt leader đang chuyển tạm thời với mất quorum kéo dài.
+**Explanation:** an open TCP/AMQP connection does not guarantee the queue has a leader. Check `quorum_status`, online members, and election logs; distinguish a brief leader handoff from prolonged quorum loss.
 
-### 9.3. Consumer xử lý một đơn hàng hai lần sau node restart
+### 9.3. Consumer Processes an Order Twice After Node Restart
 
-**Dấu hiệu:** thanh toán đã ghi nhận, nhưng message lại được giao sau khi connection bị ngắt trước `basic.ack`.
+**Symptom:** payment already recorded, yet the message arrives again after a disconnect prior to `basic.ack`.
 
-**Giải thích:** RabbitMQ chưa nhận/commit ack cuối cùng. Redelivery là hành vi mong đợi với manual acknowledgements. Tạo idempotency key, unique constraint và transaction/outbox cho side effects thay vì tắt manual ack.
+**Explanation:** RabbitMQ never received/committed the final ack. Redelivery is expected with manual acknowledgements. Implement idempotency keys, unique constraints, and transactions/outboxes for side effects instead of disabling manual ack.
 
-### 9.4. Publisher nhận confirm cho message nhưng consumer chưa nhận
+### 9.4. Publisher Receives Confirm While Consumer Hasn't Received Anything
 
-**Dấu hiệu:** producer có `basic.ack` confirm, nhưng queue đang bầu leader hoặc chưa có consumer khỏe.
+**Symptom:** producer receives confirm `basic.ack`, yet the queue is mid-election or lacks healthy consumers.
 
-**Giải thích:** publisher confirm chứng minh **broker đã nhận trách nhiệm đối với message theo queue semantics**, **không** có nghĩa consumer đã nhận hoặc business transaction thành công. Cần tiếp tục đo backlog, delivery và consumer ack.
+**Explanation:** publisher confirm proves **the broker accepted responsibility per queue semantics**, **not** that a consumer received it or the business transaction succeeded. Keep tracking backlogs, deliveries, and consumer acks.
 
-### 9.5. Cluster có ba node chạy nhưng quorum queue vẫn thiếu quorum
+### 9.5. Cluster Has Three Running Nodes Yet Quorum Queue Lacks Quorum
 
-**Dấu hiệu:** `cluster_status` thấy A/B/C, nhưng `quorum_status` của queue chỉ có một replica online hoặc queue được tạo với group size/membership khác kỳ vọng.
+**Symptom:** `cluster_status` lists A/B/C, while `quorum_status` shows only one online replica or an unexpected group size/membership.
 
-**Giải thích:** quorum được tính theo **replica set của queue**, không chỉ số node cluster. Kiểm tra member placement và trạng thái replica; thay đổi membership chỉ theo quy trình an toàn khi còn quorum.
+**Explanation:** quorum is evaluated over **the queue's replica set**, not cluster node count. Inspect member placement and replica states; adjust membership safely only while quorum holds.
 
-### 9.6. Dừng node A xong, leader vẫn ở B khi A quay lại
+### 9.6. After Stopping Node A, Leader Remains on B When A Returns
 
-**Dấu hiệu:** mọi node khỏe nhưng leader queue không tự quay về A.
+**Symptom:** all nodes are healthy, yet leadership never automatically moves back to A.
 
-**Giải thích:** đó thường là hành vi bình thường. Leader cũ không có ưu tiên “đòi lại” vị trí. Chỉ cân nhắc rebalance nếu có vấn đề phân bố tải thực tế.
+**Explanation:** normal behavior. Former leaders have no automatic preference to reclaim leadership. Consider rebalancing only if real load skew exists.
 
-## 10. Kiểm tra kiến thức
+## 10. Knowledge Check
 
-**Câu 1.** Cluster có ba node A/B/C, quorum queue có ba replica và leader ở A. Nếu A ngừng, B/C còn kết nối được, queue có phục hồi không?
+**Q1.** A cluster has three nodes A/B/C and a three-replica quorum queue with leader on A. If A stops while B/C stay connected, will the queue recover?
 
-> Có thể. Hai trong ba replica đủ đa số để bầu leader mới; có gián đoạn ngắn, confirm/delivery có thể bị ảnh hưởng.
+> Yes. Two of three replicas form a majority to elect a new leader; there is a brief pause, and confirms/deliveries may be affected during handoff.
 
-**Câu 2.** Publisher kết nối B và leader queue ở A. A mất thì TCP connection đến B có nhất thiết bị đóng không?
+**Q2.** Publisher connects to B while the queue leader is on A. When A dies, must the TCP connection to B close?
 
-> Không. Connection tại B có thể còn mở; chỉ những thao tác cần leader A bị gián đoạn cho đến khi leader mới sẵn sàng.
+> No. The connection on B can remain open; only operations requiring leader A pause until a new leader is ready.
 
-**Câu 3.** `basic.publish` trả về bình thường, chưa nhận publisher confirm; rồi connection mất. Có được xóa sự kiện trong outbox không?
+**Q3.** `basic.publish` returns normally without publisher confirm yet; then the connection drops. Can the event be deleted from the outbox?
 
-> Không. Kết quả chưa xác định. Cần retry có kiểm soát theo message ID ổn định và bảo đảm consumer idempotent.
+> No. Its outcome is uncertain. Retry safely with a stable message ID and ensure idempotent consumers.
 
-**Câu 4.** Business transaction của consumer đã commit nhưng `basic.ack` bị mất. RabbitMQ có thể giao lại message không?
+**Q4.** A consumer's business transaction committed, then `basic.ack` was lost. Can RabbitMQ redeliver the message?
 
-> Có. Consumer khác hoặc chính consumer sau recovery có thể nhận lại. Idempotency ngăn hiệu ứng nghiệp vụ trùng.
+> Yes. Another consumer or the recovered consumer can receive it again. Idempotency prevents duplicate business effects.
 
-**Câu 5.** Quorum queue ba replica chỉ còn A hoạt động, client vẫn mở được AMQP connection tới A. Có thể tiếp tục enqueue như bình thường không?
+**Q5.** A three-replica quorum queue has only A online, and clients can still open AMQP connections to A. Can normal enqueues continue?
 
-> Không. A không đủ đa số để commit theo Raft; mở được socket không đồng nghĩa queue available.
+> No. A lacks a majority to commit under Raft; an open socket does not mean the queue is available.
 
-**Câu 6.** Dùng `rabbitmq-upgrade drain` có bảo đảm mọi client giữ nguyên kết nối TCP không?
+**Q6.** Does `rabbitmq-upgrade drain` keep all clients on their existing TCP connections?
 
-> Không. Maintenance mode chủ động đóng connection trên node để client reconnect sang node khác; mục tiêu là giảm tác động lên queue leaders và chuẩn bị bảo trì.
+> No. Maintenance mode intentionally closes client connections on that node so clients reconnect elsewhere; its goal is reducing impact on queue leaders and preparing for maintenance.
 
-**Câu 7.** Classic queue durable trong cluster ba node có tự chuyển dữ liệu sang node khác khi node chứa queue hỏng không?
+**Q7.** Does a durable classic queue in a three-node cluster move its data to another node if its hosting node fails?
 
-> Không. Classic queue trong RabbitMQ 4.x không có replica dữ liệu; `durable` không đồng nghĩa HA đa node.
+> No. Classic queues in RabbitMQ 4.x have no data replicas; `durable` does not mean multi-node HA.
 
-**Câu 8.** Sau một lần failover leader, producer đã nhận publisher confirm thì consumer đã xử lý message xong chưa?
+**Q8.** After a leader failover, if the producer got a publisher confirm, has the consumer finished processing?
 
-> Chưa chắc. Publisher confirm và consumer acknowledgement xác nhận hai giai đoạn **khác nhau**.
+> Not necessarily. Publisher confirm and consumer acknowledgement confirm two **different** stages.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): mất Raft leader, election, giao message và publisher confirm trong failover.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replica, quorum, leader và bảo đảm dữ liệu.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): connection failure, publisher/consumer recovery và redelivery.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publish khi connection bị gián đoạn, confirm và retry.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): semantics của ack, nack và confirm.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): automatic connection/topology recovery và giới hạn.
-- [RabbitMQ — Upgrade Guide / Maintenance Mode](https://www.rabbitmq.com/docs/upgrade): `drain`, `revive`, kiểm tra quorum critical và rolling maintenance.
-- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): phạm vi lưu dữ liệu của classic queues RabbitMQ 4.x.
-- [RabbitMQ — rabbitmq-queues CLI](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `quorum_status` và quản lý queue.
-- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): leader failover của stream và sự khác nhau so với queue.
+- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): Raft leader loss, election, message delivery, and publisher confirms during failover.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replicas, quorum, leader, and data guarantees.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): connection failures, publisher/consumer recovery, and redeliveries.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): publishing across disconnects, confirms, and retries.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): semantics of ack, nack, and confirm.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): automatic connection/topology recovery and limitations.
+- [RabbitMQ — Upgrade Guide / Maintenance Mode](https://www.rabbitmq.com/docs/upgrade): `drain`, `revive`, quorum-critical checks, and rolling maintenance.
+- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): data storage scope of classic queues in RabbitMQ 4.x.
+- [RabbitMQ — rabbitmq-queues CLI](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `quorum_status` and queue management.
+- [RabbitMQ — Streams](https://www.rabbitmq.com/docs/streams): stream leader failover and differences from queues.
 
-**Ghi nhớ:** để đánh giá tác động dừng một node, hãy trả lời theo thứ tự: **client đang kết nối node nào; leader của queue nào đang ở đâu; quorum replica nào còn online; message nào đã có confirm/ack**. Bảo đảm HA của RabbitMQ cần được kết hợp với publisher confirms, consumer acknowledgements, idempotency và runbook bảo trì có kiểm tra quorum.
+**Remember:** to evaluate the impact of stopping a node, answer in order: **which node each client connects to; where each queue's leader sits; which quorum replicas remain online; and which messages already received confirms/acks**. RabbitMQ HA guarantees must be paired with publisher confirms, consumer acknowledgements, idempotency, and maintenance runbooks that verify quorum.

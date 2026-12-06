@@ -1,41 +1,41 @@
-# Phân loại lỗi dữ liệu, lỗi chương trình và lỗi hạ tầng
+# Classifying Data Errors, Program Defects, and Infrastructure Failures
 
-> **Chương:** Lỗi và khôi phục  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Errors and Recovery  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and Stream API. Learners distinguish batch, streaming, and distributed processing while managing state, time windows, backpressure, errors, and result verification.
 
-Một pipeline đọc sự kiện thanh toán từ broker, parse JSON, chuẩn hóa mã vùng, join bảng tỷ giá, nhóm theo cửa sổ 5 phút và cập nhật doanh thu. Trong cùng một phút, hệ thống gặp ba hiện tượng:
+A pipeline reads payment events from a broker, parses JSON, normalizes region codes, joins an exchange rate table, groups by 5-minute windows, and updates revenue. Within the same minute, the system encounters three phenomena:
 
-- Event thứ nhất có `amount="một trăm"`, vi phạm hợp đồng định dạng số.
-- Event thứ hai làm một nhánh xử lý truy cập phần tử ngoài giới hạn của mảng vì lập trình viên chưa kiểm tra kích thước.
-- Event thứ ba hợp lệ nhưng truy vấn kho dữ liệu tham chiếu bị timeout do mạng hoặc dịch vụ đang quá tải.
+- The first event has `amount="một trăm"`, violating the numeric format contract.
+- The second event causes a processing branch to access an out-of-bounds array element because the developer did not check the size.
+- The third event is valid, but querying the reference data store times out due to network issues or service overload.
 
-Nếu coi tất cả chỉ là `Exception` rồi “retry ba lần”, event sai định dạng sẽ tiếp tục sai, lỗi lập trình có thể tạo vòng lặp lỗi trên toàn partition, còn lỗi mạng lại có thể hết sau khi dịch vụ phục hồi. Nếu coi tất cả là “dữ liệu xấu” rồi bỏ qua, doanh thu có thể thiếu và những sự cố nghiêm trọng bị che giấu.
+If all of them are treated merely as `Exception` and "retried three times", the malformed event will continue to fail, the programming bug may create an error loop across the entire partition, while the network error may resolve after the service recovers. If all of them are treated as "bad data" and skipped, revenue may be undercounted and serious incidents hidden.
 
-**Phân loại lỗi là quyết định về nguyên nhân, phạm vi ảnh hưởng và chính sách khôi phục — không đơn thuần dựa trên tên lớp ngoại lệ.** Cần phân biệt rõ:
+**Error classification is a decision about root cause, blast radius, and recovery policy — not simply based on the exception class name.** We must clearly distinguish:
 
-1. **Lỗi dữ liệu** (*data error*): một bản ghi hoặc tập dữ liệu không thỏa hợp đồng đầu vào/nghiệp vụ trong điều kiện hệ thống xử lý đúng.
-2. **Lỗi chương trình** (*programming error/defect*): code, thuật toán hoặc bất biến xử lý có lỗi; dữ liệu có thể hoàn toàn hợp lệ nhưng kết quả hoặc luồng thực thi sai.
-3. **Lỗi hạ tầng** (*infrastructure/operational failure*): một phụ thuộc hay tài nguyên cần thiết không đáp ứng đúng lúc hoặc đúng hợp đồng — mạng, broker, cơ sở dữ liệu, đĩa, quyền truy cập, quota, cấu hình triển khai.
-4. **Không xác định/chưa đủ bằng chứng**: triệu chứng có thể thuộc nhiều nhóm; phải giữ trạng thái an toàn và điều tra, không tự ép vào một loại thuận tiện.
+1. **Data error** (*data error*): a record or dataset does not satisfy the published input/business contract while the system is operating correctly.
+2. **Program defect** (*programming error/defect*): the code, algorithm, or processing invariant is buggy; the data may be completely valid, yet the result or execution flow is wrong.
+3. **Infrastructure failure** (*infrastructure/operational failure*): a required dependency or resource fails to respond on time or according to contract — network, broker, database, disk, permissions, quota, deployment configuration.
+4. **Unknown/insufficient evidence**: symptoms may belong to multiple groups; the system must preserve a safe state and investigate rather than forcing it into a convenient category.
 
-Ngoài ra, một bản ghi bị **từ chối theo quy tắc hợp lệ** (ví dụ chỉ thống kê `PAID` và bỏ `CANCELLED`) thường là **quyết định nghiệp vụ**, không phải lỗi. Không gọi việc filter đúng chính sách là “data corruption”.
+Additionally, a record **rejected by a valid rule** (for example, counting only `PAID` and filtering out `CANCELLED`) is usually a **business decision**, not an error. Do not call policy-compliant filtering "data corruption".
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt lỗi dữ liệu, lỗi chương trình, lỗi hạ tầng và quyết định từ chối hợp lệ, dựa trên bằng chứng ở từng công đoạn.
-2. Xác định lỗi có tính **ổn định theo input** (*deterministic*), tạm thời (*transient*), dài hạn (*persistent*), có thể retry, cần quarantine hay buộc dừng toàn job.
-3. Thiết kế chính sách `REJECTED`, `FAILED_DATA`, `RETRY_PENDING`, `FAILED_JOB` và `COMMIT_UNKNOWN` mà không bỏ qua đầu vào không hợp lệ hoặc che giấu sự cố.
-4. Sử dụng Java 17 để mô phỏng phân loại record, bắt lỗi đúng ranh giới, retry giới hạn cho sự cố hạ tầng và dừng khi gặp lỗi bất biến chương trình.
-5. Hiểu vì sao `NumberFormatException` có thể là lỗi dữ liệu ở boundary parser nhưng `IllegalStateException` có thể là dấu hiệu bug nội bộ; tên exception một mình không kết luận được nguyên nhân.
-6. Phối hợp retry, idempotency, durable quarantine, checkpoint, backpressure, snapshot state và source offset để không mất hoặc nhân dữ liệu.
-7. Phân biệt khôi phục batch, streaming và phân tán; xử lý lỗi trước/sau commit, rebalance, worker timeout, late data và rule/version.
-8. Thiết kế reason code, metric, log, trace và kiểm thử lỗi có chủ đích để giải trình quyết định khôi phục.
+1. Distinguish data errors, program defects, infrastructure failures, and valid business rejections based on evidence at each stage.
+2. Determine whether a failure is **input-deterministic** (*deterministic*), transient (*transient*), persistent (*persistent*), retryable, requires quarantine, or requires stopping the entire job.
+3. Design policies for `REJECTED`, `FAILED_DATA`, `RETRY_PENDING`, `FAILED_JOB`, and `COMMIT_UNKNOWN` without silently dropping invalid inputs or hiding incidents.
+4. Use Java 17 to simulate record classification, catch errors at proper boundaries, perform bounded retries for infrastructure failures, and halt on program invariant violations.
+5. Understand why `NumberFormatException` can be a data error at a parser boundary while `IllegalStateException` can signal an internal bug; an exception name alone does not conclude the cause.
+6. Coordinate retries, idempotency, durable quarantine, checkpoints, backpressure, state snapshots, and source offsets to prevent data loss or duplication.
+7. Distinguish recovery in batch, streaming, and distributed processing; handle pre-/post-commit failures, rebalances, worker timeouts, late data, and rule/version changes.
+8. Design reason codes, metrics, logs, traces, and fault-injection tests to justify recovery decisions.
 
-## 2. Đặt lỗi trong đúng giai đoạn của pipeline
+## 2. Placing Errors in the Right Pipeline Stage
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ```mermaid
 flowchart TD
@@ -57,59 +57,59 @@ flowchart TD
     O --> T["Transient / persistent / commit unknown"]
 ```
 
-**Cùng một triệu chứng ở các giai đoạn khác nhau có thể cần chính sách khác nhau.** Không parse được `amount` ngay khi đọc raw CSV có thể là lỗi dữ liệu. Không parse được một số do **chính chương trình vừa serialize** từ object đã validate có thể báo hiệu bug hoặc sự không tương thích giữa các phiên bản code. Một thao tác join không tìm thấy mã sản phẩm có thể là lỗi dữ liệu/tham chiếu hoặc đơn hàng hợp lệ chờ bảng tham chiếu đến muộn — phải biết hợp đồng join trước khi kết luận.
+**The same symptom at different stages may require different policies.** Failing to parse `amount` when reading raw CSV can be a data error. Failing to parse a number that **the program itself just serialized** from an already-validated object may signal a bug or code-version incompatibility. A join that cannot find a product code may be a data/reference error or a valid order waiting for a late-arriving reference table — you must know the join contract before concluding.
 
-### Ma trận nhận diện nhanh
+### Quick Identification Matrix
 
-| Dấu hiệu | Khả năng nguyên nhân | Phản ứng ban đầu hợp lý |
+| Symptom | Likely Cause | Reasonable Initial Reaction |
 | --- | --- | --- |
-| Chỉ một dòng có JSON không hợp lệ; dòng khác chạy bình thường | Lỗi dữ liệu | Ghi reason, quarantine/repair theo policy |
-| Một bản có currency không hỗ trợ | Data contract hoặc chính sách business rejection | Xác minh rule; không retry mù |
-| `NullPointerException` trong hàm nội bộ với đầu vào đã được chuẩn hóa | Bug hoặc vi phạm tiền điều kiện giữa các stage | Dừng phạm vi ảnh hưởng, lưu bằng chứng, sửa code |
-| Truy vấn DB timeout nhưng retry có thể thành công | Lỗi hạ tầng tạm thời | Retry có giới hạn/backoff, idempotency |
-| DB báo hết quyền `permission denied` | Hạ tầng/cấu hình, thường dai dẳng | Dừng/fail rõ ràng, khôi phục quyền; không retry nóng |
-| Disk spool đầy | Tài nguyên/khả năng chứa | Backpressure, giới hạn nhận mới, cảnh báo |
-| Cùng event ID nhưng amount khác nhau | Xung đột dữ liệu/revision | Resolver hoặc quarantine theo identity/version |
-| Commit RPC timeout sau khi server có thể đã ghi | Kết quả commit chưa xác định | `COMMIT_UNKNOWN`, reconcile hoặc retry idempotent |
-| Một worker tạo aggregate có tổng âm vô lý dù input đúng | Bug, dữ liệu sửa đổi hoặc lỗi state | Kiểm tra lineage, invariant, version và replay |
-| Một partition không có event mới | Chưa chắc là lỗi | Phân biệt idle, nguồn rỗng, backpressure và mất kết nối |
+| Only one line has invalid JSON; other lines run normally | Data error | Record reason, quarantine/repair per policy |
+| One record has an unsupported currency | Data contract or business rejection policy | Verify rule; do not blindly retry |
+| `NullPointerException` in an internal function with normalized input | Bug or precondition violation between stages | Stop affected scope, preserve evidence, fix code |
+| DB query times out, but retry may succeed | Transient infrastructure failure | Bounded retry/backoff, idempotency |
+| DB reports `permission denied` | Infrastructure/configuration, usually persistent | Stop/fail clearly, restore permissions; do not hot-retry |
+| Disk spool is full | Resource/capacity exhaustion | Backpressure, limit new intake, alert |
+| Same event ID but different amount | Data/revision conflict | Resolver or quarantine by identity/version |
+| Commit RPC times out after server may have written | Commit outcome unknown | `COMMIT_UNKNOWN`, reconcile or idempotent retry |
+| A worker produces an absurd negative total despite valid input | Bug, mutated data, or state corruption | Check lineage, invariants, versions, and replay |
+| A partition has no new events | Not necessarily an error | Distinguish idle, empty source, backpressure, and disconnect |
 
-**Không dùng một bảng tra `Exception.getClass()` để tự động quyết định mọi trường hợp.** Nguyên nhân cần được xác minh bằng phase, contract, source metadata, error code của phụ thuộc, lần retry, trạng thái commit và phạm vi ảnh hưởng.
+**Do not use a single `Exception.getClass()` lookup table to decide every case automatically.** The cause must be verified using phase, contract, source metadata, dependency error code, retry attempt, commit state, and blast radius.
 
-## 3. Lỗi dữ liệu: bản ghi không thỏa hợp đồng
+## 3. Data Errors: Records Violating the Contract
 
-**Lỗi dữ liệu** xảy ra khi dữ liệu nhận vào không đáp ứng yêu cầu đã công bố, dù code parse/validate hoạt động đúng.
+A **data error** occurs when incoming data fails to meet published requirements even though the parsing/validation code operates correctly.
 
-Các loại phổ biến:
+Common categories:
 
-| Nhóm | Ví dụ | Reason code gợi ý |
+| Category | Example | Suggested Reason Code |
 | --- | --- | --- |
-| Cú pháp/encoding | JSON thiếu dấu đóng, UTF-8 sai | `MALFORMED_JSON`, `BAD_ENCODING` |
-| Kiểu và định dạng | `amount="abc"`, ngày không parse được | `BAD_AMOUNT`, `BAD_TIMESTAMP` |
-| Trường bắt buộc | Thiếu `eventId`, `region` | `MISSING_FIELD` |
-| Miền giá trị | Amount âm khi hợp đồng chỉ cho số không âm | `OUT_OF_RANGE` |
-| Chuẩn hóa/khóa | Key rỗng sau strip, mã vùng không hợp lệ | `BAD_KEY`, `UNKNOWN_REGION` |
-| Tham chiếu | Product ID không tìm thấy trong snapshot đã chọn | `REFERENCE_NOT_FOUND` |
-| Xung đột danh tính | Cùng `eventId+revision` nhưng payload khác | `CONFLICTING_EVENT` |
-| Quan hệ dữ liệu | Một bản được kỳ vọng join 1–1 nhưng lại ghép 5 dòng | `CARDINALITY_CONFLICT` |
-| Thời gian | Event time không hợp lệ, hoặc quá giới hạn policy | `BAD_EVENT_TIME`, `TOO_LATE` |
+| Syntax/encoding | Unclosed JSON brace, invalid UTF-8 | `MALFORMED_JSON`, `BAD_ENCODING` |
+| Type and format | `amount="abc"`, unparseable date | `BAD_AMOUNT`, `BAD_TIMESTAMP` |
+| Required fields | Missing `eventId`, `region` | `MISSING_FIELD` |
+| Value range | Negative amount when contract allows only non-negative numbers | `OUT_OF_RANGE` |
+| Normalization/keys | Empty key after strip, invalid region code | `BAD_KEY`, `UNKNOWN_REGION` |
+| Reference | Product ID not found in selected snapshot | `REFERENCE_NOT_FOUND` |
+| Identity conflict | Same `eventId+revision` with different payload | `CONFLICTING_EVENT` |
+| Data cardinality | Record expected to join 1–1 matches 5 rows | `CARDINALITY_CONFLICT` |
+| Time | Invalid event time, or past policy limit | `BAD_EVENT_TIME`, `TOO_LATE` |
 
-### Xử lý lỗi dữ liệu theo phạm vi
+### Scoped Handling of Data Errors
 
-Một dòng sai không nhất thiết buộc toàn batch dừng. Nếu hợp đồng cho phép loại và báo cáo, có thể xử lý như sau:
+A single bad row does not necessarily force the whole batch to stop. If the contract permits exclusion and reporting, it can be handled as follows:
 
-1. Xác định **logical source position** và event ID nếu có.
-2. Ghi raw input hoặc tham chiếu tới raw input một cách an toàn, kèm schema/rule version.
-3. Tạo reason code cố định, không chỉ lưu `Exception.toString()`.
-4. Ghi bền quyết định lỗi vào **quarantine/DLQ/decision ledger** nếu hợp đồng yêu cầu.
-5. Chỉ sau khi quyết định đủ điều kiện commit mới xác nhận tiến độ nguồn.
-6. Cho phép sửa và tái xử lý theo quy trình có version, không tự cộng chồng dữ liệu cũ.
+1. Identify the **logical source position** and event ID if available.
+2. Safely record the raw input or a reference to it, along with schema/rule version.
+3. Produce a stable reason code rather than storing only `Exception.toString()`.
+4. Durably persist the error decision to **quarantine/DLQ/decision ledger** if required by the contract.
+5. Acknowledge source progress only after the eligible decision has committed.
+6. Allow repair and reprocessing under a versioned workflow without double-counting old data.
 
-Không tự đặt default `amount=0` cho mọi bản không parse được chỉ để cho pipeline “chạy qua”: như vậy là **suy đoán dữ liệu** và có thể che giấu giá trị tiền thực sự.
+Do not silently default `amount=0` for every unparseable record just to keep the pipeline "flowing": that is **guessing data** and can hide actual monetary values.
 
-### Phân biệt dữ liệu sai với một business rejection hợp lệ
+### Distinguishing Bad Data from a Valid Business Rejection
 
-Giả sử báo cáo chỉ tính giao dịch `PAID`. Một record `CANCELLED` hợp lệ về schema có thể có kết quả:
+Suppose a report only counts `PAID` transactions. A schema-valid `CANCELLED` record may produce:
 
 ```text
 disposition = REJECTED
@@ -117,168 +117,168 @@ reason      = NOT_PAID
 source      = partition-0/offset-18
 ```
 
-Đây không phải `FAILED_DATA`. Ngược lại, `status="??? "` ngoài danh sách trạng thái cho phép có thể là `FAILED_DATA/BAD_STATUS`. Chính sách phải nói rõ **kiểm tra tính hợp lệ của schema trước hay sau filter** và không cho cùng record rơi vào hai nhóm terminal một cách ngẫu nhiên.
+This is not `FAILED_DATA`. Conversely, `status="??? "` outside the allowed status list may be `FAILED_DATA/BAD_STATUS`. The policy must specify whether **schema validation runs before or after filtering** and never let the same record fall into two terminal groups nondeterministically.
 
-### Khi nào một lỗi tham chiếu không nên bị quarantine ngay?
+### When Should a Reference Error Not Be Quarantined Immediately?
 
-Một order có `productId=X` nhưng bảng tham chiếu hiện tại chưa nhận phiên bản X. Có ít nhất ba khả năng:
+An order has `productId=X`, but the current reference table has not yet received version X. There are at least three possibilities:
 
-- Order sai/mã không tồn tại theo catalog hợp lệ → lỗi dữ liệu.
-- Catalog đến muộn, order có thể được enrich sau khi reference cập nhật → chờ/retry có thời hạn theo event-time/version.
-- Lookup service đang timeout → lỗi hạ tầng, không phải `REFERENCE_NOT_FOUND`.
+- Bad order / nonexistent code against a valid catalog → data error.
+- Catalog arrived late; the order can be enriched once the reference updates → wait/retry with a deadline based on event-time/version.
+- Lookup service is timing out → infrastructure failure, not `REFERENCE_NOT_FOUND`.
 
-Nếu code bắt mọi exception ở lookup rồi trả `Optional.empty()`, nó có thể biến lỗi mạng thành “product không tồn tại”, làm mất enrichment hợp lệ.
+If code catches every lookup exception and returns `Optional.empty()`, it can turn a network outage into "product does not exist", losing valid enrichment.
 
-## 4. Lỗi chương trình: bất biến và logic bị vi phạm
+## 4. Program Defects: Violated Invariants and Logic
 
-**Lỗi chương trình** bao gồm thuật toán sai, dùng sai API, sai đồng bộ, sai tính toán và giả định không đúng trong code. Dữ liệu đầu vào có thể hoàn toàn hợp lệ.
+**Program defects** include wrong algorithms, API misuse, synchronization bugs, calculation errors, and false assumptions in code. Input data may be completely valid.
 
-Ví dụ:
+Examples:
 
-- `ArrayIndexOutOfBoundsException` vì truy cập phần tử `list.get(1)` khi code đã biết list chỉ có một phần tử.
-- Dùng `parallelStream().forEach` ghi vào `ArrayList` chia sẻ, gây race và mất dữ liệu.
-- Cộng cả phiên bản cũ và phiên bản mới của một event, làm doanh thu nhân đôi.
-- Dùng `double` cho phép tính cần decimal exact, làm tròn ở sai công đoạn.
-- Đổi event time thành processing time sau khi restart, đưa record vào sai cửa sổ.
-- Dùng `Map.of` hoặc `HashMap` rồi dựa vào thứ tự duyệt không được bảo đảm.
-- Commit offset lớn nhất đã thấy trong khi còn task ở offset nhỏ hơn chưa hoàn thành.
-- `NullPointerException` do code không xử lý một trạng thái mà contract nội bộ cho phép.
-- Hai thread cập nhật một accumulator mutable không đồng bộ.
+- `ArrayIndexOutOfBoundsException` from accessing `list.get(1)` when the code assumed a list of size 1 has two items.
+- Using `parallelStream().forEach` to write into a shared `ArrayList`, causing races and lost data.
+- Summing both old and new revisions of an event, doubling revenue.
+- Using `double` for calculations requiring exact decimals, or rounding at the wrong stage.
+- Switching event time to processing time after a restart, placing records into the wrong window.
+- Using `Map.of` or `HashMap` and relying on unguaranteed iteration order.
+- Committing the highest seen offset while tasks at lower offsets have not finished.
+- `NullPointerException` because the code failed to handle a state allowed by the internal contract.
+- Two threads updating an unsynchronized mutable accumulator.
 
-**Có lỗi bug chỉ gây sai kết quả nhưng không ném exception.** Vì vậy cần invariant, đối soát count/amount, checksum, replay oracle và test cạnh ngoài; không thể dựa vào “không thấy stack trace” làm bằng chứng đúng.
+**Some bugs only corrupt results without throwing exceptions.** Hence invariants, count/amount reconciliation, checksums, replay oracles, and edge-case tests are required; "no stack trace" cannot be used as proof of correctness.
 
-### Không tự động quarantine input khi gặp bug
+### Do Not Auto-Quarantine Inputs on a Bug
 
-Một bug có thể ảnh hưởng nhiều record, nhiều key hoặc toàn bộ phiên bản code. Nếu biến mọi `RuntimeException` thành `FAILED_DATA` rồi ack, bạn có thể âm thầm bỏ tất cả đơn hàng gặp một nhánh chương trình sai.
+A bug can affect many records, many keys, or an entire code version. If you convert every `RuntimeException` into `FAILED_DATA` and ack it, you can silently drop all orders hitting a broken branch.
 
-Chính sách an toàn hơn thường là:
+A safer policy is usually:
 
-1. **Dừng phạm vi ảnh hưởng** (record worker, partition, stage hoặc job) tùy kiến trúc và tính độc lập.
-2. Giữ source position/checkpoint chưa vượt quá những tác động chưa bền.
-3. Ghi lỗi với `codeVersion`, rule/reference version, input fingerprint, trace.
-4. Điều tra và sửa code/rollback phiên bản.
-5. Replay từ nguồn/snapshot đã chốt bằng code đã sửa, với idempotent sink.
-6. Đối chiếu output trước và sau sửa; nếu bản sai đã công bố thì dùng correction/backfill phù hợp.
+1. **Halt the affected scope** (record worker, partition, stage, or job) depending on architecture and independence.
+2. Keep source positions/checkpoints behind unpersisted effects.
+3. Log the error with `codeVersion`, rule/reference version, input fingerprint, and trace.
+4. Investigate and fix the code or roll back the version.
+5. Replay from the pinned source/snapshot using the fixed code and an idempotent sink.
+6. Reconcile outputs before and after the fix; if wrong outputs were published, apply appropriate corrections/backfills.
 
-Với tính toán tài chính, một invariant sai thường cần fail-fast hơn là xuất kết quả “tạm chấp nhận”.
+For financial calculations, a violated invariant usually requires failing fast rather than emitting "good enough" results.
 
-### Exception là dấu hiệu, không phải phán quyết
+### An Exception Is a Signal, Not a Verdict
 
-`NumberFormatException` thường phản ánh dữ liệu không đúng định dạng **khi ở boundary parse**. Nhưng nếu xuất phát từ một chuỗi số do chính code vừa tạo và hợp đồng bảo đảm parse được, nó có thể phản ánh bug. `IllegalArgumentException` cũng có thể là lỗi input ở public API, hoặc bug khi code nội bộ truyền tham số sai.
+`NumberFormatException` usually reflects malformed data **at the parse boundary**. But if it comes from a numeric string just serialized by the code itself where the contract guarantees parseability, it may reflect a bug. `IllegalArgumentException` can likewise be an input error at a public API, or a bug when internal code passes invalid arguments.
 
-Muốn phân loại chính xác, phải đặt **lớp chuyển đổi** có chủ ý: tại entrypoint, validate dữ liệu rồi trả một `DataProblem` có reason; trong lõi xử lý, giữ lỗi invariant như một bug để kích hoạt dừng/điều tra. Đừng viết `catch (Exception e) { return badRecord; }` bao quanh toàn pipeline.
+To classify accurately, establish an intentional **translation layer**: at the entrypoint, validate data and return a `DataProblem` with a reason; inside core processing, preserve invariant errors as bugs to trigger halting/investigation. Do not write `catch (Exception e) { return badRecord; }` around the entire pipeline.
 
-## 5. Lỗi hạ tầng: phụ thuộc và tài nguyên không đáp ứng
+## 5. Infrastructure Failures: Unresponsive Dependencies and Resources
 
-Hạ tầng gồm broker, DB, object store, mạng, DNS, disk, scheduler, credential, bộ nhớ, quota, API phụ thuộc và các thành phần vận hành khác.
+Infrastructure includes brokers, DBs, object stores, networks, DNS, disks, schedulers, credentials, memory, quotas, dependent APIs, and other operational components.
 
-Cần tách **tạm thời** với **dai dẳng/không thể tự khôi phục**:
+Separate **transient** from **persistent/non-self-healing** failures:
 
-| Tình huống | Tính chất thường gặp | Chính sách |
+| Situation | Typical Nature | Policy |
 | --- | --- | --- |
-| Connection reset, broker leader chuyển đổi | Có thể tạm thời | Retry có giới hạn, backoff, quan sát |
-| HTTP 429 có `Retry-After` hợp lệ | Tạm thời nhưng cần điều tiết tải | Respect retry-after/rate limit |
-| DB timeout | Không rõ transaction đã commit chưa | Phân biệt read timeout với write commit unknown |
-| DNS timeout | Có thể tạm thời | Retry vừa phải, cảnh báo sau ngưỡng |
-| Disk 100% | Không tự hết nếu không có cleanup/mở rộng | Dừng nhận hoặc spill an toàn; xử lý quota |
-| Credential hết hạn | Cần refresh hoặc can thiệp | Không retry nóng mãi nếu không thể làm mới |
-| Permission denied | Thường persistent/config | Fail rõ, sửa quyền/cấu hình |
-| Storage object không tồn tại | Có thể sai path/schema/version hoặc dữ liệu chưa publish | Xác minh contract trước khi gọi là data error |
-| OOM kill | Thiếu tài nguyên, có thể do bug memory leak hoặc tải | Phân tích heap, giới hạn queue/state, không chỉ restart |
-| Cluster node chết | Hạ tầng | Reassignment/checkpoint/fencing, replay |
-| Commit response mất | Kết quả chưa chắc chắn | Tra trạng thái operation/commit ID; retry idempotent |
+| Connection reset, broker leader switch | Potentially transient | Bounded retry, backoff, observe |
+| HTTP 429 with valid `Retry-After` | Transient but requires throttling | Respect retry-after/rate limit |
+| DB timeout | Unclear whether transaction committed | Distinguish read timeout from write commit unknown |
+| DNS timeout | Potentially transient | Moderate retry, alert past threshold |
+| Disk 100% | Will not self-heal without cleanup/expansion | Pause intake or spill safely; handle quota |
+| Expired credentials | Requires refresh or intervention | Do not hot-retry forever if unrefreshable |
+| Permission denied | Usually persistent/config | Fail clearly, fix permissions/config |
+| Storage object not found | Could be wrong path/schema/version or unpublished data | Verify contract before calling it a data error |
+| OOM kill | Resource exhaustion, possibly from memory leak or load | Analyze heap, bound queues/state, don't just restart |
+| Cluster node died | Infrastructure | Reassignment/checkpoint/fencing, replay |
+| Commit response lost | Outcome uncertain | Query operation/commit ID status; idempotent retry |
 
-### Không phải lỗi hạ tầng nào cũng retry được
+### Not Every Infrastructure Failure Is Retryable
 
-Một `403 Forbidden` do policy không cho phép, schema database thiếu cột bắt buộc hoặc disk quota cố định bị lấp đầy không thể chữa chỉ bằng sleep. Nếu retry không giới hạn, hệ thống có thể:
+A policy-based `403 Forbidden`, a database table missing a required column, or a fixed disk quota that is full cannot be cured simply by sleeping. With unbounded retries, the system can:
 
-- Gây retry storm và làm phụ thuộc quá tải hơn.
-- Giữ partition/window state quá lâu.
-- Làm backlog và bộ nhớ tăng vô hạn.
-- Phát nhiều request viết trùng với commit status chưa biết.
-- Gây mất khả năng checkpoint khi source retention hết hạn.
+- Cause a retry storm and further overload the dependency.
+- Hold partition/window state for too long.
+- Grow backlogs and memory unboundedly.
+- Issue duplicate write requests when commit status is unknown.
+- Lose checkpoint capability if source retention expires.
 
-**Retry được hay không là đặc tính của hành động và mã lỗi cụ thể**, không phải nhãn “infrastructure” chung.
+**Retryability is a property of the specific operation and error code**, not a generic "infrastructure" label.
 
-## 6. Bốn câu hỏi trước khi chọn hướng xử lý
+## 6. Four Questions Before Choosing an Action
 
-Khi gặp một sự cố, hãy thu thập bằng chứng để trả lời:
+When an incident occurs, gather evidence to answer:
 
-1. **Điều gì đã thất bại?** Parse một record, tính toán logic, fetch reference, ghi sink, commit transaction, hay ack nguồn?
-2. **Dữ liệu có vi phạm contract không?** Có reason code và schema/rule version chứng minh vi phạm hay chỉ đoán từ stack trace?
-3. **Lặp lại cùng input trong cùng điều kiện có tái hiện không?** Lỗi ổn định theo dữ liệu, bug theo code version, hay phụ thuộc tải/mạng?
-4. **Side effect đã xảy ra chưa?** Chưa ghi, đã staging, đã commit, hay **không rõ**?
-5. **Phạm vi ảnh hưởng?** Một record, key, partition, window, tenant, worker, toàn job hay toàn cluster?
-6. **Ai có quyền retry/commit?** Source owner, worker attempt hiện tại, orchestrator hoặc framework checkpoint?
+1. **What failed?** Parsing a record, computing logic, fetching reference data, writing to sink, committing a transaction, or acking the source?
+2. **Did the data violate a contract?** Is there a reason code and schema/rule version proving the violation, or is it just a guess from a stack trace?
+3. **Does repeating the same input under the same conditions reproduce it?** Is it input-deterministic, a code-version bug, or load/network-dependent?
+4. **Have side effects already occurred?** Not written, staged, committed, or **unknown**?
+5. **What is the blast radius?** A single record, key, partition, window, tenant, worker, whole job, or whole cluster?
+6. **Who owns retry/commit authority?** Source owner, current worker attempt, orchestrator, or framework checkpoint?
 
-Một cây quyết định rút gọn:
+A condensed decision tree:
 
 ```mermaid
 flowchart TD
-    E["Có lỗi tại stage"] --> C{"Vi phạm data contract được xác nhận?"}
-    C -->|Có| D["FAILED_DATA / quarantine hoặc reject"]
-    C -->|Chưa rõ| I{"Invariant/code bị vi phạm?"}
-    I -->|Có| B["PROGRAM_DEFECT: stop, alert, fix/replay"]
-    I -->|Chưa rõ| F{"Phụ thuộc/tài nguyên lỗi?"}
-    F -->|Có, tạm thời| R["RETRY_PENDING + backoff + budget"]
-    F -->|Có, dai dẳng| S["PAUSE / FAIL JOB + escalation"]
-    F -->|Không đủ bằng chứng| U["UNKNOWN: giữ an toàn, điều tra"]
-    R --> W{"Ghi sink có kết quả chưa chắc chắn?"}
-    W -->|Có| K["COMMIT_UNKNOWN: reconcile/idempotency"]
-    W -->|Không| T["Retry nếu còn quyền và ngân sách"]
+    E["Error at stage"] --> C{"Data contract violation confirmed?"}
+    C -->|Yes| D["FAILED_DATA / quarantine or reject"]
+    C -->|Unclear| I{"Invariant/code violated?"}
+    I -->|Yes| B["PROGRAM_DEFECT: stop, alert, fix/replay"]
+    I -->|Unclear| F{"Dependency/resource failure?"}
+    F -->|Yes, transient| R["RETRY_PENDING + backoff + budget"]
+    F -->|Yes, persistent| S["PAUSE / FAIL JOB + escalation"]
+    F -->|Insufficient evidence| U["UNKNOWN: hold safely, investigate"]
+    R --> W{"Sink write has uncertain outcome?"}
+    W -->|Yes| K["COMMIT_UNKNOWN: reconcile/idempotency"]
+    W -->|No| T["Retry if authority and budget remain"]
 ```
 
-Đây là mô hình nhận diện, **không phải thứ tự ưu tiên cứng**. Một record invalid có thể đồng thời gặp lỗi mạng khi ghi quarantine; phải giải quyết cả hai. Nếu lỗi code xảy ra do đầu vào chưa validate, root cause có thể gồm **thiếu validation và bug**, chứ không được chọn một nhãn rồi bỏ thông tin còn lại.
+This is an identification model, **not a rigid priority order**. An invalid record can simultaneously hit a network failure when writing to quarantine; both must be handled. If a code bug triggers because input was unvalidated, the root cause may include **both missing validation and a bug**, rather than picking one label and discarding the rest.
 
-### Lưu nguyên nhân gốc và nguyên nhân dây chuyền
+### Record Root Cause and Cascading Causes
 
-Ví dụ: DB outage → retry storm → hàng đợi đầy → producer timeout → watermark chậm → cửa sổ không phát. Các triệu chứng sau là hệ quả của sự cố trước. Nếu chỉ phân loại `producer timeout` là lỗi dữ liệu vì message chưa tới kịp, phản ứng sẽ sai.
+For example: DB outage → retry storm → full queue → producer timeout → stalled watermark → windows stop emitting. Downstream symptoms are consequences of the earlier outage. Classifying `producer timeout` as a data error simply because messages arrived late leads to the wrong response.
 
-Ghi `rootCause` khi đã được xác minh, `observedFailure` ở từng stage và `classificationConfidence` khi còn chưa chắc. Không cần bịa certainty khi chưa có log/tracing đầy đủ.
+Record `rootCause` once verified, `observedFailure` at each stage, and `classificationConfidence` when still uncertain. Never fabricate certainty without full logs/traces.
 
-## 7. Ma trận chính sách: quarantine, retry, stop hay fail toàn job?
+## 7. Policy Matrix: Quarantine, Retry, Stop, or Fail the Whole Job?
 
-| Phân loại | Retry cùng input ngay? | Có thể chuyển terminal? | Khi nào ack/checkpoint? |
+| Classification | Retry same input immediately? | Can reach terminal state? | When to ack/checkpoint? |
 | --- | --- | --- | --- |
-| `REJECTED_BY_POLICY` | Không cần | Có, nếu rule hợp lệ | Sau khi quyết định/bằng chứng bắt buộc đã bền |
-| `FAILED_DATA` | Thường không, trừ khi có cơ chế sửa/phụ thuộc đến muộn | Có thể durable quarantine/failed decision | Sau khi side output/decision đủ điều kiện đã commit |
-| `PROGRAM_DEFECT` | Không retry nóng cùng code mà không có căn cứ | Không tùy tiện coi là lỗi record | Không ack vượt tác động chưa hoàn tất; sửa/rollback trước |
-| `INFRA_TRANSIENT` | Có, **bounded retry + backoff** | Chưa, trừ khi hết budget và có policy failure | Sau khi tác động bắt buộc commit |
-| `INFRA_PERSISTENT` | Không retry vô hạn | Job/partition PAUSED/FAILED, hoặc escalate | Không ack record chưa được bảo đảm |
-| `COMMIT_UNKNOWN` | Retry idempotent hoặc tra operation ID | Chỉ sau reconcile | Không ack dựa trên timeout riêng lẻ |
-| `UNKNOWN_CAUSE` | Cần điều tra, có thể retry thận trọng nếu an toàn | Không tự drop | Giữ checkpoint an toàn |
+| `REJECTED_BY_POLICY` | Not needed | Yes, if rule is valid | After required decision/evidence is durable |
+| `FAILED_DATA` | Usually no, unless repair/late-dependency applies | Yes, durable quarantine/failed decision | After eligible side output/decision commits |
+| `PROGRAM_DEFECT` | Do not hot-retry same code without justification | Do not arbitrarily treat as record error | Do not ack past incomplete effects; fix/rollback first |
+| `INFRA_TRANSIENT` | Yes, **bounded retry + backoff** | Not yet, unless budget exhausted with failure policy | After required effects commit |
+| `INFRA_PERSISTENT` | Do not retry indefinitely | Job/partition PAUSED/FAILED, or escalate | Do not ack unguaranteed records |
+| `COMMIT_UNKNOWN` | Idempotent retry or query operation ID | Only after reconciliation | Do not ack based solely on timeout |
+| `UNKNOWN_CAUSE` | Investigate; cautious retry only if safe | Do not auto-drop | Keep checkpoint safe |
 
-**Terminal về xử lý record không có nghĩa là “thành công doanh thu”.** Một record `FAILED_DATA` có thể hoàn tất về mặt vận hành khi đã được quarantine bền, nhưng vẫn là dữ liệu không hợp lệ cần báo cáo chất lượng. Một record đang retry là **PENDING**, không phải FAILED terminal.
+**Terminal in record processing does not mean "revenue success".** A `FAILED_DATA` record may be operationally terminal once durably quarantined, yet it remains invalid data needing quality reporting. A record being retried is **PENDING**, not terminal FAILED.
 
-### Có được bỏ lỗi dữ liệu để xử lý record sau?
+### Can You Skip a Data Error to Process Later Records?
 
-Có thể nếu ranh giới nghiệp vụ cho phép từng record độc lập và đã có quyết định đủ điều kiện. Nhưng với log lệnh thay đổi số dư theo sequence, việc bỏ một lệnh lỗi giữa chuỗi có thể khiến trạng thái sau sai. Khi ấy phải dừng theo key/partition cho đến khi có cách giải quyết; không áp dụng chung quy tắc “quarantine rồi cứ đi tiếp” cho mọi stream.
+Yes, if business boundaries allow records to be independent and a valid decision has been recorded. However, for a sequential ledger of balance mutations, skipping a bad command mid-stream can corrupt subsequent state. In that case, halt by key/partition until resolved; do not apply "quarantine and move on" blindly to every stream.
 
-### Có được retry bug để “may ra hết”?
+### Can You Retry a Bug Hoping It Disappears?
 
-Một bug do race có thể biến mất khi thử lại; điều đó càng nguy hiểm vì che mất nguyên nhân. Có thể có cơ chế restart/replay có kiểm soát trong một sự cố, nhưng **không coi retry là cách sửa chương trình**. Cần đo tần suất, tạo bản tái hiện, sửa invariant và kiểm chứng.
+A race-condition bug may vanish on retry; that is even more dangerous because it hides the root cause. Controlled restarts/replays may be used during incident mitigation, but **retry must never be treated as a code fix**. Measure frequency, build a reproduction, fix the invariant, and verify.
 
-## 8. Java 17: phân loại record, chặn bug và retry lỗi hạ tầng
+## 8. Java 17: Classifying Records, Halting Bugs, and Retrying Infrastructure Failures
 
-Ví dụ độc lập sau cố ý tách ba ranh giới:
+The following self-contained example intentionally separates three boundaries:
 
-- **Input validation:** `classify` chuyển bản ghi không hợp lệ thành một `Decision(FAILED_DATA)` có reason. `CANCELLED` là `REJECTED`, không phải lỗi.
-- **Program invariant:** có một phép **fault injection** làm code ném `IllegalStateException` ở offset chỉ định. Khi xảy ra, run dừng ngay; không ghi `FAILED_DATA` và không ack record ấy.
-- **Infrastructure sink:** một sink mô phỏng tạo lỗi tạm **trước commit** cho một offset và lỗi mất phản hồi **sau commit** cho offset khác. Consumer retry có giới hạn với cùng logical ID; sink idempotent tránh nhân decision.
+- **Input validation:** `classify` converts invalid records into a `Decision(FAILED_DATA)` with a reason. `CANCELLED` is `REJECTED`, not an error.
+- **Program invariant:** a **fault injection** makes the code throw `IllegalStateException` at a specified offset. When triggered, the run halts immediately; no `FAILED_DATA` is written and that record is not acked.
+- **Infrastructure sink:** a simulated sink triggers a transient **pre-commit** failure for one offset and a **post-commit** lost-response failure for another. The consumer performs bounded retries with the same logical ID; the idempotent sink prevents duplicating decisions.
 
-**Lưu ý:** `SimulatedSink` và `Checkpoint` đều là object RAM, được giữ nguyên trong cùng JVM khi mô phỏng. Ví dụ **không chứng minh dữ liệu bền qua kill process hoặc mất điện**. Production cần durable decision ledger/transaction, checkpoint và cơ chế fencing/ownership phù hợp.
+**Note:** Both `SimulatedSink` and `Checkpoint` are in-memory objects kept within the same JVM for simulation. This example **does not prove durability across process kills or power loss**. Production requires a durable decision ledger/transaction, checkpointing, and proper fencing/ownership mechanisms.
 
-Input gồm năm record:
+Input consists of five records:
 
-| Offset | Nội dung | Phân loại mong muốn |
+| Offset | Content | Expected Classification |
 | ---: | --- | --- |
 | 0 | `PAID/HCM/100.00` | SUCCESS |
 | 1 | `CANCELLED/HN/50.00` | REJECTED/NOT_PAID |
 | 2 | `PAID/HCM/oops` | FAILED_DATA/BAD_AMOUNT |
-| 3 | `PAID/HN/20.00` | SUCCESS; sink lỗi tạm trước commit, rồi retry |
-| 4 | `PAID/HCM/40.00` | SUCCESS; sink commit rồi mất phản hồi, retry idempotent |
+| 3 | `PAID/HN/20.00` | SUCCESS; sink transient pre-commit failure, then retry |
+| 4 | `PAID/HCM/40.00` | SUCCESS; sink commits then loses response, idempotent retry |
 
-Lưu vào `ErrorClassificationRecoveryDemo.java`, dùng Java 17+:
+Save as `ErrorClassificationRecoveryDemo.java`, using Java 17+:
 
 ```java
 import java.math.BigDecimal;
@@ -394,8 +394,8 @@ public class ErrorClassificationRecoveryDemo {
         }
     }
 
-    // Mô phỏng sink đồng bộ, idempotent theo offset
-    // của MỘT partition duy nhất. Không phải durable DB.
+    // Simulates a synchronous sink, idempotent by offset
+    // of ONE single partition. Not a durable DB.
     static final class SimulatedSink {
         private final Map<Long, Decision> decisions =
             new HashMap<>();
@@ -413,8 +413,8 @@ public class ErrorClassificationRecoveryDemo {
         }
 
         void commit(Decision decision) {
-            // Nếu cùng operation đã commit, trả kết quả
-            // idempotent mà không áp dụng đóng góp lần hai.
+            // If the same operation already committed, return
+            // idempotently without applying the contribution twice.
             Decision previous = decisions.get(decision.offset());
             if (previous != null) {
                 if (!previous.equals(decision)) {
@@ -433,8 +433,8 @@ public class ErrorClassificationRecoveryDemo {
             decisions.put(decision.offset(), decision);
 
             if (failAfterOnce.remove(decision.offset())) {
-                // Side effect ĐÃ xảy ra, nhưng client nhận
-                // lỗi thay vì commit confirmation.
+                // Side effect HAS occurred, but client receives
+                // an error instead of commit confirmation.
                 throw new CommitOutcomeUnknown(
                     "Injected lost commit response");
             }
@@ -502,7 +502,7 @@ public class ErrorClassificationRecoveryDemo {
 
         for (RawEvent raw : source) {
             if (raw.offset() < next) {
-                continue; // Đã được ack ở run này.
+                continue; // Already acked in this run.
             }
             if (raw.offset() != next) {
                 throw new IllegalStateException(
@@ -511,7 +511,7 @@ public class ErrorClassificationRecoveryDemo {
 
             stats.classificationAttempts++;
 
-            // Mô phỏng BUG nội bộ: không phải lỗi input.
+            // Simulate internal BUG: not an input error.
             if (injectedProgramBugAt != null
                     && raw.offset()
                         == injectedProgramBugAt.longValue()) {
@@ -521,8 +521,8 @@ public class ErrorClassificationRecoveryDemo {
 
             Decision decision = classify(raw);
 
-            // Chỉ retry lỗi mà ứng dụng xác định là
-            // infrastructure/transient hoặc commit unknown.
+            // Only retry errors identified by the application as
+            // infrastructure/transient or commit unknown.
             final int maxAttempts = 3;
             boolean committed = false;
 
@@ -531,7 +531,7 @@ public class ErrorClassificationRecoveryDemo {
                 stats.sinkAttempts++;
                 try {
                     sink.commit(decision);
-                    // Chỉ ack SAU xác nhận sink commit.
+                    // Only ack AFTER sink commit confirmation.
                     checkpoint.advance(next);
                     next++;
                     committed = true;
@@ -539,21 +539,21 @@ public class ErrorClassificationRecoveryDemo {
                 } catch (TransientSinkFailure problem) {
                     stats.transientErrors++;
                 } catch (CommitOutcomeUnknown unknown) {
-                    // KHÔNG ack theo phỏng đoán.
-                    // Retry cùng operation ID (offset) sẽ
-                    // được sink xử lý idempotent.
+                    // Do NOT ack by guessing.
+                    // Retrying the same operation ID (offset) will
+                    // be handled idempotently by the sink.
                     stats.unknownCommitResponses++;
                 }
 
                 if (attempt < maxAttempts) {
                     stats.retriedOperations++;
                     // Production: bounded exponential backoff
-                    // với jitter, deadline và cancellation.
+                    // with jitter, deadline, and cancellation.
                 }
             }
 
             if (!committed) {
-                // Không vượt checkpoint qua input này.
+                // Do not advance checkpoint past this input.
                 throw new IllegalStateException(
                     "Retry budget exhausted at offset "
                     + raw.offset());
@@ -575,8 +575,8 @@ public class ErrorClassificationRecoveryDemo {
             new RawEvent(4, "e4", "PAID", "HCM", "40.00")
         );
 
-        // Ca 1: BUG tại offset 3. Ba record trước đã
-        // được lưu, record 3 chưa ack và phải dừng.
+        // Case 1: BUG at offset 3. The first three records are
+        // saved; record 3 is not acked and must halt.
         SimulatedSink bugSink = new SimulatedSink();
         Checkpoint bugCheckpoint = new Checkpoint();
         boolean bugStopped = false;
@@ -595,8 +595,8 @@ public class ErrorClassificationRecoveryDemo {
         check(bugSink.uniqueDecisions() == 3,
             "Wrong partial commit before bug");
 
-        // Ca 2: không có BUG. Sink lỗi tạm tại 3,
-        // và mất phản hồi sau khi commit tại 4.
+        // Case 2: no BUG. Sink transient failure at 3,
+        // and lost response after commit at 4.
         SimulatedSink sink = new SimulatedSink();
         sink.injectTransientBefore(3L);
         sink.injectUnknownAfter(4L);
@@ -636,8 +636,8 @@ public class ErrorClassificationRecoveryDemo {
                 new BigDecimal("20.00")) == 0,
             "Wrong HN revenue");
 
-        // Cùng source được giao lại sau checkpoint:
-        // các record trước nextOffset không được áp lại.
+        // Same source redelivered after checkpoint:
+        // records before nextOffset must not be re-applied.
         consume(input, sink, checkpoint, null);
         check(sink.uniqueDecisions() == 5
                 && checkpoint.nextOffset() == 5,
@@ -658,7 +658,7 @@ public class ErrorClassificationRecoveryDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Bug run stopped: next=3, sink=3
@@ -669,41 +669,41 @@ Revenue HCM=140.00 HN=20.00
 Reconciliation: PASS
 ```
 
-### 8.1. Tại sao chương trình không retry lỗi lập trình?
+### 8.1. Why Does the Program Not Retry Programming Bugs?
 
-Trong ca đầu, `IllegalStateException("Injected programming defect")` phát sinh trước khi sink commit offset 3. Nó được **để lan ra ngoài**, run dừng và checkpoint giữ `nextOffset=3`. Nếu code bắt mọi `RuntimeException` rồi biến chúng thành `FAILED_DATA`, có thể loại oan record 3 dù input hoàn toàn hợp lệ.
+In the first case, `IllegalStateException("Injected programming defect")` occurs before the sink commits offset 3. It is **allowed to propagate**, the run stops, and the checkpoint stays at `nextOffset=3`. If the code caught all `RuntimeException`s and turned them into `FAILED_DATA`, it could unfairly discard record 3 even though the input is completely valid.
 
-Các lỗi lập trình khác có thể xảy ra **sau** khi sink đã ghi, nên production cần kiểm tra trạng thái commit và idempotency trước khi chạy lại; không mặc định “bug → chưa có side effect”.
+Other programming bugs can occur **after** the sink has written, so production must inspect commit status and idempotency before rerunning; do not assume "bug → no side effect".
 
-### 8.2. Tại sao retry sink không làm nhân doanh thu?
+### 8.2. Why Does Retrying the Sink Not Double Revenue?
 
-Sink được thiết kế theo logical identity của **source offset trong một partition mô phỏng**. Khi commit offset 4, nó ghi decision, rồi cố tình ném `CommitOutcomeUnknown`. Consumer chưa ack, nên retry cùng decision. Lần sau `sink.commit` tìm thấy decision giống hệt và no-op; chỉ sau khi nhận được xác nhận mới tiến checkpoint.
+The sink is keyed by the logical identity of **source offset within one simulated partition**. When committing offset 4, it stores the decision and intentionally throws `CommitOutcomeUnknown`. The consumer has not acked, so it retries the same decision. Next time, `sink.commit` finds the exact same decision and no-ops; only after receiving confirmation does the checkpoint advance.
 
-**Hệ thống thật:** offset riêng lẻ không đủ để dedup nghiệp vụ xuyên partition. Cần namespace `(sourceId,partitionId,offset)` cho operation source, cùng `(tenantId,eventId,revision)` khi logic yêu cầu duy nhất theo event. Sink idempotent phải so cả payload/version hoặc có giải pháp conflict, không chỉ giữ `seenId`.
+**Real systems:** offset alone is insufficient for business deduplication across partitions. You need a `(sourceId,partitionId,offset)` namespace for source operations, plus `(tenantId,eventId,revision)` when logic requires event-level uniqueness. An idempotent sink must also compare payload/version or apply conflict resolution, rather than only storing `seenId`.
 
-### 8.3. Vì sao FAILED_DATA vẫn được ack trong demo?
+### 8.3. Why Is FAILED_DATA Still Acked in the Demo?
 
-Decision `FAILED_DATA/BAD_AMOUNT` được ghi vào **cùng simulated sink**, đại diện cho một decision/quarantine bền về mặt mô hình. Khi sink xác nhận, record có một kết quả terminal theo policy nên checkpoint có thể tiến.
+The `FAILED_DATA/BAD_AMOUNT` decision is written to the **same simulated sink**, modeling a durable decision/quarantine store. Once the sink confirms, the record has a policy-compliant terminal outcome so the checkpoint can advance.
 
-Trong production, nếu DLQ đang lỗi và bản dữ liệu sai chưa được lưu ở đâu có thể khôi phục, **không được ack** chỉ vì parse thất bại. Cần durable quarantine hoặc chính sách loss đã được phê duyệt rõ.
+In production, if the DLQ is down and the invalid record has not been stored anywhere recoverable, **do not ack** merely because parsing failed. You need durable quarantine or an explicitly approved loss policy.
 
-### 8.4. Giới hạn không được quên
+### 8.4. Limitations Not to Forget
 
-- Chương trình giả lập mọi bước bằng RAM; không có broker thực, ổ đĩa bền, networking hoặc transaction.
-- `Sink.commit` đồng bộ, trong khi RPC thật có thể mất liên lạc ở cả trước và sau commit.
-- Retry loop **không sleep** vì mô phỏng deterministic; production phải có backoff, jitter, timeout, cancellation, rate limit và ngân sách xử lý.
-- `RawEvent` được đọc từ `List` có offset 0..4 liên tiếp; không có multi-partition/checkpoint cursor opaque.
-- Mô hình chỉ có một outcome terminal cho mỗi input, không mô phỏng fan-out/join nhiều dòng, sliding windows hoặc correction.
-- `HashMap` không thread-safe để chia sẻ giữa nhiều worker; đây là một demo tuần tự. Với concurrent sink, dựa vào transaction/unique constraint hoặc protocol atomic phù hợp.
-- `Decision` không lưu rule/schema version; hệ thống thật cần ghi những metadata ấy để tái lập lỗi và xác định quyết định cũ có còn hợp lệ khi policy thay đổi hay không.
-- Lỗi `Retry budget exhausted` hiện trở thành thất bại **của run**; nó không được tự chuyển thành bản ghi `FAILED_DATA`.
-- Không có Content QA/code execution trong bước viết bài. Ví dụ được xây dựng để minh họa, nên cần tiếp tục test bằng môi trường phù hợp ở giai đoạn kiểm chứng.
+- The program simulates every step in RAM; there is no real broker, durable disk, networking, or transactions.
+- `Sink.commit` is synchronous, whereas real RPCs can lose connectivity both before and after commit.
+- The retry loop **does not sleep** so the simulation remains deterministic; production must include backoff, jitter, timeouts, cancellation, rate limits, and processing budgets.
+- `RawEvent` is read from a `List` with contiguous offsets 0..4; there is no multi-partitioning or opaque checkpoint cursor.
+- The model has only one terminal outcome per input, without simulating multi-row fan-out/joins, sliding windows, or corrections.
+- `HashMap` is not thread-safe for sharing across multiple workers; this is a sequential demo. For concurrent sinks, rely on transactions/unique constraints or appropriate atomic protocols.
+- `Decision` does not store rule/schema versions; real systems need such metadata to reproduce errors and determine whether old decisions remain valid when policies change.
+- `Retry budget exhausted` currently fails **the run**; it is not automatically converted into a `FAILED_DATA` record.
+- No Content QA/code execution was performed during authoring. The example is illustrative and must still be tested in an appropriate environment during verification.
 
-## 9. Java exception handling: bắt đúng tầng, giữ nguyên nhân
+## 9. Java Exception Handling: Catch at the Right Layer, Preserve Cause
 
-Một thiết kế thường dùng là để parser/validator chuyển **lỗi đầu vào dự kiến** thành giá trị kết quả có kiểu rõ, rồi cho lỗi bất biến code đi ra exception boundary.
+A common design is to have parsers/validators convert **expected input errors** into typed result values, while letting code-invariant errors cross exception boundaries.
 
-Ví dụ một kiểu kết quả Java 17:
+Example Java 17 result type:
 
 ```java
 sealed interface ParseResult
@@ -724,29 +724,29 @@ static ParseResult parseAmount(String raw) {
 }
 ```
 
-Đây là **snippet minh họa** cần đặt trong class và import `java.math.BigDecimal` khi chạy độc lập. Dùng kiểu dữ liệu riêng giúp tránh dùng `null` hoặc exception để biểu diễn mọi trường hợp business rejection.
+This is an **illustrative snippet** that must be placed inside a class with `java.math.BigDecimal` imported when run standalone. Using a dedicated type avoids using `null` or exceptions to represent every business rejection case.
 
-### Không bắt `Throwable` hoặc `Error` bừa bãi
+### Do Not Catch `Throwable` or `Error` Indiscriminately
 
-Các lỗi nghiêm trọng như `OutOfMemoryError` có thể khiến JVM không còn khả năng tiếp tục đáng tin cậy. Không dùng `catch (Throwable)` để báo một record data error rồi vẫn ack. Tương tự, không tự nuốt `InterruptedException` trong tác vụ đang được shutdown; cần tôn trọng cancellation và khôi phục interrupt flag nếu thích hợp.
+Serious errors such as `OutOfMemoryError` may leave the JVM unable to continue reliably. Never use `catch (Throwable)` to report a record data error and still ack it. Similarly, do not swallow `InterruptedException` in tasks undergoing shutdown; respect cancellation and restore the interrupt flag where appropriate.
 
-Nếu một API blocking ném `InterruptedException`:
+If a blocking API throws `InterruptedException`:
 
 ```java
 try {
     future.get();
 } catch (InterruptedException interrupted) {
     Thread.currentThread().interrupt();
-    // Dừng nhận việc mới, giữ checkpoint an toàn.
+    // Stop accepting new work, keep checkpoint safe.
     throw interrupted;
 }
 ```
 
-Snippet giả định `future` là một `Future` đã được khai báo. `interrupt` không bảo đảm side effect của một request remote đã rollback; production cần fencing/idempotency để xử lý callback đến muộn.
+The snippet assumes `future` is an already-declared `Future`. `interrupt` does not guarantee that side effects of a remote request have rolled back; production needs fencing/idempotency to handle late callbacks.
 
-### Giữ cause chain và reason code
+### Preserve Cause Chain and Reason Code
 
-Khi chuyển đổi lỗi, lưu nguyên nhân gốc:
+When wrapping errors, preserve the root cause:
 
 ```java
 throw new IllegalStateException(
@@ -755,73 +755,73 @@ throw new IllegalStateException(
 );
 ```
 
-Trong snippet, `version` và `original` là biến ngữ cảnh. Không thay bằng một chuỗi message trống hoặc bỏ stack trace. Nhưng cũng không dùng `original.getMessage()` làm reason code có độ ổn định cao: message có thể thay đổi theo driver, ngôn ngữ hoặc chứa dữ liệu nhạy cảm.
+In this snippet, `version` and `original` are context variables. Do not replace them with an empty message or drop the stack trace. Also do not use `original.getMessage()` as a high-stability reason code: messages may vary by driver, locale, or contain sensitive data.
 
-## 10. Retry đúng: có ngân sách, backoff, jitter và phân loại side effect
+## 10. Proper Retry: Budget, Backoff, Jitter, and Side-Effect Classification
 
-Retry hợp lý cần biết **một hành động có an toàn để thử lại hay không**.
+Sensible retries require knowing **whether an action is safe to retry**.
 
-### Ngân sách retry
+### Retry Budget
 
-Các tham số cần định nghĩa:
+Parameters to define:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `maxAttempts` | Tổng số lần thực thi, có tính lần đầu hay không phải được ghi rõ |
-| `initialBackoff` | Khoảng chờ sau lần lỗi đầu |
-| `maxBackoff` | Giới hạn chờ tối đa |
-| `jitter` | Tránh nhiều worker retry đồng thời |
-| `overallDeadline` | Hạn xử lý toàn bộ record/operation |
-| `retryableCodes` | Các mã lỗi từ dependency có thể retry |
-| `circuitBreakerThreshold` | Ngưỡng chuyển sang pause/fail-fast khi dependency hỏng |
-| `maxInFlight` | Giới hạn request đang chờ để tránh overload |
-| `idempotencyKey` | Danh tính thao tác khi có thể áp dụng lặp |
-| `checkpointPolicy` | Vị trí nguồn chỉ được tiến sau kết quả bền |
+| `maxAttempts` | Total executions; whether the first attempt is included must be stated explicitly |
+| `initialBackoff` | Wait duration after the first failure |
+| `maxBackoff` | Maximum wait cap |
+| `jitter` | Prevents multiple workers from retrying simultaneously |
+| `overallDeadline` | Deadline for the entire record/operation |
+| `retryableCodes` | Error codes from dependencies that may be retried |
+| `circuitBreakerThreshold` | Threshold to pause/fail-fast when a dependency is broken |
+| `maxInFlight` | Cap on pending requests to avoid overload |
+| `idempotencyKey` | Operation identity when repeated application is possible |
+| `checkpointPolicy` | Source position advances only after durable outcomes |
 
-Một công thức backoff minh họa:
+An illustrative backoff formula:
 
 \[
 d_n = \min(d_{\max},\ d_0\cdot 2^{n-1}) + \text{jitter}_n.
 \]
 
-Đây không phải lời hứa độ trễ chính xác; jitter và deadline cần kiểm soát để không vượt budget. Không tự đặt `Thread.sleep` vô hạn trong consumer thread khiến nhóm consumer mất quyền sở hữu partition.
+This is not an exact latency promise; jitter and deadlines must be bounded so they do not exceed the budget. Do not put unbounded `Thread.sleep` inside consumer threads causing consumer groups to lose partition ownership.
 
-### Retriable không đồng nghĩa idempotent
+### Retriable Does Not Mean Idempotent
 
-Một DB timeout có thể retry kết nối, nhưng **lệnh ghi** phía server đã commit hay chưa vẫn không rõ. Nếu phép ghi là `total += amount`, retry có thể cộng hai lần. Dùng operation ID và transaction idempotent/upsert hoặc reconcile trước khi ack.
+A DB timeout allows retrying the connection, yet whether the server-side **write** committed remains unknown. If the write is `total += amount`, retrying can add twice. Use an operation ID and idempotent transactions/upserts or reconcile before acking.
 
-Một HTTP API trả mã 429 thường có thể retry theo `Retry-After` nếu contract cho phép. Một API trả `400` do dữ liệu không hợp lệ thường không thể chữa bằng retry cùng payload; nếu `400` do client xây request sai, root cause có thể là bug.
+An HTTP API returning 429 can usually be retried per `Retry-After` if the contract allows. An API returning `400` for invalid data usually cannot be fixed by retrying the same payload; if `400` occurred because the client built the request wrong, the root cause may be a bug.
 
-### Circuit breaker và backpressure
+### Circuit Breakers and Backpressure
 
-Khi nhiều worker cùng retry 1.000 lần, lỗi hạ tầng có thể bị biến thành **retry storm**. Nên kết hợp:
+When many workers retry 1,000 times together, an infrastructure outage can turn into a **retry storm**. Combine:
 
-- Circuit breaker ngừng gọi phụ thuộc đang hỏng trong một khoảng quan sát.
-- Bounded queue/in-flight để giới hạn số record đang chờ.
-- Tạm pause nguồn khi downstream không theo kịp.
-- Chỉ phản hồi accepted khi nguồn có đường lưu/khôi phục đúng contract.
-- Cảnh báo cùng incident ID để không tạo hàng triệu alert độc lập.
+- A circuit breaker stopping calls to an unhealthy dependency for an observation window.
+- Bounded queues/in-flight limits to cap pending records.
+- Temporarily pausing the source when downstream falls behind.
+- Returning accepted only when the source has a contract-compliant storage/recovery path.
+- Grouping alerts by incident ID rather than firing millions of independent alerts.
 
-**Backpressure giữ trách nhiệm dữ liệu**, còn retry giải quyết lỗi tạm của một tác động. Hai cơ chế liên quan nhưng không thay thế nhau.
+**Backpressure preserves data accountability**, whereas retry addresses transient failures of an operation. The two mechanisms are related but do not replace each other.
 
-## 11. Một lỗi ở sink có thể khác hẳn lỗi ở parser
+## 11. A Sink Error Can Differ Entirely from a Parser Error
 
-Xét ba lỗi:
+Consider three errors:
 
 ```text
 Parser:
-  NumberFormatException khi xử lý raw.amountText="oops"
+  NumberFormatException when processing raw.amountText="oops"
 
 Business stage:
   IllegalStateException("count invariant violated")
 
 Sink:
-  TimeoutException khi commit transaction
+  TimeoutException when committing transaction
 ```
 
-Với parser, nếu format đã được contract xác định và raw thật sự vi phạm, chuyển thành `FAILED_DATA/BAD_AMOUNT` là hợp lý. Với business stage, invariant sai có thể là bug, cần dừng và điều tra. Với sink, timeout **không nói được** commit đã xảy ra hay chưa, nên phải có `COMMIT_UNKNOWN` và protocol an toàn.
+At the parser, if the format is contract-defined and the raw input genuinely violates it, mapping to `FAILED_DATA/BAD_AMOUNT` is reasonable. At the business stage, a violated invariant may be a bug requiring halting and investigation. At the sink, a timeout **cannot tell** whether the commit occurred, requiring `COMMIT_UNKNOWN` and a safe protocol.
 
-Dùng một wrapper chung:
+Using a catch-all wrapper:
 
 ```java
 try {
@@ -832,65 +832,65 @@ try {
 }
 ```
 
-là một **anti-pattern nguy hiểm**: bỏ qua bug, mất dữ liệu khi hạ tầng lỗi, và nhầm ack với xử lý thành công.
+is a **dangerous anti-pattern**: it hides bugs, loses data on infrastructure failures, and confuses acking with successful processing.
 
-### Ranh giới phân loại đề xuất
+### Recommended Classification Boundaries
 
-1. **Parse/validation boundary:** trả kiểu `Result<Valid,DataProblem>` với reason rõ.
-2. **Business decision boundary:** trả `SUCCESS/REJECTED` hoặc violation có chủ đích; không dùng exception làm nhánh điều khiển bình thường.
-3. **Internal invariant boundary:** ném lỗi có context và cho cấp điều phối dừng/khôi phục; không che thành dữ liệu lỗi.
-4. **External dependency boundary:** chuyển lỗi driver/API thành `TRANSIENT`, `PERSISTENT` hoặc `COMMIT_UNKNOWN` dựa trên API contract.
-5. **Run coordinator:** quyết định retry/quarantine/pause/fail và checkpoint; không buộc từng helper tự ack nguồn.
-6. **Sink publication boundary:** chỉ công bố kết quả theo transaction/manifest/commit protocol.
+1. **Parse/validation boundary:** return `Result<Valid,DataProblem>` with a clear reason.
+2. **Business decision boundary:** return `SUCCESS/REJECTED` or an intentional violation; do not use exceptions for normal control flow.
+3. **Internal invariant boundary:** throw an error with context so the coordinator can halt/recover; do not disguise it as bad data.
+4. **External dependency boundary:** map driver/API errors into `TRANSIENT`, `PERSISTENT`, or `COMMIT_UNKNOWN` based on the API contract.
+5. **Run coordinator:** decide retry/quarantine/pause/fail and checkpointing; do not let individual helpers ack the source.
+6. **Sink publication boundary:** publish results only via transaction/manifest/commit protocols.
 
-## 12. Batch hữu hạn: lỗi một record và lỗi cả job
+## 12. Finite Batch: Single-Record Failure vs. Whole-Job Failure
 
-Trong batch, có thể xác định input snapshot và số record dự kiến. Từ đó dễ đối soát một phạm vi hữu hạn.
+In batch, an input snapshot and expected record count can be pinned, making reconciliation over a finite scope straightforward.
 
-### Một batch 100 record
+### A 100-Record Batch
 
-Giả sử:
+Suppose:
 
-- 90 record hợp lệ, đã được xử lý và ghi bền.
-- 5 record vi phạm data contract, đã được quarantine bền.
-- 3 record bị filter đúng policy.
-- 2 record chưa được xử lý vì database outage khiến job dừng.
+- 90 valid records processed and durably written.
+- 5 records violated the data contract and were durably quarantined.
+- 3 records were filtered according to policy.
+- 2 records remain unprocessed because a database outage halted the job.
 
-Tại thời điểm dừng:
+At halt time:
 
 \[
 100=90+5+3+2.
 \]
 
-**Hai record cuối là UNPROCESSED**, không phải `FAILED_DATA`. Job không thể tuyên bố `COMPLETED` nếu contract yêu cầu xử lý hết cả 100 record. Tương tự, record lỗi đã quarantine khác với bản có quyết định lỗi trong RAM nhưng chưa ghi bền.
+**The last two records are UNPROCESSED**, not `FAILED_DATA`. The job cannot claim `COMPLETED` if the contract requires processing all 100 records. Likewise, a durably quarantined error record differs from one whose error decision only existed in RAM without durable persistence.
 
-Một bản đối soát:
+A reconciliation table:
 
-| Nhóm | Số lượng | Có quyết định bền? |
+| Group | Count | Durable Decision? |
 | --- | ---: | --- |
-| SUCCESS | 90 | Có |
-| FAILED_DATA_QUARANTINED | 5 | Có |
-| REJECTED_BY_POLICY | 3 | Có nếu audit contract yêu cầu |
-| UNPROCESSED | 2 | Chưa |
-| **Tổng input snapshot** | **100** | **98 resolved, 2 pending** |
+| SUCCESS | 90 | Yes |
+| FAILED_DATA_QUARANTINED | 5 | Yes |
+| REJECTED_BY_POLICY | 3 | Yes if required by audit contract |
+| UNPROCESSED | 2 | Not yet |
+| **Total input snapshot** | **100** | **98 resolved, 2 pending** |
 
-### Job có thể hoàn tất với record lỗi không?
+### Can a Job Complete with Error Records?
 
-Có thể nếu contract chấp nhận ví dụ “hoàn tất với lỗi dữ liệu đã cách ly” và ngưỡng chất lượng đã được đặt. Trạng thái nên là `PUBLISHED_WITH_RECORD_ERRORS` hoặc tương đương, **không** che là “mọi record xử lý thành công”.
+Yes, if the contract allows e.g. "completed with quarantined data errors" and quality thresholds are defined. The status should be `PUBLISHED_WITH_RECORD_ERRORS` or equivalent, **not** disguised as "all records succeeded".
 
-Nếu hợp đồng yêu cầu 100% hợp lệ, ngay cả 1 record lỗi dữ liệu cũng có thể làm job fail. Đó là **quyết định product/quality**, không phải kỹ thuật buộc mọi pipeline giống nhau.
+If the contract demands 100% validity, even 1 data error record can fail the job. That is a **product/quality decision**, not a technical constraint forcing every pipeline to behave identically.
 
-### Staging và publish
+### Staging and Publishing
 
-Kết quả batch nên ghi vào staging riêng theo `runId/attemptId`, validate input count/output amount/schema, rồi mới publish qua manifest/transaction phù hợp. Lỗi chương trình hoặc hạ tầng ở giữa không được để reader nhìn thấy file đang ghi dở như một kết quả cuối.
+Batch outputs should be written to separate staging keyed by `runId/attemptId`, validated for input count/output amount/schema, and only then published via an appropriate manifest/transaction. Program or infrastructure failures mid-way must not expose partially written files to readers as final results.
 
-Nếu retry một chunk, chỉ chọn một attempt hợp lệ cho cùng source range; không merge hai artifact của cùng chunk thành hai phần doanh thu độc lập.
+When retrying a chunk, select only one valid attempt for the same source range; never merge two artifacts from the same chunk as two independent revenue portions.
 
-## 13. Streaming: lỗi phải phối hợp với offset, checkpoint và state
+## 13. Streaming: Errors Must Coordinate with Offsets, Checkpoints, and State
 
-Streaming chạy không giới hạn nên không thể đối soát toàn lịch sử trong một lần. Cần đối chiếu **theo partition + offset range/checkpoint epoch + version**.
+Streaming runs unboundedly, so the entire history cannot be reconciled in one shot. Reconcile **by partition + offset range/checkpoint epoch + version**.
 
-Giả sử consumer đã fetch offset 100–104:
+Suppose a consumer fetched offsets 100–104:
 
 ```text
 Offset 100: SUCCESS, sink committed
@@ -902,179 +902,179 @@ Offset 104: SUCCESS, sink committed
 Safe nextOffset = 102
 ```
 
-Dù offset 104 đã xử lý xong, checkpoint không được “nhảy” đến 105 vì 102 chưa có quyết định bền hoặc cơ chế phục hồi tương đương. Đối với xử lý song song, cần xác định **tiền tố liên tục đã giải quyết**, không dùng `maxCompletedOffset+1`.
+Even though offset 104 finished, the checkpoint must not "jump" to 105 because 102 lacks a durable decision or equivalent recovery handoff. For parallel processing, compute the **contiguous resolved prefix**, not `maxCompletedOffset+1`.
 
-### Lỗi dữ liệu có thể cho checkpoint tiến nếu quarantine an toàn
+### Data Errors Can Advance Checkpoints If Quarantine Is Safe
 
-Nếu offset 101 sai schema và được lưu vào DLQ bền vững, nó có thể là một **terminal decision** đủ điều kiện cho ack theo policy. Nếu DLQ lỗi hạ tầng, offset 101 vẫn pending về việc ghi side output; không được ack để “khơi thông” partition.
+If offset 101 has bad schema and is durably stored in the DLQ, it can serve as a **terminal decision** eligible for acking per policy. If the DLQ suffers an infrastructure failure, offset 101 remains pending for its side output; do not ack just to "unblock" the partition.
 
-### Lỗi chương trình trong operator có trạng thái
+### Program Defects in Stateful Operators
 
-Giả sử một bug trong `Collectors.groupingBy` hoặc state update làm tổng cửa sổ tăng hai lần. Nếu đã checkpoint offset mới nhưng snapshot state chưa phản ánh đúng, restart có thể không sửa được bằng cách chạy lại từ offset vừa ack. Cần:
+Suppose a bug in `Collectors.groupingBy` or state updates doubles window totals. If a new offset was already checkpointed while the state snapshot reflects corrupted state, restarting from the last acked offset will not fix it. You must:
 
-- Tìm checkpoint/savepoint hợp lệ trước mốc bị ảnh hưởng.
-- Chốt code/rule/reference version đã sửa.
-- Replay/backfill nguồn trong retention.
-- Dùng upsert/retraction/correction cho sink đã công bố sai.
-- Đối soát tổng theo window/key với input snapshot.
+- Find a valid checkpoint/savepoint before the affected point.
+- Pin the fixed code/rule/reference version.
+- Replay/backfill the source within retention.
+- Use upserts/retractions/corrections for any wrongly published sink outputs.
+- Reconcile totals by window/key against the input snapshot.
 
-**Checkpoint không tự sửa một bug logic đã ghi vào state.** Một snapshot nhất quán về mặt kỹ thuật vẫn có thể chứa **kết quả nghiệp vụ sai**.
+**Checkpointing does not automatically fix a logic bug already written into state.** A technically consistent snapshot can still contain **wrong business results**.
 
-### Watermark, late data và timeout
+### Watermarks, Late Data, and Timeouts
 
-Event có timestamp cũ không nhất thiết là “data error”. Nó có thể hợp lệ nhưng đến muộn do backlog/retry/idle partition. Phân loại theo hợp đồng:
+An event with an old timestamp is not necessarily a "data error". It may be valid yet delayed by backlog, retries, or idle partitions. Classify per contract:
 
-- **ON_TIME:** được xử lý trước khi cửa sổ fire.
-- **LATE_ACCEPTED:** đến sau nhưng còn allowed lateness, cập nhật window.
-- **TOO_LATE:** ngoài policy, có thể side output/quarantine hoặc drop có audit.
-- **BAD_EVENT_TIME:** timestamp không parse được hoặc ngoài miền hợp lệ.
+- **ON_TIME:** processed before the window fires.
+- **LATE_ACCEPTED:** arrives later within allowed lateness, updating the window.
+- **TOO_LATE:** beyond policy, routed to side output/quarantine or dropped with audit.
+- **BAD_EVENT_TIME:** unparseable timestamp or outside valid bounds.
 
-Không đổi event time thành processing time để “sửa lỗi”; điều đó làm sai grouping window và có thể che nguyên nhân trễ của hạ tầng.
+Never overwrite event time with processing time to "fix errors"; that breaks window grouping and hides infrastructure lag.
 
-## 14. Xử lý phân tán: một triệu chứng ở nhiều worker
+## 14. Distributed Processing: One Symptom Across Many Workers
 
-Trong distributed processing, lỗi có thể được quan sát ở một worker nhưng ảnh hưởng **toàn stage**:
+In distributed processing, an error observed on one worker can affect **the entire stage**:
 
-- Task A lỗi do một record sai.
-- Task B không đọc được cùng bảng tham chiếu vì permission.
-- Task C chết vì bộ nhớ tăng khi hot key phát sinh quá nhiều state.
-- Task D nhận retry cùng source range sau khi A bị coordinator đánh dấu timeout.
-- Worker cũ vẫn có callback ghi sink dù owner mới đã bắt đầu.
+- Task A fails due to a bad record.
+- Task B cannot read the same reference table due to permissions.
+- Task C crashes with OOM when a hot key generates excessive state.
+- Task D receives a retry of the same source range after the coordinator timed out A.
+- An old worker still issues a sink write callback after a new owner has started.
 
-### Phân loại theo phạm vi ảnh hưởng
+### Classification by Blast Radius
 
-| Phạm vi | Khi nào thường gặp | Tác động đến điều phối |
+| Scope | When Typical | Coordination Impact |
 | --- | --- | --- |
-| Record | JSON sai, khóa không hợp lệ | Quarantine/reject theo contract |
-| Key hoặc session | Một sequence có xung đột, state không nhất quán | Pause một key/window hoặc fail scope liên quan |
-| Partition/chunk | Poison event chặn offset, DB timeout ở partition | Retry/reassign từ checkpoint an toàn |
-| Task/worker | OOM, crash JVM, connection pool lỗi | Restart worker, quan sát root cause |
-| Stage | Bug dùng chung, schema migration không tương thích | Fail/pause stage, rollback/fix |
-| Job | Không thể publish result nhất quán | Report FAILED/INCOMPLETE |
-| Cluster/dependency | Broker/database không khả dụng | Circuit breaker, backpressure, incident |
+| Record | Malformed JSON, invalid key | Quarantine/reject per contract |
+| Key or session | Sequence conflict, inconsistent state | Pause one key/window or fail affected scope |
+| Partition/chunk | Poison event blocks offset, DB timeout on partition | Retry/reassign from safe checkpoint |
+| Task/worker | OOM, JVM crash, connection pool failure | Restart worker, observe root cause |
+| Stage | Shared bug, incompatible schema migration | Fail/pause stage, rollback/fix |
+| Job | Cannot publish consistent result | Report FAILED/INCOMPLETE |
+| Cluster/dependency | Broker/database unavailable | Circuit breaker, backpressure, incident |
 
-**Một data error chỉ trên một record không tự làm cả cluster fail**, nếu contract cho phép cách ly record. Nhưng **một lỗi code dùng chung** có thể ảnh hưởng mọi worker dù ban đầu chỉ xuất hiện ở một partition có dữ liệu hiếm.
+**A single-record data error does not inherently fail the whole cluster**, if the contract permits record isolation. However, **a shared code bug** can impact all workers even if it initially appears only on one partition containing rare data.
 
-### Attempt ID, logical task ID và fencing
+### Attempt ID, Logical Task ID, and Fencing
 
-`(jobId,partition,sourceRange)` có thể xác định một đơn vị đóng góp logic. `attemptId` xác định lượt chạy; `ownerEpoch`/fencing token xác định ai còn quyền commit. Nếu hai attempt cùng tính một partial aggregate, global không được cộng cả hai chỉ vì chúng đến từ hai worker khác nhau.
+`(jobId,partition,sourceRange)` can identify a logical unit of contribution. `attemptId` identifies the execution attempt; `ownerEpoch`/fencing token identifies who still holds commit authority. If two attempts compute a partial aggregate, the global result must not add both merely because they arrived from different workers.
 
-Trong retry sau hạ tầng lỗi, dùng **logical contribution ID** giữ nguyên qua attempt; giữ attempt ID cho trace và quyền commit. Khi worker A mất quyền sở hữu, sink cần từ chối cập nhật stale của A nếu giao thức yêu cầu.
+During retries after infrastructure failures, keep the **logical contribution ID** constant across attempts while tracking attempt IDs for tracing and commit authority. When worker A loses ownership, the sink should reject stale updates from A if required by the protocol.
 
-### OOM: hạ tầng hay bug?
+### OOM: Infrastructure or Bug?
 
-OOM là **hiện tượng thiếu bộ nhớ**, không phải luôn luôn do một nguyên nhân duy nhất. Có thể do:
+OOM is a **memory exhaustion symptom**, not always from a single root cause. It can result from:
 
-- Queue không giới hạn dưới tải vượt năng lực.
-- `groupingBy` giữ toàn bộ `List` dữ liệu thay vì summary.
-- Key/window state không cleanup khi watermark kẹt.
-- Memory leak do cache không có TTL.
-- Data skew/hot key bất thường.
-- Giới hạn RAM triển khai quá thấp so với workload hợp lệ.
+- Unbounded queues under overload.
+- `groupingBy` retaining entire `List`s of records instead of summaries.
+- Key/window state not cleaning up when watermarks stall.
+- Memory leaks from caches lacking TTLs.
+- Extreme data skew / hot keys.
+- Deployment RAM limits set too low for valid workloads.
 
-Cần phân tích heap/state/queue/backpressure, không tự bỏ record lớn hoặc tăng memory mãi để “chữa” một bug leak.
+Analyze heap/state/queues/backpressure rather than silently dropping large records or endlessly raising memory limits to "cure" a leak bug.
 
-## 15. Lỗi hạ tầng trước và sau commit: khác ngữ nghĩa
+## 15. Pre-Commit vs. Post-Commit Infrastructure Failures: Different Semantics
 
-Một lệnh ghi DB có ít nhất ba kết cục quan sát được:
+A DB write has at least three observable outcomes:
 
-| Quan sát của client | Điều có thể biết | Quy tắc |
+| Client Observation | What Can Be Known | Rule |
 | --- | --- | --- |
-| Request chưa được gửi/thất bại trước khi bên nhận có thể xử lý, có bằng chứng theo API | Không có side effect từ attempt đó | Có thể retry nếu hành động và ownership hợp lệ |
-| Server xác nhận commit thành công | Tác động đã bền theo DB contract | Có thể checkpoint phần tương ứng |
-| Timeout/disconnect sau khi request được gửi | **Có thể đã commit hoặc chưa** | `COMMIT_UNKNOWN`, tra status hoặc retry idempotent |
+| Request not sent / failed before receiver could process, with API evidence | No side effect from that attempt | May retry if action and ownership remain valid |
+| Server confirms commit success | Effect is durable per DB contract | May checkpoint corresponding progress |
+| Timeout/disconnect after request sent | **May have committed or not** | `COMMIT_UNKNOWN`, query status or idempotent retry |
 
-Không gán mọi `SocketTimeoutException` vào “retry chắc chắn chưa commit”. Một timeout khi **read-only lookup** khác timeout khi **write transaction**. Cần ghi operation ID và phân biệt giao thức request.
+Do not treat every `SocketTimeoutException` as "retry guaranteed uncommitted". A timeout on a **read-only lookup** differs from a timeout on a **write transaction**. Record the operation ID and distinguish request protocols.
 
-### Outbox và inbox
+### Outbox and Inbox
 
-Khi DB và broker khác hệ thống, có thể dùng **transactional outbox**: ghi thay đổi nghiệp vụ và bản outbox trong cùng transaction DB. Publisher gửi outbox qua broker; consumer sử dụng idempotent inbox/operation key nếu có retry. Outbox giúp giảm một khoảng không nhất quán, nhưng **không tự tạo exactly-once end-to-end** với mọi dịch vụ ngoài.
+When the DB and broker are separate systems, **transactional outbox** can be used: write the business mutation and an outbox row in the same DB transaction. A publisher relays the outbox to the broker; the consumer uses an idempotent inbox/operation key for retries. Outbox narrows inconsistency windows, though **it does not automatically create end-to-end exactly-once** across all external services.
 
-### Hết nguồn phát lại
+### Source Retention Exhaustion
 
-Nếu source retention đã xóa offset mà checkpoint cũ còn cần, không thể âm thầm `seek latest` rồi tuyên bố xử lý đủ. Đó là tình trạng thiếu dữ liệu/source gap cần **restore, backfill hoặc báo BLOCKER**, tùy hợp đồng. Lỗi vận hành đã trở thành rủi ro mất dữ liệu nếu không có nguồn phục hồi.
+If source retention has already deleted offsets needed by an older checkpoint, you cannot silently `seek latest` and claim completeness. That is a data-loss/source-gap condition requiring **restore, backfill, or raising a BLOCKER**, depending on the contract. An operational issue has turned into data-loss risk if no recovery source exists.
 
-## 16. State và cửa sổ thời gian: khôi phục phải giữ nhất quán
+## 16. State and Time Windows: Recovery Must Preserve Consistency
 
-Một operator gom doanh thu theo `(region,windowStart)` giữ accumulator, dedup IDs, event-time progress và watermark. Khi lỗi:
+An operator aggregating revenue by `(region,windowStart)` maintains accumulators, dedup IDs, event-time progress, and watermarks. On failure:
 
-1. Source offset và state snapshot phải tương ứng **cùng checkpoint**.
-2. Nếu một event đã làm tăng state nhưng offset rollback, replay cần dedup/transaction hoặc restore state trước event.
-3. Nếu offset tiến nhưng state snapshot thiếu event, restart sẽ bỏ sót đóng góp.
-4. Nếu đã publish window version 1 mà late correction tạo version 2, sink phải **upsert/retract** chứ không cộng hai snapshot.
-5. TTL của dedup/window state phải đủ cho replay horizon và allowed lateness; xóa quá sớm làm duplicate lọt qua.
+1. Source offsets and state snapshots must correspond to **the same checkpoint**.
+2. If an event incremented state but the offset rolled back, replay needs dedup/transactions or state restoration prior to the event.
+3. If the offset advanced while the state snapshot lacks the event, restarts will lose that contribution.
+4. If window version 1 was published and a late correction produces version 2, the sink must **upsert/retract**, not sum two snapshots.
+5. TTLs for dedup/window state must cover the replay horizon and allowed lateness; expiring too early lets duplicates slip through.
 
-### Khác biệt lỗi dữ liệu và event muộn
+### Difference Between Data Errors and Late Events
 
-Một timestamp sai cú pháp là lỗi dữ liệu. Một timestamp hợp lệ thuộc cửa sổ cũ, được giao sau vì hạ tầng lag hoặc idleness, là **late event theo chính sách**. Nó không tự trở thành corrupted data.
+A syntactically invalid timestamp is a data error. A valid timestamp belonging to an older window that arrives later due to infrastructure lag or idleness is a **policy-governed late event**. It does not automatically become corrupted data.
 
-Với nguồn có partition idle, watermark hợp nhất có thể đứng yên; nếu đánh dấu idle, watermark tiến và các cửa sổ phát. Khi partition quay lại, event cũ có thể cần correction, side output hoặc drop đúng policy. Không thay ranh giới cửa sổ sau restart để tránh phải xử lý lateness.
+With idle partitions, the combined watermark may stall; if marked idle, the watermark advances and windows fire. When the partition resumes, old events may need corrections, side outputs, or policy-compliant drops. Do not alter window boundaries after restarts to avoid handling lateness.
 
-## 17. Reason code, log và metric: tách lỗi theo gốc và trạng thái
+## 17. Reason Codes, Logs, and Metrics: Separating by Root Cause and State
 
-Một schema quyết định lỗi nên có các trường tối thiểu:
+An error-decision schema should include at minimum:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `sourceId, partitionId, offset` hoặc file/row/cursor | Tìm bản ghi nguồn |
-| `tenantId,eventId,revision` | Identity nghiệp vụ và conflict |
-| `runId,logicalTaskId,attemptId,ownerEpoch` | Phân biệt logical work và attempt |
+| `sourceId, partitionId, offset` or file/row/cursor | Locate source record |
+| `tenantId,eventId,revision` | Business identity and conflict detection |
+| `runId,logicalTaskId,attemptId,ownerEpoch` | Distinguish logical work from attempt |
 | `phase` | `PARSE`, `VALIDATE`, `JOIN`, `STATE`, `SINK`, `CHECKPOINT` |
 | `errorCategory` | `DATA`, `PROGRAM`, `INFRA`, `UNKNOWN` |
-| `reasonCode` | Mã ổn định như `BAD_AMOUNT`, `DB_TIMEOUT` |
+| `reasonCode` | Stable code such as `BAD_AMOUNT`, `DB_TIMEOUT` |
 | `disposition` | `REJECTED`, `FAILED_DATA`, `RETRY_PENDING`, `FAILED_JOB`… |
-| `retryable` và `attemptNumber` | Quyết định điều phối có giới hạn |
-| `eventTime,processedAt` | Phân biệt thời gian nguồn và thời gian xử lý |
-| `schemaVersion,ruleVersion,referenceVersion` | Tái lập/so sánh kết quả |
-| `sinkOperationId,commitStatus` | Phân biệt ghi bền và commit unknown |
-| `checkpointEpoch,checkpointNext` | Vị trí có thể resume |
-| `payloadHash/originalPointer` | Tra nguồn và phát hiện payload conflict |
+| `retryable` and `attemptNumber` | Bounded orchestration decisions |
+| `eventTime,processedAt` | Distinguish source time from processing time |
+| `schemaVersion,ruleVersion,referenceVersion` | Reproduce/compare results |
+| `sinkOperationId,commitStatus` | Distinguish durable write from commit unknown |
+| `checkpointEpoch,checkpointNext` | Resumable position |
+| `payloadHash/originalPointer` | Lookup source and detect payload conflicts |
 
-Không phải mọi loại lỗi đều có `eventId`: JSON hỏng có thể chưa parse được ID. Khi đó dùng source position và fingerprint/raw reference đủ để kiểm chứng.
+Not every error has an `eventId`: broken JSON may fail before parsing the ID. Use source position and fingerprint/raw reference sufficient for verification.
 
-### Metric cần theo dõi
+### Metrics to Track
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `input_fetched_attempts_total` | Lượt fetch, có thể tăng do replay |
-| `logical_input_unique_total` | Số logical record theo identity và scope |
-| `data_errors_total{reason}` | Số decision lỗi dữ liệu theo reason |
-| `business_rejected_total{reason}` | Số bản bị từ chối hợp lệ |
-| `program_defects_total{stage}` | Lỗi bất biến/chương trình |
-| `infra_failures_total{dependency,code}` | Sự cố phụ thuộc |
-| `retry_attempts_total` | Lượt retry, có thể lớn hơn logical events |
-| `retry_exhausted_total` | Số operation hết budget |
-| `commit_unknown_total` | Phản hồi commit chưa chắc chắn |
-| `quarantine_committed_total` | Bản lỗi đã lưu bền ở side output |
-| `sink_committed_unique_total` | Unique contributions/decisions đã commit |
-| `checkpoint_lag` | Khoảng tiến độ source chưa được xác nhận |
-| `in_flight_count`, `queue_depth` | Công việc còn chờ/đang chạy |
-| `backpressure_wait_seconds` | Thời gian downstream buộc upstream chờ |
-| `window_state_bytes`, `watermark_lag` | Áp lực state/event-time progress |
-| `replay_total`, `dedup_hit_total` | Hành vi phục hồi sau lỗi |
-| `publication_reconciliation_gap` | Chênh giữa expected logical contributions và output |
-| `permanent_infra_blocked_count` | Số scope bị dừng vì lỗi không tự hết |
+| `input_fetched_attempts_total` | Fetch count, may increase on replay |
+| `logical_input_unique_total` | Logical records by identity and scope |
+| `data_errors_total{reason}` | Data-error decisions by reason |
+| `business_rejected_total{reason}` | Valid business rejections |
+| `program_defects_total{stage}` | Invariant/program defects |
+| `infra_failures_total{dependency,code}` | Dependency incidents |
+| `retry_attempts_total` | Retry attempts, may exceed logical events |
+| `retry_exhausted_total` | Operations exhausting budget |
+| `commit_unknown_total` | Uncertain commit responses |
+| `quarantine_committed_total` | Error records durably persisted in side output |
+| `sink_committed_unique_total` | Unique committed contributions/decisions |
+| `checkpoint_lag` | Unconfirmed source progress gap |
+| `in_flight_count`, `queue_depth` | Pending/active work |
+| `backpressure_wait_seconds` | Time downstream stalls upstream |
+| `window_state_bytes`, `watermark_lag` | State pressure / event-time progress |
+| `replay_total`, `dedup_hit_total` | Post-error recovery behavior |
+| `publication_reconciliation_gap` | Difference between expected logical contributions and output |
+| `permanent_infra_blocked_count` | Scopes halted due to non-transient failures |
 
-### Không để metric cardinality bùng nổ
+### Avoid Metric Cardinality Explosion
 
-Đừng dùng từng `eventId`, payload thô, stack trace hoặc SQL error message làm **label** của time-series metric. Có thể giữ chi tiết trong trace/log có giới hạn retention và quyền truy cập, còn metric dùng category/stage/reason ổn định.
+Do not use individual `eventId`s, raw payloads, stack traces, or SQL error messages as time-series metric **labels**. Keep details in access-controlled traces/logs with bounded retention, while metrics use stable category/stage/reason labels.
 
-### Cùng một record có thể được retry nhiều lần
+### One Record Can Be Retried Multiple Times
 
-Nếu một event bị lỗi DB hai lần rồi commit thành công:
+If an event hits two DB errors before committing successfully:
 
-- `infra_failures_total` tăng 2.
-- `retry_attempts_total` có thể tăng 2.
-- `sink_committed_unique_total` tăng 1.
-- `FAILED_DATA` tăng 0.
+- `infra_failures_total` increments by 2.
+- `retry_attempts_total` may increment by 2.
+- `sink_committed_unique_total` increments by 1.
+- `FAILED_DATA` increments by 0.
 
-Không cộng các bộ đếm attempt và unique như chúng là những nhóm loại trừ của cùng tập dữ liệu.
+Do not sum attempt counters and unique counters as if they were mutually exclusive partitions of the same dataset.
 
-## 18. Bất biến đối soát theo giai đoạn
+## 18. Stage-by-Stage Reconciliation Invariants
 
-### Bất biến 1 — Mỗi logical record có một trạng thái công việc rõ
+### Invariant 1 — Every Logical Record Has a Clear Work Status
 
-Với một snapshot hữu hạn, nếu chia thành các nhóm không chồng lấp:
+For a finite snapshot, partitioned into non-overlapping sets:
 
 \[
 N_{\mathrm{expected}} =
@@ -1082,7 +1082,7 @@ N_{\mathrm{terminal\ resolved}}+
 N_{\mathrm{pending/unprocessed}}.
 \]
 
-Trong số bản đã có quyết định terminal theo một policy cho phép:
+Among records with terminal decisions allowed by policy:
 
 \[
 N_{\mathrm{terminal\ resolved}}
@@ -1092,98 +1092,98 @@ N_{\mathrm{failedDataQuarantined}}+
 N_{\mathrm{otherExplicitTerminal}}.
 \]
 
-Cần chọn đúng **phạm vi và đơn vị**: không dùng `sourceFetchedAttempts` làm `N_expected` nếu có replay, và không dùng output rows sau group làm số logical input.
+Choose the right **scope and unit**: do not use `sourceFetchedAttempts` as `N_expected` when replays occur, and do not use post-grouping output rows as the logical input count.
 
-### Bất biến 2 — Ack không vượt kết quả bền
+### Invariant 2 — Ack Never Exceeds Durable Outcomes
 
-Một checkpoint theo tiền tố per partition chỉ được tiến qua những record đã có tác động/decision đủ điều kiện theo hợp đồng. Task lỗi hạ tầng đang chờ retry vẫn chặn checkpoint; DLQ lỗi không biến `FAILED_DATA` thành terminal durable.
+A per-partition prefix checkpoint may advance only past records with contract-eligible durable effects/decisions. Infrastructure-retry tasks still block the checkpoint; a failing DLQ prevents `FAILED_DATA` from becoming durably terminal.
 
-### Bất biến 3 — Retry không đổi kết quả nghiệp vụ
+### Invariant 3 — Retries Do Not Change Business Results
 
-Với cùng logical contribution ID và cùng rule/reference version, replay sau crash không được nhân doanh thu hoặc tạo hai bản kết quả final. Có thể xử lý lại nhiều lần nhưng sink phải có transaction/idempotent semantics phù hợp.
+With the same logical contribution ID and rule/reference version, crash replay must not double revenue or create two final result copies. Reprocessing may happen multiple times, provided the sink enforces proper transactional/idempotent semantics.
 
-### Bất biến 4 — Dữ liệu hợp lệ không biến thành data error vì dependency down
+### Invariant 4 — Valid Data Never Becomes a Data Error Because a Dependency Is Down
 
-Nếu không tra được tỷ giá do DB timeout, phải phân loại **lookup unavailable/infra** hoặc pending, không tự tạo `UNKNOWN_CURRENCY` chỉ vì lookup không trả kết quả. Đó là khác biệt giữa *not found* được trả hợp lệ và *query failed*.
+If an exchange rate cannot be fetched due to DB timeout, classify it as **lookup unavailable/infra** or pending, never fabricating `UNKNOWN_CURRENCY` just because the lookup returned nothing. That is the difference between a valid *not found* response and a *failed query*.
 
-### Bất biến 5 — Lỗi chương trình không được tự động bị quarantine như lỗi nguồn
+### Invariant 5 — Program Defects Are Not Auto-Quarantined as Source Errors
 
-Một invariant sai đòi dừng/điều tra ở scope phù hợp. Nếu quá trình cố “đi tiếp” sau khi kết quả đã sai mà không có giao thức sửa, checkpoint mới có thể khóa chặt trạng thái nghiệp vụ hỏng.
+A violated invariant requires halting/investigating at the proper scope. If a process tries to "keep going" after corrupting results without a repair protocol, the new checkpoint can lock in broken business state.
 
-### Bất biến 6 — Output được công bố phải đối chiếu được
+### Invariant 6 — Published Output Must Reconcile
 
-Với aggregate theo `(region,currency,window)` và mỗi logical sale đóng góp đúng một lần:
+For aggregation by `(region,currency,window)` where each logical sale contributes once:
 
 \[
 \sum_{\text{published groups, currency=c}}\mathrm{amountTotal}
 =\sum_{\text{accepted contributions, currency=c}}\mathrm{amount}.
 \]
 
-Nếu một event fan-out tới nhiều window hoặc một revision thay thế đóng góp cũ, phải định nghĩa lại tập đóng góp đúng theo window/correction policy trước khi so.
+If an event fans out across multiple windows or a revision replaces an old contribution, redefine the contribution set according to window/correction policy before comparing.
 
-## 19. Các anti-pattern làm mất hoặc nhân dữ liệu
+## 19. Anti-Patterns That Lose or Duplicate Data
 
-| Anti-pattern | Vì sao sai | Cách thay |
+| Anti-Pattern | Why It Is Wrong | Replacement |
 | --- | --- | --- |
-| `catch(Exception) → log + ack` | Che bug/infra, bỏ record chưa commit | Catch theo boundary, trạng thái rõ |
-| Retry vô hạn `BAD_AMOUNT` | Không thay đổi dữ liệu xấu | Durable quarantine/repair |
-| Retry vô hạn `permission denied` | Lỗi dài hạn không tự hết | Fail/pause và sửa quyền |
-| Commit offset ngay sau `poll` | Message chưa xử lý bị bỏ qua | Commit tiền tố tác động đã bền |
-| `sendAsync` rồi tăng `published` | Sink chưa xác nhận | Đợi commit protocol |
-| Timeout ghi DB rồi gọi lại `ADD` | Có thể cộng trùng | Operation ID, reconcile/idempotency |
-| DLQ lỗi mà vẫn ack bản lỗi | Mất dấu record | Giữ offset hoặc fail-safe theo contract |
-| Bắt `NullPointerException` thành `INVALID_INPUT` | Che bug/chưa kiểm tra invariant | Sửa validation/invariant, theo dõi |
-| Xem record `CANCELLED` là data corruption | Sai reporting quality | `REJECTED_BY_POLICY` |
-| Cho bug trong accumulator chạy qua | Có thể xuất báo cáo sai | Fail-fast, direct oracle, replay |
-| Default giá trị thiếu thành 0 không có policy | Tạo doanh thu sai | Reason/repair, không đoán |
-| Chỉ dedup trong `HashSet` RAM | Restart quên ID, replay bị nhân | State bền, transaction/retention |
-| Có checkpoint nhưng không snapshot keyed state | Offset/state lệch gây mất/đúp | Consistent checkpoint |
-| Lấy `maxCompletedOffset` khi xử lý song song | Bỏ lỗ hổng chưa xử lý | Contiguous ack prefix |
-| Trộn retry attempts vào input count | Đối soát sai | Tách logical records và attempts |
-| Coi mọi late event là bad data | Bỏ dữ liệu hợp lệ do lag | Event-time lateness policy |
-| Chỉ tăng worker khi DB quá tải | Retry storm/backpressure nặng hơn | Đo bottleneck/limit in-flight |
-| Xóa staging sau crash mà chưa biết commit | Có thể mất output cần recover | Trạng thái commit và cleanup scope |
-| Retry cùng partial từ hai attempt | Double count partial aggregate | Logical contribution ID/fencing |
-| Coi test happy-path là đủ | Lỗi chỉ xuất hiện sau crash | Fault injection trên ranh giới |
+| `catch(Exception) → log + ack` | Hides bugs/infra issues, drops uncommitted records | Catch by boundary, explicit states |
+| Infinite retry on `BAD_AMOUNT` | Cannot fix bad data | Durable quarantine/repair |
+| Infinite retry on `permission denied` | Persistent issue won't self-heal | Fail/pause and fix permissions |
+| Commit offset right after `poll` | Skips unprocessed messages on crash | Commit contiguous durable-effect prefix |
+| `sendAsync` then increment `published` | Sink hasn't confirmed yet | Wait for commit protocol |
+| Write DB timeout then re-call `ADD` | Can double-count | Operation ID, reconcile/idempotency |
+| DLQ fails yet ack bad record | Loses record trace | Hold offset or fail-safe per contract |
+| Catch `NullPointerException` as `INVALID_INPUT` | Hides bugs/missing invariants | Fix validation/invariants, monitor |
+| Treat `CANCELLED` as data corruption | Distorts data quality metrics | `REJECTED_BY_POLICY` |
+| Let bugs in accumulators pass through | May publish wrong reports | Fail-fast, direct oracle, replay |
+| Default missing values to 0 without policy | Fabricates revenue | Reason/repair, do not guess |
+| Dedup only in in-memory `HashSet` | Restarts forget IDs, replay duplicates | Durable state, transactions/retention |
+| Checkpoint without snapshotting keyed state | Offset/state skew causes loss/duplication | Consistent checkpoint |
+| Use `maxCompletedOffset` in parallel processing | Skips unprocessed holes | Contiguous ack prefix |
+| Mix retry attempts into input counts | Breaks reconciliation | Separate logical records from attempts |
+| Treat all late events as bad data | Drops valid delayed data | Event-time lateness policy |
+| Add more workers when DB is overloaded | Worsens retry storms/backpressure | Measure bottlenecks/limit in-flight |
+| Delete staging after crash before checking commit | Can lose recoverable outputs | Check commit status and cleanup scope |
+| Merge same partial from two attempts | Double-counts partial aggregate | Logical contribution ID/fencing |
+| Treat happy-path tests as sufficient | Bugs appear only on crashes | Boundary fault injection |
 
-## 20. Kiểm thử phân loại lỗi và khôi phục
+## 20. Testing Error Classification and Recovery
 
-Các test quan trọng cần chủ động tạo lỗi và kiểm tra **kết quả cuối**, không chỉ kiểm tra một exception được ném.
+Critical tests must actively inject faults and check **final outcomes**, not merely assert that an exception was thrown.
 
-| Test | Thiết lập | Kết quả kỳ vọng |
+| Test | Setup | Expected Outcome |
 | --- | --- | --- |
-| JSON hỏng | Chuỗi thiếu dấu đóng | `FAILED_DATA/MALFORMED_JSON` hoặc fail batch theo policy |
-| Amount hỏng | `"oops"` | `FAILED_DATA/BAD_AMOUNT`, không retry nóng |
-| Status bị lọc | `CANCELLED` hợp lệ | `REJECTED/NOT_PAID`, không tính doanh thu |
-| Reference thực sự không có | Lookup thành công nhưng missing key | Policy `UNMATCHED`/data error rõ |
-| Reference service timeout | Lookup không thực hiện được | `INFRA_TRANSIENT`, không đánh dấu missing |
-| Bug trong transform | Chủ động ném invariant failure | Dừng run/partition, không ack qua |
-| Race trong parallel Stream | Shared mutable accumulator | Test phát hiện kết quả không ổn định |
-| Disk quota đầy | Spill không ghi được | Backpressure/pause/fail, không drop ngầm |
-| Permission denied | Sink trả lỗi quyền | Không retry nóng vô hạn; alert |
-| HTTP 429 | API trả retry-after | Rate-limit/backoff đúng |
-| Network reset khi read-only lookup | Không có side effect | Retry an toàn theo budget |
-| Sink commit timeout | Ghi có thể đã xảy ra | `COMMIT_UNKNOWN`, reconcile/idempotent retry |
-| Crash trước sink | Record đã compute trong RAM | Replay, không ack trước |
-| Crash sau sink trước ack | Sink đã commit, nguồn chưa ack | Replay không nhân kết quả |
-| DLQ unavailable | Record lỗi dữ liệu, quarantine thất bại | Không ack vượt record lỗi |
-| Retry budget hết | Dependency không phục hồi | Pending/fail run, không chuyển thành data error |
-| Offset hole | 100/102/103 xong, 101 pending | Checkpoint không vượt 101 |
-| Nhiều partition | p0 nhanh, p1 lỗi | Checkpoint per-partition |
-| Rebalance khi attempt cũ còn chạy | A/B cùng có callback | Fencing, chỉ một authority commit |
-| Source retention hết | Checkpoint trỏ offset đã xóa | Restore/backfill hoặc báo thiếu dữ liệu |
-| Batch 100 record, 2 chưa đọc | Đứt DB giữa job | `UNPROCESSED=2`, không tính FAILED_DATA |
-| Schema thay đổi | Một trường đổi tên | Classify contract/version đúng; không nuốt lỗi |
-| Bad code sau deploy | Cùng input trước/sau version | Rollback/fix + replay oracle |
-| Window late event | Event cũ đến sau watermark | Late update/quarantine đúng policy |
-| Correction | Bản mới đổi region/amount | Trừ đóng góp cũ/cộng mới, không nhân |
-| All-idle source | Không có event nhưng chưa EOF | Không tự công bố hoàn tất hữu hạn |
-| Concurrent shutdown | Lỗi khi đang drain/commit | Checkpoint an toàn, in-flight còn dấu |
-| Quarantine replay | Sửa dữ liệu rồi backfill | Version mới, không cộng chồng bản cũ |
-| Retry storm | Nhiều worker cùng timeout | Circuit breaker, bounded in-flight |
-| Payload conflict | Cùng ID/version khác amount | Từ chối conflict hoặc resolver rõ |
+| Malformed JSON | Unclosed brace | `FAILED_DATA/MALFORMED_JSON` or batch fail per policy |
+| Bad amount | `"oops"` | `FAILED_DATA/BAD_AMOUNT`, no hot retry |
+| Filtered status | Valid `CANCELLED` | `REJECTED/NOT_PAID`, excluded from revenue |
+| Truly missing reference | Lookup succeeds, key absent | Clear `UNMATCHED`/data error per policy |
+| Reference service timeout | Lookup cannot complete | `INFRA_TRANSIENT`, not marked missing |
+| Transform bug | Inject invariant failure | Halt run/partition, do not ack past |
+| Parallel Stream race | Shared mutable accumulator | Test detects nondeterministic results |
+| Disk quota full | Spill write fails | Backpressure/pause/fail, no silent drop |
+| Permission denied | Sink returns auth error | Do not hot-retry forever; alert |
+| HTTP 429 | API returns retry-after | Proper rate-limit/backoff |
+| Network reset on read-only lookup | No side effects | Safe retry within budget |
+| Sink commit timeout | Write may have occurred | `COMMIT_UNKNOWN`, reconcile/idempotent retry |
+| Crash before sink | Record computed in RAM | Replay, not pre-acked |
+| Crash after sink before ack | Sink committed, source unacked | Replay does not duplicate result |
+| DLQ unavailable | Data error record, quarantine fails | Do not ack past error record |
+| Retry budget exhausted | Dependency never recovers | Pending/fail run, do not turn into data error |
+| Offset hole | 100/102/103 done, 101 pending | Checkpoint does not pass 101 |
+| Multiple partitions | p0 fast, p1 failing | Per-partition checkpoints |
+| Rebalance while old attempt still runs | Both A/B issue callbacks | Fencing; only one authority commits |
+| Source retention expired | Checkpoint points to deleted offset | Restore/backfill or report missing data |
+| Batch 100 records, 2 unread | DB disconnect mid-job | `UNPROCESSED=2`, not counted as `FAILED_DATA` |
+| Schema change | Field renamed | Classify contract/version properly; don't swallow |
+| Bad code after deploy | Same input before/after version | Rollback/fix + replay oracle |
+| Window late event | Old event arrives after watermark | Late update/quarantine per policy |
+| Correction | New revision changes region/amount | Retract old/add new, no doubling |
+| All-idle source | No events yet, not EOF | Do not falsely declare finite completion |
+| Concurrent shutdown | Failure during drain/commit | Safe checkpoint, in-flight tracked |
+| Quarantine replay | Fix data then backfill | New version, don't stack on old data |
+| Retry storm | Many workers timing out together | Circuit breaker, bounded in-flight |
+| Payload conflict | Same ID/version, different amount | Reject conflict or clear resolver |
 
-### Fault injection theo từng ranh giới
+### Fault Injection at Every Boundary
 
 ```text
 read -> admission -> parse -> validate -> transform
@@ -1191,38 +1191,38 @@ read -> admission -> parse -> validate -> transform
      -> checkpoint -> publish/visibility
 ```
 
-Chèn lỗi **trước và sau** từng bước, khôi phục từ source/state/sink tương ứng và so với một **oracle** được tính bằng cùng input snapshot và policy. Nên kiểm tra:
+Inject failures **before and after** each step, recover from corresponding source/state/sink, and compare against an **oracle** computed from the same input snapshot and policy. Verify:
 
-- Tập logical IDs được quyết định.
-- Số record terminal/pending/failed/quarantined.
-- Tổng tiền theo currency, region, window.
-- Số correction, replay và duplicate được chặn.
-- Trạng thái job: PUBLISHED, FAILED, COMMIT_UNKNOWN hay PARTIAL.
-- Checkpoint per partition và quyền owner.
-- Kích thước state, backlog và tác động cleanup.
+- Set of decided logical IDs.
+- Counts of terminal/pending/failed/quarantined records.
+- Total amounts by currency, region, and window.
+- Counts of blocked corrections, replays, and duplicates.
+- Job state: PUBLISHED, FAILED, COMMIT_UNKNOWN, or PARTIAL.
+- Per-partition checkpoints and ownership authority.
+- State size, backlog, and cleanup impact.
 
-Đừng đưa một kết quả trong RAM chưa commit vào phép đối chiếu như dữ liệu đã được công bố.
+Never include uncommitted in-memory results in reconciliation as if they were published data.
 
-## 21. Vận hành và điều tra: runbook ngắn
+## 21. Operations and Investigation: Short Runbook
 
-Khi cảnh báo “pipeline ERROR” xuất hiện:
+When a "pipeline ERROR" alert fires:
 
-1. **Xác định scope:** runId, source range, partition, offset, worker/attempt, code/rule/reference version.
-2. **Tìm stage lỗi:** parser, validation, transformation, state, join, sink, checkpoint hoặc publish.
-3. **Kiểm tra đầu vào/contract:** có reason chứng minh dữ liệu sai, hay chỉ có một exception chưa rõ?
-4. **Kiểm tra phụ thuộc:** broker/DB/reference healthy không, có 429, timeout, permission, disk full?
-5. **Kiểm tra side effect:** sink đã commit chưa; có operation ID hay đang `COMMIT_UNKNOWN`?
-6. **Chọn chính sách:** data quarantine/repair, bug rollback/fix, infra retry/backoff/pause/escalate.
-7. **Bảo toàn tiến độ:** không commit qua lỗ hổng pending; checkpoint/state phải tương ứng.
-8. **Khôi phục:** replay theo logical source position và version, với dedup/idempotency/fencing.
-9. **Đối chiếu:** count/amount và output version; không tuyên bố hoàn tất nếu còn record chưa xử lý.
-10. **Chốt incident:** root cause, ảnh hưởng dữ liệu, corrective action và test chống tái diễn.
+1. **Identify scope:** runId, source range, partition, offset, worker/attempt, code/rule/reference version.
+2. **Locate failing stage:** parser, validation, transformation, state, join, sink, checkpoint, or publish.
+3. **Check input/contract:** is there a reason proving bad data, or just an unclassified exception?
+4. **Check dependencies:** are broker/DB/reference healthy, or are there 429s, timeouts, permission errors, or disk full?
+5. **Check side effects:** did the sink commit; is there an operation ID or is it `COMMIT_UNKNOWN`?
+6. **Choose policy:** data quarantine/repair, bug rollback/fix, or infra retry/backoff/pause/escalate.
+7. **Preserve progress:** do not commit across pending gaps; checkpoint/state must align.
+8. **Recover:** replay by logical source position and version with dedup/idempotency/fencing.
+9. **Reconcile:** verify counts/amounts and output version; never declare completion while records remain unprocessed.
+10. **Close incident:** root cause, data impact, corrective actions, and regression tests.
 
-Một incident “revenue thấp” có thể đến từ dữ liệu lỗi, bug tính toán, hoặc sink chưa publish. Runbook phải tách được cả ba khả năng, thay vì “restart service” rồi coi đã chữa.
+A "low revenue" incident can stem from bad data, a calculation bug, or an unpublished sink. The runbook must distinguish all three rather than "restarting the service" and calling it fixed.
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-Một nền tảng xử lý các sự kiện bán hàng trong ba partition, mỗi record có:
+A platform processes sales events across three partitions, each record containing:
 
 ```text
 sourceId, partitionId, offset,
@@ -1230,53 +1230,52 @@ tenantId, eventId, revision,
 status, region, currency, amount, eventTime
 ```
 
-Pipeline gồm:
+Pipeline stages:
 
 ```text
 poll broker
   -> parse/schema validation
   -> normalize
   -> dedup/revision
-  -> join bảng tham chiếu theo event time
+  -> join reference table by event time
   -> filter status PAID
   -> groupBy(region,currency,5-minute-window)
   -> sink upsert/decision ledger
   -> checkpoint
 ```
 
-Trong một ca vận hành:
+During an operational shift:
 
-- p0 có một record `amount="oops"`; năm record phía sau hợp lệ.
-- p1 lookup reference timeout; cùng lúc một mã sản phẩm khác **không tồn tại** trong snapshot tham chiếu đã được xác nhận.
-- p2 có một worker ném `NullPointerException` trong nhánh xử lý correction; record input hoàn toàn hợp lệ.
-- DB commit của một partial doanh thu timeout và không rõ đã commit hay chưa.
-- Một worker cũ gửi callback sau khi bị rebalance.
-- Watermark bị kẹt vì một partition không phát dữ liệu; sau đó có late event.
-- Dung lượng queue RAM và spool đĩa đều gần quota.
+- p0 has a record `amount="oops"`; the next five records are valid.
+- p1 reference lookup times out; simultaneously, a different product code **does not exist** in the confirmed reference snapshot.
+- p2 has a worker throwing `NullPointerException` in the correction branch; the input record is completely valid.
+- A DB commit for a partial revenue batch times out and it is unclear whether it committed.
+- An old worker sends a callback after being rebalanced away.
+- The watermark stalls because one partition emits no data; later, late events arrive.
+- Both RAM queues and disk spool are nearing quota.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Lập bảng phân loại từng tình huống thành **DATA/PROGRAM/INFRA/UNKNOWN hoặc business rejection**, nêu bằng chứng cần kiểm tra và khả năng sai phân loại.
-2. Thiết kế reason code và cấu trúc quyết định gồm source position, event ID, revision, stage, code version, attempt và commit status.
-3. Chỉ ra record nào có thể quarantine, record nào phải pending retry, và trường hợp nào buộc dừng partition/job để sửa code.
-4. Giải thích tại sao lookup timeout không được chuyển thành `REFERENCE_NOT_FOUND` nếu chưa có câu trả lời hợp lệ từ reference store.
-5. Thiết kế một parser Java 17 trả typed result cho data error, không bắt `Exception` toàn pipeline rồi ack.
-6. Đề xuất bounded exponential backoff, jitter, retry budget, circuit breaker và giới hạn in-flight cho DB/reference.
-7. Thiết kế operation ID/idempotent sink để khôi phục từ `COMMIT_UNKNOWN` không double count.
-8. Chọn safe checkpoint của p0 nếu bản lỗi dữ liệu chưa ghi được vào quarantine nhưng các offset sau đã xử lý xong.
-9. Thiết kế sửa bug correction và backfill để trừ đóng góp cũ/cộng đóng góp mới theo key-window chính xác.
-10. Nêu watermark/allowed lateness policy cho late event sau khi partition idle, không sửa timestamp nguồn.
-11. Thiết kế owner epoch/fencing để callback muộn từ worker cũ không được commit khi owner mới tiếp quản.
-12. Lập bảng đối soát 1.000 logical records gồm SUCCESS, REJECTED, FAILED_DATA_QUARANTINED và UNPROCESSED; giải thích sự khác biệt với retry attempts.
-13. Đề xuất ít nhất 12 fault injection tests từ parse, process, join, sink commit, DLQ, checkpoint, rebalance đến publish.
-14. Đề xuất metric và cảnh báo cho data quality, bug rate, dependency latency, retry storm, commit unknown, source lag và state size.
-15. Viết một *decision record* ngắn so sánh ba lựa chọn: bỏ record lỗi, dừng cả job, hoặc quarantine rồi đi tiếp; nêu khi nào mỗi lựa chọn hợp đồng cho phép.
+1. Build a table classifying each situation into **DATA/PROGRAM/INFRA/UNKNOWN or business rejection**, noting evidence to inspect and potential misclassifications.
+2. Design reason codes and a decision structure containing source position, event ID, revision, stage, code version, attempt, and commit status.
+3. Specify which records can be quarantined, which must remain pending retry, and which require halting the partition/job to fix code.
+4. Explain why a lookup timeout must not be turned into `REFERENCE_NOT_FOUND` without a valid answer from the reference store.
+5. Design a Java 17 parser returning a typed result for data errors without catching `Exception` across the entire pipeline and acking.
+6. Propose bounded exponential backoff, jitter, retry budget, circuit breaker, and in-flight limits for DB/reference calls.
+7. Design an operation ID/idempotent sink to recover from `COMMIT_UNKNOWN` without double-counting.
+8. Choose the safe checkpoint for p0 if the data-error record has not yet been written to quarantine while subsequent offsets have completed.
+9. Design the correction bug fix and backfill to retract old contributions and add new ones to the exact key-window.
+10. Specify a watermark/allowed-lateness policy for late events after a partition was idle without mutating source timestamps.
+11. Design owner epoch/fencing so late callbacks from an old worker cannot commit once a new owner takes over.
+12. Create a reconciliation table for 1,000 logical records covering SUCCESS, REJECTED, FAILED_DATA_QUARANTINED, and UNPROCESSED; explain how it differs from retry attempts.
+13. Propose at least 12 fault-injection tests spanning parse, process, join, sink commit, DLQ, checkpoint, rebalance, and publish.
+14. Propose metrics and alerts for data quality, bug rate, dependency latency, retry storms, commit unknown, source lag, and state size.
+15. Write a short *decision record* comparing three options: dropping error records, stopping the whole job, or quarantining and continuing; state when the contract allows each.
 
-**Tiêu chí hoàn thành:** một reviewer có thể chỉ ra **loại lỗi dựa trên bằng chứng nào, phạm vi nào bị ảnh hưởng, record nào đã có quyết định bền, record nào đang chờ, hành động retry/quarantine/fail có an toàn hay không, và làm sao chứng minh doanh thu sau recovery không mất hoặc nhân**.
+**Completion criteria:** a reviewer can identify **which error category applies based on what evidence, which scope is impacted, which records have durable decisions, which are pending, whether retry/quarantine/fail actions are safe, and how to prove post-recovery revenue is neither lost nor duplicated**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Lỗi dữ liệu, lỗi chương trình và lỗi hạ tầng có thể biểu hiện bằng những exception tương tự nhưng cần phản ứng khác nhau.** Lỗi dữ liệu được xác nhận theo contract thường cần reject/quarantine/repair; lỗi chương trình cần bảo vệ invariant, dừng phạm vi ảnh hưởng và sửa/replay; lỗi hạ tầng cần phân biệt tạm thời và dai dẳng, retry có giới hạn hoặc fail/pause. Khi không biết sink đã commit hay chưa, phải thừa nhận `COMMIT_UNKNOWN` và khôi phục bằng protocol idempotent/reconciliation.
+**Data errors, program defects, and infrastructure failures can manifest as similar exceptions yet demand different responses.** Contract-confirmed data errors typically need rejection/quarantine/repair; program defects require protecting invariants, halting the affected scope, and fixing/replaying; infrastructure failures require separating transient from persistent, using bounded retries or failing/pausing. When sink commit status is unknown, acknowledge `COMMIT_UNKNOWN` and recover via idempotent/reconciliation protocols.
 
-Trong DATA_PROCESSING, phân loại lỗi phải đi cùng **trạng thái quyết định, durability, offset/checkpoint, keyed/window state, late-data policy, ownership/fencing và metric đối soát**. Không đánh đồng record bị filter đúng quy tắc với data error; không biến bug thành “bad input” để bỏ qua; không ack qua record chưa có tác động bền chỉ để pipeline trông nhanh hơn. **Một pipeline đáng tin không chỉ xử lý tình huống thành công, mà còn giải thích được vì sao lỗi xuất hiện, dữ liệu nào vẫn an toàn, hành động phục hồi nào phù hợp và kết quả cuối nào đã thật sự được công bố.**
-
+In DATA_PROCESSING, error classification must pair with **decision states, durability, offsets/checkpoints, keyed/window state, late-data policies, ownership/fencing, and reconciliation metrics**. Never equate policy-filtered records with data errors; never turn bugs into "bad input" to skip them; never ack past records lacking durable effects just to make a pipeline look fast. **A trustworthy pipeline does not merely handle the happy path—it explains why errors occurred, which data remains safe, which recovery action fits, and what final results were actually published.**

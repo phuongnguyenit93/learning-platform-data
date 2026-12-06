@@ -1,14 +1,14 @@
-# Phân biệt mô hình JSON và mô hình phần tử, thuộc tính XML
+# Distinguishing the JSON Model from the XML Element and Attribute Model
 
-JSON và XML đều có thể biểu diễn dữ liệu có cấu trúc, nhưng chúng tổ chức thông tin theo hai mô hình khác nhau. JSON xoay quanh object, property, array và các giá trị scalar như string, number, boolean hoặc null. XML xoay quanh document có một root element, các element lồng nhau, attribute, text content, namespace và thứ tự node.
+Both JSON and XML can represent structured data, but they organize information according to two different models. JSON revolves around objects, properties, arrays, and scalar values such as strings, numbers, booleans, or null. XML revolves around a document with a single root element, nested elements, attributes, text content, namespaces, and node ordering.
 
-Sự khác biệt này ảnh hưởng trực tiếp đến cách Jackson ánh xạ một class Java. Với JSON, một property thường trở thành một key trong object. Với XML, cùng property đó có thể trở thành child element, XML attribute hoặc text của element bao quanh. Một List trong Java có thể được biểu diễn bằng wrapper element chứa nhiều element con, hoặc bằng nhiều element cùng tên đứng cạnh nhau.
+This difference directly affects how Jackson maps a Java class. With JSON, a property typically becomes a key inside an object. With XML, that same property might become a child element, an XML attribute, or text of the enclosing element. A Java `List` might be represented by a wrapper element containing multiple child elements, or by multiple same-named elements placed side by side.
 
-Jackson XML module cung cấp XmlMapper và các annotation như JacksonXmlRootElement, JacksonXmlProperty, JacksonXmlElementWrapper và JacksonXmlText để mô tả hình dạng XML. Hiểu mô hình XML trước khi viết DTO giúp tránh giả định rằng JSON object và XML element là hai cách viết tương đương một-một.
+The Jackson XML module provides `XmlMapper` and annotations such as `JacksonXmlRootElement`, `JacksonXmlProperty`, `JacksonXmlElementWrapper`, and `JacksonXmlText` to describe the XML shape. Understanding the XML model before writing DTOs helps avoid assuming that a JSON object and an XML element are one-to-one equivalent notations.
 
-## 1. JSON object và XML element không phải cùng một khái niệm
+## 1. A JSON Object and an XML Element Are Not the Same Concept
 
-Một JSON object là tập hợp các property được đặt tên:
+A JSON object is a collection of named properties:
 
 ~~~json
 {
@@ -18,9 +18,9 @@ Một JSON object là tập hợp các property được đặt tên:
 }
 ~~~
 
-Các key id, name và active đều là property của object. JSON không có cú pháp riêng để phân biệt một property là attribute hay element. Giá trị của property có thể là scalar, object, array hoặc null.
+The keys `id`, `name`, and `active` are all properties of the object. JSON has no dedicated syntax to distinguish whether a property is an attribute or an element. A property's value can be a scalar, object, array, or null.
 
-XML sử dụng element để tạo cây cấu trúc:
+XML uses elements to build a tree structure:
 
 ~~~xml
 <user>
@@ -30,9 +30,9 @@ XML sử dụng element để tạo cây cấu trúc:
 </user>
 ~~~
 
-Ở đây user là root element; id, name và active là child element. Giá trị của mỗi child element nằm trong text content giữa thẻ mở và thẻ đóng.
+Here `user` is the root element; `id`, `name`, and `active` are child elements. Each child element's value resides in the text content between the opening and closing tags.
 
-XML cũng có attribute:
+XML also has attributes:
 
 ~~~xml
 <user id="42" active="true">
@@ -40,22 +40,22 @@ XML cũng có attribute:
 </user>
 ~~~
 
-id và active lúc này là attribute của element user, còn name vẫn là child element. Nếu chỉ nhìn vào dữ liệu nghiệp vụ, hai XML ví dụ có thể biểu diễn cùng thông tin, nhưng cấu trúc và quy tắc xử lý của chúng khác nhau.
+`id` and `active` are now attributes of the `user` element, while `name` remains a child element. Looking purely at business data, the two XML examples can represent the same information, yet their structures and processing rules differ.
 
-Trong JSON không có một cú pháp chuẩn tương đương trực tiếp với XML attribute. Khi chuyển XML sang JSON hoặc ánh xạ XML vào Java, ứng dụng cần chọn một quy ước để phân biệt attribute với child element.
+JSON has no direct standard syntactic equivalent to an XML attribute. When converting XML to JSON or mapping XML into Java, the application must choose a convention to distinguish attributes from child elements.
 
-## 2. Mô hình dữ liệu của JSON
+## 2. The JSON Data Model
 
-JSON có sáu nhóm giá trị cơ bản:
+JSON has six basic value categories:
 
-- Object: tập hợp property có tên.
-- Array: danh sách giá trị có thứ tự.
-- String: chuỗi ký tự.
-- Number: số.
-- Boolean: true hoặc false.
-- Null: giá trị rỗng được biểu diễn tường minh.
+- Object: a collection of named properties.
+- Array: an ordered list of values.
+- String: a sequence of characters.
+- Number: a numeric value.
+- Boolean: `true` or `false`.
+- Null: an explicitly represented empty/null value.
 
-Ví dụ một đơn hàng:
+Example of an order:
 
 ~~~json
 {
@@ -78,21 +78,21 @@ Ví dụ một đơn hàng:
 }
 ~~~
 
-Object order có property customer là một object lồng nhau và items là một array object. Tên property cho biết vai trò của từng giá trị. JSON object không có khái niệm namespace, attribute, text node hay comment như XML.
+The `order` object has a `customer` property that is a nested object and `items` that is an array of objects. Property names indicate each value's role. JSON objects have no concept of namespaces, attributes, text nodes, or comments like XML.
 
-JSON object không bắt buộc có root object; một JSON document có thể là object, array hoặc scalar tùy ngữ cảnh. Tuy nhiên, nhiều API chọn root object để biểu diễn một tài nguyên.
+A JSON document is not required to have a root object; a JSON document can be an object, array, or scalar depending on context. However, many APIs choose a root object to represent a resource.
 
-## 3. Mô hình dữ liệu của XML
+## 3. The XML Data Model
 
-XML document là một cây node có một document element duy nhất. Một element có thể chứa:
+An XML document is a tree of nodes with a single document element. An element can contain:
 
-- Attribute.
+- Attributes.
 - Text content.
-- Child element.
-- Comment hoặc processing instruction ở các vị trí XML cho phép.
-- Các node text và element xen kẽ nhau trong nội dung hỗn hợp.
+- Child elements.
+- Comments or processing instructions in positions permitted by XML.
+- Text nodes and elements interleaved in mixed content.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -111,46 +111,46 @@ Ví dụ:
 </order>
 ~~~
 
-XML dùng element để tổ chức cây và attribute để gắn metadata vào một element. Element có thể chứa element con, text hoặc cả hai. Một attribute chỉ có một giá trị văn bản và không thể chứa một cây element lồng nhau.
+XML uses elements to organize the tree and attributes to attach metadata to an element. An element can contain child elements, text, or both. An attribute holds only a single text value and cannot contain a nested element tree.
 
-XML cũng có namespace để phân biệt các tên element/attribute đến từ những miền từ vựng khác nhau. Hai element có cùng local name nhưng namespace URI khác nhau là hai tên XML khác nhau.
+XML also has namespaces to distinguish element/attribute names coming from different vocabularies. Two elements with the same local name but different namespace URIs are two different XML names.
 
-## 4. Bảng so sánh JSON và XML
+## 4. Comparison Table: JSON vs. XML
 
-| Khái niệm | JSON | XML |
+| Concept | JSON | XML |
 |---|---|---|
-| Đơn vị cấu trúc | Object và array | Element và document tree |
-| Property có tên | Key trong object | Thường là child element hoặc attribute |
-| Giá trị scalar | String, number, boolean, null | Text content hoặc attribute value |
-| Danh sách | Array | Nhiều element cùng tên, thường có hoặc không có wrapper |
-| Root | Có thể là object, array hoặc scalar | Một document element duy nhất |
-| Metadata tên | Không có namespace chuẩn | Namespace URI và prefix |
-| Nội dung văn bản | Giá trị string | Text node bên trong element |
-| Thuộc tính | Không có loại riêng | Attribute trên start tag |
-| Nội dung hỗn hợp | Không có text xen kẽ property theo mô hình XML | Có thể có text và child element xen kẽ |
-| Comment | Không thuộc dữ liệu JSON chuẩn | Có thể xuất hiện trong XML document |
-| Thứ tự | Thứ tự property object không nên mang ý nghĩa nghiệp vụ | Thứ tự child element có thể có ý nghĩa theo schema |
-| Kiểu scalar | Number và boolean được biểu diễn trực tiếp | Thường là lexical text, cần schema hoặc kiểu đích để diễn giải |
+| Structural unit | Object and array | Element and document tree |
+| Named property | Key in object | Typically child element or attribute |
+| Scalar value | String, number, boolean, null | Text content or attribute value |
+| List | Array | Multiple same-named elements, often with or without a wrapper |
+| Root | Can be object, array, or scalar | A single document element |
+| Name metadata | No standard namespaces | Namespace URI and prefix |
+| Text content | String value | Text node inside an element |
+| Attribute | No separate kind | Attribute on start tag |
+| Mixed content | No text interleaved with properties in XML's sense | Can have text and child elements interleaved |
+| Comment | Not part of standard JSON data | Can appear in an XML document |
+| Ordering | Object property order should not carry business meaning | Child element order can carry schema meaning |
+| Scalar types | Numbers and booleans represented directly | Usually lexical text, needing schema or target type to interpret |
 
-Khác biệt lớn nhất đối với Jackson là một Java property không tự động có một biểu diễn XML duy nhất. Cần quyết định property đó sẽ là element, attribute, text content hay một cấu trúc collection.
+The biggest difference for Jackson is that a Java property does not automatically have a single XML representation. You must decide whether that property will be an element, attribute, text content, or a collection structure.
 
-## 5. Jackson xử lý XML bằng module riêng
+## 5. Jackson Handles XML with a Separate Module
 
-Jackson Databind cung cấp ObjectMapper cho JSON. Để đọc và ghi XML, dự án cần module jackson-dataformat-xml và lớp XmlMapper.
+Jackson Databind provides `ObjectMapper` for JSON. To read and write XML, the project needs the `jackson-dataformat-xml` module and the `XmlMapper` class.
 
-Dependency Maven thường có dạng:
+The Maven dependency typically looks like:
 
 ~~~xml
 <dependency>
     <groupId>com.fasterxml.jackson.dataformat</groupId>
     <artifactId>jackson-dataformat-xml</artifactId>
-    <version>phiên-bản-Jackson-đang-dùng</version>
+    <version>Jackson-version-in-use</version>
 </dependency>
 ~~~
 
-Hãy đồng bộ phiên bản jackson-dataformat-xml với các artifact Jackson Core và Databind còn lại, thường bằng Jackson BOM hoặc dependency management của dự án. Không nên trộn các phiên bản khác nhau tùy tiện.
+Align the version of `jackson-dataformat-xml` with the remaining Jackson Core and Databind artifacts, typically via the Jackson BOM or the project's dependency management. Do not arbitrarily mix different versions.
 
-Tạo mapper:
+Create a mapper:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -158,18 +158,18 @@ import com.fasterxml.jackson.dataformat.xml.XmlMapper;
 XmlMapper xmlMapper = new XmlMapper();
 ~~~
 
-XmlMapper dùng API databind quen thuộc:
+`XmlMapper` uses the familiar databind API:
 
 ~~~java
 String xml = xmlMapper.writeValueAsString(value);
 User user = xmlMapper.readValue(xml, User.class);
 ~~~
 
-XmlMapper không biến JSON thành XML bằng cách đổi dấu ngoặc. Nó dùng XML parser/generator để đọc và ghi cấu trúc element, attribute và text theo quy tắc của module XML.
+`XmlMapper` does not turn JSON into XML by swapping brackets. It uses an XML parser/generator to read and write element, attribute, and text structures according to the XML module's rules.
 
-## 6. Một Java class có thể có biểu diễn JSON và XML khác nhau
+## 6. One Java Class Can Have Different JSON and XML Representations
 
-Xét class:
+Consider the class:
 
 ~~~java
 public class User {
@@ -177,11 +177,11 @@ public class User {
     private String name;
     private boolean active;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Với ObjectMapper JSON, output có thể là:
+With JSON `ObjectMapper`, the output might be:
 
 ~~~json
 {
@@ -191,7 +191,7 @@ Với ObjectMapper JSON, output có thể là:
 }
 ~~~
 
-Với XmlMapper, các property có thể trở thành child element:
+With `XmlMapper`, the properties can become child elements:
 
 ~~~xml
 <User>
@@ -201,29 +201,29 @@ Với XmlMapper, các property có thể trở thành child element:
 </User>
 ~~~
 
-Đây là biểu diễn XML mặc định theo cách introspection của mapper và cấu hình tên hiện tại. Nếu hợp đồng yêu cầu root name, attribute hoặc wrapper cụ thể, hãy khai báo rõ bằng annotation XML.
+This is the default XML representation based on the mapper's introspection and current naming configuration. If the contract requires a specific root name, attributes, or wrappers, declare them explicitly using XML annotations.
 
-Một class Java không tự nói rằng id phải là XML attribute. Điều đó là một quyết định của hợp đồng XML.
+A Java class does not self-declare that `id` must be an XML attribute. That is a decision of the XML contract.
 
-## 7. Các annotation XML chính của Jackson
+## 7. Main XML Annotations in Jackson
 
-Jackson XML module cung cấp các annotation trong package com.fasterxml.jackson.dataformat.xml.annotation:
+The Jackson XML module provides annotations in the `com.fasterxml.jackson.dataformat.xml.annotation` package:
 
-| Annotation | Mục đích |
+| Annotation | Purpose |
 |---|---|
-| JacksonXmlRootElement | Đặt tên và namespace cho root element của kiểu |
-| JacksonXmlProperty | Đặt local name, namespace và xác định property là attribute |
-| JacksonXmlElementWrapper | Điều khiển element wrapper bao quanh collection |
-| JacksonXmlText | Ánh xạ property vào text content của element |
-| JacksonXmlCData | Yêu cầu ghi text dưới dạng CDATA khi phù hợp |
+| `JacksonXmlRootElement` | Sets the name and namespace for the type's root element |
+| `JacksonXmlProperty` | Sets local name, namespace, and indicates whether a property is an attribute |
+| `JacksonXmlElementWrapper` | Controls the wrapper element surrounding a collection |
+| `JacksonXmlText` | Maps a property to an element's text content |
+| `JacksonXmlCData` | Requests writing text as CDATA where appropriate |
 
-Các annotation này mô tả cách một kiểu Java được biểu diễn trong XML. Có thể kết hợp chúng với annotation Jackson Databind thông thường như JsonIgnore, JsonProperty, JsonCreator hoặc JsonInclude khi mục tiêu và phiên bản hỗ trợ.
+These annotations describe how a Java type is represented in XML. They can be combined with standard Jackson Databind annotations such as `JsonIgnore`, `JsonProperty`, `JsonCreator`, or `JsonInclude` when supported by the target and version.
 
-Không nên giả định mọi annotation JAXB hoặc annotation XML của thư viện khác đều được Jackson XML hiểu. Hãy dùng đúng annotation mà module XML hỗ trợ hoặc cấu hình annotation introspector tương ứng.
+Do not assume every JAXB annotation or XML annotation from another library is understood by Jackson XML. Use the exact annotations supported by the XML module or configure the corresponding annotation introspector.
 
-## 8. Đặt tên root element bằng JacksonXmlRootElement
+## 8. Naming the Root Element with JacksonXmlRootElement
 
-Trong XML, root element là phần tử bao ngoài document. Có thể khai báo tên root bằng JacksonXmlRootElement:
+In XML, the root element is the outermost element enclosing the document. You can declare the root name using `JacksonXmlRootElement`:
 
 ~~~java
 @JacksonXmlRootElement(localName = "user")
@@ -231,7 +231,7 @@ public class User {
     private long id;
     private String name;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
@@ -245,20 +245,20 @@ user.setName("Mai");
 String xml = xmlMapper.writeValueAsString(user);
 ~~~
 
-Root element sẽ mang tên user theo cấu hình. Nếu không chỉ định annotation, Jackson XML cần suy ra tên root theo quy tắc mặc định của module và kiểu Java. Với hợp đồng được công bố, nên chỉ định rõ tên thay vì phụ thuộc tên class.
+The root element will be named `user` as configured. If no annotation is specified, Jackson XML infers the root name according to the module's default rules and the Java type. For published contracts, specify the name explicitly instead of relying on the class name.
 
-Tên class Java có thể thay đổi do refactor package hoặc class. Tên XML là một phần hợp đồng bên ngoài và nên ổn định độc lập với tên class.
+Java class names can change due to package or class refactoring. The XML name is part of an external contract and should remain stable independently of the class name.
 
-## 9. Đặt tên child element bằng JacksonXmlProperty
+## 9. Naming Child Elements with JacksonXmlProperty
 
-JacksonXmlProperty có thể chỉ định localName cho property:
+`JacksonXmlProperty` can specify `localName` for a property:
 
 ~~~java
 public class User {
     @JacksonXmlProperty(localName = "display-name")
     private String displayName;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
@@ -270,13 +270,13 @@ XML:
 </user>
 ~~~
 
-Annotation giúp ánh xạ tên Java displayName sang tên XML display-name. Điều này hữu ích khi schema XML dùng tên có dấu gạch nối, chữ hoa hoặc quy ước tên khác với Java.
+The annotation maps the Java name `displayName` to the XML name `display-name`. This is useful when the XML schema uses hyphenated names, uppercase names, or naming conventions different from Java.
 
-localName chỉ là phần tên cục bộ. Nếu XML dùng namespace, cần xem xét thêm thuộc tính namespace.
+`localName` is only the local part of the name. If the XML uses namespaces, also consider the `namespace` attribute.
 
-## 10. Phân biệt child element và XML attribute
+## 10. Distinguishing Child Elements and XML Attributes
 
-JacksonXmlProperty có thuộc tính isAttribute. Mặc định property được biểu diễn như element; đặt isAttribute = true sẽ chuyển property thành XML attribute.
+`JacksonXmlProperty` has an `isAttribute` attribute. By default, a property is represented as an element; setting `isAttribute = true` turns the property into an XML attribute.
 
 ~~~java
 @JacksonXmlRootElement(localName = "user")
@@ -287,7 +287,7 @@ public class User {
     @JacksonXmlProperty(localName = "name")
     private String name;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
@@ -299,9 +299,9 @@ XML:
 </user>
 ~~~
 
-id nằm trong start tag dưới dạng attribute. name là child element có nội dung văn bản.
+`id` resides inside the start tag as an attribute. `name` is a child element containing text content.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
 Java property id
@@ -313,35 +313,35 @@ Java property id
 
 Java property name
     |
-    +--> property thông thường
+    +--> normal property
              |
              v
         <name>Mai</name>
 ~~~
 
-Đây là quyết định quan trọng khi tích hợp với XML schema có quy định rõ attribute và element.
+This is an important decision when integrating with an XML schema that explicitly specifies attributes and elements.
 
-## 11. Khi nào nên dùng attribute?
+## 11. When Should You Use Attributes?
 
-Attribute thường phù hợp với metadata ngắn gắn trực tiếp với element:
+Attributes are generally well suited for short metadata attached directly to an element:
 
-- Mã định danh của element.
-- Loại hoặc trạng thái mô tả element.
-- Đơn vị đo.
-- Flag hoặc mã phân loại.
-- Thuộc tính điều khiển schema.
+- An element's identifier.
+- A type or status describing the element.
+- A unit of measurement.
+- A flag or classification code.
+- Schema control attributes.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <price currency="VND" taxIncluded="true">250000</price>
 ~~~
 
-currency và taxIncluded là attribute mô tả giá trị price; số tiền là text content của element price.
+`currency` and `taxIncluded` are attributes describing the price value; the amount is the text content of the `price` element.
 
-Attribute chỉ chứa một giá trị văn bản. Nó không thể chứa child element, không có cấu trúc lồng nhau và không thể lặp lại nhiều lần với cùng tên trên một element.
+An attribute holds only a single text value. It cannot contain child elements, has no nested structure, and cannot repeat multiple times with the same name on a single element.
 
-Không nên đặt một object phức tạp hoặc một danh sách dài vào attribute. Hãy dùng child element:
+Do not place a complex object or a long list into an attribute. Use child elements instead:
 
 ~~~xml
 <customer>
@@ -352,17 +352,17 @@ Không nên đặt một object phức tạp hoặc một danh sách dài vào a
 </customer>
 ~~~
 
-## 12. Khi nào nên dùng child element?
+## 12. When Should You Use Child Elements?
 
-Child element phù hợp với dữ liệu có cấu trúc hoặc có thể mở rộng:
+Child elements fit structured or extensible data:
 
-- Object lồng nhau.
-- Danh sách item.
-- Nội dung có thể chứa text dài.
-- Giá trị có thể cần attribute riêng.
-- Dữ liệu có namespace hoặc schema phức tạp.
+- Nested objects.
+- Lists of items.
+- Content that may contain long text.
+- Values that may need their own attributes.
+- Data with namespaces or complex schemas.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <order>
@@ -373,13 +373,13 @@ Ví dụ:
 </order>
 ~~~
 
-Element item chứa attribute sku và các element quantity, price. Mỗi node có thể có metadata và cấu trúc riêng.
+The `item` element contains the `sku` attribute and the `quantity` and `price` elements. Each node can have its own metadata and structure.
 
-Với dữ liệu nghiệp vụ có khả năng phát triển, child element thường linh hoạt hơn attribute. Tuy nhiên, hãy tuân theo XML schema hoặc hợp đồng của hệ thống đối tác thay vì tự chọn cấu trúc theo sở thích.
+For business data likely to evolve, child elements are usually more flexible than attributes. However, follow the partner system's XML schema or contract rather than choosing structures by personal preference.
 
-## 13. XML attribute không giống JSON property
+## 13. XML Attributes Are Not Like JSON Properties
 
-Hai XML sau biểu diễn các cấu trúc khác nhau:
+The following two XML snippets represent different structures:
 
 ~~~xml
 <user id="42">
@@ -394,7 +394,7 @@ Hai XML sau biểu diễn các cấu trúc khác nhau:
 </user>
 ~~~
 
-Trong JSON, hai cấu trúc tương ứng thường được mô hình hóa như:
+In JSON, the corresponding two structures are commonly modeled as:
 
 ~~~json
 {
@@ -403,24 +403,24 @@ Trong JSON, hai cấu trúc tương ứng thường được mô hình hóa như
 }
 ~~~
 
-Nếu chỉ nhìn JSON, không thể biết id trong XML gốc là attribute hay child element. Khi chuyển XML sang JSON, converter cần một quy ước như đặt attribute dưới một key đặc biệt, gộp vào object hoặc dùng schema/DTO để giữ sự phân biệt.
+Looking solely at JSON, there is no way to tell whether `id` in the original XML was an attribute or a child element. When converting XML to JSON, a converter needs a convention such as placing attributes under a special key, merging them into the object, or using a schema/DTO to preserve the distinction.
 
-Vì vậy, không nên thiết kế một JSON DTO rồi mong XmlMapper tự đoán chính xác vị trí attribute của từng property. Hãy khai báo isAttribute rõ ràng khi hợp đồng XML yêu cầu.
+Therefore, do not design a JSON DTO and expect `XmlMapper` to automatically guess the exact attribute placement of every property. Declare `isAttribute` explicitly when the XML contract requires it.
 
-## 14. Biểu diễn text content bằng JacksonXmlText
+## 14. Representing Text Content with JacksonXmlText
 
-XML element có thể chứa text trực tiếp mà không cần child element:
+An XML element can contain text directly without needing a child element:
 
 ~~~xml
 <message priority="high">Urgent</message>
 ~~~
 
-Ở đây:
+Here:
 
-- priority là attribute.
-- Urgent là text content của element message.
+- `priority` is an attribute.
+- `Urgent` is the text content of the `message` element.
 
-Có thể ánh xạ bằng JacksonXmlText:
+You can map it with `JacksonXmlText`:
 
 ~~~java
 @JacksonXmlRootElement(localName = "message")
@@ -431,17 +431,17 @@ public class Message {
     @JacksonXmlText
     private String content;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Property content được ghi trực tiếp vào nội dung text của element thay vì tạo child element tên content.
+The `content` property is written directly into the element's text content instead of creating a child element named `content`.
 
-JacksonXmlText hữu ích với XML schema dùng simple content hoặc complex type có attribute đi cùng text value.
+`JacksonXmlText` is useful with XML schemas that use simple content or complex types having attributes alongside a text value.
 
-## 15. Text content khác child element
+## 15. Text Content Differs from a Child Element
 
-Hai XML sau không tương đương về cấu trúc:
+The following two XML snippets are not structurally equivalent:
 
 ~~~xml
 <message>Urgent</message>
@@ -453,18 +453,18 @@ Hai XML sau không tương đương về cấu trúc:
 </message>
 ~~~
 
-XML thứ nhất có text content trực tiếp. XML thứ hai có child element content.
+The first XML has direct text content. The second XML has a `content` child element.
 
-Với Jackson:
+With Jackson:
 
-- Dùng JacksonXmlText nếu property đại diện text của element bao quanh.
-- Dùng JacksonXmlProperty với localName nếu property cần là child element.
+- Use `JacksonXmlText` if the property represents the text of the enclosing element.
+- Use `JacksonXmlProperty` with `localName` if the property needs to be a child element.
 
-Nếu chọn sai, output có thể không khớp XSD hoặc ứng dụng nhận XML của đối tác có thể không đọc được.
+Choosing wrongly can produce output that fails to match the XSD or cannot be read by the partner's receiving application.
 
-## 16. XML có mixed content
+## 16. XML with Mixed Content
 
-XML hỗ trợ nội dung hỗn hợp, nơi text và child element xen kẽ:
+XML supports mixed content, where text and child elements interleave:
 
 ~~~xml
 <p>
@@ -472,22 +472,22 @@ XML hỗ trợ nội dung hỗn hợp, nơi text và child element xen kẽ:
 </p>
 ~~~
 
-Element p có text "Hello ", child element b, rồi text ", welcome.". Đây không phải một object thông thường có các property độc lập. Thứ tự xen kẽ của text và element là một phần nội dung.
+The `p` element has the text `"Hello "`, the child element `b`, and then the text `", welcome."`. This is not a regular object with independent properties. The interleaved order of text and elements is part of the content.
 
-Mô hình POJO với một field String text và một field List<Bold> thường không thể tự diễn tả đầy đủ thứ tự xen kẽ nếu không có cấu trúc node trung gian.
+A POJO model with one `String text` field and one `List<Bold>` field usually cannot fully express the interleaved order without an intermediate node structure.
 
-Jackson XML hỗ trợ nhiều dạng XML phổ biến nhưng không phải mọi cấu trúc XML đều ánh xạ tự nhiên sang bean property. Với mixed content phức tạp, hãy cân nhắc:
+Jackson XML supports many common XML forms, but not every XML structure maps naturally to bean properties. For complex mixed content, consider:
 
-- Dùng StAX để xử lý event/node theo thứ tự.
-- Dùng DOM hoặc một tree model XML phù hợp.
-- Viết custom deserializer/serializer.
-- Biểu diễn nội dung thành danh sách node có type và thứ tự rõ ràng.
+- Using StAX to process events/nodes in order.
+- Using DOM or a suitable XML tree model.
+- Writing a custom deserializer/serializer.
+- Representing content as a list of nodes with explicit types and order.
 
-Không nên giả định JacksonXmlText cộng với một List child element sẽ bảo toàn chính xác mọi đoạn text xen kẽ.
+Do not assume `JacksonXmlText` combined with a `List` of child elements will preserve every interleaved text segment accurately.
 
-## 17. Biểu diễn collection bằng wrapper element
+## 17. Representing Collections with a Wrapper Element
 
-Một JSON array:
+A JSON array:
 
 ~~~json
 {
@@ -498,7 +498,7 @@ Một JSON array:
 }
 ~~~
 
-Trong XML, có thể biểu diễn bằng một wrapper element roles chứa các element role:
+In XML, it can be represented with a `roles` wrapper element containing `role` elements:
 
 ~~~xml
 <user>
@@ -509,7 +509,7 @@ Trong XML, có thể biểu diễn bằng một wrapper element roles chứa cá
 </user>
 ~~~
 
-Khai báo:
+Declaration:
 
 ~~~java
 public class User {
@@ -517,17 +517,17 @@ public class User {
     @JacksonXmlProperty(localName = "role")
     private List<String> roles;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-JacksonXmlElementWrapper xác định element bao quanh collection. JacksonXmlProperty xác định tên từng item.
+`JacksonXmlElementWrapper` specifies the element wrapping the collection. `JacksonXmlProperty` specifies the name of each item.
 
-Wrapper giúp nhóm các phần tử cùng thuộc một property, đặc biệt khi XML có nhiều collection khác nhau hoặc schema quy định một container cụ thể.
+A wrapper helps group elements belonging to the same property, especially when the XML has multiple different collections or the schema dictates a specific container.
 
-## 18. Collection không có wrapper
+## 18. Collections Without a Wrapper
 
-Một schema khác có thể yêu cầu các element lặp trực tiếp bên trong parent:
+Another schema may require elements to repeat directly inside the parent:
 
 ~~~xml
 <user>
@@ -536,7 +536,7 @@ Một schema khác có thể yêu cầu các element lặp trực tiếp bên tr
 </user>
 ~~~
 
-Khi đó, dùng:
+In that case, use:
 
 ~~~java
 public class User {
@@ -544,17 +544,17 @@ public class User {
     @JacksonXmlProperty(localName = "role")
     private List<String> roles;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-useWrapping = false cho biết collection không có container element riêng. Mỗi phần tử được ghi thành element role lặp lại.
+`useWrapping = false` indicates the collection has no separate container element. Each element is written as a repeated `role` element.
 
-Đây là khác biệt quan trọng giữa JSON array và XML repeated elements. JSON có một token array rõ ràng; XML thường biểu diễn collection bằng các sibling element có cùng tên.
+This is an important difference between JSON arrays and XML repeated elements. JSON has an explicit array token; XML often represents collections using sibling elements with the same name.
 
-## 19. Phân biệt wrapper và item element
+## 19. Distinguishing Wrapper and Item Elements
 
-Với collection object:
+With a collection of objects:
 
 ~~~java
 public class Order {
@@ -581,16 +581,16 @@ XML:
 </order>
 ~~~
 
-Hai annotation điều khiển hai cấp:
+Two annotations control two levels:
 
-- JacksonXmlElementWrapper đặt tên container items.
-- JacksonXmlProperty đặt tên từng phần tử item.
+- `JacksonXmlElementWrapper` names the `items` container.
+- `JacksonXmlProperty` names each `item` element.
 
-Nếu chỉ đặt tên wrapper mà không xác định item name, Jackson có thể dùng tên suy ra từ kiểu hoặc property theo cấu hình. Với schema XML công khai, nên khai báo cả hai để output ổn định.
+If you only set the wrapper name without specifying the item name, Jackson may use a name inferred from the type or property according to configuration. For public XML schemas, declare both so output remains stable.
 
-## 20. Wrapper rỗng, collection rỗng và collection null
+## 20. Empty Wrappers, Empty Collections, and Null Collections
 
-Các hình dạng XML có thể khác nhau:
+XML shapes can vary:
 
 ~~~xml
 <user>
@@ -611,17 +611,17 @@ Các hình dạng XML có thể khác nhau:
 </user>
 ~~~
 
-Chúng có thể lần lượt biểu thị collection rỗng, property không xuất hiện hoặc collection có phần tử. Null còn phụ thuộc cách serializer biểu diễn và cấu hình inclusion/null handling.
+These can respectively indicate an empty collection, an absent property, or a populated collection. `null` also depends on how the serializer represents it and the inclusion/null-handling configuration.
 
-Không nên giả định null, missing và empty list có cùng nghĩa. Hãy kiểm tra XML thực tế được sinh ra và cách reader của đối tác diễn giải.
+Do not assume `null`, missing, and empty lists have the same meaning. Inspect the actual generated XML and how the partner's reader interprets it.
 
-Nếu schema yêu cầu một wrapper luôn tồn tại dù không có item, cần test trường hợp list rỗng. Nếu wrapper phải bị bỏ khi null, cần cấu hình inclusion phù hợp. Cách xử lý có thể phụ thuộc phiên bản module và annotation.
+If the schema requires a wrapper to always exist even with no items, test the empty list case. If the wrapper must be omitted when null, configure inclusion appropriately. Handling may depend on module version and annotations.
 
-## 21. XML có thứ tự element
+## 21. XML Has Element Ordering
 
-JSON object về mặt dữ liệu thường được xem là tập property, không nên dựa vào thứ tự key để mang ý nghĩa. XML là document có thứ tự node. Với một số schema và giao thức, thứ tự child element là bắt buộc.
+A JSON object in terms of data is generally viewed as a set of properties, and key order should not carry meaning. XML is a document with node order. For some schemas and protocols, child element order is mandatory.
 
-Ví dụ XSD có thể yêu cầu:
+For example, an XSD might require:
 
 ~~~xml
 <person>
@@ -630,11 +630,11 @@ Ví dụ XSD có thể yêu cầu:
 </person>
 ~~~
 
-Nếu consumer yêu cầu firstName trước lastName, output theo thứ tự khác có thể không hợp lệ với schema sequence.
+If the consumer requires `firstName` before `lastName`, output in a different order may be invalid against the schema sequence.
 
-Jackson thường dựa vào thứ tự property được introspect/serialize, và có thể cấu hình thứ tự bằng annotation hoặc cơ chế ordering phù hợp. Với XML contract có thứ tự nghiêm ngặt, hãy kiểm tra output thực tế và dùng JsonPropertyOrder hoặc cấu hình tương ứng khi phù hợp.
+Jackson generally relies on introspected/serialized property order, and order can be configured with annotations or an appropriate ordering mechanism. For XML contracts with strict ordering, verify the actual output and use `JsonPropertyOrder` or the corresponding configuration where appropriate.
 
-Ví dụ:
+Example:
 
 ~~~java
 @JsonPropertyOrder({"firstName", "lastName"})
@@ -644,13 +644,13 @@ public class Person {
 }
 ~~~
 
-Không nên dựa vào thứ tự field khai báo trong source như một bảo đảm schema nếu hợp đồng yêu cầu thứ tự cụ thể. Viết test kiểm tra sequence cần thiết.
+Do not rely on field declaration order in source code as a schema guarantee if the contract demands a specific order. Write tests checking the required sequence.
 
-## 22. Namespace là gì?
+## 22. What Is a Namespace?
 
-XML namespace giúp phân biệt tên element/attribute khi nhiều hệ thống hoặc vocabulary cùng dùng một local name.
+XML namespaces help distinguish element/attribute names when multiple systems or vocabularies use the same local name.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <order xmlns="urn:shop">
@@ -658,9 +658,9 @@ Ví dụ:
 </order>
 ~~~
 
-Element order và id thuộc namespace URI urn:shop do default namespace áp dụng cho element không có prefix trong phạm vi đó.
+The `order` and `id` elements belong to namespace URI `urn:shop` because the default namespace applies to unprefixed elements within that scope.
 
-Một dạng khác dùng prefix:
+Another form uses prefixes:
 
 ~~~xml
 <s:order xmlns:s="urn:shop">
@@ -668,11 +668,11 @@ Một dạng khác dùng prefix:
 </s:order>
 ~~~
 
-Prefix s chỉ là bí danh trong document. Danh tính của tên XML đến từ cặp namespace URI và local name, không phải prefix cụ thể. Hai document dùng prefix khác nhau nhưng cùng URI và local name vẫn có thể biểu diễn cùng tên mở rộng.
+The prefix `s` is only an alias in the document. The identity of an XML name comes from the pair of namespace URI and local name, not the specific prefix. Two documents using different prefixes with the same URI and local name can still represent the same expanded name.
 
-## 23. Khai báo namespace cho root element
+## 23. Declaring a Namespace on the Root Element
 
-Có thể khai báo namespace cho root:
+You can declare a namespace on the root:
 
 ~~~java
 @JacksonXmlRootElement(
@@ -684,7 +684,7 @@ public class Order {
 }
 ~~~
 
-Output có thể dùng default namespace hoặc prefix do XML writer chọn:
+Output may use a default namespace or a prefix chosen by the XML writer:
 
 ~~~xml
 <order xmlns="urn:shop">
@@ -692,11 +692,11 @@ Output có thể dùng default namespace hoặc prefix do XML writer chọn:
 </order>
 ~~~
 
-Điều quan trọng là namespace URI đúng. Không nên kiểm thử bằng cách bắt buộc prefix phải là một chữ cụ thể nếu hợp đồng chỉ yêu cầu namespace URI.
+What matters is the right namespace URI. Do not test by forcing the prefix to be a specific string if the contract only requires the namespace URI.
 
-## 24. Namespace trên property
+## 24. Namespaces on Properties
 
-JacksonXmlProperty cũng có thể khai báo namespace:
+`JacksonXmlProperty` can also declare a namespace:
 
 ~~~java
 public class Order {
@@ -708,7 +708,7 @@ public class Order {
 }
 ~~~
 
-Khi tích hợp nhiều namespace, có thể có các element đến từ các vocabulary khác nhau:
+When integrating multiple namespaces, elements can come from different vocabularies:
 
 ~~~xml
 <s:order xmlns:s="urn:shop" xmlns:c="urn:common">
@@ -717,13 +717,13 @@ Khi tích hợp nhiều namespace, có thể có các element đến từ các v
 </s:order>
 ~~~
 
-Namespace cần được khai báo trên đúng property. Một class có thể chứa element thuộc nhiều namespace.
+Namespaces need to be declared on the proper properties. One class can contain elements belonging to multiple namespaces.
 
-## 25. Default namespace và attribute
+## 25. Default Namespaces and Attributes
 
-Trong XML Namespaces, default namespace áp dụng cho unprefixed element nhưng không tự áp dụng cho unprefixed attribute.
+In XML Namespaces, a default namespace applies to unprefixed elements, but does not automatically apply to unprefixed attributes.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <user xmlns="urn:people" id="42">
@@ -731,9 +731,9 @@ Ví dụ:
 </user>
 ~~~
 
-Element user và name thuộc urn:people. Attribute id không thuộc namespace đó vì nó không có prefix.
+The `user` and `name` elements belong to `urn:people`. The `id` attribute does not belong to that namespace because it has no prefix.
 
-Nếu attribute cần namespace:
+If the attribute needs a namespace:
 
 ~~~xml
 <user xmlns="urn:people"
@@ -743,11 +743,11 @@ Nếu attribute cần namespace:
 </user>
 ~~~
 
-Khi dùng JacksonXmlProperty(namespace = ... , isAttribute = true), hãy xác nhận writer tạo namespace/prefix phù hợp và consumer nhận đúng expanded name. Không nên giả định namespace của root tự áp dụng cho attribute.
+When using `JacksonXmlProperty(namespace = ... , isAttribute = true)`, verify that the writer produces the appropriate namespace/prefix and the consumer receives the correct expanded name. Do not assume the root's namespace automatically applies to attributes.
 
-## 26. XML attribute và namespace trong Java
+## 26. XML Attributes and Namespaces in Java
 
-Ví dụ class:
+Example class:
 
 ~~~java
 @JacksonXmlRootElement(
@@ -770,28 +770,28 @@ public class User {
 }
 ~~~
 
-Ý định của mapping:
+Mapping intent:
 
-- Root user thuộc urn:people.
-- Attribute id thuộc urn:metadata.
-- Child element name thuộc urn:people.
+- Root `user` belongs to `urn:people`.
+- Attribute `id` belongs to `urn:metadata`.
+- Child element `name` belongs to `urn:people`.
 
-Prefix cụ thể trong output có thể được writer tạo tự động. Khi test, parse XML và kiểm tra namespace URI/local name sẽ bền vững hơn so sánh raw prefix.
+Specific prefixes in the output may be auto-generated by the writer. When testing, parsing the XML and checking namespace URI/local name is more robust than comparing raw prefixes.
 
-## 27. Phân biệt local name và qualified name
+## 27. Distinguishing Local Name and Qualified Name
 
-Tên XML thường được hiểu qua:
+XML names are typically understood through:
 
 - Namespace URI.
 - Local name.
 
-Ví dụ {urn:shop}order là tên mở rộng của element order trong namespace urn:shop. Prefix s trong s:order chỉ là cách viết trong document.
+For example, `{urn:shop}order` is the expanded name of the `order` element in the `urn:shop` namespace. The prefix `s` in `s:order` is just the notation inside the document.
 
-Khi đọc XML từ đối tác, không nên chỉ kiểm tra chuỗi tag s:order vì đối tác có thể đổi prefix thành ord:order mà không đổi namespace URI. Hãy so sánh namespace URI và local name.
+When reading XML from a partner, do not only check the tag string `s:order` because the partner may change the prefix to `ord:order` without changing the namespace URI. Compare the namespace URI and local name.
 
-Với Jackson annotation, localName đặt phần tên cục bộ; namespace đặt URI. Prefix thường được XML writer quản lý. Nếu hợp đồng yêu cầu prefix cố định vì một hệ thống cũ xử lý sai namespace, đó là yêu cầu đặc biệt cần xử lý ở tầng XML writer/namespace configuration thay vì nhầm prefix với danh tính namespace.
+With Jackson annotations, `localName` sets the local part; `namespace` sets the URI. Prefixes are typically managed by the XML writer. If a contract demands a fixed prefix because a legacy system mishandles namespaces, that is a special requirement to handle at the XML writer/namespace configuration layer rather than confusing the prefix with the namespace identity.
 
-## 28. XML scalar là text, không có kiểu number/boolean trực tiếp trong cú pháp
+## 28. XML Scalars Are Text; No Direct Number/Boolean Types in Syntax
 
 JSON:
 
@@ -811,37 +811,37 @@ XML:
 </product>
 ~~~
 
-Trong XML, nội dung quantity và active là text. Kiểu số nguyên hoặc boolean được diễn giải dựa trên kiểu Java đích, schema XSD hoặc quy tắc của ứng dụng.
+In XML, the content of `quantity` and `active` is text. Integer or boolean types are interpreted based on the target Java type, XSD schema, or application rules.
 
-XML Schema có các kiểu như xs:int, xs:decimal và xs:boolean, nhưng bản thân XML document thường không mang type annotation trực tiếp trên từng text node nếu schema không được tham chiếu hoặc áp dụng.
+XML Schema has types like `xs:int`, `xs:decimal`, and `xs:boolean`, but an XML document itself usually does not carry direct type annotations on individual text nodes unless a schema is referenced or applied.
 
-Với Jackson XML, property Java int có thể nhận text "2" và được convert thành số. Nếu text là "two", mapping có thể thất bại.
+With Jackson XML, a Java `int` property can receive the text `"2"` and be converted to a number. If the text is `"two"`, mapping may fail.
 
-Đừng nhầm việc XML parser đọc được text với việc giá trị đó hợp lệ theo kiểu Java. Parse XML document và bind XML vào DTO là hai bước khái niệm khác nhau.
+Do not confuse an XML parser reading text with that value being valid for the Java type. Parsing an XML document and binding XML into a DTO are two distinct conceptual steps.
 
-## 29. Number formatting trong XML
+## 29. Number Formatting in XML
 
-XML text chứa giá trị số theo lexical representation:
+XML text contains numeric values in lexical representation:
 
 ~~~xml
 <amount>1250.50</amount>
 ~~~
 
-Không nên tự ý dùng dấu phân tách hàng nghìn hoặc locale giao diện:
+Do not arbitrarily use thousands separators or UI locales:
 
 ~~~xml
 <amount>1.250,50</amount>
 ~~~
 
-trừ khi schema/hợp đồng quy định format đó. Một số XML Schema datatype dùng lexical form chuẩn riêng. Với decimal, dấu chấm thường là dấu thập phân theo xs:decimal.
+unless the schema/contract mandates that format. Some XML Schema datatypes use specific canonical lexical forms. For decimals, a dot is typically the decimal separator per `xs:decimal`.
 
-Nếu cần format khác, hãy dùng custom serializer hoặc chuyển đổi ở tầng DTO có chủ đích. Đừng phụ thuộc locale mặc định của máy chạy.
+If a different format is needed, use a custom serializer or deliberate conversion at the DTO layer. Do not rely on the runtime machine's default locale.
 
-## 30. Boolean và các giá trị lexical trong XML
+## 30. Booleans and Lexical Values in XML
 
-XML Schema boolean chấp nhận lexical forms như true, false, 1 và 0. Tuy nhiên, các consumer có thể chỉ hỗ trợ một tập con hoặc có quy định riêng.
+XML Schema booleans accept lexical forms such as `true`, `false`, `1`, and `0`. However, consumers may only support a subset or have specific rules.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <active>true</active>
@@ -851,13 +851,13 @@ Ví dụ:
 <active>1</active>
 ~~~
 
-Nếu tích hợp với hệ thống có yêu cầu chính xác, cần xác nhận giá trị writer phát ra và reader chấp nhận. Jackson thường ghi boolean theo dạng text phù hợp với serializer/type handling; custom serializer có thể thay đổi cách biểu diễn.
+When integrating with a system that has strict requirements, verify what values the writer emits and the reader accepts. Jackson typically writes booleans in text form according to the serializer/type handling; custom serializers can change the representation.
 
-Không nên giả định mọi giá trị XML boolean tùy ý như yes/no/on/off đều được chuyển thành Java boolean.
+Do not assume arbitrary XML boolean strings like `yes`/`no`/`on`/`off` are all converted into Java booleans.
 
-## 31. Phân biệt element rỗng, text rỗng và nil
+## 31. Distinguishing Empty Elements, Empty Text, and Nil
 
-XML có một số cách biểu diễn không có nội dung:
+XML has several ways to represent the absence of content:
 
 ~~~xml
 <name/>
@@ -867,37 +867,37 @@ XML có một số cách biểu diễn không có nội dung:
 <name></name>
 ~~~
 
-Hai dạng trên tương đương về mặt nội dung element rỗng trong XML.
+The two forms above are equivalent in terms of empty XML element content.
 
-Một trường hợp khác:
+Another case:
 
 ~~~xml
 <name xsi:nil="true"
       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/>
 ~~~
 
-Đây là biểu diễn nil theo XML Schema Instance khi schema cho phép nillable. Nó khác với một element rỗng có mặt.
+This is the nil representation per XML Schema Instance when the schema allows `nillable`. It differs from an empty element being present.
 
-Element không xuất hiện:
+Absent element:
 
 ~~~xml
 <user/>
 ~~~
 
-khác với element name xuất hiện nhưng rỗng. Với DTO Java, các trường hợp này có thể được chuyển thành null, empty string hoặc default tùy mapper, annotation và cấu hình.
+differs from a `name` element that is present yet empty. With Java DTOs, these cases may be converted to `null`, empty string, or default depending on the mapper, annotations, and configuration.
 
-Hãy test riêng:
+Test separately:
 
-- Property không có element.
-- Element có mặt nhưng không có text.
-- Element có text rỗng.
-- Element có xsi:nil.
+- Property without an element.
+- Element present with no text.
+- Element with empty text.
+- Element with `xsi:nil`.
 
-Không nên tự động coi chúng là cùng một trạng thái nghiệp vụ.
+Do not automatically treat them as the same business state.
 
-## 32. Null trong JSON và nil trong XML
+## 32. Null in JSON and Nil in XML
 
-JSON có giá trị null trực tiếp:
+JSON has a direct `null` value:
 
 ~~~json
 {
@@ -905,9 +905,9 @@ JSON có giá trị null trực tiếp:
 }
 ~~~
 
-XML không có literal null trong cú pháp cơ bản. XML Schema dùng xsi:nil để biểu diễn element được đánh dấu nil khi schema cho phép; ngoài ra, một element rỗng hoặc element bị lược bỏ có thể được dùng theo hợp đồng.
+XML has no literal `null` in basic syntax. XML Schema uses `xsi:nil` to represent an element marked nil when allowed by the schema; alternatively, an empty element or omitted element may be used per contract.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <user xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -915,13 +915,13 @@ Ví dụ:
 </user>
 ~~~
 
-Jackson XML có các quy tắc riêng khi serialize/deserialze null và empty value. Hành vi cụ thể có thể phụ thuộc version, inclusion rule, XML module feature và cấu hình property. Vì vậy, hãy xác nhận output trên đúng phiên bản dependency.
+Jackson XML has specific rules when serializing/deserializing null and empty values. Exact behavior can depend on version, inclusion rules, XML module features, and property configuration. Therefore, verify output on the exact dependency version.
 
-Nếu đối tác phân biệt missing với xsi:nil, cần kiểm thử cả hai chiều. Không nên chỉ kiểm tra Java property là null rồi giả định XML output đã đúng hợp đồng.
+If a partner distinguishes missing from `xsi:nil`, test both directions. Do not just verify that the Java property is null and assume the XML output already matches the contract.
 
-## 33. Dùng JsonInclude cho inclusion nhưng hiểu giới hạn XML
+## 33. Using JsonInclude for Inclusion While Understanding XML Limits
 
-Jackson Databind có JsonInclude để điều khiển property nào được ghi:
+Jackson Databind has `JsonInclude` to control which properties are written:
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -931,50 +931,50 @@ public class User {
 }
 ~~~
 
-Với XmlMapper, annotation này có thể ảnh hưởng inclusion property theo cơ chế Databind. Tuy nhiên, việc một null property bị bỏ, ghi thành empty element hay biểu diễn nil còn phụ thuộc module XML và cấu hình.
+With `XmlMapper`, this annotation can affect property inclusion through the Databind mechanism. However, whether a null property is omitted, written as an empty element, or represented as nil also depends on the XML module and configuration.
 
-Nếu schema yêu cầu chính xác:
+If the schema explicitly requires:
 
-- Không xuất element khi null.
-- Xuất element rỗng khi null.
-- Xuất xsi:nil khi null.
+- Omitting the element when null.
+- Emitting an empty element when null.
+- Emitting `xsi:nil` when null.
 
-hãy kiểm tra tính năng XML tương ứng của phiên bản Jackson đang dùng và viết test output. Không nên suy luận chỉ từ hành vi JSON.
+check the corresponding XML feature of the Jackson version in use and write output tests. Do not extrapolate solely from JSON behavior.
 
-## 34. CData là gì?
+## 34. What Is CDATA?
 
-CDATA là cách XML đánh dấu một vùng text để parser không diễn giải các ký tự như dấu ngoặc nhọn theo cú pháp markup:
+CDATA is a way in XML to mark a text region so the parser does not interpret characters like angle brackets as markup syntax:
 
 ~~~xml
 <description><![CDATA[<strong>Special offer</strong>]]></description>
 ~~~
 
-Nội dung bên trong CDATA vẫn là text, không phải child element strong.
+The content inside CDATA is still text, not a `strong` child element.
 
-Jackson XML có JacksonXmlCData để yêu cầu serialize text dưới dạng CDATA trong những trường hợp được hỗ trợ:
+Jackson XML has `JacksonXmlCData` to request serializing text as CDATA in supported cases:
 
 ~~~java
 public class Description {
     @JacksonXmlCData
     private String content;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-CDATA không làm thay đổi ý nghĩa dữ liệu text sau khi parser đọc. Nó chủ yếu ảnh hưởng cách text được viết ra trong XML. Nếu nội dung chứa chuỗi kết thúc CDATA, XML writer cần xử lý theo quy tắc XML.
+CDATA does not alter the meaning of text data after the parser reads it. It primarily affects how text is written out in XML. If the content contains the CDATA closing sequence, the XML writer must handle it according to XML rules.
 
-Không nên dùng CDATA như một cách nhúng XML con nếu ứng dụng mong parser tạo child node. CDATA chỉ là text.
+Do not use CDATA as a way to embed child XML if the application expects the parser to create child nodes. CDATA is just text.
 
-## 35. Attribute không thể thay thế text content
+## 35. Attributes Cannot Replace Text Content
 
-Ví dụ:
+Example:
 
 ~~~xml
 <price currency="VND">250000</price>
 ~~~
 
-Ở đây amount là text content của price, còn currency là attribute. Có thể ánh xạ:
+Here `amount` is the text content of `price`, while `currency` is an attribute. You can map it as:
 
 ~~~java
 public class Price {
@@ -986,17 +986,17 @@ public class Price {
 }
 ~~~
 
-Nếu dùng JacksonXmlProperty(isAttribute = true) cho amount, output sẽ thành:
+If you use `JacksonXmlProperty(isAttribute = true)` for `amount`, the output becomes:
 
 ~~~xml
 <price currency="VND" amount="250000"/>
 ~~~
 
-Đó là một schema khác. Hãy chọn annotation dựa trên cấu trúc XML mà đối tác yêu cầu.
+That is a different schema. Choose annotations based on the XML structure required by the partner.
 
-## 36. XML có thể có element lặp cùng tên
+## 36. XML Can Have Repeated Elements with the Same Name
 
-JSON array biểu diễn danh sách tường minh:
+JSON arrays represent lists explicitly:
 
 ~~~json
 {
@@ -1007,7 +1007,7 @@ JSON array biểu diễn danh sách tường minh:
 }
 ~~~
 
-XML có thể dùng:
+XML can use:
 
 ~~~xml
 <contact>
@@ -1016,15 +1016,15 @@ XML có thể dùng:
 </contact>
 ~~~
 
-XML không cần một cú pháp array riêng. Sự lặp lại của element cùng tên trong cùng parent biểu diễn nhiều giá trị.
+XML does not need separate array syntax. Repeating elements with the same name within the same parent represents multiple values.
 
-Jackson XML cần biết property Java là collection và cách đặt tên element. Nếu chỉ có một phần tử, XML vẫn có thể có đúng một element phoneNumber; reader vẫn cần biết property đó là List chứ không phải scalar.
+Jackson XML needs to know the Java property is a collection and how to name the element. If there is only one item, the XML may still contain just one `phoneNumber` element; the reader still needs to know the property is a `List` rather than a scalar.
 
-Đây là một lý do nên khai báo kiểu Java đầy đủ và annotation collection rõ ràng.
+This is a good reason to declare complete Java types and clear collection annotations.
 
-## 37. XML wrapper và cấu trúc collection lồng nhau
+## 37. XML Wrappers and Nested Collection Structures
 
-Một collection có thể có wrapper:
+A collection can have a wrapper:
 
 ~~~xml
 <contact>
@@ -1035,7 +1035,7 @@ Một collection có thể có wrapper:
 </contact>
 ~~~
 
-Hoặc không có wrapper:
+Or no wrapper:
 
 ~~~xml
 <contact>
@@ -1044,13 +1044,13 @@ Hoặc không có wrapper:
 </contact>
 ~~~
 
-Hai hình dạng có cùng dữ liệu nhưng schema khác nhau. Với JacksonXmlElementWrapper, hãy chỉ định useWrapping rõ để không phụ thuộc default của module.
+The two shapes hold the same data but have different schemas. With `JacksonXmlElementWrapper`, specify `useWrapping` explicitly so as not to rely on the module default.
 
-## 38. Cấu hình default wrapper của module
+## 38. Configuring the Module's Default Wrapper
 
-Jackson XML có cơ chế cấu hình default wrapping cho collection thông qua JacksonXmlModule. Nếu dự án cần một quy ước chung, có thể cấu hình module trước khi tạo XmlMapper.
+Jackson XML has a mechanism to configure default collection wrapping through `JacksonXmlModule`. If a project needs a shared convention, you can configure the module before creating `XmlMapper`.
 
-Ví dụ:
+Example:
 
 ~~~java
 JacksonXmlModule module = new JacksonXmlModule();
@@ -1059,13 +1059,13 @@ module.setDefaultUseWrapper(false);
 XmlMapper xmlMapper = new XmlMapper(module);
 ~~~
 
-Thiết lập này ảnh hưởng cách các collection không có annotation wrapper riêng được biểu diễn. Annotation trên property có thể chỉ định rõ wrapper hoặc không wrapper theo nhu cầu.
+This setting affects how collections without dedicated wrapper annotations are represented. Annotations on properties can explicitly specify wrapper or non-wrapper as needed.
 
-Với hợp đồng XML quan trọng, khai báo JacksonXmlElementWrapper trực tiếp trên property thường dễ đọc và ít phụ thuộc cấu hình toàn cục hơn.
+For important XML contracts, declaring `JacksonXmlElementWrapper` directly on properties is usually easier to read and less dependent on global configuration.
 
-## 39. Root element và XML document
+## 39. Root Element and XML Documents
 
-XML document có một document element duy nhất. Một JSON value có thể là array hoặc scalar ở root, nhưng XML cần một element bao quanh nội dung.
+An XML document has a single document element. A JSON value can be an array or scalar at the root, whereas XML needs an element enclosing the content.
 
 JSON root array:
 
@@ -1076,7 +1076,7 @@ JSON root array:
 ]
 ~~~
 
-XML thường cần wrapper:
+XML typically needs a wrapper:
 
 ~~~xml
 <users>
@@ -1085,7 +1085,7 @@ XML thường cần wrapper:
 </users>
 ~~~
 
-Khi serialize một List trực tiếp bằng XmlMapper, module có thể tạo một root/wrapper theo cơ chế XML của nó và cấu hình hiện tại. Nếu hợp đồng yêu cầu tên root cụ thể, nên tạo wrapper class:
+When serializing a `List` directly with `XmlMapper`, the module may create a root/wrapper according to its XML mechanism and current configuration. If the contract requires a specific root name, create a wrapper class:
 
 ~~~java
 @JacksonXmlRootElement(localName = "users")
@@ -1096,9 +1096,9 @@ public class Users {
 }
 ~~~
 
-Wrapper class làm rõ root element và tên phần tử lặp. Nó cũng tránh phụ thuộc vào cách mapper xử lý root collection trong một phiên bản cụ thể.
+A wrapper class clarifies the root element and repeated element name. It also avoids depending on how a particular version of the mapper handles root collections.
 
-## 40. Ví dụ đầy đủ: ánh xạ Order sang XML
+## 40. Complete Example: Mapping Order to XML
 
 Model:
 
@@ -1118,7 +1118,7 @@ public class Order {
     @JacksonXmlProperty(localName = "item")
     private List<OrderItem> items;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
@@ -1130,7 +1130,7 @@ public class Customer {
     @JacksonXmlProperty(localName = "name")
     private String name;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
@@ -1142,11 +1142,11 @@ public class OrderItem {
     @JacksonXmlProperty(localName = "quantity")
     private int quantity;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-XML minh họa:
+Illustrative XML:
 
 ~~~xml
 <order orderId="ORD-100" status="PAID">
@@ -1164,23 +1164,23 @@ XML minh họa:
 </order>
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- order là root element.
-- orderId và status là attribute của order.
-- customer là child element.
-- id là attribute của customer.
-- name là child element của customer.
-- items là wrapper element.
-- item là element lặp trong wrapper.
-- sku là attribute của từng item.
-- quantity là child element của item.
+- `order` is the root element.
+- `orderId` and `status` are attributes of `order`.
+- `customer` is a child element.
+- `id` is an attribute of `customer`.
+- `name` is a child element of `customer`.
+- `items` is the wrapper element.
+- `item` is the repeated element inside the wrapper.
+- `sku` is an attribute of each item.
+- `quantity` is a child element of `item`.
 
-Mô hình Java và XML không cần có số lượng class hoặc property giống hệt số node XML. Annotation quyết định cách chuyển đổi giữa chúng.
+The Java model and XML do not need the exact same count of classes or properties as XML nodes. Annotations determine how conversion occurs between them.
 
-## 41. Đọc và ghi XML bằng XmlMapper
+## 41. Reading and Writing XML with XmlMapper
 
-Ghi:
+Write:
 
 ~~~java
 XmlMapper xmlMapper = new XmlMapper();
@@ -1188,13 +1188,13 @@ XmlMapper xmlMapper = new XmlMapper();
 String xml = xmlMapper.writeValueAsString(order);
 ~~~
 
-Đọc:
+Read:
 
 ~~~java
 Order restored = xmlMapper.readValue(xml, Order.class);
 ~~~
 
-Có thể đọc từ file hoặc stream:
+You can read from a file or stream:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -1208,13 +1208,13 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ~~~
 
-XmlMapper vẫn dùng exception và databind machinery của Jackson. Lỗi cú pháp XML, lỗi ánh xạ kiểu, lỗi I/O và lỗi cấu hình cần được phân biệt như khi làm việc với JSON, dù exception parser XML có thể khác parser JSON.
+`XmlMapper` still uses Jackson's exceptions and databind machinery. XML syntax errors, type mapping errors, I/O errors, and configuration errors need to be distinguished just like when working with JSON, even though XML parser exceptions may differ from JSON parser exceptions.
 
-## 42. Một property có thể dùng tên khác nhau trong JSON và XML
+## 42. A Property Can Use Different Names in JSON and XML
 
-Có trường hợp API JSON dùng camelCase nhưng XML schema dùng tên có dấu gạch nối hoặc tên viết hoa. Có thể kết hợp annotation JSON và XML để cùng Java model phục vụ hai định dạng, nhưng cần kiểm tra annotation introspection và phiên bản Jackson.
+There are cases where a JSON API uses camelCase while an XML schema uses hyphenated or uppercase names. JSON and XML annotations can be combined so the same Java model serves both formats, though annotation introspection and the Jackson version must be tested.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class User {
@@ -1240,27 +1240,27 @@ XML:
 </User>
 ~~~
 
-Đây là một lợi ích của việc tách model Java khỏi tên wire format. Tuy nhiên, khi hai hợp đồng phát triển độc lập hoặc có cấu trúc khác nhau sâu hơn, DTO riêng thường dễ bảo trì hơn.
+This is a benefit of decoupling the Java model from wire format names. However, when the two contracts evolve independently or diverge more deeply in structure, separate DTOs are usually easier to maintain.
 
-## 43. Có nên dùng chung một DTO cho JSON và XML?
+## 43. Should You Share One DTO for JSON and XML?
 
-Có thể dùng chung nếu:
+Sharing is viable if:
 
-- Cấu trúc nghiệp vụ tương đối giống nhau.
-- Khác biệt chủ yếu nằm ở tên property hoặc cách biểu diễn attribute/element.
-- Không có mixed content phức tạp.
-- Collection và namespace có thể mô tả rõ bằng annotation.
-- Hai hợp đồng thay đổi cùng nhau hoặc được quản lý chặt.
+- Business structures are relatively similar.
+- Differences mainly involve property names or attribute/element representation.
+- There is no complex mixed content.
+- Collections and namespaces can be clearly described with annotations.
+- Both contracts evolve together or are tightly governed.
 
-Nên dùng DTO riêng nếu:
+Separate DTOs are preferable if:
 
-- XML có nhiều attribute, namespace hoặc wrapper đặc thù.
-- JSON có object/array shape khác đáng kể.
-- XML có mixed content hoặc schema sequence nghiêm ngặt.
-- Hai hệ thống có semantics khác nhau.
-- Annotation định dạng làm class Java khó hiểu hoặc gây xung đột.
+- XML has many specialized attributes, namespaces, or wrappers.
+- JSON has a significantly different object/array shape.
+- XML has mixed content or strict schema sequences.
+- The two systems have different semantics.
+- Format annotations make the Java class hard to read or cause conflicts.
 
-Một lựa chọn là dùng domain model chung và hai lớp DTO ở biên:
+One option is a shared domain model and two DTO layers at the boundaries:
 
 ~~~text
               Domain model
@@ -1274,25 +1274,25 @@ Một lựa chọn là dùng domain model chung và hai lớp DTO ở biên:
           JSON API    XML partner
 ~~~
 
-DTO riêng làm rõ hợp đồng của từng định dạng và tránh để annotation XML chi phối thiết kế API JSON.
+Separate DTOs clarify each format's contract and prevent XML annotations from dictating JSON API design.
 
-## 44. Annotation JSON có hoạt động với XmlMapper không?
+## 44. Do JSON Annotations Work with XmlMapper?
 
-Jackson XML dựa trên Jackson Databind nên nhiều annotation chung như JsonProperty, JsonIgnore, JsonCreator và JsonInclude có thể được sử dụng trong XML mapping.
+Jackson XML builds on Jackson Databind, so many common annotations like `JsonProperty`, `JsonIgnore`, `JsonCreator`, and `JsonInclude` can be used in XML mapping.
 
-Tuy nhiên:
+However:
 
-- JsonProperty chủ yếu mô tả tên property theo cơ chế Databind; XML module còn có localName/namespace riêng.
-- JsonIgnore có thể loại property khỏi cả JSON và XML nếu cùng model được dùng.
-- JsonInclude ảnh hưởng inclusion nhưng biểu diễn null/empty trong XML cần được kiểm tra riêng.
-- JsonTypeInfo có thể tham gia polymorphic mapping nhưng hình dạng XML không giống JSON.
-- Annotation XML chuyên biệt quyết định attribute, wrapper, text và root.
+- `JsonProperty` primarily describes property names in Databind; the XML module also has its own `localName`/`namespace`.
+- `JsonIgnore` can exclude a property from both JSON and XML if the same model is shared.
+- `JsonInclude` affects inclusion, though null/empty representation in XML must be verified separately.
+- `JsonTypeInfo` can participate in polymorphic mapping, though XML shape differs from JSON.
+- Dedicated XML annotations control attributes, wrappers, text, and roots.
 
-Không nên giả định annotation JSON nào cũng có ý nghĩa tương đương trong XML. Hãy đọc output XML và test deserialize bằng đúng XmlMapper.
+Do not assume every JSON annotation has an equivalent meaning in XML. Inspect the XML output and test deserialization using `XmlMapper` itself.
 
-## 45. Không dùng ObjectMapper JSON để đọc XML
+## 45. Do Not Use JSON ObjectMapper to Read XML
 
-ObjectMapper JSON và XmlMapper có parser/generator khác nhau:
+JSON `ObjectMapper` and `XmlMapper` have different parsers/generators:
 
 ~~~java
 ObjectMapper jsonMapper = new ObjectMapper();
@@ -1311,34 +1311,34 @@ XML:
 User user = xmlMapper.readValue(xml, User.class);
 ~~~
 
-Không nên gọi JSON ObjectMapper rồi kỳ vọng nó tự nhận diện XML. XML có cú pháp document và namespace khác với JSON grammar.
+Do not call the JSON `ObjectMapper` expecting it to automatically recognize XML. XML has document syntax and namespaces different from the JSON grammar.
 
-Nếu ứng dụng hỗ trợ cả hai định dạng, hãy xác định media type hoặc định dạng nguồn trước rồi chọn mapper tương ứng. Không nên đoán định dạng bằng cách thử parse lần lượt nếu giao thức đã cung cấp Content-Type.
+If an application supports both formats, identify the media type or source format first and pick the corresponding mapper. Do not guess the format by trying to parse sequentially if the protocol already supplies `Content-Type`.
 
-## 46. XML declaration và encoding
+## 46. XML Declaration and Encoding
 
-XML document có thể có declaration:
+An XML document may have a declaration:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 ~~~
 
-Declaration mô tả XML version và encoding. JSON không có declaration tương đương trong nội dung document; encoding thường được quy định bởi giao thức hoặc cách truyền byte.
+The declaration describes the XML version and encoding. JSON has no equivalent declaration inside the document content; encoding is usually defined by the protocol or byte transport.
 
-Khi ghi XML cho đối tác, cần kiểm tra:
+When writing XML for a partner, check:
 
-- Có yêu cầu XML declaration hay không.
-- Encoding phải là UTF-8 hay một encoding khác.
-- Output stream và declaration có nhất quán không.
-- Có BOM hay không theo yêu cầu tích hợp.
+- Whether an XML declaration is required.
+- Whether the encoding must be UTF-8 or another encoding.
+- Whether the output stream and declaration are consistent.
+- Whether a BOM is expected per integration requirements.
 
-Khi đọc từ InputStream, XML parser có thể dựa vào byte order mark và declaration để xác định encoding. Khi đọc từ Reader, ứng dụng đã giải mã byte thành character và chịu trách nhiệm chọn charset đúng.
+When reading from an `InputStream`, the XML parser can rely on the byte order mark and declaration to determine encoding. When reading from a `Reader`, the application has already decoded bytes into characters and is responsible for choosing the right charset.
 
-Không nên chỉ đổi chuỗi XML thành byte bằng charset mặc định của JVM. Hãy dùng UTF-8 tường minh nếu hợp đồng yêu cầu UTF-8.
+Do not simply convert an XML string to bytes using the JVM's default charset. Use UTF-8 explicitly if the contract requires UTF-8.
 
-## 47. XML comment và processing instruction không phải POJO property thông thường
+## 47. XML Comments and Processing Instructions Are Not Normal POJO Properties
 
-XML có thể chứa comment:
+XML can contain comments:
 
 ~~~xml
 <!-- generated by billing service -->
@@ -1347,19 +1347,19 @@ XML có thể chứa comment:
 </invoice>
 ~~~
 
-Và processing instruction:
+And processing instructions:
 
 ~~~xml
 <?xml-stylesheet type="text/xsl" href="invoice.xsl"?>
 ~~~
 
-Các node này thuộc cấu trúc document XML, nhưng không tự động trở thành property thông thường của một JavaBean. Nếu ứng dụng cần bảo toàn comment, processing instruction hoặc lexical details, databind POJO có thể không đủ.
+These nodes belong to the XML document structure, but do not automatically become ordinary properties of a JavaBean. If an application must preserve comments, processing instructions, or lexical details, POJO databinding may not suffice.
 
-Hãy dùng parser/tree API phù hợp hoặc xử lý trực tiếp XML document nếu cần giữ các node ngoài dữ liệu nghiệp vụ.
+Use an appropriate parser/tree API or handle the XML document directly if non-business nodes must be kept.
 
-## 48. XML schema và thứ tự bắt buộc
+## 48. XML Schemas and Mandatory Ordering
 
-Một XSD có thể quy định sequence:
+An XSD can specify a sequence:
 
 ~~~xml
 <xs:sequence>
@@ -1369,78 +1369,78 @@ Một XSD có thể quy định sequence:
 </xs:sequence>
 ~~~
 
-Điều này yêu cầu các child element xuất hiện theo thứ tự id, name, active trong XML hợp lệ theo schema.
+This requires child elements to appear in the order `id`, `name`, `active` in schema-valid XML.
 
-Jackson XmlMapper không tự động thay thế một XSD validator đầy đủ. Nó tập trung vào parse/generate XML và ánh xạ dữ liệu. Nếu cần xác nhận document tuân thủ XSD, hãy dùng validator XML Schema riêng sau khi serialize hoặc trước khi bind theo quy trình phù hợp.
+Jackson `XmlMapper` does not automatically replace a full XSD validator. It focuses on parsing/generating XML and mapping data. If you need to confirm that a document complies with an XSD, run a separate XML Schema validator after serialization or before binding as appropriate in the pipeline.
 
-Ví dụ Java có thể tạo được XML well-formed nhưng vẫn không hợp lệ với XSD vì thiếu element bắt buộc, sai thứ tự hoặc namespace sai.
+For instance, Java might produce well-formed XML that is still invalid against the XSD due to a missing required element, wrong order, or wrong namespace.
 
-## 49. Well-formed XML khác valid XML
+## 49. Well-Formed XML vs. Valid XML
 
-Một document well-formed tuân theo cú pháp XML:
+A well-formed document follows XML syntax:
 
-- Có một root element.
-- Thẻ mở/đóng khớp nhau.
-- Attribute được đặt trong dấu nháy.
-- Element lồng nhau đúng cấu trúc.
-- Tên và ký tự tuân theo quy tắc XML.
+- Has a single root element.
+- Opening/closing tags match.
+- Attributes are enclosed in quotes.
+- Elements nest properly.
+- Names and characters follow XML rules.
 
-Một document valid theo XSD còn phải đáp ứng schema:
+An XSD-valid document must also satisfy the schema:
 
-- Element bắt buộc phải có.
-- Kiểu dữ liệu phù hợp.
-- Cardinality đúng.
-- Thứ tự element đúng nếu sequence yêu cầu.
-- Attribute và namespace đúng.
+- Required elements are present.
+- Data types match.
+- Cardinality is correct.
+- Element order is right if a sequence requires it.
+- Attributes and namespaces are correct.
 
-XmlMapper có thể đọc một XML well-formed nhưng không đúng XSD nếu kiểu Java cho phép ánh xạ. Nếu hợp đồng yêu cầu schema validation, hãy thực hiện bước validation riêng.
+`XmlMapper` can read well-formed XML that violates an XSD if the Java type permits the mapping. If the contract requires schema validation, run a separate validation step.
 
-## 50. XML tree model và JsonNode
+## 50. XML Tree Model and JsonNode
 
-Jackson có tree model JsonNode. XmlMapper cũng có thể đọc XML vào cây Jackson:
+Jackson has the `JsonNode` tree model. `XmlMapper` can also read XML into a Jackson tree:
 
 ~~~java
 JsonNode root = xmlMapper.readTree(xml);
 ~~~
 
-Tree này vẫn là mô hình node của Jackson, không phải một DOM XML đầy đủ. Cách biểu diễn attribute, repeated element, text và namespace trong tree phụ thuộc quy tắc của Jackson XML module.
+This tree is still Jackson's node model, not a full XML DOM. How attributes, repeated elements, text, and namespaces are represented in the tree depends on the Jackson XML module's rules.
 
-Ví dụ, khi XML có nhiều element cùng tên, module có thể cần biểu diễn chúng thành array-like node. Attribute và text có thể được biểu diễn theo quy ước riêng của module. Vì vậy, không nên tự đoán key nội bộ trong JsonNode nếu chưa kiểm tra output trên phiên bản đang dùng.
+For example, when XML has multiple elements with the same name, the module may represent them as an array-like node. Attributes and text may follow module-specific conventions. Therefore, do not guess internal keys inside `JsonNode` without inspecting the output on the version in use.
 
-Nếu cần xử lý XML theo QName, node type, comment hoặc mixed content, DOM/StAX thường thể hiện mô hình XML trực tiếp và rõ ràng hơn.
+If you need to work with XML by QName, node type, comments, or mixed content, DOM/StAX usually express the XML model more directly and clearly.
 
-## 51. DOM và StAX khác gì với XmlMapper?
+## 51. How Do DOM and StAX Differ from XmlMapper?
 
-XmlMapper phù hợp khi muốn ánh xạ XML vào POJO theo cách gần giống Databind JSON.
+`XmlMapper` is suitable when you want to map XML into POJOs in a way similar to JSON Databind.
 
-DOM tạo một cây tài liệu trong bộ nhớ:
+DOM builds a document tree in memory:
 
-- Dễ truy cập node bất kỳ.
-- Có thể chỉnh sửa cấu trúc document.
-- Có thể tốn bộ nhớ với file lớn.
+- Easy to access any node.
+- Can modify document structure.
+- Can consume significant memory for large files.
 
-StAX là API streaming/event:
+StAX is a streaming/event API:
 
-- Đọc hoặc ghi tuần tự.
-- Phù hợp với tài liệu lớn.
-- Có thể xử lý mixed content và thứ tự node rõ ràng.
-- Cần viết logic xử lý event chi tiết hơn.
+- Reads or writes sequentially.
+- Suitable for large documents.
+- Can handle mixed content and node order clearly.
+- Requires writing more detailed event-handling logic.
 
-Lựa chọn:
+Choices:
 
-| Nhu cầu | Công cụ phù hợp |
+| Need | Suitable Tool |
 |---|---|
-| XML có cấu trúc ổn định, ánh xạ vào DTO | XmlMapper |
-| Cần tree XML để truy vấn/chỉnh sửa nhiều node | DOM |
-| File lớn hoặc xử lý tuần tự | StAX |
-| Mixed content phức tạp, cần giữ thứ tự text/element | StAX hoặc DOM |
-| Cần kiểm tra XSD | XML Schema Validator kết hợp parser phù hợp |
+| Structured XML mapped to DTOs | `XmlMapper` |
+| XML tree for querying/editing many nodes | DOM |
+| Large files or sequential processing | StAX |
+| Complex mixed content needing text/element order | StAX or DOM |
+| XSD verification needed | XML Schema Validator with appropriate parser |
 
-Không nên ép mọi XML vào POJO nếu cấu trúc của nó thực chất là document markup.
+Do not force every XML document into POJOs if its nature is actually markup-oriented document content.
 
-## 52. XML attribute và element có thể cùng tên không?
+## 52. Can an XML Attribute and Element Share the Same Name?
 
-Một element có thể có attribute và child element cùng local name:
+An element can have an attribute and a child element with the same local name:
 
 ~~~xml
 <item code="A1">
@@ -1448,13 +1448,13 @@ Một element có thể có attribute và child element cùng local name:
 </item>
 ~~~
 
-Về cú pháp XML, attribute code và child element code là hai node khác nhau. Trong một Java class, việc ánh xạ hai property cùng localName có thể gây xung đột hoặc cần cấu hình cẩn thận.
+Syntactically in XML, the `code` attribute and the `code` child element are two different nodes. In a Java class, mapping two properties with the same `localName` can cause conflicts or require careful configuration.
 
-Nếu schema có cấu trúc như vậy, hãy dùng property Java có tên phân biệt và annotation XML rõ ràng. Sau đó kiểm tra xem phiên bản Jackson XML xử lý metadata đó ra sao; nếu không biểu diễn được rõ, custom serializer/deserializer hoặc StAX có thể phù hợp hơn.
+If a schema has such a structure, use Java properties with distinct names and explicit XML annotations. Then test how the Jackson XML version handles that metadata; if it cannot be expressed cleanly, a custom serializer/deserializer or StAX may be more suitable.
 
-## 53. Một element có thể có cả attribute và child element
+## 53. An Element Can Have Both Attributes and Child Elements
 
-Ví dụ:
+Example:
 
 ~~~xml
 <product sku="BOOK-01" category="books">
@@ -1463,7 +1463,7 @@ Ví dụ:
 </product>
 ~~~
 
-Product có attribute sku và category, đồng thời có child element name và price. Price cũng có attribute currency và text content.
+`Product` has `sku` and `category` attributes, as well as `name` and `price` child elements. `Price` also has a `currency` attribute and text content.
 
 Java model:
 
@@ -1493,11 +1493,11 @@ public class Price {
 }
 ~~~
 
-Mỗi element có thể kết hợp metadata attribute với text hoặc child element. Điều này không tương đương với một JSON property đơn giản nếu không có quy ước chuyển đổi rõ ràng.
+Every element can combine attribute metadata with text or child elements. This is not equivalent to a simple JSON property without an explicit conversion convention.
 
-## 54. Xử lý tên XML có dấu gạch nối
+## 54. Handling Hyphenated XML Names
 
-Tên XML có thể dùng dấu gạch nối:
+XML names can use hyphens:
 
 ~~~xml
 <customer-info>
@@ -1506,7 +1506,7 @@ Tên XML có thể dùng dấu gạch nối:
 </customer-info>
 ~~~
 
-Java convention thường dùng camelCase. Có thể ánh xạ:
+Java conventions usually use camelCase. You can map it as:
 
 ~~~java
 @JacksonXmlRootElement(localName = "customer-info")
@@ -1519,11 +1519,11 @@ public class CustomerInfo {
 }
 ~~~
 
-Không nên giả định naming strategy JSON như SNAKE_CASE sẽ tự tạo đúng mọi tên XML theo schema. Nếu XML contract dùng tên đặc thù, annotation localName tường minh dễ kiểm soát hơn.
+Do not assume a JSON naming strategy like `SNAKE_CASE` will automatically generate every XML name expected by the schema. When an XML contract uses specialized names, explicit `localName` annotations are easier to control.
 
-## 55. Namespace và tên property khi deserialize
+## 55. Namespaces and Property Names During Deserialization
 
-Khi đọc XML, prefix không phải định danh ổn định. Ví dụ hai document:
+When reading XML, prefixes are not stable identifiers. For example, two documents:
 
 ~~~xml
 <s:order xmlns:s="urn:shop">
@@ -1537,15 +1537,15 @@ Khi đọc XML, prefix không phải định danh ổn định. Ví dụ hai doc
 </ord:order>
 ~~~
 
-Cả hai dùng cùng namespace URI urn:shop và local name order/id. Reader đúng chuẩn cần quan tâm expanded name, không phải chuỗi prefix.
+Both use the same namespace URI `urn:shop` and local names `order`/`id`. A compliant reader cares about the expanded name, not the prefix string.
 
-Khi dùng JacksonXmlRootElement và JacksonXmlProperty, khai báo namespace URI cần thiết. Test với document dùng prefix khác nhau để xác nhận reader không phụ thuộc bí danh prefix cụ thể.
+When using `JacksonXmlRootElement` and `JacksonXmlProperty`, declare the necessary namespace URI. Test with documents using different prefixes to verify that the reader does not depend on a specific prefix alias.
 
-## 56. Không đồng nhất XML attribute với annotation JsonProperty
+## 56. Do Not Equate XML Attributes with the JsonProperty Annotation
 
-JsonProperty chỉ định tên property trong cơ chế Databind. Nó không tự biến property thành XML attribute.
+`JsonProperty` specifies a property name in the Databind mechanism. It does not automatically turn a property into an XML attribute.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class User {
@@ -1554,7 +1554,7 @@ public class User {
 }
 ~~~
 
-Với JSON, key có thể là user_id. Với XML, property vẫn cần annotation XML nếu muốn nó là attribute:
+With JSON, the key can be `user_id`. With XML, the property still needs an XML annotation if you want it to be an attribute:
 
 ~~~java
 public class User {
@@ -1564,11 +1564,11 @@ public class User {
 }
 ~~~
 
-JSON và XML có thể dùng hai tên khác nhau nhưng cùng ánh xạ đến field Java id. Hãy kiểm tra cả hai mapper vì annotation và property introspection có thể tương tác.
+JSON and XML can use two different names while mapping to the same Java field `id`. Test both mappers because annotations and property introspection can interact.
 
-## 57. XML polymorphism khác JSON polymorphism
+## 57. XML Polymorphism Differs from JSON Polymorphism
 
-JSON thường đặt type discriminator trong object:
+JSON typically puts the type discriminator inside the object:
 
 ~~~json
 {
@@ -1577,7 +1577,7 @@ JSON thường đặt type discriminator trong object:
 }
 ~~~
 
-XML có thể dùng attribute:
+XML can use an attribute:
 
 ~~~xml
 <payment kind="card">
@@ -1585,7 +1585,7 @@ XML có thể dùng attribute:
 </payment>
 ~~~
 
-Hoặc dùng element:
+Or use an element:
 
 ~~~xml
 <payment>
@@ -1594,13 +1594,13 @@ Hoặc dùng element:
 </payment>
 ~~~
 
-Hai cấu trúc XML này khác nhau. Khi dùng JsonTypeInfo với XmlMapper, cần xác nhận hình dạng type metadata mà module XML tạo ra và cách reader của đối tác yêu cầu. Nếu schema XML có discriminator attribute cụ thể, có thể cần cấu hình type property/annotation XML hoặc custom type resolver.
+These two XML structures are different. When using `JsonTypeInfo` with `XmlMapper`, verify the shape of the type metadata generated by the XML module and what the partner's reader expects. If the XML schema has a specific discriminator attribute, you may need to configure XML type properties/annotations or a custom type resolver.
 
-Không nên suy luận rằng include = PROPERTY trong JSON sẽ luôn tạo cùng một hình dạng property trong XML. Hãy viết test XML thực tế cho từng subtype.
+Do not extrapolate that `include = PROPERTY` in JSON will always create the exact same property shape in XML. Write actual XML tests for each subtype.
 
-## 58. XML element order và collection order
+## 58. XML Element Ordering and Collection Ordering
 
-Một collection trong XML thường được biểu diễn bằng các element lặp. Thứ tự phần tử có thể mang ý nghĩa:
+A collection in XML is typically represented by repeated elements. Element order can carry meaning:
 
 ~~~xml
 <steps>
@@ -1610,13 +1610,13 @@ Một collection trong XML thường được biểu diễn bằng các element 
 </steps>
 ~~~
 
-List Java giữ thứ tự phần tử, nên Jackson có thể ghi theo thứ tự List. Không nên dùng Set nếu thứ tự trong XML có ý nghĩa.
+A Java `List` preserves element order, so Jackson can write in list order. Do not use a `Set` if order in the XML is meaningful.
 
-Với object property, cần chú ý thứ tự child element nếu XSD dùng sequence. Có thể sử dụng JsonPropertyOrder hoặc cơ chế sắp xếp phù hợp để bảo đảm output.
+For object properties, pay attention to child element order if the XSD uses a `sequence`. You can use `JsonPropertyOrder` or an appropriate sorting mechanism to guarantee output order.
 
-## 59. XML attribute order không nên mang ý nghĩa
+## 59. XML Attribute Order Should Not Carry Meaning
 
-Hai start tag:
+Two start tags:
 
 ~~~xml
 <user id="42" active="true"/>
@@ -1626,38 +1626,38 @@ Hai start tag:
 <user active="true" id="42"/>
 ~~~
 
-Tương đương về mặt XML. Thứ tự attribute không có ý nghĩa ngữ nghĩa như thứ tự child element trong một sequence.
+Are equivalent in XML. Attribute order does not carry semantic meaning the way child element order does in a sequence.
 
-Do đó, test XML không nên thất bại chỉ vì writer đổi thứ tự attribute, trừ khi đang kiểm tra một hệ thống cũ có hành vi không chuẩn và yêu cầu đặc biệt.
+Therefore, XML tests should not fail just because the writer changes attribute order, unless testing a legacy system with non-standard behavior and special requirements.
 
-## 60. XML parser và bảo mật nguồn dữ liệu
+## 60. XML Parsers and Data Source Security
 
-XML có các tính năng như DTD và entity. Khi đọc XML từ nguồn không tin cậy, cần bảo đảm parser được cấu hình theo chính sách an toàn của ứng dụng, đặc biệt với external entity và truy cập tài nguyên bên ngoài.
+XML has features such as DTDs and entities. When reading XML from untrusted sources, ensure the parser is configured according to the application's security policy, especially regarding external entities and external resource access.
 
-Jackson XML sử dụng StAX implementation ở bên dưới. Hành vi bảo mật có thể phụ thuộc StAX provider và cấu hình factory. Không nên giả định mọi runtime đều có cùng mặc định.
+Jackson XML uses a StAX implementation underneath. Security behavior can depend on the StAX provider and factory configuration. Do not assume all runtimes share the same defaults.
 
-Với dữ liệu không tin cậy:
+For untrusted data:
 
-- Dùng phiên bản thư viện parser được cập nhật.
-- Kiểm tra cấu hình DTD/external entity theo StAX provider.
-- Không cho phép XML document tùy ý truy cập file hoặc URL bên ngoài.
-- Giới hạn kích thước, độ sâu và thời gian xử lý nếu nguồn có thể gây tải lớn.
-- Kiểm thử bằng cấu hình runtime production.
+- Use an updated parser library version.
+- Verify DTD/external entity configuration per the StAX provider.
+- Do not allow XML documents to arbitrarily access local files or external URLs.
+- Limit size, depth, and processing time if sources can impose heavy load.
+- Test using the production runtime configuration.
 
-Đây là phần cấu hình parser ở tầng XML, khác với việc chọn property là attribute hay element, nhưng cần được xem xét khi đưa XML vào hệ thống.
+This is parser configuration at the XML layer, separate from choosing whether a property is an attribute or element, yet essential to examine whenever XML enters the system.
 
-## 61. Kiểm thử XML bằng cấu trúc thay vì raw string
+## 61. Testing XML by Structure Rather Than Raw Strings
 
-So sánh raw XML string dễ bị ảnh hưởng bởi:
+Raw XML string comparisons are easily affected by:
 
-- Khoảng trắng và xuống dòng.
-- Thứ tự attribute.
-- Prefix namespace.
-- XML declaration.
-- Cách escape text.
-- Cách writer tự chọn prefix.
+- Whitespace and line breaks.
+- Attribute order.
+- Namespace prefixes.
+- XML declarations.
+- Text escaping style.
+- How the writer chooses prefixes.
 
-Nếu hợp đồng không yêu cầu byte-for-byte equality, hãy parse XML và kiểm tra node:
+If the contract does not require byte-for-byte equality, parse the XML and inspect nodes:
 
 ~~~java
 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -1673,11 +1673,11 @@ assertEquals("order", root.getLocalName());
 assertEquals("ORD-100", root.getAttribute("orderId"));
 ~~~
 
-Trong ứng dụng thực tế, parser dùng trong test cũng cần cấu hình an toàn và namespace-aware. Với XML có namespace, kiểm tra localName và namespace URI thay vì chỉ tagName.
+In real applications, parsers used in tests must also be configured securely and namespace-aware. For namespaced XML, verify `localName` and namespace URI instead of only `tagName`.
 
-## 62. Kiểm thử round-trip XML
+## 62. Round-Trip Testing XML
 
-Một test cơ bản:
+A basic test:
 
 ~~~java
 Order original = createOrder();
@@ -1693,25 +1693,25 @@ assertEquals(
 );
 ~~~
 
-Round-trip kiểm tra mapper đọc được output của chính nó. Nhưng điều đó chưa đủ để chứng minh tương thích với XML của đối tác. Hai chiều có thể cùng sai theo một cách giống nhau.
+Round-trip tests verify the mapper can read its own output. However, that alone is not enough to prove compatibility with a partner's XML. Both directions can fail in the same way.
 
-Hãy thêm fixture XML do đối tác cung cấp hoặc XML mẫu theo XSD:
+Add XML fixtures supplied by the partner or sample XML matching the XSD:
 
 ~~~java
 Order order = xmlMapper.readValue(partnerFixture, Order.class);
 ~~~
 
-Sau đó xác nhận property, namespace, attribute, collection và giá trị text đúng.
+Then verify properties, namespaces, attributes, collections, and text values are correct.
 
-## 63. Kiểm thử attribute và element riêng
+## 63. Testing Attributes and Elements Separately
 
-Nếu schema yêu cầu id là attribute:
+If the schema requires `id` to be an attribute:
 
 ~~~java
 JsonNode tree = xmlMapper.readTree(xml);
 ~~~
 
-Tree model có thể giúp kiểm tra output ở mức Jackson, nhưng biểu diễn attribute trong tree có quy ước riêng. Đối với hợp đồng XML, DOM hoặc XPath thường rõ ràng hơn:
+The tree model can help check output at the Jackson level, though attribute representation in the tree has its own conventions. For XML contracts, DOM or XPath is often clearer:
 
 ~~~java
 XPath xpath = XPathFactory.newInstance().newXPath();
@@ -1719,16 +1719,16 @@ String id = xpath.evaluate("/user/@id", document);
 String name = xpath.evaluate("/user/name/text()", document);
 ~~~
 
-Test xác nhận:
+Tests confirm:
 
-- id xuất hiện ở attribute.
-- name xuất hiện ở child element.
-- Không có child element id ngoài ý muốn.
-- Namespace đúng nếu có.
+- `id` appears as an attribute.
+- `name` appears as a child element.
+- There is no unintended `id` child element.
+- Namespaces are correct if present.
 
-## 64. Kiểm thử collection wrapper và không wrapper
+## 64. Testing Wrapped and Unwrapped Collections
 
-Với wrapper:
+With a wrapper:
 
 ~~~xml
 <user>
@@ -1739,9 +1739,9 @@ Với wrapper:
 </user>
 ~~~
 
-Test cần xác nhận có node roles và các node role nằm bên trong.
+Tests should confirm there is a `roles` node and `role` nodes inside it.
 
-Với unwrapped:
+With unwrapped:
 
 ~~~xml
 <user>
@@ -1750,32 +1750,32 @@ Với unwrapped:
 </user>
 ~~~
 
-Test cần xác nhận các node role là sibling trực tiếp của user và không có wrapper roles.
+Tests should confirm the `role` nodes are direct children of `user` with no `roles` wrapper.
 
-Kiểm tra list có 0, 1 và nhiều phần tử. Trường hợp một phần tử đặc biệt quan trọng vì một số công cụ XML hoặc schema có thể diễn giải sai nếu reader không biết property là collection.
+Test lists with 0, 1, and multiple items. The single-item case is especially important because some XML tools or schemas may misinterpret it if the reader does not know the property is a collection.
 
-## 65. Kiểm thử namespace bằng URI
+## 65. Testing Namespaces by URI
 
-Với namespace, nên kiểm tra:
+With namespaces, check:
 
 ~~~java
 assertEquals("urn:shop", root.getNamespaceURI());
 assertEquals("order", root.getLocalName());
 ~~~
 
-Không nên chỉ:
+Do not only do:
 
 ~~~java
 assertEquals("s:order", root.getTagName());
 ~~~
 
-vì prefix có thể thay đổi mà namespace URI không đổi.
+because the prefix can change while the namespace URI remains unchanged.
 
-Hãy có fixture dùng prefix khác nhau nhưng cùng namespace URI để xác nhận reader nhận diện đúng expanded name.
+Include fixtures using different prefixes with the same namespace URI to confirm the reader recognizes expanded names properly.
 
-## 66. Kiểm thử null, empty và missing
+## 66. Testing Null, Empty, and Missing
 
-Với một property XML có thể vắng mặt, rỗng hoặc nil, tạo các fixture riêng:
+For an XML property that may be absent, empty, or nil, create separate fixtures:
 
 ~~~xml
 <user/>
@@ -1793,69 +1793,69 @@ Với một property XML có thể vắng mặt, rỗng hoặc nil, tạo các f
 </user>
 ~~~
 
-Xác nhận Java property nhận null, empty string hoặc default theo đúng contract. Nếu cần phân biệt tất cả trạng thái, có thể cần một DTO/kiểu dữ liệu biểu diễn presence riêng thay vì chỉ String nullable.
+Verify that the Java property receives `null`, empty string, or default per the contract. If distinguishing all states is necessary, a DTO/data type representing presence separately may be needed rather than just a nullable String.
 
-## 67. Những lỗi mapping XML thường gặp
+## 67. Common XML Mapping Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 |---|---|---|
-| Root element sai tên | Phụ thuộc tên class/default | Dùng JacksonXmlRootElement |
-| Property thành element nhưng schema cần attribute | Chưa đặt isAttribute | Dùng JacksonXmlProperty(isAttribute = true) |
-| Collection có wrapper thừa hoặc thiếu | Default wrapping khác hợp đồng | Khai báo JacksonXmlElementWrapper rõ |
-| Tên item sai | Chỉ cấu hình wrapper | Đặt JacksonXmlProperty cho item |
-| Text bị tạo thành child element | Thiếu JacksonXmlText | Ánh xạ text content đúng |
-| Prefix namespace khác dự kiến | Nhầm prefix với namespace URI | Kiểm tra URI/local name |
-| XML đọc được nhưng XSD không hợp lệ | Sai thứ tự, namespace hoặc cardinality | Validate bằng XSD |
-| Reader mất field chưa biết | POJO chỉ giữ property đã khai báo | Dùng JsonNode, extension map hoặc parser tree |
-| Mixed content bị mất thứ tự | POJO không mô tả được xen kẽ text/element | Dùng StAX/DOM hoặc custom mapping |
-| Null và empty bị nhập làm một | Chưa định nghĩa biểu diễn XML | Test missing/empty/xsi:nil |
+| Wrong root element name | Relying on class name/default | Use `JacksonXmlRootElement` |
+| Property becomes element when schema needs attribute | `isAttribute` not set | Use `JacksonXmlProperty(isAttribute = true)` |
+| Collection has extra or missing wrapper | Default wrapping differs from contract | Declare `JacksonXmlElementWrapper` explicitly |
+| Wrong item name | Configured only the wrapper | Set `JacksonXmlProperty` for items |
+| Text created as child element | Missing `JacksonXmlText` | Map text content properly |
+| Unexpected namespace prefix | Confusing prefix with namespace URI | Verify URI/local name |
+| XML reads fine but fails XSD | Wrong order, namespace, or cardinality | Validate with XSD |
+| Reader drops unknown fields | POJO retains only declared properties | Use `JsonNode`, extension map, or parser tree |
+| Mixed content loses order | POJO cannot express interleaved text/elements | Use StAX/DOM or custom mapping |
+| Null and empty merged into one | XML representation not defined | Test missing/empty/`xsi:nil` |
 
-## 68. Quy trình thiết kế DTO XML
+## 68. Workflow for Designing XML DTOs
 
-Khi nhận một XML schema hoặc mẫu XML, hãy phân tích theo thứ tự:
+When given an XML schema or sample XML, analyze in order:
 
-1. Xác định root element và namespace URI.
-2. Liệt kê child element trực tiếp.
-3. Liệt kê attribute của từng element.
-4. Xác định element nào chứa text trực tiếp.
-5. Xác định collection dùng wrapper hay repeated sibling.
-6. Ghi nhận thứ tự child element nếu schema có sequence.
-7. Xác định namespace của từng element và attribute.
-8. Phân biệt element missing, empty và xsi:nil.
-9. Xác định scalar type và lexical format.
-10. Kiểm tra mixed content, comment hoặc node cần bảo toàn.
-11. Chọn POJO/XmlMapper hay DOM/StAX.
-12. Viết fixture test cho cả read và write.
+1. Identify the root element and namespace URI.
+2. List direct child elements.
+3. List attributes of each element.
+4. Identify which elements contain direct text.
+5. Determine whether collections use wrappers or repeated siblings.
+6. Note child element order if the schema has a sequence.
+7. Identify the namespace of each element and attribute.
+8. Distinguish missing elements, empty elements, and `xsi:nil`.
+9. Determine scalar types and lexical formats.
+10. Check for mixed content, comments, or nodes requiring preservation.
+11. Choose POJO/`XmlMapper` or DOM/StAX.
+12. Write fixture tests for both reading and writing.
 
-Sơ đồ phân tích một element:
+Diagram for analyzing an element:
 
 ~~~text
-Element XML
+XML Element
     |
     +--> Attribute?
     |       |
-    |       +--> Java property với isAttribute = true
+    |       +--> Java property with isAttribute = true
     |
     +--> Child element?
     |       |
-    |       +--> Java property/POJO lồng nhau
+    |       +--> Nested Java property/POJO
     |
     +--> Repeated child?
     |       |
-    |       +--> List + wrapper hoặc unwrapped
+    |       +--> List + wrapper or unwrapped
     |
     +--> Text content?
     |       |
     |       +--> JacksonXmlText
     |
-    +--> Text và element xen kẽ?
+    +--> Interleaved text and elements?
             |
-            +--> Cân nhắc StAX/DOM/custom mapping
+            +--> Consider StAX/DOM/custom mapping
 ~~~
 
-## 69. Khi nào nên chọn DTO XML riêng?
+## 69. When Should You Choose a Separate XML DTO?
 
-Một DTO riêng thường đáng dùng nếu XML có cấu trúc rất khác domain model:
+A dedicated DTO is often worthwhile if the XML structure differs greatly from the domain model:
 
 ~~~java
 public class Order {
@@ -1865,7 +1865,7 @@ public class Order {
 }
 ~~~
 
-Domain model có thể được ánh xạ sang DTO XML:
+The domain model can be mapped to an XML DTO:
 
 ~~~java
 @JacksonXmlRootElement(localName = "PurchaseOrder")
@@ -1882,24 +1882,24 @@ public class PurchaseOrderXml {
 }
 ~~~
 
-Service chuyển domain model sang DTO XML rồi dùng XmlMapper. Lớp domain không cần mang annotation của một schema đối tác.
+A service converts the domain model into the XML DTO and then uses `XmlMapper`. Domain classes do not need to carry annotations of a partner's schema.
 
-DTO riêng cũng giúp tránh việc annotation XML vô tình thay đổi JSON output nếu cùng class được dùng với ObjectMapper.
+Separate DTOs also prevent XML annotations from accidentally altering JSON output if the same class were used with `ObjectMapper`.
 
-## 70. Phân biệt mapping với validation XML Schema
+## 70. Distinguishing Mapping from XML Schema Validation
 
-XmlMapper đảm nhiệm chuyển đổi giữa XML và Java. Nó không tự động bảo đảm mọi quy tắc XSD của đối tác đều được kiểm tra.
+`XmlMapper` handles conversion between XML and Java. It does not automatically guarantee all of a partner's XSD rules are checked.
 
-Ví dụ XSD có thể quy định:
+For example, an XSD might stipulate:
 
-- Element orderId bắt buộc.
-- Attribute status chỉ nhận một tập giá trị.
-- items phải có ít nhất một item.
-- quantity phải là số nguyên dương.
-- price phải xuất hiện trước tax.
-- Element customer thuộc namespace urn:customer.
+- Element `orderId` is required.
+- Attribute `status` accepts only a specific set of values.
+- `items` must have at least one item.
+- `quantity` must be a positive integer.
+- `price` must appear before `tax`.
+- Element `customer` belongs to namespace `urn:customer`.
 
-Một DTO Java có thể nhận được XML well-formed nhưng thiếu một quy tắc XSD. Nếu cần validate, dùng javax.xml.validation hoặc API XML Schema tương ứng của JDK:
+A Java DTO can receive well-formed XML that misses an XSD rule. If validation is needed, use `javax.xml.validation` or the JDK's corresponding XML Schema API:
 
 ~~~java
 SchemaFactory schemaFactory =
@@ -1910,13 +1910,13 @@ Validator validator = schema.newValidator();
 validator.validate(new StreamSource(new StringReader(xml)));
 ~~~
 
-Sau khi validation thành công, có thể dùng XmlMapper để bind XML vào POJO. Hoặc tổ chức quy trình sao cho cùng nguồn byte được parse/validate an toàn trước khi databind.
+After validation succeeds, `XmlMapper` can bind the XML into POJOs. Alternatively, organize the pipeline so the same byte source is safely parsed/validated before databinding.
 
-## 71. Không dùng annotation để che giấu schema không phù hợp
+## 71. Do Not Use Annotations to Mask an Unsuitable Schema
 
-Nếu XML của đối tác dùng mixed content hoặc thứ tự node phức tạp, thêm nhiều annotation vào POJO có thể làm mô hình khó hiểu mà vẫn không bảo toàn đầy đủ document.
+If a partner's XML uses mixed content or complex node ordering, piling annotations onto a POJO can make the model hard to follow while still failing to preserve the full document.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <paragraph>
@@ -1928,47 +1928,47 @@ Ví dụ:
 </paragraph>
 ~~~
 
-Đây là một document markup có thứ tự text/element. Nếu ứng dụng cần giữ nguyên nội dung để chỉnh sửa hoặc phát lại, DOM/StAX hoặc một mô hình node riêng thường phù hợp hơn.
+This is markup document content with text/element ordering. If the application needs to keep content intact for editing or replay, DOM/StAX or a dedicated node model is usually more suitable.
 
-## 72. Chọn giữa JSON và XML theo hợp đồng tích hợp
+## 72. Choosing Between JSON and XML Based on the Integration Contract
 
-JSON thường thuận tiện cho API ứng dụng vì:
+JSON is often convenient for application APIs because:
 
-- Cấu trúc object/array rõ.
-- Scalar type được biểu diễn trực tiếp.
-- Dễ ánh xạ với JavaScript và các API web hiện đại.
-- Ít cú pháp hơn cho dữ liệu object phổ biến.
+- Object/array structures are clear.
+- Scalar types are represented directly.
+- It maps easily with JavaScript and modern web APIs.
+- It has less syntax for common object data.
 
-XML thường phù hợp khi:
+XML is often appropriate when:
 
-- Hệ thống đối tác đã có XSD hoặc SOAP/XML contract.
-- Namespace là một phần quan trọng của schema.
-- Cần attribute và element theo cấu trúc tài liệu.
-- Có mixed content hoặc markup.
-- Hệ sinh thái tích hợp yêu cầu XML.
+- Partner systems already have an XSD or SOAP/XML contract.
+- Namespaces are a major part of the schema.
+- Attributes and elements are needed per document structure.
+- Mixed content or markup is present.
+- The integration ecosystem mandates XML.
 
-Không nên chọn XML chỉ vì có thể biểu diễn attribute, hoặc chọn JSON chỉ vì POJO ánh xạ đơn giản hơn. Hãy dùng định dạng mà giao thức và hệ thống tiêu thụ yêu cầu.
+Do not choose XML just because attributes can be represented, or choose JSON just because POJO mapping is simpler. Use the format required by the protocol and consuming systems.
 
-## 73. Nguyên tắc thực hành
+## 73. Practical Principles
 
-- Xem JSON object và XML element là hai mô hình dữ liệu khác nhau.
-- Xác định root element bằng JacksonXmlRootElement khi hợp đồng yêu cầu tên ổn định.
-- Dùng JacksonXmlProperty để đặt local name, namespace và phân biệt attribute.
-- Chỉ dùng isAttribute cho giá trị scalar phù hợp với XML attribute.
-- Dùng JacksonXmlText cho text content trực tiếp của element.
-- Dùng JacksonXmlElementWrapper để điều khiển collection wrapper.
-- Đặt tên item bằng JacksonXmlProperty.
-- Khai báo namespace URI, không phụ thuộc prefix cụ thể.
-- Phân biệt attribute namespace với default namespace của element.
-- Kiểm tra thứ tự child element nếu XSD dùng sequence.
-- Phân biệt missing, empty và xsi:nil.
-- Không giả định JsonInclude trong XML có hành vi giống JSON ở mọi trường hợp.
-- Không dùng JsonProperty để thay thế cấu hình attribute/element.
-- Dùng DTO XML riêng khi schema khác domain hoặc JSON model đáng kể.
-- Dùng DOM/StAX cho mixed content, node order phức tạp hoặc tài liệu lớn.
-- Validate XSD riêng nếu hợp đồng yêu cầu.
-- Test output bằng parser/XML tree và kiểm tra namespace URI/local name.
-- Dùng fixture của đối tác để kiểm tra chiều deserialize.
-- Cấu hình encoding và parser an toàn theo nguồn XML.
+- Treat JSON objects and XML elements as two different data models.
+- Specify the root element with `JacksonXmlRootElement` when the contract requires a stable name.
+- Use `JacksonXmlProperty` to set local names, namespaces, and distinguish attributes.
+- Only use `isAttribute` for scalar values suitable for XML attributes.
+- Use `JacksonXmlText` for direct text content of an element.
+- Use `JacksonXmlElementWrapper` to control collection wrappers.
+- Name items with `JacksonXmlProperty`.
+- Declare namespace URIs instead of relying on specific prefixes.
+- Distinguish attribute namespaces from element default namespaces.
+- Check child element order if the XSD uses a sequence.
+- Distinguish missing, empty, and `xsi:nil`.
+- Do not assume `JsonInclude` behaves identically in XML as in JSON across all cases.
+- Do not use `JsonProperty` as a substitute for attribute/element configuration.
+- Use separate XML DTOs when schemas differ significantly from domain or JSON models.
+- Use DOM/StAX for mixed content, complex node order, or large documents.
+- Validate XSD separately if required by the contract.
+- Test output with a parser/XML tree and verify namespace URIs/local names.
+- Use partner fixtures to verify the deserialization direction.
+- Configure encoding and safe parser settings according to the XML source.
 
-JSON mô tả dữ liệu bằng object, property và array; XML mô tả document bằng element, attribute, text và namespace. XmlMapper giúp Jackson ánh xạ XML vào Java nhưng không xóa đi những khác biệt của hai mô hình. Khi xác định rõ property nào là attribute, element, text hay collection, khai báo namespace và wrapper tường minh, rồi kiểm thử theo XML schema thực tế, DTO sẽ phản ánh đúng hợp đồng thay vì chỉ tạo ra một XML có vẻ hợp lệ.
+JSON describes data with objects, properties, and arrays; XML describes documents with elements, attributes, text, and namespaces. `XmlMapper` lets Jackson map XML into Java, yet does not erase the differences between the two models. By explicitly identifying which properties are attributes, elements, text, or collections, declaring namespaces and wrappers clearly, and testing against the actual XML schema, your DTOs will accurately reflect the contract instead of merely producing XML that looks valid.

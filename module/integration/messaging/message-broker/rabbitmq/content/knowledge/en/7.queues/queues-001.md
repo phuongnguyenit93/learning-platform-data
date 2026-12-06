@@ -1,117 +1,117 @@
-# Queue lưu giữ thông điệp như thế nào và khi nào thông điệp bị loại bỏ
+# How Queues Store Messages and When Messages Are Removed
 
-> **Chương:** Hàng đợi  
-> **Chủ đề:** Queue lưu giữ thông điệp như thế nào và khi nào thông điệp bị loại bỏ  
-> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ; thực hành exchange, queue, binding, routing, Java hoặc Spring AMQP, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+> **Chapter:** Queues  
+> **Topic:** How queues store messages and when messages are removed  
+> **Module:** INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ — building asynchronous messaging systems with RabbitMQ; practicing exchanges, queues, bindings, routing, Java or Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vai trò của queue trong AMQP 0-9-1, từ khi một exchange định tuyến message vào queue đến khi message rời queue.
-2. Giải thích ba chỉ số `Ready`, `Unacked`, `Total` và tác động của consumer acknowledgement, kết nối bị đóng, requeue.
-3. Phân biệt **durable queue**, **persistent message**, **classic queue**, **quorum queue** và giới hạn của từng cơ chế về độ bền dữ liệu.
-4. Nhận biết các trường hợp message bị loại khỏi queue: ACK, auto-ack, TTL hết hạn, reject/nack không requeue, giới hạn dung lượng, delivery limit, purge và delete.
-5. Phân biệt **xóa message**, **giao lại message** và **dead-letter message**; biết DLX cần được cấu hình và có thể có rủi ro khi chuyển tiếp.
-6. Quan sát hành vi bằng RabbitMQ Management UI, CLI, RabbitMQ Java Client và liên hệ với Spring AMQP.
-7. Thiết kế hàng đợi có kiểm soát về backlog, retention, publisher confirm, idempotency, retry, phân quyền và tài nguyên.
+1. Describe the role of a queue in AMQP 0-9-1, from when an exchange routes a message into a queue until the message leaves the queue.
+2. Explain the three metrics `Ready`, `Unacked`, `Total` and the impact of consumer acknowledgement, closed connections, and requeueing.
+3. Distinguish between **durable queue**, **persistent message**, **classic queue**, **quorum queue**, and the limitations of each mechanism regarding data durability.
+4. Identify the cases in which a message is removed from a queue: ACK, auto-ack, TTL expiration, reject/nack without requeue, capacity limits, delivery limit, purge, and delete.
+5. Distinguish between **deleting a message**, **redelivering a message**, and **dead-lettering a message**; understand that a DLX must be configured and may carry forwarding risks.
+6. Observe behavior using the RabbitMQ Management UI, CLI, RabbitMQ Java Client, and relate it to Spring AMQP.
+7. Design queues with proper control over backlog, retention, publisher confirms, idempotency, retry, authorization, and resources.
 
-## 2. Queue đứng ở đâu trong đường đi của message?
+## 2. Where Does a Queue Sit in the Message Path?
 
-Trong RabbitMQ, publisher công bố message đến **exchange**. Exchange dùng **binding** và loại định tuyến (`direct`, `fanout`, `topic`, `headers`) để quyết định những **queue** nhận message. Mỗi queue giữ một luồng message riêng cho đến khi broker giao cho consumer và áp dụng quy tắc xác nhận hoặc loại bỏ.
+In RabbitMQ, a publisher publishes a message to an **exchange**. The exchange uses **bindings** and its routing type (`direct`, `fanout`, `topic`, `headers`) to decide which **queues** receive the message. Each queue maintains its own message stream until the broker delivers messages to a consumer and applies acknowledgement or removal rules.
 
 ```mermaid
 flowchart LR
     P["Publisher\nJava / Spring AMQP"] -->|"basic.publish"| E{"Exchange"}
-    E -->|"Routing theo binding"| Q[("Queue\nReady / Unacked")]
+    E -->|"Routing via binding"| Q[("Queue\nReady / Unacked")]
     Q -->|"basic.deliver / basic.get"| C["Consumer"]
-    C -->|"basic.ack"| DONE["Xử lý hoàn tất"]
+    C -->|"basic.ack"| DONE["Processing complete"]
     C -->|"basic.nack / reject"| D{"requeue?"}
     D -->|"true"| Q
-    D -->|"false"| DLX{"Dead-letter exchange\nnếu được cấu hình"}
-    DLX --> DLQ[("Dead-letter queue\nnếu định tuyến được")]
+    D -->|"false"| DLX{"Dead-letter exchange\nif configured"}
+    DLX --> DLQ[("Dead-letter queue\nif routable")]
 ```
 
-**Queue không giữ message mãi mãi chỉ vì không có consumer.** Message có thể hết hạn, bị loại do giới hạn tải, queue có thể bị xóa, hoặc broker không còn lưu dữ liệu sau sự cố tùy cấu hình durability/persistence và loại queue.
+**A queue does not keep messages forever just because there is no consumer.** Messages can expire, be dropped due to load limits, the queue can be deleted, or the broker may no longer retain data after a failure depending on durability/persistence configuration and queue type.
 
-### 2.1 Exchange không lưu backlog của queue
+### 2.1 Exchanges Do Not Store Queue Backlogs
 
-Nếu producer gửi sự kiện `orders.paid` tới một exchange nhưng không có queue đích và không có cơ chế định tuyến thay thế, broker không lưu nó trong exchange chờ queue được tạo sau. Nếu message được định tuyến tới hai queue khác nhau thì mỗi queue có trạng thái xử lý và chính sách lưu giữ độc lập.
+If a producer sends an `orders.paid` event to an exchange but there is no target queue and no alternate routing mechanism, the broker does not store it in the exchange waiting for a queue to be created later. If a message is routed to two different queues, each queue has an independent processing state and retention policy.
 
-Ví dụ:
+For example:
 
-- `billing.paid.q` được bind để dịch vụ Billing tạo hóa đơn.
-- `shipping.paid.q` được bind để dịch vụ Shipping chuẩn bị giao hàng.
+- `billing.paid.q` is bound for the Billing service to generate an invoice.
+- `shipping.paid.q` is bound for the Shipping service to prepare delivery.
 
-Sau một lần publish, Billing có thể ACK message và đưa queue của mình về rỗng, trong khi Shipping vẫn đang giữ một bản sao. **ACK ở queue này không xác nhận thay cho queue kia.**
+After a single publish, Billing can ACK the message and empty its queue, while Shipping still holds a copy. **An ACK on one queue does not acknowledge on behalf of the other queue.**
 
-### 2.2 Vòng đời khái quát
+### 2.2 General Lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Ready: Exchange route vào queue
-    Ready --> Unacked: basic.consume / basic.get với manual ack
-    Ready --> Gone: TTL, overflow hoặc purge / delete
+    [*] --> Ready: Exchange routes into queue
+    Ready --> Unacked: basic.consume / basic.get with manual ack
+    Ready --> Gone: TTL, overflow, or purge / delete
     Unacked --> Gone: basic.ack
-    Unacked --> Gone: basic.reject / basic.nack với requeue=false
-    Unacked --> Ready: basic.nack / basic.reject với requeue=true
-    Unacked --> Ready: Channel / connection đóng trước ACK
+    Unacked --> Gone: basic.reject / basic.nack with requeue=false
+    Unacked --> Ready: basic.nack / basic.reject with requeue=true
+    Unacked --> Ready: Channel / connection closes before ACK
     Gone --> [*]
 ```
 
-Sơ đồ đã đơn giản hóa các thao tác nội bộ. Khi một message **dead-letter**, nó rời queue nguồn theo quy tắc dead-lettering và được publish tới DLX; nó **chỉ xuất hiện ở queue khác nếu DLX có route hợp lệ** và cơ chế chuyển tiếp thành công. Nếu không có DLX, một số đường loại bỏ sẽ làm message biến mất khỏi queue.
+The diagram simplifies internal operations. When a message is **dead-lettered**, it leaves the source queue according to dead-lettering rules and is published to the DLX; it **only appears in another queue if the DLX has a valid route** and the forwarding mechanism succeeds. Without a DLX, some removal paths cause the message to disappear from the queue.
 
-## 3. Ready, Unacked và Total thực chất là gì?
+## 3. What Are Ready, Unacked, and Total Really?
 
-| Trạng thái | Tên trong Management UI | Tên metric/CLI thông dụng | Ý nghĩa |
+| State | Name in Management UI | Common Metric/CLI Name | Meaning |
 |---|---|---|---|
-| Chờ được giao | `Ready` | `messages_ready` | Message trong queue hiện có thể được giao cho consumer. |
-| Đã giao nhưng chưa ACK | `Unacked` | `messages_unacknowledged` | Broker đã delivery nhưng consumer dùng manual ack chưa xác nhận/giải quyết delivery. |
-| Tổng tồn đọng | `Total` | `messages` | Tổng message hiện đang ở hai trạng thái trên (trong một snapshot nhất quán). |
+| Waiting to be delivered | `Ready` | `messages_ready` | Messages in the queue currently available for delivery to a consumer. |
+| Delivered but not ACKed | `Unacked` | `messages_unacknowledged` | Messages the broker has delivered, where a consumer using manual ack has not yet confirmed/settled the delivery. |
+| Total backlog | `Total` | `messages` | Total messages currently in the two states above (within a consistent snapshot). |
 
-Trong bài lab chỉ có **một queue, một publisher, một consumer** và không có TTL/limit đặc biệt:
+In a lab with only **one queue, one publisher, one consumer** and no special TTL/limits:
 
-| Thời điểm | Ready | Unacked | Total | Ghi chú |
+| Point in Time | Ready | Unacked | Total | Notes |
 |---|---:|---:|---:|---|
-| Queue mới, chưa có message | 0 | 0 | 0 | Queue rỗng. |
-| Publish đúng một message, chưa có consumer | 1 | 0 | 1 | Message chờ xử lý. |
-| Consumer nhận với `autoAck=false` | 0 | 1 | 1 | Message đang được xử lý/chờ ACK. |
-| Consumer gửi ACK hợp lệ | 0 | 0 | 0 | Message đã rời queue. |
-| Thay vì ACK, consumer bị ngắt kết nối | 1 | 0 | 1 | Broker có thể requeue message chưa ACK để giao lại. |
+| New queue, no messages yet | 0 | 0 | 0 | Queue is empty. |
+| Publish exactly one message, no consumer yet | 1 | 0 | 1 | Message waiting to be processed. |
+| Consumer receives with `autoAck=false` | 0 | 1 | 1 | Message is being processed / awaiting ACK. |
+| Consumer sends a valid ACK | 0 | 0 | 0 | Message has left the queue. |
+| Instead of ACK, consumer disconnects | 1 | 0 | 1 | Broker can requeue the unacked message for redelivery. |
 
-**Đọc số liệu đúng cách:**
+**Reading metrics properly:**
 
-- `Total` là số đang tồn tại, **không phải** tổng số message từng publish từ trước đến nay.
-- Khi consumer nhận và ACK rất nhanh, bạn có thể không kịp nhìn thấy `Unacked=1`.
-- UI lấy mẫu định kỳ, số liệu giữa các màn hình không nhất thiết cập nhật đồng thời; dùng CLI hoặc API để đối chiếu.
-- `Consumers` là số consumer subscription, không phải số message đang xử lý; một lệnh `basic.get` có thể tạo delivery chưa ACK mà không tăng `Consumers`.
+- `Total` is the number currently present, **not** the cumulative number of messages ever published.
+- When a consumer receives and ACKs very quickly, you may not catch `Unacked=1` in time.
+- The UI polls periodically, so metrics across screens do not necessarily update simultaneously; use the CLI or API to cross-check.
+- `Consumers` is the number of consumer subscriptions, not the number of messages currently being processed; a `basic.get` call can create an unacked delivery without incrementing `Consumers`.
 
-### 3.1 Cơ chế `basic.consume` so với `basic.get`
+### 3.1 `basic.consume` vs. `basic.get` Mechanism
 
-- `basic.consume` đăng ký consumer dài hạn, broker đẩy các delivery khi có message và tín dụng/prefetch cho phép.
-- `basic.get` lấy **một** message theo yêu cầu; hữu ích cho lab và tác vụ quản trị nhỏ, không phù hợp làm vòng polling throughput cao.
-- Với manual acknowledgement, cả hai có thể khiến message chuyển từ Ready sang Unacked cho tới khi ACK/NACK hoặc channel/connection kết thúc.
+- `basic.consume` registers a long-lived consumer; the broker pushes deliveries whenever messages are available and prefetch/credit allows.
+- `basic.get` fetches **one** message on demand; useful for labs and small administrative tasks, unsuitable as a high-throughput polling loop.
+- With manual acknowledgement, both can cause a message to transition from Ready to Unacked until ACK/NACK or channel/connection termination.
 
-### 3.2 Nếu nhiều consumer cùng một queue?
+### 3.2 What If Multiple Consumers Share the Same Queue?
 
-Trong mô hình **competing consumers**, mỗi lần giao một message thường được gửi đến **một** consumer, không phát bản sao cho tất cả consumer của cùng queue. Nếu consumer A chưa ACK rồi chết, message có thể trở lại queue và sau đó được giao cho B. Đây là **redelivery** của cùng message, không phải exchange phát thêm bản sao.
+In the **competing consumers** model, each delivery of a message is typically sent to **one** consumer, rather than broadcasting copies to all consumers on the same queue. If consumer A has not ACKed and crashes, the message can return to the queue and later be delivered to B. This is a **redelivery** of the same message, not the exchange broadcasting an extra copy.
 
-Thứ tự FIFO cũng không có nghĩa nghiệp vụ luôn hoàn tất theo thứ tự: nhiều consumer, prefetch, priority, requeue/redelivery và thời gian xử lý khác nhau có thể làm thứ tự nhận hoặc hoàn tất thay đổi.
+FIFO ordering also does not mean business processing always completes in order: multiple consumers, prefetch, priorities, requeue/redelivery, and varying processing times can alter the order of receipt or completion.
 
-## 4. Broker lưu message ở bộ nhớ và đĩa như thế nào?
+## 4. How Does the Broker Store Messages in Memory and on Disk?
 
-Cách triển khai lưu trữ phụ thuộc **queue type**, trạng thái bộ nhớ, dung lượng đĩa, phiên bản RabbitMQ và cấu hình node. Ứng dụng nên dựa vào **ngữ nghĩa độ bền và xác nhận** được RabbitMQ công bố, thay vì giả định mỗi message luôn ở RAM hay luôn được fsync ngay khi được publish.
+The storage implementation depends on the **queue type**, memory pressure, disk capacity, RabbitMQ version, and node configuration. Applications should rely on the **durability and acknowledgement semantics** documented by RabbitMQ, rather than assuming every message always stays in RAM or is always fsynced immediately upon publish.
 
-### 4.1 Hai khái niệm dễ nhầm: durable queue và persistent message
+### 4.1 Two Easily Confused Concepts: Durable Queue and Persistent Message
 
-| Cấu hình | Ý nghĩa | Điều không tự bảo đảm |
+| Configuration | Meaning | What It Does Not Automatically Guarantee |
 |---|---|---|
-| `queueDeclare(..., durable=true, ...)` | Định nghĩa queue được thiết kế để tồn tại qua broker restart theo semantics queue type. | Mọi message bên trong đều bền vững hoặc queue đã được nhân bản giữa node. |
-| `deliveryMode=2` (persistent) | Đánh dấu message cần lưu persistent theo semantics AMQP/queue. | Publish chắc chắn đã được lưu/replicate nếu publisher chưa nhận confirm. |
-| Publisher confirms | Broker xác nhận đã xử lý/chấp nhận publish theo queue type và điều kiện liên quan. | Consumer đã xử lý nghiệp vụ thành công. |
-| Consumer manual ACK | Broker nhận xác nhận của consumer sau xử lý. | Nghiệp vụ đạt exactly-once khi có lỗi mạng giữa DB commit và ACK. |
+| `queueDeclare(..., durable=true, ...)` | Queue definition designed to survive broker restarts according to the queue type's semantics. | That every message inside is persistent or that the queue is replicated across nodes. |
+| `deliveryMode=2` (persistent) | Marks a message for persistent storage according to AMQP/queue semantics. | That a publish has definitely been stored/replicated if the publisher has not yet received a confirm. |
+| Publisher confirms | Broker confirms it has processed/accepted the publish according to the queue type and relevant conditions. | That a consumer has successfully processed the business operation. |
+| Consumer manual ACK | Broker receives the consumer's confirmation after processing. | Business-level exactly-once processing if a network error occurs between DB commit and ACK. |
 
-Ví dụ Java khai báo durable queue và publish persistent message:
+Java example declaring a durable queue and publishing a persistent message:
 
 ```java
 channel.queueDeclare("orders.processing.q", true, false, false, null);
@@ -127,64 +127,64 @@ channel.basicPublish("", "orders.processing.q", props, payload);
 channel.waitForConfirmsOrDie(5_000);
 ```
 
-**Một cấu hình bền vững cần được thiết kế từ đầu:** queue phải durable, message có thuộc tính persistent phù hợp và publisher theo dõi confirms. Khi ứng dụng publish xong nhưng connection đứt **trước confirm**, trạng thái publish có thể chưa biết; retry có thể dẫn đến trùng message. Consumer phải có idempotency.
+**A durable setup must be designed from the start:** the queue must be durable, messages must have appropriate persistent properties, and the publisher must track confirms. When an application finishes publishing but the connection drops **before the confirm**, the publish outcome may be unknown; retrying can lead to duplicate messages. Consumers must be idempotent.
 
-### 4.2 Classic queue và quorum queue
+### 4.2 Classic Queue vs. Quorum Queue
 
-| Tiêu chí | Classic queue | Quorum queue |
+| Criterion | Classic Queue | Quorum Queue |
 |---|---|---|
-| Mô hình | Hàng đợi truyền thống của RabbitMQ | Hàng đợi replicated dựa trên đồng thuận Raft |
-| Bảo vệ trước lỗi node | Một classic queue trên node đơn lẻ không tự có bản sao HA trên node khác | Có thể chịu lỗi một số node nếu đa số replica/quorum còn hoạt động |
-| Cấu hình queue type | Thường dùng mặc định của vhost/broker hoặc `x-queue-type=classic` nếu hợp lệ | `x-queue-type=quorum` khi khai báo |
-| Điều kiện và chi phí | Tùy cấu hình lưu trữ, thường đơn giản hơn cho workload thông thường | Có chi phí replication và I/O, cần đủ quorum và tài nguyên |
-| Kỳ vọng khi broker restart | Phụ thuộc durability/persistence và trạng thái đĩa/node | Các message được chấp nhận/replicate theo semantics quorum có khả năng phục hồi khi đủ điều kiện quorum |
-| Dead-letter / giới hạn delivery | Tùy policy và hỗ trợ của queue type | Có cơ chế delivery limit/poison-message và dead-lettering tương ứng |
+| Model | Traditional RabbitMQ queue | Replicated queue based on Raft consensus |
+| Protection against node failure | A classic queue on a single node does not automatically have HA replicas on other nodes | Can tolerate some node failures as long as a majority of replicas/quorum remains active |
+| Queue type configuration | Usually the vhost/broker default or `x-queue-type=classic` if valid | `x-queue-type=quorum` at declaration time |
+| Conditions and overhead | Depends on storage config, generally simpler for ordinary workloads | Incurs replication and I/O overhead; requires sufficient quorum and resources |
+| Expectation on broker restart | Depends on durability/persistence and disk/node state | Messages accepted/replicated under quorum semantics can recover when quorum conditions are met |
+| Dead-letter / delivery limit | Depends on policy and queue type support | Has delivery-limit/poison-message handling and corresponding dead-lettering mechanisms |
 
-Không thể đổi queue cùng tên từ `classic` sang `quorum` bằng cách khai báo lại với arguments khác khi queue đã tồn tại; đó có thể là lỗi `PRECONDITION_FAILED`. Thay đổi queue type cần kế hoạch migration và quản trị topology.
+You cannot change a queue with the same name from `classic` to `quorum` by redeclaring it with different arguments when the queue already exists; doing so can trigger a `PRECONDITION_FAILED` error. Changing queue types requires a migration plan and topology management.
 
-**Cluster không tự đồng nghĩa HA cho mọi queue.** Một cluster có nhiều node nhưng dùng classic queue không nhân bản vẫn có thể làm queue không sẵn sàng nếu node chứa queue gặp sự cố. Quorum queue giúp giải quyết một phần bài toán này, nhưng không thay thế backup, monitoring, publisher confirms và cơ chế xử lý trùng.
+**A cluster does not automatically mean HA for every queue.** A multi-node cluster using non-replicated classic queues can still leave a queue unavailable if the node hosting that queue fails. Quorum queues help address part of this problem, but they do not replace backups, monitoring, publisher confirms, and deduplication mechanisms.
 
-## 5. Khi nào message rời queue?
+## 5. When Does a Message Leave a Queue?
 
-Những đường phổ biến nhất:
+The most common paths:
 
-| Nguyên nhân | Message ở đâu trước sự kiện? | Kết quả | Có dead-letter tự động không? |
+| Cause | Where Is the Message Before the Event? | Result | Automatic Dead-Lettering? |
 |---|---|---|---|
-| Consumer gửi `basic.ack` | Unacked | Delivery được xác nhận và rời queue | **Không**. ACK là hoàn thành bình thường. |
-| Consumer dùng `autoAck=true` | Ready trước khi giao | Broker coi message đã được xác nhận khi giao; không chờ nghiệp vụ hoàn tất | **Không**. Dễ mất công việc nếu consumer chết giữa xử lý. |
-| `basic.reject(requeue=false)` / `basic.nack(..., requeue=false)` | Unacked | Message bị từ chối, rời hàng đợi nguồn | **Có thể**, nếu queue cấu hình DLX và có route hợp lệ. |
-| Reject/NACK với `requeue=true` | Unacked | Message được đưa lại để nhận tiếp, có thể giao lại | **Không** trong lần requeue này. |
-| Channel/connection mất trước ACK | Unacked | Broker xử lý delivery chưa ACK để giao lại theo cơ chế queue | **Không** mặc định vì đây là redelivery, không phải reject. |
-| Message TTL hết hạn | Đang chờ trong queue | Message bị loại vì hết thời hạn | **Có thể**, nếu cấu hình DLX. |
-| Queue length/size limit và overflow | Thường là các message đang Ready hoặc lần publish mới | Broker loại message cũ hoặc từ chối publish tùy policy | **Tùy** overflow mode và cấu hình DLX. |
-| Quorum queue đạt delivery limit | Message đã bị giao lại nhiều lần | Message bị loại/dead-letter theo cấu hình queue | **Có thể**, nếu cấu hình DLX phù hợp. |
-| `queue.purge` | Các message Ready | Xóa các message chờ trong queue | **Không**; purge không phải dead-letter. |
-| `queue.delete`, queue auto-delete hoặc expires | Queue và message của nó | Queue bị xóa cùng message tồn tại | **Không** tự chuyển tất cả message qua DLX. |
+| Consumer sends `basic.ack` | Unacked | Delivery is acknowledged and leaves the queue | **No**. ACK is normal completion. |
+| Consumer uses `autoAck=true` | Ready before delivery | Broker considers the message acknowledged upon delivery; does not wait for business completion | **No**. Easy to lose work if the consumer crashes mid-processing. |
+| `basic.reject(requeue=false)` / `basic.nack(..., requeue=false)` | Unacked | Message is rejected and leaves the source queue | **Possibly**, if the queue has a DLX configured with a valid route. |
+| Reject/NACK with `requeue=true` | Unacked | Message is placed back to be received again, eligible for redelivery | **No** on this requeue. |
+| Channel/connection lost before ACK | Unacked | Broker handles the unacked delivery for redelivery according to queue mechanics | **No** by default, because this is a redelivery, not a rejection. |
+| Message TTL expires | Waiting in queue | Message is removed due to expiration | **Possibly**, if a DLX is configured. |
+| Queue length/size limit and overflow | Usually Ready messages or a new publish | Broker drops old messages or rejects new publishes depending on policy | **Depends** on overflow mode and DLX configuration. |
+| Quorum queue reaches delivery limit | Message redelivered multiple times | Message is dropped/dead-lettered according to queue configuration | **Possibly**, if a suitable DLX is configured. |
+| `queue.purge` | Ready messages | Deletes waiting messages in the queue | **No**; purge is not dead-lettering. |
+| `queue.delete`, auto-delete queue, or expires | The queue and its messages | Queue is deleted along with remaining messages | **No** automatic forwarding of all messages to DLX. |
 
-**Không đồng nhất “loại khỏi queue” với “mất dữ liệu”:** ACK là xóa có chủ đích khi xử lý thành công; dead-letter là chuyển message sang luồng xử lý khác nếu thành công; còn purge hoặc queue delete có thể làm dữ liệu không còn ở RabbitMQ.
+**Do not equate "removed from queue" with "data loss":** ACK is intentional deletion upon successful processing; dead-lettering moves a message to another processing flow if successful; whereas purge or queue delete can remove data from RabbitMQ entirely.
 
-### 5.1 Consumer ACK loại bỏ message khi nào?
+### 5.1 When Does Consumer ACK Remove a Message?
 
-Với `autoAck=false`, RabbitMQ giao message kèm **delivery tag** tăng trong phạm vi **channel nhận**. Sau khi xử lý thành công, consumer gọi:
+With `autoAck=false`, RabbitMQ delivers a message with an incrementing **delivery tag** scoped to the **receiving channel**. After successful processing, the consumer calls:
 
 ```java
 channel.basicAck(delivery.getEnvelope().getDeliveryTag(), false);
 ```
 
-ACK phải được gửi **trên đúng channel nhận delivery**. Gửi tag sai hoặc trên channel khác có thể gây lỗi giao thức, đóng channel. Không gọi ACK **trước khi** hoàn tất nghiệp vụ quan trọng như ghi DB hay gọi API có tác dụng phụ.
+The ACK must be sent **on the exact channel that received the delivery**. Sending an invalid tag or sending on a different channel can cause a protocol error and close the channel. Do not call ACK **before** completing critical business work such as DB writes or side-effecting API calls.
 
-Cờ `multiple=true` có thể ACK nhiều delivery chưa được ACK đến tag đó; dùng không đúng dễ ACK luôn message chưa xử lý. Trong ví dụ đơn giản nên dùng `multiple=false`.
+The `multiple=true` flag acknowledges multiple unacked deliveries up to that tag; misusing it can accidentally ACK unprocessed messages. In simple examples, use `multiple=false`.
 
-### 5.2 Auto-ack: message có thể biến mất trước khi nghiệp vụ xong
+### 5.2 Auto-Ack: Messages Can Disappear Before Business Processing Finishes
 
 ```java
 channel.basicConsume("orders.processing.q", true, deliverCallback,
                      cancelCallback);
 ```
 
-`autoAck=true` cho broker quyền coi delivery hoàn tất khi giao cho client. Nếu ứng dụng nhận message rồi crash trước khi ghi DB, queue có thể đã xóa message và không giao lại. Cách này có thể phù hợp cho dữ liệu ít quan trọng hoặc workload chấp nhận mất, nhưng không nên mặc định dùng cho thanh toán, đơn hàng hay tác vụ nghiệp vụ quan trọng.
+`autoAck=true` gives the broker permission to consider the delivery complete as soon as it is handed to the client. If the application receives the message and crashes before writing to the DB, the queue may have already deleted the message and will not redeliver it. This mode can suit low-importance data or loss-tolerant workloads, but should not be the default for payments, orders, or critical business tasks.
 
-### 5.3 Manual ACK và redelivery
+### 5.3 Manual ACK and Redelivery
 
 ```mermaid
 sequenceDiagram
@@ -193,88 +193,88 @@ sequenceDiagram
     participant DB as Database
     participant D as Consumer B
     B->>C: deliver(eventId=evt-42, deliveryTag=7)
-    C->>DB: Commit nghiệp vụ
-    DB-->>C: Commit thành công
-    Note over C,B: Connection đứt trước ACK
-    B->>B: Requeue delivery chưa ACK
+    C->>DB: Commit business transaction
+    DB-->>C: Commit succeeded
+    Note over C,B: Connection drops before ACK
+    B->>B: Requeue unacked delivery
     B->>D: Redeliver(eventId=evt-42)
-    D->>DB: Kiểm tra eventId đã xử lý
-    DB-->>D: Đã xử lý, bỏ qua tác dụng phụ
+    D->>DB: Check if eventId was processed
+    DB-->>D: Already processed, skip side effects
     D-->>B: basic.ack
 ```
 
-Trong trường hợp này, message bị giao lại mặc dù nghiệp vụ **đã commit**. RabbitMQ hỗ trợ hành vi kiểu **at-least-once** khi ứng dụng dùng ACK/retry phù hợp, nhưng ứng dụng có thể xử lý trùng. Cần lưu `eventId` với unique constraint/transaction khi thực hiện tác dụng phụ, rồi ACK sau commit.
+In this case, the message is redelivered even though the business operation **already committed**. RabbitMQ supports **at-least-once** behavior when applications use ACK/retry properly, meaning applications may receive duplicate deliveries. You should store `eventId` with a unique constraint/transaction when executing side effects, then ACK after commit.
 
-Cờ `redelivered` là tín hiệu broker từng cố giao message, không thay cho deduplication bền vững ở tầng nghiệp vụ.
+The `redelivered` flag is a hint that the broker previously attempted delivery; it does not replace durable deduplication at the business layer.
 
-## 6. Message TTL: thông điệp hết hạn khi chờ
+## 6. Message TTL: Messages Expiring While Waiting
 
-**TTL (Time To Live)** giới hạn khoảng thời gian message được phép ở trong queue. RabbitMQ có thể dead-letter hoặc loại message khi nó hết hạn. Một message đã giao cho consumer và đang **Unacked** không được xử lý như một message Ready mới chỉ vì TTL của nó vừa trôi qua.
+**TTL (Time To Live)** limits how long a message is allowed to stay in a queue. RabbitMQ can dead-letter or discard a message when it expires. A message already delivered to a consumer and currently **Unacked** is not treated as a newly expired Ready message simply because its TTL just elapsed.
 
-Có hai cách phổ biến để đặt message TTL:
+There are two common ways to set message TTL:
 
-1. **TTL theo queue:** `x-message-ttl` (mili giây) hoặc policy `message-ttl`. Tác động tới các message trong queue.
-2. **TTL theo message:** AMQP property `expiration` là **chuỗi biểu diễn số mili giây**, ví dụ `"5000"`. Chỉ áp dụng cho message đó.
+1. **Per-queue TTL:** `x-message-ttl` (milliseconds) or policy `message-ttl`. Affects messages in the queue.
+2. **Per-message TTL:** AMQP property `expiration` as a **string representing milliseconds**, e.g., `"5000"`. Applies only to that message.
 
-Khi cả hai có hiệu lực, giới hạn ngắn hơn chi phối thời gian sống.
+When both are in effect, the shorter limit governs the lifetime.
 
-### 6.1 TTL theo queue
+### 6.1 Per-Queue TTL
 
 ```java
 Map<String, Object> args = new HashMap<>();
-args.put("x-message-ttl", 5000); // 5 giây
+args.put("x-message-ttl", 5000); // 5 seconds
 
 channel.queueDeclare("lab.ttl.q", true, false, false, args);
 ```
 
-Hệ quả: nếu queue không có consumer và message ở lại quá thời gian TTL, broker có thể loại/dead-letter message. **Thời điểm con số Ready giảm không nhất thiết chính xác đến mili giây**. Việc phát hiện/xử lý message hết hạn tùy queue type, hoạt động nội bộ và vị trí của message trong queue; message hết hạn có thể còn xuất hiện ngắn trong thống kê trước khi được dọn.
+Consequence: if the queue has no consumers and messages remain longer than the TTL, the broker can drop/dead-letter them. **The exact moment the Ready count drops is not necessarily accurate to the millisecond.** Detection/handling of expired messages depends on queue type, internal activity, and the message's position in the queue; expired messages may still briefly appear in statistics before being cleaned up.
 
-### 6.2 TTL theo message
+### 6.2 Per-Message TTL
 
 ```java
 AMQP.BasicProperties props = new AMQP.BasicProperties.Builder()
         .deliveryMode(2)
-        .expiration("5000") // AMQP property là string, không phải integer
+        .expiration("5000") // AMQP property is a string, not an integer
         .build();
 
 channel.basicPublish("", "lab.ttl.q", props, payload);
 ```
 
-Message TTL không phải công cụ hẹn giờ chính xác để thực thi nghiệp vụ. Nếu cần xử lý retry sau delay, phải thiết kế luồng retry/delay và giới hạn số lần thử; không giả định đặt `expiration` sẽ làm consumer nhận lại đúng tại giây thứ năm.
+Message TTL is not a precise timer for executing business logic. If you need delayed retry processing, you must design a retry/delay flow and cap retry attempts; do not assume setting `expiration` will make a consumer receive the message again at exactly the fifth second.
 
-### 6.3 Message TTL và queue expiration khác nhau
+### 6.3 Message TTL vs. Queue Expiration
 
-| Khái niệm | Tham số | Cái gì hết hạn? |
+| Concept | Parameter | What Expires? |
 |---|---|---|
-| **Message TTL** | `x-message-ttl`/policy `message-ttl`, hoặc property `expiration` | **Từng message** đang chờ trong queue. |
-| **Queue expiration** | `x-expires`/policy `expires` | **Bản thân queue** khi không còn được dùng trong khoảng thời gian quy định. |
-| **Auto-delete** | `autoDelete=true` khi declare | Queue có thể được xóa sau khi từng có consumer và consumer cuối cùng hủy đăng ký. |
-| **Exclusive queue** | `exclusive=true` | Queue gắn với một connection và thường bị xóa khi connection chủ sở hữu đóng/mất. |
+| **Message TTL** | `x-message-ttl`/policy `message-ttl`, or property `expiration` | **Individual messages** waiting in the queue. |
+| **Queue expiration** | `x-expires`/policy `expires` | **The queue itself** when unused for the configured duration. |
+| **Auto-delete** | `autoDelete=true` at declare | The queue can be deleted after having had consumers and the last consumer unsubscribes. |
+| **Exclusive queue** | `exclusive=true` | A queue bound to one connection and typically deleted when its owning connection closes/drops. |
 
-Queue expiration/auto-delete/exclusive có thể xóa cả queue và các message bên trong. Đây **không phải** sự kiện “mỗi message tự đi vào DLQ”.
+Queue expiration/auto-delete/exclusive can delete both the queue and the messages inside it. This is **not** a "send every message to the DLQ" event.
 
-### 6.4 Vì sao không nên đặt TTL quá nhỏ?
+### 6.4 Why You Should Not Set TTL Too Low
 
-- Message chờ vì consumer đang chậm có thể bị hết hạn trước khi xử lý.
-- Một queue chứa nhiều loại tác vụ có SLA khác nhau có thể làm các tác vụ quan trọng bị loại sớm.
-- Nếu DLX không được cấu hình hoặc không định tuyến được, message hết TTL có thể mất khỏi luồng xử lý.
-- Khi đặt TTL để retry, cần biết việc expired/dead-lettering có thể trễ và có phụ thuộc queue type, không dùng như scheduler bảo đảm thời điểm tuyệt đối.
+- Messages waiting because a consumer is temporarily slow can expire before being processed.
+- A single queue holding multiple task types with different SLAs can cause critical tasks to be dropped early.
+- If a DLX is not configured or cannot route, expired messages can be lost from the processing flow.
+- When using TTL for retries, remember that expiration/dead-lettering can be delayed and depends on queue type; do not treat it as a scheduler with absolute timing guarantees.
 
-## 7. Queue length limit, kích thước và overflow
+## 7. Queue Length Limits, Size, and Overflow
 
-RabbitMQ cho phép giới hạn backlog để tránh một consumer chậm khiến queue tăng không kiểm soát. Một số tham số thường gặp:
+RabbitMQ allows limiting backlog to prevent a slow consumer from causing unbounded queue growth. Common parameters:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `x-max-length` hoặc policy `max-length` | Giới hạn số message **Ready** trong queue theo semantics phù hợp. |
-| `x-max-length-bytes` / policy `max-length-bytes` | Giới hạn tổng kích thước payload của các message theo cách queue đo lường. |
-| `x-overflow=drop-head` | Khi vượt giới hạn, ưu tiên loại các message cũ ở đầu queue để cho phép message mới vào. |
-| `x-overflow=reject-publish` | Khi đầy, từ chối publish mới thay vì đẩy message cũ ra; publisher cần xử lý kết quả xác nhận. |
-| `x-overflow=reject-publish-dlx` | Một biến thể hành vi liên quan dead-letter khi bị từ chối, chỉ sử dụng khi phiên bản/queue type hỗ trợ. |
+| `x-max-length` or policy `max-length` | Limits the number of **Ready** messages in the queue according to the applicable semantics. |
+| `x-max-length-bytes` / policy `max-length-bytes` | Limits the total payload size of messages according to how the queue measures it. |
+| `x-overflow=drop-head` | When the limit is exceeded, drops older messages from the head of the queue to allow new messages in. |
+| `x-overflow=reject-publish` | When full, rejects new publishes instead of evicting older messages; the publisher must handle the confirmation result. |
+| `x-overflow=reject-publish-dlx` | A behavioral variant involving dead-lettering upon rejection; only use when supported by your version/queue type. |
 
-**Không đếm nhầm:** queue length limit thông dụng giới hạn message **Ready**; những message đã giao consumer nhưng đang Unacked không nằm trong cùng phép đếm Ready. Tổng `messages` có thể lớn hơn `x-max-length` khi có nhiều delivery chưa ACK. Giới hạn kích thước có các quy tắc đo riêng, không nên suy từ mỗi message JSON đã serialize có kích thước bao nhiêu.
+**Do not miscount:** standard queue length limits bound **Ready** messages; messages already delivered to consumers that are currently Unacked are not part of the same Ready count. Total `messages` can exceed `x-max-length` when many deliveries are unacked. Size limits have their own measurement rules and should not be inferred from the serialized size of an entire JSON message envelope alone.
 
-### 7.1 Ví dụ queue chỉ giữ tối đa ba message chờ
+### 7.1 Example: A Queue Holding At Most Three Waiting Messages
 
 ```java
 Map<String, Object> args = new HashMap<>();
@@ -284,45 +284,45 @@ args.put("x-overflow", "drop-head");
 channel.queueDeclare("lab.length.q", true, false, false, args);
 ```
 
-Nếu không có consumer và gửi lần lượt message M1, M2, M3, M4, queue có thể giữ **M2, M3, M4** ở trạng thái Ready; M1 bị loại khỏi queue nguồn do overflow. Nếu cấu hình DLX, M1 có thể được dead-letter; nếu không, nó không còn sẵn để xử lý ở queue nguồn.
+If there is no consumer and messages M1, M2, M3, M4 are sent sequentially, the queue may keep **M2, M3, M4** in the Ready state; M1 is evicted from the source queue due to overflow. If a DLX is configured, M1 may be dead-lettered; otherwise, it is no longer available for processing in the source queue.
 
-Đây là ví dụ về semantics `drop-head`, không đồng nghĩa RabbitMQ luôn bảo đảm chính xác thứ tự FIFO trong mọi tình huống có priority, requeue hoặc nhiều consumer.
+This illustrates `drop-head` semantics and does not mean RabbitMQ strictly guarantees exact FIFO order in every scenario involving priorities, requeues, or multiple consumers.
 
-### 7.2 Khi nào chọn `reject-publish`?
+### 7.2 When Should You Choose `reject-publish`?
 
-Với thông điệp nghiệp vụ không thể bỏ message cũ để giữ mới, nên cân nhắc **từ chối publisher** thay cho `drop-head`. Khi vượt ngưỡng, producer phải nhận biết việc từ chối thông qua **publisher confirms** và logic tương ứng; có thể tạm ngừng gửi, retry có backoff, ghi ra outbox hoặc điều chỉnh throughput.
+For business messages where dropping old messages to keep new ones is unacceptable, consider **rejecting the publisher** instead of `drop-head`. When the threshold is reached, the producer must detect the rejection via **publisher confirms** and corresponding logic; it can pause sending, retry with backoff, write to an outbox, or throttle throughput.
 
-**Không mặc định:** một lệnh `basic.publish` trên client trả về không có exception nghĩa message đã vào queue. Với `reject-publish`, cần theo dõi confirms; nếu publish route đến nhiều queue và ít nhất một đích từ chối, phải hiểu semantics xác nhận ở tình huống nhiều queue.
+**Do not assume:** a `basic.publish` call on the client returning without an exception means the message entered the queue. With `reject-publish`, you must monitor confirms; if a publish routes to multiple queues and at least one destination rejects, you must understand confirm semantics in multi-queue scenarios.
 
-**Gợi ý vận hành:** ưu tiên **RabbitMQ policy** cho giới hạn/TTL/DLX khi cần cập nhật mà không khai báo lại queue. Các arguments x-queue-type, exclusive, auto-delete và một số thuộc tính cấu trúc không thể thay thế chỉ bằng policy.
+**Operational tip:** prefer **RabbitMQ policies** for limits/TTL/DLX when you need updates without redeclaring queues. Arguments like `x-queue-type`, `exclusive`, `auto-delete`, and certain structural properties cannot be replaced solely by policies.
 
-## 8. Dead-letter: message bị loại khỏi queue nguồn đi đâu?
+## 8. Dead-Lettering: Where Do Messages Removed from a Source Queue Go?
 
-**Dead-letter exchange (DLX)** là một exchange bình thường mà queue nguồn có thể sử dụng làm đích khi message được dead-letter. Broker republish message từ queue nguồn đến DLX, sau đó DLX định tuyến sang một hoặc nhiều queue khác theo binding.
+A **Dead-letter exchange (DLX)** is an ordinary exchange that a source queue can use as a target when messages are dead-lettered. The broker republishes the message from the source queue to the DLX, and the DLX then routes it to one or more other queues according to bindings.
 
 ```mermaid
 flowchart LR
     X["orders.events"] --> Q[("orders.processing.q")]
     Q --> C["Order consumer"]
-    C -->|"ACK thành công"| OK["Hoàn tất"]
+    C -->|"Successful ACK"| OK["Complete"]
     C -->|"Reject / NACK requeue=false"| D{"orders.dlx"}
-    Q -.->|"TTL hết hạn / overflow / delivery limit"| D
+    Q -.->|"TTL expired / overflow / delivery limit"| D
     D -->|"routingKey=failed.order"| DLQ[("orders.failed.dlq")]
-    DLQ --> OPS["Điều tra / sửa lỗi / replay có kiểm soát"]
+    DLQ --> OPS["Investigate / fix / controlled replay"]
 ```
 
-### 8.1 Những nguyên nhân dead-letter thường gặp
+### 8.1 Common Dead-Letter Causes
 
-- Consumer gửi `basic.reject` hoặc `basic.nack` với `requeue=false`.
-- Message vượt thời gian TTL khi nằm trong queue.
-- Queue vượt giới hạn độ dài và mode overflow cho phép dead-letter các message bị loại.
-- Quorum queue xác định một message đã vượt **delivery limit**, theo cấu hình và hành vi phiên bản.
+- Consumer sends `basic.reject` or `basic.nack` with `requeue=false`.
+- Message exceeds its TTL while sitting in the queue.
+- Queue exceeds its length limit and the overflow mode allows dead-lettering dropped/rejected messages.
+- Quorum queue determines a message has exceeded its **delivery limit**, according to configuration and version behavior.
 
-Dead-letter **không đồng nghĩa xóa queue**. `queue.purge` và `queue.delete` không có nghĩa sẽ tự republish toàn bộ dữ liệu sang DLQ.
+Dead-lettering **does not mean deleting the queue**. `queue.purge` and `queue.delete` do not automatically republish all data to the DLQ.
 
-### 8.2 Cấu hình queue nguồn và DLQ trong Java
+### 8.2 Configuring a Source Queue and DLQ in Java
 
-Ví dụ topology dùng **direct DLX** với routing key cố định:
+Topology example using a **direct DLX** with a fixed routing key:
 
 ```java
 channel.exchangeDeclare(
@@ -342,94 +342,94 @@ channel.queueDeclare(
         "lab.orders.source.q", true, false, false, sourceArgs);
 ```
 
-Khi một consumer reject message tại `lab.orders.source.q` với `requeue=false`, RabbitMQ có thể dead-letter sang `lab.orders.dlx` và route đến `lab.orders.dead.q`.
+When a consumer rejects a message on `lab.orders.source.q` with `requeue=false`, RabbitMQ can dead-letter it to `lab.orders.dlx` and route it to `lab.orders.dead.q`.
 
-**Hai điều kiện cần nhớ:** queue nguồn **phải được cấu hình** DLX, và **DLX phải có đích định tuyến** để message xuất hiện trong DLQ. Nếu một trong hai thiếu, đừng khẳng định message lỗi được lưu an toàn. Những biến thể dead-letter theo cấu hình có thể có mức bảo đảm chuyển tiếp khác nhau; nếu cần bảo vệ cao với quorum queue, tìm hiểu chế độ **at-least-once dead-lettering** và các điều kiện hỗ trợ thay vì mặc định DLX là một giao dịch atomic giữa hai queue.
+**Two conditions to remember:** the source queue **must have a DLX configured**, and **the DLX must have a routing target** for the message to appear in the DLQ. If either is missing, do not claim failed messages are safely stored. Dead-letter variants depending on configuration can have different forwarding guarantees; if high protection is needed with quorum queues, look into **at-least-once dead-lettering** mode and its supported conditions rather than assuming DLX is an atomic transaction between two queues.
 
-### 8.3 Headers cho biết lý do dead-letter
+### 8.3 Headers Indicating the Dead-Letter Reason
 
-RabbitMQ có thể bổ sung header như `x-death` với thông tin về lần dead-letter (queue nguồn, reason, số lần xảy ra, exchange và dữ liệu liên quan). Những reason thường gặp là `rejected`, `expired`, `maxlen` và `delivery_limit` (tùy queue type/phiên bản).
+RabbitMQ can append headers such as `x-death` with information about the dead-letter event (source queue, reason, occurrence count, exchange, and related data). Common reasons are `rejected`, `expired`, `maxlen`, and `delivery_limit` (depending on queue type/version).
 
-Khi xây dựng retry flow, đọc metadata dead-letter giúp quan sát lý do, nhưng cần kiểm tra **phiên bản broker, header schema và semantics đếm thực tế**. Không lấy số lần nhận message từ một chỗ không phù hợp rồi kết luận toàn bộ số lần retry nghiệp vụ.
+When building a retry flow, reading dead-letter metadata helps observe the reason, but you must verify **broker version, header schema, and actual counting semantics**. Do not take a delivery count from an unsuitable field and conclude the total number of business retries.
 
-### 8.4 DLX không tự tạo retry có backoff
+### 8.4 DLX Does Not Automatically Create Backoff Retries
 
-Một queue dead-letter không tự động đợi 5 giây rồi trả message về queue xử lý. Muốn retry trì hoãn, có thể thiết kế:
+A dead-letter queue does not automatically wait 5 seconds and return messages to the processing queue. To implement delayed retries, you can design:
 
-1. Consumer phân loại lỗi tạm thời, đưa message vào retry queue có TTL thích hợp.
-2. Retry queue hết hạn → dead-letter trở lại exchange/queue xử lý.
-3. Ứng dụng đếm số lần thử, gắn ID ổn định, giới hạn retry và đưa lỗi vĩnh viễn về DLQ điều tra.
+1. The consumer classifies transient errors and sends the message into a retry queue with an appropriate TTL.
+2. The retry queue expires → dead-letters back to the processing exchange/queue.
+3. The application counts attempts, attaches a stable ID, caps retries, and sends permanent failures to a DLQ for investigation.
 
-Lưu ý nguy cơ **vòng lặp dead-letter** nếu routing giữa retry queue và source queue không có cơ chế dừng. Nguy cơ mất/thứ tự xử lý thay đổi cũng phải được cân nhắc.
+Be mindful of **dead-letter loop** risks if routing between the retry queue and source queue lacks a stopping mechanism. Risks of data loss or altered processing order must also be considered.
 
-## 9. Quorum queue và giới hạn số lần giao lại
+## 9. Quorum Queues and Redelivery Limits
 
-Với workload quan trọng cần replication/HA, quorum queue hỗ trợ cơ chế giới hạn số lần một message bị giao lại trước khi được coi là poison message:
+For critical workloads requiring replication/HA, quorum queues support limiting how many times a message can be redelivered before being treated as a poison message:
 
 ```java
 Map<String, Object> args = new HashMap<>();
 args.put("x-queue-type", "quorum");
 
-// Có thể quản lý delivery-limit qua policy trong môi trường phù hợp.
+// delivery-limit can be managed via policy in appropriate environments.
 channel.queueDeclare(
         "orders.quorum.q", true, false, false, args);
 ```
 
-Một message liên tục bị consumer NACK/requeue hoặc consumer chết trước ACK có thể tăng số lần redelivery. Khi vượt **delivery limit** của quorum queue, RabbitMQ có thể loại/dead-letter message thay vì để một message lỗi làm tắc nghẽn vô hạn. Giá trị mặc định và cách cấu hình thay đổi theo phiên bản, vì vậy phải kiểm tra cấu hình **broker đang dùng**, không dùng một con số mặc định chung cho mọi hệ thống.
+A message repeatedly NACKed/requeued by consumers or dropped when consumers die before ACK can increment the redelivery count. When a quorum queue's **delivery limit** is exceeded, RabbitMQ can drop/dead-letter the message instead of letting a failing message block processing indefinitely. Default values and configuration details vary by version, so check the configuration of the **broker you are using** rather than assuming one universal default across all systems.
 
-Hãy tách hai chính sách:
+Separate two policies:
 
-- **Lỗi nghiệp vụ tạm thời:** retry có backoff và số lần thử được ứng dụng quản lý.
-- **Delivery limit ở broker:** một hàng rào để giảm vòng lặp giao lại không kiểm soát, không thay thế phân loại lỗi và chiến lược retry nghiệp vụ.
+- **Transient business errors:** retry with backoff and attempt counts managed by the application.
+- **Broker-level delivery limit:** a guardrail to curb uncontrolled redelivery loops, not a replacement for error classification and business retry strategy.
 
-Trong một số cấu hình quorum queue, khi delivery limit bị vượt và nhiều message chưa ACK cùng chịu ảnh hưởng, có thể có nhiều message bị loại/dead-letter. Điều chỉnh prefetch và số lượng delivery đang xử lý sao cho phù hợp.
+In some quorum queue configurations, when the delivery limit is exceeded and multiple unacked messages are affected together, multiple messages may be dropped/dead-lettered. Tune prefetch and the number of in-flight deliveries appropriately.
 
-## 10. Queue có thể bị xóa khi không còn được dùng
+## 10. Queues Can Be Deleted When No Longer Used
 
-Các tham số vòng đời queue khác với thời hạn của từng message.
+Queue lifecycle parameters differ from per-message expiration.
 
-### 10.1 Auto-delete
+### 10.1 Auto-Delete
 
-Queue khai báo `autoDelete=true` được thiết kế để tự xóa khi consumer cuối cùng hủy đăng ký **sau khi queue đã từng có consumer**. Nó phù hợp cho subscription tạm thời, nhưng không phù hợp nếu cần giữ backlog trong thời gian không có consumer.
+A queue declared with `autoDelete=true` is designed to delete itself when its last consumer unsubscribes **after the queue has had at least one consumer**. It fits temporary subscriptions, but is unsuitable if you need to retain a backlog while no consumers are connected.
 
 ### 10.2 Exclusive
 
-Queue `exclusive=true` chỉ dành cho connection khai báo nó; thường bị xóa khi connection đó kết thúc. Hữu ích cho reply queues/subscription tạm thời, nhưng không dùng như nơi lưu công việc quan trọng dài hạn.
+An `exclusive=true` queue belongs exclusively to the connection that declared it; it is typically deleted when that connection closes or drops. Useful for temporary reply queues/subscriptions, not for long-term storage of critical work.
 
-### 10.3 Queue expiration
+### 10.3 Queue Expiration
 
-`x-expires` hoặc policy `expires` đặt thời hạn **queue không được sử dụng**. Trong RabbitMQ, việc “được sử dụng” liên quan đến hoạt động như consumer đang subscribe, khai báo lại và thao tác `basic.get`; queue không được dùng đủ lâu có thể bị xóa cùng dữ liệu đang chứa. Việc xóa có thể xảy ra sau ngưỡng thời gian do hoạt động kiểm tra định kỳ.
+`x-expires` or policy `expires` sets an **unused queue** expiration time. In RabbitMQ, "being used" involves activities like active consumer subscriptions, redeclarations, and `basic.get` operations; a queue left unused long enough can be deleted along with its stored data. Deletion may occur slightly after the threshold due to periodic checks.
 
-**Cảnh báo:** queue expires khác hoàn toàn `x-message-ttl`; muốn giới hạn độ tuổi từng message, cấu hình **message TTL**, không cấu hình queue expiration.
+**Warning:** queue expiration is completely different from `x-message-ttl`; to limit individual message age, configure **message TTL**, not queue expiration.
 
-### 10.4 Purge và delete là thao tác quản trị
+### 10.4 Purge and Delete Are Administrative Operations
 
-- `queue.purge`: xóa **message Ready** khỏi queue, không trực tiếp thu hồi các delivery đang Unacked ở consumer.
-- `queue.delete`: xóa **toàn bộ queue** cùng các message thuộc queue theo trạng thái và ngữ nghĩa server; có thể chấm dứt consumer.
-- Không dùng purge/delete để thử nghiệm trên queue production hoặc queue đang có message thật.
-- Xóa queue hay purge không phải một yêu cầu RabbitMQ “gửi mọi message sang dead-letter queue”.
+- `queue.purge`: deletes **Ready messages** from the queue; does not directly revoke deliveries currently Unacked at consumers.
+- `queue.delete`: deletes **the entire queue** along with its messages according to server state and semantics; can terminate consumers.
+- Do not use purge/delete for testing on production queues or queues holding real messages.
+- Deleting or purging a queue is not a request to RabbitMQ to "send every message to the dead-letter queue."
 
-Nếu muốn làm sạch một queue lab, hãy xác nhận **tên queue, vhost và quyền sở hữu dữ liệu**; lưu lại bằng chứng trước khi thực hiện.
+If you want to clean up a lab queue, verify **queue name, vhost, and data ownership**; capture evidence before executing.
 
-## 11. Lab 1 — Gửi một message, giữ Unacked rồi ACK
+## 11. Lab 1 — Send a Message, Hold It Unacked, Then ACK
 
-Lab dưới đây giúp nhìn thấy vòng đời thực tế. Sử dụng **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`) với Java 17+, RabbitMQ đã chạy và Management Plugin đã bật.
+The lab below lets you observe the actual lifecycle. Use **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`) with Java 17+, a running RabbitMQ instance, and the Management Plugin enabled.
 
-Giả định: broker ở `127.0.0.1:5672`, Management UI ở `http://127.0.0.1:15672`, vhost `/`. Với Docker hoặc máy chủ từ xa, cấu hình host/user/password theo môi trường của bạn. Tránh dùng `guest` ngoài loopback do giới hạn bảo mật mặc định.
+Assumptions: broker at `127.0.0.1:5672`, Management UI at `http://127.0.0.1:15672`, vhost `/`. For Docker or remote hosts, configure host/user/password for your environment. Avoid using `guest` outside loopback due to default security restrictions.
 
-### 11.1 Mô hình bài lab
+### 11.1 Lab Model
 
 ```text
 Java send → default exchange ("") → lab.queue.lifecycle.q
                                           │
-                      GET với autoAck=false
+                      GET with autoAck=false
                                           │
-                              Java receive đang chờ Enter
+                              Java receive waiting for Enter
                                           │
                                   basicAck(tag, false)
 ```
 
-Queue `lab.queue.lifecycle.q` là **queue riêng cho bài lab**. Không dùng chung queue của hệ thống thật.
+Queue `lab.queue.lifecycle.q` is a **dedicated queue for the lab**. Do not share queues with a real system.
 
 ### 11.2 Maven `pom.xml`
 
@@ -473,9 +473,9 @@ Queue `lab.queue.lifecycle.q` là **queue riêng cho bài lab**. Không dùng ch
 </project>
 ```
 
-Dùng phiên bản dependency/phần mềm phù hợp với dự án thực tế; ví dụ chỉ minh họa các phương thức RabbitMQ Java Client 5.x.
+Use dependency/software versions appropriate for your real project; the example only illustrates RabbitMQ Java Client 5.x methods.
 
-### 11.3 Mã `src/main/java/demo/QueueLifecycleLab.java`
+### 11.3 Code `src/main/java/demo/QueueLifecycleLab.java`
 
 ```java
 package demo;
@@ -514,7 +514,7 @@ public class QueueLifecycleLab {
 
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
-            // Durable queue, không exclusive, không auto-delete.
+            // Durable queue, non-exclusive, non-auto-delete.
             channel.queueDeclare(QUEUE, true, false, false, null);
 
             if ("send".equals(args[0])) {
@@ -562,42 +562,42 @@ public class QueueLifecycleLab {
 }
 ```
 
-**Vì sao dùng `basicGet`?** Chương trình cố ý nhận đúng một message và giữ connection/channel mở khi chờ Enter để bạn quan sát `Unacked=1`. Production nên dùng `basicConsume`, Spring `@RabbitListener` và manual acknowledgement/framework policy tương ứng khi cần xử lý liên tục.
+**Why use `basicGet`?** The program intentionally receives exactly one message and holds the connection/channel open while waiting for Enter so you can observe `Unacked=1`. Production systems should use `basicConsume`, Spring `@RabbitListener`, and appropriate manual acknowledgement/framework policies for continuous processing.
 
-### 11.4 Chạy từng bước
+### 11.4 Step-by-Step Execution
 
-1. Đảm bảo queue lab trống và không có consumer khác; không purge nếu không chắc dữ liệu.
-2. Từ thư mục chứa `pom.xml`, chạy mode gửi:
+1. Ensure the lab queue is empty and has no other consumers; do not purge unless you are sure about the data.
+2. From the directory containing `pom.xml`, run send mode:
 
    ```bash
    mvn -q compile exec:java -Dexec.mainClass=demo.QueueLifecycleLab -Dexec.args=send
    ```
 
-3. Mở Management UI → **Queues and Streams** → `lab.queue.lifecycle.q`; quan sát `Ready=1, Unacked=0, Total=1`.
-4. Chạy mode nhận ở terminal khác:
+3. Open Management UI → **Queues and Streams** → `lab.queue.lifecycle.q`; observe `Ready=1, Unacked=0, Total=1`.
+4. Run receive mode in another terminal:
 
    ```bash
    mvn -q compile exec:java -Dexec.mainClass=demo.QueueLifecycleLab -Dexec.args=receive
    ```
 
-5. **Chưa nhấn Enter.** Refresh queue: `Ready=0, Unacked=1, Total=1`.
-6. Quay lại terminal và nhấn Enter. Sau một nhịp cập nhật, queue về `Ready=0, Unacked=0, Total=0`.
+5. **Do not press Enter yet.** Refresh the queue: `Ready=0, Unacked=1, Total=1`.
+6. Return to the terminal and press Enter. After a stats refresh interval, the queue returns to `Ready=0, Unacked=0, Total=0`.
 
-Windows PowerShell nên quote các thuộc tính Maven như:
+In Windows PowerShell, quote Maven properties such as:
 
 ```powershell
 mvn -q compile exec:java "-Dexec.mainClass=demo.QueueLifecycleLab" "-Dexec.args=send"
 mvn -q compile exec:java "-Dexec.mainClass=demo.QueueLifecycleLab" "-Dexec.args=receive"
 ```
 
-**Thử redelivery (tùy chọn):** gửi message mới, chạy `receive` rồi **đóng process trước khi Enter**. Khi connection kết thúc và broker xử lý delivery chưa ACK, message có thể trở lại `Ready`. Chạy `receive` thêm lần nữa, quan sát `Redelivered: true` trong tình huống thường gặp. Hoàn tất ACK để trả queue về rỗng.
+**Try redelivery (optional):** send a new message, run `receive`, then **terminate the process before pressing Enter**. Once the connection closes and the broker handles the unacked delivery, the message can return to `Ready`. Run `receive` again and observe `Redelivered: true` in typical cases. Complete the ACK to return the queue to empty.
 
-## 12. Lab 2 — TTL và dead-letter một message
+## 12. Lab 2 — Message TTL and Dead-Lettering
 
-Dùng **queue lab riêng**, không chỉnh policy hay arguments của queue đang phục vụ ứng dụng thật. Ví dụ sau tạo một queue nguồn có TTL 5 giây và một DLQ:
+Use a **dedicated lab queue**; do not alter policies or arguments of queues serving a real application. The following example creates a source queue with a 5-second TTL and a DLQ:
 
 ```java
-// Đoạn mã bên trong một Channel đang mở.
+// Code snippet inside an open Channel.
 channel.exchangeDeclare(
         "lab.queue.dlx", BuiltinExchangeType.DIRECT, true);
 
@@ -627,85 +627,85 @@ channel.basicPublish(
 channel.waitForConfirmsOrDie(5000);
 ```
 
-Đoạn mã cần import `java.util.Map`, `java.util.HashMap`, `java.nio.charset.StandardCharsets`, `com.rabbitmq.client.AMQP` và `com.rabbitmq.client.BuiltinExchangeType`; nó minh họa thao tác trên channel, có thể đặt vào phương thức lab riêng trong dự án Java ở trên.
+This snippet requires importing `java.util.Map`, `java.util.HashMap`, `java.nio.charset.StandardCharsets`, `com.rabbitmq.client.AMQP`, and `com.rabbitmq.client.BuiltinExchangeType`; it illustrates channel operations and can be placed in a separate lab method in the Java project above.
 
-**Trình tự quan sát:**
+**Observation sequence:**
 
-1. Xác nhận cả `lab.queue.ttl.source.q` và `lab.queue.dead.q` trống, **chưa có consumer đọc source**.
-2. Gửi một message. Source queue có thể hiện `Ready=1`.
-3. Sau khi TTL và hoạt động xử lý expiry đã có hiệu lực, source queue giảm về 0.
-4. DLQ tăng lên một message nếu DLX được định tuyến thành công.
-5. Dùng UI Get messages trên DLQ để quan sát payload và headers như `x-death` nếu có.
+1. Verify both `lab.queue.ttl.source.q` and `lab.queue.dead.q` are empty, with **no consumers reading the source**.
+2. Send one message. The source queue should show `Ready=1`.
+3. Once the TTL and expiry processing take effect, the source queue drops to 0.
+4. The DLQ increases by one message if the DLX routed successfully.
+5. Use UI Get messages on the DLQ to inspect the payload and headers such as `x-death` if present.
 
-**Đừng coi “sau đúng 5.000 ms” là SLA xử lý:** RabbitMQ có thể xử lý expiry không đồng bộ, các message hết hạn ở phía sau message khác có thể không được dọn ngay theo cách bạn tưởng tượng. Kiểm chứng bằng state thực tế của source/DLQ.
+**Do not treat "after exactly 5,000 ms" as a processing SLA:** RabbitMQ may process expiration asynchronously, and expired messages behind other messages may not be cleaned up immediately in the way you might expect. Verify against the actual state of the source/DLQ.
 
-**Nếu trước đó queue nguồn đã tồn tại với arguments khác**, `queueDeclare` có thể thất bại và đóng channel. Dùng queue lab mới hoặc quản lý topology có chủ đích; không sửa khai báo queue production chỉ để chạy thử nghiệm.
+**If the source queue previously existed with different arguments**, `queueDeclare` can fail and close the channel. Use a fresh lab queue or manage topology intentionally; do not alter production queue declarations just to run an experiment.
 
-## 13. Quan sát qua CLI và Management HTTP API
+## 13. Observing via CLI and Management HTTP API
 
 ### 13.1 RabbitMQ CLI
 
-Trên node RabbitMQ:
+On the RabbitMQ node:
 
 ```bash
 rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged messages consumers durable
 ```
 
-Nếu chạy Docker container tên `rabbitmq-lab`:
+If running a Docker container named `rabbitmq-lab`:
 
 ```bash
 docker exec rabbitmq-lab rabbitmqctl list_queues -p / \
   name messages_ready messages_unacknowledged messages consumers durable
 ```
 
-Khi đang chờ Enter trong Lab 1:
+While waiting for Enter in Lab 1:
 
 ```text
 name                  messages_ready messages_unacknowledged messages consumers durable
 lab.queue.lifecycle.q 0              1                       1        0         true
 ```
 
-`consumers=0` vẫn hợp lý vì `basicGet` không đăng ký một consumer dài hạn. Nếu dùng `basicConsume` thì queue có thể hiển thị consumer subscription đang hoạt động.
+`consumers=0` still makes sense because `basicGet` does not register a long-lived consumer. If using `basicConsume`, the queue can show active consumer subscriptions.
 
 ### 13.2 HTTP API
 
-Vhost `/` trong URL phải được encode thành `%2F`. Dùng tài khoản đã được cấp quyền truy cập Management HTTP API:
+The vhost `/` in the URL must be encoded as `%2F`. Use an account granted permission to access the Management HTTP API:
 
 ```bash
 curl --user lab-admin \
   "http://127.0.0.1:15672/api/queues/%2F/lab.queue.lifecycle.q"
 ```
 
-Đọc các trường `messages`, `messages_ready`, `messages_unacknowledged`, `consumers` và `arguments`. Đây là snapshot; đồng bộ số liệu phụ thuộc nhịp thu thập thống kê. Nếu user không có quyền hoặc password sai, response `401`/`403` không nói queue bị xóa.
+Read the fields `messages`, `messages_ready`, `messages_unacknowledged`, `consumers`, and `arguments`. This is a snapshot; metric synchronization depends on the stats collection interval. If the user lacks permissions or the password is wrong, a `401`/`403` response does not mean the queue was deleted.
 
-Các khu vực Management UI hữu ích:
+Useful Management UI sections:
 
-| Trang | Cần quan sát |
+| Page | What to Observe |
 |---|---|
-| **Queues and Streams** → queue cụ thể | Ready, Unacked, Total, consumer count, queue type, arguments/policy, trạng thái và rates. |
-| **Exchanges** | Đường đi tới DLX, exchange source và bindings. |
-| **Connections / Channels** | Kết nối/consumer đang hoạt động, xác định channel khi có nhiều Unacked. |
-| **Overview / Nodes** | Memory/disk alarms, trạng thái node và thông tin cluster. |
+| **Queues and Streams** → specific queue | Ready, Unacked, Total, consumer count, queue type, arguments/policy, status, and rates. |
+| **Exchanges** | Paths to DLX, source exchanges, and bindings. |
+| **Connections / Channels** | Active connections/consumers; identify channels when there are many Unacked messages. |
+| **Overview / Nodes** | Memory/disk alarms, node status, and cluster information. |
 
-### 13.3 Khi các con số không khớp kỳ vọng
+### 13.3 When Numbers Do Not Match Expectations
 
-| Triệu chứng | Khả năng | Bước kiểm tra |
+| Symptom | Possibility | Verification Step |
 |---|---|---|
-| Ready về 0 rất nhanh sau publish | Có consumer nhận/ACK, hoặc TTL/limit làm message biến mất. | Xem Unacked, DLQ, consumers, TTL/overflow policies. |
-| Total vẫn 1 dù consumer đã in “Received” | Consumer chưa ACK, ACK lỗi hoặc UI cập nhật chậm. | Xem `messages_unacknowledged` và channel/connection. |
-| Message bị giao lại sau restart consumer | Delivery cũ chưa ACK khi connection/channel mất. | Xem cờ redelivered, logs và triển khai idempotency. |
-| Message hết TTL không thấy trong DLQ | Không có DLX, binding sai, chính sách dead-letter chưa được áp hoặc chuyển tiếp thất bại. | Kiểm tra x-dead-letter-* / policy, exchange, routing key, logs. |
-| Queue trống dù vừa publish | Publisher publish tới exchange/routing key khác, không có binding hoặc queue đã bị xóa. | Kiểm tra vhost/exchange/binding, publisher confirms và returns. |
-| Queue không hết hạn như tưởng | Nhầm `x-expires` với `x-message-ttl`, hoặc queue vẫn được sử dụng. | Xem arguments/policy và thời điểm hoạt động của queue. |
-| Xóa queue mà message không vào DLQ | Xóa queue không phải dead-letter từng message. | Dùng reject/TTL/giới hạn nếu muốn luồng dead-letter có chủ đích. |
-| Broker báo disk/memory alarm | Backlog vượt khả năng lưu trữ, nhiều queue/replica, consumers chậm. | Xem alarms, rates, disk free, queue depth và chính sách giới hạn tải. |
+| Ready drops to 0 very quickly after publish | A consumer received/ACKed it, or TTL/limit removed the message. | Check Unacked, DLQ, consumers, TTL/overflow policies. |
+| Total stays 1 even though consumer printed "Received" | Consumer has not ACKed, ACK failed, or UI updated slowly. | Check `messages_unacknowledged` and channel/connection. |
+| Message redelivered after consumer restart | Old delivery was not ACKed when connection/channel dropped. | Check the redelivered flag, logs, and implement idempotency. |
+| Expired TTL message not seen in DLQ | No DLX, wrong binding, dead-letter policy not applied, or forwarding failed. | Check `x-dead-letter-*` / policy, exchange, routing key, logs. |
+| Queue empty right after publish | Publisher published to a different exchange/routing key, no binding existed, or queue was deleted. | Check vhost/exchange/binding, publisher confirms, and returns. |
+| Queue did not expire as expected | Confused `x-expires` with `x-message-ttl`, or queue is still being used. | Check arguments/policy and timestamps of queue activity. |
+| Deleted queue and messages did not enter DLQ | Deleting a queue does not dead-letter individual messages. | Use reject/TTL/limits if intentional dead-lettering is desired. |
+| Broker reports disk/memory alarm | Backlog exceeded storage capacity, many queues/replicas, slow consumers. | Check alarms, rates, disk free, queue depth, and load-limiting policies. |
 
-## 14. Kết nối với Spring AMQP
+## 14. Connecting with Spring AMQP
 
-Trong Spring Boot, `RabbitTemplate` là publisher và `@RabbitListener` thường được container quản lý để nhận message. Những trạng thái Ready/Unacked/ACK vẫn thuộc RabbitMQ; Spring chỉ giúp điều phối kết nối, mapping payload và lifecycle.
+In Spring Boot, `RabbitTemplate` is the publisher and `@RabbitListener` is typically managed by a container to receive messages. Ready/Unacked/ACK states still belong to RabbitMQ; Spring only orchestrates connections, payload mapping, and lifecycle.
 
-### 14.1 Khai báo queue và DLX
+### 14.1 Declaring a Queue and DLX
 
 ```java
 import org.springframework.amqp.core.*;
@@ -743,9 +743,9 @@ public class QueueTopologyConfig {
 }
 ```
 
-Ví dụ dùng RabbitMQ policy thay thế arguments cứng trong hệ thống thực khi cần điều chỉnh TTL/DLX; nên xác định rõ thành phần nào chịu trách nhiệm khai báo topology để tránh xung đột thuộc tính queue.
+Use RabbitMQ policies instead of hardcoded arguments in real systems when you need to tune TTL/DLX; clearly define which component owns topology declaration to avoid queue attribute conflicts.
 
-### 14.2 Listener và ACK
+### 14.2 Listener and ACK
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -756,107 +756,106 @@ public class OrderQueueConsumer {
 
     @RabbitListener(queues = "lab.spring.processing.q")
     public void handle(String payload) {
-        // Parse và validate message; xử lý idempotent.
-        // Commit nghiệp vụ thành công rồi mới để listener hoàn tất.
+        // Parse and validate message; handle idempotently.
+        // Commit business work successfully before letting listener complete.
         System.out.println("Handled: " + payload);
     }
 }
 ```
 
-Với acknowledge mode `AUTO` phổ biến của listener container, Spring ACK sau khi listener hoàn tất thành công. Nếu listener ném exception, việc requeue/reject phụ thuộc retry advice, error handler và cấu hình container. Với `MANUAL`, ứng dụng gửi ACK/NACK đúng channel và delivery tag.
+With the listener container's common `AUTO` acknowledge mode, Spring ACKs after the listener completes successfully. If the listener throws an exception, requeue/reject behavior depends on retry advice, error handlers, and container configuration. With `MANUAL`, the application sends ACK/NACK on the right channel and delivery tag.
 
-**Không mặc định mọi exception sẽ đi DLQ:** nếu container mặc định requeue message lỗi liên tục, poison message có thể tạo vòng lặp. Cấu hình error handling, retry backoff, DLX và giới hạn tải theo bài toán thật.
+**Do not assume every exception goes to the DLQ:** if the container defaults to requeueing failing messages repeatedly, a poison message can cause a tight loop. Configure error handling, retry backoff, DLX, and load limits according to the real problem.
 
-### 14.3 Khi cần giảm Unacked hoặc tăng throughput
+### 14.3 When You Need to Reduce Unacked or Increase Throughput
 
-- Giới hạn `prefetch` theo khả năng xử lý, tránh quá nhiều message in-flight.
-- Chọn concurrency của listener container dựa trên tốc độ xử lý và thứ tự cần thiết.
-- Đo `messages_ready`/`messages_unacknowledged`, publish/ack rates và thời gian xử lý.
-- Tránh tối ưu bằng cách bật autoAck cho message nghiệp vụ quan trọng chỉ để làm giảm Unacked.
-- Nếu cần HA, cân nhắc quorum queue với đủ replica và capacity; vẫn phải có consumer idempotent.
+- Cap `prefetch` according to processing capacity to avoid too many in-flight messages.
+- Choose listener container concurrency based on processing speed and required ordering.
+- Measure `messages_ready`/`messages_unacknowledged`, publish/ack rates, and processing duration.
+- Avoid optimizing by enabling autoAck for critical business messages just to lower Unacked.
+- If HA is needed, consider quorum queues with sufficient replicas and capacity; consumers must still be idempotent.
 
-## 15. Quyết định retention và độ tin cậy trong hệ thống thật
+## 15. Retention and Reliability Decisions in Real Systems
 
-**Ví dụ:** dịch vụ Order phát message vào queue Payment. Consumer Payment gọi dịch vụ thanh toán bên ngoài. Có lúc downstream chậm hoặc ngừng hoạt động trong một giờ.
+**Example:** the Order service publishes messages into the Payment queue. The Payment consumer calls an external payment service. Occasionally downstream is slow or down for an hour.
 
-Nếu không có chính sách, backlog Ready có thể tăng, broker thiếu disk, publisher bị chặn bởi alarm, rồi nhiều dịch vụ cùng chịu ảnh hưởng. Giải pháp cần quyết định theo yêu cầu nghiệp vụ:
+Without policies, the Ready backlog can grow, the broker can run out of disk, publishers can get blocked by alarms, and multiple services can suffer cascading impact. Solutions must be decided based on business requirements:
 
-| Câu hỏi | Quyết định ví dụ | Trade-off |
+| Question | Example Decision | Trade-off |
 |---|---|---|
-| Message tối đa được chờ bao lâu? | TTL theo SLA, hoặc không đặt TTL cho tác vụ không được phép mất | TTL bảo vệ backlog nhưng có thể loại message chưa xử lý. |
-| Queue đầy thì ưu tiên cũ hay mới? | Với giao dịch quan trọng, tránh mặc định `drop-head`; xem `reject-publish` | Cần flow control ở publisher/outbox. |
-| Cần chịu mất một node không? | Quorum queue với replication phù hợp | Tốn I/O, dung lượng và cần quorum. |
-| Consumer lỗi tạm thời thì sao? | Retry có backoff và số lần thử tối đa | Tăng độ trễ, cần quản lý retry/DLX. |
-| Message lỗi vĩnh viễn thì sao? | DLQ/quarantine cùng cảnh báo và quy trình replay | Cần bảo mật/retention và xử lý vận hành. |
-| Publisher mất connection trước confirm? | Retry có kiểm soát, giữ nguyên eventId, consumer idempotent | Có thể duplicate delivery. |
-| Khi nào consumer ACK? | Sau khi commit nghiệp vụ | Có thể redeliver nếu ACK thất lạc. |
-| Quan sát điều gì? | Ready, Unacked, age, redeliveries, DLQ depth, alarms | Cần dashboard và threshold phù hợp. |
+| How long may a message wait at most? | TTL per SLA, or no TTL for tasks that must not be dropped | TTL protects backlog size but can remove unprocessed messages. |
+| When the queue is full, favor old or new? | For critical transactions, avoid default `drop-head`; consider `reject-publish` | Requires flow control in the publisher/outbox. |
+| Need to survive losing one node? | Quorum queue with suitable replication | Costs I/O, storage, and requires quorum. |
+| What if the consumer has transient errors? | Retry with backoff and max attempts | Increases latency; requires retry/DLX management. |
+| What if a message fails permanently? | DLQ/quarantine with alerts and replay procedures | Requires security/retention and operational handling. |
+| Publisher loses connection before confirm? | Controlled retry, preserving `eventId`, idempotent consumer | Can produce duplicate deliveries. |
+| When does the consumer ACK? | After committing business work | Can cause redelivery if ACK is lost. |
+| What to observe? | Ready, Unacked, age, redeliveries, DLQ depth, alarms | Requires dashboards and appropriate thresholds. |
 
-**Giới hạn tải** không chỉ là `x-max-length`. Quản lý cả tốc độ publisher, concurrency consumer, prefetch, độ trễ xử lý, disk/memory alarm, quota của vhost/người dùng và khả năng phục hồi sau sự cố.
+**Load limiting** is not just `x-max-length`. Also manage publisher rate, consumer concurrency, prefetch, processing latency, disk/memory alarms, vhost/user quotas, and post-incident recovery capability.
 
-### 15.1 Đừng sử dụng queue như kho lưu trữ dữ liệu lâu dài vô hạn
+### 15.1 Do Not Use a Queue as an Unbounded Long-Term Data Store
 
-Queue phục vụ giao công việc và buffer giữa các thành phần. Muốn lưu toàn bộ lịch sử sự kiện hoặc đọc lại từ offset, cân nhắc các giải pháp log/stream hoặc lưu dữ liệu trong hệ thống chuyên dụng theo nhu cầu. Xóa do TTL/overflow, ACK và queue lifecycle là đặc điểm cốt lõi của queue, không phù hợp nếu yêu cầu retention vĩnh viễn mà không có hệ thống lưu trữ khác.
+Queues serve for task distribution and buffering between components. If you need to store full event history or replay from an offset, consider log/stream solutions or storing data in a dedicated system as needed. Removal via TTL/overflow, ACK, and queue lifecycle are core properties of queues and are unsuitable if permanent retention is required without another storage system.
 
-### 15.2 Bảo mật và vận hành
+### 15.2 Security and Operations
 
-- Cấp quyền `configure`/`write`/`read` theo vhost và theo vai trò, không sử dụng tài khoản admin chung cho mọi service.
-- Dùng TLS cho AMQP khi kết nối từ xa; bảo vệ Management UI và HTTP API.
-- Không đưa dữ liệu nhạy cảm không cần thiết vào message body hay headers vì DLQ, log và màn hình quản trị có thể hiển thị payload.
-- Thiết lập retention và quyền truy cập riêng cho DLQ; tránh để dữ liệu lỗi tích lũy không có người xử lý.
-- Theo dõi node/cluster, quorum status, resource alarms và backup/restore theo RPO/RTO của hệ thống.
+- Grant `configure`/`write`/`read` permissions per vhost and per role; do not share a single admin account across all services.
+- Use TLS for AMQP over remote connections; protect the Management UI and HTTP API.
+- Do not include unnecessary sensitive data in message bodies or headers because DLQs, logs, and management screens may expose payloads.
+- Establish separate retention and access controls for DLQs; avoid letting failed data accumulate unmonitored.
+- Monitor nodes/cluster, quorum status, resource alarms, and backup/restore according to the system's RPO/RTO.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách đúng |
+| Mistake | Why It Is Dangerous | Correct Approach |
 |---|---|---|
-| “Durable queue là đủ, mọi message đều không mất” | Queue tồn tại không chứng minh persistent message và confirm thành công. | Thiết kế durability + persistence + confirms + giám sát theo queue type. |
-| “Message nằm hoàn toàn trong RAM” | Đơn giản hóa sai cơ chế storage, khó dự đoán disk pressure. | Hiểu semantics queue type và theo dõi RAM/disk, paging, backlog. |
-| “Total luôn tăng sau mỗi publish” | ACK, TTL và nhiều consumer có thể làm tổng giảm ngay. | Phân biệt backlog và publish rate. |
-| “Unacked nghĩa broker đã mất message” | Broker còn theo dõi delivery chưa ACK. | Quan sát channel, chờ ACK hoặc redelivery sau lỗi. |
-| “ACK trước rồi xử lý sau cho nhanh” | Có thể mất công việc khi ứng dụng lỗi. | ACK sau nghiệp vụ thành công và có idempotency. |
-| “Requeue=true vô hạn cho mọi lỗi” | Poison message nóng CPU, không có thời gian chờ. | Phân loại lỗi, retry có backoff/giới hạn, DLQ. |
-| “NACK false chắc chắn nằm trong DLQ” | Thiếu DLX/binding hoặc chuyển tiếp thất bại có thể làm message mất. | Kiểm tra routing/độ tin cậy dead-letter và monitor DLQ. |
-| “TTL là scheduler chính xác” | Expiry có thể xử lý trễ hoặc theo thứ tự queue. | Dùng cơ chế delay/retry phù hợp, không cam kết chính xác mili giây. |
-| “Xóa queue sẽ chuyển hết dữ liệu sang DLQ” | Purge/delete không phải các trigger dead-letter thông thường. | Xử lý dữ liệu theo quy trình trước khi xóa queue. |
-| “Có cluster thì tất cả queue đã replicated” | Queue type và replication thực tế mới quyết định HA. | Chọn quorum queue và kiểm tra leader/replicas/quorum. |
-| “Max-length=100 nghĩa Total không vượt 100” | Unacked có thể nằm ngoài phép đếm Ready limit. | Phân biệt ready backlog, in-flight và từng loại limit. |
-| “Publisher được confirm nghĩa consumer đã xử lý” | Confirm thuộc phía publish, không phải consumer ACK. | Theo dõi cả publisher confirms, returns và consumer processing. |
+| "Durable queue is enough; no message will be lost" | Queue survival does not prove persistent messages and successful confirms. | Design durability + persistence + confirms + monitoring per queue type. |
+| "Messages stay completely in RAM" | Incorrectly simplifies storage mechanics, making disk pressure hard to predict. | Understand queue type semantics and monitor RAM/disk, paging, and backlog. |
+| "Total always increases after every publish" | ACK, TTL, and multiple consumers can reduce Total immediately. | Distinguish backlog from publish rate. |
+| "Unacked means the broker lost the message" | The broker is still tracking the unacknowledged delivery. | Inspect the channel; wait for ACK or redelivery on failure. |
+| "ACK first and process later for speed" | Work can be lost if the application crashes. | ACK after business logic succeeds, with idempotency. |
+| "Infinite `requeue=true` for all errors" | Poison messages burn CPU with no wait time. | Classify errors; use retry with backoff/limits and DLQ. |
+| "NACK false definitely lands in the DLQ" | Missing DLX/binding or failed forwarding can lose messages. | Verify dead-letter routing/reliability and monitor the DLQ. |
+| "TTL is an exact scheduler" | Expiry may be processed late or constrained by queue order. | Use proper delay/retry mechanisms without millisecond guarantees. |
+| "Deleting a queue moves all data to the DLQ" | Purge/delete are not normal dead-letter triggers. | Drain/process data procedurally before deleting a queue. |
+| "Having a cluster means all queues are replicated" | Queue type and actual replication determine HA. | Choose quorum queues and inspect leader/replicas/quorum. |
+| "Max-length=100 means Total never exceeds 100" | Unacked messages can sit outside the Ready limit count. | Distinguish ready backlog, in-flight deliveries, and limit types. |
+| "Publisher confirm means the consumer processed it" | Confirm belongs to the publish phase, not consumer ACK. | Monitor publisher confirms, returns, and consumer processing together. |
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-1. Exchange route một message vào queue nhưng chưa có consumer. Message thường đang ở trạng thái gì?
-2. Message đã giao cho consumer với `autoAck=false`, chưa ACK. `Ready`, `Unacked` và `Total` thay đổi thế nào?
-3. Nếu consumer commit DB nhưng connection mất trước ACK, RabbitMQ có thể làm gì? Ứng dụng cần giải pháp nào?
-4. `durable=true` của queue và `deliveryMode=2` của message khác nhau ở điểm nào?
-5. RabbitMQ cluster có ba node, dùng một classic queue không replication. Có thể mặc định chịu lỗi một node không?
-6. Vì sao `x-message-ttl` không giống `x-expires`?
-7. Consumer reject một message với `requeue=false` khi queue chưa có DLX: message sẽ tự đến DLQ không?
-8. Với `x-max-length=3`, `drop-head`, không có consumer, gửi M1..M4 sẽ thường giữ message nào?
-9. Nếu chọn `reject-publish` cho queue đầy, publisher cần theo dõi cơ chế nào?
-10. Purge có loại các delivery đang Unacked hay không? Xóa queue có giống purge không?
-11. Message persistent đã publish nhưng publisher chưa nhận confirm khi mất connection: có được kết luận message chưa tới broker không?
-12. Quorum queue có delivery limit giải quyết tình huống gì? Có thay được retry nghiệp vụ không?
-13. Vì sao TTL hết hạn không bảo đảm message xuất hiện ngay trong DLQ tại đúng thời điểm đã đặt?
-14. Khi listener Spring AMQP ném exception, message chắc chắn bị loại khỏi queue không?
-15. Để quyết định retention cho đơn hàng quan trọng, những chỉ số/tình huống nào cần theo dõi?
+1. An exchange routes a message into a queue, but there is no consumer yet. What state is the message typically in?
+2. A message is delivered to a consumer with `autoAck=false`, not yet ACKed. How do `Ready`, `Unacked`, and `Total` change?
+3. If a consumer commits to the DB but loses connection before ACK, what can RabbitMQ do? What solution does the application need?
+4. How do `durable=true` on a queue and `deliveryMode=2` on a message differ?
+5. A three-node RabbitMQ cluster uses a non-replicated classic queue. Can it tolerate losing one node by default?
+6. Why is `x-message-ttl` not the same as `x-expires`?
+7. A consumer rejects a message with `requeue=false` when the queue has no DLX: will the message automatically reach a DLQ?
+8. With `x-max-length=3`, `drop-head`, and no consumer, sending M1..M4 typically retains which messages?
+9. If you choose `reject-publish` for a full queue, which mechanism must the publisher monitor?
+10. Does purge remove deliveries currently Unacked? Is deleting a queue the same as purging?
+11. A persistent message is published, but the publisher has not received a confirm when the connection drops: can you conclude the message never reached the broker?
+12. What situation does a quorum queue's delivery limit address? Does it replace business retries?
+13. Why does TTL expiration not guarantee a message appears in the DLQ at the exact configured time?
+14. When a Spring AMQP listener throws an exception, is the message guaranteed to be removed from the queue?
+15. To decide retention for critical orders, which metrics/scenarios should be monitored?
 
-**Gợi ý đáp án:** (1) Ready. (2) Ready giảm một, Unacked tăng một, Total thường giữ nguyên. (3) Requeue/redeliver; idempotency theo eventId. (4) Một cái về định nghĩa queue, một cái về độ bền message. (5) Không; phải xét queue type/replication. (6) Một cái là TTL message, một cái là thời gian queue không được sử dụng. (7) Không. (8) M2, M3, M4 trong ví dụ đơn giản. (9) Publisher confirms và trạng thái từ chối. (10) Purge chủ yếu xóa Ready; delete xóa cả queue. (11) Không, kết quả chưa biết. (12) Chặn poison/redelivery vô hạn, không thay retry có backoff. (13) Xử lý expiry không nhất thiết đồng bộ/chính xác từng mili giây. (14) Tùy acknowledge mode/error handler/requeue policy. (15) Backlog, age, Ready/Unacked, rate, TTL/limits/DLX, alarms, SLA và HA.
+**Suggested answers:** (1) Ready. (2) Ready decreases by one, Unacked increases by one, Total generally remains unchanged. (3) Requeue/redeliver; idempotency via `eventId`. (4) One concerns the queue definition, the other message persistence. (5) No; you must consider queue type/replication. (6) One is message TTL, the other is queue unused expiration time. (7) No. (8) M2, M3, M4 in the simple example. (9) Publisher confirms and rejection status. (10) Purge mainly removes Ready messages; delete removes the entire queue. (11) No, the outcome is unknown. (12) Prevents poison/infinite redeliveries; does not replace backoff retries. (13) Expiry processing is not necessarily synchronous or accurate to the millisecond. (14) Depends on acknowledge mode/error handler/requeue policy. (15) Backlog, age, Ready/Unacked, rates, TTL/limits/DLX, alarms, SLA, and HA.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-Các tài liệu chính thức để đào sâu cơ chế lưu giữ và loại message:
+Official documentation to explore storage and message removal mechanisms further:
 
-- [RabbitMQ Queues](https://www.rabbitmq.com/docs/queues) — queue lifecycle, durable, auto-delete, exclusive và thuộc tính queue.
-- [RabbitMQ Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl) — TTL theo message/queue và thời hạn queue.
-- [RabbitMQ Queue Length Limits](https://www.rabbitmq.com/docs/maxlength) — giới hạn queue và overflow.
-- [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — nguyên nhân, cấu hình và cách đọc dead-letter metadata.
-- [RabbitMQ Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — ACK/NACK, publisher confirms và redelivery.
-- [RabbitMQ Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — replication, delivery limit và dead-lettering.
-- [RabbitMQ Reliability Guide](https://www.rabbitmq.com/docs/reliability) — các tình huống lỗi và bảo đảm giao nhận.
+- [RabbitMQ Queues](https://www.rabbitmq.com/docs/queues) — queue lifecycle, durable, auto-delete, exclusive, and queue properties.
+- [RabbitMQ Time-To-Live and Expiration](https://www.rabbitmq.com/docs/ttl) — per-message/per-queue TTL and queue expiration.
+- [RabbitMQ Queue Length Limits](https://www.rabbitmq.com/docs/maxlength) — queue limits and overflow.
+- [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — dead-letter causes, configuration, and reading dead-letter metadata.
+- [RabbitMQ Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — ACK/NACK, publisher confirms, and redelivery.
+- [RabbitMQ Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — replication, delivery limit, and dead-lettering.
+- [RabbitMQ Reliability Guide](https://www.rabbitmq.com/docs/reliability) — failure scenarios and delivery guarantees.
 - [RabbitMQ Monitoring](https://www.rabbitmq.com/docs/monitoring) — Ready/Unacked, rates, memory/disk alarms.
-- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — APIs publish, consume, queue declaration.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — queue builder, RabbitTemplate, listener containers và acknowledgement.
+- [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) — publish, consume, and queue declaration APIs.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) — queue builder, RabbitTemplate, listener containers, and acknowledgement.
 
-> **Ghi nhớ:** queue lưu message theo **queue type**, **durability/persistence** và các **chính sách vòng đời**. Một message rời queue khi được ACK, hết hạn, bị reject không requeue, vượt giới hạn, bị purge hoặc queue bị xóa; trong một số trường hợp, nó được dead-letter sang một luồng khác nếu đã cấu hình và định tuyến thành công. Thiết kế RabbitMQ đáng tin cậy phải kết hợp publisher confirms, consumer acknowledgements, idempotency, retry/DLQ, kiểm soát backlog và giám sát tài nguyên.
-
+> **Takeaway:** Queues store messages according to **queue type**, **durability/persistence**, and **lifecycle policies**. A message leaves a queue when it is ACKed, expires, is rejected without requeue, exceeds limits, is purged, or when the queue is deleted; in certain cases, it is dead-lettered to another flow if configured and successfully routed. Reliable RabbitMQ design must combine publisher confirms, consumer acknowledgements, idempotency, retry/DLQ, backlog control, and resource monitoring.

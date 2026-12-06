@@ -1,17 +1,17 @@
-# Ghi đè ánh xạ bằng XML và quản lý nguồn cấu hình trong JPA
+# Overriding Mappings with XML and Managing Configuration Sources in JPA
 
-Trong Java Persistence API (JPA), developer thường ánh xạ entity bằng annotations như `@Entity`, `@Table`, `@Column`, `@ManyToOne` và `@JoinColumn`. Cách này trực quan vì metadata nằm cạnh Java class. Tuy nhiên, JPA còn hỗ trợ **XML mapping metadata**: cấu hình ánh xạ trong file XML bên ngoài entity source code.
+In the Java Persistence API (JPA), developers commonly map entities using annotations such as `@Entity`, `@Table`, `@Column`, `@ManyToOne`, and `@JoinColumn`. This approach is intuitive because the metadata sits right next to the Java class. However, JPA also supports **XML mapping metadata**: configuring mappings in an XML file external to the entity source code.
 
-Một dự án có thể dùng XML để:
+A project may use XML to:
 
-- Ghi đè tên bảng hoặc cột khi tích hợp với một database legacy.
-- Điều chỉnh fetch mapping hoặc ánh xạ quan hệ mà không đặt toàn bộ thông tin vào annotations.
-- Dùng entity class không phụ thuộc trực tiếp vào một số JPA annotations trong những trường hợp phù hợp.
-- Khai báo named queries, converter và những mapping metadata khác.
-- Chuẩn hóa một số defaults cho toàn persistence unit.
-- Quản lý tách biệt **nguồn mapping**, **nguồn cấu hình kết nối**, **nguồn schema migration** và **cấu hình môi trường**.
+- Override table or column names when integrating with a legacy database.
+- Adjust fetch mappings or relationship mappings without placing all information in annotations.
+- Use entity classes without directly depending on certain JPA annotations where appropriate.
+- Declare named queries, converters, and other mapping metadata.
+- Standardize certain defaults across the entire persistence unit.
+- Separately manage the **mapping source**, **connection configuration source**, **schema migration source**, and **environment configuration**.
 
-Ví dụ một Java entity:
+Example of a Java entity:
 
 ```java
 package com.example.catalog.domain;
@@ -46,7 +46,7 @@ public class Product {
 }
 ```
 
-Một file XML mapping có thể ghi đè tên bảng và tên cột:
+An XML mapping file can override the table name and column name:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -66,44 +66,44 @@ Một file XML mapping có thể ghi đè tên bảng và tên cột:
 </entity-mappings>
 ```
 
-Trong một persistence unit có file này được nạp đúng và không có cấu hình loại trừ/ghi đè khác, metadata XML cho các thành phần đã khai báo có thể thay thế annotation metadata tương ứng: `product` thành `catalog_item`, `product_name` thành `display_name`.
+In a persistence unit where this file is properly loaded and there is no other excluding/overriding configuration, the XML metadata for the declared elements can replace the corresponding annotation metadata: `product` becomes `catalog_item`, and `product_name` becomes `display_name`.
 
-**Quan trọng:** XML không phải file SQL migration. XML thay đổi **cách JPA hiểu mapping**; nó không tự bảo đảm schema vật lý của database đã được đổi theo.
+**Important:** XML is not an SQL migration file. XML changes **how JPA interprets the mapping**; it does not guarantee that the physical schema of the database has been updated accordingly.
 
-Bài học thuộc chương **Siêu dữ liệu và lược đồ**, module *Data Persistence Relational Access ORM JPA*. Trọng tâm là **cách sử dụng XML để ghi đè ánh xạ JPA và cách quản lý nguồn cấu hình nhất quán, kiểm chứng được, tránh drift giữa code – mapping – database**.
+This lesson belongs to the **Metadata and Schemas** chapter, module *Data Persistence Relational Access ORM JPA*. The focus is on **how to use XML to override JPA mappings and how to manage configuration sources consistently and verifiably, avoiding drift between code, mapping, and database**.
 
-> **Nguyên tắc cốt lõi:** Xác định một nguồn có thẩm quyền cho từng loại thông tin: **entity mapping**, **persistence-unit setup**, **môi trường chạy**, và **schema evolution**. Chỉ dùng XML overrides khi có lý do cụ thể, kiểm soát rõ phạm vi override và xác minh provider đã nạp đúng file.
+> **Core principle:** Identify a single authoritative source for each type of information: **entity mapping**, **persistence-unit setup**, **runtime environment**, and **schema evolution**. Only use XML overrides when there is a specific reason, control the override scope clearly, and verify that the provider has loaded the right file.
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `persistence.xml`, `orm.xml` và các file XML mapping tùy tên.
-2. Giải thích vai trò của annotations so với XML mapping metadata.
-3. Hiểu ý nghĩa **XML override** và trường hợp **metadata-complete**.
-4. Cấu hình để JPA nạp một hoặc nhiều mapping XML files.
-5. Ghi đè table, column, ID, generated value, version và mapping association bằng XML.
-6. Nhận biết sự khác nhau giữa **field access** và **property access** khi viết XML.
-7. Sử dụng defaults, listeners, named queries và attribute overrides một cách có chủ đích.
-8. Tránh hiểu nhầm về **thứ tự ưu tiên** khi annotation, XML và runtime settings cùng tham gia.
-9. Quản lý cấu hình phát triển, kiểm thử và production mà không nhúng secrets vào repository.
-10. Phân biệt thay đổi mapping XML với thay đổi vật lý database schema.
-11. Kiểm chứng metadata thực tế bằng JPA Metamodel, SQL logging và integration tests.
-12. Xử lý lỗi thường gặp: file không được nạp, sai namespace, sai Java member name, thiếu ID, trùng metadata và schema drift.
-13. Thiết lập conventions để mọi developer biết cấu hình nào là nguồn sự thật.
+1. Distinguish between `persistence.xml`, `orm.xml`, and custom-named XML mapping files.
+2. Explain the role of annotations compared to XML mapping metadata.
+3. Understand the meaning of **XML override** and the **metadata-complete** case.
+4. Configure JPA to load one or more XML mapping files.
+5. Override table, column, ID, generated value, version, and association mappings using XML.
+6. Recognize the difference between **field access** and **property access** when writing XML.
+7. Use defaults, listeners, named queries, and attribute overrides intentionally.
+8. Avoid misconceptions about **precedence order** when annotations, XML, and runtime settings are all involved.
+9. Manage development, testing, and production configurations without embedding secrets in the repository.
+10. Distinguish XML mapping changes from physical database schema changes.
+11. Verify effective metadata using the JPA Metamodel, SQL logging, and integration tests.
+12. Troubleshoot common errors: file not loaded, wrong namespace, wrong Java member name, missing ID, duplicate metadata, and schema drift.
+13. Establish conventions so every developer knows which configuration is the source of truth.
 
-## 2. Hai lớp XML khác nhau trong JPA
+## 2. Two Different XML Layers in JPA
 
-JPA có hai loại XML quan trọng nhưng thường bị gọi chung là “JPA XML”:
+JPA has two important kinds of XML that are often lumped together as "JPA XML":
 
-| Tệp | Mục đích chính | Nội dung điển hình |
+| File | Primary Purpose | Typical Contents |
 |---|---|---|
-| `META-INF/persistence.xml` | **Định nghĩa persistence unit** | Provider, transaction type, data source, entity classes, mapping files, properties, caching, validation |
-| `META-INF/orm.xml` hoặc file mapping khác | **Định nghĩa hoặc ghi đè mapping metadata** | Entity, table, column, ID, relationship, embedded mapping, named query, listeners |
+| `META-INF/persistence.xml` | **Defines the persistence unit** | Provider, transaction type, data source, entity classes, mapping files, properties, caching, validation |
+| `META-INF/orm.xml` or another mapping file | **Defines or overrides mapping metadata** | Entity, table, column, ID, relationship, embedded mapping, named query, listeners |
 
-Sơ đồ:
+Diagram:
 
 ```text
 Application startup
@@ -134,27 +134,27 @@ EntityManagerFactory
 SQL generated and executed against real database schema
 ```
 
-### 2.1. persistence.xml không thay orm.xml
+### 2.1. persistence.xml does not replace orm.xml
 
-`persistence.xml` không phải nơi bạn viết phần lớn `<entity>` và `<attributes>` mapping metadata. Nó chỉ dẫn cách khởi tạo persistence unit và có thể tham chiếu các mapping files.
+`persistence.xml` is not where you write most `<entity>` and `<attributes>` mapping metadata. It directs how to initialize the persistence unit and can reference mapping files.
 
-### 2.2. orm.xml không thay database migration
+### 2.2. orm.xml does not replace database migrations
 
-`orm.xml` mô tả cách class/property tương ứng với tables/columns. Nếu đặt `<table name="catalog_item"/>`, database vẫn phải có bảng `catalog_item` hoặc một cơ chế schema creation phù hợp; file XML không tự rename bảng đang được sử dụng trong production.
+`orm.xml` describes how classes/properties correspond to tables/columns. If you set `<table name="catalog_item"/>`, the database must still have the `catalog_item` table or an appropriate schema creation mechanism; an XML file does not automatically rename an active table in production.
 
-### 2.3. Annotations và XML có thể cùng tồn tại
+### 2.3. Annotations and XML can coexist
 
-Một class có `@Entity`, `@Id`, `@Column` vẫn có thể được ánh xạ lại một phần qua XML. Không bắt buộc xóa toàn bộ annotations mỗi khi thêm XML mapping.
+A class with `@Entity`, `@Id`, and `@Column` can still be partially remapped via XML. You are not forced to delete all annotations every time you add XML mapping.
 
-### 2.4. Nhưng phải biết ai có quyền quyết định cuối cùng
+### 2.4. But you must know who has the final say
 
-Nếu table name được khai báo ở annotation và XML, cần biết **XML có được nạp không**, **entity có metadata-complete không**, **provider có extension riêng không** và **có XML mapping file khác khai báo xung đột không**. Đừng dựa vào việc “tên file nghe có vẻ đúng”.
+If a table name is declared in both an annotation and XML, you need to know **whether the XML is loaded**, **whether the entity has metadata-complete**, **whether the provider has proprietary extensions**, and **whether another XML mapping file declares a conflict**. Do not rely on "the filename sounds right."
 
 ---
 
-## 3. Cấu trúc một persistence unit
+## 3. Structure of a Persistence Unit
 
-Một ví dụ Jakarta Persistence với resource-local transaction:
+A Jakarta Persistence example with resource-local transactions:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -184,20 +184,20 @@ Một ví dụ Jakarta Persistence với resource-local transaction:
 </persistence>
 ```
 
-Các thuộc tính:
+Elements and attributes:
 
-- `name="catalogPU"`: tên persistence unit được dùng khi tạo `EntityManagerFactory`.
-- `transaction-type="RESOURCE_LOCAL"`: quản lý transaction bằng JPA `EntityTransaction` trong ví dụ thuần Java SE.
-- `provider`: implementation JPA được chọn.
-- `mapping-file`: đường dẫn resource mapping XML được nạp.
-- `class`: khai báo classes trong unit (cách rõ ràng khi muốn explicit registration).
-- `properties`: cấu hình JPA/provider theo nhu cầu.
+- `name="catalogPU"`: the persistence unit name used when creating the `EntityManagerFactory`.
+- `transaction-type="RESOURCE_LOCAL"`: transaction management via JPA `EntityTransaction` in a plain Java SE example.
+- `provider`: the selected JPA implementation.
+- `mapping-file`: the resource path of the XML mapping file to load.
+- `class`: declares classes in the unit (an explicit approach when explicit registration is desired).
+- `properties`: JPA/provider configuration as needed.
 
-Đây là cấu hình **minh họa**, chưa bao gồm datasource và JDBC driver. Dự án JTA hoặc Spring container-managed transaction có cách quản lý khác; không dùng `em.getTransaction()` trên một JTA-managed `EntityManager`.
+This is an **illustrative** configuration and does not yet include a datasource or JDBC driver. JTA or Spring container-managed transaction projects manage these differently; do not call `em.getTransaction()` on a JTA-managed `EntityManager`.
 
-### 3.1. persistence.xml đặt ở đâu?
+### 3.1. Where is persistence.xml placed?
 
-Thông dụng:
+Typical layout:
 
 ```text
 src/main/resources/
@@ -206,34 +206,34 @@ src/main/resources/
     └── catalog-mapping.xml
 ```
 
-Khi build:
+When built:
 
 ```text
-target/classes/ hoặc build/resources/main/
+target/classes/ or build/resources/main/
 └── META-INF/
     ├── persistence.xml
     └── catalog-mapping.xml
 ```
 
-Trong một JAR, chúng thường là resources theo cấu trúc classpath.
+Inside a JAR, they are typically resources structured on the classpath.
 
-### 3.2. Đường dẫn mapping-file là đường dẫn resource
+### 3.2. The mapping-file path is a resource path
 
 ```xml
 <mapping-file>META-INF/catalog-mapping.xml</mapping-file>
 ```
 
-không có nghĩa JPA sẽ đọc đường dẫn tuyệt đối kiểu:
+does not mean JPA will read an absolute path like:
 
 ```text
 C:\projects\catalog\src\main\resources\META-INF\catalog-mapping.xml
 ```
 
-Trong deployment, provider tìm resource theo quy tắc persistence unit/classpath. Nếu file tồn tại trong source tree nhưng không được đóng gói vào classpath, startup có thể báo mapping file not found.
+During deployment, the provider locates resources according to persistence unit/classpath rules. If the file exists in the source tree but is not packaged onto the classpath, startup may report mapping file not found.
 
-### 3.3. Tên persistence unit là định danh cấu hình
+### 3.3. Persistence unit name is a configuration identifier
 
-Ví dụ Java SE:
+Java SE example:
 
 ```java
 EntityManagerFactory emf =
@@ -251,51 +251,51 @@ try {
 }
 ```
 
-Tên `catalogPU` phải khớp cấu hình được khởi tạo. Nếu ứng dụng có nhiều persistence units, cần xác định entity thuộc unit nào và mapping file được nạp bởi unit nào.
+The name `catalogPU` must match the initialized configuration. If the application has multiple persistence units, you must identify which unit owns each entity and which unit loads each mapping file.
 
 ---
 
-## 4. File orm.xml chuẩn và file mapping tùy tên
+## 4. Standard orm.xml and Custom-Named Mapping Files
 
-Tên mặc định phổ biến là:
+The common default name is:
 
 ```text
 META-INF/orm.xml
 ```
 
-JPA có quy tắc phát hiện mapping resource mặc định này trong persistence unit theo cấu trúc đóng gói thích hợp. Tuy nhiên để dễ vận hành và tránh phụ thuộc ngầm trong dự án phức tạp, có thể **khai báo mapping-file tường minh**, nhất là với file không mang tên mặc định.
+JPA has discovery rules for this default mapping resource inside a persistence unit under the appropriate packaging structure. However, to simplify operations and avoid implicit dependencies in complex projects, you can **declare mapping-file explicitly**, especially for files not using the default name.
 
-### 4.1. Khai báo file tùy tên
+### 4.1. Declaring custom-named files
 
 ```xml
 <mapping-file>META-INF/catalog-mapping.xml</mapping-file>
 <mapping-file>META-INF/order-mapping.xml</mapping-file>
 ```
 
-Tách file theo bounded context hoặc domain module có thể giúp review mapping dễ hơn.
+Splitting files by bounded context or domain module can make reviewing mappings easier.
 
-### 4.2. Không khai báo cùng một mapping file hai lần theo hai đường
+### 4.2. Do not declare the same mapping file twice via two paths
 
-Nếu `META-INF/orm.xml` được provider tự nạp và bạn còn khai báo nó tường minh, cần kiểm tra cách provider xử lý để tránh duplicate resource/metadata. Không nên trông đợi việc nạp lặp đem lại override theo thứ tự có ích.
+If `META-INF/orm.xml` is automatically loaded by the provider and you also declare it explicitly, check how the provider handles it to avoid duplicate resources/metadata. Do not rely on duplicate loading to produce a useful ordering override.
 
-### 4.3. Không nhầm mapping filename với entity name
+### 4.3. Do not confuse the mapping filename with the entity name
 
-File `catalog-mapping.xml` chỉ là resource; entity name mặc định vẫn liên quan Java class hoặc mapping `name` được cấu hình, không tự lấy từ filename.
+The file `catalog-mapping.xml` is just a resource; the default entity name is still tied to the Java class or configured mapping `name`, not derived from the filename.
 
-### 4.4. Nhiều persistence units
+### 4.4. Multiple persistence units
 
 ```text
 catalogPU -> catalog-mapping.xml
 billingPU -> billing-mapping.xml
 ```
 
-Một mapping file được nạp trong `catalogPU` không tự ảnh hưởng `billingPU`. Đồng thời, nếu cùng class được quản lý trong nhiều persistence units với mappings khác nhau, đừng tùy ý trộn EntityManager của hai units khi xử lý cùng transaction/business operation.
+A mapping file loaded in `catalogPU` does not automatically affect `billingPU`. At the same time, if the same class is managed in multiple persistence units with different mappings, do not arbitrarily mix `EntityManager` instances from the two units within the same transaction or business operation.
 
 ---
 
-## 5. XML ghi đè annotations như thế nào?
+## 5. How Does XML Override Annotations?
 
-Một mapping annotation:
+An annotated mapping:
 
 ```java
 @Entity
@@ -329,11 +329,11 @@ XML:
 </entity-mappings>
 ```
 
-Nếu XML được áp dụng đúng, metadata explicit trong XML được ưu tiên cho những mapping elements tương ứng. Java property vẫn là `name`, nhưng mapped column là `product_label`.
+If the XML is applied properly, the explicit XML metadata takes precedence for those corresponding mapping elements. The Java property remains `name`, while the mapped column becomes `product_label`.
 
-### 5.1. Ghi đè một phần không có nghĩa bỏ toàn bộ annotations
+### 5.1. Partial override does not discard all annotations
 
-Nếu XML chỉ khai báo:
+If the XML only declares:
 
 ```xml
 <entity class="com.example.catalog.domain.Product">
@@ -341,20 +341,20 @@ Nếu XML chỉ khai báo:
 </entity>
 ```
 
-thì mục tiêu là override table mapping, trong khi những metadata khác không bị thay bằng khai báo XML tương ứng vẫn có thể đến từ annotations theo quy tắc kết hợp.
+then the intent is to override the table mapping, while other metadata not replaced by corresponding XML declarations can still come from annotations according to the merge rules.
 
-### 5.2. Cần phân biệt mức ghi đè
+### 5.2. Distinguish override levels
 
-“XML overrides annotations” không có nghĩa một câu chung chung “mọi khai báo trong mọi file XML luôn có ưu tiên tuyệt đối, theo thứ tự file”. Trong thực tế cần xét:
+"XML overrides annotations" does not mean a blanket rule that "every declaration in every XML file always has absolute precedence, in file order." In practice you must consider:
 
-- Phần metadata cụ thể được khai báo bằng XML.
-- Sự hiện diện của `metadata-complete`.
-- Metadata mặc định theo persistence unit.
-- Sự khác nhau giữa entity-level và attribute-level metadata.
-- XML mapping declarations trùng nhau.
-- JPA specification version và vendor-specific extensions.
+- The specific metadata fragment declared in XML.
+- The presence of `metadata-complete`.
+- Persistence unit-level default metadata.
+- Differences between entity-level and attribute-level metadata.
+- Duplicate XML mapping declarations.
+- The JPA specification version and vendor-specific extensions.
 
-### 5.3. Khi cần override, khai báo đúng Java member name
+### 5.3. When overriding, specify the exact Java member name
 
 ```xml
 <basic name="name">
@@ -362,19 +362,19 @@ thì mục tiêu là override table mapping, trong khi những metadata khác kh
 </basic>
 ```
 
-`name="name"` là **tên persistent Java attribute**, không phải `display_name` hay tên SQL column hiện tại. Nếu viết `<basic name="product_label">` mà class không có attribute như vậy, metadata có thể không hợp lệ.
+`name="name"` is the **persistent Java attribute name**, not `display_name` or the current SQL column name. Writing `<basic name="product_label">` when the class has no such attribute can make the metadata invalid.
 
-### 5.4. XML không trực tiếp sửa Java API
+### 5.4. XML does not directly alter the Java API
 
-Dù database column đổi, method `product.getName()` vẫn là `getName()`; JPQL thường truy cập `p.name` chứ không truy cập `p.product_label`.
+Even if the database column changes, the method `product.getName()` is still `getName()`; JPQL still accesses `p.name` rather than `p.product_label`.
 
 ---
 
-## 6. Khi nào dùng metadata-complete?
+## 6. When to Use metadata-complete?
 
-JPA hỗ trợ cách chỉ định một entity hoặc phạm vi mapping dùng **XML làm nguồn ánh xạ đầy đủ**, thay vì kết hợp XML và mapping annotations.
+JPA provides a way to specify that an entity or mapping scope uses **XML as the complete mapping source**, rather than merging XML with mapping annotations.
 
-Ví dụ:
+Example:
 
 ```xml
 <entity-mappings
@@ -399,41 +399,41 @@ Ví dụ:
 </entity-mappings>
 ```
 
-Ý định: mapping của entity này được định nghĩa bởi XML và không dựa vào JPA mapping annotations tương ứng để lấp những phần bạn quên khai báo.
+Intent: this entity's mapping is defined by XML and does not fall back on the corresponding JPA mapping annotations to fill in parts you forgot to declare.
 
-### 6.1. Vì sao nguy hiểm nếu bật vội?
+### 6.1. Why is enabling it hastily dangerous?
 
-Khi `metadata-complete="true"`, những mapping elements chỉ tồn tại trong annotations có thể không còn được dùng. Ví dụ:
+When `metadata-complete="true"`, mapping elements that exist only in annotations may no longer be used. For example:
 
 ```java
 @Version
 private Long version;
 ```
 
-Nếu XML complete mapping quên khai báo `<version name="version"/>`, optimistic version mapping có thể không được cấu hình như bạn tưởng.
+If the XML complete mapping forgets to declare `<version name="version"/>`, optimistic version mapping may not be configured as you expected.
 
-### 6.2. Không chuyển sang metadata-complete chỉ để đổi tên một cột
+### 6.2. Do not switch to metadata-complete just to rename one column
 
-Nếu nhu cầu chỉ là rename `products_v1` thành `catalog_product`, partial override thường ít rủi ro và ít lặp metadata hơn.
+If the requirement is merely renaming `products_v1` to `catalog_product`, a partial override is usually lower-risk and duplicates less metadata.
 
-### 6.3. Các tình huống thích hợp
+### 6.3. Appropriate situations
 
-- Legacy entity class không muốn/không thể gắn JPA annotations.
-- Một codebase có chủ trương mapping metadata hoàn toàn ở XML.
-- Một bounded context cần mapping được quản lý bởi đội database integration.
-- Một tập mappings được generate/kiểm soát bằng quy trình riêng có test rõ.
+- Legacy entity classes where adding JPA annotations is undesirable or impossible.
+- A codebase with a policy of keeping all mapping metadata in XML.
+- A bounded context whose mappings need to be managed by a database integration team.
+- A set of mappings generated/controlled by a separate pipeline with clear tests.
 
-### 6.4. Vẫn phải có nhận diện entity và ID đúng
+### 6.4. Entity identification and ID must still be valid
 
-JPA cần biết Java type nào là entity, primary key là attribute nào, relationship ownership ra sao. Với complete mapping, file XML phải mô tả đầy đủ những yếu tố cần thiết.
+JPA must still know which Java type is an entity, which attribute is the primary key, and how relationship ownership works. With complete mapping, the XML file must describe all required elements.
 
 ---
 
-## 7. xml-mapping-metadata-complete ở mức persistence unit
+## 7. xml-mapping-metadata-complete at the Persistence Unit Level
 
-Ngoài entity-level metadata-complete, XML cho phép tuyên bố mapping metadata hoàn toàn ở XML cho phạm vi persistence unit theo quy tắc đặc tả.
+In addition to entity-level metadata-complete, XML allows declaring mapping metadata to be completely in XML at the persistence unit scope according to specification rules.
 
-Ví dụ cấu trúc ý tưởng:
+Conceptual structure example:
 
 ```xml
 <entity-mappings
@@ -459,36 +459,36 @@ Ví dụ cấu trúc ý tưởng:
 </entity-mappings>
 ```
 
-### 7.1. Phạm vi rộng hơn entity-level complete
+### 7.1. Broader scope than entity-level complete
 
-Đây là lựa chọn kiến trúc lớn: **mapping annotations có thể bị bỏ qua trong phạm vi persistence unit**. Một class không được khai báo đầy đủ trong XML có thể không được quản lý hoặc thiếu thông tin mapping cần thiết.
+This is a major architectural choice: **mapping annotations can be ignored across the entire persistence unit**. A class not fully declared in XML may become unmanaged or lack essential mapping information.
 
-### 7.2. Không dùng để “giảm warning”
+### 7.2. Do not use it to "silence warnings"
 
-Một warning về column name hay access type không nên được xử lý bằng cách bật complete metadata toàn unit. Nó có thể thay đổi metadata của hàng chục entities khác.
+A warning about a column name or access type should not be handled by enabling unit-wide complete metadata. Doing so can alter the metadata of dozens of other entities.
 
-### 7.3. Cần test startup và mọi entities
+### 7.3. Must test startup and every entity
 
-Nếu chọn global XML-complete strategy, cần đảm bảo:
+If adopting a global XML-complete strategy, ensure that:
 
-- Tất cả entities cần thiết có XML metadata.
-- ID/embedded IDs, associations, inheritance được mô tả.
-- Version/converters/listeners không bị mất.
-- Named queries, filters và vendor extensions được xử lý theo nguồn phù hợp.
-- Không có class được kỳ vọng quản lý chỉ nhờ annotation nhưng thực tế bị bỏ.
+- All required entities have XML metadata.
+- IDs/embedded IDs, associations, and inheritance are described.
+- Versions/converters/listeners are not lost.
+- Named queries, filters, and vendor extensions are handled from the appropriate source.
+- No class expected to be managed purely via annotations is silently omitted.
 
-### 7.4. Không xem complete mapping là một cách “đổi database runtime”
+### 7.4. Do not treat complete mapping as a way to "switch databases at runtime"
 
-XML-complete là **cách hợp nhất metadata khi EntityManagerFactory được xây**, không phải công tắc runtime để cùng một EMF map một class sang schema khác tùy request.
+XML-complete is a **metadata consolidation mechanism when the EntityManagerFactory is built**, not a runtime switch allowing the same EMF to map a class to different schemas per request.
 
 ---
 
-## 8. Field access và property access trong XML
+## 8. Field Access and Property Access in XML
 
-JPA có hai mô hình truy cập persistent state:
+JPA has two persistent state access models:
 
-- **FIELD**: mapping tới Java fields.
-- **PROPERTY**: mapping tới JavaBean properties (getter/setter theo contract).
+- **FIELD**: maps directly to Java fields.
+- **PROPERTY**: maps to JavaBean properties (getter/setter contract).
 
 ### 8.1. Field access
 
@@ -520,7 +520,7 @@ XML:
 </entity>
 ```
 
-`name="name"` liên quan field `name`.
+`name="name"` refers to the field `name`.
 
 ### 8.2. Property access
 
@@ -567,23 +567,23 @@ XML:
 </entity>
 ```
 
-### 8.3. Tránh trộn access type không chủ đích
+### 8.3. Avoid unintended mixing of access types
 
-Nếu annotations đặt `@Id` trên field nhưng XML khai `access="PROPERTY"`, có thể phát sinh mapping bất ngờ nếu không hiểu precedence/metadata-complete. Nên chọn access convention rõ, test bằng metamodel và SQL.
+If annotations place `@Id` on a field while XML specifies `access="PROPERTY"`, unexpected mapping behavior can occur if precedence/metadata-complete rules are misunderstood. Choose a clear access convention and test it with the metamodel and SQL.
 
-### 8.4. Java attribute name không phải getter method name
+### 8.4. Java attribute name is not the getter method name
 
-Với property access, XML dùng `name="name"`, không dùng `name="getName"`.
+With property access, XML uses `name="name"`, not `name="getName"`.
 
-### 8.5. @Transient và transient field
+### 8.5. @Transient and transient fields
 
-Khi dùng XML-complete mapping, nếu một Java field không phải persistent, cần bảo đảm phạm vi default field/property discovery và khai báo transient phù hợp. Không bỏ qua xác định persistent attributes chỉ vì field không có `@Column`.
+When using XML-complete mapping, if a Java field is non-persistent, ensure the scope of default field/property discovery and appropriate transient declarations are set. Do not skip defining persistent attributes just because a field lacks `@Column`.
 
 ---
 
-## 9. Ghi đè table, schema và catalog
+## 9. Overriding Table, Schema, and Catalog
 
-Các mapping elements có thể diễn đạt:
+Mapping elements can specify:
 
 ```xml
 <entity class="com.example.catalog.domain.Product"
@@ -599,33 +599,33 @@ Các mapping elements có thể diễn đạt:
 </entity>
 ```
 
-Tùy database, `schema` và `catalog` có thể có ý nghĩa khác nhau:
+Depending on the database, `schema` and `catalog` can have different meanings:
 
-- PostgreSQL thường tổ chức tên bảng theo schema.
-- MySQL sử dụng database name theo cách gần với catalog/schema tùy driver.
-- SQL Server/Oracle có conventions riêng.
+- PostgreSQL typically organizes table names under schemas.
+- MySQL uses database names in ways close to catalog/schema depending on the driver.
+- SQL Server and Oracle have their own conventions.
 
-### 9.1. Không hard-code schema môi trường nếu không cần
+### 9.1. Do not hard-code environment schemas unnecessarily
 
-Nếu cùng artifact chạy dev/staging/prod nhưng schema names khác nhau, hard-code `schema="dev_catalog"` trong XML có thể khiến deploy production truy cập sai nơi.
+If the same artifact runs across dev/staging/prod with different schema names, hard-coding `schema="dev_catalog"` in XML can cause production deployments to access the wrong location.
 
-### 9.2. Cân nhắc persistence-unit defaults
+### 9.2. Consider persistence-unit defaults
 
-Có thể đặt schema/catalog defaults cho một nhóm entities theo quy tắc XML metadata; tuy nhiên default chỉ nên dùng khi thực sự nhất quán, không làm thay đổi data source/tenant routing semantics.
+Schema/catalog defaults can be set for a group of entities via XML metadata rules; however, defaults should only be used when truly consistent and must not alter data source or tenant routing semantics.
 
-### 9.3. Schema name không phải connection target
+### 9.3. Schema name is not a connection target
 
-`<table schema="catalog">` không quyết định JDBC URL hay database server. Data source kết nối DB nào là cấu hình khác, không được giải quyết bằng cách chỉ đổi schema trong entity mapping.
+`<table schema="catalog">` does not determine the JDBC URL or database server. Which database the data source connects to is configured elsewhere and cannot be solved simply by changing the schema in entity mappings.
 
-### 9.4. Đổi tên mapping phải đi cùng migration
+### 9.4. Mapping renames must be paired with migrations
 
-`catalog_product` phải tồn tại ở DB; `@Table`/XML chỉ điều khiển SQL được phát, không biến bảng legacy thành bảng mới một cách an toàn.
+`catalog_product` must exist in the DB; `@Table`/XML only controls the emitted SQL and does not safely transform a legacy table into a new table.
 
 ---
 
-## 10. Ghi đè columns và thuộc tính cơ bản
+## 10. Overriding Columns and Basic Attributes
 
-Một entity có các fields:
+An entity with fields:
 
 ```java
 private String sku;
@@ -674,53 +674,53 @@ XML:
 </entity>
 ```
 
-Các yếu tố:
+Elements:
 
 - `<basic name="title">`: persistent Java attribute.
 - `<column name="display_title">`: database column name.
-- `nullable="false"`: mapping/schema metadata, không phải một Bean Validation `@NotNull` runtime validator.
-- `length`: thường dùng cho chuỗi.
-- `precision`/`scale`: thường dùng cho decimal.
-- `optional`: JPA mapping metadata về nullability của basic attribute.
+- `nullable="false"`: mapping/schema metadata, not a Bean Validation `@NotNull` runtime validator.
+- `length`: commonly used for strings.
+- `precision`/`scale`: commonly used for decimals.
+- `optional`: JPA mapping metadata for the nullability of a basic attribute.
 
-### 10.1. Tên Java và SQL khác nhau là bình thường
+### 10.1. Having different Java and SQL names is normal
 
-JPQL dùng:
+JPQL uses:
 
 ```jpql
 select p from Product p where p.title = :title
 ```
 
-không phải:
+not:
 
 ```jpql
 select p from Product p where p.display_title = :title
 ```
 
-### 10.2. Đổi nullable không tự thêm DB constraint
+### 10.2. Changing nullable does not automatically add a DB constraint
 
-Nếu sửa XML `nullable="false"` nhưng migration chưa có `NOT NULL`, behavior tùy schema/tooling. Production nên có migration và kiểm chứng database constraint thực.
+If you update XML `nullable="false"` without adding `NOT NULL` in a migration, runtime behavior depends on the schema/tooling. Production should use migrations and verify actual database constraints.
 
-### 10.3. XML column precision phải khớp domain numeric rules
+### 10.3. XML column precision must align with domain numeric rules
 
-Một `BigDecimal` có precision/scale mapping không tự kiểm tra mọi business currency rule hoặc rounding strategy. Có thể cần Bean Validation, domain methods và DB CHECK phù hợp.
+A `BigDecimal` with precision/scale mapping does not automatically validate every business currency rule or rounding strategy. Bean Validation, domain methods, and appropriate DB CHECK constraints may also be needed.
 
-### 10.4. Quên attribute trong XML-complete mapping
+### 10.4. Omitting an attribute in XML-complete mapping
 
-Khi dùng `metadata-complete="true"`, cần kiểm tra toàn bộ attributes dự kiến được persist. Nếu thiếu mapping hoặc access convention không đúng, có thể sinh columns không mong muốn hoặc bỏ metadata annotation cần thiết. Đừng suy luận từ source Java đơn thuần.
+When using `metadata-complete="true"`, verify every attribute intended to be persisted. If a mapping is missing or the access convention is wrong, unexpected columns may be generated or necessary annotation metadata may be dropped. Do not infer effective mapping from Java source alone.
 
 ---
 
-## 11. Ghi đè @Id và @GeneratedValue bằng XML
+## 11. Overriding @Id and @GeneratedValue with XML
 
-Java entity có:
+Java entity has:
 
 ```java
 private Long id;
 private String name;
 ```
 
-XML complete:
+Complete XML:
 
 ```xml
 <entity class="com.example.catalog.domain.Product"
@@ -743,7 +743,7 @@ XML complete:
 </entity>
 ```
 
-Cần khai báo sequence generator được tham chiếu ở nơi phù hợp với XML mapping, ví dụ:
+The referenced sequence generator must be declared in an appropriate place in the XML mapping, for example:
 
 ```xml
 <sequence-generator
@@ -752,27 +752,27 @@ Cần khai báo sequence generator được tham chiếu ở nơi phù hợp v�
     allocation-size="50"/>
 ```
 
-Vị trí của `<sequence-generator>` trong XML phải tuân theo XSD version: nó có thể được khai báo ở phạm vi entity hoặc thích hợp trong metadata mapping. Không đặt XML elements tùy ý ngoài thứ tự/parent mà schema cho phép.
+The placement of `<sequence-generator>` in XML must comply with the XSD version: it can be declared at the entity scope or at the appropriate level in mapping metadata. Do not place XML elements arbitrarily outside the order/parent permitted by the schema.
 
-### 11.1. SEQUENCE không phải lúc nào cũng khả dụng trên mọi database
+### 11.1. SEQUENCE is not always available on every database
 
-Database có thể không hỗ trợ sequence theo cùng cách. JPA provider/dialect quyết định SQL và strategy tương ứng. Nếu target DB chỉ hỗ trợ IDENTITY phù hợp hơn, chọn mapping/generator đúng.
+Databases may not support sequences in the same way. The JPA provider/dialect determines the corresponding SQL and strategy. If the target DB is better suited to IDENTITY, choose the right mapping/generator.
 
-### 11.2. allocation-size phải khớp generator design
+### 11.2. allocation-size must match the generator design
 
-Sai allocation size hoặc database sequence increment có thể gây behavior ID generation bất thường theo provider. Khi đổi từ IDENTITY sang SEQUENCE, đây không chỉ là đổi XML; cần migration và kiểm thử.
+A mismatched allocation size or database sequence increment can cause unexpected ID generation behavior depending on the provider. Switching from IDENTITY to SEQUENCE is not just an XML change; it requires migration and testing.
 
-### 11.3. Không dùng XML để tùy tiện đổi PK column trên DB đã có data
+### 11.3. Do not use XML to arbitrarily switch the PK column on a DB with existing data
 
-Đổi mapping `id` từ `product_id` sang `legacy_key` có thể khiến JPA query nhầm, fail FK joins hoặc đọc nhầm identity. Cần kiểm tra PK uniqueness, FK references và migration.
+Changing the `id` mapping from `product_id` to `legacy_key` can cause JPA to query the wrong column, break FK joins, or misidentify rows. Verify PK uniqueness, FK references, and migrations.
 
-### 11.4. @IdClass và @EmbeddedId
+### 11.4. @IdClass and @EmbeddedId
 
-Composite keys đòi metadata chính xác. Với XML-complete, cần khai báo `id-class` hoặc `embedded-id` theo model. Không được chỉ ghi `<id name="id"/>` nếu class thực sự dùng embedded/composite identity.
+Composite keys require accurate metadata. With XML-complete, declare `id-class` or `embedded-id` according to the model. Do not simply write `<id name="id"/>` if the class actually uses embedded or composite identity.
 
 ---
 
-## 12. Ghi đè @Version và optimistic locking metadata
+## 12. Overriding @Version and Optimistic Locking Metadata
 
 Java:
 
@@ -793,34 +793,34 @@ XML:
 </attributes>
 ```
 
-### 12.1. Vì sao version quan trọng?
+### 12.1. Why does version matter?
 
-`@Version`/`<version>` giúp JPA phát hiện stale entity updates theo optimistic locking semantics.
+`@Version`/`<version>` enables JPA to detect stale entity updates under optimistic locking semantics.
 
 ```text
 A: load Product#42 version=7
 B: load Product#42 version=7
 A: update -> version=8, COMMIT
-B: update dựa trên version=7 -> conflict
+B: update based on version=7 -> conflict
 ```
 
-### 12.2. metadata-complete có thể làm mất version mapping
+### 12.2. metadata-complete can drop the version mapping
 
-Nếu source Java có `@Version` nhưng XML complete không khai báo `<version>`, optimistic locking có thể không hoạt động theo thiết kế. Đây là một trong những rủi ro lớn khi chuyển annotation mappings sang XML.
+If the Java source has `@Version` but the XML complete mapping does not declare `<version>`, optimistic locking may not operate as designed. This is one of the major risks when migrating annotation mappings to XML.
 
-### 12.3. Không tự gán version
+### 12.3. Do not assign version manually
 
-Application code không nên gán `version` tùy ý để “khớp” với XML. Version được JPA provider quản lý cho entity-level writes.
+Application code should not arbitrarily assign `version` to "match" XML. Version is managed by the JPA provider for entity-level writes.
 
-### 12.4. Bulk JPQL/native SQL cần xử lý version riêng
+### 12.4. Bulk JPQL/native SQL must handle version explicitly
 
-Dù entity có version mapping từ XML, bulk JPQL/native UPDATE không tự thực hiện toàn bộ entity-level optimistic version handling. Cần manual version predicates/increments và đồng bộ persistence context/cache khi dùng DML trực tiếp.
+Even when an entity has a version mapping from XML, bulk JPQL/native UPDATEs do not automatically perform full entity-level optimistic version handling. Manual version predicates/increments and persistence context/cache synchronization are required when executing DML directly.
 
 ---
 
-## 13. Ghi đè @ManyToOne và join column
+## 13. Overriding @ManyToOne and Join Columns
 
-Giả sử:
+Suppose:
 
 ```java
 public class Order {
@@ -859,27 +859,27 @@ XML:
 </entity>
 ```
 
-### 13.1. name là Java property
+### 13.1. name is the Java property
 
-`name="customer"` tương ứng field/property `customer` trong class Order.
+`name="customer"` corresponds to the `customer` field/property in the `Order` class.
 
-### 13.2. join-column là FK của owning side
+### 13.2. join-column is the owning side's FK
 
-`name="customer_id"` nói cột FK trong bảng owning entity Order. `referenced-column-name="customer_id"` phải phù hợp target column thực tế của Customer mapping.
+`name="customer_id"` specifies the FK column in the owning entity `Order`'s table. `referenced-column-name="customer_id"` must match the actual target column in the `Customer` mapping.
 
-### 13.3. LAZY là một fetch intention, không phải SQL guarantee tuyệt đối
+### 13.3. LAZY is a fetch intention, not an absolute SQL guarantee
 
-Với to-one relationships, khả năng lazy proxy/enhancement và timing truy vấn có thể phụ thuộc provider. Đổi từ EAGER sang LAZY cần test behavior/API serialization, không chỉ sửa XML và giả định N+1 tự biến mất.
+For to-one relationships, lazy proxying/bytecode enhancement and query timing may depend on the provider. Changing from EAGER to LAZY requires testing runtime behavior and API serialization, not merely editing XML and assuming N+1 queries disappear.
 
-### 13.4. Không nhầm JPA cascade với foreign-key ON DELETE
+### 13.4. Do not confuse JPA cascade with foreign-key ON DELETE
 
-XML cascade metadata điều khiển JPA persistence operations, không đồng nghĩa database FK cascade action. Nếu schema FK có `ON DELETE CASCADE` thì đó là database-level behavior riêng.
+XML cascade metadata controls JPA persistence operations, not database FK cascade actions. If the schema FK specifies `ON DELETE CASCADE`, that is a separate database-level behavior.
 
 ---
 
-## 14. Ghi đè @OneToMany và mapped-by
+## 14. Overriding @OneToMany and mapped-by
 
-Giả sử Order có các OrderLines; OrderLine là owning side vì chứa `order_id` FK.
+Suppose `Order` has `OrderLine`s; `OrderLine` is the owning side because it holds the `order_id` FK.
 
 Java:
 
@@ -898,7 +898,7 @@ public class OrderLine {
 }
 ```
 
-XML cho Order:
+XML for Order:
 
 ```xml
 <entity class="com.example.order.domain.Order"
@@ -925,7 +925,7 @@ XML cho Order:
 </entity>
 ```
 
-XML cho OrderLine:
+XML for OrderLine:
 
 ```xml
 <entity class="com.example.order.domain.OrderLine"
@@ -948,27 +948,27 @@ XML cho OrderLine:
 </entity>
 ```
 
-### 14.1. mapped-by tham chiếu Java member name
+### 14.1. mapped-by references the Java member name
 
-`mapped-by="order"` nghĩa là thuộc tính `OrderLine.order`, **không phải tên SQL FK column `order_id`**.
+`mapped-by="order"` means the `OrderLine.order` attribute, **not the SQL FK column name `order_id`**.
 
-### 14.2. Owner quyết định FK
+### 14.2. The owning side controls the FK
 
-Nếu trong memory chỉ thêm OrderLine vào `order.getLines()` mà không set `line.order`, owning side có thể chưa được đồng bộ. XML không tự sửa việc hai phía object relationship không nhất quán.
+If in memory you only add an `OrderLine` to `order.getLines()` without setting `line.order`, the owning side may remain unsynchronized. XML does not automatically fix inconsistent object relationships on both sides.
 
-### 14.3. Cascade phải được thiết kế theo aggregate boundary
+### 14.3. Cascade must follow aggregate boundaries
 
-`cascade-persist` hoặc `cascade-remove` có ảnh hưởng lớn. Đừng bật cascade ALL chỉ vì cần save một collection, đặc biệt đối với reference entities được nhiều aggregates dùng chung.
+`cascade-persist` or `cascade-remove` has broad impact. Do not enable cascade ALL just to save a collection, especially for reference entities shared across multiple aggregates.
 
-### 14.4. orphanRemoval và delete
+### 14.4. orphanRemoval and deletion
 
-Orphan removal giúp quản lý entity không còn được tham chiếu theo parent collection trong những mappings thích hợp. Nếu XML override một annotation đã có `orphanRemoval=true`, hãy kiểm tra effective metadata; thay đổi tùy tiện có thể làm child rows không được xóa hoặc bị xóa ngoài ý muốn.
+Orphan removal helps manage entities no longer referenced by a parent collection in appropriate mappings. If XML overrides an annotation that already has `orphanRemoval=true`, check the effective metadata; careless changes can leave child rows undeleted or delete them unexpectedly.
 
 ---
 
-## 15. Embedded value objects và attribute overrides
+## 15. Embedded Value Objects and Attribute Overrides
 
-Một `@Embeddable` value object:
+An `@Embeddable` value object:
 
 ```java
 public class Address {
@@ -979,14 +979,14 @@ public class Address {
 }
 ```
 
-Customer chứa:
+`Customer` contains:
 
 ```java
 private Address billingAddress;
 private Address shippingAddress;
 ```
 
-Để hai embedded copies không map vào cùng columns, dùng XML attribute overrides:
+To keep the two embedded copies from mapping to the same columns, use XML attribute overrides:
 
 ```xml
 <entity class="com.example.customer.domain.Customer"
@@ -1029,9 +1029,9 @@ private Address shippingAddress;
 </entity>
 ```
 
-### 15.1. Embedded class cũng phải có mapping metadata
+### 15.1. The embedded class must also have mapping metadata
 
-Trong XML-complete strategy, `Address` cần được xác định là embeddable bằng XML metadata thích hợp, không dựa vào `@Embeddable` nếu mapping annotations đã bị vô hiệu.
+In an XML-complete strategy, `Address` must be identified as an embeddable using appropriate XML metadata, rather than relying on `@Embeddable` if mapping annotations have been disabled.
 
 ```xml
 <embeddable class="com.example.customer.domain.Address"
@@ -1045,23 +1045,23 @@ Trong XML-complete strategy, `Address` cần được xác định là embeddabl
 </embeddable>
 ```
 
-### 15.2. Attribute override name là thuộc tính của embedded object
+### 15.2. Attribute override name is the embedded object's property
 
-`street` là tên field/property Java trong Address. Column names là `billing_street`/`shipping_street`.
+`street` is the Java field/property name in `Address`. The column names are `billing_street`/`shipping_street`.
 
-### 15.3. Không dùng attribute-override để đổi relationship ownership
+### 15.3. Do not use attribute-override to change relationship ownership
 
-`<attribute-override>` dành cho những basic/embedded attribute mappings phù hợp. Nếu nested member là association, cần cơ chế association override hoặc mapping riêng theo spec.
+`<attribute-override>` is for applicable basic/embedded attribute mappings. If a nested member is an association, you need an association override mechanism or dedicated mapping per the spec.
 
-### 15.4. Schema vẫn phải có các columns
+### 15.4. The schema must still contain the columns
 
-XML không tạo các columns `billing_street` tự động trên production database trừ khi schema generation tooling đã được cấu hình và cho phép thay đổi DB — điều không nên dùng như migration chính.
+XML does not create `billing_street` columns automatically on a production database unless schema generation tooling is configured and permitted to alter the DB—which should not be used as the primary migration mechanism.
 
 ---
 
-## 16. XML named queries
+## 16. XML Named Queries
 
-Named JPQL query có thể đặt trong annotations:
+A named JPQL query can be placed in annotations:
 
 ```java
 @NamedQuery(
@@ -1070,7 +1070,7 @@ Named JPQL query có thể đặt trong annotations:
 )
 ```
 
-hoặc XML mapping:
+or in XML mapping:
 
 ```xml
 <named-query name="Product.findActive">
@@ -1083,27 +1083,27 @@ hoặc XML mapping:
 </named-query>
 ```
 
-### 16.1. JPQL vẫn dùng entity names và attribute names
+### 16.1. JPQL still uses entity names and attribute names
 
-Dù mapped table `catalog_product` và column `is_active`, JPQL dùng `Product` và `active` theo JPA model.
+Despite the mapped table `catalog_product` and column `is_active`, JPQL uses `Product` and `active` from the JPA model.
 
-### 16.2. Named query được nạp cùng metadata
+### 16.2. Named queries are loaded alongside metadata
 
-Nhiều providers phân tích/kiểm tra named queries lúc tạo EntityManagerFactory. Một JPQL sai có thể khiến startup thất bại, hữu ích cho fail fast; exact validation timing phụ thuộc provider.
+Many providers parse/validate named queries when creating the `EntityManagerFactory`. An invalid JPQL query can cause startup failure, which is useful for failing fast; exact validation timing depends on the provider.
 
-### 16.3. Không dùng XML named query để “đổi SQL table name”
+### 16.3. Do not use XML named queries to "rename SQL tables"
 
-Chuyển `select p from Product p` sang SQL `select * from catalog_product` không phải một named JPQL query hợp lệ theo cùng semantics. Native named queries cần mapping/result handling riêng.
+Changing `select p from Product p` to SQL `select * from catalog_product` is not a valid named JPQL query with the same semantics. Native named queries require separate mapping/result handling.
 
-### 16.4. Query name collision
+### 16.4. Query name collisions
 
-Nếu cả annotations và XML khai cùng named query name, cần hiểu XML override rules và không tạo duplicate inconsistent declarations trong nhiều files. Tốt nhất mỗi named query có một nguồn authoritative.
+If both annotations and XML declare the same named query name, you must understand XML override rules and avoid creating duplicate inconsistent declarations across multiple files. Ideally each named query has one authoritative source.
 
 ---
 
-## 17. Entity listeners và lifecycle callbacks từ XML
+## 17. Entity Listeners and Lifecycle Callbacks from XML
 
-JPA entity lifecycle events gồm `PrePersist`, `PreUpdate`, `PostLoad`, v.v. XML có thể cấu hình listeners thay vì chỉ dùng annotations.
+JPA entity lifecycle events include `PrePersist`, `PreUpdate`, `PostLoad`, and so on. XML can configure listeners instead of relying solely on annotations.
 
 Java listener:
 
@@ -1118,19 +1118,19 @@ public class ProductAuditListener {
 
     @PrePersist
     public void beforeInsert(Object entity) {
-        // Ví dụ minh họa:
-        // Trong dự án thật nên type-check rõ và dùng
-        // một audited interface hoặc listener riêng.
+        // Illustrative example:
+        // In a real project, explicitly type-check and use
+        // an audited interface or a dedicated listener.
     }
 
     @PreUpdate
     public void beforeUpdate(Object entity) {
-        // Không nên gọi HTTP/database external ở đây.
+        // Should not invoke external HTTP or database calls here.
     }
 }
 ```
 
-XML có thể tham chiếu listener class ở phạm vi thích hợp:
+XML can reference the listener class at the appropriate scope:
 
 ```xml
 <entity-listeners>
@@ -1139,29 +1139,29 @@ XML có thể tham chiếu listener class ở phạm vi thích hợp:
 </entity-listeners>
 ```
 
-### 17.1. Listener từ XML và annotation có thể tương tác
+### 17.1. XML and annotation listeners can interact
 
-Khi XML override/complete metadata, callbacks/listeners được áp theo rules của persistence spec. Đừng assume annotation `@EntityListeners` và XML đều chạy đúng thứ tự mong muốn nếu cấu hình chưa được thử.
+When XML overrides or completes metadata, callbacks/listeners are applied according to persistence spec rules. Do not assume both `@EntityListeners` annotations and XML listeners run in the desired order unless the configuration has been tested.
 
-### 17.2. Listener không phải service transaction orchestration
+### 17.2. Listeners are not service transaction orchestration
 
-Không gọi external API hoặc chạy business workflow phức tạp trong pre-persist/pre-update. Callback diễn ra trong persistence lifecycle; có thể được gọi gần flush và chịu transaction failure/rollback.
+Do not call external APIs or execute complex business workflows inside pre-persist/pre-update. Callbacks execute within the persistence lifecycle; they may fire near flush and are subject to transaction failure/rollback.
 
-### 17.3. Tách audit khỏi schema generation
+### 17.3. Separate auditing from schema generation
 
-Listener gán timestamp hay createdBy không tự tạo columns `created_at`/`created_by`. Mapping và DB migration phải đồng bộ.
+A listener setting timestamps or `createdBy` does not automatically create `created_at`/`created_by` columns. Mapping and DB migrations must stay synchronized.
 
-### 17.4. Không dùng listener để tự sửa mapping metadata runtime
+### 17.4. Do not use listeners to modify mapping metadata at runtime
 
-EntityManagerFactory đã được xây với mapping model xác định. Callback trên entity instance không phải cơ chế thay tên column/table động.
+The `EntityManagerFactory` is already built with a fixed mapping model. A callback on an entity instance is not a mechanism for dynamically changing column or table names.
 
 ---
 
-## 18. AttributeConverter và XML
+## 18. AttributeConverter and XML
 
-JPA hỗ trợ `AttributeConverter<X,Y>` để chuyển Java value sang JDBC/DB representation.
+JPA supports `AttributeConverter<X,Y>` to convert a Java value to its JDBC/DB representation.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.AttributeConverter;
@@ -1185,31 +1185,31 @@ public class OrderStatusConverter
 }
 ```
 
-XML có thể đăng ký converter và áp dụng cho persistent attribute theo mapping metadata tương ứng.
+XML can register converters and apply them to persistent attributes via the corresponding mapping metadata.
 
-### 18.1. Chọn converter khi cần gì?
+### 18.1. When should you choose a converter?
 
-- Kiểu value object được biểu diễn trong một column.
-- Legacy code mapping cũ sang enum/domain type.
-- Mã hóa một format được thiết kế rõ.
+- A value object type represented in a single column.
+- Legacy code mapping into a domain enum/type.
+- Encoding a well-defined format.
 
-### 18.2. Không nhầm converter với serialization chung
+### 18.2. Do not confuse converters with general-purpose serialization
 
-Converter có phạm vi types/attributes nhất định và những giới hạn với IDs, versions, relationships hoặc mapping đặc biệt theo spec/provider. Đừng áp một converter toàn cục khi type quá phổ biến mà không kiểm tra.
+Converters apply to specific types/attributes and have restrictions around IDs, versions, relationships, or special mappings per the spec/provider. Do not apply a global converter to a very common type without verification.
 
-### 18.3. Nếu annotations và XML cùng khai converter
+### 18.3. When both annotations and XML declare converters
 
-Phải xác định effective mapping rõ. Nếu XML complete bỏ annotation `@Convert`, behavior có thể đổi. Provider metadata tests/SQL values cần kiểm tra.
+You must clearly determine the effective mapping. If XML metadata-complete drops a `@Convert` annotation, behavior can change. Provider metadata tests and SQL values must be verified.
 
-### 18.4. Data migration vẫn cần
+### 18.4. Data migration is still required
 
-Đổi converter từ lưu `ACTIVE` thành `A` không làm những rows `ACTIVE` trong DB tự chuyển thành `A`. Cần migration/backward-compatibility strategy.
+Changing a converter from storing `ACTIVE` to `A` does not automatically convert existing `ACTIVE` rows in the DB to `A`. A migration or backward-compatibility strategy is needed.
 
 ---
 
-## 19. Defaults trong persistence-unit-metadata
+## 19. Defaults in persistence-unit-metadata
 
-XML có thể khai một số defaults chung cho persistence unit, ví dụ:
+XML can declare shared defaults for the persistence unit, for example:
 
 ```xml
 <entity-mappings
@@ -1227,27 +1227,27 @@ XML có thể khai một số defaults chung cho persistence unit, ví dụ:
 </entity-mappings>
 ```
 
-### 19.1. Defaults giảm lặp
+### 19.1. Defaults reduce repetition
 
-Nếu nhiều entities ở cùng schema và cùng access convention, defaults giúp XML gọn và nhất quán.
+If many entities share the same schema and access convention, defaults keep the XML concise and consistent.
 
-### 19.2. Defaults không phải một replace-all policy
+### 19.2. Defaults are not a replace-all policy
 
-Entity/attribute metadata explicit có thể ghi đè defaults theo rules. Nên thiết kế để người đọc biết giá trị nào là default, giá trị nào là override đặc biệt.
+Explicit entity/attribute metadata can override defaults according to the rules. Structure the files so readers can tell which values are defaults and which are specific overrides.
 
-### 19.3. Schema defaults vẫn ảnh hưởng portability
+### 19.3. Schema defaults still affect portability
 
-Một persistence unit chạy nhiều database vendors có thể có schema naming khác nhau. Không đưa một default cứng sang production khi database conventions không khớp.
+A persistence unit targeting multiple database vendors may face different schema naming conventions. Do not carry a hard-coded default into production if database conventions do not match.
 
-### 19.4. Không đặt defaults tùy ý trong nhiều XML files
+### 19.4. Do not place arbitrary defaults across multiple XML files
 
-Các file cùng persistence unit có thể đưa ra defaults hoặc declarations ảnh hưởng phạm vi rộng. Tránh nhiều tác giả định nghĩa defaults xung đột; không dựa vào thứ tự đọc file ngầm để chọn giá trị thắng.
+Files in the same persistence unit can introduce unit-wide defaults or declarations. Avoid multiple authors defining conflicting defaults; do not rely on implicit file load order to pick a winner.
 
 ---
 
-## 20. XML schema version và namespace
+## 20. XML Schema Version and Namespace
 
-Một `orm.xml` theo Jakarta Persistence 3.0 sử dụng:
+A Jakarta Persistence 3.0 `orm.xml` uses:
 
 ```xml
 <entity-mappings
@@ -1257,57 +1257,57 @@ Một `orm.xml` theo Jakarta Persistence 3.0 sử dụng:
 </entity-mappings>
 ```
 
-Trong hệ sinh thái trước Jakarta, JPA XML có thể dùng namespaces kiểu:
+In the pre-Jakarta ecosystem, JPA XML could use namespaces such as:
 
 ```text
 http://xmlns.jcp.org/xml/ns/persistence/orm
 http://java.sun.com/xml/ns/persistence/orm
 ```
 
-tùy JPA version lịch sử.
+depending on the historical JPA version.
 
-### 20.1. Namespace và API phải đồng bộ
+### 20.1. Namespace and API must match
 
-Nếu code dùng `jakarta.persistence.*` nhưng XML copy từ một dự án `javax.persistence.*` quá cũ, provider có thể không parse hoặc semantics khác mong đợi.
+If the code uses `jakarta.persistence.*` but the XML was copied from an older `javax.persistence.*` project, the provider may fail to parse it or semantics may differ from expectations.
 
-### 20.2. Version phải khớp provider được triển khai
+### 20.2. Version must match the deployed provider
 
-Không đổi `version="3.0"` thành 3.1/3.2 chỉ vì thư viện mới hơn mà không xác nhận provider hỗ trợ XML schema tương ứng. Cũng không dùng XML element mới hơn trong một XSD cũ và mong parser bỏ qua an toàn.
+Do not change `version="3.0"` to `3.1` or `3.2` simply because a library is newer without confirming the provider supports that XML schema. Likewise, do not use newer XML elements under an older XSD expecting the parser to safely ignore them.
 
-### 20.3. Có nên khai xsi:schemaLocation?
+### 20.3. Should you declare xsi:schemaLocation?
 
-Có thể khai schemaLocation tham chiếu XSD đúng version để IDE/build validation nhận biết cấu trúc. Ví dụ cấu hình khung:
+You can declare `schemaLocation` referencing the exact XSD version so IDE/build validation recognizes the structure. Skeleton configuration example:
 
 ```xml
 <entity-mappings
     xmlns="https://jakarta.ee/xml/ns/persistence/orm"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     version="3.0">
-    <!-- Có thể thêm xsi:schemaLocation chính xác
-         theo tài liệu/XSD của JPA version được dùng. -->
+    <!-- You can add the exact xsi:schemaLocation
+         per the documentation/XSD of the JPA version used. -->
 </entity-mappings>
 ```
 
-Nếu dùng schemaLocation, phải dùng namespace và đường dẫn XSD **đúng theo bản đặc tả đang triển khai**; không tự sáng tạo đường dẫn. Một build pipeline có thể kiểm tra XML bằng XSD đã pin/versioned để tránh phụ thuộc network runtime.
+If using `schemaLocation`, you must use the namespace and XSD URL **matching the deployed specification**; do not invent paths. A build pipeline can validate XML against pinned/versioned XSDs to avoid runtime network dependencies.
 
-### 20.4. XML well-formed chưa chắc mapping hợp lệ
+### 20.4. Well-formed XML does not mean valid mapping
 
-Một XML parser có thể chấp nhận file có tags đúng cú pháp nhưng:
+An XML parser may accept a syntactically valid file even when:
 
-- Class không tồn tại.
-- Attribute `name` không tồn tại.
-- ID mapping thiếu.
-- Join column sai.
-- Duplicate entity/named query metadata.
-- Unsupported extension element.
+- The class does not exist.
+- The attribute `name` does not exist.
+- ID mapping is missing.
+- The join column is wrong.
+- Entity or named query metadata is duplicated.
+- An extension element is unsupported.
 
-Startup metadata validation của JPA provider mới phát hiện những lỗi ở tầng mapping; một số sai lầm chỉ lộ khi SQL chạy.
+Only the JPA provider's startup metadata validation detects errors at the mapping layer; some mistakes only surface when SQL executes.
 
 ---
 
-## 21. Quy tắc quản lý nguồn cấu hình: phân loại trước khi chọn file
+## 21. Configuration Source Management Rules: Classify Before Choosing a File
 
-Một hệ thống thường có nhiều nguồn:
+A system typically has multiple configuration sources:
 
 ```text
 Java annotations
@@ -1320,36 +1320,36 @@ Database schema migrations
 Database runtime settings
 ```
 
-Cách tránh xung đột là **phân quyền theo loại thông tin**.
+The way to avoid conflicts is to **assign authority by information type**.
 
-| Loại thông tin | Nguồn có thẩm quyền đề xuất |
+| Information Type | Recommended Authoritative Source |
 |---|---|
-| Java entity attributes và domain model | Java source |
-| Mapping table/column/association | Annotations mặc định, XML override có chủ đích |
-| Persistence unit identity và mapping resource list | persistence.xml hoặc framework EMF configuration rõ |
-| JDBC URL/username/password | Environment/secret store, không hard-code vào mapping XML |
-| Pool size/timeout | Framework/data source configuration của môi trường |
-| Hibernate-specific behavior | Provider configuration với version được pin |
-| Tạo/đổi tables, columns, indexes | Flyway/Liquibase/migration scripts |
+| Java entity attributes and domain model | Java source |
+| Table/column/association mappings | Annotations by default, intentional XML overrides |
+| Persistence unit identity and mapping resource list | `persistence.xml` or explicit framework EMF configuration |
+| JDBC URL/username/password | Environment/secret store, never hard-coded in mapping XML |
+| Pool size/timeout | Environment framework/data source configuration |
+| Hibernate-specific behavior | Provider configuration with pinned version |
+| Creating/altering tables, columns, indexes | Flyway/Liquibase/migration scripts |
 | Business constraints | Domain logic + DB constraints |
 | Transaction boundaries | JTA/Spring/application service |
 | Cache and fetch policy | JPA/provider config + use-case-driven tuning |
-| Schema validation startup | Provider-supported validation/checks, không phải migration |
+| Startup schema validation | Provider-supported validation/checks, not migration |
 | Production rollout/rollback | Deployment/migration plan |
 
-**Đề xuất trên là một convention quản trị**, không phải luật bắt buộc của JPA. Nhưng nó giúp giảm việc một thay đổi có thể bị khai ở ba nơi khác nhau mà không ai biết nguồn thắng.
+**The table above is a governance convention**, not a mandatory JPA rule. However, it reduces the chance of a single change being declared in three places without anyone knowing which source wins.
 
-### 21.1. “Một nguồn sự thật” không có nghĩa mọi thứ chỉ nằm trong một file
+### 21.1. "One source of truth" does not mean everything sits in a single file
 
-Nhiều lớp có trách nhiệm khác nhau: mapping XML và DB schema đều mô tả column nhưng phục vụ mục đích khác. Điều cần tránh là **hai nguồn cùng chịu trách nhiệm quyết định một thuộc tính mà không có quy tắc rõ**.
+Different layers have different responsibilities: mapping XML and DB schemas both describe columns, yet serve different purposes. What must be avoided is **two sources sharing ownership of deciding the same property without a clear rule**.
 
-### 21.2. Dùng XML override như một ngoại lệ có lý do
+### 21.2. Use XML overrides as a reasoned exception
 
-Nếu 95% mappings được quản lý bằng annotations, có thể giữ XML chỉ cho các legacy overrides thay vì chuyển toàn bộ entity metadata sang XML.
+If 95% of mappings are managed via annotations, keep XML only for legacy overrides rather than migrating all entity metadata to XML.
 
-### 21.3. Đừng để cùng một cột được khai khác tên trong ba lớp
+### 21.3. Never declare the same column under different names across three layers
 
-Ví dụ:
+For example:
 
 ```text
 Java annotation: product_name
@@ -1357,43 +1357,43 @@ orm.xml:        display_label
 DB migration:   title
 ```
 
-Nếu không có test, JPA generated SQL sẽ trỏ sai cột. Mỗi thay đổi cần update mapping source authoritative và schema migration đồng bộ.
+Without tests, JPA-generated SQL will point to the wrong column. Every change must update the authoritative mapping source and schema migration in sync.
 
 ---
 
-## 22. Quy tắc ưu tiên: không có một bảng “mọi thứ” áp dụng cho tất cả
+## 22. Precedence Rules: There Is No Single Universal Table for Everything
 
-Một lỗi thường gặp là nói:
+A common mistake is stating:
 
-> “Environment variables thắng XML, XML thắng annotations, còn YAML thắng persistence.xml.”
+> "Environment variables beat XML, XML beats annotations, and YAML beats persistence.xml."
 
-Câu này quá chung và dễ sai vì **mỗi lớp metadata/property có quy tắc ưu tiên riêng**.
+That statement is overly broad and misleading because **each metadata/property layer has its own precedence rules**.
 
 ### 22.1. Mapping metadata
 
-Trong trường hợp annotation + JPA XML mapping, XML declarations có precedence theo JPA mapping rules khi cùng mô tả một metadata element, trừ những giới hạn và metadata-complete semantics. Đây là **mapping resolution**.
+When combining annotations + JPA XML mapping, XML declarations take precedence under JPA mapping rules when describing the same metadata element, subject to spec limits and `metadata-complete` semantics. This is **mapping resolution**.
 
 ### 22.2. Persistence properties
 
-Properties trong `persistence.xml` có thể được bổ sung hoặc override bằng properties truyền khi tạo EntityManagerFactory theo bootstrap API, tùy property và môi trường triển khai. Đây là **runtime bootstrap settings**, không phải XML mapping metadata override.
+Properties in `persistence.xml` can be supplemented or overridden by properties passed when creating the `EntityManagerFactory` via the bootstrap API, depending on the property and deployment environment. These are **runtime bootstrap settings**, not XML mapping metadata overrides.
 
 ### 22.3. Framework configuration
 
-Spring Boot có các nguồn `application.yml`/`application.properties`, environment variables, command-line arguments, config server, secrets và property source precedence của Spring. **Đó là quy tắc framework**, không tự thay JPA metadata precedence.
+Spring Boot has `application.yml`/`application.properties`, environment variables, command-line arguments, config servers, secrets, and Spring's property source precedence. **Those are framework rules**, and do not automatically alter JPA metadata precedence.
 
 ### 22.4. Provider-specific settings
 
-`hibernate.*`, EclipseLink-specific settings và framework-level properties có semantics và overrides riêng, không được coi thuộc cùng một hierarchy với `@Column` vs `<column>`.
+`hibernate.*`, EclipseLink-specific settings, and framework-level properties have their own semantics and overrides, and do not belong to the same hierarchy as `@Column` vs `<column>`.
 
 ### 22.5. Migration schema
 
-Ngay cả khi XML mapping được ưu tiên so với annotation, nó không ưu tiên hơn **database reality**. DB table/column có thể tồn tại hoặc không; schema migration là bước thay đổi database thật.
+Even when XML mapping takes precedence over annotations, it does not take precedence over **database reality**. A DB table/column either exists or does not; schema migration is what modifies the actual database.
 
 ---
 
-## 23. Runtime property overrides khi tạo EntityManagerFactory
+## 23. Runtime Property Overrides When Creating EntityManagerFactory
 
-Với Java SE `Persistence` bootstrap:
+With Java SE `Persistence` bootstrap:
 
 ```java
 Map<String, Object> overrides = new HashMap<>();
@@ -1418,11 +1418,11 @@ EntityManagerFactory emf =
     );
 ```
 
-Các properties được truyền lúc bootstrap có thể được dùng để override/cung cấp cấu hình cho persistence unit theo JPA bootstrap contract.
+Properties passed at bootstrap can be used to override or supply configuration for the persistence unit per the JPA bootstrap contract.
 
-### 23.1. Không nhúng secrets vào source control
+### 23.1. Do not embed secrets in source control
 
-Không lưu:
+Do not store:
 
 ```xml
 <property
@@ -1430,104 +1430,104 @@ Không lưu:
     value="production-password"/>
 ```
 
-trong repository. Dùng environment/secret manager theo infrastructure, có quản lý quyền và rotation.
+in the repository. Use environment/secret managers managed by infrastructure, with access controls and rotation.
 
-### 23.2. Runtime properties không phải SQL mapping override cho từng entity
+### 23.2. Runtime properties are not per-entity SQL mapping overrides
 
-Truyền một key tùy ý như `"product.table"="catalog_prod"` vào `createEntityManagerFactory` không khiến JPA chuẩn tự đổi `@Table`/XML mapping. Chỉ những properties provider/framework nhận biết mới có hiệu lực.
+Passing an arbitrary key such as `"product.table"="catalog_prod"` to `createEntityManagerFactory` will not make standard JPA alter `@Table`/XML mappings. Only properties recognized by the provider or framework take effect.
 
-### 23.3. Datasource injection và RESOURCE_LOCAL khác JTA
+### 23.3. Datasource injection and RESOURCE_LOCAL differ from JTA
 
-Trong môi trường JTA/container, data source và transaction coordination có cấu hình riêng. Không sao chép một ví dụ RESOURCE_LOCAL JDBC credentials rồi kỳ vọng có JTA enlistment.
+In a JTA/container environment, data sources and transaction coordination have separate configurations. Do not copy a `RESOURCE_LOCAL` JDBC credentials example and expect JTA enlistment.
 
-### 23.4. Bootstrap-time, không phải per-request
+### 23.4. Bootstrap-time, not per-request
 
-Mapping/EMF configuration thường được resolve **khi khởi tạo EntityManagerFactory**. Không sửa environment variable giữa request rồi kỳ vọng các EntityManager hiện tại đổi table mapping.
+Mapping/EMF configuration is generally resolved **when initializing the EntityManagerFactory**. Do not modify an environment variable mid-request expecting existing `EntityManager` instances to switch table mappings.
 
 ---
 
-## 24. XML và môi trường dev, test, staging, production
+## 24. XML Across dev, test, staging, and production Environments
 
-Một codebase có thể chạy nhiều môi trường nhưng không nên có nhiều bản mapping XML khác nhau nếu schema contract phải thống nhất.
+One codebase can run across multiple environments, yet should not maintain separate XML mapping files if the schema contract must stay unified.
 
-### 24.1. Những thứ thường khác nhau theo môi trường
+### 24.1. Things that typically differ by environment
 
 - Database URL/hostname.
 - Username/password/secret.
 - Connection pool size.
 - Timeout/retry policy.
 - Logging verbosity.
-- Schema name hoặc tenant routing khi kiến trúc yêu cầu.
+- Schema name or tenant routing when required by architecture.
 - Cache backend/region sizes.
-- Feature flags cho application behavior.
+- Feature flags for application behavior.
 
-### 24.2. Những thứ thường nên giống nhau
+### 24.2. Things that should generally stay the same
 
-- Entity/table/column mapping contract (trừ khi hỗ trợ multi-schema legacy rõ ràng).
+- Entity/table/column mapping contract (unless explicitly supporting legacy multi-schema variants).
 - Constraint semantics.
 - Named queries.
-- Primary key mapping.
+- Primary key mappings.
 - Relationship ownership.
 - Versioning.
-- Migration history tương thích.
+- Compatible migration history.
 
-### 24.3. Tránh tạo dev-orm.xml/prod-orm.xml không được kiểm soát
+### 24.3. Avoid creating uncontrolled dev-orm.xml / prod-orm.xml
 
-Nếu dev dùng column `product_name` còn prod dùng `legacy_name`, code có thể pass ở local nhưng fail ở production. Nếu thật sự có hai schema variants, hãy:
+If dev uses column `product_name` while prod uses `legacy_name`, code may pass locally yet fail in production. If two schema variants genuinely exist:
 
-1. Định nghĩa hỗ trợ rõ ràng trong kiến trúc.
-2. Có hai sets migration/integration tests.
-3. Không dùng “đổi file ngầm” như hack deployment.
-4. Kiểm tra resource artifact đóng gói đúng profile.
-5. Có kế hoạch hội tụ schema nếu có thể.
+1. Explicitly define support in the architecture.
+2. Maintain two sets of migrations and integration tests.
+3. Do not rely on "swapping files silently" as a deployment hack.
+4. Verify that the packaged resource artifact matches the intended profile.
+5. Plan for schema convergence where possible.
 
-### 24.4. Không dùng Hibernate auto-update schema làm migration chính ở production
+### 24.4. Do not use Hibernate auto-update schema as primary production migration
 
-Một setting như `hibernate.hbm2ddl.auto=update` có thể tạo thay đổi schema không được review đầy đủ. Ưu tiên migration có version, code review, rollback/forward plan. Schema validation khi startup có thể giúp phát hiện drift, nhưng không thay migration.
+A setting like `hibernate.hbm2ddl.auto=update` can generate unreviewed schema changes. Prefer versioned, code-reviewed migrations with rollback/forward plans. Startup schema validation can help detect drift, but it does not replace migrations.
 
 ---
 
-## 25. Spring Boot và nguồn cấu hình JPA
+## 25. Spring Boot and JPA Configuration Sources
 
-Trong Spring Boot, nhiều ứng dụng để framework tự cấu hình EntityManagerFactory từ `DataSource` và `spring.jpa.*` settings mà **không trực tiếp dùng persistence.xml theo cách Java SE**.
+In Spring Boot, many applications let the framework auto-configure the `EntityManagerFactory` from a `DataSource` and `spring.jpa.*` settings without **directly using persistence.xml in the Java SE way**.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 spring:
   datasource:
     url: jdbc:postgresql://db-host:5432/catalog
     username: app_user
-    # Password đọc từ secret environment, không commit giá trị thật.
+    # Read password from secret environment; never commit real values.
   jpa:
     properties:
       hibernate:
         format_sql: true
 ```
 
-### 25.1. Không nhầm framework configuration với JPA XML mapping
+### 25.1. Do not confuse framework configuration with JPA XML mapping
 
-`application.yml` thường chứa runtime/environment settings. Nó không phải thay thế một cách portable cho file `orm.xml` với `<entity>`/`<attributes>` metadata.
+`application.yml` typically holds runtime/environment settings. It is not a portable replacement for `orm.xml` with `<entity>`/`<attributes>` metadata.
 
-### 25.2. Khi cần nạp XML mapping trong Boot
+### 25.2. When XML mapping must be loaded in Boot
 
-Có thể dùng cơ chế mapping resources/framework-supported EntityManagerFactory configuration hoặc cấu hình persistence unit tường minh. Cách chính xác phụ thuộc Spring Boot/Spring ORM version và cách EMF được xây.
+You can use mapping resources mechanisms, framework-supported `EntityManagerFactory` configuration, or explicit persistence unit configuration. The exact approach depends on the Spring Boot/Spring ORM version and how the EMF is built.
 
-Không nên thêm `META-INF/orm.xml` vào resource folder rồi **chỉ suy đoán** nó được nạp đúng trong mọi auto-configuration. Hãy kiểm tra startup logs, effective metamodel và SQL.
+Do not simply drop `META-INF/orm.xml` into a resources folder and **assume** it is loaded properly across every auto-configuration setup. Check startup logs, the effective metamodel, and SQL.
 
-### 25.3. Không cấu hình hai EntityManagerFactories vô tình
+### 25.3. Do not accidentally configure two EntityManagerFactories
 
-Nếu bạn tự tạo `LocalContainerEntityManagerFactoryBean` nhưng Boot vẫn auto-config thêm một EMF, có thể dẫn đến repository binding sai hoặc mapping file áp ở factory không được sử dụng. Đặt tên beans, persistence units và transaction managers rõ.
+If you manually define a `LocalContainerEntityManagerFactoryBean` while Boot still auto-configures a second EMF, repository bindings may point to the wrong factory or mapping files may apply to an unused factory. Name beans, persistence units, and transaction managers explicitly.
 
-### 25.4. @Transactional không quyết định metadata override
+### 25.4. @Transactional does not determine metadata overrides
 
-`@Transactional` điều phối transaction. Nó không ghi đè `@Table`, `orm.xml` hoặc database schema.
+`@Transactional` coordinates transactions. It does not override `@Table`, `orm.xml`, or the database schema.
 
 ---
 
-## 26. ORM XML trong một ứng dụng nhiều module
+## 26. ORM XML in a Multi-Module Application
 
-Giả sử repository:
+Suppose a repository looks like:
 
 ```text
 catalog-service/
@@ -1543,92 +1543,92 @@ catalog-service/
     └── ...
 ```
 
-### 26.1. Module chứa entity có thể khác module chứa mapping XML
+### 26.1. The module containing entities can differ from the module containing mapping XML
 
-Miễn là classes/resources được đóng gói vào persistence unit/classpath đúng và được chỉ định, XML có thể nằm ngoài entity source module. Nhưng build phải đưa chúng vào artifact deploy.
+As long as classes and resources are packaged onto the persistence unit/classpath properly and referenced, XML can live outside the entity source module. However, the build must include them in the deployed artifact.
 
-### 26.2. Mục tiêu tách module
+### 26.2. Goal of splitting modules
 
-- Domain library ít phụ thuộc mapping specifics.
-- Persistence adapter sở hữu mapping.
-- Application bootstrap sở hữu datasource/transaction setup.
+- The domain library has minimal dependency on mapping specifics.
+- The persistence adapter owns the mappings.
+- Application bootstrap owns datasource/transaction setup.
 
-### 26.3. Đổi package Java phải cập nhật XML
+### 26.3. Moving a Java package requires updating XML
 
-Nếu class di chuyển từ:
+If a class moves from:
 
 ```text
 com.example.catalog.domain.Product
 ```
 
-sang:
+to:
 
 ```text
 com.example.core.catalog.Product
 ```
 
-thì `class="..."` trong XML phải đổi tương ứng, trừ khi dùng package defaults và tên ngắn phù hợp theo spec. Compiler thường không refactor string XML tự động nếu IDE không hỗ trợ.
+then `class="..."` in XML must change accordingly, unless package defaults and short names are used per the spec. Compilers generally do not refactor XML strings automatically without IDE support.
 
-### 26.4. Không package hai bản cùng resource path ngoài ý muốn
+### 26.4. Do not unintentionally package two copies at the same resource path
 
-Nếu hai dependency JARs cùng cung cấp `META-INF/orm.xml`, resource discovery/classloader behavior có thể khó đoán hoặc provider xử lý nhiều files. Dùng tên resource có namespace rõ và khai báo mapping-file khi hệ thống lớn.
+If two dependency JARs both provide `META-INF/orm.xml`, resource discovery/classloader behavior can become unpredictable or providers may process multiple files. Use clearly namespaced resource filenames and explicit `mapping-file` entries in large systems.
 
-### 26.5. Classloader startup là thời điểm phát hiện sớm
+### 26.5. Classloader startup is an early detection point
 
-Một mapping file bị thiếu hoặc class mapping không tồn tại thường dẫn tới EntityManagerFactory bootstrapping failure. Đây là lỗi tốt để phát hiện tại integration test/startup, không nên để tới lúc xử lý đơn hàng.
+A missing mapping file or nonexistent mapped class typically fails `EntityManagerFactory` bootstrapping. That is a good failure to catch at startup/integration tests rather than during order processing.
 
 ---
 
-## 27. XML vs annotations: tiêu chí chọn nguồn mapping
+## 27. XML vs Annotations: Criteria for Choosing the Mapping Source
 
-| Tiêu chí | Annotations | XML mapping |
+| Criterion | Annotations | XML Mapping |
 |---|---|---|
-| Dễ đọc khi mở entity class | Rất trực tiếp | Phải mở thêm XML |
-| Dễ refactor tên field/class | IDE thường hỗ trợ tốt | XML strings có thể dễ bị bỏ sót |
-| Phù hợp domain/persistence code cùng module | Tốt | Có thêm cấu hình |
-| Mapping class không muốn gắn annotations | Khó hơn | Phù hợp |
-| Override một số legacy table/column | Có thể sửa source trực tiếp | Phù hợp khi muốn tách mapping |
-| Quản lý metadata tập trung | Metadata phân tán theo classes | Có thể nhóm theo XML files |
-| Risk của duplicate metadata | Ít hơn nếu chỉ annotation | Cao nếu dùng cả hai không có policy |
-| Support từ JPA portable spec | Có | Có |
-| Nhạy với XSD/packaging | Ít hơn | Có, cần đúng namespace/resource |
-| Khả năng generate từ tooling | Có thể | Có thể |
-| Thay đổi không biên dịch Java class | Có thể yêu cầu rebuild | XML có thể thay resource nhưng vẫn cần redeploy/rebootstrap |
-| Production schema migration | Không thay migration | Không thay migration |
+| Readability when opening entity class | Very direct | Must also open XML |
+| Ease of refactoring field/class names | Usually well supported by IDE | XML strings can easily be missed |
+| Fits domain/persistence code in same module | Good | Adds extra configuration |
+| Mapping classes you don't want to annotate | Harder | Well suited |
+| Overriding a few legacy tables/columns | Can edit source directly | Useful when separating mapping |
+| Centralized metadata management | Metadata scattered across classes | Can group by XML files |
+| Risk of duplicate metadata | Lower if annotations-only | High if mixing both without a policy |
+| JPA portable spec support | Yes | Yes |
+| Sensitivity to XSD/packaging | Lower | Higher; needs valid namespace/resource |
+| Tooling generation capability | Possible | Possible |
+| Changes without recompiling Java class | May require rebuild | XML resource can change, still needs redeploy/rebootstrap |
+| Production schema migration | Does not replace migration | Does not replace migration |
 
-### 27.1. Khi annotations thường phù hợp hơn
+### 27.1. When annotations are usually better
 
-- Hầu hết các dự án mới.
-- Entity ownership rõ ở Java team.
-- Mapping không cần thay giữa môi trường.
-- Muốn refactor bằng compiler/IDE.
+- Most greenfield projects.
+- Entity ownership clearly resides with the Java team.
+- Mappings do not vary across environments.
+- Wanting compiler/IDE refactoring support.
 
-### 27.2. Khi XML có lợi thế
+### 27.2. When XML has advantages
 
-- Legacy schema với mapping phức tạp.
-- Class models được chia sẻ và không nên nhiễm persistence annotations.
-- Cần kiểm soát metadata từ persistence module độc lập.
-- Migration từ một JPA mapping source sang source khác có giai đoạn song song được kiểm thử.
+- Legacy schemas with complex mappings.
+- Shared class models that should not be polluted with persistence annotations.
+- Needing metadata control from an independent persistence module.
+- Migrating from one JPA mapping source to another during a tested parallel transition phase.
 
-### 27.3. Khi dùng cả hai
+### 27.3. When using both
 
-Hãy đặt convention:
+Establish a convention:
 
-> Annotations là mapping mặc định. XML chỉ ghi đè danh sách metadata đã được phê duyệt và được ghi rõ lý do. Không bật metadata-complete trừ trường hợp full XML mapping.
+> Annotations are the default mapping. XML only overrides an approved list of metadata with documented reasons. Do not enable `metadata-complete` unless performing full XML mapping.
 
-### 27.4. Không đánh giá theo số dòng XML/annotation
+### 27.4. Do not judge by line count of XML vs annotations
 
-Ít dòng hơn không luôn tốt hơn. Mapping đúng, dễ hiểu, không drift và được kiểm chứng quan trọng hơn.
+Fewer lines are not always better. Accurate, understandable mappings without drift that are verified by tests matter far more.
 
 ---
 
-## 28. Quản lý thay đổi mapping và schema migration cùng nhau
+## 28. Managing Mapping Changes and Schema Migrations Together
 
-Một yêu cầu: đổi tên cột Product.name từ `product_name` thành `display_name`.
+Requirement: rename column `Product.name` from `product_name` to `display_name`.
 
-### 28.1. Nếu chỉ sửa XML
+### 28.1. If only XML is edited
 
-JPA có thể sinh SQL:
+JPA may generate SQL:
 
 ```sql
 SELECT product_id, display_name
@@ -1636,83 +1636,83 @@ FROM catalog_product
 WHERE product_id = ?;
 ```
 
-nhưng DB vẫn có `product_name`, dẫn đến lỗi “column not found”.
+while the DB still has `product_name`, resulting in a "column not found" error.
 
-### 28.2. Nếu chỉ sửa database
+### 28.2. If only the database is modified
 
-DB đổi thành `display_name`, nhưng JPA vẫn tìm `product_name` theo annotation/XML cũ, cũng lỗi.
+The DB renames the column to `display_name`, while JPA still queries `product_name` per old annotations/XML, also failing.
 
-### 28.3. Quy trình thay đổi có version
+### 28.3. Versioned change workflow
 
-1. Viết migration DB.
-2. Sửa mapping authoritative (annotation hoặc XML).
-3. Cập nhật các native queries nếu dùng column cũ.
-4. Cập nhật views/triggers/ETL/reporting liên quan.
-5. Viết integration test với schema sau migration.
-6. Review backward compatibility nếu deploy rolling.
-7. Chạy migration/deploy theo thứ tự an toàn.
-8. Có phương án rollback/forward-fix.
+1. Write the DB migration.
+2. Update the authoritative mapping (annotation or XML).
+3. Update native queries referencing the old column.
+4. Update affected views, triggers, ETL, and reporting.
+5. Write integration tests against the migrated schema.
+6. Review backward compatibility for rolling deployments.
+7. Execute migration and deployment in a safe order.
+8. Prepare a rollback or forward-fix plan.
 
-### 28.4. Expand-and-contract khi rolling deployments
+### 28.4. Expand-and-contract for rolling deployments
 
-Nếu app version cũ và mới cùng chạy, một column rename trực tiếp có thể phá version cũ. Một chiến lược:
+If old and new app versions run concurrently, a direct column rename can break old instances. One strategy:
 
 ```text
 Phase 1: Expand
-  Thêm display_name, giữ product_name.
-  Backfill/synchronize theo kế hoạch.
+  Add display_name, keep product_name.
+  Backfill/synchronize according to plan.
 
 Phase 2: Deploy new app
-  App mới đọc/ghi format mới;
-  compatibility window được kiểm soát.
+  New app reads/writes the new format;
+  compatibility window is controlled.
 
 Phase 3: Contract
-  Khi tất cả instances cũ đã hết,
-  xóa column cũ và cleanup mapping.
+  Once all old instances are gone,
+  drop old column and clean up mappings.
 ```
 
-Không có một công thức áp dụng nguyên xi mọi schema; thực hiện theo phụ thuộc FK, triggers, locks và khả năng rollback thực tế.
+No single recipe applies verbatim to every schema; execute according to FK dependencies, triggers, locks, and practical rollback capability.
 
 ---
 
-## 29. Không dùng mapping XML làm công cụ chọn database theo request
+## 29. Do Not Use Mapping XML as a Per-Request Database Selector
 
-Một ý tưởng sai:
+A flawed idea:
 
 ```text
 Tenant A -> Product maps to schema_a.product
 Tenant B -> Product maps to schema_b.product
 ```
 
-rồi đổi file XML tùy HTTP request.
+and swapping XML files per HTTP request.
 
-Thông thường, EntityManagerFactory được boot với **một effective mapping model**. XML mapping không phải nơi thay table/schema names động theo mỗi request.
+Normally, an `EntityManagerFactory` boots with **a single effective mapping model**. Mapping XML is not meant for dynamically switching table or schema names on every request.
 
-### 29.1. Hướng phù hợp với multi-tenancy
+### 29.1. Appropriate multi-tenancy approaches
 
 - Database-per-tenant.
 - Schema-per-tenant.
 - Discriminator/tenant-column model.
-- Provider multi-tenancy support hoặc datasource routing.
-- Mapping abstraction rõ theo JPA provider và transaction boundaries.
+- Provider multi-tenancy support or datasource routing.
+- Clear mapping abstraction aligned with the JPA provider and transaction boundaries.
 
-### 29.2. Khi dùng schema-per-tenant
+### 29.2. When using schema-per-tenant
 
-Một provider có thể hỗ trợ chuyển schema/connection theo tenant context, nhưng cách đó không đồng nghĩa thay `orm.xml` runtime. Kiểm tra provider/version, cache keying và connection pool state.
+A provider may support switching schemas or connections based on tenant context, which is not the same as swapping `orm.xml` at runtime. Verify provider/version support, cache keying, and connection pool state.
 
-### 29.3. Không coi tenant column mapping là authorization
+### 29.3. Do not treat tenant column mapping as authorization
 
-Dù XML map `tenant_id` đúng, ứng dụng vẫn phải filter/match authorized tenant và bảo vệ cross-tenant writes.
+Even if XML maps `tenant_id` correctly, the application must still filter/match the authorized tenant and prevent cross-tenant writes.
 
-### 29.4. Cache và metamodel
+### 29.4. Cache and metamodel
 
-Một EMF có metadata/caches liên quan tới mapping nó quản lý. Không chia sẻ cache entries hoặc EntityManager bừa bãi giữa tenants khi identity/domain keys không được namespace đúng.
+An EMF holds metadata and caches tied to the mappings it manages. Never blindly share cache entries or `EntityManager` instances across tenants when identities/domain keys are not properly namespaced.
 
 ---
 
-## 30. Schema generation: chức năng riêng, không phải migration
+## 30. Schema Generation: A Separate Feature, Not Migration
 
-JPA có cấu hình schema generation. Ví dụ:
+JPA provides schema generation configuration. For example:
 
 ```xml
 <property
@@ -1720,33 +1720,33 @@ JPA có cấu hình schema generation. Ví dụ:
     value="none"/>
 ```
 
-### 30.1. none trong production
+### 30.1. none in production
 
-Đặt `none` là một cách nói rõ: khởi tạo persistence unit không có ý định tự create/drop schema bằng tính năng chuẩn đó.
+Setting `none` explicitly states that initializing the persistence unit does not intend to auto-create or drop schemas using that standard mechanism.
 
 ### 30.2. create/drop-and-create
 
-Có thể hữu ích trong môi trường test database disposable, nhưng rất nguy hiểm nếu chạy nhầm trên dữ liệu quan trọng. Không bật từ một profile mơ hồ có thể được dùng ở production.
+Useful in disposable test database environments, but highly dangerous if accidentally executed on critical data. Never enable it via an ambiguous profile that might be activated in production.
 
-### 30.3. validate thường là provider-specific
+### 30.3. validate is typically provider-specific
 
-Một option như:
+An option like:
 
 ```text
 hibernate.hbm2ddl.auto=validate
 ```
 
-là cấu hình Hibernate ORM, không phải một giá trị chuẩn của `jakarta.persistence.schema-generation.database.action`. Nếu dùng, phải kiểm tra version/dialect và giới hạn của schema validation implementation.
+is a Hibernate ORM configuration, not a standard value for `jakarta.persistence.schema-generation.database.action`. If used, check version/dialect compatibility and the limits of the schema validation implementation.
 
-### 30.4. Mapping valid chưa chắc schema tương thích
+### 30.4. Valid mapping does not guarantee compatible schema
 
-Provider có thể start thành công nhưng chỉ khi query thực thi mới lộ sai column type, precision, missing FK/index hoặc naming strategy. Cần integration tests thực thi SQL, không chỉ parse XML.
+The provider may start up cleanly yet only fail during query execution due to mismatched column types, precision, missing FKs/indexes, or naming strategies. Integration tests executing SQL are needed, not just XML parsing.
 
 ---
 
-## 31. Metamodel: cách xem entity mapping đã được nhận diện chưa
+## 31. Metamodel: Checking Whether Entity Mappings Are Recognized
 
-JPA cung cấp metadata API:
+JPA provides a metadata API:
 
 ```java
 Metamodel metamodel = em.getMetamodel();
@@ -1766,35 +1766,35 @@ for (Attribute<? super Product, ?> attribute
 }
 ```
 
-### 31.1. Metamodel có ích để xác minh những gì?
+### 31.1. What is Metamodel useful for verifying?
 
-- Product có được quản lý là entity không?
-- Các Java attributes expected có xuất hiện không?
-- ID/version attributes được JPA nhận diện không?
-- Quan hệ singular/plural có mapping category nào?
-- Entity name dùng trong JPQL là gì?
+- Is `Product` managed as an entity?
+- Do expected Java attributes appear?
+- Are ID/version attributes recognized by JPA?
+- Which mapping category do singular/plural associations have?
+- What entity name is used in JPQL?
 
-### 31.2. Hạn chế: standard metamodel không nhất thiết lộ SQL table/column
+### 31.2. Limitation: standard metamodel does not necessarily expose SQL tables/columns
 
-`EntityType<Product>` theo JPA chuẩn tập trung vào entity model/attributes. Nó không có API portable đơn giản tương đương `getTableName()`/`getColumnName()` cho mọi provider.
+Standard JPA `EntityType<Product>` focuses on the entity model and attributes. It has no simple portable API equivalent to `getTableName()`/`getColumnName()` across all providers.
 
-Để xác minh physical SQL mappings, dùng:
+To verify physical SQL mappings, use:
 
-- Provider-specific metadata API nếu thật sự cần.
-- SQL logging có bind parameters theo policy bảo mật.
-- Integration test query/INSERT/UPDATE.
-- JDBC `DatabaseMetaData` và schema introspection.
+- Provider-specific metadata APIs if genuinely needed.
+- SQL logging with bind parameters following security policy.
+- Integration tests performing queries/INSERT/UPDATE.
+- JDBC `DatabaseMetaData` and schema introspection.
 - Schema validation/migration assertions.
 
-### 31.3. Không dùng generated static metamodel như bằng chứng table name
+### 31.3. Do not treat the generated static metamodel as proof of table names
 
-`Product_` với `name` giúp Criteria API type safety cho Java attributes. Nó không tự chứng minh XML mapped column là `display_name`.
+`Product_` with `name` provides Criteria API type safety for Java attributes. It does not prove the XML-mapped column is `display_name`.
 
 ---
 
-## 32. Test đơn giản: mapping table/column override có thực sự hoạt động?
+## 32. Simple Test: Does the Table/Column Override Really Work?
 
-Một integration test nên chạy với database target hoặc container database cùng dialect.
+An integration test should run against the target database or a container database with the matching dialect.
 
 Fixture:
 
@@ -1852,29 +1852,29 @@ try {
 }
 ```
 
-### 32.1. Vì sao clear trước find?
+### 32.1. Why clear before find?
 
-Tránh `find` chỉ trả lại managed instance vừa persist trong L1, làm test “pass” mà không thực sự thử đọc từ DB.
+To avoid `find` simply returning the managed instance already held in the L1 cache after `persist`, letting the test "pass" without actually reading from the DB.
 
-### 32.2. Kiểm tra SQL/generated schema
+### 32.2. Inspect SQL/generated schema
 
-Đảm bảo SQL thực sự tác động `catalog_product.display_name`, không phải `product.product_name`. Điều này cần quan sát SQL/DB thực, vì standard metamodel không expose physical columns đầy đủ.
+Verify SQL actually hits `catalog_product.display_name`, not `product.product_name`. This requires observing actual SQL/DB state, since standard metamodel does not expose physical columns fully.
 
-### 32.3. Không dựa vào H2 duy nhất cho mọi quyết định
+### 32.3. Do not rely solely on H2 for every decision
 
-H2 hoặc DB in-memory có thể khác PostgreSQL/Oracle/SQL Server về schema identifiers, sequences, DDL và quoting. Với use case quan trọng, test trên provider/dialect/database mục tiêu.
+H2 or in-memory databases may differ from PostgreSQL, Oracle, or SQL Server on schema identifiers, sequences, DDL, and quoting. For critical use cases, test against the target provider, dialect, and database.
 
-### 32.4. Đọc lại qua context mới
+### 32.4. Re-read using a fresh context
 
-Nếu test muốn chứng minh dữ liệu đã commit, đọc bằng EntityManager mới hoặc context đã clear sau commit. Nếu có L2 enabled và muốn chắc read physical DB, cần cache policy phù hợp.
+If a test must prove data was committed, read via a new `EntityManager` or a cleared context after commit. If L2 cache is enabled and you want to verify a physical DB read, configure an appropriate cache policy.
 
 ---
 
-## 33. Test metadata-complete không bỏ sót @Version
+## 33. Testing That metadata-complete Does Not Drop @Version
 
-Giả sử Product có Java `@Version` nhưng XML dùng `metadata-complete="true"`.
+Suppose `Product` has a Java `@Version`, while XML uses `metadata-complete="true"`.
 
-Test cần khẳng định effective entity metadata vẫn có version:
+The test should confirm that effective entity metadata still contains `version`:
 
 ```java
 EntityType<Product> type =
@@ -1886,25 +1886,25 @@ SingularAttribute<? super Product, ?> version =
 assertEquals("version", version.getName());
 ```
 
-Nếu JPA provider không có version metadata như mong đợi, XML complete mapping đã thiếu hoặc cấu hình sai.
+If the JPA provider lacks the expected version metadata, the XML complete mapping omitted it or is misconfigured.
 
 ### 33.1. Test optimistic conflict
 
-Hai EntityManagers load Product cùng version, một bên update+commit trước, bên kia update và kỳ vọng optimistic conflict theo JPA semantics. Đây là integration test concurrency, khác với chỉ hỏi metamodel.
+Two `EntityManager`s load the same `Product` version, one updates and commits first, and the other updates and expects an optimistic conflict per JPA semantics. This is a concurrency integration test, distinct from merely querying the metamodel.
 
-### 33.2. Khi ID mapping bị lỗi
+### 33.2. When ID mapping fails
 
-EntityManagerFactory có thể fail vì thiếu ID. Đừng “đoán thêm @Id trên Java class” khi XML complete đang bỏ qua annotations; bổ sung đúng XML mapping.
+`EntityManagerFactory` may fail due to a missing ID. Do not "guess-fix by adding `@Id` on the Java class" when XML-complete is ignoring annotations; add the proper XML mapping instead.
 
-### 33.3. Không dùng compile-success làm mapping-success
+### 33.3. Do not equate compile success with mapping success
 
-Java compiler không parse mọi XML JPA metadata. Một project compile tốt vẫn có thể fail khi EMF bootstrap hoặc SQL query thực thi.
+The Java compiler does not parse all JPA XML metadata. A project that compiles cleanly can still fail at EMF bootstrap or SQL query execution.
 
 ---
 
-## 34. Test relationship mapping và FK
+## 34. Testing Relationship Mappings and FKs
 
-Nếu XML ghi:
+If XML declares:
 
 ```xml
 <many-to-one name="customer">
@@ -1912,70 +1912,70 @@ Nếu XML ghi:
 </many-to-one>
 ```
 
-hãy test cả hai chiều:
+test both directions:
 
-1. Persist Customer.
-2. Persist Order với `order.customer=customer`.
+1. Persist `Customer`.
+2. Persist `Order` with `order.customer=customer`.
 3. Flush/commit.
-4. Kiểm tra `sales_order.customer_id` đúng.
-5. Load Order trong context mới và đọc `order.getCustomer()`.
-6. Nếu có `mapped-by` collection, kiểm tra relationship được đồng bộ.
+4. Verify `sales_order.customer_id` is correct.
+5. Load `Order` in a new context and read `order.getCustomer()`.
+6. If there is a `mapped-by` collection, verify the relationship is synchronized.
 
-### 34.1. FK và join-column phải khớp
+### 34.1. FK and join-column must align
 
-Một XML mapping có thể parse được nhưng SQL join sai column names dẫn đến query fail hoặc kết quả bất ngờ.
+An XML mapping may parse successfully yet generate SQL joins on the wrong column names, causing query failures or unexpected results.
 
-### 34.2. Relationship ownership không đổi do Java collection
+### 34.2. Relationship ownership does not change due to Java collections
 
-Nếu XML đặt mapped-by sai, chỉ thêm child vào parent collection có thể không ghi FK đúng. Cần domain helper methods giữ cả hai phía đồng bộ.
+If XML sets `mapped-by` incorrectly, merely adding a child to the parent collection may fail to persist the FK. Use domain helper methods to keep both sides synchronized.
 
-### 34.3. Lưu ý lazy loading
+### 34.3. Note on lazy loading
 
-Test khi access association trong transaction và sau khi EntityManager đóng để hiểu fetch plan và tránh LazyInitializationException provider-specific ở API serialization.
+Test accessing associations both inside a transaction and after closing the `EntityManager` to understand the fetch plan and avoid provider-specific `LazyInitializationException` during API serialization.
 
-### 34.4. Tránh dùng dữ liệu quá đơn giản
+### 34.4. Avoid overly trivial test data
 
-Nếu chỉ có một Customer và một Order, một join sai có thể vẫn trông đúng tình cờ. Test nhiều customers/orders có IDs khác nhau và FK thực.
+If there is only one `Customer` and one `Order`, a broken join might appear to pass by coincidence. Test multiple customers/orders with distinct IDs and real FKs.
 
 ---
 
-## 35. Xác minh resource đóng gói thay vì chỉ nhìn source tree
+## 35. Verify Packaged Resources Instead of Only Inspecting the Source Tree
 
-Một lỗi thực tế:
+A real-world failure:
 
 ```text
 src/main/resources/META-INF/catalog-mapping.xml
-  -> tồn tại
+  -> exists
 
 jar deployed:
-  -> thiếu META-INF/catalog-mapping.xml
+  -> missing META-INF/catalog-mapping.xml
 ```
 
-Nguyên nhân có thể là build resource filters, excludes, multi-module packaging hoặc shadow/fat jar config.
+Causes can include build resource filters, excludes, multi-module packaging, or shadow/fat JAR configuration.
 
-### 35.1. Các câu hỏi khi lỗi không load XML
+### 35.1. Diagnostic questions when XML fails to load
 
-- File có nằm trong artifact chạy thật không?
-- Đường dẫn `mapping-file` có khớp resource path không?
-- Persistence unit name có đúng không?
-- EMF đang được tạo từ persistence.xml hay Spring auto config khác?
-- Có nhiều EMF và service đang dùng sai unit không?
-- XML namespace/version có tương thích provider không?
-- JPA provider logs có báo mapping file not found/ignored không?
+- Is the file actually inside the running artifact?
+- Does the `mapping-file` path match the resource path?
+- Is the persistence unit name correct?
+- Is the EMF created from `persistence.xml` or a different Spring auto-configuration?
+- Are there multiple EMFs, with the service using the wrong unit?
+- Is the XML namespace/version compatible with the provider?
+- Do JPA provider logs report mapping file not found or ignored?
 
-### 35.2. Không thử sửa đường dẫn bằng file system absolute path trong code
+### 35.2. Do not try fixing paths with absolute filesystem paths in code
 
-Hard-code `C:\...\src\main\resources\...` có thể chạy ở máy developer nhưng fail trong container/JAR. Dùng classpath/resource conventions.
+Hard-coding `C:\...\src\main\resources\...` may work on a developer machine yet fail inside a container or JAR. Use classpath/resource conventions.
 
-### 35.3. Fail fast ở startup
+### 35.3. Fail fast at startup
 
-Một mapping file bắt buộc nên được kiểm tra khi EMF bootstrap, có integration startup test và log tương ứng. Đừng để production chỉ phát hiện sai khi người dùng mở một endpoint ít dùng.
+A required mapping file should be verified at EMF bootstrap with startup integration tests and clear logging. Do not let production discover the mistake only when a user hits a rarely used endpoint.
 
 ---
 
-## 36. Trùng XML definitions và vấn đề thứ tự
+## 36. Duplicate XML Definitions and Ordering Issues
 
-Dự án có:
+A project contains:
 
 ```text
 catalog-mapping.xml
@@ -1983,41 +1983,41 @@ product-legacy-overrides.xml
 product-test-overrides.xml
 ```
 
-Cả ba cùng khai `Product` và `table` khác nhau.
+All three declare `Product` with different `table` values.
 
-### 36.1. Đừng coi mapping-file order là override chain tự do
+### 36.1. Do not treat mapping-file order as an arbitrary override chain
 
-Không thiết kế:
+Do not design:
 
 ```text
-file A khai Product
-file B khai Product và “chắc chắn thắng”
-file C khai Product và “chắc chắn thắng hơn”
+file A declares Product
+file B declares Product and "definitely wins"
+file C declares Product and "definitely wins even more"
 ```
 
-như một quy tắc portable chung. JPA XML mapping có các semantics merge/override/duplicate riêng; khai báo xung đột có thể làm provider fail hoặc hành vi không như mong muốn.
+as a general portable rule. JPA XML mapping has specific merge/override/duplicate semantics; conflicting declarations can make the provider fail or behave unexpectedly.
 
-### 36.2. Chiến lược tốt hơn
+### 36.2. Better strategy
 
-- Mỗi entity có một primary mapping XML file.
-- Chỉ một nơi authoritative cho table/column/ID mappings.
-- Cấu hình test có persistence unit riêng nếu cần.
-- Không dùng production mapping file chồng lên nhau qua nhiều lớp ngầm.
-- Một change review cần chỉ rõ XML mappings nào bị ảnh hưởng.
+- Each entity has one primary mapping XML file.
+- One authoritative location for table/column/ID mappings.
+- Test configurations use a dedicated persistence unit if needed.
+- Do not layer production mapping files implicitly on top of one another.
+- Change reviews clearly call out which XML mappings are affected.
 
-### 36.3. Nếu cần nhiều variants
+### 36.3. When multiple variants are needed
 
-Dùng explicit packaging/profiles được test riêng, hoặc provider multi-tenancy/custom mapping strategy phù hợp, không giả định XML override chain qua các files có thứ tự bất biến.
+Use explicit packaging/profiles tested separately, or an appropriate provider multi-tenancy/custom mapping strategy—never assume an invariant override chain across files.
 
-### 36.4. Kiểm tra toàn bộ sources trong PR
+### 36.4. Inspect all sources during PR reviews
 
-Khi ai đó sửa `@Column` nhưng XML đang override, thay đổi annotation có thể **không có hiệu lực**. Code review phải đọc effective configuration, không chỉ diff Java.
+When someone edits `@Column` while an XML override is active, the annotation change may have **no effect**. Code reviews must read effective configuration, not just Java diffs.
 
 ---
 
-## 37. Mapping metadata vs application properties vs database schema
+## 37. Mapping Metadata vs Application Properties vs Database Schema
 
-Ví dụ một thay đổi:
+Example of a change:
 
 ```text
 JPA entity:
@@ -2034,285 +2034,285 @@ DB migration:
   ADD COLUMN unit_price NUMERIC(14,2)
 ```
 
-### 37.1. Java entity: ngữ nghĩa application state
+### 37.1. Java entity: application state semantics
 
-`price` là BigDecimal, domain rules có thể yêu cầu không âm.
+`price` is a `BigDecimal`, and domain rules may require it to be non-negative.
 
-### 37.2. XML: cách lưu state
+### 37.2. XML: how state is persisted
 
-`unit_price` là tên SQL column và precision/scale mapping.
+`unit_price` is the SQL column name along with precision/scale mapping.
 
-### 37.3. Application config: nơi kết nối và vận hành
+### 37.3. Application config: where to connect and runtime operation
 
-JDBC URL chọn database instance; timeout/pool size quyết định behavior hoạt động. Đây không phải mapping Java attribute.
+The JDBC URL selects the database instance; timeouts and pool sizes govern operational behavior. These are not Java attribute mappings.
 
-### 37.4. Migration: trạng thái vật lý của database
+### 37.4. Migration: physical state of the database
 
-Một migration thêm cột thật. Nó không diễn giải `<column name="..."/>` theo ý nghĩa Java domain.
+A migration adds the actual column. It does not interpret `<column name="..."/>` in Java domain terms.
 
-### 37.5. Constraint: bảo vệ khi nhiều writers
+### 37.5. Constraints: protection when multiple writers exist
 
-`CHECK (unit_price >= 0)` bảo vệ DB kể cả khi native SQL bypass Bean Validation/JPA lifecycle.
+`CHECK (unit_price >= 0)` protects the DB even when native SQL bypasses Bean Validation or the JPA lifecycle.
 
 ---
 
-## 38. Quản lý mật khẩu và thông tin nhạy cảm
+## 38. Managing Passwords and Sensitive Information
 
-Không lưu vào XML repository:
+Never store in an XML repository:
 
 ```text
 Production database password
-JDBC URL có embedded password
-Private certificates hoặc access tokens
+JDBC URL with embedded password
+Private certificates or access tokens
 Service credentials
 ```
 
-### 38.1. Dùng secret manager hoặc môi trường an toàn
+### 38.1. Use a secret manager or secure environment
 
-Đưa secrets vào runtime qua những cơ chế như environment injection, container secrets hoặc cloud secret store, với access policies rõ.
+Inject secrets at runtime via environment injection, container secrets, or cloud secret stores with explicit access policies.
 
-### 38.2. Không log properties Map nguyên vẹn
+### 38.2. Do not log the entire properties Map
 
-`Persistence.createEntityManagerFactory` nhận Map có password. Khi debug, không `System.out.println(overrides)` hoặc ghi toàn bộ config vào log.
+`Persistence.createEntityManagerFactory` accepts a `Map` containing passwords. When debugging, do not call `System.out.println(overrides)` or dump the full config to logs.
 
-### 38.3. Không commit nhiều file persistence-prod.xml có credentials
+### 38.3. Do not commit multiple persistence-prod.xml files with credentials
 
-Tách configuration per environment có thể hữu ích về topology, nhưng secrets vẫn phải nằm ngoài source control.
+Splitting configuration per environment can help for topology, but secrets must stay outside source control.
 
-### 38.4. Encryption không tự giải quyết quản lý key
+### 38.4. Encryption alone does not solve key management
 
-Mã hóa password rồi lưu ciphertext và key cùng repository không cải thiện đáng kể. Dùng secret storage có rotation/auditing phù hợp.
+Encrypting a password and storing both the ciphertext and key in the same repository provides little security improvement. Use secret storage with proper rotation and auditing.
 
 ---
 
-## 39. Version control và review đối với XML mapping
+## 39. Version Control and Review for XML Mappings
 
-XML không có compiler kiểm tra tên Java field ngay ở thời điểm biên dịch thông thường. Vì vậy workflow review nên chặt chẽ:
+Because XML does not have a compiler verifying Java field names at normal compile time, review workflows should be strict:
 
-- Mapping XML được version control cùng code dùng nó.
-- Không sửa XML thủ công trực tiếp trên production server rồi quên commit.
-- Mỗi mapping change đi cùng migration (nếu physical schema đổi).
-- Có integration tests khởi động EMF và chạy SQL.
-- Xác định chủ sở hữu từng mapping file.
-- Document lý do override cho legacy cases.
-- Dùng formatter/schema validation để giảm lỗi XML.
-- Diff schema migration và mapping source cùng trong PR.
+- Keep mapping XML under version control alongside the code using it.
+- Never manually edit XML directly on a production server without committing.
+- Pair every mapping change with a migration (if physical schema changes).
+- Have integration tests that boot the EMF and execute SQL.
+- Assign clear ownership for each mapping file.
+- Document reasons for overrides on legacy cases.
+- Use formatters and schema validation to reduce XML mistakes.
+- Diff schema migrations and mapping sources together in the same PR.
 
-### 39.1. Comment cho override khác thường
+### 39.1. Comment unusual overrides
 
 ```xml
-<!-- Legacy DB dùng cột "P_NM".
-     Không đổi thành "product_name" trước migration V24. -->
+<!-- Legacy DB uses column "P_NM".
+     Do not change to "product_name" before migration V24. -->
 <basic name="name">
     <column name="P_NM"/>
 </basic>
 ```
 
-Comment cần giải thích **lý do và constraint thực**, không chỉ nói “override”.
+Comments should explain the **reason and real constraint**, not just say "override."
 
-### 39.2. Tránh các giá trị environment-dependent trong XML
+### 39.2. Avoid environment-dependent values in XML
 
-Một file mapping “prod-only” không có test có thể trở thành nguồn lỗi deployment. Ưu tiên code artifact có mapping contract nhất quán.
+An untested "prod-only" mapping file can become a source of deployment failures. Prefer code artifacts with consistent mapping contracts.
 
 ### 39.3. Pin provider/version
 
-JPA standard XML có thể tương đối portable, nhưng provider extensions, naming strategies và SQL dialect behavior vẫn có thể thay đổi giữa releases. Pin versions và kiểm tra upgrade qua integration tests.
+Standard JPA XML is relatively portable, yet provider extensions, naming strategies, and SQL dialect behaviors can change across releases. Pin versions and verify upgrades with integration tests.
 
 ### 39.4. Review generated SQL
 
-Một XML change có thể làm đổi join cardinality, fetch behavior hoặc column types. Bên cạnh unit tests, quan sát SQL và execution plan cho critical queries.
+An XML change can alter join cardinality, fetch behavior, or column types. Alongside unit tests, inspect generated SQL and execution plans for critical queries.
 
 ---
 
-## 40. Hiệu năng: XML không mặc định nhanh hoặc chậm hơn annotations
+## 40. Performance: XML Is Not Inherently Faster or Slower Than Annotations
 
-Annotations và XML đều trở thành metadata model ở EntityManagerFactory startup. Khi runtime SQL được tạo từ effective metadata, **ngôn ngữ khai báo ban đầu thường không phải yếu tố hiệu năng chính**.
+Both annotations and XML compile into the effective metadata model at `EntityManagerFactory` startup. Once runtime SQL is generated from effective metadata, **the original declaration syntax is generally not the primary performance factor**.
 
-### 40.1. Những thay đổi XML có thể làm hiệu năng khác
+### 40.1. XML changes that can alter performance
 
-- Đổi EAGER/LAZY fetch.
-- Đổi join columns/relationship cardinality.
-- Đổi index/schema dependencies.
-- Thêm association mapping.
-- Bật cascade ngoài dự kiến.
-- Đổi enum converter, type mapping.
-- Đổi named queries hoặc inheritance strategy.
+- Switching EAGER/LAZY fetch.
+- Changing join columns or relationship cardinality.
+- Changing index/schema dependencies.
+- Adding association mappings.
+- Enabling unintended cascades.
+- Changing enum converters or type mappings.
+- Changing named queries or inheritance strategies.
 
-### 40.2. Đừng đánh giá theo file size
+### 40.2. Do not judge by file size
 
-Một `orm.xml` 20 KB không nhất thiết khiến ứng dụng chậm; một to-many EAGER mapping trong đó có thể là nguyên nhân thật.
+A 20 KB `orm.xml` does not automatically slow down an application; an EAGER to-many mapping inside it might be the real culprit.
 
 ### 40.3. Metadata bootstrap cost
 
-Rất nhiều mapping files/entities có thể ảnh hưởng thời gian EMF startup. Nhưng production hot-path performance thường phụ thuộc SQL, database indexes, fetch plan và caching hơn.
+Very large numbers of mapping files or entities can affect EMF startup time. However, production hot-path performance usually depends far more on SQL, database indexes, fetch plans, and caching.
 
-### 40.4. SQL logging cần đúng mức
+### 40.4. SQL logging at the right level
 
-Bật SQL logging/bind parameter debug trong dev/test hữu ích; trong production phải kiểm soát mức độ log, dữ liệu nhạy cảm và overhead.
+Enabling SQL logging and bind parameter debugging is useful in dev/test; in production, control log volume, sensitive data exposure, and overhead.
 
 ---
 
-## 41. Troubleshooting: XML bị bỏ qua, SQL vẫn dùng tên cũ
+## 41. Troubleshooting: XML Is Ignored, SQL Still Uses Old Names
 
-Triệu chứng:
+Symptom:
 
 ```text
 XML: <table name="catalog_product"/>
 SQL log: SELECT ... FROM product ...
 ```
 
-Các khả năng:
+Possible causes:
 
-1. Mapping file chưa được đóng gói.
-2. Persistence unit thực tế không tham chiếu file đó.
-3. File có namespace không khớp hoặc provider không nạp.
-4. Entity class name trong XML sai.
-5. Có nhiều EMF và repository dùng factory khác.
-6. XML override được khai sai element scope.
-7. Một mapping XML khác có declaration xung đột.
-8. App đang chạy artifact cũ/chưa redeploy.
-9. SQL log là của entity/query khác bạn tưởng.
+1. Mapping file was not packaged.
+2. Active persistence unit does not reference that file.
+3. Namespace mismatch or provider did not load the file.
+4. Entity class name in XML is wrong.
+5. Multiple EMFs exist and the repository uses a different factory.
+6. XML override is declared under the wrong element scope.
+7. Another mapping XML has a conflicting declaration.
+8. App is running an older/unredeployed artifact.
+9. The SQL log belongs to a different entity or query than assumed.
 
-### 41.1. Điều tra từ runtime trước
+### 41.1. Investigate from runtime first
 
-Xác nhận service đang chạy artifact version nào, EMF nào được tạo, mapping file có trong classpath và SQL log query nào tương ứng.
+Verify which artifact version the service is running, which EMF was constructed, whether the mapping file is on the classpath, and which query produced the SQL log.
 
-### 41.2. Không sửa annotations liên tục khi XML override đang hiệu lực
+### 41.2. Stop repeatedly editing annotations while XML override is active
 
-Thay `@Table(name="...")` mà không sửa XML có thể không đổi SQL; xác định effective mapping source trước.
+Changing `@Table(name="...")` without updating XML may not change the SQL at all; identify the effective mapping source first.
 
-### 41.3. Dùng test nhỏ
+### 41.3. Use a minimal test
 
-Persist/fetch một entity và xem SQL physical table/column. Tách vấn đề metadata khỏi business logic lớn.
+Persist/fetch one entity and inspect the SQL physical table/columns. Isolate metadata behavior from large business logic.
 
-### 41.4. Không bật schema auto-create để che lỗi
+### 41.4. Do not enable schema auto-create to mask errors
 
-Nếu SQL báo table not found, tạo bảng tự động trong dev có thể làm test “xanh” nhưng production migration vẫn thiếu. Sửa migration/mapping source đúng.
+If SQL fails with table not found, auto-creating tables in dev can make tests "green" while the production migration is still missing. Fix the migration and mapping source properly.
 
 ---
 
-## 42. Troubleshooting: EntityManagerFactory fail khi startup
+## 42. Troubleshooting: EntityManagerFactory Fails on Startup
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi | Nguyên nhân có thể | Hướng xử lý |
+| Error | Possible Cause | Resolution |
 |---|---|---|
-| Mapping file not found | Đường dẫn/resource packaging sai | Kiểm tra artifact và mapping-file |
-| XML schema parsing error | Namespace/version/element order sai | Kiểm tra XSD đúng version |
-| Unknown managed class | XML class attribute sai package | Cập nhật FQCN và classpath |
-| Unknown persistent attribute | `<basic name>`/`mapped-by` không khớp Java member | Kiểm tra access type và attribute name |
-| No identifier specified | XML-complete thiếu ID | Khai báo `<id>`/`<embedded-id>` đúng |
-| Duplicate entity mapping | Cùng class khai trùng nhiều files | Chọn một authoritative declaration |
-| Missing converter class | XML converter class không có trong runtime | Kiểm tra dependency/registration |
-| Relationship mismatch | owning side/join column/mapped-by sai | Xác định ownership và FK |
-| Unsupported XML element | Copy schema mới cho provider cũ | Đồng bộ spec/provider versions |
-| Wrong persistence unit | App khởi tạo unit khác | Cố định EMF/repository bindings |
+| Mapping file not found | Wrong resource path/packaging | Verify artifact and `mapping-file` |
+| XML schema parsing error | Wrong namespace/version/element order | Validate against matching XSD version |
+| Unknown managed class | Wrong package in XML `class` attribute | Update FQCN and classpath |
+| Unknown persistent attribute | `<basic name>`/`mapped-by` doesn't match Java member | Check access type and attribute name |
+| No identifier specified | XML-complete missing ID | Declare `<id>`/`<embedded-id>` properly |
+| Duplicate entity mapping | Same class declared in multiple files | Pick one authoritative declaration |
+| Missing converter class | XML converter class absent at runtime | Check dependencies/registration |
+| Relationship mismatch | Wrong owning side/join column/mapped-by | Verify ownership and FK |
+| Unsupported XML element | Copied newer schema onto older provider | Align spec and provider versions |
+| Wrong persistence unit | App initializes a different unit | Fix EMF/repository bindings |
 
-### 42.1. XML parse pass chưa đủ
+### 42.1. Passing XML parsing is not enough
 
-Một file đúng cú pháp vẫn có thể map thiếu target entity hoặc SQL join sai; test persistence operations thật.
+A syntactically valid file can still map to the wrong target entity or produce wrong SQL joins; test real persistence operations.
 
-### 42.2. Entity class đã đổi nhưng XML chưa đổi
+### 42.2. Entity class renamed without updating XML
 
-Refactor package trong Java không sửa string FQCN trong XML ở mọi IDE. Đặt integration startup test để phát hiện.
+Refactoring Java packages does not update XML FQCN strings in every IDE. Add integration startup tests to catch mismatches.
 
-### 42.3. Đừng catch EMF startup error rồi tiếp tục chạy
+### 42.3. Do not catch EMF startup errors and continue running
 
-Nếu mappings của core entities không hợp lệ, ứng dụng không thể đảm bảo truy cập dữ liệu đúng. Startup nên fail rõ thay vì chạy nửa vời.
-
----
-
-## 43. Troubleshooting: dữ liệu sai cột hoặc null
-
-Triệu chứng:
-
-- Product.name thành null sau load.
-- Một cột không được INSERT.
-- UPDATE ghi sai column.
-- Legacy data đọc không đúng.
-- Unique constraint lỗi ở cột không mong đợi.
-
-### 43.1. Kiểm tra tên Java attribute
-
-`<basic name="name">` phải trỏ đúng property/field Java theo access type.
-
-### 43.2. Kiểm tra access type
-
-Có thể XML mapping đang dùng PROPERTY nhưng getters/setters khác với field state thực.
-
-### 43.3. Kiểm tra optional/insertable/updatable
-
-Nếu XML column được đánh dấu không insertable hoặc updatable, JPA có thể bỏ cột khỏi SQL ghi. Đừng coi đó là lỗi dirty checking khi đã cấu hình mapping như vậy.
-
-### 43.4. Kiểm tra converter
-
-Converter có thể đổi value/null representation. Nếu XML metadata complete làm mất `@Convert` trước đây, dữ liệu có thể được đọc/ghi khác.
-
-### 43.5. Kiểm tra schema vật lý và triggers
-
-Database trigger/default có thể thay đổi row sau INSERT; XML mapping không tự phản ánh generated value vào entity state nếu provider/mapping không hỗ trợ sync.
+If core entity mappings are invalid, the application cannot guarantee accurate data access. Startup should fail clearly rather than limping along partially broken.
 
 ---
 
-## 44. XML và naming strategies của provider
+## 43. Troubleshooting: Data Written to Wrong Column or Null
 
-JPA mapping XML cho phép explicit table/column names. Nhưng provider cũng có implicit/physical naming strategies.
+Symptoms:
+
+- `Product.name` becomes null after load.
+- A column is omitted from INSERT.
+- UPDATE writes to the wrong column.
+- Legacy data reads back incorrectly.
+- Unique constraint violation on an unexpected column.
+
+### 43.1. Check the Java attribute name
+
+`<basic name="name">` must point to the right Java property/field according to the access type.
+
+### 43.2. Check the access type
+
+XML mapping may use PROPERTY while getters/setters differ from actual field state.
+
+### 43.3. Check optional/insertable/updatable
+
+If an XML column is marked non-insertable or non-updatable, JPA may omit that column from write SQL. Do not mistake explicit mapping configuration for a dirty-checking bug.
+
+### 43.4. Check converters
+
+Converters transform values and null representations. If XML `metadata-complete` drops an earlier `@Convert`, data may be read or written differently.
+
+### 43.5. Check physical schema and triggers
+
+Database triggers/defaults may modify a row after INSERT; XML mapping will not automatically reflect generated values back into entity state unless provider/mapping sync is configured.
+
+---
+
+## 44. XML and Provider Naming Strategies
+
+JPA mapping XML allows explicit table/column names. Yet providers also apply implicit and physical naming strategies.
 
 ### 44.1. Explicit vs implicit
 
-Nếu XML chỉ ghi:
+If XML only writes:
 
 ```xml
 <basic name="createdAt"/>
 ```
 
-provider sẽ chọn tên column theo defaults/naming strategy. Nếu ghi:
+the provider derives the column name using defaults/naming strategies. If you write:
 
 ```xml
 <column name="created_at"/>
 ```
 
-bạn đã đặt tên explicit ở mapping layer.
+you specify an explicit name at the mapping layer.
 
-### 44.2. Physical naming strategy có thể vẫn biến đổi identifiers
+### 44.2. Physical naming strategies may still transform identifiers
 
-Trong một số providers, physical naming strategy có thể áp dụng cả các explicit logical names theo quy tắc riêng. Vì vậy không khẳng định tên XML là exact SQL identifier trên mọi provider/configuration mà chưa xem generated SQL.
+In some providers, a physical naming strategy can transform even explicit logical names according to its rules. Never assume an XML name is the exact SQL identifier across every provider/configuration without checking generated SQL.
 
 ### 44.3. Identifier quoting
 
-Database reserved words, chữ hoa/thường và quoting có thể làm `Product`/`product`/`"Product"` khác nhau. XML mapping cần phù hợp dialect/quoting policy; tránh dùng reserved words làm columns khi có thể.
+Database reserved words, casing, and quoting can make `Product`/`product`/`"Product"` behave differently. XML mappings must match dialect and quoting policies; avoid reserved words as column names wherever possible.
 
-### 44.4. Không xử lý lỗi case-sensitive bằng cách đoán
+### 44.4. Do not fix case-sensitivity bugs by guessing
 
-Hãy kiểm tra SQL được sinh và catalog/schema thật trong DB. Các dialect có identifier folding khác nhau.
-
----
-
-## 45. XML và inheritance strategy
-
-JPA hỗ trợ inheritance mappings như SINGLE_TABLE, JOINED và TABLE_PER_CLASS. XML có thể định nghĩa inheritance metadata phù hợp.
-
-### 45.1. Vì sao đây là thay đổi lớn?
-
-Đổi inheritance strategy có thể đổi số lượng tables, joins, discriminator columns và câu SQL của cả class hierarchy.
-
-### 45.2. Không đổi strategy chỉ để sửa lỗi column name
-
-Một legacy column override không cần thiết phải chuyển inheritance model sang XML-complete hoặc đổi strategy.
-
-### 45.3. Hierarchy mapping cần đồng bộ
-
-Base class, subclasses, discriminator, ID mapping và association relationships phải phù hợp. Khi XML complete được bật ở hierarchy, metadata chỉ nằm trong annotations của một superclass có thể không còn hiệu lực như kỳ vọng.
-
-### 45.4. Cần migration và integration tests
-
-Nếu chuyển SINGLE_TABLE sang JOINED, phải migrate data/keys và kiểm thử polymorphic JPQL, CRUD, cascade, fetching và optimistic locking.
+Inspect the generated SQL and the real catalog/schema in the DB. Different dialects handle identifier case folding differently.
 
 ---
 
-## 46. XML và @MappedSuperclass
+## 45. XML and Inheritance Strategies
 
-Một base class:
+JPA supports inheritance mappings such as `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS`. XML can define the appropriate inheritance metadata.
+
+### 45.1. Why is this a major change?
+
+Changing an inheritance strategy alters table counts, joins, discriminator columns, and SQL across the entire class hierarchy.
+
+### 45.2. Do not change strategies just to fix a column name
+
+A legacy column override does not require switching the inheritance model to XML-complete or altering the inheritance strategy.
+
+### 45.3. Hierarchy mappings must remain consistent
+
+Base classes, subclasses, discriminators, ID mappings, and associations must align. When XML-complete is enabled on a hierarchy, metadata living solely in a superclass's annotations may no longer apply as expected.
+
+### 45.4. Requires migrations and integration tests
+
+Switching from `SINGLE_TABLE` to `JOINED` requires migrating data/keys and testing polymorphic JPQL, CRUD, cascades, fetching, and optimistic locking.
+
+---
+
+## 46. XML and @MappedSuperclass
+
+A base class:
 
 ```java
 public abstract class AuditedEntity {
@@ -2323,403 +2323,403 @@ public abstract class AuditedEntity {
 }
 ```
 
-Trong full XML metadata strategy, cần nhận diện mapped superclass và persistent fields theo JPA XML metadata phù hợp, không chỉ khai mỗi concrete entity.
+In a full XML metadata strategy, you must declare the mapped superclass and its persistent fields using appropriate JPA XML metadata, rather than declaring only concrete entities.
 
-### 46.1. Vì sao quan trọng?
+### 46.1. Why does this matter?
 
-Nếu superclass mapping bị thiếu, inherited attributes có thể không được persist hoặc mappings không đúng.
+If superclass mapping is missing, inherited attributes may not be persisted or may be mapped incorrectly.
 
-### 46.2. Attribute override ở subclass
+### 46.2. Attribute overrides in subclasses
 
-Một subclass có thể override inherited column names theo mapping rules. Nhưng phải dùng đúng Java attribute name và không phá inheritance mapping.
+A subclass can override inherited column names via mapping rules. Use the exact Java attribute name and avoid breaking inheritance mapping.
 
-### 46.3. @Transient khác mapped superclass
+### 46.3. @Transient differs from mapped superclass
 
-Một abstract Java superclass có fields không tự động tương đương JPA mapped superclass khi metadata-complete khiến annotation bị bỏ. Phải xác định mapping classification rõ.
+An abstract Java superclass with fields is not automatically treated as a JPA mapped superclass when `metadata-complete` suppresses annotations. Specify the mapping classification explicitly.
 
 ---
 
-## 47. XML, validation và lifecycle: cái gì được điều khiển bởi nguồn nào?
+## 47. XML, Validation, and Lifecycle: What Is Controlled by Which Source?
 
-Một Product có:
+A `Product` has:
 
 ```java
 @NotBlank
 private String name;
 ```
 
-đây là Jakarta Validation constraint, không phải JPA mapping metadata tương đương `@Column`.
+this is a Jakarta Validation constraint, not JPA mapping metadata equivalent to `@Column`.
 
-### 47.1. XML mapping-complete chủ yếu liên quan JPA metadata
+### 47.1. XML mapping-complete mainly governs JPA metadata
 
-Đừng suy luận rằng bật JPA `metadata-complete` sẽ tự tắt mọi annotation của mọi framework như Bean Validation, Jackson, Spring Security. Các thư viện đó có introspection riêng.
+Do not infer that enabling JPA `metadata-complete` automatically disables annotations from every other framework such as Bean Validation, Jackson, or Spring Security. Those libraries perform their own introspection.
 
-### 47.2. JPA lifecycle validation có cấu hình khác
+### 47.2. JPA lifecycle validation has separate settings
 
-`persistence.xml` có `validation-mode` và validation groups properties, nhưng đó là **cấu hình JPA–Bean Validation integration**, khác `orm.xml` mapping column/table.
+`persistence.xml` has `validation-mode` and validation group properties, which configure **JPA–Bean Validation integration**, separate from `orm.xml` column/table mappings.
 
-### 47.3. @PrePersist/@PreUpdate từ annotations có thể bị ảnh hưởng bởi XML metadata override
+### 47.3. @PrePersist/@PreUpdate from annotations can be affected by XML metadata overrides
 
-Entity lifecycle callbacks là một phần JPA metadata; nếu chuyển sang XML-complete, phải xác định listeners/callbacks có còn được đăng ký không. Không để audit timestamps biến mất.
+Entity lifecycle callbacks are part of JPA metadata; when switching to XML-complete, verify whether listeners/callbacks remain registered. Do not let audit timestamps silently vanish.
 
-### 47.4. Database constraints vẫn độc lập
+### 47.4. Database constraints remain independent
 
-`NOT NULL`, `UNIQUE`, `CHECK` và foreign keys do database thực thi. XML không thay thế constraint enforcement cho JDBC/native/bulk writers.
+`NOT NULL`, `UNIQUE`, `CHECK`, and foreign keys are enforced by the database. XML does not replace constraint enforcement for JDBC, native SQL, or bulk writers.
 
 ---
 
-## 48. Migration từ annotations sang XML theo từng bước
+## 48. Step-by-Step Migration from Annotations to XML
 
-Không nên chuyển một hệ thống lớn sang XML-complete trong một commit nếu không có kiểm chứng.
+Do not migrate a large system to XML-complete in a single unverified commit.
 
 ### 48.1. Phase 1 — Inventory metadata
 
-Liệt kê các entity annotations hiện có:
+Catalog existing entity annotations:
 
 - Entity name/table/schema.
 - IDs, generators, versions.
 - Basic columns/converters/enums.
 - Embedded objects.
-- Associations, cascade, orphan removal.
+- Associations, cascades, orphan removal.
 - Inheritance, listeners.
 - Named queries.
 - Vendor-specific mapping extensions.
 
-### 48.2. Phase 2 — Chọn một entity pilot
+### 48.2. Phase 2 — Choose a pilot entity
 
-Ví dụ Product có ít associations, tests rõ.
+For example, `Product` with few associations and clear tests.
 
-### 48.3. Phase 3 — Partial override trước
+### 48.3. Phase 3 — Partial override first
 
-Đổi một column trong `orm.xml`, giữ annotations khác. Xác nhận SQL và DB outcome.
+Override one column in `orm.xml` while keeping other annotations. Verify generated SQL and DB outcome.
 
-### 48.4. Phase 4 — Full XML nếu thật sự cần
+### 48.4. Phase 4 — Full XML only if truly needed
 
-Bật `metadata-complete="true"` cho pilot entity, chuyển toàn bộ mapping cần thiết sang XML. Test version/IDs/associations/callbacks.
+Enable `metadata-complete="true"` for the pilot entity and transfer all needed mappings into XML. Test versions, IDs, associations, and callbacks.
 
-### 48.5. Phase 5 — Chia module/ownership
+### 48.5. Phase 5 — Split modules and ownership
 
-Nếu XML là primary source, đặt file ở persistence adapter module và định nghĩa contribution rules.
+If XML becomes the primary source, place files in a persistence adapter module and define contribution rules.
 
-### 48.6. Phase 6 — Bảo vệ bằng integration tests
+### 48.6. Phase 6 — Protect with integration tests
 
-EMF bootstrap, CRUD, associations, optimistic locking, generated IDs, schema migration compatibility.
+Verify EMF bootstrap, CRUD, associations, optimistic locking, generated IDs, and schema migration compatibility.
 
-### 48.7. Phase 7 — Triển khai theo release có kế hoạch
+### 48.7. Phase 7 — Roll out via planned releases
 
-Đảm bảo rollback/backward compatibility với database schema hiện tại.
+Ensure rollback and backward compatibility with the current database schema.
 
-### 48.8. Không bỏ annotations nếu chưa hoàn chỉnh XML
+### 48.8. Do not strip annotations until XML is complete
 
-Việc xóa một loạt annotations và dựa vào defaults XML có thể làm nhiều mapping đổi ngầm mà không xuất hiện lỗi compile.
-
----
-
-## 49. Migration từ XML sang annotations
-
-Chiều ngược lại cũng phổ biến khi hiện đại hóa hệ thống.
-
-### 49.1. Đọc effective XML mappings
-
-Không copy tùy ý vì XML có thể chứa overrides cho ID, columns, inheritance, query names và listeners.
-
-### 49.2. Chuyển dần sang annotations
-
-Chọn một entity, ánh xạ annotations đầy đủ, loại XML declaration tương ứng có kiểm soát.
-
-### 49.3. Tránh giai đoạn duplicate authoritative metadata kéo dài
-
-Nếu giữ cả XML và annotation với giá trị khác nhau, reviewer có thể tưởng annotation mới đã có hiệu lực dù XML vẫn override.
-
-### 49.4. Test generated SQL tương đương
-
-Mục tiêu là cùng table/column/relationship semantics; thay đổi nguồn metadata không có nghĩa muốn thay schema.
-
-### 49.5. Làm sạch resources
-
-Sau khi XML không còn được dùng, loại `mapping-file` và resource tương ứng có chủ đích, không để “zombie configuration” khiến người sau hiểu sai.
+Deleting batches of annotations while relying on XML defaults can silently change mappings without any compilation errors.
 
 ---
 
-## 50. Quản trị cấu hình bằng một bảng ownership
+## 49. Migrating from XML to Annotations
 
-Một team có thể duy trì bảng:
+The reverse direction is also common when modernizing systems.
 
-| Cấu hình | Owner | File/nguồn | Quy tắc thay đổi |
+### 49.1. Read effective XML mappings
+
+Do not copy blindly, because XML may hold overrides for IDs, columns, inheritance, query names, and listeners.
+
+### 49.2. Migrate incrementally to annotations
+
+Pick one entity, annotate mappings completely, and remove the corresponding XML declaration under controlled verification.
+
+### 49.3. Avoid prolonged periods of duplicate authoritative metadata
+
+Keeping both XML and annotations with conflicting values leads reviewers to think new annotations are active while XML still overrides them.
+
+### 49.4. Test equivalent generated SQL
+
+The goal is preserving identical table, column, and relationship semantics; changing the metadata source does not mean changing the schema.
+
+### 49.5. Clean up obsolete resources
+
+Once XML is no longer used, intentionally remove `mapping-file` entries and resource files so no "zombie configuration" misleads future engineers.
+
+---
+
+## 50. Governing Configuration with an Ownership Table
+
+A team can maintain a table like:
+
+| Configuration | Owner | File / Source | Change Rule |
 |---|---|---|---|
 | Product table/column | Persistence team | `catalog-mapping.xml` | PR + SQL integration test |
 | Product business constraints | Domain team | Java domain/validation | Unit tests + DB constraints |
-| Persistence unit list | Platform/persistence | `persistence.xml` hoặc EMF config | Startup test |
-| JDBC credentials | Infrastructure | Secret store | Không commit vào repo |
+| Persistence unit list | Platform/persistence | `persistence.xml` or EMF config | Startup test |
+| JDBC credentials | Infrastructure | Secret store | Never commit to repo |
 | Hibernate version/dialect | Platform team | Build + runtime config | Upgrade compatibility test |
 | Schema migration | DB/app team | Versioned migrations | Review + deploy plan |
 | Production DB schema state | Database operations | Actual DB + migration history | Audited changes |
 | Connection pool | Platform | Environment settings | Load test |
 | Mapping regression | CI | Integration tests | Blocking checks |
 
-### 50.1. Không nhất thiết có một file bảng như vậy
+### 50.1. It does not have to be a literal standalone file
 
-Đây là mẫu quy trình, có thể nằm trong engineering handbook/ADR. Điều quan trọng là mọi developer biết nơi cần sửa.
+This is a process pattern that can live in an engineering handbook or ADR. What matters is that every developer knows where edits belong.
 
-### 50.2. Đặt lý do override gần khai báo
+### 50.2. Document override reasons near the declaration
 
-Khi XML là exception, comment/mapping test có thể giải thích tại sao không sửa annotation trực tiếp.
+When XML acts as an exception, comments or mapping tests can explain why annotations were not edited directly.
 
-### 50.3. Xóa cấu hình chết
+### 50.3. Delete dead configuration
 
-Nếu XML mapping không còn được nạp nhưng vẫn nằm trong repository, người sau dễ chỉnh sai nơi. Dùng integration tests và review để loại dead configuration.
+If an XML mapping file is no longer loaded yet remains in the repository, future maintainers will edit the wrong place. Use integration tests and reviews to remove dead configuration.
 
-### 50.4. Chạy kiểm tra trên artifact deploy
+### 50.4. Run checks against the deployable artifact
 
-Không chỉ chạy tests trên source/classes khác với fat JAR thực tế; resource packaging là phần của correctness.
-
----
-
-## 51. Các tình huống thực tế và hướng xử lý
-
-### 51.1. Database legacy dùng tên cột lạ
-
-**Bài toán:** Entity Java dùng `customerName` nhưng DB column là `C_NM`.
-
-**Hướng:** Partial XML override `<basic name="customerName"><column name="C_NM"/></basic>`; thêm test persist/load; migration không cần nếu schema legacy giữ nguyên.
-
-### 51.2. Đổi schema dev/prod
-
-**Bài toán:** Dev schema `catalog_dev`, prod schema `catalog`.
-
-**Hướng:** Xác định schema routing/defaults ở datasource/provider level nếu phù hợp; tránh maintain hai mapping XML khác nhau mà không test. Không cho request tự thay orm.xml.
-
-### 51.3. Refactor Java field
-
-**Bài toán:** Đổi `name` thành `displayName` trong entity.
-
-**Hướng:** Cập nhật XML `name` attribute, JPQL Criteria usage, tests. Nếu physical column không đổi, không nhất thiết migration.
-
-### 51.4. Full XML bỏ mất @Version
-
-**Bài toán:** Sau chuyển `metadata-complete=true`, optimistic locking không hoạt động.
-
-**Hướng:** Khai `<version name="version">` đúng XML, kiểm tra DB row_version, concurrency integration test.
-
-### 51.5. Quan hệ nhiều-một đổi FK
-
-**Bài toán:** DB chuyển `customer_id` sang `buyer_id`.
-
-**Hướng:** Migration FK/data/indexes + XML `<join-column name="buyer_id"/>` + tests nhiều entities. Không chỉ đổi annotation.
-
-### 51.6. Spring Boot không nạp orm.xml
-
-**Bài toán:** File đúng nhưng SQL vẫn dùng annotation.
-
-**Hướng:** Kiểm tra factory thực tế, mapping resources, classpath, startup logs và SQL. Không giả định persistence.xml được Boot tự đọc trong mọi cấu hình.
-
-### 51.7. Lỗi XML chỉ xảy ra trên production
-
-**Bài toán:** Local chạy nhưng production báo file not found.
-
-**Hướng:** So sánh deploy artifact/classpath/build profiles, không so sánh riêng source trees.
-
-### 51.8. Đổi @Column nhưng runtime không đổi
-
-**Bài toán:** Developer sửa annotation nhưng SQL không đổi.
-
-**Hướng:** Kiểm tra XML override effective và có metadata-complete hay không.
-
-### 51.9. Query chạy nhưng sai dữ liệu
-
-**Bài toán:** Một column join mapping nhầm tới ID khác.
-
-**Hướng:** Kiểm tra owner, referenced column, schema FK, SQL và test với nhiều data records.
-
-### 51.10. EntityFactory startup thành công nhưng index thiếu
-
-**Bài toán:** Query chậm dù mappings chính xác.
-
-**Hướng:** XML không tự tối ưu DB indexes; migration/index/execution plan và workload tests cần xử lý riêng.
+Do not test only against loose class directories that differ from the actual fat JAR; resource packaging is part of correctness.
 
 ---
 
-## 52. Anti-pattern phổ biến
+## 51. Practical Scenarios and How to Handle Them
 
-### 52.1. Sửa XML mà nghĩ database tự đổi tên bảng
+### 51.1. Legacy database uses cryptic column names
 
-Mapping file không phải schema migration.
+**Problem:** Java entity uses `customerName` while DB column is `C_NM`.
 
-### 52.2. Sửa @Column trong khi XML override vẫn đang tồn tại
+**Approach:** Partial XML override `<basic name="customerName"><column name="C_NM"/></basic>`; add persist/load test; no migration needed if the legacy schema stays unchanged.
 
-Annotation change có thể không có hiệu lực.
+### 51.2. Different dev/prod schemas
 
-### 52.3. Dùng metadata-complete chỉ để đổi một column
+**Problem:** Dev schema is `catalog_dev`, prod schema is `catalog`.
 
-Có thể làm mất IDs/versions/associations/listeners từ annotations.
+**Approach:** Configure schema routing/defaults at the datasource or provider level if appropriate; avoid maintaining two divergent XML mapping files without tests. Never swap `orm.xml` per request.
 
-### 52.4. Dùng XML name là tên SQL column thay vì Java property
+### 51.3. Refactoring a Java field
 
-`<basic name="display_name">` sai nếu Java field tên `name`.
+**Problem:** Rename `name` to `displayName` on the entity.
 
-### 52.5. Khai mapped-by là tên FK
+**Approach:** Update the XML `name` attribute, JPQL, Criteria usages, and tests. If the physical column does not change, a migration is not strictly required.
 
-`mapped-by="customer_id"` sai nếu Java owning property tên `customer`.
+### 51.4. Full XML drops @Version
 
-### 52.6. Bật global xml-mapping-metadata-complete không có inventory
+**Problem:** After switching to `metadata-complete=true`, optimistic locking stops working.
 
-Có thể khiến nhiều entities thiếu mapping.
+**Approach:** Declare `<version name="version">` properly in XML, verify DB `row_version`, and add concurrency integration tests.
 
-### 52.7. Tin nhiều XML files được áp override theo thứ tự tự chọn
+### 51.5. Many-to-one association changes FK
 
-Trùng declarations có thể gây failure/behavior không portable.
+**Problem:** DB moves `customer_id` to `buyer_id`.
 
-### 52.8. Đặt mapping file ngoài classpath
+**Approach:** Migrate FK/data/indexes + XML `<join-column name="buyer_id"/>` + tests across multiple entities. Do not just change annotations.
 
-Local file tồn tại nhưng artifact không có.
+### 51.6. Spring Boot does not load orm.xml
 
-### 52.9. Hard-code absolute Windows/Linux path trong mapping-file
+**Problem:** File looks correct yet SQL still uses annotation names.
 
-Không portable khi deploy JAR/container.
+**Approach:** Check the active factory bean, mapping resources, classpath, startup logs, and SQL. Never assume `persistence.xml` is automatically read by Boot in all setups.
 
-### 52.10. Dùng namespace javax cũ với Jakarta stack mới
+### 51.7. XML error happens only in production
 
-Có thể fail parser/provider hoặc sai XML version.
+**Problem:** Works locally, production throws file not found.
 
-### 52.11. Đổi version XML mà không kiểm tra provider
+**Approach:** Compare deployed artifacts, classpaths, and build profiles rather than only comparing source trees.
 
-Unsupported tags/schema có thể làm EMF fail.
+### 51.8. Editing @Column has no runtime effect
 
-### 52.12. Tạo nhiều EMF rồi không biết repository dùng factory nào
+**Problem:** Developer updates annotation yet SQL remains unchanged.
 
-Mapping changes áp vào factory không sử dụng.
+**Approach:** Check active XML overrides and whether `metadata-complete` is set.
 
-### 52.13. Đưa password production vào persistence.xml
+### 51.9. Query runs yet returns wrong data
 
-Rủi ro lộ secrets.
+**Problem:** A join column mapping points to the wrong ID.
 
-### 52.14. Cố thay mapping bằng environment variable không được provider hiểu
+**Approach:** Check owning side, referenced column, schema FK, generated SQL, and test with multiple data records.
 
-Không có property JPA chuẩn tùy ý `product.table` để đổi table.
+### 51.10. EntityManagerFactory starts up yet indexes are missing
 
-### 52.15. Dùng Hibernate auto-update làm migration production
+**Problem:** Queries run slowly despite accurate mappings.
 
-Schema drift và deployment khó kiểm soát.
-
-### 52.16. Không test khi XML đổi join column
-
-Một query đơn giản có thể không lộ FK sai.
-
-### 52.17. Nghĩ @Cacheable hoặc cache sẽ tự invalidate khi mapping đổi
-
-Cache/EMF được tạo từ metadata boot time; thay file có thể cần restart/redeploy/invalidation.
-
-### 52.18. Dùng cùng persistence context sau đổi config và mong metadata mới
-
-Mapping không tự đổi với EntityManager đang mở.
-
-### 52.19. Bỏ @Version vô tình khi chuyển full XML
-
-Có thể gây lost updates.
-
-### 52.20. Quên ID generator khi chuyển XML
-
-Entity mới có thể fail INSERT/ID mapping.
-
-### 52.21. Trộn field và property access không theo quy tắc
-
-Entity state có thể được ánh xạ khác dự kiến.
-
-### 52.22. Xem JPA cascade như database ON DELETE CASCADE
-
-Hai cơ chế độc lập.
-
-### 52.23. Bật cascade remove trên shared reference entity
-
-Có thể xóa nhiều rows ngoài dự kiến.
-
-### 52.24. Nghĩ JOIN FETCH là khóa quan hệ
-
-Fetch plan không phải row-lock strategy.
-
-### 52.25. Mapping @Embedded hai lần nhưng không override columns
-
-Có thể gây duplicate column mappings.
-
-### 52.26. Không cập nhật named queries sau refactor field
-
-JPQL dùng Java attribute names.
-
-### 52.27. Bật XML complete và nghĩ Bean Validation annotations cũng luôn tắt
-
-JPA metadata-complete không phải công tắc toàn bộ annotation frameworks.
-
-### 52.28. Chỉ test em.find cùng EntityManager sau persist
-
-L1 identity cache có thể che lỗi reload từ SQL.
-
-### 52.29. Chỉ dùng H2 để khẳng định production SQL dialect đúng
-
-Different DBs have different identifiers, sequences and joins.
-
-### 52.30. Không đọc SQL log/provider startup errors
-
-Mapping problems có thể chỉ lộ lúc runtime SQL.
-
-### 52.31. Hard-code schema tên dev vào mapping dùng ở production
-
-Có thể truy cập sai namespace.
-
-### 52.32. Thay converter mà không migrate existing rows
-
-New converter có thể không đọc được dữ liệu cũ.
-
-### 52.33. Đổi nullable mapping mà không thêm DB NOT NULL
-
-External SQL vẫn có thể INSERT null.
-
-### 52.34. Dùng XML overrides để lách authorization/tenant filters
-
-Mapping không tự xác thực user hay chặn cross-tenant access.
-
-### 52.35. Sửa mapping trực tiếp trên server mà không commit git
-
-Khó tái lập và rollback.
-
-### 52.36. Không có ownership giữa annotation, XML và migration
-
-Một thay đổi có thể được sửa ở nơi không có hiệu lực.
-
-### 52.37. Quên provider-specific extensions khi migrate XML
-
-XML JPA portable có thể không mô tả mọi tính năng vendor-specific.
-
-### 52.38. Để dead orm.xml nằm trong repo
-
-Developer tiếp tục chỉnh file không được nạp.
+**Approach:** XML does not automatically optimize DB indexes; handle index migrations and query execution plans with dedicated workload tests.
 
 ---
 
-## 53. Bài tập thực hành có gợi ý
+## 52. Common Anti-Patterns
 
-### Bài 1 — Phân biệt hai XML files
+### 52.1. Editing XML expecting the database to rename tables automatically
 
-`persistence.xml` và `orm.xml` khác nhau ở đâu?
+Mapping files are not schema migrations.
 
-**Gợi ý:** Persistence unit/bootstrap vs mapping metadata.
+### 52.2. Editing @Column while an XML override remains active
 
-### Bài 2 — Tạo persistence unit
+Annotation edits may have no effect.
 
-Viết `persistence.xml` khai `catalogPU` và `mapping-file=META-INF/catalog-mapping.xml`.
+### 52.3. Using metadata-complete just to rename one column
 
-**Gợi ý:** Dùng namespace Jakarta phù hợp, `persistence-unit name` và `mapping-file` trước `class` theo cấu trúc XML.
+May drop IDs, versions, associations, and listeners from annotations.
 
-### Bài 3 — Mapping file ở đâu?
+### 52.4. Putting SQL column name in XML name instead of Java property
 
-Vì sao `src/main/resources/META-INF/catalog-mapping.xml` tồn tại nhưng startup báo not found?
+`<basic name="display_name">` is wrong if the Java field is `name`.
 
-**Gợi ý:** Kiểm tra artifact/classpath resource packaging.
+### 52.5. Putting FK name in mapped-by
 
-### Bài 4 — Override table
+`mapped-by="customer_id"` is wrong if the Java owning property is `customer`.
 
-Java `@Table(name="product")` nhưng DB legacy dùng `catalog_item`.
+### 52.6. Enabling global xml-mapping-metadata-complete without an inventory
 
-**Gợi ý:**
+Can leave numerous entities missing mappings.
+
+### 52.7. Relying on multiple XML files overriding each other in arbitrary order
+
+Conflicting declarations can cause failures or non-portable behavior.
+
+### 52.8. Placing mapping files outside the classpath
+
+File exists locally but is missing from the artifact.
+
+### 52.9. Hard-coding absolute Windows/Linux paths in mapping-file
+
+Not portable across JAR/container deployments.
+
+### 52.10. Mixing legacy javax namespaces with a modern Jakarta stack
+
+Can fail parser/provider validation or select the wrong XML version.
+
+### 52.11. Bumping XML version without checking provider support
+
+Unsupported tags/schema versions can break EMF startup.
+
+### 52.12. Creating multiple EMFs without knowing which factory repositories use
+
+Mapping changes end up applied to an unused factory.
+
+### 52.13. Putting production passwords into persistence.xml
+
+Risks exposing secrets.
+
+### 52.14. Trying to change mappings via provider-unrecognized environment variables
+
+There is no arbitrary standard JPA property like `product.table` to rename tables.
+
+### 52.15. Using Hibernate auto-update as production migration
+
+Leads to schema drift and hard-to-control deployments.
+
+### 52.16. Skipping tests when XML changes a join column
+
+A trivial query might not expose an incorrect FK.
+
+### 52.17. Assuming @Cacheable or caches auto-invalidate when mappings change
+
+Caches and EMF are built from boot-time metadata; updating files requires restart/redeploy/invalidation.
+
+### 52.18. Reusing an open persistence context after config edits expecting new metadata
+
+Mappings do not update dynamically inside an open `EntityManager`.
+
+### 52.19. Accidentally dropping @Version during full XML conversion
+
+Can cause lost updates.
+
+### 52.20. Forgetting the ID generator when converting to XML
+
+New entities can fail INSERT or ID generation.
+
+### 52.21. Mixing field and property access inconsistently
+
+Entity state may be mapped differently from expectations.
+
+### 52.22. Treating JPA cascade like database ON DELETE CASCADE
+
+They are two independent mechanisms.
+
+### 52.23. Enabling cascade remove on a shared reference entity
+
+Can delete unexpected rows.
+
+### 52.24. Thinking JOIN FETCH is a relationship lock
+
+Fetch plans are not row-locking strategies.
+
+### 52.25. Mapping @Embedded twice without overriding columns
+
+Can trigger duplicate column mappings.
+
+### 52.26. Forgetting to update named queries after field refactoring
+
+JPQL uses Java attribute names.
+
+### 52.27. Enabling XML-complete and assuming Bean Validation annotations also turn off
+
+JPA `metadata-complete` is not a master switch for all annotation frameworks.
+
+### 52.28. Testing only em.find in the same EntityManager right after persist
+
+L1 identity caching can mask SQL reload bugs.
+
+### 52.29. Relying only on H2 to certify production SQL dialect correctness
+
+Different DBs differ in identifiers, sequences, and joins.
+
+### 52.30. Ignoring SQL logs and provider startup errors
+
+Mapping bugs may surface only when runtime SQL runs.
+
+### 52.31. Hard-coding dev schema names in mappings deployed to production
+
+Can access the wrong namespace.
+
+### 52.32. Changing a converter without migrating existing rows
+
+The new converter may fail to read old data.
+
+### 52.33. Changing nullable mapping without adding DB NOT NULL
+
+External SQL can still insert nulls.
+
+### 52.34. Using XML overrides to bypass authorization/tenant filters
+
+Mappings do not authenticate users or block cross-tenant access.
+
+### 52.35. Editing mappings directly on servers without committing to Git
+
+Hard to reproduce and roll back.
+
+### 52.36. Lacking ownership between annotations, XML, and migrations
+
+Changes end up applied to an inactive layer.
+
+### 52.37. Forgetting provider-specific extensions when migrating to XML
+
+Portable JPA XML may not capture every vendor-specific feature.
+
+### 52.38. Leaving dead orm.xml files in the repository
+
+Developers keep editing an unloaded file.
+
+---
+
+## 53. Practice Exercises with Hints
+
+### Exercise 1 — Distinguish the two XML files
+
+How do `persistence.xml` and `orm.xml` differ?
+
+**Hint:** Persistence unit/bootstrap vs mapping metadata.
+
+### Exercise 2 — Create a persistence unit
+
+Write `persistence.xml` declaring `catalogPU` and `mapping-file=META-INF/catalog-mapping.xml`.
+
+**Hint:** Use the matching Jakarta namespace, `persistence-unit name`, and place `mapping-file` before `class` per XML structure.
+
+### Exercise 3 — Where is the mapping file?
+
+Why can `src/main/resources/META-INF/catalog-mapping.xml` exist yet startup reports file not found?
+
+**Hint:** Inspect artifact/classpath resource packaging.
+
+### Exercise 4 — Override table
+
+Java has `@Table(name="product")`, while the legacy DB uses `catalog_item`.
+
+**Hint:**
 
 ```xml
 <entity class="com.example.catalog.domain.Product">
@@ -2727,11 +2727,11 @@ Java `@Table(name="product")` nhưng DB legacy dùng `catalog_item`.
 </entity>
 ```
 
-### Bài 5 — Override column
+### Exercise 5 — Override column
 
 Java attribute `name`, DB column `display_name`.
 
-**Gợi ý:**
+**Hint:**
 
 ```xml
 <basic name="name">
@@ -2739,309 +2739,309 @@ Java attribute `name`, DB column `display_name`.
 </basic>
 ```
 
-### Bài 6 — Tên Java hay tên DB?
+### Exercise 6 — Java name or DB name?
 
-`<basic name="display_name">` có đúng nếu class chỉ có field `name`?
+Is `<basic name="display_name">` correct if the class only has field `name`?
 
-**Đáp án:** Không. `name` là Java persistent member name.
+**Answer:** No. `name` is the Java persistent member name.
 
-### Bài 7 — Partial override
+### Exercise 7 — Partial override
 
-Chỉ muốn đổi table name, có bắt buộc XML complete không?
+If you only want to change the table name, is XML-complete mandatory?
 
-**Đáp án:** Không. Có thể override phần liên quan.
+**Answer:** No. You can override only the relevant portion.
 
-### Bài 8 — metadata-complete
+### Exercise 8 — metadata-complete
 
-Điều gì xảy ra nếu XML complete quên khai `<id>`?
+What happens if XML-complete forgets to declare `<id>`?
 
-**Gợi ý:** Entity mapping có thể không hợp lệ/EMF startup fail.
+**Hint:** The entity mapping may become invalid and EMF startup may fail.
 
-### Bài 9 — @Version bị mất
+### Exercise 9 — Missing @Version
 
-Java có `@Version`, XML complete không khai version.
+Java has `@Version`, while XML-complete omits `version`.
 
-**Gợi ý:** Khai `<version name="version">`, test optimistic concurrency.
+**Hint:** Declare `<version name="version">` and test optimistic concurrency.
 
-### Bài 10 — Global complete
+### Exercise 10 — Global complete
 
-Có nên bật `<xml-mapping-metadata-complete/>` cho cả persistence unit để sửa một relation?
+Should you enable `<xml-mapping-metadata-complete/>` for the whole persistence unit just to fix one relation?
 
-**Gợi ý:** Không; phạm vi rộng và nhiều rủi ro.
+**Hint:** No; its scope is broad and risky.
 
-### Bài 11 — Field vs property
+### Exercise 11 — Field vs property
 
-Nếu XML `access="PROPERTY"`, `<basic name="name">` tham chiếu gì?
+If XML sets `access="PROPERTY"`, what does `<basic name="name">` reference?
 
-**Đáp án:** JavaBean property `name`, thường qua `getName`/`setName`.
+**Answer:** JavaBean property `name`, typically via `getName`/`setName`.
 
-### Bài 12 — @Id generated
+### Exercise 12 — Generated @Id
 
-Mapping `SEQUENCE` cần gì ngoài `<generated-value>`?
+What does a `SEQUENCE` mapping require besides `<generated-value>`?
 
-**Gợi ý:** Sequence generator declaration phù hợp và database sequence/schema migration.
+**Hint:** An appropriate sequence generator declaration and database sequence/schema migration.
 
-### Bài 13 — Change generator
+### Exercise 13 — Changing generators
 
-Chuyển IDENTITY sang SEQUENCE chỉ sửa XML có đủ không?
+Is editing XML alone enough when switching from IDENTITY to SEQUENCE?
 
-**Gợi ý:** Không. Kiểm tra DB support, sequence, allocation, migration và provider.
+**Hint:** No. Check DB support, sequence existence, allocation, migration, and provider behavior.
 
-### Bài 14 — ManyToOne FK
+### Exercise 14 — ManyToOne FK
 
-Order.customer mapped tới `customer_id`.
+`Order.customer` mapped to `customer_id`.
 
-**Gợi ý:** Dùng `<many-to-one name="customer">` và `<join-column name="customer_id"/>`.
+**Hint:** Use `<many-to-one name="customer">` and `<join-column name="customer_id"/>`.
 
-### Bài 15 — mapped-by
+### Exercise 15 — mapped-by
 
-Order.lines inverse side của OrderLine.order.
+`Order.lines` is the inverse side of `OrderLine.order`.
 
-**Gợi ý:** `mapped-by="order"`, không phải `mapped-by="order_id"`.
+**Hint:** `mapped-by="order"`, not `mapped-by="order_id"`.
 
-### Bài 16 — Bidirectional ownership
+### Exercise 16 — Bidirectional ownership
 
-Chỉ thêm Line vào Order.lines nhưng quên set Line.order.
+Adding a `Line` only to `Order.lines` while forgetting to set `Line.order`.
 
-**Gợi ý:** XML mapping không tự đồng bộ owning side; dùng helper domain methods.
+**Hint:** XML mapping does not automatically sync the owning side; use domain helper methods.
 
-### Bài 17 — Embedded Address
+### Exercise 17 — Embedded Address
 
-Customer có billingAddress/shippingAddress cùng type.
+`Customer` has `billingAddress` and `shippingAddress` of the same type.
 
-**Gợi ý:** Override street/city columns để tránh collision.
+**Hint:** Override `street`/`city` columns to prevent collisions.
 
-### Bài 18 — Named JPQL
+### Exercise 18 — Named JPQL
 
-Nếu Java property là `active`, table column là `is_active`, JPQL dùng gì?
+If the Java property is `active` and the table column is `is_active`, what does JPQL use?
 
-**Đáp án:** `p.active`.
+**Answer:** `p.active`.
 
-### Bài 19 — XML namespace
+### Exercise 19 — XML namespace
 
-XML copy từ JPA `javax` cũ vào Jakarta provider mới báo schema parsing error.
+XML copied from an old `javax` JPA project onto a modern Jakarta provider throws a schema parsing error.
 
-**Gợi ý:** Dùng namespace/version phù hợp API/provider.
+**Hint:** Use the namespace/version matching the API/provider.
 
-### Bài 20 — L2 and metadata
+### Exercise 20 — L2 and metadata
 
-Sửa XML tại runtime có làm EntityManager đang mở thay table mapping không?
+Does editing XML at runtime change the table mapping of an already open `EntityManager`?
 
-**Đáp án:** Không; mapping được resolve khi xây EMF.
+**Answer:** No; mappings are resolved when the EMF is built.
 
-### Bài 21 — Source of truth
+### Exercise 21 — Source of truth
 
-Annotations và XML cùng khai table khác nhau.
+Annotations and XML declare different table names.
 
-**Gợi ý:** Kiểm tra XML được nạp và override semantics, chọn nguồn authoritative.
+**Hint:** Check whether XML is loaded and understand override semantics, then designate one authoritative source.
 
-### Bài 22 — Hai mapping files trùng class
+### Exercise 22 — Two mapping files declaring the same class
 
-File A và B đều khai Product table name.
+Files A and B both declare `Product`'s table name.
 
-**Gợi ý:** Không dựa vào mapping-file order như override chain; loại declarations xung đột.
+**Hint:** Do not rely on `mapping-file` ordering as an override chain; remove conflicting declarations.
 
-### Bài 23 — Schema drift
+### Exercise 23 — Schema drift
 
-XML đã đổi column thành display_name nhưng DB chỉ có product_name.
+XML changed the column to `display_name`, while the DB only has `product_name`.
 
-**Gợi ý:** Cần migration DB, integration test.
+**Hint:** Requires DB migration and integration tests.
 
-### Bài 24 — Rolling deployment
+### Exercise 24 — Rolling deployment
 
-App cũ dùng product_name, app mới dùng display_name.
+Old app uses `product_name`, new app uses `display_name`.
 
-**Gợi ý:** Cân nhắc expand-and-contract migration để có compatibility window.
+**Hint:** Consider an expand-and-contract migration to provide a compatibility window.
 
-### Bài 25 — Runtime secrets
+### Exercise 25 — Runtime secrets
 
-Có nên commit password vào `persistence.xml`?
+Should passwords be committed into `persistence.xml`?
 
-**Đáp án:** Không; dùng secret store/runtime injection.
+**Answer:** No; use a secret store or runtime injection.
 
-### Bài 26 — Runtime properties
+### Exercise 26 — Runtime properties
 
-`Persistence.createEntityManagerFactory("catalogPU", properties)` có thể dùng làm gì?
+What can `Persistence.createEntityManagerFactory("catalogPU", properties)` be used for?
 
-**Gợi ý:** Bootstrap property overrides, không tùy ý đổi every table mapping.
+**Hint:** Bootstrap property overrides, not arbitrarily altering every table mapping.
 
-### Bài 27 — Spring Boot
+### Exercise 27 — Spring Boot
 
-File `persistence.xml` tồn tại nhưng service thực tế dùng EMF auto-config khác.
+`persistence.xml` exists, yet the service actually uses a different auto-configured EMF.
 
-**Gợi ý:** Xác định EMF/repository binding, mapping resources được nạp.
+**Hint:** Identify active EMF/repository bindings and loaded mapping resources.
 
-### Bài 28 — Metamodel
+### Exercise 28 — Metamodel
 
-Làm sao kiểm tra Product đã được nhận là entity?
+How do you check whether `Product` is recognized as an entity?
 
-**Gợi ý:** `em.getMetamodel().entity(Product.class)`.
+**Hint:** `em.getMetamodel().entity(Product.class)`.
 
-### Bài 29 — Physical columns
+### Exercise 29 — Physical columns
 
-JPA Metamodel có portable API `getColumnName()` cho mọi attribute không?
+Does JPA `Metamodel` offer a portable `getColumnName()` API for every attribute?
 
-**Đáp án:** Không; dùng SQL/provider metadata/DB introspection để xác minh.
+**Answer:** No; use SQL logging, provider metadata, or DB introspection to verify.
 
-### Bài 30 — L1 che lỗi test
+### Exercise 30 — L1 masking test bugs
 
-Test persist rồi `find` trong cùng EM, assert field đúng.
+A test persists then calls `find` in the same EM and asserts fields match.
 
-**Gợi ý:** Có thể chỉ lấy L1; clear/context mới và kiểm tra SQL/DB.
+**Hint:** It may only read from L1 cache; clear or use a fresh context and inspect SQL/DB.
 
-### Bài 31 — Relationship integration
+### Exercise 31 — Relationship integration
 
-Làm sao xác minh XML mapped FK đúng?
+How do you verify an XML-mapped FK is right?
 
-**Gợi ý:** Persist parent/child, commit, query FK tại DB, load relationship trong EM mới.
+**Hint:** Persist parent/child, commit, query FK in DB, and reload the relationship in a new EM.
 
-### Bài 32 — Unique constraints
+### Exercise 32 — Unique constraints
 
-Mapping XML ghi tên cột chính xác có ngăn duplicate SKU không?
+Does specifying the exact column name in mapping XML prevent duplicate SKUs?
 
-**Gợi ý:** Cần DB UNIQUE constraint và xử lý concurrency.
+**Hint:** Requires a DB `UNIQUE` constraint and concurrency handling.
 
-### Bài 33 — Nullable
+### Exercise 33 — Nullable
 
-Sửa XML `nullable="false"` có làm cột production NOT NULL ngay không?
+Does changing XML `nullable="false"` immediately make the production column `NOT NULL`?
 
-**Đáp án:** Không nếu không có migration/schema change tương ứng.
+**Answer:** Not without a corresponding migration/schema change.
 
-### Bài 34 — Converter
+### Exercise 34 — Converter
 
-Đổi cách converter ghi enum từ tên dài sang mã ngắn.
+Changing how a converter writes an enum from a full name to a short code.
 
-**Gợi ý:** Migration existing values và compatibility.
+**Hint:** Migrate existing values and ensure backward compatibility.
 
-### Bài 35 — Cache trong multi-node
+### Exercise 35 — Multi-node cache
 
-Hai nodes dùng cùng EMF metadata version nhưng one node chạy artifact cũ.
+Two nodes share the same EMF metadata version while one node runs an older artifact.
 
-**Gợi ý:** Versioned deployment, consistency tests, rollback plan, không assume mọi JVM đồng bộ khi file thay đổi.
+**Hint:** Use versioned deployments, consistency tests, and rollback plans; never assume all JVMs update together when a file changes.
 
-### Bài 36 — Tenant schema
+### Exercise 36 — Tenant schema
 
-Có nên thay orm.xml cho mỗi request tenant?
+Should `orm.xml` be swapped per tenant request?
 
-**Gợi ý:** Không; dùng multi-tenancy routing strategy/provider mechanisms.
+**Hint:** No; use multi-tenancy routing strategies or provider mechanisms.
 
-### Bài 37 — Hibernate validate
+### Exercise 37 — Hibernate validate
 
-`hibernate.hbm2ddl.auto=validate` là chuẩn `jakarta.persistence.schema-generation.database.action`?
+Is `hibernate.hbm2ddl.auto=validate` a standard `jakarta.persistence.schema-generation.database.action` value?
 
-**Đáp án:** Không. Đây là provider-specific setting.
+**Answer:** No. It is a provider-specific setting.
 
-### Bài 38 — Metadata-complete và callbacks
+### Exercise 38 — Metadata-complete and callbacks
 
-Chuyển sang full XML, audit listener annotation không còn hoạt động như dự kiến.
+After switching to full XML, an annotated audit listener stops working as expected.
 
-**Gợi ý:** Xem JPA lifecycle metadata override, khai listener/callback trong XML đúng và test.
+**Hint:** Review JPA lifecycle metadata overrides, declare the listener/callback properly in XML, and test.
 
-### Bài 39 — SQL performance
+### Exercise 39 — SQL performance
 
-XML đổi một quan hệ sang EAGER, endpoint danh sách chậm.
+XML switches a relation to EAGER and a list endpoint slows down.
 
-**Gợi ý:** Kiểm tra fetch plan/N+1/row multiplication, không kết luận “XML chậm”.
+**Hint:** Inspect fetch plans, N+1 queries, and row multiplication rather than concluding "XML is slow."
 
-### Bài 40 — Quản lý ownership
+### Exercise 40 — Managing ownership
 
-Team Java sửa annotations, team DB sửa orm.xml, migration không cập nhật.
+The Java team edits annotations, the DB team edits `orm.xml`, and migrations are left outdated.
 
-**Gợi ý:** Có một nguồn mapping có thẩm quyền, PR checklist mapping+schema và integration tests.
+**Hint:** Establish one authoritative mapping source, a PR checklist covering mapping + schema, and integration tests.
 
 ---
 
-## 54. Checklist thay đổi XML mapping
+## 54. XML Mapping Change Checklist
 
-Trước khi merge một thay đổi `orm.xml`:
+Before merging an `orm.xml` change:
 
-- [ ] Đã xác định `menuLevel2`/use case cụ thể cần override thay vì sửa annotations.
-- [ ] Đã phân biệt `persistence.xml` với mapping XML.
-- [ ] Mapping resource nằm trong artifact classpath thực tế.
-- [ ] `mapping-file` path đúng và không khai duplicate ngoài ý muốn.
-- [ ] Persistence unit và EMF mà service dùng đã được xác định.
-- [ ] XML namespace/version khớp JPA provider.
-- [ ] Schema/XSD elements được khai đúng cấu trúc.
-- [ ] Java fully qualified class name còn chính xác.
-- [ ] `name` trong `<basic>`/`<id>`/`mapped-by` là Java member name phù hợp.
-- [ ] Field vs PROPERTY access được chọn rõ.
-- [ ] Partial XML override chỉ ghi đè đúng phần cần.
-- [ ] Nếu metadata-complete, mọi ID/version/associations/converters/callbacks cần thiết đã được mô tả.
-- [ ] Nếu global complete, đã kiểm tra toàn persistence unit.
-- [ ] Không có mapping declarations xung đột giữa files.
-- [ ] Table/column/schema/cataloɡ naming khớp database.
-- [ ] Generated-value strategy khớp DB và migration.
-- [ ] FK/association ownership/cascade được hiểu rõ.
-- [ ] Embedded attribute overrides không collision.
-- [ ] Named JPQL query vẫn dùng Java property names.
-- [ ] Provider extensions được ghi rõ và pin version.
-- [ ] Không dùng XML cho secrets/authorization logic.
-- [ ] Thay đổi mapping DB vật lý đi cùng migration versioned.
-- [ ] Rolling deployment compatibility được xem xét.
-- [ ] Không dùng schema auto-update làm production migration.
-- [ ] Integration test bootstraps EMF thành công.
-- [ ] Test INSERT/UPDATE/SELECT trên schema thật, đọc lại context mới.
-- [ ] Test quan hệ, ID generation, version conflict nếu bị ảnh hưởng.
-- [ ] Đã xem generated SQL và các indices/queries hot.
-- [ ] Không quên multi-tenant schema/connection routing và cache scope.
-- [ ] Có owner/reviewers cho XML và migration.
-- [ ] Có cách rollback/forward fix khi deploy.
+- [ ] Identified the specific `menuLevel2`/use case requiring an override instead of editing annotations.
+- [ ] Distinguished `persistence.xml` from mapping XML.
+- [ ] Confirmed the mapping resource resides on the actual artifact classpath.
+- [ ] Verified `mapping-file` path is accurate with no unintended duplicates.
+- [ ] Identified the persistence unit and EMF actually used by the service.
+- [ ] Verified XML namespace/version matches the JPA provider.
+- [ ] Validated schema/XSD elements are structurally valid.
+- [ ] Confirmed Java fully qualified class names are still accurate.
+- [ ] Verified `name` in `<basic>`/`<id>`/`mapped-by` is the proper Java member name.
+- [ ] Explicitly chose `FIELD` vs `PROPERTY` access.
+- [ ] Confirmed partial XML overrides only touch intended elements.
+- [ ] If `metadata-complete`, described every required ID, version, association, converter, and callback.
+- [ ] If globally complete, checked the entire persistence unit.
+- [ ] Verified no conflicting mapping declarations exist across files.
+- [ ] Confirmed table/column/schema/catalog naming matches the database.
+- [ ] Verified `generated-value` strategy matches DB and migrations.
+- [ ] Clearly understood FK, association ownership, and cascade rules.
+- [ ] Verified embedded attribute overrides do not collide.
+- [ ] Confirmed named JPQL queries still use Java property names.
+- [ ] Documented provider extensions and pinned versions.
+- [ ] Verified XML is not used for secrets or authorization logic.
+- [ ] Paired physical DB mapping changes with versioned migrations.
+- [ ] Evaluated rolling deployment compatibility.
+- [ ] Confirmed schema auto-update is not used as production migration.
+- [ ] Verified integration tests bootstrap the EMF cleanly.
+- [ ] Tested INSERT/UPDATE/SELECT against a real schema, re-reading in a fresh context.
+- [ ] Tested relationships, ID generation, and version conflicts if affected.
+- [ ] Reviewed generated SQL, indexes, and hot queries.
+- [ ] Verified multi-tenant schema/connection routing and cache scope.
+- [ ] Assigned owners/reviewers for both XML and migrations.
+- [ ] Prepared a deployment rollback or forward-fix plan.
 
-## 55. Bảng tra cứu nhanh
+## 55. Quick Reference Table
 
-| Nhu cầu | Cơ chế hoặc file |
+| Need | Mechanism or File |
 |---|---|
-| Định nghĩa persistence unit | `META-INF/persistence.xml` |
-| Định nghĩa entity mappings bằng XML | `META-INF/orm.xml` hoặc resource mapping tùy tên |
-| Tham chiếu mapping file | `<mapping-file>resource-path</mapping-file>` |
-| Chọn JPA provider | `<provider>...` hoặc bootstrap/framework config |
-| Chọn entity class | `<class>...` hoặc entity discovery/XML mapping |
-| Đặt entity table bằng XML | `<entity><table name="..."/></entity>` |
-| Đặt basic column bằng XML | `<basic name="x"><column name="..."/></basic>` |
-| Đặt ID bằng XML | `<id name="id"/>` |
-| Generated ID | `<generated-value>` và generator metadata phù hợp |
+| Define persistence unit | `META-INF/persistence.xml` |
+| Define entity mappings in XML | `META-INF/orm.xml` or custom mapping resource |
+| Reference a mapping file | `<mapping-file>resource-path</mapping-file>` |
+| Select JPA provider | `<provider>...` or bootstrap/framework config |
+| Register entity class | `<class>...` or entity discovery/XML mapping |
+| Set entity table in XML | `<entity><table name="..."/></entity>` |
+| Set basic column in XML | `<basic name="x"><column name="..."/></basic>` |
+| Set ID in XML | `<id name="id"/>` |
+| Generated ID | `<generated-value>` and matching generator metadata |
 | Version field | `<version name="version">` |
 | Many-to-one FK | `<many-to-one>` + `<join-column>` |
 | One-to-many inverse side | `<one-to-many mapped-by="...">` |
 | Embedded mapping | `<embedded>` + `<attribute-override>` |
 | XML named query | `<named-query>` |
-| Entity callbacks/listeners | XML `<entity-listeners>` hoặc Java annotations |
-| Ghi đè một phần annotations | XML declarations cho metadata cụ thể |
-| Mapping đầy đủ entity | `metadata-complete="true"` |
-| Mapping đầy đủ persistence unit | `<xml-mapping-metadata-complete/>` |
+| Entity callbacks/listeners | XML `<entity-listeners>` or Java annotations |
+| Partially override annotations | XML declarations for specific metadata |
+| Full entity mapping | `metadata-complete="true"` |
+| Full persistence unit mapping | `<xml-mapping-metadata-complete/>` |
 | Shared defaults | `<persistence-unit-defaults>` |
 | Field mapping | `access="FIELD"` |
 | Property mapping | `access="PROPERTY"` |
 | Runtime override properties | `Persistence.createEntityManagerFactory(name, map)` |
-| Kết nối DB | DataSource/JDBC properties/runtime secrets |
-| Thay table/column vật lý | Versioned DB migration |
-| Đổi XML khi app đang chạy | Thường cần rebuild/redeploy/rebootstrap EMF |
-| Xác minh Java attributes | `em.getMetamodel()` |
-| Xác minh SQL table/columns | SQL logging/provider metadata/DB queries |
-| Schema validation Hibernate | Provider-specific `hibernate.hbm2ddl.auto=validate` |
+| DB connection | DataSource/JDBC properties/runtime secrets |
+| Alter physical tables/columns | Versioned DB migration |
+| Change XML while app runs | Usually requires rebuild/redeploy/EMF rebootstrap |
+| Verify Java attributes | `em.getMetamodel()` |
+| Verify SQL tables/columns | SQL logging/provider metadata/DB queries |
+| Hibernate schema validation | Provider-specific `hibernate.hbm2ddl.auto=validate` |
 | JPA schema generation action | `jakarta.persistence.schema-generation.database.action` |
-| Chặn duplicate SKU | Database UNIQUE constraint |
-| Ngăn lost update | `@Version`/XML `<version>` + concurrency strategy |
-| Multi-tenancy | Provider/architecture strategy, không thay XML per request |
+| Prevent duplicate SKUs | Database `UNIQUE` constraint |
+| Prevent lost updates | `@Version`/XML `<version>` + concurrency strategy |
+| Multi-tenancy | Provider/architecture strategy, not swapping XML per request |
 
-## 56. Tổng kết
+## 56. Summary
 
-Những nguyên tắc quan trọng nhất:
+Key principles to remember:
 
-1. **`persistence.xml` và `orm.xml` có trách nhiệm khác nhau**: file đầu định nghĩa persistence unit, file sau định nghĩa hoặc ghi đè mapping metadata.
-2. **XML có thể ghi đè mapping annotations** với những metadata được khai đúng, nhưng phải xét metadata-complete và rules của persistence unit.
-3. **Partial override thường an toàn hơn full XML mapping** khi chỉ đổi table/column của một legacy entity.
-4. **`metadata-complete="true"` làm thay đổi nguồn metadata**; nếu thiếu ID, version, listeners hoặc relationships trong XML, mapping có thể không còn như source annotations.
-5. **`<xml-mapping-metadata-complete/>` có phạm vi rộng**, không nên bật chỉ để xử lý một field.
-6. **XML attribute names là Java persistent member names**, còn `<column name="...">`/`<table name="...">` là database identifiers.
-7. **Association mapping cần đúng owning side, join columns và mapped-by**, XML không tự giữ hai phía object relationship đồng bộ.
-8. **XML mapping resource phải được đóng gói/nạp vào đúng EntityManagerFactory**, không chỉ tồn tại trong source tree.
-9. **Không có một quy tắc ưu tiên chung cho mọi nguồn cấu hình**. Annotation/XML mapping, persistence properties, framework config và DB schema thuộc những lớp khác nhau.
-10. **Connection URL, secrets, pool configuration nên nằm ở runtime environment/secret management**, không nhúng vào XML mapping source.
-11. **Thay XML không tự migrate schema production**. Database migrations phải có version, review, compatibility plan và rollback strategy.
-12. **Không đổi XML mapping per request**; EntityManagerFactory quản lý effective metadata được thiết lập khi bootstrap.
-13. **Kiểm tra effective mapping bằng startup tests, Metamodel và SQL/database integration tests**; Java compile thành công không chứng minh XML đúng.
-14. **Một nguồn có thẩm quyền cho mỗi loại metadata** giúp tránh drift giữa annotations, XML, runtime settings và migration.
-15. **Provider/dialect/version-specific behavior phải được kiểm chứng**, đặc biệt với schema, ID generators, fetch plans, cache và query naming.
+1. **`persistence.xml` and `orm.xml` serve different responsibilities**: the first defines the persistence unit, while the second defines or overrides mapping metadata.
+2. **XML can override mapping annotations** for properly declared metadata, subject to `metadata-complete` and persistence unit rules.
+3. **Partial overrides are generally safer than full XML mapping** when only changing tables or columns on a legacy entity.
+4. **`metadata-complete="true"` changes the metadata source**; omitting IDs, versions, listeners, or relationships in XML can silently drop behavior from source annotations.
+5. **`<xml-mapping-metadata-complete/>` has broad scope** and should never be enabled just to handle a single field.
+6. **XML attribute names are Java persistent member names**, whereas `<column name="...">` and `<table name="...">` are database identifiers.
+7. **Association mappings require correct owning side, join columns, and `mapped-by`**; XML does not automatically keep both sides of object relationships in sync.
+8. **XML mapping resources must be packaged and loaded into the active `EntityManagerFactory`**, not merely exist in the source tree.
+9. **There is no universal precedence rule across every configuration layer**. Annotation/XML mappings, persistence properties, framework config, and DB schemas belong to distinct layers.
+10. **Connection URLs, secrets, and pool configurations belong in runtime environment/secret management**, never embedded in mapping XML sources.
+11. **Changing XML does not automatically migrate production schemas**. Database migrations must be versioned, reviewed, and backed by compatibility and rollback plans.
+12. **Do not swap mapping XML per request**; an `EntityManagerFactory` manages an effective metadata model fixed at bootstrap.
+13. **Verify effective mappings with startup tests, Metamodel, and SQL/database integration tests**; clean Java compilation does not prove XML correctness.
+14. **Designating one authoritative source per metadata category** prevents drift across annotations, XML, runtime settings, and migrations.
+15. **Provider-, dialect-, and version-specific behavior must be verified**, especially regarding schemas, ID generators, fetch plans, caches, and query naming.
 
-**Kết luận:** Ghi đè ánh xạ bằng XML trong JPA là công cụ hữu ích khi cần tách mapping khỏi Java source hoặc tương thích với schema legacy. Thành công không nằm ở việc có thêm một `orm.xml`, mà ở việc **quản lý được nguồn cấu hình có hiệu lực**: biết file nào được nạp, metadata nào bị ghi đè, transaction/data source nào đang dùng, và database schema thực sự có cấu trúc ra sao. Khi áp dụng XML overrides có phạm vi rõ, quản lý secrets đúng nơi, sử dụng migrations có version và kiểm chứng bằng integration tests, ứng dụng giữ được tính nhất quán giữa domain model, JPA metadata và relational database mà không tạo ra những cấu hình chồng chéo khó bảo trì.
+**Conclusion:** Overriding mappings with XML in JPA is a valuable tool when separating mappings from Java source code or integrating with legacy schemas. Success comes not from simply adding an `orm.xml`, but from **governing the effective configuration sources**: knowing which files are loaded, which metadata is overridden, which transactions and data sources are active, and how the real database schema is structured. When applying scoped XML overrides, keeping secrets where they belong, using versioned migrations, and verifying with integration tests, your application maintains consistency among the domain model, JPA metadata, and relational database without producing tangled, unmaintainable configurations.

@@ -1,19 +1,19 @@
-# Vai trò của ConversionService trong input, binding và biểu thức
+# Role of ConversionService in Input, Binding, and Expressions
 
-Trong **Spring Web Flow**, một hành trình web có thể kéo dài qua nhiều request: mở luồng bằng mã sản phẩm trên URL, nhập biểu mẫu, xác nhận, gọi dịch vụ nghiệp vụ và quay lại chỉnh sửa nếu có lỗi. Dữ liệu trong HTTP thường xuất hiện dưới dạng **chuỗi**, còn mô hình Java cần các kiểu như `Long`, `Integer`, `BigDecimal`, `Date`, `Enum` hoặc một kiểu nghiệp vụ tùy chỉnh. **ConversionService** cung cấp cơ chế chuyển đổi giá trị theo kiểu đích để dữ liệu đi qua các bước đó một cách nhất quán.
+In **Spring Web Flow**, a web journey can span multiple requests: opening a flow with a product code in the URL, filling out a form, confirming, invoking a business service, and going back to edit if there are errors. Data in HTTP typically arrives as **strings**, whereas the Java model requires types such as `Long`, `Integer`, `BigDecimal`, `Date`, `Enum`, or a custom business type. **ConversionService** provides the mechanism to convert values to target types so data flows consistently across those steps.
 
-Trong chương **Chuyển đổi và định dạng**, điều quan trọng là hiểu ConversionService tham gia vào ba ngữ cảnh liên quan nhưng khác nhau: **flow input** (đầu vào khi mở flow), **form binding** (gán dữ liệu từ request vào model của `view-state`) và **đánh giá biểu thức** (sử dụng dữ liệu có kiểu trong `evaluate`, `set`, điều kiện và lời gọi service). Việc tách bạch chúng giúp xây dựng Spring Web Flow theo **state, event, transition và subflow** thay vì xử lý chuyển kiểu và điều hướng rải rác ở controller.
+In the **Conversion and Formatting** chapter, it is important to understand that ConversionService participates in three related yet distinct contexts: **flow input** (input when opening a flow), **form binding** (mapping request data onto a `view-state` model), and **expression evaluation** (using typed data in `evaluate`, `set`, conditions, and service calls). Separating these helps build Spring Web Flow around **states, events, transitions, and subflows** instead of scattering type conversion and navigation across controllers.
 
-## 1. Vì sao chuyển đổi kiểu quan trọng trong một flow nhiều bước?
+## 1. Why Does Type Conversion Matter in a Multi-Step Flow?
 
-Xét một quy trình đặt hàng:
+Consider an ordering workflow:
 
-1. URL khởi động flow chứa `productId=42`.
-2. Trang nhập đơn gửi `quantity=3` và `requestedDate=25/12/2026`.
-3. Trang xác nhận hiển thị số lượng, ngày giao và tổng tiền đúng định dạng theo người dùng.
-4. Một `action-state` gọi service với `Long`, `Integer`, `Date` và `BigDecimal` thay vì các chuỗi thô.
+1. The flow launch URL contains `productId=42`.
+2. The order entry page submits `quantity=3` and `requestedDate=25/12/2026`.
+3. The confirmation page displays the quantity, delivery date, and total amount formatted appropriately for the user.
+4. An `action-state` invokes the service with `Long`, `Integer`, `Date`, and `BigDecimal` instead of raw strings.
 
-Ở bước đầu, giá trị `"42"` cần thành `Long`. Khi binding, `"3"` phải thành `Integer` và chuỗi ngày phải thành `Date` theo quy ước định dạng. Nếu ngày nhập sai, flow cần báo lỗi ngay ở màn hình nhập. Ở bước cuối, giá trị đã được chuyển kiểu mới thích hợp để áp dụng quy tắc nghiệp vụ.
+In the first step, the value `"42"` needs to become a `Long`. During binding, `"3"` must become an `Integer` and the date string must become a `Date` according to formatting conventions. If the date is entered incorrectly, the flow needs to report the error right on the entry screen. In the final step, the converted values are ready for business rules to be applied.
 
 ```mermaid
 flowchart TD
@@ -22,31 +22,31 @@ flowchart TD
     C --> D["view-state: enterOrder"]
     D --> E["Form fields<br/>quantity='3'; requestedDate='25/12/2026'"]
     E --> F["Binding + Conversion + Validation"]
-    F -->|Hợp lệ| G["Model Java có kiểu<br/>Integer + Date"]
-    F -->|Sai định dạng| D
+    F -->|Valid| G["Typed Java model<br/>Integer + Date"]
+    F -->|Invalid format| D
     G --> H["reviewOrder → submitOrder"]
-    H --> I["Service nhận dữ liệu có kiểu"]
+    H --> I["Service receives typed data"]
 ```
 
-**Conversion không đồng nghĩa validation.** Conversion trả lời câu hỏi “chuỗi này có biểu diễn được giá trị thuộc kiểu đích không?”; validation trả lời “giá trị đã chuyển kiểu có hợp lệ theo quy tắc biểu mẫu/nghiệp vụ không?”. Ví dụ `"-3"` có thể chuyển thành số nguyên nhưng không hợp lệ cho số lượng đặt hàng. Ngược lại `"abc"` không thể chuyển thành số nguyên, nên lỗi xuất hiện trước cả kiểm tra `quantity > 0`.
+**Conversion is not the same as validation.** Conversion answers the question “can this string represent a value of the target type?”; validation answers “is the converted value valid according to form/business rules?”. For example, `"-3"` can be converted to an integer but is invalid for an order quantity. Conversely, `"abc"` cannot be converted to an integer, so the error occurs before even checking `quantity > 0`.
 
-## 2. Phân biệt hai ConversionService dễ bị nhầm lẫn
+## 2. Distinguishing Two Easily Confused ConversionServices
 
-Hệ sinh thái Spring có nhiều API cùng tên **ConversionService**. Khi tích hợp Web Flow với Spring MVC, cần hiểu rõ API mà từng thành phần đang nhận:
+The Spring ecosystem has multiple APIs sharing the name **ConversionService**. When integrating Web Flow with Spring MVC, you need to understand which API each component expects:
 
-| Ngữ cảnh | API liên quan | Mục đích |
+| Context | Related API | Purpose |
 | --- | --- | --- |
-| Spring Framework và Spring MVC | `org.springframework.core.convert.ConversionService` | Chuyển kiểu thông dụng trong hệ sinh thái Spring Core/MVC; thường đi kèm `Converter`, `ConverterFactory`, `GenericConverter` và `Formatter` |
-| Spring Web Flow / Spring Binding ở các phiên bản 2.x | `org.springframework.binding.convert.service.ConversionService` | Hạ tầng chuyển đổi của Spring Binding, được Web Flow dùng trong những điểm tích hợp binding và input của flow |
-| Spring Web Flow biểu thức | Bộ đánh giá biểu thức được cấu hình (thường dùng SpEL) | Truy cập biến, gọi phương thức, đánh giá điều kiện; việc ép kiểu tham số và kết quả còn tùy cơ chế đánh giá biểu thức |
+| Spring Framework and Spring MVC | `org.springframework.core.convert.ConversionService` | General-purpose type conversion in the Spring Core/MVC ecosystem; typically paired with `Converter`, `ConverterFactory`, `GenericConverter`, and `Formatter` |
+| Spring Web Flow / Spring Binding in 2.x versions | `org.springframework.binding.convert.service.ConversionService` | Spring Binding's conversion infrastructure, used by Web Flow at flow binding and input integration points |
+| Spring Web Flow expressions | Configured expression evaluator (commonly SpEL) | Accessing variables, invoking methods, evaluating conditions; argument and result coercion depends on the expression evaluation mechanism |
 
-**Hai interface cùng tên không mặc nhiên hoán đổi cho nhau.** Việc ứng dụng đã cấu hình một `FormattingConversionService` cho Spring MVC không đảm bảo flow sử dụng nguyên cấu hình đó. Cần kiểm tra phiên bản Spring Web Flow, kiểu của thuộc tính `conversion-service` trên `flow-builder-services` và cách adapter/tích hợp mà dự án đang dùng. Tránh tự gán trực tiếp bean có kiểu Spring Core vào một thuộc tính yêu cầu Spring Binding nếu không có cơ chế tương thích.
+**Two interfaces with the same name are not interchangeable by default.** Having an application configured with a `FormattingConversionService` for Spring MVC does not guarantee that the flow uses that exact configuration. Check your Spring Web Flow version, the type of the `conversion-service` attribute on `flow-builder-services`, and the adapter/integration approach used by the project. Avoid directly assigning a Spring Core-typed bean to a property expecting Spring Binding without a compatibility mechanism.
 
-Tương tự, đừng hiểu rằng một ConversionService duy nhất sẽ tự động chuyển đổi mọi đối số và kết quả của mọi biểu thức SpEL. Cơ chế **binding dữ liệu của flow** và **đánh giá biểu thức** có điểm giao nhau, nhưng là hai công đoạn kỹ thuật cần được cấu hình và kiểm thử theo đúng phiên bản thư viện.
+Similarly, do not assume a single ConversionService will automatically convert every argument and result of every SpEL expression. **Flow data binding** and **expression evaluation** intersect, but they are two technical mechanisms that must be configured and tested according to the exact library version.
 
-## 3. ConversionService và flow input
+## 3. ConversionService and Flow Input
 
-**Flow input** là dữ liệu được cung cấp khi một flow bắt đầu, chẳng hạn tham số request hoặc input map khi flow được gọi từ mã ứng dụng/flow khác. Spring Web Flow cho phép khai báo tên, kiểu dự kiến và tính bắt buộc của input:
+**Flow input** is data supplied when a flow starts, such as request parameters or an input map when a flow is invoked from application code or another flow. Spring Web Flow allows declaring the expected name, type, and requirement status of an input:
 
 ```xml
 <input name="productId"
@@ -54,7 +54,7 @@ Tương tự, đừng hiểu rằng một ConversionService duy nhất sẽ tự
        required="true" />
 ```
 
-Khi flow được khởi tạo với một giá trị chuỗi như `"42"`, hạ tầng input mapping sử dụng khả năng chuyển đổi để đưa giá trị về kiểu đã khai báo. Giá trị input hợp lệ sau đó có thể được dùng qua `flowScope.productId`, ví dụ:
+When the flow is initialized with a string value such as `"42"`, the input mapping infrastructure uses conversion capabilities to coerce the value to the declared type. The valid input value can then be accessed via `flowScope.productId`, for example:
 
 ```xml
 <on-start>
@@ -63,25 +63,25 @@ Khi flow được khởi tạo với một giá trị chuỗi như `"42"`, hạ 
 </on-start>
 ```
 
-Trong tình huống này, phương thức `catalogService.findById(...)` nên nhận `Long`, đúng với hợp đồng input, thay vì phải tự viết `Long.parseLong(...)` ở từng nơi. `required="true"` diễn đạt yêu cầu phải cung cấp input; nó **không** tự chứng minh rằng sản phẩm có tồn tại hoặc người dùng có quyền truy cập sản phẩm đó. Các quy tắc này vẫn do service kiểm tra.
+In this scenario, `catalogService.findById(...)` should accept a `Long`, matching the input contract, rather than writing `Long.parseLong(...)` in multiple places. `required="true"` expresses that the input must be provided; it does **not** prove that the product exists or that the user has permission to access that product. Those rules are still enforced by the service.
 
-Những trường hợp cần xem xét riêng:
+Cases requiring special consideration:
 
-| Input nhận được | Kiểu yêu cầu | Kết quả mong đợi |
+| Received input | Required type | Expected outcome |
 | --- | --- | --- |
-| `"42"` | `Long` | Chuyển thành `42L` |
-| `"abc"` | `Long` | Báo lỗi chuyển đổi input; không tiếp tục với giá trị `Long` giả |
-| Không có `productId` | `Long` và `required=true` | Báo thiếu đầu vào khi bắt đầu flow |
-| `"-1"` | `Long` | Chuyển kiểu có thể thành công; service cần kiểm tra tính hợp lệ |
-| Object `Long` có sẵn trong input map | `Long` | Có thể sử dụng trực tiếp, không cần parse chuỗi |
+| `"42"` | `Long` | Converted to `42L` |
+| `"abc"` | `Long` | Reports an input conversion error; does not proceed with a dummy `Long` value |
+| Missing `productId` | `Long` and `required=true` | Reports missing input on flow startup |
+| `"-1"` | `Long` | Type conversion may succeed; the service must validate business validity |
+| Existing `Long` object in input map | `Long` | Can be used directly without string parsing |
 
-**Lỗi khởi động flow** khác với lỗi nhập biểu mẫu: trước khi có màn hình đang chờ người dùng, hệ thống có thể chưa có một `view-state` thích hợp để hiển thị lỗi bên cạnh trường nhập liệu. Thiết kế cần xác định đường xử lý khi thiếu/sai input (chẳng hạn đưa về trang bắt đầu hợp lệ hoặc báo yêu cầu không hợp lệ) ở tầng tích hợp phù hợp.
+**Flow startup errors** differ from form input errors: before a screen is waiting for user input, the system may not yet have an appropriate `view-state` to display field-level errors. The design must define how missing/invalid inputs are handled (such as redirecting to a valid start page or reporting an invalid request) at the appropriate integration layer.
 
-## 4. ConversionService và binding dữ liệu biểu mẫu
+## 4. ConversionService and Form Data Binding
 
-Khi request gửi dữ liệu từ một `view-state` có model, Spring Web Flow thực hiện **data binding**: tìm property được phép bind, chuyển giá trị gửi lên sang kiểu property Java, sau đó gán giá trị cho model và xử lý validation theo cấu hình.
+When a request submits data from a `view-state` with a model, Spring Web Flow performs **data binding**: identifying allowed bindable properties, converting submitted values to the Java property types, assigning values to the model, and running configured validation.
 
-Ví dụ lớp model:
+Example model class:
 
 ```java
 package com.example.checkout;
@@ -103,7 +103,7 @@ public class OrderForm implements Serializable {
 }
 ```
 
-Định nghĩa state nhập đơn:
+Order entry state definition:
 
 ```xml
 <var name="orderForm" class="com.example.checkout.OrderForm" />
@@ -121,50 +121,50 @@ public class OrderForm implements Serializable {
 </view-state>
 ```
 
-Các giá trị `quantity` và `requestedDate` được gửi từ form như chuỗi. Binder dựa vào kiểu đích trong `OrderForm` và converter được cấu hình để chuyển thành `Integer` và `Date`. Thuộc tính `converter="shortDate"` minh họa cách chọn một converter theo tên trong cấu hình binding của Spring Web Flow; tên/kiểu converter thực tế phải được kiểm tra theo ConversionService và phiên bản sử dụng. **Định dạng chuỗi ngày đầu vào phải khớp với cấu hình converter và locale**; không nên tự mặc định mọi hệ thống đều hiểu `dd/MM/yyyy`.
+The values `quantity` and `requestedDate` are submitted from the form as strings. The binder relies on the target types in `OrderForm` and configured converters to turn them into `Integer` and `Date`. The `converter="shortDate"` attribute illustrates selecting a named converter from Spring Web Flow's binding configuration; actual converter names and types must be verified against the active ConversionService and version. **The input date string format must match the converter configuration and locale**; never assume every system interprets `dd/MM/yyyy` by default.
 
-Khối `<binder>` cũng tạo **danh sách property được phép bind** tại state này. Đó là một lợi ích bảo mật quan trọng: client không thể mặc nhiên thay đổi các field nội bộ như `approved`, `price`, `role` hoặc `paid` chỉ bằng cách thêm tham số vào request nếu các field đó không được phép bind.
+The `<binder>` block also establishes an **allowlist of bindable properties** for this state. This is an important security benefit: clients cannot arbitrarily modify internal fields such as `approved`, `price`, `role`, or `paid` simply by adding request parameters if those fields are not allowed to bind.
 
-### Đường xử lý của một lần submit
+### Processing Path of a Submission
 
 ```text
-Request từ form: quantity="3", requestedDate="25/12/2026"
+Request from form: quantity="3", requestedDate="25/12/2026"
          │
-         ├─ Xác định các field được bind tại view-state
-         ├─ Chuyển chuỗi sang kiểu Java của property
-         ├─ Gán giá trị hợp lệ vào model
-         ├─ Kiểm tra required, validation và ghi nhận thông báo lỗi
-         └─ Có lỗi? → tiếp tục view-state hiện tại
-                     → nếu hợp lệ, xử lý transition "next"
+         ├─ Determine bindable fields on the view-state
+         ├─ Convert strings to Java property types
+         ├─ Assign valid values to the model
+         ├─ Check required constraints, validation, and record error messages
+         └─ Errors present? → remain on current view-state
+                            → if valid, process transition "next"
 ```
 
-Thứ tự cụ thể của các bước và cơ chế nhận thông báo lỗi phụ thuộc cấu hình binding/validation của phiên bản Web Flow, nhưng nguyên tắc thực hành là **chỉ cho transition tiếp tục khi form đã được kiểm tra hợp lệ**. Nếu `"abc"` không thành `Integer`, không được tiếp tục sang `reviewOrder` như thể đó là số lượng hợp lệ.
+The exact order of steps and error-recording mechanics depend on the Web Flow version's binding/validation configuration, but the practical principle is **only allow transitions to proceed once the form has been validated**. If `"abc"` fails to convert to `Integer`, the flow must not advance to `reviewOrder` as if it were a valid quantity.
 
-## 5. Chuyển đổi dữ liệu và định dạng để hiển thị
+## 5. Data Conversion and Formatting for Display
 
-**Chuyển đổi** (conversion) và **định dạng** (formatting) liên quan hai chiều dữ liệu:
+**Conversion** and **formatting** relate to two directions of data handling:
 
-- **Parse:** chuyển biểu diễn văn bản thành đối tượng có kiểu, chẳng hạn `"1.250,50"` thành `BigDecimal` dưới locale có dấu phẩy thập phân.
-- **Print/format:** chuyển đối tượng có kiểu thành chuỗi hiển thị phù hợp với locale và quy ước giao diện, chẳng hạn `BigDecimal(1250.50)` thành chuỗi tiền tệ hoặc số có phân nhóm hàng nghìn.
+- **Parse:** converting a textual representation into a typed object, such as `"1.250,50"` into a `BigDecimal` under a locale using comma as the decimal separator.
+- **Print/format:** converting a typed object into a display string matching the locale and UI conventions, such as `BigDecimal(1250.50)` into a currency string or a number with thousand separators.
 
-Một formatter có thể cung cấp cả hai chiều parse và print trong Spring Formatting, nhưng **không nên mặc định mọi converter của Spring Binding đều là formatter hai chiều**. Ngoài ra, phần view có thể định dạng qua tag của MVC, template engine hoặc formatter riêng; việc định dạng hiển thị không nhất thiết đi qua đúng converter đã dùng trong input mapping.
+A formatter can provide both parse and print directions in Spring Formatting, but **do not assume every Spring Binding converter is a bidirectional formatter**. Additionally, the view layer may format data via MVC tags, a template engine, or separate formatters; display formatting does not necessarily go through the exact same converter used in input mapping.
 
-| Dữ liệu | Ví dụ chuỗi đầu vào | Kiểu Java nên dùng | Lưu ý |
+| Data | Sample input string | Recommended Java type | Notes |
 | --- | --- | --- | --- |
-| Mã định danh | `"42"` | `Long` | Kiểm tra tồn tại và quyền truy cập riêng |
-| Số lượng | `"3"` | `Integer` | Sau parse vẫn cần điều kiện `> 0` |
-| Số tiền | `"1.250,50"` | `BigDecimal` | Locale và dấu phân tách có thể làm đổi ý nghĩa |
-| Ngày giao | `"25/12/2026"` | `Date` hoặc kiểu thời gian phù hợp | Quy ước ngày/tháng và timezone phải được thống nhất |
-| Trạng thái | `"EXPRESS"` | `Enum` | Chỉ cho phép tập giá trị hợp lệ trong nghiệp vụ |
-| Mã nghiệp vụ | `"CUS-009"` | `CustomerId` (tùy chỉnh) | Cần converter riêng nếu muốn bind trực tiếp vào value object |
+| Identifier | `"42"` | `Long` | Verify existence and access permissions separately |
+| Quantity | `"3"` | `Integer` | Still requires `> 0` check after parsing |
+| Monetary amount | `"1.250,50"` | `BigDecimal` | Locale and separators can alter meaning |
+| Delivery date | `"25/12/2026"` | `Date` or appropriate time type | Day/month convention and timezone must be aligned |
+| Status | `"EXPRESS"` | `Enum` | Only allow valid values defined by the domain |
+| Business code | `"CUS-009"` | `CustomerId` (custom) | Requires a dedicated converter to bind directly into a value object |
 
-Ví dụ: `01/02/2026` có thể được hiểu là **1 tháng 2** hoặc **2 tháng 1**; nếu form và converter không thống nhất locale/pattern, việc parse thành công vẫn có thể tạo dữ liệu sai. Với tiền tệ, nên giữ `BigDecimal` trong model và chỉ định dạng ở biên hiển thị, tránh lưu tiền dưới dạng chuỗi có dấu phân tách.
+For example, `01/02/2026` can be interpreted as **February 1** or **January 2**; if the form and converter do not agree on locale/pattern, a successful parse can still yield wrong data. For currency, keep `BigDecimal` in the model and format only at the display boundary, avoiding storing money as strings with grouping separators.
 
-Đối với Java Time (`LocalDate`, `LocalDateTime`, `ZonedDateTime`), mức hỗ trợ mặc định phụ thuộc phiên bản và cấu hình. Không mặc định converter xử lý `java.util.Date` cũng áp dụng trực tiếp cho mọi kiểu `java.time`.
+For Java Time (`LocalDate`, `LocalDateTime`, `ZonedDateTime`), default support depends on the version and configuration. Do not assume converters handling `java.util.Date` apply directly to all `java.time` types.
 
-## 6. Vai trò trong biểu thức Web Flow
+## 6. Role in Web Flow Expressions
 
-Web Flow dùng biểu thức để **đọc dữ liệu, gọi bean, đánh giá điều kiện và gán kết quả**. Khi dữ liệu đã được convert tại đầu vào và binding, biểu thức làm việc với các object Java có kiểu:
+Web Flow uses expressions to **read data, invoke beans, evaluate conditions, and assign results**. Once data has been converted at input and binding boundaries, expressions operate on typed Java objects:
 
 ```xml
 <evaluate expression="pricingService.calculateTotal(flowScope.orderForm)"
@@ -178,19 +178,19 @@ Web Flow dùng biểu thức để **đọc dữ liệu, gọi bean, đánh giá
 <set name="flowScope.displayStage" value="'REVIEW'" />
 ```
 
-Ở đây:
+Here:
 
-1. `flowScope.orderForm.quantity` đã có kiểu `Integer` sau binding; điều kiện `> 0` không cần tự `parseInt`.
-2. `pricingService.calculateTotal(...)` trả về giá trị nghiệp vụ (ví dụ `BigDecimal`), được lưu vào `flowScope.total` bằng thuộc tính `result`.
-3. Biểu thức `value="'REVIEW'"` tạo hằng chuỗi để lưu vào scope.
+1. `flowScope.orderForm.quantity` already has type `Integer` after binding; the `> 0` condition needs no manual `parseInt`.
+2. `pricingService.calculateTotal(...)` returns a business value (for example `BigDecimal`), stored in `flowScope.total` via the `result` attribute.
+3. The expression `value="'REVIEW'"` creates a string literal to store in scope.
 
-**Điểm cần phân biệt:** ConversionService của Web Flow phục vụ những nơi framework cần chuyển một giá trị sang kiểu đích (ví dụ input và binding); còn **SpEL** có hệ thống đánh giá biểu thức, giải quyết method overload và có cơ chế chuyển kiểu riêng. Vì vậy, việc đăng ký một custom converter cho form **không tự bảo đảm** biểu thức SpEL có thể gọi được mọi method nhận kiểu nghiệp vụ đó. Nếu cần truyền kiểu cụ thể cho một lời gọi service, tốt nhất để model đã có đúng kiểu hoặc chuyển đổi tường minh tại ranh giới rõ ràng, rồi kiểm thử cả hai đường.
+**Key distinction:** Web Flow's ConversionService serves places where the framework needs to coerce a value to a target type (such as input and binding), whereas **SpEL** has its own expression evaluation system, method overload resolution, and type coercion mechanism. Therefore, registering a custom converter for forms **does not guarantee** that SpEL expressions can invoke every method accepting that business type. When passing a specific type to a service call, it is best to have the model already hold the proper type or convert explicitly at a clear boundary, and test both paths.
 
-Một lỗi thường gặp là so sánh chuỗi với số ngay trong biểu thức, ví dụ `quantityText > 10`. Đừng dựa vào ép kiểu ngầm; hãy bind vào property số trước, xác thực giá trị và sau đó mới đánh giá điều kiện với object đã có kiểu.
+A common mistake is comparing a string to a number directly inside an expression, such as `quantityText > 10`. Do not rely on implicit coercion; bind to a numeric property first, validate the value, and then evaluate conditions against the typed object.
 
-## 7. Ví dụ kết hợp input, binding và xử lý qua state
+## 7. Combined Example of Input, Binding, and Cross-State Processing
 
-Ví dụ dưới đây thể hiện cách dữ liệu đã chuyển kiểu di chuyển qua nhiều state. Các bean `catalogService`, `pricingService`, `orderAction`, lớp `OrderForm` và các view là thành phần của ứng dụng minh họa:
+The example below demonstrates how converted data moves across multiple states. The beans `catalogService`, `pricingService`, `orderAction`, the `OrderForm` class, and the views are components of the illustrative application:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -244,23 +244,23 @@ Ví dụ dưới đây thể hiện cách dữ liệu đã chuyển kiểu di ch
 </flow>
 ```
 
-Đọc hành trình theo thời gian:
+Reading the journey chronologically:
 
-| Bước | Vai trò của chuyển đổi | Vai trò state/event/transition |
+| Step | Role of conversion | Role of state/event/transition |
 | --- | --- | --- |
-| Mở flow với `productId` | Đưa chuỗi ID về `Long` | Input mapping cấp dữ liệu ban đầu cho flow |
-| `enterOrder` | Bind `quantity` và `requestedDate` vào `OrderForm` | Người dùng nhập, submit event `next` |
-| `calculateTotal` | Service nhận object đã có kiểu; kết quả có kiểu lưu vào scope | `action-state` tự chạy, theo `success` sang view kế |
-| `reviewOrder` | View định dạng giá trị để hiển thị | Người dùng chọn `back` hoặc `confirm` |
-| `submitOrder` | Gọi service với `Long` và `OrderForm` | Event nghiệp vụ quyết định kết thúc hay quay lại sửa |
+| Open flow with `productId` | Converts ID string to `Long` | Input mapping supplies initial data to the flow |
+| `enterOrder` | Binds `quantity` and `requestedDate` into `OrderForm` | User enters data, submits event `next` |
+| `calculateTotal` | Service receives typed object; typed result is saved to scope | `action-state` runs automatically, follows `success` to next view |
+| `reviewOrder` | View formats values for display | User chooses `back` or `confirm` |
+| `submitOrder` | Calls service with `Long` and `OrderForm` | Business event decides whether to complete or return for edits |
 
-**Hợp đồng minh họa:** `orderAction.submit(...)` được giả định trả event như `success`, `invalid` hoặc `failed`; các tên event phải khớp với transition. Nếu action ném ngoại lệ không được xử lý, Web Flow không mặc nhiên đổi nó thành event `failed`. Đồng thời thao tác submit đơn cần có chính sách chống gửi trùng khi người dùng retry, chẳng hạn idempotency key ở tầng service.
+**Illustrative contract:** `orderAction.submit(...)` is assumed to return events such as `success`, `invalid`, or `failed`; event names must match transitions. If an action throws an unhandled exception, Web Flow does not automatically convert it into a `failed` event. Also, order submission must enforce duplicate-submission protection on retries, such as an idempotency key in the service layer.
 
-Phần ví dụ tập trung vào đường đi dữ liệu; ứng dụng thật vẫn cần cấu hình validation của model, quyền truy cập sản phẩm, template view và xử lý các lỗi hệ thống phù hợp.
+This example focuses on the data path; a production application still needs model validation configuration, product authorization checks, view templates, and appropriate system error handling.
 
-## 8. Cấu hình ConversionService riêng cho Spring Web Flow
+## 8. Configuring a Dedicated ConversionService for Spring Web Flow
 
-Trong cấu hình XML của các dự án Spring Web Flow 2.x, điểm tích hợp thường là `flow-builder-services`. Ví dụ:
+In XML configuration for Spring Web Flow 2.x projects, the integration point is typically `flow-builder-services`. For example:
 
 ```xml
 <webflow:flow-builder-services id="flowBuilderServices"
@@ -270,97 +270,97 @@ Trong cấu hình XML của các dự án Spring Web Flow 2.x, điểm tích h�
       class="org.springframework.binding.convert.service.DefaultConversionService" />
 ```
 
-Giả định namespace `webflow` đã được khai báo và `flowBuilderServices` được flow registry sử dụng. Cấu hình này minh họa cách gắn **Spring Binding ConversionService** với hạ tầng tạo flow; các thư viện/namespace XML thực tế phải khớp phiên bản đang chạy. Một bean conversion của Spring MVC có thể tồn tại đồng thời và cần cấu hình riêng.
+This assumes the `webflow` namespace is declared and `flowBuilderServices` is referenced by the flow registry. This configuration illustrates connecting a **Spring Binding ConversionService** with the flow builder infrastructure; actual libraries and XML namespaces must match the running version. A Spring MVC conversion bean may coexist and must be configured separately.
 
-Để hỗ trợ một kiểu miền như `CustomerId`, một cách tiếp cận là mở rộng ConversionService của Spring Binding và đăng ký converter theo API của phiên bản dự án:
+To support a domain type like `CustomerId`, one approach is extending Spring Binding's ConversionService and registering a converter according to the project version's API:
 
 ```text
 HTTP: customerId = "CUS-009"
           ↓
 Custom converter String -> CustomerId
           ↓
-CustomerId("CUS-009") trong model của flow
+CustomerId("CUS-009") in the flow model
           ↓
-Service nhận CustomerId, không nhận chuỗi tự parse
+Service receives CustomerId, not a string to parse manually
 ```
 
-Một custom converter đúng phải có các thuộc tính:
+A proper custom converter should have the following traits:
 
-- **Rõ kiểu nguồn và kiểu đích:** chẳng hạn `String → CustomerId`, chỉ nhận định dạng ID được hỗ trợ.
-- **Quy tắc lỗi xác định:** chuỗi trống, sai tiền tố hoặc ký tự không hợp lệ tạo lỗi chuyển đổi có thể hiểu được; không âm thầm tạo ID mặc định.
-- **Không chứa nghiệp vụ nặng:** converter chỉ tạo value object; tra cứu khách hàng và kiểm tra quyền truy cập nên ở service.
-- **Có hướng ngược khi cần hiển thị:** nếu view phải render `CustomerId` ra biểu mẫu, thiết kế hướng đối xứng hoặc formatter tương ứng.
-- **Không phụ thuộc request ngẫu nhiên:** converter xử lý nhất quán cùng một dữ liệu, với locale/timezone được xác định rõ khi chúng thực sự ảnh hưởng.
+- **Clear source and target types:** e.g., `String → CustomerId`, accepting only supported ID formats.
+- **Deterministic error rules:** empty strings, wrong prefixes, or invalid characters produce clear conversion errors; never silently manufacture a default ID.
+- **No heavy business logic:** converters only construct value objects; customer lookups and authorization belong in services.
+- **Reverse direction when display is needed:** if a view must render `CustomerId` back into a form, design the symmetric conversion direction or a corresponding formatter.
+- **No arbitrary request dependency:** converters process identical input consistently, with locale/timezone explicitly defined whenever they affect conversion.
 
-Do API đăng ký và các converter/formatter được hỗ trợ có thể thay đổi theo phiên bản Web Flow, hãy kiểm tra signature của `DefaultConversionService`/interface converter thực tế trước khi viết lớp cài đặt. **Không sao chép trực tiếp ví dụ `Converter<S,T>` của Spring Core** vào Spring Binding nếu hai API trong dự án khác nhau.
+Because registration APIs and supported converters/formatters can vary across Web Flow versions, inspect the actual `DefaultConversionService` and converter interface signatures before writing an implementation class. **Do not copy a Spring Core `Converter<S,T>` example directly** into Spring Binding if the two APIs differ in your project.
 
-## 9. Binding, validation và thông báo lỗi
+## 9. Binding, Validation, and Error Messages
 
-Một flow tốt phân biệt ít nhất ba lớp lỗi:
+A well-structured flow distinguishes at least three error categories:
 
-| Loại lỗi | Ví dụ | Nơi phát hiện | Hành vi mong đợi |
+| Error type | Example | Where detected | Expected behavior |
 | --- | --- | --- | --- |
-| Thiếu đầu vào | Flow bắt đầu không có `productId` bắt buộc | Input mapping | Xử lý lỗi khởi động flow rõ ràng |
-| Lỗi chuyển kiểu | `quantity="three"` hoặc ngày sai pattern | Input mapping / binder | Không gán giá trị sai kiểu; hiển thị thông báo tại form hoặc trang lỗi phù hợp |
-| Lỗi validation | `quantity=-3`, ngày nằm trong quá khứ | Validator của view/model hoặc service | Giữ dữ liệu đã nhập, yêu cầu sửa giá trị |
-| Lỗi nghiệp vụ | Hết hàng dù số lượng hợp lệ | Service / `action-state` | Chuyển theo event nghiệp vụ, ví dụ quay lại màn hình chọn hàng |
+| Missing input | Flow starts without required `productId` | Input mapping | Handle flow startup failure cleanly |
+| Type conversion error | `quantity="three"` or wrong date pattern | Input mapping / binder | Do not assign ill-typed values; display message on form or appropriate error page |
+| Validation error | `quantity=-3`, date in the past | View/model validator or service | Preserve entered data, prompt user to correct the value |
+| Business error | Out of stock despite valid quantity | Service / `action-state` | Transition via business event, e.g., back to item selection screen |
 
-Khi một trường bị lỗi chuyển kiểu, binding framework thường cung cấp thông tin lỗi cho cơ chế thông báo của view. View cần hiển thị tên trường, giá trị nhập và thông điệp thân thiện (ví dụ “Số lượng phải là số nguyên”) thay vì lộ class Java hay stack trace. Cũng cần giữ thông báo theo ngôn ngữ người dùng và nhất quán qua các lần render.
+When a field fails type conversion, the binding framework normally provides error details to the view's messaging mechanism. The view should display the field name, entered value, and a friendly message (e.g., “Quantity must be an integer”) instead of exposing Java class names or stack traces. Messages should also match the user's language and remain consistent across re-renders.
 
-Không nên “chữa” lỗi convert bằng cách mặc định thay `"abc"` thành `0`: giá trị thay thế có thể vượt qua một số bước và gây hậu quả ở `action-state`. Nếu cần giá trị mặc định, phải có quy tắc nghiệp vụ minh bạch và phân biệt rõ **không nhập** với **nhập sai**.
+Do not “fix” conversion errors by silently defaulting `"abc"` to `0`: a substituted value can slip past several steps and cause unintended consequences in an `action-state`. If defaults are needed, define transparent business rules and clearly distinguish **not provided** from **invalid input**.
 
-## 10. Scope, vòng đời flow và việc giữ kiểu dữ liệu
+## 10. Scope, Flow Lifecycle, and Preserving Data Types
 
-Các state của Web Flow chia sẻ dữ liệu qua scope theo vòng đời:
+Web Flow states share data across lifecycle-bound scopes:
 
-| Scope | Cách dùng liên quan conversion | Cảnh báo |
+| Scope | Conversion-related usage | Caveat |
 | --- | --- | --- |
-| `requestScope` | Giá trị tạm trong một lượt xử lý request | Không dựa vào nó để lưu kết quả qua nhiều request |
-| `viewScope` | Dữ liệu riêng của một `view-state` đang hoạt động | Có thể không còn khi rời view rồi quay lại |
-| `flowScope` | Model đã bind, ID đã convert, tổng tiền, dữ liệu xuyên các bước | Cân nhắc kích thước/khả năng lưu và khôi phục flow |
-| `flashScope` | Thông báo hoặc dữ liệu ngắn hạn cho bước hiển thị kế tiếp | Không phải kho dữ liệu nghiệp vụ lâu dài |
-| `conversationScope` | Thông tin dùng chung trong conversation và subflow liên quan | Tránh lưu dữ liệu nhạy cảm hoặc quá lớn không cần thiết |
+| `requestScope` | Temporary values within a single request processing cycle | Do not rely on it to store results across requests |
+| `viewScope` | Data specific to an active `view-state` | May no longer exist after leaving and returning to the view |
+| `flowScope` | Bound models, converted IDs, totals, cross-step data | Consider size and flow serialization/restoration |
+| `flashScope` | Short-lived messages or data for the next display step | Not a long-term business data store |
+| `conversationScope` | Shared information across a conversation and related subflows | Avoid storing sensitive or unnecessarily large data |
 
-Trong ví dụ, `flowScope.productId` có kiểu `Long` và `flowScope.orderForm.quantity` có kiểu `Integer`; không cần ép lại thành chuỗi khi chuyển giữa các state. Mỗi lần form được render, dữ liệu được **định dạng để hiển thị**; khi submit, dữ liệu được **parse/bind lại** theo cấu hình. Đây là hai chiều giao tiếp với giao diện, không có nghĩa model phải lưu chuỗi.
+In the example, `flowScope.productId` has type `Long` and `flowScope.orderForm.quantity` has type `Integer`; there is no need to cast them back to strings when transitioning between states. Each time a form renders, data is **formatted for display**; upon submission, data is **parsed/re-bound** as configured. These are two directions of UI communication, not a reason for the model to store strings.
 
-Việc flow có thể được phục hồi sau request phụ thuộc cách `FlowExecutionRepository` lưu execution; dữ liệu đặt trong flow cần phù hợp với cơ chế lưu/khôi phục được cấu hình. Nếu dùng kiểu tùy chỉnh, cũng cần kiểm tra khả năng tuần tự hóa hoặc lưu state theo yêu cầu thực tế của repository.
+Whether a flow can be restored between requests depends on how `FlowExecutionRepository` stores executions; data placed in the flow must conform to the configured persistence/restoration mechanism. If using custom types, also verify serialization or state-storage requirements of the repository.
 
-## 11. Kiểm thử chuyển đổi và format trong flow
+## 11. Testing Conversion and Formatting in Flows
 
-Nên kiểm thử **từng converter** và **tích hợp trong flow**. Chỉ unit test `Long.parseLong("42")` không đủ để khẳng định Web Flow đang dùng đúng service đã cấu hình.
+You should test **individual converters** and **flow integration**. Unit-testing `Long.parseLong("42")` alone is not enough to prove Web Flow is using the configured service.
 
-### Những trường hợp tối thiểu cần bao phủ
+### Minimum Cases to Cover
 
-| Trường hợp kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Input `productId="42"` | Flow bắt đầu, ID được chuyển thành `Long` |
-| Input `productId="xyz"` | Lỗi input rõ ràng, không gọi service bằng ID tùy tiện |
-| Thiếu `productId` bắt buộc | Hệ thống báo lỗi hợp lệ theo luồng khởi động |
-| Form `quantity="3"` | Property `Integer` nhận giá trị 3 |
-| Form `quantity="abc"` | Lỗi binding, state nhập vẫn cho người dùng sửa |
-| Form `quantity="-3"` | Chuyển kiểu có thể thành công nhưng validation bác bỏ |
-| Ngày theo đúng locale/pattern | Parse ra giá trị ngày dự kiến; format ngược cho ra chuỗi tương ứng |
-| Ngày không hợp lệ như `31/02/2026` | Báo lỗi, không tự biến thành một ngày khác ngoài dự kiến |
-| Locale khác hoặc dấu thập phân khác | Kết quả chính xác theo quy ước; dữ liệu mơ hồ bị xử lý rõ ràng |
-| Custom `CustomerId` hợp lệ/không hợp lệ | Chuyển đổi đúng hoặc báo lỗi; flow không phụ thuộc parse thủ công |
-| Nút quay lại từ `reviewOrder` | Dữ liệu model có kiểu vẫn còn trong scope |
-| Gửi lại request hoặc retry | Không làm mất dữ liệu; nghiệp vụ gửi đơn không bị thực thi trùng |
+| Input `productId="42"` | Flow starts, ID is converted to `Long` |
+| Input `productId="xyz"` | Clear input error, service is not called with an arbitrary ID |
+| Missing required `productId` | System reports a valid error along the startup path |
+| Form `quantity="3"` | `Integer` property receives value 3 |
+| Form `quantity="abc"` | Binding error, entry state remains active so user can edit |
+| Form `quantity="-3"` | Type conversion may succeed, but validation rejects it |
+| Date matching locale/pattern | Parses to expected date value; reverse formatting yields matching string |
+| Invalid date such as `31/02/2026` | Reports error, does not roll over into another unexpected date |
+| Different locale or decimal separator | Result matches conventions; ambiguous input is handled explicitly |
+| Valid/invalid custom `CustomerId` | Converts properly or reports error; flow does not rely on manual parsing |
+| Back button from `reviewOrder` | Typed model data remains intact in scope |
+| Re-submitting request or retry | Does not lose data; order submission business action is not executed twice |
 
-Nếu dùng Spring Web Flow Test support, có thể mô phỏng external context, đưa input map vào lúc khởi động flow, submit request parameters ở `view-state` và xác nhận active state cùng thông báo binding. Kiểm thử cũng cần chạy với **đúng bean ConversionService mà ứng dụng thực tế dùng**. Với locale, đặt locale cụ thể cho case kiểm thử để tránh máy phát triển và CI hiểu ngày/số khác nhau.
+When using Spring Web Flow Test support, you can mock the external context, pass an input map on flow startup, submit request parameters at a `view-state`, and assert both the active state and binding messages. Tests should also run against the **actual ConversionService bean used by the application**. For locales, set an explicit locale per test case so developer machines and CI do not interpret dates or numbers differently.
 
-### Các lỗi thiết kế thường gặp
+### Common Design Pitfalls
 
-1. **Tự parse trong controller hoặc action:** nhiều nơi gọi `Integer.parseInt` và tự xử lý lỗi không thống nhất. Hãy để input mapping/binder xử lý chuyển kiểu ở biên dữ liệu.
-2. **Nhầm Spring Core với Spring Binding ConversionService:** bean đăng ký cho MVC không tự nhiên áp dụng cho Web Flow. Xác nhận đúng interface và điểm tích hợp.
-3. **Nhét kiểm tra database vào converter:** lỗi hiệu năng và trộn chuyển đổi định dạng với nghiệp vụ. Converter nên nhẹ, logic truy vấn nằm ở service.
-4. **Xem parse thành công là hợp lệ:** số lượng âm, ngày quá hạn hoặc ID không có quyền vẫn phải qua validation/nghiệp vụ.
-5. **Không thống nhất locale/timezone:** ngày, số tiền có thể được hiểu khác nhau theo máy và trình duyệt. Cấu hình rõ quy ước nhập và hiển thị.
-6. **Bind mọi property của domain entity:** có thể cho phép client sửa các field không được phép. Khai báo danh sách field bind hoặc dùng form model chuyên dụng.
-7. **Cho rằng mọi biểu thức tự dùng converter đã đăng ký:** SpEL và Web Flow binding có cơ chế chuyển kiểu khác nhau. Kiểm thử riêng đoạn expression cần ép kiểu.
-8. **Lưu giá trị đã format vào flowScope làm dữ liệu nghiệp vụ:** dễ mất tính chính xác hoặc gây lỗi khi parse ngược. Lưu object có kiểu, format khi hiển thị.
+1. **Manual parsing in controllers or actions:** calling `Integer.parseInt` in many places with inconsistent error handling. Let input mapping and the binder handle type conversion at the data boundary.
+2. **Confusing Spring Core with Spring Binding ConversionService:** beans registered for MVC do not automatically apply to Web Flow. Verify the exact interface and integration point.
+3. **Putting database queries inside converters:** causes performance issues and mixes formatting conversion with business logic. Keep converters lightweight and keep query logic in services.
+4. **Treating successful parsing as validity:** negative quantities, expired dates, or unauthorized IDs must still go through validation and business checks.
+5. **Inconsistent locale/timezone:** dates and monetary values can be interpreted differently across machines and browsers. Configure input and display conventions explicitly.
+6. **Binding all properties of a domain entity:** can let clients alter disallowed fields. Declare a bindable field allowlist or use a dedicated form model.
+7. **Assuming all expressions automatically use registered converters:** SpEL and Web Flow binding have different type conversion mechanisms. Test expression segments requiring coercion separately.
+8. **Storing formatted values in flowScope as business data:** easily loses precision or causes errors when parsing back. Store typed objects and format only on display.
 
-## 12. Quy tắc vận dụng
+## 12. Guidelines for Practice
 
-Khi thiết kế conversion cho Spring Web Flow, hãy bắt đầu từ **hợp đồng kiểu dữ liệu** của từng đầu vào (`<input>`), từng property trong form model (`<binder>`) và từng lời gọi service (`<evaluate>`). Cấu hình converter ở đúng biên cần chuyển kiểu, xác định rõ locale/pattern khi định dạng, kiểm tra validation sau conversion và xử lý lỗi trước khi transition sang bước tiếp theo.
+When designing conversion for Spring Web Flow, start from the **data type contract** of each input (`<input>`), each property in the form model (`<binder>`), and each service call (`<evaluate>`). Configure converters at the exact boundaries where conversion is needed, clearly specify locale/pattern for formatting, run validation after conversion, and handle errors before transitioning to the next step.
 
-Nhờ vậy, Web Flow có thể lưu và truyền dữ liệu **đúng kiểu qua nhiều state**, còn flow XML thể hiện rõ event, transition và các đường phục hồi khi người dùng nhập sai hoặc hệ thống gặp lỗi. Spring MVC đảm nhiệm phần tiếp nhận/hiển thị HTTP, các service đảm nhiệm nghiệp vụ; ConversionService làm cầu nối giữa biểu diễn dữ liệu ở bên ngoài và model Java mà flow sử dụng.
+This allows Web Flow to store and pass **properly typed data across multiple states**, while the flow XML clearly expresses events, transitions, and recovery paths when users enter invalid data or the system encounters errors. Spring MVC handles HTTP intake and rendering, services handle business logic, and ConversionService bridges external data representations and the Java models used by the flow.

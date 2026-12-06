@@ -1,10 +1,10 @@
-# Charset, UTF-8 và quy tắc xử lý JSON
+# Charset, UTF-8, and JSON Processing Rules
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and real-world scenario
 
-Trong chương **Biểu diễn dữ liệu** của module **INTEGRATION_API_REST**, một hợp đồng REST API cần mô tả cả cấu trúc dữ liệu lẫn cách chuyển dữ liệu thành byte. URI và phương thức HTTP có thể đúng, mã trạng thái có thể hợp lý, nhưng tên khách hàng vẫn bị hỏng nếu client và server giải mã khác nhau.
+In the **Data Representations** chapter of the `INTEGRATION_API_REST` module, a REST API contract must describe both data structure and how data is converted into bytes. The URI and HTTP method can be right and the status code reasonable, yet a customer's name still gets corrupted if client and server decode bytes differently.
 
-Giả sử client gửi yêu cầu đổi tên hiển thị của khách hàng:
+Suppose a client sends a request to change a customer's display name:
 
 ```http
 PUT /customers/cus-204/profile HTTP/1.1
@@ -18,143 +18,143 @@ Accept: application/json
 }
 ```
 
-Hợp đồng cần trả lời các câu hỏi cụ thể:
+The contract must answer concrete questions:
 
-- Body dùng những byte nào để biểu diễn tiếng Việt và emoji?
-- Chuỗi JSON có được chứa dấu xuống dòng trực tiếp không?
-- Server xử lý thế nào khi một object có hai khóa cùng tên?
-- `null` khác trường bị thiếu như thế nào?
-- Client JavaScript có giữ nguyên một mã số định danh quá lớn không?
-- Dữ liệu lỗi bị từ chối ở bước giải mã, phân tích cú pháp hay kiểm tra nghiệp vụ?
+- Which bytes represent Vietnamese characters and emoji in the body?
+- Can a JSON string contain raw unescaped newlines?
+- How does the server handle an object with two keys sharing the same name?
+- How does `null` differ from a missing field?
+- Does a JavaScript client preserve a very large numeric identifier intact?
+- Is invalid data rejected at decoding, syntax parsing, or business validation?
 
-Sau bài học, người học có thể thiết kế quy tắc JSON cho một resource, triển khai bằng Java/Spring hoặc công nghệ tương đương và đề xuất kiểm thử từ byte HTTP đến dữ liệu được lưu. Những quy tắc này cũng giúp biểu diễn trang kết quả, cache và đối chiếu yêu cầu idempotent nhất quán.
+After this lesson, learners can design JSON rules for a resource, implement them in Java/Spring or equivalent technology, and propose tests from HTTP bytes down to stored data. These rules also keep pagination representations, caching, and idempotent request matching consistent.
 
-## 2. Phân biệt Unicode, charset và UTF-8
+## 2. Distinguishing Unicode, charset, and UTF-8
 
-### 2.1. Những khái niệm dễ nhầm
+### 2.1. Frequently confused concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Unicode | Hệ thống mã hóa ký tự với các code point | `é` có code point `U+00E9` |
-| Code point | Giá trị mã của một phần tử trong không gian Unicode | `😀` là `U+1F600` |
-| Charset/character encoding | Quy tắc ánh xạ văn bản thành byte và ngược lại | UTF-8, UTF-16 |
-| UTF-8 | Biểu diễn Unicode bằng các đơn vị 8 bit, mỗi Unicode scalar value dùng 1–4 byte | `é` thành `C3 A9` |
-| Code unit | Đơn vị cơ sở của một dạng mã hóa | UTF-8 dùng 8 bit; UTF-16 dùng 16 bit |
-| Grapheme cluster | Cụm ký tự thường tương ứng một đơn vị người dùng nhìn thấy | Một chữ có dấu ghép hoặc emoji ghép có thể gồm nhiều code point |
+| Unicode | Character encoding standard with code points | `é` has code point `U+00E9` |
+| Code point | Code value of an element in the Unicode codespace | `😀` is `U+1F600` |
+| Charset / character encoding | Rule mapping text to bytes and back | UTF-8, UTF-16 |
+| UTF-8 | Encodes Unicode in 8-bit units; each Unicode scalar value uses 1–4 bytes | `é` becomes `C3 A9` |
+| Code unit | Basic unit of an encoding form | UTF-8 uses 8-bit units; UTF-16 uses 16-bit units |
+| Grapheme cluster | Character cluster usually corresponding to one user-perceived unit | A precomposed/decomposed accented letter or compound emoji can span multiple code points |
 
-Unicode không đồng nghĩa với “mỗi ký tự chiếm hai byte”. UTF-8 và UTF-16 là các cách biểu diễn Unicode khác nhau. Xem giải thích của [Unicode Consortium về UTF](https://www.unicode.org/faq/utf_bom.html).
+Unicode is not synonymous with "every character takes two bytes." UTF-8 and UTF-16 are different ways of encoding Unicode. See the [Unicode Consortium FAQ on UTF](https://www.unicode.org/faq/utf_bom.html).
 
-Ví dụ byte UTF-8 sau chỉ tính phần văn bản, chưa tính dấu ngoặc kép hay cấu trúc JSON:
+The UTF-8 byte examples below count only the text itself, excluding quotation marks or JSON syntax:
 
-| Văn bản | Code point | Byte UTF-8 dạng hex | Số byte |
+| Text | Code point | UTF-8 bytes in hex | Byte count |
 | --- | --- | --- | --- |
 | `A` | `U+0041` | `41` | 1 |
 | `é` | `U+00E9` | `C3 A9` | 2 |
 | `ế` | `U+1EBF` | `E1 BA BF` | 3 |
 | `😀` | `U+1F600` | `F0 9F 98 80` | 4 |
 
-Một giới hạn “100 ký tự” cần được định nghĩa rõ: 100 byte, 100 code point hay 100 grapheme cluster. Những giới hạn này cho kết quả khác nhau với tiếng Việt và emoji.
+A "100-character" limit must be clearly defined: 100 bytes, 100 code points, or 100 grapheme clusters. Those limits produce different results for Vietnamese text and emoji.
 
-### 2.2. JSON là văn bản; HTTP vận chuyển byte
+### 2.2. JSON is text; HTTP transports bytes
 
 ```mermaid
 flowchart LR
-    A["DTO hoặc object"] -->|serialize JSON| B["Văn bản JSON"]
-    B -->|encode UTF-8| C["Byte HTTP body"]
-    C -->|decode UTF-8| D["Văn bản ở phía nhận"]
-    D -->|parse JSON| E["Giá trị JSON"]
-    E -->|map và validate| F["Dữ liệu nghiệp vụ"]
+    A["DTO or object"] -->|serialize JSON| B["JSON text"]
+    B -->|encode UTF-8| C["HTTP body bytes"]
+    C -->|decode UTF-8| D["Text on receiver side"]
+    D -->|parse JSON| E["JSON value"]
+    E -->|map and validate| F["Business data"]
 ```
 
-Sơ đồ thể hiện các bước về mặt khái niệm. Thư viện có thể kết hợp giải mã và parse khi đọc trực tiếp một stream.
+The diagram shows the conceptual steps. Libraries may combine decoding and parsing when reading directly from a stream.
 
-Cần xác định đúng lớp lỗi:
+Identify the right error layer:
 
-| Lớp | Ví dụ lỗi | Cách xử lý trong API ví dụ |
+| Layer | Error example | Handling in the example API |
 | --- | --- | --- |
-| Byte → văn bản | Chuỗi byte UTF-8 bị cắt giữa chừng | Từ chối yêu cầu, không âm thầm sửa tên |
-| Văn bản → JSON | Thiếu dấu ngoặc kép hoặc có dấu phẩy cuối | Trả lỗi cú pháp |
-| JSON → DTO | `displayName` là object thay vì string | Trả lỗi hợp đồng dữ liệu |
-| DTO → nghiệp vụ | Tên chỉ có khoảng trắng | Trả lỗi validation |
+| Bytes → text | Truncated UTF-8 byte sequence | Reject the request; do not silently corrupt the name |
+| Text → JSON | Missing quotation mark or trailing comma | Return syntax error |
+| JSON → DTO | `displayName` is an object instead of a string | Return data contract error |
+| DTO → business | Name contains only whitespace | Return validation error |
 
-Một body giải mã đúng UTF-8 chưa chắc là JSON hợp lệ. JSON hợp lệ cũng chưa chắc đáp ứng schema của resource.
+A body that decodes validly as UTF-8 is not guaranteed to be valid JSON. Valid JSON is also not guaranteed to satisfy the resource schema.
 
-## 3. Quy tắc HTTP cho body JSON
+## 3. HTTP rules for JSON bodies
 
-### 3.1. Quy tắc encoding nền tảng
+### 3.1. Foundational encoding rules
 
-JSON trao đổi giữa những hệ thống ngoài một hệ sinh thái đóng phải dùng UTF-8. Bên gửi không thêm BOM vào đầu JSON truyền qua mạng; parser được phép bỏ qua BOM để tương thích. Đăng ký `application/json` không định nghĩa tham số `charset`. Xem [RFC 8259, mục 8.1 và 11](https://www.rfc-editor.org/rfc/rfc8259.html#section-8.1).
+JSON exchanged between systems outside a closed ecosystem must use UTF-8. Senders must not add a BOM at the start of JSON sent over the network; parsers may ignore a BOM for compatibility. The `application/json` registration defines no `charset` parameter. See [RFC 8259, Sections 8.1 and 11](https://www.rfc-editor.org/rfc/rfc8259.html#section-8.1).
 
-Hợp đồng trong bài chọn cách gửi đơn giản:
+The contract in this lesson adopts simple headers:
 
 ```http
 Content-Type: application/json
 Accept: application/json
 ```
 
-Client mã hóa body bằng UTF-8. Server trả JSON bằng UTF-8. Việc không ghi `charset` trong header này không có nghĩa là server được tự chọn một bảng mã tùy môi trường.
+The client encodes the body in UTF-8. The server returns JSON in UTF-8. Omitting `charset` in these headers does not mean the server may choose an arbitrary environment-dependent code page.
 
-Một số hệ thống vẫn gửi `application/json; charset=UTF-8`. Khi tích hợp với hệ thống đó, cần kiểm tra khả năng tương thích thực tế và ghi nhận chính sách của API. Thêm tham số này không biến body Windows-1258 hoặc UTF-16 thành UTF-8.
+Some systems still send `application/json; charset=UTF-8`. When integrating with them, verify real-world compatibility and document the API's policy. Adding that parameter does not turn a Windows-1258 or UTF-16 body into UTF-8.
 
-### 3.2. Những header không thay thế cho nhau
+### 3.2. Headers that do not substitute for each other
 
-| Header | Vai trò | Không dùng để làm gì |
+| Header | Role | What it does NOT do |
 | --- | --- | --- |
-| `Content-Type: application/json` | Mô tả kiểu nội dung của body đang gửi | Không sửa các byte đã mã hóa sai |
-| `Accept: application/json` | Nêu kiểu response client chấp nhận | Không khai báo encoding của request |
-| `Content-Encoding: gzip` | Nêu phép nén đã áp dụng cho nội dung | Không chỉ charset |
-| `Content-Length` | Độ dài nội dung theo byte khi header này được dùng | Không lấy từ số ký tự Java |
+| `Content-Type: application/json` | Describes content type of the body being sent | Does not fix wrongly encoded bytes |
+| `Accept: application/json` | States the response type accepted by the client | Does not declare request encoding |
+| `Content-Encoding: gzip` | States compression applied to content | Does not indicate charset |
+| `Content-Length` | Content length in bytes when used | Must not be taken from Java character count |
 
-Nếu gửi JSON có gzip, phía nhận cần giải nén trước khi xử lý các byte JSON. Chính sách giới hạn dung lượng phải tính cả nguy cơ nội dung sau giải nén quá lớn.
+If JSON is sent gzipped, the receiver must decompress before processing the JSON bytes. Size-limit policies must account for the risk of decompressed payloads becoming too large.
 
-Không đặt `Content-Length` thủ công bằng `String.length()`. HTTP client hoặc framework nên tính độ dài từ các byte thực sự gửi. Response `204 No Content` không có body; không thêm `{}` hoặc `null` để “cho đủ JSON”.
+Do not set `Content-Length` manually using `String.length()`. The HTTP client or framework should compute length from the bytes actually transmitted. A `204 No Content` response has no body; do not add `{}` or `null` just to "make it valid JSON."
 
-### 3.3. Chính sách BOM
+### 3.3. BOM policy
 
-BOM UTF-8 là ba byte `EF BB BF` ở đầu stream. API ví dụ quy định:
+A UTF-8 BOM consists of the three bytes `EF BB BF` at the start of a stream. The example API specifies:
 
-- Response và request do hệ thống phát sinh luôn không có BOM.
-- Request có BOM bị từ chối theo chính sách đầu vào nghiêm ngặt.
-- Nếu cần tương thích một đối tác gửi BOM, phải ghi rõ ngoại lệ và kiểm thử toàn bộ đường đi qua gateway.
+- Responses and requests generated by the system never include a BOM.
+- Requests containing a BOM are rejected under a strict input policy.
+- If compatibility with a partner sending a BOM is needed, document the exception explicitly and test the full path through any gateway.
 
-Quy tắc từ chối BOM ở đây là lựa chọn của API; không được diễn giải rằng mọi parser JSON đều bắt buộc từ chối BOM.
+Rejecting a BOM here is an API policy choice; it must not be interpreted as a claim that every JSON parser is required to reject a BOM.
 
-## 4. Các quy tắc cú pháp JSON cần thống nhất
+## 4. JSON syntax rules to standardize
 
-JSON có object, array, string, number, boolean và `null`. Cú pháp không tự quy định mô hình nghiệp vụ hay cách ánh xạ sang lớp Java; những ý nghĩa đó phải nằm trong hợp đồng API. Đây là sự phân biệt được nêu trong [ECMA-404](https://ecma-international.org/publications-and-standards/standards/ecma-404/).
+JSON has objects, arrays, strings, numbers, booleans, and `null`. Syntax does not define the business model or Java class mapping; those semantics must reside in the API contract. This distinction is noted in [ECMA-404](https://ecma-international.org/publications-and-standards/standards/ecma-404/).
 
-### 4.1. Dùng cú pháp chuẩn thay vì mở rộng của parser
+### 4.1. Use standard syntax instead of parser extensions
 
-| Quy tắc | Hợp lệ | Không dùng |
+| Rule | Valid | Avoid |
 | --- | --- | --- |
-| Tên thuộc tính là string với dấu nháy kép | `{"name":"An"}` | `{name:"An"}` |
-| String dùng dấu nháy kép | `{"name":"An"}` | `{'name':'An'}` |
-| Boolean và null viết thường | `true`, `false`, `null` | `True`, `NULL`, `undefined` |
-| Không có dấu phẩy thừa | `["a","b"]` | `["a","b",]` |
-| Không có comment trong JSON chuẩn | `{"page":1}` | `{"page":1 /* trang đầu */}` |
-| Không có số với số 0 dư ở đầu | `0`, `12` | `01` |
-| Số thập phân có đủ phần cần thiết | `0.5`, `1.0`, `1e3` | `.5`, `1.` |
-| Không có literal số đặc biệt | `12.5` | `NaN`, `Infinity` |
+| Property names are double-quoted strings | `{"name":"An"}` | `{name:"An"}` |
+| Strings use double quotes | `{"name":"An"}` | `{'name':'An'}` |
+| Lowercase booleans and null | `true`, `false`, `null` | `True`, `NULL`, `undefined` |
+| No trailing commas | `["a","b"]` | `["a","b",]` |
+| No comments in standard JSON | `{"page":1}` | `{"page":1 /* first page */}` |
+| No leading zeros on numbers | `0`, `12` | `01` |
+| Decimals have required digits | `0.5`, `1.0`, `1e3` | `.5`, `1.` |
+| No special numeric literals | `12.5` | `NaN`, `Infinity` |
 
-`01` có thể là mã nghiệp vụ hợp lệ nếu biểu diễn bằng string `"01"`. Chọn string còn giúp giữ nguyên các số 0 đầu của số điện thoại hoặc mã bưu chính.
+`01` can be a valid business code if represented as the string `"01"`. Choosing a string also preserves leading zeros in phone numbers or postal codes.
 
-Whitespace ngoài string được JSON chấp nhận gồm space, tab, LF và CR. Một khoảng trắng Unicode nhìn giống space không tự động là whitespace hợp lệ giữa các token.
+Whitespace allowed outside strings in JSON consists of space, tab, LF, and CR. A Unicode whitespace character that looks like a space is not automatically valid whitespace between tokens.
 
-Một JSON text có thể có giá trị gốc là `"ok"`, `42`, `true` hoặc `null`. API ví dụ chủ động yêu cầu body gốc là object để dễ mở rộng schema; đó là quy tắc của endpoint, không phải giới hạn chung của JSON.
+A JSON text can have `"ok"`, `42`, `true`, or `null` as its root value. The example API deliberately requires a root object so schemas can evolve easily; that is an endpoint rule, not a general limitation of JSON.
 
-### 4.2. Thứ tự và tên thuộc tính
+### 4.2. Property order and naming
 
-Object được sử dụng như tập ánh xạ tên → giá trị. Client không nên yêu cầu server xuất `id` trước `displayName`. Array có thứ tự; khi thứ tự phần tử thể hiện danh sách xếp hạng hoặc kết quả phân trang, phải mô tả rõ ý nghĩa đó.
+Objects serve as name → value maps. Clients should not require servers to emit `id` before `displayName`. Arrays are ordered; when element order represents a ranked list or paginated results, document that meaning explicitly.
 
-Tên thuộc tính phân biệt hoa thường. `displayName` và `displayname` là hai tên khác nhau. API nên chọn một quy ước đặt tên và áp dụng ổn định cho request, response và OpenAPI.
+Property names are case-sensitive. `displayName` and `displayname` are two distinct names. APIs should choose one naming convention and apply it consistently across requests, responses, and OpenAPI.
 
-JSON không tự có kiểu ngày, tiền hay dữ liệu nhị phân. Ví dụ `"2026-11-17T09:30:00Z"` vẫn là string; hợp đồng phải bổ sung định dạng và ý nghĩa múi giờ.
+JSON has no native date, money, or binary types. `"2026-11-17T09:30:00Z"` is still a string; the contract must specify format and timezone semantics.
 
-## 5. Escape, dấu tiếng Việt và emoji
+## 5. Escaping, Vietnamese diacritics, and emoji
 
-### 5.1. Escape JSON khác với encode UTF-8
+### 5.1. JSON escaping differs from UTF-8 encoding
 
-Hai tài liệu sau cho cùng giá trị `name` sau khi parse:
+The following two documents yield the same `name` value after parsing:
 
 ```json
 {"name":"Hồng"}
@@ -164,55 +164,55 @@ Hai tài liệu sau cho cùng giá trị `name` sau khi parse:
 {"name":"H\u1ed3ng"}
 ```
 
-`\u1ed3` là cách viết escape trong cú pháp JSON. Những byte của dấu `\`, chữ `u` và bốn chữ số hex vẫn được truyền bằng UTF-8. Đây không phải một charset khác.
+`\u1ed3` is an escape sequence in JSON syntax. The bytes for `\`, `u`, and the four hex digits are still transmitted as UTF-8. This is not a different charset.
 
-Không cần biến toàn bộ tiếng Việt thành escape để gửi JSON an toàn. Ngược lại, không được tự gọi một hàm “unescape Unicode” sau khi parser đã xử lý escape, vì có thể biến văn bản người dùng muốn giữ nguyên thành nội dung khác.
+It is unnecessary to escape all Vietnamese characters to send JSON safely. Conversely, never run an extra "Unicode unescape" step after the parser has already processed escapes, as that could alter text the user intended to keep literal.
 
-### 5.2. Các ký tự phải escape bên trong string
+### 5.2. Characters that must be escaped inside strings
 
-Dấu ngoặc kép, dấu gạch chéo ngược và ký tự điều khiển U+0000–U+001F phải được escape. Một số cách viết thường gặp:
+Double quotes, backslashes, and control characters U+0000–U+001F must be escaped. Common escapes:
 
-| Muốn chứa trong giá trị | Cách viết trong JSON |
+| Desired in value | Written in JSON |
 | --- | --- |
-| Dấu `"` | `\"` |
-| Dấu `\` | `\\` |
-| Xuống dòng | `\n` |
+| Character `"` | `\"` |
+| Character `\` | `\\` |
+| Newline | `\n` |
 | Tab | `\t` |
 | Carriage return | `\r` |
 
-Ví dụ JSON hợp lệ:
+Valid JSON example:
 
 ```json
 {
-  "message": "Anh ấy nói: \"Xin chào\"",
+  "message": "He said: \"Hello\"",
   "path": "C:\\reports\\thang-11",
-  "note": "Dòng thứ nhất\nDòng thứ hai"
+  "note": "First line\nSecond line"
 }
 ```
 
-Trong ví dụ, `\n` gồm hai ký tự ở văn bản JSON; sau parse nó trở thành một ký tự xuống dòng trong giá trị. Chèn trực tiếp một LF vào giữa dấu ngoặc kép sẽ làm JSON không hợp lệ.
+In the example, `\n` consists of two characters in JSON text; after parsing it becomes a single newline character in the value. Placing a literal LF inside quotes makes the JSON invalid.
 
-Serializer cần thực hiện escaping. Không nối dữ liệu người dùng vào JSON bằng chuỗi vì dấu nháy, dấu gạch chéo hoặc newline trong tên có thể phá cấu trúc.
+A serializer must perform escaping. Never construct JSON by concatenating user input as strings, because quotes, backslashes, or newlines in a name can break the structure.
 
-### 5.3. Emoji và surrogate pair
+### 5.3. Emoji and surrogate pairs
 
-Emoji `😀` có thể xuất trực tiếp trong JSON UTF-8 hoặc dưới dạng escape:
+The emoji `😀` can be emitted directly in UTF-8 JSON or escaped:
 
 ```json
 {"reaction":"\uD83D\uDE00"}
 ```
 
-Đây là một cặp surrogate UTF-16 biểu diễn code point U+1F600. Một escape surrogate đứng lẻ như `"\uD83D"` không phải dữ liệu Unicode có thể trao đổi đáng tin cậy.
+This is a UTF-16 surrogate pair representing code point U+1F600. An unpaired surrogate escape such as `"\uD83D"` is not reliably interchangeable Unicode data.
 
-Hợp đồng của bài từ chối surrogate đứng lẻ, dù một parser có thể chấp nhận văn bản đó về mặt cú pháp. Giải mã UTF-8 nghiêm ngặt chưa kiểm tra được trường hợp này: chuỗi escape chỉ chứa byte ASCII, và lỗi chỉ xuất hiện khi diễn giải giá trị string.
+This lesson's contract rejects lone surrogates, even if a parser accepts such text syntactically. Strict UTF-8 decoding alone does not catch this case: the escape sequence contains only ASCII bytes, and the error surfaces only when interpreting the string value.
 
-Không cắt chuỗi tùy ý theo byte hoặc theo một `char` Java; có thể làm hỏng một ký tự nhiều byte hoặc một cặp surrogate.
+Do not truncate strings arbitrarily by byte count or by a single Java `char`; doing so can split a multi-byte character or a surrogate pair.
 
-## 6. Chọn chính sách JSON để các bên hiểu cùng một dữ liệu
+## 6. Choosing JSON policies so all parties interpret the same data
 
-### 6.1. Từ chối khóa trùng ngay khi parse
+### 6.1. Reject duplicate keys at parse time
 
-Body sau gây mơ hồ:
+The following body is ambiguous:
 
 ```json
 {
@@ -221,9 +221,9 @@ Body sau gây mơ hồ:
 }
 ```
 
-Nếu gateway nhìn thấy giá trị đầu và ứng dụng giữ giá trị cuối, cùng một body có thể được hiểu khác nhau tại hai lớp bảo vệ.
+If a gateway inspects the first value while the application keeps the last value, the same body can be interpreted differently by two security layers.
 
-API ví dụ chọn **từ chối khóa trùng trong cùng object**, kể cả khi một tên dùng escape:
+The example API chooses to **reject duplicate keys within the same object**, even when one name uses escaping:
 
 ```json
 {
@@ -232,28 +232,28 @@ API ví dụ chọn **từ chối khóa trùng trong cùng object**, kể cả k
 }
 ```
 
-Sau giải mã escape, cả hai tên đều là `role`. Phát hiện phải diễn ra ở parser; khi đã chuyển thành một `Map` thông thường và mất một giá trị, kiểm tra DTO có thể quá muộn.
+After unescaping, both names are `role`. Detection must occur in the parser; once converted to an ordinary `Map` where one value is overwritten, DTO validation is too late.
 
-I-JSON đặt thêm các ràng buộc để tăng tính tương tác, gồm tên thuộc tính không trùng và hạn chế một số giá trị Unicode hoặc số. Hợp đồng ở đây chọn một số chính sách tương tự, không tự tuyên bố đã tuân thủ toàn bộ I-JSON. Xem [RFC 7493, mục 2](https://www.rfc-editor.org/rfc/rfc7493.html#section-2).
+I-JSON imposes additional constraints for interoperability, including unique member names and restrictions on certain Unicode and numeric values. The contract here adopts some similar policies without claiming full I-JSON compliance. See [RFC 7493, Section 2](https://www.rfc-editor.org/rfc/rfc7493.html#section-2).
 
-### 6.2. Phân biệt thiếu trường, null và chuỗi rỗng
+### 6.2. Distinguish missing field, null, and empty string
 
-| Request | Thông tin thực tế | Chính sách ví dụ với bio |
+| Request | Actual information | Example policy for `bio` |
 | --- | --- | --- |
-| `{}` | Không có thuộc tính `bio` | Với PATCH đã định nghĩa riêng: giữ giá trị hiện tại |
-| `{"bio":null}` | Có thuộc tính, giá trị null | Với PATCH đó: xóa giá trị |
-| `{"bio":""}` | Có thuộc tính, string dài 0 | Lưu string rỗng nếu được phép |
-| `{"bio":" "}` | String chứa một space | Áp dụng quy tắc trim/validation đã công bố |
+| `{}` | Property `bio` absent | For a separately defined PATCH: keep current value |
+| `{"bio":null}` | Property present, value null | For that PATCH: clear the value |
+| `{"bio":""}` | Property present, 0-length string | Store empty string if permitted |
+| `{"bio":" "}` | String containing one space | Apply published trim/validation rules |
 
-Bảng minh họa một hợp đồng PATCH cụ thể. JSON thường không tự tạo ra các ngữ nghĩa “giữ nguyên” hoặc “xóa”. Nếu dùng JSON Merge Patch thì phải theo đúng media type và ngữ nghĩa của định dạng đó.
+The table illustrates a specific PATCH contract. Plain JSON does not inherently create "keep" or "clear" semantics. If using JSON Merge Patch, follow that format's exact media type and semantics.
 
-Đối với `PUT /customers/{id}/profile` ở đầu bài, API yêu cầu cả `displayName` và `bio`; `bio` được phép null. Bỏ `bio` là thiếu dữ liệu của phép thay thế, không tự hiểu thành giữ nguyên.
+For `PUT /customers/{id}/profile` at the start of the lesson, the API requires both `displayName` and `bio`; `bio` may be null. Omitting `bio` is missing data in a replacement operation, not implicitly "keep unchanged."
 
-Một DTO chỉ dùng trường tham chiếu có thể ánh xạ cả trường bị thiếu lẫn null thành `null`. Nếu cần phân biệt, phải theo dõi sự hiện diện của trường, dùng mô hình đầu vào phù hợp hoặc đọc cây JSON trước khi map.
+A DTO using only reference fields may bind both an omitted field and `null` to `null`. When distinguishing them is required, track field presence, use an appropriate input model, or read a JSON tree before mapping.
 
-### 6.3. Không làm tròn định danh và tiền
+### 6.3. Do not round identifiers and money
 
-Client JavaScript dùng kiểu số phổ biến không thể giữ chính xác mọi số nguyên lớn. API ví dụ chọn:
+JavaScript clients using standard `Number` cannot represent every large integer accurately. The example API chooses:
 
 ```json
 {
@@ -264,28 +264,28 @@ Client JavaScript dùng kiểu số phổ biến không thể giữ chính xác 
 }
 ```
 
-`id` là string vì là định danh, không phải đại lượng để cộng trừ. `amount` là string thập phân theo hợp đồng ví dụ, còn `quantity` là integer có giới hạn nhỏ.
+`id` is a string because it is an identifier, not a quantity for arithmetic. `amount` is a decimal string under the example contract, while `quantity` is an integer with small bounds.
 
-Với kiểu số IEEE 754 binary64, miền số nguyên an toàn thường dùng là từ `-9007199254740991` đến `9007199254740991`. Nếu hợp đồng chọn decimal string, phải quy định dấu thập phân, số chữ số và cấm định dạng phụ thuộc locale như `"125.000,50"`.
+With IEEE 754 binary64 numbers, the common safe integer range is `-9007199254740991` to `9007199254740991`. If a contract chooses decimal strings, specify the decimal point character, digit counts, and forbid locale-dependent formats like `"125.000,50"`.
 
-Phía Java có thể chuyển decimal string thành `BigDecimal` sau khi kiểm tra định dạng. Không chuyển qua `double` rồi mới tạo `BigDecimal` vì giá trị có thể đã bị xấp xỉ.
+On the Java side, convert the decimal string to `BigDecimal` after format validation. Do not convert via `double` before creating `BigDecimal`, as the value may already be approximated.
 
-### 6.4. Trường lạ và coercion cần có quyết định rõ
+### 6.4. Unknown fields and coercion require explicit decisions
 
-API ví dụ yêu cầu `displayName` là string, không tự đổi `123` thành `"123"`. Đầu vào cập nhật hồ sơ cũng từ chối trường không công bố để phát hiện lỗi như `displayNmae`.
+The example API requires `displayName` to be a string and does not coerce `123` to `"123"`. Profile update input also rejects unpublished fields to catch typos like `displayNmae`.
 
-Đây là lựa chọn thiết kế. API khác có thể bỏ qua trường lạ để hỗ trợ tiến hóa hợp đồng. Cần quyết định riêng cho request và response, cấu hình mapper tương ứng và kiểm tra tác động đến client cũ. Không coi hành vi mặc định của thư viện là hợp đồng công khai.
+This is a design choice. Another API may ignore unknown fields to support contract evolution. Decide separately for requests and responses, configure the mapper accordingly, and test impact on older clients. Do not treat a library's default behavior as the public contract.
 
-## 7. Unicode normalization không phải sửa encoding
+## 7. Unicode normalization is not encoding repair
 
-Hai string sau có thể hiển thị cùng chữ `é` nhưng khác chuỗi code point:
+The following two strings can display the same letter `é` yet have different code point sequences:
 
-- `"\u00E9"`: một code point có sẵn dấu.
-- `"e\u0301"`: chữ `e` và dấu sắc kết hợp.
+- `"\u00E9"`: a single precomposed code point.
+- `"e\u0301"`: letter `e` followed by a combining acute accent.
 
-NFC có thể đưa các chuỗi tương đương chuẩn tắc về cùng dạng. Normalization không tự diễn ra chỉ vì JSON được mã hóa UTF-8. Xem [Unicode UAX #15](https://www.unicode.org/reports/tr15/).
+NFC can bring canonically equivalent sequences into the same form. Normalization does not happen automatically just because JSON is UTF-8 encoded. See [Unicode UAX #15](https://www.unicode.org/reports/tr15/).
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.text.Normalizer;
@@ -298,27 +298,27 @@ boolean sameAfter = Normalizer.normalize(composed, Normalizer.Form.NFC)
         .equals(Normalizer.normalize(decomposed, Normalizer.Form.NFC)); // true
 ```
 
-Nếu API chọn NFC cho tên hiển thị, hợp đồng cần nêu thời điểm chuẩn hóa, cách kiểm tra độ dài và giá trị nào được lưu hoặc trả lại. Không tự áp dụng normalization cho token, chữ ký hoặc dữ liệu nhạy với byte.
+If an API chooses NFC for display names, the contract must specify when normalization happens, how length is checked, and which value is stored or returned. Do not automatically apply normalization to tokens, signatures, or byte-sensitive data.
 
-Normalization cũng không phải bỏ dấu, đổi chữ hoa thành chữ thường hay làm cho mọi ký tự nhìn giống nhau trở thành cùng một ký tự. Các yêu cầu tìm kiếm và định danh cần quy tắc riêng.
+Normalization is also not accent stripping, case folding, or making visually similar characters identical. Search and identifier requirements need separate rules.
 
-## 8. Áp dụng trong Java
+## 8. Applying in Java
 
-### 8.1. Đếm code unit, code point và byte riêng biệt
+### 8.1. Count code units, code points, and bytes separately
 
 ```java
 import java.nio.charset.StandardCharsets;
 
 String text = "A😀";
 
-int javaLength = text.length();                    // 3 code unit UTF-16
-int codePoints = text.codePointCount(0, text.length()); // 2 code point
-int utf8Bytes = text.getBytes(StandardCharsets.UTF_8).length; // 5 byte
+int javaLength = text.length();                    // 3 UTF-16 code units
+int codePoints = text.codePointCount(0, text.length()); // 2 code points
+int utf8Bytes = text.getBytes(StandardCharsets.UTF_8).length; // 5 bytes
 ```
 
-`String.length()` đếm code unit UTF-16. `codePointCount` không đếm grapheme cluster; emoji ghép hoặc dấu kết hợp vẫn cần xử lý khác nếu giới hạn dựa trên cách người dùng nhìn thấy. Hợp đồng phải chọn đơn vị thay vì gọi chung là “độ dài chuỗi”. Xem [Java String API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html).
+`String.length()` counts UTF-16 code units. `codePointCount` does not count grapheme clusters; compound emoji or combining marks still need separate handling if limits are based on user-perceived characters. The contract must name the unit rather than saying "string length" generically. See [Java String API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html).
 
-### 8.2. Chỉ rõ charset tại biên byte
+### 8.2. Specify charset at byte boundaries
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -327,13 +327,13 @@ byte[] outbound = jsonText.getBytes(StandardCharsets.UTF_8);
 String inbound = new String(outbound, StandardCharsets.UTF_8);
 ```
 
-Không dựa vào `getBytes()` hoặc `new String(byte[])` khi cần hợp đồng encoding rõ ràng. Charset mặc định của runtime không thay thế được thỏa thuận giữa các hệ thống.
+Do not rely on `getBytes()` or `new String(byte[])` when an explicit encoding contract is needed. The runtime default charset does not substitute for agreement between systems.
 
-Cách tạo `String` ở trên thuận tiện cho round trip với byte hợp lệ do chính mình sinh ra. Với request không đáng tin cậy, cần xem chính sách xử lý byte lỗi của API đang dùng; không mặc định rằng mọi phép giải mã đều từ chối lỗi.
+Creating a `String` as above works conveniently for round-trips on valid bytes you generated yourself. For untrusted requests, check the error-handling policy of the API you call; do not assume every decoding method rejects malformed bytes.
 
-### 8.3. Giải mã UTF-8 nghiêm ngặt khi tự đọc body
+### 8.3. Strict UTF-8 decoding when reading bodies manually
 
-Ví dụ dưới là tiện ích độc lập, minh họa việc báo lỗi thay cho thay thế byte hỏng:
+The example below is a standalone utility illustrating reporting errors instead of replacing corrupted bytes:
 
 ```java
 import java.nio.ByteBuffer;
@@ -356,22 +356,22 @@ public final class StrictUtf8 {
 }
 ```
 
-Ví dụ hai byte `C3 28` không tạo thành UTF-8 hợp lệ:
+For example, the two bytes `C3 28` do not form valid UTF-8:
 
 ```java
 byte[] invalid = {(byte) 0xC3, (byte) 0x28};
-String text = StrictUtf8.decode(invalid); // ném CharacterCodingException
+String text = StrictUtf8.decode(invalid); // throws CharacterCodingException
 ```
 
-Tạo decoder riêng cho mỗi lần gọi như ví dụ tránh chia sẻ một decoder có trạng thái giữa nhiều thread. Hành vi báo lỗi và giới hạn dùng đồng thời được mô tả trong [Java CharsetDecoder API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/charset/CharsetDecoder.html).
+Creating a dedicated decoder per call as shown avoids sharing a stateful decoder across threads. Error-reporting behavior and concurrency constraints are described in [Java CharsetDecoder API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/charset/CharsetDecoder.html).
 
-Tiện ích này chỉ giải mã byte. Nó chưa parse JSON, chưa phát hiện khóa trùng, chưa kiểm tra surrogate escape, chưa thực thi schema và chưa đặt giới hạn dung lượng. Nếu đọc body theo stream, cần giữ trạng thái decoder qua các chunk vì một ký tự có thể nằm giữa hai chunk.
+This utility only decodes bytes. It does not parse JSON, detect duplicate keys, check surrogate escapes, enforce schemas, or apply size limits. When reading a body as a stream, preserve decoder state across chunks because a character can span two chunks.
 
-## 9. Áp dụng trong Spring MVC
+## 9. Applying in Spring MVC
 
-### 9.1. Để message converter xử lý DTO
+### 9.1. Let message converters handle DTOs
 
-Controller tối giản sau minh họa biên request/response; chưa triển khai lưu trữ, xác thực và validation theo hợp đồng:
+The minimal controller below illustrates the request/response boundary; it does not implement persistence, authentication, and contract validation:
 
 ```java
 import org.springframework.http.MediaType;
@@ -400,65 +400,65 @@ public class ProfileController {
 }
 ```
 
-`@RequestBody` dùng `HttpMessageConverter` để đọc và deserialize body. `@RestController` cho phép serialize giá trị trả về qua cơ chế response body. Xem tài liệu [Spring về @RequestBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html) và [@ResponseBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responsebody.html).
+`@RequestBody` uses `HttpMessageConverter` to read and deserialize the body. `@RestController` enables serializing the return value via the response body mechanism. See [Spring documentation on @RequestBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/requestbody.html) and [@ResponseBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responsebody.html).
 
-Trong ứng dụng đã cấu hình JSON converter phù hợp, nên nhận DTO và trả DTO. Không tạo JSON response bằng phép nối chuỗi. Một filter chỉ đổi header hoặc thiết lập encoding không sửa được giá trị đã bị đọc sai trước đó.
+In an application with a properly configured JSON converter, accept DTOs and return DTOs. Do not build JSON responses by string concatenation. A filter that merely alters headers or sets an encoding cannot repair values already misread earlier.
 
-### 9.2. Những phần cần bổ sung để thực hiện hợp đồng
+### 9.2. Additions needed to fulfill the contract
 
-Controller trên chưa tự bảo đảm toàn bộ chính sách của bài. Khi triển khai thực tế, cần nối các yêu cầu sau với đúng lớp xử lý:
+The controller above does not enforce the lesson's full policy on its own. In a real implementation, wire the following requirements to the appropriate processing layers:
 
-| Yêu cầu | Nơi cần thực hiện |
+| Requirement | Where to enforce |
 | --- | --- |
-| Chỉ nhận body UTF-8, chính sách BOM | Biên đọc body/converter và kiểm thử HTTP |
-| Từ chối khóa trùng | JSON parser trước khi mất thông tin khóa |
-| Không chấp nhận comment, dấu phẩy cuối hoặc nhiều giá trị gốc | Cấu hình parser và kiểm tra đã tiêu thụ toàn bộ tài liệu |
-| Từ chối surrogate escape đứng lẻ | Kiểm tra giá trị string sau parse khi parser chưa bảo đảm |
-| Từ chối trường lạ, sai kiểu hoặc coercion ngoài hợp đồng | Cấu hình mapping và kiểm tra schema |
-| Phân biệt thiếu bio với bio null | Mô hình đầu vào theo dõi sự hiện diện của trường |
-| Kiểm tra displayName, quyền cập nhật resource | Validation và lớp dịch vụ/phân quyền |
-| Giới hạn body, độ sâu JSON, độ dài string | Gateway, server và parser theo từng loại giới hạn |
+| Accept only UTF-8 bodies, BOM policy | Body reader / converter boundary and HTTP tests |
+| Reject duplicate keys | JSON parser before key information is lost |
+| Reject comments, trailing commas, or multiple root values | Parser configuration and verifying the entire document was consumed |
+| Reject lone surrogate escapes | String value check post-parse when parser does not enforce it |
+| Reject unknown fields, wrong types, or out-of-contract coercion | Mapping configuration and schema validation |
+| Distinguish omitted `bio` from null `bio` | Input model tracking field presence |
+| Validate `displayName`, permission to update resource | Validation and service/authorization layer |
+| Limit body size, JSON depth, string length | Gateway, server, and parser per limit type |
 
-Tên option và hành vi mặc định có thể khác giữa phiên bản Jackson/Spring. Cần kiểm tra phiên bản được dự án sử dụng và cấu hình converter thực sự nhận request; không chỉ tạo một mapper phụ rồi giả định endpoint sẽ dùng nó.
+Option names and default behaviors can vary across Jackson/Spring versions. Check the exact versions used by the project and configure the converter actually handling requests; do not merely instantiate a secondary mapper and assume the endpoint uses it.
 
-Nếu filter cần đọc body để kiểm tra hoặc ghi log, phải có cơ chế cung cấp lại body cho bước sau. Đọc stream rồi bỏ đi có thể khiến controller nhận body rỗng. Không ghi toàn bộ hồ sơ hoặc token vào log để dò encoding.
+If a filter needs to read the body for inspection or logging, it must replay the body for downstream steps. Consuming the stream and discarding it can leave the controller with an empty body. Never log full profiles or tokens when debugging encoding.
 
-## 10. Hợp đồng và lỗi cho endpoint ví dụ
+## 10. Contract and errors for the example endpoint
 
-### 10.1. Bộ quy tắc được công bố
+### 10.1. Published rule set
 
-Với `PUT /customers/{id}/profile`, giả sử API thống nhất:
+For `PUT /customers/{id}/profile`, suppose the API agrees on:
 
-| Thành phần | Quy tắc |
+| Component | Rule |
 | --- | --- |
-| Media type | Request và response thành công dùng `application/json` |
-| Encoding | UTF-8 không BOM |
-| Giá trị gốc | Một object duy nhất; không có tài liệu thứ hai phía sau |
-| Thuộc tính | Chỉ có `displayName` và `bio`; không có khóa trùng |
-| displayName | Bắt buộc, string không null, không chỉ chứa whitespace |
-| bio | Bắt buộc hiện diện; string hoặc null |
-| Độ dài | displayName tối đa 100 code point; bio tối đa 1.000 code point |
-| Dung lượng | Body sau giải nén tối đa 16 KiB |
-| Unicode | Từ chối surrogate đứng lẻ; không âm thầm thay thế dữ liệu lỗi |
-| Normalization | Không tự chuẩn hóa trong ví dụ này; giữ chuỗi hợp lệ nhận được |
+| Media type | Request and success response use `application/json` |
+| Encoding | UTF-8 without BOM |
+| Root value | Single object; no trailing second document |
+| Properties | Only `displayName` and `bio`; no duplicate keys |
+| `displayName` | Required, non-null string, not whitespace-only |
+| `bio` | Presence required; string or null |
+| Length | `displayName` max 100 code points; `bio` max 1,000 code points |
+| Payload size | Body after decompression max 16 KiB |
+| Unicode | Reject lone surrogates; do not silently replace invalid data |
+| Normalization | No automatic normalization in this example; preserve valid received strings |
 
-Các ngưỡng 100, 1.000 và 16 KiB là lựa chọn minh họa, không phải giới hạn của JSON hoặc HTTP. Nếu thêm NFC sau này, cần đánh giá tác động đến dữ liệu cũ và cách đo độ dài.
+The thresholds 100, 1,000, and 16 KiB are illustrative choices, not limits of JSON or HTTP. If NFC is added later, assess its impact on existing data and length measurement.
 
-OpenAPI có thể mô tả media type, trường required, kiểu dữ liệu và giới hạn. Những chính sách như BOM, khóa trùng, đơn vị đo độ dài và xử lý byte lỗi cần được giải thích rõ và kiểm chứng ở runtime. Có tài liệu OpenAPI không tự khiến parser thực thi các chính sách đó.
+OpenAPI can describe media types, required fields, data types, and bounds. Policies such as BOM handling, duplicate keys, length units, and invalid byte handling must be documented explicitly and verified at runtime. Having an OpenAPI document does not make a parser enforce those policies automatically.
 
-### 10.2. Phân loại lỗi có ích cho client
+### 10.2. Useful error classification for clients
 
-| Tình huống | Mã trạng thái được chọn trong ví dụ | Ý nghĩa |
+| Situation | Status code chosen in example | Meaning |
 | --- | --- | --- |
-| Byte UTF-8 hỏng, BOM bị cấm hoặc JSON sai cú pháp | `400 Bad Request` | Không đọc được tài liệu theo hợp đồng |
-| JSON hợp lệ nhưng sai kiểu, thiếu trường hoặc vi phạm độ dài | `400 Bad Request` | Request không đáp ứng quy tắc đầu vào |
-| Request dùng media type không được hỗ trợ | `415 Unsupported Media Type` | Không có biểu diễn đầu vào phù hợp |
-| Body vượt giới hạn | `413 Content Too Large` | Dữ liệu quá lớn |
-| Không tạo được response theo Accept | `406 Not Acceptable` | Không có biểu diễn đầu ra phù hợp |
+| Corrupted UTF-8 bytes, forbidden BOM, or invalid JSON syntax | `400 Bad Request` | Document cannot be read per contract |
+| Valid JSON but wrong type, missing field, or length violation | `400 Bad Request` | Request fails input rules |
+| Request uses an unsupported media type | `415 Unsupported Media Type` | No matching input representation |
+| Body exceeds size limit | `413 Content Too Large` | Payload too large |
+| Cannot produce a response matching `Accept` | `406 Not Acceptable` | No matching output representation |
 
-Đây là chính sách lỗi của API ví dụ. Nếu hệ thống chọn `422 Unprocessable Content` cho một nhóm lỗi validation, phải mô tả và triển khai nhất quán.
+This is the example API's error policy. If a system selects `422 Unprocessable Content` for a subset of validation errors, document and implement it consistently.
 
-Một error body JSON tùy biến có thể là:
+A custom JSON error body might be:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -466,62 +466,62 @@ Content-Type: application/json
 
 {
   "code": "INVALID_JSON",
-  "message": "Nội dung yêu cầu không hợp lệ.",
+  "message": "Request body is invalid.",
   "requestId": "req-7f32"
 }
 ```
 
-Thông báo cho client nên ổn định, còn log nội bộ có thể ghi loại lỗi và vị trí byte khi có thể xác định. Không trả stack trace, đường dẫn máy chủ hoặc chép lại toàn bộ body lỗi. Nếu dùng một định dạng lỗi chuẩn khác, phải chọn media type và schema tương ứng với định dạng đó.
+Client-facing messages should be stable, while internal logs can record error category and byte offset when determinable. Do not return stack traces, server paths, or echo back the entire malformed body. If using a standard error format, choose its corresponding media type and schema.
 
-## 11. Các tình huống kiểm thử nên có
+## 11. Recommended test scenarios
 
-Kiểm thử phải đi qua đường HTTP thực tế của ứng dụng khi cần xác minh converter, filter hoặc gateway. Chỉ serialize một object trong unit test không xác nhận được encoding của endpoint.
+Tests must traverse the application's actual HTTP path when verifying converters, filters, or gateways. Serializing an object in a unit test alone does not verify the endpoint's encoding.
 
-| Đầu vào/tình huống | Kết quả mong đợi theo hợp đồng ví dụ |
+| Input / scenario | Expected outcome per example contract |
 | --- | --- |
-| Tên `Nguyễn Thị Hồng` và emoji `😀` | Giá trị trả về và lưu trữ giữ nguyên code point |
-| `"Hồng"` và `"H\u1ed3ng"` | Cùng giá trị sau parse |
-| Dấu `"`, `\` và newline đã escape | Đọc đúng, serialize lại thành JSON hợp lệ |
-| Byte `C3 28` | `400`, không lưu chuỗi đã bị thay bằng ký tự khác |
-| Ký tự UTF-8 bị cắt ở cuối body | `400`, không chấp nhận phần dữ liệu còn lại |
-| UTF-8 BOM đầu body | `400` theo chính sách đã chọn |
-| Một khóa trùng, kể cả dạng escape tương đương | `400` |
-| Escape surrogate đứng lẻ | `400` |
-| Comment, nháy đơn, dấu phẩy cuối | `400` |
-| `{} {}` | `400`; không chỉ đọc object đầu rồi bỏ qua phần sau |
-| `displayName` là số hoặc object | `400`, không coercion ngoài hợp đồng |
-| Thiếu bio và bio null | Thiếu bị từ chối; null được chấp nhận |
-| Tên vượt 100 code point hoặc body quá 16 KiB | Lỗi tương ứng với giới hạn bị vi phạm |
-| Media type đầu vào không được hỗ trợ | `415` |
-| Một chuỗi ghép dấu và chuỗi dựng sẵn tương đương | Giữ nguyên từng chuỗi theo chính sách không normalization |
+| Name `Nguyễn Thị Hồng` and emoji `😀` | Returned and stored values preserve exact code points |
+| `"Hồng"` and `"H\u1ed3ng"` | Identical value after parsing |
+| Escaped `"`, `\`, and newlines | Parsed accurately, re-serialized into valid JSON |
+| Bytes `C3 28` | `400`; string with replacement character is not stored |
+| Truncated UTF-8 character at end of body | `400`; partial data is not accepted |
+| UTF-8 BOM at start of body | `400` per chosen policy |
+| Duplicate key, including escaped equivalent | `400` |
+| Lone surrogate escape | `400` |
+| Comments, single quotes, trailing commas | `400` |
+| `{} {}` | `400`; do not parse only the first object and ignore the rest |
+| `displayName` as number or object | `400`; no out-of-contract coercion |
+| Missing `bio` vs `bio: null` | Missing rejected; null accepted |
+| Name over 100 code points or body over 16 KiB | Error matching the violated limit |
+| Unsupported input media type | `415` |
+| Decomposed string and equivalent precomposed string | Each preserved intact under no-normalization policy |
 
-Bổ sung kiểm tra dữ liệu sau khi đọc lại từ nơi lưu trữ; database, driver hoặc hàng đợi cũng có thể là điểm làm hỏng Unicode.
+Include checks on data read back from storage; databases, drivers, or queues can also corrupt Unicode.
 
-Khi tự tạo byte request trong Java, dùng `StandardCharsets.UTF_8`. Để kiểm tra byte lỗi, gửi trực tiếp `byte[]` đã chuẩn bị thay vì đi qua một string có thể tự sửa hoặc thay thế byte trước khi request rời client.
+When constructing request bytes manually in Java, use `StandardCharsets.UTF_8`. To test invalid bytes, send the prepared `byte[]` directly rather than going through a string that might alter or replace bytes before the request leaves the client.
 
-Không so sánh toàn bộ văn bản JSON để kiểm tra hai object tương đương khi thứ tự khóa hoặc kiểu escape không thuộc hợp đồng. Hãy parse rồi so sánh giá trị; riêng kiểm tra encoding, BOM hoặc chữ ký theo byte cần đánh giá byte thực tế.
+Do not compare raw JSON text to check whether two objects are equivalent when key order or escaping style is not part of the contract. Parse and compare values instead; for encoding, BOM, or byte-level signature tests, inspect the actual bytes.
 
-## 12. Chẩn đoán lỗi và ảnh hưởng đến REST API
+## 12. Diagnosing issues and impact on REST APIs
 
-### 12.1. Khi tiếng Việt hiển thị sai
+### 12.1. When Vietnamese text displays incorrectly
 
-Nếu `é` biến thành `Ã©`, một giả thuyết phổ biến là byte UTF-8 đã bị giải mã bằng một bảng mã khác rồi encode lại. Đây là dấu hiệu điều tra, không phải bằng chứng duy nhất.
+If `é` turns into `Ã©`, a common hypothesis is that UTF-8 bytes were decoded using another encoding and then re-encoded. This is an investigative clue, not the sole proof.
 
-Quy trình tìm điểm lỗi:
+Steps to pinpoint the fault:
 
-1. Xác định nội dung nguồn bằng code point hoặc giá trị đã biết.
-2. Quan sát byte ở biên gửi và biên nhận bằng dữ liệu kiểm thử không nhạy cảm.
-3. Kiểm tra header và converter thực sự được dùng.
-4. So sánh giá trị ngay sau parse, trước lưu trữ và sau khi đọc lại.
-5. Xác định bước đầu tiên làm thay đổi giá trị; sửa tại bước đó.
+1. Determine the source content by code points or known values.
+2. Inspect bytes at the sending and receiving boundaries using non-sensitive test data.
+3. Check headers and the converter actually invoked.
+4. Compare values immediately after parsing, before storage, and after reading back.
+5. Identify the first step that alters the value; fix it at that step.
 
-Nếu gặp `�`, có thể một decoder trước đó đã thay thế byte không hợp lệ bằng U+FFFD. Tuy nhiên, U+FFFD cũng có thể được người dùng gửi hợp lệ; không được coi sự xuất hiện của nó là bằng chứng chắc chắn body hiện tại sai UTF-8.
+If `�` appears, a prior decoder may have replaced invalid bytes with U+FFFD. However, U+FFFD can also be legitimately sent by a user; its presence alone is not proof that the current body has invalid UTF-8.
 
-Không áp dụng đại trà phép đổi qua ISO-8859-1 rồi về UTF-8 để “sửa tiếng Việt”. Cách đó có thể phá dữ liệu vốn đã đúng và không khôi phục được thông tin đã bị mất. Sửa cấu hình encoding không tự sửa các bản ghi cũ.
+Never apply a blanket ISO-8859-1 to UTF-8 conversion to "fix Vietnamese text." That can corrupt already valid data and cannot recover information that was lost. Fixing encoding configuration also does not automatically repair old records.
 
-### 12.2. Cache, chữ ký và idempotency
+### 12.2. Caching, signatures, and idempotency
 
-Hai body có thể cho cùng một object sau parse nhưng khác byte do khoảng trắng, thứ tự khóa hoặc cách escape. Ví dụ:
+Two bodies can produce the same object after parsing yet differ in bytes due to whitespace, key order, or escaping. For example:
 
 ```json
 {"name":"Hồng","active":true}
@@ -531,12 +531,12 @@ Hai body có thể cho cùng một object sau parse nhưng khác byte do khoản
 {"active": true, "name": "H\u1ed3ng"}
 ```
 
-Vì vậy, cache hoặc cơ chế đối chiếu yêu cầu idempotent cần định nghĩa đang so sánh byte nguyên bản hay dữ liệu theo một mô hình đã chuẩn hóa. Không dùng phép hash body tùy ý rồi coi đó là tương đương nghiệp vụ.
+Therefore, caches or idempotent request-matching mechanisms must define whether they compare raw bytes or data under a canonical model. Do not hash an arbitrary body and assume it represents business equivalence.
 
-Nếu chữ ký bao phủ byte HTTP body, bên xác minh phải dùng đúng những byte được quy định. Parse rồi serialize lại có thể làm chữ ký không còn khớp. Nếu cần ký một dạng JSON chuẩn hóa, phải chọn một thuật toán được xác định đầy đủ; chỉ “sắp xếp khóa” là chưa đủ để xử lý số, escape và Unicode.
+If a signature covers HTTP body bytes, the verifier must use the exact specified bytes. Parsing and re-serializing can cause the signature to no longer match. If signing a canonicalized JSON form, choose a fully specified algorithm; merely "sorting keys" is not enough to handle numbers, escaping, and Unicode.
 
-### 12.3. Những quyết định cần mang sang thiết kế API
+### 12.3. Decisions to bring into API design
 
-Trước khi công bố endpoint, người thiết kế cần chốt được cách gửi UTF-8, chính sách BOM, quy tắc parse nghiêm ngặt, kiểu dữ liệu của từng trường và cách báo lỗi. Sau đó dùng dữ liệu tiếng Việt, dấu kết hợp và emoji để kiểm tra đường đi thực tế.
+Before publishing an endpoint, designers must lock down UTF-8 usage, BOM policy, strict parsing rules, per-field data types, and error reporting. Then test the real path using Vietnamese text, combining marks, and emoji.
 
-Một hợp đồng rõ ràng kết nối biểu diễn dữ liệu với resource, phương thức HTTP, mã trạng thái, tài liệu OpenAPI và kiểm thử. Đó là cơ sở để Java/Spring và các client dùng công nghệ khác trao đổi cùng một dữ liệu mà không phụ thuộc vào charset mặc định hoặc hành vi ngầm của parser.
+A clear contract connects data representation with resources, HTTP methods, status codes, OpenAPI documentation, and testing. That is the basis for Java/Spring and clients in other technologies to exchange the same data without depending on default charsets or implicit parser behaviors.

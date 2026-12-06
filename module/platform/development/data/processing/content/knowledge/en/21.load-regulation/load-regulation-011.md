@@ -1,123 +1,123 @@
-# Quan sát độ dài hàng đợi và thời gian chờ thực tế
+# Observing Queue Depth and Actual Wait Times
 
-> **Chương:** Điều tiết tải  
+> **Chapter:** Load Regulation  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Đo đúng số bản ghi đang chờ và thời gian thực sự bị giữ ở mỗi giai đoạn của pipeline; dùng kết quả đo để phân biệt tắc nghẽn, backpressure, thiếu tài nguyên và lỗi nghiệp vụ trước khi thay đổi khả năng xử lý.
+> **Focus:** Accurately measure pending record counts and real waiting durations at every pipeline stage; use measurements to distinguish congestion, backpressure, resource exhaustion, and business errors before resizing capacity.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **queue depth**, **in-flight**, **producer admission wait**, **queue wait**, **processing/service time**, **end-to-end latency**, **consumer lag** và **event-time lag**.
-2. Đặt các mốc đo chính xác ở **trước enqueue, sau enqueue thành công, trước xử lý, sau xử lý và sau sink commit**, không cộng nhầm các khoảng thời gian.
-3. Tính **độ dài hàng đợi trung bình theo thời gian**, tốc độ đến/rời hàng đợi, thời gian chờ trung bình, phân vị p95/p99 và kiểm tra quan hệ của **Little's Law** trong các điều kiện áp dụng.
-4. Giải thích vì sao một mẫu `queue.size()` thấp, một histogram thời gian chờ thấp hoặc CPU còn nhàn rỗi **không đủ** chứng minh pipeline không bị nghẽn.
-5. Thiết kế metric cho **bounded queue, backpressure, rejection, retry, window/state, per-key routing** và hệ thống nhiều worker, có giới hạn số nhãn và quyền truy cập dữ liệu.
-6. Viết ví dụ **Java 17 sử dụng Collections và Stream API** mô phỏng 1/2 worker và một ví dụ đo thời gian thực bằng `System.nanoTime()` với hàng đợi hữu hạn; đối soát lượng dữ liệu đã nhận và hoàn tất.
-7. Thiết kế phương pháp thử tải và quy tắc phản ứng khi **queue length, age hoặc p99 wait** vượt ngưỡng mà không đánh đổi tính đúng dữ liệu.
+1. Distinguish **queue depth**, **in-flight**, **producer admission wait**, **queue wait**, **processing/service time**, **end-to-end latency**, **consumer lag**, and **event-time lag**.
+2. Place measurement timestamps accurately **before enqueue, upon successful enqueue, before processing, after processing, and after sink commit**, without mixing intervals.
+3. Compute **time-weighted mean queue depth**, arrival/departure rates, average wait time, p95/p99 percentiles, and verify **Little's Law** under valid conditions.
+4. Explain why a low `queue.size()` sample, a low wait-time histogram, or idle CPU **does not suffice** to prove a pipeline is uncongested.
+5. Design metrics for **bounded queues, backpressure, rejections, retries, windows/state, per-key routing**, and multi-worker systems with bounded label cardinality and data access controls.
+6. Write **Java 17 examples using Collections and the Stream API** simulating 1/2 workers plus a real-time `System.nanoTime()` instrumentation example with bounded queues; reconcile admitted and completed counts.
+7. Design load-testing methods and reaction rules when **queue length, age, or p99 wait** crosses thresholds without trading off data correctness.
 
-## 1. Vì sao phải quan sát cả độ dài lẫn thời gian chờ?
+## 1. Why Observe Both Queue Depth and Wait Time?
 
-Giả sử hai hệ thống có cùng hàng đợi ở thời điểm quan sát:
+Suppose two systems have identical queue depth at observation time:
 
 ~~~text
-Hệ A: queueDepth = 20, consumer xử lý 5.000 bản ghi/giây
-Hệ B: queueDepth = 20, consumer xử lý    10 bản ghi/giây
+System A: queueDepth = 20, consumer processes 5,000 records/second
+System B: queueDepth = 20, consumer processes    10 records/second
 ~~~
 
-Ở điều kiện đơn giản, 20 bản ghi chờ có thể được giải quyết rất nhanh trong A nhưng kéo dài hàng giây trong B. Một **độ dài tức thời** không trực tiếp cho biết mỗi bản ghi chờ bao lâu.
+Under simple conditions, 20 waiting records drain almost instantly in A yet take seconds in B. An **instantaneous depth** does not directly reveal how long each record waits.
 
-Ngược lại, cùng **thời gian chờ p99 = 2 giây** có thể xuất hiện từ nhiều nguyên nhân:
+Conversely, the same **p99 wait time = 2 seconds** can stem from very different causes:
 
-- Consumer tạm ngừng vì GC hoặc sink chậm.
-- Một khóa nóng khiến chỉ một partition bị dồn hàng.
-- Producer bị chặn **trước khi được enqueue**, nên phép đo queue wait không thấy toàn bộ độ trễ.
-- Các retry hoặc bản ghi quá lớn chiếm một phần khả năng xử lý.
-- Bộ đếm đo sai mốc: lấy thời gian tạo sự kiện ở upstream làm thời điểm vào queue, khiến các bước decode/network bị tính nhầm.
+- Consumers paused due to GC or a slow sink.
+- One hot key caused backlog in a single partition.
+- Producers blocked **before enqueueing**, hiding true delay from queue-wait measurements.
+- Retries or huge records ate up processing capacity.
+- Wrong timer placement: using upstream event creation time as queue entry time, folding decode/network time into queue wait.
 
-Vì thế, điều tiết tải cần **ít nhất hai góc nhìn phối hợp**:
+Load regulation therefore requires **at least two complementary perspectives**:
 
-1. **Bao nhiêu công việc đang chờ và nằm ở đâu?** Queue length, bytes, age, backlog và in-flight.
-2. **Một đơn vị công việc mất bao lâu để đi qua mỗi chặng?** Admission wait, queue wait, service, output commit và end-to-end.
+1. **How much work is waiting and where?** Queue length, bytes, age, backlog, and in-flight counts.
+2. **How long does one unit of work spend in each phase?** Admission wait, queue wait, service, output commit, and end-to-end.
 
-**Chủ đề trọng tâm của bài là tính đúng của phép đo**, không phải chỉ tăng `threadCount` hoặc dung lượng queue để một biểu đồ trông đẹp hơn.
+**This lesson centers on measurement correctness**, not merely raising `threadCount` or queue capacity to make dashboards look pretty.
 
-### 1.1. Vị trí trong DATA_PROCESSING
+### 1.1. Context Within DATA_PROCESSING
 
-Một pipeline có thể gồm:
+A pipeline may include:
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn / broker"] --> Q1["Queue giải mã"]
+    S["Source / broker"] --> Q1["Decode queue"]
     Q1 --> D["Decode, normalize, validate"]
-    D --> Q2["Queue xử lý"]
+    D --> Q2["Processing queue"]
     Q2 --> K["Dedup, filter, keyed state"]
-    K --> Q3["Queue ghi đầu ra"]
+    K --> Q3["Output write queue"]
     Q3 --> O["Group, aggregate, sink"]
     D -->|Invalid| X["Quarantine"]
-    K -->|Replay / outside| Y["Đếm + reason"]
+    K -->|Replay / outside| Y["Count + reason"]
 ~~~
 
-Trong sơ đồ này, **Q1, Q2, Q3 là ba hàng đợi khác nhau**. Một độ trễ quan sát tại Q3 không thể tự giải thích bằng `Q1.size()`. Khi gắn metric, phải ghi **stage** và định nghĩa ranh giới của từng hàng đợi.
+Here **Q1, Q2, and Q3 are three separate queues**. Delay observed at Q3 cannot be explained by `Q1.size()`. Tag every metric with **stage** and define each queue's boundaries.
 
-## 2. Từ một sự kiện đến sáu khoảng thời gian
+## 2. From One Event to Six Time Intervals
 
-Một sự kiện có những thời điểm minh họa:
+Illustrative lifecycle timestamps for an event:
 
 ~~~text
-t0  nguồn tạo event
-t1  producer bắt đầu thử đưa vào queue
-t2  queue CHẤP NHẬN event thành công
-t3  consumer lấy event, bắt đầu làm việc
-t4  consumer xử lý xong logic
-t5  sink xác nhận commit (theo hợp đồng cụ thể)
+t0  source creates event
+t1  producer starts attempting queue admission
+t2  queue ACCEPTS event successfully
+t3  consumer dequeues event, starts work
+t4  consumer finishes logic
+t5  sink confirms commit (per specific contract)
 ~~~
 
-Các khoảng đo:
+Measured intervals:
 
-| Khoảng | Công thức | Diễn giải |
+| Interval | Formula | Interpretation |
 | --- | --- | --- |
-| **Upstream/ingress** | \(t_1-t_0\) | Phát nguồn, mạng, decode trước admission; cần đồng hồ/trace thích hợp |
-| **Producer admission wait** | \(t_2-t_1\) | Thời gian producer chờ vì queue đầy, quota, semaphore, giới hạn tốc độ |
-| **Queue wait** \(W_q\) | \(t_3-t_2\) | Thời gian event **đã vào queue** nhưng chưa được worker bắt đầu xử lý |
-| **Service/processing** \(S\) | \(t_4-t_3\) | Thời gian xử lý của stage; nếu bao gồm block I/O thì cần tách thêm |
-| **Sink completion wait** | \(t_5-t_4\) | Chờ xác nhận ghi đầu ra; nếu worker đã bao gồm sink trong `service`, tránh tính hai lần |
-| **Stage/application latency** | \(t_5-t_1\) | Tổng thời gian từ lần thử admission đến sink commit của chặng được định nghĩa |
+| **Upstream / ingress** | \(t_1-t_0\) | Source emission, network, decode pre-admission; requires synced clocks/tracing |
+| **Producer admission wait** | \(t_2-t_1\) | Time producer waited on full queue, quota, semaphore, rate limit |
+| **Queue wait** \(W_q\) | \(t_3-t_2\) | Time event sat **inside the queue** before a worker started |
+| **Service / processing** \(S\) | \(t_4-t_3\) | Stage execution time; split further if it includes blocking I/O |
+| **Sink completion wait** | \(t_5-t_4\) | Awaiting durable output ACK; avoid double-counting if sink is inside `service` |
+| **Stage / application latency** | \(t_5-t_1\) | Total time from admission attempt to defined stage sink commit |
 
-### 2.1. Đặt mốc đo chính xác
+### 2.1. Place Measurement Timestamps Accurately
 
-Một phép đo sai rất phổ biến:
+A very common measurement bug:
 
 ~~~java
 long started = System.nanoTime();
-queue.put(item); // put() co the BLOCK khi queue day
-// ... worker lay item
+queue.put(item); // put() can BLOCK when queue is full
+// ... worker takes item
 long queueWait = System.nanoTime() - started;
 ~~~
 
-Nếu lấy `started` làm thời điểm vào queue, phần **producer bị chặn trong `put()`** sẽ bị cộng vào queue wait. Kết quả không còn là thời gian bản ghi nằm **bên trong queue**.
+Using `started` as queue entry time folds **producer blocking inside `put()`** into queue wait. The number no longer measures time spent **inside the queue**.
 
-Với `BlockingQueue.put`, cần tách **admission wait** khỏi thời điểm **enqueue thành công**. Cách làm tối giản có thể dùng `offer` không chặn: lấy `System.nanoTime()` ngay trước **lần offer thành công** và chỉ lưu timestamp của lần thành công; thời gian chờ trước các lần thử được đo riêng.
+With `BlockingQueue.put`, separate **admission wait** from **successful enqueue**. A minimal fix uses non-blocking `offer`: capture `System.nanoTime()` right before **the successful `offer` attempt** and store only that timestamp; track earlier failed-attempt delays separately.
 
-Lưu ý: mốc lấy ngay trước `offer` vẫn bao gồm một lượng overhead nhỏ của thao tác offer. Nếu cần độ chính xác mức microsecond/nanosecond cho chính ranh giới enqueue, có thể phải **instrument trong cấu trúc queue hoặc executor** thay vì gắn nhãn độ chính xác vượt quá khả năng quan sát của API.
+Note: taking the timestamp right before `offer` still includes minor offer call overhead. If microsecond/nanosecond precision at the exact enqueue boundary is required, **instrument inside the queue or executor** rather than claiming accuracy beyond what the public API can observe.
 
-### 2.2. Đừng dùng `System.currentTimeMillis()` cho duration cục bộ
+### 2.2. Never Use `System.currentTimeMillis()` for Local Durations
 
-Trong một tiến trình JVM, nên dùng:
+Inside a single JVM, use:
 
 ~~~java
 long start = System.nanoTime();
-// thao tac can do
+// operation to measure
 long durationNanos = System.nanoTime() - start;
 ~~~
 
-`System.nanoTime()` cung cấp nguồn thời gian dành cho đo **elapsed time** trong JVM, không phải UTC timestamp. Chỉ lấy **hiệu** giữa các phép gọi có cùng time source, không biến giá trị tuyệt đối của nó thành thời gian lịch.
+`System.nanoTime()` provides an **elapsed-time** clock inside the JVM, not a UTC timestamp. Only compute **differences** between readings from the same clock source; never treat its absolute value as calendar time.
 
-`Instant.now()` và wall clock phù hợp hơn để gắn mốc UTC cho trace/log và event-time processing; wall clock có thể được điều chỉnh, nên không lý tưởng để đo duration của một task rất ngắn.
+`Instant.now()` and wall clocks suit UTC logs/traces and event-time processing; wall clocks can jump backward or forward, making them poor choices for short task durations.
 
-### 2.3. Một sự kiện có thể đi qua nhiều queue
+### 2.3. An Event Can Traverse Multiple Queues
 
-Với pipeline nhiều giai đoạn:
+Across a multi-stage pipeline:
 
 \[
 T_{\mathrm{endToEnd}}=
@@ -126,241 +126,241 @@ T_{\mathrm{ingress}}+
 T_{\mathrm{other}}
 \]
 
-Đẳng thức chỉ đúng khi các khoảng là **những chặng không chồng lấn và đã định nghĩa đầy đủ**. Nếu một stage xử lý bất đồng bộ, fan-out nhiều nhánh hoặc tạo công việc song song, tổng các duration từng nhánh có thể **lớn hơn latency của một bản ghi**, vì các nhánh chạy đồng thời.
+This equality holds only when intervals are **non-overlapping and exhaustively defined**. When stages run asynchronously, fan out into branches, or run parallel work, summing branch durations can **exceed a single record's actual latency** because branches overlap in time.
 
-Với join/fan-in, nên đo **critical path** và điểm kết thúc thực tế, không mù quáng cộng duration của mọi worker.
+For joins/fan-ins, measure the **critical path** and actual completion milestone instead of blindly summing all worker durations.
 
-## 3. Queue depth, in-flight, backlog và queue age
+## 3. Queue Depth, In-Flight, Backlog, and Queue Age
 
-### 3.1. Queue depth tức thời
+### 3.1. Instantaneous Queue Depth
 
 \[
-L_q(t)=\text{số event đã enqueue nhưng chưa bắt đầu service tại }t
+L_q(t)=\text{events enqueued but not yet started service at }t
 \]
 
-Nếu worker lấy item khỏi `BlockingQueue` ngay trước khi xử lý, `queue.size()` gần với định nghĩa này. Nhưng queue do broker quản lý có thể khác:
+If workers dequeue from a `BlockingQueue` right before processing, `queue.size()` aligns closely. Broker-managed queues differ:
 
-- **Ready messages** đang chờ delivery.
-- **Unacked/in-flight messages** đã giao cho consumer nhưng chưa xác nhận.
-- **Delayed/retry messages** bị giữ ở vùng khác.
-- **Prefetched messages** nằm ở buffer consumer không còn trong queue nhìn từ broker.
+- **Ready messages** awaiting delivery.
+- **Unacked / in-flight messages** delivered to consumers yet uncommitted.
+- **Delayed / retry messages** stored elsewhere.
+- **Prefetched messages** sitting in consumer client buffers, already gone from the broker's ready queue.
 
-Do đó **tên metric không tự xác định semantics**. Phải biết provider/connector tính phần nào.
+Thus **metric names alone do not define semantics**. Verify what each provider/connector counts.
 
-### 3.2. In-flight không phải queue depth
+### 3.2. In-Flight Is Not Queue Depth
 
-Nếu có 2 worker đang xử lý và 5 sự kiện còn trong queue:
+With 2 workers actively processing and 5 queued events:
 
 ~~~text
 queueDepth=5
 inFlight=2
-workInSystem=7    (trong phạm vi stage này)
+workInSystem=7    (within this stage boundary)
 ~~~
 
-Nếu chỉ giám sát `queueDepth`, một hệ có hàng đợi luôn trống nhưng **10.000 request đang bị giữ ở service hoặc downstream** vẫn có thể nghẽn. Đó là lý do cần theo dõi cả `in_flight` và `service_time`.
+Monitoring only `queueDepth` misses bottlenecks where queues stay empty while **10,000 requests sit hung in service calls or downstream**. Always track `in_flight` and `service_time` too.
 
-### 3.3. Backlog của broker
+### 3.3. Broker Backlog
 
-Một broker có thể cung cấp `consumer_lag` theo offset hoặc số message còn cần đọc. Nó **không đồng nghĩa** `queue.size()` của một `ArrayBlockingQueue` trong JVM. Số offset cách nhau cũng không nhất thiết là số message hợp lệ còn phải xử lý nếu có compaction, transaction/control records hoặc phạm vi nguồn đặc biệt.
+Brokers report `consumer_lag` by offsets or remaining messages. That **does not equal** `queue.size()` on a JVM `ArrayBlockingQueue`. Offset gaps do not always equal valid records to process either when compaction, transaction/control records, or filtered source ranges exist.
 
-Muốn ước lượng tuổi tồn đọng, cần biết **timestamp hợp lệ của bản ghi lâu nhất chưa xử lý** hoặc dữ liệu quan sát tương đương. Không biến một số offset thành giây nếu không có thông tin tốc độ và đặc tính dữ liệu.
+To estimate backlog age, read the **valid timestamp of the oldest unprocessed record** or equivalent metrics. Never convert offset counts into seconds without rate and payload context.
 
-### 3.4. Queue age và head-of-line blocking
+### 3.4. Queue Age and Head-of-Line Blocking
 
-Một hàng đợi có `depth=3` có thể chứa một item **đã chờ 90 giây** vì một khóa bị block, dù hai item mới đến chỉ chờ 1 ms.
+A queue with `depth=3` can hold one item **stuck for 90 seconds** behind a blocked lock while two newer items wait 1 ms.
 
-Hai chỉ số khác nhau:
+Two distinct metrics:
 
-- **Oldest queued age**: tuổi hiện tại của item cũ nhất **đang còn chờ**.
-- **Queue wait distribution**: thời gian chờ của các item **đã bắt đầu xử lý** trong cửa sổ quan sát.
+- **Oldest queued age**: current age of the oldest item **still waiting**.
+- **Queue wait distribution**: wait durations of items **that already started processing** in the window.
 
-Nếu không có item nào được dequeue trong 60 giây, histogram queue wait có thể **không có mẫu mới** và trông “ổn”, trong khi oldest age tiếp tục tăng. Đây là một dạng **thiên lệch do chỉ đo item đã rời queue**.
+If zero items dequeue for 60 seconds, the queue-wait histogram receives **zero new samples** and looks “healthy”, while oldest age keeps climbing — **survivorship/departure bias**.
 
-Một metric tốt về tồn đọng nên quan sát cả **đang chờ** lẫn **đã hoàn tất chờ**.
+Good backlog monitoring observes both **currently waiting** and **completed waits**.
 
-## 4. Trung bình queue depth phải có trọng số thời gian
+## 4. Mean Queue Depth Must Be Time-Weighted
 
-Giả sử theo dõi queue trong khoảng \([0,T]\). Độ dài trung bình theo thời gian:
+Suppose you track a queue over \([0,T]\). Time-weighted mean queue depth is:
 
 \[
 \bar L_q=\frac{1}{T}\int_0^T L_q(t)\,dt
 \]
 
-Nếu queue length thay đổi tại các mốc \(t_0,t_1,\ldots,t_n\), tính bằng:
+When depth changes at discrete instants \(t_0,t_1,\ldots,t_n\):
 
 \[
 \bar L_q=
 \frac{\sum_i L_q(t_i)\,(t_{i+1}-t_i)}{T}
 \]
 
-**Không nhất thiết bằng trung bình cộng của vài lần gọi `queue.size()`.**
+**This does not necessarily equal the arithmetic average of a few `queue.size()` polls.**
 
-### 4.1. Ví dụ quan sát không đều
+### 4.1. Uneven Sampling Example
 
 ~~~text
-t= 0 giây: queueDepth=0
-t= 1 giây: queueDepth=10
-t= 9 giây: queueDepth=10
-t=10 giây: queueDepth=0
+t= 0 seconds: queueDepth=0
+t= 1 second:  queueDepth=10
+t= 9 seconds: queueDepth=10
+t=10 seconds: queueDepth=0
 ~~~
 
-Giả sử queue giữ 10 phần tử suốt 9 giây từ t=1 đến t=10, còn t=0..1 thì rỗng:
+Suppose the queue holds 10 items across 9 seconds (`t=1` to `t=10`) after being empty for `t=0..1`:
 
 \[
 \bar L_q=\frac{0\times1+10\times9}{10}=9
 \]
 
-Nếu lấy trung bình của ba mẫu tại t=0, t=1, t=10:
+Averaging three samples at `t=0, t=1, t=10`:
 
 \[
-\frac{0+10+0}{3}\approx3{,}33
+\frac{0+10+0}{3}\approx3.33
 \]
 
-thì lệch xa so với **độ dài trung bình theo thời gian**. Vì vậy:
+deviates far from the **time-weighted mean**. Therefore:
 
-- Sample gauge theo chu kỳ cố định giúp theo dõi xu hướng, nhưng **đỉnh ngắn vẫn có thể bị bỏ lỡ**.
-- Với mô phỏng hoặc instrumentation có các thời điểm thay đổi state, có thể tích phân chính xác trong phạm vi mô hình.
-- Với hệ phân tán, lấy trung bình các gauge cần biết **thời gian đo và số instance/partition**, tránh trung bình không trọng số tùy tiện.
+- Fixed-interval gauge polling shows trends, yet **can miss brief peaks**.
+- Simulations or state-transition instrumentation can integrate exact area within the model.
+- In distributed systems, averaging gauges requires accounting for **measurement intervals and instance/partition counts** rather than taking unweighted averages.
 
-### 4.2. Peak depth khác mean depth
+### 4.2. Peak Depth Differs From Mean Depth
 
-Hai queue có thể cùng mean depth=5 nhưng:
+Two queues can both average `mean depth=5`:
 
 ~~~text
-Queue A: ổn định quanh 5
-Queue B: 0 phần lớn thời gian, thỉnh thoảng tăng lên 100
+Queue A: steady around 5
+Queue B: 0 most of the time, occasionally spikes to 100
 ~~~
 
-Queue B có thể gây rejection và độ trễ cao cho một nhóm người dùng dù mean nhìn bình thường. Vì vậy nên đo:
+Queue B causes rejections and high tail waits even though the mean looks fine. Track:
 
-- `queue_depth`: gauge hiện tại.
-- `queue_depth_peak_observed`: đỉnh đã quan sát trong khoảng, ghi rõ phương pháp sampling.
-- `queue_depth_time_weighted_mean`: khi có cơ chế tích phân đáng tin.
-- `queue_capacity`: số slot tối đa được cấu hình.
-- `queue_utilization`: depth/capacity, nếu capacity hữu hạn.
+- `queue_depth`: instantaneous gauge.
+- `queue_depth_peak_observed`: max observed in window, documenting sampling method.
+- `queue_depth_time_weighted_mean`: when reliable integration exists.
+- `queue_capacity`: configured max slots.
+- `queue_utilization`: depth/capacity when capacity is finite.
 
-**Capacity theo số item không đồng nghĩa giới hạn theo byte.** Một event JSON 1 KB và một event 20 MB cùng chiếm một slot nếu queue chỉ đếm số phần tử; cần budget theo bytes khi payload biến thiên mạnh.
+**Item-count capacity does not equal byte limits.** A 1 KB JSON event and a 20 MB event each occupy one slot in a count-only queue; add byte budgets when payloads vary.
 
-## 5. Đo queue wait và phân vị p95/p99 đúng ngữ nghĩa
+## 5. Measuring Queue Wait and p95/p99 Percentiles Accurately
 
-Với sự kiện \(e\):
+For event \(e\):
 
 \[
 W_q(e)=t_{\mathrm{startService}}(e)-
 t_{\mathrm{enqueueSuccess}}(e)
 \]
 
-Một pipeline nên ghi thời gian chờ **cho từng stage**, rồi tổng hợp:
+Record waits **per stage**, then aggregate:
 
-| Chỉ số | Diễn giải |
-| --- | --- |
-| `queue_wait_seconds_count` | Có bao nhiêu item được lấy ra và bắt đầu xử lý |
-| `queue_wait_seconds_sum` | Tổng queue wait của những item có mẫu |
-| Mean queue wait | `sum / count` trên cùng tập item và interval |
-| p50/p95/p99 queue wait | Các ngưỡng phân bố, cần histogram/summary phù hợp |
-| `oldest_queued_age_seconds` | Tuổi item chờ lâu nhất hiện có |
-| `producer_admission_seconds` | Mức chặn ở producer, **không** tính vào queue wait |
-| `service_seconds` | Thời gian worker thực thi stage |
+| Metric | Interpretation |
+|---|---|
+| `queue_wait_seconds_count` | Items dequeued and started service |
+| `queue_wait_seconds_sum` | Sum of queue waits across sampled items |
+| Mean queue wait | `sum / count` over identical items and interval |
+| p50/p95/p99 queue wait | Distribution quantiles requiring compatible histograms/summaries |
+| `oldest_queued_age_seconds` | Age of oldest currently waiting item |
+| `producer_admission_seconds` | Producer blocking pre-enqueue, **excluded** from queue wait |
+| `service_seconds` | Stage worker execution time |
 
-### 5.1. p95 không phải “95% nhanh hơn trung bình”
+### 5.1. p95 Does Not Mean “95% Faster Than Average”
 
-Với \(N=8\) mẫu queue wait đã sắp:
+Given \(N=8\) sorted queue-wait samples:
 
 ~~~text
 0, 3, 6, 9, 12, 15, 18, 21 (ms)
 ~~~
 
-Theo quy ước **nearest rank**:
+Using **nearest-rank** convention:
 
 \[
 p95=x_{\lceil0.95\times8\rceil}=x_8=21\text{ ms}
 \]
 
-Với cùng tám mẫu, **mean=10,5 ms**. Các thư viện có **nhiều quy tắc nội suy phân vị**; phải ghi rõ phương pháp. Với 8 mẫu, p99/p95 quá thô để dùng làm SLO sản xuất; ví dụ này chỉ để học.
+On these same eight samples, **mean=10.5 ms**. Libraries use **different quantile interpolation rules**; document your method. With only 8 samples, p95/p99 is far too coarse for production SLOs; this tiny set is for learning only.
 
-### 5.2. Không cộng hoặc trung bình p95 của các worker
+### 5.2. Never Add or Average Worker p95s
 
-Sai:
+Wrong:
 
 ~~~text
 worker A p95=10 ms
 worker B p95=90 ms
-p95 toàn hệ=(10+90)/2=50 ms  ← không có cơ sở
+system p95=(10+90)/2=50 ms  ← invalid
 ~~~
 
-Để có p95 của tất cả event, cần **gộp phân bố/histogram tương thích hoặc thu thập các mẫu hợp lệ**. Nếu dùng histogram buckets, mọi instance cần cùng bucket boundaries, unit và cùng loại đo. `mean` có thể gộp từ **sum/count**, còn quantile không có phép cộng đơn giản như vậy.
+To get global p95 across all events, **merge compatible distributions/histograms or collect valid raw samples**. Histogram buckets across instances must share identical boundaries, units, and metric definitions. `mean` merges via **sum/count**; quantiles cannot simply be averaged.
 
-### 5.3. Không trộn mẫu thành công với dữ liệu đã bị bỏ
+### 5.3. Never Mix Success Samples With Dropped Traffic
 
-Nếu queue đầy và producer **reject 40% sự kiện**, histogram chỉ tính queue wait của 60% đã được nhận có thể rất thấp. Điều đó không có nghĩa hệ thống xử lý tốt.
+If the queue fills and the producer **rejects 40% of events**, a queue-wait histogram covering only the admitted 60% may look tiny — which does not mean the system is healthy.
 
-Phải quan sát thêm:
+Track alongside:
 
 ~~~text
 offered_total
 admitted_total
 rejected_total
-dropped_total (nếu có)
+dropped_total (if applicable)
 started_total
 completed_total
 failed_total
 retried_total
 ~~~
 
-Một “độ trễ thấp” đạt được bằng **âm thầm bỏ dữ liệu** không phải tối ưu hợp lệ cho nghiệp vụ yêu cầu xử lý đầy đủ.
+Achieving “low latency” by **silently dropping data** is invalid for pipelines requiring complete processing.
 
-## 6. Little's Law: nối độ dài queue và thời gian chờ
+## 6. Little's Law: Linking Queue Length and Wait Time
 
-Little's Law phát biểu cho một hệ ổn định với phạm vi đo nhất quán:
+For a steady-state system with consistent boundaries, Little's Law states:
 
 \[
 L=\lambda W
 \]
 
-Trong đó:
+where:
 
-- \(L\): số đơn vị công việc trung bình **đang ở trong hệ**.
-- \(\lambda\): tốc độ công việc đi qua hệ, theo đơn vị **công việc/giây**.
-- \(W\): thời gian trung bình mỗi công việc nằm trong cùng hệ, tính bằng giây.
+- \(L\): average work units **inside the system**.
+- \(\lambda\): throughput passing through the system, in **units/second**.
+- \(W\): average residence time inside that same system, in seconds.
 
-Đối với **riêng vùng chờ queue**:
+For the **queue waiting zone alone**:
 
 \[
 L_q=\lambda W_q
 \]
 
-Các giả định và cách xác định phạm vi là rất quan trọng. Không dùng \(\lambda\) là tốc độ **producer cố phát** nếu một phần đã bị **reject/drop** trước khi vào queue.
+Assumptions and boundaries are critical. Never plug **attempted producer rate** as \(\lambda\) when part of traffic was **rejected/dropped** before entering the queue.
 
-### 6.1. Điều kiện dùng thực tế
+### 6.1. Practical Applicability Conditions
 
-Little's Law giúp đối soát hoặc ước lượng khi:
+Little's Law helps validate or estimate when:
 
-1. Hệ gần trạng thái ổn định trong khoảng quan sát.
-2. Dùng cùng loại đơn vị công việc ở cả ba đại lượng.
-3. Không bỏ sót việc đến/rời do đổi boundary giữa các giai đoạn.
-4. Không có backlog tăng mãi khiến steady-state không tồn tại.
-5. Có xét các item tồn đọng ở đầu/cuối khoảng quan sát khi làm ước lượng hữu hạn.
+1. The system is near steady state over the observation window.
+2. All three quantities use the exact same unit of work.
+3. No arrivals/departures slip across mismatched stage boundaries.
+4. No unbounded backlog growth prevents steady state.
+5. Boundary items present at window start/end are accounted for in finite estimates.
 
-Khi queue **liên tục tăng** vì \(\lambda_{\mathrm{arrival}}>\mu_{\mathrm{service}}\), một ước lượng cố định kiểu \(W_q=L_q/\lambda\) có thể không còn đại diện tốt cho item sắp đến. Khi có drop, retry hoặc backpressure, phải tách rõ admitted/completed/attempted rate.
+When queues **grow continuously** because \(\lambda_{\mathrm{arrival}}>\mu_{\mathrm{service}}\), static ratios like \(W_q=L_q/\lambda\) poorly predict what the next arriving item will wait. Under drops, retries, or backpressure, clearly separate admitted, completed, and attempted rates.
 
-### 6.2. Đẳng thức hữu hạn trong mô phỏng
+### 6.2. Finite Equality in Simulations
 
-Với một batch mô phỏng **queue rỗng lúc bắt đầu và lúc kết thúc**, mọi item đã vào queue và bắt đầu service, ta có:
+In a finite batch simulation where **queues start and end empty** and every admitted item finishes queuing into service:
 
 \[
 \int_0^T L_q(t)\,dt=\sum_e W_q(e)
 \]
 
-Đây là đẳng thức diện tích-hàng đợi trong phạm vi mô hình: mỗi item đóng góp **một đơn vị depth trong đúng thời gian nó chờ**.
+This is the queue-area identity in the model: each item contributes **one depth unit for the exact duration it waited**.
 
-Đặt:
+Let:
 
 \[
 \lambda=\frac{N}{T},\qquad
 \bar W_q=\frac{\sum_e W_q(e)}{N}
 \]
 
-thì:
+then:
 
 \[
 \bar L_q=
@@ -368,36 +368,36 @@ thì:
 =\lambda\bar W_q
 \]
 
-Lập luận trên không yêu cầu giả định hệ đã đạt phân bố steady-state, vì ta quan sát **toàn bộ batch với biên rỗng**. Nếu khoảng đo bắt đầu hoặc kết thúc giữa một backlog, cần các phần diện tích bị cắt và cách xử lý item chưa ra khỏi queue.
+This argument does not require steady-state convergence because we integrate **over an entire empty-to-empty batch**. If a measurement window starts or ends mid-backlog, account for truncated area and still-queued items.
 
-### 6.3. Đừng áp dụng công thức cho các miền khác nhau
+### 6.3. Never Mix Quantities From Different Boundaries
 
-Ví dụ sai:
+Invalid example:
 
 ~~~text
-Lq = số message chưa ack ở broker (bao gồm đang xử lý)
-Wq = thời gian trong ArrayBlockingQueue ở JVM
-λ  = request do client gửi trước khi rate limiter reject
+Lq = unacked messages in broker (includes in-processing)
+Wq = wait inside JVM ArrayBlockingQueue
+λ  = client requests sent before rate limiter rejections
 ~~~
 
-Ba giá trị này không có **cùng ranh giới hệ**, nên tích \(\lambda W_q\) không cần bằng \(L_q\). Trước khi dùng Little's Law như kiểm tra sanity, viết rõ **cái gì được tính là item đi vào và rời vùng đo**.
+These three numbers measure **different system boundaries**, so \(\lambda W_q\) need not equal \(L_q\). Before running Little's Law sanity checks, define **exactly what enters and leaves the measured zone**.
 
-## 7. Ví dụ tính tay: một worker và hai worker
+## 7. Hand-Calculation Example: One Worker vs. Two Workers
 
-Giả sử 8 sự kiện đi vào hàng đợi theo mốc thời gian ảo:
+Suppose 8 events enter a queue on a virtual millisecond timeline:
 
 ~~~text
-E1 đến t=0 ms
-E2 đến t=1 ms
+E1 arrives t=0 ms
+E2 arrives t=1 ms
 ...
-E8 đến t=7 ms
+E8 arrives t=7 ms
 ~~~
 
-Mỗi event cần **4 ms service CPU**. Các worker xử lý theo FIFO, không có retry/drop, và queue không có giới hạn capacity trong ví dụ tính tay này.
+Each event needs **4 ms CPU service**. Workers pull FIFO with zero retries/drops and unbounded queue capacity in this hand calculation.
 
-### 7.1. Một worker
+### 7.1. One Worker
 
-| Event | Arrival (ms) | Start service (ms) | Finish (ms) | Queue wait (ms) |
+| Event | Arrival (ms) | Start Service (ms) | Finish (ms) | Queue Wait (ms) |
 | --- | ---: | ---: | ---: | ---: |
 | E1 | 0 | 0 | 4 | 0 |
 | E2 | 1 | 4 | 8 | 3 |
@@ -413,31 +413,31 @@ Mỗi event cần **4 ms service CPU**. Các worker xử lý theo FIFO, không c
 \bar W_q=84/8=10.5\text{ ms}
 \]
 
-Khoảng đo từ **t=0 đến t=32 ms**. Vì toàn bộ item đã vào queue và bắt đầu service:
+Span runs from **t=0 to t=32 ms**. Since every item entered and left the queue:
 
 \[
 \bar L_q=\frac{84}{32}=2.625
 \]
 
-Tốc độ hoàn tất trên toàn khoảng:
+Completion rate over the interval:
 
 \[
-\lambda=\frac{8}{32}=0.25\text{ event/ms}
+\lambda=\frac{8}{32}=0.25\text{ events/ms}
 \]
 
-Kiểm tra:
+Check:
 
 \[
 \lambda\bar W_q=0.25\times10.5=2.625=\bar L_q
 \]
 
-Queue depth sau khi xử lý tất cả biến động tại mỗi mốc thời gian nguyên có đỉnh **6 event**, tại t=7 ms.
+Queue depth after grouping net changes at each integer timestamp peaks at **6 events** at t=7 ms.
 
-### 7.2. Hai worker
+### 7.2. Two Workers
 
-Vẫn cùng nguồn và service 4 ms/event, nhưng có hai worker:
+Same arrivals and 4 ms/event service, now with two workers:
 
-| Event | Arrival (ms) | Start (ms) | Finish (ms) | Queue wait (ms) |
+| Event | Arrival (ms) | Start Service (ms) | Finish (ms) | Queue Wait (ms) |
 | --- | ---: | ---: | ---: | ---: |
 | E1 | 0 | 0 | 4 | 0 |
 | E2 | 1 | 1 | 5 | 0 |
@@ -448,7 +448,7 @@ Vẫn cùng nguồn và service 4 ms/event, nhưng có hai worker:
 | E7 | 6 | 12 | 16 | 6 |
 | E8 | 7 | 13 | 17 | 6 |
 
-Kết quả:
+Results:
 
 \[
 \sum W_q=24\text{ ms},\quad
@@ -457,46 +457,46 @@ Kết quả:
 
 \[
 \bar L_q=24/17\approx1.412,\qquad
-\lambda=8/17\approx0.471\text{ event/ms}
+\lambda=8/17\approx0.471\text{ events/ms}
 \]
 
-Theo nearest rank, p95 queue wait là **6 ms**; queue depth đỉnh (theo cách nhóm các thay đổi cùng timestamp) là **4 event**.
+By nearest rank, p95 queue wait is **6 ms**; peak queue depth (after aggregating same-timestamp deltas) is **4 events**.
 
-**Đây là mô hình lý tưởng**, không phải benchmark thực: bỏ qua CPU scheduling, contention, GC, network, data skew, I/O và chi phí tạo task. Tăng từ 1 lên 2 worker trong hệ thật **không được mặc định** sẽ đạt chính xác các con số trên.
+**This is an idealized model**, not a real benchmark: it omits CPU scheduling, contention, GC, network, data skew, I/O, and task dispatch overhead. Doubling workers from 1 to 2 in production **must never be assumed** to reproduce these exact numbers.
 
-## 8. Đo thực tế khác mô phỏng ở điểm nào?
+## 8. How Real Measurement Differs From Simulation
 
-Một mô phỏng rời rạc cho thấy công thức và giúp đặt **expected result** có thể kiểm tra bằng tay. Nhưng trong ứng dụng Java thật:
+Discrete simulations illustrate formulas and establish hand-checkable **expected results**. In real Java apps:
 
-- Thread nhận CPU không theo lịch lý tưởng.
-- `offer/take` có overhead và lock contention.
-- Consumer có thể đợi nguồn hoặc bị block ở sink.
-- `System.nanoTime()` có chi phí đo và không cho biết timestamp UTC.
-- GC/safepoint có thể làm cả producer và consumer tạm ngưng.
-- Payload lớn có thể khiến service time phân tán nhiều cấp độ.
-- Một worker chậm, một worker nhanh sẽ tạo **đuôi độ trễ** khác trung bình.
-- Một key nóng có thể chờ lâu dù worker khác rảnh nếu state chỉ được một owner xử lý.
+- Threads don't receive CPU on idealized schedules.
+- `offer/take` incur overhead and lock contention.
+- Consumers can stall on sources or block at sinks.
+- `System.nanoTime()` carries measurement overhead and isn't a UTC timestamp.
+- GC/safepoints pause both producers and consumers.
+- Large payloads spread service times across orders of magnitude.
+- Slow vs. fast workers shape **latency tails** away from averages.
+- Hot keys force long waits even with idle workers when state has one owner.
 
-Điều đó dẫn tới hai yêu cầu song song:
+This drives two parallel requirements:
 
-1. **Mô hình/kiểm thử xác minh phép tính:** biết các giá trị đáng lẽ phải xuất hiện với input xác định.
-2. **Instrumentation trong ứng dụng thực:** đặt đúng mốc, phân biệt producer wait và queue wait, đo histogram/age/capacity theo thời gian, có đối soát dữ liệu.
+1. **Models/tests verifying metric math:** knowing exact expected figures for deterministic inputs.
+2. **Real application instrumentation:** accurate timestamps, separating producer wait from queue wait, measuring histograms/age/capacity over time, and reconciling data.
 
-Phần tiếp theo dùng **Java 17** cho cả hai góc nhìn. Các số thời gian trong mô phỏng là **thời gian ảo**; các giá trị của `nanoTime()` trong ví dụ instrument là **đo thật nhưng biến thiên theo máy**.
+The next sections use **Java 17** for both angles. Simulation numbers use **virtual time**; `nanoTime()` values in the instrumentation demo are **real measurements that vary per machine**.
 
-## 9. Java 17: mô phỏng queue wait, depth và Little's Law
+## 9. Java 17: Simulating Queue Wait, Depth, and Little's Law
 
-Trong chương trình đầu, mỗi event có thời điểm đến **ảo** tính bằng milli giây. Worker có thời gian phục vụ **cố định 4 ms**. Lịch cho từng event được tính trên một hoặc hai worker có thời điểm rảnh sớm nhất.
+The first program gives each event a **virtual** arrival millisecond and fixed **4 ms** service time per worker, scheduling on the earliest available worker.
 
-Mục đích:
+Goals:
 
-- Có **expected output chính xác** để so với bảng tính tay.
-- Tính queue wait của từng item **chưa bao gồm service**.
-- Tính **diện tích dưới đường queue depth** bằng các thay đổi `+1 tại arrival` và `-1 tại start service`.
-- Xác minh \(\text{area}=\sum W_q\) và \(\bar L_q=\lambda\bar W_q\) trên toàn bộ batch.
-- Dùng Stream API để kiểm tra tổng giá trị theo SKU **không đổi** khi tăng worker.
+- Produce **exact expected output** matching hand calculations.
+- Compute per-item queue wait **excluding service**.
+- Integrate **area under the queue depth curve** via `+1 at arrival` and `-1 at service start` deltas.
+- Verify \(\text{area}=\sum W_q\) and \(\bar L_q=\lambda\bar W_q\) over the full batch.
+- Use the Stream API to confirm SKU value totals remain **invariant** when worker counts change.
 
-### 9.1. Mã hoàn chỉnh: `QueueWaitSimulationDemo.java`
+### 9.1. Complete Code: `QueueWaitSimulationDemo.java`
 
 ~~~java
 import java.util.*;
@@ -546,8 +546,8 @@ public class QueueWaitSimulationDemo {
 
         List<Sample> samples = new ArrayList<>();
 
-        // Delta theo timestamp: +1 khi vao queue,
-        // -1 khi bat dau service. Cung timestamp cong gop.
+        // Deltas by timestamp: +1 on queue arrival,
+        // -1 on service start. Combine same-timestamp changes.
         NavigableMap<Long, Long> depthChanges =
             new TreeMap<>();
 
@@ -559,7 +559,7 @@ public class QueueWaitSimulationDemo {
             }
             previousArrival = e.arrivalMs();
 
-            // Chon worker ranh som nhat. Tie break theo index.
+            // Pick earliest available worker; tie-break by index.
             int choice = 0;
             for (int i = 1; i < workers; i++) {
                 if (freeAt[i] < freeAt[choice]) {
@@ -587,7 +587,7 @@ public class QueueWaitSimulationDemo {
             .mapToLong(Sample::queueWaitMs)
             .reduce(0L, Math::addExact);
 
-        // Tich phan depth theo thoi gian.
+        // Integrate depth over time.
         long queueArea = 0L;
         long depth = 0L;
         long maxDepth = 0L;
@@ -674,7 +674,7 @@ public class QueueWaitSimulationDemo {
         Stats one = simulate(input, 1, 4L);
         Stats two = simulate(input, 2, 4L);
 
-        // Kiem tra doi chieu tinh tay.
+        // Verify against hand calculations.
         if (one.events() != 8
             || one.durationMs() != 32L
             || one.sumWaitMs() != 84L
@@ -690,7 +690,7 @@ public class QueueWaitSimulationDemo {
                 "EXPECTED_SCHEDULE_MISMATCH");
         }
 
-        // Business values KHONG duoc mat khi doi so worker.
+        // Business values MUST NOT change when changing worker count.
         Map<String, Long> amountBySku = input.stream()
             .collect(Collectors.groupingBy(
                 Event::sku,
@@ -719,14 +719,14 @@ public class QueueWaitSimulationDemo {
 }
 ~~~
 
-Chạy khi có JDK 17:
+Run with JDK 17:
 
 ~~~bash
 javac QueueWaitSimulationDemo.java
 java QueueWaitSimulationDemo
 ~~~
 
-Đầu ra kỳ vọng:
+Expected output:
 
 ~~~text
 workers=1 events=8 durationMs=32 sumWaitMs=84 meanWaitMs=10.500 p95WaitMs=21 maxQueueDepth=6 avgQueueDepth=2.625 littleLaw=PASS
@@ -736,44 +736,44 @@ businessTotal=1500
 reconciliation=PASS
 ~~~
 
-### 9.2. Vì sao kết quả được xem là chính xác trong mô hình?
+### 9.2. Why Are These Results Valid Within the Model?
 
-| Thành phần | Đã kiểm chứng | Chưa kiểm chứng |
-| --- | --- | --- |
-| `arrivalMs` | Tám thời điểm đến đã chốt | Độ trễ nguồn/network thật |
-| `serviceMs` | Mỗi job đúng 4 ms trong mô hình | Phân bố service của production |
-| `freeAt[worker]` | Worker bắt đầu khi rảnh và có item | CPU/GC/scheduling trên JVM |
-| `depthChanges` | Mỗi item +1 khi đến, −1 khi bắt đầu | Quan sát tức thời của queue concurrent |
-| `queueArea == sumWait` | Bất biến đếm đúng vùng chờ | Steady-state của dòng đến vô hạn |
-| `p95Index` | Phân vị nearest-rank với 8 item | SLO p99 có ý nghĩa thống kê |
-| `amountBySku` | Business sum không đổi | Dedup, validation, streaming sink thật |
+| Component | Verified | Not Verified |
+|---|---|---|
+| `arrivalMs` | Eight pinned arrival instants | Real source/network delays |
+| `serviceMs` | Fixed 4 ms per job in model | Production service distribution |
+| `freeAt[worker]` | Worker starts when free with item | JVM CPU/GC/thread scheduling |
+| `depthChanges` | +1 on arrival, −1 on start | Concurrent queue instantaneous sampling |
+| `queueArea == sumWait` | Invariant confirming queue area | Steady-state of infinite arrivals |
+| `p95Index` | Nearest-rank quantile on 8 items | Statistically significant p99 SLOs |
+| `amountBySku` | Business sums invariant | Dedup, validation, real streaming sinks |
 
-**Lưu ý quan trọng:** `maxQueueDepth` trong mô phỏng tính **sau khi gộp mọi thay đổi có cùng timestamp**. Nếu muốn biết peak trong một phần rất nhỏ bên trong cùng tick, phải thêm quy ước thứ tự đến/bắt đầu service chi tiết hơn.
+**Important note:** `maxQueueDepth` in the simulation is evaluated **after netting all changes at the same timestamp**. To observe sub-tick peaks within the same millisecond, define finer ordering rules between arrivals and service starts.
 
-### 9.3. Vì sao không dùng code mô phỏng để tự công bố speedup?
+### 9.3. Why Never Use Simulation Code to Claim Speedups?
 
-Hai worker trong code được giả định **mỗi người đều luôn có 4 ms service cố định**. Chương trình không dùng thread để thực thi service nên không đo:
+Both workers in code assume a **fixed 4 ms service time**. No threads run actual service work, so it ignores:
 
-- Scheduling overhead, contention, GC, CPU cache.
-- Pipeline downstream, serializer, network hoặc database.
-- Hot key buộc chạy tuần tự.
-- Rejection/admission wait khi queue hữu hạn.
-- Retry, lỗi, late window hoặc checkpoint.
+- Scheduling overhead, contention, GC, CPU caches.
+- Downstream pipelines, serializers, networks, or databases.
+- Hot keys forcing sequential work.
+- Rejection/admission waits on finite queues.
+- Retries, errors, late windows, or checkpoints.
 
-Nó là **oracle của cách tính queue metrics**. Để biết thực tế, phải đo trên workload ứng dụng hoặc một thử nghiệm instrument sát hệ thống.
+It serves as an **oracle for queue metric math**. Measure actual performance on real workloads or instrumented test harnesses.
 
-## 10. Java 17: instrument queue hữu hạn với thời gian thực
+## 10. Java 17: Instrumenting a Bounded Queue With Real Time
 
-Ví dụ thứ hai có **hai worker** và `ArrayBlockingQueue` sức chứa **3 phần tử**. Producer dùng `offer()` không chặn, retry có backoff rất nhỏ khi đầy. Mỗi event mang timestamp lấy **ngay trước lần offer thành công**.
+This second example uses **two workers** and an `ArrayBlockingQueue` of capacity **3**. The producer uses non-blocking `offer()` with a tiny retry backoff when full. Each event records its timestamp **right before the successful `offer`**.
 
-Tách hai nhóm đo:
+Two measurement groups stay separate:
 
-- **Admission elapsed**: từ khi producer muốn gửi cho đến khi offer thành công, kể cả retry/backoff; **không gọi đó là queue wait**.
-- **Queue wait**: `System.nanoTime()` khi worker vừa lấy item trừ timestamp ngay trước offer thành công; đây là **ước lượng sát ranh giới enqueue** bằng API công khai.
+- **Admission elapsed**: from when the producer first tries sending until `offer` succeeds, including retry/backoff; **never call this queue wait**.
+- **Queue wait**: `System.nanoTime()` when the worker dequeues minus the timestamp right before the successful `offer`; this is a **close public-API estimate** of enqueue-boundary entry.
 
-Worker ghi kết quả vào concurrent collection, **không cập nhật chung một `HashMap` mutable** trong lúc xử lý. Sau khi tất cả worker kết thúc, coordinator dùng Stream API đếm các nhánh và tính tổng.
+Workers push results into a concurrent collection rather than **mutating a shared `HashMap`** mid-run. Once all workers exit, the coordinator uses the Stream API to count branches and sum totals.
 
-### 10.1. Chương trình hoàn chỉnh: `BoundedQueueTimingDemo.java`
+### 10.1. Complete Program: `BoundedQueueTimingDemo.java`
 
 ~~~java
 import java.util.*;
@@ -842,7 +842,7 @@ public class BoundedQueueTimingDemo {
                         while (true) {
                             Ticket ticket = queue.take();
                             if (ticket.event() == null) {
-                                return; // Mot poison pill moi worker.
+                                return; // One poison pill per worker.
                             }
 
                             long serviceStart =
@@ -855,7 +855,7 @@ public class BoundedQueueTimingDemo {
                             Outcome outcome =
                                 classify(ticket.event());
 
-                            // Chi de minh hoa tai: KHONG benchmark.
+                            // Load illustration only: NOT a benchmark.
                             Thread.sleep(12L);
 
                             long serviceTime = Math.max(
@@ -881,7 +881,7 @@ public class BoundedQueueTimingDemo {
                         admissionElapsed.add(Math.max(
                             0L, System.nanoTime()
                                 - admissionStart));
-                        // size() chi la mot mau trong he concurrent.
+                        // size() is only a sample in a concurrent system.
                         int observed = queue.size();
                         maxObservedDepth.updateAndGet(
                             old -> Math.max(old, observed));
@@ -892,8 +892,8 @@ public class BoundedQueueTimingDemo {
                 }
             }
 
-            // Poison duoc enqueue SAU tat ca event that:
-            // FIFO queue se cho worker lay het event truoc.
+            // Poison enqueued AFTER all real events:
+            // FIFO queue ensures workers consume all events first.
             for (int i = 0; i < WORKERS; i++) {
                 queue.put(new Ticket(null, 0L));
             }
@@ -904,12 +904,12 @@ public class BoundedQueueTimingDemo {
                 throw new IllegalStateException(
                     "WORKER_TIMEOUT");
             }
-            // Khong duoc nuot exception tu submit().
+            // Never swallow exceptions from submit().
             for (Future<?> future : workerFutures) {
                 future.get();
             }
         } finally {
-            // Neu mot thao tac loi, bao dam worker duoc ngat.
+            // Ensure workers interrupt if anything fails.
             pool.shutdownNow();
         }
 
@@ -992,56 +992,56 @@ public class BoundedQueueTimingDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac BoundedQueueTimingDemo.java
 java BoundedQueueTimingDemo
 ~~~
 
-Đầu ra **ổn định về số liệu nghiệp vụ**:
+Output (**deterministic in business numbers**):
 
 ~~~text
 admitted=12 started=12 completed=12 accepted=8 filtered=2 invalid=2 amountTotal=1400 queueDepthAtEnd=0
-meanQueueWaitMs=<thay đổi theo máy> p95QueueWaitMs=<thay đổi theo máy> meanServiceMs=<thay đổi theo máy> maxAdmissionElapsedMs=<thay đổi theo máy> failedOfferAttempts=<thay đổi theo máy> maxObservedDepth=<0..3>
+meanQueueWaitMs=<varies by machine> p95QueueWaitMs=<varies by machine> meanServiceMs=<varies by machine> maxAdmissionElapsedMs=<varies by machine> failedOfferAttempts=<varies by machine> maxObservedDepth=<0..3>
 reconciliation=PASS
 ~~~
 
-Các giá trị trong dấu `<...>` là **placeholder minh họa**, không phải chuỗi thật chương trình in ra. Chương trình sẽ in số thập phân/ nguyên tương ứng; **không thể dự đoán chính xác p95, số lần `offer` thất bại hay peak depth trong một lần chạy concurrent**.
+Values inside `<...>` are **illustrative placeholders**, not literal strings printed by the program. It prints floating-point/integer numbers; **you cannot predict exact p95, failed `offer` counts, or observed peak depth in a concurrent run**.
 
-### 10.2. Tại sao ví dụ dùng `offer()` thay vì `put()`?
+### 10.2. Why Does the Example Use `offer()` Instead of `put()`?
 
-Vì `offer()` không chặn cho phép producer:
+Non-blocking `offer()` lets the producer:
 
-1. Lấy mốc thời gian ngay trước lần thử.
-2. Nếu không có slot, **không enqueue**, ghi số lần phải thử lại và chờ backoff.
-3. Nếu được nhận, lưu timestamp trên `Ticket` **chỉ của lần thành công**.
-4. Worker đo duration từ mốc gần enqueue thành công đến lúc bắt đầu service.
+1. Grab a timestamp right before attempting.
+2. When no slot is free, **avoid enqueueing**, count retry attempts, and back off.
+3. On admission, save on `Ticket` **only the successful attempt's timestamp**.
+4. Let workers measure duration from near successful enqueue to service start.
 
-Thiết kế này tách rõ **admission elapsed** và **queue wait** nhưng có chi phí polling/backoff. Trong production, có thể dùng timed `offer`, semaphore, admission controller hoặc instrumentation tích hợp trong executor; **không khuyến nghị dùng vòng `sleep(1)` làm giải pháp phổ quát**.
+This separates **admission elapsed** from **queue wait**, at the cost of polling/backoff. Production can use timed `offer`, semaphores, admission controllers, or executor-internal instrumentation; **a `sleep(1)` spin loop is not recommended as a general pattern**.
 
-### 10.3. Tại sao vẫn cần nhìn `queue.size()` thận trọng?
+### 10.3. Why Treat `queue.size()` Carefully?
 
-Đây là một `BlockingQueue` thực sự concurrent. `size()` được gọi **sau** `offer` có thể thấy item đã được worker lấy ra. `maxObservedDepth` chỉ là **đỉnh trong những mẫu quan sát**, có thể thấp hơn đỉnh thực tế giữa các lần sample.
+This is a real concurrent `BlockingQueue`. Calling `size()` **after** `offer` might miss the item because a worker already popped it. `maxObservedDepth` is only the **peak among observed samples**, possibly lower than true peaks between samples.
 
-Nếu cần biết độ dài queue được duy trì chính xác theo timeline, phải đo event `enqueue/dequeue` cùng một cơ chế state/counter được đồng bộ và giải thích được thời điểm đo. Một metric counter tự xây cũng dễ sai nếu:
+To track exact queue depth timelines, instrument `enqueue/dequeue` events via synchronized state/counters with clear measurement timing. Hand-rolled depth counters also break easily if you:
 
-- Tăng counter trước khi enqueue thành công.
-- Quên giảm khi cancel/reject/drop.
-- Consumer lấy item rồi exception trước khi giảm.
-- Retry cùng item nhưng không có identity/dedup rõ ràng.
+- Increment before enqueue succeeds.
+- Forget to decrement on cancel/reject/drop.
+- Let consumer exceptions skip decrementing after dequeue.
+- Retry the same item without clear identity/dedup.
 
-**Đừng thay một hàng đợi thread-safe bằng một counter đo sai rồi coi counter là sự thật.**
+**Never replace a thread-safe queue with a buggy counter and treat the counter as truth.**
 
-### 10.4. Vì sao dùng `done` thay vì một `Map` kết quả dùng chung?
+### 10.4. Why Use `done` Instead of a Shared Result `Map`?
 
-`ConcurrentLinkedQueue<Done>` được dùng để thu **mỗi kết quả riêng biệt**, rồi tính tổng **sau** khi mọi worker kết thúc. Điều đó giúp tránh shared mutable accumulator trong ví dụ. Tuy vậy, giữ mọi kết quả trong RAM không phù hợp với luồng vô hạn: production thường ghi metric vào **histogram/aggregator giới hạn tài nguyên** và output theo giao thức sink bền vững.
+`ConcurrentLinkedQueue<Done>` collects **each individual result**, summing **after** all workers finish, avoiding shared mutable accumulators in the demo. Holding every record in RAM does not suit infinite streams: production emits metrics into **resource-bounded histograms/aggregators** and writes outputs via durable sink protocols.
 
-`Thread.sleep(12)` chỉ tạo tải giả để dễ quan sát queue; nó **không đo năng lực CPU** hoặc đánh giá throughput thực của một phép biến đổi Collections/Stream API.
+`Thread.sleep(12)` merely introduces artificial delay to observe queuing; it **does not measure CPU capacity** or benchmark Collections/Stream API throughput.
 
-### 10.5. Tại sao kiểm tra ID của 12 event?
+### 10.5. Why Check the IDs of All 12 Events?
 
-Trong ví dụ, mỗi event có ID riêng. Đối soát:
+In the example, each event has a unique ID. Reconciling:
 
 ~~~text
 admitted = started = completed = 12
@@ -1049,24 +1049,24 @@ accepted + filtered + invalid = 12
 uniqueCompletedIds = 12
 ~~~
 
-giúp phát hiện mất phần tử do lỗi điều phối trong demo. Nhưng **không tự chứng minh exactly-once sau restart**. Khi nguồn có replay, ID namespace/retention và sink idempotency vẫn phải được thiết kế theo hợp đồng nghiệp vụ.
+catches coordination drops in the demo. Yet it **does not prove post-restart exactly-once**. Under source replays, ID namespaces, retention, and sink idempotency must still match business contracts.
 
-## 11. Dữ liệu nào nên được đo, tại lớp nào?
+## 11. What to Measure at Which Layer?
 
-| Lớp | Ví dụ metric | Câu hỏi trả lời được |
-| --- | --- | --- |
-| Nguồn/broker | Publish rate, consumer lag, oldest unacked age | Consumer có theo kịp nguồn không? |
-| Rate limiter/admission | Offered, admitted, rejected, blocked duration | Tải bị chặn **trước queue** bao nhiêu? |
-| Queue trong JVM | Depth, capacity, time-weighted mean, oldest waiting | Công việc đã vào queue đang tồn bao lâu? |
-| Worker | Busy/idle threads, service histogram, timeouts | Worker đang bận vì xử lý gì? |
-| Keyed state/window | Key count, state bytes, pending gaps, watermark lag | Nghẽn do thứ tự/late event hay tài nguyên? |
-| Fan-in/aggregation | Missing partitions, merge duration, partial queue | Kết quả cuối đang chờ task nào? |
-| Sink | Commit latency, failures, in-flight writes, throttling | Downstream có tạo backpressure không? |
-| End-to-end | Source-to-commit latency, output freshness, reconciliation | Người dùng nhận kết quả đúng, đủ và đúng hạn chưa? |
+| Layer | Example Metrics | Questions Answered |
+|---|---|---|
+| Source / broker | Publish rate, consumer lag, oldest unACKed age | Is the consumer keeping up with the source? |
+| Rate limiter / admission | Offered, admitted, rejected, blocked duration | How much load is blocked **before the queue**? |
+| In-JVM queue | Depth, capacity, time-weighted mean, oldest waiting | How long does already-queued work sit? |
+| Worker | Busy/idle threads, service histogram, timeouts | What keeps workers busy? |
+| Keyed state / window | Key count, state bytes, pending gaps, watermark lag | Is delay from ordering/late events or resources? |
+| Fan-in / aggregation | Missing partitions, merge duration, partial queues | Which tasks hold up the final result? |
+| Sink | Commit latency, failures, in-flight writes, throttling | Is downstream exerting backpressure? |
+| End-to-end | Source-to-commit latency, output freshness, reconciliation | Are results accurate, complete, and on time? |
 
-### 11.1. Định nghĩa nhãn metric trước khi thu thập
+### 11.1. Define Metric Labels Before Collecting
 
-Một cấu trúc metric dễ sử dụng:
+Clean metric naming structure:
 
 ~~~text
 data_processing_queue_depth{stage="decode",partition="p0"}
@@ -1078,27 +1078,27 @@ data_processing_worker_busy{stage="decode"}
 data_processing_pipeline_completed_total{result="accepted"}
 ~~~
 
-Đây là **tên metric gợi ý**, không phải API bắt buộc hay bộ metric mặc định của một framework. Cần thống nhất **đơn vị**, quan hệ với source/sink và ý nghĩa nhãn trước khi đưa lên dashboard.
+These are **suggested metric names**, not mandatory APIs or framework defaults. Standardize **units**, source/sink relationships, and label meanings before building dashboards.
 
-Không nên gắn `eventId`, `userId`, đường dẫn file cụ thể hay ID khách hàng làm nhãn metric: cardinality cao có thể làm chính **hệ thống quan sát** quá tải và bộc lộ thông tin không cần thiết.
+Never put `eventId`, `userId`, exact file paths, or customer IDs in metric labels: high cardinality overloads the **observability system** and exposes sensitive info.
 
-### 11.2. Metric cần có đơn vị và kiểu dữ liệu rõ
+### 11.2. Metrics Need Explicit Units and Types
 
-Ví dụ:
+Examples:
 
-- `queue_depth`: **gauge**, đơn vị items.
-- `queue_bytes`: **gauge**, đơn vị bytes nếu đo được.
-- `admitted_total`: **counter**, đơn vị event.
-- `queue_wait_seconds`: **histogram/summary** theo giây.
-- `oldest_queued_age_seconds`: **gauge** theo giây.
-- `service_seconds`: histogram; không gộp trực tiếp vào queue wait.
-- `watermark_lag_seconds`: theo ngữ nghĩa event time của nguồn/engine.
+- `queue_depth`: **gauge**, unit items.
+- `queue_bytes`: **gauge**, unit bytes if measurable.
+- `admitted_total`: **counter**, unit events.
+- `queue_wait_seconds`: **histogram/summary** in seconds.
+- `oldest_queued_age_seconds`: **gauge** in seconds.
+- `service_seconds`: histogram; never mix directly into queue wait.
+- `watermark_lag_seconds`: matches source/engine event-time semantics.
 
-Với histogram, bucket boundaries phải hợp với SLO. Nếu SLO hàng đợi là 200 ms nhưng buckets chỉ có 1s, 10s, 60s, sẽ khó phân tích ngưỡng 200 ms chính xác.
+Align histogram bucket boundaries with SLAs. If the queue SLO is 200 ms yet buckets jump across 1s, 10s, 60s, you cannot evaluate the 200 ms threshold accurately.
 
-### 11.3. Thu thập trace một số event
+### 11.3. Sampling Traces for Selected Events
 
-Một trace nên cho phép xem:
+A trace should show:
 
 ~~~text
 event E-032
@@ -1110,30 +1110,30 @@ event E-032
   sink commit   :                  37 ms
 ~~~
 
-Trace sampling có thể giúp tìm stage chậm, nhưng phải tôn trọng dữ liệu nhạy cảm và giới hạn tác động của instrumentation lên workload. **Trace từng event không thay thế histogram toàn bộ phân bố**, đặc biệt nếu sampling không đại diện cho các sự kiện có độ trễ cao.
+Trace sampling helps pinpoint slow stages, while respecting data privacy and limiting instrumentation overhead. **Per-event traces never replace full-distribution histograms**, especially if sampling under-represents high-latency outliers.
 
-## 12. Từ quan sát sang điều tiết tải và backpressure
+## 12. From Observation to Load Regulation and Backpressure
 
-Độ dài hàng đợi và queue wait là **tín hiệu điều khiển**, không chỉ số để trình bày trên dashboard. Nhưng hành động điều khiển phải xuất phát từ **nguyên nhân**.
+Queue depth and queue wait are **control signals**, not mere dashboard decorations. Actions must target **root causes**.
 
-### 12.1. Ba chế độ vận hành điển hình
+### 12.1. Three Typical Operating Regimes
 
-| Trạng thái quan sát | Diễn giải khả dĩ | Hành động cần đánh giá |
-| --- | --- | --- |
-| Depth và wait thấp, throughput ổn định | Consumer theo kịp nguồn | Duy trì, kiểm tra xu hướng |
-| Depth tăng liên tục, wait/oldest age tăng | Tốc độ nhập vượt tốc độ lấy việc hoặc một chặng bị nghẽn | Backpressure, tăng năng lực đúng chỗ, giảm tải được phép |
-| Depth thấp nhưng admission wait cao | Producer bị chặn trước queue hoặc có giới hạn permit | Xem rate limiter, semaphore, capacity, policy admission |
-| Depth thấp nhưng service p99 cao | Nhiều item đang xử lý/in-flight lâu | Xem I/O, khóa, GC, sink, hot key |
-| Depth gần capacity, rejection tăng | Bounded queue đang bảo vệ bộ nhớ | Điều tiết nguồn, retry có backoff, chính sách reject minh bạch |
-| Depth cao nhưng oldest age thấp | Có burst lớn mới đến, consumer có thể theo kịp | Quan sát xu hướng trước khi tăng tài nguyên |
-| Depth ít nhưng oldest age rất cao | Item bị kẹt, starvation hoặc head-of-line | Kiểm tra key/priority, stuck task, fairness |
-| Queue wait không có mẫu mới, oldest age tăng | Consumer có thể ngừng dequeue hoàn toàn | Alert riêng về tiến độ/age |
+| Observed State | Likely Interpretation | Actions to Evaluate |
+|---|---|---|
+| Low depth and wait, steady throughput | Consumer keeps up with source | Maintain, monitor trends |
+| Continuously rising depth, rising wait/oldest age | Intake outpaces drain or a stage is congested | Backpressure, scale the right bottleneck, shed permitted load |
+| Low depth yet high admission wait | Producer blocked before queue or permit-limited | Check rate limiters, semaphores, capacity, admission policy |
+| Low depth yet high p99 service time | Many items hung in-flight/processing | Check I/O, locks, GC, sink, hot keys |
+| Depth near capacity, rising rejections | Bounded queue protecting memory | Throttle source, jittered retry, transparent reject policy |
+| High depth yet low oldest age | Recent burst arrived, consumer keeping up | Watch trend before scaling out |
+| Low depth yet very high oldest age | Stuck item, starvation, or head-of-line blocking | Inspect key/priority, hung tasks, fairness |
+| Zero new queue-wait samples while oldest age climbs | Consumer may have stopped dequeuing entirely | Dedicated progress/age alert |
 
-**Không tăng số worker theo phản xạ**. Nếu nguyên nhân là database sink đã đạt giới hạn kết nối hoặc quota, thêm worker có thể làm sink nghẽn nặng hơn và tăng retry.
+**Never add workers reflexively.** If the database sink hit its connection limit or quota, more workers worsen sink congestion and trigger more retries.
 
-### 12.2. Một mô hình cân bằng lưu lượng
+### 12.2. Flow-Balance Model
 
-Với một queue, bỏ qua cancel/drop và cùng phạm vi identity:
+For a single queue ignoring cancellations/drops under consistent identity:
 
 \[
 Q(t_2)-Q(t_1)=
@@ -1141,197 +1141,197 @@ N_{\mathrm{enqueued}}[t_1,t_2]-
 N_{\mathrm{dequeued}}[t_1,t_2]
 \]
 
-Khi tính cả vùng worker đang xử lý:
+Including active worker execution:
 
 \[
 \Delta InFlight=
 N_{\mathrm{started}}-N_{\mathrm{completed}}
 \]
 
-Tốc độ đến trung bình \(\lambda\) lớn hơn năng lực rời queue \(\mu\) trong thời gian dài sẽ làm backlog tăng khi không có giới hạn:
+Sustained average arrival \(\lambda\) above departure capacity \(\mu\) causes unbounded backlog growth if unchecked:
 
 \[
 \frac{\Delta Q}{\Delta t}\approx \lambda-\mu
 \]
 
-Các biểu thức là **mô hình đơn giản**. Trong ứng dụng có retry, priority, broadcast, fan-out, join, batch và drop, một input có thể tạo 0, 1 hoặc nhiều đơn vị công việc downstream. Khi ấy cần đo **identity/volume tại từng ranh giới** thay vì lấy phép trừ một cách máy móc.
+These are **simple models**. With retries, priorities, broadcasts, fan-outs, joins, batches, and drops, one input can produce 0, 1, or many downstream work items. Track **identity/volume at each boundary** instead of subtracting blindly.
 
-### 12.3. Hàng đợi hữu hạn bảo vệ bộ nhớ
+### 12.3. Bounded Queues Protect Memory
 
-Một queue không giới hạn capacity có thể khiến producer tiếp tục đẩy dữ liệu khi consumer chậm, làm:
+Unbounded queues let producers keep pushing when consumers lag, causing:
 
-- Bộ nhớ sống tăng.
-- GC pause tăng.
-- Thời gian chờ đuôi dài.
-- Crash vì OOM khi downstream đang gặp lỗi tạm thời.
+- Rising live heap.
+- Longer GC pauses.
+- Long tail waits.
+- OOM crashes during temporary downstream glitches.
 
-Với queue hữu hạn:
+With bounded queues:
 
 ~~~text
-capacity = 1000 event
+capacity = 1000 events
 producer offer()
-  success: event được nhận, bắt đầu tính queue wait
-  failure: event CHƯA được nhận, phải backpressure/retry/reject
+  success: event admitted, queue-wait clock starts
+  failure: event NOT admitted, must backpressure/retry/reject
 ~~~
 
-**Capacity là chính sách an toàn tài nguyên, không phải bảo đảm throughput.** Nếu tăng capacity từ 1.000 lên 100.000 event trong khi service rate không đổi, backlog có thể tồn tại lâu hơn nhưng lỗi queue đầy được trì hoãn; latency của event mới có thể trở nên xấu hơn.
+**Capacity is a resource-safety policy, not a throughput guarantee.** Raising capacity from 1,000 to 100,000 events without changing service rate merely keeps backlog longer and postpones full-queue errors while worsening latencies for new events.
 
-Nếu payload kích thước không đều, cần thêm **byte budget** hoặc quota theo nguồn/tenant; `ArrayBlockingQueue<>(1000)` chỉ giới hạn **số item**, không tự giới hạn tổng bytes của các object được tham chiếu.
+When payload sizes vary, add **byte budgets** or source/tenant quotas; `ArrayBlockingQueue<>(1000)` bounds **item count**, not total bytes across referenced objects.
 
-### 12.4. Backpressure end-to-end
+### 12.4. End-to-End Backpressure
 
 ~~~mermaid
 flowchart TD
-    S["Nguồn tạo dữ liệu"] --> R["Admission / rate limit"]
+    S["Data source"] --> R["Admission / rate limit"]
     R --> Q["Bounded queue"]
-    Q --> W["Worker"]
+    Q --> W["Workers"]
     W --> K["State / join / aggregate"]
     K --> O["Sink"]
-    O -->|Chậm| K
-    K -->|Giảm nhu cầu nhận| W
-    W -->|Giảm dequeue| Q
-    Q -->|Đầy: chặn / NACK / quota| R
-    R -->|Pause / giảm tốc| S
+    O -->|Slow| K
+    K -->|Reduce demand| W
+    W -->|Slow dequeue| Q
+    Q -->|Full: block / NACK / quota| R
+    R -->|Pause / throttle| S
 ~~~
 
-Hệ thống phải quy định rõ **nguồn có thể bị tạm dừng hay không**:
+Define clearly **whether the source can be paused**:
 
-- Nếu broker giữ dữ liệu bền vững, consumer có thể pause để backlog nằm tại broker, nhưng cần theo dõi retention và consumer lag.
-- Nếu HTTP client gửi trực tiếp, có thể trả mã quá tải có chủ đích và quy tắc retry/backoff.
-- Nếu thiết bị không thể gửi lại, reject/drop có thể đồng nghĩa **mất dữ liệu**; cần buffer bền vững hoặc giao thức nhận phù hợp.
-- Nếu một phép tính giữ state theo khóa, chuyển việc sang worker khác không được phá ordering hoặc state ownership.
+- Durable brokers let consumers pause while keeping backlog on broker; monitor retention and consumer lag.
+- Direct HTTP clients receive explicit overload codes and retry/backoff rules.
+- Non-retryable devices lose data on drops/rejections; use durable buffers or proper ingestion protocols.
+- For keyed stateful ops, shifting work across workers must never break ordering or state ownership.
 
-## 13. Phân tích ngưỡng và SLO mà không đánh tráo kết quả
+## 13. Analyzing Thresholds and SLOs Without Misrepresenting Results
 
-Một nhóm có thể đặt **SLO minh họa** cho stage xử lý đơn hàng:
+An illustrative **example SLO** for an order-processing stage:
 
 ~~~text
-SLO: 99% event được admit bắt đầu xử lý trong 200 ms
-SLO: 99.9% event accepted có sink commit dưới 3 giây
-Alert: oldestQueuedAge > 5 giây trong 2 phút
-Alert: admission rejection > 0 đối với luồng không được mất
+SLO: 99% of admitted events start processing within 200 ms
+SLO: 99.9% of accepted events commit to sink under 3 seconds
+Alert: oldestQueuedAge > 5 seconds for 2 minutes
+Alert: admission rejections > 0 on zero-loss streams
 ~~~
 
-**Các ngưỡng trên chỉ là ví dụ**, không phải khuyến nghị áp dụng mặc định cho DATA_PROCESSING. Ngưỡng phải được chọn từ nhu cầu nghiệp vụ, mức biến thiên tải và khả năng phục hồi của nguồn.
+**These thresholds are examples**, not default DATA_PROCESSING recommendations. Pick thresholds from business needs, load variance, and source recovery characteristics.
 
-### 13.1. Khi SLO là p99 queue wait
+### 13.1. When the SLO Is p99 Queue Wait
 
-Phải trả lời:
+Answer:
 
-1. **Quần thể đo** là item admitted hay tất cả attempt?
-2. Đo từ **enqueue thành công** đến **start service** hay từ source arrival?
-3. Có tính retry/redelivery thành **mẫu riêng** không?
-4. Trong khoảng nào tính p99, với bao nhiêu mẫu?
-5. Mọi partition có trọng số đúng theo traffic không?
-6. Khi consumer đứng yên không có mẫu mới, alert nào bắt được?
-7. Có báo riêng **reject/drop/timeout** để không che giấu workload đã mất không?
+1. Is the **measured population** admitted items or all attempts?
+2. Does it measure from **successful enqueue** to **service start**, or from source arrival?
+3. Are retries/redeliveries tracked as **separate samples**?
+4. Over what window and minimum sample size is p99 computed?
+5. Are all partitions weighted appropriately by traffic?
+6. When consumers stall and emit zero new samples, what alert catches it?
+7. Are **rejects/drops/timeouts** reported separately so lost traffic isn't hidden?
 
-### 13.2. Khi nào dùng tuổi item lâu nhất?
+### 13.2. When to Use Oldest Queued Age
 
-`oldestQueuedAge` đặc biệt hữu ích cho:
+`oldestQueuedAge` excels at catching:
 
-- Phát hiện sự kiện kẹt lâu nhưng số lượng backlog nhỏ.
-- Batch có ít công việc lớn xen nhiều công việc ngắn.
-- Partition/key bị starvation.
-- Hệ thống consumer không còn dequeue nhưng latency histogram dừng có mẫu.
+- Long-stuck items despite small backlog counts.
+- Batches mixing few huge tasks among tiny tasks.
+- Starved partitions/keys.
+- Frozen consumers where dequeue latency histograms stop updating.
 
-Tuổi item chờ không nên được tính từ **event time** nếu mục tiêu là thời gian nằm trong queue: một sự kiện xảy ra hôm qua nhưng **vừa được enqueue** có queue age gần 0 dù event-time lag rất cao.
+Never compute queue wait age from **event time** when measuring queue residence: yesterday's event **just enqueued now** has near-zero queue age despite huge event-time lag.
 
-### 13.3. Tránh alert dao động theo từng mẫu
+### 13.3. Avoiding Flapping Alerts on Single Samples
 
-Nếu `queueDepth` nhảy từ 5 lên 100 trong 10 ms rồi tự giảm, alert theo **một sample** có thể gây nhiễu. Ngược lại, chờ đến khi `depth` duy trì 100 trong 10 phút có thể quá chậm cho SLO 200 ms.
+If `queueDepth` jumps from 5 to 100 for 10 ms then drains, alerting on **a single sample** causes noise. Conversely, waiting 10 minutes of sustained `depth=100` is too slow for a 200 ms SLO.
 
-Một chiến lược có thể kết hợp:
+Combine:
 
-- **Rate of backlog growth** trong khoảng ngắn.
-- **Oldest age** để bắt sự kiện bị kẹt.
-- **p95/p99 wait** từ histogram đủ số mẫu.
-- **Sustained capacity utilization** và admission blocking.
-- **Rejection/timeout/error rate** như chỉ số bảo vệ tính đầy đủ.
+- **Backlog growth rate** over short windows.
+- **Oldest age** to catch stuck work.
+- **p95/p99 wait** from well-populated histograms.
+- **Sustained capacity utilization** and admission blocking.
+- **Rejection/timeout/error rates** as completeness guards.
 
-Không kết luận “không cần alert” khi source không có dữ liệu; thiếu tín hiệu phải phân biệt với trạng thái lành mạnh.
+Never equate empty data with “healthy no-alert state”; separate missing signals from healthy idle states.
 
-## 14. Những nguyên nhân làm queue depth cao nhưng cách xử lý khác nhau
+## 14. Same High Queue Depth, Different Root Causes and Fixes
 
-### 14.1. Consumer CPU-bound
+### 14.1. CPU-Bound Consumers
 
-Dấu hiệu có thể là:
+Likely symptoms:
 
-- CPU busy gần năng lực cấp phát.
-- Service time tương đối ổn định, queue wait tăng.
-- Queue nhiều, in-flight bằng số worker khả dụng.
-- Không có tỷ lệ I/O wait vượt trội.
+- CPU busy near allocated limits.
+- Relatively steady service times while queue waits rise.
+- High queue depth, in-flight matching worker slots.
+- Low I/O wait proportion.
 
-Có thể đánh giá tối ưu parse/validate/aggregate, giảm cấp phát không cần thiết, tăng worker/partition **khi có CPU và memory bandwidth**. Nhưng kiểm chứng tính đúng của concurrency trước khi tăng song song, nhất là shared state và dedup.
+Optimize parse/validate/aggregate, trim allocations, or scale workers/partitions **when CPU and memory bandwidth allow**. Verify concurrency safety first, especially shared state and deduplication.
 
-### 14.2. Consumer I/O-bound hoặc sink chậm
+### 14.2. I/O-Bound Consumers or Slow Sinks
 
-Dấu hiệu:
+Symptoms:
 
-- Worker dành nhiều thời gian chờ DB, object storage hoặc API.
-- Sink commit latency tăng cùng queue depth phía trước.
-- Thêm worker làm tăng error/timeout tại sink.
+- Workers spend most time waiting on DB, object storage, or APIs.
+- Sink commit latency climbs alongside upstream queue depth.
+- Adding workers spikes sink errors/timeouts.
 
-Biện pháp có thể là batching writes, giới hạn kết nối, thay đổi mức song song cho sink, dùng async I/O có giới hạn in-flight hoặc cải thiện phía downstream. **Không tăng worker vô hạn** khi sink không có khả năng nhận thêm.
+Batch writes, limit connections, tune sink parallelism, use bounded in-flight async I/O, or optimize downstream. **Never scale workers endlessly** against an unyielding sink.
 
-### 14.3. Hot key và thứ tự theo khóa
+### 14.3. Hot Keys and Per-Key Ordering
 
-Giả sử 90% event có cùng `customerId`, trong khi 10% còn lại phân đều nhiều khóa. Nếu event của một key phải được áp dụng theo sequence, một owner có thể thành nút nghẽn.
+Suppose 90% of events share one `customerId` while 10% spread evenly. If per-key sequence ordering applies, that single owner bottlenecks.
 
 ~~~text
-Worker P0: key HOT  → queueAge cao
-Worker P1: key A,B  → rảnh
-Worker P2: key C,D  → rảnh
+Worker P0: HOT key    → high queueAge
+Worker P1: keys A, B  → idle
+Worker P2: keys C, D  → idle
 ~~~
 
-Tăng tổng số worker nhưng giữ toàn bộ HOT key trên một worker **không làm biến mất ràng buộc thứ tự**. Có thể:
+Adding global workers while keeping the HOT key pinned to one worker **never breaks sequential constraints**. Options:
 
-- Song song hóa các phần stateless trước keyed state.
-- Dùng partial aggregation nếu phép toán và dedup cho phép.
-- Tối ưu state store hoặc chiến lược batch theo khóa.
-- Đổi mô hình nghiệp vụ chỉ khi chứng minh kết quả tương đương.
+- Parallelize stateless steps ahead of keyed state.
+- Use partial aggregation when operations and dedup allow.
+- Optimize state stores or per-key batching.
+- Alter business models only when proven equivalent.
 
-Không tự chia `SET/UPDATE/DELETE` cùng entity qua nhiều worker rồi gộp bằng phép cộng.
+Never split `SET/UPDATE/DELETE` streams for the same entity across workers and combine additively.
 
-### 14.4. Retry storm và dữ liệu lỗi
+### 14.4. Retry Storms and Bad Data
 
-Nếu một sink luôn trả lỗi tạm thời và producer retry không backoff, queue có thể được lấp bằng **cùng tác vụ được gửi nhiều lần**. Lúc đó:
+If a sink fails transiently and producers retry without backoff, queues fill with **repeated copies of identical work**:
 
-- `offered_total` tăng nhanh nhưng **unique logical events** không tăng tương ứng.
-- `queueDepth` và wait tăng.
-- CPU/DB có thể tiêu phí cho replay thay vì công việc mới.
-- Khi lỗi phục hồi, sink dễ bị **double counting** nếu thiếu idempotency.
+- `offered_total` climbs while **unique logical events** stay flat.
+- `queueDepth` and wait climb.
+- CPU/DB burn cycles on replays instead of new work.
+- Once healthy, sinks risk **double counting** without idempotency.
 
-Cần dùng retry budget, exponential backoff với jitter khi phù hợp, DLQ/quarantine cho lỗi không thể retry, và identity/version rõ.
+Enforce retry budgets, jittered exponential backoff, DLQs/quarantine for non-retryables, and clear identities/versions.
 
-## 15. Batch, streaming và xử lý phân tán: cách quan sát khác nhau
+## 15. Batch, Streaming, and Distributed: Different Observation Needs
 
-| Vấn đề | Batch hữu hạn | Streaming liên tục | Nhiều worker/cluster |
-| --- | --- | --- | --- |
-| Phạm vi input | Manifest/file/range đóng | Dòng vô hạn, offset/LSN | Các partition có tiến độ khác nhau |
-| Queue depth | Số chunk/task đang chờ | Backlog thay đổi liên tục | Tổng và phân bố theo worker |
-| Queue wait | Thời gian từ lúc task vào scheduler đến lúc chạy | Thời gian từ broker/local queue đến start | Cần cùng unit và ranh giới |
-| Completion | Đủ task, merge, publish | Theo window/checkpoint/epoch | Barrier/fan-in các partition |
-| Độ trễ | Có thể tăng do job straggler | Event lag, watermark lag, output freshness | Network shuffle, hot key, retries |
-| Backpressure | Giới hạn chunk/staging | Pause source, bounded state/queue | Quota nguồn, điều tiết remote workers |
-| Correctness | Đối soát số input và output | Dedup, replay, late events | Idempotent fan-in, ownership/epoch |
+| Aspect | Finite Batch | Continuous Streaming | Multi-Worker / Cluster |
+|---|---|---|---|
+| Input scope | Closed manifest/file/range | Unbounded stream, offset/LSN | Partitions at differing progress |
+| Queue depth | Waiting chunks/tasks | Continuously shifting backlog | Total and distribution across workers |
+| Queue wait | Scheduler enqueue to task start | Broker/local queue to start | Consistent units and boundaries |
+| Completion | All tasks done, merged, published | Per window/checkpoint/epoch | Partition barriers/fan-ins |
+| Latency | Affected by job stragglers | Event lag, watermark lag, output freshness | Network shuffle, hot keys, retries |
+| Backpressure | Bound chunks/staging | Pause source, bound state/queues | Source quotas, remote worker throttling |
+| Correctness | Reconcile input vs. output counts | Dedup, replay, late events | Idempotent fan-in, ownership/epochs |
 
-### 15.1. Batch: chờ task lớn khác queue wait của từng event
+### 15.1. Batch: Large-Task Wait Differs From Per-Event Queue Wait
 
-Trong batch, scheduler có thể giữ **một task đại diện 100.000 event** chờ 30 giây trước khi worker chạy. Nếu báo `queueWait=30s` cho từng event là sai phạm vi khi thực tế chúng chưa được tách thành từng đơn vị xử lý tại ranh giới đó.
+In batches, a scheduler might hold **one task representing 100,000 events** for 30 seconds before execution. Reporting `queueWait=30s` per event confuses scope when events haven't even been split into individual work items at that boundary.
 
-Nên phân biệt:
+Distinguish:
 
-- `task_queue_wait`: thời gian task nằm ở scheduler.
-- `event_queue_wait`: nếu event được enqueue riêng và có timestamp tương ứng.
-- `batch_processing_duration`: thời gian xử lý batch.
-- `job_completion_latency`: từ lúc manifest được chốt đến khi kết quả commit.
+- `task_queue_wait`: time the task sat in the scheduler.
+- `event_queue_wait`: when events are individually enqueued and timestamped.
+- `batch_processing_duration`: batch execution duration.
+- `job_completion_latency`: from manifest pinning to committed publish.
 
-Một task backlog=10 có thể đại diện 1.000 hoặc 100 triệu event tùy phân hoạch; cần thêm **estimated records/bytes queued**.
+A task backlog of 10 could mean 1,000 or 100 million events depending on partitioning; pair with **estimated queued records/bytes**.
 
-### 15.2. Streaming: thời gian chờ trong queue khác event-time lag
+### 15.2. Streaming: Local Queue Wait Differs From Event-Time Lag
 
-Ví dụ:
+Example:
 
 ~~~text
 eventTime=10:00
@@ -1340,45 +1340,45 @@ local enqueue=10:07
 start processing=10:07:01
 ~~~
 
-Local queue wait chỉ **1 giây**, nhưng dữ liệu đã **7 phút 1 giây** kể từ event time, do trễ ingest hoặc upstream. Nếu dashboard chỉ hiển thị local wait, người dùng có thể nhầm output là tươi.
+Local queue wait is only **1 second**, yet data is already **7 minutes 1 second** behind event time due to ingest or upstream lag. Showing only local waits misleads users into thinking outputs are fresh.
 
-Để theo dõi cửa sổ:
+For windows, monitor:
 
-- `event_time_lag` và `watermark_lag` cho biết tiến độ dữ liệu theo thời gian nghiệp vụ.
-- `queue_wait` cho biết stage cục bộ bị chặn ở đâu.
-- `allowed_lateness` quyết định event còn được cập nhật window hay bị loại trễ.
-- `state_size` và pending windows cho biết memory impact.
+- `event_time_lag` and `watermark_lag` for business-time progress.
+- `queue_wait` to locate local stage stalls.
+- `allowed_lateness` to govern late window updates vs. drops.
+- `state_size` and open windows for memory pressure.
 
-**Không được nâng watermark để “giảm queue”** khi chưa có bảo đảm nguồn; điều đó có thể làm event được chấp nhận trước đây thành `TOO_LATE`, thay đổi kết quả.
+**Never advance watermarks just to “drain queues”** without source guarantees; that marks previously acceptable events `TOO_LATE` and corrupts results.
 
-### 15.3. Phân tán: aggregate metric phải giữ phân bố
+### 15.3. Distributed: Aggregated Metrics Must Preserve Distributions
 
-Một cluster có 10 worker:
+A 10-worker cluster:
 
 ~~~text
-9 worker queueDepth=0
-1 worker queueDepth=1000
+9 workers queueDepth=0
+1 worker  queueDepth=1000
 ~~~
 
-Tổng depth=1000, trung bình/worker=100, nhưng **nguyên nhân có thể là hot partition**. Tăng toàn bộ cluster không nhất thiết giúp worker nghẽn.
+Total depth=1000, per-worker mean=100, yet **the cause may be one hot partition**. Scaling the whole cluster won't unblock the skewed worker.
 
-Dashboard nên có:
+Dashboards should show:
 
-- Tổng backlog toàn cụm và tỷ lệ tăng.
-- p95/p99 queue wait **gộp từ histogram theo đúng số event**.
-- Top partition về `oldest_queued_age`/lag.
+- Cluster-wide backlog and growth rate.
+- p95/p99 queue wait **merged from event-weighted histograms**.
+- Top partitions by `oldest_queued_age`/lag.
 - Worker busy/idle, checkpoint state, retries.
-- Định danh stage và phiên bản phân hoạch đủ để biết backlog di chuyển sau rebalance.
+- Stage IDs and partition assignment epochs to follow backlog moves across rebalances.
 
-Không lưu mọi `customerId` vào metric label để tìm hot key; hãy sử dụng **báo cáo top-k được kiểm soát quyền** hoặc sampling an toàn.
+Never dump every `customerId` into metric labels to hunt hot keys; use **access-controlled top-k reports** or safe sampling instead.
 
-## 16. Quan sát mà không phá tính đúng của pipeline
+## 16. Observing Without Breaking Pipeline Correctness
 
-Instrumentation cũng là code chạy trong luồng nghiệp vụ. Nếu đo sai hoặc làm quá nhiều việc ở hot path, nó có thể trở thành nguyên nhân nghẽn.
+Instrumentation runs inside business code. Poor or heavy instrumentation in hot paths becomes a bottleneck itself.
 
-### 16.1. Không chặn worker để ghi metric chi tiết
+### 16.1. Never Block Workers to Emit Detailed Metrics
 
-Một trường hợp dễ sai:
+Easy mistake:
 
 ~~~java
 for (Event event : events) {
@@ -1387,18 +1387,18 @@ for (Event event : events) {
 }
 ~~~
 
-Việc gửi toàn bộ payload đồng bộ qua mạng sau mỗi event có thể:
+Synchronously sending full payloads over the network per event:
 
-- Tăng service time và queue wait của những event phía sau.
-- Thêm điểm lỗi mới vào pipeline.
-- Lộ dữ liệu nhạy cảm.
-- Làm metric phản ánh **chi phí quan sát** thay vì năng lực xử lý nghiệp vụ.
+- Inflates service time and trailing queue waits.
+- Introduces a new failure point in the pipeline.
+- Leaks sensitive fields.
+- Measures **observability overhead** instead of business processing capacity.
 
-Nên dùng counter/histogram/aggregation **giới hạn chi phí**, xuất định kỳ, lấy mẫu trace có kiểm soát và theo dõi overhead của chính hệ quan sát.
+Use **cost-bounded** counters/histograms/aggregations, periodic exports, controlled trace sampling, and monitor observability overhead itself.
 
-### 16.2. Không đổi phân loại nghiệp vụ vì metric
+### 16.2. Never Alter Business Classification for Metrics
 
-Nếu tăng concurrency hoặc queue capacity làm được `processed/s` cao hơn, vẫn cần đối soát:
+Even when raising concurrency or queue size boosts `processed/s`, reconcile:
 
 \[
 N_{\mathrm{received}}=
@@ -1410,153 +1410,153 @@ N_{\mathrm{conflict}}+
 N_{\mathrm{pending}}
 \]
 
-Tập nhánh phải theo **hợp đồng pipeline thực tế**. Nếu có `rejectedBeforeAdmission` hoặc `sourceDropped`, đừng đưa chúng vào `received/admitted` rồi quên báo; cần một phương trình riêng tại **ranh giới admission**.
+Branches must match **real pipeline contracts**. If `rejectedBeforeAdmission` or `sourceDropped` exist, never omit them from accounting; maintain a separate equation at the **admission boundary**.
 
-Tương tự, `completed=1000` không có nghĩa `committed=1000` nếu còn bản ghi đang chờ sink ACK.
+Likewise, `completed=1000` does not mean `committed=1000` while records still await sink ACKs.
 
-### 16.3. Số thứ tự, retry và checkpoint
+### 16.3. Sequencing, Retries, and Checkpoints
 
-Đối với processing state:
+For stateful processing:
 
-- `queueDepth` có thể trở về 0 nhưng vẫn có **pending version gap** đang giữ trong state store.
-- Source offset có thể tiến nhưng output sink chưa commit.
-- Worker hoàn tất event có thể bị replay sau crash.
-- Một sự kiện có thể bị dequeue nhiều lần theo retry semantics nhưng chỉ được phép đóng góp **một lần** vào aggregate.
+- `queueDepth` can hit 0 while **pending version gaps** remain in state stores.
+- Source offsets might advance while sink outputs remain uncommitted.
+- Completed worker events can replay after crashes.
+- One event may dequeue multiple times across retries yet contribute **once** to aggregates.
 
-Metric nên phân biệt **attempt count** và **logical event count**, và hệ thống phải có idempotency/transaction phù hợp.
+Metrics must separate **attempt counts** from **logical event counts**, backed by idempotency/transactions.
 
-## 17. Kế hoạch thử tải và kiểm chứng
+## 17. Load Testing and Verification Plan
 
-### 17.1. Xác minh instrumentation trước khi đo năng lực
+### 17.1. Verify Instrumentation Before Measuring Capacity
 
-| Bài kiểm thử | Input/điều kiện | Kết quả phải thấy |
-| --- | --- | --- |
-| Queue rỗng | Không có event | Depth 0, không tự có wait sample |
-| Một event, worker rảnh | Enqueue rồi xử lý ngay | Queue wait nhỏ nhưng không cần đúng 0 ns |
-| Producer bị chặn | Bounded queue đầy | Admission elapsed/retries tăng; không tính toàn bộ vào queue wait |
-| Worker bị tạm dừng | Event tiếp tục vào queue đến capacity | Depth/oldest age tăng |
-| Không có dequeue | Consumer bị kẹt | Histogram queue wait có thể không có mẫu, oldest age vẫn tăng |
-| Hai worker với dữ liệu mô phỏng | 8 event, service 4 ms | SumWait=24 ms, avgDepth≈1,412 |
-| Một worker với dữ liệu mô phỏng | 8 event, service 4 ms | SumWait=84 ms, avgDepth=2,625 |
-| Retry cùng event | Hai lần nhận cùng id | Đếm attempt riêng; kết quả business không bị nhân đôi |
-| Tác vụ invalid/filter | Nhiều nhánh | Tổng phân loại khớp input |
-| Thay tải burst | Producer gửi nhanh hơn service | Depth và wait thay đổi theo nguyên nhân |
-| Giảm tải | Đủ capacity để drain | Depth/oldest age giảm, không bỏ dữ liệu |
-| Sink lỗi | Commit chậm/timeout | Queue/in-flight tăng, có backpressure và retry hợp đồng |
-| Restart sau dequeue | Chưa commit output | Replay/ack nhất quán, không mất logical event |
-| Thay partition/worker | Rebalance keyed state | Không phá ordering, queue instrumentation gắn owner/epoch đúng |
+| Test | Input / Condition | Required Observation |
+|---|---|---|
+| Empty queue | No events | Depth 0, no spurious wait samples |
+| Single event, idle worker | Enqueue then immediate processing | Small queue wait, need not equal literally 0 ns |
+| Blocked producer | Bounded queue full | Admission elapsed/retries rise; excluded from queue wait |
+| Paused worker | Events keep entering until full | Depth / oldest age rise |
+| Zero dequeues | Stuck consumer | Queue-wait histogram stops sampling while oldest age climbs |
+| Two workers, simulated data | 8 events, 4 ms service | SumWait=24 ms, avgDepth≈1.412 |
+| One worker, simulated data | 8 events, 4 ms service | SumWait=84 ms, avgDepth=2.625 |
+| Retried event | Two deliveries, same ID | Attempts counted separately; business result not doubled |
+| Invalid/filtered items | Multiple branches | Branch totals reconcile to input |
+| Burst shift | Producer outpaces service | Depth and waits shift for matching reasons |
+| Load drop | Sufficient capacity to drain | Depth / oldest age fall, zero dropped data |
+| Sink error | Slow commit / timeout | Queue/in-flight rise, contracted backpressure and retries |
+| Restart after dequeue | Pre-sink commit | Consistent replay/ACK, no lost logical event |
+| Partition/worker shift | Keyed state rebalance | Preserves order; instrumentation tracks owner/epoch |
 
-### 17.2. Thử tải bằng nhiều kiểu phân bố
+### 17.2. Test Multiple Arrival and Service Distributions
 
-Đừng chỉ dùng một dòng dữ liệu đều:
+Never test solely with uniform streams:
 
-1. **Steady load:** \(\lambda < \mu\), kiểm tra queue không tăng mãi.
-2. **Burst:** tải ngắn vượt \(\mu\), kiểm tra peak depth và recovery.
-3. **Sustained overload:** tải duy trì vượt \(\mu\), kiểm tra backpressure/rejection minh bạch.
-4. **Heavy-tailed service:** một số event xử lý rất lâu, kiểm tra p99 và oldest age.
-5. **Hot key:** phần lớn event cùng khóa cần state order, kiểm tra skew.
-6. **Large payload:** số item nhỏ nhưng tổng bytes lớn.
-7. **Retry storm:** downstream lỗi, kiểm tra bounded retry/queue.
-8. **Idle partition:** watermark/metrics không bị báo sai là khỏe khi không có dữ liệu.
+1. **Steady load:** \(\lambda < \mu\), confirm queues stay bounded.
+2. **Bursts:** short surges exceeding \(\mu\), check peak depth and drain recovery.
+3. **Sustained overload:** persistent \(\lambda > \mu\), check transparent backpressure/rejection.
+4. **Heavy-tailed service:** occasional very slow items, check p99 and oldest age.
+5. **Hot keys:** most events hit one ordered key, check skew.
+6. **Large payloads:** few items yet huge total bytes.
+7. **Retry storms:** failing downstream, check bounded retries/queues.
+8. **Idle partitions:** ensure watermarks/metrics don't misreport healthy vs. stalled.
 
-Thu kết quả theo cùng cấu hình JDK, JVM, CPU, GC, queue capacity, worker count và sink. Thử nghiệm nên chạy nhiều lần, đủ thời gian warmup và có giải thích về tác động của load generator.
+Collect results under pinned JDK, JVM, CPU, GC, queue capacity, worker count, and sink configs. Run repeated warmed-up trials and document load-generator effects.
 
-### 17.3. Điều kiện hoàn thành một phép đo
+### 17.3. Requirements for a Valid Benchmark Report
 
-Một báo cáo benchmark có giá trị phải nêu:
+A meaningful benchmark reports:
 
-- Workload: số event, payload sizes, tỷ lệ invalid/replay, số key.
-- Ranh giới: tính latency từ đâu đến đâu.
-- Admission: offered, admitted, rejected và queue retries.
-- Throughput: cả admitted, started, completed, committed.
-- Distribution: mean, p50, p95, p99, max, oldest age; số mẫu và khoảng đo.
-- Resource: queue items/bytes, CPU, memory, GC, contention và network.
+- Workload: event counts, payload sizes, invalid/replay rates, key counts.
+- Boundaries: exact latency start and end points.
+- Admission: offered, admitted, rejected, and queue retries.
+- Throughput: admitted, started, completed, and committed rates.
+- Distribution: mean, p50, p95, p99, max, oldest age; sample counts and window duration.
+- Resources: queue items/bytes, CPU, memory, GC, contention, and network.
 - Correctness: source coverage, per-key/window reconciliation, duplicate/failed/pending counts.
-- Failure: cách xử lý timeout, retry, crash và liệu sink đã commit.
+- Failures: timeout/retry/crash handling and whether sink committed.
 
-**Không báo “p99 đạt 100 ms” nếu đã bỏ những yêu cầu không được enqueue**, hoặc nếu mẫu chỉ gồm các yêu cầu đã hoàn thành còn hàng nghìn yêu cầu đang kẹt.
+**Never report “p99 is 100 ms” if un-enqueued requests were dropped**, or if samples cover only completed requests while thousands sit stuck.
 
-## 18. Các sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
-| --- | --- | --- |
-| Chỉ vẽ `queue.size()` hiện tại | Bỏ mất độ dài theo thời gian và đỉnh ngắn | Kết hợp mean/peak/oldest age |
-| Lấy trung bình vài gauge không đều | Sai so với time-weighted mean | Tích phân hoặc sample có định nghĩa rõ |
-| Đo từ trước `put()` rồi gọi là queue wait | Tính lẫn producer blocking | Tách admission wait và thời gian đã nằm trong queue |
-| Dùng `currentTimeMillis()` để đo vài micro giây | Bị ảnh hưởng wall clock và độ phân giải | Dùng `nanoTime` cho elapsed time |
-| Dùng event time làm thời điểm enqueue | Nhầm upstream lag với local queue wait | Ghi rõ mốc tạo, nhận, enqueue, start |
-| Tin rằng `queueDepth=0` nghĩa hệ rảnh | Có thể tất cả worker đang blocked in-flight | Đo in-flight/service/sink |
-| Tin histogram queue wait thấp khi không có dequeue | Không có mẫu mới vì consumer đang kẹt | Theo dõi oldest queued age |
-| Trung bình p95 giữa các instance | Sai quantile của toàn bộ event | Gộp histogram/phân bố tương thích |
-| Dùng offered rate với Little's Law dù có reject | Sai ranh giới hệ | Dùng admitted/completed và điều kiện ổn định phù hợp |
-| Dùng luật Little cho backlog tăng không giới hạn | Kết quả dự báo sai đuôi độ trễ | Nhận diện overload, chặn nguồn và đo xu hướng |
-| Tăng queue capacity để ẩn full queue | Kéo dài thời gian chờ và memory retention | Giải quyết service bottleneck/admission |
-| Tăng worker khi sink đã quá tải | Timeout/retry bùng lên | Rate limit/batching và giới hạn in-flight |
-| Chia hot key ra nhiều worker để giảm wait | Có thể đảo thứ tự state | Giữ per-key order và tối ưu phần stateless |
-| Giảm số bản ghi bằng cách drop âm thầm | Báo throughput đẹp nhưng dữ liệu sai | Phân loại, reject có hợp đồng hoặc durable buffer |
-| Chỉ đo số event, không đo bytes | Payload lớn gây OOM dù depth nhỏ | Byte budget và payload-size histogram |
-| Đặt metric label theo event ID | Bùng cardinality, rò rỉ dữ liệu | Nhãn bounded theo stage/worker/partition |
-| Đếm retry attempt như logical unique event | Phóng đại số input hoặc doanh thu | Tách logical ID, dedup và attempt metrics |
-| Đo latency mà bỏ tác động của instrumentation | Metric tự gây nghẽn | Sampling/aggregation và đo overhead |
-| Chỉ đối soát tổng final | Có thể sai bù trừ theo key/window | Đối soát từng nhánh, key, kỳ và source manifest |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Plotting only instantaneous `queue.size()` | Misses time-weighted length and short peaks | Combine mean, peak, and oldest age |
+| Averaging sparse gauge polls | Diverges from time-weighted mean | Integrate or sample rigorously |
+| Starting queue timer before `put()` | Mixes producer blocking into queue wait | Separate admission wait from in-queue residence |
+| Using `currentTimeMillis()` for microseconds | Skewed by wall-clock shifts and coarse resolution | Use `nanoTime` for elapsed intervals |
+| Using event time as enqueue time | Confuses upstream lag with local queue wait | Track create, receive, enqueue, and start separately |
+| Assuming `queueDepth=0` means idle | Workers may all be blocked in-flight | Measure in-flight, service, and sink |
+| Trusting low wait histograms during zero dequeues | No new samples while consumers stall | Monitor oldest queued age |
+| Averaging p95 across instances | Wrong system-wide quantiles | Merge compatible distributions/histograms |
+| Plugging offered rate into Little's Law despite rejections | Mismatched system boundaries | Use admitted/completed under valid steady state |
+| Applying Little's Law to infinitely growing backlogs | Wrong tail-latency forecasts | Detect overload, throttle source, track trend |
+| Growing queue capacity to hide full queues | Lengthens waits and memory retention | Fix service bottleneck or admission |
+| Adding workers against an overloaded sink | Spikes timeouts and retries | Apply rate limits, batching, and in-flight caps |
+| Splitting a hot key across workers to cut wait | Corrupts state order | Keep per-key order; parallelize stateless steps |
+| Silently dropping records to shrink queues | Pretty throughput, wrong data | Classify, contractually reject, or buffer durably |
+| Counting items without tracking bytes | Huge payloads OOM even at low depth | Enforce byte budgets and payload-size histograms |
+| Putting event IDs in metric labels | Cardinality explosion, data leaks | Use bounded stage/worker/partition labels |
+| Counting retry attempts as unique events | Inflates input or revenue numbers | Separate logical IDs, dedup, and attempts |
+| Ignoring instrumentation cost | Metrics themselves become bottleneck | Bounded sampling/aggregation, track overhead |
+| Reconciling only grand totals | Offsetting per-key/window bugs escape | Reconcile branches, keys, periods, and source manifests |
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Phân biệt `queueDepth`, `inFlight` và `broker lag` trong một hệ có worker đã nhận message nhưng chưa commit.
-2. Nếu producer bị chặn trong `put()` 100 ms rồi item nằm trong queue 20 ms, thời gian nào là admission wait và thời gian nào là queue wait?
-3. Vì sao `System.nanoTime()` phù hợp đo duration trong một JVM hơn `System.currentTimeMillis()`?
-4. Với tám giá trị wait `0,3,6,9,12,15,18,21` ms, tính mean và p95 theo nearest rank.
-5. Với 8 event trong 32 ms, tổng queue wait 84 ms, hãy tính \(\lambda\), \(\bar W_q\) và \(\bar L_q\).
-6. Nếu tăng worker lên hai, tổng wait là 24 ms trong thời gian 17 ms. Mean wait và time-weighted mean depth là bao nhiêu?
-7. Vì sao một queue có độ dài hiện tại 0 vẫn có thể có end-to-end latency rất cao?
-8. Một consumer không dequeue trong 1 phút. Điều gì xảy ra với histogram wait của item đã dequeue và với oldest queued age?
-9. Tại sao không thể lấy trung bình p95 của hai worker làm p95 toàn hệ?
-10. Nếu 40% request bị reject, p99 wait của 60% admitted rất nhỏ. Có thể kết luận hệ thống đạt SLO cho mọi request không?
-11. Little's Law cần ba đại lượng thuộc cùng phạm vi như thế nào?
-12. Khi queue depth liên tục tăng, nên kiểm tra thêm tốc độ nào và có thể kết luận gì về steady state?
-13. Vì sao một queue bounded theo số item không đủ bảo vệ heap khi payload có kích thước rất khác nhau?
-14. Một hot key tạo backlog ở một worker trong khi các worker khác rảnh. Tại sao chỉ tăng số worker có thể không giúp?
-15. Khi sink chậm, vì sao queue wait ở giai đoạn trước cũng có thể tăng theo?
-16. Khi `queue.size()` được gọi ngay sau `offer` thành công, vì sao vẫn có thể đọc được 0?
-17. Trong ví dụ đo thật, vì sao không assert `meanQueueWaitMs == 10.5` hay `maxObservedDepth == 3`?
-18. Phân biệt `event-time lag`, `queue wait` và `output freshness`.
-19. Một batch scheduler có 10 task đang chờ, mỗi task chứa 100.000 event. Vì sao không nên mô tả đơn giản là “queue depth 10 event”?
-20. Nếu worker crash sau dequeue nhưng trước sink commit, metric completion và chiến lược replay cần điều gì để không mất dữ liệu?
+1. Distinguish `queueDepth`, `inFlight`, and `broker lag` when workers have received messages not yet committed.
+2. If a producer blocks in `put()` for 100 ms and the item sits in the queue for 20 ms, which is admission wait and which is queue wait?
+3. Why does `System.nanoTime()` suit in-JVM durations better than `System.currentTimeMillis()`?
+4. Given eight waits `0,3,6,9,12,15,18,21` ms, compute mean and nearest-rank p95.
+5. With 8 events over 32 ms totaling 84 ms queue wait, compute \(\lambda\), \(\bar W_q\), and \(\bar L_q\).
+6. With two workers, total wait is 24 ms across 17 ms. What are mean wait and time-weighted mean depth?
+7. How can a queue have instantaneous depth 0 yet huge end-to-end latency?
+8. A consumer stops dequeuing for 1 minute. What happens to the dequeued-item wait histogram vs. oldest queued age?
+9. Why can't you average two workers' p95s to get system p95?
+10. If 40% of requests reject and the admitted 60% see tiny p99 wait, can you declare the system meets SLO for all requests?
+11. How must \(L,\lambda,W\) align in scope for Little's Law?
+12. When queue depth grows continuously, which additional rates should you inspect and what does that say about steady state?
+13. Why can an item-bounded queue fail to protect heap when payload sizes vary widely?
+14. One hot key creates backlog on one worker while others sit idle. Why might adding workers fail to help?
+15. When the sink slows, why can queue wait rise in upstream stages too?
+16. Why can `queue.size()` return 0 immediately after a successful `offer`?
+17. In the real-time demo, why shouldn't you assert `meanQueueWaitMs == 10.5` or `maxObservedDepth == 3`?
+18. Distinguish `event-time lag`, `queue wait`, and `output freshness`.
+19. A batch scheduler holds 10 pending tasks of 100,000 events each. Why is describing it simply as “queue depth 10 events” misleading?
+20. If a worker crashes after dequeueing before sink commit, what do completion metrics and replay strategies need to prevent data loss?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. `queueDepth` đếm item chưa bắt đầu service tại queue được định nghĩa; `inFlight` là item đã giao cho worker nhưng chưa hoàn tất; broker lag thuộc miền log/broker và có thể khác cả hai.
-2. **Admission wait=100 ms**, **queue wait=20 ms**; hai khoảng không được nhập thành một metric tên queue wait.
-3. `nanoTime()` dành cho thời lượng đã trôi qua, ít chịu vấn đề điều chỉnh wall clock; chỉ so **hiệu** những mốc có cùng time source.
-4. **Mean=10,5 ms**, **p95=21 ms** theo nearest rank với N=8.
-5. \(\lambda=8/32=0,25\) event/ms; \(\bar W_q=84/8=10,5\) ms; \(\bar L_q=84/32=2,625\) event.
-6. Mean wait=**3 ms**; mean depth=\(24/17\approx1,412\) event.
-7. Worker có thể bị block ở service/sink, còn producer bị chặn trước admission, hoặc bottleneck nằm ở queue khác.
-8. Histogram của item **đã rời queue** có thể không thêm mẫu, trong khi tuổi item cũ nhất vẫn tăng.
-9. Quantile không kết hợp bằng phép trung bình; phải gộp dữ liệu phân bố/histogram hợp lệ với cùng unit/buckets.
-10. **Không**. Rejection là một kết quả riêng của offered load, phải đo và đưa vào SLO theo hợp đồng.
-11. \(L,\lambda,W\) phải mô tả **cùng vùng hệ**, cùng quần thể công việc, với điều kiện ổn định hoặc cách xử lý biên hữu hạn.
-12. Đo admitted arrival rate, dequeue/completion rate và xu hướng \(\Delta Q/\Delta t\). Nếu tải duy trì vượt khả năng service mà không điều tiết, queue không đạt trạng thái ổn định.
-13. Một slot có thể giữ object lớn hàng chục MB; cần đo/giới hạn bytes ngoài số item.
-14. Khóa có ràng buộc ordering/state ownership; chia tùy ý có thể sai nghiệp vụ. Cần xử lý bottleneck theo key/thiết kế toán tử.
-15. Worker trước có thể phải chờ downstream, giảm dequeue rate, tạo backpressure ngược về các queue upstream.
-16. Consumer có thể lấy item giữa lúc `offer` thành công và lúc gọi `size()`. Giá trị đó chỉ là mẫu tại thời điểm quan sát.
-17. Vì lịch thread, CPU/GC, backoff và thời gian thực thay đổi; chỉ assert những bất biến nghiệp vụ/giới hạn đã được cam kết.
-18. Event-time lag đo độ trễ so với thời điểm nghiệp vụ; queue wait đo lúc chờ trong queue cụ thể; output freshness xét mốc dữ liệu đã được công bố đến đâu.
-19. Vì đơn vị queue là **task**, không phải event; cần báo cả số task, tổng event/bytes ước lượng và thời gian chờ của mỗi cấp.
-20. Cần state/offset/ack và sink commit nhất quán hoặc có replay/idempotency; `completed` không được nhầm với `committed`.
+1. `queueDepth` counts items awaiting service in the defined queue; `inFlight` counts items handed to workers not yet done; broker lag sits in the log/broker domain and can differ from both.
+2. **Admission wait = 100 ms**, **queue wait = 20 ms**; never combine both into one queue-wait metric.
+3. `nanoTime()` measures elapsed time immune to wall-clock adjustments; only subtract readings from the same clock source.
+4. **Mean = 10.5 ms**, **p95 = 21 ms** by nearest rank for N=8.
+5. \(\lambda=8/32=0.25\) events/ms; \(\bar W_q=84/8=10.5\) ms; \(\bar L_q=84/32=2.625\) events.
+6. Mean wait = **3 ms**; mean depth = \(24/17\approx1.412\) events.
+7. Workers may block in service/sink, producers may block pre-admission, or another queue bottlenecks.
+8. The **departed-item** histogram stops receiving samples while oldest queued age keeps climbing.
+9. Quantiles do not combine by averaging; merge compatible histograms/distributions sharing units and buckets.
+10. **No**. Rejections are a distinct outcome of offered load and must be measured and governed by SLAs per contract.
+11. \(L,\lambda,W\) must cover the **exact same system boundary** and work population, under steady state or properly bounded finite intervals.
+12. Check admitted arrival rate, dequeue/completion rate, and \(\Delta Q/\Delta t\) trend. Under sustained overload without throttling, queues never reach steady state.
+13. One slot can reference a multi-MB object; track and bound bytes alongside item counts.
+14. Keys enforce ordering/state ownership; arbitrary splitting breaks business semantics. Address the per-key/operator bottleneck directly.
+15. Upstream workers wait on downstream, lowering dequeue rate and propagating backpressure to upstream queues.
+16. A consumer can pop the item between `offer` succeeding and `size()` executing — it's only a point-in-time sample.
+17. Thread scheduling, CPU/GC, backoff, and real clocks vary; assert only contracted business invariants and structural bounds.
+18. Event-time lag tracks delay vs. business timestamp; queue wait tracks time inside a specific queue; output freshness tracks how current published outputs are.
+19. The queue's unit is **tasks**, not events; report task count, estimated queued events/bytes, and wait times at both levels.
+20. Consistent state/offsets/ACKs and sink commits, or replay/idempotency; never confuse `completed` with `committed`.
 
-## Ghi nhớ
+## Takeaways
 
-- **Queue depth cho biết số item đang chờ; queue wait cho biết mỗi item đã được nhận phải chờ bao lâu.** Cần đo cả hai để hiểu nghẽn.
-- **Producer admission wait, queue wait, service time và end-to-end latency là những khoảng khác nhau.** Đặt mốc sai có thể làm cả quyết định điều tiết tải sai.
-- **Độ dài trung bình theo thời gian** không mặc nhiên bằng trung bình vài mẫu `size()`; p95/p99 cần gộp phân bố đúng, không cộng các phân vị.
-- **Little's Law** giúp nối \(\bar L_q,\lambda,\bar W_q\) khi phạm vi và điều kiện phù hợp; trong batch rỗng ở hai đầu có thể đối soát bằng diện tích queue và tổng thời gian chờ.
-- **Độ dài nhỏ chưa chắc khỏe**: có thể producer đang bị chặn, worker đang in-flight, oldest event bị kẹt hoặc upstream lag rất lớn.
-- **Bounded queue và backpressure bảo vệ tài nguyên**, nhưng phải có chính sách reject/retry/pause phù hợp để không âm thầm làm mất dữ liệu.
-- **Batch, streaming và phân tán** có nhiều lớp queue, state và offset; cần giám sát theo stage, key/partition và theo mốc đã commit.
-- **Không hy sinh correctness để giảm queue wait**. Hãy đối soát số input, phân loại lỗi, replay, window state, kết quả theo khóa và sink commit trước/sau mọi thay đổi về worker, queue capacity hoặc tốc độ nguồn.
+- **Queue depth shows how many items wait; queue wait shows how long each admitted item waited.** Measure both to understand congestion.
+- **Producer admission wait, queue wait, service time, and end-to-end latency are distinct intervals.** Misplacing timestamps ruins load-regulation decisions.
+- **Time-weighted mean depth** rarely equals the average of a few `size()` samples; p95/p99 require merging valid distributions rather than averaging quantiles.
+- **Little's Law** links \(\bar L_q,\lambda,\bar W_q\) when boundaries and conditions hold; in empty-to-empty finite batches, queue area equals total wait time.
+- **Low depth doesn't prove health**: producers may be blocked, workers hung in-flight, old events stuck, or upstream lag massive.
+- **Bounded queues and backpressure protect resources**, yet require reject/retry/pause policies to avoid silently losing data.
+- **Batch, streaming, and distributed pipelines** contain layered queues, state, and offsets; monitor per stage, key/partition, and commit milestone.
+- **Never trade correctness for lower queue wait.** Reconcile inputs, error classes, replays, window state, per-key totals, and sink commits before and after tuning workers, queue bounds, or source rates.
 
-Trong **DATA_PROCESSING**, quan sát đúng hàng đợi là bước nền để điều tiết một pipeline **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** an toàn. Một dashboard hữu ích phải trả lời được: **“Công việc đang chờ ở đâu, đã chờ bao lâu, vì sao chưa được xử lý, và khi điều tiết tải thì dữ liệu lẫn kết quả cuối có còn đúng không?”**
+In **DATA_PROCESSING**, accurate queue observation underpins safely regulating pipelines that **normalize, filter, transform, join, group, and aggregate**. A useful dashboard answers: **“Where is work waiting, how long has it waited, why hasn't it cleared, and under load regulation are data and final results still accurate?”**

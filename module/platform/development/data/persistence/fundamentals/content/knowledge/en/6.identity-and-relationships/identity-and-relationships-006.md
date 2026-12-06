@@ -1,53 +1,53 @@
-# Quan hệ một–một, một–nhiều và nhiều–nhiều
+# One-to-One, One-to-Many, and Many-to-Many Relationships
 
-## 1. Vì sao phải thiết kế quan hệ giữa các thực thể?
+## 1. Why Design Relationships Between Entities?
 
-Một ứng dụng Java bán hàng thường phải lưu nhiều loại dữ liệu: khách hàng, hồ sơ bổ sung của khách hàng, đơn hàng và sản phẩm. Nếu lưu tất cả vào một bảng lớn, thông tin khách hàng bị lặp ở mỗi dòng hàng; thay đổi số điện thoại dễ gây không nhất quán, còn việc tính số đơn hàng hoặc số sản phẩm cần nhiều thao tác sửa dữ liệu phức tạp.
+A Java sales application typically stores multiple kinds of data: customers, extended customer profiles, orders, and products. Storing everything in one wide table duplicates customer details on every order line; updating a phone number easily causes inconsistency, and counting orders or products requires complex data modifications.
 
-Một cách thiết kế phù hợp là tách những sự thật có vòng đời và ý nghĩa khác nhau thành các bảng, rồi diễn đạt **mối quan hệ** bằng khóa và ràng buộc. Ba dạng quan hệ phổ biến nhất là:
+A sound design separates facts with distinct lifecycles and meanings into separate tables, then expresses **relationships** using keys and constraints. The three most common relationship types are:
 
-- **Một–một (1:1):** một bản ghi phía A liên kết với nhiều nhất một bản ghi phía B, và ngược lại.
-- **Một–nhiều (1:N):** một bản ghi phía A có thể liên kết với nhiều bản ghi phía B, nhưng mỗi B liên kết với tối đa một A theo quan hệ đang xét.
-- **Nhiều–nhiều (N:M):** một bản ghi phía A có thể liên kết với nhiều B, đồng thời một B có thể liên kết với nhiều A.
+- **One-to-One (1:1):** one record on side A links to at most one record on side B, and vice versa.
+- **One-to-Many (1:N):** one record on side A can link to many records on side B, while each B links to at most one A in that relationship.
+- **Many-to-Many (N:M):** one record on side A can link to many B records, and one B can link to many A records.
 
-Bài học thuộc chương **Định danh và quan hệ** của học phần **DATA_PERSISTENCE_FUNDAMENTALS**. Trong bức tranh lưu trữ dữ liệu bền vững của Java, thiết kế quan hệ ảnh hưởng trực tiếp tới lược đồ, tính toàn vẹn, cách truy vấn và tạo chỉ mục, giao dịch, kiểm soát đồng thời, cũng như cách ánh xạ dữ liệu sang các đối tượng Java.
+This lesson belongs to the **Identity and Relationships** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Within Java data persistence, relationship design directly impacts schemas, integrity, queries and indexing, transactions, concurrency control, and how data maps to Java objects.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **bội số tối đa** (1 hay nhiều) và **tính bắt buộc** (0 hay 1 trở lên) ở từng đầu quan hệ.
-2. Biểu diễn ba dạng quan hệ bằng **PRIMARY KEY**, **FOREIGN KEY**, **UNIQUE**, **NOT NULL** và bảng trung gian.
-3. Viết các truy vấn **JOIN** phù hợp, xử lý tình huống một hàng cha tạo ra nhiều hàng kết quả.
-4. Chọn chính sách xóa, cập nhật và kiểm soát dữ liệu lịch sử.
-5. Tránh những lỗi ánh xạ Java/JPA hoặc truy vấn JDBC thường gặp khi làm việc với quan hệ.
+1. Distinguish **maximum multiplicity** (1 or many) from **optionality/mandatory participation** (0 or 1+) at each end of a relationship.
+2. Express the three relationship types using **PRIMARY KEY**, **FOREIGN KEY**, **UNIQUE**, **NOT NULL**, and join tables.
+3. Write appropriate **JOIN** queries and handle cases where one parent row produces multiple result rows.
+4. Choose deletion, update, and historical-data retention policies.
+5. Avoid common Java/JPA mapping and JDBC querying mistakes when working with relationships.
 
-## 2. Đọc đúng bội số: 1:1, 1:N, N:M chưa nói hết câu chuyện
+## 2. Reading Multiplicity Accurately: 1:1, 1:N, N:M Do Not Tell the Whole Story
 
-Khi nói “khách hàng có nhiều đơn hàng”, cần hỏi rõ:
+When saying "a customer has many orders," ask explicitly:
 
-- Một khách hàng có **bắt buộc** phải có ít nhất một đơn hàng không?
-- Một đơn hàng có **bắt buộc** phải thuộc một khách hàng không?
-- Đơn hàng có thể đồng thời thuộc hai khách hàng không?
-- Một liên kết có được thay đổi theo thời gian hoặc cần giữ lịch sử không?
+- **Must** a customer have at least one order?
+- **Must** an order belong to a customer?
+- Can an order belong to two customers at the same time?
+- Can a link change over time, or must its history be preserved?
 
-Để trả lời, mô hình thường ghi thêm **bội số tối thiểu và tối đa** ở mỗi đầu:
+To answer these, models often record **minimum and maximum multiplicity** at each end:
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Notation | Meaning | Example |
 | --- | --- | --- |
-| **0..1** | Không có hoặc có đúng một | Khách hàng có thể chưa tạo hồ sơ chi tiết |
-| **1..1** | Bắt buộc có đúng một | Mỗi đơn hàng phải thuộc một khách hàng |
-| **0..\*** | Không có hoặc có nhiều | Khách hàng mới có thể chưa có đơn nào |
-| **1..\*** | Phải có ít nhất một; có thể có nhiều | Đơn đã xác nhận phải có ít nhất một dòng hàng, nếu nghiệp vụ quy định |
+| **0..1** | Zero or exactly one | A customer may not have created a detailed profile yet |
+| **1..1** | Mandatory, exactly one | Every order must belong to one customer |
+| **0..\*** | Zero or many | A new customer may have zero orders |
+| **1..\*** | At least one; possibly many | A confirmed order must have at least one line item, if business rules require it |
 
-**1:N không tự động có nghĩa “mỗi A phải có N bản ghi B”.** Trong nhiều ứng dụng, quan hệ khách hàng–đơn hàng có dạng một khách hàng **0..N** đơn hàng; một đơn hàng **đúng một** khách hàng. Những con số này là **quy tắc nghiệp vụ**, còn ràng buộc SQL là công cụ thực thi một phần hoặc toàn bộ quy tắc đó.
+**1:N does not automatically mean "every A must have N records of B."** In many apps, the customer–order relationship is one customer to **0..N** orders; one order to **exactly one** customer. Those numbers are **business rules**, and SQL constraints are tools that enforce part or all of them.
 
-### 2.1. Sơ đồ ví dụ xuyên suốt
+### 2.1. End-to-End Example Diagram
 
 ~~~mermaid
 erDiagram
-    CUSTOMER ||--o| CUSTOMER_PROFILE : "co ho so"
-    CUSTOMER ||--o{ PURCHASE_ORDER : "dat"
-    PURCHASE_ORDER ||--o{ ORDER_ITEM : "gom"
-    PRODUCT ||--o{ ORDER_ITEM : "xuat hien trong"
+    CUSTOMER ||--o| CUSTOMER_PROFILE : "has profile"
+    CUSTOMER ||--o{ PURCHASE_ORDER : "places"
+    PURCHASE_ORDER ||--o{ ORDER_ITEM : "contains"
+    PRODUCT ||--o{ ORDER_ITEM : "appears in"
 
     CUSTOMER {
         bigint customer_id PK
@@ -78,53 +78,53 @@ erDiagram
     }
 ~~~
 
-Đọc sơ đồ từ trái qua phải theo nghiệp vụ:
+Reading left to right in business terms:
 
-- **Customer ↔ CustomerProfile** là **1:0..1**: một khách hàng có thể không có hồ sơ, nhưng mỗi hồ sơ thuộc đúng một khách hàng.
-- **Customer → PurchaseOrder** là **1:N**: một khách hàng có thể có nhiều đơn; mỗi đơn thuộc đúng một khách.
-- **PurchaseOrder ↔ Product** là **N:M** thông qua **OrderItem**: một đơn gồm nhiều sản phẩm và một sản phẩm xuất hiện trong nhiều đơn khác nhau.
+- **Customer ↔ CustomerProfile** is **1:0..1**: a customer may lack a profile, yet each profile belongs to exactly one customer.
+- **Customer → PurchaseOrder** is **1:N**: a customer can have many orders; each order belongs to exactly one customer.
+- **PurchaseOrder ↔ Product** is **N:M** via **OrderItem**: an order contains multiple products, and a product appears across multiple orders.
 
-Sơ đồ ER mô tả các ràng buộc dự định. Chỉ khi lược đồ và quy trình ghi thực sự kiểm soát được chúng, dữ liệu mới được bảo đảm tuân theo mô hình.
+An ER diagram describes intended constraints. Only when the schema and write workflows actively enforce them is data guaranteed to obey the model.
 
-## 3. Ba yếu tố nền tảng: định danh, khóa ngoại, ràng buộc duy nhất
+## 3. Three Foundational Building Blocks: Identity, Foreign Keys, and Unique Constraints
 
-### 3.1. PRIMARY KEY định danh hàng
+### 3.1. PRIMARY KEY Identifies Rows
 
-**Khóa chính (PRIMARY KEY)** phân biệt từng hàng trong một bảng; giá trị khóa chính phải duy nhất và không NULL.
+A **PRIMARY KEY** distinguishes individual rows in a table; primary key values must be unique and non-NULL.
 
-Ví dụ **customer.customer_id = 42** định danh một khách hàng cụ thể. Tên hiển thị hoặc số điện thoại thường không thích hợp làm khóa chính vì có thể thay đổi hoặc không bảo đảm duy nhất.
+For example, **customer.customer_id = 42** identifies a specific customer. Display names or phone numbers are usually poor primary keys because they can change or are not guaranteed unique.
 
-Một khóa chính có thể gồm một cột hoặc nhiều cột; **(order_id, product_id)** trong **order_item** là khóa ghép nếu nghiệp vụ quy định mỗi sản phẩm chỉ xuất hiện **một dòng** trong mỗi đơn.
+A primary key can consist of one or multiple columns; **(order_id, product_id)** in **order_item** is a composite key if business rules stipulate that each product appears on **at most one line** per order.
 
-### 3.2. FOREIGN KEY biểu diễn liên kết
+### 3.2. FOREIGN KEY Expresses Links
 
-**Khóa ngoại (FOREIGN KEY)** yêu cầu giá trị tham chiếu khớp một khóa được phép tham chiếu ở bảng khác. Ví dụ, **purchase_order.customer_id** tham chiếu **customer.customer_id**.
+A **FOREIGN KEY** requires the referencing value to match an eligible target key in another table. For instance, **purchase_order.customer_id** references **customer.customer_id**.
 
-Nếu đơn hàng chứa **customer_id = 999** mà khách 999 không tồn tại, cơ sở dữ liệu từ chối thao tác ghi khi ràng buộc FK có hiệu lực. Đây là **toàn vẹn tham chiếu**.
+If an order holds **customer_id = 999** when customer 999 does not exist, the database rejects the write while the FK constraint is active. This is **referential integrity**.
 
-Khóa ngoại có thể nằm ở bảng “con” của một quan hệ 1:N, hoặc nằm ở bảng liên kết của quan hệ N:M. **Chỉ tạo FOREIGN KEY chưa đủ để xác định một quan hệ là 1:1**, vì nhiều hàng ở bảng tham chiếu có thể cùng trỏ về một hàng đích.
+A foreign key can sit on the "child" table of a 1:N relationship, or inside the join table of an N:M relationship. **Creating a FOREIGN KEY alone is not enough to make a relationship 1:1**, since multiple rows in the referencing table can point to the same target row.
 
-### 3.3. UNIQUE kiểm soát bội số tối đa
+### 3.3. UNIQUE Controls Maximum Multiplicity
 
-Muốn mỗi khách hàng có nhiều nhất một hồ sơ, cột **customer_profile.customer_id** phải có tính duy nhất. Nếu cột này đồng thời là **PRIMARY KEY**, tính duy nhất đã được bảo đảm; không cần thêm UNIQUE trùng lặp.
+To ensure each customer has at most one profile, **customer_profile.customer_id** must be unique. If that column is also the **PRIMARY KEY**, uniqueness is already guaranteed; do not add a redundant UNIQUE constraint.
 
-Với mô hình khác dùng **customer_profile.profile_id** làm khóa chính riêng, cột **customer_profile.customer_id** cần **UNIQUE** để vẫn giữ quan hệ 1:1.
+In an alternative design using a separate **customer_profile.profile_id** as primary key, **customer_profile.customer_id** needs **UNIQUE** to preserve the 1:1 relationship.
 
-Cần chú ý: trong nhiều hệ quản trị SQL, một ràng buộc UNIQUE thông thường cho phép nhiều giá trị NULL. Vì vậy nếu yêu cầu “mỗi hồ sơ bắt buộc phải thuộc đúng một khách”, phải dùng thêm **NOT NULL** hoặc để cột đó là PRIMARY KEY. Chi tiết xử lý NULL của UNIQUE khác nhau theo hệ quản trị và cấu hình.
+Note: in many SQL engines, a standard UNIQUE constraint allows multiple NULL values. Therefore, if the rule states "every profile must belong to exactly one customer," also add **NOT NULL** or make the column the PRIMARY KEY. Exact NULL handling under UNIQUE varies by DBMS and configuration.
 
-## 4. Quan hệ một–một (1:1)
+## 4. One-to-One Relationships (1:1)
 
-### 4.1. Khi nào dùng?
+### 4.1. When to Use Them
 
-Ví dụ khách hàng (**customer**) có thể có một hồ sơ chi tiết (**customer_profile**) chứa số điện thoại và ngày sinh. Tách hai bảng có thể hữu ích khi:
+For example, a customer (**customer**) may have an extended profile (**customer_profile**) holding phone number and birth date. Splitting into two tables can be useful when:
 
-- Dữ liệu hồ sơ là **tùy chọn**: khách hàng vẫn được tạo tài khoản mà không điền thông tin bổ sung.
-- Hồ sơ có **quyền truy cập, vòng đời hoặc chính sách giữ dữ liệu** khác thông tin tài khoản.
-- Hồ sơ được quản lý bởi một thành phần hoặc quá trình nghiệp vụ riêng.
+- Profile data is **optional**: customers can create accounts without filling in extra details.
+- The profile has **different access permissions, lifecycle, or retention policies** from account data.
+- The profile is managed by a separate component or business workflow.
 
-Tuy nhiên, không phải cứ các cột có vẻ khác loại thì nên tách 1:1. Nếu chúng luôn được tạo, đọc và thay đổi cùng lúc, có thể để cùng một bảng để giảm độ phức tạp JOIN. Thiết kế cần dựa trên vòng đời và ràng buộc của dữ liệu.
+However, do not split columns into 1:1 simply because they look distinct. If they are always created, read, and modified together, keeping them in one table reduces JOIN complexity. Base the design on data lifecycle and constraints.
 
-### 4.2. Cách phổ biến: khóa chính đồng thời là khóa ngoại
+### 4.2. Common Pattern: Primary Key Also Serving as Foreign Key
 
 ~~~sql
 CREATE TABLE customer (
@@ -141,30 +141,30 @@ CREATE TABLE customer_profile (
 );
 ~~~
 
-Ở bảng **customer_profile**, **customer_id** giữ hai vai trò:
+In **customer_profile**, **customer_id** plays two roles:
 
-1. **PRIMARY KEY**: không thể có hai hồ sơ cùng customer_id.
-2. **FOREIGN KEY**: không thể có hồ sơ của khách hàng không tồn tại.
+1. **PRIMARY KEY**: there cannot be two profiles with the same customer_id.
+2. **FOREIGN KEY**: there cannot be a profile for a non-existent customer.
 
-Kết quả là: mỗi hồ sơ có **đúng một** khách hàng và mỗi khách hàng có **tối đa một** hồ sơ. Khách hàng vẫn có thể **không có** hồ sơ, vì cấu trúc hiện tại không ép phải tồn tại hàng tương ứng ở bảng profile.
+As a result, each profile has **exactly one** customer, and each customer has **at most one** profile. A customer can still have **no** profile, because the current structure does not force a corresponding profile row to exist.
 
-**ON DELETE CASCADE** ở quan hệ này nghĩa là khi xóa một khách hàng thành công, hồ sơ của khách đó cũng được xóa. Trong hệ thống thực, cần cân nhắc chính sách lưu giữ dữ liệu; không nên dùng CASCADE theo thói quen.
+**ON DELETE CASCADE** here means deleting a customer also deletes that customer's profile. In real systems, evaluate data retention policies carefully; do not enable CASCADE out of habit.
 
-### 4.3. Biến thể: khóa ngoại duy nhất, tách khỏi khóa chính
+### 4.3. Variant: Unique Foreign Key Separate from Primary Key
 
-Một bảng hồ sơ cũng có thể mang **profile_id** riêng, và áp dụng:
+A profile table can also carry its own **profile_id** and apply:
 
 ~~~sql
--- Minh họa phần định nghĩa cần có trong một biến thể lược đồ
+-- Illustrates column definitions needed in a schema variant
 profile_id  BIGINT PRIMARY KEY,
 customer_id BIGINT NOT NULL UNIQUE REFERENCES customer(customer_id)
 ~~~
 
-Cách này vẫn bảo đảm **tối đa một hồ sơ cho mỗi khách hàng**, nhưng mỗi hồ sơ có định danh độc lập. Đoạn trên là các khai báo cột minh họa, không phải một câu lệnh SQL hoàn chỉnh để chạy nguyên trạng.
+This still guarantees **at most one profile per customer**, while giving each profile an independent identifier. The snippet above shows illustrative column declarations, not a complete standalone SQL statement.
 
-**Khi nào cần 1:1 bắt buộc ở cả hai phía?** Nếu ngay khi tạo khách hàng phải có hồ sơ, chỉ FK từ profile tới customer chưa bảo đảm điều đó. Có thể hợp nhất hai bảng, hoặc kiểm soát quá trình tạo hai hàng trong cùng giao dịch và dùng cơ chế ràng buộc bổ sung phù hợp hệ quản trị. Hai bảng với FK riêng không tự động giải quyết bài toán bắt buộc hai chiều và có thể phát sinh vòng phụ thuộc lúc chèn.
+**What if 1:1 is mandatory on both sides?** If a customer must immediately have a profile at creation time, an FK from profile to customer alone does not enforce that. You can merge the tables, or control creating both rows in the same transaction alongside DBMS-appropriate extra constraints. Two separate tables with individual FKs do not automatically enforce bidirectional mandatory participation and can create circular insertion dependencies.
 
-### 4.4. Truy vấn 1:1 với LEFT JOIN
+### 4.4. Querying 1:1 with LEFT JOIN
 
 ~~~sql
 SELECT c.customer_id, c.full_name, p.phone, p.birth_date
@@ -174,15 +174,15 @@ LEFT JOIN customer_profile AS p
 ORDER BY c.customer_id;
 ~~~
 
-**LEFT JOIN** vẫn giữ khách hàng chưa có hồ sơ; các cột của **p** khi đó là NULL. Nếu thay bằng **INNER JOIN**, kết quả chỉ còn khách hàng đã tạo profile.
+**LEFT JOIN** preserves customers who lack a profile; columns from **p** will be NULL. Switching to **INNER JOIN** keeps only customers who have created a profile.
 
-Cần phân biệt “không có hàng profile” với “có hàng profile nhưng **phone** bằng NULL”: hai trường hợp có ý nghĩa khác nhau, dù cùng có thể trả về NULL ở cột phone. Muốn kiểm tra sự tồn tại của hồ sơ, nên xét **p.customer_id IS NULL** hoặc **IS NOT NULL**.
+Distinguish "no profile row exists" from "profile row exists with **phone** equal to NULL": the two cases have different meanings, even though both yield NULL in the phone column. To test whether a profile exists, inspect **p.customer_id IS NULL** or **IS NOT NULL**.
 
-## 5. Quan hệ một–nhiều (1:N)
+## 5. One-to-Many Relationships (1:N)
 
-### 5.1. Khách hàng và đơn hàng
+### 5.1. Customers and Orders
 
-Một khách có thể đặt nhiều đơn, còn mỗi đơn chỉ thuộc về một khách. Vì thế, **khóa ngoại nằm ở phía nhiều**: bảng **purchase_order**.
+One customer can place many orders, whereas each order belongs to only one customer. Therefore, **the foreign key sits on the "many" side**: the **purchase_order** table.
 
 ~~~sql
 CREATE TABLE purchase_order (
@@ -195,16 +195,16 @@ CREATE TABLE purchase_order (
 );
 ~~~
 
-Ràng buộc ở đây thể hiện:
+The constraints here express:
 
-- **customer_id NOT NULL**: mỗi đơn bắt buộc có tham chiếu khách hàng.
-- **FOREIGN KEY**: khách hàng được tham chiếu phải tồn tại.
-- **Không UNIQUE trên purchase_order.customer_id**: nhiều đơn được phép cùng tham chiếu một khách.
-- **ON DELETE RESTRICT**: không thể xóa vật lý một khách hàng đang có đơn tham chiếu; chính sách này giúp tránh mất liên kết lịch sử giao dịch.
+- **customer_id NOT NULL**: every order must reference a customer.
+- **FOREIGN KEY**: the referenced customer must exist.
+- **No UNIQUE on purchase_order.customer_id**: multiple orders may reference the same customer.
+- **ON DELETE RESTRICT**: a customer with referencing orders cannot be physically deleted; this policy avoids losing transaction-history links.
 
-Một khách hàng có thể chưa đặt đơn, vì trong cơ sở dữ liệu chưa có hàng nào của **purchase_order** trỏ đến họ. **NOT NULL của khóa ngoại chỉ bảo đảm mỗi hàng phía con có cha**, không buộc mỗi hàng phía cha phải có con.
+A customer may have placed zero orders, because no rows in **purchase_order** point to them yet. **NOT NULL on the foreign key ensures each child row has a parent**, not that each parent row has children.
 
-### 5.2. Dữ liệu minh họa
+### 5.2. Illustrative Data
 
 **customer**
 
@@ -220,23 +220,23 @@ Một khách hàng có thể chưa đặt đơn, vì trong cơ sở dữ liệu 
 | 100 | 1 | PAID |
 | 101 | 1 | NEW |
 
-Trong tập dữ liệu này:
+In this dataset:
 
-- Khách **1** có hai đơn hàng.
-- Khách **2** chưa có đơn nào.
-- Cả hai đơn đều thuộc khách **1**; không có chuyện một đơn thuộc đồng thời hai khách qua cột customer_id hiện tại.
+- Customer **1** has two orders.
+- Customer **2** has zero orders.
+- Both orders belong to customer **1**; a single order cannot simultaneously belong to two customers via the current `customer_id` column.
 
-### 5.3. Truy vấn từ cha sang con và thống kê
+### 5.3. Querying Parent-to-Child and Aggregations
 
 ~~~sql
--- Các đơn của một khách hàng
+-- Orders belonging to a customer
 SELECT order_id, status, ordered_at
 FROM purchase_order
 WHERE customer_id = 1
 ORDER BY ordered_at DESC, order_id DESC;
 ~~~
 
-Một truy vấn tổng hợp có thể giữ cả khách hàng chưa đặt đơn:
+An aggregation query can retain customers who have not placed any orders:
 
 ~~~sql
 SELECT
@@ -250,13 +250,13 @@ GROUP BY c.customer_id, c.full_name
 ORDER BY c.customer_id;
 ~~~
 
-Với dữ liệu minh họa, kết quả là **2 đơn** cho Nguyễn An và **0 đơn** cho Trần Bình.
+With the sample data, the result is **2 orders** for Nguyễn An and **0 orders** for Trần Bình.
 
-**Vì sao COUNT(o.order_id), không dùng COUNT(*)?** Khi LEFT JOIN không tìm thấy đơn, hệ thống vẫn tạo ra một hàng kết quả với phần phía đơn là NULL. **COUNT(*)** tính cả hàng này và có thể cho **1** đối với khách không có đơn; **COUNT(o.order_id)** chỉ đếm các đơn có ID khác NULL.
+**Why COUNT(o.order_id) instead of COUNT(*)?** When LEFT JOIN finds no order, it still emits one result row with NULLs on the order side. **COUNT(*)** counts that row and would return **1** for a customer with no orders; **COUNT(o.order_id)** counts only non-NULL order IDs.
 
-### 5.4. Một–nhiều có thể là quan hệ tự tham chiếu
+### 5.4. One-to-Many Can Be Self-Referencing
 
-Ví dụ bảng **employee** có **manager_id** tham chiếu lại **employee.employee_id**: một quản lý có nhiều nhân viên, mỗi nhân viên có tối đa một quản lý trực tiếp trong mô hình đang xét.
+For example, an **employee** table has **manager_id** referencing **employee.employee_id**: one manager manages many employees, and each employee has at most one direct manager in the model.
 
 ~~~sql
 CREATE TABLE employee (
@@ -267,26 +267,37 @@ CREATE TABLE employee (
 );
 ~~~
 
-**manager_id NULL** có thể biểu diễn nhân viên cấp cao không có quản lý trực tiếp. **CHECK** chỉ ngăn tự quản lý trực tiếp, chưa chặn vòng gián tiếp như A quản lý B, B quản lý C, C lại quản lý A. Khi nghiệp vụ yêu cầu cấu trúc cây không chu trình, cần kiểm soát điều kiện đó riêng.
+**manager_id NULL** can represent top executives with no direct manager. **CHECK** only blocks direct self-management; it does not prevent indirect cycles like A managing B, B managing C, and C managing A. When the business requires an acyclic tree structure, enforce that condition separately.
 
-## 6. Quan hệ nhiều–nhiều (N:M)
+## 6. Many-to-Many Relationships (N:M)
 
-### 6.1. Vì sao cần bảng trung gian?
+### 6.1. Why Is an Intermediate Table Needed?
 
-Một đơn hàng có thể chứa nhiều sản phẩm. Một sản phẩm có thể xuất hiện trong nhiều đơn hàng. Không thể biểu diễn đúng cả hai phía bằng **một khóa ngoại đặt trên purchase_order** hay **một khóa ngoại đặt trên product**.
+An order can contain multiple products. A product can appear in multiple orders. You cannot represent both sides accurately with **a single foreign key on purchase_order** or **a single foreign key on product**.
 
-Trong mô hình quan hệ, giải pháp thông dụng là tạo **bảng liên kết (junction / association table)**: mỗi hàng đại diện cho **một lần liên kết** giữa một đơn và một sản phẩm.
+In relational modeling, the standard solution is a **junction / association table**: each row represents **one link instance** between an order and a product.
 
 ~~~text
 purchase_order (1) ---- (N) order_item (N) ---- (1) product
 
-Nhìn từ purchase_order đến product:
-một đơn có nhiều sản phẩm; một sản phẩm thuộc nhiều đơn.
+Looking from purchase_order to product:
+one order has many products; one product belongs to many orders.
+```
 ~~~
+*(Wait — let's keep the exact `~~~text` block without extra markers!)* Let's make sure we write exact `~~~text` verbatim:
 
-Thay vì ghi nhiều ID sản phẩm trong một chuỗi như **"10,11,12"**, mỗi cặp **(order_id, product_id)** được lưu thành một hàng riêng. Cách này cho phép khóa ngoại, lọc theo sản phẩm, thống kê và cập nhật số lượng rõ ràng.
+```text
+purchase_order (1) ---- (N) order_item (N) ---- (1) product
 
-### 6.2. Lược đồ đầy đủ với thuộc tính của quan hệ
+Looking from purchase_order to product:
+one order has many products; one product belongs to many orders.
+```
+
+Wait: in `006.md` lines 280-285, it uses `~~~text` and `~~~`, so keep `~~~text` and `~~~`. Good, I haven't written the file yet — writing cleanly now!
+
+Instead of storing multiple product IDs inside a string like **"10,11,12"**, each **(order_id, product_id)** pair is stored as its own row. This enables foreign keys, filtering by product, aggregations, and clean quantity updates.
+
+### 6.2. Complete Schema with Relationship Attributes
 
 ~~~sql
 CREATE TABLE product (
@@ -308,16 +319,16 @@ CREATE TABLE order_item (
 );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **order_id** tham chiếu đơn hàng.
-- **product_id** tham chiếu sản phẩm.
-- **quantity** và **unit_price** mô tả *sản phẩm trong đơn cụ thể*, không chỉ mô tả đơn hàng hay sản phẩm độc lập.
-- **PRIMARY KEY (order_id, product_id)** bảo đảm mỗi sản phẩm có tối đa một dòng trong cùng một đơn.
+- **order_id** references the order.
+- **product_id** references the product.
+- **quantity** and **unit_price** describe *the product within that specific order*, not the order or product independently.
+- **PRIMARY KEY (order_id, product_id)** guarantees each product appears at most once per order.
 
-Nếu nghiệp vụ cho phép cùng một sản phẩm xuất hiện nhiều dòng trong một đơn (chẳng hạn tùy chọn đóng gói, chiết khấu hoặc lô hàng khác nhau), khóa ghép trên **(order_id, product_id)** sẽ quá chặt. Lúc đó có thể tạo **order_item_id** riêng hoặc bổ sung **line_no** vào khóa để định danh từng dòng.
+If business rules allow the same product to appear on multiple lines in a single order (e.g., different packaging options, discounts, or lots), a composite key on **(order_id, product_id)** is too restrictive. You can then introduce a dedicated **order_item_id** or add **line_no** to the key to identify each line.
 
-### 6.3. Dữ liệu minh họa và sự khác nhau giữa giá hiện tại và giá giao dịch
+### 6.3. Illustrative Data and the Difference Between Current Price and Transaction Price
 
 **product**
 
@@ -334,11 +345,11 @@ Nếu nghiệp vụ cho phép cùng một sản phẩm xuất hiện nhiều dò
 | 100 | 11 | 1 | 350000.00 |
 | 101 | 10 | 1 | 170000.00 |
 
-Đơn **100** có hai loại sản phẩm; sản phẩm **10** xuất hiện ở hai đơn **100** và **101**. Đơn giá của sản phẩm 10 ở đơn cũ là **150000**, trong khi giá hiện tại là **170000**. Đây là hai sự thật khác nhau; không nên tính lại lịch sử đơn từ **product.current_price**.
+Order **100** contains two product types; product **10** appears in both orders **100** and **101**. The unit price of product 10 in the earlier order was **150000**, whereas its current price is **170000**. These are two separate facts; never recalculate past order totals from **product.current_price**.
 
-Tổng tiền của đơn **100** là **2 × 150000 + 1 × 350000 = 650000**.
+The total of order **100** is **2 × 150000 + 1 × 350000 = 650000**.
 
-### 6.4. JOIN qua bảng trung gian
+### 6.4. Joining Through the Intermediate Table
 
 ~~~sql
 SELECT
@@ -355,9 +366,9 @@ WHERE o.order_id = 100
 ORDER BY p.sku;
 ~~~
 
-Kết quả gồm **hai hàng**, tương ứng hai dòng sản phẩm của đơn **100**. Cột **order_id** xuất hiện lặp lại không có nghĩa dữ liệu đơn hàng bị lưu lặp trong bảng **purchase_order**; đó là tính chất của kết quả JOIN một–nhiều.
+The result contains **two rows**, corresponding to the two line items of order **100**. Having **order_id** repeat in the output does not mean order data is duplicated in **purchase_order**; that is a property of a one-to-many JOIN result.
 
-Tổng tiền của các đơn có dòng hàng:
+Total amount for orders that have line items:
 
 ~~~sql
 SELECT
@@ -369,7 +380,7 @@ GROUP BY o.order_id
 ORDER BY o.order_id;
 ~~~
 
-Truy vấn dùng **INNER JOIN** nên những đơn chưa có dòng hàng sẽ không xuất hiện. Nếu cần trả cả đơn rỗng với tổng 0:
+Because the query uses **INNER JOIN**, orders without line items do not appear. To include empty orders with total 0:
 
 ~~~sql
 SELECT
@@ -381,66 +392,66 @@ GROUP BY o.order_id
 ORDER BY o.order_id;
 ~~~
 
-**COALESCE** đổi kết quả NULL của SUM thành 0. Điều này phù hợp với ngữ nghĩa “tổng tiền chưa có dòng hàng”; trong bài toán khác, NULL có thể mang ý nghĩa “chưa tính được” và không nên tự động thay thế.
+**COALESCE** turns the NULL result of SUM into 0. That fits the semantics of "total when there are no line items"; in other problems, NULL can mean "not yet calculated" and should not be replaced automatically.
 
-## 7. Những ràng buộc mà sơ đồ quan hệ chưa tự bảo đảm
+## 7. Constraints That Relational Schemas Do Not Automatically Guarantee
 
-### 7.1. Bội số tối đa thường dễ thực thi hơn bội số tối thiểu
+### 7.1. Maximum Multiplicity Is Usually Easier to Enforce Than Minimum Multiplicity
 
-Các ràng buộc phổ biến có thể bảo đảm:
+Common enforceable constraints:
 
-| Yêu cầu | Công cụ SQL điển hình |
+| Requirement | Typical SQL Tool |
 | --- | --- |
-| Mỗi hàng có định danh duy nhất | PRIMARY KEY |
-| Mỗi đơn thuộc đúng một khách đang tồn tại | NOT NULL + FOREIGN KEY |
-| Mỗi khách có tối đa một profile | PRIMARY KEY hoặc UNIQUE trên profile.customer_id |
-| Một sản phẩm xuất hiện tối đa một dòng trong cùng đơn | PRIMARY KEY(order_id, product_id) |
-| Số lượng đặt phải dương | CHECK (quantity > 0) |
+| Every row has a unique identifier | PRIMARY KEY |
+| Every order belongs to one existing customer | NOT NULL + FOREIGN KEY |
+| Each customer has at most one profile | PRIMARY KEY or UNIQUE on profile.customer_id |
+| A product appears at most once per order | PRIMARY KEY(order_id, product_id) |
+| Ordered quantity must be positive | CHECK (quantity > 0) |
 
-Ngược lại, ràng buộc **“đơn hàng PAID phải có ít nhất một order_item”** không được bảo đảm bởi FK từ **order_item** trỏ tới **purchase_order**. Khóa ngoại chỉ yêu cầu dòng hàng (nếu tồn tại) phải trỏ tới đơn hợp lệ; nó không yêu cầu mọi đơn phải có dòng hàng.
+Conversely, the rule **"a PAID order must have at least one order_item"** is not enforced by an FK from **order_item** pointing to **purchase_order**. The foreign key only requires line items (if any exist) to point to a valid order; it does not force every order to have line items.
 
-Có thể kiểm soát quy tắc này trong **giao dịch chuyển trạng thái sang PAID**, hoặc bằng cơ chế kiểm tra bổ sung thích hợp với hệ quản trị. Với ghi đồng thời, phải xét việc các dòng hàng bị thay đổi giữa lúc kiểm tra và lúc cập nhật trạng thái.
+This rule can be enforced inside **the transaction that transitions status to PAID**, or with supplemental checks suited to your DBMS. Under concurrent writes, account for line items being modified between the check and the status update.
 
-### 7.2. Quan hệ tùy chọn và NULL
+### 7.2. Optional Relationships and NULL
 
-Nếu khóa ngoại có thể NULL, có thể tồn tại bản ghi chưa gắn với phía còn lại. Ví dụ **employee.manager_id** cho phép NULL vì lãnh đạo cấp cao không có quản lý.
+If a foreign key is nullable, a record can exist without being linked to the other side. For example, **employee.manager_id** allows NULL because top executives have no manager.
 
-Tuy nhiên, **NULL không đồng nghĩa “quan hệ không tồn tại nhưng ID là số 0”**. Không nên dùng các giá trị giả như **-1** hoặc **0** để biểu diễn thiếu quan hệ nếu không có yêu cầu đặc biệt; chúng có thể phá vỡ tính rõ ràng của FK và logic truy vấn.
+However, **NULL is not equivalent to "no relationship exists, represented by ID 0."** Avoid sentinel values like **-1** or **0** to represent missing relationships unless specifically required; they break FK clarity and complicate query logic.
 
-### 7.3. Quan hệ theo thời gian
+### 7.3. Temporal Relationships
 
-Một người có thể đổi bộ phận hoặc quản lý; một thành viên có thể tham gia nhiều dự án theo những thời kỳ khác nhau. Nếu nghiệp vụ cần lịch sử, việc lưu một cột **manager_id** hiện tại sẽ không trả lời được “ai là quản lý vào tháng trước”.
+A person can change departments or managers; a member can join multiple projects during different periods. If the business needs history, storing only a single current **manager_id** column cannot answer "who was the manager last month?"
 
-Khi một quan hệ có thời gian hiệu lực, trạng thái hoặc quyền riêng, có thể cần **bảng liên kết có thuộc tính** như **membership(user_id, team_id, valid_from, valid_to, role)**. Khóa và ràng buộc phải phản ánh quy tắc về số lần tham gia, khoảng thời gian giao nhau và tính duy nhất ở từng thời điểm.
+When a relationship carries validity periods, status, or distinct roles, you may need an **attributed association table** such as **membership(user_id, team_id, valid_from, valid_to, role)**. Keys and constraints must reflect rules on repeated participation, overlapping time intervals, and point-in-time uniqueness.
 
-**Không có công thức duy nhất cho mọi quan hệ N:M.** Cần quyết định hàng trung gian đại diện cho cặp liên kết đang tồn tại hay một sự kiện liên kết xảy ra nhiều lần.
+**There is no single formula for all N:M relationships.** Decide whether an intermediate row represents a currently active link pair or a recurring link event.
 
-## 8. Tác động của quan hệ đến xóa và cập nhật dữ liệu
+## 8. Impact of Relationships on Deletes and Updates
 
-Khi một hàng đang được các hàng khác tham chiếu, cần xác định chính sách rõ ràng:
+When a row is referenced by other rows, establish clear policies:
 
-| Chính sách | Ý nghĩa chung | Tình huống cân nhắc |
+| Policy | General Meaning | When to Consider |
 | --- | --- | --- |
-| **RESTRICT / NO ACTION** | Ngăn hoặc kiểm tra hành động xóa/sửa khóa được tham chiếu khi còn phụ thuộc; chi tiết thời điểm kiểm tra tùy hệ quản trị | Không cho xóa khách hàng đã có lịch sử đơn |
-| **ON DELETE CASCADE** | Xóa các hàng phụ thuộc khi xóa hàng cha | Xóa hồ sơ bổ sung cùng tài khoản, nếu chính sách cho phép |
-| **ON DELETE SET NULL** | Đưa FK ở phía con về NULL khi xóa hàng cha | Quan hệ tùy chọn như người quản lý, nếu nghiệp vụ cho phép |
-| **Xóa mềm / lưu trữ trạng thái** | Giữ hàng và khóa, đánh dấu ngừng hoạt động bằng cột nghiệp vụ | Sản phẩm ngừng bán nhưng vẫn hiện trong đơn cũ |
+| **RESTRICT / NO ACTION** | Rejects or checks delete/update of a referenced key while dependents exist; check timing depends on DBMS | Prevent deleting customers with order history |
+| **ON DELETE CASCADE** | Deletes dependent rows when deleting the parent row | Deleting supplementary profile with an account, if policy permits |
+| **ON DELETE SET NULL** | Sets child FK column to NULL when deleting parent row | Optional links like current assignee, if allowed by business rules |
+| **Soft delete / archived status** | Keeps row and key, marks inactive via a business column | Discontinued products that still appear on past orders |
 
-Để sử dụng **SET NULL**, cột khóa ngoại phải cho phép NULL và ngữ nghĩa “không còn gắn với phía kia” phải phù hợp. Trong một số hệ thống, khóa định danh không bao giờ nên được sửa; tránh phụ thuộc vào các chính sách **ON UPDATE** nếu không có yêu cầu thực tế.
+To use **SET NULL**, the foreign key column must allow NULL and "no longer linked to the other side" must make domain sense. In many systems, identifying keys should never be modified; avoid relying on **ON UPDATE** policies when there is no real need.
 
-Ví dụ thiết kế đang dùng **ON DELETE RESTRICT** cho khách hàng, đơn hàng và sản phẩm đã được tham chiếu; nó thể hiện ưu tiên giữ lịch sử giao dịch. Với hệ thống cần xóa dữ liệu cá nhân theo yêu cầu pháp lý, nên xây dựng quy trình xóa/ẩn danh tương thích với nghĩa vụ lưu giữ hồ sơ thay vì chỉ bật CASCADE.
+Our example design uses **ON DELETE RESTRICT** for referenced customers, orders, and products; it prioritizes preserving transaction history. For systems subject to legal personal-data deletion mandates, build deletion/anonymization workflows compatible with record-retention obligations rather than blindly enabling CASCADE.
 
-### 8.1. Không nhầm cascade ở SQL với cascade ở ORM
+### 8.1. Do Not Confuse SQL Cascade with ORM Cascade
 
-**ON DELETE CASCADE** là hành vi của cơ sở dữ liệu khi xóa hàng cha qua FK. Còn các tùy chọn **cascade** trong ORM như JPA/Hibernate điều khiển các thao tác vòng đời đối tượng mà ORM truyền sang thực thể liên quan.
+**ON DELETE CASCADE** is database behavior when deleting a parent row across an FK. By contrast, **cascade** options in ORMs like JPA/Hibernate control object lifecycle operations propagated to associated entities.
 
-Chúng hoạt động ở hai lớp khác nhau. Việc dùng cascade của ORM không tự đảm bảo mọi thao tác SQL ngoài ORM đều được áp dụng; ngược lại, database cascade có thể xóa hàng mà các đối tượng ORM đã tải trước đó chưa phản ánh ngay trong bộ nhớ. Cần chọn và kiểm thử phối hợp hai cơ chế, đặc biệt với những bảng chứa lịch sử giao dịch.
+They operate at different layers. ORM cascade does not govern SQL statements executed outside the ORM; conversely, database cascade can delete rows that already-loaded ORM objects in memory do not immediately reflect. Choose and test both mechanisms together, especially on tables holding transaction history.
 
-## 9. Từ SQL sang mô hình đối tượng Java
+## 9. From SQL to the Java Object Model
 
-### 9.1. Một hàng từ JOIN không nhất thiết là một đối tượng nghiệp vụ
+### 9.1. A Row from a JOIN Is Not Necessarily a Business Object
 
-Một truy vấn đơn và sản phẩm như phần 6 trả về **một hàng trên mỗi order_item**. Nếu dùng JDBC, có thể ánh xạ mỗi hàng vào một DTO dòng đơn hàng:
+An order-and-product query as in section 6 returns **one row per order_item**. With JDBC, each row can map into an order-line DTO:
 
 ~~~java
 import java.math.BigDecimal;
@@ -492,30 +503,30 @@ public final class OrderItemQueries {
 }
 ~~~
 
-Mã ví dụ giả sử bảng đã tồn tại và lớp gọi quản lý vòng đời của **Connection**. Các trường product_id, quantity và unit_price đều NOT NULL theo lược đồ đã định, nên các lời gọi getter không cần kiểm tra NULL trong ví dụ này.
+This example assumes the tables already exist and the caller manages **Connection** lifecycle. The fields product_id, quantity, and unit_price are NOT NULL per the schema, so the getters omit NULL checks here.
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- **PreparedStatement** tách tham số khỏi câu lệnh, tránh nối trực tiếp dữ liệu đầu vào vào chuỗi SQL.
-- **BigDecimal** phù hợp với cột tiền kiểu **NUMERIC(12,2)** hơn kiểu số thực nhị phân.
-- **try-with-resources** đóng statement/result set ngay cả khi phát sinh lỗi.
-- DTO **OrderLine** là hình dạng kết quả truy vấn; nó không nhất thiết phải tương đương toàn bộ thực thể **Product** hay **OrderItem**.
-- Nếu muốn dựng một **PurchaseOrder** với danh sách dòng, cần gom các hàng JOIN theo **order_id**, tránh tạo ra nhiều đối tượng đơn hàng trùng định danh.
+- **PreparedStatement** separates parameters from the query, avoiding raw concatenation of input data into SQL strings.
+- **BigDecimal** fits **NUMERIC(12,2)** monetary columns better than binary floating-point types.
+- **try-with-resources** closes statements and result sets even if errors occur.
+- The **OrderLine** DTO models the query result shape; it does not have to mirror the entire **Product** or **OrderItem** entity.
+- To construct a **PurchaseOrder** with its line list, group joined rows by **order_id** to avoid creating duplicate order objects with the same identity.
 
-### 9.2. Ánh xạ quan hệ bằng JPA/Hibernate
+### 9.2. Mapping Relationships with JPA/Hibernate
 
-Trong JPA, các annotation phổ biến gồm:
+In JPA, common annotations include:
 
-| Quan hệ trong Java | Annotation thường dùng | Vị trí khóa ngoại trong ví dụ |
+| Java Relationship | Common Annotation | Foreign Key Location in Example |
 | --- | --- | --- |
 | Customer → CustomerProfile | **@OneToOne** | **customer_profile.customer_id** |
 | PurchaseOrder → Customer | **@ManyToOne** | **purchase_order.customer_id** |
-| Customer → các PurchaseOrder | **@OneToMany** | Vẫn dùng **purchase_order.customer_id** khi ánh xạ hai chiều phù hợp |
+| Customer → PurchaseOrders | **@OneToMany** | Still uses **purchase_order.customer_id** when mapped bidirectionally |
 | PurchaseOrder → OrderItem | **@OneToMany** | **order_item.order_id** |
 | OrderItem → Product | **@ManyToOne** | **order_item.product_id** |
-| N:M đơn giản không có thuộc tính riêng | **@ManyToMany** | Bảng nối với hai FK |
+| Simple N:M with no extra attributes | **@ManyToMany** | Join table with two FKs |
 
-Ví dụ phần liên kết **PurchaseOrder → Customer** bằng JPA:
+Example of the **PurchaseOrder → Customer** link in JPA:
 
 ~~~java
 import jakarta.persistence.*;
@@ -532,51 +543,51 @@ public class PurchaseOrderEntity {
     @JoinColumn(name = "customer_id", nullable = false)
     private CustomerEntity customer;
 
-    // Các trường khác, constructor và accessor được lược bỏ.
+    // Other fields, constructors, and accessors omitted.
 }
 ~~~
 
-**CustomerEntity** là lớp thực thể tương ứng bảng customer mà ứng dụng cần định nghĩa. Đoạn code trên minh họa đúng phần ánh xạ quan hệ; nó chưa phải một ứng dụng JPA hoàn chỉnh.
+**CustomerEntity** is the entity class corresponding to the customer table that the application must define. The snippet illustrates the relationship mapping itself; it is not a complete JPA application.
 
-**Vì sao N:M đơn hàng–sản phẩm không nên dùng trực tiếp @ManyToMany?** Vì **order_item** có các thuộc tính nghiệp vụ **quantity** và **unit_price**. Thường nên mô hình hóa **OrderItemEntity** thành một thực thể liên kết riêng với hai quan hệ **@ManyToOne**; như vậy có thể đọc, sửa, kiểm tra và lưu lịch sử trên từng dòng.
+**Why should order–product N:M not use @ManyToMany directly?** Because **order_item** carries business attributes **quantity** and **unit_price**. It is usually better to model **OrderItemEntity** as a dedicated association entity with two **@ManyToOne** relationships; this lets you read, edit, validate, and track history per line.
 
-### 9.3. “Hai chiều trong Java” không có nghĩa “hai FK trong SQL”
+### 9.3. "Bidirectional in Java" Does Not Mean "Two FKs in SQL"
 
-Có thể thiết kế Java cho phép đọc cả:
+Java can expose both:
 
 - **order.getCustomer()**;
 - **customer.getOrders()**.
 
-Đó là cách điều hướng hai chiều trong mô hình đối tượng. Về mặt vật lý, **purchase_order.customer_id** vẫn có thể là **một khóa ngoại duy nhất** lưu quan hệ. Trong JPA, phía sở hữu ánh xạ và thuộc tính **mappedBy** cần cấu hình đúng để tránh tạo bảng nối hoặc FK ngoài ý muốn.
+That is bidirectional navigation in the object model. Physically, **purchase_order.customer_id** can remain **a single foreign key** storing the relationship. In JPA, configure the owning side and **mappedBy** properly to avoid generating unintended join tables or duplicate FKs.
 
-Không nên mặc định tải toàn bộ tập đơn hàng mỗi khi đọc một customer. **FetchType.LAZY** thường giúp trì hoãn đọc liên kết lớn, nhưng phải quản lý phiên/giao dịch và tránh lỗi truy cập dữ liệu khi persistence context đã đóng.
+Do not eagerly load the entire orders collection whenever reading a customer. **FetchType.LAZY** defers loading large associations, though you must manage sessions/transactions and avoid accessing lazy data after the persistence context closes.
 
-### 9.4. N+1 queries và nhân bản hàng
+### 9.4. N+1 Queries and Row Multiplication
 
-Một lỗi hiệu năng phổ biến: ứng dụng truy vấn 100 khách hàng, rồi chạy thêm một câu SQL để lấy đơn của **từng** khách. Kết quả là **1 + 100** truy vấn dù dữ liệu có thể lấy hiệu quả hơn bằng JOIN, batch loading hoặc phép chọn dữ liệu chuyên biệt.
+A common performance bug: the application queries 100 customers, then executes one extra SQL query per customer to fetch their orders. That produces **1 + 100** queries when the data could be fetched far more efficiently via JOINs, batch loading, or tailored projections.
 
-Ngược lại, JOIN nhiều bộ sưu tập một–nhiều có thể tạo ra tích Descartes ở mức kết quả: một khách có **5 đơn và 4 địa chỉ**, nếu nối cả hai tập độc lập sẽ có thể nhận **20 hàng** cho một khách. Vì vậy, tối ưu tải liên kết cần đo lượng dữ liệu thực, không chỉ đếm số câu SQL.
+Conversely, joining multiple one-to-many collections at once can produce a Cartesian product in the result set: a customer with **5 orders and 4 addresses**, when joined across both independent sets, can yield **20 rows** for one customer. Optimizing association loading therefore requires measuring actual data volume, not just counting SQL statements.
 
-## 10. Giao dịch và kiểm soát đồng thời khi cập nhật quan hệ
+## 10. Transactions and Concurrency Control When Updating Relationships
 
-Một thao tác nghiệp vụ “tạo đơn hàng với hai sản phẩm” thường gồm các bước ghi:
+A business operation "create an order with two products" typically performs write steps:
 
-1. Thêm hàng **purchase_order**.
-2. Thêm hai hàng **order_item** tham chiếu đơn vừa tạo.
-3. Kiểm tra điều kiện nghiệp vụ và xác nhận giao dịch.
+1. Insert the **purchase_order** row.
+2. Insert two **order_item** rows referencing the newly created order.
+3. Validate business conditions and commit the transaction.
 
-Nếu chỉ ghi được hàng đơn, còn thêm dòng hàng bị lỗi, trạng thái lưu trữ có thể không phản ánh một đơn hàng hoàn chỉnh. Nếu nghiệp vụ yêu cầu **tất cả hoặc không có gì**, cần thực hiện các bước trong **một giao dịch** rồi **COMMIT** hoặc **ROLLBACK**.
+If the order row is written but inserting line items fails, persisted state may not reflect a valid complete order. When business rules require **all-or-nothing**, execute all steps inside **one transaction** and **COMMIT** or **ROLLBACK**.
 
-Ví dụ logic với JDBC:
+Logic example with JDBC:
 
 ~~~java
 boolean previousAutoCommit = connection.getAutoCommit();
 try {
     connection.setAutoCommit(false);
 
-    // INSERT purchase_order; đọc khóa order_id đã tạo.
-    // INSERT các order_item tham chiếu order_id.
-    // Kiểm tra các điều kiện của thao tác tạo đơn.
+    // INSERT purchase_order; read back generated order_id.
+    // INSERT order_item rows referencing order_id.
+    // Validate order creation invariants.
 
     connection.commit();
 } catch (Exception error) {
@@ -591,22 +602,22 @@ try {
 }
 ~~~
 
-Đoạn mã trên chỉ minh họa **ranh giới giao dịch**; để chạy thực tế cần đặt trong phương thức có chữ ký xử lý exception phù hợp, cung cấp Connection và câu lệnh INSERT cụ thể. Với Connection được quản lý bởi pool/framework, chính sách commit và đóng kết nối phải tuân theo tầng quản lý giao dịch của ứng dụng.
+This snippet illustrates **transaction boundaries** only; in real code, place it inside a method with appropriate exception handling, a supplied Connection, and concrete INSERT statements. With Connections managed by a pool/framework, commit and close behavior must follow the application's transaction manager.
 
-**Ràng buộc tại database vẫn quan trọng khi ghi đồng thời.** Ví dụ hai yêu cầu cùng kiểm tra “khách A chưa có profile” rồi cùng cố tạo hồ sơ. Nếu chỉ kiểm tra bằng truy vấn trước khi INSERT, cả hai có thể đều thấy “chưa có”. Ràng buộc **PRIMARY KEY hoặc UNIQUE trên customer_profile.customer_id** khiến database từ chối một bản ghi trùng, duy trì quy tắc “tối đa một”.
+**Database constraints remain vital during concurrent writes.** For example, two requests both check "customer A has no profile yet" and try to create one. If checked only via pre-INSERT queries, both see "none exists." A **PRIMARY KEY or UNIQUE constraint on customer_profile.customer_id** makes the database reject the duplicate, upholding the "at most one" rule.
 
-Khi thay đổi quan hệ nhiều–nhiều, có thể phát sinh tranh chấp cập nhật số lượng và giá, chứ không chỉ tranh chấp khóa. Tùy nghiệp vụ, cần khóa hàng, version/optimistic locking hoặc mức cô lập giao dịch phù hợp. Không nên suy ra toàn bộ tính đúng đắn chỉ từ việc FK đã hợp lệ.
+When modifying many-to-many relationships, contention can also affect quantities and prices—not just key uniqueness. Depending on the domain, use row locking, optimistic versioning, or appropriate transaction isolation levels. Never infer complete correctness solely from valid FKs.
 
-## 11. Chỉ mục và hiệu năng truy cập quan hệ
+## 11. Indexes and Relationship Query Performance
 
-Truy vấn theo FK rất thường gặp:
+Queries along FKs are very common:
 
-- Lấy tất cả đơn của một khách theo thời gian.
-- Lấy các dòng hàng của một đơn.
-- Tìm những đơn có chứa một sản phẩm.
-- JOIN đơn hàng với khách hàng hoặc dòng hàng với sản phẩm.
+- Fetch all orders of a customer ordered by time.
+- Fetch line items of an order.
+- Find orders containing a given product.
+- JOIN orders with customers or order items with products.
 
-Trong PostgreSQL, **PRIMARY KEY** thường tạo chỉ mục duy nhất trên khóa chính, nhưng **khóa ngoại ở bảng tham chiếu không tự động tạo chỉ mục tương ứng**. Những chỉ mục bổ sung có thể hữu ích:
+In PostgreSQL, a **PRIMARY KEY** automatically creates a unique index on the primary key, but **foreign keys on referencing tables do not automatically create corresponding indexes**. Additional indexes can help:
 
 ~~~sql
 CREATE INDEX idx_order_customer_time
@@ -616,64 +627,64 @@ CREATE INDEX idx_order_item_product
 ON order_item (product_id);
 ~~~
 
-Với khóa chính ghép **order_item(order_id, product_id)**, chỉ mục B-tree hỗ trợ tốt truy vấn bắt đầu từ **order_id** theo thứ tự cột khóa. Truy vấn chỉ lọc **product_id** có thể cần chỉ mục riêng như ví dụ trên. Việc đánh giá phải dựa trên kế hoạch thực thi và dữ liệu thực tế, không có công thức “mỗi FK đều phải có một index” áp dụng cho mọi workload.
+With the composite primary key **order_item(order_id, product_id)**, its B-tree index efficiently serves queries starting with **order_id** in key order. Queries filtering only by **product_id** may need a separate index as shown above. Evaluate based on execution plans and real data, rather than following a blind formula like "every FK must have an index" for all workloads.
 
-Chỉ mục làm tăng chi phí ghi, lưu trữ và bảo trì. Dùng **EXPLAIN** hoặc **EXPLAIN ANALYZE** trong môi trường phù hợp để kiểm chứng thay vì tạo nhiều chỉ mục mà không đo.
+Indexes increase write, storage, and maintenance costs. Use **EXPLAIN** or **EXPLAIN ANALYZE** in an appropriate environment to verify instead of adding many indexes unmeasured.
 
-**JOIN trả nhiều hàng không tự nó là lỗi hiệu năng.** Đó thường là kết quả đúng của quan hệ 1:N hoặc N:M. Vấn đề nằm ở chỗ ứng dụng lấy quá nhiều cột, phân trang sai, lặp truy vấn không cần thiết hoặc dùng bộ nhớ để gom dữ liệu lớn mà không kiểm soát.
+**A JOIN returning multiple rows is not inherently a performance bug.** It is normally the expected shape of 1:N or N:M relationships. Issues arise when applications select excessive columns, paginate improperly, run redundant queries, or accumulate huge datasets in memory unchecked.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đặt FK ở phía “một” trong quan hệ khách–đơn | Khó hoặc không thể biểu diễn nhiều đơn trên một khách | Đặt **customer_id** trong **purchase_order** |
-| Dùng FK nhưng quên UNIQUE cho quan hệ 1:1 | Một khách có thể có nhiều hồ sơ | Dùng shared PK hoặc **UNIQUE + NOT NULL** |
-| Nhầm “tối đa một” với “bắt buộc có một” | Tin rằng mỗi khách phải có profile dù database cho phép vắng mặt | Xác định riêng bội số tối thiểu và tối đa |
-| Lưu danh sách product_id trong một cột văn bản | Không có FK trên từng ID, khó JOIN, khó thay đổi dòng | Dùng bảng **order_item** |
-| Dùng @ManyToMany cho liên kết có quantity, unit_price | Khó mô hình hóa thuộc tính riêng của quan hệ | Dùng thực thể liên kết **OrderItem** |
-| COUNT(*) sau LEFT JOIN để đếm con | Khách không có đơn có thể bị đếm thành 1 | Dùng **COUNT(child.primary_key)** |
-| COUNT đơn sau khi JOIN thêm order_item | Một đơn nhiều dòng bị đếm nhiều lần | Đếm trước khi JOIN, gom theo đơn hoặc dùng **COUNT(DISTINCT o.order_id)** khi phù hợp |
-| Bật CASCADE xóa hàng loạt | Mất lịch sử hoặc dữ liệu liên quan ngoài dự kiến | Xác định chính sách xóa theo nghiệp vụ |
-| Kiểm tra tồn tại bằng Java rồi tin đó là ràng buộc duy nhất | Hai yêu cầu đồng thời có thể tạo bản ghi trùng | Đặt **PRIMARY KEY/UNIQUE** ở database |
-| Tải mọi collection quan hệ khi đọc một hàng cha | Truy vấn N+1 hoặc nhân bản kết quả lớn | Chọn chiến lược fetch và DTO theo use case |
-| Không có chỉ mục phù hợp ở FK thường xuyên lọc | Truy vấn JOIN/WHERE có thể chậm khi dữ liệu tăng | Đánh giá chỉ mục theo truy vấn và EXPLAIN |
+| Placing FK on the "one" side of customer–order | Hard or impossible to represent multiple orders per customer | Put **customer_id** in **purchase_order** |
+| Using FK without UNIQUE for a 1:1 relationship | One customer can end up with multiple profiles | Use shared PK or **UNIQUE + NOT NULL** |
+| Confusing "at most one" with "mandatory one" | Assuming every customer has a profile when DB allows absence | Specify minimum and maximum multiplicity separately |
+| Storing a list of product_ids in a text column | No FK per ID, hard to JOIN, hard to update lines | Use an **order_item** table |
+| Using @ManyToMany when links carry quantity, unit_price | Hard to model relationship attributes | Use an association entity **OrderItem** |
+| Using COUNT(*) after LEFT JOIN to count children | Customers with no orders get counted as 1 | Use **COUNT(child.primary_key)** |
+| Counting orders after joining order_item | Multi-line orders get counted multiple times | Count before joining, group by order, or use **COUNT(DISTINCT o.order_id)** where appropriate |
+| Enabling CASCADE delete broadly | Unexpected loss of history or related data | Define delete policies per business rules |
+| Checking existence in Java as a substitute for uniqueness | Two concurrent requests create duplicate records | Enforce **PRIMARY KEY/UNIQUE** in the database |
+| Eagerly loading all collections when reading a parent row | N+1 queries or huge result multiplication | Choose fetch strategies and DTOs per use case |
+| Missing suitable indexes on frequently filtered FKs | JOIN/WHERE queries degrade as data grows | Evaluate indexes via queries and EXPLAIN |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài tập 1: xác định dạng quan hệ
+### Exercise 1: Identify Relationship Type
 
-Một hệ thống đăng ký khóa học có **Student**, **Course** và **Enrollment**. Một sinh viên có thể đăng ký nhiều khóa, mỗi khóa có nhiều sinh viên, và mỗi lượt đăng ký lưu **enrolled_at** cùng **grade**.
+A course registration system has **Student**, **Course**, and **Enrollment**. A student can register for many courses, each course has many students, and each registration stores **enrolled_at** and **grade**.
 
-**Câu hỏi:** Quan hệ Student–Course thuộc loại nào? Thiết kế tối thiểu cần những khóa gì?
+**Question:** What kind of relationship is Student–Course? What minimal keys does the design need?
 
-**Gợi ý đáp án:** Đó là **N:M**, triển khai bằng **Enrollment(student_id FK, course_id FK, enrolled_at, grade)**. Nếu mỗi sinh viên chỉ đăng ký một khóa đúng một lần thì **PRIMARY KEY(student_id, course_id)** phù hợp. Nếu cho phép đăng ký lại nhiều học kỳ, cần định danh lần đăng ký hoặc thêm kỳ học vào khóa và quy tắc duy nhất.
+**Answer hint:** It is **N:M**, implemented via **Enrollment(student_id FK, course_id FK, enrolled_at, grade)**. If each student can enroll in a course only once, **PRIMARY KEY(student_id, course_id)** fits. If re-enrolling across semesters is allowed, give enrollments their own identifier or include semester in the key and uniqueness rules.
 
-### Bài tập 2: kiểm tra tính bắt buộc
+### Exercise 2: Check Optionality
 
-Một khách hàng chưa có hồ sơ chi tiết có được chèn vào **customer** không? Một đơn có **customer_id = NULL** có được chèn không?
+Can a customer without a detailed profile be inserted into **customer**? Can an order with **customer_id = NULL** be inserted?
 
-**Đáp án:** Có thể chèn khách hàng không có profile; bảng profile chỉ là tùy chọn phía customer. Không thể chèn đơn với **customer_id = NULL** vì cột này được khai báo **NOT NULL**.
+**Answer:** A customer without a profile can be inserted; the profile table is optional on the customer side. An order with **customer_id = NULL** cannot be inserted because the column is declared **NOT NULL**.
 
-### Bài tập 3: đếm đơn sau JOIN
+### Exercise 3: Counting Orders After JOIN
 
-Khách A có hai đơn. Đơn thứ nhất có ba dòng hàng, đơn thứ hai có hai dòng hàng. Nếu JOIN **customer → purchase_order → order_item** và dùng **COUNT(*)** cho khách A, kết quả có thể là bao nhiêu?
+Customer A has two orders. The first order has three line items; the second has two. If you JOIN **customer → purchase_order → order_item** and run **COUNT(*)** for customer A, what number can you get?
 
-**Đáp án:** **5 hàng** trong kết quả JOIN, nhưng chỉ có **2 đơn hàng**. Muốn đếm đơn cần thay đổi cách thống kê như **COUNT(DISTINCT o.order_id)**, hoặc nhóm/đếm từ bảng purchase_order trước khi JOIN bảng chi tiết.
+**Answer:** **5 rows** in the JOIN result, yet only **2 orders**. To count orders, change the aggregation—such as **COUNT(DISTINCT o.order_id)**, or group/count from purchase_order before joining detail lines.
 
-### Bài tập 4: hiểu khóa ghép
+### Exercise 4: Understanding Composite Keys
 
-Vì sao **PRIMARY KEY(order_id, product_id)** chưa đủ cho nghiệp vụ “mỗi đơn có thể chứa cùng sản phẩm hai lần với hai mức giảm giá khác nhau”?
+Why is **PRIMARY KEY(order_id, product_id)** insufficient for the rule "an order can contain the same product twice with two different discount tiers"?
 
-**Đáp án:** Khóa ghép cấm hai dòng có cùng cặp order_id và product_id. Khi mỗi lần xuất hiện có ý nghĩa độc lập, cần định danh dòng bằng **line_no** hoặc **order_item_id**, sau đó lưu giá/khuyến mãi cho từng dòng.
+**Answer:** That composite key forbids two rows sharing the same order_id and product_id pair. When each occurrence has independent meaning, identify lines with **line_no** or **order_item_id**, then store price/discount per line.
 
-### Bài tập 5: bảo toàn lịch sử
+### Exercise 5: Preserving History
 
-Sản phẩm hiện tại có giá **170000**, nhưng một đơn cũ ghi **unit_price = 150000**. Khi tính tổng đơn cũ, phải dùng cột nào?
+A product currently costs **170000**, while an older order recorded **unit_price = 150000**. When computing the older order's total, which column must be used?
 
-**Đáp án:** Dùng **order_item.unit_price** vì đó là giá tại thời điểm mua. **product.current_price** là thông tin hiện tại, không thay thế được sự thật lịch sử.
+**Answer:** Use **order_item.unit_price** because that was the price at purchase time. **product.current_price** reflects current pricing and cannot replace historical fact.
 
-## 14. Tổng kết kiến thức cốt lõi
+## 14. Core Knowledge Summary
 
-**Quan hệ 1:1** thường được biểu diễn bằng khóa ngoại **duy nhất**, hoặc khóa chính dùng chung giữa hai bảng. **Quan hệ 1:N** thường đặt khóa ngoại ở bảng phía nhiều. **Quan hệ N:M** cần bảng trung gian với hai khóa ngoại; khi quan hệ có thuộc tính như số lượng hoặc vai trò, hàng trung gian là một phần quan trọng của mô hình nghiệp vụ.
+**1:1 relationships** are usually modeled with a **unique** foreign key or a shared primary key across two tables. **1:N relationships** place the foreign key on the "many" table. **N:M relationships** require a join table with two foreign keys; when the link holds attributes like quantity or role, the intermediate row is a first-class part of the domain model.
 
-Bội số **0..1, 1..1, 0..N, 1..N** phải được hiểu ở cả hai phía. **PRIMARY KEY, UNIQUE, FOREIGN KEY, NOT NULL, CHECK** bảo đảm nhiều quy tắc tại cơ sở dữ liệu, nhưng những quy tắc tối thiểu phức tạp hoặc liên quan nhiều hàng có thể cần giao dịch và xử lý đồng thời. Khi lập trình Java, cách tải và ánh xạ quan hệ phải phù hợp với câu truy vấn, tránh N+1 và nhầm lẫn số hàng JOIN với số thực thể. Thiết kế tốt giúp dữ liệu bền vững, nhất quán và có thể thay đổi an toàn khi yêu cầu nghiệp vụ mở rộng.
+Multiplicity **0..1, 1..1, 0..N, 1..N** must be understood on both ends. **PRIMARY KEY, UNIQUE, FOREIGN KEY, NOT NULL, and CHECK** enforce many rules in the database, whereas complex minimum-participation or multi-row rules may require transactions and concurrency control. In Java programming, load and map relationships to match the query shape, avoiding N+1 queries and confusing JOIN row counts with entity counts. Good design keeps data durable, consistent, and safe to evolve as business requirements expand.

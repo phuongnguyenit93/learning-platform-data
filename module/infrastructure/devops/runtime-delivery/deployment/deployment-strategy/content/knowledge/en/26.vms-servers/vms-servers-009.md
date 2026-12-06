@@ -1,107 +1,107 @@
-# Thu hồi máy cũ sau khi xác minh hết kết nối và dữ liệu cần giữ
+# Decommissioning Old Machines After Verifying Zero Active Connections and Retained Data
 
-**Chương: Máy ảo và máy chủ**
+**Chapter: VMs and Servers**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY. Trong quá trình chuyển đổi hạ tầng và triển khai Recreate, Rolling Update, Blue-Green hoặc Canary trên Kubernetes/cloud, nhóm vận hành thường tạo VM hoặc server mới rồi chuyển traffic khỏi máy cũ. Máy cũ chỉ nên được thu hồi sau khi đã xác minh không còn workload, kết nối, lịch chạy, queue consumer, dữ liệu cần giữ hoặc dependency nào phụ thuộc vào nó.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module. During infrastructure migrations and Recreate, Rolling Update, Blue-Green, or Canary deployments on Kubernetes/cloud, operations teams routinely provision new VMs or servers and shift traffic away from old machines. Old machines must be decommissioned only after verifying that no workloads, connections, scheduled jobs, queue consumers, retained data, or dependencies still rely on them.
 
-Một máy không còn nhận request từ load balancer chưa chắc đã an toàn để xóa. Nó vẫn có thể giữ session dài hạn, kết nối database outbound, cron job, file upload tạm, message chưa ack, backup cục bộ, log phục vụ điều tra hoặc khóa mã hóa cần để đọc dữ liệu lưu trữ. DNS cache, static IP, firewall rule, service discovery và monitoring agent cũng có thể giữ tham chiếu đến máy cũ.
+A machine that no longer receives requests from a load balancer is not necessarily safe to delete. It may still hold long-lived sessions, outbound database connections, cron jobs, temporary file uploads, unacknowledged messages, local backups, forensic logs, or encryption keys needed to read archived data. DNS caches, static IPs, firewall rules, service discovery, and monitoring agents may also keep referencing the old machine.
 
-Mục tiêu của bài là xây dựng quy trình decommission có bằng chứng: kiểm kê tài sản và owner, chuyển traffic, drain connection và job, xác minh dữ liệu cần giữ, kiểm tra khả năng restore, xử lý storage và identity, xóa tài nguyên theo thứ tự, rồi lưu sign-off. **Thu hồi compute và thu hồi dữ liệu là hai quyết định khác nhau.** Có thể xóa VM nhưng giữ volume, snapshot, backup hoặc audit record theo retention policy.
+The goal of this lesson is to build an evidence-backed decommissioning process: inventory assets and owners, shift traffic, drain connections and jobs, verify retained data, test restore capability, handle storage and identities, delete resources in order, and record sign-off. **Reclaiming compute and deleting data are two separate decisions.** You can delete a VM while retaining volumes, snapshots, backups, or audit records per retention policy.
 
-## 1. Decommission là một thay đổi có kiểm soát
+## 1. Decommissioning Is a Controlled Change
 
-Decommission là quá trình đưa một máy chủ hoặc VM ra khỏi vận hành, gỡ các dependency và thu hồi tài nguyên theo policy. Nó thường diễn ra sau một lần migration, scale-down, thay phần cứng, hợp nhất cluster hoặc thay đổi kiến trúc.
+Decommissioning is the process of taking a server or VM out of operation, removing dependencies, and reclaiming resources per policy. It typically follows a migration, scale-down, hardware replacement, cluster consolidation, or architectural change.
 
-Không coi việc tắt máy là hoàn tất. Một quy trình decommission cần xác định:
+Never treat powering off a machine as completion. A decommissioning procedure must establish:
 
-- Tài sản nào sẽ bị thu hồi: VM, bare-metal server, instance, node hay appliance.
-- Workload và dịch vụ nào đang chạy trên máy.
-- Ai là owner kỹ thuật và owner dữ liệu.
-- Máy có nhận traffic, phát traffic hoặc xử lý job không.
-- Storage nào được gắn hoặc được truy cập từ máy.
-- Có dữ liệu, log, snapshot hoặc backup phải giữ không.
-- Các hệ thống nào tham chiếu IP, hostname, identity hoặc certificate của máy.
-- Điều kiện nào cho phép shutdown, detach và delete.
-- Cách khôi phục nếu phát hiện dependency bị bỏ sót.
+- Which asset is being retired: VM, bare-metal server, instance, node, or appliance.
+- Which workloads and services run on the machine.
+- Who are the technical owner and data owner.
+- Whether the machine receives traffic, initiates outbound traffic, or runs jobs.
+- Which storage is attached to or accessed from the machine.
+- Whether any data, logs, snapshots, or backups must be retained.
+- Which systems reference the machine's IP, hostname, identity, or certificates.
+- What criteria permit shutdown, detachment, and deletion.
+- How to recover if an overlooked dependency surfaces.
 
-Decommission cần một ticket/change record có scope, người phê duyệt, thời điểm, kế hoạch drain, thời gian chờ, bằng chứng và rollback plan.
+Decommissioning requires a ticket/change record capturing scope, approver, schedule, drain plan, waiting period, evidence, and rollback plan.
 
-## 2. Lập inventory trước khi thay đổi
+## 2. Build an Inventory Before Making Changes
 
-Bắt đầu từ inventory của cloud/hypervisor và đối chiếu với CMDB, deployment inventory, DNS, monitoring, backup catalog và cấu hình tự động hóa.
+Start from cloud/hypervisor inventory and cross-check against CMDB, deployment inventory, DNS, monitoring, backup catalogs, and automation configs.
 
-| Nhóm | Thuộc tính cần ghi |
+| Category | Attributes to Record |
 |---|---|
 | Asset identity | Hostname, instance ID, serial number, cloud account/project, region/zone |
 | Ownership | Service owner, infrastructure owner, data owner, cost center |
-| Runtime | OS, kernel, image, role, service/process, agent và version |
-| Network | Private/public IP, NIC, subnet, security group/firewall, route, DNS |
-| Traffic | Load balancer target, ingress, NAT, proxy, service discovery |
-| Storage | Boot disk, data disk, ephemeral disk, mount, filesystem, object storage |
-| Data | Loại dữ liệu, classification, retention, legal hold và owner |
-| Workload | API, worker, cron, batch, queue consumer, scheduler |
-| Identity | IAM role, service account, certificate, SSH key, machine identity |
-| Recovery | Backup plan, snapshot, restore point, encryption key |
-| Dependencies | Database, cache, broker, file share, license server, external API |
-| Observability | Monitoring, log forwarding, tracing, alert, audit source |
+| Runtime | OS, kernel, image, role, services/processes, agents, and versions |
+| Network | Private/public IPs, NICs, subnets, security groups/firewalls, routes, DNS |
+| Traffic | Load balancer targets, ingress, NAT, proxies, service discovery |
+| Storage | Boot disks, data disks, ephemeral disks, mounts, filesystems, object storage |
+| Data | Data types, classification, retention, legal hold, and owner |
+| Workload | APIs, workers, cron jobs, batches, queue consumers, schedulers |
+| Identity | IAM roles, service accounts, certificates, SSH keys, machine identities |
+| Recovery | Backup plans, snapshots, restore points, encryption keys |
+| Dependencies | Databases, caches, brokers, file shares, license servers, external APIs |
+| Observability | Monitoring, log forwarding, tracing, alerts, audit sources |
 
-Đừng chỉ dựa vào hostname hoặc tag. Tên có thể cũ, tag có thể thiếu và một VM có thể đang chạy nhiều workload. Kiểm tra instance ID, cloud account/project và zone trước khi thao tác để tránh thu hồi nhầm máy.
+Do not rely solely on hostnames or tags. Names can be stale, tags incomplete, and a single VM can host multiple workloads. Verify instance ID, cloud account/project, and zone before acting to avoid retiring the wrong machine.
 
-Nếu inventory không khớp với runtime thực tế, dừng bước delete và xác định owner. Một máy không có owner rõ ràng không đồng nghĩa máy không còn giá trị.
+If inventory disagrees with actual runtime state, halt deletion and identify the owner. A machine without a clear owner does not automatically mean the machine has no value.
 
-## 3. Xác định trạng thái cutover và máy thay thế
+## 3. Verify Cutover Status and Replacement Machines
 
-Trước khi drain máy cũ, xác minh workload đã chạy ổn định trên target mới.
+Before draining old machines, verify workloads run stably on the new targets.
 
-Các bằng chứng cần có:
+Required evidence:
 
-- Target mới dùng đúng image, config và secret reference đã duyệt.
-- Health/readiness đạt và capacity đủ cho tải dự kiến.
-- Synthetic transaction hoặc kiểm tra nghiệp vụ thành công.
-- Traffic thực tế đã chuyển theo kế hoạch.
-- Background worker đã được chuyển quyền xử lý.
-- Data replication hoặc file synchronization đã bắt kịp.
-- Dependency và firewall rule của target mới hoạt động.
-- Backup và monitoring của target mới đã được kích hoạt.
-- Có rollback window và người chịu trách nhiệm.
+- New targets run the approved image, config, and secret references.
+- Health/readiness pass and capacity covers expected load.
+- Synthetic transactions or business checks succeed.
+- Actual traffic has shifted per plan.
+- Background worker ownership has transferred.
+- Data replication or file synchronization has caught up.
+- Dependencies and firewall rules for new targets operate properly.
+- Backups and monitoring are active on new targets.
+- A rollback window and accountable owner exist.
 
-Không tắt máy cũ ngay khi target mới vừa khởi động. Theo dõi steady state qua một cửa sổ đủ bao phủ chu kỳ tải và tác vụ nền quan trọng. Với batch chạy hằng ngày hoặc hằng tuần, phải tính cả lịch chạy đó.
+Do not power off old machines as soon as new targets boot. Observe steady state across a window covering peak load cycles and critical background tasks. For daily or weekly batch jobs, factor those schedules into the window.
 
-## 4. Drain traffic ở load balancer và service discovery
+## 4. Drain Traffic at Load Balancers and Service Discovery
 
-Bước đầu tiên thường là ngừng đưa request mới đến máy cũ.
+The first step is typically stopping new requests from reaching the old machine.
 
-Thực hiện theo cơ chế của môi trường:
+Execute according to your environment's mechanisms:
 
-- Đánh dấu target là draining hoặc deregister khỏi target group.
-- Đưa weight về 0 trong proxy/service mesh/routing controller.
-- Ngừng đưa hostname/IP vào service discovery cho instance mới.
-- Cập nhật DNS nếu cần và chờ TTL cùng resolver cache phù hợp.
-- Xác minh health check và target registration của máy mới.
-- Kiểm tra sticky session, cookie affinity và client-side endpoint cache.
-- Giữ máy cũ hoạt động trong thời gian connection drain.
+- Mark the target as draining or deregister from the target group.
+- Set weight to 0 in proxies/service meshes/routing controllers.
+- Remove the hostname/IP from service discovery for new lookups.
+- Update DNS if applicable and wait for TTLs and resolver caches.
+- Verify health checks and target registration for new machines.
+- Check sticky sessions, cookie affinity, and client-side endpoint caches.
+- Keep the old machine running throughout the connection drain period.
 
-Không chỉ sửa DNS rồi xóa máy. DNS TTL không bảo đảm mọi client lập tức bỏ địa chỉ cũ; resolver cache, connection pool và cấu hình tĩnh có thể tiếp tục dùng IP cũ.
+Never just update DNS and delete the machine. DNS TTLs do not guarantee clients drop cached addresses immediately; resolver caches, connection pools, and static configurations can keep targeting the old IP.
 
-Nếu có nhiều tầng LB/proxy, kiểm tra từng tầng. Một target có thể đã bị gỡ khỏi external LB nhưng vẫn nhận traffic từ service nội bộ hoặc batch client.
+If multiple LB/proxy tiers exist, inspect every tier. A target removed from an external LB may still receive traffic from internal services or batch clients.
 
-## 5. Xác minh inbound và outbound connection
+## 5. Verify Inbound and Outbound Connections
 
-Máy không nhận inbound request vẫn có thể mở outbound connection tới database, queue, cache, object storage, license server hoặc API đối tác. Cần kiểm tra cả hai chiều.
+A machine receiving no inbound requests may still hold outbound connections to databases, queues, caches, object storage, license servers, or partner APIs. Inspect both directions.
 
-Nguồn bằng chứng nên kết hợp:
+Combine evidence sources:
 
-- Load balancer access log và target metrics.
-- VPC/VNet flow logs hoặc firewall connection logs.
+- Load balancer access logs and target metrics.
+- VPC/VNet flow logs or firewall connection logs.
 - Proxy/service mesh telemetry.
-- Host socket table và process ownership.
+- Host socket tables and process ownership.
 - Application connection pool metrics.
-- Database session/activity view.
+- Database session/activity views.
 - Broker consumer/producer status.
-- Monitoring theo hostname/instance ID.
-- DNS query và service discovery logs nếu có.
+- Monitoring scoped by hostname/instance ID.
+- DNS query and service discovery logs if available.
 
-Ví dụ trên Linux:
+Linux example:
 
 ~~~bash
 ss -plant
@@ -109,7 +109,7 @@ ss -uanp
 lsof -nP -i
 ~~~
 
-Ví dụ trên Windows Server PowerShell:
+Windows Server PowerShell example:
 
 ~~~powershell
 Get-NetTCPConnection
@@ -118,343 +118,343 @@ Get-Service
 Get-ScheduledTask
 ~~~
 
-Các lệnh này cung cấp snapshot tại thời điểm chạy. Chúng không chứng minh không có kết nối ở thời điểm khác, không bao phủ mọi traffic qua proxy và có thể cần quyền quản trị để thấy process ownership. UDP cũng không có trạng thái connection giống TCP; cần xem flow logs và ứng dụng.
+These commands provide point-in-time snapshots. They do not prove zero connections at other times, do not cover all proxied traffic, and may require elevated privileges to show process ownership. UDP also lacks TCP-style connection state; inspect flow logs and applications.
 
-### 5.1. Kiểm tra theo thời gian, không chỉ một snapshot
+### 5.1. Check Over Time, Not a Single Snapshot
 
-Xác minh connection count bằng 0 trong một lần chụp không đủ. Có thể máy đang ở giữa hai batch, session idle chưa gửi dữ liệu hoặc hệ thống telemetry vừa mất.
+Observing zero connections in a single snapshot is insufficient. The machine might sit between batch runs, have idle sessions waiting to send data, or have lost telemetry shipping.
 
-Chọn observation window dựa trên:
+Choose an observation window based on:
 
-- Thời gian sống tối đa của request/session.
-- Keep-alive và HTTP/2/gRPC stream.
-- WebSocket hoặc TCP connection dài hạn.
-- Chu kỳ cron, scheduler và batch.
-- Queue visibility timeout/lease và thời gian xử lý job.
-- Replication/backup schedule.
-- Traffic peak và lịch nghiệp vụ.
+- Maximum request/session lifetime.
+- Keep-alive and HTTP/2/gRPC streams.
+- Long-lived WebSockets or TCP connections.
+- Cron, scheduler, and batch cycles.
+- Queue visibility timeouts/leases and job durations.
+- Replication/backup schedules.
+- Traffic peaks and business calendars.
 
-Trong cửa sổ này, theo dõi inbound và outbound connection, request count, active session, job count và log. Nếu không có traffic trong một khoảng vì hệ thống đang ở giờ thấp điểm, kéo dài quan sát đến chu kỳ tải phù hợp.
+Throughout this window, track inbound/outbound connections, request counts, active sessions, job counts, and logs. If zero traffic simply reflects off-peak hours, extend observation across a representative load cycle.
 
-### 5.2. Không nhầm mất telemetry với không có connection
+### 5.2. Never Confuse Missing Telemetry with Zero Connections
 
-Nếu agent, flow log hoặc collector ngừng gửi dữ liệu, dashboard có thể cho thấy zero hoặc đường biểu đồ đứng yên. Đó là UNKNOWN/STALE, không phải bằng chứng sạch.
+If an agent, flow log, or collector stops shipping data, dashboards can display zero or flatlines. That indicates UNKNOWN/STALE, not clean proof.
 
-Kiểm tra source health, timestamp mới nhất, expected targets và completeness. Chỉ kết luận no active connections khi nguồn dữ liệu còn hoạt động và phạm vi quan sát đủ bao phủ.
+Verify source health, latest timestamps, expected targets, and coverage completeness. Conclude no active connections only when telemetry sources are healthy and coverage spans the required scope.
 
-## 6. Xử lý session và connection lâu dài
+## 6. Handling Sessions and Long-Lived Connections
 
-Trước khi shutdown, xử lý các kết nối có thể kéo dài sau khi traffic mới đã bị rút:
+Before shutdown, resolve connections that can outlive traffic withdrawal:
 
-- HTTP keep-alive và connection pool service-to-service.
-- HTTP/2/gRPC stream.
-- WebSocket.
-- SSH/RDP session quản trị.
-- Database session và transaction đang mở.
-- NFS/SMB file handle.
-- Message broker connection.
-- Replication stream.
-- Agent tunnel, VPN hoặc reverse tunnel.
-- License checkout hoặc distributed lock.
+- HTTP keep-alive and service-to-service connection pools.
+- HTTP/2/gRPC streams.
+- WebSockets.
+- Admin SSH/RDP sessions.
+- Open database sessions and transactions.
+- NFS/SMB file handles.
+- Message broker connections.
+- Replication streams.
+- Agent tunnels, VPNs, or reverse tunnels.
+- License checkouts or distributed locks.
 
-Ứng dụng nên có drain mode để ngừng nhận công việc mới, hoàn tất hoặc hủy có kiểm soát công việc đang chạy, flush dữ liệu và đóng connection. Không kill process khi còn transaction chưa commit hoặc file đang được ghi.
+Applications should enter drain mode to refuse new work, finish or gracefully cancel in-flight work, flush data, and close connections. Never kill processes while uncommitted transactions or open file writes remain.
 
-Kiểm tra session ở cả server và peer. Một kết nối hiển thị ESTABLISHED trên máy cũ có thể tương ứng với client pool ở một dịch vụ khác; cần xác định owner trước khi đóng.
+Check sessions on both server and peers. An `ESTABLISHED` socket on the old machine may belong to a client pool on another service; identify its owner before closing.
 
-## 7. Chuyển cron, scheduler và background jobs
+## 7. Migrating Cron Jobs, Schedulers, and Background Jobs
 
-Một nguồn phụ thuộc dễ bị bỏ sót là tác vụ nền:
+Background tasks are an easily overlooked dependency:
 
-- Cron/systemd timer hoặc Windows Task Scheduler.
-- Batch job theo giờ/ngày/tháng.
-- Worker queue và consumer group.
-- Backup/restore agent.
-- Log rotation, cleanup và report generation.
-- Certificate renewal hoặc secret rotation job.
-- Monitoring/remediation script.
-- ETL, replication và data export.
+- Cron/systemd timers or Windows Task Scheduler.
+- Hourly/daily/monthly batch jobs.
+- Worker queues and consumer groups.
+- Backup/restore agents.
+- Log rotation, cleanups, and report generation.
+- Certificate renewal or secret rotation jobs.
+- Monitoring/remediation scripts.
+- ETL, replication, and data exports.
 
-Trước khi tắt máy:
+Before shutting down the machine:
 
-1. Xác định mọi scheduler và lịch chạy.
-2. Disable trigger trên máy cũ sau khi target mới sẵn sàng.
-3. Kiểm tra không có job đang chạy hoặc giữ lock.
-4. Chuyển ownership/lease sang target mới.
-5. Kiểm tra checkpoint, offset, retry và idempotency.
-6. Xác nhận job mới chạy đúng một lần theo semantics mong muốn.
-7. Theo dõi queue lag, oldest message age và dead-letter queue.
+1. Identify all schedulers and schedules.
+2. Disable triggers on the old machine once new targets are ready.
+3. Confirm no jobs are currently running or holding locks.
+4. Transfer ownership/leases to new targets.
+5. Verify checkpoints, offsets, retries, and idempotency.
+6. Confirm new jobs run at expected frequency semantics.
+7. Watch queue lag, oldest message age, and dead-letter queues.
 
-Không bật đồng thời scheduler cũ và mới nếu job không idempotent; có thể tạo duplicate payment, email hoặc báo cáo. Ngược lại, tắt máy cũ trước khi scheduler mới hoạt động có thể làm mất một chu kỳ công việc.
+Never run old and new schedulers concurrently if jobs are non-idempotent; this can trigger duplicate payments, emails, or reports. Conversely, shutting down the old machine before the new scheduler activates can miss a scheduled run.
 
-## 8. Kiểm kê dữ liệu trên máy cũ
+## 8. Inventorying Data on the Old Machine
 
-Phân loại dữ liệu trước khi xóa hoặc snapshot:
+Classify data before deletion or snapshotting:
 
-| Loại dữ liệu | Ví dụ | Cách xử lý cần xác định |
+| Data Type | Examples | Handling Decision Required |
 |---|---|---|
-| Application state | Upload tạm, file local, generated report | Chuyển sang storage chuẩn hoặc xác nhận có thể xóa |
-| Database/local database | SQLite, embedded DB, local transaction log | Backup nhất quán, export và verify |
-| Persistent files | NFS/SMB data, mounted disk | Xác định owner, mount consumer và retention |
-| Logs/audit | Application, security, access, system logs | Lưu theo retention và legal hold |
-| Queue/spool | Message local, print spool, job checkpoint | Drain, replay hoặc archive |
-| Cache | Local cache, compiled artifact | Xác nhận có thể tái tạo |
-| Credentials | SSH key, certificate, token, kubeconfig | Revoke/rotate và xóa bản sao |
-| Forensic evidence | Crash dump, disk image, incident artifacts | Bảo toàn theo incident/legal process |
-| Temporary data | Temp directory, swap, ephemeral disk | Xóa an toàn theo policy sau khi xác minh |
+| Application state | Temp uploads, local files, generated reports | Move to standard storage or confirm safe deletion |
+| Local databases | SQLite, embedded DBs, local transaction logs | Consistent backup, export, and verify |
+| Persistent files | NFS/SMB data, mounted disks | Identify owner, mount consumers, and retention |
+| Logs/audit | Application, security, access, system logs | Retain per retention and legal hold |
+| Queues/spools | Local messages, print spools, job checkpoints | Drain, replay, or archive |
+| Caches | Local caches, compiled artifacts | Confirm regenerable |
+| Credentials | SSH keys, certificates, tokens, kubeconfigs | Revoke/rotate and wipe copies |
+| Forensic evidence | Crash dumps, disk images, incident artifacts | Preserve per incident/legal process |
+| Temporary data | Temp directories, swap, ephemeral disks | Wipe securely per policy after verification |
 
-Không coi mọi file trong data disk là cache. Ứng dụng cũ có thể lưu upload hoặc transaction chưa đồng bộ. Cần owner dữ liệu xác nhận loại nào phải giữ, thời hạn và nơi lưu.
+Do not assume everything on a data disk is cache. Legacy applications might store user uploads or unsynced transactions locally. Have the data owner confirm what must be kept, for how long, and where.
 
-## 9. Xác minh backup có thể phục hồi
+## 9. Verifying Backups Are Restorable
 
-Snapshot hoặc backup thành công chỉ chứng minh thao tác tạo bản sao đã hoàn tất theo công cụ. Nó không chứng minh dữ liệu có thể restore hoặc ứng dụng đọc được.
+A successful backup or snapshot only confirms the tool finished copying blocks. It does not prove data can be restored or read by the application.
 
-Trước khi thu hồi máy:
+Before retiring the machine:
 
-- Xác nhận backup policy bao phủ tất cả disk và database cần giữ.
-- Ghi thời điểm backup, restore point và retention.
-- Xác nhận backup job không lỗi và có đủ log.
-- Kiểm tra encryption key/KMS key còn khả dụng.
-- Thực hiện restore test trên môi trường cô lập khi mức rủi ro yêu cầu.
-- Kiểm tra file count, checksum, database consistency và ứng dụng đọc được.
-- Xác minh RPO/RTO thực tế so với mục tiêu.
-- Kiểm tra backup không phụ thuộc volume hoặc identity sắp bị xóa.
+- Confirm backup policies cover all disks and databases needing retention.
+- Record backup timestamps, restore points, and retention periods.
+- Confirm backup jobs succeeded without errors and logs are complete.
+- Verify encryption keys/KMS keys remain available.
+- Perform a restore test in an isolated environment when risk warrants it.
+- Verify file counts, checksums, database consistency, and application readability.
+- Validate actual RPO/RTO against targets.
+- Verify backups do not depend on volumes or identities about to be deleted.
 
-Với database đang ghi, dùng cơ chế backup nhất quán của database hoặc phối hợp quiesce/flush/checkpoint. Snapshot disk tùy tiện trong lúc ghi có thể chỉ crash-consistent, không application-consistent.
+For databases under active writes, use database-consistent backup mechanisms or coordinate quiescing/flushing/checkpointing. Arbitrary disk snapshots during live writes may only be crash-consistent, not application-consistent.
 
-## 10. Di chuyển và đối soát dữ liệu
+## 10. Migrating and Reconciling Data
 
-Nếu dữ liệu cần giữ phải chuyển sang máy/storage mới, dùng quy trình có thể kiểm chứng:
+If retained data must move to new machines/storage, use a verifiable workflow:
 
-1. Xác định nguồn, đích, owner và quyền truy cập.
-2. Chọn phương thức copy/replication phù hợp với dữ liệu và downtime.
-3. Chạy initial sync khi máy cũ vẫn phục vụ.
-4. Theo dõi replication lag hoặc file delta.
-5. Quiesce writer trong cutover window nếu cần.
-6. Chạy final sync và ghi watermark/checkpoint.
-7. So sánh checksum, object count, row count hoặc business totals.
-8. Kiểm tra permission, ownership, ACL, timestamp và encryption.
-9. Chạy application read/write test trên đích.
-10. Giữ nguồn ở trạng thái read-only hoặc isolated trong rollback window nếu policy cho phép.
+1. Identify source, destination, owner, and permissions.
+2. Choose copy/replication methods matching data size and downtime budget.
+3. Run initial sync while the old machine still serves.
+4. Monitor replication lag or file deltas.
+5. Quiesce writers during the cutover window if required.
+6. Run final sync and record high-water marks/checkpoints.
+7. Compare checksums, object counts, row counts, or business totals.
+8. Verify permissions, ownership, ACLs, timestamps, and encryption.
+9. Run application read/write tests on the destination.
+10. Keep the source read-only or isolated during the rollback window if policy permits.
 
-Đối với database, so sánh row count đơn thuần chưa đủ. Cần kiểm tra constraint, referential integrity, sequence/identity, transaction boundary, replication position và các invariant nghiệp vụ.
+For databases, comparing row counts alone is insufficient. Check constraints, referential integrity, sequences/identities, transaction boundaries, replication positions, and business invariants.
 
-Đối với file/object, kiểm tra checksum theo object/file, tổng dung lượng, số lượng và metadata cần giữ. Nếu dữ liệu thay đổi trong lúc copy, cần final delta hoặc replication catch-up trước khi ngừng nguồn.
+For files/objects, verify per-object/file checksums, total size, counts, and preserved metadata. If source data mutates during copying, execute a final delta sync or replication catch-up before retiring the source.
 
-## 11. Storage, volume và snapshot có vòng đời riêng
+## 11. Storage, Volumes, and Snapshots Have Separate Lifecycles
 
-Xóa VM không nhất thiết xóa data disk; ngược lại, một số loại ephemeral/instance store có thể mất ngay khi instance bị terminate. Trước khi thu hồi compute, phân loại từng storage resource:
+Deleting a VM does not necessarily delete data disks; conversely, some ephemeral/instance store types vanish immediately upon instance termination. Before reclaiming compute, classify every storage resource:
 
-- Boot volume.
-- Persistent data volume.
+- Boot volumes.
+- Persistent data volumes.
 - Ephemeral/local instance storage.
-- Network file share.
-- Object storage bucket/container.
-- Snapshot và backup copy.
-- Database volume hoặc managed database storage.
-- Swap, temp và crash dump.
+- Network file shares.
+- Object storage buckets/containers.
+- Snapshots and backup copies.
+- Database volumes or managed database storage.
+- Swap, temp, and crash dumps.
 
-Với mỗi resource, xác định:
+For each resource, determine:
 
-- Delete-on-termination đang bật hay tắt.
-- Có instance khác đang attach hoặc mount không.
-- Có snapshot/backup cần giữ không.
-- Encryption key có cần tồn tại lâu hơn VM không.
-- Retention, legal hold và owner.
-- Cách xóa an toàn hoặc tái sử dụng.
-- Chi phí lưu giữ và ngày hết hạn.
+- Is delete-on-termination enabled or disabled?
+- Are other instances attaching or mounting it?
+- Must snapshots/backups be retained?
+- Must encryption keys outlive the VM?
+- Retention, legal hold, and owner.
+- How to securely erase or reuse it.
+- Storage costs and expiration dates.
 
-Không xóa KMS key chỉ vì VM đã bị xóa. Key có thể cần để giải mã snapshot, backup hoặc log archive còn trong retention. Cryptographic erasure chỉ phù hợp khi đã xác minh không còn bản sao nào cần đọc và policy cho phép hủy key.
+Never delete a KMS key merely because a VM was deleted. The key may be needed to decrypt snapshots, backups, or log archives still within retention. Cryptographic erasure is appropriate only once zero readable copies remain needed and policy allows key destruction.
 
-## 12. Thu hồi identity, credential và quyền truy cập
+## 12. Revoking Identities, Credentials, and Access
 
-Máy cũ thường có nhiều identity hơn một tài khoản SSH:
+Old machines often hold more identities than a single SSH account:
 
-- Cloud instance role/managed identity.
-- Service account hoặc workload identity.
-- SSH authorized key và certificate.
-- TLS client certificate.
-- Database account.
-- Registry credential.
-- VPN, bastion hoặc agent token.
-- Monitoring/backup agent credential.
-- Secret được lưu trong file hoặc environment.
+- Cloud instance roles/managed identities.
+- Service accounts or workload identities.
+- SSH authorized keys and certificates.
+- TLS client certificates.
+- Database accounts.
+- Registry credentials.
+- VPN, bastion, or agent tokens.
+- Monitoring/backup agent credentials.
+- Secrets stored in files or environments.
 
-Quy trình:
+Procedure:
 
-- Xác định credential nào gắn riêng với máy và credential nào dùng chung.
-- Chuyển workload sang identity của máy mới.
-- Xác minh máy mới truy cập dependency bằng quyền tối thiểu.
-- Revoke credential cũ hoặc thu hồi trust binding.
-- Xóa machine certificate và SSH key theo policy.
-- Xóa khỏi inventory, IAM policy và access group.
-- Kiểm tra audit log sau thu hồi để phát hiện credential cũ còn được dùng.
+- Separate machine-specific credentials from shared credentials.
+- Transition workloads to new machine identities.
+- Confirm new machines access dependencies with least privilege.
+- Revoke old credentials or remove trust bindings.
+- Delete machine certificates and SSH keys per policy.
+- Remove from inventory, IAM policies, and access groups.
+- Audit logs post-revocation to spot any remaining usage of old credentials.
 
-Không revoke shared database account trước khi xác minh không còn consumer khác dùng nó. Ưu tiên identity riêng theo workload để việc thu hồi một máy không làm gián đoạn dịch vụ khác.
+Never revoke a shared database account before confirming no other consumers use it. Prefer per-workload identities so retiring one machine cannot disrupt unrelated services.
 
-## 13. Gỡ network và service dependencies
+## 13. Removing Network and Service Dependencies
 
-Sau khi traffic và workload đã được chuyển, gỡ các tham chiếu mạng theo thứ tự có thể kiểm soát:
+Once traffic and workloads have migrated, remove network references in a controlled order:
 
-- Load balancer target registration.
-- DNS A/AAAA/CNAME hoặc service discovery record.
-- Static/floating IP và reverse DNS.
-- NAT mapping, route và firewall/security group rule.
-- Proxy upstream và service mesh endpoint.
-- VPN/tunnel, peering hoặc private endpoint riêng.
-- Monitoring check, synthetic target và alert routing.
-- Backup target, patch group và configuration management.
-- Autoscaling group, placement group hoặc scheduler inventory.
+- Load balancer target registrations.
+- DNS A/AAAA/CNAME or service discovery records.
+- Static/floating IPs and reverse DNS.
+- NAT mappings, routes, and firewall/security group rules.
+- Proxy upstreams and service mesh endpoints.
+- Dedicated VPNs/tunnels, peering, or private endpoints.
+- Monitoring checks, synthetic targets, and alert routing.
+- Backup targets, patch groups, and configuration management.
+- Autoscaling groups, placement groups, or scheduler inventories.
 
-Giữ network policy cần thiết trong rollback window nếu máy cũ còn bật nhưng đã isolated. Khi đã xác nhận không cần rollback, gỡ rule và địa chỉ không còn dùng. Tránh xóa security group hoặc subnet rule dùng chung cho các máy khác.
+Keep required network policies during the rollback window if the old machine remains running but isolated. Once rollback is no longer needed, remove unused rules and addresses. Avoid deleting security groups or subnet rules shared by other machines.
 
-## 14. Cô lập máy trước khi shutdown
+## 14. Isolating the Machine Before Shutdown
 
-Sau khi drain và kiểm tra dependency, có thể chuyển máy sang trạng thái isolated trước khi xóa:
+After draining and checking dependencies, place the machine in an isolated state before deletion:
 
-- Ngừng nhận traffic production.
-- Chặn outbound access không cần thiết nhưng giữ kênh quản trị/forensic đã duyệt.
-- Dừng scheduler và worker.
-- Thu hồi quyền truy cập người dùng không cần thiết.
-- Giữ monitoring và audit trong giai đoạn quan sát cuối.
-- Đặt tag trạng thái decommission-pending cùng ticket/owner.
-- Theo dõi xem có client hoặc job nào tiếp tục cố kết nối.
+- Stop receiving production traffic.
+- Block unnecessary outbound access while preserving approved admin/forensic channels.
+- Stop schedulers and workers.
+- Revoke unnecessary user access.
+- Keep monitoring and auditing active during final observation.
+- Tag as `decommission-pending` with ticket/owner.
+- Watch for any clients or jobs attempting to reconnect.
 
-Cô lập là bước thử nghiệm quan trọng: nếu dependency bị bỏ sót, alert hoặc failed connection có thể xuất hiện khi máy vẫn còn khả năng khôi phục. Không xóa máy ngay khi vừa cô lập.
+Isolation acts as a safe trial step: if a missed dependency exists, alerts or failed connections surface while the machine can still be recovered. Never delete a machine immediately upon isolating it.
 
-## 15. Secure erase và xử lý thiết bị
+## 15. Secure Erasure and Media Disposal
 
-Khi đã xác định dữ liệu cần giữ được chuyển/backup và retention được đáp ứng, xử lý dữ liệu còn lại theo chính sách bảo mật.
+Once retained data is migrated/backed up and retention requirements are met, sanitize remaining data per security policy.
 
-Các lựa chọn phụ thuộc loại storage:
+Options depend on storage type:
 
-- Revoke key hoặc cryptographic erase với volume mã hóa, sau khi xác minh không còn bản sao cần giải mã.
-- Dùng cơ chế sanitization/secure erase được nhà cung cấp phần cứng hoặc cloud provider hỗ trợ.
-- Xóa volume và snapshot theo retention/deletion policy.
-- Với bare metal, dùng quy trình media sanitization được tổ chức phê duyệt và lưu chứng nhận nếu cần.
-- Với thiết bị thuê/thuê bao, tuân theo quy trình return/disposal của nhà cung cấp.
-- Xử lý TPM, HSM, boot media và removable media theo quy định.
+- Revoke keys or perform cryptographic erasure on encrypted volumes once no readable copies remain needed.
+- Use sanitization/secure erase mechanisms supported by the hardware or cloud provider.
+- Delete volumes and snapshots per retention/deletion policies.
+- For bare metal, follow approved media sanitization procedures and retain certificates if required.
+- For leased/rented hardware, follow vendor return/disposal procedures.
+- Handle TPMs, HSMs, boot media, and removable media per policy.
 
-Không giả định xóa file hoặc format filesystem là secure erase. Với SSD, thin-provisioned disk và cloud block storage, overwrite thông thường không bảo đảm xóa mọi physical copy. Dùng tính năng sanitization/crypto erase được hỗ trợ và lưu evidence từ provider hoặc quy trình nội bộ.
+Never assume deleting files or formatting a filesystem equates to secure erasure. On SSDs, thin-provisioned disks, and cloud block storage, standard overwrites do not guarantee wiping every physical block copy. Use supported sanitization/crypto-erase features and archive evidence from the provider or internal workflow.
 
-Nếu có legal hold, forensic hold hoặc retention requirement, không sanitize phần dữ liệu bị giữ. Cần tách bản evidence được bảo toàn khỏi compute resource sẽ thu hồi.
+If legal hold, forensic hold, or retention rules apply, do not sanitize preserved data. Separate preserved evidence from compute resources slated for reclamation.
 
-## 16. Rollback window và điều kiện hủy bỏ decommission
+## 16. Rollback Window and Decommission Abort Criteria
 
-Một số hệ thống cần giữ máy cũ tắt hoặc isolated trong một khoảng thời gian để có thể quay lại. Điều này phụ thuộc vào:
+Some systems require keeping old machines powered off or isolated for a period to preserve rollback. This depends on:
 
-- RTO/RPO và khả năng dựng lại máy từ image/config.
-- Thời gian quan sát traffic sau cutover.
-- Chu kỳ batch và lịch nghiệp vụ.
-- Thời hạn replication catch-up.
-- Kết quả data reconciliation.
-- Khả năng rollback DNS/routing và credential.
-- Chi phí giữ compute/storage so với mức rủi ro.
+- RTO/RPO and ability to rebuild machines from images/configs.
+- Post-cutover traffic observation duration.
+- Batch cycles and business calendars.
+- Replication catch-up deadlines.
+- Data reconciliation results.
+- Ability to roll back DNS/routing and credentials.
+- Compute/storage retention costs versus risk.
 
-Máy cũ chỉ nên được giữ nếu có mục đích, owner và ngày hết hạn rõ ràng. Nếu giữ VM powered-off, vẫn phải quản lý disk, credential, snapshot và quyền truy cập. Nếu giữ VM isolated để rollback, không cho phép nó tiếp tục chạy cron/worker có side effect.
+Keep old machines only with an explicit purpose, owner, and expiration date. If keeping a VM powered off, continue managing its disks, credentials, snapshots, and access controls. If keeping a VM isolated for rollback, never allow it to keep running cron jobs or workers with side effects.
 
-Điều kiện hủy decommission: phát hiện traffic hoặc job còn phụ thuộc; dữ liệu chưa được đối soát; backup không restore được; owner chưa xác nhận retention; hoặc target mới chưa đạt SLO. Khi điều kiện này xảy ra, dừng delete và cập nhật kế hoạch.
+Abort criteria for decommissioning: discovering active traffic or jobs still dependent on the machine; unreconciled data; unrestorable backups; missing owner sign-off on retention; or new targets failing SLOs. When triggered, halt deletion and update the plan.
 
-## 17. Decommission checklist và approval gate
+## 17. Decommission Checklist and Approval Gates
 
-Một checklist có thể chia thành các gate độc lập:
+A checklist can be structured into independent gates:
 
-| Gate | Bằng chứng bắt buộc | Kết quả nếu thiếu |
+| Gate | Mandatory Evidence | Result If Missing |
 |---|---|---|
-| Asset identity | Instance ID/serial/account/zone khớp | Hold |
-| Ownership | Service owner và data owner xác nhận | Hold |
-| Replacement readiness | Target mới healthy, capacity và SLO đạt | Pause |
-| Traffic drain | LB/proxy/service discovery không còn chọn máy cũ | Pause |
-| Connection drain | Không còn session/request/job cần thiết trong observation window | Inconclusive |
-| Data retention | Data inventory và retention decision được duyệt | Hold |
-| Backup/restore | Backup hợp lệ và restore evidence theo risk | Hold |
-| Storage dependencies | Volume/snapshot/key/attachment được phân loại | Hold |
-| Identity | Credential cũ đã được chuyển/revoke đúng phạm vi | Pause |
-| Network cleanup | Không còn route/target/DNS dependency ngoài ý muốn | Hold |
-| Secure erase | Sanitization theo policy hoặc legal hold được bảo toàn | Hold |
-| Sign-off | Owner, operator và approver ký xác nhận | Không delete |
+| Asset identity | Instance ID/serial/account/zone match | Hold |
+| Ownership | Service owner and data owner confirm | Hold |
+| Replacement readiness | New targets healthy, capacity and SLOs met | Pause |
+| Traffic drain | LB/proxy/service discovery no longer select old machine | Pause |
+| Connection drain | No required sessions/requests/jobs within observation window | Inconclusive |
+| Data retention | Data inventory and retention decisions approved | Hold |
+| Backup/restore | Valid backups and risk-appropriate restore evidence | Hold |
+| Storage dependencies | Volumes/snapshots/keys/attachments classified | Hold |
+| Identity | Old credentials rotated/revoked within proper scope | Pause |
+| Network cleanup | No unintended routes/targets/DNS dependencies | Hold |
+| Secure erase | Sanitization per policy or legal holds preserved | Hold |
+| Sign-off | Owner, operator, and approver sign off | Do not delete |
 
-Không tổng hợp tất cả thành một checkbox “server unused”. Mỗi gate phải có owner và evidence riêng.
+Never collapse these into a single checkbox labeled "server unused". Each gate must have an owner and separate evidence.
 
-## 18. Quan sát sau khi cô lập và xác minh không còn phụ thuộc
+## 18. Observing After Isolation and Confirming Zero Dependencies
 
-Trong observation window, theo dõi:
+During the observation window, monitor:
 
-- Inbound request và connection attempt.
-- Outbound connection đến dependency.
-- DNS lookup hoặc request tới hostname/IP cũ.
-- Failed job, retry và scheduler event.
-- Database session và broker consumer.
-- File access, mount, lock và storage I/O.
-- Monitoring alert và agent heartbeat.
-- Client error hoặc support ticket sau cutover.
+- Inbound requests and connection attempts.
+- Outbound connections to dependencies.
+- DNS lookups or requests targeting old hostnames/IPs.
+- Failed jobs, retries, and scheduler events.
+- Database sessions and broker consumers.
+- File accesses, mounts, locks, and storage I/O.
+- Monitoring alerts and agent heartbeats.
+- Client errors or support tickets post-cutover.
 
-Nếu có kết nối mới, xác định caller, route và mục đích trước khi xử lý. Không mặc định mọi kết nối là rác; có thể là job theo lịch, backup agent hoặc consumer chưa được chuyển.
+If new connections appear, identify the caller, route, and purpose before acting. Never assume every connection is noise; it could be a scheduled job, backup agent, or unmigrated consumer.
 
-Kết hợp metrics với logs và flow records. Một biểu đồ connection count bằng 0 nhưng source bị down không có giá trị xác nhận. Cần có heartbeat của telemetry source và đối chiếu ít nhất một nguồn độc lập cho dependency quan trọng.
+Combine metrics with logs and flow records. A zero-connection chart from a down collector proves nothing. Confirm telemetry source health and cross-check at least one independent source for critical dependencies.
 
-## 19. Runbook: thu hồi VM/server sau migration
+## 19. Runbook: Decommissioning a VM/Server After Migration
 
-**Bước 1 – Mở change record**
+**Step 1 – Open Change Record**
 
-- Ghi asset ID, hostname, region/zone và owner.
-- Ghi service/workload, target mới và lý do thu hồi.
-- Xác định approver, rollback window và thời điểm thực hiện.
+- Record asset ID, hostname, region/zone, and owner.
+- Record service/workload, new target, and retirement reason.
+- Define approvers, rollback window, and execution schedule.
 
-**Bước 2 – Kiểm tra target mới**
+**Step 2 – Verify New Target**
 
-- Xác minh image/config/identity.
-- Kiểm tra health, capacity, SLI/SLO và synthetic transaction.
-- Xác minh database, storage, queue và backup.
-- Chuyển worker/scheduler và xác nhận job chạy đúng.
+- Confirm image/config/identity.
+- Check health, capacity, SLIs/SLOs, and synthetic transactions.
+- Verify databases, storage, queues, and backups.
+- Transfer workers/schedulers and confirm jobs run properly.
 
-**Bước 3 – Drain traffic**
+**Step 3 – Drain Traffic**
 
-- Deregister hoặc giảm weight target cũ.
-- Cập nhật service discovery/DNS theo kế hoạch.
-- Theo dõi request, session và connection.
-- Chờ drain window cho connection dài hạn.
+- Deregister or zero-weight the old target.
+- Update service discovery/DNS per plan.
+- Monitor requests, sessions, and connections.
+- Wait out drain windows for long-lived connections.
 
-**Bước 4 – Xác minh dependency**
+**Step 4 – Verify Dependencies**
 
-- Kiểm tra socket/process trên máy cũ.
-- Đối chiếu LB, flow log, proxy và database session.
-- Kiểm tra queue, cron, batch, replication và backup agent.
-- Kiểm tra inbound lẫn outbound trong observation window.
+- Inspect sockets/processes on the old machine.
+- Cross-check LB, flow logs, proxies, and database sessions.
+- Check queues, cron, batches, replication, and backup agents.
+- Check both inbound and outbound flows throughout the observation window.
 
-**Bước 5 – Bảo toàn dữ liệu**
+**Step 5 – Preserve Data**
 
-- Lập inventory disk, mount, file và local database.
-- Xác định retention/legal hold.
-- Backup hoặc migrate dữ liệu cần giữ.
-- Restore test, checksum và business reconciliation.
-- Giữ encryption key cho backup còn retention.
+- Inventory disks, mounts, files, and local databases.
+- Determine retention/legal holds.
+- Back up or migrate retained data.
+- Run restore tests, checksums, and business reconciliation.
+- Retain encryption keys for backups still within retention.
 
-**Bước 6 – Cô lập và quan sát**
+**Step 6 – Isolate and Observe**
 
-- Ngừng scheduler/worker và cô lập network theo policy.
-- Giữ monitoring/audit trong thời gian thử.
-- Theo dõi client/job cố truy cập máy cũ.
-- Nếu xuất hiện dependency mới, dừng decommission và tìm owner.
+- Stop schedulers/workers and isolate networking per policy.
+- Keep monitoring/auditing active during the trial window.
+- Watch for clients/jobs attempting to hit the old machine.
+- If a new dependency emerges, halt decommissioning and locate the owner.
 
-**Bước 7 – Thu hồi**
+**Step 7 – Reclaim Resources**
 
-- Revoke machine identity và credential riêng.
-- Gỡ LB target, DNS, IP, route và rule không còn dùng.
-- Detach volume theo kế hoạch.
-- Snapshot/archive hoặc sanitize storage theo retention.
-- Shutdown/terminate VM hoặc xử lý bare metal theo provider policy.
+- Revoke machine-specific identities and credentials.
+- Remove unused LB targets, DNS, IPs, routes, and rules.
+- Detach volumes per plan.
+- Snapshot/archive or sanitize storage per retention.
+- Shut down/terminate the VM or dispose of bare metal per provider policy.
 
-**Bước 8 – Đối soát sau thu hồi**
+**Step 8 – Post-Decommission Reconciliation**
 
-- Xác nhận instance không còn trong inventory/runtime.
-- Xác nhận disk/snapshot được giữ hoặc xóa đúng policy.
-- Kiểm tra không còn billable resource ngoài dự kiến.
-- Xác nhận alert, backup, patch và access policy đã cập nhật.
-- Lưu evidence, approver và thời điểm hoàn tất.
+- Confirm the instance no longer exists in runtime/inventory.
+- Confirm disks/snapshots are retained or deleted per policy.
+- Verify no unexpected billable resources remain.
+- Confirm alerts, backups, patching, and access policies updated.
+- Archive evidence, approvers, and completion timestamp.
 
-## 20. Ví dụ phiếu decommission record
+## 20. Sample Decommission Record
 
-Một record cần ghi trạng thái và bằng chứng, không chỉ đánh dấu máy đã xóa:
+A record should log state and evidence rather than merely flagging the machine deleted:
 
 ~~~yaml
 decommission:
@@ -499,95 +499,95 @@ decommission:
   status: DECOMMISSION_READY
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema chuẩn của cloud provider. Giá trị observedInboundConnections bằng 0 chỉ có ý nghĩa khi telemetry fresh, coverage đủ và đã kiểm tra cả outbound, job và các chu kỳ tải liên quan. Status DECOMMISSION_READY vẫn cần thực hiện bước thu hồi và xác minh sau cùng.
+This structure is illustrative, not a standard cloud provider schema. `observedInboundConnections: 0` is meaningful only when telemetry is fresh, coverage is complete, and outbound traffic, jobs, and relevant load cycles have also been checked. `status: DECOMMISSION_READY` still requires executing the final reclamation and post-deletion verification steps.
 
-## 21. Bài thực hành: thu hồi một VM cũ an toàn
+## 21. Lab Exercise: Safely Decommissioning an Old VM
 
-Thực hiện trong lab/staging với VM thử nghiệm, dữ liệu giả và service target mới. Không terminate máy production trong bài thực hành.
+Execute in a lab/staging environment using test VMs, dummy data, and a new target service. Never terminate production machines in a lab exercise.
 
-**Bước 1 – Kiểm kê**
+**Step 1 – Inventory**
 
-- Ghi instance ID, hostname, owner, IP, disk và workload.
-- Liệt kê LB target, DNS, firewall, IAM, backup và monitoring.
-- Xác định scheduler, queue consumer và dependency.
+- Record instance ID, hostname, owner, IPs, disks, and workloads.
+- List LB targets, DNS, firewalls, IAM, backups, and monitoring.
+- Identify schedulers, queue consumers, and dependencies.
 
-**Bước 2 – Chuẩn bị target**
+**Step 2 – Prepare Target**
 
-- Tạo workload trên VM mới.
-- Xác minh health, synthetic transaction và capacity.
-- Đồng bộ dữ liệu thử nghiệm và kiểm tra checksum.
-- Xác nhận backup/restore.
+- Deploy the workload on the new VM.
+- Verify health, synthetic transactions, and capacity.
+- Sync test data and verify checksums.
+- Confirm backups/restores.
 
-**Bước 3 – Drain**
+**Step 3 – Drain**
 
-- Gỡ VM cũ khỏi target group.
-- Theo dõi request mới và active connection.
-- Chuyển scheduler/worker.
-- Chờ connection/job hoàn tất.
+- Remove the old VM from the target group.
+- Watch new requests and active connections.
+- Migrate schedulers/workers.
+- Wait for in-flight connections/jobs to finish.
 
-**Bước 4 – Xác minh không còn dependency**
+**Step 4 – Verify Zero Remaining Dependencies**
 
-- Chạy lệnh socket/process trên VM cũ.
-- Đối chiếu flow logs, database session và broker consumer.
-- Kiểm tra cron/batch, backup và monitoring.
-- Xác minh telemetry không stale và observation window đủ dài.
+- Run socket/process commands on the old VM.
+- Cross-check flow logs, database sessions, and broker consumers.
+- Check cron/batches, backups, and monitoring.
+- Confirm telemetry is not stale and the observation window is sufficiently long.
 
-**Bước 5 – Bảo toàn dữ liệu**
+**Step 5 – Preserve Data**
 
-- Phân loại boot/data/ephemeral disk.
-- Snapshot hoặc copy dữ liệu cần giữ.
-- Restore vào môi trường test và kiểm tra checksum/record.
-- Ghi retention, legal hold và encryption key dependency.
+- Classify boot/data/ephemeral disks.
+- Snapshot or copy retained data.
+- Restore into a test environment and verify checksums/records.
+- Document retention, legal holds, and encryption key dependencies.
 
-**Bước 6 – Cô lập và thu hồi**
+**Step 6 – Isolate and Reclaim**
 
-- Isolate VM, quan sát failed connection hoặc job bị bỏ sót.
-- Revoke identity riêng và cập nhật network/DNS.
-- Detach/delete resource theo policy lab.
-- Thực hiện sanitization mô phỏng và ghi evidence.
+- Isolate the VM and watch for failed connections or missed jobs.
+- Revoke dedicated identities and update network/DNS.
+- Detach/delete resources per lab policy.
+- Perform simulated sanitization and log evidence.
 
-**Bước 7 – Đối soát**
+**Step 7 – Reconcile**
 
-- Kiểm tra target mới phục vụ traffic.
-- Kiểm tra queue/job và data invariant.
-- Xác nhận inventory và cost/resource cleanup.
-- Hoàn thành approval record.
+- Confirm the new target serves traffic.
+- Check queues/jobs and data invariants.
+- Confirm inventory and cost/resource cleanup.
+- Complete the approval record.
 
-### Phiếu ghi nhận
+### Record Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Evidence to Record |
 |---|---|
 | Asset | Instance ID, hostname, region, owner |
-| Workload | Service, process, scheduler, worker |
-| Traffic | LB target, DNS, route, request count |
-| Connections | Inbound/outbound, session, observation window |
-| Telemetry | Source health, freshness và coverage |
-| Jobs | Cron, queue, in-flight, retry và DLQ |
-| Data | Classification, owner, retention và legal hold |
-| Backup | Backup ID, restore test, checksum và RPO/RTO |
-| Storage | Boot/data/ephemeral disk, snapshot và key |
-| Identity | IAM role, certificate, SSH key và revocation |
-| Cleanup | LB, DNS, IP, firewall, monitoring và cost |
-| Approval | Service owner, data owner và operations |
-| Kết luận | READY / HOLD / INCONCLUSIVE / COMPLETED |
+| Workload | Services, processes, schedulers, workers |
+| Traffic | LB targets, DNS, routes, request counts |
+| Connections | Inbound/outbound, sessions, observation window |
+| Telemetry | Source health, freshness, and coverage |
+| Jobs | Cron, queues, in-flight, retries, and DLQs |
+| Data | Classification, owner, retention, and legal holds |
+| Backup | Backup ID, restore test, checksums, and RPO/RTO |
+| Storage | Boot/data/ephemeral disks, snapshots, and keys |
+| Identity | IAM roles, certificates, SSH keys, and revocation |
+| Cleanup | LB, DNS, IPs, firewalls, monitoring, and cost |
+| Approval | Service owner, data owner, and operations |
+| Conclusion | READY / HOLD / INCONCLUSIVE / COMPLETED |
 
-## 22. Tiêu chí hoàn thành
+## 22. Completion Criteria
 
-Một VM/server chỉ được thu hồi khi nhóm vận hành chứng minh được:
+A VM/server may be decommissioned only when operations proves:
 
-- Asset ID và owner đã được xác định chính xác.
-- Workload đã chuyển sang target mới và target đạt health/SLO.
-- Load balancer, proxy, DNS và service discovery không còn đưa traffic mới đến máy cũ.
-- Inbound và outbound connections đã được kiểm tra bằng nguồn telemetry còn hoạt động.
-- Observation window bao phủ session, batch, scheduler và workload dài hạn.
-- Cron, worker, queue consumer, replication và backup job đã được chuyển hoặc dừng đúng cách.
-- Dữ liệu local đã được phân loại, owner xác nhận và retention/legal hold được đáp ứng.
-- Backup có thể restore hoặc dữ liệu đã được migrate và đối soát.
-- Disk, snapshot, object, volume attachment và encryption key có quyết định giữ/xóa riêng.
-- Identity, certificate, token và quyền truy cập riêng của máy đã được thu hồi.
-- Network, DNS, IP, monitoring, patching và backup inventory đã được cập nhật.
-- Secure erase/sanitization tuân thủ policy và không xóa evidence cần giữ.
-- Rollback window đã kết thúc hoặc có quyết định chấp thuận thu hồi.
-- Có approval, audit record và xác minh sau khi delete.
+- Asset ID and owners are accurately identified.
+- Workloads migrated to new targets meeting health/SLO criteria.
+- Load balancers, proxies, DNS, and service discovery no longer route new traffic to the old machine.
+- Both inbound and outbound connections were checked using active telemetry sources.
+- The observation window covered sessions, batches, schedulers, and long-running workloads.
+- Cron jobs, workers, queue consumers, replication, and backup jobs transferred or stopped properly.
+- Local data was classified, confirmed by owners, and retention/legal holds respected.
+- Backups are restorable or data was migrated and reconciled.
+- Disks, snapshots, objects, volume attachments, and encryption keys have explicit keep/delete decisions.
+- Machine-specific identities, certificates, tokens, and permissions were revoked.
+- Network, DNS, IPs, monitoring, patching, and backup inventories were updated.
+- Secure erase/sanitization follows policy without destroying required evidence.
+- The rollback window closed or decommissioning approval was granted.
+- Approvals, audit records, and post-deletion verification are archived.
 
-Thu hồi máy cũ là bước cuối của một quá trình chuyển đổi workload và dữ liệu. Một máy không còn nhận traffic vẫn có thể giữ connection outbound, job theo lịch, session lâu dài hoặc bản dữ liệu duy nhất. Khi inventory, drain, telemetry, data retention, restore proof, identity revocation và storage lifecycle được xác minh riêng, nhóm có thể thu hồi compute mà không làm mất dữ liệu cần giữ hoặc phá vỡ dependency còn hoạt động.
+Decommissioning old machines is the final step of migrating workloads and data. A machine no longer taking traffic may still hold outbound connections, scheduled jobs, long-lived sessions, or unique data copies. When inventory, draining, telemetry, data retention, restore proof, identity revocation, and storage lifecycles are each verified independently, teams can reclaim compute without losing retained data or breaking live dependencies.

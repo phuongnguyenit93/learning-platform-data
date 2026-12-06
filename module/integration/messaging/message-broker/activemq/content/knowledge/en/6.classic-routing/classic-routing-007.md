@@ -1,59 +1,59 @@
-# Retroactive consumer, subscription recovery và giới hạn lưu giữ
+# Retroactive consumers, subscription recovery, and retention limits
 
-> **Chương:** Định tuyến Classic  
-> **Phạm vi:** Cơ chế **retroactive consumer** của **Apache ActiveMQ Classic**, các triển khai `subscriptionRecoveryPolicy`, phạm vi message được khôi phục cho người đăng ký topic đến muộn và giới hạn lưu giữ. Ví dụ XML/JMS trong bài dành cho **ActiveMQ Classic 5.x**, không dùng thay thế nguyên dạng cho ActiveMQ Artemis.
+> **Chapter:** Classic Routing  
+> **Scope:** **Apache ActiveMQ Classic**'s **retroactive consumer** mechanism, `subscriptionRecoveryPolicy` implementations, the scope of messages recovered for late-joining topic subscribers, and retention limits. XML/JMS examples in this lesson target **ActiveMQ Classic 5.x**; do not substitute verbatim for ActiveMQ Artemis.
 
-## 1. Bài toán: subscriber đến sau khi topic đã phát message
+## 1. Problem: a subscriber arrives after the topic has already published messages
 
-Một ứng dụng giám sát tỷ giá phát bản cập nhật vào topic `lab.retro.count.prices` mỗi khi giá thay đổi. Dashboard khởi động lúc 09:05 nhưng producer đã phát các bản tin từ 09:00. Với một **JMS topic subscriber không durable**, dashboard thông thường chỉ nhận message **được phát sau khi subscription của nó hoạt động**. Đây là hành vi hợp lý đối với luồng sự kiện thời gian thực, nhưng không phù hợp khi màn hình cần một ít ngữ cảnh gần nhất ngay lúc kết nối.
+An exchange-rate monitor publishes updates to topic `lab.retro.count.prices` whenever prices change. A dashboard starts at 09:05, while the producer has been publishing updates since 09:00. With a standard **non-durable JMS topic subscriber**, the dashboard normally receives only messages **published after its subscription becomes active**. That is sensible for real-time event streams, but inconvenient when a screen needs a small amount of recent context immediately upon connecting.
 
-**Retroactive consumer** là phần mở rộng của ActiveMQ Classic cho phép một topic consumer yêu cầu broker cấp lại các message cũ mà **subscription recovery policy** còn lưu giữ, sau đó tiếp tục nhận message mới. Chức năng này hữu ích với bản tin giá gần nhất, trạng thái thiết bị vừa được công bố hoặc một vài thông báo gần đây. Nó **không biến topic thành event log có thể truy vấn lịch sử vô hạn**.
+**Retroactive consumer** is an ActiveMQ Classic extension allowing a topic consumer to ask the broker to replay recent messages still held by a **subscription recovery policy**, and then seamlessly continue receiving live messages. This is useful for recent price ticks, latest device statuses, or a handful of recent announcements. It **does not turn a topic into an event log with unbounded historical queries**.
 
 ```mermaid
 sequenceDiagram
     participant P as Producer
     participant B as ActiveMQ Classic topic
-    participant C as Subscriber đến muộn
+    participant C as Late subscriber
     P->>B: price-001
     P->>B: price-002
     P->>B: price-003
-    Note over B: Recovery policy giữ một số message
-    C->>B: Subscribe với retroactive=true
-    B-->>C: Phát lại message còn trong recovery cache
+    Note over B: Recovery policy retains a bounded set of messages
+    C->>B: Subscribe with retroactive=true
+    B-->>C: Replay messages still in recovery cache
     P->>B: price-004
-    B-->>C: Phát message mới
+    B-->>C: Deliver live messages
 ```
 
-Hai điều kiện **đều phải có**: (1) broker có chính sách lưu message topic để khôi phục, (2) consumer yêu cầu retroactive khi tạo subscription. Nếu broker không giữ message cũ, gắn cờ retroactive không tự tạo ra lịch sử.
+**Both** conditions must hold: (1) the broker configures a topic subscription recovery policy to cache messages, and (2) the consumer requests retroactive delivery when creating its subscription. If the broker does not retain past messages, setting the retroactive flag does not conjure history out of thin air.
 
-### Kết quả cần đạt sau bài
+### Learning outcomes for this lesson
 
-- Giải thích được **subscription recovery** ở tầng broker và cách consumer đến muộn yêu cầu replay.
-- Chọn được chính sách **fixed count**, **time window**, **last image** và nhận ra giới hạn của mỗi cách.
-- Đọc/viết được đoạn cấu hình `destinationPolicy` cho ActiveMQ Classic.
-- Thực hiện thí nghiệm Java JMS để phân biệt consumer thường, retroactive consumer và durable subscription.
-- Thiết kế retention dựa trên lượng message, kích thước message, thời gian cần truy cập, memory và nhu cầu phục hồi khi broker restart.
-- Biết khi nào phải chuyển sang durable subscription, database hoặc event store thay vì kỳ vọng recovery cache.
+- Explain **subscription recovery** at the broker layer and how late subscribers request replay.
+- Choose among **fixed count**, **time window**, and **last image** policies and recognize each one's limits.
+- Read and write ActiveMQ Classic `destinationPolicy` configuration snippets.
+- Run a Java JMS experiment distinguishing plain consumers, retroactive consumers, and durable subscriptions.
+- Size retention based on message rate, payload size, access window, memory, and broker restart expectations.
+- Know when to switch to durable subscriptions, databases, or event stores instead of relying on recovery caches.
 
-## 2. Ngữ nghĩa chính xác của retroactive consumer
+## 2. Exact semantics of retroactive consumers
 
-### 2.1 Message được giữ ở đâu, ai nhận và khi nào?
+### 2.1 Where are messages retained, who receives them, and when?
 
-Trong ActiveMQ Classic, `subscriptionRecoveryPolicy` là **cấu hình của destination topic phía broker**. Policy quyết định **tập message cũ có thể được phát lại** cho một consumer mới được đánh dấu retroactive. Cache dùng để phục hồi được duy trì theo chính sách của broker; nó không phải hàng đợi riêng được bảo đảm tồn tại cho từng client chưa từng đăng ký.
+In ActiveMQ Classic, `subscriptionRecoveryPolicy` is a **broker-side topic destination policy**. The policy determines **the set of past messages eligible for replay** to a newly attached consumer marked retroactive. The recovery cache is maintained per broker policy; it is not a dedicated per-client queue guaranteed to exist for clients that have never subscribed.
 
-| Tình huống | Subscriber thường, non-durable | Retroactive subscriber, non-durable |
+| Scenario | Plain subscriber, non-durable | Retroactive subscriber, non-durable |
 |---|---|---|
-| Message phát **trước** khi subscriber xuất hiện | Không nhận lịch sử chỉ vì vừa kết nối. | Có thể nhận **phần lịch sử còn trong recovery policy**. |
-| Message phát **khi** subscriber đang hoạt động | Nhận nếu phù hợp selector, TTL và điều kiện giao hàng. | Nhận như subscriber thường sau giai đoạn recovery. |
-| Subscriber ngắt kết nối rồi quay lại | Khoảng thời gian offline không tự được lưu riêng. | Lần kết nối mới có thể lấy lại cửa sổ **recovery hiện còn**; có thể bỏ sót message đã bị loại. |
-| Broker khởi động lại | Không tự có backlog cho non-durable subscription. | Không được giả định cache phục hồi còn nguyên sau restart; phụ thuộc implementation/cấu hình và vòng đời broker. |
-| Message đã bị policy loại khỏi cache | Không nhận. | Cũng không thể yêu cầu replay lại từ cache đã mất. |
+| Messages published **before** subscriber appears | Receives no history merely by connecting. | Can receive **history still retained in the recovery policy**. |
+| Messages published **while** subscriber is active | Receives if selector, TTL, and delivery conditions match. | Receives like a plain subscriber after the recovery phase. |
+| Subscriber disconnects and reconnects | Offline period is not automatically tracked individually. | New connection can re-fetch the **currently retained recovery window**; evicted messages may be missed. |
+| Broker restarts | No automatic backlog for non-durable subscriptions. | Do not assume recovery cache survives restarts; depends on implementation/config and broker lifecycle. |
+| Messages evicted from cache by policy | Not received. | Cannot request replay from evicted cache either. |
 
-**Mấu chốt:** retroactive là một cách **khởi tạo nội dung ban đầu khi subscribe**, không phải lời hứa cung cấp đầy đủ mọi message trong thời gian consumer vắng mặt. Nếu ứng dụng cần chắc chắn nhận từng sự kiện theo định danh subscription, cần đánh giá **durable subscription**; nếu cần đọc lại lịch sử dài, chọn hệ thống lưu trữ sự kiện phù hợp.
+**Key takeaway:** retroactive delivery is a way to **seed initial state upon subscribing**, not a promise to deliver every message missed while absent. If the application must reliably receive every event per subscription identity, evaluate **durable subscriptions**; if it needs deep historical replay, pick a dedicated event storage system.
 
-### 2.2 Cờ retroactive là tính năng riêng của ActiveMQ Classic
+### 2.2 The retroactive flag is an ActiveMQ Classic-specific feature
 
-Một cách yêu cầu retroactive trong **Classic JMS client** là dùng **destination consumer option**:
+One way to request retroactive behavior in the **Classic JMS client** is via a **destination consumer option**:
 
 ```java
 Topic retroTopic = session.createTopic(
@@ -62,44 +62,44 @@ MessageConsumer consumer = session.createConsumer(retroTopic);
 connection.start();
 ```
 
-Ở đây tên topic logic là `lab.retro.count.prices`; phần sau dấu `?` là **tùy chọn dành cho consumer** mà ActiveMQ Classic client xử lý. Đây **không phải** khả năng chuẩn hóa của API JMS và không bảo đảm hoạt động với Artemis hoặc JMS provider khác. Một consumer không có option trên sẽ không yêu cầu phát lại lịch sử.
+Here the logical topic name is `lab.retro.count.prices`; everything after `?` is a **consumer option** interpreted by the ActiveMQ Classic client. This is **not** a standard JMS API capability and is not guaranteed to work on Artemis or other JMS providers. A consumer omitting the option will not request historical replay.
 
-Nên khai báo cờ tại **consumer cần hành vi này**, tránh vô tình áp retroactive cho mọi ứng dụng và tạo đợt tải bất ngờ khi nhiều subscriber đồng thời kết nối lại.
+Apply the flag only on **consumers that actually need this behavior**, avoiding accidentally enabling retroactive replay across all apps and causing sudden replay spikes when many subscribers reconnect simultaneously.
 
-### 2.3 Những đặc tính mà replay không tự bảo đảm
+### 2.3 Guarantees that replay does not automatically provide
 
-1. **Không phải full event history:** số lượng, thời gian và dung lượng message replay phụ thuộc policy, không phụ thuộc số message từng được producer gửi.
-2. **Không đồng nghĩa exactly-once:** nếu application retry hoặc phiên nhận gặp sự cố, cùng dữ liệu nghiệp vụ có thể xuất hiện lại; consumer cần khóa sự kiện để chống trùng khi cần.
-3. **Không tự khôi phục trạng thái cuối của từng đối tượng:** policy chỉ giữ **message**, không tính toán một snapshot chuẩn cho từng `symbol`, `deviceId` hoặc `orderId`.
-4. **Không thay thế độ bền broker:** các recovery policy cache không được coi là lưu trữ lâu dài hoặc nguồn dữ liệu chuẩn để khôi phục sau disaster.
-5. **Không bỏ qua bảo mật/expiration:** consumer vẫn phải có quyền subscribe, và message hết hạn không nên được kỳ vọng xuất hiện trong luồng phục hồi.
+1. **Not full event history:** count, time span, and byte size of replayed messages depend on policy, not total messages ever sent by producers.
+2. **Not exactly-once:** if applications retry or a session fails mid-stream, identical business data can reappear; consumers need event keys for deduplication where required.
+3. **Does not reconstruct final state per entity:** policies retain **messages**, not a computed snapshot per `symbol`, `deviceId`, or `orderId`.
+4. **Does not replace broker persistence:** recovery policy caches must not be treated as durable long-term storage or disaster-recovery sources of truth.
+5. **Does not bypass security or expiration:** consumers still require subscribe permissions, and expired messages must not be expected in recovery streams.
 
-## 3. Cấu hình Classic: subscription recovery policy theo topic
+## 3. Classic configuration: per-topic subscription recovery policies
 
-Trong cấu hình XML của ActiveMQ Classic (thường là `conf/activemq.xml`, đường dẫn thực tế phụ thuộc gói triển khai), chính sách destination nằm trong phần **`<destinationPolicy>`** bên trong phần tử broker. Các ví dụ sau là **đoạn cấu hình để tích hợp vào file hiện hữu**, không phải file `activemq.xml` đầy đủ. Chỉ giữ **một cấu trúc `destinationPolicy` hợp lệ**, thêm các `policyEntry` thích hợp vào `policyEntries` đã có; không chép đè cấu hình persistence, transportConnector hoặc chính sách khác.
+In ActiveMQ Classic XML configuration (typically `conf/activemq.xml`, actual path depends on packaging), destination policies reside in **`<destinationPolicy>`** inside the broker element. The snippets below are **fragments to integrate into your existing file**, not a complete `activemq.xml`. Keep **one valid `destinationPolicy` structure**, adding `policyEntry` rules into the existing `policyEntries`; do not overwrite persistence, `transportConnector`, or other policies.
 
-### 3.1 Ba chính sách điển hình trong một cấu hình
+### 3.1 Three classic policies in one configuration
 
 ```xml
-<!-- Đoạn con trong broker Classic: destinationPolicy -->
+<!-- Sub-fragment inside Classic broker: destinationPolicy -->
 <destinationPolicy>
     <policyMap>
         <policyEntries>
-            <!-- Lưu tối đa 3 message gần đây của mỗi topic khớp pattern. -->
+            <!-- Retain up to 3 recent messages per matching topic. -->
             <policyEntry topic="lab.retro.count.>">
                 <subscriptionRecoveryPolicy>
                     <fixedCountSubscriptionRecoveryPolicy maximumSize="3"/>
                 </subscriptionRecoveryPolicy>
             </policyEntry>
 
-            <!-- Khôi phục message trong cửa sổ 60 giây gần nhất. -->
+            <!-- Recover messages within the last 60-second window. -->
             <policyEntry topic="lab.retro.time.>">
                 <subscriptionRecoveryPolicy>
                     <timedSubscriptionRecoveryPolicy recoverDuration="60000"/>
                 </subscriptionRecoveryPolicy>
             </policyEntry>
 
-            <!-- Khôi phục chỉ message cuối của mỗi topic. -->
+            <!-- Recover only the last message of each topic. -->
             <policyEntry topic="lab.retro.image.>">
                 <subscriptionRecoveryPolicy>
                     <lastImageSubscriptionRecoveryPolicy/>
@@ -110,81 +110,81 @@ Trong cấu hình XML của ActiveMQ Classic (thường là `conf/activemq.xml`,
 </destinationPolicy>
 ```
 
-Đối với XML thực, bảo đảm các phần tử được đặt **đúng namespace và cấu trúc schema** của ActiveMQ Classic đang chạy. Trong wildcard destination Classic, dấu `>` khớp phần đuôi nhiều cấp, vì vậy `lab.retro.count.prices` khớp `lab.retro.count.>`; cấu hình theo từng nhóm topic giúp kiểm soát chi phí recovery. Nếu đã tồn tại một policy khác khớp cùng destination, kiểm tra **policyEntry thực sự được chọn** và tránh tình trạng cấu hình rộng không chủ ý ghi đè chính sách cụ thể.
+In real XML, ensure elements conform to the **namespaces and schema structure** of the running ActiveMQ Classic version. In Classic destination wildcards, `>` matches multi-level suffixes, so `lab.retro.count.prices` matches `lab.retro.count.>`; scoping policies by topic prefix helps control recovery overhead. If other existing policies match the same destination, check which **`policyEntry` is actually selected** and prevent broad rules from unintentionally shadowing specific ones.
 
-Sau khi thay cấu hình broker trên môi trường lab, restart/reload theo hướng dẫn của phiên bản đang dùng, xem log khởi động để phát hiện XML sai, rồi kiểm chứng trên **topic mới**. Việc sửa file XML nhưng không áp dụng lên broker đang chạy sẽ không làm thay đổi hành vi test.
+After editing broker config in the lab, restart/reload per your version's instructions, inspect startup logs for XML errors, and test against a **fresh topic**. Editing an XML file without applying it to the running broker will not change test behavior.
 
-### 3.2 `fixedCountSubscriptionRecoveryPolicy`: số bản tin gần nhất
+### 3.2 `fixedCountSubscriptionRecoveryPolicy`: fixed number of recent messages
 
-`maximumSize="3"` yêu cầu giữ tối đa **ba message** để phục vụ phục hồi cho mỗi topic phù hợp. Nếu producer phát `p1`, `p2`, `p3`, `p4`, `p5` trước khi một retroactive consumer xuất hiện, consumer đến muộn thường thấy **`p3`, `p4`, `p5`** từ cửa sổ recovery, nếu chúng chưa hết hạn và môi trường không có yếu tố khác làm thay đổi kết quả.
+`maximumSize="3"` retains up to **three messages** for recovery on each matching topic. If a producer publishes `p1`, `p2`, `p3`, `p4`, `p5` before a retroactive consumer connects, the late consumer typically sees **`p3`, `p4`, `p5`** from the recovery window, assuming none expired and no other environmental factors intervened.
 
 ```text
-Timeline:   p1 ---- p2 ---- p3 ---- p4 ---- p5 ---- [consumer subscribe]
+Timeline:   p1 ---- p2 ---- p3 ---- p4 ---- p5 ---- [consumer subscribes]
 Cache (3):                [ p3 | p4 | p5 ]
-Late consumer:            replay p3, p4, p5; rồi nhận message mới
+Late consumer:            replays p3, p4, p5; then receives new messages
 ```
 
-Ưu điểm là **dễ dự đoán số lượng message**, hữu ích cho một số bản tin gần nhất. Nhược điểm: count **không giới hạn byte**. Ba message 5 KiB rất khác ba message 20 MiB; một `maximumSize` lớn có thể tạo áp lực heap. Chính sách này cũng không quy định “lấy các message trong đúng 60 giây”: nếu topic ít phát, message trong cache có thể đã rất cũ về mặt nghiệp vụ nếu vẫn còn hợp lệ.
+Advantage: **predictable message count**, useful for showing a few recent notices. Drawback: count **does not cap bytes**. Three 5 KiB messages differ drastically from three 20 MiB messages; a large `maximumSize` can pressure the heap. This policy also does not guarantee “messages from the last 60 seconds”: on a quiet topic, cached messages could already be stale in business terms while still valid technically.
 
-### 3.3 `timedSubscriptionRecoveryPolicy`: giữ theo thời gian
+### 3.3 `timedSubscriptionRecoveryPolicy`: time-window retention
 
-`recoverDuration="60000"` đặt khoảng thời gian recovery ở mức **60.000 ms**, tức xấp xỉ **60 giây**. Với một subscriber đến muộn, broker chỉ có cơ sở phát lại các message còn trong cửa sổ thời gian được policy giữ. Nếu topic nhận 5 message/giây, cửa sổ một phút có thể chứa nhiều message hơn rất nhiều so với topic chỉ nhận một message/phút.
+`recoverDuration="60000"` sets the recovery interval to **60,000 ms**, roughly **60 seconds**. For a late subscriber, the broker can replay only messages still within the policy's retained time window. If a topic sees 5 messages/second, a one-minute window holds far more messages than a topic seeing one message/minute.
 
-Đây là lựa chọn hợp lý khi yêu cầu “người vừa kết nối cần quan sát những cập nhật **mới trong vòng một phút**”, nhưng **không bảo đảm số lượng cố định**. Hiệu quả thực tế còn chịu ảnh hưởng expiration, cleanup, lưu giữ trong memory và thời điểm message được phát. Không nên viết kiểm thử dựa vào giả định rằng ở đúng mili giây thứ 60.000 broker sẽ giao một tập sự kiện chính xác về biên thời gian.
+This fits “a newly connected client needs updates **from roughly the last minute**”, while **not guaranteeing a fixed count**. Effective results also depend on expiration, cleanup sweeps, memory retention, and exact publish timing. Never write brittle tests assuming that at millisecond 60,000 the broker delivers an exact boundary set.
 
-### 3.4 `lastImageSubscriptionRecoveryPolicy`: trạng thái cuối gần nhất
+### 3.4 `lastImageSubscriptionRecoveryPolicy`: latest snapshot message
 
-Policy này giữ **message cuối cùng** của topic để subscriber mới có một trạng thái khởi đầu gần nhất, ví dụ “trạng thái bật/tắt hiện tại” của một thiết bị:
+This policy keeps **the last message** on the topic so a new subscriber gets an immediate latest state, such as the “current on/off state” of a device:
 
 ```text
 lab.retro.image.pump-A:
   OFF  -> ON -> OFF -> ON
-                       ^ message cuối có thể được replay
+                       ^ last message eligible for replay
 ```
 
-**Cạm bẫy quan trọng:** last image là **một message trên một topic**, không phải “một message cho mỗi khóa nghiệp vụ”. Nếu cùng topic có giá của `USDVND` và `EURVND`, last image thường chỉ còn message được phát gần nhất của **toàn topic**, có thể thuộc một trong hai cặp tỷ giá. Khi cần snapshot cho **từng symbol**, hãy tách topic theo symbol nếu phù hợp mô hình, hoặc lưu trạng thái trong cơ sở dữ liệu/cache có khóa riêng.
+**Major pitfall:** last image is **one message per topic**, not “one message per business key”. If the same topic carries prices for both `USDVND` and `EURVND`, last image typically keeps only the single most recently published message across the **entire topic**, belonging to whichever pair arrived last. When you need per-symbol snapshots, split topics by symbol where appropriate, or store state in a keyed database/cache.
 
-### 3.5 Các lựa chọn khác và tiêu chí chọn
+### 3.5 Other options and selection criteria
 
-ActiveMQ Classic còn có chính sách hướng đến **giới hạn kích thước bộ nhớ** (như `fixedSizedSubscriptionRecoveryPolicy`) và các dạng recovery có thể tùy biến sâu hơn. Những lựa chọn đó cần được đối chiếu chính xác với phiên bản Classic và kiểm thử tải, đặc biệt về cách ước lượng dung lượng message, eviction và overhead. Không suy luận rằng policy đặt giới hạn kích thước cache sẽ tự chặn toàn bộ memory broker hoặc giới hạn số message đang chờ của mọi durable subscriber.
+ActiveMQ Classic also includes policies aimed at **memory-size bounds** (such as `fixedSizedSubscriptionRecoveryPolicy`) and customizable recovery policies. Those options must be checked against your exact Classic version and load-tested, especially regarding how message size, eviction, and overhead are accounted. Never assume a cache-size policy caps total broker memory or caps pending messages for durable subscribers.
 
-| Yêu cầu nghiệp vụ | Recovery policy cân nhắc | Giới hạn cần chấp nhận |
+| Business requirement | Recovery policy to consider | Limitations to accept |
 |---|---|---|
-| Màn hình muốn vài thông báo gần nhất | Fixed count | Không giới hạn tổng byte nếu message có kích thước khác nhau. |
-| Consumer mới cần dữ liệu vừa phát trong 30–60 giây | Timed | Số message thay đổi theo lưu lượng; đỉnh tải có thể tiêu tốn memory lớn. |
-| Cần trạng thái cuối cùng của **một topic** | Last image | Không tự tạo ảnh trạng thái cuối theo từng key trong một topic chung. |
-| Cần kiểm soát footprint recovery cache theo dung lượng | Fixed size, sau khi xác minh phiên bản | Giới hạn theo cách policy đo kích thước; vẫn phải tính overhead và các bộ đệm khác. |
-| Bắt buộc nhận đủ message kể cả offline nhiều giờ | Durable subscription/persistent storage | Recovery cache không phải cơ chế bảo đảm backlog riêng của subscription. |
-| Đọc lại lịch sử có tìm kiếm, phân trang hoặc replay từ ngày bất kỳ | Database/event store hoặc giải pháp log chuyên biệt | Recovery policy không có offset lịch sử tùy ý cho người đọc. |
+| Dashboard wants a few recent updates | Fixed count | No byte cap if message sizes vary. |
+| New consumer needs data published in the last 30–60 seconds | Timed | Message count varies with rate; traffic spikes can use heavy memory. |
+| Need the latest state of **one topic** | Last image | Does not maintain per-key last images inside a shared topic. |
+| Need to bound recovery cache footprint by size | Fixed size, after verifying version | Bounded according to how the policy measures size; still account for overhead and other buffers. |
+| Must receive every message even after hours offline | Durable subscription / persistent storage | Recovery caches are not per-subscription backlog guarantees. |
+| Historical queries with search, pagination, or replay from arbitrary dates | Database/event store or dedicated log platform | Recovery policies do not provide arbitrary reader offsets. |
 
-## 4. Phân biệt rõ subscription recovery và durable subscription
+## 4. Clearly distinguishing subscription recovery from durable subscriptions
 
-Hai khái niệm dễ nhầm vì đều liên quan đến subscriber kết nối sau:
+The two concepts are easily confused because both involve subscribers connecting later:
 
-| Thuộc tính | Retroactive consumer + recovery policy | JMS durable subscription |
+| Property | Retroactive consumer + recovery policy | JMS durable subscription |
 |---|---|---|
-| Khi subscription được định nghĩa | Consumer có thể kết nối lần đầu **sau khi** producer đã gửi. | Phải **tạo durable subscription** trước giai đoạn offline muốn tích lũy message. |
-| Phạm vi message cũ | Chỉ phần còn lại theo cache topic của broker. | Backlog dành cho **subscription đã tồn tại**, theo chính sách lưu và thời gian sống. |
-| Danh tính subscription | Không cần danh tính durable chỉ để dùng cờ retroactive. | Cần client ID/subscription name ổn định trong JMS Classic 5.x. |
-| Consumer offline | Không có backlog bền vững riêng chỉ nhờ retroactive. | Broker theo dõi subscription và có thể giữ message phù hợp khi offline. |
-| Sau broker restart | Không coi recovery cache là bằng chứng bảo toàn history. | Độ bền phụ thuộc persistent delivery, broker store, cấu hình, TTL và trạng thái subscription. |
-| Công dụng chính | *Warm start* với ít dữ liệu gần đây. | Tích lũy các message cần giao sau thời gian subscriber không hoạt động. |
+| When subscription is defined | Consumer can connect for the first time **after** producer already sent. | Must **create the durable subscription** before the offline window to accumulate messages. |
+| Scope of past messages | Only what remains in the broker's topic cache. | Backlog for an **already-existing subscription**, per retention policy and TTL. |
+| Subscription identity | No durable identity needed solely to use the retroactive flag. | Requires stable client ID / subscription name in JMS Classic 5.x. |
+| Consumer offline | No dedicated durable backlog from retroactive alone. | Broker tracks the subscription and can retain matching messages while offline. |
+| After broker restart | Never treat recovery cache as proof of preserved history. | Durability depends on persistent delivery, broker store, config, TTL, and subscription state. |
+| Primary use case | *Warm start* with a little recent data. | Accumulating messages to deliver after subscriber downtime. |
 
-Đừng chọn durable chỉ vì cần hiển thị “giá mới nhất”: backlog lâu ngày có thể rất lớn nếu consumer chậm hoặc ngắt kết nối. Ngược lại, đừng chọn retroactive nếu “không được bỏ sót bất kỳ giao dịch nào” là điều kiện bắt buộc. Một hệ thống thực tế có thể dùng **snapshot từ database** để khởi tạo trạng thái và **topic** để cập nhật liên tục, với chiến lược xử lý ranh giới snapshot/live event bằng sequence hoặc version.
+Do not choose durable subscriptions just to display “latest price”: backlogs can grow huge if a consumer is slow or abandoned. Conversely, do not choose retroactive if “missing any transaction is unacceptable”. Real systems often combine **database snapshots** for initial state with **topics** for live updates, handling the snapshot/live boundary using sequence numbers or versions.
 
-### 4.1 Phân biệt với pending messages của subscriber đang hoạt động
+### 4.1 Distinguishing from pending messages of an active subscriber
 
-ActiveMQ Classic có các cơ chế như **pending message policy**, **pending message limit** và **message eviction strategy** để quản lý tình huống một subscriber **đang online nhưng nhận/xử lý chậm**. Những cấu hình đó không đồng nghĩa với **`subscriptionRecoveryPolicy`**, vốn quyết định dữ liệu có thể được replay cho **retroactive subscriber mới**.
+ActiveMQ Classic also has **pending message policies**, **pending message limits**, and **message eviction strategies** for handling a subscriber that is **online yet consuming/processing slowly**. Those settings are not **`subscriptionRecoveryPolicy`**, which governs data replayed to **new retroactive subscribers**.
 
-Ví dụ, tăng pending message limit cho slow subscriber **không tự kéo dài cửa sổ lịch sử cho người đăng ký mới**. Ngược lại, giữ 100 message để recovery **không bảo đảm** một consumer chậm được phép tồn backlog vô hạn. Khi rà soát sự cố “mất message”, cần xác định đó là **late join**, **slow subscriber**, **offline durable subscriber** hay **expired message** trước khi thay một policy bất kỳ.
+For example, raising a slow subscriber's pending message limit **does not extend the history window for newly joining subscribers**. Conversely, retaining 100 messages for recovery **does not mean** a slow consumer may accumulate infinite backlogs. When debugging “lost messages”, identify whether the case is **late join**, **slow subscriber**, **offline durable subscriber**, or **expired message** before changing any policy.
 
-## 5. Lab ActiveMQ Classic: gửi trước, đăng ký sau
+## 5. ActiveMQ Classic lab: send first, subscribe later
 
-Thực hành dưới đây dùng một broker **ActiveMQ Classic 5.x**, JDK 17 và Gradle. Tập trung vào **hành vi subscription**, nên không lặp hướng dẫn cài JDK/Docker hay tạo broker từ đầu. Cần bảo đảm `destinationPolicy` ở phần 3 đã được áp dụng trên broker lab, broker chấp nhận kết nối OpenWire tại `tcp://127.0.0.1:61616`, và tài khoản (nếu có) được phép publish/subscribe.
+The hands-on below uses an **ActiveMQ Classic 5.x** broker, JDK 17, and Gradle. Focusing on **subscription behavior**, it skips repeating JDK/Docker setup or creating a broker from scratch. Ensure the `destinationPolicy` from section 3 is active on the lab broker, OpenWire listens on `tcp://127.0.0.1:61616`, and your account (if auth is enabled) can publish/subscribe.
 
-**Chú ý phiên bản:** ví dụ Java dùng client Classic `org.apache.activemq:activemq-client:5.18.3` và namespace **`javax.jms`**; đây là một phiên bản minh họa có API phù hợp với Classic 5.x, không phải khẳng định phiên bản mới nhất hoặc đề xuất khóa production vào phiên bản cũ. Không thay bằng `artemis-jakarta-client` rồi giữ nguyên import.
+**Version note:** Java examples use Classic client `org.apache.activemq:activemq-client:5.18.3` and the **`javax.jms`** namespace; this is an illustrative API-compatible version for Classic 5.x, not a claim of latest release or a mandate to pin production to an old version. Do not swap in `artemis-jakarta-client` while keeping the same imports.
 
-### 5.1 Cấu trúc dự án và dependency
+### 5.1 Project structure and dependencies
 
 ```text
 classic-retro-lab/
@@ -226,9 +226,9 @@ application {
 }
 ```
 
-Mỗi lần chạy ứng dụng sẽ tạo **một kết nối mới**. Công cụ có các chế độ `send`, `plain`, `retro`, `durable-create` và `durable-read`, giúp kiểm chứng sự khác nhau giữa cách giữ lịch sử theo policy và backlog của durable subscription.
+Each invocation creates **a new connection**. Modes `send`, `plain`, `retro`, `durable-create`, and `durable-read` demonstrate the difference between policy-based recovery caches and durable subscription backlogs.
 
-### 5.2 Mã Java: producer, subscriber thường, retroactive và durable
+### 5.2 Java code: producer, plain subscriber, retroactive, and durable
 
 `src/main/java/lab/ClassicRecoveryLab.java`:
 
@@ -271,7 +271,7 @@ public final class ClassicRecoveryLab {
                 : factory.createConnection(user, password);
         Session session = null;
         try {
-            // Phải đặt clientID trước khi tạo Session.
+            // clientID must be set before creating a Session.
             if (mode.startsWith("durable-")) {
                 connection.setClientID(CLIENT_ID);
             }
@@ -295,7 +295,7 @@ public final class ClassicRecoveryLab {
                     break;
                 case "plain":
                 case "retro":
-                    // Option consumer.retroactive là của ActiveMQ Classic.
+                    // consumer.retroactive option is ActiveMQ Classic specific.
                     Topic chosenTopic = "retro".equals(mode)
                             ? session.createTopic(
                                     topicName + "?consumer.retroactive=true")
@@ -312,7 +312,7 @@ public final class ClassicRecoveryLab {
                 case "durable-create":
                     TopicSubscriber initial =
                             session.createDurableSubscriber(topic, SUBSCRIPTION);
-                    // Đóng subscriber, nhưng giữ durable subscription.
+                    // Close subscriber while retaining the durable subscription.
                     initial.close();
                     System.out.println("Created durable subscription");
                     break;
@@ -364,7 +364,7 @@ public final class ClassicRecoveryLab {
         while (true) {
             Message message = consumer.receive(1500);
             if (message == null) {
-                break; // Không có message mới trong 1,5 giây.
+                break; // No new message within 1.5 seconds.
             }
             received++;
             String eventId = message.getStringProperty("eventId");
@@ -396,15 +396,15 @@ public final class ClassicRecoveryLab {
 }
 ```
 
-**Cách đọc mã:** `send` yêu cầu persistent delivery để các thử nghiệm durable có ý nghĩa khi broker restart; `plain` tạo topic consumer không có cờ retroactive; `retro` gắn destination option; `durable-create` đăng ký durable rồi đóng consumer để tạo giai đoạn offline; `durable-read` mở lại **cùng clientID và subscription name**. Ví dụ dùng `AUTO_ACKNOWLEDGE` để quan sát nội dung, chưa mô phỏng một nghiệp vụ có transaction database.
+**Reading the code:** `send` requests persistent delivery so durable tests remain meaningful across broker restarts; `plain` creates a topic consumer without the retroactive flag; `retro` appends the destination option; `durable-create` registers a durable subscriber and closes it to simulate an offline window; `durable-read` reopens **the same `clientID` and subscription name**. The example uses `AUTO_ACKNOWLEDGE` to inspect messages and does not simulate a database-transacted business workflow.
 
-**Giới hạn của mã lab:** nhận đến khi không có message trong 1,5 giây, nên con số nhận được phụ thuộc cả thời điểm producer gửi và độ trễ máy; chương trình không giải quyết deduplication/ordering nghiệp vụ, không chủ động `unsubscribe()` durable subscription, không dùng làm consumer production.
+**Lab code limitations:** it reads until 1.5 seconds pass with no message, so exact counts depend on producer timing and machine latency; it does not handle business deduplication/ordering, does not `unsubscribe()` durable subscriptions automatically, and is not meant as a production consumer.
 
-### 5.3 Chạy theo đúng trình tự để thấy retroactive
+### 5.3 Running in sequence to observe retroactive behavior
 
-Trong thư mục `classic-retro-lab`, có thể chạy bằng Gradle đã cài hoặc Gradle Wrapper của dự án. Các lệnh sau dùng `gradle run` và chạy được trong shell thông thường khi Gradle đã có trên `PATH`. Người dùng Windows có Gradle Wrapper có thể thay bằng `.\gradlew.bat`, Linux/macOS có thể thay bằng `./gradlew`.
+Inside `classic-retro-lab`, run using an installed Gradle or the project's Gradle Wrapper. The commands below use `gradle run`, assuming Gradle is on `PATH`. Windows users with a Gradle Wrapper can substitute `.\gradlew.bat`, and Linux/macOS users can substitute `./gradlew`.
 
-**Bước A — fixed count (3 message gần nhất):**
+**Step A — fixed count (3 most recent messages):**
 
 ```bash
 gradle run --args="send lab.retro.count.prices 5"
@@ -412,7 +412,7 @@ gradle run --args="plain lab.retro.count.prices"
 gradle run --args="retro lab.retro.count.prices"
 ```
 
-Nếu broker đã dùng policy `maximumSize="3"`, kết quả kỳ vọng:
+If the broker has `maximumSize="3"` active, expected output:
 
 ```text
 # Producer
@@ -422,39 +422,39 @@ SENT event-3
 SENT event-4
 SENT event-5
 
-# Subscriber plain chạy sau producer đã kết thúc
+# Plain subscriber run after producer finished
 Total received: 0
 
-# Subscriber retro chạy sau producer đã kết thúc
+# Retroactive subscriber run after producer finished
 RECEIVED event-3 | PriceUpdate event-3
 RECEIVED event-4 | PriceUpdate event-4
 RECEIVED event-5 | PriceUpdate event-5
 Total received: 3
 ```
 
-Kết quả là minh họa trường hợp broker mới khởi động/có topic test sạch, không có publisher khác, không có expiration và cấu hình đúng. Chạy lại producer trên cùng topic sẽ thay đổi nội dung cache; dùng topic có hậu tố phiên test mới (ví dụ `lab.retro.count.runB`) để tránh lẫn các lần thử.
+This illustrates a freshly started broker/clean test topic, no competing publishers, no expiration, and valid configuration. Re-running the producer on the same topic updates the cache; use a topic suffix for a new test run (like `lab.retro.count.runB`) to keep runs isolated.
 
-**Bước B — time window (60 giây):**
+**Step B — time window (60 seconds):**
 
 ```bash
 gradle run --args="send lab.retro.time.prices 4"
 gradle run --args="retro lab.retro.time.prices"
 ```
 
-Chạy subscriber sớm sau producer để quan sát những message còn trong cửa sổ 60 giây. Chờ quá cửa sổ rồi thử lại với **consumer mới**; số message recovery có thể giảm đến 0. Không dùng `sleep` cố định để khẳng định đúng biên thời gian trong kiểm thử chất lượng cao: clock, JVM startup và điều kiện broker tạo sai khác.
+Run the subscriber promptly after the producer to observe messages still inside the 60-second window. Wait beyond the window and retry with a **new consumer**; recovered count should drop to 0. Avoid relying on fixed `sleep` durations to assert exact time boundaries in high-precision tests: clock drift, JVM startup, and broker scheduling introduce variance.
 
-**Bước C — last image:**
+**Step C — last image:**
 
 ```bash
 gradle run --args="send lab.retro.image.prices 5"
 gradle run --args="retro lab.retro.image.prices"
 ```
 
-Trong điều kiện lab ổn định, retroactive consumer thường chỉ nhận bản tin cuối là `event-5`. Đừng diễn giải “last image” là một hàng đợi của từng người đăng ký, hoặc là khả năng query giá cuối của **mọi instrument** nếu nhiều symbol được publish chung một topic.
+Under stable lab conditions, the retroactive consumer typically receives only the last message `event-5`. Never interpret “last image” as a per-subscriber queue or as a queryable latest price for **every instrument** when multiple symbols share a single topic.
 
-### 5.4 So sánh bằng durable subscription
+### 5.4 Comparing with durable subscriptions
 
-Chọn topic khác `lab.durable.prices` để tránh dữ liệu hồi quy của các thử nghiệm retroactive. Điều quan trọng là **đăng ký durable trước khi phát**:
+Pick a separate topic `lab.durable.prices` to avoid mixing with retroactive test data. Crucially, **register durable before sending**:
 
 ```bash
 gradle run --args="durable-create lab.durable.prices"
@@ -462,167 +462,167 @@ gradle run --args="send lab.durable.prices 5"
 gradle run --args="durable-read lab.durable.prices"
 ```
 
-Nếu broker lưu persistent message bình thường và durable subscription chưa có backlog khác, consumer có thể nhận đủ năm message gửi trong thời gian offline. Thử gửi lại rồi đọc lại để quan sát durable subscriber tích lũy thêm backlog qua nhiều đợt.
+If the broker stores persistent messages normally and the durable subscription had no prior backlog, the consumer receives all five messages sent while offline. Try sending more and reading again to see a durable subscriber accumulate backlogs across batches.
 
-`clientID` và subscription name phải nhất quán; với JMS Classic, cùng một durable subscription thường không thể bị hai client độc lập mở **đồng thời** dưới cùng danh tính như hai competing consumers queue. Nếu đổi topic gắn với subscription mà không quản lý lại subscription cũ, provider có thể báo lỗi. Khi dọn lab, quản lý subscription qua console/JMX hoặc `Session.unsubscribe(name)` đúng quy trình, chỉ khi consumer đang offline; không xóa nhầm backlog cần giữ.
+`clientID` and subscription name must remain consistent; in Classic JMS, a single durable subscription generally cannot be opened **concurrently** by two independent clients under the same identity like competing queue consumers. Changing the topic bound to a subscription without managing the old subscription can trigger provider errors. When cleaning up the lab, manage subscriptions via console/JMX or `Session.unsubscribe(name)` properly only while the consumer is offline; avoid deleting needed backlogs.
 
-**Phân biệt quan trọng:** producer gửi với `DeliveryMode.PERSISTENT` **không tự tạo durable subscription**. Persistent message phát lên topic lúc **chưa có durable subscription** không vì vậy mà trở thành backlog bền vững chờ mọi consumer tương lai. Retroactive cache, durable subscription và broker persistence là ba cơ chế có trách nhiệm khác nhau.
+**Crucial distinction:** a producer sending with `DeliveryMode.PERSISTENT` **does not automatically create a durable subscription**. Persistent messages published to a topic when **no durable subscription exists** do not turn into a durable backlog waiting for future consumers. Retroactive caches, durable subscriptions, and broker persistence are three separate mechanisms with distinct responsibilities.
 
-## 6. Giới hạn lưu giữ: count, time, size, expiration và vòng đời broker
+## 6. Retention limits: count, time, size, expiration, and broker lifecycle
 
-### 6.1 Một ngân sách bộ nhớ đơn giản
+### 6.1 A simple memory budget
 
-Giả sử một topic có tốc độ trung bình \(\lambda=40\) message/giây, mỗi message có payload trung bình 8 KiB. Nếu giữ cửa sổ \(T=60\) giây và lưu lượng ổn định, số message cần có khả năng giữ xấp xỉ:
+Suppose a topic averages \(\lambda=40\) messages/second, with an average payload of 8 KiB per message. Retaining a \(T=60\)-second window under steady traffic requires holding roughly:
 
 \[
 N \approx \lambda T = 40\times 60 = 2\,400
 \]
 
-Chỉ tính payload:
+Counting payloads alone:
 
 \[
 M_{\text{payload}} \approx N \times 8\text{ KiB}
 = 19\,200\text{ KiB} \approx 18.75\text{ MiB}
 \]
 
-Đây **không phải** số memory broker sử dụng thực tế. Còn có JMS headers/properties, cấu trúc đối tượng, tham chiếu, các bản sao, buffer/producer flow control và bookkeeping nội bộ. Với topic có message kích thước thay đổi mạnh hoặc nhiều topic cùng khớp policy, cần tính theo **đỉnh lưu lượng** và **kích thước phân vị cao**, không chỉ dựa trên trung bình.
+This is **not** actual broker memory usage. You must also account for JMS headers/properties, object structures, references, copies, flow-control buffers, and internal bookkeeping. For topics with highly variable message sizes or many topics matching the same policy, size for **peak traffic** and **high-percentile message sizes**, not averages alone.
 
-Một policy giữ **100 message** sẽ tiêu thụ ít payload nếu message chỉ 1 KiB, nhưng có thể thành nhiều trăm MiB nếu message có kích thước vài MiB. Ngược lại, policy giữ **60 giây** khi lượng message tăng từ 40 lên 400 message/giây sẽ làm nhu cầu cache tăng gần 10 lần, nếu hệ thống có thể duy trì lượng message đó.
+A policy retaining **100 messages** uses little payload memory for 1 KiB messages, yet hundreds of MiB for multi-MiB messages. Conversely, a **60-second** policy when throughput jumps from 40 to 400 messages/second multiplies cache demand nearly 10x if the system sustains that rate.
 
-### 6.2 Các giới hạn thường bị nhầm
+### 6.2 Commonly confused limits
 
-| Cơ chế | Quyết định điều gì? | Không nên hiểu thành |
+| Mechanism | What it controls | Must not be mistaken for |
 |---|---|---|
-| `fixedCountSubscriptionRecoveryPolicy` | Số message gần nhất trong cửa sổ recovery. | Byte cap, thời gian lưu cố định hay lịch sử từ đầu topic. |
-| `timedSubscriptionRecoveryPolicy` | Khoảng thời gian message có thể thuộc cửa sổ replay. | Giới hạn cố định về số message/heap. |
-| `lastImageSubscriptionRecoveryPolicy` | Một message cuối của topic. | Snapshot theo từng business key. |
-| `fixedSizedSubscriptionRecoveryPolicy` | Hướng đến chặn kích thước cache theo chính sách. | Giới hạn tuyệt đối cho toàn memory broker hoặc mọi subscription. |
-| `JMSExpiration` / time-to-live | Thời điểm message hết hiệu lực giao theo ngữ nghĩa JMS. | Lịch sử sẽ được giữ đến hết cửa sổ recovery bất kể TTL. |
-| Broker `memoryLimit` / `systemUsage` | Ngân sách tài nguyên và khả năng điều tiết/sản xuất. | Cam kết người đăng ký mới nhận được đủ số message lịch sử. |
-| Pending/eviction policies | Hành vi với subscriber đang chậm và message đang chờ. | Đồng nghĩa với `subscriptionRecoveryPolicy`. |
-| Durable subscription backlog | Message được giữ cho subscription đã tồn tại. | Một global history mà client bất kỳ có thể truy vấn. |
+| `fixedCountSubscriptionRecoveryPolicy` | Recent message count in recovery window. | Byte cap, fixed retention duration, or full history since topic creation. |
+| `timedSubscriptionRecoveryPolicy` | Time span of messages eligible for replay. | Fixed cap on message count or heap. |
+| `lastImageSubscriptionRecoveryPolicy` | Single last message of a topic. | Snapshot per business key. |
+| `fixedSizedSubscriptionRecoveryPolicy` | Bounds cache size according to policy rules. | Hard cap on entire broker memory or all subscriptions. |
+| `JMSExpiration` / time-to-live | When a message expires under JMS delivery semantics. | Guarantee that history stays through the recovery window regardless of TTL. |
+| Broker `memoryLimit` / `systemUsage` | Resource budget and producer throttling/flow control. | Guarantee that new subscribers get full historical messages. |
+| Pending/eviction policies | Handling active slow subscribers and pending messages. | Synonymous with `subscriptionRecoveryPolicy`. |
+| Durable subscription backlog | Messages retained for an existing subscription. | A global history queryable by any arbitrary client. |
 
-**Quy tắc:** muốn replay 5 phút không có nghĩa chỉ chỉnh `recoverDuration=300000` là đủ. Cần kiểm tra tốc độ cao điểm, kích thước message, số destination, TTL, vòng đời broker, mức đệm trong memory, cách phát hiện lỗi, và chính sách khi hệ thống quá tải.
+**Rule:** wanting 5 minutes of replay does not mean merely setting `recoverDuration=300000`. Check peak throughput, message sizes, destination count, TTL, broker lifecycle, memory buffering, failure detection, and overload behavior.
 
-### 6.3 Hết hạn message và mất quyền khôi phục
+### 6.3 Message expiration and loss of recoverability
 
-JMS cho phép đặt TTL khi producer gửi, ví dụ:
+JMS allows setting a TTL when sending, for example:
 
 ```java
-// Chỉ minh họa: message có TTL 30 giây.
+// Illustrative only: message with 30-second TTL.
 MessageProducer producer = session.createProducer(topic);
 producer.setTimeToLive(30_000L);
 producer.send(session.createTextMessage("temporary price"));
 ```
 
-Không nên kỳ vọng một retroactive consumer kết nối sau **hai phút** sẽ còn nhận message TTL **30 giây**, kể cả broker có recovery policy 5 phút. Phạm vi có thể phát lại là **giao** giữa những gì policy còn giữ và những gì vẫn hợp lệ để giao, cùng các ràng buộc provider khác. Việc cleanup/expiry có thể chạy bất đồng bộ; hãy kiểm thử hành vi thực tế trên đúng bản Classic sử dụng.
+Do not expect a retroactive consumer connecting **two minutes** later to receive a message with a **30-second** TTL, even if the broker has a 5-minute recovery policy. What can be replayed is the **intersection** of what the policy still holds and what remains valid to deliver, subject to other provider constraints. Expiry/cleanup sweeps may run asynchronously; test actual behavior on the exact Classic version in use.
 
-### 6.4 Broker restart, failover và tính bền vững
+### 6.4 Broker restart, failover, and persistence
 
-Các policy recovery như fixed count, timed và last image thường phục vụ **cache ngắn hạn**, không phải một sự bảo đảm journal-backed cho lịch sử. Không giả định rằng vì producer dùng `PERSISTENT` thì sau restart, một retroactive consumer lần đầu sẽ vẫn nhận những message từng nằm trong recovery cache. **Persistent delivery** chỉ có ý nghĩa đầy đủ khi xét cùng destination/subscription và chính sách persistence của broker.
+Recovery policies like fixed count, timed, and last image generally serve as **short-term caches**, not journal-backed history guarantees. Do not assume that because a producer used `PERSISTENT`, a first-time retroactive consumer connecting after a broker restart will still receive messages that were in the recovery cache. **Persistent delivery** only delivers its full guarantee when evaluated alongside destination/subscription types and broker persistence policies.
 
-Thử nghiệm lại sau khi restart broker là cách xác nhận giới hạn thực tế; nếu yêu cầu khôi phục qua crash/HA thực sự bắt buộc, thiết kế cần dựa vào durable subscription đã được tạo, message store đúng chính sách, hoặc dữ liệu có thể tái tạo từ nguồn chuẩn.
+Retesting after a broker restart is the right way to verify actual boundaries; if survival across crashes/HA is mandatory, rely on pre-created durable subscriptions, properly configured message stores, or data reconstructible from an authoritative source.
 
-### 6.5 Giới hạn hiệu năng khi nhiều subscriber đồng loạt kết nối lại
+### 6.5 Performance limits when many subscribers reconnect simultaneously
 
-Nếu 200 dashboard cùng reconnect và mỗi dashboard yêu cầu tối đa 1.000 message gần nhất, broker có thể cần thực hiện đến khoảng **200.000 lần phân phối message replay** theo giả định cực đại. Đây là số lần phân phối, không phải 200.000 message lịch sử độc lập. Cần tính chi phí serialization, network, consumer processing và nguy cơ khiến message mới bị chậm.
+If 200 dashboards reconnect at once and each requests up to 1,000 recent messages, the broker may need to perform up to **200,000 replay message deliveries** in the worst case. That is delivery operations, not 200,000 distinct historical messages. Account for serialization, network bandwidth, consumer processing, and the risk of delaying live messages.
 
-Biện pháp thực tế:
+Practical mitigations:
 
-- Giữ cửa sổ recovery **ngắn và có mục đích**, đặt policy theo từng nhóm topic.
-- Hạn chế kích thước payload và tránh phát các bản snapshot lớn qua recovery liên tục.
-- Dùng jitter/backoff khi nhiều client reconnect; giới hạn nhịp khởi động hàng loạt.
-- Nếu mục đích chỉ là trạng thái cuối theo key, cân nhắc **API snapshot** hoặc cơ sở dữ liệu, rồi bắt đầu nhận stream từ thời điểm đã đồng bộ.
-- Theo dõi heap/GC, memory usage, connection/subscriber count và độ trễ gửi/nhận khi kiểm thử tải.
+- Keep recovery windows **short and purposeful**, scoped per topic group.
+- Limit payload sizes and avoid broadcasting huge snapshots repeatedly via recovery.
+- Add jitter/backoff when many clients reconnect; throttle mass restarts.
+- If the goal is only per-key latest state, consider a **snapshot API** or database, then consume the live stream from the synchronized point.
+- Monitor heap/GC, memory usage, connection/subscriber counts, and send/receive latency under load tests.
 
-## 7. Kịch bản lỗi, kiểm thử và chẩn đoán
+## 7. Failure modes, testing, and diagnostics
 
-### 7.1 Bảng chẩn đoán theo triệu chứng
+### 7.1 Symptom-based diagnostic table
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hành động xác minh |
+| Symptom | Causes to check | Verification action |
 |---|---|---|
-| Subscriber đến muộn nhận **0 message** | Không bật `consumer.retroactive=true`, policy không khớp topic, chưa reload/restart broker, cache rỗng hoặc message đã hết hạn. | Kiểm tra tên destination, option consumer, XML policy, log broker và thử gửi lại message vào topic mới. |
-| Retro nhận **ít message hơn kỳ vọng** | `maximumSize` nhỏ, cửa sổ thời gian đã trôi qua, TTL, eviction hoặc memory pressure. | Đo thời gian gửi/subscribe, số message từng gửi, kích thước và trạng thái expiration. |
-| Retro nhận **message cũ** | Fixed count giữ bản tin gần nhất theo số lượng chứ không ép tuổi dữ liệu. | Kiểm tra timestamp nghiệp vụ và chỉ dùng dữ liệu nếu còn đủ mới. |
-| Last image chỉ có bản tin của **một symbol** | Policy chỉ giữ một message cuối trên toàn topic. | Tách topic theo key hoặc tạo snapshot theo key trong storage. |
-| Không có lịch sử sau restart | Recovery cache không được thiết kế làm durable store. | Thử trên broker cùng phiên bản; chuyển yêu cầu lưu lịch sử sang durable/database. |
-| Durable subscriber có backlog quá lớn | Subscriber offline lâu, tốc độ gửi cao, selector/TTL không phù hợp. | Theo dõi backlog/inactive duration, giới hạn retention theo nghiệp vụ và làm kế hoạch catch-up. |
-| Consumer báo lỗi khi mở durable subscription | Trùng client ID, subscription name đang active hoặc không đồng nhất topic/selector. | Đảm bảo một owner, xem danh sách durable subscribers và quản lý lifecycle. |
-| CPU/memory tăng khi hàng trăm client reconnect | Nhiều recovery replay, message lớn, policy giữ quá nhiều lịch sử. | Kiểm tra cache retention, số client, heap/GC và throttle reconnect. |
-| Dữ liệu nghiệp vụ trùng trong dashboard | Recovery/live boundary, producer retry hoặc subscribe lại; thiếu dedupe. | Dùng `eventId` ổn định, `sequence`/`version` và idempotent consumer. |
+| Late subscriber gets **0 messages** | `consumer.retroactive=true` omitted, policy does not match topic, broker not reloaded/restarted, empty cache, or expired messages | Check destination name, consumer option, XML policy, broker logs, and re-test on a fresh topic |
+| Retro receives **fewer messages than expected** | Small `maximumSize`, time window elapsed, TTL, eviction, or memory pressure | Measure send/subscribe timestamps, sent count, sizes, and expiration status |
+| Retro receives **stale messages** | Fixed count retains last N regardless of age | Inspect business timestamps and accept state only if sufficiently fresh |
+| Last image holds only **one symbol** | Policy keeps one final message for the whole topic | Split topics by key or keep keyed snapshots in storage |
+| No history after restart | Recovery caches are not designed as durable stores | Test on exact broker version; move history requirements to durable/database |
+| Durable subscriber backlog grows huge | Long subscriber downtime, high publish rate, mismatched selector/TTL | Monitor backlog/inactive duration, enforce business retention limits, plan catch-up |
+| Consumer errors opening durable subscription | Duplicate client ID, subscription already active, or topic/selector mismatch | Enforce single owner, inspect durable subscriber list, manage lifecycle |
+| CPU/memory spikes when hundreds reconnect | Heavy recovery replay, large messages, overly deep cache retention | Check cache retention, client count, heap/GC, throttle reconnects |
+| Duplicate business records in dashboard | Recovery/live overlap, producer retry, or re-subscribing without dedupe | Use stable `eventId`, `sequence`/`version`, and idempotent consumers |
 
-### 7.2 Ma trận kiểm thử hành vi trước khi triển khai
+### 7.2 Pre-deployment behavioral test matrix
 
-| Test | Thiết lập | Điều cần chứng minh |
+| Test | Setup | What to prove |
 |---|---|---|
-| R1 — không retro | Publish 5 rồi subscribe plain. | Subscriber mới không tự có lịch sử trước khi nó bắt đầu nghe. |
-| R2 — fixed count | Publish 5 vào topic có `maximumSize=3`, subscribe retro. | Recovery hữu hạn theo số lượng, thường là 3 bản cuối. |
-| R3 — timed | Publish, subscribe trong và sau cửa sổ 60 giây. | Dữ liệu replay thay đổi theo tuổi message. |
-| R4 — last image | Publish nhiều lần, subscribe retro. | Nhận trạng thái cuối của topic, không phải tất cả sự kiện. |
-| R5 — TTL | Publish message TTL ngắn, chờ lâu hơn TTL, subscribe retro. | Message hết hạn không được dùng như lịch sử đáng tin cậy. |
-| R6 — durable | Tạo durable trước, offline, publish rồi reconnect. | Backlog là của subscription đã tồn tại, khác recovery cache. |
-| R7 — restart | Publish, restart broker, subscribe retro/durable. | Quan sát khác biệt về khả năng phục hồi, không suy diễn durability từ cache. |
-| R8 — reconnection storm | Nhiều retro subscriber cùng kết nối vào topic nhiều message. | Đo CPU, heap, GC, backlog và latency khi replay đồng loạt. |
+| R1 — non-retro | Publish 5 then start plain subscriber. | New subscriber does not get pre-connection history automatically. |
+| R2 — fixed count | Publish 5 to topic with `maximumSize=3`, subscribe retro. | Bounded recovery by count, typically the last 3 messages. |
+| R3 — timed | Publish, subscribe inside and outside 60-second window. | Replayed data changes with message age. |
+| R4 — last image | Publish multiple times, subscribe retro. | Receives latest topic state, not all events. |
+| R5 — TTL | Publish short-TTL messages, wait past TTL, subscribe retro. | Expired messages cannot be relied upon as history. |
+| R6 — durable | Create durable first, go offline, publish, reconnect. | Backlog belongs to pre-existing subscription, unlike recovery cache. |
+| R7 — restart | Publish, restart broker, test retro vs durable. | Observe difference in recovery; do not infer durability from cache. |
+| R8 — reconnection storm | Many retro subscribers connect at once to busy topic. | Measure CPU, heap, GC, backlog, and latency under concurrent replay. |
 
-Không thay đổi policy trên production chỉ để làm test. Dùng topic có prefix `lab.retro.`, tài khoản/permission riêng và khối lượng message nhỏ. Để kiểm thử nhất quán, **ghi rõ phiên bản Classic**, cấu hình broker, thời gian publish, TTL, số message và trạng thái consumer trước khi kết luận.
+Never alter production policies just to run tests. Use `lab.retro.` topic prefixes, dedicated accounts/permissions, and small message volumes. For consistent test records, **document the exact Classic version**, broker config, publish times, TTLs, message counts, and consumer state before drawing conclusions.
 
-## 8. Khi nào nên dùng retroactive, khi nào không?
+## 8. When to use retroactive, and when not to
 
-### 8.1 Trường hợp phù hợp
+### 8.1 Appropriate use cases
 
-- Dashboard cần vài cập nhật gần nhất sau khi người dùng mở trang.
-- Một client giám sát mới kết nối muốn nhanh chóng thấy **trạng thái cuối cùng** của topic chuyên biệt.
-- Ứng dụng thống kê gần thời gian thực cần một cửa sổ ngắn làm ngữ cảnh, có thể chấp nhận thiếu lịch sử trước cửa sổ.
-- Dữ liệu được phát liên tục, giá trị giảm nhanh theo thời gian và không yêu cầu lưu trữ audit.
+- Dashboards needing a few recent updates immediately upon opening a page.
+- Newly connected monitoring clients wanting the **latest state** of a dedicated topic quickly.
+- Near-real-time analytics needing a short warm-up context window, where missing older history is acceptable.
+- Continuously emitted data whose value decays rapidly and that has no audit retention requirement.
 
-### 8.2 Trường hợp không phù hợp
+### 8.2 Inappropriate use cases
 
-- Từng giao dịch tài chính/đơn hàng phải được xử lý, không được bỏ sót dù consumer offline dài.
-- Bắt buộc replay từ một timestamp/offset tùy ý hoặc tìm kiếm lịch sử theo nhiều thuộc tính.
-- Cần xây dựng chính xác trạng thái của **nhiều entity** nhưng policy last image chỉ giữ một bản tin cuối chung.
-- Có ràng buộc lưu dữ liệu nhiều ngày/tháng, yêu cầu audit, đối soát hoặc phục hồi qua disaster.
-- Cần bảo đảm “exactly once” nghiệp vụ mà không có cơ chế idempotency/transaction phù hợp.
+- Every financial/order transaction must be processed with zero loss even across long consumer outages.
+- Arbitrary replay by timestamp/offset or multi-attribute historical querying is required.
+- Exact state across **many entities** is required where last-image retains only one shared last message.
+- Multi-day/multi-month retention, auditing, reconciliation, or disaster recovery is mandated.
+- Business “exactly once” is expected without proper idempotency/transaction controls.
 
-Trong các trường hợp đó, hãy xác định nguồn dữ liệu chuẩn (database, log sự kiện hoặc durable subscription được vận hành phù hợp). Retroactive có thể vẫn dùng để **khởi động nhanh giao diện**, nhưng không nên là lớp duy nhất bảo vệ tính đúng đắn của nghiệp vụ.
+In those cases, define an authoritative data source (database, event log, or properly operated durable subscriptions). Retroactive delivery may still assist **fast UI warm-up**, but must never be the sole layer protecting business correctness.
 
-### 8.3 Một thiết kế kết hợp snapshot + live stream
+### 8.3 A pattern combining snapshot + live stream
 
-Với dashboard nhiều mã giao dịch/tỷ giá, mô hình sau thường dễ kiểm soát hơn last image một topic:
+For dashboards tracking many symbols/rates, the following architecture is usually much easier to reason about than a single-topic last image:
 
 ```mermaid
 flowchart LR
-    DB[("Snapshot DB/cache<br/>theo từng key")] --> S["Dashboard: nạp trạng thái ban đầu"]
-    P["Producer cập nhật"] --> T[("Topic sự kiện")]
-    T --> L["Subscriber: cập nhật liên tục"]
-    S --> V["Ghép theo version/sequence"]
+    DB[("Snapshot DB/cache<br/>per key")] --> S["Dashboard: load initial state"]
+    P["Producer updates"] --> T[("Event topic")]
+    T --> L["Subscriber: live updates"]
+    S --> V["Merge by version/sequence"]
     L --> V
 ```
 
-Phải giải quyết **khoảng giao thoa giữa snapshot và live stream**: nếu lấy snapshot trước rồi subscribe sau, có thể bỏ lỡ cập nhật ở giữa. Một thiết kế an toàn hơn là subscribe trước, tạm buffer live updates, đọc snapshot kèm version/sequence rồi áp những event có version mới hơn; hoặc dùng API snapshot+cursor được thiết kế nhất quán. Retroactive window có thể giảm nguy cơ thiếu ngữ cảnh nhưng **không chứng minh không có khoảng trống** nếu thiếu versioning và quy tắc đồng bộ rõ ràng.
+You must handle **the overlap boundary between snapshot and live stream**: if you fetch the snapshot first and subscribe afterward, updates in between can be missed. A safer design subscribes first, buffers live updates briefly, reads the snapshot with its version/sequence, and applies only events with newer versions; or uses a consistent snapshot+cursor API. A retroactive window can reduce the gap risk, yet **does not prove zero gaps** without explicit versioning and synchronization rules.
 
-## 9. Checklist review cấu hình ActiveMQ Classic
+## 9. ActiveMQ Classic configuration review checklist
 
-Trước khi bật tính năng cho một nhóm ứng dụng, hãy trả lời:
+Before enabling this feature for an application group, answer:
 
-1. Topic nào **thực sự** cần lịch sử khởi tạo? Pattern `policyEntry topic="..."` đã đủ hẹp chưa?
-2. Consumer nào bật `consumer.retroactive=true`? Có cơ chế ngăn hàng trăm client tạo replay lớn đồng thời không?
-3. Chọn policy theo **count**, **time**, **last image** hay size; lựa chọn này tương ứng yêu cầu nghiệp vụ nào?
-4. Dữ liệu có `eventId`, `publishedAt`, `schemaVersion` hoặc `sequence` để phân biệt bản tin mới/cũ, loại trùng và xử lý đúng phiên bản không?
-5. TTL và retention policy có mâu thuẫn không? Ứng dụng có kiểm tra timestamp trước khi dùng message làm trạng thái hiện tại không?
-6. Đã đo đỉnh lưu lượng, kích thước message, số topic, số subscriber, cache memory, heap/GC và chi phí reconnect chưa?
-7. Nếu broker restart hoặc consumer offline lâu, ứng dụng cần phục hồi từ đâu? Durable subscription hoặc snapshot/data store có đáp ứng yêu cầu không?
-8. Có giám sát và cảnh báo khi recovery không còn dữ liệu, backlog durable tăng, consumer reconnect liên tục hoặc memory pressure xuất hiện không?
-9. Có quyền subscribe giới hạn theo topic, bảo vệ dữ liệu nhạy cảm trong payload và TLS/ACL đúng chính sách môi trường không?
-10. Đã kiểm thử trên đúng **ActiveMQ Classic phiên bản triển khai** và ghi lại kết quả plain/retro/durable, TTL, restart chưa?
+1. Which topics **genuinely** need warm-start history? Are `policyEntry topic="..."` patterns narrow enough?
+2. Which consumers enable `consumer.retroactive=true`? Is there protection against hundreds of clients triggering simultaneous heavy replays?
+3. Did you choose **count**, **time**, **last image**, or size policy, and how does it map to business requirements?
+4. Do messages carry `eventId`, `publishedAt`, `schemaVersion`, or `sequence` to distinguish stale/new updates, deduplicate, and handle versions?
+5. Do TTL and retention policies conflict? Do consumers check timestamps before treating a message as current state?
+6. Have you measured peak rates, message sizes, topic counts, subscriber counts, cache memory, heap/GC, and reconnect costs?
+7. If the broker restarts or consumers stay offline long, where should apps recover from? Do durable subscriptions or snapshot/data stores meet the requirement?
+8. Are monitoring and alerts in place for empty recovery caches, growing durable backlogs, reconnect loops, or memory pressure?
+9. Are subscribe permissions scoped by topic, sensitive payload fields protected, and TLS/ACLs aligned with environment policy?
+10. Have you tested on the exact **deployed ActiveMQ Classic version** and recorded plain/retro/durable, TTL, and restart results?
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-1. Producer gửi 15 message vào topic có fixed-count recovery `maximumSize=4`, consumer đến muộn có `consumer.retroactive=true`. Trong điều kiện không hết hạn và topic test sạch, consumer kỳ vọng nhận những message nào?
-2. Topic phát một message mỗi 10 phút, policy giữ 10 message. Tại sao một dashboard mới có thể nhận bản tin đã rất cũ dù “last 10 messages” vẫn đúng?
-3. Một topic chung phát giá của 100 symbol, last-image policy giữ một message. Vì sao subscriber mới không lấy được giá cuối của cả 100 symbol?
-4. Hãy so sánh consumer lần đầu bật retroactive với durable subscriber đã được tạo từ ngày hôm qua và offline suốt một giờ.
-5. Vì sao `DeliveryMode.PERSISTENT` trên producer không đủ để bảo đảm retroactive subscriber nhận message sau broker restart?
-6. Nếu 500 client đều đòi replay 2.000 message khi reconnect, cần ước lượng tải và theo dõi những metric nào?
-7. Khi kết hợp DB snapshot và topic live, cần làm gì để không bỏ sót cập nhật xảy ra trong khoảng lấy snapshot/subscription?
+1. A producer sends 15 messages to a topic with fixed-count recovery `maximumSize=4`, and a late consumer attaches with `consumer.retroactive=true`. Assuming no expiration and a clean test topic, which messages should the consumer expect?
+2. A topic emits one message every 10 minutes, and the policy retains 10 messages. Why can a new dashboard receive a very old message even though “last 10 messages” is working accurately?
+3. A shared topic publishes prices for 100 symbols under a last-image policy retaining one message. Why can a new subscriber not obtain the latest price for all 100 symbols?
+4. Compare a first-time consumer enabling retroactive with a durable subscriber created yesterday that was offline for an hour.
+5. Why is `DeliveryMode.PERSISTENT` on the producer insufficient to guarantee a retroactive subscriber receives messages after a broker restart?
+6. If 500 clients each demand replay of 2,000 messages upon reconnect, what load should you estimate and which metrics should you watch?
+7. When combining a DB snapshot with a live topic, what must you do to avoid losing updates arriving during the snapshot/subscription window?
 
-**Kết luận:** **Retroactive consumer** của ActiveMQ Classic cho topic subscriber đến muộn lấy một **cửa sổ message cũ** do `subscriptionRecoveryPolicy` giữ, rồi tiếp tục nhận message mới. **Fixed count** khống chế số bản tin, **timed** giới hạn theo thời gian, **last image** giữ một bản tin cuối của topic; tất cả đều có ràng buộc về memory, TTL và vòng đời broker. Đây là công cụ *warm start* hữu ích, nhưng không thay thế durable subscription, lưu trữ lịch sử hoặc thiết kế đồng bộ sự kiện có version/idempotency khi nghiệp vụ đòi tính đầy đủ và khả năng phục hồi.
+**Conclusion:** ActiveMQ Classic **retroactive consumers** let late-joining topic subscribers fetch a **window of recent messages** held by `subscriptionRecoveryPolicy` and then continue receiving live messages. **Fixed count** bounds message count, **timed** bounds age, and **last image** retains one final message on the topic; all carry constraints around memory, TTL, and broker lifecycle. This is a useful *warm start* tool, not a replacement for durable subscriptions, historical storage, or versioned/idempotent event synchronization when business rules require completeness and durability.

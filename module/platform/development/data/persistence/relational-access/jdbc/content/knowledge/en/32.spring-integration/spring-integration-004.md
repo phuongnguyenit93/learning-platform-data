@@ -1,26 +1,26 @@
-# Truy vấn tham số có tên với NamedParameterJdbcTemplate
+# Parameterized Queries with NamedParameterJdbcTemplate
 
-> **Chương:** Tích hợp Spring  
-> **Phạm vi:** Ứng dụng Java 17+ dùng **JDBC** để truy cập cơ sở dữ liệu quan hệ qua driver, `DataSource`, `PreparedStatement` và `ResultSet`. Bài này giới thiệu `NamedParameterJdbcTemplate` của **Spring JDBC** để viết SQL tham số hóa dễ đọc, kết hợp CRUD, batch và transaction. Ví dụ dùng Spring Framework 6.x / Spring Boot 3.x cùng PostgreSQL; cơ chế bind JDBC là nền tảng chung, còn cú pháp SQL và chi tiết driver phải kiểm thử theo DBMS mục tiêu.
+> **Chapter:** Spring Integration  
+> **Scope:** Java 17+ applications using **JDBC** to access relational databases via drivers, `DataSource`, `PreparedStatement`, and `ResultSet`. This lesson introduces **Spring JDBC**'s `NamedParameterJdbcTemplate` for writing readable parameterized SQL combined with CRUD, batching, and transactions. Examples use Spring Framework 6.x / Spring Boot 3.x with PostgreSQL; JDBC binding is the shared foundation, while SQL syntax and driver specifics must be tested against the target DBMS.
 
-Một hệ thống bán hàng cần tìm sản phẩm theo tenant, mã SKU, trạng thái và khoảng giá. Với `JdbcTemplate` thông thường, câu SQL nhiều dấu `?` có thể khó bảo trì: nếu đổi thứ tự điều kiện mà quên đổi thứ tự tham số Java, truy vấn vẫn chạy nhưng lọc sai dữ liệu. Spring cung cấp `NamedParameterJdbcTemplate` để biểu thị tham số bằng **tên có nghĩa**, như `:tenantId`, `:sku`, `:minPrice`.
+A sales system needs to search products by tenant, SKU, status, and price range. With standard `JdbcTemplate`, SQL with many `?` placeholders can be hard to maintain: if you reorder conditions and forget to reorder the Java arguments, the query still runs yet filters the wrong data. Spring provides `NamedParameterJdbcTemplate` to express parameters with **meaningful names**, such as `:tenantId`, `:sku`, and `:minPrice`.
 
-`NamedParameterJdbcTemplate` **không thay thế JDBC driver hay database**. Nó phân tích các tham số có tên, ánh xạ giá trị tương ứng và sử dụng JDBC `PreparedStatement` phía dưới (thông qua cơ chế của Spring JDBC). Nhờ đó ứng dụng vẫn có SQL tường minh và kiểm soát transaction, đồng thời giảm lỗi do nhớ thứ tự tham số.
+`NamedParameterJdbcTemplate` **does not replace the JDBC driver or database**. It parses named parameters, maps their corresponding values, and uses a JDBC `PreparedStatement` underneath (via Spring JDBC's infrastructure). As a result, the application retains explicit SQL and transaction control while reducing positional-parameter ordering bugs.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt tham số vị trí `?` của JDBC/`JdbcTemplate` với tham số có tên `:name`.
-- Cấu hình `NamedParameterJdbcTemplate` từ `DataSource` và truy vấn theo `Map`, `MapSqlParameterSource` hoặc `BeanPropertySqlParameterSource`.
-- Dùng `query()`, `queryForObject()`, `update()`, `batchUpdate()`, `RowMapper` và `KeyHolder` đúng ngữ nghĩa.
-- Xử lý tham số lặp, tập giá trị trong `IN (:ids)`, danh sách rỗng, `NULL` và kiểu SQL.
-- Kết hợp repository với `@Transactional` mà không tự mở/commit một connection thứ hai.
-- Phòng tránh SQL injection khi người dùng chọn cột/sắp xếp và kiểm thử tích hợp với database thật.
+- Distinguish positional `?` parameters in JDBC/`JdbcTemplate` from named `:name` parameters.
+- Configure `NamedParameterJdbcTemplate` from a `DataSource` and query using `Map`, `MapSqlParameterSource`, or `BeanPropertySqlParameterSource`.
+- Use `query()`, `queryForObject()`, `update()`, `batchUpdate()`, `RowMapper`, and `KeyHolder` with the right semantics.
+- Handle repeated parameters, value sets in `IN (:ids)`, empty lists, `NULL`, and SQL types.
+- Combine repositories with `@Transactional` without manually opening or committing a second connection.
+- Prevent SQL injection when users choose columns/sorting and run integration tests against a real database.
 
-## 1. Từ `?` đến `:name`: điểm khác nhau cốt lõi
+## 1. From `?` to `:name`: The Core Difference
 
-Cùng một câu truy vấn có thể được viết theo hai cách.
+The same query can be written in two ways.
 
-**`JdbcTemplate` với tham số theo vị trí:**
+**`JdbcTemplate` with positional parameters:**
 
 ```java
 String sql = """
@@ -40,9 +40,9 @@ List<ProductRow> products = jdbcTemplate.query(
 );
 ```
 
-Thứ tự giá trị ở Java phải khớp chính xác các dấu `?`. Nếu một người sửa SQL và đổi `WHERE sku = ?` lên trước `WHERE tenant_id = ?` nhưng không cập nhật danh sách giá trị, kết quả có thể sai hoặc phát sinh lỗi kiểu dữ liệu.
+The argument order in Java must match the `?` placeholders exactly. If someone edits the SQL and moves `WHERE sku = ?` ahead of `WHERE tenant_id = ?` without updating the argument list, results may be wrong or trigger a type error.
 
-**`NamedParameterJdbcTemplate` với tham số theo tên:**
+**`NamedParameterJdbcTemplate` with named parameters:**
 
 ```java
 String sql = """
@@ -63,42 +63,42 @@ List<ProductRow> products =
     namedJdbc.query(sql, params, productRowMapper);
 ```
 
-`productRowMapper` và các biến đầu vào ở đây là những đối tượng ứng dụng đã khai báo; ví dụ repository hoàn chỉnh sẽ xuất hiện ở mục 6.
+`productRowMapper` and the input variables here are application-declared objects; a complete repository example appears in section 6.
 
-Tên tham số gắn ngữ nghĩa trực tiếp với giá trị. Việc thêm điều kiện hoặc đổi thứ tự hai điều kiện sẽ ít gây nhầm lẫn hơn, vì `:sku` vẫn được lấy từ khóa `"sku"`.
+Parameter names tie semantics directly to values. Adding a condition or swapping two conditions is far less error-prone because `:sku` still resolves from the `"sku"` key.
 
-| Đặc điểm | `JdbcTemplate` với `?` | `NamedParameterJdbcTemplate` với `:name` |
+| Characteristic | `JdbcTemplate` with `?` | `NamedParameterJdbcTemplate` with `:name` |
 |---|---|---|
-| Cách định danh tham số | Theo vị trí `1, 2, 3, ...` | Theo tên `tenantId`, `sku`, `active` |
-| Cần giữ đúng thứ tự ở Java | Có | Không, miễn tên đúng |
-| Dùng lại cùng tham số nhiều lần | Phải truyền giá trị cho từng vị trí | Một giá trị theo tên có thể được dùng lại |
-| Bind tập giá trị cho `IN` | Thường phải tạo đúng số `?` | Có cơ chế mở rộng collection/list cho danh sách |
-| Ánh xạ kết quả JDBC | `RowMapper` và các cơ chế Spring JDBC | `RowMapper` và các cơ chế Spring JDBC |
-| Connection và transaction | Dựa trên `DataSource` và transaction manager | Cùng cơ chế Spring JDBC |
-| Phòng SQL injection cho **giá trị** | Có khi bind đúng | Có khi bind đúng |
-| Bind tên bảng, cột hoặc `ORDER BY` tùy ý | Không | **Không** |
+| Parameter identification | By position `1, 2, 3, ...` | By name `tenantId`, `sku`, `active` |
+| Must preserve order in Java | Yes | No, provided names match |
+| Reusing the same parameter multiple times | Must pass the value for each position | One named value can be reused |
+| Binding value sets for `IN` | Usually must build the exact number of `?` | Built-in collection/list expansion |
+| JDBC result mapping | `RowMapper` and Spring JDBC mechanisms | `RowMapper` and Spring JDBC mechanisms |
+| Connections and transactions | Backed by `DataSource` and transaction manager | Same Spring JDBC mechanism |
+| SQL injection protection for **values** | Yes, when bound properly | Yes, when bound properly |
+| Binding arbitrary table names, column names, or `ORDER BY` | No | **No** |
 
-**Điểm mấu chốt:** tham số có tên giúp SQL dễ đọc hơn; nó không làm câu truy vấn “thông minh” hơn về authorization, index, transaction hoặc tính khả chuyển giữa các dialect.
+**Bottom line:** named parameters make SQL easier to read; they do not make queries “smarter” regarding authorization, indexes, transactions, or cross-dialect portability.
 
-## 2. Điều gì thực sự xảy ra khi Spring chạy SQL có tên?
+## 2. What Actually Happens When Spring Runs Named SQL?
 
-Database và JDBC driver thường nhận một `PreparedStatement` với các vị trí bind. `NamedParameterJdbcTemplate` thực hiện bước chuyển đổi trước khi gửi câu SQL tới driver:
+Databases and JDBC drivers typically accept a `PreparedStatement` with positional bind markers. `NamedParameterJdbcTemplate` performs a translation step before sending the SQL to the driver:
 
 ```text
-SQL trong ứng dụng:
+SQL in the application:
 SELECT * FROM catalog_product
 WHERE tenant_id = :tenantId AND (sku = :term OR name = :term)
 
                          |
                          v
-Spring phân tích SQL và ánh xạ các tham số
+Spring parses SQL and maps parameters
                          |
                          v
-SQL tương ứng cho JDBC:
+Equivalent SQL for JDBC:
 SELECT * FROM catalog_product
 WHERE tenant_id = ? AND (sku = ? OR name = ?)
 
-Các giá trị bind:
+Bound values:
   1 = tenantId
   2 = term
   3 = term
@@ -107,23 +107,23 @@ Các giá trị bind:
 PreparedStatement + JDBC driver + DBMS
 ```
 
-`:term` xuất hiện hai lần nhưng chỉ cần **khai báo một giá trị `term`** trong source. Spring sẽ bind nó tại các vị trí tương ứng. Đây là **tham số hóa giá trị**, không phải thay chuỗi tùy ý vào SQL.
+`:term` appears twice, yet you only need to **provide one `term` value** in the parameter source. Spring binds it at both positions. This is **value parameterization**, not arbitrary string substitution into SQL.
 
-Khi câu SQL dùng cấu trúc đặc thù DBMS (ví dụ toán tử PostgreSQL, cú pháp ép kiểu hoặc chuỗi JSON), phải kiểm thử khả năng phân tích named parameters trên phiên bản Spring và driver đang dùng. Với phần SQL bình thường, đừng tự viết trình thay thế chuỗi `.replace(":id", "...")`: tự ghép như vậy làm mất sự bảo vệ của prepared statement và dễ xử lý sai ký tự quote/comment.
+When SQL uses DBMS-specific constructs (such as PostgreSQL operators, cast syntax, or JSON literals), test named-parameter parsing on your exact Spring and driver versions. For ordinary SQL, never write your own `.replace(":id", "...")` string replacer: manual string concatenation forfeits prepared-statement protection and mishandles quotes and comments.
 
-### Vì sao có hai lớp API?
+### Why Are There Two API Layers?
 
 - **JDBC (`java.sql`, `javax.sql`):** `Connection`, `PreparedStatement`, `ResultSet`, `SQLException`, `DataSource`.
-- **Spring JDBC (`org.springframework.jdbc`):** `JdbcTemplate`, `NamedParameterJdbcTemplate`, `RowMapper`, các lớp nguồn tham số và exception translation.
+- **Spring JDBC (`org.springframework.jdbc`):** `JdbcTemplate`, `NamedParameterJdbcTemplate`, `RowMapper`, parameter-source classes, and exception translation.
 
-Spring giúp quản lý những mẫu lặp của JDBC như lấy/đóng connection và statement, bind giá trị, lặp result set, dịch lỗi. Database vẫn là nơi thực thi SQL và áp dụng constraint, isolation, transaction.
+Spring manages repetitive JDBC patterns such as acquiring/closing connections and statements, binding values, iterating result sets, and translating errors. The database still executes the SQL and enforces constraints, isolation, and transactions.
 
-## 3. Cấu hình trong Spring Boot hoặc Spring thông thường
+## 3. Configuration in Spring Boot or Plain Spring
 
-Trong dự án **Spring Boot có dependency management phù hợp**, những dependency phổ biến là:
+In a **Spring Boot project with appropriate dependency management**, common dependencies are:
 
 ```xml
-<!-- Dùng trong một project có Spring Boot parent/BOM quản lý version. -->
+<!-- Use in a project with a Spring Boot parent/BOM managing versions. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-jdbc</artifactId>
@@ -136,9 +136,9 @@ Trong dự án **Spring Boot có dependency management phù hợp**, những dep
 </dependency>
 ```
 
-`spring-boot-starter-jdbc` cung cấp phần lớn hạ tầng Spring JDBC và kết nối với transaction/pool theo cấu hình của Boot. Driver PostgreSQL là dependency riêng; thay driver khi dùng DBMS khác.
+`spring-boot-starter-jdbc` brings in most of the Spring JDBC infrastructure and integrates with transactions and pooling per Boot configuration. The PostgreSQL driver is a separate dependency; swap drivers when targeting another DBMS.
 
-Spring Boot có thể cấu hình `DataSource` từ các thuộc tính hoặc biến môi trường:
+Spring Boot can configure `DataSource` from properties or environment variables:
 
 ```text
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/shop
@@ -146,9 +146,9 @@ SPRING_DATASOURCE_USERNAME=app_user
 SPRING_DATASOURCE_PASSWORD=<secret-from-environment>
 ```
 
-Các giá trị trên là **ví dụ cấu hình**, không phải thông tin để dùng nguyên trong production; quản lý password bằng môi trường/secret manager, tránh commit vào source control. Khi có một `DataSource`/`JdbcTemplate` phù hợp, các cấu hình Spring Boot JDBC hiện đại thường có thể cung cấp `NamedParameterJdbcTemplate` như một bean để inject.
+These values are **configuration examples**, not credentials to use verbatim in production; manage passwords via environment variables or a secret manager, never committed to source control. When a suitable `DataSource`/`JdbcTemplate` is present, modern Spring Boot JDBC configurations typically provide `NamedParameterJdbcTemplate` as an injectable bean.
 
-Trong **Spring Framework thông thường** hoặc khi muốn cấu hình tường minh, có thể tạo bean:
+In **plain Spring Framework** or when explicit configuration is desired, you can declare the bean:
 
 ```java
 import javax.sql.DataSource;
@@ -167,9 +167,9 @@ public class JdbcConfig {
 }
 ```
 
-Nếu Spring Boot đã tạo bean tương đương, **không cần tạo trùng**. Khi dự án có nhiều `DataSource`, cần xác định rõ bean nguồn nào được inject, dùng `@Qualifier`/cấu hình transaction manager tương ứng thay vì dựa vào lựa chọn mơ hồ.
+If Spring Boot already creates an equivalent bean, **do not create a duplicate**. When a project has multiple `DataSource`s, explicitly specify which source bean is injected using `@Qualifier` and matching transaction manager configuration rather than relying on ambiguous selection.
 
-Một repository nhận bean qua constructor:
+A repository receives the bean via its constructor:
 
 ```java
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -185,11 +185,11 @@ public final class CatalogRepository {
 }
 ```
 
-**Lợi ích kiến trúc:** repository không cần tự gọi `DriverManager.getConnection()`, không giữ một `Connection` dùng chung mọi request và không quản lý vòng đời connection pool. Spring JDBC lấy/trả connection theo `DataSource` và hợp đồng transaction hiện tại.
+**Architectural benefit:** the repository does not call `DriverManager.getConnection()`, does not hold a shared `Connection` across requests, and does not manage connection-pool lifecycles. Spring JDBC acquires and releases connections according to the `DataSource` and active transaction contract.
 
-## 4. Chuẩn bị schema PostgreSQL cho các ví dụ
+## 4. Preparing a PostgreSQL Schema for the Examples
 
-Dùng bảng sản phẩm theo tenant để minh họa tình huống truy vấn nhiều điều kiện và yêu cầu authorization. DDL sau thực hiện khi **chuẩn bị/migrate schema**, không nên chạy khi mỗi API request bắt đầu.
+We use a multi-tenant product table to illustrate multi-condition queries and authorization requirements. The following DDL runs during **schema setup/migration**, never at the start of every API request.
 
 ```sql
 CREATE TABLE catalog_product (
@@ -222,36 +222,36 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `tenant_id` đi kèm đa số câu SQL. **Nó phải đến từ ngữ cảnh đã được authorization**, không chỉ từ query string do client tự chọn.
-- `(tenant_id, sku)` là unique để tránh trùng SKU trong cùng tenant.
-- `price NUMERIC` được Java ánh xạ qua `BigDecimal`; không đổi qua `double` cho tiền.
-- `stock >= 0` được bảo vệ bằng SQL condition khi trừ hàng và `CHECK`.
-- Bảng `stock_reservation` cho phép kiểm thử transaction nhiều bước và ràng buộc khóa ngoại ghép.
-- `BIGINT GENERATED ... AS IDENTITY`, `UUID`, `TIMESTAMPTZ` là cú pháp/kiểu cần điều chỉnh nếu dùng MySQL, SQL Server hoặc Oracle.
+- `tenant_id` accompanies most SQL queries. **It must come from an authorized context**, not merely a client-supplied query string.
+- `(tenant_id, sku)` is unique to prevent duplicate SKUs within the same tenant.
+- `price NUMERIC` maps to Java `BigDecimal`; never convert money to `double`.
+- `stock >= 0` is guarded by both an SQL condition on deduction and a `CHECK` constraint.
+- The `stock_reservation` table enables testing multi-step transactions and composite foreign keys.
+- `BIGINT GENERATED ... AS IDENTITY`, `UUID`, and `TIMESTAMPTZ` syntax/types must be adapted if using MySQL, SQL Server, or Oracle.
 
-Nạp dữ liệu trong môi trường thử nghiệm:
+Seeding data in a test environment:
 
 ```sql
 INSERT INTO catalog_product (
     tenant_id, sku, name, category_id, price, stock, active
 ) VALUES
     ('11111111-1111-1111-1111-111111111111',
-     'JDBC-101', 'Nhập môn JDBC', 10, 129000.00, 20, TRUE),
+     'JDBC-101', 'Intro to JDBC', 10, 129000.00, 20, TRUE),
     ('11111111-1111-1111-1111-111111111111',
-     'JDBC-201', 'JDBC nâng cao', 10, 259000.00, 8, TRUE),
+     'JDBC-201', 'Advanced JDBC', 10, 259000.00, 8, TRUE),
     ('22222222-2222-2222-2222-222222222222',
-     'JDBC-101', 'JDBC của tenant B', 20, 199000.00, 5, TRUE);
+     'JDBC-101', 'Tenant B JDBC', 20, 199000.00, 5, TRUE);
 ```
 
-Cùng `sku=JDBC-101` có thể xuất hiện ở hai tenant. Mọi ví dụ DAO cần bảo toàn phạm vi đã được cấp quyền; câu query theo SKU mà quên `tenant_id` là một lỗi nghiêm trọng.
+The same `sku=JDBC-101` can appear across two tenants. Every DAO example must preserve the authorized scope; querying by SKU while forgetting `tenant_id` is a serious bug.
 
-## 5. Ba cách cấp named parameters
+## 5. Three Ways to Supply Named Parameters
 
-`NamedParameterJdbcTemplate` chấp nhận các cấu trúc tham số khác nhau. Nên chọn cách phù hợp với độ phức tạp, yêu cầu `NULL`/kiểu SQL và nguồn dữ liệu.
+`NamedParameterJdbcTemplate` accepts different parameter structures. Choose the one fitting your complexity, `NULL`/SQL-type requirements, and data source.
 
-### 5.1. `Map<String, ?>`: ngắn gọn khi ít tham số, không có NULL
+### 5.1. `Map<String, ?>`: Concise When Few Parameters and No NULLs
 
 ```java
 Map<String, Object> params = Map.of(
@@ -271,11 +271,11 @@ Integer count = namedJdbc.queryForObject(
 );
 ```
 
-`Map.of()` tạo Map bất biến và **không cho phép khóa hoặc giá trị `null`**. Với các giá trị tùy chọn, dùng `MapSqlParameterSource` hoặc một Map có thể chứa null, đồng thời khai báo SQL type nếu driver cần.
+`Map.of()` creates an immutable Map and **disallows `null` keys or values**. For optional values, use `MapSqlParameterSource` or a null-tolerant Map, declaring SQL types when the driver needs them.
 
-Không tạo một Map duy nhất mutable dùng chung mọi request và ghi đè `tenantId` theo thread. Tham số phải thuộc đúng phạm vi lời gọi; repository có thể là singleton, nhưng Map tham số nên được tạo mới cho mỗi truy vấn.
+Never create a single shared mutable Map across all requests and overwrite `tenantId` per thread. Parameters must belong strictly to the current invocation scope; a repository may be a singleton, while parameter Maps must be created fresh per query.
 
-### 5.2. `MapSqlParameterSource`: rõ ràng và kiểm soát kiểu SQL
+### 5.2. `MapSqlParameterSource`: Explicit and Controls SQL Types
 
 ```java
 import java.sql.Types;
@@ -288,25 +288,25 @@ MapSqlParameterSource params = new MapSqlParameterSource()
     .addValue("minPrice", new BigDecimal("100000.00"), Types.NUMERIC);
 ```
 
-Đây là `SqlParameterSource`, cho phép khai báo tên, giá trị, SQL type, đôi khi thêm tên type phù hợp driver. `Types.BIGINT` và `Types.NUMERIC` là hằng của `java.sql.Types`.
+This implements `SqlParameterSource`, allowing you to declare name, value, SQL type, and optionally a driver-specific type name. `Types.BIGINT` and `Types.NUMERIC` are constants from `java.sql.Types`.
 
-Khi `optionalCategoryId == null`, thông tin kiểu có thể hữu ích để driver đặt tham số `NULL` đúng ngữ cảnh. Với PostgreSQL, việc ép kiểu/bind null ở một số biểu thức có thể phụ thuộc vào cách viết SQL; khai báo type rõ ràng giúp giảm sự mơ hồ nhưng **không thay thế SQL đúng kiểu**.
+When `optionalCategoryId == null`, type metadata helps the driver bind the `NULL` parameter in the proper context. With PostgreSQL, casting/binding nulls in certain expressions may depend on how SQL is written; explicit type declarations reduce ambiguity, yet **do not replace properly typed SQL**.
 
-Lưu ý về `NULL` trong SQL:
+Note on `NULL` in SQL:
 
 ```sql
--- KHÔNG dùng điều kiện này để tìm các giá trị NULL:
+-- DO NOT use this condition to find NULL values:
 WHERE category_id = :categoryId
 
--- Nếu mục tiêu là các hàng category_id IS NULL:
+-- If the goal is rows where category_id IS NULL:
 WHERE category_id IS NULL
 ```
 
-Bind giá trị `null` không làm toán tử `=` trở thành `IS NULL`. Nếu cần bộ lọc tùy chọn, có thể tạo hai câu SQL cố định hoặc viết điều kiện phù hợp và kiểm thử trên DBMS thật.
+Binding a `null` value does not turn `=` into `IS NULL`. When optional filters are needed, build separate fixed SQL variants or write an appropriate predicate and test it on a real DBMS.
 
-### 5.3. `BeanPropertySqlParameterSource`: bind từ JavaBean có getter
+### 5.3. `BeanPropertySqlParameterSource`: Binding from a JavaBean with Getters
 
-Spring có thể lấy tên tham số từ thuộc tính JavaBean:
+Spring can extract parameter names from JavaBean properties:
 
 ```java
 import java.math.BigDecimal;
@@ -330,7 +330,7 @@ public final class PriceChange {
     }
 }
 
-// Ở caller:
+// At the caller:
 PriceChange change =
     new PriceChange(10L, new BigDecimal("149000.00"));
 
@@ -338,24 +338,24 @@ BeanPropertySqlParameterSource params =
     new BeanPropertySqlParameterSource(change);
 ```
 
-SQL có thể dùng `:productId` và `:newPrice`. Tên tham số cần trùng tên property JavaBean (theo getter `getProductId()`, `getNewPrice()`), **không trùng tên field bất kỳ nếu không có accessor phù hợp**.
+SQL can reference `:productId` and `:newPrice`. Parameter names must match JavaBean property names (via getters `getProductId()`, `getNewPrice()`), **not arbitrary field names lacking proper accessors**.
 
-`BeanPropertySqlParameterSource` hữu ích với nhiều thuộc tính cùng tên trên DTO. Tuy nhiên, với đối tượng phức tạp, nested property hoặc Java record, phải xác nhận cách Spring nhận diện property trên phiên bản đang dùng; để tài liệu dễ kiểm chứng, ví dụ này dùng **JavaBean có getter chuẩn**. Nếu SQL cần kiểu đặc biệt hoặc tên khác property, `MapSqlParameterSource` thường minh bạch hơn.
+`BeanPropertySqlParameterSource` is convenient when many DTO properties share exact parameter names. However, for complex objects, nested properties, or Java records, verify how Spring resolves properties in your exact version; to keep this documentation verifiable, this example uses a **standard JavaBean with getters**. When SQL needs custom types or names differing from properties, `MapSqlParameterSource` is usually more transparent.
 
-### Bảng lựa chọn nhanh
+### Quick Selection Table
 
-| Cách cấp tham số | Phù hợp | Cần lưu ý |
+| Parameter Source | Best For | Caveats |
 |---|---|---|
-| `Map.of(...)` | Ít giá trị không null | Không cho phép null; giữ nguyên tên key |
-| `MapSqlParameterSource` | SQL phức tạp, NULL, cần SQL type | Viết tường minh mỗi tham số |
-| `BeanPropertySqlParameterSource` | DTO/JavaBean với getter đúng tên | Tên property phải tương ứng tham số; xem vấn đề null/type |
-| `SqlParameterSource[]` | Nhiều bộ tham số cùng một câu SQL | Dùng với `batchUpdate()` và kiểm tra update counts |
+| `Map.of(...)` | Few non-null values | Disallows null; preserve exact key names |
+| `MapSqlParameterSource` | Complex SQL, NULLs, explicit SQL types | Requires listing each parameter explicitly |
+| `BeanPropertySqlParameterSource` | DTOs/JavaBeans with matching getters | Property names must match parameters; check null/type behavior |
+| `SqlParameterSource[]` | Multiple parameter sets for one SQL query | Use with `batchUpdate()` and inspect update counts |
 
-## 6. Repository thực tế: `RowMapper`, truy vấn và cập nhật
+## 6. Practical Repository: `RowMapper`, Queries, and Updates
 
-Đoạn code dưới đây minh họa một repository JDBC dùng `NamedParameterJdbcTemplate`; nó **không tự thao tác trực tiếp với connection**. Spring xử lý lifecycle JDBC resource và exception translation.
+The code below illustrates a JDBC repository using `NamedParameterJdbcTemplate`; it **does not manipulate connections directly**. Spring handles JDBC resource lifecycles and exception translation.
 
-### 6.1. Định nghĩa record kết quả và `RowMapper`
+### 6.1. Defining the Result Record and `RowMapper`
 
 ```java
 package edu.jdbc.catalog;
@@ -372,7 +372,7 @@ public record ProductRow(
 ) {}
 ```
 
-`RowMapper<T>` chuyển từng hàng `ResultSet` thành đối tượng Java:
+`RowMapper<T>` converts each `ResultSet` row into a Java object:
 
 ```java
 import java.sql.ResultSet;
@@ -390,11 +390,11 @@ private static final RowMapper<ProductRow> PRODUCT_MAPPER =
     );
 ```
 
-`rowNum` bắt đầu từ 0 theo hợp đồng Spring `RowMapper`; còn **chỉ số cột trong JDBC bắt đầu từ 1** nếu dùng `rs.getXxx(int columnIndex)`. Ở ví dụ này truy cập bằng **column label** để tránh phụ thuộc vào thứ tự `SELECT`.
+`rowNum` is 0-based per Spring's `RowMapper` contract, whereas **column indices in JDBC are 1-based** if calling `rs.getXxx(int columnIndex)`. This example accesses columns by **column label** to avoid coupling to `SELECT` order.
 
-Cột `price` là `NUMERIC NOT NULL` nên `BigDecimal` phù hợp. Với cột số có thể NULL, `rs.getInt()` trả `0` cho NULL và cần `rs.wasNull()` hoặc getter object thích hợp. Đừng làm mất phân biệt giữa giá trị 0 hợp lệ và SQL NULL.
+`price` is `NUMERIC NOT NULL`, making `BigDecimal` appropriate. For nullable numeric columns, `rs.getInt()` returns `0` for NULL and requires `rs.wasNull()` or an object getter. Never lose the distinction between a valid `0` and SQL `NULL`.
 
-### 6.2. Repository có query theo tenant và pagination
+### 6.2. Repository with Tenant-Scoped Queries and Pagination
 
 ```java
 package edu.jdbc.catalog;
@@ -475,7 +475,7 @@ public final class CatalogRepository {
         List<ProductRow> rows =
             namedJdbc.query(sql, params, PRODUCT_MAPPER);
 
-        // UNIQUE(tenant_id, sku) bảo đảm tối đa một hàng.
+        // UNIQUE(tenant_id, sku) guarantees at most one row.
         return rows.isEmpty()
             ? Optional.empty()
             : Optional.of(rows.get(0));
@@ -502,25 +502,25 @@ public final class CatalogRepository {
 }
 ```
 
-Từng phần:
+Line-by-line breakdown:
 
-- `namedJdbc.query(sql, params, PRODUCT_MAPPER)` thực thi SQL và trả `List<ProductRow>`; nó đọc tất cả các hàng được truy vấn theo mapper. Với tập kết quả quá lớn, hãy giới hạn `pageSize` hoặc dùng xử lý streaming/callback thích hợp.
-- `findBySku()` dùng `Optional` để biểu thị không có bản ghi. Nó tránh việc coi truy vấn không có hàng là lỗi, nhưng **phải có unique constraint** để bảo đảm không có nhiều hàng.
-- `update()` trả **số hàng bị ảnh hưởng**. Giá trị `0` có thể là không có bản ghi đúng tenant/ID, không nhất thiết là lỗi SQL; service quyết định xử lý nghiệp vụ.
-- `tenant_id` được bind qua `:tenantId` ở mọi câu SQL. Tuy vậy, **repository không tự xác thực quyền**; tầng gọi phải cung cấp tenant đã qua kiểm tra authorization.
-- Việc đóng `ResultSet`, `PreparedStatement` và trả `Connection` được Spring JDBC xử lý; repository không giữ những tài nguyên đó thành field sống lâu.
+- `namedJdbc.query(sql, params, PRODUCT_MAPPER)` executes SQL and returns `List<ProductRow>`, reading all returned rows via the mapper. For very large result sets, bound `pageSize` or use streaming/callback handling.
+- `findBySku()` uses `Optional` to represent an absent record. It avoids treating missing rows as errors, while **requiring a unique constraint** to guarantee at most one row.
+- `update()` returns the **affected row count**. A value of `0` may mean no record matched the tenant/ID, not necessarily an SQL error; the service decides the business handling.
+- `tenant_id` is bound via `:tenantId` in every SQL query. Even so, **the repository does not authenticate permissions itself**; callers must pass an already authorized tenant.
+- Closing `ResultSet`, `PreparedStatement`, and returning the `Connection` are handled by Spring JDBC; the repository never stores those resources in long-lived fields.
 
-### Tại sao `NamedParameterJdbcTemplate` vẫn gọi được JDBC thật?
+### Why Does `NamedParameterJdbcTemplate` Still Call Real JDBC?
 
-Spring giữ nguyên SQL như một câu lệnh cần database thực thi, chuyển các tham số có tên thành các vị trí bind phù hợp và gọi qua JDBC template. Các lỗi `SQLException` từ database sẽ được Spring dịch thành `DataAccessException`; transaction đang hoạt động được quản lý qua Spring transaction manager/DataSource liên quan.
+Spring keeps the SQL as a database-executed statement, translates named parameters into positional bind markers, and executes via the underlying `JdbcTemplate`. Database `SQLException`s are translated by Spring into `DataAccessException`; active transactions are managed via the associated Spring transaction manager/`DataSource`.
 
-Không phải mọi lỗi đều biến thành câu trả lời “không có dữ liệu”. Ví dụ thiếu bảng, sai cột, mất kết nối hay vi phạm ràng buộc phải đi qua nhánh lỗi phù hợp, không nên catch mọi `DataAccessException` rồi trả danh sách rỗng.
+Not every error should become “no data”. Missing tables, invalid columns, dropped connections, or constraint violations must follow proper error paths rather than catching every `DataAccessException` and returning an empty list.
 
-## 7. `queryForObject()` và các tình huống 0, 1, nhiều hàng
+## 7. `queryForObject()` and 0, 1, or Many Rows
 
-`queryForObject()` phù hợp khi hợp đồng truy vấn **đòi đúng một hàng**.
+`queryForObject()` fits when a query's contract **demands strictly one row**.
 
-Ví dụ đếm sản phẩm:
+Example counting products:
 
 ```java
 String sql = """
@@ -538,9 +538,9 @@ Long activeCount = namedJdbc.queryForObject(
 );
 ```
 
-`COUNT(*)` thường trả một hàng với số đếm, nên đây là trường hợp thích hợp. Chọn `Long.class` tránh giới hạn `int` khi tổng số bản ghi lớn.
+`COUNT(*)` normally returns one row with the count, making it a suitable fit. Choosing `Long.class` avoids `int` overflow on large row counts.
 
-Với truy vấn tìm theo khóa:
+With a lookup by key:
 
 ```java
 String sql = """
@@ -558,11 +558,11 @@ Long id = namedJdbc.queryForObject(
 );
 ```
 
-Nếu không có sản phẩm, Spring có thể ném `EmptyResultDataAccessException`. Nếu có nhiều hàng trong trường hợp hàm đòi một hàng, thường là `IncorrectResultSizeDataAccessException`. Khi DAO muốn biểu thị **không có hàng là bình thường**, dùng `query()` + `Optional` hoặc catch cụ thể `EmptyResultDataAccessException` rồi trả `Optional.empty()`.
+If no product exists, Spring can throw `EmptyResultDataAccessException`. If multiple rows exist where one is required, it typically throws `IncorrectResultSizeDataAccessException`. When a DAO wants to model **zero rows as normal**, use `query()` + `Optional` or catch `EmptyResultDataAccessException` specifically and return `Optional.empty()`.
 
-**Không catch `DataAccessException` chung để trả `Optional.empty()`.** Như vậy sẽ biến lỗi mạng, lỗi quyền hoặc SQL syntax thành “không có sản phẩm”, làm che lỗi production.
+**Never catch `DataAccessException` broadly to return `Optional.empty()`.** Doing so turns network failures, permission errors, or SQL syntax bugs into “product not found”, masking production incidents.
 
-### `queryForList()` dùng cho một cột hoặc nhiều cột
+### `queryForList()` for One or Multiple Columns
 
 ```java
 List<String> skus = namedJdbc.queryForList(
@@ -577,11 +577,11 @@ List<String> skus = namedJdbc.queryForList(
 );
 ```
 
-Đây là overload trả danh sách **một cột được convert sang `String`**. Nếu cần nhiều cột kiểu rõ ràng, ưu tiên `query(..., RowMapper<T>)`. Một overload khác có thể trả `List<Map<String,Object>>` cho nhiều cột, nhưng kiểu dữ liệu của map khó kiểm soát hơn DTO và dễ mang trường không cần thiết lên API.
+This overload returns a list of **a single column converted to `String`**. When multiple strongly typed columns are needed, prefer `query(..., RowMapper<T>)`. Another overload returns `List<Map<String,Object>>` for multiple columns, yet map value types are harder to control than DTOs and can leak unintended fields up to APIs.
 
-## 8. Tham số trùng tên và biểu thức tìm kiếm
+## 8. Repeated Parameter Names and Search Expressions
 
-Một tên tham số được dùng nhiều lần trong SQL:
+One parameter name used multiple times in SQL:
 
 ```java
 String sql = """
@@ -600,9 +600,9 @@ List<ProductRow> matches =
     namedJdbc.query(sql, params, PRODUCT_MAPPER);
 ```
 
-`:term` dùng hai lần, chỉ cần `addValue("term", term)` một lần. Điều này giảm nguy cơ truyền hai giá trị không nhất quán vào cùng một điều kiện nghiệp vụ.
+`:term` appears twice, requiring `addValue("term", term)` only once. This reduces the risk of passing inconsistent values to the same business filter.
 
-Nếu người dùng tìm kiếm gần đúng theo `LIKE`, bind mẫu:
+For approximate search using `LIKE`, bind the pattern:
 
 ```java
 String sql = """
@@ -617,13 +617,13 @@ MapSqlParameterSource params = new MapSqlParameterSource()
     .addValue("pattern", "%" + searchText + "%");
 ```
 
-`ILIKE` là toán tử PostgreSQL. Bind mẫu `:pattern` giúp tránh SQL injection do ghép raw SQL, nhưng ký tự `%` và `_` trong `searchText` vẫn mang **ngữ nghĩa wildcard của LIKE**. Nếu nghiệp vụ muốn tìm đúng chuỗi literal chứa các ký tự này, phải escape wildcard theo DBMS và khai báo `ESCAPE` phù hợp; SQL parameterization **không tự escape wildcard**.
+`ILIKE` is a PostgreSQL operator. Binding `:pattern` prevents SQL injection from raw string concatenation, but `%` and `_` characters inside `searchText` still retain **`LIKE` wildcard semantics**. If the business rule requires matching literal `%` or `_`, escape wildcards per the DBMS and specify an appropriate `ESCAPE` clause; SQL parameterization **does not auto-escape wildcards**.
 
-Cũng cần giới hạn độ dài `searchText`, kết quả tối đa và tốc độ tìm kiếm. Một `ILIKE '%term%'` trên bảng lớn có thể làm scan tốn kém nếu không có chiến lược index phù hợp, dù câu SQL đã an toàn về tham số.
+Also cap `searchText` length, maximum results, and search latency. An `ILIKE '%term%'` on a large table can trigger costly scans without a suitable indexing strategy, even when the SQL is safely parameterized.
 
-## 9. Tập giá trị trong `IN (:ids)`
+## 9. Value Sets in `IN (:ids)`
 
-Đây là một lợi ích thực dụng của `NamedParameterJdbcTemplate`: bind danh sách ID cho một `IN` mà không cần tự nối các dấu `?`.
+This is a practical advantage of `NamedParameterJdbcTemplate`: binding a list of IDs for an `IN` clause without manually building `?` placeholders.
 
 ```java
 List<Long> ids = List.of(10L, 12L, 15L);
@@ -644,20 +644,20 @@ List<ProductRow> rows =
     namedJdbc.query(sql, params, PRODUCT_MAPPER);
 ```
 
-Spring mở rộng collection này thành một số vị trí bind tương ứng, về mặt ý tưởng:
+Spring expands this collection into the matching number of bind positions, conceptually:
 
 ```sql
--- Dạng JDBC sau khi mở rộng cho ba ID (minh họa):
+-- JDBC form after expanding three IDs (illustrative):
 WHERE tenant_id = ? AND id IN (?, ?, ?)
 ```
 
-Giá trị từng ID vẫn được bind qua `PreparedStatement`; **không nối `ids.toString()` vào SQL**.
+Each ID value is still bound through `PreparedStatement`; **never concatenate `ids.toString()` into SQL**.
 
-### 9.1. Danh sách rỗng phải có hợp đồng riêng
+### 9.1. Empty Lists Must Have an Explicit Contract
 
-Không nên giả định `IN (:ids)` với `ids = List.of()` sẽ thành SQL hợp lệ trên mọi DBMS/driver. Một danh sách rỗng có thể dẫn tới `IN ()` hoặc hành vi không tương thích.
+Do not assume `IN (:ids)` with `ids = List.of()` produces valid SQL across all DBMSs/drivers. An empty list can yield `IN ()` or incompatible behavior.
 
-Nếu ý nghĩa nghiệp vụ là “chọn từ tập ID rỗng thì không có kết quả”, trả ngay:
+If the business meaning is “selecting from an empty ID set yields no results”, return early:
 
 ```java
 public List<ProductRow> findByIds(
@@ -689,27 +689,27 @@ public List<ProductRow> findByIds(
 }
 ```
 
-Phương thức này có thể thêm vào `CatalogRepository` ở mục 6. Một số điểm cần lưu ý:
+This method can be added to `CatalogRepository` in section 6. Points to keep in mind:
 
-- Mốc `500` chỉ là giới hạn ví dụ của ứng dụng; số tham số tối đa và hiệu năng tùy driver/DBMS.
-- Danh sách ID quá lớn có thể làm SQL sau mở rộng rất dài và tạo áp lực lên kế hoạch thực thi. Có thể chia chunk, dùng bảng tạm/temporary staging hoặc cơ chế array/`ANY` đặc thù PostgreSQL sau khi đã đo.
-- SQL `ORDER BY id` **không bảo đảm** thứ tự output giống thứ tự `ids` từ client; nếu API cần giữ nguyên thứ tự input, phải có bước sắp xếp lại trong Java hoặc SQL chuyên biệt.
-- Nếu `ids` có trùng, `IN` không trả một hàng nhiều lần chỉ vì một ID xuất hiện hai lần.
+- The `500` limit is merely an application example; maximum parameter limits and performance depend on the driver/DBMS.
+- Huge ID lists produce very long expanded SQL and pressure execution plans. Consider chunking, temporary/staging tables, or PostgreSQL-specific array/`ANY` mechanisms after measuring.
+- SQL `ORDER BY id` **does not guarantee** output order matches the client's `ids` order; if an API must preserve input ordering, sort in Java or use dedicated SQL.
+- If `ids` contains duplicates, `IN` does not return a row multiple times just because an ID appears twice.
 
-### 9.2. Không tự “nhồi” danh sách vào một tham số dạng chuỗi
+### 9.2. Do Not “Stuff” a List into a Single String Parameter
 
 ```java
-// SAI: id IN ('10,12,15') không tương đương ba ID số.
+// WRONG: id IN ('10,12,15') is not equivalent to three numeric IDs.
 params.addValue("ids", "10,12,15");
 ```
 
-Một chuỗi chứa dấu phẩy là **một giá trị**, không phải collection ba giá trị. Dùng `Collection` hoặc mảng đối tượng theo hỗ trợ của Spring, hoặc một kỹ thuật SQL của DBMS nếu yêu cầu xử lý tập lớn.
+A comma-separated string is **a single value**, not a three-element collection. Bind a `Collection` or object array as supported by Spring, or use a DBMS-specific SQL technique when handling large sets.
 
-## 10. `INSERT` và lấy khóa được database tạo
+## 10. `INSERT` and Retrieving Database-Generated Keys
 
-`NamedParameterJdbcTemplate.update()` trả số hàng bị ảnh hưởng, không tự trả ID generated. Khi bảng tạo khóa bằng identity, dùng `KeyHolder` cùng `update(...)` nếu driver/DBMS hỗ trợ generated keys.
+`NamedParameterJdbcTemplate.update()` returns the affected row count, not the generated ID automatically. When a table generates keys via identity, pass a `KeyHolder` to `update(...)` if the driver/DBMS supports generated keys.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```java
 import java.math.BigDecimal;
@@ -772,17 +772,17 @@ public long insertProduct(
 }
 ```
 
-Phương thức này đặt bên trong `CatalogRepository`. Các trường/kiểu tương ứng với bảng ở mục 4; `new String[]{"id"}` yêu cầu driver lấy khóa của **cột id**.
+This method sits inside `CatalogRepository`. Fields and types match the table in section 4; `new String[]{"id"}` asks the driver to return the generated key for **the `id` column**.
 
-**Đừng suy ra từ `inserted == 1` rằng ID bằng 1.** `update count` biểu thị số hàng bị ảnh hưởng; `KeyHolder` giữ giá trị khóa được database trả về. Nếu driver không hỗ trợ hoặc trả nhiều cột/hàng keys, cần xử lý theo hợp đồng của driver thay vì giả định `getKey()` luôn có một giá trị.
+**Do not infer from `inserted == 1` that the ID is 1.** The `update count` represents the affected row count; `KeyHolder` holds the generated key returned by the database. If the driver does not support it or returns multiple key columns/rows, follow the driver contract rather than assuming `getKey()` always holds a single value.
 
-Với PostgreSQL, một phương án khác là dùng `INSERT ... RETURNING id` và ánh xạ kết quả theo dialect. Nhưng câu SQL `RETURNING` không phải cú pháp phổ quát của mọi DBMS; `KeyHolder` phù hợp khi muốn dùng API generated keys mà driver hỗ trợ.
+With PostgreSQL, an alternative is `INSERT ... RETURNING id` mapped according to dialect. However, `RETURNING` is not universal SQL across all DBMSs; `KeyHolder` works when you want to use standard driver-supported generated keys.
 
-**Về retry:** nếu commit gặp lỗi mạng, có thể database đã tạo hàng dù Java chưa nhận kết quả chắc chắn. Không retry `INSERT` với SKU/ID mới một cách mù quáng; thiết kế unique key/idempotency key và tra cứu đối soát trước khi gửi lại.
+**Regarding retries:** if a network error occurs during commit, the database may already have inserted the row even though Java never received confirmation. Never blindly retry `INSERT` with a new SKU/ID; design a unique key/idempotency key and reconcile state before retrying.
 
-## 11. `UPDATE`, `DELETE` và update counts
+## 11. `UPDATE`, `DELETE`, and Update Counts
 
-`namedJdbc.update(sql, params)` trả `int`: số hàng JDBC/driver báo đã bị ảnh hưởng. Ví dụ:
+`namedJdbc.update(sql, params)` returns an `int`: the row count reported by JDBC/driver as affected. Example:
 
 ```java
 String sql = """
@@ -801,18 +801,18 @@ int updated = namedJdbc.update(
 );
 ```
 
-- `updated == 1`: DB/driver báo một hàng được cập nhật.
-- `updated == 0`: không có hàng phù hợp hoặc hành vi affected-row tùy DBMS; **không nhất thiết là lỗi SQL**.
-- `updated > 1`: với `WHERE id = ...` và khóa chính, đây có thể là dấu hiệu sai hợp đồng nếu query không còn chỉ định duy nhất.
-- `DataAccessException`: lỗi SQL/driver được Spring dịch, chẳng hạn vi phạm constraint hoặc mất kết nối.
+- `updated == 1`: DB/driver reports one row updated.
+- `updated == 0`: no matching row or DBMS-specific affected-row behavior; **not necessarily an SQL error**.
+- `updated > 1`: with `WHERE id = ...` on a primary key, this signals a broken contract if the query no longer uniquely identifies a row.
+- `DataAccessException`: an SQL/driver error translated by Spring, such as a constraint violation or connection loss.
 
-**Không xóa tenant predicate khi UPDATE/DELETE**, vì truy vấn không có filter đúng phạm vi có thể gây truy cập chéo. `NamedParameterJdbcTemplate` chỉ bind giá trị; nó không tự thêm `tenant_id`.
+**Never remove the tenant predicate on `UPDATE`/`DELETE`**, as an unscoped query risks cross-tenant modification. `NamedParameterJdbcTemplate` only binds values; it never injects `tenant_id` automatically.
 
-Để phân biệt kết quả nghiệp vụ, service nên có quy tắc rõ: “đúng một sản phẩm phải được cập nhật” khác với “cập nhật nếu tồn tại”. Không catch lỗi SQL rồi trả `0`, vì như vậy che đi sự cố database.
+To distinguish business outcomes, the service should state clear rules: “strictly one product must be updated” vs. “update if present”. Never catch SQL errors and return `0`, as that hides database failures.
 
-## 12. Batch nhiều bộ tham số có tên
+## 12. Batching Multiple Named Parameter Sets
 
-Khi cùng một câu SQL áp dụng cho nhiều sản phẩm, có thể dùng `batchUpdate()` với mảng `SqlParameterSource`. Ví dụ cập nhật giá một số sản phẩm:
+When applying the same SQL across many products, use `batchUpdate()` with an array of `SqlParameterSource`. Example updating prices for several products:
 
 ```java
 import java.math.BigDecimal;
@@ -860,22 +860,22 @@ public int[] updatePrices(
 }
 ```
 
-Phương thức này đặt bên trong repository. Spring thực hiện batch JDBC với các bộ giá trị theo thứ tự tương ứng. Mảng `int[]` cần được diễn giải theo ngữ nghĩa **JDBC update counts**:
+This method sits inside the repository. Spring runs a JDBC batch using the parameter sets in order. The `int[]` result must be interpreted per **JDBC update count** semantics:
 
-| Giá trị `counts[i]` | Ý nghĩa |
+| Value of `counts[i]` | Meaning |
 |---|---|
-| `0` | Lệnh chạy nhưng driver báo không có hàng bị ảnh hưởng |
-| `1` hoặc số dương | Số hàng driver báo bị ảnh hưởng |
-| `Statement.SUCCESS_NO_INFO` (`-2`) | Thành công nhưng không biết số hàng cụ thể |
-| `Statement.EXECUTE_FAILED` (`-3`) | Driver báo thất bại cho một lệnh trong một số cách thực thi batch |
+| `0` | Statement ran, driver reports zero affected rows |
+| `1` or positive integer | Number of affected rows reported by driver |
+| `Statement.SUCCESS_NO_INFO` (`-2`) | Succeeded, exact row count unknown |
+| `Statement.EXECUTE_FAILED` (`-3`) | Driver reports failure for an entry in some batch execution modes |
 
-Không cộng `-2` hoặc `-3` như số hàng âm; nếu nghiệp vụ yêu cầu mỗi ID ảnh hưởng đúng một hàng thì `SUCCESS_NO_INFO` chưa đủ bằng chứng. Khi batch bị lỗi, Spring có thể ném một `DataAccessException` chứa/có liên quan `SQLException`/`BatchUpdateException` của driver. Hành vi driver **dừng hay tiếp tục sau lỗi**, counts từng phần và trạng thái transaction phải được kiểm thử trên DBMS/driver đang dùng.
+Do not sum `-2` or `-3` as negative row counts; if business logic requires each ID to update strictly one row, `SUCCESS_NO_INFO` is not sufficient proof. When a batch fails, Spring may throw a `DataAccessException` wrapping or related to the driver's `SQLException`/`BatchUpdateException`. Whether the driver **stops or continues after an error**, partial counts, and transaction state must be tested on your DBMS/driver.
 
-**Batch không tự tạo một transaction nghiệp vụ nguyên tử.** Nếu cần “tất cả giá được cập nhật hoặc không cập nhật gì”, gọi repository từ một service `@Transactional` và kiểm tra kết quả trước khi commit. Nếu muốn partial success, thiết kế transaction cho từng chunk và checkpoint một cách tường minh.
+**Batching does not create an atomic business transaction automatically.** If you need “all prices updated or none”, invoke the repository from a `@Transactional` service and check results before committing. If partial success is desired, design per-chunk transactions and explicit checkpoints.
 
-### Dùng `BeanPropertySqlParameterSource` cho batch
+### Using `BeanPropertySqlParameterSource` for Batching
 
-Với các JavaBean có getter chuẩn, có thể tạo mảng tham số bằng helper của Spring:
+For JavaBeans with standard getters, you can build parameter arrays using Spring's helper:
 
 ```java
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
@@ -899,19 +899,19 @@ int[] counts = namedJdbc.batchUpdate(
 );
 ```
 
-**Chỉ là ví dụ API trong môi trường test một tenant.** Câu SQL này cố ý minh họa property `:newPrice` và `:productId` của `PriceChange` ở mục 5, nhưng **chưa có tenant predicate**. Trong hệ thống multi-tenant thật phải bổ sung `tenant_id = :tenantId` và bảo đảm mỗi nguồn tham số mang tenant đã được authorization, hoặc dùng `MapSqlParameterSource` như phương thức `updatePrices()` phía trên.
+**API example only for a single-tenant test environment.** This SQL intentionally illustrates `:newPrice` and `:productId` from `PriceChange` in section 5, yet **lacks a tenant predicate**. In a real multi-tenant system, add `tenant_id = :tenantId` and guarantee every parameter source carries an authorized tenant, or use `MapSqlParameterSource` as in `updatePrices()` above.
 
-Việc viết ví dụ ngắn không được làm mất giới hạn quyền truy cập trong code production. Đừng dùng tên property từ một client DTO chưa xác thực để tự quyết định tenant của từng item.
+Keeping an example short must never weaken access boundaries in production code. Never rely on a property from an unverified client DTO to determine each item's tenant.
 
-## 13. Transaction với Spring: không tự `commit()` trong repository
+## 13. Transactions with Spring: Never Call `commit()` Manually in Repositories
 
-Một lợi ích của việc dùng Spring JDBC đúng cách là repository có thể tham gia transaction do Spring quản lý qua **`DataSource` và transaction manager tương ứng**.
+A key benefit of using Spring JDBC properly is that repositories participate in Spring-managed transactions via **`DataSource` and the corresponding transaction manager**.
 
-Ví dụ nghiệp vụ: trừ kho và ghi reservation **phải cùng thành công**.
+Business example: deducting stock and inserting a reservation **must succeed together**.
 
-### 13.1. Hai repository dùng cùng `NamedParameterJdbcTemplate`
+### 13.1. Two Repositories Sharing `NamedParameterJdbcTemplate`
 
-Bổ sung phương thức trong `CatalogRepository`:
+Add a method to `CatalogRepository`:
 
 ```java
 public int decreaseStock(
@@ -937,7 +937,7 @@ public int decreaseStock(
 }
 ```
 
-Repository lưu reservation:
+Reservation repository:
 
 ```java
 package edu.jdbc.catalog;
@@ -987,7 +987,7 @@ public final class ReservationRepository {
 }
 ```
 
-### 13.2. Service là chủ sở hữu ranh giới giao dịch
+### 13.2. The Service Owns the Transaction Boundary
 
 ```java
 package edu.jdbc.catalog;
@@ -1040,50 +1040,50 @@ public final class ReservationService {
 }
 ```
 
-Với **Spring transaction manager được cấu hình trên cùng `DataSource`**, một lời gọi đi qua Spring proxy tới method `@Transactional` sẽ mở/tham gia transaction, các lời gọi repository dùng `NamedParameterJdbcTemplate` tham gia cùng connection transaction-bound, và Spring commit/rollback theo hợp đồng.
+With **a Spring transaction manager configured on the same `DataSource`**, calling the `@Transactional` method through the Spring proxy starts/joins a transaction, repository calls using `NamedParameterJdbcTemplate` share the transaction-bound connection, and Spring commits or rolls back per contract.
 
-Khi insert reservation bị lỗi vì trùng `PRIMARY KEY (tenant_id, request_id)`:
+When inserting the reservation fails due to a duplicate `PRIMARY KEY (tenant_id, request_id)`:
 
-1. Lệnh trừ kho có thể đã chạy trong transaction.
-2. PostgreSQL ném lỗi trùng khóa.
-3. Spring dịch SQLException thành một `DataAccessException` như `DuplicateKeyException` theo khả năng nhận diện driver.
-4. Exception không được nuốt sẽ đi qua transaction interceptor.
-5. Spring rollback **cả lần trừ kho và lần insert reservation**.
+1. The stock deduction may have already executed inside the transaction.
+2. PostgreSQL throws a duplicate-key error.
+3. Spring translates the `SQLException` into a `DataAccessException` such as `DuplicateKeyException` depending on driver recognition.
+4. The unswallowed exception propagates out of the transaction interceptor.
+5. Spring rolls back **both the stock deduction and the reservation insert**.
 
-Đây là **local transaction JDBC**, không phải hai commit độc lập. `@Transactional` không có nghĩa “tự bảo đảm idempotency”: nếu commit thành công nhưng phản hồi mạng bị mất, client vẫn cần request ID ổn định và đối soát trước retry.
+This is a **local JDBC transaction**, not two independent commits. `@Transactional` does not mean “automatically idempotent”: if a commit succeeds yet the network response drops, the client still needs a stable request ID and reconciliation before retrying.
 
-### Các bẫy của `@Transactional`
+### `@Transactional` Pitfalls
 
-- **Phải có transaction manager phù hợp** và lời gọi đi qua cơ chế proxy hoặc aspect được cấu hình. Tự gọi `this.reserve(...)` từ method khác trong cùng bean thường **không đi qua proxy** ở chế độ proxy mặc định.
-- **Mặc định** Spring rollback khi method thoát bằng `RuntimeException` hoặc `Error`; **checked exception** thường không gây rollback mặc định nếu không cấu hình `rollbackFor` hoặc quy tắc tương ứng. `DataAccessException` là unchecked nên phù hợp đường xử lý chuẩn này.
-- Đừng catch `DataAccessException` rồi trả thành công hoặc nuốt exception khi transaction cần rollback. Nếu cần catch để trả lỗi nghiệp vụ, hãy ném exception phù hợp hoặc chủ động đánh dấu rollback theo cơ chế Spring.
-- Không tạo `new JdbcTemplate(otherDataSource)` hoặc `dataSource.getConnection()` riêng để tự `commit()` giữa một transaction đang được quản lý. Điều đó có thể phá tính nguyên tử.
-- `@Transactional(readOnly = true)` có thể hỗ trợ tối ưu/ý định read-only, nhưng **không phải cơ chế authorization** và không phải bảo đảm DB chặn mọi câu ghi trên tất cả driver.
-- Với nhiều `DataSource`/transaction manager, phải chỉ rõ transaction manager và routing để tránh một repository tham gia transaction A trong khi repository khác dùng connection B.
-- Không giữ transaction mở qua HTTP call chậm, upload lớn hoặc thao tác đợi người dùng.
+- **An appropriate transaction manager must exist**, and calls must pass through the configured proxy or aspect. Calling `this.reserve(...)` from another method in the same bean generally **bypasses the proxy** in default proxy mode.
+- **By default**, Spring rolls back when a method exits with `RuntimeException` or `Error`; **checked exceptions** typically do not roll back by default unless `rollbackFor` or equivalent rules are configured. `DataAccessException` is unchecked, fitting this standard path.
+- Never catch `DataAccessException` and return success or swallow it when the transaction should roll back. If catching to translate into a business error, rethrow an appropriate exception or explicitly mark rollback using Spring's mechanism.
+- Do not construct `new JdbcTemplate(otherDataSource)` or call `dataSource.getConnection()` separately to `commit()` mid-transaction. Doing so breaks atomicity.
+- `@Transactional(readOnly = true)` can convey optimization/read-only intent, yet **is not an authorization mechanism** and does not guarantee the DB blocks all writes across every driver.
+- With multiple `DataSource`s/transaction managers, specify the transaction manager and routing explicitly so one repository does not join transaction A while another uses connection B.
+- Never hold transactions open across slow HTTP calls, large uploads, or user-interactive waits.
 
-### Cơ chế kết nối khi đang có transaction
+### Connection Handling During an Active Transaction
 
-`NamedParameterJdbcTemplate` dựa trên `JdbcTemplate`, sử dụng cách lấy connection tương thích Spring transaction (thông qua `DataSourceUtils` ở phía Spring). Vì vậy repository **không cần** nhận đối tượng `Connection` thủ công khi hoạt động trong một Spring-managed transaction.
+`NamedParameterJdbcTemplate` builds on `JdbcTemplate`, which acquires connections in a Spring transaction-aware manner (through `DataSourceUtils` under the hood). Therefore, repositories **do not need** to accept `Connection` objects manually when running inside a Spring-managed transaction.
 
-Nếu viết phần JDBC thuần trong cùng service, cần dùng cách lấy connection **tham gia transaction của Spring** (hoặc `JdbcTemplate.execute(ConnectionCallback)`/cơ chế tương đương), không tự `getConnection()` một cách độc lập rồi kỳ vọng tự động gắn vào transaction hiện tại.
+If writing plain JDBC inside the same service, acquire connections in a way that **joins Spring's transaction** (or use `JdbcTemplate.execute(ConnectionCallback)`/equivalent), rather than calling raw `getConnection()` independently and expecting automatic enrollment.
 
-## 14. Exception translation: `DataAccessException` không đồng nghĩa dữ liệu không tồn tại
+## 14. Exception Translation: `DataAccessException` Does Not Mean “Data Not Found”
 
-Spring JDBC chuyển nhiều `SQLException` thành các subclass thuộc họ `org.springframework.dao.DataAccessException`. Điều này giúp tầng service ít phụ thuộc vào mã lỗi vendor.
+Spring JDBC translates many `SQLException`s into subclasses of `org.springframework.dao.DataAccessException`. This decouples the service layer from vendor-specific error codes.
 
-| Tình huống | Exception Spring thường gặp | Hành động |
+| Situation | Common Spring Exception | Action |
 |---|---|---|
-| `queryForObject()` không có hàng | `EmptyResultDataAccessException` | Có thể chuyển thành `Optional.empty()` nếu nghiệp vụ chấp nhận |
-| Truy vấn cần một hàng nhưng có nhiều | `IncorrectResultSizeDataAccessException` | Điều tra dữ liệu/query; đừng tùy tiện chọn hàng đầu |
-| Trùng khóa unique/PK | `DuplicateKeyException` | Xử lý conflict/idempotency có chủ đích |
-| Vi phạm constraint khác | `DataIntegrityViolationException` | Sửa payload hoặc mapping lỗi nghiệp vụ |
-| SQL sai cú pháp | `BadSqlGrammarException` | Sửa SQL/schema; không retry ngay |
-| Lỗi kết nối/tài nguyên | Các `DataAccessException` khác tùy translation | Quan sát DB/pool/network; không retry write mù |
+| `queryForObject()` finds no rows | `EmptyResultDataAccessException` | Optionally convert to `Optional.empty()` if business rules allow |
+| Query expects one row but finds many | `IncorrectResultSizeDataAccessException` | Investigate data/query; do not arbitrarily take the first row |
+| Unique/PK collision | `DuplicateKeyException` | Handle conflict/idempotency intentionally |
+| Other constraint violation | `DataIntegrityViolationException` | Fix payload or map to business error |
+| SQL syntax error | `BadSqlGrammarException` | Fix SQL/schema; do not retry immediately |
+| Connection/resource failure | Other `DataAccessException` depending on translation | Monitor DB/pool/network; do not blindly retry writes |
 
-**Không đảm bảo mọi DBMS/driver đều dịch một SQLState thành đúng cùng một subclass.** Cần test trên DBMS đích; khi cần chẩn đoán, xem `cause` hoặc `SQLException` lồng bên dưới để biết SQLState/vendor code, đồng thời tránh phụ thuộc thông điệp lỗi thay đổi theo phiên bản.
+**There is no guarantee every DBMS/driver translates a given SQLState to the exact same subclass.** Test on the target DBMS; when diagnosing, inspect `cause` or the underlying `SQLException` for SQLState/vendor codes, and avoid coupling to version-dependent error message strings.
 
-Ví dụ bắt lỗi có chủ đích:
+Example of intentional error handling:
 
 ```java
 try {
@@ -1091,39 +1091,39 @@ try {
         authorizedTenantId, requestId, productId, quantity
     );
 } catch (DuplicateKeyException duplicate) {
-    // Trùng request ID: áp dụng quy trình idempotency/đối soát.
-    // Nếu đang trong @Transactional và muốn rollback,
-    // phải ném exception hoặc đánh dấu rollback phù hợp.
+    // Duplicate request ID: apply idempotency/reconciliation workflow.
+    // If inside @Transactional and rollback is desired,
+    // rethrow or mark rollback appropriately.
     throw duplicate;
 }
 ```
 
-Không làm:
+Do not do this:
 
 ```java
 try {
     repository.rename(tenantId, productId, newName);
 } catch (DataAccessException ignored) {
-    return 0; // SAI: lỗi database bị biến thành "không có bản ghi".
+    return 0; // WRONG: database failures are disguised as "record not found".
 }
 ```
 
-Nếu nghiệp vụ cho phép cập nhật 0 hàng thì xử lý **giá trị trả về từ update()**; nếu JDBC/Spring báo lỗi, giữ đường lỗi riêng.
+If business logic permits updating 0 rows, handle **the return value of `update()`**; if JDBC/Spring throws an error, keep the error path distinct.
 
-### Thông tin SQLException gốc vẫn quan trọng
+### The Original SQLException Details Still Matter
 
-Khi điều tra lỗi:
+When investigating failures:
 
-- `SQLException.getSQLState()`: mã phân loại SQL nếu driver cung cấp.
-- `getErrorCode()`: mã vendor.
-- `getNextException()`: chuỗi lỗi SQL liên kết.
-- `getCause()` và `getSuppressed()`: nguyên nhân và lỗi cleanup.
+- `SQLException.getSQLState()`: SQL classification code if provided by the driver.
+- `getErrorCode()`: vendor code.
+- `getNextException()`: chained SQL errors.
+- `getCause()` and `getSuppressed()`: root cause and cleanup errors.
 
-Spring có thể giữ SQLException như root cause trong `DataAccessException`. Dùng logging có cấu trúc, giới hạn kích thước và tránh đưa password hoặc giá trị nhạy cảm vào log. Chỉ ghi message không đủ để phân tích lỗi rollback/connection.
+Spring generally preserves the `SQLException` as the root cause inside `DataAccessException`. Use structured, bounded logging and keep passwords or sensitive parameter values out of logs. Logging only top-level messages is insufficient for diagnosing rollback/connection issues.
 
-## 15. Bảo mật: chỉ **giá trị** mới được bind qua tên
+## 15. Security: Only **Values** Can Be Bound by Name
 
-Giả sử API cho phép sắp xếp theo giá hoặc tên. Dòng này **không** làm điều ứng dụng mong muốn:
+Suppose an API allows sorting by price or name. This snippet **does not** work as intended:
 
 ```java
 String sql = """
@@ -1136,9 +1136,9 @@ String sql = """
 params.addValue("column", requestedColumn);
 ```
 
-`:column` được bind như **một giá trị**, không phải định danh cột SQL. Tùy DBMS, câu trên có thể lỗi hoặc sắp xếp theo hằng giá trị mà không có tác dụng mong muốn. **`PreparedStatement` và `NamedParameterJdbcTemplate` không cho phép bind tên bảng, tên cột, toán tử hoặc cả đoạn `ORDER BY` tùy ý.**
+`:column` is bound as **a literal value**, not an SQL column identifier. Depending on the DBMS, the query may fail or sort by a constant value with no effect. **`PreparedStatement` and `NamedParameterJdbcTemplate` cannot bind table names, column names, operators, or arbitrary `ORDER BY` fragments.**
 
-### 15.1. Allowlist cho sort
+### 15.1. Allowlist for Sorting
 
 ```java
 String orderBy = switch (requestedSort) {
@@ -1160,40 +1160,40 @@ MapSqlParameterSource params = new MapSqlParameterSource()
     .addValue("pageSize", pageSize);
 ```
 
-`requestedSort` chỉ được map sang các **chuỗi SQL cố định do developer kiểm soát**; không nối trực tiếp input client. `id ASC` ở cuối giúp tạo thứ tự ổn định khi nhiều sản phẩm có cùng tên/giá, nhưng phân trang keyset cho sort theo giá/tên cần cursor và điều kiện tuple tương ứng; không thể tái sử dụng `WHERE id > :afterId` với mọi thứ tự sắp xếp.
+`requestedSort` only maps to **fixed developer-controlled SQL strings**; client input is never concatenated directly. The trailing `id ASC` ensures deterministic ordering when products tie on name or price, though keyset pagination sorted by price or name requires an appropriate cursor and tuple comparison—you cannot simply reuse `WHERE id > :afterId` for every sort order.
 
-### 15.2. Phạm vi tenant cần xác thực trước khi truy vấn
+### 15.2. Verify Tenant Scope Before Querying
 
-Tên `:tenantId` chỉ làm tham số dễ đọc; **nó không chứng minh tenant đã được phép truy cập**. Phải kiểm tra authentication/authorization và truyền tenant đã được xác nhận. Với hệ thống nhiều tenant, có thể bổ sung PostgreSQL RLS, composite foreign key và database privileges để giảm hậu quả khi query mới quên tenant predicate.
+Naming `:tenantId` makes the parameter readable; **it does not prove the tenant is authorized**. Enforce authentication/authorization first and pass the verified tenant. In multi-tenant systems, add PostgreSQL RLS, composite foreign keys, and database privileges to reduce blast radius if a new query omits the tenant predicate.
 
-Tương tự, một repository update có `WHERE id = :productId` nhưng không có tenant condition là vấn đề bảo mật dù SQL có tham số hóa đầy đủ.
+Similarly, an update repository filtering `WHERE id = :productId` without a tenant predicate is a security flaw even when the SQL is fully parameterized.
 
-### 15.3. Không đưa nguyên SQL của người dùng vào repository
+### 15.3. Never Pass Raw User SQL Into a Repository
 
-Không chấp nhận một chuỗi `WHERE` hoặc tên bảng do client gửi rồi nối vào SQL. Nếu UI cung cấp các filter tùy chọn, xây truy vấn từ **các nhánh SQL cố định/allowlist**, còn giá trị mỗi filter vẫn bind bằng `MapSqlParameterSource`.
+Never accept a client-supplied `WHERE` clause or table name and concatenate it into SQL. When UI offers optional filters, compose queries from **fixed SQL branches/allowlists**, binding each filter's value via `MapSqlParameterSource`.
 
-`NamedParameterJdbcTemplate` làm giảm rủi ro injection **ở vị trí dữ liệu được bind**; nó không tự xử lý mọi điểm nối SQL động.
+`NamedParameterJdbcTemplate` mitigates injection **at bound value positions**; it does not automatically sanitize arbitrary dynamic SQL concatenation.
 
-## 16. Hiệu năng và giới hạn khi dùng tên tham số
+## 16. Performance and Limitations of Named Parameters
 
-Phần chuyển đổi `:name` sang JDBC placeholder có chi phí ở phía Spring, nhưng trong nhiều ứng dụng thời gian database/network lớn hơn đáng kể. Tuy nhiên **không nên khẳng định mọi workload đều nhanh/chậm tương đương**; cần đo trong môi trường đại diện.
+Translating `:name` to JDBC placeholders adds minor overhead in Spring, though in most applications database and network time dominate. Still, **never claim every workload performs identically** without measuring in a representative environment.
 
-Các câu hỏi quan trọng hơn khi tối ưu:
+More impactful optimization questions:
 
-1. **Số query:** có N+1 query vì gọi một query cho mỗi item không? Có thể dùng `IN (:ids)` hoặc batch không?
-2. **Số hàng:** có giới hạn qua `WHERE`, keyset/`LIMIT` hoặc pagination không?
-3. **Số cột:** có đang `SELECT *` rồi bỏ hầu hết kết quả không?
-4. **Index:** câu `WHERE tenant_id = :tenantId AND id > :afterId` có index phù hợp không?
-5. **Transaction:** Spring-managed transaction có giữ connection qua thao tác mạng bên ngoài không?
-6. **Pool:** `DataSource` có pool được cấu hình phù hợp không, có timeout/connection leak không?
-7. **Batch:** số item/chunk vừa phải? Có xử lý `SUCCESS_NO_INFO` và rollback khi lỗi không?
-8. **Dynamic collection:** `IN (:ids)` với hàng nghìn ID có vượt giới hạn tham số hay làm query plan kém không?
-9. **Memory:** `query()` trả cả `List`; đọc hàng triệu hàng có cần streaming/callback thay vì gom hết vào heap không?
-10. **Metric:** đã đo latency p50/p95, SQL time, GC, connection occupancy và network bytes chưa?
+1. **Query count:** are there N+1 queries from issuing one query per item? Can `IN (:ids)` or batching help?
+2. **Row count:** are results bounded via `WHERE`, keyset/`LIMIT`, or pagination?
+3. **Column count:** is `SELECT *` fetching unused columns or large LOBs?
+4. **Indexes:** does `WHERE tenant_id = :tenantId AND id > :afterId` have a supporting index?
+5. **Transactions:** is a Spring-managed transaction holding a connection across external network calls?
+6. **Pooling:** is `DataSource` configured with an appropriate pool without timeouts or leaks?
+7. **Batching:** are chunk sizes reasonable? Are `SUCCESS_NO_INFO` and error rollbacks handled?
+8. **Dynamic collections:** does `IN (:ids)` with thousands of IDs exceed parameter limits or degrade query plans?
+9. **Memory:** `query()` materializes an entire `List`; when reading millions of rows, do you need streaming/callbacks instead of loading everything onto the heap?
+10. **Metrics:** have you measured p50/p95 latency, SQL duration, GC, connection occupancy, and network bytes?
 
-### So sánh bằng integration benchmark thay vì phỏng đoán
+### Compare with Integration Benchmarks Instead of Guessing
 
-Có thể chạy cùng truy vấn/driver/data qua `JdbcTemplate` và `NamedParameterJdbcTemplate`, với cùng số hàng và mapper:
+You can run the exact same query/driver/data via `JdbcTemplate` and `NamedParameterJdbcTemplate` with identical row counts and mappers:
 
 ```java
 // Positional parameters:
@@ -1225,27 +1225,27 @@ List<ProductRow> b = namedJdbc.query(
 );
 ```
 
-Đoạn mã là phép so sánh minh họa, giả định `jdbcTemplate`, `namedJdbc`, `PRODUCT_MAPPER` và `tenantId` đã được tạo trong scope test. Nếu dùng nó để benchmark, cần warm-up, nhiều lần chạy, thay đổi thứ tự đo, kiểm tra dữ liệu trả về giống nhau và không để test bị chi phối bởi cache ngoài ý muốn.
+This snippet is an illustrative comparison assuming `jdbcTemplate`, `namedJdbc`, `PRODUCT_MAPPER`, and `tenantId` exist in the test scope. If benchmarking with it, warm up the JVM, run multiple iterations, alternate measurement order, assert identical outputs, and avoid unintended cache bias.
 
-**Không làm benchmark bằng cách đổi đồng thời SQL, driver, pool và kích thước dữ liệu.** Nên tách chi phí parse/bind ở ứng dụng khỏi chi phí database thực thi SQL.
+**Never benchmark while simultaneously changing SQL, driver, pool, and dataset size.** Isolate application-side parsing/binding cost from database execution time.
 
-## 17. Kiểm thử tích hợp `NamedParameterJdbcTemplate` trên database thật
+## 17. Integration Testing `NamedParameterJdbcTemplate` on a Real Database
 
-Mock `NamedParameterJdbcTemplate` giúp test logic điều phối của service, nhưng **không xác minh** câu SQL sau chuyển đổi thực thi đúng trên PostgreSQL, việc bind UUID/`NUMERIC`, ràng buộc PK/FK hoặc transaction rollback.
+Mocking `NamedParameterJdbcTemplate` verifies service orchestration logic, yet **does not verify** that translated SQL runs cleanly on PostgreSQL, binds `UUID`/`NUMERIC` properly, enforces PK/FK constraints, or rolls back transactions.
 
-Một integration test có thể dùng PostgreSQL thật trong Testcontainers để xác nhận:
+An integration test can use real PostgreSQL in Testcontainers to verify:
 
-- Named params được ánh xạ đúng, kể cả tham số lặp và `IN (:ids)`.
-- `NULL` có kiểu SQL thích hợp, kết quả `RowMapper` đúng.
-- `update()` trả count như mong đợi.
-- Generated keys qua `KeyHolder` phù hợp driver.
-- `@Transactional` rollback toàn use case khi insert reservation bị duplicate key.
-- Tenant A không đọc hay sửa được bản ghi tenant B bằng DAO đã có predicate.
-- Một tên sort không nằm trong allowlist không được đưa vào SQL.
+- Named parameters map correctly, including repeated parameters and `IN (:ids)`.
+- `NULL` values carry proper SQL types and `RowMapper` maps accurately.
+- `update()` returns expected counts.
+- Generated keys via `KeyHolder` match driver behavior.
+- `@Transactional` rolls back the entire use case when inserting a reservation hits a duplicate key.
+- Tenant A cannot read or modify Tenant B's records through predicate-enforced DAOs.
+- Non-allowlisted sort names never enter SQL.
 
-### 17.1. JUnit + PostgreSQLContainer + Spring JDBC (ví dụ độc lập)
+### 17.1. JUnit + PostgreSQLContainer + Spring JDBC (Standalone Example)
 
-Đoạn test sau dùng **JUnit Jupiter và Testcontainers 1.x**, tự tạo `PGSimpleDataSource` và `NamedParameterJdbcTemplate`. Khi chạy trong dự án thật cần các dependency `spring-jdbc`, `postgresql`, `testcontainers-postgresql` và JUnit tương thích, cùng container runtime.
+The following test uses **JUnit Jupiter and Testcontainers 1.x**, constructing `PGSimpleDataSource` and `NamedParameterJdbcTemplate` directly. Running in a real project requires compatible `spring-jdbc`, `postgresql`, `testcontainers-postgresql`, and JUnit dependencies plus a container runtime.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1360,13 +1360,13 @@ class NamedParametersPostgresTest {
 }
 ```
 
-**Giới hạn của test này:** nó xác nhận named binding, collection expansion, PK conflict và tenant predicate trên PostgreSQL thật. Nó **chưa** kiểm tra cơ chế `@Transactional` vì không có Spring application context hoặc transaction manager được cấu hình; phần tiếp theo đề xuất cách test transaction riêng. Không dùng một lần test thành công để khẳng định mọi câu SQL/driver đã được kiểm chứng.
+**Limitations of this test:** it verifies named binding, collection expansion, PK conflict handling, and the tenant predicate on real PostgreSQL. It does **not yet** test `@Transactional` mechanics because no Spring application context or transaction manager is configured; the next section outlines testing transactions separately. Never treat a single passing test as proof that every SQL query or driver edge case is verified.
 
-Trong production dự án thường dùng version khác của Testcontainers; **Testcontainers 2.x có thể thay package/module**, vì vậy hãy pin và dùng import theo bộ dependency thực tế thay vì cố trộn 1.x/2.x.
+Production projects may use another Testcontainers version; **Testcontainers 2.x may change package/module names**, so pin versions and match imports to your actual dependency set rather than mixing 1.x and 2.x.
 
-### 17.2. Kiểm thử rollback của Spring transaction manager
+### 17.2. Testing Spring Transaction Manager Rollback
 
-Có thể dùng `TransactionTemplate` để kiểm tra transaction mà không cần dựng toàn bộ HTTP application. Với cùng `DataSource` đã cấu hình, khởi tạo `DataSourceTransactionManager` và `TransactionTemplate`, rồi thực hiện hai câu SQL có chủ đích:
+You can use `TransactionTemplate` to test transactions without booting an entire HTTP application. Using the same configured `DataSource`, instantiate `DataSourceTransactionManager` and `TransactionTemplate`, then execute two intentional SQL statements:
 
 ```java
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -1376,7 +1376,7 @@ TransactionTemplate tx = new TransactionTemplate(
     new DataSourceTransactionManager(dataSource)
 );
 
-// Điều kiện fixture: có hàng test_items(tenant_id, item_id=1, price=19.50).
+// Fixture condition: row test_items(tenant_id, item_id=1, price=19.50) exists.
 assertThrows(DuplicateKeyException.class, () ->
     tx.executeWithoutResult(status -> {
         named.update(
@@ -1391,7 +1391,7 @@ assertThrows(DuplicateKeyException.class, () ->
                 .addValue("newPrice", new BigDecimal("99.00"))
         );
 
-        // INSERT trùng PK để buộc rollback cả UPDATE phía trên.
+        // Duplicate-PK INSERT to force rollback of the UPDATE above.
         named.update(
             """
             INSERT INTO test_items (tenant_id, item_id, price)
@@ -1406,63 +1406,63 @@ assertThrows(DuplicateKeyException.class, () ->
 );
 ```
 
-Sau exception, dùng `named.queryForObject(...)` **ngoài transaction đã lỗi** và xác nhận giá vẫn là `19.50`. Phần trên là đoạn test thêm vào method có sẵn biến `named`, `dataSource`, `tenant`, không phải đoạn Java tự chạy độc lập.
+After the exception, run `named.queryForObject(...)` **outside the failed transaction** and verify the price remains `19.50`. The snippet above is an addition inside an existing test method with `named`, `dataSource`, and `tenant` already defined, not a standalone compilable Java file.
 
-Với `@Transactional`, test phải khởi tạo Spring context và **gọi service qua Spring proxy**. Không tạo `new ReservationService(...)` bằng tay rồi mong annotation tự kích hoạt transaction. Nếu integration test có `@Transactional` ở chính test method, có thể che việc service đã commit sai phạm vi; hãy chủ động kiểm chứng **dữ liệu sau khi transaction thật sự kết thúc**.
+For `@Transactional`, the test must initialize a Spring context and **invoke the service through the Spring proxy**. Never instantiate `new ReservationService(...)` manually expecting the annotation to trigger a transaction. Putting `@Transactional` on the integration test method itself can mask a service committing in the wrong scope; actively verify **data after the real transaction finishes**.
 
-## 18. Những lỗi phổ biến
+## 18. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `:tenantId` trong SQL nhưng Map ghi `tenantID` | Không tìm được tham số đúng tên | Thống nhất tên, integration test các nhánh |
-| `Map.of("x", null)` | Ném lỗi từ Map factory trước khi SQL chạy | Dùng `MapSqlParameterSource` và kiểu SQL khi cần |
-| Viết `WHERE category_id = :nullValue` để tìm `NULL` | SQL `= NULL` không có ý nghĩa bằng `IS NULL` | Dùng SQL `IS NULL` hoặc điều kiện tùy chọn rõ |
-| Dùng `ORDER BY :column` | Bind thành giá trị chứ không thành identifier | Allowlist chuỗi SQL cố định |
-| Nối `:ids` thành chuỗi `"1,2,3"` | Không phải collection ba phần tử | Bind `List<Long>`/collection thực |
-| Không xử lý danh sách rỗng trong `IN (:ids)` | SQL có thể không hợp lệ | Trả kết quả rỗng hoặc chọn câu SQL khác |
-| `queryForObject()` để lấy bản ghi tùy chọn | Không có hàng gây exception | Dùng `query()` + `Optional` hoặc bắt đúng exception |
-| Dùng một `Map` mutable chung cho mọi request | Dữ liệu tenant/tham số chồng chéo | Tạo nguồn tham số theo từng invocation |
-| Quên điều kiện tenant của `UPDATE`/`DELETE` | Nguy cơ ghi dữ liệu tenant khác | Bind tenant đã qua authorization, thêm RLS/constraint khi cần |
-| Catch mọi `DataAccessException` rồi trả `null` | Lỗi DB bị che thành “không thấy dữ liệu” | Phân biệt error và empty result |
-| Dùng `@Transactional` nhưng tự gọi method cùng bean | Proxy có thể không chạy interceptor | Gọi qua Spring-managed bean/transaction mechanism đúng |
-| Repository tự `commit()` khi service dùng `@Transactional` | Phá transaction chung | Để transaction manager sở hữu commit/rollback |
-| Cho `batchUpdate()` tự đồng nghĩa all-or-nothing | Có thể commit một phần nếu không có transaction phù hợp | Bao transaction và xử lý update counts |
-| Lấy `KeyHolder.getKey()` mà không xét driver | Có thể thiếu/multiple keys | Kiểm thử generated key trên DBMS thật |
-| Đưa `SELECT *` lên mapper card | Truyền thừa cột/LOB và tăng gắn kết schema | Projection chỉ chọn cột cần dùng |
-| Dựa vào H2 để chứng minh cú pháp PostgreSQL | SQLState/dialect/behavior có thể khác | Integration test bằng PostgreSQL thật |
+| Using `:tenantId` in SQL while Map key is `tenantID` | Parameter name lookup fails | Standardize names and integration-test branches |
+| `Map.of("x", null)` | Throws before SQL runs | Use `MapSqlParameterSource` and SQL types when needed |
+| Writing `WHERE category_id = :nullValue` to match `NULL` | SQL `= NULL` is never true like `IS NULL` | Use SQL `IS NULL` or explicit optional conditions |
+| Writing `ORDER BY :column` | Binds as value rather than identifier | Allowlist fixed SQL strings |
+| Concatenating `:ids` into string `"1,2,3"` | Not a three-element collection | Bind a real `List<Long>`/collection |
+| Not handling empty lists in `IN (:ids)` | SQL may be invalid | Return empty result or pick alternate SQL |
+| Using `queryForObject()` for optional records | Missing row throws exception | Use `query()` + `Optional` or catch specific exception |
+| Sharing one mutable `Map` across all requests | Tenant/parameter data leaks across calls | Allocate parameter sources per invocation |
+| Omitting tenant predicate on `UPDATE`/`DELETE` | Risk modifying another tenant's data | Bind authorized tenant, add RLS/constraints as needed |
+| Catching any `DataAccessException` and returning `null` | DB errors masked as “not found” | Separate error handling from empty results |
+| Using `@Transactional` with self-invocation in same bean | Proxy may skip interceptor | Invoke via Spring-managed bean / proper transaction mechanism |
+| Repository calling `commit()` inside `@Transactional` service | Breaks shared transaction | Let transaction manager own commit/rollback |
+| Assuming `batchUpdate()` is automatically all-or-nothing | May commit partially without a transaction | Wrap in transaction and inspect update counts |
+| Calling `KeyHolder.getKey()` without checking driver behavior | Missing or multiple keys | Test generated keys on real DBMS |
+| Using `SELECT *` on card mappers | Transfers extra columns/LOBs and couples to schema | Project only needed columns |
+| Relying on H2 to prove PostgreSQL syntax | SQLState/dialect/behavior may differ | Run integration tests on real PostgreSQL |
 
-## 19. Bài thực hành
+## 19. Practice Exercises
 
-1. **Đổi tham số vị trí sang có tên:** viết lại một `JdbcTemplate.query()` có năm dấu `?` thành `NamedParameterJdbcTemplate.query()` với `MapSqlParameterSource`. Thay đổi thứ tự điều kiện và chứng minh kết quả không bị lệch tham số.
-2. **Tạo project:** thêm Spring JDBC starter và driver phù hợp, cấu hình `DataSource` bằng biến môi trường; inject `NamedParameterJdbcTemplate` vào repository. Giải thích vì sao nó vẫn dùng JDBC thật.
-3. **CRUD theo tenant:** tạo bảng `catalog_product` và cài `listActive()`, `findBySku()`, `rename()`. Kiểm tra tenant A không đọc được SKU của B khi ID/SKU trùng nhau.
-4. **`NULL` và kiểu SQL:** cho `category_id` rỗng, dùng `MapSqlParameterSource.addValue(..., Types.BIGINT)`; thử tìm hàng `IS NULL` và so với `= :categoryId`.
-5. **`queryForObject()`:** truy vấn `COUNT(*)`, truy vấn một ID có tồn tại và một ID không có; ghi lại exception hoặc kết quả `Optional` từ mỗi cách.
-6. **Tên lặp:** viết `WHERE sku = :term OR name = :term`; bind `term` một lần và kiểm tra hai nhánh đều dùng cùng giá trị.
-7. **Collection:** thử `id IN (:ids)` với 3 ID, một ID không tồn tại và danh sách rỗng. Tự đặt giới hạn số ID mỗi request và giải thích vì sao cần giới hạn.
-8. **Generated keys:** dùng `KeyHolder` để chèn sản phẩm; kiểm tra id được trả từ PostgreSQL, không nhầm với update count.
-9. **Batch:** dùng `batchUpdate()` sửa giá 3 sản phẩm, trong đó một ID không tồn tại; diễn giải `0`, `1`, `SUCCESS_NO_INFO`. Thử lỗi unique/CHECK và rollback theo transaction.
-10. **JavaBean binding:** dùng `BeanPropertySqlParameterSource` với `PriceChange` có getter; cố ý đổi `:newPrice` thành `:price` để xem hành vi thiếu property.
-11. **Transaction nhiều repository:** gọi `ReservationService.reserve()` trong Spring context, tạo duplicate request ID ở bước ghi reservation; xác minh stock được rollback. Lặp lại test bằng cách tự `new ReservationService(...)` để giải thích vai trò proxy.
-12. **SQL injection:** thiết kế tham số sort có allowlist `nameAsc`/`priceAsc`; chứng minh input tuỳ ý không bị nối trực tiếp vào SQL. Thử chuỗi chứa dấu nháy trong `:name` và kiểm tra bind vẫn hoạt động.
-13. **Integration test:** chạy PostgreSQL thật trong container, kiểm tra SQLState/constraint, collection expansion, khóa sinh và transaction rollback. Không dùng riêng mock để kết luận driver đã hỗ trợ.
+1. **Positional to named parameters:** rewrite a `JdbcTemplate.query()` with five `?` placeholders using `NamedParameterJdbcTemplate.query()` and `MapSqlParameterSource`. Reorder predicates and verify parameter binding remains unaffected.
+2. **Project setup:** add the Spring JDBC starter and appropriate driver, configure `DataSource` via environment variables, and inject `NamedParameterJdbcTemplate` into a repository. Explain why it still uses real JDBC.
+3. **Tenant-scoped CRUD:** create the `catalog_product` table and implement `listActive()`, `findBySku()`, and `rename()`. Verify Tenant A cannot read Tenant B's SKU when IDs or SKUs match.
+4. **`NULL` and SQL types:** pass a null `category_id` using `MapSqlParameterSource.addValue(..., Types.BIGINT)`; compare matching `IS NULL` rows versus `= :categoryId`.
+5. **`queryForObject()`:** query `COUNT(*)`, an existing ID, and a missing ID; record the exceptions or `Optional` results from each approach.
+6. **Repeated names:** write `WHERE sku = :term OR name = :term`; bind `term` once and confirm both branches use the same value.
+7. **Collections:** test `id IN (:ids)` with 3 IDs, a missing ID, and an empty list. Enforce a per-request ID cap and explain why it is needed.
+8. **Generated keys:** use `KeyHolder` to insert a product; verify the ID returned by PostgreSQL without confusing it with the update count.
+9. **Batching:** use `batchUpdate()` to update prices for 3 products where one ID is missing; interpret `0`, `1`, and `SUCCESS_NO_INFO`. Trigger unique/`CHECK` failures and verify transaction rollback.
+10. **JavaBean binding:** use `BeanPropertySqlParameterSource` with `PriceChange` getters; intentionally change `:newPrice` to `:price` to observe missing-property behavior.
+11. **Multi-repository transaction:** call `ReservationService.reserve()` inside a Spring context, cause a duplicate request ID on reservation insert, and confirm stock rolls back. Repeat by instantiating `new ReservationService(...)` manually to explain the proxy's role.
+12. **SQL injection:** build a sort parameter with an allowlist (`nameAsc`/`priceAsc`); verify arbitrary input never concatenates into SQL. Pass a string containing single quotes in `:name` and verify parameter binding still works.
+13. **Integration testing:** run real PostgreSQL in a container, test SQLState/constraints, collection expansion, generated keys, and transaction rollbacks. Never rely solely on mocks to conclude driver support.
 
-### Checklist trước khi đưa vào production
+### Pre-Production Checklist
 
-- [ ] Đã xác định đúng `DataSource`/driver và transaction manager cho `NamedParameterJdbcTemplate`.
-- [ ] Repository nhận `NamedParameterJdbcTemplate` qua DI thay vì mở connection độc lập không kiểm soát.
-- [ ] Mọi giá trị từ input được bind bằng tên; không ghép trực tiếp chuỗi SQL từ dữ liệu người dùng.
-- [ ] Tên cột/bảng/sort động đều đến từ allowlist/registry đáng tin cậy.
-- [ ] Tên `:parameter` khớp key/property, không có typo hoặc nguồn tham số chia sẻ mutable.
-- [ ] `NULL`, kiểu SQL, UUID, `BigDecimal` và xử lý kết quả rỗng được kiểm thử.
-- [ ] `IN (:ids)` có nhánh xử lý danh sách rỗng và giới hạn số lượng phần tử.
-- [ ] Query chỉ chọn cột/hàng cần dùng, có phân trang và thứ tự ổn định.
-- [ ] `queryForObject()` chỉ dùng khi hợp đồng thật sự đòi đúng một hàng.
-- [ ] `update()` và `batchUpdate()` được diễn giải đúng, không nhầm update count với generated key.
-- [ ] Các thao tác nhiều repository được bao trong transaction Spring đúng scope/proxy.
-- [ ] Không nuốt `DataAccessException`; phân biệt lỗi DB với “không có bản ghi”.
-- [ ] Tenant/authorization được kiểm tra trước query; `:tenantId` không thay thế authorization.
-- [ ] Có integration test trên DBMS/driver production-like, bao gồm lỗi, rollback và concurrent access quan trọng.
-- [ ] Log SQL/exception có giới hạn và không lộ password, dữ liệu nhạy cảm.
+- [ ] Correct `DataSource`/driver and transaction manager verified for `NamedParameterJdbcTemplate`.
+- [ ] Repositories receive `NamedParameterJdbcTemplate` via DI rather than opening uncontrolled standalone connections.
+- [ ] All input values are bound by name; no raw string concatenation of user data into SQL.
+- [ ] Dynamic column/table/sort names come strictly from trusted allowlists/registries.
+- [ ] `:parameter` names match keys/properties with no typos or shared mutable parameter sources.
+- [ ] `NULL`, SQL types, UUIDs, `BigDecimal`, and empty results are tested.
+- [ ] `IN (:ids)` handles empty lists and enforces element count limits.
+- [ ] Queries project only needed columns/rows with pagination and deterministic ordering.
+- [ ] `queryForObject()` is used only when the contract strictly requires one row.
+- [ ] `update()` and `batchUpdate()` results are interpreted properly, without confusing update counts with generated keys.
+- [ ] Multi-repository operations run inside properly scoped/proxied Spring transactions.
+- [ ] `DataAccessException` is never swallowed; DB failures remain distinct from “record not found”.
+- [ ] Tenant/authorization checks happen before querying; `:tenantId` never replaces authorization.
+- [ ] Integration tests run on production-like DBMS/drivers, covering errors, rollbacks, and key concurrent access paths.
+- [ ] SQL/exception logging is bounded and never leaks passwords or sensitive data.
 
-**Tiêu chí hoàn thành:** người học hiểu `NamedParameterJdbcTemplate` là lớp tiện ích Spring JDBC chuyển tham số có tên thành các bind vị trí cho `PreparedStatement`; biết sử dụng `Map`, `MapSqlParameterSource` và `BeanPropertySqlParameterSource`, đọc dữ liệu bằng `RowMapper`, xử lý `queryForObject()`, `IN (:ids)`, CRUD, `KeyHolder` và batch; phối hợp repository trong transaction `@Transactional` đúng cách, phân biệt `DataAccessException` với không có dữ liệu, dùng allowlist cho SQL động và kiểm chứng các hành vi bằng integration test trên database thật.
+**Completion criteria:** learners understand `NamedParameterJdbcTemplate` as a Spring JDBC utility translating named parameters into positional binds for `PreparedStatement`; can use `Map`, `MapSqlParameterSource`, and `BeanPropertySqlParameterSource`, read data with `RowMapper`, handle `queryForObject()`, `IN (:ids)`, CRUD, `KeyHolder`, and batching; coordinate repositories inside `@Transactional` properly, distinguish `DataAccessException` from absent data, apply allowlists for dynamic SQL, and verify behaviors via integration tests on a real database.

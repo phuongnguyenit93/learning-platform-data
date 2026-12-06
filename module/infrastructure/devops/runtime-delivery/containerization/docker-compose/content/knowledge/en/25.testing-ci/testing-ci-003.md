@@ -1,71 +1,71 @@
-# Dùng project name riêng cho mỗi lần chạy CI trong Docker Compose
+# Using a Unique Project Name per CI Run in Docker Compose
 
-Docker Compose rất hữu ích để dựng môi trường kiểm thử tích hợp: tạo service API, database, cache, queue, network, volume; chờ dependency đạt healthcheck; chạy test runner; rồi dọn tài nguyên sau khi kiểm thử. Tuy nhiên, nếu **hai lần chạy CI cùng dùng một Docker Engine và cùng project name**, Compose có thể xem chúng là **cùng một project**. Job sau có thể tạo lại container của job trước, dùng chung named volume, làm sai kết quả test hoặc dọn mất môi trường đang chạy của job khác.
+Docker Compose is very useful for standing up integration test environments: creating API, database, cache, queue, network, and volume resources; waiting for dependencies to pass healthchecks; running a test runner; and cleaning up resources after testing. However, if **two CI runs share a Docker Engine and use the same project name**, Compose can treat them as **the same project**. A later job can recreate the earlier job's containers, share named volumes, skew test results, or delete an environment another job is still using.
 
-Giải pháp nền tảng là **cấp một project name riêng, ổn định trong suốt vòng đời của mỗi CI job/nhóm tài nguyên**, rồi truyền **cùng tên đó** vào tất cả lệnh `config`, `up`, `run`, `ps`, `logs` và `down`. Dùng tên riêng giúp Compose đặt tên và gắn nhãn tài nguyên mà nó quản lý theo từng project. Dù vậy, tên riêng **không cô lập mọi thứ trên Docker host**: host port cố định, bind mount, volume/network khai `external` hoặc `name` cố định, image tag dùng chung và quyền điều khiển Docker daemon vẫn có thể gây xung đột.
+The foundational solution is to **assign a unique, stable project name for the entire lifecycle of each CI job/resource group**, and pass **that exact name** to every `config`, `up`, `run`, `ps`, `logs`, and `down` command. Using a unique name lets Compose name and label the resources it manages per project. Even so, a unique name **does not isolate everything on the Docker host**: fixed host ports, bind mounts, volumes/networks declared `external` or with a fixed `name`, shared image tags, and Docker daemon privileges can still collide.
 
-Bài học thuộc chương **Kiểm thử và CI** của module **DEVOPS_DOCKER_COMPOSE**. Ta sẽ phân tích cách Compose đặt tên project, quy tắc ưu tiên, thiết kế project ID an toàn cho pipeline chạy song song, sau đó thực hành hai project độc lập cùng một file `compose.yaml` với Redis và Python test runner. Cuối cùng, bài đưa mẫu GitHub Actions, GitLab CI và cleanup bảo toàn exit code của test.
+This lesson belongs to the **Testing and CI** chapter of the **DEVOPS_DOCKER_COMPOSE** module. We will examine how Compose derives project names, precedence rules, how to construct safe project IDs for parallel pipelines, and then practice running two independent projects from one `compose.yaml` with Redis and a Python test runner. Finally, the lesson provides GitHub Actions and GitLab CI examples plus cleanup that preserves the test exit code.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **project name** dùng để làm gì trong mô hình service, network và volume của Compose.
-2. Phân biệt `-p`, `COMPOSE_PROJECT_NAME`, top-level `name:` và tên suy ra từ thư mục.
-3. Tạo tên project **hợp lệ, duy nhất cho mỗi CI execution unit** từ những ID ổn định do CI cung cấp, không lấy nguyên branch name tùy ý.
-4. Giữ cùng project name xuyên suốt **startup → test → thu thập kết quả → cleanup**.
-5. Hiểu phạm vi cô lập của Compose và các trường hợp vẫn đụng nhau: host port, bind path, external resource, `container_name`, image tag.
-6. Thiết kế test runner chạy one-off bằng `docker compose run --rm`, dependency có healthcheck và named volume tách biệt.
-7. Kiểm chứng hai project cùng tồn tại nhưng có dữ liệu riêng, kể cả khi cùng khai một tên volume logic trong YAML.
-8. Dọn CI bằng `down -v --remove-orphans` **chỉ với project disposable đã xác minh**, không xóa dữ liệu môi trường khác.
-9. Bảo toàn mã thoát test khi cleanup có lỗi, tránh pipeline báo PASS giả.
-10. Xử lý tình huống retry, parallel matrix, runner dùng chung và tài nguyên bỏ sót sau khi job bị hủy.
+1. Explain what **project name** does in Compose's service, network, and volume model.
+2. Distinguish `-p`, `COMPOSE_PROJECT_NAME`, top-level `name:`, and names inferred from directory names.
+3. Generate **valid, unique project names per CI execution unit** from stable CI-provided IDs rather than raw arbitrary branch names.
+4. Keep the same project name consistent across **startup → test → result collection → cleanup**.
+5. Understand Compose's isolation scope and the cases that still collide: host ports, bind paths, external resources, `container_name`, and image tags.
+6. Design a one-off test runner using `docker compose run --rm`, healthcheck-gated dependencies, and isolated named volumes.
+7. Verify two coexisting projects have separate data even when declaring the same logical volume name in YAML.
+8. Clean up CI with `down -v --remove-orphans` **only on verified disposable projects**, without deleting other environments' data.
+9. Preserve test exit codes when cleanup fails, preventing false-PASS pipelines.
+10. Handle retries, parallel matrix runs, shared runners, and leftover resources after job cancellation.
 
-**Điều kiện:** Docker Engine/Docker Desktop, Docker Compose plugin v2 và quyền truy cập daemon. Lab dùng image `redis:7-alpine` và `python:3.12-alpine`; không cần Dockerfile hay cài thư viện Python ngoài. Mọi key/dữ liệu đều là **giả**, chỉ phục vụ học tập. Không áp dụng cách xóa volume của lab cho dữ liệu quan trọng.
+**Prerequisites:** Docker Engine/Docker Desktop, Docker Compose plugin v2, and daemon access. The lab uses `redis:7-alpine` and `python:3.12-alpine`; no Dockerfile or external Python libraries are needed. All keys/data are **dummy** data solely for learning. Do not apply the lab's volume deletion commands to important data.
 
-## 2. Project name là đơn vị định danh của một ứng dụng Compose
+## 2. Project Name Is the Identifying Unit of a Compose Application
 
-Compose có khái niệm **project**: tập các service, container, network, volume và tài nguyên do cùng một mô hình Compose quản lý. Khi dùng hai project name khác nhau, Compose thường đặt tên các tài nguyên **do nó tạo và quản lý** dựa vào tên project tương ứng.
+Compose has the concept of a **project**: the set of services, containers, networks, volumes, and resources managed by one Compose model. When two different project names are used, Compose generally names the resources **it creates and manages** based on the corresponding project name.
 
-Ví dụ cùng một file:
+For example, with the same file:
 
 ```bash
 docker compose -p ci-alpha up -d
 docker compose -p ci-beta up -d
 ```
 
-Lúc này về mặt logic có **hai project độc lập**:
+Logically, there are now **two independent projects**:
 
 ```mermaid
 flowchart TD
-    Y["Cùng một compose.yaml"] --> A["Project ci-alpha"]
+    Y["Same compose.yaml"] --> A["Project ci-alpha"]
     Y --> B["Project ci-beta"]
     A --> AN["Network ci-alpha_default"]
     A --> AV["Volume ci-alpha_test-data"]
-    A --> AC["Container cache của alpha"]
+    A --> AC["Alpha's cache container"]
     B --> BN["Network ci-beta_default"]
     B --> BV["Volume ci-beta_test-data"]
-    B --> BC["Container cache của beta"]
+    B --> BC["Beta's cache container"]
 ```
 
-Dấu gạch nối hoặc dấu gạch dưới trong **tên container được tạo tự động** có thể khác theo phiên bản/cài đặt Compose. Đừng viết test phụ thuộc cứng vào tên container sinh tự động. Tìm bằng `docker compose -p NAME ps -q SERVICE` hoặc label Compose thay vì đoán tên.
+Hyphens or underscores in **auto-generated container names** can vary by Compose version/settings. Do not write tests that hardcode generated container names. Look them up using `docker compose -p NAME ps -q SERVICE` or Compose labels instead of guessing names.
 
-### 2.1. Những tài nguyên thường được cô lập theo project
+### 2.1. Resources Normally Isolated per Project
 
-| Tài nguyên | Khi dùng project name khác nhau | Chú ý |
+| Resource | With different project names | Notes |
 | --- | --- | --- |
-| **Container của service** | Hai tập container khác nhau | Trừ khi ép `container_name` cố định gây trùng |
-| **Default network** | Mỗi project có network riêng | Container chỉ tự phân giải service trên network nó tham gia |
-| **Named volume do Compose tạo** | Thường có tên theo project + tên volume logic | Không đúng nếu cố ý đặt `name:` cố định hoặc dùng `external: true` |
-| **Service DNS** | Tên `cache`/`db` phân giải trong network tương ứng | Không phải DNS toàn host |
-| **Project labels** | Có nhãn `com.docker.compose.project` để tra cứu | Dùng khi kiểm tra ownership/dọn rác có kiểm soát |
-| **Lifecycle với `down`** | Lệnh quản trị project được chọn | Tên sai có thể dọn nhầm hoặc bỏ sót project |
+| **Service containers** | Two separate sets of containers | Unless a fixed `container_name` forces a collision |
+| **Default network** | Each project gets its own network | Containers only auto-resolve services on networks they join |
+| **Compose-managed named volumes** | Usually named with project + logical volume name | Not true if a fixed `name:` or `external: true` is declared |
+| **Service DNS** | Names like `cache`/`db` resolve inside their respective network | Not host-wide DNS |
+| **Project labels** | Tagged with `com.docker.compose.project` for lookup | Used when verifying ownership or performing controlled cleanup |
+| **Lifecycle with `down`** | Targets only the selected project | A wrong name can delete the wrong project or miss cleanup |
 
-**Cô lập theo project là cách Compose tổ chức tài nguyên, không phải cơ chế bảo mật tương đương một Docker daemon riêng.** Ai có quyền điều khiển Docker daemon phù hợp có thể có khả năng xem hoặc thao tác container/volume của các project khác.
+**Project isolation is how Compose organizes resources, not a security boundary equivalent to a separate Docker daemon.** Anyone with appropriate Docker daemon control permissions can inspect or manipulate containers/volumes across projects.
 
-### 2.2. Vì sao project name giống nhau gây lỗi trong CI?
+### 2.2. Why Identical Project Names Cause CI Failures
 
-Giả sử hai job đồng thời chạy cùng thư mục mô hình Compose:
+Suppose two concurrent jobs run from the same Compose model directory:
 
 ```text
 Job A: docker compose -p ci-shared up -d
@@ -74,21 +74,21 @@ Job A: docker compose -p ci-shared run --rm check
 Job B: docker compose -p ci-shared down -v
 ```
 
-Hai job dùng chung **cùng project** `ci-shared`. Khi job B gọi `down -v`, nó có thể xóa container, network và named volume mà job A vẫn cần. Nếu cả hai test cùng viết một database/Redis, kết quả có thể phụ thuộc thứ tự chạy.
+Both jobs share the **same project** `ci-shared`. When job B runs `down -v`, it can delete the containers, networks, and named volumes job A still needs. If both tests write to the same database/Redis, results become order-dependent.
 
-**Đây là lỗi về định danh và phạm vi sở hữu tài nguyên**, không nhất thiết là lỗi cú pháp YAML hay lỗi healthcheck. Sửa bằng cách chọn project name riêng cho **mỗi đơn vị kiểm thử độc lập**, không phải chỉ thêm `sleep 10` để giảm khả năng đụng nhau.
+**This is an identity and resource-ownership bug**, not necessarily a YAML syntax or healthcheck failure. Fix it by assigning a unique project name to **each independent test unit**, not by adding `sleep 10` to reduce collision odds.
 
-## 3. Compose lấy project name từ đâu?
+## 3. Where Does Compose Get the Project Name?
 
-Docker Compose có nhiều nguồn đặt tên. Thứ tự ưu tiên thông dụng, từ **cao xuống thấp**:
+Docker Compose supports multiple naming sources. Common precedence, from **highest to lowest**:
 
-1. Cờ CLI **`-p PROJECT`** hoặc `--project-name PROJECT`.
-2. Biến môi trường **`COMPOSE_PROJECT_NAME`**.
-3. Thuộc tính **`name:`** ở top-level của Compose model (khi ghép nhiều file, tên được xác định theo quy tắc ưu tiên của file).
-4. Tên thư mục project chứa Compose file đầu tiên được chỉ định hoặc project directory tương ứng.
-5. Tên thư mục làm việc hiện tại trong trường hợp phù hợp khi không xác định file cấu hình tường minh.
+1. CLI flag **`-p PROJECT`** or `--project-name PROJECT`.
+2. Environment variable **`COMPOSE_PROJECT_NAME`**.
+3. Top-level **`name:`** attribute in the Compose model (when merging multiple files, precedence rules govern the resolved name).
+4. The directory name containing the first specified Compose file or the corresponding project directory.
+5. The current working directory name where applicable when no config file is explicitly given.
 
-Ví dụ:
+Example:
 
 ```yaml
 name: local-default
@@ -98,48 +98,48 @@ services:
     image: redis:7-alpine
 ```
 
-Nếu chạy:
+If you run:
 
 ```bash
 docker compose -p ci-123 up -d
 ```
 
-thì **`-p ci-123` thắng `name: local-default`**. Điều này cho phép giữ một top-level name dễ dùng khi phát triển, nhưng CI vẫn chọn project name không va chạm.
+then **`-p ci-123` overrides `name: local-default`**. This lets you keep a convenient top-level name for local development while CI enforces collision-free project names.
 
-### 3.1. So sánh các cách truyền tên
+### 3.1. Comparing Naming Methods
 
-| Cách đặt | Lệnh/ví dụ | Dùng khi nào |
+| Method | Command/example | When to use |
 | --- | --- | --- |
-| `-p` | `docker compose -p ci-123 up -d` | Tường minh nhất trong script/runbook |
-| `COMPOSE_PROJECT_NAME` | `COMPOSE_PROJECT_NAME=ci-123 docker compose up -d` | CI truyền tên qua env cho nhiều lệnh |
-| Top-level `name:` | `name: local-default` | Mặc định tiện cho phát triển một người |
-| Tên thư mục | Không khai tên nào | Dễ bắt đầu, **không đủ tin cậy cho CI song song** |
+| `-p` | `docker compose -p ci-123 up -d` | Most explicit in scripts/runbooks |
+| `COMPOSE_PROJECT_NAME` | `COMPOSE_PROJECT_NAME=ci-123 docker compose up -d` | CI passes the name via env across multiple commands |
+| Top-level `name:` | `name: local-default` | Convenient default for single-developer local work |
+| Directory name | No name specified | Easy to start, **not reliable enough for parallel CI** |
 
-**Đừng kết hợp tùy tiện** `-p ci-a` cho `up` với `COMPOSE_PROJECT_NAME=ci-b` cho `down`. Lệnh có `-p` sẽ dùng tên từ cờ đó; nếu lệnh cleanup thiếu cờ và dùng một nguồn tên khác, tài nguyên `ci-a` có thể còn nguyên, hoặc bạn vô tình dọn `ci-b`.
+**Never mix inconsistently** `-p ci-a` for `up` and `COMPOSE_PROJECT_NAME=ci-b` for `down`. The command with `-p` uses the flag's name; if cleanup omits the flag and falls back to another source, `ci-a` resources leak or you accidentally tear down `ci-b`.
 
-### 3.2. Quy tắc tên hợp lệ
+### 3.2. Valid Naming Rules
 
-Project name Compose cần:
+A Compose project name must:
 
-- Bắt đầu bằng **chữ thường a–z hoặc chữ số 0–9**.
-- Chỉ chứa **chữ thường a–z, chữ số 0–9, dấu gạch ngang `-` và dấu gạch dưới `_`**.
+- Start with a **lowercase letter a–z or digit 0–9**.
+- Contain only **lowercase letters a–z, digits 0–9, hyphens `-`, and underscores `_`**.
 
-**Ví dụ hợp lệ:** `ci-42-103`, `test_9821`, `compose-ci-a7`.
+**Valid examples:** `ci-42-103`, `test_9821`, `compose-ci-a7`.
 
-**Ví dụ không nên dùng trực tiếp:** `Feature/Login` (chữ hoa và `/`), `fix bug` (dấu cách), `#123` (ký tự đầu không hợp lệ), `release.v2` (dấu chấm). Raw branch name, PR title và tên repository không được đảm bảo thỏa quy tắc.
+**Examples not to use directly:** `Feature/Login` (uppercase and `/`), `fix bug` (space), `#123` (invalid starting character), `release.v2` (dot). Raw branch names, PR titles, and repository names are not guaranteed to satisfy these rules.
 
-Ưu tiên tạo tên từ **ID số đáng tin cậy của CI**, kèm prefix an toàn như `ci-`. Nếu phải dùng ref/branch/shard tùy ý, cần chuẩn hóa thành lowercase và thay ký tự không hợp lệ, tránh tên rỗng hoặc trùng sau khi chuẩn hóa. Cũng nên giới hạn độ dài thực tế để tránh tên tài nguyên quá dài ở những công cụ liên quan.
+Prefer building names from **reliable numeric CI IDs** with a safe prefix like `ci-`. If an arbitrary ref/branch/shard must be used, normalize to lowercase and replace invalid characters, guarding against empty strings or collisions after normalization. Also bound practical length so downstream resource names do not exceed tool limits.
 
-## 4. Dùng ID nào để mỗi lần chạy CI có tên riêng?
+## 4. Which IDs Give Each CI Run a Unique Name?
 
-“Tên riêng cho mỗi lần chạy” cần được hiểu theo **đơn vị cần cô lập**:
+"Unique name per run" should match the **unit requiring isolation**:
 
-- Một pipeline/job chạy độc lập cần một project riêng.
-- Hai matrix shard chạy song song trên **cùng Docker Engine** cần hai project khác nhau.
-- Một retry có thể cần môi trường mới để không dùng lại dữ liệu từ lần thất bại.
-- Nhiều bước trong **cùng một job** phải dùng **cùng tên project** để tìm được service đã khởi động.
+- An independent pipeline/job needs its own project.
+- Two matrix shards running concurrently on the **same Docker Engine** need two different projects.
+- A retry may need a fresh environment so it does not reuse failed-run data.
+- Multiple steps within **one job** must use the **same project name** to reach the services they started.
 
-### 4.1. Công thức khuyến nghị
+### 4.1. Recommended Formula
 
 ```text
 project_name = "ci-" + repository_or_project_id
@@ -148,16 +148,16 @@ project_name = "ci-" + repository_or_project_id
                     + "-" + shard_id_if_parallel
 ```
 
-Không nhất thiết dùng đủ mọi phần nếu nền tảng đã cung cấp **job ID toàn cục đủ duy nhất** trong phạm vi Docker host; quan trọng là bảo đảm **khác nhau giữa mọi job có thể đồng thời chạy trên cùng daemon**.
+You do not need every component if the platform already supplies a **globally unique job ID** across the Docker host; what matters is guaranteeing **uniqueness across every job that could run concurrently on the same daemon**.
 
-| Thành phần ID | Tác dụng | Sai lầm cần tránh |
+| ID component | Purpose | Mistake to avoid |
 | --- | --- | --- |
-| Repository/project ID | Phân biệt nhiều repository dùng chung runner | Chỉ dùng tên repository thô có ký tự không hợp lệ |
-| Pipeline/run ID | Phân biệt các đợt chạy | Dùng branch name cố định thay vì run ID |
-| Attempt/job ID | Phân biệt retry hoặc job khác nhau | Retry dùng lại tên cũ trong khi volume/container còn tồn tại |
-| Matrix/shard ID | Phân biệt những nhánh kiểm thử song song | Dùng một tên cho toàn bộ matrix chạy trên cùng Engine |
+| Repository/project ID | Separates multiple repositories sharing a runner | Using a raw repository name with invalid characters |
+| Pipeline/run ID | Separates different runs | Using a static branch name instead of a run ID |
+| Attempt/job ID | Separates retries or distinct jobs | Retries reusing the old name while old volumes/containers remain |
+| Matrix/shard ID | Separates parallel test branches | Sharing one name across the whole matrix on the same Engine |
 
-Ví dụ:
+Examples:
 
 ```text
 ci-24-902101-1-alpha
@@ -165,11 +165,11 @@ ci-24-902101-1-beta
 ci-24-902101-2-alpha
 ```
 
-Các chuỗi trên đều hợp lệ. Hai shard khác nhau hay một attempt khác nhau sẽ không trỏ vào cùng project Compose, nếu các lệnh đều dùng đúng tên.
+All three strings are valid. Different shards or attempts will not point to the same Compose project, provided every command uses the exact name.
 
-### 4.2. Tên phải ổn định trong phạm vi một job
+### 4.2. The Name Must Stay Stable Within One Job
 
-**Sai:**
+**Wrong:**
 
 ```bash
 docker compose -p ci-job-101 up -d
@@ -177,9 +177,9 @@ docker compose -p ci-job-102 run --rm check
 docker compose -p ci-job-103 down -v
 ```
 
-Đây là **ba project khác nhau**, không phải ba bước của một project. Test có thể không thấy cache/database đã khởi động, còn cleanup không xóa đúng tài nguyên.
+These are **three different projects**, not three steps of one project. The test will not find the started cache/database, and cleanup will not remove the right resources.
 
-**Đúng:**
+**Right:**
 
 ```bash
 PROJECT=ci-job-101
@@ -190,28 +190,28 @@ docker compose -p "$PROJECT" run --rm check
 docker compose -p "$PROJECT" down -v
 ```
 
-Các lệnh dùng **một giá trị `PROJECT`**. `down -v` chỉ phù hợp khi đây là **project CI disposable** và named volumes của nó thực sự được phép xóa. Với stack dev/production cần giữ dữ liệu, dùng `down` không `-v`.
+Every command uses **one `PROJECT` value**. `down -v` is appropriate only because this is a **disposable CI project** whose named volumes are meant to be deleted. For dev/production stacks holding data to preserve, use `down` without `-v`.
 
-## 5. Phạm vi cô lập: những gì project name KHÔNG giải quyết
+## 5. Isolation Scope: What Project Names Do NOT Solve
 
-Project name riêng là cần thiết, nhưng **không đủ** để bảo đảm hai CI job không gây ảnh hưởng lẫn nhau trên cùng Docker Engine.
+A unique project name is necessary, but **not sufficient** to guarantee two CI jobs cannot interfere on the same Docker Engine.
 
-| Trường hợp | Vì sao vẫn xung đột? | Cách xử lý |
+| Case | Why does it still collide? | How to handle |
 | --- | --- | --- |
-| `ports: ["8080:80"]` trong cả hai job | Host port 8080 là tài nguyên **chung của daemon/host** | Không publish nếu chỉ test nội bộ; hoặc dùng port động/riêng mỗi job |
-| `container_name: my-api` | Tên container cố định là duy nhất trên daemon | **Không khai `container_name`** khi cần project song song |
-| `volumes.dbdata.name: shared-db-data` | Tên volume được ép cố định, bỏ namespace mặc định theo project | Để Compose tự đặt tên hoặc dùng nguồn dữ liệu riêng có chủ đích |
-| `volumes.dbdata.external: true` | Nhiều project tham chiếu **cùng external volume** | Tránh dùng chung cho integration tests độc lập |
-| `networks.backbone.external: true` | Hai project cùng nối network ngoài | Tự kiểm soát quyền/truy cập và DNS name collisions |
-| Bind mount `/shared/data:/data` | Hai project đều ghi **cùng host path** | Cấp workspace/path riêng mỗi job hoặc dùng named volume do project quản lý |
-| `image: app:test` với hai job build khác code | Tag image thuộc **cùng image store** của daemon | Tag theo job/digest hoặc không chia sẻ mutable tag |
-| `network_mode: host` | Bỏ network namespace riêng cho service liên quan | Không dùng cho lab CI song song nếu không thật sự cần |
-| Docker daemon/socket được chia sẻ | Quyền quản trị daemon không phân tách theo project | Runner/daemon riêng hoặc mô hình quyền/tin cậy phù hợp |
-| CPU/RAM/đĩa của host | Tài nguyên vật lý vẫn dùng chung | Giới hạn concurrency, resource limits, cleanup và giám sát |
+| `ports: ["8080:80"]` in both jobs | Host port 8080 is a **shared daemon/host resource** | Do not publish if testing internally; or allocate dynamic/per-job ports |
+| `container_name: my-api` | Fixed container names are daemon-unique | **Omit `container_name`** when parallel projects are needed |
+| `volumes.dbdata.name: shared-db-data` | Fixed volume name bypasses project namespacing | Let Compose name it or use an intentionally dedicated data source |
+| `volumes.dbdata.external: true` | Multiple projects reference the **same external volume** | Avoid sharing across independent integration tests |
+| `networks.backbone.external: true` | Two projects join the same external network | Control access/permissions and DNS name collisions explicitly |
+| Bind mount `/shared/data:/data` | Both projects write to the **same host path** | Give each job its own workspace/path or use project-managed named volumes |
+| `image: app:test` built from different code | Image tag lives in the daemon's **shared image store** | Tag per job/digest or avoid sharing mutable tags |
+| `network_mode: host` | Drops container network namespace isolation | Avoid in parallel CI labs unless truly required |
+| Shared Docker daemon/socket | Daemon admin privileges are not scoped per project | Use isolated runners/daemons or an appropriate trust/privilege model |
+| Host CPU/RAM/disk | Physical resources remain shared | Enforce concurrency limits, resource limits, cleanup, and monitoring |
 
-### 5.1. Host port là lỗi đầu tiên dễ gặp
+### 5.1. Host Ports Are the First Common Collision
 
-**Mẫu có nguy cơ xung đột:**
+**Pattern prone to conflict:**
 
 ```yaml
 services:
@@ -221,27 +221,27 @@ services:
       - "8080:80"
 ```
 
-Hai project khác tên vẫn không thể cùng bind **host IP + host port + protocol** trên cùng máy. Thay project name không làm `8080` trở thành “cổng riêng của project”.
+Two differently named projects still cannot bind the same **host IP + host port + protocol** on one machine. Changing the project name does not make `8080` a "project-private port."
 
-**Lựa chọn tốt cho CI integration test:**
+**Better option for CI integration tests:**
 
 ```yaml
 services:
   api:
     image: nginx:stable-alpine
-    # Không publish ports nếu test runner nằm cùng Docker network.
+    # Do not publish ports when the test runner shares the Docker network.
 
   check:
     image: alpine:3.20
-    # Gọi http://api:80 qua service name và container port.
+    # Call http://api:80 via service name and container port.
 ```
 
-Khi test chạy bên trong Compose network, **không cần publish cổng API ra host**. Nếu CI thực sự cần truy cập từ host, cân nhắc cổng publish động rồi tra cứu bằng `docker compose port`, hoặc dành dải cổng riêng có quản lý xung đột.
+When tests run inside the Compose network, **there is no need to publish the API port to the host**. If CI genuinely requires host access, consider dynamic port publishing queried via `docker compose port`, or allocate dedicated managed port ranges.
 
-### 5.2. Ép name hoặc external có thể cố tình chia sẻ dữ liệu
+### 5.2. Fixed Names or `external` Can Intentionally Share Data
 
 ```yaml
-# Chỉ minh họa rủi ro, không dùng làm default cho CI song song.
+# Illustrates risk only; do not use as default for parallel CI.
 services:
   db:
     image: postgres:16-alpine
@@ -253,30 +253,30 @@ volumes:
     name: shared-data
 ```
 
-Tên `shared-data` là một tên được đặt tường minh, không nhất thiết có prefix project như `ci-a_data`. Hai lần chạy dùng cùng file có thể tham chiếu **một nguồn dữ liệu**, làm mất tính độc lập của test.
+`shared-data` is an explicit fixed name without a project prefix like `ci-a_data`. Two runs using the same file can point to **one shared data source**, breaking test independence.
 
-Khai `external: true` còn thể hiện tài nguyên có vòng đời **bên ngoài project**; `down -v` không tự xóa external volume. Ngược lại, volume **không external nhưng ép cùng `name`** có thể xuất hiện lỗi nhãn ownership/cảnh báo hoặc vẫn tạo nguy cơ dùng chung. Đừng coi đây là thiết kế isolation.
+Declaring `external: true` also indicates a resource whose lifecycle lives **outside the project**; `down -v` does not delete external volumes. Conversely, a **non-external volume forced to the same `name`** can trigger ownership label errors/warnings or still create shared-data risks. Never treat this as isolation design.
 
-### 5.3. Project name không phải security boundary
+### 5.3. Project Name Is Not a Security Boundary
 
-Không chạy pull request **không đáng tin** với quyền truy cập Docker socket của runner chứa dữ liệu/credential quan trọng chỉ vì đã đặt `-p` riêng. Người kiểm soát lệnh Docker trên daemon được chia sẻ có thể có quyền rất cao, không bị hạn chế bởi nhãn project.
+Never run **untrusted** pull requests with access to a runner's Docker socket holding sensitive data/credentials merely because `-p` is unique. Anyone controlling Docker commands against a shared daemon can wield broad host privileges unrestricted by project labels.
 
-Cần phân tách bằng **runner/daemon/VM được quản lý phù hợp**, hạn chế credentials, tránh mount Docker socket vào container, không sử dụng secrets production trong test và dọn host theo chính sách.
+Separate workloads with **properly managed runners/daemons/VMs**, restrict credentials, avoid mounting the Docker socket into containers, never expose production secrets to tests, and clean hosts according to policy.
 
-## 6. Lab: hai project Redis có named volume và network riêng
+## 6. Lab: Two Redis Projects with Separate Named Volumes and Networks
 
-Thực hành sau chỉ dùng **một file `compose.yaml`**, không Dockerfile, không cần cổng host. Ta chạy **cùng một Compose model** hai lần với project name `ci-a` và `ci-b`. Mỗi project có Redis riêng, named volume riêng và test runner Python riêng.
+This hands-on lab uses only **one `compose.yaml` file**, no Dockerfile, and no host ports. We run **the exact same Compose model** twice under project names `ci-a` and `ci-b`. Each project gets its own Redis instance, named volume, and Python test runner.
 
-Test runner ghi một **marker** vào key `ci:owner` ở Redis. Nếu key đã thuộc marker khác, nó báo lỗi để giúp phát hiện trường hợp dùng chung trạng thái không mong muốn. Cơ chế này chỉ là **bằng chứng học tập**; không phải biện pháp bảo mật hoặc chứng minh tuyệt đối về isolation.
+The test runner writes a **marker** to Redis key `ci:owner`. If the key already belongs to a different marker, it fails to expose unintended state sharing. This mechanism is strictly a **learning check**; it is not a security control or absolute proof of isolation.
 
-### 6.1. Cấu trúc
+### 6.1. Structure
 
 ```text
 ci-project-lab/
 └── compose.yaml
 ```
 
-Tạo một thư mục `ci-project-lab` riêng, rồi lưu tệp `compose.yaml`:
+Create a separate `ci-project-lab` directory and save `compose.yaml`:
 
 ```yaml
 name: ci-project-lab
@@ -344,7 +344,7 @@ services:
             reader = sock.makefile("rb")
             assert redis_command(sock, reader, "PING") == "PONG"
 
-            # SET NX nhận owner lần đầu theo cách atomic.
+            # SET NX atomically claims initial ownership.
             result = redis_command(
                 sock, reader, "SET", "ci:owner", marker, "NX"
             )
@@ -367,21 +367,21 @@ volumes:
   test-data:
 ```
 
-### 6.2. Vì sao ví dụ này có thể chạy?
+### 6.2. Why Does This Example Work?
 
-- `redis:7-alpine` chứa Redis server và `redis-cli` để healthcheck.
-- `python:3.12-alpine` có Python standard library, đủ để kết nối Redis bằng socket và gửi lệnh theo Redis serialization protocol (RESP). Không cần `pip install`.
-- Redis có named volume `test-data:/data` và bật append-only để trạng thái thử nghiệm có thể tồn tại qua recreate/down-up trong cùng project.
-- Không khai `ports:`, nên test runner gọi `cache:6379` qua **default network của project**.
-- `check` nằm trong profile `test`, phù hợp làm one-off test. `docker compose run --rm check` vẫn có thể nhắm đích trực tiếp tới service đó.
-- `depends_on: condition: service_healthy` chờ Redis qua `redis-cli ping` trong giai đoạn startup.
-- Top-level `name: ci-project-lab` chỉ là **giá trị mặc định**; mọi lệnh có `-p ci-a` hoặc `-p ci-b` đều **ghi đè** tên đó.
+- `redis:7-alpine` includes Redis server and `redis-cli` for the healthcheck.
+- `python:3.12-alpine` provides the Python standard library, sufficient to connect to Redis over a socket and speak the Redis Serialization Protocol (RESP). No `pip install` needed.
+- Redis has named volume `test-data:/data` with append-only enabled so test state persists across recreate/down-up within the same project.
+- No `ports:` are declared, so the test runner calls `cache:6379` over the **project's default network**.
+- `check` belongs to profile `test`, making it suitable as a one-off test. `docker compose run --rm check` can still target that service directly.
+- `depends_on: condition: service_healthy` waits for Redis via `redis-cli ping` during startup.
+- Top-level `name: ci-project-lab` is merely a **default**; any command with `-p ci-a` or `-p ci-b` **overrides** that name.
 
-**Bảo mật:** Redis trong lab không bật authentication. Nó không publish host port và chỉ được dùng cho môi trường thử nghiệm biệt lập. Đây **không phải** cách triển khai Redis production trên runner xử lý mã không đáng tin.
+**Security:** Redis in this lab has authentication disabled. It publishes no host ports and is strictly for an isolated test environment. This is **not** how to deploy production Redis on runners processing untrusted code.
 
-### 6.3. Preflight cho hai project
+### 6.3. Preflight for Both Projects
 
-Trong thư mục `ci-project-lab`:
+From `ci-project-lab`:
 
 ```bash
 docker compose version
@@ -389,9 +389,9 @@ docker compose -p ci-a config --quiet
 docker compose -p ci-b config --quiet
 ```
 
-Cả hai lệnh `config --quiet` nên thành công. Tuy dùng **một** file YAML, tên project được cố định riêng theo từng lệnh. Nếu đang dùng Docker Engine chung với người khác, có thể đổi `ci-a` và `ci-b` thành tên mang prefix cá nhân/CI job để tránh đụng project có sẵn.
+Both `config --quiet` commands should succeed. Although using **one** YAML file, each command pins its own project name. If sharing a Docker Engine with others, rename `ci-a` and `ci-b` with a personal/CI job prefix to avoid colliding with existing projects.
 
-### 6.4. Khởi động project A
+### 6.4. Starting Project A
 
 ```bash
 docker compose -p ci-a up -d --wait cache
@@ -399,22 +399,22 @@ docker compose -p ci-a ps
 docker compose -p ci-a run --rm -e RUN_MARKER=A check
 ```
 
-Kết quả mong đợi từ test runner:
+Expected output from the test runner:
 
 ```text
 PASS: isolated run marker = A
 ```
 
-Giải thích:
+Explanation:
 
-- `up -d --wait cache` khởi động **chỉ Redis** của project `ci-a` và chờ healthcheck.
-- `run --rm -e RUN_MARKER=A check` tạo container one-off với marker A, chạy probe và **trả exit code test**; `--rm` xóa container one-off sau khi xong.
-- `-e RUN_MARKER=A` ghi đè biến của riêng container test, không đổi project name hoặc nguồn dữ liệu của project khác.
-- Không cần tạo file `.env`, vì marker được truyền trực tiếp cho container thử nghiệm.
+- `up -d --wait cache` starts **only Redis** in project `ci-a` and waits for its healthcheck.
+- `run --rm -e RUN_MARKER=A check` creates a one-off container with marker A, executes the probe, and **returns the test exit code**; `--rm` removes the one-off container afterward.
+- `-e RUN_MARKER=A` overrides the variable for that test container only, without altering the project name or other projects' data sources.
+- No `.env` file is needed because the marker is passed directly to the test container.
 
-### 6.5. Khởi động project B với cùng YAML
+### 6.5. Starting Project B with the Same YAML
 
-Không thay đổi file:
+Without changing the file:
 
 ```bash
 docker compose -p ci-b up -d --wait cache
@@ -422,37 +422,37 @@ docker compose -p ci-b ps
 docker compose -p ci-b run --rm -e RUN_MARKER=B check
 ```
 
-Kết quả:
+Output:
 
 ```text
 PASS: isolated run marker = B
 ```
 
-Vì hai project được Compose tạo với tên khác nhau, container `check` của `ci-b` gọi hostname `cache` **trong network của ci-b**, không phải Redis của ci-a. Cùng một DNS service name `cache` vẫn dùng được ở cả hai project mà không yêu cầu hard-code IP.
+Because Compose created the two projects under different names, `ci-b`'s `check` container resolves hostname `cache` **inside `ci-b`'s network**, not `ci-a`'s Redis. The exact same service DNS name `cache` works in both projects without hardcoding IPs.
 
-### 6.6. Đọc lại project A để kiểm chứng dữ liệu không bị B ghi đè
+### 6.6. Re-reading Project A to Confirm B Did Not Overwrite Its Data
 
 ```bash
 docker compose -p ci-a run --rm -e RUN_MARKER=A check
 docker compose -p ci-b run --rm -e RUN_MARKER=B check
 ```
 
-Cả hai tiếp tục PASS khi mỗi project còn giữ marker của nó. Nếu cố tình gọi `ci-a` với `RUN_MARKER=B`, bài kiểm tra sẽ phát hiện key có owner khác:
+Both continue to PASS while each project retains its own marker. If you intentionally invoke `ci-a` with `RUN_MARKER=B`, the check detects the key is owned by another run:
 
 ```bash
-# PHÉP THỬ ÂM TÍNH CÓ CHỦ ĐÍCH — dự kiến exit code khác 0.
+# INTENTIONAL NEGATIVE TEST — expects non-zero exit code.
 docker compose -p ci-a run --rm -e RUN_MARKER=B check
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 FAIL: project state belongs to another run
 ```
 
-**Diễn giải cẩn thận:** đây là bằng chứng một test đang dùng **nhầm project ci-a**, không phải bằng chứng rằng Docker Compose bị lỗi isolation. Khi CI tạo project name riêng đúng cách, mỗi test sẽ nhận volume/network của riêng nó.
+**Interpret carefully:** this proves a test targeted the **wrong project (`ci-a`)**, not that Docker Compose failed to isolate them. When CI assigns a unique project name properly, each test gets its own volume and network.
 
-### 6.7. Xem tài nguyên thực sự thuộc mỗi project
+### 6.7. Inspecting Which Resources Belong to Each Project
 
 ```bash
 docker compose -p ci-a ps -a
@@ -464,53 +464,53 @@ docker network ls --filter label=com.docker.compose.project=ci-a
 docker network ls --filter label=com.docker.compose.project=ci-b
 ```
 
-Các label Compose giúp bạn **quan sát** tài nguyên theo project mà không đoán tên container sinh tự động. Tên volume thường mang dạng `ci-a_test-data` và `ci-b_test-data`; tùy chọn cấu hình nâng cao có thể làm thay đổi quy tắc tên, nhưng lab không dùng các tùy chọn đó.
+Compose labels let you **inspect** resources per project without guessing auto-generated container names. Volume names typically take the form `ci-a_test-data` and `ci-b_test-data`; advanced configuration options can alter naming conventions, though the lab does not use them.
 
-Đừng viết script dọn bằng lệnh xóa mọi volume “có chữ ci” trong tên. Hãy dùng `docker compose -p PROJECT down` với **đúng project ID**.
+Never write a cleanup script that deletes every volume "containing `ci` in its name." Always run `docker compose -p PROJECT down` with the **exact project ID**.
 
-### 6.8. Dọn từng project riêng
+### 6.8. Cleaning Up Each Project Separately
 
-Sau khi đã hoàn tất thử nghiệm và **không cần giữ dữ liệu giả của lab**:
+Once testing is complete and **you have no reason to keep the lab's dummy data**:
 
 ```bash
 docker compose -p ci-a down -v --remove-orphans
 docker compose -p ci-b down -v --remove-orphans
 ```
 
-Lệnh đầu tiên chỉ hướng đến tài nguyên thuộc project `ci-a`; lệnh thứ hai hướng đến `ci-b`, theo phạm vi mô hình Compose. Vì volume `test-data` là named volume **do Compose quản lý, không external**, `-v` sẽ xóa dữ liệu Redis thử nghiệm của từng project.
+The first command targets only resources belonging to project `ci-a`; the second targets `ci-b`, scoped by the Compose model. Because `test-data` is a **Compose-managed, non-external** named volume, `-v` deletes each project's test Redis data.
 
-**Không dùng hai lệnh này trên project dev/production có volume cần giữ.** Khi muốn giữ dữ liệu, dùng `docker compose -p PROJECT down` **không có `-v`**.
+**Do not run these two commands on dev/production projects with volumes to keep.** When preserving data, run `docker compose -p PROJECT down` **without `-v`**.
 
-## 7. Vòng đời CI chuẩn: tạo → kiểm tra → test → thu thập → dọn
+## 7. Standard CI Lifecycle: Create → Validate → Test → Collect → Clean Up
 
-Dùng một biến project name duy nhất cho cả workflow:
+Use a single project name variable across the entire workflow:
 
 ```mermaid
 flowchart TD
-    I["CI cấp ID riêng cho job/shard"] --> N["PROJECT=ci-..."]
+    I["CI assigns unique ID per job/shard"] --> N["PROJECT=ci-..."]
     N --> C["docker compose -p PROJECT config --quiet"]
     C --> U["up -d --wait cache/DB/API"]
     U --> T["run --rm check"]
-    T --> R["Ghi test result, logs đã làm sạch"]
-    R --> D["down -v cho project disposable"]
-    D --> E["Trả đúng exit code test"]
+    T --> R["Save test results, sanitized logs"]
+    R --> D["down -v for disposable project"]
+    D --> E["Return exact test exit code"]
 ```
 
-### 7.1. Bước nào làm gì?
+### 7.1. What Does Each Step Do?
 
-| Bước | Ý nghĩa | Kết quả cần kiểm tra |
+| Step | Meaning | Outcome to verify |
 | --- | --- | --- |
-| Generate name | Cấp tên không trùng theo job/matrix | Hợp lệ và ổn định suốt job |
-| Config | Kiểm tra YAML và interpolation | `config --quiet` thành công |
-| Up | Dựng service test cùng named volume/network riêng | Dependency healthy, không port conflict |
-| Test | Chạy container one-off hoặc test command | Exit code phản ánh PASS/FAIL |
-| Diagnostics | Thu test reports/log có kiểm soát | Không lộ secrets, đủ thông tin điều tra |
-| Down | Gỡ đúng project disposable | Không ảnh hưởng job khác |
-| Report | Trả exit status cuối cùng | Không che test failure bằng cleanup thành công |
+| Generate name | Assign a collision-free name per job/matrix | Valid and stable for the entire job |
+| Config | Validate YAML and interpolation | `config --quiet` succeeds |
+| Up | Stand up test services with isolated named volumes/networks | Dependencies healthy, no port conflicts |
+| Test | Run one-off container or test command | Exit code reflects PASS/FAIL |
+| Diagnostics | Collect test reports/logs safely | No leaked secrets, enough context to investigate |
+| Down | Tear down only the disposable project | Zero impact on other jobs |
+| Report | Return final exit status | Never mask a test failure with successful cleanup |
 
-### 7.2. Shell script có cleanup trong mọi nhánh thoát
+### 7.2. Shell Script with Cleanup Across All Exit Paths
 
-Ví dụ sau dành cho **shell Bash trên CI runner đã có Docker daemon**. Giả sử nền tảng cấp hai ID số `CI_PROJECT_ID` và `CI_JOB_ID`. Không chạy khi chưa có hai biến này:
+The following example is for a **Bash shell on a CI runner with a Docker daemon**. Assume the platform provides numeric `CI_PROJECT_ID` and `CI_JOB_ID`. Do not run without those two variables set:
 
 ```bash
 #!/usr/bin/env bash
@@ -526,7 +526,7 @@ cleanup() {
   trap - EXIT
   set +e
 
-  # Chỉ dành cho job CI disposable sở hữu project này.
+  # Only for a disposable CI job that owns this project.
   docker compose -p "$PROJECT" down -v --remove-orphans
   cleanup_status=$?
 
@@ -545,47 +545,47 @@ docker compose -p "$PROJECT" up -d --wait --wait-timeout 120 cache
 docker compose -p "$PROJECT" run --rm -e RUN_MARKER="$PROJECT" check
 ```
 
-**Giải thích thiết kế:**
+**Design explanation:**
 
-1. `set -Eeuo pipefail` giúp script phát hiện nhiều loại lỗi sớm, thay vì tiếp tục như không có gì.
-2. Hai ID được kiểm tra trước khi dựng project name; chuỗi `ci-<số>-<số>` hợp lệ nếu nguồn ID đúng như quy ước.
-3. `PROJECT` được tính **một lần** rồi dùng trong mọi lệnh.
-4. `trap cleanup EXIT` cố chạy cleanup khi script kết thúc, kể cả khi test báo non-zero trong các tình huống shell vẫn thực thi được trap.
-5. `original_status=$?` lưu **mã thoát trước cleanup**. Nếu test thất bại và cleanup thành công, script vẫn trả **mã lỗi test**.
-6. Nếu test thành công nhưng cleanup thất bại, script báo lỗi cleanup và trả non-zero; không để tài nguyên tồn đọng bị xem là hoàn toàn bình thường.
-7. Cờ `-v` chỉ phù hợp vì Redis volume ở đây là **dữ liệu CI có thể xóa**. Tùy môi trường, cần đưa logs/test artifacts ra chỗ lưu hợp lệ **trước khi down**.
+1. `set -Eeuo pipefail` catches many classes of errors early instead of silently continuing.
+2. Both IDs are checked before building the project name; `ci-<number>-<number>` is valid if the ID source matches convention.
+3. `PROJECT` is computed **once** and reused in every command.
+4. `trap cleanup EXIT` attempts cleanup whenever the script exits, including when tests return non-zero while the shell can still execute traps.
+5. `original_status=$?` captures the **pre-cleanup exit code**. If tests fail and cleanup succeeds, the script still returns the **test failure code**.
+6. If tests pass but cleanup fails, the script reports a cleanup error and returns non-zero so leaked resources do not go unnoticed.
+7. `-v` is appropriate only because the Redis volume here is **disposable CI data**. Depending on the environment, export logs/test artifacts to a safe location **before running down**.
 
-**Giới hạn của trap:** nếu runner bị kill cứng, mất nguồn, Docker daemon treo hoặc host bị hủy, Bash trap có thể **không được chạy**. Runner dùng chung nên có thêm cơ chế phát hiện project quá hạn theo **label/ID/age**, với quy trình kiểm soát ownership và tránh xóa nhầm job còn hoạt động.
+**Limitation of trap:** If the runner is hard-killed, loses power, the Docker daemon hangs, or the host is terminated, the Bash trap may **never run**. Shared runners should also detect expired projects by **label/ID/age**, using ownership checks so active jobs are never deleted.
 
-### 7.3. Không để cleanup che kết quả test
+### 7.3. Never Let Cleanup Mask Test Results
 
 **Anti-pattern:**
 
 ```bash
 docker compose -p "$PROJECT" run --rm check
 docker compose -p "$PROJECT" down -v
-# Nếu script không dùng cơ chế fail-fast/giữ exit code,
-# mã thành công của down có thể che mã lỗi test.
+# If the script lacks fail-fast / exit-code preservation,
+# down's success code can mask a test failure.
 ```
 
-Trong shell/script thiếu xử lý mã thoát, lệnh cuối cùng `down` có thể trả `0` khiến pipeline báo PASS dù test thực sự lỗi. Cần capture exit code hoặc dùng `set -e` với trap phù hợp; với nhiều bước và cleanup, mẫu phần trước rõ hơn.
+In scripts lacking exit-code handling, the final `down` command can return `0` and make the pipeline report PASS even though tests actually failed. Capture the exit code or use `set -e` with an appropriate trap; for multi-step flows with cleanup, the pattern in the previous section is clearer.
 
-### 7.4. Thu logs trước khi dọn mà không in secret
+### 7.4. Collecting Logs Before Cleanup Without Printing Secrets
 
-Khi test fail, có thể thu log **đã được làm sạch** hoặc artifact chứa kết quả kiểm thử:
+When tests fail, collect **sanitized logs** or test result artifacts:
 
 ```bash
 docker compose -p "$PROJECT" ps -a
 docker compose -p "$PROJECT" logs --no-color --tail=100 cache
 ```
 
-Không chạy `docker compose config` đầy đủ hoặc `docker inspect` rồi upload output thô lên artifact public khi có biến môi trường/credential nhạy cảm. Compose secrets dạng file giúp tránh đưa giá trị trực tiếp vào YAML, nhưng ứng dụng vẫn có thể vô tình in token hoặc dữ liệu riêng tư vào logs.
+Do not run full `docker compose config` or `docker inspect` and upload raw output to public artifacts when sensitive env vars or credentials exist. File-based Compose secrets keep values out of YAML, yet applications can still accidentally log tokens or private data.
 
-CI thực tế nên có bước lưu JUnit XML, coverage và log đã scrub, rồi **cleanup luôn chạy**, kể cả khi test fail.
+Real CI should save JUnit XML, coverage, and scrubbed logs, then **always run cleanup**, even when tests fail.
 
-## 8. Mẫu GitHub Actions: project riêng cho từng matrix shard
+## 8. GitHub Actions Example: Unique Project per Matrix Shard
 
-Ví dụ minh họa một workflow GitHub Actions trên runner có Docker Engine:
+Illustrative GitHub Actions workflow on a runner with Docker Engine:
 
 ```yaml
 name: compose-integration
@@ -622,26 +622,26 @@ jobs:
         run: docker compose -p "$COMPOSE_PROJECT_NAME" down -v --remove-orphans
 ```
 
-**Các ID có vai trò riêng:**
+**Each ID serves a distinct role:**
 
-- `github.repository_id` phân biệt repository dùng chung hạ tầng.
-- `github.run_id` phân biệt workflow run.
-- `github.run_attempt` phân biệt lần chạy lại/retry ở cấp workflow.
-- `matrix.shard` phân biệt các nhánh chạy song song (ở đây cố ý dùng `alpha`/`beta` chỉ có ký tự hợp lệ).
+- `github.repository_id` distinguishes repositories sharing infrastructure.
+- `github.run_id` distinguishes workflow runs.
+- `github.run_attempt` distinguishes workflow-level retries.
+- `matrix.shard` distinguishes parallel branches (here intentionally `alpha`/`beta` with valid characters only).
 
-Hai shard có thể chạy trên hai runner độc lập, nhưng vẫn nên **đặt tên riêng**: không phụ thuộc giả định runner luôn tách biệt về Docker host. Nếu tạo thêm nhiều job Compose khác trong cùng workflow trên một daemon chung, hãy thêm **job identity** để không trùng tên giữa các job cũng có shard `alpha`.
+Two shards may run on separate runners, yet should still **use distinct names**: never assume runners always have isolated Docker hosts. If you add multiple Compose jobs in the same workflow on a shared daemon, include **job identity** so two jobs both having shard `alpha` do not collide.
 
-**Lưu ý:** `if: always()` giúp bước cleanup chạy khi bước trước fail theo cơ chế workflow, nhưng không bảo đảm chạy nếu runner bị hủy hoặc host mất kết nối. GitHub-hosted runner có vòng đời môi trường riêng; self-hosted runner càng cần kiểm soát tài nguyên tồn đọng.
+**Note:** `if: always()` ensures the cleanup step runs when earlier steps fail under normal workflow execution, but is not guaranteed if the runner is killed or the host disconnects. GitHub-hosted runners have their own VM lifecycle; self-hosted runners require extra vigilance against leftover resources.
 
-### 8.1. Workflow nào thật sự cần matrix?
+### 8.1. Which Workflows Actually Need a Matrix?
 
-Nếu chỉ có **một** job test và không có matrix, có thể bỏ `matrix.shard` khỏi công thức. Nếu có matrix với tên phiên bản chứa dấu chấm như `3.12`, **không đưa nguyên chuỗi này vào project name**; hãy chuyển thành ví dụ `py312` hoặc dùng mã shard đã chuẩn hóa.
+If there is only **one** test job and no matrix, omit `matrix.shard` from the formula. If a matrix has version strings with dots like `3.12`, **do not insert the raw string into the project name**; transform it into e.g. `py312` or use a normalized shard slug.
 
-Với matrix lớn, nếu shard ID quá dài hoặc có ký tự tùy ý, cách bền vững là dùng **ID số/index do CI cung cấp** hoặc hàm chuẩn hóa riêng, thay vì nối mọi giá trị vào tên.
+For large matrices, if shard IDs are too long or contain arbitrary characters, the durable approach is a **CI-provided numeric ID/index** or a dedicated sanitizer rather than concatenating raw strings.
 
-## 9. Mẫu GitLab CI: project riêng theo job ID
+## 9. GitLab CI Example: Unique Project by Job ID
 
-Với GitLab runner đã được cấu hình để chạy Docker/Compose bằng Docker daemon phù hợp, có thể dùng các biến CI sẵn có:
+With a GitLab runner configured to run Docker/Compose against an appropriate Docker daemon, predefined CI variables can be used:
 
 ```yaml
 stages:
@@ -659,17 +659,17 @@ compose_integration:
     - docker compose -p "$COMPOSE_PROJECT_NAME" down -v --remove-orphans
 ```
 
-**Điều kiện quan trọng:** đây là **đoạn cấu hình minh họa quy trình**, không phải cấu hình runner toàn diện. Nếu dùng Docker-in-Docker, remote Docker host hoặc runner container, còn phải cấu hình Docker daemon, network/TLS và quyền truy cập theo quy tắc CI platform; không được mặc định có Docker socket chỉ vì YAML có lệnh `docker compose`.
+**Important condition:** this snippet **illustrates the workflow**, not complete runner configuration. When using Docker-in-Docker, a remote Docker host, or container executors, you must also configure the Docker daemon, network/TLS, and permissions per CI platform rules; never assume a Docker socket exists merely because YAML contains `docker compose`.
 
-Trong GitLab, `after_script` có ngữ cảnh shell riêng, nên ví dụ **tính lại đúng project name** từ các ID CI ổn định thay vì trông chờ biến `export` của phần `script` còn tồn tại. Với pipeline có nhiều runner/daemon, cleanup còn phải sử dụng **đúng Docker context/endpoint** đã dùng khi tạo stack.
+In GitLab, `after_script` runs in a separate shell context, so the example **recomputes the exact project name** from stable CI IDs rather than expecting `script`'s `export` to persist. In pipelines with multiple runners/daemons, cleanup must also target the **exact Docker context/endpoint** used during creation.
 
-Khi job retry, `CI_JOB_ID` mới thường giúp tạo project riêng. Cần theo dõi trường hợp job cũ bị kill và để lại tài nguyên trên runner, thay vì để một job retry vô tình dọn project cũ chỉ vì tên trùng.
+On job retry, a new `CI_JOB_ID` normally produces a distinct project. Still monitor for killed old jobs leaving resources on the runner instead of letting a retry accidentally clean up an old project due to a name collision.
 
-## 10. Thiết kế cho CI song song, retry và Docker host dùng chung
+## 10. Designing for Parallel CI, Retries, and Shared Docker Hosts
 
-### 10.1. Một pipeline nhiều job không nên dùng chung project vô tình
+### 10.1. Multiple Jobs in One Pipeline Should Not Accidentally Share a Project
 
-Ví dụ:
+Example:
 
 ```text
 pipeline #204:
@@ -678,40 +678,40 @@ pipeline #204:
   job integration-worker -> ci-204-worker
 ```
 
-Nếu cả ba chạy đồng thời trên một Docker daemon, tên riêng cho từng job giúp tránh việc job này gọi `down` trên container job kia.
+If all three run concurrently on one Docker daemon, per-job names prevent one job from calling `down` on another job's containers.
 
-**Ngoại lệ có chủ đích:** một job duy nhất gồm nhiều bước (khởi động DB → chạy API test → chạy migration test) có thể **dùng chung project trong suốt job đó** vì cần chia sẻ môi trường. Không nên đổi tên project ở **mỗi bước**, vì như vậy lại tạo nhiều stack không liên quan.
+**Intentional exception:** a single job composed of multiple steps (start DB → run API tests → run migration tests) can **share one project throughout that job** because the steps share an environment. Do not change the project name at **every step**, as that would spin up unrelated stacks.
 
-### 10.2. Retry nên có lựa chọn rõ ràng
+### 10.2. Retries Should Have an Explicit Strategy
 
-Có hai chiến lược:
+Two strategies exist:
 
-| Chiến lược | Cách đặt tên | Đánh đổi |
+| Strategy | Naming approach | Trade-off |
 | --- | --- | --- |
-| Retry **môi trường mới** | Thêm attempt hoặc job ID mới | Tránh state cũ; cần cleanup project cũ bằng quy trình riêng nếu bị bỏ lại |
-| Retry **cùng môi trường** | Giữ project name cũ theo chủ đích | Hữu ích khi debug dữ liệu cũ, nhưng test có thể phụ thuộc state còn sót; không phải mặc định CI sạch |
+| Retry with **fresh environment** | Include attempt or new job ID | Avoids stale state; requires separate cleanup if an aborted attempt leaves resources behind |
+| Retry in **same environment** | Keep old project name intentionally | Helpful when debugging old state, but tests may depend on leftover state; not a clean CI default |
 
-Với integration test độc lập, **môi trường mới cho retry** thường dễ tái tạo và dễ so sánh hơn. Nếu muốn giữ môi trường cũ để debug, cần đánh dấu ownership/TTL rõ ràng và không để một job khác sử dụng lại vì vô tình trùng tên.
+For independent integration tests, a **fresh environment per retry** is easier to reproduce and compare. If keeping an old environment for debugging, mark ownership/TTL clearly and prevent any other job from reusing the name accidentally.
 
-### 10.3. Khởi động nhiều project vẫn phải giới hạn tải
+### 10.3. Running Many Projects Still Requires Load Limits
 
-Tên riêng không cấp thêm CPU, RAM hoặc dung lượng đĩa. Một runner chạy 30 stack PostgreSQL/RabbitMQ đồng thời vẫn có thể hết tài nguyên, làm healthcheck timeout và test flaky.
+Unique names do not add CPU, RAM, or disk space. A runner running 30 PostgreSQL/RabbitMQ stacks concurrently can exhaust resources, causing healthcheck timeouts and flaky tests.
 
-Cần kết hợp:
+Combine with:
 
-- Concurrency limit theo Docker host/runner.
-- Giới hạn tài nguyên service theo phiên bản Compose/Engine phù hợp.
-- Test tối thiểu số service thật sự cần; không dựng toàn bộ production topology cho mỗi unit test.
-- Theo dõi dung lượng image/volume, I/O, network và thời gian healthcheck.
-- Cleanup đúng job và cơ chế thu hồi tài nguyên bỏ sót theo chính sách.
+- Concurrency limits per Docker host/runner.
+- Service resource limits appropriate to your Compose/Engine version.
+- Minimal sets of services truly needed for tests; avoid booting the entire production topology for every unit test.
+- Monitoring image/volume disk usage, I/O, network, and healthcheck times.
+- Per-job cleanup plus policy-driven orphan reclamation.
 
-Project name giải quyết **va chạm định danh**, không giải quyết toàn bộ **resource contention**.
+Project names solve **identity collisions**, not **resource contention**.
 
-## 11. Kiểm tra isolation bằng nhãn và lệnh Compose
+## 11. Verifying Isolation with Labels and Compose Commands
 
-Compose tự gắn nhãn metadata hữu ích, như `com.docker.compose.project` và `com.docker.compose.service`, để quản lý tài nguyên theo project.
+Compose automatically attaches useful metadata labels, such as `com.docker.compose.project` and `com.docker.compose.service`, to manage resources per project.
 
-Ví dụ:
+Examples:
 
 ```bash
 docker compose -p ci-a ps -a
@@ -722,28 +722,28 @@ docker volume ls --filter label=com.docker.compose.project=ci-a
 docker network ls --filter label=com.docker.compose.project=ci-a
 ```
 
-Lệnh `docker compose -p NAME ps -q cache` giúp lấy **ID thực tế của container cache** thay vì hard-code tên container.
+`docker compose -p NAME ps -q cache` retrieves the **actual container ID of `cache`** instead of hardcoding container names.
 
-Với Docker host được chia sẻ, cần cẩn thận khi dùng các lệnh dọn toàn cục:
+On shared Docker hosts, be cautious with global pruning commands:
 
 ```bash
-# KHÔNG DÙNG như cleanup mặc định cho một job:
+# DO NOT USE as default per-job cleanup:
 docker system prune
 docker volume prune
 docker container prune
 ```
 
-Những lệnh đó hoạt động trên phạm vi **daemon**, không được giới hạn theo project CI đang chạy. Một volume “không có container gắn” vẫn có thể chứa dữ liệu một job khác muốn giữ để điều tra.
+These commands operate across the **entire daemon**, not scoped to a single CI project. An "unattached" volume may still hold data another job needs for investigation.
 
-### 11.1. Tránh nhầm scope giữa project và thư mục
+### 11.1. Avoid Confusing Project Scope with Directory Names
 
-Ngay cả khi hai CI checkout vào cùng tên thư mục `repo` nhưng ở hai workspace khác nhau, nếu không dùng `-p` và Compose suy tên từ thư mục, cả hai **có thể cùng lấy project name `repo`**.
+Even if two CI jobs check out into directories both named `repo` under different workspaces, without `-p` Compose may infer the directory name and assign **both jobs the project name `repo`**.
 
-Ngược lại, hai checkout cùng file `compose.yaml` nhưng chạy `-p ci-a` và `-p ci-b` sẽ có hai project riêng (trừ khi cố tình chia sẻ tài nguyên ngoài project như external volume/bind path).
+Conversely, two checkouts using the same `compose.yaml` with `-p ci-a` and `-p ci-b` get two separate projects (unless intentionally sharing out-of-project resources like external volumes/bind paths).
 
-Vì vậy, **đừng dựa vào tên thư mục checkout** để phân biệt jobs; tên project phải được cấp theo **execution ID**.
+Therefore, **never rely on checkout directory names** to separate jobs; derive the project name from **execution IDs**.
 
-### 11.2. Compose profiles và project names là hai chiều khác nhau
+### 11.2. Compose Profiles and Project Names Are Orthogonal Dimensions
 
 ```yaml
 services:
@@ -755,237 +755,225 @@ services:
     profiles: ["test"]
 ```
 
-- **Project name** xác định một **nhóm tài nguyên riêng**: `ci-a`, `ci-b`.
-- **Profile** quyết định service **nào được chọn** trong một project đó.
-- `docker compose -p ci-a run --rm check` không tạo một project mới chỉ vì `check` có profile; nó chạy test trong phạm vi `ci-a`.
+- **Project name** defines a **separate resource group**: `ci-a`, `ci-b`.
+- **Profile** determines **which services are selected** within a project.
+- `docker compose -p ci-a run --rm check` does not create a new project just because `check` has a profile; it runs the test inside `ci-a`.
 
-Đừng dùng tên profile `test` làm tên project chung cho mọi job rồi nghĩ các lần chạy được cô lập.
+Do not use a profile name like `test` as a shared project name across all jobs and assume runs are isolated.
 
-## 12. Cleanup an toàn và các trường hợp bị bỏ sót
+## 12. Safe Cleanup and Leftover Resource Edge Cases
 
-### 12.1. down không xóa named volumes theo mặc định
+### 12.1. `down` Does Not Delete Named Volumes by Default
 
 ```bash
 docker compose -p ci-a down
 ```
 
-Lệnh này xóa các container/network do project quản lý nhưng **giữ named volume** như `ci-a_test-data`. Đây là hành vi phù hợp khi bạn muốn giữ dữ liệu để debug hoặc khi là môi trường phát triển lâu dài.
+This deletes project-managed containers and networks while **preserving named volumes** such as `ci-a_test-data`. That behavior is appropriate when keeping data for debugging or in long-lived dev environments.
 
-Tuy nhiên, CI cần **test độc lập từ trạng thái sạch**. Nếu retry trùng tên và volume từ lần trước còn đó, test có thể đọc dữ liệu cũ; vì thế **tên mới mỗi job** và cleanup volume khi được phép đều quan trọng.
+However, CI needs **independent tests starting from a clean state**. If a retry reuses a name whose previous volume remains, tests may read stale data; thus **new names per job** and volume cleanup where permitted are both important.
 
-### 12.2. down -v dành cho dữ liệu thật sự disposable
+### 12.2. `down -v` Is for Truly Disposable Data
 
 ```bash
 docker compose -p ci-a down -v --remove-orphans
 ```
 
-Dùng khi:
+Use when:
 
-- `ci-a` là project **chỉ dành cho CI job vừa kết thúc**.
-- Named volumes của project chứa **dữ liệu kiểm thử được phép xóa**, không phải dữ liệu dev/production.
-- Không có mount/volume external dùng chung mà bạn đang nhầm là tài nguyên riêng.
-- Project name được giữ chính xác, không bị trùng với job khác.
+- `ci-a` is a project **exclusively owned by the just-finished CI job**.
+- Its named volumes contain disposable data with no reason to keep.
+- No global `name` or `external` sharing causes data loss elsewhere.
+- Logs/reports have already been collected.
 
-`-v` có thể xóa named volume **không external** được khai trong mô hình Compose và anonymous volumes liên quan. Nó **không xóa bind mount source** trên host, không xóa external volume, không tự xóa image và không thay thế chính sách làm sạch workspace/credential CI.
+With persistent self-hosted runners, a maintenance job can:
 
-### 12.3. Orphan containers cần được xét theo ownership
+1. List CI projects by label or naming convention.
+2. Cross-check job IDs with the CI system to see if they are still active.
+3. Apply a grace period long enough for slow jobs and debug holds.
+4. Confirm which containers/volumes/networks genuinely belong to expired projects.
+5. Delete only with confirmed ownership and an inactive job.
+6. Write an audit log and alert if cleanup fails.
 
-`--remove-orphans` có thể gỡ container thuộc **cùng project** nhưng không còn có mặt trong Compose model đang dùng. Nó phù hợp khi CI project là **duy nhất và thuộc trọn về job đó**.
+**Never automatically delete every project prefixed with `ci-` without checking resource age and job status.** A project prefix is a search hint, not proof that every matching resource may be deleted.
 
-Nếu nhiều job vô tình chia sẻ project name, `--remove-orphans` có thể trở thành một cách làm lỗi trở nên nghiêm trọng hơn. Cần giải quyết **project name collision trước**, không chỉ thay lựa chọn cleanup.
+## 13. Common Mistakes When Using Project Names in CI
 
-### 12.4. Job bị kill cứng: phải có cơ chế điều tra tài nguyên quá hạn
-
-Bash trap, GitHub Actions `if: always()` và GitLab `after_script` là các cơ chế cleanup bình thường, **không bảo đảm 100% khi runner mất kết nối/host sập/SIGKILL**.
-
-Với self-hosted runners, một quy trình bảo trì có thể:
-
-1. Liệt kê project CI theo label hoặc quy ước tên.
-2. Đối chiếu ID job với hệ thống CI xem còn hoạt động không.
-3. Đặt khoảng grace đủ dài cho job chậm và phép giữ lại để debug.
-4. Xác định container/volume/network nào thực sự thuộc project đã hết hạn.
-5. Chỉ dọn khi có bằng chứng ownership và job không còn hoạt động.
-6. Ghi audit và cảnh báo nếu cleanup thất bại.
-
-**Không chạy tự động một lệnh xóa tất cả project có prefix `ci-` mà không kiểm tra tuổi tài nguyên/trạng thái job.** Project prefix là chỉ dấu để tìm, không phải bằng chứng mọi tài nguyên đó được phép xóa.
-
-## 13. Những lỗi thường gặp khi dùng project name trong CI
-
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/khắc phục |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| Job B làm database của job A trống | Cùng project name hoặc external volume dùng chung | Kiểm tra `-p`, volume labels, `external`/`name` cố định |
-| `down` không dọn stack đã chạy | Cleanup dùng project name khác startup | Log project ID **không nhạy cảm** ở từng bước; dùng một biến duy nhất |
-| `port is already allocated` dù `-p` khác | Cùng host published port | Bỏ `ports` khi test nội bộ hoặc cấp port riêng |
-| `Conflict. The container name ... is already in use` | Khai `container_name` cố định | Bỏ `container_name` để Compose tự đặt theo project |
-| Dùng `CI_COMMIT_REF_NAME` tạo tên lỗi | Branch có chữ hoa, slash, dấu chấm | Dùng ID số hoặc normalize ref; không dùng raw string |
-| Test chạy lại bỗng thấy dữ liệu cũ | Retry dùng cùng project/volume và `down` không có `-v` | Tên mới mỗi attempt hoặc reset disposable volume có kiểm soát |
-| Matrix shard A/B dùng chung cache | Công thức thiếu shard/job identity | Bổ sung shard ID an toàn trong tên |
-| `COMPOSE_PROJECT_NAME` không có hiệu lực | Lệnh có `-p` ưu tiên hơn | Kiểm tra precedence, thống nhất một nguồn đặt tên |
-| Top-level `name: dev` làm tất cả CI collision | Pipeline không truyền `-p`/env riêng | Sinh project name từ CI ID và dùng trong mọi lệnh |
-| Có hai project nhưng test runner gọi DB sai | Kết nối vào external network/địa chỉ host cố định | Dùng service DNS trên network riêng; rà soát `external`/host IP |
-| Shared image tag bị overwrite | Hai job build/push cùng `image: app:test` | Dùng immutable tag/digest/job-scoped tag |
-| `docker compose run` pass nhưng CI báo FAIL | Cleanup thất bại hoặc script xử lý exit code sai | Thu kết quả, phân biệt lỗi test với lỗi cleanup |
-| Test fail nhưng CI báo PASS | Cleanup trả exit code 0 che lỗi test | Lưu exit code trước cleanup, dùng trap/always |
-| `down -v` xóa dữ liệu cần giữ | Volume không thực sự disposable hoặc project trùng | Kiểm kê ownership, tách CI data khỏi dev/production |
-| CI hết dung lượng dù project đều có tên riêng | Chạy song song nhiều image/volume hoặc cleanup bị bỏ sót | Giới hạn concurrency, audit tài nguyên cũ, cleanup theo owner |
-| `ps` không thấy container của job trước | Đang xem project/daemon khác | Kiểm tra `-p`, Docker context/host và nhãn project |
-| Lệnh `config` pass nhưng test không kết nối được | Model hợp lệ chưa chắc service healthy hoặc network đúng | `ps`, `logs`, healthcheck và test service-to-service |
+| Job B wipes job A's database | Same project name or shared external volume | Check `-p`, volume labels, fixed `external`/`name` |
+| `down` fails to remove running stack | Cleanup used a different project name than startup | Log **non-sensitive** project ID at each step; use a single variable |
+| `port is already allocated` despite different `-p` | Same published host port | Drop `ports` for internal tests or allocate dedicated ports |
+| `Conflict. The container name ... is already in use` | Fixed `container_name` declared | Remove `container_name` so Compose scopes names per project |
+| Using `CI_COMMIT_REF_NAME` produces invalid name | Branch contains uppercase, slashes, or dots | Use numeric IDs or normalize refs; avoid raw strings |
+| Rerun suddenly sees stale data | Retry reused project/volume after `down` without `-v` | New name per attempt or controlled disposable volume reset |
+| Matrix shards A/B share cache | Formula lacks shard/job identity | Add a safe shard ID to the name |
+| `COMPOSE_PROJECT_NAME` has no effect | Command passes `-p` which takes precedence | Check precedence and standardize on one naming source |
+| Top-level `name: dev` causes all CI runs to collide | Pipeline omits `-p`/env override | Generate project name from CI IDs in every command |
+| Two projects exist but test runner hits wrong DB | Connected to external network or fixed host address | Use service DNS on isolated network; audit `external`/host IPs |
+| Shared image tag gets overwritten | Two jobs build/push the same `image: app:test` | Use immutable tags/digests/job-scoped tags |
+| `docker compose run` passes yet CI reports FAIL | Cleanup failed or script mishandled exit codes | Capture statuses and separate test errors from cleanup errors |
+| Test fails yet CI reports PASS | Cleanup returned exit 0 masking test error | Save test exit code before cleanup; use trap/always |
+| `down -v` deletes data worth keeping | Volume was not disposable or project name collided | Inventory ownership; separate CI data from dev/production |
+| CI runs out of disk despite unique project names | Many concurrent images/volumes or missed cleanups | Limit concurrency, audit old resources, clean up by owner |
+| `ps` shows no containers from previous step | Inspecting wrong project or daemon | Check `-p`, Docker context/host, and project labels |
+| `config` passes yet tests cannot connect | Valid model does not ensure healthy services or right network | Check `ps`, `logs`, healthchecks, and service-to-service tests |
 
-### 13.1. Trình tự điều tra nhanh
+### 13.1. Quick Investigation Sequence
 
-1. **Chốt Docker context/daemon:** các bước có chạy trên cùng Docker host như dự kiến không?
-2. **In project ID không nhạy cảm:** `echo "$PROJECT"` (chỉ ID, không in token).
-3. **Kiểm tra tên hợp lệ:** không có slash, dấu chấm, chữ hoa hoặc khoảng trắng.
-4. **Xác nhận cùng ID mọi bước:** lệnh `config/up/run/down` đều dùng `-p "$PROJECT"`.
-5. **Xem mô hình:** `docker compose -p "$PROJECT" config --quiet`; nếu xem full config phải tránh lộ secrets.
-6. **Xem container/network/volume theo label:** so sánh tài nguyên thực tế và project ownership.
-7. **Kiểm tra shared resources:** host ports, bind mounts, external volume/network, fixed image tags.
-8. **Kiểm tra log/health/test exit code:** phân biệt lỗi cấu hình, dependency, test và cleanup.
-9. **Chỉ dọn khi xác nhận ownership:** không `prune` toàn daemon hoặc xóa nhầm project khác.
+1. **Verify Docker context/daemon:** do all steps run against the expected Docker host?
+2. **Print non-sensitive project ID:** `echo "$PROJECT"` (ID only, never tokens).
+3. **Check valid characters:** no slashes, dots, uppercase letters, or spaces.
+4. **Confirm identical ID across all steps:** `config/up/run/down` all use `-p "$PROJECT"`.
+5. **Inspect model:** `docker compose -p "$PROJECT" config --quiet`; avoid exposing secrets if printing full config.
+6. **Inspect containers/networks/volumes by label:** verify actual resources match project ownership.
+7. **Check shared resources:** host ports, bind mounts, external volumes/networks, fixed image tags.
+8. **Check logs/health/test exit code:** separate config, dependency, test, and cleanup errors.
+9. **Clean up only after confirming ownership:** never `prune` the whole daemon or delete another project.
 
-## 14. Hướng dẫn chọn project ID cho những hệ thống CI khác nhau
+## 14. Choosing Project IDs Across Different CI Systems
 
-Đừng sao chép nguyên cú pháp biến của một CI platform sang platform khác.
+Never copy variable syntax verbatim from one CI platform to another.
 
-| Môi trường | Nguồn ID thường dùng | Công thức minh họa |
+| Platform | Typical ID sources | Illustrative formula |
 | --- | --- | --- |
 | GitHub Actions | Repository ID, run ID, run attempt, job/matrix identity | `ci-<repo>-<run>-<attempt>-<shard>` |
-| GitLab CI | Project ID và job ID | `ci-<project>-<job>` |
-| Jenkins | Job name đã chuẩn hóa + build number + executor khi cần | `ci-<job-id>-<build>-<executor>` |
-| CI nội bộ | ID workspace/pipeline/job do orchestrator cấp | `ci-<tenant>-<execution-id>` |
-| Local test song song | Prefix cá nhân + ID thử nghiệm riêng | `ci-user-a` và `ci-user-b` |
+| GitLab CI | Project ID and job ID | `ci-<project>-<job>` |
+| Jenkins | Normalized job name + build number + executor if needed | `ci-<job-id>-<build>-<executor>` |
+| Internal CI | Orchestrator-assigned workspace/pipeline/job ID | `ci-<tenant>-<execution-id>` |
+| Local parallel testing | Personal prefix + distinct test ID | `ci-user-a` and `ci-user-b` |
 
-**Điều kiện tiên quyết:** những ID này phải hợp lệ theo quy tắc tên Compose và thực sự phân biệt mọi execution có thể dùng cùng daemon. Với Jenkins, `JOB_NAME` có thể chứa slash/space, nên cần normalize hoặc dùng ID đã được pipeline sinh an toàn. Nếu dùng executor index nhưng hai Jenkins controller cùng truy cập một Docker host, còn phải có namespace controller/tenant để tránh trùng.
+**Prerequisites:** these IDs must satisfy Compose naming rules and genuinely distinguish every execution that might share a daemon. In Jenkins, `JOB_NAME` can contain slashes/spaces, so normalize it or use a pipeline-generated safe ID. If an executor index is used while two Jenkins controllers share one Docker host, also namespace by controller/tenant to avoid collisions.
 
-### 14.1. Không ghép secret vào project name
+### 14.1. Never Embed Secrets in Project Names
 
-Đây là lựa chọn **sai**:
+This is the **wrong** choice:
 
 ```text
 ci-<api-token>-<run-id>
 ```
 
-Project name xuất hiện trong tên tài nguyên, label, log và lệnh quản trị. Nó **không phải nơi chứa bí mật**. Chỉ dùng ID định danh không nhạy cảm như số job, số run, shard hoặc hash đã được kiểm soát.
+The project name appears in resource names, labels, logs, and management commands. It is **not a place for secrets**. Use only non-sensitive identifiers such as job numbers, run IDs, shards, or controlled hashes.
 
-### 14.2. Giới hạn việc chạy code không đáng tin
+### 14.2. Restricting Untrusted Code Execution
 
-Project-scoped resources giúp giảm va chạm vận hành nhưng **không chặn** mã trong container khỏi khai thác những quyền mà runner/daemon đã cấp. Với pull request từ fork hoặc nguồn không đáng tin:
+Project-scoped resources reduce operational collisions, but **do not stop** code inside containers from exploiting permissions granted to the runner/daemon. For pull requests from forks or untrusted sources:
 
-- Không cấp production secrets cho workflow không được tin cậy.
-- Không mount Docker socket/host path nhạy cảm vào test container.
-- Ưu tiên runner disposable/VM/daemon riêng, có chính sách network và credential.
-- Chỉ cấp quyền tối thiểu cho CI identity, hạn chế push image hoặc sửa registry.
-- Không giả định `-p ci-unique` là sandbox an toàn.
+- Never supply production secrets to untrusted workflows.
+- Never mount the Docker socket or sensitive host paths into test containers.
+- Prefer isolated disposable runners/VMs/daemons with strict network and credential policies.
+- Grant least privilege to the CI identity, restricting image pushes or registry edits.
+- Never assume `-p ci-unique` is a security sandbox.
 
-## 15. Checklist trước khi merge cấu hình CI
+## 15. Pre-Merge CI Configuration Checklist
 
-- [ ] Project name được tạo từ **CI execution ID**, không dựa duy nhất vào tên thư mục hoặc branch.
-- [ ] Tên chỉ có `a-z`, `0-9`, `_`, `-` và bắt đầu đúng ký tự.
-- [ ] Các matrix shard/job có thể chạy đồng thời trên cùng daemon đều có **tên riêng**.
-- [ ] Retry được phân biệt nếu cần môi trường mới.
-- [ ] Mọi lệnh `config/up/run/ps/logs/down` dùng **cùng project name** trong một job.
-- [ ] Không dùng `container_name` cố định trong Compose file cho CI song song.
-- [ ] Không publish host port cố định khi test runner chỉ cần service DNS nội bộ.
-- [ ] Không vô tình dùng `external` volume/network hoặc `name` cố định khiến dữ liệu/network bị chia sẻ.
-- [ ] Bind mount và workspace được tách đúng theo job, không chia sẻ đường dẫn ghi chung ngoài ý muốn.
-- [ ] Image tag không bị nhiều job ghi đè; đã kiểm soát build cache và version.
-- [ ] Có healthcheck meaningful cho dependency và test runner trả exit code chuẩn.
-- [ ] Có cleanup ở bước always/finally/trap kể cả khi test lỗi.
-- [ ] Cleanup giữ **mã lỗi test** và báo khi cleanup tự thất bại.
-- [ ] `down -v` chỉ áp dụng khi **toàn bộ named volume thuộc project được phép xóa**.
-- [ ] Không dùng `docker system prune` hoặc `docker volume prune` như cleanup theo job.
-- [ ] Có phương án tìm và xử lý tài nguyên orphan khi runner bị kill cứng.
-- [ ] Không in secrets hoặc URL nhạy cảm vào project name, config hay CI logs.
-- [ ] Đã thử hai project chạy đồng thời để kiểm tra cô lập về network/data/host port.
+- [ ] Project name is built from **CI execution IDs**, not solely from directory or branch names.
+- [ ] Name uses only `a-z`, `0-9`, `_`, `-` and starts with a valid character.
+- [ ] Matrix shards/jobs that may run concurrently on the same daemon have **distinct names**.
+- [ ] Retries are distinguished when a fresh environment is required.
+- [ ] Every `config/up/run/ps/logs/down` command uses the **same project name** within a job.
+- [ ] No fixed `container_name` is set in Compose files used for parallel CI.
+- [ ] No fixed host ports are published when the test runner only needs internal service DNS.
+- [ ] No accidental `external` volumes/networks or fixed `name` attributes cause data/network sharing.
+- [ ] Bind mounts and workspaces are separated per job without unintended shared writable paths.
+- [ ] Image tags are not overwritten across concurrent jobs; build cache and versions are controlled.
+- [ ] Meaningful healthchecks exist for dependencies, and the test runner returns standard exit codes.
+- [ ] Cleanup runs in an always/finally/trap handler even when tests fail.
+- [ ] Cleanup preserves the **test failure code** and surfaces when cleanup itself fails.
+- [ ] `down -v` is used only when **every named volume in the project is disposable**.
+- [ ] Neither `docker system prune` nor `docker volume prune` is used as per-job cleanup.
+- [ ] A plan exists to detect and reclaim orphan resources if a runner is hard-killed.
+- [ ] No secrets or sensitive URLs appear in project names, config, or CI logs.
+- [ ] Two concurrent projects have been tested to verify network/data/host-port isolation.
 
-## 16. Câu hỏi tự kiểm tra và đáp án
+## 16. Self-Check Questions and Answers
 
-**Câu 1.** Hai CI job đều chạy `docker compose up -d` từ hai workspace khác nhau nhưng cùng tên thư mục `repo`, trên cùng Docker daemon. Có nguy cơ gì?
+**Question 1.** Two CI jobs run `docker compose up -d` from separate workspaces, both with checkout folder name `repo`, on the same Docker daemon. What is the risk?
 
-**Đáp án:** Nếu Compose suy project name từ tên thư mục và các nguồn tên khác không được đặt riêng, cả hai có thể cùng project `repo`, gây dùng chung container/volume/network hoặc dọn nhầm tài nguyên. Cần `-p` hoặc `COMPOSE_PROJECT_NAME` riêng theo job.
+**Answer:** If Compose infers the project name from the folder name and no other naming source is set, both may get project `repo`, sharing containers/volumes/networks or deleting each other's resources. Pass a job-unique `-p` or `COMPOSE_PROJECT_NAME`.
 
-**Câu 2.** `-p ci-123` hay top-level `name: local-default` được ưu tiên khi cùng có mặt?
+**Question 2.** Which takes precedence when both `-p ci-123` and top-level `name: local-default` are present?
 
-**Đáp án:** `-p ci-123` ưu tiên cao hơn.
+**Answer:** `-p ci-123` takes higher precedence.
 
-**Câu 3.** Project name `Feature/Login` có hợp lệ không?
+**Question 3.** Is `Feature/Login` a valid project name?
 
-**Đáp án:** Không. Có chữ hoa và dấu `/`. Dùng ID số hoặc chuỗi đã chuẩn hóa như `ci-123-456`.
+**Answer:** No. It contains uppercase letters and `/`. Use numeric IDs or a normalized string like `ci-123-456`.
 
-**Câu 4.** Hai project `ci-a` và `ci-b` đều khai `ports: ["8080:80"]` trên cùng Docker host. Có thể chạy song song không?
+**Question 4.** Projects `ci-a` and `ci-b` both declare `ports: ["8080:80"]` on the same Docker host. Can they run concurrently?
 
-**Đáp án:** Không cùng bind được host port/IP/protocol 8080 nếu cả hai thực sự dùng cùng địa chỉ. Project name khác không namespace host port. Hãy bỏ publish hoặc dùng host port riêng/dynamic.
+**Answer:** Not if both bind the exact same host IP/port/protocol `8080`. Different project names do not namespace host ports. Omit publishing or use separate/dynamic host ports.
 
-**Câu 5.** Tại sao volume `test-data:` trong lab có thể tồn tại riêng cho hai project?
+**Question 5.** Why can the `test-data:` volume in the lab exist separately for two projects?
 
-**Đáp án:** Đây là named volume do Compose tạo không có `name` cố định hay `external: true`; Compose thường gắn tiền tố project trong tên thực tế, nên mỗi project có nguồn dữ liệu riêng.
+**Answer:** It is a Compose-managed named volume with no fixed `name` or `external: true`; Compose prefixes it with the project name, giving each project its own data store.
 
-**Câu 6.** Nếu thêm `container_name: fixed-cache`, tác động gì?
+**Question 6.** What happens if `container_name: fixed-cache` is added?
 
-**Đáp án:** Tên container cố định là namespace chung của Docker daemon, khiến hai project cùng tạo container tên đó có thể xung đột. Tránh dùng trong CI song song.
+**Answer:** Fixed container names share the Docker daemon namespace, causing collisions when two projects try to create a container with that name. Avoid it in parallel CI.
 
-**Câu 7.** Vì sao `docker compose -p ci-a run --rm -e RUN_MARKER=B check` trong lab dự kiến FAIL?
+**Question 7.** Why is `docker compose -p ci-a run --rm -e RUN_MARKER=B check` expected to FAIL in the lab?
 
-**Đáp án:** Project `ci-a` đã có marker A trong Redis. Test B được gọi **nhầm project ci-a**, phát hiện dữ liệu thuộc marker khác và trả non-zero.
+**Answer:** Project `ci-a` already holds marker A in Redis. Test B targeted the **wrong project (`ci-a`)**, detected data owned by another marker, and exited non-zero.
 
-**Câu 8.** Nếu test chỉ chạy từ container `check` tới `cache:6379`, có cần publish Redis port 6379 ra host không?
+**Question 8.** If tests only connect from `check` to `cache:6379`, must Redis port 6379 be published to the host?
 
-**Đáp án:** Không. Service DNS và network mặc định của từng project đủ cho kết nối nội bộ.
+**Answer:** No. Service DNS and each project's default network suffice for internal communication.
 
-**Câu 9.** `docker compose -p ci-a down` có xóa named volume `test-data` mặc định không?
+**Question 9.** Does `docker compose -p ci-a down` delete the named volume `test-data` by default?
 
-**Đáp án:** Không. `down` thông thường giữ named volume; `down -v` có thể xóa volume không external thuộc project.
+**Answer:** No. Plain `down` keeps named volumes; `down -v` deletes non-external volumes belonging to the project.
 
-**Câu 10.** Vì sao không được dùng cùng project name cho hai matrix shard chạy song song?
+**Question 10.** Why must two concurrent matrix shards not share the same project name?
 
-**Đáp án:** Chúng có thể cùng quản lý container/volume/network và dọn tài nguyên của nhau; phải thêm shard/job identity vào project ID.
+**Answer:** They can manage the same containers/volumes/networks and tear down each other's resources; include shard/job identity in the project ID.
 
-**Câu 11.** Retry một job nên dùng tên project cũ hay tên mới?
+**Question 11.** Should a job retry reuse the old project name or use a new one?
 
-**Đáp án:** Với integration test độc lập, thường nên dùng tên mới theo attempt/job ID để tránh trạng thái cũ; tái sử dụng có chủ đích chỉ khi muốn debug và đã kiểm soát ownership.
+**Answer:** For independent integration tests, prefer a new name with the attempt/job ID to avoid stale state; intentional reuse is only for debugging with controlled ownership.
 
-**Câu 12.** Một job test fail nhưng cleanup `down -v` trả 0. Làm sao tránh pipeline báo PASS?
+**Question 12.** A test job fails, yet `down -v` returns 0. How do you prevent the pipeline from reporting PASS?
 
-**Đáp án:** Lưu exit code của test hoặc dùng shell trap phù hợp để cleanup chạy nhưng script cuối cùng vẫn trả mã lỗi test. Không để lệnh cuối che kết quả kiểm thử.
+**Answer:** Save the test exit code or use an appropriate shell trap so cleanup runs while the script still exits with the test failure code. Never let the final command mask the test result.
 
-**Câu 13.** Nếu job bị SIGKILL trước cleanup, `trap EXIT` có bảo đảm xóa project không?
+**Question 13.** If a job receives `SIGKILL` before cleanup, does `trap EXIT` guarantee the project is deleted?
 
-**Đáp án:** Không. Phải có chính sách xử lý tài nguyên quá hạn/runner disposable và xác minh job đã ngừng trước khi thu hồi project.
+**Answer:** No. You need an expired-resource reclamation policy or disposable runners, verifying the job has stopped before reclaiming the project.
 
-**Câu 14.** Một external volume được gắn vào hai project có riêng biệt nhờ `-p` không?
+**Question 14.** Is an external volume attached to two projects isolated by `-p`?
 
-**Đáp án:** Không. `external: true` tham chiếu tài nguyên ngoài phạm vi Compose quản lý; nếu cùng tên external volume, hai project có thể chia sẻ dữ liệu.
+**Answer:** No. `external: true` references a resource outside Compose lifecycle management; if both use the same external volume name, they share data.
 
-**Câu 15.** Vì sao project name không phải ranh giới bảo mật?
+**Question 15.** Why is a project name not a security boundary?
 
-**Đáp án:** Nó dùng để đặt tên và quản lý tài nguyên, nhưng Docker daemon/host/socket, network external, bind paths và quyền truy cập vẫn có thể được chia sẻ. Cần runner/daemon isolation và phân quyền thực tế cho mã không đáng tin.
+**Answer:** It is used for naming and resource management, while the Docker daemon/host/socket, external networks, bind paths, and permissions may still be shared. Untrusted code requires runner/daemon isolation and real access controls.
 
-**Câu 16.** Khi GitHub Actions matrix dùng shard `alpha`/`beta`, vì sao công thức tên gồm cả `run_id`, `attempt` và `shard`?
+**Question 16.** When GitHub Actions matrix uses shards `alpha`/`beta`, why does the naming formula include `run_id`, `attempt`, and `shard`?
 
-**Đáp án:** Để phân biệt các lần chạy, lần thử lại và hai nhánh song song, tránh cả collision khi chạy cùng lúc lẫn dữ liệu cũ khi retry.
+**Answer:** To distinguish runs, retries, and parallel branches—preventing both concurrent collisions and stale data on retries.
 
-**Câu 17.** Có nên đưa API token hoặc mật khẩu vào project name để bảo đảm nó “duy nhất tuyệt đối” không?
+**Question 17.** Should an API token or password be placed in the project name to ensure "absolute uniqueness"?
 
-**Đáp án:** Không. Project name xuất hiện trong metadata/tên tài nguyên/log và không được dùng cho bí mật. Dùng ID CI không nhạy cảm đủ duy nhất.
+**Answer:** No. Project names appear in metadata, resource names, and logs and must never hold secrets. Use sufficiently unique, non-sensitive CI IDs.
 
-**Câu 18.** Đặt `-p` riêng có giải quyết việc hai job build cùng mutable image tag `app:test` không?
+**Question 18.** Does setting a unique `-p` solve two jobs building the same mutable image tag `app:test`?
 
-**Đáp án:** Không. Image/tag nằm trong image store chung của daemon; cần tag/digest riêng hoặc chiến lược build/pull không ghi đè nhau.
+**Answer:** No. Images/tags reside in the daemon's shared image store; use unique tags/digests or non-overwriting build/pull strategies.
 
-## 17. Tổng kết
+## 17. Summary
 
-- **Project name là ranh giới quản lý tài nguyên của Compose**, giúp phân biệt container, network và named volume của từng stack.
-- Trong CI song song, **mỗi job/shard có thể chạy độc lập trên cùng daemon phải có project name riêng**.
-- **`-p` ưu tiên cao nhất**, sau đó đến `COMPOSE_PROJECT_NAME`, top-level `name:` và tên suy từ thư mục.
-- **Cấp tên từ ID CI** như project/repository, run/pipeline, attempt/job và matrix shard; giữ tên hợp lệ, ổn định từ start tới cleanup.
-- **Không dựa vào tên thư mục hoặc branch name** để tránh va chạm và ký tự không hợp lệ.
-- **Không giả định mọi tài nguyên được cô lập:** host ports, bind mounts, external resources, fixed `container_name`, image tags và Docker daemon vẫn dùng chung.
-- **Test nội bộ không cần host port.** Dùng Docker service DNS và container port trên network project.
-- **`up --wait` + `run --rm`** hỗ trợ startup và test có exit status; **`down -v`** chỉ dùng khi volume CI chắc chắn disposable.
-- **Cleanup phải luôn chạy khi có thể và không được che exit code test.** Runner bị kill vẫn có thể để lại orphan resources.
-- **Project name không phải sandbox bảo mật.** Với mã không đáng tin, cần phân tách quyền/runner/daemon, không chỉ đặt prefix `ci-`.
+- **Project name is Compose's resource management boundary**, separating containers, networks, and named volumes per stack.
+- In parallel CI, **every job/shard that may run independently on the same daemon must have its own project name**.
+- **`-p` has the highest precedence**, followed by `COMPOSE_PROJECT_NAME`, top-level `name:`, and the directory name.
+- **Derive names from CI IDs** such as project/repository, run/pipeline, attempt/job, and matrix shard; keep the name valid and consistent from startup through cleanup.
+- **Never rely on checkout folder names or raw branch names** to avoid collisions and invalid characters.
+- **Never assume every resource is isolated:** host ports, bind mounts, external resources, fixed `container_name`, image tags, and the Docker daemon remain shared.
+- **Internal tests need no host ports.** Use Docker service DNS and container ports on the project network.
+- **`up --wait` + `run --rm`** supports readiness and exit-status testing; **`down -v`** is only for verified disposable CI volumes.
+- **Cleanup should run whenever possible and must never mask test exit codes.** Killed runners can still leave orphan resources.
+- **Project names are not security sandboxes.** For untrusted code, isolate privileges/runners/daemons rather than merely adding a `ci-` prefix.
 
-### Tài liệu chính thức để tham khảo
+### Official References
 
 - [Docker Docs — Specify a project name](https://docs.docker.com/compose/how-tos/project-name/)
 - [Docker Docs — Compose application model](https://docs.docker.com/compose/intro/compose-application-model/)
@@ -999,4 +987,4 @@ Project-scoped resources giúp giảm va chạm vận hành nhưng **không ch�
 - [GitHub Docs — Contexts reference](https://docs.github.com/en/actions/reference/contexts-reference)
 - [GitLab Docs — Predefined CI/CD variables](https://docs.gitlab.com/ci/variables/predefined_variables/)
 
-Một CI workflow Docker Compose đáng tin cậy cần hai sự nhất quán: **khác project giữa những job độc lập**, nhưng **cùng project ở mọi bước của một job**. Khi kết hợp tên riêng từ CI ID, test nội bộ theo service DNS, volume disposable có kiểm soát và cleanup bảo toàn lỗi, bạn sẽ giảm đáng kể các ca kiểm thử chập chờn và nguy cơ một pipeline ảnh hưởng đến dữ liệu hoặc tài nguyên của pipeline khác.
+A reliable Docker Compose CI workflow requires two consistencies: **different projects across independent jobs**, and the **same project across all steps of one job**. By combining CI-derived unique names, internal testing over service DNS, controlled disposable volumes, and failure-preserving cleanup, you significantly reduce flaky tests and the risk of one pipeline corrupting another pipeline's data or resources.

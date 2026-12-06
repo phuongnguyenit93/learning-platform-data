@@ -1,155 +1,155 @@
-# Khóa nóng, phân bố lệch và mất cân bằng tải
+# Hot Keys, Skewed Distributions, and Load Imbalance
 
-> **Chương:** Xử lý phân tán  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp với Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Distributed Processing  
+> **Module:** `DATA_PROCESSING` — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while handling state, time windows, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **khóa nóng** (*hot key*), **phân bố dữ liệu lệch** (*data skew*), **mất cân bằng tải** (*load imbalance*) và **tác vụ kéo dài bất thường** (*straggler*) trong một pipeline nhiều partition.
-2. Giải thích vì sao dùng `hash(key) mod P` để repartition bảo đảm gom cùng khóa nhưng **không** bảo đảm chia đều công việc khi tần suất khóa lệch.
-3. Phân tích chi phí của network shuffle, phân vùng lớn, hash aggregation, join fan-out, spill, checkpoint và các tác vụ cuối kéo dài stage.
-4. Triển khai Java 17 mô phỏng phân vùng thông thường và **salting + partial aggregation hai cấp**, đối chiếu `SUM/COUNT` với kết quả trực tiếp.
-5. Lựa chọn giữa local combiner, chia nhỏ partition, salting, broadcast join, adaptive skew join, disk spill và thay đổi chiến lược khóa.
-6. Chỉ rõ những phép toán **không** được tự ý chia một khóa: cập nhật CDC cần version/ordering, `COUNT(DISTINCT)`, `first/last`, session window và các phép phụ thuộc thứ tự.
-7. Đề xuất phép đo, kiểm thử, idempotency, xử lý retry và phương án tối ưu an toàn trong batch, streaming và hệ phân tán.
+1. Distinguish **hot keys**, **data skew**, **load imbalance**, and **stragglers** in a multi-partition pipeline.
+2. Explain why repartitioning with `hash(key) mod P` guarantees key co-location yet **does not** guarantee balanced work when key frequencies are skewed.
+3. Analyze the costs of network shuffles, oversized partitions, hash aggregations, join fan-out, spill, checkpoints, and tail tasks delaying a stage.
+4. Implement Java 17 simulations of naive partitioning and **salting + two-stage partial aggregation**, reconciling `SUM/COUNT` against direct execution.
+5. Choose among local combiners, partition splitting, salting, broadcast joins, adaptive skew joins, disk spill, and key-strategy changes.
+6. Identify operations that **must never** be split arbitrarily across shards: version/order-dependent CDC updates, `COUNT(DISTINCT)`, `first/last`, session windows, and order-sensitive ops.
+7. Propose measurements, tests, idempotency, retry handling, and safe optimization plans across batch, streaming, and distributed systems.
 
-## 2. Bài toán: một khách hàng chiếm phần lớn dữ liệu
+## 2. The Problem: One Customer Dominates the Dataset
 
-Giả sử pipeline thu thập giao dịch `PAID`, chuẩn hóa dữ liệu, sau đó tính `SUM(amountUsd)` và `COUNT(*)` theo `customerId` trên một cụm bốn worker. Bộ phân vùng chọn worker bằng hàm băm trên khách hàng:
+Suppose a pipeline ingests `PAID` transactions, normalizes fields, and computes `SUM(amountUsd)` and `COUNT(*)` by `customerId` on a four-worker cluster. The partitioner picks workers by hashing customer IDs:
 
 ```text
 partitionId = floorMod(hash(customerId), 4)
 ```
 
-Quy tắc này bảo đảm mọi payment của cùng khách hàng đến cùng một partition, thuận tiện cho `groupBy(customerId)`. Nhưng nếu `c-00` chiếm 75% giao dịch, phần lớn dữ liệu vẫn tập trung vào **một** worker. Ba worker còn lại có thể hoàn thành sớm và phải chờ.
+This rule guarantees every payment for the same customer hits the same partition, convenient for `groupBy(customerId)`. Yet if `c-00` accounts for 75% of transactions, most data funnels onto **one** worker. The other three finish early and sit waiting.
 
 ```mermaid
 flowchart LR
     S[(Payments)] --> N["Normalize / filter PAID"]
     N --> H["Hash(customerId) mod P"]
-    H --> P0["Partition 0: ít"]
-    H --> P1["Partition 1: ít"]
-    H --> P2["Partition 2: rất nhiều c-00"]
-    H --> P3["Partition 3: ít"]
+    H --> P0["Partition 0: few"]
+    H --> P1["Partition 1: few"]
+    H --> P2["Partition 2: heavy c-00"]
+    H --> P3["Partition 3: few"]
     P0 --> M["Shuffle / aggregate barrier"]
     P1 --> M
     P2 --> M
     P3 --> M
-    M --> O[(Báo cáo cuối)]
+    M --> O[(Final report)]
 ```
 
-**Thêm worker không tự chia được một khóa nóng.** Khi tăng số partition từ 4 lên 32, toàn bộ `c-00` vẫn đi tới **một** partition nếu chỉ dùng hash của `customerId`. Partition đó vẫn có thể chứa nhiều triệu bản ghi hoặc lượng state rất lớn.
+**Adding workers does not split a hot key.** Raising partition count from 4 to 32 still routes all `c-00` rows to **one** partition when hashing solely by `customerId`. That single partition can still hold millions of records or huge state.
 
-Điều cần cân bằng không chỉ là **số hàng**, mà còn là byte, chi phí phép toán, độ nặng của join, số lần truy cập state, mạng và thời gian thực thi. Khóa nóng là một nguyên nhân, nhưng không phải nguyên nhân duy nhất của mất cân bằng tải.
+Balance requires looking beyond **row counts** to bytes, per-op CPU cost, join weight, state access frequency, network traffic, and wall time. Hot keys are one cause of load imbalance, though far from the only one.
 
-## 3. Phân biệt các dạng lệch và chậm
+## 3. Distinguishing Forms of Skew and Slowness
 
-| Khái niệm | Ý nghĩa | Dấu hiệu |
+| Concept | Meaning | Signal |
 |---|---|---|
-| **Key frequency skew** | Một vài khóa xuất hiện nhiều vượt trội | `customerId=c-00` chiếm 75% hàng |
-| **Partition-size skew** | Một vài partition có nhiều hàng/byte hơn | Shuffle partition lớn gấp 20 lần median |
-| **Cost skew** | Các hàng có chi phí xử lý khác nhau | Regex nặng, JSON sâu, remote lookup chậm |
-| **Join/output skew** | Một khóa tạo số cặp join vượt trội | Một khóa khớp hàng nghìn hàng ở mỗi phía |
-| **State skew** | Một số task giữ nhiều khóa/state hoặc phải cập nhật rất thường xuyên | Checkpoint/spill/GC của một task lớn |
-| **Load imbalance** | Worker bận/rảnh không đều, hoàn tất lệch nhau | Nhiều worker chờ một task cuối |
-| **Straggler** | Một task chậm nổi bật so với các task tương đương | p99 task duration tăng mạnh |
-| **Infrastructure straggler** | Task chậm do node, disk, network, GC, không nhất thiết do dữ liệu | Cùng partition chạy nhanh ở node khác |
+| **Key frequency skew** | A few keys appear far more often | `customerId=c-00` holds 75% of rows |
+| **Partition-size skew** | Some partitions hold many more rows/bytes | Shuffle partition is 20x median size |
+| **Cost skew** | Rows carry unequal processing costs | Heavy regex, deep JSON, slow remote lookups |
+| **Join/output skew** | One key generates huge join pairs | One key matches thousands of rows on each side |
+| **State skew** | Some tasks hold much more state or mutate far more often | One task shows heavy checkpoints/spill/GC |
+| **Load imbalance** | Uneven busy/idle workers, staggered finish times | Workers wait on one trailing task |
+| **Straggler** | One task runs noticeably slower than peers | Sharp spike in p99 task duration |
+| **Infrastructure straggler** | Slow due to node, disk, network, or GC rather than data | Same partition runs fast on another node |
 
-**Không đồng nhất hot key với partition lớn.** Một partition có thể lớn vì nhiều khóa bình thường va chạm vào cùng vùng hash; một khóa có thể gây tắc nghẽn CPU/state dù số byte không quá lớn. Một join có fan-out lớn cũng có thể tạo rất nhiều output dù input chỉ có vài hàng.
+**Never equate a hot key with an oversized partition.** A partition can grow large when many ordinary keys collide in the same hash bucket; conversely, a single key can saturate CPU/state even with modest bytes. A high-fan-out join can also explode output size from just a handful of input rows.
 
-### Ví dụ về công việc không tỷ lệ thuận với hàng
+### Examples Where Work Is Not Proportional to Row Count
 
-- Một payment có thể cần một phép map rất rẻ; payment khác gây truy vấn hồ sơ khách hàng mất 2 giây.
-- Một bản ghi có nhiều trường lồng sâu tiêu tốn CPU parse hơn một bản ghi đơn giản.
-- Một `customerId` khớp 50 bản ghi lịch sử ở bảng profile, làm kết quả join nở 50 lần nếu chưa chọn phiên bản phù hợp.
-- Một cửa sổ event-time có hàng triệu event thuộc một key; quản lý timer, version và state store gây tải không giống chỉ đếm row.
+- One payment needs a cheap `map`; another triggers a 2-second customer-profile lookup.
+- A deeply nested record burns more parsing CPU than a flat record.
+- One `customerId` matches 50 historical profile rows, inflating join output 50x if no valid-version filter was applied.
+- An event-time window holds millions of events for one key; managing timers, versions, and the state store behaves very differently from simple row counting.
 
-Vì vậy phải đo **records**, **bytes**, **output cardinality** và **processing time**, không tối ưu chỉ từ phân bố số lượng ID.
+Measure **records**, **bytes**, **output cardinality**, and **processing time** rather than optimizing purely from ID frequency distributions.
 
-## 4. Vì sao hash partition không tự giải quyết skew?
+## 4. Why Hash Partitioning Does Not Fix Skew
 
-Với P partition, phép định tuyến phổ biến:
+With `P` partitions, standard routing is:
 
 \[
 \operatorname{partition}(k)
 =\operatorname{floorMod}(h(k),P).
 \]
 
-Một hàm hash tốt giúp nhiều khóa **khác nhau** phân tán tương đối đều khi khóa có phân bố phù hợp. Nhưng toàn bộ bản ghi có **cùng khóa k** luôn có cùng `h(k)` và đi đến một partition.
+A good hash scatters **many distinct keys** evenly when keys themselves are well behaved. Yet every record carrying **the same key `k`** always gets the same `h(k)` and hits one partition.
 
-Giả sử có N bản ghi, một khóa chiếm tỷ lệ `q`, thì một partition sở hữu khóa đó phải xử lý **ít nhất** `qN` bản ghi trước mọi tối ưu local combiner hoặc salting. Nếu `q=0,75`, worker đó có tối thiểu 75% hàng dù cụm có 4 hay 40 worker.
+Out of `N` records, if one key takes fraction `q`, the partition owning that key must handle **at least** `qN` records before any local combiner or salting. If `q=0.75`, that worker gets at least 75% of rows whether the cluster has 4 or 40 workers.
 
-### Cần định nghĩa chính xác “partition”
+### Define "Partition" Precisely
 
-- **Source partition:** phạm vi dữ liệu ban đầu ở file, topic/broker hoặc shard database.
-- **Shuffle partition:** phạm vi dữ liệu sau khi repartition bằng khóa.
-- **Task partition:** phần việc một worker xử lý, có thể bao gồm nhiều shuffle partition.
-- **Keyed state ownership:** worker chịu trách nhiệm update trạng thái của một khóa tại một thời điểm.
+- **Source partition:** initial data slice in files, broker topics, or database shards.
+- **Shuffle partition:** data slice after key-based repartitioning.
+- **Task partition:** work slice processed by a worker, potentially covering multiple shuffle partitions.
+- **Keyed state ownership:** worker authorized to mutate state for a key at a given time.
 
-Các khái niệm có thể trùng nhau trong một engine nhưng không phải luôn tương đương. Ví dụ source có 40 partition cân bằng, nhưng `groupBy(customerId)` qua shuffle vẫn có thể đưa 75% record vào một partition.
+These may overlap inside one engine yet are not always equivalent. A source can have 40 balanced partitions while `groupBy(customerId)` shuffles 75% of records onto a single shuffle partition.
 
-**Repartition sau một phép tính đắt tiền không xóa được chi phí đã phát sinh.** Nếu trước shuffle đã thực hiện join bùng nổ cardinality, cách chia phía sau chỉ làm đều output đã nhân bản, không sửa nguyên nhân.
+**Repartitioning after an expensive operation cannot erase cost already incurred.** If a pre-shuffle join already exploded cardinality, downstream splitting only spreads the inflated output rather than fixing the cause.
 
-## 5. Mất cân bằng ảnh hưởng toàn bộ stage như thế nào?
+## 5. How Imbalance Delays an Entire Stage
 
-Trong một stage có các task độc lập, `T_i` là thời gian chạy task i; nếu stage cần tất cả task hoàn tất trước khi phát kết quả thì:
+In a stage of independent tasks where `T_i` is task `i`'s runtime and the stage waits for all tasks before emitting:
 
 \[
 T_{\mathrm{stage}}\ge\max_i(T_i).
 \]
 
-Khi một task mất 120 giây, các task còn lại chỉ mất 15 giây, tổng thời gian stage vẫn bị quyết định bởi task 120 giây. Nhiều CPU rảnh không giúp nếu phần còn lại không được chia nhỏ.
+When one task takes 120 seconds while peers take 15 seconds, stage duration is dictated by the 120-second task. Idle CPUs elsewhere cannot help if the remaining work is unsplittable.
 
-### Cận dưới có ích khi phân công
+### A Useful Scheduling Lower Bound
 
-Nếu tổng chi phí task là `W`, có `P` worker tương đương và task lớn nhất không thể chia có chi phí `W_{\max}`:
+Given total task work `W`, `P` equivalent workers, and largest unsplittable task cost `W_{\max}`:
 
 \[
 T_{\mathrm{makespan}}\ge
 \max\left(\frac{W}{P},\,W_{\max}\right).
 \]
 
-Tăng worker làm giảm cận `W/P`, nhưng không làm giảm `W_{\max}`. Khi một hot key được thực thi trong **một task không thể chia**, chỉ tăng số worker thường không giảm nút thắt đó.
+Adding workers lowers `W/P`, yet cannot reduce `W_{\max}`. When a hot key executes inside **one unsplittable task**, adding workers rarely clears that bottleneck.
 
-### Đo queue wait và xử lý riêng biệt
+### Measure Queue Wait Separately from Execution
 
-`taskTotalTime = queueWaitTime + executionTime` là một phép phân rã thực dụng nếu không có các giai đoạn bổ sung. Task xuất hiện chậm có thể do **đợi scheduler/slot** lâu chứ không phải vì dữ liệu khó. Với distributed shuffle, còn phải phân biệt `shuffleFetchWait`, `spillTime`, `GCpause` và `sinkCommitWait`.
+`taskTotalTime = queueWaitTime + executionTime` is a practical decomposition when no extra sub-stages exist. A task can look slow simply from **waiting for scheduler slots** rather than hard data. In distributed shuffles, also isolate `shuffleFetchWait`, `spillTime`, `GCpause`, and `sinkCommitWait`.
 
-## 6. Đường đi của một khóa trong shuffle
+## 6. Path of a Key Through Shuffle
 
-Một pipeline phân tán thường thực hiện:
+A distributed pipeline typically runs:
 
 ```mermaid
 flowchart TD
-    A[(Input partitions)] --> B["Map / filter tại nguồn"]
+    A[(Input partitions)] --> B["Map / filter at source"]
     B --> C["Optional local combiner"]
-    C --> D["Serialize + shuffle theo key"]
+    C --> D["Serialize + shuffle by key"]
     D --> E["Reduce partitions"]
     E --> F["Finalize SUM/COUNT"]
     F --> G[(Materialized output)]
 ```
 
-Nếu chuyển mọi payment thô qua mạng theo `customerId`, khóa nóng có thể gây:
+Shipping raw payments over the network by `customerId` lets a hot key trigger:
 
-1. **Network shuffle skew:** một receiver phải nhận lượng byte lớn hơn nhiều receiver khác.
-2. **Disk spill skew:** hash table/buffer của receiver vượt RAM, phải dùng đĩa tạm.
-3. **Reduce skew:** receiver phải parse, tổng hợp và finalize nhiều hàng hơn.
-4. **Checkpoint skew:** state/checkpoint của một task tốn nhiều thời gian hoặc byte.
-5. **Backpressure lan ngược:** receiver chậm khiến upstream không thể đẩy tiếp; queue hay buffer ở stage trước tăng.
+1. **Network shuffle skew:** one receiver absorbs far more bytes than peers.
+2. **Disk spill skew:** the receiver's hash table/buffers exceed RAM and spill to scratch disk.
+3. **Reduce skew:** one receiver parses, aggregates, and finalizes far more rows.
+4. **Checkpoint skew:** one task's state/checkpoint balloons in bytes and duration.
+5. **Backpressure propagation:** the slow receiver stalls upstream stages, backing up queues/buffers.
 
-Nếu `SUM/COUNT` có thể **local combine** trước shuffle, một triệu payment của cùng `customerId` trên một source partition có thể được gộp thành một partial `(sum,count)` trước khi chuyển mạng. Nhưng local combine không hoàn toàn thay thế phân phối đều CPU ở bước xử lý trước combiner; nguồn vẫn phải đọc và xử lý đủ dữ liệu.
+If `SUM/COUNT` supports **local combine** before shuffle, a million payments for the same `customerId` in one source partition collapse into one `(sum,count)` partial before hitting the network. Yet local combine does not eliminate upstream CPU needed to read and pre-process all input rows.
 
-## 7. Ví dụ tính tay: hash thông thường so với salting
+## 7. Worked Example: Naive Hashing vs. Salting
 
-Tập mẫu có 17 payment hợp lệ:
+Sample dataset of 17 valid payments:
 
-- 12 payment `PAID` của `c-00`, mỗi payment `10.00 USD`.
-- Một payment `PAID` cho từng khách `c-01`, `c-02`, `c-03`, `c-04`, với tiền lần lượt `5.00`, `7.00`, `9.00`, `11.00`.
-- Một payment `PENDING` của `c-00`, amount `900.00`, **không đóng góp**.
+- 12 `PAID` payments for `c-00`, each `10.00 USD`.
+- One `PAID` payment each for `c-01`, `c-02`, `c-03`, `c-04`, with amounts `5.00`, `7.00`, `9.00`, `11.00`.
+- One `PENDING` payment for `c-00` of `900.00`, **excluded**.
 
-Có tổng cộng **16 payment PAID** với tổng `152.00 USD`. Kết quả nghiệp vụ:
+Total is **16 PAID payments** summing to `152.00 USD`. Business truth:
 
 | customerId | SUM USD | COUNT |
 |---|---:|---:|
@@ -159,28 +159,28 @@ Có tổng cộng **16 payment PAID** với tổng `152.00 USD`. Kết quả ngh
 | `c-03` | 9.00 | 1 |
 | `c-04` | 11.00 | 1 |
 
-### Phân vùng theo khóa gốc
+### Partitioning by Raw Key
 
-Với bốn partition và hash của chuỗi Java `customerId`, dữ liệu mẫu sau lọc có lượng hàng:
+With four partitions and Java `String` hashing of `customerId`, filtered row counts land as:
 
 ```text
 Partition 0:  1
 Partition 1:  1
-Partition 2: 13  ← 12 payment c-00 + 1 payment c-04
+Partition 2: 13  ← 12 c-00 payments + 1 c-04 payment
 Partition 3:  1
 ```
 
-Trong khi các worker khác gần rảnh, worker 2 phải xử lý phần lớn input.
+While other workers sit nearly idle, Worker 2 processes most of the input.
 
-### Phân tán khóa nóng thành nhiều subkey
+### Spreading the Hot Key Across Subkeys
 
-Chọn bốn shard cho `c-00`; với mỗi payment, tạo khóa tạm:
+Pick four shards for `c-00`; for each payment, build a temporary key:
 
 ```text
-(customerId, salt)   với salt ∈ {0,1,2,3}
+(customerId, salt)   with salt ∈ {0,1,2,3}
 ```
 
-Trong demo, salt được xác định từ `eventId mod 4` và shard 0–3 được gán cho bốn worker. Mỗi worker có ba payment của `c-00` và một payment khách khác: tải thành `[4,4,4,4]`.
+In the demo, `salt` is derived from `eventId mod 4`, and shards 0–3 map across the four workers. Each worker gets three `c-00` payments plus one other customer's payment: loads become `[4,4,4,4]`.
 
 ```text
 Worker 0: (c-00,0) → (30.00,3), (c-04,0) → (11.00,1)
@@ -189,28 +189,28 @@ Worker 2: (c-00,2) → (30.00,3), (c-02,2) → ( 7.00,1)
 Worker 3: (c-00,3) → (30.00,3), (c-03,3) → ( 9.00,1)
 ```
 
-Sau partial aggregation, bỏ `salt` rồi **merge theo customerId gốc**:
+After partial aggregation, strip `salt` and **merge by original `customerId`**:
 
 \[
 (30,3)+(30,3)+(30,3)+(30,3)=(120,12).
 \]
 
-**Đây là hai cấp tổng hợp.** Nếu chỉ xuất bốn hàng `(c-00,salt)` mà không hợp nhất lại, báo cáo theo khách vẫn sai về schema/khóa. Nếu cùng payment bị đưa vào hai salt, tính đúng cũng bị phá vỡ.
+**This is two-stage aggregation.** Emitting the four `(c-00,salt)` rows without merging breaks customer schema/key contracts. Routing the same payment into two salts also breaks correctness.
 
-## 8. Java 17 hoàn chỉnh: mô phỏng shuffle skew và two-stage aggregation
+## 8. Complete Java 17: Simulating Shuffle Skew and Two-Stage Aggregation
 
-Chương trình Java SE 17 sau không cần thư viện phân tán. Nó mô phỏng:
+This standalone Java SE 17 program needs no distributed libraries. It simulates:
 
-1. Chọn các payment hợp lệ và lọc `PAID`.
-2. Chia vào **4 partition theo `customerId`** như một phép shuffle thông thường.
-3. Chia vào **4 partition theo salt của event** để phân tán khách hàng nóng.
-4. Tạo partial `(sum,count)` trên từng partition qua `ExecutorService`, rồi merge.
-5. Bỏ salt ở lượt thứ hai để ra báo cáo theo `customerId`.
-6. So hai chiến lược với phép tính trực tiếp, đồng thời kiểm tra tải partition và đáp án tính tay.
+1. Validating payments and filtering `PAID`.
+2. Splitting into **4 partitions by `customerId`** like a naive hash shuffle.
+3. Splitting into **4 partitions by event salt** to spread the hot customer.
+4. Computing `(sum,count)` partials per partition via `ExecutorService`, then merging.
+5. Stripping salt in stage two to produce the `customerId` report.
+6. Comparing both strategies against direct computation, checking partition loads and hand-calculated answers.
 
-**Hợp đồng giới hạn:** `eventId` là số nguyên dương duy nhất của mỗi payment, bộ dữ liệu là snapshot bất biến, số tiền USD có scale 2 và không âm, chỉ `PAID` đóng góp. Băm chuỗi `String.hashCode` dùng trong demo để quan sát số lượng partition, **không** được xem là giao thức hash ổn định xuyên mọi runtime/hệ thống phân tán.
+**Contract bounds:** `eventId` is a unique positive integer per payment, the dataset is an immutable snapshot, USD amounts have scale 2 and are non-negative, and only `PAID` contributes. `String.hashCode` is used in the demo to observe partition counts and **must never** be treated as a stable hash protocol across runtimes/distributed systems.
 
-Lưu thành `DistributedSkewExample.java` và chạy với Java 17:
+Save as `DistributedSkewExample.java` and run with Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -294,7 +294,7 @@ public class DistributedSkewExample {
         return partitions;
     }
 
-    // Mọi event có cùng customerId sẽ vào một partition.
+    // All events with the same customerId land in one partition.
     static List<List<Event>> byCustomer(
             List<Event> input, int workers) {
         List<List<Event>> partitions = emptyPartitions(workers);
@@ -306,8 +306,8 @@ public class DistributedSkewExample {
         return partitions;
     }
 
-    // Trong demo: eventId mod 4 là salt ổn định.
-    // Những event cùng (customerId,salt) đến cùng worker.
+    // In demo: eventId mod 4 is a stable salt.
+    // Events sharing (customerId,salt) go to the same worker.
     static List<List<Event>> bySalt(
             List<Event> input, int workers) {
         List<List<Event>> partitions = emptyPartitions(workers);
@@ -323,7 +323,7 @@ public class DistributedSkewExample {
         return partitions.stream().map(List::size).toList();
     }
 
-    // Mỗi worker có map RIÊNG; coordinator merge kết quả.
+    // Each worker keeps its OWN map; coordinator merges results.
     static <K> Map<K, Stats> aggregateParallel(
             List<List<Event>> partitions,
             Function<Event, K> keySelector) throws Exception {
@@ -427,7 +427,7 @@ public class DistributedSkewExample {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Input=17 Paid=16 Pending=1
@@ -441,255 +441,255 @@ c-04 sum=11.00 count=1
 Reconciled=true
 ```
 
-### Điều ví dụ chứng minh và không chứng minh
+### What the Example Proves and Does Not Prove
 
-1. `byCustomer` gom cùng khách về một partition; do các chuỗi `c-00` đến `c-04` và `String.hashCode` trong demo, tải trở thành `[1,1,13,1]`. Đây là **dữ liệu được chọn để minh họa**, không phải đặc tính của mọi hash.
-2. `bySalt` sử dụng `eventId mod 4` để phân 12 payment của `c-00` thành bốn phần có ba payment; bốn khách còn lại chia đều một payment/worker. Tải trở thành `[4,4,4,4]`.
-3. `SaltKey(customerId,shard)` vẫn giữ danh tính khách. Nếu chỉ lấy `shard` làm khóa nhóm sẽ trộn nhiều khách; nếu không `removeSalt` sẽ chia một khách thành nhiều dòng báo cáo.
-4. Mỗi task dùng `Map` cục bộ. Bước merge dùng `Stats.plus` với `BigDecimal` và `Math.addExact`, phù hợp để tổng hợp tiền và count chính xác theo ví dụ.
-5. `validateSource` yêu cầu event ID duy nhất. Nếu một payment bị gửi lại qua retry, cần dedup đúng phạm vi trước khi cộng hoặc có idempotency ở phần tính toán.
-6. Các task `Future` có thể hoàn thành khác thứ tự; giá trị `SUM/COUNT` cuối không đổi vì phép cộng có tính kết hợp/giao hoán trong miền đã định.
-7. `ExecutorService` trong demo chạy trên **một JVM**, không phải cụm nhiều node. Code mô phỏng **quy tắc phân vùng và merge**; triển khai thật còn network shuffle, serialization, executor failure, checkpoint và sink commit.
-8. Số hàng mỗi partition bằng nhau **không** bảo đảm thời gian chạy bằng nhau nếu bản ghi có chi phí khác hoặc output join mở rộng; cần benchmark trên workload thực.
+1. `byCustomer` groups each customer into one partition; given `c-00`..`c-04` and Java's `String.hashCode`, loads become `[1,1,13,1]`. This is **illustrative data**, not a universal hash property.
+2. `bySalt` uses `eventId mod 4` to split `c-00`'s 12 payments into four groups of three, plus one other customer per worker: `[4,4,4,4]`.
+3. `SaltKey(customerId,shard)` retains customer identity. Grouping by `shard` alone would mix customers; omitting `removeSalt` would split one customer across multiple report rows.
+4. Each task uses a local `Map`. Merging uses `Stats.plus` with `BigDecimal` and `Math.addExact`, appropriate for exact currency and count totals here.
+5. `validateSource` requires unique event IDs. If retries redeliver a payment, deduplicate at the right scope before summing or ensure idempotency.
+6. `Future` tasks may finish in any order; final `SUM/COUNT` stays unchanged because addition is associative and commutative within domain bounds.
+7. `ExecutorService` runs inside **one JVM**, not a multi-node cluster. The code models **partitioning and merge rules**; production adds network shuffles, serialization, executor failures, checkpoints, and sink commits.
+8. Equal row counts per partition **do not** guarantee equal runtime if per-record costs vary or joins fan out; benchmark on realistic workloads.
 
-**Chú ý phạm vi:** cách salting theo event ID phù hợp với partial aggregate **append-only, không yêu cầu thứ tự trên một khách**. Không áp dụng nguyên xi cho CDC theo payment version, session window hoặc `first-wins`, vì những phép toán đó có phụ thuộc trạng thái/thứ tự giữa các event cùng key.
+**Scope warning:** event-ID salting fits **append-only, order-independent** partial aggregates per customer. Never apply it verbatim to versioned CDC payments, session windows, or `first-wins`, where cross-event ordering/state per key matters.
 
-## 9. Local combiner: giảm shuffle trước khi nghĩ tới salting
+## 9. Local Combiners: Cut Shuffle Before Reaching for Salting
 
-Một phép `groupBy(customerId) → SUM/COUNT` trên nguồn append-only có thể **gộp cục bộ** trước khi di chuyển dữ liệu qua mạng.
+An append-only `groupBy(customerId) → SUM/COUNT` can **aggregate locally** before crossing the network.
 
-Ví dụ mỗi source partition có 100.000 payment `c-00`:
+For example, if each source partition holds 100,000 `c-00` payments:
 
 ```text
-Không combine:
-  100.000 payment → 100.000 bản ghi qua shuffle
+No combine:
+  100,000 payments → 100,000 records across shuffle
 
-Có local combiner:
-  100.000 payment → (customerId=c-00, sum=..., count=100.000)
-  → 1 partial qua shuffle
+With local combiner:
+  100,000 payments → (customerId=c-00, sum=..., count=100,000)
+  → 1 partial across shuffle
 ```
 
-Nếu có 10 source partition, receiver chỉ cần gộp 10 partial thay vì một triệu hàng thô, **với điều kiện phép tổng hợp cho phép và không làm mất metadata cần thiết**.
+Across 10 source partitions, the receiver merges 10 partials instead of one million raw rows—**provided the aggregation allows it and required metadata is not lost**.
 
-Ưu điểm: giảm network bytes, deserialize và áp lực heap của reducer. Hạn chế: mỗi source worker vẫn đọc tất cả input; combiner giữ state theo số key cục bộ; nếu upstream đã nóng vì remote lookup hay CPU parse, combiner không giúp giảm mọi phần chi phí.
+Benefits: shrinks network bytes, deserialization, and reducer heap pressure. Limits: every source worker still reads all inputs; combiners hold local key state; if upstream already bottlenecks on remote lookups or CPU parsing, combiners will not cut those costs.
 
-### Phép toán nào phù hợp với combiner?
+### Which Operations Fit Combiners?
 
-| Phép | Partial cần giữ | Có thể merge trực tiếp? |
+| Operation | Partial to Retain | Directly Mergeable? |
 |---|---|---|
-| `SUM` | Tổng theo khóa | Có, với kiểu số và điều kiện tràn đã chốt |
-| `COUNT` | Số lượng theo khóa | Có |
-| `AVG` | `(sum,count)` | Có bằng tổng/đếm rồi mới finalize |
-| `MIN/MAX` trên append-only | Min/max theo khóa | Có |
-| `COUNT(DISTINCT id)` exact | Tập ID hoặc cấu trúc đảm bảo distinct toàn cục | Không được chỉ cộng distinct count |
-| Top K theo một khóa | Local candidate top K + comparator toàn phần | Có điều kiện, cần bảo toàn tie-break |
-| Median exact | Ordered state hoặc thuật toán chuyên dụng | Không thể chỉ gộp hai median |
-| `last-write-wins` | Version/time và conflict policy | Phụ thuộc thứ tự/version, không cộng số lượng |
+| `SUM` | Sum per key | Yes, under defined numeric type and overflow rules |
+| `COUNT` | Count per key | Yes |
+| `AVG` | `(sum,count)` | Yes, sum/count then finalize |
+| Append-only `MIN/MAX` | Min/max per key | Yes |
+| Exact `COUNT(DISTINCT id)` | ID set or global-distinct structure | Never sum local distinct counts |
+| Top K per key | Local top-K candidates + total comparator | Conditionally, preserving tie-breakers |
+| Exact median | Ordered state or specialized algorithm | Never merge two medians directly |
+| `last-write-wins` | Version/timestamp and conflict policy | Depends on order/version, not summing counts |
 
-**Tiền tệ:** dùng `BigDecimal` cùng đơn vị/scale hoặc số nguyên minor unit theo hợp đồng. Thay đổi cách phân vùng khi dùng `double` có thể làm thứ tự cộng khác và gây sai khác floating-point.
+**Currency:** use `BigDecimal` at consistent unit/scale or integer minor units per contract. Changing partitioning with `double` changes summation order and introduces floating-point drift.
 
-## 10. Salting hai cấp: làm đúng khác làm nhanh
+## 10. Two-Stage Salting: Correctness Matters More Than Speed
 
-Salting thêm một thành phần shard vào khóa nóng để nhiều worker có thể xử lý **các đóng góp độc lập** trước khi merge theo khóa gốc:
+Salting appends a shard component to hot keys so multiple workers handle **independent contributions** before merging by the original key:
 
 ```mermaid
 flowchart LR
-    S[(Events hot key c-00)] --> K["Tạo (customerId, salt)"]
+    S[(Hot key c-00 events)] --> K["Build (customerId, salt)"]
     K --> A["Reducer 0: partial c-00/0"]
     K --> B["Reducer 1: partial c-00/1"]
     K --> C["Reducer 2: partial c-00/2"]
     K --> D["Reducer 3: partial c-00/3"]
-    A --> M["Second-stage merge theo customerId"]
+    A --> M["Second-stage merge by customerId"]
     B --> M
     C --> M
     D --> M
     M --> O[(c-00, SUM, COUNT)]
 ```
 
-### Các bất biến bắt buộc
+### Mandatory Invariants
 
-1. **Một event → một shard logic** đối với mỗi phép tổng hợp append-only, không nhân bản.
-2. Shard phải được tạo **xác định từ một ID ổn định** hoặc có state theo dõi rõ, để replay không chuyển cùng event sang shard khác rồi bị cộng hai lần.
-3. Mọi worker áp **cùng filter, chuẩn hóa amount, timezone, currency và schema**.
-4. Các partial dùng `(sum,count)`, giữ đủ thông tin cho phép merge.
-5. Lượt hai **bỏ salt** và khôi phục khóa nhóm gốc chính xác.
-6. Retry task/partial chỉ có **một đóng góp được commit**; phép cộng không idempotent.
-7. Theo dõi skew sau salting: bốn shard không bảo đảm bốn worker bằng nhau nếu hash vật lý va chạm hoặc chi phí mỗi event khác nhau.
+1. **One event → one logical shard** per append-only aggregate, with no duplication.
+2. Shards must be derived **deterministically from a stable ID** or tracked state so replays never route the same event to a second shard and double-count it.
+3. All workers enforce **identical filters, amount normalization, timezones, currencies, and schemas**.
+4. Partials carry `(sum,count)` or sufficient mergeable state.
+5. Stage two **strips salt** and restores exact original group keys.
+6. Task/partial retries commit **only one contribution**; addition is not idempotent.
+7. Monitor post-salting skew: four shards do not ensure four equal workers if physical hashes collide or per-event costs vary.
 
-### Chọn shard count
+### Choosing Shard Count
 
-Số shard `S` càng lớn có thể giảm tải một worker nhưng tăng số partial, traffic merge và state. Nếu `S > P`, nhiều shard vẫn chia sẻ worker. Nếu `S` quá nhỏ, hot key vẫn gây nghẽn; nếu quá lớn, lợi ích giảm so với overhead.
+Higher shard count `S` cuts per-worker peak load while raising partials, merge traffic, and state. If `S > P`, multiple shards share workers. Too small `S` leaves the hot key bottlenecked; too large `S` wastes overhead.
 
-Một lựa chọn thực tế là đo top hot keys rồi cấp shard **chỉ cho các key vượt ngưỡng**, không salting toàn bộ khóa. Việc thay đổi số shard khi job đang chạy có trạng thái cần có kế hoạch migration/checkpoint; cùng event không thể bị tính ở cả phiên bản routing cũ và mới.
+A practical approach measures top hot keys and assigns shards **only to keys exceeding a threshold**, avoiding salting every normal key. Changing shard counts in a stateful live job requires migration/checkpoints so an event is never counted under both old and new routing versions.
 
-## 11. Khi nào không được tách khóa nóng?
+## 11. When Must a Hot Key Not Be Split?
 
-Không phải mọi phép toán đều có thể chia một key thành các phần rồi cộng kết quả:
+Not every operation can split a key into independent chunks and sum them:
 
-| Tình huống | Vì sao salting tùy ý có thể sai? | Cách tiếp cận |
+| Case | Why Arbitrary Salting Breaks | Approach |
 |---|---|---|
-| CDC `UPSERT/DELETE` theo ID | Revision mới cần before image và version của bản cũ | Giữ keyed owner hoặc giao thức state/version nhất quán |
-| `first/last` theo encounter order | Task completion order khác source order | Lưu ordinal, comparator/tie-break hoặc serialize per key |
-| Session window | Một event có thể nối hai session trước đó ở shard khác | Phối hợp/merge session state đúng ngữ nghĩa |
-| `COUNT(DISTINCT)` | Một ID xuất hiện ở nhiều shard | Dedup theo ID/hợp tập hoặc global state |
-| `MIN/MAX` có sửa/xóa | Khi xóa cực trị cần biết phần tử thay thế | Ordered multiset/recompute |
-| Tính percentile/median | Phân phối tổng không được mô tả chỉ bằng percentile cục bộ | Giữ state/phân bố hoặc dùng sketch có error bound |
-| Giao dịch có side effect | Hai shard có thể ghi trạng thái hoặc gọi API trùng | Ownership/idempotency/transaction |
+| CDC `UPSERT/DELETE` by ID | New revisions need before-image and prior version | Keep single keyed owner or consistent state/version protocol |
+| `first/last` by encounter order | Task completion order differs from source order | Track ordinals, comparator/tie-breakers, or serialize per key |
+| Session windows | One event can bridge two prior sessions on another shard | Coordinate/merge session state semantically |
+| `COUNT(DISTINCT)` | Same ID appears on multiple shards | Deduplicate by ID/set union or global state |
+| `MIN/MAX` with updates/deletes | Deleting the extremum needs the next runner-up | Ordered multiset / recomputation |
+| Percentiles/medians | Overall distribution is not captured by local percentiles | Keep full distribution or error-bounded sketches |
+| Side-effecting transactions | Two shards might mutate external state or call APIs twice | Ownership/idempotency/transactions |
 
-### Phân biệt event ID và khóa state
+### Distinguish Event ID from State Key
 
-Trong ví dụ `customerId` là **khóa nhóm**, còn `eventId` là **danh tính event**. Salting theo event ID chỉ giúp khi mỗi event đóng góp độc lập vào phép aggregate.
+In our example, `customerId` is the **group key** while `eventId` is the **event identity**. Salting by event ID works only when every event contributes independently to the aggregate.
 
-Nếu nguồn mang các revision của **cùng paymentId**, trước tiên phải quyết định revision nào là **trạng thái hiệu lực**. Khi một payment chuyển ngày/khách, cần rút đóng góp cũ và thêm đóng góp mới. Không phát mỗi revision sang shard khác rồi cộng tất cả như các giao dịch độc lập.
+If the source emits revisions of the **same `paymentId`**, resolve which revision is **currently effective** first. When a payment changes date or customer, retract the old contribution and apply the new one. Never scatter revisions across shards and sum all of them as separate transactions.
 
-**Lựa chọn kiến trúc:** có thể giữ tầng state theo `paymentId` một-owner để giải quyết version, sau đó phát delta đã chuẩn hóa đến tầng tổng hợp phân tán theo `(groupKey,salt)`. Hai tầng có giao thức replay/transaction rõ ràng.
+**Architectural option:** maintain a single-owner state tier keyed by `paymentId` to resolve versions, then emit normalized deltas to a distributed aggregation tier keyed by `(groupKey,salt)`, with an explicit replay/transaction protocol between tiers.
 
-## 12. Join skew và fan-out: một loại nút thắt khác
+## 12. Join Skew and Fan-Out: Another Bottleneck Type
 
-Với phép `orders JOIN customer_profiles ON customerId`, một key nóng có thể tạo số lượng output vượt trội.
+In `orders JOIN customer_profiles ON customerId`, one hot key can explode output rows.
 
-Giả sử:
+Suppose:
 
-- Bên trái có 10.000 đơn của `c-00`.
-- Bên phải có 20 bản ghi lịch sử profile cũng mang `c-00`.
-- Câu lệnh inner join **không** chọn version/time tương ứng.
+- Left side has 10,000 orders for `c-00`.
+- Right side has 20 historical profile rows also for `c-00`.
+- The inner join **omits** a version/time condition.
 
-Số cặp join cho key đó có thể là:
+Join pairs for that key reach:
 
 \[
-10.000\times20=200.000.
+10,000\times20=200,000.
 \]
 
-Đây không chỉ là **vấn đề chia tải**: nếu nghiệp vụ mong mỗi đơn khớp **một** profile hiệu lực, đã có lỗi ngữ nghĩa khiến doanh thu có thể bị cộng 20 lần. Trước khi tối ưu, phải kiểm tra cardinality và quy tắc temporal/as-of join.
+This is more than **load balancing**: if business rules expect **one** active profile per order, a semantic bug is multiplying revenue 20x. Verify cardinality and temporal/as-of join rules before optimizing.
 
-### Cách giảm join skew khi kết quả join thực sự lớn
+### Mitigating Skew When Join Output Is Legitimately Large
 
-1. **Broadcast join:** bảng nhỏ, đủ RAM, nhất quán về snapshot/version được nhân bản tới worker phía dữ liệu lớn; không shuffle tất cả hàng lớn theo key.
-2. **Salting phía lớn + replicate phía nhỏ có kiểm soát:** mỗi hàng phía lớn được gán đúng một salt; mỗi hàng tham chiếu cần thiết được nhân sang các salt đó để bảo toàn các cặp join.
-3. **Adaptive skew join:** engine phát hiện shuffle partition lớn và chia nhỏ phạm vi xử lý có điều kiện; phải hiểu phiên bản engine và semantic join.
-4. **Sort-merge join hoặc hash join có spill:** xử lý khi build-side không vừa RAM, nhưng không tự sửa fan-out.
-5. **Pre-aggregate trước join:** chỉ khi phép toán và các điều kiện join cho phép, giảm số hàng trước bước nặng.
+1. **Broadcast join:** replicate a small, RAM-fitting, version-pinned table to workers holding large data without shuffling large rows by key.
+2. **Salt large side + controlled-replicate small side:** assign each large row one salt; copy needed reference rows to all those salts to preserve pairs.
+3. **Adaptive skew join:** engine detects oversized shuffle partitions and splits processing ranges conditionally; verify engine version and join semantics.
+4. **Sort-merge or spilling hash join:** handles build sides larger than RAM, though does not eliminate fan-out.
+5. **Pre-aggregate before join:** cuts rows ahead of the heavy step when operations and join keys permit.
 
-### Salting cho join không giống salting cho SUM
+### Join Salting Differs from SUM Salting
 
-Với `SUM/COUNT`, mỗi event thường đi vào **một** salted partial rồi merge theo key. Với join, nếu cả hai phía đều được chia tùy ý theo các salt độc lập, nhiều cặp hợp lệ **không tìm thấy nhau**. Có thể phải replicate phía nhỏ tới mọi salt của khóa nóng hoặc dùng thuật toán chia cặp chuyên dụng.
+In `SUM/COUNT`, each event enters **one** salted partial and merges by key. In joins, salting both sides independently causes valid matching pairs to **miss each other**. You must replicate the small side across the hot key's salts or use dedicated cell/block algorithms.
 
-Với `LEFT JOIN`, `NULL` và hàng không khớp cũng cần được giữ đúng; dùng salt/replication thiếu kiểm soát có thể sinh nhiều dòng `NULL` giả hoặc làm mất hàng bên trái.
+Under `LEFT JOIN`, `NULL`s and unmatched rows must remain accurate; uncontrolled salting/replication can emit bogus `NULL` rows or drop left rows.
 
-## 13. Batch hữu hạn: chia nhỏ chunk không bằng chia nhỏ khóa
+## 13. Bounded Batch: Splitting Chunks Is Not Splitting Keys
 
-Trong batch, có thể chia source thành nhiều chunk theo file/range và đưa qua một task queue động. Worker rảnh sẽ nhận chunk tiếp theo, giúp cân bằng khi chi phí từng chunk lệch.
+In batch, sources split into file/range chunks fed through a dynamic task queue. Idle workers pick the next chunk, balancing variable chunk costs.
 
-**Nhưng nếu sau đó vẫn dùng `groupBy(customerId)` trên một reducer duy nhất cho `c-00`, skew xuất hiện lại ở shuffle stage.** Phải phân biệt:
+**Yet if a downstream `groupBy(customerId)` still funnels `c-00` to one reducer, skew reappears at shuffle.** Distinguish:
 
-- **Input chunk imbalance:** số hàng/byte/chi phí giữa các task đọc nguồn.
-- **Shuffle skew:** số hàng/byte giữa reducer partition.
-- **Aggregate state skew:** CPU/memory khi cập nhật một nhóm rất nhiều lần.
-- **Output skew:** một nhóm hoặc join key sinh nhiều dòng kết quả.
+- **Input chunk imbalance:** rows/bytes/cost across source-reading tasks.
+- **Shuffle skew:** rows/bytes across reducer partitions.
+- **Aggregate state skew:** CPU/memory from updating one group constantly.
+- **Output skew:** one group or join key emitting huge result rows.
 
-Các giải pháp khác nhau: dynamic scheduling giúp input chunks, local combiner giảm shuffle, salting hai cấp chia hot aggregate, broadcast/adaptive join giảm lệch join, spill hỗ trợ khi RAM không đủ.
+Each takes a different tool: dynamic scheduling helps input chunks, local combiners shrink shuffles, two-stage salting splits hot aggregates, broadcast/adaptive joins help join skew, and spill handles insufficient RAM.
 
-### Khi một partition vẫn không vừa RAM
+### When One Partition Still Exceeds RAM
 
-Không nên dùng `collect(toList())` toàn bộ partition hoặc tăng heap không giới hạn. Có thể dùng external sort, hash partition nhiều lượt, partial combine hoặc disk-backed state.
+Never call `collect(toList())` on an entire partition or raise heap unboundedly. Use external sort, multi-pass hash partitioning, partial combine, or disk-backed state.
 
-**Spill đổi chi phí bộ nhớ lấy I/O và độ phức tạp**; nó không tự làm partition đều hơn. Một task có nhiều spill thường trở thành straggler, vì vậy cần đo `spillBytes` cùng `rows/bytes` và thời gian.
+**Spill trades memory for I/O and complexity**; it does not equalize partitions. Heavy-spilling tasks become stragglers, so measure `spillBytes` alongside `rows/bytes` and duration.
 
-## 14. Streaming: hot key gây lag và ảnh hưởng watermark
+## 14. Streaming: Hot Keys Drive Lag and Stall Watermarks
 
-Một stream không kết thúc có thể có vài khách hàng hoặc thiết bị phát event nhiều hơn phần còn lại hàng nghìn lần. Khi keyed state được phân vùng theo `customerId`:
+Unbounded streams can have a few customers or devices emitting thousands of times more events than peers. When keyed state partitions by `customerId`:
 
-- Một task nhận phần lớn event, có thể tạo queue/lag tăng liên tục.
-- Chỉ một key có state cập nhật liên tục, tác động checkpoint, state store, GC hoặc disk I/O.
-- Nếu task chậm, tiến độ xử lý theo partition và watermark có thể bị ảnh hưởng tùy cơ chế engine.
-- Dữ liệu tới trễ sau khi enrich/async lookup vẫn phải thuộc **cửa sổ theo event time**, không theo thời điểm hoàn tất tác vụ.
+- One task absorbs most events, building rising queues/lag.
+- One key's state mutates constantly, straining checkpoints, state store, GC, or disk I/O.
+- If the task slows down, partition progress and watermarks can stall depending on engine mechanics.
+- Events delayed by enrichment/async lookups still belong to their **event-time window**, not lookup completion time.
 
-### Phân vùng theo khóa hay theo cửa sổ?
+### Partition by Key or by Window?
 
-Một hệ thống có thể gán state theo `(customerId,windowStart)`. Nếu một khách rất nóng **trong cùng một cửa sổ**, chỉ thêm windowStart vào key không đảm bảo chia tải trong cửa sổ đó. Nếu phép `SUM/COUNT` append-only, có thể làm partial aggregation theo shard rồi finalize theo `(customerId,windowStart)`.
+Systems often key state by `(customerId,windowStart)`. If one customer is hot **within the same window**, adding `windowStart` does not spread load inside that window. For append-only `SUM/COUNT`, shard partial aggregation and finalize by `(customerId,windowStart)`.
 
-Nếu window có correction hoặc late events, cần hỗ trợ **retraction** ở cả shard cũ và mới, và phải phân biệt state đã dọn vì TTL với dữ liệu bị mất. Khi phân vùng lại, timer/watermark/checkpoint cần được chuyển hoặc dựng lại nhất quán.
+With corrections or late events, support **retractions** across old and new shards and distinguish TTL-evicted state from lost data. When repartitioning, migrate or consistently rebuild timers, watermarks, and checkpoints.
 
-### Backpressure và rate limiting
+### Backpressure and Rate Limiting
 
-Hot key có thể làm tốc độ input vượt khả năng xử lý của một task. Không thể giữ queue vô hạn để “chờ khi rảnh”. Cần bounded queue, backpressure tới source, quota cho dependency và theo dõi lag theo partition/tenant/key.
+Hot keys can push input faster than one task can process. Never hold unbounded queues "waiting for slack." Enforce bounded queues, source backpressure, dependency quotas, and per-partition/tenant/key lag monitoring.
 
-Một pipeline phải phát đủ doanh thu không được âm thầm drop event nóng chỉ để giảm CPU; nếu có load shedding cho telemetry thì tỷ lệ bỏ và phạm vi phải được công bố theo hợp đồng.
+A revenue-complete pipeline must never silently drop hot events just to save CPU; if load shedding is permitted for telemetry, publish drop rates and scopes per contract.
 
-## 15. Rescale và thay đổi chiến lược phân vùng
+## 15. Rescaling and Changing Partitioning Strategies
 
-Trong hệ phân tán, tăng số worker hoặc số partition có thể cần **chuyển state** và tính lại routing. Nếu dùng:
+In distributed systems, changing worker or partition counts can trigger **state migration** and rerouting. Under:
 
 ```text
 partition = hash(key) mod P
 ```
 
-thì thay `P` có thể làm nhiều khóa đổi partition. Với stateful processing, không thể chỉ đổi biến `P` giữa chừng rồi để dữ liệu mới đến worker khác khi state cũ vẫn nằm ở worker trước.
+changing `P` shifts many keys to new partitions. In stateful processing, never flip `P` mid-run and route new events to a new worker while old state sits on the previous worker.
 
-Các điểm cần thiết kế:
+Design requirements:
 
-1. **Routing epoch/version:** các event của cùng key trong một giai đoạn dùng cùng quy tắc.
-2. **State migration/checkpoint:** chuyển before image, dedup state, counters, timers và version của key.
-3. **In-flight events:** bảo đảm không vừa xử lý ở owner cũ vừa xử lý ở owner mới gây lặp/mất.
-4. **Replay/offset:** nguồn có thể phát lại sau failover; consumer phải nhận diện event/partial đã áp dụng.
-5. **Barrier hoặc giao thức chuyển giao:** thời điểm bắt đầu owner mới được commit cần được xác định.
+1. **Routing epoch/version:** events for a key during a phase share one rule.
+2. **State migration/checkpoint:** move before-images, dedup state, counters, timers, and key versions.
+3. **In-flight events:** ensure neither concurrent old+new processing (duplicates) nor gaps (losses) occur.
+4. **Replay/offsets:** sources may replay after failover; consumers must recognize already-applied events/partials.
+5. **Barriers or handoff protocols:** define exactly when the new owner is authorized to commit.
 
-Một số engine sử dụng hash partition, key groups hoặc cơ chế assignment chuyên biệt để hỗ trợ rescale. **Không tự suy** rằng mọi engine có cùng công thức `hash(key) mod workerCount`; ví dụ bài chỉ minh họa nguyên lý.
+Engines use hash partitions, key groups, or specialized assignment schemes for rescaling. **Never assume** every engine uses `hash(key) mod workerCount`; this lesson's formula illustrates the principle only.
 
-## 16. Retry, speculation và exactly-once khi có task lệch
+## 16. Retries, Speculation, and Exactly-Once With Skewed Tasks
 
-Một task straggler có thể được retry hoặc chạy speculative attempt trên node khác. Nếu cả hai attempt đều hoàn thành cùng một phần dữ liệu, việc **cộng cả hai partial** vào `SUM` sẽ nhân đôi.
+Stragglers may trigger retries or speculative attempts on other nodes. If both attempts finish the same data and **both partials add** to `SUM`, totals double.
 
 ```mermaid
 flowchart TD
-    T["Task partition 7"] --> A["Attempt A: rất chậm"]
+    T["Task partition 7"] --> A["Attempt A: very slow"]
     T --> B["Attempt B: speculative copy"]
     A --> C{"Atomic commit / coordinator"}
     B --> C
-    C -->|Chỉ 1 attempt hợp lệ| S[(Một partial được công nhận)]
-    C -->|Attempt thua| X["Bỏ partial + cleanup"]
+    C -->|Only 1 valid attempt| S[(One partial accepted)]
+    C -->|Losing attempt| X["Discard partial + cleanup"]
 ```
 
-### Danh tính cho các bản partial
+### Identities for Partials
 
-Một kết quả trung gian có thể mang:
+Intermediate results can carry:
 
 ```text
 (jobId, sourceSnapshotId, taskId, attemptId, routingEpoch)
     → partialChecksum, inputCount, outputCount, SUM, COUNT
 ```
 
-Coordinator phải chỉ chọn **một attempt hợp lệ** cho cùng `(jobId,taskId)` hoặc dùng cách commit tương đương; trạng thái checkpoint/sink cần nhất quán với lựa chọn.
+The coordinator must accept **only one valid attempt** per `(jobId,taskId)` or use an equivalent commit protocol; checkpoints and sink state must stay consistent with that winner.
 
-**Không dùng `UPDATE total = total + delta` từ mọi attempt** rồi trông cậy vào việc hủy attempt thua: hủy không nhất thiết ngăn tác dụng phụ đã được ghi. Cần staging, transaction, compare-and-set hoặc idempotent commit.
+**Never execute `UPDATE total = total + delta` from every attempt** hoping to cancel losers: cancellation does not undo already-written side effects. Use staging, transactions, compare-and-set, or idempotent commits.
 
-### Speculation không luôn chữa được hot key
+### Speculation Does Not Always Cure Hot Keys
 
-Nếu task chậm vì **cùng một partition có dữ liệu quá lớn**, bản speculative cũng nhận cùng lượng việc và thường chậm tương tự; chi phí toàn cụm có thể tăng gấp đôi. Speculation hữu ích hơn khi nguyên nhân chậm là node bị nghẽn/GC/disk/network nhất thời và task có thể tái chạy an toàn.
+If a task is slow because **its partition genuinely holds huge data**, a speculative copy reads the exact same data and runs just as slowly—doubling cluster cost. Speculation works best for transient node slowdowns (GC/disk/network) on safely repeatable tasks.
 
-Không chạy speculative task có side effect không idempotent như tạo thanh toán, gửi email hoặc ghi dữ liệu bên ngoài khi chưa có giao thức kiểm soát.
+Never run speculative tasks with non-idempotent side effects (charging cards, sending emails, external mutating APIs) without strict gating protocols.
 
-## 17. Phân biệt top hot key, top partition và top expensive operation
+## 17. Distinguish Top Hot Keys, Top Partitions, and Top Expensive Operations
 
-Không chỉ báo “partition 2 chậm”. Cần biết **vì sao**:
+Never report just "partition 2 is slow." Diagnose **why**:
 
-| Dấu hiệu | Cách đo | Hướng điều tra |
+| Signal | How to Measure | Investigation Focus |
 |---|---|---|
-| Khóa quá phổ biến | Frequency sketch/top K keys từ input mẫu | Hot key, khả năng local combine/salting |
-| Partition quá nhiều bytes | `shuffleBytesByPartition` và max/median | Hash skew, codec, kích thước bản ghi |
-| Task xử lý quá lâu | `processingTimeByTask`, CPU, GC | Thuật toán hoặc node chậm |
-| Join đầu ra phình to | `joinedRows/inputRows`, matches per key | Cardinality/as-of join |
-| Disk spill lớn | `spillBytesRead/Written`, spill count | RAM thiếu, partition lớn |
-| Shuffle fetch chậm | Network latency, fetch wait, retransmits | Node/network locality/bandwidth |
-| State checkpoint lớn | State bytes, checkpoint duration | Keyed state skew, TTL, compaction |
-| Queue/lag tăng | Consumer lag và backlog theo partition | Tốc độ input vượt năng lực task |
-| Retry tăng bất thường | Attempts per task, timeout/error | Node lỗi, quota downstream, speculation gây tải |
+| Overly frequent key | Frequency sketch / sample top-K keys | Hot key; local combine / salting feasibility |
+| Oversized byte partition | `shuffleBytesByPartition` and max/median | Hash skew, codecs, record sizes |
+| Long task execution | `processingTimeByTask`, CPU, GC | Algorithm cost or slow node |
+| Inflated join output | `joinedRows/inputRows`, matches per key | Cardinality / as-of joins |
+| Heavy disk spill | `spillBytesRead/Written`, spill count | Tight RAM, large partition |
+| Slow shuffle fetch | Network latency, fetch wait, retransmits | Node/network locality/bandwidth |
+| Heavy state checkpoint | State bytes, checkpoint duration | Keyed state skew, TTL, compaction |
+| Rising queue/lag | Per-partition consumer lag and backlog | Input rate exceeding task capacity |
+| Abnormal retry spikes | Attempts per task, timeouts/errors | Bad nodes, downstream quotas, speculative overload |
 
-Một **khóa vừa nóng vừa tốn CPU** có thể gây nghẽn lớn hơn nhiều so với một khóa chỉ có tần suất cao nhưng aggregate cực rẻ. Nếu combiner đã giảm hàng triệu event thành vài partial, nút thắt có thể chuyển sang **đọc/parse nguồn** hoặc sink thay vì reduce.
+A **key that is both hot and CPU-heavy** bottlenecks far worse than a frequent key with trivial aggregation. Once combiners collapse millions of events into a few partials, the bottleneck often shifts upstream to **source reading/parsing** or downstream to the sink rather than reduce.
 
-## 18. Phân tích số liệu bằng tỷ lệ skew
+## 18. Quantifying Imbalance With Skew Ratios
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
 \[
 \mathrm{loadSkewRatio}
@@ -697,7 +697,7 @@ Một số chỉ số hữu ích:
 {\operatorname{median}(\mathrm{rowsPerPartition})}
 \]
 
-và:
+and:
 
 \[
 \mathrm{timeSkewRatio}
@@ -705,65 +705,65 @@ và:
 {\operatorname{median}(\mathrm{processingMsPerTask})}.
 \]
 
-**Ví dụ:** với tải `[1,1,13,1]`, median bằng 1 và ratio = 13. Sau salting thành `[4,4,4,4]`, median bằng 4 và ratio = 1. Đây là chỉ số **tải theo số hàng**, không phải speedup đo được.
+**Example:** with `[1,1,13,1]`, median is 1 and ratio is 13. After salting to `[4,4,4,4]`, median is 4 and ratio is 1. This measures **row-count load**, not observed speedup.
 
-Không dùng ratio khi median bằng 0; nhiều partition rỗng khiến tỷ số không xác định hoặc vô hạn. Hãy đồng thời báo `nonEmptyPartitions`, p50/p95/p99, max, total rows/bytes và mức hoàn thành stage.
+Never use this ratio when the median is 0; many empty partitions make it undefined or infinite. Report `nonEmptyPartitions`, p50/p95/p99, max, total rows/bytes, and stage completion alongside ratios.
 
-### Đo nhiều lát cắt
+### Measure Across Multiple Slices
 
-Đối với hệ phân tán, quan sát theo:
+For distributed systems, track by:
 
-- **Mỗi stage:** đọc, map, shuffle, join, reduce, write.
-- **Mỗi partition:** row count, bytes, hot keys, elapsed time.
-- **Mỗi node/executor:** CPU, heap/GC, disk, network và slot đang dùng.
-- **Mỗi key/tenant:** frequency, state size, request rate hoặc lag.
-- **Mỗi lần retry/attempt:** số kết quả được công nhận, số bị bỏ và thời gian chạy trùng.
+- **Stage:** read, map, shuffle, join, reduce, write.
+- **Partition:** row count, bytes, hot keys, elapsed time.
+- **Node/executor:** CPU, heap/GC, disk, network, active slots.
+- **Key/tenant:** frequency, state size, request rate, lag.
+- **Attempt/retry:** accepted results, discarded attempts, duplicate runtime.
 
-Chỉ phân tích tỷ lệ hot key trên **đầu vào trước filter** có thể sai: nếu 75% event `c-00` đều là `PENDING`, bước `filter(PAID)` có thể làm phân bố thực tế tại shuffle hoàn toàn khác. Đo đúng **ranh giới stage đang nghẽn**.
+Analyzing hot-key shares only on **pre-filter input** misleads: if 75% of `c-00` events are `PENDING`, `filter(PAID)` changes the actual shuffle distribution completely. Measure at the **exact bottleneck stage boundary**.
 
-## 19. Chiến lược chọn giải pháp theo nguyên nhân
+## 19. Choosing Mitigations by Root Cause
 
-| Nguyên nhân chính | Giải pháp ưu tiên | Rủi ro / giới hạn |
+| Root Cause | Preferred Mitigation | Risks / Limits |
 |---|---|---|
-| Nhiều event cùng key, chỉ cần `SUM/COUNT` | Local combiner, salting + merge hai cấp | Idempotency partial, thêm merge stage |
-| Input chunk/file lớn lệch | Chia lại chunk, dynamic scheduling | Overhead, ranh giới record/offset |
-| Nhiều khóa nhỏ phân bố chưa đều | Điều chỉnh partition count/routing | State migration, hash collision |
-| Key hot cần thứ tự revision | Keyed owner, coalesce có điều kiện, state migration | Không split tùy ý nếu phá ordering |
-| Join fan-out hoặc nhân bản reference | Chốt cardinality/as-of, broadcast/skew join | Cần xác minh join semantics, RAM |
-| Hash table quá RAM | Partial/spill, external sort, partitioned join | I/O và cleanup, không tự chữa skew |
-| Chậm do node/GC/disk | Cân bằng node, đổi scheduling, retry có kiểm soát | Retry/speculation có thể tăng chi phí |
-| Downstream quota làm một task nghẽn | Rate limit, bounded in-flight, backpressure | Không drop giao dịch cần đối soát |
-| Session/window state nóng | Thiết kế keyed state/window, adaptive split khi hợp lệ | Timer/late events và consistency |
+| Many same-key events needing `SUM/COUNT` | Local combiner, salting + two-stage merge | Partial idempotency, extra merge stage |
+| Skewed input chunks/files | Re-split chunks, dynamic scheduling | Scheduling overhead, record/offset boundaries |
+| Uneven spread across many small keys | Tune partition count/routing | State migration, hash collisions |
+| Hot key requiring revision ordering | Keyed owner, conditional coalescing, state migration | Never split arbitrarily if ordering breaks |
+| Join fan-out or reference multiplication | Lock cardinality/as-of, broadcast/skew join | Must verify join semantics and RAM |
+| Hash table exceeds RAM | Partials/spill, external sort, partitioned join | I/O and cleanup; does not cure skew itself |
+| Node/GC/disk slowdown | Rebalance nodes, reschedule, controlled retries | Retries/speculation can increase cluster load |
+| Downstream quota stalls one task | Rate limits, bounded in-flight, backpressure | Never drop reconcilable transactions |
+| Hot session/window state | Keyed state/window design, valid adaptive splits | Timers/late events and consistency |
 
-**Thứ tự ưu tiên hợp lý:** xác nhận phép toán đúng → đo bottleneck theo stage → giảm công việc không cần thiết → chọn chiến lược phân vùng/cấu trúc state → kiểm chứng kết quả → benchmark end-to-end. Không bắt đầu bằng “tăng partition” nếu hot key vẫn phải chạy ở một nơi.
+**Sensible priority order:** verify mathematical correctness → measure per-stage bottlenecks → cut unneeded work → pick partitioning/state design → verify outputs → benchmark end-to-end. Never start by "adding partitions" if a hot key still routes to one node.
 
-## 20. Bộ kiểm thử cho skew và tối ưu hóa
+## 20. Test Suite for Skew and Optimizations
 
-| Ca kiểm thử | Điều kiện | Kết quả cần đạt |
+| Test Case | Condition | Expected Outcome |
 |---|---|---|
-| Input rỗng | Không có event | Không tạo nhóm giả |
-| Một khóa duy nhất | Toàn bộ N event có cùng key | Hash skew rõ; salting + merge cho cùng SUM/COUNT |
-| Khóa phân bố đều | Nhiều key với tần suất tương tự | Không thêm overhead salting vô ích |
-| Tỷ lệ hot key tăng | 10%, 50%, 90% | Đo max partition load, thời gian và memory |
-| Duplicate `eventId` | Một event xuất hiện hai lần | Dedup/idempotency trước khi cộng |
-| Các event cùng khóa tại nhiều shard | Salt deterministic | Partial merge đúng khóa gốc |
-| Đổi số shard | 2, 4, 8 | Kết quả cuối không đổi khi chuyển theo job mới |
-| Thay input order | Shuffle sự kiện trong snapshot | `SUM/COUNT` chính xác như oracle |
-| Record amount sai scale | `10.1` hoặc null | Reject/fail theo hợp đồng, không cộng im lặng |
-| Đổi worker/partition count | 1, 4, 8 | Kết quả theo customer không thay |
-| `COUNT(DISTINCT)` xuyên shard | Cùng ID ở nhiều shard | Không cộng distinct count sai |
-| Chỉnh `eventTime` / customerId | Revision chuyển khóa nhóm/window | Rút old, thêm new, giữ version |
-| Join một-nhiều | Nhiều reference cùng khóa | Output đúng cardinality hoặc fail thiết kế |
-| Spill partition hot | RAM không đủ | Không OOM/không mất record, có quota disk |
-| Attempt speculative | Hai attempt của một task | Chỉ một partial được commit |
-| Worker crash khi rescale | Routing epoch thay đổi | Không mất hoặc nhân đôi state/event |
-| Watermark và late data | EventTime cũ sau publish | Policy update/retraction/backfill đúng |
-| Queue quá tải | Producer nhanh hơn reducer | Backpressure có giới hạn, không ăn RAM vô hạn |
-| Một node có GC rất cao | Cùng partition chạy trên node khác | Phân biệt node straggler và dữ liệu skew |
+| Empty input | Zero events | No spurious groups emitted |
+| Single unique key | All N events share one key | Clear hash skew; salting + merge yields identical SUM/COUNT |
+| Uniformly distributed keys | Many keys at equal rates | No unnecessary salting overhead |
+| Rising hot-key share | 10%, 50%, 90% | Measure max partition load, duration, and memory |
+| Duplicate `eventId` | Same event arrives twice | Dedup/idempotency before summing |
+| Same-key events across shards | Deterministic salt | Partials merge cleanly to original key |
+| Vary shard count | 2, 4, 8 | Final results match on fresh job runs |
+| Permute input order | Shuffle events in snapshot | Exact `SUM/COUNT` matches oracle |
+| Bad amount scale | `10.1` or null | Rejected/failed per contract, never silently added |
+| Vary worker/partition count | 1, 4, 8 | Per-customer results unchanged |
+| Cross-shard `COUNT(DISTINCT)` | Same ID spans shards | Local distinct counts not summed blindly |
+| `eventTime` / `customerId` update | Revision moves group/window | Old retracted, new applied, version preserved |
+| One-to-many join | Multiple references share key | Output reflects exact cardinality or fails design |
+| Spill on hot partition | Insufficient RAM | No OOM or lost records; disk quotas enforced |
+| Speculative attempts | Two attempts for one task | Only one partial commits |
+| Worker crash during rescale | Routing epoch changes | Zero lost or duplicated state/events |
+| Watermarks and late data | Old `eventTime` post-publish | Update/retraction/backfill policy honored |
+| Overloaded queue | Producer outpaces reducer | Bounded backpressure, no unbounded RAM |
+| High GC on one node | Same partition runs on another node | Distinguishes node straggler from data skew |
 
-### Bất biến dữ liệu
+### Data Invariants
 
-Khi các payment đã được validation/dedup và chỉ `PAID` đóng góp đúng một lần:
+Once payments are validated/deduplicated and only `PAID` contributes once:
 
 \[
 \sum_p\mathrm{partitionRowCount}[p]=
@@ -780,11 +780,11 @@ Khi các payment đã được validation/dedup và chỉ `PAID` đóng góp đ�
 \sum_{\mathrm{eligible}\ e}\mathrm{amount}(e).
 \]
 
-Trong ví dụ: `4+4+4+4=16`, `12+1+1+1+1=16` và tổng tiền `152.00 USD`. Với dữ liệu có reject/duplicate/retraction, các phương trình phải biểu diễn **đúng trạng thái ở từng stage** thay vì so thô message count với payment count.
+In our example: `4+4+4+4=16`, `12+1+1+1+1=16`, and total `152.00 USD`. With rejections, duplicates, or retractions, state these equations against **each stage's true state** instead of comparing raw message counts to payment counts.
 
-### Property-based test
+### Property-Based Testing
 
-Sinh nhiều event có distribution Zipf-like hoặc cố tình tạo một hot key, rồi thử nhiều cách:
+Generate synthetic Zipf-like or hot-key event streams and compare across implementations:
 
 ```text
 baseline = directAggregate(allEligibleEvents)
@@ -794,30 +794,30 @@ salted   = mergeByOriginalKey(saltedPartialAggregate(...))
 assert baseline == naive == salted
 ```
 
-Đổi thứ tự dữ liệu, kích thước chunk, số shard và số worker; giữ cùng business rules. Ngoài group equality, so event coverage/ID và thử replay có chủ đích để phát hiện double-count.
+Vary input order, chunk sizes, shard counts, and worker counts while holding business rules fixed. Beyond group equality, verify event coverage/IDs and inject intentional replays to catch double-counting.
 
-## 21. Bài tập vận dụng
+## 21. Practice Exercises
 
-**Bài 1 — Tính phân bố theo hash.** Có 100.000 thanh toán, trong đó 70.000 thuộc `c-hot`. Chia vào 16 reducer theo `hash(customerId)`. Giải thích vì sao một reducer phải nhận ít nhất 70.000 hàng và tại sao tăng lên 64 reducer chưa chắc cải thiện nút thắt này.
+**Exercise 1 — Computing hash distribution.** Out of 100,000 payments, 70,000 belong to `c-hot`. Partition into 16 reducers by `hash(customerId)`. Explain why one reducer receives at least 70,000 rows and why scaling to 64 reducers may not clear the bottleneck.
 
-**Bài 2 — Chạy Java 17.** Chạy `DistributedSkewExample`, thay 12 payment hot thành 120. Thêm id duy nhất và amount `10.00`; so partition loads cho hash và salt. Tính lại SUM/COUNT khách nóng và kiểm chứng với `direct()`. Thử `SALT_SHARDS=2`, `4` và `8`, đồng thời thay `WORKERS` phù hợp.
+**Exercise 2 — Running Java 17.** In `DistributedSkewExample`, replace 12 hot payments with 120 using unique IDs and `10.00` amounts; compare hash vs. salted partition loads. Recompute hot-customer `SUM/COUNT` and verify against `direct()`. Try `SALT_SHARDS=2`, `4`, and `8` alongside matching `WORKERS`.
 
-**Bài 3 — Combiner.** Một triệu payment của `c-hot` nằm trên 10 source partition; mỗi partition giữ 100.000 payment. Nếu dùng `SUM/COUNT`, so số bản ghi phải shuffle khi gửi từng payment với khi local combine trước. Nêu giả định về input hợp lệ, idempotency và giới hạn size của local map.
+**Exercise 3 — Combiners.** One million `c-hot` payments span 10 source partitions (100,000 each). Under `SUM/COUNT`, compare shuffled record counts raw vs. local combine. State assumptions about valid input, idempotency, and local map bounds.
 
-**Bài 4 — AVG và COUNT(DISTINCT).** Chia doanh thu theo khách thành bốn shard. Thiết kế partial `(sum,count)` để tính AVG chính xác theo quy tắc rounding. Sau đó giải thích vì sao cộng `COUNT(DISTINCT productId)` từ bốn shard có thể sai nếu một productId xuất hiện ở nhiều shard.
+**Exercise 4 — AVG and COUNT(DISTINCT).** Split customer revenue across four shards. Design `(sum,count)` partials to compute exact AVG under rounding rules. Then explain why summing `COUNT(DISTINCT productId)` across four shards breaks when a `productId` appears in multiple shards.
 
-**Bài 5 — Skew join.** Một khách có 5.000 order và 10 bản ghi profile lịch sử cùng khóa. Join naive tạo bao nhiêu cặp? Nếu báo cáo cần profile tại thời điểm order, hãy thêm điều kiện as-of join trước khi cân nhắc broadcast hay salting.
+**Exercise 5 — Skew join.** One customer has 5,000 orders and 10 historical profile records sharing the key. How many pairs does a naive join emit? If the report requires the profile active at order time, add the as-of condition before weighing broadcast vs. salting.
 
-**Bài 6 — Streaming state và correction.** Một `customerId` phát 20.000 event/giây, bao gồm `UPSERT/DELETE` cùng `paymentId`. Thiết kế tầng state theo payment ID và tầng aggregate partial theo `(customerId,windowStart,salt)`. Chứng minh cách replay version cũ không làm tăng tổng và cách sửa eventTime chuyển đóng góp sang cửa sổ khác.
+**Exercise 6 — Streaming state and corrections.** One `customerId` emits 20,000 events/s including `UPSERT/DELETE` for `paymentId`. Design a per-`paymentId` state layer and a `(customerId,windowStart,salt)` partial aggregation layer. Prove how replaying an old version never inflates totals and how changing `eventTime` moves the contribution across windows.
 
-**Bài 7 — Rescale.** Một job tăng từ 4 lên 8 worker khi source còn đang phát event. Vẽ sơ đồ chuyển keyed state, routing epoch, checkpoint và xử lý in-flight events. Nếu cập nhật `P` trước khi chuyển state, có thể xảy ra sai lệch gì?
+**Exercise 7 — Rescaling.** A job scales from 4 to 8 workers while sources emit events. Diagram keyed-state transfer, routing epochs, checkpoints, and in-flight handling. What breaks if `P` updates before state transfers?
 
-**Bài 8 — Speculative task.** Một shuffle partition mất 120 giây; sau 60 giây engine tạo thêm attempt B. Cả A và B phát partial `sum=100,count=3`. Hãy thiết kế `taskId/attemptId` và commit coordinator sao cho chỉ một partial được nhận; nêu vì sao speculation có thể không giúp nếu dữ liệu thật sự quá lớn.
+**Exercise 8 — Speculative tasks.** One shuffle partition takes 120s; after 60s the engine spawns Attempt B. Both A and B emit `sum=100,count=3`. Design `taskId/attemptId` and the commit coordinator so only one partial is accepted; explain why speculation may not help if data volume itself is huge.
 
-**Bài 9 — Chẩn đoán.** Ba partition có số hàng `[10.000,10.500,9.800]` nhưng task thứ hai chậm gấp 20 lần. Hãy chỉ ra metric CPU, disk, GC, remote wait, join fan-out và queue wait cần đo để không vội kết luận đây là data skew.
+**Exercise 9 — Diagnosis.** Three partitions hold `[10,000, 10,500, 9,800]` rows, yet the second task runs 20x slower. List CPU, disk, GC, remote wait, join fan-out, and queue-wait metrics to inspect before blaming data skew.
 
-**Bài 10 — Đối soát.** Một batch có 10.000 bản ghi nguồn, gồm 200 lỗi validation, 300 duplicate sau validation, 1.000 `PENDING` còn lại và các `PAID` hợp lệ. Hãy viết công thức số lượng sau validation/dedup/filter rồi so `sum(groupCount)` của bản hash và bản salted. Nếu có một task được retry hai lần, mô tả cách không cộng thêm partial trùng.
+**Exercise 10 — Reconciliation.** A batch has 10,000 source records: 200 validation errors, 300 post-validation duplicates, 1,000 remaining `PENDING`, and the rest valid `PAID`. Write the count invariants after validation/dedup/filter, and compare `sum(groupCount)` between hash and salted runs. Describe how retrying one task twice avoids adding duplicate partials.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Khóa nóng, dữ liệu lệch và mất cân bằng tải khiến một vài partition quyết định thời gian hoàn tất cả pipeline phân tán.** Hash theo khóa giúp gom dữ liệu cùng nhóm nhưng không tự chia nhỏ một khóa quá phổ biến. Hãy đo tần suất key, byte shuffle, số hàng join, state/spill và tail latency trước khi thay chiến lược. Local combiner giảm dữ liệu mạng; salting + merge hai cấp có thể san tải cho phép tổng hợp phân rã được, nhưng không được phá thứ tự CDC, dedup, session window hoặc ngữ nghĩa join. Mọi tối ưu phải giữ đúng record coverage, idempotency, checkpoint và kết quả `SUM/COUNT` có thể đối soát với nguồn.
+**Hot keys, data skew, and load imbalance cause a few partitions to dictate completion time across distributed pipelines.** Key hashing co-locates groups yet does not split popular keys. Measure key frequencies, shuffle bytes, join row counts, state/spill, and tail latencies before changing strategies. Local combiners cut network traffic; two-stage salting + merging balances decomposable aggregations without breaking CDC ordering, dedup, session windows, or join semantics. Every optimization must preserve record coverage, idempotency, checkpoints, and `SUM/COUNT` reconcilable against the source.

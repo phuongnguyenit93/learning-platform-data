@@ -1,58 +1,58 @@
-# Phân trang bằng setFirstResult và setMaxResults trong JPA
+# Pagination with setFirstResult and setMaxResults in JPA
 
-Trong một ứng dụng sử dụng Jakarta Persistence (JPA), truy vấn toàn bộ hàng trăm nghìn đơn hàng hoặc sản phẩm chỉ để hiển thị 20 dòng trên một màn hình là cách làm tốn tài nguyên và không cần thiết. **Phân trang (pagination)** giúp giới hạn số kết quả ứng dụng nhận trong mỗi lần đọc, hỗ trợ giao diện danh sách, báo cáo, màn hình quản trị và API.
+In a Jakarta Persistence (JPA) application, querying hundreds of thousands of orders or products just to display 20 rows on a screen is wasteful and unnecessary. **Pagination** limits the number of results the application receives per read, supporting list UIs, reports, admin screens, and APIs.
 
-JPA cung cấp hai phương thức trên `Query` và `TypedQuery` để thực hiện **offset-based pagination**:
+JPA provides two methods on `Query` and `TypedQuery` to perform **offset-based pagination**:
 
 ~~~java
 query.setFirstResult(40);
 query.setMaxResults(20);
 ~~~
 
-Ở đây:
+Here:
 
-- `setFirstResult(40)`: bỏ qua **40 kết quả đầu tiên** trong thứ tự truy vấn.
-- `setMaxResults(20)`: lấy **tối đa 20 kết quả** từ vị trí đó.
-- Nếu danh sách có ít hơn 60 kết quả, trang trả về có thể chứa ít hơn 20 dòng.
-- Nếu không còn kết quả ở vị trí bắt đầu, `getResultList()` trả danh sách rỗng.
+- `setFirstResult(40)`: skips the **first 40 results** in the query's order.
+- `setMaxResults(20)`: retrieves **at most 20 results** starting from that position.
+- If the list has fewer than 60 results, the returned page may contain fewer than 20 rows.
+- If no results exist at the starting position, `getResultList()` returns an empty list.
 
-Hai phương thức này không tự quyết định **thứ tự sắp xếp**, **tổng số bản ghi**, **số trang**, **quyền truy cập**, hay **độ ổn định khi dữ liệu thay đổi**. Để phân trang đúng, cần kết hợp chúng với `ORDER BY` có tính xác định, bộ lọc đồng nhất và một chiến lược đếm hoặc điều hướng trang phù hợp.
+These two methods do not by themselves establish **sort order**, **total record count**, **page count**, **access permissions**, or **stability when data changes**. To paginate properly, combine them with a deterministic `ORDER BY`, consistent filters, and an appropriate counting or page-navigation strategy.
 
-Bài học tập trung vào cách dùng `setFirstResult` và `setMaxResults` với JPQL, Criteria API, Native SQL và DTO projection; đồng thời giải thích các bẫy N+1, JOIN FETCH collection, DISTINCT, GROUP BY, hiệu năng của offset lớn, tính nhất quán giữa các trang và cách kiểm thử.
+This lesson focuses on using `setFirstResult` and `setMaxResults` with JPQL, Criteria API, Native SQL, and DTO projections; it also explains pitfalls such as N+1 queries, collection `JOIN FETCH`, `DISTINCT`, `GROUP BY`, performance of large offsets, cross-page consistency, and testing.
 
-## 1. Phân trang giải quyết bài toán gì?
+## 1. What Problem Does Pagination Solve?
 
-Giả sử database có 125 đơn hàng thỏa điều kiện:
+Suppose the database has 125 orders matching a condition:
 
 ~~~text
-125 đơn hàng sau WHERE và ORDER BY
+125 orders after WHERE and ORDER BY
     |
-    +-- Trang 1: hàng 0  -> 19
-    +-- Trang 2: hàng 20 -> 39
-    +-- Trang 3: hàng 40 -> 59
-    +-- Trang 4: hàng 60 -> 79
-    +-- Trang 5: hàng 80 -> 99
-    +-- Trang 6: hàng 100 -> 119
-    +-- Trang 7: hàng 120 -> 124 (chỉ có 5)
+    +-- Page 1: rows 0   -> 19
+    +-- Page 2: rows 20  -> 39
+    +-- Page 3: rows 40  -> 59
+    +-- Page 4: rows 60  -> 79
+    +-- Page 5: rows 80  -> 99
+    +-- Page 6: rows 100 -> 119
+    +-- Page 7: rows 120 -> 124 (only 5)
 ~~~
 
-Một trang có kích thước `size = 20`; chỉ trang cuối có thể trả ít hơn 20.
+A page has `size = 20`; only the last page may return fewer than 20.
 
-Với quy ước **page index bắt đầu từ 0**:
+Using a **0-based page index** convention:
 
-| Trang hiển thị cho người dùng | `pageIndex` | `setFirstResult` | `setMaxResults` | Số hàng tối đa |
+| Page Shown to User | `pageIndex` | `setFirstResult` | `setMaxResults` | Max Rows |
 | --- | ---: | ---: | ---: | ---: |
-| Trang 1 | 0 | 0 | 20 | 20 |
-| Trang 2 | 1 | 20 | 20 | 20 |
-| Trang 3 | 2 | 40 | 20 | 20 |
-| Trang 4 | 3 | 60 | 20 | 20 |
-| Trang 7 | 6 | 120 | 20 | 5 |
+| Page 1 | 0 | 0 | 20 | 20 |
+| Page 2 | 1 | 20 | 20 | 20 |
+| Page 3 | 2 | 40 | 20 | 20 |
+| Page 4 | 3 | 60 | 20 | 20 |
+| Page 7 | 6 | 120 | 20 | 5 |
 
-`setMaxResults(20)` vẫn bằng 20 ở trang cuối. Nó biểu diễn **giới hạn**, không biểu diễn số phần tử bắt buộc phải trả.
+`setMaxResults(20)` remains 20 on the last page. It expresses a **limit**, not a mandatory exact number of elements to return.
 
-### Tại sao không tải hết rồi tự cắt List?
+### Why Not Load Everything and Slice the List?
 
-Không nên:
+Avoid:
 
 ~~~java
 List<PurchaseOrder> all = em.createQuery(
@@ -64,9 +64,9 @@ List<PurchaseOrder> page =
     all.subList(40, Math.min(60, all.size()));
 ~~~
 
-Cách này đã khiến database gửi toàn bộ danh sách, JPA tạo nhiều managed entities và ứng dụng giữ chúng trong RAM. `subList` chỉ cắt ở phía Java **sau khi chi phí truy vấn/tải dữ liệu đã xảy ra**.
+This forces the database to send the entire list, JPA instantiates many managed entities, and the application holds them in RAM. `subList` slices in Java **only after the query/loading cost has already been paid**.
 
-Cách đúng là áp dụng giới hạn ngay trên JPA query:
+The right approach is to apply limits directly on the JPA query:
 
 ~~~java
 List<PurchaseOrder> page = em.createQuery(
@@ -78,11 +78,11 @@ List<PurchaseOrder> page = em.createQuery(
     .getResultList();
 ~~~
 
-Provider thường đưa phân trang xuống SQL theo dialect hoặc dùng cơ chế tương ứng; tuy nhiên cần xem SQL thực tế, nhất là với các truy vấn có fetch join collection hoặc các cấu trúc phức tạp.
+The provider typically pushes pagination down to SQL per dialect or uses an equivalent mechanism; still, inspect the actual SQL, especially for queries with collection fetch joins or complex structures.
 
-## 2. Hai API chính và ý nghĩa tham số
+## 2. The Two Core APIs and Parameter Meanings
 
-Các lời gọi điển hình:
+Typical calls:
 
 ~~~java
 TypedQuery<PurchaseOrder> q = em.createQuery(
@@ -96,57 +96,57 @@ q.setMaxResults(10);
 List<PurchaseOrder> result = q.getResultList();
 ~~~
 
-Hai phương thức:
+The two methods:
 
 ~~~java
 Query setFirstResult(int startPosition);
 Query setMaxResults(int maxResult);
 ~~~
 
-`TypedQuery<T>` có các phương thức tương ứng trả kiểu TypedQuery phù hợp để có thể chain.
+`TypedQuery<T>` exposes corresponding methods returning the typed `TypedQuery` for chaining.
 
 ### setFirstResult
 
-`startPosition` là **vị trí bắt đầu tính từ 0** trong tập kết quả truy vấn đã sắp xếp:
+`startPosition` is the **0-based starting position** in the ordered query result set:
 
-- `0`: bắt đầu từ kết quả đầu tiên.
-- `10`: bỏ qua mười kết quả đầu tiên.
-- `100`: bắt đầu từ kết quả thứ 101 nếu đếm theo cách nói thông thường.
+- `0`: start from the first result.
+- `10`: skip the first ten results.
+- `100`: start at the 101st result in everyday counting.
 
-Không truyền số trang vào `setFirstResult` trừ khi kích thước trang chính xác bằng 1.
+Do not pass the page number into `setFirstResult` unless the page size is exactly 1.
 
 ### setMaxResults
 
-`maxResult` là **số kết quả tối đa muốn nhận**, không phải chỉ số của kết quả cuối:
+`maxResult` is the **maximum number of results to retrieve**, not the index of the last result:
 
-- `10`: trả tối đa mười kết quả.
-- `20`: trả tối đa hai mươi kết quả.
-- `0`: giới hạn không có kết quả; về mặt API là một giá trị không âm hợp lệ, nhưng thường không hữu ích cho một trang UI.
+- `10`: return at most ten results.
+- `20`: return at most twenty results.
+- `0`: limit to zero results; valid as a non-negative argument per API, though usually unhelpful for a UI page.
 
-Giá trị âm không hợp lệ và API có thể ném `IllegalArgumentException`.
+Negative values are invalid and the API may throw `IllegalArgumentException`.
 
-### Giá trị mặc định
+### Default Values
 
-Nếu không gọi `setFirstResult`, query bắt đầu từ vị trí 0. Nếu không gọi `setMaxResults`, không có giới hạn trang có chủ đích của ứng dụng; `getMaxResults()` thông thường báo `Integer.MAX_VALUE` theo contract JPA.
+If `setFirstResult` is not called, the query starts at position 0. If `setMaxResults` is not called, there is no application-imposed page limit; `getMaxResults()` typically reports `Integer.MAX_VALUE` per the JPA contract.
 
-Vì vậy, **không gọi setMaxResults không đồng nghĩa mặc định lấy 20 phần tử**. Một API công khai nên có giới hạn kích thước trang rõ ràng.
+Thus, **omitting `setMaxResults` does not default to fetching 20 items**. A public API should enforce an explicit page size limit.
 
-## 3. Công thức từ số trang sang offset
+## 3. Formula from Page Number to Offset
 
-Với page index bắt đầu từ 0:
+With a 0-based page index:
 
 \[
 \text{offset} = \text{pageIndex} \times \text{pageSize}
 \]
 
-Sau đó:
+Then:
 
 ~~~java
 query.setFirstResult(pageIndex * pageSize);
 query.setMaxResults(pageSize);
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 pageIndex = 3
@@ -155,39 +155,39 @@ pageSize  = 25
 offset    = 3 * 25 = 75
 limit     = 25
 
--> lấy tối đa 25 kết quả, bỏ qua 75 kết quả đầu.
+-> fetch at most 25 results, skipping the first 75.
 ~~~
 
-### Giao diện đánh số trang từ 1
+### 1-Based Page Numbering in UIs
 
-Người dùng thường thấy “Trang 1, 2, 3…”, trong khi code dễ dùng `pageIndex = 0, 1, 2…`.
+Users typically see "Page 1, 2, 3...", while backend code conveniently uses `pageIndex = 0, 1, 2...`.
 
-Nếu request nhận `pageNumber` bắt đầu từ 1:
+If a request accepts a 1-based `pageNumber`:
 
 ~~~java
 int pageIndex = pageNumber - 1;
 int offset = pageIndex * pageSize;
 ~~~
 
-Phải validate `pageNumber >= 1` **trước khi trừ 1**. Không dùng nhầm `pageNumber * size`, vì trang hiển thị đầu tiên sẽ bỏ qua cả một trang dữ liệu.
+Validate `pageNumber >= 1` **before subtracting 1**. Never mistakenly compute `pageNumber * size`, as the first displayed page would skip an entire page of data.
 
-### Offset không phải số thứ tự ID
+### Offset Is Not an ID Number
 
-`setFirstResult(100)` không có nghĩa “lấy Order có ID bắt đầu từ 100”. Nó có nghĩa **bỏ qua 100 hàng theo kết quả truy vấn**, bất kể các ID là 1, 4, 100, 1000 hay UUID.
+`setFirstResult(100)` does not mean "get `Orders` with ID starting from 100." It means **skip 100 rows in the query result**, regardless of whether IDs are 1, 4, 100, 1000, or UUIDs.
 
-Đây là lý do một truy vấn có ORDER BY quan trọng hơn cách đánh số ID của entity.
+That is why an `ORDER BY` clause matters more than how entity IDs are numbered.
 
-## 4. Tránh lỗi overflow khi nhân page với size
+## 4. Preventing Integer Overflow When Multiplying Page by Size
 
-Biểu thức:
+The expression:
 
 ~~~java
 int offset = pageIndex * pageSize;
 ~~~
 
-có thể **tràn số int** nếu hai giá trị đầu vào lớn. Dù người dùng bình thường chỉ tải vài trang, API không nên tin input tùy ý.
+can **overflow `int`** if either input is large. Even though normal users only view a few pages, APIs must not trust arbitrary inputs.
 
-Một helper an toàn:
+A safe helper:
 
 ~~~java
 public static int offsetOf(
@@ -196,64 +196,64 @@ public static int offsetOf(
 
     if (pageIndex < 0) {
         throw new IllegalArgumentException(
-            "pageIndex phải >= 0");
+            "pageIndex must be >= 0");
     }
 
     if (pageSize < 1 || pageSize > 100) {
         throw new IllegalArgumentException(
-            "pageSize phải trong [1, 100]");
+            "pageSize must be in [1, 100]");
     }
 
     long offset = (long) pageIndex * pageSize;
 
     if (offset > Integer.MAX_VALUE) {
         throw new IllegalArgumentException(
-            "Offset vượt giới hạn JPA int");
+            "Offset exceeds JPA int limit");
     }
 
     return (int) offset;
 }
 ~~~
 
-### Tại sao tính bằng long?
+### Why Compute Using long?
 
-JPA nhận một tham số `int` cho `setFirstResult`, nhưng phép nhân nên thực hiện bằng `long` trước để phát hiện vượt ngưỡng mà không bị overflow.
+JPA takes an `int` parameter for `setFirstResult`, yet the multiplication should be done in `long` first to detect threshold breaches without overflow.
 
-Không nên:
+Avoid:
 
 ~~~java
 long offset = (long) (pageIndex * pageSize);
 ~~~
 
-vì phép nhân đã được tính ở `int` **trước khi ép sang long**. Hãy ép trước phép nhân:
+because the multiplication occurs in `int` **before casting to `long`**. Cast before multiplying:
 
 ~~~java
 long offset = (long) pageIndex * pageSize;
 ~~~
 
-### Giới hạn page size là quy tắc ứng dụng
+### Page Size Cap Is an Application Policy
 
-`pageSize <= 100` chỉ là ví dụ policy của API. JPA không áp một mức 100 chung. Với xuất dữ liệu nội bộ, page size có thể khác nhưng vẫn cần cân bằng bộ nhớ, độ trễ, tải database và kích thước response.
+`pageSize <= 100` is just an example API policy. JPA does not enforce a universal limit of 100. For internal exports, page size can differ while still balancing memory, latency, database load, and response size.
 
-## 5. ORDER BY là điều kiện thiết yếu của phân trang
+## 5. ORDER BY Is Essential for Pagination
 
-Truy vấn:
+The query:
 
 ~~~jpql
 SELECT o FROM PurchaseOrder o
 ~~~
 
-không hứa hẹn các hàng được trả theo thứ tự cố định. Database có thể thay đổi execution plan, dùng index khác hoặc phân phối kết quả khác khi dữ liệu đổi.
+does not guarantee rows are returned in any fixed order. The database can switch execution plans, pick a different index, or distribute results differently as data changes.
 
-Nếu áp:
+Applying:
 
 ~~~java
 query.setFirstResult(0).setMaxResults(20);
 ~~~
 
-vào query không có ORDER BY, “20 dòng đầu tiên” **không được xác định ổn định**.
+to a query without `ORDER BY` leaves "the first 20 rows" **non-deterministic**.
 
-### Ví dụ đúng
+### Proper Example
 
 ~~~jpql
 SELECT o
@@ -262,17 +262,17 @@ WHERE o.status = :status
 ORDER BY o.placedAt DESC, o.id DESC
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Đơn mới đặt xuất hiện trước.
-2. Nếu hai đơn có cùng `placedAt`, đơn có ID lớn hơn đứng trước.
-3. `id` là khóa duy nhất, tạo thứ tự tường minh cho các trường hợp hòa thời gian.
+1. Most recently placed orders appear first.
+2. If two orders share the same `placedAt`, the one with the larger ID comes first.
+3. `id` is a unique key, establishing an explicit order for timestamp ties.
 
-**Không phân trang theo một thứ tự chưa được xác định.**
+**Never paginate over an unspecified order.**
 
-## 6. Tie-breaker: vì sao sort theo ngày chưa đủ?
+## 6. Tie-Breaker: Why Sorting by Date Alone Is Insufficient
 
-Giả sử có các đơn:
+Suppose we have orders:
 
 | ID | placedAt |
 | ---: | --- |
@@ -281,29 +281,29 @@ Giả sử có các đơn:
 | 103 | 2027-06-01 09:00 |
 | 104 | 2027-06-01 08:59 |
 
-Nếu query chỉ có:
+If the query only specifies:
 
 ~~~jpql
 ORDER BY o.placedAt DESC
 ~~~
 
-thì ba đơn đầu có cùng `placedAt`. DBMS không phải cam kết thứ tự giữa 101, 102 và 103. Khi phân trang kích thước 2, các lần query có thể trả nhóm cùng thời gian theo thứ tự khác, tạo nguy cơ trùng/bỏ sót giữa các trang.
+the first three orders tie on `placedAt`. The DBMS does not promise any relative order among 101, 102, and 103. When paginating with size 2, different executions can order the tied group differently, risking duplicates or omissions across pages.
 
-Thêm:
+Add:
 
 ~~~jpql
 ORDER BY o.placedAt DESC, o.id DESC
 ~~~
 
-để tạo thứ tự toàn phần khi ID là duy nhất.
+to create a total order when IDs are unique.
 
-### Tie-breaker không giải quyết mọi thay đổi concurrent
+### A Tie-Breaker Does Not Solve Concurrent Modifications
 
-Ngay cả khi ORDER BY ổn định, một Order mới được chèn ở đầu giữa hai lần đọc vẫn có thể làm các offset bị dịch. Tie-breaker giải quyết **sự nhập nhằng của thứ tự trên cùng tập dữ liệu**, không biến các request riêng thành cùng một snapshot.
+Even with a deterministic `ORDER BY`, a new `Order` inserted at the top between two reads still shifts offsets. A tie-breaker resolves **ordering ambiguity on a static dataset**, rather than turning separate requests into a single snapshot.
 
-## 7. Mô hình entity ví dụ
+## 7. Example Entity Model
 
-Ta dùng mô hình đơn hàng:
+We use an order model:
 
 ~~~text
 Customer (1) ------ (N) PurchaseOrder (1) ------ (N) OrderLine
@@ -315,7 +315,7 @@ Customer (1) ------ (N) PurchaseOrder (1) ------ (N) OrderLine
                            customer_id
 ~~~
 
-Một `PurchaseOrder` thuộc một `Customer`. Mỗi đơn có thể có nhiều `OrderLine`. Trường `totalAmount` ở Order là **tổng được lưu/duy trì theo nghiệp vụ**, không phải giá được tự tính lại từ SKU hiện tại mỗi khi đọc.
+A `PurchaseOrder` belongs to one `Customer`. Each order can have multiple `OrderLine`s. `totalAmount` on `Order` is a **business-maintained stored total**, not recalculated from current SKU prices on every read.
 
 ### 7.1. Customer
 
@@ -351,7 +351,7 @@ public class Customer {
 }
 ~~~
 
-### 7.2. Trạng thái đơn hàng
+### 7.2. Order Status
 
 ~~~java
 package com.example.shop;
@@ -456,34 +456,34 @@ public class OrderLine {
 }
 ~~~
 
-### Dữ liệu ví dụ
+### Sample Data
 
 | Order ID | Tenant | Customer | placedAt | Status | totalAmount |
 | ---: | ---: | --- | --- | --- | ---: |
 | 105 | 10 | An | 2027-06-03 14:10 | PAID | 800.000 |
-| 104 | 10 | Bình | 2027-06-03 14:08 | PAID | 350.000 |
+| 104 | 10 | Binh | 2027-06-03 14:08 | PAID | 350.000 |
 | 103 | 10 | An | 2027-06-02 10:15 | PENDING | 200.000 |
 | 102 | 10 | Chi | 2027-06-01 09:00 | PAID | 450.000 |
-| 101 | 10 | Bình | 2027-06-01 09:00 | PAID | 150.000 |
+| 101 | 10 | Binh | 2027-06-01 09:00 | PAID | 150.000 |
 | 901 | 20 | An | 2027-06-03 14:11 | PAID | 900.000 |
 
-Với tenant=10, status=PAID, sắp theo `placedAt DESC, id DESC`, kết quả logic là:
+With `tenant=10`, `status=PAID`, sorted by `placedAt DESC, id DESC`, the logical sequence is:
 
 ~~~text
 [105, 104, 102, 101]
 ~~~
 
-Chọn `pageIndex=1`, `size=2`:
+Choosing `pageIndex=1`, `size=2`:
 
 ~~~text
 offset=2, limit=2 -> [102, 101]
 ~~~
 
-Order 901 **không xuất hiện** dù có thời điểm mới nhất, vì không thuộc tenant đang được phép truy cập.
+Order 901 **does not appear** even though it has the newest timestamp, because it does not belong to the authorized tenant.
 
-## 8. Ví dụ JPQL TypedQuery đầy đủ
+## 8. Complete JPQL TypedQuery Example
 
-Tìm đơn PAID trong tenant hiện hành, mỗi trang 20 đơn:
+Find `PAID` orders in the current tenant, 20 orders per page:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -516,31 +516,31 @@ public List<PurchaseOrder> findPaidOrders(
 }
 ~~~
 
-Phương thức `offsetOf(...)` ở mục 4. Trong trường hợp thực tế, `tenantId` phải được lấy từ ngữ cảnh xác thực đáng tin, không chỉ từ request do client tự khai báo.
+`offsetOf(...)` is from Section 4. In real applications, `tenantId` must come from a trusted authentication context, not unverified client-supplied requests.
 
-### Vì sao dùng TypedQuery?
+### Why Use TypedQuery?
 
-`TypedQuery<PurchaseOrder>` giúp kết quả Java có kiểu `PurchaseOrder`, tránh ép từng phần tử từ `Object`. Nó **không** tự giải quyết N+1, transaction hoặc pagination consistency.
+`TypedQuery<PurchaseOrder>` gives the Java result type `PurchaseOrder`, avoiding casting each element from `Object`. It **does not** automatically solve N+1, transactions, or pagination consistency.
 
-### Vì sao dùng named parameter?
+### Why Use Named Parameters?
 
-`:tenantId` và `:status` được bind bằng `setParameter(...)`. Giá trị từ request không được nối thẳng vào chuỗi JPQL. Cấu trúc sắp xếp phải được kiểm soát riêng, vì tên trường/ASC/DESC không phải một dữ liệu giá trị đơn thuần để bind tùy tiện.
+`:tenantId` and `:status` are bound via `setParameter(...)`. Request values must never be concatenated directly into JPQL strings. Sort structure must be controlled separately, as field names and `ASC`/`DESC` are not simple data values to bind arbitrarily.
 
-### Có nên trả entity cho giao diện danh sách?
+### Should Entities Be Returned to List UIs?
 
-Có thể, nếu service cần thao tác tiếp trên managed entity. Nhưng nếu API chỉ hiển thị một số cột, **DTO projection** thường làm rõ contract và giảm nguy cơ lazy loading. Phần kế tiếp minh họa.
+Possibly, if the service needs to perform further operations on managed entities. However, if the API only displays a few columns, **DTO projection** generally clarifies the contract and reduces lazy-loading risk. The next section illustrates this.
 
-## 9. Phân trang DTO projection
+## 9. Paginating DTO Projections
 
-Màn hình chỉ cần:
+The screen only needs:
 
 ~~~text
-Order ID | Ngày đặt | Trạng thái | Khách hàng | Tổng tiền
+Order ID | Placed At | Status | Customer | Total Amount
 ~~~
 
-Không cần trả một object graph gồm Order, Customer và toàn bộ OrderLine.
+There is no need to return an object graph containing `Order`, `Customer`, and all `OrderLine`s.
 
-Tạo DTO:
+Create a DTO:
 
 ~~~java
 package com.example.shop.dto;
@@ -558,7 +558,7 @@ public record OrderListRow(
 }
 ~~~
 
-DTO dùng Java `record` (Java 16+); với dự án dùng Java cũ, thay bằng POJO có constructor tương thích.
+The DTO uses a Java `record` (Java 16+); for older Java versions, replace with a POJO having a compatible constructor.
 
 JPQL constructor expression:
 
@@ -581,32 +581,32 @@ List<OrderListRow> page = query
     .getResultList();
 ~~~
 
-### DTO và phân trang bổ sung nhau
+### DTOs and Pagination Complement Each Other
 
-- `setFirstResult`/`setMaxResults` giới hạn **số hàng kết quả**.
-- `SELECT NEW ...` giới hạn **những giá trị cần đưa vào kết quả Java**.
-- `JOIN o.customer c` cho phép chọn `c.name` trực tiếp, không cần tạo một graph entity đầy đủ để serializer tự gọi `order.getCustomer()`.
-- `ORDER BY o.placedAt DESC, o.id DESC` bảo đảm thứ tự có tie-breaker.
+- `setFirstResult`/`setMaxResults` limit **the number of result rows**.
+- `SELECT NEW ...` limits **the values materialized into Java results**.
+- `JOIN o.customer c` lets you select `c.name` directly, without creating a full entity graph where a serializer calls `order.getCustomer()`.
+- `ORDER BY o.placedAt DESC, o.id DESC` ensures deterministic ordering with a tie-breaker.
 
-**DTO không phải managed entity.** Đổi `OrderListRow.totalAmount` (nếu DTO mutable) không kích hoạt dirty checking cập nhật PurchaseOrder trong database.
+**DTOs are not managed entities.** Changing `OrderListRow.totalAmount` (if the DTO were mutable) does not trigger dirty checking to update `PurchaseOrder` in the database.
 
-### DTO không làm truy vấn chậm trở nên nhanh một cách kỳ diệu
+### DTOs Do Not Magically Make Slow Queries Fast
 
-Nếu query JOIN nhiều collection hoặc có subquery/aggregate nặng, DTO vẫn phải chờ database hoàn thành công việc. Nhưng DTO giúp tránh việc tải các thuộc tính/association không cần và tạo contract đọc dữ liệu rõ.
+If a query joins multiple collections or runs heavy subqueries/aggregates, the DTO still has to wait for the database to finish that work. However, DTOs avoid loading unused attributes/associations and establish a clean read contract.
 
-## 10. Query.count và metadata của một trang
+## 10. Query.count and Page Metadata
 
-UI thường cần:
+The UI often needs:
 
 ~~~text
-Trang 3 / 7
-Tổng cộng 125 đơn hàng
-Có trang tiếp theo: Có
+Page 3 / 7
+Total 125 orders
+Has next page: Yes
 ~~~
 
-`setFirstResult` và `setMaxResults` **không tự trả tổng số hàng khớp bộ lọc**. Phải chạy một query COUNT riêng hoặc dùng cơ chế điều hướng không cần total.
+`setFirstResult` and `setMaxResults` **do not automatically return the total matching row count**. You must execute a separate `COUNT` query or use a navigation pattern that does not require a total.
 
-Ví dụ:
+Example:
 
 ~~~java
 Long total = em.createQuery(
@@ -619,11 +619,11 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-`COUNT(o)` trong JPQL trả `Long`. Không ép mặc định sang `Integer` vì giá trị có thể lớn hơn giới hạn int.
+`COUNT(o)` in JPQL returns `Long`. Do not cast to `Integer` by default, as the count may exceed `int` range.
 
-### Count query không cần ORDER BY
+### Count Queries Do Not Need ORDER BY
 
-Một query chỉ trả tổng:
+A query returning only a total:
 
 ~~~jpql
 SELECT COUNT(o)
@@ -631,37 +631,37 @@ FROM PurchaseOrder o
 WHERE ...
 ~~~
 
-không cần sắp xếp toàn bộ Orders trước khi đếm. Không sao chép `ORDER BY` từ query trang sang count query nếu nó không phục vụ mục đích count.
+does not need to sort all `Orders` before counting. Do not copy `ORDER BY` from the page query into the count query when it serves no counting purpose.
 
-### Không áp pagination lên count query
+### Do Not Apply Pagination to the Count Query
 
-Nếu code:
+If code does:
 
 ~~~java
 countQuery.setFirstResult(40);
 countQuery.setMaxResults(20);
 ~~~
 
-thì không còn ý nghĩa đếm toàn bộ kết quả lọc. Một aggregate count thường trả **một hàng**; phân trang hàng scalar ấy thậm chí có thể làm kết quả rỗng nếu offset lớn hơn 0.
+it defeats counting the entire filtered set. An aggregate count usually returns **one row**; paginating that single scalar row can even yield an empty result when offset > 0.
 
-**COUNT phải đếm toàn bộ tập dữ liệu khớp bộ lọc**, không chỉ số dòng của trang đang mở.
+**`COUNT` must count the entire filtered dataset**, not only the rows on the current page.
 
-## 11. Tính totalPages và hasNext đúng
+## 11. Computing totalPages and hasNext Correctly
 
-Giả sử:
+Suppose:
 
 ~~~text
 totalElements = 125
 pageSize = 20
 ~~~
 
-Số trang:
+Number of pages:
 
 \[
 \text{totalPages} = \left\lceil \frac{\text{totalElements}}{\text{pageSize}} \right\rceil
 \]
 
-Không nên cộng `size - 1` tùy tiện vào `long total` khi có thể vượt giới hạn long. Có thể tính bằng thương và số dư:
+Avoid blindly adding `size - 1` to `long total` when it could overflow `long`. Compute using quotient and remainder:
 
 ~~~java
 public static long totalPages(
@@ -669,11 +669,11 @@ public static long totalPages(
 
     if (totalElements < 0) {
         throw new IllegalArgumentException(
-            "totalElements phải không âm");
+            "totalElements must be non-negative");
     }
     if (pageSize <= 0) {
         throw new IllegalArgumentException(
-            "pageSize phải dương");
+            "pageSize must be positive");
     }
 
     long pages = totalElements / pageSize;
@@ -684,18 +684,18 @@ public static long totalPages(
 }
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
-125 / 20 = 6 dư 5
+125 / 20 = 6 remainder 5
 totalPages = 7
 ~~~
 
-Với `totalElements=0`, hàm trên trả `totalPages=0`. Một số UI muốn hiển thị “Trang 1/1” cho trang rỗng; đó là **quy ước UI**, nên tách khỏi cách tính số trang có dữ liệu.
+For `totalElements=0`, the function returns `totalPages=0`. Some UIs want to display "Page 1/1" for an empty result; that is a **UI convention** and should stay separate from calculating data-bearing page counts.
 
 ### HasNext
 
-Nếu có total:
+When total is available:
 
 ~~~java
 long offset = (long) pageIndex * pageSize;
@@ -703,18 +703,18 @@ boolean hasNext =
     offset + rows.size() < totalElements;
 ~~~
 
-Nếu `rows` rỗng ở một page vượt phạm vi, điều kiện trên cần được hiểu theo metadata request. Có thể xử lý `hasNext` bằng vị trí cuối lý thuyết của trang khi mong muốn:
+If `rows` is empty on an out-of-range page, the condition above should align with request metadata semantics. You can alternatively compute `hasNext` using the theoretical end position of the page when desired:
 
 ~~~java
 boolean hasNext =
     offset + pageSize < totalElements;
 ~~~
 
-Với page hợp lệ và dữ liệu không đổi, hai cách cho cùng kết quả khi trang đầy. Khi dữ liệu thay đổi giữa count và page hoặc request nằm ngoài phạm vi, cần định nghĩa API semantics rõ ràng.
+For valid pages on static data, both yield the same result when the page is full. When data changes between count and page or requests go out of bounds, define clear API semantics.
 
-## 12. DTO cho response phân trang
+## 12. DTO for Paginated Responses
 
-Một API có thể trả:
+An API may return:
 
 ~~~json
 {
@@ -735,9 +735,9 @@ Một API có thể trả:
 }
 ~~~
 
-Đây là **cấu trúc API minh họa**, không phải đối tượng JSON do JPA tự tạo.
+This is an **illustrative API structure**, not a JSON object generated automatically by JPA.
 
-Một Java record tổng quát:
+A generic Java record:
 
 ~~~java
 package com.example.shop.dto;
@@ -775,39 +775,39 @@ PageResult<OrderListRow> response =
         rows, page, size, total, pages, hasNext);
 ~~~
 
-Nếu `rows` và `total` được thực hiện trong hai câu SQL khác nhau, chúng có thể thấy **hai snapshot khác nhau** tùy transaction isolation. Bảng metadata không tự bảo đảm total luôn khớp chính xác với page ở một hệ thống đang có cập nhật concurrent.
+If `rows` and `total` execute as two separate SQL statements, they may observe **two different snapshots** depending on transaction isolation. Metadata tables do not guarantee total always matches the page exactly in a system under concurrent updates.
 
-## 13. Query có nhiều bộ lọc phải thống nhất với COUNT
+## 13. Multi-Filter Queries Must Stay Consistent with COUNT
 
-Giả sử người dùng tìm:
+Suppose the user searches:
 
 ~~~text
 tenantId = 10
 status = PAID
 placedAt >= from
 placedAt < to
-customerName chứa "an"
+customerName contains "an"
 ~~~
 
-Query trang phải áp dụng đủ các điều kiện ấy trước ORDER BY và pagination.
+The page query must apply all these conditions before `ORDER BY` and pagination.
 
-Nếu count query quên điều kiện `customerName`, giao diện có thể hiển thị:
+If the count query forgets the `customerName` condition, the UI may display:
 
 ~~~text
-5 đơn trên trang hiện tại,
-nhưng totalElements = 10.000
+5 orders on current page,
+but totalElements = 10,000
 ~~~
 
-dù chỉ có 5 đơn thật sự phù hợp toàn bộ filter.
+even though only 5 orders actually match the full filter.
 
-### Quy tắc
+### Rule
 
-> Filter của query trang và filter của count query phải có cùng ngữ nghĩa; chỉ phần SELECT/ORDER BY/pagination khác nhau khi thích hợp.
+> The page query's filters and the count query's filters must have identical semantics; only `SELECT`, `ORDER BY`, and pagination differ where appropriate.
 
-Ví dụ hai JPQL:
+Two JPQL examples:
 
 ~~~jpql
--- Query trang
+-- Page query
 SELECT NEW com.example.shop.dto.OrderListRow(
     o.id, o.placedAt, o.status, c.name, o.totalAmount
 )
@@ -821,7 +821,7 @@ ORDER BY o.placedAt DESC, o.id DESC
 ~~~
 
 ~~~jpql
--- Query COUNT
+-- COUNT query
 SELECT COUNT(o)
 FROM PurchaseOrder o JOIN o.customer c
 WHERE o.tenantId = :tenantId
@@ -831,19 +831,19 @@ WHERE o.tenantId = :tenantId
   AND LOWER(c.name) LIKE :customerPattern
 ~~~
 
-Không cần JOIN Customer trong count query nếu bộ lọc/logic khác không nhắc đến Customer, nhưng ở ví dụ này nó cần cho điều kiện `c.name`.
+There is no need to `JOIN Customer` in the count query if no filter or logic references `Customer`, though in this example it is required for the `c.name` condition.
 
-### Phân biệt bộ lọc và fetch
+### Distinguishing Filtering from Fetching
 
-Một JOIN để lọc Customer name không đồng nghĩa cần `JOIN FETCH` toàn bộ Customer. Với DTO projection, ta chỉ chọn `c.name`.
+Joining to filter on `Customer` name does not mean you need `JOIN FETCH` for the entire `Customer`. With DTO projection, we simply select `c.name`.
 
-Không sao chép JOIN FETCH collection vào count query. Count cần đếm root entities, không cần khởi tạo object graph.
+Never copy collection `JOIN FETCH` clauses into the count query. Count needs to count root entities, not initialize an object graph.
 
-## 14. Một service paged DTO hoàn chỉnh bằng Criteria API
+## 14. Complete Paged DTO Service Using Criteria API
 
-Khi bộ lọc tùy chọn tăng, Criteria API giúp dựng query trang và query đếm dựa trên cùng logic, nhưng vẫn cần tạo `Root` và `Predicate` riêng cho mỗi query.
+When optional filters grow, the Criteria API helps build both the page query and count query from shared logic, while still creating separate `Root`s and `Predicate`s for each query.
 
-Định nghĩa filter:
+Filter definition:
 
 ~~~java
 package com.example.shop.dto;
@@ -858,7 +858,7 @@ public record OrderFilter(
 }
 ~~~
 
-Service sử dụng `CriteriaBuilder`:
+Service using `CriteriaBuilder`:
 
 ~~~java
 package com.example.shop;
@@ -895,7 +895,7 @@ public class OrderPageService {
 
         CriteriaBuilder cb = em.getCriteriaBuilder();
 
-        // Query nội dung trang.
+        // Page content query.
         CriteriaQuery<OrderListRow> dataQuery =
             cb.createQuery(OrderListRow.class);
         Root<PurchaseOrder> o = dataQuery.from(
@@ -926,7 +926,7 @@ public class OrderPageService {
                 .setMaxResults(pageSize)
                 .getResultList();
 
-        // Query đếm, với Root/Predicate mới.
+        // Count query, with fresh Root/Predicates.
         CriteriaQuery<Long> countQuery =
             cb.createQuery(Long.class);
         Root<PurchaseOrder> countRoot =
@@ -963,7 +963,7 @@ public class OrderPageService {
 
         List<Predicate> predicates = new ArrayList<>();
 
-        // Điều kiện quyền truy cập: không được bỏ qua.
+        // Access control predicate: must not be omitted.
         predicates.add(cb.equal(
             order.get("tenantId"), tenantId));
 
@@ -994,7 +994,7 @@ public class OrderPageService {
 
         if (tenantId <= 0 || filter == null) {
             throw new IllegalArgumentException(
-                "tenantId/filter không hợp lệ");
+                "Invalid tenantId/filter");
         }
 
         Instant from = filter.fromInclusive();
@@ -1003,7 +1003,7 @@ public class OrderPageService {
         if (from != null && to != null
                 && !from.isBefore(to)) {
             throw new IllegalArgumentException(
-                "Khoảng thời gian phải có from < to");
+                "Time range must have from < to");
         }
     }
 
@@ -1012,13 +1012,13 @@ public class OrderPageService {
 
         if (pageIndex < 0 || size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                "Chỉ số trang hoặc page size không hợp lệ");
+                "Invalid page index or page size");
         }
 
         long offset = (long) pageIndex * size;
         if (offset > Integer.MAX_VALUE) {
             throw new IllegalArgumentException(
-                "Offset vượt giới hạn");
+                "Offset exceeds limit");
         }
 
         return (int) offset;
@@ -1033,26 +1033,26 @@ public class OrderPageService {
 }
 ~~~
 
-### Phân tích thiết kế
+### Design Analysis
 
-1. `tenantId` là điều kiện **bắt buộc**, nằm trong cả data và count query.
-2. Các thuộc tính của `OrderFilter` chỉ thêm restriction khi có giá trị.
-3. `createRestrictions(...)` nhận `Root<PurchaseOrder>` do **chính query hiện tại** tạo.
-4. Data query dùng DTO constructor, không fetch collection lines.
-5. Count query chỉ đếm PurchaseOrder root và không ORDER BY.
-6. `setFirstResult`/`setMaxResults` chỉ được áp dụng cho query trang.
-7. Sắp xếp theo hai thuộc tính, trong đó ID là tie-breaker.
-8. Input page và date range được validate trước khi chạy SQL.
+1. `tenantId` is a **mandatory** condition present in both data and count queries.
+2. `OrderFilter` attributes add restrictions only when non-null.
+3. `createRestrictions(...)` receives the `Root<PurchaseOrder>` created by the **current query**.
+4. The data query uses a DTO constructor without fetching the `lines` collection.
+5. The count query only counts `PurchaseOrder` roots and has no `ORDER BY`.
+6. `setFirstResult`/`setMaxResults` apply only to the page query.
+7. Sorting uses two attributes with ID as the tie-breaker.
+8. Page inputs and date range are validated before running SQL.
 
-**Không tái sử dụng cùng một Predicate object từ dataQuery cho countQuery.** Predicate tham chiếu tới Root/cây Criteria cụ thể. Chỉ tái sử dụng **hàm tạo logic**, sau đó dựng những node mới trên Root riêng.
+**Never reuse the exact same `Predicate` object from `dataQuery` in `countQuery`.** `Predicate`s reference a specific `Root`/Criteria tree. Reuse only the **logic builder function**, constructing fresh nodes on each query's own `Root`.
 
-### Giả định của ví dụ
+### Example Assumptions
 
-Code dùng Java 17+ cho record và `Predicate[]::new`. Để code chạy trong dự án thực, cần EntityManager gắn với persistence context/transaction đúng cách và cấu hình JPA/provider phù hợp. Service chỉ đọc nhưng hai query không tự có snapshot giống nhau nếu hệ thống có cập nhật concurrent.
+Code uses Java 17+ for records and `Predicate[]::new`. To run in a real project, you need an `EntityManager` bound properly to a persistence context/transaction and configured JPA/provider. The service is read-only, yet the two queries do not automatically share the same snapshot under concurrent updates.
 
-## 15. Khi query trả entity, có cần fetch graph không?
+## 15. When Queries Return Entities, Is a Fetch Graph Needed?
 
-Một query trả:
+A query returning:
 
 ~~~java
 TypedQuery<PurchaseOrder> q =
@@ -1063,24 +1063,24 @@ TypedQuery<PurchaseOrder> q =
         PurchaseOrder.class);
 ~~~
 
-Mỗi PurchaseOrder có `customer` và `lines`. Các association có thể LAZY; query trang **không nhất thiết nạp chúng**.
+Each `PurchaseOrder` has `customer` and `lines`. Associations may be `LAZY`; the page query **does not necessarily load them**.
 
-Nếu UI gọi `order.getCustomer().getName()` cho 20 Order, nó có thể gây SELECT bổ sung. Giải pháp:
+If the UI calls `order.getCustomer().getName()` for 20 `Orders`, it can trigger extra `SELECT`s. Solutions:
 
-- Ưu tiên DTO nếu chỉ cần `customerName`.
-- Hoặc dùng `JOIN FETCH o.customer` khi cần managed Order và Customer.
-- Hoặc entity graph theo use case.
-- Cân nhắc batch fetching nếu nhiều lazy associations cần nạp trong một context.
+- Prefer DTOs if only `customerName` is needed.
+- Or use `JOIN FETCH o.customer` when managed `Order` and `Customer` are needed.
+- Or an entity graph per use case.
+- Consider batch fetching if multiple lazy associations must be loaded within one context.
 
-### Fetch to-one thường phù hợp hơn to-many khi phân trang
+### To-One Fetches Usually Fit Pagination Better Than To-Many
 
-Với `@ManyToOne` một Order tham chiếu tối đa một Customer, JOIN tới Customer không nhân số Order root theo cách JOIN collection nhiều phần tử làm. Tuy nhiên vẫn cần xem optionality/INNER vs LEFT join và các điều kiện lọc.
+With `@ManyToOne`, one `Order` references at most one `Customer`, so joining `Customer` does not multiply `Order` roots the way joining a multi-element collection does. Still, check optionality/`INNER` vs `LEFT` join and filter predicates.
 
-Với `@OneToMany` lines, JOIN fetch có thể nhân hàng và làm phân trang sai hoặc rất tốn chi phí.
+With `@OneToMany` `lines`, a fetch join can multiply rows and break pagination or become very expensive.
 
-## 16. Bẫy lớn nhất: JOIN FETCH collection + setMaxResults
+## 16. The Biggest Trap: Collection JOIN FETCH + setMaxResults
 
-Query dễ viết:
+An easy-to-write query:
 
 ~~~java
 List<PurchaseOrder> page = em.createQuery(
@@ -1096,7 +1096,7 @@ List<PurchaseOrder> page = em.createQuery(
     .getResultList();
 ~~~
 
-Người viết mong **10 Order cùng tất cả OrderLine**, nhưng dữ liệu JOIN có thể như sau:
+The author expects **10 `Orders` with all their `OrderLine`s**, yet the joined data looks like:
 
 ~~~text
 Order#1 + Line#1
@@ -1107,29 +1107,29 @@ Order#2 + Line#5
 ...
 ~~~
 
-Một Order có thể tạo **nhiều hàng SQL**. Nếu database áp LIMIT vào hàng JOIN, câu SQL lấy 10 hàng có thể chỉ chứa 3 Order và cắt dở collection.
+One `Order` can produce **multiple SQL rows**. If the database applies `LIMIT` to the joined rows, fetching 10 rows may contain only 3 `Orders` and truncate a collection midway.
 
-Provider có thể:
+The provider might:
 
-- Tự phân trang trong memory sau khi tải nhiều hàng.
-- Cảnh báo hoặc từ chối để tránh kết quả không chính xác.
-- Dùng chiến lược SQL khác tùy phiên bản/dialect.
+- Paginate in memory after loading many rows.
+- Emit a warning or reject it to avoid incorrect results.
+- Use a different SQL strategy depending on version/dialect.
 
-Không được giả định mọi stack JPA hỗ trợ phân trang root entities hiệu quả và chính xác khi fetch join collection.
+Do not assume every JPA stack supports accurate, efficient root pagination alongside a collection fetch join.
 
-### SELECT DISTINCT không xóa bản chất fan-out
+### SELECT DISTINCT Does Not Erase Fan-Out Nature
 
-`DISTINCT o` có thể làm danh sách root entities không lặp, nhưng ở JDBC result set các cột line vẫn khiến nhiều hàng khác nhau. DISTINCT không biến mối quan hệ one-to-many thành one-to-one, cũng không đảm bảo LIMIT/OFFSET đã được áp dụng theo số root trước khi FETCH.
+`DISTINCT o` deduplicates the root entity list, but in the JDBC result set the line columns keep rows distinct. `DISTINCT` neither turns a one-to-many relationship into one-to-one nor ensures `LIMIT`/`OFFSET` is applied to root count before `FETCH`.
 
-### Không dùng “tăng pageSize bù trừ” để chữa
+### Do Not Fix It by "Padding pageSize"
 
-Không thể biết chính xác cần bao nhiêu hàng JOIN để lấy 10 Order vì mỗi Order có số lines khác nhau. Dùng setMaxResults(100) rồi cắt lại 10 là cách không ổn định.
+You cannot predict how many joined rows are needed to get 10 `Orders` because each `Order` has a different number of `lines`. Calling `setMaxResults(100)` and trimming back to 10 is unreliable.
 
-## 17. Giải pháp: phân trang ID trước, fetch collection sau
+## 17. Solution: Paginate IDs First, Fetch Collections Afterward
 
-Khi service cần 20 Order root cùng lines:
+When a service needs 20 root `Orders` along with their `lines`:
 
-**Bước 1: phân trang các ID Order.**
+**Step 1: paginate the `Order` IDs.**
 
 ~~~java
 List<Long> ids = em.createQuery(
@@ -1146,7 +1146,7 @@ List<Long> ids = em.createQuery(
     .getResultList();
 ~~~
 
-**Bước 2: fetch các entity cho tập ID đã chọn, không phân trang trên JOIN collection.**
+**Step 2: fetch entities for the selected IDs, without pagination on the collection `JOIN`.**
 
 ~~~java
 if (ids.isEmpty()) {
@@ -1165,15 +1165,15 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ~~~
 
-Lưu ý:
+Notes:
 
-- Dùng `IN :ids` là một tập hợp, **không đảm bảo thứ tự trả về** theo danh sách IDs của bước 1.
-- Nếu API cần giữ thứ tự, sắp xếp sau bằng thứ tự ID được ghi nhận.
-- Tập ID có kích thước tối đa `pageSize`, tránh IN list cực lớn.
-- Bước 1 phải có filter authorization đúng; bước 2 nên tiếp tục scope tenant để tránh nhầm lẫn logic.
-- Trong thực tế cần kết hợp điều kiện status/date khi có khả năng bản ghi đổi giữa hai query và xác định consistency policy.
+- `IN :ids` represents a set and **does not guarantee returned order** matches Step 1's ID list.
+- If the API must preserve order, re-sort using the recorded ID order.
+- The ID set has size at most `pageSize`, avoiding giant `IN` lists.
+- Step 1 must include proper authorization filters; Step 2 should retain the tenant scope to avoid logic slips.
+- In practice, combine status/date conditions if records can change between queries and define a consistency policy.
 
-### Khôi phục thứ tự của trang
+### Restoring Page Order
 
 ~~~java
 Map<Long, PurchaseOrder> byId = new HashMap<>();
@@ -1190,11 +1190,11 @@ for (Long id : ids) {
 }
 ~~~
 
-Code này giả định có import `java.util.Map`, `HashMap`, `ArrayList`, `List`. Nếu dữ liệu thay đổi/xóa giữa bước 1 và bước 2, một ID có thể không còn được trả; **không giấu vấn đề bằng cách nhân đôi dữ liệu hay lấy thêm trang khác không nhất quán**.
+This code assumes imports `java.util.Map`, `HashMap`, `ArrayList`, `List`. If data is modified/deleted between Step 1 and Step 2, an ID may no longer be returned; **do not hide this by duplicating data or inconsistently pulling rows from another page**.
 
-## 18. Một loại JOIN khác: lọc theo collection nhưng không FETCH
+## 18. Another Kind of JOIN: Filtering by Collection Without FETCH
 
-Giả sử cần tìm những Order có OrderLine có `sku` thuộc một tập SKU:
+Suppose we need `Orders` having an `OrderLine` whose `sku` belongs to a set of SKUs:
 
 ~~~jpql
 SELECT o
@@ -1204,11 +1204,11 @@ WHERE l.sku IN :skus
 ORDER BY o.id
 ~~~
 
-Nếu một Order có hai lines khớp, query có thể tạo hai hàng tương ứng cùng Order. Khi áp `setFirstResult`/`setMaxResults`, phải xác định **đơn vị phân trang là Order hay matching line**.
+If an `Order` has two matching `lines`, the query can yield two rows for the same `Order`. When applying `setFirstResult`/`setMaxResults`, decide whether **the pagination unit is an `Order` or a matching `line`**.
 
-### Nếu muốn mỗi Order xuất hiện một lần
+### If Each Order Should Appear Once
 
-Một cách:
+One approach:
 
 ~~~jpql
 SELECT DISTINCT o
@@ -1218,9 +1218,9 @@ WHERE l.sku IN :skus
 ORDER BY o.id
 ~~~
 
-Khi không FETCH collection, provider/DBMS có thể thực hiện DISTINCT để trả tập Order duy nhất trước khi áp pagination. Nhưng cần kiểm tra SQL thực tế, especially khi ORDER BY phức tạp và JOIN nhiều quan hệ.
+Without a collection `FETCH`, the provider/DBMS can apply `DISTINCT` to return unique `Orders` before pagination. Still, inspect the actual SQL, especially with complex `ORDER BY` clauses and multiple joins.
 
-### Dùng EXISTS thường diễn đạt tốt hơn
+### Using EXISTS Often Expresses Intent Better
 
 ~~~jpql
 SELECT o
@@ -1235,13 +1235,13 @@ WHERE o.tenantId = :tenant
 ORDER BY o.placedAt DESC, o.id DESC
 ~~~
 
-Ở outer query, mỗi PurchaseOrder root chỉ xuất hiện một lần về mặt logic, tránh nhân hàng bởi JOIN lines. Đây là một lựa chọn hữu ích khi filter có ý nghĩa **“tồn tại ít nhất một phần tử con thỏa điều kiện”**.
+In the outer query, each root `PurchaseOrder` logically appears once, avoiding row multiplication from joining `lines`. This is a clean option when the filter means **"there exists at least one matching child element."**
 
-**Không phải EXISTS luôn nhanh hơn JOIN.** Quyết định dựa vào query plan, index, cardinality và dữ liệu thực tế.
+**`EXISTS` is not always faster than `JOIN`.** Base performance decisions on query plans, indexes, cardinality, and real data.
 
-## 19. COUNT(DISTINCT ...) khi filter phải JOIN to-many
+## 19. COUNT(DISTINCT ...) When Filters Must Join To-Many
 
-Giả sử query trang:
+Suppose the page query is:
 
 ~~~jpql
 SELECT DISTINCT o
@@ -1251,7 +1251,7 @@ WHERE o.tenantId = :tenant
 ORDER BY o.id
 ~~~
 
-Count query sai:
+Wrong count query:
 
 ~~~jpql
 SELECT COUNT(o)
@@ -1260,9 +1260,9 @@ WHERE o.tenantId = :tenant
   AND l.sku IN :skus
 ~~~
 
-Vì một Order có thể có nhiều lines khớp, `COUNT(o)` có thể lớn hơn số Order root khác nhau.
+Because one `Order` can have multiple matching `lines`, `COUNT(o)` can exceed the number of distinct root `Orders`.
 
-Cách đếm đúng số Order:
+Proper way to count `Orders`:
 
 ~~~jpql
 SELECT COUNT(DISTINCT o.id)
@@ -1271,7 +1271,7 @@ WHERE o.tenantId = :tenant
   AND l.sku IN :skus
 ~~~
 
-Hoặc dùng cùng EXISTS filter:
+Or use the same `EXISTS` filter:
 
 ~~~jpql
 SELECT COUNT(o)
@@ -1284,19 +1284,19 @@ WHERE o.tenantId = :tenant
   )
 ~~~
 
-### Một bài toán, hai số đếm khác nhau
+### One Problem, Two Different Counts
 
-| Muốn đếm | Biểu thức |
+| What to Count | Expression |
 | --- | --- |
-| Số Order có SKU phù hợp | `COUNT(DISTINCT o.id)` hoặc COUNT(o) với EXISTS |
-| Số OrderLine phù hợp | `COUNT(l)` trên tập JOIN phù hợp |
-| Số Customer có Order phù hợp | `COUNT(DISTINCT c.id)` |
+| Number of `Orders` with matching SKU | `COUNT(DISTINCT o.id)` or `COUNT(o)` with `EXISTS` |
+| Number of matching `OrderLine`s | `COUNT(l)` over the matching `JOIN` |
+| Number of `Customers` with matching `Orders` | `COUNT(DISTINCT c.id)` |
 
-Không áp `COUNT(DISTINCT ...)` máy móc mà chưa xác định entity đại diện cho một phần tử trang.
+Do not apply `COUNT(DISTINCT ...)` mechanically without identifying which entity represents one page item.
 
-## 20. DISTINCT và ORDER BY: chọn thứ tự không nhập nhằng
+## 20. DISTINCT and ORDER BY: Choosing Unambiguous Ordering
 
-Một query:
+A query:
 
 ~~~jpql
 SELECT DISTINCT o
@@ -1305,11 +1305,11 @@ JOIN o.lines l
 ORDER BY l.lineTotal DESC
 ~~~
 
-có vấn đề ngữ nghĩa: một Order có nhiều lines với các `lineTotal` khác nhau. **Thứ tự Order theo lineTotal nào?** Đặc biệt khi DISTINCT loại trùng root, nhiều DBMS cũng yêu cầu các biểu thức ORDER BY có quy tắc tương thích SELECT DISTINCT.
+has a semantic flaw: an `Order` has multiple `lines` with different `lineTotal` values. **Which `lineTotal` determines the `Order`'s position?** Moreover, when `DISTINCT` deduplicates roots, many DBMSs require `ORDER BY` expressions to follow `SELECT DISTINCT` compatibility rules.
 
-### Hướng rõ ràng
+### Clear Alternatives
 
-Nếu muốn sắp theo **tổng tiền đơn** đã lưu:
+If sorting by **stored order total**:
 
 ~~~jpql
 SELECT o
@@ -1318,7 +1318,7 @@ WHERE o.tenantId = :tenant
 ORDER BY o.totalAmount DESC, o.id DESC
 ~~~
 
-Nếu muốn sắp theo **max lineTotal của đơn**:
+If sorting by **max `lineTotal` of the order**:
 
 ~~~jpql
 SELECT o.id, MAX(l.lineTotal)
@@ -1328,13 +1328,13 @@ GROUP BY o.id
 ORDER BY MAX(l.lineTotal) DESC, o.id DESC
 ~~~
 
-Trường hợp thứ hai trả **projection theo nhóm**, không phải ngay một danh sách PurchaseOrder entity. Có thể phân trang ID theo metric, sau đó fetch entities nếu thực sự cần.
+The second option returns a **grouped projection**, not directly a `PurchaseOrder` entity list. You can paginate IDs by metric and then fetch entities if actually needed.
 
-**Không chọn cột thuộc to-many relation làm sort key của root mà chưa định nghĩa phép tổng hợp hoặc quy tắc đại diện.**
+**Do not choose a column from a to-many relation as a root sort key without defining an aggregation or representative selection rule.**
 
-## 21. Phân trang query GROUP BY/HAVING
+## 21. Paginating GROUP BY/HAVING Queries
 
-Ví dụ hiển thị danh mục có ít nhất mười Product:
+Example displaying categories with at least ten `Products`:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -1344,30 +1344,30 @@ HAVING COUNT(p) >= :minCount
 ORDER BY COUNT(p) DESC, c.code ASC
 ~~~
 
-Nếu áp:
+Applying:
 
 ~~~java
 query.setFirstResult(20);
 query.setMaxResults(10);
 ~~~
 
-thì phân trang **các hàng aggregate sau GROUP BY/HAVING**, không phân trang các Product đầu vào trước khi nhóm.
+paginates **the aggregated rows after `GROUP BY`/`HAVING`**, not the raw `Products` before grouping.
 
-### Không dùng count Product làm tổng số nhóm
+### Do Not Use Product Count as Total Groups
 
-Nếu UI phân trang **các danh mục**, `totalElements` phải là số **danh mục thỏa HAVING**, không phải số Product.
+If the UI paginates **categories**, `totalElements` must be the number of **categories satisfying `HAVING`**, not the number of `Products`.
 
-Với:
+With:
 
 ~~~jpql
 SELECT COUNT(p) FROM Product p
 ~~~
 
-ta nhận tổng số Product, không phải tổng số dòng của query nhóm.
+you get total `Products`, not total rows of the grouped query.
 
-### Count group sau HAVING
+### Counting Groups After HAVING
 
-Một số query group có thể diễn đạt total group count bằng correlated subquery:
+Some grouped queries can express total group count using a correlated subquery:
 
 ~~~jpql
 SELECT COUNT(c)
@@ -1379,22 +1379,22 @@ WHERE (
 ) >= :minCount
 ~~~
 
-Query này đếm số Category có ít nhất `minCount` Product theo một định nghĩa cụ thể. Với GROUP BY phức tạp hoặc nhiều HAVING conditions, Native SQL có CTE/derived table hoặc read model có thể hợp lý hơn.
+This counts `Categories` having at least `minCount` `Products` under a specific definition. For complex `GROUP BY` or multiple `HAVING` conditions, native SQL with a CTE/derived table or a read model may be more suitable.
 
-### Giới hạn của JPQL portable
+### Portable JPQL Limitations
 
-JPQL không có cùng cách dùng subquery trong FROM làm derived table như SQL tổng quát. Không sao chép nguyên:
+JPQL does not support subqueries in the `FROM` clause as derived tables in the same way general SQL does. Do not copy:
 
 ~~~sql
 SELECT COUNT(*)
 FROM (SELECT ... GROUP BY ... HAVING ...) t
 ~~~
 
-vào JPQL và giả định portable. Nếu cần, dùng native SQL với DBMS tương ứng.
+straight into JPQL assuming portability. Use native SQL for your DBMS if needed.
 
-## 22. Criteria API cũng hỗ trợ setFirstResult/setMaxResults
+## 22. Criteria API Also Supports setFirstResult/setMaxResults
 
-Criteria API xây cây truy vấn, rồi `EntityManager.createQuery(criteriaQuery)` trả `TypedQuery<T>`. Pagination thực hiện trên **TypedQuery sau khi cấu trúc Criteria hoàn thành**.
+The Criteria API builds a query tree, and `EntityManager.createQuery(criteriaQuery)` returns a `TypedQuery<T>`. Pagination is applied on the **`TypedQuery` after the Criteria structure is complete**.
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1417,9 +1417,9 @@ List<PurchaseOrder> rows = em.createQuery(cq)
     .getResultList();
 ~~~
 
-### CriteriaQuery không có nghĩa query đã thực thi
+### CriteriaQuery Does Not Mean Executed Query
 
-Các lệnh:
+Statements like:
 
 ~~~java
 cq.select(...);
@@ -1427,9 +1427,9 @@ cq.where(...);
 cq.orderBy(...);
 ~~~
 
-chỉ mô tả truy vấn. SQL được provider tạo/thực thi khi gọi các API như `getResultList()`. Không nên gọi `setFirstResult` trên một đối tượng CriteriaQuery như thể nó đã là TypedQuery; hai thuộc hai lớp API khác nhau.
+merely describe the query. SQL is generated/executed by the provider when methods like `getResultList()` are called. You cannot call `setFirstResult` on a `CriteriaQuery` as if it were already a `TypedQuery`; they belong to two different API classes.
 
-### Criteria với DTO
+### Criteria with DTOs
 
 ~~~java
 CriteriaQuery<OrderListRow> cq =
@@ -1447,7 +1447,7 @@ cq.select(cb.construct(
 ));
 ~~~
 
-Sau đó vẫn dùng:
+Then similarly:
 
 ~~~java
 em.createQuery(cq)
@@ -1456,11 +1456,11 @@ em.createQuery(cq)
     .getResultList();
 ~~~
 
-Phân trang không phụ thuộc query được tạo từ chuỗi JPQL hay Criteria API.
+Pagination works the same regardless of whether the query was built from a JPQL string or the Criteria API.
 
-## 23. Native SQL và phương thức pagination của Query
+## 23. Native SQL and Query Pagination Methods
 
-Với Native SQL:
+With Native SQL:
 
 ~~~java
 Query query = em.createNativeQuery(
@@ -1477,55 +1477,55 @@ List<?> rows = query
     .getResultList();
 ~~~
 
-JPA Query API có hai phương thức phân trang tương tự. Tuy nhiên, **cách provider áp pagination lên SQL native** có thể phụ thuộc JPA provider, JDBC driver và DBMS dialect.
+The JPA `Query` API provides the same two pagination methods. However, **how the provider applies pagination to native SQL** can depend on the JPA provider, JDBC driver, and DBMS dialect.
 
-### Native SQL phải tự có thứ tự ổn định
+### Native SQL Must Have Its Own Stable Order
 
-Nếu SQL thiếu:
+If the SQL lacks:
 
 ~~~sql
 ORDER BY id
 ~~~
 
-thì setFirstResult/setMaxResults không làm thứ tự tự ổn định.
+`setFirstResult`/`setMaxResults` will not make the ordering stable.
 
-### SQL vật lý có thể khác nhau
+### Physical SQL Can Vary
 
-Provider có thể sinh:
+The provider may generate:
 
 ~~~sql
--- PostgreSQL/MySQL-style, minh họa
+-- PostgreSQL/MySQL-style, illustrative
 SELECT ...
 ORDER BY placed_at DESC, id DESC
 LIMIT 20 OFFSET 40;
 ~~~
 
-Hoặc:
+Or:
 
 ~~~sql
--- SQL-standard / SQL Server-style, minh họa
+-- SQL-standard / SQL Server-style, illustrative
 SELECT ...
 ORDER BY placed_at DESC, id DESC
 OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY;
 ~~~
 
-Một số DBMS/provider dùng `ROW_NUMBER()` hoặc cấu trúc SQL khác để phân trang. **Không viết logic ứng dụng phụ thuộc provider luôn dùng chính xác từ khóa LIMIT/OFFSET.**
+Some DBMSs/providers use `ROW_NUMBER()` or other SQL constructs to paginate. **Do not write application logic assuming the provider always uses the exact `LIMIT`/`OFFSET` keywords.**
 
-### Tránh phân trang hai lần
+### Avoid Double Pagination
 
-Nếu SQL native đã có `LIMIT 20 OFFSET 40`, lại gọi:
+If native SQL already contains `LIMIT 20 OFFSET 40`, also calling:
 
 ~~~java
 query.setFirstResult(40).setMaxResults(20);
 ~~~
 
-có thể tạo phân trang hai tầng hoặc hành vi không mong muốn tùy provider.
+can produce two-layer pagination or unexpected behavior depending on the provider.
 
-Chọn **một cơ chế phân trang có chủ đích**: JPA API hoặc SQL native tự kiểm soát, rồi xác nhận trên stack thực tế.
+Choose **one intentional pagination mechanism**: either the JPA API or self-managed native SQL, and verify it on your actual stack.
 
-## 24. Query chỉ có một kết quả: không dùng pagination để thay getSingleResult
+## 24. Single-Result Queries: Do Not Use Pagination to Replace getSingleResult
 
-Một câu:
+A query:
 
 ~~~jpql
 SELECT o
@@ -1533,9 +1533,9 @@ FROM PurchaseOrder o
 WHERE o.id = :id
 ~~~
 
-đã có ngữ nghĩa tối đa một Order nếu `id` là primary key. Có thể dùng `getSingleResult()` hoặc API thích hợp với kết quả tùy chọn, không cần thiết phải `setMaxResults(1)` để làm code “chuẩn”.
+already has at-most-one `Order` semantics when `id` is the primary key. Use `getSingleResult()` or an appropriate optional-result API rather than calling `setMaxResults(1)` just to look "clean."
 
-Tuy nhiên, với một truy vấn **có thể nhiều hàng**, ví dụ tìm Order mới nhất:
+However, for a query that **may match multiple rows**, such as finding the newest `Order`:
 
 ~~~jpql
 SELECT o
@@ -1544,7 +1544,7 @@ WHERE o.tenantId = :tenant
 ORDER BY o.placedAt DESC, o.id DESC
 ~~~
 
-ta có thể dùng:
+you can use:
 
 ~~~java
 List<PurchaseOrder> latest = em.createQuery(
@@ -1558,11 +1558,11 @@ PurchaseOrder first = latest.isEmpty()
     : latest.get(0);
 ~~~
 
-Với API “lấy một phần tử đầu tiên theo sort”, `setMaxResults(1)` hợp lý nếu query có ORDER BY xác định. Nó **không kiểm tra uniqueness**; nếu business invariant yêu cầu đúng một row, cần cách khác để phát hiện trùng.
+For an API meaning "get the first item by sort order," `setMaxResults(1)` makes sense when the query has a deterministic `ORDER BY`. It **does not check uniqueness**; if a business invariant requires strictly one row, use another mechanism to detect duplicates.
 
-## 25. Trang rỗng và giới hạn cuối danh sách
+## 25. Empty Pages and End-of-List Boundaries
 
-Giả sử có 44 Order:
+Suppose there are 44 `Orders`:
 
 ~~~text
 pageSize=20
@@ -1572,11 +1572,11 @@ pageIndex=2 -> 4 Orders
 pageIndex=3 -> 0 Orders
 ~~~
 
-`getResultList()` của một SELECT trả danh sách rỗng khi không có hàng ở trang yêu cầu; không phải `null`.
+`getResultList()` on a `SELECT` returns an empty list when there are no rows on the requested page; never `null`.
 
-### Không xem danh sách rỗng là lỗi database
+### Do Not Treat an Empty List as a Database Error
 
-API có thể trả:
+The API may return:
 
 ~~~json
 {
@@ -1589,28 +1589,28 @@ API có thể trả:
 }
 ~~~
 
-hoặc dùng HTTP response convention khác. Đây là quyết định contract API.
+or follow another HTTP response convention. That is an API contract decision.
 
-### Có nên tự động chuyển page=3 về page=2?
+### Should page=3 Automatically Redirect to page=2?
 
-Không có một quy tắc chung. Một API có thể:
+There is no universal rule. An API may:
 
-- Trả trang rỗng kèm metadata.
-- Trả lỗi “page out of range”.
-- Điều hướng về trang cuối ở UI.
+- Return an empty page with metadata.
+- Return a "page out of range" error.
+- Redirect to the last page in the UI.
 
-Nếu tự điều hướng, phải nói rõ cho client rằng pageIndex trả về có thể khác pageIndex được yêu cầu. Đừng âm thầm thay offset trong repository khiến API khó dự đoán.
+If auto-redirecting, document clearly to clients that the returned `pageIndex` may differ from the requested `pageIndex`. Do not silently alter the offset inside the repository, as that makes the API unpredictable.
 
-## 26. Không cần COUNT: slice pagination bằng pageSize+1
+## 26. Avoiding COUNT: Slice Pagination via pageSize+1
 
-Truy vấn COUNT có thể rất tốn chi phí với dữ liệu lớn và filter phức tạp. Nếu UI chỉ cần nút **“Xem tiếp”** thay vì “Trang 3/127”, có thể không chạy count.
+A `COUNT` query can be very expensive on large datasets with complex filters. If the UI only needs a **"Load more"** button instead of "Page 3/127," you can skip counting.
 
-Ý tưởng:
+Idea:
 
-1. Với `pageSize = 20`, query lấy **tối đa 21** hàng.
-2. Nếu trả 21, biết rằng còn ít nhất một hàng tiếp theo ở thời điểm truy vấn.
-3. Chỉ đưa tối đa 20 hàng vào response.
-4. Không cần totalElements chính xác.
+1. With `pageSize = 20`, query **at most 21** rows.
+2. If 21 come back, at least one more row exists at query time.
+3. Put at most 20 rows into the response.
+4. No exact `totalElements` needed.
 
 ~~~java
 public record SliceResult<T>(
@@ -1621,7 +1621,7 @@ public record SliceResult<T>(
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 int size = 20;
@@ -1645,50 +1645,50 @@ SliceResult<OrderListRow> result =
     new SliceResult<>(content, pageIndex, size, hasNext);
 ~~~
 
-`jpql` ở đây là chuỗi constructor projection có `ORDER BY` ổn định, được định nghĩa trong repository theo bộ lọc tương ứng.
+Here `jpql` is a constructor projection string with a deterministic `ORDER BY`, defined in the repository with matching filters.
 
-### Vì sao khác với tải tất cả rồi subList?
+### Why Is This Different from Loading All and Calling subList?
 
-Ở đây `subList` chỉ cắt **tối đa size+1 kết quả đã được giới hạn tại JPA query**. Ta không nạp toàn bộ database trước.
+Here `subList` slices **at most `size+1` results already bounded at the JPA query level**. We do not load the entire database first.
 
-### Cẩn trọng với size = Integer.MAX_VALUE
+### Watch Out for size = Integer.MAX_VALUE
 
-`size + 1` có thể overflow. Một API có page size tối đa nhỏ như 100 sẽ tránh trường hợp này. Nếu viết helper tổng quát, kiểm tra `size < Integer.MAX_VALUE` trước khi tăng.
+`size + 1` can overflow. An API capping `pageSize` at a small value like 100 avoids this. If writing a generic helper, check `size < Integer.MAX_VALUE` before incrementing.
 
-### Slice vẫn chịu nhược điểm OFFSET
+### Slice Still Suffers from OFFSET Drawbacks
 
-Phương án này bỏ COUNT, nhưng vẫn dùng `setFirstResult(pageIndex*size)`. Với page rất sâu, database có thể phải quét/bỏ qua nhiều hàng, và dữ liệu thay đổi giữa các trang vẫn gây dịch offset. Những trường hợp đó có thể cần keyset pagination.
+This approach removes `COUNT`, yet still uses `setFirstResult(pageIndex * size)`. For very deep pages, the database may still have to scan/skip many rows, and data changes between pages still shift offsets. Those scenarios may call for keyset pagination.
 
-## 27. Vì sao offset lớn có thể chậm?
+## 27. Why Can Large Offsets Be Slow?
 
-Một request:
+A request:
 
 ~~~text
 pageIndex = 50000
 pageSize  = 20
-offset    = 1.000.000
+offset    = 1,000,000
 ~~~
 
-nghĩa là ứng dụng yêu cầu bỏ qua một triệu kết quả trước khi lấy tối đa 20.
+means the application asks to skip one million results before taking at most 20.
 
-Ngay cả với index phù hợp, database có thể vẫn cần **đi qua hoặc xác định rất nhiều hàng** để biết 20 hàng tiếp theo theo đúng thứ tự.
+Even with an appropriate index, the database may still have to **walk or evaluate many rows** to locate the next 20 in order.
 
-### Sơ đồ
+### Diagram
 
 ~~~text
 OFFSET 0:
-    [đọc 20 hàng] -> trả 20
+    [read 20 rows] -> return 20
 
-OFFSET 1.000.000:
-    [đi qua 1.000.000 hàng]
-    [đọc 20 hàng tiếp theo] -> trả 20
+OFFSET 1,000,000:
+    [traverse 1,000,000 rows]
+    [read next 20 rows] -> return 20
 ~~~
 
-Thực thi vật lý phụ thuộc query plan và DBMS, nhưng chi phí skip tăng theo offset là một nhược điểm phổ biến của offset pagination.
+Physical execution depends on the query plan and DBMS, yet skip cost growing with offset is a common limitation of offset pagination.
 
-### Index theo filter và order
+### Indexes Matching Filters and Ordering
 
-Ví dụ query thường gặp:
+Common query pattern:
 
 ~~~sql
 WHERE tenant_id = ?
@@ -1696,7 +1696,7 @@ WHERE tenant_id = ?
 ORDER BY placed_at DESC, id DESC
 ~~~
 
-Index ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX idx_orders_tenant_status_placed_id
@@ -1708,19 +1708,19 @@ ON purchase_orders(
 );
 ~~~
 
-Đây là **đề xuất minh họa**, không phải bảo đảm tối ưu cho mọi DBMS. Việc index có hiệu quả hay không còn phụ thuộc selectivity, kích thước hàng, INCLUDE/covering columns, stats, query plan và tỷ lệ read/write.
+This is an **illustrative suggestion**, not a guaranteed optimum for every DBMS. Whether an index helps depends on selectivity, row width, `INCLUDE`/covering columns, statistics, query plans, and read/write ratio.
 
-## 28. Keyset pagination: khi nào nên cân nhắc?
+## 28. Keyset Pagination: When Should It Be Considered?
 
-**Keyset (seek) pagination** không dùng vị trí số học để bỏ qua hàng, mà dùng **khóa sắp xếp cuối trang trước** làm cursor.
+**Keyset (seek) pagination** does not use an arithmetic position to skip rows; instead, it uses the **sort keys of the last item on the previous page** as a cursor.
 
-Với:
+With:
 
 ~~~jpql
 ORDER BY o.placedAt DESC, o.id DESC
 ~~~
 
-trang đầu có thể:
+the first page can be:
 
 ~~~jpql
 SELECT o
@@ -1729,20 +1729,20 @@ WHERE o.tenantId = :tenant
 ORDER BY o.placedAt DESC, o.id DESC
 ~~~
 
-và:
+and:
 
 ~~~java
 query.setMaxResults(20);
 ~~~
 
-Giả sử phần tử cuối trang đầu là:
+Suppose the last item on the first page is:
 
 ~~~text
 placedAt = 2027-06-01T10:00:00Z
 id = 500
 ~~~
 
-Trang tiếp theo:
+Next page:
 
 ~~~jpql
 SELECT o
@@ -1758,109 +1758,109 @@ WHERE o.tenantId = :tenant
 ORDER BY o.placedAt DESC, o.id DESC
 ~~~
 
-Áp:
+Apply:
 
 ~~~java
 query.setMaxResults(20);
 ~~~
 
-**Không dùng `setFirstResult(20)` ở trang tiếp theo** theo mô hình keyset này. Cursor thay cho offset.
+**Do not call `setFirstResult(20)` on the next page** under this keyset pattern. The cursor replaces the offset.
 
-### Lợi ích thường có
+### Typical Benefits
 
-- Hiệu quả tốt hơn cho cuộn tiếp liên tục trên tập rất lớn khi có index phù hợp.
-- Hạn chế một số lỗi dịch offset do hàng mới được chèn trước cursor.
-- Không cần tính pageIndex cực lớn.
+- Better efficiency for continuous forward scrolling over huge datasets when backed by suitable indexes.
+- Avoids certain offset-drift duplicates when new rows are inserted ahead of the cursor.
+- Eliminates extreme `pageIndex` values.
 
-### Đánh đổi
+### Trade-Offs
 
-- Không dễ nhảy thẳng tới “Trang 5.000”.
-- Cursor phải chứa đầy đủ các sort keys cần thiết.
-- Sort phải có tính xác định; key null cần quy tắc riêng.
-- Khi sort field bị chỉnh sửa, vị trí bản ghi cũng có thể thay đổi.
-- Cursor có thể cần được ký/mã hóa để client không sửa thông tin nhạy cảm.
-- Tổng số kết quả không tự có.
+- Cannot easily jump straight to "Page 5,000."
+- The cursor must carry all necessary sort keys.
+- Sort must be deterministic; nullable keys require special rules.
+- When sort fields are edited, a record's position can still shift.
+- Cursors may need signing/encryption so clients cannot tamper with sensitive data.
+- Total result count is not inherently provided.
 
-### Khi nào OFFSET vẫn tốt?
+### When Is OFFSET Still Good?
 
-Đối với trang quản trị có vài nghìn bản ghi, cần nhảy tới trang N, bộ lọc ổn định và tải dữ liệu vừa phải, `setFirstResult/setMaxResults` vẫn là giải pháp đơn giản, dễ dùng.
+For admin screens with a few thousand records, direct jump-to-page N navigation, stable filters, and moderate traffic, `setFirstResult`/`setMaxResults` remains simple and practical.
 
-**Keyset không thay thế offset trong mọi tình huống; nó là một lựa chọn cho mục tiêu hiệu năng và điều hướng khác.**
+**Keyset does not replace offset in every scenario; it is an option tailored for different performance and navigation goals.**
 
-## 29. Dữ liệu thay đổi giữa hai request: trùng và bỏ sót
+## 29. Data Changing Between Requests: Duplicates and Omissions
 
-Giả sử Order theo ID giảm dần:
+Suppose `Orders` are sorted by descending ID:
 
 ~~~text
-Ban đầu:
+Initial:
 [100, 99, 98, 97, 96, 95]
 
 pageSize = 3
-Trang 1 -> [100, 99, 98]
+Page 1 -> [100, 99, 98]
 ~~~
 
-Trước khi người dùng mở trang 2, một Order mới ID=101 được tạo:
+Before the user opens page 2, a new `Order` with `ID=101` is inserted:
 
 ~~~text
-Sau INSERT:
+After INSERT:
 [101, 100, 99, 98, 97, 96, 95]
 ~~~
 
-Với OFFSET 3:
+With `OFFSET 3`:
 
 ~~~text
-Trang 2 -> [98, 97, 96]
+Page 2 -> [98, 97, 96]
 ~~~
 
-Order 98 **bị lặp** giữa trang 1 và trang 2 dù có ORDER BY id DESC hoàn toàn xác định.
+Order 98 is **duplicated** between page 1 and page 2 despite a completely deterministic `ORDER BY id DESC`.
 
-### Trường hợp DELETE
+### DELETE Case
 
-Nếu một hàng đứng trước offset bị xóa, các hàng còn lại dịch lên. Kết quả của trang sau có thể **bỏ qua** một ID chưa từng được người dùng thấy.
+If a row before the offset is deleted, remaining rows shift up. The next page may **skip** an ID the user has never seen.
 
-### Phân biệt hai lỗi
+### Distinguishing Two Bugs
 
-| Hiện tượng | Nguồn gốc |
+| Symptom | Root Cause |
 | --- | --- |
-| Cùng timestamp, DB trả thứ tự khác nhau | Thiếu tie-breaker trong ORDER BY |
-| Có INSERT/DELETE giữa request, OFFSET dịch | Tập dữ liệu thay đổi giữa các lần phân trang |
+| Tied timestamps return different orders across runs | Missing tie-breaker in `ORDER BY` |
+| `INSERT`/`DELETE` between requests shifts `OFFSET` | Dataset mutating between pagination requests |
 
-Tie-breaker giải quyết vấn đề đầu tiên nhưng **không triệt tiêu vấn đề thứ hai**.
+A tie-breaker fixes the first issue, but **does not eliminate the second**.
 
-### Các giải pháp theo yêu cầu
+### Solutions Based on Requirements
 
-- Chấp nhận eventual consistency cho feed/quản trị thông thường.
-- Dùng keyset pagination khi phù hợp.
-- Giữ snapshot/report version cho nghiệp vụ cần duyệt một tập cố định.
-- Dùng transaction isolation/snapshot trong một tác vụ server-side dài khi phù hợp, nhưng không giữ một transaction DB mở suốt nhiều lần người dùng bấm trang trong thời gian dài.
+- Accept eventual consistency for standard feeds/admin tables.
+- Use keyset pagination where suitable.
+- Capture a snapshot/report version when iterating a fixed set is required.
+- Use transaction isolation/snapshots for single long server-side tasks where appropriate, but never keep a DB transaction open across multiple user page clicks over long durations.
 
-## 30. Count query và page query có thể không cùng snapshot
+## 30. Count Query and Page Query May Observe Different Snapshots
 
-Luồng điển hình:
+Typical flow:
 
 ~~~text
 T1: SELECT COUNT(*) -> 125
-T2: Transaction khác INSERT 5 Order -> COMMIT
-T3: SELECT page -> dữ liệu đã có thêm 5 Order
+T2: Another transaction INSERTS 5 Orders -> COMMIT
+T3: SELECT page -> data now contains 5 more Orders
 ~~~
 
-Response có thể chứa `totalElements=125` nhưng `content` được lấy từ tập dữ liệu có 130 hàng tại T3.
+The response may report `totalElements=125` while `content` comes from the 130-row state at T3.
 
-### Trong cùng transaction có chắc nhất quán không?
+### Does Being in the Same Transaction Guarantee Consistency?
 
-Không mặc định. Mức isolation như READ COMMITTED có thể cho các statement đọc committed snapshot khác nhau (tùy DBMS). Muốn snapshot nhất quán cho một thao tác đọc nhiều query, cần chọn transaction/isolation phù hợp với hệ quản trị và yêu cầu nghiệp vụ.
+Not by default. Isolation levels like `READ COMMITTED` allow statements to read different committed snapshots (depending on the DBMS). To obtain a consistent snapshot across multiple read queries, choose an isolation/transaction strategy matching the database and business needs.
 
-### Không dùng @Transactional như phép màu
+### Do Not Treat @Transactional as Magic
 
-Spring `@Transactional(readOnly=true)` cho phép quản lý transaction và có thể tối ưu read behavior, nhưng **không tự bảo đảm REPEATABLE READ hoặc SERIALIZABLE**. JPA thuần cũng không định nghĩa một isolation mặc định đồng nhất trên mọi DBMS.
+Spring `@Transactional(readOnly=true)` manages transaction boundaries and can optimize read behavior, yet **does not automatically enforce `REPEATABLE READ` or `SERIALIZABLE`**. Plain JPA likewise defines no universal default isolation level across all DBMSs.
 
-### Thiết kế API phải chấp nhận mức nhất quán hợp lý
+### API Design Must Accept Reasonable Consistency
 
-Với trang quản trị thông thường, tổng số có thể là số liệu gần đúng tại thời điểm truy vấn. Với xuất báo cáo tài chính cần chốt sổ, phải xác định snapshot/kỳ dữ liệu hoặc read model versioned, không dựa vào request trang rời rạc.
+For ordinary admin tables, the total count can be an approximate figure as of query time. For financial closing reports, define a snapshot/period or versioned read model instead of relying on disjoint page requests.
 
-## 31. Không thay filter/sort giữa các trang mà giữ offset cũ
+## 31. Do Not Change Filters/Sort Between Pages While Keeping the Old Offset
 
-Giả sử người dùng đang ở:
+Suppose a user is on:
 
 ~~~text
 pageIndex = 6
@@ -1868,30 +1868,30 @@ status = PAID
 sort = placedAt DESC
 ~~~
 
-Sau đó đổi filter:
+Then changes the filter:
 
 ~~~text
 status = CANCELLED
 ~~~
 
-Tập kết quả có thể chỉ còn 15 Order. Nếu UI vẫn gửi pageIndex=6, nó nhận trang rỗng và có thể nhầm là “không có Order CANCELLED”.
+The new result set might contain only 15 `Orders`. If the UI still sends `pageIndex=6`, it receives an empty page and may mistakenly show "no CANCELLED orders."
 
-### Quy tắc giao diện
+### UI Rules
 
-Khi filter hoặc sort thay đổi:
+Whenever filters or sort change:
 
-1. Thường nên reset pageIndex về 0.
-2. Gửi filter/sort đầy đủ ở mỗi request.
-3. Không tái sử dụng cursor của tập dữ liệu cũ với filter/sort mới.
-4. Nếu URL lưu state, cập nhật query parameters tương ứng.
+1. Usually reset `pageIndex` to 0.
+2. Send full filter/sort parameters on every request.
+3. Never reuse a cursor from an old dataset with new filters/sort.
+4. If URL query parameters store state, update them accordingly.
 
-### Tại sao không để repository tự reset âm thầm?
+### Why Shouldn't the Repository Silently Reset It?
 
-Repository chỉ biết offset và query. UI/API cần quyết định cách chuyển trang theo tương tác người dùng. Nếu repository tự đổi pageIndex mà không nói, response metadata trở nên khó đoán và có thể gây điều hướng sai.
+The repository only knows offset and query. The UI/API must decide page navigation based on user interaction. If the repository silently alters `pageIndex`, response metadata becomes unpredictable and breaks navigation.
 
-## 32. Sort động: chỉ chấp nhận các trường đã whitelist
+## 32. Dynamic Sorting: Accept Only Whitelisted Fields
 
-Một API có thể hỗ trợ:
+An API may support:
 
 ~~~text
 sort=placedAt,desc
@@ -1899,16 +1899,16 @@ sort=totalAmount,asc
 sort=id,desc
 ~~~
 
-Không nên nối nguyên chuỗi sort do user nhập vào JPQL:
+Do not concatenate raw user-supplied sort strings into JPQL:
 
 ~~~java
 String jpql =
     "SELECT o FROM PurchaseOrder o ORDER BY " + rawSort;
 ~~~
 
-Đây là lỗi về bảo mật, tính đúng đắn và khả năng kiểm soát query.
+This introduces security, correctness, and query-control flaws.
 
-### Enum sort
+### Sort Enum
 
 ~~~java
 public enum OrderSort {
@@ -1918,7 +1918,7 @@ public enum OrderSort {
 }
 ~~~
 
-Ánh xạ từ enum sang những mảnh cố định:
+Map from enum to fixed fragments:
 
 ~~~java
 String orderBy = switch (sort) {
@@ -1931,19 +1931,19 @@ String orderBy = switch (sort) {
 };
 ~~~
 
-Đoạn này là ví dụ xây JPQL với các mảnh **cố định thuộc whitelist của ứng dụng**, không lấy trực tiếp tên cột hoặc cú pháp JPQL do client cung cấp.
+This illustrates building JPQL from **fixed application-whitelisted fragments**, rather than taking raw column names or JPQL syntax from the client.
 
-### Luôn có tie-breaker
+### Always Include a Tie-Breaker
 
-Hai Order có cùng totalAmount cần được sắp xếp bằng ID hoặc khóa duy nhất khác để tránh thứ tự nhập nhằng.
+Two `Orders` with the same `totalAmount` need ID or another unique key to prevent ambiguous ordering.
 
-### Sort theo field nullable
+### Sorting by Nullable Fields
 
-Một field nullable có thể được DBMS đặt NULL đầu hoặc cuối khác nhau theo dialect. Nếu product requirement yêu cầu “NULL luôn cuối”, phải thiết kế CASE/order expression hoặc cơ chế provider/DB phù hợp; không mặc định ASC/DESC xử lý NULL giống nhau ở mọi database.
+A nullable field may have `NULL` placed first or last depending on DBMS dialect. If product requirements demand "NULLs always last," design a `CASE`/order expression or provider/DB mechanism accordingly; do not assume `ASC`/`DESC` treats `NULL` identically across databases.
 
-## 33. Giới hạn bảo mật: filter trước phân trang
+## 33. Security Boundary: Filter Before Paginating
 
-Trong ứng dụng multi-tenant, không được:
+In a multi-tenant application, never do:
 
 ~~~java
 List<PurchaseOrder> page =
@@ -1957,9 +1957,9 @@ return page.stream()
     .toList();
 ~~~
 
-Cách này vừa có nguy cơ lộ dữ liệu nếu logic lọc sai, vừa làm trang có số item thất thường và offset/count không còn đúng đối với tenant.
+This both risks data leaks if filtering logic errs and causes erratic page sizes alongside wrong offsets/counts for the tenant.
 
-**Đúng:** áp `WHERE o.tenantId = :tenantId` và mọi điều kiện authorization **trước khi phân trang trên database**.
+**Right:** apply `WHERE o.tenantId = :tenantId` and all authorization predicates **in the database before pagination**.
 
 ~~~jpql
 SELECT o
@@ -1968,50 +1968,50 @@ WHERE o.tenantId = :tenantId
 ORDER BY o.placedAt DESC, o.id DESC
 ~~~
 
-Count query cũng phải có điều kiện tenant giống query data.
+The count query must share the exact same tenant condition as the data query.
 
-### Tenant ID không được lấy tùy tiện từ client
+### Tenant ID Must Not Come Unverified from the Client
 
-Thông số tenant trong repository nên được xác định từ authentication/authorization context đáng tin, không chỉ dựa vào request JSON. Dù query trả DTO và không có field nhạy cảm, số lượng bản ghi cũng có thể là thông tin cần bảo vệ.
+Tenant identifiers in repositories should come from a trusted authentication/authorization context, not blindly from request JSON. Even when a query returns a DTO without sensitive fields, the record count itself can be sensitive information.
 
-### Dữ liệu liên kết cần cùng phạm vi quyền
+### Related Data Must Share the Same Permission Scope
 
-Nếu Customer có tenant riêng, FK và dữ liệu phải được thiết kế để không thể tham chiếu chéo tenant ngoài ý định. `WHERE o.tenantId=:tenantId` không tự chứng minh mọi association đã đúng owner/security policy.
+If `Customer` has its own tenant, FKs and data must prevent unintended cross-tenant references. `WHERE o.tenantId = :tenantId` alone does not prove every association obeys owner/security policy.
 
-## 34. Read-only transaction và DTO
+## 34. Read-Only Transactions and DTOs
 
-Với Spring:
+In Spring:
 
 ~~~java
 @Transactional(readOnly = true)
 public PageResult<OrderListRow> findOrders(...) {
-    // Thực hiện data query và count query.
+    // Execute data query and count query.
 }
 ~~~
 
-`readOnly=true` là một hint/cấu hình Spring-specific có thể ảnh hưởng flush mode hoặc connection behavior. Nó **không phải flag JPA chuẩn** và không bảo đảm mọi DBMS từ chối mọi write.
+`readOnly=true` is a Spring-specific hint/setting that may affect flush mode or connection behavior. It is **not a standard JPA flag** and does not guarantee every DBMS blocks every write.
 
-### Vì sao DTO hữu ích trong service read-only?
+### Why DTOs Help in Read-Only Services
 
-- Không cần đưa managed entities ra controller.
-- Không có lazy collection bị serializer truy cập sau service.
-- Giảm rủi ro dirty checking do sửa entity ngoài ý định.
-- Chỉ chứa field được contract API cho phép.
+- No need to pass managed entities to controllers.
+- No lazy collections accessed by serializers after the service returns.
+- Reduces risk of dirty checking triggered by accidental entity edits.
+- Exposes only fields permitted by the API contract.
 
-### Nhưng dữ liệu cần bảo mật vẫn phải lọc
+### Still, Sensitive Data Must Be Filtered
 
-DTO có ít field không tự tạo authorization; vẫn cần tenant/ACL predicate và các giới hạn phù hợp.
+A DTO with fewer fields does not provide authorization on its own; tenant/ACL predicates and bounds remain necessary.
 
-## 35. EntityManager lifecycle và lazy loading trên trang
+## 35. EntityManager Lifecycle and Lazy Loading on Pages
 
-Với entity:
+With an entity:
 
 ~~~java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
 private List<OrderLine> lines;
 ~~~
 
-Repository phân trang Orders rồi trả entity cho controller:
+A repository paginates `Orders` and returns entities to the controller:
 
 ~~~java
 return em.createQuery(
@@ -2021,36 +2021,36 @@ return em.createQuery(
 ).setMaxResults(20).getResultList();
 ~~~
 
-Nếu persistence context đã đóng, controller gọi `order.getLines()` có thể không initialize được collection. Trong Hibernate, điều này có thể phát sinh `LazyInitializationException`.
+Once the persistence context closes, the controller calling `order.getLines()` cannot initialize the collection. In Hibernate, this can throw `LazyInitializationException`.
 
-Nếu session vẫn mở nhờ Open Session in View, serializer có thể gây **N+1 SQL ngay trong quá trình trả JSON**. Do đó không nên xem phân trang 20 Order là toàn bộ chi phí nếu mỗi Order kéo theo các association.
+If the session remains open via Open Session in View, the serializer can trigger **N+1 SQL queries right during JSON rendering**. Thus, paginating 20 `Orders` is not the whole cost if each `Order` pulls in associations.
 
-### Đọc danh sách có kế hoạch rõ
+### Reading Lists with a Clear Plan
 
-Phù hợp:
+Appropriate:
 
 ~~~text
 Repository:
-  SELECT DTO đúng 20 Order rows
+  SELECT DTO for exact 20 Order rows
 Service:
-  ghép metadata page
+  assemble page metadata
 Controller:
-  serialize DTO, không lazy loading bất ngờ
+  serialize DTO, no surprise lazy loading
 ~~~
 
-Tránh:
+Avoid:
 
 ~~~text
 Repository:
   SELECT 20 Order entities
 Controller:
-  serialize toàn bộ object graph
-  -> Query N+1/recursion/exception
+  serialize full object graph
+  -> N+1 queries / recursion / exceptions
 ~~~
 
-## 36. Phân trang không tự làm batch processing an toàn
+## 36. Pagination Alone Does Not Make Batch Processing Safe
 
-Đôi khi ứng dụng có một job xử lý nhiều triệu record và dùng:
+Sometimes an application has a job processing millions of records using:
 
 ~~~java
 for (int page = 0; ; page++) {
@@ -2061,35 +2061,35 @@ for (int page = 0; ; page++) {
 }
 ~~~
 
-Nếu `process(batch)` **cập nhật status** và filter query chỉ lấy `PENDING`, tập kết quả bị thu hẹp sau mỗi batch. Offset trang sau có thể bỏ qua những Order chưa xử lý.
+If `process(batch)` **updates `status`** while the query filters only `PENDING`, the result set shrinks after each batch. Subsequent page offsets skip unprocessed `Orders`.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ban đầu PENDING: [1,2,3,4,5,6]
+Initial PENDING: [1,2,3,4,5,6]
 Page size=2
-Page 0 -> [1,2] -> đổi sang PAID
-Còn PENDING: [3,4,5,6]
+Page 0 -> [1,2] -> updated to PAID
+Remaining PENDING: [3,4,5,6]
 Page 1 OFFSET 2 -> [5,6]
-=> Bỏ sót [3,4]
+=> Skipped [3,4]
 ~~~
 
-### Chiến lược batch thích hợp
+### Appropriate Batch Strategies
 
-- Dùng keyset/cursor trên một khóa tiến lên, giữ bộ lọc và invariant rõ.
-- Hoặc luôn đọc trang đầu `OFFSET 0` khi chính filter bị thay đổi, kết hợp idempotency/termination condition.
-- Hoặc chia dữ liệu thành ranges ổn định theo ID.
-- Hoặc dùng stream/cursor của DB theo quy tắc transaction/lifetime phù hợp.
+- Use keyset/cursor over an advancing key, maintaining clear filters and invariants.
+- Or always read the first page `OFFSET 0` when the filter column itself is mutated, paired with idempotency/termination conditions.
+- Or partition data into stable ID ranges.
+- Or use DB streams/cursors under appropriate transaction/lifetime rules.
 
-**Offset pagination phù hợp cho giao diện người dùng nhưng không tự là chiến lược quét/ghi toàn bộ dữ liệu an toàn**.
+**Offset pagination fits user interfaces, yet is not automatically a safe full-dataset scan-and-mutate strategy.**
 
-### Persistence context memory
+### Persistence Context Memory
 
-Một batch job load entity và giữ chúng trong EntityManager lâu có thể làm first-level cache phình to. Cần xem transaction size, flush/clear và ownership của objects; nhưng `clear()` detach entities, nên phải thực hiện có chủ đích, không gọi tùy tiện khi còn pending changes.
+A batch job loading entities and holding them in the `EntityManager` over long runs can bloat the first-level cache. Manage transaction size, `flush`/`clear`, and object ownership intentionally; note that `clear()` detaches entities, so never call it carelessly while pending changes exist.
 
-## 37. N+1 khi ánh xạ DTO từ entity sau query
+## 37. N+1 When Mapping DTOs from Entities After Querying
 
-Một kiểu code:
+A coding pattern:
 
 ~~~java
 List<PurchaseOrder> orders =
@@ -2105,11 +2105,11 @@ List<OrderListRow> rows = orders.stream()
     .toList();
 ~~~
 
-Nếu Order.customer LAZY, `getCustomer().getName()` có thể kích hoạt SELECT phụ cho từng Customer chưa loaded. Có phân trang 20 Order vẫn có thể có thêm gần 20 SELECT.
+If `Order.customer` is `LAZY`, `getCustomer().getName()` may trigger a secondary `SELECT` for each unloaded `Customer`. Even when paginating 20 `Orders`, you can end up with nearly 20 extra `SELECT`s.
 
-### Hai hướng tốt hơn
+### Two Better Directions
 
-**Hướng A: trực tiếp DTO projection trong JPQL.**
+**Option A: Direct DTO projection in JPQL.**
 
 ~~~jpql
 SELECT NEW com.example.shop.dto.OrderListRow(
@@ -2119,7 +2119,7 @@ FROM PurchaseOrder o JOIN o.customer c
 ...
 ~~~
 
-**Hướng B: fetch join to-one nếu cần managed Order.**
+**Option B: To-one fetch join when managed `Order` is needed.**
 
 ~~~jpql
 SELECT o
@@ -2129,11 +2129,11 @@ WHERE ...
 ORDER BY o.placedAt DESC, o.id DESC
 ~~~
 
-Sau đó chuyển thành DTO trong transaction. Với to-one, điều này thường tránh fan-out của to-many, nhưng vẫn cần đo SQL và semantics trên provider cụ thể.
+Then map to DTO inside the transaction. For to-one associations, this avoids to-many fan-out, though you should still measure SQL and verify provider semantics.
 
-## 38. Không nhầm LIMIT/OFFSET của SQL với thứ tự logic
+## 38. Do Not Confuse SQL LIMIT/OFFSET with Logical Evaluation Order
 
-Trình tự diễn giải một truy vấn điển hình:
+Typical logical query evaluation order:
 
 ~~~text
 FROM / JOIN
@@ -2142,7 +2142,7 @@ FROM / JOIN
 WHERE
      |
      v
-GROUP BY / HAVING (nếu có)
+GROUP BY / HAVING (if present)
      |
      v
 SELECT
@@ -2157,11 +2157,11 @@ OFFSET / LIMIT
 ResultList
 ~~~
 
-Đây là **sơ đồ ngữ nghĩa logic**, không mô tả kế hoạch thực thi vật lý mà DBMS bắt buộc phải tuân theo từng bước.
+This is a **logical semantics diagram**, not a physical execution plan the DBMS is forced to follow step-by-step.
 
-### Ví dụ COUNT
+### COUNT Example
 
-Nếu query:
+If querying:
 
 ~~~jpql
 SELECT COUNT(o)
@@ -2169,11 +2169,11 @@ FROM PurchaseOrder o
 WHERE o.status = :status
 ~~~
 
-thì COUNT tính trên tập Order đã được lọc, rồi trả một scalar. Không có lý do áp LIMIT/OFFSET kiểu phân trang root Orders để hy vọng COUNT chỉ đếm 20 Order.
+`COUNT` evaluates over the filtered set of `Orders` and returns a single scalar. There is no reason to apply `LIMIT`/`OFFSET` as in root `Order` pagination expecting `COUNT` to count only 20 `Orders`.
 
-### Ví dụ GROUP BY
+### GROUP BY Example
 
-Nếu query:
+If querying:
 
 ~~~jpql
 SELECT o.status, COUNT(o)
@@ -2182,13 +2182,13 @@ GROUP BY o.status
 ORDER BY o.status
 ~~~
 
-thì pagination áp trên **các nhóm status** được trả, không trên từng PurchaseOrder trước GROUP BY.
+pagination applies to the **returned status groups**, not to individual `PurchaseOrder` rows prior to `GROUP BY`.
 
-## 39. Tương tác với DISTINCT, UNION và native CTE
+## 39. Interactions with DISTINCT, UNION, and Native CTEs
 
-Trong JPQL chuẩn, các cấu trúc hỗ trợ phụ thuộc phiên bản Jakarta Persistence và provider; các tính năng SQL như CTE, UNION hoặc window function có thể không portable giữa các JPA stacks.
+In standard JPQL, supported constructs depend on Jakarta Persistence version and provider; SQL features such as CTEs, `UNION`, or window functions may not be portable across JPA stacks.
 
-Với native SQL có CTE:
+With native SQL using a CTE:
 
 ~~~sql
 WITH ranked_orders AS (
@@ -2208,32 +2208,32 @@ WHERE row_number BETWEEN ? AND ?
 ORDER BY row_number;
 ~~~
 
-Đây là **native SQL minh họa** với window function. Nó tự xác định paging theo row_number; không nên tiếp tục gọi setFirstResult/setMaxResults mà không có lý do rõ.
+This is **illustrative native SQL** with a window function. It performs paging directly via `row_number`; do not also call `setFirstResult`/`setMaxResults` without an explicit reason.
 
-### Khi nào cần native pagination phức tạp?
+### When Is Complex Native Pagination Needed?
 
-- DBMS hỗ trợ window functions và báo cáo cần ranking phức tạp.
-- Truy vấn nhóm/CTE khó biểu diễn portable bằng JPQL.
-- Yêu cầu hiệu năng đủ lớn để tối ưu theo dialect.
+- The DBMS supports window functions and reports need complex ranking.
+- Grouping/CTE queries are hard to express portably in JPQL.
+- Performance demands dialect-specific tuning.
 
-Nhưng với một danh sách Order đơn giản, `setFirstResult`/`setMaxResults` trên TypedQuery vẫn dễ đọc, ít phụ thuộc DBMS hơn.
+Still, for a straightforward `Order` list, `setFirstResult`/`setMaxResults` on `TypedQuery` remains more readable and less DBMS-coupled.
 
-## 40. Cách đọc log và EXPLAIN cho query phân trang
+## 40. Reading Logs and EXPLAIN for Paginated Queries
 
-Trong môi trường test/development, quan sát:
+In test/development environments, check:
 
-- SQL có WHERE đúng tenant và filter không?
-- Có ORDER BY ổn định không?
-- Provider dùng LIMIT/OFFSET, FETCH hoặc cấu trúc khác?
-- SQL có JOIN FETCH collection làm nhân row không?
-- Có SELECT phụ từ các lazy associations trong lúc serialize không?
-- Số row JDBC và số DTO/entity materialized là bao nhiêu?
-- Query count có phải JOIN không cần thiết hay không?
-- Offset lớn có scan/sort nhiều row không?
+- Does SQL include the right tenant and filter `WHERE` predicates?
+- Is there a deterministic `ORDER BY`?
+- Does the provider use `LIMIT`/`OFFSET`, `FETCH`, or another construct?
+- Does SQL have a collection `JOIN FETCH` multiplying rows?
+- Are secondary `SELECT`s emitted from lazy associations during serialization?
+- How many JDBC rows and materialized DTOs/entities are produced?
+- Does the count query perform unnecessary `JOIN`s?
+- Do large offsets scan/sort many rows?
 
-### Ví dụ query plan
+### Query Plan Example
 
-Với:
+With:
 
 ~~~sql
 EXPLAIN
@@ -2245,15 +2245,15 @@ ORDER BY placed_at DESC, id DESC
 LIMIT 20 OFFSET 10000;
 ~~~
 
-Ở PostgreSQL, `EXPLAIN (ANALYZE, BUFFERS)` cho phép quan sát execution thực tế và buffer I/O, nhưng **ANALYZE thực thi câu query**, nên cần cân nhắc chi phí/side effects trước khi áp dụng lên workload nặng. Với SELECT phân trang, việc đo trên dữ liệu đại diện giúp hiểu vì sao offset lớn chậm.
+In PostgreSQL, `EXPLAIN (ANALYZE, BUFFERS)` lets you observe actual execution and buffer I/O, though **`ANALYZE` executes the query**, so weigh side effects/costs before running on heavy workloads. For paginated `SELECT`s, measuring on representative data reveals why large offsets slow down.
 
-### Index không thay thế tính đúng đắn
+### Indexes Do Not Replace Correctness
 
-Một index tốt có thể giảm thời gian lấy trang, nhưng không sửa query thiếu ORDER BY, count sai do JOIN hoặc lộ dữ liệu tenant. Ưu tiên **đúng semantics**, sau đó tối ưu.
+A good index reduces page-fetch latency, but it will not fix a missing `ORDER BY`, an inflated `JOIN` count, or tenant leakage. Prioritize **correct semantics** first, then optimize.
 
-## 41. Bộ dữ liệu kiểm thử
+## 41. Test Dataset
 
-Chuẩn bị các Order:
+Prepare `Orders`:
 
 | ID | Tenant | status | placedAt |
 | ---: | ---: | --- | --- |
@@ -2272,13 +2272,13 @@ status=PAID
 ORDER BY placedAt DESC, id DESC
 ~~~
 
-Tập kết quả đầy đủ:
+Full expected sequence:
 
 ~~~text
 [5, 3, 2, 1]
 ~~~
 
-Với pageSize=2:
+With `pageSize=2`:
 
 ~~~text
 pageIndex=0 -> [5, 3]
@@ -2288,11 +2288,11 @@ totalElements=4
 totalPages=2
 ~~~
 
-Hai Order ID 1 và 2 có cùng placedAt, vì thế tie-breaker ID DESC quyết định 2 đứng trước 1.
+Order IDs 1 and 2 share the same `placedAt`, so tie-breaker `ID DESC` places 2 before 1.
 
-## 42. Các integration tests quan trọng
+## 42. Important Integration Tests
 
-### Test trang đầu
+### First Page Test
 
 ~~~java
 List<OrderListRow> first =
@@ -2303,7 +2303,7 @@ assertEquals(
     first.stream().map(OrderListRow::id).toList());
 ~~~
 
-### Test trang thứ hai
+### Second Page Test
 
 ~~~java
 List<OrderListRow> second =
@@ -2314,7 +2314,7 @@ assertEquals(
     second.stream().map(OrderListRow::id).toList());
 ~~~
 
-### Test tổng
+### Total Count Test
 
 ~~~java
 PageResult<OrderListRow> page =
@@ -2325,290 +2325,290 @@ assertEquals(2L, page.totalPages());
 assertTrue(page.hasNext());
 ~~~
 
-Đây là các đoạn JUnit-style minh họa, giả sử test fixture và helper service đã được thiết lập, static imports assertions phù hợp và truy vấn được chạy bằng EntityManager/provider thật.
+These are JUnit-style illustrations assuming test fixtures, helper services, static assertion imports, and execution via a real `EntityManager`/provider.
 
-### Test thêm cho các trường hợp biên
+### Additional Edge-Case Tests
 
-1. Filter không có kết quả: content rỗng, total=0, totalPages=0.
-2. Trang cuối thiếu item: lấy đúng số item còn lại.
-3. Page ngoài phạm vi: content rỗng nhưng total vẫn phản ánh dữ liệu.
-4. pageIndex âm: từ chối input.
-5. pageSize bằng 0: từ chối theo policy API.
-6. pageSize vượt giới hạn: từ chối.
-7. pageIndex × pageSize vượt int: từ chối trước khi gọi JPA.
-8. Hai hàng có cùng sort field: tie-breaker cho thứ tự xác định.
-9. Tenant khác có hàng mới hơn: không lọt vào page/count.
-10. Status/date filter thay đổi: query data và count nhất quán.
-11. JOIN to-many nhiều matching lines: không đếm trùng root.
-12. Query DTO không tạo N+1 lúc serialize.
-13. Fetch join collection không được dùng trực tiếp cho page root ngoài chủ đích.
+1. Filter matching zero results: empty `content`, `total=0`, `totalPages=0`.
+2. Partial last page: returns exact remaining count.
+3. Out-of-range page: empty `content`, yet `total` still reflects dataset.
+4. Negative `pageIndex`: reject input.
+5. `pageSize` equal to 0: reject per API policy.
+6. `pageSize` exceeding limit: reject.
+7. `pageIndex × pageSize` overflowing `int`: reject before calling JPA.
+8. Two rows sharing sort key: tie-breaker establishes deterministic order.
+9. Another tenant has newer rows: excluded from page and count.
+10. Status/date filters change: data and count queries remain consistent.
+11. To-many `JOIN` with multiple matching lines: does not double-count roots.
+12. DTO query does not cause N+1 during serialization.
+13. Collection fetch join is not used directly for root pagination unintentionally.
 
-### Vì sao cần database integration test?
+### Why Are Database Integration Tests Necessary?
 
-Mock query trả list có thể xác nhận ứng dụng đã gọi `setFirstResult(20)` và `setMaxResults(10)`, nhưng **không chứng minh** SQL sinh ra có ORDER BY đúng hoặc JOIN làm sai phân trang hay không. Chỉ integration test với provider/DBMS phù hợp mới phát hiện được nhiều vấn đề mapping, dialect và result cardinality.
+Mocking a query to return a list confirms the application called `setFirstResult(20)` and `setMaxResults(10)`, yet **does not prove** whether the generated SQL has the right `ORDER BY` or whether a `JOIN` broke pagination. Only integration tests with the target provider/DBMS catch mapping, dialect, and cardinality flaws.
 
-## 43. Kiểm thử concurrency cho offset pagination
+## 43. Concurrency Testing for Offset Pagination
 
-Một test riêng cho dữ liệu thay đổi có thể:
+A dedicated test for mutating data can:
 
-1. Transaction A đọc page 0 với sort ID DESC.
-2. Transaction B INSERT Order có sort key mới nhất rồi COMMIT.
-3. Transaction A hoặc request mới đọc page 1.
-4. Quan sát ID có thể lặp hoặc bị bỏ qua theo isolation/snapshot.
+1. Transaction A reads page 0 sorted by `ID DESC`.
+2. Transaction B `INSERT`s an `Order` with the newest sort key and `COMMIT`s.
+3. Transaction A or a new request reads page 1.
+4. Observe IDs potentially duplicating or skipping depending on isolation/snapshots.
 
-Đây **không nhất thiết là một bug của JPA**. Nó là thuộc tính của offset-based pagination trên tập dữ liệu thay đổi.
+This is **not necessarily a JPA bug**. It is a property of offset-based pagination over mutating datasets.
 
-### Test dùng transaction mới khi cần
+### Use Fresh Transactions When Needed
 
-Nếu mục tiêu xác minh trạng thái đã commit, đừng kiểm tra bằng một EntityManager còn giữ các entity managed từ trước hoặc dùng snapshot cũ mà không hiểu isolation. Thiết kế test với transaction boundaries rõ ràng.
+If verifying committed state, do not inspect via an `EntityManager` still holding previously managed entities or reading an old snapshot without understanding isolation. Design tests with explicit transaction boundaries.
 
-### Không dùng Thread.sleep để đảm bảo thứ tự race
+### Do Not Use Thread.sleep to Control Race Ordering
 
-Với concurrency test, dùng barrier/latch hoặc cơ chế điều phối transaction có kiểm soát, tránh test phụ thuộc tốc độ máy.
+For concurrency tests, use barriers/latches or controlled transaction coordination rather than machine-speed-dependent sleeps.
 
-## 44. Những lỗi phổ biến
+## 44. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `setFirstResult(pageIndex)` | Trang thứ N chỉ bỏ N hàng, không phải N × size | Tính offset = pageIndex × pageSize |
-| UI 1-based nhưng backend coi 0-based | Bỏ qua trang đầu | Chuẩn hóa quy ước page number |
-| Tính offset bằng int rồi cast long | Overflow trước khi cast | Ép long trước phép nhân |
-| size=0 hoặc âm | Trang vô nghĩa/lỗi API | Validate pageSize dương và có giới hạn |
-| Offset âm | IllegalArgumentException | Validate pageIndex >= 0 |
-| Không có ORDER BY | Các trang không có thứ tự ổn định | ORDER BY với tie-breaker duy nhất |
-| Chỉ ORDER BY placedAt | Hòa timestamp tạo thứ tự nhập nhằng | Thêm ID/key duy nhất |
-| Lọc tenant sau khi lấy page | Sai số item/count và rủi ro rò rỉ | Lọc trong WHERE trước pagination |
-| Data filter khác count filter | Tổng trang sai | Tái sử dụng logic filter |
-| Đặt setFirstResult lên count query | Count không còn ý nghĩa | Chỉ paginate data query |
-| Dùng COUNT(o) sau JOIN to-many | Count trùng Order | COUNT DISTINCT hoặc EXISTS |
-| JOIN FETCH lines và LIMIT trực tiếp | Cắt root/collection, pagination in memory | Page IDs trước rồi fetch |
-| Thấy DISTINCT liền tin đã tránh fan-out | SQL vẫn nhân hàng theo collection | Xem cardinality và query plan |
-| Gửi entity LAZY ra JSON | Lazy exception/N+1 trong serializer | DTO projection |
-| Tải toàn bộ list rồi subList | Tốn RAM/I/O | Áp giới hạn tại Query |
-| Chạy COUNT mọi request dù không cần total | COUNT đắt trên dataset lớn | Slice size+1 |
-| Lấy trang sâu với OFFSET lớn | Database scan/skip nhiều rows | Keyset pagination hoặc index/report design |
-| Đổi filter nhưng giữ page 99 | Trang rỗng gây hiểu sai | Reset page về 0 |
-| Ghép raw ORDER BY từ input | Query injection/lỗi sort | Whitelist sort keys |
-| Sort theo field to-many mơ hồ | Không biết Order đại diện theo line nào | Tổng hợp sort key hoặc query rõ |
-| Page+count khác snapshot | Metadata có thể lệch | Isolation/snapshot/cursor policy |
-| Job cập nhật filter rồi tăng offset | Bỏ sót hàng cần xử lý | Keyset hoặc batch theo ID ổn định |
-| setMaxResults mặc định là pageSize | Query trả quá nhiều rows | Đặt giới hạn rõ ở mọi endpoint |
-| Dùng Native SQL và JPA pagination đồng thời | Pagination hai tầng | Chỉ chọn một cơ chế |
-| Count tổng Products cho trang Categories GROUP BY | totalElements sai đơn vị | Đếm số nhóm thỏa HAVING |
-| Query không có giới hạn tenant/ACL | Lộ dữ liệu qua content và count | Scope authorization từ DB query |
+| `setFirstResult(pageIndex)` | Page N skips N rows, not N × size | Compute `offset = pageIndex × pageSize` |
+| 1-based UI while backend assumes 0-based | Skips the first page | Standardize page numbering convention |
+| Multiplying offset in `int` before casting to `long` | Overflows before cast | Cast to `long` before multiplying |
+| `size=0` or negative | Meaningless page / API error | Validate positive, bounded `pageSize` |
+| Negative offset | `IllegalArgumentException` | Validate `pageIndex >= 0` |
+| Missing `ORDER BY` | Unstable pages | `ORDER BY` with unique tie-breaker |
+| Only `ORDER BY placedAt` | Tied timestamps yield ambiguous order | Add ID/unique key |
+| Filtering tenant after fetching page | Wrong item/count and leak risk | Filter in `WHERE` before pagination |
+| Data filter differs from count filter | Wrong total pages | Reuse filter logic |
+| Calling `setFirstResult` on count query | Count becomes meaningless | Paginate only the data query |
+| `COUNT(o)` after to-many `JOIN` | Inflated `Order` count | `COUNT DISTINCT` or `EXISTS` |
+| `JOIN FETCH lines` with direct `LIMIT` | Truncates root/collection, in-memory paging | Page IDs first, then fetch |
+| Seeing `DISTINCT` and assuming fan-out is gone | SQL still multiplies rows across collection | Inspect cardinality and query plan |
+| Returning `LAZY` entities to JSON | Lazy exceptions / N+1 in serializer | DTO projection |
+| Loading full list then `subList` | Wastes RAM/I/O | Apply limits on `Query` |
+| Running `COUNT` on every request unnecessarily | Expensive `COUNT` on large datasets | `Slice` `size+1` |
+| Fetching deep pages with large `OFFSET` | DB scans/skips many rows | Keyset pagination or index/report design |
+| Changing filter while keeping page 99 | Misleading empty page | Reset page to 0 |
+| Concatenating raw `ORDER BY` from input | Query injection / sort bugs | Whitelist sort keys |
+| Ambiguous sort by to-many field | Unclear which line represents the `Order` | Aggregate sort key or explicit query |
+| Page + count observe different snapshots | Metadata skew | Isolation/snapshot/cursor policy |
+| Job updates filtered column and increments offset | Skips records needing processing | Keyset or stable ID batching |
+| Assuming `setMaxResults` defaults to `pageSize` | Query returns too many rows | Set explicit limits on every endpoint |
+| Combining native SQL paging and JPA pagination | Two-layer pagination | Pick only one mechanism |
+| Counting total `Products` for `GROUP BY` Categories page | `totalElements` in wrong unit | Count groups satisfying `HAVING` |
+| Query missing tenant/ACL bounds | Leaks data via content and count | Scope authorization in DB query |
 
-## 45. Một checklist thiết kế API phân trang
+## 45. Pagination API Design Checklist
 
-Trước khi đưa một endpoint phân trang vào production:
+Before shipping a paginated endpoint to production:
 
-1. **Định nghĩa page index:** 0-based hay 1-based ở API?
-2. **Giới hạn size:** mặc định, tối thiểu, tối đa?
-3. **Validate offset:** dùng phép nhân long và kiểm tra int range.
-4. **Chọn đơn vị phân trang:** Order, OrderLine, Customer hay một hàng aggregate?
-5. **Áp filter bắt buộc:** tenant/ACL và điều kiện nghiệp vụ trước pagination.
-6. **Chuẩn hóa filter tùy chọn:** null, empty collection, date ranges.
-7. **ORDER BY ổn định:** có ID/key duy nhất làm tie-breaker.
-8. **Whitelist sort:** không đưa raw input vào JPQL/SQL.
-9. **Chọn kiểu kết quả:** entity hay DTO projection?
-10. **Kiểm tra quan hệ:** có JOIN to-many gây nhân hàng không?
-11. **Tránh collection fetch join trực tiếp với pagination root.**
-12. **Count đúng đơn vị:** COUNT root, COUNT DISTINCT hoặc count groups tùy query.
-13. **Có thật cần total?** Nếu không, xem slice size+1.
-14. **Xác định consistency:** data và count có cần một snapshot không?
-15. **Đo offset sâu:** xem index và query plan.
-16. **Cân nhắc keyset** nếu chỉ cuộn tiếp và dữ liệu rất lớn/thay đổi nhanh.
-17. **Test trên DBMS thật:** ORDER BY, JOIN, COUNT, page cuối, input lỗi.
-18. **Không để serializer tự lazy-load graph.**
-19. **Giám sát hiệu năng:** statement count, query time, response size.
-20. **Định nghĩa response contract:** page/size/total/hasNext/page out-of-range.
+1. **Define page index:** 0-based or 1-based in the API?
+2. **Cap size:** default, minimum, maximum?
+3. **Validate offset:** use `long` multiplication and check `int` range.
+4. **Identify pagination unit:** `Order`, `OrderLine`, `Customer`, or an aggregate row?
+5. **Apply mandatory filters:** tenant/ACL and business rules before pagination.
+6. **Normalize optional filters:** nulls, empty collections, date ranges.
+7. **Deterministic `ORDER BY`:** include ID/unique key as tie-breaker.
+8. **Whitelist sorting:** never pass raw input into JPQL/SQL.
+9. **Choose result type:** entity or DTO projection?
+10. **Check relationships:** does a to-many `JOIN` multiply rows?
+11. **Avoid direct collection fetch joins with root pagination.**
+12. **Count the right unit:** `COUNT` root, `COUNT DISTINCT`, or count groups as appropriate.
+13. **Is `total` really needed?** If not, consider `Slice` `size+1`.
+14. **Determine consistency:** do data and count need a single snapshot?
+15. **Measure deep offsets:** inspect indexes and query plans.
+16. **Consider keyset** if only scrolling forward over large or fast-changing data.
+17. **Test on real DBMS:** `ORDER BY`, `JOIN`, `COUNT`, last page, invalid inputs.
+18. **Do not let serializers lazy-load graphs.**
+19. **Monitor performance:** statement count, query time, response size.
+20. **Define response contract:** page/size/total/hasNext/out-of-range behavior.
 
-## 46. Bài tập thực hành
+## 46. Practice Exercises
 
-### Bài 1 — Tính offset
+### Exercise 1 — Computing Offset
 
-API dùng pageIndex bắt đầu 0, pageSize=25. Tính `setFirstResult` cho pageIndex=4.
+An API uses 0-based `pageIndex` and `pageSize=25`. Compute `setFirstResult` for `pageIndex=4`.
 
-**Gợi ý:** `4 × 25 = 100`; maxResults vẫn là 25.
+**Hint:** `4 × 25 = 100`; `maxResults` stays 25.
 
-### Bài 2 — Đánh số trang từ 1
+### Exercise 2 — 1-Based Page Numbering
 
-UI truyền `pageNumber=3`, size=10. Backend cần truyền offset bao nhiêu?
+UI sends `pageNumber=3`, `size=10`. What offset must the backend pass?
 
-**Gợi ý:** `(3-1)×10=20`.
+**Hint:** `(3 - 1) × 10 = 20`.
 
-### Bài 3 — Trang cuối
+### Exercise 3 — Last Page
 
-Có 62 bản ghi, size=20. PageIndex=3 trả tối đa bao nhiêu phần tử?
+62 records exist, `size=20`. At most how many elements does `pageIndex=3` return?
 
-**Gợi ý:** hai phần tử; totalPages=4.
+**Hint:** Two elements; `totalPages=4`.
 
-### Bài 4 — Tìm lỗi
+### Exercise 4 — Spot the Bug
 
 ~~~java
 query.setFirstResult(pageIndex);
 query.setMaxResults(size);
 ~~~
 
-Điểm sai?
+What is wrong?
 
-**Gợi ý:** setFirstResult cần offset, không phải pageIndex.
+**Hint:** `setFirstResult` expects an offset, not `pageIndex`.
 
-### Bài 5 — SQL không có ORDER BY
+### Exercise 5 — SQL Without ORDER BY
 
-Một query có WHERE nhưng không ORDER BY. Có thể đảm bảo page 1 và page 2 không trùng dữ liệu ngay cả khi database không có insert/delete không?
+A query has `WHERE` but no `ORDER BY`. Can it guarantee page 1 and page 2 have no duplicates even when the database has no inserts/deletes?
 
-**Gợi ý:** không có thứ tự xác định, kết quả có thể khác khi execution plan thay đổi.
+**Hint:** Without deterministic ordering, results can vary whenever execution plans change.
 
-### Bài 6 — Tie-breaker
+### Exercise 6 — Tie-Breaker
 
-Order được sort theo placedAt DESC, nhiều đơn có cùng thời điểm. Thêm trường nào để tạo thứ tự ổn định?
+`Orders` are sorted by `placedAt DESC`, with many orders sharing timestamps. Which field should be added for stable order?
 
-**Gợi ý:** khóa ID duy nhất với cùng chiều sắp xếp, ví dụ `o.id DESC`.
+**Hint:** A unique ID key with matching direction, e.g., `o.id DESC`.
 
-### Bài 7 — DTO và entity
+### Exercise 7 — DTO vs Entity
 
-Màn hình chỉ cần Order ID, status và customerName. Tại sao DTO projection thường phù hợp hơn trả PurchaseOrder entity?
+A screen only needs Order ID, status, and `customerName`. Why is a DTO projection usually better than returning `PurchaseOrder` entities?
 
-**Gợi ý:** chỉ chọn field cần, tránh lazy loading/serialization graph và không expose managed state.
+**Hint:** Selects only needed fields, avoids lazy loading/graph serialization, and avoids exposing managed state.
 
-### Bài 8 — Count query
+### Exercise 8 — Count Query
 
-Trang có 15 Order nhưng có tổng 180 Order phù hợp filter. `setMaxResults(15)` tự trả total=180 không?
+A page contains 15 `Orders`, while 180 `Orders` match the filter overall. Does `setMaxResults(15)` automatically return `total=180`?
 
-**Gợi ý:** không. Cần count query hoặc một cơ chế metadata khác.
+**Hint:** No. A separate count query or another metadata mechanism is needed.
 
-### Bài 9 — Đếm sai do JOIN
+### Exercise 9 — Inflated Count from JOIN
 
-Một Order có ba OrderLine khớp SKU filter. `COUNT(o)` sau JOIN có thể trả mấy cho Order đó?
+An `Order` has three `OrderLine`s matching the SKU filter. What can `COUNT(o)` after `JOIN` return for that `Order`?
 
-**Gợi ý:** ba; nếu cần đếm Order, dùng `COUNT(DISTINCT o.id)` hoặc EXISTS.
+**Hint:** Three; to count `Orders`, use `COUNT(DISTINCT o.id)` or `EXISTS`.
 
-### Bài 10 — Fetch join collection
+### Exercise 10 — Collection Fetch Join
 
-Page size=10 nhưng query LEFT JOIN FETCH lines. Vì sao LIMIT 10 ở SQL có thể trả ít hơn 10 Orders?
+`pageSize=10`, yet the query uses `LEFT JOIN FETCH lines`. Why might SQL `LIMIT 10` return fewer than 10 `Orders`?
 
-**Gợi ý:** một Order tạo nhiều hàng SQL do có nhiều lines.
+**Hint:** One `Order` produces multiple SQL rows because of its multiple `lines`.
 
-### Bài 11 — Hai bước
+### Exercise 11 — Two Steps
 
-Trình bày hai bước fetch collection mà vẫn phân trang Order root chính xác.
+Describe the two steps to fetch a collection while still paginating `Order` roots accurately.
 
-**Gợi ý:** query IDs có offset/limit; query thứ hai FETCH lines theo IDs, rồi khôi phục thứ tự.
+**Hint:** Query IDs with offset/limit; second query `FETCH`es `lines` by IDs, then restore order.
 
-### Bài 12 — Slice
+### Exercise 12 — Slice
 
-UI chỉ có nút “Xem tiếp”, không cần total. Với size=20, query cần lấy tối đa bao nhiêu dòng để biết hasNext?
+The UI only has a "Load more" button and does not need a total. With `size=20`, at most how many rows should the query fetch to know `hasNext`?
 
-**Gợi ý:** 21, sau đó chỉ trả 20 item.
+**Hint:** 21, returning only 20 items.
 
-### Bài 13 — Offset lớn
+### Exercise 13 — Large Offset
 
-PageIndex=100000 và size=20. Offset là bao nhiêu và vì sao query có thể chậm?
+`pageIndex=100000` and `size=20`. What is the offset and why can the query be slow?
 
-**Gợi ý:** 2.000.000; DB có thể phải skip/scan rất nhiều hàng.
+**Hint:** 2,000,000; the DB may have to skip/scan a massive number of rows.
 
-### Bài 14 — Keyset
+### Exercise 14 — Keyset
 
-Với `ORDER BY placedAt DESC, id DESC`, cursor cuối trang là (T, ID). Điều kiện lấy trang kế tiếp là gì?
+With `ORDER BY placedAt DESC, id DESC`, the last cursor on the page is `(T, ID)`. What is the condition for the next page?
 
-**Gợi ý:** `placedAt < T OR (placedAt=T AND id<ID)`.
+**Hint:** `placedAt < T OR (placedAt = T AND id < ID)`.
 
-### Bài 15 — Data thay đổi
+### Exercise 15 — Changing Data
 
-Người dùng đã xem trang 0, sau đó một Order mới được chèn ở đầu. Trang 1 dùng OFFSET có thể gặp gì?
+A user viewed page 0, then a new `Order` is inserted at the top. What can page 1 using `OFFSET` encounter?
 
-**Gợi ý:** một Order đã xem có thể xuất hiện lại; tie-breaker không giải quyết dịch offset do INSERT.
+**Hint:** A previously seen `Order` may reappear; tie-breakers do not solve offset shifts caused by `INSERT`s.
 
-### Bài 16 — Count và snapshot
+### Exercise 16 — Count and Snapshot
 
-Count query chạy trước, một transaction khác insert rồi commit, data query chạy sau. Tổng số và content có chắc cùng tập dữ liệu không?
+The count query runs first, another transaction inserts and commits, and the data query runs afterward. Are the total and content guaranteed to reflect the exact same dataset?
 
-**Gợi ý:** không, phụ thuộc isolation và thời điểm đọc.
+**Hint:** No, it depends on isolation and read timing.
 
-### Bài 17 — Multi-tenant
+### Exercise 17 — Multi-Tenant
 
-Nếu lấy page toàn bộ Order rồi lọc tenant bằng Stream Java, điều gì sai?
+If you fetch a page of all `Orders` and filter tenants in a Java `Stream`, what goes wrong?
 
-**Gợi ý:** sai đơn vị phân trang/count và có nguy cơ lộ dữ liệu; filter trong WHERE từ database.
+**Hint:** Wrong page size/count and data leakage risk; filter in `WHERE` at the database level.
 
-### Bài 18 — Job cập nhật
+### Exercise 18 — Updating Job
 
-Một batch job phân trang các Order PENDING rồi đổi chúng thành PAID. Vì sao dùng pageIndex++ có thể bỏ sót Order?
+A batch job paginates `PENDING` `Orders` and updates them to `PAID`. Why can incrementing `pageIndex++` skip `Orders`?
 
-**Gợi ý:** các Order đã cập nhật biến mất khỏi tập PENDING làm các offset bị dịch.
+**Hint:** Updated `Orders` leave the `PENDING` set, shifting offsets.
 
-### Bài 19 — Dynamic sort
+### Exercise 19 — Dynamic Sort
 
-Người dùng gửi sort field tùy ý từ URL. Có nên nối chuỗi trực tiếp vào JPQL không?
+A user sends an arbitrary sort field from the URL. Should it be concatenated directly into JPQL?
 
-**Gợi ý:** không. Ánh xạ input sang danh sách sort fields được phép và thêm tie-breaker.
+**Hint:** No. Map the input against allowed sort fields and append a tie-breaker.
 
-### Bài 20 — Criteria API
+### Exercise 20 — Criteria API
 
-Trong Criteria API, `setFirstResult` gọi trên `CriteriaQuery` hay `TypedQuery`?
+In the Criteria API, is `setFirstResult` called on `CriteriaQuery` or `TypedQuery`?
 
-**Gợi ý:** trên TypedQuery do `em.createQuery(criteriaQuery)` trả về.
+**Hint:** On the `TypedQuery` returned by `em.createQuery(criteriaQuery)`.
 
-### Bài 21 — Grouped pagination
+### Exercise 21 — Grouped Pagination
 
-Query GROUP BY Category trả mỗi Category một hàng. Khi lấy `setMaxResults(10)`, đang phân trang Product hay Category groups?
+A `GROUP BY Category` query returns one row per `Category`. Calling `setMaxResults(10)` paginates `Products` or `Category` groups?
 
-**Gợi ý:** các hàng nhóm Category của kết quả.
+**Hint:** The `Category` group rows of the result.
 
-### Bài 22 — Native SQL
+### Exercise 22 — Native SQL
 
-Một câu native SQL đã chứa LIMIT/OFFSET. Có nên tiếp tục thêm JPA `setFirstResult/setMaxResults` để “chắc chắn” phân trang không?
+A native SQL statement already includes `LIMIT`/`OFFSET`. Should you also add JPA `setFirstResult`/`setMaxResults` "just to be sure"?
 
-**Gợi ý:** không mặc định; tránh áp pagination hai lần.
+**Hint:** Not by default; avoid double pagination.
 
-### Bài 23 — Biên offset
+### Exercise 23 — Offset Bounds
 
-Với `pageIndex = 2_000_000_000` và `size=100`, vì sao không dùng int multiplication?
+With `pageIndex = 2_000_000_000` and `size=100`, why avoid `int` multiplication?
 
-**Gợi ý:** tràn int; tính long, kiểm tra với Integer.MAX_VALUE rồi từ chối request.
+**Hint:** `int` overflow; compute in `long`, check against `Integer.MAX_VALUE`, and reject the request.
 
-### Bài 24 — Query N+1 sau pagination
+### Exercise 24 — N+1 After Pagination
 
-Query lấy 20 Orders nhưng controller gọi Customer getter từng Order. Vì sao số SELECT có thể lớn hơn 1?
+A query fetches 20 `Orders`, yet the controller calls a `Customer` getter on each `Order`. Why can the number of `SELECT`s exceed 1?
 
-**Gợi ý:** customer LAZY có thể nạp bằng SELECT phụ; dùng projection hoặc fetch plan to-one.
+**Hint:** `LAZY` `customer` may load via secondary `SELECT`s; use a projection or a to-one fetch plan.
 
-### Bài 25 — Định nghĩa trang không có dữ liệu
+### Exercise 25 — Defining Empty Data Page Count
 
-TotalElements=0, size=20. TotalPages nên bằng bao nhiêu theo công thức toán học đã dùng?
+`TotalElements=0`, `size=20`. What should `TotalPages` be under our formula?
 
-**Gợi ý:** 0; UI có thể chọn cách hiển thị “trang rỗng” riêng.
+**Hint:** 0; the UI may choose its own presentation for an empty page.
 
-## 47. Bảng ghi nhớ nhanh
+## 47. Quick Cheat Sheet
 
-| Nhu cầu | Cách giải quyết |
+| Need | Solution |
 | --- | --- |
-| Bỏ qua N kết quả đầu | `setFirstResult(N)` |
-| Lấy tối đa M kết quả | `setMaxResults(M)` |
-| Trang 0-based | `offset = pageIndex × size` |
-| Trang 1-based | `offset = (pageNumber - 1) × size` |
-| Tránh overflow | Tính offset bằng long rồi kiểm tra int |
-| Kết quả trang ổn định trên tập tĩnh | `ORDER BY sortKey, uniqueId` |
-| Chỉ lấy vài field | `SELECT NEW ...DTO(...)` |
-| TotalElements | Query COUNT riêng |
-| TotalPages | `ceil(totalElements / pageSize)` |
-| Không cần total chính xác | Slice lấy tối đa `size+1` |
-| Filter theo to-many | DISTINCT root hoặc EXISTS |
-| Count root sau JOIN to-many | `COUNT(DISTINCT root.id)` |
-| Fetch collection + paging root | Page IDs rồi fetch collection |
-| Lọc tenant | WHERE trước pagination ở data và count |
-| Sort động | Whitelist và tie-breaker |
-| Offset quá sâu | Xem keyset/cursor pagination |
-| Query dữ liệu thay đổi | Chấp nhận drift hoặc snapshot/cursor policy |
-| Dùng Criteria | Create TypedQuery rồi setFirstResult/setMaxResults |
-| Dùng Native SQL | Query API với xác minh dialect/provider |
-| Phân trang GROUP BY | Trang trên hàng nhóm, count nhóm |
-| Batch job vừa đọc vừa cập nhật filter | Tránh tăng offset trên tập đang co lại |
+| Skip first N results | `setFirstResult(N)` |
+| Fetch at most M results | `setMaxResults(M)` |
+| 0-based page | `offset = pageIndex × size` |
+| 1-based page | `offset = (pageNumber - 1) × size` |
+| Avoid overflow | Compute offset as `long` then validate `int` |
+| Stable page results on static set | `ORDER BY sortKey, uniqueId` |
+| Fetch only a few fields | `SELECT NEW ...DTO(...)` |
+| `TotalElements` | Separate `COUNT` query |
+| `TotalPages` | `ceil(totalElements / pageSize)` |
+| Exact total not needed | `Slice` fetching at most `size+1` |
+| Filter by to-many | `DISTINCT` root or `EXISTS` |
+| Count roots after to-many `JOIN` | `COUNT(DISTINCT root.id)` |
+| Fetch collection + paging roots | Page IDs first, then fetch collection |
+| Tenant filtering | `WHERE` before pagination in both data and count |
+| Dynamic sorting | Whitelist and tie-breaker |
+| Very deep offset | Consider keyset/cursor pagination |
+| Mutating data queries | Accept drift or use snapshot/cursor policy |
+| Using Criteria | Create `TypedQuery` then `setFirstResult`/`setMaxResults` |
+| Using Native SQL | `Query` API with dialect/provider verification |
+| Paginating `GROUP BY` | Page over grouped rows, count groups |
+| Batch job reading & mutating filtered column | Avoid incrementing offset over shrinking sets |
 
-## Kết luận
+## Conclusion
 
-**`setFirstResult` và `setMaxResults` là hai phương thức nền tảng để phân trang theo offset trong JPA.** `setFirstResult` nhận vị trí bắt đầu tính từ 0, `setMaxResults` giới hạn số kết quả tối đa, và offset của page index bắt đầu 0 được tính bằng `pageIndex × pageSize`. Khi dùng trong ứng dụng, luôn validate page/size, tránh overflow và đặt `ORDER BY` với một khóa duy nhất làm tie-breaker để tập kết quả có thứ tự xác định.
+**`setFirstResult` and `setMaxResults` are the two foundational methods for offset-based pagination in JPA.** `setFirstResult` accepts a 0-based start position, `setMaxResults` caps the maximum returned results, and the offset for a 0-based page index is `pageIndex × pageSize`. In applications, always validate page/size, guard against overflow, and specify an `ORDER BY` with a unique tie-breaker so the result set has a deterministic order.
 
-Tuy nhiên, **phân trang đúng không chỉ là hai lời gọi API**. Data query và count query phải có bộ lọc tương đương, bao gồm tenant/authorization; count phải đếm đúng **đơn vị được phân trang**; DTO projection giúp chỉ tải dữ liệu cần thiết; JOIN to-many và đặc biệt JOIN FETCH collection có thể nhân hàng, làm hỏng pagination root hoặc khiến provider phân trang trong memory. Khi cần collection, một giải pháp thường hiệu quả là phân trang root IDs trước rồi fetch associations ở truy vấn thứ hai.
+However, **proper pagination is more than two API calls**. Data and count queries must apply equivalent filters, including tenant/authorization scope; counts must count the exact **paginated unit**; DTO projections ensure only needed data is loaded; to-many `JOIN`s and especially collection `JOIN FETCH`es can multiply rows, break root pagination, or force the provider into in-memory pagination. When collections are needed, an effective pattern is paginating root IDs first and fetching associations in a second query.
 
-Cuối cùng, OFFSET có thể trở nên tốn kém ở những trang rất sâu và có thể trùng/bỏ sót khi dữ liệu thay đổi giữa request. Nếu chỉ cần “Xem tiếp”, có thể dùng slice `size+1` để bỏ COUNT; nếu cần cuộn trên dữ liệu lớn hoặc biến động nhanh, cân nhắc keyset pagination. Chọn đúng mô hình phụ thuộc mục tiêu giao diện, tải dữ liệu, tính nhất quán và khả năng của DBMS, nhưng nguyên tắc chung vẫn là **lọc đúng, sắp đúng, giới hạn đúng, đếm đúng và chỉ nạp những gì use case thực sự cần**.
+Finally, `OFFSET` can grow expensive at deep pages and can duplicate or skip items when data changes between requests. If you only need "Load more," use a `size+1` slice to skip `COUNT`; if scrolling over large or rapidly changing datasets, consider keyset pagination. Choosing the right approach depends on UI goals, data volume, consistency requirements, and DBMS capabilities, yet the core rules remain: **filter right, sort right, limit right, count right, and load only what the use case actually needs**.

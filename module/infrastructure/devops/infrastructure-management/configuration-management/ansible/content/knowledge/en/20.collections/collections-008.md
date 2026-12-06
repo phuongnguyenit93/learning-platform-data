@@ -1,91 +1,91 @@
-# Đánh giá nguồn gốc, bảo trì và chất lượng nội dung bên thứ ba
+# Evaluating Provenance, Maintenance, and Quality of Third-Party Content
 
-## 1. Vì sao phải đánh giá collection trước khi dùng?
+## 1. Why Evaluate a Collection Before Using It?
 
-Ansible giúp quản trị hạ tầng nhất quán bằng inventory, playbook, modules, variables và Jinja2. Để không phải viết lại mọi thao tác, người vận hành có thể sử dụng **collections** do cộng đồng, nhà cung cấp sản phẩm hoặc tổ chức bên ngoài phát hành. Một collection có thể cung cấp modules, roles, lookup/filter plugins, inventory plugins và các thành phần mở rộng khác. Đây là cách mở rộng khả năng tự động hóa rất hiệu quả, nhưng cũng tạo ra **phụ thuộc vào mã và quy trình phát hành của bên thứ ba**.
+Ansible provides consistent infrastructure management through inventory, playbooks, modules, variables, and Jinja2. To avoid rewriting every operation from scratch, operators can use **collections** published by the community, product vendors, or external organizations. A collection can deliver modules, roles, lookup/filter plugins, inventory plugins, and other extensions. While this expands automation capabilities effectively, it also creates a **dependency on third-party code and release processes**.
 
-Ví dụ, một nhóm DevOps muốn dùng collection quản lý thiết bị mạng để cấu hình hàng trăm máy. Nếu collection bị bỏ bảo trì, dùng API đã hết hỗ trợ hoặc vô tình thay đổi thiết bị ngoài phạm vi dự kiến, rủi ro không chỉ nằm ở một task: toàn bộ playbook triển khai có thể mất tính ổn định. Ngược lại, một collection được kiểm soát nguồn gốc, tương thích phiên bản và kiểm thử có thể giúp triển khai nhanh, nhất quán và dễ truy vết hơn.
+For example, a DevOps team wants to use a network device management collection to configure hundreds of hosts. If the collection is abandoned, relies on deprecated APIs, or accidentally modifies devices outside the intended scope, the risk is not isolated to a single task: the entire deployment playbook can become unstable. Conversely, a collection with verified provenance, compatible versioning, and solid testing enables faster, more consistent, and traceable deployments.
 
-Trong module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, bài học này giúp bạn:
+Within module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`, this lesson helps you:
 
-- Phân biệt **nguồn phát hành**, **đơn vị bảo trì** và **chứng cứ xác thực** của collection.
-- Đánh giá sức khỏe dự án qua release, changelog, issue, lịch sử sửa lỗi, tài liệu và kiểm thử.
-- Kiểm tra tương thích với `ansible-core`, Python, nền tảng được quản lý và dependencies.
-- Lập tiêu chí chấp nhận/từ chối dựa trên rủi ro, thay vì chỉ dựa vào lượt tải hoặc số sao.
-- Cố định phiên bản trong `requirements.yml`, kiểm tra nội dung và thử nghiệm trên môi trường hạn chế trước khi đưa vào vận hành.
+- Distinguish **publishing source**, **maintainers**, and **verification evidence** of a collection.
+- Assess project health through releases, changelogs, issues, bug-fix history, documentation, and testing.
+- Verify compatibility with `ansible-core`, Python, managed platforms, and dependencies.
+- Establish risk-based acceptance/rejection criteria instead of relying solely on download counts or stars.
+- Pin versions in `requirements.yml`, verify content, and pilot in constrained environments before production rollout.
 
-> **Nguyên tắc trọng tâm:** Collection cài đặt thành công chưa chứng minh collection đáng tin hoặc phù hợp với hệ thống. Cần đánh giá cả **nguồn gốc → bảo trì → tính tương thích → hành vi thực tế → cách vận hành phiên bản**.
+> **Core principle:** Installing a collection successfully does not prove the collection is trustworthy or suitable for your systems. Evaluate the entire chain: **provenance → maintenance → compatibility → runtime behavior → version governance**.
 
-## 2. Collection đến từ đâu và chạy ở đâu?
+## 2. Where Do Collections Come From and Where Do They Run?
 
-Một collection thường được nhận diện bằng **FQCN** (`Fully Qualified Collection Name`) dạng `namespace.collection`, chẳng hạn `community.general`. Module trong collection được gọi bằng tên đầy đủ như `community.general.ini_file`. Tên namespace cho biết cách định danh trong hệ sinh thái Ansible, nhưng **không tự chứng minh độ an toàn** hoặc mức hỗ trợ thương mại.
+A collection is typically identified by its **FQCN** (`Fully Qualified Collection Name`) in the form `namespace.collection`, such as `community.general`. Modules inside a collection are invoked by full name like `community.general.ini_file`. A namespace identifies the entity in the Ansible ecosystem, but **does not automatically prove safety** or commercial support.
 
-| Kênh nhận collection | Điều cần kiểm tra | Điều không được mặc định suy ra |
+| Acquisition Channel | What to Inspect | What Must Not Be Assumed |
 | --- | --- | --- |
-| [Ansible Galaxy](https://galaxy.ansible.com/) | Namespace, trang phát hành, bản phát hành, repo, tài liệu, đơn vị duy trì và dependencies | Có trên Galaxy đồng nghĩa đã qua kiểm toán bảo mật |
-| Automation Hub do tổ chức/nhà cung cấp sử dụng | Nguồn lưu trữ, cơ chế kiểm duyệt nội dung, danh mục được phê duyệt, chính sách hỗ trợ và chữ ký nếu có | Mọi collection trong hub đều phù hợp với mọi phiên bản và môi trường |
-| Git repository hoặc tarball cung cấp trực tiếp | Chủ sở hữu repo, commit/tag, cách build, hash của artifact, nơi tải và quyền truy cập | URL hoặc tên tag đủ đảm bảo artifact không bị thay thế |
-| Registry/mirror nội bộ | Người phê duyệt, phiên bản đã kiểm thử, dấu vết nhập artifact, cơ chế kiểm soát quyền và cập nhật | Bản mirror tự động nhận được sửa lỗi mới hoặc đã loại bỏ mọi rủi ro nguồn gốc |
+| [Ansible Galaxy](https://galaxy.ansible.com/) | Namespace, release page, releases, repo, docs, maintainers, and dependencies | Presence on Galaxy means it passed a security audit |
+| Organization/vendor Automation Hub | Storage source, content vetting mechanism, approved catalog, support policy, and signatures if present | Every collection in the Hub suits all versions and environments |
+| Direct Git repository or tarball | Repo owner, commit/tag, build process, artifact hash, download source, and access controls | A URL or tag name guarantees the artifact was not altered |
+| Internal registry/mirror | Approver, tested versions, artifact import trail, access controls, and update mechanism | Mirroring automatically fetches security fixes or removes provenance risk |
 
-Một collection có thể được cài vào **máy điều khiển Ansible** hoặc **execution environment**, rồi được dùng khi chạy playbook trên các máy đích. Mức độ rủi ro phụ thuộc loại plugin:
+A collection can be installed on the **Ansible control node** or inside an **execution environment**, and then used when running playbooks against target hosts. Risk depends on the plugin type:
 
-- **Modules** có thể thực thi trên managed node, tùy module, loại kết nối và cơ chế Ansible; tác vụ cấu hình có thể chạy với `become: true`.
-- **Lookup, filter, action, inventory và một số plugin khác** có thể thực thi trên controller hoặc execution environment, nơi có thể truy cập token, credential, inventory và dữ liệu CI/CD.
-- Một collection có thể thêm **dependencies** tới các collections khác hoặc thư viện Python/API SDK. Cần kiểm tra cả chuỗi phụ thuộc.
+- **Modules** may execute on managed nodes, depending on module, connection type, and Ansible mechanics; configuration tasks may run with `become: true`.
+- **Lookup, filter, action, inventory, and certain other plugins** can execute on the controller or execution environment, where they may have access to tokens, credentials, inventory, and CI/CD data.
+- A collection can pull in **dependencies** on other collections or Python libraries/API SDKs. Inspect the entire dependency chain.
 
-Vì vậy, không nên chỉ hỏi “collection có làm đúng chức năng không?”, mà còn phải hỏi “**mã nào sẽ chạy, chạy ở đâu, với quyền gì và tiếp xúc dữ liệu nào?**”.
+Therefore, do not ask only "does the collection do the job?", but also "**what code runs, where does it run, with what privileges, and what data can it access?**".
 
-## 3. Lần theo chuỗi nguồn gốc của một bản phát hành
+## 3. Tracing the Provenance Chain of a Release
 
-Quy trình đánh giá nên nối được các mắt xích:
+An evaluation workflow should connect these links:
 
 ```text
-Tác giả / tổ chức chịu trách nhiệm
+Responsible author / organization
           |
           v
-Repository nguồn + lịch sử thay đổi
+Source repository + change history
           |
           v
-Commit / tag / release được công bố
+Published commit / tag / release
           |
           v
-Artifact collection trên registry / hub
+Collection artifact on registry / hub
           |
           v
-Phiên bản được cài trên controller / execution environment
+Version installed on controller / execution environment
           |
           v
-Playbook / inventory thực sự sử dụng artifact đó
+Playbook / inventory actually consuming that artifact
 ```
 
-Mỗi mắt xích cung cấp một loại bằng chứng khác nhau:
+Each link provides a distinct kind of evidence:
 
-| Câu hỏi | Bằng chứng nên thu thập | Dấu hiệu cần điều tra |
+| Question | Evidence to Gather | Red Flags to Investigate |
 | --- | --- | --- |
-| Ai chịu trách nhiệm? | Tổ chức phát hành, website chính thức, danh sách maintainers, chính sách bảo mật | Tài khoản không rõ danh tính, tên gần giống collection nổi tiếng |
-| Mã nguồn thực tế ở đâu? | Link repository trên trang collection, lịch sử commit, cấu trúc source | Link hỏng, repo mới chuyển chủ mà không giải thích |
-| Artifact có tương ứng bản phát hành? | Version, tag/release, metadata, manifest/hash hoặc chữ ký nếu được cung cấp | Tag/version không khớp, artifact lấy từ nguồn không xác định |
-| Ai có quyền phát hành? | Quy trình release, tài khoản/nhóm phụ trách, quy tắc phê duyệt | Phát hành từ tài khoản cá nhân đã bỏ hoạt động |
-| Phiên bản nào đang chạy? | `requirements.yml`, danh sách collections đã cài, image digest hoặc thông tin build môi trường | Nhiều môi trường tự dùng phiên bản “latest” khác nhau |
+| Who is responsible? | Publishing organization, official website, maintainer list, security policy | Anonymous account, name mimicking a well-known collection |
+| Where is the actual source code? | Repository link on collection page, commit history, source structure | Broken link, repo recently transferred ownership without explanation |
+| Does the artifact match the release? | Version, tag/release, metadata, manifest/hash, or signature if supplied | Tag/version mismatch, artifact sourced from unknown origin |
+| Who has release permissions? | Release process, responsible team/accounts, approval rules | Releases from an inactive personal account |
+| Which version is running? | `requirements.yml`, installed collection list, image digest, or build info | Environments pulling different "latest" versions independently |
 
-### Phân biệt tính toàn vẹn, tính xác thực và độ an toàn
+### Distinguishing Integrity, Authenticity, and Safety
 
-Ba khái niệm này không thay thế cho nhau:
+These three concepts do not substitute for one another:
 
-1. **Tính toàn vẹn:** nội dung artifact có thay đổi so với bản ghi/hash hoặc manifest được kiểm tra hay không.
-2. **Tính xác thực nguồn:** artifact hoặc manifest có được xác nhận bởi khóa/chủ thể mà tổ chức thật sự tin cậy hay không.
-3. **Độ an toàn và phù hợp:** code có lỗ hổng, hành vi ngoài dự kiến, phụ thuộc rủi ro hoặc không đáp ứng chính sách vận hành hay không.
+1. **Integrity:** whether artifact contents have changed relative to a recorded hash or verified manifest.
+2. **Source authenticity:** whether the artifact or manifest is verified by a key/identity your organization actually trusts.
+3. **Safety and suitability:** whether the code is free of vulnerabilities, unintended behavior, risky dependencies, or operational policy violations.
 
-Hash đối chiếu với một giá trị lấy **cùng một nguồn không đáng tin** chưa đủ chứng minh nguồn gốc. Chữ ký hợp lệ chứng minh quan hệ với một khóa ký đã tin cậy, nhưng **không** chứng minh code không có lỗi. Việc cài đặt thành công cũng không thay thế kiểm tra bảo mật hay kiểm thử thực tế.
+Comparing a hash against a value retrieved from **the same untrusted source** is insufficient to prove provenance. A valid signature proves linkage to a trusted signing key, yet **does not** prove the code is bug-free. Successful installation also does not replace security review or practical testing.
 
-## 4. Đọc metadata trước khi tin tưởng collection
+## 4. Reading Metadata Before Trusting a Collection
 
-Các collection thường có metadata khi phát triển trong `galaxy.yml`; sau khi được đóng gói sẽ có metadata phân phối, ví dụ `MANIFEST.json`. File `meta/runtime.yml` có thể nêu yêu cầu phiên bản `ansible-core` và thông tin chuyển hướng plugin.
+Collections typically store development metadata in `galaxy.yml`; once packaged, they include distribution metadata such as `MANIFEST.json`. `meta/runtime.yml` can declare required `ansible-core` versions and plugin routing information.
 
-Ví dụ **minh họa**, không đại diện cho một collection có thật:
+**Illustrative** example, not representing a real collection:
 
 ```yaml
-# galaxy.yml của một collection giả định
+# galaxy.yml of a hypothetical collection
 namespace: example_team
 name: network_config
 version: 1.4.2
@@ -102,62 +102,62 @@ dependencies:
 ```
 
 ```yaml
-# meta/runtime.yml của cùng ví dụ giả định
+# meta/runtime.yml of the same hypothetical example
 requires_ansible: ">=2.18.0"
 ```
 
-Đọc các trường theo mục đích:
+Read fields by purpose:
 
-- `namespace`, `name`, `version`: định danh bản phát hành; đối chiếu với bản dự kiến trong `requirements.yml`.
-- `repository`, `issues`, `authors`: điểm bắt đầu để kiểm tra người chịu trách nhiệm, cách nhận báo lỗi và khả năng liên hệ.
-- `license` hoặc `license_file`: căn cứ để rà soát quyền sử dụng, sửa đổi và phân phối theo chính sách của tổ chức.
-- `dependencies`: các collection phụ thuộc và khoảng phiên bản được chấp nhận; mỗi phụ thuộc lại cần được cân nhắc theo mức rủi ro.
-- `requires_ansible` trong `meta/runtime.yml`: khai báo khả năng tương thích tối thiểu hoặc khoảng hỗ trợ `ansible-core`; phải so với phiên bản đang chạy trong CI/CD và production.
+- `namespace`, `name`, `version`: release identifiers; match against the intended pin in `requirements.yml`.
+- `repository`, `issues`, `authors`: starting points to check accountability, bug reporting, and contact channels.
+- `license` or `license_file`: basis for reviewing rights to use, modify, and distribute under organizational policy.
+- `dependencies`: dependent collections and accepted version ranges; each dependency also requires risk assessment.
+- `requires_ansible` in `meta/runtime.yml`: minimum or supported `ansible-core` range; compare against versions running in CI/CD and production.
 
-**Lưu ý:** Có metadata đúng định dạng chưa chắc dự án được bảo trì tốt hoặc tuyên bố tương thích đã được kiểm thử đầy đủ. Tùy phiên bản, một module còn có thể yêu cầu Python library, SDK, binary hoặc API cụ thể trên controller hay managed node. Hãy đọc yêu cầu của **đúng module/plugin sẽ dùng**, không chỉ README cấp collection.
+**Note:** Validly formatted metadata does not guarantee a project is well-maintained or that claimed compatibility has been thoroughly tested. Depending on the version, a module may also require specific Python libraries, SDKs, binaries, or APIs on the controller or managed nodes. Read requirements for **the exact module/plugin you plan to use**, not just the collection-level README.
 
-## 5. Đánh giá tình trạng bảo trì
+## 5. Evaluating Maintenance Health
 
-Collection chất lượng cần có đường đi rõ ràng từ lỗi được báo cáo đến bản sửa lỗi được phát hành. Khi xem repository và trang phát hành, đối chiếu các dấu hiệu:
+A quality collection needs a clear path from reported bugs to released fixes. When inspecting the repository and release page, cross-check these signals:
 
-| Tín hiệu | Cách đánh giá có ích | Cách diễn giải sai cần tránh |
+| Signal | Helpful Evaluation Approach | Misinterpretations to Avoid |
 | --- | --- | --- |
-| **Release và changelog** | Thời điểm phát hành, nội dung thay đổi, sửa lỗi, thông báo breaking changes | Càng nhiều release càng an toàn; hoặc ít release luôn là bỏ bảo trì |
-| **Issue và pull request** | Lỗi quan trọng có người phản hồi và được xử lý; issue nghiêm trọng có hướng khắc phục | Đếm tổng issue rồi kết luận dự án kém |
-| **Maintainers** | Có nhóm hoặc cá nhân còn hoạt động, cách tiếp nhận thay đổi và kế hoạch duy trì | Một repo được nhiều người gắn sao có bảo đảm hỗ trợ |
-| **CI và test trên các phiên bản** | Workflow chạy thường xuyên, kết quả gần đây, ma trận phiên bản phù hợp | Có badge xanh là mọi môi trường production đều an toàn |
-| **Chính sách hỗ trợ** | Phiên bản còn nhận bản vá, quy trình công bố bảo mật, kênh liên hệ | Bản cũ có thể dùng mãi vì từng chạy ổn định |
-| **Lịch sử thay đổi tương thích** | Thay đổi API, Python, `ansible-core`, module đã bị deprecated/removed | Nâng minor/major luôn tương thích ngược |
+| **Releases and changelog** | Release cadence, change details, bug fixes, breaking change notices | More releases always equals safer; or fewer releases always means abandoned |
+| **Issues and pull requests** | Critical bugs receive responses and handling; serious issues have workarounds | Counting total open issues and concluding the project is poor |
+| **Maintainers** | Active team or individuals, contribution intake, and maintenance plan | High GitHub star count guarantees ongoing support |
+| **CI and multi-version tests** | Workflows run regularly, recent results, relevant version matrix | A green badge means all production environments are safe |
+| **Support policy** | Versions still receiving patches, security disclosure process, contact channel | Old versions can be used forever just because they once worked |
+| **Compatibility history** | Changes to APIs, Python, `ansible-core`, deprecated/removed modules | Minor/major bumps are always backward compatible |
 
-Không có ngưỡng “bao nhiêu ngày chưa commit là bỏ bảo trì” phù hợp cho mọi dự án. Một collection ít thay đổi vì chức năng ổn định có thể đáng tin hơn dự án thay code liên tục nhưng thiếu review. Tuy nhiên, nếu công nghệ phụ thuộc thay đổi nhanh mà collection không có sửa lỗi lâu ngày, rủi ro sẽ tăng.
+There is no universal "days without a commit equals abandoned" threshold. A stable collection with infrequent changes may be more reliable than one churning code constantly without review. However, if underlying dependencies evolve rapidly while the collection receives no fixes over long periods, risk rises.
 
-### Câu hỏi cần trả lời bằng bằng chứng
+### Questions Requiring Evidence
 
-1. Phiên bản định sử dụng có changelog hoặc release notes rõ không? Có thay đổi phá vỡ API không?
-2. Maintainer có phản hồi các lỗi liên quan trực tiếp đến module mà đội ngũ sẽ dùng không?
-3. Có báo cáo lỗ hổng chưa khắc phục, dependency hết hỗ trợ hoặc cảnh báo deprecation không?
-4. Chính sách phiên bản, lịch hỗ trợ và điều kiện tương thích có được mô tả không?
-5. Có người trong nhóm đủ năng lực vận hành khi maintainer ngừng hỗ trợ không?
+1. Does the version you plan to use have a clear changelog or release notes? Are there breaking API changes?
+2. Do maintainers respond to issues directly affecting the modules your team will use?
+3. Are there unpatched vulnerability reports, end-of-life dependencies, or deprecation warnings?
+4. Are versioning policies, support timelines, and compatibility conditions documented?
+5. Does someone on the team have the capability to maintain operations if upstream maintainers stop supporting it?
 
-Khi không tìm được bằng chứng, ghi **“chưa xác minh”** thay vì tự chấm điểm tốt. Nếu phụ thuộc ảnh hưởng cấu hình mạng, IAM, firewall hoặc secrets, thiếu bằng chứng quan trọng có thể là lý do dừng phê duyệt.
+When evidence cannot be found, record **"unverified"** rather than guessing a favorable score. If the dependency affects networking, IAM, firewalls, or secrets, missing critical evidence can justify halting approval.
 
-## 6. Đánh giá chất lượng triển khai và tài liệu
+## 6. Evaluating Implementation Quality and Documentation
 
-Collection có thể cài đặt được nhưng vẫn tạo playbook khó bảo trì. Hãy xem **đúng modules/roles/plugins dự định sử dụng** theo các tiêu chí:
+A collection may install cleanly yet produce unmaintainable playbooks. Inspect the **exact modules/roles/plugins you plan to use** across these criteria:
 
-| Nhóm | Điểm cần xem | Hậu quả nếu bỏ qua |
+| Area | What to Inspect | Consequence if Ignored |
 | --- | --- | --- |
-| Tài liệu | Ví dụ playbook, đầy đủ options, mặc định, return values, supported platforms | Dùng sai tham số hoặc không xử lý lỗi được |
-| Tính khai báo | Idempotence, `changed_when` phù hợp, check mode, diff mode | Chạy lại vẫn thay đổi hệ thống hoặc gây downtime |
-| Xử lý lỗi | Thông báo lỗi hữu ích, xử lý timeout/retry, trạng thái trả về hợp lý | Khó chẩn đoán lỗi khi chạy trên hàng trăm host |
-| Mã nguồn | Sử dụng module API đúng, tránh lệnh shell không cần thiết, kiểm soát đầu vào | Dễ có lỗi vận hành hoặc injection |
-| Kiểm thử | `ansible-test sanity`, unit test, integration test, CI trên bản `ansible-core` dự định dùng | Lỗi API chỉ phát hiện khi production chạy |
-| Tương thích | Python version, hệ điều hành, thiết bị, SDK, credentials, quyền truy cập | Chạy được ở localhost nhưng hỏng trên target |
-| Secrets và logs | `no_log` cho thông tin nhạy cảm, không in token, quyền tối thiểu | Lộ mật khẩu hoặc token trong output/CI |
+| Documentation | Playbook examples, complete options, defaults, return values, supported platforms | Misused parameters or inability to handle errors |
+| Declarative design | Idempotence, proper `changed_when`, check mode, diff mode | Repeated runs mutate systems or cause downtime |
+| Error handling | Helpful error messages, timeout/retry handling, sensible return states | Hard to diagnose failures across hundreds of hosts |
+| Source code | Proper module API usage, avoiding unnecessary shell commands, input validation | Operational bugs or command injection risk |
+| Testing | `ansible-test sanity`, unit tests, integration tests, CI on target `ansible-core` | API errors surface only during production runs |
+| Compatibility | Python version, OS, devices, SDKs, credentials, access rights | Works on localhost but fails on target hosts |
+| Secrets and logs | `no_log` for sensitive fields, no token printing, least privilege | Passwords or tokens leaked in output/CI logs |
 
-### Ví dụ kiểm tra tài liệu của một module
+### Example: Inspecting a Module's Documentation
 
-Giả sử nhóm đang xem xét `community.general.ini_file`. Sau khi cài đúng collection và phiên bản được duyệt:
+Suppose a team is evaluating `community.general.ini_file`. After installing the approved collection and version:
 
 ```bash
 ansible --version
@@ -165,53 +165,53 @@ ansible-galaxy collection list
 ansible-doc -t module community.general.ini_file
 ```
 
-Kết quả `ansible-doc` cho biết mô tả, tham số, ví dụ và khả năng hỗ trợ của module. Đọc tài liệu giúp chọn đúng module, nhưng nên tiếp tục kiểm tra trên phiên bản `ansible-core` và môi trường thực tế mà nhóm sử dụng. Luôn tham chiếu module bằng **FQCN** trong playbook để tránh nhầm plugin trùng tên từ collection khác.
+`ansible-doc` output reveals the module's description, parameters, examples, and support capabilities. Reading documentation helps select the right module, but continue testing on the exact `ansible-core` version and environment your team uses. Always reference modules by **FQCN** in playbooks to prevent colliding with same-named plugins from other collections.
 
-### Kiểm thử mã nguồn collection
+### Testing Collection Source Code
 
-Trong repository nguồn của collection có cấu trúc phù hợp, công cụ `ansible-test` có thể dùng để kiểm tra:
+In a collection source repository with the proper layout, `ansible-test` can run checks:
 
 ```bash
-# Chạy từ thư mục gốc của collection có đường dẫn dạng
+# Run from the collection root with path structure
 # .../ansible_collections/<namespace>/<collection>/
 ansible-test sanity --docker
 ansible-test units --docker
 ansible-test integration --docker
 ```
 
-Các lệnh này dành cho **đánh giá nguồn hoặc pipeline phát triển collection**; không có nghĩa collection đã cài luôn có đủ source test, và integration tests có thể cần dịch vụ/credentials riêng. Hãy đọc nội dung test trước khi chạy, dùng môi trường cô lập và chỉ chạy những bộ phù hợp. Với người tiêu thụ collection, xem lịch sử kết quả CI và tự chạy các **bài kiểm thử chấp nhận playbook** trên hạ tầng thử nghiệm thường thiết thực hơn.
+These commands are meant for **evaluating source code or collection development pipelines**; installed collections do not always include full test suites, and integration tests may require dedicated services/credentials. Read tests before running them, use isolated environments, and run only appropriate suites. For collection consumers, reviewing upstream CI history and running **playbook acceptance tests** against test infrastructure is usually more practical.
 
-## 7. Đánh giá rủi ro bảo mật và chuỗi cung ứng
+## 7. Evaluating Security and Supply Chain Risks
 
-Những câu hỏi bảo mật cần gắn với **đường chạy của code**:
+Security questions should map directly to **code execution paths**:
 
-- Module/role có thay đổi firewall, IAM, tài khoản, file cấu hình hoặc lưu lượng mạng với quyền quản trị không?
-- Lookup/filter/inventory/action plugin có chạy trên controller nơi chứa inventory, SSH keys hoặc secret manager credentials không?
-- Collection có gọi API bên ngoài, tải file lúc chạy, chạy mã tùy ý, thực hiện shell command hoặc thực thi dependency khác không?
-- Logs, callbacks hoặc module output có thể tiết lộ token/mật khẩu không?
-- Có lỗ hổng công khai, sự cố khóa ký, tài khoản phát hành bị chiếm quyền hoặc bản release bị thu hồi không?
+- Do modules/roles modify firewalls, IAM, accounts, config files, or network traffic with administrative privileges?
+- Do lookup/filter/inventory/action plugins run on the controller where inventory, SSH keys, or secret manager credentials reside?
+- Does the collection call external APIs, download files at runtime, execute arbitrary code, run shell commands, or invoke external dependencies?
+- Could logs, callbacks, or module output expose tokens or passwords?
+- Are there public vulnerabilities, signing key incidents, compromised publisher accounts, or yanked releases?
 
-### Xác minh collection khi nhà phân phối có hỗ trợ chữ ký
+### Verifying Collections When the Distributor Supports Signatures
 
-Ansible hỗ trợ xác minh chữ ký GPG của **`MANIFEST.json`** khi máy chủ phân phối cung cấp chữ ký và tổ chức đã thiết lập keyring tin cậy. Ví dụ cú pháp:
+Ansible supports verifying GPG signatures of **`MANIFEST.json`** when the distribution server provides signatures and the organization has configured a trusted keyring. Syntax example:
 
 ```bash
-# Chỉ dùng khi có keyring tin cậy và nguồn phát hành hỗ trợ ký
+# Use only with a trusted keyring and a signing-enabled distribution source
 ansible-galaxy collection verify example_team.network_config \
   --keyring ~/.ansible/pubring.kbx
 ```
 
-Lệnh trên dùng tên collection **giả định** và không thể chạy nguyên xi nếu collection không tồn tại. Khi thực hành, thay bằng FQCN được chọn và kiểm tra tài liệu nhà phân phối để biết có chữ ký hay không. **Không phải Galaxy server nào cũng hỗ trợ ký collections**. Khóa công khai phải được xác nhận từ kênh đáng tin cậy, không chỉ tải cùng trang với artifact rồi mặc nhiên tin khóa đó.
+The command above uses a **fictitious** collection name and cannot be run as-is if the collection does not exist. In practice, substitute the selected FQCN and check the distributor's documentation for signature availability. **Not all Galaxy servers support collection signing**. Public keys must be verified through a trusted channel, not merely downloaded alongside the artifact and blindly trusted.
 
-Nếu có chính sách bắt buộc chữ ký, cấu hình số chữ ký hợp lệ tối thiểu thay vì chấp nhận trường hợp không có chữ ký. Tài liệu Ansible mô tả lựa chọn `--required-valid-signature-count`; tùy chọn `+1` hoặc `+all` yêu cầu thất bại nếu không tìm được đủ chữ ký. Khi không có chữ ký, chọn cơ chế kiểm soát thay thế như registry nội bộ, artifact được phê duyệt, hash đã ghi nhận từ nguồn độc lập và kiểm tra nguồn/CI; **đừng báo cáo rằng đã xác thực danh tính nhà phát hành bằng GPG**.
+If policy mandates signatures, configure a minimum valid signature count instead of accepting unsigned fallbacks. Ansible documentation describes `--required-valid-signature-count`; options like `+1` or `+all` require failure if insufficient valid signatures are found. When signatures are unavailable, use compensating controls such as an internal registry, approved artifacts, hashes recorded from an independent source, and source/CI checks; **never claim publisher identity was GPG-verified**.
 
-Xác minh chữ ký, hash hoặc nội dung cài đặt không thay thế rà soát mã nguồn, kiểm tra dependencies, thử nghiệm hành vi và giám sát lỗ hổng. Không nên vô hiệu hóa kiểm tra TLS hay chữ ký chỉ để “cài cho chạy được”.
+Signature, hash, or install verification does not replace source review, dependency inspection, behavioral testing, and vulnerability monitoring. Never disable TLS or signature verification just to "make the install work."
 
-## 8. Cố định phiên bản và tái lập môi trường
+## 8. Pinning Versions and Reproducing Environments
 
-Một playbook sử dụng các modules từ collection bên thứ ba cần ghi rõ **phiên bản đã kiểm thử**. Nếu mỗi lần chạy pipeline lại tải phiên bản mới nhất, kết quả có thể thay đổi dù playbook không được sửa.
+A playbook using modules from third-party collections must specify **tested versions**. If every pipeline run pulls the latest release, results can change even when the playbook is untouched.
 
-Ví dụ `requirements.yml` cho collection công khai có thật `community.general` với **phiên bản minh họa 10.7.0**, không hàm ý đây là bản mới nhất hoặc bản phù hợp với mọi `ansible-core`:
+Example `requirements.yml` for the real public collection `community.general` using **illustrative version 10.7.0**, without implying it is the latest or suitable for every `ansible-core`:
 
 ```yaml
 ---
@@ -221,37 +221,37 @@ collections:
     source: https://galaxy.ansible.com
 ```
 
-Thử cài trong thư mục collection riêng của dự án:
+Test installing into a project-specific collection directory:
 
 ```bash
 ansible-galaxy collection install -r requirements.yml -p ./collections
 ansible-galaxy collection list -p ./collections
 ```
 
-Đối chiếu danh sách collection thực tế với bản đã phê duyệt; `ansible-galaxy` có thể cài thêm **các collection dependencies**. Phiên bản gốc được chốt không tự động cố định tất cả dependencies nếu chúng được mô tả bằng khoảng phiên bản. Muốn tái lập môi trường đầy đủ, cần kiểm soát cả **đồ thị phụ thuộc**, phiên bản `ansible-core`, Python/SDK, hệ điều hành và image/container runtime.
+Compare the actual installed collection list against the approved baseline; `ansible-galaxy` may also install **collection dependencies**. Pinning top-level versions does not automatically fix all dependencies if those are declared with version ranges. For full reproducibility, control the **dependency graph**, `ansible-core` version, Python/SDKs, OS, and container/image runtime.
 
-**Điểm cần nhớ:** `requirements.yml` không phải lockfile toàn diện tương đương cơ chế khóa băm của một số trình quản lý gói khác. Hãy ghi nhận danh sách phiên bản cài thực tế, lưu bản phát hành đã kiểm chứng hoặc tạo execution environment được kiểm soát; khi cần độ tái lập cao, quản lý cả digest của image và artifact.
+**Key point:** `requirements.yml` is not a comprehensive lockfile equivalent to hash-locking mechanisms in some other package managers. Record the actual installed versions, archive verified releases, or build controlled execution environments; when strict reproducibility is required, manage digests for both images and artifacts.
 
-Ansible cũng có lệnh tải collection và dependencies để phục vụ triển khai offline:
+Ansible also provides a command to download collections and dependencies for offline deployment:
 
 ```bash
 ansible-galaxy collection download -r requirements.yml
 ```
 
-Sau khi tải, lưu danh sách artifact, nguồn lấy, thời điểm phê duyệt và hash vào hồ sơ kiểm soát của tổ chức. Khi cài từ tarball hoặc nguồn trực tiếp, khả năng xác minh dựa trên server có thể khác so với cài theo FQCN từ Galaxy; cần chọn cách đối chiếu thích hợp với nguồn thực tế.
+After downloading, record the artifact list, source, approval timestamp, and hashes in your organization's control log. When installing from tarballs or direct sources, server-based verification capabilities can differ from FQCN installs via Galaxy; select verification steps appropriate to the actual source.
 
-### Bài thử chấp nhận nhỏ trên localhost
+### Small Acceptance Probe on localhost
 
-Sau khi đảm bảo `community.general` ở phiên bản tương thích, tạo `probe_collection.yml`:
+Once `community.general` is at a compatible version, create `probe_collection.yml`:
 
 ```yaml
 ---
-- name: Kiểm thử module bên thứ ba trong môi trường cô lập
+- name: Test third-party module in an isolated environment
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Ghi cấu hình minh họa vào file tạm
+    - name: Write sample config to temporary file
       community.general.ini_file:
         path: /tmp/ansible_collection_probe.ini
         section: service
@@ -260,12 +260,12 @@ Sau khi đảm bảo `community.general` ở phiên bản tương thích, tạo 
         mode: "0600"
       register: ini_result
 
-    - name: Quan sát trạng thái thay đổi
+    - name: Observe change state
       ansible.builtin.debug:
         msg: "changed={{ ini_result.changed }}"
 ```
 
-Chạy trên **máy thử nghiệm Linux**, nơi `/tmp/ansible_collection_probe.ini` là file có thể dùng cho thí nghiệm:
+Run on a **Linux test host** where `/tmp/ansible_collection_probe.ini` is safe for experimentation:
 
 ```bash
 ansible-playbook -i 'localhost,' probe_collection.yml --syntax-check
@@ -274,103 +274,103 @@ ansible-playbook -i 'localhost,' probe_collection.yml
 ansible-playbook -i 'localhost,' probe_collection.yml
 ```
 
-Lần thực thi đầu có thể tạo hoặc điều chỉnh file; nếu dữ liệu đã giống yêu cầu thì module không cần thay đổi. Lần chạy thực tế kế tiếp **kỳ vọng** báo `changed: false` khi file đã ở trạng thái mong muốn. Đây là kiểm thử idempotence cho **một thao tác**, không đủ chứng minh toàn bộ collection idempotent. `--check` và `--diff` chỉ phản ánh khả năng hỗ trợ và hành vi của module liên quan; không coi check mode là bảo đảm hoàn toàn rằng mọi thay đổi production đều đã được mô phỏng.
+The first execution may create or update the file; if its data already matches, the module makes no change. The next actual run is **expected** to report `changed: false` once the file matches the desired state. This tests idempotence for **one operation**, which does not prove the entire collection is idempotent. `--check` and `--diff` reflect only the module's supported capabilities and behavior; never treat check mode as a full guarantee that all production changes have been simulated.
 
-Với modules chỉnh sửa tài nguyên cloud, thiết bị mạng hoặc tài khoản, thay ví dụ localhost bằng môi trường staging có dữ liệu và quyền phù hợp; cần kiểm tra các kịch bản lỗi, chạy lại, timeout, rollback và kết quả khi tài nguyên đã tồn tại.
+For modules modifying cloud resources, network devices, or accounts, replace the localhost example with a staging environment having realistic data and permissions; test error scenarios, re-runs, timeouts, rollbacks, and pre-existing resource cases.
 
-## 9. Ma trận chấm điểm và tiêu chí chặn
+## 9. Scoring Matrix and Blocker Criteria
 
-Nhóm DevOps có thể dùng ma trận **đề xuất nội bộ** dưới đây để so sánh ứng viên. Đây không phải hệ thống chứng nhận chính thức của Ansible; hãy điều chỉnh trọng số theo mức ảnh hưởng tới hạ tầng.
+A DevOps team can use the **suggested internal matrix** below to compare candidates. This is not an official Ansible certification system; adjust weights according to infrastructure impact.
 
-| Tiêu chí | Điểm tối đa | Dấu hiệu đạt điểm cao |
+| Criterion | Max Score | Signals of a High Score |
 | --- | ---: | --- |
-| **Nguồn gốc và khả năng truy vết** | 25 | Nhà phát hành rõ, repo chính chủ, phiên bản/artifact truy vết được, bằng chứng phát hành đáng tin |
-| **Bảo trì và phản ứng với lỗi** | 20 | Changelog có ích, maintainer còn hoạt động, xử lý lỗi nghiêm trọng và cập nhật dependency |
-| **Chất lượng mã, docs và tests** | 25 | Module có tài liệu rõ, CI/sanity/unit/integration phù hợp, idempotence và xử lý lỗi ổn định |
-| **Tương thích và dependencies** | 20 | `requires_ansible` phù hợp, hỗ trợ hệ điều hành/SDK/API đích, phụ thuộc được kiểm soát |
-| **Vận hành và quản trị thay đổi** | 10 | Có người phụ trách nội bộ, pin phiên bản, thử nghiệm staging, kế hoạch nâng cấp/rollback |
-| **Tổng** | **100** | |
+| **Provenance and traceability** | 25 | Clear publisher, official repo, traceable version/artifact, credible release evidence |
+| **Maintenance and bug responsiveness** | 20 | Useful changelog, active maintainers, handling of serious bugs and dependency updates |
+| **Code, docs, and test quality** | 25 | Clear module docs, appropriate CI/sanity/unit/integration tests, idempotence and solid error handling |
+| **Compatibility and dependencies** | 20 | Matching `requires_ansible`, supports target OS/SDK/API, controlled dependencies |
+| **Operations and change governance** | 10 | Internal owner assigned, version pinning, staging testing, upgrade/rollback plan |
+| **Total** | **100** | |
 
-Ngưỡng tham khảo: **từ 80** có thể xem xét phê duyệt nếu vượt tất cả tiêu chí bắt buộc; **65–79** chỉ cho phép thử nghiệm hạn chế và cần giảm rủi ro; **dưới 65** chưa nên đưa vào production. Điểm số không được dùng để vượt qua các **điều kiện chặn**.
+Reference thresholds: **80 and above** may be considered for approval if all mandatory criteria pass; **65–79** allows only restricted pilots with risk mitigations; **below 65** should not go to production. Scores must never override **hard blockers**.
 
-Các trường hợp **không phê duyệt** dù điểm tổng cao:
+Conditions that **reject approval** regardless of high total score:
 
-1. Không thể xác minh nguồn phát hành hoặc phát hiện artifact/namespace có dấu hiệu giả mạo.
-2. Có lỗ hổng nghiêm trọng liên quan đến cách dùng dự kiến mà chưa có biện pháp khắc phục/chấp nhận rủi ro phù hợp.
-3. Không đáp ứng phiên bản `ansible-core`, nền tảng hay API cần sử dụng và chưa có phương án tương thích đã kiểm thử.
-4. Giấy phép hoặc chính sách tổ chức không cho phép sử dụng.
-5. Collection cần quyền hoặc quyền truy cập secrets không thể giới hạn ở mức chấp nhận được.
+1. Unable to verify publishing origin, or signs of artifact/namespace spoofing.
+2. Serious vulnerability affecting the planned usage without mitigation or formal risk acceptance.
+3. Incompatible with required `ansible-core`, platform, or APIs with no tested workaround.
+4. License or organizational policy prohibits usage.
+5. Collection requires privileges or secrets access that cannot be scoped to acceptable bounds.
 
-### Ví dụ đánh giá hai ứng viên giả định
+### Example Evaluation of Two Hypothetical Candidates
 
-Đội hạ tầng cần tự động hóa cấu hình firewall:
+An infrastructure team needs to automate firewall configuration:
 
-| Tiêu chí | Collection A | Collection B |
+| Criterion | Collection A | Collection B |
 | --- | ---: | ---: |
-| Nguồn gốc / 25 | 23 | 8 |
-| Bảo trì / 20 | 18 | 4 |
-| Chất lượng / 25 | 21 | 9 |
-| Tương thích / 20 | 18 | 8 |
-| Vận hành / 10 | 8 | 3 |
-| **Tổng / 100** | **88** | **32** |
+| Provenance / 25 | 23 | 8 |
+| Maintenance / 20 | 18 | 4 |
+| Quality / 25 | 21 | 9 |
+| Compatibility / 20 | 18 | 8 |
+| Operations / 10 | 8 | 3 |
+| **Total / 100** | **88** | **32** |
 
-Đây là **dữ liệu minh họa**, không đánh giá dự án thực. Collection A có nguồn và lịch sử phát hành đối chiếu được, test chạy trên phiên bản yêu cầu và đã vượt kiểm thử staging. Collection B có source không rõ, thiếu release notes và modules không có test liên quan. A có thể được đưa vào vòng phê duyệt tiếp theo nếu không có điều kiện chặn; B nên bị loại hoặc yêu cầu bổ sung bằng chứng trước khi cân nhắc.
+This is **illustrative data**, not an evaluation of real projects. Collection A has verifiable provenance and release history, tests running on required versions, and passed staging tests. Collection B lacks a clear source, has no release notes, and lacks tests for relevant modules. A can advance to the next approval stage if no blockers apply; B should be rejected or require missing evidence before reconsideration.
 
-Đặc biệt, điểm “nhiều lượt tải” hoặc “nhiều sao” có thể là tín hiệu về độ phổ biến, **không phải tiêu chí quyết định tính an toàn**.
+Specifically, "high download counts" or "many stars" can indicate popularity, **not safety**.
 
-## 10. Quy trình đưa collection vào môi trường vận hành
+## 10. Workflow for Introducing a Collection into Operations
 
-### Bước 1 — Xác định nhu cầu và bề mặt rủi ro
+### Step 1 — Define Needs and Risk Surface
 
-Viết rõ: module/role/plugin nào cần dùng, thao tác sẽ thay đổi tài nguyên nào, số lượng host, quyền cần cấp, dữ liệu nhạy cảm có thể tiếp cận, môi trường chạy controller và phiên bản `ansible-core`.
+Document: which modules/roles/plugins are needed, which resources will be modified, host count, required privileges, sensitive data accessible, controller runtime environment, and `ansible-core` version.
 
-### Bước 2 — Thu thập bằng chứng trước khi cài
+### Step 2 — Gather Evidence Before Installing
 
-Lưu FQCN, trang Galaxy/Hub, repository chính thức, người bảo trì, license, changelog, ngày và phiên bản release được xem xét, tình trạng issue bảo mật, `galaxy.yml`, `meta/runtime.yml`, dependencies và kết quả CI. Phân biệt bằng chứng **đã xác minh** với phần **chưa có thông tin**.
+Record the FQCN, Galaxy/Hub page, official repository, maintainers, license, changelog, release date and version under review, security issue status, `galaxy.yml`, `meta/runtime.yml`, dependencies, and CI results. Distinguish **verified** evidence from **missing information**.
 
-### Bước 3 — Kiểm tra nguồn và chọn artifact
+### Step 3 — Verify Source and Select Artifact
 
-So khớp phiên bản với tag/release, áp dụng cơ chế hash/chữ ký khi có, dùng registry hoặc mirror được tổ chức phê duyệt. Không bỏ qua bước này chỉ vì artifact có tên FQCN hợp lệ. Ghi nhận người hoặc nhóm quyết định chấp nhận rủi ro.
+Match the version to a tag/release, apply hash/signature checks where available, and use an organization-approved registry or mirror. Never skip this step merely because an artifact has a valid-looking FQCN. Record the person or team signing off on risk acceptance.
 
-### Bước 4 — Thử nghiệm trong phạm vi hạn chế
+### Step 4 — Test in a Limited Scope
 
-Dùng `requirements.yml` và execution environment ổn định. Đọc tài liệu bằng `ansible-doc`, chạy `--syntax-check`, `--check --diff` khi được hỗ trợ, sau đó chạy thử trên host/tài khoản staging có quyền tối thiểu. Kiểm tra thay đổi thực tế, kết quả khi chạy lại, tình huống lỗi và rollback. Không đưa credentials production vào bộ thử nghiệm.
+Use `requirements.yml` and a stable execution environment. Read docs with `ansible-doc`, run `--syntax-check` and `--check --diff` when supported, then test on staging hosts/accounts with least privilege. Inspect actual changes, idempotent re-runs, failure modes, and rollback. Never use production credentials in test runs.
 
-### Bước 5 — Phê duyệt và đưa vào pipeline
+### Step 5 — Approve and Integrate into Pipelines
 
-Ghi rõ phiên bản hoặc artifact digest, các dependencies, kết quả kiểm thử, owner nội bộ và chính sách cập nhật. Pipeline chỉ lấy artifact đã được phê duyệt. Nếu cần vận hành offline hoặc giảm rủi ro biến động nguồn ngoài, có thể phân phối thông qua kho nội bộ sau khi kiểm tra.
+Record exact version or artifact digest, dependencies, test results, internal owner, and update policy. Pipelines pull only approved artifacts. For offline operation or to insulate against external registry drift, distribute via an internal repository after vetting.
 
-### Bước 6 — Theo dõi và xét duyệt lại
+### Step 6 — Monitor and Re-evaluate
 
-Theo dõi bản vá mới, advisory bảo mật, thay đổi `ansible-core`/SDK/API và tình trạng maintainers. Khi nâng cấp, đọc changelog và thử lại staging trước khi đổi phiên bản. Nếu xuất hiện sự cố chuỗi cung ứng, tạm dừng nhập bản mới, xác định phiên bản chịu ảnh hưởng, thu hồi credential liên quan nếu cần và chuyển sang artifact an toàn đã kiểm chứng.
+Watch for new patches, security advisories, `ansible-core`/SDK/API changes, and maintainer status. When upgrading, read changelogs and re-test in staging before bumping versions. If a supply-chain incident occurs, halt ingestion of new releases, identify affected versions, rotate exposed credentials if necessary, and revert to a verified safe artifact.
 
 ```mermaid
 flowchart TD
-    A[Đề xuất collection] --> B[Kiểm tra nguồn và metadata]
-    B --> C{Vượt điều kiện chặn?}
-    C -- Không --> X[Từ chối hoặc yêu cầu bằng chứng]
-    C -- Có --> D[Đánh giá bảo trì và chất lượng]
-    D --> E[Chốt artifact và dependencies]
-    E --> F[Kiểm thử trên staging]
-    F --> G{Đạt tiêu chí chấp nhận?}
-    G -- Không --> H[Khắc phục hoặc đổi ứng viên]
+    A[Propose collection] --> B[Check provenance and metadata]
+    B --> C{Passes blocker criteria?}
+    C -- No --> X[Reject or request evidence]
+    C -- Yes --> D[Evaluate maintenance and quality]
+    D --> E[Pin artifact and dependencies]
+    E --> F[Test on staging]
+    F --> G{Meets acceptance criteria?}
+    G -- No --> H[Remediate or switch candidate]
     H --> D
-    G -- Có --> I[Phê duyệt và pin phiên bản]
-    I --> J[Giám sát và xét duyệt nâng cấp]
+    G -- Yes --> I[Approve and pin version]
+    I --> J[Monitor and review upgrades]
 ```
 
-## 11. Mẫu hồ sơ đánh giá có thể áp dụng ngay
+## 11. Ready-to-Use Evaluation Record Template
 
-Với mỗi collection được đề xuất, tạo một bản ghi tối thiểu:
+For each proposed collection, create a minimal record:
 
 ```yaml
-# Ví dụ hồ sơ kiểm soát nội bộ, KHÔNG phải cấu hình Ansible Galaxy
+# Internal control record example, NOT an Ansible Galaxy configuration
 collection_review:
   fqcn: "example_team.network_config"
   version: "1.4.2"
   distribution: "internal-reviewed-hub"
   upstream_repository: "https://example.invalid/example-team/network-config"
-  artifact_sha256: "<gia-tri-sha256-da-xac-minh>"
+  artifact_sha256: "<verified-sha256-value>"
   owner: "team-devops"
   approved_for:
     - "staging"
@@ -390,36 +390,36 @@ collection_review:
   review_state: "example-only"
 ```
 
-Trong hồ sơ thật, thay toàn bộ giá trị giả định bằng đường dẫn, mã phiên bản và bằng chứng đã thu thập. Nếu không có bằng chứng hash/chữ ký tin cậy, cần ghi rõ “chưa xác minh”, không điền hash mẫu. Hồ sơ nên có liên kết đến kết quả kiểm thử, người phê duyệt, ngày đánh giá và thời điểm cần xét lại theo chính sách của đội.
+In real records, replace all placeholder values with collected URLs, versions, and evidence. If no trusted hash/signature evidence exists, state "unverified" explicitly rather than inserting a dummy hash. Records should link to test results, approvers, review date, and next review date per team policy.
 
-## 12. Bài tập thực hành và câu hỏi tự đánh giá
+## 12. Practice Exercises and Self-Assessment Questions
 
-**Bài tập 1 — Đánh giá một collection dùng thật:** Chọn collection phù hợp với chức năng cần tự động hóa (ví dụ file cấu hình, mạng hoặc cloud). Tìm trang phát hành chính thức, source repo, `license`, `dependencies` và `requires_ansible`. Nêu rõ ít nhất ba bằng chứng có thể xác minh cùng hai điểm còn thiếu.
+**Exercise 1 — Evaluate a real collection:** Pick a collection suited to an automation need (such as config files, networking, or cloud). Locate its official release page, source repo, `license`, `dependencies`, and `requires_ansible`. List at least three verifiable pieces of evidence and two missing items.
 
-**Bài tập 2 — Kiểm tra khả năng tái lập:** Tạo `requirements.yml` với phiên bản chính xác đã chọn; chạy `ansible-galaxy collection install -r requirements.yml -p ./collections` trên máy thử nghiệm. Dùng `ansible-galaxy collection list -p ./collections` ghi lại các phiên bản thực tế, đặc biệt là dependencies. So sánh hai lần dựng môi trường xem có gì thay đổi.
+**Exercise 2 — Verify reproducibility:** Create `requirements.yml` with a specific chosen version; run `ansible-galaxy collection install -r requirements.yml -p ./collections` on a test machine. Run `ansible-galaxy collection list -p ./collections` to record actual versions, especially dependencies. Compare two fresh environment builds to check for drift.
 
-**Bài tập 3 — Kiểm tra hành vi:** Dùng một module cụ thể để chạy `--syntax-check`, `--check --diff` và chạy thật trên môi trường thử nghiệm. Kiểm tra idempotence bằng lần chạy thứ hai, đồng thời ghi nhận thông tin lỗi và cách khôi phục nếu xảy ra thất bại.
+**Exercise 3 — Verify behavior:** Use a specific module to run `--syntax-check`, `--check --diff`, and a live run in a test environment. Check idempotence with a second run while noting error details and recovery steps if failures occur.
 
-**Bài tập 4 — Quyết định theo bằng chứng:** Giả định hai ứng viên có cùng tính năng, một ứng viên được bảo trì tốt nhưng thiếu hỗ trợ nền tảng đích, ứng viên còn lại tương thích nhưng repo không rõ tác giả. Áp dụng điều kiện chặn rồi nêu cách giải quyết, thay vì lấy tổng điểm để mặc nhiên duyệt một trong hai.
+**Exercise 4 — Evidence-based decision:** Suppose two candidates share the same feature: one is well-maintained but lacks target platform support, while the other is compatible but its repo has an unclear author. Apply blocker criteria and explain the decision instead of blindly approving based on total score.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. Vì sao việc tìm thấy collection trên Galaxy chưa đủ chứng minh tính an toàn?
-2. Chữ ký hợp lệ của `MANIFEST.json` đảm bảo điều gì và chưa đảm bảo điều gì?
-3. Phân biệt `dependencies` trong `galaxy.yml` và `requires_ansible` trong `meta/runtime.yml`.
-4. Vì sao pin phiên bản collection ở `requirements.yml` chưa đảm bảo mọi máy đều có bộ dependencies giống hệt nhau?
-5. Những dấu hiệu nào khiến bạn dừng phê duyệt dù collection có nhiều lượt tải?
-6. Khi một collection yêu cầu credential quản trị cloud, bạn phải kiểm tra code chạy ở controller hay managed node như thế nào?
+1. Why does finding a collection on Galaxy not prove its safety?
+2. What does a valid `MANIFEST.json` signature guarantee, and what does it not guarantee?
+3. Distinguish `dependencies` in `galaxy.yml` from `requires_ansible` in `meta/runtime.yml`.
+4. Why does pinning collection versions in `requirements.yml` not guarantee identical dependencies across all machines?
+5. Which signals should halt approval even if a collection has high download counts?
+6. When a collection requires cloud administrative credentials, how should you check whether code runs on the controller or managed node?
 
-## 13. Những nguyên tắc cần ghi nhớ
+## 13. Principles to Remember
 
-Đánh giá nội dung Ansible bên thứ ba là một phần của **quản lý chuỗi cung ứng phần mềm và kiểm soát thay đổi hạ tầng**. Chọn collection dựa trên bằng chứng về nguồn phát hành, mức bảo trì, chất lượng code/tài liệu, tương thích kỹ thuật và kết quả kiểm thử đúng môi trường. Kiểm soát versions/dependencies, áp dụng quyền tối thiểu và lưu hồ sơ phê duyệt trước khi đưa vào production. Sau khi triển khai, tiếp tục theo dõi bảo mật và thay đổi upstream để duy trì khả năng vận hành nhất quán trên nhiều máy.
+Evaluating third-party Ansible content is part of **software supply-chain security and infrastructure change control**. Select collections based on evidence of provenance, maintenance, code/documentation quality, technical compatibility, and test results in realistic environments. Control versions/dependencies, apply least privilege, and maintain approval records before promoting to production. After deployment, continue monitoring security advisories and upstream changes to sustain consistent multi-host operations.
 
-### Tài liệu chính thức để tra cứu
+### Official References
 
-- [Ansible: Installing collections và requirements.yml](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html)
-- [Ansible: Verifying collections, manifest và chữ ký](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_verifying.html)
-- [Ansible: Collection structure và metadata](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_collections_structure.html)
-- [Ansible: Testing collections bằng ansible-test](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_collections_testing.html)
-- [Ansible: Downloading collections cho môi trường offline](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_downloading.html)
-- [Ansible Galaxy: Community.General — ví dụ collection cộng đồng](https://galaxy.ansible.com/community/general)
+- [Ansible: Installing collections and requirements.yml](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html)
+- [Ansible: Verifying collections, manifest, and signatures](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_verifying.html)
+- [Ansible: Collection structure and metadata](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_collections_structure.html)
+- [Ansible: Testing collections with ansible-test](https://docs.ansible.com/projects/ansible/latest/dev_guide/developing_collections_testing.html)
+- [Ansible: Downloading collections for offline environments](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_downloading.html)
+- [Ansible Galaxy: Community.General — community collection example](https://galaxy.ansible.com/community/general)

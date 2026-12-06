@@ -1,21 +1,21 @@
-# Khai báo giá trị mặc định và yêu cầu biến bắt buộc
+# Declaring Default Values and Requiring Mandatory Variables
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Nội suy cấu hình** của module **DEVOPS_DOCKER_COMPOSE**, một tệp `compose.yaml` thường được tái sử dụng cho nhiều môi trường phát triển và kiểm thử tích hợp. Những giá trị như image tag, cổng host, tên instance hoặc chế độ ghi log không nên phải sửa trực tiếp trong YAML mỗi lần chạy. Docker Compose cho phép **nội suy biến** để điền các giá trị đó trước khi tạo container.
+In the **Configuration Interpolation** chapter of the **DEVOPS_DOCKER_COMPOSE** module, a single `compose.yaml` file is often reused across multiple development and integration-testing environments. Values such as image tags, host ports, instance names, or logging modes should not have to be edited directly in YAML on every run. Docker Compose supports **variable interpolation** to fill in those values before creating containers.
 
-Tuy nhiên, không phải biến nào cũng nên có giá trị dự phòng. Một cổng thử nghiệm có thể dùng mặc định, nhưng một định danh bắt buộc hoặc đường dẫn quan trọng nếu bị thiếu có thể khiến stack chạy nhầm cấu hình. Compose hỗ trợ hai nhóm toán tử đặc biệt:
+However, not every variable should have a fallback value. A test port can safely use a default, whereas a required identifier or critical path, if missing, can cause the stack to run with the wrong configuration. Compose supports two special operator groups:
 
-- **Giá trị mặc định:** `${VAR:-default}` hoặc `${VAR-default}`.
-- **Biến bắt buộc:** `${VAR:?message}` hoặc `${VAR?message}`.
+- **Default values:** `${VAR:-default}` or `${VAR-default}`.
+- **Required variables:** `${VAR:?message}` or `${VAR?message}`.
 
-Điểm khác nhau quan trọng nhất là **biến chưa được đặt** (*unset*) và **biến đã được đặt nhưng có chuỗi rỗng** (*set but empty*).
+The most important distinction is between an **unset variable** and a **set-but-empty variable**.
 
-Sau bài học, bạn có thể chọn đúng toán tử, dự đoán kết quả trong từng trường hợp, hiểu nguồn giá trị nội suy từ shell và tệp `.env`, sử dụng `docker compose config` để xác minh cấu hình, đồng thời tránh nhầm nội suy biến với việc truyền biến môi trường vào ứng dụng bên trong container.
+After this lesson, you will be able to choose the right operator, predict outcomes in each scenario, understand interpolation value sources from the shell and `.env` files, use `docker compose config` to verify configuration, and avoid confusing variable interpolation with passing environment variables to applications inside containers.
 
-## 1. Nội suy xảy ra ở đâu trong vòng đời Compose?
+## 1. Where Does Interpolation Happen in the Compose Lifecycle?
 
-Một tệp Compose có thể chứa:
+A Compose file may contain:
 
 ~~~yaml
 services:
@@ -25,7 +25,7 @@ services:
       - "127.0.0.1:${WEB_PORT:-18089}:80"
 ~~~
 
-Nếu `NGINX_TAG` và `WEB_PORT` đều không được đặt, Compose hiểu phần tương ứng như:
+If neither `NGINX_TAG` nor `WEB_PORT` is set, Compose interprets the corresponding section as:
 
 ~~~yaml
 services:
@@ -35,56 +35,56 @@ services:
       - "127.0.0.1:18089:80"
 ~~~
 
-Nội suy được thực hiện khi Compose **đọc và xây dựng mô hình cấu hình**, trước khi tạo container. Đây không phải việc Nginx tự đọc `NGINX_TAG` hoặc `WEB_PORT` từ môi trường bên trong container.
+Interpolation runs when Compose **reads and builds the configuration model**, before creating containers. It is not Nginx reading `NGINX_TAG` or `WEB_PORT` from the environment inside the container.
 
 ~~~mermaid
 flowchart TD
-    A["compose.yaml<br/>image: nginx:${NGINX_TAG:-alpine}"] --> C["Docker Compose nội suy"]
-    B["Shell / --env-file / .env<br/>các giá trị đầu vào"] --> C
-    C --> D["Mô hình sau nội suy<br/>image: nginx:alpine"]
-    D --> E["Docker Engine tạo container"]
-    E --> F["Ứng dụng chạy với cấu hình được cấp"]
+    A["compose.yaml<br/>image: nginx:${NGINX_TAG:-alpine}"] --> C["Docker Compose interpolates"]
+    B["Shell / --env-file / .env<br/>input values"] --> C
+    C --> D["Post-interpolation model<br/>image: nginx:alpine"]
+    D --> E["Docker Engine creates containers"]
+    E --> F["Application runs with provided config"]
 ~~~
 
-Lệnh kiểm tra quan trọng nhất:
+The most important inspection command:
 
 ~~~bash
 docker compose config
 ~~~
 
-Lệnh trên in mô hình Compose đã được diễn giải (bao gồm nội suy và chuẩn hóa). Khi có nhiều file, `docker compose config` cũng hợp nhất cấu hình theo các tùy chọn `-f` đang sử dụng. **Không cần chạy `up`** mới biết biểu thức mặc định đã được giải quyết thành giá trị nào.
+This command prints the resolved Compose model (including interpolation and normalization). When multiple files are present, `docker compose config` also merges configurations according to the active `-f` options. **You do not need to run `up`** to know what values default expressions resolved to.
 
-## 2. Cú pháp nội suy cơ bản
+## 2. Basic Interpolation Syntax
 
-Compose chấp nhận `$VAR` và `${VAR}` ở các giá trị YAML có hỗ trợ nội suy. Với các tình huống cần mặc định hoặc bắt buộc, hãy dùng **dấu ngoặc nhọn** để chỉ rõ ranh giới tên biến và toán tử.
+Compose accepts `$VAR` and `${VAR}` in YAML values that support interpolation. When defaults or required checks are needed, use **curly braces** to clearly delimit the variable name and operator.
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 | --- | --- |
-| `${VAR}` | Dùng giá trị `VAR`; nếu không xác định, Compose thường cảnh báo rồi thay bằng chuỗi rỗng |
-| `${VAR:-default}` | Dùng `default` nếu biến **chưa đặt hoặc rỗng** |
-| `${VAR-default}` | Dùng `default` chỉ khi biến **chưa đặt**; nếu đã đặt rỗng thì giữ rỗng |
-| `${VAR:?message}` | **Báo lỗi và dừng xử lý cấu hình** nếu biến **chưa đặt hoặc rỗng** |
-| `${VAR?message}` | **Báo lỗi và dừng xử lý cấu hình** chỉ khi biến **chưa đặt** |
-| `${VAR:+replacement}` | Dùng `replacement` nếu biến **đã đặt và không rỗng**, ngược lại trả chuỗi rỗng |
-| `${VAR+replacement}` | Dùng `replacement` nếu biến **đã đặt**, kể cả rỗng; chưa đặt thì trả chuỗi rỗng |
+| `${VAR}` | Uses `VAR` value; if undefined, Compose typically warns and substitutes an empty string |
+| `${VAR:-default}` | Uses `default` if the variable is **unset or empty** |
+| `${VAR-default}` | Uses `default` only if the variable is **unset**; if set to empty, preserves empty |
+| `${VAR:?message}` | **Fails with an error and stops processing** if the variable is **unset or empty** |
+| `${VAR?message}` | **Fails with an error and stops processing** only if the variable is **unset** |
+| `${VAR:+replacement}` | Uses `replacement` if the variable is **set and non-empty**, otherwise returns an empty string |
+| `${VAR+replacement}` | Uses `replacement` if the variable is **set**, including empty; returns empty string if unset |
 
-Hai toán tử `:+` và `+` được nêu để nhận diện đầy đủ cú pháp, nhưng trọng tâm bài này là **mặc định (`:-`, `-`)** và **bắt buộc (`:?`, `?`)**.
+The `:+` and `+` operators are listed for completeness, though the focus of this lesson is **defaults (`:-`, `-`)** and **required checks (`:?`, `?`)**.
 
-### Bảng kết quả khi unset, rỗng và có giá trị
+### Result Table for Unset, Empty, and Populated States
 
-Giả sử giá trị mặc định là `guest`, thông báo lỗi là `required`.
+Suppose the default value is `guest` and the error message is `required`.
 
-| Trạng thái của `USER_NAME` | `${USER_NAME:-guest}` | `${USER_NAME-guest}` | `${USER_NAME:?required}` | `${USER_NAME?required}` |
+| State of `USER_NAME` | `${USER_NAME:-guest}` | `${USER_NAME-guest}` | `${USER_NAME:?required}` | `${USER_NAME?required}` |
 | --- | --- | --- | --- | --- |
-| **Unset**: không tồn tại | `guest` | `guest` | **Lỗi** | **Lỗi** |
-| **Set nhưng rỗng**: `USER_NAME=` | `guest` | Chuỗi rỗng | **Lỗi** | Chuỗi rỗng |
-| **Set và có giá trị**: `USER_NAME=alice` | `alice` | `alice` | `alice` | `alice` |
+| **Unset**: does not exist | `guest` | `guest` | **Error** | **Error** |
+| **Set but empty**: `USER_NAME=` | `guest` | Empty string | **Error** | Empty string |
+| **Set and non-empty**: `USER_NAME=alice` | `alice` | `alice` | `alice` | `alice` |
 
-**Mẹo nhớ:** dấu hai chấm `:` làm toán tử coi **chuỗi rỗng** tương tự **biến chưa được đặt**. Không có dấu hai chấm thì chỉ kiểm tra biến có tồn tại hay chưa.
+**Memory tip:** the colon `:` makes the operator treat an **empty string** the same as an **unset variable**. Without a colon, it only checks whether the variable exists.
 
-## 3. Giá trị mặc định: chọn `:-` hay `-`?
+## 3. Default Values: Choose `:-` or `-`?
 
-### 3.1. `${VAR:-default}` — phổ biến cho cấu hình tùy chọn
+### 3.1. `${VAR:-default}` — Common for Optional Settings
 
 ~~~yaml
 services:
@@ -96,17 +96,17 @@ services:
       LOG_LEVEL: "${LOG_LEVEL:-info}"
 ~~~
 
-Nếu không cung cấp giá trị:
+If no values are provided:
 
-- `NGINX_TAG` lấy `alpine`;
-- `WEB_PORT` lấy `18089`;
-- `LOG_LEVEL` lấy `info`.
+- `NGINX_TAG` gets `alpine`;
+- `WEB_PORT` gets `18089`;
+- `LOG_LEVEL` gets `info`.
 
-Nếu đặt `WEB_PORT=` (rỗng), `${WEB_PORT:-18089}` **vẫn dùng 18089**. Hành vi này thường hợp lý với cổng dev hoặc tùy chọn có mặc định an toàn.
+If `WEB_PORT=` (empty) is set, `${WEB_PORT:-18089}` **still uses 18089**. This behavior usually makes sense for dev ports or options with safe defaults.
 
-Đặt giá trị mặc định **đúng kiểu và có ý nghĩa** cho từng trường. Ví dụ nếu cổng host trống mà Compose sinh ra một biểu thức port không hợp lệ, lỗi sẽ khó chẩn đoán hơn so với có fallback rõ ràng. Nếu định danh hoặc đường dẫn không có lựa chọn thay thế hợp lệ, dùng toán tử bắt buộc.
+Set defaults of the **right type and with sensible meaning** for each field. For instance, if an empty host port causes Compose to generate an invalid port expression, the resulting error will be harder to diagnose than having a clear fallback. If an identifier or path has no valid fallback, use a required operator.
 
-### 3.2. `${VAR-default}` — cần phân biệt rỗng với không có
+### 3.2. `${VAR-default}` — When Empty Must Be Distinguished from Unset
 
 ~~~yaml
 services:
@@ -116,17 +116,17 @@ services:
       DISPLAY_BANNER: "${DISPLAY_BANNER-Welcome}"
 ~~~
 
-Các kết quả:
+Outcomes:
 
-- Chưa đặt `DISPLAY_BANNER` → `Welcome`.
-- Đặt `DISPLAY_BANNER=` → chuỗi rỗng (có chủ đích tắt banner).
-- Đặt `DISPLAY_BANNER=Hello` → `Hello`.
+- `DISPLAY_BANNER` unset → `Welcome`.
+- `DISPLAY_BANNER=` → empty string (intentionally disables the banner).
+- `DISPLAY_BANNER=Hello` → `Hello`.
 
-Hãy chọn dạng **không có dấu hai chấm** khi chuỗi rỗng có **ý nghĩa nghiệp vụ riêng**, chẳng hạn cho phép tắt một thông điệp hoặc bỏ trống tiền tố tùy chọn. Dĩ nhiên, việc đặt biến vào `environment:` chỉ truyền biến vào container; ứng dụng phải có logic đọc biến đó thì mới thể hiện thay đổi.
+Choose the **colon-free** form when an empty string carries **distinct domain meaning**, such as allowing a message to be disabled or leaving an optional prefix blank. Of course, placing a variable in `environment:` only passes it to the container; the application must actually read that variable for any behavior to change.
 
-### 3.3. Có thể lồng mặc định
+### 3.3. Nesting Defaults Is Supported
 
-Compose hỗ trợ một số biểu thức lồng nhau:
+Compose supports certain nested expressions:
 
 ~~~yaml
 services:
@@ -134,19 +134,19 @@ services:
     image: "example/app:${IMAGE_TAG:-${DEFAULT_TAG:-dev}}"
 ~~~
 
-Diễn giải:
+Interpretation:
 
-1. Nếu `IMAGE_TAG` có giá trị không rỗng, dùng giá trị đó.
-2. Nếu `IMAGE_TAG` thiếu hoặc rỗng, xét `DEFAULT_TAG`.
-3. Nếu `DEFAULT_TAG` cũng thiếu hoặc rỗng, dùng `dev`.
+1. If `IMAGE_TAG` has a non-empty value, use it.
+2. If `IMAGE_TAG` is missing or empty, check `DEFAULT_TAG`.
+3. If `DEFAULT_TAG` is also missing or empty, use `dev`.
 
-Dùng biểu thức lồng vừa phải; nếu quá nhiều tầng sẽ khó đọc và khó truy vết nguồn. Compose **không** hỗ trợ mọi phép mở rộng của Bash, ví dụ biến đổi chuỗi kiểu `${VAR/foo/bar}`. Đừng bê nguyên cú pháp shell phức tạp vào `compose.yaml`.
+Use nesting sparingly; too many levels make files hard to read and sources hard to trace. Compose **does not** support all Bash parameter expansions, such as string substitutions like `${VAR/foo/bar}`. Do not copy complex shell syntax directly into `compose.yaml`.
 
-## 4. Biến bắt buộc: chọn `:?` hay `?`?
+## 4. Required Variables: Choose `:?` or `?`?
 
-Giá trị mặc định phù hợp khi việc thiếu biến không nguy hiểm. Với định danh môi trường, tên release hoặc cấu hình cần truyền tường minh, hãy **fail fast** trước khi tạo container.
+Default values fit when a missing variable is harmless. For environment identifiers, release names, or explicitly required settings, **fail fast** before creating containers.
 
-### 4.1. `${VAR:?message}` — bắt buộc có giá trị không rỗng
+### 4.1. `${VAR:?message}` — Requires a Non-Empty Value
 
 ~~~yaml
 services:
@@ -156,23 +156,23 @@ services:
       INSTANCE_ID: "${INSTANCE_ID:?INSTANCE_ID must be set and non-empty}"
 ~~~
 
-Nếu `INSTANCE_ID` thiếu **hoặc** rỗng, ngay cả:
+If `INSTANCE_ID` is missing **or** empty, even:
 
 ~~~bash
 docker compose config --quiet
 ~~~
 
-cũng sẽ thất bại với thông báo có ý nghĩa tương tự `INSTANCE_ID must be set and non-empty`. Compose không cần tạo container mới phát hiện lỗi này.
+will fail with a message along the lines of `INSTANCE_ID must be set and non-empty`. Compose does not need to create containers to catch this error.
 
-Đây là lựa chọn mặc định tốt cho giá trị **bắt buộc thực sự**, ví dụ:
+This is a good default choice for **truly mandatory** values, such as:
 
-- `INSTANCE_ID` để phân biệt các bản sao trong kiểm thử tích hợp.
-- `RELEASE_ID` khi pipeline cần truy vết chính xác bản phát hành.
-- `PUBLIC_HOST` nếu chạy với một hostname không được phép để trống.
+- `INSTANCE_ID` to distinguish replicas in integration testing.
+- `RELEASE_ID` when a pipeline needs exact release traceability.
+- `PUBLIC_HOST` when running with a hostname that must never be blank.
 
-Đừng đưa bí mật vào **nội dung thông báo lỗi**. Một thông báo như `Set API_TOKEN securely` đủ rõ, không cần in giá trị token.
+Do not put secrets inside **error messages**. A message like `Set API_TOKEN securely` is clear enough without printing the token value.
 
-### 4.2. `${VAR?message}` — yêu cầu khai báo, nhưng cho phép rỗng
+### 4.2. `${VAR?message}` — Requires Declaration, Allows Empty
 
 ~~~yaml
 services:
@@ -182,39 +182,39 @@ services:
       OPTIONAL_PREFIX: "${OPTIONAL_PREFIX?Declare OPTIONAL_PREFIX, empty is allowed}"
 ~~~
 
-Nếu `OPTIONAL_PREFIX` chưa được đặt, Compose báo lỗi. Nhưng khi đã khai báo `OPTIONAL_PREFIX=`, biểu thức **thành công** và cho giá trị chuỗi rỗng.
+If `OPTIONAL_PREFIX` is unset, Compose reports an error. Once `OPTIONAL_PREFIX=` is declared, however, the expression **succeeds** and yields an empty string.
 
-Kiểu này phù hợp khi người dùng **phải chủ động xác nhận một lựa chọn**, song rỗng vẫn là một giá trị hợp lệ. Không dùng `?` thay `:?` khi ứng dụng tuyệt đối cần giá trị không rỗng, chẳng hạn địa chỉ máy chủ bắt buộc hoặc ID phải dùng để phân vùng tài nguyên.
+This style fits when the user **must actively confirm an option**, yet empty remains a valid value. Do not use `?` instead of `:?` when the application strictly requires a non-empty value, such as a mandatory server address or an ID used to partition resources.
 
-### 4.3. So sánh bốn trường hợp trong môi trường thực
+### 4.3. Comparing Four Cases in a Real Environment
 
-Giả sử shell không chứa `DEMO_VAR`, và file được chỉ định có dòng tương ứng:
+Suppose the shell has no `DEMO_VAR`, and the specified file contains the corresponding line:
 
 ~~~dotenv
-# Trường hợp A: bỏ hẳn DEMO_VAR -> unset
+# Case A: omit DEMO_VAR completely -> unset
 
-# Trường hợp B: có dòng này -> set nhưng rỗng
+# Case B: include this line -> set but empty
 DEMO_VAR=
 
-# Trường hợp C: có dòng này -> set và khác rỗng
+# Case C: include this line -> set and non-empty
 DEMO_VAR=release-42
 ~~~
 
-Không đặt **cả ba trường hợp** vào cùng một file; dùng từng file hoặc chỉnh sửa lần lượt. Sau đó chạy `docker compose --env-file ... config` để quan sát kết quả đúng theo bảng ở phần 2.
+Do not put **all three cases** into the same file; use separate files or edit one at a time. Then run `docker compose --env-file ... config` to observe results matching the table in section 2.
 
-**Lưu ý nguồn khác:** nếu biến đã tồn tại trong **shell** của bạn, nó có thể ghi đè giá trị từ `--env-file`. Khi muốn kiểm chứng trạng thái unset hoặc rỗng, hãy xác nhận không có `DEMO_VAR` đang được export trong terminal.
+**Note on other sources:** if the variable already exists in your **shell**, it can override the value from `--env-file`. When verifying unset or empty states, confirm `DEMO_VAR` is not exported in your terminal.
 
-## 5. Nguồn biến nội suy và thứ tự ưu tiên
+## 5. Interpolation Variable Sources and Precedence Order
 
-Compose có thể tìm biến từ nhiều nguồn. Theo tài liệu Docker Compose hiện hành, nguồn thường được ưu tiên như sau:
+Compose can read variables from multiple sources. Per current Docker Compose documentation, sources generally take precedence as follows:
 
-1. **Biến môi trường của shell** đang gọi `docker compose`.
-2. Các file truyền bằng `--env-file`, nếu có. Khi truyền **nhiều file** `--env-file`, file **phía sau** có thể ghi đè giá trị từ file phía trước.
-3. Nếu không có `--env-file`, Compose dùng file `.env` mặc định theo ngữ cảnh project/working directory được xác định bởi CLI.
+1. **Shell environment variables** invoking `docker compose`.
+2. Files passed with `--env-file`, if any. When **multiple** `--env-file` files are passed, a **later** file can override values from an earlier file.
+3. Without `--env-file`, Compose uses the default `.env` file based on the project/working directory context determined by the CLI.
 
-Ngoài các trường hợp phổ biến trên, Compose có quy tắc xử lý `COMPOSE_FILE` và project directory khi `.env` làm thay đổi vị trí file Compose. Với dự án phức tạp, hãy chỉ định rõ `-f`, `--env-file` và kiểm tra kết quả cuối cùng thay vì dựa vào suy đoán về thư mục hiện hành.
+Beyond these common cases, Compose has rules handling `COMPOSE_FILE` and project directories when `.env` changes the Compose file location. For complex projects, specify `-f` and `--env-file` explicitly and verify the final result rather than relying on assumptions about the current directory.
 
-Ví dụ:
+Example:
 
 ~~~dotenv
 # .env.dev
@@ -227,42 +227,42 @@ INSTANCE_ID=dev-one
 docker compose --env-file .env.dev config
 ~~~
 
-Nếu shell đã đặt `WEB_PORT=19000`, giá trị nội suy có thể là `19000` dù `.env.dev` ghi `18089`, bởi **shell có ưu tiên cao hơn file**.
+If the shell already has `WEB_PORT=19000`, the interpolated value can be `19000` even though `.env.dev` states `18089`, because **the shell takes precedence over files**.
 
-### Kiểm tra nguồn biến bằng CLI
+### Inspecting Variable Sources with the CLI
 
 ~~~bash
-# In biến được Compose dùng cho nội suy.
+# Print variables Compose uses for interpolation.
 docker compose --env-file .env.dev config --environment
 
-# Liệt kê biến trong model và các giá trị mặc định khai báo.
+# List variables in the model and declared defaults.
 docker compose --env-file .env.dev config --variables
 
-# Kiểm tra cấu hình hợp lệ; không in mô hình nếu thành công.
+# Validate configuration; print nothing on success.
 docker compose --env-file .env.dev config --quiet
 
-# Xem các giá trị đã được nội suy trong mô hình.
+# Inspect interpolated values in the model.
 docker compose --env-file .env.dev config
 ~~~
 
-`config --environment` và `config` có thể in các giá trị nhạy cảm đã được thay vào. **Không dán nguyên đầu ra vào issue công khai, log CI công khai hoặc tin nhắn không kiểm soát quyền truy cập** nếu dự án có credential trong các nguồn biến.
+`config --environment` and `config` can print substituted sensitive values. **Do not paste raw output into public issues, public CI logs, or access-uncontrolled chats** if the project holds credentials in variable sources.
 
-### `--env-file` khác `env_file:`
+### `--env-file` vs. `env_file:`
 
-| Cấu hình | Nó dùng để làm gì? | Ví dụ |
+| Setting | What is it for? | Example |
 | --- | --- | --- |
-| `docker compose --env-file .env.dev ...` | Cung cấp giá trị **cho Compose nội suy** | `${WEB_PORT:-18089}` |
-| File `.env` mặc định | Nguồn biến cho Compose, thường đặt gần project | `IMAGE_TAG=alpine` |
-| `services.web.env_file: ./web.env` | Đưa các biến trong file vào **môi trường container** của service `web` | `APP_MODE=dev` |
-| `services.web.environment:` | Gán biến môi trường cụ thể cho container | `APP_MODE: "${APP_MODE:-dev}"` |
+| `docker compose --env-file .env.dev ...` | Supplies values **for Compose interpolation** | `${WEB_PORT:-18089}` |
+| Default `.env` file | Variable source for Compose, usually placed near the project | `IMAGE_TAG=alpine` |
+| `services.web.env_file: ./web.env` | Loads variables from the file into the `web` service's **container environment** | `APP_MODE=dev` |
+| `services.web.environment:` | Assigns specific environment variables to the container | `APP_MODE: "${APP_MODE:-dev}"` |
 
-Một biến chỉ có trong file `.env` **không tự xuất hiện trong môi trường container**. Nó chỉ được đưa vào container khi được tham chiếu trong `environment:` hoặc cấu hình `env_file:` ở cấp service (hoặc cơ chế cấp biến tương đương).
+A variable present only in `.env` **does not automatically appear in the container environment**. It enters the container only when referenced in `environment:`, configured via service-level `env_file:` (or an equivalent injection mechanism).
 
-Ngược lại, `env_file:` cấp service không phải cách chung để xác định toàn bộ biến dùng nội suy các trường khác như `image:` và `ports:`. Đừng thay thế `--env-file` bằng `env_file:` theo thói quen.
+Conversely, service-level `env_file:` is not the general way to define variables for interpolating other fields such as `image:` and `ports:`. Do not habitually substitute `env_file:` for `--env-file`.
 
-## 6. Cú pháp YAML, dấu nháy và ký tự `$`
+## 6. YAML Syntax, Quotes, and the `$` Character
 
-Compose nội suy các **giá trị YAML không có dấu nháy hoặc có dấu nháy kép**. Dấu nháy đơn trong YAML được dùng khi bạn cần một chuỗi literal mà Compose không nội suy như giá trị thông thường.
+Compose interpolates **unquoted or double-quoted YAML values**. Single quotes in YAML are used when you need a literal string that Compose will not interpolate like a normal value.
 
 ~~~yaml
 services:
@@ -274,9 +274,9 @@ services:
       VALUE_C: '${NAME:-alice}'
 ~~~
 
-Khi `NAME` thiếu, `VALUE_A` và `VALUE_B` thường trở thành `alice`; `VALUE_C` giữ chuỗi có dấu `$` theo cách viết literal. Trong file `.env`, **giá trị được đặt trong dấu nháy đơn** cũng được giữ literal theo quy tắc phân tích `.env` của Compose.
+When `NAME` is missing, `VALUE_A` and `VALUE_B` usually become `alice`; `VALUE_C` keeps the `$`-containing string as written literally. In `.env` files, **single-quoted values** are also kept literal under Compose's `.env` parsing rules.
 
-Các biểu thức có dấu `$` còn xuất hiện trong shell command chạy **bên trong container**. Nếu bạn muốn **container shell** xử lý biến tại runtime, dùng `$$` trong Compose YAML để tránh Compose nội suy trước:
+Expressions with `$` also appear in shell commands running **inside containers**. If you want the **container shell** to evaluate a variable at runtime, use `$$` in Compose YAML to prevent Compose from interpolating prematurely:
 
 ~~~yaml
 services:
@@ -287,9 +287,9 @@ services:
     command: ["sh", "-c", "echo $$RUNTIME_VALUE"]
 ~~~
 
-Ở đây Compose chuyển `$$` thành ký tự `$` dành cho lệnh thực thi. Shell bên trong container sẽ đọc `RUNTIME_VALUE` và in `hello-inside-container`.
+Here Compose converts `$$` into a `$` character for the executed command. The shell inside the container reads `RUNTIME_VALUE` and prints `hello-inside-container`.
 
-**Giới hạn khác:** nội suy Compose áp dụng cho **giá trị**, không tự áp dụng cho **khóa YAML**. Với trường có khóa tùy ý như `labels` hoặc `environment`, khi cần nội suy tên khóa, dạng danh sách `KEY=VALUE` có thể phù hợp hơn dạng mapping:
+**Another limitation:** Compose interpolation applies to **values**, not automatically to **YAML keys**. For fields with arbitrary keys such as `labels` or `environment`, when key-name interpolation is needed, `KEY=VALUE` list syntax can be more suitable than a mapping:
 
 ~~~yaml
 services:
@@ -299,25 +299,25 @@ services:
       - "${LABEL_KEY:-app.role}=web"
 ~~~
 
-Tránh dùng biến để thay tên trường cấu trúc như `services`, `image` hoặc `volumes`; những trường đó là phần cố định của Compose Specification.
+Avoid using variables to replace structural field names such as `services`, `image`, or `volumes`; those fields are fixed parts of the Compose Specification.
 
-### Nội suy và nhiều file Compose
+### Interpolation and Multiple Compose Files
 
-Khi dùng `-f compose.yaml -f compose.override.yaml`, Compose thực hiện nội suy **trên từng file trước khi merge** mô hình. Vì vậy đặt giá trị mặc định trong một biểu thức của file base không nhất thiết có tác dụng với mọi biểu thức trong file override. Hãy dùng `docker compose -f ... -f ... config` để nhìn kết quả cuối cùng và kiểm tra đầy đủ các biến.
+When using `-f compose.yaml -f compose.override.yaml`, Compose performs interpolation **on each file individually before merging** the model. Therefore, setting a default value in one expression of the base file does not necessarily affect expressions in the override file. Use `docker compose -f ... -f ... config` to view the final result and inspect all variables thoroughly.
 
-## 7. Thực hành: khai báo mặc định và biến bắt buộc cho stack Nginx–Redis
+## 7. Hands-On: Defaults and Required Variables for an Nginx–Redis Stack
 
-Bài thực hành dựng một stack gồm `web` (Nginx) và `cache` (Redis). Mục tiêu là thấy ba loại cấu hình:
+This hands-on lab builds a stack with `web` (Nginx) and `cache` (Redis). The goal is to observe three configuration patterns:
 
-- `WEB_PORT`, `NGINX_TAG`, `REDIS_TAG` và `APP_ENV` có **giá trị mặc định**.
-- `INSTANCE_ID` là **biến bắt buộc không được rỗng**.
-- `DISPLAY_BANNER` là biến **có thể rỗng**, với `-` để phân biệt rỗng và unset.
+- `WEB_PORT`, `NGINX_TAG`, `REDIS_TAG`, and `APP_ENV` have **default values**.
+- `INSTANCE_ID` is a **required non-empty variable**.
+- `DISPLAY_BANNER` is an **allow-empty** variable, using `-` to distinguish empty from unset.
 
-Service `cache` có healthcheck và named volume để minh họa cách các giá trị được nội suy trong một stack nhiều container. Nginx chỉ nhận các biến môi trường để quan sát; image Nginx mặc định **không tự thay giao diện** theo `DISPLAY_BANNER`.
+The `cache` service includes a healthcheck and a named volume to illustrate how interpolated values work in a multi-container stack. Nginx only receives environment variables for observation; the default Nginx image **does not automatically change its UI** based on `DISPLAY_BANNER`.
 
-**Điều kiện:** Docker Engine/Desktop và Docker Compose đã cài; có thể pull image, cổng host `18089` còn trống. Dùng thư mục thực hành riêng. Việc thử toán tử bằng `docker compose config` **không cần Docker Engine đang chạy**, nhưng các bước `up` và `exec` thì cần.
+**Prerequisites:** Docker Engine/Desktop and Docker Compose installed; able to pull images, host port `18089` available. Use a dedicated practice directory. Testing operators with `docker compose config` **does not require Docker Engine to be running**, though the `up` and `exec` steps do.
 
-### Bước 1: Tạo `compose.yaml`
+### Step 1: Create `compose.yaml`
 
 ~~~yaml
 name: "${PROJECT_NAME:-variable-interpolation-lab}"
@@ -351,41 +351,41 @@ volumes:
   cache_data:
 ~~~
 
-Ý nghĩa các biểu thức:
+Meaning of the expressions:
 
-| Trường | Cách khai báo | Nếu biến unset | Nếu biến rỗng |
+| Field | Declaration | If variable unset | If variable empty |
 | --- | --- | --- | --- |
-| `name` | `${PROJECT_NAME:-variable-interpolation-lab}` | Dùng tên mặc định | Dùng tên mặc định |
-| Image web | `nginx:${NGINX_TAG:-alpine}` | `nginx:alpine` | `nginx:alpine` |
+| `name` | `${PROJECT_NAME:-variable-interpolation-lab}` | Uses default name | Uses default name |
+| Web image | `nginx:${NGINX_TAG:-alpine}` | `nginx:alpine` | `nginx:alpine` |
 | Host port | `${WEB_PORT:-18089}` | `18089` | `18089` |
-| Image Redis | `redis:${REDIS_TAG:-7-alpine}` | `redis:7-alpine` | `redis:7-alpine` |
+| Redis image | `redis:${REDIS_TAG:-7-alpine}` | `redis:7-alpine` | `redis:7-alpine` |
 | `APP_ENV` | `${APP_ENV:-development}` | `development` | `development` |
-| `DISPLAY_BANNER` | `${DISPLAY_BANNER-Welcome}` | `Welcome` | Chuỗi rỗng |
-| `INSTANCE_ID` | `${INSTANCE_ID:?error}` | **Báo lỗi** | **Báo lỗi** |
+| `DISPLAY_BANNER` | `${DISPLAY_BANNER-Welcome}` | `Welcome` | Empty string |
+| `INSTANCE_ID` | `${INSTANCE_ID:?error}` | **Error** | **Error** |
 
-Các biến như `NGINX_TAG` và `WEB_PORT` chỉ ảnh hưởng đến **cấu hình Compose**. Các biến nằm trong `environment:` được truyền vào container, nhưng hành vi sử dụng chúng phụ thuộc ứng dụng.
+Variables like `NGINX_TAG` and `WEB_PORT` only affect **Compose configuration**. Variables under `environment:` are passed into the container, though how they are used depends on the application.
 
-### Bước 2: Thử trường hợp thiếu biến bắt buộc
+### Step 2: Test the Missing Required Variable Case
 
-Tạo file `.env.missing`:
+Create `.env.missing`:
 
 ~~~dotenv
 WEB_PORT=18089
 APP_ENV=development
-# Chưa đặt INSTANCE_ID
+# INSTANCE_ID is not set
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose --env-file .env.missing config --quiet
 ~~~
 
-Kết quả mong đợi: **lỗi do thiếu `INSTANCE_ID`**. Compose không sinh ra container nào chỉ vì kiểm tra `config`.
+Expected result: **error due to missing `INSTANCE_ID`**. Compose creates no containers just from checking `config`.
 
-Để kiểm thử được trạng thái thiếu biến, bảo đảm shell của bạn **không có sẵn `INSTANCE_ID`**. Nếu shell đã export `INSTANCE_ID`, nó có thể được Compose ưu tiên dùng dù file `.env.missing` không ghi biến đó.
+To test the missing-variable state, make sure your shell **does not already have `INSTANCE_ID` set**. If the shell has `INSTANCE_ID` exported, Compose may prioritize it even though `.env.missing` omits that variable.
 
-Thử trường hợp **đã đặt nhưng rỗng** bằng file `.env.empty`:
+Test the **set-but-empty** case with `.env.empty`:
 
 ~~~dotenv
 INSTANCE_ID=
@@ -396,17 +396,17 @@ DISPLAY_BANNER=
 docker compose --env-file .env.empty config --quiet
 ~~~
 
-Vẫn báo lỗi vì `${INSTANCE_ID:?...}` không cho phép giá trị rỗng. Nếu bạn thay trong YAML thành `${INSTANCE_ID?INSTANCE_ID must be declared}`, trường hợp file `.env.empty` này **sẽ vượt qua phép kiểm tra biến bắt buộc**, vì `?` cho phép chuỗi rỗng. Sau thử nghiệm, hãy **giữ lại `:?`** cho `INSTANCE_ID` để tránh một ID rỗng ngoài ý muốn.
+This still errors because `${INSTANCE_ID:?...}` rejects empty values. If you change it in YAML to `${INSTANCE_ID?INSTANCE_ID must be declared}`, this `.env.empty` case **will pass the required-variable check**, because `?` permits an empty string. After experimenting, **restore `:?`** for `INSTANCE_ID` to avoid an unintended blank ID.
 
-### Bước 3: Cấp biến bắt buộc và xem giá trị mặc định
+### Step 3: Provide the Required Variable and Inspect Defaults
 
-Tạo `.env.dev`:
+Create `.env.dev`:
 
 ~~~dotenv
 INSTANCE_ID=dev-a
 DISPLAY_BANNER=
 APP_ENV=development
-# WEB_PORT, NGINX_TAG, REDIS_TAG không đặt để dùng mặc định
+# WEB_PORT, NGINX_TAG, REDIS_TAG omitted to use defaults
 ~~~
 
 ~~~bash
@@ -415,19 +415,19 @@ docker compose --env-file .env.dev config
 docker compose --env-file .env.dev config --services
 ~~~
 
-Lúc này `config` phải thành công. Xem cấu hình đã nội suy và xác minh:
+Now `config` should succeed. Inspect the interpolated configuration and verify:
 
-- Project name là `variable-interpolation-lab`, trừ khi shell có `PROJECT_NAME`.
-- Service `web` dùng image `nginx:alpine`, publish host port `18089`.
-- Service `cache` dùng image `redis:7-alpine`, có healthcheck.
-- `INSTANCE_ID` là `dev-a`, `APP_ENV` là `development`.
-- `DISPLAY_BANNER` là **chuỗi rỗng**; `DISPLAY_BANNER-Welcome` giữ rỗng do biến đã được khai báo.
+- Project name is `variable-interpolation-lab`, unless the shell sets `PROJECT_NAME`.
+- Service `web` uses `nginx:alpine` and publishes host port `18089`.
+- Service `cache` uses `redis:7-alpine` with a healthcheck.
+- `INSTANCE_ID` is `dev-a`, `APP_ENV` is `development`.
+- `DISPLAY_BANNER` is an **empty string**; `DISPLAY_BANNER-Welcome` keeps empty because the variable was declared.
 
-Nếu máy của bạn đang có biến cùng tên trong shell, kết quả có thể khác dự kiến vì thứ tự ưu tiên. Đọc `docker compose --env-file .env.dev config --environment` để tìm nguồn, đồng thời tránh chia sẻ đầu ra nếu dự án có secret.
+If your machine has same-named variables in the shell, results may differ from expected due to precedence. Check `docker compose --env-file .env.dev config --environment` to find the source, while avoiding sharing output if the project contains secrets.
 
-### Bước 4: Đổi qua môi trường khác mà không sửa Compose YAML
+### Step 4: Switch to Another Environment Without Editing Compose YAML
 
-Tạo `.env.test`:
+Create `.env.test`:
 
 ~~~dotenv
 INSTANCE_ID=test-b
@@ -438,18 +438,18 @@ APP_ENV=test
 DISPLAY_BANNER=Integration-Test
 ~~~
 
-So sánh:
+Compare:
 
 ~~~bash
 docker compose --env-file .env.dev config
 docker compose --env-file .env.test config
 ~~~
 
-Cùng một YAML nhưng `web` có host port và giá trị `INSTANCE_ID`, `APP_ENV` khác nhau. Cả hai file cùng dùng **project name mặc định** nếu không thay `PROJECT_NAME`; vì vậy **không dùng chúng để chạy hai stack song song** nếu chưa đổi project name. Để chạy nhiều bản sao đồng thời, bạn còn phải tách định danh project và cổng host, chẳng hạn qua `docker compose -p lab_dev ...` và `-p lab_test ...`.
+The same YAML produces different host ports and `INSTANCE_ID`/`APP_ENV` values for `web`. Both files share the **default project name** if `PROJECT_NAME` is not changed; therefore, **do not use them to run two stacks simultaneously** without changing the project name. To run multiple instances concurrently, you must separate both the project identifier and host port, e.g., via `docker compose -p lab_dev ...` and `-p lab_test ...`.
 
-### Bước 5: Khởi động một stack và quan sát giá trị trong container
+### Step 5: Start One Stack and Inspect Container Values
 
-Dùng `.env.dev`:
+Using `.env.dev`:
 
 ~~~bash
 docker compose --env-file .env.dev up -d
@@ -459,93 +459,93 @@ docker compose --env-file .env.dev exec web printenv APP_ENV
 docker compose --env-file .env.dev exec cache redis-cli PING
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-- Container web nhận `INSTANCE_ID=dev-a`, `APP_ENV=development`.
-- Redis trả `PONG`; service `web` được Compose khởi động khi `cache` đạt trạng thái healthy.
-- Truy cập `http://localhost:18089` thấy trang Nginx mặc định (trên host đã publish port).
+- The `web` container receives `INSTANCE_ID=dev-a`, `APP_ENV=development`.
+- Redis returns `PONG`; Compose starts `web` once `cache` reaches the healthy state.
+- Visiting `http://localhost:18089` displays the default Nginx page (on the published host port).
 
-Vì Nginx không có mã tùy chỉnh đọc `DISPLAY_BANNER`, trang web **không hiển thị thông điệp đó** dù biến xuất hiện trong môi trường container. Điều này minh họa sự khác biệt giữa **nội suy cấu hình**, **truyền biến vào container** và **ứng dụng sử dụng biến**.
+Because Nginx has no custom code reading `DISPLAY_BANNER`, the web page **does not display that message** even though the variable appears in the container environment. This illustrates the difference between **configuration interpolation**, **passing variables into a container**, and **application usage of variables**.
 
-### Bước 6: Dọn stack và lưu ý về volume
+### Step 6: Clean Up the Stack and Note Volume Behavior
 
 ~~~bash
 docker compose --env-file .env.dev down
 ~~~
 
-Lệnh `down` gỡ container/network của project, **mặc định giữ** named volume Redis. Nếu chỉ đang thực hành và xác nhận không còn cần dữ liệu:
+`down` removes the project's containers and networks, while **preserving** the Redis named volume by default. If you are only practicing and are certain you no longer need the data:
 
 ~~~bash
 docker compose --env-file .env.dev down -v
 ~~~
 
-`-v` có thể xóa named volume và dữ liệu trong đó. Không dùng tùy chọn này cho môi trường có database cần bảo tồn.
+`-v` can delete named volumes and the data inside them. Do not use this option in environments with databases that must be preserved.
 
-## 8. Cách chọn toán tử theo từng yêu cầu
+## 8. Choosing Operators by Requirement
 
-| Nhu cầu | Cú pháp khuyến nghị | Ví dụ | Vì sao |
+| Need | Recommended syntax | Example | Why |
 | --- | --- | --- | --- |
-| Cổng phát triển có mặc định | `:-` | `${WEB_PORT:-18089}` | Thiếu hoặc rỗng đều về giá trị hợp lệ |
-| Tag image dev có mặc định | `:-` | `${NGINX_TAG:-alpine}` | Tránh image reference như `nginx:` |
-| Chế độ ứng dụng tùy chọn | `:-` | `${APP_ENV:-development}` | Không cho giá trị trống ngoài ý muốn |
-| Chuỗi tùy chọn được phép chủ động để trống | `-` | `${DISPLAY_BANNER-Welcome}` | Phân biệt “không cấu hình” với “chọn rỗng” |
-| Định danh instance bắt buộc | `:?` | `${INSTANCE_ID:?Set INSTANCE_ID}` | Fail fast khi unset hoặc rỗng |
-| Tên release bắt buộc | `:?` | `${RELEASE_ID:?RELEASE_ID required}` | Tránh chạy nhầm build thiếu định danh |
-| Khóa được yêu cầu khai báo, cho phép rỗng | `?` | `${OPTIONAL_PREFIX?Declare OPTIONAL_PREFIX}` | Rỗng là lựa chọn có chủ đích |
-| Giá trị thay thế chỉ khi có biến | `:+` hoặc `+` | `${FEATURE:+enabled}` | Diễn đạt hành vi điều kiện từ việc có biến |
+| Dev port with default | `:-` | `${WEB_PORT:-18089}` | Missing or empty both resolve to a valid value |
+| Dev image tag with default | `:-` | `${NGINX_TAG:-alpine}` | Avoids invalid image references like `nginx:` |
+| Optional application mode | `:-` | `${APP_ENV:-development}` | Prevents unintended blank values |
+| Optional string allowed to be intentionally blank | `-` | `${DISPLAY_BANNER-Welcome}` | Distinguishes "unconfigured" from "explicitly empty" |
+| Mandatory instance identifier | `:?` | `${INSTANCE_ID:?Set INSTANCE_ID}` | Fails fast when unset or empty |
+| Mandatory release name | `:?` | `${RELEASE_ID:?RELEASE_ID required}` | Prevents accidentally running a build without an identifier |
+| Key required to be declared, empty allowed | `?` | `${OPTIONAL_PREFIX?Declare OPTIONAL_PREFIX}` | Empty is an intentional choice |
+| Replacement value only when variable is present | `:+` or `+` | `${FEATURE:+enabled}` | Expresses conditional behavior from variable presence |
 
-Không đặt mặc định “cho tiện” đối với biến **phải do người triển khai cung cấp**. Ngược lại, việc bắt buộc hóa tất cả cổng dev, tag và mức log làm cấu hình khó dùng mà không tăng độ an toàn đáng kể. Mục tiêu là **thiếu biến cần thiết thì thất bại rõ ràng**, còn tùy chọn hợp lệ thì có mặc định có thể đoán trước.
+Do not add defaults "for convenience" on variables **that must be supplied by the deployer**. Conversely, making every dev port, tag, and log level mandatory makes configurations cumbersome without meaningfully improving safety. The goal is: **missing required variables fail clearly**, while valid optional settings have predictable defaults.
 
-## 9. Các lỗi phổ biến và cách xử lý
+## 9. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/khắc phục |
+| Symptom | Common cause | How to check / fix |
 | --- | --- | --- |
-| `required variable ... is missing a value` ngay khi `config` | Biến dùng `:?` bị unset hoặc rỗng | Cấp giá trị qua shell hoặc `--env-file`; xem lại tên biến |
-| `?` không báo lỗi dù cấu hình rỗng | Toán tử `?` chỉ kiểm tra unset | Dùng `:?` nếu giá trị không được phép rỗng |
-| `${VAR-default}` cho chuỗi rỗng thay vì default | `VAR` đã được đặt thành rỗng | Dùng `:-` nếu rỗng cũng phải fallback |
-| Cảnh báo biến không được đặt rồi image thành `nginx:` | Dùng `${TAG}` không có default, Compose thay bằng rỗng | Dùng `${TAG:-alpine}` hoặc `${TAG:?Provide tag}` |
-| Giá trị từ `.env.dev` không được dùng | Shell có biến cùng tên được ưu tiên | Chạy `config --environment`; kiểm tra biến shell |
-| `--env-file .env.dev` báo file không tồn tại | Đường dẫn sai hoặc chạy sai thư mục | Kiểm tra đường dẫn file tương đối với thư mục thực thi |
-| Có giá trị trong `.env` nhưng container không thấy | `.env` phục vụ nội suy, không tự truyền toàn bộ biến vào container | Thêm `environment:` hoặc `env_file:` ở service |
-| Container có biến nhưng ứng dụng vẫn dùng giá trị cũ | Ứng dụng không đọc biến hoặc container chưa được tạo lại | Kiểm tra mã/app config; dùng `up -d` sau sửa Compose |
-| Dấu `$` trong `command` bị thay trước khi vào container | Compose nội suy thay cho shell trong container | Dùng `$$` khi muốn giữ ký tự đô la đến runtime |
-| `config` thành công nhưng `up` lỗi port occupied | Nội suy hợp lệ không chứng minh cổng host còn trống | Đổi `WEB_PORT`, kiểm tra port được host sử dụng |
-| Có biến giống nhau ở nhiều file env | Thứ tự file và ưu tiên shell khác kỳ vọng | Truyền `--env-file` tường minh và xem `config --environment` |
-| Log CI lộ giá trị bí mật trong `config` | Đã đưa secret vào mô hình/biến và in kết quả | Ẩn log, không in dữ liệu nhạy cảm, dùng Compose secrets phù hợp |
+| `required variable ... is missing a value` right on `config` | Variable using `:?` is unset or empty | Supply value via shell or `--env-file`; double-check variable name |
+| `?` does not error even though setting is empty | `?` only checks unset | Use `:?` if empty values must not be allowed |
+| `${VAR-default}` yields empty string instead of default | `VAR` was explicitly set to empty | Use `:-` if empty should also fall back |
+| Warning about unset variable and image becomes `nginx:` | Used `${TAG}` with no default, Compose substituted empty | Use `${TAG:-alpine}` or `${TAG:?Provide tag}` |
+| Values from `.env.dev` are ignored | Shell has a higher-priority variable with the same name | Run `config --environment`; inspect shell variables |
+| `--env-file .env.dev` reports file not found | Wrong path or running from wrong directory | Check file path relative to execution directory |
+| Value exists in `.env` but container doesn't see it | `.env` serves interpolation, does not inject all variables into containers | Add `environment:` or `env_file:` on the service |
+| Container has variable but app still uses old value | App doesn't read the variable or container wasn't recreated | Inspect app code/config; run `up -d` after editing Compose |
+| `$` in `command` is substituted before entering container | Compose interpolated instead of the container shell | Use `$$` to preserve the dollar sign until runtime |
+| `config` succeeds but `up` fails with port occupied | Valid interpolation does not prove the host port is free | Change `WEB_PORT`, check what process uses the port on host |
+| Same variable appears in multiple env files | File order and shell precedence differ from expectations | Pass `--env-file` explicitly and inspect `config --environment` |
+| CI log exposes secret value in `config` | Secret was placed into model/variables and printed | Suppress output, never print sensitive data, use appropriate Compose secrets |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1.** `WEB_PORT` không tồn tại. Kết quả của `${WEB_PORT:-18089}` và `${WEB_PORT-18089}` là gì?  
-**Đáp án:** Cả hai đều trả `18089` vì biến chưa được đặt.
+**Question 1.** `WEB_PORT` does not exist. What are the results of `${WEB_PORT:-18089}` and `${WEB_PORT-18089}`?  
+**Answer:** Both return `18089` because the variable is unset.
 
-**Câu 2.** `WEB_PORT` đã được đặt bằng chuỗi rỗng. Hai biểu thức trên có còn giống nhau không?  
-**Đáp án:** Không. `:-` dùng `18089`, còn `-` trả chuỗi rỗng.
+**Question 2.** `WEB_PORT` is set to an empty string. Do the two expressions above still match?  
+**Answer:** No. `:-` uses `18089`, while `-` returns an empty string.
 
-**Câu 3.** `RELEASE_ID=` (rỗng). `${RELEASE_ID:?Set RELEASE_ID}` và `${RELEASE_ID?Set RELEASE_ID}` khác gì?  
-**Đáp án:** `:?` báo lỗi, còn `?` cho phép chuỗi rỗng.
+**Question 3.** `RELEASE_ID=` (empty). How do `${RELEASE_ID:?Set RELEASE_ID}` and `${RELEASE_ID?Set RELEASE_ID}` differ?  
+**Answer:** `:?` fails with an error, while `?` allows an empty string.
 
-**Câu 4.** Nếu shell có `WEB_PORT=19000` và `.env.dev` có `WEB_PORT=18089`, Compose dùng cổng nào?  
-**Đáp án:** Thông thường dùng `19000` vì biến shell ưu tiên hơn file; xác nhận bằng `docker compose --env-file .env.dev config`.
+**Question 4.** If the shell has `WEB_PORT=19000` and `.env.dev` has `WEB_PORT=18089`, which port does Compose use?  
+**Answer:** Usually `19000` because shell variables take precedence over files; confirm with `docker compose --env-file .env.dev config`.
 
-**Câu 5.** Biến `CACHE_HOST=cache` có trong `.env`. Nó có tự xuất hiện trong container `web` không?  
-**Đáp án:** Không. Chỉ có trong nguồn nội suy chưa đủ; cần trường `environment:` hoặc `env_file:` ở service để cấp cho container.
+**Question 5.** `CACHE_HOST=cache` is in `.env`. Does it automatically appear inside the `web` container?  
+**Answer:** No. Being in an interpolation source is not enough; `environment:` or `env_file:` on the service is needed to pass it into the container.
 
-**Câu 6.** Vì sao nên chạy `docker compose config --quiet` trước `up` khi dùng `:?`?  
-**Đáp án:** Nó giúp phát hiện biến bắt buộc chưa hợp lệ ngay ở bước phân tích cấu hình, trước khi tạo container/network/volume.
+**Question 6.** Why run `docker compose config --quiet` before `up` when using `:?`?  
+**Answer:** It detects invalid or missing required variables right at configuration parsing, before creating containers/networks/volumes.
 
-**Câu 7.** Trong `command: ["sh", "-c", "echo $$RUNTIME_VALUE"]`, ai mở rộng biến `RUNTIME_VALUE`?  
-**Đáp án:** Shell bên trong container sau khi Compose chuyển `$$` thành `$`.
+**Question 7.** In `command: ["sh", "-c", "echo $$RUNTIME_VALUE"]`, what expands `RUNTIME_VALUE`?  
+**Answer:** The shell inside the container after Compose turns `$$` into `$`.
 
-**Câu 8.** Nếu `DISPLAY_BANNER=` rỗng mà `${DISPLAY_BANNER-Welcome}` cho chuỗi rỗng, đó có phải lỗi Compose không?  
-**Đáp án:** Không. Đây là hành vi chủ đích của toán tử `-`; dùng `:-` nếu muốn cả rỗng cũng lấy mặc định.
+**Question 8.** If `DISPLAY_BANNER=` is empty and `${DISPLAY_BANNER-Welcome}` evaluates to an empty string, is that a Compose bug?  
+**Answer:** No. That is the intended behavior of the `-` operator; use `:-` if empty should also fall back to the default.
 
-**Ghi nhớ:** `:-` và `:?` kiểm tra **unset hoặc rỗng**; `-` và `?` chỉ kiểm tra **unset**. Luôn kiểm tra cấu hình đã nội suy trước khi chạy stack và phân biệt rõ nguồn biến của Compose với môi trường thực sự được cấp cho container.
+**Key takeaway:** `:-` and `:?` check for **unset or empty**; `-` and `?` check only for **unset**. Always verify the interpolated configuration before running a stack and clearly separate Compose variable sources from the environment actually passed to containers.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Interpolation trong Compose Specification](https://docs.docker.com/reference/compose-file/interpolation/): cú pháp `${VAR:-default}`, `${VAR-default}`, `${VAR:?error}`, `${VAR?error}`, `$$` và phạm vi nội suy.
-- Docker Docs — [Set, use and manage variables with interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/): nguồn nội suy, `--env-file`, `.env` và cách kiểm tra.
-- Docker Docs — [Set environment variables within a container](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/): sự khác nhau giữa `environment:`, `env_file:` và nội suy.
-- Docker Docs — [Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/): thứ tự ưu tiên biến môi trường được cấp vào container, khác với nguồn nội suy Compose.
-- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): `--environment`, `--variables`, `--quiet`, in mô hình sau nội suy.
-- Docker Docs — [Best practices for environment variables](https://docs.docker.com/compose/how-tos/environment-variables/best-practices/): phân tách môi trường, kiểm soát bí mật và cấu hình dễ dự đoán.
+- Docker Docs — [Interpolation in the Compose Specification](https://docs.docker.com/reference/compose-file/interpolation/): syntax for `${VAR:-default}`, `${VAR-default}`, `${VAR:?error}`, `${VAR?error}`, `$$`, and interpolation scope.
+- Docker Docs — [Set, use and manage variables with interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/): interpolation sources, `--env-file`, `.env`, and verification.
+- Docker Docs — [Set environment variables within a container](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/): differences between `environment:`, `env_file:`, and interpolation.
+- Docker Docs — [Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/): precedence order of environment variables passed into containers, distinct from Compose interpolation sources.
+- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): `--environment`, `--variables`, `--quiet`, printing the post-interpolation model.
+- Docker Docs — [Best practices for environment variables](https://docs.docker.com/compose/how-tos/environment-variables/best-practices/): environment separation, secret control, and predictable configuration.

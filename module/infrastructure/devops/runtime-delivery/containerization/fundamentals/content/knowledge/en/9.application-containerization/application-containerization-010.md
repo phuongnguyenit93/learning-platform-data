@@ -1,102 +1,102 @@
-# Xử lý SIGTERM, hoàn tất yêu cầu đang chạy và đóng kết nối
+# Handling SIGTERM, Draining In-Flight Requests, and Closing Connections
 
-> **Chương:** Chuẩn bị ứng dụng để chạy đúng trong container
+> **Chapter:** Preparing Applications to Run Properly in Containers
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Để một ứng dụng chạy ổn định trong container, nó cần biết dừng đúng cách khi runtime yêu cầu kết thúc tiến trình.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. For an application to run reliably in a container, it must know how to stop properly when the runtime asks the process to terminate.
 
-Khi container được triển khai lại, scale down hoặc dừng, container engine thường gửi **SIGTERM** đến tiến trình chính. Ứng dụng cần tiếp nhận tín hiệu, ngừng nhận công việc mới, cho request hoặc job đang xử lý hoàn tất trong giới hạn thời gian, đóng kết nối đến dependency và thoát với trạng thái rõ ràng. Quy trình đó được gọi là *graceful shutdown*.
+When a container is redeployed, scaled down, or stopped, the container engine normally sends **SIGTERM** to the main process. The application must catch the signal, stop accepting new work, allow in-flight requests or jobs to finish within a time limit, close connections to dependencies, and exit with a clear status. That process is called *graceful shutdown*.
 
-Nếu ứng dụng bỏ qua SIGTERM, đóng kết nối quá sớm hoặc chờ vô hạn, runtime có thể buộc kết thúc bằng SIGKILL. Khi ấy, request đang xử lý có thể thất bại, message có thể bị xử lý dở, transaction có thể không hoàn tất và log cuối cùng có thể chưa được ghi. Bài viết trình bày cách thiết kế trình tự dừng cho HTTP service và worker, cách triển khai trong ứng dụng, và cách phối hợp thời gian chờ với Docker hoặc Kubernetes.
+If the application ignores SIGTERM, closes connections too early, or waits indefinitely, the runtime may force termination with SIGKILL. In that case, in-flight requests can fail, messages may be left partially processed, transactions may remain incomplete, and final logs may not be written. This article explains how to design shutdown sequences for HTTP services and workers, implement them in applications, and coordinate timeouts with Docker or Kubernetes.
 
-## 1. Graceful shutdown là gì?
+## 1. What Is Graceful Shutdown?
 
-Graceful shutdown là quá trình ứng dụng chủ động chuyển từ trạng thái phục vụ bình thường sang trạng thái kết thúc có kiểm soát. Mục tiêu là dừng nhận việc mới, hoàn thành hoặc xử lý an toàn công việc đang diễn ra, giải phóng tài nguyên và kết thúc trước deadline của nền tảng.
+Graceful shutdown is the process where an application actively transitions from normal serving state to a controlled exit. The goal is to stop accepting new work, safely complete or handle ongoing work, release resources, and exit before the platform's deadline.
 
-Một trình tự tổng quát:
+A general sequence:
 
 ```mermaid
 flowchart TD
-    A["Nhận SIGTERM"] --> B["Đánh dấu ứng dụng đang shutdown"]
-    B --> C["Chuyển readiness sang not ready"]
-    C --> D["Ngừng nhận request/job mới"]
-    D --> E["Drain request và job đang chạy"]
-    E --> F["Đóng kết nối và dependency"]
-    F --> G["Flush log, metric và dữ liệu cần thiết"]
-    G --> H["Thoát tiến trình"]
-    E -->|Hết deadline| I["Áp dụng chính sách timeout"]
+    A["Receive SIGTERM"] --> B["Mark application as shutting down"]
+    B --> C["Switch readiness to not ready"]
+    C --> D["Stop accepting new requests/jobs"]
+    D --> E["Drain in-flight requests and jobs"]
+    E --> F["Close connections and dependencies"]
+    F --> G["Flush logs, metrics, and required data"]
+    G --> H["Exit process"]
+    E -->|Deadline exceeded| I["Apply timeout policy"]
     I --> F
 ```
 
-Các bước cần được phối hợp theo thứ tự. Ví dụ, nếu đóng database pool trước khi HTTP request đang chạy hoàn tất, handler có thể gặp lỗi khi đang truy vấn. Nếu đóng message broker trước khi worker xác nhận hoặc trả lại message đang xử lý, hệ thống có thể mất khả năng hoàn tất công việc đúng cách.
+Steps must be coordinated in order. For example, closing the database pool before running HTTP requests finish can cause handlers to fail mid-query. Closing the message broker before a worker acknowledges or returns in-flight messages can prevent the system from completing work cleanly.
 
-Graceful shutdown không có nghĩa là giữ mọi request mở vô hạn. Ứng dụng phải có deadline. Công việc không thể hoàn tất trong thời gian cho phép cần được hủy có kiểm soát, trả lại queue, đánh dấu retry hoặc kết thúc theo chính sách nghiệp vụ.
+Graceful shutdown does not mean keeping every request open forever. The application must enforce a deadline. Work that cannot finish within the allotted time must be canceled cleanly, returned to the queue, marked for retry, or terminated according to business policy.
 
-## 2. Phân biệt tín hiệu dừng và trạng thái ứng dụng
+## 2. Distinguishing Stop Signals and Application States
 
-SIGTERM là tín hiệu yêu cầu tiến trình kết thúc. Nó không tự biết ứng dụng đang có bao nhiêu request, worker hay kết nối. Mã ứng dụng phải chuyển tín hiệu hệ điều hành thành quy trình shutdown của chính nó.
+SIGTERM is a signal requesting the process to terminate. It has no awareness of how many requests, workers, or connections the application currently holds. Application code must translate the OS signal into its own shutdown procedure.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| SIGTERM | Yêu cầu ứng dụng kết thúc; thường là tín hiệu dừng mặc định của container |
-| SIGINT | Tín hiệu ngắt, thường xuất hiện khi người dùng nhấn Ctrl+C |
-| SIGKILL | Buộc kernel kết thúc tiến trình; ứng dụng không thể bắt hoặc xử lý |
-| Readiness | Cho nền tảng biết instance có nên nhận traffic mới hay không |
-| Liveness | Cho nền tảng biết tiến trình có còn hoạt động theo tiêu chí kiểm tra hay không |
-| Grace period | Thời gian nền tảng chờ ứng dụng kết thúc trước khi cưỡng bức dừng |
+| SIGTERM | Requests the application to terminate; usually the default container stop signal |
+| SIGINT | Interrupt signal, commonly sent when a user presses Ctrl+C |
+| SIGKILL | Forces the kernel to terminate the process; the app cannot catch or handle it |
+| Readiness | Tells the platform whether the instance should receive new traffic |
+| Liveness | Tells the platform whether the process is still healthy by probe criteria |
+| Grace period | Duration the platform waits for the app to exit before forcing termination |
 
-Readiness và liveness có mục đích khác nhau. Khi shutdown bắt đầu, ứng dụng thường cần chuyển readiness sang not ready để hệ thống điều phối ngừng gửi traffic mới. Không nên cố ý làm liveness thất bại để kích hoạt restart trong khi ứng dụng đang drain; việc đó có thể khiến nền tảng giết tiến trình trước khi cleanup hoàn tất.
+Readiness and liveness serve different purposes. When shutdown starts, the application typically switches readiness to not ready so the orchestrator stops routing new traffic to it. Avoid intentionally failing liveness to trigger restarts while the application is draining; doing so may cause the platform to kill the process before cleanup finishes.
 
-Ứng dụng nên có một trạng thái nội bộ như `shuttingDown`. Trạng thái này được dùng để từ chối hoặc điều hướng công việc mới, trả readiness false và bảo đảm handler tín hiệu chỉ khởi chạy quy trình shutdown một lần.
+The application should maintain an internal flag such as `shuttingDown`. This state is used to reject or redirect new work, return readiness false, and ensure the signal handler initiates the shutdown workflow only once.
 
-## 3. Thiết kế trình tự shutdown cho HTTP service
+## 3. Designing the Shutdown Sequence for an HTTP Service
 
-Với một HTTP service, các bước phổ biến là:
+For an HTTP service, common steps are:
 
-1. Đặt cờ shutdown để không nhận thêm công việc mới.
-2. Chuyển readiness sang not ready.
-3. Ngừng accept kết nối mới tại listener.
-4. Cho request đang xử lý hoàn tất trong thời gian cho phép.
-5. Xử lý kết nối dài như WebSocket, streaming hoặc HTTP/2 theo chính sách riêng.
-6. Đóng client connection pool, database pool và các dependency sau khi handler đã hoàn tất.
-7. Flush log và telemetry, sau đó thoát.
+1. Set the shutdown flag so no additional work is accepted.
+2. Transition readiness to not ready.
+3. Stop accepting new connections on the listener.
+4. Let in-flight requests finish within the allowed time.
+5. Handle long-lived connections such as WebSockets, streaming, or HTTP/2 per dedicated policy.
+6. Close client connection pools, database pools, and dependencies after handlers complete.
+7. Flush logs and telemetry, then exit.
 
-### 3.1. Ngừng nhận request mới
+### 3.1. Stop Accepting New Requests
 
-Khi bắt đầu shutdown, server cần ngừng nhận kết nối mới hoặc từ chối request mới một cách rõ ràng. Tùy HTTP server, thao tác này có thể được gọi là `shutdown`, `close`, `drain` hoặc `stop accepting`.
+Once shutdown begins, the server must stop accepting new connections or explicitly reject new requests. Depending on the HTTP server, this operation may be called `shutdown`, `close`, `drain`, or `stop accepting`.
 
-Không nên chỉ trả readiness false rồi để listener tiếp tục nhận traffic vô thời hạn. Readiness update cần thời gian lan truyền qua endpoint controller, load balancer hoặc service mesh. Trong khoảng chuyển tiếp, có thể vẫn có request đến instance. Server phải có hành vi xử lý an toàn cho tình huống đó.
+Do not simply return readiness false while leaving the listener accepting traffic indefinitely. Readiness updates take time to propagate through endpoint controllers, load balancers, or service meshes. During the transition window, requests may still arrive at the instance. The server must handle that situation safely.
 
-Một số hệ thống dùng khoảng chờ ngắn giữa lúc đánh dấu not ready và lúc đóng listener để endpoint được cập nhật. Khoảng chờ này phải được đo và tính vào grace period; không đặt một sleep tùy ý quá dài.
+Some systems introduce a brief wait between marking not ready and closing the listener so endpoints finish updating. This wait must be measured and accounted for in the grace period; avoid arbitrary, overly long sleeps.
 
-### 3.2. Hoàn tất request đang chạy
+### 3.2. Draining In-Flight Requests
 
-Sau khi ngừng nhận công việc mới, server cần đợi các request đã bắt đầu xử lý. Một request có thể đang:
+After stopping new work, the server waits for requests already in progress. An in-flight request may be:
 
-- Đọc hoặc ghi database.
-- Gọi API của service khác.
-- Ghi file hoặc object storage.
-- Gửi message hoặc cập nhật trạng thái nghiệp vụ.
-- Truyền response lớn hoặc stream dữ liệu.
+- Reading or writing to a database.
+- Calling another service's API.
+- Writing files or object storage.
+- Sending messages or updating business state.
+- Sending a large response or streaming data.
 
-Nếu kết thúc tiến trình giữa transaction, ứng dụng cần dựa vào transaction boundary và cơ chế retry/idempotency để phục hồi. Không phải mọi request đều có thể được hoàn tất an toàn; request vượt deadline cần bị hủy theo quy tắc của ứng dụng và trả lỗi phù hợp nếu kết nối còn tồn tại.
+If a process exits mid-transaction, the application must rely on transaction boundaries and retry/idempotency mechanisms to recover. Not every request can always complete safely; requests exceeding the deadline must be canceled per application rules and return an appropriate error if the connection still exists.
 
-### 3.3. Xử lý kết nối dài
+### 3.3. Handling Long-Lived Connections
 
-Keep-alive, WebSocket, Server-Sent Events, streaming response và gRPC stream có vòng đời dài hơn một request ngắn. Server cần xác định:
+Keep-alive, WebSocket, Server-Sent Events, streaming responses, and gRPC streams live longer than a short request. The server must decide:
 
-- Có cho stream hiện tại hoàn tất không?
-- Có gửi thông báo close hoặc reconnect cho client không?
-- Có deadline tối đa cho kết nối đang mở không?
-- Có cơ chế client reconnect sang instance khác không?
-- Có cần gửi mã trạng thái hoặc trailer báo server đang shutdown không?
+- Whether active streams are allowed to complete.
+- Whether to send close or reconnect notices to clients.
+- Whether a maximum deadline applies to open connections.
+- Whether clients can reconnect to another instance.
+- Whether status codes or trailers must indicate the server is shutting down.
 
-Nếu không quản lý kết nối dài, một vài client có thể giữ server sống đến khi runtime hết grace period và gửi SIGKILL.
+Without managing long-lived connections, a few clients can keep the server open until the runtime exhausts the grace period and sends SIGKILL.
 
-## 4. Ví dụ Node.js: đóng HTTP server và chờ request hoàn tất
+## 4. Node.js Example: Closing HTTP Server and Waiting for Requests
 
-Node.js cho phép gọi `server.close()` để ngừng nhận kết nối mới và đợi các kết nối đang hoạt động đóng. Các phiên bản Node.js hiện đại còn đóng những kết nối keep-alive đang idle khi `server.close()` được gọi. Với phiên bản cũ hoặc loại kết nối đặc biệt, cần kiểm tra tài liệu của phiên bản đang dùng và có thể quản lý socket rõ ràng.
+Node.js provides `server.close()` to stop accepting new connections and wait for active connections to close. Modern Node.js versions also close idle keep-alive connections when `server.close()` is invoked. For older versions or specialized connection types, check the documentation for your version and manage sockets explicitly if needed.
 
-Ví dụ minh họa một server có readiness state và deadline:
+Example illustrating a server with readiness state and a deadline:
 
 ```javascript
 const http = require("node:http");
@@ -116,7 +116,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Xử lý request nghiệp vụ tại đây.
+  // Handle business request here.
   res.writeHead(200);
   res.end("ok");
 });
@@ -144,7 +144,7 @@ async function shutdown(signal) {
   const deadlineMs = 25000;
   const timer = setTimeout(() => {
     console.error("shutdown deadline exceeded");
-    // Chỉ cưỡng bức đóng kết nối sau khi đã hết thời gian drain.
+    // Force close connections only after the drain window expires.
     if (server.closeAllConnections) {
       server.closeAllConnections();
     }
@@ -153,7 +153,7 @@ async function shutdown(signal) {
   try {
     await closeHttpServer();
 
-    // Chỉ đóng dependency sau khi HTTP handler đã hoàn tất.
+    // Close dependencies only after HTTP handlers have completed.
     await databasePool.end();
     await messageClient.close();
 
@@ -171,24 +171,24 @@ process.once("SIGTERM", () => shutdown("SIGTERM"));
 process.once("SIGINT", () => shutdown("SIGINT"));
 ```
 
-Trong ví dụ, `databasePool` và `messageClient` đại diện cho client thực tế của ứng dụng; cần thay bằng API đóng kết nối của thư viện đang dùng. Khi server đóng xong, các handler đã hoàn tất nên mới đóng dependency. Timer chỉ minh họa giới hạn thời gian; ứng dụng production cần bảo đảm timer có thể kích hoạt hành động timeout thực sự và không bị xóa trước khi các tác vụ bị treo kết thúc.
+In the example, `databasePool` and `messageClient` represent real application clients; replace them with the close APIs of the libraries in use. Dependencies are closed only after the server finishes closing and handlers complete. The timer illustrates a time bound; production applications must ensure the timer can trigger real timeout actions and is not cleared before hung tasks terminate.
 
-Trong Node.js, `server.closeAllConnections()` có ở các phiên bản hỗ trợ tương ứng và đóng các kết nối HTTP đang mở; nó không thay thế việc quản lý socket đã upgrade như WebSocket. Nếu ứng dụng dùng WebSocket hoặc raw TCP, cần lưu danh sách socket và yêu cầu chúng đóng, sau đó mới destroy các socket còn sót khi deadline hết.
+In Node.js, `server.closeAllConnections()` is available in supporting versions and closes open HTTP connections; it does not replace managing upgraded sockets such as WebSockets. If the application uses WebSockets or raw TCP, track open sockets, ask them to close, and destroy remaining ones once the deadline expires.
 
-Với service production, nên tách riêng:
-- `markNotReady()` để cập nhật readiness.
-- `stopAccepting()` để đóng listener.
-- `waitForInflightRequests()` để drain handler.
-- `closeDependencies()` để đóng database, broker và client pool.
-- `flushTelemetry()` để đẩy log/metric còn lại.
+For production services, separate:
+- `markNotReady()` to update readiness.
+- `stopAccepting()` to close the listener.
+- `waitForInflightRequests()` to drain handlers.
+- `closeDependencies()` to close databases, brokers, and client pools.
+- `flushTelemetry()` to ship remaining logs/metrics.
 
-Cách tách này giúp kiểm thử từng bước và tránh một handler tín hiệu chứa quá nhiều logic không thể quan sát.
+This separation makes each step testable and prevents a single signal handler from containing opaque, hard-to-observe logic.
 
-## 5. Ví dụ Go: dùng http.Server.Shutdown
+## 5. Go Example: Using http.Server.Shutdown
 
-Trong Go, `http.Server.Shutdown(ctx)` là API dành cho graceful shutdown. Nó đóng listener, đóng các kết nối idle và chờ kết nối đang hoạt động trở về idle cho đến khi hoàn tất hoặc context hết hạn.
+In Go, `http.Server.Shutdown(ctx)` is the API for graceful shutdown. It closes the listener, closes idle connections, and waits for active connections to become idle until completion or context expiration.
 
-Ví dụ:
+Example:
 
 ```go
 package main
@@ -207,7 +207,7 @@ import (
 func main() {
     mux := http.NewServeMux()
     mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-        // Xử lý request; không giữ tài nguyên lâu hơn cần thiết.
+        // Handle request; do not hold resources longer than necessary.
         _, _ = w.Write([]byte("ok"))
     })
 
@@ -257,28 +257,28 @@ func main() {
         }
     }
 
-    // Đóng database và các client sau khi handler đã drain.
-    // Ví dụ: database.Close(), transport.CloseIdleConnections().
+    // Close database and clients after handlers have drained.
+    // Example: database.Close(), transport.CloseIdleConnections().
     log.Println("shutdown complete")
 }
 ```
 
-Đây là khung minh họa; chương trình thực tế cần kết hợp lỗi từ goroutine server, dừng background worker và đóng dependency theo thứ tự. `Shutdown` không đợi các kết nối hijacked như WebSocket; ứng dụng phải quản lý chúng riêng. Nếu cần dừng worker, hãy yêu cầu worker ngừng nhận job mới và chờ job đang xử lý trước khi đóng client hoặc database mà worker sử dụng.
+This is an illustrative skeleton; real programs should coordinate server goroutine errors, stop background workers, and close dependencies in order. `Shutdown` does not wait for hijacked connections such as WebSockets; the application must manage those separately. To stop workers, instruct workers to stop picking up new jobs and wait for active jobs before closing clients or databases used by those workers.
 
-## 6. Ứng dụng Java và Spring Boot
+## 6. Java and Spring Boot Applications
 
-Với ứng dụng Java, JVM có thể chạy shutdown hook khi tiến trình nhận SIGTERM. Framework thường quản lý vòng đời bean và cho phép đóng các pool, executor hoặc client trong giai đoạn context shutdown.
+For Java applications, the JVM can run shutdown hooks when the process receives SIGTERM. Frameworks typically manage bean lifecycles and allow closing pools, executors, or clients during context shutdown.
 
-Spring Boot hỗ trợ graceful shutdown cho embedded web server. Có thể cấu hình:
+Spring Boot supports graceful shutdown for embedded web servers. It can be configured with:
 
 ```properties
 server.shutdown=graceful
 spring.lifecycle.timeout-per-shutdown-phase=25s
 ```
 
-Khi ApplicationContext bắt đầu đóng, web server ngừng nhận request mới và cho các request đang xử lý hoàn tất trong khoảng timeout của lifecycle phase. Giá trị cần được điều chỉnh theo thời gian dừng của workload và grace period bên ngoài.
+When the ApplicationContext starts closing, the web server stops accepting new requests and allows active requests to complete within the lifecycle phase timeout. Adjust the value to match workload stop time and the external grace period.
 
-Các bean quản lý tài nguyên nên đóng bằng lifecycle callback phù hợp như `@PreDestroy`, `DisposableBean` hoặc cơ chế lifecycle của Spring. Ví dụ, một bean có thể đóng client do chính nó sở hữu:
+Resource-managing beans should close via appropriate lifecycle callbacks such as `@PreDestroy`, `DisposableBean`, or Spring lifecycle mechanisms. For example, a bean can close a client it owns:
 
 ```java
 @Component
@@ -297,26 +297,26 @@ public class ExternalClientLifecycle {
 }
 ```
 
-Không nên đóng database pool hoặc client dùng chung trước khi web request và worker đã kết thúc. Hãy xác định thứ tự lifecycle và quan hệ phụ thuộc giữa bean. Nếu có executor hoặc scheduled task, cấu hình để ngừng nhận task mới và chờ task đang chạy trong một khoảng giới hạn.
+Do not close shared database pools or clients before web requests and workers have finished. Define lifecycle ordering and dependencies between beans. If using executors or scheduled tasks, configure them to stop accepting new tasks and await active tasks for a bounded period.
 
-Kiểm thử bằng cách gửi SIGTERM đến container và theo dõi log shutdown. Đảm bảo thời gian dừng thực tế nằm trong giới hạn `spring.lifecycle.timeout-per-shutdown-phase` và grace period của Docker hoặc orchestrator.
+Test by sending SIGTERM to the container and observing shutdown logs. Ensure actual stop time fits within `spring.lifecycle.timeout-per-shutdown-phase` and the Docker or orchestrator grace period.
 
-## 7. Dừng background worker và xử lý message an toàn
+## 7. Stopping Background Workers and Safely Handling Messages
 
-HTTP request không phải loại công việc duy nhất cần drain. Worker thường nhận job từ message broker, queue hoặc scheduler. Khi nhận SIGTERM, worker cần ngừng lấy job mới trước khi đóng kết nối broker.
+HTTP requests are not the only workload needing draining. Workers typically pull jobs from message brokers, queues, or schedulers. Upon receiving SIGTERM, the worker must stop fetching new jobs before closing the broker connection.
 
-Trình tự thường dùng:
+Common sequence:
 
-1. Đánh dấu worker đang shutdown để readiness hoặc trạng thái quản lý phản ánh đúng.
-2. Tạm dừng consumer hoặc ngừng poll/receive message mới.
-3. Chờ các job đang xử lý hoàn tất trong deadline.
-4. Với job chưa hoàn tất, áp dụng chính sách retry, nack/requeue hoặc visibility timeout của hệ thống queue.
-5. Commit/ack những job đã hoàn tất theo đúng semantics của broker.
-6. Đóng consumer, producer, broker connection và các dependency khác.
+1. Mark the worker as shutting down so readiness or management status reflects it accurately.
+2. Pause the consumer or stop polling/receiving new messages.
+3. Wait for in-flight jobs to finish within the deadline.
+4. For unfinished jobs, apply the queue system's retry, nack/requeue, or visibility timeout policy.
+5. Commit/ack finished jobs according to exact broker semantics.
+6. Close consumers, producers, broker connections, and other dependencies.
 
-Không ack message trước khi xử lý xong nếu hệ thống yêu cầu at-least-once delivery; nếu tiến trình chết sau ack nhưng trước khi ghi kết quả, message có thể mất khỏi queue trong khi công việc chưa hoàn tất. Ngược lại, nếu job hoàn tất nhưng chưa ack, message có thể được gửi lại. Thiết kế handler idempotent để xử lý việc giao lại an toàn.
+Never ack a message before processing finishes if the system requires at-least-once delivery; if the process dies after acking but before persisting results, the message can be lost from the queue while work remains incomplete. Conversely, if a job finishes without an ack, the message may be redelivered. Design idempotent handlers to handle redelivery safely.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 on SIGTERM:
@@ -334,65 +334,65 @@ on SIGTERM:
     exit
 ```
 
-Nếu worker xử lý job lâu hơn grace period, hãy cân nhắc chia job thành bước nhỏ, lưu checkpoint hoặc hỗ trợ resume. Tăng grace period có thể giúp một số job hoàn tất, nhưng không thay thế thiết kế phục hồi khi tiến trình bị dừng đột ngột.
+If workers process jobs longer than the grace period, consider splitting jobs into smaller steps, saving checkpoints, or supporting resume. Increasing the grace period may allow some jobs to finish, but does not replace recovery design for abrupt termination.
 
-## 8. Đóng kết nối theo đúng thứ tự
+## 8. Closing Connections in the Proper Order
 
-Các kết nối outbound thường gồm database pool, HTTP client, message broker, cache, object storage, telemetry exporter và file handle. Đóng chúng quá sớm có thể làm request đang chạy thất bại.
+Outbound connections commonly include database pools, HTTP clients, message brokers, caches, object storage, telemetry exporters, and file handles. Closing them too early can fail active requests.
 
-Thứ tự tham khảo cho HTTP service:
+Reference order for an HTTP service:
 
-| Giai đoạn | Hành động | Lý do |
+| Phase | Action | Reason |
 |---|---|---|
-| 1 | Đánh dấu not ready | Hạn chế traffic mới từ hệ thống điều phối |
-| 2 | Ngừng accept request mới | Bắt đầu drain ở listener |
-| 3 | Chờ request đang chạy | Handler còn có thể cần dependency |
-| 4 | Dừng worker và scheduler | Không tạo thêm công việc trong lúc shutdown |
-| 5 | Đóng database/broker/client pool | Giải phóng kết nối sau khi công việc đã dừng |
-| 6 | Flush log và telemetry | Ghi nhận kết quả shutdown |
-| 7 | Thoát | Hoàn tất vòng đời tiến trình |
+| 1 | Mark not ready | Limit new traffic from the orchestrator |
+| 2 | Stop accepting new requests | Begin draining at the listener |
+| 3 | Wait for in-flight requests | Handlers may still need dependencies |
+| 4 | Stop workers and schedulers | Prevent generating more work during shutdown |
+| 5 | Close database/broker/client pools | Release connections once work has stopped |
+| 6 | Flush logs and telemetry | Record shutdown outcome |
+| 7 | Exit | Complete process lifecycle |
 
-Trong hệ thống có cả HTTP server và worker, thứ tự dừng cần dựa vào quan hệ giữa chúng. Có thể cần dừng scheduler và producer trước để không tạo thêm việc; sau đó drain consumer, drain HTTP request rồi mới đóng dependency dùng chung.
+In systems running both an HTTP server and workers, the stop order must follow their relationships. You may need to stop schedulers and producers first so no new work is created; then drain consumers, drain HTTP requests, and finally close shared dependencies.
 
-Không đóng một client dùng chung từ nhiều thành phần cho đến khi tất cả thành phần đã hoàn tất. Có thể dùng một shutdown coordinator để điều phối theo giai đoạn, thay vì để mỗi thành phần tự xử lý SIGTERM và đóng tài nguyên độc lập.
+Do not let multiple components independently close a shared client until every component has finished using it. Use a shutdown coordinator to orchestrate phases sequentially instead of letting each component handle SIGTERM and close resources independently.
 
-## 9. Deadline và timeout nhiều tầng
+## 9. Multi-Tier Deadlines and Timeouts
 
-Grace period của container là giới hạn bên ngoài. Ứng dụng nên có deadline nội bộ ngắn hơn giới hạn đó để còn thời gian đóng dependency, flush log và thoát.
+The container grace period is an outer limit. The application should enforce an internal deadline shorter than that limit to leave time for closing dependencies, flushing logs, and exiting.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Container termination grace period: 40 giây
-├── Đánh dấu not ready và ngừng nhận việc mới: 2 giây
-├── Drain request/job đang chạy: tối đa 25 giây
-├── Đóng dependency: tối đa 8 giây
-└── Flush log và thoát: tối đa 3 giây
+Container termination grace period: 40 seconds
+├── Mark not ready and stop accepting new work: 2 seconds
+├── Drain in-flight requests/jobs: max 25 seconds
+├── Close dependencies: max 8 seconds
+└── Flush logs and exit: max 3 seconds
 ```
 
-Các con số phải dựa trên số liệu của workload. Nếu runtime gửi SIGKILL sau 30 giây nhưng ứng dụng cần 35 giây để drain, cấu hình sẽ không đạt mục tiêu.
+Numbers must be based on workload measurements. If the runtime sends SIGKILL after 30 seconds while the application needs 35 seconds to drain, the configuration fails its objective.
 
-Nên xác định riêng:
-- Deadline tổng thể của shutdown.
-- Timeout drain request.
-- Timeout cho từng dependency khi đóng.
-- Thời gian dự phòng để flush log và hoàn tất tiến trình.
+Define separately:
+- Overall shutdown deadline.
+- Request drain timeout.
+- Per-dependency close timeout.
+- Buffer time to flush logs and finish exiting.
 
-Mỗi giai đoạn phải tuân thủ deadline tổng thể. Không nên để từng dependency có timeout dài độc lập khiến tổng thời gian vượt grace period.
+Every phase must adhere to the overall deadline. Avoid giving individual dependencies long independent timeouts whose sum exceeds the grace period.
 
-Khi deadline hết, cần có chính sách rõ: hủy request còn lại, đóng socket, trả lại job chưa hoàn tất, ghi log timeout và thoát. Không chờ vô hạn vì orchestrator cuối cùng vẫn sẽ cưỡng bức kết thúc.
+When the deadline expires, apply an explicit policy: cancel remaining requests, close sockets, requeue unfinished jobs, log the timeout, and exit. Never wait indefinitely because the orchestrator will eventually force-kill anyway.
 
-## 10. Phối hợp với Docker
+## 10. Coordinating with Docker
 
-Docker gửi stop signal đã cấu hình cho image/container. Thông thường đó là SIGTERM. Nếu tiến trình chưa kết thúc sau timeout của lệnh `docker stop`, Docker gửi SIGKILL.
+Docker sends the stop signal configured on the image/container. Usually this is SIGTERM. If the process has not exited after the `docker stop` timeout, Docker sends SIGKILL.
 
-Ví dụ:
+Example:
 
 ```bash
 docker stop --time 40 api-service
 ```
 
-Có thể cấu hình thời gian chờ mặc định khi tạo container:
+A default timeout can be configured when creating the container:
 
 ```bash
 docker run -d \
@@ -401,7 +401,7 @@ docker run -d \
   api-image:1.0
 ```
 
-Với Docker Compose:
+With Docker Compose:
 
 ```yaml
 services:
@@ -410,29 +410,29 @@ services:
     stop_grace_period: 40s
 ```
 
-Giá trị `stop_grace_period` cần lớn hơn thời gian shutdown nội bộ có dự phòng. Nếu Dockerfile khai báo STOPSIGNAL khác SIGTERM, Docker sẽ dùng stop signal đã cấu hình, trừ khi lệnh vận hành ghi đè.
+`stop_grace_period` should be larger than the internal shutdown deadline plus headroom. If the Dockerfile declares a STOPSIGNAL other than SIGTERM, Docker uses that configured stop signal unless overridden by operational commands.
 
-Đảm bảo tiến trình ứng dụng thực sự nhận tín hiệu. Ưu tiên exec form cho ENTRYPOINT/CMD:
+Ensure the application process actually receives the signal. Prefer exec form for ENTRYPOINT/CMD:
 
 ```dockerfile
 ENTRYPOINT ["node", "server.js"]
 ```
 
-Nếu shell script là entrypoint, script nên dùng `exec` để thay thế shell bằng ứng dụng sau khi chuẩn bị xong. Nếu không, shell trung gian có thể giữ PID 1 và không chuyển tiếp tín hiệu như ứng dụng mong đợi. Với nhiều tiến trình con, cân nhắc init nhỏ và kiểm tra cách init chuyển tiếp signal, thu gom zombie process.
+If a shell script is the entrypoint, the script should use `exec` to replace the shell with the application after setup finishes. Otherwise, an intermediate shell may hold PID 1 and fail to forward signals as expected by the application. With multiple child processes, consider a small init and test how it forwards signals and reaps zombie processes.
 
-## 11. Phối hợp với Kubernetes
+## 11. Coordinating with Kubernetes
 
-Khi Pod bị kết thúc, Kubernetes bắt đầu grace period, chạy `preStop` hook nếu có, sau đó gửi tín hiệu TERM đến tiến trình trong container theo cơ chế runtime. Khi hết grace period, tiến trình còn lại có thể bị kết thúc cưỡng bức.
+When a Pod is terminated, Kubernetes starts the grace period, executes any `preStop` hook, and then sends TERM to processes in the container via the runtime mechanism. When the grace period expires, remaining processes may be force-killed.
 
-Một số điểm cần lưu ý:
+Points to note:
 
-- `terminationGracePeriodSeconds` đặt thời gian chờ tổng thể của Pod.
-- Thời gian chạy `preStop` hook được tính vào grace period; hook không tạo thêm một khoảng thời gian miễn phí sau deadline.
-- Ứng dụng nên chuyển readiness sang not ready và ngừng nhận request mới khi shutdown bắt đầu.
-- Việc cập nhật EndpointSlice và load balancer có độ trễ; không giả định traffic dừng tức thì.
-- `preStop` có thể dùng cho thao tác drain cụ thể nếu cần, nhưng cần bảo đảm ứng dụng vẫn có đủ thời gian sau đó để xử lý SIGTERM và thoát.
+- `terminationGracePeriodSeconds` sets the Pod's overall wait duration.
+- `preStop` hook execution time counts toward the grace period; hooks do not add extra free time beyond the deadline.
+- Applications should switch readiness to not ready and stop accepting new requests when shutdown starts.
+- EndpointSlice and load balancer updates have latency; never assume traffic stops instantaneously.
+- `preStop` can be used for specific drain actions if needed, while ensuring the application still has sufficient time afterward to handle SIGTERM and exit.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 apiVersion: apps/v1
@@ -454,13 +454,13 @@ spec:
               port: 8080
 ```
 
-Ví dụ này chỉ minh họa thời gian chờ và readiness probe. Endpoint `/ready` cần phản ánh trạng thái shutdown của ứng dụng. Không nên dựa vào probe để thay thế việc ngừng listener hoặc drain request bên trong server.
+This example only illustrates the grace period and readiness probe. The `/ready` endpoint must reflect the application's shutdown state. Do not rely on probes as a substitute for stopping the listener or draining requests inside the server.
 
-Trong rolling update, nhiều Pod có thể bị thay thế theo chiến lược Deployment. Readiness, `maxUnavailable`, `maxSurge`, thời gian drain và năng lực của các Pod còn lại cần được phối hợp để không làm giảm dịch vụ quá mức.
+During rolling updates, multiple Pods may be replaced according to the Deployment strategy. Readiness, `maxUnavailable`, `maxSurge`, drain duration, and remaining Pod capacity must be coordinated to avoid degrading service excessively.
 
-## 12. PID 1, entrypoint và chuyển tiếp tín hiệu
+## 12. PID 1, Entrypoint, and Signal Forwarding
 
-Trong PID namespace của container, tiến trình chính thường là PID 1. Cách khởi chạy ứng dụng ảnh hưởng đến việc tín hiệu được nhận và chuyển tiếp.
+In a container's PID namespace, the main process is normally PID 1. How the application is launched affects signal reception and forwarding.
 
 Exec form:
 
@@ -474,28 +474,28 @@ Shell form:
 CMD java -jar /app/app.jar
 ```
 
-Shell form có thể tạo shell trung gian. Nếu shell không chuyển tiếp tín hiệu, ứng dụng con không nhận được yêu cầu dừng. Dùng exec form hoặc wrapper script có `exec "$@"` để ứng dụng trở thành tiến trình chính.
+Shell form can spawn an intermediate shell. If the shell does not forward signals, the child application will not receive stop requests. Use exec form or a wrapper script ending with `exec "$@"` so the application becomes the main process.
 
-Nếu ứng dụng chạy nhiều process, cần supervisor hoặc init phù hợp để quản lý tiến trình con. Không nên dựa vào việc gửi SIGTERM đến một shell rồi hy vọng mọi process con đều dừng đúng cách. Kiểm tra process tree trong container và thử nghiệm hành vi stop thực tế.
+If the application runs multiple processes, use an appropriate supervisor or init to manage child processes. Do not rely on sending SIGTERM to a shell and hoping all child processes stop properly. Inspect the process tree inside the container and test actual stop behavior.
 
-## 13. Quan sát và kiểm thử graceful shutdown
+## 13. Observing and Testing Graceful Shutdown
 
-Một bài kiểm thử cần xác nhận cả thứ tự và thời gian, không chỉ việc container chuyển sang exited.
+A test should verify both ordering and timing, not just that the container transitions to exited.
 
-Có thể thực hiện:
+You can perform:
 
-1. Khởi chạy ứng dụng với endpoint hoặc worker tạo công việc kéo dài có kiểm soát.
-2. Gửi một số request và giữ chúng đang xử lý.
-3. Gửi SIGTERM hoặc chạy `docker stop`.
-4. Quan sát readiness chuyển sang not ready.
-5. Xác nhận request mới không được nhận vào instance đang dừng.
-6. Xác nhận request đang chạy được hoàn tất hoặc bị hủy theo deadline.
-7. Xác nhận worker ngừng nhận job mới và xử lý message đang chạy đúng semantics.
-8. Xác nhận database, broker và HTTP client được đóng sau khi handler/worker hoàn tất.
-9. Kiểm tra log, exit code và tổng thời gian shutdown.
-10. Thử một tình huống vượt deadline để xác nhận timeout path hoạt động.
+1. Start the application with an endpoint or worker creating controlled long-running work.
+2. Send several requests and keep them in flight.
+3. Send SIGTERM or run `docker stop`.
+4. Observe readiness transition to not ready.
+5. Verify new requests are not accepted on the stopping instance.
+6. Verify in-flight requests finish or are canceled at the deadline.
+7. Verify workers stop taking new jobs and handle active messages with proper semantics.
+8. Verify databases, brokers, and HTTP clients close after handlers/workers complete.
+9. Check logs, exit code, and total shutdown duration.
+10. Test a deadline-exceeded scenario to verify the timeout path works.
 
-Các lệnh quan sát Docker:
+Docker observation commands:
 
 ```bash
 docker stop --time 40 api-service
@@ -503,60 +503,59 @@ docker logs --timestamps api-service
 docker inspect --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} FinishedAt={{.State.FinishedAt}}' api-service
 ```
 
-Có thể thêm log theo từng mốc, ví dụ `shutdown_started`, `readiness_disabled`, `listener_closed`, `inflight_drained`, `database_closed`, `shutdown_completed` và `shutdown_timeout`. Không ghi token, payload nhạy cảm hoặc dữ liệu cá nhân vào log chỉ để phục vụ shutdown.
+You can log milestones such as `shutdown_started`, `readiness_disabled`, `listener_closed`, `inflight_drained`, `database_closed`, `shutdown_completed`, and `shutdown_timeout`. Never print tokens, sensitive payloads, or personal data in logs solely for shutdown debugging.
 
-Kiểm thử ít nhất các tình huống:
-- Không có request đang chạy.
-- Có request ngắn và request dài.
-- Client giữ keep-alive hoặc kết nối WebSocket.
-- Dependency không phản hồi khi đóng.
-- Worker đang xử lý message.
-- SIGTERM được gửi lặp lại.
-- Deadline drain bị vượt quá.
-- Ứng dụng đang gặp lỗi khi shutdown.
+Test at least these scenarios:
+- No in-flight requests.
+- Short requests and long requests.
+- Clients holding keep-alive or WebSocket connections.
+- Unresponsive dependency during close.
+- Workers actively processing messages.
+- Repeated SIGTERM signals.
+- Drain deadline exceeded.
+- Application encountering errors during shutdown.
 
-Handler nên idempotent: nếu nhận nhiều tín hiệu hoặc nhiều lời gọi shutdown, không khởi động nhiều quy trình cleanup cạnh tranh.
+Handlers should be idempotent: if multiple signals or shutdown calls arrive, do not start multiple competing cleanup routines.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-**Container bị SIGKILL sau mỗi lần deploy.** Kiểm tra ứng dụng có handler SIGTERM không, tiến trình có nhận được signal không và thời gian drain có vượt grace period không.
+**Container receives SIGKILL on every deploy.** Check whether the application has a SIGTERM handler, whether the process actually receives the signal, and whether drain time exceeds the grace period.
 
-**Request đang chạy bị lỗi khi shutdown.** Có thể listener hoặc dependency bị đóng trước khi handler hoàn tất. Sắp xếp lại trình tự để ngừng nhận việc mới, drain handler rồi mới đóng dependency.
+**In-flight requests fail during shutdown.** The listener or dependencies may have been closed before handlers finished. Reorder steps to stop new work, drain handlers, and only then close dependencies.
 
-**Readiness đã false nhưng vẫn có request đến.** Endpoint controller hoặc load balancer cần thời gian cập nhật; kết nối đã thiết lập cũng có thể gửi thêm request. Server cần xử lý trạng thái draining và giới hạn request mới.
+**Readiness is false yet requests still arrive.** Endpoint controllers or load balancers take time to update; established connections can also send additional requests. The server must handle draining state and reject or manage new requests safely.
 
-**Worker nhận job mới trong khi đang dừng.** Dừng consumer/poll trước, sau đó chờ in-flight job hoàn tất. Không đóng broker connection khi worker còn cần ack hoặc nack.
+**Workers pick up new jobs while stopping.** Stop consumers/polling first, then wait for in-flight jobs to finish. Do not close the broker connection while workers still need to ack or nack.
 
-**Database connection bị đóng quá sớm.** Đóng pool sau khi HTTP handler và background worker đã dừng. Quản lý thứ tự lifecycle của các thành phần dùng chung.
+**Database connections close too early.** Close pools after HTTP handlers and background workers have stopped. Manage lifecycle ordering across shared components.
 
-**Shutdown không kết thúc.** Tìm goroutine/thread, socket, timer, worker hoặc client connection còn mở. Mọi bước cần timeout và có log cho biết đang chờ tài nguyên nào.
+**Shutdown hangs indefinitely.** Locate open goroutines/threads, sockets, timers, workers, or client connections. Every step needs a timeout and logs indicating which resource is being awaited.
 
-**Log cuối cùng bị thiếu.** Flush logger/telemetry trước khi tiến trình thoát; tránh gọi `process.exit()` quá sớm trong Node.js khi còn dữ liệu bất đồng bộ cần ghi.
+**Final logs are missing.** Flush loggers/telemetry before exiting; avoid calling `process.exit()` prematurely in Node.js while async writes remain pending.
 
-**Shell nhận tín hiệu nhưng ứng dụng không dừng.** Dùng exec form hoặc `exec` trong wrapper script; xác nhận process tree và PID 1.
+**Shell receives signal but application does not stop.** Use exec form or `exec` in wrapper scripts; verify the process tree and PID 1.
 
-**Grace period của orchestrator ngắn hơn deadline ứng dụng.** Điều chỉnh deadline nội bộ và cấu hình Docker/Kubernetes để ứng dụng có đủ thời gian, đồng thời chừa khoảng dự phòng.
+**Orchestrator grace period is shorter than application deadline.** Adjust internal deadlines and Docker/Kubernetes settings so the application has enough time plus headroom.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-Trước khi phát hành containerized application, xác nhận:
+Before releasing a containerized application, verify:
 
-- Ứng dụng đăng ký handler cho SIGTERM hoặc stop signal đã cấu hình.
-- Handler chỉ khởi động shutdown một lần và có thể quan sát qua log/metric.
-- Readiness chuyển sang not ready khi bắt đầu dừng.
-- Listener ngừng nhận request mới.
-- Request đang chạy được drain trong giới hạn thời gian.
-- WebSocket, streaming, HTTP/2 và kết nối dài có chính sách đóng rõ ràng.
-- Worker ngừng nhận job mới, xử lý ack/retry an toàn.
-- Dependency chỉ đóng sau khi các thành phần đang dùng chúng đã dừng.
-- Mỗi bước cleanup có timeout và shutdown có deadline tổng.
-- ENTRYPOINT/CMD chuyển tiếp tín hiệu đến đúng tiến trình.
-- Grace period của Docker/Kubernetes lớn hơn deadline nội bộ và có dự phòng.
-- Đã kiểm thử cả đường đi thành công lẫn timeout path.
+- The application registers a handler for SIGTERM or the configured stop signal.
+- The handler initiates shutdown only once and is observable via logs/metrics.
+- Readiness switches to not ready when stopping begins.
+- The listener stops accepting new requests.
+- In-flight requests drain within a bounded time limit.
+- WebSockets, streaming, HTTP/2, and long-lived connections have an explicit closing policy.
+- Workers stop accepting new jobs and handle ack/retry safely.
+- Dependencies close only after components using them have stopped.
+- Every cleanup step has a timeout and shutdown has an overall deadline.
+- ENTRYPOINT/CMD delivers signals to the right process.
+- Docker/Kubernetes grace periods exceed the internal deadline with headroom.
+- Both the success path and timeout path have been tested.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Xử lý SIGTERM đúng cách giúp ứng dụng trong container dừng có kiểm soát khi deploy, scale down hoặc shutdown node. Quy trình nên chuyển readiness sang not ready, ngừng nhận công việc mới, drain request và job đang chạy, đóng dependency theo thứ tự, flush dữ liệu quan sát rồi kết thúc trước grace period.
+Handling SIGTERM properly allows containerized applications to stop in a controlled manner during deployments, scale-downs, or node shutdowns. The sequence should switch readiness to not ready, stop accepting new work, drain in-flight requests and jobs, close dependencies in order, flush observability data, and exit before the grace period expires.
 
-Một handler tín hiệu đơn lẻ không đủ nếu listener, worker, connection pool và orchestrator không phối hợp. Hãy thiết kế shutdown theo giai đoạn, đặt deadline cho từng bước, bảo đảm tiến trình chính nhận được signal và kiểm thử với request/job đang hoạt động. Cách làm này giảm lỗi request giữa chừng, hạn chế xử lý message trùng hoặc mất và giúp vòng đời container ổn định hơn.
-
+A lone signal handler is insufficient if listeners, workers, connection pools, and orchestrators do not coordinate. Design phased shutdowns, set deadlines for each step, ensure the main process receives signals, and test with active requests/jobs. This approach reduces mid-flight request failures, prevents duplicate or lost message processing, and stabilizes the container lifecycle.

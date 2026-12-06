@@ -1,29 +1,29 @@
-# Dựng cấu trúc dữ liệu mới từ đầu vào phẳng
+# Building New Data Structures from Flat Inputs
 
-> **Chương:** Biến đổi dữ liệu  
+> **Chapter:** Data Transformation  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Dựng dữ liệu dạng cha–con từ bản ghi phẳng; chọn khóa, quy tắc xử lý bản lặp và xung đột; kết hợp chuẩn hóa, lọc, join, grouping, map và tổng hợp bằng Java Collections/Stream API; kiểm chứng tính đúng trong batch, streaming và xử lý phân tán.
+> **Goal:** Build parent–child structures from flat records; choose keys, duplicate handling, and conflict rules; combine normalization, filtering, joining, grouping, mapping, and aggregation with Java Collections/Stream API; verify correctness across batch, streaming, and distributed processing.
 
-Một bảng đơn hàng xuất dữ liệu theo từng **dòng hàng**, nên mã đơn và khách hàng bị lặp ở nhiều dòng. Trong khi đó, API thường cần **mỗi đơn hàng là một đối tượng** chứa danh sách sản phẩm và tổng tiền. Chuyển giữa hai mô hình này gọi là **biến đổi dữ liệu phẳng thành dữ liệu có cấu trúc** (*flat-to-nested transformation*).
+An orders table often exports data by **line item**, repeating the order ID and customer ID across multiple rows. Meanwhile, an API typically needs **one object per order** containing its list of products and order total. Converting between these two models is called **flat-to-nested transformation**.
 
-Việc tạo danh sách con có vẻ đơn giản, nhưng nếu nhóm theo sai khóa hoặc cộng trước khi loại bản ghi lặp, kết quả có thể sai ngay cả khi chương trình không có lỗi cú pháp. Một pipeline DATA_PROCESSING tốt phải giữ đúng **quan hệ**, **số lượng thực thể**, **giá trị tổng hợp** và **chính sách cập nhật**.
+Building child lists looks simple, yet grouping by the wrong key or summing before deduplication produces wrong numbers even when code compiles cleanly. A sound DATA_PROCESSING pipeline must preserve **relationships**, **entity counts**, **aggregated totals**, and **update semantics**.
 
-## 1. Cùng một tập dữ liệu, hai cách biểu diễn
+## 1. One Dataset, Two Representations
 
-### 1.1. Đầu vào phẳng
+### 1.1. Flat Input
 
-Ví dụ dữ liệu bán hàng:
+Sample sales rows:
 
-| Dòng | orderId | customerId | lineId | productId | quantity | unitPrice | currency |
+| Row | orderId | customerId | lineId | productId | quantity | unitPrice | currency |
 | ---: | --- | --- | --- | --- | ---: | ---: | --- |
 | 1 | O-01 | C-01 | L-10 | SP-A | 2 | 15.50 | USD |
 | 2 | O-01 | C-01 | L-20 | SP-B | 1 | 8.00 | USD |
 | 3 | O-02 | C-02 | L-10 | SP-A | 3 | 10.00 | USD |
 | 4 | O-01 | C-01 | L-10 | SP-A | 2 | 15.50 | USD |
 
-Dòng 4 là bản gửi lại y hệt dòng 1. Mỗi đơn có thể chứa nhiều dòng hàng. Khóa của một dòng hàng là **(orderId, lineId)**, vì mã L-10 có thể xuất hiện trong hai đơn khác nhau. Dùng riêng lineId để loại trùng sẽ làm mất một dòng hợp lệ; dùng riêng orderId để loại trùng sẽ làm mất các sản phẩm khác trong cùng một đơn.
+Row 4 is an exact redelivery of Row 1. Each order can hold multiple line items. The line-item key is **(orderId, lineId)**, since `L-10` can appear in two different orders. Deduplicating by `lineId` alone drops a valid row; deduplicating by `orderId` alone drops other products within the same order.
 
-### 1.2. Đầu ra dạng lồng nhau
+### 1.2. Nested Output
 
 ~~~json
 [
@@ -67,109 +67,109 @@ Dòng 4 là bản gửi lại y hệt dòng 1. Mỗi đơn có thể chứa nhi�
 ]
 ~~~
 
-Bộ dữ liệu có **4 dòng đầu vào**, **3 dòng hàng duy nhất**, **2 đơn hàng** và tổng giá trị **69.00 USD**. Trong JSON trên, số tiền được ghi bằng chuỗi thập phân để minh họa một hợp đồng API bảo toàn biểu diễn decimal; hệ thống thực tế cần định nghĩa cách serialize và parse tiền một cách nhất quán.
+This dataset has **4 input rows**, **3 unique line items**, **2 orders**, and a total value of **69.00 USD**. In the JSON above, monetary amounts are formatted as decimal strings to illustrate an API contract preserving decimal representation; production systems must standardize how money is serialized and parsed.
 
 ~~~mermaid
 flowchart LR
-    A["4 dòng phẳng"] --> B["Parse + normalize"]
-    B --> C["Dedup theo orderId + lineId"]
-    C --> D["3 dòng hàng duy nhất"]
-    D --> E["Group theo orderId"]
+    A["4 flat rows"] --> B["Parse + normalize"]
+    B --> C["Dedup by orderId + lineId"]
+    C --> D["3 unique line items"]
+    D --> E["Group by orderId"]
     E --> F["O-01: 2 items, total 39"]
     E --> G["O-02: 1 item, total 30"]
 ~~~
 
-**Kết luận đầu tiên:** Đếm dòng khác đếm đơn. Đếm sự kiện khác đếm thực thể. Một dòng hàng lặp có thể mang cùng giá trị nhưng không được làm tăng số đơn hoặc doanh thu.
+**First conclusion:** Counting rows differs from counting orders. Counting events differs from counting entities. A duplicate line row may carry identical values yet must never inflate order counts or revenue.
 
-## 2. Khi nào cần dựng cấu trúc mới?
+## 2. When Should You Build a New Structure?
 
-| Trường hợp | Dữ liệu nguồn | Cấu trúc đích |
+| Use Case | Source Data | Target Structure |
 | --- | --- | --- |
-| API chi tiết đơn | Nhiều dòng hàng cùng orderId | Order chứa List items |
-| Danh mục sản phẩm | categoryId, productId, variantId | Category → Product → Variant |
-| Cây thư mục | nodeId, parentId | Node chứa các children |
-| Phân quyền | userId, roleId | User chứa Set roles |
-| Dữ liệu tìm kiếm | Một dòng cho mỗi thuộc tính sản phẩm | Product document có thuộc tính lồng nhau |
-| Báo cáo | Event phẳng theo ngày/sản phẩm | Bảng tổng hợp theo nhóm |
-| Thiết bị IoT | sensorId, timestamp, value | Nhóm sự kiện theo sensor và cửa sổ thời gian |
+| Order detail API | Multiple line rows sharing `orderId` | Order containing `List` of items |
+| Product catalog | `categoryId`, `productId`, `variantId` | Category → Product → Variant |
+| Folder tree | `nodeId`, `parentId` | Node containing children |
+| Authorization | `userId`, `roleId` | User containing `Set` of roles |
+| Search document | One row per product attribute | Product document with nested attributes |
+| Reporting | Flat events by date/product | Grouped summary table |
+| IoT telemetry | `sensorId`, `timestamp`, `value` | Events grouped by sensor and time window |
 
-Không phải lúc nào cũng nên xây List cha–con. Nếu bài toán chỉ cần tổng tiền theo productId, việc groupingBy và reducing trực tiếp trên dòng hàng sạch thường đơn giản và tốn ít bộ nhớ hơn dựng toàn bộ OrderView. Hãy chọn **cấu trúc theo câu hỏi đầu ra phải trả lời**.
+Building parent–child lists is not always necessary. If a task only needs total amount by `productId`, calling `groupingBy` and `reducing` directly over clean line rows is simpler and uses less memory than constructing full `OrderView` objects. Choose **the structure based on the question the output must answer**.
 
-Với dữ liệu có quan hệ một–nhiều, cần biết cha và con là gì. Với dữ liệu nhiều cấp, có thể cần nhiều lượt group. Với dữ liệu dạng cây, phải phát hiện nút mồ côi và chu kỳ. Cùng một chữ “group” không thay thế được việc định nghĩa quan hệ nghiệp vụ.
+For one-to-many data, define parent and child clearly. For multi-level hierarchies, multiple grouping passes may be needed. For trees, detect orphan nodes and cycles. Simply saying "group" never substitutes for defining business relationships.
 
-## 3. Thiết kế khóa và ranh giới thực thể
+## 3. Designing Keys and Entity Boundaries
 
-| Cấp | Khóa | Các trường bắt buộc |
+| Level | Key | Required Fields |
 | --- | --- | --- |
-| Order | orderId | customerId, currency |
-| OrderLine | (orderId, lineId) | productId, quantity, unitPrice |
-| Product tham chiếu | productId | name, category nếu cần join |
-| Customer tham chiếu | customerId | name, region nếu cần join |
+| Order | `orderId` | `customerId`, `currency` |
+| OrderLine | `(orderId, lineId)` | `productId`, `quantity`, `unitPrice` |
+| Reference Product | `productId` | `name`, `category` if joined |
+| Reference Customer | `customerId` | `name`, `region` if joined |
 
-Trong ứng dụng đa tenant, nếu orderId chỉ duy nhất trong từng tenant, khóa cha phải mở rộng thành **(tenantId, orderId)**; khóa con có thể là **(tenantId, orderId, lineId)**.
+In multi-tenant applications, if `orderId` is unique only per tenant, the parent key expands to **(tenantId, orderId)** and the child key to **(tenantId, orderId, lineId)**.
 
-Tập quy tắc dùng trong bài:
+Rule set used in this lesson:
 
-1. Một orderId tương ứng một customerId và một currency; mâu thuẫn phải được phát hiện.
-2. Một cặp (orderId, lineId) xác định một dòng hàng trong snapshot này.
-3. Cùng khóa và cùng payload chuẩn hóa là bản phát lại; chỉ giữ một bản.
-4. Cùng khóa và payload khác là xung đột. Nếu nguồn biểu diễn cập nhật hợp lệ, phải có thêm version/eventId để áp quy tắc sửa đổi.
-5. quantity là số nguyên dương; unitPrice là decimal không âm, tối đa hai chữ số phần lẻ khác 0 theo hợp đồng ví dụ.
-6. lineTotal = quantity × unitPrice; orderTotal là tổng các dòng hàng hợp lệ duy nhất.
-7. Kết quả sắp order theo orderId và item theo lineId để dễ so sánh. Nếu thứ tự dòng hàng có nghĩa nghiệp vụ, phải có trường position/sequence riêng.
+1. One `orderId` corresponds to one `customerId` and one `currency`; conflicts must be detected.
+2. A pair `(orderId, lineId)` identifies one line item in this snapshot.
+3. Same key with identical normalized payload is a replay; keep only one copy.
+4. Same key with different payload is a conflict. If the source represents legitimate updates, include `version`/`eventId` to govern amendments.
+5. `quantity` is a positive integer; `unitPrice` is a non-negative decimal with at most two fractional digits per example contract.
+6. `lineTotal = quantity × unitPrice`; `orderTotal` is the sum of unique valid line items.
+7. Sort orders by `orderId` and items by `lineId` for deterministic comparison. If line order carries business meaning, include an explicit `position`/`sequence` field.
 
-**Không suy ra tính duy nhất từ tên trường.** Khóa phải lấy từ hợp đồng nguồn và phạm vi dữ liệu thực tế. Mã lineId không có ranh giới duy nhất toàn hệ thống thì không thể dùng riêng để dedup.
+**Never infer uniqueness from a field name.** Keys must come from the source contract and actual data scope. A `lineId` that is not globally unique cannot be used alone for deduplication.
 
-## 4. Quy trình biến đổi đúng
+## 4. The Right Transformation Workflow
 
 ~~~mermaid
 flowchart TB
-    A["Raw rows"] --> B["Parse + chuẩn hóa"]
-    B --> C{"Schema và kiểu hợp lệ?"}
-    C -- "Không" --> X["Quarantine + reason"]
-    C -- "Có" --> D["Dedup theo khóa con"]
-    D --> E{"Trùng khóa khác payload?"}
-    E -- "Có" --> Y["Conflict + kiểm tra nguồn"]
-    E -- "Không" --> F["Group theo khóa cha"]
-    F --> G["Validate metadata cha"]
-    G --> H["Map rows sang child objects"]
-    H --> I["Tính derived fields"]
-    I --> J["Tạo parent objects"]
-    J --> K["Đối soát + publish"]
+    A["Raw rows"] --> B["Parse + normalize"]
+    B --> C{"Schema and types valid?"}
+    C -- "No" --> X["Quarantine + reason"]
+    C -- "Yes" --> D["Dedup by child key"]
+    D --> E{"Same key, differing payload?"}
+    E -- "Yes" --> Y["Conflict + inspect source"]
+    E -- "No" --> F["Group by parent key"]
+    F --> G["Validate parent metadata"]
+    G --> H["Map rows to child objects"]
+    H --> I["Compute derived fields"]
+    I --> J["Construct parent objects"]
+    J --> K["Reconcile + publish"]
 ~~~
 
-### 4.1. Chuẩn hóa trước khi tạo khóa
+### 4.1. Normalize Before Building Keys
 
-Trường orderId có thể chứa khoảng trắng; unitPrice có thể ở dạng chuỗi. Chuẩn hóa theo quy tắc đã công bố trước khi dùng làm khóa Map. Ví dụ có thể trim orderId; **không tự chuyển hoa/thường** nếu hệ thống phân biệt chữ hoa.
+`orderId` may carry whitespace; `unitPrice` may arrive as text. Normalize using published rules before using them as `Map` keys. For example, trimming `orderId` may be permitted, but **do not fold case automatically** if the system is case-sensitive.
 
-Nếu đơn giá có tiền tệ khác nhau hoặc số lượng có đơn vị khác nhau, phải chuẩn hóa đơn vị và các quy tắc tiền tệ trước khi tổng hợp. Tránh dùng double nếu yêu cầu giữ số tiền decimal chính xác.
+If unit prices use different currencies or quantities use different units, normalize units and currency rules before aggregating. Avoid `double` when exact decimal money values are required.
 
-### 4.2. Khử trùng lặp ở đúng cấp
+### 4.2. Deduplicate at the Proper Level
 
-Phân biệt ba trường hợp:
+Distinguish three cases:
 
-- **Cùng orderId, khác lineId:** Hai item hợp lệ của một đơn; cần giữ cả hai.
-- **Cùng (orderId, lineId), payload giống:** Replay theo hợp đồng của snapshot minh họa; chỉ giữ một.
-- **Cùng (orderId, lineId), payload khác:** Có thể là dữ liệu lỗi hoặc update hợp lệ. Cần xem version, event type và quy tắc nguồn, không chọn bừa dòng đầu/cuối.
+- **Same `orderId`, different `lineId`:** Two valid items of one order; keep both.
+- **Same `(orderId, lineId)`, identical payload:** Replay under this illustrative snapshot contract; keep one.
+- **Same `(orderId, lineId)`, differing payload:** Could be corrupted data or a legitimate update. Inspect `version`, event type, and source rules rather than blindly picking the first or last row.
 
-### 4.3. Nhóm, kiểm tra và dựng object
+### 4.3. Group, Validate, and Build Objects
 
-Sau khi dedup:
+After deduplication:
 
 ~~~text
 O-01 -> [L-10, L-20]
 O-02 -> [L-10]
 ~~~
 
-Với từng nhóm, lấy metadata chung của cha **sau khi kiểm tra nhất quán**, map mỗi dòng thành OrderItem và tính orderTotal. Việc sắp xếp rõ ràng giúp snapshot được tái tạo dễ đối chiếu, dù bản thân thứ tự trong một Map không phải là thứ tự thời gian sự kiện.
+For each group, extract shared parent metadata **after verifying consistency**, map each line to `OrderItem`, and calculate `orderTotal`. Explicit sorting makes snapshots reproducible and easy to compare, since map iteration order does not represent event chronology.
 
-### 4.4. Công bố đầu ra
+### 4.4. Publishing Outputs
 
-Bản dữ liệu cha–con chưa chắc sẵn sàng khi nhận được dòng đầu tiên. Trong batch, có thể chốt nhóm sau khi đọc đủ snapshot. Trong streaming, cần **tín hiệu hoàn tất, cutoff hoặc chính sách cập nhật** để biết một Order có thể còn nhận thêm item hay không.
+A parent–child record is rarely complete when its first row arrives. In batch, groups finalize once the entire snapshot is read. In streaming, you need **completion signals, cutoffs, or update policies** to know whether an Order may still receive more items.
 
-## 5. Java 17: xây Order chứa danh sách item
+## 5. Java 17: Building Orders Containing Item Lists
 
-Ví dụ hoàn chỉnh dưới đây dùng Java Collections và Stream API. Các record phân biệt dòng đầu vào, dòng đã chuẩn hóa, item và OrderView. LinkedHashMap xử lý replay theo khóa ghép; groupingBy nhóm theo orderId; map tạo item; reduce tính tổng.
+The complete example below uses Java Collections and the Stream API. Records separate raw input rows, normalized lines, items, and `OrderView`. `LinkedHashMap` handles replays by composite key; `groupingBy` groups by `orderId`; `map` builds items; `reduce` computes totals.
 
 ~~~java
 import java.math.BigDecimal;
@@ -233,7 +233,7 @@ public class FlatToNestedOrders {
             throw new IllegalArgumentException("Quantity must be positive");
         }
 
-        // Không chấp nhận làm tròn ngầm đơn giá.
+        // Disallow silent rounding of unit price.
         BigDecimal price = new BigDecimal(
             required(raw.unitPriceText(), "unitPrice")
         ).setScale(2, RoundingMode.UNNECESSARY);
@@ -249,12 +249,12 @@ public class FlatToNestedOrders {
     }
 
     static List<OrderView> buildOrders(List<RawLine> raw) {
-        // 1. Chuẩn hóa dữ liệu. Ví dụ này fail-fast khi sai.
+        // 1. Normalize data. This example fails fast on errors.
         List<CleanLine> clean = raw.stream()
             .map(FlatToNestedOrders::normalize)
             .toList();
 
-        // 2. Dedup với khóa con ghép (orderId, lineId).
+        // 2. Dedup by composite child key (orderId, lineId).
         Map<LineKey, CleanLine> unique = new LinkedHashMap<>();
         for (CleanLine line : clean) {
             LineKey key = new LineKey(line.orderId(), line.lineId());
@@ -266,7 +266,7 @@ public class FlatToNestedOrders {
             }
         }
 
-        // 3. Group các dòng theo khóa cha.
+        // 3. Group lines by parent key.
         Map<String, List<CleanLine>> grouped =
             unique.values().stream().collect(
                 Collectors.groupingBy(
@@ -276,7 +276,7 @@ public class FlatToNestedOrders {
                 )
             );
 
-        // 4. Dựng parent + children + derived total.
+        // 4. Build parent + children + derived total.
         return grouped.entrySet().stream()
             .map(entry -> {
                 List<CleanLine> lines = entry.getValue();
@@ -349,42 +349,42 @@ public class FlatToNestedOrders {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 O-01: 2 item(s), total=39.00 USD
 O-02: 1 item(s), total=30.00 USD
 ~~~
 
-### Giải thích từng bước
+### Step-by-Step Explanation
 
-- **RawLine → CleanLine:** Kiểm tra dữ liệu và chuyển quantity, unitPrice sang kiểu phù hợp. Java BigDecimal giữ phép tính decimal theo độ chính xác đã quy định, khác với double.
-- **LineKey:** Khóa ghép tránh trộn L-10 của hai đơn. Nếu cùng khóa có nội dung mâu thuẫn thì phát hiện thay vì bỏ lặng lẽ.
-- **groupingBy + TreeMap:** Gom các dòng duy nhất theo orderId; TreeMap cho thứ tự orderId ổn định.
-- **Kiểm tra header:** Các dòng thuộc cùng order không được mâu thuẫn customerId/currency.
-- **sorted + map:** Sắp thứ tự item theo lineId, rồi tạo OrderItem với lineTotal = quantity × unitPrice.
-- **reduce:** Cộng các lineTotal để tạo OrderView.total.
-- **List.copyOf:** Sao chép danh sách item thành List không thể sửa qua các thao tác add/remove.
+- **RawLine → CleanLine:** validates input and parses `quantity` and `unitPrice` into exact types. `BigDecimal` keeps decimal calculations exact, unlike `double`.
+- **LineKey:** composite key avoids mixing `L-10` across two orders. Conflicting payloads on the same key are detected rather than silently dropped.
+- **groupingBy + TreeMap:** groups unique lines by `orderId`; `TreeMap` gives deterministic `orderId` order.
+- **Header check:** lines within the same order must not disagree on `customerId` or `currency`.
+- **sorted + map:** sorts items by `lineId`, then constructs `OrderItem` with `lineTotal = quantity × unitPrice`.
+- **reduce:** sums `lineTotal` values to compute `OrderView.total`.
+- **List.copyOf:** copies item lists into unmodifiable `List` instances preventing `add`/`remove` mutations.
 
-**Giới hạn minh họa:** Hàm trên dừng khi gặp bản ghi sai hoặc conflict. Trong pipeline sản xuất, lỗi dữ liệu có thể được chuyển vào quarantine; nhưng phải có chính sách cho việc một Order có dòng con lỗi, vì xuất bản phần còn lại như thể đầy đủ có thể làm sai total. Trường hợp cập nhật dòng hàng hợp lệ phải có version/eventId và logic upsert/retract; không mặc định mọi giá trị khác nhau cùng LineKey là lỗi vĩnh viễn.
+**Illustrative limits:** This function halts on invalid records or conflicts. Production pipelines may route invalid rows to quarantine; however, a policy must govern orders with invalid child lines because publishing remaining items as if complete produces wrong totals. Legitimate line updates require `version`/`eventId` and upsert/retraction logic; never assume differing values on the same `LineKey` are always permanent errors.
 
-Đơn hàng không có dòng con sẽ **không xuất hiện** nếu chỉ dựng từ bảng OrderLine. Muốn giữ Order rỗng, cần đưa bảng/sự kiện cha vào mô hình và áp quy tắc tạo danh sách rỗng.
+Orders with zero child lines **will not appear** when built exclusively from an `OrderLine` table. Retaining empty orders requires incorporating the parent table/event and applying an empty-list rule.
 
-## 6. Biến thể của flat-to-nested transformation
+## 6. Variants of Flat-to-Nested Transformation
 
-| Kiểu dữ liệu | Cấu trúc mong muốn | Cách xử lý |
+| Data Shape | Desired Structure | Processing Approach |
 | --- | --- | --- |
-| Một–nhiều | Order → Items | Group theo khóa Order |
-| Nhiều cấp | Category → Products → Variants | Group lồng nhau theo từng cấp |
-| Nhiều–nhiều | User → Set roles | Dedup cặp userId, roleId |
-| Dữ liệu dạng cây | Node → Children | Index theo nodeId, gắn parent |
-| Pivot | Region → doanh thu các tháng | Group rồi map theo cột/tháng |
-| Tổng hợp | Product → tổng số lượng | Group và reduce, có thể không cần nested |
-| Enrichment | Item → thông tin Product | Join tham chiếu rồi map object |
+| One-to-many | Order → Items | Group by Order key |
+| Multi-level | Category → Products → Variants | Nested grouping by level |
+| Many-to-many | User → Set of roles | Dedup `(userId, roleId)` pairs |
+| Tree structure | Node → Children | Index by `nodeId`, attach to parent |
+| Pivot | Region → monthly revenues | Group then map to columns/months |
+| Aggregation | Product → total quantity | Group and reduce; nesting may not be needed |
+| Enrichment | Item → Product info | Reference join then map object |
 
-### 6.1. Dữ liệu nhiều cấp
+### 6.1. Multi-Level Data
 
-Cho đầu vào:
+Given input:
 
 ~~~text
 regionId storeId productId quantity
@@ -394,7 +394,7 @@ R1       S2      P3        1
 R2       S3      P1        4
 ~~~
 
-Có thể dựng cây quan hệ:
+You can construct the hierarchy:
 
 ~~~text
 R1
@@ -408,11 +408,11 @@ R2
     P1 (4)
 ~~~
 
-Nếu storeId chỉ duy nhất trong region, khóa cửa hàng phải là (regionId, storeId). Cần group theo vùng, sau đó group theo cửa hàng rồi map sản phẩm. Tổng của vùng có thể tính từ tổng của cửa hàng **nếu** mỗi dòng hàng đã được chuẩn hóa và không bị đếm trùng.
+If `storeId` is unique only within a region, the store key must be `(regionId, storeId)`. Group by region, then by store, and map products. Region totals can be summed from store totals **if** every underlying row is normalized and not double-counted.
 
-### 6.2. Dựng cây từ parentId
+### 6.2. Building a Tree from `parentId`
 
-Một nguồn khác:
+Another source:
 
 ~~~text
 nodeId parentId title
@@ -422,19 +422,19 @@ C      A        Child C
 D      B        Grandchild D
 ~~~
 
-Cách dựng:
+Construction steps:
 
-1. Tạo Map nodeId → Node, kiểm tra khóa nodeId duy nhất.
-2. Gắn node có parentId vào danh sách children của parent đã biết.
-3. Xác định root là node không có parentId.
-4. Phát hiện parentId không tồn tại (*orphan*), tự tham chiếu hoặc chu kỳ A→B→A.
-5. Kiểm tra yêu cầu đầu ra là **một cây** hay **rừng nhiều root**.
+1. Build a `Map<nodeId, Node>`, verifying unique `nodeId` keys.
+2. Attach each node with a `parentId` to its known parent's children list.
+3. Identify roots as nodes with no `parentId`.
+4. Detect missing `parentId` targets (*orphans*), self-references, or cycles like `A→B→A`.
+5. Verify whether output requires a **single tree** or a **forest of multiple roots**.
 
-Không tự giả định dữ liệu parentId luôn tạo thành cây hợp lệ. Với cấu trúc quá sâu, thuật toán đệ quy có thể tràn stack; duyệt lặp và kiểm soát chu kỳ là lựa chọn phù hợp khi cần.
+Never assume `parentId` data always forms a valid tree. For very deep hierarchies, recursion can overflow the stack; iterative traversal with cycle detection is safer.
 
-## 7. SQL JOIN có thể nhân bản dòng hàng
+## 7. SQL JOINs Can Multiply Rows
 
-Nguồn phẳng thường là kết quả của SQL JOIN:
+Flat inputs often originate from a SQL `JOIN`:
 
 ~~~sql
 SELECT
@@ -450,23 +450,23 @@ JOIN order_items i
   ON i.order_id = o.order_id;
 ~~~
 
-Trong quan hệ 1–n, việc thông tin order lặp lại theo item là **bình thường**. Nhưng khi JOIN nhiều quan hệ một–nhiều độc lập, số dòng có thể tăng theo tích số lượng phần tử.
+In a 1-to-n relationship, repeating order columns per item is **expected**. However, joining multiple independent 1-to-n relationships multiplies row counts by the product of child counts.
 
-Ví dụ O-01 có **2 item** và **3 note**. JOIN orders → items → notes có thể trả **2 × 3 = 6 dòng** cho O-01. Nếu SUM giá trị item trực tiếp trên kết quả JOIN, tổng thực tế 39.00 có thể bị tính thành **117.00 USD**.
+For example, `O-01` has **2 items** and **3 notes**. Joining `orders → items → notes` yields **2 × 3 = 6 rows** for `O-01`. Summing item values directly over that join result turns the real total of `39.00` into **`117.00 USD`**.
 
-Cần:
+You must:
 
-- Biết rõ cardinality của từng JOIN và khóa ở mỗi cấp.
-- Aggregate theo item trước khi JOIN với một bảng nhiều dòng khác, hoặc lấy từng danh sách con bằng những truy vấn riêng.
-- Nếu dùng DISTINCT, xác định DISTINCT theo **khóa nghiệp vụ**, không áp lên toàn bộ hàng để che lỗi thiết kế JOIN.
-- Kiểm tra tổng số **khóa item duy nhất** cùng với số dòng sau JOIN.
-- Nếu dùng JSON_ARRAYAGG hay hàm dựng cấu trúc tại SQL engine, vẫn phải bảo đảm kiểm tra trùng và conflict trước khi xuất bản.
+- Know the cardinality of each `JOIN` and the key at each level.
+- Aggregate at the item level before joining another multi-row table, or fetch child lists via separate queries.
+- If using `DISTINCT`, apply it on **business keys**, never across the entire row merely to mask a flawed `JOIN`.
+- Reconcile **distinct item keys** alongside post-join row counts.
+- Even when using `JSON_ARRAYAGG` or SQL-engine nesting functions, still validate duplicates and conflicts before publishing.
 
-## 8. Flatten ngược bằng flatMap
+## 8. Re-Flattening Back with `flatMap`
 
-Dữ liệu lồng nhau có thể được trải lại thành các dòng để export CSV hoặc đưa vào một hệ thống khác. Java Stream API cung cấp flatMap cho mục đích này.
+Nested structures can be flattened back into rows for CSV export or downstream systems. Java's Stream API provides `flatMap` for this.
 
-Tiếp tục dùng các record ở phần 5:
+Reusing the records from Section 5:
 
 ~~~java
 List<RawLine> flattened = orders.stream()
@@ -483,79 +483,79 @@ List<RawLine> flattened = orders.stream()
     .toList();
 ~~~
 
-Kết quả có **3 dòng hợp lệ duy nhất**, vì thông tin replay đã được bỏ trong quá trình dựng OrderView. Định dạng gốc, khoảng trắng, thứ tự nguồn và các bản lặp thường không tái tạo được. Hợp đồng round-trip nên yêu cầu bảo toàn **ý nghĩa của dữ liệu chuẩn hóa**, không phải bảo toàn từng byte đầu vào.
+The result has **3 unique valid rows**, since replay duplicates were removed when constructing `OrderView`. Original formatting, whitespace, source row order, and duplicate deliveries are generally not recoverable. A round-trip contract should require preserving **normalized data semantics**, not byte-for-byte input equality.
 
-Một Order không có item sẽ không tạo ra dòng khi flatMap. Nếu cần round-trip giữ được Order rỗng, phải có biểu diễn riêng cho bảng cha hoặc một hợp đồng xuất dữ liệu có thể giữ phần tử rỗng.
+An Order with zero items emits no rows during `flatMap`. If round-tripping must preserve empty orders, represent the parent table separately or design an export contract capable of encoding empty parents.
 
-Các phép đối soát phù hợp: tập khóa con sau flatten, thuộc tính từng item, tổng theo order, số order và currency. Nếu thứ tự không có ý nghĩa nghiệp vụ, so Map theo khóa thay vì dựa trên thứ tự List.
+Appropriate reconciliation checks include: child key set after flattening, per-item attributes, order totals, order count, and currency. If order is non-semantic, compare `Map`s by key rather than `List` order.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Lỗi | Hậu quả | Phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Dedup theo orderId | Mất item thứ hai của một đơn | Dedup theo khóa con |
-| Group theo lineId | Trộn item giữa các đơn | Group theo khóa cha |
-| Không kiểm tra customerId lặp | Chọn metadata cha sai | Validate mọi dòng trong nhóm |
-| SUM trên JOIN nhiều bảng 1–n | Nhân giá trị tiền | Pre-aggregate hoặc tách nhánh JOIN |
-| Giữ Double cho tiền | Sai số biểu diễn | BigDecimal hoặc số nguyên có scale |
-| Coi update cùng LineKey là replay | Mất bản chỉnh sửa hợp lệ | Dùng eventId/version |
-| Không xử lý orphan | Dòng con bị bỏ hoặc gắn sai cha | Quarantine, defer hoặc reject theo hợp đồng |
-| Dùng HashMap rồi phụ thuộc thứ tự | Output không ổn định | Sort theo trường nghiệp vụ |
-| Dùng chung List có thể sửa | Các Order ảnh hưởng lẫn nhau | Bản sao bất biến |
-| Xuất Order quá sớm | Thiếu item đến muộn | Completion marker, provisional/final |
-| Gom tất cả dòng vào RAM | Tràn bộ nhớ | Sort, partition, state store hoặc SQL |
-| Không kiểm tra currency | Cộng tiền các đơn vị khác nhau | Group theo currency hoặc hợp đồng tỷ giá |
+| Dedup by `orderId` | Drops an order's second item | Dedup by child key |
+| Group by `lineId` | Mixes items across orders | Group by parent key |
+| Skip checking repeated `customerId` | Picks wrong parent metadata | Validate every row in the group |
+| `SUM` over multi-1-n `JOIN`s | Multiplies money | Pre-aggregate or split `JOIN` branches |
+| Use `Double` for money | Representation error | `BigDecimal` or scaled integer |
+| Treat update on same `LineKey` as replay | Drops legitimate edit | Use `eventId`/`version` |
+| Ignore orphans | Child rows dropped or misattached | Quarantine, defer, or reject per contract |
+| Depend on `HashMap` iteration order | Non-deterministic output | Sort by business fields |
+| Share mutable `List`s | Orders interfere with one another | Immutable copies |
+| Emit Order too early | Missing late items | Completion markers, provisional/final states |
+| Buffer all rows in RAM | Out of memory | Sort, partition, state store, or SQL |
+| Ignore currency | Adds incompatible monetary units | Group by currency or apply FX contract |
 
-Điểm cần lưu ý: một output có vẻ hợp lý vẫn có thể sai. Ví dụ tổng hai đơn vẫn là 69.00 nhưng hai item bị gắn nhầm vào đơn khác. Do đó kiểm chứng **cấu trúc** quan trọng ngang kiểm chứng tổng số.
+Remember: seemingly plausible totals can still be wrong. Two items could be swapped between orders while the global sum remains `69.00`. Verifying **structure** matters just as much as verifying totals.
 
-## 10. Batch: dựng cấu trúc trên snapshot hữu hạn
+## 10. Batch: Building Structures over a Finite Snapshot
 
-Trong batch, các bước điển hình:
+Typical batch steps:
 
-1. **Chốt input:** File checksum, snapshot database hoặc phạm vi offset, schema version và cutoff.
-2. **Parse + normalize:** Chuyển dữ liệu nguồn sang kiểu chuẩn, kiểm tra trường bắt buộc.
-3. **Phân loại:** Accepted, filtered, replay, invalid, conflict thành các nhóm được định nghĩa không chồng nhau.
-4. **Dedup + join:** Kiểm tra khóa con, metadata cha, bảng tham chiếu sản phẩm/khách hàng nếu có.
-5. **Build:** Group theo khóa cha, dựng danh sách item và tính giá trị dẫn xuất.
-6. **Validate:** Đối soát số parent/child, total, orphan, conflict và snapshot tham chiếu.
-7. **Publish:** Ghi staging rồi replace/upsert theo batch hoặc khóa cha; không phát hành kết quả dở dang.
-8. **Retry:** Cùng input và phiên bản quy tắc cho cùng output; không append một Order mới mỗi lần chạy lại.
+1. **Pin inputs:** file checksum, database snapshot or offset range, schema version, and cutoff.
+2. **Parse + normalize:** convert source values to canonical types, check required fields.
+3. **Classify:** separate into non-overlapping buckets: accepted, filtered, replay, invalid, conflict.
+4. **Dedup + join:** validate child keys, parent metadata, and product/customer reference tables.
+5. **Build:** group by parent key, construct item lists, and compute derived values.
+6. **Validate:** reconcile parent/child counts, totals, orphans, conflicts, and reference snapshots.
+7. **Publish:** write to staging then replace/upsert by batch or parent key; never publish half-built results.
+8. **Retry:** same input and rule version produce identical output; never append duplicate Orders on rerun.
 
-Với dữ liệu rất lớn, groupingBy toàn bộ vào List trong RAM có thể không phù hợp. Có thể sắp xếp trước theo orderId và xử lý từng nhóm, dùng external sort, chia partition, hoặc thực hiện group trong engine dữ liệu.
+At very large scale, `groupingBy` all rows into in-memory `List`s may not fit RAM. Pre-sort by `orderId` and stream group-by-group, use external sorting, partition by key, or execute grouping inside the data engine.
 
-Tuy nhiên, **kết thúc một nhóm quá sớm** có thể làm mất item nếu dữ liệu chưa được sắp theo khóa hoặc nguồn có bản ghi đến muộn. Kỹ thuật tối ưu bộ nhớ cần đi kèm bảo đảm về sự hoàn chỉnh của nhóm.
+However, **closing a group too early** drops items if inputs are not sorted by key or contain late records. Memory optimizations must preserve group completeness guarantees.
 
-### ETL và ELT
+### ETL and ELT
 
-- **ETL:** Worker Java biến dòng phẳng thành OrderView rồi ghi vào document store hay bảng phục vụ.
-- **ELT:** Nạp raw phẳng vào warehouse/lakehouse, sau đó biến đổi bằng SQL hoặc engine tại đích thành bảng nested/curated.
-- Hai cách đều phải kiểm chứng cùng hợp đồng về khóa, snapshot, join, xung đột và khả năng chạy lại.
+- **ETL:** Java workers transform flat rows into `OrderView` and write to a document store or serving table.
+- **ELT:** load raw flat rows into a warehouse/lakehouse, then transform via SQL or target engine into nested/curated tables.
+- Both approaches must verify the same contracts for keys, snapshots, joins, conflicts, and rerun safety.
 
-## 11. Streaming: parent chưa hoàn chỉnh khi nhận dòng đầu
+## 11. Streaming: Parents Are Incomplete When the First Row Arrives
 
-Xét dòng sự kiện đến tuần tự:
+Consider events arriving sequentially:
 
-| Arrival | Sự kiện | Nội dung |
+| Arrival | Event | Content |
 | --- | --- | --- |
 | 09:00:01 | E1 | O-01 / L-10 = 31.00 |
 | 09:00:05 | E2 | O-02 / L-10 = 30.00 |
 | 09:00:11 | E3 | O-01 / L-20 = 8.00 |
 | 09:00:15 | E1 replay | O-01 / L-10 = 31.00 |
 
-Ở 09:00:01, Order O-01 chỉ có **một** item và total tạm 31.00. Sau E3, Order O-01 có **hai** item, total 39.00. Nếu hệ thống công bố bản đầu như dữ liệu cuối, người dùng sẽ thấy thiếu item.
+At 09:00:01, Order `O-01` has only **one** item and a provisional total of `31.00`. After `E3`, Order `O-01` has **two** items and total `39.00`. Publishing the initial state as final misleads consumers with missing items.
 
-Vì vậy cần:
+Therefore, you need:
 
-- **Provisional output:** Bản trạng thái tạm, có thể được cập nhật.
-- **Completion semantics:** Dựa trên OrderClosed, expectedLineCount, giao dịch nguồn hoàn tất hoặc cutoff/window có hợp đồng.
-- **Event time:** Dùng khi nhóm sự kiện theo cửa sổ, phân biệt với processing time.
-- **Watermark:** Ước lượng tiến độ event time để xử lý/chốt cửa sổ; watermark không chứng minh một Order đã nhận đủ mọi item.
-- **Allowed lateness:** Định nghĩa thời hạn nhận event muộn và hành vi sửa bản đã phát.
-- **State TTL:** Không giữ state vô hạn; nhưng TTL không được ngắn hơn khả năng replay/correction cần hỗ trợ.
+- **Provisional output:** intermediate state explicitly subject to updates.
+- **Completion semantics:** driven by `OrderClosed`, `expectedLineCount`, source transaction completion, or contracted cutoffs/windows.
+- **Event time:** used to group events into windows, distinct from processing time.
+- **Watermarks:** estimate event-time progress for window evaluation; watermarks alone do not prove an Order has received all items.
+- **Allowed lateness:** defines how long late events are accepted and how published results are amended.
+- **State TTL:** do not retain state forever, yet TTL must not be shorter than required replay/correction horizons.
 
-### 11.1. State của một Order
+### 11.1. State of an Order
 
-Một processor theo khóa (tenantId, orderId) có thể lưu:
+A processor keyed by `(tenantId, orderId)` can maintain:
 
 ~~~text
 State:
@@ -567,57 +567,57 @@ State:
   lastUpdatedAt
 ~~~
 
-Mỗi event cần được kiểm tra, khử trùng lặp theo eventId/phiên bản, rồi áp tác động đúng loại: thêm item, sửa item, xóa item. Nếu một item từ 31.00 được sửa thành 29.00, delta của Order là **−2.00**, không phải +29.00. Có thể tính lại toàn bộ total từ state item hoặc rút tác động cũ rồi cộng tác động mới; cả hai phải được kiểm chứng.
+Each event is validated, deduplicated by `eventId`/version, and applied according to its type: add item, update item, delete item. If an item changes from `31.00` to `29.00`, the Order delta is **−2.00**, not `+29.00`. You can recompute the full total from item state or retract the old contribution and add the new one; verify either approach thoroughly.
 
-Nếu dùng state store và sink có khả năng upsert theo orderId + version, phát lại event không nên làm tăng tổng hoặc tạo bản trùng. Một sự kiện **LineDeleted** phải gỡ item khỏi danh sách và rút lineTotal đã ghi nhận.
+With a state store and a sink supporting upserts keyed by `orderId + version`, event replays must not inflate totals or create duplicate rows. A **`LineDeleted`** event must remove the item from the list and subtract its recorded `lineTotal`.
 
-### 11.2. Sai thứ tự và sự kiện đến muộn
+### 11.2. Out-of-Order and Late Events
 
-Nếu LineUpdated version 3 đến trước LineCreated version 1, lựa chọn áp dụng phụ thuộc hợp đồng:
+If `LineUpdated` version 3 arrives before `LineCreated` version 1, the resolution depends on the contract:
 
-- Với **full after-image**, có thể giữ bản mới nhất theo version và chặn bản cũ.
-- Với **delta/patch**, có thể phải chờ đủ sự kiện hoặc khôi phục snapshot phù hợp trước khi áp.
-- Với **delete**, phải giữ tombstone/version đủ lâu để bản cũ không làm hồi sinh item đã xóa.
+- With **full after-images**, keep the highest version and ignore stale versions.
+- With **deltas/patches**, buffer until prior versions arrive or reconstruct from an appropriate snapshot.
+- With **deletes**, retain tombstones/versions long enough so stale events do not resurrect deleted items.
 
-Không dùng thời điểm xử lý làm thứ tự phiên bản khi nguồn có version đáng tin cậy. Một event đến sau không có nghĩa nó là bản sửa mới hơn.
+Never use processing time as version order when the source provides reliable version numbers. Later arrival does not imply a newer revision.
 
-## 12. Phân tán, backpressure và khôi phục
+## 12. Distributed Processing, Backpressure, and Recovery
 
-### 12.1. Phân vùng theo khóa phù hợp
+### 12.1. Partitioning by the Right Key
 
-Nếu muốn dựng OrderView hoàn chỉnh, các item của cùng order cần đi tới nơi giữ state của order hoặc được gom lại có kiểm soát. Partition theo orderId thường phù hợp cho bước này.
+To build a complete `OrderView`, items of the same order must reach the operator holding that order's state or be brought together safely. Partitioning by `orderId` generally fits this step.
 
-Nếu partition theo productId trước rồi dựng Order, các item cùng đơn có thể nằm ở nhiều worker; cần **shuffle/repartition** về khóa cha. Với hệ đa tenant, có thể dùng khóa ghép (tenantId, orderId).
+If data is partitioned by `productId` earlier, items of one order scatter across workers; you must **shuffle/repartition** onto the parent key. For multi-tenant systems, use composite key `(tenantId, orderId)`.
 
-Một đơn chứa số lượng item rất lớn là **hot key**, có thể khiến một worker quá tải. Có thể xử lý từng phần và gộp sau, nhưng phải quy định cách duy trì thứ tự, giới hạn kích thước object và kiểm tra tính hoàn chỉnh.
+An order with a huge item count becomes a **hot key**, overloading one worker. Partial processing and hierarchical merging can help, provided ordering, object size limits, and completeness checks are defined.
 
 ### 12.2. Backpressure
 
-Khi nguồn nhanh hơn sink, hàng đợi item hoặc số Order đang mở có thể tăng quá giới hạn RAM. Dùng buffer hữu hạn, giới hạn số tác vụ đồng thời, backpressure và đo:
+When sources outpace sinks, item queues or open Orders in state can exceed RAM. Use bounded buffers, cap concurrency, apply backpressure, and monitor:
 
-- Số Order đang mở, số item trong state, kích thước nhóm lớn nhất.
-- Độ trễ ingest → materialized → published.
-- Số event đến muộn, dedup/replay, conflict và orphan.
-- Thời gian và dung lượng checkpoint.
-- Tỷ lệ lỗi sink, retry và số Order chưa thể final.
+- Open Orders count, items held in state, largest group size.
+- Ingest → materialized → published latency.
+- Late events, dedup/replay counts, conflicts, and orphans.
+- Checkpoint duration and size.
+- Sink error rate, retries, and unfinalized Order count.
 
-Khi một Order quá lớn, không được tự cắt danh sách items rồi công bố như thể đầy đủ. Có thể dùng phân trang hoặc đánh dấu không thể hoàn tất theo giới hạn hợp đồng.
+If an Order exceeds size limits, never silently truncate `items` and publish it as complete. Paginate or flag it as non-finalizable per contract limits.
 
-### 12.3. Crash sau khi ghi sink
+### 12.3. Crash After Writing to Sink
 
-Một worker đã ghi Order O-01 total 39.00 rồi dừng trước khi xác nhận offset. E3 được phát lại khi worker khởi động lại:
+A worker writes Order `O-01` with total `39.00` and crashes before committing its offset. `E3` is replayed upon restart:
 
-- Nếu chỉ cộng thêm 8.00 vào total mà không kiểm tra event, sai thành 47.00.
-- Nếu áp sự kiện có dedup/version phù hợp và upsert trạng thái theo orderId, kết quả cuối có thể giữ 39.00.
-- Nếu sink append không có khóa, người tiêu dùng có thể thấy nhiều Order O-01.
+- Simply adding `8.00` again without checking event history corrupts the total to `47.00`.
+- Applying events with dedup/version checks and upserting state by `orderId` preserves `39.00`.
+- An unkeyed append-only sink exposes duplicate `O-01` records to consumers.
 
-Bảo đảm **exactly-once effect** phụ thuộc phối hợp giữa nguồn, state, checkpoint/offset và sink; chỉ kích hoạt checkpoint trong engine chưa đủ nếu sink bên ngoài không hỗ trợ ngữ nghĩa giao dịch/idempotent thích hợp.
+Achieving **exactly-once effect** requires coordinating source, state, checkpoints/offsets, and sink; enabling engine checkpointing alone is insufficient if the external sink lacks transactional/idempotent writes.
 
-## 13. Kiểm chứng phép dựng cấu trúc
+## 13. Verifying Structure Construction
 
-### 13.1. Đối soát số lượng
+### 13.1. Count Reconciliation
 
-Nếu mọi dòng được phân loại vào một nhóm độc lập:
+When every row is routed to a mutually exclusive category:
 
 \[
 N_{\text{raw}} =
@@ -628,16 +628,16 @@ N_{\text{filtered}} +
 N_{\text{conflict}}
 \]
 
-Với fixture ban đầu:
+On the initial fixture:
 
 ~~~text
 4 raw = 3 accepted unique lines + 1 replay
 2 distinct orders
 ~~~
 
-Không lấy số dòng raw, số dòng JOIN hoặc số lineId duy nhất toàn hệ thống làm số thực thể cha.
+Never treat raw row count, `JOIN` row count, or globally unique `lineId` count as the parent entity count.
 
-### 13.2. Đối soát tổng tiền
+### 13.2. Monetary Total Reconciliation
 
 \[
 \sum_{\text{orders}} \mathrm{orderTotal}
@@ -645,84 +645,84 @@ Không lấy số dòng raw, số dòng JOIN hoặc số lineId duy nhất toàn
 \sum_{\text{unique valid lines}}(\mathrm{quantity}\times\mathrm{unitPrice})
 \]
 
-Với dữ liệu mẫu: **39.00 + 30.00 = 31.00 + 8.00 + 30.00 = 69.00 USD**. Phép đối soát phải theo cùng currency, phiên bản dữ liệu và chính sách xử lý hoàn tiền/điều chỉnh.
+With the sample data: **39.00 + 30.00 = 31.00 + 8.00 + 30.00 = 69.00 USD**. Reconciliation must stay within the same currency, data version, and refund/adjustment policy.
 
-### 13.3. Bộ tình huống cần thử
+### 13.3. Required Test Scenarios
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| Một Order một item | Tạo một Order, một child |
-| Một Order nhiều item | Giữ đủ các child |
-| Hai Order cùng lineId | Không trộn item |
-| Replay cùng LineKey và payload | Chỉ tính một lần |
-| Cùng LineKey, payload khác | Báo conflict hoặc xử lý theo version |
-| Header cha mâu thuẫn | Không chọn ngẫu nhiên customer/currency |
-| Sai quantity/unitPrice | Quarantine, không công bố dữ liệu sai |
-| Thiếu parent | Chính sách orphan rõ ràng |
-| JOIN nhiều quan hệ 1–n | Không làm nhân bản tiền/item |
-| Thay đổi thứ tự input | Kết quả cấu trúc tương đương sau sort |
-| Order rỗng | Không bị mất nếu contract yêu cầu giữ |
-| LineUpdated / LineDeleted | Sửa total và list item đúng |
-| Event đến muộn | Có cập nhật hoặc chính sách finality |
-| Crash/replay | Không nhân đôi Order/total |
-| Nhiều worker | Kết quả giống bản một worker với cùng cutoff |
+| One Order, one item | One Order, one child |
+| One Order, multiple items | All children preserved |
+| Two Orders sharing `lineId` | Items not mixed |
+| Replay with same `LineKey` and payload | Counted once |
+| Same `LineKey`, differing payload | Conflict reported or resolved by version |
+| Conflicting parent headers | Never randomly pick customer/currency |
+| Invalid `quantity`/`unitPrice` | Quarantined; invalid data not published |
+| Missing parent | Clear orphan policy applied |
+| Multi-1-n `JOIN` | Does not multiply money or items |
+| Shuffled input order | Equivalent structure after sorting |
+| Empty Order | Not lost if contract requires keeping it |
+| `LineUpdated` / `LineDeleted` | Total and item list updated accurately |
+| Late-arriving event | Handled via update or finality policy |
+| Crash/replay | Does not double Orders or totals |
+| Multiple workers | Matches single-worker output at same cutoff |
 
-**So cấu trúc chứ không chỉ so tổng.** Hai item có thể bị chuyển nhầm giữa các đơn nhưng tổng toàn hệ thống vẫn là 69.00. Hãy kiểm tra tập khóa cha, tập khóa con, thuộc tính item, total mỗi Order và số dòng lỗi.
+**Compare structure, not just totals.** Two items swapped between orders still yield a system-wide sum of `69.00`. Assert parent key sets, child key sets, item attributes, per-Order totals, and error counts.
 
-## 14. Bài thực hành theo độ khó tăng dần
+## 14. Progressive Practice Exercises
 
-### Bài 1 — Chọn khóa và dựng sơ đồ
+### Exercise 1 — Choose Keys and Draw the Flow
 
-Dựa trên bảng đầu vào ở phần 1, xác định khóa Order, khóa Item và quan hệ một–nhiều. Tính bằng tay số Order, số Item hợp lệ, lineTotal và orderTotal.
+Using the input table in Section 1, identify the Order key, Item key, and one-to-many relationship. Compute by hand the Order count, valid Item count, `lineTotal`, and `orderTotal`.
 
-**Đạt khi:** Giải thích được vì sao hai đơn được phép dùng cùng lineId và vì sao replay không tạo item mới.
+**Pass criteria:** Explains why two orders may share `lineId` and why replays create no new items.
 
-### Bài 2 — Dùng Collections và Stream API
+### Exercise 2 — Collections and the Stream API
 
-Hoàn thiện ví dụ Java; bổ sung thống kê replay. Thử thêm một dòng cùng (orderId, lineId) nhưng khác giá để kiểm tra conflict, và một dòng có orderId khác nhưng lineId trùng.
+Complete the Java example; add replay metrics. Test adding a row with the same `(orderId, lineId)` but a different price to verify conflict detection, and a row with a different `orderId` sharing an existing `lineId`.
 
-**Đạt khi:** Tập dữ liệu gốc cho O-01=39.00 và O-02=30.00; dữ liệu xung đột được phát hiện.
+**Pass criteria:** Original dataset produces `O-01=39.00` and `O-02=30.00`; conflicting data is caught.
 
-### Bài 3 — Dựng nhiều cấp và JOIN
+### Exercise 3 — Multi-Level Nesting and JOINs
 
-Thêm bảng Product và Category, tạo Order → Items → ProductInfo. Cho một productId không tìm thấy; kiểm thử cách xử lý missing dimension. JOIN thêm bảng OrderNote nhiều dòng để quan sát row multiplication.
+Add `Product` and `Category` tables to build `Order → Items → ProductInfo`. Supply an unmapped `productId` and test missing-dimension handling. Also `JOIN` a multi-row `OrderNote` table to observe row multiplication.
 
-**Đạt khi:** Số item thực tế không tăng do JOIN bảng phụ và có chính sách rõ cho product chưa tồn tại.
+**Pass criteria:** Actual item counts do not inflate from the extra `JOIN`, and missing products follow a clear policy.
 
-### Bài 4 — Round-trip với flatMap
+### Exercise 4 — Round-Trip with `flatMap`
 
-Chuyển OrderView trở lại danh sách dòng hàng chuẩn bằng flatMap, so tập khóa (orderId, lineId) và các thuộc tính trước–sau. Bổ sung một Order rỗng để xác định dữ liệu cần mang thêm.
+Convert `OrderView` back into normalized line rows via `flatMap`, comparing `(orderId, lineId)` key sets and attributes before and after. Add an empty Order to determine what extra data must be carried.
 
-**Đạt khi:** Giải thích được trường nào được bảo toàn, trường nào (bản lặp, khoảng trắng, Order rỗng) không tái dựng được nếu thiếu dữ liệu bổ sung.
+**Pass criteria:** Explains which fields survive round-trip and which (duplicates, whitespace, empty Orders) cannot be reconstructed without supplementary data.
 
-### Bài 5 — Streaming state và sửa dữ liệu
+### Exercise 5 — Streaming State and Amendments
 
-Mô phỏng các item đến ở nhiều thời điểm, bản replay, một sự kiện LineUpdated và LineDeleted. Dựng state theo orderId và phát OrderView provisional/final bằng upsert có version.
+Simulate items arriving at different times, a replay, a `LineUpdated`, and a `LineDeleted` event. Maintain state keyed by `orderId` and emit provisional/final `OrderView` records using versioned upserts.
 
-**Đạt khi:** Kết quả sau sửa khớp batch dựng lại từ cùng log/snapshot, không cộng lại bản replay.
+**Pass criteria:** Amended outputs match batch reconstruction over the same log/snapshot without double-counting replays.
 
-### Bài 6 — Phân tán và phục hồi
+### Exercise 6 — Distributed Execution and Recovery
 
-Partition dữ liệu theo orderId, thử làm chậm sink và dừng worker sau khi ghi nhưng trước khi xác nhận offset. Đo queue depth, state size, lag, retry và kiểm chứng sau restart.
+Partition data by `orderId`, slow down the sink, and kill a worker after writing but before committing offsets. Measure queue depth, state size, lag, retries, and verify state after restart.
 
-**Đạt khi:** Cùng input/cutoff cho cấu trúc và total như bản một worker; không mất hoặc nhân đôi item.
+**Pass criteria:** Matches single-worker structure and totals at the same cutoff without lost or duplicated items.
 
-## 15. Checklist trước khi xuất bản
+## 15. Pre-Publish Checklist
 
-- [ ] Đã nêu rõ mục đích và schema dữ liệu lồng nhau.
-- [ ] Khóa cha, khóa con và phạm vi tenant được định nghĩa.
-- [ ] Quan hệ một–nhiều, nhiều–nhiều hoặc nhiều cấp đã được kiểm tra.
-- [ ] Có quy tắc chuẩn hóa khóa, kiểu dữ liệu, tiền tệ/đơn vị.
-- [ ] Dedup theo đúng cấp và phân biệt replay với update/correction.
-- [ ] Metadata cha lặp phải nhất quán; conflict và orphan có chính sách.
-- [ ] Tránh nhân bản dòng khi JOIN nhiều bảng một–nhiều.
-- [ ] Item và parent được sắp theo trường có nghĩa, không dựa thứ tự Map bất định.
-- [ ] Các giá trị dẫn xuất như lineTotal/orderTotal có phép đối soát.
-- [ ] Nếu cần flatten ngược, đã xác định các thông tin phải bảo toàn.
-- [ ] Batch có snapshot/cutoff và cơ chế publish idempotent.
-- [ ] Streaming có state, completion semantics, TTL và late event policy.
-- [ ] Partition theo khóa phù hợp, có kiểm soát hot key và backpressure.
-- [ ] Checkpoint/replay và sink phối hợp để không làm tăng total sai.
-- [ ] Kiểm thử gồm dòng trùng, khóa xung đột, dữ liệu sai, JOIN nhân dòng và crash.
+- [ ] Purpose and nested output schema clearly documented.
+- [ ] Parent key, child key, and tenant scope defined.
+- [ ] One-to-many, many-to-many, or multi-level relationships verified.
+- [ ] Rules defined for key normalization, types, and currency/units.
+- [ ] Deduplication applied at the proper level; replays distinguished from updates/corrections.
+- [ ] Repeated parent metadata checked for consistency; conflicts and orphans have policies.
+- [ ] Row multiplication prevented when joining multiple one-to-many tables.
+- [ ] Items and parents sorted by meaningful fields rather than arbitrary `Map` order.
+- [ ] Derived values such as `lineTotal` and `orderTotal` reconciled.
+- [ ] If re-flattening is needed, required preserved information is identified.
+- [ ] Batch pipelines have snapshots/cutoffs and idempotent publishing.
+- [ ] Streaming pipelines define state, completion semantics, TTL, and late-event policies.
+- [ ] Partitioned by appropriate keys with hot-key and backpressure controls.
+- [ ] Checkpoints/replays and sinks coordinate to prevent inflated totals.
+- [ ] Tests cover duplicates, key conflicts, bad data, multiplying `JOIN`s, and crashes.
 
-**Điểm cốt lõi:** Dựng cấu trúc mới từ dữ liệu phẳng là phép **khôi phục quan hệ nghiệp vụ** giữa các dòng chứ không đơn thuần chuyển List sang JSON. Java Collections và Stream API giúp normalize, dedup, group, map, join và reduce để tạo cấu trúc có phân cấp. Với batch, streaming hay phân tán, phải tiếp tục giữ hợp đồng về khóa, độ đầy đủ, thứ tự, trạng thái, lỗi và phục hồi để cấu trúc kết quả vừa dễ sử dụng vừa kiểm chứng được.
+**Core takeaway:** Building new structures from flat inputs is an act of **reconstructing business relationships** across rows, not merely converting a `List` to JSON. Java Collections and the Stream API support normalizing, deduplicating, grouping, mapping, joining, and reducing into hierarchical outputs. Across batch, streaming, and distributed execution, uphold contracts for keys, completeness, ordering, state, errors, and recovery so outputs remain both usable and verifiable.

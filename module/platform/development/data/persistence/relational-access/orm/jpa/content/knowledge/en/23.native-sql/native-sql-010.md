@@ -1,19 +1,19 @@
-# Kiểm tra tương tác giữa native query, flush và dữ liệu trong ngữ cảnh
+# Testing Interactions Between Native Queries, Flush, and In-Context Data
 
-Trong JPA, **persistence context** giữ những entity đang được quản lý (*managed*), theo dõi thay đổi của chúng và phối hợp với database trong transaction. Khi sử dụng JPQL/Criteria, JPA provider có đủ thông tin từ entity mapping để thực hiện truy vấn. Nhưng ứng dụng còn có thể thực thi **native SQL** qua `EntityManager.createNativeQuery(...)`, tức chạy câu SQL trực tiếp theo bảng, cột và cú pháp của database.
+In JPA, the **persistence context** holds *managed* entities, tracks their changes, and coordinates with the database within a transaction. When using JPQL/Criteria, the JPA provider has full entity-mapping metadata to execute queries. However, applications can also execute **native SQL** via `EntityManager.createNativeQuery(...)`, running SQL directly against database tables, columns, and dialect syntax.
 
-Từ đây xuất hiện hai vấn đề rất dễ nhầm:
+This introduces two easily confused issues:
 
-1. **Entity đã đổi trong bộ nhớ nhưng SQL chưa được flush:** native `SELECT` nhìn thấy giá trị nào? Việc thực thi native query có làm provider flush các thay đổi đang chờ hay không?
-2. **Native SQL đã sửa/xóa hàng trong database nhưng persistence context vẫn giữ entity cũ:** gọi `find()` hoặc getter tiếp theo có thấy giá trị mới không? Có nguy cơ dirty checking ghi đè dữ liệu vừa được native SQL cập nhật không?
+1. **An entity changed in memory, but SQL has not been flushed yet:** what value does a native `SELECT` observe? Does executing a native query cause the provider to flush pending changes?
+2. **Native SQL modified or deleted database rows, while the persistence context still holds old entities:** will a subsequent `find()` or getter call see the new value? Is there a risk of dirty checking overwriting changes just made by native SQL?
 
-Hai chiều tương tác này không đối xứng. **Flush đồng bộ trạng thái từ persistence context xuống database; nó không tự kéo mọi thay đổi do native SQL tạo ra ngược vào các object Java đang managed.**
+These two directions of interaction are asymmetric. **Flushing pushes persistence context state down to the database; it does not automatically pull changes made by native SQL back into managed Java objects.**
 
-Ví dụ dễ hình dung:
+A simple illustration:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("JPA chuyên sâu");
+book.rename("Deep Dive JPA");
 
 Object result = em.createNativeQuery(
     "SELECT title FROM books WHERE id = ?"
@@ -21,41 +21,41 @@ Object result = em.createNativeQuery(
  .getSingleResult();
 ```
 
-Nếu `book` vẫn managed, lệnh `rename()` đổi trạng thái Java. Giá trị mà native `SELECT` đọc phụ thuộc việc thay đổi có được đồng bộ trước query, flush mode, transaction và provider.
+If `book` remains managed, `rename()` mutates Java state. The value observed by the native `SELECT` depends on whether changes were synchronized prior to the query, the flush mode, the transaction, and the provider.
 
-Ở chiều ngược lại:
+In the opposite direction:
 
 ```java
 Book book = em.find(Book.class, 42L);
 
 em.createNativeQuery(
     "UPDATE books SET title = ? WHERE id = ?"
-).setParameter(1, "Tên do SQL sửa")
+).setParameter(1, "Title modified by SQL")
  .setParameter(2, 42L)
  .executeUpdate();
 
 String title = book.getTitle();
 ```
 
-Native `UPDATE` có thể đã thay đổi hàng database trong transaction, **nhưng getter trên `book` vẫn có thể trả title cũ**. JPA không tự cập nhật mọi managed instance khi một lệnh SQL tùy ý thay đổi dữ liệu.
+The native `UPDATE` may have modified the database row within the transaction, **yet getters on `book` can still return the old title**. JPA does not automatically refresh every managed instance whenever an arbitrary SQL statement mutates data.
 
-Bài học **“Kiểm tra tương tác giữa native query, flush và dữ liệu trong ngữ cảnh”**, thuộc chương **Native SQL** của **Data Persistence Relational Access ORM JPA**, hướng dẫn cách xây dựng mô hình tư duy, kiểm chứng SQL thực tế, tổ chức transaction và viết integration test để tránh kết quả đọc sai, cập nhật chồng lấn, lỗi constraint và persistence context stale.
+The lesson **“Testing Interactions Between Native Queries, Flush, and In-Context Data”**, in the **Native SQL** chapter of **Data Persistence Relational Access ORM JPA**, shows how to build a sound mental model, inspect actual SQL, structure transactions, and write integration tests to avoid stale reads, lost updates, constraint failures, and stale persistence contexts.
 
-Các đoạn code sử dụng `jakarta.persistence`. Dự án JPA đời cũ có thể dùng `javax.persistence`. Một số hành vi tối ưu hóa native query là *provider-specific*, vì thế khi cần kết luận về số lượng/thứ tự SQL, phải kiểm thử đúng JPA provider, phiên bản JDBC driver và database đang sử dụng.
+Code snippets use `jakarta.persistence`; older JPA projects use `javax.persistence`. Certain native-query optimizations are *provider-specific*, so whenever drawing conclusions about SQL count or statement ordering, test against your exact JPA provider, JDBC driver version, and database.
 
 ---
 
-## 1. Ba nơi giữ trạng thái cần phân biệt
+## 1. Three State Layers to Distinguish
 
-Một thao tác JPA có thể đồng thời liên quan đến ba tầng:
+A JPA operation can simultaneously involve three layers:
 
-| Tầng | Ví dụ trạng thái | Điều cần nhớ |
+| Layer | Example state | Key point |
 | --- | --- | --- |
-| Java object | `book.title = "Mới"` | Setter đã sửa object, không chứng minh database đã có giá trị mới |
-| Persistence context | Managed Book #42 đang dirty | Theo dõi state/identity để flush, nhưng không phải một bản sao tức thời của mọi thay đổi DB |
-| Database transaction | Hàng `books.id = 42` với giá trị đã được SQL ghi | SQL có thể đã chạy nhưng transaction vẫn chưa commit |
+| Java object | `book.title = "New"` | Setter modified the object; does not prove the database holds the new value |
+| Persistence context | Managed Book #42 marked dirty | Tracks state/identity for flushing, not a live mirror of every DB change |
+| Database transaction | Row `books.id = 42` with SQL-written value | SQL may have executed while the transaction remains uncommitted |
 
-Một timeline:
+Timeline:
 
 ```text
                  JAVA / PERSISTENCE CONTEXT                 DATABASE
@@ -66,31 +66,31 @@ T0: em.find(42)         ├──────── SELECT ───────
 T1: book.rename("B")    │ managed Book(title="B")             │ title="A"
                         │                                     │
 T2: em.flush()          ├──────── UPDATE title="B" ─────────►│ title="B"
-                        │                                     │ (chưa commit)
+                        │                                     │ (uncommitted)
 T3: native SQL UPDATE   ├──────── UPDATE title="C" ─────────►│ title="C"
-                        │                                     │ (chưa commit)
-T4: book.getTitle()     │ có thể vẫn trả "B"                  │ title="C"
+                        │                                     │ (uncommitted)
+T4: book.getTitle()     │ may still return "B"                │ title="C"
                         │                                     │
 T5: commit              ├──────── COMMIT ───────────────────►│
                         │                                     │
 ```
 
-Ở T2, provider **đẩy** trạng thái context xuống DB qua flush. Ở T3, native SQL thay đổi DB **ngoài cơ chế dirty checking theo từng entity**. Vì thế tại T4 có thể tồn tại bất đồng giữa object Java và hàng DB trong chính transaction đó.
+At T2, the provider **pushes** context state down to the DB via flush. At T3, native SQL mutates the DB **outside per-entity dirty checking**. Thus, at T4, a mismatch can exist between the Java object and the database row inside the same transaction.
 
-Không có quy tắc JPA chung nào nói native `UPDATE` sẽ tự gọi setter trên `book` hoặc cập nhật toàn bộ snapshot dirty checking nội bộ của provider.
+No general JPA rule dictates that a native `UPDATE` invokes setters on `book` or updates all internal dirty-checking snapshots held by the provider.
 
-## 2. Các khái niệm không được đồng nhất
+## 2. Concepts That Must Not Be Conflated
 
-### 2.1. Dirty checking
+### 2.1. Dirty Checking
 
-Với một entity managed:
+With a managed entity:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("Tên mới");
+book.rename("New title");
 ```
 
-JPA provider có thể phát hiện thay đổi ở những thuộc tính persistent và phát `UPDATE` tại một điểm flush thích hợp. Không có phương thức `EntityManager.update(book)` trong API JPA chuẩn.
+The JPA provider can detect modifications on persistent attributes and emit an `UPDATE` at an appropriate flush point. Standard JPA has no `EntityManager.update(book)` method.
 
 ### 2.2. Flush
 
@@ -98,9 +98,9 @@ JPA provider có thể phát hiện thay đổi ở những thuộc tính persis
 em.flush();
 ```
 
-`flush()` yêu cầu provider đồng bộ các thay đổi cần thiết của persistence context xuống database trong bối cảnh transaction hợp lệ. Có thể dẫn đến `INSERT`, `UPDATE`, `DELETE` hoặc SQL liên quan collection/join table.
+`flush()` asks the provider to synchronize necessary persistence context changes to the database within an active transaction. It may emit `INSERT`, `UPDATE`, `DELETE`, or SQL touching collections and join tables.
 
-**Flush không phải commit.**
+**Flush is not commit.**
 
 ### 2.3. Commit
 
@@ -108,7 +108,7 @@ em.flush();
 em.getTransaction().commit();
 ```
 
-Nếu transaction resource-local commit thành công, những thay đổi SQL đã thực hiện trong transaction được xác nhận. Trong JTA/Spring, transaction manager quản lý commit thay vì ứng dụng gọi `getTransaction()` trực tiếp.
+When a resource-local transaction commits successfully, SQL changes executed inside that transaction become durable. In JTA/Spring, the transaction manager handles commits rather than the application calling `getTransaction()` directly.
 
 ### 2.4. Refresh
 
@@ -116,7 +116,7 @@ Nếu transaction resource-local commit thành công, những thay đổi SQL đ
 em.refresh(book);
 ```
 
-`refresh()` có ý định tải lại trạng thái của **entity đang managed** từ database theo ngữ nghĩa JPA, ghi đè state trong bộ nhớ bằng dữ liệu được đọc. Nó khác với flush: **refresh kéo dữ liệu từ database vào entity; flush đẩy dữ liệu entity xuống database**.
+`refresh()` reloads the state of a **managed entity** from the database under JPA semantics, overwriting in-memory state with fetched values. It works in the opposite direction of flush: **refresh pulls data from the database into the entity; flush pushes entity state down to the database**.
 
 ### 2.5. Clear
 
@@ -124,25 +124,25 @@ em.refresh(book);
 em.clear();
 ```
 
-`clear()` detach toàn bộ managed entities khỏi persistence context. Nó không phải `rollback()` và không tự phục hồi field trên những object Java đã sửa; những thay đổi pending chưa flush có thể bị bỏ.
+`clear()` detaches all managed entities from the persistence context. It is not `rollback()`, nor does it revert fields on mutated Java objects; unflushed pending changes can be lost.
 
-### Bảng hướng đồng bộ
+### Synchronization Direction Table
 
-| Thao tác | Hướng tác động chính | Điều không được suy ra |
+| Operation | Primary direction of effect | What must NOT be inferred |
 | --- | --- | --- |
-| Setter trên managed entity | Java object thay đổi, context theo dõi | SQL đã chạy |
-| `em.flush()` | Context → database | Đã commit hoặc tự đọc thay đổi SQL ngoài context |
-| `em.refresh(book)` | Database → managed Book | Toàn context được làm mới |
-| `em.clear()` | Bỏ managed state khỏi context | Database rollback |
-| Native `SELECT` | Database/query → scalar, array hoặc mapped entity | Tự đồng bộ mọi managed state theo hai chiều |
-| Native `UPDATE/DELETE` | SQL trực tiếp → database | Tự cập nhật managed objects/snapshots |
-| `commit()` thành công | Xác nhận transaction | Object stale tự được sửa |
+| Setter on managed entity | Java object mutated; context tracks | SQL has already executed |
+| `em.flush()` | Context → database | Committed, or pulled external SQL changes back |
+| `em.refresh(book)` | Database → managed Book | Entire context refreshed |
+| `em.clear()` | Drops managed state from context | Database rolled back |
+| Native `SELECT` | Database/query → scalar, array, or mapped entity | Two-way sync of all managed state |
+| Native `UPDATE`/`DELETE` | Direct SQL → database | Managed objects/snapshots updated |
+| Successful `commit()` | Finalizes transaction | Stale objects automatically repaired |
 
 ---
 
-## 3. Entity và schema dùng xuyên suốt
+## 3. Entity and Schema Used Throughout
 
-Giả sử ứng dụng quản lý sách:
+Suppose a book management application defines:
 
 ```java
 import jakarta.persistence.Column;
@@ -214,7 +214,7 @@ public class Book {
 }
 ```
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE books (
@@ -226,18 +226,18 @@ CREATE TABLE books (
 );
 ```
 
-Cú pháp sinh ID và kiểu boolean thay đổi theo RDBMS. Ví dụ ban đầu:
+ID generation and boolean syntax vary by RDBMS. Initial sample data:
 
 | id | version | title | price | published |
 | ---: | ---: | --- | ---: | --- |
-| 42 | 3 | JPA cơ bản | 150000.00 | false |
-| 43 | 1 | SQL nâng cao | 210000.00 | true |
+| 42 | 3 | Basic JPA | 150000.00 | false |
+| 43 | 1 | Advanced SQL | 210000.00 | true |
 
-Lưu ý `@Version` chỉ giúp optimistic locking khi provider thực hiện các thao tác entity theo ngữ nghĩa phù hợp. **Bulk native UPDATE tự viết không mặc nhiên tăng hoặc kiểm tra version**.
+Note that `@Version` provides optimistic locking only when the provider executes entity operations under matching ORM semantics. **Hand-written bulk native UPDATEs do not automatically increment or check version.**
 
-## 4. Hai chiều bất đồng phải kiểm thử riêng
+## 4. Two Asymmetric Divergence Directions Must Be Tested Separately
 
-### Chiều A: context dirty → native SELECT
+### Direction A: Dirty Context → Native SELECT
 
 ```text
 book.rename("B")
@@ -249,13 +249,13 @@ Database:            "A"
       ▼
 native SELECT title
       │
-      ├── Nếu flush trước SELECT: DB có "B" → query thấy "B"
-      └── Nếu chưa flush:          DB có "A" → query có thể thấy "A"
+      ├── If flushed before SELECT: DB has "B" → query sees "B"
+      └── If not yet flushed:       DB has "A" → query may see "A"
 ```
 
-Câu hỏi kiểm thử: **native query đã phản ánh các thay đổi managed pending theo flush mode và transaction hiện tại chưa?**
+Testing question: **does the native query reflect pending managed changes according to the current flush mode and transaction?**
 
-### Chiều B: native UPDATE → entity managed stale
+### Direction B: Native UPDATE → Stale Managed Entity
 
 ```text
 em.find(Book, 42) → managed Book.title="A"
@@ -265,31 +265,31 @@ native UPDATE books SET title="C"
       │
       ▼
 Database:            "C"
-Persistence context: "A" (có thể vẫn vậy)
+Persistence context: "A" (may remain unchanged)
       │
       ▼
-book.getTitle()       → có thể "A"
-em.find(Book, 42)    → có thể trả cùng Book "A"
+book.getTitle()       → may return "A"
+em.find(Book, 42)    → may return same Book "A"
       │
       ▼
-refresh / context mới → đọc lại "C" theo transaction/cache policy
+refresh / fresh context → reads "C" per transaction/cache policy
 ```
 
-Câu hỏi kiểm thử: **native SQL vừa cập nhật database có làm managed object đang có trong persistence context tự đổi theo không?**
+Testing question: **does native SQL updating the database automatically update managed objects already sitting in the persistence context?**
 
-Hai bài toán sử dụng các thao tác kiểm soát khác nhau. **Không thể dùng `flush()` để sửa mọi trường hợp managed entity stale do native SQL.** Ngược lại, `refresh()` không thay thế bước đồng bộ pending changes trước một native SELECT cần read-your-writes.
+These two scenarios require different control operations. **You cannot use `flush()` to fix stale managed entities caused by native SQL.** Conversely, `refresh()` does not replace syncing pending changes before a native SELECT that needs read-your-writes.
 
 ---
 
-## 5. Native SELECT trước flush có thể đọc gì?
+## 5. What Can a Native SELECT Read Before Flush?
 
-Giả sử transaction đã bắt đầu và entity được quản lý:
+Suppose a transaction is active and the entity is managed:
 
 ```java
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-book.rename("JPA nâng cao");
+book.rename("Advanced JPA");
 
 Object titleFromSql = em.createNativeQuery(
     "SELECT title FROM books WHERE id = ?"
@@ -299,29 +299,29 @@ Object titleFromSql = em.createNativeQuery(
 em.getTransaction().commit();
 ```
 
-Trong Java:
+In Java:
 
 ```java
-book.getTitle() // "JPA nâng cao"
+book.getTitle() // "Advanced JPA"
 ```
 
-Nhưng native query thực thi SQL đọc từ database, nơi giá trị đổi tên có thể còn chưa được đồng bộ.
+However, the native query runs SQL against the database, where the renamed value may not yet be synchronized.
 
-Ở chế độ `FlushModeType.AUTO`, khi persistence context tham gia transaction, provider phải bảo đảm những thay đổi đang chờ có thể ảnh hưởng kết quả query được phản ánh trong quá trình xử lý query theo ngữ nghĩa JPA. Một cách thường gặp là **flush trước khi thực thi native SELECT**. Tuy nhiên, provider, API gọi query, mapping và chiến lược thực thi có thể tác động đến thời điểm/loại SQL được phát.
+Under `FlushModeType.AUTO`, when the persistence context is joined to a transaction, the provider must ensure pending changes that could affect query results are accounted for during query execution under JPA semantics. A common mechanism is **flushing before executing the native SELECT**. Nonetheless, provider implementation, query API used, mappings, and execution strategies can influence when and what SQL is emitted.
 
-Vì vậy **đừng viết ứng dụng dựa trên giả định “native SELECT luôn tự flush mọi dirty entity”** hoặc “native SELECT không bao giờ flush”. Cần hiểu bảo đảm của flush mode chuẩn, những extension đang sử dụng và xác minh hành vi của provider cụ thể.
+Therefore, **do not design applications assuming “native SELECT always auto-flushes every dirty entity”** or “native SELECT never flushes”. Understand standard flush-mode guarantees, any extensions in use, and verify behavior on your specific provider.
 
-### Nếu nghiệp vụ bắt buộc native SQL nhìn thấy thay đổi vừa làm?
+### What If Business Logic Requires Native SQL to See Recent Changes?
 
-Dùng transaction phù hợp và flush tường minh ở ranh giới rõ ràng:
+Use an active transaction and flush explicitly at a clear boundary:
 
 ```java
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-book.rename("JPA nâng cao");
+book.rename("Advanced JPA");
 
-em.flush(); // Đồng bộ thay đổi pending trong transaction.
+em.flush(); // Synchronize pending changes within the transaction.
 
 String titleFromSql = (String) em.createNativeQuery(
     "SELECT title FROM books WHERE id = ?"
@@ -331,28 +331,28 @@ String titleFromSql = (String) em.createNativeQuery(
 em.getTransaction().commit();
 ```
 
-Trong một transaction hoạt động trên cùng database connection/transaction manager, native SELECT có thể đọc thay đổi đã flush của chính transaction đó theo quy tắc DB. Nhưng **flush không làm thay đổi được transaction isolation**, và việc transaction khác có nhìn thấy giá trị mới hay không còn phụ thuộc commit/isolation.
+Within a transaction running over the same database connection/transaction manager, the native SELECT observes flushed changes from its own transaction per DB rules. Yet **flush does not alter transaction isolation**, and whether another transaction sees new values still depends on commit and isolation levels.
 
-### Cẩn trọng với các cơ chế không chung một transaction
+### Beware of Mechanisms Not Sharing the Same Transaction
 
-Nếu native SQL được thực thi bằng JDBC connection **khác** ngoài transaction JPA, việc JPA flush trước đó không đồng nghĩa connection kia có thể nhìn thấy dữ liệu chưa commit. Một integration test phải dùng đúng đường thực thi được ứng dụng sử dụng và xác định transaction boundary/connection participation.
+If native SQL executes over a **different** JDBC connection outside the JPA transaction, flushing JPA earlier does not allow that separate connection to observe uncommitted data. Integration tests must exercise the exact execution path used by the application and verify transaction boundaries and connection participation.
 
-## 6. FlushModeType.AUTO và COMMIT
+## 6. `FlushModeType.AUTO` and `COMMIT`
 
-JPA cung cấp:
+JPA defines:
 
 ```java
 FlushModeType.AUTO
 FlushModeType.COMMIT
 ```
 
-Có thể đặt trên `EntityManager`:
+Configurable on `EntityManager`:
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 ```
 
-Hoặc trên query cụ thể:
+Or per individual query:
 
 ```java
 Query query = em.createNativeQuery(
@@ -364,42 +364,42 @@ query.setParameter(1, 42L);
 Object value = query.getSingleResult();
 ```
 
-### AUTO
+### `AUTO`
 
-Khi persistence context đang tham gia transaction, AUTO yêu cầu các thay đổi pending liên quan có thể ảnh hưởng kết quả query được tính đến khi xử lý query. Provider có thể:
+When the persistence context is joined to a transaction, `AUTO` requires relevant pending changes that could affect query results to be taken into account during query processing. The provider may:
 
-- Flush những thay đổi cần thiết xuống database.
-- Dùng một cách khác để bảo đảm query semantics nếu implementation hỗ trợ.
+- Flush necessary changes down to the database.
+- Use another mechanism to uphold query semantics if supported by the implementation.
 
-JPA không yêu cầu trước **mọi** SELECT phải phát toàn bộ UPDATE/INSERT/DELETE ngay cả khi query không liên quan. Với native SQL, việc provider xác định bảng phụ thuộc khó hơn so với JPQL/Criteria, nên chiến lược có thể thận trọng hơn.
+JPA does not require emitting every `UPDATE`/`INSERT`/`DELETE` before **every** `SELECT` if the query is unrelated. With native SQL, determining table dependencies is harder than with JPQL/Criteria, so providers often take a more conservative approach.
 
-### COMMIT
+### `COMMIT`
 
-Ở COMMIT, tác động của những thay đổi pending trong persistence context lên query **trước commit** không được bảo đảm theo cách của AUTO. Không nên dùng kết quả native SELECT ở COMMIT để khẳng định chắc chắn rằng giá trị chưa flush đã được phản ánh.
+Under `COMMIT`, the effect of pending persistence context changes on queries **before commit** does not carry the same guarantee as `AUTO`. Do not rely on native SELECT results under `COMMIT` to conclude with certainty whether unflushed values are reflected.
 
-Đồng thời:
+At the same time:
 
-> COMMIT không phải là lời hứa rằng provider tuyệt đối không phát SQL trước khi gọi `commit()`.
+> `COMMIT` is not a promise that the provider will never execute SQL writes before `commit()` is called.
 
-Ví dụ với `GenerationType.IDENTITY`, provider có thể chạy INSERT sớm để lấy ID. Một `em.flush()` tường minh vẫn đồng bộ được khi được gọi trong transaction phù hợp. Provider cũng có thể có chiến lược thực thi riêng.
+For example, with `GenerationType.IDENTITY`, the provider may execute an `INSERT` early to obtain the generated ID. An explicit `em.flush()` also still pushes changes when called inside a transaction, and providers may follow their own execution strategies.
 
-### Ma trận
+### Comparison Matrix
 
-| Câu hỏi | AUTO | COMMIT |
+| Question | `AUTO` | `COMMIT` |
 | --- | --- | --- |
-| Query phải xử lý thay đổi pending có liên quan theo bảo đảm JPA? | Có, trong joined transaction | Không có bảo đảm tương đương AUTO |
-| Native SELECT có thể dẫn đến flush? | Có | Phụ thuộc provider và các yếu tố khác; không suy tuyệt đối |
-| `em.flush()` tường minh có ý nghĩa? | Có | Có |
-| Có phải mọi query đều phát UPDATE? | Không | Không |
-| Có đảm bảo không SQL nào chạy trước commit? | Không | Không |
-| Có làm stale managed entity được native SQL cập nhật tự đổi? | Không | Không |
-| Có thay đổi mức cách ly DB không? | Không | Không |
+| Must query account for relevant pending changes under JPA guarantees? | Yes, in a joined transaction | No equivalent `AUTO` guarantee |
+| Can a native SELECT trigger a flush? | Yes | Depends on provider and context; never assume absolutely |
+| Does explicit `em.flush()` take effect? | Yes | Yes |
+| Does every query emit all UPDATEs? | No | No |
+| Guaranteed zero SQL writes before commit? | No | No |
+| Does it refresh stale managed entities altered by native SQL? | No | No |
+| Does it change DB isolation level? | No | No |
 
-Điểm cuối thường bị bỏ qua: **flush mode giải quyết khi nào pending state từ JPA ảnh hưởng query; nó không phải cơ chế invalidation toàn bộ context sau native DML**.
+The final point is often overlooked: **flush mode governs when pending JPA state affects queries; it is not an invalidation mechanism for the entire context after native DML**.
 
-## 7. Tại sao provider xử lý native query khác JPQL?
+## 7. Why Providers Handle Native Queries Differently from JPQL
 
-Trong JPQL:
+In JPQL:
 
 ```java
 em.createQuery(
@@ -408,9 +408,9 @@ em.createQuery(
 );
 ```
 
-Provider có entity model và mapping của Book. Nó có thể phân tích các bảng/query spaces mà query đụng đến.
+The provider knows the `Book` entity model and mappings, allowing it to analyze which tables and query spaces the query touches.
 
-Trong native SQL:
+In native SQL:
 
 ```java
 em.createNativeQuery(
@@ -418,65 +418,65 @@ em.createNativeQuery(
 );
 ```
 
-provider nhận chuỗi SQL trực tiếp. Query có thể chứa:
+the provider receives a raw SQL string. The query might contain:
 
-- CTE (`WITH`).
-- View hoặc materialized view.
-- Subquery và window functions.
+- CTEs (`WITH`).
+- Views or materialized views.
+- Subqueries and window functions.
 - Stored procedures.
-- Database functions có side effects.
-- Các bảng, join table và secondary table không hiển thị rõ trong metadata query.
-- Dynamic SQL hoặc cú pháp dialect riêng.
+- Database functions with side effects.
+- Tables, join tables, and secondary tables not visible in query metadata.
+- Dynamic SQL or dialect-specific syntax.
 
-Vì vậy, **mức độ provider biết query phụ thuộc những bảng nào có thể khác**. Một số provider chọn flush thận trọng trước native query; một số API extension cho phép khai báo query spaces hoặc synchronized entities.
+Hence, **how accurately a provider knows which tables a query depends on can vary**. Some providers flush conservatively before native queries; some offer extension APIs to declare query spaces or synchronized entities.
 
-### Khác biệt giữa chuẩn EntityManager và API riêng của provider
+### Differences Between Standard `EntityManager` and Provider-Specific APIs
 
-Khi dùng Hibernate, chẳng hạn, cách đồng bộ native query qua **JPA `EntityManager`** có thể khác khi dùng trực tiếp API **Hibernate `Session`**; các version và tùy chọn `addSynchronizedEntityClass`/`addSynchronizedQuerySpace` có thể ảnh hưởng auto-flush.
+With Hibernate, for instance, native-query synchronization through **JPA `EntityManager`** can differ from using **Hibernate `Session`** directly; versions and options like `addSynchronizedEntityClass`/`addSynchronizedQuerySpace` affect auto-flush behavior.
 
-Điều này có hai hệ quả:
+Two consequences follow:
 
-1. Không lấy một ví dụ dùng `Session.createNativeQuery(...)` rồi khẳng định mọi `EntityManager.createNativeQuery(...)` hoạt động giống hệt.
-2. Nếu dùng extension provider để tối ưu flush, phải ghi rõ API, provider/version và query spaces được khai báo; khi nâng cấp phải chạy lại integration test.
+1. Do not take an example using `Session.createNativeQuery(...)` and assume every `EntityManager.createNativeQuery(...)` behaves identically.
+2. When using provider extensions to optimize flushing, document the API, provider/version, and declared query spaces, and re-run integration tests on upgrades.
 
-**Không có một câu “native query luôn flush” hoặc “native query không bao giờ flush” đúng cho mọi tổ hợp API, mode, transaction và provider.**
+**No blanket statement like “native queries always flush” or “native queries never flush” holds across all APIs, modes, transactions, and providers.**
 
-## 8. Một query không liên quan có phải flush không?
+## 8. Must an Unrelated Query Flush?
 
-Giả sử ứng dụng sửa Book nhưng đọc bảng Category:
+Suppose the application modifies `Book` while reading the `Category` table:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("Tên mới");
+book.rename("New title");
 
 List<?> categories = em.createNativeQuery(
     "SELECT category_code FROM categories"
 ).getResultList();
 ```
 
-Thay đổi `books.title` có thể không ảnh hưởng kết quả đọc `categories`. Một provider tối ưu có thể tránh flush nếu biết chắc query không phụ thuộc các bảng dirty.
+Changing `books.title` might not affect `categories` results. An optimizing provider might skip flushing if it is certain the query does not depend on dirty tables.
 
-Tuy vậy, native SQL khiến việc xác định dependency khó hơn. Provider có thể flush thận trọng vì:
+Still, native SQL complicates dependency detection. Providers may flush conservatively because:
 
-- Không biết tất cả bảng hoặc view mà query dùng.
-- Trigger/function có logic ẩn.
-- Có pending changes tới join/secondary/collection tables.
-- Provider không thực hiện native query space analysis.
-- Cấu hình chung lựa chọn flush rộng hơn.
+- Not all referenced tables or views are known.
+- Triggers or functions may contain hidden logic.
+- Pending changes may affect join, secondary, or collection tables.
+- The provider does not perform native query-space analysis.
+- Configuration favors broader flushing.
 
-Đừng dùng giả định “hai bảng khác nhau chắc chắn không flush” như hợp đồng nghiệp vụ.
+Do not rely on “two different tables definitely will not flush” as a business contract.
 
-Ngược lại, nếu query có thể **ảnh hưởng kết quả**, hãy quan tâm tới tính đúng trước khi tối ưu số flush. Tối ưu hóa dựa trên query spaces là chuyện provider-specific và cần đo SQL.
+Conversely, if a query **can depend on pending edits**, prioritize correctness before optimizing flush counts. Query-space optimization is provider-specific and should be measured via SQL logs.
 
-## 9. Native COUNT cũng có thể chịu ảnh hưởng của pending INSERT
+## 9. Native `COUNT` Can Also Be Affected by Pending `INSERT`s
 
-Giả sử đã tồn tại 10 Book thuộc danh mục `JAVA`:
+Suppose 10 `Book` rows already exist in category `JAVA`:
 
 ```java
 em.getTransaction().begin();
 
 Book newBook = new Book(
-    "JPA nâng cao",
+    "Advanced JPA",
     new BigDecimal("250000")
 );
 
@@ -489,25 +489,25 @@ Number rawCount = (Number) em.createNativeQuery(
 em.getTransaction().commit();
 ```
 
-Nếu INSERT còn pending khi native COUNT chạy, database chưa chắc chứa hàng mới. Trong AUTO trên joined transaction, những pending changes ảnh hưởng query cần được xử lý đúng theo semantics; provider có thể flush trước query.
+If the `INSERT` remains pending when native `COUNT` executes, the database might not contain the new row yet. Under `AUTO` in a joined transaction, pending changes affecting the query must be handled properly; the provider may flush before running the query.
 
-Tuy nhiên, trong entity ví dụ sử dụng `IDENTITY`, INSERT cũng có thể xảy ra sớm để lấy ID, trước cả thời điểm query. Vì thế **chỉ quan sát COUNT bao gồm sách mới không đủ chứng minh query đã kích hoạt flush**.
+However, because the example entity uses `IDENTITY`, the `INSERT` can also execute immediately to retrieve the ID, even before the query runs. Therefore, **merely observing that `COUNT` includes the new book does not prove the query triggered a flush**.
 
-Muốn kiểm tra SQL thực tế cần:
+To observe the actual SQL behavior:
 
-- Bật SQL logging/statistics phù hợp.
-- Biết ID generation strategy.
-- Phân biệt INSERT do `persist()` với INSERT do flush trước query.
-- Giữ transaction boundary rõ.
-- Dùng fixture có những dirty UPDATE/DELETE không phụ thuộc generated ID nếu mục tiêu test là query-triggered flush.
+- Enable SQL logging or provider statistics.
+- Know the ID generation strategy.
+- Distinguish an `INSERT` triggered by `persist()` from a flush triggered by a query.
+- Keep transaction boundaries explicit.
+- Test query-triggered flushing using dirty `UPDATE`/`DELETE` operations on pre-existing entities rather than `IDENTITY` inserts.
 
-### Kiểm thử có mục tiêu
+### Targeted Testing
 
-Nếu muốn xác minh AUTO xử lý update pending, hãy load một Book đã persist, đổi field, rồi native SELECT lọc theo **field đó**. Cách này giúp giảm biến số liên quan tới INSERT của IDENTITY.
+To verify that `AUTO` accounts for pending updates, load an existing persisted `Book`, modify a field, and run a native `SELECT` filtering on **that exact field**. This avoids noise from `IDENTITY` inserts.
 
-## 10. Native query có thể làm lỗi ghi xuất hiện tại dòng SELECT
+## 10. A Native Query Can Surface Write Failures at the `SELECT` Line
 
-Giả sử database có unique constraint:
+Suppose the database enforces a unique constraint:
 
 ```sql
 ALTER TABLE books
@@ -520,7 +520,7 @@ Code:
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-book.rename("Tên đã bị một sách khác dùng");
+book.rename("Title already used by another book");
 
 Object count = em.createNativeQuery(
     "SELECT COUNT(*) FROM books"
@@ -529,38 +529,38 @@ Object count = em.createNativeQuery(
 em.getTransaction().commit();
 ```
 
-Nếu query-triggered flush gửi `UPDATE` trước SELECT, database có thể ném constraint violation **ở `getSingleResult()`**, mặc dù SQL SELECT không có lỗi cú pháp.
+If query-triggered flushing emits an `UPDATE` prior to the `SELECT`, the database can throw a constraint violation **on `getSingleResult()`**, even though the `SELECT` SQL itself has no syntax errors.
 
-Tương tự, một query native có thể là điểm biểu hiện của:
+Similarly, a native query can become the point where errors surface from:
 
-- `NOT NULL` violation từ pending INSERT/UPDATE.
-- `UNIQUE` violation.
-- Foreign key violation.
-- Optimistic lock conflict của managed entity.
-- Lock timeout hoặc deadlock khi pending SQL được flush.
-- Lỗi conversion hoặc constraint check của DB.
+- `NOT NULL` violations from pending `INSERT`/`UPDATE`.
+- `UNIQUE` constraint violations.
+- Foreign key violations.
+- Optimistic lock conflicts on managed entities.
+- Lock timeouts or deadlocks when pending SQL flushes.
+- Database conversion or check-constraint failures.
 
-Khi debug, phải nhìn **câu SQL ghi được phát ngay trước query**, không kết luận “SELECT đếm làm hỏng dữ liệu”.
+When debugging, inspect the **write SQL emitted immediately before the query**, rather than blaming the `COUNT` SELECT for corrupting data.
 
-### Không chữa lỗi bằng cách đổi AUTO sang COMMIT tùy tiện
+### Do Not Mask Errors by Arbitrarily Switching `AUTO` to `COMMIT`
 
-`setFlushMode(COMMIT)` có thể làm thay đổi thời điểm biểu hiện lỗi. Nhưng nếu state không hợp lệ, lỗi có thể xuất hiện tại commit hoặc flush sau đó. **Flush mode không sửa được dữ liệu, mapping hay transaction nghiệp vụ đang sai.**
+Calling `setFlushMode(COMMIT)` may defer when the failure appears. However, if the state is invalid, the error will still trigger at commit or on a later flush. **Flush mode cannot fix invalid data, broken mappings, or flawed transaction logic.**
 
 ---
 
-## 11. Native UPDATE tạo managed entity stale như thế nào?
+## 11. How Native `UPDATE` Creates Stale Managed Entities
 
-Đây là chiều tương tác quan trọng thứ hai.
+This is the second major interaction direction.
 
 ```java
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-String before = book.getTitle();  // Ví dụ "JPA cơ bản".
+String before = book.getTitle();  // e.g., "Basic JPA".
 
 int affected = em.createNativeQuery(
     "UPDATE books SET title = ? WHERE id = ?"
-).setParameter(1, "SQL đã cập nhật")
+).setParameter(1, "Updated by SQL")
  .setParameter(2, 42L)
  .executeUpdate();
 
@@ -569,45 +569,45 @@ String after = book.getTitle();
 em.getTransaction().commit();
 ```
 
-Giả sử affected bằng 1. Native SQL đã ghi thay đổi ở DB trong transaction, nhưng `book` vẫn có thể giữ:
+Assuming `affected` is 1, native SQL wrote the change to the DB inside the transaction, yet `book` may still hold:
 
 ```text
-book.getTitle() = "JPA cơ bản"
+book.getTitle() = "Basic JPA"
 ```
 
-vì JPA provider không tự biết câu SQL đã sửa field nào của instance đang managed, trừ khi một cơ chế đồng bộ/invalidation cụ thể của provider xử lý.
+because the JPA provider does not automatically infer which managed fields were altered by the SQL, unless a specific provider synchronization/invalidation mechanism handles it.
 
-Quan trọng:
+Key points:
 
-- `executeUpdate()` thực thi bulk/native DML, không tương đương gọi `book.rename(...)`.
-- Không dựa vào `book.getTitle()` để xác nhận tác động native SQL vừa chạy.
-- Không mặc định `em.find(Book.class, 42L)` sẽ đọc DB lại nếu Book này đã managed.
-- Nếu tiếp tục cập nhật entity stale, có thể tạo xung đột/ghi đè.
+- `executeUpdate()` runs bulk/native DML, not `book.rename(...)`.
+- Do not rely on `book.getTitle()` to confirm the effect of native SQL.
+- Do not assume `em.find(Book.class, 42L)` will re-read the DB if that `Book` is already managed.
+- Continuing to update a stale entity risks conflicts or overwrites.
 
-### Vì sao `find()` có thể trả dữ liệu cũ?
+### Why Can `find()` Return Stale Data?
 
-Persistence context có identity map: trong cùng context, một persistent identity thường có một managed representative.
+The persistence context maintains an identity map: within one context, a persistent identity typically maps to a single managed representative.
 
 ```java
 Book sameBook = em.find(Book.class, 42L);
 
-System.out.println(book == sameBook); // Thường true nếu cùng managed identity.
+System.out.println(book == sameBook); // Usually true for the same managed identity.
 ```
 
-Provider có thể trả object đã quản lý, không phát SQL SELECT mới. Vì vậy `sameBook.getTitle()` có thể vẫn là state cũ, mặc dù DB đã nhận native UPDATE.
+The provider can return the already-managed object without emitting a new SQL SELECT. Thus `sameBook.getTitle()` may still reflect old state despite the native UPDATE.
 
-**`find()` không phải lệnh “bỏ cache và đọc lại từ database” trong mọi hoàn cảnh.**
+**`find()` is not a “bypass cache and reload from database” command under all circumstances.**
 
-## 12. Native SELECT trả scalar mới, getter vẫn cũ
+## 12. Native SELECT Returns a Fresh Scalar While Getters Stay Stale
 
-Trong cùng transaction:
+Within the same transaction:
 
 ```java
 Book book = em.find(Book.class, 42L);
 
 em.createNativeQuery(
     "UPDATE books SET title = ? WHERE id = ?"
-).setParameter(1, "Đã đổi bằng SQL")
+).setParameter(1, "Changed by SQL")
  .setParameter(2, 42L)
  .executeUpdate();
 
@@ -619,30 +619,30 @@ String dbTitle = (String) em.createNativeQuery(
 String objectTitle = book.getTitle();
 ```
 
-Một kết quả có thể là:
+One possible outcome:
 
 ```text
-dbTitle     = "Đã đổi bằng SQL"
-objectTitle = "JPA cơ bản"
+dbTitle     = "Changed by SQL"
+objectTitle = "Basic JPA"
 ```
 
-Đây **không nhất thiết là lỗi đọc database**. Native scalar query đọc một giá trị từ SQL, còn `book.getTitle()` trả state Java của entity managed. Hai kênh có thể chưa được đồng bộ từ DB về object.
+This is **not necessarily a database read bug**. The native scalar query reads a value via SQL, whereas `book.getTitle()` returns the Java state of the managed entity. The two channels have not been synchronized back from the DB to the Java object.
 
-Ví dụ trên giúp chẩn đoán: nếu native scalar SELECT thấy giá trị mới nhưng managed getter vẫn cũ, hãy xem xét **first-level cache/persistence context stale**.
+This diagnostic pattern is useful: if a native scalar SELECT sees the new value while the managed getter returns the old one, check for **first-level cache / stale persistence context**.
 
-### Không nên coi mọi native SELECT đều trả scalar
+### Not Every Native SELECT Returns a Scalar
 
 ```java
 em.createNativeQuery("SELECT id, title FROM books")
 ```
 
-thường trả mỗi hàng là `Object[]` khi không có result mapping đặc biệt. `createNativeQuery(sql, Book.class)` có thể trả managed Book entities. Khi đối chiếu hai kênh đọc, phải biết **result shape**.
+normally returns each row as `Object[]` without a dedicated result mapping, whereas `createNativeQuery(sql, Book.class)` can return managed `Book` entities. When comparing two read channels, know the **result shape**.
 
-Nếu muốn kiểm tra đúng giá trị DB trong ví dụ, scalar `SELECT title` thường rõ ràng hơn dùng entity result vì entity result có thể tái sử dụng managed representative trong context.
+To verify the exact DB value in this scenario, a scalar `SELECT title` is usually clearer than an entity result because entity results may reuse the existing managed representative in the context.
 
-## 13. Native query mapping sang entity không nhất thiết làm mới entity cũ
+## 13. Entity-Mapped Native Queries Do Not Automatically Refresh Existing Entities
 
-JPA cho phép:
+JPA allows:
 
 ```java
 Query query = em.createNativeQuery(
@@ -656,22 +656,22 @@ Book nativeBook = (Book) query
     .getSingleResult();
 ```
 
-Giả sử Book #42 đã nằm trong context. Provider phải tôn trọng identity semantics của managed entities. Khi native SQL result mapping trả Book, nó **không có nghĩa tự tạo một Book managed thứ hai cho cùng ID**, cũng không có nghĩa tự refresh mọi state theo đúng dữ liệu DB vừa được native UPDATE sửa.
+Suppose `Book #42` is already in the context. The provider must honor identity semantics for managed entities. When native SQL result mapping returns `Book`, it **neither instantiates a second managed `Book` for the same ID** nor guarantees refreshing all in-memory state from DB data modified by a native UPDATE.
 
-Vì vậy, nếu cần **đọc lại** state của entity đã managed, đừng coi `createNativeQuery(sql, Book.class)` là một lệnh refresh thay thế.
+Therefore, to **re-read** a managed entity's state, do not treat `createNativeQuery(sql, Book.class)` as a substitute for refresh.
 
-Có thể:
+Instead, you can:
 
-- Gọi `em.refresh(book)` khi book đang managed và ngữ cảnh phù hợp.
-- Kết thúc context cũ rồi mở EntityManager/transaction mới.
-- Dùng `em.clear()` có chủ đích sau khi xử lý pending changes, rồi tải entity lại.
-- Dùng projection/scalar để đối chiếu giá trị DB, nếu mục tiêu là quan sát chứ không đồng bộ state.
+- Call `em.refresh(book)` when `book` is managed and the context allows it.
+- End the old context and open a fresh `EntityManager`/transaction.
+- Intentionally call `em.clear()` after handling pending changes, then reload the entity.
+- Use a projection/scalar when the goal is observing DB values rather than synchronizing entity state.
 
-Các lựa chọn này có trade-off khác nhau, sẽ được phân tích cụ thể.
+Each option carries trade-offs analyzed in the sections below.
 
-## 14. `refresh()` sau native UPDATE
+## 14. `refresh()` After a Native `UPDATE`
 
-Nếu một entity đang managed, không còn thay đổi local muốn giữ và cần phản ánh state DB trong object, có thể làm:
+If an entity is managed, has no local edits you need to preserve, and must reflect DB state in memory:
 
 ```java
 em.getTransaction().begin();
@@ -680,7 +680,7 @@ Book book = em.find(Book.class, 42L);
 
 em.createNativeQuery(
     "UPDATE books SET title = ? WHERE id = ?"
-).setParameter(1, "Tên mới")
+).setParameter(1, "New title")
  .setParameter(2, 42L)
  .executeUpdate();
 
@@ -691,44 +691,44 @@ String freshTitle = book.getTitle();
 em.getTransaction().commit();
 ```
 
-Trong transaction với DB state phù hợp, `refresh(book)` yêu cầu provider đọc lại Book và cập nhật managed instance. Giá trị vừa sửa qua native SQL có thể được quan sát qua getter sau refresh.
+Inside a transaction with matching DB state, `refresh(book)` instructs the provider to reload `Book` and update the managed instance, making the native SQL edit visible via the getter.
 
-### Những rủi ro của refresh
+### Risks of `refresh()`
 
-- **`refresh()` có thể ghi đè thay đổi local chưa flush** trên entity.
-- Entity phải đang managed theo contract phù hợp; detached entity có thể gây `IllegalArgumentException`.
-- Nếu row đã bị native DELETE, refresh có thể thất bại vì entity không còn.
-- Nếu đang có association lazy/collection hoặc cascade REFRESH, phạm vi tác động cần được hiểu rõ.
-- Với cache và isolation, kết quả quan sát phụ thuộc chính sách persistence và DB.
-- Nếu transaction đã hỏng/rollback-only, không dùng refresh như cách “hồi sinh” nó.
+- **`refresh()` can overwrite unflushed local changes** on the entity.
+- The entity must be managed per contract; a detached entity may throw `IllegalArgumentException`.
+- If the row was removed by a native DELETE, `refresh` fails because the entity no longer exists.
+- Lazy associations, collections, or `CascadeType.REFRESH` can widen the refresh scope.
+- Caching and isolation affect what data is observed.
+- If the transaction is marked rollback-only or broken, do not expect `refresh` to “revive” it.
 
-Ví dụ mất thay đổi:
+Example of losing changes:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.changePrice(new BigDecimal("199000")); // pending local
+book.changePrice(new BigDecimal("199000")); // pending local edit
 
 em.createNativeQuery(
     "UPDATE books SET title = ? WHERE id = ?"
-).setParameter(1, "Tên SQL")
+).setParameter(1, "SQL title")
  .setParameter(2, 42L)
  .executeUpdate();
 
-em.refresh(book); // Có thể loại bỏ thay đổi giá pending!
+em.refresh(book); // May discard the pending price change!
 ```
 
-Nếu price cần lưu, phải thiết kế thứ tự flush và refresh rõ ràng, hoặc tách các thao tác thành transaction/context khác nhau.
+If the price edit must be saved, establish a clear `flush` and `refresh` order, or split operations across separate transactions/contexts.
 
-**Refresh là một quyết định bỏ/đọc lại state, không phải nút đồng bộ vô hại.**
+**`refresh()` is a deliberate decision to discard/reload state, not a harmless sync button.**
 
-## 15. `clear()` sau native SQL: lợi ích và nguy cơ
+## 15. `clear()` After Native SQL: Benefits and Risks
 
-`em.clear()` detach **tất cả** entity đang managed trong persistence context:
+`em.clear()` detaches **all** managed entities from the persistence context:
 
 ```java
 em.createNativeQuery(
     "UPDATE books SET title = ? WHERE id = ?"
-).setParameter(1, "Tên SQL")
+).setParameter(1, "SQL title")
  .setParameter(2, 42L)
  .executeUpdate();
 
@@ -737,9 +737,9 @@ em.clear();
 Book reloaded = em.find(Book.class, 42L);
 ```
 
-Do context không còn giữ representative cũ, `find()` có thể tải lại state từ DB theo cache/transaction semantics. Đây là cách làm hữu ích trong một số workflow bulk operations.
+Because the context no longer holds the old representative, `find()` can reload state from the DB under current cache and transaction semantics. This pattern is useful in certain bulk-operation workflows.
 
-Nhưng:
+However:
 
 ```java
 Book book42 = em.find(Book.class, 42L);
@@ -747,25 +747,25 @@ Book book43 = em.find(Book.class, 43L);
 
 book43.changePrice(new BigDecimal("350000")); // pending
 
-em.clear(); // book43 detached, thay đổi chưa flush có thể bị bỏ!
+em.clear(); // book43 becomes detached; unflushed changes may be lost!
 ```
 
-`clear()` không đồng bộ pending changes trước khi detach. Nếu muốn giữ các thay đổi pending, phải xử lý trước khi clear, thường bằng `flush()` trong transaction phù hợp — và phải hiểu việc flush đó sẽ ghi **tất cả thay đổi cần thiết**, không chỉ phần native SQL quan tâm.
+`clear()` does not synchronize pending changes before detaching. To preserve pending edits, handle them prior to clearing — typically via `flush()` inside an active transaction — keeping in mind that `flush()` writes **all pending changes**, not only those related to the native SQL.
 
-### Mẫu dùng có điều kiện
+### Conditional Usage Pattern
 
 ```java
 em.getTransaction().begin();
 
 applyManagedChanges(em);
-em.flush(); // Những thay đổi muốn giữ được đồng bộ.
+em.flush(); // Changes to keep are synchronized first.
 
 int updated = em.createNativeQuery(
     "UPDATE books SET published = true WHERE price > ?"
 ).setParameter(1, new BigDecimal("200000"))
  .executeUpdate();
 
-em.clear(); // Không còn dự định dùng các managed instances cũ.
+em.clear(); // No intention of reusing old managed instances.
 
 List<Book> reloaded = em.createQuery(
     "SELECT b FROM Book b WHERE b.published = true",
@@ -775,11 +775,11 @@ List<Book> reloaded = em.createQuery(
 em.getTransaction().commit();
 ```
 
-Đây là một chiến lược minh họa, không phải yêu cầu phải gọi `flush/clear` sau mọi native query. Nếu trong context có những pending changes không được phép flush ở thời điểm đó, cần tách transaction/context hoặc thiết kế lại.
+This illustrates one strategy, not a mandatory rule after every native query. If the context contains pending changes that must not be flushed at that point, split transactions/contexts or redesign the flow.
 
-## 16. `detach()` chỉ tách một entity, không refresh
+## 16. `detach()` Detaches One Entity Without Refreshing
 
-Thay vì `clear()` toàn bộ, có thể detach một entity cụ thể:
+Instead of calling `clear()` on everything, you can detach a specific entity:
 
 ```java
 Book old = em.find(Book.class, 42L);
@@ -791,27 +791,27 @@ em.detach(old);
 Book reloaded = em.find(Book.class, 42L);
 ```
 
-Sau `detach(old)`, `old` vẫn là Java object với state cũ. Nó không tự trở thành state mới, cũng không thể tự động nhận dirty checking từ context vừa tách.
+After `detach(old)`, `old` remains a Java object holding old state. It does not magically gain the new state, nor does it participate in dirty checking from the detached context.
 
-Điều cần lưu ý:
+Points to note:
 
-- `detach()` không phải `refresh()`.
-- Nó không tự detach mọi associated entity, trừ khi có cấu hình/semantics cascade DETACH phù hợp.
-- Nếu còn references từ các entity khác, object graph trong bộ nhớ có thể chứa một số instance detached cùng một số instance managed.
-- Nếu code sau đó `merge(old)`, nó có thể copy state stale ngược vào context.
+- `detach()` is not `refresh()`.
+- It does not automatically detach associated entities unless `CascadeType.DETACH` applies.
+- If references remain from other entities, the in-memory object graph can end up mixing detached and managed instances.
+- If code later calls `merge(old)`, it can copy stale state back into the context.
 
-Trong một đơn vị công việc xử lý dữ liệu phức tạp, **context mới sau native bulk DML** thường dễ suy luận hơn việc detach chọn lọc nhiều object rải rác.
+In complex data-processing units of work, a **fresh context after native bulk DML** is usually easier to reason about than selectively detaching scattered objects.
 
-## 17. Vì sao `flush()` không làm stale managed entity tự đổi?
+## 17. Why `flush()` Does Not Update Stale Managed Entities
 
-Một nhầm lẫn:
+A common misconception:
 
 ```java
 Book book = em.find(Book.class, 42L);
 
 em.createNativeQuery(
     "UPDATE books SET title = ? WHERE id = ?"
-).setParameter(1, "Tên SQL")
+).setParameter(1, "SQL title")
  .setParameter(2, 42L)
  .executeUpdate();
 
@@ -820,21 +820,21 @@ em.flush();
 String title = book.getTitle();
 ```
 
-`flush()` đồng bộ **thay đổi trong persistence context xuống database**. Nó không có nhiệm vụ truy vấn lại những cột vừa được native UPDATE làm thay đổi và gán vào `book`.
+`flush()` synchronizes **persistence context changes down to the database**. It does not re-query columns modified by a native `UPDATE` and push them back into `book`.
 
-Vì vậy, `book.getTitle()` vẫn có thể cũ sau `em.flush()`.
+Thus, `book.getTitle()` can still return stale state after `em.flush()`.
 
-Thậm chí flush có thể tạo thêm nguy cơ: nếu `book` bị sửa một field khác, provider có thể phát `UPDATE` từ state managed cũ và vô tình ảnh hưởng cột đã được native SQL sửa.
+Flushing can even introduce a hazard: if another field on `book` was modified, the provider might emit an `UPDATE` using stale managed fields, inadvertently overwriting columns updated by the native SQL.
 
-Quy tắc:
+Rule of thumb:
 
-> Khi vấn đề là **DB có dữ liệu mới nhưng managed object vẫn cũ**, hãy nghĩ tới `refresh()`, `clear()` hoặc context mới — không chỉ `flush()`.
+> When the issue is **the DB has new data while the managed object is stale**, look to `refresh()`, `clear()`, or a fresh context — not just `flush()`.
 
-Ngược lại, khi vấn đề là **managed object mới nhưng SQL chưa thấy**, hãy nghĩ tới flush mode và `flush()` trước native SELECT.
+Conversely, when the issue is **the managed object has new edits that SQL cannot see yet**, look to flush mode and `flush()` before running the native SELECT.
 
-## 18. Nguy cơ lost update khi trộn native SQL và dirty checking
+## 18. Risk of Lost Updates When Mixing Native SQL and Dirty Checking
 
-Giả sử Book #42 ban đầu:
+Suppose `Book #42` starts with:
 
 ```text
 title="A", price=100000, version=3
@@ -856,7 +856,7 @@ book.changePrice(new BigDecimal("120000"));
 em.flush();
 ```
 
-Nếu provider phát SQL UPDATE chứa cả title và price từ entity managed (không chỉ cột dirty), nó có thể ghi:
+If the provider emits an SQL `UPDATE` containing both `title` and `price` from the managed entity (not only dirty columns), it may execute:
 
 ```sql
 UPDATE books
@@ -864,31 +864,31 @@ SET title = 'A', price = 120000, version = 4
 WHERE id = 42 AND version = 3;
 ```
 
-Lúc đó title vừa được native SQL đổi thành B có nguy cơ bị ghi đè về A.
+The title `"B"` written by native SQL risks being overwritten back to `"A"`.
 
-Nếu provider sử dụng dynamic update chỉ với field dirty, SQL có thể chỉ sửa price/version. Nhưng **không được dựa vào chiến lược dynamic update riêng của provider như cơ chế bảo vệ dữ liệu**.
+If the provider uses dynamic updates touching only dirty columns, the SQL might update only `price` and `version`. Yet **you must not rely on a provider-specific dynamic-update strategy as your data protection mechanism**.
 
-### Vì sao `@Version` chưa chắc bảo vệ?
+### Why `@Version` Might Not Catch This
 
-Native UPDATE:
+A native UPDATE:
 
 ```sql
 UPDATE books SET title = 'B' WHERE id = 42;
 ```
 
-thông thường không tăng version tự động theo `@Version`, vì đó là SQL do ứng dụng tự viết. Managed Book vẫn có version 3; provider có thể cho rằng version chưa đổi và UPDATE thành công.
+normally does not increment `@Version`, because you wrote the SQL manually. The managed `Book` still holds version 3, so the provider assumes the version is unchanged and its UPDATE succeeds.
 
-Để tránh mất cập nhật:
+To prevent lost updates:
 
-1. Không trộn native DML và các thay đổi entity managed trên cùng hàng trong cùng context khi không cần.
-2. Nếu phải trộn, xác định thứ tự: `flush()` pending state cần giữ **trước** native DML.
-3. Sau native DML, `refresh()` các managed entities liên quan hoặc kết thúc context và đọc lại.
-4. Nếu concurrency quan trọng, native SQL phải tự bảo đảm điều kiện version/locking phù hợp.
-5. Ưu tiên entity update bình thường nếu nghiệp vụ cần optimistic locking, callbacks, converters/cascade theo lifecycle JPA.
+1. Avoid mixing native DML and managed entity edits on the same row within the same context unnecessarily.
+2. When mixing is unavoidable, enforce order: `flush()` pending state to keep **before** native DML.
+3. After native DML, `refresh()` affected managed entities or close the context and reload.
+4. Where concurrency matters, ensure native SQL applies proper version checks or locking.
+5. Prefer regular entity updates when business logic depends on optimistic locking, callbacks, converters, or JPA lifecycle cascades.
 
-## 19. Native UPDATE và versioning chủ động
+## 19. Native `UPDATE` and Explicit Versioning
 
-Một native update có thể dùng optimistic locking thủ công:
+A native update can apply optimistic locking manually:
 
 ```sql
 UPDATE books
@@ -896,7 +896,7 @@ SET title = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ```
 
-Trong Java:
+In Java:
 
 ```java
 int affected = em.createNativeQuery(
@@ -915,31 +915,31 @@ if (affected != 1) {
 }
 ```
 
-Ví dụ này áp dụng một điều kiện version ở SQL và tăng version khi UPDATE thành công. Nó không có nghĩa mọi business constraint đã được giải quyết. Cần:
+This example checks the version in SQL and increments it on a successful UPDATE. Still, it does not solve all business concerns on its own. You need:
 
-- Có transaction phù hợp.
-- Kiểm tra `affected` theo semantics của DB/JDBC/provider.
-- Xác định phép tăng version tương thích schema và data type.
-- Không giữ/tiếp tục dùng managed Book stale trong context cũ.
-- Xác nhận optimistic locking và cách update version bằng integration test trên database mục tiêu.
+- An active transaction.
+- Checking `affected` under DB/JDBC/provider semantics.
+- Schema- and type-compatible version incrementing.
+- Avoiding continued use of stale managed `Book` instances in the old context.
+- Integration tests on the target database verifying optimistic locking and version updates.
 
-Nếu native DML đã thay version trong DB, managed instance đang giữ version cũ có thể bị xung đột ở flush sau. Đây có thể là **tín hiệu bảo vệ đúng**, nhưng không phải cách “tự refresh” state.
+If native DML bumped the version in the DB, a managed instance holding the old version may fail on a later flush. That is a **valid protective failure**, not an automatic state refresh.
 
-### Native bulk update có bypass callback không?
+### Does Native Bulk Update Bypass Callbacks?
 
-Native SQL DML không đi qua toàn bộ vòng đời cập nhật managed entity như khi provider dirty-checks một Book rồi phát UPDATE. Vì vậy không giả định:
+Native SQL DML bypasses the managed entity update lifecycle used when the provider dirty-checks a `Book` and generates an `UPDATE`. Therefore, do not assume:
 
-- `@PreUpdate`/`@PostUpdate` chạy như khi sửa managed entity.
-- Cascade hoặc orphanRemoval được xử lý.
-- Version được tăng tự động.
-- Validation ở Java domain method đã được chạy.
-- Trạng thái Java object đã được cập nhật.
+- `@PreUpdate`/`@PostUpdate` execute as on managed entity updates.
+- Cascades or `orphanRemoval` run.
+- Versions increment automatically.
+- Java domain validation ran.
+- Java object state was updated.
 
-Nếu nghiệp vụ dựa vào các hành vi đó, phải dùng cơ chế phù hợp hoặc thiết kế chúng rõ ràng ở SQL/service.
+If business rules rely on those behaviors, use managed operations or enforce equivalent logic explicitly in SQL/services.
 
-## 20. Native DELETE và entity còn trong persistence context
+## 20. Native `DELETE` While an Entity Remains in the Persistence Context
 
-Ví dụ:
+Example:
 
 ```java
 em.getTransaction().begin();
@@ -951,32 +951,32 @@ int deleted = em.createNativeQuery(
 ).setParameter(1, 42L)
  .executeUpdate();
 
-String oldTitle = book.getTitle(); // Object Java vẫn tồn tại.
+String oldTitle = book.getTitle(); // Java object still exists.
 
 em.getTransaction().commit();
 ```
 
-Sau native DELETE, Book #42 có thể không còn hàng trong DB, nhưng object `book` vẫn tồn tại trong heap và có thể vẫn managed theo view của persistence context. Getter của nó không phải phép kiểm tra hàng DB còn tồn tại.
+After the native `DELETE`, `Book #42` may no longer have a row in the database, yet the `book` object remains on the heap and may still appear managed to the persistence context. Calling its getters does not test whether the DB row still exists.
 
-Ngay cả `em.find(Book.class, 42L)` trong cùng context cũng có thể trả lại instance đã managed, thay vì báo null. Nếu ứng dụng tiếp tục sửa entity và flush, provider có thể gặp:
+Even `em.find(Book.class, 42L)` in the same context can still return the managed instance rather than `null`. If the application continues modifying that entity and flushes, the provider may encounter:
 
-- Entity not found/stale state.
+- Entity not found / stale state.
 - Optimistic lock conflict.
-- Một câu UPDATE ảnh hưởng 0 hàng.
-- Exception tùy provider.
+- An `UPDATE` affecting 0 rows.
+- Provider-specific exceptions.
 
-### Đọc lại sau delete
+### Reading Back After Delete
 
-Nếu cần xác nhận dữ liệu sau native DELETE:
+To verify data after a native `DELETE`:
 
 ```java
-em.flush(); // Chỉ khi cần lưu pending changes hợp lệ khác.
+em.flush(); // Only if other valid pending changes need saving.
 em.clear();
 
 Book afterDelete = em.find(Book.class, 42L);
 ```
 
-Hoặc, rõ hơn cho kết quả **đã commit**, kết thúc transaction/context thao tác rồi dùng một EntityManager mới:
+Or, even clearer for verifying **committed** results, close the working transaction/context and use a fresh `EntityManager`:
 
 ```java
 EntityManager verifyEm = emf.createEntityManager();
@@ -988,25 +988,25 @@ try {
 }
 ```
 
-Lưu ý: Không thêm `em.flush()` sau DELETE như thói quen nếu đang có managed entity stale cần tránh ghi. Chỉ flush khi hiểu rõ pending state. Với native DELETE và dữ liệu liên quan, foreign key constraints/DB cascades có thể quyết định SQL thành công hay thất bại; JPA cascade từ `em.remove(entity)` không tự được kích hoạt bởi câu SQL DELETE tùy ý.
+Note: do not call `em.flush()` reflexively after `DELETE` if stale managed entities are lingering and should not be flushed. Flush only when you understand all pending state. For native `DELETE` affecting related rows, database foreign-key constraints/cascades govern whether SQL succeeds or fails; JPA cascades from `em.remove(entity)` are not triggered automatically by arbitrary SQL `DELETE` statements.
 
-## 21. Native query và các association/collection đang managed
+## 21. Native Queries and Managed Associations/Collections
 
-Giả sử Order có collection OrderLine:
+Suppose `Order` has an `OrderLine` collection:
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines;
 ```
 
-Ứng dụng đã load:
+The application loads:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 int before = order.getLines().size();
 ```
 
-Rồi thực thi:
+Then executes:
 
 ```java
 em.createNativeQuery(
@@ -1015,95 +1015,95 @@ em.createNativeQuery(
  .executeUpdate();
 ```
 
-Database xóa các hàng OrderLine theo điều kiện, nhưng collection `order.lines` đã load **không tự được làm rỗng**. Nếu nó còn nằm trong persistence context và ứng dụng tiếp tục sử dụng, object graph có thể stale.
+The database deletes the matching `OrderLine` rows, yet the already-loaded `order.lines` collection **is not automatically emptied**. If it remains in the persistence context and the application continues reading it, the object graph will be stale.
 
-Cần hiểu thêm:
+Keep in mind:
 
-- Inverse/owning association mapping không tự sửa relationship Java khi native DML chạy.
-- Native DELETE không đi qua `orphanRemoval` như thao tác gỡ child khỏi managed collection.
-- Database `ON DELETE CASCADE` cũng không tự xóa Java objects khỏi collection đã load.
-- Nếu có second-level cache hoặc collection cache, cần xét chính sách cache invalidation của provider.
+- Neither owning nor inverse association mappings automatically repair Java relationships when native DML runs.
+- Native `DELETE` does not trigger `orphanRemoval` like removing a child from a managed collection.
+- Database `ON DELETE CASCADE` likewise does not remove Java objects from an already-loaded collection.
+- With second-level or collection caches enabled, review provider cache invalidation policies.
 
-### Biện pháp
+### Mitigation
 
-Nếu toàn bộ graph đã bị ảnh hưởng, thường dễ kiểm soát hơn khi:
+When an entire graph is affected, it is usually safer to:
 
-1. Flush pending managed changes cần lưu trước native SQL.
-2. Thực thi native SQL.
-3. Kết thúc transaction/context và dùng context mới để đọc graph, hoặc clear/refresh có mục đích.
-4. Tránh merge các detached graphs đã stale vào một context mới.
+1. Flush pending managed edits you intend to save before running native SQL.
+2. Execute the native SQL.
+3. End the transaction/context and read the graph in a fresh context, or clear/refresh purposefully.
+4. Avoid merging stale detached graphs into a new context.
 
-Nếu thao tác cần cascade/orphanRemoval đúng ngữ nghĩa entity, cân nhắc thao tác qua managed association/service thay vì native DML.
+If an operation relies on entity cascade or `orphanRemoval` semantics, consider performing it via managed associations/services instead of native DML.
 
-## 22. Cache cấp một và cấp hai
+## 22. First-Level and Second-Level Caches
 
-### First-level cache
+### First-Level Cache
 
-First-level cache/identity map là thành phần gắn với persistence context. Đây là lý do `em.find()` có thể trả lại managed Book cũ sau native UPDATE.
+The first-level cache / identity map is bound to the persistence context. That is why `em.find()` can return the old managed `Book` after a native `UPDATE`.
 
-`em.clear()` làm mất managed state từ context; `em.refresh(book)` có thể cập nhật một managed entity.
+`em.clear()` drops managed state from the context; `em.refresh(book)` updates a managed entity from the DB.
 
-### Second-level cache
+### Second-Level Cache
 
-Second-level cache là shared cache tùy provider/configuration. Native SQL DML hoặc SQL thực hiện ngoài ORM có thể khiến các entry cache không còn khớp DB nếu cơ chế invalidation không được thiết lập phù hợp.
+The second-level cache is a shared cache depending on provider and configuration. Native SQL DML or SQL executed outside the ORM can leave cache entries out of sync with the DB unless invalidation is configured properly.
 
-Các chi tiết phụ thuộc:
+Behavior depends on:
 
-- Provider và cache strategy.
-- Query/cache region.
-- Native query được JPA/provider biết ảnh hưởng những bảng nào.
-- Cách dữ liệu được cập nhật từ bên ngoài (JDBC, batch job, trigger, ứng dụng khác).
-- Transaction completion/invalidation.
+- Provider and cache strategy.
+- Query/cache regions.
+- Whether the JPA provider knows which tables the native query affects.
+- External data updates (JDBC, batch jobs, triggers, other applications).
+- Transaction completion and invalidation rules.
 
-Không có một lệnh `clear()` trên EntityManager bảo đảm xóa **toàn bộ** second-level cache cho mọi provider. Nó chủ yếu xử lý persistence context hiện tại.
+Calling `clear()` on `EntityManager` does not guarantee clearing the **entire** second-level cache across providers; it primarily targets the current persistence context.
 
-Nếu cần kiểm soát shared cache, JPA có API `EntityManagerFactory.getCache()` với các thao tác như `evict(...)` và `evictAll()` theo ngữ nghĩa chuẩn, đồng thời provider có thể có API cache riêng. Chỉ evict đúng phạm vi cần thiết; `evictAll()` bừa bãi có thể gây giảm hiệu năng lớn.
+To manage the shared cache directly, JPA exposes `EntityManagerFactory.getCache()` with standard operations like `evict(...)` and `evictAll()`, alongside provider-specific cache APIs. Evict only what is necessary; indiscriminate `evictAll()` calls can severely degrade performance.
 
-### Native scalar SELECT có dùng cache managed entity không?
+### Do Native Scalar SELECTs Use Managed Entity Caching?
 
-Nếu query trả scalar từ SQL, nó thường không trả một managed entity qua identity map. Nhưng JDBC/provider query caching, transaction caching hoặc đặc thù provider có thể tác động. Vì vậy khi dùng scalar query để đối chiếu DB, hãy biết mình đang kiểm thử gì và có query cache đặc biệt hay không.
+When a query returns scalars directly from SQL, it does not return managed entities from the identity map. Still, JDBC/provider query caching, transaction caches, or provider quirks can intervene. When using scalar queries to inspect the DB, be clear about what you are testing and whether query caching is active.
 
-Đối với test tập trung vào database state đã commit, dùng EntityManager/context mới, kiểm soát cache và có thể JDBC độc lập khi cần phân tích sâu.
+For tests asserting committed database state, use a fresh `EntityManager`/context, control caching explicitly, and inspect via independent JDBC if deeper analysis is needed.
 
-## 23. Flush trước native DML: thứ tự thao tác an toàn hơn
+## 23. Flushing Before Native DML: A Safer Operation Order
 
-Một workflow có pending state:
+A workflow with pending state:
 
 ```java
 Book bookA = em.find(Book.class, 42L);
-bookA.rename("Tên theo nghiệp vụ");
+bookA.rename("Business title");
 
-// Sau đó native bulk SQL cập nhật những Book khác:
+// Later, native bulk SQL updates other Books:
 em.createNativeQuery(
     "UPDATE books SET published = true WHERE price > ?"
 ).setParameter(1, new BigDecimal("200000"))
  .executeUpdate();
 ```
 
-Các nguy cơ:
+Risks:
 
-- Pending changes ở Book A có thể ảnh hưởng predicate của native UPDATE (nếu điều kiện phụ thuộc field vừa sửa).
-- Provider có thể flush tự động hoặc không theo mode/implementation.
-- Bulk SQL có thể tác động Book A hoặc Book khác đang managed.
-- Managed entities không tự nhận state mới sau native DML.
-- Flush sau đó có thể ghi chồng các thay đổi bulk SQL.
+- Pending edits on `Book A` might affect the native `UPDATE` predicate if the condition inspects the edited field.
+- The provider may or may not auto-flush depending on mode and implementation.
+- Bulk SQL may affect `Book A` or other managed `Book` instances.
+- Managed entities do not automatically reflect post-DML state.
+- A subsequent flush could overwrite bulk SQL changes.
 
-Một thứ tự có chủ đích hơn:
+A more intentional sequence:
 
 ```java
 em.getTransaction().begin();
 
 applyManagedChanges(em);
 
-em.flush(); // Bảo đảm pending changes cần lưu được đưa xuống DB.
+em.flush(); // Ensure pending changes to keep reach the DB first.
 
 int updated = em.createNativeQuery(
     "UPDATE books SET published = true WHERE price > ?"
 ).setParameter(1, new BigDecimal("200000"))
  .executeUpdate();
 
-// Sau bulk DML không tiếp tục dùng managed Book đã tải
-// như thể chúng tự phản ánh cờ published mới.
+// After bulk DML, do not keep using previously loaded managed Books
+// as if they automatically reflect the new published flag.
 
 em.clear();
 
@@ -1115,36 +1115,36 @@ List<Book> publishedBooks = em.createQuery(
 em.getTransaction().commit();
 ```
 
-Tuy vậy, đây **không phải công thức áp dụng máy móc**. Nếu native SQL có cùng mục tiêu cập nhật một entity đang dirty hoặc thay đổi version, việc flush trước chỉ giải quyết phần đầu; bạn vẫn phải xác định lại context state sau native DML.
+Even so, this is **not a mechanical recipe**. If the native SQL targets an entity that is currently dirty or alters its version, flushing beforehand only solves the first step; you still must reconcile context state after the native DML.
 
-### Khi nào nên tách hẳn transaction?
+### When Should Transactions Be Split Completely?
 
-Nếu workflow bao gồm:
+If a workflow combines:
 
-1. Nhiều entity operations có cascade/callback.
-2. Một native bulk DML lớn.
-3. Tiếp tục domain logic trên cùng aggregate.
+1. Multiple entity operations relying on cascades and callbacks.
+2. Large native bulk DML.
+3. Subsequent domain logic on the same aggregates.
 
-việc chia thành những đơn vị công việc rõ ràng có thể an toàn hơn. Nhưng chia transaction cũng thay đổi atomicity và consistency, nên chỉ thực hiện khi nghiệp vụ chấp nhận. Không nên tách transaction chỉ để né một lỗi stale state mà làm mất tính nguyên tử cần thiết.
+splitting into separate units of work can be safer. However, splitting transactions also changes atomicity and consistency boundaries, so do it only when business requirements allow. Never split a transaction solely to dodge a stale-state bug at the cost of breaking required atomicity.
 
-## 24. Vì sao native SQL có thể không nhìn thấy pending changes ngoài joined transaction?
+## 24. Why Native SQL May Miss Pending Changes Outside a Joined Transaction
 
-Bảo đảm flush của JPA gắn với trạng thái **persistence context tham gia transaction**. Khi không có joined active transaction, provider không flush pending modifications xuống DB chỉ vì có một query AUTO.
+JPA's flush guarantees apply when the **persistence context is joined to an active transaction**. Without a joined active transaction, the provider does not flush pending writes down to the DB merely because an `AUTO`-mode query runs.
 
-Do đó, phải phân biệt:
+Distinguish three cases:
 
 ```text
-A. Active transaction + persistence context joined
-   → AUTO có ngữ nghĩa đồng bộ các pending changes liên quan.
+A. Active transaction + joined persistence context
+   → AUTO enforces synchronizing relevant pending changes.
 
-B. Không có active/joined transaction
-   → Không thể suy query AUTO sẽ tự flush ghi dữ liệu.
+B. No active / joined transaction
+   → Do not assume an AUTO query will flush writes.
 
-C. Transaction có nhưng context unsynchronized chưa join
-   → Cần xét joinTransaction() và lifecycle tương ứng.
+C. Transaction active, but unsynchronized context not joined
+   → Check joinTransaction() and lifecycle rules.
 ```
 
-Với application-managed resource-local EntityManager:
+With an application-managed `RESOURCE_LOCAL` `EntityManager`:
 
 ```java
 em.getTransaction().begin();
@@ -1159,19 +1159,19 @@ try {
 }
 ```
 
-Với JTA hoặc Spring, transaction được container/framework quản lý theo contract phù hợp. Không sao chép `em.getTransaction()` vào một container-managed JTA EntityManager.
+In JTA or Spring, transactions are coordinated by the container or framework under their contract. Never call `em.getTransaction()` on a container-managed JTA `EntityManager`.
 
-Native SELECT có thể chạy ngoài transaction trong những trường hợp được phép, nhưng điều đó không có nghĩa nó tự commit hoặc tự đồng bộ managed changes của một context không joined.
+A native `SELECT` may execute outside a transaction where permitted, yet that does not cause it to commit or flush managed edits from an unjoined context.
 
-## 25. Rollback sau native query và trạng thái object Java
+## 25. Rollback After Native Queries and Java Object State
 
-Nếu giao dịch gồm:
+Suppose a transaction executes:
 
 ```java
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-book.rename("Tên local");
+book.rename("Local title");
 
 em.flush();
 
@@ -1184,56 +1184,56 @@ em.createNativeQuery(
 em.getTransaction().rollback();
 ```
 
-Khi rollback thành công, các SQL UPDATE thuộc transaction đó được hoàn tác ở DB. Nhưng object Java `book` vẫn có thể giữ title `"Tên local"`, thậm chí version/state khác so với DB.
+When the rollback completes, SQL `UPDATE`s within that transaction are undone in the DB. However, the Java `book` object may still retain title `"Local title"` and diverge in version or state from the database.
 
-Vì thế:
+Therefore:
 
-- **Rollback database không phải undo các setters.**
-- Sau rollback hoặc lỗi persistence, không tiếp tục dùng entity graph cũ như nguồn dữ liệu đã commit.
-- Kết thúc persistence context của đơn vị công việc thất bại; mở context mới và đọc lại nếu cần.
-- Không vô điều kiện merge object đã trải qua rollback vì nó có thể chứa thay đổi bị từ chối.
-- Nếu cần retry, retry command/DTO trong transaction mới thay vì tái dùng graph stale.
+- **Database rollback does not undo Java setters.**
+- After a rollback or persistence exception, do not keep using the old entity graph as committed data.
+- Discard the failed unit-of-work persistence context; open a new context and reload if needed.
+- Never blindly `merge` objects from a rolled-back context, as they may carry rejected changes.
+- To retry, replay the command/DTO inside a new transaction rather than reusing a stale graph.
 
-Một câu native SELECT chạy trong transaction trước rollback có thể đã thấy giá trị chưa commit của chính transaction; kết quả đó không chứng minh giá trị được lưu bền vững sau rollback.
+A native `SELECT` executed earlier in the transaction prior to rollback may have observed uncommitted writes from that transaction; those reads do not prove durability after rollback.
 
-## 26. Hai phép kiểm tra khác nhau: trong transaction và sau commit
+## 26. Two Different Verifications: In-Transaction vs. Post-Commit
 
-Khi xây integration test, cần quyết định mình muốn xác minh:
+When designing integration tests, decide explicitly what you want to verify:
 
-1. **Read-your-writes trong một transaction:** sau flush, native SELECT trong transaction có quan sát thay đổi không?
-2. **Database state sau commit:** sau khi transaction kết thúc, một EntityManager mới có thấy dữ liệu đã được commit không?
-3. **Managed object stale sau native DML:** cùng một context, getter có còn state cũ không?
-4. **Refresh/clear hiệu quả:** sau thao tác làm mới phù hợp, entity được đọc lại có phản ánh thay đổi DB không?
-5. **Rollback:** native SQL đã chạy nhưng DB không giữ thay đổi của transaction.
+1. **Read-your-writes within a transaction:** after flushing, does a native `SELECT` inside the same transaction observe the edit?
+2. **Database state after commit:** after the transaction finishes, does a fresh `EntityManager` see the committed data?
+3. **Stale managed object after native DML:** within the same context, do getters still return old state?
+4. **Effectiveness of `refresh`/`clear`:** after proper refresh actions, does the reloaded entity reflect DB updates?
+5. **Rollback:** native SQL executed, yet the DB did not retain changes from the rolled-back transaction.
 
-Những mục tiêu này không thể gộp thành một assertion trên `book.getTitle()`.
+These goals cannot all be collapsed into a single assertion on `book.getTitle()`.
 
-Ví dụ test chỉ có:
+A test doing only:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("Mới");
-assertEquals("Mới", book.getTitle());
+book.rename("New");
+assertEquals("New", book.getTitle());
 ```
 
-**Không kiểm thử flush hay native SQL**. Nó chỉ chứng minh setter và getter Java hoạt động.
+**tests neither flush nor native SQL** — it only proves the Java setter and getter work.
 
-Tương tự:
+Similarly:
 
 ```java
 em.createNativeQuery("UPDATE ...").executeUpdate();
-assertEquals("Cũ", book.getTitle());
+assertEquals("Old", book.getTitle());
 ```
 
-có thể minh họa stale context, nhưng không chứng minh DB đã commit và không chứng minh mapping refresh đúng.
+can illustrate a stale context, yet proves neither DB commit nor proper refresh mapping.
 
-Test cần có fixture, transaction boundaries và quan sát cả hai phía.
+Tests need clean fixtures, explicit transaction boundaries, and observations from both sides.
 
-## 27. Chuẩn bị integration test với EntityManagerFactory
+## 27. Setting Up Integration Tests with `EntityManagerFactory`
 
-Giả sử dự án có persistence unit thử nghiệm tên `integration-test`, entity Book đã đăng ký và database/schema tương thích.
+Assume the project configures a test persistence unit named `integration-test` with the `Book` entity registered and a compatible database/schema.
 
-Một helper resource-local:
+A `RESOURCE_LOCAL` test helper:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1286,19 +1286,19 @@ public final class JpaTestTransactions {
 }
 ```
 
-Các test dưới đây giả định có fixture Book #42 được commit, hoặc một helper seed dữ liệu tạo Book mới và trả về ID. Không nên hardcode ID 42 trong test chạy trên database được chia sẻ; ưu tiên tạo mỗi test một Book với khóa định danh/giá trị riêng.
+The tests below assume a committed fixture `Book` (e.g., via a seeding helper that creates a new `Book` and returns its ID). Avoid hardcoding ID 42 in tests sharing a database; create a dedicated `Book` with isolated IDs/values per test.
 
-### Vì sao dùng context khác ở bước assert?
+### Why Use a Different Context at the Assertion Step?
 
-Một test dùng cùng EntityManager để seed, sửa native và assert có thể đọc lại **managed object cũ**, không phải dữ liệu DB sau commit. Khi cần kiểm tra kết quả thực sự, hãy **đóng context thao tác và mở context kiểm chứng mới**.
+A test using the exact same `EntityManager` to seed, run native edits, and assert can accidentally read the **old managed object** instead of committed DB data. To verify actual persisted outcomes, **close the working context and open a fresh verification context**.
 
-Nếu dùng Spring `@DataJpaTest`, cần biết các test thường rollback theo mặc định. Khi mục tiêu là kiểm tra sau commit, hãy thiết kế transaction boundaries cụ thể (ví dụ `TestTransaction`, `TransactionTemplate` hoặc test tích hợp ngoài test transaction), không chỉ dựa vào một assert trong context sẽ rollback.
+When using Spring `@DataJpaTest`, remember tests roll back by default. When testing post-commit state, configure explicit transaction boundaries (such as `TestTransaction`, `TransactionTemplate`, or non-transactional test methods) instead of asserting inside a transaction destined to roll back.
 
 ---
 
-## 28. Test A: explicit flush làm native SELECT nhìn thấy thay đổi
+## 28. Test A: Explicit Flush Makes Managed Edits Visible to Native `SELECT`
 
-Mục tiêu là kiểm thử một điều portable và có ý định rõ: flush trước khi native SELECT trong cùng transaction.
+Goal: verify a portable, intentional guarantee — flushing before a native `SELECT` inside the same transaction.
 
 ```java
 @Test
@@ -1330,24 +1330,24 @@ void nativeSelectReadsManagedChangeAfterExplicitFlush() {
 }
 ```
 
-Điều test chứng minh:
+What this test proves:
 
-- JPA managed change đã được flush trước native query.
-- SQL scalar SELECT trong cùng transaction đọc được giá trị đã được đồng bộ.
-- Không cần commit để transaction tự đọc thay đổi của mình.
+- The JPA managed change flushed prior to the native query.
+- The scalar SQL `SELECT` in the same transaction observed the synchronized value.
+- Commit is not required for a transaction to read its own flushed writes.
 
-Điều test **không** chứng minh:
+What this test does **not** prove:
 
-- Nhà cung cấp sẽ luôn flush tự động trước mọi native query.
-- Một transaction khác đã nhìn thấy dữ liệu chưa commit.
-- Thay đổi sẽ tồn tại sau rollback.
-- Native UPDATE sẽ tự làm mới mọi managed entity.
+- That the provider always auto-flushes before every native query.
+- That another transaction can see uncommitted data.
+- That the change survives rollback.
+- That native `UPDATE` refreshes managed entities.
 
-Nếu test này thất bại, cần kiểm tra transaction participation, mapping cột, DB connection, SQL, fixture và flush error trước khi kết luận JPA behavior.
+If this test fails, inspect transaction participation, column mappings, database connection, SQL syntax, fixtures, and flush errors before drawing conclusions about JPA semantics.
 
-## 29. Test B: quan sát AUTO native SELECT khi có dirty entity
+## 29. Test B: Observing `AUTO` Native `SELECT` with Dirty Entities
 
-Mục tiêu là hiểu hành vi trên provider đang dùng và bảo đảm kết quả mong muốn trong AUTO:
+Goal: observe your provider's behavior and confirm expected results under `AUTO`:
 
 ```java
 @Test
@@ -1377,17 +1377,17 @@ void autoNativeQueryAccountsForRelevantPendingChange() {
 }
 ```
 
-Điều test tập trung vào **kết quả query**. Nó không nên assert một số lượng SQL UPDATE cố định, bởi provider có thể flush theo cách khác, ID strategy có hiệu ứng riêng, hoặc sử dụng những tối ưu hóa không giống nhau giữa versions.
+This test focuses on **query results**. It should not assert a rigid count of SQL `UPDATE` statements, because providers flush differently, ID strategies have distinct effects, and optimizations vary across versions.
 
-Để phân biệt query-triggered flush với các nguyên nhân khác, bật SQL logging và dùng entity đã tồn tại, sửa field đã quản lý, không dùng `persist()` với IDENTITY làm bằng chứng duy nhất.
+To distinguish query-triggered flushes from other causes, enable SQL logging and mutate an existing persisted entity rather than relying solely on `persist()` with `IDENTITY`.
 
-### Test COMMIT cần viết thế nào?
+### How Should `COMMIT` Mode Be Tested?
 
-Ở `FlushModeType.COMMIT`, không nên viết assertion portable rằng native SELECT **chắc chắn** trả giá trị cũ hoặc mới trước commit. Nếu ứng dụng cần hành vi ổn định, hãy sử dụng flush tường minh rồi assert. Nếu muốn ghi nhận sự khác nhau của provider ở COMMIT, hãy viết một test được gắn rõ với provider/version cụ thể.
+Under `FlushModeType.COMMIT`, do not write a portable assertion claiming native `SELECT` **must** return either the old or new value before commit. When deterministic behavior is required, call `flush()` explicitly before asserting. If documenting provider-specific behavior under `COMMIT`, scope that test clearly to the provider and version.
 
-## 30. Test C: native UPDATE và getter stale
+## 30. Test C: Native `UPDATE` and Stale Getters
 
-Mục tiêu: phát hiện việc application lầm tưởng managed object tự được cập nhật.
+Goal: guard against mistakenly assuming managed objects refresh automatically.
 
 ```java
 @Test
@@ -1419,8 +1419,8 @@ void nativeUpdateDoesNotRequireManagedEntityToRefreshItself() {
 
         assertEquals(sqlTitle, titleFromDb);
 
-        // Có thể vẫn là state cũ ở managed object.
-        // Không dựa vào getter để chứng minh native SQL đã được đồng bộ.
+        // May still reflect old state on the managed object.
+        // Do not rely on the getter to confirm native SQL was synchronized.
         System.out.println("Before: " + oldTitle);
         System.out.println("Managed: " + book.getTitle());
 
@@ -1435,17 +1435,17 @@ void nativeUpdateDoesNotRequireManagedEntityToRefreshItself() {
 }
 ```
 
-Test phân biệt:
+This test separates:
 
-- `titleFromDb`: native scalar query quan sát database trong transaction.
-- `book.getTitle()` trước refresh: managed object có thể stale.
-- `book.getTitle()` sau refresh: đối chiếu với DB state theo ngữ nghĩa refresh.
+- `titleFromDb`: native scalar query inspecting the DB inside the transaction.
+- `book.getTitle()` before refresh: managed object can be stale.
+- `book.getTitle()` after refresh: matches DB state per `refresh` semantics.
 
-**Đừng viết một assertion cứng yêu cầu mọi provider phải luôn giữ đúng oldTitle trước refresh nếu test nhằm portable**, vì implementation có thể có extension/synchronization behavior riêng. Hãy tập trung vào việc native SQL không cung cấp hợp đồng chung tự cập nhật Java object và kiểm tra refresh khi cần.
+**Do not assert rigidly that every provider must keep `oldTitle` before `refresh` if the test is meant to be portable**, since an implementation might apply custom synchronization extensions. Focus instead on verifying that native SQL carries no universal guarantee to update Java objects automatically and validating `refresh()` when needed.
 
-## 31. Test D: commit rồi đọc lại từ context mới
+## 31. Test D: Commit and Read Back from a Fresh Context
 
-Mục tiêu: xác nhận dữ liệu DB cuối cùng sau native UPDATE.
+Goal: confirm the final committed DB state after a native `UPDATE`.
 
 ```java
 @Test
@@ -1476,11 +1476,11 @@ void nativeUpdateIsVisibleInFreshContextAfterCommit() {
 }
 ```
 
-Điểm cần phân biệt với Test C: Ở đây một transaction đã commit, context thao tác đã đóng, context đọc mới được tạo. Vì vậy assertion không còn dựa vào managed object cũ.
+Difference from Test C: here the write transaction commits, the working context closes, and a fresh read context opens, so assertions no longer rely on an old managed instance.
 
-Nếu second-level cache được bật hoặc database có thao tác ngoài ORM, cần kiểm tra cache invalidation của provider. Với môi trường test cần chứng minh DB state chặt chẽ, có thể dùng JDBC độc lập để đối chiếu và xem chính sách cache.
+If a second-level cache is active or updates happen outside the ORM, verify provider cache invalidation rules. For strict DB verification, cross-check via independent JDBC and review cache policies.
 
-## 32. Test E: rollback sau native UPDATE
+## 32. Test E: Rollback After a Native `UPDATE`
 
 ```java
 @Test
@@ -1515,30 +1515,30 @@ void rollbackUndoesNativeUpdateInDatabase() {
 }
 ```
 
-Trong đó `readCommittedTitle` là helper tạo **EntityManager/context mới** và đọc title bằng native SQL hoặc cách xác minh có kiểm soát, sau khi transaction đã kết thúc.
+Here `readCommittedTitle` is a helper that opens a **fresh `EntityManager`/context** and reads the title via native SQL or controlled verification after the transaction has ended.
 
-Ý nghĩa:
+Takeaways:
 
-- Cùng transaction có thể đọc thay đổi chưa commit của mình.
-- Rollback thành công hoàn tác thay đổi thuộc transaction.
-- Dùng context mới sau rollback để xác nhận DB state.
-- Getter trên một entity cũ từ transaction lỗi không phải bằng chứng rollback đã phục hồi object Java.
+- The same transaction can read its own uncommitted writes.
+- Rolling back reverts changes made in the transaction.
+- Use a fresh context after rollback to confirm DB state.
+- Getters on a stale entity from a failed transaction do not prove rollback restored Java objects.
 
-Không test rollback bằng cách chỉ kiểm tra một field trên entity đã bị sửa trong heap.
+Never test rollback merely by asserting a field on a heap object mutated inside the transaction.
 
-## 33. Test F: native DELETE và identity map
+## 33. Test F: Native `DELETE` and the Identity Map
 
-Một bài test riêng nên:
+A dedicated test should:
 
-1. Seed Book và commit.
-2. Mở EntityManager, tải Book vào context.
-3. Native DELETE Book trong transaction.
-4. Native SELECT `COUNT(*)` để xác nhận hàng đã bị xóa trong transaction.
-5. Không coi getter hoặc `find` cùng context là DB check đáng tin.
-6. Commit và đóng context.
-7. Mở context mới, assert `find(Book.class, id) == null`.
+1. Seed a `Book` and commit.
+2. Open an `EntityManager` and load the `Book` into context.
+3. Run a native `DELETE` on that `Book` inside a transaction.
+4. Run a native `SELECT COUNT(*)` to confirm the row is deleted inside the transaction.
+5. Do not rely on getters or same-context `find` as an accurate DB check.
+6. Commit and close the context.
+7. Open a fresh context and assert `find(Book.class, id) == null`.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -1576,17 +1576,17 @@ void nativeDeleteRemovesRowAfterCommit() {
 }
 ```
 
-`seedDedicatedBook()` là fixture helper của test để đảm bảo Book chỉ thuộc test này, tránh ảnh hưởng test khác.
+`seedDedicatedBook()` is a test fixture helper ensuring each test owns its own `Book` row without interfering with other tests.
 
-Không nên mở thêm thao tác sửa managed entity đã bị native DELETE sau lệnh DELETE vì có thể làm kết quả commit phụ thuộc flush/optimistic locking state và gây lỗi ngoài phạm vi test.
+Avoid subsequently mutating a managed entity after a native `DELETE` has removed its row, as flush/optimistic-lock handling at commit can raise errors outside the test's intent.
 
 ---
 
-## 34. Kiểm thử cùng persistence context và context mới cho câu hỏi khác nhau
+## 34. Same-Context vs. Fresh-Context Checks Answer Different Questions
 
-Có hai loại assertion thường bị dùng lẫn.
+Two assertion styles are commonly confused.
 
-**Assertion trong cùng context:**
+**Same-context assertion:**
 
 ```java
 Book book = em.find(Book.class, id);
@@ -1594,9 +1594,9 @@ Book book = em.find(Book.class, id);
 String inMemory = book.getTitle();
 ```
 
-Cho biết trạng thái của **Java managed instance** tại thời điểm đó, không chứng minh DB đã commit.
+Shows the state of the **Java managed instance** at that moment; does not prove DB commit.
 
-**Assertion với native scalar query trong cùng transaction:**
+**Same-transaction native scalar assertion:**
 
 ```java
 String fromSql = (String) em.createNativeQuery(
@@ -1605,9 +1605,9 @@ String fromSql = (String) em.createNativeQuery(
  .getSingleResult();
 ```
 
-Cho biết kết quả SQL được xử lý trong **transaction hiện tại**; có thể bao gồm dữ liệu chưa commit.
+Shows the SQL result inside the **current transaction**; may include uncommitted writes.
 
-**Assertion sau commit bằng context mới:**
+**Post-commit fresh-context assertion:**
 
 ```java
 EntityManager verificationEm = emf.createEntityManager();
@@ -1618,28 +1618,28 @@ try {
 }
 ```
 
-Cho biết state mà context mới nhìn thấy sau transaction trước đã kết thúc, dưới isolation/cache policy hiện hành.
+Shows the state visible to a fresh context after the previous transaction closed, subject to current isolation and cache policies.
 
-Nếu cần xác minh database physical row độc lập với ORM caches, dùng JDBC/SQL kiểm tra qua connection/transaction riêng theo contract phù hợp.
+To verify physical DB rows independently of ORM caches, inspect via JDBC/SQL on a separate connection/transaction per the required contract.
 
-### Bảng lựa chọn kiểm tra
+### Verification Selection Matrix
 
-| Điều muốn chứng minh | Cách kiểm tra phù hợp |
+| What you want to prove | Appropriate check |
 | --- | --- |
-| Managed entity được sửa trong heap | Getter trên entity managed |
-| Native SELECT nhìn thấy pending change đã flush | Native scalar SELECT cùng transaction sau `flush()` |
-| AUTO native query xử lý pending change liên quan | Integration test kết quả + SQL logging trên provider |
-| Native UPDATE đã tác động database trong transaction | `executeUpdate()` + native SELECT/COUNT phù hợp |
-| Managed entity đã nhận DB state mới | `refresh()` rồi getter, nếu entity/context hợp lệ |
-| DB đã commit giá trị mới | Context/transaction mới sau commit |
-| Rollback đã hoàn tác DB change | Context mới sau rollback thành công |
-| Native DELETE không để lại hàng | Native COUNT + kiểm tra sau commit context mới |
-| Provider có flush trước query hay không | SQL logging/statistics, không chỉ getter |
-| Cache shared có stale không | Test có kiểm soát cache/provider + context mới/JDBC |
+| Managed entity was mutated on the heap | Getter on the managed entity |
+| Native `SELECT` sees flushed pending edit | Native scalar `SELECT` in same transaction after `flush()` |
+| `AUTO` native query handles relevant pending edit | Result integration test + provider SQL logging |
+| Native `UPDATE` changed the DB inside transaction | `executeUpdate()` + matching native `SELECT`/`COUNT` |
+| Managed entity received fresh DB state | `refresh()` then getter, if entity/context are valid |
+| DB committed the new value | Fresh context/transaction after commit |
+| Rollback reverted DB changes | Fresh context after successful rollback |
+| Native `DELETE` left zero rows | Native `COUNT` + post-commit check in a fresh context |
+| Whether the provider flushed before a query | SQL logging/statistics, not just getters |
+| Whether shared cache is stale | Cache/provider-controlled test + fresh context/JDBC |
 
-## 35. Quan sát SQL để hiểu thời điểm flush
+## 35. Observing SQL to Understand Flush Timing
 
-Một thứ tự có thể gặp khi AUTO flush:
+A statement sequence typical of an `AUTO` flush:
 
 ```text
 BEGIN
@@ -1649,41 +1649,41 @@ SELECT title FROM books WHERE id = ?
 COMMIT
 ```
 
-Khi SQL UPDATE đã chạy trước SELECT, có thể đây là auto-flush của pending entity state. Nhưng cần xác định xem có `em.flush()` hay update do ID generation hoặc mechanism khác trước đó không.
+Seeing the SQL `UPDATE` run before the `SELECT` can indicate auto-flushing of pending entity state. Still, rule out an earlier explicit `em.flush()`, ID generation write, or another mechanism beforehand.
 
-Tương tác ở chiều ngược có thể:
+Interaction in the reverse direction:
 
 ```text
 BEGIN
 SELECT ... FROM books WHERE id = 42
 UPDATE books SET title = ? WHERE id = ?      -- native
-SELECT title FROM books WHERE id = ?         -- scalar thấy title mới
+SELECT title FROM books WHERE id = ?         -- scalar sees new title
 COMMIT
 ```
 
-Trong trace trên, nếu gọi `book.getTitle()` thấy title cũ thì đó là trạng thái Java object, **không nhất thiết có một câu SELECT khác**. Vì vậy log SQL giúp phân biệt:
+In this trace, calling `book.getTitle()` and seeing the old title reflects the Java object state, **without necessarily issuing another SELECT**. SQL logging therefore distinguishes:
 
-- Getter Java trả state cũ.
-- JPA `find` dùng first-level cache.
-- Native SELECT phát SQL và trả giá trị mới.
-- `refresh` phát SQL để cập nhật managed state.
+- Java getters returning old in-memory state.
+- JPA `find` hitting the first-level cache.
+- Native `SELECT` issuing SQL and returning the new DB value.
+- `refresh` issuing SQL to update managed state.
 
-### Tín hiệu cần theo dõi
+### Signals to Monitor
 
-- Statement order.
-- Bound parameter values ở môi trường không lộ dữ liệu nhạy cảm.
-- Number of flush operations/statistics nếu provider hỗ trợ.
-- Tỷ lệ connection đang active.
-- Query count và latency.
-- Transaction begin/commit/rollback.
-- Optimistic locking/version behavior.
-- Cache hit/miss khi có second-level/query cache.
+- Statement ordering.
+- Bound parameter values in safe non-production environments.
+- Number of flush operations / statistics if exposed by the provider.
+- Active connection behavior.
+- Query count and latency.
+- Transaction `begin`/`commit`/`rollback` boundaries.
+- Optimistic locking / version increments.
+- Cache hits/misses when second-level or query caches are active.
 
-Không nên log toàn bộ thông tin cá nhân, access token hoặc SQL bind parameters nhạy cảm trong production chỉ để debug flush.
+Never log personal details, access tokens, or sensitive SQL bind parameters in production merely to debug flushing.
 
-## 36. Phân biệt native SELECT, native bulk DML và stored procedure
+## 36. Native `SELECT`, Native Bulk DML, and Stored Procedures
 
-Các lời gọi có cùng điểm khởi đầu nhưng semantics khác nhau:
+These calls share the same entry point yet carry distinct semantics:
 
 ```java
 em.createNativeQuery("SELECT ...").getResultList();
@@ -1693,33 +1693,33 @@ em.createNativeQuery("UPDATE ...").executeUpdate();
 em.createNativeQuery("DELETE ...").executeUpdate();
 ```
 
-Native SQL có thể gọi stored procedure hoặc database function. Với những thủ tục có side effects, JPA provider có thể không hiểu hết bảng bị ảnh hưởng hoặc số row thực sự được sửa.
+Native SQL can also invoke stored procedures or database functions. For routines with side effects, the JPA provider may not know all affected tables or modified row counts.
 
-Nếu stored procedure:
+If a stored procedure:
 
-1. Cập nhật nhiều bảng.
-2. Tăng sequence.
-3. Ghi audit.
-4. Gọi trigger.
-5. Trả result set.
+1. Updates multiple tables.
+2. Advances sequences.
+3. Writes audit logs.
+4. Fires triggers.
+5. Returns a result set.
 
-thì persistence context có thể stale ở nhiều entity types, không chỉ entity xuất hiện trực tiếp trong câu gọi. Việc lập danh sách các bảng/aggregate bị ảnh hưởng và quyết định khi nào refresh/clear/new context trở nên quan trọng.
+the persistence context may become stale across several entity types, not only the entity referenced near the call. Listing affected tables/aggregates and deciding when to `refresh`, `clear`, or open a fresh context becomes critical.
 
-### Query SELECT có thật sự read-only?
+### Is a `SELECT` Query Truly Read-Only?
 
-Một số DB function hoặc stored procedure có thể tạo side effects mặc dù được gọi qua cú pháp SELECT. Không nên lấy tên phương thức `createNativeQuery` làm bằng chứng query chỉ đọc. Xác định semantics từ SQL và database function được sử dụng.
+Some DB functions or stored procedures cause side effects even when invoked through `SELECT` syntax. Never rely on the method name `createNativeQuery` to assume a query is side-effect free; verify semantics from the actual SQL and DB functions invoked.
 
-Với những thao tác này, **kiểm thử integration trên DB thực tế** là tuyến bảo vệ quan trọng hơn suy đoán từ API.
+For such operations, **integration testing against the real DB** is a far stronger safeguard than inferring from Java APIs.
 
-## 37. Một chiến lược service giúp tránh trộn state
+## 37. A Service Structure That Avoids Mixing Stale State
 
-Giả sử muốn:
+Suppose a workflow needs to:
 
-1. Sửa Book #42 bằng domain method.
-2. Cập nhật hàng loạt các Book khác bằng native SQL.
-3. Trả danh sách Book mới nhất sau cập nhật.
+1. Modify `Book #42` through a domain method.
+2. Bulk-update other `Book` rows using native SQL.
+3. Return the latest list of updated `Book` records.
 
-Một service resource-local có thể tổ chức rõ các phase:
+A `RESOURCE_LOCAL` service can structure explicit phases:
 
 ```java
 public List<BookSummary> updateAndRead(
@@ -1740,7 +1740,7 @@ public List<BookSummary> updateAndRead(
 
         managed.rename(newTitle);
 
-        // Phase 1: đẩy pending state sang DB.
+        // Phase 1: push pending state to DB.
         em.flush();
 
         // Phase 2: native DML.
@@ -1749,10 +1749,10 @@ public List<BookSummary> updateAndRead(
         ).setParameter(1, new BigDecimal("200000"))
          .executeUpdate();
 
-        // Phase 3: bỏ managed state có thể stale.
+        // Phase 3: drop potentially stale managed state.
         em.clear();
 
-        // Phase 4: projection đọc kết quả mới.
+        // Phase 4: read projection of fresh results.
         List<?> rawRows = em.createNativeQuery(
             "SELECT id, title FROM books " +
             "WHERE published = true ORDER BY id"
@@ -1787,17 +1787,17 @@ public List<BookSummary> updateAndRead(
 public record BookSummary(long id, String title) {}
 ```
 
-Đây là **một ví dụ tổ chức trách nhiệm**, không phải khuôn mẫu bắt buộc. Điểm quan trọng là từng phase có ý nghĩa rõ:
+This is **one example of structuring responsibilities**, not a mandatory template. Each phase has a clear purpose:
 
-- Domain change trên managed entity.
-- Flush trước native SQL khi cần kết quả logic chính xác.
-- Native SQL thao tác DB trực tiếp.
-- Clear khi chấp nhận bỏ managed graph cũ.
-- Đọc DTO/scalar mới để không dựa vào entity stale.
+- Domain edits on managed entities.
+- Flushing before native SQL when logical consistency requires it.
+- Direct DB manipulation via native SQL.
+- Clearing when discarding the old managed graph is safe.
+- Reading a fresh DTO/scalar projection so callers never rely on stale entities.
 
-Đối với ứng dụng cần entity graph phức tạp, optimistic locking chặt chẽ hoặc nhiều side effects, phải thiết kế versioning, callbacks và transaction isolation phù hợp hơn.
+For applications with complex entity graphs, strict optimistic locking, or broad side effects, design versioning, callbacks, and transaction isolation accordingly.
 
-### Mẫu code cần tránh
+### Pattern to Avoid
 
 ```java
 Book book = em.find(Book.class, id);
@@ -1815,104 +1815,104 @@ book.publish();
 em.getTransaction().commit();
 ```
 
-Mẫu này trộn **native UPDATE và dirty managed changes trên cùng Book** mà không kiểm soát version/state. Tùy provider và SQL update strategy, có thể ghi đè hoặc tạo xung đột khó hiểu.
+This mixes **a native `UPDATE` and dirty managed edits on the same `Book`** with no version or state coordination. Depending on the provider and SQL update strategy, it can cause silent overwrites or confusing conflicts.
 
-## 38. Những sai lầm thường gặp
+## 38. Common Mistakes
 
-### Sai lầm 1: “Native SELECT chỉ đọc nên không thể gây flush”
+### Mistake 1: “Native `SELECT` only reads, so it cannot trigger a flush”
 
-Không đúng. Với AUTO trong joined transaction, provider phải xử lý pending changes liên quan, và flush có thể xảy ra trước query. Provider có thể dùng chiến lược riêng cho native SQL.
+False. Under `AUTO` in a joined transaction, the provider must account for relevant pending changes, and a flush may execute before the query. Providers apply their own strategies for native SQL.
 
-### Sai lầm 2: “AUTO chắc chắn flush mọi dirty entity trước mọi SELECT”
+### Mistake 2: “`AUTO` guarantees flushing every dirty entity before every `SELECT`”
 
-Không phải hợp đồng portable. AUTO bảo đảm ngữ nghĩa query, không quy định một danh sách SQL cố định.
+Not a portable contract. `AUTO` guarantees query result semantics, not a fixed sequence of SQL statements.
 
-### Sai lầm 3: “COMMIT chắc chắn không có SQL ghi trước commit”
+### Mistake 3: “`COMMIT` guarantees no SQL writes execute before commit”
 
-Không đúng. `flush()` tường minh, ID generation và các yêu cầu khác có thể phát SQL sớm; tác động pending state lên query ở COMMIT không có bảo đảm như AUTO.
+False. Explicit `flush()`, ID generation strategies, and other requirements can emit SQL early; under `COMMIT`, queries before commit simply lack `AUTO` synchronization guarantees.
 
-### Sai lầm 4: “Native UPDATE xong, entity managed đã nhận giá trị mới”
+### Mistake 4: “Once native `UPDATE` completes, managed entities have the new value”
 
-Không có bảo đảm chung. Getter có thể stale.
+There is no general guarantee. Getters can be stale.
 
-### Sai lầm 5: “Gọi `find()` lại thì chắc chắn SELECT từ DB”
+### Mistake 5: “Calling `find()` again always runs a `SELECT` against the DB”
 
-Không đúng với identity map trong cùng persistence context. `find()` có thể trả managed instance đã có.
+False for the identity map inside the same persistence context. `find()` can return the existing managed instance.
 
-### Sai lầm 6: “Gọi `flush()` sau native UPDATE sẽ kéo dữ liệu mới lên Java”
+### Mistake 6: “Calling `flush()` after native `UPDATE` pulls fresh DB data up to Java”
 
-Sai chiều đồng bộ. Flush đẩy managed state xuống DB; refresh là thao tác đọc lại cho managed entity.
+Wrong direction. `flush()` pushes managed state down to the DB; `refresh()` pulls DB state back into a managed entity.
 
-### Sai lầm 7: “`refresh()` không ảnh hưởng những setter local”
+### Mistake 7: “`refresh()` leaves local setter edits untouched”
 
-Refresh có thể ghi đè pending local changes. Phải chọn thứ tự và scope có chủ đích.
+`refresh()` can overwrite unflushed local changes. Plan operation order and scope carefully.
 
-### Sai lầm 8: “`clear()` chỉ xóa cache mà không làm mất thay đổi chưa flush”
+### Mistake 8: “`clear()` only clears cache without losing unflushed changes”
 
-`clear()` detach toàn context; pending changes chưa flush có thể bị bỏ. Không dùng tùy tiện.
+`clear()` detaches the whole context; unflushed pending changes can be discarded. Never call it casually.
 
-### Sai lầm 9: “Native bulk UPDATE tự tăng `@Version`”
+### Mistake 9: “Native bulk `UPDATE` automatically increments `@Version`”
 
-Không. SQL tự viết phải kiểm soát version theo nghiệp vụ. `@Version` không tự áp dụng đầy đủ cho mọi native bulk DML.
+False. Hand-written SQL must handle versioning per business rules; `@Version` does not automatically apply to arbitrary bulk native DML.
 
-### Sai lầm 10: “Native DELETE chạy callback và orphanRemoval như `em.remove()`”
+### Mistake 10: “Native `DELETE` triggers callbacks and `orphanRemoval` like `em.remove()`”
 
-Không. Native SQL tác động trực tiếp DB; không tự đi qua mọi cơ chế entity lifecycle.
+False. Native SQL acts directly on the database and bypasses entity lifecycle mechanisms.
 
-### Sai lầm 11: “Object Java đã đổi có nghĩa transaction khác thấy dữ liệu mới”
+### Mistake 11: “Changing a Java object means other transactions see the new data”
 
-Không. Cần phân biệt setter, flush và commit; visibility phụ thuộc isolation.
+False. Distinguish setters, flush, and commit; visibility depends on isolation levels.
 
-### Sai lầm 12: “Rollback sẽ phục hồi field Java sau native DML và flush”
+### Mistake 12: “Rollback restores Java object fields after native DML and flush”
 
-Không. Rollback hoàn tác transaction DB, không tự đảo setter hoặc tái tạo toàn bộ object graph.
+False. Rollback reverts database transaction work, not Java setters or object graphs.
 
-### Sai lầm 13: “Second-level cache tự luôn được invalidated đúng với mọi native SQL ngoài ORM”
+### Mistake 13: “The second-level cache automatically invalidates properly for all external native SQL”
 
-Phụ thuộc provider/cache strategy và đường cập nhật. Cần kiểm tra cache invalidation, đặc biệt khi có JDBC job hoặc ứng dụng khác.
+Depends on provider, cache strategy, and execution path. Verify cache invalidation, especially with external JDBC jobs or other applications.
 
-### Sai lầm 14: “Test dùng cùng EntityManager đủ chứng minh dữ liệu đã commit”
+### Mistake 14: “Testing within the same `EntityManager` suffices to prove data committed”
 
-Không. Context có thể trả state managed cũ. Khi kiểm chứng sau commit, dùng context mới.
+False. The context may return stale managed state. Always verify post-commit state in a fresh context.
 
-### Sai lầm 15: “Một lỗi constraint tại native SELECT do SELECT sai”
+### Mistake 15: “A constraint error on a native `SELECT` means the `SELECT` itself is broken”
 
-Có thể là auto-flush của pending UPDATE/INSERT trước SELECT. Hãy xem SQL log và transaction state.
+It may be an auto-flush of a pending `UPDATE`/`INSERT` beforehand. Check SQL logs and transaction state.
 
-### Sai lầm 16: “Thêm native query synchronization hint là portable giữa Hibernate và mọi JPA provider”
+### Mistake 16: “Adding native query synchronization hints is portable across Hibernate and all JPA providers”
 
-Không. Những hint/API query-space là provider-specific và có thể khác theo version.
+False. Query-space hints and APIs are provider-specific and can differ across versions.
 
-### Sai lầm 17: “Một native UPDATE ảnh hưởng một cột thì chắc chắn không ảnh hưởng managed entity khác”
+### Mistake 17: “A native `UPDATE` touching one column cannot affect other managed entities”
 
-Database triggers, secondary tables, callbacks ở DB và stored procedures có thể ảnh hưởng thêm các hàng/bảng. Xem transaction và DB behavior thực tế.
+Database triggers, secondary tables, DB callbacks, and stored procedures can modify additional rows and tables. Understand your transaction and DB behavior.
 
-### Sai lầm 18: “Native scalar SELECT cùng transaction cho biết dữ liệu đã commit”
+### Mistake 18: “A native scalar `SELECT` in the same transaction proves data is committed”
 
-Không. Nó có thể thấy write chưa commit của chính transaction. Cần kiểm chứng sau commit bằng context mới.
+False. It can observe uncommitted writes from that same transaction. Verify committed persistence from a fresh context.
 
-## 39. Bảng chẩn đoán nhanh
+## 39. Quick Diagnostic Table
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách kiểm tra/sửa |
+| Symptom | Common cause | Check / Fix |
 | --- | --- | --- |
-| Getter đã là “Mới”, native SELECT vẫn “Cũ” | Pending state chưa flush hoặc query/transaction khác | Kiểm tra joined transaction, flush mode; explicit flush nếu cần |
-| Getter vẫn “Cũ”, native SELECT đã “Mới” | Native DML cập nhật DB, managed instance stale | Refresh managed entity hợp lệ hoặc context mới |
-| Native SELECT ném unique constraint error | Auto-flush của pending UPDATE/INSERT | Xem SQL trước SELECT, sửa dữ liệu/mapping, rollback |
-| `find()` trả Book đã bị native DELETE | First-level cache identity map | Dùng context mới/clear có chủ đích |
-| Giá trị native SQL bị ghi đè lúc commit | Dirty checking từ stale entity | Không trộn DML và managed graph; flush rồi refresh/new context |
-| Optimistic lock không phát hiện native update | Native SQL không tăng/kiểm tra version | Thêm version check/update có chủ đích |
-| `clear()` làm mất thao tác vừa sửa | Pending changes chưa flush | Chỉ clear khi đã xử lý pending changes |
-| Test AUTO khác nhau giữa API Hibernate | JPA EntityManager vs Session/provider configuration | Kiểm tra API/version, SQL logs, synchronized query spaces |
-| Native COUNT có giá trị mới trước commit | Query-triggered flush hoặc INSERT sớm | Phân biệt IDENTITY/flush và transaction |
-| Kết quả chỉ sai khi bật cache | Shared cache stale/invalidation thiếu | Kiểm tra cache policy và đối chiếu DB |
-| Test xanh nhưng production stale | Test chỉ dùng một context hoặc DB khác | Test context mới, DB/driver/provider thực tế |
-| Cập nhật ngoài ORM không hiện ngay | Persistence context/cache không biết thay đổi | Refresh/clear/new context, invalidation theo chiến lược |
+| Getter shows “New”, native `SELECT` returns “Old” | Pending state unflushed or different query/transaction | Check joined transaction, flush mode; flush explicitly if needed |
+| Getter shows “Old”, native `SELECT` returns “New” | Native DML updated DB; managed instance is stale | `refresh()` valid managed entity or use a fresh context |
+| Native `SELECT` throws unique constraint error | Auto-flush of pending `UPDATE`/`INSERT` | Check SQL prior to `SELECT`, fix data/mapping, roll back |
+| `find()` returns a `Book` deleted by native SQL | First-level cache identity map | Use a fresh context or intentional `clear()` |
+| Native SQL write overwritten at commit | Dirty checking from stale managed entity | Avoid mixing DML and managed graph edits; flush then refresh/new context |
+| Optimistic lock fails to detect native update | Native SQL omitted version check/increment | Add explicit version predicate and increment |
+| `clear()` drops recent edits | Unflushed pending changes | Call `clear()` only after handling pending state |
+| `AUTO` test differs between Hibernate APIs | JPA `EntityManager` vs `Session` / provider config | Verify API/version, SQL logs, synchronized query spaces |
+| Native `COUNT` sees new row before commit | Query-triggered flush or early `INSERT` | Separate `IDENTITY`/flush behavior from transaction commit |
+| Wrong results only when caching is enabled | Shared cache stale or missing invalidation | Check cache policy and cross-check DB |
+| Test passes green yet production goes stale | Test uses one context or a different DB | Test with a fresh context and production-matching DB/driver/provider |
+| Updates outside ORM do not appear promptly | Persistence context/cache unaware of change | `refresh`/`clear`/new context and apply invalidation strategy |
 
-Bảng này là điểm bắt đầu chẩn đoán, không phải một tập hợp kết luận tự động. Mỗi trường hợp cần xét transaction/SQL chính xác.
+This table is a starting point for diagnosis, not an automated decision tree. Evaluate each case against exact transaction and SQL details.
 
-## 40. Bài tập suy luận
+## 40. Reasoning Exercises
 
-### Bài 1: Dirty entity và native SELECT
+### Exercise 1: Dirty Entity and Native `SELECT`
 
 ```java
 Book book = em.find(Book.class, 42L);
@@ -1923,17 +1923,17 @@ Object title = em.createNativeQuery(
 ).getSingleResult();
 ```
 
-**Câu hỏi:** Có thể dựa vào getter để kết luận `title` chắc chắn bằng B không?
+**Question:** Can you rely on the getter to conclude `title` is guaranteed to equal `"B"`?
 
-**Đáp án:** Không. Getter cho biết state Java. Native SELECT đọc database theo semantics flush mode/provider/transaction. Nếu nghiệp vụ bắt buộc đọc thay đổi pending, explicit flush trong joined transaction là ranh giới rõ.
+**Answer:** No. The getter reflects Java state. The native `SELECT` reads the database under flush mode, provider, and transaction semantics. If business logic must observe pending changes, an explicit `flush()` inside a joined transaction establishes a clear boundary.
 
-### Bài 2: AUTO và COMMIT
+### Exercise 2: `AUTO` and `COMMIT`
 
-**Câu hỏi:** AUTO có nghĩa “flush mọi thay đổi trước mọi native query” và COMMIT có nghĩa “không hề phát SQL ghi trước commit” không?
+**Question:** Does `AUTO` mean “flush all changes before every native query”, and does `COMMIT` mean “zero SQL writes ever run before commit”?
 
-**Đáp án:** Không. AUTO bảo đảm thay đổi liên quan được phản ánh khi xử lý query trong context đã tham gia transaction; COMMIT không có bảo đảm query trước commit tương tự. SQL thực tế phụ thuộc provider và tình huống.
+**Answer:** No. `AUTO` ensures relevant pending changes are accounted for when processing queries inside a joined context; `COMMIT` simply lacks that pre-commit query synchronization guarantee. Exact SQL execution depends on the provider and scenario.
 
-### Bài 3: Native UPDATE rồi find
+### Exercise 3: Native `UPDATE` Followed by `find`
 
 ```java
 Book b = em.find(Book.class, id);
@@ -1945,95 +1945,95 @@ em.createNativeQuery(
 Book b2 = em.find(Book.class, id);
 ```
 
-**Câu hỏi:** `b2.getTitle()` có chắc là C không?
+**Question:** Is `b2.getTitle()` guaranteed to be `"C"`?
 
-**Đáp án:** Không. `find` có thể trả managed instance cũ từ identity map; `b2 == b` có thể true. Cần refresh hoặc context mới nếu muốn DB state.
+**Answer:** No. `find` can return the existing managed instance from the identity map; `b2 == b` may be true. Use `refresh()` or a fresh context if you want fresh DB state.
 
-### Bài 4: Refresh khi đang dirty
+### Exercise 4: `refresh` While Dirty
 
-Book đã sửa price bằng setter nhưng chưa flush; native SQL sửa title, rồi gọi `refresh(book)`.
+A `Book` had its price updated via setter without flushing; native SQL then updated its title, and `refresh(book)` was called.
 
-**Câu hỏi:** Điều gì có thể xảy ra với price local?
+**Question:** What can happen to the local price change?
 
-**Đáp án:** Refresh có thể ghi đè thay đổi local chưa flush. Cần quyết định có flush price trước hay không, hoặc thiết kế thứ tự thao tác khác.
+**Answer:** `refresh` can overwrite unflushed local edits. Decide beforehand whether to flush the price change first, or redesign the operation sequence.
 
-### Bài 5: Clear khi còn managed changes
+### Exercise 5: `clear` While Managed Changes Remain
 
-Một context có 50 Book dirty; native UPDATE một Book rồi gọi `em.clear()`.
+A context holds 50 dirty `Book` instances; native SQL updates one `Book`, and `em.clear()` is called.
 
-**Câu hỏi:** Có rủi ro gì?
+**Question:** What is the risk?
 
-**Đáp án:** Clear detach toàn bộ managed entities; các dirty changes chưa flush có thể mất. Cần xử lý pending state trước hoặc tách transaction/context.
+**Answer:** `clear` detaches all managed entities; unflushed dirty changes can be lost. Handle pending state beforehand or separate transactions/contexts.
 
-### Bài 6: Native bulk SQL và version
+### Exercise 6: Native Bulk SQL and Version
 
 ```sql
 UPDATE books SET title = 'B' WHERE id = 42;
 ```
 
-Entity Book có `@Version`.
+The `Book` entity has `@Version`.
 
-**Câu hỏi:** SQL trên tự tăng version theo `@Version` không?
+**Question:** Does the SQL above increment version per `@Version` automatically?
 
-**Đáp án:** Không. Đây là SQL tự viết; muốn optimistic locking có kiểm soát, phải đưa version predicate/update vào SQL và kiểm tra số hàng ảnh hưởng hoặc dùng managed update.
+**Answer:** No. It is hand-written SQL; for controlled optimistic locking, add a version predicate and increment to the SQL and check affected rows, or perform a managed update.
 
-### Bài 7: Native DELETE và object Java
+### Exercise 7: Native `DELETE` and Java Objects
 
-Native SQL xóa Book #42; biến `book` được tải trước đó vẫn có field/title.
+Native SQL deletes `Book #42`; the `book` variable loaded earlier still holds its title and fields.
 
-**Câu hỏi:** Điều đó có chứng minh DELETE thất bại không?
+**Question:** Does that prove the `DELETE` failed?
 
-**Đáp án:** Không. Object Java vẫn tồn tại độc lập với DB. Xác minh bằng native COUNT và context mới sau commit.
+**Answer:** No. The Java object remains on the heap independently of the DB. Verify using a native `COUNT` and a fresh post-commit context.
 
-### Bài 8: COUNT sau persist
+### Exercise 8: `COUNT` After `persist`
 
-Ứng dụng `persist(new Book(...))` rồi native COUNT trả tăng thêm một.
+An application calls `persist(new Book(...))`, and a subsequent native `COUNT` returns one higher.
 
-**Câu hỏi:** Có chứng minh COUNT đã auto-flush không?
+**Question:** Does that prove `COUNT` triggered an auto-flush?
 
-**Đáp án:** Chưa. Với IDENTITY, INSERT có thể chạy sớm để lấy khóa. Cần SQL log và một test có mục tiêu khác nếu muốn xác định trigger flush.
+**Answer:** Not necessarily. With `IDENTITY`, `INSERT` may execute immediately to generate the primary key. Check SQL logs and use a targeted update test if isolating query-triggered flushes.
 
-### Bài 9: Constraint xuất hiện khi query
+### Exercise 9: Constraint Failure During a Query
 
-Native SELECT ném lỗi unique constraint sau khi sửa title trên managed entity.
+A native `SELECT` throws a unique constraint violation right after editing a managed entity's title.
 
-**Câu hỏi:** Root cause có thể ở đâu?
+**Question:** Where is the likely root cause?
 
-**Đáp án:** Pending UPDATE được auto-flush trước SELECT và vi phạm unique constraint. Cần xem SQL log, sửa dữ liệu và rollback transaction thất bại.
+**Answer:** A pending `UPDATE` auto-flushed prior to the `SELECT` and violated the unique constraint. Inspect SQL logs, fix the data, and roll back the failed transaction.
 
-### Bài 10: Commit và isolation
+### Exercise 10: Commit vs. Isolation
 
-Transaction A flush Book title=B; transaction B đọc hàng trước khi A commit.
+Transaction A flushes `Book` with `title = B`; Transaction B reads the row before A commits.
 
-**Câu hỏi:** B chắc chắn thấy B không?
+**Question:** Is B guaranteed to see `B`?
 
-**Đáp án:** Không. Visibility phụ thuộc DB isolation/locking và transaction completion. Flush không phải commit.
+**Answer:** No. Visibility depends on DB isolation, locking, and transaction completion. Flush is not commit.
 
-### Bài 11: Kiểm thử readback
+### Exercise 11: Testing Read-Back
 
-Test chỉ gọi `book.getTitle()` sau native UPDATE và assert bằng title mới.
+A test simply calls `book.getTitle()` after a native `UPDATE` and asserts it equals the new title.
 
-**Câu hỏi:** Nếu test pass, có chắc DB đã commit không?
+**Question:** If the test passes, does it guarantee the DB committed?
 
-**Đáp án:** Không. Assertion ở getter không chứng minh transaction đã commit. Dùng context mới sau commit để kiểm tra DB state.
+**Answer:** No. Asserting on a getter does not prove transaction commit. Verify committed DB state from a fresh context after commit.
 
-### Bài 12: SQL chạy ngoài EntityManager
+### Exercise 12: SQL Executed Outside `EntityManager`
 
-Một JDBC job khác sửa Book; EntityManager hiện tại đã load Book trước khi job commit.
+A separate JDBC job updates a `Book`; the current `EntityManager` had loaded that `Book` before the job committed.
 
-**Câu hỏi:** Làm thế nào để có state mới?
+**Question:** How do you obtain the fresh state?
 
-**Đáp án:** Sau khi giao dịch bên ngoài commit, cần refresh entity hợp lệ hoặc tạo context mới, đồng thời xem second-level cache/transaction isolation. Không suy rằng managed instance tự nhận update từ job.
+**Answer:** Once the external job commits, refresh the valid entity or open a fresh context, while accounting for second-level caching and transaction isolation. Never assume a managed instance auto-syncs with external jobs.
 
-### Bài 13: Session-specific native query
+### Exercise 13: Session-Specific Native Queries
 
-Một ví dụ Hibernate `Session.createNativeQuery` không flush trước query, trong khi ví dụ dùng JPA EntityManager lại flush.
+An example using Hibernate `Session.createNativeQuery` does not flush before a query, whereas a JPA `EntityManager` example does flush.
 
-**Câu hỏi:** Có mâu thuẫn không?
+**Question:** Is there a contradiction?
 
-**Đáp án:** Không nhất thiết. API, phiên bản, query synchronization hints và flush mode có thể tạo khác biệt. Phải đọc contract provider hiện dùng và kiểm chứng bằng SQL logging.
+**Answer:** Not necessarily. APIs, provider versions, query synchronization hints, and flush modes can differ. Check your provider's contract and verify with SQL logging.
 
-### Bài 14: Bulk DELETE và orphanRemoval
+### Exercise 14: Bulk `DELETE` and `orphanRemoval`
 
 Native SQL:
 
@@ -2041,61 +2041,61 @@ Native SQL:
 DELETE FROM purchase_orders WHERE id = ?;
 ```
 
-**Câu hỏi:** JPA `orphanRemoval = true` trên Order.lines có tự chạy như `em.remove(order)` không?
+**Question:** Does JPA's `orphanRemoval = true` on `Order.lines` run automatically as in `em.remove(order)`?
 
-**Đáp án:** Không. Native DELETE không phải entity lifecycle removal. Nếu DB không có cascade FK, có thể bị constraint violation; nếu có DB cascade, Java object graph cũng không tự được cập nhật.
+**Answer:** No. Native `DELETE` is not entity-lifecycle removal. Without DB FK cascades, it may throw a constraint error; even with DB cascades, loaded Java collections are not updated automatically.
 
-### Bài 15: Chọn chiến lược an toàn
+### Exercise 15: Choosing a Safe Strategy
 
-Bạn cần sửa Book theo domain method, chạy native bulk UPDATE, rồi trả dữ liệu mới nhất cho client.
+You need to update a `Book` via a domain method, run a native bulk `UPDATE`, and return the freshest data to the client.
 
-**Gợi ý đáp án:** Xác định transaction boundary; flush managed changes cần giữ trước bulk DML; chạy native SQL; bỏ/refresh managed state có thể stale (hoặc dùng context mới); đọc DTO/scalar phù hợp; commit và kiểm tra kết quả sau commit nếu cần. Không tiếp tục merge/flush graph cũ tùy tiện.
+**Suggested answer:** Define the transaction boundary; flush managed edits you want preserved before bulk DML; run the native SQL; discard/refresh potentially stale managed state (or use a fresh context); read a suitable DTO/scalar projection; commit and verify post-commit state if required. Avoid merging or flushing old stale graphs carelessly.
 
-## 41. Checklist trước khi kết hợp native SQL với JPA managed entities
+## 41. Checklist Before Combining Native SQL with JPA Managed Entities
 
-1. **Có entity managed đang dirty không?** Những field/association nào đang pending?
-2. **Native SQL thuộc SELECT, UPDATE, DELETE hay procedure có side effects?**
-3. **Query có thể phụ thuộc những thay đổi pending nào?**
-4. **Persistence context đã tham gia active transaction chưa?**
-5. **Flush mode là AUTO hay COMMIT? Query có flush mode riêng không?**
-6. **Ứng dụng dùng JPA EntityManager hay provider-specific Session/API?**
-7. **Có cần explicit `flush()` trước native SELECT/DML để bảo đảm ngữ nghĩa không?**
-8. **Native query có sử dụng view/function/trigger nên khó phân tích query spaces không?**
-9. **Có thể có INSERT sớm vì `GenerationType.IDENTITY` không?**
-10. **Native DML có tác động tới một entity đang managed trong context không?**
-11. **Có pending changes nào có thể bị native DML ghi đè hoặc ngược lại không?**
-12. **`@Version` có được native DML kiểm tra/tăng theo chính sách không?**
-13. **Có callbacks/cascade/orphanRemoval mà native SQL sẽ bỏ qua không?**
-14. **Có association collections stale sau native DML không?**
-15. **Nên `refresh()` entity cụ thể, `detach()`, `clear()` hay dùng context mới?**
-16. **Nếu gọi `clear()`, có còn pending changes quan trọng chưa flush không?**
-17. **Nếu gọi `refresh()`, có local changes nào bị ghi đè không?**
-18. **Native query có trả scalar/Object[] hay entity mapped?**
-19. **Nếu trả entity mapped, có đang tái sử dụng managed instance cũ không?**
-20. **Có second-level/query cache cần invalidation theo provider không?**
-21. **Transaction khác hoặc JDBC job ngoài ORM có thể sửa cùng hàng không?**
-22. **Transaction isolation có ảnh hưởng việc đọc dữ liệu mới không?**
-23. **Có bắt exception và rollback sau auto-flush failure đúng cách không?**
-24. **Đã kiểm tra SQL order và bind values trong môi trường an toàn chưa?**
-25. **Có integration test kết quả trong transaction và context mới sau commit không?**
-26. **Có test rollback để tránh nhầm flush với commit không?**
-27. **Có test native UPDATE/DELETE khi entity đã được load vào identity map không?**
-28. **Có test optimistic locking/lost update ở cạnh tranh đồng thời không?**
-29. **Có kiểm thử với database, JDBC driver và provider giống production không?**
-30. **Business service đã mô tả rõ ownership và transaction của từng pha chưa?**
+1. **Are there dirty managed entities?** Which fields/associations are pending?
+2. **Is the native SQL a `SELECT`, `UPDATE`, `DELETE`, or side-effecting procedure?**
+3. **Which pending edits could the query depend on?**
+4. **Is the persistence context joined to an active transaction?**
+5. **Is flush mode `AUTO` or `COMMIT`?** Does the query set its own flush mode?
+6. **Is the code using standard JPA `EntityManager` or provider-specific `Session`/APIs?**
+7. **Is an explicit `flush()` needed before native `SELECT`/DML for semantic correctness?**
+8. **Does the native query touch views, functions, or triggers that obscure query spaces?**
+9. **Could early `INSERT`s happen due to `GenerationType.IDENTITY`?**
+10. **Does native DML modify any entity currently managed in the context?**
+11. **Could pending edits overwrite native DML, or vice versa?**
+12. **Does native DML check/increment `@Version` per policy?**
+13. **Will native SQL bypass callbacks, cascades, or `orphanRemoval`?**
+14. **Could association collections become stale after native DML?**
+15. **Should you `refresh()` specific entities, `detach()`, `clear()`, or open a new context?**
+16. **If calling `clear()`, are there critical unflushed pending edits?**
+17. **If calling `refresh()`, will local edits be overwritten?**
+18. **Does the native query return scalars/`Object[]` or mapped entities?**
+19. **If returning mapped entities, could it reuse a stale managed instance?**
+20. **Are second-level or query caches configured that need provider-level invalidation?**
+21. **Can concurrent transactions or external JDBC jobs edit the same rows?**
+22. **Does transaction isolation affect visibility of recent edits?**
+23. **Are exceptions from auto-flush caught and transactions rolled back properly?**
+24. **Have SQL ordering and bind values been inspected in a safe environment?**
+25. **Do integration tests verify both in-transaction behavior and fresh-context post-commit results?**
+26. **Do tests check rollback behavior to avoid confusing flush with commit?**
+27. **Are native `UPDATE`/`DELETE` tested with the entity already loaded in the identity map?**
+28. **Are optimistic locking and lost updates tested under concurrency?**
+29. **Are tests run against production-matching database, JDBC driver, and JPA provider versions?**
+30. **Does the business service clearly own transaction and phase boundaries?**
 
-Checklist không yêu cầu phải gọi `flush()`, `refresh()` hay `clear()` sau mọi query. Mục tiêu là chọn ranh giới đồng bộ dựa trên **tình trạng context và ngữ nghĩa thực sự của thao tác**.
+This checklist does not mandate calling `flush()`, `refresh()`, or `clear()` after every query. Its purpose is helping you pick synchronization boundaries based on **context state and actual operational semantics**.
 
-## Kết luận
+## Conclusion
 
-Native SQL cung cấp quyền truy cập trực tiếp tới khả năng của database, nhưng khi chạy bên cạnh JPA managed entities, nó tạo **hai chiều đồng bộ cần được kiểm soát**.
+Native SQL grants direct access to database capabilities, yet running it alongside JPA managed entities creates **two synchronization directions that must be managed intentionally**.
 
-**Chiều thứ nhất:** entity được sửa trong persistence context nhưng chưa flush. Native SELECT đọc dữ liệu theo flush mode, transaction và provider; với AUTO trong joined transaction, những pending changes ảnh hưởng kết quả phải được xử lý phù hợp. Nếu nghiệp vụ cần native query nhìn thấy thay đổi một cách tường minh, `em.flush()` trước query là ranh giới rõ ràng. Nhưng **flush không phải commit**.
+**First direction:** entities modified in the persistence context have not been flushed yet. A native `SELECT` reads data according to flush mode, transaction, and provider behavior; under `AUTO` inside a joined transaction, pending changes affecting results must be accounted for properly. Whenever business logic explicitly requires a native query to observe recent edits, `em.flush()` beforehand sets a clear boundary — remembering always that **flush is not commit**.
 
-**Chiều thứ hai:** native UPDATE/DELETE ghi trực tiếp vào database, còn managed entity trong persistence context có thể giữ giá trị cũ. `flush()` không giải quyết chiều đồng bộ này; cần dùng `refresh()`, `clear()`, detach phù hợp hoặc một persistence context mới để đọc state mới. Những thao tác đó phải xét các local changes chưa flush, tránh mất dữ liệu hoặc merge lại graph stale.
+**Second direction:** native `UPDATE`/`DELETE` writes directly to the database, while managed entities inside the persistence context can retain stale values. Calling `flush()` does not resolve this direction; instead, use `refresh()`, `clear()`, selective `detach()`, or a fresh persistence context to read fresh state, taking care not to discard unflushed local edits or merge stale graphs.
 
-Với dữ liệu quan trọng, đặc biệt khi có `@Version`, association/cascade, second-level cache hoặc transaction đồng thời, không được trộn native DML và dirty checking trên cùng entity mà thiếu chiến lược rõ. Native SQL tự viết không tự kế thừa mọi lifecycle callbacks và optimistic-locking behavior của cập nhật JPA thông thường.
+For critical data — especially with `@Version`, associations/cascades, second-level caches, or concurrent transactions — never mix native DML and dirty checking on the same entity without an explicit strategy. Hand-written native SQL does not automatically inherit lifecycle callbacks or optimistic-locking behavior from standard JPA entity updates.
 
-Cách kiểm tra đáng tin cậy là **tách các phép quan sát**: getter cho biết object Java, native scalar SELECT cho biết kết quả SQL trong transaction, còn EntityManager/context mới sau commit cho biết trạng thái được lưu theo transaction và cache policy. Kết hợp các phép quan sát này với SQL logging và integration test trên database/provider thực tế sẽ giúp phát hiện sớm dữ liệu stale, flush ngoài dự kiến, lost update và lỗi rollback.
+Reliable verification **separates observations**: getters reflect Java objects, native scalar `SELECT`s reflect SQL state within the transaction, and fresh `EntityManager`/context reads after commit reflect persisted state under transaction and cache policies. Combining these checks with SQL logging and integration tests against real databases and providers catches stale data, unexpected flushes, lost updates, and rollback bugs early.
 
-Khi đứng trước một native query, hãy hỏi: **“Những thay đổi nào đang chờ được đẩy xuống DB? Native SQL đã thay đổi những hàng nào trong DB? Managed entity nào có thể đang giữ state cũ? Và tôi đã xác minh kết quả ở đúng transaction/context chưa?”**. Trả lời được bốn câu hỏi ấy là nền tảng để sử dụng native SQL và JPA persistence context an toàn.
+Whenever facing a native query, ask: **“Which pending changes are waiting to go down to the DB? Which DB rows did native SQL modify? Which managed entities might hold stale state? And did I verify the outcome in the right transaction and context?”** Answering those four questions is the foundation for using native SQL safely alongside a JPA persistence context.

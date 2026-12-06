@@ -1,48 +1,48 @@
-# Dọn orphan container, image, network và volume theo phạm vi xác minh
+# Cleaning Up Orphan Containers, Images, Networks, and Volumes Within Verified Scope
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **orphan container** trong Docker Compose là gì và vì sao nó khác **stopped container**, **dangling image**, **unused network** hoặc **unreferenced volume**.
-- Xác định chính xác **Docker context/daemon**, **Compose project name**, các file `-f`, profiles, service names và labels trước khi chọn tài nguyên cần dọn.
-- Phân biệt việc dọn **trong phạm vi Compose project** bằng `docker compose up/down --remove-orphans` với các lệnh `docker ... prune` ảnh hưởng **toàn Docker daemon**.
-- Sử dụng `docker compose ps -a`, `docker ps -a`, `docker compose ls`, `docker image ls`, `docker network ls/inspect`, `docker volume ls/inspect` và `docker system df -v` để lập inventory.
-- Đánh giá **ai đang sở hữu, tham chiếu và dùng chung** container, image, network, volume và build cache; không suy ra “có thể xóa” chỉ từ tên hoặc trạng thái `Exited`.
-- Hiểu tác động của `docker compose down`, `down --remove-orphans`, `down -v`, `down --rmi`, `docker compose rm` và các loại prune; phân biệt **thao tác có thể tái tạo** và **xóa dữ liệu không thể khôi phục nếu thiếu backup**.
-- Xây dựng quy trình dọn dẹp theo cấp độ rủi ro, có **bản ghi trước/sau**, người phê duyệt, backup/restore test, khoảng bảo trì, dry-run nếu CLI hỗ trợ và rollback phù hợp.
-- Thực hành lab không dùng dữ liệu thật: tạo một orphan container sau khi **thay mô hình Compose**, phát hiện qua project labels, thử `up --remove-orphans` trên đúng project; chứng minh named volume vẫn giữ dữ liệu trừ khi cố ý xóa.
-- Viết checklist bảo trì định kỳ cho dev/test/CI và single-host deployment, tránh các anti-pattern như `docker system prune -a --volumes` trên shared host hoặc `chmod/chown` không liên quan.
-- Phân biệt vấn đề **disk pressure**, **lifecycle drift**, **project name thay đổi** và **tài nguyên đang được dự định tái sử dụng**, từ đó chọn dọn hoặc giữ lại có căn cứ.
+- Explain what an **orphan container** is in Docker Compose and how it differs from a **stopped container**, **dangling image**, **unused network**, or **unreferenced volume**.
+- Identify the exact **Docker context/daemon**, **Compose project name**, `-f` files, profiles, service names, and labels before selecting resources to clean up.
+- Distinguish **project-scoped** cleanup via `docker compose up/down --remove-orphans` from **daemon-wide** `docker ... prune` commands.
+- Use `docker compose ps -a`, `docker ps -a`, `docker compose ls`, `docker image ls`, `docker network ls/inspect`, `docker volume ls/inspect`, and `docker system df -v` to build an inventory.
+- Assess **who owns, references, and shares** containers, images, networks, volumes, and build caches—never inferring "safe to delete" solely from names or `Exited` status.
+- Understand the impact of `docker compose down`, `down --remove-orphans`, `down -v`, `down --rmi`, `docker compose rm`, and prune variants; distinguish **reproducible operations** from **irreversible data deletion without backups**.
+- Build a risk-tiered cleanup workflow with **before/after records**, approvers, backup/restore tests, maintenance windows, dry-run where supported by CLI, and appropriate rollback.
+- Complete a lab without real data: create an orphan container by **changing the Compose model**, detect it via project labels, run `up --remove-orphans` on the exact project, and prove the named volume preserves data unless explicitly deleted.
+- Author periodic maintenance checklists for dev/test/CI and single-host deployments, avoiding anti-patterns such as `docker system prune -a --volumes` on shared hosts or unrelated `chmod/chown`.
+- Separate **disk pressure**, **lifecycle drift**, **project name changes**, and **resources intended for reuse**, choosing whether to clean or retain with evidence.
 
-Bài thuộc chương **Bảo trì và nâng cấp**, module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn dùng Docker Compose để khai báo và vận hành stack nhiều container gồm service, network, volume, biến môi trường, healthcheck; thực hành dựng môi trường phát triển/kiểm thử tích hợp tái tạo được, quản lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+This lesson belongs to the **Maintenance and Upgrades** chapter of module **DEVOPS_DOCKER_COMPOSE**. The module teaches using Docker Compose to declare and operate multi-container stacks with services, networks, volumes, environment variables, and healthchecks; building reproducible dev/integration-testing environments; and managing dependencies, secrets, persistent data, and runtime incidents.
 
-**Thông điệp xuyên suốt:** một lệnh cleanup “thành công” không chứng minh kết quả **an toàn**. Mục tiêu là xóa đúng tài nguyên **sau khi đã xác minh owner, dependency, tính bền vững, backup và phạm vi**, thay vì giải phóng nhiều GB nhất có thể trong một lần chạy.
+**Core message:** a "successful" cleanup command does not prove the result is **safe**. The goal is deleting the right resources **after verifying owners, dependencies, persistence, backups, and scope**, rather than freeing as many gigabytes as possible in one shot.
 
-## 1. Phân loại đối tượng cần dọn
+## 1. Classifying Objects to Clean Up
 
-Trong Docker, một Compose project có thể tạo nhiều loại tài nguyên khác nhau. Chúng không có cùng vòng đời hoặc cùng mức rủi ro khi xóa.
+In Docker, a Compose project creates multiple resource types. They do not share the same lifecycle or deletion risk.
 
-| Loại | Dấu hiệu | Khi nào có thể cân nhắc dọn? | Điểm cần kiểm chứng |
+| Type | Identifying Sign | When to Consider Cleanup? | What to Verify |
 | --- | --- | --- | --- |
-| **Orphan container** | Container có label project hiện tại, nhưng service không còn trong **mô hình Compose hiện hành**. | Sau rename/remove service hoặc đổi cấu hình có chủ đích và không còn sử dụng container đó. | Effective `-f`/profiles, project labels, dữ liệu trong writable layer/anonymous mounts, người sở hữu. |
-| **Stopped service container** | Container có `Exited` hoặc `Created`, vẫn thuộc một service trong model. | Service không còn cần giữ container đó, log/state đã lưu và có thể tái tạo. | Container này có thể được dùng làm chứng cứ sự cố; stopped ≠ orphan. |
-| **Dangling image** | Image không có tag thông thường, thường xuất hiện trong danh sách `dangling=true`. | Image không được container nào tham chiếu và không thuộc chiến lược rollback. | Image layers/shared cache, digests, cơ hội rollback. |
-| **Unused image** | Image không được container hiện tại nào dùng theo định nghĩa CLI, kể cả image còn tag. | Có policy retention và bảo đảm có thể pull/rebuild khi cần. | Image `--prune -a` rộng hơn dangling-only; registry không phải lúc nào cũng sẵn. |
-| **Unused network** | Docker network không có container đang kết nối theo điều kiện prune. | Network không còn thuộc stack/project đang dùng, không external/shared. | Docker network thuộc nhiều owners, static IP/aliases, external networks. |
-| **Unreferenced volume** | Volume không còn được container nào tham chiếu theo định nghĩa công cụ. | Chỉ sau khi xác minh data không quan trọng hoặc backup/restore đã đủ. | Stopped container refs, anonymous vs named, external/driver, backup retention. |
-| **Build cache** | Các intermediate layers/BuildKit cache records. | Khi host disk pressure/retention cho phép và chấp nhận build lại chậm hơn. | Cache không giống image, volume hay dữ liệu ứng dụng. |
-| **Writable layer/logs** | File sinh trong lớp ghi container, stdout/stderr logs. | Sau khi thu thập bằng chứng cần thiết, xóa đúng container hay áp dụng log rotation. | Database/file uploads có thể đang ghi sai đường dẫn ngoài named volume. |
+| **Orphan container** | Container carries current project label, yet its service is absent from **current Compose model**. | After intentionally renaming/removing a service or changing config when that container is no longer used. | Effective `-f`/profiles, project labels, data in writable layer/anonymous mounts, owner. |
+| **Stopped service container** | Container is `Exited` or `Created`, still belongs to a service in the model. | Service no longer needs that container, logs/state are saved, and it is reproducible. | Container might hold incident evidence; stopped ≠ orphan. |
+| **Dangling image** | Untagged image, typically appearing under `dangling=true`. | Image is unreferenced by any container and outside rollback strategy. | Shared image layers/cache, digests, rollback window. |
+| **Unused image** | Image referenced by no current container per CLI rules, including tagged images. | Retention policy allows and pulling/rebuilding remains possible. | `image prune -a` is broader than dangling-only; registries aren't always reachable. |
+| **Unused network** | Docker network with no connected containers per prune rules. | Network no longer belongs to active stacks/projects and isn't external/shared. | Multi-owner networks, static IPs/aliases, external networks. |
+| **Unreferenced volume** | Volume referenced by no container per tool rules. | Only after confirming data is non-critical or backup/restore is verified. | Stopped container refs, anonymous vs. named, external/driver, backup retention. |
+| **Build cache** | Intermediate layers/BuildKit cache records. | When disk pressure/retention allows and slower rebuilds are acceptable. | Cache differs from images, volumes, and app data. |
+| **Writable layer/logs** | Files written to container writable layer, stdout/stderr logs. | After collecting needed evidence, remove targeted containers or enforce log rotation. | Databases/uploads might be writing to the wrong path outside named volumes. |
 
-**Không đồng nhất:**
+**Do not conflate:**
 
-- “Orphan” là khái niệm **quan hệ giữa container thuộc project và Compose model hiện tại**.
-- “Unused” phụ thuộc **thời điểm và cách công cụ xác định tham chiếu**, không chứng minh business owner đã cho phép xóa.
-- “Dangling” là một thuộc tính **image**, không phải một kiểu container hay volume.
-- “Anonymous” nói về **cách volume được đặt tên/khởi tạo**, không có nghĩa nội dung là rác.
-- “External” trong Compose nói tài nguyên do nơi khác quản lý, **không** mặc nhiên an toàn để prune ở Docker daemon.
+- "Orphan" is a **relationship between a project container and the current Compose model**.
+- "Unused" depends on **point-in-time tool reference checks**, not proof a business owner authorized deletion.
+- "Dangling" is an **image** property, not a container or volume type.
+- "Anonymous" describes **how a volume was named/created**, not whether its contents are junk.
+- "External" in Compose means managed elsewhere—**not** automatically safe to prune on the Docker daemon.
 
-### 1.1. Sơ đồ tài nguyên thường gặp
+### 1.1. Common Resource Layout
 
 ```text
 Docker Engine / daemon
@@ -55,40 +55,40 @@ Docker Engine / daemon
 │   ├── service test -> container ci-492-test-1
 │   ├── network ci-492_default
 │   └── volume ci-492_cache_data
-├── standalone container (không phải Compose)
-├── external network dùng chung
-├── images/layers có thể dùng cho nhiều projects
+├── standalone container (not Compose)
+├── shared external network
+├── images/layers potentially shared across projects
 └── BuildKit cache / logs / metadata
 ```
 
-Nhìn tên `shop_...` hay `ci-...` **không đủ** làm bằng chứng. Docker Compose V2 có thể sinh tên dùng dấu `-`, phiên bản tương thích có thể sinh tên khác, và admin có thể custom name. Cần đọc **labels, mounts và ownership**.
+Checking names like `shop_...` or `ci-...` **is not sufficient evidence**. Docker Compose V2 can generate hyphenated names (`-`), compatibility flags can vary them, and admins can set custom names. Always inspect **labels, mounts, and ownership**.
 
-### 1.2. Những thao tác không có cùng mức độ phá hủy
+### 1.2. Operations Do Not Carry Equal Destructive Risk
 
-Từ ít rủi ro đến nhiều rủi ro (chỉ là thứ tự gợi ý; từng môi trường cần đánh giá):
+From lowest to highest risk (suggested ordering; evaluate each environment):
 
-1. **Quan sát**: `ps`, `logs`, `inspect`, `system df`, `config`.
-2. **Dừng một container đã duyệt**: có thể gây downtime nhưng thường không xóa volume/data.
-3. **Remove đúng stopped/obsolete container**: mất writable layer và có thể mất logs local; named volume thường còn.
-4. **Gỡ network đã xác minh không dùng**: có thể cản reconnect/deploy nếu có external user phụ thuộc.
-5. **Dọn unused/dangling images/build cache đã review**: có thể làm rollback chậm hoặc phải pull lại.
-6. **Xóa named/anonymous volume**: có thể mất **dữ liệu không thể tái tạo** nếu chưa có backup.
-7. **Prune toàn daemon kèm volumes**: phạm vi rộng; không phù hợp làm bước “dọn định kỳ” mặc định trên host dùng chung.
+1. **Observe**: `ps`, `logs`, `inspect`, `system df`, `config`.
+2. **Stop an approved container**: may cause downtime, typically preserves volumes/data.
+3. **Remove targeted stopped/obsolete container**: loses writable layer and possibly local logs; named volumes usually remain.
+4. **Remove verified unused network**: can block reconnects/deploys if external consumers depend on it.
+5. **Clean reviewed unused/dangling images or build cache**: can slow rollbacks or force re-pulls.
+6. **Delete named/anonymous volumes**: can destroy **irrecoverable data** without backups.
+7. **Daemon-wide prune with volumes**: broad blast radius; unsuitable as a routine "periodic cleanup" on shared hosts.
 
-Trong production, việc xóa container đang chạy hoặc recreate cũng có rủi ro cao nếu không có phương án graceful shutdown, backup và khung bảo trì.
+In production, removing or recreating running containers is also high-risk without graceful shutdown, backups, and a maintenance window.
 
-## 2. Orphan container là gì trong Docker Compose?
+## 2. What Is an Orphan Container in Docker Compose?
 
-### 2.1. Định nghĩa theo effective Compose model
+### 2.1. Definition by Effective Compose Model
 
-Compose gắn nhãn dự án/service cho container nó quản lý, thường gồm:
+Compose attaches project/service labels to containers it manages, typically:
 
 ```text
 com.docker.compose.project=<project-name>
 com.docker.compose.service=<service-name>
 ```
 
-Giả sử ngày đầu `compose.yaml` có:
+Suppose `compose.yaml` initially defines:
 
 ```yaml
 name: cleanup-training
@@ -102,7 +102,7 @@ services:
     command: ["sh", "-c", "sleep 3600"]
 ```
 
-Sau khi deployment chuyển sang:
+Later, the deployment switches to:
 
 ```yaml
 name: cleanup-training
@@ -112,90 +112,90 @@ services:
     image: nginx:stable-alpine
 ```
 
-Container `old_worker` được tạo từ project `cleanup-training` **có thể vẫn tồn tại** trên daemon. Với effective model chỉ còn `api`, Compose xem container từ `old_worker` thuộc project nhưng service hiện không được định nghĩa là một **orphan**.
+The `old_worker` container created under project `cleanup-training` **may still exist** on the daemon. With an effective model containing only `api`, Compose treats the container from `old_worker` as belonging to the project while its service is no longer defined—an **orphan**.
 
-Không tự kết luận đây là “rác”:
+Never assume it is "junk":
 
-- Nó có thể đang thực hiện background job cuối cùng.
-- Container writable layer có thể chứa log hoặc file cần thu hồi.
-- Nó có thể là service thuộc **profile hoặc override chưa được bật**.
-- Nó có thể được tạo bởi một release đang được rollback.
-- Người vận hành có thể đang chạy nhiều nhánh code với **cùng project name**, vô tình tạo hiện tượng orphan tương đối.
+- It may still be finishing a background job.
+- Its writable layer may contain logs or files needing recovery.
+- It may belong to a **profile or override that isn't currently enabled**.
+- It may come from a release currently being rolled back.
+- Operators may be running multiple code branches with **the same project name**, creating relative orphan appearances.
 
-Do đó `--remove-orphans` là thao tác dọn **có chọn mục tiêu theo Compose model**, nhưng vẫn phải xem nó sẽ xóa gì và vì sao.
+Thus `--remove-orphans` is a **model-targeted cleanup**, yet you must still inspect what it will delete and why.
 
-### 2.2. Orphan không giống stopped service
+### 2.2. Orphan Differs from Stopped Service
 
-Nếu `api` có trong Compose model nhưng container của `api` đã `Exited`, nó là **stopped container của service hiện hành**, không phải orphan chỉ vì không chạy. Ngược lại, `old_worker` có thể đang chạy `Up` nhưng vẫn là orphan vì service không còn trong model.
+If `api` exists in the Compose model while its container is `Exited`, it is a **stopped container of an active service**, not an orphan merely because it stopped. Conversely, `old_worker` can still be `Up` and running yet count as an orphan because its service left the model.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 docker compose ps -a
 docker compose config --services
 ```
 
-Lệnh `ps -a` có thể liệt kê container đã dừng và orphan theo mặc định/khả năng phiên bản CLI; đối chiếu **service labels với danh sách services** mới có kết luận vững hơn.
+`ps -a` lists stopped containers and orphans per CLI version/flags; cross-checking **service labels against the service list** gives a firmer conclusion.
 
-### 2.3. Orphan không mặc nhiên “không ai sử dụng”
+### 2.3. Orphan Does Not Automatically Mean "Unused"
 
-Trong môi trường nhiều file:
+In a multi-file setup:
 
 ```bash
 docker compose -f compose.yaml -f compose.worker.yaml up -d
 ```
 
-Sau đó ai đó chỉ dùng:
+Later someone runs only:
 
 ```bash
 docker compose -f compose.yaml up -d --remove-orphans
 ```
 
-Nếu `compose.worker.yaml` là nơi định nghĩa service worker và worker đang chạy cùng project, nó **có thể bị xem là orphan bởi model một file**. Đây là một trong những lý do không đưa `--remove-orphans` vào mọi lệnh `up` khi CI/developer cùng dùng project name nhưng không đồng bộ file set.
+If `compose.worker.yaml` defines the worker running in the same project, it **can be treated as an orphan under the single-file model**. That is why `--remove-orphans` must not be appended blindly to every `up` when CI/developers share a project name without synchronized file sets.
 
-**Quy tắc:** project identity + **toàn bộ file `-f`** + profile set phải đúng với phiên bản ứng dụng đang được vận hành.
+**Rule:** project identity + **the complete `-f` file set** + active profiles must match the running application release.
 
-### 2.4. Project name là ranh giới cực kỳ quan trọng
+### 2.4. Project Name Is a Critical Boundary
 
-Compose có nhiều cách xác định project name:
+Compose determines project name in several ways:
 
-- `docker compose -p ten-project`.
-- Biến `COMPOSE_PROJECT_NAME`.
-- Top-level `name:` trong Compose model.
-- Default theo project directory/đường dẫn nếu không được khai báo.
+- `docker compose -p project-name`.
+- `COMPOSE_PROJECT_NAME` variable.
+- Top-level `name:` in the Compose model.
+- Default based on project directory/path when unset.
 
-Thứ tự ưu tiên theo Docker Docs: `-p` cao nhất, sau đó `COMPOSE_PROJECT_NAME`, top-level `name`, rồi cơ chế project directory mặc định.
+Precedence per Docker Docs: `-p` highest, then `COMPOSE_PROJECT_NAME`, top-level `name`, then default project directory behavior.
 
-Nếu `-p prod` và `-p staging` được dùng trên cùng daemon, chúng thường có containers/networks/named volumes khác nhau. Nếu bạn đổi `-p` khi điều tra, có thể nhìn project khác rồi nghĩ containers vừa biến mất.
+If `-p prod` and `-p staging` share a daemon, they normally isolate containers/networks/named volumes. If you switch `-p` while investigating, you may look at a different project and think containers disappeared.
 
-Một sai lầm nguy hiểm là lệnh:
+A dangerous mistake is copying:
 
 ```text
 docker compose -p prod down --remove-orphans
 ```
 
-được copy từ một tài liệu lên Docker context sản xuất, trong khi người dùng muốn dọn lab. Dù Compose tự giới hạn theo project labels, **project sai vẫn gây downtime thật**.
+from a doc onto a production Docker context while intending to clean a lab. Even though Compose scopes by project labels, **targeting the wrong project causes real downtime**.
 
-### 2.5. Profiles và one-off containers
+### 2.5. Profiles and One-Off Containers
 
-Service nằm trong một `profile` có thể không xuất hiện trong effective model của lệnh hiện tại nếu profile không được kích hoạt. Orphan behavior và one-off containers do `docker compose run` còn phụ thuộc Compose version/labels và cách model được chọn. Không suy đoán “profile off nghĩa là xóa được” hoặc “run --rm nghĩa là không có data còn lại”: một one-off container có thể gắn named/anonymous volume quan trọng.
+Services inside a `profile` are absent from the current command's effective model unless that profile is enabled. Orphan behavior and one-off containers from `docker compose run` also vary by Compose version/labels and model selection. Never assume "profile off means safe to delete" or "`run --rm` left no data": a one-off container can mount critical named/anonymous volumes.
 
-Khi điều tra, ghi lại `--profile`, `COMPOSE_PROFILES` và các service được chọn, đồng thời xem labels/container metadata thực tế.
+When investigating, record `--profile`, `COMPOSE_PROFILES`, selected services, and actual labels/container metadata.
 
-## 3. Xác minh phạm vi trước khi xóa bất kỳ thứ gì
+## 3. Verify Scope Before Deleting Anything
 
-### 3.1. Bốn câu hỏi bắt buộc
+### 3.1. Four Mandatory Questions
 
-Trước mỗi lệnh xóa:
+Before every delete command:
 
-1. **Đúng daemon chưa?** `docker context show` trỏ laptop, Docker Desktop VM, server staging hay production?
-2. **Đúng project chưa?** Tên project hiệu lực là gì, có `-p`/`COMPOSE_PROJECT_NAME`/top-level `name` không?
-3. **Đúng Compose model chưa?** Có dùng cùng `-f`, `--env-file`, `profiles` và commit release như lúc deploy?
-4. **Ai sở hữu và dùng data?** Container khác, services khác, external volumes/networks, CI jobs hoặc rollback plan có còn tham chiếu không?
+1. **Right daemon?** Does `docker context show` point to a laptop, Docker Desktop VM, staging, or production?
+2. **Right project?** What is the effective project name—`-p`, `COMPOSE_PROJECT_NAME`, or top-level `name`?
+3. **Right Compose model?** Same `-f`, `--env-file`, `profiles`, and release commit as deployment?
+4. **Who owns and uses the data?** Do other containers, services, external volumes/networks, CI jobs, or rollback plans still reference it?
 
-### 3.2. Inventory chỉ-đọc
+### 3.2. Read-Only Inventory
 
-Từ thư mục chứa project, với chính xác các flags đã deploy (ví dụ chưa thêm `-p` để tránh nhầm):
+From the project directory, with exact deploy flags (e.g., match `-p` to avoid confusion):
 
 ```bash
 docker context show
@@ -207,9 +207,9 @@ docker compose config --volumes
 docker compose ps -a
 ```
 
-`docker compose config` có thể in giá trị biến môi trường đã nội suy hoặc đường dẫn secret. **Không đưa output thô lên CI log công khai** nếu có password/token/PII.
+`docker compose config` can print interpolated environment variables or secret paths. **Never paste raw output into public CI logs** if passwords/tokens/PII exist.
 
-Để nhìn Docker daemon toàn cục:
+To inspect the daemon globally:
 
 ```bash
 docker ps -a
@@ -219,11 +219,11 @@ docker volume ls
 docker system df -v
 ```
 
-Các lệnh cuối thuộc **toàn daemon**, bao gồm projects khác. Chúng là inventory, **không** phải danh sách được phép xóa.
+These last commands span **the entire daemon**, including other projects. They are an inventory, **not** a deletion list.
 
-### 3.3. Lọc container theo project label
+### 3.3. Filter Containers by Project Label
 
-Giả sử project đã được xác minh là `cleanup-training`:
+Assuming the project is verified as `cleanup-training`:
 
 ```bash
 docker ps -a \
@@ -231,18 +231,18 @@ docker ps -a \
   --format 'table {{.ID}}\t{{.Names}}\t{{.Status}}\t{{.Label "com.docker.compose.service"}}'
 ```
 
-Đầu ra tùy Docker CLI version; nếu template xử lý nested label không hỗ trợ hoặc gây lỗi, dùng lệnh đơn giản:
+Output formatting depends on Docker CLI version; if nested label templates fail or aren't supported, run the simpler command:
 
 ```bash
 docker ps -a \
   --filter "label=com.docker.compose.project=cleanup-training"
 ```
 
-và xem labels chi tiết bằng `docker inspect` từng container ID đã xác minh.
+and inspect labels per verified container ID with `docker inspect`.
 
-**Không** xóa bằng regex kiểu `docker rm $(docker ps -aq --filter name=cleanup)`: name match có thể quá rộng, project khác có tên tương tự, và kết quả thay đổi theo thời điểm. Docker Compose labels mới là điểm đối chiếu mạnh hơn cho các containers do Compose quản lý.
+**Never** delete via regex like `docker rm $(docker ps -aq --filter name=cleanup)`: name matching can over-match similarly named projects and shifts over time. Docker Compose labels are a much stronger anchor for Compose-managed containers.
 
-### 3.4. Lọc network/volume theo nhãn với caveat
+### 3.4. Filter Networks/Volumes by Label, with Caveats
 
 ```bash
 docker network ls \
@@ -252,244 +252,244 @@ docker volume ls \
   --filter "label=com.docker.compose.project=cleanup-training"
 ```
 
-Thường các network/volume Compose **tạo** có labels của project, nhưng:
+Networks/volumes **created** by Compose typically carry project labels, yet:
 
-- External network/volume có thể **không được Compose gắn project label**.
-- Tài nguyên được quản trị thủ công có thể mang label bất kỳ.
-- Volume driver/remote storage có thể có semantics khác Docker local.
-- Label nói “được tạo/liên quan project”, **không** bảo đảm không còn người sử dụng.
+- External networks/volumes may **lack Compose project labels**.
+- Manually managed resources can carry arbitrary labels.
+- Remote/driver-backed volumes can follow different semantics than local Docker storage.
+- A label says "created by/related to project", **not** "nobody is using it anymore".
 
-Để kiểm tra container refs trên volume:
+Check container references on a volume:
 
 ```bash
-docker ps -a --filter "volume=<TEN_VOLUME_THUC_TE>"
+docker ps -a --filter "volume=<ACTUAL_VOLUME_NAME>"
 ```
 
-Đây là mẫu minh họa: thay `<TEN_VOLUME_THUC_TE>` bằng tên thực tế từ `docker compose volumes` hoặc `docker volume ls`, không nhập nguyên dấu `< >`. Kể cả khi Docker không thấy container hiện tham chiếu, volume có thể vẫn là bản backup/data restore được chủ động giữ lại.
+This is a template: replace `<ACTUAL_VOLUME_NAME>` with the real name from `docker compose volumes` or `docker volume ls` without typing literal `< >`. Even if Docker shows zero referencing containers, the volume may be intentionally retained for backup/data restoration.
 
-### 3.5. Image thường không có “owner project” đơn giản
+### 3.5. Images Rarely Have a Simple "Project Owner"
 
-Các images như `nginx:stable-alpine`, `postgres:16-alpine` hoặc image build local **có thể được chia sẻ qua nhiều projects**. `docker image ls` không phải một inventory “image thuộc project X” đáng tin chỉ nhờ tag hoặc name. Đừng tự filter tên project để xóa toàn bộ images.
+Images like `nginx:stable-alpine`, `postgres:16-alpine`, or locally built images **can be shared across many projects**. `docker image ls` is not a reliable "images owned by project X" inventory based on tags or names alone. Never filter by project name to wipe images.
 
-Kiểm tra:
+Check:
 
-- Có container **đang chạy hoặc đã dừng** nào tham chiếu image không.
-- Image tag/digest có nằm trong rollback retention không.
-- Image được pull từ registry có thể tải lại không, có license/network outage risk không.
-- Có layers dùng chung không và `docker system df -v` báo unique/shared bytes ra sao.
+- Whether any **running or stopped** container references the image.
+- Whether the image tag/digest falls under rollback retention.
+- Whether registry images can still be re-pulled (consider license/network outage risks).
+- Whether layers are shared and what `docker system df -v` reports for unique vs. shared bytes.
 
-### 3.6. Không nhầm “không được container nào mount” với “xóa an toàn”
+### 3.6. Never Equate "Mounted by No Container" with "Safe to Delete"
 
-Named volume có thể **không còn attached** sau `docker compose down`, nhưng vẫn chứa toàn bộ PostgreSQL/Redis data. Khi đó `docker volume ls` báo tồn tại, `docker volume prune` có thể xem là unused theo điều kiện command, nhưng business owner vẫn muốn giữ để khởi động lại ngày mai.
+A named volume may be **unattached** after `docker compose down` yet hold an entire PostgreSQL/Redis database. `docker volume ls` lists it, and `docker volume prune` may treat it as unused per command criteria, while the business owner expects it ready for startup tomorrow.
 
-**Kết luận:** lệnh prune chỉ biết runtime references, không biết backup obligations, retention policy, ngày phục hồi hay mục đích pháp lý của dữ liệu. Đối với volumes, **ownership/approval và backup phải vượt trên nhãn “dangling/unused”.**
+**Conclusion:** prune commands see runtime references only—not backup obligations, retention policies, recovery windows, or legal data holds. For volumes, **ownership/approval and backups override "dangling/unused" status**.
 
-## 4. Những lệnh Compose dọn project và phạm vi tác động
+## 4. Compose Project Cleanup Commands and Blast Radius
 
 ### 4.1. `docker compose up --remove-orphans`
 
-Lệnh:
+The command:
 
 ```bash
 docker compose up -d --remove-orphans
 ```
 
-có hai ý nghĩa trong cùng thao tác:
+does two things in one step:
 
-1. Reconcile/tạo/chạy services theo **effective Compose model** của invocation hiện tại.
-2. Dọn các **orphan containers** mà Compose nhận diện thuộc **project hiện tại** nhưng không thuộc model đó.
+1. Reconciles/creates/runs services per the **effective Compose model** of the current invocation.
+2. Removes **orphan containers** recognized under the **current project** that are absent from that model.
 
-Nó **không** là lệnh xóa toàn bộ images, mọi stopped containers hay những named volumes không dùng. Tuy vậy, nó có thể **dừng/xóa một orphan đang chạy**, gây mất công việc chưa hoàn thành và xóa writable layer/logs đi cùng container.
+It does **not** wipe all images, all stopped containers, or unused named volumes. Still, it can **stop and delete a running orphan**, dropping in-flight work and wiping that container's writable layer and local logs.
 
-Chỉ dùng sau khi xác nhận:
+Run only after confirming:
 
-- Đúng Docker context/server và Compose project name.
-- Đúng toàn bộ files `-f` và profiles của release.
-- Các service bị “mất khỏi model” thực sự đã được ngừng sử dụng.
-- Container cũ không giữ file chưa được mount, log sự cố hoặc job cần drain.
-- Có backup và thời điểm thích hợp nếu thao tác ảnh hưởng production.
+- Exact Docker context/server and Compose project name.
+- Exact full `-f` file set and release profiles.
+- The "dropped" services are genuinely retired.
+- Old containers hold no unmounted files, incident logs, or un-drained jobs.
+- Backups and an appropriate maintenance window if affecting production.
 
 ### 4.2. `docker compose down`
 
-Lệnh:
+The command:
 
 ```bash
 docker compose down
 ```
 
-mặc định dừng và gỡ containers của các services được định nghĩa trong project model, đồng thời gỡ các networks mà Compose tạo và được phép gỡ. Named volumes và external volumes **không bị xóa mặc định**. Anonymous volumes mặc định không bị xóa nhưng không có tên ổn định để `up` mới tự tái sử dụng.
+by default stops and removes containers of services defined in the project model, along with Compose-created removable networks. Named volumes and external volumes **are not deleted by default**. Anonymous volumes are preserved by default yet lack stable names for automatic reattachment on future `up` runs.
 
-Cần phân biệt:
+Distinguish:
 
-- `docker compose stop`: dừng containers nhưng để chúng tồn tại.
-- `docker compose down`: dừng rồi remove service containers/network của project, có thể gây downtime; giữ named volumes theo mặc định.
-- `docker compose down --remove-orphans`: ngoài service containers hiện trong model, còn dọn orphan containers được nhận diện.
-- `docker compose down -v`: bổ sung xóa volumes theo phạm vi Compose; xem rủi ro mục 4.4.
+- `docker compose stop`: stops containers while leaving them intact.
+- `docker compose down`: stops and removes project service containers/networks, causing downtime; keeps named volumes by default.
+- `docker compose down --remove-orphans`: also removes recognized orphan containers beyond current model services.
+- `docker compose down -v`: additionally deletes Compose-scoped volumes; see Section 4.4 risks.
 
-**Không xem `down` là một bước kiểm tra vô hại.** Trên host sản xuất, nó có thể hạ toàn bộ ứng dụng. Khi chỉ muốn xử lý một orphan, cân nhắc điều tra và dùng lệnh chính xác hơn trong cửa sổ bảo trì.
+**Never treat `down` as a harmless diagnostic step.** On production hosts, it takes down the application. To clean a single orphan, investigate and use a narrower maintenance-window step.
 
-### 4.3. `down --remove-orphans` và `up --remove-orphans` khác nhau
+### 4.3. `down --remove-orphans` vs. `up --remove-orphans`
 
-| Lệnh | Services hiện trong model | Orphan của project | Network | Volume |
+| Command | Services in Current Model | Project Orphans | Networks | Volumes |
 | --- | --- | --- | --- | --- |
-| `up -d --remove-orphans` | Tạo/chạy/reconcile. | Xóa orphan được Compose phát hiện. | Giữ/tạo network cần chạy. | Gắn volumes theo model; không chủ đích xóa named data volumes. |
-| `down --remove-orphans` | Dừng và gỡ containers hiện tại. | Gỡ orphan. | Gỡ networks do project tạo khi hợp lệ. | Mặc định không gỡ named volumes. |
-| `down` | Dừng và gỡ containers hiện tại. | Không tự chọn xóa mọi orphan nếu không có flag. | Gỡ project networks thuộc phạm vi down. | Mặc định giữ named volumes. |
+| `up -d --remove-orphans` | Created/started/reconciled. | Removes Compose-detected orphans. | Keeps/creates needed networks. | Attaches model volumes; does not intentionally delete named data volumes. |
+| `down --remove-orphans` | Stops and removes current containers. | Removes orphans. | Removes project-created networks where applicable. | Preserves named volumes by default. |
+| `down` | Stops and removes current containers. | Does not target all orphans without flag. | Removes project networks in `down` scope. | Preserves named volumes by default. |
 
-**Rủi ro với profile/override:** Nếu service `worker` chỉ có trong `compose.worker.yaml`, chạy `down --remove-orphans` bằng duy nhất `compose.yaml` có thể xem `worker` là orphan **và xóa container**. Vì vậy việc “không có service trong file hiện tại” chưa đủ xác nhận dịch vụ không còn cần.
+**Profile/override hazard:** If `worker` lives only in `compose.worker.yaml`, running `down --remove-orphans` with only `compose.yaml` treats `worker` as an orphan **and deletes its container**. Being absent from the current file is not proof a service is retired.
 
-### 4.4. `down -v` có thể xóa dữ liệu
+### 4.4. `down -v` Can Wipe Data
 
 ```bash
-# CẢNH BÁO: không chạy trên project dữ liệu thật khi chưa có kế hoạch.
+# WARNING: never run on real stateful projects without an explicit plan.
 docker compose down -v
 ```
 
-Theo Docker Compose CLI reference, `-v`/`--volumes` yêu cầu xóa:
+Per the Docker Compose CLI reference, `-v`/`--volumes` removes:
 
-- **Named volumes khai báo ở top-level `volumes:`** của model được áp dụng, khi chúng thuộc phạm vi Compose và không bị bảo vệ bằng `external: true`.
-- **Anonymous volumes** được gắn vào các containers mà down xử lý.
+- **Named volumes declared under top-level `volumes:`** of the applied model, when Compose-scoped and not protected by `external: true`.
+- **Anonymous volumes** attached to containers handled by `down`.
 
-Những gì cần hiểu:
+Key facts:
 
-- **External volumes không do Compose quản lý** nên `down -v` không xóa chúng theo semantics external; điều này **không** có nghĩa chúng an toàn trước lệnh Docker volume prune độc lập.
-- Volume đang bị container khác sử dụng có thể khiến thao tác xóa thất bại thay vì xóa.
-- Xóa named volume `db_data` có thể phá database dù image/Compose YAML vẫn còn.
-- `down -v` không phải “đảm bảo cleanup hoàn toàn tất cả storage” nếu còn external volumes/bind mounts.
-- Trên host nhiều projects, câu lệnh không biết bạn có cần restore data vào hôm sau hay không.
+- **External volumes are not managed by Compose**, so `down -v` skips them under external semantics; this **does not** protect them from standalone Docker volume prune commands.
+- A volume still in use by another container may fail deletion rather than deleting.
+- Deleting named volume `db_data` wipes the database even though images and Compose YAML remain.
+- `down -v` is not a "guaranteed clean sweep of all storage" if external volumes or bind mounts exist.
+- On multi-project hosts, the command never asks whether you need to restore data tomorrow.
 
-Chỉ chọn `-v` cho **dữ liệu disposable đã được xác nhận**, có owner phê duyệt, đúng Docker context/project và không có phương án khôi phục nào cần volume đó.
+Select `-v` only for **verified disposable data**, with owner approval, exact Docker context/project, and zero recovery need.
 
-### 4.5. `down --rmi` và images
+### 4.5. `down --rmi` and Images
 
-Compose hỗ trợ lựa chọn:
+Compose supports:
 
 ```bash
-# Ví dụ cú pháp để biết, KHÔNG tự chạy trong project có rollback requirements.
+# Syntax example only; DO NOT run in projects with rollback requirements.
 docker compose down --rmi local
 docker compose down --rmi all
 ```
 
-- `--rmi local` nhằm xóa các images do services sử dụng mà **không có custom tag** theo mô tả CLI.
-- `--rmi all` nhằm xóa images dùng bởi services trong project/model theo phạm vi lệnh.
-- Một image đang được container khác tham chiếu có thể không được xóa và engine trả lỗi/conflict.
-- Images có thể dùng chung với project khác và giữ cho rollback/khởi động offline, nên đừng dùng `--rmi all` như mặc định trong production.
+- `--rmi local` removes service images **lacking a custom tag** per CLI rules.
+- `--rmi all` targets images used by services in the project/model within command scope.
+- An image still referenced by another container may fail removal with a conflict.
+- Images can be shared across projects or kept for rollback/offline startup, so avoid `--rmi all` as a production default.
 
-Khác với xóa volume, dọn image thường **có thể pull/build lại**, nhưng vẫn có rủi ro mất artifact duy nhất, mất thời gian, registry unavailable, version tag đổi hoặc image đã bị gỡ khỏi registry.
+Unlike volume deletion, deleted images can normally **be re-pulled or rebuilt**, yet still risk losing unique artifacts, costing time, hitting registry outages, picking up mutated tags, or discovering images vanished from registries.
 
 ### 4.6. `docker compose rm`
 
-`docker compose rm` xóa containers **đã dừng** của Compose services theo phạm vi lệnh; có thể chọn services cụ thể, và có các flags như `--stop` (dừng nếu đang chạy) và `-v` (dọn anonymous volumes theo phạm vi).
+`docker compose rm` deletes **stopped** containers of Compose services in scope; you can select specific services and pass flags like `--stop` (stop running ones) and `-v` (remove scoped anonymous volumes).
 
-Ví dụ minh họa sau khi đã kiểm tra container không cần giữ:
+Illustrative example after confirming a container is no longer needed:
 
 ```bash
 docker compose ps -a
 docker compose rm --force old_job
 ```
 
-`old_job` phải là **service còn được model định nghĩa** để Compose xử lý theo tên service. Nếu service đã bị xóa khỏi model và chỉ còn orphan, `docker compose rm old_job` có thể không khớp service đó; cần xác minh containers/labels rồi chọn quy trình orphan phù hợp. Đừng thêm `--stop`/`-v` tùy tiện vì làm tăng tác động.
+`old_job` must still be **a service defined in the model** for Compose to match it by service name. If the service was already deleted from the model and exists only as an orphan, `docker compose rm old_job` may fail to match it; inspect containers/labels and use the appropriate orphan workflow. Avoid adding `--stop`/`-v` casually, as they broaden impact.
 
-### 4.7. `COMPOSE_IGNORE_ORPHANS` không phải giải pháp cleanup
+### 4.7. `COMPOSE_IGNORE_ORPHANS` Is Not a Cleanup Solution
 
-Compose có biến `COMPOSE_IGNORE_ORPHANS` để bỏ việc phát hiện/cảnh báo orphan trong một số phiên bản/ngữ cảnh. Đây **không phải** cơ chế xác nhận orphan có thể xóa hoặc sửa project identity. Nó có thể khiến drift bị che khuất. Khi orphan xuất hiện, tìm nguyên nhân mô hình, file override và release lifecycle, thay vì chỉ tắt cảnh báo lâu dài.
+Compose offers `COMPOSE_IGNORE_ORPHANS` to suppress orphan detection/warnings in certain versions/contexts. It is **not** a mechanism verifying orphans are safe to delete or fixing project identity. It can hide drift. When orphans appear, investigate the model, override files, and release lifecycle instead of silencing warnings permanently.
 
-## 5. Những lệnh Docker prune: từ scoped cleanup tới toàn daemon
+## 5. Docker Prune Families: From Scoped Cleanup to Daemon-Wide Sweeps
 
-**Khác biệt then chốt:** đa số lệnh `docker ... prune` thao tác trên **toàn Docker Engine đang được chọn**, không tự biết tên Compose project, dù bạn đang đứng trong thư mục chứa `compose.yaml`.
+**Key difference:** most `docker ... prune` commands act across **the entire selected Docker Engine**, unaware of Compose project names—even when run inside a folder containing `compose.yaml`.
 
-### 5.1. So sánh các lệnh chính
+### 5.1. Comparing Major Prune Commands
 
-| Lệnh | Phạm vi mặc định | Rủi ro/caveat |
+| Command | Default Scope | Risks / Caveats |
 | --- | --- | --- |
-| `docker container prune` | Các **stopped containers** của daemon đủ điều kiện. | Mất container writable layers và local metadata/logs, kể cả containers dự định giữ để điều tra. |
-| `docker image prune` | Dangling images đủ điều kiện. | Mất layers/image phục vụ rollback/build cache; không nhất thiết chỉ thuộc project hiện tại. |
-| `docker image prune -a` | Tất cả images không được container tham chiếu, theo semantics CLI. | Có thể xóa tagged release images của project khác; pull/build lại có thể không khả dụng. |
-| `docker network prune` | Docker networks không còn được container sử dụng, thường không xóa default networks. | Có thể xóa custom network không attached tạm thời nhưng dự định tái sử dụng. |
-| `docker volume prune` | Với CLI hiện hành thường mặc định là **unused anonymous volumes**. | Vẫn có thể chứa dữ liệu cần cứu; khác nhau theo phiên bản, xem `--help`. |
-| `docker volume prune --all` | Mở rộng tới **unused named volumes** đủ điều kiện. | Rủi ro dữ liệu rất cao; có thể là database volume cố ý giữ sau `down`. |
-| `docker builder prune` | Build cache không còn được giữ theo chính sách builder. | Build lần sau chậm hơn, có thể tải lại nhiều tài nguyên. |
-| `docker system prune` | Phối hợp cleanup stopped containers, unused networks, dangling images và build cache. | Phạm vi toàn daemon; không phải lệnh chỉ cho project hiện tại. |
-| `docker system prune -a` | Tăng phạm vi image cleanup sang images không được container tham chiếu. | Có thể mất rollback images, ảnh hưởng projects khác. |
-| `docker system prune --volumes` | Bổ sung volume cleanup theo semantics phiên bản (thường anonymous volumes). | Có thể phá data không còn attached; xem chính xác CLI help/docs. |
-| `docker system prune -a --volumes` | Kết hợp nhiều loại xóa trên daemon. | **Không sử dụng như lệnh bảo trì mặc định trên host chia sẻ hoặc production.** |
+| `docker container prune` | All eligible **stopped containers** on the daemon. | Loses container writable layers and local metadata/logs, including containers kept for forensics. |
+| `docker image prune` | Eligible dangling images. | Loses rollback/build-cache layers; not limited to current project. |
+| `docker image prune -a` | All images unreferenced by containers per CLI semantics. | Can delete tagged release images of other projects; re-pull/rebuild may fail. |
+| `docker network prune` | Docker networks unused by containers, excluding default networks. | Can remove custom networks temporarily unattached yet planned for reuse. |
+| `docker volume prune` | On modern CLIs, typically defaults to **unused anonymous volumes**. | Can still hold recoverable data; varies by version—check `--help`. |
+| `docker volume prune --all` | Extends to eligible **unused named volumes**. | Very high data risk; can wipe DB volumes intentionally kept after `down`. |
+| `docker builder prune` | Build cache outside builder retention rules. | Slower future builds; may re-download many dependencies. |
+| `docker system prune` | Combines cleanup of stopped containers, unused networks, dangling images, and build cache. | Daemon-wide scope; never project-only. |
+| `docker system prune -a` | Expands image cleanup to all unreferenced images. | Can destroy rollback images and disrupt other projects. |
+| `docker system prune --volumes` | Adds volume cleanup per version semantics (usually anonymous volumes). | Can destroy unattached data; verify exact CLI help/docs. |
+| `docker system prune -a --volumes` | Combines multiple daemon-wide deletions. | **Never run as default maintenance on shared or production hosts.** |
 
-Semantics chi tiết của `docker volume prune`/`system prune` có thể thay đổi theo Docker CLI/Engine version. **Trước khi thực thi, đọc `docker ... prune --help` của đúng môi trường**; không dựa vào blog cũ hoặc ví dụ ở hệ khác để quyết định named volumes có bị ảnh hưởng hay không.
+Exact semantics of `docker volume prune`/`system prune` vary across Docker CLI/Engine versions. **Before executing, read `docker ... prune --help` on the target environment**; never rely on old blog posts or another system to assume named volumes are spared.
 
-### 5.2. Prune có labels/time filters nhưng không tự an toàn
+### 5.2. Filters Do Not Make Prune Automatically Safe
 
-Một số lệnh prune hỗ trợ `--filter`, ví dụ `label=...` hoặc `until=24h` tùy loại object/phiên bản:
+Several prune commands accept `--filter`, such as `label=...` or `until=24h` depending on object type/version:
 
 ```bash
-# CHỈ LÀ VÍ DỤ CÚ PHÁP: có thể tác động toàn daemon.
+# SYNTAX EXAMPLE ONLY: can affect the entire daemon.
 docker container prune --filter "until=24h"
 docker image prune --filter "until=24h"
 ```
 
-Bẫy:
+Traps:
 
-- `until` thường xét **thời điểm tạo**, không nhất thiết “không được sử dụng trong 24 giờ”.
-- Nhãn Compose trên containers/networks/volumes có thể giúp khoanh danh sách, nhưng **images không luôn có project label**.
-- `label!=...` không phải một cơ chế bảo đảm giữ tài nguyên của mọi ứng dụng khác.
-- Một object không có container references hôm nay vẫn có thể là backup retention từ hôm qua.
-- Filters chỉ giúp **thu hẹp đối tượng kỹ thuật**, không thay business approval.
+- `until` usually checks **creation time**, not necessarily "unused for 24 hours".
+- Compose labels on containers/networks/volumes help narrow lists, yet **images do not always carry project labels**.
+- `label!=...` does not guarantee protection for every other application's resources.
+- An object with zero container references today might be yesterday's backup retention.
+- Filters only **narrow technical scope**; they do not replace business approval.
 
-**Không đưa lệnh prune vào script CI chỉ với filter `until=24h` rồi tin rằng không bao giờ đụng project khác**. Trên shared runner, cần resource governance và sự phân chia Docker daemon/namespace hợp lý.
+**Never put prune with `until=24h` into CI scripts assuming it cannot hit other projects.** Shared runners need proper resource governance and isolated Docker daemons/namespaces.
 
-### 5.3. Dangling image và unused image không giống nhau
+### 5.3. Dangling Images Differ from Unused Images
 
-Ví dụ giả định:
+Hypothetical state:
 
 ```text
-nginx:stable-alpine       tagged, container A đang dùng
-myapp:v1.2                tagged, không container nào đang tham chiếu
-<none>:<none>             dangling, không container tham chiếu
-myapp:v1.3                tagged, container B đã dừng đang tham chiếu
+nginx:stable-alpine       tagged, used by container A
+myapp:v1.2                tagged, referenced by no container
+<none>:<none>             dangling, referenced by no container
+myapp:v1.3                tagged, referenced by stopped container B
 ```
 
-- `docker image prune` có thể chọn dangling image không còn được container sử dụng.
-- `docker image prune -a` có thể chọn `myapp:v1.2` nếu không được container tham chiếu, **dù đó là bản rollback đang được giữ có chủ đích**.
-- `myapp:v1.3` có container B đã dừng còn tham chiếu: đừng suy luận “không running ⇒ image unused”.
-- Image layers chia sẻ có thể khiến dung lượng giải phóng thấp hơn tổng sizes bạn cộng từ `docker image ls`.
+- `docker image prune` targets unreferenced dangling images.
+- `docker image prune -a` can remove `myapp:v1.2` since no container references it, **even if kept intentionally for rollback**.
+- `myapp:v1.3` is still referenced by stopped container B: never equate "not running" with "unused image".
+- Shared image layers mean reclaimed space may be less than the sum of sizes in `docker image ls`.
 
-### 5.4. Network “unused” vẫn có thể là cấu hình hạ tầng
+### 5.4. An "Unused" Network Can Still Be Infrastructure Configuration
 
-Một network external do operator tạo để các project kết nối khi cần có thể **tạm không có container attached**. `docker network prune` có thể xem đó là unused nếu không còn references và network thuộc loại có thể prune.
+An operator-created external network linking projects may **temporarily have zero attached containers**. `docker network prune` can treat it as unused if eligible.
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker network ls
-docker network inspect <TEN_NETWORK>
+docker network inspect <NETWORK_NAME>
 ```
 
-Sau khi xem `Containers`, labels, options và owner, bạn vẫn phải xem **config deployment dự kiến**. Một network rỗng không có nghĩa không còn mục đích.
+After inspecting `Containers`, labels, options, and owners, check **planned deployment configs**. An empty network does not mean an obsolete one.
 
-### 5.5. Build cache không phải named volume ứng dụng
+### 5.5. Build Cache Is Not an Application Named Volume
 
-BuildKit cache (từ `docker build`/`docker compose build`) có thể chiếm dung lượng đáng kể. `docker builder prune`/`docker buildx prune` có policy/filter khác volume cleanup. Dọn cache có thể làm build lại chậm nhưng thường **không phải xóa DB data volume**.
+BuildKit cache (from `docker build`/`docker compose build`) can consume substantial disk. `docker builder prune`/`docker buildx prune` follow policies separate from volumes. Clearing cache slows future builds, yet normally **does not delete DB data volumes**.
 
-Dù vậy, không nên dọn build cache trên host đang chạy build đồng thời mà không xét races/runner ownership. Khi disk đầy, đo `docker system df -v` để biết image/volume/container/cache proportions trước khi quyết định.
+Even so, avoid clearing build cache on hosts running concurrent builds without checking races and runner ownership. When disks fill, inspect `docker system df -v` to see image/volume/container/cache ratios before acting.
 
-## 6. Phương pháp lập danh sách ứng viên dọn có bằng chứng
+## 6. Evidence-Based Method for Building a Cleanup Candidate List
 
-### 6.1. Container: đối chiếu label với service model
+### 6.1. Containers: Match Labels Against the Service Model
 
-Bắt đầu bằng:
+Start with:
 
 ```bash
 docker compose config --services
 docker compose ps -a
 ```
 
-Nếu project name chắc chắn là `cleanup-training`:
+Once the project name is confirmed as `cleanup-training`:
 
 ```bash
 docker ps -a \
   --filter "label=com.docker.compose.project=cleanup-training"
 ```
 
-Với một ID cụ thể đã được duyệt:
+For an approved specific ID:
 
 ```bash
 docker inspect \
@@ -497,18 +497,18 @@ docker inspect \
   <CONTAINER_ID>
 ```
 
-Trong câu trên `<CONTAINER_ID>` là placeholder; thay bằng ID thật. Đừng nhập nguyên dấu `< >` vì shell có thể hiểu là redirect. Khi cần xem labels/mounts:
+`<CONTAINER_ID>` is a placeholder; replace with a real ID without literal `< >` (shells interpret those as redirection). Inspect labels/mounts:
 
 ```bash
 docker inspect --format '{{json .Config.Labels}}' <CONTAINER_ID>
 docker inspect --format '{{json .Mounts}}' <CONTAINER_ID>
 ```
 
-Cần xác nhận **service nào không còn trong effective model**, thời gian chạy/trạng thái, data còn trong writable layer và người phê duyệt.
+Verify **which services left the effective model**, runtime/status, data in writable layers, and who approves removal.
 
-### 6.2. Image: tìm image do containers tham chiếu
+### 6.2. Images: Find Images Referenced by Containers
 
-Không tồn tại một nhãn “project sở hữu image” đáng tin cậy cho tất cả trường hợp. Có thể xem:
+No universal "project owns this image" label exists. Inspect:
 
 ```bash
 docker image ls -a
@@ -516,9 +516,9 @@ docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
 docker system df -v
 ```
 
-Nếu một image candidate chưa có container hiện tham chiếu, vẫn cần xem release rollback manifests, registry availability, digest pinning, CI retention. Hạn chế `docker image rm -f` vì force không thay thế phân tích tham chiếu và có thể làm mất tag/khả năng rollback.
+If a candidate image has no current container references, still check release rollback manifests, registry availability, digest pinning, and CI retention. Avoid `docker image rm -f` because forcing skips reference checks and can strip rollback tags.
 
-### 6.3. Network: inspect trước khi remove
+### 6.3. Networks: Inspect Before Removing
 
 ```bash
 docker network ls
@@ -526,15 +526,15 @@ docker network ls \
   --filter "label=com.docker.compose.project=cleanup-training"
 ```
 
-Trên từng network candidate:
+For each candidate network:
 
 ```bash
-docker network inspect <TEN_NETWORK>
+docker network inspect <NETWORK_NAME>
 ```
 
-Kiểm tra `Driver`, `Labels`, `Containers`, `Internal`, IPAM và `Name`. Các network có `external: true` trong Compose hoặc được chia sẻ bởi nhiều projects cần owner riêng. Nếu network đang attached, remove thường fail; **không ép disconnect containers khác** để “dọn mạng”.
+Inspect `Driver`, `Labels`, `Containers`, `Internal`, IPAM, and `Name`. `external: true` networks or multi-project networks need dedicated owner sign-off. Attached networks usually fail removal; **never force-disconnect other containers** just to "tidy up networks".
 
-### 6.4. Volume: làm inventory data trước khi remove
+### 6.4. Volumes: Inventory Data Before Removing
 
 ```bash
 docker compose volumes
@@ -543,45 +543,45 @@ docker volume ls \
   --filter "label=com.docker.compose.project=cleanup-training"
 ```
 
-Trên mỗi volume:
+For each volume:
 
 ```bash
-docker volume inspect <TEN_VOLUME>
-docker ps -a --filter "volume=<TEN_VOLUME>"
+docker volume inspect <VOLUME_NAME>
+docker ps -a --filter "volume=<VOLUME_NAME>"
 ```
 
-Metadata cho `Driver`, `Mountpoint`, `Labels` và options; **không** tự cho biết file gì ở trong hoặc chúng đã được backup chưa. Một volume không được container gắn vẫn có thể chứa backup, WAL, Redis AOF, uploads hoặc certificate private keys.
+Metadata shows `Driver`, `Mountpoint`, `Labels`, and options; it **does not** tell you which files live inside or whether they are backed up. An unattached volume can still hold backups, WALs, Redis AOFs, uploads, or TLS private keys.
 
-Nếu cần kiểm tra nội dung, dùng container helper read-only, có giới hạn quyền và theo chính sách tổ chức; không trực tiếp xóa file trong `/var/lib/docker/volumes`. Với remote volume driver, `Mountpoint` không nhất thiết nằm trên filesystem local có thể xem bằng shell.
+To inspect contents, use a read-only helper container with constrained permissions per organizational policy; never delete files directly inside `/var/lib/docker/volumes`. With remote volume drivers, `Mountpoint` may not even sit on a local shell-accessible filesystem.
 
-### 6.5. Bảng quyết định xóa/giữ
+### 6.5. Keep/Delete Decision Matrix
 
-| Candidate | Có owner? | Đang được tham chiếu? | Có backup/cách tái tạo? | Quyết định ví dụ |
+| Candidate | Owner? | Referenced? | Backup / Reproducible? | Example Decision |
 | --- | --- | --- | --- | --- |
-| Orphan `legacy_worker` trong lab và không có state | Dev lab đã xác nhận. | Không thuộc model hiện hành; job kết thúc. | Image/cấu hình còn. | Dùng `up --remove-orphans` trong đúng project. |
-| Container `db` stopped sau sự cố production | DBA/ops. | Service vẫn trong model. | Chưa thu logs/core/backup. | **Giữ**, điều tra trước. |
-| Image `myapp:release-previous` không còn container dùng | Release manager. | Không runtime reference. | Cần rollback offline. | **Giữ** theo retention. |
-| Network `shared_gateway` không có container | Infra team. | Tạm không attached. | Có thể được job deploy lại dùng. | **Giữ** trừ khi owner phê duyệt. |
-| Volume `db_data` sau `down` | DBA/owner dữ liệu. | Không mounted hiện tại. | Có data, chưa test restore. | **Không xóa**. |
-| CI scratch volume được tạo riêng, test xong | CI job/policy. | Không còn attached. | Dữ liệu disposable, owner đã duyệt. | Có thể xóa **theo tên chính xác**, không prune toàn daemon. |
-| Dangling image nhiều ngày | Platform team. | Không container nào tham chiếu. | Có thể build/pull lại. | Cân nhắc dọn theo retention, ưu tiên off-peak. |
+| Stateless lab orphan `legacy_worker` | Confirmed by dev lab. | Absent from current model; job done. | Image/config preserved. | Run `up --remove-orphans` in exact project. |
+| Stopped `db` container post-outage | DBA/ops. | Service still in model. | Logs/core/backups not captured yet. | **Keep** and investigate first. |
+| Unreferenced `myapp:release-previous` image | Release manager. | Zero runtime refs. | Needed for offline rollback. | **Keep** per retention policy. |
+| Empty `shared_gateway` network | Infra team. | Temporarily unattached. | Reused by scheduled deploy jobs. | **Keep** unless owner approves removal. |
+| `db_data` volume after `down` | DBA/data owner. | Currently unmounted. | Holds data; restore untested. | **Never delete**. |
+| Dedicated CI scratch volume after job | CI job/policy. | Unattached. | Disposable data, owner approved. | Delete **by exact name**, never daemon-wide prune. |
+| Multi-day dangling image | Platform team. | Zero container refs. | Rebuildable/pullable. | Consider cleanup per retention during off-peak. |
 
-**Quy tắc:** nếu thiếu bất kỳ thông tin owner, data criticality, backup hay reusability, **không kết luận được phép xóa** chỉ từ trạng thái kỹ thuật.
+**Rule:** if owner, data criticality, backup status, or reusability is unknown, **never authorize deletion** from technical status alone.
 
-## 7. Lab tái hiện orphan và dọn đúng project mà không xóa dữ liệu
+## 7. Lab: Reproducing an Orphan and Cleaning the Exact Project Without Losing Data
 
-Lab được thiết kế để **không cần chạy prune toàn daemon**, không yêu cầu cổng host, Docker socket mount, database hay credential thật. Chỉ có hai Alpine containers và một named volume. Bạn sẽ tạo container `legacy` bằng một override, sau đó vận hành project chỉ với base file để quan sát orphan.
+This lab **avoids daemon-wide prunes** and requires no host ports, Docker socket mounts, databases, or real credentials. It uses just two Alpine containers and one named volume. You will create a `legacy` container via an override, then run the project with only the base file to observe the orphan.
 
-### 7.1. Điều kiện và phạm vi an toàn
+### 7.1. Prerequisites and Safety Scope
 
-- Docker Compose plugin và Docker Engine/Desktop chạy **Linux containers**.
-- Có thể pull `alpine:3.20`.
-- Chạy trong thư mục riêng, Docker context **dev/lab**, không dùng trên production.
-- Không có project quan trọng nào đang dùng tên `orphan-scope-lab` trên daemon này.
-- Không chạy các lệnh `docker system prune`, `docker volume prune` hay `down -v` trong các bước bắt buộc.
-- Chỉ thao tác với **project `orphan-scope-lab`** đã xác minh, không dò/xóa tài nguyên của project khác.
+- Docker Compose plugin and Docker Engine/Desktop running **Linux containers**.
+- Able to pull `alpine:3.20`.
+- Run in an isolated directory on a **dev/lab** Docker context—never production.
+- No critical project already using `orphan-scope-lab` on this daemon.
+- Do not run `docker system prune`, `docker volume prune`, or `down -v` in mandatory steps.
+- Operate only on the verified **`orphan-scope-lab` project**, never probing/deleting other projects' resources.
 
-Cấu trúc:
+Structure:
 
 ```text
 orphan-scope-lab/
@@ -589,9 +589,9 @@ orphan-scope-lab/
 └── compose.legacy.yaml
 ```
 
-Nếu trước đó bạn đã từng chạy lab và còn named volume, dữ liệu cũ có thể được giữ theo đúng semantics; tránh gán kết quả cũ là do lần chạy mới. Đặt một tên project riêng theo chính sách của môi trường nếu cần isolation; khi đó điều chỉnh filter labels theo tên thực.
+If you ran this lab previously and left the named volume behind, old data persists per expected semantics; do not mistake old data for output of the fresh run. Pick a unique project name per environment policy if isolation is needed, adjusting label filters to match.
 
-### 7.2. File `compose.yaml` — service còn dùng
+### 7.2. `compose.yaml` — Active Service
 
 ```yaml
 name: orphan-scope-lab
@@ -607,14 +607,14 @@ volumes:
   lab_state:
 ```
 
-Ý nghĩa:
+Purpose:
 
-- `keeper` là service luôn có trong base Compose model.
-- `lab_state:/state` là named volume thuộc project, không phải bind mount `./lab_state`.
-- Shell loop giữ container chạy để `exec` kiểm tra dữ liệu.
-- Không dùng `ports`/`privileged`, không kết nối Docker socket, không gắn bất kỳ host path nhạy cảm nào.
+- `keeper` always stays in the base Compose model.
+- `lab_state:/state` is a project-scoped named volume, not a `./lab_state` bind mount.
+- The shell loop keeps the container alive for `exec` data checks.
+- No `ports`, `privileged`, Docker socket, or sensitive host paths.
 
-### 7.3. File `compose.legacy.yaml` — service sẽ thành orphan
+### 7.3. `compose.legacy.yaml` — Service That Becomes an Orphan
 
 ```yaml
 services:
@@ -623,11 +623,11 @@ services:
     command: ["/bin/sh", "-c", "while :; do sleep 30; done"]
 ```
 
-Override này **chỉ thêm service `legacy`** vào cùng project. Nó không tạo namespace/project mới, vì khi ghép `-f compose.yaml -f compose.legacy.yaml`, base vẫn có `name: orphan-scope-lab`.
+This override **only adds service `legacy`** to the same project. It creates no separate namespace/project, because merging `-f compose.yaml -f compose.legacy.yaml` keeps `name: orphan-scope-lab` from the base file.
 
-### 7.4. Bước 1 — Xem Docker context, config và service list
+### 7.4. Step 1 — Check Docker Context, Config, and Service List
 
-Trong thư mục lab:
+In the lab directory:
 
 ```bash
 docker context show
@@ -644,16 +644,16 @@ docker compose \
   config --services
 ```
 
-Kỳ vọng hai service:
+Expect two services:
 
 ```text
 keeper
 legacy
 ```
 
-Thứ tự hiển thị có thể khác. Kiểm tra tên project hiệu lực bằng `docker compose ... config` nếu cần; đừng chỉ đoán theo tên thư mục.
+Display order may vary. Verify the effective project name with `docker compose ... config` if needed rather than guessing from folder name.
 
-### 7.5. Bước 2 — Tạo cả hai service trong đúng project
+### 7.5. Step 2 — Start Both Services in the Exact Project
 
 ```bash
 docker compose \
@@ -667,18 +667,18 @@ docker compose \
   ps -a
 ```
 
-Kỳ vọng có hai containers running tương ứng `keeper` và `legacy`. Không copy tên container cụ thể để viết script vì tên phụ thuộc Compose version/project configuration; dựa vào labels hoặc `docker compose ps -q SERVICE`.
+Expect two running containers for `keeper` and `legacy`. Never hardcode specific container names in scripts because names vary by Compose version/project settings; rely on labels or `docker compose ps -q SERVICE`.
 
-Xem container labels của project:
+Inspect project container labels:
 
 ```bash
 docker ps -a \
   --filter "label=com.docker.compose.project=orphan-scope-lab"
 ```
 
-Đây là lệnh **chỉ xem**; không xóa gì.
+This is **read-only**; nothing is deleted.
 
-### 7.6. Bước 3 — Ghi một file nhỏ trong named volume
+### 7.6. Step 3 — Write a Small File Into the Named Volume
 
 ```bash
 docker compose \
@@ -690,47 +690,47 @@ docker compose \
   '
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 keep-this-data
 ```
 
-File `proof.txt` được ghi vào `lab_state`, **không** phải writable layer của `keeper`. Bằng chứng này giúp tách sự kiện xóa orphan container khỏi sự kiện mất data volume.
+`proof.txt` lives inside `lab_state`, **not** inside `keeper`'s writable layer. This evidence separates orphan container removal from volume data loss.
 
-### 7.7. Bước 4 — Giả lập release mới không còn `legacy`
+### 7.7. Step 4 — Simulate a New Release Dropping `legacy`
 
-**Không cần sửa/xóa bất kỳ file nào.** Chỉ dùng bộ Compose file khác:
+**No files need editing or deleting.** Simply drop the override file from the invocation:
 
 ```bash
 docker compose -f compose.yaml config --services
 docker compose -f compose.yaml ps -a
 ```
 
-Với file base duy nhất, service list bây giờ chỉ có `keeper`. Container `legacy` vẫn còn trên daemon vì không có lệnh nào xóa nó. Compose có thể phát cảnh báo orphan tùy CLI version/config; dựa thêm vào label inventory:
+With only the base file, the service list is now just `keeper`. Container `legacy` remains on the daemon because nothing removed it. Compose may print an orphan warning depending on CLI version/config; cross-check via label inventory:
 
 ```bash
 docker ps -a \
   --filter "label=com.docker.compose.project=orphan-scope-lab"
 ```
 
-Ghi nhận:
+Observations:
 
-- Container `keeper` thuộc service vẫn còn trong effective model.
-- Container `legacy` thuộc **cùng project**, nhưng service `legacy` không còn trong model base.
-- Vì vậy `legacy` là ứng viên orphan **đúng theo mục đích bài lab**.
+- `keeper` belongs to a service still in the effective model.
+- `legacy` belongs to **the exact same project**, yet service `legacy` is no longer in the base model.
+- Therefore `legacy` is an orphan candidate **as intended by the lab**.
 
-**Ngoài lab, đừng lập tức xóa chỉ vì cùng pattern này.** Phải xem work-in-flight, logs, mounts, owner và khả năng một file/profile khác vẫn cố ý tạo service đó.
+**Outside the lab, never delete immediately on this pattern alone.** Check in-flight work, logs, mounts, owners, and whether another file/profile intentionally defines that service.
 
-### 7.8. Bước 5 — Nếu CLI có dry-run, xem trước kế hoạch
+### 7.8. Step 5 — If CLI Supports `--dry-run`, Preview the Plan
 
-Docker Compose có chế độ dry-run trên các CLI hỗ trợ, có thể xem help:
+Docker Compose supports dry-run on newer CLIs; check help:
 
 ```bash
 docker compose --help
 ```
 
-Nếu `--dry-run` có mặt và áp dụng được cho command bạn cần:
+If `--dry-run` is present and applies to your command:
 
 ```bash
 docker compose \
@@ -739,17 +739,17 @@ docker compose \
   up -d --remove-orphans
 ```
 
-**Caveat:** dry-run mô phỏng/hiển thị kế hoạch theo khả năng CLI, không phải một giao dịch khóa trạng thái Docker Engine. Một container có thể thay đổi trạng thái giữa preview và thao tác thật; phải đọc lại trạng thái khi vận hành production. Nếu phiên bản không hỗ trợ dry-run, **không cần ép chạy**: dùng `config`, `ps -a` và kiểm tra labels như trên.
+**Caveat:** dry-run previews planned actions per CLI logic; it is not a transactional lock on Docker Engine state. Containers can change between preview and execution, so re-verify live state in production. If your version lacks dry-run, **do not force it**: rely on `config`, `ps -a`, and label inspection above.
 
-### 7.9. Bước 6 — Dọn orphan của đúng project
+### 7.9. Step 6 — Clean Up the Orphan in the Exact Project
 
-Chỉ khi `legacy` đúng là container lab, không có dữ liệu cần giữ và đang dùng Docker context lab:
+Only after confirming `legacy` is the lab container, holds no data to keep, and you are on the lab Docker context:
 
 ```bash
 docker compose -f compose.yaml up -d --remove-orphans
 ```
 
-Đối chiếu:
+Verify:
 
 ```bash
 docker compose -f compose.yaml ps -a
@@ -758,9 +758,9 @@ docker ps -a \
   --filter "label=com.docker.compose.project=orphan-scope-lab"
 ```
 
-Kỳ vọng còn container `keeper`, và container `legacy` đã bị remove. Nếu một container `legacy` vẫn xuất hiện, kiểm tra labels, project identity, effective model, CLI logs và các container IDs; không chuyển sang prune toàn daemon để “xóa sạch bằng mọi giá”.
+Expect `keeper` to remain and `legacy` to be removed. If a `legacy` container remains, check labels, project identity, effective model, CLI logs, and container IDs—never escalate to daemon-wide prunes just to "wipe it at all costs".
 
-### 7.10. Bước 7 — Chứng minh named volume không bị xóa
+### 7.10. Step 7 — Prove the Named Volume Was Not Deleted
 
 ```bash
 docker compose \
@@ -768,15 +768,15 @@ docker compose \
   exec -T keeper cat /state/proof.txt
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 keep-this-data
 ```
 
-Đây là bằng chứng thực nghiệm rằng `up --remove-orphans` trong lab đã dọn **container orphan**, nhưng **không chủ đích xóa named volume** `lab_state`.
+This provides empirical proof that `up --remove-orphans` removed the **orphan container** without **deleting named volume** `lab_state`.
 
-Xem volume:
+Inspect volumes:
 
 ```bash
 docker compose -f compose.yaml volumes
@@ -785,9 +785,9 @@ docker volume ls \
   --filter "label=com.docker.compose.project=orphan-scope-lab"
 ```
 
-Tên thực có thể là `orphan-scope-lab_lab_state` theo naming mặc định thông thường, nhưng phải đọc output; đừng hardcode nếu project/volume name đã thay bằng `-p`, `name` hay `external`.
+The real name will usually be `orphan-scope-lab_lab_state` per default naming, yet always verify output rather than hardcoding if project/volume names are altered by `-p`, `name`, or `external`.
 
-### 7.11. Bước 8 — Dừng toàn stack và kiểm tra persistence
+### 7.11. Step 8 — Stop the Stack and Verify Persistence
 
 ```bash
 docker compose -f compose.yaml down
@@ -800,111 +800,111 @@ docker compose -f compose.yaml \
   exec -T keeper cat /state/proof.txt
 ```
 
-Nếu vẫn ở đúng daemon/project và named volume còn, kết quả kỳ vọng:
+On the same daemon/project with the named volume intact, expected output:
 
 ```text
 keep-this-data
 ```
 
-`down` xóa service container/network được Compose quản lý nhưng **giữ named volume mặc định**. File nằm trong volume nên đọc lại sau `up` mới. Điều đó khác file chỉ ghi vào writable layer của container cũ.
+`down` removes Compose-managed service containers and networks while **preserving named volumes by default**. The file lives in the volume, so it survives recreation—unlike files written only to an old container's writable layer.
 
-### 7.12. Bước 9 — Đóng lab mà không tự xóa data
+### 7.12. Step 9 — Shut Down the Lab Without Auto-Deleting Data
 
 ```bash
 docker compose -f compose.yaml down
 ```
 
-Dữ liệu `proof.txt` vẫn nằm trong `lab_state` trừ khi có thao tác khác xóa volume. Đây là **trạng thái phù hợp để chứng minh retention**.
+`proof.txt` remains inside `lab_state` unless another action deletes the volume. This is **the right resting state to demonstrate retention**.
 
-Nếu mục đích của lab là xóa cả data disposable, chỉ sau khi đã xác nhận đúng context/project/owner và chấp nhận **mất dữ liệu**:
+Only if your lab goal requires wiping disposable data after confirming context/project/owner and accepting **data loss**:
 
 ```bash
-# TÙY CHỌN CÓ TÍNH PHÁ HỦY: chỉ cho project lab disposable.
+# OPTIONAL DESTRUCTIVE ACTION: strictly for disposable lab projects.
 docker compose -f compose.yaml down -v
 ```
 
-**Không xem dòng trên là bước bắt buộc**, không copy sang production và không thay bằng `docker volume prune`. Nếu một volume được tham chiếu bởi container khác hoặc external, semantics có thể khác; phải điều tra cụ thể thay vì ép xóa.
+**Never treat the line above as mandatory**, never copy it to production, and never replace it with `docker volume prune`. If a volume is referenced by another container or declared external, semantics differ; investigate specifically rather than forcing deletion.
 
-### 7.13. Bài học rút ra từ lab
+### 7.13. Lessons Learned from the Lab
 
-| Quan sát | Kết luận đúng |
+| Observation | Valid Conclusion |
 | --- | --- |
-| `legacy` running nhưng không trong model base. | Đó có thể là **orphan của project** dù container chưa `Exited`. |
-| `keeper` vẫn chạy sau `up --remove-orphans`. | Lệnh reconcile services hiện tại, không phải dừng toàn stack. |
-| `legacy` bị gỡ khi model chỉ có `keeper`. | Orphan cleanup phụ thuộc **service list hiện hành** và project identity. |
-| File `proof.txt` còn sau orphan cleanup. | Xóa container orphan không mặc định xóa named volume. |
-| File `proof.txt` còn sau `down` rồi `up`. | Named volume được giữ qua việc xóa/recreate container thông thường. |
-| `down -v` có thể xóa `lab_state`. | Volume cleanup là **quyết định mất dữ liệu riêng**, không phải bước dọn orphan thông thường. |
+| `legacy` running yet absent from base model. | It can be a **project orphan** even while not `Exited`. |
+| `keeper` keeps running after `up --remove-orphans`. | The command reconciles active services rather than stopping the whole stack. |
+| `legacy` removed when model has only `keeper`. | Orphan cleanup depends on **current service list** and project identity. |
+| `proof.txt` survives orphan cleanup. | Removing an orphan container does not delete named volumes by default. |
+| `proof.txt` survives `down` then `up`. | Named volumes persist across ordinary container removal/recreation. |
+| `down -v` can delete `lab_state`. | Volume cleanup is a **separate data-loss decision**, not routine orphan cleanup. |
 
-## 8. Backup và rollback trước khi dọn dữ liệu bền vững
+## 8. Backups and Rollback Before Cleaning Persistent Data
 
-### 8.1. Dữ liệu cần backup khác nhau theo ứng dụng
+### 8.1. Backup Needs Differ by Application
 
-| Loại dữ liệu | Nguồn có thể nằm ở đâu? | Yêu cầu backup |
+| Data Type | Possible Locations | Backup Requirement |
 | --- | --- | --- |
-| PostgreSQL | Named volume gắn `PGDATA`. | Logical backup `pg_dump` hoặc backup/snapshot đúng quy trình DB, thử restore. |
-| Redis | Named volume `/data` nếu bật RDB/AOF. | Backup nhất quán với chính sách persistence/replication, tránh copy file nóng tùy tiện. |
-| User uploads | Named volume/bind mount hoặc writable layer viết sai path. | Quiesce/snapshot/copy có kiểm soát, xác nhận danh sách và checksums nếu cần. |
-| TLS keys/certificates | Named volume proxy `/data`/secret store. | Bảo vệ confidentiality, retention, restore và CA trust. |
-| CI scratch data | Named volume/tạm của từng job. | Có thể disposable nếu policy/job owner cho phép; không giả định mọi volume CI đều rác. |
-| Docker image rollback | Local image/tag/digest hoặc registry. | Lưu digest/release manifests và verify có thể pull lại, không chỉ giữ một mutable tag. |
-| Audit logs | Logging driver, external log system. | Retention/privacy/incident policy; không xóa bằng remove container trước khi lưu log cần thiết. |
+| PostgreSQL | Named volume on `PGDATA`. | Logical `pg_dump` or DB-native physical backup/snapshot, plus restore test. |
+| Redis | Named volume `/data` with RDB/AOF enabled. | Backup consistent with persistence/replication policy; avoid ad hoc live file copies. |
+| User uploads | Named volume/bind mount or misplaced writable-layer path. | Controlled quiesce/snapshot/copy, verifying file lists and checksums as needed. |
+| TLS keys/certificates | Proxy named volume `/data`/secret store. | Protect confidentiality, retention, restore, and CA trust. |
+| CI scratch data | Per-job named/temp volume. | Disposable only if policy/job owner permits; never assume all CI volumes are junk. |
+| Docker image rollback | Local image/tag/digest or registry. | Save digests/release manifests and verify pullability, not just mutable tags. |
+| Audit logs | Logging driver, external log system. | Retention/privacy/incident policy; never delete via container removal before shipping needed logs. |
 
-**Quan trọng:** `docker cp` hoặc `tar` trực tiếp thư mục PostgreSQL **đang ghi** không tự tạo backup nhất quán. Với DB có write-ahead logging/transactions, cần logical/physical backup đúng cơ chế DB hoặc snapshot được phối hợp, kiểm chứng restore. Không bao giờ thử “dọn volume” để sửa lỗi schema hoặc permission.
+**Important:** running `docker cp` or `tar` directly on a **live writing** PostgreSQL directory does not guarantee a consistent backup. For transactional/WAL databases, use DB-native logical/physical tools or coordinated snapshots with tested restores. Never "wipe a volume" to fix schema or permission issues.
 
-### 8.2. Backup không đầy đủ nếu chưa thử restore
+### 8.2. A Backup Is Incomplete Without a Restore Test
 
-Một kế hoạch backup nên ghi:
+A backup plan should record:
 
-1. Project, service, volume name/driver, mount target và timestamp.
-2. Chủ sở hữu, độ nhạy cảm, encryption và nơi lưu backup.
-3. Điểm nhất quán (dừng writer, snapshot có coordinated quiesce hoặc DB-native tool).
-4. Kiểm tra artifact tồn tại, checksum/metadata nếu thích hợp.
-5. **Thử restore** vào môi trường riêng, đo RPO/RTO thực tế.
-6. Hướng dẫn phục hồi khi Docker context/project name thay đổi.
-7. Retention và thời điểm được phép xóa bản backup cũ.
+1. Project, service, volume name/driver, mount target, and timestamp.
+2. Owner, sensitivity, encryption, and backup storage location.
+3. Consistency point (stopped writers, coordinated quiesce snapshot, or DB-native tool).
+4. Artifact existence verification, checksums/metadata as appropriate.
+5. **Restore drill** into an isolated environment, measuring actual RPO/RTO.
+6. Recovery steps if Docker context/project name changes.
+7. Retention window and when old backups may expire.
 
-Một volume rỗng theo `docker volume inspect` không thể được kết luận chỉ từ metadata; inspect không liệt kê file content. Nếu owner không biết dữ liệu là gì, ưu tiên giữ và xác minh, không thử prune.
+A volume looking "empty" in `docker volume inspect` cannot be declared empty from metadata alone; `inspect` does not list file contents. If the owner cannot identify the data, retain and investigate rather than pruning.
 
-### 8.3. Rollback khác nhau theo loại tài nguyên
+### 8.3. Rollback Differs by Resource Type
 
-| Sau thao tác | Có thể rollback ra sao? | Mức khó |
+| After Operation | How to Roll Back | Difficulty |
 | --- | --- | --- |
-| Stop container | `docker compose start`/`up` theo model phù hợp nếu container vẫn tồn tại. | Thường thấp, nhưng vẫn có downtime/state. |
-| Remove orphan container | Tạo lại từ image/config đã lưu; **writable layer cũ không tự phục hồi**. | Trung bình/cao nếu log hoặc file nằm trong layer. |
-| Remove image | Pull/rebuild từ registry/artifact/digest đã kiểm tra. | Tùy registry/network, có thể không khôi phục được version cũ. |
-| Remove network | Tạo lại theo cấu hình nếu không có dependencies bên ngoài. | Có thể đổi IP/alias/routing; cần xác minh. |
-| Remove named volume | Restore từ backup/snapshot hợp lệ, app phải nhận đúng mount/owner. | **Cao**, có thể không thể nếu không có backup. |
-| Remove build cache | Build lại. | Thường ảnh hưởng thời gian/chi phí, không phải data runtime. |
+| Stop container | `docker compose start`/`up` with right model if container still exists. | Usually low, though downtime/state impacts exist. |
+| Remove orphan container | Recreate from saved image/config; **old writable layer does not come back**. | Medium/high if logs or files sat in the writable layer. |
+| Remove image | Re-pull/rebuild from verified registry/artifact/digest. | Depends on registry/network; old builds might be gone. |
+| Remove network | Recreate per config if no external dependencies broke. | May shift IPs/aliases/routing; verify carefully. |
+| Remove named volume | Restore from valid backup/snapshot; app must see right mount/owner. | **High**; impossible without backups. |
+| Remove build cache | Rebuild. | Affects time/cost, not runtime data. |
 
-Không hứa “xóa rồi up lại sẽ tự phục hồi” cho database volumes, uploaded files, TLS private keys hoặc dữ liệu ở writable layer.
+Never promise "delete it and `up` will restore it" for database volumes, uploaded files, TLS private keys, or writable-layer data.
 
-## 9. Một runbook bảo trì có kiểm soát
+## 9. A Controlled Maintenance Runbook
 
-### 9.1. Giai đoạn 1 — Xác minh mục tiêu và rủi ro
+### 9.1. Phase 1 — Verify Target and Risk
 
-Ghi:
+Record:
 
 ```text
-Change ticket: [ID theo tổ chức]
-Operator: [người được quyền]
+Change ticket: [Organization ID]
+Operator: [Authorized person]
 Docker context: [staging/prod/local]
-Compose project: [tên chính xác]
+Compose project: [Exact name]
 Compose files: [-f base + overrides]
-Profiles: [danh sách]
+Profiles: [List]
 Release/commit: [ID]
 Cleanup goal: [orphan drift / disk pressure / CI retention]
 Candidates: [IDs/names/labels/owners]
 Data criticality: [disposable / durable / unknown]
-Backup and restore test: [nếu liên quan data]
-Maintenance window: [nếu có downtime]
-Approval: [chủ sở hữu]
-Rollback: [phương án cụ thể]
+Backup and restore test: [If data involved]
+Maintenance window: [If downtime possible]
+Approval: [Owner]
+Rollback: [Specific plan]
 ```
 
-**Không dùng placeholder trong báo cáo thật.** Ghi giá trị quan sát được và policy đã phê duyệt, không đoán.
+**Never leave placeholders in real reports.** Record observed values and approved policies, never guesses.
 
-### 9.2. Giai đoạn 2 — Xem trước phạm vi thực tế
+### 9.2. Phase 2 — Preview Real Scope
 
 ```bash
 docker context show
@@ -919,62 +919,62 @@ docker volume ls
 docker system df -v
 ```
 
-Ghi nhận những objects bị dự kiến tác động. Phân biệt **inventory project** với **inventory toàn daemon** và không trộn counts.
+Note every object slated to be touched. Separate **project inventory** from **daemon-wide inventory** and never mix counts.
 
-Nếu có dry-run và công cụ hỗ trợ đúng command, dùng nó làm một nguồn bằng chứng bổ sung, không thay manual review. Bất kỳ lệnh có xóa thực sự vẫn cần kiểm chứng thời điểm chạy vì Docker objects có thể thay đổi.
+If `--dry-run` exists and supports the command, use it as supplemental evidence—never a substitute for manual review. Every real deletion still needs verification at execution time since Docker objects can shift.
 
-### 9.3. Giai đoạn 3 — Chọn hành động nhỏ nhất đủ giải quyết mục tiêu
+### 9.3. Phase 3 — Pick the Smallest Action That Meets the Goal
 
-- **Orphan từ release cũ:** sau khi xác định model/files đúng, dùng `up --remove-orphans` trong project phù hợp.
-- **Dừng project dev nhưng giữ dữ liệu:** `docker compose down` không `-v`.
-- **Stopped container thuộc một service cụ thể:** dùng `docker compose rm` theo service đã duyệt, không `container prune` global.
-- **Network của project đã dừng:** `down` xử lý phần network do Compose quản lý; với external network, yêu cầu owner xác minh riêng.
-- **Một image cụ thể không còn cần:** review refs/rollback rồi mới dùng `docker image rm <ID>` theo quy trình approved, không image prune `-a` toàn daemon.
-- **Build cache lớn:** cân nhắc `docker builder prune` có policy/filters phù hợp trên builder được quản lý.
-- **Một volume disposable xác định:** backup/confirm và chỉ remove **đúng tên thực** sau khi chắc không còn container refs, không volume prune global.
-- **Chỉ thiếu disk:** phân loại images/containers/volumes/build cache/logs; không giả định named volume là thứ nên xóa đầu tiên.
+- **Orphan from old release:** after verifying exact model/files, run `up --remove-orphans` in the matching project.
+- **Stop dev project while keeping data:** `docker compose down` without `-v`.
+- **Stopped container of a specific service:** run `docker compose rm` for the approved service, never global `container prune`.
+- **Network of stopped project:** `down` removes Compose-managed networks; for external networks, require owner verification.
+- **Specific unneeded image:** check refs/rollback, then run `docker image rm <ID>` per approved process—never daemon-wide `image prune -a`.
+- **Large build cache:** consider `docker builder prune` with policy/filters on a managed builder.
+- **Specific verified disposable volume:** back up/confirm and remove **by exact real name** after ensuring zero container refs—never global `volume prune`.
+- **Disk pressure alone:** break down images/containers/volumes/build cache/logs; never assume named volumes should go first.
 
-### 9.4. Giai đoạn 4 — Thực thi, quan sát và kiểm tra hậu điều kiện
+### 9.4. Phase 4 — Execute, Observe, and Verify Post-Conditions
 
-Sau thay đổi được phê duyệt:
+After an approved change:
 
-1. Kiểm tra exit code và stdout/stderr của command.
-2. Chụp lại `docker compose ps -a`, logs cần thiết và labels.
-3. Kiểm tra service còn chạy/được khởi động lại theo yêu cầu.
-4. Kiểm tra network DNS, volume mounts và app-level read/write.
-5. Đo `docker system df -v` **trước và sau**, nhưng không gán mọi thay đổi toàn daemon cho cleanup của một project khi có các jobs khác chạy song song.
-6. Xác minh backups và app dữ liệu còn nguyên; xem alerts/OOM/logs.
-7. Ghi danh sách objects đã xóa, thời điểm và người duyệt.
-8. Nếu không đạt, rollback config/image/network hoặc restore data theo playbook, không chạy prune thêm để chữa lỗi.
+1. Check command exit code and stdout/stderr.
+2. Re-capture `docker compose ps -a`, key logs, and labels.
+3. Verify remaining services stay running/restarted as expected.
+4. Test network DNS, volume mounts, and app-level read/write.
+5. Compare `docker system df -v` **before and after**, without attributing every daemon-wide delta to one project's cleanup if concurrent jobs run.
+6. Confirm backups and app data remain intact; watch alerts/OOM/logs.
+7. Record exact objects removed, timestamps, and approver.
+8. On failure, roll back config/image/network or restore data per playbook—never run more prunes to "fix" an error.
 
-### 9.5. Giai đoạn 5 — Cải tiến để tránh tích tụ trở lại
+### 9.5. Phase 5 — Prevent Recurrence
 
-- Mỗi môi trường dùng project name rõ ràng và ổn định.
-- CI jobs dùng project names duy nhất, cleanup trong `finally/trap` theo **đúng project**.
-- Không tự tạo anonymous volume cho data cần giữ lâu dài.
-- Với named volumes có owner, gắn labels/metadata hỗ trợ inventory và retention nếu phù hợp.
-- Log rotation/retention giảm nguy cơ disk đầy do stdout/stderr.
-- Image pinning và rollback retention được định nghĩa trước khi xóa images.
-- Giám sát disk free, inode free, Docker root filesystem/VM, alert trước khi hết chỗ.
-- Tránh chạy nhiều release với cùng project name nhưng khác file/model mà không điều phối.
+- Give every environment a clear, stable project name.
+- Give CI jobs unique project names and clean up in `finally/trap` scoped to **the exact project**.
+- Never rely on anonymous volumes for long-lived data.
+- Tag owned named volumes with labels/metadata aiding inventory and retention where appropriate.
+- Enforce log rotation/retention to prevent stdout/stderr disk exhaustion.
+- Define image pinning and rollback retention before deleting images.
+- Monitor free disk space, free inodes, and Docker root filesystem/VM, alerting before full.
+- Avoid running multiple releases under one project name with uncoordinated file sets.
 
-## 10. CI, dev workstation và shared host: mỗi nơi có chiến lược khác nhau
+## 10. CI, Dev Workstations, and Shared Hosts Need Different Strategies
 
-### 10.1. Development machine cá nhân
+### 10.1. Individual Development Machine
 
-Trên máy dev cá nhân, bạn thường muốn:
+On a personal dev workstation, you typically want to:
 
-- Dọn containers/project đã bị bỏ sau khi đổi branch.
-- Giữ named volumes phục vụ database local nếu còn cần làm việc.
-- Giữ ít nhất một số images để làm việc offline và rollback nhanh.
-- Dọn build cache theo ngưỡng disk free thay vì mỗi lần build.
-- Hiểu Docker Desktop dùng VM/disk image nên mức dung lượng host báo có thể khác `docker system df`.
+- Clean up abandoned branch containers/projects.
+- Keep named volumes for local databases you still use.
+- Keep at least some images for offline work and quick rollback.
+- Clean build cache by free-disk threshold rather than every build.
+- Remember Docker Desktop runs inside a VM/disk image, so host-reported disk space can differ from `docker system df`.
 
-**Workflow phù hợp:** từ repository đúng, `docker compose config` và `ps -a`, kiểm tra orphan bằng labels, rồi `up --remove-orphans` khi chắc service cũ không cần. Không dùng `system prune -a --volumes` hàng ngày chỉ vì Docker Desktop báo thiếu dung lượng.
+**Good workflow:** from the right repo, run `docker compose config` and `ps -a`, inspect orphans by labels, then `up --remove-orphans` once sure old services are unneeded. Avoid running `system prune -a --volumes` daily just because Docker Desktop warns on space.
 
-### 10.2. CI shared runner
+### 10.2. CI Shared Runner
 
-Khi nhiều jobs cùng dùng một Docker daemon:
+When multiple jobs share one Docker daemon:
 
 ```text
 Docker Engine (shared runner)
@@ -984,22 +984,22 @@ Docker Engine (shared runner)
 └── standalone builder/cache
 ```
 
-Nếu job `ci-101` chạy `docker container prune` hoặc `docker image prune -a`, nó có thể tác động artifacts/containers **của job 102/103**, dù job đang chạy trong thư mục riêng. Docker Engine không tự tạo namespace isolation cho prune theo current working directory.
+If job `ci-101` runs `docker container prune` or `docker image prune -a`, it can hit artifacts/containers **of jobs 102/103**, even though each job runs in its own directory. Docker Engine does not namespace prune by working directory.
 
-Nên:
+Best practices:
 
-1. Mỗi job có **project name duy nhất**.
-2. Tạo network/containers/volumes trong project scope.
-3. Dùng `docker compose -p "$project" ... down --remove-orphans` khi job kết thúc nếu phù hợp.
-4. Chỉ dọn named volumes disposable của **đúng job** khi đã có policy rõ, không prune toàn daemon.
-5. Thu log/test artifacts/DB snapshots cần thiết trước khi remove containers.
-6. Cấp quyền Docker daemon cho CI theo least privilege; Docker API/socket có quyền host cao.
-7. Giới hạn số jobs đồng thời và cấu hình retention ở cấp runner/daemon.
-8. Không reuse project name chỉ là `test` hay `default` trên shared host.
+1. Give every job a **unique project name**.
+2. Create networks/containers/volumes within project scope.
+3. Run `docker compose -p "$project" ... down --remove-orphans` at job end when appropriate.
+4. Remove disposable named volumes belonging strictly to **that job** under clear policy—never daemon-wide prune.
+5. Collect logs/test artifacts/DB snapshots before removing containers.
+6. Grant Docker daemon access to CI under least privilege; Docker API/socket carries high host privilege.
+7. Cap concurrent jobs and manage retention at the runner/daemon level.
+8. Never reuse generic project names like `test` or `default` on shared hosts.
 
-### 10.3. Bash CI sample giữ exit code và không xóa volume
+### 10.3. Bash CI Sample Preserving Exit Code and Keeping Volumes
 
-Ví dụ **chỉ dành cho job disposable**, chạy từ repo có `compose.yaml` và service `tests` đã được định nghĩa. Đây là khuôn mẫu workflow, không phải lab orphan ở mục 7:
+Example **strictly for disposable jobs**, run from a repo defining `compose.yaml` and service `tests`. This is a workflow template, separate from the Section 7 orphan lab:
 
 ```bash
 #!/usr/bin/env bash
@@ -1028,21 +1028,21 @@ docker compose -p "$project" -f compose.yaml \
   run --rm -T tests
 ```
 
-Giải thích:
+Explanation:
 
-- `CI_JOB_ID` bắt buộc, tránh fallback `local` gây đụng project trên shared runner.
-- `-p` giữ tên project nhất quán ở `config`/`up`/`run`/`down`.
-- `trap cleanup EXIT` chạy khi script exit, và lưu `rc` trước khi cleanup để không biến test failed thành success.
-- `down --remove-orphans` chỉ xử lý containers/network của **project job đó** theo model/labels, không yêu cầu prune toàn daemon.
-- **Named volumes không bị xóa** vì không có `-v`; điều này an toàn cho dữ liệu cần giữ nhưng có thể để lại CI volume có dữ liệu disposable. Nếu policy CI cần giải phóng data mỗi job, thiết kế quy trình **xóa đúng project volumes** sau khi thu backup/artifacts và xác minh owner, thay vì biến `prune` thành bước cuối của mọi job.
-- `|| true` chỉ ở cleanup để không ghi đè lỗi test; dùng nó quanh lệnh kiểm thử chính sẽ che failure.
-- Docker context phải được runner quản lý và khóa đúng môi trường; project name duy nhất **không** tự bảo vệ khỏi một daemon production bị kết nối nhầm.
+- `CI_JOB_ID` is required, preventing fallback to `local` and colliding on shared runners.
+- `-p` keeps project name consistent across `config`/`up`/`run`/`down`.
+- `trap cleanup EXIT` runs on script exit and saves `rc` before cleanup so failed tests never report success.
+- `down --remove-orphans` targets containers/networks of **that job's project** via model/labels, requiring no daemon-wide prune.
+- **Named volumes survive** because `-v` is omitted; this protects needed data, yet may leave disposable CI volumes behind. If CI policy requires reclaiming job data, design a step that **deletes that exact job's volumes** after collecting backups/artifacts and checking ownership, rather than making `prune` the end of every job.
+- `|| true` sits only in cleanup so it never masks test failures; wrapping main test commands with it hides failures.
+- Runners must lock the Docker context to the right test environment; a unique project name **does not** protect against accidentally connecting to a production daemon.
 
-**Giới hạn:** một script bị kill cứng hoặc runner host mất điện có thể không thực thi `trap`. Cần job janitor riêng có inventory/TTL/owner rõ ràng; không dùng prune global để “thu hồi toàn bộ” khi không biết dữ liệu của ai.
+**Limitation:** a hard kill (`SIGKILL`) or runner power loss skips `trap`. Maintain a dedicated janitor job with clear inventory/TTL/ownership instead of global prune sweeping unknown data.
 
-### 10.4. CI Windows PowerShell
+### 10.4. Windows PowerShell CI
 
-PowerShell dùng `$LASTEXITCODE`, không dùng `$?` như một exit code số. Một skeleton:
+PowerShell uses `$LASTEXITCODE`, not `$?`, as the numeric exit code. A skeleton:
 
 ```powershell
 if ([string]::IsNullOrWhiteSpace($env:CI_JOB_ID)) {
@@ -1063,24 +1063,24 @@ docker compose -p $project -f compose.yaml down --remove-orphans
 exit $testExitCode
 ```
 
-Đây là ví dụ minh họa exit code; nếu CI cần cleanup cả khi `up` thất bại, dùng `try`/`finally` theo PowerShell version, nhưng phải tránh che lỗi gốc hoặc chạy `down` ở project sai. PowerShell 5.1 không hỗ trợ `&&` giống Bash.
+This illustrates exit-code propagation; if CI must clean up even when `up` fails, use `try`/`finally` per PowerShell version without masking the original error or running `down` on the wrong project. PowerShell 5.1 does not support Bash's `&&`.
 
-### 10.5. Production single host
+### 10.5. Single-Host Production
 
-Với single-host production:
+For single-host production:
 
-- Maintenance window rõ, khả năng downtime và tác động network clients đã được đánh giá.
-- Backup/restore DB, uploads, certs, config cùng retention policy.
-- Orphan từ service rename có thể chứa work-in-flight; dừng graceful và drain trước.
-- Images bản đang chạy + bản rollback được pin digest và có registry mirror/artifact khi cần.
-- Không xóa external networks/volumes mà service khác hoặc deployment kỳ tới còn dùng.
-- Log retention, disk/VM pressure, alerting và incident forensics được ưu tiên.
-- `docker compose down` có thể dừng toàn stack; không dùng nó khi chỉ cần một cleanup phạm vi nhỏ có cách an toàn hơn.
-- Sau cleanup kiểm tra app-level health, database query và network DNS/ports, không chỉ Docker exit code.
+- Clear maintenance windows, with downtime and client impact assessed.
+- Backup/restore for DB, uploads, certs, and configs alongside retention policies.
+- Orphans from renamed services may hold in-flight work; stop gracefully and drain first.
+- Running and rollback images pinned by digest with registry mirror/artifact access as needed.
+- Never delete external networks/volumes used by other services or upcoming deploys.
+- Prioritize log retention, disk/VM pressure, alerting, and incident forensics.
+- `docker compose down` can halt the entire stack; avoid it when a narrower cleanup works safely.
+- Post-cleanup, verify app-level health, DB queries, and network DNS/ports—not just Docker exit codes.
 
-## 11. Khi host hết đĩa: đừng bắt đầu bằng `prune --volumes`
+## 11. When Host Disk Fills Up: Never Start with `prune --volumes`
 
-### 11.1. Đo đúng tài nguyên đang chiếm dung lượng
+### 11.1. Measure What Is Actually Consuming Space
 
 ```bash
 docker system df
@@ -1089,397 +1089,397 @@ docker ps -a --size
 docker volume ls
 ```
 
-Các số đo có phạm vi khác nhau:
+Measurements differ in scope:
 
-- `docker system df -v` báo Docker-managed images, containers, volumes, build cache **của toàn daemon**.
-- `docker ps --size` cho writable layer size ước lượng; không thay việc đo named volumes, logs hay shared image layers.
-- `docker volume inspect` cho metadata, **không phải** dung lượng logical/physical của file bên trong.
-- Host filesystem, Docker Desktop VM disk, remote volume mounts và log driver có thể chiếm không gian không được phản ánh đầy đủ bởi một số `docker ... df`.
-- Image layers có thể dùng chung; cộng image size theo từng container sẽ double-count.
+- `docker system df -v` reports Docker-managed images, containers, volumes, and build cache **across the entire daemon**.
+- `docker ps --size` estimates writable-layer sizes; it does not measure named volumes, logs, or shared image layers.
+- `docker volume inspect` shows metadata, **not** logical/physical size of files inside.
+- Host filesystems, Docker Desktop VM disks, remote volume mounts, and log drivers can consume space not fully captured by some `docker ... df` views.
+- Image layers are shared; summing image sizes per container double-counts space.
 
-Đối với database volume, kiểm tra dung lượng bằng công cụ ứng dụng/storage được phê duyệt; không xóa WAL/AOF/postgres files trực tiếp để “dọn nhanh”.
+For database volumes, measure usage with approved app/storage tools; never delete WAL/AOF/postgres files directly as a "quick fix".
 
-### 11.2. Thứ tự ưu tiên khi có disk pressure
+### 11.2. Priority Order Under Disk Pressure
 
-Một trình tự tham khảo, **không** thay runbook tổ chức:
+Reference order (not a substitute for your organization's runbook):
 
-1. **Xác minh nơi hết đĩa**: Docker root filesystem, VM disk, app bind mount, remote volume hay inode quota?
-2. **Ghi hiện trạng**: disk free, inode free, `docker system df -v`, services affected, logs/alerts.
-3. **Ngăn mất dữ liệu**: xác định database/logging/backup có đang ghi và cần giữ không.
-4. **Ưu tiên đối tượng tái tạo được có owner**: CI artifacts hết hạn, build cache theo policy, images cũ có digest/artifact, containers dev bỏ không.
-5. **Giữ named volumes không rõ ownership**: có thể chứa database, uploads, certs dù Docker đánh dấu unused.
-6. **Dọn từng bước nhỏ**, xem thay đổi disk sau mỗi bước; không thực thi nhiều prune rộng đồng thời.
-7. **Nếu không đủ chỗ**, mở rộng disk/VM, chuyển data sang storage phù hợp hoặc dừng workload có kiểm soát; không xóa database volume để cứu host.
-8. **Sau sự cố**, sửa log rotation/retention, cảnh báo disk/inode và quy trình CI cleanup để không tái diễn.
+1. **Locate where space ran out**: Docker root filesystem, VM disk, app bind mount, remote volume, or inode quota?
+2. **Record current state**: free disk, free inodes, `docker system df -v`, affected services, logs/alerts.
+3. **Prevent data loss**: identify active databases/logging/backups needing preservation.
+4. **Prioritize owned reproducible objects**: expired CI artifacts, policy-eligible build cache, old images outside rollback digests/artifacts, abandoned dev containers.
+5. **Keep named volumes with unclear ownership**: they may hold databases, uploads, or certs even if Docker flags them unused.
+6. **Clean in small increments**, measuring disk delta after each step; never fire multiple broad prunes simultaneously.
+7. **If still short on space**, expand disk/VM, move data to larger storage, or stop workloads cleanly—never wipe a DB volume to save the host.
+8. **Post-incident**, fix log rotation/retention, disk/inode alerts, and CI cleanup so it doesn't recur.
 
-### 11.3. Lệnh nào không liên quan trực tiếp đến vấn đề?
+### 11.3. Commands Unrelated to the Real Problem
 
-| Triệu chứng thực | Một “cách sửa nhanh” sai | Hướng đúng |
+| Actual Symptom | Wrong "Quick Fix" | Right Direction |
 | --- | --- | --- |
-| PostgreSQL WAL làm volume tăng | `docker volume prune` hoặc xóa WAL bằng `rm`. | Kiểm tra DB retention, replication slots, backup/WAL archiving theo PostgreSQL. |
-| Caddy cert volume lớn | `down -v`. | Kiểm tra cert lifecycle/storage, backup và sự cố issuance. |
-| Container logs chiếm host disk | `image prune -a`. | Kiểm tra log driver, rotation/retention, tăng disk theo policy. |
-| Build cache nhiều GB | `volume prune --all`. | Dùng build cache cleanup có scope/filters, không đụng database volumes. |
-| CI jobs để lại containers | `system prune -a --volumes`. | Dùng unique project names và cleanup job/project có owner. |
-| Một orphan app service | `network prune` toàn daemon. | Kiểm tra effective model và `up --remove-orphans` đúng project. |
-| Docker Desktop disk image lớn dù data ít | Xóa volumes không phân loại. | Đối chiếu Docker Desktop VM disk usage, reclaim settings, host free space và retention. |
+| PostgreSQL WAL growing volume | `docker volume prune` or `rm` WAL files. | Check DB retention, replication slots, PostgreSQL backup/WAL archiving. |
+| Large Caddy cert volume | `down -v`. | Check cert lifecycle/storage, backups, and issuance loops. |
+| Container logs filling host disk | `image prune -a`. | Check log driver, rotation/retention, expand disk per policy. |
+| Multi-GB build cache | `volume prune --all`. | Use scoped/filtered build cache cleanup; leave DB volumes untouched. |
+| CI jobs leaving containers behind | `system prune -a --volumes`. | Use unique project names and owner-scoped job/project cleanup. |
+| One orphan app service | Daemon-wide `network prune`. | Check effective model and run `up --remove-orphans` on exact project. |
+| Huge Docker Desktop disk image despite tiny data | Indiscriminately deleting volumes. | Check Docker Desktop VM disk usage, reclaim settings, host free space, retention. |
 
-## 12. Tình huống thường gặp: tại sao một cleanup có thể sai?
+## 12. Common Scenarios: How Cleanups Go Wrong
 
-### 12.1. Case A — Đổi branch làm worker bị coi orphan
+### 12.1. Case A — Branch Switch Marks Worker as Orphan
 
-**Bối cảnh:** Branch A dùng `-f compose.yaml -f compose.worker.yaml`, branch B chỉ dùng `-f compose.yaml` trên cùng project name.
+**Context:** Branch A runs `-f compose.yaml -f compose.worker.yaml`, while Branch B runs only `-f compose.yaml` under the same project name.
 
-**Triệu chứng:** `up --remove-orphans` ở branch B dừng/xóa worker từ A dù worker đang xử lý queue.
+**Symptom:** `up --remove-orphans` on Branch B stops/deletes A's worker even while it processes a queue.
 
-**Điều tra:** project labels, service names của cả hai effective models, release/CI ownership, trạng thái work-in-flight, logs.
+**Investigation:** project labels, service names in both effective models, release/CI ownership, in-flight job status, logs.
 
-**Hướng xử lý:** không dùng cùng project name cho hai nhánh nếu muốn chạy song song; hoặc duy trì file set/phối hợp rollout. Khi chủ động retire worker, drain và xác minh job ack/idempotency rồi mới remove. Không gắn `--remove-orphans` tự động vào mọi `up` nếu các developers/CI dùng chung project chưa được điều phối.
+**Resolution:** never share a project name across parallel branches; or coordinate file sets/rollouts. When intentionally retiring a worker, drain and confirm job acks/idempotency before removal. Never auto-attach `--remove-orphans` to every `up` if developers/CI share an uncoordinated project.
 
-### 12.2. Case B — Volume bị xóa sau khi database đã down
+### 12.2. Case B — Volume Wiped After Database Went Down
 
-**Bối cảnh:** Operator chạy `docker compose down` cho maintenance, sau đó `docker volume prune --all` vì Docker báo nhiều unused named volumes.
+**Context:** Operator runs `docker compose down` for maintenance, then runs `docker volume prune --all` seeing many unused named volumes.
 
-**Triệu chứng:** Database lên lại với cluster trống hoặc lỗi không có data.
+**Symptom:** Database starts up with an empty cluster or missing-data errors.
 
-**Nguyên nhân:** Container đã bị remove nên volume không còn runtime references; prune có thể xem volume đủ điều kiện dù nó vẫn là dữ liệu bền vững của project.
+**Cause:** Containers were removed so the volume lost runtime references; prune considered it eligible even though it holds the project's persistent data.
 
-**Phòng tránh:** không prune named volumes trên daemon có dữ liệu chưa review. Dùng `docker compose volumes`/`docker volume inspect` trước, backup/restore test, và phân loại theo owner. Nếu dữ liệu đã bị xóa, khôi phục từ backup DB/volume, không kỳ vọng tạo lại volume tự phục hồi file.
+**Prevention:** never prune named volumes on daemons holding unreviewed data. Check `docker compose volumes`/`docker volume inspect` first, verify backup/restore tests, and classify by owner. Once deleted, restore from DB/volume backup—recreating the volume will not bring files back.
 
-### 12.3. Case C — Image rollback bị xóa
+### 12.3. Case C — Rollback Image Deleted
 
-**Bối cảnh:** Deploy `myapp:v2`, image `myapp:v1` vẫn được giữ local để rollback nhưng không container nào tham chiếu. Operator chạy `docker image prune -a`.
+**Context:** Deployed `myapp:v2`, keeping `myapp:v1` locally for rollback without any referencing container. Operator runs `docker image prune -a`.
 
-**Triệu chứng:** Rollback cần pull `v1` nhưng registry không còn tag/host mất internet.
+**Symptom:** Rollback needs `v1`, yet the registry dropped the tag or the host lacks internet.
 
-**Phòng tránh:** pin digest và giữ artifact/registry retention; kiểm tra unused images vs approved rollback images, không chọn `-a` chỉ vì “không có container chạy”.
+**Prevention:** pin digests and enforce artifact/registry retention; distinguish unused images from approved rollback images, avoiding `-a` merely because "no container is running".
 
-### 12.4. Case D — Dọn nhầm Docker context
+### 12.4. Case D — Wrong Docker Context Cleaned
 
-**Bối cảnh:** Laptop có `docker context` đang trỏ production server, nhưng operator đứng trong thư mục lab rồi chạy `docker system prune`.
+**Context:** Laptop's `docker context` points to a production server, while the operator sits in a lab directory and runs `docker system prune`.
 
-**Triệu chứng:** Các projects khác trên production mất stopped containers/images/cache, có thể ảnh hưởng phục hồi.
+**Symptom:** Other production projects lose stopped containers/images/cache, jeopardizing recovery.
 
-**Nguyên nhân:** Docker prune tác động **daemon đang được kết nối**, không bị giới hạn bởi current working directory.
+**Cause:** Docker prune affects **the connected daemon**, completely ignoring current working directory.
 
-**Phòng tránh:** bắt buộc xác nhận context/server identity trước các thao tác phá hủy; dùng môi trường test biệt lập, yêu cầu phê duyệt và nhất quán project flags. Không dựa vào tên thư mục trên laptop.
+**Prevention:** mandate checking context/server identity before destructive commands; isolate test environments, require approvals, and standardize project flags. Never rely on your laptop's folder name.
 
-### 12.5. Case E — Network không có container nhưng vẫn cần
+### 12.5. Case E — Empty Network Still Needed
 
-**Bối cảnh:** Một external bridge network chỉ được gắn khi batch jobs chạy buổi tối; giờ trưa network rỗng.
+**Context:** An external bridge network is attached only by nightly batch jobs; at noon it sits empty.
 
-**Triệu chứng:** Network bị `docker network prune` xóa, batch job tối thất bại vì external network không tồn tại.
+**Symptom:** `docker network prune` deletes the network, causing nightly batch jobs to fail because the external network is missing.
 
-**Phòng tránh:** network rỗng không bằng “không có owner”. Giữ theo metadata/retention; nếu thật sự retire, cập nhật Compose job phụ thuộc và owner phê duyệt.
+**Prevention:** empty network ≠ "no owner". Retain per metadata/retention; if genuinely retiring it, update dependent Compose jobs with owner approval.
 
-### 12.6. Case F — Orphan chưa xóa nhưng thực ra sai project
+### 12.6. Case F — Orphan Survived Because Wrong Project Was Targeted
 
-**Bối cảnh:** Service rename từ `worker_old` sang `worker`, operator chạy `up --remove-orphans` nhưng container cũ còn.
+**Context:** Service renamed from `worker_old` to `worker`; operator runs `up --remove-orphans`, yet the old container stays.
 
-**Khả năng:** container cũ thuộc `-p other-project`, Docker context khác, không có Compose project labels tương ứng, hoặc service đang được định nghĩa ở effective model khác.
+**Possibilities:** old container belongs to `-p other-project`, a different Docker context, lacks matching Compose project labels, or still exists in another effective model.
 
-**Điều tra:** `docker context show`, `docker compose config --services`, `docker ps -a` với project labels; kiểm tra container ID/labels thay vì lọc prefix name.
+**Investigation:** `docker context show`, `docker compose config --services`, `docker ps -a` with project labels; check container ID/labels instead of name prefixes.
 
-**Hướng xử lý:** xác định owner của container còn lại. Không dùng `docker rm -f` trên ID chưa được xác minh để “xóa sạch”.
+**Resolution:** identify the remaining container's owner. Never run `docker rm -f` on unverified IDs just to "sweep it clean".
 
-### 12.7. Case G — File quan trọng nằm trong writable layer orphan
+### 12.7. Case G — Critical File Inside an Orphan's Writable Layer
 
-**Bối cảnh:** `legacy` ghi file `/app/uploads/file.jpg` nhưng Compose chỉ mount volume ở `/data`. Service bị rename rồi `--remove-orphans` xóa container.
+**Context:** `legacy` wrote `/app/uploads/file.jpg` while Compose mounted a volume only at `/data`. Service gets renamed and `--remove-orphans` deletes the container.
 
-**Hậu quả:** Container writable layer chứa file có thể bị mất khi container được remove, dù named volume `/data` còn nguyên.
+**Consequence:** The container's writable layer—and the uploaded file—is lost upon removal, even though `/data` remains intact.
 
-**Phòng tránh:** trước khi remove orphan, xem `Mounts` và **đường dẫn thật ứng dụng ghi**; nếu có dữ liệu trong writable layer, backup/copy qua quy trình có kiểm soát khi container cũ còn tồn tại. Không coi việc không có named volume trong orphan là bằng chứng container vô giá trị.
+**Prevention:** before removing an orphan, inspect `Mounts` and **actual application write paths**; if data sits in the writable layer, back up/copy in a controlled manner while the container still exists. Never treat the absence of a named volume on an orphan as proof the container holds nothing valuable.
 
-### 12.8. Case H — System prune ít giải phóng disk hơn kỳ vọng
+### 12.8. Case H — System Prune Frees Less Disk Than Expected
 
-**Bối cảnh:** `docker image ls` cộng size tưởng 20 GiB, sau image prune chỉ giải phóng 2 GiB.
+**Context:** `docker image ls` totals look like 20 GiB, yet image prune reclaims only 2 GiB.
 
-**Nguyên nhân:** image layers shared, images còn được containers tham chiếu, build cache khác và data nằm ở volumes/logs.
+**Cause:** shared image layers, images still referenced by containers, separate build caches, and space sitting in volumes/logs.
 
-**Hướng xử lý:** dùng `docker system df -v` để phân biệt shared/unique, kiểm tra host filesystem. Không tiếp tục `volume prune --all` chỉ vì lần prune đầu ít tác dụng.
+**Resolution:** use `docker system df -v` to separate shared vs. unique space and inspect host filesystems. Never escalate to `volume prune --all` just because the first prune freed little.
 
-## 13. Sổ tay thao tác theo loại tài nguyên
+## 13. Operations Playbook by Resource Type
 
-Bảng dưới đây tách **lệnh quan sát** và **lệnh thực thi có nguy cơ**. Những lệnh có phá hủy chỉ nên thực hiện sau các bước phê duyệt ở mục 9; không phải tất cả đều cần chạy trong một đợt bảo trì.
+This table separates **inspection commands** from **risky execution commands**. Destructive actions should run only after Section 9 approvals; not all steps belong in one maintenance run.
 
-| Mục tiêu | Quan sát trước | Hành động nhỏ nhất sau phê duyệt | Cấm suy luận |
+| Objective | Inspect First | Minimal Approved Action | Forbidden Inference |
 | --- | --- | --- | --- |
-| Xác nhận orphan của project | `config --services` + `ps -a` + project/service labels. | `docker compose up -d --remove-orphans` với bộ `-f`/profile đúng. | Orphan = mọi `Exited`. |
-| Dừng stack nhưng giữ data | `config`, `ps`, volumes, downtime window. | `docker compose down`. | `down` không ảnh hưởng người dùng. |
-| Xóa container service đã dừng | `compose ps -a`, logs và mounts. | `docker compose rm SERVICE` với service hiện trong model. | Stopped container không chứa chứng cứ. |
-| Dọn image cụ thể | Image ID/digest, container refs, rollback manifest. | `docker image rm IMAGE` khi không còn dùng. | Không có running container = image không cần. |
-| Gỡ custom network cụ thể | `network inspect`, external/shared references. | `docker network rm NETWORK` nếu owner phê duyệt. | `Containers={}` = không ai sẽ dùng ngày mai. |
-| Xóa named volume cụ thể | `volume inspect`, mount refs, backup/restore. | `docker volume rm VOLUME` sau khi chắc không còn dùng. | “Dangling” = data vô giá trị. |
-| Dọn build cache | `system df -v`, builder policy. | `docker builder prune` theo quota/retention. | Build cache là database volume. |
-| Giải phóng dung lượng toàn daemon | Disk/VM metrics và inventory mọi project. | Dọn từng nhóm có owner, scope và policy. | `system prune -a --volumes` là phép bảo trì không rủi ro. |
+| Confirm project orphan | `config --services` + `ps -a` + project/service labels. | `docker compose up -d --remove-orphans` with right `-f`/profiles. | Orphan = any `Exited` container. |
+| Stop stack yet keep data | `config`, `ps`, volumes, downtime window. | `docker compose down`. | `down` has zero user impact. |
+| Remove stopped service container | `compose ps -a`, logs, and mounts. | `docker compose rm SERVICE` for service still in model. | Stopped containers hold no evidence. |
+| Clean specific image | Image ID/digest, container refs, rollback manifest. | `docker image rm IMAGE` when truly unused. | No running container = image unneeded. |
+| Remove specific custom network | `network inspect`, external/shared refs. | `docker network rm NETWORK` if owner approves. | `Containers={}` = nobody will use it tomorrow. |
+| Delete specific named volume | `volume inspect`, mount refs, backup/restore. | `docker volume rm VOLUME` once verified unneeded. | "Dangling" = worthless data. |
+| Clean build cache | `system df -v`, builder policy. | `docker builder prune` per quota/retention. | Build cache is a database volume. |
+| Free space daemon-wide | Disk/VM metrics and inventory of all projects. | Clean per category with owner, scope, and policy. | `system prune -a --volumes` is risk-free maintenance. |
 
-### 13.1. Lệnh xóa chính xác vẫn có thể làm mất dữ liệu
+### 13.1. Exact Delete Commands Still Destroy Data
 
-`docker volume rm VOLUME` ít rộng hơn `volume prune --all`, **nhưng vẫn phá hủy chính volume VOLUME**. “Xóa đúng đối tượng” chỉ giải quyết **scope**, không giải quyết bài toán **có quyền xóa hay không**.
+`docker volume rm VOLUME` is narrower than `volume prune --all`, **yet still destroys `VOLUME` itself**. "Deleting the exact target" solves only **scope**, not **authorization to delete**.
 
-Tương tự, `docker rm CONTAINER` có thể xóa writable layer, `docker image rm IMAGE` có thể phá rollback offline, và `docker network rm NETWORK` có thể phá lần deploy kế tiếp. Lệnh nhỏ nhất chỉ là một phần của safety review.
+Likewise, `docker rm CONTAINER` destroys the writable layer, `docker image rm IMAGE` can break offline rollback, and `docker network rm NETWORK` can break the next deploy. Minimal scope is only one part of safety review.
 
-### 13.2. Nhìn docker events khi cần điều tra sự cố
+### 13.2. Check Docker Events During Incident Forensics
 
-Nếu vừa có một thao tác xóa ngoài ý muốn, một số runtime events có thể còn quan sát được trong Docker daemon/session. Docker events **không** phải hệ thống audit bền vững bảo đảm lịch sử vô hạn. Tùy policy/permissions, có thể cần:
+If an unintended deletion just happened, recent runtime events may still appear in the Docker daemon/session. Docker events **are not** a durable audit log with infinite retention. Depending on policy/permissions, also check:
 
-- System logs và audit trail từ CI/CD hoặc host.
-- Command logs/ticket/approval của người vận hành.
-- Docker events còn được daemon giữ/streaming monitoring đã triển khai.
-- Registry, artifact retention, volume snapshot catalog và backup job logs.
-- Kiểm tra service health, DB state và data integrity.
+- System logs and CI/CD or host audit trails.
+- Operator command logs/tickets/approvals.
+- Retained Docker events or deployed streaming monitors.
+- Registries, artifact retention, volume snapshot catalogs, and backup job logs.
+- Service health, DB state, and data integrity.
 
-Không tiếp tục xóa các objects khác để “tái tạo trạng thái” khi chưa xác định phạm vi incident.
+Never keep deleting objects to "reproduce state" before scoping the incident.
 
-### 13.3. Tránh race giữa inventory và cleanup
+### 13.3. Avoid Races Between Inventory and Cleanup
 
-Trong lúc bạn đang `inspect`, CI job khác có thể:
+While you are running `inspect`, another CI job may:
 
-- Tạo container mới cùng project name do project isolation kém.
-- Gắn một volume hoặc network vốn đang unused.
-- Pull image và thay tag digest.
-- Remove container cũ, làm volume mất runtime reference.
-- Thực hiện backup hoặc deploy đang dùng resource đó.
+- Launch a new container under the same project name due to weak isolation.
+- Attach to a previously unused volume or network.
+- Pull an image and shift a tag's digest.
+- Remove an old container, temporarily leaving a volume unreferenced.
+- Run a backup or deploy relying on that resource.
 
-Vì vậy cleanup trên shared host cần lock/maintenance coordination ở cấp vận hành hoặc CI runner, và **recheck ngay trước thao tác phá hủy**. Một bản chụp inventory từ sáng không đủ để thực hiện prune lúc chiều.
+Therefore, cleanup on shared hosts requires operational or runner-level locking/maintenance coordination, plus **re-checking right before executing destructive commands**. A morning inventory is stale by afternoon.
 
-### 13.4. Dùng labels để điều tra, không dùng labels để thay owner approval
+### 13.4. Use Labels for Investigation, Never as a Substitute for Owner Approval
 
-Compose tự gắn labels cho project/service objects; bạn có thể thêm labels tùy chỉnh theo policy để ghi owner/environment/retention. Nhưng:
+Compose attaches project/service labels automatically; you can add custom labels per policy for owner/environment/retention. Still:
 
-- Labels có thể thiếu, sai hoặc được clone từ cấu hình cũ.
-- External resource có thể không có labels Compose.
-- Volume có thể không còn attached nhưng vẫn cần giữ.
-- Image có thể dùng chung giữa nhiều projects và không có owner project rõ.
-- Một label `env=dev` không chứng minh rằng dữ liệu có thể xóa.
+- Labels may be missing, wrong, or copied from old configs.
+- External resources may lack Compose labels.
+- Unattached volumes may still require retention.
+- Images may be shared across projects without a single project owner.
+- An `env=dev` label does not prove data is disposable.
 
-Hãy kết hợp labels với source control, deployment manifests, ticket/owner và tài liệu backup.
+Always combine labels with source control, deployment manifests, tickets/owners, and backup docs.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-### Câu 1 — Orphan có nhất thiết `Exited` không?
+### Q1 — Must an orphan be `Exited`?
 
-Một container `old_worker` đang `Up` và mang project label `shop`; current Compose model của `shop` chỉ có `api`.
+Container `old_worker` is `Up` with project label `shop`; `shop`'s current Compose model defines only `api`.
 
-**Đáp án:** Có thể là **orphan đang chạy**, vì orphan được xác định từ quan hệ service label với effective Compose model, không phải từ state `Exited`. Phải xác minh file set/profiles và work-in-flight trước khi remove.
+**Answer:** It can be a **running orphan**, because orphan status comes from comparing service labels against the effective Compose model, not from `Exited` status. Check file sets/profiles and in-flight work before removing.
 
-### Câu 2 — Stopped service có là orphan không?
+### Q2 — Is a stopped service container an orphan?
 
-Container `db` đã `Exited` nhưng `services.db` vẫn tồn tại trong model.
+Container `db` is `Exited`, while `services.db` remains in the model.
 
-**Đáp án:** Không chỉ vì nó stopped. Nó là container của service trong model, có thể chứa logs/writable layer cần điều tra; không coi là orphan theo trạng thái.
+**Answer:** Not simply because it stopped. It belongs to an active model service and may hold logs/writable layer needed for debugging; never treat it as an orphan based on state.
 
-### Câu 3 — Hai Compose file khác nhau
+### Q3 — Two different Compose file sets
 
-Release A dùng `-f compose.yaml -f compose.worker.yaml`; release B chỉ dùng `-f compose.yaml`, cùng project.
+Release A uses `-f compose.yaml -f compose.worker.yaml`; Release B uses only `-f compose.yaml` in the same project.
 
-**Đáp án:** `worker` từ A có thể bị B coi là orphan và bị xóa nếu dùng `--remove-orphans`. Phải điều phối releases/profiles hoặc dùng project names riêng nếu muốn chạy song song.
+**Answer:** A's `worker` can be seen as an orphan by B and deleted if `--remove-orphans` runs. Coordinate releases/profiles or use separate project names to run in parallel.
 
-### Câu 4 — Lệnh nào chỉ dọn orphan theo project?
+### Q4 — Which command cleans orphans within project scope only?
 
-Chọn giữa `docker compose up -d --remove-orphans` và `docker container prune`.
+Choose between `docker compose up -d --remove-orphans` and `docker container prune`.
 
-**Đáp án:** `up --remove-orphans` nhắm vào orphan containers do Compose nhận diện trong project/model của lệnh hiện tại, đồng thời reconcile services. `container prune` dọn stopped containers đủ điều kiện trên **toàn daemon**.
+**Answer:** `up --remove-orphans` targets Compose-recognized orphan containers within the current invocation's project/model while reconciling services. `container prune` deletes eligible stopped containers **daemon-wide**.
 
-### Câu 5 — `down` rồi `up`, named volume có mất không?
+### Q5 — `down` then `up`: are named volumes lost?
 
-Project có `db_data` top-level named volume, chạy `docker compose down` rồi `up` với cùng project/context.
+A project has top-level named volume `db_data`; operator runs `docker compose down` then `up` with the same project/context.
 
-**Đáp án:** `down` mặc định **giữ named volume**, nên data thường còn nếu mount đúng vào service. `down -v` có thể xóa data đó; project name và path mount phải nhất quán.
+**Answer:** `down` preserves **named volumes by default**, so data stays intact if mounted identically to the service. `down -v` can delete that data; keep project name and mount paths consistent.
 
-### Câu 6 — `down -v` có xóa external volume không?
+### Q6 — Does `down -v` delete external volumes?
 
-Compose khai báo `volumes.db_data.external: true`.
+Compose declares `volumes.db_data.external: true`.
 
-**Đáp án:** Compose không quản lý lifecycle external volume và `down -v` **không xóa external volume** theo semantics Compose. Nhưng external volume vẫn có thể bị tác động bởi lệnh Docker volume cleanup khác nếu đạt điều kiện/không được bảo vệ; cần owner/policy.
+**Answer:** Compose does not manage external volume lifecycles and `down -v` **does not delete external volumes** under Compose semantics. Still, standalone Docker volume cleanup commands can affect unprotected external volumes; enforce owners and policies.
 
-### Câu 7 — Image rollback không có container dùng
+### Q7 — Unreferenced rollback image
 
-Image `myapp:v1` không còn container tham chiếu, nhưng là bản rollback cần khi outage; operator muốn chạy `docker image prune -a`.
+`myapp:v1` has no referencing container, yet is needed for outage rollback; operator plans to run `docker image prune -a`.
 
-**Đáp án:** Không nên coi image đó là unused “không quan trọng”. `image prune -a` có thể xóa image không được container tham chiếu, ảnh hưởng rollback offline. Giữ theo release retention/artifact policy.
+**Answer:** Do not treat it as "unimportant unused". `image prune -a` can remove unreferenced images, breaking offline rollback. Keep per release retention/artifact policy.
 
-### Câu 8 — Dangling image là gì?
+### Q8 — What is a dangling image?
 
-Một image có tag `<none>`; có thể xóa ngay không?
+An image tagged `<none>`; can it always be deleted immediately?
 
-**Đáp án:** Dangling là thuộc tính image/tag/reference. Vẫn cần kiểm tra container refs, cache/rollback và owner; `docker image prune` chỉ chọn dangling images đủ điều kiện theo CLI chứ không tự chứng minh data owner chấp thuận.
+**Answer:** Dangling describes image/tag/reference state. Still check container refs, cache/rollback, and owners; `docker image prune` picks CLI-eligible dangling images, not business-approved deletions.
 
-### Câu 9 — Network có `Containers={}`
+### Q9 — Network with `Containers={}`
 
-Network `shared_gateway` không attached vào container tại thời điểm điều tra; job khác dự kiến dùng tối nay.
+Network `shared_gateway` has no attached containers right now; another job expects to use it tonight.
 
-**Đáp án:** Không xóa chỉ vì đang unused. `docker network prune` có thể dọn khi đủ điều kiện; external/shared network cần owner và lịch sử sử dụng.
+**Answer:** Never delete merely because it is currently unused. `docker network prune` could remove it when eligible; external/shared networks require owners and usage history checks.
 
-### Câu 10 — Volume không attached sau `down`
+### Q10 — Unattached volume after `down`
 
-`db_data` không còn container refs; `docker volume prune --all` có thể chọn nó.
+`db_data` has zero container refs; `docker volume prune --all` could select it.
 
-**Đáp án:** Đúng về nguy cơ: volume chưa gắn không có nghĩa dữ liệu vô giá trị. Phải backup/restore, xác minh retention và không dùng prune named volumes trên shared host bừa bãi.
+**Answer:** True risk: unattached does not mean worthless data. Verify backups/restores and retention, and never run `volume prune` carelessly on shared hosts.
 
-### Câu 11 — `docker system df -v` cho 20 GiB images
+### Q11 — `docker system df -v` reports 20 GiB of images
 
-Có thể nói project đang điều tra có 20 GiB images không?
+Can you state the project under investigation owns 20 GiB of images?
 
-**Đáp án:** Không. `system df -v` là **daemon-wide**; image layers có thể được chia sẻ giữa nhiều projects/containers. Cần phân bổ unique/shared và ownership riêng.
+**Answer:** No. `system df -v` is **daemon-wide**; image layers may be shared across projects/containers. Assess unique vs. shared space and ownership separately.
 
-### Câu 12 — `docker image prune` và `docker image prune -a`
+### Q12 — `docker image prune` vs. `docker image prune -a`
 
-Chúng khác nhau ở đâu?
+How do they differ?
 
-**Đáp án:** Mặc định image prune chủ yếu nhắm **dangling images**; `-a` mở rộng tới images không được container tham chiếu, gồm cả tagged images. `-a` có thể xóa bản rollback.
+**Answer:** Default `image prune` mainly targets **dangling images**; `-a` expands to all images unreferenced by containers, including tagged images. `-a` can delete rollback images.
 
-### Câu 13 — Lab `legacy` và `keeper`
+### Q13 — Lab `legacy` and `keeper`
 
-Trong lab, `legacy` chỉ tồn tại khi ghép `compose.legacy.yaml`. Vì sao lệnh `docker compose -f compose.yaml up -d --remove-orphans` có thể xóa `legacy` mà giữ `keeper`?
+In the lab, `legacy` exists only when merging `compose.legacy.yaml`. Why does `docker compose -f compose.yaml up -d --remove-orphans` remove `legacy` while keeping `keeper`?
 
-**Đáp án:** Cùng project nhưng effective model hiện chỉ có `keeper`; `legacy` trở thành orphan, còn `keeper` là service hợp lệ được reconcile. Named volume `lab_state` của `keeper` vẫn giữ data theo default.
+**Answer:** Both share the project, yet the effective model now defines only `keeper`; `legacy` becomes an orphan while `keeper` is reconciled as a valid service. `keeper`'s named volume `lab_state` retains data by default.
 
-### Câu 14 — Thay Docker context nhưng giữ project name
+### Q14 — Switched Docker context, same project name
 
-Trên laptop chạy `docker context use staging` rồi `docker compose -p shop down`. Có thể tác động project `shop` trên production không?
+On a laptop, someone runs `docker context use staging` then `docker compose -p shop down`. Could this affect `shop` in production?
 
-**Đáp án:** Nếu context thực đang trỏ tới production, có. Project name không khóa host; phải xác minh Docker context/daemon. Không copy lệnh có thể gây downtime từ lab lên server production.
+**Answer:** If that context actually points to production, yes. Project names do not lock hosts; verify Docker context/daemon. Never copy potentially disruptive lab commands onto production servers.
 
-### Câu 15 — Build cache chiếm đĩa
+### Q15 — Build cache filling disk
 
-Host báo build cache lớn, operator muốn `docker volume prune --all`.
+Host reports large build cache; operator wants to run `docker volume prune --all`.
 
-**Đáp án:** Sai nhóm tài nguyên. Đánh giá `docker builder prune`/BuildKit policy với quyền và filters thích hợp; đừng xóa named volumes chỉ vì disk pressure do build cache.
+**Answer:** Wrong resource category. Evaluate `docker builder prune`/BuildKit policies with proper permissions and filters; never delete named volumes to fix build-cache disk pressure.
 
-### Câu 16 — Writable layer của orphan
+### Q16 — Orphan's writable layer
 
-Ứng dụng `old_api` ghi file uploads vào `/app/uploads` mà không mount volume. Dùng `--remove-orphans` có thể mất file không?
+App `old_api` wrote uploads to `/app/uploads` without a volume mount. Can `--remove-orphans` lose files?
 
-**Đáp án:** Có. Xóa container orphan gỡ writable layer của container cũ; nếu file chỉ nằm đó, nó không tự chuyển sang image/volume. Trước khi remove phải xác định write paths và backup/migrate nếu cần.
+**Answer:** Yes. Deleting the orphan container discards its writable layer; files living only there do not migrate to images/volumes automatically. Check write paths and back up/migrate before removal.
 
-### Câu 17 — Lỗi vì Docker context remote
+### Q17 — Mistake due to remote Docker context
 
-Bạn đứng trong thư mục lab của laptop nhưng `docker system prune` chạy trên server.
+You are inside a local lab directory on your laptop, yet `docker system prune` runs against a server.
 
-**Đáp án:** Prune tác động Docker daemon được chọn bởi context, **không** giới hạn theo current working directory. Đây là lý do phải xác minh daemon trước bước xóa.
+**Answer:** Prune affects the Docker daemon selected by the active context, **never** limited by current working directory. Always confirm the daemon before deleting.
 
-### Câu 18 — Filter theo thời gian có an toàn tuyệt đối?
+### Q18 — Is a time filter completely safe?
 
-CI job chạy `docker image prune --filter "until=24h"` trên shared daemon.
+A CI job runs `docker image prune --filter "until=24h"` on a shared daemon.
 
-**Đáp án:** Không. `until` không phải “last used”; có thể chọn image đã tạo lâu nhưng cần rollback. Filters phải kết hợp owner/retention và không thay người phê duyệt.
+**Answer:** No. `until` is not "last used"; it can delete an older image needed for rollback. Filters must pair with owners/retention and cannot replace human approval.
 
-### Câu 19 — Dọn sạch có cần `--remove-orphans` ở mọi `up`?
+### Q19 — Should `--remove-orphans` go on every `up`?
 
-Một nhóm dev chạy nhiều profiles và overrides khác nhau nhưng dùng cùng project name.
+A dev team runs various profiles and overrides under the same project name.
 
-**Đáp án:** Không. `--remove-orphans` ở model rút gọn có thể xóa service thuộc override khác. Cần project identity/file set ổn định hoặc tách projects theo developer/branch.
+**Answer:** No. `--remove-orphans` on a narrower model can kill services from another override. Stabilize project identity/file sets or isolate projects per developer/branch.
 
-### Câu 20 — CI bị kill cứng, cleanup trap có chạy không?
+### Q20 — CI hard-killed; does the cleanup trap run?
 
-Runner bị tắt nguồn khi job đang chạy; script có `trap cleanup EXIT`.
+The runner loses power mid-job; the script defines `trap cleanup EXIT`.
 
-**Đáp án:** Không bảo đảm. Các signals/host crashes có thể bỏ qua trap; cần job janitor với inventory, project-specific ownership/TTL và policy thay vì prune global.
+**Answer:** Not guaranteed. Signals or host crashes bypass traps; build a janitor job using inventory, project-specific ownership/TTL, and policy rather than global prune.
 
-### Câu 21 — Image layers shared và disk reclaimed
+### Q21 — Shared image layers and reclaimed disk
 
-Ba containers dùng cùng image; image size hiển thị lớn nhưng dọn một container gần như không giải phóng disk.
+Three containers use the same image; image size looks huge yet removing one container frees almost no space.
 
-**Đáp án:** Shared image layers không bị copy toàn bộ cho mỗi container. Container removal chủ yếu gỡ writable layer; image layers được chia sẻ, nên disk reclaimed ít hơn cộng kích thước image theo container.
+**Answer:** Shared image layers are not duplicated per container. Removing a container mostly drops its writable layer; shared layers persist until the last reference goes, so reclaimed disk is far less than summing per-container sizes.
 
-### Câu 22 — Có nên dùng `--force` để xóa volume đang referenced?
+### Q22 — Should you pass `--force` to remove a referenced volume?
 
-Một named volume báo “in use” khi `docker volume rm`.
+A named volume reports "in use" during `docker volume rm`.
 
-**Đáp án:** Không nên ép gỡ refs/stop containers không xác định chỉ để “dọn được”. Xác minh container nào đang dùng và owner; nếu chứa DB thì cần quiesce/backup, không xóa bừa.
+**Answer:** Never force-detach or stop unidentified containers just to "make cleanup work". Check which container uses it and who owns it; if it holds a DB, quiesce and back up properly instead of forcing deletion.
 
-### Câu 23 — Vì sao `docker compose rm legacy` không xử lý được orphan?
+### Q23 — Why doesn't `docker compose rm legacy` clean an orphan?
 
-Service `legacy` đã bị xóa khỏi current Compose model.
+Service `legacy` was already removed from the current Compose model.
 
-**Đáp án:** `docker compose rm` hoạt động theo services trong model và có thể không nhận `legacy` là service hợp lệ; cần xác minh labels/orphan và dùng `up/down --remove-orphans` với đúng project/model hoặc quy trình explicit ID được phê duyệt.
+**Answer:** `docker compose rm` operates on services present in the model and may not recognize `legacy` as a valid service; check labels/orphans and run `up/down --remove-orphans` on the exact project/model or an approved explicit ID cleanup.
 
-### Câu 24 — Phân biệt áp lực ổ đĩa
+### Q24 — Distinguishing disk pressure sources
 
-`docker system df -v` cho thấy build cache 8 GiB, volumes 200 GiB, nhưng service Postgres đang dùng 190 GiB data thật.
+`docker system df -v` shows 8 GiB build cache and 200 GiB volumes, where a Postgres service holds 190 GiB of live data.
 
-**Đáp án:** Cần đánh giá build cache cleanup trước theo retention, và mở rộng/giải quyết policy database theo chuyên môn; không prune volumes để giải phóng lớn nhất nếu đó là dữ liệu sản xuất.
+**Answer:** Evaluate build cache cleanup first per retention, and address database storage through DBA capacity policies; never prune volumes just to reclaim the biggest number if that data is production state.
 
-## 15. Checklist bảo trì và nâng cấp
+## 15. Maintenance and Upgrade Checklist
 
-Trước cleanup:
+Before cleanup:
 
-- [ ] Docker context/server ID và quyền vận hành được xác minh.
-- [ ] Project name, `-p`/`COMPOSE_PROJECT_NAME`/`name`, file `-f`, profiles, commit/release đã được ghi lại.
-- [ ] `docker compose config --services` khớp dịch vụ đang được vận hành.
-- [ ] Orphan candidates được đối chiếu project/service labels, không lọc chỉ theo prefix container name.
-- [ ] Stopped containers được phân biệt với orphan và logs/writable layers đã được xem.
-- [ ] Images được kiểm tra references, build/pull availability và rollback retention.
-- [ ] Networks được kiểm tra containers/labels, external/share usage và owner.
-- [ ] Volumes được kiểm tra tên thực, driver, mounts, owner, backup và restore test.
-- [ ] Data criticality được xác định; object không rõ owner được giữ lại.
-- [ ] Lệnh dọn được chọn có **scope nhỏ nhất**; không chọn `system prune -a --volumes` như mặc định.
-- [ ] Nếu CLI hỗ trợ dry-run, đã xem kế hoạch nhưng không coi đó là đảm bảo tuyệt đối.
-- [ ] Có maintenance window/approval nếu có thể gây downtime.
-- [ ] CI và các project khác được điều phối để tránh race.
-- [ ] Có rollback plan phù hợp loại tài nguyên và backup trước khi xóa data.
+- [ ] Docker context/server ID and operational permissions verified.
+- [ ] Project name, `-p`/`COMPOSE_PROJECT_NAME`/`name`, `-f` files, profiles, and commit/release recorded.
+- [ ] `docker compose config --services` matches the services meant to run.
+- [ ] Orphan candidates cross-checked via project/service labels, not filtered by name prefix alone.
+- [ ] Stopped containers distinguished from orphans, with logs/writable layers reviewed.
+- [ ] Images checked for references, build/pull availability, and rollback retention.
+- [ ] Networks checked for attached containers/labels, external/shared usage, and owners.
+- [ ] Volumes checked for exact names, drivers, mounts, owners, backups, and restore tests.
+- [ ] Data criticality identified; objects with unclear owners retained.
+- [ ] Cleanup command chosen with **smallest scope**; never `system prune -a --volumes` by default.
+- [ ] If CLI supports dry-run, plan reviewed without treating it as an absolute guarantee.
+- [ ] Maintenance window/approval obtained if downtime is possible.
+- [ ] CI and concurrent projects coordinated to avoid races.
+- [ ] Resource-appropriate rollback plan and backups secured prior to data deletion.
 
-Sau cleanup:
+After cleanup:
 
-- [ ] Ghi lại chính xác containers/images/networks/volumes đã thay đổi.
-- [ ] `docker compose ps -a` và `docker ps -a` cho thấy service còn đúng.
-- [ ] Volumes bền vững và mounts data được xác nhận không bị xóa/đổi nhầm.
-- [ ] App-level health/read-back, DB query, network DNS và external reachability đạt.
-- [ ] Log/errors/alerts được theo dõi, không chỉ xem exit code command.
-- [ ] `docker system df -v` sau thay đổi được so với baseline, không double-count shared image layers.
-- [ ] CI jobs/release pipelines không tiếp tục tạo orphan do sai project/file set.
-- [ ] Ticket/sổ bảo trì có owner, thời điểm, approval, backup/restore status và lessons learned.
+- [ ] Exact changed containers/images/networks/volumes recorded.
+- [ ] `docker compose ps -a` and `docker ps -a` show remaining services healthy.
+- [ ] Persistent volumes and data mounts verified intact and unchanged.
+- [ ] App-level health/read-back, DB queries, network DNS, and external reachability pass.
+- [ ] Logs/errors/alerts monitored, not just command exit codes.
+- [ ] Post-change `docker system df -v` compared to baseline without double-counting shared layers.
+- [ ] CI jobs/release pipelines stopped from generating new orphans via mismatched projects/files.
+- [ ] Ticket/maintenance log records owner, timestamps, approvals, backup/restore status, and lessons learned.
 
-### 15.1. Bài học cốt lõi
+### 15.1. Core Takeaway
 
 ```text
 Orphan container?
-  -> Kiểm tra project labels và effective model.
-  -> Dùng up/down --remove-orphans đúng project khi được duyệt.
+  -> Inspect project labels and effective model.
+  -> Run up/down --remove-orphans on the exact approved project.
 
 Unused image?
-  -> Kiểm tra refs, digest, rollback retention.
-  -> Chỉ xóa image đã xác nhận có thể pull/build lại.
+  -> Check refs, digests, rollback retention.
+  -> Delete only images confirmed pullable/rebuildable.
 
 Unused network?
-  -> Inspect members, external/share ownership, lịch sử deploy.
-  -> Không prune toàn daemon chỉ vì network tạm rỗng.
+  -> Inspect members, external/shared ownership, deploy history.
+  -> Never prune daemon-wide just because a network is briefly empty.
 
 Unused volume?
-  -> Xác định data/backup/owner trước.
-  -> KHÔNG đồng nhất unused với disposable.
+  -> Verify data/backups/owners first.
+  -> NEVER equate unused with disposable.
 
-Host hết đĩa?
-  -> Đo system df + host/VM filesystem + logs/data driver.
-  -> Ưu tiên resources tái tạo được đã duyệt trước data bền vững.
+Host out of disk?
+  -> Measure system df + host/VM filesystems + logs/data drivers.
+  -> Prioritize approved reproducible resources before durable data.
 ```
 
-**Mấu chốt:** cần một **bằng chứng chủ sở hữu và dữ liệu** mạnh hơn tín hiệu “unused/dangling/orphan” trước khi xóa. Với Docker Compose, cách an toàn thường là điều tra và dọn **theo một project cụ thể**, không thực hiện prune global chỉ vì terminal đang đứng trong repository của project đó.
+**Bottom line:** require **stronger proof of ownership and data status** than "unused/dangling/orphan" before deleting anything. With Docker Compose, the safe approach is investigating and cleaning **within a verified project scope**, never running global prunes merely because your terminal sits inside that project's repository.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) — `--remove-orphans`, recreate và lifecycle.
-- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — `--remove-orphans`, `--volumes` và `--rmi`.
-- [Docker Docs — docker compose rm](https://docs.docker.com/reference/cli/docker/compose/rm/) — xóa stopped service containers, `--stop` và `-v`.
-- [Docker Docs — docker compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/) — liệt kê containers/replicas và trạng thái.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — effective model và services/volumes.
-- [Docker Docs — docker compose volumes](https://docs.docker.com/reference/cli/docker/compose/volumes/) — danh sách volumes theo Compose project.
-- [Docker Docs — docker compose ls](https://docs.docker.com/reference/cli/docker/compose/ls/) — các Compose projects trên daemon.
-- [Docker Docs — Docker Compose project name](https://docs.docker.com/compose/how-tos/project-name/) — ưu tiên `-p`, `COMPOSE_PROJECT_NAME` và `name`.
-- [Docker Docs — Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) — service model và file overrides.
+- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) — `--remove-orphans`, recreate, and lifecycle.
+- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — `--remove-orphans`, `--volumes`, and `--rmi`.
+- [Docker Docs — docker compose rm](https://docs.docker.com/reference/cli/docker/compose/rm/) — removing stopped service containers, `--stop`, and `-v`.
+- [Docker Docs — docker compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/) — listing containers/replicas and state.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — effective model and services/volumes.
+- [Docker Docs — docker compose volumes](https://docs.docker.com/reference/cli/docker/compose/volumes/) — listing volumes per Compose project.
+- [Docker Docs — docker compose ls](https://docs.docker.com/reference/cli/docker/compose/ls/) — Compose projects on the daemon.
+- [Docker Docs — Docker Compose project name](https://docs.docker.com/compose/how-tos/project-name/) — precedence of `-p`, `COMPOSE_PROJECT_NAME`, and `name`.
+- [Docker Docs — Merge Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) — service models and file overrides.
 - [Docker Docs — Pre-defined Compose env vars](https://docs.docker.com/compose/how-tos/environment-variables/envvars/) — `COMPOSE_IGNORE_ORPHANS`, `COMPOSE_PROFILES`.
 - [Docker Docs — Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/) — container/image/network/volume prune semantics.
-- [Docker Docs — docker container prune](https://docs.docker.com/reference/cli/docker/container/prune/) — stopped containers daemon-wide.
-- [Docker Docs — docker image prune](https://docs.docker.com/reference/cli/docker/image/prune/) — dangling images, `--all` và filters.
+- [Docker Docs — docker container prune](https://docs.docker.com/reference/cli/docker/container/prune/) — daemon-wide stopped containers.
+- [Docker Docs — docker image prune](https://docs.docker.com/reference/cli/docker/image/prune/) — dangling images, `--all`, and filters.
 - [Docker Docs — docker network prune](https://docs.docker.com/reference/cli/docker/network/prune/) — unused networks.
-- [Docker Docs — docker volume prune](https://docs.docker.com/reference/cli/docker/volume/prune/) — unused anonymous/named volumes và `--all`.
-- [Docker Docs — docker system prune](https://docs.docker.com/reference/cli/docker/system/prune/) — các đối tượng Docker daemon chịu tác động.
+- [Docker Docs — docker volume prune](https://docs.docker.com/reference/cli/docker/volume/prune/) — unused anonymous/named volumes and `--all`.
+- [Docker Docs — docker system prune](https://docs.docker.com/reference/cli/docker/system/prune/) — affected Docker daemon objects.
 - [Docker Docs — docker builder prune](https://docs.docker.com/reference/cli/docker/builder/prune/) — build cache cleanup.
-- [Docker Docs — docker system df](https://docs.docker.com/reference/cli/docker/system/df/) — disk usage daemon-wide, unique/shared image layers.
+- [Docker Docs — docker system df](https://docs.docker.com/reference/cli/docker/system/df/) — daemon-wide disk usage, unique/shared image layers.
 - [Docker Docs — docker volume inspect](https://docs.docker.com/reference/cli/docker/volume/inspect/) — volume metadata.
-- [Docker Docs — docker network inspect](https://docs.docker.com/reference/cli/docker/network/inspect/) — thông tin network và members.
+- [Docker Docs — docker network inspect](https://docs.docker.com/reference/cli/docker/network/inspect/) — network details and members.
 - [Docker Docs — Docker volumes](https://docs.docker.com/engine/storage/volumes/) — persistence, anonymous/named/external semantics.
-- [Docker Docs — Top-level volumes](https://docs.docker.com/reference/compose-file/volumes/) — project volumes và `external`.
-- [Docker Docs — Compose file labels](https://docs.docker.com/reference/compose-file/services/#labels) — container/project labels và custom labels.
-- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/) — xác định Docker daemon host của mỗi lệnh.
+- [Docker Docs — Top-level volumes](https://docs.docker.com/reference/compose-file/volumes/) — project volumes and `external`.
+- [Docker Docs — Compose file labels](https://docs.docker.com/reference/compose-file/services/#labels) — container/project labels and custom labels.
+- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/) — identifying the Docker daemon host for each command.

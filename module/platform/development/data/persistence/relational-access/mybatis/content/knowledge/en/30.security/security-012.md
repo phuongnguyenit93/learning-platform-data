@@ -1,94 +1,94 @@
-# Rà soát ảnh hưởng bảo mật của provider và plugin tùy biến
+# Auditing the Security Impact of Custom Providers and Plugins
 
-Provider và plugin cho phép mở rộng MyBatis ở những vị trí có ảnh hưởng lớn: dựng SQL, thay tham số, chặn thực thi, đọc kết quả và quan sát tài nguyên JDBC. Một lỗi trong thành phần dùng chung có thể ảnh hưởng nhiều mapper cùng lúc, kể cả những mapper nhìn riêng vẫn có SQL an toàn.
+Providers and plugins extend MyBatis at high-impact points: building SQL, substituting parameters, intercepting execution, reading results, and observing JDBC resources. A bug in a shared component can affect many mappers simultaneously, even mappers that look safe when inspected individually.
 
-Rà soát bảo mật vì vậy cần đi qua toàn bộ đường dữ liệu: đầu vào đến từ đâu, được biến thành SQL như thế nào, điều kiện quyền được giữ ở đâu và cache có tái sử dụng đúng kết quả không. Việc class triển khai đúng một interface MyBatis chưa chứng minh hành vi của nó an toàn.
+A security review must therefore trace the entire data path: where inputs originate, how they become SQL, where authorization predicates are preserved, and whether caches reuse results safely. Implementing a MyBatis interface correctly does not prove the component's behavior is secure.
 
-Bài này tập trung vào provider và plugin do ứng dụng hoặc thư viện mở rộng cung cấp. Mục tiêu là xác định hợp đồng, ranh giới tin cậy và các bằng chứng kiểm chứng cần thiết trước khi chúng tham gia đường truy cập dữ liệu.
+This article focuses on providers and plugins supplied by the application or extension libraries. The goal is defining contracts, trust boundaries, and verification evidence before allowing them into the data-access path.
 
-## 1. Hiểu quyền lực của từng điểm mở rộng
+## 1. Understand the power of each extension point
 
-| Thành phần | Có thể ảnh hưởng gì? |
+| Component | What can it affect? |
 |---|---|
-| SQL provider | Cấu trúc SQL, nhánh điều kiện, tên bảng/cột và placeholder được tạo |
-| `Executor` interceptor | Lời gọi query/update, kết quả, ngoại lệ và những hành vi liên quan cache/thực thi |
-| `StatementHandler` interceptor | SQL/statement ở giai đoạn chuẩn bị hoặc thực thi tương ứng |
-| `ParameterHandler` interceptor | Giá trị đưa vào JDBC statement |
-| `ResultSetHandler` interceptor | Kết quả đọc và ánh xạ từ JDBC |
-| Language driver hoặc helper được gọi từ provider | Cách phân tích script, tạo SQL và binding |
+| SQL provider | Generated SQL structure, conditional branches, table/column names, and placeholders |
+| `Executor` interceptor | Query/update calls, results, exceptions, and cache/execution behaviors |
+| `StatementHandler` interceptor | SQL/statements at preparation or corresponding execution phases |
+| `ParameterHandler` interceptor | Values bound into JDBC statements |
+| `ResultSetHandler` interceptor | Rows read and mapped from JDBC |
+| Language driver or provider helpers | Script parsing, SQL generation, and binding |
 
-Provider và plugin là mã Java chạy trong tiến trình ứng dụng, không phải một sandbox tự giới hạn quyền. Chúng có thể gọi IO, mở tài nguyên hoặc truy cập dữ liệu khác nếu mã của chúng làm như vậy.
+Providers and plugins are Java code running inside the application process, not a self-restricting sandbox. They can perform I/O, open resources, or access other data if their code does so.
 
-Do đó, cần kiểm soát cả nguồn thư viện và cách cấu hình/nạp chúng. Không cho request chọn tên class provider/plugin tùy ý hoặc nạp cấu hình thực thi chưa được tin cậy.
+Therefore, control both library provenance and how they are configured/loaded. Never let requests pick arbitrary provider/plugin class names or load untrusted execution configurations.
 
-## 2. Bắt đầu bằng hợp đồng và phạm vi
+## 2. Start with contract and scope
 
-Trước khi đọc từng dòng code, ghi rõ:
+Before reading line by line, document clearly:
 
 ```text
-Thành phần làm gì?
-Áp dụng cho factory, statement và loại lệnh nào?
-Nó chỉ quan sát hay thay đổi hành vi?
-Đầu vào nào có thể bị người dùng hoặc bên ngoài tác động?
-Khi thiếu ngữ cảnh hoặc gặp trường hợp không hỗ trợ, nó làm gì?
-Dữ liệu và tài nguyên nào nó được phép giữ hoặc ghi ra ngoài?
+What does the component do?
+Which factories, statements, and command types does it apply to?
+Does it merely observe or mutate behavior?
+Which inputs can be influenced by users or external sources?
+When context is missing or a case is unsupported, what does it do?
+Which data and resources is it allowed to retain or emit externally?
 ```
 
-Ví dụ, “plugin tenant” chưa đủ. Cần biết nó áp dụng cho SELECT, UPDATE và DELETE nào; có hỗ trợ CTE hay query phụ không; điều gì xảy ra khi không có tenant; nó thay SQL trước hay sau khi các khóa cache liên quan được tạo.
+For example, "tenant plugin" is not enough. You need to know which `SELECT`, `UPDATE`, and `DELETE` statements it applies to; whether it supports CTEs or subqueries; what happens when tenant is absent; and whether it modifies SQL before or after relevant cache keys are computed.
 
-Với plugin quan sát, contract thường là giữ nguyên kết quả, ngoại lệ và tác động dữ liệu. Với plugin chính sách, contract còn gồm từ chối những lời gọi không đáp ứng quyền. Hai loại này không có cùng cách xử lý lỗi.
+For observational plugins, the contract is usually preserving original results, exceptions, and data effects. For policy plugins, the contract also includes rejecting unauthorized calls. These two kinds do not share the same error-handling semantics.
 
-## 3. Lập bản đồ nguồn đầu vào
+## 3. Map all input sources
 
-Không chỉ request HTTP mới là dữ liệu chưa tin cậy:
+HTTP requests are not the only untrusted data:
 
-| Nguồn | Điều cần xem xét |
+| Source | What to evaluate |
 |---|---|
-| Path/header/body/query string | Có thể do client chọn hoặc sửa |
-| Message/job payload | Ai có quyền phát hoặc thay đổi dữ liệu? |
-| Giá trị đã lưu trong database | Có thể bắt nguồn từ người dùng ở lần ghi trước |
-| Cấu hình tenant | Ai quản lý, có thể chứa identifier hoặc biểu thức không? |
-| Ngữ cảnh thread | Đã xác nhận và có vòng đời đúng chưa? |
-| Metadata mapper | Là cấu hình do ứng dụng sở hữu, nhưng có thể bị sử dụng sai phạm vi |
-| Thư viện/plugin ngoài | Mã và phụ thuộc của nó có được kiểm soát không? |
+| Path/header/body/query string | Can be chosen or altered by clients |
+| Message/job payload | Who is permitted to publish or modify the data? |
+| Values stored in the database | May have originated from a user during a prior write |
+| Tenant configuration | Who manages it; can it contain identifiers or expressions? |
+| Thread context | Has it been verified, and does it have a proper lifecycle? |
+| Mapper metadata | Application-owned config, yet can be used out of scope |
+| External libraries/plugins | Are their code and dependencies controlled? |
 
-Một trường `sortExpression` lấy từ database không tự trở thành một mảnh SQL đáng tin cậy. Nếu trước đó người dùng đã lưu nội dung đó, ghép nó vào query sau vẫn có thể tạo lỗi injection hoặc mở rộng tính năng ngoài quyền.
+A `sortExpression` fetched from the database does not automatically become a trusted SQL fragment. If a user saved that content earlier, concatenating it into a later query can still create injection flaws or expose features outside permissions.
 
-Theo dõi dữ liệu tới nơi nó trở thành cấu trúc SQL hoặc một quyết định quyền, không dừng ở nhãn “internal” của một class trung gian.
+Trace data all the way to where it becomes SQL structure or an authorization decision, rather than stopping at an intermediate class labeled "internal".
 
-## 4. Provider phải giữ giá trị ở dạng placeholder
+## 4. Providers must keep values as placeholders
 
-Provider không được hưởng một cơ chế bảo vệ đặc biệt chỉ vì SQL được tạo trong Java.
+Providers receive no special protection merely because SQL is constructed in Java.
 
-Không an toàn khi nối dữ liệu:
+Unsafe when concatenating data:
 
 ```java
-// Không dùng với dữ liệu chưa tin cậy.
+// Do not use with untrusted data.
 return "SELECT id FROM account WHERE display_name = '"
     + displayName + "'";
 ```
 
-Cách đúng cho giá trị là trả SQL có placeholder MyBatis:
+The right approach for values is returning SQL with MyBatis placeholders:
 
 ```java
 return "SELECT id FROM account WHERE display_name = #{displayName}";
 ```
 
-Cùng nguyên tắc áp dụng với SQL builder. Gọi một API tên `WHERE(...)` không tự làm an toàn một chuỗi đã nối đầu vào bên trong.
+The same principle applies to SQL builders. Calling an API named `WHERE(...)` does not make a string containing concatenated inputs safe inside.
 
-Rà soát các vị trí:
+Audit these sites:
 
-- Nối chuỗi hoặc format SQL với dữ liệu.
-- `${...}` và raw SQL fragment.
-- Identifier như tên bảng, schema, cột hoặc hướng sort.
-- Biểu thức được chuyển tiếp cho DSL hoặc helper mà không rõ contract.
-- Script được tạo rồi tiếp tục đưa qua một language driver.
+- String concatenation or formatting SQL with data.
+- `${...}` and raw SQL fragments.
+- Identifiers such as table, schema, column, or sort directions.
+- Expressions forwarded to DSLs or helpers without clear contracts.
+- Scripts generated and then passed through a language driver.
 
-`#{...}` dùng cho giá trị; identifier cần được chọn từ những cấu trúc do hệ thống kiểm soát, không phải cố bind tên cột như một giá trị.
+`#{...}` is for values; identifiers must be chosen from system-controlled structures rather than attempting to bind a column name as a value.
 
-## 5. Ví dụ provider có bề mặt đầu vào hạn chế
+## 5. Example provider with a bounded input surface
 
-Ví dụ Java 17 sau dùng các nhánh SQL tĩnh, giữ tenant/owner bắt buộc và bind những giá trị còn lại. Phần LIMIT minh họa cú pháp phù hợp với PostgreSQL.
+The following Java 17 example uses static SQL branches, keeps mandatory tenant/owner filters, and binds remaining values. The `LIMIT` clause illustrates PostgreSQL syntax.
 
 ```java
 package example.account;
@@ -118,11 +118,11 @@ public final class AccountSqlProvider {
                 || scope.actorId() <= 0 || search == null
                 || search.sort() == null
                 || search.limit() < 1 || search.limit() > 100) {
-            throw new IllegalArgumentException("Ngữ cảnh tìm kiếm không hợp lệ");
+            throw new IllegalArgumentException("Invalid search context");
         }
         if (search.state() != null
                 && !ALLOWED_STATES.contains(search.state())) {
-            throw new IllegalArgumentException("Trạng thái không được hỗ trợ");
+            throw new IllegalArgumentException("Unsupported state");
         }
 
         StringBuilder sql = new StringBuilder(
@@ -149,7 +149,7 @@ public final class AccountSqlProvider {
 }
 ```
 
-Mapper dùng các tên tham số tương ứng:
+The mapper uses matching parameter names:
 
 ```java
 @SelectProvider(type = AccountSqlProvider.class, method = "search")
@@ -159,146 +159,146 @@ List<AccountSummary> search(
 );
 ```
 
-Các điểm cần hiểu đúng:
+Key details to get right:
 
-- `Scope` phải được tạo từ ngữ cảnh xác thực/phân quyền của ứng dụng, không nhận nguyên từ body của client.
-- Kiểm tra ID dương không tự chứng minh actor được vào tenant.
-- Ngưỡng 100 chỉ là ví dụ; cần chọn theo ngân sách thật.
-- Sort được ánh xạ sang các chuỗi hằng, không lấy nguyên biểu thức request.
-- Giá trị state, tenant, actor và limit vẫn được bind.
-- Mapping của `AccountSummary` và hỗ trợ kiểu property của bộ MyBatis/toolchain phải được cấu hình đúng trong ứng dụng.
+- `Scope` must be built from the application's authentication/authorization context, never accepted straight from a client body.
+- Checking positive IDs does not prove the actor is permitted into the tenant.
+- The threshold 100 is illustrative; choose based on real budgets.
+- Sort maps to constant strings, never taking raw request expressions.
+- State, tenant, actor, and limit values remain bound.
+- `AccountSummary` mapping and property type support in your MyBatis/toolchain setup must be properly configured in the application.
 
-Provider này chỉ diễn đạt một chính sách đọc cụ thể. Nó không phải một lớp phân quyền tổng quát dùng cho mọi mapper.
+This provider expresses one specific read policy. It is not a generic authorization layer for every mapper.
 
-## 6. Script và biểu thức phải thuộc cấu hình đáng tin cậy
+## 6. Scripts and expressions must come from trusted configuration
 
-Provider có thể phối hợp với language driver hoặc tạo SQL động. Khi đó cần xem dữ liệu có trở thành một script/biểu thức được diễn giải hay không.
+Providers can work alongside language drivers or produce dynamic SQL. When doing so, verify whether external data can become an interpreted script or expression.
 
-Không cho phép client cung cấp nguyên template mapper, biểu thức điều kiện hoặc nội dung `<script>` rồi thực thi như cấu hình ứng dụng. Một ngôn ngữ biểu thức có khả năng truy cập object/method không phải định dạng dữ liệu thuần.
+Never allow clients to supply mapper templates, condition expressions, or `<script>` content to be evaluated as application config. An expression language capable of invoking objects/methods is not a plain data format.
 
-Những phần như tên property, nhánh điều kiện, biểu thức và class được gọi cần do ứng dụng sở hữu hoặc được giới hạn bằng một ngôn ngữ có contract rõ. Dữ liệu người dùng tiếp tục đi qua placeholder và validator phù hợp.
+Parts such as property names, conditional branches, expressions, and invoked classes must be application-owned or constrained to a clearly contracted language. User data continues flowing through placeholders and appropriate validators.
 
-Nếu có nhu cầu filter tùy biến, định nghĩa field/operator được phép, độ sâu, số node và số giá trị. Không dùng “đã có parser” như lý do để nhận một ngôn ngữ thực thi không giới hạn.
+If custom filtering is needed, define allowed fields/operators, depth, node count, and value count. Never use "a parser exists" as justification to accept an unbounded executable expression language.
 
-## 7. Kiểm tra phạm vi chặn thực tế của plugin
+## 7. Verify the plugin's actual interception scope
 
-Đọc cả `@Intercepts`, `@Signature`, `plugin(...)` và đường đăng ký:
+Inspect `@Intercepts`, `@Signature`, `plugin(...)`, and registration paths:
 
-| Câu hỏi | Rủi ro cần phát hiện |
+| Question | Risk to catch |
 |---|---|
-| Plugin được thêm vào factory nào? | Mapper khác datasource có thể không được bảo vệ |
-| Chặn phương thức/overload nào? | Một số đường gọi không đi qua điểm chặn |
-| Có dùng `Plugin.wrap` hoặc wrapper tương đương đúng không? | Interceptor có thể không được gọi như dự kiến |
-| Bộ lọc statement ID chính xác không? | Prefix quá rộng hoặc mapper mới bị bỏ sót |
-| Có đăng ký lặp không? | Chính sách, audit hoặc query bị thực hiện nhiều lần |
-| Cache hit có đi qua không? | Kiểm soát ở tầng JDBC thấp có thể không chạy |
-| Query phụ do plugin tạo có bị chặn lại không? | Đệ quy, lặp chính sách hoặc phát sinh quyền khác |
+| Which factory is the plugin added to? | Mappers on another datasource may be unprotected |
+| Which methods/overloads are intercepted? | Some call paths may bypass the interception point |
+| Are `Plugin.wrap` or equivalent wrappers used properly? | The interceptor may not be invoked as expected |
+| Are statement ID filters accurate? | Overly broad prefixes or newly added mappers missed |
+| Is it registered multiple times? | Policies, audits, or queries run repeatedly |
+| Do cache hits pass through it? | Controls at a lower JDBC tier may not execute |
+| Are sub-queries issued by the plugin re-intercepted? | Recursion, duplicated policies, or altered privileges |
 
-Một lời gọi nội bộ trên chính đối tượng đích không nhất thiết đi lại qua proxy ngoài. Không suy rằng thêm signature cho một phương thức là đã chặn được mọi đường nội bộ liên quan tới nó.
+An internal call on the target object itself does not necessarily go back through an external proxy. Never assume adding a signature for one method intercepts every internal path leading to it.
 
-Nếu plugin mang trách nhiệm bảo mật bắt buộc, phạm vi không được bao phủ cần bị từ chối hoặc được xử lý bằng cơ chế khác đã xác định. Không coi trường hợp không hỗ trợ là lý do âm thầm bỏ chính sách.
+If a plugin carries mandatory security responsibility, uncovered cases must be rejected or handled by another explicitly defined mechanism. Never treat unsupported cases as an excuse to silently skip policy.
 
-## 8. Giữ đúng kết quả, ngoại lệ và số lần thực thi
+## 8. Preserve exact results, exceptions, and invocation counts
 
-Rà soát từng nhánh `intercept(...)`:
+Review every branch of `intercept(...)`:
 
 ```text
-Có gọi proceed không?
-Gọi bao nhiêu lần?
-Trả kết quả nào?
-Có bắt rồi nuốt lỗi không?
-Có tạo thêm query hoặc retry không?
+Does it call proceed?
+How many times?
+What result does it return?
+Does it catch and swallow errors?
+Does it issue extra queries or retries?
 ```
 
-Đối với plugin quan sát thông thường, `proceed()` nên được gọi đúng một lần và kết quả được trả theo contract gốc. Gọi hai lần ở đường ghi có thể gây tác động lặp. Trả `null` hoặc một số hàng giả có thể làm service hiểu nhầm trạng thái thực tế.
+For typical observational plugins, `proceed()` should be called exactly once and the result returned per the original contract. Calling twice on a write path can cause duplicate effects. Returning `null` or a fake row count can mislead services about real state.
 
-Retry trong plugin không phải việc “gọi lại cho chắc”. Nó liên quan đến tính lặp an toàn, lỗi xảy ra trước hay sau khi database nhận lệnh và trạng thái giao dịch. Không áp retry chung cho mọi update.
+Retries inside a plugin are not simply "try again to be safe". They involve idempotency, whether failure occurred before or after the database received the command, and transaction state. Never apply generic retries across all updates.
 
-Nếu plugin từ chối vì thiếu quyền, nó không được bắt chính ngoại lệ đó rồi vẫn gọi `proceed` như fallback. Ngược lại, lỗi ở một hook quan sát cần có chính sách riêng để không vô tình đổi nghĩa giao dịch ngoài thiết kế.
+If a plugin denies an operation for lack of permission, it must never catch that exception and call `proceed` as a fallback. Conversely, failures in an observational hook need explicit policies so they do not unintentionally alter transaction outcomes outside design.
 
-## 9. Phân biệt xử lý lỗi của chính sách và quan sát
+## 9. Distinguish policy error handling from observability error handling
 
-| Loại xử lý | Khi lỗi xảy ra, cần quyết định gì? |
+| Processing type | When an error occurs, what must be decided? |
 |---|---|
-| Kiểm tra tenant/quyền bắt buộc | Không thực thi một query rộng hơn khi không xác định được phạm vi |
-| Biến đổi SQL bắt buộc | Không dùng lại SQL gốc nếu điều đó bỏ mất điều kiện chính sách |
-| Metric quan sát | Quy định có tiếp tục khi đích metric lỗi hay không |
-| Audit bắt buộc | Xác định quan hệ với giao dịch, độ bền và phản ứng khi ghi audit thất bại |
-| Log chẩn đoán tùy chọn | Tránh lỗi log che ngoại lệ nghiệp vụ hoặc database gốc |
+| Mandatory tenant/permission check | Never run a broader query when scope cannot be determined |
+| Mandatory SQL transformation | Never fall back to original SQL if that drops policy predicates |
+| Observational metrics | Define whether to proceed if the metric sink fails |
+| Mandatory auditing | Define transaction relationship, durability, and behavior when audit logging fails |
+| Optional diagnostic logging | Prevent logging errors from masking business or database exceptions |
 
-Không dùng một khối `catch (Exception)` chung để quyết định rằng mọi lỗi extension đều có thể bỏ qua.
+Never use a broad `catch (Exception)` to assume all extension errors are ignorable.
 
-`finally` giúp cleanup nhưng code trong đó vẫn có thể ném lỗi và che lỗi gốc. Kiểm tra hook ghi log, phục hồi ngữ cảnh và đóng tài nguyên theo đúng quyền sở hữu.
+`finally` handles cleanup, yet code inside it can still throw and mask the original exception. Audit logging hooks, context restoration, and resource closing for proper ownership.
 
-Một lời gọi mapper đã trả bình thường chưa chắc giao dịch đã commit. Audit “đã hoàn tất” cần mốc vòng đời phù hợp; ghi nó ngay sau `proceed` có thể mô tả sai một giao dịch bị rollback về sau.
+A mapper call returning normally does not mean the transaction committed. An "operation completed" audit belongs at the right lifecycle hook; emitting it right after `proceed` can misreport a transaction that rolls back later.
 
-## 10. Plugin đổi SQL phải giữ binding và cache nhất quán
+## 10. Plugins modifying SQL must keep bindings and caches consistent
 
-Một phép sửa chuỗi SQL kéo theo nhiều dữ liệu:
+Modifying a SQL string affects multiple pieces of metadata:
 
-- Thứ tự placeholder.
-- `ParameterMapping`.
-- Đối tượng tham số.
-- Additional parameters do `foreach` hoặc `bind` tạo.
-- TypeHandler và JDBC type.
-- `RowBounds` hoặc thông tin phân trang.
-- Khóa cache liên quan.
-- Các query phụ như query đếm.
+- Placeholder ordering.
+- `ParameterMapping` list.
+- Parameter object.
+- Additional parameters created by `foreach` or `bind`.
+- `TypeHandler` and JDBC types.
+- `RowBounds` or pagination metadata.
+- Relevant cache keys.
+- Auxiliary queries such as count queries.
 
-Ví dụ, thêm điều kiện tenant nhưng không thêm/bind giá trị đúng có thể gây lỗi hoặc lọc sai. Tạo `BoundSql` mới rồi bỏ additional parameters có thể chỉ làm lỗi xuất hiện ở SQL động, trong khi query tĩnh vẫn qua test.
+For instance, adding a tenant predicate without adding/binding the value properly can fail or filter inaccurately. Constructing a new `BoundSql` while dropping additional parameters can cause failures only in dynamic SQL while static queries pass tests.
 
-Nguy hiểm hơn, SQL đã phân biệt tenant nhưng khóa cache được tạo theo phạm vi cũ có thể làm trả nhầm dữ liệu. Đổi thứ tự plugin logging không sửa được tính không nhất quán đó.
+More dangerously, SQL differentiating tenants while cache keys reflect the old scope can return stale data to the wrong tenant. Reordering a logging plugin will not fix that inconsistency.
 
-Khi review, yêu cầu giải thích thời điểm mỗi dữ liệu được tạo và tiêu thụ. Một phép `replace` SQL đơn lẻ không phải bằng chứng xử lý đúng join, CTE, UNION, comment, literal và các phương ngữ hỗ trợ.
+During review, require an explanation of when each piece of metadata is created and consumed. A single SQL string `replace` is not proof that joins, CTEs, `UNION`s, comments, literals, and supported dialects are handled properly.
 
-## 11. Cache có thể bỏ qua một điểm kiểm soát ở tầng thấp
+## 11. Caches can bypass low-level checkpoints
 
-Một plugin tại `StatementHandler.prepare` hoặc `ResultSetHandler` không mặc nhiên chạy khi kết quả được trả từ cache.
+A plugin on `StatementHandler.prepare` or `ResultSetHandler` does not automatically run when results are served from cache.
 
-Vì vậy:
+Therefore:
 
-- Không chỉ kiểm tra quyền ở một giai đoạn mà một cache hit hợp lệ có thể bỏ qua.
-- Khóa cache cần phân biệt đầy đủ phạm vi tenant/quyền làm đổi kết quả.
-- Đưa tenant vào một map nhưng không tham gia SQL/mapping liên quan không tự bảo đảm cache key đã bao gồm nó.
-- Cache ngoài MyBatis như cache service cũng cần được xem xét.
-- Thu hồi quyền cần chính sách invalidation/độ mới đáp ứng hợp đồng.
+- Never enforce authorization exclusively at a stage that a valid cache hit can bypass.
+- Cache keys must fully distinguish tenant/permission scopes that change results.
+- Putting tenant into a map without it participating in SQL/mapping does not guarantee cache keys include it.
+- Caches outside MyBatis, such as service caches, must also be audited.
+- Permission revocation needs invalidation/freshness policies matching the contract.
 
-Nếu plugin che cột theo role sau khi đọc result set, cần kiểm tra kết quả cache có được chia sẻ giữa các role không. Không sửa một đối tượng mutable thuộc cache dùng chung để ẩn/hiện dữ liệu theo từng request rồi giả định request khác sẽ không bị ảnh hưởng.
+If a plugin masks columns by role after reading the result set, check whether cached results are shared across roles. Never mutate a shared cached object per request to hide/show fields assuming other requests remain unaffected.
 
-Lọc quyền và chọn projection trước khi lấy dữ liệu thường dễ kiểm chứng hơn tải nhiều dữ liệu nhạy cảm rồi hy vọng một hook cuối đường luôn loại bỏ đúng.
+Filtering authorization and choosing projections before fetching data is generally easier to verify than loading sensitive data and hoping a late hook strips it consistently.
 
-## 12. Thứ tự plugin là một phần của mô hình bảo mật
+## 12. Plugin ordering is part of the security model
 
-Với các plugin bọc chuẩn cùng chặn một phương thức, plugin đăng ký sau đứng ngoài và chạy phần trước đầu tiên.
+For standard wrapping plugins intercepting the same method, the later-registered plugin wraps on the outside and runs its pre-processing first.
 
-Ví dụ:
-
-```text
-Đăng ký: Policy, Timing
-
-Timing bắt đầu
-  Policy kiểm tra
-    target thực thi nếu được phép
-  Policy trả về
-Timing kết thúc
-```
-
-Nếu đảo đăng ký, một lần bị Policy từ chối có thể không đi vào Timing. Ý nghĩa metric thay đổi; với plugin biến đổi SQL, dữ liệu mà plugin khác nhìn thấy cũng có thể đổi.
-
-Cần ghi các ràng buộc cụ thể:
+Example:
 
 ```text
-Chính sách nào phải có trước khi tạo cache key?
-Bộ phân trang/count phải nhận SQL ở trạng thái nào?
-Bộ ghi SQL cuối quan sát ở đâu?
-Lời gọi bị từ chối có được audit ở lớp ngoài không?
+Registered: Policy, Timing
+
+Timing starts
+  Policy checks
+    target executes if permitted
+  Policy returns
+Timing ends
 ```
 
-Khi các plugin chặn các loại đối tượng khác nhau, không áp máy móc thứ tự proxy của một đối tượng cho toàn bộ luồng. Phải kiểm chứng đường chạy thực tế.
+Reversing registration can cause calls rejected by `Policy` to bypass `Timing`. Metric meanings shift; for SQL-transforming plugins, what downstream plugins observe changes as well.
 
-## 13. Tránh mutation global và trạng thái theo request trong field
+Document concrete ordering constraints:
 
-Plugin có thể được dùng đồng thời bởi nhiều session/thread. Những field như sau là dấu hiệu cần xem kỹ:
+```text
+Which policies must apply before cache keys are created?
+In what state must pagination/count plugins receive SQL?
+Where does the final SQL logger observe statements?
+Should denied calls be audited at the outer layer?
+```
+
+When plugins intercept different target object types, do not mechanically apply single-object proxy ordering to the whole flow. Verify the actual execution path.
+
+## 13. Avoid global mutation and per-request state in fields
+
+Plugins can be invoked concurrently by multiple sessions/threads. Fields like these are red flags requiring careful inspection:
 
 ```java
 private String currentTenant;
@@ -307,140 +307,140 @@ private Connection currentConnection;
 private long startedAt;
 ```
 
-Dữ liệu của một invocation thường nên ở biến cục bộ. Cấu hình dùng chung nên được xác định lúc khởi tạo và ổn định trong thời gian phục vụ request.
+Per-invocation data should generally live in local variables. Shared configuration should be initialized at startup and remain immutable while serving requests.
 
-Cũng cần kiểm tra việc sửa `MappedStatement`, result map hoặc các cấu trúc `Configuration` dùng chung theo tenant/request. Nó có thể khiến request khác nhận cấu hình đã bị thay đổi.
+Also check for mutating shared `MappedStatement`, result maps, or `Configuration` structures per tenant/request. Doing so can expose modified configuration to other requests.
 
-Reflection sửa trường nội bộ tạo thêm phụ thuộc vào cấu trúc phiên bản và có thể làm mutation khó thấy hơn. Nếu phải dùng, phạm vi, tương thích và tính đồng thời cần được giải thích và kiểm chứng rõ; không coi đó là một API tùy biến ổn định mặc nhiên.
+Using reflection to mutate internal fields adds version fragility and makes mutation harder to trace. When unavoidable, scope, compatibility, and concurrency must be explicitly justified and tested; never treat it as a stable default customization API.
 
-## 14. ThreadLocal và connection phải có vòng đời đúng
+## 14. `ThreadLocal` and connections need strict lifecycles
 
-Ngữ cảnh tenant/actor trong thread-local cần được thiết lập từ nguồn đã xác nhận và phục hồi/xóa trong `finally`. Lời gọi lồng cần phục hồi ngữ cảnh trước đó; thread pool và công việc bất đồng bộ cần chính sách riêng.
+Tenant/actor context in a thread-local must be set from verified sources and restored/cleared in `finally`. Nested calls must restore the prior context; thread pools and async work need dedicated policies.
 
-Plugin nhìn thấy `Connection` hoặc `Statement` không có nghĩa nó sở hữu tài nguyên. Tự commit, rollback, đóng hoặc giữ connection để dùng lại có thể phá giao dịch và tạo rò dữ liệu giữa request.
+Seeing a `Connection` or `Statement` inside a plugin does not mean the plugin owns that resource. Committing, rolling back, closing, or retaining a connection for reuse can break transactions and leak data across requests.
 
-Nếu chính sách database dựa vào trạng thái session/connection, kiểm tra:
+If database policies rely on session/connection state, verify:
 
-- Ngữ cảnh có được đặt trên đúng connection không?
-- Có tồn tại đủ lâu cho query nhưng không rò sang người dùng connection kế tiếp không?
-- Đường lỗi, timeout và cancel được xử lý ra sao?
-- Cache có trả dữ liệu trước khi database đánh giá lại chính sách không?
+- Context is set on the exact physical connection.
+- It persists long enough for the query without leaking to the next borrower of the connection.
+- Error, timeout, and cancellation paths are handled.
+- Caches never serve results before the database re-evaluates the policy.
 
-Không dùng trạng thái dùng chung trên plugin để thay cho quản lý vòng đời transaction/session.
+Never use shared state on a plugin as a substitute for transaction/session lifecycle management.
 
-## 15. Logging và audit có thể trở thành đường rò dữ liệu
+## 15. Logging and auditing can become data-leak paths
 
-Provider/plugin thường nhìn thấy SQL, tham số và kết quả. Không vì có quyền kỹ thuật để đọc mà mọi dữ liệu đều nên được ghi ra log.
+Providers and plugins often see SQL, parameters, and results. Having technical access to read them does not mean all data should be logged.
 
-Rà soát:
+Audit:
 
-| Nội dung | Câu hỏi |
+| Content | Question |
 |---|---|
-| Tham số | Có mật khẩu, token, định danh hoặc dữ liệu cá nhân không? |
-| SQL đã nội suy | Có đưa giá trị nhạy cảm vào một chuỗi log dài không? |
-| Kết quả | Có dump toàn bộ hàng hoặc collection không? |
-| Exception | Có lộ câu SQL/schema tới client không? |
-| Metric label | Có dùng từng ID/giá trị làm nhãn gây tăng cardinality không? |
-| Đích gửi | Dữ liệu được gửi tới hệ thống nào và ai được đọc? |
+| Parameters | Do they include passwords, tokens, identifiers, or personal data? |
+| Interpolated SQL | Does it push sensitive values into long log strings? |
+| Results | Does it dump entire rows or collections? |
+| Exceptions | Do they expose SQL/schema to clients? |
+| Metric labels | Do individual IDs/values cause unbounded cardinality? |
+| Destinations | Where is data sent, and who has read access? |
 
-Một plugin audit gọi mapper audit bên trong `intercept` có thể quay lại chính chuỗi interceptor và gây đệ quy. Nó còn có thể làm thay đổi transaction, khóa hoặc độ trễ của query gốc.
+An audit plugin invoking an audit mapper inside `intercept` can re-enter the same interceptor chain and cause recursion. It can also alter transactions, locks, or latency of the original query.
 
-Nếu audit cần độ bền hoặc tính nguyên tử với nghiệp vụ, hãy thiết kế quan hệ đó tường minh. Không thêm một lời gọi mapper bên trong plugin rồi xem nó như một dòng log không có tác động.
+If auditing requires durability or atomicity with business actions, design that relationship explicitly. Never insert a mapper call inside a plugin and treat it like a side-effect-free log line.
 
-## 16. Giới hạn tài nguyên của extension
+## 16. Resource budgets for extensions
 
-Một extension cũng cần ngân sách về:
+An extension also needs budgets for:
 
-- Kích thước filter và số bind parameter.
-- Số query phụ hoặc retry.
-- Độ sâu xử lý SQL/cây biểu thức.
-- Bộ nhớ cache nội bộ và số khóa được giữ.
-- Hàng đợi log/audit/metric.
-- Thời gian IO và số tác vụ đồng thời.
+- Filter sizes and bind parameter counts.
+- Sub-queries or retries.
+- SQL/expression-tree processing depth.
+- Internal cache memory and retained key counts.
+- Log/audit/metric queues.
+- I/O time and concurrent operations.
 
-Ví dụ, cache parse SQL không giới hạn có thể tăng theo từng dạng SQL động. Serialize mọi kết quả để ghi log có thể làm mất lợi ích cursor và giữ lượng dữ liệu lớn trong heap.
+For instance, an unbounded SQL-parse cache can grow per dynamic SQL variant. Serializing every result for logging defeats cursors and retains large payloads in heap.
 
-Giới hạn phải áp dụng trước những công việc lớn khi có thể. Một timeout database không tự bảo vệ chi phí parse SQL, logging hoặc mapping trong Java.
+Enforce bounds before heavy work whenever possible. A database timeout does not automatically bound Java-side SQL parsing, logging, or mapping costs.
 
-## 17. Cấu hình và chuỗi cung ứng cũng cần được kiểm soát
+## 17. Configuration and supply chain also require control
 
-Ghi rõ phiên bản provider/plugin tùy biến, nguồn code và những phụ thuộc mà chúng mang vào. Khi nâng cấp MyBatis, driver hoặc extension, chạy lại những đường có quan hệ với chúng.
+Record versions of custom providers/plugins, their source code, and the dependencies they pull in. When upgrading MyBatis, drivers, or extensions, re-test paths that interact with them.
 
-Các điểm cần xem:
+Points to review:
 
-- Class nào được nạp từ cấu hình và ai có thể sửa cấu hình đó?
-- Plugin có thêm datasource, HTTP client hoặc một kênh gửi dữ liệu không?
-- Cấu hình có chứa credential hoặc URL ngoài phạm vi cần thiết không?
-- Có dependency trùng/xung đột làm runtime khác với khi biên dịch không?
-- Phần dựa vào API nội bộ có được kiểm tra lại khi nâng cấp không?
-- Cơ chế đăng ký có tạo instance lặp hoặc áp vào factory ngoài ý định không?
+- Which classes are loaded from config, and who can edit that config?
+- Does a plugin add datasources, HTTP clients, or external data sinks?
+- Do configs hold credentials or URLs outside needed scope?
+- Do duplicate/conflicting dependencies make runtime differ from compile time?
+- Are internal-API dependencies re-verified on upgrades?
+- Could registration create duplicate instances or attach to unintended factories?
 
-Cố định phiên bản và review thay đổi giúp tái hiện hành vi, nhưng không thay cho kiểm tra code và những thông tin bảo mật có liên quan trong quy trình quản lý dependency của dự án.
+Pinning versions and reviewing changes helps reproduce behavior, yet does not replace code inspection and security tracking in the project's dependency management workflow.
 
-Không suy rằng một thư viện “chỉ là plugin MyBatis” nên không thể có ảnh hưởng ra ngoài SQL.
+Never assume a library "is just a MyBatis plugin" and therefore cannot affect anything outside SQL.
 
-## 18. Kiểm thử theo các đường dữ liệu có rủi ro
+## 18. Test along risky data paths
 
-Một ma trận kiểm chứng tối thiểu theo phạm vi ứng dụng có thể gồm:
+A minimum verification matrix tailored to application scope can include:
 
-| Kịch bản | Bằng chứng cần có |
+| Scenario | Evidence needed |
 |---|---|
-| Chuỗi chứa dấu nháy/cú pháp thử nghiệm | Giá trị không trở thành cấu trúc SQL |
-| Sort/field/operator không được hỗ trợ | Bị từ chối hoặc vào lựa chọn đã thiết kế, không ghép thô |
-| Thiếu tenant/ngữ cảnh | Không thực thi query rộng ngoài ý định |
-| Hai tenant có khóa dễ trùng | Không lẫn dữ liệu ở query và cache |
-| SQL động foreach/bind | Mapping và additional parameters đúng |
-| CTE/join/UNION trong phạm vi hỗ trợ | Chính sách được áp đúng hoặc từ chối rõ nếu không hỗ trợ |
-| Cache hit | Quyền và dữ liệu vẫn đúng dù không tạo JDBC statement |
-| Nhiều plugin | Thứ tự và dữ liệu trung gian đúng |
-| Batch/cursor/reuse được dùng | Không đánh đồng giai đoạn và vòng đời |
-| Lỗi SQL/plugin/log | Ngoại lệ, rollback và cleanup theo contract |
-| Nhiều thread | Không rò tenant/parameter/tài nguyên |
-| Query phụ/audit | Không đệ quy, không ghi lặp ngoài chủ ý |
+| Strings with quotes / test syntax | Values never become SQL structure |
+| Unsupported sort/field/operator | Rejected or falls back to designed choice; never raw-concatenated |
+| Missing tenant/context | Never runs an unintentionally broad query |
+| Two tenants with colliding keys | Zero cross-contamination in queries and caches |
+| Dynamic SQL `foreach`/`bind` | Mappings and additional parameters remain accurate |
+| CTE/join/`UNION` within supported scope | Policy applied accurately, or rejected explicitly if unsupported |
+| Cache hit | Permissions and data remain correct even without creating a JDBC statement |
+| Multiple plugins | Ordering and intermediate metadata remain valid |
+| Batch/cursor/reuse modes | Phases and lifecycles are never conflated |
+| SQL/plugin/log error | Exceptions, rollbacks, and cleanup adhere to contract |
+| Multithreading | Zero tenant/parameter/resource leaks |
+| Sub-queries/audits | No recursion or unintended duplicate writes |
 
-Với nhánh từ chối quyền, có thể xác nhận target/mapper bên trong chưa thực thi. Với thao tác ghi, kiểm tra dữ liệu sau commit/rollback chứ không chỉ số lần gọi một method giả lập.
+For permission-denied branches, verify the inner target/mapper never executes. For write operations, inspect database state after commit/rollback rather than merely counting calls to a mocked method.
 
-Kiểm thử đối kháng nên dùng schema và dữ liệu cô lập. Dùng dữ liệu phân biệt rõ giữa các tenant/role để một kết quả trả nhầm dễ bị phát hiện.
+Adversarial testing should use isolated schemas and fixtures. Use distinctly identifiable data across tenants/roles so misreturned results stand out immediately.
 
-## 19. Quan sát SQL cuối nhưng không chỉ nhìn chuỗi SQL
+## 19. Inspect final SQL, yet do not look only at the SQL string
 
-Một lần review hoặc test nên nối được:
+A review or test should connect:
 
 ```text
 Statement ID
-  -> ngữ cảnh quyền
-  -> SQL sau các phép biến đổi
-  -> metadata và giá trị bind phù hợp
-  -> kết quả/tác động database
-  -> hành vi cache và giao dịch
+  -> permission context
+  -> SQL after transformations
+  -> corresponding metadata and bound values
+  -> database outcomes/effects
+  -> cache and transaction behavior
 ```
 
-SQL có điều kiện tenant chưa chứng minh khóa cache phân biệt tenant. SQL có dấu hỏi chưa chứng minh một procedure bên dưới không dựng SQL mới. Kết quả đúng ở cache miss chưa chứng minh cache hit đúng.
+SQL containing a tenant predicate does not prove cache keys isolate tenants. SQL containing `?` does not prove an underlying procedure does not build new SQL. Correct cache-miss results do not prove cache hits behave correctly.
 
-Cũng không thay mọi dấu hỏi bằng literal để coi chuỗi đó là bằng chứng binding. Những kiểu null, thời gian, JSON và additional parameters cần cơ chế tái hiện phù hợp với JDBC/TypeHandler thật.
+Also never replace every `?` with literals and treat that string as binding proof. Nulls, timestamps, JSON, and additional parameters require inspection aligned with real JDBC/`TypeHandler` execution.
 
-Kết luận bảo mật cần dựa trên cả code path và hành vi kiểm chứng, không chỉ ảnh chụp log của một request thành công.
+Security conclusions must rest on both code paths and verified behavior, not merely a log snapshot of one successful request.
 
-## 20. Ghi phát hiện theo tác động và phạm vi
+## 20. Document findings by impact and scope
 
-Một phát hiện có thể ghi ngắn gọn theo mẫu:
+Findings can be documented concisely using this structure:
 
 ```text
-Điểm mở rộng và statement/factory bị ảnh hưởng:
-Nguồn dữ liệu có thể bị tác động:
-Cách ranh giới giá trị/quyền/tài nguyên bị phá:
-Điều kiện để vấn đề xuất hiện:
-Tác động có thể quan sát:
-Cách sửa ở đúng tầng:
-Kiểm thử hồi quy chứng minh hành vi mong muốn:
+Affected extension point and statements/factories:
+Reachable data sources:
+How the value/permission/resource boundary is broken:
+Preconditions for the issue to occur:
+Observable impact:
+Fix at the right layer:
+Regression test proving intended behavior:
 ```
 
-Ví dụ, “provider có nối chuỗi” chưa đủ. Nối các chuỗi hằng có thể không nguy hiểm; cần chỉ ra dữ liệu chưa tin cậy nào đi vào cấu trúc SQL.
+For instance, "provider uses string concatenation" is insufficient. Concatenating constant strings may be harmless; show which untrusted data enters SQL structure.
 
-Tương tự, “plugin không chạy ở prepare khi cache hit” là mô tả cơ chế. Nó thành vấn đề bảo mật khi chính sách bắt buộc chỉ được thực thi ở đó và cache có thể trả dữ liệu ngoài phạm vi. Nêu rõ chuỗi điều kiện giúp sửa đúng nguyên nhân.
+Similarly, "plugin does not run at prepare during cache hit" is merely a mechanism description. It becomes a security flaw when a mandatory policy is enforced only there and the cache can return out-of-scope data. Stating the exact chain of conditions enables fixing the root cause.
 
-## 21. Nguyên tắc áp dụng
+## 21. Practical guiding rules
 
-Xem provider và plugin như mã hạ tầng có quyền ảnh hưởng nhiều truy vấn. Giữ đầu vào ở dạng giá trị bind, cấu trúc SQL có nguồn tin cậy, phạm vi quyền rõ và xử lý lỗi theo trách nhiệm thực sự của extension.
+Treat providers and plugins as infrastructure code with authority over many queries. Keep inputs as bound values, keep SQL structure from trusted sources, keep permission scopes explicit, and handle errors according to the extension's actual responsibility.
 
-Rà soát cả SQL, cache, thứ tự, trạng thái dùng chung, vòng đời tài nguyên và dữ liệu quan sát. Kiểm chứng các đường từ chối, cache hit và lỗi đồng thời cùng những đường thành công để chứng minh extension giữ được ranh giới bảo mật trong những tình huống ứng dụng thực tế sử dụng.
+Review SQL, caching, ordering, shared state, resource lifecycles, and observability together. Test denial paths, cache hits, and concurrent errors alongside happy paths to prove extensions maintain security boundaries under real application usage.

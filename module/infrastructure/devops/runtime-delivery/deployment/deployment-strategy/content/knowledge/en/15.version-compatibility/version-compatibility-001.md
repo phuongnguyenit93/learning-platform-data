@@ -1,128 +1,128 @@
-# Thiết kế khả năng tương thích khi phiên bản N và N+1 cùng tồn tại
+# Designing Compatibility When Versions N and N+1 Coexist
 
-## 1. Vì sao phải thiết kế cho hai phiên bản cùng chạy?
+## 1. Why Must We Design for Two Coexisting Versions?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, bạn học cách so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Trong các chiến lược triển khai này, phiên bản N và N+1 thường cùng tồn tại trong một khoảng thời gian.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, you learn how to compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; and practice traffic shifting, health checks, release observation, ensuring data compatibility, and rollback on Kubernetes or cloud platforms. In these deployment strategies, versions N and N+1 often coexist for a period of time.
 
-Với Rolling Update, Pod mới được thay thế dần nên request có thể đi tới cả hai phiên bản. Với Blue-Green, hai môi trường chạy song song trước và sau cutover. Với Canary, một phần traffic đến N+1 trong khi phần còn lại vẫn dùng N. Ngay cả khi traffic đã chuyển hết, worker, CronJob, client mobile cũ hoặc consumer của queue có thể tiếp tục chạy phiên bản N trong nhiều giờ hoặc nhiều tuần.
+With Rolling Update, new Pods are replaced gradually, so requests can reach both versions. With Blue-Green, two environments run in parallel before and after cutover. With Canary, a portion of traffic goes to N+1 while the remainder still uses N. Even after traffic has fully shifted, workers, CronJobs, legacy mobile clients, or queue consumers can continue running version N for hours or weeks.
 
-Do đó, một release chỉ an toàn khi các thành phần cần giao tiếp trong giai đoạn overlap có thể hiểu dữ liệu và contract của nhau. Nếu N+1 ghi một giá trị mà N không đọc được, một lần rollback ứng dụng có thể biến thành sự cố dữ liệu. Nếu producer mới phát event mà consumer cũ không hiểu, queue có thể tích backlog hoặc dead-letter. Nếu cache đổi serializer nhưng dùng chung key, request tiếp theo tới N có thể lỗi dù traffic N+1 rất nhỏ.
+Therefore, a release is only safe when components that need to communicate during the overlap period can understand each other's data and contracts. If N+1 writes a value that N cannot read, an application rollback can turn into a data incident. If a new producer emits an event that an old consumer does not understand, the queue can accumulate backlog or dead-letter messages. If the cache changes its serializer while sharing the same key, subsequent requests to N can fail even if traffic to N+1 is tiny.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt backward compatibility và forward compatibility.
-- Xác định ma trận tương thích giữa reader, writer và các phiên bản đang chạy.
-- Thiết kế thay đổi API, database schema, event, cache, session và cấu hình theo hướng tương thích.
-- Áp dụng quy trình Expand → Migrate → Contract và trì hoãn thay đổi phá hủy.
-- Lập kế hoạch rollout, rollback và kiểm thử version skew khi N và N+1 cùng tồn tại.
+- Distinguish between backward compatibility and forward compatibility.
+- Define a compatibility matrix across readers, writers, and running versions.
+- Design API, database schema, event, cache, session, and configuration changes for compatibility.
+- Apply the Expand → Migrate → Contract workflow and defer destructive changes.
+- Plan rollout, rollback, and version-skew testing when N and N+1 coexist.
 
-## 2. Hiểu đúng backward và forward compatibility
+## 2. Understanding Backward and Forward Compatibility Correctly
 
-Hai khái niệm này mô tả hướng tương thích giữa phiên bản dữ liệu/contract và thành phần xử lý.
+These two concepts describe the direction of compatibility between a data/contract version and the processing component.
 
-- **Backward compatibility (tương thích ngược):** phiên bản mới N+1 có thể đọc hoặc xử lý dữ liệu/contract được tạo bởi phiên bản cũ N. Ví dụ code mới đọc được record database chưa có cột mới, event schema cũ hoặc response API cũ.
-- **Forward compatibility (tương thích xuôi):** phiên bản cũ N có thể tiếp tục đọc hoặc xử lý dữ liệu/contract mới do N+1 tạo ra. Ví dụ code cũ bỏ qua field tùy chọn mới hoặc xử lý được enum mới theo nhánh fallback an toàn.
+- **Backward compatibility:** the new version N+1 can read or process data/contracts produced by the old version N. For example, new code can read database records without a new column, old event schemas, or old API responses.
+- **Forward compatibility:** the old version N can continue to read or process new data/contracts produced by N+1. For example, old code ignores new optional fields or handles a new enum value via a safe fallback branch.
 
-Trong rollout có overlap và có khả năng rollback, thường cần cả hai hướng ở những ranh giới dữ liệu dùng chung:
+In rollouts with overlap and rollback capability, both directions are usually needed at shared data boundaries:
 
-1. N+1 phải đọc được dữ liệu đang tồn tại trước release.
-2. N phải đọc được dữ liệu N+1 có thể ghi trong thời gian N vẫn chạy hoặc còn là phương án rollback.
+1. N+1 must be able to read data that existed before the release.
+2. N must be able to read data that N+1 can write while N is still running or remains a rollback option.
 
-Không phải mọi thay đổi đều cần tương thích hai chiều. Nếu một hệ thống bảo đảm dừng hoàn toàn writer cũ trước khi dữ liệu mới được ghi, có thể giảm yêu cầu forward compatibility. Tuy nhiên, điều đó đòi hỏi một cutover có kiểm soát, fencing writer cũ, xử lý transaction đang mở và xác minh không còn consumer/client cũ. Với Rolling Update và Canary thông thường, giả định an toàn hơn là N và N+1 có thể cùng đọc/ghi trạng thái chung.
+Not every change requires bidirectional compatibility. If a system guarantees that old writers are completely stopped before new data is written, forward compatibility requirements can be reduced. However, that requires a controlled cutover, fencing off old writers, handling in-flight transactions, and verifying that no old consumers/clients remain. For standard Rolling Update and Canary deployments, the safer assumption is that N and N+1 can concurrently read/write shared state.
 
-### 2.1. Ví dụ đơn giản
+### 2.1. Simple Example
 
-Phiên bản N lưu trạng thái đơn hàng với các giá trị `PENDING`, `PAID`, `FAILED`. Phiên bản N+1 bổ sung `AWAITING_PAYMENT`.
+Version N stores order status with the values `PENDING`, `PAID`, and `FAILED`. Version N+1 adds `AWAITING_PAYMENT`.
 
-- N+1 đọc record cũ có trạng thái `PENDING`: cần backward compatibility.
-- N ghi hoặc đọc record `AWAITING_PAYMENT` do N+1 tạo: cần forward compatibility nếu N vẫn chạy.
-- Nếu N dùng `switch` không có nhánh mặc định và lỗi khi gặp giá trị lạ, release không an toàn dù chỉ 1% traffic đến N+1.
+- N+1 reading old records with status `PENDING`: requires backward compatibility.
+- N writing or reading records with `AWAITING_PAYMENT` created by N+1: requires forward compatibility if N is still running.
+- If N uses a `switch` without a default branch and fails when encountering an unknown value, the release is unsafe even if only 1% of traffic goes to N+1.
 
-Giải pháp có thể là triển khai code N trước đó đã được cập nhật để hiểu trạng thái mới nhưng chưa tạo trạng thái đó; hoặc trì hoãn ghi enum mới cho đến khi không còn N. Một phương án khác là dùng trạng thái trung gian mà N và N+1 cùng hiểu.
+A solution may be to deploy an updated N beforehand that understands the new status without producing it yet, or defer writing the new enum until N is gone. Another option is to use an intermediate status that both N and N+1 understand.
 
-## 3. Ma trận tương thích reader/writer
+## 3. Reader/Writer Compatibility Matrix
 
-Khi thiết kế thay đổi, hãy xác định ai tạo dữ liệu (writer) và ai đọc dữ liệu (reader). Một phiên bản có thể vừa là writer vừa là reader; ngoài API service còn có worker, batch job, analytics, client mobile và công cụ quản trị.
+When designing a change, identify who produces the data (writer) and who reads the data (reader). A version can be both a writer and a reader; besides API services, there are also workers, batch jobs, analytics, mobile clients, and administrative tools.
 
-| Reader | Writer | Điều cần bảo đảm |
+| Reader | Writer | What Must Be Guaranteed |
 | --- | --- | --- |
-| N | N | Hành vi hiện tại vẫn hoạt động |
-| N+1 | N | N+1 hiểu dữ liệu cũ, field thiếu, null/default và format cũ |
-| N | N+1 | N hiểu dữ liệu mới hoặc N+1 chưa ghi format/giá trị mà N không hỗ trợ |
-| N+1 | N+1 | Phiên bản mới đọc được dữ liệu do chính nó tạo ra và các luồng nghiệp vụ vẫn đúng |
+| N | N | Existing behavior continues to work |
+| N+1 | N | N+1 understands old data, missing fields, null/default values, and old formats |
+| N | N+1 | N understands new data, or N+1 does not yet write formats/values that N does not support |
+| N+1 | N+1 | The new version reads data it produced itself and business flows remain correct |
 
-Với event hoặc API, bổ sung cả producer/consumer:
+For events or APIs, also include producer/consumer:
 
-| Producer | Consumer | Câu hỏi kiểm tra |
+| Producer | Consumer | Verification Question |
 | --- | --- | --- |
-| N | N+1 | Consumer mới có đọc event cũ không? |
-| N+1 | N | Consumer cũ có đọc event mới không? |
-| N+1 | N+1 | Contract mới có được triển khai đúng không? |
+| N | N+1 | Can the new consumer read old events? |
+| N+1 | N | Can the old consumer read new events? |
+| N+1 | N+1 | Is the new contract implemented correctly? |
 
-Không chỉ kiểm tra cặp ứng dụng N/N+1. Hãy lập danh sách mọi consumer còn hoạt động và thời gian tối đa chúng có thể tồn tại. Một mobile app cũ có thể kết nối lại sau vài tuần; một consumer queue có thể xử lý message cũ sau khi release đã hoàn tất.
+Do not check only the N/N+1 application pair. List every active consumer and the maximum duration they may remain active. An old mobile app can reconnect after several weeks; a queue consumer can process old messages after the release has completed.
 
-### 3.1. Compatibility matrix cho release
+### 3.1. Compatibility Matrix for a Release
 
-Trước khi merge thay đổi, tạo bảng quyết định như sau:
+Before merging a change, build a decision table like the following:
 
-| Thành phần | N đọc dữ liệu hiện tại | N+1 đọc dữ liệu cũ | N đọc dữ liệu N+1 ghi | Hành động |
+| Component | N reads current data | N+1 reads old data | N reads data written by N+1 | Action |
 | --- | --- | --- | --- | --- |
-| Database `orders.status` | PASS | PASS | FAIL nếu có enum mới | Thêm khả năng hiểu giá trị mới vào N trước, hoặc trì hoãn write mới |
-| API response | PASS | PASS | FAIL nếu field bắt buộc mới | Giữ field cũ, thêm field mới dạng optional |
-| Event `OrderCreated` | PASS | PASS | FAIL nếu schema mới phá consumer N | Consumer hỗ trợ schema mới trước khi producer phát |
-| Cache `cart` | PASS | PASS | FAIL nếu serializer đổi | Version hóa key hoặc triển khai reader đa format |
-| Session/token | PASS | PASS | FAIL nếu claim mới bị N từ chối | Giữ claim cũ, thêm claim optional và kiểm tra fallback |
+| Database `orders.status` | PASS | PASS | FAIL if new enum exists | Add support for the new value in N first, or defer new writes |
+| API response | PASS | PASS | FAIL if new required field exists | Keep old fields, add new field as optional |
+| Event `OrderCreated` | PASS | PASS | FAIL if new schema breaks consumer N | Consumer supports new schema before producer emits it |
+| Cache `cart` | PASS | PASS | FAIL if serializer changes | Version the key or deploy a multi-format reader |
+| Session/token | PASS | PASS | FAIL if new claim is rejected by N | Keep old claims, add optional claim and test fallback |
 
-Giá trị PASS/FAIL ở đây minh họa một thay đổi có nguy cơ phá tương thích. Mỗi nhóm cần xác minh bằng test thực tế trên schema, payload và binary tương ứng.
+The PASS/FAIL values here illustrate a change that risks breaking compatibility. Each team must verify with actual tests against the corresponding schema, payload, and binaries.
 
-## 4. Nguyên tắc thiết kế contract an toàn
+## 4. Principles for Safe Contract Design
 
-Khi N và N+1 cùng tồn tại, hãy ưu tiên thay đổi có tính bổ sung và duy trì hành vi cũ trong giai đoạn chuyển tiếp.
+When N and N+1 coexist, favor additive changes and preserve old behavior during the transition period.
 
-### 4.1. Ưu tiên additive changes
+### 4.1. Prefer Additive Changes
 
-Các thay đổi thường dễ tương thích hơn:
+Changes that are generally easier to keep compatible:
 
-- Thêm field optional có default hợp lý.
-- Thêm endpoint mới trong khi giữ endpoint cũ.
-- Thêm bảng/cột/index mà code cũ không cần biết đến.
-- Thêm event field optional mà consumer cũ có thể bỏ qua.
-- Thêm cache namespace mới thay vì đổi format tại key cũ.
+- Adding optional fields with sensible defaults.
+- Adding a new endpoint while keeping the old endpoint.
+- Adding a table/column/index that old code does not need to know about.
+- Adding an optional event field that old consumers can ignore.
+- Adding a new cache namespace instead of changing the format at the old key.
 
-Các thay đổi thường có nguy cơ phá tương thích:
+Changes that commonly carry compatibility risks:
 
-- Xóa hoặc đổi tên field/column/endpoint đang được sử dụng.
-- Đổi kiểu dữ liệu, đơn vị hoặc ý nghĩa của field.
-- Thêm enum value mà consumer cũ không xử lý.
-- Đổi thứ tự hoặc semantics của tham số positional.
-- Đổi serialization tại cùng cache key.
-- Làm field optional trở thành required trước khi mọi writer đã cung cấp nó.
+- Removing or renaming a field/column/endpoint that is still in use.
+- Changing the data type, unit, or meaning of a field.
+- Adding an enum value that old consumers do not handle.
+- Changing the order or semantics of positional parameters.
+- Changing serialization at the same cache key.
+- Making an optional field required before all writers provide it.
 
-Additive không tự động có nghĩa an toàn. Thêm một field có giá trị mặc định sai có thể làm sai nghiệp vụ; thêm index lớn có thể gây tải/lock; thêm enum vẫn có thể phá consumer cũ. Cần kiểm tra semantics, hiệu năng và khả năng bỏ qua của reader.
+Additive does not automatically mean safe. Adding a field with the wrong default value can corrupt business logic; adding a large index can cause load/locks; adding an enum can still break old consumers. You must check semantics, performance, and whether readers ignore unknown elements.
 
-### 4.2. Reader nên chịu được dữ liệu cũ và trường tùy chọn
+### 4.2. Readers Should Tolerate Old Data and Optional Fields
 
-Reader N+1 nên xử lý:
+Reader N+1 should handle:
 
-- Field chưa tồn tại trong record cũ.
-- Giá trị null hoặc default theo schema.
-- Event cũ không có metadata mới.
-- Payload có field bổ sung mà N+1 chưa biết, nếu contract cho phép.
-- Giá trị enum lạ theo fallback được định nghĩa rõ.
+- Fields that do not exist yet in old records.
+- Null values or schema defaults.
+- Old events without new metadata.
+- Payloads containing extra fields that N+1 does not know yet, if the contract allows.
+- Unknown enum values via a clearly defined fallback.
 
-Không áp dụng “tolerant reader” một cách mù quáng. Nếu một field quyết định số tiền, quyền truy cập hoặc trạng thái thanh toán, bỏ qua giá trị không hiểu có thể nguy hiểm hơn việc từ chối request. Với field critical, nên fail closed hoặc đưa message vào luồng xử lý lỗi có thể điều tra thay vì tự chọn một giá trị mặc định sai.
+Do not apply "tolerant reader" blindly. If a field determines monetary amounts, access permissions, or payment status, ignoring an unrecognized value can be more dangerous than rejecting the request. For critical fields, fail closed or route the message to an investigable error-handling flow instead of picking a wrong default.
 
-### 4.3. Giữ semantics ổn định
+### 4.3. Keep Semantics Stable
 
-Một field `amount` đổi từ đơn vị đồng sang đơn vị xu vẫn có cùng kiểu số nhưng semantics đã đổi. Một field `created_at` chuyển từ local time sang UTC có thể gây sai lệch nếu reader cũ hiểu khác. Contract cần mô tả kiểu, đơn vị, timezone, nullability, giới hạn, enum, thứ tự và ý nghĩa nghiệp vụ.
+An `amount` field changing from VND (đồng) to cents/minor units still has the same numeric type, but its semantics have changed. A `created_at` field switching from local time to UTC can cause discrepancies if old readers interpret it differently. Contracts must document types, units, timezones, nullability, bounds, enums, ordering, and business meaning.
 
-Khi không thể giữ semantics cũ, tạo field/version mới, triển khai reader hiểu cả hai, chuyển dữ liệu và chỉ ngừng field cũ khi không còn consumer phụ thuộc.
+When old semantics cannot be preserved, create a new field/version, deploy readers that understand both, migrate the data, and retire the old field only when no dependent consumers remain.
 
-## 5. Tương thích API giữa N và N+1
+## 5. API Compatibility Between N and N+1
 
-### 5.1. Thay đổi response
+### 5.1. Response Changes
 
-Ví dụ response N:
+Example N response:
 
 ```json
 {
@@ -131,7 +131,7 @@ Ví dụ response N:
 }
 ```
 
-Response N+1 bổ sung field optional:
+N+1 response adding an optional field:
 
 ```json
 {
@@ -141,118 +141,118 @@ Response N+1 bổ sung field optional:
 }
 ```
 
-Nếu client cũ bỏ qua field không biết, thay đổi có thể tương thích. Nhưng nếu client dùng schema strict hoặc deserialize không cho phép unknown field, cần kiểm thử trước. Không đổi field cũ thành bắt buộc mới khi client cũ vẫn có thể gửi request thiếu field đó.
+If old clients ignore unknown fields, the change can be compatible. However, if a client uses strict schema validation or deserialization that disallows unknown fields, test it beforehand. Do not turn an old field into a new required field while old clients can still send requests missing that field.
 
-### 5.2. Thay đổi request
+### 5.2. Request Changes
 
-Khi server N+1 nhận request từ client N:
+When server N+1 receives a request from client N:
 
-- Giữ endpoint và field cũ trong thời gian client cũ còn hoạt động.
-- Field mới nên optional hoặc có default an toàn.
-- Không yêu cầu client gửi field mới trước khi đã có cơ chế nâng cấp client.
-- Nếu cần thay đổi không tương thích, tạo endpoint/API version mới và có kế hoạch deprecation rõ.
+- Keep old endpoints and fields while old clients remain active.
+- New fields should be optional or have safe defaults.
+- Do not require clients to send new fields before a client upgrade mechanism is in place.
+- If an incompatible change is needed, create a new endpoint/API version with a clear deprecation plan.
 
-### 5.3. Enum và giá trị mở rộng
+### 5.3. Enums and Extensible Values
 
-Enum là nguồn lỗi phổ biến. Nếu server mới trả `PARTIALLY_REFUNDED` mà client cũ chỉ biết `PAID` và `REFUNDED`, client có thể crash hoặc hiển thị sai. Trước khi phát giá trị mới, kiểm tra mọi consumer. Có thể dùng một trạng thái tổng quát tương thích trong giai đoạn overlap, hoặc cập nhật client/consumer trước khi server bắt đầu ghi giá trị mới.
+Enums are a common source of errors. If the new server returns `PARTIALLY_REFUNDED` while old clients only know `PAID` and `REFUNDED`, the client may crash or display incorrect state. Before emitting new values, check every consumer. You can use a compatible general status during the overlap period, or update clients/consumers before the server begins writing the new value.
 
-### 5.4. Deprecation và versioning
+### 5.4. Deprecation and Versioning
 
-Khi cần bỏ endpoint/field cũ:
+When you need to remove an old endpoint/field:
 
-1. Công bố endpoint/field mới và tài liệu migration.
-2. Cập nhật client và consumer trước.
-3. Theo dõi usage của field/endpoint cũ theo client version và caller.
-4. Gửi cảnh báo deprecation và thời hạn hỗ trợ.
-5. Chỉ xóa khi usage đã về 0 trong cửa sổ đủ dài và các caller đã xác nhận chuyển đổi.
+1. Publish the new endpoint/field and migration documentation.
+2. Update clients and consumers first.
+3. Track usage of the old field/endpoint by client version and caller.
+4. Send deprecation notices and support deadlines.
+5. Remove only when usage has stayed at 0 over a sufficiently long window and callers have confirmed migration.
 
-Không dựa vào một snapshot usage bằng 0 để xóa ngay nếu client có thể chỉ kết nối theo chu kỳ dài hoặc batch job chạy hàng tuần.
+Do not rely on a single zero-usage snapshot to delete immediately if clients may connect only on long cycles or batch jobs run weekly.
 
-## 6. Tương thích database schema: Expand → Migrate → Contract
+## 6. Database Schema Compatibility: Expand → Migrate → Contract
 
-Đây là quy trình phổ biến để thay đổi schema khi nhiều phiên bản ứng dụng cùng truy cập database.
+This is the standard process for evolving schemas when multiple application versions access the database concurrently.
 
-### 6.1. Expand — mở rộng schema
+### 6.1. Expand — Extend the Schema
 
-Thêm cấu trúc mới theo cách code N hiện tại vẫn hoạt động:
+Add new structures so that existing N code continues to work:
 
-- Thêm cột nullable hoặc có default phù hợp.
-- Thêm bảng mới mà không xóa bảng cũ.
-- Thêm index theo cách ít khóa hoặc online nếu hệ quản trị hỗ trợ.
-- Thêm constraint ở trạng thái chưa validate rồi validate theo kế hoạch nếu phù hợp với database.
-- Giữ cột/field cũ để N tiếp tục đọc/ghi.
+- Add nullable columns or columns with appropriate defaults.
+- Add new tables without dropping old tables.
+- Add indexes in a low-lock or online manner if the database engine supports it.
+- Add constraints in a non-validated state and validate later as planned if appropriate for the database.
+- Keep old columns/fields so N can continue reading and writing.
 
-Ví dụ PostgreSQL thêm cột mới:
+PostgreSQL example adding a new column:
 
 ```sql
 ALTER TABLE orders
 ADD COLUMN delivery_window TEXT;
 ```
 
-Lệnh này là ví dụ đơn giản; cần đánh giá lock, thời gian chạy và phiên bản PostgreSQL thực tế. Với bảng lớn, migration phải được thử trên dữ liệu và quy mô tương đương, có timeout/lock timeout và kế hoạch quan sát.
+This statement is a simple example; you need to evaluate locks, execution time, and the actual PostgreSQL version. For large tables, migrations must be tested on equivalent data and scale, with statement/lock timeouts and an observability plan.
 
-### 6.2. Migrate — chuyển đổi code và dữ liệu
+### 6.2. Migrate — Transition Code and Data
 
-Triển khai N+1 có thể đọc cả cột cũ và cột mới. Nếu cần backfill, chạy theo batch có giới hạn, có thể resume và có metric tiến độ. Tránh chạy một transaction khổng lồ gây lock hoặc tăng WAL/replication lag.
+Deploy N+1 capable of reading both old and new columns. If backfill is needed, run it in bounded batches that are resumable and report progress metrics. Avoid running one massive transaction that causes locks or spikes WAL/replication lag.
 
-Nếu phải dual-write hai cột:
+If you must dual-write two columns:
 
-- Xác định field nào là nguồn dữ liệu chuẩn.
-- Đảm bảo hai lần ghi nằm trong cùng transaction khi cùng database và phù hợp semantics.
-- Có cách phát hiện record chỉ được cập nhật một bên.
-- Backfill không ghi đè dữ liệu mới hơn.
-- Đặt thời điểm ngừng dual-write và cách xử lý lỗi.
+- Define which field is the source of truth.
+- Ensure both writes occur in the same transaction when in the same database and semantically appropriate.
+- Have a way to detect records updated on only one side.
+- Ensure backfill does not overwrite newer data.
+- Set a cutoff time to stop dual-writing and define error handling.
 
-Dual-write qua hai hệ thống độc lập không có tính atomic mặc định. Nếu một lần ghi thành công và lần còn lại thất bại, cần outbox, retry idempotent, reconciliation hoặc quy trình saga phù hợp.
+Dual-writing across two independent systems is not atomic by default. If one write succeeds and the other fails, you need an outbox, idempotent retries, reconciliation, or an appropriate saga workflow.
 
-### 6.3. Contract — loại bỏ cấu trúc cũ
+### 6.3. Contract — Remove Old Structures
 
-Chỉ xóa cột cũ hoặc ngừng field cũ sau khi:
+Drop old columns or retire old fields only after:
 
-- Tất cả ứng dụng/worker/client cần hỗ trợ đã dùng cấu trúc mới.
-- Không còn query, report, job hoặc integration phụ thuộc cột cũ.
-- Backfill hoàn tất và invariant dữ liệu đạt.
-- Cửa sổ rollback về N đã kết thúc hoặc N đã được nâng cấp để hiểu schema mới.
-- Có backup/restore và kế hoạch phục hồi phù hợp.
+- All supported applications/workers/clients are using the new structure.
+- No queries, reports, jobs, or integrations depend on the old column.
+- Backfill is complete and data invariants hold.
+- The rollback window to N has closed, or N has been upgraded to understand the new schema.
+- Backups/restores and an appropriate recovery plan are in place.
 
-Ví dụ xóa cột cũ:
+Example dropping an old column:
 
 ```sql
 ALTER TABLE orders
 DROP COLUMN legacy_delivery_slot;
 ```
 
-Đây là thao tác phá hủy và không nên chạy cùng lúc với lần rollout N+1 nếu N còn cần cột đó. Thường nên thực hiện trong một release sau khi đã xác nhận không còn consumer cũ.
+This is a destructive operation and should not be run at the same time as the N+1 rollout if N still needs that column. It should normally be executed in a subsequent release after confirming no old consumers remain.
 
-### 6.4. Ví dụ trình tự thay cột
+### 6.4. Example Column Replacement Sequence
 
-Giả sử N đang dùng `customer_name`, N+1 muốn dùng `buyer_name`:
+Suppose N uses `customer_name` and N+1 wants to use `buyer_name`:
 
-| Giai đoạn | Schema | Code N | Code N+1 | Trạng thái |
+| Stage | Schema | Code N | Code N+1 | State |
 | --- | --- | --- | --- | --- |
-| Ban đầu | Chỉ có `customer_name` | Đọc/ghi cột cũ | Chưa deploy | Ổn định |
-| Expand | Thêm `buyer_name` nullable | Vẫn đọc/ghi cột cũ | Chưa deploy | N không bị ảnh hưởng |
-| Compatibility release | Có cả hai cột | Có thể đọc/ghi cũ và mới nếu đã nâng cấp | Chưa bật ghi mới | Tạo nền tương thích |
-| Migrate | Có cả hai cột, backfill | Đọc được dữ liệu mới | Đọc cả hai, ghi theo quy tắc đã chọn | Hai dạng cùng tồn tại |
-| Contract-ready | Dữ liệu mới đầy đủ, không còn caller cũ | Đã hết N cũ hoặc không cần rollback | Dùng cột mới | Chờ xác nhận cuối |
-| Contract | Xóa cột cũ | Không còn binary phụ thuộc | Chỉ dùng cột mới | Kết thúc migration |
+| Initial | Only `customer_name` exists | Reads/writes old column | Not deployed | Stable |
+| Expand | Add nullable `buyer_name` | Still reads/writes old column | Not deployed | N is unaffected |
+| Compatibility release | Both columns exist | Can read/write old and new if upgraded | Not writing new yet | Establishes compatibility base |
+| Migrate | Both columns exist, backfill | Reads new data | Reads both, writes per chosen rule | Both forms coexist |
+| Contract-ready | New data complete, no old callers remain | No old N remaining or no rollback needed | Uses new column | Awaiting final verification |
+| Contract | Drop old column | No dependent binaries remain | Uses only new column | Migration complete |
 
-Nếu không thể phát hành compatibility release cho N trước, N+1 phải giữ cách đọc/ghi tương thích hoặc cần cutover có quiesce writer cũ. Không bỏ qua bước này chỉ vì ứng dụng chạy Rolling Update nhanh.
+If you cannot ship a compatibility release for N beforehand, N+1 must retain compatible read/write logic, or you need a cutover that quiesces old writers. Do not skip this step just because the application uses a fast Rolling Update.
 
-## 7. Tương thích event và message queue
+## 7. Event and Message Queue Compatibility
 
-Trong hệ thống bất đồng bộ, producer và consumer có thể nâng cấp ở thời điểm khác nhau. Message có thể nằm trong queue lâu hơn thời gian rollout, nên consumer N+1 phải đọc được event cũ và consumer N phải xử lý được event mới nếu chúng cùng nhận message.
+In asynchronous systems, producers and consumers may upgrade at different times. Messages can stay in a queue longer than the rollout duration, so consumer N+1 must be able to read old events, and consumer N must be able to handle new events if both receive messages.
 
-### 7.1. Quy tắc schema event
+### 7.1. Event Schema Rules
 
-- Thêm field optional có default rõ ràng.
-- Không đổi kiểu hoặc ý nghĩa field hiện có tại cùng schema version.
-- Không tái sử dụng field/tag number đã xóa trong protocol có định danh field như Protocol Buffers.
-- Thêm enum value chỉ khi consumer cũ có fallback an toàn hoặc đã được cập nhật trước.
-- Có schema version hoặc event type version khi thay đổi semantics lớn.
-- Giữ khả năng replay message cũ; không giả định queue chỉ chứa event vừa phát.
+- Add optional fields with clear defaults.
+- Do not change the type or meaning of an existing field within the same schema version.
+- Do not reuse removed field/tag numbers in field-tagged protocols such as Protocol Buffers.
+- Add enum values only when old consumers have a safe fallback or have been updated first.
+- Use a schema version or event type version for major semantic changes.
+- Preserve replayability of old messages; do not assume the queue only contains newly emitted events.
 
-Ví dụ event mới thêm field:
+Example new event adding a field:
 
 ```json
 {
@@ -265,144 +265,144 @@ Ví dụ event mới thêm field:
 }
 ```
 
-Consumer N cần bỏ qua field optional không biết hoặc dùng fallback đã được định nghĩa. Nếu `delivery_window` là thông tin bắt buộc để xử lý một loại giao dịch, producer không được phát event mới cho đến khi consumer hỗ trợ hoặc có route/topic version riêng.
+Consumer N needs to ignore unknown optional fields or use a defined fallback. If `delivery_window` is required to process a transaction type, the producer must not emit the new event until consumers support it or a separate versioned route/topic exists.
 
-### 7.2. Trình tự nâng cấp producer/consumer
+### 7.2. Producer/Consumer Upgrade Sequence
 
-Một trình tự an toàn thường là:
+A typical safe sequence is:
 
-1. Nâng cấp consumer trước để hiểu cả event cũ và event mới, nhưng chưa yêu cầu field mới.
-2. Deploy producer mới nhưng vẫn phát event tương thích cũ hoặc dual-publish có kiểm soát.
-3. Bật dần việc phát field/format mới sau khi xác nhận toàn bộ consumer đã hỗ trợ.
-4. Theo dõi lỗi deserialize, retry, consumer lag và dead-letter queue.
-5. Chỉ ngừng event format cũ sau khi queue cũ đã drain và không còn consumer phụ thuộc.
+1. Upgrade consumers first to understand both old and new events without requiring the new field yet.
+2. Deploy the new producer while still emitting the old-compatible event or performing controlled dual-publish.
+3. Gradually enable emitting the new field/format after confirming all consumers support it.
+4. Monitor deserialization errors, retries, consumer lag, and the dead-letter queue.
+5. Stop the old event format only after the old queue has drained and no dependent consumers remain.
 
-Nếu dùng topic mới, cần xác định cách đồng bộ/định tuyến message và tránh xử lý trùng khi chuyển consumer. Event phải có ID/idempotency để replay không tạo side effect hai lần.
+If using a new topic, define how messages are synchronized/routed and prevent duplicate processing when switching consumers. Events must have IDs/idempotency so replays do not trigger side effects twice.
 
-## 8. Tương thích cache, session và token
+## 8. Cache, Session, and Token Compatibility
 
-### 8.1. Cache serialization
+### 8.1. Cache Serialization
 
-Nếu N và N+1 dùng chung cache key nhưng khác format, N có thể đọc dữ liệu không hiểu do N+1 ghi. Có ba cách phổ biến:
+If N and N+1 share a cache key with different formats, N may read data written by N+1 that it cannot parse. Three common approaches are:
 
-- Giữ format cũ trong suốt overlap.
-- Nâng cấp reader để hiểu cả format cũ và mới trước khi writer đổi format.
-- Version hóa key, ví dụ `cart:v1:{id}` và `cart:v2:{id}`, rồi có kế hoạch chuyển/expire dữ liệu.
+- Keep the old format throughout the overlap period.
+- Upgrade readers to understand both old and new formats before writers change format.
+- Version the key, e.g., `cart:v1:{id}` and `cart:v2:{id}`, with a plan to migrate/expire data.
 
-Không đổi serializer tại cùng key nếu N vẫn có thể đọc key đó. Khi cache miss tăng do đổi namespace, kiểm tra database capacity và tránh cache stampede.
+Do not change the serializer on the same key if N can still read that key. When cache misses increase due to a namespace change, check database capacity and prevent cache stampedes.
 
-### 8.2. Session và authentication token
+### 8.2. Sessions and Authentication Tokens
 
-Session/token có thể tồn tại lâu hơn rollout. N+1 nên hiểu session do N tạo ra. Nếu thay đổi claim hoặc token format, giữ claim cũ trong thời gian chuyển tiếp và kiểm tra validator của N. Không đổi signing key hoặc thuật toán theo cách khiến binary cũ không xác minh được token còn hiệu lực, trừ khi có kế hoạch key rotation/versioning rõ ràng.
+Sessions/tokens can outlive a rollout. N+1 should understand sessions created by N. If changing claims or token formats, retain old claims during the transition period and test N's validator. Do not change signing keys or algorithms in a way that prevents old binaries from verifying still-valid tokens unless there is a clear key rotation/versioning plan.
 
-### 8.3. Cấu hình runtime
+### 8.3. Runtime Configuration
 
-N và N+1 có thể đọc chung ConfigMap, environment variable hoặc remote config. Khi đổi tên key hoặc semantics, hãy thêm key mới, hỗ trợ đọc cả hai, chuyển cấu hình và chỉ xóa key cũ khi không còn binary N. Cần xác định fallback khi config service lỗi hoặc key thiếu.
+N and N+1 may read from a shared ConfigMap, environment variables, or remote config. When renaming keys or changing semantics, add the new key, support reading both, migrate the configuration, and remove the old key only when no N binaries remain. Define fallback behavior when the config service fails or a key is missing.
 
-## 9. Client cũ, worker và tác vụ nền
+## 9. Legacy Clients, Workers, and Background Jobs
 
-Ứng dụng mobile/desktop có vòng đời nâng cấp khác server. Client N có thể gọi server N+1 trong thời gian dài. Thiết kế API phải có deprecation policy, version support window và telemetry theo client version.
+Mobile/desktop apps have a different upgrade lifecycle than servers. Client N may call server N+1 for a long time. API design must include a deprecation policy, version support window, and telemetry by client version.
 
-Worker và CronJob cũng cần được đưa vào compatibility matrix:
+Workers and CronJobs must also be included in the compatibility matrix:
 
-- Worker N có thể xử lý message do producer N+1 tạo không?
-- Job N có thể đọc schema mới hoặc ghi dữ liệu mà server N+1 hiểu không?
-- Hai phiên bản có thể cùng chạy cùng một job không, hay cần leader election/lease?
-- Job đang chạy dở khi rollout được drain hay tiếp tục bằng binary cũ?
-- Retry/DLQ có giữ message qua thời điểm contract không?
+- Can worker N process messages created by producer N+1?
+- Can job N read the new schema or write data that server N+1 understands?
+- Can two versions run the same job concurrently, or is leader election/leasing required?
+- Are in-flight jobs during rollout drained or continued with the old binary?
+- Can retries/DLQs retain messages past the Contract phase?
 
-Không coi rollout Deployment hoàn tất là bằng chứng không còn code N. Hãy kiểm tra StatefulSet, Deployment worker, CronJob, scheduled job ngoài cluster, serverless function, client và integration đối tác.
+Do not treat a completed Deployment rollout as proof that no N code remains. Check StatefulSets, worker Deployments, CronJobs, scheduled jobs outside the cluster, serverless functions, clients, and partner integrations.
 
-## 10. Kiểm thử version skew trước khi phát hành
+## 10. Pre-Release Version Skew Testing
 
-Kiểm thử chỉ N với N+1 riêng rẽ là chưa đủ. Cần kiểm tra các cặp producer/consumer và reader/writer trong giai đoạn overlap.
+Testing N and N+1 separately is not enough. You must test producer/consumer and reader/writer pairs during the overlap period.
 
-### 10.1. Các loại test cần có
+### 10.1. Required Test Types
 
-| Test | Mục tiêu | Ví dụ |
+| Test | Goal | Example |
 | --- | --- | --- |
-| Contract test | Xác minh API/event không phá consumer | Client N gửi request tới server N+1 |
-| Compatibility test | Xác minh đọc dữ liệu cũ/mới | Binary N đọc record do N+1 tạo |
-| Migration test | Xác minh schema upgrade an toàn | Chạy expand/backfill trên bản sao dữ liệu lớn |
-| Mixed-version integration test | Kiểm tra N và N+1 giao tiếp trong cùng môi trường | Hai Deployment cùng dùng DB/queue test |
-| Replay test | Xử lý message/record cũ | Replay event từ queue/DLQ vào consumer N+1 |
-| Rollback test | Xác minh quay về N sau khi N+1 đã ghi dữ liệu | N đọc record và event mới |
-| Load/soak test | Đánh giá tác động khi hai phiên bản cùng chạy | Connection pool, lock, cache miss, queue lag |
+| Contract test | Verify APIs/events do not break consumers | Client N sends requests to server N+1 |
+| Compatibility test | Verify reading old/new data | Binary N reads records created by N+1 |
+| Migration test | Verify safe schema upgrade | Run expand/backfill on a large data copy |
+| Mixed-version integration test | Test N and N+1 communicating in the same environment | Two Deployments sharing a test DB/queue |
+| Replay test | Process old messages/records | Replay events from queue/DLQ into consumer N+1 |
+| Rollback test | Verify reverting to N after N+1 has written data | N reads new records and events |
+| Load/soak test | Assess impact when both versions run concurrently | Connection pools, locks, cache misses, queue lag |
 
-### 10.2. Test ma trận đọc/ghi
+### 10.2. Read/Write Matrix Testing
 
-Tạo fixture dữ liệu từ N và N+1, rồi chạy cả reader cũ và mới:
+Create data fixtures from N and N+1, then run both old and new readers:
 
-| Dữ liệu tạo bởi | Đọc bằng N | Đọc bằng N+1 |
+| Data Created By | Read By N | Read By N+1 |
 | --- | --- | --- |
-| Schema/event N | Phải đạt nếu N vẫn hỗ trợ | Phải đạt để N+1 tương thích ngược |
-| Schema/event N+1 | Phải đạt nếu N còn chạy/rollback | Phải đạt |
+| Schema/event N | Must pass if N is still supported | Must pass for N+1 backward compatibility |
+| Schema/event N+1 | Must pass if N is still running/rollback target | Must pass |
 
-Nếu ô N đọc dữ liệu N+1 không đạt, cần một trong các phương án: thay đổi dữ liệu N+1 để vẫn tương thích; nâng cấp tất cả N trước khi tạo dữ liệu mới; hoặc dừng writer N và chấp nhận quy trình cutover có kiểm soát. Không được mặc định rollback workload luôn an toàn.
+If the "N reads N+1 data" cell fails, apply one of these options: change N+1's data to remain compatible; upgrade all N instances before writing new data; or stop writer N and accept a controlled cutover procedure. Never assume workload rollback is always safe by default.
 
-### 10.3. Kiểm thử migration với dữ liệu thực tế đã được bảo vệ
+### 10.3. Testing Migrations with Protected Realistic Data
 
-Migration cần được chạy thử trên bản sao có quy mô và phân bố dữ liệu tương đương production. Kiểm tra:
+Migrations must be dry-run on a copy with scale and data distribution equivalent to production. Check:
 
-- Thời gian thực thi, lock, I/O, WAL/replication lag và dung lượng.
-- Record null, duplicate, orphan và dữ liệu legacy bất thường.
-- Backfill có thể resume và không ghi đè dữ liệu mới.
-- Query của N và N+1 hoạt động trong mọi trạng thái schema trung gian.
-- Backup/restore và rollback/forward-fix theo RPO/RTO.
+- Execution time, locks, I/O, WAL/replication lag, and storage capacity.
+- Null records, duplicates, orphans, and anomalous legacy data.
+- Resumable backfill that does not overwrite newer data.
+- Queries from both N and N+1 working across every intermediate schema state.
+- Backup/restore and rollback/forward-fix aligned with RPO/RTO.
 
-Không dùng dữ liệu production chưa mask trong môi trường test nếu chưa được phép theo chính sách dữ liệu.
+Do not use unmasked production data in test environments unless authorized under data policy.
 
-## 11. Quy trình rollout và rollback có version overlap
+## 11. Rollout and Rollback Process with Version Overlap
 
-Một quy trình tham khảo cho release có thay đổi database và API:
+A reference workflow for releases with database and API changes:
 
-1. **Inventory:** liệt kê service, client, worker, consumer, job và integration có thể chạy N trong thời gian overlap.
-2. **Contract design:** lập ma trận reader/writer và xác định backward/forward compatibility cần có.
-3. **Expand:** thêm schema/event/API field theo cách N vẫn chạy được.
-4. **Compatibility release (nếu cần):** cập nhật N để đọc được dữ liệu/contract mới nhưng chưa bật writer mới.
-5. **Deploy N+1:** dùng Rolling Update, Blue-Green hoặc Canary; cả N và N+1 vẫn hoạt động an toàn.
-6. **Migrate:** backfill và chuyển dần read/write theo feature flag; theo dõi lỗi và invariant dữ liệu.
-7. **Observe:** xác nhận v1/v2, worker, queue, cache, DB và client cũ không bị lỗi.
-8. **Rollback window:** giữ schema và contract tương thích để có thể quay về N.
-9. **Contract:** chỉ xóa cấu trúc cũ sau khi hết nhu cầu rollback và không còn consumer cũ.
-10. **Close:** xóa code/config cũ, cập nhật tài liệu và lưu bằng chứng hoàn tất.
+1. **Inventory:** list services, clients, workers, consumers, jobs, and integrations that may run N during overlap.
+2. **Contract design:** build the reader/writer matrix and determine required backward/forward compatibility.
+3. **Expand:** add schema/event/API fields in a way that N can continue running.
+4. **Compatibility release (if needed):** update N to read new data/contracts without enabling new writes yet.
+5. **Deploy N+1:** use Rolling Update, Blue-Green, or Canary; both N and N+1 operate safely.
+6. **Migrate:** backfill and gradually shift reads/writes behind feature flags; monitor errors and data invariants.
+7. **Observe:** confirm v1/v2, workers, queues, caches, DB, and old clients experience no errors.
+8. **Rollback window:** keep schemas and contracts compatible so reverting to N remains possible.
+9. **Contract:** remove old structures only after rollback needs end and no old consumers remain.
+10. **Close:** remove old code/config, update documentation, and archive completion evidence.
 
-### 11.1. Điều kiện rollback
+### 11.1. Rollback Conditions
 
-Trước khi rollback workload về N, xác nhận:
+Before rolling back a workload to N, confirm:
 
-- N có thể khởi động trên schema hiện tại.
-- N đọc được giá trị và record mà N+1 đã ghi.
-- Event mới đã được consumer N hỗ trợ hoặc được giữ lại để xử lý sau.
-- Cache/session/token còn tương thích.
-- Không có migration phá hủy đã loại bỏ cấu trúc N cần.
-- Worker/consumer N không tạo duplicate hoặc xử lý sai message.
+- N can start up against the current schema.
+- N can read values and records written by N+1.
+- New events are supported by consumer N or are held for later processing.
+- Cache/sessions/tokens remain compatible.
+- No destructive migration has removed structures required by N.
+- Worker/consumer N will not create duplicates or misprocess messages.
 
-Nếu không thể bảo đảm, cân nhắc rollback traffic nhưng giữ database/schema ở trạng thái mới, hoặc forward-fix ứng dụng thay vì đảo dữ liệu. Rollback binary và rollback dữ liệu là hai thao tác khác nhau; không gộp chúng thành một lệnh duy nhất.
+If these cannot be guaranteed, consider rolling back traffic while keeping the database/schema in its new state, or forward-fixing the application rather than reversing data. Binary rollback and data rollback are two separate operations; do not combine them into a single command.
 
-## 12. Ví dụ thực hành trên Kubernetes
+## 12. Practical Example on Kubernetes
 
-Giả sử Deployment `orders-api` có 4 replica, đang chạy image N. N+1 thêm cột `delivery_window` và có thể ghi trạng thái `AWAITING_PAYMENT`. Trong thời gian rollout, Pod N và N+1 cùng nhận request.
+Suppose Deployment `orders-api` has 4 replicas running image N. N+1 adds column `delivery_window` and can write status `AWAITING_PAYMENT`. During rollout, Pods N and N+1 receive requests concurrently.
 
-### 12.1. Kiểm tra rollout và version đang chạy
+### 12.1. Checking the Rollout and Running Versions
 
 ```bash
-# Xác nhận đúng cluster/context.
+# Confirm the right cluster/context.
 kubectl config current-context
 
-# Kiểm tra Deployment, ReplicaSet và Pod theo version.
+# Check Deployment, ReplicaSets, and Pods by version.
 kubectl -n orders get deployment orders-api -o wide
 kubectl -n orders get replicasets -l app=orders-api
 kubectl -n orders get pods -l app=orders-api -L version -o wide
 
-# Quan sát trạng thái rollout.
+# Observe rollout status.
 kubectl -n orders rollout status deployment/orders-api --timeout=180s
 kubectl -n orders describe deployment orders-api
 ```
 
-Gắn label version vào Pod template để truy vấn và dashboard phân biệt N/N+1. Label không thay thế release metadata trong log/trace; cần instrument version nhất quán ở ứng dụng.
+Attach a version label to the Pod template so queries and dashboards distinguish N from N+1. Labels do not replace release metadata in logs/traces; instrument versions consistently inside the application.
 
-### 12.2. Xem lịch sử và rollback workload
+### 12.2. Viewing History and Rolling Back the Workload
 
 ```bash
 kubectl -n orders rollout history deployment/orders-api
@@ -410,83 +410,83 @@ kubectl -n orders rollout undo deployment/orders-api
 kubectl -n orders rollout status deployment/orders-api --timeout=180s
 ```
 
-Các lệnh chỉ minh họa rollback Pod template. Chỉ thực hiện khi xác nhận N tương thích với schema và dữ liệu hiện tại. `rollout undo` không rollback migration database, event, cache hoặc side effect ngoài cluster.
+These commands only demonstrate rolling back the Pod template. Execute them only after confirming N is compatible with the current schema and data. `rollout undo` does not roll back database migrations, events, caches, or external side effects outside the cluster.
 
-### 12.3. Kiểm tra migration theo giai đoạn
+### 12.3. Checking Staged Migrations
 
-Migration nên chạy qua job/pipeline có quản lý, có lock hoặc cơ chế chống chạy đồng thời, có timeout và log kết quả. Tránh để mỗi Pod khởi động đều tự chạy migration phá hủy. Nếu dùng Kubernetes Job, kiểm soát quyền, retry, idempotency và đảm bảo chỉ một migration runner được phép thực thi bước thay đổi schema.
+Migrations should run via a managed job/pipeline with locking or concurrency protection, timeouts, and result logging. Avoid having every Pod run destructive migrations on startup. If using a Kubernetes Job, control permissions, retries, idempotency, and ensure only a single migration runner is allowed to execute schema changes.
 
-## 13. Những anti-pattern thường gặp
+## 13. Common Anti-Patterns
 
-**Đổi tên hoặc xóa cột cùng lúc deploy N+1.** Pod N còn chạy có thể lỗi ngay. Hãy thêm cột mới, chuyển code, backfill và xóa cột cũ ở release sau.
+**Renaming or dropping a column at the same time as deploying N+1.** Still-running N Pods can fail immediately. Add the new column, switch code, backfill, and drop the old column in a later release.
 
-**Thêm enum mới mà không kiểm tra consumer cũ.** Consumer có thể crash, bỏ message hoặc gán sai trạng thái. Cập nhật consumer trước hoặc dùng giá trị trung gian tương thích.
+**Adding a new enum without checking old consumers.** Consumers may crash, drop messages, or assign wrong states. Update consumers first or use a compatible intermediate value.
 
-**Dual-write mà không có quy tắc nguồn dữ liệu chuẩn.** Hai bản ghi có thể lệch khi một lần ghi thất bại. Dùng transaction phù hợp, outbox, retry idempotent và reconciliation.
+**Dual-writing without a source-of-truth rule.** Two records can diverge when one write fails. Use appropriate transactions, outbox, idempotent retries, and reconciliation.
 
-**Cho N+1 đổi cache serializer tại key cũ.** N có thể đọc dữ liệu không hiểu. Dùng key versioned hoặc reader hỗ trợ cả hai format.
+**Letting N+1 change the cache serializer on the old key.** N can read unparseable data. Use versioned keys or readers that support both formats.
 
-**Xóa endpoint cũ ngay khi server mới deploy xong.** Client mobile và integration cũ có thể vẫn gọi endpoint. Theo dõi usage và có deprecation window.
+**Deleting old endpoints as soon as the new server is deployed.** Mobile clients and legacy integrations may still call them. Monitor usage and enforce a deprecation window.
 
-**Chỉ test N+1 với database sạch.** Dữ liệu production có thể chứa null, giá trị legacy, duplicate hoặc record chưa backfill. Test trên fixture đại diện và bản sao đã bảo vệ.
+**Testing N+1 only against a clean database.** Production data may contain nulls, legacy values, duplicates, or unbackfilled records. Test against representative fixtures and protected copies.
 
-**Cho rằng rollback image là đủ.** N có thể không đọc được dữ liệu do N+1 ghi. Kiểm tra compatibility trước khi mở cửa sổ rollback.
+**Assuming an image rollback is sufficient.** N may not be able to read data written by N+1. Verify compatibility before opening the rollback window.
 
-**Để từng Pod tự chạy migration.** Nhiều Pod có thể chạy đồng thời, gây lock hoặc race. Dùng migration job/pipeline được điều phối.
+**Letting each Pod run migrations independently.** Multiple Pods can run concurrently, causing locks or races. Use an orchestrated migration job/pipeline.
 
-## 14. Bài thực hành: triển khai N+1 trong khi N còn hoạt động
+## 14. Practice Exercise: Deploying N+1 While N Remains Active
 
-Một dịch vụ `orders-api` chạy N trên 6 replica. N+1 cần:
+An `orders-api` service runs N across 6 replicas. N+1 needs to:
 
-1. Thêm cột `delivery_window` vào bảng `orders`.
-2. Bổ sung enum `AWAITING_PAYMENT`.
-3. Thay event `OrderCreated` bằng schema mới có field `delivery_window`.
-4. Đổi cache giỏ hàng từ JSON format cũ sang format mới.
+1. Add the `delivery_window` column to the `orders` table.
+2. Add the enum `AWAITING_PAYMENT`.
+3. Update the `OrderCreated` event with a new schema containing the `delivery_window` field.
+4. Change the shopping cart cache from the old JSON format to a new format.
 
-Rolling Update sẽ khiến N và N+1 cùng chạy khoảng 10 phút. Worker N có thể tiếp tục consume queue trong 24 giờ. Client mobile N có thể kết nối trong 30 ngày. Hệ thống cần giữ khả năng rollback ứng dụng về N trong 2 giờ đầu sau rollout.
+The Rolling Update will keep N and N+1 running concurrently for about 10 minutes. Worker N may continue consuming the queue for 24 hours. Mobile client N may connect for 30 days. The system must preserve the ability to roll back the application to N during the first 2 hours after rollout.
 
-Hãy lập kế hoạch:
+Plan the following:
 
-1. Xây compatibility matrix cho API, database, event, cache và session.
-2. Xác định thay đổi nào cần triển khai trước N+1.
-3. Viết thứ tự Expand → Migrate → Contract cho cột `delivery_window`.
-4. Thiết kế cách xử lý enum mới để worker N và client N không lỗi.
-5. Chọn cách version hóa event và trình tự nâng cấp producer/consumer.
-6. Chọn cách chuyển cache format mà không làm N đọc nhầm key.
-7. Đặt điều kiện rollback trong cửa sổ 2 giờ.
-8. Xác định khi nào được xóa schema/event/cache format cũ, có xét worker N 24 giờ và client N 30 ngày.
-9. Viết test cần chạy trước và trong rollout.
+1. Build a compatibility matrix for API, database, event, cache, and session.
+2. Identify which changes must be deployed before N+1.
+3. Write the Expand → Migrate → Contract sequence for the `delivery_window` column.
+4. Design handling for the new enum so worker N and client N do not fail.
+5. Choose how to version the event and the producer/consumer upgrade order.
+6. Choose how to migrate the cache format without causing N to misread keys.
+7. Set rollback conditions for the 2-hour window.
+8. Determine when old schema/event/cache formats can be removed, accounting for the 24-hour worker N and 30-day client N lifespans.
+9. Write the tests to run before and during rollout.
 
-### Hướng giải quyết tham khảo
+### Reference Solution Approach
 
-**Database:** thêm `delivery_window` nullable trước. N vẫn hoạt động vì chưa cần cột mới. N+1 đọc được record cũ khi cột null. Backfill theo batch sau khi triển khai reader tương thích. Chưa xóa field/cột cũ trong cửa sổ rollback.
+**Database:** add `delivery_window` as nullable first. N continues working because it does not need the new column. N+1 reads old records when the column is null. Backfill in batches after deploying compatible readers. Do not drop old fields/columns during the rollback window.
 
-**Enum:** nếu worker N không hiểu `AWAITING_PAYMENT`, chưa phát giá trị này khi worker N còn chạy. Có thể nâng cấp worker trước để hiểu enum mới với hành vi tương thích, hoặc dùng trạng thái trung gian mà N đã hỗ trợ. Chỉ bắt đầu ghi enum mới khi mọi reader còn hoạt động đã hỗ trợ.
+**Enum:** if worker N does not understand `AWAITING_PAYMENT`, do not emit this value while worker N is still running. Either upgrade workers first to understand the new enum with compatible behavior, or use an intermediate status already supported by N. Begin writing the new enum only when all active readers support it.
 
-**Event:** triển khai consumer hỗ trợ cả schema cũ và mới trước producer. Giữ field mới optional hoặc phát event version mới theo topic/schema riêng. Theo dõi queue lag, lỗi deserialize và DLQ; giữ khả năng replay message cũ.
+**Event:** deploy consumers supporting both old and new schemas before the producer. Keep the new field optional or emit the new event version on a separate topic/schema. Monitor queue lag, deserialization errors, and DLQ; preserve replayability for old messages.
 
-**Cache:** dùng key versioned như `cart:v1` và `cart:v2`, hoặc nâng reader để hiểu cả hai format trước khi writer đổi. Không ghi JSON format mới vào cùng key mà N còn đọc.
+**Cache:** use versioned keys such as `cart:v1` and `cart:v2`, or upgrade readers to understand both formats before writers change. Do not write the new JSON format to the same key that N still reads.
 
-**Rollback:** trong 2 giờ đầu, N phải đọc được mọi dữ liệu do N+1 đã ghi. Nếu chưa chứng minh được, giới hạn hoặc tắt write mới, hoặc giữ database ở schema mở rộng và forward-fix thay vì rollback dữ liệu. Worker N 24 giờ và client N 30 ngày có thể kéo dài yêu cầu tương thích lâu hơn cửa sổ rollback ứng dụng; chỉ contract sau khi đã nâng cấp hoặc hết thời hạn hỗ trợ và telemetry chứng minh không còn caller cũ.
+**Rollback:** during the first 2 hours, N must be able to read all data written by N+1. If this is not proven, limit or disable new writes, or keep the database on the expanded schema and forward-fix instead of rolling back data. The 24-hour worker N and 30-day client N lifespans can extend compatibility requirements beyond the application rollback window; run Contract only after upgrading or after the support period ends and telemetry proves no old callers remain.
 
-## 15. Checklist trước khi cho N và N+1 cùng tồn tại
+## 15. Checklist Before Letting N and N+1 Coexist
 
-- [ ] Đã lập danh sách tất cả reader, writer, producer, consumer, client và job có thể chạy N.
-- [ ] Đã xác định backward và forward compatibility cần thiết cho từng contract.
-- [ ] API request/response giữ tương thích; field mới có default/nullability và deprecation plan rõ.
-- [ ] Enum mới, semantics mới và thay đổi đơn vị đã được kiểm tra với mọi consumer.
-- [ ] Database schema được mở rộng trước; không có migration phá hủy trong overlap.
-- [ ] Backfill có giới hạn, có thể resume và không ghi đè dữ liệu mới hơn.
-- [ ] Event consumer hiểu schema mới trước khi producer phát dữ liệu mới.
-- [ ] Cache key/serializer được version hóa hoặc reader hỗ trợ nhiều format.
-- [ ] Session, token, config và feature flag có fallback phù hợp.
-- [ ] Có mixed-version integration test, replay test và rollback test.
-- [ ] Dashboard phân biệt version và theo dõi dependency dùng chung.
-- [ ] Runbook nêu rõ điều kiện rollback binary, dữ liệu và event riêng biệt.
-- [ ] Chỉ chạy Contract sau khi hết nhu cầu rollback và không còn consumer cũ.
+- [ ] Listed all readers, writers, producers, consumers, clients, and jobs that may run N.
+- [ ] Identified required backward and forward compatibility for each contract.
+- [ ] API requests/responses preserve compatibility; new fields have defaults/nullability and a clear deprecation plan.
+- [ ] New enums, new semantics, and unit changes have been verified against every consumer.
+- [ ] Database schema is expanded first; no destructive migrations during overlap.
+- [ ] Backfill is bounded, resumable, and does not overwrite newer data.
+- [ ] Event consumers understand the new schema before producers emit new data.
+- [ ] Cache keys/serializers are versioned or readers support multiple formats.
+- [ ] Sessions, tokens, configs, and feature flags have appropriate fallbacks.
+- [ ] Mixed-version integration tests, replay tests, and rollback tests are in place.
+- [ ] Dashboards distinguish versions and monitor shared dependencies.
+- [ ] Runbook separates rollback conditions for binaries, data, and events.
+- [ ] Contract runs only after rollback needs end and no old consumers remain.
 
-## 16. Nguyên tắc vận hành cần nhớ
+## 16. Key Operational Principles to Remember
 
-Khi N và N+1 cùng tồn tại, mọi ranh giới giao tiếp đều có thể trở thành điểm mất tương thích: API, database, event, cache, session, token, config và client. Hãy xác định reader/writer, kiểm tra cả dữ liệu cũ lẫn mới và ưu tiên thay đổi bổ sung. Dùng Expand → Migrate → Contract để kéo dài thời gian tương thích, nâng consumer trước producer khi cần, và chỉ xóa cấu trúc cũ sau khi không còn binary/client/job phụ thuộc.
+When N and N+1 coexist, every communication boundary can become a compatibility failure point: API, database, event, cache, session, token, config, and client. Identify readers and writers, test both old and new data, and prefer additive changes. Use Expand → Migrate → Contract to extend compatibility windows, upgrade consumers before producers when required, and remove old structures only after no dependent binaries, clients, or jobs remain.
 
-Một rollout hoàn tất ở tầng Deployment chưa chắc hoàn tất ở tầng dữ liệu. Khả năng rollback chỉ đáng tin khi phiên bản N còn có thể chạy trên trạng thái mà N+1 đã tạo ra, hoặc có một kế hoạch forward-fix/phục hồi dữ liệu đã được kiểm chứng. Hãy thiết kế điều đó trước khi bắt đầu release, không đợi đến lúc cần quay lại mới kiểm tra.
+A completed rollout at the Deployment layer does not guarantee completion at the data layer. Rollback capability is trustworthy only when version N can still run against state created by N+1, or when a verified forward-fix/data-recovery plan exists. Design this before starting a release, not when you already need to roll back.

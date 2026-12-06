@@ -1,189 +1,189 @@
-# Kiểm chứng tính đúng đắn trước khi tăng mức song song
+# Verifying Correctness Before Increasing Parallelism
 
-> **Chương:** Đồng thời và song song  
+> **Chapter:** Concurrency and Parallelism  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Xây dựng tiêu chuẩn tính đúng và kết quả đối chứng trước khi tăng số luồng hoặc worker; chứng minh các phép biến đổi, bộ tổng hợp, trạng thái và tác động đầu ra không bị mất dữ liệu, đếm trùng, đảo thứ tự hay race condition.
+> **Focus:** Establish correctness criteria and reference results before scaling threads or workers; prove that transformations, accumulators, state, and output side effects suffer no data loss, double counting, reordering bugs, or race conditions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **concurrency** với **parallelism**, **tính đúng nghiệp vụ** với **thread safety**, và **tính lặp lại kết quả** với **deterministic execution schedule**.
-2. Xác lập **hợp đồng dữ liệu, bất biến, oracle tuần tự và phép đối soát** cho pipeline chuẩn hóa → lọc → biến đổi → gom nhóm → tổng hợp.
-3. Xác định phép toán nào được **chia partition/gộp partial** và phép toán nào buộc phải giữ **thứ tự theo khóa**, transaction hoặc cơ chế đồng bộ khác.
-4. Phát hiện các lỗi **lost update, data race, visibility, unsafe publication, non-atomic compound action, shared mutable collector và double counting sau retry**.
-5. Viết ví dụ **Java 17** đối chiếu bộ xử lý tuần tự với bộ xử lý nhiều worker bằng `ExecutorService`, `Future`, Collections và Stream API.
-6. Xây dựng kiểm thử **differential, property-based, metamorphic, randomized interleavings, stress/fault injection**; phân biệt khả năng phát hiện lỗi với bằng chứng toán học về tính đúng.
-7. Thiết kế bước tăng song song có kiểm soát cho **batch, streaming và xử lý phân tán**, kể cả keyed state, window, backpressure, checkpoint, sink và đối soát cuối.
+1. Distinguish **concurrency** from **parallelism**, **business correctness** from **thread safety**, and **result reproducibility** from **deterministic execution schedules**.
+2. Establish **data contracts, invariants, sequential oracles, and reconciliation checks** for pipelines performing normalize → filter → transform → group → aggregate.
+3. Determine which operations may **partition and merge partials** versus which require **per-key ordering**, transactions, or other synchronization.
+4. Detect **lost updates, data races, visibility bugs, unsafe publication, non-atomic compound actions, shared mutable collectors, and post-retry double counting**.
+5. Write **Java 17** code reconciling a sequential processor against multi-worker processors using `ExecutorService`, `Future`, Collections, and the Stream API.
+6. Build **differential, property-based, metamorphic, randomized interleaving, and stress/fault-injection** tests; distinguish bug-finding power from mathematical proofs of correctness.
+7. Design staged parallelism increases across **batch, streaming, and distributed processing**, covering keyed state, windows, backpressure, checkpoints, sinks, and final reconciliation.
 
-## 1. Bắt đầu từ tính đúng, không bắt đầu từ số thread
+## 1. Start from Correctness, Not from Thread Count
 
-Một pipeline xử lý 10.000 bản ghi/giây và cho kết quả chính xác thường có giá trị hơn pipeline đạt 100.000 bản ghi/giây nhưng bỏ sót 1% giao dịch hoặc cộng trùng sau khi worker khởi động lại.
+A pipeline processing 10,000 records/second accurately is far more valuable than one hitting 100,000 records/second while dropping 1% of transactions or double-adding after worker restarts.
 
-Khi chuyển:
+When migrating:
 
 ~~~text
-đọc → chuẩn hóa → validate → dedup → filter → aggregate → sink
+read → normalize → validate → dedup → filter → aggregate → sink
 ~~~
 
-từ một luồng sang nhiều luồng, cần đặt câu hỏi:
+from single-threaded to multi-threaded execution, ask:
 
-- Mỗi bản ghi đầu vào được phân loại **chính xác một nhánh** chưa?
-- `eventId` hoặc version được bảo đảm duy nhất trong **phạm vi nào**?
-- Các phép tính có phụ thuộc **thứ tự** không?
-- Các task có cùng đọc/ghi một `Map`, `List`, accumulator hoặc sink không?
-- Phép gộp partial có tính **kết hợp/giao hoán** hoặc có combiner đúng không?
-- Khi có timeout, retry, replay và failover, một đóng góp nghiệp vụ có bị tính hai lần không?
-- Kết quả đã công bố có thể bị thấy **một phần** trong lúc các luồng đang cập nhật không?
-- Nếu có window/event time, các worker có dùng cùng định nghĩa kỳ, watermark và lateness không?
+- Is every input record classified into **exactly one branch**?
+- Within **what scope** are `eventId` or versions guaranteed unique?
+- Are computations **order-dependent**?
+- Do tasks concurrently read/write a shared `Map`, `List`, accumulator, or sink?
+- Are partial merges **associative/commutative** or backed by a valid combiner?
+- Under timeouts, retries, replays, and failovers, can a business contribution be counted twice?
+- Can published results be observed **partially updated** while threads are writing?
+- With windows/event time, do all workers use identical period definitions, watermarks, and lateness rules?
 
-**Không thể kết luận một thuật toán song song là đúng chỉ vì nó chạy nhanh hơn, không ném exception và cho cùng tổng trong một lần thử.**
+**Never conclude a parallel algorithm is correct simply because it runs faster, throws zero exceptions, and matched a total once.**
 
-### 1.1. Vì sao chủ đề này quan trọng trong DATA_PROCESSING?
+### 1.1. Why does this matter in DATA_PROCESSING?
 
-Module DATA_PROCESSING hướng tới thiết kế pipeline sử dụng Java Collections và Stream API, đồng thời hiểu batch, streaming và phân tán. Cùng một lỗi song song có thể biểu hiện khác nhau:
+The DATA_PROCESSING module designs pipelines using Java Collections and the Stream API while understanding batch, streaming, and distributed processing. The same concurrency flaw manifests differently across contexts:
 
-| Bối cảnh | Một lỗi điển hình | Hậu quả |
+| Context | Typical mistake | Consequence |
 | --- | --- | --- |
-| Batch trong một JVM | Nhiều thread cập nhật `HashMap` chung | Lost update, state hỏng hoặc tổng không ổn định |
-| Parallel Stream | `forEach` thêm vào `ArrayList` chung | Mất phần tử, không thread-safe |
-| Streaming theo khóa | `UPDATE v3` commit trước `UPDATE v2` | Materialized state sai |
-| Window aggregation | Worker tính hai bản snapshot rồi downstream **cộng** cả hai | Doanh thu cửa sổ bị nhân đôi |
-| Distributed fan-in | Hai task attempt của cùng partition cùng báo thành công | Partial bị gộp hai lần |
-| Source + sink | Sink ghi xong nhưng offset chưa commit, sau restart replay | Tác động bị ghi lại |
+| Single-JVM batch | Multiple threads mutating shared `HashMap` | Lost updates, corrupted state, unstable sums |
+| Parallel Stream | `forEach` adding into shared `ArrayList` | Dropped elements, thread-safety violations |
+| Keyed streaming | `UPDATE v3` commits before `UPDATE v2` | Wrong materialized state |
+| Window aggregation | Worker emits two snapshots and downstream **sums** both | Window revenue doubled |
+| Distributed fan-in | Two task attempts of one partition both mark success | Partials merged twice |
+| Source + sink | Sink commits before offset commits; restart replays | Effects written twice |
 
-Do đó, song song hóa phải được xem là một **phép biến đổi triển khai**: những hành vi mà người dùng và hệ thống downstream quan sát được phải giữ đúng hợp đồng đã chốt.
+Parallelization must therefore be treated as an **implementation refactoring**: observable behavior for users and downstream systems must strictly preserve the locked contract.
 
-## 2. Concurrency, parallelism và những mục tiêu khác nhau
+## 2. Concurrency, Parallelism, and Distinct Engineering Goals
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Concurrency** | Nhiều hoạt động có vòng đời chồng lấn; không nhất thiết chạy cùng thời điểm trên CPU | Một worker xử lý nhiều request xen kẽ |
-| **Parallelism** | Nhiều phép tính thực sự chạy đồng thời trên các tài nguyên xử lý | Ba core xử lý ba partition |
-| **Thread safety** | Truy cập đồng thời không phá điều kiện an toàn được thiết kế | Một cấu trúc dữ liệu hỗ trợ truy cập đồng thời đúng API |
-| **Determinism** | Đầu ra quan sát được xác định bởi input/hợp đồng, không phụ thuộc lịch chạy ngoài phạm vi cho phép | Cùng input và phiên bản quy tắc cho cùng báo cáo |
-| **Idempotency** | Lặp lại một hành động không tạo thêm tác động nghiệp vụ ngoài ý muốn | Upsert cùng `(key,version)` giữ một kết quả |
-| **Atomicity** | Một nhóm thay đổi được quan sát như một đơn vị hoặc không được áp dụng | Commit cùng state + output trong một transaction |
-| **Ordering** | Bảo toàn trình tự bắt buộc của các thao tác | `SET` trước `ADD` cho cùng tài khoản |
+| **Concurrency** | Multiple activities with overlapping lifecycles; need not execute simultaneously on CPU | One worker interleaving multiple requests |
+| **Parallelism** | Multiple computations truly running simultaneously on separate execution units | Three cores processing three partitions |
+| **Thread safety** | Concurrent access preserves the data structure's designed safety invariants | Thread-safe container used per its API contract |
+| **Determinism** | Observable output is determined by inputs/contracts rather than schedule within permitted bounds | Same input and rule version yield identical reports |
+| **Idempotency** | Repeating an action creates no extra unwanted business effect | Upserting same `(key,version)` keeps one result |
+| **Atomicity** | Group of changes applies all-or-nothing as a single observable unit | Committing state + output in one transaction |
+| **Ordering** | Preserving required sequence of operations | `SET` before `ADD` for the same account |
 
-**Thread-safe API không đồng nghĩa ứng dụng nghiệp vụ đã đúng.** `ConcurrentHashMap` bảo vệ những thao tác được tài liệu cam kết, nhưng nếu nghiệp vụ thực hiện `get → tính toán → put` thành ba bước tách rời, toàn bộ chuỗi không tự trở thành giao dịch nguyên tử.
+**A thread-safe API does not mean business logic is right.** `ConcurrentHashMap` protects documented API calls, yet splitting `get → compute → put` into three separate steps does not make the overall sequence atomic.
 
-### 2.1. Song song không phải luôn có lợi
+### 2.1. Parallelism is not always beneficial
 
-Nếu mỗi phần tử chỉ cần một phép cộng rất nhỏ, chi phí chia task, tạo buffer, đồng bộ, kết hợp kết quả và scheduling có thể lớn hơn phần việc. Khi đó:
+When each item only performs a tiny addition, task splitting, buffering, synchronization, merging, and scheduling overhead can outweigh the computation itself:
 
 ~~~text
 T_parallel ≈ T_work/P + T_partition + T_schedule
              + T_coordination + T_merge + T_contention
 ~~~
 
-Công thức là **mô hình suy nghĩ**, không phải phép dự báo chính xác cho JVM. Với I/O, network, skew, GC và memory bandwidth, độ trễ thực có thể khác nhiều. Chỉ sau khi chứng minh tính đúng mới nên benchmark độ song song phù hợp.
+This formula is a **mental model**, not an exact JVM runtime predictor. With I/O, network, skew, GC, and memory bandwidth, real latency varies widely. Benchmark parallelism only after proving correctness.
 
-## 3. Viết hợp đồng xử lý trước khi viết `parallelStream()`
+## 3. Write the Processing Contract Before Writing `parallelStream()`
 
-Giả sử nguồn phát lệnh theo `accountId`:
+Suppose a source emits commands keyed by `accountId`:
 
 ~~~text
 Event = (deliveryId, accountId, sequence, operation, argument)
 operation ∈ {SET, ADD}
 ~~~
 
-Hợp đồng:
+Contract:
 
-1. `accountId` thuộc tập khóa được hỗ trợ và được chuẩn hóa một cách xác định.
-2. Với **mỗi khóa**, `sequence` bắt đầu từ 1, tăng **liên tiếp từng đơn vị**; đây là **giả định riêng của ví dụ**, không phải thuộc tính mặc định của broker offset hay CDC log position.
-3. Version 1 phải là `SET` với giá trị không âm.
-4. `SET(x)` thay giá trị hiện tại bằng `x`; `ADD(x)` cộng `x` vào hiện tại bằng số học kiểm tra overflow; state sau mỗi bước không được âm.
-5. Cùng `(accountId,sequence)` và cùng `(operation,argument)` là replay; **không áp dụng lại**.
-6. Cùng `(accountId,sequence)` nhưng payload khác là **CONFLICT**, phải dừng công bố thay vì tùy tiện chọn lần đến sau.
-7. Nếu thiếu version trung gian, trạng thái **INCOMPLETE/VERSION_GAP**; không tự bỏ qua.
-8. Các khóa độc lập có thể tính đồng thời, nhưng sự kiện của **mỗi khóa** phải được fold theo `sequence`.
-9. Nếu công việc hoàn thành, kết quả phải bằng **oracle tuần tự**, cả theo khóa và ở tổng cuối.
+1. `accountId` belongs to the supported key set and normalizes deterministically.
+2. For **each key**, `sequence` starts at 1 and increments **contiguously by 1**; this is an **example-specific assumption**, not a general property of broker offsets or CDC log positions.
+3. Version 1 must be `SET` with a non-negative value.
+4. `SET(x)` replaces the current value with `x`; `ADD(x)` adds `x` with overflow checks; state after every step must stay non-negative.
+5. Same `(accountId,sequence)` with same `(operation,argument)` is a replay; **do not re-apply**.
+6. Same `(accountId,sequence)` with a differing payload is a **CONFLICT**; block publication instead of picking whichever arrived last.
+7. Missing intermediate versions trigger **INCOMPLETE/VERSION_GAP**; never skip ahead.
+8. Independent keys can run concurrently, yet events for **each key** must fold strictly in `sequence` order.
+9. Upon completion, results must match the **sequential oracle** both per key and in grand total.
 
-### 3.1. Vì sao không chỉ định nghĩa kết quả cuối là một tổng?
+### 3.1. Why not define correctness solely as one grand total?
 
-Nếu A cần có 90 và B cần có 75, kiểm tra:
+If A should be 90 and B should be 75, checking:
 
 ~~~text
 A + B = 165
 ~~~
 
-**không đủ**: `A=100,B=65` cũng cho tổng 165. Phải đối soát:
+**is insufficient**: `A=100,B=65` also sums to 165. Reconcile:
 
-- Giá trị **từng khóa**.
-- `lastAppliedSequence` của từng khóa.
-- Số sự kiện logic đã áp dụng, duplicate, invalid, conflict, gap.
-- Đầu ra sink theo version/snapshot tương ứng.
+- Values **per key**.
+- `lastAppliedSequence` per key.
+- Counts of applied, duplicate, invalid, conflict, and gap events.
+- Sink outputs matching versions/snapshots.
 
-Một tổng cuối đúng có thể che giấu hai lỗi bù trừ nhau.
+A correct grand total can mask two offsetting errors.
 
-### 3.2. Tách điều kiện an toàn và khả năng hoàn tất
+### 3.2. Separate safety from liveness
 
-**Safety:** không áp dụng một version hai lần, không đảo thứ tự `SET/ADD`, không ghi state âm, không công bố partial như final.
+**Safety:** never apply a version twice, never invert `SET/ADD` order, never allow negative state, never publish partials as final.
 
-**Liveness:** nếu nguồn cung cấp đủ dữ liệu hợp lệ và worker có tài nguyên, hệ thống có thể tiếp tục đến mốc hoàn tất hoặc báo lỗi có kiểm soát thay vì chờ vô hạn.
+**Liveness:** given sufficient valid inputs and worker resources, the system progresses toward completion or reports controlled failures rather than hanging forever.
 
-Ví dụ, giữ tất cả bản ghi trong `PENDING` để “không bao giờ áp dụng sai” có thể giữ được một phần safety nhưng không đáp ứng liveness hoặc giới hạn bộ nhớ.
+For instance, holding every record in `PENDING` forever "so nothing is ever applied wrong" might preserve partial safety while failing liveness and memory bounds.
 
-## 4. Chọn oracle tuần tự làm tiêu chuẩn đối chiếu
+## 4. Using a Sequential Oracle as the Verification Standard
 
-Một **oracle** là đường tính toán tham chiếu có đầu vào và quy tắc đủ rõ để so với triển khai tối ưu.
+An **oracle** is a reference computation with explicit inputs and rules used to verify optimized implementations.
 
-Thiết kế hợp lý:
+Sound workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Cùng input snapshot + rulesVersion"] --> B["Đường tuần tự - oracle"]
-    A --> C["Đường song song - candidate"]
-    B --> D["State, counts, output theo key"]
-    C --> E["State, counts, output theo key"]
-    D --> F{"So sánh bất biến và kết quả"}
+    A["Same input snapshot + rulesVersion"] --> B["Sequential path - oracle"]
+    A --> C["Parallel path - candidate"]
+    B --> D["Per-key state, counts, output"]
+    C --> E["Per-key state, counts, output"]
+    D --> F{"Compare invariants and results"}
     E --> F
-    F -->|Khớp| G["Đủ điều kiện tiếp tục benchmark"]
-    F -->|Khác| H["BLOCK: điều tra trước tăng song song"]
+    F -->|Match| G["Eligible to proceed to benchmarking"]
+    F -->|Mismatch| H["BLOCK: investigate before scaling parallelism"]
 ~~~
 
-Để oracle đáng tin:
+For a trustworthy oracle:
 
-1. Đầu vào phải **đóng băng** tại cùng snapshot/range/offset và cùng schema.
-2. Chuẩn hóa, validation, dedup và business filtering dùng cùng hợp đồng.
-3. Thứ tự thao tác phụ thuộc state phải được định nghĩa rõ.
-4. Kết quả tham chiếu đủ chi tiết để bắt lỗi theo khóa và nhánh phân loại.
-5. Oracle nên độc lập hợp lý với logic song song, tránh sao chép nguyên bug ở cả hai.
-6. Được kiểm bằng các test ví dụ nhỏ có đáp án tính tay.
+1. Inputs are **frozen** at the exact same snapshot/range/offset and schema.
+2. Normalization, validation, dedup, and business filtering obey the exact same contract.
+3. Order-sensitive state transitions are explicitly defined.
+4. Reference outputs retain enough granularity to catch per-key and classification errors.
+5. Oracle code stays reasonably independent of parallel code so identical bugs aren't blindly copied into both.
+6. Checked against small hand-calculated test cases.
 
-**Oracle đúng theo hợp đồng không tự chứng minh toàn hệ thống đã đọc đủ nguồn.** Hai triển khai cùng thiếu một partition vẫn có thể khớp. Cần thêm kiểm chứng manifest/range/offset/source snapshot nếu muốn chứng minh completeness.
+**An oracle matching the contract does not prove the pipeline read the full source.** Two implementations missing the exact same partition still match each other. Add manifest/range/offset/snapshot coverage checks to prove completeness.
 
-### 4.1. Oracle không nhất thiết phải chậm khủng khiếp
+### 4.1. Oracles do not have to be prohibitively slow
 
-Có thể dùng một `for` tuần tự, `TreeMap` theo khóa và sort theo sequence để tạo bản tham chiếu cho tập dữ liệu nhỏ/trung bình; không bắt buộc chạy oracle cùng quy mô với production trên mọi yêu cầu.
+A simple sequential `for` loop, keyed `TreeMap`, and sort by sequence build a solid reference on small/medium datasets; you don't need the oracle to match production scale on every run.
 
-Với quy mô lớn:
+At large scale:
 
-- Kiểm thử property/differential trên nhiều tập nhỏ ngẫu nhiên.
-- Đối soát sample theo key/partition có thể tái lập.
-- Dùng tổng kiểm và snapshot độc lập theo mốc.
-- Khi có sai lệch, tái chạy đúng phạm vi lỗi qua đường tuần tự.
+- Run property/differential tests across many randomized small inputs.
+- Reconcile reproducible per-key/per-partition samples.
+- Use control totals and independent point-in-time snapshots.
+- On discrepancy, replay only the failing slice through the sequential path.
 
-Không dùng một phép kiểm `checksum` tùy ý như chứng minh đầy đủ tuyệt đối; hash có thể collision và không nói được quy tắc nghiệp vụ đã đúng hay chưa.
+Never treat an arbitrary checksum alone as absolute proof; hashes can collide and say nothing about whether business rules are right.
 
-## 5. Khi nào được chia việc và gộp partial?
+## 5. When Can Work Be Split and Partials Merged?
 
-Một phép song song hóa thường tách:
+Parallelization commonly decomposes:
 
 \[
 Input=P_0\cup P_1\cup\dots\cup P_{n-1}
 \]
 
-và tính kết quả từng phần \(R_i\), rồi kết hợp:
+computes partial results \(R_i\), and combines:
 
 \[
 Result=R_0\oplus R_1\oplus\dots\oplus R_{n-1}
 \]
 
-Để tương đương, cần biết **phép \(\oplus\) là gì**, các partition có chồng lấn hay không và state có phụ thuộc thứ tự xuyên partition không.
+For equivalence, know **what \(\oplus\) is**, whether partitions overlap, and whether state depends on cross-partition order.
 
-### 5.1. Phép gộp kết hợp và đơn vị
+### 5.1. Associativity and identity
 
 **Associativity**:
 
@@ -203,22 +203,22 @@ a\oplus b=b\oplus a
 a\oplus e=e\oplus a=a
 \]
 
-Một cấu trúc có phép gộp kết hợp và phần tử đơn vị là **monoid**. Đây là khái niệm hữu ích khi viết `reduce()` và collector trong xử lý song song.
+A structure with an associative merge and identity element is a **monoid**, which underpins `reduce()` and collectors in parallel processing.
 
-| Bài toán | Dạng state/merge thích hợp | Cảnh báo |
+| Problem | Suitable state/merge | Warning |
 | --- | --- | --- |
-| Count bản ghi | `long count`, cộng | Phải loại replay; kiểm tra overflow |
-| Sum tiền VND nguyên | `long` hoặc `BigInteger`, cộng | Đồng đơn vị; không cộng hai bản snapshot trùng |
-| Average | `(sum,count)` rồi chia | Không lấy trung bình các trung bình không trọng số |
-| Min/max | `min`/`max`, nhận diện tập rỗng | DELETE/retraction cần state khác |
-| Distinct count | Tập khóa hoặc sketch tương thích | Không cộng distinct count khi khóa có thể trùng |
-| Top-k | Cấu trúc và phép merge được chứng minh phù hợp | Tie-break và giới hạn ứng viên |
-| `SET`/`ADD` một khóa | Fold theo sequence | Không phải một phép cộng giao hoán |
-| CDC `UPDATE/DELETE` | State old/new, retraction/version | Không cộng tất cả `after` |
+| Record count | `long count`, add | Must drop replays; check overflow |
+| Integer VND sum | `long` or `BigInteger`, add | Uniform units; never add duplicate snapshots |
+| Average | `(sum,count)` then divide | Never take unweighted average of averages |
+| Min/max | `min`/`max`, handle empty sets | `DELETE`/retractions need richer state |
+| Distinct count | Key set or compatible sketch | Never sum distinct counts across overlapping partitions |
+| Top-K | Proven mergeable structure | Tie-breakers and candidate limits matter |
+| Per-key `SET`/`ADD` | Fold by sequence | Not a commutative addition |
+| CDC `UPDATE/DELETE` | Old/new state, retraction/version | Never sum all `after` images |
 
-### 5.2. Số nguyên có overflow và số thực không kết hợp chính xác
+### 5.2. Integer overflow and non-associative floating-point
 
-Trong toán học, cộng số nguyên có tính kết hợp. Nhưng `long` Java có giới hạn, nên phải xác nhận miền kết quả:
+Mathematically, integer addition is associative. Java `long` is bounded, so validate ranges:
 
 ~~~java
 long revenue = amounts.stream()
@@ -226,43 +226,43 @@ long revenue = amounts.stream()
     .reduce(0L, Math::addExact);
 ~~~
 
-`Math.addExact` phát hiện overflow; nếu dữ liệu có cả số âm/dương lớn, **thứ tự gộp có thể ảnh hưởng việc một phép cộng trung gian overflow hay không**, ngay cả khi tổng toán học cuối vẫn nằm trong miền. Khi cần kết quả độc lập hoàn toàn với cây gộp cho miền rộng, dùng biểu diễn đủ lớn như `BigInteger` hoặc giới hạn contribution rõ ràng.
+`Math.addExact` catches overflow; with mixed large positive and negative values, **merge order can determine whether an intermediate sum overflows** even if the final total fits. When full merge-tree independence is needed across wide ranges, use `BigInteger` or explicit contribution bounds.
 
-Với `double`, phép cộng **không kết hợp chính xác** do làm tròn:
+With `double`, addition is **not strictly associative** due to rounding:
 
 ~~~text
 (1e16 + -1e16) + 1 = 1
-1e16 + (-1e16 + 1) = 0  (trong số học double thông thường)
+1e16 + (-1e16 + 1) = 0  (in standard double arithmetic)
 ~~~
 
-Vì vậy, thay đổi thứ tự reduction có thể làm khác những chữ số thấp. Tiền tệ nên dùng minor units/decimal theo hợp đồng, không tự chuyển sang `double` để “song song dễ hơn”.
+Changing reduction order can alter trailing digits. Money should use integer minor units or decimals per contract—never switch to `double` "to parallelize easier."
 
-### 5.3. Stateful operation không giao hoán
+### 5.3. Non-commutative stateful operations
 
-Với state ban đầu 0:
+Starting from state 0:
 
 ~~~text
 SET(100) → ADD(20) = 120
 ADD(20) → SET(100) = 100
 ~~~
 
-Chỉ chia hai lệnh này cho hai worker rồi kết hợp kết quả bằng `sum` sẽ làm mất định nghĩa trạng thái. **Phải giữ thứ tự theo khóa hoặc thay mô hình toán học bằng một phép composition được chứng minh đúng.**
+Splitting these two commands across two workers and summing results destroys state semantics. **Preserve per-key order or replace with a mathematically proven composition.**
 
-## 6. Lỗi race thường xuất hiện như thế nào?
+## 6. How Do Race Conditions Commonly Appear?
 
-### 6.1. Lost update ở biến đếm
+### 6.1. Lost updates on counters
 
 ~~~java
-// Minh họa cách KHÔNG AN TOÀN khi dùng chung nhiều thread.
+// UNSAFE illustration when shared across threads.
 long[] count = {0L};
 input.parallelStream().forEach(event -> count[0]++);
 ~~~
 
-`count[0]++` là thao tác **đọc → cộng → ghi**, không nguyên tử. Hai thread có thể cùng đọc 10 rồi cùng ghi 11, dù đã có hai sự kiện được xử lý. Kết quả cuối có thể thấp hơn số thực.
+`count[0]++` executes **read → add → write**, which is not atomic. Two threads can both read 10 and write 11 despite processing two events, yielding a final count lower than reality.
 
-**Không nên dùng đoạn trên như một benchmark hoặc bài test đáng tin.** Lỗi có thể không hiện ra ở một lần chạy, có thể phụ thuộc JVM và lịch điều phối.
+**Never treat the snippet above as a reliable benchmark or test.** Failures may stay hidden on single runs depending on JVM and thread scheduling.
 
-### 6.2. `HashMap` và `ArrayList` không tự thread-safe
+### 6.2. `HashMap` and `ArrayList` are not thread-safe
 
 ~~~java
 Map<String, Long> totals = new HashMap<>();
@@ -271,32 +271,32 @@ events.parallelStream().forEach(event -> {
 });
 ~~~
 
-Đây là **anti-pattern**: `HashMap` không hỗ trợ cập nhật đồng thời như vậy. Kết quả có thể sai, mất entry hoặc gặp hành vi không an toàn.
+This is an **anti-pattern**: `HashMap` does not support concurrent updates like this, risking wrong sums, lost entries, or structural corruption.
 
-Tương tự:
+Likewise:
 
 ~~~java
 List<Event> accepted = new ArrayList<>();
 events.parallelStream().forEach(accepted::add);
 ~~~
 
-Không được tin rằng `List` tự tăng kích thước và giữ đủ phần tử khi nhiều luồng thêm cùng lúc.
+Never assume a plain `List` safely grows and preserves elements under concurrent multi-thread adds.
 
-### 6.3. `volatile` không biến nhiều bước thành một giao dịch
+### 6.3. `volatile` does not turn multiple steps into a transaction
 
 ~~~java
 volatile long counter;
 
 void increment() {
-    counter++; // Van la read-modify-write, khong atomic.
+    counter++; // Still read-modify-write, not atomic.
 }
 ~~~
 
-`volatile` cung cấp các bảo đảm **visibility và ordering** theo Java Memory Model đối với biến đó, **không làm `counter++` thành phép cộng nguyên tử**.
+`volatile` provides **visibility and ordering** guarantees under the Java Memory Model for that variable, yet **does not make `counter++` atomic**.
 
-Nếu đúng bài toán chỉ cần một counter chia sẻ, `AtomicLong.incrementAndGet()` hoặc `LongAdder.increment()` có thể phù hợp. Nhưng cả hai **không tự đảm bảo** cập nhật cùng lúc **counter + keyed state + source offset + external sink** thành một transaction.
+If the problem genuinely needs one shared counter, `AtomicLong.incrementAndGet()` or `LongAdder.increment()` fits. Yet neither **atomically coordinates** **counter + keyed state + source offset + external sink** together as one transaction.
 
-### 6.4. `ConcurrentHashMap` không thay thế hợp đồng nghiệp vụ
+### 6.4. `ConcurrentHashMap` does not replace business contracts
 
 ~~~java
 ConcurrentHashMap<String, Long> totals =
@@ -304,37 +304,37 @@ ConcurrentHashMap<String, Long> totals =
 totals.merge("PEN", 10L, Math::addExact);
 ~~~
 
-Thao tác `merge` theo key của `ConcurrentHashMap` cung cấp bảo đảm đồng thời ở phạm vi API đó. Tuy nhiên:
+`ConcurrentHashMap.merge` provides per-key concurrency safety within its API bounds. Still:
 
-- Nếu một event bị replay, `merge` vẫn cộng lại bình thường.
-- Nếu cần rút contribution cũ khi `UPDATE`, một `merge` không giải quyết cả hai nhóm cũ/mới theo transaction.
-- Nếu hai version của một order đến sai thứ tự, một map an toàn không biết version nào phải thắng.
-- Nếu cần snapshot tổng của nhiều key tại cùng epoch, lặp qua map trong lúc update chưa chắc cho **một ảnh chụp nguyên tử**.
+- If an event replays, `merge` cheerfully adds it again.
+- If `UPDATE` must retract an old group contribution, one `merge` does not transition old and new groups atomically.
+- If two versions of an order arrive out of order, a thread-safe map does not know which version must win.
+- If you need a consistent multi-key snapshot at a single epoch, iterating the map mid-update does not guarantee **an atomic cut**.
 
-**Data structure thread-safe ≠ processing algorithm correct ≠ end-to-end exactly-once.**
+**Thread-safe data structure ≠ correct processing algorithm ≠ end-to-end exactly-once.**
 
-### 6.5. Không nhìn thấy lỗi không có nghĩa không có lỗi
+### 6.5. Not seeing an error does not mean zero errors
 
-Data race phụ thuộc lịch thread và điều kiện bộ nhớ. Chạy 100 lần thành công không thể chứng minh tuyệt đối không có race.
+Data races depend on thread schedules and memory states. Passing 100 runs cannot mathematically prove zero races.
 
-Các test có barrier, nhiều seed, tải đa dạng và công cụ như `jcstress` có thể tăng khả năng phát hiện những kết quả không mong đợi. Nhưng muốn xây hệ thống tin cậy vẫn cần **lập luận ownership, visibility, atomicity và happens-before** chứ không chỉ dựa vào test may rủi.
+Barriers, varied seeds, mixed loads, and tools like `jcstress` raise odds of catching anomalies. Yet reliable systems rest on **reasoning about ownership, visibility, atomicity, and happens-before**, not lucky test runs.
 
-## 7. Java Memory Model và quyền sở hữu dữ liệu
+## 7. Java Memory Model and Data Ownership
 
-### 7.1. Happens-before là gì?
+### 7.1. What is happens-before?
 
-Java Memory Model xác định quan hệ **happens-before** để biết khi nào những thao tác ghi của một thread được bảo đảm quan sát đúng bởi thread khác. Ví dụ có những bảo đảm khi dùng:
+The Java Memory Model defines **happens-before** edges specifying when one thread's writes are guaranteed visible to another thread. Guarantees arise from:
 
-- Khóa `synchronized` đúng cặp monitor lock/unlock.
-- `volatile` write/read trên cùng biến theo quy tắc.
-- Các đồng bộ primitive như `CountDownLatch`, `BlockingQueue` theo hợp đồng API.
-- `Future.get()` sau khi tác vụ hoàn tất: những hành động của tác vụ xảy ra trước việc lấy kết quả thành công theo hợp đồng `Future`.
+- Matching `synchronized` monitor lock/unlock pairs.
+- `volatile` write/read pairs on the same variable per JMM rules.
+- Synchronization primitives such as `CountDownLatch` and `BlockingQueue` per API contract.
+- `Future.get()` upon task completion: task actions happen-before successful result retrieval per `Future` contracts.
 
-**Happens-before không phải “chạy trước theo đồng hồ tường”.** Một thao tác có thể thực thi sớm nhưng không được publish an toàn cho thread khác nếu thiếu đồng bộ.
+**Happens-before is not "wall-clock earlier."** An action can execute earlier in real time without safe publication to another thread if synchronization is missing.
 
-### 7.2. Immutable data giảm vùng phải đồng bộ
+### 7.2. Immutable data shrinks synchronization scope
 
-Các kiểu `record` chứa trường primitive/String và không lộ đối tượng mutable có thể làm message an toàn hơn:
+`record` types holding primitives/`String`s and exposing no mutable internals make messages safer:
 
 ~~~java
 record Event(
@@ -343,43 +343,43 @@ record Event(
 ) {}
 ~~~
 
-`record` cung cấp tính bất biến ở cấp field reference và các field primitive; **không tự deep-copy** nếu trường là mảng, `List` mutable hoặc đối tượng do bên ngoài vẫn sửa được.
+`record` enforces shallow immutability across field references and primitives; it **does not deep-copy** arrays, mutable `List`s, or externally mutable objects.
 
-Sử dụng `List.copyOf(...)` cho input task giúp ngăn thay đổi cấu trúc danh sách sau khi giao cho worker, nhưng **phải bảo đảm các phần tử cũng có ngữ nghĩa bất biến phù hợp**.
+Using `List.copyOf(...)` for task inputs prevents structural list mutation after handoff, though **elements inside must also obey immutability semantics**.
 
-### 7.3. Ownership theo khóa
+### 7.3. Ownership by key
 
-Một mô hình dễ chứng minh:
+An easy-to-prove model:
 
 ~~~text
-Key A → một owner xử lý lần lượt A v1,v2,v3,v4
-Key B → một owner xử lý lần lượt B v1,v2,v3
-Key C → một owner xử lý lần lượt C v1,v2,v3,v4
+Key A → one owner processes A v1,v2,v3,v4 sequentially
+Key B → one owner processes B v1,v2,v3 sequentially
+Key C → one owner processes C v1,v2,v3,v4 sequentially
 ~~~
 
-Ba owner có thể chạy song song. Mỗi owner:
+Three owners execute in parallel. Each owner:
 
-1. Có state cục bộ, không chia sẻ mutable accumulator với owner khác.
-2. Được giao toàn bộ thao tác của cùng key trong phạm vi cần xử lý.
-3. Áp dụng trình tự version đã được chốt.
-4. Trả một **kết quả hoàn chỉnh** về coordinator.
-5. Coordinator fan-in chỉ sau khi các task đã hoàn tất hoặc được bảo toàn theo giao thức.
+1. Maintains local state, sharing zero mutable accumulators with other owners.
+2. Receives all operations for its assigned keys within scope.
+3. Applies the locked version sequence.
+4. Returns a **complete result** to the coordinator.
+5. Coordinator fans in only after tasks complete or per commit protocol.
 
-Đây là **parallelism theo khóa**, không phải phân tán tùy ý các thao tác của một entity cho nhiều worker.
+This is **keyed parallelism**, not randomly scattering operations of one entity across arbitrary workers.
 
-## 8. Biến đổi pipeline đúng cách trước khi song song hóa
+## 8. Refactoring Pipelines Properly Before Parallelizing
 
-### 8.1. Chuẩn hóa và validation thường dễ chia hơn keyed state
+### 8.1. Normalization and validation split more easily than keyed state
 
-Những bước **thuần hàm** như chuẩn hóa chuỗi, parse số và validate có thể song song khi:
+**Pure** steps like string normalization, numeric parsing, and validation parallelize cleanly when:
 
-- Không sửa biến toàn cục.
-- Không đọc cấu hình mutable không có version.
-- Không phụ thuộc vào thứ tự tác dụng phụ.
-- Không thực hiện `emit` bất đồng bộ với dữ liệu buffer sắp bị ghi đè.
-- Mọi lỗi được đưa về nhánh có reason/lineage rõ ràng.
+- Mutating no global variables.
+- Reading no unversioned mutable configuration.
+- Having no dependence on side-effect order.
+- Never dispatching async `emit` over reusable buffers about to be overwritten.
+- Routing all errors to branches with explicit reasons and lineage.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Normalized> records = raw.parallelStream()
@@ -387,24 +387,24 @@ List<Normalized> records = raw.parallelStream()
     .toList();
 ~~~
 
-Đây là đoạn minh họa, không phải mã hoàn chỉnh. **Thứ tự kết quả** và hành vi của `toList()` phải được đọc theo hợp đồng Stream; không suy rằng mọi side effect trong `map` chạy theo source order. Muốn loại bỏ các bản trung gian mà vẫn phân loại lỗi, cần thiết kế một collector/accumulator phù hợp.
+This is illustrative, not a complete program. **Result order** and `toList()` semantics must follow Stream contracts; never infer that side effects inside `map` run in source order. Filtering out bad records while classifying failures requires an explicit collector/accumulator.
 
-### 8.2. Dedup cần cùng phạm vi với tính duy nhất
+### 8.2. Dedup must share scope with uniqueness
 
-Nếu `eventId=E-01` nằm ở cả partition P0 và P1, mỗi worker dùng `HashSet` riêng để khử trùng lặp **không ngăn hai partition cùng chấp nhận** E-01.
+If `eventId=E-01` appears in both partitions P0 and P1, each worker keeping a private `HashSet` **fails to stop both partitions from accepting** E-01.
 
-Hợp đồng phải chọn một trong các cách:
+The contract must choose one of:
 
-- Route theo dedup key về một owner; mọi replay cùng key đi tới cùng state.
-- Dedup toàn cục trước fan-out.
-- Dùng idempotency store/unique constraint có phạm vi phù hợp.
-- Đối soát và loại trùng ở fan-in trước khi cộng, nếu còn đủ thông tin gốc.
+- Route by dedup key to a single owner so all replays hit the same state.
+- Deduplicate globally before fan-out.
+- Use a properly scoped idempotency store / unique constraint.
+- Reconcile and deduplicate at fan-in before summing, while source details remain.
 
-**Chỉ cần state riêng cho từng worker chưa đủ nếu dữ liệu của các worker chồng lấn.**
+**Per-worker local state alone fails whenever worker data overlaps.**
 
-### 8.3. Grouping và aggregation
+### 8.3. Grouping and aggregation
 
-Nếu các event độc lập, đã dedup, cùng đơn vị và phép gộp đúng:
+When events are independent, deduplicated, uniform in unit, and combinable:
 
 ~~~java
 Map<String, Long> amountBySku = events.parallelStream()
@@ -416,29 +416,29 @@ Map<String, Long> amountBySku = events.parallelStream()
     ));
 ~~~
 
-Đoạn trên **minh họa phép cộng giao hoán** với kiểu `Event` có `key()` và `amount()`. Nó **không áp dụng** trực tiếp cho event `SET/ADD` của ví dụ đầy đủ ở dưới: `SET` là phép thay thế state và không thể cộng như amount độc lập.
+This **illustrates commutative addition** for an `Event` with `key()` and `amount()`. It **does not apply** directly to the `SET/ADD` events in the full example below: `SET` overwrites state and cannot be summed like independent amounts.
 
-`Collectors.groupingBy(...)` tổ chức kết quả của pipeline; muốn tối ưu với parallel stream phải xem chi phí combiner và bảo đảm của collector. `groupingByConcurrent` có ý nghĩa khác về concurrency/order và không phải thay thế mặc định cho mọi trường hợp.
+`Collectors.groupingBy(...)` structures pipeline outputs; optimizing with parallel streams requires checking combiner cost and collector guarantees. `groupingByConcurrent` carries different concurrency/ordering semantics and is not a blanket replacement.
 
-### 8.4. Có thể gộp partial trước shuffle?
+### 8.4. Can partials merge before shuffling?
 
-Có, với những phép toán phù hợp và dữ liệu không chồng lấn:
+Yes, for compatible operations on non-overlapping data:
 
 ~~~text
 P0: PEN 100 + PEN 20 = PEN 120
-P1: PEN  50             = PEN  50
+P1: PEN  50          = PEN  50
 Fan-in: PEN 170
 ~~~
 
-Nhưng nếu P1 chứa **cùng event** đã nằm ở P0, phép cộng vẫn tính trùng. Và nếu P0 có `SET(100)` còn P1 có `ADD(20)` của **cùng entity**, việc gộp số học có thể cho kết quả vô nghĩa vì thiếu thứ tự thao tác.
+Yet if P1 holds **the same event** already in P0, addition still double-counts. And if P0 holds `SET(100)` while P1 holds `ADD(20)` for **the same entity**, summing numbers produces nonsense without operation ordering.
 
-## 9. Bài toán thực hành và dữ liệu đối chứng
+## 9. Practice Problem and Reference Dataset
 
-Ta chọn một batch hữu hạn gồm **14 lần nhận**, ba khóa độc lập `A`, `B`, `C`. Nguồn bảo đảm `sequence` là phiên bản **liên tiếp của mỗi khóa**; dữ liệu được phép đến xen kẽ và không theo thứ tự version.
+Pick a finite batch of **14 deliveries** across three independent keys `A`, `B`, `C`. The source guarantees `sequence` is a **contiguous per-key version**; deliveries may interleave and arrive out of version order.
 
-### 9.1. Các lệnh logic
+### 9.1. Logical commands
 
-| Khóa | Version | Lệnh | State sau lệnh |
+| Key | Version | Command | State after command |
 | --- | ---: | --- | ---: |
 | A | 1 | `SET(100)` | 100 |
 | A | 2 | `ADD(20)` | 120 |
@@ -452,20 +452,20 @@ Ta chọn một batch hữu hạn gồm **14 lần nhận**, ba khóa độc l�
 | C | 3 | `SET(190)` | 190 |
 | C | 4 | `ADD(10)` | **200** |
 
-Tổng **trạng thái hiện hành** tại mốc cuối của ba khóa:
+Sum of **current states** at the end across all three keys:
 
 \[
 A=90,\quad B=75,\quad C=200,\quad
 TOTAL=365
 \]
 
-**Đây không phải tổng tất cả `argument` của mọi lệnh.** Các lệnh `SET` đặt lại giá trị, nên phải fold state theo version trước khi tổng hợp trạng thái cuối.
+**This is NOT the sum of every command's `argument`.** `SET` resets state, so commands must fold in version order before summing final states.
 
-### 9.2. Thứ tự nhận và các bản không đóng góp
+### 9.2. Arrival order and non-contributing deliveries
 
-| Delivery | Khóa/version | Lệnh | Phân loại cuối |
+| Delivery | Key/version | Command | Final classification |
 | --- | --- | --- | --- |
-| D-01 | A v2 | ADD(20) | APPLIED sau khi sort per-key |
+| D-01 | A v2 | ADD(20) | APPLIED after per-key sort |
 | D-02 | B v1 | SET(50) | APPLIED |
 | D-03 | C v1 | SET(200) | APPLIED |
 | D-04 | A v1 | SET(100) | APPLIED |
@@ -480,7 +480,7 @@ TOTAL=365
 | D-13 | C v1 | SET(200) | DUPLICATE |
 | D-14 | Z v1 | SET(99) | INVALID: unknown key |
 
-Trong một lần chạy thành công:
+In a successful run:
 
 \[
 14_{\mathrm{input}}=
@@ -489,9 +489,9 @@ Trong một lần chạy thành công:
 1_{\mathrm{invalid}}
 \]
 
-### 9.3. Những tình huống phải bị từ chối
+### 9.3. Cases that must be rejected
 
-Hai bộ dữ liệu khác được dùng để kiểm chứng fail-closed:
+Two extra datasets verify fail-closed behavior:
 
 ~~~text
 CONFLICT:
@@ -500,29 +500,29 @@ CONFLICT:
 
 GAP:
   A v1 SET(100)
-  A v3 ADD(5)      → VERSION_GAP
+  A v3 ADD(5)       → VERSION_GAP
 ~~~
 
-Không dùng kết quả một nhánh có conflict hoặc thiếu version để công bố `SUCCEEDED` chỉ vì một worker vẫn trả một giá trị `long`.
+Never accept partial results from a branch with conflicts or missing versions to publish `SUCCEEDED` just because another worker returned a valid `long`.
 
-## 10. Java 17: oracle tuần tự và worker song song cùng một hợp đồng
+## 10. Java 17: Sequential Oracle and Parallel Workers Sharing One Contract
 
-Ví dụ minh họa lựa chọn **song song theo khóa**:
+This example demonstrates **per-key parallelism**:
 
-- `prepare` chuẩn hóa key và phân loại bản ghi sai hợp đồng.
-- Mỗi danh sách theo key được làm bất biến ở cấp cấu trúc trước khi giao cho task.
-- `foldKey` sort ổn định theo version, bỏ replay cùng payload, từ chối conflict/gap, tính `SET`/`ADD` theo đúng trình tự.
-- `computeSequential` gọi `foldKey` lần lượt cho các khóa.
-- `computeParallel` gửi **mỗi khóa cho một `Callable`** trong `ExecutorService`; các task **không cùng sửa** một map tổng.
-- `Future.get()` chờ task xong rồi coordinator xây `Summary` bất biến.
-- Các phép đối soát đòi hai cách tạo **cùng state, cùng counts và cùng tổng**.
-- Test xáo dữ liệu rồi kiểm chứng cùng oracle; test conflict/gap phải bị từ chối.
+- `prepare` normalizes keys and separates out-of-contract records.
+- Each per-key list is made structurally immutable before task handoff.
+- `foldKey` stably sorts by version, skips matching-payload replays, rejects conflicts/gaps, and applies `SET`/`ADD` in sequence order.
+- `computeSequential` invokes `foldKey` key-by-key sequentially.
+- `computeParallel` submits **one `Callable` per key** to an `ExecutorService`; tasks **never share** a mutable totals map.
+- `Future.get()` awaits tasks before the coordinator builds an immutable `Summary`.
+- Reconciliation asserts both paths yield **identical per-key state, counts, and total**.
+- Tests shuffle inputs against the oracle and verify conflicts/gaps fail closed.
 
-**Giới hạn:** Demo không tạo sink bền vững hoặc checkpoint; không chứng minh exactly-once end-to-end. Nó xác minh tính tương đương cho một batch hữu hạn đã nằm trong RAM, với version/khóa đúng hợp đồng.
+**Limitations:** Demo builds no durable sink or checkpoint; it does not prove end-to-end exactly-once. It verifies equivalence on a finite in-RAM batch with contracted keys and versions.
 
-### 10.1. Mã nguồn hoàn chỉnh
+### 10.1. Complete source code
 
-Lưu thành **VerifyBeforeParallelDemo.java** và chạy bằng Java 17 trở lên:
+Save as **VerifyBeforeParallelDemo.java** and run on Java 17 or newer:
 
 ~~~java
 import java.util.*;
@@ -536,7 +536,7 @@ public class VerifyBeforeParallelDemo {
         Operation operation, long argument
     ) {}
 
-    // Delivery ID KHONG nam trong chu ky nghiep vu.
+    // Delivery ID is NOT part of the business signature.
     record Command(Operation operation, long argument) {}
 
     record Prepared(
@@ -605,7 +605,7 @@ public class VerifyBeforeParallelDemo {
                 .add(item);
         }
 
-        // Freeze moi list truoc khi gui cho worker.
+        // Freeze each list before dispatching to workers.
         groups.replaceAll((key, items) -> List.copyOf(items));
         return new Prepared(
             Collections.unmodifiableMap(groups), invalid);
@@ -615,8 +615,8 @@ public class VerifyBeforeParallelDemo {
         String key, List<Event> events
     ) {
         List<Event> ordered = new ArrayList<>(events);
-        // List.sort la stable: cac event cung sequence
-        // giu encounter order, dung de so replay/conflict.
+        // List.sort is stable: same-sequence events preserve
+        // encounter order, used when comparing replay/conflict.
         ordered.sort(
             Comparator.comparingLong(Event::sequence));
 
@@ -733,8 +733,8 @@ public class VerifyBeforeParallelDemo {
 
             Map<String, KeyResult> results = new TreeMap<>();
             for (Future<KeyResult> future : futures) {
-                // Future.get() cho task ket thuc va publish
-                // ket qua qua contract dong bo cua Future.
+                // Future.get() waits for task completion and publishes
+                // the result under Future's synchronization contract.
                 KeyResult result = future.get();
                 if (results.put(result.key(), result) != null) {
                     throw new IllegalStateException(
@@ -849,14 +849,14 @@ public class VerifyBeforeParallelDemo {
 }
 ~~~
 
-Chạy khi có JDK 17 hoặc cao hơn:
+Run on JDK 17 or higher:
 
 ~~~bash
 javac VerifyBeforeParallelDemo.java
 java VerifyBeforeParallelDemo
 ~~~
 
-Đầu ra mong đợi:
+Expected output:
 
 ~~~text
 input=14 applied=11 duplicate=2 invalid=1
@@ -873,92 +873,92 @@ gapRejected=true
 reconciliation=PASS
 ~~~
 
-### 10.2. Cần hiểu gì về kết quả?
+### 10.2. How to interpret the results?
 
-| Kiểm tra | Chứng minh trong phạm vi demo | Chưa chứng minh |
+| Check | Proven within demo scope | Not proven |
 | --- | --- | --- |
-| `ORACLE_REFERENCE_FAILED` không xảy ra | Đáp án tính tay cho ba khóa đúng | Đủ input từ nguồn thực |
-| `input=14` và phân loại | Mọi lần nhận thuộc một nhánh | Quarantine được lưu bền vững |
-| `workers=1,2,3 equalOracle` | Các cấu hình worker cho cùng kết quả trên dữ liệu mẫu | Mọi lịch thread hay mọi dữ liệu đều đúng |
-| `shuffledEqualOracle` | Kết quả không đổi khi xáo arrival của các sự kiện có version hợp lệ | Có thể sort vô hạn message trong streaming |
-| `conflictRejected` | Payload khác cùng sequence không được tự ghi đè | Đã giải quyết tranh chấp với nguồn |
-| `gapRejected` | Không nhảy qua version đang thiếu | Có cơ chế lấy lại phần nguồn bị mất |
-| `reconciliation=PASS` | Tổng final = A+B+C và counters đúng | Sink/offset/state atomicity sau crash |
+| `ORACLE_REFERENCE_FAILED` not thrown | Hand-calculated answers for three keys match | Source input completeness |
+| `input=14` and classification | Every delivery enters one branch | Durable quarantine persistence |
+| `workers=1,2,3 equalOracle` | Worker counts agree on sample data | All thread schedules or all inputs are bug-free |
+| `shuffledEqualOracle` | Output stays unchanged when shuffling valid version arrivals | Infinite-stream sorting feasibility |
+| `conflictRejected` | Differing payload at same sequence never silently overwrites | Upstream source dispute resolution |
+| `gapRejected` | Missing versions are never skipped | Source recovery of lost slices |
+| `reconciliation=PASS` | Final total = A+B+C and counters match | Sink/offset/state atomicity across crashes |
 
-**Nhãn `equalOracle=true` là kết quả từ assert trong code, không phải con số benchmark.** Chúng ta không in thời gian chạy, không tuyên bố `workers=3` nhanh hơn `workers=1`.
+**`equalOracle=true` reflects a code assertion, not a benchmark figure.** We print no runtimes and make no claim that `workers=3` beats `workers=1`.
 
-### 10.3. Vì sao chia theo key mà không chia ngẫu nhiên từng event?
+### 10.3. Why partition by key instead of scattering individual events?
 
-Các lệnh `SET` và `ADD` của một entity có phụ thuộc thứ tự. Khi cho mỗi key một task, `foldKey` nhận đủ các version để sắp và tính tuần tự trong vùng state cục bộ.
+An entity's `SET` and `ADD` commands are order-dependent. Assigning one task per key gives `foldKey` all versions to sort and compute sequentially in local state.
 
-Nếu chia mỗi event cho một thread riêng rồi cập nhật `ConcurrentHashMap<key,value>` ngay khi thread hoàn tất, **dù thao tác map nguyên tử, lệnh `SET` có thể thực hiện sau/before lệnh `ADD` trái với sequence**. Khi đó thread safety của map không giải quyết được correctness.
+If each event ran on a separate thread updating `ConcurrentHashMap<key,value>` upon completion, **even with atomic map operations, `SET` could execute before/after `ADD` out of sequence order**. Map thread safety does not fix business correctness.
 
-### 10.4. Vì sao code phải đợi `Future.get()`?
+### 10.4. Why must code wait on `Future.get()`?
 
-Coordinator không được tạo bản kết quả cuối từ ba `KeyResult` khi mới có hai task xong. `Future.get()` giúp:
+The coordinator must never construct the final summary from three `KeyResult`s when only two tasks finished. `Future.get()` ensures:
 
-- Chờ tác vụ hoàn thành trước khi đọc `KeyResult`.
-- Nhận ngoại lệ của task qua `ExecutionException` thay vì im lặng mất lỗi.
-- Có bảo đảm visibility/happens-before của kết quả theo hợp đồng Future.
-- Chỉ fan-in khi đã đủ kết quả bắt buộc.
+- Waiting for task completion before reading `KeyResult`.
+- Surfacing task exceptions via `ExecutionException` instead of silently dropping errors.
+- Memory visibility / happens-before guarantees for the result under the `Future` contract.
+- Fan-in only once all required results are collected.
 
-Trong sản xuất, chỉ `get()` mà thiếu **timeout, retry budget, cancellation, task manifest và source coverage** vẫn chưa đủ. Nếu task không kết thúc, job phải có chính sách chờ/timeout/cảnh báo thay vì block vô hạn.
+In production, `get()` alone without **timeouts, retry budgets, cancellation, task manifests, and source coverage** is still insufficient. If a task stalls, the job needs wait/timeout/alerting policies rather than blocking forever.
 
-### 10.5. Giới hạn của ví dụ
+### 10.5. Example limitations
 
-1. `prepare` loại một event có khóa `Z` và chỉ **đếm invalid**. Production cần reason, lineage, quarantine/policy phù hợp, không âm thầm mất dữ liệu.
-2. Demo sort toàn bộ sự kiện theo key/sequence vì **batch hữu hạn**; với streaming cần keyed state, buffer gap có giới hạn và checkpoint.
-3. Version của entity tăng **liên tiếp** là giả định; không được áp dụng `last+1` trực tiếp cho broker offset hay log LSN.
-4. Key A/B/C độc lập; nếu có giao dịch chuyển tiền A→B cần transaction/barrier, không chỉ owner riêng cho A và B.
-5. `Summary` sao chép kết quả vào `TreeMap` mới rồi bọc `Collections.unmodifiableMap`; mỗi `KeyResult` là record chỉ chứa dữ liệu bất biến. Demo không mô phỏng shared mutable payload.
-6. Kết quả lỗi trong `foldKey` chỉ làm tác vụ fail; các task khác có thể hoàn tất, nhưng **không có publish** khi bất kỳ kết quả bắt buộc nào bị lỗi.
-7. `shutdownNow()` ở `finally` là cleanup executor mô phỏng, không đại diện giao thức cancel/compensation production.
-8. Hai đường triển khai cố ý **tái dùng `foldKey`**. Test này chứng minh nhất quán giữa các cách lập lịch trên dữ liệu mẫu, nhưng lỗi chung của `foldKey` vẫn có thể lọt qua phép so; các giá trị tính tay ở `main`, bộ test độc lập và đối soát nguồn bổ sung một phần kiểm chứng đó.
-9. Chưa có **source offset, checkpoint, transaction, sink idempotency hoặc backpressure**; các yếu tố này cần riêng ở hệ phân tán.
+1. `prepare` drops key `Z` and merely **counts invalid**. Production requires reason codes, lineage, and durable quarantine policies rather than silent loss.
+2. Demo sorts all events per key because it is a **finite batch**; streaming requires keyed state, bounded gap buffers, and checkpoints.
+3. **Contiguous** entity versions are an assumption; never apply `last+1` directly to broker offsets or log LSNs.
+4. Keys A/B/C are independent; transfers like A→B require transactions/barriers, not just separate owners for A and B.
+5. `Summary` copies results into a fresh `TreeMap` wrapped in `Collections.unmodifiableMap`; `KeyResult` holds only immutable fields. The demo does not simulate shared mutable payloads.
+6. Errors in `foldKey` fail the task; other tasks might finish, yet **nothing publishes** if any required result fails.
+7. `shutdownNow()` in `finally` is simulated executor cleanup, not a production cancellation/compensation protocol.
+8. Both execution paths deliberately **reuse `foldKey`**. This proves scheduling consistency on the sample, though a shared bug in `foldKey` would slip past the diff; hand-verified assertions in `main`, independent unit tests, and source reconciliation cover part of that gap.
+9. Missing **source offsets, checkpoints, transactions, sink idempotency, and backpressure**—all essential in distributed setups.
 
-## 11. Thiết kế kiểm thử theo nhiều tầng
+## 11. Designing Multi-Layered Testing
 
-Đừng bắt đầu bằng stress test trên một dataset lớn rồi chỉ nhìn một dòng tổng. Hãy xây các tầng:
+Never start with a huge stress test and check only one grand-total line. Build layers:
 
-| Tầng | Mục tiêu | Ví dụ |
+| Layer | Goal | Example |
 | --- | --- | --- |
-| **Unit** | Đúng một hàm/operation | `SET`, `ADD`, overflow, negative state |
-| **Contract** | Đúng validation/dedup/ordering | Cùng `(key,seq)` duplicate hay conflict |
-| **Differential** | Song song = oracle tuần tự | 1/2/3/8 worker trên cùng input |
-| **Property-based** | Bất biến trên nhiều dữ liệu sinh ra | Tổng final = sum state theo key |
-| **Metamorphic** | Thay đổi đầu vào không ảnh hưởng kết quả theo quy luật | Xáo interleaving giữa các key độc lập |
-| **Concurrency stress** | Gợi ra race/scheduling bug | Thread start barrier, repeat nhiều seed |
-| **Fault injection** | Đúng sau retry/crash | Crash trước/sau sink commit/checkpoint |
-| **Integration** | Đúng với broker/state store/sink thật | Rebalance, network lag, schema/version |
-| **End-to-end reconciliation** | Kết quả cuối khớp nguồn tại mốc | Manifest coverage + query đối chứng |
+| **Unit** | Single function/operation accuracy | `SET`, `ADD`, overflow, negative state |
+| **Contract** | Validation/dedup/ordering rules | Same `(key,seq)` duplicate vs. conflict |
+| **Differential** | Parallel matches sequential oracle | 1/2/3/8 workers on identical input |
+| **Property-based** | Invariants hold across generated inputs | Final total = sum of per-key state |
+| **Metamorphic** | Expected input transforms leave outcomes unchanged | Shuffling interleavings across independent keys |
+| **Concurrency stress** | Expose race/scheduling bugs | Thread-start barriers, repeated varied seeds |
+| **Fault injection** | Accuracy across retries/crashes | Crash before/after sink commit/checkpoint |
+| **Integration** | Accuracy with real brokers/state stores/sinks | Rebalances, network lag, schema/versions |
+| **End-to-end reconciliation** | Final output matches source at cutoff | Manifest coverage + verification queries |
 
-### 11.1. Unit test cho phép toán không giao hoán
+### 11.1. Unit tests for non-commutative operations
 
-Với state ban đầu 0:
+Starting from 0:
 
 ~~~text
 SET(100), ADD(20)  → 120
 ADD(20), SET(100)  → 100
 ~~~
 
-Một phép kiểm thử chỉ dùng toàn `ADD(1)` có thể **không phát hiện lỗi đảo thứ tự** của thuật toán nếu phép cộng cuối vẫn đúng. Hãy cố ý đưa thao tác **không giao hoán** vào bộ kiểm chứng.
+A test suite using only `ADD(1)` can **completely miss ordering bugs** because addition commutes. Deliberately test **non-commutative** operations.
 
-### 11.2. Test biên version và validation
+### 11.2. Version and validation boundary tests
 
-- `sequence=0`, âm hoặc thiếu → invalid.
-- Khóa rỗng, khác namespace → invalid.
-- Version 1 là `ADD` → reject theo hợp đồng.
+- `sequence=0`, negative, or missing → invalid.
+- Blank key or outside namespace → invalid.
+- Version 1 is `ADD` → reject per contract.
 - `SET(-1)` → invalid.
-- `ADD` khiến state âm → reject.
-- `ADD` gây overflow → reject, không wraparound.
+- `ADD` causing negative state → reject.
+- `ADD` causing overflow → reject, never wrap around.
 - `A v1,A v3` → gap.
-- `A v2` giống hệt được gửi lại → duplicate.
-- `A v2` cùng version payload khác → conflict.
-- `A v1` xuất hiện **sau** `A v3` trong batch → sort theo version vẫn cho đúng final, nếu đủ history.
+- Identical `A v2` re-delivered → duplicate.
+- `A v2` same version, different payload → conflict.
+- `A v1` arriving **after** `A v3` in a batch → sorting by version still yields right final state given complete history.
 
-### 11.3. Bất biến phân loại
+### 11.3. Classification invariants
 
-Nếu mọi delivery được phân loại đúng một nhánh:
+If every delivery enters exactly one branch:
 
 \[
 N_{\mathrm{input}}=
@@ -969,60 +969,60 @@ N_{\mathrm{conflict}}+
 N_{\mathrm{pending}}
 \]
 
-Tại trạng thái **đã hoàn thành** của bộ ví dụ: conflict và pending bằng 0:
+At **completed** state for the example dataset, conflict and pending equal 0:
 
 \[
 14=11+2+1+0+0
 \]
 
-Nếu một event vẫn `PENDING` vì gap, không được gắn job completed chỉ vì các worker đã dừng. Nếu có conflict, ví dụ chọn **fail-closed** thay vì tự công bố một giá trị “gần đúng”.
+If an event stays `PENDING` due to a gap, never mark the job completed merely because workers exited. If conflicts occur, fail closed rather than publishing an "approximate" value.
 
-### 11.4. Bất biến state
+### 11.4. State invariants
 
-Với mỗi khóa \(k\):
+For each key \(k\):
 
 \[
 state_k=
 \operatorname{fold}_{sequence}(
-SET/ADD\ events\ hợp\ lệ\ của\ k)
+\text{valid } SET/ADD\text{ events of }k)
 \]
 
-Và:
+And:
 
 \[
 Total=\sum_{k\in keys}state_k
 \]
 
-Hai đẳng thức phải được kiểm tra **cùng mốc input snapshot/manifest**, không chỉ so một số `Total` của worker với một tổng cuối không có provenance.
+Verify both equations **at the exact same input snapshot/manifest**, never comparing a worker `Total` against an unversioned grand sum.
 
-## 12. Property-based và metamorphic testing
+## 12. Property-Based and Metamorphic Testing
 
-### 12.1. Các phép biến đổi đầu vào vẫn giữ kết quả
+### 12.1. Input transformations that must preserve output
 
-Khi các khóa độc lập và mỗi khóa có version order rõ:
+When keys are independent with clear per-key version orders:
 
-1. **Hoán vị sự kiện giữa các khóa:** final state theo key không đổi.
-2. **Thêm replay giống hệt một event:** số `duplicate` tăng, nhưng final state không đổi.
-3. **Tăng worker count từ 1 lên P:** final state và phân loại không đổi.
-4. **Đổi cách chia batch nhưng giữ partition theo khóa:** final state vẫn không đổi.
-5. **Chuyển thứ tự nhận các version của cùng khóa trong một batch đầy đủ:** oracle sort theo sequence vẫn cho final state đúng, nếu không có điều kiện phát output sớm.
-6. **Thêm key độc lập mới:** state các key cũ không đổi; tổng thay theo đóng góp của key mới.
+1. **Permuting events across keys:** final per-key state stays unchanged.
+2. **Adding an exact replay of an event:** `duplicate` count increases while final state stays unchanged.
+3. **Scaling workers from 1 to P:** final state and classifications stay unchanged.
+4. **Varying batch splits while preserving key partitioning:** final state stays unchanged.
+5. **Reordering version arrivals for the same key within a complete batch:** sorting by sequence still yields right final state when early emission isn't required.
+6. **Adding a new independent key:** existing key states stay unchanged; total shifts by the new key's contribution.
 
-Các phép biến đổi này giúp phát hiện bug mà một tập dữ liệu cố định có thể không kích hoạt.
+These transformations uncover bugs a single fixed dataset might never trigger.
 
-### 12.2. Các phép biến đổi không được xem là vô hại
+### 12.2. Transformations that are NOT harmless
 
-- Thay `SET(80)` thành `ADD(80)`: đổi nghĩa state.
-- Thay `eventId` hoặc `version` có bảo đảm duy nhất bằng một ID sinh tùy ý: thay dedup scope.
-- Đổi version của một lệnh: có thể đổi kết quả hoặc tạo gap.
-- Đổi `amount` từ VND nguyên sang `double`: có thể mất chính xác.
-- Đổi cách chia key khi có join/cross-key dependency: có thể thay thứ tự/atomicity.
-- Đưa `UPDATE` của CDC vào luồng `ADD` như event bán mới: có thể tính trùng.
-- Bỏ late event sau một cửa sổ đã final: thay quality contract, không phải phép biến đổi tương đương.
+- Changing `SET(80)` to `ADD(80)`: alters state semantics.
+- Replacing a uniquely guaranteed `eventId` or `version` with an arbitrary generated ID: alters dedup scope.
+- Changing a command's version: alters outcome or creates gaps.
+- Converting integer VND `amount` to `double`: risks precision loss.
+- Changing key partitioning when joins/cross-key dependencies exist: breaks ordering/atomicity.
+- Feeding CDC `UPDATE` into an `ADD` stream as new sales: double-counts.
+- Dropping late events after a finalized window: alters quality contract rather than being equivalence-preserving.
 
-### 12.3. Sinh nhiều seed có tái lập
+### 12.3. Reproducible multi-seed generation
 
-Ví dụ logic kiểm thử:
+Test strategy logic:
 
 ~~~text
 for seed in 1..N:
@@ -1035,66 +1035,66 @@ for seed in 1..N:
     persist seed and minimal failing case on mismatch
 ~~~
 
-Đây là **pseudocode về chiến lược test**, không phải lệnh cần chạy trong STEP 4. Với dữ liệu thật, bộ sinh phải tôn trọng những ràng buộc như `SET` khởi tạo, state không âm và sequence liên tiếp; đồng thời chủ động sinh **ca lỗi** để xác nhận fail-closed.
+This is **test-strategy pseudocode**, not commands to execute right now. On real data, generators must honor constraints like initial `SET`, non-negative state, and contiguous sequences, while also generating **error cases** verifying fail-closed behavior.
 
-Khi test fail, phải ghi:
+When a test fails, record:
 
 - Random seed.
-- Dataset nhỏ nhất tái hiện được.
-- Worker count, thứ tự submission và điều kiện đồng bộ.
+- Minimal reproducing dataset.
+- Worker count, submission order, and synchronization settings.
 - Schema/rules version.
 - Input snapshot/partition manifest.
-- Các key/sequence bị sai và kết quả oracle/candidate.
+- Mismatched keys/sequences and oracle vs. candidate outputs.
 
-Không cần log toàn bộ payload nhạy cảm vào hệ thống quan sát công khai.
+Never dump full sensitive payloads to public observability systems.
 
-## 13. Stress test và kiểm chứng Java concurrency
+## 13. Stress Testing and Verifying Java Concurrency
 
-### 13.1. Dùng barrier để tăng khả năng xuất hiện race
+### 13.1. Using barriers to increase race likelihood
 
-Một data race thường khó lặp. Có thể cho nhiều thread cùng đứng chờ ở một `CyclicBarrier`, sau đó đồng thời cập nhật state có chủ đích để test **lost update** và visibility. Nhưng:
+Data races are notoriously flaky. Aligning threads at a `CyclicBarrier` before concurrently mutating state deliberately exposes **lost updates** and visibility bugs. Still:
 
-- Test có thể thành công nhiều lần dù mã sai.
-- Lịch thread thay đổi theo JDK/OS/máy.
-- Thêm `println` có thể vô tình thay đổi timing làm lỗi biến mất.
-- Sleep ngẫu nhiên không bảo đảm một interleaving cụ thể.
+- Broken code can pass many times in a row.
+- Thread schedules shift across JDKs, OSes, and machines.
+- Adding `println` can shift timing and hide the bug.
+- Random sleeps never guarantee a specific interleaving.
 
-Hãy dùng các công cụ đồng bộ cho **test orchestration**, không dùng sleep như chứng minh ordering.
+Use synchronization primitives for **test orchestration**, never sleep as ordering proof.
 
-### 13.2. Khi nào dùng `jcstress`?
+### 13.2. When to use `jcstress`?
 
-`jcstress` là công cụ kiểm thử concurrency của hệ sinh thái OpenJDK dùng để khảo sát hành vi race/Java Memory Model. Nó có ích khi cần kiểm các **trạng thái kết quả được phép và không được phép** trong một litmus test nhỏ.
+`jcstress` is an OpenJDK concurrency testing harness probing race and Java Memory Model behavior. It shines when checking **allowed vs. forbidden outcome states** in small litmus tests.
 
-Nó **không thay thế**:
+It **does not replace**:
 
-- Tư duy về linearizability/atomicity của nghiệp vụ.
-- Test integration với broker và sink.
-- Đối soát dữ liệu end-to-end.
-- Công cụ race detection và code review cho toàn pipeline.
+- Reasoning about business-level linearizability/atomicity.
+- Integration tests with real brokers and sinks.
+- End-to-end data reconciliation.
+- Pipeline-wide race detection and code review.
 
-Theo STEP 4 NEW, bài này **chưa triển khai test suite hoặc chạy công cụ ngoài phạm vi file được giao**; nhắc đến công cụ để người học biết cách lập chiến lược kiểm chứng.
+In keeping with lesson scope, this lesson **does not build an external test suite or run external tools**; `jcstress` is noted so learners know how to assemble a verification strategy.
 
-### 13.3. `synchronized`, lock, atomic và actor/key owner
+### 13.3. `synchronized`, locks, atomics, and actors/key owners
 
-| Cơ chế | Khi dùng hợp lý | Giới hạn |
+| Mechanism | Appropriate when | Limitations |
 | --- | --- | --- |
-| `synchronized` | Bảo vệ một critical section có nhiều bước | Contention và deadlock nếu đặt lock sai |
-| `ReentrantLock` | Cần kiểm soát lock rõ, timeout/condition | Dễ quên unlock; phải dùng finally |
-| `AtomicLong` | Một biến số cần read-modify-write nguyên tử | Không tự phối hợp nhiều biến/sink |
-| `LongAdder` | Đếm tần suất cao, chấp nhận snapshot đọc không nhất thiết nguyên tử tuyệt đối dưới contention | Không dùng như transaction counter + state |
-| `ConcurrentHashMap.compute/merge` | Update per-key theo hợp đồng map | Không thay thế ordering, idempotency và multi-key transaction |
-| **Key owner/actor** | Cập nhật state mỗi key tuần tự, nhiều key song song | Hot key, migration, recovery và cross-key transaction |
-| **Partition-local collector** | Aggregate kết hợp/giao hoán, mỗi worker một state | Combiner phải đúng, dữ liệu không chồng lấn |
+| `synchronized` | Guarding a multi-step critical section | Contention and deadlocks if poorly scoped |
+| `ReentrantLock` | Needs explicit lock control, timeouts/conditions | Easy to forget unlock; requires `finally` |
+| `AtomicLong` | Single numeric variable needing atomic read-modify-write | Does not coordinate multiple variables/sinks |
+| `LongAdder` | High-frequency counters tolerating non-strictly-atomic mid-write reads | Never use as transactional counter + state |
+| `ConcurrentHashMap.compute/merge` | Per-key map updates per API contract | Does not replace ordering, idempotency, or multi-key transactions |
+| **Key owner/actor** | Serial per-key state updates, parallel across keys | Hot keys, migration, recovery, and cross-key transactions |
+| **Partition-local collector** | Associative/commutative aggregates, per-worker state | Requires valid combiner and non-overlapping inputs |
 
-**Không có primitive đồng bộ nào tự chứng minh toàn bộ business invariant.** Trước khi chọn, hãy xác định vùng state được bảo vệ, thứ tự thao tác và phạm vi mà kết quả phải được quan sát nguyên tử.
+**No synchronization primitive proves an entire business invariant on its own.** Before choosing one, define the state boundary, operation order, and atomic observation scope.
 
-## 14. Collector, reduce và `parallelStream()` có ràng buộc
+## 14. Collectors, `reduce`, and Constrained `parallelStream()`
 
-### 14.1. Điều kiện của reduction
+### 14.1. Conditions for reduction
 
-Một `reduce(identity, accumulator, combiner)` đúng cho parallel stream cần tuân thủ các điều kiện trong hợp đồng API, gồm phần tử đơn vị, tính kết hợp và sự tương thích giữa accumulator/combiner.
+A valid parallel `reduce(identity, accumulator, combiner)` must obey API contracts: identity element, associativity, and compatibility between accumulator and combiner.
 
-Ví dụ đúng cho cộng số nguyên khi miền kết quả phù hợp:
+Valid integer sum within safe bounds:
 
 ~~~java
 long total = values.parallelStream()
@@ -1102,104 +1102,104 @@ long total = values.parallelStream()
     .reduce(0L, Math::addExact);
 ~~~
 
-Không nên dùng combiner không tương thích:
+Avoid incompatible side-effecting patterns:
 
 ~~~java
-// Sai neu dung chung mutable ArrayList giua cac worker
-// roi mutate ma khong theo collector contract.
+// Wrong if sharing mutable ArrayList across workers
+// and mutating outside collector contracts.
 List<Long> shared = new ArrayList<>();
 values.parallelStream().forEach(shared::add);
 ~~~
 
-Nếu muốn thu tất cả phần tử, dùng collector phù hợp hoặc các cấu trúc có quyền sở hữu rõ. Nếu chỉ cần count/sum, thường không phải giữ toàn bộ `List`.
+To collect all items, use proper collectors or clear ownership. If you only need count/sum, you usually do not need to keep the whole `List`.
 
-### 14.2. Stateful operations và encounter order
+### 14.2. Stateful operations and encounter order
 
-| Thao tác | Khía cạnh cần xét khi parallel |
+| Operation | Considerations when parallel |
 | --- | --- |
-| `map`, `filter` thuần hàm | Có thể chạy trên nhiều thread; tránh side effects |
-| `forEach` | **Không đảm bảo encounter order** trong parallel stream |
-| `forEachOrdered` | Tôn trọng encounter order của stream có thứ tự, có thể giảm song song | 
-| `distinct` | Stateful dedup; chi phí đồng bộ/giữ state, dựa trên `equals/hashCode` |
-| `sorted` | Cần tổ chức lại nhiều phần tử, memory/CPU lớn |
-| `limit` trên ordered stream | Có thể cần phối hợp giữ tiền tố đúng |
-| `groupingBy` | Gộp map/collector, có chi phí combiner |
-| `groupingByConcurrent` | Cần hiểu concurrency/ordering characteristics và downstream collector |
+| Pure `map`, `filter` | Safe across threads; avoid side effects |
+| `forEach` | **Does not guarantee encounter order** in parallel streams |
+| `forEachOrdered` | Respects encounter order on ordered streams; may reduce parallelism |
+| `distinct` | Stateful dedup; sync/state overhead, relies on `equals/hashCode` |
+| `sorted` | Reorganizes many elements; heavy memory/CPU |
+| `limit` on ordered streams | Requires coordination to keep exact prefix |
+| `groupingBy` | Merges maps/collectors; incurs combiner cost |
+| `groupingByConcurrent` | Check concurrency/ordering flags and downstream collector safety |
 
-Đừng đổi từ `forEach` sang `forEachOrdered` rồi kết luận mọi trạng thái ngoài stream đã an toàn; một task có thể gọi async sink, và side effects xảy ra **sau** callback vẫn cần ordering/ack riêng.
+Never switch `forEach` to `forEachOrdered` and assume external state is suddenly safe; a task might invoke an async sink, leaving side effects **after** callbacks needing separate ordering/acks.
 
-### 14.3. Không truyền stream `parallel()` vào mọi đoạn code
+### 14.3. Do not sprinkle `.parallel()` everywhere
 
-`parallelStream()` thường dùng ForkJoin common pool theo cách triển khai/thực thi phù hợp, ảnh hưởng đến scheduling và các workload cùng tiến trình. Với blocking I/O, tài nguyên hạn chế hoặc nhiệm vụ có kiểm soát timeout/retry, việc quản lý executor riêng có thể phù hợp hơn.
+`parallelStream()` typically uses the shared `ForkJoinPool` common pool per runtime rules, impacting scheduling and co-located workloads. For blocking I/O, bounded resources, or controlled timeouts/retries, a dedicated executor is usually better.
 
-Đặc biệt:
+Specifically:
 
-- Không để các task nested tự spawn vô hạn.
-- Không chia rất nhỏ khiến overhead áp đảo tính toán.
-- Không dùng `Thread.sleep` để cưỡng ép order.
-- Không quên đo GC/allocation và network sau khi tăng concurrency.
-- Không bỏ `Future.get`/task join mà vẫn xuất final aggregate.
+- Never nest tasks that spawn unbounded subtasks.
+- Never split so finely that scheduling dwarfs work.
+- Never use `Thread.sleep` to force ordering.
+- Measure GC/allocation and network after raising concurrency.
+- Never skip `Future.get`/task joins and publish partial aggregates anyway.
 
-## 15. Batch, streaming và phân tán: cùng bất biến, khác cách thực thi
+## 15. Batch, Streaming, and Distributed: Same Invariants, Different Execution
 
-| Yêu cầu | Batch trong JVM | Streaming liên tục | Distributed processing |
+| Requirement | In-JVM batch | Continuous streaming | Distributed processing |
 | --- | --- | --- | --- |
-| Phạm vi nguồn | Input snapshot/file/range | Offset/LSN và event-time windows | Nhiều partition/nguồn |
-| Chia việc | Chunk hoặc hash key | Keyed operator, partition | Shard/worker ownership |
-| Ordering | Có thể sort trước fold | Sequence, buffer gap, watermark | Route/epoch/fencing |
-| Dedup | Set/Map trong batch | Durable state với horizon replay | Scope xuyên partition/sink |
-| Aggregate | Local partial + combiner | Incremental keyed/window state | Shuffle/fan-in + checkpoint |
-| Hoàn thành | Manifest + tất cả task + publish | Theo window/checkpoint; luồng vô hạn | Barrier và commit protocol |
-| Retry | Chạy lại task/job | Replay từ checkpoint | Attempt failover, speculative |
-| Backpressure | Chunk size và staging quota | Bounded queues/state budget | Broker lag, hot key, network |
-| Oracle | Single-thread trên mẫu/snapshot | Replay sample từ nguồn canonical | So nguồn tại mốc nhất quán |
+| Source scope | Input snapshot/file/range | Offsets/LSNs and event-time windows | Multiple partitions/sources |
+| Work split | Chunks or hash keys | Keyed operators, partitions | Shard/worker ownership |
+| Ordering | Can sort before folding | Sequences, gap buffers, watermarks | Routing/epochs/fencing |
+| Dedup | In-batch Set/Map | Durable state with replay horizon | Cross-partition/sink scope |
+| Aggregation | Local partials + combiner | Incremental keyed/window state | Shuffle/fan-in + checkpoints |
+| Completion | Manifest + all tasks + publish | By window/checkpoint; infinite stream | Barriers and commit protocol |
+| Retries | Re-run task/job | Replay from checkpoint | Attempt failover, speculation |
+| Backpressure | Chunk sizes and staging quotas | Bounded queues/state budgets | Broker lag, hot keys, network |
+| Oracle | Single-thread on sample/snapshot | Replay sample from canonical source | Compare source at consistent cut |
 
-### 15.1. Batch: chia theo dòng hay theo khóa?
+### 15.1. Batch: split by row or by key?
 
-Nếu tác vụ là chuẩn hóa/parse độc lập, chia theo chunk có thể hợp lý. Nếu tác vụ là state machine theo `orderId`, cần:
+For independent normalization/parsing, chunk splitting works cleanly. For a per-`orderId` state machine:
 
-- Route toàn bộ thao tác cùng order tới một owner, hoặc
-- Có một giai đoạn tập hợp/sort theo sequence trước khi apply, hoặc
-- Dùng cơ chế state backend có ordering/transaction phù hợp.
+- Route all operations for an order to one owner, or
+- Group/sort by sequence prior to applying, or
+- Use a state backend supporting required ordering/transactions.
 
-**Không đồng nhất** “có 8 CPU core” với “chia một chuỗi UPDATE/DELETE của cùng order thành 8 phần có thể gộp bằng cộng số”.
+**Never equate** "we have 8 CPU cores" with "we can split an order's `UPDATE/DELETE` stream into 8 pieces and merge them by adding numbers."
 
-### 15.2. Streaming: dữ liệu đến muộn và window revision
+### 15.2. Streaming: late arrivals and window revisions
 
-Ở cửa sổ event time, nhiều worker có thể phát các partial tại những thời điểm khác nhau. Watermark không phải source offset và không tự cung cấp global order.
+In event-time windows, workers may emit partials at different times. Watermarks are not source offsets and do not provide global total ordering.
 
-Nếu một event cũ hợp lệ tới sau kết quả on-time nhưng trước `FINAL`:
+If a valid older event arrives after an on-time emission but before `FINAL`:
 
-- Window state có thể cần update và phát bản **revision**.
-- Sink hiểu output là **snapshot/upsert** hay **delta** phải rõ.
-- Replays cùng event không được cộng trùng.
-- Checkpoint phải bảo toàn state/window/version/offset.
+- Window state must update and emit a **revision**.
+- Sinks must know whether outputs are **snapshots/upserts** or **deltas**.
+- Replaying the same event must never double-count.
+- Checkpoints must preserve state/windows/versions/offsets together.
 
-Tính đúng của per-key state là cần, nhưng **không đủ** cho một window result toàn cục nếu mốc watermark/epoch chưa được phối hợp.
+Per-key state accuracy is necessary, yet **insufficient** for a global window result unless watermarks/epochs align properly.
 
-### 15.3. Phân tán: mất thứ tự sau rebalance
+### 15.3. Distributed: ordering loss after rebalance
 
-Giả sử khóa `A` chuyển từ worker W1 sang W2:
+Suppose key `A` moves from worker W1 to W2:
 
 ~~~text
-W1 xử lý A v5
-W2 bắt đầu A v6
-W1 còn một retry A v4 đến sau
+W1 processes A v5
+W2 starts A v6
+W1 still has a retry for A v4 arriving late
 ~~~
 
-Nếu W1 vẫn có quyền ghi sink, nó có thể ghi đè state mới bằng một kết quả cũ. Thiết kế phải có:
+If W1 can still write to the sink, it can overwrite newer state with stale data. Your design needs:
 
-- State transfer gồm current value, version, dedup và pending.
-- Epoch/lease/fencing để owner cũ không tiếp tục commit.
-- Checkpoint/offset tương ứng.
-- Sink từ chối version cũ và upsert idempotent.
-- Kiểm tra lại trên snapshot nguồn/manifest sau rebalance.
+- State transfer including current value, version, dedup, and pending items.
+- Epochs/leases/fencing blocking stale owners from committing.
+- Aligned checkpoints/offsets.
+- Sinks rejecting older versions via idempotent upserts.
+- Post-rebalance reconciliation against source snapshots/manifests.
 
-**Keyed routing chỉ có giá trị khi được bảo toàn qua toàn bộ vòng đời worker, không chỉ lúc vừa khởi tạo cluster.**
+**Keyed routing only holds value if preserved across the entire worker lifecycle, not just at cluster startup.**
 
-## 16. Retry, checkpoint, transaction và exactly-once
+## 16. Retries, Checkpoints, Transactions, and Exactly-Once
 
-### 16.1. Một tình huống crash phổ biến
+### 16.1. A common crash scenario
 
 ~~~mermaid
 sequenceDiagram
@@ -1207,80 +1207,80 @@ sequenceDiagram
     participant W as Worker
     participant S as Sink
     SRC->>W: Event A v2
-    W->>W: Áp dụng A=120
+    W->>W: Apply A=120
     W->>S: Upsert A=120 v2
-    S-->>W: Commit thành công
-    Note over W: Crash trước checkpoint/ack
+    S-->>W: Commit succeeded
+    Note over W: Crash before checkpoint/ack
     SRC->>W: Replay Event A v2
-    Note over W: Nếu không có idempotency, sink có thể bị tác động lần hai
+    Note over W: Without idempotency, sink may apply effect a second time
 ~~~
 
-Nếu chỉ lưu `AtomicLong` trong RAM, sau crash vẫn mất state. Muốn tính đúng sau retry phải thiết kế **quan hệ giữa state, tiến độ nguồn và tác động ở sink**.
+Even with `AtomicLong` in RAM, crashes wipe memory state. Post-retry accuracy requires designing **the link between state, source progress, and sink effects**.
 
-### 16.2. Checklist cho tính đúng end-to-end
+### 16.2. End-to-end correctness checklist
 
-1. Source cho phép đọc lại vị trí nào sau crash?
-2. State được checkpoint tại mốc nào, cùng version/offset nào?
-3. Có pending event/gap chưa áp dụng nhưng đã ack không?
-4. Sink ghi **snapshot/upsert** hay delta/append?
-5. Nếu sink đã commit nhưng ACK mất, có thể kiểm tra theo `(key,version)` không?
-6. Một attempt cũ có thể ghi đè kết quả của owner mới không?
-7. Một transaction nguồn cập nhật nhiều khóa có cần xuất hiện nguyên tử ở downstream không?
-8. Có chính sách backfill khi retention của log nguồn hết hạn không?
+1. From what position does the source allow re-reading after a crash?
+2. At which boundary is state checkpointed alongside versions/offsets?
+3. Are any pending/gapped events acked prematurely?
+4. Does the sink write **snapshots/upserts** or deltas/appends?
+5. If the sink committed before an ACK was lost, can retries check `(key,version)`?
+6. Could an old attempt overwrite a new owner's results?
+7. Must a source transaction touching multiple keys appear atomically downstream?
+8. What backfill policy applies once source log retention expires?
 
-**Exactly-once là một bảo đảm theo phạm vi cụ thể**, không tự suy ra từ việc dùng Java Stream API, thread-safe map hay checkpoint của một component.
+**Exactly-once is a scoped guarantee**, never an automatic byproduct of Java Streams, thread-safe maps, or single-component checkpoints.
 
-### 16.3. Snapshot vs delta
+### 16.3. Snapshot vs. delta
 
-Với trạng thái A=120:
+For state `A=120`:
 
 ~~~text
 SNAPSHOT(key=A,version=2,value=120)
 ~~~
 
-ghi lặp vào sink dạng upsert đúng version có thể **không đổi kết quả**, nếu sink từ chối content conflict và version cũ.
+repeating a versioned upsert leaves results **unchanged** if the sink rejects content conflicts and older versions.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 DELTA(key=A,event=v2,add=20)
 ~~~
 
-nếu append/cộng hai lần sau replay có thể đưa state từ 120 thành 140. Delta sink cần idempotency token/dedup/transaction.
+appending/adding twice on replay pushes state from 120 to 140. Delta sinks require idempotency tokens, dedup, or transactions.
 
-**Không thể đánh giá song song hóa chỉ bằng tính đúng của `Map` trong worker mà bỏ sink và failure semantics.**
+**Never judge parallelization purely by in-worker `Map` correctness while ignoring sinks and failure semantics.**
 
-## 17. Tăng song song theo từng bước và đo lường có kiểm soát
+## 17. Scaling Parallelism Incrementally with Controlled Measurement
 
-Một kế hoạch triển khai an toàn:
+A safe rollout plan:
 
-1. **Chốt baseline:** phiên bản rules/schema, input snapshot, output và bộ test tình huống biên.
-2. **Đưa các bước stateless sang song song trước:** decode, parse, normalize thuần hàm.
-3. **Thêm partition theo key:** chuyển state mutation cho owner, giữ per-key order.
-4. **Thiết kế fan-in đúng:** chỉ gộp kết quả task logic một lần, có barrier/manifest.
-5. **Thêm retry/fault injection:** lỗi ở worker, coordinator, sink và checkpoint.
-6. **Đối soát trên nhiều seed, worker count và phân bố khóa.**
-7. **Đo hiệu năng sau correctness gate:** throughput, p95/p99 latency, lag, CPU, GC, allocation và chi phí điều phối.
-8. **Tăng dần tỷ lệ tải:** theo dõi canary/shadow run và có đường rollback.
+1. **Lock baseline:** rules/schema versions, input snapshot, outputs, and edge-case tests.
+2. **Parallelize stateless steps first:** pure decoding, parsing, and normalization.
+3. **Add key partitioning:** move state mutations to key owners preserving per-key order.
+4. **Build proper fan-in:** merge each logical task once using barriers/manifests.
+5. **Inject faults/retries:** fail workers, coordinators, sinks, and checkpoints.
+6. **Reconcile across seeds, worker counts, and key distributions.**
+7. **Benchmark after correctness gate:** throughput, p95/p99 latency, lag, CPU, GC, allocation, and coordination overhead.
+8. **Ramp load gradually:** monitor canary/shadow runs and keep rollback paths ready.
 
-### 17.1. Khi nào tăng worker không tăng throughput?
+### 17.1. When does adding workers fail to increase throughput?
 
-| Nguyên nhân | Dấu hiệu | Cần xem |
+| Cause | Symptom | What to inspect |
 | --- | --- | --- |
-| Hot key | Một worker bận, worker khác rảnh | Key skew, ownership, stateful ordering |
-| Lock contention | Thread chờ nhiều, CPU không tăng hiệu quả | Vùng critical section |
-| Memory bandwidth | CPU bận nhưng events/s không tăng | Object layout, allocation, cache misses |
-| GC pressure | p99 latency xấu đi | Allocation rate, live set, heap |
-| I/O bottleneck | Worker chờ DB/sink | Throughput nguồn, pool, rate limit |
-| Shuffle/network | Fan-in lag tăng | Bytes truyền, projection, partial aggregate |
-| Tiny tasks | Thời gian scheduling chiếm nhiều | Chunk size, granularity |
-| Checkpoint lớn | Throughput dao động | State size, timer và checkpoint overhead |
+| Hot key | One worker busy, others idle | Key skew, ownership, stateful ordering |
+| Lock contention | Threads wait heavily; CPU doesn't scale effectively | Critical section scope |
+| Memory bandwidth | CPU busy yet events/s flat | Object layout, allocation, cache misses |
+| GC pressure | p99 latency degrades | Allocation rate, live set, heap size |
+| I/O bottleneck | Workers wait on DB/sink | Source throughput, pools, rate limits |
+| Shuffle/network | Fan-in lag climbs | Transmitted bytes, projections, partial aggregates |
+| Tiny tasks | Scheduling dominates runtime | Chunk size, granularity |
+| Large checkpoints | Throughput oscillates | State size, timers, checkpoint overhead |
 
-Không tối ưu bằng cách xóa validation, idempotency hoặc rút ngắn state retention **trái hợp đồng** để làm benchmark đẹp.
+Never optimize by deleting validation, idempotency, or shrinking state retention **against contract** just to make benchmarks look good.
 
-### 17.2. Correctness gate trước hiệu năng
+### 17.2. Correctness gate before performance
 
-Một pipeline chỉ được coi là ứng viên tăng worker khi:
+A pipeline qualifies for scaling workers only when:
 
 ~~~text
 sameInputSnapshot = true
@@ -1293,87 +1293,87 @@ sinkCommitVerified = true
 replayAndRetrySafe = true
 ~~~
 
-Đây là **checklist minh họa**, không phải một API Java. Một kiểm tra fail phải giữ trạng thái `BLOCKED/FAILED/INCOMPLETE`, không tự hạ thấp điều kiện khi đã tăng worker.
+This is an **illustrative checklist**, not a Java API. Failing any gate holds status at `BLOCKED/FAILED/INCOMPLETE` rather than relaxing assertions after adding workers.
 
-## 18. Các lỗi và ngộ nhận phổ biến
+## 18. Common Mistakes and Misconceptions
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “`parallelStream()` tự làm nghiệp vụ đúng.” | Nó thay cách thực thi; tính đúng phụ thuộc hàm, collector, state và side effects. |
-| “Không ném exception là thread-safe.” | Data race có thể âm thầm làm mất update. |
-| “Kết quả khớp một lần là đã chứng minh.” | Cần test nhiều interleavings, property, review và lập luận invariant. |
-| “Dùng `ConcurrentHashMap` là đủ.” | Không bảo đảm version order, multi-key atomicity hoặc sink idempotency. |
-| “`volatile` khiến `counter++` atomic.” | Không; cần atomic primitive/lock tùy invariant. |
-| “`synchronizedList` làm mọi chuỗi thao tác atomic.” | Từng thao tác đồng bộ không tự làm transaction nhiều bước. |
-| “Mọi `reduce` đều an toàn khi chạy parallel.” | Combiner phải đúng, phép gộp cần kết hợp và side effects không được phá contract. |
-| “Có thể cộng trung bình của hai partition.” | Phải gộp `(sum,count)` theo trọng số. |
-| “Mọi phép cộng `double` cho cùng kết quả.” | Floating-point không kết hợp chính xác khi đổi cây tính. |
-| “Version lớn hơn giữa hai key nghĩa là xảy ra sau.” | Per-key version chỉ so trong chính khóa. |
-| “Chia cùng key cho nhiều worker giúp nhanh mà không đổi nghĩa.” | `SET`/`ADD` có ordering; cần owner/sequence. |
-| “Dedup local từng partition là dedup toàn cục.” | Sai nếu cùng ID có thể xuất hiện ở nhiều partition. |
-| “Tăng worker nhưng không chờ mọi `Future` vẫn có final.” | Có thể công bố partial. |
-| “Output sink append lại sau retry không sao.” | Có thể double counting. |
-| “Watermark là global offset.” | Là tiến độ event time theo ngữ nghĩa engine, không phải total log order. |
-| “Tăng worker xử lý được mọi bottleneck.” | Có thể bị giới hạn bởi hot key, lock, GC, I/O hoặc network. |
-| “Oracle và candidate khớp nghĩa là nguồn đủ dữ liệu.” | Cả hai có thể cùng thiếu một partition; cần source coverage. |
-| “Một tổng bằng nhau nghĩa là mọi khóa đúng.” | Các sai lệch theo khóa có thể bù trừ. |
+| "`parallelStream()` makes business logic right." | It only changes execution; correctness depends on functions, collectors, state, and side effects. |
+| "Zero exceptions means thread-safe." | Data races can silently drop updates. |
+| "Matching once proves correctness." | Requires varied interleavings, property tests, reviews, and invariant proofs. |
+| "`ConcurrentHashMap` is enough." | Guarantees neither version order, multi-key atomicity, nor sink idempotency. |
+| "`volatile` makes `counter++` atomic." | No; use atomic primitives or locks matching the invariant. |
+| "`synchronizedList` makes multi-step sequences atomic." | Synchronizing individual calls does not make compound operations transactional. |
+| "Every `reduce` is parallel-safe." | Combiner must be valid, associative, and free of contract-breaking side effects. |
+| "You can average two partition averages." | Merge weighted `(sum,count)` instead. |
+| "All `double` sums give identical results." | Floating-point is non-associative across merge trees. |
+| "Higher version on one key means later than another key." | Per-key versions compare only within the same key. |
+| "Splitting one key across workers speeds up without changing meaning." | `SET`/`ADD` require order; keep owner/sequence. |
+| "Per-partition local dedup equals global dedup." | Fails whenever identical IDs span partitions. |
+| "No need to wait for all `Future`s to publish final." | Risks publishing incomplete partials. |
+| "Sink appending again on retry is harmless." | Causes double counting. |
+| "Watermark is a global offset." | Tracks event-time progress per engine rules, not total log order. |
+| "Adding workers fixes every bottleneck." | Can remain capped by hot keys, locks, GC, I/O, or network. |
+| "Oracle matching candidate proves full source read." | Both can miss the exact same partition; verify source coverage. |
+| "Matching grand total means every key is right." | Per-key errors can offset each other. |
 
-## 19. Tự kiểm tra
+## 19. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Phân biệt concurrency với parallelism. Có thể có concurrency khi máy chỉ dùng một core không?
-2. Vì sao cần hợp đồng dữ liệu trước khi chuyển từ vòng lặp tuần tự sang `parallelStream()`?
-3. `HashMap` và `ArrayList` có an toàn khi nhiều thread ghi cùng lúc không?
-4. Vì sao `counter++` trên một biến `volatile long` vẫn có thể lost update?
-5. `ConcurrentHashMap.merge` giải quyết vấn đề nào và **không** giải quyết vấn đề nào của một pipeline có replay và `SET`/`ADD`?
-6. Nếu input có 14 lần nhận, 11 applied, 2 duplicate và 1 invalid, bất biến phân loại là gì?
-7. Tính giá trị cuối của A sau `SET(100), ADD(20), SET(80), ADD(10)`.
-8. Vì sao A có thể được fold trên một worker còn B trên worker khác, nhưng không nên đưa hai lệnh `SET/ADD` của A cho hai worker tự commit tùy ý?
-9. Nếu cùng `(key,seq)` có hai payload khác nhau, có được chọn bản đến sau theo arrival time không?
-10. Nếu A có version 1 và 3 nhưng thiếu 2, phải làm gì theo hợp đồng version liên tiếp?
-11. Vì sao `average` không được gộp bằng trung bình không trọng số giữa hai average?
-12. Floating-point có luôn cho cùng bit kết quả khi đổi cây gộp trong parallel reduction không?
-13. Vì sao so một tổng cuối bằng nhau chưa chứng minh state từng khóa đúng?
-14. Nếu một worker đã ghi sink thành công rồi crash trước checkpoint, lỗi nào có thể xuất hiện?
-15. Dùng `Future.get()` có tác dụng gì đối với completion và memory visibility?
-16. Một kết quả song song khớp oracle trên một dataset đã chứng minh đúng mọi interleavings chưa?
-17. Đưa một cách thay đổi input mà kết quả cuối **phải giữ nguyên**, và một thay đổi **không được giả định giữ nguyên**.
-18. Khi một hot key cần tuần tự, có thể tăng worker để làm nó song song vô hạn không? Những phương án khác là gì?
-19. Nêu các chỉ số hiệu năng nên đo **sau khi** correctness gate qua.
-20. Tại sao source snapshot, dedup scope, checkpoint và sink phải được đưa vào phép kiểm chứng end-to-end?
+1. Distinguish concurrency from parallelism. Can you have concurrency on a single CPU core?
+2. Why do you need a data contract before switching a sequential loop to `parallelStream()`?
+3. Are `HashMap` and `ArrayList` safe for concurrent multi-thread writes?
+4. Why can `counter++` on a `volatile long` still lose updates?
+5. What does `ConcurrentHashMap.merge` solve, and what does it **NOT** solve in a pipeline with replays and `SET`/`ADD`?
+6. Given 14 deliveries, 11 applied, 2 duplicates, and 1 invalid, what is the classification invariant?
+7. Compute A's final value after `SET(100), ADD(20), SET(80), ADD(10)`.
+8. Why can A fold on one worker and B on another, yet two `SET/ADD` commands for A must not commit arbitrarily across two workers?
+9. If the same `(key,seq)` has two different payloads, may you pick whichever arrived later?
+10. If A has versions 1 and 3 while missing 2, what must happen under a contiguous-version contract?
+11. Why cannot `average` merge via an unweighted mean of two averages?
+12. Does floating-point addition always yield bit-identical results across different parallel reduction trees?
+13. Why does one matching grand total fail to prove per-key state accuracy?
+14. If a worker writes to the sink successfully and crashes before checkpointing, what bug can appear?
+15. What does `Future.get()` guarantee regarding completion and memory visibility?
+16. Does matching the oracle on one dataset prove correctness under every thread interleaving?
+17. Give one input change that **must preserve** the final result, and one change **not assumed to preserve** it.
+18. When a hot key requires sequential updates, can adding workers parallelize that key infinitely? What alternatives exist?
+19. Which performance metrics should be measured **after** passing the correctness gate?
+20. Why must source snapshots, dedup scope, checkpoints, and sinks all be part of end-to-end verification?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Concurrency là các hoạt động có vòng đời xen kẽ; parallelism là thực thi thật cùng lúc. **Có**, một core vẫn có thể xen kẽ các task concurrent.
-2. Vì nhiều phép xử lý có side effects, thứ tự, state và dedup; thay lịch thực thi có thể làm kết quả sai dù phép toán cục bộ hợp lệ.
-3. **Không**, khi cùng ghi mà không có đồng bộ/ownership phù hợp.
-4. Vì `++` gồm nhiều bước đọc/cộng/ghi; `volatile` không tạo một read-modify-write atomic.
-5. `merge` giải quyết cập nhật concurrent theo API map; không tự biết replay, thứ tự version, thay thế state hay transaction với sink.
-6. **14 = 11 + 2 + 1**; mọi delivery thuộc một nhánh.
+1. Concurrency interleaves overlapping task lifecycles; parallelism runs tasks truly simultaneously. **Yes**, one core can interleave concurrent tasks.
+2. Operations often have side effects, ordering, state, and dedup; changing execution schedules breaks results even if local arithmetic looks valid.
+3. **No**, when written concurrently without proper synchronization/ownership.
+4. Because `++` performs read/add/write; `volatile` does not make read-modify-write atomic.
+5. `merge` handles concurrent per-key API updates; it knows nothing about replays, version ordering, state replacement, or sink transactions.
+6. **14 = 11 + 2 + 1**; every delivery enters one branch.
 7. **90**.
-8. A và B độc lập theo hợp đồng; trong A, `SET/ADD` không giao hoán, phải giữ sequence.
-9. **Không**, đây là conflict theo version; cần từ chối và đối soát nguồn.
-10. Phát hiện `VERSION_GAP`, chờ/replay/resync thay vì nhảy qua.
-11. Vì từng trung bình có thể có số mẫu khác nhau; merge `(sum,count)` rồi chia.
-12. **Không**, phép cộng floating-point có làm tròn và không kết hợp chính xác.
-13. Vì sai lệch hai khóa có thể bù nhau; phải đối chiếu từng `(key,version)` và counts.
-14. Replay có thể tạo thêm tác động ở sink, đặc biệt với delta/append; cần idempotency/transaction.
-15. Chờ task hoàn tất, nhận exception và có bảo đảm visibility/happens-before khi lấy kết quả.
-16. **Chưa.** Cần property/differential nhiều ca, stress, fault injection và lý giải invariant.
-17. Xáo interleaving giữa những khóa độc lập theo version có thể giữ final state; đổi `SET` thành `ADD` thì không.
-18. Không chia cùng key tùy ý nếu cần state order; có thể tối ưu phần stateless, phân khối các phép gộp hợp lệ hoặc đổi kiến trúc theo contract.
-19. Throughput, p95/p99 latency, CPU, GC, allocation, lag, lock contention, queue depth, checkpoint và network/shuffle.
-20. Vì thuật toán trong RAM có thể đúng nhưng vẫn thiếu input, đếm trùng sau retry hoặc công bố output chưa commit.
+8. A and B are contractually independent; within A, `SET/ADD` are non-commutative and require sequence order.
+9. **No**, that is a version conflict; reject and reconcile against the source.
+10. Detect `VERSION_GAP`, wait/replay/resync rather than skipping over it.
+11. Because sample counts may differ; merge `(sum,count)` before dividing.
+12. **No**, floating-point addition rounds and is not strictly associative.
+13. Errors across two keys can cancel out; check every `(key,version)` and count.
+14. Replays can re-apply sink effects, especially on delta/append sinks; use idempotency/transactions.
+15. Waits for completion, surfaces exceptions, and establishes visibility/happens-before upon retrieval.
+16. **Not yet.** Requires multi-case property/differential tests, stress tests, fault injection, and invariant reasoning.
+17. Permuting interleavings across independent versioned keys preserves final state; changing `SET` to `ADD` does not.
+18. Cannot arbitrarily split one key if state order is needed; optimize stateless stages, batch associative pieces, or adjust architecture per contract.
+19. Throughput, p95/p99 latency, CPU, GC, allocation, lag, lock contention, queue depth, checkpoints, and network/shuffle.
+20. Because in-RAM algorithms can look right while still dropping inputs, double-counting post-retry, or exposing uncommitted outputs.
 
-## Ghi nhớ
+## Summary
 
-- **Kiểm chứng trước, tăng song song sau.** Chốt hợp đồng, oracle tuần tự, bất biến và nguồn dữ liệu đối chứng rồi mới thay đổi worker count.
-- **Thread safety không đồng nghĩa tính đúng nghiệp vụ.** Atomic map/counter không tự giải quyết replay, ordering, snapshot hay transaction.
-- **Phân chia theo khóa** có thể giúp song song hóa những thực thể độc lập, trong khi vẫn giữ **thứ tự các thao tác không giao hoán** của cùng entity.
-- **Reduce/combiner phải đúng ngữ nghĩa**: phép gộp kết hợp, phần tử đơn vị, overflow, rounding và dedup scope đều quan trọng.
-- **Differential/property/stress/fault tests** tìm các dạng lỗi khác nhau; không một lần chạy thành công nào chứng minh mọi lịch thread đều đúng.
-- **Batch, streaming và phân tán** cần kiểm tra thêm manifest, watermark, checkpoint, sink idempotency, retry và phục hồi.
-- **Chỉ benchmark sau correctness gate**, và đo cả throughput, latency, bộ nhớ, backpressure lẫn kết quả đối soát; không hy sinh chất lượng dữ liệu để đổi số worker.
+- **Verify first, parallelize second.** Lock contracts, sequential oracles, invariants, and reference data before changing worker counts.
+- **Thread safety is not business correctness.** Atomic maps/counters never automatically solve replays, ordering, snapshots, or transactions.
+- **Key partitioning** parallelizes independent entities while preserving **the order of non-commutative operations** within each entity.
+- **Reducers/combiners must match semantics:** associativity, identity, overflow, rounding, and dedup scope all matter.
+- **Differential, property, stress, and fault tests** catch distinct bug classes; no single passing run proves all thread schedules are safe.
+- **Batch, streaming, and distributed pipelines** also require checking manifests, watermarks, checkpoints, sink idempotency, retries, and recovery.
+- **Benchmark only after passing the correctness gate**, measuring throughput, latency, memory, backpressure, and reconciliation together; never sacrifice data quality for extra workers.
 
-Trong **DATA_PROCESSING**, tính đúng của pipeline chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp là điều kiện bắt buộc trước mọi tối ưu concurrency. Một thiết kế tốt không chỉ **tính nhanh hơn**, mà còn chứng minh được **cùng dữ liệu, cùng quy tắc, cùng phạm vi hoàn thành thì kết quả không bị thay đổi bởi mức song song, retry hoặc lịch thực thi**.
+In **DATA_PROCESSING**, correctness of pipelines normalizing, filtering, transforming, joining, grouping, and aggregating is mandatory before any concurrency tuning. A strong design does not merely **run faster**—it proves that **for the same data, rules, and completion scope, results remain invariant under parallelism, retries, and execution schedules**.

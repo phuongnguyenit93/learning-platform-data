@@ -1,170 +1,170 @@
-# Đánh giá namespace, PVC và dữ liệu bền vững trước thay đổi vòng đời
+# Evaluating Namespaces, PVCs, and Persistent Data Before Lifecycle Changes
 
-## Mục tiêu và tình huống
+## Objective and Scenario
 
-Một thay đổi Git có thể chỉ sửa vài dòng nhưng tác động đến dữ liệu đang được ứng dụng sử dụng. Đổi namespace, đổi tên release Helm, xóa Application hoặc tái tạo StatefulSet đều có thể làm thay đổi quan hệ giữa workload và storage. Trạng thái `Synced` chỉ cho biết kết quả đối soát cấu hình trong phạm vi Argo CD; nó không chứng minh dữ liệu cũ còn đọc được hoặc backup có thể phục hồi.
+A Git change modifying just a few lines can affect data actively used by an application. Changing a namespace, renaming a Helm release, deleting an Application, or recreating a StatefulSet can all alter the relationship between workloads and storage. `Synced` status only reports configuration reconciliation within Argo CD's scope; it does not prove old data remains readable or backups are restorable.
 
-Bài học này thuộc phần vòng đời tài nguyên của DEVOPS_ARGO_CD. Mục tiêu là lập được bản đánh giá trước thay đổi: Namespace nào sẽ bị tác động, PVC nào đang được sử dụng, PVC gắn với PV và volume backend nào, chính sách xóa nào có hiệu lực, và phục hồi dữ liệu bằng cách nào nếu kết quả không đúng kế hoạch.
+This lesson belongs to the resource lifecycle section of DEVOPS_ARGO_CD. The goal is to produce a pre-change assessment: which Namespace is affected, which PVCs are in use, which PVs and backend volumes those PVCs bind to, which deletion policies are in effect, and how data will be recovered if results deviate from plan.
 
-Tình huống xuyên suốt là ứng dụng `orders` đang lưu dữ liệu ở PVC `orders-data` trong namespace `commerce`. Nhóm vận hành muốn nâng chart, đổi namespace hoặc dừng Application. Trước khi sync, câu hỏi quan trọng không chỉ là “manifest có hợp lệ không”, mà là “sau thao tác, ứng dụng sẽ dùng dữ liệu nào và dữ liệu hiện tại có thể phục hồi không”.
+The recurring scenario is an `orders` application storing data on PVC `orders-data` in namespace `commerce`. Operations wants to upgrade the chart, switch namespaces, or retire the Application. Before syncing, the critical question is not merely "is the manifest valid," but "after the operation, which data will the app use and can existing data be recovered?"
 
-## 1. Tách cấu hình, object và dữ liệu thực
+## 1. Separating Configuration, Objects, and Actual Data
 
-Có ít nhất bốn lớp cần xem riêng:
+At least four layers must be inspected separately:
 
-| Lớp | Ví dụ | Nguồn bằng chứng |
+| Layer | Examples | Source of Evidence |
 | --- | --- | --- |
-| Desired state | Application, Helm values, Kustomize overlay, manifest PVC | Git và manifest đã render tại revision cụ thể |
-| Object Kubernetes | Namespace, StatefulSet, PVC, PV | API live, UID, owner reference, finalizer |
-| Storage backend | CSI volume, share, disk hoặc bucket liên quan | CSI driver và hệ thống lưu trữ |
-| Dữ liệu ứng dụng | Transaction, file upload, schema, metadata nghiệp vụ | Kiểm tra ứng dụng, backup và thử restore |
+| Desired state | Application, Helm values, Kustomize overlay, PVC manifest | Git and rendered manifests at a specific revision |
+| Kubernetes objects | Namespace, StatefulSet, PVC, PV | Live API, UID, owner references, finalizers |
+| Storage backend | CSI volume, share, disk, or relevant bucket | CSI driver and storage system |
+| Application data | Transactions, uploaded files, schema, business metadata | Application checks, backups, and restore tests |
 
-Git thường lưu yêu cầu tạo storage và cách mount, không chứa nội dung volume. Tạo lại một PVC từ Git có thể cấp một volume rỗng. Tạo lại Deployment thành công có thể chỉ làm ứng dụng khởi động trên volume mới, rồi trông vẫn khỏe mạnh vì ứng dụng tự khởi tạo dữ liệu ban đầu.
+Git usually stores storage requests and mount configurations, not volume contents. Recreating a PVC from Git may provision an empty volume. Recreating a Deployment successfully might simply start the app on a fresh volume, looking healthy because the app initializes seed data on startup.
 
-Vì vậy, các bằng chứng sau trả lời những câu hỏi khác nhau:
+Therefore, the following pieces of evidence answer different questions:
 
 ~~~text
-Manifest giống trước       → cấu hình được khai báo giống trước
-PVC cùng tên               → cùng tọa độ tên trong namespace
-PVC cùng UID               → cùng một lần tồn tại của PVC
-PV và volume handle khớp   → vẫn liên kết storage đã xác định
-Dữ liệu được kiểm tra      → nội dung cần thiết còn sử dụng được
-Restore thử thành công     → đường phục hồi đã được kiểm chứng trong phạm vi thử
+Manifest matches before      → declared configuration matches before
+PVC has same name            → same name coordinates in namespace
+PVC has same UID             → same PVC instance lifetime
+PV and volume handle match   → still linked to the identified storage
+Data verified                → required contents remain usable
+Test restore succeeded       → recovery path verified within test scope
 ~~~
 
-Không dùng một dòng ở trên để suy ra tất cả các dòng còn lại.
+Do not use one line above to infer all the remaining lines.
 
-### 1.1. Chuỗi tác động cần vẽ trước khi sửa
+### 1.1. Impact Chain to Sketch Before Editing
 
 ~~~mermaid
 flowchart TD
-    G[Git và nguồn sinh manifest] --> A[Application / ApplicationSet]
-    A --> N[Namespace và workload]
-    N --> C[PVC trong namespace]
-    C --> V[PV cấp cluster]
-    V --> B[Volume trên storage backend]
+    G[Git and manifest sources] --> A[Application / ApplicationSet]
+    A --> N[Namespace and workloads]
+    N --> C[PVCs in namespace]
+    C --> V[Cluster-scoped PV]
+    V --> B[Volume on storage backend]
     W[StatefulSet / operator / garbage collector] --> C
-    D[Prune / cascade / xóa Namespace] --> N
+    D[Prune / cascade / Namespace deletion] --> N
     D --> C
-    B --> R[Backup, snapshot và đường restore]
+    B --> R[Backups, snapshots, and restore path]
 ~~~
 
-Sơ đồ là danh sách quan hệ cần điều tra, không phải mọi mũi tên đều tồn tại ở mọi hệ thống. Ví dụ PVC của StatefulSet có thể được sinh từ `volumeClaimTemplates` thay vì được Application quản lý trực tiếp bằng một manifest PVC.
+The diagram is a checklist of relationships to investigate, not an assertion that every arrow exists in every system. For example, a StatefulSet's PVC may be generated from `volumeClaimTemplates` rather than directly managed by the Application via a standalone PVC manifest.
 
-## 2. Đánh giá Namespace trước
+## 2. Evaluating the Namespace First
 
-Namespace là phạm vi của PVC, Pod, Secret và nhiều custom resource. PV và StorageClass là resource cấp cluster. Do đó xóa namespace không có nghĩa trực tiếp xóa PV như một object nằm trong namespace, nhưng PVC trong namespace có thể bị xóa, từ đó kích hoạt chính sách xử lý PV/backend. [Kubernetes Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+A Namespace scopes PVCs, Pods, Secrets, and many custom resources. PVs and StorageClasses are cluster-scoped resources. Therefore, deleting a namespace does not directly delete a PV as a namespaced object, yet PVCs inside the namespace can be deleted, triggering PV/backend handling policies. [Kubernetes Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
 
-### 2.1. Namespace do ai quản lý?
+### 2.1. Who Manages the Namespace?
 
-Cần xác định:
+Determine:
 
-- Có manifest `kind: Namespace` trong nguồn Git nào?
-- Application nào đang nhận tracking đối với Namespace?
-- Có Application nền tảng hoặc công cụ khác cùng quản lý metadata của Namespace không?
-- Namespace chứa resource của riêng một ứng dụng hay của nhiều nhóm?
-- Resource được operator tạo có nằm ngoài danh sách manifest trực tiếp không?
-- Có automation dọn môi trường, preview environment hoặc tenant nào có thể xóa Namespace?
+- Which Git source contains a `kind: Namespace` manifest?
+- Which Application receives tracking for the Namespace?
+- Does a platform Application or another tool also manage the Namespace's metadata?
+- Does the Namespace hold resources of a single app or multiple teams?
+- Do operator-created resources sit outside the direct manifest list?
+- Does any environment-cleanup automation, preview environment, or tenant controller delete Namespaces?
 
-`Application.spec.destination.namespace` là thông tin đích. `CreateNamespace=true` hỗ trợ tạo namespace đích nếu thiếu. Không suy từ hai cấu hình đó rằng Namespace chắc chắn được quản lý vòng đời như một manifest Namespace khai báo trong Git.
+`Application.spec.destination.namespace` is destination info. `CreateNamespace=true` helps create the target namespace if missing. Do not infer from those two settings that the Namespace is managed like an explicit Namespace manifest declared in Git.
 
-Hành vi tracking Namespace và `managedNamespaceMetadata` cần đối chiếu phiên bản, manifest và metadata live. Nếu có manifest Namespace tường minh, phải đưa nó vào đánh giá prune/cascade. Tránh tự thêm tracking metadata lên namespace dùng chung để ép ownership. [Argo CD Create Namespace và Namespace Metadata](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace).
+Namespace tracking behavior and `managedNamespaceMetadata` must be checked against version, manifests, and live metadata. If an explicit Namespace manifest exists, include it in prune/cascade evaluation. Avoid manually adding tracking metadata to a shared namespace to force ownership. [Argo CD Create Namespace and Namespace Metadata](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#create-namespace).
 
-### 2.2. Xóa Namespace là phạm vi xóa rộng
+### 2.2. Deleting a Namespace Has Broad Scope
 
-Xóa Namespace yêu cầu cleanup các resource bên trong, kể cả resource không xuất hiện trong Application đang xem. Thao tác là bất đồng bộ; namespace có thể ở `Terminating` trong khi controller tiếp tục xử lý nội dung. [Quản trị và xóa Namespace](https://kubernetes.io/docs/tasks/administer-cluster/namespaces/#deleting-a-namespace).
+Deleting a Namespace triggers cleanup of resources inside it, even resources absent from the Application under review. The operation is asynchronous; the namespace may stay `Terminating` while controllers process contents. [Administering and deleting Namespaces](https://kubernetes.io/docs/tasks/administer-cluster/namespaces/#deleting-a-namespace).
 
-Ví dụ:
+Example:
 
 ~~~text
 commerce
 ├── Deployment orders
 ├── PVC orders-data
-├── Secret kết nối database
-├── Custom resource do operator quản lý
-└── PVC reporting-cache của một Application khác
+├── Database connection Secret
+├── Operator-managed custom resources
+└── PVC reporting-cache from another Application
 ~~~
 
-Nếu Application `orders` quản lý cả Namespace `commerce` và đợt thay đổi xóa Namespace, phạm vi tác động có thể vượt quá tập resource của `orders`. `Delete=false` trên một PVC là chỉ dẫn cho Argo CD trong một ngữ cảnh cleanup, không phải cơ chế ngăn namespace controller xóa PVC.
+If Application `orders` also manages Namespace `commerce` and a change deletes the Namespace, blast radius can exceed `orders`' own resources. `Delete=false` on a PVC is an instruction to Argo CD in a specific cleanup context, not a mechanism stopping the namespace controller from deleting the PVC.
 
-Với namespace dùng chung, nên có một chủ sở hữu vòng đời rõ ràng. Việc nhiều Application cùng triển khai vào một namespace không yêu cầu mỗi Application cùng quản lý manifest Namespace đó.
+For shared namespaces, assign one clear lifecycle owner. Multiple Applications deploying into one namespace does not require each Application to manage that Namespace manifest.
 
-### 2.3. Đổi namespace không phải di chuyển dữ liệu
+### 2.3. Changing Namespace Is Not Moving Data
 
-Đổi `destination.namespace` hoặc namespace của workload tạo ra tập tọa độ resource khác. PVC `commerce/orders-data` và PVC `commerce-v2/orders-data` là hai claim khác nhau.
+Changing `destination.namespace` or workload namespaces creates a different set of resource coordinates. PVC `commerce/orders-data` and PVC `commerce-v2/orders-data` are two distinct claims.
 
-Một thay đổi như vậy cần được đánh giá như migration:
+Such a change must be evaluated as a migration:
 
-1. Tạo nơi đích và điều kiện chạy phù hợp.
-2. Chuyển hoặc phục hồi dữ liệu bằng cơ chế storage/ứng dụng.
-3. Kiểm tra dữ liệu tại nơi đích.
-4. Chuyển lưu lượng và quyền ghi theo kế hoạch.
-5. Chỉ xử lý tài nguyên cũ sau khi có bằng chứng và phương án quay lại phù hợp.
+1. Provision the target location and suitable runtime conditions.
+2. Transfer or restore data using storage/application mechanisms.
+3. Verify data at the target location.
+4. Shift traffic and write permissions according to plan.
+5. Handle old resources only after evidence and a suitable rollback path exist.
 
-Không coi việc ứng dụng ở namespace mới đạt `Healthy` là bằng chứng dữ liệu đã được chuyển.
+Do not treat the application in the new namespace reaching `Healthy` as proof data was migrated.
 
-## 3. Đọc chuỗi PVC → PV → backend
+## 3. Tracing PVC → PV → Backend
 
-PVC là yêu cầu và liên kết sử dụng storage trong namespace. PV biểu diễn storage ở cấp cluster. Sau khi bound, phải xem cả PVC và PV live, không chỉ StorageClass hoặc file YAML.
+A PVC is a storage request and binding within a namespace. A PV represents cluster-level storage. Once bound, inspect both live PVC and live PV, not just the StorageClass or YAML file.
 
-Một bản kê tối thiểu:
+Minimum inventory:
 
-| Thông tin | Vì sao cần |
+| Information | Why Needed |
 | --- | --- |
-| Cluster, namespace, PVC name và UID | Phân biệt môi trường và lần tồn tại của claim |
-| `spec.volumeName`, PV name và UID | Theo liên kết thật từ claim đến volume |
-| `PV.spec.claimRef`, gồm UID | Đối chiếu claim được bind có đúng object không |
-| StorageClass, CSI driver, volume handle | Tìm storage backend và cơ chế provision |
-| Capacity, access modes, volume mode | Biết yêu cầu sử dụng và giới hạn mount |
-| Reclaim policy live của PV | Dự kiến xử lý khi claim bị xóa |
-| Finalizer, deletion timestamp, owner reference | Nhận biết việc xóa đã bắt đầu hoặc đường GC khác |
-| Workload đang mount và controller sinh claim | Hiểu ai dùng và ai có thể xóa claim |
-| Backup/snapshot/restore gần nhất | Đánh giá khả năng phục hồi |
+| Cluster, namespace, PVC name, and UID | Distinguish environments and claim lifetimes |
+| `spec.volumeName`, PV name, and UID | Follow the real link from claim to volume |
+| `PV.spec.claimRef`, including UID | Verify the bound claim matches the exact object |
+| StorageClass, CSI driver, volume handle | Locate the storage backend and provisioning mechanism |
+| Capacity, access modes, volume mode | Know usage requirements and mount constraints |
+| Live reclaim policy of the PV | Anticipate handling when the claim is deleted |
+| Finalizers, deletion timestamp, owner references | Detect active deletion or other GC paths |
+| Mounting workloads and claim-generating controller | Understand who uses it and who can delete it |
+| Latest backup/snapshot/restore | Assess recoverability |
 
-Dữ liệu nhạy cảm như Secret của ứng dụng không cần được xuất ra chỉ để kiểm kê quan hệ storage. Ghi volume handle trong hồ sơ nội bộ phù hợp vì nó là thông tin định danh hạ tầng, không phải nội dung cần công khai trong bài báo cáo.
+Sensitive data such as application Secrets need not be dumped just to inventory storage links. Recording volume handles in internal records is appropriate as infrastructure identity metadata, not content for public reports.
 
-### 3.1. Reclaim policy nằm ở PV thật
+### 3.1. Reclaim Policy Lives on the Actual PV
 
-| PV reclaim policy | Điều cần dự kiến khi PVC bị xóa |
+| PV Reclaim Policy | What to Expect When the PVC Is Deleted |
 | --- | --- |
-| `Delete` | Với plugin/driver hỗ trợ, PV và storage asset tương ứng có thể bị xóa |
-| `Retain` | Volume được giữ để xử lý thủ công; không tự biến thành một PVC mới đã sẵn sàng cho ứng dụng |
+| `Delete` | With supporting plugins/drivers, the PV and corresponding storage asset may be deleted |
+| `Retain` | Volume is kept for manual handling; does not automatically become a ready new PVC for the app |
 
-PVC bị xóa với PV `Retain` có thể để PV ở trạng thái `Released`. Dữ liệu còn trên backend không đồng nghĩa claim mới cùng tên tự bind lại chính xác. UID của claim cũ vẫn là thông tin cần xem khi lập kế hoạch tái sử dụng.
+Deleting a PVC with a `Retain` PV can leave the PV in `Released` state. Data remaining on the backend does not mean a new claim with the same name automatically rebinds to it cleanly. The old claim's UID remains relevant when planning reuse.
 
-Storage protection có thể trì hoãn xóa PVC/PV đang sử dụng. Đây là cơ chế phối hợp vòng đời, không phải backup hoặc luật giữ dữ liệu vô thời hạn. [Persistent Volumes: lifecycle, protection và reclaiming](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
+Storage protection can delay PVC/PV deletion while in use. This is lifecycle coordination, not a backup or an indefinite data retention guarantee. [Persistent Volumes: lifecycle, protection, and reclaiming](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
 
-### 3.2. StorageClass không thay thế kiểm tra PV hiện có
+### 3.2. StorageClass Does Not Replace Checking Existing PVs
 
-PV được provision động lấy reclaim policy từ StorageClass khi tạo; StorageClass không khai báo policy thì mặc định thường là `Delete` theo API. Đổi policy của class không phải bằng chứng mọi PV đã tồn tại đều đổi theo.
+Dynamically provisioned PVs inherit reclaim policy from the StorageClass at creation; if a StorageClass omits policy, API default is typically `Delete`. Changing a class's policy does not prove existing PVs changed with it.
 
-StorageClass còn ảnh hưởng binding mode, topology và khả năng expansion. `WaitForFirstConsumer` có thể khiến PVC chờ đến khi có Pod tiêu thụ; expansion cần hỗ trợ và không phải cơ chế thu nhỏ volume. [Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/).
+StorageClass also governs binding mode, topology, and expansion capability. `WaitForFirstConsumer` can keep a PVC waiting until a consuming Pod exists; expansion requires support and is not a volume-shrinking mechanism. [Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/).
 
-Nếu phương án bảo toàn cần đổi PV hiện tại sang `Retain`, phải xử lý như thay đổi storage có kiểm soát: xác định đúng PV/claim/backend, cập nhật đúng nguồn sở hữu và đọc lại policy live trước thao tác gây xóa. Không đợi PVC đã bị xóa mới xem policy là gì. [Thay đổi reclaim policy của PV](https://kubernetes.io/docs/tasks/administer-cluster/change-pv-reclaim-policy/).
+If preservation requires switching an existing PV to `Retain`, handle it as a controlled storage change: identify exact PV/claim/backend, update the authoritative source, and re-read live policy before any delete-triggering action. Do not wait until after PVC deletion to check what policy was set. [Change the Reclaim Policy of a PersistentVolume](https://kubernetes.io/docs/tasks/administer-cluster/change-pv-reclaim-policy/).
 
-`Retain` vẫn cần chủ sở hữu xử lý volume được giữ, quyền truy cập, mã hóa và cleanup sau này. Nó không ngăn ứng dụng đang mount ghi hỏng hoặc xóa nội dung bên trong filesystem.
+`Retain` still requires an owner to handle the retained volume, access rights, encryption, and eventual cleanup. It does not prevent a mounted application from corrupting or deleting contents inside the filesystem.
 
-### 3.3. Access mode không chứng minh an toàn dữ liệu
+### 3.3. Access Mode Does Not Prove Data Safety
 
-`ReadWriteOnce` gắn với việc mount đọc/ghi theo node; không nên diễn giải thành “chỉ có một Pod có thể ghi”. Nhiều Pod trên cùng node có thể cùng truy cập trong những cấu hình phù hợp.
+`ReadWriteOnce` relates to per-node read/write mounting; do not interpret it as "only one Pod can write." Multiple Pods on the same node can access it concurrently in applicable setups.
 
-Trong migration database, cần cơ chế phối hợp writer của chính hệ thống, không dựa riêng vào access mode. Mount thành công cũng không chứng minh schema và dữ liệu tương thích với phiên bản ứng dụng mới.
+During database migrations, rely on the system's own writer coordination mechanisms, not solely on access mode. Successful mounting also does not prove schema and data compatibility with a new application version.
 
-## 4. Kiểm tra nguồn tạo PVC và các đường xóa
+## 4. Inspecting PVC Origins and Deletion Paths
 
-Một PVC có thể đến từ:
+A PVC may originate from:
 
-- Manifest PVC được Argo CD quản lý trực tiếp.
-- `volumeClaimTemplates` của StatefulSet.
-- Operator tạo PVC từ custom resource.
-- Công cụ backup/restore hoặc người quản trị tạo sẵn.
-- Một hệ thống khác mà workload hiện tại chỉ tham chiếu.
+- A PVC manifest directly managed by Argo CD.
+- `volumeClaimTemplates` of a StatefulSet.
+- An operator creating PVCs from a custom resource.
+- A backup/restore tool or pre-provisioned by an administrator.
+- Another system that the current workload merely references.
 
-Điều này quyết định nơi phải sửa chính sách. Annotation đặt trong một file PVC không tồn tại trong tập manifest render sẽ không tự lan sang PVC được StatefulSet hoặc operator sinh ra.
+This determines where policies must be edited. An annotation placed in a standalone PVC file absent from rendered manifests will not automatically apply to PVCs generated by a StatefulSet or operator.
 
-### 4.1. StatefulSet retention khác PV reclaim policy
+### 4.1. StatefulSet Retention Differs from PV Reclaim Policy
 
-StatefulSet có thể khai báo:
+A StatefulSet can declare:
 
 ~~~yaml
 spec:
@@ -173,25 +173,25 @@ spec:
     whenScaled: Retain
 ~~~
 
-`whenDeleted` điều khiển claim được tạo từ template khi StatefulSet bị xóa; `whenScaled` áp dụng khi scale giảm replica. Giá trị mặc định là `Retain`. Cơ chế này ổn định từ Kubernetes 1.32, nhưng môi trường cũ cần kiểm tra phiên bản/khả năng hỗ trợ.
+`whenDeleted` governs template-created claims when the StatefulSet is deleted; `whenScaled` applies when scaling down replicas. Default is `Retain`. This mechanism stabilized in Kubernetes 1.32, though older environments require checking version and support.
 
-Nếu policy là `Delete`, controller có thể dùng owner references để PVC được garbage collector xóa theo vòng đời tương ứng. Sau khi PVC bị xóa, reclaim policy của PV tiếp tục quyết định bước storage tiếp theo. Hai policy nằm ở hai tầng. [StatefulSet PVC retention](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#persistentvolumeclaim-retention).
+If policy is `Delete`, the controller may set owner references so PVCs are garbage-collected under that lifecycle. Once a PVC is deleted, the PV's reclaim policy governs the next storage step. The two policies sit at different layers. [StatefulSet PVC retention](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#persistentvolumeclaim-retention).
 
-Ví dụ chuỗi cần đánh giá:
+Example chain to evaluate:
 
 ~~~text
-Scale StatefulSet từ 3 xuống 1
-    → whenScaled của StatefulSet là Delete?
-        → PVC của replica bị loại có bị GC không?
-            → PV tương ứng là Delete hay Retain?
-                → dữ liệu/backend sẽ còn gì?
+Scale StatefulSet from 3 down to 1
+    → Is StatefulSet whenScaled set to Delete?
+        → Will the removed replica's PVC be GC'd?
+            → Is the corresponding PV Delete or Retain?
+                → What will remain of data/backend?
 ~~~
 
-Không suy từ câu “StatefulSet thường giữ PVC” rằng mọi StatefulSet/operator trong môi trường đều giữ claim ở mọi thao tác.
+Do not infer from "StatefulSets normally keep PVCs" that every StatefulSet/operator in the environment retains claims across all operations.
 
-### 4.2. Chính sách Argo CD chỉ chặn đúng đường đi của nó
+### 4.2. Argo CD Policies Only Block Their Own Paths
 
-Ví dụ PVC được quản lý trực tiếp:
+Example directly managed PVC:
 
 ~~~yaml
 metadata:
@@ -199,160 +199,160 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 ~~~
 
-`Prune=false` liên quan cleanup resource dư khi sync; `Delete=false` liên quan cleanup khi Application bị xóa. Hai option không thay đổi reclaim policy của PV.
+`Prune=false` governs extraneous resource cleanup during sync; `Delete=false` governs cleanup on Application deletion. Neither option changes the PV's reclaim policy.
 
-`Prune=confirm` hoặc `Delete=confirm` có thể thêm bước xác nhận theo thao tác, nhưng không tạo backup. Cần sync thành công để metadata live có chính sách dự kiến trước khi thực hiện thay đổi vòng đời. [Argo CD Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+`Prune=confirm` or `Delete=confirm` can add confirmation gates per operation, but they do not create backups. A successful sync is needed so live metadata holds the intended policy prior to lifecycle changes. [Argo CD Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Các cơ chế này không bảo vệ trước mọi nguồn xóa:
+These mechanisms do not guard against every deletion source:
 
-| Đường tác động | Cần xem thêm |
+| Impact Path | What Else to Inspect |
 | --- | --- |
-| Namespace bị xóa | Namespace controller và mọi resource bên trong |
-| StatefulSet scale/delete | PVC retention và owner reference |
-| Operator xóa claim | Chính sách của operator và custom resource |
-| Người dùng xóa trực tiếp PVC/PV | RBAC, admission và quy trình storage |
-| Backend bị xóa bên ngoài Kubernetes | Quyền và retention tại storage provider |
-| Ứng dụng ghi sai dữ liệu | Backup, tính nhất quán và khôi phục ở mức ứng dụng |
+| Namespace deleted | Namespace controller and every resource inside |
+| StatefulSet scaled/deleted | PVC retention and owner references |
+| Operator deletes claim | Operator policies and custom resources |
+| User deletes PVC/PV directly | RBAC, admission, and storage procedures |
+| Backend deleted outside Kubernetes | Permissions and retention at storage provider |
+| Application writes bad data | Backups, consistency, and application-level recovery |
 
-### 4.3. Force và đổi tên có thể làm thay đổi storage identity
+### 4.3. Force and Renaming Can Change Storage Identity
 
-Trước khi dùng `Force`/`Replace` để vượt một lỗi immutable field, hãy xem resource nào sẽ bị tái tạo. Xóa rồi tạo lại PVC có thể cấp volume mới. Đổi tên claim hoặc thay cách chart sinh tên có thể được render thành “tạo resource mới, resource cũ thành dư”.
+Before using `Force`/`Replace` to bypass an immutable field error, check which resources will be recreated. Deleting and recreating a PVC can provision a brand-new volume. Renaming a claim or altering how a chart generates names can render as "create new resource, old resource becomes extraneous."
 
-Đừng dùng một lần sync thành công sau recreate như bằng chứng việc chuyển dữ liệu đã hoàn tất. Với immutable field liên quan storage, cần phương án migration hoặc restore được kiểm chứng.
+Do not use a successful sync after recreate as proof data migration finished. For storage-related immutable fields, prepare a verified migration or restore plan.
 
-## 5. Backup, snapshot và rollback trả lời các câu hỏi khác nhau
+## 5. Backups, Snapshots, and Rollbacks Answer Different Questions
 
-### 5.1. Các mức bằng chứng
+### 5.1. Levels of Evidence
 
-| Bằng chứng | Điều có thể kết luận | Giới hạn |
+| Evidence | What Can Be Concluded | Limitations |
 | --- | --- | --- |
-| PVC Bound | Claim đã có liên kết storage | Không chứng minh nội dung đúng |
-| Pod đọc được một file thử | Mount và đường dữ liệu đó hoạt động | Không chứng minh toàn database nhất quán |
-| Snapshot readyToUse | Storage snapshot sẵn sàng theo cơ chế driver | Chưa chứng minh ứng dụng restore được |
-| Backup job thành công | Công cụ hoàn tất bước backup theo cấu hình | Cần kiểm tra vị trí, quyền, retention và thử phục hồi |
-| Restore vào nơi tách biệt, kiểm tra nghiệp vụ đạt | Có bằng chứng phục hồi trong phạm vi đã thử | Cần ghi phiên bản, dữ liệu, thời gian và điều kiện thử |
+| PVC Bound | Claim has a storage binding | Does not prove contents are valid |
+| Pod reads a test file | Mount and that data path work | Does not prove whole database consistency |
+| Snapshot readyToUse | Storage snapshot ready per driver mechanism | Does not prove app can restore |
+| Backup job succeeded | Tool completed backup step per config | Must verify location, permissions, retention, and test restore |
+| Restore to isolated target, business checks pass | Verified recovery within tested scope | Must record version, data, timestamp, and test conditions |
 
-VolumeSnapshot là API cần CRD/controller và CSI driver hỗ trợ. Snapshot có quan hệ riêng với VolumeSnapshotContent và storage snapshot phía backend; chính sách xóa của snapshot cũng cần được đọc. [Kubernetes Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/).
+VolumeSnapshot is an API requiring CRD/controller and CSI driver support. Snapshots have separate relationships with VolumeSnapshotContent and backend storage snapshots; snapshot deletion policies must also be inspected. [Kubernetes Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/).
 
-VolumeSnapshotClass xác định driver và deletion policy cho snapshot được tạo động. Snapshot bị đặt trong cùng phạm vi namespace hoặc cùng backend không mặc nhiên là bản sao độc lập trước mọi loại sự cố. [Volume Snapshot Classes](https://kubernetes.io/docs/concepts/storage/volume-snapshot-classes/).
+VolumeSnapshotClass determines the driver and deletion policy for dynamically created snapshots. A snapshot stored in the same namespace or same backend is not automatically an independent copy resilient to every failure mode. [Volume Snapshot Classes](https://kubernetes.io/docs/concepts/storage/volume-snapshot-classes/).
 
-### 5.2. Tính nhất quán của dữ liệu
+### 5.2. Data Consistency
 
-Với database, nhiều file và volume có thể cần cùng một điểm nhất quán. Snapshot storage khi ứng dụng vẫn ghi có thể đòi hỏi cơ chế phối hợp của database, flush/quiesce, transaction log hoặc backup ở mức ứng dụng.
+For databases, multiple files and volumes may need a shared consistent point. Storage snapshots taken while an app still writes may require database coordination, flush/quiesce, transaction logs, or application-level backups.
 
-Không áp dụng quy tắc “snapshot đã ready là dữ liệu database chắc chắn tốt” cho mọi driver và database. Quy trình cần theo tài liệu của hệ thống dữ liệu cụ thể.
+Do not apply a blanket rule "snapshot ready means database data is definitely sound" across all drivers and databases. Procedures must follow the specific data system's documentation.
 
-Trước thay đổi, ghi rõ:
+Before changes, document:
 
-- Điểm thời gian dữ liệu có thể phục hồi.
-- Khoảng dữ liệu chấp nhận mất nếu phải restore.
-- Thời gian dự kiến để phục hồi và kiểm tra.
-- Cách giữ lại bản sao sau khi namespace/cluster/backend nguồn không còn.
-- Secret, khóa mã hóa và quyền truy cập cần cho restore.
-- Phiên bản ứng dụng/schema tương thích với bản backup.
+- Point in time to which data can be recovered.
+- Acceptable data loss window if restore is required.
+- Expected time to restore and validate.
+- How copies survive loss of source namespace/cluster/backend.
+- Secrets, encryption keys, and access rights required for restore.
+- Application/schema versions compatible with the backup.
 
-Khoảng dữ liệu chấp nhận mất thường được gọi là RPO; thời gian phục hồi mục tiêu thường được gọi là RTO. Các giá trị phải đi cùng phép thử và năng lực thực tế, không chỉ là con số trong biểu mẫu.
+Acceptable data loss window is commonly called RPO; target recovery time is commonly called RTO. Values must align with real tests and capabilities, not just numbers on a form.
 
-### 5.3. Rollback Git không quay ngược dữ liệu
+### 5.3. Git Rollback Does Not Rewind Data
 
-Một hook nâng schema có thể chạy trước hoặc trong triển khai. Revert commit có thể đưa Deployment về image cũ, nhưng schema hoặc dữ liệu đã chuyển vẫn giữ trạng thái mới.
+A schema-upgrade hook may run before or during deployment. Reverting the commit can roll the Deployment back to an old image, yet migrated schema or data retains its new state.
 
-Cần quyết định riêng:
+Decide separately:
 
 ~~~text
-Khôi phục cấu hình nào?
-Khôi phục dữ liệu từ điểm nào?
-Phiên bản cũ có đọc được dữ liệu/schema hiện tại không?
-Có cần dừng writer trước khi phục hồi không?
-Làm thế nào tránh hai nơi cùng nhận ghi?
+Which configuration to restore?
+From which point to restore data?
+Can the old version read current data/schema?
+Must writers stop before restoring?
+How to prevent two places receiving writes simultaneously?
 ~~~
 
-`Synced` và `Healthy` không thay thế câu trả lời. Nếu chỉ có khả năng tiến về phía trước sau migration, phải nêu rõ trong kế hoạch thay đổi, không gọi mọi thao tác revert là rollback an toàn.
+`Synced` and `Healthy` do not replace these answers. If only forward progress is possible after a migration, state that explicitly in the change plan rather than calling every revert a safe rollback.
 
-## 6. Quy trình đánh giá trước thay đổi
+## 6. Pre-Change Assessment Workflow
 
-### 6.1. Bước 1: mô tả thao tác cụ thể
+### 6.1. Step 1: Describe the Concrete Operation
 
-Không ghi chung “nâng ứng dụng”. Ghi một trigger có thể kiểm chứng:
+Do not write vaguely "upgrade app." Record a verifiable trigger:
 
 ~~~text
 Application: orders-prod
-Nguồn: chart orders từ version X sang version Y
-Revision đã chốt: ...
-Namespace hiện tại: commerce
-Namespace sau thay đổi: commerce
-Tên StatefulSet/PVC dự kiến: ...
-Prune/cascade/recreate có được dùng: ...
-Hook hoặc migration dữ liệu: ...
+Source: orders chart from version X to version Y
+Pinned revision: ...
+Current namespace: commerce
+Post-change namespace: commerce
+Expected StatefulSet/PVC names: ...
+Will prune/cascade/recreate be used: ...
+Hooks or data migrations: ...
 ~~~
 
-Nếu thay đổi đổi namespace hoặc tên claim, đánh dấu đây là thay đổi liên kết storage. Nếu xóa ApplicationSet, xem cả Application con và resource của chúng.
+If the change alters namespace or claim name, flag it as a storage-link change. If deleting an ApplicationSet, inspect child Applications and their resources too.
 
-### 6.2. Bước 2: render và lập tập thay đổi
+### 6.2. Step 2: Render and Compile the Change Set
 
-So sánh tại revision cụ thể:
+Compare at the specific revision:
 
-- Namespace nào được tạo, cập nhật hoặc mất khỏi desired state.
-- PVC nào đổi tên, biến mất hoặc đổi tham số.
-- StatefulSet nào đổi tên, template claim hoặc retention policy.
-- Chart có chuyển `existingClaim` sang tạo claim mới không.
-- Workload đổi `claimName` sang volume nào.
-- Secret, ServiceAccount, endpoint và hook liên quan dữ liệu có đổi không.
+- Which Namespaces are created, updated, or removed from desired state.
+- Which PVCs change names, disappear, or change parameters.
+- Which StatefulSets change names, claim templates, or retention policies.
+- Whether the chart switches from `existingClaim` to creating a new claim.
+- Which volume `claimName` workloads switch to.
+- Whether data-related Secrets, ServiceAccounts, endpoints, and hooks change.
 
-Không chỉ tìm chuỗi `kind: PersistentVolumeClaim`: claim được sinh bởi StatefulSet/operator có thể không xuất hiện như manifest PVC độc lập.
+Do not search only for `kind: PersistentVolumeClaim`: claims generated by StatefulSets/operators may not appear as standalone PVC manifests.
 
-Diff của Argo CD giúp nhìn cấu hình; inventory live và tài liệu controller giúp hiểu tác động dữ liệu. Một diff không có thay đổi PVC vẫn có thể chứa thay đổi StatefulSet retention hoặc hook ảnh hưởng dữ liệu.
+Argo CD diffs help inspect config; live inventories and controller docs clarify data impact. A diff showing zero PVC changes can still contain StatefulSet retention or hook changes affecting data.
 
-### 6.3. Bước 3: nối từng resource đến backend và backup
+### 6.3. Step 3: Link Each Resource to Backend and Backup
 
-Với mỗi tập dữ liệu cần giữ, điền một hàng:
+For each dataset to preserve, fill a row:
 
-| Tập dữ liệu | Workload/nguồn tạo PVC | PVC UID → PV → backend | Đường xóa có thể xảy ra | Cách phục hồi |
+| Dataset | Workload/PVC Generator | PVC UID → PV → Backend | Possible Deletion Paths | Recovery Method |
 | --- | --- | --- | --- | --- |
-| Orders DB | StatefulSet hoặc operator đã xác định | Giá trị live đã chụp | Scale, delete, Namespace, cascade | Backup ID, điểm dữ liệu và kết quả restore |
-| Upload | PVC được quản lý trực tiếp | Giá trị live đã chụp | Prune/rename claim | Snapshot/backup đã kiểm chứng |
-| Audit | Dịch vụ dữ liệu ngoài cluster | Endpoint và chủ sở hữu | Hook/API hoặc thay credential | Runbook của dịch vụ dữ liệu |
+| Orders DB | Identified StatefulSet or operator | Captured live values | Scale, delete, Namespace, cascade | Backup ID, data point, and restore result |
+| Uploads | Directly managed PVC | Captured live values | Prune/rename claim | Verified snapshot/backup |
+| Audit | Off-cluster data service | Endpoint and owner | Hook/API or credential change | Data service's runbook |
 
-Không điền “Retain nên an toàn” vào cột phục hồi. Retain chỉ là một phần của chính sách vòng đời, không phải chứng cứ restore.
+Do not put "Retain so safe" in the recovery column. Retain is only part of lifecycle policy, not restore evidence.
 
-### 6.4. Bước 4: xác định điều kiện dừng và hoàn tất
+### 6.4. Step 4: Define Stop and Completion Criteria
 
-Ví dụ điều kiện dừng trước sync:
+Example pre-sync stop criteria:
 
-- Chưa biết Namespace dùng chung do ai quản lý.
-- Không nối được một PVC quan trọng đến PV/backend.
-- Render đổi tên claim ngoài ý định.
-- Backup gần nhất chưa đọc được hoặc chưa có bằng chứng restore phù hợp.
-- Policy live khác chính sách dùng trong kế hoạch.
-- Chưa có cách phối hợp writer khi chuyển dữ liệu.
-- Không xác định được tác động của hook migration.
+- Shared Namespace owner is unknown.
+- A critical PVC cannot be traced to PV/backend.
+- Render unexpectedly renames a claim.
+- Latest backup is unreadable or lacks matching restore evidence.
+- Live policies differ from policies assumed in the plan.
+- No writer coordination plan exists during data transfer.
+- Migration hook impact is undetermined.
 
-Ví dụ điều kiện hoàn tất:
+Example completion criteria:
 
-- Ứng dụng đọc đúng tập dữ liệu đã xác định.
-- PVC/PV/backend khớp phương án giữ hoặc chuyển.
-- Kiểm tra nghiệp vụ và tính nhất quán đạt.
-- Có chủ sở hữu cho volume/snapshot/resource cũ được giữ.
-- Không có tài nguyên đang chờ xóa ngoài dự kiến.
-- Kế hoạch phục hồi sau thay đổi đã được cập nhật.
+- Application reads the identified dataset.
+- PVC/PV/backend match the retention or migration plan.
+- Business and consistency checks pass.
+- Retained old volumes/snapshots/resources have assigned owners.
+- No unexpected resources remain pending deletion.
+- Post-change recovery plan is updated.
 
-Các điều kiện này phục vụ đánh giá kỹ thuật. Việc có cần bước phê duyệt tổ chức riêng hay không phụ thuộc quy trình của môi trường, không được suy từ trạng thái Argo CD.
+These criteria serve technical evaluation. Whether separate organizational approval gates are required depends on environment processes, not Argo CD status.
 
-## 7. Đọc inventory bằng PowerShell
+## 7. Reading Inventory with PowerShell
 
-Các lệnh dưới đây là hướng dẫn, cần thay context/namespace theo môi trường. Chúng chỉ đọc metadata và liên kết cần thiết.
+The commands below are guidelines; substitute context/namespace per environment. They read only metadata and necessary links.
 
-### 7.1. Namespace và phạm vi resource
+### 7.1. Namespace and Resource Scope
 
 ~~~powershell
 $targetContext = 'lab-k8s'
 $targetNamespace = 'persistent-data-lab'
 
 kubectl --context $targetContext get namespace $targetNamespace -o yaml
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được namespace mục tiêu' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read target namespace' }
 
 $resourceKinds = kubectl --context $targetContext api-resources --verbs=list --namespaced=true -o name
-if ($LASTEXITCODE -ne 0) { throw 'API discovery không hoàn tất' }
+if ($LASTEXITCODE -ne 0) { throw 'API discovery incomplete' }
 
 $inventoryFailures = @()
 foreach ($resourceKind in $resourceKinds) {
@@ -361,27 +361,27 @@ foreach ($resourceKind in $resourceKinds) {
 }
 if ($inventoryFailures.Count -gt 0) {
     $inventoryFailures
-    throw 'Inventory chưa đầy đủ; xác minh các API hoặc quyền list bị lỗi'
+    throw 'Incomplete inventory; verify APIs or list permissions that failed'
 }
 ~~~
 
-Lệnh `get all` không liệt kê mọi resource. Ngay cả vòng lặp discovery trên cũng chỉ bao phủ các API quan sát/list được tại thời điểm đó; lỗi discovery, RBAC hoặc APIService phải được xử lý, không coi danh sách rỗng là namespace chắc chắn trống.
+`get all` does not list every resource. Even the discovery loop above covers only APIs observable/listable at that moment; discovery, RBAC, or APIService errors must be addressed rather than treating an empty list as proof a namespace is empty.
 
-Đọc `deletionTimestamp`, condition và `spec.finalizers` của Namespace nếu nó đang Terminating. Không dùng việc gỡ finalizer Namespace làm bước đầu tiên để dọn một inventory chưa hiểu rõ.
+Inspect `deletionTimestamp`, conditions, and `spec.finalizers` on the Namespace if it is Terminating. Do not remove Namespace finalizers as a first step to clear an poorly understood inventory.
 
-### 7.2. Theo một PVC đến PV
+### 7.2. Tracing a PVC to Its PV
 
 ~~~powershell
 $pvcName = 'demo-data'
 $rawClaim = kubectl --context $targetContext -n $targetNamespace get pvc $pvcName -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được PVC' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read PVC' }
 
 $claim = $rawClaim | ConvertFrom-Json
 $pvName = $claim.spec.volumeName
-if (-not $pvName) { throw 'PVC chưa có volumeName; kiểm tra Pending/binding trước' }
+if (-not $pvName) { throw 'PVC has no volumeName yet; check Pending/binding first' }
 
 $rawVolume = kubectl --context $targetContext get pv $pvName -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được PV đã liên kết' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read bound PV' }
 
 $volume = $rawVolume | ConvertFrom-Json
 [PSCustomObject]@{
@@ -402,19 +402,19 @@ $volume = $rawVolume | ConvertFrom-Json
 }
 
 if ($volume.spec.claimRef.uid -ne $claim.metadata.uid) {
-    throw 'ClaimRef UID không khớp PVC; cần điều tra trước thay đổi'
+    throw 'ClaimRef UID does not match PVC; investigate before changes'
 }
 ~~~
 
-PV không dùng CSI có thể không có `spec.csi`; cần theo loại volume thực tế thay vì kết luận thiếu handle là không có storage.
+Non-CSI PVs may lack `spec.csi`; follow the actual volume type rather than concluding a missing handle means no storage.
 
-Đọc StorageClass theo tên nếu PVC có class, và đọc controller/workload đang tham chiếu claim. Với PVC không có StorageClass, không tự chọn default class rồi coi nó là nguồn gốc của PV hiện tại.
+Inspect the named StorageClass if the PVC specifies one, plus controllers/workloads referencing the claim. For PVCs without a StorageClass, do not pick a default class and assume it originated the current PV.
 
-### 7.3. Tìm Pod đang tham chiếu claim
+### 7.3. Finding Pods Referencing the Claim
 
 ~~~powershell
 $rawPods = kubectl --context $targetContext -n $targetNamespace get pods -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được Pod' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read Pods' }
 
 $podList = $rawPods | ConvertFrom-Json
 $podList.items | Where-Object {
@@ -433,26 +433,26 @@ $podList.items | Where-Object {
 }
 ~~~
 
-Không có Pod hiện tại tham chiếu claim không có nghĩa dữ liệu không còn giá trị. Nó có thể là dữ liệu của replica scale xuống, môi trường đang tạm dừng hoặc tập dữ liệu chờ bàn giao.
+Zero Pods currently referencing a claim does not mean data lost value. It could belong to a scaled-down replica, a paused environment, or a dataset awaiting handover.
 
-## 8. Thực hành: chứng minh dữ liệu còn qua thay Pod
+## 8. Lab: Proving Data Survives Pod Replacement
 
-### 8.1. Phạm vi và điều kiện
+### 8.1. Scope and Prerequisites
 
-Lab dùng một namespace mới, một PVC mới và dữ liệu thử. Không xóa Namespace, PVC hay PV gốc để chứng minh persistence.
+The lab uses a new namespace, a new PVC, and test data. Do not delete the Namespace, PVC, or original PV to prove persistence.
 
-Giả định:
+Assumptions:
 
-- Kubernetes context là `lab-k8s`.
-- Argo CD context là `lab-cd`, control plane ở `argocd`.
-- Có StorageClass lab đã được người quản trị xác định và đủ khả năng provision.
-- AppProject lab cho phép repository, namespace và loại resource cần thiết.
-- Application độc lập, không có hook, auto-sync hoặc Force/Replace.
-- Có quyền đọc PV/StorageClass và exec vào Pod lab để kiểm chứng.
+- Kubernetes context is `lab-k8s`.
+- Argo CD context is `lab-cd`, control plane in `argocd`.
+- A lab StorageClass identified by the administrator with provisioning capability.
+- Lab AppProject permits the needed repository, namespace, and resource types.
+- Standalone Application with no hooks, auto-sync, or Force/Replace.
+- Permissions to read PV/StorageClass and exec into the lab Pod for verification.
 
-Chọn StorageClass thật sau khi đọc policy, provisioner và binding mode. Không tạo một StorageClass tùy ý chỉ để “cho PVC Bound”, vì backend thực tế phụ thuộc driver của cluster.
+Pick a real StorageClass after reading policy, provisioner, and binding mode. Do not invent an arbitrary StorageClass just to "make PVC Bound," because real backends depend on cluster drivers.
 
-Tạo Namespace ngoài đường dẫn workload của Application:
+Create the Namespace outside the Application's workload path:
 
 ~~~yaml
 apiVersion: v1
@@ -461,9 +461,9 @@ metadata:
   name: persistent-data-lab
 ~~~
 
-Apply bằng context lab. Không để namespace này trở thành một resource vô tình bị prune trong bài thử.
+Apply using the lab context. Keep this namespace out of manifests that could be accidentally pruned during the exercise.
 
-### 8.2. PVC và Deployment trong Git
+### 8.2. PVC and Deployment in Git
 
 `persistent-demo/pvc.yaml`:
 
@@ -531,13 +531,13 @@ spec:
             claimName: demo-data
 ~~~
 
-Image và kích thước là lựa chọn cho ví dụ lab. Nếu môi trường dùng registry nội bộ hoặc image đã được kiểm duyệt, thay bằng image có `sh`, `date`, `sync` và `sha256sum` tương ứng.
+Image and size are chosen for the lab example. If your environment uses an internal registry or approved image, substitute one containing `sh`, `date`, `sync`, and `sha256sum`.
 
-Deployment chỉ tạo marker nếu chưa có. Nó không ghi đè marker khi Pod khởi động lại. Một marker cố định được ghi lại mỗi lần start sẽ tạo kết quả giả rằng dữ liệu cũ còn nguyên.
+The Deployment writes the marker only if absent. It does not overwrite the marker when the Pod restarts. A static marker rewritten on every startup would create a false positive that old data survived.
 
-Không đặt PVC vào một wave cần `Bound` xong rồi mới cho Deployment được tạo khi dùng `WaitForFirstConsumer`. Consumer có thể cần tồn tại để provisioning/binding diễn ra. Giữ hai resource trong cùng wave mặc định ở lab và quan sát cơ chế storage.
+Do not put the PVC in a wave requiring `Bound` before creating the Deployment when using `WaitForFirstConsumer`. A consumer may need to exist for provisioning/binding to proceed. Keep both resources in the default wave in the lab and observe storage mechanics.
 
-Commit/push, ghi SHA đầy đủ và tạo Application trỏ vào `persistent-demo` với destination `persistent-data-lab`. Ví dụ:
+Commit/push, record full SHA, and create an Application pointing to `persistent-demo` with destination `persistent-data-lab`. Example:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -556,95 +556,95 @@ spec:
     namespace: persistent-data-lab
 ~~~
 
-`default` chỉ dùng nếu AppProject lab thực tế cho phép; thay bằng project được cấp quyền của môi trường.
+Use `default` only if the lab AppProject permits it; substitute the authorized project for your environment.
 
-### 8.3. Sync và chụp bằng chứng ban đầu
+### 8.3. Sync and Capture Initial Evidence
 
 ~~~powershell
 argocd app sync persistent-demo --argocd-context lab-cd --prune=false --dry-run=false
-if ($LASTEXITCODE -ne 0) { throw 'Sync lab thất bại' }
+if ($LASTEXITCODE -ne 0) { throw 'Lab sync failed' }
 
 kubectl --context lab-k8s -n persistent-data-lab rollout status deployment/persist-demo --timeout=120s
-if ($LASTEXITCODE -ne 0) { throw 'Deployment chưa sẵn sàng; đọc Pod/PVC events' }
+if ($LASTEXITCODE -ne 0) { throw 'Deployment not ready; inspect Pod/PVC events' }
 ~~~
 
-Dùng inventory phần 7 để chụp PVC UID, PV UID, claimRef UID, reclaim policy và backend. Đọc Pod:
+Use section 7 inventory commands to capture PVC UID, PV UID, claimRef UID, reclaim policy, and backend. Read the Pod:
 
 ~~~powershell
 $rawBeforePods = kubectl --context lab-k8s -n persistent-data-lab get pods -l app=persist-demo -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được Pod lab' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read lab Pod' }
 
 $beforePods = $rawBeforePods | ConvertFrom-Json
 $activeBefore = @($beforePods.items | Where-Object { -not $_.metadata.deletionTimestamp })
-if ($activeBefore.Count -ne 1) { throw 'Lab cần đúng một Pod đang hoạt động' }
+if ($activeBefore.Count -ne 1) { throw 'Lab requires exactly one active Pod' }
 
 $podNameBefore = $activeBefore[0].metadata.name
 $podUidBefore = $activeBefore[0].metadata.uid
 
 $hashBefore = kubectl --context lab-k8s -n persistent-data-lab exec $podNameBefore -- sha256sum /data/marker.txt
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được hash marker' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read marker hash' }
 
 $hashBefore
 kubectl --context lab-k8s -n persistent-data-lab exec $podNameBefore -- cat /data/marker.txt
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được marker' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read marker' }
 ~~~
 
-Giữ lại hash và inventory trong phiên làm việc/hồ sơ lab. Hash marker là bằng chứng cho file thử, không phải kiểm tra toàn bộ filesystem.
+Keep the hash and inventory in your session/lab log. Hashing the marker proves integrity for the test file, not a full filesystem verification.
 
-### 8.4. Chỉ thay Pod
+### 8.4. Replace Only the Pod
 
 ~~~powershell
 kubectl --context lab-k8s -n persistent-data-lab delete pod $podNameBefore --wait=true --timeout=90s
-if ($LASTEXITCODE -ne 0) { throw 'Pod cũ chưa xóa hoàn tất; kiểm tra trước khi tiếp tục' }
+if ($LASTEXITCODE -ne 0) { throw 'Old Pod did not finish deleting; check before proceeding' }
 
 kubectl --context lab-k8s -n persistent-data-lab rollout status deployment/persist-demo --timeout=120s
-if ($LASTEXITCODE -ne 0) { throw 'Deployment chưa phục hồi' }
+if ($LASTEXITCODE -ne 0) { throw 'Deployment failed to recover' }
 ~~~
 
-Đây là hành động gián đoạn Pod lab. Kubernetes controller tạo Pod thay thế; không cần thay Git revision hay gọi self-heal để tạo lại Pod do Deployment quản lý.
+This is a lab Pod disruption. The Kubernetes controller creates a replacement Pod; no Git revision change or self-heal is needed to recreate a Deployment-managed Pod.
 
-Đọc lại:
+Read again:
 
 ~~~powershell
 $rawAfterPods = kubectl --context lab-k8s -n persistent-data-lab get pods -l app=persist-demo -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được Pod thay thế' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read replacement Pod' }
 
 $afterPods = $rawAfterPods | ConvertFrom-Json
 $activeAfter = @($afterPods.items | Where-Object { -not $_.metadata.deletionTimestamp })
-if ($activeAfter.Count -ne 1) { throw 'Chưa có đúng một Pod thay thế' }
+if ($activeAfter.Count -ne 1) { throw 'Replacement Pod not yet singular' }
 
 $podNameAfter = $activeAfter[0].metadata.name
-if ($activeAfter[0].metadata.uid -eq $podUidBefore) { throw 'Chưa chứng minh Pod đã thay thế' }
+if ($activeAfter[0].metadata.uid -eq $podUidBefore) { throw 'Pod replacement not yet proven' }
 
 kubectl --context lab-k8s -n persistent-data-lab wait --for=condition=Ready pod/$podNameAfter --timeout=120s
-if ($LASTEXITCODE -ne 0) { throw 'Pod mới chưa Ready' }
+if ($LASTEXITCODE -ne 0) { throw 'New Pod not Ready' }
 
 $hashAfter = kubectl --context lab-k8s -n persistent-data-lab exec $podNameAfter -- sha256sum /data/marker.txt
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được marker từ Pod mới' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read marker from new Pod' }
 
 if (($hashAfter -join '').Trim() -ne ($hashBefore -join '').Trim()) {
-    throw 'Hash marker đã khác; cần điều tra đường mount và nội dung'
+    throw 'Marker hash changed; investigate mount path and contents'
 }
 ~~~
 
-Đọc lại PVC/PV bằng phần 7 và đối chiếu với baseline. Kết quả cần có:
+Re-read PVC/PV using section 7 and compare against baseline. Expected results:
 
-- Pod UID đã đổi.
-- PVC UID và PV đã liên kết vẫn đúng như trước.
-- Marker có cùng hash và nội dung.
-- Không có PVC/PV nhận deletion timestamp ngoài ý định.
+- Pod UID changed.
+- PVC UID and bound PV remain identical to before.
+- Marker has the same hash and content.
+- No unintended deletion timestamp appeared on PVC/PV.
 
-Kết quả chứng minh dữ liệu thử còn qua việc thay Pod trong cấu hình lab này. Nó chưa chứng minh khả năng phục hồi khi mất backend, mất namespace hoặc bị ghi hỏng dữ liệu.
+This confirms test data survives Pod replacement in this lab setup. It does not prove recoverability from backend loss, namespace loss, or data corruption.
 
-## 9. Thử restore tách biệt nếu môi trường có CSI snapshot
+## 9. Testing Isolated Restore If the Environment Has CSI Snapshots
 
-Phần này chỉ áp dụng khi cluster đã có snapshot API/controller và driver hỗ trợ. Nếu chưa có, ghi rõ “chưa kiểm chứng restore qua snapshot”; không thay bằng việc xóa PVC gốc để thử may rủi.
+This section applies only if the cluster already has snapshot APIs/controllers and a supporting driver. If absent, note "snapshot restore not verified"; do not substitute deleting the original PVC to gamble on recovery.
 
-Tập dữ liệu lab hiện chỉ là marker được tạo rồi không ghi tiếp. Điều đó đơn giản hơn database đang có transaction. Không dùng quy trình snapshot marker làm bằng chứng chung về tính nhất quán của database.
+The lab dataset is currently a write-once marker file. That is simpler than a database with active transactions. Do not treat the marker snapshot workflow as general proof of database consistency.
 
-### 9.1. Tạo snapshot của volume lab
+### 9.1. Create a Snapshot of the Lab Volume
 
-Đọc VolumeSnapshotClass và chọn class đúng driver, chính sách xóa đã được xác định. Ví dụ:
+Check VolumeSnapshotClasses and select one with the matching driver and known deletion policy. Example:
 
 ~~~yaml
 apiVersion: snapshot.storage.k8s.io/v1
@@ -658,16 +658,16 @@ spec:
     persistentVolumeClaimName: demo-data
 ~~~
 
-Apply manifest bằng context lab. Đọc snapshot:
+Apply the manifest using the lab context. Read the snapshot:
 
 ~~~powershell
 kubectl --context lab-k8s -n persistent-data-lab get volumesnapshot demo-data-checkpoint -o yaml
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được VolumeSnapshot' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read VolumeSnapshot' }
 ~~~
 
-Chờ và xác nhận `status.readyToUse`, content được bind và không có lỗi. Sau đó đọc VolumeSnapshotContent và deletion policy tương ứng. Không coi một object snapshot mới được tạo nhưng chưa ready là điểm phục hồi đã sẵn sàng.
+Wait and confirm `status.readyToUse`, bound content, and zero errors. Then inspect VolumeSnapshotContent and its deletion policy. Do not treat a newly created snapshot object that is not yet ready as an available restore point.
 
-### 9.2. Restore sang PVC mới
+### 9.2. Restore to a New PVC
 
 ~~~yaml
 apiVersion: v1
@@ -688,9 +688,9 @@ spec:
       storage: 1Gi
 ~~~
 
-Kích thước cần đáp ứng điều kiện restore của snapshot/driver, không nhỏ hơn yêu cầu nguồn. Class phải tương thích driver, mode và topology; không chọn class chỉ vì tên giống nhau.
+Size must meet snapshot/driver restore requirements, no smaller than the source request. The class must be compatible in driver, mode, and topology; do not choose a class solely by similar name.
 
-Mount PVC mới bằng một Pod kiểm tra, không ghi marker tự khởi tạo:
+Mount the new PVC with an inspection Pod that does not write an initialization marker:
 
 ~~~yaml
 apiVersion: v1
@@ -721,102 +721,102 @@ spec:
         claimName: demo-data-restore-check
 ~~~
 
-Apply cả PVC và Pod. Với binding mode chờ consumer, Pod này cũng là consumer giúp quá trình binding tiến triển. Đọc trạng thái Pod và log; hash phải khớp file nguồn. Không sửa dữ liệu nguồn trong quá trình kiểm tra.
+Apply both the PVC and Pod. With wait-for-consumer binding modes, this Pod acts as the consumer enabling binding to progress. Check Pod status and logs; hash must match the source file. Do not modify source data during verification.
 
-Bằng chứng restore cần ghi:
+Restore evidence to record:
 
-| Dữ liệu | Giá trị phải ghi nhận |
+| Data Item | Value to Record |
 | --- | --- |
-| Snapshot | Tên/UID, thời điểm, content, driver |
-| Nguồn | PVC/PV/backend ban đầu |
-| Đích | PVC/PV/backend mới |
-| Nội dung | Marker và hash đối chiếu |
-| Thời gian | Thời gian đến khi đọc được dữ liệu |
-| Giới hạn | Chỉ một file thử, không phải database |
-| Cleanup | Snapshot/PVC/volume nào được giữ hoặc xóa sau lab |
+| Snapshot | Name/UID, timestamp, content, driver |
+| Source | Original PVC/PV/backend |
+| Target | New PVC/PV/backend |
+| Content | Marker and compared hash |
+| Duration | Time until data became readable |
+| Limitations | Single test file only, not a database |
+| Cleanup | Which snapshots/PVCs/volumes are kept or deleted post-lab |
 
-Dọn các tài nguyên thử theo policy đã đọc. Đừng xóa namespace gốc như bước cuối tự động khi chưa có quyết định đối với dữ liệu và snapshot còn lại.
+Clean up test resources according to the inspected policies. Do not automatically delete the original namespace as a final step without deciding what happens to remaining data and snapshots.
 
-## 10. Đánh giá một số thay đổi thường gặp
+## 10. Evaluating Common Changes
 
-| Thay đổi | Điều phải đánh giá trước |
+| Change | What Must Be Assessed First |
 | --- | --- |
-| Nâng chart Helm | Manifest render đổi tên PVC/StatefulSet, existingClaim, hook và retention không |
-| Đổi releaseName hoặc fullnameOverride | Tập resource có bị coi là mới; claim cũ có thành dư không |
-| Đổi destination namespace | Kế hoạch chuyển dữ liệu, Secret/identity, writer và cutover |
-| Scale StatefulSet xuống | whenScaled, owner references và PV reclaim policy |
-| Xóa StatefulSet | whenDeleted và claim do template/operator sinh |
-| Xóa Application cascade | Resource được quản lý trực tiếp, Delete option, Namespace và resource của nhóm khác |
-| Xóa Application non-cascade | Ai nhận quản lý workload/storage, tracking còn lại và chi phí/tài nguyên lưu giữ |
-| Force/Replace để sửa immutable field | Object nào bị tái tạo và volume nào được cấp lại |
-| Revert revision sau migration | Tương thích schema/dữ liệu và khả năng phục hồi riêng |
-| Đổi StorageClass/capacity | Khả năng driver, immutable field, migration, expansion và topology |
-| Đổi cluster đích | Storage có dùng được ở cluster mới không, backup/restore và quyền giải mã |
-| Dọn namespace preview | Có dữ liệu được giữ, snapshot nằm cùng namespace hoặc external resource cần cleanup không |
+| Helm chart upgrade | Do rendered manifests rename PVCs/StatefulSets, change existingClaim, hooks, or retention? |
+| Changing releaseName or fullnameOverride | Will resources be treated as new; will old claims become extraneous? |
+| Changing destination namespace | Data transfer plan, Secrets/identities, writers, and cutover |
+| Scaling StatefulSet down | `whenScaled`, owner references, and PV reclaim policy |
+| Deleting StatefulSet | `whenDeleted` and claims generated by templates/operators |
+| Cascade-deleting Application | Directly managed resources, Delete options, Namespace, and other teams' resources |
+| Non-cascade-deleting Application | Who takes over workload/storage, leftover tracking, and retention costs/assets |
+| Force/Replace to fix immutable field | Which objects get recreated and which volumes get re-provisioned |
+| Reverting revision after migration | Schema/data compatibility and separate recovery capability |
+| Changing StorageClass/capacity | Driver support, immutable fields, migration, expansion, and topology |
+| Changing target cluster | Storage availability in new cluster, backup/restore, and decryption keys |
+| Cleaning preview namespace | Any retained data, same-namespace snapshots, or external resources needing cleanup? |
 
-Một thay đổi nhỏ về tên có thể tác động storage nhiều hơn một thay đổi lớn về image. Hãy dùng tập tọa độ resource đã render và liên kết live để đánh giá, thay vì đếm số dòng YAML thay đổi.
+A small name change can affect storage far more than a major image change. Use rendered resource coordinates and live links for assessment rather than counting changed YAML lines.
 
-## 11. Dấu hiệu cần điều tra thêm
+## 11. Signs Warranting Further Investigation
 
-**PVC mới Bound nhưng ứng dụng “mất dữ liệu”.**
+**New PVC Bound, yet app "lost data."**
 
-So sánh namespace, PVC UID, `volumeName`, PV UID và backend với baseline. Ứng dụng có thể đang dùng volume mới hoặc đường mount khác. Đừng chạy lại job khởi tạo dữ liệu trước khi hiểu nguyên nhân.
+Compare namespace, PVC UID, `volumeName`, PV UID, and backend against baseline. The app may be using a new volume or a different mount path. Do not re-run data initialization jobs before understanding the cause.
 
-**PVC/PV đang Terminating.**
+**PVC/PV stuck in Terminating.**
 
-Đọc finalizer, workload đang dùng, owner references và log controller storage. Trạng thái chờ có thể đang phối hợp unmount/cleanup. Gỡ finalizer không tự phục hồi dữ liệu và có thể bỏ qua công việc cần thiết.
+Inspect finalizers, workloads using it, owner references, and storage controller logs. The wait state may be coordinating unmount/cleanup. Removing finalizers does not restore data and may skip required work.
 
-**PV Retain còn nhưng claim mới chưa bind.**
+**`Retain` PV remains, yet new claim does not bind.**
 
-Retain không phải cơ chế tự phục hồi. Kiểm tra claimRef UID, class, capacity, mode, topology và runbook tái sử dụng của quản trị storage. Không xóa claimRef ngẫu nhiên để làm UI chuyển xanh.
+Retain is not an auto-recovery mechanism. Inspect `claimRef` UID, class, capacity, mode, topology, and storage admin reuse runbooks. Do not randomly clear `claimRef` just to turn UI green.
 
-**PVC Pending trên class WaitForFirstConsumer.**
+**PVC Pending on a `WaitForFirstConsumer` class.**
 
-Kiểm tra có consumer phù hợp và scheduler có thể chọn node hay không. Nếu thiết kế wave đang chờ PVC Bound trước khi tạo consumer, cần sửa quan hệ triển khai thay vì đổi reclaim policy.
+Check whether a matching consumer exists and whether the scheduler can select a node. If wave ordering waits for PVC Bound before creating the consumer, fix deployment ordering instead of changing reclaim policy.
 
-**Snapshot ready nhưng restore Pod không đọc được.**
+**Snapshot ready, yet restore Pod cannot read data.**
 
-Kiểm tra driver/class/topology, volume mode, kích thước, quyền truy cập và lỗi mount. Với dữ liệu ứng dụng, kiểm tra cả tính nhất quán và phiên bản phần mềm đọc dữ liệu.
+Inspect driver/class/topology, volume mode, size, access permissions, and mount errors. For application data, verify consistency and software version reading the data.
 
-**Application đã xóa nhưng volume vẫn tồn tại.**
+**Application deleted, yet volume still exists.**
 
-Đối chiếu ý định non-cascade, Delete=false, Retain, policy operator và snapshot. Đây có thể là retention đúng kế hoạch hoặc tồn dư cần xử lý; cần một chủ sở hữu rõ ràng cho cả hai trường hợp.
+Cross-check non-cascade intent, `Delete=false`, `Retain`, operator policies, and snapshots. This may be planned retention or leftovers needing handling; assign a clear owner in either case.
 
-## 12. Tự kiểm tra và tiêu chí hoàn thành
+## 12. Self-Check and Completion Criteria
 
-**Giữ PVC bằng Delete=false có đủ để xóa Namespace chứa nó không?**
+**Is protecting a PVC with `Delete=false` enough to delete the Namespace containing it?**
 
-Không. Annotation đó không ngăn mọi đường xóa, đặc biệt cleanup namespace. Phải đánh giá Namespace và reclaim policy của PV cùng với chính sách Argo CD.
+No. That annotation does not block every deletion path, especially namespace cleanup. Evaluate the Namespace and PV reclaim policy alongside Argo CD policies.
 
-**Reclaim policy Retain có thay backup không?**
+**Does `Retain` reclaim policy replace backups?**
 
-Không. Nó có thể giữ volume sau khi claim bị xóa, nhưng không tạo bản sao dữ liệu và không tự bảo vệ trước ghi hỏng hoặc sự cố backend.
+No. It can keep the volume after claim deletion, yet it creates no copy of data and does not protect against bad writes or backend failures.
 
-**Thay Pod mà marker còn có chứng minh backup phục hồi được không?**
+**Does the marker surviving Pod replacement prove backups can restore?**
 
-Không. Đó là bằng chứng persistence qua vòng đời Pod. Restore vào một volume mới và kiểm tra dữ liệu là phép thử khác.
+No. That proves persistence across a Pod lifecycle. Restoring into a new volume and verifying data is a separate test.
 
-**Đổi namespace nhưng giữ nguyên tên PVC có dùng lại dữ liệu không?**
+**Does changing namespace while keeping the same PVC name reuse existing data?**
 
-Không thể suy ra như vậy. PVC thuộc namespace; claim cùng tên ở nơi mới là object khác và có thể được cấp volume mới.
+You cannot assume so. PVCs are namespaced; a same-named claim in a new namespace is a different object and may provision a new volume.
 
-**Xóa StatefulSet luôn giữ mọi PVC không?**
+**Does deleting a StatefulSet always keep all PVCs?**
 
-Không nên dùng giả định đó. Đọc policy retention, owner references, cách operator quản lý và phiên bản Kubernetes thực tế.
+Do not rely on that assumption. Check retention policies, owner references, operator handling, and the actual Kubernetes version.
 
-**Revert Git sau hook nâng schema có khôi phục dữ liệu cũ không?**
+**Does a Git revert after a schema-upgrade hook restore old data?**
 
-Không tự động. Cấu hình, schema và nội dung dữ liệu có vòng đời khác nhau; cần phương án tương thích hoặc phục hồi riêng.
+Not automatically. Configuration, schema, and data content have distinct lifecycles; separate compatibility or recovery plans are required.
 
-Bạn hoàn thành bài khi có thể lập một hồ sơ thay đổi với đủ bằng chứng:
+You complete this lesson when you can assemble a change record with sufficient evidence:
 
-- Chủ sở hữu Namespace và phạm vi resource đã rõ.
-- Mỗi tập dữ liệu quan trọng được nối từ workload đến PVC/PV/backend.
-- Các đường xóa, reclaim policy và retention policy live đã được kiểm tra.
-- Manifest render được so sánh ở revision cụ thể, gồm thay đổi tên và nguồn sinh claim.
-- Backup/restore có kết quả, thời điểm và giới hạn được ghi nhận rõ.
-- Có phương án writer/cutover/khôi phục phù hợp với dữ liệu thực.
-- Có người tiếp nhận volume, snapshot và resource cố ý giữ lại.
-- Lab phân biệt được persistence qua thay Pod với restore sang volume mới.
+- Namespace owner and resource scope are clear.
+- Each critical dataset is traced from workload to PVC/PV/backend.
+- Deletion paths, reclaim policies, and live retention policies are verified.
+- Rendered manifests are compared at a specific revision, including name changes and claim generators.
+- Backup/restore has recorded results, timestamps, and limitations.
+- Writer/cutover/recovery plans fit real data needs.
+- Someone is assigned to take over retained volumes, snapshots, and resources.
+- The lab distinguishes persistence across Pod replacement from restore into a new volume.
 
-Đánh giá vòng đời có dữ liệu bắt đầu từ việc theo đúng liên kết storage và kết thúc bằng kiểm tra dữ liệu sử dụng được. Git là nguồn cấu hình mong muốn; khả năng giữ và phục hồi dữ liệu cần bằng chứng ở cả Kubernetes, storage backend và ứng dụng.
+Data-aware lifecycle evaluation begins by tracing real storage links and ends by verifying usable data. Git holds desired configuration; keeping and recovering data requires evidence across Kubernetes, storage backends, and applications.

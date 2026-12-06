@@ -1,34 +1,34 @@
-# Xử lý từng sự kiện và xử lý theo vi lô
+# Per-Event Processing and Micro-Batch Processing
 
-> **Chương:** Luồng sự kiện  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Event Streams  
+> **Module:** DATA_PROCESSING — Designing data pipelines across normalization, filtering, transformation, grouping, joins, and aggregation using Java Collections and Stream API. Learners distinguish batch, streaming, and distributed processing while addressing state, time windows, load regulation, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **xử lý từng sự kiện (per-event/record-at-a-time)** và **xử lý theo vi lô (micro-batch)**, xác định điểm giống và khác về đơn vị lập lịch, thời điểm phát kết quả và cách ghi tiến trình.
-2. Phân biệt **event**, **delivery**, **micro-batch thực thi**, **batch dữ liệu hữu hạn**, **cửa sổ event time** và **transaction batch**; không coi mọi ranh giới này là một.
-3. Thiết kế pipeline nhận sự kiện đã chuẩn hóa, lọc, chống trùng, tổng hợp theo khóa và xử lý sự kiện đến muộn với **state tồn tại qua nhiều vi lô**.
-4. Viết ví dụ **Java 17 với Collections/Stream API** mô phỏng xử lý từng event và theo chunk, từ cùng dữ liệu cho **kết quả logic tương đương**.
-5. Đánh giá đánh đổi giữa **độ trễ, throughput, overhead, bộ nhớ, kích thước vi lô và số sự kiện đang chờ**; áp dụng backpressure khi tải đến vượt khả năng xử lý.
-6. Mô tả **offset, checkpoint, commit, idempotency, replay và exactly-once end-to-end**, phân biệt bảo đảm nội bộ của engine với bảo đảm ở sink.
-7. Lập chính sách **event time, watermark, allowed lateness, window state, revision và correction** cho cả hai kiểu xử lý.
-8. Kiểm thử số bản ghi, tổng tiền, trạng thái qua ranh giới vi lô, duplicate, out-of-order, crash/restart, thay đổi số worker và dữ liệu tham chiếu.
+1. Explain **per-event (record-at-a-time) processing** and **micro-batch processing**, identifying similarities and differences in scheduling units, emission timing, and progress recording.
+2. Distinguish **event**, **delivery**, **execution micro-batch**, **finite data batch**, **event-time window**, and **transaction batch** without conflating these boundaries.
+3. Design a pipeline ingesting normalized events, filtering, deduplicating, aggregating by key, and handling late events with **state persisting across micro-batches**.
+4. Write a **Java 17 example using Collections/Stream API** simulating per-event and chunked execution over the same data to yield **logically equivalent outcomes**.
+5. Evaluate trade-offs across **latency, throughput, overhead, memory, micro-batch size, and queued event count**; apply backpressure when load exceeds capacity.
+6. Describe **offsets, checkpoints, commits, idempotency, replay, and end-to-end exactly-once**, distinguishing internal engine guarantees from sink guarantees.
+7. Define **event-time, watermark, allowed lateness, window state, revision, and correction** policies for both execution models.
+8. Test record counts, monetary sums, cross-batch state, duplicates, out-of-order arrivals, crashes/restarts, worker scaling, and reference data.
 
-## 2. Bài toán xuyên suốt: dòng sự kiện thanh toán
+## 2. Running Example: Payment Event Stream
 
-Một dịch vụ thanh toán phát các sự kiện theo thời gian. Consumer DATA_PROCESSING cần:
+A payment service emits events over time. The DATA_PROCESSING consumer must:
 
-- Validate và chuẩn hóa về bản ghi có kiểu.
-- Chỉ giữ `CAPTURED` với đơn vị `VND` để tính tổng tiền đã thu; `FAILED` không phải một khoản đã thu.
-- Nhận diện một `eventId` phát lại để không cộng hai lần.
-- Tổng hợp theo khóa `(accountId, minuteStartUtc)` dựa trên **thời điểm nghiệp vụ xảy ra**.
-- Phát các thay đổi kết quả và lưu trạng thái để có thể khôi phục.
+- Validate and normalize records into typed models.
+- Keep only `CAPTURED` in `VND` for collected revenue; `FAILED` is not collected money.
+- Recognize replayed `eventId` values so they are not summed twice.
+- Aggregate by `(accountId, minuteStartUtc)` based on **business occurrence time**.
+- Emit result updates and persist state for recovery.
 
-Dữ liệu nhận theo **thứ tự đến consumer**, không nhất thiết theo `occurredAt`:
+Records arrive in **consumer receipt order**, not necessarily `occurredAt` order:
 
-| Thứ tự nhận | eventId | accountId | eventType | occurredAt (UTC) | amountVnd |
+| Receipt Order | eventId | accountId | eventType | occurredAt (UTC) | amountVnd |
 | ---: | --- | --- | --- | --- | ---: |
 | 1 | EVT-01 | A | CAPTURED | 10:00:05 | 100000 |
 | 2 | EVT-02 | A | CAPTURED | 10:00:40 | 50000 |
@@ -39,167 +39,167 @@ Dữ liệu nhận theo **thứ tự đến consumer**, không nhất thiết th
 | 7 | EVT-06 | B | CAPTURED | 10:00:58 | 20000 |
 | 8 | EVT-07 | B | CAPTURED | 10:01:15 | 40000 |
 
-Tất cả timestamps thuộc **ngày 29/11/2026 theo UTC** trong ví dụ. Bản ở vị trí 4 là **delivery lặp** của EVT-02, không phải giao dịch mới. EVT-06 đến sau một bản ghi thuộc phút 10:01 nhưng thực tế xảy ra **phút 10:00**.
+All timestamps belong to **November 29, 2026 UTC** in the example. Record 4 is a **duplicate delivery** of EVT-02, not a new transaction. EVT-06 arrives after a 10:01 record yet actually occurred in **minute 10:00**.
 
-Nếu quy tắc dedup là **mỗi eventId CAPTURED chỉ đóng góp một lần**, kết quả mong đợi:
+If the dedup rule is **each CAPTURED eventId contributes once**, expected results are:
 
-| Khóa nhóm | Số sự kiện CAPTURED phân biệt | Tổng VND |
+| Group Key | Distinct CAPTURED Events | Total VND |
 | --- | ---: | ---: |
 | A / 10:00 | 2 | 150000 |
 | A / 10:01 | 1 | 30000 |
 | B / 10:00 | 2 | 90000 |
 | B / 10:01 | 1 | 40000 |
-| **Tổng** | **6** | **310000** |
+| **Total** | **6** | **310000** |
 
-Đối soát:
+Reconciliation:
 
 \[
 100000+50000+70000+30000+20000+40000
 =310000\ \text{VND}.
 \]
 
-Dữ liệu nguồn có **8 deliveries**, gồm **7 deliveries CAPTURED**, **1 FAILED** và **1 delivery CAPTURED bị trùng**. Mọi kiểu xử lý đáp ứng cùng hợp đồng phải cho sáu đóng góp CAPTURED và tổng **310000 VND**, dù cách lập lịch/ghi đích khác nhau.
+The source contains **8 deliveries**: **7 CAPTURED deliveries**, **1 FAILED**, and **1 duplicate CAPTURED delivery**. Any execution mode following the same contract must produce six CAPTURED contributions totaling **310000 VND**, regardless of scheduling or sink writing style.
 
-**Câu hỏi trọng tâm:** consumer nên nhận rồi xử lý **từng event ngay**, hay gom nhiều event thành **vi lô** trước khi thực thi? Lựa chọn đó **không được làm thay đổi nghĩa của dữ liệu**.
+**Core question:** should the consumer process **each event immediately**, or group multiple events into **micro-batches** before execution? That choice **must not change the meaning of the data**.
 
-## 3. Xử lý từng sự kiện là gì?
+## 3. What Is Per-Event Processing?
 
-### 3.1. Đơn vị xử lý
+### 3.1. Processing Unit
 
-Với **per-event processing**, khi một event đến hoặc được poll từ nguồn, hệ thống có thể lập tức áp dụng các bước:
+In **per-event processing**, as soon as an event arrives or is polled from the source, the system can apply steps right away:
 
 ~~~text
-Nhận 1 event
+Receive 1 event
   -> parse/validate
   -> normalize
   -> filter/routing
-  -> dedup theo eventId
-  -> cập nhật keyed state
-  -> phát update hoặc đánh dấu sẵn sàng xuất
+  -> dedup by eventId
+  -> update keyed state
+  -> emit update or mark ready for output
 ~~~
 
-Một phép biến đổi không trạng thái như `normalize(event)` thường cho kết quả ngay sau bản ghi đó. Một phép có trạng thái như `sumByAccountAndMinute` có thể phát **giá trị tổng mới** của nhóm sau khi nhận event, hoặc giữ tới một trigger khác.
+A stateless transformation like `normalize(event)` typically yields an output immediately after that record. A stateful operation like `sumByAccountAndMinute` can emit the group's **new running total** upon receiving the event, or hold it until another trigger.
 
-**Xử lý từng event không nhất thiết có nghĩa ghi một request tới database cho mỗi event.** Pipeline có thể xử lý từng bản ghi nhưng **batch I/O**, commit checkpoint theo chu kỳ hoặc gom các cập nhật sink để giảm overhead. “Đơn vị xử lý logic” và “đơn vị ghi vật lý” là hai lựa chọn khác nhau.
+**Per-event processing does not necessarily mean one database request per event.** A pipeline can process record-by-record yet **batch I/O**, commit checkpoints periodically, or coalesce sink writes to reduce overhead. "Logical processing unit" and "physical write unit" are two separate choices.
 
-### 3.2. Ưu điểm
+### 3.2. Advantages
 
-- Có khả năng **phản ứng nhanh** với sự kiện: cảnh báo gian lận, trạng thái đơn hàng, thiết bị IoT, dashboard gần thời gian thực.
-- Các bước `map`/`filter` thuần có thể xử lý ngay, không cần đợi lô đầy hoặc đến tick kế tiếp.
-- Stateful processing có thể cập nhật khóa liên quan ngay khi có event hợp lệ; thích hợp với logic timer/CEP hoặc join yêu cầu phản hồi sớm.
-- Có thể kiểm soát backpressure theo **bản ghi/partition**, tùy engine và nguồn.
+- Enables **fast reaction** to events: fraud alerts, order status updates, IoT devices, near-real-time dashboards.
+- Pure `map`/`filter` steps execute immediately without waiting for a batch to fill or the next tick.
+- Stateful processing updates affected keys right on valid arrivals; suits timers/CEP or low-latency joins.
+- Can enforce backpressure per **record/partition**, depending on engine and source.
 
-### 3.3. Đánh đổi
+### 3.3. Trade-offs
 
-- Nếu thực hiện một lần RPC, một transaction và một lần flush cho **mỗi event**, overhead CPU/network/disk có thể cao.
-- Nhiều output update liên tục có thể tạo tải cao ở sink và downstream.
-- State và timer vẫn phải được quản lý bền vững; xử lý từng event **không đồng nghĩa không giữ trạng thái**.
-- Khi consumer chậm hơn nguồn, queue vẫn có thể tăng; việc xử lý “ngay” chỉ có ý nghĩa khi **có đủ năng lực và độ trễ ổn định**.
+- Performing an RPC, transaction, and flush for **every event** incurs high CPU/network/disk overhead.
+- Continuous frequent updates can overload sinks and downstream consumers.
+- State and timers still need durable management; per-event **does not mean stateless**.
+- When consumers lag behind sources, queues still grow; "immediate" processing helps only with **sufficient capacity and stable latency**.
 
-Ví dụ A/10:00 sau EVT-01 có tổng tạm **100000 VND**, sau EVT-02 là **150000 VND**. Nếu phát cả hai lần, consumer phải hiểu đó là **hai phiên bản tổng của cùng khóa**, không được cộng `100000+150000` như hai khoản giao dịch độc lập.
+For instance, A/10:00 has a provisional sum of **100000 VND** after EVT-01, then **150000 VND** after EVT-02. If both emit, consumers must treat them as **two versions of the same key's total**, never summing `100000+150000` as independent transactions.
 
-## 4. Xử lý theo vi lô là gì?
+## 4. What Is Micro-Batch Processing?
 
-### 4.1. Gom một tập nhỏ trước khi thực thi
+### 4.1. Gathering a Small Set Before Execution
 
-Với **micro-batch processing**, nguồn liên tục được đọc nhưng hệ thống tạo các **lô nhỏ** theo thời gian, số bản ghi hoặc ngưỡng khác. Mỗi lô trải qua một lượt thực thi, có thể tạo output/commit sau khi xử lý lô.
+In **micro-batch processing**, the source is read continuously, yet the system forms **small batches** by time, record count, or other thresholds. Each batch runs one execution pass, optionally emitting output/commits afterward.
 
 ~~~text
-Poll liên tục / đọc một vùng dữ liệu mới
-  -> tạo micro-batch B1
-  -> transform / join / aggregate với state hiện hành
-  -> ghi output và đánh dấu tiến trình B1
+Continuous poll / read new data range
+  -> form micro-batch B1
+  -> transform / join / aggregate with current state
+  -> write output and mark B1 progress
 
-  -> tạo micro-batch B2
-  -> dùng tiếp state sau B1
-  -> ghi output và tiến trình B2
+  -> form micro-batch B2
+  -> continue using state after B1
+  -> write output and B2 progress
 ~~~
 
-Vi lô có thể được kích hoạt theo:
+Micro-batches can be triggered by:
 
-- **Thời gian:** ví dụ cố gắng lập lịch mỗi 200 ms hoặc 2 giây, tùy engine.
-- **Số phần tử:** ví dụ khi đã có 1.000 event.
-- **Giới hạn byte/tài nguyên:** dừng lấy thêm khi buffer đạt ngưỡng.
-- **Kết hợp các ngưỡng:** đủ số event **hoặc** hết thời gian chờ, giúp tránh lô chờ mãi khi lưu lượng thấp.
+- **Time:** e.g., attempting to schedule every 200 ms or 2 seconds, depending on the engine.
+- **Count:** e.g., once 1,000 events accumulate.
+- **Byte/resource limit:** stop pulling more once the buffer hits capacity.
+- **Combined thresholds:** reaching count **or** timeout, preventing small batches from stalling under low traffic.
 
-**Không phải engine nào cũng triển khai tất cả các kiểu trigger; cú pháp và commit semantics phải tra theo hệ thống thực tế.**
+**Not every engine implements every trigger type; check exact syntax and commit semantics on the target system.**
 
-### 4.2. Chia ví dụ thành vi lô kích thước tối đa 3
+### 4.2. Splitting the Example into Micro-Batches of Max Size 3
 
-Với tám deliveries ở mục 2, ta có thể mô phỏng:
+With the eight deliveries in Section 2, we can simulate:
 
-| Vi lô | Deliveries | CAPTURED mới | CAPTURED lặp | FAILED |
+| Micro-batch | Deliveries | New CAPTURED | Duplicate CAPTURED | FAILED |
 | --- | --- | ---: | ---: | ---: |
 | B1 | EVT-01, EVT-02, EVT-03 | 3 | 0 | 0 |
-| B2 | EVT-02 (lặp), EVT-04, EVT-05 | 1 | 1 | 1 |
+| B2 | EVT-02 (dup), EVT-04, EVT-05 | 1 | 1 | 1 |
 | B3 | EVT-06, EVT-07 | 2 | 0 | 0 |
-| **Tổng** | **8** | **6** | **1** | **1** |
+| **Total** | **8** | **6** | **1** | **1** |
 
-Các tổng đóng góp mới theo vi lô:
+New contribution totals per micro-batch:
 
 ~~~text
 B1: 100000 + 50000 + 70000 = 220000
 B2: 30000                    =  30000
 B3: 20000 + 40000            =  60000
 --------------------------------------
-Toàn run                         310000 VND
+Whole run                        310000 VND
 ~~~
 
-**Quan trọng:** đây là **vi lô theo số deliveries** cho mục đích học tập. Trong hệ thống thực, trigger theo thời gian có thể tạo kích thước B1/B2/B3 khác nhau. Kết quả KPI **không nên phụ thuộc** sự kiện bị chia vào lô nào.
+**Important:** this is a **count-based micro-batch** for learning purposes. In real systems, time triggers may produce varying B1/B2/B3 sizes. KPI numbers **must not depend** on which batch an event fell into.
 
-### 4.3. Một nhóm có thể kéo dài qua nhiều vi lô
+### 4.3. A Group Can Span Multiple Micro-Batches
 
-Khóa `(B,10:00)` nhận EVT-03 trong **B1** (+70000), rồi EVT-06 trong **B3** (+20000). Tổng cuối là **90000**.
+Key `(B,10:00)` receives EVT-03 in **B1** (+70000), then EVT-06 in **B3** (+20000). The final sum is **90000**.
 
-Nếu mỗi micro-batch `GROUP BY` rồi publish hai kết quả **70000** và **20000** mà consumer coi cả hai là hai tổng cuối độc lập, báo cáo có thể sai. Cần biết output là:
+If each micro-batch runs `GROUP BY` and publishes **70000** and **20000** while consumers treat both as independent final totals, reports break. Outputs must explicitly be:
 
-- **Delta**: cộng 70000 rồi +20000, kèm ID để tránh cộng lặp.
-- **Upsert total**: B1 công bố 70000, B3 **thay thế** bằng 90000.
-- **Finalized window**: chờ cửa sổ được chốt theo event-time policy rồi mới phát một kết quả cuối, nếu nghiệp vụ cho phép.
+- **Delta**: add 70000 then +20000, with IDs to prevent double-adding.
+- **Upsert total**: B1 publishes 70000; B3 **replaces** it with 90000.
+- **Finalized window**: wait for the window to close under event-time policy before emitting one final result, if business allows.
 
-Đó là ba **chế độ output khác nhau**; không được dùng lẫn.
+These are three **distinct output modes**; never mix them.
 
-## 5. Phân biệt những loại ranh giới thường bị nhầm
+## 5. Distinguishing Commonly Confused Boundary Types
 
-| Khái niệm | Định nghĩa | Tác động |
+| Concept | Definition | Impact |
 | --- | --- | --- |
-| **Event** | Một thay đổi/thông báo nghiệp vụ với ID/kiểu/timestamp | Đơn vị dữ liệu logic |
-| **Delivery** | Một lần event được giao cho consumer | Một event có thể được giao nhiều lần |
-| **Per-event operation** | Một lời gọi xử lý trên một delivery | Có thể cập nhật state và tạo output |
-| **Micro-batch** | Một nhóm deliveries được thực thi trong một lần/tick | Đơn vị lập lịch/tài nguyên/tiến trình |
-| **Window event time** | Tập sự kiện thuộc một khoảng thời gian nghiệp vụ | Đơn vị tính KPI/tổng hợp theo thời gian |
-| **Batch hữu hạn** | Phạm vi dữ liệu đã chốt với điểm kết thúc | Có thể đọc lại/tái tính toàn bộ |
-| **Chunk trong RAM** | Tối đa C record giữ cùng lúc để tối ưu bộ nhớ | Không tự quy định commit/window |
-| **Transaction batch** | Nhiều ghi đích được commit theo một giao dịch | Atomicity tùy sink/giao thức |
+| **Event** | A business change/notification with ID/type/timestamp | Logical data unit |
+| **Delivery** | One delivery attempt of an event to a consumer | One event may be delivered multiple times |
+| **Per-event operation** | One processing invocation on one delivery | May update state and produce output |
+| **Micro-batch** | A group of deliveries executed in one tick/run | Scheduling/resource/progress unit |
+| **Event-time window** | Events belonging to a business time interval | Unit for time-based KPIs/aggregations |
+| **Finite batch** | Fixed data scope with an end point | Can be fully re-read/recomputed |
+| **In-memory chunk** | At most C records held simultaneously for memory control | Does not govern commits/windows |
+| **Transaction batch** | Multiple sink writes committed in one transaction | Atomicity depends on sink/protocol |
 
-**Một vi lô không phải một cửa sổ event time.**
+**A micro-batch is not an event-time window.**
 
-Ví dụ B3 có EVT-06 xảy ra phút 10:00 và EVT-07 phút 10:01, nên **cùng vi lô nhưng khác cửa sổ nghiệp vụ**. Ngược lại, EVT-03 ở B1 và EVT-06 ở B3 thuộc **cùng cửa sổ B/10:00**.
+For example, B3 contains EVT-06 at 10:00 and EVT-07 at 10:01—**same micro-batch, different business windows**. Conversely, EVT-03 in B1 and EVT-06 in B3 belong to **the same window B/10:00**.
 
-Nếu dùng “thời điểm vi lô bắt đầu” thay cho `occurredAt` để gán nhóm, kết quả sẽ phụ thuộc scheduler hoặc lúc hệ thống bận, không còn là KPI “phút xảy ra thanh toán”.
+Using "micro-batch start time" instead of `occurredAt` for grouping makes KPIs depend on scheduler jitter or busy periods instead of "minute payment occurred."
 
-## 6. Kiến trúc và mô hình lập lịch
+## 6. Architecture and Scheduling Models
 
-### 6.1. Hai nhánh thực thi trên cùng một hợp đồng
+### 6.1. Two Execution Branches Sharing One Contract
 
 ~~~mermaid
 flowchart TB
     S["Broker / event log"] --> N["Parse + validate + normalize"]
-    N --> X{"Chiến lược thực thi"}
-    X --> E["Per-event: xử lý từng delivery"]
-    X --> B["Micro-batch: lấy lô bounded"]
+    N --> X{"Execution strategy"}
+    X --> E["Per-event: process each delivery"]
+    X --> B["Micro-batch: take bounded batch"]
     E --> K["Keyed dedup + window aggregate state"]
     B --> K
     K --> W["Output delta / upsert / finalized"]
     W --> C["Sink + commit/checkpoint"]
-    N --> Q["Quarantine dữ liệu lỗi theo contract"]
+    N --> Q["Quarantine invalid data per contract"]
 ~~~
 
-Cả hai nhánh **phải dùng cùng chuẩn hóa khóa, quy tắc lọc, dedup, event time và business revision** nếu muốn so kết quả. Khác biệt được quan sát chủ yếu ở **đơn vị thực thi, lịch phát/ghi, overhead và độ trễ**.
+Both branches **must share key normalization, filter rules, dedup, event time, and business revisions** to yield comparable outputs. Differences appear primarily in **execution unit, emission schedule, overhead, and latency**.
 
-### 6.2. Per-event không loại trừ batching ở sink
+### 6.2. Per-Event Does Not Preclude Sink Batching
 
-Một engine xử lý từng event có thể duy trì keyed state và đồng thời gom các thao tác ghi sink:
+A per-event engine can update keyed state while batching sink writes:
 
 ~~~text
 E1 -> update state -> enqueue upsert
@@ -207,38 +207,38 @@ E2 -> update state -> enqueue upsert
 E3 -> update state -> enqueue upsert
                          |
                          v
-                 ghi 3 upsert một lần
+                 write 3 upserts once
 ~~~
 
-Nếu ba upsert cùng một khóa, sink có thể chỉ cần **phiên bản cuối** theo chính sách, nhưng phải cẩn thận với consumer cần thấy từng thay đổi hoặc side effects. Chẳng hạn, phát “tổng mới = 150000” có thể thay thế “tổng trước = 100000”, không được làm mất sự kiện gốc nếu downstream là nhật ký kiểm toán từng khoản.
+If three upserts share one key, the sink might only need the **final version** per policy, though care is needed for consumers expecting every transition or side effect. Emitting "new total = 150000" can replace "old total = 100000," yet must not drop raw events if downstream is a per-item audit log.
 
-### 6.3. Micro-batch không loại trừ xử lý từng record bên trong
+### 6.3. Micro-Batch Does Not Preclude Per-Record Processing Inside
 
-Một vi lô thường vẫn thực thi `map`, `filter` và `flatMap` **trên từng bản ghi** của lô. Nó có thể sử dụng vectorization, batch I/O hoặc parallel partition để tối ưu. Vì vậy hai cách không phải đối lập tuyệt đối ở mọi tầng.
+A micro-batch still typically executes `map`, `filter`, and `flatMap` **on individual records** within the batch. It can use vectorization, batch I/O, or partition parallelism for efficiency. Hence the two approaches are not absolute opposites at every layer.
 
-**Đơn vị commit/checkpoint** cũng không nhất thiết trùng chính xác với micro-batch: điều này phụ thuộc engine, nguồn, hạ tầng đích và cấu hình transaction.
+The **commit/checkpoint unit** also need not match the micro-batch 1:1: it depends on the engine, source, target infrastructure, and transaction config.
 
-## 7. Hợp đồng sự kiện và trạng thái
+## 7. Event and State Contracts
 
-### 7.1. Schema canonical
+### 7.1. Canonical Schema
 
-Một event được đưa vào bước nghiệp vụ nên có tối thiểu:
+An event entering business steps should carry at minimum:
 
-| Field | Ý nghĩa | Kiểm tra |
+| Field | Meaning | Validation |
 | --- | --- | --- |
-| `eventId` | ID định danh sự kiện, không phải mỗi delivery | Không rỗng; uniqueness theo phạm vi nguồn |
-| `accountId` | Khóa tài khoản | Hợp lệ theo namespace/tenant |
-| `eventType` | `CAPTURED`, `FAILED` hoặc loại đã định nghĩa | Không tự chấp nhận giá trị lạ |
-| `occurredAt` | Event time của nguồn | Parse có timezone/offset rõ |
-| `amountVnd` | Số tiền VND nguyên, trong miền contract | Kiểm tra overflow/range |
-| `sourcePartition`/`sourceOffset` | Vị trí giao nhận từ broker | Dùng theo quy tắc thứ tự của nguồn |
-| `schemaVersion` | Phiên bản cấu trúc/ngữ nghĩa event | Chuyển đổi về canonical đúng |
+| `eventId` | Event identity, not delivery attempt | Non-blank; uniqueness within source scope |
+| `accountId` | Account key | Valid within namespace/tenant |
+| `eventType` | `CAPTURED`, `FAILED`, or defined types | Never accept unknown values silently |
+| `occurredAt` | Source event time | Parse with explicit timezone/offset |
+| `amountVnd` | Integer VND amount within contract bounds | Check overflow/range |
+| `sourcePartition`/`sourceOffset` | Broker delivery position | Follow source ordering rules |
+| `schemaVersion` | Event structure/semantic version | Convert cleanly to canonical form |
 
-Ví dụ chỉ xử lý `CAPTURED` để tính KPI; `FAILED` có thể vẫn được chuyển sang nhánh giám sát riêng. **Không đồng nhất eventId với offset**: một event nghiệp vụ có thể được giao lại, hoặc xuất qua nhiều nguồn, trong khi offset mô tả vị trí của **bản ghi vật lý trong một phân vùng log**.
+For example, only `CAPTURED` feeds revenue KPIs; `FAILED` may still route to a monitoring branch. **Never equate eventId with offset**: one business event can be redelivered or arrive across sources, while offset locates a **physical record in a log partition**.
 
-### 7.2. State để dedup và aggregate
+### 7.2. State for Dedup and Aggregation
 
-Một pipeline có thể có:
+A pipeline may maintain:
 
 ~~~text
 dedupState[eventId] = normalized event fingerprint / revision
@@ -246,45 +246,45 @@ aggregateState[(accountId, minuteStartUtc)] =
     (count, totalVnd, outputRevision)
 ~~~
 
-Khi nhận CAPTURED hợp lệ:
+Upon receiving a valid CAPTURED event:
 
-1. Kiểm tra event ID có tồn tại trong dedup state không.
-2. Nếu cùng ID và cùng nội dung, coi là delivery lặp và **không cộng lại**.
-3. Nếu cùng ID nhưng nội dung mâu thuẫn, báo conflict; không tự xem là UPDATE hợp lệ.
-4. Nếu mới, tạo khóa theo `eventTime`, cập nhật count/sum và ghi nhận ID đã áp dụng **trong cùng ranh giới khôi phục**.
-5. Phát output theo định dạng delta/upsert/final mà consumer hiểu.
+1. Check whether the event ID exists in dedup state.
+2. If same ID and same content, treat as duplicate delivery and **do not add again**.
+3. If same ID with conflicting content, raise conflict; never treat silently as a valid UPDATE.
+4. If new, compute key from `eventTime`, update count/sum, and record the applied ID **within the same recovery boundary**.
+5. Emit output in delta/upsert/final format understood by consumers.
 
-Để xử lý **UPDATE/DELETE/compensating events**, cần phân biệt `eventId` và `paymentId/revision`, cùng before/after hoặc đóng góp cũ. Mô hình “mỗi eventId CAPTURED mới cộng tiền” chỉ đúng trong **giả định append-only đã xác nhận**.
+Handling **UPDATE/DELETE/compensating events** requires separating `eventId` from `paymentId/revision`, plus before/after images or prior contributions. The rule "every new CAPTURED eventId adds money" holds only under a **verified append-only assumption**.
 
-### 7.3. State xuyên vi lô
+### 7.3. State Across Micro-Batches
 
-Một lỗi thường gặp:
+A common bug:
 
 ~~~text
-B1 có EVT-03: B/10:00 += 70000
-B2 không có B/10:00
-B3 có EVT-06: B/10:00 += 20000
+B1 has EVT-03: B/10:00 += 70000
+B2 has no B/10:00
+B3 has EVT-06: B/10:00 += 20000
 
-SAI: tạo lại map rỗng cho mỗi lô rồi coi mỗi map là tổng cuối.
-ĐÚNG: giữ/restore state của B/10:00 và cập nhật thành 90000,
-      hoặc merge các partial aggregates đúng contract.
+WRONG: create empty map per batch and treat each map as final totals.
+RIGHT: persist/restore state of B/10:00 and update it to 90000,
+       or merge partial aggregates per contract.
 ~~~
 
-Trong ví dụ Java mục 8, `Processor` giữ nguyên qua mọi vi lô. Ngoài JVM thật, state cần bền vững và được phân vùng/khôi phục nhất quán với source progress.
+In the Java example in Section 8, `Processor` persists across all micro-batches. Outside a single JVM, state must be durable and partitioned/restored consistently with source progress.
 
-## 8. Java 17: so sánh hai cách từ cùng một tập deliveries
+## 8. Java 17: Comparing Both Modes on the Same Delivery Set
 
-### 8.1. Phạm vi demo
+### 8.1. Demo Scope
 
-Chương trình Java 17 dưới đây cố tình **không dùng broker hay framework streaming**. Nó nhận một `List<Event>` hữu hạn để mô phỏng cùng một thứ tự deliveries và áp dụng hai cách:
+The Java 17 program below intentionally **uses no broker or streaming framework**. It takes a finite `List<Event>` simulating identical delivery order and applies both approaches:
 
-- **Per-event:** gọi `accept(event)` riêng cho mỗi delivery.
-- **Micro-batch:** chia deliveries thành nhóm kích thước tối đa 3 rồi gọi `accept` cho từng event **bên trong lô**, giữ cùng `Processor` qua các lô.
-- Sau cùng so **toàn bộ các nhóm**, count, sum và số duplicate; phân biệt lịch phát báo cáo với ngữ nghĩa kết quả.
+- **Per-event:** calls `accept(event)` separately for each delivery.
+- **Micro-batch:** splits deliveries into chunks of up to size 3, calling `accept` per event **inside each batch** while reusing the same `Processor` across batches.
+- Finally compares **all groups**, counts, sums, and duplicates, separating emission schedule from result semantics.
 
-Một số giả định: tất cả bản ghi đã chuẩn hóa về `Instant`; eventId duy nhất trong tập CAPTURED trừ các lần giao lại chính bản ghi; không có update/delete/chargeback; không chốt/evict state; xử lý tuần tự. Ví dụ **không triển khai checkpoint, watermark hay exactly-once của broker/sink**.
+Assumptions: all records are normalized to `Instant`; `eventId` is unique among CAPTURED events except redeliveries; no updates/deletes/chargebacks; no window closure/state eviction; sequential execution. The example **does not implement broker/sink checkpoints, watermarks, or exactly-once**.
 
-### 8.2. Code Java 17 đầy đủ
+### 8.2. Complete Java 17 Code
 
 ~~~java
 import java.time.Instant;
@@ -362,7 +362,7 @@ public class PerEventVsMicroBatchExample {
                 Math.addExact(before.totalVnd(), event.amountVnd())
             );
 
-            // Chỉ minh họa một JVM, một thread.
+            // Illustrates single JVM, single thread only.
             seenCaptured.put(event.eventId(), event);
             groups.put(key, after);
             return Outcome.ACCEPTED;
@@ -416,7 +416,7 @@ public class PerEventVsMicroBatchExample {
                 "EVT-03", "B", EventType.CAPTURED,
                 Instant.parse("2026-11-29T10:00:55Z"), 70_000L
             ),
-            // Delivery lặp của EVT-02.
+            // Duplicate delivery of EVT-02.
             new Event(
                 "EVT-02", "A", EventType.CAPTURED,
                 Instant.parse("2026-11-29T10:00:40Z"), 50_000L
@@ -429,7 +429,7 @@ public class PerEventVsMicroBatchExample {
                 "EVT-05", "A", EventType.CAPTURED,
                 Instant.parse("2026-11-29T10:01:02Z"), 30_000L
             ),
-            // Event time phút 10:00, đến sau phút 10:01.
+            // Event time in minute 10:00, arriving after 10:01 record.
             new Event(
                 "EVT-06", "B", EventType.CAPTURED,
                 Instant.parse("2026-11-29T10:00:58Z"), 20_000L
@@ -444,7 +444,7 @@ public class PerEventVsMicroBatchExample {
     public static void main(String[] args) {
         List<Event> source = deliveries();
 
-        // Phương án 1: xử lý từng delivery.
+        // Option 1: per-delivery processing.
         Processor perEvent = new Processor();
         long perEventDuplicates = 0L;
         long perEventFiltered = 0L;
@@ -458,7 +458,7 @@ public class PerEventVsMicroBatchExample {
             }
         }
 
-        // Phương án 2: micro-batch tối đa 3 deliveries.
+        // Option 2: micro-batch of up to 3 deliveries.
         Processor microBatch = new Processor();
         final int batchSize = 3;
 
@@ -522,7 +522,7 @@ public class PerEventVsMicroBatchExample {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 B1 size=3 accepted=3 duplicate=0 filtered=0
@@ -534,41 +534,41 @@ TotalVnd=310000
 RECONCILIATION=PASS
 ~~~
 
-### 8.3. Bài học từ code
+### 8.3. Lessons from the Code
 
-- `Processor.accept` giữ **state theo eventId** và **state theo GroupKey**, không phải một hàm `map` thuần.
-- Khi chạy per-event, state được cập nhật sau **từng delivery**.
-- Khi chạy micro-batch, cùng `Processor` được dùng cho B1, B2 và B3. Vì thế nhóm B/10:00 nhận đóng góp của **hai vi lô khác nhau**.
-- Bản EVT-02 lặp ở B2 được dedup dựa vào thông tin đã ghi ở B1: **dedup không thể chỉ tồn tại trong phạm vi một vi lô** nếu nguồn có replay xuyên lô.
-- EVT-06 ở B3 vẫn thuộc phút 10:00 theo `occurredAt`; không bị đưa vào phút 10:01 vì đến muộn so với một bản ghi khác.
-- `Map.copyOf(groups)` cung cấp ảnh nhìn logic để so sánh; **không phải checkpoint bền vững**.
-- Một `List<Event>` hữu hạn được sử dụng để **mô phỏng** và kiểm chứng. Hệ thống streaming thực không nên nạp toàn bộ topic/log vào `List`.
-- `Math.addExact` giúp phát hiện overflow khi cộng số nguyên; nguồn phải bảo đảm đơn vị tiền và miền giá trị.
-- Không có producer/consumer đa luồng hay commit offset trong demo. Việc cả hai map bằng nhau chỉ chứng minh **ngữ nghĩa logic trên dữ liệu mẫu**, chưa chứng minh exactly-once trong production.
+- `Processor.accept` maintains **per-eventId state** and **per-GroupKey state**, not a pure `map`.
+- Running per-event updates state after **every delivery**.
+- Running micro-batch reuses the same `Processor` across B1, B2, and B3. Thus group B/10:00 receives contributions from **two different micro-batches**.
+- Duplicate EVT-02 in B2 is deduplicated using state recorded in B1: **dedup cannot live solely within one micro-batch** if replays cross batches.
+- EVT-06 in B3 still belongs to minute 10:00 by `occurredAt`; it is not moved into 10:01 merely for arriving after another record.
+- `Map.copyOf(groups)` provides a logical view for comparison; **not a durable checkpoint**.
+- A finite `List<Event>` is used for **simulation** and verification. Real streaming systems must not load an entire topic/log into a `List`.
+- `Math.addExact` catches integer overflow; sources must enforce currency units and value ranges.
+- There are no multi-threaded producers/consumers or offset commits in the demo. Matching maps prove **logical equivalence on sample data**, not production exactly-once.
 
-### 8.4. Chunk theo số lượng khác vi lô theo thời gian
+### 8.4. Count-Based Chunks Differ from Time-Triggered Micro-Batches
 
-Vòng `from += batchSize` trên một danh sách mô phỏng **gom tối đa ba deliveries**, không mô phỏng thực tế một engine lập lịch mỗi 200 ms. Engine thực có thể có:
+Looping `from += batchSize` over a list simulates **grouping up to three deliveries**, not an engine scheduling every 200 ms. Real engines may behave like:
 
 ~~~text
 batchMaxEvents = 1000
 triggerInterval = 200 milliseconds
 
-Nếu batch đủ 1000 trước thời hạn:
-    dispatch hoặc tiếp tục theo scheduler đã định nghĩa
-Nếu đến hạn mà chỉ có 12 events:
-    dispatch 12 events nếu policy cho phép
-Nếu không có sự kiện:
-    xử lý lô rỗng hoặc bỏ trigger tùy engine
+If batch hits 1000 before deadline:
+    dispatch or continue per defined scheduler
+If deadline expires with only 12 events:
+    dispatch 12 events if policy allows
+If no events arrived:
+    run empty batch or skip trigger depending on engine
 ~~~
 
-**Đây là mã giả về chính sách, không phải API chuẩn.** Kích thước và thời điểm commit thực tế còn phụ thuộc backlog, giới hạn nguồn, số partition và engine.
+**This is policy pseudocode, not a standard API.** Actual batch sizes and commit timings also depend on backlog, source limits, partition counts, and engine behavior.
 
-## 9. So sánh độ trễ, throughput và tài nguyên
+## 9. Comparing Latency, Throughput, and Resources
 
-### 9.1. Độ trễ end-to-end
+### 9.1. End-to-End Latency
 
-Độ trễ từ khi xảy ra sự kiện tới khi consumer quan sát kết quả có thể tách:
+Latency from event occurrence until consumers observe the output can be decomposed:
 
 \[
 L_{\text{e2e}}
@@ -577,114 +577,114 @@ L_{\text{e2e}}
 +L_{\text{sink/visibility}}.
 \]
 
-Không phải hệ nào cũng có các thành phần đúng như công thức; đây là mô hình để đo.
+Not every system exhibits all components identically; this is a measurement model.
 
-Với per-event, thường không cần chờ **đến trigger gom vi lô**, nhưng vẫn chờ queue, scheduling CPU, checkpoint/output và sink.
+With per-event, there is usually no wait for **a micro-batch collection trigger**, yet you still wait for queues, CPU scheduling, checkpoints/output, and sink latency.
 
-Với micro-batch có tick lý tưởng **200 ms**, một event đến ngẫu nhiên trong chu kỳ có thể phải đợi **từ gần 0 tới gần 200 ms** trước khi lô bắt đầu; dưới giả định đến đều, không backlog, thời gian chờ trung bình vì tick xấp xỉ **100 ms**. Đây chỉ là **ví dụ lý tưởng**, không phải SLA hoặc độ trễ thực của mọi engine. Lô xử lý lâu hơn chu kỳ, sink chậm hoặc watermark window có thể khiến latency lớn hơn nhiều.
+With micro-batches at an idealized **200 ms** tick, a random event within a cycle waits **between ~0 and ~200 ms** before the batch starts; under uniform arrival and zero backlog, mean trigger wait is around **100 ms**. This is **an idealized example**, not an SLA or real latency across all engines. Batches taking longer than the interval, slow sinks, or window watermarks increase latency far beyond this.
 
-### 9.2. Throughput và overhead
+### 9.2. Throughput and Overhead
 
-Giả sử một lần ghi sink mất overhead cố định `h` cộng thời gian theo mỗi record. Nếu viết một request cho mỗi event, hệ thống chịu overhead này **N lần**. Nếu ghi theo nhóm B record, số lần overhead giảm gần \(N/B\), khi sink hỗ trợ batching phù hợp.
+Suppose a sink write incurs fixed overhead `h` plus per-record time. Writing one request per event pays `h` **N times**. Writing in batches of B records reduces fixed overhead roughly to \(N/B\), provided the sink supports batching efficiently.
 
-Tuy nhiên:
+However:
 
-- Vi lô quá lớn có thể làm tăng **peak memory và GC**, chậm phát kết quả.
-- Một số engine per-event cũng **batch network/storage I/O** để đạt throughput tốt.
-- Vi lô quá nhỏ có thể tốn nhiều **scheduling/checkpoint/transaction metadata**.
-- Nếu keyed state lớn hoặc join nặng, chi phí tính toán và lưu state có thể trội hơn chi phí lập lịch.
-- Batch lớn không tự khắc phục **hot key, partition skew, sink quota hoặc network bottleneck**.
+- Overly large micro-batches raise **peak memory and GC**, delaying output emission.
+- Some per-event engines also **batch network/storage I/O** for high throughput.
+- Overly tiny micro-batches spend excessive **scheduling/checkpoint/transaction metadata** overhead.
+- With large keyed state or heavy joins, computation and state storage can dominate scheduling cost.
+- Larger batches do not fix **hot keys, partition skew, sink quotas, or network bottlenecks**.
 
-### 9.3. Bảng so sánh thực dụng
+### 9.3. Practical Comparison Table
 
-| Tiêu chí | Per-event | Micro-batch |
+| Criterion | Per-Event | Micro-Batch |
 | --- | --- | --- |
-| **Đơn vị lập lịch chủ đạo** | Một event được đẩy qua operator | Một nhóm events trong mỗi tick/lần chạy |
-| **Thời gian chờ gom lô** | Thường không cần | Có thể thêm độ trễ trigger |
-| **Overhead mỗi sự kiện** | Có thể cao nếu I/O/commit từng event | Có thể amortize qua lô |
-| **Batching I/O** | Vẫn có thể làm | Thường là cơ hội thiết kế rõ |
-| **State theo khóa** | Có | Có, tồn tại xuyên các vi lô |
-| **Cửa sổ event time** | Hỗ trợ nếu engine phù hợp | Hỗ trợ nếu engine phù hợp |
-| **Checkpoint/transaction** | Theo engine và sink | Theo engine và sink; không tự đảm bảo atomic |
-| **Late events** | Cần chính sách | Cần chính sách tương tự |
-| **Peak memory** | Phụ thuộc queue/state/engine | Phụ thuộc queue/state + batch in-flight |
-| **Dữ liệu tăng đột biến** | Cần backpressure/scale | Cần giới hạn lô/backpressure/scale |
-| **Tính tái lập** | Phụ thuộc nguồn, state, rule version | Cũng phụ thuộc các yếu tố đó |
+| **Primary scheduling unit** | Single event pushed through operators | Group of events per tick/execution |
+| **Batch-accumulation wait** | Usually none | May add trigger delay |
+| **Per-event overhead** | Can be high if doing per-event I/O/commit | Amortized across batch |
+| **I/O batching** | Still possible | Typically an explicit design lever |
+| **Keyed state** | Yes | Yes, persists across micro-batches |
+| **Event-time windows** | Supported on capable engines | Supported on capable engines |
+| **Checkpoints/transactions** | Engine- and sink-dependent | Engine- and sink-dependent; not automatically atomic |
+| **Late events** | Needs policy | Needs similar policy |
+| **Peak memory** | Depends on queues/state/engine | Depends on queues/state + in-flight batch |
+| **Traffic spikes** | Needs backpressure/scaling | Needs batch limits/backpressure/scaling |
+| **Reproducibility** | Depends on source, state, rule version | Depends on the same factors |
 
-**Không có phương án thắng tuyệt đối.** Với cảnh báo cần phản hồi nhanh và stateful per-key, per-event thường có lợi về độ trễ. Với khối lượng lớn cần amortize I/O và có thể chịu độ trễ theo nhịp, micro-batch thường là lựa chọn đáng cân nhắc. Cần benchmark **end-to-end**, không chỉ tốc độ `map`.
+**Neither wins universally.** For low-latency alerts and stateful per-key tracking, per-event often holds a latency edge. For high-volume workloads amortizing I/O where tick-level delay is acceptable, micro-batch is a strong candidate. Benchmark **end-to-end**, not just `map` speed.
 
-## 10. Event time, watermark và xử lý dữ liệu muộn
+## 10. Event Time, Watermarks, and Late Data Handling
 
-### 10.1. Ba đồng hồ khác nhau
+### 10.1. Three Different Clocks
 
-- **Event time:** thời điểm xảy ra nghiệp vụ trong payload, ví dụ EVT-06 là **10:00:58 UTC**.
-- **Ingestion time:** thời điểm broker/hệ thống nhận event.
-- **Processing time:** thời điểm operator thực sự xử lý event.
+- **Event time:** business occurrence time in the payload, e.g., EVT-06 at **10:00:58 UTC**.
+- **Ingestion time:** when the broker/system received the event.
+- **Processing time:** when the operator actually processed the event.
 
-Nếu KPI “tổng thanh toán trong từng phút xảy ra”, dùng **event time** để tạo `minuteStartUtc`. Nếu KPI “bao nhiêu message consumer xử lý trong phút này”, processing time có thể phù hợp. Không dùng một thời điểm thay cho thời điểm kia mà không định nghĩa yêu cầu.
+For KPI "total payments in each minute they occurred," use **event time** for `minuteStartUtc`. For KPI "messages processed by the consumer this minute," processing time fits. Never swap one clock for another without redefining requirements.
 
-### 10.2. Tại sao EVT-06 có thể sửa cửa sổ cũ?
+### 10.2. Why Can EVT-06 Revise an Old Window?
 
-Giả sử bảng tổng `B/10:00` sau EVT-03 đã có 70000 VND. EVT-06 đến sau nhưng `occurredAt=10:00:58Z`, nên tổng đúng thành **90000 VND**.
+Suppose `B/10:00` held 70000 VND after EVT-03. EVT-06 arrives later yet has `occurredAt=10:00:58Z`, so the true total is **90000 VND**.
 
-Nếu engine đã phát tổng tạm 70000, nó có thể:
+If the engine already emitted provisional 70000, it can:
 
-1. **Upsert** bản mới 90000 với output revision tăng.
-2. Phát một **delta +20000** có idempotency key.
-3. Chưa phát kết quả cuối và chờ policy **event-time window**.
-4. Nếu window đã đóng ngoài hạn, đưa vào **correction/backfill/quarantine** theo hợp đồng.
+1. **Upsert** new record 90000 with an incremented output revision.
+2. Emit a **delta +20000** carrying an idempotency key.
+3. Withhold final emission pending the **event-time window** policy.
+4. If the window closed past deadline, route to **correction/backfill/quarantine** per contract.
 
-Không được tự đưa EVT-06 vào phút 10:01 chỉ vì nó nằm trong B3 sau một event phút 10:01.
+Never place EVT-06 into minute 10:01 simply because it arrived in B3 after a 10:01 event.
 
-### 10.3. Watermark không phải ranh giới vi lô
+### 10.3. Watermarks Are Not Micro-Batch Boundaries
 
-Watermark là cơ chế ước lượng tiến triển **event time** để engine quản lý timer/window và state retention. Một engine có thể cập nhật watermark sau nhiều events, qua vi lô hoặc theo cơ chế riêng. **Watermark không chứng minh tuyệt đối rằng sẽ không còn sự kiện cũ đến**.
+A watermark estimates **event-time** progress so the engine manages timers/windows and state retention. An engine may update watermarks after multiple events, across micro-batches, or via its own mechanism. **A watermark is not absolute proof that no older events will arrive.**
 
-Một vi lô kết thúc **không** đồng nghĩa cửa sổ phút đó đã kết thúc. Vi lô mới vẫn có thể chứa event thuộc một phút trước.
+A micro-batch ending **does not** mean that minute's window ended. Subsequent micro-batches can still contain events from earlier minutes.
 
-### 10.4. Allowed lateness và vòng đời state
+### 10.4. Allowed Lateness and State Lifecycle
 
-Cần chốt:
+Define explicitly:
 
-- Window là **tumbling/sliding/session** hay một mốc nhóm tự định nghĩa?
-- Watermark được tính từ partition nào, xử lý **idle partition** thế nào?
-- Kết quả là **early/provisional**, **updated** hay **final**?
-- Cho phép event đến trễ bao lâu, tính theo gì?
-- Khi nào có thể evict keyed/window state?
-- Sau khi state đã evict, có correction/backfill không?
-- Dedup horizon có dài đủ cho các event có thể replay không?
+- Are windows **tumbling/sliding/session** or custom boundaries?
+- Which partitions drive watermarks, and how are **idle partitions** handled?
+- Are outputs **early/provisional**, **updated**, or **final**?
+- How late may events arrive, and measured against what?
+- When can keyed/window state be evicted?
+- Once state is evicted, is correction/backfill supported?
+- Is the dedup horizon long enough for possible replays?
 
-Nếu giữ aggregate state **2 giờ** nhưng dedup event ID chỉ **10 phút**, một delivery lặp sau 30 phút có thể bị **cộng thêm** vào tổng đang tồn tại. Thời hạn giữ hai loại state phải nhất quán với replay contract.
+If aggregate state is retained **2 hours** yet event-ID dedup lasts only **10 minutes**, a redelivery after 30 minutes can **double-add** into the surviving total. Retention of both state types must align with the replay contract.
 
-## 11. Offset, checkpoint, commit và replay
+## 11. Offsets, Checkpoints, Commits, and Replay
 
-### 11.1. Xử lý thành công chưa có nghĩa đã commit
+### 11.1. Processing Success Is Not Commit
 
-Một hệ event streaming thường có ít nhất ba dòng trạng thái:
-
-~~~text
-(1) Consumer đã đọc tới source partition/offset nào?
-(2) Keyed state/dedup state đã áp dụng tới mốc nào?
-(3) Sink đã công bố phiên bản output nào?
-~~~
-
-Với per-event hay micro-batch, nếu ba phần **không có một ranh giới khôi phục nhất quán**, cùng event có thể bị bỏ sót hoặc tính hai lần.
-
-Ví dụ:
+An event-streaming system tracks at least three state streams:
 
 ~~~text
-Đọc EVT-02
-Áp dụng vào tổng: +50000
-Ghi output
-Crash trước khi commit offset
-Restart: broker giao lại EVT-02
+(1) Which source partition/offset has the consumer read up to?
+(2) Up to which point have keyed/dedup states been applied?
+(3) Which output version has the sink published?
 ~~~
 
-Nếu dedup state không được khôi phục và sink chỉ append lệnh “cộng thêm 50000”, tổng có thể sai.
+In both per-event and micro-batch, if these three lack **a consistent recovery boundary**, events can be dropped or double-counted.
 
-### 11.2. Micro-batch có thể dùng tiến trình theo lô
+Example:
 
-Một vi lô thường có thể ghi nhận:
+~~~text
+Read EVT-02
+Apply to total: +50000
+Write output
+Crash before committing offset
+Restart: broker redelivers EVT-02
+~~~
+
+If dedup state is unrecovered and the sink merely appends "+50000," totals break.
+
+### 11.2. Micro-Batches Can Track Batch-Level Progress
+
+A micro-batch often records:
 
 ~~~text
 run/epoch = 42
@@ -693,25 +693,25 @@ stateVersion = 42
 outputCommit = 42
 ~~~
 
-Đây là **ví dụ khái niệm**, không phải định dạng chuẩn. Khi replay epoch 42, cần xác định các output đã được commit hay chưa và tránh áp dụng lại cùng đóng góp. Thông tin offset **chỉ có nghĩa cùng với partition, snapshot/epoch và kiểu tiến trình của nguồn**.
+This is **conceptual**, not a standard schema. Replaying epoch 42 requires knowing which outputs already committed and avoiding reapplying the same contributions. Offsets **make sense only alongside partition, snapshot/epoch, and source progress semantics**.
 
-Một micro-batch thành công về compute nhưng **sink chưa commit** không được đánh dấu hoàn tất, nếu consumer cần nhất quán end-to-end.
+A micro-batch whose compute succeeded yet whose **sink did not commit** must not be marked complete if end-to-end consistency is required.
 
-### 11.3. Exactly-once không tự đến từ việc “gom vi lô”
+### 11.3. Exactly-Once Does Not Come Automatically from "Micro-Batching"
 
-| Bảo đảm | Ý nghĩa cần kiểm chứng |
+| Guarantee | What Must Be Verified |
 | --- | --- |
-| **At-most-once** | Có thể mất event khi lỗi; không tự phù hợp KPI tiền thu |
-| **At-least-once** | Event có thể được giao lại; phải xử lý replay |
-| **Idempotent effect** | Áp dụng lại cùng sự kiện/commit không đổi kết quả cuối |
-| **Exactly-once state processing** | State và source progress có cơ chế khôi phục nhất quán theo engine |
-| **Exactly-once end-to-end** | Ngoài engine, sink/output visibility cũng phải ngăn nhân/mất hiệu ứng |
+| **At-most-once** | Events may be lost on failure; generally unsuitable for revenue KPIs |
+| **At-least-once** | Events may be redelivered; must handle replay |
+| **Idempotent effect** | Reapplying the same event/commit leaves the final result unchanged |
+| **Exactly-once state processing** | State and source progress recover consistently within the engine |
+| **Exactly-once end-to-end** | Sink/output visibility also prevents duplicating or losing effects |
 
-Một số engine cung cấp mức bảo đảm nhất định cho state và nguồn, nhưng sink database, HTTP API hoặc file output có thể cần **transaction, upsert, idempotency key, outbox hoặc commit protocol riêng**. Không đánh đồng lời quảng cáo “exactly-once” của một thành phần với bảo đảm của toàn đường dữ liệu.
+Engines provide specific guarantees for state and sources, yet sink databases, HTTP APIs, or file outputs may require **transactions, upserts, idempotency keys, outboxes, or dedicated commit protocols**. Never conflate one component's "exactly-once" marketing claim with guarantees across the whole pipeline.
 
-### 11.4. Chọn đầu ra có khả năng replay
+### 11.4. Designing Replayable Outputs
 
-Với output **tổng theo khóa**, có thể dùng:
+For **per-key total** outputs:
 
 ~~~text
 Key   = (accountId, minuteStartUtc)
@@ -719,64 +719,64 @@ Value = (count, totalVnd, revision, sourceCut)
 Mode  = UPSERT
 ~~~
 
-Sau crash, phát lại revision đã ghi phải được sink xử lý **idempotent**, không tạo hai tổng song song cùng được consumer tính cộng. Khi revision mới là tổng thay thế, consumer phải **replace**, không **sum** với revision cũ.
+After a crash, replaying an already-written revision must be handled **idempotently** by the sink, never creating two parallel totals summed by consumers. When a new revision is a replacement total, consumers must **replace**, not **sum** with the prior revision.
 
-Nếu output là **delta +amount**, mỗi delta cần **định danh bất biến** để không cộng hai lần sau retry. Trong trường hợp có correction/retraction, delta âm hoặc sự kiện bù phải có ngữ nghĩa được quy định, không lấy `negative amount` bất kỳ từ nguồn rồi mặc định đó là hoàn tiền hợp lệ.
+If outputs are **+amount deltas**, each delta needs an **immutable ID** so retries do not add twice. For corrections/retractions, negative deltas or compensating events must have explicit semantics rather than treating any negative number from a source as a valid refund.
 
-## 12. Bản sửa, xóa và dữ liệu tham chiếu
+## 12. Updates, Deletes, and Reference Data
 
-### 12.1. Event ID khác business entity ID
+### 12.1. Event ID Differs from Business Entity ID
 
-Một thanh toán `paymentId=P1` có thể có nhiều sự kiện:
+A payment `paymentId=P1` can have multiple events:
 
 ~~~text
 eventId=E1, paymentId=P1, revision=1, status=CAPTURED, amount=100000
 eventId=E2, paymentId=P1, revision=2, status=CORRECTED, amount=80000
 ~~~
 
-Nếu E2 là **snapshot thay thế**, không được cộng 100000 + 80000. Phải **rút đóng góp cũ 100000** rồi thêm 80000, hoặc tái tính theo revision hợp lệ. Nếu E2 là **delta -20000**, phương pháp khác; hợp đồng nguồn phải phân biệt rõ.
+If E2 is a **replacement snapshot**, never add 100000 + 80000. **Retract old 100000** then add 80000, or recompute from valid revisions. If E2 is a **-20000 delta**, rules differ; the source contract must clarify.
 
-Đổi account hoặc event time cũng cần chuyển đóng góp từ **GroupKey cũ sang GroupKey mới**. Tốc độ xử lý per-event hay micro-batch không giải quyết bài toán này thay cho logic revision.
+Changing account or event time also requires shifting contributions from the **old GroupKey to the new GroupKey**. Choosing per-event vs. micro-batch does not solve this in place of revision logic.
 
-### 12.2. Stream–table enrichment
+### 12.2. Stream–Table Enrichment
 
-Khi gắn phân khúc khách vào event, có thể tra dimension:
+When attaching customer segment to events, dimensions can be looked up as:
 
-- **Pinned snapshot** cho toàn run/epoch.
-- **Temporal/as-of** theo event time.
-- **Latest** tại lúc lookup nếu nghiệp vụ muốn trạng thái hiện tại.
+- **Pinned snapshot** for the whole run/epoch.
+- **Temporal/as-of** at event time.
+- **Latest** at lookup time if business wants current state.
 
-Nếu mỗi micro-batch tự chọn `latest` và reference thay đổi, những event của một kỳ có thể dùng các version khác nhau. Nếu đó không phải chính sách đã được chấp thuận, cần pin snapshot/reference version và ghi vào manifest/checkpoint. Thay đổi dimension có thể yêu cầu **re-enrichment** ngay cả khi không có fact mới.
+If each micro-batch picks `latest` while references evolve, events in one period can see different versions. Unless explicitly approved, pin snapshots/reference versions in manifests/checkpoints. Dimension changes may require **re-enrichment** even without new fact events.
 
-### 12.3. Stream–stream join
+### 12.3. Stream–Stream Joins
 
-Join giữa `OrderCreated` và `PaymentCaptured` theo `orderId` yêu cầu **state chờ của một hoặc cả hai phía**, giới hạn thời gian và chính sách unmatched. Một đơn đến ở B1, payment tới B4 vẫn có thể match nếu **event-time join window** cho phép; ranh giới vi lô không phải điều kiện loại bỏ.
+Joining `OrderCreated` and `PaymentCaptured` on `orderId` requires **waiting state on one or both sides**, time bounds, and unmatched policies. An order arriving in B1 and payment in B4 can still match if the **event-time join window** permits; micro-batch boundaries do not disqualify matches.
 
-Nếu không có giới hạn state retention hoặc cách xử lý sự kiện muộn, join state có thể tăng mãi. Khi worker đổi, keyed join state phải được migrate/restore cùng nguồn.
+Without bounded state retention or late handling, join state grows indefinitely. When workers change, keyed join state must migrate/restore alongside sources.
 
-## 13. Backpressure, bộ nhớ và điều tiết tải
+## 13. Backpressure, Memory, and Load Regulation
 
-### 13.1. Ví dụ tải đến vượt tải xử lý
+### 13.1. Example: Incoming Rate Exceeds Processing Rate
 
-Giả sử nguồn tạo trung bình **12000 event/giây** nhưng sink chỉ ghi bền vững được **9000 event/giây**. Nếu kéo dài, backlog tăng gần:
+Suppose the source produces **12000 events/s** while the sink durably commits only **9000 events/s**. Sustained, the backlog grows roughly by:
 
 \[
-12000-9000=3000\ \text{event/giây}.
+12000-9000=3000\ \text{events/s}.
 \]
 
-Sau 60 giây backlog thêm khoảng **180000 deliveries**, chưa kể keyed state. Tăng kích thước vi lô có thể giảm overhead cố định nhưng **không loại được chênh lệch bền vững** nếu sink vẫn có cùng giới hạn.
+After 60 seconds, backlog grows by ~**180000 deliveries**, aside from keyed state. Increasing micro-batch size trims fixed overhead yet **cannot eliminate a persistent deficit** if the sink hits the same ceiling.
 
-### 13.2. Bounded micro-batch không tự giới hạn toàn bộ RAM
+### 13.2. Bounded Micro-Batches Do Not Automatically Bound Total RAM
 
-Một vi lô chỉ có 1000 event nhưng engine cho **20 vi lô in-flight** có thể đang giữ đến **20000 events**, chưa kể:
+A micro-batch of 1000 events with **20 in-flight micro-batches** holds **20000 events**, plus:
 
-- State dedup/window/join theo khóa.
-- Bản ghi được fan-out hoặc serialized ở nhiều stage.
-- Queue giữa các operator.
-- Buffer ở network, file writer và sink client.
-- Snapshot/checkpoint, heap/off-heap và GC overhead.
+- Per-key dedup/window/join state.
+- Records fanned out or serialized across stages.
+- Queues between operators.
+- Buffers in networking, file writers, and sink clients.
+- Snapshot/checkpoint, heap/off-heap, and GC overhead.
 
-Ngân sách khái niệm:
+Conceptual memory budget:
 
 \[
 M \approx M_{\text{runtime}} +
@@ -786,30 +786,30 @@ M_{\text{queues}} +
 M_{\text{I/O/checkpoint}}.
 \]
 
-Nên đo **RSS và heap**, không chỉ số lượng event. Nếu mỗi record có kích thước biến thiên, cần giới hạn **byte/record**, không chỉ count.
+Measure **RSS and heap**, not just event counts. With variable-sized records, cap **bytes/record**, not count alone.
 
-### 13.3. Kỹ thuật điều tiết
+### 13.3. Throttling Techniques
 
-- Giới hạn **số sự kiện/byte mỗi vi lô** và **số lô đồng thời**.
-- Dùng **bounded queues** và cơ chế pause/pull từ broker khi downstream không theo kịp.
-- Giới hạn request in-flight tới database/lookup API và dùng retry/backoff hợp lý.
-- Cho backlog lưu trong **broker/spool bền vững** thay vì chỉ trong RAM nếu nguồn không thể pause.
-- Scale theo partition mà vẫn đo **hot key, skew và sink bottleneck**.
-- Khi overload, có chính sách suy giảm dịch vụ được phê duyệt; không **âm thầm bỏ event tài chính hợp lệ** để giảm RAM.
+- Cap **events/bytes per micro-batch** and **concurrent batches**.
+- Use **bounded queues** and pause/pull controls from brokers when downstream lags.
+- Bound in-flight requests to DBs/lookup APIs with sensible retries/backoff.
+- Keep backlogs in **durable brokers/spools** instead of RAM if the source cannot pause.
+- Scale by partition while monitoring **hot keys, skew, and sink bottlenecks**.
+- Under overload, follow approved degradation policies; never **silently drop valid financial events** to save RAM.
 
-Vi lô có thể là công cụ điều tiết tốt, nhưng cần kiểm tra **thời gian xử lý mỗi lô so với trigger interval**. Nếu lô xử lý trung bình 800 ms mà trigger mỗi 200 ms, backlog có thể tăng hoặc scheduler phải điều chỉnh.
+Micro-batches can be a good throttling mechanism, yet monitor **batch execution duration vs. trigger interval**. If a batch averages 800 ms while triggering every 200 ms, backlog grows or the scheduler must adapt.
 
-## 14. Partitioning, thứ tự và xử lý phân tán
+## 14. Partitioning, Ordering, and Distributed Processing
 
-### 14.1. Thứ tự trong một partition khác thứ tự toàn cục
+### 14.1. In-Partition Order Differs from Global Order
 
-Một broker có thể bảo đảm thứ tự theo **partition**, nhưng không nhất thiết có thứ tự trên mọi partition. Nếu các sự kiện của cùng `paymentId` hoặc `GroupKey` bị gửi sang nhiều partition, cần quy tắc **version và merging** để không áp dụng revision cũ sau revision mới.
+A broker may guarantee **per-partition** order, not order across all partitions. If events for the same `paymentId` or `GroupKey` land on different partitions, **versioning and merging rules** are needed so older revisions do not overwrite newer ones.
 
-Một vi lô gom record từ nhiều partition **không tạo ra thứ tự toàn cục nghiệp vụ**. Event time vẫn cần dùng theo hợp đồng, không dựa vào vị trí trong danh sách do scheduler chọn.
+A micro-batch gathering records from multiple partitions **does not create global business order**. Still use event time per contract rather than scheduler-chosen list position.
 
-### 14.2. Keyed state và shuffle
+### 14.2. Keyed State and Shuffling
 
-Với tổng theo `(accountId, minuteStartUtc)`, các đóng góp cùng khóa phải đến nơi tổng hợp có thể hợp nhất chính xác:
+For totals by `(accountId, minuteStartUtc)`, contributions for the same key must meet where aggregation merges them accurately:
 
 ~~~text
 Partition P0 -> local aggregate -> shuffle by GroupKey
@@ -819,88 +819,88 @@ Partition P2 -> local aggregate -> shuffle by GroupKey
                                   -> publish versioned total
 ~~~
 
-Local combine tiết kiệm network khi một khóa lặp nhiều lần. Nhưng khi có dedup theo `eventId` hoặc UPDATE chuyển khóa, cần phối hợp **state theo event ID/business ID** với state group-by, tránh cộng trùng ở hai partition.
+Local combining saves network bandwidth when keys repeat often. Yet with `eventId` dedup or key-changing UPDATEs, coordinate **event-ID/business-ID state** with group-by state to avoid double-adding across partitions.
 
-### 14.3. Hot key và rebalancing
+### 14.3. Hot Keys and Rebalancing
 
-Một tài khoản tạo 80% lưu lượng có thể làm một worker chậm. Có thể áp dụng hai tầng aggregate hoặc chia theo subkey rồi merge cuối, nếu phép tính cho phép. Cần xử lý:
+One account generating 80% of traffic can bottleneck one worker. Two-stage aggregation or subkey salting followed by a final merge helps when the operation allows. Check:
 
-- Cùng eventId đến nhiều nhánh có bị cộng lặp không?
-- Ranh giới vi lô/epoch có đổi chủ sở hữu state không?
-- Nếu scale từ 2 lên 8 worker, keyed state được redistribute thế nào?
-- Checkpoint có tương thích serializer/state version mới không?
-- Một vi lô của worker mới có thể nhìn thấy state đã commit của worker cũ không?
+- Could the same eventId hit multiple branches and double-count?
+- Do batch/epoch boundaries shift state ownership?
+- When scaling from 2 to 8 workers, how does keyed state redistribute?
+- Are checkpoints compatible with new serializers/state versions?
+- Can a new worker's micro-batch see state already committed by the old worker?
 
-Tăng worker không tự bảo đảm thông lượng nếu bottleneck là **một khóa nóng hoặc sink tuần tự**.
+Adding workers does not guarantee throughput if the bottleneck is **one hot key or a serial sink**.
 
-## 15. Chọn phương án theo yêu cầu
+## 15. Choosing an Approach by Requirement
 
-| Bài toán | Cân nhắc ưu tiên | Hướng phù hợp để thử |
+| Problem | Primary Consideration | Direction Worth Testing |
 | --- | --- | --- |
-| Phát cảnh báo gần như tức thời khi có sự kiện rủi ro | Latency tail rất thấp, timer/CEP | Per-event |
-| Dashboard KPI cập nhật theo nhịp vài giây | Throughput và refresh cadence | Micro-batch hoặc event-driven + batched sink |
-| Ghi 100000 events/giây vào database hỗ trợ batch insert | Amortize RPC/transaction | Micro-batch hoặc per-event + batch writer |
-| Tổng theo cửa sổ event time có nhiều sự kiện muộn | State, watermark, correction | Cả hai có thể làm được |
-| Bảng tham chiếu thay đổi liên tục | Version consistency/as-of policy | Cả hai, kèm snapshot/temporal join |
-| Sink có giới hạn QPS thấp | Giới hạn in-flight, batch I/O | Tùy SLA; đo end-to-end |
-| Hệ có nhiều cập nhật/xóa nghiệp vụ | Revision, before/after, retract | Cả hai, cần logic cập nhật đúng |
-| Input ít sự kiện, yêu cầu phản hồi nhanh | Tránh chờ đủ batch | Per-event hoặc batch timeout ngắn |
-| Nguồn có backlog lớn sau sự cố | Catch-up throughput và idempotent replay | Tùy engine; benchmark micro-batch và per-event |
-| Kết quả phải audit, replay chính xác | Snapshot/offset/state/sink commit | Cả hai, với giao thức khôi phục rõ |
+| Near-instant alerts on risky events | Very low tail latency, timers/CEP | Per-event |
+| KPI dashboard refreshing every few seconds | Throughput and refresh cadence | Micro-batch or event-driven + batched sink |
+| Writing 100000 events/s to batch-friendly DB | Amortize RPCs/transactions | Micro-batch or per-event + batch writer |
+| Event-time window totals with many late events | State, watermarks, corrections | Both can work |
+| Continuously changing reference tables | Version consistency/as-of policy | Both, with snapshots/temporal joins |
+| Sink with low QPS limit | Cap in-flight, batch I/O | SLA-dependent; measure end-to-end |
+| Systems with frequent business updates/deletes | Revisions, before/after, retracts | Both, requiring proper update logic |
+| Sparse events needing fast response | Avoid waiting to fill batches | Per-event or short batch timeout |
+| Huge post-outage source backlog | Catch-up throughput and idempotent replay | Engine-dependent; benchmark both |
+| Results requiring exact audit and replay | Snapshot/offset/state/sink commits | Both, with clear recovery protocols |
 
-**Quy tắc chọn:** khởi đầu từ **SLA độ trễ và tính đúng nghiệp vụ**, rồi benchmark throughput, tài nguyên và cơ chế recovery. Không chọn vi lô chỉ vì tin rằng “dễ đạt exactly-once”, cũng không chọn per-event chỉ vì giả định “luôn nhanh hơn”.
+**Selection rule:** start from **latency SLAs and business correctness**, then benchmark throughput, resources, and recovery. Never pick micro-batches merely believing "exactly-once is easier," nor pick per-event merely assuming "always faster."
 
-## 16. Kiểm thử và đối soát
+## 16. Testing and Reconciliation
 
-### 16.1. Các bất biến quan trọng
+### 16.1. Key Invariants
 
-**Bất biến 1 — Logic độc lập ranh giới vi lô.** Với cùng dữ liệu, contract, thứ tự/phiên bản hợp lệ và cùng state, chia 8 deliveries thành `[3,3,2]`, `[1,1,1,1,1,1,1,1]` hay `[5,3]` phải cho cùng **kết quả nhóm cuối**.
+**Invariant 1 — Logic independent of micro-batch boundaries.** Given identical data, contract, valid order/versions, and state, splitting 8 deliveries into `[3,3,2]`, `[1,1,1,1,1,1,1,1]`, or `[5,3]` must yield the same **final group results**.
 
-**Bất biến 2 — Bảo toàn số lượng sau lọc/dedup.** Với tập minh họa:
+**Invariant 2 — Count conservation after filter/dedup.** For the sample dataset:
 
 \[
 8 = 1_{\text{FAILED}} + 1_{\text{duplicate}}
 + 6_{\text{accepted CAPTURED}}.
 \]
 
-**Bất biến 3 — Bảo toàn tổng tiền.** Tổng sáu CAPTURED phân biệt là **310000 VND** và bằng tổng các `GroupKey`.
+**Invariant 3 — Monetary conservation.** Total across six distinct CAPTURED events is **310000 VND** and equals the sum across all `GroupKey` entries.
 
-**Bất biến 4 — Đúng event time.** EVT-06 vẫn thuộc B/10:00 dù consumer nhận nó sau EVT-05 thuộc phút 10:01.
+**Invariant 4 — Accurate event time.** EVT-06 still belongs to B/10:00 even when received after EVT-05 from minute 10:01.
 
-**Bất biến 5 — Một bản ghi nghiệp vụ chỉ đóng góp theo contract.** Delivery lặp của EVT-02 không được cộng thêm 50000; nếu cùng eventId nhưng payload khác, phải báo conflict.
+**Invariant 5 — Each business record contributes per contract.** Redelivering EVT-02 must not add 50000; same eventId with a different payload must raise conflict.
 
-**Bất biến 6 — State tồn tại qua ranh giới.** Tổng B/10:00 phải là 90000 sau khi xử lý B3, không chỉ 20000 hoặc hai bản tổng độc lập.
+**Invariant 6 — State persists across boundaries.** B/10:00 must total 90000 after B3, not 20000 or two separate totals.
 
-**Bất biến 7 — Replay an toàn.** Nếu crash sau ghi sink nhưng trước checkpoint, khôi phục và replay không được tăng kết quả đã công bố ngoài chủ ý.
+**Invariant 7 — Safe replay.** Crashing after sink write yet before checkpointing must not unintentionally inflate published results on recovery/replay.
 
-**Bất biến 8 — Output có ngữ nghĩa rõ.** Delta, upsert total và kết quả cuối cửa sổ không được trộn lẫn trong consumer.
+**Invariant 8 — Clear output semantics.** Deltas, upsert totals, and finalized window outputs must never be mixed by consumers.
 
-### 16.2. Ma trận kiểm thử
+### 16.2. Test Matrix
 
-| Tình huống | Kỳ vọng | Lỗi cần bắt |
+| Scenario | Expectation | Bug to Catch |
 | --- | --- | --- |
-| 8 deliveries mẫu | 6 CAPTURED phân biệt, tổng 310000 | Bỏ mất hoặc nhân event |
-| EVT-02 gửi lại ở vi lô sau | Chỉ cộng một lần | Dedup reset mỗi vi lô |
-| Cùng EVT-02 nhưng khác amount | Conflict, không im lặng bỏ | Đánh đồng update và duplicate |
-| EVT-04 FAILED | Filter khỏi KPI thu tiền | Cộng sai loại event |
-| EVT-06 event time 10:00, đến sau event 10:01 | B/10:00 thành 90000 | Gán theo processing time |
-| Micro-batch kích thước 1, 3, 5 | Summary cuối tương đương | State phụ thuộc ranh giới |
-| Một vi lô rỗng | Không tạo đóng góp giả | Cộng sai count khi không có dữ liệu |
-| Một khóa xuất hiện ở nhiều vi lô | Merge/upsert đúng nhóm | Công bố nhiều tổng cuối |
-| Timestamp khác offset nhưng cùng instant | Cùng khóa UTC | So chuỗi timestamp |
-| Một partition idle, partition khác tiến nhanh | Window đóng theo watermark policy | Evict state quá sớm |
-| Dedup TTL ngắn hơn replay horizon | Có bảo vệ bổ sung hoặc policy rõ | Cộng lặp sau TTL |
-| Commit offset trước khi sink ghi bền vững | Không mất event khi crash | Bỏ qua bản chưa ghi |
-| Sink ghi xong, checkpoint chưa ghi | Replay idempotent | Output/delta bị nhân |
-| UPDATE đổi amount/account | Rút đóng góp cũ, thêm mới | Cộng cả hai revision |
-| Dimension nâng version giữa run | Theo chính sách pinned/latest/as-of | Trộn reference version |
-| Nhiều partition cùng khóa | Tổng hợp sau shuffle chính xác | Hai state độc lập |
-| Scale worker khi còn state | Restore/redistribute đúng | Mất nhóm hoặc cộng đôi |
-| Producer nhanh hơn sink | Backpressure, queue bounded | OOM do backlog |
-| Trigger interval ngắn hơn thời gian chạy lô | Có cơ chế giới hạn/chống backlog | Vi lô xếp hàng vô hạn |
-| Output correction của cửa sổ đã phát | Revision/retraction rõ | Consumer cộng hai tổng mới/cũ |
+| 8 sample deliveries | 6 distinct CAPTURED, total 310000 | Dropped or duplicated events |
+| EVT-02 redelivered in later batch | Added once only | Dedup resetting each batch |
+| Same EVT-02 with different amount | Conflict, never silently ignored | Conflating updates and duplicates |
+| EVT-04 FAILED | Filtered from revenue KPI | Adding wrong event type |
+| EVT-06 event time 10:00 after 10:01 event | B/10:00 becomes 90000 | Assigning by processing time |
+| Micro-batch sizes 1, 3, 5 | Equivalent final summaries | State tied to batch boundaries |
+| Empty micro-batch | Produces no phantom contributions | Incrementing count with zero data |
+| Key spanning multiple batches | Properly merged/upserted per group | Publishing multiple final totals |
+| Different timezone offsets for same instant | Same UTC group key | Comparing timestamp strings |
+| One partition idle, another advancing fast | Windows close per watermark policy | Evicting state too early |
+| Dedup TTL shorter than replay horizon | Extra safeguard or explicit policy | Re-adding after TTL expires |
+| Offset commit before durable sink write | No lost events on crash | Skipping unwritten records |
+| Sink written, checkpoint uncommitted | Idempotent replay | Multiplied outputs/deltas |
+| UPDATE changing amount/account | Retract old, add new | Summing both revisions |
+| Dimension upgraded mid-run | Follows pinned/latest/as-of policy | Mixing reference versions |
+| Multiple partitions sharing a key | Accurate post-shuffle aggregation | Split independent states |
+| Worker scaling with live state | Proper restore/redistribution | Lost groups or double counts |
+| Producer faster than sink | Backpressure, bounded queues | Backlog-induced OOM |
+| Trigger interval shorter than batch runtime | Limits/anti-pileup mechanisms active | Unbounded queued micro-batches |
+| Correction output for emitted window | Explicit revision/retraction | Consumer summing old and new totals |
 
-### 16.3. Đối soát theo dữ liệu mẫu
+### 16.3. Reconciliation on Sample Data
 
 ~~~text
 Deliveries:             8
@@ -924,96 +924,96 @@ Reconcile:
         = 310000 VND
 ~~~
 
-Ngoài tổng toàn bộ, hãy **so từng khóa, count, revision, unmatched/error, offset và thời điểm công bố**. Hai pipeline có thể cho cùng grand total nhưng phân sai tiền vào phút/tài khoản.
+Beyond grand totals, **compare per key, counts, revisions, unmatched/errors, offsets, and emission times**. Two pipelines can produce identical grand totals while misallocating money across minutes or accounts.
 
-### 16.4. Những metric cần theo dõi
+### 16.4. Metrics to Monitor
 
-| Nhóm | Metric |
+| Group | Metrics |
 | --- | --- |
-| Input | `recordsIn`, input bytes, source lag, partition offset |
-| Lọc/dedup | `filteredEvents`, `duplicateEvents`, conflict count |
-| Chất lượng | Invalid schema, wrong currency, late-event rate |
-| Per-event | Processing latency/event, operator queue time |
+| Input | `recordsIn`, input bytes, source lag, partition offsets |
+| Filter/dedup | `filteredEvents`, `duplicateEvents`, conflict count |
+| Quality | Invalid schema, wrong currency, late-event rate |
+| Per-event | Per-event processing latency, operator queue time |
 | Micro-batch | Batch size, duration, trigger delay, empty batch ratio |
 | State | Active keys/windows, dedup entries, state bytes, TTL evictions |
 | Recovery | Checkpoint duration/size, restore time, replay count |
-| Sink | Upsert count, commit latency, retry/timeout, output revision |
-| Tài nguyên | Heap/RSS, GC pause, in-flight records, queue depth |
-| Đúng đắn | Count/sum đối soát, mismatch theo GroupKey, watermark lag |
+| Sink | Upsert count, commit latency, retries/timeouts, output revisions |
+| Resources | Heap/RSS, GC pause, in-flight records, queue depth |
+| Correctness | Count/sum reconciliation, per-GroupKey mismatch, watermark lag |
 
-Không ghi tùy tiện payload tài chính hoặc thông tin cá nhân vào log. Có thể dùng event ID đã được bảo vệ, partition/offset, run/epoch ID, snapshot version và mã lỗi để phục vụ truy vết.
+Never log sensitive financial payloads or PII carelessly. Use protected event IDs, partition/offset, run/epoch IDs, snapshot versions, and error codes for traceability.
 
-## 17. Quy trình thiết kế trước khi triển khai
+## 17. Pre-Implementation Design Checklist
 
-Khi lựa chọn per-event hoặc micro-batch, nên trả lời:
+When deciding between per-event and micro-batch, answer:
 
-1. **KPI/SLA là gì?** Cần phản hồi trong vài ms, vài giây hay theo phút? Là latency event-to-output hay scheduler-to-output?
-2. **Event nguồn có thể bị giao lại không?** ID, partition/offset và dedup horizon là gì?
-3. **Phép xử lý cần state nào?** Dedup, aggregate, join, window, output revision?
-4. **Ranh giới nghiệp vụ là gì?** GroupKey, event-time window và reference validity có độc lập trigger không?
-5. **Đầu ra là gì?** Delta, upsert total hay final-window result, consumer diễn giải thế nào?
-6. **Lúc nào coi một event/epoch là committed?** Source progress, state và sink phải đồng bộ ra sao?
-7. **Tải và tài nguyên?** Peak event rate, max batch bytes, queue, heap/RSS, hot key, sink QPS?
-8. **Xử lý late/revision?** Chốt state khi nào, correction đến sau hạn ra sao?
-9. **Khi crash hoặc scale?** Restore checkpoint, rebalance, replay và idempotent sink?
-10. **Đối soát độc lập?** Có thể so với batch snapshot đúng phạm vi bằng count/sum/version không?
+1. **What is the KPI/SLA?** Reaction needed in milliseconds, seconds, or minutes? Is it event-to-output or scheduler-to-output latency?
+2. **Can source events be redelivered?** What are the ID, partition/offset, and dedup horizon?
+3. **What state is required?** Dedup, aggregates, joins, windows, output revisions?
+4. **What are the business boundaries?** Are GroupKey, event-time windows, and reference validity independent of triggers?
+5. **What is the output format?** Deltas, upsert totals, or finalized windows, and how do consumers interpret it?
+6. **When is an event/epoch committed?** How do source progress, state, and sink synchronize?
+7. **Load and resources?** Peak event rate, max batch bytes, queues, heap/RSS, hot keys, sink QPS?
+8. **Late/revision handling?** When does state finalize, and how do post-cutoff corrections work?
+9. **On crash or scaling?** Checkpoint recovery, rebalance, replay, and idempotent sinks?
+10. **Independent reconciliation?** Can outputs be verified against properly scoped batch snapshots by count/sum/version?
 
-Ví dụ đặc tả ngắn:
+Short specification example:
 
-> “Pipeline chỉ cộng sự kiện CAPTURED VND đã validate; dedup theo eventId trong phạm vi replay được phê duyệt. GroupKey là (accountId, phút UTC từ occurredAt). Micro-batch tối đa B events hoặc T thời gian theo cấu hình; state dedup và aggregate duy trì xuyên các epoch. Kết quả ghi theo UPSERT key+revision, checkpoint/source progress nhất quán với sink và policy correction cho sự kiện đến muộn. Theo dõi batch duration, lag, active state, duplicate count, output total và end-to-end latency.”
+> "The pipeline adds only validated VND CAPTURED events, deduplicated by eventId over the approved replay horizon. GroupKey is (accountId, UTC minute from occurredAt). Micro-batches cap at B events or T time per config; dedup and aggregate state persist across epochs. Outputs write as key+revision UPSERTs, checkpoints/source progress align with the sink, and a correction policy handles late data. Monitor batch duration, lag, active state, duplicate count, output totals, and end-to-end latency."
 
-Một thiết kế per-event có thể giữ cùng hợp đồng nghiệp vụ nhưng khác cách lập lịch và cách gom I/O.
+A per-event design can preserve the exact same business contract while differing in scheduling and I/O batching.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — Phân biệt ranh giới.** Một vi lô chứa sự kiện lúc 10:00:58 và lúc 10:01:03. Cả hai có bắt buộc ở cùng cửa sổ phút nghiệp vụ không?
+**Exercise 1 — Distinguish boundaries.** One micro-batch contains an event at 10:00:58 and one at 10:01:03. Do both necessarily belong to the same business minute window?
 
-**Đáp án:** Không. Cùng vi lô thực thi nhưng khác **event-time window** nếu nhóm theo phút UTC.
+**Answer:** No. Same execution micro-batch yet different **event-time windows** when grouping by UTC minute.
 
-**Bài 2 — Dedup xuyên lô.** EVT-02 ở B1 và lặp lại ở B2. Vì sao tạo một `HashSet` rỗng cho mỗi vi lô là không đủ?
+**Exercise 2 — Cross-batch dedup.** EVT-02 appears in B1 and repeats in B2. Why is creating an empty `HashSet` per micro-batch insufficient?
 
-**Đáp án:** B2 không biết EVT-02 đã áp dụng ở B1; cần state dedup **xuyên vi lô** hoặc nguồn/sink có cơ chế idempotency tương ứng.
+**Answer:** B2 wouldn't know EVT-02 applied in B1; dedup state must **persist across micro-batches**, or source/sink must enforce equivalent idempotency.
 
-**Bài 3 — Cộng tổng tạm.** KPI B/10:00 đã upsert thành 70000, rồi lô sau upsert thành 90000. Consumer nên cộng hai giá trị lại không?
+**Exercise 3 — Summing provisional totals.** KPI B/10:00 was upserted as 70000, then the next batch upserts 90000. Should the consumer sum both values?
 
-**Đáp án:** Không nếu hai bản là **giá trị tổng thay thế**. Consumer giữ revision mới nhất: 90000. Nếu producer phát delta thì phải có idempotency cho từng delta.
+**Answer:** No, if both are **replacement totals**. Consumers retain the latest revision: 90000. If producers emit deltas, each delta requires idempotency.
 
-**Bài 4 — Độ trễ trigger.** Micro-batch đặt trigger lý tưởng 200 ms. Dưới giả định event đến đều, không backlog, thời gian đợi tick trung bình xấp xỉ bao nhiêu?
+**Exercise 4 — Trigger delay.** A micro-batch uses an idealized 200 ms trigger. Assuming uniform arrivals and zero backlog, roughly what is the average tick-wait latency?
 
-**Đáp án:** Xấp xỉ 100 ms chỉ riêng **thời gian chờ trigger**, chưa tính nguồn, queue, xử lý và sink; thực tế có thể khác.
+**Answer:** Around 100 ms solely for **trigger wait**, excluding source, queue, processing, and sink; real latency varies.
 
-**Bài 5 — Backpressure.** Nguồn 12000 event/s, sink 9000 event/s. Nếu không điều tiết, sau 60 giây backlog tăng khoảng bao nhiêu?
+**Exercise 5 — Backpressure.** Source emits 12000 events/s while sink handles 9000 events/s. Without throttling, roughly how much does backlog grow in 60 seconds?
 
-**Đáp án:** \((12000-9000)\times60=180000\) deliveries. Cần bounded queue, pause/pull, durable broker hoặc mở rộng năng lực sink.
+**Answer:** \((12000-9000)\times60=180000\) deliveries. Needs bounded queues, pause/pull, durable brokers, or higher sink capacity.
 
-**Bài 6 — Event muộn.** EVT-06 được xử lý sau một event thuộc phút 10:01 nhưng có event time 10:00:58. Nó góp vào nhóm nào?
+**Exercise 6 — Late event.** EVT-06 is processed after a 10:01 event yet has event time 10:00:58. Which group does it join?
 
-**Đáp án:** **B/10:00**, theo event time. Nếu cửa sổ đã chốt/evict, tuân late-event/correction policy.
+**Answer:** **B/10:00**, by event time. If already finalized/evicted, follow the late-event/correction policy.
 
-**Bài 7 — Offset và sink.** Lô B2 ghi output thành công nhưng consumer crash trước commit source offset. Vì sao lô B2 có thể được xử lý lại?
+**Exercise 7 — Offsets and sink.** Batch B2 writes output successfully yet the consumer crashes before committing source offsets. Why can B2 be reprocessed?
 
-**Đáp án:** Nguồn chưa ghi nhận progress đã commit nên có thể giao lại. State và sink phải hỗ trợ khôi phục/idempotent replay, không cộng lại cùng effect.
+**Answer:** The source has no committed progress record and may redeliver it. State and sink must support recovery/idempotent replay without reapplying effects.
 
-**Bài 8 — State và micro-batch.** B1 có `A@10:00=100000`, B2 có `A@10:00=50000`. Có được công bố hai dòng là hai tổng cuối không?
+**Exercise 8 — State and micro-batches.** B1 yields `A@10:00=100000` and B2 yields `A@10:00=50000`. Can both rows be published as two final totals?
 
-**Đáp án:** Không, trừ khi đó là hai delta với ngữ nghĩa riêng. Tổng cuối phải 150000 hoặc có phiên bản UPSERT mới thay bản trước.
+**Answer:** No, unless they are explicit deltas. The final total must be 150000 or a new UPSERT version replacing the earlier one.
 
-**Bài 9 — Tham chiếu đổi phiên bản.** Vi lô B1 dùng phân khúc khách v1, B2 dùng v2 trong một báo cáo cần snapshot cố định. Điều gì sai?
+**Exercise 9 — Changing reference versions.** Micro-batch B1 uses customer segments v1 and B2 uses v2 inside a report requiring a fixed snapshot. What went wrong?
 
-**Đáp án:** **Version drift**. Cần pin reference version theo run/epoch/reporting contract, hoặc chọn temporal join theo yêu cầu nghiệp vụ.
+**Answer:** **Version drift**. Pin reference versions per run/epoch/reporting contract, or apply temporal joins per business requirements.
 
-**Bài 10 — UPDATE payment.** Khoản P1 rev1 có amount=100000; rev2 thay bằng 80000. Vì sao chỉ dedup theo eventId không đủ?
+**Exercise 10 — Payment UPDATE.** Payment P1 rev1 has amount=100000; rev2 changes it to 80000. Why is eventId dedup alone insufficient?
 
-**Đáp án:** Hai revision có thể có **eventId khác nhau** và đều vượt qua dedup. Nếu rev2 thay thế rev1, phải rút đóng góp 100000 và cộng 80000 theo business key/revision.
+**Answer:** Two revisions can carry **distinct eventIds** and both pass dedup. If rev2 replaces rev1, retract 100000 and add 80000 by business key/revision.
 
-**Bài 11 — Vi lô nhanh hơn per-event?** Nếu engine xử lý từng event nhưng writer gom 1000 lần ghi trước một transaction, còn micro-batch 1000 record phải đợi tick, có thể kết luận micro-batch luôn nhanh hơn không?
+**Exercise 11 — Is micro-batch always faster than per-event?** If a per-event engine batches 1000 writes before committing a transaction while a 1000-record micro-batch waits for a tick, can you conclude micro-batch is always faster?
 
-**Đáp án:** Không. Cả hai có thể batch I/O; throughput và latency phụ thuộc overhead compute, scheduling, state backend, sink và cấu hình. Phải đo end-to-end.
+**Answer:** No. Both can batch I/O; throughput and latency depend on compute overhead, scheduling, state backends, sinks, and tuning. Measure end-to-end.
 
-**Bài 12 — Ngữ nghĩa nhiều partition.** Một khóa xuất hiện trên nhiều partition và nhiều vi lô. Cần gì để kết quả cuối đúng?
+**Exercise 12 — Multi-partition semantics.** A key appears across multiple partitions and multiple micro-batches. What is required for accurate final results?
 
-**Đáp án:** Quy tắc partition/shuffle hoặc merge keyed state nhất quán, dedup/version hợp lệ, checkpoint, rescaling và output có một bản cuối theo khóa/phiên bản.
+**Answer:** Consistent partitioning/shuffling or keyed state merging, valid dedup/versioning, checkpoints, rescaling support, and a single final output per key/version.
 
 ---
 
-**Ghi nhớ:** **Xử lý từng sự kiện** có thể cập nhật kết quả ngay khi mỗi event đến; **xử lý theo vi lô** gom một nhóm nhỏ event cho một lượt thực thi, thường nhằm tối ưu overhead và quản lý tiến trình. Hai cách có thể cho **cùng kết quả nghiệp vụ** nếu dùng đúng contract, dedup, khóa, thời gian sự kiện và state. **Ranh giới vi lô không phải ranh giới window**, và gom lô không tự tạo exactly-once. Hệ thống DATA_PROCESSING đáng tin cần đo latency/throughput thực tế và thiết kế **backpressure, checkpoint, replay, idempotent sink, dữ liệu muộn và đối soát** end-to-end.
+**Key takeaway:** **Per-event processing** can update results right as each event arrives; **micro-batch processing** groups a small batch of events for one execution pass, typically to amortize overhead and manage progress. Both can produce **identical business results** given proper contracts, deduplication, keys, event times, and state. **Micro-batch boundaries are not window boundaries**, and batching does not automatically provide exactly-once. Reliable DATA_PROCESSING systems measure real latency/throughput and design **backpressure, checkpoints, replay, idempotent sinks, late-data handling, and reconciliation** end-to-end.

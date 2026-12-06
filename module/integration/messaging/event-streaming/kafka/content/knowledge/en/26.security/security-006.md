@@ -1,12 +1,12 @@
-# Ánh xạ principal và phân biệt xác thực với phân quyền
+# Principal Mapping and Distinguishing Authentication from Authorization
 
-Kafka bảo vệ broker bằng hai lớp có trách nhiệm khác nhau. Authentication (xác thực) xác định client là ai; authorization (phân quyền) quyết định danh tính đó được thực hiện thao tác nào trên topic, consumer group, cluster hoặc resource khác. Giữa hai lớp này còn có bước ánh xạ danh tính thành principal mà Kafka dùng trong ACL và audit log.
+Kafka protects brokers with two layers that carry distinct responsibilities. Authentication determines who the client is; authorization decides which operations that identity is permitted to perform on topics, consumer groups, the cluster, or other resources. Between those two layers sits the step of mapping the identity into the principal that Kafka uses in ACLs and audit logs.
 
-Principal mapping rất quan trọng khi Kafka dùng nhiều cơ chế bảo mật. Một client có thể xác thực bằng SASL/SCRAM, Kerberos, OAuth bearer token hoặc TLS client certificate. Mỗi cơ chế có dạng danh tính đầu vào khác nhau. Broker cần chuẩn hóa chúng thành principal nhất quán, ví dụ User:orders-service, để ACL có thể áp dụng đúng.
+Principal mapping is crucial when Kafka employs multiple security mechanisms. A client may authenticate via SASL/SCRAM, Kerberos, an OAuth bearer token, or a TLS client certificate. Each mechanism yields a different input identity format. Brokers must normalize them into consistent principals, such as `User:orders-service`, so ACLs apply properly.
 
-## 1. Chuỗi xử lý identity trong Kafka
+## 1. Identity Processing Pipeline in Kafka
 
-Một request Kafka đi qua các bước khái quát:
+A Kafka request passes through these high-level steps:
 
 ~~~mermaid
 flowchart LR
@@ -19,24 +19,24 @@ flowchart LR
     F -->|Denied| H[AuthorizationException]
 ~~~
 
-| Bước | Câu hỏi | Ví dụ |
+| Step | Question | Examples |
 |---|---|---|
-| Authentication | Client chứng minh danh tính bằng cách nào? | SCRAM username/password, Kerberos ticket, OAuth token, TLS certificate |
-| Authenticated identity | Cơ chế xác thực trả về identity nào? | orders-prod, Kerberos principal, token subject, X.500 DN |
-| Principal mapping | Identity được chuẩn hóa thành tên principal nào? | User:orders-prod |
-| Authorization | Principal có quyền gì trên resource? | User:orders-prod được WRITE vào topic orders.events |
-| Audit | Request nào được cho phép/từ chối? | Principal, operation, resource, client address và kết quả |
+| Authentication | How does the client prove its identity? | SCRAM username/password, Kerberos ticket, OAuth token, TLS certificate |
+| Authenticated identity | Which identity does the authentication mechanism return? | `orders-prod`, Kerberos principal, token subject, X.500 DN |
+| Principal mapping | What principal name is the identity normalized to? | `User:orders-prod` |
+| Authorization | What permissions does the principal have on the resource? | `User:orders-prod` is allowed `WRITE` on topic `orders.events` |
+| Audit | Which requests were allowed/denied? | Principal, operation, resource, client address, and outcome |
 
-Authentication thành công không đồng nghĩa request được phép. Một client có credential hợp lệ vẫn có thể nhận TopicAuthorizationException nếu principal không có ACL WRITE trên topic đích.
+Successful authentication does not mean the request is permitted. A client with valid credentials can still receive `TopicAuthorizationException` if its principal lacks a `WRITE` ACL on the target topic.
 
-## 2. KafkaPrincipal là gì?
+## 2. What Is `KafkaPrincipal`?
 
-Kafka biểu diễn danh tính đã xác thực bằng đối tượng principal. Principal mặc định có hai thành phần:
+Kafka represents an authenticated identity with a principal object. By default, a principal has two parts:
 
-- **Principal type:** loại danh tính, thường là User.
-- **Principal name:** tên đã chuẩn hóa, ví dụ orders-service-prod.
+- **Principal type:** category of identity, typically `User`.
+- **Principal name:** normalized name, such as `orders-service-prod`.
 
-Trong CLI và ACL, principal thường được viết theo dạng User:<name>, ví dụ:
+In CLI tools and ACLs, principals are typically written as `User:<name>`, for example:
 
 ~~~text
 User:orders-service-prod
@@ -44,106 +44,106 @@ User:payments-consumer-prod
 User:kafka-platform-admin
 ~~~
 
-Tên principal không phải Kafka topic, consumer group hay username được gửi trong payload. Nó là danh tính do lớp bảo mật của kết nối tạo ra và broker dùng để kiểm tra quyền.
+A principal name is not a Kafka topic, consumer group, or a username carried inside a payload. It is the identity produced by the connection's security layer and used by the broker to check permissions.
 
-### Principal cần ổn định
+### Principals Must Be Stable
 
-Principal là khóa liên kết giữa authentication, ACL, audit và vận hành. Nếu cùng một service lúc thì được map thành User:orders-prod, lúc lại thành User:CN=orders-prod,OU=Apps,O=Example, ACL có thể không còn khớp.
+The principal is the linking key across authentication, ACLs, auditing, and operations. If the same service sometimes maps to `User:orders-prod` and other times to `User:CN=orders-prod,OU=Apps,O=Example`, ACLs may no longer match.
 
-Nên thống nhất quy ước tên:
+Standardize a naming convention:
 
-- Có namespace theo ứng dụng hoặc workload.
-- Phân biệt môi trường như dev, staging và prod.
-- Không dùng tên người vận hành cho service identity.
-- Không đưa thông tin bí mật vào principal name.
-- Tránh đổi principal name khi xoay vòng password hoặc certificate.
+- Namespace by application or workload.
+- Distinguish environments such as `dev`, `staging`, and `prod`.
+- Do not use human operator names for service identities.
+- Do not include confidential information inside principal names.
+- Avoid changing the principal name when rotating passwords or certificates.
 
-Credential có thể được thay thế trong khi principal giữ nguyên. Điều đó giúp xoay vòng secret mà không phải tạo lại toàn bộ ACL.
+Credentials can be replaced while the principal remains unchanged. That enables rotating secrets without recreating every ACL.
 
-## 3. Authentication: các cơ chế phổ biến
+## 3. Authentication: Common Mechanisms
 
-Kafka hỗ trợ nhiều cơ chế xác thực. Cơ chế được chọn phải phù hợp với listener, client library và hạ tầng danh tính.
+Kafka supports multiple authentication mechanisms. The chosen mechanism must match the listener, client library, and identity infrastructure.
 
-| Cơ chế | Client chứng minh danh tính bằng | Identity đầu vào thường gặp |
+| Mechanism | How the client proves identity | Typical input identity |
 |---|---|---|
-| TLS mutual authentication | Client certificate được CA tin cậy ký | X.500 Distinguished Name (DN) của certificate |
-| SASL/PLAIN | Username/password | Username |
-| SASL/SCRAM | Challenge-response dựa trên username/password và secret SCRAM | Username |
-| SASL/GSSAPI | Kerberos ticket | Kerberos principal |
-| SASL/OAUTHBEARER | OAuth 2.0 bearer token | Token principal/subject theo validator và builder |
-| PLAINTEXT | Không có authentication ở tầng Kafka | Principal anonymous theo cấu hình mặc định |
+| TLS mutual authentication | Client certificate signed by a trusted CA | X.500 Distinguished Name (DN) of the certificate |
+| `SASL/PLAIN` | Username/password | Username |
+| `SASL/SCRAM` | Challenge-response based on username/password and SCRAM secret | Username |
+| `SASL/GSSAPI` | Kerberos ticket | Kerberos principal |
+| `SASL/OAUTHBEARER` | OAuth 2.0 bearer token | Token principal/subject per validator and builder |
+| `PLAINTEXT` | No Kafka-layer authentication | Anonymous principal by default configuration |
 
-PLAINTEXT không cung cấp xác thực hay mã hóa đường truyền. Không dùng nó cho listener truy cập từ mạng không tin cậy. Nếu chỉ dùng SASL mà không dùng TLS, thông tin và dữ liệu có thể không được bảo vệ trên đường truyền theo yêu cầu bảo mật.
+`PLAINTEXT` provides neither authentication nor transport encryption. Never use it for listeners accessible from untrusted networks. Using SASL without TLS may also leave traffic and data unprotected in transit against security requirements.
 
-### SASL username
+### SASL Username
 
-Với SASL/PLAIN hoặc SASL/SCRAM, username là identity được xác thực. Khi dùng principal builder mặc định, username thường trở thành principal kiểu User với tên tương ứng.
+With `SASL/PLAIN` or `SASL/SCRAM`, the username is the authenticated identity. Using the default principal builder, the username typically becomes a `User` principal with that name.
 
-Ví dụ:
+Example:
 
 ~~~text
 SASL username: orders-service-prod
 Kafka principal: User:orders-service-prod
 ~~~
 
-Password hoặc SCRAM credential chỉ chứng minh client sở hữu credential. Nó không quyết định quyền đọc/ghi topic. ACL vẫn được kiểm tra theo principal sau xác thực.
+A password or SCRAM credential only proves the client possesses the credential. It does not determine topic read/write permissions. ACLs are still evaluated against the principal after authentication.
 
-### TLS client certificate
+### TLS Client Certificate
 
-Với mutual TLS, client gửi certificate trong TLS handshake. Broker kiểm tra certificate chain theo truststore và chính sách TLS. Sau khi xác thực, subject DN của certificate được dùng làm identity đầu vào cho principal builder mặc định, có thể được rút gọn bằng SSL principal mapping rules.
+With mutual TLS, the client sends a certificate during the TLS handshake. The broker checks the certificate chain against its truststore and TLS policy. After authentication, the certificate's subject DN serves as the input identity to the default principal builder, which can be shortened via SSL principal mapping rules.
 
-Certificate phải có danh tính ổn định, được cấp bởi CA mà broker tin cậy và được xoay vòng theo quy trình. Không nên dùng certificate của một người để chạy nhiều service vì audit sẽ không phân biệt được workload.
+Certificates must carry a stable identity, be issued by a CA trusted by the broker, and be rotated under a controlled process. Do not use a single person's certificate to run multiple services, as audits will not be able to distinguish workloads.
 
 ### Kerberos
 
-SASL/GSSAPI dùng Kerberos principal, thường có dạng:
+`SASL/GSSAPI` uses a Kerberos principal, typically formatted as:
 
 ~~~text
 orders/worker-01@EXAMPLE.COM
 ~~~
 
-Principal có service component, host component và realm. Kafka có thể ánh xạ Kerberos principal thành local name bằng sasl.kerberos.principal.to.local.rules. Điều này hữu ích khi muốn ACL theo service name ổn định thay vì theo hostname của từng worker.
+The principal contains a service component, host component, and realm. Kafka can map Kerberos principals to local names via `sasl.kerberos.principal.to.local.rules`. This is useful when applying ACLs by stable service name rather than individual worker hostnames.
 
-### OAuth bearer token
+### OAuth Bearer Token
 
-Với SASL/OAUTHBEARER, token được xác minh theo validator/introspection hoặc cơ chế JWT phù hợp. Principal name được lấy từ thông tin token theo cấu hình và implementation đang dùng. Với JWT, claim sub thường là định danh subject, nhưng không nên giả định mọi token validator hoặc custom builder đều dùng cùng một claim.
+With `SASL/OAUTHBEARER`, the token is verified via a configured validator/introspection or JWT mechanism. The principal name is extracted from token information according to the configuration and implementation used. For JWTs, the `sub` claim often represents the subject identifier, though you should not assume every token validator or custom builder uses the same claim.
 
-Các claim như groups, roles hoặc scope không tự động trở thành ACL Kafka trong mọi cấu hình. Nếu cần map claim thành principal hoặc quyền, phải triển khai cơ chế principal builder/authorizer phù hợp hoặc ánh xạ danh tính ở hệ thống cấp token. Không coi việc token chứa groups=admins là bằng chứng Kafka tự cấp quyền admin.
+Claims such as `groups`, `roles`, or `scope` do not automatically become Kafka ACLs in every configuration. If you need to map claims to principals or permissions, you must deploy an appropriate principal builder/authorizer or map identities at the token-issuing system. Do not treat a token containing `groups=admins` as proof that Kafka automatically grants admin privileges.
 
-## 4. Principal mapping không phải authentication
+## 4. Principal Mapping Is Not Authentication
 
-Principal mapping chỉ chuẩn hóa danh tính sau khi client đã được xác thực. Nó không kiểm tra password, không xác minh certificate chain và không kiểm tra chữ ký token.
+Principal mapping only normalizes the identity after the client has been authenticated. It does not check passwords, verify certificate chains, or validate token signatures.
 
-Ví dụ:
+Example:
 
 ~~~text
 Certificate subject:
 CN=orders-prod,OU=KafkaServices,O=Example Corp
 
-Sau SSL principal mapping:
+After SSL principal mapping:
 User:orders-prod
 
 ACL:
-User:orders-prod được WRITE trên topic orders.events
+User:orders-prod is granted WRITE on topic orders.events
 ~~~
 
-Nếu certificate không hợp lệ, TLS handshake thất bại trước khi ACL được kiểm tra. Nếu certificate hợp lệ nhưng mapping tạo ra principal khác với ACL, request bị từ chối ở authorization.
+If the certificate is invalid, the TLS handshake fails before ACLs are ever checked. If the certificate is valid but mapping produces a different principal from the ACL, the request is denied during authorization.
 
-Phân biệt đúng hai lớp giúp điều tra lỗi nhanh:
+Distinguishing the two layers speeds up troubleshooting:
 
-| Lỗi | Lớp | Ví dụ |
+| Error | Layer | Example |
 |---|---|---|
-| TLS handshake failed | TLS/authentication | Certificate hết hạn hoặc CA không được tin cậy |
-| SASL authentication failed | Authentication | Password sai, mechanism không khớp |
-| OAuth token validation failed | Authentication | Token hết hạn, issuer/audience không hợp lệ |
-| TopicAuthorizationException | Authorization | Principal không có READ/WRITE trên topic |
-| GroupAuthorizationException | Authorization | Principal không có quyền trên consumer group |
+| TLS handshake failed | TLS/authentication | Expired certificate or untrusted CA |
+| SASL authentication failed | Authentication | Wrong password, mechanism mismatch |
+| OAuth token validation failed | Authentication | Expired token, invalid issuer/audience |
+| `TopicAuthorizationException` | Authorization | Principal lacks `READ`/`WRITE` on topic |
+| `GroupAuthorizationException` | Authorization | Principal lacks permission on consumer group |
 
-## 5. SSL principal mapping rules
+## 5. SSL Principal Mapping Rules
 
-Với TLS client authentication, ssl.principal.mapping.rules cho phép chuyển subject DN thành tên principal dễ quản lý. Rules được xét theo thứ tự; rule đầu tiên khớp sẽ được dùng. Nếu không rule nào khớp, DEFAULT giữ DN theo cách biểu diễn mặc định.
+With TLS client authentication, `ssl.principal.mapping.rules` transforms a subject DN into a manageable principal name. Rules are evaluated in order; the first matching rule wins. If no rule matches, `DEFAULT` preserves the DN in its default representation.
 
-Ví dụ certificate DN:
+Example certificate DN:
 
 ~~~text
 CN=orders-service,OU=KafkaApps,O=Example Corp
@@ -155,112 +155,112 @@ Rule:
 ssl.principal.mapping.rules=RULE:^CN=([^,]+),OU=KafkaApps.*$/$1/L,DEFAULT
 ~~~
 
-Kết quả mong muốn:
+Expected result:
 
 ~~~text
 User:orders-service
 ~~~
 
-Các thành phần của rule:
+Rule components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| RULE: | Bắt đầu một rule regex |
-| ^CN=([^,]+),OU=KafkaApps.*$ | Regex khớp DN và capture giá trị CN |
-| $1 | Thay bằng nội dung capture group thứ nhất |
-| L | Chuyển kết quả thành chữ thường |
-| DEFAULT | Rule dự phòng nếu không rule nào trước đó khớp |
+| `RULE:` | Starts a regex rule |
+| `^CN=([^,]+),OU=KafkaApps.*$` | Regex matching the DN and capturing the CN value |
+| `$1` | Substitutes the first capture group |
+| `L` | Converts the result to lowercase |
+| `DEFAULT` | Fallback rule if no prior rule matches |
 
-### Vì sao cần kiểm tra DN thực tế?
+### Why Inspect the Actual DN?
 
-X.500 DN có thể chứa nhiều thuộc tính và thứ tự hiển thị phụ thuộc cách chuẩn hóa/biểu diễn. Dấu phẩy, dấu cộng, ký tự escape và tên thuộc tính có thể làm regex đơn giản không khớp như dự kiến.
+An X.500 DN can contain many attributes, and display order depends on normalization/formatting. Commas, plus signs, escape characters, and attribute names can cause simple regexes to miss.
 
-Trước khi áp dụng rule:
+Before applying a rule:
 
-1. Lấy subject DN thực tế từ certificate được client dùng.
-2. Xác định định dạng DN mà Kafka principal builder nhận.
-3. Viết regex khớp đúng cấu trúc đã quan sát.
-4. Kiểm tra nhiều certificate: service, admin, certificate cũ và certificate mới.
-5. Xác minh principal cuối cùng trong broker log/audit.
-6. Chạy negative test với certificate không thuộc namespace được phép.
+1. Extract the actual subject DN from the certificate used by the client.
+2. Determine the exact DN string format received by Kafka's principal builder.
+3. Write a regex matching the observed structure.
+4. Test across multiple certificates: services, admins, old certificates, and new certificates.
+5. Verify the resulting principal in broker logs/audits.
+6. Run negative tests with certificates outside the allowed namespace.
 
-Không viết regex quá rộng như lấy mọi chuỗi sau CN= nếu CA cấp certificate cho nhiều loại đối tượng khác nhau. Hai certificate khác nhau có thể bị map về cùng principal và vô tình chia sẻ ACL.
+Do not write an overly broad regex such as capturing everything after `CN=` if the CA issues certificates for multiple entity types. Two distinct certificates could map to the same principal and accidentally share ACLs.
 
-### Rule order và fallback
+### Rule Order and Fallback
 
-Rules được đánh giá từ trái sang phải. Rule tổng quát đặt trước rule cụ thể có thể bắt nhầm certificate. Hãy đặt rule đặc thù trước, rule dự phòng cuối cùng.
+Rules are evaluated from left to right. A broad rule placed before a specific rule can match certificates unintentionally. Put specific rules first and the fallback rule last.
 
-Không bỏ DEFAULT nếu chính sách yêu cầu mọi certificate chưa biết vẫn cần một principal xác định để bị từ chối theo ACL. Mapping thành DN đầy đủ thường giúp phân biệt identity tốt hơn so với gom tất cả certificate lạ thành một principal chung.
+Do not omit `DEFAULT` if policy requires unrecognized certificates to still resolve to a deterministic principal so they can be denied by ACLs. Mapping to the full DN generally distinguishes identities better than collapsing all unfamiliar certificates into one shared principal.
 
-## 6. Kerberos principal-to-local mapping
+## 6. Kerberos Principal-to-Local Mapping
 
-Kerberos principal thường chứa hostname và realm:
+Kerberos principals often contain a hostname and realm:
 
 ~~~text
 orders/worker-01@EXAMPLE.COM
 orders/worker-02@EXAMPLE.COM
 ~~~
 
-Nếu ACL cần áp dụng chung cho service orders, có thể dùng sasl.kerberos.principal.to.local.rules để chuyển hai identity về cùng local name theo quy tắc đã thiết kế.
+If ACLs should apply uniformly to the `orders` service, `sasl.kerberos.principal.to.local.rules` can map both identities to the same local name according to a designed rule.
 
-Ví dụ minh họa cấu hình:
+Illustrative configuration example:
 
 ~~~properties
 sasl.kerberos.principal.to.local.rules=DEFAULT
 ~~~
 
-DEFAULT dùng quy tắc local-name mặc định của Kerberos integration. Nếu cần loại bỏ host component hoặc realm, có thể khai báo rule theo cú pháp Hadoop/Kerberos principal mapping mà Kafka hỗ trợ. Cú pháp chi tiết phụ thuộc số thành phần principal và regex; cần kiểm thử với principal thực tế trước khi đưa vào broker.
+`DEFAULT` applies the default local-name rule of Kerberos integration. If you need to strip the host component or realm, declare rules using the Hadoop/Kerberos principal mapping syntax supported by Kafka. Exact syntax depends on principal component counts and regexes; test with real principals before deploying to brokers.
 
-Không xóa realm hoặc host một cách tùy tiện. Nếu hai realm hoặc hai service khác nhau bị map về cùng local name, chúng sẽ chia sẻ principal và có thể nhận cùng ACL.
+Do not strip realms or hosts indiscriminately. If two different realms or two different services map to the same local name, they will share a principal and may inherit the same ACLs.
 
-## 7. Default principal builder
+## 7. Default Principal Builder
 
-Kafka sử dụng principal builder để tạo KafkaPrincipal từ authentication context. Builder mặc định là org.apache.kafka.common.security.authenticator.DefaultKafkaPrincipalBuilder.
+Kafka uses a principal builder to construct `KafkaPrincipal` from the authentication context. The default builder is `org.apache.kafka.common.security.authenticator.DefaultKafkaPrincipalBuilder`.
 
-Với các cơ chế phổ biến:
+For common mechanisms:
 
-- SASL identity được dùng làm principal name theo danh tính đã xác thực.
-- SSL client identity được xây dựng từ certificate DN, có thể qua SSL mapping rules.
-- Kerberos có thể áp dụng local name rules.
-- OAuth bearer sử dụng principal name do token/validator cung cấp theo implementation.
-- Kết nối không xác thực có thể được biểu diễn bằng anonymous principal.
+- SASL identities use the authenticated identity as the principal name.
+- SSL client identities are built from the certificate DN, optionally transformed by SSL mapping rules.
+- Kerberos can apply local name rules.
+- OAuth bearer uses the principal name provided by the token/validator per implementation.
+- Unauthenticated connections can be represented as an anonymous principal.
 
-Tên và chi tiết hành vi cần được xác nhận theo Kafka version và cơ chế authentication đang dùng. Khi sử dụng principal builder mặc định, nên ưu tiên các mapping property có sẵn thay vì viết custom builder không cần thiết.
+Exact names and behavior must be confirmed against your Kafka version and authentication mechanism. When using the default principal builder, prefer built-in mapping properties rather than writing unnecessary custom builders.
 
-### Khi nào cần custom KafkaPrincipalBuilder?
+### When Do You Need a Custom `KafkaPrincipalBuilder`?
 
-Chỉ cân nhắc custom builder khi mapping mặc định không biểu diễn được mô hình identity, ví dụ:
+Consider a custom builder only when default mapping cannot represent your identity model, for example:
 
-- Chuẩn hóa subject từ token theo claim nội bộ.
-- Tạo principal type riêng cho workload hoặc tenant.
-- Chuẩn hóa identity từ nhiều authentication provider về một naming convention.
-- Bổ sung logic mapping phức tạp cần kiểm soát bằng code.
+- Normalizing subjects from tokens using internal claims.
+- Creating custom principal types per workload or tenant.
+- Standardizing identities from multiple authentication providers into one naming convention.
+- Adding complex mapping logic requiring programmatic control.
 
-Custom builder là thành phần bảo mật chạy trong broker. Lỗi trong builder có thể làm mọi client không xác thực được hoặc bị map sai principal. Cần kiểm thử kỹ, quản lý version plugin và triển khai đồng nhất trên broker.
+A custom builder is security-critical code running inside the broker. A bug in the builder can break authentication for all clients or map requests to the wrong principal. Test thoroughly, version-manage the plugin, and deploy uniformly across brokers.
 
-Ví dụ khung cấu hình:
+Configuration skeleton example:
 
 ~~~properties
 principal.builder.class=com.example.kafka.security.WorkloadPrincipalBuilder
 ~~~
 
-Builder cần triển khai interface KafkaPrincipalBuilder và trả về principal đúng loại/name. Với các topology broker cần serialize principal khi forward request, implementation còn phải đáp ứng yêu cầu serialization principal của phiên bản Kafka tương ứng. Không copy một class ví dụ mà bỏ qua contract của broker release đang chạy.
+The builder must implement the `KafkaPrincipalBuilder` interface and return a principal with the proper type/name. In broker topologies that serialize principals when forwarding requests, the implementation must also satisfy the principal serialization requirements of that Kafka version. Do not copy an example class while ignoring the contract of the running broker release.
 
-### Trách nhiệm của custom builder
+### Responsibilities of a Custom Builder
 
-- Không tự xác thực password hoặc token thay authentication provider.
-- Không tin username/header do client tự gửi nếu không được cơ chế xác thực ràng buộc.
-- Không map các identity khác nhau về cùng principal nếu chưa có quyết định chia sẻ quyền.
-- Chuẩn hóa case và Unicode một cách nhất quán.
-- Trả lỗi rõ ràng khi identity thiếu hoặc không hợp lệ.
-- Có unit test cho từng authentication context được hỗ trợ.
-- Có integration test với broker thật và authorizer.
+- Do not authenticate passwords or tokens itself in place of the authentication provider.
+- Do not trust client-supplied usernames/headers unless bound by the authentication mechanism.
+- Do not map distinct identities to the same principal unless sharing permissions is an explicit decision.
+- Normalize case and Unicode consistently.
+- Fail clearly when identity data is missing or invalid.
+- Include unit tests for every supported authentication context.
+- Include integration tests against a real broker and authorizer.
 
-## 8. Authorizer: phân quyền theo principal
+## 8. Authorizer: Enforcing Permissions per Principal
 
-Sau khi principal được tạo, authorizer kiểm tra ACL hoặc policy tương ứng. Trong KRaft, authorizer chuẩn là org.apache.kafka.metadata.authorizer.StandardAuthorizer. Các cluster ZooKeeper cũ có thể dùng AclAuthorizer theo phiên bản Kafka tương ứng.
+Once the principal is constructed, the authorizer checks ACLs or policies. In KRaft, the standard authorizer is `org.apache.kafka.metadata.authorizer.StandardAuthorizer`. Legacy ZooKeeper clusters may use `AclAuthorizer` depending on the Kafka version.
 
-Ví dụ cấu hình KRaft:
+KRaft configuration example:
 
 ~~~properties
 authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
@@ -268,30 +268,30 @@ allow.everyone.if.no.acl.found=false
 super.users=User:kafka-platform-admin
 ~~~
 
-allow.everyone.if.no.acl.found=false thiết lập deny-by-default cho resource chưa có ACL phù hợp. super.users là danh sách principal được miễn kiểm tra ACL; không đưa principal runtime vào danh sách này.
+`allow.everyone.if.no.acl.found=false` establishes deny-by-default for resources lacking matching ACLs. `super.users` lists principals exempt from ACL checks; never place runtime application principals in this list.
 
-Principal mapping và authorizer là hai khâu khác nhau:
+Principal mapping and the authorizer are two separate stages:
 
-1. Mapping quyết định client trở thành principal nào.
-2. ACL quyết định principal đó được làm gì.
+1. Mapping decides which principal the client becomes.
+2. ACLs decide what that principal may do.
 
-Nếu mapping sai, ACL đúng vẫn có thể từ chối request. Nếu mapping gom nhiều service vào cùng principal, ACL có thể cấp quyền rộng hơn dự kiến cho tất cả service đó.
+If mapping is wrong, valid ACLs can still deny requests. If mapping merges multiple services into one principal, ACLs can grant broader access than intended to all of those services.
 
-## 9. ACL phải dùng principal sau mapping
+## 9. ACLs Must Use the Post-Mapping Principal
 
-Giả sử certificate của Order Service có DN:
+Suppose the Order Service certificate has DN:
 
 ~~~text
 CN=orders-service-prod,OU=KafkaApps,O=Example Corp
 ~~~
 
-SSL mapping rút gọn thành:
+SSL mapping shortens it to:
 
 ~~~text
 User:orders-service-prod
 ~~~
 
-Khi cấp ACL, dùng principal đã map:
+When granting ACLs, use the mapped principal:
 
 ~~~bash
 kafka-acls.sh \
@@ -303,12 +303,12 @@ kafka-acls.sh \
   --topic orders.events
 ~~~
 
-Nếu ACL được cấp cho DN đầy đủ nhưng principal thực tế là short name, hoặc ngược lại, request sẽ không khớp ACL như mong muốn.
+If the ACL is granted to the full DN while the effective principal is the short name, or vice versa, requests will not match the ACL as intended.
 
-### Ví dụ quyền producer và consumer
+### Producer and Consumer Permission Examples
 
 ~~~bash
-# Producer chỉ ghi topic orders.events
+# Producer only writes to topic orders.events
 kafka-acls.sh \
   --bootstrap-server kafka-1:9093 \
   --command-config admin.properties \
@@ -317,7 +317,7 @@ kafka-acls.sh \
   --operation Write \
   --topic orders.events
 
-# Consumer đọc topic orders.events
+# Consumer reads topic orders.events
 kafka-acls.sh \
   --bootstrap-server kafka-1:9093 \
   --command-config admin.properties \
@@ -326,7 +326,7 @@ kafka-acls.sh \
   --operation Read \
   --topic orders.events
 
-# Consumer dùng group payments-service-prod
+# Consumer uses group payments-service-prod
 kafka-acls.sh \
   --bootstrap-server kafka-1:9093 \
   --command-config admin.properties \
@@ -336,11 +336,11 @@ kafka-acls.sh \
   --group payments-service-prod
 ~~~
 
-Các lệnh cần chạy bằng principal quản trị ACL. admin.properties chứa credential quản trị riêng; không dùng credential này trong producer/consumer runtime.
+Commands must be run using an ACL administration principal. `admin.properties` holds dedicated administrative credentials; never use these credentials in runtime producers/consumers.
 
-## 10. Principal mapping cho môi trường nhiều listener
+## 10. Principal Mapping in Multi-Listener Environments
 
-Kafka broker có thể mở nhiều listener với security protocol khác nhau. Ví dụ:
+A Kafka broker can expose multiple listeners with different security protocols. For example:
 
 ~~~properties
 listeners=INTERNAL://:9092,EXTERNAL://:9093
@@ -351,15 +351,15 @@ listener.name.external.ssl.client.auth=required
 listener.name.external.sasl.enabled.mechanisms=SCRAM-SHA-512
 ~~~
 
-Ví dụ trên minh họa hai listener; cấu hình thực tế còn cần SASL/SSL properties, truststore/keystore và inter-broker authentication phù hợp. Không dùng SASL_PLAINTEXT trên mạng không tin cậy.
+The example illustrates two listeners; a real configuration also needs appropriate SASL/SSL properties, truststores/keystores, and inter-broker authentication. Never use `SASL_PLAINTEXT` on untrusted networks.
 
-Mapping rules là cấu hình broker ảnh hưởng tới principal được tạo cho kết nối. Nếu cluster có nhiều listener, hãy xác minh property được áp dụng đúng listener và đúng cơ chế. Kafka hỗ trợ listener-prefixed broker configs cho nhiều thuộc tính; cú pháp cụ thể phải khớp phiên bản và config được hỗ trợ.
+Mapping rules are broker configurations affecting the principal created for connections. In multi-listener clusters, verify properties apply to the right listener and mechanism. Kafka supports listener-prefixed broker configs for many properties; exact syntax must match your version and supported settings.
 
-Không giả định client chọn listener nào cũng có cùng authentication mechanism. Internal replication, controller/broker communication và external client có thể có identity khác nhau.
+Do not assume clients connecting to different listeners share the same authentication mechanism. Internal replication, controller/broker communication, and external clients can all use different identities.
 
-## 11. Cấu hình client SASL/SCRAM
+## 11. SASL/SCRAM Client Configuration
 
-Ví dụ producer dùng SCRAM qua TLS:
+Example producer using SCRAM over TLS:
 
 ~~~properties
 bootstrap.servers=kafka-1:9093,kafka-2:9093
@@ -370,13 +370,13 @@ ssl.truststore.location=/etc/kafka/secrets/client.truststore.p12
 ssl.truststore.password=TRUSTSTORE_PASSWORD_FROM_SECRET
 ~~~
 
-Username orders-service-prod là identity đầu vào; với principal builder mặc định, ACL thường dùng User:orders-service-prod. Không cần SSL principal mapping cho username SASL, trừ khi có custom principal builder thay đổi cách map.
+Username `orders-service-prod` is the input identity; with the default principal builder, ACLs typically use `User:orders-service-prod`. SSL principal mapping is not needed for SASL usernames unless a custom principal builder alters mapping behavior.
 
-Kafka client không tự động nội suy biến môi trường trong mọi cách chạy. Ví dụ trên là template; production phải render secret bằng secret manager/config provider và không commit password vào repository, container image hoặc log.
+Kafka clients do not automatically interpolate environment variables in all execution modes. The snippet above is a template; production must render secrets via a secret manager/config provider and never commit passwords into repositories, container images, or logs.
 
-## 12. Cấu hình client mutual TLS
+## 12. Mutual TLS Client Configuration
 
-Ví dụ client dùng certificate:
+Example client using certificates:
 
 ~~~properties
 bootstrap.servers=kafka-1:9094,kafka-2:9094
@@ -388,7 +388,7 @@ ssl.keystore.password=KEYSTORE_PASSWORD_FROM_SECRET
 ssl.key.password=PRIVATE_KEY_PASSWORD_FROM_SECRET
 ~~~
 
-Broker listener cần yêu cầu client authentication và trust CA cấp certificate:
+The broker listener must require client authentication and trust the CA issuing the certificate:
 
 ~~~properties
 listener.name.external.ssl.client.auth=required
@@ -396,13 +396,13 @@ ssl.client.auth=required
 ssl.principal.mapping.rules=RULE:^CN=([^,]+),OU=KafkaApps.*$/$1/L,DEFAULT
 ~~~
 
-Hai thuộc tính ssl.client.auth và listener-prefixed form cần được cấu hình theo listener/version; tránh khai báo trùng lặp hoặc nhầm scope. Với một listener duy nhất, global property có thể đủ. Với nhiều listener, kiểm tra broker config đã resolve để xác nhận chính sách client auth áp dụng đúng endpoint.
+Both `ssl.client.auth` and its listener-prefixed form should be configured per listener/version; avoid duplicate declarations or scope confusion. With a single listener, global properties may suffice. With multiple listeners, inspect the resolved broker config to confirm the client auth policy applies to the intended endpoint.
 
-Sau handshake, subject DN được map thành principal. Nếu mapping lấy CN, bảo đảm CA có chính sách cấp CN duy nhất trong namespace KafkaApps; nếu không, hai certificate có thể trùng principal.
+After the handshake, the subject DN is mapped to a principal. If mapping extracts `CN`, ensure the CA enforces unique `CN` values inside the `KafkaApps` namespace; otherwise, two certificates could collide on the same principal.
 
-## 13. OAuth: subject, groups và roles
+## 13. OAuth: Subject, Groups, and Roles
 
-OAuth token có thể chứa nhiều claim:
+An OAuth token can carry many claims:
 
 ~~~json
 {
@@ -415,28 +415,28 @@ OAuth token có thể chứa nhiều claim:
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- iss xác định issuer.
-- sub thường xác định subject/client identity.
-- aud xác định audience mà token dành cho.
-- scope mô tả phạm vi token.
-- groups có thể là claim riêng của identity provider.
-- exp là thời điểm hết hạn.
+- `iss` identifies the issuer.
+- `sub` typically identifies the subject/client identity.
+- `aud` identifies the intended audience for the token.
+- `scope` describes token scopes.
+- `groups` can be an identity provider-specific claim.
+- `exp` is the expiration timestamp.
 
-Kafka cần validator kiểm tra chữ ký/issuer/audience/expiry theo cơ chế đã triển khai. Principal name được lấy từ token principal/validator hoặc custom builder. Authorizer mặc định vẫn kiểm tra ACL theo principal, không tự hiểu mọi group/role claim như role-based access control.
+Kafka needs a validator that checks signature/issuer/audience/expiry according to the deployed mechanism. The principal name comes from the token principal/validator or a custom builder. The default authorizer still checks ACLs by principal and does not automatically interpret every group/role claim as RBAC.
 
-Nếu muốn dùng groups/roles để cấp quyền, có thể:
+If you want to grant permissions using groups/roles, you can:
 
-- Phát token với subject tương ứng service account có principal ổn định.
-- Ánh xạ group/role ở identity provider thành principal name theo chính sách rõ ràng.
-- Dùng custom authorizer nếu thực sự cần authorization theo claims.
+- Issue tokens whose subject corresponds to a service account with a stable principal.
+- Map groups/roles at the identity provider into principal names following a clear policy.
+- Use a custom authorizer if claim-based authorization is genuinely required.
 
-Không tạo principal kiểu User:admin chỉ vì token có scope admin mà chưa kiểm tra issuer, audience, token validation và mapping policy.
+Never construct a principal like `User:admin` merely because a token carries an `admin` scope without verifying issuer, audience, token validation, and mapping policy.
 
-## 14. Principal mapping và multi-tenancy
+## 14. Principal Mapping and Multi-Tenancy
 
-Trong cluster nhiều tenant, principal cần phản ánh ranh giới tenant và service. Ví dụ:
+In a multi-tenant cluster, principals should reflect tenant and service boundaries. For example:
 
 ~~~text
 User:tenant-a.orders-api.prod
@@ -444,58 +444,58 @@ User:tenant-a.payments-worker.prod
 User:tenant-b.orders-api.prod
 ~~~
 
-ACL có thể cấp topic prefix theo tenant:
+ACLs can grant topic prefixes per tenant:
 
 ~~~text
 tenant-a.orders.*
 tenant-b.orders.*
 ~~~
 
-Tuy nhiên, chỉ đặt tenant trong tên principal không tự tạo cách ly dữ liệu. Cần kết hợp:
+However, simply putting the tenant in the principal name does not isolate data on its own. Combine it with:
 
-- ACL giới hạn topic, group và transactional ID theo tenant.
-- Principal mapping không cho tenant tự chọn tên principal tùy ý.
-- Identity provider cấp credential riêng cho từng workload.
-- Không cho tenant tạo principal có tên trùng platform admin.
-- Quản lý prefix/resource pattern để không overlap ngoài ý muốn.
-- Audit thao tác tạo/sửa ACL và mapping.
+- ACLs restricting topics, groups, and transactional IDs per tenant.
+- Principal mapping that prevents tenants from choosing arbitrary principal names.
+- Identity providers issuing separate credentials per workload.
+- Preventing tenants from creating principals matching platform admins.
+- Managing prefix/resource patterns to avoid unintended overlaps.
+- Auditing ACL and mapping creations/modifications.
 
-Nếu dùng wildcard hoặc prefix quá rộng, một principal tenant có thể truy cập dữ liệu tenant khác. Hãy kiểm thử negative access giữa các tenant.
+If wildcards or overly broad prefixes are used, one tenant principal can access another tenant's data. Test negative access across tenants.
 
-## 15. super.users và principal quản trị
+## 15. `super.users` and Administrative Principals
 
-super.users liệt kê principal được miễn kiểm tra ACL. Ví dụ:
+`super.users` lists principals exempt from ACL checks. For example:
 
 ~~~properties
 super.users=User:kafka-platform-admin;User:kafka-breakglass
 ~~~
 
-Chỉ đưa principal quản trị nền tảng hoặc break-glass đã được kiểm soát vào danh sách này. Không đưa principal ứng dụng runtime vào super.users; nếu làm vậy, ACL giới hạn topic/group cho principal đó không còn là ranh giới bảo vệ hiệu quả.
+Only include controlled platform administration or break-glass principals in this list. Never place runtime application principals in `super.users`; doing so eliminates ACL limits on topics/groups as an effective boundary for that principal.
 
-Tên trong super.users phải khớp principal thực tế sau mapping. Nếu certificate admin được map thành User:kafka-admin nhưng broker khai báo User:CN=kafka-admin,OU=Admins,O=Example, principal đó có thể không được nhận diện như mong muốn.
+Names in `super.users` must match the effective principal after mapping. If an admin certificate maps to `User:kafka-admin` while the broker declares `User:CN=kafka-admin,OU=Admins,O=Example`, the principal may not be recognized as expected.
 
-Break-glass credential cần được cất trong secret manager, có người chịu trách nhiệm, audit và quy trình xoay vòng. Không chia sẻ credential admin cho pipeline ứng dụng.
+Break-glass credentials must be stored in a secret manager with clear ownership, auditing, and rotation procedures. Never share admin credentials with application pipelines.
 
-## 16. Audit log và điều tra principal
+## 16. Audit Logs and Principal Investigation
 
-Khi authorization thất bại, cần xác định principal cuối cùng mà broker đã nhìn thấy. Không chỉ nhìn username trong client config hoặc subject DN trên certificate.
+When authorization fails, identify the final principal observed by the broker. Do not look only at the username in client configs or the subject DN on the certificate.
 
-Thông tin hữu ích:
+Useful information:
 
-- Listener nhận kết nối.
+- Listener receiving the connection.
 - Authentication mechanism.
-- Principal type và principal name.
+- Principal type and principal name.
 - Client address/host.
-- Operation bị yêu cầu.
-- Resource type và resource name.
+- Requested operation.
+- Resource type and resource name.
 - ACL decision: allow/deny.
-- Request correlation ID và timestamp.
+- Request correlation ID and timestamp.
 
-Ví dụ log có thể thể hiện principal User:orders-service-prod bị từ chối WRITE trên topic payments.events. Từ đó có thể thấy authentication đã thành công; lỗi nằm ở authorization/resource scope.
+For example, logs may show principal `User:orders-service-prod` was denied `WRITE` on topic `payments.events`. That indicates authentication succeeded and the issue lies in authorization/resource scope.
 
-Không log password, SCRAM secret, OAuth bearer token, private key hoặc JAAS string đã giải mã. Log subject DN hoặc principal name theo chính sách dữ liệu tổ chức.
+Do not log passwords, SCRAM secrets, OAuth bearer tokens, private keys, or decrypted JAAS strings. Log subject DNs or principal names according to organizational data policies.
 
-### Kiểm tra ACL hiện có
+### Inspecting Existing ACLs
 
 ~~~bash
 kafka-acls.sh \
@@ -505,7 +505,7 @@ kafka-acls.sh \
   --principal User:orders-service-prod
 ~~~
 
-Liệt kê ACL theo topic:
+Listing ACLs by topic:
 
 ~~~bash
 kafka-acls.sh \
@@ -515,108 +515,108 @@ kafka-acls.sh \
   --topic orders.events
 ~~~
 
-ACL list cho biết policy được cấu hình; broker log/audit giúp xác định principal thực tế và request nào bị từ chối. Cần dùng cả hai khi điều tra.
+ACL listings show configured policies; broker logs/audits reveal the actual principal and denied requests. Use both when investigating.
 
-## 17. Troubleshooting theo lớp
+## 17. Layered Troubleshooting
 
-| Triệu chứng | Lớp cần kiểm tra | Nguyên nhân có thể |
+| Symptom | Layer to inspect | Possible causes |
 |---|---|---|
-| TLS handshake failure | TLS/authentication | Truststore, certificate chain, hostname verification, certificate hết hạn |
-| Client certificate không được gửi | Client TLS config | Keystore sai hoặc listener không yêu cầu/không nhận mTLS như dự kiến |
+| TLS handshake failure | TLS/authentication | Truststore, certificate chain, hostname verification, expired certificate |
+| Client certificate not sent | Client TLS config | Wrong keystore or listener does not request/accept mTLS as expected |
 | SASL authentication failed | Authentication | Username/password, mechanism, JAAS config, SCRAM credential |
 | Kerberos login failed | Authentication | Keytab, principal, ticket cache, clock skew, service principal |
 | OAuth token rejected | Authentication | Issuer, audience, signature, expiry, JWKS/introspection endpoint |
-| Request principal khác dự kiến | Principal mapping | SSL rules, Kerberos local rules, custom builder, case/regex |
-| TopicAuthorizationException | Authorization | ACL thiếu hoặc principal mapping không khớp |
-| GroupAuthorizationException | Authorization | ACL resource GROUP thiếu hoặc group ID khác |
-| ClusterAuthorizationException | Authorization | ACL trên CLUSTER thiếu cho operation |
-| Admin CLI thấy ACL nhưng request vẫn bị từ chối | Mapping/ACL evaluation | ACL dùng principal khác, DENY khớp, host/pattern không khớp |
-| Một số listener hoạt động, listener khác lỗi | Listener configuration | Security protocol, mechanism, truststore hoặc mapping config không đồng nhất |
+| Request principal differs from expected | Principal mapping | SSL rules, Kerberos local rules, custom builder, case/regex |
+| `TopicAuthorizationException` | Authorization | Missing ACL or mismatched principal mapping |
+| `GroupAuthorizationException` | Authorization | Missing `GROUP` resource ACL or different group ID |
+| `ClusterAuthorizationException` | Authorization | Missing `CLUSTER` ACL for operation |
+| Admin CLI shows ACL yet request still fails | Mapping/ACL evaluation | ACL uses different principal, `DENY` matches, host/pattern mismatch |
+| Some listeners work, others fail | Listener configuration | Inconsistent security protocol, mechanism, truststore, or mapping config |
 
-### Trình tự điều tra đề xuất
+### Recommended Investigation Order
 
-1. Xác nhận client kết nối đúng bootstrap/listener.
-2. Xác định security protocol và SASL mechanism hoặc TLS client-auth.
-3. Kiểm tra authentication error trước; nếu handshake/login thất bại thì chưa đến bước ACL.
-4. Lấy principal cuối cùng từ broker log/audit.
-5. So sánh principal với ssl.principal.mapping.rules, Kerberos local rules hoặc custom builder.
-6. Liệt kê ACL theo principal/resource và kiểm tra DENY, host, literal/prefix pattern.
-7. Chạy thao tác tối thiểu được phép và thao tác ngoài phạm vi để xác minh policy.
-8. Ghi lại mapping rule/config version cùng kết quả test.
+1. Confirm the client connects to the right bootstrap/listener.
+2. Identify the security protocol and SASL mechanism or TLS client-auth.
+3. Check authentication errors first; if handshake/login fails, ACL evaluation has not been reached.
+4. Retrieve the final principal from broker logs/audits.
+5. Compare the principal against `ssl.principal.mapping.rules`, Kerberos local rules, or custom builders.
+6. List ACLs by principal/resource and check `DENY` rules, hosts, and literal/prefix patterns.
+7. Run the minimal permitted operation and an out-of-scope operation to verify policy.
+8. Record the mapping rule/config version along with test results.
 
-Không chữa authorization error bằng cách chuyển ứng dụng sang credential admin hoặc thêm principal runtime vào super.users.
+Never resolve authorization errors by switching an application to admin credentials or adding runtime principals to `super.users`.
 
-## 18. Xoay vòng credential và thay đổi mapping
+## 18. Credential Rotation and Mapping Changes
 
-Xoay password hoặc certificate không nhất thiết phải đổi principal. Đây là lợi ích của principal mapping ổn định:
+Rotating a password or certificate does not require changing the principal. This is the benefit of stable principal mapping:
 
-- Credential cũ được thay bằng credential mới.
-- Credential mới xác thực thành cùng principal.
-- ACL tiếp tục áp dụng mà không cần tạo lại.
-- Sau khi rollout xong, thu hồi credential cũ.
+- The old credential is replaced with a new credential.
+- The new credential authenticates to the same principal.
+- ACLs continue to apply without recreation.
+- Once rollout completes, the old credential is revoked.
 
-Thay đổi mapping rule lại khác: cùng certificate có thể trở thành principal khác. Trước khi thay đổi:
+Changing a mapping rule is different: the same certificate can become a different principal. Before making changes:
 
-1. Xác định principal cũ và principal mới cho từng identity.
-2. Tạo ACL cho principal mới nếu cần giai đoạn chuyển tiếp.
-3. Deploy mapping rule đồng nhất trên broker.
-4. Xác minh client thực tế được map đúng.
-5. Thu hồi ACL cũ sau khi không còn client sử dụng principal cũ.
+1. Determine the old and new principals for each identity.
+2. Create ACLs for the new principal if a transition period is required.
+3. Deploy mapping rules consistently across brokers.
+4. Verify real clients map correctly.
+5. Revoke old ACLs once no clients use the old principal.
 
-Mapping rule sai có thể ảnh hưởng toàn bộ kết nối TLS. Nên có cấu hình rollback và kiểm thử trên staging với certificate thực tế trước production.
+A faulty mapping rule can disrupt all TLS connections. Maintain a rollback config and test on staging with real certificates before production.
 
-## 19. Kiểm thử principal mapping
+## 19. Testing Principal Mapping
 
-Một bộ test nên kiểm tra cả danh tính hợp lệ lẫn trường hợp bị từ chối:
+A test suite should verify both valid identities and denied cases:
 
-| Test | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| SCRAM user orders-service-prod đăng nhập | Principal là User:orders-service-prod theo builder mặc định |
-| Certificate CN orders-service-prod khớp rule | Principal map về User:orders-service-prod |
-| Certificate không khớp rule cụ thể | Fallback theo DEFAULT; không gom vào principal runtime chung |
-| Hai certificate service khác nhau | Tạo hai principal khác nhau |
-| Kerberos worker-01 và worker-02 cùng service | Chỉ map về cùng local principal nếu chính sách chủ ý |
-| Token hết hạn | Authentication thất bại |
-| Token subject khác | Principal khác theo mapping policy |
-| Principal hợp lệ ghi topic được cấp | Thành công |
-| Principal hợp lệ ghi topic ngoài phạm vi | Authorization bị từ chối |
-| Tenant A truy cập topic tenant B | Authorization bị từ chối |
-| Runtime principal gọi thao tác admin | Authorization bị từ chối |
+| SCRAM user `orders-service-prod` logs in | Principal is `User:orders-service-prod` under default builder |
+| Certificate CN `orders-service-prod` matches rule | Principal maps to `User:orders-service-prod` |
+| Certificate does not match specific rule | Falls back to `DEFAULT`; not collapsed into a shared runtime principal |
+| Two different service certificates | Produce two distinct principals |
+| Kerberos `worker-01` and `worker-02` for same service | Map to the same local principal only if policy intentionally designs for it |
+| Expired token | Authentication fails |
+| Different token subject | Different principal per mapping policy |
+| Valid principal writes to granted topic | Succeeds |
+| Valid principal writes to out-of-scope topic | Authorization denied |
+| Tenant A accesses Tenant B's topic | Authorization denied |
+| Runtime principal invokes admin operation | Authorization denied |
 
-Với custom builder, viết unit test cho regex/claim mapping và integration test trên broker. Kiểm tra cả log principal và kết quả ACL; không chỉ xác nhận client kết nối thành công.
+For custom builders, write unit tests for regex/claim mapping and integration tests against brokers. Inspect both principal logs and ACL outcomes; do not merely verify the client connects.
 
-## 20. Checklist production
+## 20. Production Checklist
 
-- Chọn authentication mechanism theo workload và trust boundary.
-- Dùng TLS cho kết nối qua mạng không tin cậy.
-- Cấp identity riêng cho mỗi service/environment.
-- Xác định principal name cuối cùng trước khi tạo ACL.
-- Dùng SSL principal mapping rules cho certificate DN khi cần.
-- Dùng Kerberos local rules có kiểm soát nếu cần rút gọn principal.
-- Chỉ triển khai custom KafkaPrincipalBuilder khi mapping mặc định không đáp ứng.
-- Không coi OAuth group/scope claim tự động là ACL role.
-- Giữ principal ổn định qua credential rotation.
-- Đảm bảo ACL dùng đúng principal sau mapping.
-- Kiểm tra super.users và không đưa runtime principal vào đó.
-- Dùng deny-by-default nếu phù hợp chính sách.
-- Kiểm tra listener-specific authentication và mapping config.
-- Audit principal, resource, operation và quyết định authorization.
-- Không log password, token, private key hoặc secret JAAS.
-- Test negative access, multi-tenant isolation và admin boundary.
-- Có kế hoạch rollback khi thay mapping rule hoặc principal builder.
+- Choose authentication mechanisms based on workloads and trust boundaries.
+- Use TLS for connections over untrusted networks.
+- Issue distinct identities per service/environment.
+- Determine final principal names before creating ACLs.
+- Use SSL principal mapping rules for certificate DNs when needed.
+- Use controlled Kerberos local rules if shortening principals is required.
+- Implement custom `KafkaPrincipalBuilder` only when default mapping cannot meet requirements.
+- Do not assume OAuth group/scope claims automatically act as ACL roles.
+- Keep principals stable across credential rotations.
+- Ensure ACLs use the exact post-mapping principal.
+- Audit `super.users` and never add runtime principals to it.
+- Use deny-by-default if aligned with policy.
+- Verify listener-specific authentication and mapping configs.
+- Audit principals, resources, operations, and authorization decisions.
+- Never log passwords, tokens, private keys, or JAAS secrets.
+- Test negative access, multi-tenant isolation, and admin boundaries.
+- Keep a rollback plan when modifying mapping rules or principal builders.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-- **Authentication thành công nghĩa là được phép ghi topic:** authentication chỉ xác định identity; authorizer mới quyết định quyền.
-- **Username luôn là principal cuối cùng:** SSL, Kerberos, OAuth hoặc custom builder có thể tạo principal khác.
-- **SSL principal mapping xác minh certificate:** TLS trust validation xác minh certificate; mapping chỉ đổi tên principal sau authentication.
-- **Principal mapping là role mapping:** mapping tạo danh tính; ACL mới cấp quyền theo resource/operation.
-- **OAuth groups tự động trở thành Kafka ACL:** authorizer mặc định kiểm tra principal, không tự hiểu mọi claim như role.
-- **Hai certificate có cùng CN luôn an toàn:** nếu map cùng CN, chúng chia sẻ principal và ACL.
-- **Đổi mapping rule chỉ ảnh hưởng log:** principal mới có thể làm ACL cũ không còn khớp.
-- **SASL/SCRAM cần SSL principal mapping:** mapping SSL dành cho certificate DN; SASL username được xử lý theo principal builder.
-- **Custom principal builder là cách sửa ACL thiếu:** builder thay đổi danh tính; không nên dùng để né authorization policy.
-- **super.users chỉ là một ACL admin:** đây là danh sách principal bỏ qua ACL checks, có quyền rất rộng.
-- **Có thể debug bằng cách cấp ALL:** cấp quyền rộng che mất principal/resource mismatch và tạo rủi ro.
+- **Successful authentication means permission to write topics:** authentication only establishes identity; the authorizer decides permissions.
+- **Username is always the final principal:** SSL, Kerberos, OAuth, or custom builders can yield different principals.
+- **SSL principal mapping validates certificates:** TLS trust validation verifies certificates; mapping only rewrites the principal name after authentication.
+- **Principal mapping is role mapping:** mapping produces an identity; ACLs grant permissions per resource/operation.
+- **OAuth groups automatically become Kafka ACLs:** the default authorizer checks principals and does not automatically interpret arbitrary claims as roles.
+- **Two certificates with the same CN are always safe:** if mapped by CN alone, they share a principal and ACLs.
+- **Changing a mapping rule only affects logs:** the new principal may stop matching existing ACLs.
+- **SASL/SCRAM needs SSL principal mapping:** SSL mapping applies to certificate DNs; SASL usernames are handled by the principal builder.
+- **A custom principal builder is the way to fix missing ACLs:** builders change identity; never use them to bypass authorization policies.
+- **`super.users` is just an admin ACL:** it is a list of principals that bypass ACL checks entirely, carrying broad power.
+- **You can debug by granting `ALL`:** overly broad permissions mask principal/resource mismatches and introduce risk.
 
-Authentication chứng minh client là ai; principal mapping chuẩn hóa identity đó thành KafkaPrincipal; authorization dùng principal cuối cùng để đánh giá ACL. Khi thiết kế, hãy giữ principal ổn định, map certificate/Kerberos/token theo quy tắc có kiểm thử và cấp ACL đúng tên sau mapping. Tách ba khâu này giúp điều tra lỗi rõ ràng, giới hạn quyền theo workload và tránh việc một thay đổi credential hoặc mapping vô tình mở rộng quyền truy cập.
+Authentication proves who the client is; principal mapping normalizes that identity into a `KafkaPrincipal`; authorization evaluates ACLs against the final principal. When designing your setup, keep principals stable, map certificates/Kerberos/tokens using tested rules, and grant ACLs using the exact post-mapping name. Separating these three stages makes troubleshooting clear, limits per-workload permissions, and prevents a credential or mapping change from unintentionally widening access.

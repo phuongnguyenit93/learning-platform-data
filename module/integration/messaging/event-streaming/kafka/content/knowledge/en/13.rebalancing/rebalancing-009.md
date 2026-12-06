@@ -1,82 +1,82 @@
-# Ngăn rebalance lặp do poll chậm, GC hoặc kết nối không ổn định
+# Preventing Repeated Rebalances from Slow Polls, GC, or Unstable Connections
 
-Kafka consumer group dùng rebalance để phân phối partition cho các consumer member. Rebalance là hoạt động bình thường khi member tham gia, rời group, mất kết nối hoặc subscription thay đổi. Vấn đề xuất hiện khi group liên tục rebalance dù số consumer và topic không thay đổi. Hiện tượng này thường được gọi là **rebalance storm**: partition bị thu hồi và gán lại nhiều lần, consumer phải khởi tạo lại trạng thái xử lý, throughput giảm và consumer lag tăng.
+Kafka consumer groups use rebalances to distribute partitions across consumer members. Rebalancing is normal when members join, leave the group, disconnect, or change subscriptions. Problems arise when a group rebalances continuously even though consumer counts and topics have not changed. This phenomenon is often called a **rebalance storm**: partitions are revoked and reassigned repeatedly, consumers must reinitialize processing state, throughput drops, and consumer lag increases.
 
-Ba nguyên nhân thường gặp là xử lý record quá lâu giữa hai lần gọi `poll()`, JVM bị dừng lâu do garbage collection (GC), và kết nối mạng không ổn định khiến heartbeat không đến được coordinator. Muốn ngăn rebalance lặp, cần xác định chính xác timeout nào bị vượt, giảm thời gian xử lý trong poll loop, kiểm soát backpressure và khắc phục nguyên nhân hạ tầng. Chỉ tăng timeout có thể giúp trong một số workload, nhưng không thay thế việc sửa một consumer bị nghẽn hoặc một mạng thường xuyên mất kết nối.
+Three common causes are taking too long to process records between `poll()` calls, long JVM pauses caused by garbage collection (GC), and unstable network connections preventing heartbeats from reaching the coordinator. To stop repeated rebalances, identify which exact timeout is exceeded, reduce processing time inside the poll loop, enforce backpressure, and fix infrastructure causes. Simply raising timeouts can help in some workloads, but does not substitute for fixing a stalled consumer or a chronically dropping network.
 
-## 1. Rebalance và vì sao nó có thể lặp liên tục?
+## 1. Rebalances and Why They Can Loop Continuously
 
-Một consumer group có một tập member và một tập partition được phân phối cho các member đó. Khi membership hoặc subscription thay đổi, group coordinator phối hợp rebalance để tạo assignment mới.
+A consumer group has a set of members and a set of partitions distributed among those members. When membership or subscriptions change, the group coordinator orchestrates a rebalance to generate a new assignment.
 
-Ví dụ group billing đang có ba consumer:
+For example, the `billing` group has three consumers:
 
 ~~~text
-Trước rebalance:
+Before rebalance:
   Consumer A -> P0, P1
   Consumer B -> P2, P3
   Consumer C -> P4, P5
 ~~~
 
-Nếu Consumer B bị coi là không còn hoạt động, group có thể phân phối lại partition:
+If Consumer B is considered inactive, the group may redistribute partitions:
 
 ~~~text
-Sau rebalance:
+After rebalance:
   Consumer A -> P0, P1, P2
   Consumer C -> P3, P4, P5
 ~~~
 
-Khi Consumer B quay lại, group có thể rebalance lần nữa để phân bổ partition cho ba member. Nếu B lại bị timeout, rồi phục hồi, chu kỳ này tiếp tục lặp.
+When Consumer B comes back, the group may rebalance again to distribute partitions across all three members. If B times out again and then recovers, this cycle keeps repeating.
 
-Một rebalance có thể làm:
+A rebalance can cause:
 
-- Consumer tạm ngừng nhận record trong thời gian assignment thay đổi.
-- Partition bị thu hồi khỏi member cũ và gán cho member mới.
-- Consumer phải hoàn tất hoặc dừng công việc đang xử lý theo chính sách ứng dụng.
-- Consumer có thể đọc lại record chưa commit, dẫn đến xử lý lặp.
-- Consumer group lag và latency tăng.
-- Downstream như database hoặc HTTP service nhận tải đột biến khi consumer bắt đầu xử lý lại.
+- Consumers to pause receiving records while assignments change.
+- Partitions to be revoked from old members and assigned to new members.
+- Consumers having to finish or stop in-flight work according to application policy.
+- Consumers potentially re-reading uncommitted records, leading to duplicate processing.
+- Increased consumer group lag and latency.
+- Downstream databases or HTTP services receiving load spikes as consumers resume reprocessing.
 
-Rebalance không nhất thiết là lỗi. Nó là cơ chế quản lý membership và assignment. Mục tiêu vận hành là giảm những lần rebalance không cần thiết và làm cho mỗi lần rebalance diễn ra nhanh, an toàn.
+A rebalance is not inherently an error. It is a membership and assignment management mechanism. The operational goal is to reduce unnecessary rebalances and keep each rebalance fast and safe.
 
-## 2. Ba nhóm timeout cần phân biệt
+## 2. Three Timeout Settings to Distinguish
 
-Các cấu hình poll và heartbeat có quan hệ với nhau nhưng không đo cùng một điều kiện.
+Poll and heartbeat configurations are related, yet monitor different conditions.
 
-| Cấu hình | Theo dõi điều gì? | Khi vượt ngưỡng |
+| Configuration | What Does It Monitor? | When Exceeded |
 |---|---|---|
-| `max.poll.interval.ms` | Khoảng thời gian tối đa giữa hai lần gọi `poll()` của ứng dụng | Consumer không tiếp tục poll đúng hạn và có thể bị loại khỏi group |
-| `session.timeout.ms` | Khoảng thời gian coordinator chờ heartbeat hợp lệ từ member trong classic group protocol | Coordinator coi member đã mất và kích hoạt thay đổi membership |
-| `heartbeat.interval.ms` | Tần suất consumer gửi heartbeat trong classic group protocol | Điều chỉnh nhịp heartbeat; thường nhỏ hơn đáng kể so với session timeout |
+| `max.poll.interval.ms` | Maximum time between two application `poll()` calls | Consumer fails to keep polling on time and may be removed from the group |
+| `session.timeout.ms` | Time the coordinator waits for valid heartbeats from a member in the classic group protocol | Coordinator considers the member lost and triggers a membership change |
+| `heartbeat.interval.ms` | Frequency at which the consumer sends heartbeats in the classic group protocol | Controls heartbeat cadence; typically much smaller than session timeout |
 
 ### 2.1. max.poll.interval.ms
 
-`max.poll.interval.ms` giới hạn thời gian giữa hai lần gọi `poll()`. Sau khi `poll()` trả về một batch, ứng dụng có thể xử lý các record trước khi gọi poll tiếp theo. Nếu xử lý batch quá lâu và khoảng cách giữa hai lần poll vượt giới hạn, consumer bị coi là không còn tiến triển đúng hạn.
+`max.poll.interval.ms` bounds the time between two `poll()` calls. After `poll()` returns a batch, the application can process records before calling poll again. If batch processing takes too long and the gap between polls exceeds the limit, the consumer is considered no longer making timely progress.
 
-Đây là cơ chế bảo vệ group khỏi một consumer vẫn còn process nhưng không tiếp tục lấy dữ liệu. Ví dụ, listener xử lý từng record trong 20 giây, còn poll trả về 30 record; thời gian xử lý batch có thể vượt xa poll interval nếu ứng dụng xử lý tuần tự.
+This protects the group from a consumer whose process is alive yet stops fetching data. For example, if a listener takes 20 seconds per record and poll returns 30 records, batch processing time can easily exceed the poll interval when processed sequentially.
 
-Cần nhớ: `max.poll.interval.ms` không phải thời gian tối đa để broker trả lời một fetch request. Nó kiểm soát nhịp gọi poll của ứng dụng.
+Remember: `max.poll.interval.ms` is not the maximum time to wait for a broker to respond to a fetch request. It governs the application's poll invocation cadence.
 
 ### 2.2. session.timeout.ms
 
-Trong classic group protocol, coordinator chờ heartbeat từ consumer. Nếu không nhận được heartbeat trong khoảng `session.timeout.ms`, member bị coi là đã mất.
+In the classic group protocol, the coordinator expects heartbeats from consumers. If no heartbeat arrives within `session.timeout.ms`, the member is considered lost.
 
-Kafka Java consumer có cơ chế heartbeat nền, nên trong nhiều trường hợp heartbeat vẫn được gửi khi ứng dụng đang xử lý record. Tuy nhiên, nếu ứng dụng không gọi poll vượt `max.poll.interval.ms`, client có thể chủ động rời group hoặc ngừng duy trì membership theo hành vi của protocol và loại member.
+The Kafka Java consumer runs a background heartbeat thread, so in many cases heartbeats continue sending while the application processes records. However, if the application fails to call poll past `max.poll.interval.ms`, the client may proactively leave the group or stop maintaining membership depending on protocol behavior and member type.
 
-Nếu JVM bị stop-the-world GC, cả poll thread lẫn heartbeat thread đều có thể bị dừng. Khi khoảng dừng đủ dài, session timeout cũng có thể bị vượt.
+If the JVM experiences a stop-the-world GC pause, both the poll thread and heartbeat thread can freeze. When the pause is long enough, the session timeout may also be exceeded.
 
 ### 2.3. heartbeat.interval.ms
 
-Trong classic group protocol, `heartbeat.interval.ms` xác định nhịp gửi heartbeat. Giá trị thường được đặt thấp hơn đáng kể so với `session.timeout.ms`; một hướng dẫn phổ biến là không lớn hơn khoảng một phần ba session timeout.
+In the classic group protocol, `heartbeat.interval.ms` sets the heartbeat sending cadence. The value is usually set significantly below `session.timeout.ms`; a common guideline is no more than roughly one-third of the session timeout.
 
-Giảm heartbeat interval có thể giúp coordinator nhận biết member nhanh hơn và có nhiều cơ hội gửi heartbeat trước khi session timeout. Tuy nhiên, nó không sửa được GC pause dài, network partition hoặc poll loop bị block. Gửi heartbeat thường xuyên hơn cũng không làm record xử lý nhanh hơn.
+Lowering the heartbeat interval helps the coordinator recognize members sooner and provides more attempts before the session timeout expires. However, it cannot fix long GC pauses, network partitions, or blocked poll loops. Sending heartbeats more often does not make records process any faster.
 
-### 2.4. Lưu ý về consumer group protocol mới
+### 2.4. Notes on the New Consumer Group Protocol
 
-Kafka có các phiên bản và group protocol khác nhau. Với protocol `classic`, các cấu hình client như `heartbeat.interval.ms` và `session.timeout.ms` có vai trò như mô tả trên. Với consumer group protocol mới, một số nhịp heartbeat và timeout được điều khiển phía broker thay vì dùng các cấu hình client cũ. Hãy kiểm tra phiên bản Kafka, `group.protocol` và tài liệu cấu hình tương ứng trước khi thay đổi timeout.
+Kafka has different versions and group protocols. In the `classic` protocol, client settings like `heartbeat.interval.ms` and `session.timeout.ms` act as described above. With the new consumer group protocol, several heartbeat cadences and timeouts are controlled on the broker side rather than using legacy client properties. Check your Kafka version, `group.protocol`, and corresponding configuration documentation before changing timeouts.
 
-## 3. Poll chậm: nguyên nhân trực tiếp thường gặp
+## 3. Slow Polls: The Most Common Direct Cause
 
-Mẫu xử lý đơn giản thường có dạng:
+A simple processing pattern often looks like:
 
 ~~~java
 while (running) {
@@ -89,158 +89,158 @@ while (running) {
 }
 ~~~
 
-Đoạn mã dễ hiểu nhưng toàn bộ thời gian xử lý record nằm giữa hai lần poll. Nếu batch lớn hoặc `process()` chậm, consumer có thể vượt `max.poll.interval.ms`.
+This code is straightforward, yet all record processing time falls between two polls. If batches are large or `process()` is slow, the consumer can exceed `max.poll.interval.ms`.
 
-Thời gian giữa hai lần poll có thể bao gồm:
+The time between two polls can include:
 
-- Thời gian xử lý tất cả record trả về trong batch.
-- Gọi database hoặc dịch vụ HTTP đồng bộ.
-- Retry và backoff thực hiện ngay trong poll thread.
-- Chờ lock, connection pool hoặc thread khác.
-- Ghi file, gọi API bên ngoài hoặc thực hiện tác vụ CPU nặng.
-- GC pause và scheduling delay.
+- Time to process every record returned in the batch.
+- Synchronous database or HTTP service calls.
+- Retries and backoff executed directly on the poll thread.
+- Waiting on locks, connection pools, or other threads.
+- File writes, external API calls, or heavy CPU tasks.
+- GC pauses and scheduling delays.
 
-### 3.1. Ước lượng thời gian xử lý batch
+### 3.1. Estimating Batch Processing Time
 
-Nếu poll trả về tối đa \(N\) record và thời gian xử lý p99 mỗi record là \(T_r\), ước lượng thận trọng ban đầu cho xử lý tuần tự là:
+If poll returns at most \(N\) records and p99 processing time per record is \(T_r\), an initial conservative estimate for sequential processing is:
 
 \[
 T_{batch} \approx N \times T_r + T_{overhead}
 \]
 
-Ví dụ:
+Example:
 
 - `max.poll.records = 200`
-- Thời gian xử lý p99 mỗi record khoảng 250 ms
-- Thời gian xử lý tuần tự ước lượng khoảng 50 giây, chưa tính retry, database contention và GC.
+- p99 processing time per record ~250 ms
+- Estimated sequential processing time ~50 seconds, excluding retries, database contention, and GC.
 
-Nếu `max.poll.interval.ms` là 60 giây, khoảng dự phòng có thể quá nhỏ. Chỉ một đợt downstream chậm cũng có thể khiến consumer vượt timeout.
+If `max.poll.interval.ms` is 60 seconds, the safety margin may be too small. A single downstream slowdown can push the consumer past the timeout.
 
-Đây là phép ước lượng để sizing, không phải cam kết thời gian thực. Phải đo thời gian xử lý batch thực tế, gồm cả tail latency và thời gian chờ downstream.
+This is a sizing estimate, not a real-time guarantee. Always measure actual batch processing time, including tail latency and downstream wait times.
 
-### 3.2. Giảm max.poll.records khi batch quá lớn
+### 3.2. Reducing max.poll.records When Batches Are Too Large
 
-`max.poll.records` giới hạn số record tối đa được trả về trong một lần poll. Giảm giá trị này có thể làm mỗi batch xử lý nhanh hơn, giúp ứng dụng gọi poll thường xuyên hơn.
+`max.poll.records` caps the maximum records returned in one poll. Lowering this value lets each batch finish faster, helping the application call poll more often.
 
-Ví dụ:
+Example:
 
 ~~~properties
 max.poll.records=100
 max.poll.interval.ms=300000
 ~~~
 
-Giảm batch size có thể giảm throughput nếu ứng dụng tận dụng xử lý batch hiệu quả hoặc mỗi lần poll có overhead lớn. Hãy benchmark với kích thước record và thời gian xử lý thực tế.
+Reducing batch size can lower throughput if the application leverages efficient batching or if each poll carries significant overhead. Benchmark with real record sizes and processing durations.
 
-`max.poll.records` không giới hạn tổng byte fetch từ broker. Các cấu hình fetch như `fetch.max.bytes` và `max.partition.fetch.bytes` điều khiển lượng dữ liệu fetch ở tầng khác.
+`max.poll.records` does not cap total bytes fetched from brokers. Fetch configurations such as `fetch.max.bytes` and `max.partition.fetch.bytes` control fetched data volume at a lower layer.
 
-### 3.3. Không chờ retry dài trong poll thread
+### 3.3. Do Not Sleep for Long Retries on the Poll Thread
 
-Nếu một record gặp lỗi database và listener sleep 30 giây rồi retry, poll loop cũng bị dừng trong thời gian đó. Nếu nhiều record liên tiếp lỗi, khoảng cách giữa hai lần poll có thể vượt giới hạn.
+If a record hits a database error and the listener sleeps for 30 seconds before retrying, the poll loop stalls during that wait. If several consecutive records fail, the gap between polls can exceed the limit.
 
-Nên phân loại lỗi và chọn cách xử lý:
+Classify errors and pick appropriate handling:
 
-- Lỗi tạm thời: retry có giới hạn, backoff được quản lý.
-- Lỗi dữ liệu cố định: chuyển dead-letter topic (DLT) hoặc quy trình cách ly.
-- Downstream quá tải: pause partition hoặc áp dụng backpressure, đồng thời vẫn duy trì poll.
-- Tác vụ kéo dài: đưa vào worker pool có giới hạn và quản lý offset theo partition.
+- Transient errors: bounded retries with managed backoff.
+- Poison-pill data errors: route to a dead-letter topic (DLT) or quarantine pipeline.
+- Overloaded downstream: pause partitions or apply backpressure while continuing to poll.
+- Long-running tasks: offload to a bounded worker pool and manage offsets per partition.
 
-Retry vô hạn trong listener là một nguyên nhân phổ biến làm group không tiến triển.
+Unbounded retries inside a listener are a common cause of stalled groups.
 
-## 4. GC pause có thể làm mất membership như thế nào?
+## 4. How Can GC Pauses Cause Loss of Membership?
 
-GC pause là khoảng thời gian JVM tạm dừng một phần hoặc toàn bộ application thread để thu gom bộ nhớ. Stop-the-world pause dài có thể ảnh hưởng đồng thời đến poll thread và heartbeat thread.
+A GC pause is a period during which the JVM suspends some or all application threads to reclaim memory. Long stop-the-world pauses can simultaneously freeze both the poll thread and the heartbeat thread.
 
-Ví dụ:
+Example:
 
 ~~~text
-Thời điểm 0s: consumer gửi heartbeat bình thường
-Thời điểm 5s: JVM bắt đầu stop-the-world GC
-Thời điểm 20s: GC kết thúc
-Thời điểm 21s: consumer tiếp tục poll và heartbeat
+At 0s: consumer sends heartbeats normally
+At 5s: JVM enters stop-the-world GC
+At 20s: GC completes
+At 21s: consumer resumes polling and heartbeating
 ~~~
 
-Nếu khoảng dừng đủ dài so với timeout, coordinator có thể đã coi consumer là mất. Khi consumer tiếp tục chạy, nó có thể phải tham gia lại group và nhận assignment mới.
+If the pause is long relative to timeouts, the coordinator may already have marked the consumer lost. Once the consumer resumes, it may have to rejoin the group and receive a new assignment.
 
-GC có thể liên quan đến:
+GC issues can relate to:
 
-- Heap quá nhỏ hoặc allocation rate quá cao.
-- Record payload lớn, deserialize tạo nhiều object.
-- Batch quá lớn.
-- Cache hoặc collection tăng không giới hạn.
-- Logging và chuyển đổi object tốn nhiều allocation.
-- Memory leak hoặc giữ reference khiến heap tăng liên tục.
-- JVM bị áp giới hạn container memory không phù hợp.
+- Heap too small or allocation rate too high.
+- Large record payloads whose deserialization creates many objects.
+- Oversized batches.
+- Unbounded caches or growing collections.
+- Logging and object conversions incurring heavy allocations.
+- Memory leaks or retained references causing steady heap growth.
+- Improper container memory limits applied to the JVM.
 
-### 4.1. Cách xác định GC có phải nguyên nhân không
+### 4.1. How to Determine Whether GC Is the Cause
 
-Đối chiếu timestamp của rebalance với GC log và metrics JVM:
+Correlate rebalance timestamps against GC logs and JVM metrics:
 
-- Thời gian pause của từng GC event.
-- Tần suất full GC hoặc concurrent cycle.
-- Heap occupancy trước và sau GC.
-- Allocation rate và promoted bytes.
-- CPU throttling và container memory pressure.
-- Thread dump quanh thời điểm consumer mất poll/heartbeat.
+- Pause duration of each GC event.
+- Frequency of full GCs or concurrent cycles.
+- Heap occupancy before and after GC.
+- Allocation rate and promoted bytes.
+- CPU throttling and container memory pressure.
+- Thread dumps around the time the consumer missed polls/heartbeats.
 
-Có thể bật GC logging phù hợp với phiên bản JDK đang dùng, ví dụ với JDK hiện đại:
+Enable GC logging appropriate for your JDK version, for example on modern JDKs:
 
 ~~~text
 -Xlog:gc*,safepoint:file=logs/gc.log:time,uptime,level,tags
 ~~~
 
-Dùng Java Flight Recorder (JFR) để phân tích allocation, GC pause, thread scheduling và lock contention. Không kết luận GC là nguyên nhân chỉ vì heap sử dụng cao; cần có bằng chứng pause hoặc CPU/safepoint trùng thời điểm rebalance.
+Use Java Flight Recorder (JFR) to analyze allocations, GC pauses, thread scheduling, and lock contention. Do not blame GC solely because heap usage looks high; require evidence of pauses or CPU/safepoint stalls aligning with rebalance timestamps.
 
-### 4.2. Cách giảm GC pause
+### 4.2. How to Reduce GC Pauses
 
-- Chọn heap phù hợp với giới hạn memory của container.
-- Giảm allocation không cần thiết trong đường xử lý record.
-- Tránh deserialize lặp lại cùng payload.
-- Giới hạn batch và kích thước payload.
-- Dùng streaming hoặc xử lý theo batch khi thư viện hỗ trợ.
-- Loại bỏ cache không giới hạn và giữ object lâu hơn cần thiết.
-- Đo lại với workload production-like sau khi thay đổi JVM.
+- Size the heap appropriately for container memory limits.
+- Reduce unnecessary allocations along the record processing path.
+- Avoid repeatedly deserializing the same payload.
+- Bound batch and payload sizes.
+- Use streaming or batch processing where libraries support it.
+- Eliminate unbounded caches and long-lived object retention.
+- Re-measure under production-like workloads after JVM adjustments.
 
-Đổi garbage collector hoặc tăng heap không tự động giải quyết mọi pause. Cần dựa trên GC log, JFR và giới hạn tài nguyên thực tế.
+Switching garbage collectors or enlarging the heap does not automatically eliminate every pause. Base tuning on GC logs, JFR profiles, and real resource limits.
 
-## 5. Kết nối mạng không ổn định và heartbeat thất bại
+## 5. Unstable Network Connections and Heartbeat Failures
 
-Consumer phải giao tiếp với broker và group coordinator. Network instability có thể làm heartbeat hoặc request bị trễ, mất gói hoặc timeout.
+Consumers must communicate with brokers and the group coordinator. Network instability can delay, drop, or time out heartbeats and requests.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Packet loss hoặc latency tăng đột biến.
-- DNS phân giải broker hostname không ổn định.
-- Firewall hoặc NAT đóng kết nối nhàn rỗi.
-- Network policy hoặc service mesh reset connection.
-- Broker bị quá tải và phản hồi chậm.
-- TLS handshake hoặc certificate rotation gây gián đoạn.
-- Client kết nối bootstrap server được nhưng không truy cập được advertised.listeners của broker khác.
-- Network giữa consumer và coordinator bị gián đoạn dù đường tới broker partition leader vẫn hoạt động.
+- Packet loss or latency spikes.
+- Unstable DNS resolution for broker hostnames.
+- Firewalls or NAT closing idle connections.
+- Network policies or service meshes resetting connections.
+- Overloaded brokers responding slowly.
+- TLS handshakes or certificate rotations causing interruptions.
+- Clients reaching bootstrap servers yet failing to reach other brokers' `advertised.listeners`.
+- Disrupted networking between consumer and coordinator even when paths to partition leaders remain healthy.
 
-### 5.1. Phân biệt poll timeout và heartbeat timeout
+### 5.1. Distinguishing Poll Timeouts and Heartbeat Timeouts
 
-Nếu log báo consumer không poll đúng hạn hoặc vượt `max.poll.interval.ms`, hãy kiểm tra thời gian xử lý ứng dụng, GC và scheduling.
+If logs report the consumer failed to poll on time or exceeded `max.poll.interval.ms`, inspect application processing time, GC, and thread scheduling.
 
-Nếu log thể hiện heartbeat thất bại, coordinator không truy cập được hoặc session timeout, hãy kiểm tra network, broker và JVM pause.
+If logs show heartbeat failures, unreachable coordinators, or session timeouts, inspect networking, brokers, and JVM pauses.
 
-Một sự cố mạng cũng có thể gây cả hai: request bị treo khiến xử lý chậm, trong khi heartbeat không đến coordinator. Cần đối chiếu log client, broker và hạ tầng theo cùng timestamp.
+A network outage can trigger both: hung requests slow down processing while heartbeats fail to reach the coordinator. Correlate client, broker, and infrastructure logs along the same timestamps.
 
-### 5.2. Không chỉ tăng timeout để che network lỗi
+### 5.2. Do Not Raise Timeouts Just to Mask Network Failures
 
-Tăng `session.timeout.ms` có thể giúp group chịu được một khoảng gián đoạn ngắn hơn, nhưng cũng làm thời gian phát hiện consumer chết kéo dài hơn. Nếu network thường xuyên mất gói hoặc DNS sai, timeout lớn chỉ làm sự cố kéo dài và khó quan sát.
+Increasing `session.timeout.ms` helps groups tolerate slightly longer outages, but delays detecting genuinely dead consumers. If the network drops packets constantly or DNS is misconfigured, large timeouts only prolong outages and obscure visibility.
 
-Hãy kiểm tra:
+Inspect:
 
-- Packet loss, round-trip latency và TCP retransmission.
-- DNS resolution và địa chỉ broker quảng bá.
-- Firewall idle timeout và connection reset.
-- Broker request latency, network processor và request queue.
-- TLS certificate expiry, truststore và SASL authentication.
-- Kết nối từ đúng subnet/container nơi consumer chạy.
+- Packet loss, round-trip latency, and TCP retransmissions.
+- DNS resolution and advertised broker addresses.
+- Firewall idle timeouts and connection resets.
+- Broker request latency, network processor load, and request queues.
+- TLS certificate expiration, truststores, and SASL authentication.
+- Connectivity from the exact subnet/container where consumers run.
 
-## 6. Cấu hình consumer để giảm rebalance do poll chậm
+## 6. Consumer Configuration to Reduce Slow-Poll Rebalances
 
-Một bộ cấu hình minh họa cho classic group protocol:
+An illustrative configuration set for the classic group protocol:
 
 ~~~properties
 bootstrap.servers=broker-1:9092,broker-2:9092
@@ -257,60 +257,60 @@ heartbeat.interval.ms=3000
 partition.assignment.strategy=org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ~~~
 
-Các giá trị trên chỉ là điểm khởi đầu. Chúng không phải cấu hình tối ưu cho mọi workload. Cần điều chỉnh dựa trên thời gian xử lý batch, độ trễ downstream, GC pause và network latency.
+These values are only a starting point. They are not optimal for every workload. Adjust them based on batch processing duration, downstream latency, GC pauses, and network latency.
 
-### 6.1. Chọn max.poll.interval.ms
+### 6.1. Choosing max.poll.interval.ms
 
-Chọn giá trị lớn hơn thời gian xử lý batch ở tail latency, đồng thời để lại khoảng dự phòng cho:
+Choose a value higher than tail-latency batch processing time, leaving headroom for:
 
-- Database chậm.
-- Retry hữu hạn.
-- GC pause bình thường.
-- CPU throttling hoặc scheduling delay.
-- Logging và commit offset.
+- Slow database calls.
+- Bounded retries.
+- Normal GC pauses.
+- CPU throttling or scheduling delays.
+- Logging and offset commits.
 
-Không nên tăng quá lớn mà không có cảnh báo. Nếu consumer treo thật sự, group có thể mất nhiều thời gian hơn mới phát hiện nó không còn tiến triển.
+Do not set it excessively high without alerts. If a consumer truly hangs, the group takes longer to detect that it is stalled.
 
-### 6.2. Chọn max.poll.records
+### 6.2. Choosing max.poll.records
 
-Chọn batch size sao cho consumer có thể xử lý và quay lại poll trước khi hết poll interval. Có thể bắt đầu từ giá trị thấp hơn, đo p95/p99 thời gian xử lý batch, sau đó tăng dần để tối ưu throughput.
+Pick a batch size the consumer can process and return to poll well within the poll interval. Start lower, measure p95/p99 batch processing times, then increase gradually to optimize throughput.
 
-### 6.3. Chọn session timeout và heartbeat
+### 6.3. Choosing Session Timeout and Heartbeat
 
-Trong classic protocol, heartbeat interval phải thấp hơn session timeout. Chọn session timeout đủ chịu được các gián đoạn ngắn có thể xảy ra trong môi trường, nhưng không quá lớn khiến failover chậm.
+In the classic protocol, heartbeat interval must be lower than session timeout. Choose a session timeout able to withstand plausible brief interruptions in your environment without delaying failover excessively.
 
-Nếu dùng group protocol mới, kiểm tra cấu hình broker và client tương ứng vì một số tham số heartbeat/session được quản lý khác với classic protocol.
+If using the new group protocol, check the corresponding broker and client configurations because several heartbeat/session settings are managed differently from the classic protocol.
 
-## 7. Dùng pause/resume để tạo backpressure mà vẫn poll
+## 7. Using pause/resume for Backpressure While Continuing to Poll
 
-Khi downstream quá tải, consumer có thể tạm dừng nhận record từ một hoặc nhiều partition bằng `pause()`. Poll loop vẫn tiếp tục gọi `poll()` để duy trì tiến trình group và nhận các sự kiện quản lý cần thiết.
+When downstreams are overloaded, a consumer can pause receiving records from one or more partitions using `pause()`. The poll loop continues calling `poll()` to maintain group progress and receive management events.
 
-Mô hình:
+Model:
 
 ~~~text
 Consumer poll loop
        |
        v
-Kiểm tra worker queue / downstream
+Check worker queue / downstream
        |
-       +-- Queue đầy --> pause(partitions)
+       +-- Queue full --> pause(partitions)
        |                    |
        |                    v
-       |              tiếp tục poll()
+       |              continue poll()
        |
-       +-- Queue giảm --> resume(partitions)
+       +-- Queue drained --> resume(partitions)
                             |
                             v
-                       xử lý tiếp
+                       resume processing
 ~~~
 
-Ví dụ Java minh họa, giả định tất cả thao tác KafkaConsumer được thực hiện trên cùng poll thread:
+Illustrative Java example, assuming all `KafkaConsumer` operations run on the same poll thread:
 
 ~~~java
-int maxPollRecords = 100; // Phải khớp với cấu hình max.poll.records.
+int maxPollRecords = 100; // Must match max.poll.records configuration.
 
 while (running) {
-    // Đọc assignment hiện tại sau mỗi poll/rebalance.
+    // Re-read current assignment after each poll/rebalance.
     Set<TopicPartition> assigned = consumer.assignment();
 
     if (!assigned.isEmpty()) {
@@ -326,29 +326,29 @@ while (running) {
 
     for (ConsumerRecord<String, OrderEvent> record : records) {
         if (!workerQueue.offer(toTask(record))) {
-            // Invariant capacity đã bị vi phạm: dừng xử lý và không commit
-            // offset vượt qua record này. Production code cần shutdown an toàn.
+            // Capacity invariant violated: halt processing and do not commit
+            // offsets past this record. Production code must shut down safely.
             throw new IllegalStateException("Worker queue capacity invariant violated");
         }
     }
 }
 ~~~
 
-Đây là khung minh họa với các giả định: worker queue có dung lượng ít nhất bằng max.poll.records, chỉ poll thread thêm task vào queue, và assignment được đọc lại sau mỗi poll. Khi remaining capacity nhỏ hơn số record tối đa có thể trả về, consumer pause các partition trước lần poll tiếp theo nhưng vẫn tiếp tục poll để duy trì membership. Nếu invariant dung lượng bị vi phạm, ứng dụng phải dừng an toàn và không commit offset vượt qua record chưa được enqueue; không được âm thầm bỏ record.
+This is an illustrative skeleton with these assumptions: the worker queue has capacity at least equal to `max.poll.records`, only the poll thread enqueues tasks, and assignments are re-read after every poll. When remaining capacity drops below the maximum records a poll can return, the consumer pauses partitions before the next poll while continuing to poll to keep membership alive. If the capacity invariant is violated, the application must shut down safely without committing offsets past the un-enqueued record; never silently drop records.
 
-Các điểm quan trọng:
+Key points:
 
-- `pause()` không làm consumer rời group.
-- Tiếp tục gọi poll trong khi partition đang pause.
-- Gọi pause/resume trên thread sở hữu KafkaConsumer vì KafkaConsumer không thread-safe.
-- Khi partition được gán mới, cập nhật tập partition cần pause theo trạng thái backpressure hiện tại.
-- Không để buffer trung gian tăng không giới hạn.
+- `pause()` does not remove the consumer from the group.
+- Keep calling poll while partitions are paused.
+- Invoke pause/resume on the thread owning `KafkaConsumer`, as `KafkaConsumer` is not thread-safe.
+- When new partitions are assigned, update the paused partition set according to current backpressure state.
+- Never allow intermediate buffers to grow unbounded.
 
-## 8. Worker pool: giảm thời gian xử lý trong poll thread nhưng giữ offset an toàn
+## 8. Worker Pools: Reducing Poll-Thread Time While Keeping Offsets Safe
 
-Một cách khác là để poll thread nhận record nhanh rồi gửi tác vụ sang worker pool. Cách này có thể tăng throughput cho xử lý I/O-bound, nhưng làm việc quản lý offset và thứ tự phức tạp hơn.
+Another approach lets the poll thread receive records quickly and offload work to a worker pool. This can raise throughput for I/O-bound workloads, though it complicates offset management and ordering.
 
-Mô hình:
+Model:
 
 ~~~text
 KafkaConsumer poll thread
@@ -364,47 +364,47 @@ Bounded worker queue
        +--> Worker 3
        |
        v
-Completion tracker theo partition
+Per-partition completion tracker
        |
        v
-Commit offset liên tục đã xử lý xong
+Commit contiguously completed offsets
 ~~~
 
-### 8.1. Dùng queue có giới hạn
+### 8.1. Use Bounded Queues
 
-Không dùng cached thread pool hoặc queue không giới hạn cho record đến từ Kafka. Nếu downstream chậm, task sẽ tích tụ, tiêu thụ memory và cuối cùng tạo GC pressure.
+Never use cached thread pools or unbounded queues for Kafka records. If downstreams slow down, tasks pile up, consume memory, and eventually create GC pressure.
 
-Dùng bounded queue và pause partition khi queue đạt ngưỡng cao. Resume khi queue giảm dưới ngưỡng thấp để tránh pause/resume liên tục.
+Use bounded queues and pause partitions when queues hit a high watermark. Resume when queues drop below a low watermark to avoid rapid pause/resume oscillation.
 
-### 8.2. Commit theo offset liên tục đã hoàn tất
+### 8.2. Commit Based on Contiguously Completed Offsets
 
-Giả sử một partition trả về offset 10, 11 và 12. Worker xử lý offset 12 xong trước offset 10. Consumer không được commit vượt qua offset 10 nếu các record trước nó chưa hoàn thành.
+Suppose a partition returns offsets 10, 11, and 12. Workers finish offset 12 before offset 10. The consumer must not commit past offset 10 while earlier records remain unfinished.
 
-Kafka commit lưu offset tiếp theo cần đọc. Nếu offset 10 là record đầu tiên chưa hoàn tất, không được commit offset 13 chỉ vì record 12 đã xong. Cần theo dõi tiến độ hoàn tất liên tục theo từng partition.
+Kafka commits store the next offset to read. If offset 10 is the earliest incomplete record, do not commit offset 13 just because record 12 succeeded. Track contiguous completion progress per partition.
 
-### 8.3. Bảo vệ thứ tự nghiệp vụ
+### 8.3. Protecting Business Ordering
 
-Nếu các event cùng key cần xử lý tuần tự, có thể:
+If events sharing a key must be processed sequentially, you can:
 
-- Dùng worker lane theo partition hoặc theo key.
-- Đảm bảo một key chỉ có một tác vụ đang chạy.
-- Dùng sequence/version để phát hiện event đến sai thứ tự.
-- Dùng idempotency để chịu được record được giao lại.
-- Chỉ commit sau khi các tác vụ trước đó trong partition đã hoàn tất.
+- Use worker lanes partitioned by partition or key.
+- Ensure a given key has at most one active task at a time.
+- Use sequence/version checks to detect out-of-order events.
+- Use idempotency to tolerate redelivered records.
+- Commit only after preceding tasks in the partition have completed.
 
-Không nên chuyển record sang worker pool rồi commit ngay sau khi enqueue. Nếu process chết trước khi worker hoàn thành, record đã bị commit có thể không được đọc lại.
+Do not enqueue records into a worker pool and immediately commit upon enqueueing. If the process dies before workers finish, committed records may never be re-read.
 
-## 9. Rebalance listener và xử lý partition được thu hồi
+## 9. Rebalance Listeners and Handling Revoked Partitions
 
-Khi group rebalance, ứng dụng cần xử lý trạng thái công việc đang chạy cho các partition được thu hồi.
+When a group rebalances, applications must handle in-flight work state for revoked partitions.
 
-Kafka Java API cung cấp `ConsumerRebalanceListener` với các callback như:
+The Kafka Java API provides `ConsumerRebalanceListener` with callbacks such as:
 
-- `onPartitionsRevoked()`: partition sắp bị thu hồi trong quá trình rebalance; ứng dụng có thể hoàn tất hoặc commit tiến độ an toàn.
-- `onPartitionsAssigned()`: partition mới được gán; ứng dụng có thể khởi tạo state hoặc resume/pause phù hợp.
-- `onPartitionsLost()`: partition đã mất quyền sở hữu; không được giả định ứng dụng còn quyền commit hoặc tiếp tục xử lý như trước.
+- `onPartitionsRevoked()`: partitions are about to be revoked during rebalance; the application can finish or safely commit progress.
+- `onPartitionsAssigned()`: new partitions are assigned; the application can initialize state or resume/pause appropriately.
+- `onPartitionsLost()`: partition ownership is already lost; the application must not assume commit rights or proceed as before.
 
-Ví dụ:
+Example:
 
 ~~~java
 consumer.subscribe(
@@ -413,7 +413,7 @@ consumer.subscribe(
         @Override
         public void onPartitionsRevoked(
                 Collection<TopicPartition> partitions) {
-            // Chỉ commit offset của record đã xử lý liên tục và an toàn.
+            // Commit only offsets of contiguously and safely processed records.
             commitCompletedOffsets(partitions);
             stopOrDrainTasks(partitions);
         }
@@ -427,56 +427,56 @@ consumer.subscribe(
         @Override
         public void onPartitionsLost(
                 Collection<TopicPartition> partitions) {
-            // Partition đã mất; hủy tác vụ chưa hoàn tất
-            // hoặc bảo đảm chúng không ghi side effect lỗi thời.
+            // Partitions lost; cancel unfinished tasks
+            // or ensure they do not write stale side effects.
             cancelTasks(partitions);
         }
     }
 );
 ~~~
 
-Các hàm trong ví dụ là placeholder cho logic ứng dụng. Việc drain worker phải có giới hạn thời gian; không để callback rebalance block vô hạn. Nếu partition đã lost, một consumer khác có thể đang xử lý partition đó, vì vậy task cũ không được tiếp tục ghi side effect không được bảo vệ.
+The methods in the example are placeholders for application logic. Draining workers must be time-bounded; never let rebalance callbacks block indefinitely. If partitions are lost, another consumer may already be processing them, so old tasks must not continue writing unprotected side effects.
 
-Với xử lý bất đồng bộ, cần có completion tracker để biết record nào đã hoàn tất trước khi commit. Nếu không kịp hoàn tất trong thời gian thu hồi, để record được đọc lại thường an toàn hơn commit vượt qua công việc chưa xong.
+With asynchronous processing, a completion tracker is required to know which records completed before committing. If work cannot finish within the revocation window, letting records be re-read is usually safer than committing past unfinished work.
 
-## 10. Cooperative rebalancing và static membership
+## 10. Cooperative Rebalancing and Static Membership
 
-Hai cơ chế này có thể giảm gián đoạn do thay đổi membership, nhưng không sửa được nguyên nhân gốc của rebalance lặp.
+These two mechanisms can reduce disruption from membership changes, but do not fix the root causes of repeated rebalances.
 
 ### 10.1. CooperativeStickyAssignor
 
-Eager rebalance thường thu hồi toàn bộ assignment trước khi phân phối lại. Cooperative rebalancing cho phép chuyển partition theo từng phần, giảm số partition phải dừng cùng lúc.
+Eager rebalance typically revokes entire assignments before redistributing. Cooperative rebalancing transfers partitions incrementally, reducing how many partitions must pause at once.
 
-Với Java consumer classic protocol, có thể cấu hình:
+For the classic Java consumer protocol, you can configure:
 
 ~~~properties
 partition.assignment.strategy=org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ~~~
 
-Cần bảo đảm tất cả member trong group có cấu hình assignor tương thích. Chuyển đổi assignor nên theo quy trình rollout phù hợp phiên bản Kafka và cấu hình hiện có.
+Ensure all members in the group have compatible assignor configurations. Switching assignors should follow a rollout plan suited to your Kafka version and existing configs.
 
-Cooperative assignor giảm phạm vi gián đoạn trong một số lần rebalance. Nó không ngăn member bị loại vì poll quá chậm, GC pause hoặc network mất kết nối.
+Cooperative assignors reduce disruption scope during some rebalances. They do not prevent members from being evicted due to slow polls, GC pauses, or network drops.
 
-### 10.2. Static membership
+### 10.2. Static Membership
 
-Cấu hình `group.instance.id` cho phép một consumer có định danh thành viên ổn định. Khi instance tạm thời restart và quay lại với cùng ID trong giới hạn timeout, Kafka có thể giữ assignment lâu hơn và tránh một số rebalance không cần thiết.
+`group.instance.id` gives a consumer a stable member identity. When an instance restarts briefly and returns with the same ID within timeout bounds, Kafka can retain its assignment longer and avoid unnecessary rebalances.
 
-Ví dụ:
+Example:
 
 ~~~properties
 group.id=billing-service
 group.instance.id=billing-worker-03
 ~~~
 
-Mỗi instance chạy đồng thời trong group phải có `group.instance.id` duy nhất. Nếu nhiều process dùng trùng ID, một member có thể bị fencing hoặc bị thay thế.
+Each concurrently running instance in a group must have a unique `group.instance.id`. If multiple processes use the same ID, one member may be fenced or replaced.
 
-Static membership hữu ích với restart ngắn hoặc rollout có kiểm soát. Nó không phải cách chữa poll loop bị block kéo dài. Với static member vượt `max.poll.interval.ms`, việc thu hồi partition có thể được trì hoãn đến khi session timeout hết; điều này có thể kéo dài thời gian failover nếu instance thực sự đã chết.
+Static membership helps during short restarts or controlled rollouts. It is not a cure for chronically blocked poll loops. For a static member exceeding `max.poll.interval.ms`, partition revocation may be delayed until the session timeout expires; this can lengthen failover time if the instance genuinely died.
 
-## 11. Cấu hình và xử lý trong Spring Kafka
+## 11. Configuration and Handling in Spring Kafka
 
-Với Spring Kafka, listener container quản lý poll loop và consumer lifecycle. Tuy nhiên, nếu listener chạy đồng bộ lâu, thread xử lý listener cũng làm chậm nhịp poll tiếp theo.
+In Spring Kafka, the listener container manages the poll loop and consumer lifecycle. However, if a listener executes slowly and synchronously, the listener thread also delays the next poll.
 
-Ví dụ cấu hình consumer factory:
+Consumer factory configuration example:
 
 ~~~java
 @Bean
@@ -506,11 +506,11 @@ public ConsumerFactory<String, OrderEvent> consumerFactory() {
 }
 ~~~
 
-Đây là ví dụ cho classic group protocol; hãy kiểm tra phiên bản Kafka client và Spring Kafka đang dùng, đặc biệt nếu chuyển sang consumer group protocol mới.
+This example targets the classic group protocol; check your Kafka client and Spring Kafka versions, especially if moving to the new consumer group protocol.
 
-### 11.1. Giới hạn concurrency theo partition
+### 11.1. Limiting Concurrency by Partition
 
-Có thể dùng concurrency của listener container để tạo nhiều consumer instance trong cùng group:
+Listener container concurrency can create multiple consumer instances in the same group:
 
 ~~~java
 @Bean
@@ -527,9 +527,9 @@ public ConcurrentKafkaListenerContainerFactory<String, OrderEvent>
 }
 ~~~
 
-Concurrency không làm một partition được gán đồng thời cho nhiều member trong cùng group. Đặt concurrency cao hơn partition count không giải quyết poll chậm của một partition nóng.
+Concurrency does not assign a single partition to multiple members concurrently within the same group. Setting concurrency higher than the partition count does not solve slow polling on a hot partition.
 
-### 11.2. Giữ listener ngắn và có giới hạn
+### 11.2. Keeping Listeners Short and Bounded
 
 ~~~java
 @KafkaListener(
@@ -541,17 +541,17 @@ public void consume(OrderEvent event) {
 }
 ~~~
 
-Nếu `processQuickly` thực tế gọi nhiều dịch vụ hoặc chờ database lâu, listener vẫn có thể vượt poll interval. Khi đó cần tối ưu downstream, xử lý theo batch phù hợp, pause/resume container hoặc chuyển sang mô hình xử lý bất đồng bộ có quản lý offset.
+If `processQuickly` actually calls multiple services or blocks on the database for a long time, the listener can still exceed the poll interval. Optimize downstreams, size batches appropriately, pause/resume the container, or switch to an asynchronous processing model with proper offset tracking.
 
-Không nên tự tạo thread cho từng record bên trong listener mà không giới hạn queue và không có completion tracker. Cách đó chỉ chuyển vấn đề từ poll thread sang memory và offset management.
+Do not spawn unbounded threads per record inside a listener without bounded queues and completion tracking. That merely shifts the problem from the poll thread to memory and offset management.
 
-## 12. Chẩn đoán rebalance storm theo bằng chứng
+## 12. Evidence-Based Rebalance Storm Diagnosis
 
-Hãy đối chiếu log consumer, broker, JVM và network theo cùng một khoảng thời gian.
+Correlate consumer, broker, JVM, and network logs across the exact same time window.
 
-### 12.1. Kiểm tra trạng thái group và lag
+### 12.1. Inspecting Group State and Lag
 
-Dùng CLI:
+Using the CLI:
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -560,115 +560,115 @@ kafka-consumer-groups.sh \
   --group billing-service
 ~~~
 
-Quan sát:
+Observe:
 
-- Member có thay đổi liên tục không?
-- Partition có thường xuyên đổi consumer ID không?
-- Lag tăng trên toàn group hay chỉ một vài partition?
-- Có partition nào bị kẹt ở cùng offset?
-- Thời điểm assignment thay đổi có trùng với deploy hoặc restart không?
+- Do members change continuously?
+- Do partitions frequently switch consumer IDs?
+- Is lag growing across the whole group or only a few partitions?
+- Are any partitions stuck at the same offset?
+- Do assignment changes coincide with deployments or restarts?
 
-Tùy phiên bản Kafka, có thể dùng thêm tùy chọn hiển thị member và assignment chi tiết.
+Depending on Kafka version, additional flags can display detailed member and assignment info.
 
-### 12.2. Kiểm tra log consumer
+### 12.2. Inspecting Consumer Logs
 
-Tìm các thông báo liên quan đến:
+Look for messages related to:
 
-- Poll interval exceeded hoặc consumer không tiếp tục poll.
-- Heartbeat failed hoặc session timeout.
-- Member bị removed khỏi group.
+- Poll interval exceeded or consumer failing to resume polling.
+- Heartbeat failures or session timeouts.
+- Members removed from the group.
 - Rebalance started/completed.
-- Coordinator unavailable hoặc coordinator discovery.
-- Commit failed do generation/member thay đổi.
+- Coordinator unavailable or coordinator discovery.
+- Commit failures due to generation/member changes.
 
-Log message và tên exception có thể khác giữa các phiên bản client. Hãy lấy nguyên nhân gốc và timestamp thay vì chỉ tìm một chuỗi log cố định.
+Exact log messages and exception names vary across client versions. Focus on root causes and timestamps rather than matching only a single hardcoded log string.
 
-### 12.3. Kiểm tra consumer metrics
+### 12.3. Inspecting Consumer Metrics
 
-Các metric hữu ích tùy phiên bản client và cách expose:
+Useful metrics depending on client version and exporter:
 
-| Metric/nhóm metric | Dấu hiệu cần quan sát |
+| Metric / Metric Group | Signal to Watch |
 |---|---|
-| `time-between-poll-max` hoặc poll timing | Khoảng cách giữa các lần poll tăng cao |
-| `last-poll-seconds-ago` | Consumer đã lâu không gọi poll |
-| `poll-idle-ratio-avg` | Poll loop dành bao nhiêu thời gian ở trạng thái idle |
-| Heartbeat rate/response time | Heartbeat chậm, thất bại hoặc bị gián đoạn |
-| Rebalance rate/total/latency | Tần suất và thời gian rebalance |
-| `records-lag-max` | Lag lớn nhất theo partition |
-| Commit latency/failure | Commit chậm hoặc thất bại trong lúc rebalance |
-| Assigned partitions | Số partition và thay đổi assignment |
+| `time-between-poll-max` or poll timing | Growing gaps between polls |
+| `last-poll-seconds-ago` | Consumer has gone a long time without polling |
+| `poll-idle-ratio-avg` | How much time the poll loop spends idle |
+| Heartbeat rate/response time | Slow, failed, or interrupted heartbeats |
+| Rebalance rate/total/latency | Rebalance frequency and duration |
+| `records-lag-max` | Highest per-partition lag |
+| Commit latency/failure | Slow or failing commits during rebalances |
+| Assigned partitions | Partition counts and assignment churn |
 
-Tên metric cụ thể có thể khác theo phiên bản Kafka client và exporter. Không giả định mọi JMX exporter đều expose cùng tên.
+Specific metric names vary by Kafka client version and exporter. Do not assume every JMX exporter exposes identical names.
 
-### 12.4. Kiểm tra JVM và network
+### 12.4. Inspecting JVM and Network
 
-Đối chiếu:
+Cross-check:
 
-- GC pause và safepoint log.
-- CPU utilization và container CPU throttling.
-- Heap occupancy, allocation rate và memory pressure.
-- Thread dump xem poll thread đang xử lý, block hay chờ lock.
-- Network RTT, packet loss, TCP retransmission và connection reset.
-- Broker request latency, coordinator log và broker restart.
+- GC pause and safepoint logs.
+- CPU utilization and container CPU throttling.
+- Heap occupancy, allocation rates, and memory pressure.
+- Thread dumps showing whether the poll thread is computing, blocked, or waiting on locks.
+- Network RTT, packet loss, TCP retransmissions, and connection resets.
+- Broker request latency, coordinator logs, and broker restarts.
 
-Nếu rebalance xảy ra đúng lúc GC pause 40 giây, trong khi session timeout là 30 giây, GC là nghi vấn mạnh. Nếu poll interval bị vượt nhưng heartbeat vẫn đều trước đó, hãy tập trung vào thời gian xử lý listener hoặc poll loop.
+If rebalances occur right when a 40-second GC pause happens while session timeout is 30 seconds, GC is a strong suspect. If poll intervals are exceeded while heartbeats remain steady beforehand, focus on listener processing time or the poll loop.
 
-## 13. Quy trình khắc phục theo từng nguyên nhân
+## 13. Cause-Specific Remediation Workflow
 
-| Nguyên nhân | Biện pháp ưu tiên | Điều cần tránh |
+| Cause | Primary Remediation | What to Avoid |
 |---|---|---|
-| Xử lý batch quá lâu | Giảm max.poll.records, tối ưu handler, giới hạn retry | Chỉ tăng poll interval mà không đo batch time |
-| Downstream chậm | Timeout rõ ràng, bulkhead, pause/resume, bounded queue | Chờ vô hạn trong listener |
-| GC pause dài | Phân tích GC/JFR, giảm allocation, điều chỉnh heap và payload | Đổi GC hoặc tăng heap theo cảm tính |
-| Network chập chờn | Sửa DNS, route, firewall, TLS, advertised.listeners | Tăng session timeout để che packet loss kéo dài |
-| Rebalance do restart | Static membership nếu phù hợp, rollout có kiểm soát | Dùng group.instance.id trùng nhau |
-| Assignment gây gián đoạn lớn | CooperativeStickyAssignor nếu tương thích | Nghĩ cooperative rebalance ngăn mọi rebalance |
-| Worker pool quá tải | Bounded queue, pause partition, completion tracking | Queue không giới hạn và commit ngay khi enqueue |
-| Một partition nóng | Xem lại key distribution và xử lý theo key | Thêm consumer mà không tăng partition hoặc đổi cách phân vùng |
+| Batch processing too slow | Lower `max.poll.records`, optimize handlers, cap retries | Raising poll interval without measuring batch time |
+| Slow downstreams | Explicit timeouts, bulkheads, pause/resume, bounded queues | Waiting indefinitely inside listeners |
+| Long GC pauses | Analyze GC/JFR, reduce allocations, tune heap and payloads | Changing GC or heap size by guesswork |
+| Flaky networking | Fix DNS, routing, firewalls, TLS, `advertised.listeners` | Raising session timeout to hide sustained packet loss |
+| Rebalances from restarts | Static membership if suitable, controlled rollouts | Reusing duplicate `group.instance.id` values |
+| Disruptive assignments | `CooperativeStickyAssignor` if compatible | Thinking cooperative rebalance stops all rebalances |
+| Overloaded worker pools | Bounded queues, pause partitions, completion tracking | Unbounded queues and committing on enqueue |
+| Hot partition | Review key distribution and per-key work | Adding consumers without raising partitions or changing partitioning |
 
-Một trình tự xử lý thực tế:
+Practical troubleshooting sequence:
 
-1. Ghi lại thời điểm rebalance và member bị ảnh hưởng.
-2. Xác định nguyên nhân là poll interval, heartbeat/session hay coordinator/network.
-3. Đo p95/p99 thời gian xử lý batch và thời gian GC pause.
-4. Kiểm tra network từ đúng môi trường chạy consumer.
-5. Điều chỉnh batch size hoặc xử lý downstream trước.
-6. Chỉ thay timeout sau khi có số đo phù hợp.
-7. Cân nhắc cooperative rebalance hoặc static membership nếu mô hình triển khai phù hợp.
-8. Theo dõi lag, rebalance rate và thời gian poll sau thay đổi.
+1. Record rebalance timestamps and affected members.
+2. Identify whether the trigger is poll interval, heartbeat/session, or coordinator/network.
+3. Measure p95/p99 batch processing times and GC pauses.
+4. Test networking from the exact environment running consumers.
+5. Tune batch sizes or downstream handling first.
+6. Adjust timeouts only after gathering concrete measurements.
+7. Consider cooperative rebalance or static membership if deployment models align.
+8. Monitor lag, rebalance rates, and poll durations after changes.
 
-## 14. Checklist phòng ngừa rebalance lặp
+## 14. Checklist for Preventing Repeated Rebalances
 
-| Hạng mục | Câu hỏi kiểm tra |
+| Item | Verification Question |
 |---|---|
-| Poll loop | Có gọi poll đều đặn trong mọi trạng thái backpressure không? |
-| Batch size | Thời gian xử lý p99 của một batch có thấp hơn max.poll.interval với khoảng dự phòng không? |
-| Downstream | Có timeout hữu hạn và retry có giới hạn không? |
-| GC | Có GC pause hoặc safepoint dài trùng thời điểm rebalance không? |
-| Network | Có packet loss, DNS lỗi hoặc connection reset không? |
-| Heartbeat | Session timeout và heartbeat interval có phù hợp với group protocol không? |
-| Worker pool | Queue có giới hạn và có pause/resume theo ngưỡng không? |
-| Offset | Chỉ commit offset liên tục đã xử lý thành công theo từng partition? |
-| Rebalance callback | Có xử lý revoked, assigned và lost an toàn không? |
-| Assignment | Có cân nhắc cooperative assignor khi phù hợp không? |
-| Static membership | group.instance.id có duy nhất và ổn định không? |
-| Monitoring | Có cảnh báo rebalance rate, lag, poll interval và GC pause không? |
+| Poll loop | Is poll called regularly under every backpressure state? |
+| Batch size | Is p99 processing time per batch below `max.poll.interval` with headroom? |
+| Downstream | Are timeouts finite and retries bounded? |
+| GC | Do long GC pauses or safepoints coincide with rebalances? |
+| Network | Are there packet loss, DNS errors, or connection resets? |
+| Heartbeat | Do session timeout and heartbeat interval match the group protocol? |
+| Worker pool | Are queues bounded with threshold-based pause/resume? |
+| Offsets | Are only contiguously succeeded offsets committed per partition? |
+| Rebalance callbacks | Are revoked, assigned, and lost handled safely? |
+| Assignment | Has a cooperative assignor been considered where appropriate? |
+| Static membership | Is `group.instance.id` unique and stable? |
+| Monitoring | Are alerts configured for rebalance rate, lag, poll intervals, and GC pauses? |
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-- **“Heartbeat còn gửi được thì consumer không thể bị rebalance.”** Consumer vẫn có thể vượt max.poll.interval.ms dù heartbeat nền đang hoạt động.
-- **“max.poll.interval.ms là thời gian chờ broker trả lời poll.”** Nó giới hạn khoảng cách giữa hai lần gọi poll của ứng dụng.
-- **“Tăng session.timeout.ms giải quyết poll chậm.”** Poll chậm được kiểm soát bởi max.poll.interval.ms; session timeout theo dõi heartbeat.
-- **“Giảm heartbeat.interval.ms sẽ chữa network không ổn định.”** Heartbeat dày hơn không khắc phục packet loss, DNS hoặc broker mất kết nối.
-- **“GC chỉ ảnh hưởng memory.”** Stop-the-world pause có thể dừng poll và heartbeat, làm member mất membership.
-- **“pause() làm consumer rời group.”** Pause partition dừng fetch record từ partition đó nhưng consumer vẫn cần poll để duy trì hoạt động.
-- **“Tăng concurrency luôn ngăn rebalance.”** Nhiều consumer hơn có thể làm tăng membership churn và không sửa được listener xử lý chậm.
-- **“CooperativeStickyAssignor loại bỏ mọi rebalance.”** Nó giảm phạm vi thu hồi partition trong một số lần rebalance, không loại bỏ nguyên nhân member timeout.
-- **“Đưa record vào worker pool rồi commit ngay là an toàn.”** Nếu process chết trước khi worker hoàn tất, record đã commit có thể bị mất khỏi luồng xử lý của ứng dụng.
-- **“Static membership là cách chữa consumer treo.”** Static membership có thể trì hoãn việc thu hồi partition; nó không làm poll loop tiến triển.
+- **“As long as heartbeats succeed, a consumer cannot be rebalanced.”** Consumers can still exceed `max.poll.interval.ms` while background heartbeats continue.
+- **“max.poll.interval.ms is the timeout waiting for a broker poll response.”** It limits the gap between two application `poll()` invocations.
+- **“Raising session.timeout.ms fixes slow polls.”** Slow polls are governed by `max.poll.interval.ms`; session timeout monitors heartbeats.
+- **“Lowering heartbeat.interval.ms fixes unstable networks.”** More frequent heartbeats do not fix packet loss, DNS issues, or disconnected brokers.
+- **“GC only affects memory.”** Stop-the-world pauses can freeze both polling and heartbeating, costing membership.
+- **“pause() removes the consumer from the group.”** Pausing partitions stops fetching records for those partitions, yet the consumer must keep polling to stay active.
+- **“Increasing concurrency always stops rebalances.”** More consumers can raise membership churn and will not fix a slow listener.
+- **“CooperativeStickyAssignor eliminates all rebalances.”** It narrows partition revocation during certain rebalances; it does not eliminate member timeouts.
+- **“Offloading records to a worker pool and committing immediately is safe.”** If the process crashes before workers finish, committed records can be lost from application processing.
+- **“Static membership cures hung consumers.”** Static membership may delay partition revocation; it does not make a stuck poll loop advance.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Rebalance lặp thường là dấu hiệu consumer không duy trì được nhịp poll hoặc heartbeat ổn định. Xử lý record quá lâu có thể vượt `max.poll.interval.ms`; GC pause dài có thể chặn cả poll và heartbeat; network không ổn định có thể khiến coordinator không nhận được heartbeat trong `session.timeout.ms`.
+Repeated rebalances usually indicate a consumer cannot sustain steady poll or heartbeat cadences. Long record processing can breach `max.poll.interval.ms`; long GC pauses can block both polling and heartbeating; unstable networks can prevent heartbeats from reaching the coordinator within `session.timeout.ms`.
 
-Hãy đo thời gian giữa các lần poll, thời gian xử lý batch, GC pause và network latency để xác định đúng nguyên nhân. Giảm batch size khi cần, không block poll loop bằng retry dài, dùng bounded worker pool cùng pause/resume, commit offset liên tục đã xử lý an toàn và xử lý rebalance callback đúng cách. Cooperative rebalancing và static membership có thể giảm gián đoạn trong các tình huống phù hợp, nhưng hiệu quả lâu dài đến từ việc loại bỏ nguyên nhân khiến consumer liên tục bị coi là không hoạt động.
+Measure time between polls, batch processing durations, GC pauses, and network latency to pinpoint the true cause. Shrink batch sizes when needed, avoid blocking the poll loop with long retries, pair bounded worker pools with pause/resume, commit contiguously processed offsets safely, and implement rebalance callbacks properly. Cooperative rebalancing and static membership reduce disruption in suitable scenarios, yet lasting stability comes from eliminating why consumers repeatedly appear inactive.

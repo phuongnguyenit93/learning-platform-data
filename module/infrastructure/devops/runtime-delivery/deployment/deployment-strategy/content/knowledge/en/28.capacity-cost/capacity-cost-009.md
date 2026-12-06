@@ -1,430 +1,430 @@
-# Cân đối thời gian quan sát, mức rủi ro và chi phí vận hành
+# Balancing Observation Time, Risk Level, and Operational Cost
 
-Một đợt triển khai không kết thúc ngay khi phiên bản mới đã chạy. Nhóm vận hành cần quan sát đủ lâu để phát hiện regression, nhưng mỗi phút giữ rollout ở trạng thái chờ cũng có chi phí: candidate tiếp tục dùng tài nguyên, hai phiên bản có thể cùng tồn tại, người trực phải theo dõi và lịch phát hành tiếp theo bị chậm. Quan sát quá ngắn làm tăng nguy cơ lỗi lan rộng; quan sát quá dài làm tăng chi phí và giảm tốc độ phát hành mà không nhất thiết tạo thêm bằng chứng có giá trị.
+A deployment does not end the moment the new version starts running. Operations teams need to observe long enough to catch regressions, yet every minute a rollout waits also carries costs: the candidate keeps consuming resources, two versions may coexist, on-call engineers must monitor, and subsequent releases are delayed. Observing too briefly increases the chance of widespread failure; observing too long increases cost and slows delivery without necessarily adding valuable evidence.
 
-Vì vậy, cần cân đối ba yếu tố: **thời gian quan sát**, **mức rủi ro chấp nhận được** và **chi phí vận hành**. Quyết định này phụ thuộc vào mức độ quan trọng của dịch vụ, phạm vi thay đổi, traffic, khả năng rollback, tương thích dữ liệu, chất lượng telemetry và chi phí khi sự cố xảy ra. Không có một observation window cố định phù hợp với mọi release.
+Therefore, you must balance three factors: **observation time**, **acceptable risk level**, and **operational cost**. That decision depends on service criticality, change scope, traffic volume, rollback capability, data compatibility, telemetry quality, and the cost of an incident. There is no single fixed observation window suitable for every release.
 
-Bài học đặt bài toán này trong bốn chiến lược Recreate, Rolling Update, Blue-Green và Canary. Người học sẽ xây dựng mô hình chi phí, ước lượng exposure/blast radius, chọn sample floor và observation window, tính capacity dự phòng, rồi thiết kế quality gate để cân bằng tốc độ phát hành với độ an toàn trên Kubernetes hoặc cloud.
+This lesson frames the problem across the four strategies: Recreate, Rolling Update, Blue-Green, and Canary. Learners will build a cost model, estimate exposure/blast radius, choose sample floors and observation windows, size reserve capacity, and design quality gates to balance delivery speed with safety on Kubernetes or cloud platforms.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt thời gian triển khai, thời gian quan sát và thời gian xác minh sau rollout.
-2. Đánh giá rủi ro theo xác suất, tác động, phạm vi exposure và khả năng phát hiện.
-3. So sánh downtime, tài nguyên, blast radius và chi phí vận hành của Recreate, Rolling Update, Blue-Green và Canary.
-4. Chọn observation window theo traffic, sample count, chu kỳ nghiệp vụ và mức độ nghiêm trọng.
-5. Ước lượng chi phí compute, capacity overlap, telemetry, nhân lực, outage và rollback.
-6. Tính headroom để xác định batch size hoặc traffic ramp an toàn.
-7. Thiết kế quality gate có Pass, Warn, Hold và Fail, tránh promote khi thiếu dữ liệu.
-8. Dùng automation và runbook để giảm toil mà vẫn giữ quyết định có thể audit.
-9. Điều chỉnh policy theo risk tier và học từ dữ liệu của các release trước.
+1. Distinguish deployment duration, observation time, and post-rollout verification time.
+2. Evaluate risk across likelihood, impact, exposure scope, and detectability.
+3. Compare downtime, resources, blast radius, and operational cost across Recreate, Rolling Update, Blue-Green, and Canary.
+4. Select observation windows based on traffic, sample counts, business cycles, and severity.
+5. Estimate costs for compute, capacity overlap, telemetry, labor, outages, and rollbacks.
+6. Calculate headroom to determine safe batch sizes or traffic ramps.
+7. Design quality gates with `Pass`, `Warn`, `Hold`, and `Fail`, avoiding promotion on missing data.
+8. Use automation and runbooks to reduce toil while keeping decisions auditable.
+9. Tune policies by risk tier and learn from prior release data.
 
-## 1. Bài toán cân đối ba yếu tố
+## 1. The Three-Way Balancing Problem
 
-### 1.1. Thời gian quan sát
+### 1.1. Observation Time
 
-Observation window là khoảng thời gian dùng để thu thập bằng chứng sau khi candidate bắt đầu nhận traffic hoặc sau một thay đổi quan trọng. Trong khoảng này, nhóm theo dõi error rate, latency, saturation, dependency health và business invariant để quyết định có tăng traffic, giữ nguyên, dừng hay rollback.
+The observation window is the interval used to gather evidence after the candidate starts receiving traffic or after a major change. During this interval, the team watches error rates, latency, saturation, dependency health, and business invariants to decide whether to increase traffic, hold, pause, or roll back.
 
-Thời gian quan sát cần đủ để:
+Observation time must be long enough to:
 
-- Có số lượng request/task đại diện.
-- Bao phủ các hành vi quan trọng như cache warm-up, token refresh, retry hoặc batch job.
-- Phát hiện regression chỉ xuất hiện dưới tải hoặc ở một nhóm khách hàng.
-- Đánh giá các metric ổn định qua một khoảng thời gian, không chỉ một spike ngắn.
-- Xác minh kết quả sau khi thay đổi traffic weight hoặc deployment batch.
+- Collect a representative number of requests/tasks.
+- Cover key behaviors such as cache warm-up, token refreshes, retries, or batch jobs.
+- Catch regressions that appear only under load or for specific customer segments.
+- Evaluate whether metrics stay stable over time rather than reacting to a brief spike.
+- Verify results after each change in traffic weight or deployment batch.
 
-Observation window không nhất thiết bắt đầu từ lúc pipeline chạy. Với Canary, có thể bắt đầu khi candidate thực sự nhận traffic hợp lệ; với worker, khi consumer bắt đầu xử lý message đại diện; với Blue-Green, cần quan sát cả trước và sau cutover.
+The observation window does not necessarily start when the pipeline begins. For Canary, it starts when the candidate actually receives valid traffic; for workers, when consumers start processing representative messages; for Blue-Green, observation is needed both before and after cutover.
 
-### 1.2. Mức rủi ro
+### 1.2. Risk Level
 
-Rủi ro của release không chỉ là xác suất code có bug. Cần xét:
+Release risk is more than the probability of a code bug. Consider:
 
-- Xác suất xuất hiện lỗi trong điều kiện production.
-- Mức độ ảnh hưởng nếu lỗi xảy ra.
-- Bao nhiêu traffic, tenant, region hoặc workflow đang dùng candidate.
-- Lỗi được phát hiện nhanh hay chậm.
-- Có thể rollback an toàn không, và rollback mất bao lâu.
-- Dữ liệu hoặc side effect đã tạo có thể phục hồi/đối soát không.
-- Có đủ telemetry để nhận biết lỗi không.
+- Likelihood of failure under production conditions.
+- Impact severity if a failure occurs.
+- How much traffic, how many tenants, regions, or workflows hit the candidate.
+- How quickly failures can be detected.
+- Whether rollback is safe and how long rollback takes.
+- Whether generated data or side effects can be recovered/reconciled.
+- Whether sufficient telemetry exists to recognize failures.
 
-Một lỗi hiếm nhưng gây mất dữ liệu hoặc charge sai tiền có thể có rủi ro cao hơn lỗi latency nhẹ xảy ra thường xuyên. Một candidate chỉ nhận 1% traffic thường có exposure thấp hơn candidate nhận 100%, nhưng nếu 1% đó là toàn bộ giao dịch của một tenant quan trọng thì tác động vẫn có thể nghiêm trọng.
+A rare bug causing data loss or incorrect billing can carry higher risk than a frequent minor latency bump. A candidate receiving 1% of traffic normally has lower exposure than one at 100%, yet if that 1% comprises all transactions of a critical tenant, the impact can still be severe.
 
-### 1.3. Chi phí vận hành
+### 1.3. Operational Cost
 
-Chi phí không chỉ là hóa đơn compute. Cần tính:
+Cost is more than the compute bill. Account for:
 
-- Tài nguyên chạy song song trong rollout.
-- Capacity dự phòng phải giữ để bảo đảm SLO.
-- Phí load balancer, storage, network, queue và observability.
-- Nhân lực trực release, theo dõi dashboard và xử lý cảnh báo.
-- Chi phí chậm phát hành do thời gian chờ.
-- Chi phí outage, giao dịch thất bại, support và reconciliation.
-- Chi phí rollback, roll-forward và điều tra sự cố.
+- Resources running in parallel during the rollout.
+- Reserve capacity held to protect SLOs.
+- Load balancer, storage, network, queue, and observability charges.
+- Engineering labor to staff releases, watch dashboards, and handle alerts.
+- Cost of delivery delays from waiting.
+- Outage, failed transaction, support, and reconciliation costs.
+- Rollback, roll-forward, and incident investigation costs.
 
-Một chiến lược dùng nhiều compute hơn có thể giảm expected outage loss; ngược lại, tiết kiệm compute nhưng làm blast radius lớn có thể tăng tổng chi phí.
+A strategy using more compute can lower expected outage loss; conversely, saving compute at the expense of a large blast radius can raise total cost.
 
-### 1.4. Không tối ưu một yếu tố riêng lẻ
+### 1.4. Do Not Optimize Any Single Factor in Isolation
 
 ```mermaid
 flowchart TD
-    A[Release candidate] --> B[Ước lượng risk và business impact]
-    B --> C[Chọn strategy và traffic exposure]
-    C --> D[Đặt sample floor + observation window]
-    D --> E[Ước lượng compute, telemetry và on-call cost]
+    A[Release candidate] --> B[Estimate risk and business impact]
+    B --> C[Select strategy and traffic exposure]
+    C --> D[Set sample floor + observation window]
+    D --> E[Estimate compute, telemetry and on-call cost]
     E --> F[Quality gate]
-    F -->|Pass| G[Tăng traffic / tiếp tục batch]
-    F -->|Warn hoặc thiếu dữ liệu| H[Hold, quan sát hoặc điều tra]
+    F -->|Pass| G[Increase traffic / continue batch]
+    F -->|Warn or insufficient data| H[Hold, observe or investigate]
     F -->|Fail / critical event| I[Containment / rollback]
-    G --> J[Đo lại risk và cost ở stage tiếp theo]
+    G --> J[Re-measure risk and cost at next stage]
     J --> D
 ```
 
-## 2. So sánh bốn chiến lược theo downtime, tài nguyên và rủi ro
+## 2. Comparing Four Strategies by Downtime, Resources, and Risk
 
-### 2.1. Bảng so sánh tổng quan
+### 2.1. Overview Comparison Table
 
-| Tiêu chí | Recreate | Rolling Update | Blue-Green | Canary |
+| Criterion | Recreate | Rolling Update | Blue-Green | Canary |
 | --- | --- | --- | --- | --- |
-| Cách chuyển đổi | Dừng bản cũ rồi chạy bản mới | Thay từng Pod/VM/batch | Chạy hai môi trường, sau đó cutover | Tăng dần traffic tới candidate |
-| Downtime | Có thể có downtime trong khoảng chuyển đổi | Thường thấp nếu còn đủ capacity và readiness tốt | Có thể gần như không downtime nếu cutover/routing tốt | Thường thấp vì chỉ một phần traffic chuyển trước |
-| Tài nguyên bổ sung | Thấp, thường không cần chạy song song lâu | Thấp đến vừa, phụ thuộc surge/batch | Cao, thường cần hai pool cùng tồn tại | Vừa, cần candidate capacity và observability |
-| Exposure ban đầu | Thường gần 100% sau khi thay | Tăng theo số batch đã cập nhật | Có thể chuyển phần lớn hoặc toàn bộ tại cutover | Nhỏ theo traffic weight/cohort ban đầu |
-| Blast radius khi lỗi | Có thể ảnh hưởng toàn dịch vụ | Giới hạn theo số instance đã cập nhật, nhưng shared dependency vẫn có thể bị ảnh hưởng | Cutover có thể ảnh hưởng rộng; rollback nhanh nếu pool cũ còn tốt | Thường nhỏ lúc đầu, tăng theo từng stage |
-| Rollback | Cần triển khai lại bản cũ; downtime có thể xuất hiện | Roll back batch hoặc toàn bộ; cần quản lý version overlap | Chuyển routing về pool cũ nếu còn tương thích | Giảm weight về 0 hoặc về Stable |
-| Độ phức tạp vận hành | Thấp hơn | Trung bình | Cao hơn do hai môi trường và routing | Cao do phân đoạn traffic, gate và phân tích metrics |
-| Khi phù hợp | Dịch vụ ít critical, có maintenance window | Workload stateless, capacity đủ, muốn cập nhật liên tục | Release rủi ro cao cần cutover/rollback nhanh và đủ tài nguyên | Dịch vụ critical, thay đổi chưa chắc chắn, cần kiểm chứng trên traffic thật |
+| Transition method | Stop old version then start new version | Replace Pod/VM/batch incrementally | Run two environments, then cut over | Ramp traffic gradually to candidate |
+| Downtime | May incur downtime during transition | Usually low if capacity and readiness are solid | Near-zero possible with clean cutover/routing | Usually low since only part of traffic shifts first |
+| Additional resources | Low, usually no long parallel run | Low to moderate, depending on surge/batch | High, typically two pools coexisting | Moderate, needs candidate capacity and observability |
+| Initial exposure | Often near 100% after replacement | Grows with updated batches | May shift most or all traffic at cutover | Small based on initial traffic weight/cohort |
+| Blast radius on failure | Can impact entire service | Bounded to updated instances, though shared dependencies can still suffer | Cutover can impact broadly; fast rollback if old pool remains healthy | Usually small initially, grows per stage |
+| Rollback | Must redeploy old version; downtime may occur | Roll back batch or whole fleet; must manage version overlap | Switch routing back to old pool if still compatible | Reduce weight to 0 or back to Stable |
+| Operational complexity | Lower | Medium | Higher due to two environments and routing | High due to traffic segmentation, gates, and metric analysis |
+| Best suited for | Less critical services with maintenance windows | Stateless workloads with sufficient capacity wanting continuous updates | High-risk releases needing fast cutover/rollback and ample resources | Critical services with uncertain changes needing live-traffic validation |
 
-Đây là xu hướng điển hình, không phải cam kết của mọi nền tảng. Recreate có thể tránh downtime nếu có nhiều replica hoặc traffic chuyển sang pool khác; Rolling Update có thể gây gián đoạn nếu capacity thiếu; Blue-Green cần schema tương thích; Canary chỉ giảm rủi ro khi routing và metrics phân biệt candidate chính xác.
+These are typical tendencies, not guarantees across every platform. Recreate can avoid downtime if external failover pools exist; Rolling Update can cause disruption if capacity is tight; Blue-Green requires schema compatibility; Canary reduces risk only when routing and metrics isolate the candidate cleanly.
 
-### 2.2. Recreate: tiết kiệm tài nguyên, exposure lớn
+### 2.2. Recreate: Saves Resources, Large Exposure
 
-Recreate dừng workload cũ trước khi đưa workload mới vào phục vụ. Ưu điểm là không cần duy trì hai phiên bản lâu, dễ hiểu và có thể phù hợp với workload có maintenance window. Đổi lại, nếu không có pool dự phòng hoặc cơ chế chuyển traffic, dịch vụ có thể ngừng trong lúc cập nhật.
+Recreate stops the old workload before putting the new workload into service. Its advantage is not maintaining two versions for long, simplicity, and suitability for workloads with maintenance windows. In exchange, without standby pools or traffic failover, the service can stop during updates.
 
-Chi phí chính:
+Main costs:
 
-- Compute overlap thường thấp.
-- Chi phí downtime có thể cao nếu dịch vụ có traffic hoặc giao dịch quan trọng.
-- Rollback cần khởi động lại bản cũ và xác minh health.
-- Thời gian dừng có thể kéo dài nếu startup, migration hoặc warm-up chậm.
+- Compute overlap is usually low.
+- Downtime costs can be high if the service handles important traffic or transactions.
+- Rollback requires restarting the old version and verifying health.
+- Outage time can stretch if startup, migrations, or warm-up are slow.
 
-Chọn Recreate khi release ít rủi ro, dịch vụ chấp nhận downtime có kế hoạch, hoặc workload không hỗ trợ chạy đồng thời hai version. Với database/stateful service, cần kiểm tra migration và backup trước khi dừng bản cũ.
+Choose Recreate when release risk is low, planned downtime is acceptable, or the workload cannot run two versions concurrently. For databases/stateful services, verify migrations and backups before stopping the old version.
 
-### 2.3. Rolling Update: cân bằng capacity và tốc độ
+### 2.3. Rolling Update: Balancing Capacity and Speed
 
-Rolling Update thay từng phần workload. Các instance cũ tiếp tục phục vụ trong khi instance mới được khởi động và kiểm tra. Tài nguyên tăng chủ yếu do `maxSurge`, số VM trong batch hoặc capacity dự phòng.
+Rolling Update replaces the workload incrementally. Old instances keep serving while new instances start up and pass checks. Extra resources come mainly from `maxSurge`, VMs in a batch, or standby capacity.
 
-Chi phí chính:
+Main costs:
 
-- Compute overlap tăng trong thời gian rollout.
-- Cần headroom để instance còn lại chịu được traffic.
-- Có thể phải giữ cả v1/v2 cùng chạy, kéo theo chi phí tương thích API/schema.
-- Thời gian rollout phụ thuộc batch size, readiness và termination/drain.
+- Compute overlap rises during the rollout.
+- Headroom is needed so remaining instances handle shifted traffic.
+- v1 and v2 may run simultaneously, incurring API/schema compatibility costs.
+- Rollout duration depends on batch size, readiness, and termination/draining.
 
-Rolling phù hợp với dịch vụ stateless hoặc đã thiết kế backward/forward compatibility. Nếu batch quá lớn, lợi thế blast radius giảm; nếu batch quá nhỏ, rollout kéo dài và tăng chi phí nhân lực/overlap.
+Rolling fits stateless services or workloads designed with backward/forward compatibility. If batches are too large, blast-radius protection shrinks; if batches are too small, rollouts stretch out and raise labor/overlap costs.
 
-### 2.4. Blue-Green: chi phí tài nguyên cao để đổi lấy khả năng chuyển nhanh
+### 2.4. Blue-Green: High Resource Cost in Exchange for Fast Switching
 
-Blue-Green duy trì pool Blue đang phục vụ và pool Green đã được chuẩn bị. Sau khi kiểm tra Green, routing chuyển sang Green. Blue được giữ lại trong một khoảng rollback window.
+Blue-Green maintains the serving Blue pool and a prepared Green pool. After validating Green, routing cuts over to Green. Blue is retained for a rollback window.
 
-Chi phí chính:
+Main costs:
 
-- Có thể gần gấp đôi compute trong thời gian hai pool cùng tồn tại.
-- Có thêm chi phí LB, network, cache warm-up và observability.
-- Giữ Blue lâu làm tăng chi phí, nhưng xóa Blue quá sớm làm mất đường rollback nhanh.
-- Nếu Green đã ghi dữ liệu theo schema mới, quay lại Blue có thể không an toàn.
+- Compute can nearly double while both pools coexist.
+- Extra LB, network, cache warm-up, and observability costs.
+- Holding Blue too long raises cost, yet deleting Blue too early destroys fast rollback.
+- If Green writes data under a new schema, reverting to Blue may be unsafe.
 
-Blue-Green phù hợp khi cần cutover nhanh, có capacity đủ và có thể giữ pool cũ sẵn sàng. Cần xác định trước điều kiện kết thúc rollback window và cách xử lý dữ liệu do Green tạo.
+Blue-Green fits when fast cutover is needed, capacity is sufficient, and the old pool can stay ready. Define rollback-window exit criteria and handling of Green-created data ahead of time.
 
-### 2.5. Canary: giảm exposure bằng cách trả chi phí cho quan sát
+### 2.5. Canary: Reducing Exposure by Paying for Observation
 
-Canary đưa một phần nhỏ traffic tới candidate, quan sát rồi tăng dần. Tài nguyên bổ sung thường thấp hơn Blue-Green nếu chỉ cần một nhóm candidate nhỏ, nhưng chi phí telemetry, routing, phân tích và vận hành cao hơn.
+Canary routes a small slice of traffic to the candidate, observes, and ramps up. Additional compute is typically lower than Blue-Green when only a small candidate pool is needed, yet telemetry, routing, analysis, and operational costs are higher.
 
-Chi phí chính:
+Main costs:
 
-- Compute cho candidate và đôi khi cần thêm capacity để giữ Stable.
-- Chi phí metrics/traces/logs phân đoạn theo version/cohort.
-- Thời gian chờ giữa các stage và nhân lực đánh giá.
-- Chi phí tương thích khi hai version cùng xử lý request/message.
+- Compute for candidate and sometimes extra capacity to maintain Stable.
+- Metrics/traces/logs segmented by version/cohort.
+- Wait time between stages and engineering review effort.
+- Compatibility costs while two versions process requests/messages concurrently.
 
-Canary phù hợp khi rủi ro release chưa rõ, cần xác minh trên traffic thật hoặc có thể giới hạn cohort. Canary không bảo đảm an toàn nếu 5% traffic chỉ gồm khách hàng quan trọng, candidate dùng chung database gây ảnh hưởng toàn hệ thống, hoặc metric không đủ mẫu.
+Canary fits when release risk is uncertain, live-traffic validation is needed, or cohorts can be bounded. Canary does not guarantee safety if 5% of traffic happens to be key customers, if the candidate hits a shared database and degrades the entire system, or if metrics lack sufficient samples.
 
-## 3. Ước lượng rủi ro và exposure
+## 3. Estimating Risk and Exposure
 
-### 3.1. Risk = xác suất × tác động, nhưng cần thêm exposure
+### 3.1. Risk = Likelihood × Impact, Plus Exposure
 
-Một mô hình định tính đơn giản:
+A simple qualitative model:
 
 \[
 RiskScore = Likelihood \times Impact
 \]
 
-Để so sánh rollout stage, cần xem thêm exposure:
+To compare rollout stages, also examine exposure:
 
 \[
 Exposure = TrafficShare \times ObservationDuration
 \]
 
-Đây là chỉ số gần đúng để hình dung mức tiếp xúc theo thời gian, không phải xác suất lỗi chính xác. Nếu traffic share tăng từ 5% lên 50%, exposure có thể tăng mạnh dù thời gian quan sát giữ nguyên. Nhưng exposure theo request không phản ánh đầy đủ tác động theo tenant, giao dịch hoặc dependency dùng chung.
+This is an approximate indicator of exposure over time, not an exact failure probability. Raising traffic share from 5% to 50% multiplies exposure sharply even if observation duration stays the same. However, request-level exposure alone does not reflect impacts concentrated on specific tenants, transactions, or shared dependencies.
 
-### 3.2. Ước lượng expected loss
+### 3.2. Estimating Expected Loss
 
-Có thể dùng mô hình kỳ vọng để so sánh các phương án:
+An expectation model can compare options:
 
 \[
 ExpectedLoss = P(Incident) \times ImpactCost
 \]
 
-Nếu có nhiều loại sự cố:
+Across multiple incident types:
 
 \[
 ExpectedLoss = \sum_i P(Incident_i) \times ImpactCost_i
 \]
 
-Ví dụ minh họa:
+Illustrative example:
 
-- Recreate có xác suất sự cố phát hành 4%, tác động 100 đơn vị chi phí: expected loss = 4.
-- Canary có xác suất sự cố 2%, tác động trung bình 30 đơn vị nhờ exposure ban đầu nhỏ: expected loss = 0,6.
-- Canary có thêm 1,5 đơn vị chi phí compute/telemetry/on-call.
+- Recreate has a 4% release incident probability with 100 cost units of impact: expected loss = 4.
+- Canary has a 2% incident probability with 30 units average impact thanks to small initial exposure: expected loss = 0.6.
+- Canary incurs 1.5 additional units for compute/telemetry/on-call.
 
-Trong mô hình đơn giản này, tổng ước lượng của Canary là 2,1, thấp hơn 4 của Recreate. Đây chỉ là ví dụ để hiểu cách so sánh; xác suất và impact cần dựa trên lịch sử release, incident và business context. Không dùng điểm số giả chính xác khi dữ liệu ít.
+In this simple model, Canary's total estimate is 2.1, lower than Recreate's 4. This is purely illustrative to show the comparison method; probabilities and impacts must be grounded in release history, incidents, and business context. Avoid false precision when data is sparse.
 
-### 3.3. Phân loại mức độ tác động
+### 3.3. Classifying Impact Levels
 
-| Mức | Ví dụ | Cách tiếp cận |
+| Level | Example | Approach |
 | --- | --- | --- |
-| Thấp | Lỗi giao diện nội bộ, có workaround, không ảnh hưởng dữ liệu | Có thể dùng Rolling/Recreate với gate gọn |
-| Trung bình | Một số API chậm hoặc một nhóm người dùng bị lỗi | Canary/rolling theo route, theo dõi đủ mẫu |
-| Cao | Thanh toán, đăng nhập, tạo đơn, dữ liệu dùng chung | Canary/Blue-Green, business invariant và rollback rehearsal |
-| Rất cao | Mất dữ liệu, sai số tiền, security boundary hoặc safety impact | Hard stop, approval, test chuyên biệt, containment và recovery plan |
+| Low | Internal UI glitch with workaround, no data impact | Rolling/Recreate with streamlined gates may suffice |
+| Medium | Subset of APIs slow or one user group errors | Canary/rolling by route, observe sufficient samples |
+| High | Payments, login, order creation, shared data | Canary/Blue-Green, business invariants, and rollback rehearsals |
+| Very high | Data loss, incorrect amounts, security boundary, or safety impact | Hard stop, approvals, specialized testing, containment, and recovery plans |
 
-Không chỉ dựa vào số lượng request. Một sự cố hiếm nhưng vi phạm quyền truy cập hoặc làm sai dữ liệu tài chính cần được coi là critical.
+Do not judge solely by request count. A rare bug that breaches access control or corrupts financial records must be treated as critical.
 
-### 3.4. Các yếu tố làm tăng release risk
+### 3.4. Factors That Increase Release Risk
 
-- Thay đổi database schema, event schema hoặc API contract.
-- Thay đổi authentication, authorization, encryption hoặc secret handling.
-- Thay đổi thuật toán tính tiền, tồn kho, quota hoặc idempotency.
-- Thay đổi runtime, base image, network, service mesh hoặc dependency.
-- Thay đổi đồng thời nhiều thành phần, khó cô lập nguyên nhân.
-- Thiếu test đại diện, telemetry hoặc rollback path.
-- Traffic mix không đều theo region/tenant.
-- Migration hoặc backfill kéo dài qua nhiều release.
+- Database schema, event schema, or API contract changes.
+- Authentication, authorization, encryption, or secret-handling changes.
+- Billing, inventory, quota, or idempotency logic changes.
+- Runtime, base image, network, service mesh, or dependency changes.
+- Simultaneous changes across multiple components, making root-cause isolation hard.
+- Missing representative tests, telemetry, or rollback paths.
+- Uneven traffic mix across regions/tenants.
+- Long-running migrations or backfills spanning multiple releases.
 
-Release chỉ thay copy text thường có risk profile khác với release thay transaction flow. Risk tier cần dựa vào nội dung thay đổi, không chỉ version number.
+A release changing only copy text has a very different risk profile from one modifying a transaction flow. Risk tiers must reflect change content, not just version numbers.
 
-## 4. Chọn thời gian quan sát
+## 4. Selecting Observation Time
 
-### 4.1. Observation window phải đáp ứng nhiều điều kiện
+### 4.1. Observation Windows Must Satisfy Multiple Conditions
 
-Một stage chỉ nên được đánh giá khi:
+A stage should be evaluated only when:
 
-1. Đã qua thời gian tối thiểu để metrics ổn định.
-2. Đã đạt số request/message tối thiểu.
-3. Đã quan sát các route, region hoặc cohort quan trọng.
-4. Telemetry mới và đầy đủ.
-5. Không có critical event hoặc business invariant violation.
-6. Các metric chính nằm trong ngưỡng trong khoảng thời gian đã định.
+1. Minimum duration has passed for metrics to stabilize.
+2. Minimum request/message count has been reached.
+3. Critical routes, regions, or cohorts have been observed.
+4. Telemetry is fresh and complete.
+5. No critical events or business invariant violations occurred.
+6. Key metrics stayed within thresholds over the required interval.
 
-Do đó, thời gian quan sát thực tế là giá trị lớn nhất giữa các yêu cầu về thời lượng, sample count và chu kỳ nghiệp vụ:
+Consequently, effective observation time is the maximum across duration, sample count, and business cycle requirements:
 
 \[
 T_{observe} = \max(T_{minimum}, T_{samples}, T_{business\ cycle})
 \]
 
-Nếu một route ít traffic chưa đạt sample floor, cần chờ lâu hơn hoặc dùng synthetic/load test bổ sung. Không tự động promote chỉ vì timer đã hết.
+If a low-traffic route has not met its sample floor, wait longer or add synthetic/load tests. Never promote automatically just because a timer expired.
 
-### 4.2. Tính thời gian để đạt sample floor
+### 4.2. Calculating Time to Reach the Sample Floor
 
-Giả sử candidate nhận 5% của 200 request/giây tổng traffic. Candidate nhận trung bình 10 request/giây. Để đạt 3.000 request hợp lệ:
+Suppose the candidate receives 5% of 200 requests/second total traffic, averaging 10 requests/second. To collect 3,000 valid requests:
 
 \[
-T_{samples} = 3000 / 10 = 300\ giây = 5\ phút
+T_{samples} = 3000 / 10 = 300\ \text{seconds} = 5\ \text{minutes}
 \]
 
-Nếu minimum observation là 10 phút, stage cần ít nhất 10 phút. Nếu một route critical chỉ nhận 0,2 request/giây ở mức 5%, cần 15.000 giây (khoảng 4 giờ 10 phút) để có 3.000 request. Khi đó có thể cần tăng cohort phù hợp, dùng synthetic traffic hoặc thiết kế test bổ sung; không nên tăng traffic mù quáng chỉ để đủ mẫu.
+If the minimum observation duration is 10 minutes, the stage still takes at least 10 minutes. If a critical route receives only 0.2 requests/second at 5%, collecting 3,000 requests takes 15,000 seconds (about 4 hours 10 minutes). You may then need a better-targeted cohort, synthetic traffic, or supplemental tests; do not raise traffic blindly just to hit sample counts.
 
-### 4.3. Sample count không thay thế độ đại diện
+### 4.3. Sample Count Does Not Replace Representativeness
 
-10.000 request từ một route đơn giản không chứng minh route thanh toán an toàn. Sample cần được phân đoạn theo dimension có ý nghĩa:
+10,000 requests on a simple endpoint do not prove checkout is safe. Samples should be segmented along meaningful dimensions:
 
-- Route/method và loại nghiệp vụ.
+- Route/method and transaction type.
 - Region/availability zone.
 - Client version/platform.
-- Tenant tier/cohort nếu policy cho phép.
+- Tenant tier/cohort where policy permits.
 - Request size/workload class.
 - Feature flag/config revision.
 
-Tránh metric label có cardinality cao như user ID/order ID. Dùng logs/traces cho chi tiết từng request và metric cho nhóm có cardinality kiểm soát.
+Avoid high-cardinality metric labels like user IDs or order IDs. Use logs/traces for per-request detail and metrics for bounded-cardinality groupings.
 
-### 4.4. Quan sát theo chu kỳ nghiệp vụ
+### 4.4. Observing Across Business Cycles
 
-Một số lỗi chỉ xuất hiện khi:
+Some bugs surface only when:
 
-- Cache hết TTL hoặc cache cold.
-- Token/session hết hạn.
-- Batch job hoặc scheduled task chạy.
-- Queue có message cũ được redeliver.
-- Người dùng thực hiện refund/cancel/retry.
-- Có giờ cao điểm, cuối ngày hoặc đối soát định kỳ.
+- Caches hit TTL expiration or start cold.
+- Tokens/sessions expire.
+- Batch jobs or scheduled tasks run.
+- Queues redeliver older messages.
+- Users trigger refunds/cancellations/retries.
+- Peak hours, end-of-day, or periodic reconciliations occur.
 
-Nếu stage không bao phủ được chu kỳ cần kiểm tra, ghi rõ giới hạn và dùng test đại diện. Không nên tuyên bố release an toàn cho một luồng chưa hề được kích hoạt.
+If a stage cannot cover a required cycle, document the limitation and run representative tests. Never declare a release safe for a flow that was never exercised.
 
-### 4.5. Cửa sổ ngắn và dài
+### 4.5. Short vs. Long Windows
 
-| Loại cửa sổ | Ưu điểm | Hạn chế |
+| Window Type | Advantages | Limitations |
 | --- | --- | --- |
-| Ngắn (1–5 phút) | Phát hiện spike nhanh | Nhiễu, sample ít, dễ false alarm |
-| Trung bình (5–15 phút) | Cân bằng tốc độ và ổn định cho nhiều API | Có thể bỏ lỡ chu kỳ hiếm |
-| Dài (30–60 phút hoặc hơn) | Bao phủ nhiều traffic pattern | Tăng release time và chi phí giữ candidate |
-| Theo chu kỳ nghiệp vụ | Bao phủ batch/expiry/settlement | Có thể kéo dài nhiều giờ hoặc ngày |
+| Short (1–5 min) | Fast spike detection | Noisy, few samples, prone to false alarms |
+| Medium (5–15 min) | Balances speed and stability for many APIs | Can miss rare cycles |
+| Long (30–60+ min) | Covers broader traffic patterns | Lengthens release time and candidate holding cost |
+| Business-cycle-aligned | Covers batch/expiry/settlement | May span many hours or days |
 
-Các khoảng trên chỉ là ví dụ. Chọn theo traffic và SLO của dịch vụ, không áp dụng cứng cho toàn module.
+These ranges are examples only. Choose according to service traffic and SLOs rather than forcing one rule across the entire module.
 
-### 4.6. Nhiều cửa sổ liên tiếp và hysteresis
+### 4.6. Consecutive Windows and Hysteresis
 
-Để tránh rollout dao động giữa Pass/Fail, có thể yêu cầu warning threshold xuất hiện trong hai hoặc ba cửa sổ liên tiếp trước khi hold. Tuy nhiên, hard threshold hoặc critical business/security event phải dừng ngay, không chờ đủ cửa sổ.
+To prevent rollouts from oscillating between Pass and Fail, you can require warning thresholds to persist across two or three consecutive windows before holding. However, hard thresholds or critical business/security events must stop immediately without waiting for multiple windows.
 
-Nếu mỗi phút đánh giá một rolling window 10 phút, các cửa sổ chồng lấn phần lớn dữ liệu. Không xem chúng là các mẫu thống kê độc lập. Dùng consecutive-window rule như cơ chế vận hành để giảm flapping, không diễn giải thành bằng chứng thống kê độc lập.
+If a 10-minute rolling window is evaluated every minute, consecutive windows overlap across most of their data. Do not treat them as independent statistical samples. Use consecutive-window rules as an operational anti-flapping mechanism, not as independent statistical proof.
 
-## 5. Đặt ngưỡng quan sát theo risk tier
+## 5. Setting Observation Thresholds by Risk Tier
 
-### 5.1. Ví dụ risk tier
+### 5.1. Example Risk Tiers
 
-| Tier | Đặc điểm | Canary/rollout | Quan sát và approval |
+| Tier | Characteristics | Canary/Rollout | Observation and Approval |
 | --- | --- | --- | --- |
-| Tier 1 — Low | Thay đổi nhỏ, rollback dễ, không có migration nhạy cảm | Rolling batch nhỏ hoặc Recreate có maintenance window | Smoke + metric cơ bản, approval theo quy trình chuẩn |
-| Tier 2 — Moderate | Thay đổi logic/API, tác động một phần người dùng | Rolling hoặc Canary 5–10% | Đủ sample/window, so sánh Stable/Candidate |
-| Tier 3 — High | Thanh toán, đơn hàng, auth, schema hoặc dependency quan trọng | Canary nhiều stage hoặc Blue-Green | Business invariant, migration compatibility, owner/on-call review |
-| Tier 4 — Critical | Data integrity, security boundary, compliance hoặc tác động lớn | Canary giới hạn/Blue-Green có kiểm soát; có thể yêu cầu rollout riêng | Hard stop, approval tăng cường, rollback/containment rehearsal và đối soát |
+| Tier 1 — Low | Small change, easy rollback, no sensitive migration | Small rolling batches or Recreate in maintenance window | Smoke + basic metrics, standard approval |
+| Tier 2 — Moderate | Logic/API change affecting subset of users | Rolling or 5–10% Canary | Adequate samples/window, Stable vs. Candidate comparison |
+| Tier 3 — High | Payments, orders, auth, schema, or key dependencies | Multi-stage Canary or Blue-Green | Business invariants, migration compatibility, owner/on-call review |
+| Tier 4 — Critical | Data integrity, security boundary, compliance, or major impact | Restricted Canary/controlled Blue-Green; may require dedicated rollout | Hard stops, enhanced approval, rollback/containment rehearsal, and reconciliation |
 
-Risk tier chỉ là một cách chuẩn hóa quyết định. Một dịch vụ có thể có tier khác nhau theo route hoặc change set. Cần ghi lý do phân loại và người chịu trách nhiệm.
+Risk tiers are simply a way to standardize decisions. A single service can have different tiers by route or change set. Document classification rationale and accountable owners.
 
-### 5.2. Ví dụ stage policy
+### 5.2. Stage Policy Example
 
-Với một API tạo đơn hàng ở Tier 3, policy minh họa:
+Illustrative policy for a Tier 3 order-creation API:
 
-| Stage | Traffic candidate | Observation | Điều kiện trước khi tăng |
+| Stage | Candidate Traffic | Observation | Promotion Criteria |
 | --- | ---: | --- | --- |
-| Smoke | 0% user traffic | Test trên target riêng | Startup, contract và business smoke pass |
-| Canary 1 | 5% | Ít nhất 10 phút và 2.000 request hợp lệ | 5xx dưới hard limit, p95/p99 trong SLO, không có duplicate order |
-| Canary 2 | 10% | Ít nhất 15 phút và 5.000 request | Regression so với Stable trong budget, DB/queue saturation an toàn |
-| Expansion | 25–50% | Bao phủ route/region/cohort cần thiết | Không có critical event, đủ sample và business checks pass |
-| Full | 100% | Quan sát sau cutover theo policy | SLO và reconciliation ổn định, rollback window được quản lý |
+| Smoke | 0% user traffic | Isolated target tests | Startup, contract, and business smoke pass |
+| Canary 1 | 5% | At least 10 min and 2,000 valid requests | 5xx below hard limit, p95/p99 within SLO, zero duplicate orders |
+| Canary 2 | 10% | At least 15 min and 5,000 requests | Regression vs. Stable within budget, DB/queue saturation safe |
+| Expansion | 25–50% | Cover required routes/regions/cohorts | Zero critical events, adequate samples, business checks pass |
+| Full | 100% | Post-cutover observation per policy | SLOs and reconciliation stable, rollback window managed |
 
-Con số là ví dụ, cần hiệu chỉnh theo request volume và SLO thực tế. Nếu 2.000 request chưa bao phủ một route critical, gate route đó vẫn Hold.
+Numbers are illustrative and must be calibrated to actual request volume and SLOs. If 2,000 requests do not cover a critical route, that route's gate stays `Hold`.
 
-### 5.3. Hard stop, warning và hold
+### 5.3. Hard Stop, Warning, and Hold
 
-- **Pass:** đủ dữ liệu, mọi điều kiện bắt buộc đạt.
-- **Warn:** có regression nhỏ hoặc tín hiệu cần theo dõi nhưng chưa vượt stop threshold.
-- **Hold:** sample chưa đủ, telemetry stale hoặc chưa bao phủ chu kỳ nghiệp vụ.
-- **Fail:** hard threshold bị vượt, critical event hoặc business invariant sai.
-- **Error/Unknown:** evaluator hoặc nguồn dữ liệu không đáng tin.
+- **Pass:** sufficient data, all mandatory checks met.
+- **Warn:** minor regression or signal worth watching, yet below stop threshold.
+- **Hold:** insufficient samples, stale telemetry, or business cycle not yet covered.
+- **Fail:** hard threshold breached, critical event, or broken business invariant.
+- **Error/Unknown:** evaluator or data source unreliable.
 
-Không coi Hold/Unknown là Pass. Không tự động rollback chỉ vì thiếu mẫu nếu chưa có dấu hiệu lỗi; thường cần pause tăng traffic và thu thập thêm bằng chứng.
+Never treat `Hold`/`Unknown` as `Pass`. Do not auto-rollback solely for low sample counts when no failure signals exist; usually pause traffic ramping and gather more evidence.
 
-## 6. Mô hình chi phí vận hành
+## 6. Operational Cost Model
 
-### 6.1. Tổng chi phí của một release
+### 6.1. Total Cost of a Release
 
-Một mô hình tổng quát:
+A general model:
 
 \[
 C_{release} = C_{compute} + C_{network/LB} + C_{storage} + C_{observability} + C_{people} + C_{delay} + C_{incident}
 \]
 
-Trong đó:
+Where:
 
-- `C_compute`: VM/Pod/function chạy song song, surge capacity và warm pool.
-- `C_network/LB`: load balancer, data transfer, cross-zone traffic và routing.
-- `C_storage`: queue, artifact, log retention, snapshot và backup.
-- `C_observability`: metrics, logs, traces, synthetic checks và alerting.
-- `C_people`: thời gian chuẩn bị, trực release, điều tra và review.
-- `C_delay`: chi phí cơ hội do release chờ lâu hoặc bị chặn lịch.
-- `C_incident`: outage, giao dịch lỗi, support, reconciliation và recovery.
+- `C_compute`: parallel VMs/Pods/functions, surge capacity, and warm pools.
+- `C_network/LB`: load balancers, data transfer, cross-zone traffic, and routing.
+- `C_storage`: queues, artifacts, log retention, snapshots, and backups.
+- `C_observability`: metrics, logs, traces, synthetic checks, and alerting.
+- `C_people`: preparation, release staffing, investigation, and review time.
+- `C_delay`: opportunity cost from long waits or blocked release trains.
+- `C_incident`: outages, failed transactions, support, reconciliation, and recovery.
 
-Không phải tất cả thành phần đều dễ quy đổi thành tiền. Có thể dùng đơn vị giờ công, compute-hour hoặc risk point để so sánh phương án, miễn là giả định được ghi rõ và không trộn đơn vị thiếu kiểm soát.
+Not every term converts cleanly into currency. You can compare options using person-hours, compute-hours, or risk points, provided assumptions are stated clearly and units are never mixed carelessly.
 
-### 6.2. Chi phí compute overlap
+### 6.2. Overlap Compute Cost
 
-Ước lượng đơn giản:
+Simple estimate:
 
 \[
 C_{compute} = N_{extra} \times HourlyRate \times T_{overlap}
 \]
 
-Ví dụ Blue-Green giữ thêm 8 VM, mỗi VM có chi phí giả định 0,20 đơn vị/giờ và overlap 2 giờ:
+For example, Blue-Green holds 8 extra VMs at a hypothetical rate of 0.20 units/hour for a 2-hour overlap:
 
 \[
-8 \times 0.20 \times 2 = 3.2\ đơn\ vị
+8 \times 0.20 \times 2 = 3.2\ \text{units}
 \]
 
-Đây chỉ là phần compute bổ sung, chưa tính LB, network, storage, database capacity hoặc nhân lực. Nếu giữ Blue thêm 24 giờ để bảo đảm rollback window, chi phí overlap tăng tương ứng.
+This covers extra compute only, excluding LB, network, storage, database capacity, or labor. Keeping Blue an extra 24 hours for the rollback window increases overlap cost proportionally.
 
-### 6.3. Chi phí nhân lực và release delay
+### 6.3. Labor and Release Delay Costs
 
-Ví dụ một release cần:
+Suppose a release takes:
 
-- 2 kỹ sư chuẩn bị 1 giờ.
-- 1 người trực quan sát 2 giờ.
-- 1 người review sau release 0,5 giờ.
+- 2 engineers preparing for 1 hour.
+- 1 engineer observing on-call for 2 hours.
+- 1 reviewer post-release for 0.5 hours.
 
-Tổng là 4,5 giờ công. Nếu automation giúp giảm observation toil nhưng vẫn giữ gate tự động và escalation, chi phí người có thể giảm. Tuy nhiên, không nên xóa human review cho release critical chỉ để tiết kiệm giờ công.
+Total is 4.5 person-hours. Automation can cut observation toil while retaining automated gates and escalation, lowering labor cost. Still, never eliminate human review on critical releases merely to save engineering hours.
 
-`C_delay` có thể gồm thời gian feature chưa tới người dùng, thời gian release train bị chặn và cơ hội kinh doanh bị mất. Không nhất thiết quy đổi mọi thứ thành doanh thu chính xác; có thể dùng chỉ số lead time hoặc số release bị dồn.
+`C_delay` can reflect features waiting to reach users, blocked release trains, and lost business opportunities. You do not have to convert everything to exact revenue; lead time or queued release counts can serve as indicators.
 
-### 6.4. Chi phí outage và sự cố
+### 6.4. Outage and Incident Costs
 
-Outage cost có thể gồm:
+Outage costs may include:
 
-- Giao dịch thất bại hoặc doanh thu mất.
-- SLA/service credit.
-- Nhân lực incident response và support.
-- Reconciliation, refund, data repair.
-- Tác động uy tín và churn.
-- Rủi ro pháp lý/bảo mật nếu có dữ liệu bị ảnh hưởng.
+- Failed transactions or lost revenue.
+- SLA/service credits.
+- Incident response and support labor.
+- Reconciliation, refunds, and data repair.
+- Reputational damage and churn.
+- Legal/security exposure if data is affected.
 
-Đây thường là thành phần lớn nhất nhưng khó ước lượng. Dùng lịch sử incident và mức độ quan trọng của luồng nghiệp vụ để đặt range, không dùng một con số duy nhất có vẻ chính xác nhưng không có căn cứ.
+This is often the largest yet hardest-to-estimate term. Use incident history and workflow criticality to set reasonable ranges rather than one falsely precise guess.
 
-### 6.5. Chi phí observability
+### 6.5. Observability Costs
 
-Canary cần phân đoạn theo version/cohort, nên metrics/logs/traces có thể tăng. Kiểm soát chi phí bằng cách:
+Canary requires segmentation by version/cohort, which can increase metrics/logs/traces. Control cost by:
 
-- Dùng metric có cardinality giới hạn.
-- Giữ trace chi tiết cho lỗi/chậm hoặc sample phù hợp.
-- Dùng log structured và retention theo tier.
-- Giữ dashboard/alert tập trung vào decision metrics.
-- Tắt debug logging sau incident.
-- Lưu release metadata và link tới trace thay vì copy payload vào nhiều nơi.
+- Using bounded-cardinality metrics.
+- Keeping detailed traces for errors/slow requests or sampling appropriately.
+- Using structured logs with tiered retention.
+- Keeping dashboards/alerts focused on decision metrics.
+- Turning off debug logging after incidents.
+- Storing release metadata and trace links instead of duplicating payloads everywhere.
 
-Không giảm telemetry tới mức quality gate không còn đáng tin. Một pipeline quan sát rẻ nhưng không phát hiện được lỗi có thể làm tăng expected incident cost.
+Never starve telemetry until quality gates become unreliable. A cheap observability pipeline that misses defects raises expected incident cost.
 
-## 7. Tính capacity và headroom trong rollout
+## 7. Calculating Capacity and Headroom During Rollout
 
-### 7.1. Capacity bị tiêu thụ bởi rollout
+### 7.1. Capacity Consumed by Rollouts
 
-Trong Rolling Update, Blue-Green hoặc Canary, workload mới có thể chạy đồng thời với workload cũ. Cần tính:
+In Rolling Update, Blue-Green, or Canary, the new workload may run concurrently with the old workload. Account for:
 
-- CPU, memory và disk của candidate.
-- Connection pool và query rate tới database.
+- Candidate CPU, memory, and disk.
+- Database connection pools and query rates.
 - Queue consumer concurrency.
-- Network bandwidth và cross-zone transfer.
-- Cache warm-up và storage IOPS.
-- Autoscaling lag và quota cloud.
+- Network bandwidth and cross-zone transfers.
+- Cache warm-up and storage IOPS.
+- Autoscaling lag and cloud quotas.
 
-Một cluster đủ CPU vẫn có thể quá tải database nếu cả v1 và v2 cùng mở connection pool lớn.
+A cluster with plenty of CPU can still overload a database if both v1 and v2 open large connection pools simultaneously.
 
-### 7.2. Headroom formula
+### 7.2. Headroom Formula
 
-Đặt:
+Let:
 
-- `C_total`: capacity tổng có thể sử dụng.
-- `C_reserved`: capacity cần giữ cho system/incident reserve.
-- `D_peak`: demand dự kiến trong thời gian rollout.
-- `u_max`: utilization ceiling đã kiểm chứng.
+- `C_total`: total usable capacity.
+- `C_reserved`: capacity held for system/incident reserves.
+- `D_peak`: expected demand during the rollout window.
+- `u_max`: verified utilization ceiling.
 
-Điều kiện đơn giản:
+Simple condition:
 
 \[
 C_{available} = C_{total} - C_{reserved}
@@ -434,150 +434,150 @@ C_{available} = C_{total} - C_{reserved}
 C_{available} \times u_{max} \ge D_{peak}
 \]
 
-Với VM không đồng nhất, tính tổng capacity từng target còn phục vụ. Với dependency dùng chung, kiểm tra từng bottleneck riêng; capacity CPU không bù được database connection đã cạn.
+For heterogeneous VMs, sum capacity across remaining serving targets. For shared dependencies, check each bottleneck independently; spare CPU cannot compensate for exhausted database connections.
 
-### 7.3. Ví dụ Rolling Update
+### 7.3. Rolling Update Example
 
-Một cụm có 10 VM, mỗi VM chịu tải an toàn 100 request/giây. Peak demand dự kiến là 650 request/giây và utilization ceiling là 75%.
+A cluster has 10 VMs, each safely handling 100 requests/second. Expected peak demand is 650 requests/second and the utilization ceiling is 75%.
 
-Capacity an toàn mỗi VM là 75 request/giây. Cần ít nhất:
+Safe capacity per VM is 75 requests/second. At least:
 
 \[
-\lceil 650 / 75 \rceil = 9\ VM
+\lceil 650 / 75 \rceil = 9\ \text{VMs}
 \]
 
-Theo mô hình này, chỉ rút tối đa 1 VM mỗi batch nếu không có capacity bổ sung. Nếu rút 2 VM, 8 VM còn lại chỉ có capacity mục tiêu 600 request/giây, thấp hơn demand dự kiến. Cần tăng surge capacity, giảm peak rollout window hoặc giảm batch risk.
+Under this model, drain at most 1 VM per batch without extra capacity. Draining 2 VMs leaves 8 VMs with 600 requests/second target capacity, below expected demand. Add surge capacity, move to a lower-traffic rollout window, or reduce batch risk.
 
-### 7.4. Ví dụ Blue-Green
+### 7.4. Blue-Green Example
 
-Blue hiện dùng 10 VM. Nếu dựng Green 10 VM song song, compute gần gấp đôi trong thời gian warm-up/cutover/rollback window. Có thể tối ưu bằng cách khởi tạo Green nhỏ rồi scale trước cutover, nhưng phải chứng minh Green đủ capacity cho traffic chuyển sang. Chuyển 100% traffic sang Green khi chỉ có 2 VM có thể gây overload dù health check pass.
+Blue currently uses 10 VMs. Provisioning 10 Green VMs in parallel nearly doubles compute through warm-up/cutover/rollback windows. You can optimize by starting Green small and scaling up before cutover, yet you must prove Green has enough capacity for shifted traffic. Switching 100% of traffic to Green with only 2 VMs can overload it even if health checks pass.
 
-### 7.5. Ví dụ Canary
+### 7.5. Canary Example
 
-Nếu Stable cần 10 VM cho peak traffic, candidate 5% không nhất thiết chỉ cần 0,5 VM. Cần tính minimum replica, startup overhead, cache, connection pool và traffic distribution. Candidate có thể cần ít nhất 1–2 VM để chịu spike hoặc zone failure. Shared dependency vẫn có thể chịu tác động từ candidate dù traffic share thấp.
+If Stable needs 10 VMs for peak traffic, a 5% candidate does not necessarily need only 0.5 VMs. Account for minimum replicas, startup overhead, caches, connection pools, and traffic skew. Candidate may need at least 1–2 VMs to absorb spikes or zone failures. Shared dependencies can still be impacted by candidate even at low traffic shares.
 
-## 8. Cân bằng thời gian quan sát với chi phí giữ rollout
+## 8. Balancing Observation Time with Rollout Retention Cost
 
-### 8.1. Chi phí của việc quan sát quá ngắn
+### 8.1. Cost of Observing Too Briefly
 
-- Regression hiếm chưa xuất hiện trong sample.
-- p99 không ổn định vì số request ít.
-- Batch/queue/cache/expiry chưa chạy.
-- Một region hoặc tenant quan trọng chưa được đại diện.
-- Rollback chỉ được thực hiện sau khi impact đã lan rộng.
+- Rare regressions do not appear in the sample.
+- p99 is noisy due to low request counts.
+- Batches/queues/caches/expiries never ran.
+- Key regions or tenants were unrepresented.
+- Rollback triggers only after impact spreads widely.
 
-### 8.2. Chi phí của việc quan sát quá dài
+### 8.2. Cost of Observing Too Long
 
-- Candidate và Stable cùng tiêu thụ compute.
-- Blue pool hoặc rollback capacity bị giữ lâu.
-- Engineer/on-call phải theo dõi lâu hơn.
-- Release tiếp theo bị trì hoãn.
-- Queue/dual-write/schema overlap kéo dài làm tăng độ phức tạp.
-- Dashboard noise có thể tạo thêm false alarm.
+- Candidate and Stable both burn compute.
+- Blue pools or rollback capacity stay locked longer.
+- Engineers/on-call monitor longer.
+- Subsequent releases back up.
+- Queue/dual-write/schema overlaps linger and add complexity.
+- Dashboard noise can trigger extra false alarms.
 
-### 8.3. Dùng risk-based observation
+### 8.3. Using Risk-Based Observation
 
-Một cách thiết kế:
+A design process:
 
-1. Xếp release vào risk tier.
-2. Xác định critical route, business invariant và failure mode.
-3. Đặt sample floor theo traffic và mức lỗi muốn phát hiện.
-4. Đặt minimum duration và chu kỳ nghiệp vụ cần bao phủ.
-5. Chọn short/long window và hard stop threshold.
-6. Ước lượng chi phí overlap và người trực.
-7. Chọn strategy/traffic ramp để giới hạn exposure.
-8. Review sau release và cập nhật policy bằng dữ liệu thực.
+1. Assign the release to a risk tier.
+2. Identify critical routes, business invariants, and failure modes.
+3. Set sample floors from traffic and target detectable effect.
+4. Set minimum duration and business cycles to cover.
+5. Select short/long windows and hard stop thresholds.
+6. Estimate overlap and staffing costs.
+7. Choose strategy/traffic ramps to cap exposure.
+8. Review post-release and calibrate policies with empirical data.
 
-### 8.4. Dùng synthetic test khi traffic thực tế thấp
+### 8.4. Using Synthetic Tests When Live Traffic Is Low
 
-Synthetic test có thể xác minh luồng critical khi traffic tự nhiên ít, nhưng không thay thế hoàn toàn traffic thật. Synthetic request có thể không đại diện cho dữ liệu lớn, client cũ, tenant đặc biệt hoặc dependency pattern production.
+Synthetic tests can validate critical flows when organic traffic is sparse, yet never fully replace live traffic. Synthetic requests may miss large payloads, legacy clients, unusual tenants, or production dependency patterns.
 
-Kết hợp:
+Combine:
 
-- Synthetic smoke cho các luồng quan trọng.
-- Load test trong môi trường gần production.
-- Canary traffic thật ở cohort phù hợp.
+- Synthetic smoke checks for key flows.
+- Load tests in production-like environments.
+- Live Canary traffic on suitable cohorts.
 - Business reconciliation/aggregate checks.
-- Theo dõi đủ chu kỳ nếu lỗi phụ thuộc thời gian.
+- Sufficient cycle coverage for time-dependent bugs.
 
-Không đưa synthetic traffic vào denominator production nếu điều đó làm sai error rate của người dùng; phân biệt rõ nguồn traffic.
+Do not mix synthetic traffic into production denominators if doing so distorts user error rates; tag traffic sources distinctly.
 
-## 9. Tối ưu chi phí mà không giảm mức an toàn
+## 9. Optimizing Cost Without Compromising Safety
 
-### 9.1. Tối ưu rollout stage
+### 9.1. Optimizing Rollout Stages
 
-- Dùng batch/canary nhỏ ở giai đoạn đầu, tăng nhanh hơn khi đã có bằng chứng.
-- Tách route critical để không bắt toàn bộ service chờ một route ít traffic.
-- Dùng readiness/smoke test trước khi mở traffic để rút ngắn thời gian phát hiện lỗi khởi động.
-- Dùng automation pause/promote dựa trên policy thay vì yêu cầu người trực đọc mọi dashboard thủ công.
-- Chỉ giữ Blue/rollback pool trong khoảng phù hợp với risk và data compatibility.
+- Use small batches/canaries initially, accelerating once evidence accumulates.
+- Isolate critical routes so low-traffic routes do not stall the entire service.
+- Run readiness/smoke tests before opening live traffic to catch startup bugs early.
+- Use policy-driven automated pause/promote rather than requiring humans to watch every dashboard manually.
+- Retain Blue/rollback pools only as long as risk and data compatibility require.
 
-### 9.2. Tối ưu tài nguyên
+### 9.2. Optimizing Resources
 
-- Dùng autoscaling có giới hạn và pre-scale trước peak rollout.
-- Giảm batch size nếu dependency là bottleneck thay vì chỉ thêm VM.
-- Warm cache theo cách kiểm soát, tránh tạo load spike đồng loạt.
-- Giới hạn concurrency candidate.
-- Chia region/zone rollout để giữ failure-domain capacity.
-- Xóa candidate resources sau khi rollback window kết thúc và evidence đã được lưu.
+- Use bounded autoscaling and pre-scale before peak rollouts.
+- Shrink batch sizes when dependencies are the bottleneck instead of blindly adding VMs.
+- Warm caches in a rate-limited way to avoid synchronized load spikes.
+- Cap candidate concurrency.
+- Roll out across regions/zones incrementally to protect failure-domain capacity.
+- Clean up candidate resources once the rollback window closes and evidence is archived.
 
-### 9.3. Tối ưu observability
+### 9.3. Optimizing Observability
 
-- Xác định decision metrics tối thiểu trước release.
-- Alert theo SLO/burn rate thay vì mọi metric dao động.
-- Dùng trace sampling thích hợp, tăng sampling tạm thời khi có incident.
-- Đặt retention theo loại dữ liệu và compliance.
-- Tránh label có cardinality cao.
-- Đảm bảo telemetry freshness; metric thiếu phải thành Hold/Unknown.
+- Define minimum decision metrics before release.
+- Alert on SLO/burn rates rather than every noisy metric.
+- Use sensible trace sampling, boosting sampling temporarily during incidents.
+- Set retention by data class and compliance needs.
+- Avoid high-cardinality labels.
+- Enforce telemetry freshness; missing metrics must produce `Hold`/`Unknown`.
 
-### 9.4. Giảm toil của người trực
+### 9.4. Reducing On-Call Toil
 
-- Chuẩn bị release dashboard có version, traffic share, sample count và gate status.
-- Tự động ghi decision snapshot và timeline.
-- Runbook có action/owner rõ ràng.
-- Tự động pause khi evaluator không có dữ liệu.
-- Dùng approval chỉ ở risk tier cần thiết.
-- Review false positive/false negative để sửa threshold có kiểm soát.
+- Build a release dashboard showing versions, traffic shares, sample counts, and gate status.
+- Automatically capture decision snapshots and timelines.
+- Write runbooks with clear actions and owners.
+- Automatically pause when evaluators lack data.
+- Require manual approvals only at necessary risk tiers.
+- Review false positives/negatives to refine thresholds safely.
 
-Không tự động hóa một policy chưa hiểu rõ. Nếu gate sai, automation chỉ làm sai nhanh và trên phạm vi lớn hơn.
+Never automate a poorly understood policy. When gates are wrong, automation just fails faster and at larger scale.
 
-## 10. Quyết định chiến lược theo bối cảnh
+## 10. Choosing a Strategy by Context
 
-### 10.1. Ma trận chọn strategy
+### 10.1. Strategy Selection Matrix
 
-| Điều kiện | Recreate | Rolling Update | Blue-Green | Canary |
+| Condition | Recreate | Rolling Update | Blue-Green | Canary |
 | --- | --- | --- | --- | --- |
-| Có maintenance window | Phù hợp | Có thể | Có thể | Có thể |
-| Không chấp nhận downtime | Chỉ khi có pool/failover khác | Phù hợp nếu capacity đủ | Phù hợp nếu cutover tốt | Phù hợp |
-| Capacity rất hạn chế | Thường tiết kiệm nhất | Cần surge/headroom | Khó phù hợp | Candidate nhỏ nhưng vẫn cần minimum capacity |
-| Cần rollback nhanh | Có thể chậm | Phụ thuộc batch/version | Tốt nếu pool cũ còn healthy và data-compatible | Tốt nếu chỉ cần giảm candidate weight |
-| Release risk cao | Thường không ưu tiên | Có thể nếu batch nhỏ/gate tốt | Tốt khi đủ tài nguyên | Tốt để giới hạn exposure ban đầu |
-| Không thể chạy hai version | Có thể phù hợp | Không phù hợp nếu overlap bắt buộc | Không phù hợp | Không phù hợp |
-| Cần thử trên traffic thật | Hạn chế | Có thể theo batch | Thường cutover rộng | Rất phù hợp |
-| Hệ thống có migration nhạy cảm | Cần downtime/migration plan | Cần expand-contract | Cần Blue/Green cùng đọc schema | Cần producer/consumer compatibility |
+| Maintenance window available | Good fit | Possible | Possible | Possible |
+| Zero downtime required | Only with external failover pool | Good fit if capacity sufficient | Good fit with clean cutover | Good fit |
+| Tightly constrained capacity | Usually cheapest | Needs surge/headroom | Hard to fit | Small candidate yet still needs minimum capacity |
+| Fast rollback required | Can be slow | Depends on batch/version | Strong if old pool stays healthy and data-compatible | Strong if lowering candidate weight suffices |
+| High release risk | Usually disfavored | Possible with small batches/strong gates | Strong when resources are ample | Strong for bounding initial exposure |
+| Cannot run two versions together | May fit | Unsuitable if overlap required | Unsuitable | Unsuitable |
+| Must test on live traffic | Limited | Possible per batch | Usually broad cutover | Very strong fit |
+| Sensitive migration involved | Needs downtime/migration plan | Needs expand-contract | Needs Blue/Green co-reading schema | Needs producer/consumer compatibility |
 
-### 10.2. Các câu hỏi trước khi chọn
+### 10.2. Questions Before Selecting
 
-1. Downtime tối đa cho phép là bao nhiêu?
-2. Peak demand và capacity còn lại sau khi rút batch là bao nhiêu?
-3. Có thể chạy hai version đồng thời không?
-4. Candidate có thể nhận traffic theo route/cohort/weight không?
-5. Có metric theo version và đủ sample không?
-6. Rollback có tương thích schema, queue và side effect không?
-7. Chi phí giữ pool cũ/candidate trong bao lâu?
-8. Ai trực, ai quyết định pause/rollback và ai approve promote?
+1. What is the maximum tolerable downtime?
+2. What are peak demand and remaining capacity after removing a batch?
+3. Can two versions coexist concurrently?
+4. Can the candidate receive traffic by route/cohort/weight?
+5. Are versioned metrics and sufficient samples available?
+6. Is rollback compatible with schemas, queues, and side effects?
+7. How long can old/candidate pools be held given cost?
+8. Who is on call, who decides pause/rollback, and who approves promotion?
 
-### 10.3. Ví dụ lựa chọn
+### 10.3. Selection Examples
 
-- **API nội bộ ít người dùng, maintenance window rõ:** Recreate có thể là lựa chọn đơn giản nếu downtime chấp nhận được.
-- **API stateless nhiều replica, traffic ổn định:** Rolling Update với `maxUnavailable` thấp và readiness tốt giúp cân bằng chi phí/capacity.
-- **Dịch vụ thanh toán cần cutover nhanh và rollback nhanh:** Blue-Green có thể phù hợp nếu schema/data tương thích và đủ capacity giữ Blue.
-- **Thay đổi thuật toán pricing chưa chắc chắn:** Canary theo route/cohort, sample floor và business invariant giúp giới hạn exposure.
-- **Worker queue có message schema mới:** triển khai consumer tương thích trước producer; chọn rolling/canary theo subscription, không chỉ theo tỷ lệ HTTP traffic.
+- **Low-usage internal API with clear maintenance window:** Recreate can be a simple choice if downtime is acceptable.
+- **Stateless multi-replica API with steady traffic:** Rolling Update with low `maxUnavailable` and solid readiness balances cost and capacity.
+- **Payment service needing fast cutover and fast rollback:** Blue-Green can fit if schemas/data stay compatible and capacity exists to retain Blue.
+- **Uncertain pricing-algorithm change:** Canary by route/cohort with sample floors and business invariants bounds exposure.
+- **Queue worker with new message schema:** deploy compatible consumers before producers; use rolling/canary by subscription rather than HTTP traffic percentages alone.
 
-## 11. Ví dụ policy cân bằng thời gian, risk và cost
+## 11. Example Policy Balancing Time, Risk, and Cost
 
-Một policy minh họa có thể mô tả risk tier và ngưỡng theo stage:
+An illustrative policy defining risk tiers and per-stage thresholds:
 
 ```yaml
 releasePolicy:
@@ -628,165 +628,165 @@ releasePolicy:
     maxManualObservationHours: 2
 ```
 
-Đây là schema minh họa, không phải cấu hình trực tiếp cho Argo Rollouts, Flagger hoặc cloud provider. Tên metric, đơn vị, operator và precedence cần được định nghĩa trong hệ thống thật. `maxExtraComputeHours` và `maxManualObservationHours` là budget tham khảo, không được dùng để bỏ qua hard safety gate.
+This is an illustrative schema, not a direct configuration for Argo Rollouts, Flagger, or any cloud provider. Metric names, units, operators, and precedence must be defined in the real system. `maxExtraComputeHours` and `maxManualObservationHours` are advisory budgets and must never bypass hard safety gates.
 
-### 11.1. Đánh giá policy
+### 11.1. Policy Assessment
 
-Policy này thể hiện một số nguyên tắc:
+This policy embodies several principles:
 
-- Risk tier cao nên bắt đầu với traffic nhỏ và có business invariant.
-- Sample floor và duration cùng phải đạt.
-- Telemetry stale dẫn tới Hold.
-- Giữ Stable capacity trong rollback window tạo chi phí compute có chủ đích.
-- Cost guardrail giúp dự báo và cảnh báo chi phí, nhưng không override điều kiện an toàn.
+- High risk tiers start with small traffic and enforce business invariants.
+- Both sample floor and duration must pass.
+- Stale telemetry triggers `HOLD`.
+- Keeping Stable capacity during the rollback window incurs deliberate compute cost.
+- Cost guardrails support forecasting and spend alerts without overriding safety criteria.
 
-Nếu candidate chưa đủ request sau 10 phút, có thể tiếp tục quan sát nhưng cần kiểm tra cost/time budget. Khi budget gần chạm, người có thẩm quyền quyết định giữ, dùng synthetic test, thay đổi cohort hoặc hoãn release; không tự động promote vì muốn tiết kiệm chi phí.
+If the candidate has too few requests after 10 minutes, observation can continue while watching the cost/time budget. When approaching the budget, an authorized owner decides to wait, run synthetic tests, adjust cohorts, or defer the release—never auto-promoting just to save money.
 
-## 12. Tình huống vận hành
+## 12. Operational Scenarios
 
-### Tình huống A — Traffic thấp, observation window hết nhưng sample chưa đủ
+### Scenario A — Low Traffic, Observation Window Expires Before Enough Samples
 
-Canary 5% đã chạy 10 phút nhưng chỉ có 150 request, trong khi policy yêu cầu 2.000. Metrics không có lỗi.
+Canary 5% ran for 10 minutes with only 150 requests, whereas policy requires 2,000. Metrics show zero errors.
 
-**Cách xử lý:** trạng thái Hold vì sample chưa đủ. Xem xét tăng thời gian, chọn cohort có traffic phù hợp hoặc chạy synthetic test cho luồng critical. Không kết luận error rate thực bằng 0 chỉ từ 150 request.
+**Handling:** status is `Hold` due to insufficient samples. Consider extending duration, choosing a higher-traffic cohort, or running synthetic tests on critical flows. Never conclude the true error rate is 0 from 150 requests.
 
-### Tình huống B — Blue-Green giữ pool cũ quá lâu
+### Scenario B — Blue-Green Holds Old Pool Too Long
 
-Green đã nhận 100% traffic và ổn định 2 giờ, nhưng Blue vẫn chạy nguyên capacity 24 giờ dù rollback window policy chỉ yêu cầu 30 phút.
+Green has served 100% of traffic stably for 2 hours, yet Blue stays at full capacity for 24 hours even though rollback-window policy requires only 30 minutes.
 
-**Cách xử lý:** xác minh SLO, data compatibility, reconciliation và điều kiện kết thúc rollback window. Nếu đạt, scale down Blue và lưu artifact/config để có thể triển khai lại theo recovery plan. Ghi lại compute cost tránh lãng phí kéo dài.
+**Handling:** verify SLOs, data compatibility, reconciliation, and rollback-window exit criteria. Once met, scale Blue down while preserving artifacts/configs for rebuild per the recovery plan. Track compute spend to avoid prolonged waste.
 
-### Tình huống C — Rolling batch quá lớn gây saturation
+### Scenario C — Rolling Batch Too Large Causes Saturation
 
-Nhóm rút 4/10 VM cùng lúc. 6 VM còn lại nhận traffic tăng, database connection pool và p99 latency vượt ngưỡng.
+The team drains 4 of 10 VMs simultaneously. The remaining 6 VMs take the shifted load, pushing DB connection pools and p99 latency past thresholds.
 
-**Cách xử lý:** dừng batch, khôi phục target healthy nếu có thể, giảm batch và tính lại capacity theo peak demand cùng dependency headroom. Không chỉ tăng CPU cho VM nếu database là bottleneck.
+**Handling:** stop the batch, restore healthy targets if possible, shrink batch size, and recalculate capacity against peak demand and dependency headroom. Do not simply add VM CPU if the database is the bottleneck.
 
-### Tình huống D — Canary 5% nhưng ảnh hưởng toàn hệ thống
+### Scenario D — 5% Canary Impacts the Whole System
 
-Candidate 5% tạo query pattern mới khiến database shared bị lock contention; Stable cũng bắt đầu timeout.
+Candidate at 5% introduces a new query pattern causing lock contention on a shared database; Stable also starts timing out.
 
-**Cách xử lý:** exposure ở tầng request nhỏ nhưng dependency impact toàn cục. Dừng candidate, kiểm tra DB saturation/lock và rollback hoặc disable query path. Bổ sung dependency guardrail vào gate.
+**Handling:** request-level exposure is small, yet dependency impact is global. Halt the candidate, inspect DB saturation/locks, and roll back or disable the query path. Add dependency guardrails to gates.
 
-### Tình huống E — Quan sát dài nhưng không tăng thêm độ tin cậy
+### Scenario E — Long Observation Adds No Extra Confidence
 
-Release đã có đủ sample, bao phủ peak, SLO và business checks pass trong nhiều cửa sổ; nhóm tiếp tục giữ Canary thêm 8 giờ chỉ vì không có quy định kết thúc.
+The release has sufficient samples, covered peak traffic, and passed SLO and business checks across multiple windows; the team keeps Canary running another 8 hours solely because no exit criteria were defined.
 
-**Cách xử lý:** định nghĩa promotion/exit criteria trước release. Khi bằng chứng đủ và không còn chu kỳ quan trọng chưa bao phủ, promote theo policy; không chờ tùy ý.
+**Handling:** define promotion/exit criteria before release. Once evidence is complete and no critical unexamined cycles remain, promote per policy rather than waiting arbitrarily.
 
-### Tình huống F — Metrics rẻ nhưng không phân biệt version
+### Scenario F — Cheap Metrics Hide Version Differences
 
-Dashboard chỉ hiển thị error rate tổng. Stable chiếm 95% traffic và candidate 5%; error của candidate bị che khuất.
+Dashboards show only aggregate error rate. Stable takes 95% of traffic and candidate takes 5%; candidate errors are masked.
 
-**Cách xử lý:** thêm `service.version`/release dimension, candidate-vs-Stable comparison và sample count. Giữ cardinality thấp bằng label version/route/region, không dùng user ID.
+**Handling:** add `service.version`/release dimensions, candidate-vs.-Stable comparisons, and sample counts. Keep cardinality low with version/route/region labels rather than user IDs.
 
-### Tình huống G — Cost budget chạm trước khi risk gate pass
+### Scenario G — Cost Budget Reached Before Risk Gates Pass
 
-Canary đã dùng hết compute overlap budget nhưng route critical vẫn thiếu sample và chưa qua chu kỳ batch.
+Canary hits its compute overlap budget, yet a critical route still lacks samples and a batch job has not run yet. The release owner wants to promote to stay on schedule.
 
-**Cách xử lý:** Hold và đưa quyết định cho release owner. Có thể hoãn, chọn synthetic/load test, đổi rollout window hoặc phê duyệt budget bổ sung. Không tự promote khi thiếu bằng chứng.
+**Handling:** `Hold` and escalate to the release owner. Options include deferring, running controlled synthetic/load tests, picking a representative cohort, or approving additional budget. Never promote without evidence.
 
-## 13. Runbook quyết định sau mỗi observation window
+## 13. Post-Observation-Window Decision Runbook
 
-| Bước | Câu hỏi | Hành động |
+| Step | Question | Action |
 | --- | --- | --- |
-| 1. Exposure | Candidate đang nhận bao nhiêu traffic/tenant/region? | Xác minh routing thực tế và release version |
-| 2. Data quality | Metrics fresh, đủ sample và đúng dimension chưa? | Hold nếu thiếu hoặc sai dữ liệu |
-| 3. Reliability | Error, latency, saturation có trong ngưỡng không? | So sánh Stable/Candidate và hard SLO |
-| 4. Business | Có duplicate, sai dữ liệu hoặc side effect bất thường không? | Hard stop nếu invariant critical fail |
-| 5. Capacity | Còn headroom cho stage kế tiếp không? | Giảm batch/weight hoặc pre-scale |
-| 6. Time | Đã bao phủ minimum duration và chu kỳ cần thiết chưa? | Chờ thêm nếu chưa đủ |
-| 7. Cost | Compute overlap, telemetry và on-call cost có trong budget không? | Dự báo, ghi nhận và xin quyết định nếu vượt |
-| 8. Decision | Pass, Warn, Hold hay Fail? | Promote, giữ, pause hoặc rollback |
-| 9. Audit | Ai quyết định và dựa trên bằng chứng nào? | Lưu snapshot, policy version và timestamp |
+| 1. Exposure | How much traffic/tenants/regions is candidate receiving? | Verify actual routing and release version |
+| 2. Data quality | Are metrics fresh, well-sampled, and properly dimensioned? | `Hold` if missing or invalid |
+| 3. Reliability | Are errors, latency, and saturation within thresholds? | Compare Stable/Candidate and hard SLOs |
+| 4. Business | Are there duplicates, corrupted data, or unexpected side effects? | Hard stop if critical invariants fail |
+| 5. Capacity | Is headroom intact for the next stage? | Shrink batch/weight or pre-scale |
+| 6. Time | Have minimum duration and required cycles been covered? | Keep waiting if incomplete |
+| 7. Cost | Are compute overlap, telemetry, and on-call costs within budget? | Forecast, log, and escalate if exceeded |
+| 8. Decision | `Pass`, `Warn`, `Hold`, or `Fail`? | Promote, hold, pause, or roll back |
+| 9. Audit | Who decided and on what evidence? | Save snapshot, policy version, and timestamp |
 
-### 13.1. Khi nào nên promote?
+### 13.1. When to Promote?
 
-Promote khi sample floor, duration, telemetry freshness, SLO, dependency guardrail và business checks đều đạt; không có critical event; capacity stage kế tiếp đã được xác minh. Ghi rõ release ID, digest, traffic weight và người/automation ra quyết định.
+Promote when sample floor, duration, telemetry freshness, SLOs, dependency guardrails, and business checks all pass; zero critical events occurred; and next-stage capacity is verified. Record release ID, digest, traffic weight, and decision maker/automation.
 
-### 13.2. Khi nào nên Hold?
+### 13.2. When to Hold?
 
-Hold khi thiếu mẫu, traffic chưa đại diện, metrics stale, chưa qua chu kỳ nghiệp vụ hoặc capacity chưa đủ. Giữ nguyên weight hoặc pause rollout, đặt owner và thời điểm đánh giá lại. Hold cần có timeout/escalation để không kéo dài vô hạn.
+Hold when samples are lacking, traffic is unrepresentative, metrics are stale, business cycles remain uncovered, or capacity is tight. Keep current weight or pause rollout, assign an owner, and set a re-evaluation time. Holds need timeouts/escalation so they do not drag on indefinitely.
 
-### 13.3. Khi nào nên rollback?
+### 13.3. When to Roll Back?
 
-Rollback/contain khi hard threshold bị vượt, business invariant critical sai, security event xuất hiện hoặc regression có tác động không thể chấp nhận. Kiểm tra schema, queue, side effect và compatibility trước khi chọn rollback code hay roll-forward.
+Roll back/contain when hard thresholds breach, critical business invariants fail, security events appear, or regressions cause unacceptable impact. Check schemas, queues, side effects, and compatibility before choosing code rollback vs. roll-forward.
 
-## 14. Checklist cân đối risk, observation và cost
+## 14. Checklist for Balancing Risk, Observation, and Cost
 
-### Trước release
+### Before Release
 
-- [ ] Phân loại risk tier theo change set và business impact.
-- [ ] Chọn deployment strategy dựa trên downtime, capacity và rollback.
-- [ ] Xác định critical routes, tenants, regions và business invariants.
-- [ ] Đặt absolute threshold và regression threshold.
-- [ ] Đặt sample floor, minimum observation duration và chu kỳ cần bao phủ.
-- [ ] Kiểm tra telemetry freshness, version label và query.
-- [ ] Tính compute overlap, headroom, LB/network và observability cost.
-- [ ] Xác định người trực, approver, owner và escalation.
-- [ ] Xác minh rollback/roll-forward, schema và side effect.
+- [ ] Release risk tier classified by change set and business impact.
+- [ ] Deployment strategy chosen based on downtime, capacity, and rollback.
+- [ ] Critical routes, tenants, regions, and business invariants identified.
+- [ ] Absolute and regression thresholds defined.
+- [ ] Sample floor, minimum observation duration, and required cycles defined.
+- [ ] Telemetry freshness, version labels, and queries verified.
+- [ ] Compute overlap, headroom, LB/network, and observability costs estimated.
+- [ ] On-call, approvers, owners, and escalation paths assigned.
+- [ ] Rollback/roll-forward, schemas, and side effects verified.
 
-### Trong rollout
+### During Rollout
 
-- [ ] Theo dõi traffic share thực tế, không chỉ weight đã cấu hình.
-- [ ] Đánh giá candidate riêng và toàn service.
-- [ ] Theo dõi error, p95/p99, saturation, dependency và business checks.
-- [ ] Chỉ promote khi sample, time và coverage đều đạt.
-- [ ] Hold khi thiếu dữ liệu hoặc telemetry stale.
-- [ ] Dừng ngay với critical event/hard threshold.
-- [ ] Theo dõi chi phí overlap và thời gian người trực.
-- [ ] Ghi lại quyết định và bằng chứng sau mỗi stage.
+- [ ] Actual traffic share monitored, not only configured weights.
+- [ ] Candidate evaluated individually alongside service-wide metrics.
+- [ ] Errors, p95/p99, saturation, dependencies, and business checks monitored.
+- [ ] Promote only when samples, time, and coverage all pass.
+- [ ] `Hold` on missing data or stale telemetry.
+- [ ] Immediate stop on critical events/hard thresholds.
+- [ ] Overlap cost and staffing time tracked.
+- [ ] Decisions and evidence logged after every stage.
 
-### Sau rollout
+### After Rollout
 
-- [ ] Xác minh SLO/business invariant trên toàn traffic.
-- [ ] Kết thúc rollback window theo policy; scale down pool dư đúng lúc.
-- [ ] Đối soát dữ liệu, queue và side effect.
-- [ ] Lưu release cost, observation duration và incident/false alarm.
-- [ ] So sánh dự báo với chi phí thực tế.
-- [ ] Điều chỉnh policy cho release sau bằng review có kiểm soát.
+- [ ] SLOs/business invariants verified across 100% traffic.
+- [ ] Rollback window closed per policy; excess pools scaled down on time.
+- [ ] Data, queues, and side effects reconciled.
+- [ ] Release cost, observation duration, and incidents/false alarms archived.
+- [ ] Forecast compared against actual cost.
+- [ ] Policy calibrated for future releases via controlled review.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1 — Tính observation window
+### Exercise 1 — Calculating the Observation Window
 
-Một service nhận 400 request/giây. Canary bắt đầu ở 2% traffic. Policy yêu cầu tối thiểu 4.800 request và observation duration ít nhất 8 phút. Hãy tính thời gian cần để đạt sample floor và chọn observation window.
+A service receives 400 requests/second. Canary starts at 2% traffic. Policy requires at least 4,800 requests and an observation duration of at least 8 minutes. Calculate the time needed to reach the sample floor and choose the observation window.
 
-**Gợi ý:** Candidate nhận trung bình 8 request/giây; 4.800 request cần 600 giây, tức 10 phút. Observation window tối thiểu là 10 phút vì phải thỏa cả sample floor và 8 phút duration. Kiểm tra route/cohort critical có cùng traffic rate hay không.
+**Hint:** Candidate receives an average of 8 requests/second; 4,800 requests require 600 seconds, or 10 minutes. The minimum observation window is 10 minutes because it must satisfy both the sample floor and the 8-minute duration. Check whether critical routes/cohorts share that same traffic rate.
 
-### Bài tập 2 — So sánh chi phí Blue-Green và Canary
+### Exercise 2 — Comparing Blue-Green and Canary Costs
 
-Blue-Green cần giữ thêm 6 VM trong 3 giờ. Mỗi VM tốn 0,25 đơn vị/giờ. Canary cần thêm 2 VM trong 4 giờ, cộng 0,8 đơn vị telemetry/on-call. Tính phần chi phí bổ sung đơn giản của từng phương án và nêu yếu tố chưa được tính.
+Blue-Green requires keeping 6 extra VMs for 3 hours. Each VM costs 0.25 units/hour. Canary needs 2 extra VMs for 4 hours, plus 0.8 units for telemetry/on-call. Calculate the simple incremental cost of each option and list uncounted factors.
 
-**Gợi ý:** Blue-Green: `6 × 0,25 × 3 = 4,5` đơn vị compute. Canary: `2 × 0,25 × 4 + 0,8 = 2,8` đơn vị. Chưa tính LB/network, incident risk, opportunity cost, data compatibility và chi phí giữ Stable capacity.
+**Hint:** Blue-Green: `6 × 0.25 × 3 = 4.5` compute units. Canary: `2 × 0.25 × 4 + 0.8 = 2.8` units. Uncounted factors include LB/network, incident risk, opportunity cost, data compatibility, and the cost of retaining Stable capacity.
 
-### Bài tập 3 — Chọn strategy theo risk
+### Exercise 3 — Choosing a Strategy by Risk
 
-Một release thay đổi logic tính tiền, traffic lớn, có thể chạy hai version song song nhưng cần rollback nhanh. Hãy chọn giữa Rolling, Blue-Green và Canary; nêu gate, observation window và data checks.
+A release alters billing calculation logic under high traffic; two versions can coexist in parallel, yet fast rollback is required. Choose among Rolling, Blue-Green, and Canary; list gates, observation windows, and data checks.
 
-**Gợi ý:** Canary hoặc Blue-Green có thể phù hợp; Canary giới hạn exposure theo stage, Blue-Green giúp cutover/rollback nhanh nếu schema tương thích. Cần idempotency, payment amount invariant, đối soát, absolute/regression threshold, sample floor và approval phù hợp. Lựa chọn cuối phụ thuộc capacity và khả năng phân đoạn traffic.
+**Hint:** Canary or Blue-Green can fit; Canary caps exposure by stage, while Blue-Green provides fast cutover/rollback if schemas are compatible. Require idempotency, payment amount invariants, reconciliation, absolute/regression thresholds, sample floors, and appropriate approvals. Final choice depends on capacity and traffic segmentation capabilities.
 
-### Bài tập 4 — Canary nhỏ nhưng shared dependency bị ảnh hưởng
+### Exercise 4 — Small Canary Impacting a Shared Dependency
 
-Candidate chỉ nhận 5% request nhưng làm database CPU tăng 40% và Stable cũng chậm. Giải thích vì sao traffic share không phản ánh toàn bộ blast radius và đề xuất hành động.
+Candidate receives only 5% of requests, yet raises database CPU by 40% and slows down Stable too. Explain why traffic share fails to capture full blast radius and propose actions.
 
-**Gợi ý:** Candidate tạo query/lock/connection pressure trên dependency shared. Dừng tăng traffic hoặc đưa weight về 0, theo dõi DB saturation, query count và lock; thêm dependency guardrail và capacity test vào gate.
+**Hint:** Candidate introduces query/lock/connection pressure on a shared dependency. Halt traffic increases or set weight to 0, inspect DB saturation, query counts, and locks; add dependency guardrails and capacity tests to gates.
 
-### Bài tập 5 — Cost budget và thiếu dữ liệu
+### Exercise 5 — Cost Budget vs. Missing Data
 
-Observation đã vượt budget 2 giờ, nhưng một route critical chưa đủ sample và batch job chưa chạy. Release owner muốn promote để kịp lịch. Hãy đề xuất quyết định và phương án thay thế.
+Observation exceeded its budget by 2 hours, yet a critical route still lacks samples and a batch job has not run. The release owner wants to promote to keep the schedule. Propose a decision and alternatives.
 
-**Gợi ý:** Hold vì chưa đủ bằng chứng. Có thể hoãn, chạy synthetic/load test có kiểm soát, chọn cohort đại diện hoặc phê duyệt budget bổ sung. Cost budget không override hard safety gate; ghi rõ risk acceptance nếu có ngoại lệ được duyệt.
+**Hint:** `Hold` due to insufficient evidence. Options include deferring, running controlled synthetic/load tests, choosing a representative cohort, or approving extra budget. Cost budgets never override hard safety gates; record explicit risk acceptance if any exception is approved.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Observation window cần đủ sample, thời lượng, coverage và chu kỳ nghiệp vụ; timer hết không tự động có nghĩa release an toàn.
-- Rủi ro phụ thuộc xác suất, tác động, exposure, dependency shared và khả năng phát hiện/rollback.
-- Recreate tiết kiệm overlap nhưng có thể gây downtime; Rolling cân bằng capacity; Blue-Green tốn tài nguyên để cutover nhanh; Canary trả chi phí quan sát để giới hạn exposure.
-- Tổng chi phí gồm compute, network/LB, storage, observability, nhân lực, release delay và incident impact.
-- Tính batch/traffic stage theo peak demand, headroom và bottleneck dependency; CPU dư không bù được database quá tải.
-- Candidate ít traffic vẫn có thể ảnh hưởng toàn hệ thống nếu dùng chung database, cache hoặc queue.
-- Dùng Pass/Warn/Hold/Fail/Unknown; thiếu sample hoặc telemetry stale phải Hold, không Pass.
-- Cost budget giúp kiểm soát vận hành nhưng không được override critical safety gate.
-- Kết thúc rollback window và scale down tài nguyên dư khi đã xác minh data compatibility, SLO và reconciliation.
-- Dùng lịch sử release để hiệu chỉnh policy; mục tiêu là giảm expected total cost mà vẫn giữ mức rủi ro chấp nhận được.
+- Observation windows need sufficient samples, duration, coverage, and business cycles; a timer expiring does not automatically mean a release is safe.
+- Risk depends on likelihood, impact, exposure, shared dependencies, and detection/rollback speed.
+- Recreate saves overlap compute yet risks downtime; Rolling balances capacity; Blue-Green spends resources for fast cutover; Canary pays observation costs to cap exposure.
+- Total cost comprises compute, network/LB, storage, observability, labor, release delays, and incident impact.
+- Size batches/traffic stages against peak demand, headroom, and bottleneck dependencies; spare CPU cannot fix an overloaded database.
+- A low-traffic candidate can still degrade the entire system if it shares a database, cache, or queue.
+- Use `Pass`/`Warn`/`Hold`/`Fail`/`Unknown`; missing samples or stale telemetry must `Hold`, never `Pass`.
+- Cost budgets help govern operations yet must never override critical safety gates.
+- Close the rollback window and scale down excess resources only after verifying data compatibility, SLOs, and reconciliation.
+- Use release history to calibrate policies; the goal is minimizing expected total cost while keeping risk within acceptable bounds.

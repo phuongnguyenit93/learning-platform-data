@@ -1,62 +1,62 @@
-# Phân biệt giao thức RSocket, thư viện RSocket Java và hỗ trợ của Spring
+# Distinguishing the RSocket Protocol, the RSocket Java Library, and Spring Support
 
-Khi nói một ứng dụng “dùng RSocket”, cụm từ đó có thể chỉ ba thứ khác nhau: giao thức trao đổi dữ liệu trên đường truyền, thư viện hiện thực giao thức trong Java, hoặc lớp tích hợp của Spring giúp xây dựng endpoint và client thuận tiện hơn. Ba thứ này liên quan chặt chẽ nhưng không thay thế cho nhau.
+When people say an application "uses RSocket," that phrase can refer to three different things: the wire-level data exchange protocol, the library implementing the protocol in Java, or Spring's integration layer that makes building endpoints and clients more convenient. These three are closely related, but they do not replace one another.
 
-Có thể hình dung luồng phụ thuộc như sau:
+The dependency flow can be visualized as follows:
 
 ```mermaid
 flowchart TB
-    A[Ứng dụng Spring] --> B[Spring RSocket]
-    C[Ứng dụng Java thuần] --> D[RSocket Java API]
+    A[Spring Application] --> B[Spring RSocket]
+    C[Plain Java Application] --> D[RSocket Java API]
     B --> D
-    D --> E[Hiện thực giao thức RSocket]
-    E --> F[Tầng vận chuyển: TCP hoặc WebSocket]
+    D --> E[RSocket Protocol Implementation]
+    E --> F[Transport Layer: TCP or WebSocket]
 ```
 
-Giao thức quy định hai đầu kết nối trao đổi thông điệp như thế nào. RSocket Java cung cấp phần hiện thực và API Java để gửi, nhận các thông điệp đó. Spring xây dựng thêm mô hình lập trình quen thuộc của Spring Messaging trên RSocket Java. Hiểu đúng ranh giới này giúp chọn đúng dependency, xác định nơi cấu hình và xử lý sự cố ở đúng tầng.
+The protocol specifies how two endpoints exchange messages. RSocket Java provides the Java implementation and API for sending and receiving those messages. Spring adds the familiar Spring Messaging programming model on top of RSocket Java. Understanding these boundaries clearly helps you choose the right dependencies, determine where to configure settings, and troubleshoot issues at the right layer.
 
-## 1. Giao thức RSocket là gì?
+## 1. What Is the RSocket Protocol?
 
-RSocket là một giao thức ở tầng ứng dụng dành cho giao tiếp bất đồng bộ, hai chiều và có điều tiết luồng. Nó được thiết kế để hai bên có thể gửi thông điệp qua một kết nối lâu dài, đồng thời khởi tạo nhiều tương tác độc lập trên kết nối đó.
+RSocket is an application-layer protocol for asynchronous, bidirectional, flow-controlled communication. It is designed so that two parties can send messages over a long-lived connection while initiating multiple independent interactions on that connection.
 
-Giao thức mô tả cách thiết lập kết nối, đóng gói payload, biểu diễn các kiểu tương tác, truyền metadata, báo lỗi, hủy tương tác và điều tiết số lượng phần tử được gửi. Vì đây là đặc tả giao tiếp, RSocket không phụ thuộc vào ngôn ngữ lập trình hay framework cụ thể. Một client viết bằng Java có thể giao tiếp với server viết bằng ngôn ngữ khác nếu hai bên cùng hỗ trợ giao thức và thống nhất cách mã hóa dữ liệu.
+The protocol describes how connections are established, how payloads are framed, how interaction models are represented, how metadata is carried, and how errors, interaction cancellation, and item-count flow regulation are signaled. Because it is a communication specification, RSocket is independent of any specific programming language or framework. A client written in Java can communicate with a server written in another language if both support the protocol and agree on data encoding.
 
-### Bốn kiểu tương tác chính
+### The Four Main Interaction Models
 
-RSocket định nghĩa bốn kiểu tương tác thường dùng:
+RSocket defines four commonly used interaction models:
 
-| Kiểu tương tác | Dữ liệu gửi đi | Dữ liệu nhận về | Trường hợp phù hợp |
+| Interaction Model | Outbound Data | Inbound Data | Suitable Case |
 |---|---|---|---|
-| Request-response | Một request | Tối đa một response | Lấy chi tiết đơn hàng, tra cứu trạng thái |
-| Fire-and-forget | Một request | Không có response ở tầng tương tác | Gửi một tín hiệu hoặc sự kiện mà bên gửi không cần kết quả trả về trực tiếp |
-| Request-stream | Một request | Một luồng gồm nhiều response | Theo dõi giá, trạng thái hoặc dữ liệu cập nhật liên tục |
-| Request-channel | Một luồng request | Một luồng response | Trao đổi dữ liệu hai chiều liên tục, chẳng hạn phiên chat hoặc dữ liệu cảm biến |
+| Request-response | One request | At most one response | Fetching order details, looking up status |
+| Fire-and-forget | One request | No interaction-level response | Sending a signal or event where the sender needs no direct return result |
+| Request-stream | One request | A stream of multiple responses | Monitoring prices, statuses, or continuously updated data |
+| Request-channel | A stream of requests | A stream of responses | Continuous bidirectional data exchange, such as chat sessions or sensor data |
 
-Fire-and-forget chỉ có nghĩa là tương tác không chờ response. Nó không tự đảm bảo thông điệp đã được xử lý bền vững, được ghi vào cơ sở dữ liệu hay sẽ được gửi lại khi lỗi. Nếu nghiệp vụ cần xác nhận, retry hoặc lưu trữ đáng tin cậy, ứng dụng phải thiết kế các cơ chế đó ở tầng phù hợp.
+Fire-and-forget simply means the interaction does not wait for a response. It does not by itself guarantee that the message was durably processed, written to a database, or resent on failure. If the business logic requires confirmation, retries, or reliable storage, the application must design those mechanisms at the appropriate layer.
 
-### Payload và metadata
+### Payload and Metadata
 
-Một payload RSocket gồm phần data và phần metadata. Data thường chứa nội dung nghiệp vụ, ví dụ JSON hoặc dữ liệu nhị phân. Metadata mang thông tin bổ sung để bên nhận diễn giải hoặc định tuyến thông điệp, chẳng hạn route, MIME type hay thông tin phục vụ cơ chế xác thực.
+An RSocket payload consists of a data part and a metadata part. Data usually holds business content, such as JSON or binary data. Metadata carries supplemental information for the receiver to interpret or route the message, such as a route, MIME type, or information for authentication mechanisms.
 
-Route là một quy ước ở tầng ứng dụng được truyền qua metadata. Giao thức hỗ trợ việc mang metadata, nhưng tên route như `stock.quote` hay `chat.room-1` là hợp đồng do hai ứng dụng thống nhất. Spring có thể dùng route đó để tìm phương thức `@MessageMapping`; bản thân giao thức không yêu cầu phải dùng annotation này.
+A route is an application-layer convention carried in metadata. The protocol supports carrying metadata, but route names like `stock.quote` or `chat.room-1` are contracts agreed upon by the two applications. Spring can use that route to locate a `@MessageMapping` method; the protocol itself does not require using this annotation.
 
-### Điều tiết luồng và kết nối
+### Flow Regulation and Connection
 
-Với các tương tác dạng stream hoặc channel, bên nhận có thể yêu cầu số lượng phần tử muốn nhận. Cơ chế demand này giúp điều tiết tốc độ phát dữ liệu, tránh để producer gửi vô hạn phần tử vượt quá khả năng xử lý của consumer. Khi lập trình bằng Reactive Streams, cơ chế này thường được thể hiện qua subscription và backpressure; ở tầng giao thức, nó được biểu diễn bằng các frame điều tiết yêu cầu.
+For stream or channel interactions, the receiver can request the number of elements it wishes to receive. This demand mechanism regulates data emission speed, preventing a producer from sending unbounded elements beyond the consumer's processing capacity. When programming with Reactive Streams, this mechanism is typically expressed via subscription and backpressure; at the protocol layer, it is represented by demand-regulating frames.
 
-RSocket cũng định nghĩa các thông điệp phục vụ thiết lập kết nối, keepalive, hủy tương tác và báo lỗi. Đặc tả có các cơ chế mở rộng như lease hoặc resume, nhưng khả năng sử dụng thực tế còn phụ thuộc vào thư viện, transport và cấu hình ở hai đầu. Chỉ chọn RSocket không có nghĩa ứng dụng tự động có retry, khôi phục phiên hay bảo đảm giao hàng.
+RSocket also defines messages for connection setup, keepalive, interaction cancellation, and error reporting. The specification includes extension mechanisms such as lease or resume, but practical availability depends on the library, transport, and configuration at both ends. Simply choosing RSocket does not mean an application automatically gets retries, session recovery, or delivery guarantees.
 
-### RSocket không phải TCP hay WebSocket
+### RSocket Is Not TCP or WebSocket
 
-TCP và WebSocket là các lựa chọn ở tầng vận chuyển; RSocket là giao thức ứng dụng chạy phía trên một transport được hỗ trợ. Vì vậy, nói “RSocket qua WebSocket” không có nghĩa RSocket và WebSocket là cùng một giao thức. WebSocket cung cấp kênh truyền hai chiều, còn RSocket định nghĩa cách đóng khung payload và ngữ nghĩa request-response, stream, channel trên kênh đó.
+TCP and WebSocket are transport-layer options; RSocket is an application protocol running on top of a supported transport. Therefore, saying "RSocket over WebSocket" does not mean RSocket and WebSocket are the same protocol. WebSocket provides a bidirectional channel, while RSocket defines payload framing and request-response, stream, and channel semantics over that channel.
 
-Trong phạm vi ứng dụng Java và Spring, TCP và WebSocket là hai transport thường gặp. Việc chọn transport ảnh hưởng đến cách thiết lập kết nối, cấu hình mạng và bảo mật đường truyền; nó không làm thay đổi ý nghĩa của bốn kiểu tương tác RSocket.
+In Java and Spring applications, TCP and WebSocket are the two commonly encountered transports. Choosing a transport affects how connections are established, network configuration, and transport security; it does not change the meaning of RSocket's four interaction models.
 
-## 2. RSocket Java là gì?
+## 2. What Is RSocket Java?
 
-RSocket Java là thư viện Java hiện thực giao thức RSocket. Nó cung cấp API và các thành phần cần thiết để một chương trình Java đóng vai client, server hoặc cả hai. Ứng dụng có thể dùng thư viện này trực tiếp mà không cần Spring.
+RSocket Java is the Java library implementing the RSocket protocol. It provides the API and components needed for a Java program to act as a client, server, or both. Applications can use this library directly without Spring.
 
-Ở tầng API, các tương tác thường được biểu diễn bằng những phương thức trên `RSocket`:
+At the API layer, interactions are typically expressed through methods on `RSocket`:
 
 ```java
 import io.rsocket.RSocket;
@@ -65,48 +65,48 @@ import io.rsocket.util.DefaultPayload;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-// Giả sử socket đã được thiết lập và đang hoạt động.
+// Assume the socket is already established and active.
 RSocket socket = obtainConnectedRSocket();
 
-// Một request, tối đa một response.
+// One request, at most one response.
 Mono<Payload> response = socket.requestResponse(
     DefaultPayload.create("order-123")
 );
 
-// Một request, nhiều response theo luồng.
+// One request, multiple responses as a stream.
 Flux<Payload> updates = socket.requestStream(
     DefaultPayload.create("account-456")
 );
 
-// Gửi request mà không chờ response.
+// Send a request without waiting for a response.
 Mono<Void> sent = socket.fireAndForget(
     DefaultPayload.create("refresh-cache")
 );
 ```
 
-Các biến `Mono` và `Flux` ở đây là publisher lazy: request chỉ được thực thi khi có subscriber hoặc khi chúng được ghép vào một pipeline đã được subscribe. Chỉ tạo biến publisher chưa làm thông điệp được gửi đi. Quy tắc này cũng áp dụng cho các biến `quote` và `updates` trong ví dụ Spring bên dưới.
+The `Mono` and `Flux` variables here are lazy publishers: requests are only executed when there is a subscriber or when they are composed into a subscribed pipeline. Merely creating the publisher variable does not send the message yet. This rule also applies to the `quote` and `updates` variables in the Spring example below.
 
-`obtainConnectedRSocket()` trong ví dụ là phần minh họa cho một kết nối đã được tạo; đây không phải API có sẵn của RSocket Java. Trong chương trình thực tế, phía client thường cấu hình connector cùng transport để kết nối tới server, còn phía server khởi tạo server và cung cấp responder xử lý các tương tác đến.
+`obtainConnectedRSocket()` in the example illustrates an already created connection; it is not a built-in RSocket Java API. In real programs, the client side typically configures a connector with a transport to connect to the server, while the server side starts a server and provides a responder to handle incoming interactions.
 
-RSocket Java thường kết hợp với Reactor (`Mono` và `Flux`) để biểu diễn kết quả bất đồng bộ và luồng dữ liệu. Thư viện đảm nhiệm các chi tiết giao thức như payload, tương tác, truyền tải và điều tiết luồng. Lập trình viên vẫn cần định nghĩa hợp đồng dữ liệu, xử lý lỗi nghiệp vụ, quản lý vòng đời kết nối và quyết định chính sách retry hoặc phục hồi phù hợp.
+RSocket Java commonly pairs with Reactor (`Mono` and `Flux`) to represent asynchronous results and data streams. The library handles protocol details such as payloads, interactions, transport, and flow regulation. Developers still need to define data contracts, handle business errors, manage connection lifecycles, and decide appropriate retry or recovery policies.
 
-Điểm quan trọng là RSocket Java không tự cung cấp mô hình controller của Spring. Nếu dùng trực tiếp, ứng dụng tự tổ chức việc phân phối request tới handler, chuyển đổi kiểu dữ liệu và quản lý các thành phần liên quan. Đổi lại, ứng dụng có quyền kiểm soát chi tiết hơn đối với cách tạo kết nối và xử lý tương tác.
+An important point is that RSocket Java does not provide Spring's controller model out of the box. If used directly, the application organizes dispatching requests to handlers, converting data types, and managing related components itself. In return, the application has finer-grained control over how connections are created and interactions are handled.
 
-## 3. Spring hỗ trợ RSocket như thế nào?
+## 3. How Does Spring Support RSocket?
 
-Spring Framework cung cấp lớp tích hợp RSocket dựa trên RSocket Java và các khái niệm của Spring Messaging. Lớp này giúp ứng dụng Spring định nghĩa endpoint bằng annotation, chuyển đổi payload sang đối tượng Java và gửi request bằng một API cấp cao hơn.
+Spring Framework provides an RSocket integration layer built on RSocket Java and Spring Messaging concepts. This layer helps Spring applications define endpoints via annotations, convert payloads to Java objects, and send requests with a higher-level API.
 
-Một số thành phần thường gặp:
+Some commonly used components:
 
-- `@MessageMapping`: ánh xạ route trong metadata tới phương thức xử lý thông điệp.
-- `@ConnectMapping`: xử lý thông điệp ở giai đoạn thiết lập kết nối, khi ứng dụng cần trao đổi thông tin khởi tạo.
-- `RSocketRequester`: API phía client để tạo request theo route, gửi dữ liệu và nhận kết quả dưới dạng kiểu Java.
-- `RSocketStrategies`: tập hợp cấu hình chuyển đổi dữ liệu và metadata, bao gồm encoder, decoder và các thành phần liên quan.
-- `RSocketMessageHandler`: thành phần của Spring Messaging phân phối thông điệp đến các phương thức handler đã khai báo.
+- `@MessageMapping`: maps a route in metadata to a message-handling method.
+- `@ConnectMapping`: handles messages at connection setup time when the application needs to exchange initialization information.
+- `RSocketRequester`: client-side API to create requests by route, send data, and receive results as Java types.
+- `RSocketStrategies`: a collection of data and metadata conversion configurations, including encoders, decoders, and related components.
+- `RSocketMessageHandler`: the Spring Messaging component that dispatches messages to declared handler methods.
 
-Spring Boot có thể tự cấu hình một số thành phần RSocket dựa trên dependency và cấu hình ứng dụng. Chi tiết auto-configuration, thuộc tính cấu hình và cách khởi chạy server phụ thuộc phiên bản Spring Boot đang sử dụng; cần đối chiếu tài liệu đúng phiên bản khi cấu hình dự án.
+Spring Boot can auto-configure several RSocket components based on dependencies and application configuration. Details of auto-configuration, configuration properties, and server startup depend on the Spring Boot version in use; consult the documentation for your exact version when configuring a project.
 
-### Ví dụ endpoint bằng `@MessageMapping`
+### Example Endpoint with `@MessageMapping`
 
 ```java
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -136,11 +136,11 @@ public class StockController {
 }
 ```
 
-Trong ví dụ, Spring đọc route từ metadata, tìm phương thức phù hợp và chuyển payload thành `QuoteRequest`. Kiểu trả về `Mono` biểu diễn một kết quả bất đồng bộ; `Flux` biểu diễn một luồng kết quả. Spring dựa trên hình dạng input/output của handler để tích hợp với kiểu tương tác RSocket tương ứng.
+In this example, Spring reads the route from metadata, finds the matching method, and converts the payload into `QuoteRequest`. A `Mono` return type represents a single asynchronous result; `Flux` represents a stream of results. Spring uses the handler's input/output shape to integrate with the corresponding RSocket interaction model.
 
-Route `stock.quote` và `stock.updates.{symbol}` là hợp đồng của ứng dụng. Client phải gửi đúng route và payload mà server mong đợi. Nếu client gửi sai route, hai bên vẫn có thể thiết lập kết nối RSocket thành công nhưng request không được ánh xạ tới handler mong muốn.
+The routes `stock.quote` and `stock.updates.{symbol}` are application contracts. The client must send the exact route and payload expected by the server. If the client sends an incorrect route, both sides can still establish an RSocket connection successfully, but the request will not map to the intended handler.
 
-### Ví dụ client bằng `RSocketRequester`
+### Example Client with `RSocketRequester`
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -159,53 +159,53 @@ Flux<Quote> updates = requester.route("stock.updates.ACME")
     .retrieveFlux(Quote.class);
 ```
 
-Đoạn mã dùng `.block()` để làm ví dụ ngắn gọn về việc nhận `RSocketRequester` sau khi kết nối. Trong luồng xử lý reactive của ứng dụng, nên giữ kết quả dưới dạng `Mono` hoặc `Flux` và tránh chặn thread không cần thiết. Ví dụ cũng giả định server đang lắng nghe trên TCP tại cổng `7000` và đã đăng ký hai route tương ứng.
+The snippet uses `.block()` as a concise example for obtaining `RSocketRequester` after connecting. In reactive application flows, keep results as `Mono` or `Flux` and avoid unnecessarily blocking threads. The example also assumes a server is listening on TCP at port `7000` and has registered the two corresponding routes.
 
-Spring đảm nhiệm phần tích hợp với hệ sinh thái Spring; RSocket Java vẫn là thư viện thực hiện giao tiếp bên dưới. Có thể dùng Spring ở phía server và một client không dùng Spring ở phía đối tác, miễn là hai bên thống nhất giao thức, route, metadata và định dạng payload.
+Spring handles integration with the Spring ecosystem; RSocket Java remains the library performing the underlying communication. You can use Spring on the server side and a non-Spring client on the partner side, provided both sides agree on the protocol, routes, metadata, and payload format.
 
-## 4. So sánh ba khái niệm
+## 4. Comparing the Three Concepts
 
-| Tiêu chí | Giao thức RSocket | RSocket Java | Spring RSocket |
+| Criterion | RSocket Protocol | RSocket Java | Spring RSocket |
 |---|---|---|---|
-| Bản chất | Đặc tả giao tiếp | Thư viện hiện thực giao thức bằng Java | Lớp tích hợp của Spring trên RSocket Java |
-| Trả lời câu hỏi | Hai đầu trao đổi dữ liệu theo quy tắc nào? | Chương trình Java gửi và nhận dữ liệu bằng API nào? | Ứng dụng Spring khai báo endpoint và gửi request ra sao? |
-| Phạm vi | Frame, payload, metadata, kiểu tương tác, điều tiết luồng | Kết nối, requester/responder, payload và API reactive | Mapping route, handler, chuyển đổi dữ liệu, cấu hình Spring |
-| Phụ thuộc Spring | Không | Không | Có |
-| Có thể dùng độc lập? | Là hợp đồng để các implementation tương thích | Có, trong ứng dụng Java không dùng Spring | Cần nền tảng Spring và implementation RSocket bên dưới |
-| Ví dụ đại diện | Request-stream, request-channel, metadata | `RSocket`, `Payload`, `Mono`, `Flux` | `@MessageMapping`, `RSocketRequester`, `RSocketStrategies` |
+| Nature | Communication specification | Java library implementing the protocol | Spring's integration layer on top of RSocket Java |
+| Question Answered | By what rules do two endpoints exchange data? | Which API does a Java program use to send and receive data? | How does a Spring application declare endpoints and send requests? |
+| Scope | Frames, payloads, metadata, interaction models, flow regulation | Connections, requester/responder, payloads, and reactive API | Route mapping, handlers, data conversion, Spring configuration |
+| Depends on Spring | No | No | Yes |
+| Usable Standalone? | Serves as the contract for compatible implementations | Yes, in Java applications without Spring | Requires Spring foundation and an underlying RSocket implementation |
+| Representative Examples | Request-stream, request-channel, metadata | `RSocket`, `Payload`, `Mono`, `Flux` | `@MessageMapping`, `RSocketRequester`, `RSocketStrategies` |
 
-Một cách ghi nhớ ngắn gọn:
+A concise way to remember:
 
-- **RSocket protocol** định nghĩa quy tắc trên đường truyền.
-- **RSocket Java** hiện thực các quy tắc đó và cung cấp API cho Java.
-- **Spring RSocket** giúp ứng dụng Spring sử dụng implementation Java theo mô hình Spring Messaging.
+- **RSocket protocol** defines the rules on the wire.
+- **RSocket Java** implements those rules and provides the API for Java.
+- **Spring RSocket** lets Spring applications use the Java implementation in the Spring Messaging model.
 
-## 5. Chọn tầng nào khi triển khai?
+## 5. Which Layer Should You Choose When Implementing?
 
-Nếu mục tiêu là hiểu khả năng tương tác, framing, metadata, backpressure hoặc tính tương thích giữa các nền tảng, hãy bắt đầu từ giao thức RSocket. Đây là nơi xác định hai đầu phải tuân theo quy tắc nào, bất kể chúng được viết bằng Java, Kotlin hay ngôn ngữ khác.
+If the goal is to understand interoperability, framing, metadata, backpressure, or cross-platform compatibility, start with the RSocket protocol. This is where the rules both ends must follow are defined, whether written in Java, Kotlin, or another language.
 
-Nếu ứng dụng Java cần kiểm soát trực tiếp connector, responder, transport hoặc vòng đời kết nối, có thể dùng RSocket Java. Cách này phù hợp khi không dùng Spring hoặc khi lớp tích hợp cấp cao không đáp ứng yêu cầu đặc thù.
+If a Java application needs direct control over connectors, responders, transports, or connection lifecycles, you can use RSocket Java. This approach fits when not using Spring or when the higher-level integration layer does not meet specialized requirements.
 
-Nếu ứng dụng đã dùng Spring và muốn khai báo endpoint theo route, dùng annotation, tận dụng message conversion và cấu hình theo hệ sinh thái Spring, hãy dùng Spring RSocket. Cách này giảm phần mã kết nối và dispatch mà ứng dụng phải tự tổ chức.
+If the application already uses Spring and wants to declare route-based endpoints, use annotations, and leverage message conversion and Spring ecosystem configuration, use Spring RSocket. This reduces the connection and dispatching code the application must organize itself.
 
-Ba tầng có thể xuất hiện cùng lúc trong một hệ thống. Ví dụ, một ứng dụng Spring dùng `@MessageMapping`; Spring chuyển yêu cầu qua RSocket Java; thư viện mã hóa và truyền các frame theo giao thức RSocket trên TCP. Ở phía đối tác, một chương trình Java thuần hoặc implementation của ngôn ngữ khác vẫn có thể giao tiếp với server đó.
+All three layers can appear simultaneously in one system. For example, a Spring application uses `@MessageMapping`; Spring delegates the request through RSocket Java; the library encodes and transmits frames per the RSocket protocol over TCP. On the other side, a plain Java program or an implementation in another language can still communicate with that server.
 
-## 6. Những nhầm lẫn thường gặp
+## 6. Common Misconceptions
 
-**“RSocket là một thư viện Java.”** RSocket trước hết là giao thức. RSocket Java chỉ là một implementation. Các ngôn ngữ khác cũng có thể có implementation riêng.
+**"RSocket is a Java library."** RSocket is first and foremost a protocol. RSocket Java is merely one implementation. Other languages can also have their own implementations.
 
-**“Dùng RSocket thì bắt buộc phải dùng Spring.”** Không đúng. Có thể dùng RSocket Java trực tiếp hoặc dùng implementation khác. Spring chỉ là lựa chọn tích hợp dành cho ứng dụng trong hệ sinh thái Spring.
+**"Using RSocket requires using Spring."** Incorrect. You can use RSocket Java directly or use another implementation. Spring is simply an integration option for applications in the Spring ecosystem.
 
-**“RSocket và WebSocket là hai tên gọi của cùng một thứ.”** Không đúng. WebSocket có thể làm transport cho RSocket. RSocket bổ sung ngữ nghĩa thông điệp và các kiểu tương tác ở tầng ứng dụng.
+**"RSocket and WebSocket are two names for the same thing."** Incorrect. WebSocket can serve as a transport for RSocket. RSocket adds message semantics and interaction models at the application layer.
 
-**“Fire-and-forget đảm bảo server đã xử lý xong.”** Không đúng. Kiểu tương tác này không trả response cho request. Nếu cần biết kết quả xử lý, hãy thiết kế acknowledgment hoặc một luồng xác nhận ở cấp ứng dụng.
+**"Fire-and-forget guarantees the server finished processing."** Incorrect. This interaction model returns no response for the request. If you need to know the processing outcome, design an acknowledgment or confirmation stream at the application level.
 
-**“Có `Flux` nghĩa là hệ thống tự động không bị quá tải.”** `Flux` là kiểu biểu diễn luồng trong Reactor. Backpressure chỉ phát huy tác dụng khi các tầng tham gia tôn trọng cơ chế demand và ứng dụng không vô tình tạo hàng đợi không giới hạn hoặc chặn luồng xử lý.
+**"Having a `Flux` means the system cannot be overloaded."** `Flux` is Reactor's stream representation type. Backpressure only works when participating layers respect demand and the application does not accidentally create unbounded queues or block processing threads.
 
-**“Kết nối thành công nghĩa là route đã đúng.”** Kết nối và định tuyến request là hai bước khác nhau. Hai bên có thể hoàn tất setup nhưng vẫn không thống nhất route, metadata hoặc schema payload. Cần kiểm thử cả quá trình gửi request tới đúng handler.
+**"Connecting successfully means the route is correct."** Connection and request routing are two distinct steps. Two sides can complete setup yet disagree on routes, metadata, or payload schemas. You must test sending requests all the way to the right handler.
 
-## 7. Kết luận
+## 7. Conclusion
 
-Khi thiết kế một hệ thống realtime bằng RSocket, hãy tách câu hỏi thành ba phần: hợp đồng giao tiếp do giao thức quy định, implementation chịu trách nhiệm thực thi hợp đồng, và framework cung cấp cách tổ chức mã ứng dụng. RSocket protocol trả lời phần thứ nhất; RSocket Java trả lời phần thứ hai trong môi trường Java; Spring RSocket trả lời phần thứ ba cho ứng dụng Spring.
+When designing a real-time system with RSocket, split the question into three parts: the communication contract defined by the protocol, the implementation responsible for executing the contract, and the framework providing application code organization. The RSocket protocol answers the first part; RSocket Java answers the second in the Java environment; Spring RSocket answers the third for Spring applications.
 
-Phân biệt được ba tầng giúp tránh nhầm lẫn giữa transport và protocol, giữa API thư viện và annotation framework, đồng thời giúp xác định chính xác nơi cần cấu hình khi xử lý route, payload, backpressure, bảo mật hoặc phục hồi kết nối.
+Distinguishing these three layers helps avoid confusing transport with protocol, or library APIs with framework annotations, and helps pinpoint exactly where to configure routing, payloads, backpressure, security, or connection recovery.

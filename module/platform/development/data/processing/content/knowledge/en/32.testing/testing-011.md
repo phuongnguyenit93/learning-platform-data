@@ -1,110 +1,110 @@
-# Kiểm thử khôi phục checkpoint và tương thích trạng thái
+# Testing Checkpoint Recovery and State Compatibility
 
-## 1. Vì sao cần kiểm thử khôi phục?
+## 1. Why Is Recovery Testing Necessary?
 
-Trong một pipeline **Data Processing**, dữ liệu thường đi qua nhiều bước: chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp. Java Collections và Stream API có thể xử lý tốt dữ liệu trong một lần chạy, nhưng với pipeline chạy lâu, có trạng thái hoặc phân tán, một lần khởi động lại phải tiếp tục đúng từ dữ liệu đã được xử lý trước đó.
+In a **Data Processing** pipeline, data typically flows through multiple steps: normalization, filtering, transformation, grouping, joining, and aggregation. Java Collections and the Stream API handle single-run data well, yet for long-running, stateful, or distributed pipelines, a restart must resume accurately from the data already processed earlier.
 
-Ví dụ, hệ thống đọc sự kiện thanh toán, tính tổng số tiền theo tài khoản và ghi kết quả đến cơ sở dữ liệu. Worker có thể chết sau khi cập nhật tổng tiền nhưng trước khi xác nhận đã đọc sự kiện. Nếu khôi phục thiếu trạng thái, hệ thống tính thiếu; nếu đọc lại nhưng ghi kết quả thiếu cơ chế chống trùng, hệ thống tính hoặc ghi hai lần.
+For example, a system reads payment events, sums amounts per account, and writes results to a database. A worker might die after updating the sum yet before confirming it read the event. If recovery loses state, the system undercounts; if it re-reads while writing without deduplication, the system computes or writes twice.
 
-**Checkpoint** là điểm khôi phục đã được ghi bền vững, gồm trạng thái xử lý và thông tin cần thiết để tiếp tục đọc đầu vào nhất quán. **Kiểm thử khôi phục** xác nhận pipeline tạo cùng kết quả nghiệp vụ sau khi gặp lỗi như khi chạy bình thường, theo đúng cam kết xử lý của hệ thống. **Kiểm thử tương thích trạng thái** xác nhận phiên bản ứng dụng mới vẫn có thể giải mã, hiểu và sử dụng trạng thái đã lưu từ phiên bản cũ.
+A **checkpoint** is a durably persisted recovery point containing processing state and the information needed to resume reading inputs consistently. **Recovery testing** verifies that a pipeline produces the same business outcomes after failures as during normal runs, under the system's promised processing guarantees. **State compatibility testing** verifies that a new application version can still decode, interpret, and use state persisted by an older version.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt snapshot trạng thái, checkpoint nhất quán, offset, replay và checkpoint đã hoàn tất.
-- Thiết kế test đối chiếu kết quả trước và sau sự cố tại nhiều thời điểm của checkpoint.
-- Kiểm tra tương thích serializer, schema, khóa phân vùng, định danh toán tử và cấu hình cửa sổ.
-- Tách cam kết exactly-once của **trạng thái nội bộ** khỏi exactly-once của **kết quả ghi ra bên ngoài**.
-- Xây dựng tập kiểm thử có thể lặp lại khi nâng cấp hoặc thay đổi mức song song của pipeline.
+- Distinguish state snapshots, consistent checkpoints, offsets, replays, and completed checkpoints.
+- Design tests comparing results before and after failures at multiple checkpoint moments.
+- Verify compatibility of serializers, schemas, partition keys, operator IDs, and window configs.
+- Separate state **exactly-once** guarantees from external **output** exactly-once guarantees.
+- Build repeatable test suites for pipeline upgrades or parallelism changes.
 
-## 2. Một checkpoint đúng cần chứa những gì?
+## 2. What Must a Valid Checkpoint Contain?
 
-Giả sử pipeline đọc log sự kiện có thứ tự:
-
-~~~text
-Nguồn sự kiện -> chuẩn hóa -> lọc -> aggregate theo accountId -> sink
-                         |                 |
-                    offset/position   tổng tiền, dedupe IDs,
-                                      window/timer nếu có
-~~~
-
-| Thành phần | Vai trò khi phục hồi | Lỗi thường gặp |
-| --- | --- | --- |
-| Vị trí đọc của nguồn | Xác định phần đầu vào cần đọc lại | Khôi phục state tại thời điểm A nhưng offset ở thời điểm B |
-| State của toán tử | Giữ tổng hợp, join buffer, khóa đã thấy, trạng thái cửa sổ | Tổng tiền bị đặt lại, bản ghi join còn chờ bị mất |
-| Metadata checkpoint | Xác định phiên bản, toán tử, serializer, ID checkpoint | Đọc nhầm checkpoint hoặc dữ liệu không giải mã được |
-| Watermark/timer nếu có | Bảo toàn hành vi xử lý theo event time và kích hoạt kết quả | Cửa sổ đóng sai lúc, timer kích hoạt lại hoặc bị bỏ qua |
-| Trạng thái/transaction của sink | Đảm bảo kết quả bên ngoài phù hợp với snapshot | Kết quả đã ghi bị ghi lại khi replay |
-
-Một bản sao của riêng Map hoặc List trong Java chưa đủ để trở thành checkpoint nhất quán. Trong pipeline phân tán, các toán tử và nguồn có thể đang xử lý các sự kiện khác nhau tại cùng một thời điểm thực. Cơ chế checkpoint của framework thường phối hợp nguồn, toán tử và sink qua barrier hoặc cơ chế snapshot tương ứng để lưu một **mốc logic nhất quán**. Chi tiết về offset, buffer, watermark và timer được lưu như thế nào phụ thuộc framework; bài kiểm thử phải xác minh cam kết cụ thể của hệ thống sử dụng.
-
-Với xử lý batch, có thể khôi phục từ các phân đoạn đầu vào và output trung gian đã commit. Với xử lý streaming, thường phải đồng bộ state, tiến độ nguồn và sink. Khi xử lý phân tán, thêm bài toán ánh xạ state sang worker mới sau rescale hoặc thay đổi phân vùng.
-
-### Tình huống mất đồng bộ state và offset
+Suppose a pipeline reads an ordered event log:
 
 ~~~text
-T0: Đọc e0, e1; tổng A = 150
-T1: Hoàn tất checkpoint C1 = (nextOffset = 2, tổng A = 150)
-T2: Đọc e2; tổng A = 180; có thể đã gửi output
-T3: Process chết, chưa hoàn tất checkpoint C2
-T4: Khôi phục C1, đọc lại từ offset 2
-T5: Xử lý lại e2; tổng A = 180
+Event source -> normalize -> filter -> aggregate by accountId -> sink
+                     |                       |
+               offset/position      totals, dedupe IDs,
+                                    window/timer if any
 ~~~
 
-Nếu chỉ phục hồi tổng A = 150 nhưng bắt đầu từ offset 3, sự kiện e2 bị mất. Nếu phục hồi tổng A = 180 nhưng bắt đầu từ offset 2, sự kiện e2 bị tính lặp. Ghép **state và vị trí nguồn cùng một checkpoint** là bất biến nền tảng.
-
-## 3. Xác định tiêu chí đúng trước khi viết test
-
-Đầu tiên, chọn một bộ dữ liệu đầu vào cố định và chạy pipeline không có lỗi để lấy **baseline**. Sau đó thực thi cùng dữ liệu với các điểm dừng, phục hồi từ checkpoint và so sánh với baseline.
-
-Các tiêu chí cần đo riêng:
-
-1. **State cuối cùng:** giá trị aggregate, số bản ghi, bộ khóa chống trùng, nội dung join buffer và window state bằng kết quả kỳ vọng.
-2. **Tiến độ nguồn:** mọi sự kiện thuộc phạm vi kiểm thử đều được xử lý theo chính sách replay; không bỏ sót hoặc nhảy quá offset.
-3. **Output có hiệu lực:** các bản ghi đã commit ở sink đúng số lượng và nội dung. Nếu hệ thống chỉ bảo đảm at-least-once, test phải thể hiện rõ cách sink hoặc ứng dụng xử lý trùng.
-4. **Thời gian sự kiện:** cửa sổ, watermark, timer và dữ liệu đến muộn được giải quyết theo cấu hình đã công bố.
-5. **Tính bền vững:** chỉ checkpoint hoàn tất, kiểm chứng được và thuộc phiên bản tương thích mới được chọn để phục hồi; checkpoint hỏng hoặc ghi dở phải bị từ chối hoặc bỏ qua an toàn.
-
-Không mặc định so sánh thứ tự toàn bộ output của nhiều worker vì thứ tự giữa các partition có thể thay đổi. Khi nghiệp vụ không yêu cầu thứ tự toàn cục, so sánh theo khóa, tập bản ghi, multiset hoặc tổng hợp; vẫn kiểm tra thứ tự **nội bộ mỗi khóa** nếu đó là một cam kết của pipeline.
-
-### At-most-once, at-least-once và exactly-once
-
-| Cam kết | Kỳ vọng khi lỗi và replay | Điểm cần kiểm tra |
+| Component | Role During Recovery | Common Mistakes |
 | --- | --- | --- |
-| At-most-once | Có thể mất dữ liệu chưa hoàn tất | Không tự coi mất dữ liệu là lỗi nếu đúng hợp đồng |
-| At-least-once | Không làm mất dữ liệu có thể replay, nhưng có thể xử lý trùng | Idempotency/deduplication ở logic nghiệp vụ và sink |
-| Exactly-once cho state | Mỗi sự kiện logic chỉ tác động một lần vào state đã phục hồi | State và vị trí nguồn nhất quán qua checkpoint |
-| Exactly-once end-to-end | Kết quả đã commit bên ngoài cũng không bị nhân đôi | Cơ chế transaction, upsert idempotent hoặc khóa duy nhất ở sink |
+| Source read position | Determines which input portion to re-read | Restoring state from time A with offset from time B |
+| Operator state | Holds aggregations, join buffers, seen keys, window state | Totals reset; pending join records lost |
+| Checkpoint metadata | Identifies version, operator, serializer, checkpoint ID | Reading wrong checkpoint or undecodable bytes |
+| Watermarks/timers if any | Preserves event-time processing and result triggers | Windows fire at wrong times; timers re-fire or get skipped |
+| Sink state/transactions | Keeps external results consistent with snapshot | Already-written outputs get rewritten on replay |
 
-**Lưu ý:** framework hỗ trợ checkpoint exactly-once không tự động biến mọi thao tác ghi HTTP, gửi email hoặc INSERT tới hệ thống ngoài thành exactly-once. Một side effect đã xảy ra ngay trước sự cố có thể xảy ra lần nữa sau replay nếu thiếu cơ chế phối hợp commit hoặc chống trùng.
+A plain copy of a Java `Map` or `List` alone does not form a consistent checkpoint. In distributed pipelines, operators and sources may process different events at the same wall-clock instant. A framework's checkpoint mechanism typically coordinates sources, operators, and sinks via barriers or corresponding snapshot protocols to persist a **logically consistent point**. How offsets, buffers, watermarks, and timers are stored depends on the framework; tests must verify the exact guarantees of the system in use.
 
-## 4. Thiết kế test phục hồi bằng điểm chèn lỗi
+In batch processing, recovery can use committed input segments and intermediate outputs. In streaming, state, source progress, and sinks usually must stay synchronized. In distributed processing, rescaling or repartitioning adds the problem of remapping state to new workers.
 
-Một kịch bản kiểm thử nên kiểm soát được thời gian, đầu vào, checkpoint được chọn và thời điểm xảy ra lỗi:
+### State and Offset Out-of-Sync Scenario
 
-1. Khởi tạo nguồn hữu hạn và state sạch; chạy một lượt **không lỗi** để lấy baseline.
-2. Chạy lại từ đầu, hoàn tất checkpoint C tại vị trí xác định.
-3. Tiếp tục xử lý thêm một số sự kiện rồi **tiêm lỗi** tại vị trí đã chọn: dừng process, ném exception, mất kết nối hoặc làm worker không phản hồi.
-4. Hủy đối tượng xử lý cũ để tránh vô tình dùng state trong bộ nhớ. Tạo instance mới, phục hồi từ đúng checkpoint C và replay phần log chưa thuộc C.
-5. Chạy đến khi nguồn kết thúc hoặc đạt mốc kiểm tra; so sánh state, output đã commit, offset, lỗi và metric với baseline.
-6. Lặp lại cùng test ở nhiều ranh giới checkpoint; mỗi test phải dùng namespace, thư mục checkpoint và sink thử nghiệm độc lập.
+~~~text
+T0: Read e0, e1; total A = 150
+T1: Complete checkpoint C1 = (nextOffset = 2, total A = 150)
+T2: Read e2; total A = 180; output may already be sent
+T3: Process crashes before checkpoint C2 completes
+T4: Restore C1, re-read from offset 2
+T5: Reprocess e2; total A = 180
+~~~
 
-| Điểm chèn lỗi | Điều cần chứng minh |
+Restoring total A = 150 while resuming at offset 3 drops e2. Restoring total A = 180 while resuming at offset 2 double-counts e2. Pairing **state and source position within the same checkpoint** is a foundational invariant.
+
+## 3. Define Correctness Criteria Before Writing Tests
+
+First, choose a fixed input dataset and run the pipeline failure-free to establish a **baseline**. Then run the exact same data with fault stops, checkpoint recoveries, and compare against the baseline.
+
+Criteria to measure separately:
+
+1. **Final state:** aggregate values, record counts, dedup key sets, join buffers, and window state match expected outcomes.
+2. **Source progress:** every event in test scope is processed per replay policy; none are skipped or double-advanced past offsets.
+3. **Effective output:** sink-committed records match expected counts and contents. If the system only guarantees at-least-once, tests must show how the sink or app handles duplicates.
+4. **Event time:** windows, watermarks, timers, and late data resolve per published configuration.
+5. **Durability:** only completed, verifiable, version-compatible checkpoints are selected for recovery; corrupt or partial checkpoints must be rejected or skipped safely.
+
+Do not default to comparing full global output order across multiple workers because cross-partition order can vary. When business does not require global order, compare by key, record sets, multisets, or aggregations; still verify **per-key ordering** if promised by the pipeline.
+
+### At-Most-Once, At-Least-Once, and Exactly-Once
+
+| Guarantee | Expectation on Failure & Replay | What to Verify |
+| --- | --- | --- |
+| At-most-once | Unfinished data may be lost | Do not treat data loss as a bug if matching contract |
+| At-least-once | Replayable data is not lost, yet may be reprocessed | Idempotency/deduplication in business logic and sink |
+| State exactly-once | Each logical event affects recovered state only once | State and source position stay consistent across checkpoints |
+| End-to-end exactly-once | Externally committed outputs are also never duplicated | Transactions, idempotent upserts, or unique keys at sink |
+
+**Note:** a framework supporting exactly-once checkpoints does not automatically turn HTTP calls, emails, or external DB INSERTs into exactly-once operations. A side effect executed right before a crash can fire again on replay without commit coordination or deduplication.
+
+## 4. Designing Recovery Tests with Fault-Injection Points
+
+A test scenario should control time, inputs, target checkpoints, and fault timing:
+
+1. Initialize a finite source and clean state; run **failure-free** once to obtain a baseline.
+2. Run from the start, letting checkpoint C complete at a deterministic point.
+3. Process several more events, then **inject a fault** at the chosen point: kill the process, throw an exception, drop connections, or stall the worker.
+4. Discard the old processor object so no in-memory state is accidentally reused. Create a fresh instance, restore from checkpoint C, and replay uncheckpointed log segments.
+5. Run until the source finishes or reaches a test mark; compare state, committed outputs, offsets, errors, and metrics against the baseline.
+6. Repeat the test across multiple checkpoint boundaries; give each test isolated namespaces, checkpoint directories, and test sinks.
+
+| Fault-Injection Point | What Must Be Proven |
 | --- | --- |
-| Trước khi bắt đầu checkpoint | Phục hồi từ checkpoint hoàn tất trước đó |
-| Đang ghi snapshot | Bản ghi dở không được xem là checkpoint hợp lệ |
-| Snapshot đã ghi nhưng chưa được xác nhận hoàn tất | Không sử dụng nhầm checkpoint chưa hoàn tất |
-| Ngay sau khi checkpoint hoàn tất | Không bỏ hoặc nhân đôi phần đầu vào tại ranh giới |
-| Sau khi sink ghi nhưng trước khi xác nhận xử lý | Replay không tạo output có hiệu lực bị trùng trái hợp đồng |
-| Đang checkpoint nhiều partition | Không khôi phục từ các mốc state/offset lệch nhau |
-| Khởi động lại nhiều lần liên tiếp | Phục hồi có thể lặp lại mà không tích lũy lỗi |
+| Before checkpoint starts | Recovers from the prior completed checkpoint |
+| Mid-snapshot write | Partial writes are never treated as valid checkpoints |
+| Snapshot written but not yet confirmed complete | Incomplete checkpoint is never mistakenly used |
+| Immediately after checkpoint completes | Boundary inputs are neither dropped nor duplicated |
+| After sink write but before progress confirmation | Replay causes no contract-violating duplicate effective outputs |
+| Mid-checkpoint across multiple partitions | Never restores mismatched state/offset points |
+| Multiple consecutive restarts | Recovery repeats cleanly without accumulating errors |
 
-Với sink giao dịch, kiểm tra riêng các trạng thái *prepare/pre-commit*, commit và abort theo giao thức cụ thể. Với sink upsert, kiểm tra khóa upsert ổn định và giá trị cuối cùng. Với sink append-only, cần phép đối chiếu đủ phát hiện bản ghi bị lặp.
+For transactional sinks, test *prepare/pre-commit*, commit, and abort states per protocol. For upsert sinks, test stable upsert keys and final values. For append-only sinks, add reconciliation strong enough to catch duplicated rows.
 
-## 5. Ví dụ Java 17 và JUnit 5: mô phỏng checkpoint nhất quán
+## 5. Java 17 and JUnit 5 Example: Simulating Consistent Checkpoints
 
-Ví dụ sau mô hình hóa pipeline aggregate số tiền theo tài khoản. Checkpoint gồm **chỉ số bản ghi tiếp theo**, **tổng theo tài khoản** và **tập event ID đã xử lý**. Trong quá trình xử lý, bản ghi trùng ID vẫn làm vị trí log tiến lên nhưng không cộng tiền lần nữa.
+The example models a pipeline aggregating amounts per account. A checkpoint holds **next record index**, **per-account totals**, and **seen event IDs**. During processing, duplicate-ID records advance the log position without adding amounts again.
 
-Đây là test ở cấp logic, sử dụng snapshot bất biến trong bộ nhớ để làm rõ bất biến state + offset. Nó không thay thế test checkpoint bền vững, cơ chế barrier phân tán hoặc commit sink của một framework thực tế.
+This is a logic-level test using immutable in-memory snapshots to illustrate the state + offset invariant. It does not replace real framework durable checkpoints, distributed barrier protocols, or sink commits.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -134,7 +134,7 @@ class CheckpointRecoveryTest {
                 totals.merge(
                         event.accountId(), event.amountCents(), Math::addExact);
             }
-            nextIndex++; // Tiến độ nguồn, kể cả bản ghi trùng ID.
+            nextIndex++; // Source progress advances, even on duplicate IDs.
         }
 
         Checkpoint snapshot() {
@@ -155,7 +155,7 @@ class CheckpointRecoveryTest {
         List<Event> log = List.of(
                 new Event("e1", "A", 100),
                 new Event("e2", "A", 50),
-                new Event("e2", "A", 50), // Duplicate trong nguồn.
+                new Event("e2", "A", 50), // Duplicate in source.
                 new Event("e3", "B", 70));
 
         Processor baseline = new Processor();
@@ -165,9 +165,9 @@ class CheckpointRecoveryTest {
         interrupted.accept(log.get(0));
         interrupted.accept(log.get(1));
         Checkpoint completed = interrupted.snapshot(); // nextIndex = 2
-        interrupted.accept(log.get(2)); // Chưa nằm trong checkpoint.
+        interrupted.accept(log.get(2)); // Not yet in checkpoint.
 
-        // Giả lập mất toàn bộ tiến trình và state chưa checkpoint.
+        // Simulate losing the entire process and uncheckpointed state.
         Processor recovered = Processor.restore(completed);
         for (int i = completed.nextIndex(); i < log.size(); i++) {
             recovered.accept(log.get(i));
@@ -184,32 +184,32 @@ class CheckpointRecoveryTest {
 }
 ~~~
 
-Phép thử sẽ phát hiện lỗi nếu restore giữ lại tổng đã cập nhật sau checkpoint, nhưng vẫn replay bản ghi từ offset của checkpoint. Nó cũng phát hiện lỗi nếu snapshot lưu tổng mà không lưu tập ID dùng để chống trùng.
+This test catches bugs where restore keeps post-checkpoint sums while replaying from the checkpoint offset. It also catches snapshots saving sums without saving the deduplication ID set.
 
-Trong hệ thống thật, nên bổ sung các kiểm thử cấp tích hợp: đóng và khởi động lại JVM hoặc container, đọc checkpoint từ storage bền vững, chạy nguồn có thể replay và xác nhận trạng thái đã commit ở sink. Không dùng lại đối tượng nguồn, sink hoặc bộ nhớ đệm của lượt chạy trước.
+In real systems, add integration tests that stop and restart the JVM or container, load checkpoints from durable storage, run replayable sources, and inspect committed sink state. Never reuse source, sink, or cache instances from the prior run.
 
-## 6. Tương thích trạng thái khi nâng cấp phiên bản
+## 6. State Compatibility Across Version Upgrades
 
-Checkpoint là dữ liệu lâu sống hơn một phiên bản chương trình. Nếu bản cũ ghi cấu trúc V1 và bản mới chỉ hiểu V2, pipeline có thể không khởi động được, hoặc nguy hiểm hơn, chạy thành công nhưng hiểu sai dữ liệu.
+Checkpoints outlive individual program versions. If an older build wrote structure V1 and a newer build only understands V2, the pipeline may fail to start—or worse, start cleanly while misinterpreting data.
 
-Tương thích phải được xem xét ở cả **dữ liệu tuần tự hóa**, **ý nghĩa nghiệp vụ** và **cách gắn state vào toán tử**:
+Compatibility spans **serialized bytes**, **business meaning**, and **how state attaches to operators**:
 
-| Thay đổi từ V1 sang V2 | Nguy cơ | Hướng kiểm thử |
+| Change from V1 to V2 | Risk | Testing Approach |
 | --- | --- | --- |
-| Thêm field tùy chọn có giá trị mặc định rõ ràng | Đọc thiếu field, áp dụng default sai | Khôi phục snapshot V1 thật, xác nhận default và kết quả |
-| Đổi tên field | Mất dữ liệu nếu decoder không biết tên cũ | Test alias/migration có kiểm soát |
-| Đổi kiểu int sang long | Serializer cũ và mới không cùng biểu diễn | Kiểm tra khả năng đọc payload V1; test tràn số và chuyển đổi |
-| Xóa field, đổi đơn vị tiền hoặc timezone | Schema vẫn đọc được nhưng nghĩa dữ liệu thay đổi | Kiểm tra bất biến nghiệp vụ và migration tường minh |
-| Đổi loại state (Map/List/Value), key serializer | Có thể không đọc hoặc không phân phối lại được state | Test restore tương thích theo engine, fail rõ ràng nếu không |
-| Đổi định danh toán tử, tên state hoặc topology | State cũ không được gắn lại đúng toán tử | Test mapping/UID ổn định và hành vi khi đổi topology |
-| Đổi partition key, mức song song, số partition | Key chuyển worker, hash hoặc phân vùng thay đổi | Test rescale và phân bố lại state theo khóa |
-| Đổi window, watermark, TTL hoặc timer | Kết quả thời gian khác dù schema không đổi | Test cửa sổ dở dang, timer, dữ liệu muộn và TTL |
+| Add optional field with explicit default | Missing field read; wrong default applied | Restore real V1 snapshot, verify defaults and outputs |
+| Rename field | Data loss if decoder ignores old name | Test controlled aliases/migrations |
+| Widen `int` to `long` | Old and new serializers encode differently | Test reading V1 payloads; test overflow and conversion |
+| Remove field, change currency unit or timezone | Schema decodes yet data meaning shifts | Check business invariants and explicit migrations |
+| Change state type (Map/List/Value), key serializer | State unreadable or unredistributable | Test restore compatibility in engine; fail clearly if unsupported |
+| Change operator ID, state name, or topology | Old state fails to rebind to right operator | Test stable UID/mapping and topology-change behavior |
+| Change partition key, parallelism, partition count | Keys move workers; hash or partitioning shifts | Test rescaling and key-based state redistribution |
+| Change window, watermark, TTL, or timers | Temporal outputs shift despite unchanged schema | Test open windows, timers, late data, and TTL |
 
-Không có quy tắc chung rằng thêm field luôn tương thích: điều đó phụ thuộc serializer, định nghĩa schema và giá trị mặc định của framework đang dùng. Ví dụ Avro, Protobuf, Kryo, Java Serialization và serializer state chuyên dụng có nguyên tắc tiến hóa khác nhau. Phải kiểm tra với **đúng serializer và cấu hình production**.
+There is no universal rule that adding a field is always compatible: it depends on the serializer, schema rules, and framework defaults. Avro, Protobuf, Kryo, Java Serialization, and dedicated state serializers follow different evolution rules. Always test with **the exact production serializer and config**.
 
-### Ví dụ một phép migration có kiểm soát
+### Example of a Controlled Migration
 
-V1 lưu tổng tiền, vị trí đọc và danh sách ID đã xử lý. V2 bổ sung metadata *lastTouchedMs*, không tham gia tính tổng. Migration có thể tạo metadata rỗng mà không làm đổi ý nghĩa phép tính:
+V1 stores totals, read position, and processed IDs. V2 adds metadata *lastTouchedMs*, unused in summation. Migration can initialize empty metadata without changing calculation semantics:
 
 ~~~java
 record StateV1(
@@ -228,72 +228,72 @@ static StateV2 migrateV1(StateV1 oldState) {
             oldState.nextIndex(),
             Map.copyOf(oldState.totals()),
             Set.copyOf(oldState.seenIds()),
-            Map.of()); // Metadata mới: chưa có lịch sử thời gian.
+            Map.of()); // New metadata: no timestamp history yet.
 }
 ~~~
 
-Đoạn code chỉ minh họa **biến đổi dữ liệu đã giải mã**. Test tương thích thực tế còn phải đọc được **bytes checkpoint do V1 thật sự ghi**, chạy bộ giải mã/migration V2, sau đó xử lý tiếp dữ liệu mới. Nếu metadata mới dùng để xóa state theo TTL, không thể tự coi thời gian trống là thời điểm hiện tại: phải định nghĩa chính sách chuyển đổi rõ ràng và kiểm thử dữ liệu cũ không bị xóa sớm hoặc giữ vô hạn ngoài ý muốn.
+This code illustrates only **transforming already-decoded data**. Real compatibility tests must read **actual checkpoint bytes written by V1**, run V2 decoders/migrations, and then continue processing new data. If new metadata drives TTL state eviction, never blindly substitute current wall-clock time for missing timestamps: define explicit transition rules and test that old state is neither evicted prematurely nor retained forever.
 
-Đừng tự động cho phép phục hồi khi không thể xác định định dạng hoặc phiên bản. Lỗi tương thích cần hiển thị rõ, giữ nguyên checkpoint cũ để có thể rollback hoặc chạy công cụ migration được kiểm chứng.
+Never allow recovery automatically when format or version cannot be identified. Compatibility failures should surface explicitly while preserving the old checkpoint untouched for rollback or verified migration tools.
 
-## 7. Golden checkpoint và thử nghiệm upgrade/rollback
+## 7. Golden Checkpoints and Upgrade/Rollback Testing
 
-Một test migration chỉ tạo StateV1 bằng code V2 hiện tại có thể bỏ sót khác biệt serializer. Tốt hơn, tạo **golden checkpoint** bằng chương trình V1 thật, gắn nhãn phiên bản và cố định fixture:
+A migration test constructing `StateV1` using V2 code can miss serializer differences. Better: generate **golden checkpoints** using the real V1 program, tag their versions, and freeze fixtures:
 
-1. Chạy V1 với nguồn xác định; dừng ở checkpoint/savepoint đã hoàn tất, lưu cả artifact và metadata có thể kiểm chứng.
-2. Khởi chạy V2 từ artifact đó; xác nhận serializer đọc được và mọi toán tử nhận đúng state.
-3. Tiếp tục xử lý phần dữ liệu còn lại; đối chiếu tổng hợp, side output, timer và kết quả sink với baseline nghiệp vụ.
-4. Thử trạng thái biên: state rỗng, giá trị lớn, key Unicode, dữ liệu trùng, cửa sổ chưa đóng, state đã/đang gần hết TTL.
-5. Nếu yêu cầu rollback, thử từ checkpoint thích hợp cho V1. Không giả định rằng V1 đọc được checkpoint do V2 ghi; rollback có thể yêu cầu giữ checkpoint V1 trước nâng cấp.
+1. Run V1 on a deterministic source; stop at a completed checkpoint/savepoint and store both the artifact and verifiable metadata.
+2. Boot V2 from that artifact; confirm serializers decode cleanly and every operator receives its state.
+3. Process remaining data; reconcile aggregations, side outputs, timers, and sink results against the business baseline.
+4. Test edge states: empty state, large values, Unicode keys, duplicates, unclosed windows, and state near/past TTL.
+5. If rollback is required, test recovering V1 from an appropriate checkpoint. Never assume V1 can read checkpoints written by V2; rollback may require retaining pre-upgrade V1 checkpoints.
 
-Nên giữ các fixture quan trọng qua nhiều phiên bản: ví dụ V1 → V2 và V2 → V3, cũng như V1 → V3 nếu sản phẩm cam kết hỗ trợ nâng cấp bỏ qua một phiên bản. Ghi checksum/hash artifact để phát hiện fixture bị thay đổi vô tình; không đặt thông tin bí mật từ dữ liệu thật vào repository kiểm thử.
+Maintain critical fixtures across multiple versions: V1 → V2 and V2 → V3, plus V1 → V3 if skipping a version is supported. Record artifact checksums/hashes to catch accidental fixture edits; never commit secrets from production data into test repositories.
 
-**Checkpoint và savepoint không nhất thiết có cùng mục đích hay hợp đồng di chuyển.** Một số framework thiết kế savepoint cho nâng cấp có kiểm soát, trong khi checkpoint thông thường ưu tiên phục hồi sau lỗi. Hãy kiểm tra tài liệu của engine và chọn đúng loại artifact để test nâng cấp.
+**Checkpoints and savepoints do not always share the same purpose or migration contract.** Some frameworks design savepoints for controlled upgrades, whereas regular checkpoints optimize crash recovery. Check your engine's documentation and pick the right artifact type for upgrade tests.
 
-## 8. Kiểm thử trong pipeline stateful, window và distributed
+## 8. Testing in Stateful, Windowed, and Distributed Pipelines
 
-Phép aggregate đơn giản chưa bao phủ đầy đủ một pipeline xử lý dữ liệu thực. Mỗi kiểu trạng thái cần tình huống riêng.
+Simple aggregations do not cover a real data pipeline. Each state type needs dedicated test scenarios.
 
-| Kiểu pipeline | Dữ liệu/điều kiện cần tạo | Oracle sau phục hồi |
+| Pipeline Type | Data / Conditions to Create | Post-Recovery Oracle |
 | --- | --- | --- |
-| Aggregate theo khóa | Nhiều accountId, có trùng event ID | Tổng và bộ dedupe theo từng khóa đúng |
-| Window theo event time | Bản ghi sát biên cửa sổ, watermark tiến lên | Mỗi cửa sổ phát kết quả theo chính sách, không mất timer |
-| Join hai luồng | Một phía join tới trước checkpoint, phía còn lại tới sau | Bản ghi chờ join được phục hồi và ghép đúng một lần theo hợp đồng |
-| Batch có bước trung gian | Crash sau khi ghi một phần partition output | Chỉ output đã commit được dùng tiếp, retry không tạo dữ liệu sai |
-| Backpressure | Sink chậm và queue/buffer đầy khi checkpoint | Pipeline xử lý lỗi an toàn, không mất trạng thái và không treo vĩnh viễn |
-| Distributed/rescale | Đổi song song 2 → 3 worker hoặc chuyển key | Mỗi key thuộc đúng state sau phân phối lại, tổng toàn cục không đổi |
-| TTL/compaction | State sắp hết hạn và checkpoint qua nhiều mốc giờ | Xóa/giữ state đúng cấu hình; restore không làm sống lại dữ liệu đã hết hạn ngoài hợp đồng |
+| Keyed aggregation | Multiple accountIds, duplicate event IDs | Per-key totals and dedup sets match |
+| Event-time windows | Records near window edges, advancing watermark | Each window emits per policy; no lost timers |
+| Two-stream join | One side arrives before checkpoint, the other after | Pending join records restore and match once per contract |
+| Multi-stage batch | Crash after writing partial output partitions | Only committed outputs advance; retries write no corrupt data |
+| Backpressure | Slow sink and full queues/buffers at checkpoint time | Pipeline handles errors safely without losing state or hanging |
+| Distributed/rescale | Change parallelism 2 → 3 workers or reassign keys | Every key restores to right state after redistribution; global sum unchanged |
+| TTL/compaction | Nearly expired state across checkpoints over hours | Evicts/retains state per config; restore never resurrects expired data illegally |
 
-Đối với event time, cần phân biệt **thứ tự sự kiện trong nguồn**, **thời gian sự kiện**, **thời gian xử lý** và **watermark**. Test nên dùng nguồn điều khiển được watermark hoặc đồng hồ giả (fake clock), tránh phụ thuộc vào lệnh sleep và thời gian thực. Dữ liệu muộn phải đi vào đúng nhánh xử lý theo chính sách: drop, side output hoặc cập nhật lại kết quả cửa sổ.
+For event time, separate **source arrival order**, **event time**, **processing time**, and **watermarks**. Tests should use watermark-controllable sources or fake clocks rather than sleeps and wall-clock time. Late records must enter the exact branch defined by policy: drop, side output, or window update.
 
-Với Java Stream API, collect/groupingBy tạo kết quả trong một lượt xử lý mà không có tính năng checkpoint tự động. Nếu tự xây pipeline stateful trên Java Collections, cần thiết kế rõ cách lưu, khôi phục, xác thực và commit snapshot. Với engine streaming như Flink, Spark Structured Streaming hoặc Kafka Streams, nên dùng cơ chế checkpoint/state store chính thức và chạy test integration với runtime thực tế; các chi tiết hỗ trợ serializer, watermark, savepoint và transaction có thể khác nhau.
+In the Java Stream API, `collect/groupingBy` computes outputs in a single pass with no built-in checkpointing. If building a custom stateful pipeline over Java Collections, design state persistence, recovery, validation, and snapshot commits explicitly. With streaming engines like Flink, Spark Structured Streaming, or Kafka Streams, use official checkpoint/state-store mechanisms and run integration tests on the real runtime; serializer support, watermarks, savepoints, and transaction details vary.
 
-## 9. Tránh test cho kết quả xanh giả
+## 9. Avoiding False-Green Tests
 
-Các sai lầm thường gặp:
+Common mistakes:
 
-- **Chỉ kiểm tra process khởi động lại:** pipeline có thể phục hồi thành công về mặt kỹ thuật nhưng âm thầm mất tổng tiền hoặc timer.
-- **Chỉ so sánh số lượng bản ghi đọc:** duplicate có thể làm thay đổi giá trị tiền hoặc kết quả join dù số đếm cuối cùng có vẻ đúng.
-- **Dùng lại state trong RAM:** test không thực sự kiểm chứng serialization và khôi phục từ storage.
-- **Chỉ chèn lỗi sau checkpoint hoàn tất:** bỏ sót snapshot ghi dở, transaction đang pre-commit và replay sau side effect.
-- **Tạo fixture V1 bằng serializer V2:** bỏ qua lỗi không đọc được định dạng dữ liệu cũ.
-- **Kiểm tra đúng state nhưng không kiểm tra sink:** không phát hiện output bị phát trùng ra hệ thống ngoài.
-- **Dùng thời gian thực hoặc nguồn không xác định:** test lúc đỗ lúc trượt, khó phân biệt lỗi phục hồi với race condition.
-- **Bỏ qua thay đổi cấu hình:** code không đổi nhưng partitioner, TTL, time zone hoặc số worker vẫn có thể làm sai kết quả.
+- **Testing only that the process restarted:** a pipeline can technically recover while silently losing sums or timers.
+- **Comparing only read record counts:** duplicates can alter monetary values or join results even when final row counts look right.
+- **Reusing in-memory state:** tests never exercise real serialization and storage recovery.
+- **Injecting faults only after completed checkpoints:** misses half-written snapshots, pre-commit transactions, and replays after side effects.
+- **Creating V1 fixtures with V2 serializers:** misses failures decoding legacy data formats.
+- **Checking state without checking sinks:** misses duplicate emissions pushed to external systems.
+- **Using wall-clock time or non-deterministic sources:** tests flake intermittently, blurring recovery bugs and race conditions.
+- **Ignoring config changes:** unchanged code with altered partitioners, TTLs, timezones, or worker counts can still corrupt outputs.
 
-Khi gặp checkpoint hỏng, test cần xác nhận hệ thống chọn checkpoint hoàn tất trước đó **nếu framework hỗ trợ**, hoặc báo lỗi rõ và dừng an toàn. Không được âm thầm lấy một snapshot không kiểm chứng làm state hợp lệ.
+When encountering a corrupt checkpoint, tests must verify the system falls back to an earlier completed checkpoint **if the framework supports it**, or fails clearly and halts safely. Never silently adopt an unverified snapshot as valid state.
 
-## 10. Bộ kiểm thử đề xuất cho CI
+## 10. Recommended Test Tiers for CI
 
-Chia thành ba lớp để tối ưu thời gian phản hồi và khả năng phát hiện lỗi:
+Split into three tiers to balance feedback speed and bug-finding depth:
 
-| Lớp | Chạy khi nào | Phạm vi |
+| Tier | When to Run | Scope |
 | --- | --- | --- |
-| Unit/property-based | Mỗi thay đổi logic state | Snapshot/restore bất biến, duplicate ID, migration thuần, boundary dữ liệu |
-| Integration với engine + storage + sink thử nghiệm | Mỗi PR ảnh hưởng checkpoint hoặc state | Kill/restart thật, snapshot bền vững, offset, replay, output có hiệu lực |
-| Upgrade/rescale/end-to-end | Trước release và khi đổi serializer/topology | Golden checkpoint đa phiên bản, đổi song song, rollback đã công bố, window/timer |
+| Unit / property-based | Every state-logic change | Snapshot/restore invariants, duplicate IDs, pure migrations, data boundaries |
+| Integration with engine + test storage + test sink | Every PR touching checkpoints or state | Real kill/restart, durable snapshots, offsets, replays, effective outputs |
+| Upgrade / rescale / end-to-end | Pre-release and serializer/topology changes | Multi-version golden checkpoints, parallelism changes, documented rollbacks, windows/timers |
 
-Với property-based testing, sinh chuỗi sự kiện và vị trí crash khác nhau. Thuộc tính trung tâm là:
+With property-based testing, generate diverse event sequences and crash locations. The core property is:
 
 ~~~text
 normalize(output_commit(run_without_crash, inputs))
@@ -303,29 +303,29 @@ state_final(run_without_crash, inputs)
     == state_final(run_with_crash_restore, inputs)
 ~~~
 
-Hai vế chỉ phải bằng nhau trong phạm vi cam kết đã định nghĩa; ví dụ output append-only của pipeline at-least-once có thể có bản ghi lặp nếu sink không idempotent. Dùng cùng dữ liệu và seed để tái hiện lỗi. Ngoài assert nội dung, ghi lại checkpoint ID, offset, phiên bản state, thời điểm inject lỗi và lý do phục hồi thất bại.
+Both sides must match only within defined guarantee scopes; for instance, an append-only sink in an at-least-once pipeline may contain duplicate records if non-idempotent. Use identical data and seeds to reproduce failures. Alongside content assertions, log checkpoint IDs, offsets, state versions, fault-injection points, and failure reasons.
 
-Khi cần đo vận hành, theo dõi **thời gian tạo checkpoint**, **thời gian phục hồi**, **dung lượng state**, **số lần checkpoint thất bại**, **lag sau restart** và **số output bị trùng hoặc bị từ chối**. Không suy ra mất dữ liệu chỉ từ checkpoint interval: nếu nguồn vẫn giữ log có thể replay và offset/state được đồng bộ đúng, công việc từ checkpoint gần nhất có thể được xử lý lại.
+For operational monitoring, track **checkpoint duration**, **recovery duration**, **state size**, **checkpoint failures**, **post-restart lag**, and **duplicated or rejected outputs**. Never infer data loss solely from checkpoint intervals: as long as sources retain replayable logs and offsets/state stay synchronized, work since the last checkpoint can be reprocessed.
 
-## 11. Checklist nghiệm thu
+## 11. Acceptance Checklist
 
-Một thay đổi liên quan checkpoint hoặc cấu trúc state được coi là sẵn sàng khi:
+A change affecting checkpoints or state structures is ready when:
 
-- [ ] Có baseline xác định và oracle dựa trên kết quả nghiệp vụ.
-- [ ] Test khôi phục từ checkpoint đã hoàn tất sau lỗi trước, trong và sau checkpoint.
-- [ ] State, vị trí nguồn và output sink được xác nhận nhất quán theo cam kết xử lý.
-- [ ] Đã chạy kịch bản replay trùng, khởi động lại nhiều lần và checkpoint hỏng/ghi dở.
-- [ ] Đã kiểm tra window, join, timer, watermark, TTL hoặc rescale nếu pipeline sử dụng chúng.
-- [ ] Đã đọc thử golden checkpoint thật của phiên bản cần hỗ trợ và test tiếp tục xử lý sau nâng cấp.
-- [ ] Chính sách xử lý thay đổi không tương thích và rollback đã được kiểm chứng.
-- [ ] Test chạy độc lập, tái hiện được, có log đủ để xác định checkpoint và điểm lỗi.
+- [ ] A deterministic baseline and business-result oracle exist.
+- [ ] Recovery from completed checkpoints is tested for faults before, during, and after checkpointing.
+- [ ] State, source position, and sink outputs are verified consistent under processing guarantees.
+- [ ] Scenarios include duplicate replays, multiple restarts, and corrupt/partial checkpoints.
+- [ ] Windows, joins, timers, watermarks, TTLs, or rescaling are tested if used by the pipeline.
+- [ ] Real golden checkpoints from supported prior versions are loaded and continued past upgrade.
+- [ ] Handling of incompatible changes and rollbacks is verified.
+- [ ] Tests run independently and reproducibly with logs identifying checkpoints and fault points.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Tại sao việc phục hồi aggregate state mà không phục hồi offset tại cùng một mốc có thể làm mất hoặc lặp dữ liệu?
-2. Nếu checkpoint state exactly-once nhưng sink gửi HTTP request không idempotent, liệu output có exactly-once không? Cần kiểm thử thêm điều gì?
-3. Thêm field lastTouchedMs vào state có luôn tương thích ngược không? Vì sao TTL làm thay đổi câu trả lời?
-4. Tại sao dùng checkpoint bytes do V1 tạo đáng tin cậy hơn tự tạo đối tượng V1 bằng code V2?
-5. Khi tăng số worker từ 2 lên 3, cần so sánh những gì để xác nhận keyed state được khôi phục chính xác?
+1. Why can restoring aggregate state without restoring the offset from the exact same point cause lost or duplicated data?
+2. If state checkpoints are exactly-once yet the sink sends non-idempotent HTTP requests, are outputs exactly-once? What else must be tested?
+3. Is adding `lastTouchedMs` to state always backward-compatible? Why does TTL change the answer?
+4. Why are actual V1-generated checkpoint bytes more trustworthy than building V1 objects in V2 code?
+5. When increasing worker count from 2 to 3, what must be compared to prove keyed state restored accurately?
 
-Khả năng phục hồi đáng tin cậy chỉ được chứng minh khi pipeline **tiếp tục đúng kết quả nghiệp vụ sau lỗi**, đồng thời **đọc được trạng thái lịch sử theo cam kết nâng cấp**. Kiểm thử cần bao phủ cả state, offset, sink, thời gian sự kiện và các ranh giới phiên bản, thay vì chỉ xác nhận rằng tiến trình đã khởi động lại.
+Reliable recovery is proven only when a pipeline **resumes accurate business outcomes after failures** while **reading historical state under upgrade commitments**. Testing must cover state, offsets, sinks, event time, and version boundaries—not merely verify that the process restarted.

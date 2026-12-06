@@ -1,154 +1,154 @@
-# Rà soát thay đổi templating từ ansible-core 2.19
+# Reviewing templating changes from ansible-core 2.19
 
-**ansible-core 2.19** thay đổi sâu cơ chế đánh giá Jinja2 và dữ liệu biến của Ansible. Đây không đơn thuần là nâng phiên bản package: một số biểu thức vốn được các bản cũ chấp nhận dù sai kiểu, một số đoạn template được render nhiều lần, hoặc một số kết quả bị chuyển kiểu ngầm có thể **báo lỗi hoặc trả kiểu khác** sau khi nâng cấp. Ngược lại, việc phát hiện lỗi sớm và phân biệt chuỗi đáng tin cậy với dữ liệu từ nguồn bên ngoài giúp tăng tính an toàn, khả năng chẩn đoán và hiệu năng.
+**ansible-core 2.19** profoundly changes Ansible's Jinja2 evaluation engine and variable data model. This is not simply a package version bump: expressions once accepted by older versions despite type mismatches, templates rendered multiple times, or values subject to implicit type conversion may **raise errors or return different types** after upgrading. Conversely, catching errors early and separating trusted strings from external data improves security, diagnostics, and performance.
 
-Bài thuộc chương **Nâng cấp** của module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. Nội dung gắn trực tiếp với inventory, playbook, roles, collections, filters, Jinja2, Vault, kiểm tra thay đổi trước khi chạy và vận hành nhiều host. Mục tiêu là **rà soát có hệ thống những chỗ dễ vỡ khi chuyển từ ansible-core 2.18 lên 2.19**, sửa theo cách giữ đúng ý định nghiệp vụ và thiết kế cổng kiểm thử trước khi triển khai.
+This lesson belongs to the **Upgrades** chapter of module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. Its content connects directly to inventory, playbooks, roles, collections, filters, Jinja2, Vault, pre-run change checking, and multi-host operations. The goal is to **systematically audit fragile spots when moving from ansible-core 2.18 to 2.19**, fix them while preserving business intent, and design test gates before deployment.
 
-Tài liệu nền chính là [Ansible-core 2.19 Porting Guide](https://docs.ansible.com/projects/ansible-core/2.19/porting_guides/porting_guide_core_2.19.html). Cần đọc cùng changelog của bản vá **2.19.x** thực tế mà tổ chức định cài. Những ví dụ trong bài là mẫu giáo dục; chúng không phải báo cáo đã chạy kiểm thử trên hạ tầng thật.
+The primary reference is the [Ansible-core 2.19 Porting Guide](https://docs.ansible.com/projects/ansible-core/2.19/porting_guides/porting_guide_core_2.19.html). Read it alongside the changelog of the exact **2.19.x** patch release your organization plans to install. Examples in this lesson are educational samples; they are not test execution reports on real infrastructure.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Nhận diện **conditional không trả boolean**, cú pháp **multi-pass templating**, lỗi kiểu dữ liệu khi dùng **native Jinja**.
-2. Hiểu **Data Tagging** và cơ chế **template trust** mới, không tìm cách bỏ qua kiểm soát bảo mật.
-3. Sửa các trường hợp **range**, **None**, **undefined**, **default**, **omit** và đánh giá lười (*lazy templating*).
-4. Rà cả **filter/lookup/inventory/vars plugin** tự phát triển, không chỉ các file playbook.
-5. So sánh đầu ra trước/sau trên môi trường cô lập, giữ bằng chứng và xác định điều kiện cho phép nâng phiên bản production.
+1. Identify **conditionals not returning boolean**, **multi-pass templating** syntax, and type errors under **native Jinja**.
+2. Understand **Data Tagging** and the new **template trust** model without trying to bypass security controls.
+3. Fix cases involving **range**, **None**, **undefined**, **default**, **omit**, and *lazy templating*.
+4. Audit custom **filter/lookup/inventory/vars plugins**, not just playbook files.
+5. Compare before/after outputs in an isolated environment, retain evidence, and define approval criteria for production upgrades.
 
-## 1. Phạm vi thay đổi và lý do phải kiểm tra kỹ
+## 1. Scope of changes and why thorough inspection is required
 
-Trước 2.19, engine templating có nhiều hành vi kế thừa: các giá trị đôi lúc được ép thành chuỗi rồi phân tích lại thành literal, nhiều cấu trúc biến được render sâu ngay khi truy cập, và nhiều điều kiện nhận một giá trị truthy thay vì boolean thật. Những hành vi này có thể che lỗi trong playbook.
+Before 2.19, the templating engine had many legacy behaviors: values were occasionally coerced to strings and re-parsed as literals, nested variable structures were deeply rendered immediately upon access, and conditionals accepted truthy values rather than true booleans. Those behaviors could mask bugs in playbooks.
 
-Từ 2.19, những thay đổi đáng chú ý gồm:
+Starting in 2.19, notable changes include:
 
-| Nhóm | Điểm khác biệt | Rủi ro khi nâng cấp |
+| Area | Difference | Upgrade risk |
 | --- | --- | --- |
-| **Conditional** | Yêu cầu kết quả boolean; loại bỏ chấp nhận truthy không đúng kiểu theo mặc định | **when**, **assert**, **failed_when**, **until** đang dùng chuỗi/list/dict thay vì biểu thức so sánh |
-| **Template trust** | Chỉ chuỗi có nguồn gốc được tin cậy mới có thể được diễn giải như template | Dynamic inventory/vars/lookup plugin tự tạo chuỗi Jinja có thể không còn render |
-| **Multi-pass** | Không hỗ trợ render lại cú pháp Jinja xuất hiện trong chuỗi đã được dựng | Điều kiện xây từ chuỗi và toán tử chèn động có thể lỗi |
-| **Native Jinja** | Luôn dùng native mode, cải thiện giữ kiểu và không còn bước parse literal cuối | List bị ép string, giá trị None, kiểu dữ liệu bất ngờ |
-| **Lazy templating** | Đánh giá các phần tử lồng nhau khi cần, cache trong phạm vi template operation | Filter/test trên container có undefined bên trong cho hành vi khác |
-| **range** | Kết quả là range object; cần đổi rõ sang list khi dùng như list | Lỗi không lưu trữ được type range |
-| **omit trong loop** | Placeholder không truyền xuyên từ loop item sang task như trước | Thuộc tính item bị thiếu và task báo undefined |
-| **Thông báo lỗi** | Có thêm vị trí/nguồn biến và phát hiện undefined tốt hơn | Logic sai từng bị bỏ qua nay làm job FAIL |
-| **Plugin/module nội bộ** | Thay đổi dữ liệu có gắn tag, custom types, lỗi và return JSON | Plugin tự viết cần chỉnh API/cách xử lý kiểu |
+| **Conditionals** | Requires boolean results; stops accepting mistyped truthy values by default | **when**, **assert**, **failed_when**, **until** using strings/lists/dicts instead of comparison expressions |
+| **Template trust** | Only strings from trusted sources may be evaluated as templates | Dynamic inventory/vars/lookup plugins generating Jinja strings may stop rendering |
+| **Multi-pass** | No longer supports re-rendering Jinja syntax inside an already constructed string | String-built conditions and dynamic operator injection can fail |
+| **Native Jinja** | Always uses native mode, improving type preservation and removing the final literal-eval pass | Lists coerced to strings, `None` values, unexpected data types |
+| **Lazy templating** | Evaluates nested items on demand, caching within a template operation | Filters/tests on containers holding undefined items behave differently |
+| **`range`** | Returns a range object; must convert explicitly to list when used as a list | Errors about being unable to store type `range` |
+| **`omit` in loops** | Placeholder does not propagate from loop items into tasks as before | Item attribute missing and task reports undefined |
+| **Error messages** | Includes source locations/variable provenance and better undefined detection | Broken logic previously ignored now causes jobs to FAIL |
+| **Internal plugins/modules** | Changes in tagged data, custom types, errors, and JSON returns | Custom plugins need API/type-handling updates |
 
-Không phải mọi playbook đều phải sửa. Nhiều template, vars files và module có sẵn vẫn tương thích. Vì thế, **không refactor hàng loạt chỉ vì đổi version**; hãy tìm những hành vi bị ảnh hưởng và kiểm chứng chúng bằng test thực tế.
+Not every playbook needs edits. Many existing templates, vars files, and modules remain compatible. Therefore, **do not refactor everything wholesale just because the version changed**; locate affected behaviors and verify them with real tests.
 
-### Hai lớp phải phân biệt
+### Two layers to distinguish
 
-**Tính hợp lệ của code** khác **tính đúng sau áp dụng**:
+**Code validity** differs from **post-application correctness**:
 
-- **Syntax check** có thể phát hiện YAML/playbook/module không parse được, nhưng không đảm bảo mọi conditional/lookup/template chỉ phát sinh lúc chạy đều được kiểm tra.
-- **Runtime test** cần cho template có biến host, Vault, facts, plugin bên ngoài và task chạy trong từng nhánh.
-- **Hậu kiểm nghiệp vụ** cần xác nhận file cấu hình sau render, trạng thái dịch vụ và dữ liệu nhận được thực sự đúng.
+- **Syntax check** can catch unparseable YAML/playbooks/modules, yet cannot guarantee all runtime-only conditionals/lookups/templates are checked.
+- **Runtime tests** are needed for templates using host vars, Vault, facts, external plugins, and branch-specific tasks.
+- **Business post-checks** confirm rendered configuration files, service health, and received data are genuinely right.
 
-## 2. Ranh giới thực thi và nơi thay đổi ảnh hưởng
+## 2. Execution boundaries and where changes take effect
 
-Templating và filter/lookup thường được xử lý **bên phía control node hoặc Execution Environment**. Vì vậy, khi upgrade ansible-core trong runner, ngay cả các host từ xa không đổi phiên bản OS cũng có thể nhận cấu hình render khác.
+Templating and filters/lookups are generally processed **on the control node or Execution Environment**. Thus, upgrading `ansible-core` inside a runner can cause remote hosts whose OS never changed to receive differently rendered configurations.
 
 ~~~mermaid
 flowchart LR
-    A[Git: playbooks, roles, vars, templates] --> B[Controller / EE dùng ansible-core 2.19]
-    C[Inventory và dữ liệu từ plugin] --> B
-    D[Vault / nguồn secret] --> B
-    B --> E[Biểu thức Jinja + Data Tagging]
-    E --> F[Module và task arguments]
+    A[Git: playbooks, roles, vars, templates] --> B[Controller / EE using ansible-core 2.19]
+    C[Inventory and plugin data] --> B
+    D[Vault / secret sources] --> B
+    B --> E[Jinja expressions + Data Tagging]
+    E --> F[Modules and task arguments]
     F --> G[Managed hosts / Network / Cloud API]
-    G --> H[Hậu kiểm cấu hình và trạng thái]
+    G --> H[Config and state post-checks]
 ~~~
 
-Ví dụ một file **app.conf.j2** có thể dùng cùng role và inventory như trước, nhưng **loại dữ liệu Jinja trả về** khác, dẫn đến cổng ứng dụng, danh sách upstream hoặc giá trị JSON khác. Khi controller chạy trong container EE, phải kiểm tra chính image phiên bản mới, không chỉ Ansible cài trong laptop.
+For example, an **app.conf.j2** file may use the exact same role and inventory as before, yet the **data type returned by Jinja** differs, yielding a different application port, upstream list, or JSON value. When the controller runs inside an EE container, test the new image itself rather than only Ansible installed on a laptop.
 
-Cần chốt ít nhất: **Git commit**, **ansible-core patch version**, **Python**, **Jinja2**, **collections**, **EE image digest**, **inventory revision** và biến môi trường/credential source. Nếu nhiều yếu tố đổi cùng lúc, khó biết lỗi do đâu.
+Lock down at minimum: **Git commit**, **ansible-core patch version**, **Python**, **Jinja2**, **collections**, **EE image digest**, **inventory revision**, and environment/credential sources. If multiple factors change simultaneously, pinpointing failures becomes difficult.
 
-## 3. Conditionals từ 2.19: kết quả phải là boolean
+## 3. Conditionals in 2.19: results must be boolean
 
-Ansible 2.19 phát hiện điều kiện có kết quả không phải boolean và theo mặc định báo lỗi. Trong các bản cũ, nhiều giá trị như chuỗi không rỗng hoặc dict không rỗng bị coi là **truthy**, đôi khi làm che lỗi logic.
+Ansible 2.19 detects conditionals yielding non-boolean results and fails by default. In older releases, values such as non-empty strings or non-empty dicts were treated as **truthy**, sometimes hiding logic bugs.
 
-### 3.1. Chuỗi truthy không còn là điều kiện hợp lệ
+### 3.1. Truthy strings are no longer valid conditions
 
-**Không nên dùng:**
+**Avoid:**
 
 ~~~yaml
 ---
-- name: Ví dụ điều kiện sai kiểu
+- name: Example mistyped conditional
   hosts: localhost
   gather_facts: false
   tasks:
-    - name: Điều kiện dựa vào chuỗi hostname
+    - name: Conditional based on hostname string
       ansible.builtin.debug:
-        msg: Hostname tồn tại
+        msg: Hostname exists
       when: inventory_hostname
 ~~~
 
-**Nên dùng boolean rõ ràng:**
+**Use an explicit boolean:**
 
 ~~~yaml
-- name: Kiểm tra hostname không rỗng
+- name: Check hostname is non-empty
   ansible.builtin.assert:
     that:
       - inventory_hostname is defined
       - inventory_hostname | length > 0
 ~~~
 
-Biểu thức **inventory_hostname | length > 0** trả boolean. Với biến dạng chuỗi trong **when**, viết phép so sánh hoặc test có kết quả boolean, không dựa vào một chuỗi tự chuyển sang true.
+The expression **inventory_hostname | length > 0** returns a boolean. For string variables in **when**, write a comparison or test returning a boolean instead of relying on a string evaluating as true.
 
-### 3.2. Một phần của biểu thức bị đặt trong dấu nháy
+### 3.2. Part of an expression wrapped in quotes
 
-**Sai ý định:**
+**Unintended logic:**
 
 ~~~yaml
-- name: Điều kiện có nhánh chuỗi luôn truthy
+- name: Condition with a string branch that is always truthy
   ansible.builtin.assert:
     that:
       - "inventory_hostname is defined and 'inventory_hostname | length > 0'"
 ~~~
 
-Phần sau **and** là một string literal, không phải lệnh kiểm tra độ dài. Sửa:
+The portion after **and** is a string literal, not a length check. Fix:
 
 ~~~yaml
-- name: Điều kiện so sánh đúng
+- name: Proper comparison condition
   ansible.builtin.assert:
     that:
       - inventory_hostname is defined and inventory_hostname | length > 0
 ~~~
 
-### 3.3. YAML parsing có thể biến một expression thành dict
+### 3.3. YAML parsing can turn an expression into a dict
 
-Trong YAML, dấu hai chấm và khoảng trắng có thể được hiểu là một mapping, khiến **assert.that** nhận object thay vì expression string.
+In YAML, a colon followed by a space can be interpreted as a mapping, causing **assert.that** to receive an object instead of an expression string.
 
-**Dễ lỗi:**
+**Error-prone:**
 
 ~~~yaml
-- name: Kiểm tra một message có dấu hai chấm
+- name: Check a message containing a colon
   ansible.builtin.assert:
     that:
       - result.msg == "key: value"
 ~~~
 
-**An toàn hơn:**
+**Safer:**
 
 ~~~yaml
-- name: Bảo toàn cả biểu thức dưới dạng string YAML
+- name: Preserve entire expression as a YAML string
   ansible.builtin.assert:
     that:
       - 'result.msg == "key: value"'
 ~~~
 
-Khi câu điều kiện chứa ký tự YAML đặc biệt, quote cả expression; không nhầm dấu quote bên trong expression với dấu quote của YAML.
+When a conditional contains special YAML characters, quote the entire expression; do not confuse quotes inside the expression with YAML quotes.
 
-### 3.4. Sai dấu phẩy hoặc thứ tự toán tử
+### 3.4. Stray commas or operator precedence
 
-Ví dụ **1 == 2,** không phải một boolean expression hợp lệ của Ansible. Một số lỗi cú pháp trước đây có thể bị che thành giá trị truthy. Tương tự, **~** nối chuỗi có thứ tự ưu tiên khác phép kiểm tra **is**:
+For example, **1 == 2,** is not a valid Ansible boolean expression. Some syntax mistakes were previously masked as truthy values. Likewise, **~** string concatenation has different precedence from the **is** test:
 
 ~~~yaml
-# Dễ ra biểu thức sai ý nghĩa
+# Easily produces an unintended expression
 - ansible.builtin.assert:
     that:
       - inventory_hostname is contains "local" ~ "host"
 ~~~
 
-Chỉ rõ ngoặc nếu muốn nối chuỗi rồi kiểm tra:
+Use explicit parentheses if you want to concatenate strings before testing:
 
 ~~~yaml
 - ansible.builtin.assert:
@@ -156,18 +156,18 @@ Chỉ rõ ngoặc nếu muốn nối chuỗi rồi kiểm tra:
       - inventory_hostname is contains("local" ~ "host")
 ~~~
 
-**Quy tắc nâng cấp:** với mọi điều kiện quan trọng, có thể trả lời rõ *biểu thức cuối cùng có kiểu boolean không?* và *nó có đúng ý định kiểm tra không?*. Đừng chỉ thêm **| bool** bừa bãi để làm 2.19 chấp nhận; phép chuyển đổi có thể che dữ liệu sai schema.
+**Upgrade rule:** for every important conditional, be ready to answer *does the final expression have boolean type?* and *does it match the intended check?*. Do not blindly slap on **| bool** to appease 2.19; coercion can mask malformed data schemas.
 
-## 4. Không còn multi-pass templating cho biểu thức động
+## 4. No more multi-pass templating for dynamic expressions
 
-Trước đây có nội dung dựa vào việc một chuỗi được render Jinja rồi **được diễn giải thêm lần nữa như expression**. Mô hình đó không an toàn nếu chuỗi do nguồn ngoài điều khiển, bởi Jinja expression có thể thực thi code trên controller.
+Previously, some content relied on rendering a string with Jinja and then **re-evaluating it as an expression**. That pattern is unsafe if strings are controlled by external sources, since Jinja expressions can execute code on the controller.
 
-### 4.1. Không chèn dấu {{ }} bên trong conditional expression
+### 4.1. Do not embed {{ }} inside conditional expressions
 
-**Không hợp lệ:**
+**Invalid:**
 
 ~~~yaml
-- name: Biểu thức bị lồng template
+- name: Nested template expression
   ansible.builtin.assert:
     that:
       - "1 + {{ value }} == 2"
@@ -175,10 +175,10 @@ Trước đây có nội dung dựa vào việc một chuỗi được render Ji
     value: 1
 ~~~
 
-**Đúng:**
+**Correct:**
 
 ~~~yaml
-- name: Dùng tham chiếu biến trực tiếp trong expression
+- name: Reference variable directly in expression
   ansible.builtin.assert:
     that:
       - 1 + value == 2
@@ -186,14 +186,14 @@ Trước đây có nội dung dựa vào việc một chuỗi được render Ji
     value: 1
 ~~~
 
-Trong **when/that/failed_when/until**, dùng cú pháp expression Jinja trực tiếp, không bọc biến bằng **{{ }}**. Còn trong chuỗi cần render như **msg**, **dest** hoặc nội dung template, **{{ }}** có vai trò bình thường.
+In **when/that/failed_when/until**, use Jinja expression syntax directly without wrapping variables in **{{ }}**. In strings meant to be rendered such as **msg**, **dest**, or template files, **{{ }}** works normally.
 
-### 4.2. Không xây toán tử điều kiện từ một chuỗi
+### 4.2. Do not build conditional operators from a string
 
-**Không nên dùng:**
+**Avoid:**
 
 ~~~yaml
-- name: Ghép toán tử động để quyết định PASS
+- name: Concatenate operator dynamically to decide PASS
   ansible.builtin.assert:
     that:
       - "inventory_hostname {{ comparison }} 'localhost'"
@@ -201,10 +201,10 @@ Trong **when/that/failed_when/until**, dùng cú pháp expression Jinja trực t
     comparison: "=="
 ~~~
 
-Biểu thức cần là code được định nghĩa bởi playbook, không phải một đoạn source được tạo động từ string. Nếu muốn chọn kiểu so sánh theo metadata, **khai báo các trường hợp hợp lệ**:
+Expressions should be playbook-defined code, not source code built dynamically from strings. If you want to choose comparison modes via metadata, **declare the allowed cases explicitly**:
 
 ~~~yaml
-- name: Chỉ hỗ trợ hai chế độ đã được duyệt
+- name: Support only two approved modes
   ansible.builtin.assert:
     that:
       - comparison_mode in ['exact', 'prefix']
@@ -218,78 +218,78 @@ Biểu thức cần là code được định nghĩa bởi playbook, không ph�
     expected_prefix: local
 ~~~
 
-Lưu ý **expected_prefix** trong ví dụ phải là một pattern đã được kiểm soát; nếu giá trị từ bên ngoài được ghép vào regex, cần validate/escape phù hợp. Với dữ liệu chỉ cần kiểm tra tiền tố chuỗi, có thể chọn phép xử lý chuỗi an toàn thay vì tự xây regex.
+Note that **expected_prefix** in the example must be a controlled pattern; if an external value is concatenated into a regex, validate/escape it properly. If you only need to check a string prefix, safe string operations can be used instead of building a regex.
 
-**Không có lựa chọn “bật lại đánh giá nhiều lần” an toàn cho dữ liệu không tin cậy.** Cách sửa bền vững là tách **dữ liệu** khỏi **cú pháp biểu thức**.
+**There is no safe "re-enable multi-pass evaluation" option for untrusted data.** The durable fix is separating **data** from **expression syntax**.
 
-## 5. Data Tagging và mô hình tin cậy mới của template
+## 5. Data Tagging and the new template trust model
 
-Một thay đổi mang ý nghĩa bảo mật lớn trong 2.19 là **đảo mô hình template trust**:
+A major security-oriented change in 2.19 is **inverting the template trust model**:
 
-- **Trước 2.19:** phần lớn chuỗi được mặc định xem như có thể render Jinja, ngoại trừ các chuỗi được bọc dấu hiệu **unsafe** từ nguồn không tin cậy.
-- **Từ 2.19:** chỉ chuỗi **được đánh dấu đến từ nguồn đáng tin** mới có thể được coi là template để render; chuỗi ngoài không có trust tag được sử dụng như dữ liệu.
-- Dữ liệu không đáng tin **vẫn được tham chiếu bên trong template đáng tin**. Điều bị chặn là coi chính chuỗi không đáng tin ấy thành source Jinja và thực thi.
+- **Before 2.19:** most strings were treated by default as renderable Jinja templates, except strings wrapped as **unsafe** from untrusted sources.
+- **From 2.19:** only strings **tagged as coming from a trusted source** are treated as templates to render; external strings without a trust tag are handled as data.
+- Untrusted data **can still be referenced inside a trusted template**. What is blocked is turning the untrusted string itself into Jinja source code and executing it.
 
-Sự khác biệt này quan trọng vì một chuỗi được trả về từ API, module hoặc inventory plugin có thể chứa ký tự giống biểu thức Jinja. Nó **không được phép tự trở thành code** chỉ vì một biến khác tham chiếu nó.
+This distinction matters because a string returned from an API, module, or inventory plugin may contain characters resembling Jinja expressions. It **must not become executable code** simply because another variable references it.
 
-### Ví dụ mang tính khái niệm
+### Conceptual example
 
-Tưởng tượng module đọc một trường description từ API với giá trị văn bản:
+Imagine a module reads a description field from an API with text value:
 
 ~~~text
 Hello {{ inventory_hostname }}
 ~~~
 
-Nếu description đến từ nguồn bên ngoài không tin cậy, bạn không nên thiết kế playbook với kỳ vọng **dòng trên sẽ được render lại** thành hostname. Hãy coi nó là **text data**, có thể hiển thị hoặc ghi theo policy. Muốn tạo lời chào có hostname, đặt cú pháp Jinja trong template do bạn review:
+If the description comes from an untrusted external source, do not design the playbook expecting **the line above to be re-rendered** into the hostname. Treat it as **text data** that can be displayed or written per policy. To build a greeting containing the hostname, put Jinja syntax inside a template you review:
 
 ~~~jinja2
 Hello {{ inventory_hostname }}
 ~~~
 
-Đừng “sửa” bằng cách tạo một cơ chế tùy ý render string trả từ API; điều đó có thể làm mất ranh giới tin cậy mà 2.19 chủ động bảo vệ.
+Do not "fix" this by building a custom mechanism to arbitrarily render strings returned from APIs; doing so breaks the trust boundary 2.19 actively protects.
 
-### Nguồn thường được đánh dấu đáng tin
+### Sources usually marked trusted
 
-Theo Porting Guide, phần lớn chuỗi template đến từ **playbooks, roles, variable files và phần lớn inventory plugins built-in** được xử lý để giữ khả năng tương thích. Điều này **không đồng nghĩa mọi file/biến đều an toàn** nếu người không tin cậy có quyền sửa repository.
+According to the Porting Guide, most template strings coming from **playbooks, roles, variable files, and most built-in inventory plugins** are handled to maintain compatibility. This **does not mean every file/variable is safe** if untrusted actors have write access to the repository.
 
-**Template trust tag là cơ chế engine**, còn Git review, phân quyền repository, Vault và hạn chế quyền runner vẫn bắt buộc.
+**Template trust tags are an engine mechanism**, while Git reviews, repository permissions, Vault, and runner privilege limits remain mandatory.
 
-### Khi cần điều tra chuỗi không được render
+### When investigating unrendered strings
 
-Tài liệu 2.19 mô tả biến môi trường thử nghiệm:
+The 2.19 docs describe an experimental environment variable:
 
 ~~~bash
-# Chỉ bật khi điều tra/lab, không phải giải pháp production lâu dài
+# Enable only during investigation/lab, not a long-term production solution
 _ANSIBLE_TEMPLAR_UNTRUSTED_TEMPLATE_BEHAVIOR=warning \
   ansible-playbook -i inventories/lab/hosts.yml site.yml
 ~~~
 
-Giá trị được mô tả gồm **ignore** (mặc định: dùng như chuỗi gốc), **warning**, **error**. Tùy chọn này được Ansible ghi rõ là **experimental, có thể thay đổi**, và nên dùng để tìm nguồn string không đáng tin chứ không phải cấp trust cho chúng.
+Documented values include **ignore** (default: use as raw string), **warning**, and **error**. Ansible explicitly marks this option as **experimental and subject to change**; use it to locate untrusted string sources rather than to grant them trust.
 
-**Ranh giới đúng:** thay đổi cách thiết kế template hoặc nguồn dữ liệu; không gắn trust bừa bãi để cố phục hồi việc thực thi chuỗi không đáng tin.
+**Proper boundary:** redesign the template or data source; do not apply trust indiscriminately to restore execution of untrusted strings.
 
-## 6. Jinja native mode là chế độ duy nhất: giữ kiểu dữ liệu rõ ràng
+## 6. Native Jinja mode is the only mode: keep data types explicit
 
-Trước 2.19, Ansible có hai kiểu templating liên quan đến native/string mode; một số kết quả chuỗi còn được phân tích lại như Python literals. Từ 2.19, **native Jinja mode luôn được dùng** và **không còn bước đánh giá literal cuối**. Tùy chọn cấu hình chọn chế độ native cũ đã bị deprecated và không còn tác dụng.
+Before 2.19, Ansible had two templating modes related to native/string output; some string results were also re-parsed as Python literals. From 2.19, **native Jinja mode is always used** and the **final literal evaluation pass is removed**. The old config option to select native mode is deprecated and has no effect.
 
-Hệ quả thực tế: kết quả **list** vẫn là list khi pipeline filter xử lý phần tử theo kiểu dữ liệu, còn một filter tạo **chuỗi biểu diễn list** không được ngầm chuyển lại thành list.
+Practical consequence: a **list** remains a list when filter pipelines process items by type, while a filter producing a **string representation of a list** is not silently turned back into a list.
 
-### 6.1. Lỗi: áp dụng replace trực tiếp vào list
+### 6.1. Mistake: applying replace directly to a list
 
-**Dễ lỗi kiểu:**
+**Type-error prone:**
 
 ~~~yaml
-- name: Dùng replace như filter chuỗi trên cả list
+- name: Use string filter replace on an entire list
   ansible.builtin.debug:
     msg: "{{ ['test1', 'test2'] | replace('test', 'prod') }}"
 ~~~
 
-**replace** xử lý string; khi nhận list, nó có thể tạo một string biểu diễn list. Kết quả giống văn bản **['prod1', 'prod2']** nhưng **kiểu thật là string**, không phải list.
+**replace** operates on strings; when given a list, it can produce a string representation of the list. The output looks like **['prod1', 'prod2']**, yet its **actual type is string**, not list.
 
-**Sửa:**
+**Fix:**
 
 ~~~yaml
-- name: Áp dụng replace cho từng phần tử
+- name: Apply replace to each item
   ansible.builtin.debug:
     msg: >-
       {{
@@ -299,26 +299,26 @@ Hệ quả thực tế: kết quả **list** vẫn là list khi pipeline filter 
       }}
 ~~~
 
-Kết quả mang kiểu list gồm **prod1** và **prod2**. Việc thêm **| list** ở đây minh bạch rằng giá trị cuối là danh sách được materialize, thích hợp khi pass cho module nhận list.
+The result has type list containing **prod1** and **prod2**. Adding **| list** makes it explicit that the final value is a materialized list, suitable for passing to modules expecting a list.
 
-### 6.2. Không phụ thuộc vào chuỗi “trông giống JSON/list”
+### 6.2. Do not rely on strings that "look like JSON/lists"
 
-Nếu nhận một chuỗi JSON từ API/file và muốn list/dict, **parse tường minh**:
+If you receive a JSON string from an API/file and want a list/dict, **parse explicitly**:
 
 ~~~yaml
-- name: Chuyển chuỗi JSON thành cấu trúc
+- name: Convert JSON string to structure
   ansible.builtin.set_fact:
     parsed_items: "{{ json_payload | from_json }}"
 ~~~
 
-Trong ví dụ, **json_payload** phải có nguồn và schema đã được kiểm tra, đồng thời giới hạn kích thước trước parse nếu là dữ liệu lớn. Không dựa vào hành vi cũ tự diễn giải một chuỗi giống **[1, 2]** thành list.
+In the example, **json_payload** must have a verified source and schema, and size limits before parsing if data can be large. Do not rely on old behavior that automatically interpreted a string like **[1, 2]** as a list.
 
-Khi bắt buộc chuyển sang chuỗi để ghi file/HTTP body, dùng **to_json**, **to_yaml**, **string** hoặc cơ chế render thích hợp, và chọn định dạng rõ ràng.
+When converting to a string for writing files or HTTP bodies, use **to_json**, **to_yaml**, **string**, or an appropriate rendering mechanism with an explicit format.
 
-### 6.3. Xác nhận kiểu dữ liệu chứ không chỉ giá trị hiển thị
+### 6.3. Assert data types, not just displayed values
 
 ~~~yaml
-- name: Ràng buộc schema đầu ra
+- name: Enforce output schema
   ansible.builtin.assert:
     that:
       - service_ports is sequence
@@ -327,16 +327,16 @@ Khi bắt buộc chuyển sang chuỗi để ghi file/HTTP body, dùng **to_json
       - service_ports[0] is integer
 ~~~
 
-Một debug nhìn giống **[8080, 8443]** chưa chắc chứng minh biến có kiểu list; cần **assert/test** để giữ hợp đồng với module và template.
+Debug output looking like **[8080, 8443]** does not prove a variable is a list; use **assert/tests** to uphold contracts with modules and templates.
 
-## 7. Giá trị None và chuỗi rỗng cần được phân biệt
+## 7. Distinguish `None` from empty strings
 
-Trong các bản trước, một số template trả **None** đã ngầm trở thành **chuỗi rỗng**. Từ 2.19, giá trị cuối có thể giữ **None**. Điều này ảnh hưởng input module, test **is none**, việc ghi file hoặc biến được dùng trong conditionals.
+In earlier versions, some templates returning **None** silently became an **empty string**. Starting in 2.19, final values can preserve **None**. This affects module inputs, **is none** tests, file writes, and variables used in conditionals.
 
-Ví dụ template không có nhánh else:
+Example template without an else branch:
 
 ~~~yaml
-- name: Biểu thức có thể trả None
+- name: Expression that may return None
   ansible.builtin.set_fact:
     display_text: |-
       {% if feature_enabled %}enabled{% endif %}
@@ -344,10 +344,10 @@ Ví dụ template không có nhánh else:
     feature_enabled: false
 ~~~
 
-Nếu thiết kế yêu cầu **display_text** luôn là chuỗi, trả giá trị mặc định **tường minh**:
+If the design requires **display_text** to always be a string, return a default **explicitly**:
 
 ~~~yaml
-- name: Luôn trả text khi cần chuỗi
+- name: Always return text when a string is required
   ansible.builtin.set_fact:
     display_text: |-
       {% if feature_enabled %}enabled{% else %}{{ "" }}{% endif %}
@@ -355,58 +355,58 @@ Nếu thiết kế yêu cầu **display_text** luôn là chuỗi, trả giá tr�
     feature_enabled: false
 ~~~
 
-Nếu nghiệp vụ chấp nhận **None**, kiểm tra nó đúng nghĩa thay vì cố ép sang **""**:
+If business logic accepts **None**, test for it explicitly instead of forcing coercion to **""**:
 
 ~~~yaml
-- name: Ví dụ xác định fallback cho nullable
+- name: Example defining nullable fallback
   ansible.builtin.set_fact:
     output_text: "{{ maybe_text if maybe_text is not none else '' }}"
 ~~~
 
-Mẫu trên giả định **maybe_text** đã được định nghĩa. Nếu biến còn có thể undefined, hãy xác định chính sách riêng bằng **is defined** và **default**.
+The pattern above assumes **maybe_text** is defined. If the variable might also be undefined, define a separate policy using **is defined** and **default**.
 
-**Chi tiết theo bản vá:** Porting Guide ghi rõ **từ ansible-core 2.19.1**, module options loại **string** chấp nhận **None** và chuyển thành chuỗi rỗng. Vì vậy, lỗi ở 2.19.0 và các bản vá sau có thể khác nhau. Tuy nhiên, **không dựa vào ép kiểu ngầm** khi logic nghiệp vụ cần phân biệt giá trị vắng mặt với chuỗi rỗng.
+**Patch-level detail:** the Porting Guide specifically notes that **from ansible-core 2.19.1**, module options of type **string** accept **None** and convert it to an empty string. Thus, behavior in 2.19.0 and later patches can differ. Still, **do not rely on implicit coercion** when business logic needs to distinguish a missing value from an empty string.
 
-## 8. range() trả range object: đổi sang list khi cần
+## 8. `range()` returns a range object: convert to list when needed
 
-Jinja **range()** trước đây cho kết quả phụ thuộc ngữ cảnh/native mode. Từ 2.19, nó giữ **range object**, và một giá trị **range** độc lập không phải kiểu được hỗ trợ để lưu như biến kết quả cuối.
+Jinja's **range()** previously yielded context/native-mode dependent results. From 2.19, it stays a **range object**, and a standalone **range** value is not a supported type for storing as a final result variable.
 
-**Có thể lỗi ở vị trí cần một list:**
+**May error where a list is expected:**
 
 ~~~yaml
-- name: Loop với range chưa chuyển
+- name: Loop with unconverted range
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ range(0, 3) }}"
 ~~~
 
-**Nên chuyển tường minh:**
+**Convert explicitly:**
 
 ~~~yaml
-- name: Loop trên list có ba phần tử
+- name: Loop over a three-element list
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ range(0, 3) | list }}"
 ~~~
 
-Với **range** lồng trong list, cũng phải quyết định bạn muốn giữ **dữ liệu list** hay chuỗi biểu diễn:
+For **range** nested inside lists, also decide whether you want **list data** or a string representation:
 
 ~~~yaml
-- name: Chuyển từng range thành list
+- name: Convert each range into a list
   ansible.builtin.debug:
     msg: "{{ [range(0, 2), range(7, 10)] | map('list') | list }}"
 ~~~
 
-Tránh tạo range cực lớn rồi **| list** trong một biến chỉ để đếm số phần tử; việc materialize có thể tiêu tốn đáng kể RAM. Nếu cần danh sách thật, xác định giới hạn phần tử và kiểm soát size trước khi mở rộng.
+Avoid creating huge ranges and piping to **| list** in a variable just to count elements; materialization can consume substantial RAM. If a real list is needed, bound element counts and check size before expanding.
 
-## 9. Lazy templating: chỉ đánh giá phần tử được truy cập
+## 9. Lazy templating: evaluate only accessed elements
 
-2.19 trì hoãn nhiều thao tác resolve/recursive templating cho đến khi giá trị thực sự được sử dụng. Các kết quả trung gian có thể được cache trong **một template operation**, giảm việc render lặp những cấu trúc lớn.
+2.19 defers many resolution/recursive templating steps until a value is actually used. Intermediate results can be cached within **a single template operation**, reducing repeated rendering of large structures.
 
-Ví dụ:
+Example:
 
 ~~~yaml
-- name: Kiểm tra biến lồng với giá trị chưa xác định
+- name: Check nested variable with undefined value
   ansible.builtin.assert:
     that:
       - complex_var is defined
@@ -416,12 +416,12 @@ Ví dụ:
       nested: "{{ missing_reference }}"
 ~~~
 
-Với lazy templating, container **complex_var** có thể được xem là đã định nghĩa ngay cả khi phần tử **nested** bên trong chưa resolve được. Khi truy cập chính **complex_var.nested**, lỗi/undefined mới bộc lộ.
+With lazy templating, the container **complex_var** may be considered defined even when **nested** inside it cannot resolve. When **complex_var.nested** itself is accessed, the error/undefined surfaces.
 
-### 9.1. default trên container không giống default trên field
+### 9.1. `default` on container differs from `default` on field
 
 ~~~yaml
-- name: Chỉ minh họa khác biệt về thời điểm truy cập
+- name: Illustrate difference in evaluation timing
   ansible.builtin.assert:
     that:
       - complex_var is defined
@@ -434,10 +434,10 @@ Với lazy templating, container **complex_var** có thể được xem là đã
       nested: safe
 ~~~
 
-**default(fallback)** ở cấp **complex_var** không có lý do để áp dụng, vì object container đã tồn tại. Nếu muốn fallback cho chính nested field, phải đặt logic vào **cấp field** và xét đúng trường hợp undefined:
+**default(fallback)** at the **complex_var** level has no reason to apply because the container object exists. To provide a fallback for the nested field itself, place the logic at the **field level** and handle undefined properly:
 
 ~~~yaml
-- name: Lấy fallback cho trường nested
+- name: Provide fallback for nested field
   ansible.builtin.set_fact:
     effective_nested: "{{ complex_var.nested | default('safe') }}"
   vars:
@@ -445,116 +445,116 @@ Với lazy templating, container **complex_var** có thể được xem là đã
       nested: "{{ missing_reference }}"
 ~~~
 
-Dùng default theo từng field có thể giúp logic rõ ràng hơn, nhưng **không nên mặc định che lỗi** nếu missing_reference phải là biến bắt buộc. Trong trường hợp đó hãy dùng **assert/mandatory** để dừng play thay vì silently fallback.
+Using per-field defaults can clarify logic, yet **do not silently mask errors** if `missing_reference` should be mandatory. In that case use **assert/mandatory** to stop the play rather than silently falling back.
 
-### 9.2. Tối ưu hóa không đồng nghĩa lỗi đã biến mất
+### 9.2. Optimization does not mean bugs disappeared
 
-Lazy evaluation có thể khiến lỗi trong nhánh dữ liệu **chưa dùng** không xuất hiện, hoặc xuất hiện **muộn hơn** khi plugin truy cập sâu. Vì vậy, khi nâng cấp:
+Lazy evaluation can prevent errors in **unused** data branches from appearing, or make them surface **later** when a plugin accesses deeply. Therefore, during upgrades:
 
-- Kiểm tra field thực sự cần sử dụng, không chỉ test container **is defined**.
-- Xác định biến nào bắt buộc bằng **assert**.
-- Thêm test cho nhánh optional và nhánh có undefined.
-- Với dữ liệu hostvars lớn, không serialize mọi biến chỉ để “kiểm tra” — thao tác đó có thể buộc engine đánh giá nhiều dữ liệu và có nguy cơ làm lộ secrets.
+- Check the fields actually needed, not just container **is defined**.
+- Enforce mandatory variables with **assert**.
+- Add tests for optional branches and branches containing undefined values.
+- For large `hostvars`, do not serialize all variables just to "check" them — doing so can force evaluation of lots of data and risk exposing secrets.
 
-## 10. omit trong loop không truyền placeholder như trước
+## 10. `omit` in loops no longer leaks placeholders as before
 
-Placeholder **omit** được Ansible dùng để bỏ hẳn một tham số tùy chọn. Trong 2.19, giá trị resolve thành **omit** trong loop item có thể bị loại ngay khi item được template, thay vì “rò” sang bước template của task.
+Ansible uses the **omit** placeholder to omit an optional parameter completely. In 2.19, values resolving to **omit** inside a loop item can be dropped as the item is templated, instead of "leaking" through to the task's templating step.
 
-**Cách cũ dễ lỗi:**
+**Old error-prone pattern:**
 
 ~~~yaml
-- name: Item có field được bỏ qua
+- name: Item with an omitted field
   ansible.builtin.debug:
     msg: "{{ item.msg }}"
   loop:
     - msg: "{{ omit }}"
 ~~~
 
-**Cách tương thích hơn:**
+**More compatible pattern:**
 
 ~~~yaml
-- name: Chuyển undefined thành omit ở vị trí tham số task
+- name: Turn undefined into omit at the task argument site
   ansible.builtin.debug:
     msg: "{{ item.msg | default(omit) }}"
   loop:
     - msg: "{{ omit }}"
 ~~~
 
-Ví dụ debug đơn giản giúp thấy cơ chế; trong thực tế **default(omit)** thường dùng ở **tham số module tùy chọn**. Khi key có thể vắng mặt trong loop item, dùng **item.key | default(omit)** ngay ở nơi truyền tham số cho module.
+The simple debug example demonstrates the mechanism; in practice **default(omit)** is used on **optional module parameters**. When a key may be missing from a loop item, write **item.key | default(omit)** right where the module parameter is passed.
 
-**Đừng dùng omit để bỏ qua một kiểm tra bảo mật bắt buộc.** Nếu file owner, IAM policy hay host scope phải được chỉ định, thiếu key nên làm task FAIL bằng assert trước, chứ không bỏ trường đó một cách im lặng.
+**Do not use omit to skip a mandatory security check.** If a file owner, IAM policy, or host scope must be specified, a missing key should FAIL the task via assert beforehand rather than silently omitting the field.
 
-## 11. Undefined được phát hiện rõ hơn ở filter và test
+## 11. Undefined detected more strictly in filters and tests
 
-Một số filter/test Jinja cũ xử lý giá trị undefined bằng cách vô tình che lỗi. Trong 2.19, những tham chiếu sai đến phần tử của kết quả module có thể được phát hiện.
+Some legacy Jinja filters/tests handled undefined values in ways that accidentally hid bugs. In 2.19, invalid references into module result attributes are more likely to be caught.
 
-Ví dụ **stat** trả thuộc tính trạng thái trong **result.stat**:
+For example, **stat** returns status attributes under **result.stat**:
 
-**Sai:**
+**Wrong:**
 
 ~~~yaml
-- name: Kiểm tra stat với path không tồn tại
+- name: Check stat with nonexistent path
   ansible.builtin.stat:
     path: /does-not-exist
   register: file_result
   failed_when: file_result.exists is false
 ~~~
 
-**Sửa:**
+**Fix:**
 
 ~~~yaml
-- name: Kiểm tra chính xác schema stat result
+- name: Check exact stat result schema
   ansible.builtin.stat:
     path: /does-not-exist
   register: file_result
   failed_when: file_result.stat.exists is false
 ~~~
 
-Trong ví dụ này **failed_when** làm task báo FAIL nếu path vắng mặt, nhằm mô tả chủ đích kiểm tra. Thực tế có thể dùng task **assert** riêng cho dễ đọc:
+In this example **failed_when** causes the task to FAIL if the path is absent, illustrating the check's intent. In practice, a separate **assert** task can be clearer:
 
 ~~~yaml
-- name: Yêu cầu file phải tồn tại
+- name: Require file to exist
   ansible.builtin.assert:
     that:
       - file_result.stat.exists
 ~~~
 
-Một lỗi schema kiểu **file_result.exists** có thể đã bị che khi đi qua **is false** ở bản cũ; nay nó không còn được xử lý như trường hợp giá trị false hợp lệ. Cần **đọc tài liệu return values của module**, không chỉ sửa bằng **| default(false)** để làm lỗi biến mất.
+A schema bug like **file_result.exists** could have been masked when passing through **is false** in older releases; it is no longer treated as a valid false value. **Read module return values documentation** rather than slapping on **| default(false)** just to make the error disappear.
 
-### Xử lý fallback phải đúng ý nghĩa
+### Handling fallbacks meaningfully
 
-- **is defined**: biến/field có tồn tại không?
-- **is undefined**: biến/field không tồn tại?
-- **is none**: tồn tại nhưng giá trị là None?
-- **| default(...)**: fallback cho undefined; khi cần xử lý giá trị false/empty cũng phải chọn rõ semantics của filter.
-- **assert**: biểu đạt điều kiện nghiệp vụ bắt buộc phải đạt.
+- **is defined**: does the variable/field exist?
+- **is undefined**: is the variable/field absent?
+- **is none**: does it exist with a value of None?
+- **| default(...)**: fallback for undefined; when handling false/empty values, explicitly choose the filter's semantics.
+- **assert**: expresses a mandatory business condition that must pass.
 
-Nếu một trường bắt buộc từ API/module bị thiếu, **FAIL rõ ràng** thường an toàn hơn trả fallback rỗng rồi tiếp tục cấu hình production.
+If a required field from an API/module is missing, **failing explicitly** is usually safer than returning an empty fallback and continuing production configuration.
 
-## 12. vars_files và giới hạn scope của biến
+## 12. `vars_files` and variable scope boundaries
 
-Porting Guide chỉ ra rằng một số tham chiếu biến undefined trong đường dẫn **vars_files** trước kia bị bỏ qua im lặng, còn từ 2.19 sẽ xuất hiện warning.
+The Porting Guide notes that some undefined variable references in **vars_files** paths were previously ignored silently, whereas from 2.19 a warning appears.
 
-Ví dụ khó hoạt động theo mong đợi:
+Example unlikely to behave as expected:
 
 ~~~yaml
 ---
-- name: Ví dụ vars_files tham chiếu biến không có tại play scope
+- name: Example vars_files referencing a variable absent at play scope
   hosts: all
   vars_files:
     - "{{ inventory_dir }}/vars_files/bar.yml"
   tasks:
     - ansible.builtin.debug:
-        msg: Kiểm tra vars_files
+        msg: Check vars_files
 ~~~
 
-**inventory_dir** trong ngữ cảnh này có thể là biến có scope theo host, không khả dụng ở thời điểm **vars_files** được xử lý ở play level. Tăng độ verbose không làm thay đổi quy tắc scope.
+**inventory_dir** in this context can be a host-scoped variable, unavailable when **vars_files** is processed at the play level. Increasing verbosity does not alter scoping rules.
 
-Thay vì dựa vào biến chưa có, có thể tổ chức đường dẫn **tương đối với playbook** hoặc dùng biến hợp lệ ở scope thích hợp, sau khi xác minh path resolution thực tế:
+Instead of relying on an unavailable variable, organize paths **relative to the playbook** or use variables valid in the appropriate scope after verifying actual path resolution:
 
 ~~~yaml
 ---
-- name: Nạp vars file cạnh playbook bằng đường dẫn đã kiểm soát
+- name: Load vars file beside playbook using controlled path
   hosts: all
   vars_files:
     - "{{ playbook_dir }}/vars_files/bar.yml"
@@ -564,22 +564,22 @@ Thay vì dựa vào biến chưa có, có thể tổ chức đường dẫn **t�
           - example_setting is defined
 ~~~
 
-Ví dụ giả định file **vars_files/bar.yml** tồn tại trong thư mục playbook. Với biến cấu hình riêng cho host/group, ưu tiên **group_vars/host_vars** hoặc cơ chế nạp biến ở task phù hợp thay vì buộc host-scoped variables xuất hiện tại play scope.
+The example assumes **vars_files/bar.yml** exists in the playbook directory. For host/group-specific configuration variables, prefer **group_vars/host_vars** or task-level variable loading rather than forcing host-scoped variables into play scope.
 
-Warning là tín hiệu cần rà soát: một vars file lẽ ra phải nạp nhưng bị bỏ qua có thể khiến playbook dùng defaults không mong muốn.
+A warning is a signal to audit: a vars file meant to be loaded yet skipped can cause the playbook to fall back to unintended defaults.
 
-## 13. bool filter và điều kiện async_status
+## 13. `bool` filter and `async_status` conditions
 
-Có hai trường hợp liên quan nhưng không hoàn toàn trùng với các thay đổi core engine.
+Two related cases do not entirely overlap with core engine changes.
 
-### 13.1. bool filter phải nhận input được hỗ trợ
+### 13.1. `bool` filter must receive supported inputs
 
-Từ 2.19, **ansible.builtin.bool** chỉ nhận một tập giá trị boolean quen thuộc, như **True/False**, **1/0**, chuỗi không phân biệt hoa thường **yes/no**, **on/off**, **true/false**, **"1"/"0"**. Các giá trị khác có thể cho deprecation warning, thay vì được chuyển đổi rộng theo truthiness của Python.
+From 2.19, **ansible.builtin.bool** accepts only a familiar set of boolean values, such as **True/False**, **1/0**, and case-insensitive strings **yes/no**, **on/off**, **true/false**, **"1"/"0"**. Other values can emit deprecation warnings instead of broad Python truthiness conversion.
 
-Ví dụ không nên dựa vào:
+Example not to rely on:
 
 ~~~yaml
-- name: Không dùng bool để diễn giải chuỗi bất kỳ
+- name: Do not use bool to interpret arbitrary strings
   ansible.builtin.assert:
     that:
       - app_mode | bool
@@ -587,10 +587,10 @@ Ví dụ không nên dựa vào:
     app_mode: enterprise
 ~~~
 
-**enterprise** không phải một cách biểu diễn boolean. Nếu nghiệp vụ có danh sách mode, hãy kiểm tra membership:
+**enterprise** is not a boolean representation. If business logic has a list of modes, check membership:
 
 ~~~yaml
-- name: Mode phải thuộc enum được duyệt
+- name: Mode must belong to approved enum
   ansible.builtin.assert:
     that:
       - app_mode in ['standard', 'enterprise']
@@ -598,14 +598,14 @@ Ví dụ không nên dựa vào:
     app_mode: enterprise
 ~~~
 
-Nếu input là một feature flag, chuẩn hóa schema tại nguồn để có boolean thật, rồi kiểm tra rõ ràng. Porting Guide ghi các coercion không hợp lệ có cảnh báo và dự kiến trở thành lỗi trong **ansible-core 2.23**; với việc nâng cấp sau 2.19, nên xử lý ngay thay vì hoãn.
+If an input is a feature flag, normalize the schema at the source to provide a real boolean, then check explicitly. The Porting Guide notes invalid coercions emit warnings and are slated to become errors in **ansible-core 2.23**; for upgrades beyond 2.19, fix them now rather than deferring.
 
-### 13.2. async_status có các test phù hợp hơn integer truthy
+### 13.2. `async_status` has better tests than integer truthiness
 
-Với tác vụ bất đồng bộ, không dùng trực tiếp các thuộc tính integer **started**/**finished** như boolean condition. Hãy dùng test plugin:
+For asynchronous tasks, do not use the integer attributes **started**/**finished** directly as boolean conditions. Use the test plugin:
 
 ~~~yaml
-- name: Theo dõi công việc async đang chạy
+- name: Poll running async job
   ansible.builtin.async_status:
     jid: "{{ async_task.ansible_job_id }}"
   register: async_result
@@ -614,109 +614,109 @@ Với tác vụ bất đồng bộ, không dùng trực tiếp các thuộc tín
   delay: 5
 ~~~
 
-Ví dụ giả định **async_task** chứa **ansible_job_id** từ một task async đã chạy trước đó. **is finished** thể hiện kiểm tra boolean phù hợp, không dựa vào integer như **async_result.finished**. Cần xử lý timeout và trạng thái lỗi riêng; không coi việc polling kết thúc là bằng chứng nghiệp vụ thành công.
+The example assumes **async_task** holds **ansible_job_id** from an earlier async task. **is finished** provides a proper boolean check without relying on integers like **async_result.finished**. Handle timeouts and error states separately; never treat polling completion as proof of business success.
 
-## 14. Các tác động đến plugin, module và collection tự phát triển
+## 14. Impacts on custom plugins, modules, and collections
 
-Nếu dự án có custom **filter, test, lookup, inventory, vars, action** hoặc Python module, phạm vi đánh giá phải vượt ngoài YAML.
+If a project has custom **filter, test, lookup, inventory, vars, action** plugins or Python modules, the evaluation scope extends beyond YAML.
 
-### 14.1. trust_as_template chỉ dành cho nguồn đáng tin
+### 14.1. `trust_as_template` is only for trusted sources
 
-Theo porting guide, plugin tự tạo **chuỗi có cú pháp Jinja cần được render** có thể phải sử dụng public API **trust_as_template** từ **ansible.template**, nhưng **chỉ khi thực sự xác định nguồn chuỗi là đáng tin cậy**.
+Per the porting guide, custom plugins generating **strings containing Jinja syntax that must be rendered** may need to use the public API **trust_as_template** from **ansible.template**, but **only when the string source is truly verified as trusted**.
 
 ~~~python
-# Minh họa tên API trong tài liệu 2.19, không phải plugin hoàn chỉnh
+# Illustrates API name in 2.19 documentation, not a complete plugin
 from ansible.template import trust_as_template
 ~~~
 
-Tài liệu 2.19 lưu ý phần hướng dẫn/API này **chưa đầy đủ**. Do đó, cần kiểm tra API và cách sử dụng chính xác trên bản core patch mà tổ chức chọn, viết unit/integration tests cho plugin; không tự suy ra rằng mọi string cần được gắn trust.
+The 2.19 docs note that this guidance/API section **is not yet complete**. Therefore, verify the exact API and usage against the core patch chosen by your organization and write unit/integration tests for the plugin; never assume every string needs trust.
 
-**Đặc biệt:** không gắn trust cho template string từ CMDB/API/user input có thể bị sửa bởi nguồn không tin cậy. Nếu muốn hiển thị dữ liệu đó trong một template, truyền nó như **data**, không như source code.
+**In particular:** never mark template strings from CMDB/API/user input that untrusted sources can modify as trusted. To display such data inside a template, pass it as **data**, not source code.
 
-### 14.2. Giá trị có tag và custom Python types
+### 14.2. Tagged values and custom Python types
 
-Từ 2.19, nhiều giá trị biến được biểu diễn bằng các subclass Python có gắn metadata về nguồn gốc, trust hoặc deprecation. Các thư viện Python xử lý subclass của **str/list/dict** không đúng cách có thể cần chuyển đổi có kiểm soát.
+From 2.19, many variable values are represented by Python subclasses carrying metadata about provenance, trust, or deprecation. Python libraries that mishandle subclasses of **str/list/dict** may need controlled conversion.
 
-Đừng dùng kiểm tra kiểu quá cứng như **type(x) is str** nếu hợp đồng chỉ cần string; xem xét **isinstance** hoặc giao diện được API của Ansible bảo đảm. Nhưng cũng đừng tự ép string mọi dữ liệu, làm mất metadata bảo mật mà engine cần.
+Avoid overly rigid type checks like **type(x) is str** when the contract simply needs a string; consider **isinstance** or interfaces guaranteed by Ansible's API. Also avoid blindly forcing every value to `str`, stripping security metadata the engine relies on.
 
-### 14.3. EncryptedString và Vault
+### 14.3. `EncryptedString` and Vault
 
-Porting Guide mô tả việc **AnsibleVaultEncryptedUnicode** được thay bằng **EncryptedString**. Plugin tự kiểm tra chính xác type wrapper cũ có thể không còn nhận ra giá trị Vault; plugin thông thường nên thao tác qua giao diện được hỗ trợ thay vì phụ thuộc vào implementation cũ.
+The Porting Guide describes **AnsibleVaultEncryptedUnicode** being replaced by **EncryptedString**. Custom plugins checking exact legacy wrapper types may stop recognizing Vault values; typical plugins should operate through supported interfaces rather than depending on internal legacy types.
 
-**Không log đối tượng Vault/secret để kiểm tra type.** Khi cần debug, dùng dữ liệu giả, type summary đã kiểm soát và **no_log** cho task xử lý credential.
+**Never log Vault/secret objects to inspect types.** When debugging, use dummy data, controlled type summaries, and **no_log** on tasks handling credentials.
 
-### 14.4. Keys của dict trong module result
+### 14.4. Dict keys in module results
 
-Các module tự viết cần đảm bảo key của dict khi trả kết quả JSON là string:
+Custom modules must ensure dict keys returned in JSON results are strings:
 
 ~~~python
-# Không nên trả mapping có key integer trực tiếp
+# Avoid returning a mapping with integer keys directly
 resource_map = {123: "active"}
 
-# Chuyển key về string có chủ đích
+# Explicitly convert keys to strings
 safe_map = {str(key): value for key, value in resource_map.items()}
 module.exit_json(resource_map=safe_map)
 ~~~
 
-Porting Guide nêu rằng 2.19 không còn ngầm chuyển các key **int/float/bool/None** về chuỗi trong một số ngữ cảnh module result như trước. Đây là thay đổi đáng rà soát nếu custom module trả JSON cấu trúc động.
+The Porting Guide notes that 2.19 no longer implicitly converts **int/float/bool/None** keys to strings in certain module result contexts as before. This is worth auditing if custom modules return dynamically structured JSON.
 
-### 14.5. Exception handling và undefined trong Jinja plugins
+### 14.5. Exception handling and undefined in Jinja plugins
 
-Filter/test plugin bắt **except Exception** quá rộng quanh code truy cập nested dict/list có thể che lỗi **Undefined** hoặc Vault, nhất là khi dữ liệu được resolve lười. Hãy:
+Filter/test plugins wrapping nested dict/list accesses in overly broad **except Exception** blocks can swallow **Undefined** or Vault errors, especially when data resolves lazily. Follow these practices:
 
-- Bắt các exception cụ thể ở đoạn logic nhỏ nhất có thể.
-- Không ép undefined thành false hoặc chuỗi rỗng vô điều kiện.
-- Giữ bối cảnh lỗi bằng **raise ... from ...** khi re-raise.
-- Tạo test nested undefined, Vault encrypted values và object có data tags.
+- Catch specific exceptions around the smallest possible logic block.
+- Never unconditionally coerce undefined into false or an empty string.
+- Preserve error context using **raise ... from ...** when re-raising.
+- Add tests for nested undefined, Vault-encrypted values, and objects carrying data tags.
 
-Plugin API và helper nội bộ không phải lúc nào cũng ổn định giữa các minor releases; nên ưu tiên API được tài liệu hóa và pin ma trận hỗ trợ.
+Plugin APIs and internal helpers are not always stable across minor releases; favor documented APIs and pin support matrices.
 
-## 15. Lỗi có vị trí nguồn tốt hơn: dùng để chẩn đoán, không parse message
+## 15. Errors with better source locations: use for diagnostics, do not parse messages
 
-Data Tagging mở rộng việc theo dõi **nguồn gốc (provenance)** của giá trị qua nhiều bước: file, dòng, cột, nguồn biến từ CLI hoặc inventory plugin. Các lỗi 2.19 thường có thêm thông tin vị trí biểu thức.
+Data Tagging extends tracking of value **provenance** across steps: file, line, column, variable source from CLI or inventory plugins. Errors in 2.19 often include expression location details.
 
-Ví dụ lỗi có thể chỉ đến expression trong **when** hoặc **assert**, giúp tìm ra biến/field cụ thể. Tuy nhiên:
+For instance, an error can point to the expression inside **when** or **assert**, helping pinpoint the exact variable/field. However:
 
-- **Thông điệp lỗi không phải API ổn định** để shell script tự parse.
-- Không viết CI test dựa vào nguyên văn nội dung error message.
-- Giới hạn log nếu output có thể lộ dữ liệu nhạy cảm.
-- Dùng job exit code, task result, structured callback và hậu kiểm nghiệp vụ làm điều kiện PASS/FAIL.
+- **Error messages are not a stable API** for shell scripts to parse.
+- Do not write CI tests asserting verbatim error message text.
+- Restrict logs if output might expose sensitive data.
+- Use job exit codes, task results, structured callbacks, and business post-checks as PASS/FAIL criteria.
 
-Khi thật sự cần traceback chi tiết, tài liệu nêu biến **ANSIBLE_DISPLAY_TRACEBACK** với các giá trị như **error**, **warning**, **deprecated**, **always**, **never**; có thể kết hợp nhiều loại bằng dấu phẩy. Chỉ bật trong môi trường chẩn đoán được bảo vệ, vì traceback có thể hé lộ path, phiên bản package hoặc nội dung vận hành.
+When detailed tracebacks are genuinely needed, docs cite **ANSIBLE_DISPLAY_TRACEBACK** with values like **error**, **warning**, **deprecated**, **always**, **never**; multiple categories can be comma-separated. Enable this only in protected diagnostic environments, as tracebacks can reveal paths, package versions, or operational content.
 
 ~~~bash
-# Lab/troubleshooting trên runner đáng tin cậy
+# Lab/troubleshooting on a trusted runner
 ANSIBLE_DISPLAY_TRACEBACK=error \
   ansible-playbook -i inventories/lab/hosts.yml migration-check.yml
 ~~~
 
-Không bật traceback chi tiết trên pipeline có log công khai, và không biến việc “in hết biến” thành cách sửa lỗi.
+Do not turn on verbose tracebacks in pipelines with public logs, and do not turn "printing all variables" into a debugging habit.
 
-## 16. Checklist rà soát repository Ansible trước khi nâng cấp
+## 16. Repository review checklist before upgrading Ansible
 
-Trong PR nâng ansible-core, hãy kiểm tra theo những nhóm sau:
+In an `ansible-core` upgrade PR, inspect the following categories:
 
-| Nhóm file/điểm kiểm tra | Cần tìm | Rủi ro |
+| File group / checkpoint | What to search for | Risk |
 | --- | --- | --- |
-| **playbooks/*.yml** | when/until/failed_when có raw string, int, dict | Non-boolean conditional |
-| **roles/** | assert.that, include/import conditions, handlers | Nhánh ít chạy che lỗi kiểu |
-| **templates/*.j2** | filter xử lý sai kiểu, nhiều lần render, range | Native type và multi-pass |
-| **group_vars/host_vars** | chuỗi trông như JSON, nullable fields | Không còn implicit literal conversion |
-| **vars_files** | dùng host-scoped variable trong path | Warning/vars file không nạp |
-| **loop/task args** | omit nằm trong item và được pass sang module | Key biến mất/undefined |
-| **async tasks** | until: result.finished, started dạng integer | Điều kiện không còn boolean |
-| **filters/tests custom** | except Exception, type(x) is ..., nested undefined | Lazy + tagged types |
-| **inventory/vars plugins** | chuỗi template sinh từ dữ liệu ngoài | Template trust |
-| **custom modules** | return JSON keys không phải string | Serialization error |
-| **Vault/secrets** | wrapper type, filter, output/log | Rò secret hoặc sai xử lý |
-| **CI/Execution Environment** | ansible-core patch, SDK, collection version | Test không đại diện cho production |
+| **playbooks/*.yml** | `when`/`until`/`failed_when` with raw string, int, dict | Non-boolean conditional |
+| **roles/** | `assert.that`, include/import conditions, handlers | Rarely executed branches hiding type errors |
+| **templates/*.j2** | Mistyped filters, multi-pass rendering, `range` | Native types and multi-pass |
+| **group_vars/host_vars** | JSON-looking strings, nullable fields | No implicit literal conversion |
+| **vars_files** | Host-scoped variables in paths | Warning / vars file skipped |
+| **loop/task args** | `omit` inside item passed to module | Key disappears / undefined |
+| **async tasks** | `until: result.finished`, integer `started` | Condition no longer boolean |
+| **custom filters/tests** | `except Exception`, `type(x) is ...`, nested undefined | Lazy + tagged types |
+| **inventory/vars plugins** | Template strings built from external data | Template trust |
+| **custom modules** | Return JSON with non-string keys | Serialization error |
+| **Vault/secrets** | Wrapper types, filters, output/logs | Secret leakage or mishandling |
+| **CI/Execution Environment** | `ansible-core` patch, SDK, collection versions | Tests not representative of production |
 
-### Dấu hiệu dùng để tìm kiếm, không phải tự động sửa
+### Search clues, not auto-fixes
 
-Trong repo, có thể rà bằng tìm kiếm văn bản:
+In a repo, you can scan using text search:
 
 ~~~bash
-# Các từ khóa gợi ý; không kết luận chỉ từ kết quả grep
+# Suggested patterns; never conclude solely from grep results
 grep -RInE 'when:|failed_when:|until:|assert:|default\(omit\)' \
   playbooks roles
 
@@ -724,19 +724,19 @@ grep -RInE 'range\(|is defined|is undefined|from_json|to_json|vars_files:' \
   playbooks roles templates group_vars host_vars
 ~~~
 
-Một quy tắc regex không thể hiểu đầy đủ YAML, Jinja và variable precedence. **Không tự sửa toàn bộ conditionals bằng một script thay thế chuỗi**. Mỗi vị trí phải đọc ngữ cảnh và test logic cần giữ.
+A regex rule cannot fully understand YAML, Jinja, and variable precedence. **Never rewrite all conditionals with a blind string-replacement script.** Read the context at each site and test the intended logic.
 
-Nếu dùng Windows PowerShell hoặc môi trường không có grep, sử dụng công cụ tìm kiếm văn bản tương đương trong workspace; nguyên tắc rà soát không thay đổi.
+If using Windows PowerShell or an environment without `grep`, use an equivalent workspace text search tool; the review principles remain identical.
 
-## 17. Thiết kế bài kiểm thử migration trên localhost
+## 17. Designing a localhost migration test
 
-Trước khi đụng production, có thể tạo một **playbook canary chỉ chạy localhost**, không sử dụng credential thật và không thay đổi hệ thống. Nó thể hiện những pattern được khuyến nghị ở 2.19.
+Before touching production, create a **localhost-only canary playbook** using no real credentials and making no system changes. It demonstrates patterns recommended in 2.19.
 
 **migration-check.yml**:
 
 ~~~yaml
 ---
-- name: Kiểm tra biểu thức an toàn khi nâng ansible-core
+- name: Verify safe expressions when upgrading ansible-core
   hosts: localhost
   connection: local
   gather_facts: false
@@ -754,7 +754,7 @@ Trước khi đụng production, có thể tạo một **playbook canary chỉ c
       enabled: true
 
   tasks:
-    - name: Đảm bảo điều kiện trả boolean
+    - name: Ensure conditions return boolean
       ansible.builtin.assert:
         that:
           - inventory_hostname == expected_name
@@ -763,7 +763,7 @@ Trước khi đụng production, có thể tạo một **playbook canary chỉ c
           - optional_settings.enabled is boolean
           - optional_settings.enabled
 
-    - name: Map filter trên từng phần tử, giữ kiểu list
+    - name: Map filter per item, preserving list type
       ansible.builtin.set_fact:
         mapped_names: >-
           {{
@@ -772,7 +772,7 @@ Trước khi đụng production, có thể tạo một **playbook canary chỉ c
             | list
           }}
 
-    - name: Xác nhận cấu trúc sau render
+    - name: Confirm structure after render
       ansible.builtin.assert:
         that:
           - mapped_names is sequence
@@ -783,11 +783,11 @@ Trước khi đụng production, có thể tạo một **playbook canary chỉ c
           - desired_ports is not string
           - desired_ports[0] is integer
 
-    - name: Tạo danh sách số có kiểu dữ liệu rõ
+    - name: Build number list with explicit data type
       ansible.builtin.set_fact:
         test_indices: "{{ range(0, 3) | list }}"
 
-    - name: Xác nhận range được chuyển sang list
+    - name: Confirm range converted to list
       ansible.builtin.assert:
         that:
           - test_indices is sequence
@@ -795,7 +795,7 @@ Trước khi đụng production, có thể tạo một **playbook canary chỉ c
           - test_indices | length == 3
           - test_indices[2] == 2
 
-    - name: Xác nhận nested field đã được dùng đúng
+    - name: Confirm nested field used properly
       ansible.builtin.assert:
         that:
           - optional_settings is mapping
@@ -803,7 +803,7 @@ Trước khi đụng production, có thể tạo một **playbook canary chỉ c
           - optional_settings.enabled is boolean
 ~~~
 
-Chạy trên môi trường thử đã cài đúng phiên bản:
+Run in a test environment with the target version installed:
 
 ~~~bash
 ansible-playbook --version
@@ -812,15 +812,15 @@ ansible-playbook -i localhost, -c local migration-check.yml \
 ansible-playbook -i localhost, -c local migration-check.yml
 ~~~
 
-**Ý nghĩa giới hạn của lab:** nó kiểm tra một số expression dự kiến tương thích 2.19, **không chứng minh toàn bộ roles/collections của dự án tương thích**. Những pattern sai ở các mục trên nên được giữ làm ví dụ giáo dục riêng, không trộn vào pipeline bắt buộc PASS.
+**Scope limit of the lab:** it checks several expressions expected to be 2.19-compatible; **it does not prove all roles/collections of a project are compatible**. Keep the bad patterns from earlier sections as separate educational examples rather than mixing them into a pipeline required to PASS.
 
-Nếu muốn thử hành vi lỗi, tạo test riêng trên môi trường lab với exit code được dự đoán và đảm bảo nó không thể chạy như deploy production.
+To test failure behaviors, create separate lab tests with expected exit codes and ensure they cannot run as production deployments.
 
-## 18. So sánh ansible-core 2.18 với 2.19 trong môi trường cô lập
+## 18. Comparing ansible-core 2.18 vs 2.19 in isolated environments
 
-Một workflow nâng cấp đáng tin cậy sử dụng **hai môi trường độc lập**, giống nhau ở dữ liệu và chỉ khác biến số đang được đánh giá.
+A reliable upgrade workflow uses **two independent environments**, identical in data and differing only in the variable under evaluation.
 
-Ví dụ cấu trúc quản lý test (không phải yêu cầu tạo những file đó trong nhiệm vụ viết bài này):
+Example test-management layout (not a requirement to create these files as part of reading this lesson):
 
 ~~~text
 ansible-upgrade-test/
@@ -838,19 +838,19 @@ ansible-upgrade-test/
     └── ...
 ~~~
 
-Hai requirements file phải chứa **phiên bản patch cụ thể đã được chọn và tương thích**, chẳng hạn:
+Both requirements files must specify **exact selected and compatible patch versions**, such as:
 
 ~~~text
-# requirements-core218.txt, thay nội dung bằng bản đã phê duyệt
+# requirements-core218.txt, replace with approved version
 ansible-core==2.18.X
 
-# requirements-core219.txt, file riêng, dùng bản patch đã duyệt
+# requirements-core219.txt, separate file, use approved patch
 ansible-core==2.19.Y
 ~~~
 
-**2.18.X/2.19.Y là placeholder, không phải phiên bản để pip cài được.** Hãy thay bằng số patch thực do nhóm nền tảng phê duyệt, sau đó dùng hai virtual environments hoặc hai EE images độc lập.
+**2.18.X/2.19.Y are placeholders, not versions pip can install.** Replace them with real patch numbers approved by the platform team, then use two separate virtual environments or two independent EE images.
 
-Trên Linux shell, khi requirements đã được chuẩn hóa:
+On a Linux shell, once requirements are prepared:
 
 ~~~bash
 python3 -m venv .venv-218
@@ -863,179 +863,179 @@ python3 -m venv .venv-219
 .venv-219/bin/ansible-playbook --version
 ~~~
 
-Khi chạy test bằng **mỗi interpreter**, cần đảm bảo collections/SDK tương thích cũng được pin và cấu hình đường dẫn giống yêu cầu thử. Trong production, ưu tiên **Execution Environment image** có digest để tránh phụ thuộc môi trường máy build. Không cài hai phiên bản ansible-core đè nhau trong cùng virtual environment.
+When running tests with **each interpreter**, ensure compatible collections/SDKs are also pinned and paths configured consistently. In production, favor **Execution Environment images** with digests to avoid build-host environment drift. Never install two `ansible-core` versions on top of each other in the same virtual environment.
 
-### Ma trận bằng chứng cần so sánh
+### Evidence comparison matrix
 
-| Tiêu chí | 2.18 baseline | 2.19 candidate | Điều kiện chấp nhận |
+| Criterion | 2.18 baseline | 2.19 candidate | Acceptance criterion |
 | --- | --- | --- | --- |
-| Cú pháp và module resolution | Kết quả thật | Kết quả thật | Không lỗi không mong đợi |
-| Conditionals | Đường đi của các nhánh | Đường đi tương đương | Các gate PASS/FAIL đúng ý nghĩa |
-| Rendered config | File/checksum baseline | File/checksum candidate | Đúng schema và diff được duyệt |
-| Kiểu biến | Test schema list/dict/int/bool | Test schema | Không bị ép kiểu sai |
-| Lookup/filters/roles | Test integration | Test integration | Không lỗi trust/undefined |
-| Vault secrets | Dùng dữ liệu thử riêng | Dùng dữ liệu thử riêng | Không lộ thông tin, giải mã hợp lệ |
-| Idempotency | Lần chạy 1/2 | Lần chạy 1/2 | Không có thay đổi thừa |
-| Check mode | Dự đoán | Dự đoán | Không tác động ngoài dự kiến |
-| Hiệu năng | Thời gian/RSS | Thời gian/RSS | Không regression ngoài ngưỡng |
-| Hậu kiểm | Service/health/version | Service/health/version | Cùng kết quả nghiệp vụ mong đợi |
+| Syntax and module resolution | Real output | Real output | No unexpected errors |
+| Conditionals | Branch paths | Equivalent paths | PASS/FAIL gates match intent |
+| Rendered config | Baseline file/checksum | Candidate file/checksum | Matches schema and approved diff |
+| Variable types | List/dict/int/bool schema tests | Schema tests | No unintended type coercion |
+| Lookups/filters/roles | Integration tests | Integration tests | No trust/undefined errors |
+| Vault secrets | Isolated test data | Isolated test data | No leaks, valid decryption |
+| Idempotency | Run 1 / Run 2 | Run 1 / Run 2 | No redundant changes |
+| Check mode | Prediction | Prediction | No unexpected impacts |
+| Performance | Duration/RSS | Duration/RSS | No regression beyond threshold |
+| Post-check | Service/health/version | Service/health/version | Identical expected business outcome |
 
-**Không mặc định mọi thay đổi checksum đều là lỗi.** Một cải tiến có thể chuẩn hóa định dạng file có chủ đích. Nhưng mọi thay đổi output phải được review, đặc biệt nếu nó ảnh hưởng firewall, access control, routing, package version hoặc cấu hình chứa secrets.
+**Do not assume every checksum change is a bug.** An improvement may intentionally normalize file formatting. Yet every output change must be reviewed, especially if it touches firewalls, access control, routing, package versions, or configurations containing secrets.
 
-## 19. Gắn migration vào CI/CD và triển khai theo đợt
+## 19. Integrating migration into CI/CD and phased rollout
 
-Một chuỗi nâng cấp an toàn:
+A safe upgrade chain:
 
 ~~~mermaid
 flowchart TD
-    A[Chốt baseline core 2.18 + inventory + EE] --> B[PR nâng toolchain và rà Jinja]
+    A[Lock baseline core 2.18 + inventory + EE] --> B[PR to bump toolchain and audit Jinja]
     B --> C[Lint, syntax, unit tests]
-    C --> D[Chạy migration-check và tests roles/collections]
+    C --> D[Run migration-check and role/collection tests]
     D --> E[Staging: render/apply + verify]
-    E --> F{Kết quả và diff được duyệt?}
-    F -- Không --> X[Sửa code hoặc giữ bản cũ]
-    F -- Có --> G[Review và phê duyệt production]
-    G --> H[Chạy preflight trên canary]
+    E --> F{Results and diff approved?}
+    F -- No --> X[Fix code or keep old version]
+    F -- Yes --> G[Review and production approval]
+    G --> H[Run preflight on canary]
     H --> I[Apply + verify canary]
-    I --> J{Canary đạt?}
-    J -- Không --> X
-    J -- Có --> K[Mở rộng theo từng batch]
-    K --> L[Hậu kiểm và ghi manifest]
+    I --> J{Canary passes?}
+    J -- No --> X
+    J -- Yes --> K[Expand in batches]
+    K --> L[Post-check and record manifest]
 ~~~
 
-### Cổng PR
+### PR gate
 
-- **yamllint**, **ansible-lint** và **--syntax-check** với inventory test.
-- Unit tests cho custom filters/lookup/inventory plugins và những expression chứa data tags.
-- Kiểm tra role argument specs, input schema và các nhánh điều kiện bắt buộc.
-- Không cấp SSH/Vault credential production cho job chạy code từ PR chưa tin cậy.
-- Cố định và ghi phiên bản toolchain/collections/SDK để tránh việc kiểm tra trên môi trường khác deployment.
+- **yamllint**, **ansible-lint**, and **--syntax-check** with test inventory.
+- Unit tests for custom filters/lookup/inventory plugins and expressions carrying data tags.
+- Checks for role argument specs, input schemas, and mandatory conditional branches.
+- Never grant production SSH/Vault credentials to jobs running code from untrusted PRs.
+- Pin and record toolchain/collections/SDK versions to avoid testing in an environment different from deployment.
 
-### Cổng staging
+### Staging gate
 
-- Chạy playbook với dữ liệu và quy mô đại diện, nhưng credential tách biệt.
-- So sánh output cấu hình template, checksum, các phần tử list/dict và hậu kiểm dịch vụ.
-- Chạy cùng cả nhánh **điều kiện đúng và sai**, xử lý **None**, **undefined**, **omit**, **range**, API/lookup plugin tùy chọn.
-- Kiểm tra **--check** trong phạm vi module hỗ trợ, sau đó áp dụng thật trong staging khi được phê duyệt.
+- Run playbooks with representative data and scale, but isolated credentials.
+- Compare template config output, checksums, list/dict elements, and service post-checks.
+- Exercise both **true and false conditional branches**, handling of **None**, **undefined**, **omit**, **range**, and optional API/lookup plugins.
+- Test **--check** where modules support it, then apply for real in staging once approved.
 
-### Cổng production
+### Production gate
 
-- Chỉ sử dụng **Git commit, EE image digest, inventory và bản patch đã được duyệt**.
-- Xác nhận danh sách host bằng **--list-hosts**, chạy canary với **--limit** và hậu kiểm ngay sau đó.
-- Không mở rộng rollout nếu **canary FAIL** hoặc có template warning chưa hiểu nguồn.
-- Chuẩn bị bản EE 2.18 đã biết tốt, tài liệu rollback và khả năng phục hồi cấu hình/file đã bị thay đổi nếu cần.
+- Use only **approved Git commit, EE image digest, inventory, and patch version**.
+- Confirm host list via **--list-hosts**, run canary with **--limit**, and perform post-checks immediately afterward.
+- Do not expand rollout if **canary FAILS** or an unexplained template warning appears.
+- Keep a known-good 2.18 EE, rollback docs, and recovery procedure for altered configs/files ready if needed.
 
-**Rollback ansible-core không tự rollback cấu hình trên host.** Nếu bản mới đã render và triển khai file khác, phải có snapshot hoặc version trước cùng quy trình khôi phục và kiểm chứng ứng dụng.
+**Rolling back `ansible-core` does not automatically roll back configurations on hosts.** If the new version rendered and deployed different files, you need prior snapshots/versions and an application recovery and verification plan.
 
-## 20. Bảo mật: không “sửa tương thích” bằng cách nới quyền
+## 20. Security: do not "fix compatibility" by relaxing controls
 
-Những thay đổi templating ở 2.19 có liên hệ trực tiếp tới bảo mật của **control node**, nơi Jinja plugin và lookup có thể thực thi logic với quyền của user chạy Ansible.
+Templating changes in 2.19 directly relate to **control node** security, where Jinja plugins and lookups can execute logic with the privileges of the user running Ansible.
 
-Tránh các biện pháp khắc phục sai:
+Avoid wrong workarounds:
 
-- **Không** render lại chuỗi bất kỳ từ API/module result để cho nó trở thành code Jinja.
-- **Không** tự gắn template trust lên mọi string do inventory/vars plugin trả về.
-- **Không** dùng **ignore_errors** ở điều kiện bảo mật để làm job xanh.
-- **Không** ép mọi kết quả thành string hoặc **| bool** mà chưa xác định schema đúng.
-- **Không** đưa Vault password, SSH key, cloud token hoặc toàn bộ hostvars vào debug khi điều tra undefined.
-- **Không** nâng ansible-core trực tiếp trên runner production đang dùng credential nhạy cảm mà bỏ qua kiểm thử tương thích.
+- **Do not** re-render arbitrary strings from API/module results so they execute as Jinja code.
+- **Do not** attach template trust to every string returned by inventory/vars plugins.
+- **Do not** use **ignore_errors** on security conditions to turn jobs green.
+- **Do not** force every result to string or **| bool** without verifying proper schema.
+- **Do not** dump Vault passwords, SSH keys, cloud tokens, or all `hostvars` in debug while investigating undefined.
+- **Do not** upgrade `ansible-core` directly on a production runner holding sensitive credentials while skipping compatibility tests.
 
-Thay vào đó: tách **biểu thức đã review** và **dữ liệu không tin cậy**, ghi source/provenance bằng thông tin không nhạy cảm, giới hạn quyền API/host, dùng **no_log: true** ở task có secret và giữ quyền truy cập artifact phù hợp.
+Instead: separate **reviewed expressions** from **untrusted data**, log source/provenance using non-sensitive info, restrict API/host permissions, apply **no_log: true** on tasks with secrets, and enforce appropriate artifact access controls.
 
-Với AWX/Controller, Job Template có **Execution Environment** riêng; đảm bảo EE candidate được thử trên cùng loại runner/credential scope nhưng trong môi trường staging. Nếu có workflow approval, không cho phép JT production bị launch trực tiếp để bỏ qua cổng phê duyệt.
+In AWX/Controller, Job Templates have dedicated **Execution Environments**; ensure the candidate EE is tested under the same runner/credential type scope in staging. If workflow approvals exist, disallow launching production Job Templates directly to bypass approval gates.
 
-## 21. Các lỗi phổ biến khi nâng lên 2.19
+## 21. Common errors when upgrading to 2.19
 
-| Triệu chứng | Gốc lỗi thường gặp | Hướng sửa |
+| Symptom | Common root cause | Fix direction |
 | --- | --- | --- |
-| **Conditionals must have a boolean result** | Dùng string/int/dict như điều kiện truthy | Đổi thành phép so sánh/test boolean rõ ràng |
-| **Conditional expressions must be strings** | YAML parse expression thành mapping | Quote toàn bộ expression ở **assert.that** |
-| **Template delimiters are not supported in expressions** | Đặt **{{ }}** trong **when/that** | Tham chiếu biến trực tiếp |
-| String Jinja từ API không được render | Nguồn không có template trust | Dùng làm dữ liệu, không render lại như code |
-| List sau filter biến thành string | Áp filter string lên cả list | Dùng **map** trên từng phần tử |
-| Giá trị rỗng bất ngờ là None | Template không có else | Quy định nullable/empty string rõ ràng |
-| **Type 'range' is unsupported for variable storage** | range chưa đổi thành kiểu có thể lưu | **range(...) | list** với giới hạn hợp lý |
-| **Undefined** xuất hiện muộn khi truy cập nested field | Lazy templating | Assert field cụ thể, kiểm tra nguồn |
-| **item.msg** undefined | Omit bị loại ngay từ loop item | **item.msg | default(omit)** ở task arg |
-| **result.exists** sai từ stat | Thiếu cấp **stat** của result | **result.stat.exists** |
-| Warning khi xử lý **vars_files** | Biến host-scoped không có tại play scope | Dùng path/biến phù hợp play scope |
-| until dùng integer finished | Async result không phải boolean | **async_result is finished** |
-| Warning khi dùng **| bool** cho tên mode | Giá trị không thuộc tập boolean hợp lệ | Enum/test rõ ràng |
-| Custom inventory string không render | Trust tag bị mất hoặc nguồn không đáng tin | Rà API/trust, không đánh dấu bừa |
-| Custom filter che lỗi undefined | except Exception quá rộng | Bắt exception có chọn lọc |
-| JSON return từ module có key integer | Không tự ép key về string | Chuyển key tường minh trong module |
-| Plugin phụ thuộc wrapper Vault cũ | Kiểm tra type AnsibleVaultEncryptedUnicode | Rà EncryptedString và API hỗ trợ |
-| Test trên laptop PASS, AWX FAIL | EE/collection/SDK khác | Thử bằng đúng image/revision AWX dùng |
+| **Conditionals must have a boolean result** | Used string/int/dict as truthy condition | Rewrite as explicit boolean comparison/test |
+| **Conditional expressions must be strings** | YAML parsed expression into a mapping | Quote entire expression in **assert.that** |
+| **Template delimiters are not supported in expressions** | Placed **{{ }}** inside **when/that** | Reference variables directly |
+| Jinja string from API is not rendered | Source lacks template trust | Use as data, do not re-render as code |
+| List after filter becomes a string | Applied string filter to whole list | Use **map** on each item |
+| Empty value unexpectedly becomes None | Template missing else branch | Define explicit nullable/empty string contract |
+| **Type 'range' is unsupported for variable storage** | `range` not converted to storable type | **range(...) \| list** with sensible bounds |
+| **Undefined** surfaces late on nested field access | Lazy templating | Assert specific fields, check source |
+| **item.msg** undefined | `omit` dropped early from loop item | **item.msg \| default(omit)** at task arg |
+| **result.exists** fails on stat | Missing **stat** level of result | **result.stat.exists** |
+| Warning processing **vars_files** | Host-scoped var unavailable at play scope | Use play-scope-appropriate path/vars |
+| `until` uses integer `finished` | Async result is not boolean | **async_result is finished** |
+| Warning using **| bool** on mode name | Value not in valid boolean set | Explicit enum/test |
+| Custom inventory string does not render | Trust tag lost or source untrusted | Audit API/trust, do not mark indiscriminately |
+| Custom filter masks undefined error | Overly broad `except Exception` | Catch exceptions selectively |
+| Module JSON return has integer keys | No longer auto-coerced to string | Convert keys explicitly in module |
+| Plugin relies on legacy Vault wrapper | Checks `AnsibleVaultEncryptedUnicode` type | Audit `EncryptedString` and supported APIs |
+| Passes on laptop, FAILS in AWX | Different EE/collections/SDK | Test with exact image/revision used by AWX |
 
-Nhiều lỗi trong bảng trên là **lỗi logic vốn có** được 2.19 làm lộ ra, không nhất thiết là bug của ansible-core. Khi nghi ngờ regression thật, tạo **reproducer tối thiểu** trên localhost, ghi core patch version và tham chiếu porting guide/changelog trước khi báo issue upstream.
+Many errors in this table are **pre-existing logic bugs** exposed by 2.19, not necessarily bugs in `ansible-core`. When suspecting a true regression, create a **minimal reproducer** on localhost, record the core patch version, and consult porting guides/changelogs before filing an upstream issue.
 
-## 22. Bài tập thực hành
+## 22. Practice exercises
 
-**Bài 1 — Boolean conditional.** Một task dùng **when: inventory_hostname**. Giải thích tại sao 2.19 có thể báo lỗi và viết lại theo điều kiện có ý nghĩa kiểm tra hostname hợp lệ.
+**Exercise 1 — Boolean conditional.** A task uses **when: inventory_hostname**. Explain why 2.19 may raise an error and rewrite it as a meaningful check for a valid hostname.
 
-**Bài 2 — Quoting YAML.** Một assertion so sánh result.msg với chuỗi có dấu **: **. Sửa biểu thức để YAML giữ nguyên string expression, rồi giải thích vì sao quote chỉ một phần là không đủ.
+**Exercise 2 — YAML quoting.** An assertion compares `result.msg` to a string containing **: **. Fix the expression so YAML preserves it as a string expression, and explain why quoting only part of it is insufficient.
 
-**Bài 3 — Multi-pass.** Một playbook xây điều kiện bằng cách chèn biến **comparison_operator** vào string expression. Thiết kế lại thành các lựa chọn so sánh được review trước và tách operator khỏi dữ liệu ngoài.
+**Exercise 3 — Multi-pass.** A playbook builds a condition by interpolating **comparison_operator** into a string expression. Redesign it with pre-reviewed comparison choices and separate operators from external data.
 
-**Bài 4 — Native types.** Phân tích sự khác biệt giữa **list | replace(...)** và **list | map('replace', ...) | list**. Viết assert để xác nhận biến cuối thực sự là list và giữ đúng thứ tự phần tử.
+**Exercise 4 — Native types.** Analyze the difference between **list | replace(...)** and **list | map('replace', ...) | list**. Write assertions confirming the final variable is truly a list and preserves item order.
 
-**Bài 5 — None và empty string.** Một template chỉ có nhánh if mà không có else. Viết hai cách xử lý: trường hợp cho phép None và trường hợp bắt buộc luôn có chuỗi, có ví dụ assert.
+**Exercise 5 — None and empty string.** A template has an `if` branch without an `else`. Write two handling approaches: one allowing `None` and one enforcing a string, with assertion examples.
 
-**Bài 6 — range.** Viết task tạo list 0..99 và xác nhận chiều dài. Vì sao cần cân nhắc giới hạn khi **range(0, 10000000) | list**?
+**Exercise 6 — range.** Write a task creating a list 0..99 and asserting its length. Why must bounds be considered before running **range(0, 10000000) | list**?
 
-**Bài 7 — Lazy nested data.** Một dict tồn tại nhưng một field bên trong dùng biến undefined. So sánh **container is defined** với **container.field is defined** và cách đặt fallback ở đúng cấp.
+**Exercise 7 — Lazy nested data.** A dict exists yet an inner field uses an undefined variable. Compare **container is defined** with **container.field is defined** and show where to place defaults.
 
-**Bài 8 — omit.** Một loop item có **msg: "{{ omit }}"**. Hãy sửa task tham số tùy chọn bằng **default(omit)**, đồng thời nêu tình huống không được bỏ qua một tham số bắt buộc.
+**Exercise 8 — omit.** A loop item has **msg: "{{ omit }}"**. Fix the optional parameter task using **default(omit)**, and name a scenario where a mandatory parameter must not be omitted.
 
-**Bài 9 — Kết quả module.** Một task **stat** đăng ký **file_result** và dùng **file_result.exists is false**. Sửa schema đúng và thiết kế assertion trả FAIL khi file policy bắt buộc bị thiếu.
+**Exercise 9 — Module results.** A **stat** task registers **file_result** and uses **file_result.exists is false**. Fix the schema reference and design an assertion that FAILS when a required policy file is missing.
 
-**Bài 10 — Custom inventory plugin.** Plugin nạp trường description từ API rồi trả chuỗi có dấu Jinja. Phân biệt dữ liệu không tin cậy với template source, giải thích vì sao không được tự đánh dấu trust để render tất cả chuỗi.
+**Exercise 10 — Custom inventory plugin.** A plugin fetches a `description` field from an API and returns a string containing Jinja braces. Distinguish untrusted data from template source, and explain why you must not mark all strings trusted to render them.
 
-**Bài 11 — Custom module.** Một module nội bộ trả dictionary key integer và dùng type check đối với wrapper Vault cũ. Liệt kê ít nhất bốn testcase sau khi nâng cấp 2.19.
+**Exercise 11 — Custom module.** An internal module returns a dictionary with integer keys and type-checks the legacy Vault wrapper. List at least four test cases for upgrading to 2.19.
 
-**Bài 12 — CI matrix.** Thiết kế test matrix 2.18/2.19 cho một role render app.conf ở 20 host. Chỉ ra metadata phải pin, cách so sánh checksum, nhánh điều kiện cần test và tiêu chí dừng rollout.
+**Exercise 12 — CI matrix.** Design a 2.18/2.19 test matrix for a role rendering `app.conf` on 20 hosts. Specify metadata to pin, checksum comparison method, conditional branches to test, and rollout stop criteria.
 
-**Bài 13 — Giải thích warning.** Một play dùng **vars_files** với biến chỉ có khi host được chọn; từ 2.19 có warning. Phân tích phạm vi biến và chọn cách nạp phù hợp hơn.
+**Exercise 13 — Explaining a warning.** A play uses **vars_files** with a variable available only once a host is selected; from 2.19 a warning appears. Analyze variable scope and choose a better loading pattern.
 
-**Bài 14 — Hậu kiểm và rollback.** Sau khi nâng core, playbook chạy exit code 0 nhưng app.conf đổi từ list JSON thành string. Thiết kế chuỗi phát hiện trên staging/canary, dừng rollout và khôi phục được bản cấu hình trước.
+**Exercise 14 — Post-check and rollback.** After upgrading core, a playbook exits 0 yet `app.conf` changes from a JSON list to a string. Design the staging/canary detection flow, rollout stop, and configuration recovery.
 
-## 23. Checklist nghiệm thu nâng cấp ansible-core 2.19
+## 23. ansible-core 2.19 upgrade acceptance checklist
 
-- [ ] Đã đọc Porting Guide **2.18 → 2.19** và changelog của bản **2.19.x** được chọn.
-- [ ] Core, Python, Jinja2, collections, SDK và EE image được pin/ghi lại.
-- [ ] **when/that/failed_when/until** đều trả boolean đúng ý nghĩa.
-- [ ] Không còn multi-pass templating hay expression tự dựng từ chuỗi ngoài.
-- [ ] Chuỗi từ API/module/inventory plugin được xử lý đúng **trust boundary**.
-- [ ] Template trả **list/dict/int/string/None** đúng contract, không nhờ ép kiểu ngầm.
-- [ ] **range** được chuyển kiểu khi cần; list lớn có giới hạn.
-- [ ] Nested variables, **default**, **undefined** và **omit** được test theo trường hợp biên.
-- [ ] **vars_files** dùng đúng phạm vi biến và đường dẫn.
-- [ ] Custom filters/lookup/inventory/vars plugins có test Data Tagging và lazy evaluation.
-- [ ] Custom modules trả JSON với string keys, xử lý Vault values và lỗi đúng schema.
-- [ ] Không có workaround làm lộ secrets hoặc bỏ qua failure bắt buộc.
-- [ ] Unit/integration tests chạy với bản core candidate và inventory lab.
-- [ ] Staging đã render, apply và **hậu kiểm** đạt trên workload đại diện.
-- [ ] Canary production PASS trước khi mở rộng batch.
-- [ ] Có artifact ghi commit, EE digest, core patch, kết quả từng host và kế hoạch rollback.
+- [ ] Read the **2.18 → 2.19** Porting Guide and changelog of the chosen **2.19.x** release.
+- [ ] Core, Python, Jinja2, collections, SDKs, and EE image are pinned/recorded.
+- [ ] All **when/that/failed_when/until** expressions return meaningful booleans.
+- [ ] No multi-pass templating or dynamically constructed expressions from external strings remain.
+- [ ] Strings from APIs/modules/inventory plugins respect the **trust boundary**.
+- [ ] Templates return **list/dict/int/string/None** per contract without relying on implicit coercion.
+- [ ] **range** is converted when needed; large lists are bounded.
+- [ ] Nested variables, **default**, **undefined**, and **omit** are tested for edge cases.
+- [ ] **vars_files** use appropriate variable scopes and paths.
+- [ ] Custom filters/lookups/inventory/vars plugins have Data Tagging and lazy evaluation tests.
+- [ ] Custom modules return JSON with string keys, handle Vault values, and report errors per schema.
+- [ ] No workarounds expose secrets or ignore mandatory failures.
+- [ ] Unit/integration tests run against the candidate core and lab inventory.
+- [ ] Staging rendered, applied, and passed **post-checks** on representative workloads.
+- [ ] Production canary PASSED before expanding batches.
+- [ ] Artifact records commit, EE digest, core patch, per-host results, and rollback plan.
 
-## 24. Ghi nhớ
+## 24. Key takeaways
 
-- **ansible-core 2.19 không chỉ đổi phiên bản; nó đổi cách đánh giá Jinja và nguồn gốc dữ liệu.**
-- **Điều kiện phải trả boolean**, không lợi dụng truthiness của chuỗi/dict hoặc ép **| bool** không đúng schema.
-- **Không dùng {{ }} trong expression** và không dựng expression động bằng string ngoài. Hãy giữ code được review và dữ liệu được truyền riêng.
-- **Template trust** phân biệt chuỗi được phép render với dữ liệu từ nguồn không đáng tin. Không gắn trust vô điều kiện.
-- **Native Jinja là chế độ duy nhất**; không dựa vào implicit literal conversion. Kiểm tra kiểu list, string, None bằng assert.
-- **Lazy templating** làm thay đổi thời điểm field bên trong dict/list được đánh giá; kiểm tra đúng field và không che undefined quan trọng.
-- **range, omit, bool filter, async_status và vars_files** là những nơi cần test có mục tiêu.
-- **Custom collections/plugins** cũng phải được kiểm tra: trust API, tagged values, exception, Vault wrappers và JSON return keys.
-- **Nâng cấp phải có bằng chứng**: so sánh core 2.18/2.19, chạy staging/canary, kiểm tra output/health và giữ đường rollback.
+- **ansible-core 2.19 does not merely change a version number; it changes Jinja evaluation and data provenance.**
+- **Conditionals must return booleans**; do not exploit string/dict truthiness or coerce blindly with **| bool** against schema.
+- **Do not use {{ }} inside expressions** or construct dynamic expressions from external strings. Keep reviewed code and passed data separate.
+- **Template trust** separates renderable strings from untrusted data sources. Do not grant trust unconditionally.
+- **Native Jinja is the sole mode**; do not rely on implicit literal conversion. Verify list, string, and None types via assertions.
+- **Lazy templating** changes when fields inside dicts/lists get evaluated; check exact fields and never mask critical undefined errors.
+- **range, omit, bool filter, async_status, and vars_files** are targeted areas for testing.
+- **Custom collections/plugins** must also be tested: trust API, tagged values, exceptions, Vault wrappers, and JSON return keys.
+- **Upgrades require evidence**: compare core 2.18/2.19, run staging/canary, verify outputs/health, and retain a rollback path.
 
-Khi rà soát đầy đủ những thay đổi templating của 2.19, nhóm vận hành có thể tận dụng cải tiến về bảo mật, hiệu năng và thông báo lỗi mà vẫn giữ được hợp đồng cấu hình Ansible trên nhiều máy. Thành công không phải là playbook hết cảnh báo bằng mọi giá, mà là **các điều kiện được diễn đạt đúng, dữ liệu được xử lý theo kiểu và nguồn tin cậy, và trạng thái hạ tầng sau nâng cấp đã được xác minh**.
+By thoroughly reviewing 2.19's templating changes, operations teams can gain security, performance, and error-diagnostic improvements while upholding Ansible's multi-host configuration contract. Success is not silencing warnings at any cost, but **expressing conditions accurately, handling data by type and trust provenance, and verifying infrastructure state post-upgrade**.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible-core 2.19 Porting Guide — tài liệu chính thức](https://docs.ansible.com/projects/ansible-core/2.19/porting_guides/porting_guide_core_2.19.html).
-- [Ansible Core Porting Guides — danh mục hướng dẫn chuyển phiên bản](https://docs.ansible.com/projects/ansible-core/2.19/porting_guides/core_porting_guides.html).
+- [Ansible-core 2.19 Porting Guide — official documentation](https://docs.ansible.com/projects/ansible-core/2.19/porting_guides/porting_guide_core_2.19.html).
+- [Ansible Core Porting Guides — version transition guide index](https://docs.ansible.com/projects/ansible-core/2.19/porting_guides/core_porting_guides.html).
 - [Templating (Jinja2) — Ansible Core Documentation](https://docs.ansible.com/projects/ansible-core/2.19/playbook_guide/playbooks_templating.html).
 
-Các tài liệu tham khảo cung cấp chi tiết chính thức về những thay đổi. Khi sử dụng bài trong môi trường thật, hãy kiểm tra cả tài liệu collection/plugin và changelog của **bản vá ansible-core 2.19.x** đang triển khai.
+These references provide official details of the changes. When applying this lesson in real environments, also review collection/plugin documentation and the changelog of the exact **ansible-core 2.19.x** patch being deployed.

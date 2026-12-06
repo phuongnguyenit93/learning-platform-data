@@ -1,39 +1,39 @@
-# Kiểm thử lặp bản ghi, commit lỗi và giao dịch bị hủy
+# Testing Duplicate Records, Commit Failures, and Aborted Transactions
 
-Kafka thường cung cấp cách xử lý theo hướng **at-least-once** khi consumer thực hiện tác dụng phụ rồi mới commit offset. Nếu ứng dụng xử lý xong một record nhưng commit offset thất bại, record có thể được giao lại sau khi consumer khởi động lại hoặc partition được gán cho consumer khác. Producer retry cũng có thể tạo ra tình huống cần kiểm soát bản ghi trùng. Vì vậy, ứng dụng phải kiểm thử khả năng xử lý lặp một cách an toàn.
+Kafka commonly provides **at-least-once** processing when a consumer performs side effects before committing offsets. If an application finishes processing a record yet the offset commit fails, the record can be redelivered after a consumer restart or partition reassignment. Producer retries can also create situations requiring duplicate control. Therefore, applications must test handling duplicates safely.
 
-Kafka transaction bổ sung khả năng ghi nhiều record và commit offset tiêu thụ trong cùng một giao dịch Kafka. Một giao dịch bị abort không được consumer dùng chế độ read_committed nhìn thấy như dữ liệu đã commit. Consumer read_uncommitted có thể đọc cả record thuộc giao dịch đã bị hủy. Những khác biệt này cần được kiểm thử trực tiếp với broker để xác nhận cấu hình và hành vi thực tế.
+Kafka transactions add the ability to write multiple records and commit consumed offsets within a single Kafka transaction. An aborted transaction is not visible as committed data to consumers using `read_committed`. A `read_uncommitted` consumer can read even records belonging to aborted transactions. These differences must be tested directly against a broker to confirm actual configuration and behavior.
 
-Bài học hướng dẫn xây dựng test cho ba tình huống thường gây lỗi trong hệ thống event streaming: duplicate delivery, commit offset thất bại và transactional record bị abort. Các ví dụ đặt trong bối cảnh Java/Spring Kafka, nơi producer, consumer, database và transaction cần phối hợp đúng.
+This lesson guides you in writing tests for three failure-prone scenarios in event-streaming systems: duplicate delivery, failed offset commits, and aborted transactional records. Examples are framed in Java/Spring Kafka, where producers, consumers, databases, and transactions must coordinate properly.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt duplicate do retry của producer với duplicate do consumer xử lý lại.
-- Giải thích vì sao commit offset thất bại có thể dẫn đến redelivery.
-- Thiết kế consumer idempotent bằng event ID, inbox hoặc unique constraint.
-- Viết unit test mô phỏng commit failure và kiểm tra tác dụng phụ chỉ xảy ra một lần.
-- Viết integration test xác nhận read_committed bỏ qua record của transaction đã abort.
-- Kiểm thử transaction commit/abort và hành vi của consumer khi đọc transactional topic.
-- Kiểm tra việc commit output record cùng consumed offset trong một Kafka transaction.
-- Chọn Embedded Kafka hoặc Testcontainers phù hợp với mức kiểm thử cần thiết.
+- Distinguish duplicates caused by producer retries from duplicates caused by consumer reprocessing.
+- Explain why failed offset commits can lead to redelivery.
+- Design idempotent consumers using event IDs, inbox tables, or unique constraints.
+- Write unit tests simulating commit failures and verifying side effects occur only once.
+- Write integration tests confirming `read_committed` skips records from aborted transactions.
+- Test transaction commits/aborts and consumer behavior when reading transactional topics.
+- Test committing output records together with consumed offsets in one Kafka transaction.
+- Choose Embedded Kafka or Testcontainers appropriately for the required test depth.
 
-## 1. Phân loại các dạng duplicate
+## 1. Classifying Duplicate Types
 
-Một record có thể xuất hiện nhiều lần ở tầng xử lý vì các nguyên nhân khác nhau. Trước khi viết test, cần xác định duplicate xảy ra ở đâu.
+A record can appear multiple times at the processing layer for different reasons. Before writing tests, identify where the duplicate originates.
 
-### Producer retry
+### Producer Retries
 
-Producer gửi record nhưng không nhận được response do timeout hoặc lỗi mạng. Producer có thể gửi lại request. Với idempotent producer, Kafka dùng producer ID và sequence number để nhận diện retry của cùng một batch trong phạm vi session và ngăn append trùng do retry được hỗ trợ.
+A producer sends a record yet receives no response due to a timeout or network error. The producer may retry the request. With an idempotent producer, Kafka uses a producer ID and sequence number to recognize retries of the same batch within a session and prevent duplicate appends from supported retries.
 
-Tuy nhiên, idempotence không loại bỏ hai lần gửi nghiệp vụ riêng biệt. Nếu ứng dụng gọi send() hai lần cho cùng một event ID, đó là hai lần gửi độc lập và Kafka có thể lưu cả hai. Idempotent producer cũng không thay thế cơ chế deduplication giữa các producer session hoặc giữa các ứng dụng khác nhau.
+However, idempotence does not eliminate two separate business sends. If the application calls `send()` twice for the same event ID, those are two independent sends and Kafka may store both. Nor does an idempotent producer replace deduplication across producer sessions or across different applications.
 
-### Consumer redelivery
+### Consumer Redelivery
 
-Consumer đọc record, thực hiện tác dụng phụ rồi mới commit offset. Nếu tiến trình dừng trước khi commit thành công, group có thể đọc lại record đó. Đây là hành vi bình thường của at-least-once.
+A consumer reads a record, executes side effects, and then commits the offset. If the process stops before the commit succeeds, the group may re-read that record. This is normal at-least-once behavior.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 sequenceDiagram
@@ -42,37 +42,37 @@ sequenceDiagram
     participant DB as Database
 
     K->>C: Record offset 25
-    C->>DB: Cập nhật đơn hàng
-    DB-->>C: Commit thành công
+    C->>DB: Update order
+    DB-->>C: Commit succeeded
     C->>K: Commit offset 26
-    K--xC: Commit thất bại hoặc response timeout
-    Note over C,K: Group có thể đọc lại offset 25
+    K--xC: Commit failed or response timeout
+    Note over C,K: Group may re-read offset 25
     K->>C: Redelivery offset 25
-    C->>DB: Xử lý lại record
+    C->>DB: Reprocess record
 ~~~
 
-Nếu database đã cập nhật nhưng offset chưa được commit, lần đọc lại có thể thực hiện tác dụng phụ lần thứ hai. Consumer cần idempotent để cùng một event không làm trạng thái nghiệp vụ thay đổi lặp.
+If the database updated yet the offset was not committed, the re-read may execute the side effect a second time. Consumers must be idempotent so the same event does not mutate business state repeatedly.
 
-### Duplicate do gửi lại sự kiện nghiệp vụ
+### Duplicates from Re-Sending Business Events
 
-Một dịch vụ upstream có thể gửi lại cùng event vì retry ở tầng HTTP, job chạy lại hoặc người dùng bấm gửi nhiều lần. Dù Kafka producer idempotence được bật, hai lần gọi send() riêng biệt vẫn có thể tạo hai record.
+An upstream service may re-emit the same event due to HTTP-layer retries, re-run batch jobs, or users clicking submit twice. Even when Kafka producer idempotence is enabled, two separate `send()` calls still create two records.
 
-Do đó, event ID cần tồn tại xuyên suốt luồng nghiệp vụ và được dùng ở consumer hoặc hệ thống đích để nhận diện sự kiện đã xử lý.
+Consequently, an event ID should flow end-to-end and be used at the consumer or target system to identify already-processed events.
 
-| Nguồn duplicate | Ví dụ | Cơ chế kiểm soát |
+| Duplicate Source | Example | Control Mechanism |
 |---|---|---|
-| Producer retry cùng batch | Broker đã ghi nhưng response bị mất | Idempotent producer |
-| Gửi lại nghiệp vụ | API tạo cùng event hai lần | Event ID và deduplication |
-| Consumer xử lý xong nhưng commit offset lỗi | Record được đọc lại sau restart/rebalance | Consumer idempotent, inbox |
-| Replay có chủ đích | Đọc lại topic từ earliest | Idempotency key và kho đích phù hợp |
+| Producer retry of same batch | Broker wrote batch yet response was lost | Idempotent producer |
+| Business re-submission | API emits the same event twice | Event ID and deduplication |
+| Consumer processed yet offset commit failed | Record re-read after restart/rebalance | Idempotent consumer, inbox |
+| Intentional replay | Re-reading topic from earliest | Idempotency key and suitable target store |
 
-## 2. Idempotency ở consumer
+## 2. Consumer Idempotency
 
-Một thao tác idempotent có thể thực hiện nhiều lần với cùng một đầu vào mà kết quả nghiệp vụ cuối cùng không thay đổi sau lần áp dụng đầu tiên.
+An idempotent operation can execute multiple times with the same input without altering the final business outcome beyond the first application.
 
-Với event-driven application, một cách phổ biến là lưu event ID vào bảng inbox có unique constraint. Việc ghi event ID và cập nhật dữ liệu nghiệp vụ cần nằm trong cùng một transaction database.
+In event-driven applications, a common pattern is storing the event ID in an inbox table with a unique constraint. Inserting the event ID and updating business data must happen inside the same database transaction.
 
-Ví dụ bảng:
+Table example:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -81,9 +81,9 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Consumer nhận event có ID evt-1001. Nếu ID chưa tồn tại, ứng dụng ghi ID rồi áp dụng thay đổi nghiệp vụ. Nếu ID đã tồn tại, ứng dụng bỏ qua tác dụng phụ và vẫn cho phép offset tiến lên sau khi xác nhận record đã được xử lý trước đó.
+The consumer receives an event with ID `evt-1001`. If the ID does not yet exist, the application inserts the ID and applies the business change. If the ID already exists, the application skips the side effect while still allowing the offset to advance after confirming the record was already handled.
 
-Mã minh họa với Spring:
+Illustrative Spring code:
 
 ~~~java
 public record OrderPaid(
@@ -122,15 +122,15 @@ public class OrderPaidHandler {
 }
 ~~~
 
-insertIfAbsent cần được triển khai bằng unique constraint hoặc câu lệnh insert có xử lý conflict nguyên tử. Không nên chỉ SELECT trước rồi INSERT, vì hai consumer thread có thể cùng kiểm tra một ID chưa tồn tại và cùng thực hiện tác dụng phụ.
+`insertIfAbsent` must be implemented via a unique constraint or atomic conflict-handling insert statement. Never perform a `SELECT` followed by an `INSERT`, because two consumer threads could both observe the ID as absent and both execute the side effect.
 
-Nếu inbox insert và cập nhật tài khoản nằm trong cùng transaction database, lỗi giữa hai thao tác sẽ rollback cả hai. Nếu tác dụng phụ là gọi API bên ngoài, transaction database không thể rollback API đó; hãy truyền event ID làm idempotency key cho dịch vụ đích hoặc dùng một quy trình phối hợp phù hợp.
+When the inbox insert and account update live in the same database transaction, a failure between them rolls back both. If the side effect calls an external API, a database transaction cannot roll back that API; pass the event ID as an idempotency key to the target service or use an appropriate coordination workflow.
 
-## 3. Unit test: gửi cùng event hai lần chỉ tạo một tác dụng phụ
+## 3. Unit Test: Sending the Same Event Twice Causes Only One Side Effect
 
-Unit test nên xác nhận invariant nghiệp vụ, không phụ thuộc vào cách Kafka phân phối record.
+Unit tests should verify business invariants without depending on how Kafka delivers records.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 class OrderPaidHandlerTest {
@@ -166,21 +166,21 @@ class OrderPaidHandlerTest {
 }
 ~~~
 
-Repository in-memory chỉ là test double cho logic. Cần thêm integration test với database thật hoặc database test tương thích để xác nhận unique constraint, transaction rollback và xử lý conflict đồng thời.
+An in-memory repository is only a test double for logic. Add integration tests against a real or compatible test database to verify unique constraints, transaction rollbacks, and concurrent conflict handling.
 
-Các trường hợp nên bổ sung:
+Additional cases to include:
 
-- Hai thread xử lý cùng event ID đồng thời.
-- Cùng event ID nhưng payload khác nhau: hệ thống phải phát hiện hoặc ghi nhận vi phạm hợp đồng, không âm thầm coi là một sự kiện hợp lệ khác.
-- Hai event ID khác nhau nhưng cùng order ID: cả hai là sự kiện riêng và phải áp dụng theo quy tắc nghiệp vụ.
-- Database lỗi sau khi inbox insert: transaction rollback, lần thử lại vẫn có thể xử lý.
-- Database commit thành công nhưng Kafka offset chưa commit: lần giao lại không tạo thêm tác dụng phụ.
+- Two threads processing the same event ID concurrently.
+- Same event ID with different payloads: the system must detect or log the contract violation rather than silently treating it as another valid event.
+- Two distinct event IDs sharing the same order ID: both are distinct events and must be applied per business rules.
+- Database failure after inbox insert: transaction rolls back so a retry can still process.
+- Database commit succeeds yet Kafka offset is uncommitted: redelivery causes no extra side effect.
 
-## 4. Commit offset thất bại có thể làm record được giao lại
+## 4. Failed Offset Commits Can Cause Record Redelivery
 
-Với consumer tắt auto commit và dùng manual commit, ứng dụng thường xử lý record trước rồi gọi commitSync hoặc commitAsync. Nếu commit thất bại, group có thể chưa ghi nhận offset mới. Khi partition được giao lại hoặc consumer khởi động lại, record đã xử lý có thể được đọc lần nữa.
+For consumers with auto-commit disabled using manual commits, applications typically process records first and then call `commitSync` or `commitAsync`. If the commit fails, the group may not record the new offset. When the partition is reassigned or the consumer restarts, already-processed records can be read again.
 
-Ví dụ xử lý thủ công:
+Manual processing example:
 
 ~~~java
 ConsumerRecord<String, OrderPaid> record = records.iterator().next();
@@ -196,21 +196,21 @@ OffsetAndMetadata nextOffset =
 consumer.commitSync(Map.of(partition, nextOffset));
 ~~~
 
-Offset được commit là vị trí tiếp theo cần đọc, nên phải dùng record.offset() + 1. Trong ứng dụng thực tế, cần commit đúng các offset đã xử lý liên tục của từng partition, đặc biệt khi consumer xử lý bất đồng bộ hoặc poll nhiều record.
+The committed offset is the next position to read, so `record.offset() + 1` must be used. In real applications, commit only the contiguous processed offsets per partition, especially when processing asynchronously or polling batches.
 
-### Các nguyên nhân commit thất bại
+### Causes of Commit Failure
 
-- Consumer đã mất quyền sở hữu partition sau rebalance.
-- Commit được gửi với generation hoặc member metadata đã lỗi thời.
-- Broker hoặc group coordinator không phản hồi trước timeout.
-- Consumer bị đóng hoặc mất kết nối khi commit đang diễn ra.
-- Ứng dụng commit offset không hợp lệ hoặc vượt quá vị trí đã xử lý.
+- Consumer lost partition ownership after a rebalance.
+- Commit sent with a stale generation or member metadata.
+- Broker or group coordinator did not respond before timeout.
+- Consumer closed or lost connection while commit was in flight.
+- Application attempted to commit an invalid offset or one past processed positions.
 
-CommitFailedException thường liên quan đến việc group không còn chấp nhận commit từ consumer đó, ví dụ do rebalance. TimeoutException có thể làm kết quả commit không rõ ràng: request có thể đã được broker xử lý nhưng response không đến được client. Vì vậy, không được kết luận mọi commit exception đều đồng nghĩa offset chắc chắn chưa được lưu.
+`CommitFailedException` typically indicates the group no longer accepts commits from that consumer, e.g., due to a rebalance. `TimeoutException` can leave the commit outcome ambiguous: the broker might have processed the request while the response was lost. Thus, never conclude every commit exception means the offset was definitely not saved.
 
-### Kiểm thử commit failure bằng test double
+### Testing Commit Failure with a Test Double
 
-Tách thao tác commit thành một dependency nhỏ giúp mô phỏng lỗi xác định trong unit test:
+Extracting the commit operation into a small dependency makes deterministic failure injection easy in unit tests:
 
 ~~~java
 public interface OffsetCommitter {
@@ -242,7 +242,7 @@ public class OrderConsumerWorker {
 }
 ~~~
 
-Test mô phỏng commit thất bại sau khi handler đã chạy:
+Test simulating a commit failure after the handler ran:
 
 ~~~java
 @Test
@@ -269,7 +269,7 @@ void redeliveryAfterCommitFailureDoesNotRepeatSideEffect() {
     );
 
     OffsetCommitter successfulCommitter = (partition, offset) -> {
-        // Test double: commit thành công.
+        // Test double: commit succeeded.
     };
 
     OrderConsumerWorker retry =
@@ -284,27 +284,27 @@ void redeliveryAfterCommitFailureDoesNotRepeatSideEffect() {
 }
 ~~~
 
-Test này chứng minh handler idempotent khi cùng record được giao lại sau commit failure. Nó không thay thế integration test với Kafka group coordinator; test double chỉ kiểm tra phản ứng của ứng dụng tại ranh giới commit.
+This test proves the handler is idempotent when the same record is redelivered after a commit failure. It does not replace integration tests with the Kafka group coordinator; the test double only verifies application reaction at the commit boundary.
 
-### Kiểm thử redelivery với broker thật
+### Testing Redelivery with a Real Broker
 
-Một integration test có thể:
+An integration test can:
 
-1. Tạo topic một partition và consumer group có ID cố định.
-2. Gửi một event vào topic.
-3. Consumer A đọc record, thực hiện tác dụng phụ vào kho test.
-4. Dừng consumer A trước khi commit offset.
-5. Khởi động consumer B với cùng group ID.
-6. Xác nhận consumer B nhận lại record.
-7. Chạy handler idempotent và xác nhận tác dụng phụ chỉ xảy ra một lần.
+1. Create a single-partition topic and a consumer group with a fixed ID.
+2. Send an event to the topic.
+3. Consumer A reads the record and applies the side effect to the test store.
+4. Stop Consumer A before committing the offset.
+5. Start Consumer B with the same group ID.
+6. Verify Consumer B receives the record again.
+7. Run the idempotent handler and verify the side effect occurred only once.
 
-Để kiểm thử commit failure cụ thể, có thể dùng một commit adapter cho phép inject lỗi hoặc tạo tình huống rebalance có kiểm soát. Không nên dựa vào timing ngẫu nhiên của một rebalance để làm test duy nhất vì dễ gây flaky test.
+To test specific commit failures, use a commit adapter that supports fault injection or create a controlled rebalance scenario. Do not rely on random timing of an accidental rebalance as your only test, as that causes flakiness.
 
-Với timeout commit, cần kiểm thử cả hai khả năng: broker chưa lưu offset và broker đã lưu offset nhưng response bị mất. Cơ chế idempotency phải giữ an toàn trong cả hai trường hợp.
+For commit timeouts, test both possibilities: the broker did not save the offset, and the broker saved the offset yet the response was lost. Idempotency mechanisms must remain safe in both cases.
 
-## 5. Idempotent producer và phạm vi bảo vệ
+## 5. Idempotent Producer and Scope of Protection
 
-Producer có thể bật idempotence để Kafka nhận diện retry của batch trong cùng producer session:
+A producer can enable idempotence so Kafka recognizes batch retries within the same producer session:
 
 ~~~properties
 enable.idempotence=true
@@ -313,9 +313,9 @@ retries=2147483647
 max.in.flight.requests.per.connection=5
 ~~~
 
-Các Kafka client hiện đại thường bật idempotence mặc định khi các cấu hình tương thích, nhưng nên cấu hình và kiểm tra rõ theo phiên bản client. Khi idempotence bật, max.in.flight.requests.per.connection phải nằm trong giới hạn được Kafka hỗ trợ; giá trị tối đa hiện nay là 5.
+Modern Kafka clients typically enable idempotence by default when settings are compatible, though you should configure and verify explicitly per client version. When idempotence is enabled, `max.in.flight.requests.per.connection` must stay within Kafka's supported limit; the current maximum is 5.
 
-Spring Boot có thể cấu hình:
+Spring Boot configuration example:
 
 ~~~yaml
 spring:
@@ -327,54 +327,54 @@ spring:
         max.in.flight.requests.per.connection: 5
 ~~~
 
-Producer idempotence bảo vệ khỏi duplicate do retry được nhận diện bằng producer ID và sequence number. Nó không đảm bảo mỗi event ID chỉ tồn tại một lần trong topic nếu ứng dụng chủ động gọi send nhiều lần, nếu producer khác gửi cùng event, hoặc nếu một lần phát lại nghiệp vụ tạo batch mới.
+Producer idempotence guards against duplicates from retries identified by producer ID and sequence number. It does not ensure each event ID exists only once in a topic if the application explicitly calls `send` multiple times, if another producer emits the same event, or if a business replay creates a new batch.
 
-Vì vậy, test cần phân biệt:
+Thus, tests must distinguish:
 
-| Kiểm thử | Điều cần xác nhận |
+| Check | What to Verify |
 |---|---|
-| Gọi send hai lần với cùng event ID | Hai lần gửi độc lập có thể tạo hai record |
-| Retry cùng batch trong producer session | Idempotence ngăn duplicate do retry được hỗ trợ |
-| Producer restart rồi gửi lại event cũ | Consumer vẫn cần deduplication theo event ID |
-| Hai producer gửi cùng event ID | Idempotency ở tầng nghiệp vụ/database bảo vệ tác dụng phụ |
+| Calling `send` twice with the same event ID | Two independent sends can produce two records |
+| Retrying the same batch within a producer session | Idempotence prevents duplicates from supported retries |
+| Producer restarts and re-sends an old event | Consumer still requires event-ID deduplication |
+| Two producers send the same event ID | Business/database idempotency protects side effects |
 
-Để kiểm thử retry ở mức broker, có thể dùng proxy mạng hoặc fault injection để làm mất response sau khi broker đã nhận request. Đây là kiểm thử nâng cao; không nên thay bằng việc gọi send hai lần rồi kết luận idempotence hoạt động.
+To test broker-level retries, use a network proxy or fault injection to drop responses after the broker receives the request. That is an advanced test; do not substitute calling `send` twice and concluding idempotence works.
 
-## 6. Transactional record và trạng thái aborted
+## 6. Transactional Records and Aborted State
 
-Kafka producer transaction cho phép nhóm nhiều lần gửi thành một đơn vị commit hoặc abort. Nếu producer gọi abortTransaction, các record thuộc transaction đó không được xem là dữ liệu đã commit.
+Kafka producer transactions allow grouping multiple sends into a single commit or abort unit. If a producer calls `abortTransaction`, records in that transaction are not considered committed data.
 
-Consumer có thuộc tính isolation.level để chọn dữ liệu được đọc:
+Consumers have the `isolation.level` property to choose what data to read:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| read_uncommitted | Đọc cả record transactional đã commit, đang mở và đã abort (theo tiến độ log có thể quan sát) |
-| read_committed | Chỉ trả về record transactional đã commit và record không transactional; bỏ qua record của transaction bị abort |
+| `read_uncommitted` | Reads committed, open, and aborted transactional records (per observable log progress) |
+| `read_committed` | Returns only committed transactional records and non-transactional records; skips records from aborted transactions |
 
-read_uncommitted là giá trị mặc định của Kafka consumer. Với luồng dữ liệu có giao dịch, ứng dụng downstream thường cần read_committed để không áp dụng các record đã bị hủy.
+`read_uncommitted` is the default for Kafka consumers. For transactional pipelines, downstream applications typically need `read_committed` so they do not apply aborted records.
 
 ### Last Stable Offset (LSO)
 
-Với read_committed, consumer không đọc vượt qua Last Stable Offset (LSO), tức ranh giới an toàn trước transaction đang mở sớm nhất trong partition. Nếu có một transaction chưa kết thúc, các record phía sau có thể chưa được trả về cho consumer read_committed cho đến khi transaction commit hoặc abort.
+Under `read_committed`, a consumer does not read past the Last Stable Offset (LSO)—the safe boundary preceding the earliest open transaction in the partition. If an unfinished transaction exists, subsequent records may not yet be returned to a `read_committed` consumer until that transaction commits or aborts.
 
-Điều này có thể làm consumer tạm thời không thấy record đã được append phía sau một transaction đang mở, dù log end offset đã tăng. Khi kiểm thử, cần phân biệt log end offset với LSO và không kết luận consumer bị mất dữ liệu chỉ vì record chưa xuất hiện trong poll.
+This can temporarily prevent a consumer from seeing records appended behind an open transaction even though the log end offset has increased. When testing, distinguish log end offset from LSO and do not conclude data was lost just because records did not appear yet in a poll.
 
 ~~~mermaid
 flowchart TD
-    A["Append record trong transaction T1"] --> B["T1 đang mở"]
-    B --> C["Record thường phía sau"]
-    C --> D{"T1 kết thúc thế nào?"}
-    D -->|Commit| E["read_committed có thể đọc T1 và record phía sau"]
-    D -->|Abort| F["read_committed bỏ qua record T1"]
-    F --> G["read_committed tiếp tục record phía sau"]
-    B --> H["read_uncommitted có thể thấy record T1 trước khi kết thúc"]
+    A["Append record in transaction T1"] --> B["T1 is open"]
+    B --> C["Subsequent regular record"]
+    C --> D{"How does T1 end?"}
+    D -->|Commit| E["read_committed can read T1 and subsequent records"]
+    D -->|Abort| F["read_committed skips T1 records"]
+    F --> G["read_committed continues to subsequent records"]
+    B --> H["read_uncommitted may see T1 records before completion"]
 ~~~
 
-## 7. Integration test: read_committed bỏ qua transaction đã abort
+## 7. Integration Test: read_committed Skips Aborted Transactions
 
-Transaction semantics phải được kiểm thử với Kafka broker thật hoặc môi trường test hỗ trợ transaction. Mock producer/consumer không thể chứng minh broker đã ghi transaction marker và áp dụng isolation đúng.
+Transaction semantics must be tested against a real Kafka broker or a transaction-capable test environment. Mock producers/consumers cannot prove the broker wrote transaction markers and enforced isolation properly.
 
-Producer transactional cần có transactional.id duy nhất trong phạm vi các producer đang hoạt động và gọi initTransactions() trước khi gửi:
+A transactional producer needs a unique `transactional.id` across active producers and must call `initTransactions()` before sending:
 
 ~~~java
 Properties producerProps = new Properties();
@@ -405,7 +405,7 @@ KafkaProducer<String, String> producer =
 producer.initTransactions();
 ~~~
 
-Gửi một record rồi abort:
+Send a record and abort:
 
 ~~~java
 producer.beginTransaction();
@@ -421,7 +421,7 @@ producer.send(
 producer.abortTransaction();
 ~~~
 
-Sau khi abort hoàn tất, gửi một record thường làm mốc kết thúc cho test:
+Once the abort completes, send a regular record as an end marker for the test:
 
 ~~~java
 nonTransactionalProducer.send(
@@ -429,7 +429,7 @@ nonTransactionalProducer.send(
 ).get();
 ~~~
 
-Tạo hai consumer có group ID riêng và cấu hình khác nhau:
+Create two consumers with distinct group IDs and different configurations:
 
 ~~~java
 Properties consumerProps = new Properties();
@@ -458,65 +458,65 @@ consumerProps.put(
         StringDeserializer.class.getName()
 );
 
-// Chọn một trong hai chế độ:
+// Choose one of the two modes:
 consumerProps.put(
         ConsumerConfig.ISOLATION_LEVEL_CONFIG,
         "read_committed"
 );
 ~~~
 
-Kết quả mong đợi:
+Expected outcomes:
 
-| Consumer | Record trong transaction đã abort | Record marker sau abort |
+| Consumer | Record in Aborted Transaction | Marker Record After Abort |
 |---|---|---|
-| read_uncommitted | Có thể đọc được | Đọc được |
-| read_committed | Không trả về | Đọc được |
+| `read_uncommitted` | May be read | Read |
+| `read_committed` | Not returned | Read |
 
-Trong test, poll cho đến khi nhận marker hoặc hết timeout. Với read_committed, marker xác nhận consumer đã đi qua ranh giới của transaction đã abort. Nếu chỉ poll một lần rồi thấy danh sách rỗng, test có thể kết luận sai vì broker chưa trả dữ liệu hoặc LSO chưa tiến tới marker.
+In the test, poll until the marker arrives or the timeout expires. With `read_committed`, the marker confirms the consumer has passed the aborted transaction's boundary. Polling only once and observing an empty list could cause a false conclusion simply because the broker had not yet returned data or LSO had not advanced to the marker.
 
-Sau khi xác nhận, đóng consumer và producer trong finally hoặc try-with-resources để giải phóng connection.
+After verification, close consumers and producers in `finally` or `try-with-resources` to release connections.
 
-## 8. Kiểm thử commit và abort của Kafka transaction
+## 8. Testing Kafka Transaction Commits and Aborts
 
-Ngoài việc xác nhận consumer không thấy record aborted, cần kiểm thử transaction commit hiển thị đầy đủ các record dự kiến.
+Beyond verifying consumers skip aborted records, test that committed transactions expose all expected records.
 
-### Transaction commit
+### Transaction Commit
 
-1. Producer gọi beginTransaction().
-2. Producer gửi một hoặc nhiều record.
-3. Producer gọi commitTransaction().
-4. Consumer read_committed đọc được tất cả record trong transaction.
+1. Producer calls `beginTransaction()`.
+2. Producer sends one or more records.
+3. Producer calls `commitTransaction()`.
+4. A `read_committed` consumer reads all records in the transaction.
 
-Nếu transaction gồm nhiều output record, consumer read_committed không được nhìn thấy một phần transaction rồi coi đó là transaction đã hoàn tất. Transaction marker quyết định khả năng hiển thị của các record.
+If a transaction includes multiple output records, a `read_committed` consumer must never observe a partial transaction as committed. Transaction markers govern record visibility.
 
-### Transaction abort
+### Transaction Abort
 
-1. Producer gọi beginTransaction().
-2. Producer gửi record.
-3. Producer gọi abortTransaction().
-4. Consumer read_committed không trả về record thuộc transaction đó.
-5. Consumer read_uncommitted có thể trả về record đã abort.
+1. Producer calls `beginTransaction()`.
+2. Producer sends records.
+3. Producer calls `abortTransaction()`.
+4. A `read_committed` consumer returns no records from that transaction.
+5. A `read_uncommitted` consumer may return the aborted records.
 
-Cần test cả commit và abort, vì chỉ kiểm tra abort không chứng minh đường commit hoạt động đúng.
+Test both commit and abort, because testing only abort does not prove the commit path works.
 
-### Transaction timeout và producer fencing
+### Transaction Timeout and Producer Fencing
 
-Transaction có thể bị abort do ứng dụng chủ động, timeout hoặc producer bị fence. Nếu hai producer dùng cùng transactional.id, producer mới có thể fence producer cũ. Producer cũ không được tiếp tục commit transaction sau khi bị fence.
+A transaction may abort due to explicit application abort, timeout, or producer fencing. If two producers use the same `transactional.id`, the newer producer can fence the older one. The older producer must not be able to keep committing transactions once fenced.
 
-Test nên xác nhận:
+Tests should verify:
 
-- Producer bị fence nhận lỗi khi tiếp tục thao tác transactional.
-- Transaction đã bị abort không xuất hiện với consumer read_committed.
-- Producer mới với transactional ID đó có thể khởi tạo session mới theo đúng quy trình.
-- Ứng dụng xử lý lỗi transaction và không tiếp tục coi record là đã commit.
+- A fenced producer receives an error on subsequent transactional operations.
+- Aborted transactions remain invisible to `read_committed` consumers.
+- The new producer with that transactional ID can initialize a fresh session properly.
+- The application handles transaction errors and stops treating those records as committed.
 
-Không dùng chung transactional.id cố định giữa nhiều test chạy song song. Hãy tạo ID riêng theo test hoặc worker để tránh các test fence lẫn nhau.
+Never share a fixed `transactional.id` across parallel tests. Generate a distinct ID per test or worker so tests do not fence each other.
 
-## 9. Consume-transform-produce: commit output và offset nguyên tử
+## 9. Consume-Transform-Produce: Atomic Output and Offset Commits
 
-Một mẫu xử lý quan trọng là consumer đọc input, producer ghi output rồi commit offset input trong cùng transaction Kafka. Nếu transaction commit, output và offset cùng có hiệu lực. Nếu transaction abort, output không hiển thị với read_committed và offset input không được tiến lên theo transaction đó.
+An important processing pattern is a consumer reading input, a producer writing output, and committing input offsets within the same Kafka transaction. If the transaction commits, both output and offsets take effect. If the transaction aborts, output stays invisible to `read_committed` and input offsets do not advance via that transaction.
 
-Producer transaction hỗ trợ thao tác:
+A transactional producer supports this operation:
 
 ~~~java
 producer.beginTransaction();
@@ -540,24 +540,24 @@ producer.sendOffsetsToTransaction(
 producer.commitTransaction();
 ~~~
 
-Consumer đầu vào phải tắt auto commit. Offset truyền vào sendOffsetsToTransaction là offset tiếp theo cần đọc, không phải offset vừa xử lý.
+The input consumer must have auto-commit disabled. The offset passed to `sendOffsetsToTransaction` is the next offset to read, not the offset just processed.
 
-Test hai nhánh:
+Test both branches:
 
-| Kết quả transaction | Output topic với read_committed | Input group offset |
+| Transaction Outcome | Output Topic with `read_committed` | Input Group Offset |
 |---|---|---|
-| Commit | Output record xuất hiện | Offset được tiến lên |
-| Abort | Output record không xuất hiện | Offset không được commit bởi transaction đó |
+| Commit | Output record appears | Offset advances |
+| Abort | Output record does not appear | Offset is not committed by that transaction |
 
-Sau nhánh abort, khởi động lại consumer cùng group ID và xác nhận input record được đọc lại. Đây là kiểm thử quan trọng để phát hiện trường hợp ứng dụng ghi output nhưng không commit offset nguyên tử hoặc commit offset ngoài transaction.
+After the abort branch, restart a consumer in the same group ID and verify the input record is re-read. This is a critical check to catch applications writing output without committing offsets atomically or committing offsets outside the transaction.
 
-Khi kiểm tra offset, dùng AdminClient hoặc consumer group describe để đọc committed offset sau khi transaction hoàn tất. Không chỉ dựa vào consumer position trong bộ nhớ của consumer cũ vì position có thể đã tiến lên do poll dù committed offset chưa thay đổi.
+When checking offsets, use `AdminClient` or consumer group describe to read committed offsets after the transaction finishes. Do not rely solely on the old consumer's in-memory position because polling can advance position even when committed offsets did not change.
 
-## 10. Spring Kafka: transaction và test
+## 10. Spring Kafka: Transactions and Testing
 
-Spring Kafka hỗ trợ transaction thông qua transactional producer factory và KafkaTransactionManager hoặc transaction của listener container. Khi dùng transaction, producer factory cần transactionIdPrefix duy nhất cho các instance producer đang chạy.
+Spring Kafka supports transactions via a transactional producer factory and `KafkaTransactionManager` or listener-container transactions. When using transactions, the producer factory requires a `transactionIdPrefix` unique across running producer instances.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -573,9 +573,9 @@ spring:
         isolation.level: read_committed
 ~~~
 
-Prefix phải duy nhất giữa các application instance có thể chạy đồng thời trong cùng cluster. Spring Kafka sẽ tạo transactional ID cụ thể từ prefix và suffix của producer.
+The prefix must be unique across application instances running concurrently in the same cluster. Spring Kafka builds specific transactional IDs from the prefix and a producer suffix.
 
-Với KafkaTemplate, có thể kiểm thử transaction cục bộ bằng executeInTransaction:
+With `KafkaTemplate`, you can test local transactions using `executeInTransaction`:
 
 ~~~java
 @Test
@@ -593,90 +593,89 @@ void abortedTemplateTransactionIsInvisibleToReadCommittedConsumer() {
             })
     );
 
-    // Poll consumer cấu hình isolation.level=read_committed.
-    // Xác nhận không có temporary-output.
+    // Poll a consumer configured with isolation.level=read_committed.
+    // Confirm temporary-output is absent.
 }
 ~~~
 
-Khi callback ném exception, transaction được abort và exception được truyền ra caller. Test cần chờ consumer đọc qua ranh giới log phù hợp trước khi khẳng định record không xuất hiện.
+When the callback throws an exception, the transaction aborts and the exception propagates to the caller. Tests must wait for a consumer to read past a suitable log marker before asserting the record is absent.
 
-Đối với listener container dùng transaction manager, cần kiểm thử cả exception trong listener và rollback behavior. Tùy cấu hình, exception có thể khiến transaction abort, record được giao lại hoặc chuyển sang error handler/recoverer. Hãy xác nhận rõ chính sách retry và DLT của ứng dụng thay vì giả định mọi exception đều dẫn đến cùng hành vi.
+For listener containers using a transaction manager, test both exceptions inside listeners and rollback behavior. Depending on configuration, an exception may abort the transaction, trigger redelivery, or route to an error handler/recoverer. Explicitly verify the application's retry and DLT policies instead of assuming all exceptions behave identically.
 
-### Embedded Kafka hay Testcontainers?
+### Embedded Kafka or Testcontainers?
 
-| Công cụ | Phù hợp với | Lưu ý |
+| Tool | Suitable For | Notes |
 |---|---|---|
-| Embedded Kafka | Test Spring Kafka nhanh trong JVM, kiểm tra listener và serialization cơ bản | Phiên bản broker và cấu hình cần tương thích; kiểm tra khả năng hỗ trợ transaction của phiên bản được dùng |
-| Testcontainers Kafka | Integration test gần với broker triển khai, transaction, isolation, group và network | Khởi động chậm hơn, cần Docker |
-| MockConsumer / test double | Unit test logic xử lý, commit failure injection, retry policy | Không xác minh broker transaction marker, replication hoặc metadata thực |
+| Embedded Kafka | Fast Spring Kafka tests in the JVM, verifying basic listeners and serialization | Broker version and config must be compatible; verify transaction support in the version used |
+| Testcontainers Kafka | Integration tests close to deployment broker, transactions, isolation, groups, and networking | Slower startup, requires Docker |
+| MockConsumer / test double | Unit testing processing logic, commit failure injection, retry policies | Does not verify broker transaction markers, replication, or real metadata |
 
-Với aborted transaction và read_committed, ưu tiên integration test với broker thật. Với logic deduplication, test double và database integration test thường cho phản hồi nhanh hơn. Không cần ép mọi test thành một loại duy nhất.
+For aborted transactions and `read_committed`, prefer integration tests with a real broker. For deduplication logic, test doubles and database integration tests usually provide faster feedback. You do not have to force every test into a single category.
 
-## 11. Test matrix cho pipeline Kafka
+## 11. Test Matrix for a Kafka Pipeline
 
-Một bộ kiểm thử tốt cần kiểm tra kết quả quan sát được ở consumer và hệ thống đích, không chỉ kiểm tra producer method đã được gọi.
+A good test suite verifies observable outcomes at consumers and target systems, not merely that a producer method was invoked.
 
-| Tình huống | Thiết lập | Kết quả mong đợi |
+| Scenario | Setup | Expected Outcome |
 |---|---|---|
-| Gửi cùng event ID hai lần | Gọi producer hai lần hoặc phát lại record | Consumer chỉ tạo một tác dụng phụ nghiệp vụ |
-| Producer retry cùng batch | Idempotence bật và fault injection | Không append duplicate do retry được hỗ trợ |
-| Database commit, Kafka offset commit lỗi | Xử lý record rồi inject lỗi commit | Record có thể được giao lại nhưng tác dụng phụ không lặp |
-| Commit offset trước khi xử lý xong | Mô phỏng sai thứ tự commit | Test phát hiện nguy cơ bỏ qua record sau restart |
-| Transaction commit | Gửi record trong transaction rồi commit | read_committed nhìn thấy record |
-| Transaction abort | Gửi record rồi abort | read_committed không nhìn thấy record |
-| Đọc aborted record | Cùng topic với read_uncommitted | Có thể nhìn thấy record đã abort |
-| Transaction đang mở | Gửi record, giữ transaction chưa kết thúc | read_committed dừng tại LSO |
-| Consume-transform-produce commit | Output và input offset trong một transaction | Cả output và offset được commit |
-| Consume-transform-produce abort | Abort transaction sau khi gửi output | Output không hiển thị và input offset không tiến theo transaction |
-| Producer bị fence | Hai producer dùng cùng transactional ID | Producer cũ không thể tiếp tục commit |
+| Sending same event ID twice | Call producer twice or replay record | Consumer produces only one business side effect |
+| Producer retries same batch | Idempotence enabled and fault injection | No duplicate appends for supported retries |
+| Database commits, Kafka offset commit fails | Process record then inject commit failure | Record may be redelivered yet side effects do not repeat |
+| Committing offset before processing completes | Simulate wrong commit order | Test exposes risk of skipping records after restart |
+| Transaction commit | Send record in transaction then commit | `read_committed` observes the record |
+| Transaction abort | Send record then abort | `read_committed` does not observe the record |
+| Reading aborted records | Same topic with `read_uncommitted` | May observe aborted records |
+| Open transaction | Send record, keep transaction unfinished | `read_committed` pauses at LSO |
+| Consume-transform-produce commit | Output and input offset in one transaction | Both output and offset commit |
+| Consume-transform-produce abort | Abort transaction after sending output | Output stays invisible and input offset does not advance via transaction |
+| Producer fenced | Two producers share the same transactional ID | Old producer cannot keep committing |
 
-Nên chạy các test có trạng thái group và topic riêng biệt. Dùng topic/group ID duy nhất theo test hoặc dọn dữ liệu theo quy trình xác định để test không phụ thuộc thứ tự chạy.
+Run tests with isolated group and topic state. Use unique topic/group IDs per test or clean up data deterministically so tests do not depend on execution order.
 
-## 12. Tránh flaky test và false positive
+## 12. Avoiding Flaky Tests and False Positives
 
-### Không kiểm tra bằng một lần poll
+### Never Assert Based on a Single Poll
 
-Consumer có thể cần thời gian lấy metadata, nhận assignment, đợi transaction marker hoặc đợi LSO tiến lên. Dùng deadline hữu hạn và poll lặp đến khi đạt điều kiện mong đợi. Tránh sleep cố định dài vì làm suite chậm và vẫn không bảo đảm đồng bộ.
+Consumers may need time to fetch metadata, receive assignments, wait for transaction markers, or wait for LSO to advance. Use a finite deadline and loop polling until the expected condition is met. Avoid long fixed sleeps that slow the suite without guaranteeing synchronization.
 
-### Tách topic và group giữa các test
+### Separate Topics and Groups Between Tests
 
-Nếu nhiều test cùng dùng topic và group ID, record từ test trước có thể làm test sau đọc nhầm dữ liệu. Mỗi test nên dùng tên topic/group riêng hoặc một fixture có cleanup và offset được kiểm soát.
+If multiple tests share topics and group IDs, records from an earlier test can cause later tests to read wrong data. Give each test its own topic/group names or a fixture with controlled cleanup and offsets.
 
-### Đợi assignment trước khi gửi record
+### Wait for Assignment Before Sending Records
 
-Nếu test consumer dùng subscribe theo group, chờ partition assignment hoàn tất trước khi gửi hoặc kiểm tra dữ liệu. Nếu dùng assign trực tiếp, ghi rõ partition được chỉ định và seek về offset mong muốn.
+If a consumer test subscribes via a group, wait for partition assignment to finish before sending or inspecting data. If using manual `assign`, specify the exact partition and seek to the intended offset.
 
-### Không coi empty poll là bằng chứng abort
+### Never Treat an Empty Poll as Proof of Abort
 
-Một lần poll rỗng có thể do dữ liệu chưa sẵn sàng, consumer chưa nhận metadata hoặc transaction chưa hoàn tất. Hãy dùng marker sau transaction và deadline để xác định consumer đã đi qua vùng dữ liệu cần kiểm tra.
+An empty poll can happen simply because data is not ready yet, metadata has not arrived, or a transaction has not completed. Use a post-transaction marker and a deadline to confirm the consumer moved past the region under test.
 
-### Kiểm tra committed offset riêng với consumer position
+### Verify Committed Offsets Separately from Consumer Position
 
-Consumer position là vị trí hiện tại trong tiến trình consumer, còn committed offset là tiến độ lưu cho group. Khi test transaction hoặc commit failure, phải kiểm tra committed offset từ broker sau khi thao tác hoàn tất.
+Consumer position is the current cursor inside the consumer process, whereas committed offset is the progress saved for the group. When testing transactions or commit failures, query committed offsets from the broker after operations finish.
 
-### Kiểm soát resource và timeout
+### Manage Resources and Timeouts
 
-Đóng producer, consumer, AdminClient và container sau test. Transaction timeout, request timeout và test deadline cần đủ lớn cho CI nhưng vẫn hữu hạn. Nếu test cần chờ broker khởi động hoặc transaction hoàn tất, hãy đồng bộ bằng điều kiện quan sát thay vì tăng timeout vô hạn.
+Close producers, consumers, AdminClient, and containers after tests. Transaction timeouts, request timeouts, and test deadlines must be large enough for CI yet finite. When waiting for broker startup or transaction completion, synchronize on observable conditions rather than raising timeouts indefinitely.
 
-## 13. Checklist trước khi hoàn tất test
+## 13. Pre-Completion Test Checklist
 
-- [ ] Đã phân biệt duplicate do producer retry, duplicate nghiệp vụ và consumer redelivery.
-- [ ] Producer idempotence được cấu hình và test đúng phạm vi.
-- [ ] Consumer có event ID hoặc cơ chế idempotency phù hợp.
-- [ ] Inbox insert và tác dụng phụ database nằm trong cùng transaction.
-- [ ] Test mô phỏng commit failure sau khi tác dụng phụ đã hoàn thành.
-- [ ] Integration test xác nhận record có thể được giao lại sau khi offset chưa commit.
-- [ ] read_committed bỏ qua record thuộc transaction đã abort.
-- [ ] read_uncommitted thể hiện khác biệt với read_committed.
-- [ ] Test transaction commit và abort đều có assertion.
-- [ ] Đã kiểm tra LSO khi transaction đang mở.
-- [ ] Nếu consume-transform-produce, output và input offset được commit trong cùng transaction.
-- [ ] Test dùng topic/group/transactional ID tách biệt và đóng tài nguyên sau khi chạy.
-- [ ] Không dùng một empty poll làm bằng chứng duy nhất rằng record đã abort không thể đọc được.
+- [ ] Distinguished duplicates from producer retries, business duplicates, and consumer redelivery.
+- [ ] Producer idempotence is configured and tested within its scope.
+- [ ] Consumers have event IDs or suitable idempotency mechanisms.
+- [ ] Inbox insert and database side effects execute in the same transaction.
+- [ ] Tests simulate commit failures after side effects complete.
+- [ ] Integration tests verify records can be redelivered when offsets remain uncommitted.
+- [ ] `read_committed` skips records from aborted transactions.
+- [ ] `read_uncommitted` demonstrates the difference from `read_committed`.
+- [ ] Both transaction commit and abort tests have assertions.
+- [ ] LSO behavior during open transactions is tested.
+- [ ] For consume-transform-produce, outputs and input offsets commit in the same transaction.
+- [ ] Tests use isolated topics/groups/transactional IDs and close resources afterward.
+- [ ] A single empty poll is never used as sole proof that aborted records are unreadable.
 
-## Kết luận
+## Conclusion
 
-Duplicate delivery là điều cần dự liệu trong hệ thống Kafka, đặc biệt khi consumer thực hiện tác dụng phụ rồi mới commit offset. Producer idempotence xử lý retry của batch trong phạm vi hỗ trợ, còn event ID và consumer idempotency bảo vệ nghiệp vụ khi record được gửi hoặc xử lý lại. Commit failure có thể khiến record được giao lại, và timeout còn có thể tạo trạng thái commit không rõ ràng.
+Duplicate delivery must be anticipated in Kafka systems, especially when consumers execute side effects before committing offsets. Producer idempotence handles batch retries within its supported scope, while event IDs and consumer idempotency protect business state when records are re-sent or reprocessed. Commit failures can trigger redelivery, and timeouts can even leave commit status ambiguous.
 
-Kafka transaction cho phép commit hoặc abort một nhóm record; read_committed chỉ trả về dữ liệu đã commit và tuân theo Last Stable Offset. Khi kết hợp output record với consumed offset trong cùng transaction, ứng dụng có thể kiểm soát tính nguyên tử của pipeline Kafka. Hãy dùng unit test cho logic idempotency và commit failure, integration test với broker thật cho transaction/isolation, rồi xác nhận kết quả ở cả topic, committed offset và hệ thống đích.
-
+Kafka transactions allow committing or aborting groups of records; `read_committed` returns only committed data and respects the Last Stable Offset. Combining output records with consumed offsets in the same transaction lets applications control pipeline atomicity. Use unit tests for idempotency logic and commit failures, integration tests with a real broker for transactions/isolation, and verify outcomes across topics, committed offsets, and target systems.

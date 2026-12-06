@@ -1,94 +1,94 @@
-# Truyền giới hạn thời gian từ yêu cầu tới từng thao tác dữ liệu trong JDBC
+# Propagating time limits from requests to individual data operations in JDBC
 
-Trong một ứng dụng Java sử dụng **JDBC**, một yêu cầu HTTP có thể phải đọc khách hàng, kiểm tra tồn kho rồi cập nhật đơn hàng. Nếu mỗi thao tác dữ liệu tự đặt timeout là **5 giây**, yêu cầu gồm bốn thao tác có thể kéo dài hơn 20 giây, chưa kể thời gian mượn kết nối từ pool, xử lý Java và truyền phản hồi. Điều này xảy ra dù tất cả câu SQL đều “tuân thủ timeout riêng”.
+In a Java application using **JDBC**, an HTTP request might need to read a customer, check inventory, and then update an order. If each data operation sets its own timeout of **5 seconds**, a request with four operations can take more than 20 seconds, not counting pool connection borrow time, Java processing, and response transmission. This happens even though every SQL statement "obeyed its own timeout".
 
-Giải pháp là truyền **một giới hạn thời gian chung của yêu cầu** (*request deadline*) qua các lớp service và repository. Trước mỗi thao tác, ứng dụng tính **thời gian còn lại**, từ đó chọn mức chờ phù hợp, từ chối công việc mới khi đã hết ngân sách và kết thúc transaction đúng cách khi có lỗi. Đây là trọng tâm của chương **Timeout và hủy** trong module **JDBC**: sử dụng các API chuẩn như `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, `Statement.setQueryTimeout()` và `Statement.cancel()` nhưng không nhầm lời gọi timeout với cam kết dừng chính xác ở thời điểm mong muốn.
+The solution is to propagate **a shared request time limit** (*request deadline*) across the service and repository layers. Before each operation, the application computes the **remaining time**, selects an appropriate wait bound, rejects new work when the budget is exhausted, and ends transactions properly on errors. This is the core focus of the **Timeouts and Cancellation** chapter in the **JDBC** module: using standard APIs such as `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, `Statement.setQueryTimeout()`, and `Statement.cancel()` without confusing a timeout call with a guarantee of stopping at the exact desired instant.
 
-**Nguyên tắc chính:** *Truyền cùng một deadline, không cấp lại toàn bộ thời lượng ở từng tầng.* Timeout của một câu SQL, thời gian chờ kết nối và thời gian của request là **ba phạm vi khác nhau**; chỉ phối hợp chúng mới tạo ra hành vi có giới hạn hợp lý.
+**Core principle:** *Propagate the same deadline; do not reissue the full duration at each layer.* An SQL statement's timeout, connection wait time, and request duration are **three distinct scopes**; only coordinating them produces properly bounded behavior.
 
-## 1. Vì sao timeout riêng lẻ không tạo ra deadline chung?
+## 1. Why don't individual timeouts create an overall deadline?
 
-Giả sử endpoint `POST /orders` có ngân sách xử lý 3 giây:
+Suppose the endpoint `POST /orders` has a 3-second processing budget:
 
 ```text
-Request bắt đầu:                          t = 0 ms
+Request starts:                           t = 0 ms
     │
-    ├─ Chờ DataSource.getConnection():    450 ms
+    ├─ Wait on DataSource.getConnection(): 450 ms
     │
-    ├─ SELECT thông tin khách hàng:        700 ms
+    ├─ SELECT customer details:            700 ms
     │
-    ├─ SELECT kiểm tra tồn kho:            900 ms
+    ├─ SELECT check inventory:             900 ms
     │
-    ├─ UPDATE ghi đơn hàng:                600 ms
+    ├─ UPDATE record order:                600 ms
     │
-    └─ Tạo phản hồi:                       250 ms
+    └─ Build response:                     250 ms
                                           ───────
-                               Tổng:      2900 ms
+                               Total:     2900 ms
 ```
 
-Nếu mọi câu SQL cùng nhận `setQueryTimeout(3)`, mỗi câu đều có thể chiếm gần **3 giây** mà không tự biết những bước trước đã dùng bao nhiêu. Request có thể vượt deadline. Ngược lại, khi bước đầu tiên mất 2,5 giây, bước SQL tiếp theo chỉ nên nhận **phần ngân sách còn lại**, không phải 3 giây mới.
+If every SQL statement receives `setQueryTimeout(3)`, each statement can take nearly **3 seconds** unaware of how much earlier steps consumed. The request can exceed its deadline. Conversely, if the first step took 2.5 seconds, the next SQL step should receive only **the remaining budget**, not a fresh 3 seconds.
 
-Đúng hơn:
+Better:
 
 ```text
-Request deadline = thời điểm bắt đầu + ngân sách được cấp
+Request deadline = start instant + granted budget
 
-Trước getConnection(): còn 3000 ms
-Sau getConnection():  còn 2550 ms
-Trước SELECT #2:       còn 1850 ms
-Trước UPDATE:          còn 950 ms
-Trước tạo response:    còn 350 ms
+Before getConnection(): 3000 ms left
+After getConnection():  2550 ms left
+Before SELECT #2:       1850 ms left
+Before UPDATE:           950 ms left
+Before response:         350 ms left
 ```
 
-Các số trên là minh họa. Khi đến một bước mà **thời gian còn lại bằng 0**, không khởi tạo thêm thao tác tốn thời gian chỉ để hy vọng thành công trước hạn.
+The numbers above are illustrative. Upon reaching a step where **remaining time is 0**, do not start another expensive operation hoping it finishes before the limit.
 
-### Timeout và deadline không giống nhau
+### Timeouts and deadlines are not the same
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Timeout** | Khoảng thời gian tối đa cho *một thao tác*, thường tính từ khi thao tác bắt đầu | “Một SQL query tối đa 2 giây” |
-| **Deadline** | Thời điểm kết thúc ngân sách của *toàn bộ công việc* | “Toàn bộ request phải hoàn tất trước mốc D” |
-| **Thời gian còn lại** | `deadline - thời điểm hiện tại`, giảm sau từng bước | “Trước bước thứ ba còn 650 ms” |
-| **Cancellation** | Tín hiệu yêu cầu công việc đang chạy dừng | `Statement.cancel()` hoặc tín hiệu hủy của framework |
-| **Rollback** | Hoàn tác transaction chưa commit theo hợp đồng database | `Connection.rollback()` |
+| **Timeout** | Maximum interval for *one operation*, usually measured from when that operation starts | "One SQL query at most 2 seconds" |
+| **Deadline** | Expiration instant for the budget of *the entire unit of work* | "The whole request must finish before instant D" |
+| **Remaining time** | `deadline - current instant`, shrinking after each step | "Before the third step, 650 ms remain" |
+| **Cancellation** | Signal asking an in-flight task to stop | `Statement.cancel()` or a framework cancellation signal |
+| **Rollback** | Undoing uncommitted transaction changes per database contract | `Connection.rollback()` |
 
-**Hết hạn không đồng nghĩa đã hủy xong và rollback xong.** Deadline là chính sách của ứng dụng; JDBC driver, mạng và database vẫn phải phối hợp để kết thúc lệnh đang chạy. Một thao tác ghi có thể đã hoàn thành ở server dù phía Java nhận lỗi timeout.
+**Expiration does not mean cancellation and rollback are done.** A deadline is an application policy; the JDBC driver, network, and database still must cooperate to terminate the running statement. A write operation may have completed on the server even when Java receives a timeout error.
 
-## 2. Những “đồng hồ” thực sự hoạt động trong JDBC
+## 2. Which "clocks" actually operate in JDBC
 
-| Tầng | API hoặc cấu hình tiêu biểu | Điều nó giới hạn | Điều nó không tự bảo đảm |
+| Layer | Typical API or configuration | What it bounds | What it does NOT guarantee by itself |
 | --- | --- | --- | --- |
-| Toàn bộ request | Deadline do ứng dụng/framework truyền | Ngân sách đầu-cuối qua service, DAO và các tác vụ khác | Không tự ngắt SQL đang chạy |
-| Mượn kết nối từ pool | Cấu hình *acquisition/borrow timeout* riêng của pool | Thời gian chờ `DataSource.getConnection()` trả kết nối | Không đồng nghĩa thời gian driver tạo kết nối vật lý |
-| Thiết lập kết nối | `DataSource.setLoginTimeout(seconds)`, thuộc tính connect timeout của driver | Một phần hoặc toàn bộ quá trình tạo/đăng nhập kết nối theo implementation | Không phải API chuẩn để đặt deadline mượn cho từng request |
-| Câu SQL | `Statement.setQueryTimeout(seconds)` | Yêu cầu driver áp giới hạn cho thao tác statement theo hỗ trợ của nó | Không bảo đảm toàn bộ request, mọi lần fetch hoặc commit dừng đúng mốc |
-| Mạng của kết nối | `Connection.setNetworkTimeout(executor, millis)` | Giới hạn thời gian chờ phản hồi cho một số yêu cầu mạng của JDBC | Không thay thế query timeout hay chính sách rollback; có thể khiến connection mất khả dụng |
-| Hủy lệnh | `Statement.cancel()` | Yêu cầu driver hủy statement hiện đang chạy | Không xác nhận chắc chắn server đã dừng hay rollback |
-| Transaction | Transaction manager, giới hạn server/driver riêng | Giới hạn phạm vi giao dịch nếu được hỗ trợ và cấu hình | Không được cung cấp như một “transaction timeout” chung bằng một setter JDBC duy nhất |
-| Socket/read | Thuộc tính network/socket của driver | Giới hạn một số thao tác socket | Không phải giới hạn nghiệp vụ và có thể khác đơn vị, phạm vi giữa các driver |
+| Whole request | Deadline passed by application/framework | End-to-end budget across service, DAO, and other tasks | Does not automatically interrupt running SQL |
+| Borrowing connection from pool | Pool-specific *acquisition/borrow timeout* | Wait time for `DataSource.getConnection()` to return a connection | Not equivalent to driver physical connection creation time |
+| Connection setup | `DataSource.setLoginTimeout(seconds)`, driver connect timeout property | Part or all of connection creation/login per implementation | Not a standard API to set per-request borrow deadlines |
+| SQL statement | `Statement.setQueryTimeout(seconds)` | Asks driver to apply limit to statement operation per its support | Does not guarantee the whole request, all fetches, or commit stop on the dot |
+| Connection network | `Connection.setNetworkTimeout(executor, millis)` | Bounds response wait time for certain JDBC network requests | Does not replace query timeout or rollback policy; may render connection unusable |
+| Command cancel | `Statement.cancel()` | Asks driver to cancel currently executing statement | Does not confirm with certainty that server stopped or rolled back |
+| Transaction | Transaction manager, server/driver-specific limits | Bounds transaction scope if supported and configured | Not provided as a universal "transaction timeout" via a single JDBC setter |
+| Socket/read | Driver network/socket properties | Bounds certain socket operations | Not a business limit; units and scope vary across drivers |
 
-**Chú ý đơn vị:** `setQueryTimeout(int)` và `setLoginTimeout(int)` nhận **giây**; `setNetworkTimeout(..., int)` nhận **mili giây**. Các thuộc tính pool có thể dùng mili giây, giây hoặc cấu trúc `Duration` tùy thư viện. Đừng copy một giá trị “2000” giữa các loại timeout mà không kiểm tra đơn vị.
+**Watch the units:** `setQueryTimeout(int)` and `setLoginTimeout(int)` take **seconds**; `setNetworkTimeout(..., int)` takes **milliseconds**. Pool properties may take milliseconds, seconds, or `Duration` structures depending on the library. Never copy a value like "2000" between timeout types without verifying the unit.
 
-Một request có deadline 1 giây nhưng pool cấu hình chờ mượn 30 giây sẽ không được ràng buộc đúng chỉ vì mỗi câu SQL sau đó có timeout. Request có thể **kẹt ngay tại `getConnection()`** trước khi tạo được `PreparedStatement`.
+A request with a 1-second deadline while the pool is configured with a 30-second borrow timeout will not be properly constrained just because every subsequent SQL statement has a timeout. The request can **hang right at `getConnection()`** before any `PreparedStatement` is created.
 
-## 3. Chọn đồng hồ đo deadline: `System.nanoTime()`, không dùng giờ hệ thống để trừ thời lượng
+## 3. Choosing the deadline clock: `System.nanoTime()`, not wall-clock subtraction
 
-Trong một tiến trình Java, `System.nanoTime()` phù hợp để đo **khoảng thời gian đã trôi qua**. Nó dùng một mốc tùy ý và không bị ảnh hưởng trực tiếp bởi việc chỉnh giờ lịch hệ thống như cách tính bằng `System.currentTimeMillis()`.
+Within a single Java process, `System.nanoTime()` is suitable for measuring **elapsed durations**. It uses an arbitrary origin and is not directly affected by system calendar clock adjustments like `System.currentTimeMillis()`.
 
-Ta có thể lưu:
+You can store:
 
 ```text
 startNanos    = System.nanoTime()
-budgetNanos   = thời lượng yêu cầu được cấp
+budgetNanos   = granted request duration
 elapsedNanos  = System.nanoTime() - startNanos
 remaining     = max(0, budgetNanos - elapsedNanos)
 ```
 
-Với các request có thời lượng hợp lý, cách tính này tránh phải so sánh mốc giờ lịch và tránh cộng một deadline quá lớn. **Giá trị `nanoTime()` chỉ có ý nghĩa trong cùng môi trường đo thời gian**; không gửi nó qua HTTP sang máy khác rồi so sánh trực tiếp. Nếu upstream chuyển một timestamp deadline hoặc thời lượng còn lại, tại ranh giới nhận request hãy quy đổi thành **ngân sách tương đối** mới theo đồng hồ đơn điệu của tiến trình.
+For reasonable request durations, this avoids comparing wall-clock timestamps and avoids overflow from adding a huge deadline. **`nanoTime()` values only have meaning inside the same timing domain**; never send them over HTTP to another machine and compare directly. If upstream passes a deadline timestamp or remaining duration, convert it at the request boundary into a new **relative budget** on the local process's monotonic clock.
 
-### Lớp `RequestDeadline` dùng lại qua service và DAO
+### Reusable `RequestDeadline` class across service and DAO
 
-Ví dụ Java 8 trở lên:
+Java 8+ example:
 
 ```java
 import java.sql.SQLTimeoutException;
@@ -129,7 +129,7 @@ public final class RequestDeadline {
         }
     }
 
-    // JDBC query timeout dùng giây nguyên.
+    // JDBC query timeout uses whole seconds.
     public int queryTimeoutSeconds() throws SQLTimeoutException {
         long remaining = remainingNanos();
         if (remaining == 0L) {
@@ -146,24 +146,24 @@ public final class RequestDeadline {
 }
 ```
 
-**Giải thích các lựa chọn:**
+**Design choices explained:**
 
-- Tạo đúng **một instance** ở đầu request rồi truyền cùng đối tượng đến các service và repository. Không gọi `RequestDeadline.start(3000)` lại trong từng DAO.
-- `remainingNanos()` phản ánh phần ngân sách còn lại, bao gồm cả thời gian xử lý Java, thời gian chờ pool và mọi câu SQL đã chạy.
-- Nếu hết ngân sách, `requireTime(...)` ném `SQLTimeoutException` do **ứng dụng tự phát hiện**. Không nên xem lớp exception này là bằng chứng database đã tự hủy thao tác.
-- `queryTimeoutSeconds()` làm tròn **lên giây nguyên** vì JDBC không có tham số mili giây cho `setQueryTimeout()`. Nếu còn 10 ms, hàm trả `1`, tức có thể cho phép SQL chạy **quá mốc deadline 990 ms**. Vì vậy nó là *best effort*, không phải deadline chính xác đến nano giây.
-- Tránh `0` làm timeout cho câu SQL khi ngân sách đã hết: theo JDBC, `setQueryTimeout(0)` có nghĩa **không giới hạn query timeout**.
-- Ví dụ giới hạn ngân sách ở một ngày để phép tính độ dài và cast dễ kiểm soát. Trong hệ thống sản phẩm, giới hạn này nên nhỏ hơn nhiều và phù hợp với deadline của hạ tầng.
+- Create exactly **one instance** at the start of the request and pass the same object down to services and repositories. Never call `RequestDeadline.start(3000)` again inside each DAO.
+- `remainingNanos()` reflects the remaining budget, including Java processing, pool wait, and all SQL queries already executed.
+- When budget runs out, `requireTime(...)` throws an **application-detected** `SQLTimeoutException`. Do not treat this exception class as proof that the database canceled an operation on its own.
+- `queryTimeoutSeconds()` rounds **up to whole seconds** because JDBC has no millisecond parameter for `setQueryTimeout()`. If 10 ms remain, the method returns `1`, potentially allowing SQL to run **990 ms past the deadline**. Thus it is *best effort*, not a nanosecond-exact deadline.
+- Avoid `0` as the SQL timeout when budget runs out: under JDBC, `setQueryTimeout(0)` means **unlimited query timeout**.
+- The example caps budgets at one day to keep duration math and casting straightforward. In production systems, this cap should be much smaller and aligned with infrastructure deadlines.
 
-Khi request được gọi lồng nhau, không tự “gia hạn” deadline. Nếu service có giới hạn cục bộ ngắn hơn, mức thời gian thực tế cho thao tác phải là **giá trị nhỏ hơn giữa ngân sách còn lại của request và giới hạn cục bộ**.
+When requests invoke nested operations, never "renew" the deadline. If a service has a shorter local limit, the effective limit for the operation must be **the smaller of the request's remaining budget and the local limit**.
 
-## 4. Truyền deadline qua các lớp thay vì giữ ở biến toàn cục
+## 4. Passing the deadline through layers instead of keeping globals
 
-Một cách tổ chức dễ kiểm thử:
+A testable structure:
 
 ```text
 HTTP Controller
-  │ tạo một RequestDeadline từ request budget
+  │ creates one RequestDeadline from request budget
   ▼
 OrderService.placeOrder(command, deadline)
   │
@@ -177,7 +177,7 @@ OrderService.placeOrder(command, deadline)
     JDBC DataSource / Connection / PreparedStatement
 ```
 
-Chữ ký minh họa:
+Illustrative signatures:
 
 ```java
 public interface CustomerRepository {
@@ -197,15 +197,15 @@ public interface OrderRepository {
 }
 ```
 
-Các kiểu `Customer` và `Order` ở đây là lớp miền do ứng dụng định nghĩa. Điểm cốt lõi là **mọi repository nhận cùng đối tượng `RequestDeadline`**, không nhận một con số timeout cố định rồi khởi tạo đồng hồ mới. Có thể thay việc truyền tham số trực tiếp bằng context có cấu trúc của framework, nhưng phải bảo đảm nó đi qua các lời gọi bất đồng bộ và không bị mất khi chuyển thread.
+`Customer` and `Order` here are application-defined domain types. The key idea is that **every repository receives the same `RequestDeadline` object**, rather than taking a fixed timeout number and starting a new clock. Explicit parameter passing can be replaced by a framework's structured context, provided it propagates across async boundaries and is not lost when switching threads.
 
-**Deadline và cancellation token là hai tín hiệu khác nhau:** deadline trả lời “còn bao nhiêu thời gian?”, token trả lời “request đã bị người gọi hoặc tầng trên yêu cầu hủy chưa?”. Khi client ngắt kết nối sớm, việc hủy có thể đến **trước khi deadline hết**; ứng dụng cần chính sách kết hợp cả hai thay vì chỉ trông vào đồng hồ.
+**Deadline and cancellation token are two distinct signals:** a deadline answers "how much time remains?", while a token answers "has the caller or an upper layer asked to cancel the request?". When a client disconnects early, cancellation can arrive **before the deadline expires**; applications need a policy combining both rather than watching only the clock.
 
-## 5. Ví dụ JDBC đầy đủ: hai câu SELECT dùng cùng ngân sách còn lại
+## 5. Complete JDBC example: two SELECTs sharing the same remaining budget
 
-Ví dụ sau đọc tên khách hàng rồi đếm số đơn hàng của khách hàng đó bằng **hai câu SQL liên tiếp**. Nó chứng minh cách truyền deadline đến **từng `PreparedStatement`**, thay vì cấp lại 3 giây cho mỗi câu.
+The example below reads a customer's name and then counts that customer's orders using **two consecutive SQL statements**. It demonstrates propagating the deadline to **each `PreparedStatement`**, instead of granting a fresh 3 seconds per statement.
 
-Giả sử có bảng `customers(id, full_name)` và `orders(id, customer_id)`:
+Assume tables `customers(id, full_name)` and `orders(id, customer_id)`:
 
 ```java
 import javax.sql.DataSource;
@@ -230,8 +230,8 @@ public final class CustomerOverviewRepository {
         Objects.requireNonNull(deadline);
         deadline.requireTime("borrowing connection");
 
-        // DataSource.getConnection() không có overload chuẩn
-        // nhận deadline/timeout riêng cho lần mượn này.
+        // DataSource.getConnection() has no standard overload
+        // accepting a per-borrow deadline/timeout.
         try (Connection connection = dataSource.getConnection()) {
             deadline.requireTime("first query");
 
@@ -297,7 +297,7 @@ public final class CustomerOverviewRepository {
 }
 ```
 
-Ví dụ gọi ở đầu một request:
+Example call at the start of a request:
 
 ```java
 RequestDeadline deadline = RequestDeadline.start(3_000);
@@ -309,49 +309,49 @@ Optional<CustomerOverviewRepository.CustomerOverview> result =
         repository.load(101L, deadline);
 ```
 
-**Cần đọc chính xác hành vi:**
+**Read the behavior carefully:**
 
-1. Thời gian chờ `getConnection()` **tiêu hao deadline**, vì instance đã được tạo trước bước mượn. Nếu pool mất quá lâu và sau đó mới cấp được connection, `requireTime(...)` sau lần mượn sẽ phát hiện hết ngân sách, rồi `try-with-resources` trả connection ngay.
-2. Nhưng `requireTime(...)` **không ngắt được `getConnection()` trong lúc nó đang chặn**. Thời gian mượn phải được điều khiển bằng chính sách pool phù hợp và quan sát bằng metric acquire/timeout.
-3. `setQueryTimeout(...)` được gọi **trước mỗi câu SQL** với số giây dựa trên phần ngân sách mới nhất. Câu thứ hai không nhận lại ngân sách ban đầu.
-4. Đây là chương trình đọc dữ liệu. Nếu cần ảnh chụp nhất quán giữa hai truy vấn, phải xem transaction và isolation của database; deadline không bảo đảm hai câu `SELECT` thấy một trạng thái dữ liệu duy nhất.
-5. `requireTime(...)` sau mỗi giai đoạn giúp tránh trả kết quả như thành công khi thời lượng đã vượt giới hạn, nhưng **không quay ngược thời gian** và không thể ngăn mọi lệnh SQL chạy quá hạn do độ phân giải giây/driver.
+1. Time spent waiting on `getConnection()` **consumes the deadline**, because the instance was created before borrowing. If the pool takes too long and then issues a connection, `requireTime(...)` right after borrowing detects the exhausted budget and `try-with-resources` immediately returns the connection.
+2. However, `requireTime(...)` **cannot interrupt `getConnection()` while it is blocking**. Borrow wait time must be governed by an appropriate pool policy and observed via acquire/timeout metrics.
+3. `setQueryTimeout(...)` is called **before each SQL statement** with seconds computed from the latest remaining budget. The second statement does not receive the original full budget again.
+4. This is a read example. If a consistent snapshot across both queries is needed, consider database transactions and isolation levels; a deadline does not guarantee two `SELECT`s see the exact same data state.
+5. Calling `requireTime(...)` after each stage prevents returning a success result once the limit has expired, though it **cannot turn back time** and cannot stop every SQL statement from running past the mark due to second-level granularity/driver behavior.
 
-Trong ứng dụng thật, những hàm xử lý kết quả lớn có thể duyệt hàng nghìn lần `rs.next()`. Nếu đã bị chậm ở **khâu xử lý Java sau khi JDBC trả dữ liệu**, nên kiểm tra deadline ở một số điểm thích hợp trong vòng lặp, không chỉ trước `executeQuery()`.
+In real applications, methods handling large results may iterate through `rs.next()` thousands of times. If delays happen in **Java processing after JDBC returns rows**, check the deadline at appropriate points inside the loop, not only before `executeQuery()`.
 
-## 6. Vấn đề của việc chờ lấy kết nối từ pool
+## 6. The problem with waiting for a connection from the pool
 
-API chuẩn `DataSource` chỉ có `getConnection()` và `getConnection(username, password)`. Nó **không cung cấp phương thức `getConnection(deadline)`** để đặt acquisition timeout khác nhau cho mỗi request.
+The standard `DataSource` API only offers `getConnection()` and `getConnection(username, password)`. It **does not provide a `getConnection(deadline)` method** to set a different acquisition timeout per request.
 
-Với connection pool, thường có cấu hình riêng:
+Connection pools typically have dedicated settings:
 
-- **Borrow/acquisition timeout:** giới hạn thời gian một yêu cầu chờ được cấp kết nối từ pool.
-- **Connection creation/login/connect timeout:** giới hạn thời gian mở kết nối vật lý tới database; có thể bị điều khiển bởi driver hoặc chính sách pool.
-- **Validation timeout:** thời gian kiểm tra kết nối idle còn hợp lệ.
-- **Connection hold duration:** thời gian ứng dụng giữ connection từ mượn đến trả; không phải một timeout nhưng rất quan trọng với nguy cơ cạn pool.
+- **Borrow/acquisition timeout:** limits how long a request waits to be granted a connection from the pool.
+- **Connection creation/login/connect timeout:** limits opening a physical connection to the database; may be controlled by the driver or pool policy.
+- **Validation timeout:** time allowed to check whether an idle connection is still valid.
+- **Connection hold duration:** how long the application keeps a connection from borrow to return; not a timeout itself, yet critical to pool exhaustion risk.
 
-Ví dụ **đặc thù HikariCP** để minh họa phạm vi, không phải API `javax.sql.DataSource`:
+**HikariCP-specific** example to illustrate scope (not `javax.sql.DataSource` API):
 
 ```java
-// Khi dự án dùng thư viện HikariCP và đã có cấu hình JDBC.
+// When the project uses HikariCP and already has JDBC configuration.
 HikariConfig config = new HikariConfig();
 config.setJdbcUrl(jdbcUrl);
 config.setUsername(user);
 config.setPassword(password);
 config.setMaximumPoolSize(12);
-config.setConnectionTimeout(1_000); // ms: thời gian chờ mượn
+config.setConnectionTimeout(1_000); // ms: borrow wait time
 HikariDataSource pool = new HikariDataSource(config);
 ```
 
-Cần import các lớp `com.zaxxer.hikari` và thêm dependency của HikariCP nếu chạy ví dụ. Giá trị `1_000` chỉ mang tính minh họa; cấu hình tối thiểu và tính hợp lệ tùy phiên bản. Khi dùng Commons DBCP, Tomcat JDBC Pool hoặc pool của application server, tên thuộc tính và phạm vi có thể khác. **Không dùng `DataSource.setLoginTimeout(...)` như cách mặc định để giới hạn hàng đợi pool của từng request**.
+You must import `com.zaxxer.hikari` classes and include the HikariCP dependency to run this snippet. `1_000` is illustrative only; minimum values and validity depend on the version. With Commons DBCP, Tomcat JDBC Pool, or an application server's pool, property names and scopes may differ. **Do not use `DataSource.setLoginTimeout(...)` as a default way to bound per-request pool queues.**
 
-Nếu yêu cầu có deadline 500 ms nhưng pool cấu hình borrow timeout 10 giây, code ứng dụng không thể bảo đảm dừng đúng 500 ms chỉ bằng việc gọi `requireTime()` sau `getConnection()`. Cần phối hợp chính sách pool với request deadline, hoặc dùng cơ chế cấp phát bất đồng bộ/timeout được pool hỗ trợ và bảo đảm các kết nối được cấp phát muộn vẫn được trả đúng cách.
+If a request has a 500 ms deadline while the pool has a 10-second borrow timeout, application code cannot guarantee stopping at 500 ms solely by calling `requireTime()` after `getConnection()`. Coordinate pool policy with request deadlines, or use async/timeout acquisition supported by the pool while ensuring late-granted connections are still closed properly.
 
-**Không lấy `Future.cancel(true)` trên một thread đang chặn `getConnection()` làm cách bảo đảm kết nối được trả lại:** ngắt thread có thể không hủy được thao tác JDBC, và kết nối có thể được cấp phát sau khi bên gọi đã bỏ chờ. Nếu bắt buộc thiết kế async, phải có cơ chế sở hữu và đóng connection ngay cả trong tình huống trả kết quả trễ hoặc chạy đua giữa timeout và cấp phát.
+**Do not rely on `Future.cancel(true)` on a thread blocked in `getConnection()` to guarantee connection return:** interrupting the thread may fail to abort the JDBC operation, and a connection could be allocated after the caller gave up waiting. If an async design is mandatory, ensure ownership and closing of the connection even in late-grant or timeout-vs-allocation race scenarios.
 
-## 7. `Statement.setQueryTimeout()` làm được gì và có giới hạn nào?
+## 7. What can `Statement.setQueryTimeout()` do, and what are its limits?
 
-`Statement.setQueryTimeout(int seconds)` áp dụng cho statement, kể cả `PreparedStatement` vì kế thừa `Statement`.
+`Statement.setQueryTimeout(int seconds)` applies to statements, including `PreparedStatement` via inheritance from `Statement`.
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -365,27 +365,27 @@ try (PreparedStatement statement = connection.prepareStatement(
     try (ResultSet rs = statement.executeQuery()) {
         while (rs.next()) {
             deadline.requireTime("processing result rows");
-            // Đọc/mapping dữ liệu theo yêu cầu nghiệp vụ.
+            // Read/map data per business requirements.
         }
     }
 }
 ```
 
-**Giới hạn kỹ thuật:**
+**Technical limitations:**
 
-- Đơn vị là **giây nguyên**. Nếu còn 300 ms, đặt `1` giây có thể cho phép câu SQL vượt deadline request. JDBC không có tham số milli/nanosecond chuẩn cho `setQueryTimeout()`.
-- `0` có nghĩa **không có giới hạn query timeout**; tránh vô tình làm tròn phần còn lại xuống `0`.
-- JDBC yêu cầu driver nỗ lực áp dụng timeout khi thực thi; cách driver/server triển khai có thể khác nhau, và không phải mọi driver hỗ trợ đầy đủ.
-- Nếu giới hạn statement bị vượt, driver thường ném `SQLTimeoutException` khi quyết định đã cố hủy thao tác; nhưng thực tế có thể xuất hiện `SQLException` khác tùy sản phẩm và giai đoạn thất bại.
-- Không nên mặc định timeout tính bao trùm việc **mượn kết nối, toàn bộ quá trình fetch, đọc dữ liệu Java, transaction commit, rollback hay đóng connection**.
-- `setQueryTimeout()` không phải API đặt giới hạn toàn bộ transaction. Trong một transaction có nhiều câu SQL, mỗi statement cần nhận **phần ngân sách còn lại**.
-- Statement có thể có timeout cục bộ của hệ quản trị (ví dụ giới hạn chạy SQL ở cấp server) mạnh hơn hoặc yếu hơn giới hạn do JDBC yêu cầu. Cần xác minh thứ tự ưu tiên trong môi trường thực.
+- The unit is **whole seconds**. If 300 ms remain, setting `1` second can allow SQL to overshoot the request deadline. JDBC has no standard milli/nanosecond parameter for `setQueryTimeout()`.
+- `0` means **no query timeout limit**; avoid accidentally rounding remaining time down to `0`.
+- JDBC asks the driver to make a best effort to apply the timeout during execution; driver/server implementations vary, and not every driver supports it fully.
+- When a statement limit is exceeded, the driver typically throws `SQLTimeoutException` once it attempts cancellation; in practice, other `SQLException`s may appear depending on the product and failure stage.
+- Do not assume the timeout covers **connection borrowing, the entire fetch phase, Java data reading, transaction commit, rollback, or connection closing**.
+- `setQueryTimeout()` is not an API to bound an entire transaction. Inside a multi-SQL transaction, each statement must receive **the remaining budget**.
+- Statements may also face local DBMS limits (e.g., server-level SQL execution limits) that are stricter or looser than the JDBC-requested limit. Verify precedence in the real environment.
 
-Nếu driver không hỗ trợ `setQueryTimeout()` và báo `SQLFeatureNotSupportedException`, ứng dụng phải có chiến lược phù hợp với database/driver, không âm thầm bỏ kiểm soát deadline mà vẫn tuyên bố request bị giới hạn chặt chẽ.
+If the driver does not support `setQueryTimeout()` and throws `SQLFeatureNotSupportedException`, the application must have a database/driver-appropriate strategy rather than silently dropping deadline control while still claiming strict request bounds.
 
-### Giới hạn cục bộ ngắn hơn deadline
+### Local limit shorter than the request deadline
 
-Giả sử báo cáo chỉ được chiếm tối đa 2 giây dù request còn 7 giây. Có thể kết hợp:
+Suppose a report may take at most 2 seconds even if the request still has 7 seconds left. Combine them:
 
 ```java
 int requestRemainingSeconds =
@@ -396,18 +396,18 @@ statement.setQueryTimeout(
         Math.min(requestRemainingSeconds, statementLimitSeconds));
 ```
 
-Điều này giúp giới hạn statement trong hai phạm vi, nhưng vẫn có **độ hạt giây** và không phải lời hứa trả kết quả trước deadline. Nếu cần giới hạn dưới 1 giây, phải nghiên cứu timeout mức database/driver hoặc thiết kế khác; đừng dựa vào một phép làm tròn lên để tạo độ chính xác không có thật.
+This bounds the statement by both scopes, though still at **second granularity** and not as a strict guarantee of returning before the deadline. If sub-second bounds are needed, investigate database/driver-level timeouts or alternative designs; do not rely on rounding up to create false precision.
 
-## 8. `Connection.setNetworkTimeout()` khác query timeout
+## 8. `Connection.setNetworkTimeout()` differs from query timeout
 
-JDBC hỗ trợ:
+JDBC supports:
 
 ```java
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.concurrent.Executor;
 
-// connection và executor do tầng hạ tầng quản lý.
+// connection and executor are managed by the infrastructure layer.
 public static void configureNetworkTimeout(
         Connection connection,
         Executor executor,
@@ -417,53 +417,53 @@ public static void configureNetworkTimeout(
 }
 ```
 
-`setNetworkTimeout(executor, millis)` nhằm giới hạn thời gian driver chờ các phản hồi mạng trong hoạt động JDBC, theo hợp đồng và khả năng hỗ trợ của driver. Đây **không phải cách thay thế an toàn cho `setQueryTimeout()`**:
+`setNetworkTimeout(executor, millis)` aims to bound how long the driver waits for network responses during JDBC operations, per driver contract and support. It is **not a safe substitute for `setQueryTimeout()`**:
 
-- Query timeout hướng đến **câu lệnh SQL**; network timeout hướng đến **thao tác giao tiếp qua kết nối**.
-- Network timeout có thể đóng hoặc khiến `Connection` trở nên không còn sử dụng được khi hết hạn. Cần xử lý connection như đối tượng nghi vấn, để pool loại bỏ theo cơ chế hỗ trợ.
-- Tham số `executor` thuộc cơ chế JDBC driver dùng cho hoạt động bất đồng bộ cần thiết, không nên tạo thread pool mới cho mỗi câu SQL rồi quên đóng.
-- Nếu đổi network timeout trên kết nối lấy từ pool, ứng dụng phải hiểu chính sách reset trạng thái của pool và không khôi phục một cách mù quáng nếu kết nối đã hỏng.
-- Một số driver không hỗ trợ đầy đủ API và có thể ném `SQLFeatureNotSupportedException`; việc hỗ trợ phụ thuộc phiên bản driver.
+- Query timeout targets **SQL statements**; network timeout targets **communication operations over the connection**.
+- Network timeout may close or render the `Connection` unusable upon expiration. Treat the connection as suspect and let the pool evict it per supported mechanisms.
+- The `executor` parameter belongs to the JDBC driver's mechanism for necessary async abort work; do not spawn a new thread pool per SQL statement and forget to close it.
+- If altering network timeout on a pooled connection, understand the pool's state-reset policy and never blindly restore state if the connection is broken.
+- Some drivers do not fully support the API and may throw `SQLFeatureNotSupportedException`; support depends on driver version.
 
-Vì vậy, network timeout thường được cấu hình **ở tầng hạ tầng kết nối**, kết hợp timeout socket/driver và pool. Không nên để mỗi DAO tự ý thay `setNetworkTimeout()` mà không có quy tắc về quyền sở hữu và cleanup.
+Therefore, network timeout is usually configured **at the connection infrastructure layer**, alongside socket/driver and pool timeouts. Do not let individual DAOs arbitrarily mutate `setNetworkTimeout()` without clear ownership and cleanup rules.
 
-## 9. `Statement.cancel()` và hủy bởi request là “yêu cầu”, không phải xác nhận hoàn tác
+## 9. `Statement.cancel()` and request cancellation are "requests", not undo confirmations
 
-Giả sử client hủy request khi query vẫn đang chạy. `Statement.cancel()` là API JDBC để **đề nghị hủy câu SQL hiện tại**, thường từ một thread khác:
+Suppose the client cancels a request while a query is still running. `Statement.cancel()` is the JDBC API to **propose canceling the current SQL statement**, typically from another thread:
 
 ```java
-// Giả sử statement đang chạy trên một thread khác.
+// Assume statement is executing on another thread.
 try {
     statement.cancel();
 } catch (SQLException cancellationFailure) {
-    // Ghi nhận lỗi hủy; không suy ra server đã dừng.
+    // Record cancel failure; do not conclude the server stopped.
 }
 ```
 
-Có những tình huống chạy đua:
+Race conditions exist:
 
 ```text
-Thread A: statement.executeUpdate() ─────────────► hoàn tất
+Thread A: statement.executeUpdate() ─────────────► completes
 Thread B:                      statement.cancel()
                                 │
-                                └─ yêu cầu hủy đến muộn
+                                └─ cancel request arrives too late
 ```
 
-Hoặc `cancel()` được gửi nhưng driver/network không thể liên lạc với server; cũng có trường hợp server đã thực hiện một phần công việc, đã commit hoặc đang xử lý rollback theo ngữ nghĩa transaction. Vì thế:
+Or `cancel()` is sent while the driver/network cannot reach the server; or the server already did partial work, committed, or is processing rollback per transaction semantics. Therefore:
 
-1. **Không coi `cancel()` trả về bình thường là bằng chứng database đã rollback.**
-2. **Không coi việc client ngắt kết nối là bằng chứng JDBC/SQL đã dừng.**
-3. Nếu đang thực hiện nhiều thao tác trong transaction, bên sở hữu `Connection` phải quyết định rollback và quản lý lỗi rollback.
-4. Nếu câu lệnh ghi/commit đã được gửi mà kết quả chưa rõ, **không retry mù quáng**; dùng idempotency key, đối soát hoặc cơ chế ghi an toàn theo nghiệp vụ.
-5. Không tự dùng lại connection có trạng thái transaction không rõ sau timeout/hủy; tuân theo chính sách loại bỏ của pool.
+1. **Do not treat `cancel()` returning normally as proof the database rolled back.**
+2. **Do not treat client disconnect as proof JDBC/SQL stopped.**
+3. If running multiple operations in a transaction, the `Connection` owner must decide rollback and handle rollback errors.
+4. If a write/commit was sent and the outcome is unclear, **do not retry blindly**; use an idempotency key, reconciliation, or business-safe write patterns.
+5. Never reuse a connection whose transaction state is unknown after timeout/cancel; follow the pool's eviction policy.
 
-Một cơ chế quản lý deadline nâng cao có thể dùng **`ScheduledExecutorService` dùng chung** để lập lịch gọi `cancel()` khi hết hạn, nhưng cần phối hợp an toàn vòng đời `Statement`, nhiệm vụ hủy, transaction và connection. Khi statement hoàn thành, nhiệm vụ hủy còn chờ phải được hủy; các cuộc đua giữa “query vừa xong” và “cancel được gửi” vẫn phải được chấp nhận và xử lý.
+An advanced deadline manager can use a **shared `ScheduledExecutorService`** to schedule `cancel()` upon expiration, but must safely coordinate the lifecycles of `Statement`, the cancel task, transaction, and connection. When the statement completes, any pending cancel task must be canceled; races between "query just finished" and "cancel fired" must still be tolerated and handled.
 
-Ví dụ khung ý tưởng, **không phải bảo đảm hủy đúng hạn**:
+Conceptual sketch, **not a guarantee of timely cancellation**:
 
 ```java
-// scheduler là ScheduledExecutorService dùng chung do hạ tầng quản lý.
-// statement đã được tạo; deadline dùng chung với request.
+// scheduler is a shared ScheduledExecutorService managed by infrastructure.
+// statement is already created; deadline is shared across the request.
 long remaining = deadline.remainingNanos();
 deadline.requireTime("scheduling SQL");
 
@@ -471,34 +471,34 @@ ScheduledFuture<?> cancellation = scheduler.schedule(() -> {
     try {
         statement.cancel();
     } catch (SQLException ignored) {
-        // Ở bản sản phẩm, ghi log nội bộ theo chính sách.
+        // In production, log internally per policy.
     }
 }, remaining, TimeUnit.NANOSECONDS);
 
 try {
-    // Đây là lời gọi đồng bộ; driver có thể không phản hồi cancel ngay.
+    // Synchronous call; driver may not respond to cancel immediately.
     statement.execute();
 } finally {
     cancellation.cancel(false);
 }
 ```
 
-Đoạn này dùng `ScheduledFuture` và `TimeUnit`, cần import từ `java.util.concurrent`, và **không tạo scheduler riêng cho mỗi request**. Nó minh họa việc truyền cùng thời gian còn lại sang tín hiệu hủy, nhưng không xử lý đầy đủ tình huống hủy đến đúng lúc statement đóng, connection bị lỗi hoặc câu SQL tiếp tục chạy trên server. Trong mã sản phẩm phải có quản lý trạng thái, log/callback và cách xử lý connection hỏng riêng; nhiều trường hợp chỉ cần `setQueryTimeout()` và timeout server đã được kiểm chứng.
+This snippet uses `ScheduledFuture` and `TimeUnit` (imported from `java.util.concurrent`), and **must not create a separate scheduler per request**. It illustrates passing the same remaining time to a cancel signal, without handling all edge cases of cancel colliding with statement close, broken connections, or SQL continuing on the server. Production code needs dedicated state management, logs/callbacks, and broken-connection handling; in many cases `setQueryTimeout()` plus verified server-side timeouts suffice.
 
-**Ngắt thread không đồng nghĩa hủy SQL.** `Future.cancel(true)` đặt tín hiệu interrupt cho thread Java, nhưng cách driver JDBC phản ứng phụ thuộc implementation. Không dùng interrupt như cơ chế duy nhất để khẳng định một transaction ghi đã dừng.
+**Interrupting a thread does not equal canceling SQL.** `Future.cancel(true)` sets the interrupt flag on the Java thread, yet how a JDBC driver reacts depends on the implementation. Never rely on interrupts alone to assert a write transaction stopped.
 
-## 10. Transaction nhiều bước: deadline phải sống cùng transaction
+## 10. Multi-step transactions: the deadline must live with the transaction
 
-Giả sử nghiệp vụ đặt hàng gồm:
+Suppose an order-placement workflow consists of:
 
-1. Trừ tồn kho có điều kiện.
-2. Ghi đơn hàng.
-3. Ghi nhật ký nghiệp vụ.
-4. Commit cả ba thay đổi.
+1. Conditionally decrementing inventory.
+2. Inserting the order.
+3. Writing a business audit log.
+4. Committing all three changes.
 
-Nếu sau bước 2 deadline hết, service phải **rollback** thay vì tiếp tục bước 3 hoặc trả thành công trước khi `commit()` hoàn tất.
+If the deadline expires after step 2, the service must **roll back** instead of continuing to step 3 or returning success before `commit()` completes.
 
-Ví dụ khung transaction dưới đây giữ một `Connection` cho nhiều thao tác. Các hàm `reserveInventory(...)`, `insertOrder(...)` và `insertAudit(...)` là helper do ứng dụng định nghĩa, **dùng chính `Connection` được truyền vào** và tự tính query timeout từ cùng `RequestDeadline` trước từng statement:
+The transaction template below holds one `Connection` across multiple operations. `reserveInventory(...)`, `insertOrder(...)`, and `insertAudit(...)` are application-defined helpers that **use the passed-in `Connection`** and compute query timeouts from the same `RequestDeadline` before each statement:
 
 ```java
 public void placeOrder(
@@ -533,8 +533,8 @@ public void placeOrder(
             deadline.requireTime("writing audit");
             insertAudit(connection, customerId, productId, deadline);
 
-            // Kiểm tra trước commit, nhưng không có API JDBC chuẩn
-            // để áp đặt deadline mili giây riêng cho commit().
+            // Check before commit, though no standard JDBC API
+            // enforces a millisecond deadline specifically on commit().
             deadline.requireTime("committing order");
             connection.commit();
             transactionEnded = true;
@@ -553,8 +553,8 @@ public void placeOrder(
             throw failure;
 
         } finally {
-            // Chỉ chuyển lại autoCommit khi transaction đã được
-            // xác nhận kết thúc bằng commit hoặc rollback.
+            // Only restore autoCommit once the transaction is
+            // confirmed ended by commit or rollback.
             if (transactionEnded) {
                 try {
                     connection.setAutoCommit(originalAutoCommit);
@@ -571,39 +571,39 @@ public void placeOrder(
 }
 ```
 
-Đây là ví dụ **đặt trong một lớp service có field `DataSource dataSource`** và các helper chưa được trình bày, chứ không phải lớp Java đầy đủ để chạy độc lập. Việc xử lý lỗi phần dọn dẹp chỉ nhằm minh họa những điểm quan trọng:
+This snippet is meant to sit **inside a service class with a `DataSource dataSource` field** and helper methods not shown here, rather than being a standalone runnable class. Cleanup error handling highlights key points:
 
-- Deadline được tạo **ngoài phương thức** và không khởi động lại khi transaction bắt đầu.
-- Mọi helper chạy bằng **cùng connection** và phải đặt giới hạn cho từng statement theo ngân sách còn lại.
-- Nếu một bước lỗi hoặc deadline đã hết, code cố **rollback**. Dù đã hết deadline, vẫn cần dọn dẹp transaction/tài nguyên; không bỏ rollback chỉ vì hết ngân sách.
-- Sau `commit()` thành công, transaction đã kết thúc. Sau `rollback()` thành công, có thể phục hồi `autoCommit`. Nếu rollback thất bại, **không bật `autoCommit=true`**, bởi việc thay đổi chế độ có thể vô tình commit transaction chưa hoàn tác.
-- Nếu `commit()` báo `SQLException` do mất kết nối, trạng thái ở database có thể **không xác định**; cố rollback là bước dọn dẹp, không chứng minh server chưa commit. Service cần cơ chế đối soát/idempotency trước khi thử lại.
-- `close()` trên pooled `Connection` thường trả quyền sử dụng cho pool; một kết nối hỏng hoặc transaction không chắc chắn phải được loại bỏ theo cơ chế cụ thể của pool. Không thể đảm bảo loại bỏ chỉ bằng một setter JDBC chung.
+- The deadline is created **outside the method** and does not restart when the transaction begins.
+- All helpers use the **same connection** and must bound each statement from the remaining budget.
+- If a step fails or the deadline expires, the code attempts **rollback**. Even when the deadline is exhausted, transaction/resource cleanup must still occur; never skip rollback just because budget ran out.
+- After `commit()` succeeds, the transaction ended. After `rollback()` succeeds, `autoCommit` can be restored. If rollback fails, **do not set `autoCommit=true`**, because switching mode can accidentally commit an unrolled-back transaction.
+- If `commit()` throws `SQLException` due to connection loss, database state may be **uncertain**; attempting rollback is cleanup, not proof the server did not commit. The service needs reconciliation/idempotency before retrying.
+- `close()` on a pooled `Connection` normally returns usage rights to the pool; a broken connection or uncertain transaction must be discarded per the pool's specific mechanism. Eviction cannot be guaranteed through a single generic JDBC setter.
 
-**Deadline không thay thế transaction manager.** Nếu framework sở hữu transaction, repository không được tự `commit()`, `rollback()` hoặc `setAutoCommit(true)`. Hãy tích hợp propagation/cancellation với transaction manager đang dùng và không làm hai tầng cùng sở hữu một transaction.
+**Deadlines do not replace a transaction manager.** If a framework owns transactions, repositories must never call `commit()`, `rollback()`, or `setAutoCommit(true)` themselves. Integrate propagation/cancellation with the active transaction manager and avoid two layers owning the same transaction.
 
-## 11. Retry phải dùng ngân sách còn lại, không tạo deadline mới
+## 11. Retries must use remaining budget, not create a fresh deadline
 
-Một lỗi serialization hoặc deadlock có thể retry theo chính sách đã định. Nhưng nếu mỗi lần retry lại tạo một deadline 3 giây, ba lần thử có thể kéo dài 9 giây **chưa tính backoff**, phá vỡ giới hạn ban đầu.
+A serialization failure or deadlock can be retried under a defined policy. However, if each retry creates a new 3-second deadline, three attempts can stretch to 9 seconds **before counting backoff**, breaking the original limit.
 
-Cách hiểu đúng:
+Right mental model:
 
 ```text
 Request deadline: 3000 ms
 
-Attempt 1: 800 ms  → lỗi có thể retry
+Attempt 1: 800 ms  → retriable error
 Backoff:   100 ms
-Còn lại:  2100 ms
+Remaining: 2100 ms
 
-Attempt 2: 1500 ms → lỗi
+Attempt 2: 1500 ms → error
 Backoff:   200 ms
-Còn lại:   400 ms
+Remaining:  400 ms
 
-Attempt 3: kiểm tra ngân sách, chỉ thử nếu còn đủ theo chính sách;
-           KHÔNG cấp lại 3000 ms
+Attempt 3: check budget, try only if enough remains per policy;
+           DO NOT grant another 3000 ms
 ```
 
-Trong mã Java, giữ cùng `RequestDeadline`:
+In Java code, keep the same `RequestDeadline`:
 
 ```java
 for (int attempt = 1; attempt <= 3; attempt++) {
@@ -622,40 +622,40 @@ for (int attempt = 1; attempt <= 3; attempt++) {
             throw failure;
         }
 
-        // Backoff phải được giới hạn bởi phần ngân sách còn lại.
-        // retryDelayNanos và performWholeTransaction được ứng dụng
-        // định nghĩa, không phải API JDBC.
+        // Backoff must be capped by the remaining budget.
+        // retryDelayNanos and performWholeTransaction are app-defined,
+        // not JDBC APIs.
         long delay = Math.min(retryDelayNanos(attempt), remaining);
         TimeUnit.NANOSECONDS.sleep(delay);
     }
 }
 ```
 
-Đây là **pseudocode Java cho vòng retry**: giả định các helper được định nghĩa, và phương thức bao quanh xử lý `InterruptedException` (khôi phục interrupt flag hoặc truyền ra ngoài phù hợp). Trong ứng dụng thật, không xem mọi `SQLException` đều retry được; `SQLState 40001` ở một số hệ quản trị có thể biểu thị serialization failure, nhưng cần đối chiếu driver/database và ngữ nghĩa của transaction.
+This is **Java pseudocode for a retry loop**: it assumes helpers are defined and the enclosing method handles `InterruptedException` (restoring the interrupt flag or propagating appropriately). In real applications, do not treat every `SQLException` as retriable; `SQLState 40001` in some DBMSs denotes a serialization failure, though you must cross-check driver/database and transaction semantics.
 
-Nếu phương thức `performWholeTransaction(...)` gửi email hoặc gọi dịch vụ thanh toán, thực thi lại có thể tạo tác động lặp. Cần idempotency, outbox hoặc thiết kế tách tác động ngoài DB khỏi transaction. Đặc biệt, **timeout ngay sau khi gửi `COMMIT` không bảo đảm giao dịch chưa commit**; retry phải dựa trên đối soát hoặc khóa idempotent, không chỉ vào loại exception.
+If `performWholeTransaction(...)` sends emails or calls a payment service, rerunning it can cause duplicate effects. Use idempotency, an outbox, or separate external side effects from the DB transaction. In particular, **a timeout right after sending `COMMIT` does not guarantee the transaction did not commit**; retries must rely on reconciliation or idempotency keys, not exception class alone.
 
-### Đừng ngủ hết toàn bộ ngân sách
+### Do not sleep away the entire budget
 
-Một vòng retry hữu ích cần để lại thời gian cho việc thực thi SQL, rollback và trả response. Nếu còn 2 ms, gọi `sleep(2 ms)` rồi bắt đầu một transaction mới gần như không có ý nghĩa. Có thể dùng **ngưỡng ngân sách tối thiểu** cho một lần thử mới, được cấu hình dựa trên latency thực tế. Backoff cũng phải bị hủy khi request nhận cancellation token.
+A useful retry loop must leave time for SQL execution, rollback, and response serialization. If 2 ms remain, calling `sleep(2 ms)` and starting a new transaction is almost pointless. Use a **minimum remaining budget threshold** for starting a new attempt, configured from real latencies. Backoff must also abort when the request receives a cancellation token.
 
-## 12. Timeout trong batch và thao tác đọc nhiều dòng
+## 12. Timeouts in batches and multi-row reads
 
 ### Batching
 
-Một lời gọi `executeBatch()` có thể chạy nhiều lệnh đã tích lũy. `Statement.setQueryTimeout()` trên batch **không cung cấp một hợp đồng deadline toàn request chính xác, thống nhất trên mọi driver**. Cần kiểm thử xem timeout được áp dụng cho toàn batch hay từng phần tử và driver có tiếp tục thực thi sau lỗi không.
+A single `executeBatch()` call can run many accumulated statements. `Statement.setQueryTimeout()` on a batch **does not provide an exact, uniform whole-request deadline contract across all drivers**. Test whether the timeout applies to the entire batch or individual elements and whether the driver keeps executing after errors.
 
-Khi `BatchUpdateException` xảy ra:
+When `BatchUpdateException` occurs:
 
-- Đọc `getUpdateCounts()` để biết phần thông tin driver báo về.
-- Xem `getNextException()`, SQLState và mã lỗi.
-- Nếu toàn batch thuộc một transaction chưa commit, bên sở hữu quyết định rollback.
-- Không gửi lại toàn batch khi chưa xác định phần nào đã chạy, commit và tính idempotent.
-- Nếu chia batch thành nhiều phần nhỏ, đặt timeout từng lần `executeBatch()` từ **cùng deadline**, không cấp lại thời lượng ban đầu cho từng batch.
+- Read `getUpdateCounts()` to inspect what the driver reported.
+- Check `getNextException()`, SQLState, and error codes.
+- If the whole batch belongs to an uncommitted transaction, the owner decides rollback.
+- Do not resend the entire batch without knowing which part ran, committed, and is idempotent.
+- If splitting a batch into smaller chunks, set each `executeBatch()` timeout from **the same deadline**, rather than re-granting the initial duration to each chunk.
 
-### Đọc nhiều dòng và streaming
+### Multi-row reading and streaming
 
-Ngay cả khi `executeQuery()` trả về nhanh, đọc `ResultSet` có thể mất nhiều thời gian do fetch thêm dữ liệu từ server hoặc do việc mapping trong Java:
+Even when `executeQuery()` returns quickly, reading a `ResultSet` can take long due to fetching more rows from the server or Java mapping work:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
@@ -666,87 +666,87 @@ try (ResultSet rs = statement.executeQuery()) {
             deadline.requireTime("mapping ResultSet");
         }
 
-        // Đọc cột, map DTO, ghi vào output...
+        // Read columns, map DTO, write to output...
     }
 }
 ```
 
-Thử check mỗi 128 dòng là một **lựa chọn minh họa** để giảm chi phí gọi đồng hồ, không bảo đảm chính xác về deadline nếu một lần `rs.next()` bị chặn lâu hoặc việc map một hàng rất nặng. Driver có thể fetch theo từng đợt; `setFetchSize(...)` chỉ là gợi ý với nhiều implementation. Nếu cần deadline chặt cho việc đọc stream, phải kết hợp khả năng timeout của driver/network và chiến lược hủy được hỗ trợ.
+Checking every 128 rows is an **illustrative choice** to amortize clock calls; it does not strictly enforce the deadline if one `rs.next()` blocks long or mapping a single row is heavy. Drivers may fetch in batches; `setFetchSize(...)` is only a hint in many implementations. If tight deadlines are needed during streaming reads, combine driver/network timeouts with a supported cancellation strategy.
 
-Không để `ResultSet`, `Statement` hay `Connection` sống qua một tương tác người dùng dài chỉ vì request bên ngoài chưa gửi xong toàn bộ nội dung.
+Never keep a `ResultSet`, `Statement`, or `Connection` alive across a long user interaction merely because the external client has not finished reading the entire response.
 
-## 13. Bắt lỗi timeout đúng phạm vi và ghi log đủ dữ kiện
+## 13. Catching timeout errors at the right scope and logging enough facts
 
-Khi gặp timeout, trước hết xác định **nó xảy ra ở giai đoạn nào**:
+When a timeout occurs, first identify **which stage it happened in**:
 
-| Giai đoạn | Triệu chứng | Hướng điều tra |
+| Stage | Symptoms | Investigation path |
 | --- | --- | --- |
-| Trước khi lấy connection | Pool borrow timeout | Active/idle/pending, thời gian giữ connection, số lượng connection tối đa |
-| Tạo connection vật lý | Login/connect/socket timeout | DNS/TCP/TLS, xác thực, DB connection limit, driver |
-| `executeQuery()`/`executeUpdate()` | `SQLTimeoutException` hoặc lỗi driver | Query plan, lock wait, query timeout, server statement limit |
-| Đọc `ResultSet` | Fetch/network timeout hoặc ứng dụng hết deadline | Fetch size, dữ liệu lớn, stream, mạng, CPU mapping |
-| `commit()` | Timeout/mất kết nối | Trạng thái commit chưa xác định; đối soát, không retry mù quáng |
-| `rollback()` | Lỗi dọn dẹp giao dịch | Kết nối nghi vấn; thông tin suppressed, chính sách loại bỏ của pool |
-| `close()` | Lỗi đóng/trả connection | Pool/driver, lỗi phụ của try-with-resources, tài nguyên tồn đọng |
+| Before acquiring connection | Pool borrow timeout | Active/idle/pending, connection hold duration, max connections |
+| Creating physical connection | Login/connect/socket timeout | DNS/TCP/TLS, auth, DB connection limits, driver |
+| `executeQuery()`/`executeUpdate()` | `SQLTimeoutException` or driver error | Query plan, lock waits, query timeout, server statement limit |
+| Reading `ResultSet` | Fetch/network timeout or app deadline exceeded | Fetch size, large data volume, streaming, network, mapping CPU |
+| `commit()` | Timeout/connection loss | Uncertain commit outcome; reconcile, never retry blindly |
+| `rollback()` | Transaction cleanup failure | Suspect connection; suppressed info, pool eviction policy |
+| `close()` | Connection close/return failure | Pool/driver, try-with-resources suppressed error, leaked resources |
 
-Các thông tin log/metric hữu ích:
+Useful logs/metrics:
 
-- Tên thao tác ổn định như `orders.reserve`, `orders.insert`, **không log tham số SQL nhạy cảm**.
-- `requestDeadlineBudgetMs`, `elapsedMs` và `remainingMs` tại thời điểm bắt đầu mỗi thao tác.
-- `connection.acquire.duration`, `statement.duration`, số hàng đã xử lý và thời gian giữ connection.
+- Stable operation names like `orders.reserve`, `orders.insert`; **never log sensitive SQL parameters**.
+- `requestDeadlineBudgetMs`, `elapsedMs`, and `remainingMs` when each operation starts.
+- `connection.acquire.duration`, `statement.duration`, processed row count, and connection hold duration.
 - Pool `active/idle/pending`, borrow timeout count, creation failures, connection validation duration.
-- `SQLState`, `SQLException.getErrorCode()`, lớp ngoại lệ, lỗi rollback/cancel/close được gắn bằng `addSuppressed()` khi phù hợp.
-- Trace ID để nối sự kiện giữa HTTP, service, DAO và database; không đưa raw SQL error message hay connection string ra response công khai.
+- `SQLState`, `SQLException.getErrorCode()`, exception class, rollback/cancel/close errors attached via `addSuppressed()` where appropriate.
+- Trace ID tying events across HTTP, service, DAO, and database; never expose raw SQL error messages or connection strings in public responses.
 
-**Không đồng nhất `SQLTimeoutException` với một kết quả database duy nhất.** Ngoại lệ do `RequestDeadline.requireTime()` ném ra trước khi có câu SQL khác hẳn ngoại lệ do driver báo trong lúc statement đang chạy; log nên ghi rõ `stage` để phân tích đúng.
+**Do not equate `SQLTimeoutException` with a single database outcome.** An exception thrown by `RequestDeadline.requireTime()` before any SQL ran differs completely from one thrown by the driver while a statement was running; logs should record `stage` explicitly for accurate analysis.
 
-## 14. Kiểm thử deadline propagation trên JDBC thật
+## 14. Testing deadline propagation on real JDBC
 
-Nên kiểm thử trong môi trường riêng, với **đúng driver, pool và phiên bản hệ quản trị** dự kiến dùng. Mock Java giúp kiểm tra cách tính deadline; nhưng chỉ kiểm thử tích hợp mới xác nhận cách database hủy query, trả kết quả hoặc xử lý transaction.
+Test in an isolated environment with **the exact driver, pool, and database version** intended for production. Java mocks help verify deadline math, yet only integration tests confirm how the database cancels queries, returns results, or handles transactions.
 
-| Kịch bản | Cách thực hiện | Điều cần kiểm chứng |
+| Scenario | How to exercise | What to verify |
 | --- | --- | --- |
-| Hai query dùng cùng deadline | Làm query thứ nhất chậm có kiểm soát rồi gọi query thứ hai | Query thứ hai nhận **ngân sách còn lại**, không nhận lại timeout ban đầu |
-| Deadline hết trước query | Chờ đến khi thời lượng hết rồi gọi DAO | Không gửi câu SQL mới; báo lỗi deadline rõ ràng |
-| Pool bão hòa | Giữ toàn bộ connection trong pool thử nghiệm | `getConnection()` chờ/timeout theo cấu hình pool; `requireTime()` sau mượn không thể ngắt nó |
-| Query chạy quá giới hạn | Dùng SQL chậm trên database thử nghiệm | Quan sát hành vi `setQueryTimeout()`, loại exception và server có dừng lệnh không |
-| Client hủy giữa query | Dùng cơ chế cancellation của ứng dụng hoặc `Statement.cancel()` | Không giả định cancel bảo đảm rollback; tài nguyên được giải phóng |
-| Lỗi ngay sau câu `INSERT` | Mô phỏng đứt kết nối chỉ trong môi trường riêng | Không retry mù quáng, có cơ chế đối soát/idempotency |
-| Deadline giữa transaction | Bước 1 thành công, sau đó hết thời gian trước bước 2 | Transaction bị rollback, không commit một phần nghiệp vụ |
-| Rollback thất bại | Tạo tình huống lỗi có kiểm soát trên connection thử | Không bật lại auto-commit vô điều kiện; pool loại bỏ kết nối nghi vấn |
-| Retry có backoff | Tạo lỗi serialization/deadlock có thể retry | Mọi lần thử dùng cùng deadline và giới hạn số lần thử |
-| ResultSet nhiều hàng | Đọc dữ liệu lớn/fetch nhiều đợt | Kiểm tra deadline trong mapping và tài nguyên đóng đúng lúc |
+| Two queries sharing one deadline | Make first query slow in a controlled way, then run second query | Second query gets **remaining budget**, not original timeout |
+| Deadline expires before query | Wait until duration expires, then call DAO | No new SQL sent; clear deadline error reported |
+| Pool saturated | Hold all connections in test pool | `getConnection()` waits/times out per pool config; post-borrow `requireTime()` cannot interrupt it |
+| Query exceeds limit | Run slow SQL on test DB | Observe `setQueryTimeout()`, exception class, and whether server stops statement |
+| Client cancels mid-query | Use app cancel mechanism or `Statement.cancel()` | Do not assume cancel guarantees rollback; resources released |
+| Failure right after `INSERT` | Simulate connection drop only in isolated environment | No blind retry; reconciliation/idempotency works |
+| Deadline mid-transaction | Step 1 succeeds, then time runs out before step 2 | Transaction rolls back, no partial business commit |
+| Rollback fails | Inject controlled failure on test connection | Auto-commit not blindly re-enabled; pool evicts suspect connection |
+| Retry with backoff | Induce retriable serialization/deadlock error | All attempts share same deadline and cap attempt count |
+| Multi-row ResultSet | Read large data / multi-batch fetch | Deadline checked during mapping and resources closed on time |
 
-### Bài thực hành
+### Practice exercises
 
-1. Viết một lớp `RequestDeadline` dựa trên `System.nanoTime()`. Giải thích vì sao phép làm tròn timeout JDBC xuống `0` là nguy hiểm.
-2. Tạo hai phương thức DAO cùng nhận `RequestDeadline`: một phương thức `SELECT`, một phương thức `UPDATE` có tham số. Đo và ghi thời gian còn lại trước mỗi câu SQL.
-3. Cấu hình pool chỉ có hai connection. Giữ hai connection trong hai thread và thử gọi `getConnection()` từ thread thứ ba. Kiểm tra borrow timeout khác query timeout như thế nào.
-4. Tạo transaction hai bước; cho hết deadline sau bước đầu và xác nhận rollback trong database thử nghiệm.
-5. Thử `Statement.cancel()` với query dài có kiểm soát. Ghi lại loại exception, thời gian thực tế để driver trả về và trạng thái connection sau đó.
-6. Xây dựng retry tối đa ba lần cho lỗi serialization đã được driver xác nhận. Không khởi tạo deadline mới và không retry khi commit có kết quả chưa rõ.
-7. Viết báo cáo ngắn: deadline ứng dụng, timeout mượn pool, query timeout, network timeout của driver, timeout server, kết quả kiểm thử và rủi ro chưa thể bảo đảm.
+1. Write a `RequestDeadline` class backed by `System.nanoTime()`. Explain why rounding JDBC timeouts down to `0` is dangerous.
+2. Create two DAO methods taking `RequestDeadline`: one `SELECT` and one parameterized `UPDATE`. Measure and log remaining time before each SQL statement.
+3. Configure a pool with only two connections. Hold both in two threads and call `getConnection()` from a third thread. Observe how borrow timeout differs from query timeout.
+4. Build a two-step transaction; let the deadline expire after the first step and verify rollback in the test database.
+5. Test `Statement.cancel()` against a controlled long query. Record exception type, actual time for the driver to return, and subsequent connection state.
+6. Implement at most three retries for a driver-confirmed serialization error. Never initialize a new deadline and never retry when commit outcome is uncertain.
+7. Write a short report: application deadline, pool borrow timeout, query timeout, driver network timeout, server timeout, test results, and unguaranteed residual risks.
 
-### Các câu hỏi tự kiểm tra
+### Self-check questions
 
-- Vì sao đặt `setQueryTimeout(3)` cho ba câu SQL không bảo đảm tổng request hoàn thành dưới 3 giây?
-- `RequestDeadline` dùng `nanoTime()` có thể gửi trực tiếp sang một máy khác và so sánh với `nanoTime()` ở máy đó không?
-- Nếu còn 100 ms, `setQueryTimeout(1)` có bảo đảm câu SQL kết thúc dưới 100 ms không?
-- Có thể dùng `DataSource.setLoginTimeout()` để đặt deadline mượn pool khác nhau cho từng request không?
-- Nếu `Statement.cancel()` trả về bình thường, có thể kết luận transaction đã rollback không?
-- Vì sao lỗi timeout tại `commit()` nguy hiểm hơn lỗi deadline phát hiện **trước khi bắt đầu SQL**?
-- Khi retry sau deadlock, thời gian backoff và transaction mới phải tiêu thụ ngân sách nào?
-- Sau khi deadline hết, tại sao vẫn phải cố rollback/đóng tài nguyên thay vì bỏ mọi cleanup?
+- Why does setting `setQueryTimeout(3)` on three SQL statements not guarantee the overall request finishes under 3 seconds?
+- Can `RequestDeadline` using `nanoTime()` be sent directly to another machine and compared against that machine's `nanoTime()`?
+- If 100 ms remain, does `setQueryTimeout(1)` guarantee the SQL finishes under 100 ms?
+- Can `DataSource.setLoginTimeout()` be used to set different per-request pool borrow deadlines?
+- If `Statement.cancel()` returns normally, can you conclude the transaction rolled back?
+- Why is a timeout error at `commit()` more dangerous than a deadline failure detected **before starting SQL**?
+- When retrying after a deadlock, which budget must backoff and the new transaction consume?
+- After the deadline expires, why must you still attempt rollback/resource cleanup instead of skipping all cleanup?
 
-## 15. Tổng kết nguyên tắc
+## 15. Summary of principles
 
-1. **Tạo một deadline ở đầu request** và truyền nó qua mọi service/DAO. Không tạo một timeout đầy đủ mới cho từng câu SQL.
-2. **Dùng đồng hồ đơn điệu** để tính thời gian còn lại; không so sánh các giá trị `System.nanoTime()` giữa những máy khác nhau.
-3. **Tách các phạm vi giới hạn**: thời gian chờ pool, tạo kết nối, query, network, transaction và toàn request là những đồng hồ khác nhau.
-4. **Dùng `Statement.setQueryTimeout()` có hiểu biết**: đơn vị giây, `0` là không giới hạn, làm tròn lên không bảo đảm deadline chính xác.
-5. **Đừng mặc định hủy đồng nghĩa rollback**: `Statement.cancel()` và interrupt chỉ là tín hiệu theo khả năng driver.
-6. **Transaction phải tự kết thúc rõ ràng**: commit khi thành công, rollback khi lỗi; xử lý kết nối có trạng thái không chắc chắn theo chính sách của pool.
-7. **Retry dùng đúng ngân sách còn lại** và chỉ cho lỗi có thể retry an toàn; cần idempotency/đối soát nếu thao tác ghi có kết quả chưa rõ.
-8. **Đo và kiểm thử trong môi trường thực**: ghi nhận acquire time, SQL time, fetch, cancel latency, lỗi driver, thời gian giữ connection và deadline đã tiêu hao.
+1. **Create one deadline at the start of the request** and pass it through every service/DAO. Never allocate a fresh full timeout per SQL statement.
+2. **Use a monotonic clock** to compute remaining time; never compare `System.nanoTime()` values across different machines.
+3. **Separate bounding scopes**: pool wait, connection creation, query, network, transaction, and whole-request deadlines are different clocks.
+4. **Use `Statement.setQueryTimeout()` knowingly**: unit is seconds, `0` is unlimited, rounding up does not guarantee exact deadlines.
+5. **Never equate cancellation with rollback**: `Statement.cancel()` and interrupts are best-effort signals per driver capability.
+6. **Transactions must end explicitly**: commit on success, roll back on error; handle connections with uncertain state per pool policy.
+7. **Retries consume the remaining budget** and apply only to safely retriable errors; require idempotency/reconciliation when writes have uncertain outcomes.
+8. **Measure and test in real environments**: track acquire time, SQL time, fetch, cancel latency, driver errors, connection hold time, and consumed deadline.
 
-**Kết luận:** trong JDBC, truyền deadline từ request đến từng thao tác dữ liệu là cách kiểm soát **ngân sách thời gian của cả nghiệp vụ**, chứ không chỉ thiết lập một số giây cho `PreparedStatement`. Khi phối hợp deadline đơn điệu, chính sách mượn pool, timeout của driver/server, xử lý cancellation và transaction rõ ràng, ứng dụng có thể phản ứng nhất quán hơn trước tải lớn và lỗi hệ thống — nhưng vẫn phải chấp nhận rằng timeout/hủy không tự chứng minh một thao tác ghi đã bị hoàn tác.
+**Conclusion:** in JDBC, propagating deadlines from requests down to individual data operations controls **the time budget of the entire business flow**, rather than merely setting a number of seconds on `PreparedStatement`. By combining monotonic deadlines, pool borrow policies, driver/server timeouts, cancellation handling, and explicit transactions, applications respond far more consistently under heavy load and system faults — while still accepting that timeouts/cancellations do not themselves prove a write operation was undone.

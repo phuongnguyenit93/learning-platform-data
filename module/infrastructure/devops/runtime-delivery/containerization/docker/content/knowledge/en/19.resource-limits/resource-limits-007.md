@@ -1,21 +1,21 @@
-# Giới hạn tệp mở, kích thước bộ nhớ chia sẻ và nhu cầu của ứng dụng
+# Open File Limits, Shared Memory Size, and Application Requirements
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **file descriptor (FD)** là gì, vì sao socket, pipe và nhiều tài nguyên kernel cũng tiêu thụ FD dù ứng dụng không mở file dữ liệu thông thường.
-- Phân biệt **giới hạn mềm (soft)** và **giới hạn cứng (hard)** của Linux `RLIMIT_NOFILE`; biết mối liên hệ giữa giới hạn theo tiến trình và giới hạn ở cấp host.
-- Đặt và kiểm tra `docker run --ulimit nofile=SOFT:HARD`; xác minh bằng `ulimit`, `/proc/<pid>/limits` và `docker inspect`.
-- Giải thích vai trò của `/dev/shm`, mặc định thường là **64 MiB** với Docker container Linux có IPC riêng, và cách thay đổi bằng `--shm-size`.
-- Phân biệt giới hạn `--shm-size` của tmpfs `/dev/shm` với giới hạn bộ nhớ `--memory`, vùng heap, file cache và các cơ chế IPC khác.
-- Chọn cấu hình theo nhu cầu thực tế của web server, database, trình duyệt headless, ứng dụng đa tiến trình và pipeline machine learning.
-- Cấu hình các giới hạn tương ứng trong Docker Compose, giám sát triệu chứng và chuẩn bị quy trình recreate có kiểm soát.
-- Thực hành gây lỗi `EMFILE` và `ENOSPC` trong **môi trường lab nhỏ**, đọc bằng chứng và khắc phục đúng loại giới hạn thay vì tăng bừa tất cả tài nguyên.
+- Explain what a **file descriptor (FD)** is and why sockets, pipes, and other kernel objects consume FDs even when an application opens few regular data files.
+- Distinguish **soft** and **hard** limits in Linux `RLIMIT_NOFILE`, and understand the relationship between per-process limits and host-level limits.
+- Set and verify `docker run --ulimit nofile=SOFT:HARD` using `ulimit`, `/proc/<pid>/limits`, and `docker inspect`.
+- Explain the role of `/dev/shm`, its common **64 MiB** default for Linux Docker containers with private IPC, and how to resize it with `--shm-size`.
+- Distinguish `--shm-size` for the `/dev/shm` tmpfs from `--memory`, heap memory, file cache, and other IPC mechanisms.
+- Choose settings tailored to web servers, databases, headless browsers, multi-process apps, and machine learning pipelines.
+- Configure the corresponding limits in Docker Compose, monitor symptoms, and plan controlled service recreation.
+- Safely trigger `EMFILE` and `ENOSPC` in a **small lab environment**, read the evidence, and adjust the right limit instead of blindly raising every resource.
 
-## 1. Vì sao container chạy được nhưng ứng dụng vẫn thiếu tài nguyên?
+## 1. Why Can a Running Container Still Run Out of Resources?
 
-Một image có thể build thành công, container có thể báo `Up`, CPU còn rảnh và RAM chưa cạn, nhưng ứng dụng vẫn gặp lỗi:
+An image builds cleanly, the container reports `Up`, CPU sits idle, and RAM is far from exhausted—yet the application fails with:
 
 ~~~text
 OSError: [Errno 24] Too many open files
@@ -25,114 +25,114 @@ Error: ENOSPC: no space left on device
 Browser process exited unexpectedly
 ~~~
 
-Các thông báo này **không cùng một nguyên nhân**. Chúng có thể liên quan các loại giới hạn khác nhau:
+These messages **do not share a single cause**. They point to distinct resource limits:
 
-- `Too many open files` với errno `EMFILE`: tiến trình đã chạm giới hạn số **file descriptor** mà nó được phép mở.
-- `No space left on device` khi ghi vào `/dev/shm`: tmpfs dành cho vùng bộ nhớ chia sẻ có thể đã hết **dung lượng hoặc inode** dù host vẫn còn disk trống.
-- Trình duyệt headless/data processing bất ngờ crash: có thể do `/dev/shm` thiếu dung lượng, memory OOM, quyền, cấu hình sandbox hoặc lỗi ứng dụng; cần **bằng chứng** trước khi quy kết.
+- `Too many open files` with errno `EMFILE`: the process hit its allowed **file descriptor** limit.
+- `No space left on device` when writing to `/dev/shm`: the shared-memory tmpfs ran out of **space or inodes** even while the host disk still has free space.
+- Unexpected crashes in a headless browser or data-processing worker: could stem from insufficient `/dev/shm`, memory OOM, permissions, sandbox settings, or application bugs; gather **evidence** before attributing blame.
 
-Mục tiêu không phải “cứ tăng giới hạn lên thật lớn” mà là **xác định chính xác loại tài nguyên ứng dụng cần, đo mức sử dụng và cấp một hạn mức hợp lý**.
+The goal is not "set every limit sky-high," but to **identify the exact resource the application needs, measure usage, and grant a sensible budget**.
 
 ~~~mermaid
 flowchart TD
-    A["Container đang chạy"] --> B["Process & sockets"]
-    A --> C["Filesystem IPC"]
+    A["Running container"] --> B["Processes & sockets"]
+    A --> C["IPC filesystem"]
     A --> D["Memory/cgroups"]
     B --> E["RLIMIT_NOFILE<br/>soft / hard<br/>--ulimit nofile"]
     C --> F["/dev/shm tmpfs<br/>--shm-size"]
     D --> G["RAM + shared pages<br/>--memory"]
-    E --> H["EMFILE khi vượt FD soft limit"]
-    F --> I["ENOSPC khi /dev/shm hết chỗ"]
+    E --> H["EMFILE when exceeding FD soft limit"]
+    F --> I["ENOSPC when /dev/shm fills up"]
     G --> J["OOM / memory pressure"]
 ~~~
 
-**Lưu ý:** Ba nhánh có liên hệ về mức sử dụng host nhưng là **ba cơ chế kiểm soát khác nhau**. Ví dụ tăng `--memory` không tự mở rộng `/dev/shm`; tăng `--shm-size` không tự nâng `RLIMIT_NOFILE`.
+**Note:** Although all three branches interact with overall host utilization, they are **three distinct control mechanisms**. Raising `--memory` does not automatically expand `/dev/shm`; raising `--shm-size` does not raise `RLIMIT_NOFILE`.
 
-## 2. File descriptor không chỉ là file
+## 2. File Descriptors Are Not Just Files
 
-Trong Linux, tiến trình tương tác với nhiều tài nguyên thông qua **file descriptor**, thường là một số nguyên nhỏ tham chiếu tới đối tượng kernel.
+On Linux, processes interact with many kernel resources through **file descriptors**, typically small integers referencing kernel objects.
 
-Ví dụ FD dùng cho:
+Examples of FD usage:
 
-| Tài nguyên | Tình huống ứng dụng |
+| Resource | Application Scenario |
 | --- | --- |
-| File trên filesystem | Đọc config, log, media, static assets, package cache. |
-| TCP socket | Client HTTP/WebSocket, kết nối tới database, dịch vụ upstream. |
-| UDP socket | DNS client/server, streaming, telemetry. |
-| Pipe và FIFO | Pipeline giữa tiến trình, stdio của worker/subprocess. |
-| Unix domain socket | Kết nối IPC cục bộ, agent, database local. |
-| epoll/eventfd/timerfd/inotify | Event loop, file watcher và nhiều ứng dụng bất đồng bộ. |
-| Các handle dạng FD khác | Descriptor được runtime/libraries mở để điều phối I/O. |
+| Files on a filesystem | Reading configs, logs, media, static assets, package caches. |
+| TCP sockets | HTTP/WebSocket clients, database connections, upstream services. |
+| UDP sockets | DNS clients/servers, streaming, telemetry. |
+| Pipes and FIFOs | Inter-process pipelines, worker/subprocess stdio. |
+| Unix domain sockets | Local IPC connections, agents, local databases. |
+| `epoll`/`eventfd`/`timerfd`/`inotify` | Event loops, file watchers, and asynchronous I/O frameworks. |
+| Other FD-backed handles | Descriptors opened by runtimes/libraries to coordinate I/O. |
 
-Một HTTP server có **2.000 kết nối đồng thời** có thể cần hàng nghìn FD dù chỉ mở một vài file log. Nhiều worker/subprocess còn khiến tổng số FD của ứng dụng tăng, nhưng giới hạn `nofile` chủ yếu được kiểm tra **theo từng tiến trình**, không phải chỉ một con số cộng cho cả container.
+An HTTP server handling **2,000 concurrent connections** can need thousands of FDs even if it opens only a handful of log files. Multiple workers/subprocesses increase total application FDs, yet `nofile` limits are enforced **per process**, not as a single pooled number across the entire container.
 
-### Ví dụ tính nhu cầu sơ bộ
+### Rough Capacity Estimation Example
 
-Một process proxy có thể giữ:
+A single proxy process might hold:
 
-- 600 kết nối từ client.
-- 1.200 kết nối đang mở tới upstream.
-- 200 FD cho log, pipe, watcher và overhead.
+- 600 client connections.
+- 1,200 open upstream connections.
+- 200 FDs for logs, pipes, watchers, and overhead.
 
-Tổng sơ bộ là **2.000 FD**. Nếu dự phòng 25%, mục tiêu ít nhất khoảng **2.500 FD**; một mức như **4.096** cho soft limit có thể là điểm xuất phát để thử nghiệm. Đây là **ví dụ giả định**, không phải khuyến nghị áp dụng đại trà.
+The baseline sum is **2,000 FDs**. With 25% headroom, the target is at least roughly **2,500 FDs**; a soft limit like **4,096** could serve as a starting point for testing. This is an **illustrative example**, not a universal recommendation.
 
-Khi xây capacity plan thực tế, cần xem:
+When building a real capacity plan, consider:
 
-1. Mỗi request có thể giữ bao nhiêu connection/socket?
-2. Connection pool của upstream có giữ kết nối nhàn rỗi không?
-3. Mỗi worker có FD riêng hay được chia sẻ?
-4. Runtime có mở watcher, epoll/eventfd, file log và process pipes?
-5. Mức đồng thời cao nhất, burst và headroom là bao nhiêu?
+1. How many connections/sockets can each request hold?
+2. Do upstream connection pools keep idle connections open?
+3. Does each worker hold private FDs or share them?
+4. Does the runtime open watchers, `epoll`/`eventfd`, log files, and process pipes?
+5. What are peak concurrency, bursts, and required headroom?
 
-## 3. `RLIMIT_NOFILE`: soft và hard
+## 3. `RLIMIT_NOFILE`: Soft and Hard Limits
 
-Linux định nghĩa `RLIMIT_NOFILE` trong cơ chế **resource limits (rlimit)** của tiến trình. Ở mức thực hành:
+Linux defines `RLIMIT_NOFILE` within per-process **resource limits (rlimits)**. In practice:
 
-- **Soft limit:** giới hạn đang được áp dụng khi tiến trình tạo một FD mới. Nếu đạt giới hạn, syscall như `open()`, `socket()` hoặc `pipe()` có thể thất bại.
-- **Hard limit:** trần mà tiến trình không đặc quyền thường không thể vượt khi nâng soft limit. Việc nâng hard limit bị ràng buộc bởi quyền và các giới hạn kernel/host.
-- **Inheritance:** child process thường kế thừa resource limits từ parent, trừ khi runtime/chương trình thay đổi chúng.
+- **Soft limit:** the active ceiling enforced when the process tries to allocate a new FD. Reaching it causes syscalls like `open()`, `socket()`, or `pipe()` to fail.
+- **Hard limit:** the ceiling an unprivileged process generally cannot exceed when raising its soft limit. Raising the hard limit is restricted by privileges and kernel/host limits.
+- **Inheritance:** child processes generally inherit resource limits from their parent unless the runtime or program changes them.
 
-Ví dụ:
+Example:
 
 ~~~text
 Max open files   Soft Limit: 4096   Hard Limit: 8192
 ~~~
 
-Tiến trình có soft limit 4096 nên **không tự được mở 8192 descriptor**. Một tiến trình đủ quyền có thể nâng soft limit lên mức phù hợp trong phạm vi hard limit, nhưng việc đó phụ thuộc runtime và đặc quyền thực tế.
+A process with a soft limit of 4096 **cannot automatically open 8192 descriptors**. A process with sufficient permissions can raise its own soft limit up to the hard limit, depending on the runtime and actual privileges.
 
-### Giới hạn mềm không phải số file đang mở
+### Soft Limit Is Not Current Open File Count
 
-`ulimit -n` hiển thị một **giới hạn**, không phải số FD hiện được sử dụng.
+`ulimit -n` reports a **limit**, not how many FDs are currently open.
 
-Nếu limit là 4096, tiến trình có thể đang mở 30, 500 hoặc 4090 FD. Muốn biết mức sử dụng, cần quan sát `/proc/<pid>/fd` hoặc công cụ monitor phù hợp với **đúng PID**.
+With a limit of 4096, a process might currently hold 30, 500, or 4090 FDs open. To check actual usage, inspect `/proc/<pid>/fd` or an appropriate monitoring tool for the **exact PID**.
 
-Ngoài ra, FD 0/1/2 thường đã dùng cho stdin/stdout/stderr. Vì vậy với soft limit 64, một chương trình không thể mặc định mở thêm đúng **64 file mới**: nó có thể đã dùng nhiều FD trước khi bắt đầu vòng lặp.
+Additionally, FDs 0, 1, and 2 are normally bound to stdin, stdout, and stderr. Thus, with a soft limit of 64, a program cannot open **64 brand-new files**: it already holds several FDs open before starting its loop.
 
-## 4. `EMFILE`, `ENFILE` và giới hạn tài nguyên khác
+## 4. `EMFILE`, `ENFILE`, and Other Resource Limits
 
-Không phải mọi lỗi có chữ “open files” đều có cùng phạm vi:
+Not every error mentioning "open files" has the same scope:
 
-| Mã hoặc triệu chứng | Ý nghĩa thường gặp | Hướng điều tra chính |
+| Code or Symptom | Typical Meaning | Primary Investigation Path |
 | --- | --- | --- |
-| `EMFILE` (errno 24) | Một process chạm giới hạn FD của nó. | `RLIMIT_NOFILE`, số FD process đang mở, FD leak, connection pool. |
-| `ENFILE` | Hệ thống chạm giới hạn bảng file mở ở cấp host. | Giới hạn và tải của host, nhiều process, kernel file table. |
-| `ENOSPC` ở `/dev/shm` | Tmpfs đầy dung lượng hoặc inode. | `df -h /dev/shm`, `df -i /dev/shm`, `--shm-size`. |
-| `ENOMEM` / OOM kill | Không đáp ứng được cấp phát bộ nhớ; có thể liên quan cgroup/host. | `--memory`, `docker stats`, logs/OOM events, shared memory usage. |
-| Lỗi `inotify` hoặc `Too many open files` từ watcher | Có thể là FD limit hoặc các giới hạn inotify riêng. | Kiểm tra cả FD count và inotify settings, workload watcher. |
+| `EMFILE` (errno 24) | A process hit its own FD limit. | `RLIMIT_NOFILE`, open FDs in that process, FD leaks, connection pools. |
+| `ENFILE` | The system hit the host-wide open file table limit. | Host load and limits, total processes across host, kernel file table. |
+| `ENOSPC` on `/dev/shm` | Tmpfs ran out of space or inodes. | `df -h /dev/shm`, `df -i /dev/shm`, `--shm-size`. |
+| `ENOMEM` / OOM kill | Memory allocation failed; may involve cgroup/host. | `--memory`, `docker stats`, logs/OOM events, shared memory usage. |
+| `inotify` errors or `Too many open files` from watchers | May be FD limit or dedicated `inotify` limits. | Check both FD counts and `inotify` settings, watcher workload. |
 
-Linux cũng có các giá trị như `fs.nr_open` (trần cho một giới hạn FD trên Linux) và `fs.file-max` (cấp toàn hệ thống) cùng các giới hạn bởi service manager/systemd, user namespace hay daemon. **Không thay đổi sysctl host** như bước phản xạ đầu tiên khi một container báo `EMFILE`.
+Linux also has parameters like `fs.nr_open` (ceiling for a single process FD limit on Linux) and `fs.file-max` (system-wide), alongside limits enforced by systemd, user namespaces, or the daemon. **Do not modify host sysctls** as a knee-jerk reaction when one container logs `EMFILE`.
 
-**Quy tắc chẩn đoán:** Khi lỗi xuất hiện, tìm **errno/thông báo**, **PID thực sự lỗi** và **limit + usage** rồi mới chọn biện pháp.
+**Diagnostic rule:** When an error occurs, gather **the exact errno/message**, **the failing PID**, and **both limit and current usage** before choosing a fix.
 
-## 5. Thiết lập `nofile` bằng `docker run --ulimit`
+## 5. Setting `nofile` With `docker run --ulimit`
 
-Cú pháp thông dụng:
+Standard syntax:
 
 ~~~text
 docker run --ulimit nofile=SOFT:HARD IMAGE
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -141,36 +141,36 @@ docker run --rm \
   sh -c 'echo "soft=$(ulimit -Sn) hard=$(ulimit -Hn)"'
 ~~~
 
-Kỳ vọng trên một Docker Engine có thể áp dụng cấu hình này:
+Expected output on a Docker Engine able to apply this configuration:
 
 ~~~text
 soft=4096 hard=8192
 ~~~
 
-### Cách đọc tùy chọn
+### Reading the Option
 
-| Phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| `nofile` | Resource limit số lượng FD mà một process được phép sử dụng. |
-| `4096` | Soft limit áp dụng khi process mở thêm descriptor. |
-| `8192` | Hard limit để giới hạn khả năng nâng soft limit. |
-| `--ulimit nofile=4096:8192` | Yêu cầu Docker tạo process/container với giới hạn đã đặt. |
+| `nofile` | Resource limit on the number of FDs a process may open. |
+| `4096` | Soft limit enforced when the process opens new descriptors. |
+| `8192` | Hard limit bounding how high the soft limit can be raised. |
+| `--ulimit nofile=4096:8192` | Instructs Docker to start the container/process with those limits. |
 
-Docker hỗ trợ định dạng một giá trị cho một số loại ulimit; để dễ kiểm toán, với `nofile` nên ghi **cả soft:hard** khi chúng phải được xác định rõ.
+Docker accepts a single value for some ulimits; for auditability, explicitly specify **both `soft:hard`** for `nofile` when both must be clear.
 
-### Những điều `--ulimit` không làm
+### What `--ulimit` Does Not Do
 
-- Không đóng bớt descriptor mà ứng dụng đang giữ.
-- Không khắc phục FD leak.
-- Không cấp thêm RAM hay tăng kích thước `/dev/shm`.
-- Không bảo đảm host có vô hạn descriptor hoặc file table capacity.
-- Không tự thay đổi cấu hình của một container **đã được tạo trước đó**.
+- Does not close descriptors the application is already holding open.
+- Does not fix an FD leak.
+- Does not add RAM or expand `/dev/shm`.
+- Does not guarantee the host has infinite descriptors or file-table capacity.
+- Does not alter an **already-created** container's configuration.
 
-Để thay đổi limit ở cấp cấu hình Docker container, thường cần **tạo lại container** với tham số mới. Không dựa vào `docker restart` để nhận tham số `--ulimit` mới.
+To change `--ulimit` at the Docker container config level, you generally must **recreate the container** with the new arguments. Do not expect `docker restart` to pick up new `--ulimit` settings.
 
-## 6. Kiểm tra giới hạn FD hiệu lực
+## 6. Verifying the Effective FD Limit
 
-### 6.1. Kiểm tra từ một process bên trong container
+### 6.1. Checking From a Process Inside the Container
 
 ~~~bash
 docker run --rm \
@@ -179,26 +179,26 @@ docker run --rm \
   sh -c 'ulimit -Sn; ulimit -Hn; cat /proc/self/limits'
 ~~~
 
-Trong `/proc/self/limits`, tìm dòng:
+In `/proc/self/limits`, look for the line:
 
 ~~~text
 Max open files            128                  256                  files
 ~~~
 
-Định dạng cột và giá trị có thể khác giữa kernel/phiên bản; không hardcode dấu cách khi parse logs.
+Column spacing and formatting vary across kernels/versions; do not hardcode exact whitespace when parsing logs.
 
-### 6.2. Kiểm tra tiến trình chính của container
+### 6.2. Checking the Container's Main Process
 
-Nếu container đã chạy:
+If the container is already running:
 
 ~~~bash
 docker exec TEN_CONTAINER sh -c \
   'cat /proc/1/limits'
 ~~~
 
-`/proc/1/limits` mô tả process **PID 1 bên trong PID namespace của container**. Nếu image dùng init/supervisor và application chạy ở PID khác, hãy kiểm tra **đúng PID của ứng dụng**; `ulimit` trong một shell vừa `docker exec` có thể phản ánh limit của shell đó chứ không chứng minh một worker hiện hữu đã kế thừa cùng limit.
+`/proc/1/limits` describes **PID 1 inside the container's PID namespace**. If the image uses an init/supervisor and the app runs under another PID, inspect **the actual application PID**; `ulimit` run inside a freshly `docker exec`ed shell reflects that shell's limit and does not prove an already-running worker inherited the same limit.
 
-### 6.3. Kiểm tra cấu hình được Docker Engine ghi nhận
+### 6.3. Checking Configuration Recorded by Docker Engine
 
 ~~~bash
 docker container inspect \
@@ -206,87 +206,87 @@ docker container inspect \
   TEN_CONTAINER
 ~~~
 
-Kết quả minh họa:
+Illustrative output:
 
 ~~~json
 [{"Name":"nofile","Soft":128,"Hard":256}]
 ~~~
 
-**Phân biệt:**
+**Distinguish:**
 
-- `HostConfig.Ulimits`: cấu hình giới hạn tại lúc tạo container.
-- `/proc/<pid>/limits`: giới hạn mà process cụ thể **đang có**.
-- `/proc/<pid>/fd`: descriptor process đó **đang mở**.
+- `HostConfig.Ulimits`: limit configuration specified at container creation.
+- `/proc/<pid>/limits`: limits that a specific process **currently has**.
+- `/proc/<pid>/fd`: descriptors that process **currently has open**.
 
-Ba nguồn dữ liệu bổ sung nhau, không thay thế nhau.
+These three sources complement one another; none replaces the others.
 
-## 7. Đếm FD đang mở thay vì chỉ nhìn limit
+## 7. Counting Open FDs Instead of Looking Only at Limits
 
-Trong container có `/proc` và các công cụ cần thiết:
+Inside a container with `/proc` and the required tools:
 
 ~~~bash
-# Thử quan sát PID 1, không khẳng định nó luôn là ứng dụng.
+# Sample inspection of PID 1; do not assume it is always the app process.
 docker exec TEN_CONTAINER sh -c \
   'ls -1 /proc/1/fd | wc -l'
 ~~~
 
-Con số gần đúng phản ánh số FD mà process PID 1 mở tại thời điểm lấy mẫu. Có thể sai lệch nhỏ do tiến trình thay đổi descriptor liên tục và do quyền/namespace. Nếu có nhiều worker, hãy chọn PID thật.
+This gives an approximate count of FDs held open by PID 1 at the instant of sampling. Slight drift is normal as descriptors open/close rapidly, subject to permissions/namespaces. With multiple workers, inspect the real worker PIDs.
 
-Ở môi trường có `lsof`:
+Where `lsof` is available:
 
 ~~~bash
-# Chỉ chạy khi lsof có sẵn và được cấp quyền quan sát PID đích.
+# Run only when lsof is installed and authorized to inspect the target PID.
 lsof -p PID
 ~~~
 
-Đừng giả định image tối giản như Alpine/scratch luôn cài `lsof`, `ss` hoặc `ps`. Có thể dùng công cụ debug được cho phép hoặc quan sát từ host/sidecar phù hợp chính sách bảo mật.
+Do not assume minimal images like Alpine/`scratch` include `lsof`, `ss`, or `ps`. Use authorized debug tools or host/sidecar inspection per security policy.
 
-### Biểu đồ tư duy cho FD
+### FD Mental Flowchart
 
 ~~~mermaid
 flowchart LR
-    A["Soft limit<br/>4096 FD/process"] --> B["Open FD usage<br/>ví dụ 3200"]
-    B --> C{"Có headroom?"}
-    C -->|"Có"| D["Theo dõi peak và burst"]
-    C -->|"Không"| E["Giảm leak/pool/concurrency<br/>hoặc tăng limit có kiểm chứng"]
-    E --> F["Kiểm tra lại latency, RAM<br/>host capacity và lỗi"]
+    A["Soft limit<br/>4096 FDs/process"] --> B["Open FD usage<br/>e.g. 3200"]
+    B --> C{"Sufficient headroom?"}
+    C -->|"Yes"| D["Monitor peaks and bursts"]
+    C -->|"No"| E["Fix leaks/pools/concurrency<br/>or raise limit with testing"]
+    E --> F["Re-check latency, RAM,<br/>host capacity, and errors"]
 ~~~
 
-Một limit lớn mà usage vẫn tăng tuyến tính không ngừng thường là tín hiệu cần tìm **descriptor leak**, không phải thành công trong tối ưu tài nguyên.
+A high limit paired with steadily climbing usage is a clear signal to hunt for a **descriptor leak**, not a tuning success.
 
-## 8. `/dev/shm` là gì?
+## 8. What Is `/dev/shm`?
 
-`/dev/shm` trong Linux thường là một **tmpfs** (filesystem dùng bộ nhớ) phục vụ **POSIX shared memory** và nhiều ứng dụng dùng cơ chế file-backed shared memory. Nhiều process có thể ánh xạ cùng vùng dữ liệu để trao đổi nhanh hơn so với một số kênh IPC khác, tùy ứng dụng.
+On Linux, `/dev/shm` is typically a **tmpfs** (memory-backed filesystem) serving **POSIX shared memory** and applications using file-backed shared memory. Multiple processes can map the same memory region to exchange data faster than some other IPC channels, depending on the app.
 
-Ví dụ thành phần có thể sử dụng shared memory:
+Examples of components that can use shared memory:
 
-- Chromium/Chrome headless chạy nhiều process renderer.
-- PostgreSQL hoặc cơ sở dữ liệu có cơ chế dynamic shared memory tùy cấu hình.
-- Các thư viện phân tích/ML dùng nhiều worker và chia sẻ tensor/array.
-- Một số chương trình IPC, multimedia hoặc xử lý dữ liệu song song.
+- Headless Chromium/Chrome running multiple renderer processes.
+- PostgreSQL or databases configured to use dynamic shared memory.
+- Analytics/ML libraries running multi-process workers sharing tensors/arrays.
+- Certain IPC, multimedia, or parallel-processing programs.
 
-Docker thường cấp cho container Linux có IPC riêng một mount `/dev/shm` với kích thước mặc định **64 MiB**. Đây là giá trị Docker mặc định phổ biến, không phải dung lượng thực tế bắt buộc ở mọi environment/network/IPC mode.
+Docker typically mounts `/dev/shm` with a default size of **64 MiB** for Linux containers with a private IPC namespace. This is a common Docker default, not a guaranteed size across every environment, network, or IPC mode.
 
-### `/dev/shm` khác filesystem data volume
+### `/dev/shm` vs. Filesystem Data Volumes
 
-| Đối tượng | Chức năng | Vòng đời |
+| Object | Purpose | Lifecycle |
 | --- | --- | --- |
-| `/dev/shm` tmpfs | Shared memory/file-backed IPC theo cơ chế Linux. | Thường gắn với vòng đời container/IPC namespace, không phải nơi lưu dữ liệu bền vững. |
-| Named volume `app-data` | Dữ liệu Docker volume driver quản lý. | Có thể dùng lại khi container được recreate. |
-| Writable layer | Thay đổi filesystem riêng của container. | Thường mất khi container bị xóa. |
-| `/tmp` | Thư mục file tạm; kiểu filesystem phụ thuộc image/mount. | Không mặc định chính là `/dev/shm`. |
+| `/dev/shm` tmpfs | Shared memory / file-backed IPC per Linux mechanisms. | Usually tied to container/IPC namespace lifecycle, not persistent storage. |
+| Named volume `app-data` | Data managed by a Docker volume driver. | Can persist across container recreation. |
+| Writable layer | Container-specific filesystem modifications. | Usually discarded when the container is removed. |
+| `/tmp` | Temporary files directory; filesystem type depends on image/mounts. | Not `/dev/shm` by default. |
 
-**Không suy luận `/tmp` chắc chắn là RAM** hoặc `--shm-size` làm tăng toàn bộ dung lượng writable layer. Chúng là những phạm vi khác nhau.
+**Do not assume `/tmp` is definitely in RAM** or that `--shm-size` enlarges the entire writable layer. They are separate scopes.
 
-## 9. `--shm-size`: tăng dung lượng tmpfs `/dev/shm`
+## 9. `--shm-size`: Increasing `/dev/shm` Tmpfs Capacity
 
-Cú pháp:
+Syntax:
 
 ~~~text
 docker run --shm-size=SIZE IMAGE
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -295,11 +295,11 @@ docker run --rm \
   df -h /dev/shm
 ~~~
 
-Kết quả có thể thể hiện dung lượng xấp xỉ `256M`.
+Output typically shows capacity around `256M`.
 
-Các giá trị kiểu `64m`, `256m`, `1g` phụ thuộc cú pháp kích thước Docker CLI; nên dùng đơn vị rõ ràng và đọc lại kích thước thực tế.
+Values like `64m`, `256m`, or `1g` follow Docker CLI size syntax; specify explicit units and verify actual mounted size.
 
-### Kiểm tra bằng metadata
+### Inspecting via Metadata
 
 ~~~bash
 docker run -d --name shm007-inspect \
@@ -315,17 +315,17 @@ docker stop shm007-inspect
 docker rm shm007-inspect
 ~~~
 
-`HostConfig.ShmSize` được báo cáo theo **byte**. Với 256 MiB, giá trị kỳ vọng là **268435456**, nhưng hãy đọc output thật thay vì ép mọi phiên bản/driver phải báo giống nhau.
+`HostConfig.ShmSize` is reported in **bytes**. For 256 MiB, the expected value is **268435456**, though always read actual output rather than assuming every version/driver formats identically.
 
-### `--shm-size` không cấp sẵn lượng RAM tương ứng
+### `--shm-size` Does Not Pre-Allocate That RAM
 
-Kích thước tmpfs là **trần không gian filesystem**, không phải phép đặt chỗ toàn bộ RAM ngay khi container khởi động. Khi ứng dụng ghi dữ liệu vào `/dev/shm`, các page đang sử dụng có thể tính vào mức tiêu thụ bộ nhớ/cgroup và chịu ảnh hưởng swap/memory pressure theo kernel.
+Tmpfs size is a **filesystem space ceiling**, not an immediate reservation of that entire RAM at container startup. As the application writes data to `/dev/shm`, actively used pages count toward container/cgroup memory consumption and interact with swap/memory pressure per kernel rules.
 
-Nếu đặt `--shm-size=1g` nhưng giới hạn `--memory=512m`, bạn **không được bảo đảm** có thể ghi đầy 1 GiB vào `/dev/shm` mà container vẫn sống: cgroup memory limit có thể bị chạm trước.
+If you set `--shm-size=1g` alongside `--memory=512m`, you are **not guaranteed** to write a full 1 GiB into `/dev/shm` without the container failing: the cgroup memory limit can be reached first.
 
-## 10. `--memory` và `--shm-size` không thay thế nhau
+## 10. `--memory` and `--shm-size` Do Not Replace One Another
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -335,128 +335,128 @@ docker run --rm \
   sh -c 'df -h /dev/shm; cat /proc/self/limits'
 ~~~
 
-**Diễn giải:**
+**Interpretation:**
 
-- `--memory=512m` áp dụng ràng buộc bộ nhớ container qua cơ chế cgroups khi môi trường hỗ trợ.
-- `--shm-size=128m` giới hạn dung lượng của tmpfs `/dev/shm` trong chế độ IPC phù hợp.
-- `--ulimit nofile=...` là cơ chế resource limit của tiến trình, độc lập với hai cờ trên.
+- `--memory=512m` applies container memory limits via cgroups where supported.
+- `--shm-size=128m` caps the `/dev/shm` tmpfs capacity under the applicable IPC mode.
+- `--ulimit nofile=...` is a per-process resource limit independent of both flags above.
 
-| Câu hỏi | Giới hạn cần xem |
+| Question | Limit to Check |
 | --- | --- |
-| Process mở quá nhiều TCP sockets/file? | `RLIMIT_NOFILE`, FD usage, host file table. |
-| `/dev/shm` ghi tới giới hạn filesystem? | `--shm-size`, dung lượng/inode tmpfs. |
-| Container dùng RAM vượt ngân sách? | `--memory`, cgroup stats, app memory profile. |
-| Container tạo quá nhiều process/thread? | `--pids-limit` và các ràng buộc liên quan. |
-| Container thiếu CPU/latency tăng khi tải cao? | `--cpus`, CPU quotas/shares, host load. |
+| Process opening too many TCP sockets/files? | `RLIMIT_NOFILE`, FD usage, host file table. |
+| Writes to `/dev/shm` hitting filesystem limit? | `--shm-size`, tmpfs capacity/inodes. |
+| Container RAM usage exceeding budget? | `--memory`, cgroup stats, app memory profile. |
+| Container spawning too many processes/threads? | `--pids-limit` and related constraints. |
+| Container CPU-starved / high latency under load? | `--cpus`, CPU quotas/shares, host load. |
 
-Trên Docker Desktop, còn có **giới hạn bộ nhớ của Linux VM** và áp lực RAM của host OS. Một container không thể “lấy thêm RAM ngoài máy” chỉ vì `--shm-size` được tăng.
+On Docker Desktop, you also have the **Linux VM's memory limit** and host OS RAM pressure. A container cannot "pull extra RAM out of thin air" just because `--shm-size` was raised.
 
-## 11. Shared memory không chỉ có `/dev/shm`
+## 11. Shared Memory Is Not Only `/dev/shm`
 
-Linux có nhiều cơ chế dùng bộ nhớ chung:
+Linux supports multiple shared-memory mechanisms:
 
-- **POSIX shared memory**, thường gắn với các đối tượng được tạo qua `shm_open()` và filesystem `/dev/shm`.
-- **System V shared memory** với API `shmget()/shmat()` và các giới hạn IPC/kernel riêng.
-- **`mmap(MAP_SHARED)`** trên file hoặc vùng nhớ thích hợp.
-- **`memfd_create()`**, cho phép các process phối hợp qua descriptor nhớ ẩn danh theo cơ chế riêng.
+- **POSIX shared memory**, commonly tied to objects created via `shm_open()` and the `/dev/shm` filesystem.
+- **System V shared memory** via `shmget()/shmat()` APIs with separate kernel IPC limits.
+- **`mmap(MAP_SHARED)`** backed by regular files or memory regions.
+- **`memfd_create()`**, allowing processes to coordinate via anonymous memory file descriptors under distinct rules.
 
-Do đó không đúng khi nói **mọi shared memory của mọi ứng dụng đều bị giới hạn chính xác bởi `--shm-size`**. Tùy API mà thư viện sử dụng, các giới hạn có thể liên quan đến kernel IPC, cgroup, kích thước backing file hoặc bộ nhớ host.
+Therefore, it is false to claim **every application's shared memory is strictly bounded by `--shm-size`**. Depending on the API a library uses, limits may involve kernel IPC parameters, cgroups, backing file size, or host memory.
 
-Điều cần làm khi ứng dụng báo lỗi shared memory:
+What to do when an app reports shared memory errors:
 
-1. Tìm **API hoặc directory** ứng dụng thật sự sử dụng.
-2. Kiểm tra có file/object xuất hiện trong `/dev/shm` không.
-3. Đọc `df -h` và `df -i` đúng mount.
-4. Đọc logs, OOM events và giới hạn cgroup.
-5. Xem tài liệu ứng dụng về config shm/IPC trước khi chọn cách tăng.
+1. Identify **which API or directory** the app actually uses.
+2. Check whether files/objects appear inside `/dev/shm`.
+3. Inspect `df -h` and `df -i` on the exact mount.
+4. Read logs, OOM events, and cgroup limits.
+5. Check the app's documentation for shm/IPC settings before choosing how to resize.
 
-## 12. Những ứng dụng dễ chạm `nofile` và `/dev/shm`
+## 12. Applications Prone to Hitting `nofile` and `/dev/shm`
 
-### 12.1. Web server, reverse proxy và API gateway
+### 12.1. Web Servers, Reverse Proxies, and API Gateways
 
-Một reverse proxy có thể đồng thời giữ client socket, upstream socket, log FD, pipe và event-loop FD. Khi tải tăng, lỗi `EMFILE` có thể làm request bị từ chối hoặc không mở được connection mới.
+A reverse proxy can simultaneously hold client sockets, upstream sockets, log FDs, pipes, and event-loop FDs. Under heavy load, `EMFILE` can cause rejected requests or failures to open new connections.
 
-Giải pháp cần **kết hợp** cấu hình `nofile` với:
+Remediation should **combine** `nofile` configuration with:
 
-- Giới hạn concurrency/connection pool.
-- Timeouts và keepalive hợp lý.
-- Worker count, queue và backpressure.
-- Giám sát FD leak và connection lifecycle.
+- Concurrency and connection-pool caps.
+- Sensible timeouts and keepalive settings.
+- Worker counts, queues, and backpressure.
+- Monitoring for FD leaks and connection lifecycles.
 
-Không tăng FD limit mà bỏ qua connection leak hoặc một upstream đang treo.
+Never raise the FD limit while ignoring a connection leak or a hung upstream.
 
-### 12.2. PostgreSQL và các hệ quản trị cơ sở dữ liệu
+### 12.2. PostgreSQL and Relational Databases
 
-Database có thể sử dụng nhiều FD cho socket kết nối, file data/WAL và các hoạt động nền. Một số chế độ dynamic shared memory cũng cần không gian IPC phù hợp.
+Databases can use many FDs for client connections, data/WAL files, and background workers. Certain dynamic shared-memory modes also require adequate IPC space.
 
-Tuy nhiên **không nên coi tất cả lỗi PostgreSQL là do `/dev/shm` 64 MiB**. Cấu hình `shared_buffers`, `dynamic_shared_memory_type`, connection count, file descriptor usage và memory budget có các cơ chế riêng. Khi cần thay đổi, phải tham chiếu tài liệu phiên bản database và đo workload.
+However, **do not blame every PostgreSQL failure on the 64 MiB `/dev/shm` default**. `shared_buffers`, `dynamic_shared_memory_type`, connection counts, FD usage, and memory budgets all have distinct mechanisms. Consult the exact database version's documentation and measure the workload before tuning.
 
-### 12.3. Chromium/Puppeteer/Playwright và browser headless
+### 12.3. Headless Chromium/Puppeteer/Playwright Browsers
 
-Trình duyệt đa tiến trình có thể dùng shared memory cho giao tiếp, rendering và dữ liệu giữa các process. Khi `/dev/shm` nhỏ, browser có thể crash hoặc gặp lỗi phát sinh ở renderer.
+Multi-process browsers can use shared memory for IPC, rendering, and data exchange between processes. When `/dev/shm` is too small, browsers can crash or fail in renderer processes.
 
-Hướng ưu tiên:
+Recommended steps:
 
-- Xem logs/crash traces để xác định nguyên nhân.
-- Đo `df -h /dev/shm` trong lúc browser chạy.
-- Thử tăng `--shm-size` **có giới hạn** và so sánh kết quả.
-- Kiểm tra đồng thời memory limit và số lượng browser/page đang mở.
+- Read logs and crash traces to identify the cause.
+- Measure `df -h /dev/shm` while the browser runs.
+- Test increasing `--shm-size` **within bounds** and compare results.
+- Check memory limits and concurrent browser/page counts at the same time.
 
-**Không tự thêm `--no-sandbox` hoặc `--privileged` chỉ để “sửa Chromium”** vì có thể làm giảm an toàn mà không xử lý đúng nguyên nhân. Chuyển shared memory sang `/tmp` cũng có đánh đổi hiệu năng và semantics; chỉ làm khi ứng dụng/framework hỗ trợ và đã kiểm chứng.
+**Do not blindly add `--no-sandbox` or `--privileged` just to "fix Chromium,"** as doing so weakens security without fixing the root cause. Redirecting shared memory to `/tmp` also carries performance and semantic trade-offs; do so only when supported by the app/framework and verified.
 
-### 12.4. Python multiprocessing, PyTorch DataLoader và ML workloads
+### 12.4. Python Multiprocessing, PyTorch DataLoader, and ML Workloads
 
-Các worker có thể dùng shared memory để chuyển tensor/array giữa process. Lỗi “worker exited unexpectedly” đôi khi liên quan thiếu `/dev/shm`, nhưng cũng có thể do OOM, dataset corrupt, lỗi native extension hoặc giới hạn process.
+Workers can use shared memory to pass tensors/arrays between processes. Errors like "worker exited unexpectedly" sometimes relate to insufficient `/dev/shm`, though they can also stem from OOM, corrupt datasets, native extension bugs, or process limits.
 
-Cần đo:
+Measure:
 
-- Worker count, batch size, prefetch và kích thước dữ liệu trao đổi.
-- Mức dùng `/dev/shm` theo thời gian.
-- Container memory và host VM memory.
-- Số FD/process và IPC objects.
+- Worker count, batch size, prefetch factor, and exchanged payload sizes.
+- `/dev/shm` usage over time.
+- Container memory and host VM memory.
+- FD/process counts and IPC objects.
 
-Giảm worker concurrency hoặc lượng dữ liệu đang bay có thể bền vững hơn việc tăng vô hạn bộ nhớ chia sẻ.
+Reducing worker concurrency or in-flight batch sizes can be more sustainable than endlessly raising shared memory limits.
 
-## 13. Chọn hạn mức theo nhu cầu chứ không theo giá trị ngẫu nhiên
+## 13. Size Limits to Requirements Rather Than Arbitrary Numbers
 
-### 13.1. Quy trình sizing cho `nofile`
+### 13.1. Sizing Workflow for `nofile`
 
-1. Đo **peak số FD/process** ở tải đại diện.
-2. Xác định per-connection FD overhead, watcher và các process phụ.
-3. Dự phòng burst/rolling deploy/traffic spike theo SLO.
-4. Chọn soft limit đủ lớn, hard limit phù hợp với mô hình quyền.
-5. Kiểm tra host-level capacity và tổng số worker.
-6. Load test lại để xem lỗi, latency, RAM và thời gian giữ kết nối.
+1. Measure **peak FDs per process** under representative load.
+2. Account for per-connection FD overhead, watchers, and child processes.
+3. Add headroom for bursts, rolling deploys, and traffic spikes per SLOs.
+4. Pick an adequate soft limit and a hard limit aligned with your privilege model.
+5. Check host-level capacity and total worker counts.
+6. Re-run load tests to check errors, latency, RAM, and connection hold times.
 
-Ví dụ **tham khảo**:
+**Reference** examples:
 
-| Kiểu workload | Nhu cầu FD có thể đến từ | Điều cần đo |
+| Workload Type | Potential FD Sources | What to Measure |
 | --- | --- | --- |
-| Batch nhỏ xử lý vài file | Input/output, log, pipe. | Peak FD và số subprocess. |
-| API với nhiều upstream | Client socket, DB connections, HTTP clients. | Peak concurrent sockets, connection pool. |
-| Nginx/reverse proxy | Client/upstream sockets + log/event FD. | Workers, connections/worker và burst. |
-| Dev server/IDE watcher | Nhiều file watcher, event FD, sockets. | inotify limits, số thư mục/file theo dõi. |
+| Small batch job processing files | Input/output files, logs, pipes. | Peak FDs and subprocess count. |
+| API with many upstreams | Client sockets, DB connections, HTTP clients. | Peak concurrent sockets, connection pools. |
+| Nginx/reverse proxy | Client/upstream sockets + log/event FDs. | Workers, connections/worker, and bursts. |
+| Dev server/IDE watcher | Many file watchers, event FDs, sockets. | `inotify` limits, watched files/directories. |
 
-**Không có một con số `nofile` đúng cho mọi ứng dụng Docker.** Ví dụ `65535` có thể phù hợp hoặc dư thừa; tăng quá lớn không làm process tự chạy nhanh hơn.
+**There is no single `nofile` number right for every Docker app.** For example, `65535` may be fitting or excessive; setting it huge does not make a process run faster.
 
-### 13.2. Quy trình sizing cho `/dev/shm`
+### 13.2. Sizing Workflow for `/dev/shm`
 
-1. Xác định ứng dụng nào sử dụng POSIX SHM hoặc thư mục `/dev/shm`.
-2. Đo used/available/inodes trong lúc chạy workload thực.
-3. Tìm peak khi chạy đồng thời nhiều browser/worker/job.
-4. Ước lượng headroom khi workload tăng.
-5. Bảo đảm `--memory` và host VM đủ chỗ cho dữ liệu chia sẻ, heap, page cache và overhead khác.
-6. Test cả trường hợp quá tải, cleanup và phục hồi sau crash.
+1. Identify which apps use POSIX SHM or `/dev/shm`.
+2. Measure used/available space and inodes while running a real workload.
+3. Find the peak with multiple concurrent browsers/workers/jobs running.
+4. Estimate headroom as workload scales.
+5. Ensure `--memory` and host VM have enough budget for shared data, heaps, page cache, and other overhead.
+6. Test overload, cleanup, and post-crash recovery.
 
-Ví dụ một nhóm worker cùng tạo các vùng 24 MiB **riêng biệt**, tổng có thể tăng theo số worker. Nhưng nếu nhiều worker ánh xạ **cùng một vùng dữ liệu**, không được cộng gấp đôi dung lượng chỉ vì có nhiều process cùng dùng. Hãy đo **đối tượng dữ liệu thực**, không suy ra usage chỉ từ số process.
+For example, if multiple workers each allocate **separate** 24 MiB regions, total usage scales with worker count. Conversely, if multiple workers map **the exact same shared region**, do not double-count it just because multiple processes attach to it. Measure **actual data objects**, rather than guessing usage from process count alone.
 
-## 14. Lab A — tạo lỗi `Too many open files` có kiểm soát
+## 14. Lab A — Triggering `Too many open files` Safely
 
-Phần này tạo một image Python nhỏ và mô phỏng một process mở nhiều descriptor tới `/dev/null`. Nó **không cần server, database hay truy cập Internet sau khi đã có base image**.
+This section builds a small Python image simulating a process opening descriptors to `/dev/null`. It **needs no server, database, or Internet access once the base image is pulled**.
 
-**Điều kiện:** Docker Engine chạy Linux containers trong môi trường lab; có quyền pull `python:3.12-alpine`; không chạy trên daemon production hoặc một container đang phục vụ người dùng.
+**Prerequisites:** Docker Engine running Linux containers in a lab environment; permission to pull `python:3.12-alpine`; never run on a production daemon or user-facing host.
 
-### Bước 1 — Tạo build context
+### Step 1 — Create the Build Context
 
 ~~~text
 resource007-lab/
@@ -465,7 +465,7 @@ resource007-lab/
 └── .dockerignore
 ~~~
 
-Nội dung `Dockerfile`:
+`Dockerfile`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -476,7 +476,7 @@ USER 10001:10001
 CMD ["python", "-u", "fd_probe.py"]
 ~~~
 
-Nội dung `.dockerignore`:
+`.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -487,7 +487,7 @@ __pycache__/
 *.log
 ~~~
 
-### Bước 2 — File `fd_probe.py`
+### Step 2 — Create `fd_probe.py`
 
 ~~~python
 import errno
@@ -518,20 +518,20 @@ finally:
     print("All probe FDs closed", flush=True)
 ~~~
 
-**Tại sao lab an toàn hơn cách “mở vô hạn”?** Chương trình dừng ở tối đa **80 FD mới**, mở một file thiết bị vô hại chỉ để kiểm tra limit, không tạo dữ liệu lớn và luôn đóng FD trong `finally`.
+**Why is this lab safer than "opening infinitely"?** The script stops at **80 new FDs** at most, opens a harmless device file solely to test the limit, allocates no large data, and closes all FDs in `finally`.
 
-### Bước 3 — Build image
+### Step 3 — Build the Image
 
-Trong thư mục `resource007-lab`:
+Inside `resource007-lab`:
 
 ~~~bash
 docker context show
 docker build -t resource007-fd:1.0 .
 ~~~
 
-Chạy trên Docker Engine lab. Build có thể tải base image nếu máy chưa có sẵn.
+Run on your lab Docker Engine. Building may pull the base image if not yet cached locally.
 
-### Bước 4 — Giới hạn mềm 64, hard 64
+### Step 4 — Soft Limit 64, Hard Limit 64
 
 ~~~bash
 docker run --rm \
@@ -539,7 +539,7 @@ docker run --rm \
   resource007-fd:1.0
 ~~~
 
-Kết quả kỳ vọng tương tự:
+Expected output similar to:
 
 ~~~text
 RLIMIT_NOFILE soft=64 hard=64
@@ -547,9 +547,9 @@ EMFILE: opened 61 additional FDs; cannot reach target=80
 All probe FDs closed
 ~~~
 
-**Con số 61 chỉ là minh họa**; lượng FD đã mở bởi Python/runtime và hệ thống có thể khác. Điều phải quan sát là chương trình bị giới hạn **trước khi tạo được 80 FD mới** với errno `EMFILE`.
+**The count 61 is illustrative**; FDs already held open by the Python runtime and OS can vary. What matters is observing the program fail **before opening 80 new FDs** with errno `EMFILE`.
 
-### Bước 5 — Tăng limit phù hợp và chạy lại
+### Step 5 — Raise the Limit Appropriately and Re-Run
 
 ~~~bash
 docker run --rm \
@@ -557,7 +557,7 @@ docker run --rm \
   resource007-fd:1.0
 ~~~
 
-Kỳ vọng:
+Expected output:
 
 ~~~text
 RLIMIT_NOFILE soft=256 hard=256
@@ -565,23 +565,23 @@ SUCCESS: opened 80 additional FDs
 All probe FDs closed
 ~~~
 
-Ở đây chúng ta chỉ thay **resource limit**, còn mã ứng dụng và image giữ nguyên. Đây là minh họa rằng `RLIMIT_NOFILE` có thể quyết định một ứng dụng được phép mở bao nhiêu descriptor.
+Here we changed only the **resource limit**, keeping app code and image untouched. This demonstrates how `RLIMIT_NOFILE` governs how many descriptors an application can open.
 
-**Không suy luận:** Nếu ứng dụng production leak FD, tăng limit từ 64 lên 256 chỉ khiến nó mất nhiều thời gian hơn mới chạm giới hạn. Trong production cần sửa leak và giới hạn concurrency.
+**Do not misinterpret:** If a production app leaks FDs, raising the limit from 64 to 256 merely buys time before hitting the ceiling again. In production, fix the leak and bound concurrency.
 
-## 15. Lab B — quan sát soft, hard và Docker inspect
+## 15. Lab B — Observing Soft, Hard, and Docker Inspect
 
-Lab này giữ một container sống trong thời gian ngắn để kiểm tra **config** và **process limit**:
+This lab keeps a container alive briefly to inspect **config** and **process limits**:
 
-### Bước 1 — Kiểm tra tên chưa được dùng
+### Step 1 — Verify the Name Is Unused
 
 ~~~bash
 docker ps -a --filter name=resource007-inspect
 ~~~
 
-Nếu đã có container trùng tên và không do bạn tạo, hãy chọn tên khác cho toàn bộ bước. Không xóa tài nguyên của công việc khác.
+If a container with that name exists and wasn't created by you, pick a different name across all steps. Do not delete someone else's resources.
 
-### Bước 2 — Tạo container kiểm tra
+### Step 2 — Create the Inspection Container
 
 ~~~bash
 docker run -d --name resource007-inspect \
@@ -591,9 +591,9 @@ docker run -d --name resource007-inspect \
   alpine:3.21 sleep 3600
 ~~~
 
-Hai limits và một memory cap được cố ý đặt khác nhau để nhận biết chúng.
+Two limits and a memory cap are intentionally set to distinct values so you can tell them apart.
 
-### Bước 3 — Kiểm tra ba nhóm metadata
+### Step 3 — Inspect Three Metadata Groups
 
 ~~~bash
 docker container inspect \
@@ -609,35 +609,35 @@ docker container inspect \
   resource007-inspect
 ~~~
 
-### Bước 4 — Kiểm tra từ bên trong container
+### Step 4 — Inspect From Inside the Container
 
 ~~~bash
 docker exec resource007-inspect sh -c \
   'echo "soft=$(ulimit -Sn) hard=$(ulimit -Hn)"; cat /proc/1/limits; df -h /dev/shm'
 ~~~
 
-Kết quả mong đợi:
+Expected observations:
 
-- Soft 128, hard 256 cho open files.
-- Tmpfs `/dev/shm` khoảng 32 MiB.
-- Memory cap được Docker inspect ghi nhận khoảng 256 MiB.
+- Soft 128, hard 256 for open files.
+- `/dev/shm` tmpfs sized around 32 MiB.
+- Memory cap recorded in Docker inspect around 256 MiB.
 
-Không phải mọi bản phân phối/base image đều có lệnh `free`, `lsof` hay `prlimit`; chỉ sử dụng công cụ sẵn có trong Alpine cho bài này.
+Not every distribution/base image includes `free`, `lsof`, or `prlimit`; this exercise uses only tools built into Alpine.
 
-### Bước 5 — Dọn container kiểm tra
+### Step 5 — Clean Up the Inspection Container
 
 ~~~bash
 docker stop resource007-inspect
 docker rm resource007-inspect
 ~~~
 
-Không dùng `docker container rm -f` nếu chưa xác minh đúng container lab, và không cần dọn các container khác.
+Do not use `docker container rm -f` without confirming it is your lab container, and do not clean up unrelated containers.
 
-## 16. Lab C — tạo `No space left on device` trong `/dev/shm`
+## 16. Lab C — Triggering `No space left on device` in `/dev/shm`
 
-Thí nghiệm này **không ghi vào host disk** như một volume bền vững. Nó ghi một file test vào tmpfs của container và xóa khi container kết thúc.
+This experiment **does not write to the host disk** as a persistent volume. It writes a test file into the container's tmpfs, which disappears when the container exits.
 
-### Bước 1 — Giới hạn `/dev/shm` nhỏ: 8 MiB
+### Step 1 — Small `/dev/shm` Limit: 8 MiB
 
 ~~~bash
 docker run --rm --shm-size=8m \
@@ -645,16 +645,16 @@ docker run --rm --shm-size=8m \
   sh -c 'df -h /dev/shm; if dd if=/dev/zero of=/dev/shm/probe bs=1M count=12; then echo "UNEXPECTED: wrote 12 MiB into an 8 MiB tmpfs"; else echo "EXPECTED: /dev/shm reached its limit"; fi; df -h /dev/shm; rm -f /dev/shm/probe'
 ~~~
 
-Vì bài cố ghi **12 MiB vào tmpfs chỉ có 8 MiB**, lệnh `dd` thường thất bại với:
+Because the test tries to write **12 MiB into an 8 MiB tmpfs**, `dd` typically fails with:
 
 ~~~text
 dd: error writing '/dev/shm/probe': No space left on device
 EXPECTED: /dev/shm reached its limit
 ~~~
 
-Thông điệp `dd` có thể khác giữa BusyBox/coreutils; mục tiêu là quan sát **thất bại do không gian tmpfs**, không phải một chuỗi lỗi cố định.
+Exact `dd` wording may vary between BusyBox and coreutils; the goal is observing **failure due to tmpfs space**, not matching an exact error string.
 
-### Bước 2 — Giữ workload, tăng `/dev/shm` lên 32 MiB
+### Step 2 — Keep the Workload, Increase `/dev/shm` to 32 MiB
 
 ~~~bash
 docker run --rm --shm-size=32m \
@@ -662,22 +662,22 @@ docker run --rm --shm-size=32m \
   sh -c 'df -h /dev/shm; dd if=/dev/zero of=/dev/shm/probe bs=1M count=12; df -h /dev/shm; rm -f /dev/shm/probe'
 ~~~
 
-Kỳ vọng file 12 MiB được ghi thành công trong tmpfs 32 MiB, với điều kiện host/VM/cgroup còn đủ bộ nhớ.
+Expected result: the 12 MiB file writes successfully inside the 32 MiB tmpfs, provided the host/VM/cgroup has enough memory.
 
-### Bước 3 — Rút ra kết luận
+### Step 3 — Draw Conclusions
 
-| Trường hợp | Giới hạn | Kết quả với file test 12 MiB |
+| Case | Limit | Result With 12 MiB Test File |
 | --- | --- | --- |
-| A | `--shm-size=8m` | Thường `ENOSPC` trước khi ghi đủ. |
-| B | `--shm-size=32m` | Thường ghi đủ file 12 MiB. |
+| A | `--shm-size=8m` | Typically `ENOSPC` before finishing the write. |
+| B | `--shm-size=32m` | Typically writes the full 12 MiB file. |
 
-**Cảnh báo:** Đừng thay `count=12` bằng con số hàng GiB trên máy dùng chung. Không dùng lab này để stress host memory; mục tiêu chỉ là thấy **cơ chế giới hạn** trong phạm vi vài MiB.
+**Warning:** Do not replace `count=12` with gigabytes on a shared machine. Never use this lab to stress host memory; the point is merely observing **the limit mechanism** within a few MiB.
 
-Khi xóa container có IPC/tmpfs riêng, dữ liệu thử `/dev/shm/probe` không phải một volume để dùng lại. Nó không thay thế backup hay storage bền vững.
+When a container with private IPC/tmpfs is removed, `/dev/shm/probe` is not a reusable volume. It does not replace backups or persistent storage.
 
-## 17. Compose: `ulimits`, `shm_size` và `mem_limit`
+## 17. Compose: `ulimits`, `shm_size`, and `mem_limit`
 
-Một file Compose có thể diễn đạt đồng thời các giới hạn:
+A Compose file can declare these limits together:
 
 ~~~yaml
 services:
@@ -694,25 +694,25 @@ services:
     mem_limit: "256m"
 ~~~
 
-Lưu dưới tên `compose.yaml` ở thư mục `resource007-lab` đã tạo trong Lab A.
+Save this as `compose.yaml` in the `resource007-lab` directory created in Lab A.
 
-### Từng trường có ý nghĩa gì?
+### What Does Each Field Mean?
 
-| Cấu hình | Vai trò |
+| Setting | Role |
 | --- | --- |
-| `ulimits.nofile.soft` | Đặt soft limit cho FD của process. |
-| `ulimits.nofile.hard` | Đặt hard limit cho FD của process. |
-| `shm_size` | Kích thước tmpfs `/dev/shm` của container trong IPC mode phù hợp. |
-| `mem_limit` | Giới hạn bộ nhớ container theo cơ chế Docker Engine/cgroup. |
+| `ulimits.nofile.soft` | Sets the process FD soft limit. |
+| `ulimits.nofile.hard` | Sets the process FD hard limit. |
+| `shm_size` | Size of the container's `/dev/shm` tmpfs under an appropriate IPC mode. |
+| `mem_limit` | Container memory limit via Docker Engine/cgroup. |
 
-Kiểm tra cấu hình và chạy lab:
+Validate configuration and run the lab:
 
 ~~~bash
 docker compose -p resource007demo config
 docker compose -p resource007demo run --rm fdprobe
 ~~~
 
-Kết quả chương trình Python dự kiến có:
+Expected Python output includes:
 
 ~~~text
 RLIMIT_NOFILE soft=256 hard=512
@@ -720,33 +720,33 @@ SUCCESS: opened 80 additional FDs
 All probe FDs closed
 ~~~
 
-Trong pipeline thực tế, hãy đối chiếu phiên bản Docker Compose/Engine, bảo đảm các trường giới hạn đã được áp dụng. `docker compose config` kiểm tra việc parse/nội suy cấu hình, **không tự chứng minh** giới hạn đã có trong runtime; có thể tạo container chạy lâu để kiểm tra bằng `docker inspect` và `/proc/<pid>/limits` nếu cần.
+In real pipelines, check your Docker Compose/Engine version to verify limit fields are supported and applied. `docker compose config` validates YAML parsing and interpolation, **not runtime enforcement**; use a long-running test container to inspect with `docker inspect` and `/proc/<pid>/limits` when needed.
 
-### Khác nhau giữa Compose và cấu hình orchestration
+### Differences Between Compose and Orchestration Configs
 
-Compose có các thuộc tính riêng của service và một số thuộc tính `deploy.resources`. Khả năng thực thi theo môi trường/phiên bản có thể khác, nhất là khi chuyển sang Swarm/Kubernetes. Không tự giả định copy nguyên file Compose sang orchestrator khác sẽ tạo cùng resource limits.
+Compose has service-level attributes as well as `deploy.resources` attributes. Enforcement varies across environments and versions, especially when moving to Swarm/Kubernetes. Do not assume copying a Compose file to another orchestrator enforces identical resource limits.
 
-### Thay đổi limit sau khi container đã tạo
+### Changing Limits After Container Creation
 
-Đổi `ulimits` hoặc `shm_size` trong file rồi chỉ gọi `docker restart` **không phải cách chắc chắn cập nhật HostConfig** của container cũ. Với Compose, thường cần áp dụng config mới và **recreate service**, ví dụ:
+Editing `ulimits` or `shm_size` and merely running `docker restart` **is not a reliable way to update `HostConfig`** on an existing container. With Compose, apply the updated config and **recreate the service**, for example:
 
 ~~~bash
 docker compose -p resource007demo up -d --force-recreate
 ~~~
 
-Sau đó kiểm tra đúng container thật. Vì `fdprobe` kết thúc ngay sau khi chạy script, muốn quan sát bằng `docker exec` hãy dùng một service test có lệnh `sleep` hoặc ứng dụng server chạy liên tục, không cố exec vào container đã exited.
+Then inspect the new actual container. Because `fdprobe` exits immediately after its script finishes, use a test service running `sleep` or a persistent server if you want to inspect with `docker exec` rather than trying to exec into an exited container.
 
-## 18. Docker Desktop, rootless và sự khác biệt môi trường
+## 18. Docker Desktop, Rootless Mode, and Environment Differences
 
-Giá trị resource limits thực tế phụ thuộc Docker Engine, kernel và cách daemon được khởi chạy:
+Actual resource limits depend on Docker Engine, kernel, and daemon startup mode:
 
-- **Docker Desktop:** Linux daemon sống trong VM/WSL backend; `--memory` bị ràng buộc bởi tài nguyên VM/host. Dung lượng `/dev/shm` không phải tự động một phần đĩa `C:\` hoặc APFS host.
-- **Linux native:** cgroups, kernel và systemd có thể tác động đến khả năng áp dụng memory, process hoặc FD limits.
-- **Rootless Docker:** quyền của daemon/process và khả năng delegation của cgroup có thể hạn chế một số resource controls; phải đọc cảnh báo/inspect và kiểm tra runtime.
-- **Remote Docker context:** container chạy trên host từ xa. Limit và log phản ánh daemon đó; không lấy `ulimit -n` của shell laptop làm bằng chứng cho process remote.
-- **Orchestrator:** một nền tảng có thể áp dụng resource limits khác Docker CLI; không tự suy ra cùng semantics của `nofile`/`shm_size`.
+- **Docker Desktop:** the Linux daemon runs inside a VM/WSL backend; `--memory` is bounded by VM/host resources. `/dev/shm` capacity does not automatically carve space from `C:\` or the host APFS volume.
+- **Native Linux:** cgroups, kernel, and systemd affect how memory, process, and FD limits are applied.
+- **Rootless Docker:** daemon/process privileges and cgroup delegation can restrict some resource controls; inspect warnings and runtime state.
+- **Remote Docker context:** containers run on the remote host. Limits and logs reflect that daemon; never treat `ulimit -n` in your laptop's shell as proof for a remote process.
+- **Orchestrators:** a platform may enforce resource limits differently from the Docker CLI; do not assume identical `nofile`/`shm_size` semantics.
 
-Kiểm tra môi trường trước khi thử:
+Check the environment before experimenting:
 
 ~~~bash
 docker context show
@@ -754,51 +754,51 @@ docker info --format 'Engine={{.Name}} OS={{.OSType}} Arch={{.Architecture}}'
 docker version
 ~~~
 
-Không làm các thí nghiệm gây lỗi `EMFILE`, `ENOSPC` hoặc memory pressure trên production daemon hay một remote context chưa xác minh.
+Never run tests triggering `EMFILE`, `ENOSPC`, or memory pressure on a production daemon or an unverified remote context.
 
-## 19. Đừng dùng `--ipc=host` như giải pháp mặc định
+## 19. Do Not Use `--ipc=host` as a Default Fix
 
-Một số hướng dẫn cũ đề xuất:
+Some older guides suggest:
 
 ~~~bash
-# CẢNH BÁO: giảm cô lập IPC; không phải cách sửa mặc định.
+# WARNING: weakens IPC isolation; not a default fix.
 docker run --ipc=host IMAGE
 ~~~
 
-Chế độ này khiến container chia sẻ **IPC namespace của host** trong môi trường hỗ trợ, thay vì IPC namespace riêng. Nó có thể ảnh hưởng cách ứng dụng truy cập shared memory và các đối tượng IPC, đồng thời **giảm mức cô lập giữa container và host**.
+This mode makes the container share **the host's IPC namespace** where supported, instead of its own private IPC namespace. It affects how apps access shared memory and IPC objects and **reduces isolation between container and host**.
 
-**Không nên:**
+**Avoid:**
 
-- Dùng `--ipc=host` chỉ vì thấy lỗi `/dev/shm`.
-- Dùng `--privileged` hoặc mở host mount rộng để tránh cấu hình giới hạn.
-- Gắn thư mục shared memory của host bằng bind mount tùy tiện, nhất là khi có dữ liệu nhạy cảm.
+- Using `--ipc=host` simply because you saw a `/dev/shm` error.
+- Using `--privileged` or broad host mounts to bypass limit configuration.
+- Bind-mounting host shared memory directories casually, especially with sensitive data.
 
-**Ưu tiên:** Hiểu API/đường dẫn ứng dụng sử dụng, tăng `--shm-size` có kiểm soát, giảm worker concurrency, sửa vòng đời shared memory object hoặc thiết kế IPC sharing có chủ đích. Nếu nhiều container **thực sự cần** chia sẻ IPC namespace, phải có thiết kế bảo mật và điều kiện runtime rõ ràng; không coi network sharing là IPC sharing.
+**Prefer:** understanding which API/path the app uses, raising `--shm-size` carefully, reducing worker concurrency, fixing shared-memory object lifecycles, or designing intentional IPC sharing. When multiple containers **genuinely need** to share an IPC namespace, enforce explicit security design and runtime rules; do not equate network sharing with IPC sharing.
 
-## 20. Khi tăng limit có thể gây hại
+## 20. When Raising Limits Can Cause Harm
 
-Nâng hạn mức giúp xử lý workload hợp lệ nhưng cũng có thể làm hệ thống khác chịu tải:
+Raising limits accommodates legitimate demand, yet can shift load onto other parts of the system:
 
-| Cấu hình thay đổi | Lợi ích kỳ vọng | Rủi ro nếu tăng mù quáng |
+| Configuration Change | Intended Benefit | Risk If Raised Blindly |
 | --- | --- | --- |
-| `nofile` từ 1024 lên 65535 | Cho phép process giữ nhiều FD hơn. | Che giấu FD leak; tăng socket/memory/host file table pressure. |
-| `--shm-size` từ 64m lên 1g | Tăng không gian cho shared memory trong `/dev/shm`. | Có thể tiêu thụ RAM/swap nhiều hơn, gây memory pressure/OOM. |
-| `--memory` tăng mạnh | Nới memory cap. | Tranh chấp RAM của các service khác hoặc Docker Desktop VM. |
-| Worker concurrency tăng | Tăng throughput nếu còn năng lực. | FD, shared memory, CPU và database pool tăng cùng lúc. |
+| `nofile` from 1024 to 65535 | Lets processes hold more FDs. | Masks FD leaks; increases socket/memory/host file-table pressure. |
+| `--shm-size` from 64m to 1g | Adds space for shared memory in `/dev/shm`. | Can consume more RAM/swap, causing memory pressure or OOM. |
+| `--memory` raised sharply | Widens memory cap. | Contention for RAM with sibling services or the Docker Desktop VM. |
+| Worker concurrency increased | Raises throughput while capacity remains. | FDs, shared memory, CPU, and DB connection pools all surge together. |
 
-### Chiến lược cải thiện bền vững
+### Sustainable Improvement Strategy
 
-1. Xác định tài nguyên bị cạn bằng **mã lỗi, metrics và runtime metadata**.
-2. Đo nhu cầu của ứng dụng trong peak load.
-3. Giảm leak, giới hạn concurrency, điều chỉnh connection pool hoặc loại bỏ temp/shared objects không cần.
-4. Nới **đúng giới hạn** với margin được kiểm chứng.
-5. Load test và giám sát tác động lên host/VM, không chỉ tiến trình container.
+1. Identify the exhausted resource using **error codes, metrics, and runtime metadata**.
+2. Measure application demand at peak load.
+3. Fix leaks, cap concurrency, tune connection pools, or clean up unneeded temp/shared objects.
+4. Raise **only the right limit** with tested headroom.
+5. Load test and monitor impact on the host/VM, not just the container process.
 
-Đặt limit quá cao không thay thế việc giữ ứng dụng hoạt động ổn định dưới tải lớn.
+Setting huge limits does not substitute for keeping an application stable under heavy load.
 
-## 21. Bộ công cụ chẩn đoán theo từng tầng
+## 21. Layered Diagnostic Toolkit
 
-### Tầng 1 — Docker context, container và logs
+### Layer 1 — Docker Context, Container, and Logs
 
 ~~~bash
 docker context show
@@ -809,9 +809,9 @@ docker container inspect \
   TEN_CONTAINER
 ~~~
 
-Thay `TEN_CONTAINER` bằng container thật. Một `OOMKilled=false` không chứng minh ứng dụng không có bất kỳ lỗi memory nào; nó chỉ phản ánh trạng thái OOM kill được runtime ghi nhận trong trường tương ứng.
+Replace `TEN_CONTAINER` with the actual container. An `OOMKilled=false` value does not prove the app had zero memory failures; it only reports whether the runtime recorded an OOM kill in that field.
 
-### Tầng 2 — Cấu hình resource limits
+### Layer 2 — Resource Limit Configuration
 
 ~~~bash
 docker container inspect \
@@ -822,194 +822,194 @@ docker container inspect \
   TEN_CONTAINER
 ~~~
 
-`Memory=0` trong một số cấu hình có thể biểu thị không đặt giới hạn memory riêng bằng Docker HostConfig, không có nghĩa container không sử dụng RAM hay không chịu ràng buộc VM/host.
+`Memory=0` in some setups indicates no container-specific memory limit via Docker `HostConfig`, not that the container uses zero RAM or escapes VM/host limits.
 
-### Tầng 3 — Resource limits và FD đang dùng của process
+### Layer 3 — Process Resource Limits and Open FDs
 
 ~~~bash
 docker exec TEN_CONTAINER sh -c \
   'cat /proc/1/limits; ls -1 /proc/1/fd | wc -l'
 ~~~
 
-Lệnh mẫu giả định container có shell, `ls`, `wc` và quyền quan sát PID 1. Với image `scratch`, bạn cần một phương án debug phù hợp quyền thay vì cài thêm công cụ vào image production.
+This example assumes the container has a shell, `ls`, `wc`, and permission to inspect PID 1. For `scratch` images, use an authorized debugging method rather than installing tools into production images.
 
-### Tầng 4 — Dung lượng shared memory
+### Layer 4 — Shared Memory Capacity
 
 ~~~bash
 docker exec TEN_CONTAINER sh -c \
   'df -h /dev/shm; df -i /dev/shm'
 ~~~
 
-Đọc **used/available** và **inode** (nếu filesystem cung cấp thống kê inode). `df` hiển thị mức sử dụng tại thời điểm đo, không phải biểu đồ đỉnh trong suốt vòng đời ứng dụng.
+Check **used/available** space and **inodes** (if the filesystem reports inode stats). `df` shows usage at the moment of inspection, not historical peak usage across the app's lifecycle.
 
-### Tầng 5 — Container memory và host capacity
+### Layer 5 — Container Memory and Host Capacity
 
 ~~~bash
 docker stats --no-stream TEN_CONTAINER
 docker info
 ~~~
 
-Kết hợp container stats với giám sát cgroups/host/VM và application metrics. Không suy luận chỉ từ `df -h /dev/shm` rằng container có đủ RAM để dùng hết con số đó.
+Combine container stats with cgroup/host/VM monitoring and application metrics. Never infer from `df -h /dev/shm` alone that the container has enough RAM to fill that space.
 
-## 22. Bảng xử lý sự cố
+## 22. Troubleshooting Matrix
 
-| Triệu chứng | Giả thuyết phù hợp | Kiểm tra và hướng xử lý |
+| Symptom | Plausible Hypothesis | Check and Remediation |
 | --- | --- | --- |
-| `Too many open files` khi có nhiều request | Process chạm `RLIMIT_NOFILE` hoặc leak FD. | Xem errno, `/proc/<pid>/limits` và `fd` count; kiểm tra pool/timeout. |
-| Đã tăng `nofile` nhưng lỗi vẫn xuất hiện | Sửa sai PID/config, FD leak vẫn tiếp diễn hoặc host limit khác. | Kiểm tra limit **của process lỗi**, recreate container, giám sát FD usage. |
-| `ulimit -n` trong shell đủ cao nhưng worker báo EMFILE | Shell và worker có limit khác nhau, hoặc worker đã thay limit. | Đọc `/proc/<worker-pid>/limits` thay vì chỉ shell debug. |
-| `Too many open files in system` | Host file table exhaustion (`ENFILE`). | Quan sát host resource pressure và process toàn host; không chỉ tăng nofile một container. |
-| Chromium/Playwright crash khi chạy song song | Có thể thiếu `/dev/shm`, OOM, sandbox hoặc dependency. | Đọc browser logs; đo `df /dev/shm` và memory; thử tăng shm có kiểm chứng. |
-| PyTorch DataLoader worker chết bất ngờ | Có thể thiếu shared memory hoặc memory/worker errors. | Đo shared memory, worker count, batch/prefetch, OOM và native errors. |
-| `No space left on device` ở `/dev/shm` | Tmpfs đầy block/inode. | `df -h`, `df -i` và `--shm-size`; dọn object leak hoặc nới hợp lý. |
-| Host còn nhiều disk nhưng `/dev/shm` báo đầy | Tmpfs có quota riêng, không phải host disk. | Kiểm tra đúng mount; không dọn image layers vô ích. |
-| Tăng `--memory` nhưng `/dev/shm` vẫn 64 MiB | Memory cap và shm-size độc lập. | Cấu hình `--shm-size`, kiểm tra filesystem sau recreate. |
-| Tăng `--shm-size` nhưng container vẫn OOM | Memory cap/VM/host thiếu RAM hoặc ứng dụng rò rỉ. | Kiểm tra memory stats, OOMKilled/logs và workload. |
-| `docker inspect` có Ulimits mới nhưng app vẫn dùng cũ | Process/instance khác, supervisor override hoặc kiểm tra container nhầm. | Inspect đúng container/process; xem `/proc/<pid>/limits`. |
-| Chỉnh Compose nhưng limit không đổi | Container cũ chưa được recreate hoặc service/Compose phiên bản khác. | `docker compose config`, `up --force-recreate`, inspect container mới. |
-| `--ulimit` bị từ chối | Vượt hard/system limit hoặc runtime không hỗ trợ/cấp quyền. | Đọc lỗi daemon, host limits, rootless/systemd; chọn mức cho phép. |
-| `--shm-size` cao nhưng ứng dụng vẫn thiếu SysV shared memory | API dùng System V/IPC giới hạn riêng. | Xác định API IPC, kernel/cgroup/app settings; không tăng mù shm-size. |
-| Nhiều file nhỏ trong `/dev/shm` nhưng còn byte trống | Có thể hết inode hoặc metadata resources. | `df -i /dev/shm` và kiểm tra file/object lifecycle. |
-| Container trên Docker Desktop bị kill khi chạy browser | RAM VM/cgroup hoặc nhiều page shared memory. | Kiểm tra Desktop resource settings, memory stats và concurrency. |
-| Kiểm tra `/proc/1/limits` không giống app | PID 1 là init/supervisor, không phải worker. | Xác định PID process app và đọc `/proc/<pid>/limits`. |
+| `Too many open files` under high request load | Process hits `RLIMIT_NOFILE` or leaks FDs. | Check errno, `/proc/<pid>/limits`, and `fd` count; inspect pools/timeouts. |
+| Raised `nofile` yet errors persist | Wrong PID/config modified, ongoing FD leak, or another host limit. | Check limits **of the failing process**, recreate container, monitor FD usage. |
+| `ulimit -n` in shell looks high yet worker hits `EMFILE` | Shell and worker have different limits, or worker altered its limit. | Read `/proc/<worker-pid>/limits` instead of only a debug shell. |
+| `Too many open files in system` | Host file-table exhaustion (`ENFILE`). | Check host resource pressure and host-wide processes; don't just raise `nofile` on one container. |
+| Chromium/Playwright crashes when running in parallel | Insufficient `/dev/shm`, OOM, sandbox, or missing deps. | Read browser logs; measure `df /dev/shm` and memory; test controlled shm increase. |
+| PyTorch DataLoader workers die unexpectedly | Insufficient shared memory or memory/worker bugs. | Measure shared memory, worker count, batch/prefetch, OOM, and native errors. |
+| `No space left on device` in `/dev/shm` | Tmpfs out of blocks or inodes. | Check `df -h`, `df -i`, and `--shm-size`; clean leaked objects or resize carefully. |
+| Host has plenty of disk yet `/dev/shm` reports full | Tmpfs has its own quota, separate from host disk. | Check the exact mount; do not waste time pruning image layers. |
+| Raised `--memory` yet `/dev/shm` stays 64 MiB | Memory cap and `shm-size` are independent. | Set `--shm-size` explicitly and verify mount after recreate. |
+| Raised `--shm-size` yet container still OOMs | Memory cap/VM/host lacks RAM or app leaks. | Check memory stats, `OOMKilled`/logs, and workload. |
+| `docker inspect` shows new `Ulimits` yet app uses old ones | Different process/instance, supervisor override, or wrong container inspected. | Inspect exact container/process; read `/proc/<pid>/limits`. |
+| Edited Compose yet limits stay unchanged | Old container not recreated or different service/Compose version. | `docker compose config`, `up --force-recreate`, inspect new container. |
+| `--ulimit` rejected | Exceeds hard/system limit or unsupported/unpermitted by runtime. | Read daemon error, host limits, rootless/systemd; pick permitted values. |
+| Large `--shm-size` yet app still lacks SysV shared memory | API uses System V IPC with separate limits. | Identify IPC API, kernel/cgroup/app settings; do not blindly raise `shm-size`. |
+| Many small files in `/dev/shm` with free bytes remaining | Out of inodes or metadata capacity. | Check `df -i /dev/shm` and file/object lifecycle. |
+| Container on Docker Desktop killed running browser | VM/cgroup RAM exhausted by multi-page shared memory. | Check Desktop resource settings, memory stats, and concurrency. |
+| `/proc/1/limits` differs from app | PID 1 is init/supervisor, not the worker. | Find app PID and read `/proc/<pid>/limits`. |
 
-### Chọn hướng điều tra theo lỗi
+### Choosing the Investigation Path by Error
 
-- **EMFILE:** kiểm tra per-process FD limit và số FD đang mở.
-- **ENFILE:** kiểm tra host-wide file table pressure.
-- **ENOSPC tại /dev/shm:** kiểm tra quota/inodes tmpfs.
-- **OOMKilled=true hoặc lỗi cấp phát:** kiểm tra cgroup memory, host/VM RAM, shared memory usage.
-- **Browser/worker crash không rõ mã:** thu thập logs, stack trace, exit status và metrics trước khi thay đổi cấu hình.
+- **`EMFILE`:** check per-process FD limit and open FD count.
+- **`ENFILE`:** check host-wide file-table pressure.
+- **`ENOSPC` at `/dev/shm`:** check tmpfs quota and inodes.
+- **`OOMKilled=true` or allocation errors:** check cgroup memory, host/VM RAM, and shared memory usage.
+- **Browser/worker crash without clear error:** collect logs, stack traces, exit status, and metrics before changing configuration.
 
-## 23. Case study: browser headless chạy trên laptop nhưng crash trong Docker
+## 23. Case Study: Headless Browser Works on Laptop, Crashes in Docker
 
-Một dịch vụ test dùng Chromium để chụp ảnh màn hình. Trên máy developer, chạy 1 tab thành công. Khi chuyển vào container và chạy 8 browser workers, job bắt đầu lỗi ngẫu nhiên.
+A testing service uses Chromium to capture screenshots. On a developer's laptop, running 1 tab succeeds. When moved into a container running 8 browser workers, jobs start failing intermittently.
 
-**Dữ kiện thu thập:**
+**Collected facts:**
 
-1. Docker container dùng IPC riêng, `/dev/shm` có kích thước mặc định khoảng 64 MiB.
-2. Trước khi worker crash, `df -h /dev/shm` cho thấy tmpfs gần đầy.
-3. `docker inspect` cho biết memory cap vẫn còn đủ headroom trong phần lớn thời gian, nhưng cần quan sát đỉnh.
-4. Browser logs có lỗi liên quan shared memory/renderer.
+1. The Docker container uses private IPC, where `/dev/shm` defaults to roughly 64 MiB.
+2. Right before workers crash, `df -h /dev/shm` shows the tmpfs nearly full.
+3. `docker inspect` shows the memory cap has headroom most of the time, though peaks must still be checked.
+4. Browser logs show errors related to shared memory / renderer crashes.
 
-**Phương án có kiểm chứng:**
+**Verified remediation plan:**
 
-- Chạy thử với `--shm-size=256m` trong môi trường lab.
-- Giữ memory cap đủ lớn cho browser heap, renderer và shared pages.
-- Giới hạn số browser/page đồng thời, đo time-to-completion và memory.
-- Kiểm tra lỗi có giảm hay không, đồng thời giám sát OOM và latency.
+- Test with `--shm-size=256m` in a lab environment.
+- Ensure the memory cap leaves enough room for browser heaps, renderers, and shared pages.
+- Cap concurrent browsers/pages and measure time-to-completion and memory.
+- Verify whether failures drop while monitoring OOM and latency.
 
-**Không nên làm:** Bật `--privileged`, tắt browser sandbox hoặc `--ipc=host` ngay từ đầu để “sửa” lỗi. Các thay đổi đó có thể mở rộng bề mặt tấn công và không có bằng chứng chính xác về nguyên nhân.
+**What not to do:** Immediately enable `--privileged`, disable the browser sandbox, or pass `--ipc=host` to "fix" the crash. Those changes widen the attack surface without confirming the real cause.
 
-**Bài học:** Phần lớn tài nguyên ứng dụng phải được xác nhận bằng đo đạc thực, không chỉ bằng Dockerfile hoặc một cờ CLI.
+**Lesson:** Most application resource needs must be confirmed through empirical measurement, not guessed from a Dockerfile or single CLI flag.
 
-## 24. Case study: API 10.000 kết nối và lỗi `EMFILE`
+## 24. Case Study: API With 10,000 Connections and `EMFILE`
 
-Một API gateway sử dụng event loop và giữ hàng nghìn socket tới client/upstream. Giới hạn `nofile` của worker process chỉ có 1024. Dưới tải cao, log ghi:
+An event-loop API gateway holds thousands of client and upstream sockets. A worker process's `nofile` limit is only 1024. Under heavy load, logs report:
 
 ~~~text
 accept4: Too many open files
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-- Mỗi socket chiếm một descriptor, cùng với log và các FD hệ thống.
-- Một soft limit 1024 có thể không đáp ứng số socket thực tế trên worker.
-- Nếu chỉ tăng limit nhưng connection leak chưa được giải quyết, lỗi có thể quay lại khi concurrency tăng tiếp.
+- Each socket consumes a descriptor alongside logs and system FDs.
+- A 1024 soft limit cannot accommodate the worker's real socket count.
+- Simply raising the limit without fixing connection leaks will make the failure return as concurrency grows.
 
-**Các bước khắc phục:**
+**Remediation steps:**
 
-1. Đo FD theo **từng worker PID**, không chỉ process PID 1.
-2. Xác định số kết nối mong muốn, pool và chính sách timeout.
-3. Thử `--ulimit nofile=4096:8192` hoặc một mức được capacity test hỗ trợ.
-4. Load test, theo dõi peak FD, error rate và memory/host file table.
-5. Đặt cảnh báo khi usage tiến gần soft limit và thực hiện quy trình recreate/release.
+1. Measure FDs per **worker PID**, not just PID 1.
+2. Determine desired connection counts, pools, and timeout policies.
+3. Test `--ulimit nofile=4096:8192` or a level backed by capacity tests.
+4. Load test, tracking peak FDs, error rates, and memory/host file tables.
+5. Alert as usage approaches the soft limit and follow controlled recreate/release procedures.
 
-**Không nên mặc định tăng tới hàng triệu FD**. Chọn ngân sách dựa trên host capacity và SLO, không phải theo con số lớn nhất CLI chấp nhận.
+**Never blindly raise limits to millions of FDs.** Size budgets from host capacity and SLOs, not the largest integer the CLI accepts.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**Câu 1.** Một process chỉ mở 10 file dữ liệu nhưng có 1500 socket TCP. Giới hạn `nofile=1024` có thể gây lỗi không?
+**Q1.** A process opens only 10 data files yet holds 1,500 TCP sockets. Can `nofile=1024` cause an error?
 
-*Gợi ý:* Có. Socket cũng là FD.
+*Hint:* Yes. Sockets are also FDs.
 
-**Câu 2.** Soft limit 4096 và hard limit 8192 có nghĩa tiến trình được mở ngay 8192 FD không?
+**Q2.** Do a soft limit of 4096 and hard limit of 8192 let a process immediately open 8192 FDs?
 
-*Gợi ý:* Không. Giới hạn đang áp dụng là soft 4096; khả năng nâng phụ thuộc quyền và hard limit.
+*Hint:* No. The active enforced ceiling is the soft limit of 4096; raising it depends on privileges and the hard limit.
 
-**Câu 3.** `docker inspect ...HostConfig.Ulimits` có chứng minh process worker hiện tại vẫn giữ giá trị đó không?
+**Q3.** Does `docker inspect ...HostConfig.Ulimits` prove a running worker process still has those exact limits?
 
-*Gợi ý:* Không hoàn toàn. Kiểm tra `/proc/<pid>/limits` của chính worker, vì supervisor/process có thể thay limit.
+*Hint:* Not completely. Check `/proc/<pid>/limits` for that exact worker, as supervisors/processes can modify limits.
 
-**Câu 4.** Lỗi `EMFILE` và `ENFILE` có cùng phạm vi không?
+**Q4.** Do `EMFILE` and `ENFILE` have the same scope?
 
-*Gợi ý:* Không. EMFILE thường là giới hạn per-process; ENFILE liên quan resource table cấp host.
+*Hint:* No. `EMFILE` is typically per-process; `ENFILE` involves the host-wide open file table.
 
-**Câu 5.** Vì sao tăng `--memory` từ 512m lên 1g không tự làm `/dev/shm` từ 64m thành 1g?
+**Q5.** Why doesn't raising `--memory` from 512m to 1g resize `/dev/shm` from 64m to 1g?
 
-*Gợi ý:* `--memory` và `--shm-size` là hai tham số khác nhau.
+*Hint:* `--memory` and `--shm-size` are two separate parameters.
 
-**Câu 6.** Đặt `--shm-size=1g` nhưng `--memory=256m` có đảm bảo ghi được đầy 1 GiB vào `/dev/shm` không?
+**Q6.** Does setting `--shm-size=1g` with `--memory=256m` guarantee you can write 1 GiB into `/dev/shm`?
 
-*Gợi ý:* Không. Memory cap/cgroup và host resources có thể giới hạn trước quota tmpfs.
+*Hint:* No. Memory cap/cgroups and host resources can constrain memory before the tmpfs quota is reached.
 
-**Câu 7.** Tất cả shared memory của Linux đều tính vào `/dev/shm` và do `--shm-size` kiểm soát hoàn toàn?
+**Q7.** Is all Linux shared memory accounted in `/dev/shm` and controlled solely by `--shm-size`?
 
-*Gợi ý:* Không. POSIX, System V, memfd và file-backed mmap có giới hạn/cơ chế khác nhau.
+*Hint:* No. POSIX, System V, `memfd`, and file-backed `mmap` follow different limits and mechanisms.
 
-**Câu 8.** Chromium crash trong container. Có nên thêm `--no-sandbox` và `--privileged` ngay không?
+**Q8.** Chromium crashes inside a container. Should you immediately add `--no-sandbox` and `--privileged`?
 
-*Gợi ý:* Không. Thu thập logs, shared memory usage, memory/OOM và dependency trước; tránh giảm an toàn.
+*Hint:* No. Collect logs, shared memory usage, memory/OOM, and dependencies first; avoid weakening security.
 
-**Câu 9.** `df -h /dev/shm` và `df -i /dev/shm` trả lời hai câu hỏi khác nhau như thế nào?
+**Q9.** How do `df -h /dev/shm` and `df -i /dev/shm` answer two different questions?
 
-*Gợi ý:* Một lệnh kiểm tra dung lượng, lệnh còn lại xem inode availability.
+*Hint:* One checks byte capacity; the other checks inode availability.
 
-**Câu 10.** Chạy `docker compose up -d --force-recreate` khi đã sửa `ulimits` giúp điều gì?
+**Q10.** What does running `docker compose up -d --force-recreate` after editing `ulimits` do?
 
-*Gợi ý:* Tạo container mới với HostConfig cập nhật, thay vì chỉ restart process cũ.
+*Hint:* Creates a new container with the updated `HostConfig`, instead of just restarting the old process.
 
-**Câu 11.** Khi nào việc tăng `nofile` không phải giải pháp đủ?
+**Q11.** When is raising `nofile` insufficient?
 
-*Gợi ý:* Khi FD leak, connection pool không kiểm soát, host resource exhaustion hoặc app có giới hạn riêng.
+*Hint:* When there is an FD leak, unbounded connection pool, host resource exhaustion, or an app-level cap.
 
-**Câu 12.** Một script ghi 12 MiB vào `/dev/shm` dung lượng 8 MiB báo `ENOSPC` dù `docker system df` cho biết còn nhiều GB. Có mâu thuẫn không?
+**Q12.** A script writing 12 MiB into an 8 MiB `/dev/shm` hits `ENOSPC` even though `docker system df` shows gigabytes free. Is that a contradiction?
 
-*Gợi ý:* Không. Quota tmpfs `/dev/shm` không phải dung lượng image store/host disk.
+*Hint:* No. The `/dev/shm` tmpfs quota is independent of the image store or host disk space.
 
-## 26. Checklist cấu hình và vận hành
+## 26. Configuration and Operations Checklist
 
-- [ ] Xác định Docker Engine/context, Linux kernel và môi trường Docker Desktop/rootless.
-- [ ] Hiểu lỗi hiện tại là `EMFILE`, `ENFILE`, `ENOSPC` hay OOM; không gộp chung.
-- [ ] Đã đo peak FD theo **đúng PID** của application worker.
-- [ ] Đã kiểm tra `/proc/<pid>/limits` và so với `HostConfig.Ulimits`.
-- [ ] `ulimits.nofile`/`--ulimit` được chọn theo concurrency, FD overhead và headroom thực.
-- [ ] Đã kiểm tra FD leaks, timeout, connection pool và watcher limits.
-- [ ] Đã kiểm tra size, usage và inode tại `/dev/shm`.
-- [ ] `--shm-size`/`shm_size` phù hợp peak IPC của ứng dụng, không tăng tùy ý.
-- [ ] `--memory` và bộ nhớ Docker Desktop VM/host còn ngân sách đủ cho shared pages + heap.
-- [ ] Không mặc định dùng `--ipc=host`, `--privileged` hoặc tắt sandbox để che lỗi.
-- [ ] Khi sửa cấu hình giới hạn, đã recreate container/service và xác minh lại runtime.
-- [ ] Đã load test với workload sát production và đo thời gian, lỗi, CPU/RAM/FD/shm.
-- [ ] Có cảnh báo khi FD usage gần soft limit, `/dev/shm` gần đầy, OOM và app restart bất thường.
-- [ ] Đã kiểm soát tác động lên workload khác của host/cụm khi nâng giới hạn.
+- [ ] Identified Docker Engine/context, Linux kernel, and Docker Desktop/rootless environment.
+- [ ] Identified whether the error is `EMFILE`, `ENFILE`, `ENOSPC`, or OOM without conflating them.
+- [ ] Measured peak FDs on the **exact PID** of the application worker.
+- [ ] Checked `/proc/<pid>/limits` and compared against `HostConfig.Ulimits`.
+- [ ] Sized `ulimits.nofile`/`--ulimit` from concurrency, FD overhead, and real headroom.
+- [ ] Audited FD leaks, timeouts, connection pools, and watcher limits.
+- [ ] Checked size, usage, and inodes on `/dev/shm`.
+- [ ] Sized `--shm-size`/`shm_size` to peak application IPC needs without arbitrary inflation.
+- [ ] Verified `--memory` and Docker Desktop VM/host memory cover shared pages + heaps.
+- [ ] Avoided defaulting to `--ipc=host`, `--privileged`, or disabling sandboxes to hide bugs.
+- [ ] Recreated containers/services after limit changes and re-verified runtime state.
+- [ ] Load tested with production-like workloads measuring duration, errors, CPU/RAM/FD/shm.
+- [ ] Set alerts when FD usage nears the soft limit, `/dev/shm` nears full, OOM occurs, or restarts spike.
+- [ ] Assessed impact on sibling workloads on the host/cluster when raising limits.
 
-## 27. Tổng kết
+## 27. Summary
 
-Hai giới hạn dễ gây nhầm lẫn khi vận hành Docker là **số file descriptor mở** và **kích thước `/dev/shm`**. `--ulimit nofile=SOFT:HARD` kiểm soát hạn mức FD của process; `--shm-size=SIZE` kiểm soát dung lượng tmpfs shared memory trong container khi phù hợp; `--memory` quản lý một phạm vi tài nguyên khác qua cgroups.
+Two frequently confused limits in Docker operations are **open file descriptors** and **`/dev/shm` size**. `--ulimit nofile=SOFT:HARD` controls per-process FD limits; `--shm-size=SIZE` controls container tmpfs shared memory size where applicable; `--memory` governs a separate resource scope via cgroups.
 
-Khi gặp `Too many open files`, hãy xem **FD count/`RLIMIT_NOFILE`**, connection pool và khả năng leak. Khi gặp `No space left on device` tại `/dev/shm`, hãy xem **dung lượng/inode tmpfs**, mức sử dụng shared memory và sự tương tác với memory cap. Với browser/ML/database, kiểm tra cơ chế IPC thật trước khi tăng bất cứ hạn mức nào.
+When hitting `Too many open files`, inspect **FD counts/`RLIMIT_NOFILE`**, connection pools, and potential leaks. When hitting `No space left on device` on `/dev/shm`, inspect **tmpfs capacity/inodes**, shared memory usage, and interaction with the memory cap. For browsers, ML pipelines, and databases, verify the actual IPC mechanism before raising any limit.
 
-Quy trình đáng tin cậy là **quan sát lỗi → xác định process và tài nguyên → kiểm tra Docker config + Linux runtime → đo tải thực → điều chỉnh đúng giới hạn → recreate → kiểm chứng lại**. Cách này giúp kiểm soát tài nguyên và an toàn vận hành tốt hơn việc tăng vô điều kiện các tham số Docker.
+A reliable workflow is **observe the error → identify the process and resource → verify Docker config + Linux runtime → measure real load → tune the exact limit → recreate → re-verify**. This yields far better resource control and operational safety than blindly increasing Docker flags.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Runtime resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): giới hạn memory/CPU và mối liên hệ với Docker Engine, kernel/cgroups.
-- [Docker Docs — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--ulimit`, `--shm-size`, `--memory` và `--ipc`.
-- [Docker Docs — Configure default ulimits](https://docs.docker.com/engine/containers/resource_constraints/#configure-the-default-ulimits): các giá trị mặc định do Docker daemon quản lý.
-- [Docker Docs — Compose services](https://docs.docker.com/reference/compose-file/services/): `ulimits`, `shm_size` và `mem_limit`.
-- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): kiểm tra HostConfig và trạng thái container.
-- [Docker Docs — docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/): quan sát memory và runtime resource usage.
-- [Linux man-pages — getrlimit(2)](https://man7.org/linux/man-pages/man2/getrlimit.2.html): `RLIMIT_NOFILE`, soft/hard và lỗi `EMFILE`.
-- [Linux man-pages — proc_pid_limits(5)](https://man7.org/linux/man-pages/man5/proc_pid_limits.5.html): cách đọc `/proc/<pid>/limits`.
-- [Linux man-pages — tmpfs(5)](https://man7.org/linux/man-pages/man5/tmpfs.5.html): cơ chế tmpfs, shared memory và memory/swap usage.
+- [Docker Docs — Runtime resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): memory/CPU limits and how they relate to Docker Engine and kernel/cgroups.
+- [Docker Docs — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--ulimit`, `--shm-size`, `--memory`, and `--ipc`.
+- [Docker Docs — Configure default ulimits](https://docs.docker.com/engine/containers/resource_constraints/#configure-the-default-ulimits): daemon-managed default values.
+- [Docker Docs — Compose services](https://docs.docker.com/reference/compose-file/services/): `ulimits`, `shm_size`, and `mem_limit`.
+- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): inspecting `HostConfig` and container state.
+- [Docker Docs — docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/): observing memory and runtime resource usage.
+- [Linux man-pages — getrlimit(2)](https://man7.org/linux/man-pages/man2/getrlimit.2.html): `RLIMIT_NOFILE`, soft/hard limits, and `EMFILE`.
+- [Linux man-pages — proc_pid_limits(5)](https://man7.org/linux/man-pages/man5/proc_pid_limits.5.html): reading `/proc/<pid>/limits`.
+- [Linux man-pages — tmpfs(5)](https://man7.org/linux/man-pages/man5/tmpfs.5.html): tmpfs mechanics, shared memory, and memory/swap usage.

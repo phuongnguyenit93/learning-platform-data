@@ -1,28 +1,28 @@
-# Thu thập thông tin phiên bản, plan và log để tái hiện lỗi
+# Collecting Versions, Plans, and Logs to Reproduce Errors
 
-Khi Terraform gặp lỗi, thông báo cuối cùng thường chỉ cho biết thao tác nào thất bại. Để tìm nguyên nhân và tái hiện lỗi một cách đáng tin cậy, cần thu thập đủ ngữ cảnh của lần chạy: phiên bản Terraform và provider, cấu hình đầu vào, workspace và backend, trạng thái hạ tầng tại thời điểm chạy, plan đã tạo và log liên quan. Nếu thiếu một trong các yếu tố này, cùng một cấu hình có thể cho kết quả khác khi chạy trên máy khác hoặc vào thời điểm khác.
+When Terraform encounters an error, the final message usually only indicates which operation failed. To find the root cause and reliably reproduce the error, collect sufficient context from the run: Terraform and provider versions, input configuration, workspace and backend, infrastructure state at execution time, generated plan, and relevant logs. Missing any one of these factors can cause the same configuration to yield different results on another machine or at another time.
 
-Trong module Terraform, người học thực hành quản lý hạ tầng bằng HCL, provider, resource, module, state, plan/apply và CI/CD. Chương **Quan sát và chẩn đoán** tập trung vào cách tạo bằng chứng kỹ thuật có thể kiểm tra lại, bảo vệ dữ liệu nhạy cảm và giúp thành viên khác tái hiện lỗi mà không vô tình thay đổi hạ tầng.
+In the Terraform module, learners practice managing infrastructure with HCL, providers, resources, modules, state, `plan`/`apply`, and CI/CD. The **Observability and Diagnostics** chapter focuses on building auditable technical evidence, protecting sensitive data, and helping teammates reproduce errors without accidentally modifying infrastructure.
 
-## 1. Mục tiêu của một lần thu thập chẩn đoán
+## 1. Objectives of diagnostic collection
 
-Một gói chẩn đoán tốt phải trả lời được năm câu hỏi:
+A good diagnostic bundle must answer five questions:
 
-1. **Lệnh nào đã chạy?** Ghi lại chính xác thư mục làm việc, câu lệnh, tham số, các tệp biến và bước pipeline.
-2. **Terraform và provider phiên bản nào?** Ghi nhận phiên bản CLI, nguồn và phiên bản provider được chọn, phiên bản module bên ngoài nếu có.
-3. **Lệnh chạy trong môi trường nào?** Xác định hệ điều hành, kiến trúc runner, workspace, backend, danh tính truy cập và các biến môi trường liên quan.
-4. **Terraform đã dự định làm gì?** Lưu plan và phần hiển thị có thể đọc được để xác định resource nào được tạo, cập nhật, thay thế hoặc xóa.
-5. **Lỗi xuất hiện ở đâu?** Ghi nhận log, thời điểm, bước thực thi, thông báo lỗi nguyên văn và các sự kiện xảy ra ngay trước đó.
+1. **Which command was run?** Record the exact working directory, command, arguments, variable files, and pipeline step.
+2. **Which Terraform and provider versions?** Record CLI version, selected provider source and version, and external module versions if any.
+3. **In what environment did the command run?** Identify OS, runner architecture, workspace, backend, access identity, and relevant environment variables.
+4. **What did Terraform intend to do?** Save the plan and readable representation to identify which resources were created, updated, replaced, or destroyed.
+5. **Where did the error appear?** Record logs, timestamps, execution step, verbatim error message, and events immediately preceding it.
 
-Nên phân biệt ba loại thông tin. **Cấu hình** cho biết nhóm muốn Terraform quản lý điều gì. **State và dữ liệu đọc từ API** cho biết Terraform nhìn thấy trạng thái nào. **Plan** cho biết Terraform dự định thay đổi ra sao khi so sánh cấu hình với trạng thái đã đọc. Log giúp giải thích quá trình dẫn tới kết quả đó.
+Distinguish three types of information. **Configuration** tells what the team wants Terraform to manage. **State and API-read data** tell what status Terraform observed. **Plan** tells what Terraform intends to change when comparing configuration with read state. Logs help explain the process leading to that outcome.
 
-Không có một tệp log đơn lẻ nào thay thế được các dữ liệu này. Ví dụ, log có thể cho biết API trả về lỗi quyền truy cập, nhưng nếu không biết provider đang dùng danh tính nào và kết nối tới endpoint nào thì người khác khó tái hiện. Ngược lại, chỉ có plan cũng chưa chắc giải thích được vì sao provider không thể khởi tạo hoặc truy vấn API.
+No single log file replaces all of these data points. For instance, logs may show the API returned a permission error, yet without knowing which identity the provider used and which endpoint it connected to, others will struggle to reproduce it. Conversely, having only a plan may not explain why the provider failed to initialize or query the API.
 
-## 2. Ghi nhận phiên bản Terraform và provider
+## 2. Recording Terraform and provider versions
 
-Khác biệt phiên bản có thể làm thay đổi cách Terraform phân tích HCL, cách provider diễn giải schema, giá trị mặc định, quy trình refresh hoặc cách xử lý state. Vì vậy, bước đầu tiên là ghi nhận phiên bản thực sự được dùng trong lần chạy lỗi.
+Version differences can alter how Terraform parses HCL, how providers interpret schemas, default values, refresh behavior, or state handling. Thus, the first step is recording the exact versions used during the failing run.
 
-Chạy các lệnh sau tại đúng thư mục root module:
+Run these commands inside the right root module directory:
 
 ```shell
 terraform version
@@ -30,13 +30,13 @@ terraform providers
 terraform workspace show
 ```
 
-- `terraform version` hiển thị phiên bản Terraform CLI và các provider đã được cài trong working directory.
-- `terraform providers` trình bày các provider mà cấu hình và module yêu cầu, giúp đối chiếu nguồn provider với dependency tree.
-- `terraform workspace show` xác nhận workspace hiện tại. Cùng một cấu hình có thể quản lý các tập tài nguyên khác nhau theo workspace.
+- `terraform version` displays the Terraform CLI version and providers installed in the working directory.
+- `terraform providers` lists providers required by the configuration and modules, helping cross-check provider sources against the dependency tree.
+- `terraform workspace show` confirms the active workspace. The same configuration can manage different resource sets across workspaces.
 
-Tệp `.terraform.lock.hcl` ghi nhận lựa chọn phiên bản provider và checksum của gói provider. Hãy lưu cùng thay đổi mã nguồn và kiểm tra diff của tệp này khi có nâng cấp. Nếu lock file thay đổi ngoài dự kiến, cần xác định lệnh hoặc quy trình nào đã cập nhật nó.
+The `.terraform.lock.hcl` file records provider version selections and package checksums. Keep it alongside source changes and inspect its diff during upgrades. If the lock file changed unexpectedly, identify which command or process updated it.
 
-Ví dụ khai báo ràng buộc phiên bản:
+Example version constraint declaration:
 
 ```hcl
 terraform {
@@ -51,33 +51,33 @@ terraform {
 }
 ```
 
-Ràng buộc `required_version` mô tả các phiên bản Terraform CLI được chấp nhận. Ràng buộc `version` trong từng provider mô tả các phiên bản provider phù hợp. Hai ràng buộc có ý nghĩa khác nhau và không thay thế lock file. Trong môi trường cần tái lập, cần giữ lock file trong version control và chỉ cập nhật nó qua thay đổi có chủ đích.
+The `required_version` constraint describes acceptable Terraform CLI versions. The `version` constraint inside each provider describes compatible provider versions. The two constraints have different meanings and do not replace the lock file. In reproducible environments, keep the lock file in version control and update it only via intentional changes.
 
-Khi cần tái hiện lỗi, không tự ý chạy `terraform init -upgrade`. Tùy chọn này có thể chọn phiên bản provider mới hơn trong giới hạn constraint và làm thay đổi điều kiện ban đầu. Nếu cần xác nhận lock file có thể được sử dụng nguyên trạng, có thể chạy:
+When needing to reproduce an error, do not arbitrarily run `terraform init -upgrade`. This option can pick newer provider versions within constraints and alter initial conditions. To verify the lock file can be used as-is, run:
 
 ```shell
 terraform init -lockfile=readonly
 ```
 
-Lệnh này yêu cầu Terraform không cập nhật lock file. Việc khởi tạo vẫn cần truy cập backend và tải provider nếu chúng chưa có sẵn. Hãy dùng đúng cấu hình backend và quyền truy cập đã được phê duyệt cho môi trường tái hiện.
+This command tells Terraform not to update the lock file. Initialization still requires backend access and downloading providers if not already present. Use the exact backend configuration and approved access permissions for the reproduction environment.
 
-Ngoài Terraform và provider, cần ghi nhận phiên bản module bên ngoài. Module lấy từ registry hoặc Git có thể thay đổi theo version hoặc revision. Nếu khai báo module dùng nhánh Git thay vì commit cụ thể, cùng một cấu hình có thể tải mã nguồn khác ở hai thời điểm. Với module quan trọng, nên cố định version hoặc revision và ghi lại nguồn đã chọn.
+Beyond Terraform and providers, record external module versions. Modules fetched from registries or Git can vary by version or revision. If a module declaration references a Git branch rather than a specific commit, the same configuration can download different source code at two points in time. For critical modules, pin versions or revisions and record the selected source.
 
-## 3. Ghi lại môi trường và đầu vào của lần chạy
+## 3. Recording the run environment and inputs
 
-Một plan phụ thuộc vào nhiều yếu tố ngoài tệp `.tf`. Trước khi tái hiện lỗi, hãy lập hồ sơ môi trường với các mục sau:
+A plan depends on many factors outside `.tf` files. Before reproducing an error, build an environment profile with these items:
 
-| Nhóm thông tin | Nội dung cần ghi | Vì sao quan trọng |
+| Information group | Details to record | Why it matters |
 | --- | --- | --- |
-| Mã nguồn | Commit ID, nhánh, thay đổi chưa commit, thư mục root module | Xác định đúng cấu hình và template được đọc |
-| Công cụ | Terraform CLI, hệ điều hành, kiến trúc, shell, phiên bản công cụ phụ trợ | Phát hiện khác biệt giữa máy cá nhân và CI runner |
-| Provider và module | Source, version, lock file, module version/revision | Xác định schema và hành vi plugin |
-| Backend và state | Loại backend, workspace, key hoặc tên state đã che thông tin nhạy cảm, thời điểm snapshot | Xác định tập tài nguyên mà Terraform đang quản lý |
-| Đầu vào | Các tệp `.tfvars`, biến môi trường được sử dụng, giá trị mặc định có liên quan | Tái tạo cùng giá trị cấu hình |
-| Kết nối | Region, account/project, endpoint, cluster context và danh tính đã được làm mờ | Xác định đúng API và phạm vi quyền |
-| Câu lệnh | Lệnh đầy đủ, tham số, thư mục chạy và mã thoát | Tái hiện cùng thao tác |
+| Source code | Commit ID, branch, uncommitted changes, root module directory | Identifies exact configuration and templates read |
+| Toolchain | Terraform CLI, OS, architecture, shell, auxiliary tool versions | Detects differences between personal workstations and CI runners |
+| Providers and modules | Source, version, lock file, module version/revision | Identifies schemas and plugin behavior |
+| Backend and state | Backend type, workspace, redacted state key or name, snapshot time | Identifies the resource set Terraform manages |
+| Inputs | `.tfvars` files, used environment variables, relevant defaults | Recreates identical configuration values |
+| Connectivity | Region, account/project, endpoint, cluster context, and masked identity | Identifies exact API and permission scope |
+| Command | Full command, flags, working directory, and exit code | Reproduces the exact operation |
 
-Có thể ghi lại một số thông tin không nhạy cảm bằng lệnh:
+Some non-sensitive details can be captured with commands:
 
 ```shell
 git rev-parse HEAD
@@ -87,80 +87,80 @@ terraform providers
 terraform workspace show
 ```
 
-Nếu dự án không dùng Git, ghi nhận revision hoặc bản phát hành của gói cấu hình theo quy trình của nhóm. Với CI/CD, lưu tên pipeline, job, runner image và mã lần chạy. Không đưa token, mật khẩu, private key hoặc toàn bộ giá trị biến nhạy cảm vào báo cáo.
+If the project does not use Git, record the revision or release version of the configuration bundle per team workflow. For CI/CD, save the pipeline name, job, runner image, and run ID. Do not put tokens, passwords, private keys, or full sensitive variable values into reports.
 
-Đặc biệt, phải ghi lại các tệp biến đã truyền vào lệnh và thứ tự sử dụng chúng. Terraform có thể nhận giá trị từ biến mặc định, tệp `.tfvars`, tùy chọn `-var-file`, biến môi trường `TF_VAR_*` hoặc tham số `-var`. Nếu cùng một biến được đặt ở nhiều nguồn, thứ tự ưu tiên có thể ảnh hưởng đến kết quả. Chỉ liệt kê tên tệp và tên biến khi không được phép chia sẻ giá trị.
+In particular, record the variable files passed to the command and the order used. Terraform can receive values from variable defaults, `.tfvars` files, `-var-file` options, `TF_VAR_*` environment variables, or `-var` arguments. If the same variable is set in multiple sources, precedence can affect the result. List only filenames and variable names when values cannot be shared.
 
-Ví dụ, hai lệnh sau không nhất thiết tạo cùng một plan:
+For example, these two commands do not necessarily yield the same plan:
 
 ```shell
 terraform plan -var-file="staging.tfvars"
 terraform plan -var-file="production.tfvars"
 ```
 
-Không nên thay thế tệp biến production bằng một tệp khác rồi kết luận đã tái hiện lỗi ban đầu. Nếu cần chia sẻ đầu vào, hãy tạo bản đã khử nhạy cảm và xác minh rằng các giá trị còn lại vẫn giữ điều kiện gây lỗi.
+Do not swap a production variable file for another file and conclude you reproduced the original error. If inputs must be shared, create a sanitized copy and verify that the remaining values preserve the error-triggering condition.
 
-## 4. Thu thập và đọc plan
+## 4. Collecting and reading plans
 
-Plan là bằng chứng quan trọng để hiểu Terraform dự định thay đổi những resource nào. Khi chạy `terraform plan`, Terraform đọc cấu hình, state và thường refresh thông tin từ provider trước khi tính toán thay đổi. Vì vậy, plan phản ánh trạng thái mà Terraform quan sát tại thời điểm chạy, với các đầu vào và quyền truy cập cụ thể.
+A plan is critical evidence for understanding which resources Terraform intends to modify. When running `terraform plan`, Terraform reads configuration and state, and usually refreshes info from providers before computing changes. Thus, a plan reflects the state Terraform observed at runtime, given specific inputs and access permissions.
 
-Để lưu plan vào một tệp có thể đọc lại:
+To save a plan into a readable file:
 
 ```shell
 terraform plan -input=false -no-color -out="artifacts/diagnostic.tfplan"
 terraform show -no-color "artifacts/diagnostic.tfplan"
 ```
 
-Thư mục `artifacts` cần tồn tại trước khi chạy. Tùy chọn `-input=false` ngăn Terraform chờ nhập dữ liệu tương tác, phù hợp với pipeline và lần tái hiện có đầu vào đã khai báo đầy đủ. Tùy chọn `-no-color` giúp đầu ra dễ lưu và so sánh trong log. Tùy chọn `-out` lưu plan đã tạo để có thể dùng `terraform show` đọc lại.
+The `artifacts` directory must exist before running. `-input=false` prevents Terraform from prompting interactively, suiting pipelines and reproductions with fully declared inputs. `-no-color` keeps output clean to store and diff in logs. `-out` saves the generated plan so `terraform show` can read it back.
 
-Đầu ra plan thường dùng các dấu hiệu sau:
+Plan output commonly uses these symbols:
 
-| Dấu hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `+` | Resource được tạo |
-| `~` | Resource được cập nhật tại chỗ |
-| `-` | Resource bị xóa |
-| `-/+` | Resource bị thay thế, thường gồm xóa và tạo |
-| `<=` | Data source được đọc |
+| `+` | Resource created |
+| `~` | Resource updated in place |
+| `-` | Resource destroyed |
+| `-/+` | Resource replaced, typically destroy then create |
+| `<=` | Data source read |
 
-Hãy chú ý các thay đổi thay thế. Một thuộc tính thay đổi có thể buộc provider xóa và tạo lại resource thay vì cập nhật tại chỗ. Nếu resource lưu dữ liệu, giữ địa chỉ IP hoặc phục vụ traffic production, thao tác thay thế có thể tạo gián đoạn hoặc mất dữ liệu nếu không có chiến lược bảo vệ.
+Pay close attention to replacement changes. A single attribute change can force the provider to destroy and recreate a resource instead of updating in place. If the resource stores data, holds IP addresses, or serves production traffic, replacement can cause downtime or data loss without protective strategies.
 
-Có thể dùng `-detailed-exitcode` trong CI để phân biệt trạng thái plan:
+`-detailed-exitcode` can be used in CI to distinguish plan outcomes:
 
 ```shell
 terraform plan -detailed-exitcode -input=false -no-color
 ```
 
-- Mã thoát `0`: plan thành công và không có thay đổi cần thực hiện.
-- Mã thoát `1`: có lỗi khi tạo plan.
-- Mã thoát `2`: plan thành công và có thay đổi.
+- Exit code `0`: plan succeeded and no changes are required.
+- Exit code `1`: error occurred while generating plan.
+- Exit code `2`: plan succeeded and changes are present.
 
-Pipeline phải xử lý mã thoát `2` như kết quả plan có thay đổi, không được xem nó là lỗi thực thi thông thường. Khi dùng lệnh này trong script, cần giữ lại mã thoát gốc và ghi rõ cách pipeline diễn giải kết quả.
+Pipelines must treat exit code `2` as a plan with changes requiring review, not as an ordinary execution failure. When using this command in scripts, preserve the original exit code and document how the pipeline interprets results.
 
-Nếu cần dữ liệu máy đọc được, Terraform có thể xuất JSON từ plan đã lưu:
+If machine-readable data is needed, Terraform can export JSON from a saved plan:
 
 ```shell
 terraform show -json "artifacts/diagnostic.tfplan" > "artifacts/diagnostic-plan.json"
 ```
 
-JSON hữu ích khi cần lọc resource, so sánh thuộc tính hoặc tích hợp với công cụ kiểm tra policy. Tuy nhiên, plan và JSON có thể chứa giá trị nhạy cảm, kể cả khi giao diện plan che một số giá trị bằng `(sensitive value)`. Không gửi các tệp này vào ticket công khai, kho mã hoặc kênh chat không được phép. Chỉ lưu ở nơi có kiểm soát quyền truy cập và thời hạn lưu giữ.
+JSON is useful when filtering resources, comparing attributes, or integrating with policy-checking tools. However, plans and JSON can contain sensitive values, even when the plan UI masks certain values as `(sensitive value)`. Do not send these files into public tickets, code repositories, or unauthorized chat channels. Store them only with access controls and retention limits.
 
-Plan được lưu có thể dùng làm đầu vào cho `terraform apply`. Vì vậy, tệp plan là một artifact có khả năng tác động hạ tầng nếu được áp dụng, không phải tệp log vô hại. Trong công việc chẩn đoán, chỉ đọc plan và không apply nó. Nếu cần thử nghiệm apply, hãy dùng môi trường thử nghiệm và quy trình phê duyệt riêng.
+A saved plan can serve as input to `terraform apply`. Therefore, a plan file is an artifact capable of modifying infrastructure if applied, not a harmless log file. In diagnostic work, only read the plan and do not apply it. If testing apply is necessary, use a test environment and a separate approval process.
 
-Plan cũng có giới hạn về thời gian. Nếu state hoặc hạ tầng thay đổi sau khi tạo plan, plan có thể không còn hợp lệ để apply. Khi tái hiện, hãy ghi lại thời điểm tạo plan và trạng thái backend tương ứng; không giả định hai lần plan ở hai thời điểm sẽ giống nhau.
+Plans also have a time boundary. If state or infrastructure changes after creating a plan, the plan may no longer be valid to apply. When reproducing, record the plan generation timestamp and corresponding backend state; do not assume two plans at two different times will match.
 
-## 5. Thu thập log Terraform
+## 5. Collecting Terraform logs
 
-Terraform hỗ trợ logging qua biến môi trường `TF_LOG`. Các mức thường dùng gồm `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` và `OFF`. Khi chẩn đoán lỗi khó tái hiện, `TRACE` cung cấp nhiều chi tiết nhất, nhưng tạo lượng dữ liệu lớn và có thể ghi thông tin nhạy cảm.
+Terraform supports logging via the `TF_LOG` environment variable. Common levels include `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`, and `OFF`. When diagnosing hard-to-reproduce errors, `TRACE` offers the highest detail, yet generates large data volumes and may log sensitive information.
 
-Trên Linux hoặc macOS, có thể bật log tạm thời trong một lệnh:
+On Linux or macOS, enable logging temporarily for one command:
 
 ```shell
 mkdir -p artifacts
 TF_LOG=TRACE TF_LOG_PATH="artifacts/terraform-trace.log" terraform plan -input=false -no-color
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force artifacts | Out-Null
@@ -171,197 +171,197 @@ Remove-Item Env:TF_LOG -ErrorAction SilentlyContinue
 Remove-Item Env:TF_LOG_PATH -ErrorAction SilentlyContinue
 ```
 
-`TF_LOG_PATH` chỉ định nơi ghi log. Nếu không đặt biến này, log thường được ghi ra standard error. Dùng đường dẫn riêng cho mỗi lần chạy để tránh ghi đè hoặc trộn nhiều lần tái hiện. Cần kiểm tra quyền truy cập và dung lượng lưu trữ của thư mục log.
+`TF_LOG_PATH` specifies where logs are written. If unset, logs are usually written to standard error. Use a distinct path per run to avoid overwriting or mixing reproductions. Check access permissions and disk space of the log directory.
 
-Trong các phiên bản Terraform hỗ trợ logging theo thành phần, `TF_LOG_CORE` và `TF_LOG_PROVIDER` có thể dùng để tập trung log vào phần Terraform Core hoặc provider. Ví dụ:
+In Terraform versions supporting component-level logging, `TF_LOG_CORE` and `TF_LOG_PROVIDER` focus logs on Terraform Core or providers. Example:
 
 ```shell
 TF_LOG_CORE=DEBUG TF_LOG_PROVIDER=TRACE TF_LOG_PATH="artifacts/provider-debug.log" terraform plan -input=false -no-color
 ```
 
-Log Core hữu ích khi cần tìm hiểu quá trình phân tích cấu hình, đồ thị phụ thuộc, state hoặc điều phối thao tác. Log provider hữu ích khi lỗi xảy ra trong quá trình khởi tạo plugin, xác thực, gửi yêu cầu hoặc đọc phản hồi API. Cú pháp và mức độ chi tiết có thể phụ thuộc phiên bản; nếu biến theo thành phần không có tác dụng trong môi trường đang dùng, hãy kiểm tra tài liệu của phiên bản Terraform đó và dùng `TF_LOG` tổng quát trong thời gian ngắn.
+Core logs help when examining configuration parsing, dependency graphs, state, or operation orchestration. Provider logs help when errors occur during plugin startup, authentication, sending requests, or reading API responses. Syntax and detail levels may depend on version; if per-component variables have no effect in your environment, check documentation for that Terraform version and use general `TF_LOG` briefly.
 
-Không nên để `TRACE` bật thường trực trên pipeline. Chỉ bật trong lần chạy chẩn đoán có kiểm soát, giới hạn phạm vi và tắt ngay sau khi thu thập đủ bằng chứng. Log có thể chứa URL nội bộ, tên tài khoản, header, payload request/response, giá trị cấu hình hoặc dữ liệu do provider ghi ra. Cần xem xét nội dung và phân loại trước khi chia sẻ.
+Do not leave `TRACE` permanently enabled on pipelines. Enable only for controlled diagnostic runs, limit scope, and disable immediately after gathering sufficient evidence. Logs can contain internal URLs, account names, headers, request/response payloads, configuration values, or provider-emitted data. Review contents and classify before sharing.
 
-## 6. Tái hiện lỗi một cách có kiểm soát
+## 6. Reproducing errors under control
 
-Tái hiện lỗi có nghĩa là tạo lại cùng điều kiện đủ để quan sát cùng hiện tượng. Chỉ chạy lại cùng một câu lệnh chưa chắc tái hiện được lỗi nếu phiên bản provider, state, workspace hoặc dữ liệu API đã thay đổi.
+Reproducing an error means recreating enough of the exact conditions to observe the same phenomenon. Simply re-running the same command may not reproduce the error if provider versions, state, workspace, or API data changed.
 
-Quy trình thực hiện:
+Procedure:
 
-1. **Cố định revision.** Dùng cùng commit hoặc bản cấu hình đã tạo ra lỗi. Ghi lại mọi thay đổi chưa commit nếu lần chạy gốc có sử dụng chúng.
-2. **Cố định công cụ.** Dùng cùng phiên bản Terraform CLI, provider và module. Giữ nguyên `.terraform.lock.hcl`; không nâng cấp provider trong lần tái hiện.
-3. **Cố định working directory.** Chạy từ đúng root module, giữ nguyên cấu trúc tệp, module source và các tệp template mà cấu hình tham chiếu.
-4. **Cố định đầu vào.** Dùng đúng các tệp biến, biến môi trường không nhạy cảm và giá trị cấu hình đã được phê duyệt. Ghi rõ các giá trị bí mật được cung cấp qua secret manager mà không sao chép chúng vào báo cáo.
-5. **Cố định phạm vi state.** Xác nhận backend, workspace và state key. Nếu tái hiện ngoài môi trường gốc, dùng state snapshot được cấp quyền và bảo vệ như dữ liệu nhạy cảm.
-6. **Cố định danh tính và mạng.** Xác nhận account/project, region, endpoint, role, quyền API, DNS, proxy và khả năng truy cập mạng của runner.
-7. **Chạy lại plan.** Tạo plan và log mới trong thư mục artifact riêng. Ghi mã thoát, thời điểm, thời lượng và lỗi nguyên văn.
-8. **So sánh bằng chứng.** Đối chiếu plan, phiên bản, log và đầu vào giữa lần gốc và lần tái hiện. Ghi lại điểm khác biệt thay vì thay đổi nhiều yếu tố cùng lúc.
+1. **Pin revision.** Use the same commit or configuration version that produced the error. Record any uncommitted changes if the original run used them.
+2. **Pin tooling.** Use the same Terraform CLI, provider, and module versions. Keep `.terraform.lock.hcl` intact; do not upgrade providers during reproduction.
+3. **Pin working directory.** Run from the exact root module, preserving file structure, module sources, and templates referenced by configuration.
+4. **Pin inputs.** Use the exact variable files, non-sensitive environment variables, and approved configuration values. Note secrets supplied via secret managers without copying them into reports.
+5. **Pin state scope.** Confirm backend, workspace, and state key. If reproducing outside the original environment, use an authorized state snapshot and protect it as sensitive data.
+6. **Pin identity and network.** Confirm account/project, region, endpoint, role, API permissions, DNS, proxy, and runner network reachability.
+7. **Re-run plan.** Generate a new plan and logs in a dedicated artifact directory. Record exit code, timestamp, duration, and verbatim errors.
+8. **Compare evidence.** Compare plan, versions, logs, and inputs between original and reproduction runs. Document differences instead of changing multiple factors at once.
 
-Với lỗi production, ưu tiên tái hiện trong môi trường cô lập có dữ liệu và quyền tương đương. Nếu phải đọc state production, thực hiện qua backend và quyền được phê duyệt, tránh tải state về máy cá nhân hoặc tạo bản sao không được kiểm soát. Không chạy apply để thử xem lỗi có biến mất hay không.
+For production errors, prefer reproducing in an isolated environment with equivalent data and permissions. If production state must be read, do so through the approved backend and permissions; avoid downloading state to personal laptops or creating uncontrolled copies. Do not run apply to test whether the error disappears.
 
-Một số tùy chọn có thể giúp khoanh vùng, nhưng làm thay đổi điều kiện plan:
+Certain flags help narrow down issues, yet alter plan conditions:
 
-- `-refresh=false` bỏ qua bước refresh thông thường và có thể hữu ích để phân biệt lỗi khi đọc API với lỗi tính toán từ state/configuration. Kết quả không phản ánh đầy đủ drift bên ngoài và không nên dùng thay cho plan bình thường.
-- `-target` giới hạn phạm vi resource được xét. Nó có thể bỏ qua phụ thuộc hoặc thay đổi liên quan, vì vậy chỉ dùng để điều tra một giả thuyết cụ thể và ghi rõ trong báo cáo.
-- `-replace=ADDRESS` yêu cầu thay thế một resource. Đây là chỉ thị thay đổi plan, không phải tùy chọn thu thập thông tin vô hại. Không thêm nó trong lần tái hiện chỉ để thử nghiệm.
+- `-refresh=false` skips normal refresh and helps distinguish API read errors from state/configuration computation errors. Output does not fully reflect external drift and should not replace normal plans.
+- `-target` restricts the scope of considered resources. It can skip dependencies or related changes, so use it only to test a specific hypothesis and note it clearly in reports.
+- `-replace=ADDRESS` requests replacing a resource. This is a plan-mutating directive, not a harmless info-gathering flag. Do not add it during reproduction just to experiment.
 
-Không tắt khóa state để né lỗi lock. Khóa bảo vệ các lần chạy đồng thời khỏi ghi đè state. Nếu gặp lỗi lock, ghi lại backend, thời gian, thông báo lock và quy trình xử lý khóa của nhóm; chỉ giải phóng khóa theo quy trình được ủy quyền sau khi xác nhận không còn tiến trình đang chạy.
+Do not disable state locking to bypass lock errors. Locks protect concurrent runs from overwriting state. If a lock error occurs, record the backend, timestamp, lock message, and team lock-handling procedure; only release locks via authorized workflows after confirming no active process is running.
 
-## 7. Phân loại lỗi theo bằng chứng
+## 7. Classifying errors by evidence
 
-Phân loại lỗi giúp chọn đúng dữ liệu cần xem. Không nên sửa HCL ngay khi chưa xác định lỗi đến từ cấu hình, provider, backend hay môi trường chạy.
+Classifying errors helps pick the right data to inspect. Do not jump straight to editing HCL before determining whether the error stems from configuration, provider, backend, or runtime environment.
 
-| Nhóm lỗi | Dấu hiệu thường gặp | Bằng chứng cần xem |
+| Error group | Common signs | Evidence to inspect |
 | --- | --- | --- |
-| Cú pháp hoặc cấu hình | Lỗi parse HCL, thiếu biến, kiểu dữ liệu không phù hợp | Tệp cấu hình, dòng lỗi, biến đầu vào, kết quả `terraform validate` |
-| Khởi tạo provider | Không tải được plugin, checksum sai, không khởi động được tiến trình provider | `terraform version`, lock file, `terraform init`, log Core/provider, mạng tới registry |
-| Xác thực hoặc phân quyền | API trả về 401/403 hoặc lỗi access denied | Danh tính đã làm mờ, account/project, role, scope và log request liên quan |
-| Kết nối API | Timeout, DNS failure, TLS, proxy hoặc endpoint không truy cập được | Runner, endpoint, DNS, chứng thư, proxy, thời gian chờ và log provider |
-| Backend hoặc state | Không truy cập backend, state lock, workspace hoặc lineage không như dự kiến | Loại backend, workspace, state key đã che thông tin, thông báo lock và log init |
-| Plan khác dự kiến | Resource bị thay thế, thuộc tính thay đổi lặp lại hoặc xuất hiện drift | Plan, state tại thời điểm chạy, refresh, provider version và thay đổi bên ngoài |
-| Lỗi trong apply | API từ chối thao tác, quota, dependency hoặc thao tác một phần | Plan đã duyệt, log apply, event/API response và trạng thái thực tế sau lỗi |
-| Khác biệt giữa local và CI | Máy cá nhân thành công nhưng runner thất bại | Runner image, OS/architecture, biến môi trường, credentials, mạng và working directory |
+| Syntax or configuration | HCL parse errors, missing variables, mismatched types | Config files, error lines, input variables, `terraform validate` output |
+| Provider initialization | Cannot download plugin, wrong checksum, cannot start provider process | `terraform version`, lock file, `terraform init`, Core/provider logs, network to registry |
+| Authentication or authorization | API returns `401`/`403` or access denied | Masked identity, account/project, role, scope, and related request logs |
+| API connectivity | Timeout, DNS failure, TLS, proxy, or unreachable endpoint | Runner, endpoint, DNS, certificates, proxy, wait times, and provider logs |
+| Backend or state | Cannot access backend, state lock, unexpected workspace or lineage | Backend type, workspace, redacted state key, lock message, and init logs |
+| Unexpected plan | Resource replaced, repeating attribute changes, or drift appears | Plan, state at run time, refresh, provider version, and external changes |
+| Error during apply | API rejects operation, quota, dependency, or partial operation | Approved plan, apply logs, events/API responses, and actual post-error state |
+| Local vs. CI discrepancy | Personal machine succeeds while runner fails | Runner image, OS/architecture, environment variables, credentials, network, and working directory |
 
-Ví dụ, lỗi `AccessDenied` từ cloud API thường cần kiểm tra danh tính và policy. Thay đổi version constraint không giải quyết được lỗi quyền. Tương tự, lỗi plugin không tải được thường cần kiểm tra registry, proxy, checksum và lock file trước khi sửa resource.
+For instance, an `AccessDenied` error from a cloud API usually requires checking identity and policies. Changing version constraints will not fix permission errors. Similarly, a plugin download failure usually calls for checking registry, proxy, checksums, and lock file before editing resources.
 
-Nếu plan báo resource sẽ bị thay thế, hãy xác định thuộc tính nào buộc thay thế theo schema provider. Đối chiếu giá trị trong cấu hình với giá trị trong state và dữ liệu API. Không xóa resource khỏi state hoặc import lại chỉ để làm plan trông sạch hơn; các thao tác state cần giả thuyết rõ ràng, bản sao lưu và quy trình được phê duyệt.
+If a plan reports a resource will be replaced, identify which attribute forces replacement per the provider schema. Compare configuration values with state values and API data. Do not remove resources from state or re-import just to make the plan look clean; state operations require a clear hypothesis, backups, and approved procedures.
 
-## 8. So sánh hai lần chạy
+## 8. Comparing two runs
 
-Khi lần tái hiện cho kết quả khác lần gốc, hãy so sánh theo thứ tự từ môi trường đến dữ liệu:
+When reproduction produces a different outcome than the original run, compare systematically from environment down to data:
 
-| Thứ tự | Câu hỏi so sánh | Ví dụ khác biệt |
+| Order | Comparison question | Example difference |
 | --- | --- | --- |
-| 1 | Có cùng mã nguồn không? | Commit khác hoặc file chưa commit |
-| 2 | Có cùng Terraform/provider/module không? | Lock file được cập nhật hoặc module Git lấy revision mới |
-| 3 | Có cùng working directory và lệnh không? | Thiếu `-var-file` hoặc chạy nhầm root module |
-| 4 | Có cùng workspace/backend/state không? | Chạy staging thay vì production hoặc state đã thay đổi |
-| 5 | Có cùng đầu vào không? | Biến môi trường `TF_VAR_*` khác hoặc secret trỏ tới tài khoản khác |
-| 6 | Có cùng môi trường truy cập không? | Runner không có quyền, proxy khác hoặc endpoint bị giới hạn |
-| 7 | Hạ tầng có thay đổi ngoài Terraform không? | Người vận hành chỉnh tay hoặc controller cập nhật thuộc tính |
+| 1 | Same source code? | Different commit or uncommitted files |
+| 2 | Same Terraform/provider/modules? | Lock file updated or Git module pulled a new revision |
+| 3 | Same working directory and command? | Missing `-var-file` or running in wrong root module |
+| 4 | Same workspace/backend/state? | Running staging instead of production or state changed |
+| 5 | Same inputs? | Different `TF_VAR_*` environment variables or secrets pointing to another account |
+| 6 | Same access environment? | Runner lacks permissions, different proxy, or restricted endpoint |
+| 7 | Did infrastructure change outside Terraform? | Operator edited manually or controller updated attributes |
 
-Nếu tất cả điều kiện trên giống nhau nhưng lỗi vẫn không tái hiện, kiểm tra yếu tố thời gian và tính nhất quán của dịch vụ: API có rate limit, eventual consistency, token ngắn hạn, dữ liệu data source thay đổi hoặc sự kiện đồng thời hay không. Ghi lại timestamp và request ID do dịch vụ trả về nếu có; chúng giúp đối chiếu log phía nhà cung cấp.
+If all conditions above match yet the error still does not reproduce, check timing and service consistency factors: API rate limits, eventual consistency, short-lived tokens, changing data source results, or concurrent events. Record timestamps and request IDs returned by the service if present; they help correlate provider-side logs.
 
-Không nên thay nhiều yếu tố trong một lần thử. Hãy thay một yếu tố có giả thuyết rõ ràng, chạy lại trong môi trường phù hợp và ghi nhận kết quả. Cách này giúp xác định yếu tố nào có liên quan tới lỗi.
+Avoid changing multiple factors in a single test. Change one factor with a clear hypothesis, re-run in the appropriate environment, and record the outcome. This isolates which factor is tied to the error.
 
-## 9. Bảo vệ state, plan và log
+## 9. Protecting state, plans, and logs
 
-Artifact chẩn đoán có thể nhạy cảm hơn mã nguồn. Terraform state, saved plan, JSON plan và log chi tiết có thể chứa mật khẩu, token, private endpoint, thông tin tài khoản, giá trị biến và dữ liệu tài nguyên. Đánh dấu biến bằng `sensitive = true` chủ yếu ảnh hưởng cách Terraform hiển thị một số giá trị; nó không đảm bảo loại bỏ giá trị khỏi state hoặc mọi loại log.
+Diagnostic artifacts can be more sensitive than source code. Terraform state, saved plans, JSON plans, and detailed logs can contain passwords, tokens, private endpoints, account details, variable values, and resource data. Marking variables with `sensitive = true` mainly affects how Terraform displays certain values; it does not guarantee stripping values from state or all log types.
 
-Áp dụng các nguyên tắc sau:
+Apply these principles:
 
-- Lưu artifact trong vùng lưu trữ được kiểm soát quyền đọc và tải xuống. Chỉ cấp quyền cho người xử lý sự cố.
-- Đặt thời hạn lưu giữ ngắn theo chính sách nội bộ; xóa artifact tạm khi hoàn thành chẩn đoán.
-- Không commit state, saved plan, plan JSON, log TRACE hoặc tệp chứa credentials vào repository.
-- Không đăng artifact thô lên issue công khai, paste service hoặc kênh trò chuyện không được phê duyệt.
-- Khi chia sẻ, tạo bản sao đã khử nhạy cảm. Giữ bản gốc trong kho an toàn nếu cần đối chiếu.
-- Không chỉnh sửa log gốc để che thông tin rồi coi đó là bằng chứng nguyên bản. Ghi rõ bản nào đã được khử nhạy cảm và lưu hash hoặc metadata của bản gốc theo quy trình nhóm.
-- Nếu phát hiện token hoặc bí mật đã bị ghi vào artifact và bị chia sẻ ngoài phạm vi, báo theo quy trình xử lý sự cố và thu hồi/đổi bí mật tương ứng.
+- Store artifacts in storage with controlled read and download access. Grant access only to incident responders.
+- Set short retention limits per internal policy; delete temporary artifacts once diagnosis completes.
+- Do not commit state, saved plans, JSON plans, `TRACE` logs, or credential files to repositories.
+- Do not post raw artifacts to public issues, paste services, or unapproved chat channels.
+- When sharing, create a sanitized copy. Keep the original in a secure vault if cross-checking is required.
+- Do not alter original logs to hide information and treat them as unaltered originals. Clearly label which copy was sanitized and store hashes or metadata of the original per team procedures.
+- If tokens or secrets are discovered in artifacts shared out of scope, report per incident response procedures and revoke/rotate the affected secrets.
 
-Trước khi gửi gói chẩn đoán, hãy rà soát tên tài khoản, ID subscription/project, URL nội bộ, địa chỉ IP, header, payload và các giá trị có thể nhận diện môi trường. Có thể thay bằng placeholder nhất quán như `ACCOUNT_A`, `CLUSTER_TEST` hoặc `TOKEN_REDACTED`, miễn là không làm mất quan hệ cần thiết để hiểu lỗi.
+Before sending a diagnostic bundle, review account names, subscription/project IDs, internal URLs, IP addresses, headers, payloads, and values that identify environments. Replace them with consistent placeholders like `ACCOUNT_A`, `CLUSTER_TEST`, or `TOKEN_REDACTED`, provided necessary relationships to understand the error remain intact.
 
-## 10. Mẫu báo cáo lỗi có thể tái hiện
+## 10. Reproducible bug report template
 
-Một báo cáo rõ ràng giúp người tiếp nhận biết cần chạy lệnh nào và kiểm tra dữ liệu nào. Có thể dùng mẫu sau:
+A clear report lets recipients know which commands to run and which data to inspect. You can use the following template:
 
 ```text
-Tiêu đề:
-  [Terraform] <thao tác> thất bại tại <resource/module>
+Title:
+  [Terraform] <operation> failed at <resource/module>
 
-Thời điểm:
-  <ISO-8601 timestamp và múi giờ>
+Timestamp:
+  <ISO-8601 timestamp and timezone>
 
-Mã nguồn:
+Source code:
   Commit: <commit-id>
   Working directory: <root module>
-  Thay đổi chưa commit: <có/không; mô tả>
+  Uncommitted changes: <yes/no; description>
 
-Phiên bản:
+Versions:
   Terraform CLI: <terraform version>
-  Provider: <source và version>
-  Module: <source và version/revision>
-  Lock file: <commit hoặc checksum>
+  Provider: <source and version>
+  Module: <source and version/revision>
+  Lock file: <commit or checksum>
 
-Môi trường:
-  Runner/OS/architecture: <đã khử nhạy cảm>
-  Backend/workspace: <loại backend và workspace>
+Environment:
+  Runner/OS/architecture: <sanitized>
+  Backend/workspace: <backend type and workspace>
   Account/region/endpoint: <placeholder>
-  Danh tính: <role/service account đã làm mờ>
+  Identity: <masked role/service account>
 
-Lệnh:
-  <câu lệnh đầy đủ, bỏ giá trị bí mật>
+Command:
+  <full command, omitting secret values>
 
-Đầu vào:
-  <tên var-file, tên biến môi trường liên quan, không ghi secret>
+Inputs:
+  <var-file names, relevant env var names, no secrets>
 
-Kết quả mong đợi:
-  <mô tả>
+Expected result:
+  <description>
 
-Kết quả thực tế:
-  <thông báo lỗi nguyên văn đã khử nhạy cảm>
-  Exit code: <mã>
+Actual result:
+  <verbatim sanitized error message>
+  Exit code: <code>
 
 Plan:
-  <resource/action liên quan; vị trí artifact trong kho an toàn>
+  <relevant resource/action; artifact location in secure storage>
 
-Log:
-  <vị trí artifact, mức log, khoảng thời gian và request ID nếu có>
+Logs:
+  <artifact location, log level, time window, and request ID if any>
 
-Các bước tái hiện:
-  1. <bước>
-  2. <bước>
-  3. <lệnh và kết quả>
+Reproduction steps:
+  1. <step>
+  2. <step>
+  3. <command and result>
 
-Đã thử:
-  <thay đổi từng yếu tố và kết quả>
+Attempted:
+  <single-factor changes and results>
 
-Giới hạn chia sẻ:
-  <artifact nào có dữ liệu nhạy cảm và nơi lưu an toàn>
+Sharing restrictions:
+  <which artifacts contain sensitive data and secure storage location>
 ```
 
-Thông báo lỗi nên được giữ nguyên về mặt kỹ thuật sau khi khử thông tin bí mật. Nếu rút gọn log, hãy ghi rõ đoạn nào bị lược và giữ mốc thời gian hoặc dòng lỗi liên quan để người khác có thể tìm lại trong bản gốc.
+Error messages should be kept technically verbatim after scrubbing secrets. If logs are trimmed, clearly state which sections were omitted and keep relevant timestamps or error lines so others can locate them in the original.
 
-## 11. Bài tập tình huống
+## 11. Scenario exercise
 
-Một pipeline chạy Terraform trên CI runner. Lệnh plan thành công trên máy của kỹ sư nhưng thất bại trên runner với lỗi provider trả về `403 Forbidden`. Nhóm cần xác định đây là lỗi cấu hình, phiên bản hay quyền truy cập.
+A pipeline runs Terraform on a CI runner. `plan` succeeds on an engineer's workstation yet fails on the runner with the provider returning `403 Forbidden`. The team needs to determine whether this is a configuration, version, or access permission error.
 
-Thực hiện theo trình tự:
+Follow in sequence:
 
-1. Ghi nhận commit, root module, câu lệnh plan và các tệp biến được sử dụng ở cả hai môi trường.
-2. Thu thập `terraform version`, `terraform providers` và lock file; xác nhận hai môi trường dùng cùng Terraform CLI, provider và module revision.
-3. Ghi lại workspace, backend, account/project, region và endpoint đã được làm mờ. Không sao chép token vào báo cáo.
-4. Xác nhận runner có dùng cùng loại danh tính với môi trường local hay không. Nếu dùng danh tính khác, đối chiếu role và policy ở mức quyền API cần thiết.
-5. Tạo plan và log provider trong một lần chạy có kiểm soát. Ghi request ID, thời điểm và mã phản hồi nếu API cung cấp.
-6. So sánh danh tính, endpoint và quyền trước khi thay đổi cấu hình Terraform.
+1. Record commit, root module, `plan` command, and variable files used in both environments.
+2. Collect `terraform version`, `terraform providers`, and the lock file; confirm both environments use the same Terraform CLI, provider, and module revisions.
+3. Record workspace, backend, account/project, region, and masked endpoints. Do not copy tokens into the report.
+4. Verify whether the runner uses the same identity type as local. If using a different identity, compare roles and policies at the required API permission level.
+5. Generate a plan and provider logs in a controlled run. Record request ID, timestamp, and response code if provided by the API.
+6. Compare identity, endpoint, and permissions before editing Terraform configuration.
 
-Nếu phiên bản và cấu hình giống nhau nhưng runner dùng service account thiếu quyền đọc một loại resource, nguyên nhân nằm ở danh tính hoặc policy. Nếu runner dùng sai account hoặc endpoint, cần sửa cấu hình môi trường. Nếu provider không khởi tạo được trước khi gọi API, hãy chuyển hướng kiểm tra sang plugin, lock file, mạng và log khởi tạo.
+If versions and configuration match yet the runner uses a service account lacking read permissions for a resource type, the cause lies in identity or policy. If the runner targets the wrong account or endpoint, fix environment configuration. If the provider fails to initialize before calling the API, shift inspection to plugins, lock file, network, and initialization logs.
 
-Sau khi xác định nguyên nhân, nhóm tạo thay đổi nhỏ nhất trong cấu hình hoặc quyền truy cập, chạy plan lại và yêu cầu review. Không cần và không nên chạy apply chỉ để xác nhận lỗi 403 đã biến mất.
+Once the cause is identified, the team makes the smallest change in configuration or access permissions, re-runs `plan`, and requests review. There is no need—and it is unwise—to run `apply` just to verify the `403` error disappeared.
 
-## 12. Danh sách kiểm tra trước khi bàn giao
+## 12. Pre-handoff checklist
 
-- [ ] Có commit hoặc revision chính xác của cấu hình.
-- [ ] Có phiên bản Terraform CLI, provider và module.
-- [ ] Đã ghi nhận lock file và mọi thay đổi dependency.
-- [ ] Có working directory, câu lệnh, tham số và mã thoát.
-- [ ] Đã ghi workspace, backend và phạm vi state theo cách không lộ bí mật.
-- [ ] Đã liệt kê các tệp biến và biến môi trường liên quan.
-- [ ] Có plan đã lưu hoặc phần plan cần thiết, đặt trong vùng lưu trữ an toàn.
-- [ ] Có log với mức phù hợp và mốc thời gian.
-- [ ] Có các bước tái hiện và kết quả mong đợi/thực tế.
-- [ ] Đã rà soát và khử nhạy cảm trước khi chia sẻ.
-- [ ] Không thực hiện apply hoặc thao tác state ngoài phạm vi được phê duyệt.
+- [ ] Exact configuration commit or revision included.
+- [ ] Terraform CLI, provider, and module versions included.
+- [ ] Lock file and any dependency changes recorded.
+- [ ] Working directory, command, arguments, and exit code included.
+- [ ] Workspace, backend, and state scope recorded without exposing secrets.
+- [ ] Variable files and relevant environment variables listed.
+- [ ] Saved plan or necessary plan excerpt placed in secure storage.
+- [ ] Logs at appropriate level with timestamps included.
+- [ ] Reproduction steps and expected/actual results included.
+- [ ] Reviewed and sanitized before sharing.
+- [ ] No apply or state operations performed outside approved scope.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Vì sao cần lưu cả phiên bản Terraform CLI và phiên bản provider khi tái hiện lỗi?
-2. `.terraform.lock.hcl` giúp tái lập dependency như thế nào?
-3. Plan khác log ở điểm nào, và vì sao một saved plan cần được bảo vệ?
-4. Khi nào nên dùng `TF_LOG`, `TF_LOG_CORE` hoặc `TF_LOG_PROVIDER`?
-5. Vì sao chạy plan với `-refresh=false` có thể cho kết quả khác plan thông thường?
-6. Những yếu tố nào cần giống nhau giữa local và CI để có thể tái hiện một lỗi?
-7. Vì sao không được tắt state locking hoặc apply plan chỉ để điều tra lỗi?
-8. `sensitive = true` có bảo đảm token không xuất hiện trong state hoặc log hay không?
+1. Why must both the Terraform CLI version and provider versions be saved when reproducing an error?
+2. How does `.terraform.lock.hcl` help make dependencies reproducible?
+3. How does a plan differ from a log, and why must a saved plan be protected?
+4. When should `TF_LOG`, `TF_LOG_CORE`, or `TF_LOG_PROVIDER` be used?
+5. Why can running `plan` with `-refresh=false` produce different results from a regular plan?
+6. Which factors must match between local and CI to reproduce an error?
+7. Why must state locking never be disabled or a plan applied just to investigate an error?
+8. Does `sensitive = true` guarantee tokens will not appear in state or logs?
 
-Khi bàn giao một lỗi Terraform, người nhận cần có đủ dữ liệu để hiểu môi trường, xác định đúng thao tác và tái hiện có kiểm soát. Việc ghi lại phiên bản, plan và log theo cùng một mốc thời gian giúp phân biệt lỗi cấu hình với lỗi provider, backend, state, quyền truy cập hoặc thay đổi bên ngoài, đồng thời giảm nguy cơ tạo thêm thay đổi ngoài ý muốn trong lúc chẩn đoán.
+When handing off a Terraform error, the recipient needs enough data to understand the environment, identify the exact operation, and reproduce under control. Recording versions, plans, and logs aligned to the same timestamp separates configuration errors from provider, backend, state, access permission, or external change errors, while reducing the risk of introducing unintended changes during diagnosis.

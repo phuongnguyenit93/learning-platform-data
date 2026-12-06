@@ -1,207 +1,207 @@
-# Tìm kiếm nội dung trên Ansible Galaxy hoặc Automation Hub
+# Searching for Content on Ansible Galaxy or Automation Hub
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Khi tự động hóa cấu hình nhiều máy bằng Ansible, bạn hiếm khi phải tự viết tất cả module và role. Các **Ansible collections** đóng gói module, role, plugin và tài liệu thành những đơn vị có thể tìm kiếm, cài đặt, quản lý phiên bản và tái sử dụng. Việc chọn đúng nội dung giúp playbook gọn hơn, nhưng chọn nhầm collection có thể gây lỗi tương thích hoặc tạo rủi ro vận hành.
+When automating multi-host configurations with Ansible, you rarely have to write every module and role yourself. **Ansible collections** package modules, roles, plugins, and documentation into searchable, installable, versioned, and reusable units. Choosing the right content keeps playbooks concise, whereas choosing the wrong collection can cause compatibility errors or introduce operational risk.
 
-Bài học thuộc chương **Collections** của lộ trình quản lý cấu hình hạ tầng bằng Ansible. Trọng tâm là **tìm kiếm, phân biệt, đánh giá và xác minh nội dung trên Ansible Galaxy hoặc Automation Hub** trước khi dùng cho inventory, playbook, roles và môi trường nhiều máy. Bài có ví dụ thực hành với module UFW và cách đưa collection đã chọn vào quy trình triển khai nhất quán.
+This lesson belongs to the **Collections** chapter of the infrastructure configuration management path with Ansible. The focus is on **searching, distinguishing, evaluating, and verifying content on Ansible Galaxy or Automation Hub** before using it with inventory, playbooks, roles, and multi-host environments. It includes a hands-on example with the UFW module and how to integrate the chosen collection into a consistent deployment workflow.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định cần tìm **collection**, **role**, **module** hay loại plugin khác từ một yêu cầu hạ tầng.
-2. Tìm collection công khai bằng giao diện Ansible Galaxy và tìm nội dung được doanh nghiệp cung cấp qua Automation Hub.
-3. Kiểm tra namespace, phiên bản, tài liệu, yêu cầu tương thích, nguồn phát hành và mức hỗ trợ.
-4. Cài collection đã được chọn, dùng tên đầy đủ của module và xác nhận nội dung cài đúng bằng lệnh Ansible.
-5. Ghi lại lựa chọn và khóa phiên bản phù hợp để nhiều máy và nhiều môi trường dùng cùng một bộ nội dung.
+1. Determine from an infrastructure requirement whether to search for a **collection**, **role**, **module**, or another plugin type.
+2. Search public collections through the Ansible Galaxy interface and search enterprise-provided content via Automation Hub.
+3. Inspect namespace, version, documentation, compatibility requirements, publishing source, and support level.
+4. Install the chosen collection, use the module's full name, and verify the installed content with Ansible commands.
+5. Document your selection and pin appropriate versions so multiple machines and environments use the same content set.
 
-> Phạm vi: Bài tập trung vào quy trình tìm kiếm và lựa chọn. Các thao tác cài đặt được minh họa nhằm **xác minh kết quả tìm kiếm**, không thay thế quy trình phê duyệt thay đổi và kiểm thử triển khai của tổ chức.
+> Scope: This lesson focuses on the search and selection workflow. Installation actions are illustrated to **verify search results** and do not replace an organization's change approval and deployment testing processes.
 
-## 2. Hiểu đúng nội dung đang tìm
+## 2. Understanding What You Are Searching For
 
-Một kết quả tìm kiếm có thể là một **collection** chứa nhiều loại nội dung. Đừng nhầm tên collection với tên module hoặc role riêng lẻ.
+A search result may be a **collection** containing multiple types of content. Do not confuse a collection name with an individual module or role name.
 
-| Khái niệm | Dùng để làm gì? | Ví dụ cách nhận diện |
+| Concept | What Is It Used For? | Identification Examples |
 |---|---|---|
-| Collection | Gói phân phối có namespace và tên collection, gồm các plugin, module, role, tài liệu | `community.general`, `ansible.posix` |
-| Module | Một đơn vị thao tác được gọi trong task, ví dụ cấu hình tường lửa hoặc tạo tài khoản | `community.general.ufw` |
-| Role | Bộ task, handlers, templates, vars… tổ chức thành chức năng triển khai | Một role nằm trong collection và được gọi bằng tên của role |
-| Plugin | Thành phần mở rộng cách Ansible kết nối, tìm inventory, tra cứu dữ liệu, lọc giá trị… | Lookup plugin, filter plugin, inventory plugin |
-| Namespace | Không gian tên gắn với tác giả/tổ chức xuất bản | Phần `community` trong `community.general` |
+| Collection | Distribution package with namespace and collection name, containing plugins, modules, roles, documentation | `community.general`, `ansible.posix` |
+| Module | An operational unit called in a task, such as configuring a firewall or creating an account | `community.general.ufw` |
+| Role | A set of tasks, handlers, templates, vars, etc. organized into a deployment function | A role inside a collection, called by the role's name |
+| Plugin | Component extending how Ansible connects, discovers inventory, looks up data, filters values, etc. | Lookup plugin, filter plugin, inventory plugin |
+| Namespace | Naming scope tied to the author/publishing organization | The `community` part of `community.general` |
 
-**FQCN (Fully Qualified Collection Name)** giúp gọi chính xác nội dung. Một module thường được viết theo mẫu:
+**FQCN (Fully Qualified Collection Name)** helps call content precisely. A module is typically written using the pattern:
 
 ```text
 <namespace>.<collection>.<module>
 community.general.ufw
 ```
 
-Collection được phân phối dưới tên `namespace.collection` (ví dụ `community.general`); module có thêm tên cuối (ví dụ `ufw`). Khi viết playbook, nên dùng FQCN để tránh trường hợp hai collection có module trùng tên. Một số module thuộc `ansible.builtin` có sẵn trong `ansible-core`, nên không nhất thiết phải tìm và cài từ Galaxy.
+A collection is distributed under `namespace.collection` (e.g., `community.general`); a module appends a final name (e.g., `ufw`). When writing playbooks, use FQCNs to avoid collisions when two collections have modules with the same name. Modules under `ansible.builtin` are built into `ansible-core`, so they do not necessarily need to be searched for and installed from Galaxy.
 
-## 3. Chọn nơi tìm: Galaxy hay Automation Hub?
+## 3. Choosing Where to Search: Galaxy or Automation Hub?
 
-<https://galaxy.ansible.com> là cổng phân phối nội dung Ansible công khai. **Automation Hub** là danh mục và dịch vụ phân phối nội dung trong hệ sinh thái Red Hat Ansible Automation Platform, có thể ở dạng dịch vụ do Red Hat cung cấp hoặc **private Automation Hub** do tổ chức vận hành. Giao diện, nhãn lọc, đường dẫn và quyền truy cập có thể khác nhau theo phiên bản và cấu hình triển khai.
+<https://galaxy.ansible.com> is the public Ansible content distribution portal. **Automation Hub** is the content catalog and distribution service in the Red Hat Ansible Automation Platform ecosystem, available either as a Red Hat-hosted service or an organization-operated **private Automation Hub**. Interfaces, filter labels, paths, and access permissions may vary by version and deployment configuration.
 
-| Tiêu chí | Ansible Galaxy | Automation Hub / private Automation Hub |
+| Criterion | Ansible Galaxy | Automation Hub / private Automation Hub |
 |---|---|---|
-| Mục đích phổ biến | Tìm nội dung cộng đồng và nội dung được công khai | Tìm nội dung phù hợp chính sách nền tảng và danh mục nội bộ |
-| Quyền truy cập | Thường có thể xem nội dung công khai | Có thể yêu cầu đăng nhập, quyền tổ chức hoặc thông tin truy cập API |
-| Loại nguồn | Nhiều namespace do các tác giả khác nhau duy trì | Nội dung được Red Hat/đối tác cung cấp hoặc nội dung do tổ chức tuyển chọn |
-| Dấu hiệu chất lượng | Xem tác giả, lịch sử phát hành, tài liệu, bảo trì và nguồn mã | Xem thêm mức chứng nhận/hỗ trợ nếu bản triển khai cung cấp nhãn đó |
-| Dùng cho doanh nghiệp | Có thể dùng nếu qua đánh giá kỹ thuật và chính sách | Thường phù hợp khi cần nguồn được cấp phép, quản trị và kiểm soát tập trung |
+| Common purpose | Finding community and publicly released content | Finding content compliant with platform policies and internal catalogs |
+| Access permissions | Public content is typically viewable without restriction | May require login, organizational permissions, or API credentials |
+| Source types | Many namespaces maintained by different authors | Content provided by Red Hat/partners or curated by the organization |
+| Quality signals | Check author, release history, documentation, maintenance, and source code | Also check certification/support level if the deployment provides those labels |
+| Enterprise use | Usable after technical and policy evaluation | Typically preferred when licensed, governed, and centrally controlled sources are required |
 
-Không suy ra một collection an toàn hoặc được hỗ trợ chỉ vì nó xuất hiện trong kết quả tìm kiếm. **Galaxy công khai không đồng nghĩa với được doanh nghiệp hỗ trợ**; mặt khác, không phải mọi nội dung hiện diện trong một Automation Hub đều có cùng mức hỗ trợ. Cần đọc nhãn và chính sách cụ thể của mục nội dung.
+Do not assume a collection is safe or supported merely because it appears in search results. **Public Galaxy does not mean enterprise-supported**; conversely, not all content present in an Automation Hub carries the same support level. Read the specific labels and policies for each content item.
 
-### Quy tắc chọn nhanh
+### Quick Selection Rules
 
-- Dự án tự học hoặc khám phá module cộng đồng: bắt đầu trên **Galaxy**, rồi đọc kỹ trang collection.
-- Tổ chức sử dụng Red Hat Ansible Automation Platform và có chính sách nội dung đã phê duyệt: tìm trong **Automation Hub được chỉ định** trước.
-- Hệ thống bị giới hạn Internet: tìm trong **private Automation Hub** hoặc danh mục nội bộ đã đồng bộ; việc cài đặt phải đi qua nguồn được phép.
-- Muốn tra cứu module đã có trên máy điều khiển: dùng `ansible-doc` hoặc `ansible-galaxy collection list` trước khi tìm thêm trên Internet.
+- Self-study projects or exploring community modules: start on **Galaxy**, then read the collection page carefully.
+- Organizations using Red Hat Ansible Automation Platform with an approved content policy: search the **designated Automation Hub** first.
+- Internet-restricted systems: search the **private Automation Hub** or synchronized internal catalog; installation must go through approved sources.
+- Looking up modules already present on the control node: run `ansible-doc` or `ansible-galaxy collection list` before searching further online.
 
-## 4. Quy trình tìm kiếm sáu bước
+## 4. Six-Step Search Workflow
 
 ```mermaid
 flowchart TD
-    A[Diễn đạt yêu cầu hạ tầng] --> B[Chọn Galaxy hoặc Automation Hub]
-    B --> C[Tìm theo chức năng, namespace, collection]
-    C --> D[Đọc trang collection và module/role]
-    D --> E{Đạt tiêu chí tương thích và tin cậy?}
-    E -- Chưa --> C
-    E -- Đạt --> F[Chọn và ghi nhận phiên bản]
-    F --> G[Cài thử, tra cứu bằng ansible-doc]
-    G --> H[Đưa vào requirements và thử playbook]
+    A[State the infrastructure requirement] --> B[Choose Galaxy or Automation Hub]
+    B --> C[Search by function, namespace, collection]
+    C --> D[Read collection and module/role pages]
+    D --> E{Meets compatibility and trust criteria?}
+    E -- No --> C
+    E -- Yes --> F[Select and record version]
+    F --> G[Test install, inspect with ansible-doc]
+    G --> H[Add to requirements and test playbook]
 ```
 
-### Bước 1. Diễn đạt yêu cầu bằng hành vi kỹ thuật
+### Step 1. State the Requirement in Technical Behavior Terms
 
-Thay vì chỉ gõ `firewall`, hãy xác định chính xác việc cần tự động hóa: quản lý rule UFW trên Ubuntu, cấu hình `firewalld` trên RHEL, hay sửa rule của thiết bị mạng? Ba yêu cầu có thể dẫn đến các collection và module khác nhau.
+Instead of typing only `firewall`, specify exactly what needs to be automated: managing UFW rules on Ubuntu, configuring `firewalld` on RHEL, or modifying rules on a network device? These three requirements can lead to different collections and modules.
 
-Ghi tối thiểu: hệ điều hành/thiết bị đích, loại tài nguyên, hành vi mong muốn (tạo/sửa/xóa/truy vấn), phiên bản `ansible-core`, phương thức kết nối, và hạn chế triển khai. Ví dụ:
+Record at minimum: target OS/device, resource type, desired behavior (create/modify/delete/query), `ansible-core` version, connection method, and deployment constraints. For example:
 
 ```text
-Tài nguyên: UFW firewall
-Máy đích: Ubuntu
-Tác vụ: Cho phép TCP 8080
-Công cụ: Ansible playbook chạy từ control node
-Ràng buộc: Không tự ý thay đổi chính sách mặc định của firewall
+Resource: UFW firewall
+Target host: Ubuntu
+Task: Allow TCP 8080
+Tool: Ansible playbook run from control node
+Constraint: Do not arbitrarily change default firewall policy
 ```
 
-### Bước 2. Tìm theo nhiều dạng từ khóa
+### Step 2. Search Using Multiple Keyword Forms
 
-Kết hợp tên sản phẩm, tác vụ và loại nội dung:
+Combine product name, task, and content type:
 
-| Loại truy vấn | Ví dụ | Khi hữu ích |
+| Query Type | Example | When Useful |
 |---|---|---|
-| Tên công nghệ | `ufw`, `nginx`, `kubernetes` | Chưa biết collection nào chứa chức năng cần thiết |
-| Chức năng | `firewall`, `user management` | Cần tìm nhiều cách hiện thực |
-| Tên namespace/collection | `community.general`, `ansible.posix` | Đã nghe tên collection và muốn kiểm tra chính xác |
-| Tên module hoặc role | `ufw`, `docker_container` | Muốn xác định một thành phần có trong collection nào |
+| Technology name | `ufw`, `nginx`, `kubernetes` | Do not yet know which collection contains the needed capability |
+| Function | `firewall`, `user management` | Need to find multiple implementation approaches |
+| Namespace/collection name | `community.general`, `ansible.posix` | Already heard the collection name and want to verify details |
+| Module or role name | `ufw`, `docker_container` | Want to identify which collection contains a component |
 
-Không mặc định công cụ tìm kiếm có khả năng tìm đến từng module. Một số giao diện ưu tiên **collection ở cấp gói**: hãy mở kết quả collection, tìm trong phần danh mục plugin/module/role hoặc tài liệu của phiên bản đó.
+Do not assume every search tool searches down to individual modules. Some interfaces prioritize **package-level collections**: open the collection result and browse the plugin/module/role catalog or documentation for that version.
 
-### Bước 3. Sàng lọc kết quả trước khi mở tài liệu
+### Step 3. Screen Results Before Opening Full Documentation
 
-Đọc **tên đầy đủ**, namespace xuất bản, mô tả chức năng, phiên bản, ngày phát hành và liên kết nguồn nếu có. Phân biệt một kết quả có tên gần giống với đúng gói bạn đang cần. Nếu có bộ lọc theo loại nội dung, nhà cung cấp hoặc trạng thái hỗ trợ, dùng bộ lọc phù hợp; tên bộ lọc thực tế tùy giao diện.
+Read the **full name**, publishing namespace, functional description, version, release date, and source repository link if available. Distinguish similarly named results from the exact package you need. If filters exist for content type, provider, or support status, use the appropriate filters; actual filter names vary by interface.
 
-### Bước 4. Mở trang collection và xác minh plugin cụ thể
+### Step 4. Open the Collection Page and Verify the Specific Plugin
 
-Trước khi chọn, kiểm tra những dữ kiện sau:
+Before selecting, check the following facts:
 
-- **Đúng hành vi:** module/role hỗ trợ các tham số và trạng thái bạn cần hay chỉ một phần chức năng?
-- **Đúng nền tảng:** module chạy trên Linux/Windows/thiết bị mạng nào; cần SSH, API hay connection plugin riêng?
-- **Tương thích:** phiên bản `ansible-core` và Python, phụ thuộc collection và thư viện ngoài.
-- **Vận hành:** module có hỗ trợ check mode/diff mode đến đâu, có idempotent không, cần quyền `become` hay token API không?
-- **Tin cậy:** nguồn xuất bản, trạng thái duy trì, changelog, các issue đã biết, cảnh báo deprecated và giấy phép.
-- **Mức hỗ trợ:** tài liệu, điều kiện hỗ trợ hoặc chứng nhận của chính bản collection/phiên bản đang chọn.
+- **Correct behavior:** does the module/role support the parameters and states you need, or only a subset?
+- **Correct platform:** does the module run on Linux/Windows/specific network devices; does it require SSH, API, or a dedicated connection plugin?
+- **Compatibility:** `ansible-core` and Python versions, collection dependencies, and external libraries.
+- **Operations:** how well the module supports check mode/diff mode, whether it is idempotent, and whether it requires `become` privileges or API tokens.
+- **Trustworthiness:** publishing source, maintenance status, changelog, known issues, deprecation warnings, and license.
+- **Support level:** documentation, support terms, or certification of the specific collection/version being selected.
 
-Tài liệu của module thường mô tả **Parameters**, **Requirements**, **Examples**, **Notes** và **Return Values**. Đọc các phần này trước khi sao chép ví dụ vào playbook.
+Module documentation typically describes **Parameters**, **Requirements**, **Examples**, **Notes**, and **Return Values**. Read these sections before copying examples into a playbook.
 
-### Bước 5. Chọn phiên bản cụ thể, ghi lý do
+### Step 5. Choose a Specific Version and Document the Rationale
 
-Nếu bản mới nhất của collection yêu cầu `ansible-core` mới hơn hệ thống hiện tại, chọn một bản phù hợp thay vì nâng cấp toàn bộ hạ tầng một cách tùy tiện. Đừng suy ra phiên bản tương thích chỉ từ số phiên bản: hãy kiểm tra thông tin phát hành, yêu cầu runtime và phụ thuộc.
+If the latest collection release requires a newer `ansible-core` than your current system, select a compatible version rather than arbitrarily upgrading your entire infrastructure. Do not infer compatibility from version numbers alone: check release notes, runtime requirements, and dependencies.
 
-Một bản ghi lựa chọn đơn giản:
+A simple selection record:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
-| Chức năng | Quản lý UFW trên Ubuntu |
+| Function | Manage UFW on Ubuntu |
 | Collection | `community.general` |
-| Module dự định dùng | `community.general.ufw` |
-| Nguồn | Ansible Galaxy hoặc mirror nội bộ đã được chấp thuận |
-| Phiên bản | Điền **phiên bản thực tế đã xác minh tương thích** |
-| Kiểm chứng | `ansible-doc`, thử playbook trên máy thử nghiệm |
+| Target module | `community.general.ufw` |
+| Source | Ansible Galaxy or approved internal mirror |
+| Version | Fill in **actual compatibility-verified version** |
+| Verification | `ansible-doc`, playbook test on staging host |
 
-Việc ghi bản đã chọn giúp tái hiện kết quả sau nhiều tháng, khi kết quả tìm kiếm và bản phát hành mặc định đã thay đổi.
+Recording the selected version allows results to be reproduced months later, after search rankings and default latest releases have changed.
 
-### Bước 6. Cài thử và kiểm tra tên nội dung
+### Step 6. Test Install and Verify Content Names
 
-Sau khi đã đánh giá gói và nguồn phát hành, cài một phiên bản cụ thể vào môi trường thử nghiệm, tra cứu tài liệu cục bộ và xác nhận tên FQCN. Nếu module không xuất hiện, hãy kiểm tra lại collection, phiên bản và đường dẫn Ansible tìm kiếm trước khi chỉnh sửa playbook.
+After evaluating the package and publishing source, install a specific version into a test environment, inspect local documentation, and verify the FQCN. If the module does not appear, re-check the collection, version, and Ansible search paths before editing the playbook.
 
-## 5. Thực hành tìm trên Ansible Galaxy
+## 5. Hands-on Search on Ansible Galaxy
 
-**Tình huống:** Cần module khai báo rule UFW cho máy Ubuntu trong nhóm `webservers`.
+**Scenario:** Need a module to declare a UFW rule for Ubuntu hosts in the `webservers` group.
 
-1. Truy cập <https://galaxy.ansible.com>.
-2. Tìm với từ khóa `ufw`; nếu giao diện chưa hiển thị module trực tiếp, thử tìm `community.general` ở cấp collection.
-3. Mở trang collection `community.general` và tìm mục tài liệu/module `ufw` trong nội dung của phiên bản định dùng.
-4. Kiểm tra mô tả chức năng, tham số `rule`, `port`, `proto`, yêu cầu cài đặt UFW trên máy đích, phiên bản `ansible-core` tương thích và các ghi chú về check mode.
-5. Ghi tên module **`community.general.ufw`**, tên collection **`community.general`**, cùng phiên bản đã kiểm tra vào tài liệu triển khai.
+1. Visit <https://galaxy.ansible.com>.
+2. Search with keyword `ufw`; if the interface does not show the module directly, try searching `community.general` at the collection level.
+3. Open the `community.general` collection page and locate the `ufw` documentation/module section within the content of the version you intend to use.
+4. Check the functional description, `rule`, `port`, `proto` parameters, the requirement for UFW to be installed on target hosts, compatible `ansible-core` versions, and check mode notes.
+5. Record the module name **`community.general.ufw`**, the collection name **`community.general`**, and the verified version in deployment documentation.
 
-Lưu ý: việc tên `community.general.ufw` xuất hiện trong ví dụ không phải cam kết rằng một phiên bản cụ thể được chọn ngẫu nhiên sẽ hoạt động với mọi bản Ansible. **Phải kiểm tra tài liệu đúng phiên bản trước khi cài**.
+Note: `community.general.ufw` appearing in an example is not a guarantee that an arbitrarily chosen version will work with every Ansible release. **Always check documentation for the exact version before installing**.
 
-### Kiểm chứng từ máy điều khiển
+### Verifying from the Control Node
 
 ```bash
-# Xem Ansible dang co nhung collection nao.
+# Check which collections Ansible currently has.
 ansible-galaxy collection list
 
-# Cai collection sau khi da danh gia nguon va phien ban.
+# Install the collection after evaluating source and version.
 ansible-galaxy collection install community.general
 
-# Doc tai lieu module sau khi collection da duoc cai.
+# Read module documentation after the collection is installed.
 ansible-doc -t module community.general.ufw
 
-# Liet ke cac module da co tren may dieu khien.
+# List modules available on the control node.
 ansible-doc -t module -l
 ```
 
-Lệnh `ansible-galaxy collection install community.general` ở đây nhằm **minh họa cú pháp**; nếu không chỉ định version, công cụ sẽ chọn bản theo nguồn hiện tại và chính sách giải quyết phiên bản. Trong dự án thực tế, nên cài từ `requirements.yml` có phiên bản đã đánh giá như mục 7.
+The command `ansible-galaxy collection install community.general` is shown here to **illustrate syntax**; without specifying a version, the tool picks a version based on the current source and version resolution policy. In real projects, install from a `requirements.yml` with evaluated versions as described in Section 7.
 
-**Không nhầm lẫn các lệnh:** `ansible-galaxy collection list` liệt kê collection **đã cài**, không tìm trên Internet. Để **khám phá** collection trên registry, dùng giao diện Galaxy/Hub và tài liệu của registry; không giả định có subcommand `ansible-galaxy collection search` trong phiên bản CLI bạn đang dùng.
+**Do not confuse commands:** `ansible-galaxy collection list` lists **installed** collections; it does not search the Internet. To **discover** collections in a registry, use the Galaxy/Hub interface and registry documentation; do not assume an `ansible-galaxy collection search` subcommand exists in your CLI version.
 
-### Dùng module sau khi cài
+### Using the Module After Installation
 
 ```yaml
 ---
-- name: Cau hinh cong dich vu qua UFW
+- name: Configure service port via UFW
   hosts: webservers
   become: true
   tasks:
-    - name: Cho phep TCP 8080
+    - name: Allow TCP 8080
       community.general.ufw:
         rule: allow
         port: "8080"
         proto: tcp
 ```
 
-Playbook trên chỉ minh họa cách dùng FQCN và một rule UFW. Máy đích cần có UFW và người thực thi phải có quyền phù hợp; cần kiểm tra chính sách firewall hiện hữu để không mất kết nối. Việc thêm một rule không tự động bảo đảm UFW đang được kích hoạt hoặc cổng dịch vụ đã lắng nghe.
+The playbook above only illustrates using the FQCN and a single UFW rule. Target machines must have UFW and the executor must have appropriate privileges; check existing firewall policies to avoid losing connectivity. Adding a rule does not automatically ensure UFW is enabled or that the service port is already listening.
 
-## 6. Thực hành tìm trên Automation Hub
+## 6. Hands-on Search on Automation Hub
 
-**Tình huống:** Một doanh nghiệp dùng Red Hat Ansible Automation Platform; nhóm DevOps phải lấy collection từ danh mục do tổ chức cho phép và cần biết collection nào đã được kiểm duyệt hoặc có mức hỗ trợ phù hợp.
+**Scenario:** An enterprise uses Red Hat Ansible Automation Platform; the DevOps team must pull collections from an organization-approved catalog and know which collections are vetted or carry an appropriate support level.
 
-### Tra cứu trên giao diện Hub
+### Searching in the Hub Interface
 
-1. Mở **Automation Hub** qua liên kết chính thức của tổ chức hoặc qua giao diện Ansible Automation Platform được cấp quyền. Không đoán địa chỉ của private Hub.
-2. Dùng ô tìm kiếm với tên công nghệ hoặc tên collection đã biết. Giới hạn kết quả theo namespace, loại nội dung hoặc nhãn hỗ trợ nếu giao diện có các bộ lọc đó.
-3. Mở chi tiết collection. Xem namespace, bản phát hành, mô tả, danh mục module/role/plugin, tài liệu và yêu cầu phụ thuộc.
-4. Kiểm tra các nhãn như **certified**, **validated** hoặc nguồn công bố, nếu có. Chỉ gán mức hỗ trợ theo chính sách và tài liệu đi kèm nội dung cụ thể; không tự đồng nhất các nhãn.
-5. Xác nhận collection và phiên bản đó có thể tải về trong tài khoản/tenant của tổ chức, hoặc đã được đồng bộ vào private Hub.
-6. Lấy **API URL** và hướng dẫn cấu hình CLI từ giao diện hay tài liệu Hub đang sử dụng; URL dành cho người dùng đăng nhập và URL API phục vụ `ansible-galaxy` có thể khác nhau.
+1. Open **Automation Hub** via the organization's official link or authorized Ansible Automation Platform interface. Do not guess the address of a private Hub.
+2. Use the search bar with the technology name or known collection name. Narrow results by namespace, content type, or support labels if the interface provides those filters.
+3. Open collection details. Inspect the namespace, releases, description, module/role/plugin list, documentation, and dependency requirements.
+4. Check labels such as **certified**, **validated**, or publisher source, if present. Assign support levels strictly according to the policies and documentation accompanying that specific content; do not conflate different labels.
+5. Confirm that the collection and version can be downloaded under the organization's account/tenant, or have been synchronized to the private Hub.
+6. Obtain the **API URL** and CLI configuration instructions from the Hub interface or documentation in use; the user login URL and the API URL for `ansible-galaxy` may differ.
 
-### Cấu hình Ansible dùng nguồn Hub được phê duyệt
+### Configuring Ansible to Use an Approved Hub Source
 
-Ví dụ tổ chức cấp máy chủ Automation Hub tại `hub.example.com` với API endpoint tương ứng. Đường dẫn và tên máy chủ dưới đây là **minh họa**, phải thay bằng cấu hình thực tế do quản trị viên cung cấp:
+For example, an organization provides an Automation Hub server at `hub.example.com` with its API endpoint. The path and hostname below are **illustrative** and must be replaced with the actual configuration provided by your administrator:
 
 ```ini
 # ansible.cfg
@@ -212,30 +212,30 @@ server_list = company_hub
 url = https://hub.example.com/api/galaxy/content/published/
 ```
 
-Hub có thể yêu cầu API token hoặc cơ chế xác thực khác. Cấu hình bí mật qua phương pháp được tổ chức phê duyệt (ví dụ biến môi trường hay secret manager), **không đưa token thật vào repository, tài liệu hoặc command được ghi log**. Có thể cần quyền truy cập mạng, chứng chỉ CA tin cậy và quyền truy cập repository tương ứng.
+The Hub may require an API token or another authentication mechanism. Configure secrets using an organization-approved method (such as environment variables or a secret manager); **never put real tokens in repositories, documentation, or logged commands**. Network access, trusted CA certificates, and corresponding repository permissions may also be required.
 
-Sau khi cấu hình nguồn và xác thực hợp lệ, ví dụ:
+After configuring the source and valid authentication, for example:
 
 ```bash
-# Xem cac tuy chon CLI co tren phien ban hien tai.
+# Check available CLI options on the current version.
 ansible-galaxy collection install --help
 
-# Cai dung cac collection trong requirements.yml tu Hub da cau hinh.
+# Install exact collections from requirements.yml from the configured Hub.
 ansible-galaxy collection install -r requirements.yml
 
-# Kiem tra collection da duoc cai vao moi truong dang su dung.
+# Verify collections installed in the active environment.
 ansible-galaxy collection list
 ```
 
-Đặt `server_list = company_hub` giúp yêu cầu cài đặt từ registry chỉ định theo cấu hình trên. Nếu doanh nghiệp cho phép thêm nguồn khác, thứ tự trong `server_list` và quy tắc phân phối của nguồn cần được kiểm tra để tránh vô tình lấy một collection trùng tên từ nơi ngoài danh mục cho phép.
+Setting `server_list = company_hub` directs installation requests to the specified registry in the configuration above. If the enterprise allows additional sources, inspect the order in `server_list` and source distribution rules to avoid accidentally pulling an identically named collection from outside the approved catalog.
 
-### Khi nào cần tìm trên Galaxy dù đang dùng Hub?
+### When to Search Galaxy Even While Using Hub?
 
-Nếu Hub không có chức năng yêu cầu, nhóm kỹ thuật có thể **tham khảo** tài liệu Galaxy để tìm phương án. Điều đó chưa có nghĩa được cài trực tiếp từ nguồn công khai. Tổ chức có thể cần rà soát mã nguồn, giấy phép, phụ thuộc, sau đó đồng bộ hoặc xuất bản phiên bản đã phê duyệt vào private Hub trước khi triển khai.
+If the Hub lacks a required capability, the engineering team may **consult** Galaxy documentation to explore options. That does not mean it can be installed directly from a public source. The organization may need to review source code, licenses, and dependencies, and then sync or publish an approved version to the private Hub before deployment.
 
-## 7. Đóng băng lựa chọn bằng `requirements.yml`
+## 7. Freezing Selections with `requirements.yml`
 
-Kết quả tìm kiếm chỉ có ích lâu dài khi đội vận hành có thể tái tạo chính xác tập collection. Sử dụng `requirements.yml` để khai báo các phụ thuộc. Ví dụ:
+Search results are only useful long-term when the operations team can reproduce the exact set of collections. Use `requirements.yml` to declare dependencies. For example:
 
 ```yaml
 # requirements.yml
@@ -245,104 +245,104 @@ collections:
     version: "10.0.0"
 ```
 
-**`10.0.0` là phiên bản minh họa cách khóa chính xác**, không phải khẳng định đây là bản mới nhất, được phê duyệt hoặc tương thích với mọi môi trường. Khi làm thật, thay bằng số phiên bản đã xác minh trong mục phát hành của registry và yêu cầu `ansible-core` của hệ thống.
+**`10.0.0` is an illustrative version showing exact pinning**, not a claim that it is the latest, approved, or compatible with every environment. In real work, replace it with the version verified in the registry's release section and matching your system's `ansible-core` requirements.
 
 ```bash
-# Cai tu nguon duoc cau hinh trong ansible.cfg.
+# Install from the source configured in ansible.cfg.
 ansible-galaxy collection install -r requirements.yml
 
-# Xac nhan collection da cai va cac phien ban hien co.
+# Verify installed collections and available versions.
 ansible-galaxy collection list
 
-# Xac nhan module muc tieu co tai lieu tren control node.
+# Confirm the target module has documentation on the control node.
 ansible-doc -t module community.general.ufw
 
-# Kiem tra playbook sau khi collection duoc cai.
+# Check playbook syntax after the collection is installed.
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ```
 
-Với hệ thống nhiều control node hoặc execution environment, cần đảm bảo cùng `requirements.yml`, cùng nguồn registry đã phê duyệt và cùng cấu hình đường dẫn collection. **Cài collection trên control node không đồng nghĩa cài gói hệ thống hoặc thư viện Python cần thiết trên managed node**; yêu cầu phụ thuộc của module vẫn phải được đáp ứng riêng.
+With multiple control nodes or execution environments, ensure the same `requirements.yml`, approved registry source, and collection path configuration are used. **Installing a collection on the control node does not install system packages or Python libraries required on managed nodes**; module dependency requirements must still be met separately.
 
-Trên máy có nhiều đường dẫn collection, `ansible-galaxy collection list` có thể hiển thị các bản khác nhau ở những vị trí khác nhau. Hãy kiểm tra đường dẫn mà runtime thực sự sử dụng, cấu hình `collections_path` hoặc biến môi trường tương ứng của phiên bản Ansible, và cách collection được đóng gói vào execution environment. Nếu trong runtime vẫn tìm nhầm phiên bản, việc khóa phiên bản trong tệp chưa đủ để chứng minh playbook đang chạy đúng bản.
+On machines with multiple collection paths, `ansible-galaxy collection list` may show different versions in different locations. Check which path the runtime actually uses, the `collections_path` configuration or corresponding environment variable for your Ansible version, and how collections are packaged into execution environments. If runtime still resolves the wrong version, pinning the version in the file alone does not prove the playbook is running that version.
 
-### Chọn phiên bản cố định hay khoảng phiên bản?
+### Choosing a Fixed Version or a Version Range?
 
-| Cách khai báo | Ý nghĩa | Điểm cần lưu ý |
+| Declaration | Meaning | Points to Note |
 |---|---|---|
-| `version: "10.0.0"` | Khóa một phiên bản cụ thể | Dễ tái lập, phù hợp khi đã kiểm thử bản này |
-| `version: ">=10.0.0,<11.0.0"` | Cho phép nhiều bản trong một khoảng | Mỗi lần cài có thể lấy phiên bản khác nếu có bản mới |
-| Không có `version` | Để trình cài giải quyết theo các bản có sẵn | Khó bảo đảm các môi trường có cùng nội dung theo thời gian |
+| `version: "10.0.0"` | Pins a specific version | Easy to reproduce; appropriate once this version is tested |
+| `version: ">=10.0.0,<11.0.0"` | Allows multiple versions within a range | Each install may pick a different version if a new release appears |
+| No `version` specified | Lets the installer resolve from available releases | Difficult to ensure environments have identical content over time |
 
-Các số trong bảng chỉ minh họa cú pháp. Khi cần tính nhất quán giữa môi trường thử nghiệm và sản xuất, **khóa một bản đã kiểm chứng** thường dễ kiểm soát hơn. Nên cập nhật bản mới theo quy trình đánh giá, thử nghiệm rồi thay đổi có kiểm soát, thay vì tự động lấy bản mới nhất vào mọi lần triển khai.
+Numbers in the table illustrate syntax only. When consistency between test and production environments is required, **pinning a verified version** is generally easier to control. Upgrade to newer releases through an evaluation, testing, and controlled change process rather than automatically pulling the latest release on every deployment.
 
-## 8. Đánh giá kết quả tìm kiếm trước khi cho vào playbook
+## 8. Evaluating Search Results Before Adding to Playbooks
 
-Không phải module nào làm được chức năng mong muốn cũng phù hợp môi trường sản xuất. Sử dụng bảng đối chiếu sau để đưa ra quyết định minh bạch:
+Not every module that performs a desired task is suitable for production. Use the following comparison table to make transparent decisions:
 
-| Câu hỏi | Cách tìm bằng chứng | Quyết định điển hình |
+| Question | How to Find Evidence | Typical Decision |
 |---|---|---|
-| Collection đúng nguồn không? | Namespace, publisher, liên kết nguồn, registry được duyệt | Loại kết quả trùng tên không rõ tác giả |
-| Có hỗ trợ nền tảng đích không? | Requirements, Notes và mô tả module/role | Chọn đúng module cho Ubuntu, RHEL hoặc thiết bị mạng |
-| Có tương thích Ansible hiện tại không? | Release notes, runtime requirements, dependency metadata | Chọn bản phù hợp hoặc lập kế hoạch nâng cấp |
-| Có duy trì và được hỗ trợ không? | Changelog, thông tin phát hành, nhãn hỗ trợ/chứng nhận | Ưu tiên nội dung được duy trì và phù hợp chính sách |
-| Có phụ thuộc bổ sung không? | Module requirements, collection dependencies | Bổ sung package/SDK/credential cần thiết vào kế hoạch |
-| Chạy lặp lại an toàn không? | Tài liệu idempotency, check mode, diff mode | Thử trên môi trường đại diện trước khi chạy hàng loạt |
-| Có phù hợp bảo mật không? | Giấy phép, nguồn mã, đánh giá tổ chức, cách dùng secrets | Không đưa token và secrets vào code hoặc log |
+| Is the collection from the right source? | Namespace, publisher, source repo link, approved registry | Reject lookalike results with unclear authorship |
+| Does it support the target platform? | Requirements, Notes, and module/role description | Pick the right module for Ubuntu, RHEL, or network devices |
+| Is it compatible with current Ansible? | Release notes, runtime requirements, dependency metadata | Pick a compatible version or plan an upgrade |
+| Is it maintained and supported? | Changelog, release info, support/certification labels | Prefer maintained content aligned with policy |
+| Are there additional dependencies? | Module requirements, collection dependencies | Include required packages/SDKs/credentials in the plan |
+| Is it safe for repeated runs? | Documentation on idempotency, check mode, diff mode | Test in a representative environment before bulk runs |
+| Does it meet security requirements? | License, source code, organizational review, secret handling | Never expose tokens or secrets in code or logs |
 
-**Ví dụ so sánh:** Bạn tìm hai module đều nói về “firewall”, nhưng một module sử dụng `firewalld` và module còn lại quản lý `ufw`. Nếu inventory gồm Ubuntu đang dùng UFW, chọn module được thiết kế cho UFW; nếu inventory là RHEL với `firewalld`, tìm đúng nội dung cho `firewalld`. Chức năng cùng tên không đảm bảo khả năng thay thế lẫn nhau.
+**Comparison example:** You find two modules both mentioning "firewall," but one uses `firewalld` and the other manages `ufw`. If your inventory consists of Ubuntu hosts using UFW, choose the module designed for UFW; if your inventory is RHEL with `firewalld`, find the content for `firewalld`. Similar functional names do not guarantee interchangeability.
 
-**Đọc đúng bản tài liệu:** Một module có thể đổi tham số, thay đổi hành vi hoặc bị deprecate qua các bản collection. Kết quả từ công cụ tìm kiếm hoặc bài blog có thể nói về bản khác. Ưu tiên tài liệu tương ứng với bản sẽ cài và kiểm chứng bằng `ansible-doc` trên môi trường chạy thật.
+**Read the matching version's documentation:** A module can change parameters, alter behavior, or become deprecated across collection releases. Search engine results or blog posts may describe a different version. Prioritize documentation matching the exact version to be installed and verify with `ansible-doc` in the actual runtime environment.
 
-## 9. Sự cố tìm kiếm và cài đặt thường gặp
+## 9. Common Search and Installation Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Tìm `ufw` không thấy kết quả trên Galaxy | Giao diện chỉ tìm theo collection, bộ lọc quá hẹp | Tìm `community.general`, mở mục module/plugin của collection |
-| Tìm thấy collection nhưng không có module cần dùng | Module thuộc gói khác, đã đổi tên hoặc bản đang xem khác bản dự kiến | Tìm bằng FQCN, xem changelog và tài liệu đúng phiên bản |
-| `ansible-galaxy collection list` không có kết quả mong muốn | Chưa cài hoặc cài ở đường dẫn khác | Kiểm tra lệnh cài, đường dẫn collection và môi trường runtime |
-| `ansible-doc` báo không tìm thấy module | Sai FQCN, thiếu collection, lỗi đường dẫn hoặc phiên bản | Cài bản đúng, xác nhận namespace và kiểm tra paths |
-| Automation Hub trả về `401` hoặc `403` | Thiếu/không hợp lệ token, không có quyền vào repository | Kiểm tra xác thực và quyền với quản trị viên Hub; không dán token vào log chia sẻ |
-| Kết nối Hub báo lỗi TLS hoặc không truy cập được | API endpoint, chứng chỉ CA, proxy hoặc DNS sai | Dùng endpoint chính thức, xác minh CA và kết nối mạng |
-| Cài đặt thất bại do dependency/version | Bản đích hoặc phụ thuộc không có trên registry, không tương thích | Đọc requirements, kiểm tra phiên bản hỗ trợ và nguồn phụ thuộc |
-| Module chạy lỗi sau khi cài collection | Thiếu SDK, package, connection plugin hoặc quyền trên managed node | Đọc phần Requirements của module, bổ sung phụ thuộc và thử lại |
+| Searching `ufw` returns no results on Galaxy | Interface searches only by collection, or filters are too narrow | Search `community.general`, open the collection's modules/plugins tab |
+| Collection found, but target module is missing | Module belongs to another package, was renamed, or viewing a different version | Search by FQCN, check changelog and docs for the exact version |
+| `ansible-galaxy collection list` lacks expected results | Not installed or installed in a different path | Check install command, collection path, and runtime environment |
+| `ansible-doc` reports module not found | Wrong FQCN, missing collection, path or version error | Install correct version, verify namespace, and check paths |
+| Automation Hub returns `401` or `403` | Missing/invalid token, lacking repository permissions | Check authentication and permissions with Hub admin; never paste tokens into shared logs |
+| Hub connection reports TLS error or unreachable | Incorrect API endpoint, CA cert, proxy, or DNS | Use official endpoint, verify CA and network connectivity |
+| Install fails due to dependency/version | Target version or dependency unavailable on registry, or incompatible | Read requirements, check supported versions and dependency sources |
+| Module fails after installing collection | Missing SDK, package, connection plugin, or permissions on managed node | Read module Requirements section, supply dependencies, and retry |
 
-Trong hệ thống doanh nghiệp, lỗi tìm kiếm và lỗi cài đặt là hai vấn đề riêng. Tìm được collection trên giao diện không chứng minh máy chạy playbook có quyền tải nó; tải được collection cũng không chứng minh môi trường managed node đã đáp ứng yêu cầu thực thi.
+In enterprise systems, search failures and installation failures are separate issues. Finding a collection in the web UI does not prove the machine running playbooks has permission to download it; downloading a collection also does not prove managed nodes meet execution requirements.
 
-## 10. Tình huống thực hành tự kiểm tra
+## 10. Practice Scenarios for Self-Check
 
-### Bài tập A — Chọn từ khóa và registry
+### Exercise A — Choosing Keywords and Registry
 
-**Đề:** Cần triển khai cấu hình firewall trên các máy RHEL được tổ chức quản trị bằng Automation Platform, và quy định chỉ dùng nội dung trong private Hub. Bạn bắt đầu ở đâu?
+**Prompt:** You need to deploy firewall configurations on RHEL hosts managed by an organization using Automation Platform, and policy permits only content from the private Hub. Where do you start?
 
-**Gợi ý:** Xác định daemon firewall thực tế và phiên bản Ansible; tìm trên private Hub bằng tên công nghệ/chức năng; mở chi tiết collection/role/module phù hợp; đọc nền tảng hỗ trợ và ghi lại phiên bản. Chỉ dùng nguồn ngoài để tham khảo khi chính sách cho phép.
+**Hint:** Identify the actual firewall daemon and Ansible version; search the private Hub by technology/function name; open the relevant collection/role/module details; read supported platforms and record the version. Only consult external sources for reference when policy permits.
 
-### Bài tập B — Phân biệt kết quả tìm kiếm và nội dung cài đặt
+### Exercise B — Distinguishing Search Results from Installed Content
 
-**Đề:** Bạn thấy `community.general` trên Galaxy và muốn dùng module `ufw`. Trong playbook, nên gọi `community.general` hay `community.general.ufw`?
+**Prompt:** You find `community.general` on Galaxy and want to use the `ufw` module. In a playbook task, should you call `community.general` or `community.general.ufw`?
 
-**Gợi ý:** `community.general` là tên collection để cài; `community.general.ufw` là FQCN của module trong task. Kiểm tra bằng `ansible-doc -t module community.general.ufw` sau khi cài.
+**Hint:** `community.general` is the collection name for installation; `community.general.ufw` is the module FQCN inside the task. Verify with `ansible-doc -t module community.general.ufw` after installation.
 
-### Bài tập C — Đánh giá tương thích
+### Exercise C — Evaluating Compatibility
 
-**Đề:** Collection mới nhất tìm thấy yêu cầu bản `ansible-core` mới hơn môi trường hiện tại. Có nên cài ngay bản mới nhất lên production?
+**Prompt:** The latest collection found requires a newer `ansible-core` than your current environment. Should you immediately install the latest version in production?
 
-**Gợi ý:** Không. Kiểm tra tài liệu phiên bản, chọn bản tương thích đã được phép sử dụng hoặc lên kế hoạch nâng cấp và kiểm thử toàn bộ. Ghi chính xác bản đã chọn trong `requirements.yml`.
+**Hint:** No. Check version documentation, pick an approved compatible version, or plan a full upgrade and test cycle. Record the exact chosen version in `requirements.yml`.
 
-### Bài tập D — Tái tạo nhiều môi trường
+### Exercise D — Reproducing Across Environments
 
-**Đề:** Dev cài một bản collection từ Galaxy, staging cài một bản khác từ Hub, còn production dùng execution environment cũ. Cùng playbook cho kết quả không giống nhau. Cần kiểm tra gì?
+**Prompt:** Dev installs one collection version from Galaxy, staging installs another from Hub, and production uses an older execution environment. The same playbook yields inconsistent results. What needs to be checked?
 
-**Gợi ý:** So sánh FQCN, phiên bản thực sự được nạp, registry nguồn, `requirements.yml`, đường dẫn collection, phiên bản `ansible-core` và image execution environment. Khóa và triển khai cùng bộ nội dung đã kiểm thử theo quy trình của tổ chức.
+**Hint:** Compare FQCNs, the versions actually loaded, source registries, `requirements.yml`, collection paths, `ansible-core` versions, and execution environment images. Pin and promote the exact same tested content set per organizational workflow.
 
-## 11. Checklist trước khi sử dụng nội dung đã tìm
+## 11. Checklist Before Using Discovered Content
 
-- [ ] Đã xác định rõ nhu cầu và loại nội dung cần tìm: collection, module, role hoặc plugin.
-- [ ] Đã chọn registry phù hợp chính sách: Galaxy công khai, Automation Hub hoặc private Hub.
-- [ ] Đã kiểm tra namespace, publisher và tên FQCN thực tế.
-- [ ] Đã đọc tài liệu **đúng phiên bản** và yêu cầu tương thích.
-- [ ] Đã xác minh phụ thuộc, điều kiện xác thực, giấy phép và mức hỗ trợ nếu áp dụng.
-- [ ] Đã chọn, ghi lại và khóa phiên bản phù hợp trong `requirements.yml`.
-- [ ] Đã kiểm tra cài đặt bằng `ansible-galaxy collection list` và tài liệu bằng `ansible-doc`.
-- [ ] Đã thử playbook trên môi trường đại diện và xem xét thay đổi trước khi áp dụng lên nhiều máy.
+- [ ] Clearly identified the need and content type to search for: collection, module, role, or plugin.
+- [ ] Selected a registry matching policy: public Galaxy, Automation Hub, or private Hub.
+- [ ] Verified namespace, publisher, and actual FQCN.
+- [ ] Read **version-matching** documentation and compatibility requirements.
+- [ ] Verified dependencies, authentication prerequisites, license, and support level if applicable.
+- [ ] Selected, recorded, and pinned the appropriate version in `requirements.yml`.
+- [ ] Verified installation with `ansible-galaxy collection list` and documentation with `ansible-doc`.
+- [ ] Tested the playbook on a representative environment and reviewed changes before multi-host rollout.
 
-**Kết luận:** Tìm được một collection chỉ là bước khám phá. Khả năng vận hành nhất quán đến từ việc **tìm đúng nguồn, đọc đúng bản, xác minh đúng module/role, quản lý phiên bản và thử nghiệm với hệ thống đích**. Quy trình này giúp tận dụng Ansible Galaxy và Automation Hub mà vẫn giữ được khả năng kiểm soát cấu hình hạ tầng.
+**Conclusion:** Finding a collection is only the discovery step. Consistent operations come from **searching the right source, reading the right version, verifying the right module/role, managing versions, and testing against target systems**. This workflow lets you leverage Ansible Galaxy and Automation Hub while maintaining control over infrastructure configuration.

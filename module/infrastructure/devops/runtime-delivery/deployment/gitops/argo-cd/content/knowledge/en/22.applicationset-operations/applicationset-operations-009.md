@@ -1,49 +1,49 @@
-# Bảo vệ quyền project và thông tin xác thực trước dữ liệu từ pull request
+# Protecting Project Permissions and Credentials Against Pull Request Inputs
 
-Pull Request generator giúp tạo môi trường preview từ PR, nhưng PR là dữ liệu do người đóng góp có thể thay đổi. Tên nhánh, tiêu đề, labels, head commit và manifest ở commit đó không nên tự quyết định project đặc quyền, cluster đích hoặc credential mà controller được phép sử dụng.
+The Pull Request generator enables creating preview environments from PRs, yet PRs represent contributor-modifiable inputs. Branch names, titles, labels, head commits, and manifests at those commits must never autonomously dictate privileged projects, target clusters, or credentials available to the controller.
 
-Mục tiêu của bài học là giữ ranh giới rõ ràng: quản trị viên kiểm soát quyền và template; PR chỉ cung cấp dữ liệu trong phạm vi được phép. Lab dùng một PR cụ thể, project chỉ cho ConfigMap, namespace riêng, sync thủ công và kiểm tra SHA đã được duyệt trước khi triển khai.
+The goal of this lesson is keeping boundaries sharp: administrators control permissions and templates; PRs supply data strictly within permitted bounds. The lab uses a single specific PR, a ConfigMap-only project, a dedicated namespace, manual sync, and verification of an approved SHA before deployment.
 
-## 1. Xác định đầu vào nào không đáng tin cậy
+## 1. Identify Which Inputs Are Untrusted
 
-PR từ thành viên nội bộ vẫn có thể chứa lỗi hoặc thay đổi chưa được review. PR từ fork còn thuộc phạm vi quyền khác. Không suy luận PR an toàn chỉ vì được hệ thống SCM trả về qua API có xác thực.
+PRs from internal members can still carry mistakes or unreviewed edits. PRs from forks belong to an even more distinct trust boundary. Never assume PR data is safe merely because it came back over an authenticated SCM API.
 
-| Dữ liệu | Ai có thể làm thay đổi? | Cách sử dụng phù hợp |
+| Data | Who Can Alter It? | Appropriate Usage |
 | --- | --- | --- |
-| Title, branch | Người tạo hoặc người cập nhật PR theo quyền SCM | Hiển thị có escape hoặc điều kiện khám phá hạn chế |
-| PR number | Provider cấp trong phạm vi repository | Thành phần identity kết hợp repo/instance cố định |
-| Labels | Người có quyền quản lý labels trên PR | Tín hiệu workflow, không thay thế phê duyệt commit |
-| Head SHA | Thay đổi khi PR nhận commit mới | Revision cụ thể để review và triển khai |
-| Manifest tại head SHA | Tác giả mã nguồn của PR | Render/kiểm tra trong phạm vi quyền preview |
-| ApplicationSet, AppProject, Secret reference | Quản trị viên được tin cậy | Chính sách cố định ngoài quyền sửa của PR |
+| Title, branch | PR author or editors with SCM permissions | Display with proper escaping or constrained discovery matching |
+| PR number | Issued by provider within repository scope | Identity component combined with a fixed repo/instance |
+| Labels | Users allowed to manage labels on PRs | Workflow signal; does not replace commit approval |
+| Head SHA | Changes whenever PR receives new commits | Specific revision to review and deploy |
+| Manifests at head SHA | PR source author | Render/inspect within preview permission boundaries |
+| ApplicationSet, AppProject, Secret references | Trusted administrators | Fixed policy outside PR authors' edit access |
 
-Một label preview-approved có thể tiếp tục tồn tại khi tác giả push commit mới. Pin source vào head_sha giúp biết chính xác commit đang được yêu cầu, nhưng head_sha mới vẫn không tự trở thành commit đã được phê duyệt.
+A `preview-approved` label can stay attached when the author pushes a new commit. Pinning source to `head_sha` tells you exactly which commit is being requested, yet a new `head_sha` does not automatically become an approved commit.
 
-Pull Request generator hỗ trợ metadata và revision như number, branch, title, head_sha. Tài liệu cũng lưu ý rủi ro khi template hóa project bằng dữ liệu PR. [Pull Request Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/).
+The Pull Request generator exposes metadata and revisions such as `number`, `branch`, `title`, and `head_sha`. Documentation also warns about risks when templating `project` from PR inputs. [Pull Request Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Pull-Request/).
 
-## 2. Tách mặt phẳng quản trị khỏi repository workload PR
+## 2. Separate the Governance Plane from the PR Workload Repository
 
 ```mermaid
 flowchart TD
-    Admin[Quản trị viên và reviewer chính sách] --> Control[Git quản trị: ApplicationSet, Project, Secret reference]
-    Author[Tác giả PR] --> PR[Metadata PR và head commit]
-    Control --> Template[Template cố định về quyền và destination]
-    PR --> Params[Tham số PR được giới hạn]
+    Admin[Administrators and policy reviewers] --> Control[Governance Git: ApplicationSet, Project, Secret references]
+    Author[PR Author] --> PR[PR metadata and head commit]
+    Control --> Template[Fixed template for permissions and destination]
+    PR --> Params[Constrained PR parameters]
     Params --> Template
-    Template --> App[Application preview]
-    App --> Review[Kiểm tra manifest và SHA đã duyệt]
-    Review --> Sandbox[Namespace hoặc cluster preview]
+    Template --> App[Preview Application]
+    App --> Review[Inspect manifests and approved SHA]
+    Review --> Sandbox[Preview namespace or cluster]
 ```
 
-Không để PR workload có quyền sửa đồng thời template quản trị đang quyết định project, nguồn credential hoặc quyền cluster. Nếu các file cùng repository, đường triển khai quản trị phải đọc một revision/path được bảo vệ riêng và review phù hợp; không theo chính branch PR chưa duyệt để cập nhật policy của nó.
+Never let PR workloads simultaneously edit the governance templates deciding `project`, credential sources, or cluster access. If files share a repository, the governance deployment path must track a separately protected revision/path with proper reviews; never track the unapproved PR branch itself to update its own policies.
 
-ApplicationSet là khả năng tạo và sửa Application trên diện rộng. Người được sửa set có thể đổi nguồn dữ liệu hoặc tham chiếu Secret; quyền Kubernetes sửa set và quyền API Argo CD sửa set đều cần được kiểm soát. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+ApplicationSet carries broad authority to create and modify Applications. Anyone able to edit a set can swap data sources or Secret references; both Kubernetes permissions and Argo CD API permissions to edit sets must be tightly controlled. [ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-Một thay đổi PR bình thường không nên cần các quyền update AppProject, sửa argocd-rbac-cm, ghi cluster credential hoặc tạo ApplicationSet trong namespace điều khiển Argo CD.
+A normal PR change should never require permissions to update AppProjects, edit `argocd-rbac-cm`, write cluster credentials, or create ApplicationSets in the Argo CD control namespace.
 
-## 3. Hard-code những trường quyết định quyền
+## 3. Hard-Code Fields That Govern Authority
 
-Cấu hình nguy hiểm với ý định preview không đặc quyền:
+Dangerous configuration for an unprivileged preview intent:
 
 ```yaml
 template:
@@ -51,9 +51,9 @@ template:
     project: '{{ .branch }}'
 ```
 
-Tên nhánh lúc này trở thành lựa chọn project. Normalize tên nhánh chỉ giúp xử lý ký tự; nó không biến tên project do PR chọn thành quyết định được quản trị viên duyệt.
+Here the branch name dictates project selection. Normalizing branch strings only sanitizes characters; it does not turn a PR-chosen project name into an administrator-approved decision.
 
-Thiết kế preview nên giữ cố định:
+A preview design should hard-code:
 
 ```yaml
 template:
@@ -68,72 +68,72 @@ template:
       namespace: 'pr-safe-{{ .number }}'
 ```
 
-RepoURL là repository đã được quản trị viên cho phép, không lấy URL tùy ý từ PR. Namespace được tạo từ PR number trong repo đã cố định, không dùng trực tiếp title hoặc tên nhánh làm destination. Trong lab còn giới hạn đúng một PR number và một namespace bằng project.
+`repoURL` is an administrator-approved repository, never an arbitrary URL taken from a PR. Namespaces derive from PR numbers within that fixed repo rather than directly using titles or branch names as destinations. The lab further bounds things to one specific PR number and one namespace via the project.
 
-Đừng dùng project default như một lựa chọn tiện lợi nếu nó vẫn có source/destination/resource quyền rộng. Tạo project riêng với source, destination và kind tối thiểu cần thiết. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+Avoid using the `default` project for convenience if it still grants broad sources, destinations, or resource kinds. Create a dedicated project with the minimal required source, destination, and resource kinds. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Nguồn Git được cho phép không có nghĩa mọi commit trong nguồn đó đã được review. AppProject sourceRepos giới hạn repository, không phải một cơ chế approval cho từng SHA.
+An allowed Git source does not mean every commit inside that repo has been reviewed. AppProject `sourceRepos` restricts repositories, not individual SHA approvals.
 
-## 4. Phân biệt ba nhóm credential
+## 4. Distinguish Three Credential Groups
 
-| Credential | Ai sử dụng? | Phạm vi cần kiểm soát |
+| Credential | Who Uses It? | Scope to Control |
 | --- | --- | --- |
-| API SCM | ApplicationSet controller gọi API PR | Repository được đọc, metadata PR, vòng đời token |
-| Git repository | Repo-server đọc source ở revision preview | Clone URL, repository/credential template, quyền đọc cần thiết |
-| Cluster deployment | Argo CD apply tài nguyên vào đích | Cluster/namespace/resource verbs tối thiểu |
+| SCM API | ApplicationSet controller querying PR APIs | Readable repositories, PR metadata, token lifecycle |
+| Git repository | `repo-server` reading preview revision sources | Clone URLs, repository/credential templates, minimal read access |
+| Cluster deployment | Argo CD applying resources to target | Minimal cluster, namespace, and resource verbs |
 
-Token API đọc được PR không tự cấp quyền clone Git. Credential clone không tự giới hạn quyền Kubernetes. Cả ba không nên được mount vào workload PR hoặc đưa vào annotation, Helm values, ConfigMap hay log preview.
+An API token able to read PRs does not automatically grant Git clone access. Clone credentials do not restrict Kubernetes permissions. None of the three should ever be mounted into PR workloads or placed into annotations, Helm values, ConfigMaps, or preview logs.
 
-Với repository private, cấu hình credential Git phù hợp qua cơ chế quản trị Argo CD. Không nhúng token vào repoURL hoặc tạo URL có password để làm preview hoạt động. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
+For private repositories, configure Git credentials via Argo CD's managed mechanism. Never embed tokens in `repoURL` or construct URLs with passwords just to make previews work. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
 
-Giữ tokenRef.secretName/key và custom API endpoint trong cấu hình quản trị cố định. Nếu người không đáng tin cậy có thể thay endpoint gửi request đồng thời chọn Secret reference, credential có thể bị gửi ra ngoài phạm vi dự định. Quản trị viên có thể giới hạn endpoint, tắt SCM/PR generators khi không dùng và bật tokenRef strict mode.
+Keep `tokenRef.secretName`/`key` and custom API endpoints inside fixed governance configurations. If untrusted users can change the target endpoint while picking Secret references, credentials could be exfiltrated outside intended targets. Administrators can restrict API endpoints, disable unused SCM/PR generators, and enable `tokenRef` strict mode.
 
-Khi strict mode bật, Secret tokenRef cần label argocd.argoproj.io/secret-type=scm-creds. Label này cho phép Secret tham gia cơ chế reference theo cấu hình, không làm token tự trở nên ít quyền hoặc an toàn để lộ. API allowlist cũng chỉ áp dụng theo phạm vi hỗ trợ của provider, không thay thế quyền sửa manifest. [SCM Providers secrets consideration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Appset-Any-Namespace/#scm-providers-secrets-consideration).
+When strict mode is enabled, the `tokenRef` Secret needs label `argocd.argoproj.io/secret-type=scm-creds`. That label lets the Secret participate in the reference mechanism per configuration; it does not reduce the token's scope or make exposure safe. API allowlists also apply per provider support and do not replace manifest edit controls. [SCM Providers secrets consideration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Appset-Any-Namespace/#scm-providers-secrets-consideration).
 
-Kiểm tra token rotation bằng cùng danh tính và cùng repository, không chỉ xác nhận Secret có tên đúng. Xóa Secret trong Kubernetes cũng không tự thu hồi token ở SCM.
+Verify token rotation using the same identity and repository rather than just confirming a Secret has the expected name. Deleting a Kubernetes Secret also does not revoke the token at the SCM provider.
 
-## 5. Giới hạn project chưa đủ để cách ly mã PR chạy trong Pod
+## 5. Project Limits Alone Do Not Isolate PR Code Running in Pods
 
-Project có thể giới hạn repository, destination và loại tài nguyên. Nó không thay thế admission policy kiểm tra trường của Pod, quyền Kubernetes của credential hoặc kiểm soát mạng giữa các namespace.
+A project can restrict repositories, destinations, and resource kinds. It does not replace admission policies inspecting Pod fields, Kubernetes permissions of deployment credentials, or network isolation between namespaces.
 
-Nếu PR được triển khai Deployment, tác giả có thể điều khiển image, command, serviceAccountName, volumes và nhiều trường khác trừ khi có policy chặn. Không cho kind Secret trong project chưa đủ ngăn workload đọc Secret sẵn có trong cùng namespace bằng cách mount.
+If a PR deploys a Deployment, the author controls `image`, `command`, `serviceAccountName`, `volumes`, and many other fields unless blocked by policy. Disallowing `Secret` in the AppProject does not stop a workload from mounting existing Secrets in that same namespace.
 
-Kubernetes lưu ý quyền tạo workload có thể mang theo khả năng dùng tài nguyên và ServiceAccount trong namespace đó. Vì vậy, không đặt token quản trị, production Secret hay ServiceAccount đặc quyền trong namespace chạy mã preview không đáng tin cậy. [Kubernetes RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
+Kubernetes warns that workload creation rights can imply access to resources and ServiceAccounts within that namespace. Therefore, never place admin tokens, production Secrets, or privileged ServiceAccounts in namespaces running untrusted preview code. [Kubernetes RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
 
-Với preview có Pod, cần thiết kế thêm theo mô hình đe dọa thực tế:
+For previews running Pods, design extra layers aligned with your threat model:
 
-- Namespace hoặc cluster riêng theo mức độ tin cậy, không triển khai vào namespace Argo CD.
-- ServiceAccount runtime ít quyền; không tự mount token API khi workload không cần.
-- Admission policy kiểm soát đặc quyền, host access, image và ServiceAccount được dùng.
-- NetworkPolicy có hiệu lực với CNI để giới hạn kết nối tới hệ thống nội bộ/metadata endpoint theo thiết kế.
-- Quota và thời hạn sống cho môi trường PR để giới hạn tài nguyên sử dụng.
+- Separate namespaces or dedicated clusters based on trust level; never deploy into the Argo CD namespace.
+- Low-privilege runtime ServiceAccounts; disable auto-mounting API tokens when workloads do not need them.
+- Admission policies constraining privileges, host access, allowed images, and ServiceAccounts.
+- NetworkPolicies enforced by a capable CNI to restrict connections to internal systems and metadata endpoints per design.
+- Quotas and time-to-live bounds on PR environments to cap resource consumption.
 
-Pod Security Admission và network/tenant isolation là các lớp bổ sung, không tự được tạo bởi ApplicationSet. [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/), [Kubernetes Multi-tenancy](https://kubernetes.io/docs/concepts/security/multi-tenancy/).
+Pod Security Admission and network/tenant isolation are complementary layers not provided automatically by ApplicationSet. [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/), [Kubernetes Multi-tenancy](https://kubernetes.io/docs/concepts/security/multi-tenancy/).
 
-Lab dưới đây chỉ cho ConfigMap, không chạy mã PR dưới dạng Pod. Điều này giúp tập trung kiểm tra ranh giới cấu hình mà không đòi hỏi dựng đầy đủ sandbox cho mã thực thi. Kết quả lab không chứng minh một project cho Deployment tùy ý đã có mức cách ly tương đương.
+The lab below allows only ConfigMaps and runs no PR code in Pods. That isolates configuration boundary checks without requiring a full runtime code sandbox. Lab results do not prove a project permitting arbitrary Deployments achieves equivalent isolation.
 
-## 6. Tránh biến dữ liệu PR thành YAML hoặc lệnh thực thi
+## 6. Avoid Turning PR Data into YAML or Executable Commands
 
-Title và branch chỉ nên là dữ liệu. Không nối chúng trực tiếp vào shell command, URL đặc quyền hoặc YAML patch mà thiếu validation/escaping đúng ngữ cảnh.
+Titles and branches must remain inert data. Never concatenate them directly into shell commands, privileged URLs, or YAML patches without context-appropriate validation and escaping.
 
-`templatePatch` có thể sửa nhiều trường của template. Tài liệu cảnh báo rủi ro chèn cấu trúc từ input không tin cậy và gợi ý toJson cho trường hợp cần escape chuỗi, chẳng hạn newline. Đồng thời, spec.project không được hỗ trợ trong templatePatch; không vì giới hạn đó mà suy luận patch hoàn toàn an toàn. [Template Patch](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/#template-patch).
+`templatePatch` can mutate many template fields. Documentation warns about structural injection from untrusted inputs and suggests `toJson` when escaping strings such as newlines. While `spec.project` is unsupported in `templatePatch`, do not treat that single restriction as proof `templatePatch` is universally safe. [Template Patch](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Template/#template-patch).
 
-Hai lớp cần phân biệt:
+Distinguish two layers:
 
-| Kiểm soát | Giải quyết điều gì? |
+| Control | What It Solves |
 | --- | --- |
-| Escape/serialize đúng kiểu | Giữ dữ liệu trong cấu trúc chuỗi, tránh phá cú pháp |
-| Allowlist và policy quyền | Quyết định giá trị/trường đó có được phép ảnh hưởng triển khai không |
+| Proper escaping/serialization | Keeps data inside string boundaries, preventing syntax breakout |
+| Allowlists and authorization policies | Decides whether that value/field is permitted to affect deployment |
 
-Một chuỗi đã escape tốt vẫn có thể là tên project hoặc endpoint không được phép nếu logic cho người dùng chọn chúng. Lab không dùng templatePatch, không dùng title để tạo policy và chỉ dùng number/head SHA ở những vị trí đã xác định.
+A well-escaped string can still specify an unauthorized project name or endpoint if logic lets users pick them. This lab avoids `templatePatch`, never feeds titles into policies, and uses only `number` and `head_sha` in fixed positions.
 
-Nếu CI dùng sự kiện PR đặc quyền để cấp credential, không checkout và thực thi mã PR chưa tin cậy trong cùng job có token/quyền rộng. Tách việc kiểm tra mã với bước cấp phép triển khai và secret delivery. [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use).
+If CI uses privileged PR events to supply credentials, never check out and execute untrusted PR code inside the same job holding broad tokens or privileges. Separate code inspection from deployment authorization and secret delivery. [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use).
 
-## 7. Lab một PR cụ thể với ConfigMap
+## 7. Lab: One Specific PR with a ConfigMap
 
-### 7.1. Chuẩn bị trước khi gắn label
+### 7.1. Preparation Before Labeling
 
-Dùng cluster và repository lab, Argo CD/ApplicationSet controller hoạt động, CLI tương thích server, kubectl và jq. Lệnh bên dưới dùng Bash; PowerShell cần đổi biến, quote và nối dòng. Đây là hướng dẫn thực hành, không phải lệnh đã chạy trong môi trường của bạn.
+Use a lab cluster and repository, active Argo CD/ApplicationSet controllers, server-compatible CLI, `kubectl`, and `jq`. Commands below use Bash; PowerShell requires adapting variables, quoting, and line continuation. These are practice instructions, not commands already run in your environment.
 
 ```bash
 export KUBE_CONTEXT='training-lab'
@@ -144,9 +144,9 @@ argocd context
 argocd version --argocd-context "$ARGO_CONTEXT"
 ```
 
-Repo ví dụ là your-lab-org/preview-service. Thay owner/repo bằng repository thật ở mọi manifest. Ví dụ dùng PR number 17; thay tất cả số 17 tương ứng bằng PR lab thực tế, không chỉ sửa tên Application.
+The example repo is `your-lab-org/preview-service`. Replace owner/repo with your real repository across all manifests. Examples use PR number `17`; substitute all occurrences of `17` with your actual lab PR, not only in the Application name.
 
-Mở PR có file `preview/configmap.yaml`:
+Open a PR containing `preview/configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -159,17 +159,17 @@ data:
   message: reviewed-preview-content
 ```
 
-Không chứa credential hoặc dữ liệu thật. Chưa gắn label preview-approved. Ghi URL repository, PR number, base/head repository, author và head SHA đang review. Nếu là fork, kiểm tra Argo CD có thể lấy đúng commit qua source đã cố định; khi không resolve được, dừng để thiết kế cơ chế fetch/artifact tin cậy, không đổi repoURL thành URL bất kỳ từ PR.
+Include no credentials or real data. Do not attach the `preview-approved` label yet. Record repository URL, PR number, base/head repositories, author, and the head SHA under review. For forks, confirm Argo CD can fetch that commit through the fixed source; if unresolvable, stop and design a trusted fetch/artifact flow instead of templating `repoURL` from the PR.
 
-### 7.2. Chuẩn bị namespace và project quản trị riêng
+### 7.2. Prepare Separate Namespace and Governance Project
 
-Kiểm tra namespace pr-safe-17, set pr-safe-lab và Application pr-safe-17 chưa thuộc đối tượng khác rồi tạo namespace:
+Confirm namespace `pr-safe-17`, set `pr-safe-lab`, and Application `pr-safe-17` are unused, then create the namespace:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" create namespace pr-safe-17
 ```
 
-File quản trị `pr-preview-project.yaml` nằm ngoài quyền sửa của PR workload:
+Governance file `pr-preview-project.yaml`, kept outside PR workload edit permissions:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -190,17 +190,17 @@ spec:
       kind: ConfigMap
 ```
 
-Project không cho Secret, Pod, Deployment, Role, RoleBinding, Application hoặc ApplicationSet. Không cho tài nguyên cluster scope và không cho destination namespace argocd. Đây là allowlist cho manifest Argo CD sẽ triển khai, không thay đổi quyền Kubernetes thực tế của controller.
+The project disallows Secrets, Pods, Deployments, Roles, RoleBindings, Applications, and ApplicationSets. It forbids cluster-scoped resources and destination namespace `argocd`. Remember this is an allowlist on manifests Argo CD deploys; it does not alter the controller's underlying Kubernetes permissions.
 
-Trong lab cô lập có thể dùng destination nội bộ như trên. Hệ thống preview chạy mã thật cần credential đích/cluster sandbox có quyền thấp đã được kiểm chứng. Không thay cluster Secret của một installation đang dùng chung để áp dụng mẫu lab này.
+In an isolated lab, using the internal destination above works. Real preview platforms running code need low-privilege target clusters/credentials verified independently. Never alter a shared installation's cluster Secret just to match this lab example.
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" apply -f pr-preview-project.yaml
 ```
 
-### 7.3. Token khám phá không nằm trong PR
+### 7.3. Discovery Token Kept Outside the PR
 
-Quản trị viên cấp token API có quyền đọc PR của đúng repository qua cơ chế quản lý bí mật. Nếu lab dùng file token được bảo vệ ngoài Git:
+An administrator supplies an API token scoped to reading PRs on that exact repository via secret management. If the lab reads from a protected token file outside Git:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd create secret generic pr-discovery-token \
@@ -212,11 +212,11 @@ kubectl --context "$KUBE_CONTEXT" -n argocd label secret pr-discovery-token \
 kubectl --context "$KUBE_CONTEXT" -n argocd get secret pr-discovery-token --show-labels
 ```
 
-Đường dẫn là ví dụ; file thật chỉ chứa token hợp lệ, không có ký tự thừa và không được commit. Không in data Secret để chứng minh token đã tạo. Secret ở namespace argocd, không ở namespace workload PR. Credential clone Git được cấu hình riêng nếu repository private.
+The path is an example; the real file contains only a valid token with no trailing junk and must never be committed. Never dump Secret data to prove token creation. The Secret stays in namespace `argocd`, not the PR workload namespace. Git clone credentials are configured separately if the repo is private.
 
-### 7.4. ApplicationSet cố định project/repository và giới hạn đúng PR
+### 7.4. ApplicationSet Fixing Project/Repo and Scoping to One PR
 
-File quản trị `pr-safe-appset.yaml`:
+Governance file `pr-safe-appset.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -267,26 +267,26 @@ spec:
       syncPolicy: {}
 ```
 
-Không có automated hoặc RollingSync. ApplicationSet vẫn tự cập nhật targetRevision khi head đổi, nhưng Application workload không tự apply vì cấu hình lab không có cơ chế tự sync.
+There is no `automated` block or RollingSync. The ApplicationSet updates `targetRevision` when head moves, yet the Application workload does not auto-apply because lab config omits auto-sync.
 
-Source ép renderer plain directory và chỉ chọn configmap.yaml. Điều đó giới hạn phạm vi render trong lab; PR vẫn có thể sửa nội dung của chính file đó, vì vậy project và bước review manifest vẫn cần thiết. Không bật plugin hoặc đổi sang Helm chỉ để chạy file chưa đánh giá.
+The source forces plain directory rendering and selects only `configmap.yaml`. That narrows rendering scope in the lab; the PR can still alter the contents of that file, so the project and manifest review remain necessary. Never enable plugins or switch to Helm just to execute unvetted files.
 
-Label là tín hiệu khám phá, selector number là giới hạn inventory của lượt lab. Cả hai không phải bằng chứng commit đã được duyệt. Identity dùng PR number trong repository đã cố định, không dùng title hay head SHA để tạo tên Application mới theo từng commit.
+The label is a discovery signal, and the `number` selector caps the lab inventory. Neither proves the commit is approved. Identity uses the PR number within a fixed repository rather than `title` or `head_sha`, avoiding spawning new Applications per commit.
 
-### 7.5. Gắn label có kiểm soát và preview đúng inventory
+### 7.5. Apply Controlled Label and Preview Exact Inventory
 
-Reviewer kiểm tra nội dung PR và ghi head SHA cụ thể đã duyệt. Sau đó người có quyền quản lý workflow mới gắn label preview-approved. Đừng để tác giả tự gắn label như một cách tự cấp quyền triển khai nếu mô hình tin cậy không cho phép.
+A reviewer inspects the PR contents and records the specific approved head SHA. Only then does an actor with workflow permission attach the `preview-approved` label. Never let authors self-apply the label as a self-service deployment bypass if your trust model forbids it.
 
 ```bash
 argocd appset generate pr-safe-appset.yaml -o yaml \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Đầu ra phải đúng một Application pr-safe-17, project pr-preview, repository cố định, revision bằng head SHA được review, source path preview, destination pr-safe-17 và không có automated.
+Output must show exactly one Application `pr-safe-17`, project `pr-preview`, fixed repo, revision matching the reviewed head SHA, source path `preview`, destination `pr-safe-17`, and no `automated` policy.
 
-Nếu chưa có label hoặc PR không còn mở, tập có thể rỗng theo điều kiện khám phá. Trong giai đoạn bạn đang mong đợi một PR đã được duyệt, tập rỗng là điều cần giải thích trước khi tiếp tục; lỗi API không phải một tập rỗng hợp lệ.
+If unlabeled or if the PR is closed, the set can validly be empty per discovery criteria. When you expect an approved PR, an empty set needs investigation before continuing; API errors are never valid empty sets.
 
-Có thể kiểm tra tên với dry-run hiện hành:
+Validate names with current dry-run:
 
 ```bash
 if ! argocd appset create pr-safe-appset.yaml --dry-run -o json \
@@ -304,19 +304,19 @@ if ! jq -e '
 fi
 ```
 
-Điều chỉnh cách đọc output nếu phiên bản có schema khác sau khi đối chiếu tài liệu; không dùng fallback rỗng để bỏ qua lỗi. Preview Application không phải bước triển khai workload hoặc bằng chứng quyền đã đủ chặt. [appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/), [appset create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/).
+Adjust output parsing if your version uses a different schema after checking docs; never fall back to an empty default to mask errors. Previewing the Application is neither workload deployment nor proof that permissions are tight enough. [appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/), [appset create](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/).
 
-Quản trị viên tạo set từ nguồn quản trị đã review:
+Administrator creates the set from the reviewed governance source:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" apply -f pr-safe-appset.yaml
 ```
 
-Chờ controller sinh Application; kiểm tra owner reference về UID set hiện tại và các field quyền/source/destination. Không apply output Application riêng bằng tay để tạo đường quản lý song song.
+Wait for the controller to generate the Application; check its owner reference to the current set UID and verify permission, source, and destination fields. Never manually apply previewed Application YAML to create a parallel management path.
 
-### 7.6. Gắn approval vào repository, PR và SHA
+### 7.6. Bind Approval to Repository, PR, and SHA
 
-Một bản ghi approval tối thiểu:
+Minimal approval record:
 
 ```text
 SCM instance: github.com
@@ -329,15 +329,15 @@ Reviewer and time: ...
 Approval expires or becomes stale when head changes: yes
 ```
 
-Head SHA phải được lấy từ PR/API tin cậy rồi đối chiếu nội dung đã review, không lấy từ một chuỗi do title/comment của tác giả cung cấp.
+The head SHA must come from the trusted PR/API and match reviewed contents, never from a string pasted into a PR title or author comment.
 
-Trong shell của người thực hiện triển khai đã được cấp quyền:
+In the authorized deployer's shell:
 
 ```bash
 export APPROVED_SHA='replace-with-the-reviewed-head-commit-sha'
 ```
 
-Không copy nguyên placeholder. Với GitHub lab dùng SHA-1 đầy đủ, kiểm tra biến là 40 ký tự hex:
+Do not copy the placeholder literally. For GitHub labs using full SHA-1 hashes, check for 40 hex characters:
 
 ```bash
 if ! printf '%s' "$APPROVED_SHA" | jq -R -e 'test("^[0-9a-f]{40}$")' >/dev/null; then
@@ -346,9 +346,9 @@ if ! printf '%s' "$APPROVED_SHA" | jq -R -e 'test("^[0-9a-f]{40}$")' >/dev/null;
 fi
 ```
 
-Đây là kiểm tra hình thức, không xác minh commit đã được duyệt. Cơ chế approval bên ngoài vẫn phải quyết định SHA đó được phép triển khai.
+This is a syntax check, not approval verification. An external approval mechanism must still attest that this SHA is cleared for deployment.
 
-### 7.7. Kiểm tra Application có đúng giới hạn trước render/sync
+### 7.7. Verify Application Matches Boundaries Before Render/Sync
 
 ```bash
 if ! argocd app get pr-safe-17 -o json --argocd-context "$ARGO_CONTEXT" \
@@ -377,11 +377,11 @@ if ! jq -e --arg sha "$APPROVED_SHA" '
 fi
 ```
 
-Thay repository literal trong gate cùng với manifest. Kiểm tra này dùng snapshot Application; nó không khóa object khỏi mọi cập nhật sau đó. Vì PR head có thể đổi giữa các bước, lần sync phải chỉ rõ SHA đã duyệt, không chỉ gọi sync vào “revision hiện tại” một cách ngầm định.
+Substitute your real repository literal in the gate alongside the manifest. This check validates a snapshot of the Application; it does not lock the object against subsequent edits. Because PR head can move between steps, the sync call itself must pass the approved SHA explicitly rather than implicitly syncing "whatever revision is current."
 
-Lab không có Helm parameters, Kustomize overrides, multiple sources hay plugin. Khi mở rộng, những field đó cũng cần nằm trong review/policy; chỉ kiểm tra project và repoURL chưa đủ chứng minh manifest render giống checkout được duyệt.
+The lab uses no Helm parameters, Kustomize overrides, multiple sources, or plugins. When expanding beyond plain manifests, include all those fields in reviews and policy gates; checking `project` and `repoURL` alone cannot prove rendered manifests match a reviewed checkout.
 
-### 7.8. Render và diff tại SHA đã duyệt
+### 7.8. Render and Diff at the Approved SHA
 
 ```bash
 argocd app manifests pr-safe-17 --revision "$APPROVED_SHA" \
@@ -391,13 +391,13 @@ argocd app diff pr-safe-17 --revision "$APPROVED_SHA" \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Review output ở đúng revision: trong lab chỉ có ConfigMap preview-message, đúng data, không có tài nguyên quản trị, hook hoặc namespace khác. Diff có thể dùng exit code biểu thị có khác biệt; cần phân biệt diff dự kiến với lỗi render/API.
+Review output at that exact revision: in the lab only ConfigMap `preview-message` appears, with expected data and no management resources, hooks, or stray namespaces. `diff` uses exit codes to signal differences; distinguish expected diffs from render/API errors.
 
-Các lệnh render/diff không tự duyệt nội dung. Nếu output có Secret hay dữ liệu nhạy cảm ngoài dự kiến, xử lý qua kênh phù hợp và không đăng toàn bộ artifact lên PR công khai. [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/), [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+Render/diff commands do not auto-approve contents. If unexpected Secrets or sensitive data show up, escalate through secure channels without posting full artifacts onto public PRs. [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/), [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-### 7.9. Sync đúng SHA bằng danh tính triển khai tin cậy
+### 7.9. Sync Exact SHA with a Trusted Deployment Identity
 
-Người hoặc bot triển khai phải là danh tính được quản trị, có scope đúng Application và không chạy mã PR trong tiến trình giữ credential đó. Thực hiện:
+The deploying user or bot must be a managed identity scoped to the right Application and never execute untrusted PR code inside the process holding those credentials. Run:
 
 ```bash
 argocd app sync pr-safe-17 --revision "$APPROVED_SHA" \
@@ -406,13 +406,13 @@ argocd app wait pr-safe-17 --operation --timeout 120 \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Revision tường minh giữ operation nhắm đúng commit đã duyệt ngay cả khi generator nhận head mới sau bước kiểm tra. Không dùng --retry-refresh để tự chuyển retry sang revision mới chưa được duyệt. Không thay SHA bằng tên branch ở bước cuối. [app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+An explicit revision pins the operation to the approved commit even if the generator picks up a newer head afterward. Never pass `--retry-refresh` to let retries silently jump to an unreviewed revision. Never replace the SHA with a branch name at the final step. [app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
-Một số installation yêu cầu quyền override khi truyền revision tường minh. Từ Argo CD 3.2 có cấu hình `application.sync.requireOverridePrivilegeForRevisionSync` để kiểm soát đường này. Không cấp override rộng cho tác giả PR hoặc tắt kiểm tra chỉ để lệnh thành công; danh tính release/bot được tin cậy và giới hạn scope phải được thiết kế trước. [RBAC override](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#the-override-action).
+Some installations require `override` privilege when passing an explicit revision. Since Argo CD 3.2, `application.sync.requireOverridePrivilegeForRevisionSync` controls this path. Never grant broad `override` rights to PR authors or turn off checks just to make the command succeed; design a scoped, trusted release/bot identity beforehand. [RBAC override](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#the-override-action).
 
-Nếu môi trường không cho phép cách sync revision này, dùng quy trình promotion tin cậy pin Application desired về SHA đã được duyệt rồi triển khai qua đường được phê duyệt. Không tự mở quyền. Một approval catalog hoặc manifest quản trị riêng chứa SHA approved là cách tách giá trị đang được PR đề nghị khỏi giá trị thực sự được phép deploy.
+If your environment forbids explicit revision sync, use a trusted promotion flow pinning the Application's desired revision to the approved SHA and syncing through the approved path. Never self-escalate permissions. Keeping a separate approval catalog or governance manifest holding approved SHAs decouples PR proposals from what is actually cleared to deploy.
 
-Đọc operation result và workload:
+Inspect the operation result and workload:
 
 ```bash
 argocd app get pr-safe-17 -o json --argocd-context "$ARGO_CONTEXT" \
@@ -428,33 +428,33 @@ kubectl --context "$KUBE_CONTEXT" -n pr-safe-17 \
   get configmap preview-message -o yaml
 ```
 
-approvedRevisionApplied phải true và data đúng nội dung reviewed. Nếu head mới xuất hiện trong lúc thao tác, Application có thể OutOfSync với desired mới; đó không phải lý do tự sync thêm. Ghi lại trạng thái và chờ approval mới.
+`approvedRevisionApplied` must be `true` and data must match reviewed contents. If a new head arrived mid-operation, the Application may turn `OutOfSync` against the new desired SHA; that is no reason to sync again automatically. Record the state and wait for fresh approval.
 
-## 8. Thử head đổi nhưng label còn để kiểm tra gate
+## 8. Test Changing Head While Retaining the Label to Verify the Gate
 
-Trên PR lab, sửa message trong ConfigMap và push commit mới nhưng giữ label preview-approved. Đây là thay đổi dữ liệu vô hại để chứng minh một approval cũ không tự bao phủ commit mới.
+In the lab PR, edit the ConfigMap message and push a new commit while leaving the `preview-approved` label attached. This harmless data change demonstrates that an old approval does not carry over to a new commit.
 
-Sau controller reconcile:
+After controller reconciliation:
 
-| Thành phần | Trạng thái cần thấy |
+| Component | Expected State |
 | --- | --- |
-| PR number và Application name | Giữ nguyên |
-| Head SHA/targetRevision được generator yêu cầu | Đổi sang commit mới |
-| Label preview-approved | Có thể vẫn còn |
-| ConfigMap live | Giữ nội dung approved trước vì chưa có sync mới |
-| Gate so với APPROVED_SHA cũ | Dừng vì desired SHA đã đổi |
+| PR number and Application name | Unchanged |
+| Head SHA/`targetRevision` requested by generator | Updates to new commit |
+| `preview-approved` label | May remain present |
+| Live ConfigMap | Keeps prior approved contents since no new sync ran |
+| Gate vs. old `APPROVED_SHA` | Halts because desired SHA changed |
 
-Không auto-sync và không có controller điều phối sync khác là điều kiện của lab. Kiểm tra account/audit nếu workload tự đổi ngoài dự kiến.
+No auto-sync and no external sync-orchestrating controller are prerequisites of the lab. Inspect accounts and audit logs if the workload changes unexpectedly.
 
-Để triển khai commit mới, review lại nội dung và rendered manifest, tạo approval cho SHA mới rồi thực hiện lại gate/sync. Với automation thật, sự kiện head thay đổi nên làm approval cũ hết hiệu lực trong hệ thống phê duyệt, không chỉ thêm một lời nhắc ở comment.
+To deploy the new commit, re-review its contents and rendered manifests, issue a fresh approval for the new SHA, and rerun the gate and sync. In real automation, a head-change event should invalidate prior approvals in the approval system rather than just posting a reminder comment.
 
-Có thể thay title PR thành một chuỗi bất thường nhưng vô hại, chẳng hạn nhiều dấu câu hoặc xuống dòng, rồi preview lại. Project, repoURL, destination và Secret reference phải giữ nguyên vì template không dùng title ở những vị trí đó. Bài tập không cần thử đọc Secret hoặc gửi credential ra ngoài để chứng minh ranh giới.
+You can also set the PR title to an unusual yet harmless string—such as punctuation or newlines—and re-run preview. `project`, `repoURL`, `destination`, and Secret references must remain intact because the template never places `title` in those positions. The exercise needs no attempts to exfiltrate Secrets or leak credentials to verify the boundary.
 
-## 9. Kiểm tra quyền bằng cả trường hợp được phép và bị từ chối
+## 9. Verify Permissions with Both Allowed and Denied Cases
 
-Dùng tài khoản đại diện cho từng vai trò, không dùng admin để kết luận mọi người đã bị giới hạn. Argo CD RBAC và Kubernetes RBAC là hai hệ thống quyền khác nhau.
+Test with accounts representing each role rather than using an admin account to claim everyone else is restricted. Argo CD RBAC and Kubernetes RBAC are two separate authorization systems.
 
-Ví dụ kiểm tra Argo CD theo người đang đăng nhập:
+Example Argo CD checks for the currently logged-in user:
 
 ```bash
 argocd account can-i get applications pr-preview/pr-safe-17 \
@@ -464,82 +464,82 @@ argocd account can-i update applicationsets pr-preview/pr-safe-lab \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Với người xem PR, chỉ các quyền đã phân công được phép; không được sửa project hoặc set. Với người/bot release, kiểm tra quyền sync đúng Application và quyền revision override theo thiết kế. Đừng giả định thiếu một rule allow đã đủ nếu policy.default hoặc nhóm SSO khác vẫn cấp quyền rộng. [account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
+PR viewers should get only assigned read rights, with zero rights to edit projects or sets. Release users/bots should hold sync on the specific Application and revision override per design. Never assume omitting one `allow` rule suffices if `policy.default` or another SSO group grants broad access. [account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
 
-Ma trận kiểm tra gợi ý:
+Suggested test matrix:
 
-| Danh tính/đường truy cập | Hành động | Kết quả cần theo thiết kế |
+| Identity / Access Path | Action | Expected Result per Design |
 | --- | --- | --- |
-| Tác giả PR | Sửa code/manifest trong PR | Được phép trong repo của họ |
-| Tác giả PR | Sửa ApplicationSet/AppProject hoặc Secret Argo CD | Bị từ chối |
-| Reviewer workflow | Gắn label tham gia preview | Chỉ khi đã được cấp quyền SCM |
-| Bot release | Sync đúng SHA đã approved của app lab | Được phép theo quy trình |
-| Người xem preview | Override local manifest, đổi destination | Bị từ chối |
-| Credential deploy preview | Ghi ConfigMap trong namespace lab | Được phép nếu cần |
-| Credential deploy preview | Đọc Secret quản trị hoặc ghi namespace khác | Bị từ chối |
+| PR author | Edit code/manifests in PR | Allowed in their repo |
+| PR author | Edit ApplicationSet/AppProject or Argo CD Secrets | Denied |
+| Workflow reviewer | Apply preview opt-in label | Only when granted SCM permission |
+| Release bot | Sync exact approved SHA of lab app | Allowed per workflow |
+| Preview viewer | Override local manifests, change destination | Denied |
+| Preview deploy credential | Write ConfigMap inside lab namespace | Allowed as needed |
+| Preview deploy credential | Read admin Secrets or write other namespaces | Denied |
 
-Chỉ kiểm tra quyền deploy bằng danh tính Kubernetes thực sự được Argo CD sử dụng cho destination. Chạy kubectl auth can-i bằng context admin cá nhân không chứng minh controller ít quyền. Nếu dùng impersonation để kiểm tra, quản trị viên cần có quyền phù hợp và biết chính xác principal đang đánh giá.
+Verify deploy permissions using the actual Kubernetes identity Argo CD uses for that destination. Running `kubectl auth can-i` under your personal admin context does not prove the controller is low-privilege. If using impersonation to test, administrators need proper permissions and must know the exact principal being evaluated.
 
-### 9.1. Kiểm tra âm tính với manifest vô hại
+### 9.1. Negative Test with Harmless Manifests
 
-Ở một lượt lab riêng hoặc branch thử nghiệm chưa được duyệt để sync, thay kind trong file preview thành một loại ngoài allowlist, dùng dữ liệu giả không nhạy cảm. Render và kiểm tra policy để xác nhận nó bị loại trước triển khai. Không dùng production Secret, credential thật hoặc payload đọc dữ liệu để kiểm tra.
+In a separate lab run or unapproved test branch never cleared for sync, change the resource kind in the preview file to an unlisted kind using nonsensitive dummy data. Render and check policy to verify it is rejected before deployment. Never use production Secrets, real credentials, or data-reading payloads for testing.
 
-Trong lab chính, AppProject chỉ cho ConfigMap. Thêm Pod, Secret, RoleBinding hay ApplicationSet không nên được chấp nhận như workload hợp lệ chỉ vì chúng nằm trong repository được phép. Nếu policy gate/render validator của tổ chức chưa bắt được, dừng trước sync để sửa lớp kiểm tra.
+In the main lab, the AppProject allows only ConfigMaps. Adding a Pod, Secret, RoleBinding, or ApplicationSet must not pass as a valid workload simply because it resides in an allowed repository. If your org's policy gates or render validators miss it, stop before syncing and fix the check layer.
 
-Với kiểm tra cần xác nhận enforcement Argo CD/Kubernetes, chỉ thực hiện ở môi trường lab với tài nguyên vô hại và tiêu chí thất bại rõ ràng. Không coi việc diff hiện một tài nguyên là bằng chứng nó đã được cho phép apply; xem condition/operation và xác nhận đối tượng không được tạo.
+When testing Argo CD/Kubernetes enforcement itself, run only in a lab using harmless resources and clear failure criteria. Do not treat `diff` displaying a resource as proof it is allowed to apply; check conditions/operations and confirm the object was never created.
 
-### 9.2. Kiểm tra số lượng và destination
+### 9.2. Check Counts and Destinations
 
-Giới hạn đúng PR number trong lab giúp chỉ sinh một Application. Khi mở rộng nhiều PR, đặt ngân sách số Application, namespace và thời gian sống. Người đóng góp tạo nhiều PR không nên có thể làm cạn tài nguyên preview ngoài kế hoạch.
+Scoping to one PR number keeps the lab to a single Application. When scaling to many PRs, enforce budgets on Application count, namespaces, and TTLs. Contributors opening many PRs must not exhaust preview capacity unexpectedly.
 
-Kiểm tra cả metadata.namespace do manifest workload khai báo, destination của Application và quyền Kubernetes thực tế. Namespace riêng không tự tạo ranh giới mạng/compute cứng; kết quả cần được đánh giá theo lớp isolation triển khai. Không mở destination thành argocd hoặc mọi namespace chỉ để một manifest thử nghiệm sync được.
+Inspect `metadata.namespace` inside workload manifests, Application destinations, and real Kubernetes permissions together. Separate namespaces alone do not create hard network or compute isolation; assess outcomes against your actual isolation layers. Never widen destination to `argocd` or `*` just to let one test manifest sync.
 
-## 10. Mô hình tự động hóa mạnh hơn cho nhiều PR
+## 10. Stronger Automation Model for Multiple PRs
 
-Khi muốn auto-sync preview, không chỉ bật automated trong template hiện tại rồi giữ nguyên quy trình duyệt bằng label. Cần một đường quyết định tin cậy:
+To enable auto-sync previews, do not merely flip `automated` on in the current template while keeping label-based approval. Build a trusted decision pipeline:
 
 ```text
-PR head được đề nghị
+Proposed PR head
         ↓
-Kiểm tra code + rendered manifest + policy trong môi trường không giữ credential rộng
+Inspect code + rendered manifests + policy in an environment without broad credentials
         ↓
-Bản ghi approved: repo identity + PR number + head SHA + policy version
+Approved record: repo identity + PR number + head SHA + policy version
         ↓
-Thành phần tin cậy xuất cấu hình/artifact được phép triển khai
+Trusted component publishes cleared config/artifact for deployment
         ↓
-Argo CD sync vào sandbox với credential giới hạn
+Argo CD syncs into sandbox with constrained credentials
 ```
 
-Bản ghi approved không do mã PR tùy ý ghi. Khi SHA thay đổi, component tin cậy không được tự coi bản ghi cũ là approval cho head mới. Cần thu hồi/đánh dấu stale hoặc chờ review lại theo chính sách.
+Approved records must never be writable by arbitrary PR code. When the SHA changes, the trusted component must never reuse an old approval for the new head. Invalidate/mark stale automatically or require re-review per policy.
 
-Build artifact cũng cần gắn với nội dung đã kiểm tra, chẳng hạn digest được xác minh trong quy trình build. Một tag mutable mang tên PR không chứng minh image hiện tại tương ứng SHA approved. Không đưa token release vào job build mã fork không đáng tin cậy.
+Build artifacts must also bind to inspected contents, such as verified digests produced by the build pipeline. A mutable tag named after the PR does not prove the current image matches the approved SHA. Never expose release tokens inside build jobs running untrusted fork code.
 
-Nếu dùng Helm/Kustomize hoặc plugin, kiểm tra dependency/remote source và môi trường render. Renderer nhìn manifest từ PR là một ranh giới xử lý dữ liệu cần được quản lý; project ở tầng apply không phải sandbox cho mọi công cụ render.
+When using Helm, Kustomize, or plugins, audit dependencies, remote sources, and the rendering environment. Renderers parsing PR manifests form a managed data-processing boundary; an AppProject at the apply layer is not a sandbox for arbitrary rendering tools.
 
-Chọn mức tự động hóa theo khả năng isolation và kiểm chứng thực tế. Lab ConfigMap chỉ thiết lập nguyên tắc phân quyền/approval, chưa cung cấp một nền tảng chạy mã tùy ý từ mọi fork.
+Choose automation levels aligned with your verified isolation capabilities. A ConfigMap lab establishes authorization/approval principles; it does not provide a sandbox for running arbitrary code from any fork.
 
-## 11. Sự cố thường gặp và bằng chứng cần thu
+## 11. Common Failures and Evidence to Collect
 
-| Hiện tượng | Hướng điều tra |
+| Symptom | Where to Investigate |
 | --- | --- |
-| Application chọn project ngoài preview | Project bị template hóa, override template hoặc nguồn quản trị không được bảo vệ |
-| Token API hợp lệ nhưng không clone được Git | Credential Git, URL, fork SHA accessibility và quyền repository |
-| Head đổi, workload tự cập nhật | Auto-sync, RollingSync, bot hoặc người có quyền sync ngoài quy trình |
-| Có label approved nhưng SHA chưa review | Workflow approval không gắn với commit hoặc chưa làm stale khi push |
-| Project từ chối tài nguyên | Manifest PR vượt kind/destination, không nên mở quyền ngay để bỏ lỗi |
-| TokenRef bị từ chối | Secret name/key, namespace và strict-mode label; không dump token |
-| API request đi sai host | Endpoint/allowlist/network policy và quyền sửa ApplicationSet |
-| Tài khoản viewer sửa được set/project | policy.default, nhóm SSO hoặc Kubernetes RBAC trực tiếp đang cấp quyền |
+| Application selects project outside preview | Templated project, template overrides, or unprotected governance source |
+| Valid API token fails to clone Git | Git credentials, URL, fork SHA reachability, and repository rights |
+| Workload auto-updates on head change | Auto-sync, RollingSync, bot, or user syncing out of workflow |
+| `approved` label present yet unreviewed SHA | Approval workflow unbound to commit or not invalidated on push |
+| Project rejects resources | PR manifest exceeds allowed kind/destination; do not widen permissions just to clear error |
+| `tokenRef` rejected | Secret name/key, namespace, and strict-mode label; never dump token |
+| API requests hit wrong host | Endpoint/allowlist/network policy and ApplicationSet edit permissions |
+| Viewer account can edit set/project | `policy.default`, SSO groups, or direct Kubernetes RBAC granting access |
 
-Bằng chứng hữu ích gồm ApplicationSet UID/generation, tên project, source URL không chứa credential, PR number, discovered SHA, approved SHA, operation revision, condition/error và thời điểm. Không đăng token, private key hay toàn bộ Secret lên PR/ticket.
+Useful evidence includes ApplicationSet UID/generation, project name, credential-free source URL, PR number, discovered SHA, approved SHA, operation revision, conditions/errors, and timestamps. Never post tokens, private keys, or full Secrets to PRs or tickets.
 
-Nếu nghi credential đã lộ, thu hồi/rotate ở hệ thống cấp danh tính và kiểm tra log/audit phù hợp; chỉ xóa Kubernetes Secret chưa hoàn tất thu hồi. Xác định credential API/Git/cluster nào thực sự bị ảnh hưởng để xử lý đúng phạm vi.
+If credential exposure is suspected, revoke/rotate at the identity provider and audit logs accordingly; deleting a Kubernetes Secret alone does not complete revocation. Identify exactly which API, Git, or cluster credentials were exposed to scope remediation accurately.
 
-## 12. Dọn preview khi PR đóng hoặc hết hạn
+## 12. Cleaning Up Previews When PRs Close or Expire
 
-PR đóng hoặc mất điều kiện label/selector có thể làm Application rời tập sinh. Việc Application bị xóa và workload được giữ hay xóa còn phụ thuộc policy/finalizer, không chỉ trạng thái PR.
+Closed PRs or lost label/selector matches can drop Applications from the generated set. Whether Applications are deleted and whether workloads persist or vanish depends on policies and finalizers, not PR state alone.
 
-Lab dùng preserveResourcesOnDeletion=true nên cần inventory tài nguyên còn lại. Giữ nguồn quản trị không tạo lại set, rồi xóa set bằng orphan nếu muốn kiểm soát từng đối tượng:
+Because the lab uses `preserveResourcesOnDeletion=true`, inventory remaining resources. Ensure the governance source will not recreate the set, then delete the set with orphan if you want item-by-item control:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n argocd \
@@ -548,48 +548,48 @@ kubectl --context "$KUBE_CONTEXT" -n argocd \
 kubectl --context "$KUBE_CONTEXT" -n argocd get application pr-safe-17 -o yaml
 ```
 
-Nếu Application còn và mục đích là dọn ConfigMap lab, sau khi kiểm tra đúng đối tượng:
+If the Application remains and your goal is cleaning up the lab ConfigMap, after confirming the exact target:
 
 ```bash
 argocd app delete pr-safe-17 --cascade=true --argocd-context "$ARGO_CONTEXT"
 ```
 
-Cascade yêu cầu xóa tài nguyên Application quản lý và có thể thêm finalizer, dù set trước đó dùng preserve=true. Nếu Application đã bị xóa khi PR rời tập nhưng ConfigMap còn, kiểm tra UID/chủ quản rồi xóa đúng ConfigMap lab trực tiếp; không tạo lại Application chỉ để dọn.
+Cascade requests deleting Application-managed resources and can add finalizers even when the set previously used `preserve=true`. If the Application was already deleted when the PR left the set while the ConfigMap remained, verify UID/ownership and delete that exact lab ConfigMap directly; never recreate an Application solely to clean up.
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n pr-safe-17 get configmap preview-message
 ```
 
-Chỉ gỡ namespace/project và credential riêng của lab khi không còn phụ thuộc. Thu hồi token ở SCM nếu không còn dùng. Với platform preview thật, có owner và TTL cho workload/namespace còn lại, không để mã PR giữ tài nguyên vô thời hạn sau khi workflow kết thúc.
+Remove the lab namespace, project, and dedicated credentials only once no dependencies remain. Revoke the SCM token if no longer needed. In real preview platforms, assign owners and TTLs for leftover workloads/namespaces so PR code cannot hold resources indefinitely after workflows finish.
 
-## 13. Tự kiểm tra hiểu biết
+## 13. Check Your Understanding
 
-**1. Dữ liệu PR được trả qua API có token có trở thành dữ liệu tin cậy không?**
+**1. Does PR data returned over a token-authenticated API become trusted data?**
 
-Không. Token xác thực đường API; title, branch và nội dung commit vẫn do các chủ thể khác nhau kiểm soát.
+No. The token authenticates the API channel; titles, branches, and commit contents remain controlled by external actors.
 
-**2. Normalize branch rồi dùng làm project có giải quyết quyền không?**
+**2. Does normalizing a branch name and using it as `project` solve authorization?**
 
-Không. Normalize xử lý ký tự, không quyết định project đó được phép cho người đóng góp sử dụng.
+No. Normalization sanitizes characters; it does not decide whether contributors are allowed to use that project.
 
-**3. Pin targetRevision=head_sha có đồng nghĩa SHA được approved không?**
+**3. Does pinning `targetRevision=head_sha` mean the SHA is approved?**
 
-Không. Head mới là giá trị đang được PR đề nghị. Approval phải gắn với SHA đã review cụ thể.
+No. A fresh head is merely what the PR proposes. Approval must bind to a specific reviewed SHA.
 
-**4. Vì sao không đặt API token trong namespace preview?**
+**4. Why avoid placing API tokens inside preview namespaces?**
 
-Nếu mã PR được chạy bằng workload có khả năng dùng tài nguyên cùng namespace, token có thể nằm trong phạm vi nó tiếp cận. Credential quản trị phải tách khỏi workload không tin cậy.
+If PR code runs in workloads able to read resources in the same namespace, tokens fall within reach. Administrative credentials must stay separate from untrusted workloads.
 
-**5. Không cho kind Secret có đủ bảo vệ Secret sẵn có khỏi một Pod được phép tạo không?**
+**5. Is disallowing kind `Secret` sufficient to protect existing Secrets from a permitted Pod?**
 
-Không. Cần đánh giá quyền tạo workload, mount resources, ServiceAccount, admission và isolation thực tế.
+No. Evaluate workload creation rights, resource mounts, ServiceAccounts, admission policies, and actual isolation.
 
-**6. Escape templatePatch bằng toJson có thay thế allowlist quyền không?**
+**6. Does escaping `templatePatch` with `toJson` replace permission allowlists?**
 
-Không. Escape bảo vệ cấu trúc dữ liệu; vẫn phải giới hạn trường và giá trị được quyền ảnh hưởng.
+No. Escaping protects data syntax; you must still constrain which fields and values inputs may affect.
 
-**7. Label approved còn sau push commit mới thì phải làm gì?**
+**7. What must happen if an `approved` label survives pushing a new commit?**
 
-Làm approval cũ stale theo workflow, giữ gate không triển khai SHA chưa duyệt và review lại commit mới trước khi cấp phép.
+Invalidate the stale approval in your workflow, keep the gate blocking unreviewed SHAs, and re-review the new commit before authorizing deployment.
 
-Một cơ chế preview an toàn cần để PR đề nghị nội dung, còn cấu hình quản trị và danh tính triển khai quyết định phạm vi được phép. Project cố định, credential tách biệt, sandbox phù hợp và approval gắn với revision cùng tạo nên ranh giới có thể kiểm chứng.
+A safe preview design lets PRs propose contents while governance configs and deployment identities enforce what is allowed. Fixed projects, isolated credentials, proper sandboxing, and revision-bound approvals together form a verifiable boundary.

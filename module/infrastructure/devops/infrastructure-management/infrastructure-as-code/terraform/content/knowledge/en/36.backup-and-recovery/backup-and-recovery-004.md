@@ -1,48 +1,48 @@
-# Khôi phục bản state đã xác minh và kiểm tra lineage cùng serial
+# Restoring Verified State and Checking Lineage and Serial
 
-Trong chương **Sao lưu và khôi phục** của module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, bài học này hướng dẫn cách chọn và khôi phục một bản Terraform state đáng tin cậy. Trước khi thay thế state đang dùng, người vận hành cần xác nhận đúng backend và workspace, kiểm tra nguồn gốc bản sao, đối chiếu `lineage` và `serial`, rồi so sánh nội dung state với hạ tầng thực tế. Những bước này giúp tránh gắn nhầm state vào một môi trường khác hoặc làm Terraform hiểu sai quyền sở hữu tài nguyên.
+In the **Backup and Recovery** chapter of the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this lesson guides you through selecting and restoring a trustworthy Terraform state copy. Before replacing the active state, operators must confirm the exact backend and workspace, verify the copy's origin, compare `lineage` and `serial`, and compare state contents against real infrastructure. These steps help prevent attaching the wrong state to another environment or causing Terraform to misunderstand resource ownership.
 
-Terraform state lưu ánh xạ giữa địa chỉ tài nguyên trong cấu hình và đối tượng thực tế mà Terraform quản lý, cùng các thuộc tính cần thiết để lập kế hoạch thay đổi. State không phải bản sao lưu của máy ảo, cơ sở dữ liệu hay dữ liệu ứng dụng. Khôi phục state chỉ khôi phục thông tin quản lý của Terraform; thao tác đó không tự đưa hạ tầng về trạng thái cũ. Vì vậy, một bản state cũ chỉ an toàn khi người vận hành đã xác minh nó mô tả đúng những đối tượng đang tồn tại và hiểu các thay đổi đã xảy ra kể từ thời điểm bản sao được tạo.
+Terraform state stores the mapping between resource addresses in configuration and the real objects Terraform manages, along with attributes needed to plan changes. State is not a backup of VMs, databases, or application data. Restoring state only restores Terraform's management metadata; it does not revert infrastructure to an older state. Therefore, an older state copy is only safe when the operator has verified it accurately describes existing objects and understands all changes that occurred since the copy was created.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của Terraform state trong việc theo dõi tài nguyên và phân biệt state với bản sao lưu dữ liệu hạ tầng.
-- Xác định đúng backend, workspace và phạm vi môi trường trước khi khôi phục.
-- Đọc và diễn giải `lineage` cùng `serial` trong state, hiểu ý nghĩa của các kiểm tra an toàn khi đẩy state.
-- Đánh giá nguồn gốc, tính toàn vẹn và mức độ phù hợp của một bản sao state.
-- Thực hiện quy trình khôi phục có kiểm soát, giữ lại bản state hiện tại và xác minh kết quả bằng plan.
+- Explain the role of Terraform state in tracking resources and distinguish state from infrastructure data backups.
+- Identify the right backend, workspace, and environment scope before restoring.
+- Read and interpret `lineage` and `serial` in state, and understand the safety checks during state push.
+- Evaluate the origin, integrity, and suitability of a state copy.
+- Execute a controlled recovery procedure, preserve the current state, and verify results with `plan`.
 
-## 1. State chứa gì và vì sao khôi phục cần thận trọng?
+## 1. What Does State Contain and Why Does Restoration Require Caution?
 
-Trong mỗi lần làm việc, Terraform dùng state để biết một địa chỉ như `aws_instance.app` hoặc `kubernetes_namespace_v1.orders` đang đại diện cho đối tượng nào. State có thể chứa:
+In every run, Terraform uses state to know which object an address like `aws_instance.app` or `kubernetes_namespace_v1.orders` represents. State can contain:
 
-- Địa chỉ tài nguyên và module trong cấu hình Terraform.
-- ID của đối tượng trên nền tảng đích, chẳng hạn ID instance, ARN, tên namespace hoặc định danh tài nguyên khác.
-- Các thuộc tính đã đọc từ provider, thông tin phụ thuộc và dữ liệu đầu ra.
-- Thông tin nội bộ về phiên bản định dạng state, lịch sử state và phiên bản Terraform đã ghi state.
+- Resource and module addresses in the Terraform configuration.
+- Object IDs on the target platform, such as instance IDs, ARNs, namespace names, or other resource identifiers.
+- Attributes read from providers, dependency metadata, and output values.
+- Internal metadata about the state format version, state history, and the Terraform version that wrote the state.
 
-State thường chứa dữ liệu nhạy cảm, kể cả những giá trị được đánh dấu `sensitive` trong cấu hình. Đánh dấu `sensitive` chủ yếu kiểm soát cách Terraform hiển thị giá trị trong đầu ra; nó không tự loại bỏ dữ liệu khỏi state. Vì vậy, file state và bản sao lưu phải được bảo vệ như một kho bí mật: mã hóa khi lưu và truyền, giới hạn quyền đọc, kiểm soát bản sao và tránh đưa vào Git, artifact công khai hoặc log CI.
+State frequently contains sensitive data, including values marked `sensitive` in configuration. Marking `sensitive` primarily controls how Terraform displays values in output; it does not strip data from state. Therefore, state files and backups must be protected like a secrets store: encrypted at rest and in transit, read-restricted, copy-controlled, and kept out of Git, public artifacts, and CI logs.
 
-| Thành phần | Vai trò | Khi khôi phục cần kiểm tra |
+| Component | Role | What to verify during recovery |
 |---|---|---|
-| Backend | Nơi Terraform đọc và ghi state, có thể kèm khóa và lịch sử phiên bản | Backend, bucket/container, key hoặc đường dẫn state có đúng môi trường không |
-| Workspace | Phân tách các state theo workspace trong một cấu hình | Workspace hiện tại có đúng với bản sao được chọn không |
-| Resource address | Định danh tài nguyên trong cấu hình Terraform | Địa chỉ có còn phù hợp với mã nguồn hiện tại không |
-| Resource ID | Liên kết địa chỉ Terraform với đối tượng thật | Đối tượng có tồn tại và đúng tài nguyên dự kiến không |
-| `lineage` | Nhận diện một dòng lịch sử state | Bản sao có thuộc cùng state lineage không |
-| `serial` | Số thứ tự snapshot state trong cùng lineage | Bản sao có cũ hơn state hiện tại không và vì sao |
+| Backend | Where Terraform reads and writes state, possibly with locking and version history | Do the backend, bucket/container, key, or state path match the environment? |
+| Workspace | Separates states per workspace within one configuration | Does the current workspace match the selected copy? |
+| Resource address | Resource identifier in Terraform configuration | Does the address still align with current source code? |
+| Resource ID | Links a Terraform address to a real object | Does the object exist and is it the intended resource? |
+| `lineage` | Identifies a continuous state history stream | Does the copy belong to the same state lineage? |
+| `serial` | Sequential snapshot number within the same lineage | Is the copy older than the current state, and why? |
 
-Khôi phục state khác với khôi phục dữ liệu ứng dụng. Ví dụ, nếu một cơ sở dữ liệu bị xóa, việc đưa state cũ trở lại có thể khiến Terraform nghĩ cơ sở dữ liệu vẫn được quản lý theo ánh xạ cũ, nhưng nó không tái tạo dữ liệu đã mất. Nếu một instance đã được thay thế sau thời điểm sao lưu, state cũ có thể vẫn trỏ tới ID của instance trước đó. Trong cả hai trường hợp, cần khôi phục tài nguyên hoặc dữ liệu theo quy trình riêng trước khi đồng bộ lại state.
+Restoring state differs from restoring application data. For instance, if a database is deleted, bringing back an older state can make Terraform believe the database is still managed under the old mapping, but it does not recreate lost data. If an instance was replaced after the backup timestamp, an older state may still point to the previous instance's ID. In both cases, resources or data must be restored under a separate procedure before resynchronizing state.
 
-## 2. Hiểu `lineage` và `serial`
+## 2. Understanding `lineage` and `serial`
 
-Mỗi state có trường `lineage`, thường là một UUID được tạo khi một dòng state mới được khởi tạo. Các bản cập nhật tiếp nối cùng một lịch sử state giữ nguyên lineage. Trường này giúp Terraform phân biệt hai state có nội dung trông tương tự nhưng thực chất thuộc các lịch sử quản lý khác nhau.
+Every state has a `lineage` field, typically a UUID generated when a new state stream is initialized. Subsequent updates along the same state history preserve the same lineage. This field helps Terraform distinguish two states that look similar in content but belong to different management histories.
 
-Trường `serial` là số thứ tự của snapshot trong cùng lineage. Khi Terraform ghi một state mới, serial được tăng lên. Serial giúp phát hiện trường hợp một bản sao cũ sắp ghi đè state mới hơn. Nó không phải thời gian tạo bản sao, không phải số lần chạy `terraform apply`, và cũng không đại diện cho phiên bản của mã nguồn.
+The `serial` field is the sequential snapshot number within the same lineage. Each time Terraform writes a new state, `serial` increments. Serial helps detect when an older copy is about to overwrite a newer state. It is neither the backup creation timestamp, nor the count of `terraform apply` runs, nor the source code version.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -53,153 +53,153 @@ Ví dụ minh họa:
 }
 ```
 
-Các giá trị trong ví dụ chỉ nhằm minh họa cấu trúc metadata. Không chỉnh sửa thủ công `lineage` hoặc `serial` để làm cho một bản sao có vẻ hợp lệ. Trường `version` trong ví dụ là phiên bản định dạng state; nó có ý nghĩa khác với `serial`.
+The values in this example only illustrate metadata structure. Do not manually edit `lineage` or `serial` to make a copy appear valid. The `version` field in the example is the state format version; it has a different meaning from `serial`.
 
-### Diễn giải khi so sánh hai state
+### Interpreting Comparisons Between Two States
 
-| Kết quả so sánh | Ý nghĩa có thể có | Hành động phù hợp |
+| Comparison result | Possible meaning | Appropriate action |
 |---|---|---|
-| Cùng lineage, bản sao có serial thấp hơn | Bản sao thuộc cùng lịch sử nhưng cũ hơn snapshot hiện tại | Xác minh các thay đổi sau snapshot; chỉ khôi phục khi có lý do và kế hoạch rõ ràng |
-| Cùng lineage, bản sao có serial cao hơn | Bản sao có thể chứa một snapshot mới hơn state đang được đọc | Kiểm tra nguồn và lịch sử; xác nhận đúng workspace và backend trước khi dùng |
-| Khác lineage | Hai state thuộc các lịch sử khác nhau hoặc đã chọn nhầm môi trường/bản sao | Dừng khôi phục và điều tra nguồn gốc; không ép ghi đè chỉ để vượt kiểm tra |
-| Cùng lineage, cùng serial | Hai bản sao có cùng số thứ tự trong một lịch sử | Vẫn phải so sánh nội dung, nguồn lưu và đối tượng thực tế; serial bằng nhau không chứng minh file giống hệt |
+| Same lineage, candidate has lower serial | Copy belongs to the same history but is older than the current snapshot | Verify changes after the snapshot; restore only with a clear reason and plan |
+| Same lineage, candidate has higher serial | Copy may contain a newer snapshot than the state being read | Check origin and history; confirm exact workspace and backend before using |
+| Different lineage | Two states belong to different histories, or wrong environment/copy selected | Stop recovery and investigate origin; never force overwrite just to bypass the check |
+| Same lineage, same serial | Two copies share the same sequence number in one history | Still compare contents, storage source, and real objects; equal serial does not prove identical files |
 
-Khi dùng `terraform state push`, Terraform kiểm tra lineage và serial của state đích để ngăn ghi đè nhầm một state khác hoặc state mới hơn. Theo mặc định, lệnh từ chối state có lineage khác và từ chối bản sao có serial thấp hơn state đang lưu. Tùy chọn `-force` bỏ qua những kiểm tra an toàn này. Vì vậy, `-force` không phải cách xử lý thông thường cho lỗi push; nó chỉ có thể được cân nhắc trong một quy trình khôi phục có phê duyệt, sau khi đã lưu bản hiện tại và chứng minh được bản sao cần phục hồi.
+When using `terraform state push`, Terraform checks the `lineage` and `serial` of the target state to prevent accidentally overwriting a different or newer state. By default, the command rejects state with a different lineage and rejects copies with a lower serial than the stored state. The `-force` option bypasses these safety checks. Therefore, `-force` is not a routine way to handle push errors; it may only be considered in an approved recovery workflow after saving the current state and proving the candidate copy is the one that must be restored.
 
-## 3. Xác minh đúng bản sao trước khi khôi phục
+## 3. Verifying the Right Copy Before Recovery
 
-Một bản state có JSON hợp lệ vẫn có thể là bản sao sai môi trường hoặc không còn mô tả đúng hạ tầng. Cần xác minh cả nguồn gốc lẫn nội dung.
+A state copy with valid JSON can still be from the wrong environment or no longer accurately describe infrastructure. Verify both origin and content.
 
-### Xác nhận đích khôi phục
+### Confirming the Recovery Target
 
-Trước tiên, kiểm tra cấu hình root module, backend, workspace và thông tin tài khoản hoặc project của provider. Trong một tổ chức có nhiều tài khoản, vùng và cluster, cần đối chiếu cả provider alias và các biến môi trường được pipeline truyền vào. Không dựa riêng vào tên workspace vì tên đó không chứng minh backend key, tài khoản cloud hoặc cluster đang được chọn là đúng.
+First, inspect the root module configuration, backend, workspace, and provider account or project information. In an organization with multiple accounts, regions, and clusters, also check provider aliases and environment variables passed by pipelines. Do not rely solely on workspace name because it does not prove the selected backend key, cloud account, or cluster is correct.
 
-Các lệnh chỉ đọc có thể hỗ trợ kiểm tra:
+Read-only commands can assist verification:
 
 ```bash
 terraform workspace show
 terraform state pull
 ```
 
-`terraform workspace show` hiển thị workspace đang chọn. `terraform state pull` đọc state hiện tại từ backend đang cấu hình và in nội dung state ra đầu ra chuẩn. Nếu lưu kết quả ra file để giữ bản trước khôi phục, hãy đặt file trong vùng lưu trữ hạn chế quyền truy cập vì nội dung có thể chứa bí mật. Không gửi nội dung state vào ticket, chat hoặc log thông thường.
+`terraform workspace show` displays the currently selected workspace. `terraform state pull` reads the current state from the configured backend and prints it to standard output. If saving output to a file to preserve the pre-recovery state, place the file in access-restricted storage because it may contain secrets. Do not paste state contents into tickets, chat, or ordinary logs.
 
-Nếu workspace hoặc backend không đúng, dừng lại và sửa lựa chọn môi trường theo quy trình vận hành trước khi tiếp tục. Không dùng bản sao state để thử đoán backend key hay workspace.
+If the workspace or backend is wrong, stop and fix the environment selection per operational procedures before continuing. Do not use a state copy to guess backend keys or workspaces.
 
-### Xác minh nguồn và thời điểm của bản sao
+### Verifying Source and Timestamp of the Copy
 
-Ưu tiên bản sao đến từ lịch sử phiên bản của backend, hệ thống backup được kiểm soát hoặc một quy trình export đã ghi nhận rõ nguồn. Đối chiếu:
+Prefer copies from backend version history, controlled backup systems, or documented export procedures with a clear origin. Cross-check:
 
-- Backend, key hoặc đường dẫn state và workspace mà bản sao đại diện.
-- Thời điểm tạo, người hoặc pipeline tạo bản sao, lý do tạo và mã lần triển khai liên quan.
-- `lineage`, `serial`, phiên bản định dạng state và phiên bản Terraform đã ghi snapshot.
-- Kích thước file, checksum nếu hệ thống backup cung cấp, và kết quả kiểm tra tính toàn vẹn.
-- Nhật ký thay đổi, plan đã lưu, lịch sử pipeline và các thay đổi hạ tầng sau thời điểm snapshot.
+- Backend, state key or path, and workspace the copy represents.
+- Creation time, user or pipeline that created it, reason for creation, and related deployment ID.
+- `lineage`, `serial`, state format version, and Terraform version that wrote the snapshot.
+- File size, checksum if provided by the backup system, and integrity check results.
+- Change logs, saved plans, pipeline history, and infrastructure changes after the snapshot timestamp.
 
-Thời gian lưu file chỉ là một dấu hiệu, không đủ để kết luận đó là bản mới nhất hoặc bản đúng. Một bản sao được tạo sau có thể đã chứa trạng thái sai do thao tác nhầm. Ngược lại, bản sao cũ hơn có thể là bản cuối cùng được xác minh tốt trước khi state bị hỏng. Cần kết hợp metadata với lịch sử thay đổi và trạng thái tài nguyên thực tế.
+File modification time is only one indicator, insufficient to conclude it is the latest or right copy. A later copy may already contain a broken state from a mistaken operation. Conversely, an older copy may be the last confirmed good version before state corruption. Combine metadata with change history and actual resource status.
 
-### Kiểm tra nội dung và ánh xạ tài nguyên
+### Inspecting Contents and Resource Mappings
 
-Đọc metadata của bản sao trong môi trường bảo mật và kiểm tra danh sách địa chỉ, module, ID đối tượng cùng các thuộc tính quan trọng. Đối chiếu những đối tượng có rủi ro cao như database, volume, network, IAM role, Kubernetes cluster và tài nguyên có tên hoặc ID dễ nhầm giữa môi trường. Xác minh một số ID bằng API đọc của nền tảng đích hoặc công cụ vận hành phù hợp.
+Read the copy's metadata in a secure environment and inspect the list of addresses, modules, object IDs, and key attributes. Cross-check high-risk objects such as databases, volumes, networks, IAM roles, Kubernetes clusters, and resources with easily confused names or IDs across environments. Verify several IDs via target platform read APIs or appropriate operational tools.
 
-Nếu state có địa chỉ không còn trong mã nguồn, hãy xác định đó là tài nguyên đã bị bỏ quản lý có chủ đích, thay đổi module, hay dấu hiệu chọn nhầm bản sao. Nếu mã nguồn có tài nguyên mới hơn snapshot, xác định tài nguyên đó đã được tạo thật chưa và có được một state khác quản lý không. Không tự xóa hoặc sửa các mục trong file JSON để làm cho danh sách trông khớp.
+If state contains an address no longer in source code, determine whether it was intentionally unmanaged, refactored across modules, or indicates the wrong copy was chosen. If source code has resources newer than the snapshot, determine whether those resources were already created and whether another state manages them. Do not manually delete or edit entries in the JSON file to make the list appear to match.
 
-Nếu lineage khác với state hiện tại, hãy dừng. Có thể đã chọn state của workspace khác, backend khác, một lần khởi tạo mới hoặc một bản sao thuộc dự án khác. Chỉ tiếp tục sau khi nguồn gốc được làm rõ và quy trình chuyển state phù hợp đã được chọn.
+If `lineage` differs from the current state, stop. You may have selected state from another workspace, another backend, a fresh initialization, or a copy from a different project. Proceed only after its origin is clarified and an appropriate state transition process is chosen.
 
-## 4. Quy trình khôi phục có kiểm soát
+## 4. Controlled Recovery Procedure
 
-Khôi phục là thay đổi có ảnh hưởng lớn vì mọi lần plan/apply sau đó sẽ dựa trên state vừa phục hồi. Thực hiện theo trình tự sau:
+Recovery is a high-impact change because all subsequent plan/apply runs will rely on the restored state. Follow this sequence:
 
-1. **Dừng các writer.** Tạm dừng pipeline và thao tác Terraform của người vận hành đang có thể ghi vào cùng state. Xác nhận không có apply, refresh hoặc thao tác state đang chạy. Dùng cơ chế khóa của backend; không vô hiệu hóa khóa chỉ để lệnh chạy tiếp.
-2. **Xác nhận môi trường.** Kiểm tra root module, backend, key, workspace, tài khoản/project, vùng và provider alias. Ghi nhận đích dự kiến trong biên bản thay đổi.
-3. **Giữ bản hiện tại.** Nếu state hiện tại còn đọc được, xuất một bản sao riêng trước khi thay thế. Nếu state không đọc được, giữ nguyên phiên bản backend hiện tại và metadata phục vụ điều tra. Bảo vệ bản sao này như dữ liệu bí mật.
-4. **Chọn bản sao đã xác minh.** Kiểm tra nguồn, checksum nếu có, lineage, serial, danh sách tài nguyên và đối chiếu các thay đổi sau thời điểm snapshot. Xác định rõ tài nguyên nào có thể đã được tạo, thay thế hoặc xóa kể từ đó.
-5. **Chọn cách phục hồi phù hợp với backend.** Nếu backend có lịch sử phiên bản, dùng quy trình phục hồi phiên bản được hỗ trợ và bảo đảm mọi writer vẫn bị tạm dừng. Với remote backend, có thể dùng `terraform state push` để đẩy một file state đã xác minh; lệnh này dùng kiểm tra lineage/serial và cơ chế khóa của backend theo mặc định. Không thay trực tiếp object state khi các tiến trình khác còn hoạt động.
-6. **Chỉ xử lý kiểm tra bị từ chối sau khi điều tra.** Nếu Terraform báo lineage khác hoặc serial đích cao hơn, dừng và xác minh lại. Không thêm `-force` theo phản xạ. Chỉ dùng cơ chế vượt kiểm tra nếu đã chứng minh bản sao là state cần phục hồi, lưu được bản hiện tại, có người chịu trách nhiệm phê duyệt và có phương án quay lại.
-7. **Đọc lại state sau phục hồi.** Lấy state từ đúng backend/workspace, xác nhận lineage và serial đúng với bản sao đã chọn, đồng thời kiểm tra địa chỉ và ID của các tài nguyên quan trọng.
-8. **Kiểm tra plan trước khi mở lại triển khai.** Chạy plan ở chế độ refresh-only để xem khác biệt giữa state và hạ tầng thực tế, sau đó chạy plan thông thường để so sánh với cấu hình hiện tại. Điều tra mọi đề xuất tạo, xóa hoặc thay thế ngoài dự kiến. Chưa apply cho tới khi các khác biệt được giải thích và kế hoạch được xem xét.
-9. **Mở lại pipeline có kiểm soát.** Ghi nhận snapshot đã phục hồi, kết quả xác minh và người phê duyệt. Chỉ cho phép một luồng triển khai ghi state trong thời điểm chuyển tiếp; sau đó khôi phục lịch chạy bình thường.
+1. **Stop writers.** Pause pipelines and operator Terraform commands capable of writing to the same state. Confirm no apply, refresh, or state operation is running. Use backend locking; do not disable locking just to force commands through.
+2. **Confirm the environment.** Verify root module, backend, key, workspace, account/project, region, and provider aliases. Record the intended target in the change log.
+3. **Preserve current state.** If current state is still readable, export a separate copy before replacing it. If unreadable, preserve the current backend version and metadata for investigation. Protect this copy as confidential data.
+4. **Select the verified copy.** Check origin, checksum if available, `lineage`, `serial`, and resource list, and reconcile changes after the snapshot timestamp. Clearly identify which resources may have been created, replaced, or deleted since then.
+5. **Choose a backend-appropriate restore method.** If the backend has version history, use its supported version restore process and keep all writers paused. For remote backends, `terraform state push` can upload a verified state file; this command enforces lineage/serial checks and backend locking by default. Do not replace the state object directly while other processes remain active.
+6. **Handle rejected checks only after investigation.** If Terraform reports a lineage mismatch or a higher target serial, stop and re-verify. Do not add `-force` reflexively. Only use an override if you have proved the copy is the state to restore, saved the current state, obtained owner approval, and prepared a rollback plan.
+7. **Read back state after recovery.** Pull state from the exact backend/workspace, confirm `lineage` and `serial` match the chosen copy, and verify addresses and IDs of critical resources.
+8. **Check plan before re-enabling deployments.** Run a refresh-only plan to inspect differences between state and actual infrastructure, then run a standard plan to compare against current configuration. Investigate every unexpected create, delete, or replace proposal. Do not apply until differences are explained and the plan is reviewed.
+9. **Re-enable pipelines under control.** Record the restored snapshot, verification results, and approver. Allow only one deployment stream to write state during the transition window, then restore normal schedules.
 
-Ví dụ lệnh đẩy bản sao đã xác minh tới remote backend:
+Example command to push a verified copy to a remote backend:
 
 ```bash
 terraform state push ./verified-state.tfstate
 ```
 
-Chỉ chạy lệnh sau khi xác nhận đúng backend và workspace, tạm dừng các writer, bảo vệ bản state hiện tại và hoàn tất việc xác minh file đầu vào. `terraform state push` không phải lệnh để khôi phục dữ liệu ứng dụng hoặc đưa tài nguyên cloud về phiên bản cũ.
+Run the command only after confirming the right backend and workspace, pausing writers, protecting the current state, and completing input file verification. `terraform state push` is not a command to restore application data or roll cloud resources back to an older version.
 
-Với backend hỗ trợ versioning, phục hồi phiên bản ở tầng backend có thể là lựa chọn phù hợp hơn. Tuy nhiên, thao tác trực tiếp trên object lưu state có thể bỏ qua khóa mà Terraform thường sử dụng. Vì thế cần tạm dừng mọi writer và làm theo hướng dẫn phục hồi của backend, sau đó đọc lại state bằng Terraform để xác minh. Không để việc phục hồi phiên bản làm mất lịch sử các phiên bản state trước đó.
+With backends supporting versioning, restoring at the backend layer may be preferable. However, acting directly on the state storage object may bypass locks Terraform normally uses. Therefore, pause all writers and follow backend restore instructions, then read state back via Terraform to verify. Do not let version restoration discard previous state version history.
 
-## 5. Xác minh sau khi khôi phục
+## 5. Post-Recovery Verification
 
-Việc lệnh phục hồi kết thúc thành công chỉ chứng minh thao tác ghi đã hoàn tất. Chưa thể kết luận state đã an toàn để tiếp tục apply. Cần xác minh độc lập theo ba lớp.
+A recovery command completing without error only proves the write finished. You cannot yet conclude state is safe for further applies. Verify independently across three layers.
 
-### Xác minh metadata và nội dung state
+### Verifying Metadata and State Content
 
-Đọc lại state từ đúng backend và workspace. So sánh lineage với bản sao đã chọn; kiểm tra serial phản ánh snapshot dự kiến và không bị chỉnh sửa thủ công. Xác nhận các địa chỉ quan trọng vẫn ánh xạ tới đúng ID đối tượng. Có thể dùng các lệnh đọc state như:
+Read state back from the right backend and workspace. Compare `lineage` with the selected copy; check `serial` reflects the expected snapshot and was not manually edited. Confirm critical addresses still map to the right object IDs. State inspection commands can be used:
 
 ```bash
 terraform state list
 terraform state show 'aws_instance.app'
 ```
 
-`terraform state list` liệt kê các địa chỉ đang có trong state hiện hành; `terraform state show` hiển thị chi tiết một địa chỉ. Các đầu ra có thể chứa thuộc tính nhạy cảm, vì vậy chỉ thực hiện trong terminal được kiểm soát và không lưu log công khai. Thay địa chỉ ví dụ bằng địa chỉ thực tế của cấu hình.
+`terraform state list` lists addresses present in the active state; `terraform state show` shows details for one address. Outputs may contain sensitive attributes, so run them only in controlled terminals and avoid saving to public logs. Replace the example address with an actual configuration address.
 
-### So sánh state với hạ tầng thực tế
+### Comparing State with Real Infrastructure
 
-Plan ở chế độ refresh-only giúp Terraform đọc trạng thái hiện tại từ provider và cho biết những cập nhật state nào cần thiết để phản ánh hạ tầng đang tồn tại. Xem kỹ các tài nguyên bị đánh dấu không còn tồn tại, các ID thay đổi và thuộc tính có khác biệt. Không tự động áp dụng refresh-only plan nếu chưa xác minh nguyên nhân; một lần refresh có thể cập nhật state theo hạ tầng hiện tại và làm mất dấu ánh xạ mà nhóm đang cần điều tra.
+A refresh-only plan tells Terraform to read current status from providers and shows which state updates are needed to reflect existing infrastructure. Carefully review resources marked as nonexistent, changed IDs, and differing attributes. Do not automatically apply a refresh-only plan before verifying the cause; a refresh can overwrite state to match current infrastructure and erase mapping clues the team needs to investigate.
 
-Tiếp theo, chạy một plan thông thường để so sánh state đã phục hồi với cấu hình mong muốn. Đọc kỹ các thao tác `create`, `update`, `delete` và `replace`. Một loạt thao tác tạo mới có thể cho thấy state đang thiếu tài nguyên thật; một loạt thao tác xóa hoặc thay thế có thể cho thấy ID hoặc thuộc tính trong state không khớp. Dừng triển khai nếu plan có tác động chưa giải thích được.
+Next, run a standard plan to compare the restored state with desired configuration. Carefully inspect `create`, `update`, `delete`, and `replace` actions. A batch of creations may indicate state is missing real resources; a batch of deletions or replacements may indicate mismatched IDs or attributes in state. Halt deployments if the plan shows unexplained impact.
 
-### Xác minh quyền sở hữu và quan hệ phụ thuộc
+### Verifying Ownership and Dependencies
 
-Kiểm tra tài nguyên quan trọng bằng API đọc của nền tảng đích, dashboard vận hành hoặc công cụ quan sát phù hợp. Xác nhận Terraform đang quản lý đúng tài nguyên và không có state khác cùng nhận quyền quản lý một đối tượng. Kiểm tra các quan hệ phụ thuộc như instance và volume, cluster và node pool, database và subnet, hoặc namespace và tài nguyên Kubernetes liên quan.
+Check critical resources using target platform read APIs, operational dashboards, or suitable observability tools. Confirm Terraform manages the right resources and no other state claims ownership over the same object. Check dependency relationships such as instances and volumes, clusters and node pools, databases and subnets, or namespaces and related Kubernetes resources.
 
-Nếu một đối tượng thực tế đã tồn tại nhưng không có trong state phục hồi, cần đánh giá quy trình import có kiểm soát thay vì tạo mới. Nếu state trỏ tới một đối tượng không còn tồn tại, xác minh lịch sử xóa và tác động trước khi để Terraform tạo lại hoặc bỏ mục đó. Mỗi tài nguyên nên có một nguồn quản lý rõ ràng để tránh hai state hoặc hai công cụ cùng thao tác lên một đối tượng.
+If a real object exists but is missing from the restored state, evaluate a controlled import procedure instead of creating a new one. If state points to a nonexistent object, verify deletion history and impact before letting Terraform recreate it or drop that entry. Every resource should have one clear management source so two states or tools never act on the same object.
 
-## 6. Ví dụ tình huống: bản sao có serial thấp hơn
+## 6. Scenario Example: Candidate Copy Has a Lower Serial
 
-Giả sử state đang lưu ở backend có `lineage` là `L` và `serial` là `58`. Nhóm tìm thấy một snapshot được tạo trước một sự cố, cũng có lineage `L` nhưng serial là `54`. Snapshot này có vẻ là bản cuối cùng trước khi một lần ghi state lỗi xảy ra.
+Suppose the backend currently holds state with `lineage` `L` and `serial` `58`. The team finds a snapshot created before an incident, also with lineage `L` but `serial` `54`. This snapshot appears to be the last version before a faulty state write occurred.
 
-Không thể kết luận snapshot 54 an toàn chỉ vì lineage khớp. Nhóm cần tìm hiểu bốn lần ghi state tiếp theo đã phản ánh những gì: tài nguyên nào được tạo, cập nhật, thay thế hoặc xóa; pipeline nào đã chạy; và hạ tầng thực tế hiện đang chứa những ID nào. Nếu các thay đổi sau serial 54 chỉ là cập nhật state có thể tái đồng bộ an toàn, việc phục hồi có thể phù hợp. Nếu sau đó nhóm đã tạo một database hoặc thay thế một volume, snapshot 54 có thể không còn mô tả đúng tài nguyên đang chạy.
+You cannot conclude snapshot 54 is safe solely because lineage matches. The team must find out what the subsequent four state writes reflected: which resources were created, updated, replaced, or deleted; which pipelines ran; and what IDs real infrastructure currently holds. If changes after serial 54 were only state updates that can be safely resynchronized, restoration may be suitable. If a database was subsequently created or a volume replaced, snapshot 54 may no longer accurately describe running resources.
 
-Khi đẩy snapshot 54 bằng `terraform state push`, Terraform có thể từ chối vì state đích có serial cao hơn. Đây là tín hiệu bảo vệ cần được điều tra. Nhóm lưu bản state serial 58, tạm dừng các writer, xác minh nội dung snapshot 54 và lập kế hoạch xử lý những thay đổi phát sinh sau snapshot. Chỉ sau khi quy trình phục hồi được phê duyệt mới chọn cách ghi lại state. Nếu lineage của snapshot là `M` thay vì `L`, nhóm phải dừng để xác định vì sao hai lịch sử state khác nhau; không dùng `-force` để che khuất sự không nhất quán đó.
+When pushing snapshot 54 with `terraform state push`, Terraform may reject it because the target state has a higher serial. This is a protective signal requiring investigation. The team saves the serial 58 state, pauses writers, verifies snapshot 54 contents, and plans how to handle changes made after the snapshot. Only after the recovery procedure is approved should state overwriting proceed. If the snapshot's lineage were `M` instead of `L`, the team must stop to determine why two state histories differ; do not use `-force` to mask that inconsistency.
 
-Sau phục hồi, nhóm đọc lại state, kiểm tra các ID quan trọng, chạy refresh-only plan và plan thông thường. Chỉ khi các đề xuất thay đổi khớp với tình trạng hạ tầng và cấu hình đã được giải thích, nhóm mới mở lại pipeline apply.
+After restoring, the team reads state back, checks key IDs, runs a refresh-only plan, and runs a standard plan. Only when proposed changes match the explained infrastructure status and configuration does the team re-enable the apply pipeline.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Terraform báo lineage không khớp | Chọn nhầm state, workspace, backend hoặc một state mới được khởi tạo độc lập | Dừng thao tác; xác minh nguồn gốc và đích state |
-| Terraform báo state đích có serial cao hơn | Bản sao đầu vào cũ hơn state hiện tại | So sánh lịch sử thay đổi và nội dung; chỉ phục hồi khi có quyết định rollback rõ ràng |
-| State push bị từ chối do đang có khóa | Một tiến trình khác đang giữ lock hoặc lock chưa được giải phóng | Xác minh tiến trình sở hữu lock; không dùng `-lock=false` để vượt qua |
-| State được khôi phục nhưng plan đề xuất tạo lại nhiều tài nguyên | State thiếu địa chỉ hoặc ID không khớp với hạ tầng | Dừng apply; đối chiếu tài nguyên thực tế, backend và bản sao đã chọn |
-| Plan đề xuất xóa hoặc thay thế tài nguyên quan trọng | Snapshot cũ, khác cấu hình hoặc tài nguyên đã bị thay thế ngoài Terraform | Xác minh ID và lịch sử thay đổi; không chấp nhận plan cho tới khi hiểu tác động |
-| Không đọc được file state | File bị hỏng, không đầy đủ, sai định dạng hoặc bị cắt khi sao chép | Lấy lại bản sao từ nguồn có kiểm chứng; xác minh checksum và định dạng |
-| State đã khôi phục nhưng không biết ai đã thay đổi | Thiếu lịch sử backup, log pipeline hoặc audit | Giữ nguyên bằng chứng, đối chiếu version history và log; bổ sung quy trình ghi nhận lần sau |
+| Terraform reports lineage mismatch | Wrong state, workspace, backend selected, or newly initialized independent state | Stop operation; verify state origin and target |
+| Terraform reports target state has higher serial | Input copy is older than current state | Compare change history and contents; restore only on explicit rollback decision |
+| State push rejected due to active lock | Another process holds the lock or lock was not released | Verify process owning the lock; do not use `-lock=false` to bypass |
+| State restored but plan proposes recreating many resources | State lacks addresses or IDs mismatch infrastructure | Stop apply; compare actual resources, backend, and chosen copy |
+| Plan proposes deleting or replacing critical resources | Old snapshot, different config, or resource replaced outside Terraform | Verify IDs and change history; do not accept plan until impact is understood |
+| Unable to read state file | File corrupted, incomplete, malformed, or truncated during copy | Re-acquire copy from verified source; check checksum and format |
+| State restored but unknown who made changes | Missing backup history, pipeline logs, or audit | Preserve evidence, correlate version history and logs; add tracking next time |
 
-Không chỉnh trực tiếp JSON state để sửa lineage, serial, resource ID hoặc thuộc tính. Khi chỉ một tài nguyên bị lệch, các thao tác state có phạm vi hẹp như import hoặc move có thể phù hợp hơn việc thay toàn bộ state, nhưng cần được lập kế hoạch và xem xét riêng. Nếu nguyên nhân là backend hoặc workspace sai, hãy sửa đích vận hành trước khi thử phục hồi lần nữa.
+Do not edit state JSON directly to fix `lineage`, `serial`, resource IDs, or attributes. When only one resource has drifted, narrower state operations like `import` or `move` may be more appropriate than replacing the entire state, though they still require planning and separate review. If the cause is the wrong backend or workspace, fix the operational target before attempting recovery again.
 
-## 8. Hồ sơ khôi phục và phòng ngừa tái diễn
+## 8. Recovery Record and Prevention
 
-Mỗi lần khôi phục nên có một hồ sơ ngắn, đủ để người khác tái dựng quyết định:
+Each recovery should leave a brief record sufficient for others to reconstruct the decision:
 
-- Môi trường, root module, backend, state key và workspace được phục hồi.
-- Nguồn bản sao, thời điểm tạo, checksum nếu có, lineage và serial.
-- Lineage và serial của state trước khôi phục, cùng vị trí lưu bản sao dự phòng của state đó.
-- Sự cố dẫn đến khôi phục và các thay đổi hạ tầng phát sinh sau snapshot.
-- Phương thức phục hồi, trạng thái khóa, người thực hiện và người phê duyệt.
-- Kết quả đọc lại state, refresh-only plan, plan thông thường và các kiểm tra tài nguyên thực tế.
-- Các hành động tiếp theo, bao gồm import hoặc đồng bộ có kiểm soát nếu còn tài nguyên chưa được ánh xạ.
+- Environment, root module, backend, state key, and workspace recovered.
+- Backup source, creation timestamp, checksum if available, `lineage`, and `serial`.
+- Pre-recovery state `lineage` and `serial`, plus backup storage location of that state.
+- Incident triggering recovery and infrastructure changes occurring after the snapshot.
+- Recovery method, lock status, operator, and approver.
+- Results of reading back state, refresh-only plan, standard plan, and real resource checks.
+- Follow-up actions, including controlled imports or synchronization if unmapped resources remain.
 
-Để giảm khả năng phải phục hồi khẩn cấp, hãy bật versioning hoặc cơ chế lưu nhiều phiên bản ở backend nếu được hỗ trợ, thiết lập retention phù hợp, mã hóa state và giới hạn quyền đọc. Tạo bản sao trước các thao tác state có rủi ro, kiểm tra khả năng phục hồi định kỳ và ghi nhận lineage/serial trong hồ sơ vận hành. Kiểm thử quy trình phục hồi trong môi trường cô lập để nhóm hiểu cách khóa, chọn phiên bản và xác minh plan trước khi gặp sự cố production.
+To reduce emergency recovery risks, enable versioning or multi-version storage on the backend where supported, configure appropriate retention, encrypt state, and restrict read permissions. Create copies before risky state operations, periodically test recoverability, and record `lineage`/`serial` in operational records. Test recovery procedures in an isolated environment so the team understands locking, version selection, and plan verification before a production incident occurs.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. `lineage` giúp phân biệt điều gì giữa hai file state?
-2. Vì sao `serial` thấp hơn không tự động chứng minh một bản sao là sai, nhưng vẫn cần điều tra trước khi khôi phục?
-3. Khi `terraform state push` từ chối vì lineage khác, cần xác minh những thông tin nào trước khi quyết định bước tiếp theo?
-4. Vì sao phải lưu bản state hiện tại trước khi phục hồi một snapshot cũ?
-5. Sau khi khôi phục, plan ở chế độ refresh-only và plan thông thường giúp phát hiện những loại sai lệch nào?
+1. What does `lineage` help distinguish between two state files?
+2. Why does a lower `serial` not automatically prove a copy is wrong, yet still require investigation before restoring?
+3. When `terraform state push` rejects due to a different lineage, what information must be verified before deciding the next step?
+4. Why must the current state be saved before restoring an older snapshot?
+5. After restoring, what types of discrepancies do a refresh-only plan and a standard plan help detect?
 
-Khôi phục Terraform state là quyết định về quyền sở hữu và ánh xạ tài nguyên. Hãy xác minh backend, workspace, nguồn snapshot, lineage, serial và các ID thực tế trước khi ghi state. Sau khi khôi phục, đọc lại state và xem xét plan cho tới khi mọi thay đổi đều có lời giải thích rõ ràng.
+Recovering Terraform state is a decision about resource ownership and mappings. Verify the backend, workspace, snapshot source, `lineage`, `serial`, and actual IDs before writing state. After recovery, read state back and inspect `plan` until every proposed change has a clear explanation.

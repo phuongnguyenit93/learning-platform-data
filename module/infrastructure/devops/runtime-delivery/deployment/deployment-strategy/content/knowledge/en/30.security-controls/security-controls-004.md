@@ -1,160 +1,160 @@
-# Bảo vệ nhóm thử nghiệm khỏi truy cập ngoài phạm vi cho phép
+# Protecting Test Cohorts from Out-of-Scope Access
 
-## 1. Vì sao nhóm thử nghiệm cần được bảo vệ riêng?
+## 1. Why Do Test Cohorts Need Dedicated Protection?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk levels; practice shifting traffic, checking health, observing releases, ensuring data compatibility, and rolling back on Kubernetes or cloud platforms.
 
-Khi phát hành phiên bản mới, nhóm vận hành thường tạo phạm vi thử nghiệm giới hạn: nhân viên QA, tenant beta, tester được chỉ định, một số request được chọn hoặc một pool backend chỉ phục vụ kiểm tra. Nhóm này giúp xác minh candidate trước khi mở rộng ra toàn bộ người dùng.
+When releasing a new version, operations teams often define a limited test scope: QA staff, beta tenants, designated testers, a selected subset of requests, or a backend pool serving tests only. This cohort helps validate the candidate before rolling out to all users.
 
-Nếu phạm vi thử nghiệm không được bảo vệ, người ngoài nhóm có thể truy cập candidate hoặc dữ liệu thử nghiệm. Các rủi ro thường gặp:
+If the test scope is unprotected, outsiders can reach the candidate or test data. Common risks include:
 
-- Người dùng đoán được URL preview và truy cập trực tiếp.
-- Client tự gửi header X-Test-Group để giả danh tester.
-- Ingress có xác thực nhưng origin hoặc Service vẫn truy cập được trực tiếp.
-- Một tenant được phép thử nghiệm có thể đọc dữ liệu tenant khác.
-- Feature flag bật candidate cho sai user hoặc sai môi trường.
-- Pod candidate gọi được API quản trị hoặc database vượt quyền cần thiết.
-- Token cũ tiếp tục được chấp nhận sau khi tester bị gỡ khỏi nhóm.
-- Cache dùng chung key khiến response của candidate hoặc tenant này lộ sang nhóm khác.
-- Log, trace hoặc dashboard để lộ payload và dữ liệu nhạy cảm.
-- Route hoặc quyền truy cập còn mở sau khi kết thúc thử nghiệm.
+- Users guessing the preview URL and accessing it directly.
+- Clients sending an `X-Test-Group` header to impersonate a tester.
+- Ingress enforcing authentication while the origin or Service remains directly reachable.
+- A permitted beta tenant reading another tenant's data.
+- Feature flags enabling the candidate for the wrong users or wrong environment.
+- Candidate Pods calling administrative APIs or databases beyond required permissions.
+- Stale tokens continuing to work after a tester is removed from the cohort.
+- Shared caches using keys that leak responses across cohorts or tenants.
+- Logs, traces, or dashboards exposing sensitive payloads and data.
+- Preview routes or access grants remaining open after testing ends.
 
-Bảo vệ nhóm thử nghiệm cần nhiều lớp: xác định thành viên, xác thực danh tính, kiểm tra quyền ở từng request, giới hạn đường mạng, cô lập dữ liệu, giới hạn quyền service và ghi audit. Tỷ lệ Canary nhỏ hoặc URL khó đoán không phải cơ chế kiểm soát truy cập.
+Protecting test cohorts requires multiple layers: membership definition, identity authentication, per-request authorization, network path restriction, data isolation, scoped service permissions, and audit logging. A small Canary percentage or an obscure URL is not an access control mechanism.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xác định phạm vi thử nghiệm và tài sản cần bảo vệ.
-2. Phân biệt cohort routing với authorization.
-3. Xác thực người dùng và service bằng identity đáng tin cậy.
-4. Áp dụng deny-by-default và least privilege.
-5. Ngăn truy cập trực tiếp vào origin, Pod hoặc backend candidate.
-6. Cô lập tenant, dữ liệu, session và cache.
-7. Giới hạn quyền Kubernetes RBAC, NetworkPolicy và ServiceAccount.
-8. Bảo vệ secret, pipeline và cấu hình feature flag.
-9. Kiểm thử cả đường truy cập hợp lệ và các trường hợp bị từ chối.
-10. Thu hồi quyền và đóng phạm vi thử nghiệm an toàn sau release.
+1. Define the test scope and assets requiring protection.
+2. Distinguish cohort routing from authorization.
+3. Authenticate users and services using trusted identities.
+4. Apply deny-by-default and least privilege.
+5. Prevent direct access to candidate origins, Pods, or backends.
+6. Isolate tenants, data, sessions, and caches.
+7. Scope Kubernetes RBAC, `NetworkPolicy`, and `ServiceAccount` permissions.
+8. Protect secrets, pipelines, and feature flag configurations.
+9. Test both valid access paths and denied cases.
+10. Revoke permissions and close test scopes safely post-release.
 
-## 2. Xác định nhóm thử nghiệm và phạm vi được phép
+## 2. Defining Test Cohorts and Permitted Scope
 
-### 2.1. Nhóm thử nghiệm là gì?
+### 2.1. What Is a Test Cohort?
 
-Nhóm thử nghiệm (test cohort) là tập user, tenant, request, thiết bị hoặc workload được phép tiếp cận phiên bản candidate trong một khoảng thời gian và phạm vi xác định.
+A test cohort is a set of users, tenants, requests, devices, or workloads authorized to access a candidate version within a defined time window and scope.
 
-Ví dụ:
+Examples:
 
-- Nhân viên thuộc nhóm QA.
-- Một số tenant beta đã được phê duyệt.
-- Tài khoản nội bộ được chỉ định.
-- Một tỷ lệ request được chọn bằng thuật toán Canary.
-- Một nhóm thiết bị hoặc region dùng để kiểm tra tương thích.
+- Employees in the QA group.
+- Selected approved beta tenants.
+- Designated internal accounts.
+- A percentage of requests selected by a Canary algorithm.
+- A group of devices or regions used for compatibility checks.
 
-Một user thuộc nhóm thử nghiệm có thể được phép dùng một tính năng candidate, nhưng không mặc nhiên được quyền truy cập dữ liệu tenant khác, môi trường staging khác hoặc chức năng quản trị.
+A user belonging to a test cohort may be allowed to use a candidate feature, yet is not implicitly granted access to another tenant's data, another staging environment, or administrative functions.
 
-### 2.2. Phân biệt ba loại phạm vi
+### 2.2. Distinguishing Three Types of Scope
 
-| Phạm vi | Câu hỏi cần trả lời | Ví dụ |
+| Scope | Question to Answer | Example |
 |---|---|---|
-| Cohort membership | Ai được tham gia thử nghiệm? | User thuộc nhóm QA hoặc tenant beta |
-| Application authorization | Thành viên được làm gì và trên tài nguyên nào? | Được gọi API candidate cho tenant của mình |
-| Network/environment scope | Request được đi tới đâu? | Chỉ gateway nội bộ được gọi Service candidate |
+| Cohort membership | Who is allowed to participate in testing? | Users in the QA group or beta tenants |
+| Application authorization | What can a member do, and on which resources? | Allowed to call candidate APIs for their own tenant |
+| Network/environment scope | Where can requests travel? | Only the internal gateway can reach the candidate Service |
 
-Routing có thể chọn request đi tới candidate nhưng không chứng minh caller có quyền. Ngược lại, user đã được xác thực vẫn có thể không được phép dùng candidate.
+Routing can direct a request to the candidate, but it does not prove the caller has permission. Conversely, an authenticated user may still not be authorized to use the candidate.
 
-### 2.3. Viết phạm vi thử nghiệm thành policy
+### 2.3. Codifying Test Scope as Policy
 
-Mỗi đợt thử nghiệm nên có record hoặc policy xác định:
+Each test phase should have a record or policy defining:
 
-- Release ID và candidate version.
-- Service, API route hoặc feature được thử nghiệm.
-- Environment, region và tenant scope.
-- Nhóm user/service được phép.
-- Quyền đọc/ghi cụ thể.
-- Thời gian bắt đầu và hết hạn.
-- Owner phê duyệt.
-- Cách thu hồi quyền.
-- Dữ liệu được phép sử dụng.
-- Giới hạn rate, quota và side effect.
+- Release ID and candidate version.
+- Service, API routes, or features under test.
+- Environment, region, and tenant scope.
+- Permitted user/service groups.
+- Specific read/write permissions.
+- Start and expiration times.
+- Approving owner.
+- Revocation procedure.
+- Permitted data.
+- Rate, quota, and side-effect limits.
 
-Không dùng một nhóm chung như testers để cấp quyền không giới hạn cho mọi service. Nên tạo scope cụ thể theo release, environment và capability.
+Do not use a generic group like `testers` to grant unrestricted access across every service. Scope permissions specifically by release, environment, and capability.
 
-### 2.4. Phân biệt môi trường thử nghiệm và cohort thử nghiệm
+### 2.4. Distinguishing Test Environments and Test Cohorts
 
-Staging là một environment. Canary cohort là nhóm request hoặc user trong production được chọn để nhận candidate. Chúng không giống nhau:
+Staging is an environment. A Canary cohort is a group of users or requests in production selected to receive the candidate. They are not the same:
 
-- Staging có thể chỉ truy cập qua VPN và identity nội bộ.
-- Canary có thể nhận request từ user thật nhưng chỉ khi policy xác nhận user thuộc cohort.
-- Preview environment có thể dùng dữ liệu synthetic và endpoint riêng.
-- Blue-Green có thể chạy hai pool production nhưng route chỉ mở cho nhóm được phép trong giai đoạn kiểm tra.
+- Staging may be accessible only over VPN with internal identities.
+- Canary may receive requests from real users, but only when policy confirms the user belongs to the cohort.
+- Preview environments may use synthetic data and dedicated endpoints.
+- Blue-Green may run two production pools while opening routes only to authorized groups during verification.
 
-Không cho rằng môi trường staging an toàn chỉ vì tên namespace có chữ staging. Cần xác thực, authorization và network isolation thực sự.
+Do not assume a staging environment is secure simply because the namespace contains the word `staging`. Genuine authentication, authorization, and network isolation are required.
 
-## 3. Threat model: những đường truy cập cần kiểm soát
+## 3. Threat Model: Access Paths to Control
 
-### 3.1. Tài sản cần bảo vệ
+### 3.1. Assets to Protect
 
-- Candidate application và API.
-- Dữ liệu test, dữ liệu tenant và bản sao dữ liệu production.
-- Database, cache, object storage và message broker.
-- Secret, signing key, certificate và service credential.
-- Feature flag, routing policy và deployment control plane.
-- Kubernetes API, VM management API và cloud account.
-- Log, trace, metric và artifact registry.
-- Các dịch vụ downstream mà candidate có thể gọi.
+- Candidate applications and APIs.
+- Test data, tenant data, and production data copies.
+- Databases, caches, object storage, and message brokers.
+- Secrets, signing keys, certificates, and service credentials.
+- Feature flags, routing policies, and deployment control planes.
+- Kubernetes APIs, VM management APIs, and cloud accounts.
+- Logs, traces, metrics, and artifact registries.
+- Downstream services the candidate can invoke.
 
-### 3.2. Tác nhân và tình huống đe dọa
+### 3.2. Threat Actors and Scenarios
 
-| Tác nhân/tình huống | Ví dụ | Kiểm soát chính |
+| Actor/Scenario | Example | Primary Control |
 |---|---|---|
-| Người dùng ngoài cohort | Biết URL preview và gọi API | Authentication + authorization |
-| User giả mạo cohort | Tự gửi header hoặc sửa cookie | Token đã ký, membership lookup phía server |
-| Tenant khác | Thay tenant ID trong request | Tenant authorization ở application/data layer |
-| Bypass gateway | Gọi origin IP hoặc Service trực tiếp | Private origin, network policy, mTLS |
-| Service nội bộ bị xâm nhập | Pod candidate gọi API admin | Workload identity và least privilege |
-| Pipeline bị lạm dụng | Job tự bật feature flag production | Environment approval và scoped CI identity |
-| Credential bị lộ | Token trong log hoặc image | Secret manager, rotation và redaction |
-| Cấu hình lỗi | Route preview mở công khai | Policy validation và negative test |
+| Out-of-cohort user | Discovers preview URL and calls API | Authentication + authorization |
+| Cohort spoofing | Self-sends headers or edits cookies | Signed tokens, server-side membership lookup |
+| Cross-tenant access | Swaps tenant ID in request | Tenant authorization at application/data layer |
+| Gateway bypass | Calls origin IP or Service directly | Private origin, network policy, mTLS |
+| Compromised internal service | Candidate Pod calls admin API | Workload identity and least privilege |
+| Pipeline abuse | Job self-enables production feature flag | Environment approval and scoped CI identity |
+| Exposed credentials | Tokens in logs or images | Secret manager, rotation, and redaction |
+| Misconfiguration | Preview route left publicly open | Policy validation and negative tests |
 
-### 3.3. Trust boundary
+### 3.3. Trust Boundaries
 
-Cần xác định nơi danh tính và quyền được kiểm tra:
+Identify where identity and permissions are checked:
 
 1. Internet/client.
-2. CDN, WAF hoặc API gateway.
+2. CDN, WAF, or API gateway.
 3. Ingress/load balancer.
-4. Service mesh hoặc internal gateway.
+4. Service mesh or internal gateway.
 5. Application/API.
-6. Data store và downstream service.
-7. CI/CD và control plane.
+6. Data stores and downstream services.
+7. CI/CD and control plane.
 
-Mỗi ranh giới phải có trách nhiệm rõ. Không nên tin một header chỉ vì nó đi qua proxy nếu proxy không xóa giá trị do client gửi và ghi đè bằng identity đã xác thực.
+Each boundary must have clear ownership. Never trust a header merely because it passed through a proxy unless the proxy strips client-supplied values and overwrites them with verified identity claims.
 
-### 3.4. Đe dọa nội bộ cũng cần kiểm soát
+### 3.4. Insider Threats Must Also Be Controlled
 
-Người dùng nội bộ hoặc tester đã đăng nhập vẫn có thể truy cập quá phạm vi do role được cấp rộng, nhầm environment, tenant context sai, credential dùng chung, ServiceAccount có quyền quản trị, dashboard chứa dữ liệu nhiều tenant hoặc preview route không hết hạn.
+Authenticated internal users or testers can still overstep scope due to overly broad roles, wrong environments, incorrect tenant contexts, shared credentials, privileged ServiceAccounts, multi-tenant dashboards, or non-expiring preview routes.
 
-Least privilege và audit áp dụng cho cả user nội bộ lẫn workload.
+Least privilege and auditing apply to internal users and workloads alike.
 
-## 4. Authentication: xác minh danh tính trước khi xét quyền
+## 4. Authentication: Verifying Identity Before Evaluating Access
 
-### 4.1. Dùng identity provider đáng tin cậy
+### 4.1. Using a Trusted Identity Provider
 
-Đối với người dùng, có thể dùng OIDC/OAuth 2.0 hoặc hệ thống identity doanh nghiệp. Đối với service, dùng workload identity, ServiceAccount, short-lived credential hoặc mTLS tùy kiến trúc.
+For users, use OIDC/OAuth 2.0 or an enterprise identity system. For services, use workload identities, ServiceAccounts, short-lived credentials, or mTLS depending on architecture.
 
-Khi xác minh access token, cần kiểm tra:
+When validating access tokens, verify:
 
-- Chữ ký và key phù hợp.
-- Issuer (iss) đúng.
-- Audience (aud) đúng service.
-- Expiration (exp) và thời điểm phát hành (iat).
-- Subject (sub) có danh tính hợp lệ.
-- Scope/role/claim cần thiết.
-- Token không bị thu hồi theo cơ chế của hệ thống nếu có yêu cầu.
+- Signature and matching key.
+- Expected issuer (`iss`).
+- Expected audience (`aud`) for the service.
+- Expiration (`exp`) and issued-at (`iat`).
+- Valid subject (`sub`) identity.
+- Required scopes/roles/claims.
+- Non-revocation status per system requirements.
 
-Không chấp nhận token chỉ vì payload JWT có trường group=qa; payload phải được xác minh chữ ký và nguồn phát hành.
+Never accept a token solely because a JWT payload contains `group=qa`; the payload signature and issuer must be cryptographically verified.
 
-### 4.2. Không tin header do client tự khai
+### 4.2. Do Not Trust Client-Supplied Headers
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~http
 GET /preview/orders
@@ -162,72 +162,72 @@ X-Test-Group: qa
 X-Tenant-ID: tenant-123
 ~~~
 
-Client có thể tự gửi các header này. Nếu backend tin trực tiếp, người ngoài có thể giả mạo nhóm hoặc tenant.
+Clients can inject these headers themselves. If the backend trusts them directly, outsiders can spoof groups or tenants.
 
-Cách an toàn hơn:
+Safer approach:
 
-1. Gateway xác thực token.
-2. Gateway xóa các header identity do client gửi.
-3. Gateway lấy membership/claim từ nguồn tin cậy.
-4. Gateway truyền identity đã xác minh bằng cơ chế được bảo vệ, ví dụ signed context hoặc mTLS tới backend.
-5. Application vẫn kiểm tra quyền trên resource và tenant cụ thể.
+1. Gateway validates the token.
+2. Gateway strips client-supplied identity headers.
+3. Gateway retrieves membership/claims from a trusted source.
+4. Gateway forwards verified identity via a protected mechanism, such as signed context or mTLS, to the backend.
+5. Application still enforces permissions on the specific resource and tenant.
 
-Nếu dùng header nội bộ, chỉ tin header đó khi backend chỉ nhận traffic từ gateway tin cậy và có cơ chế bảo vệ tính toàn vẹn. Không để client gọi trực tiếp backend để tự đặt header.
+When using internal headers, trust them only when the backend accepts traffic exclusively from a trusted gateway with integrity protection. Never allow clients to call the backend directly and set headers themselves.
 
-### 4.3. Token và session có thời hạn phù hợp
+### 4.3. Appropriate Token and Session Lifetimes
 
-Khi user bị gỡ khỏi cohort, access token cũ có thể còn hiệu lực tới khi hết hạn. Có thể giảm cửa sổ này bằng:
+When a user is removed from a cohort, an existing access token may remain valid until it expires. Narrow this window by using:
 
-- Access token ngắn hạn.
-- Membership lookup hoặc entitlement cache có TTL ngắn.
-- Revocation/introspection cho luồng cần thu hồi nhanh.
+- Short-lived access tokens.
+- Membership lookups or entitlement caches with short TTLs.
+- Revocation/introspection for flows requiring rapid revocation.
 - Session invalidation.
-- Re-authentication với quyền nhạy cảm.
-- Policy version hoặc cohort epoch để vô hiệu hóa membership cũ.
+- Re-authentication for sensitive permissions.
+- Policy versions or cohort epochs to invalidate stale memberships.
 
-Cân bằng thời hạn token với khả năng chịu tải của identity provider. Không gọi identity provider đồng bộ quá nhiều lần trên mỗi request nếu có thể dùng cache có kiểm soát.
+Balance token lifetimes against identity provider load. Avoid synchronous identity provider calls on every request when controlled caching suffices.
 
-## 5. Authorization: chỉ cho phép hành động đúng phạm vi
+## 5. Authorization: Permitting Only In-Scope Actions
 
-### 5.1. Deny by default
+### 5.1. Deny by Default
 
-Mặc định từ chối nếu không có rule cho phép rõ ràng. Một quyết định authorization nên xét:
+Deny by default unless an explicit allow rule matches. An authorization decision should evaluate:
 
-- Ai đang gọi?
-- Gọi service/API nào?
-- Đang ở environment nào?
-- Truy cập tenant/resource nào?
-- Hành động là read, write, admin hay export?
-- Release/candidate nào đang được mở?
-- Quyền còn hiệu lực không?
+- Who is calling?
+- Which service/API is being called?
+- In which environment?
+- Which tenant/resource is targeted?
+- Is the action read, write, admin, or export?
+- Which release/candidate is enabled?
+- Is the grant still valid?
 
-Không suy ra quyền từ việc request đã vào được URL preview hoặc đã đi qua VPN.
+Do not infer authorization merely because a request reached a preview URL or traversed a VPN.
 
-### 5.2. RBAC và ABAC
+### 5.2. RBAC and ABAC
 
-RBAC gán quyền theo role:
+RBAC assigns permissions by role:
 
-- qa-viewer: xem kết quả test.
-- beta-tester: dùng một số chức năng candidate.
-- release-operator: điều khiển promotion theo policy.
-- platform-admin: quản trị hạ tầng trong phạm vi riêng.
+- `qa-viewer`: view test results.
+- `beta-tester`: use selected candidate features.
+- `release-operator`: control promotions per policy.
+- `platform-admin`: administer infrastructure within defined boundaries.
 
-ABAC quyết định quyền dựa trên thuộc tính:
+ABAC evaluates permissions based on attributes:
 
-- User thuộc tenant beta.
-- Release đang ở trạng thái preview.
-- Environment là staging.
-- Request route nằm trong allowlist.
-- Thời gian thử nghiệm chưa hết hạn.
-- Data classification cho phép truy cập.
+- User belongs to a beta tenant.
+- Release is in preview state.
+- Environment is staging.
+- Request route is on the allowlist.
+- Test window has not expired.
+- Data classification permits access.
 
-Có thể kết hợp RBAC và ABAC. Role xác định khả năng chung; policy thuộc tính giới hạn resource và điều kiện.
+RBAC and ABAC can be combined. Roles define broad capabilities; attribute policies constrain specific resources and conditions.
 
-### 5.3. Kiểm tra quyền ở application layer
+### 5.3. Checking Permissions at the Application Layer
 
-Gateway là lớp bảo vệ đầu tiên, nhưng application vẫn cần kiểm tra quyền vì có thể có nhiều đường gọi nội bộ, một endpoint có thể được dùng bởi nhiều gateway, quyền trên resource phụ thuộc business context và tenant ID trong path/body có thể khác identity claim.
+The gateway is the first line of defense, yet the application must still enforce authorization because multiple internal call paths may exist, one endpoint may sit behind multiple gateways, resource access depends on business context, and tenant IDs in paths/bodies can differ from identity claims.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~python
 def get_order(request, order_id):
@@ -248,40 +248,40 @@ def get_order(request, order_id):
     return ok(order)
 ~~~
 
-Đây là pseudocode. Trong ứng dụng thật, cần xử lý lỗi token, quyền truy cập, audit và chống enumeration theo policy.
+This is pseudocode. Real applications must handle token errors, access checks, audit logging, and enumeration protection per policy.
 
-### 5.4. Kiểm tra quyền cho từng hành động
+### 5.4. Authorizing Each Individual Action
 
-Một tester được quyền xem candidate không nhất thiết được:
+A tester authorized to view a candidate is not automatically permitted to:
 
-- Export toàn bộ dữ liệu.
-- Đọc log chứa payload.
-- Thay đổi feature flag.
-- Chạy migration.
-- Gọi API quản trị.
-- Truy cập secret.
-- Thay route weight.
-- Đọc tenant khác.
+- Export full datasets.
+- Read logs containing payloads.
+- Modify feature flags.
+- Run migrations.
+- Call administrative APIs.
+- Access secrets.
+- Change route weights.
+- Read other tenants.
 
-Tách quyền read, write, export, admin và release operation. Không dùng một role tester-admin cho mọi nhu cầu.
+Separate read, write, export, admin, and release operations. Never create a single `tester-admin` role for everything.
 
-## 6. Routing cohort không phải security boundary
+## 6. Cohort Routing Is Not a Security Boundary
 
-### 6.1. Canary percentage không phải quyền truy cập
+### 6.1. Canary Percentage Is Not Access Control
 
-Nếu candidate nhận 5% traffic, điều đó chỉ nói cách phân phối request. Nó không nói ai được phép gọi candidate.
+Routing 5% of traffic to a candidate only describes request distribution. It does not specify who is permitted to invoke the candidate.
 
-Nếu gateway cho mọi client gọi route candidate trực tiếp, người ngoài cohort vẫn có thể truy cập dù traffic split production chỉ là 5%.
+If the gateway lets any client hit the candidate route directly, outsiders can still access it even when the production traffic split is 5%.
 
-### 6.2. Preview URL không phải bí mật
+### 6.2. Preview URLs Are Not Secrets
 
-Không dựa vào URL khó đoán, subdomain không công bố, query parameter preview=true, cookie tự đặt, header X-Beta=true, IP allowlist duy nhất hoặc DNS không được quảng bá.
+Do not rely on hard-to-guess URLs, unlisted subdomains, `preview=true` query parameters, self-set cookies, `X-Beta=true` headers, sole IP allowlists, or unpublished DNS records.
 
-Những cơ chế này có thể hỗ trợ routing hoặc giảm bề mặt truy cập, nhưng không thay authentication và authorization.
+These can assist routing or reduce surface area, but they never replace authentication and authorization.
 
-### 6.3. Gắn cohort assignment với danh tính ổn định
+### 6.3. Binding Cohort Assignment to Stable Identities
 
-Có thể gán user hoặc tenant vào cohort dựa trên subject/tenant đã xác minh:
+Assign users or tenants to cohorts based on verified subject/tenant identities:
 
 ~~~text
 cohort = assignment_policy(
@@ -292,48 +292,48 @@ cohort = assignment_policy(
 )
 ~~~
 
-Không hash một header do client tự gửi. Assignment cần ổn định trong workflow để tránh user đổi qua lại giữa stable và candidate giữa các request liên quan.
+Do not hash a client-supplied header. Assignments should remain sticky within a workflow so users do not flip between stable and candidate across related requests.
 
-### 6.4. Gateway phải xóa dữ liệu định danh giả mạo
+### 6.4. Gateways Must Strip Spoofed Identity Data
 
-Nếu gateway tạo header nội bộ:
+When a gateway injects internal headers:
 
-- Xóa header trùng tên từ client.
-- Xác minh token trước khi gắn claim.
-- Ký context hoặc dùng mTLS.
-- Backend chỉ chấp nhận kết nối từ gateway.
-- Ghi rõ claim nào được phép truyền.
-- Không truyền token thô tới log hoặc downstream không cần nó.
+- Strip matching headers sent by clients.
+- Verify tokens before attaching claims.
+- Sign context or use mTLS.
+- Ensure backends accept connections exclusively from the gateway.
+- Explicitly whitelist forwarded claims.
+- Avoid passing raw tokens to logs or downstream services that do not need them.
 
-## 7. Bảo vệ ingress, origin và đường truy cập trực tiếp
+## 7. Protecting Ingress, Origins, and Direct Access Paths
 
-### 7.1. Không để origin bypass gateway
+### 7.1. Preventing Origin Bypass Around the Gateway
 
-Một cấu hình sai thường gặp là preview domain đi qua gateway có authentication nhưng public load balancer hoặc VM origin vẫn mở trực tiếp. Người ngoài biết IP/hostname origin có thể bỏ qua gateway.
+A common misconfiguration occurs when a preview domain sits behind an authenticating gateway while the public load balancer or VM origin remains directly reachable. Outsiders who discover the origin IP/hostname can bypass the gateway.
 
-Biện pháp:
+Countermeasures:
 
-- Origin chỉ nhận traffic từ gateway/CDN/load balancer được phép.
-- Dùng private endpoint hoặc security group/firewall giới hạn source.
-- Dùng mTLS giữa gateway và origin nếu phù hợp.
-- Chặn public listener không cần thiết.
-- Không công bố NodePort hoặc backend port ra internet.
-- Kiểm tra IPv4 và IPv6, không chỉ một đường mạng.
+- Origins accept traffic solely from authorized gateways/CDNs/load balancers.
+- Use private endpoints or security groups/firewalls restricting source addresses.
+- Use mTLS between gateway and origin where appropriate.
+- Block unnecessary public listeners.
+- Never expose `NodePort` or backend ports to the public internet.
+- Check both IPv4 and IPv6, not just one network stack.
 
-### 7.2. Ingress và Service
+### 7.2. Ingress and Services
 
-Với Kubernetes:
+In Kubernetes:
 
-- Dùng Ingress/Gateway làm điểm vào có kiểm soát.
-- Service candidate nên là ClusterIP hoặc internal-only nếu không có yêu cầu khác.
-- Không tạo Service type LoadBalancer công khai cho candidate chỉ để tiện test.
-- Hạn chế NodePort và hostNetwork.
-- Dùng NetworkPolicy để giới hạn Pod nào có thể gọi candidate.
-- Kiểm tra cả service discovery và DNS nội bộ.
+- Use `Ingress`/`Gateway` as the controlled entry point.
+- Keep candidate Services as `ClusterIP` or internal-only unless otherwise required.
+- Never create a public `LoadBalancer` Service for a candidate merely for test convenience.
+- Restrict `NodePort` and `hostNetwork`.
+- Use `NetworkPolicy` to restrict which Pods can call the candidate.
+- Check both service discovery and internal DNS.
 
-### 7.3. Ví dụ NetworkPolicy deny-by-default
+### 7.3. Example Deny-by-Default NetworkPolicy
 
-Ví dụ dưới đây giới hạn ingress/egress của Pod candidate. Label namespace, Pod và database phải được thay theo cluster thực tế. NetworkPolicy chỉ có hiệu lực khi CNI hỗ trợ enforcement.
+The example below restricts ingress/egress for candidate Pods. Namespace, Pod, and database labels must match your actual cluster. `NetworkPolicy` takes effect only when the CNI supports enforcement.
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -351,9 +351,9 @@ spec:
     - Egress
 ~~~
 
-Policy trên cô lập Pod candidate theo hướng ingress và egress. Sau đó cần thêm rule allow cụ thể, ví dụ cho phép gateway gọi vào và cho phép DNS/DB/telemetry cần thiết. Không thêm allow-all để sửa lỗi kết nối.
+This policy isolates candidate Pods for both ingress and egress. Add explicit allow rules afterward—for example, permitting the gateway to connect and permitting DNS/DB/telemetry. Never add allow-all rules to troubleshoot connectivity errors.
 
-### 7.4. Ví dụ allow ingress từ gateway
+### 7.4. Example Allowing Ingress from Gateway
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -381,75 +381,75 @@ spec:
           port: 8080
 ~~~
 
-Trong một phần tử from, namespaceSelector và podSelector cùng nằm trong một object nghĩa là phải khớp đồng thời. Cần kiểm tra label namespace và gateway thực tế. Rule allow phải được phối hợp với policy deny và các policy khác trong namespace.
+Within a single `from` entry, placing `namespaceSelector` and `podSelector` in the same object requires both to match simultaneously. Verify actual namespace and gateway labels. Coordinate allow rules with deny policies and other policies in the namespace.
 
-### 7.5. Egress cần giới hạn theo dependency
+### 7.5. Egress Must Be Constrained to Dependencies
 
-Pod candidate chỉ nên gọi DNS resolver, database/proxy được chỉ định, cache/broker cần thiết, secret/config endpoint, telemetry collector và API downstream đã được phê duyệt.
+Candidate Pods should reach only DNS resolvers, designated databases/proxies, needed caches/brokers, secret/config endpoints, telemetry collectors, and approved downstream APIs.
 
-Không cho candidate egress toàn internet nếu service không cần. Nếu dùng NetworkPolicy default deny egress, phải thêm DNS và dependency cần thiết để Pod không bị lỗi khởi động.
+Do not allow candidate Pods full internet egress unless required by the service. When using default-deny egress `NetworkPolicy`, add DNS and required dependencies so Pods do not fail startup.
 
-## 8. Cô lập tenant và dữ liệu thử nghiệm
+## 8. Isolating Tenants and Test Data
 
-### 8.1. Tenant boundary phải được kiểm tra phía server
+### 8.1. Tenant Boundaries Must Be Enforced Server-Side
 
-Không tin tenant_id do client tự gửi nếu chưa đối chiếu với identity. Backend phải xác minh user/service có quyền trên tenant và resource.
+Never trust a client-supplied `tenant_id` without validating it against the authenticated identity. The backend must verify the user/service is authorized for that tenant and resource.
 
-Ví dụ:
+Examples:
 
-- User thuộc tenant A chỉ được đọc order của tenant A.
-- Beta tester của tenant A chỉ được dùng candidate trong tenant A.
-- Không cho phép sửa URL từ /tenants/A/orders sang /tenants/B/orders để vượt quyền.
+- Users in tenant A can read only tenant A orders.
+- Beta testers for tenant A can use the candidate only within tenant A.
+- Editing a URL from `/tenants/A/orders` to `/tenants/B/orders` must not escalate access.
 
-Cần kiểm thử cả API list, detail, search, export, batch job và background worker.
+Test list, detail, search, export, batch job, and background worker APIs alike.
 
-### 8.2. Tách database/schema khi cần
+### 8.2. Separating Databases/Schemas When Needed
 
-Các mức cô lập có thể gồm database riêng cho preview environment, schema riêng, role database riêng với quyền giới hạn, tenant row-level policy, partition/namespace dữ liệu riêng, dataset synthetic/masked hoặc read-only replica cho thử nghiệm đọc.
+Isolation options include separate databases for preview environments, separate schemas, separate database roles with restricted privileges, tenant row-level policies, isolated data partitions/namespaces, synthetic/masked datasets, or read-only replicas for read testing.
 
-Chọn mức cô lập theo classification, blast radius và yêu cầu pháp lý. Nếu candidate có thể ghi dữ liệu production, phải xác định rõ scope và guardrail.
+Select the isolation level based on data classification, blast radius, and regulatory requirements. If a candidate can write production data, explicitly define scope and guardrails.
 
-### 8.3. Không sao chép dữ liệu nhạy cảm không kiểm soát
+### 8.3. Do Not Copy Sensitive Data Without Controls
 
-Nếu cần dữ liệu gần production:
+When production-like data is required:
 
-- Dùng synthetic data khi có thể.
-- Mask/tokenize dữ liệu cá nhân.
-- Loại credential, access token và secret.
-- Giữ referential integrity sau masking.
-- Giới hạn quyền truy cập snapshot.
-- Mã hóa at-rest và in-transit.
-- Đặt retention và quy trình xóa.
-- Ghi audit cho export và access.
+- Prefer synthetic data whenever possible.
+- Mask/tokenize personal data.
+- Strip credentials, access tokens, and secrets.
+- Preserve referential integrity after masking.
+- Restrict snapshot access.
+- Encrypt at rest and in transit.
+- Set retention and deletion procedures.
+- Audit exports and accesses.
 
-Không cho phép tester tải toàn bộ snapshot chỉ vì họ được thêm vào cohort.
+Do not allow testers to download entire snapshots merely because they were added to a cohort.
 
-### 8.4. Read-only và write scope
+### 8.4. Read-Only and Write Scope
 
-Một nhóm beta có thể cần dùng chức năng mới nhưng không được phép thay đổi dữ liệu nhạy cảm. Có thể dùng tenant thử nghiệm riêng, chỉ bật write cho resource test, dùng sandbox payment/email provider, chặn payout/transfer hoặc side effect thật, yêu cầu approval cho thao tác rủi ro cao và giới hạn số lượng giao dịch.
+A beta cohort may need to exercise a new feature without modifying sensitive data. Use dedicated test tenants, enable writes solely on test resources, use sandbox payment/email providers, block real payouts/transfers or side effects, require approval for high-risk operations, and cap transaction volumes.
 
-Test cohort không nên được xem như tài khoản đặc quyền toàn hệ thống.
+A test cohort must not be treated as a system-wide privileged account.
 
-## 9. Session, cookie và cache isolation
+## 9. Session, Cookie, and Cache Isolation
 
-### 9.1. Session cần gắn với danh tính và tenant
+### 9.1. Sessions Must Bind to Identity and Tenant
 
-Không chỉ dựa vào cookie beta=true. Session cần được bảo vệ bằng:
+Do not rely solely on a `beta=true` cookie. Protect sessions with:
 
-- Cookie Secure, HttpOnly và SameSite phù hợp.
-- Session ID ngẫu nhiên và khó đoán.
-- Rotation sau login/privilege change.
-- TTL và revocation.
-- Binding với subject/tenant theo policy.
-- Kiểm tra quyền mỗi lần truy cập resource.
+- `Secure`, `HttpOnly`, and appropriate `SameSite` cookie attributes.
+- Random, unpredictable session IDs.
+- Rotation upon login or privilege changes.
+- TTLs and revocation.
+- Binding to subject/tenant per policy.
+- Per-resource authorization checks on every access.
 
-Không đặt claim nhạy cảm hoặc quyền truy cập có thể tự sửa trong cookie không được ký/bảo vệ.
+Never store sensitive claims or modifiable access rights inside unsigned/unprotected cookies.
 
-### 9.2. Cache key phải bao gồm scope cần thiết
+### 9.2. Cache Keys Must Include All Relevant Scope
 
-Nếu response khác nhau theo tenant, role, cohort hoặc release, cache key phải phân biệt các yếu tố ảnh hưởng nội dung.
+If responses vary by tenant, role, cohort, or release, cache keys must include every factor affecting output.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 cache_key =
@@ -459,62 +459,62 @@ cache_key =
   + resource_id
 ~~~
 
-Không đưa access token thô vào cache key hoặc log. Cần cân nhắc invalidation khi membership hoặc permission thay đổi.
+Never put raw access tokens into cache keys or logs. Account for invalidation when membership or permissions change.
 
-### 9.3. Không dùng shared cache thiếu partition
+### 9.3. Avoid Unpartitioned Shared Caches
 
-Candidate có thể ghi object theo format mới; stable có thể đọc sai hoặc ngược lại. Cache dùng chung cũng có thể làm rò response giữa tenant nếu key thiếu tenant scope.
+A candidate may write objects in a new format that stable misreads, or vice versa. Shared caches can also leak responses across tenants if keys omit tenant scope.
 
-Trong thời gian rollout:
+During rollout:
 
-- Version hóa cache key/schema.
-- Dùng namespace riêng nếu cần.
-- TTL và invalidation rõ ràng.
-- Không cache response chứa dữ liệu nhạy cảm ngoài policy.
-- Test cross-tenant và cross-version cache collision.
+- Version cache keys/schemas.
+- Use separate namespaces when needed.
+- Define clear TTLs and invalidation rules.
+- Never cache responses containing sensitive data beyond policy.
+- Test for cross-tenant and cross-version cache collisions.
 
-## 10. Service-to-service identity và least privilege
+## 10. Service-to-Service Identity and Least Privilege
 
-### 10.1. Mỗi workload có danh tính riêng
+### 10.1. Every Workload Needs Its Own Identity
 
-Không dùng một credential chung cho stable, candidate và admin. Mỗi workload nên có identity riêng để giới hạn quyền và hỗ trợ audit.
+Do not share one credential across stable, candidate, and admin workloads. Each workload needs a distinct identity to bound privileges and support auditing.
 
-Ví dụ:
+Examples:
 
-- orders-api-candidate chỉ đọc/ghi bảng orders trong phạm vi cần.
-- orders-migration có quyền DDL theo thời gian được phê duyệt.
-- preview-gateway chỉ route tới candidate service.
-- test-runner chỉ gọi synthetic test endpoint.
-- release-controller có quyền cập nhật route trong môi trường được phép.
+- `orders-api-candidate` reads/writes only the `orders` table within required scope.
+- `orders-migration` holds DDL permissions only during an approved window.
+- `preview-gateway` routes solely to candidate services.
+- `test-runner` calls only synthetic test endpoints.
+- `release-controller` updates routes only in permitted environments.
 
-### 10.2. mTLS và service mesh
+### 10.2. mTLS and Service Meshes
 
-mTLS có thể xác thực workload peer và mã hóa traffic service-to-service. Kết hợp authorization policy để chỉ workload được phép mới gọi candidate.
+mTLS authenticates peer workloads and encrypts service-to-service traffic. Pair it with authorization policies so only approved workloads can call the candidate.
 
-mTLS không thay thế authorization business. Một service đã có certificate hợp lệ vẫn không mặc nhiên được đọc mọi tenant hoặc gọi mọi endpoint.
+mTLS does not replace business authorization. A service holding a valid certificate is not implicitly authorized to read every tenant or call every endpoint.
 
-### 10.3. Database role riêng
+### 10.3. Dedicated Database Roles
 
-Candidate không nên dùng database superuser. Tạo role theo nhu cầu:
+Candidates must not run as database superusers. Create tailored roles:
 
-- Chỉ SELECT/INSERT/UPDATE trên bảng cần thiết.
-- Không có quyền tạo user hoặc database.
-- Không có quyền truy cập schema quản trị.
-- Migration role tách khỏi runtime role.
-- Credential rotation có quy trình.
-- Audit query hoặc privileged operation theo policy.
+- `SELECT`/`INSERT`/`UPDATE` strictly on required tables.
+- No privileges to create users or databases.
+- No access to administrative schemas.
+- Separate migration roles from runtime roles.
+- Formal credential rotation procedures.
+- Query or privileged operation auditing per policy.
 
-Nếu candidate cần schema mới, cấp quyền migration qua job riêng và thu hồi sau khi hoàn tất.
+If a candidate requires schema changes, grant migration privileges to a dedicated job and revoke them afterward.
 
-## 11. Kubernetes RBAC và ServiceAccount
+## 11. Kubernetes RBAC and ServiceAccounts
 
-### 11.1. Tách quyền runtime và deploy
+### 11.1. Separating Runtime and Deploy Permissions
 
-Pod runtime thường không cần quyền sửa Deployment, đọc Secret toàn namespace hoặc tạo Pod khác. Deployment controller/CI/CD mới cần quyền cập nhật workload theo phạm vi.
+Runtime Pods normally do not need permission to edit Deployments, read all Secrets in a namespace, or create other Pods. Deployment controllers/CI/CD hold scoped workload-update rights instead.
 
-Dùng ServiceAccount riêng cho candidate và tắt auto-mount token nếu ứng dụng không cần gọi Kubernetes API.
+Give the candidate its own `ServiceAccount` and disable automatic token mounting if the app does not call the Kubernetes API.
 
-### 11.2. Ví dụ Role chỉ đọc Pod trong namespace preview
+### 11.2. Example Read-Only Pod Role in the Preview Namespace
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -528,446 +528,445 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Ví dụ Role này chỉ cho phép đọc Pod trong namespace preview. Không gán quyền secrets, pods/exec, wildcard hoặc cluster-admin nếu không có nhu cầu cụ thể.
+This Role permits only reading Pods in the `preview` namespace. Do not grant `secrets`, `pods/exec`, wildcards, or `cluster-admin` without explicit justification.
 
-### 11.3. Không chia sẻ quyền quản trị namespace
+### 11.3. Do Not Share Namespace Admin Privileges
 
-Một tester có thể cần xem dashboard hoặc log đã lọc nhưng không cần:
+A tester may need filtered logs or dashboards without needing:
 
-- kubectl exec vào Pod.
-- Đọc mọi Secret.
-- Tạo privileged Pod.
-- Sửa NetworkPolicy.
-- Thay Service/Ingress.
-- Đọc node credential.
-- Tạo RoleBinding.
+- `kubectl exec` into Pods.
+- Reading all Secrets.
+- Creating privileged Pods.
+- Modifying `NetworkPolicy`.
+- Replacing `Service`/`Ingress`.
+- Reading node credentials.
+- Creating `RoleBinding` objects.
 
-Tách quyền xem log/metric qua hệ thống quan sát khỏi quyền Kubernetes API. Log cần redaction và tenant scoping.
+Separate observability log/metric access from Kubernetes API access. Logs must be redacted and tenant-scoped.
 
-### 11.4. Admission policy
+### 11.4. Admission Policies
 
-Có thể dùng admission policy để ngăn cấu hình candidate không an toàn:
+Use admission policies to block unsafe candidate configurations:
 
-- Không cho Service candidate tạo public LoadBalancer nếu chưa được phê duyệt.
-- Không cho Pod chạy privileged hoặc hostNetwork.
-- Bắt buộc resource limits và security context.
-- Bắt buộc image từ registry tin cậy và digest bất biến.
-- Bắt buộc ServiceAccount riêng.
-- Chặn hostPath hoặc capability nguy hiểm.
-- Yêu cầu label release/environment.
+- Prevent candidate Services from creating public `LoadBalancer` endpoints without approval.
+- Disallow privileged Pods or `hostNetwork`.
+- Require resource limits and security contexts.
+- Require images from trusted registries with immutable digests.
+- Require dedicated `ServiceAccount` usage.
+- Block `hostPath` or dangerous capabilities.
+- Require release/environment labels.
 
-Admission policy cần được test để tránh chặn workload hợp lệ hoặc tạo đường bypass qua namespace khác.
+Test admission policies to ensure they neither break valid workloads nor leave bypasses via other namespaces.
 
-## 12. Bảo vệ feature flag và cohort membership
+## 12. Protecting Feature Flags and Cohort Membership
 
-### 12.1. Feature flag không phải authorization
+### 12.1. Feature Flags Are Not Authorization
 
-Feature flag quyết định code path nào được bật. Nó không tự xác minh người gọi có quyền truy cập dữ liệu hoặc chức năng.
+Feature flags determine which code paths are active. They do not verify whether a caller is authorized to access data or operations.
 
-Một tester có thể được bật feature mới nhưng vẫn phải qua authorization cho từng API/resource.
+A tester with a new feature enabled must still pass authorization checks for each API and resource.
 
-### 12.2. Membership source of truth
+### 12.2. Membership Source of Truth
 
-Cohort membership nên được quản lý trong hệ thống có owner và audit:
+Cohort membership should live in an owned, audited system:
 
-- Identity group.
-- Entitlement service.
-- Experiment platform.
-- Allowlist có approval.
-- Tenant beta registry.
+- Identity groups.
+- Entitlement services.
+- Experimentation platforms.
+- Approved allowlists.
+- Beta tenant registries.
 
-Không chỉnh trực tiếp danh sách user trong source code hoặc client bundle.
+Never hardcode user lists in source code or client bundles.
 
-### 12.3. Feature flag policy
+### 12.3. Feature Flag Policies
 
-Mỗi flag quan trọng nên có flag ID và owner, environment, release/candidate version, cohort rule, tenant/user scope, expiration date, default khi flag service lỗi, audit history, kill switch và quy trình thu hồi.
+Each critical flag should define a flag ID and owner, environment, release/candidate version, cohort rules, tenant/user scope, expiration date, default behavior when the flag service fails, audit history, kill switch, and revocation procedure.
 
-Với chức năng nhạy cảm, default nên fail closed hoặc dùng behavior an toàn đã được xác định. Không để lỗi kết nối flag service tự bật feature candidate cho mọi user.
+For sensitive features, default to fail-closed or a defined safe behavior. Never let a flag-service outage expose candidate features to all users.
 
-### 12.4. Assignment ổn định
+### 12.4. Sticky Assignments
 
-Cohort assignment nên ổn định trong một phiên hoặc workflow. Nếu user được gán candidate cho request tạo đơn nhưng request thanh toán sau đó bị gán stable, hai version có thể xử lý state khác nhau.
+Cohort assignment should remain consistent within a session or workflow. If a user hits the candidate during order creation and then hits stable during payment, the two versions may handle state incompatibly.
 
-Dùng sticky assignment theo subject/tenant hoặc workflow ID có kiểm soát. Không lưu assignment ở client theo cách có thể tự sửa để vượt quyền.
+Use controlled sticky assignment keyed by verified subject/tenant or workflow ID. Never store mutable assignment state on the client where users can tamper with it to escalate access.
 
-## 13. CI/CD và quyền kiểm soát phát hành
+## 13. CI/CD and Release Control Permissions
 
-### 13.1. Tách danh tính pipeline
+### 13.1. Separating Pipeline Identities
 
-CI build artifact không nhất thiết có quyền deploy production. Tách:
+CI artifact builders do not need production deploy rights. Separate:
 
-- Build identity: tạo artifact và ghi registry.
-- Test identity: chạy test trong môi trường thử nghiệm.
-- Promotion identity: cập nhật desired state theo approval.
-- Runtime identity: quyền gọi dependency khi ứng dụng chạy.
-- Operator identity: thao tác khẩn cấp theo quy trình.
+- Build identity: produces artifacts and writes to registry.
+- Test identity: runs tests in test environments.
+- Promotion identity: updates desired state upon approval.
+- Runtime identity: accesses runtime dependencies.
+- Operator identity: performs audited emergency operations.
 
-Mỗi identity có scope riêng và thời hạn credential phù hợp.
+Each identity carries its own scope and appropriate credential lifetime.
 
-### 13.2. Approval và environment protection
+### 13.2. Approvals and Environment Protection
 
-Production/preview release có thể cần required reviewers, protected branch/environment, policy check, artifact signature/provenance, change ticket, approval có thời hạn và separation of duties cho thay đổi rủi ro cao.
+Production/preview releases may require required reviewers, protected branches/environments, policy checks, artifact signatures/provenance, change tickets, time-bound approvals, and separation of duties for high-risk changes.
 
-Không để pipeline từ pull request không tin cậy truy cập secret production hoặc tự cập nhật route production.
+Never allow pipelines triggered by untrusted pull requests to access production secrets or mutate production routes.
 
-### 13.3. Bảo vệ artifact và manifest
+### 13.3. Protecting Artifacts and Manifests
 
-- Dùng image digest hoặc artifact version bất biến.
-- Verify signature/provenance trước deploy.
-- Giới hạn ai có thể push image production.
-- Không cho phép tag mutable thay thế digest đã được phê duyệt.
-- Review thay đổi Ingress, Service, NetworkPolicy và RBAC.
-- Lưu release ID và desired-state revision.
-- Có rollback policy và audit.
+- Use immutable image digests or artifact versions.
+- Verify signatures/provenance prior to deploy.
+- Restrict who can push production images.
+- Disallow mutable tags from substituting for approved digests.
+- Review changes to `Ingress`, `Service`, `NetworkPolicy`, and RBAC.
+- Record release IDs and desired-state revisions.
+- Maintain rollback policies and audits.
 
-### 13.4. Không để candidate tự mở quyền
+### 13.4. Never Allow Candidates to Self-Escalate
 
-Application candidate không được tự cấp thêm quyền cho chính nó bằng cách sửa role, policy hoặc feature flag. Những thay đổi control plane cần đi qua identity riêng và approval tương ứng.
+Candidate applications must never grant themselves additional privileges by editing roles, policies, or feature flags. Control-plane changes must flow through separate identities and proper approvals.
 
-## 14. Secrets, certificates và dữ liệu nhạy cảm
+## 14. Secrets, Certificates, and Sensitive Data
 
-### 14.1. Secret management
+### 14.1. Secret Management
 
-- Lưu secret trong secret manager hoặc cơ chế bảo vệ tương đương.
-- Cấp secret theo environment và workload identity.
-- Không bake secret vào image.
-- Không commit secret vào Git.
-- Không truyền secret qua query string.
-- Không ghi secret vào log/trace.
-- Rotate credential sau khi kết thúc thử nghiệm nếu đã cấp tạm thời.
+- Store secrets in a secret manager or equivalent protected store.
+- Scope secrets by environment and workload identity.
+- Never bake secrets into images.
+- Never commit secrets to Git.
+- Never pass secrets in query strings.
+- Never log secrets in logs/traces.
+- Rotate temporary credentials once testing concludes.
 
-### 14.2. Short-lived credential
+### 14.2. Short-Lived Credentials
 
-Ưu tiên credential ngắn hạn thay vì key dùng chung lâu dài. Khi tester rời cohort hoặc release kết thúc, thu hồi session/entitlement và credential liên quan.
+Prefer short-lived credentials over shared long-lived keys. When a tester leaves a cohort or a release ends, revoke associated sessions/entitlements and credentials.
 
-### 14.3. Certificate và mTLS
+### 14.3. Certificates and mTLS
 
-Certificate cần subject/SAN xác định workload, issuer tin cậy, thời hạn hợp lý, rotation tự động hoặc runbook rõ, khả năng thu hồi khi identity bị xâm phạm và không chia sẻ private key giữa candidate và stable nếu không cần.
+Certificates require workload-identifying subjects/SANs, trusted issuers, reasonable lifetimes, automated rotation or clear runbooks, revocation capabilities upon identity compromise, and separate private keys between candidate and stable where feasible.
 
-### 14.4. Data classification
+### 14.4. Data Classification
 
-Phân loại dữ liệu public, internal, confidential và restricted/regulated. Mỗi loại cần rule truy cập, export, retention và masking khác nhau. Test cohort không làm giảm classification của dữ liệu.
+Classify data as public, internal, confidential, and restricted/regulated. Each class carries distinct access, export, retention, and masking rules. Running a test cohort never downgrades data classification.
 
-## 15. Logging, monitoring và audit
+## 15. Logging, Monitoring, and Auditing
 
-### 15.1. Audit cần ghi những gì?
+### 15.1. What Must Audits Record?
 
-Ghi nhận:
+Record:
 
-- Ai được thêm vào hoặc gỡ khỏi cohort.
-- Ai phê duyệt preview access.
-- User/service nào gọi candidate.
-- Release/version/route được sử dụng.
-- Quyết định allow/deny.
+- Who was added to or removed from a cohort.
+- Who approved preview access.
+- Which user/service called the candidate.
+- Which release/version/route was invoked.
+- Allow/deny decisions.
 - Tenant/resource scope.
-- Feature flag thay đổi.
-- Network/security policy thay đổi.
+- Feature flag changes.
+- Network/security policy changes.
 - Secret access metadata.
-- Ai promote, pause, abort hoặc rollback.
+- Who promoted, paused, aborted, or rolled back.
 
-Không ghi access token, password, private key hoặc toàn bộ payload nhạy cảm vào audit log.
+Never write access tokens, passwords, private keys, or full sensitive payloads to audit logs.
 
-### 15.2. Log và trace có tenant/release context
+### 15.2. Logs and Traces with Tenant/Release Context
 
-Gắn các thuộc tính có kiểm soát: Release ID, service/version, environment, cohort label, tenant reference đã được bảo vệ hoặc pseudonymous ID, authorization decision và route/region.
+Attach controlled attributes: Release ID, service/version, environment, cohort label, protected tenant reference or pseudonymous ID, authorization decision, and route/region.
 
-Tránh label cardinality cao như user ID thô trên metric. Dữ liệu chi tiết có thể nằm trong audit log có quyền truy cập riêng.
+Avoid high-cardinality labels like raw user IDs on metrics. Detailed records belong in access-controlled audit logs.
 
-### 15.3. Alert
+### 15.3. Alerts
 
-Alert khi request ngoài cohort gọi candidate, deny rate tăng bất thường, có truy cập trực tiếp origin, Pod candidate gọi dependency ngoài allowlist, secret access khác thường, Role/NetworkPolicy thay đổi ngoài pipeline, cross-tenant access test thất bại, preview route vẫn mở sau expiration hoặc feature flag được bật ngoài release scope.
+Alert on out-of-cohort requests hitting the candidate, abnormal spikes in deny rates, direct origin hits, candidate Pods calling unallowlisted dependencies, unusual secret accesses, out-of-pipeline Role/`NetworkPolicy` edits, failed cross-tenant access tests, preview routes remaining open past expiration, or feature flags enabled outside release scope.
 
-## 16. Kiểm thử bảo mật nhóm thử nghiệm
+## 16. Security Testing for Test Cohorts
 
-### 16.1. Kiểm thử positive path
+### 16.1. Positive Path Testing
 
-Xác nhận tester hợp lệ:
+Confirm valid testers:
 
-- Đăng nhập bằng identity được phê duyệt.
-- Có membership còn hạn.
-- Được route tới đúng candidate.
-- Chỉ truy cập đúng tenant/resource.
-- Thực hiện đúng các action được cấp.
-- Có thể sử dụng luồng test mà không cần quyền admin.
+- Authenticate using approved identities.
+- Hold active memberships.
+- Route to the intended candidate.
+- Access only their granted tenants/resources.
+- Execute only permitted actions.
+- Complete test flows without admin privileges.
 
-### 16.2. Kiểm thử negative path
+### 16.2. Negative Path Testing
 
-Phải chứng minh request không hợp lệ bị từ chối:
+Prove invalid requests are rejected:
 
-- Không có token.
-- Token sai chữ ký.
-- Token hết hạn.
-- Issuer/audience sai.
-- User ngoài cohort.
-- User đã bị thu hồi membership.
-- Tự gửi X-Test-Group hoặc X-Tenant-ID.
-- Truy cập tenant khác.
-- Gọi trực tiếp origin hoặc Pod.
-- Gọi API admin.
-- Dùng credential staging để gọi production.
-- Gọi route candidate sau khi preview hết hạn.
+- Missing tokens.
+- Invalid token signatures.
+- Expired tokens.
+- Wrong issuer/audience.
+- Out-of-cohort users.
+- Revoked cohort members.
+- Self-supplied `X-Test-Group` or `X-Tenant-ID` headers.
+- Cross-tenant access attempts.
+- Direct origin or Pod calls.
+- Admin API calls.
+- Staging credentials used against production.
+- Candidate route calls after preview expiration.
 
-Kiểm tra cả response code, log, audit và việc không có side effect.
+Verify response codes, logs, audits, and absence of side effects.
 
-### 16.3. Kiểm thử đường bypass
+### 16.3. Bypass Path Testing
 
-Không chỉ test qua URL public. Thử các đường có thể bỏ qua gateway:
+Do not test solely via public URLs. Check paths that could bypass the gateway:
 
 - Origin IP/hostname.
-- Internal load balancer.
-- NodePort.
-- ClusterIP từ namespace khác.
-- API Gateway alternate route.
-- IPv6 endpoint.
-- Direct service-to-service call.
-- Cloud management endpoint.
-- Preview alias cũ.
+- Internal load balancers.
+- `NodePort`.
+- `ClusterIP` from other namespaces.
+- Alternate API Gateway routes.
+- IPv6 endpoints.
+- Direct service-to-service calls.
+- Cloud management endpoints.
+- Legacy preview aliases.
 
-Các test phải chạy trong môi trường được phép và không dò quét hệ thống ngoài phạm vi.
+Run tests strictly within authorized environments and never scan systems out of scope.
 
-### 16.4. Kiểm thử isolation
+### 16.4. Isolation Testing
 
-- Tenant A không đọc được dữ liệu tenant B.
-- Candidate không đọc Secret của namespace khác.
-- Tester không exec vào Pod.
-- Candidate không gọi API quản trị.
-- Cache không trả response của cohort khác.
-- Log/trace không lộ payload nhạy cảm.
-- Test runner không có quyền ghi production data.
+- Tenant A cannot read tenant B data.
+- Candidate cannot read Secrets from other namespaces.
+- Testers cannot `exec` into Pods.
+- Candidate cannot invoke administrative APIs.
+- Caches never serve responses from another cohort.
+- Logs/traces do not expose sensitive payloads.
+- Test runners cannot write production data.
 
-### 16.5. Kiểm thử fail closed
+### 16.5. Fail-Closed Testing
 
-Nếu identity provider, membership service hoặc feature flag service không truy cập được, hành vi phải được xác định trước.
+Define behavior beforehand if the identity provider, membership service, or feature flag service becomes unreachable.
 
-Với chức năng giới hạn cho cohort, thường nên từ chối hoặc giữ stable behavior an toàn thay vì mở candidate cho tất cả. Nếu cần availability, có thể dùng entitlement cache có TTL và policy rõ ràng; không dùng cache vô thời hạn.
+For cohort-restricted features, fail closed or fall back safely to stable rather than exposing the candidate to everyone. When availability requires it, use bounded-TTL entitlement caches with clear policy; never cache indefinitely.
 
-## 17. Tích hợp với Recreate, Rolling Update, Blue-Green và Canary
+## 17. Integrating with Recreate, Rolling Update, Blue-Green, and Canary
 
 ### 17.1. Recreate
 
-Khi Recreate, phiên bản cũ dừng trước khi phiên bản mới phục vụ. Bảo vệ cần chặn candidate route cho tới khi xác thực và authorization sẵn sàng, dùng secret và service identity đúng environment, không mở public listener trước khi policy được áp dụng, kiểm tra dữ liệu và quyền trước khi mở traffic, và có phương án đóng route nếu smoke test phát hiện lỗi bảo mật.
+In Recreate, the old version stops before the new version serves traffic. Protection requires blocking candidate routes until authN/authZ are ready, using environment-appropriate secrets and service identities, withholding public listeners until policies are applied, validating data and permissions before opening traffic, and keeping a plan to close routes if smoke tests uncover security flaws.
 
 ### 17.2. Rolling Update
 
-Trong thời gian old/new Pod cùng tồn tại:
+While old and new Pods coexist:
 
-- Cả hai version phải thực thi cùng security policy.
-- Không để Pod mới có quyền rộng hơn chỉ vì cần debug.
-- NetworkPolicy cần áp dụng cho candidate label và namespace đúng.
-- Shared cache/session phải giữ tenant isolation.
-- Audit phải phân biệt version.
-- Rollback không được đưa về image có lỗ hổng đã bị chặn nếu policy không cho phép.
+- Both versions must enforce equivalent security policies.
+- Never grant new Pods broader permissions merely for debugging.
+- `NetworkPolicy` must match candidate labels and namespaces accurately.
+- Shared caches/sessions must preserve tenant isolation.
+- Audits must distinguish versions.
+- Rollbacks must not revert to blocked vulnerable images if policy forbids it.
 
 ### 17.3. Blue-Green
 
-Hai pool có thể cùng tồn tại nhưng chỉ gateway được phép route. Blue và Green cần identity riêng nếu quyền khác nhau, secret scope rõ, network access giới hạn, data compatibility và tenant boundary, route cutover có approval/policy, origin không thể bị gọi trực tiếp. Khi rollback, route về pool cũ vẫn qua cùng lớp authorization.
+Two pools coexist, yet only the gateway may route traffic. Blue and Green need separate identities if permissions differ, explicit secret scopes, restricted network access, data compatibility and tenant boundaries, approved/policy-checked route cutovers, and origins blocked from direct calls. During rollback, routing back to the old pool passes through the exact same authorization layer.
 
-Không tạo một đường debug public để truy cập Green trong lúc Blue đang phục vụ.
+Never expose a public debug backdoor to Green while Blue is serving production.
 
 ### 17.4. Canary
 
-Canary cần cả routing rule và membership/authorization:
+Canary requires both routing rules and membership/authorization:
 
-- Cohort assignment dựa trên identity đã xác minh.
-- Candidate weight không vượt policy.
-- User ngoài cohort không thể tự chọn candidate.
-- Tenant và route được giới hạn.
-- Kill switch đưa candidate về 0.
-- Audit ghi cohort decision và version.
-- Nếu membership service lỗi, hành vi fail closed hoặc stable fallback.
+- Cohort assignment based on verified identity.
+- Candidate weight capped by policy.
+- Out-of-cohort users cannot self-select the candidate.
+- Tenants and routes are constrained.
+- Kill switch returns candidate traffic to 0.
+- Audits record cohort decisions and versions.
+- Membership-service failures fall back to fail-closed or stable.
 
-### 17.5. Bảng tổng hợp
+### 17.5. Summary Matrix
 
-| Strategy | Kiểm soát truy cập chính | Kiểm tra bổ sung |
+| Strategy | Primary Access Control | Additional Checks |
 |---|---|---|
-| Recreate | AuthN/AuthZ và route gate trước khi mở traffic | Không mở origin sớm; validate policy trên instance mới |
-| Rolling Update | Policy nhất quán giữa Pod cũ và mới | NetworkPolicy, ServiceAccount và cache/session |
-| Blue-Green | Gateway chỉ route tới pool được phép | Origin private, identity và quyền hai pool |
-| Canary | Cohort membership đã xác minh cộng traffic split | Chặn header spoofing, tenant isolation, kill switch |
+| Recreate | AuthN/AuthZ and route gates prior to traffic | Do not expose origin early; validate policy on new instances |
+| Rolling Update | Consistent policies across old and new Pods | `NetworkPolicy`, `ServiceAccount`, and cache/session isolation |
+| Blue-Green | Gateway routes only to permitted pool | Private origins, identities, and permissions across both pools |
+| Canary | Verified cohort membership plus traffic split | Header spoofing defense, tenant isolation, kill switch |
 
-## 18. Thu hồi quyền và đóng thử nghiệm
+## 18. Revoking Access and Closing Testing
 
-Khi thử nghiệm kết thúc:
+Once testing concludes:
 
-1. Đặt candidate route/weight về trạng thái theo release policy.
-2. Tắt feature flag hoặc đóng preview endpoint.
-3. Gỡ user/tenant khỏi cohort.
-4. Thu hồi session/token hoặc giảm TTL theo policy.
-5. Xóa temporary credential và rotate secret đã cấp.
-6. Thu hồi role/RoleBinding và quyền CI tạm thời.
-7. Xóa hoặc khóa preview DNS/Ingress.
-8. Kiểm tra origin và internal route không còn mở ngoài phạm vi.
-9. Dọn dataset/snapshot theo retention.
-10. Giữ audit log và release evidence theo policy.
-11. Xác minh stable/candidate không còn đường truy cập ngoài ý muốn.
+1. Return candidate routes/weights to the state defined by release policy.
+2. Disable feature flags or close preview endpoints.
+3. Remove users/tenants from the cohort.
+4. Revoke sessions/tokens or shorten TTLs per policy.
+5. Delete temporary credentials and rotate issued secrets.
+6. Revoke temporary Roles/RoleBindings and temporary CI permissions.
+7. Remove or lock preview DNS/Ingress entries.
+8. Verify origins and internal routes are no longer open out of scope.
+9. Clean up datasets/snapshots per retention schedules.
+10. Retain audit logs and release evidence per policy.
+11. Verify neither stable nor candidate retains unintended access paths.
 
-Không chỉ xóa URL khỏi tài liệu rồi coi thử nghiệm đã đóng. Cần xác minh route, identity, network và credential thực tế.
+Do not simply remove a URL from documentation and consider testing closed. Verify actual routes, identities, networks, and credentials.
 
-## 19. Incident response khi phát hiện truy cập ngoài phạm vi
+## 19. Incident Response When Out-of-Scope Access Is Detected
 
-Nếu phát hiện user hoặc service ngoài cohort truy cập candidate:
+If an out-of-cohort user or service accesses the candidate:
 
-1. Ghi nhận thời điểm, identity, release, route và resource bị truy cập.
-2. Xác định đường vào: gateway, origin, internal service hay credential.
-3. Tạm dừng promotion và đóng route candidate nếu cần.
-4. Thu hồi token/session/credential có liên quan.
-5. Chặn nguồn truy cập hoặc policy sai.
-6. Kiểm tra access log, audit, trace và data access.
-7. Xác định dữ liệu đã bị đọc/thay đổi/export.
-8. Đối chiếu tenant và business record.
-9. Khôi phục cấu hình/network policy từ revision đã biết là tốt.
-10. Kiểm tra candidate không còn đường bypass.
-11. Thông báo theo quy trình incident/security của tổ chức.
-12. Chỉ mở lại khi negative tests và authorization gates đạt.
+1. Record the timestamp, identity, release, route, and accessed resources.
+2. Identify the entry path: gateway, origin, internal service, or credential.
+3. Pause promotion and close candidate routes if necessary.
+4. Revoke affected tokens/sessions/credentials.
+5. Block the access source or faulty policy.
+6. Inspect access logs, audits, traces, and data access records.
+7. Identify what data was read, altered, or exported.
+8. Reconcile affected tenants and business records.
+9. Restore configuration/network policies from a known-good revision.
+10. Verify no bypass paths remain on the candidate.
+11. Notify stakeholders per organizational incident/security procedures.
+12. Reopen only after negative tests and authorization gates pass.
 
-Nếu nghi ngờ credential bị lộ, không chỉ block IP; phải rotate/revoke credential và kiểm tra các identity khác có cùng quyền.
+If credential exposure is suspected, do not merely block an IP; rotate/revoke credentials and audit other identities holding equivalent permissions.
 
-## 20. Bài thực hành: bảo vệ Canary cohort của orders-api
+## 20. Hands-On Exercise: Protecting the `orders-api` Canary Cohort
 
-### Mục tiêu
+### Objective
 
-Tạo candidate orders-api V2 chỉ cho phép một nhóm tester và tenant beta đã được phê duyệt. Người học phải chứng minh user ngoài nhóm không thể truy cập candidate qua gateway, origin hoặc internal service; tester hợp lệ chỉ truy cập được dữ liệu trong tenant được cấp.
+Deploy `orders-api` candidate V2 accessible solely to approved QA testers and beta tenants. Learners must prove out-of-cohort users cannot reach the candidate via gateway, origin, or internal services, and valid testers can access only data within their assigned tenant.
 
-### Chuẩn bị
+### Prerequisites
 
-- Kubernetes cluster hoặc môi trường cloud thử nghiệm.
-- Stable V1 và candidate V2.
-- Gateway/Ingress có OIDC authentication.
-- Identity provider và nhóm QA/beta.
+- Kubernetes cluster or cloud test environment.
+- Stable V1 and candidate V2.
+- Gateway/Ingress with OIDC authentication.
+- Identity provider and QA/beta groups.
 - Service/tenant authorization.
-- NetworkPolicy hoặc firewall/security group.
-- Database test với ít nhất hai tenant.
+- `NetworkPolicy` or firewall/security groups.
+- Test database with at least two tenants.
 - Feature flag/cohort assignment service.
-- Audit log và dashboard.
+- Audit logs and dashboards.
 - Synthetic test data.
 
-### Bước 1 — Định nghĩa cohort
+### Step 1 — Define the Cohort
 
-1. Tạo nhóm orders-beta-testers.
-2. Gán một số identity test đã được phê duyệt.
-3. Gán tenant A vào beta scope.
-4. Đặt release ID và expiration.
-5. Ghi owner và quyền được cấp.
-6. Không thêm quyền admin hoặc quyền export nếu không cần.
+1. Create group `orders-beta-testers`.
+2. Assign approved test identities.
+3. Add tenant A to the beta scope.
+4. Set release ID and expiration.
+5. Record owner and granted permissions.
+6. Exclude admin or export permissions unless needed.
 
-### Bước 2 — Bảo vệ gateway và origin
+### Step 2 — Secure Gateway and Origin
 
-1. Bật OIDC authentication trên preview route.
-2. Xóa header identity do client gửi.
-3. Gắn cohort context từ claim đã xác minh.
-4. Giới hạn origin chỉ nhận traffic từ gateway.
-5. Đặt candidate Service internal-only.
-6. Áp dụng NetworkPolicy cho gateway và dependency được phép.
-7. Thử truy cập trực tiếp origin/Service và xác nhận bị chặn.
+1. Enable OIDC authentication on the preview route.
+2. Strip client-supplied identity headers.
+3. Attach cohort context from verified claims.
+4. Restrict origin to accept traffic solely from the gateway.
+5. Set the candidate Service to internal-only.
+6. Apply `NetworkPolicy` allowing the gateway and approved dependencies.
+7. Attempt direct origin/Service access and confirm it is blocked.
 
-### Bước 3 — Kiểm tra authorization
+### Step 3 — Verify Authorization
 
-Chạy các trường hợp:
+Execute test cases:
 
-- Tester thuộc tenant A gọi order tenant A: cho phép.
-- User ngoài cohort gọi candidate: từ chối.
-- Tester tenant A đọc order tenant B: từ chối.
-- Client tự gửi X-Test-Group: không được cấp quyền.
-- Token hết hạn: từ chối.
-- Tester gọi API admin: từ chối.
-- Service candidate gọi database ngoài scope: bị chặn.
+- Tester in tenant A reads tenant A order: allowed.
+- Out-of-cohort user calls candidate: denied.
+- Tester in tenant A reads tenant B order: denied.
+- Client sends `X-Test-Group`: does not grant access.
+- Expired token: denied.
+- Tester calls admin API: denied.
+- Candidate service calls out-of-scope database: blocked.
 
-Ghi status code, audit decision và xác nhận không có side effect.
+Record status codes, audit decisions, and verify zero side effects.
 
-### Bước 4 — Kiểm tra Canary routing
+### Step 4 — Verify Canary Routing
 
-1. Đặt candidate weight theo policy.
-2. Xác minh chỉ cohort hợp lệ được route tới candidate.
-3. Kiểm tra user ngoài cohort luôn đi stable hoặc bị từ chối theo policy.
-4. Thử sửa cookie/header để ép vào candidate.
-5. Kiểm tra assignment ổn định trong cùng workflow.
-6. Kiểm tra log phân biệt stable/candidate mà không lộ token.
+1. Set candidate weight per policy.
+2. Verify only valid cohorts route to candidate.
+3. Verify out-of-cohort users always hit stable or are denied per policy.
+4. Attempt cookie/header tampering to force candidate routing.
+5. Verify sticky assignment within a workflow.
+6. Verify logs distinguish stable/candidate without leaking tokens.
 
-### Bước 5 — Thu hồi và đóng thử nghiệm
+### Step 5 — Revoke and Close Testing
 
-1. Gỡ một tester khỏi cohort.
-2. Kiểm tra access token/session cũ bị thu hồi theo SLA.
-3. Tắt preview route hoặc hết hạn release scope.
-4. Thu hồi credential tạm thời.
-5. Xác minh origin không truy cập được.
-6. Xác minh NetworkPolicy và RBAC vẫn ở trạng thái mong muốn.
-7. Lưu audit record.
+1. Remove one tester from the cohort.
+2. Verify old access tokens/sessions are revoked within SLA.
+3. Disable preview route or expire release scope.
+4. Revoke temporary credentials.
+5. Verify origin is unreachable.
+6. Verify `NetworkPolicy` and RBAC remain in desired state.
+7. Preserve audit records.
 
-### Bảng ghi kết quả
+### Results Table
 
-| Test case | Identity/tenant | Đường truy cập | Kết quả mong đợi | Kết quả thực tế |
+| Test Case | Identity/Tenant | Access Path | Expected Result | Actual Result |
 |---|---|---|---|---|
-| Tester hợp lệ | QA / tenant A | Preview gateway | Allow trong scope |  |
-| User ngoài cohort | External / tenant A | Preview gateway | Deny hoặc stable theo policy |  |
-| Giả mạo header | External / tenant A | Preview gateway | Không được nhận candidate |  |
-| Cross-tenant | QA / tenant A đọc B | Application API | Deny |  |
+| Valid tester | QA / tenant A | Preview gateway | Allow within scope |  |
+| Out-of-cohort user | External / tenant A | Preview gateway | Deny or route to stable per policy |  |
+| Header spoofing | External / tenant A | Preview gateway | Must not reach candidate |  |
+| Cross-tenant | QA / tenant A reads B | Application API | Deny |  |
 | Direct origin | External | Origin IP/hostname | Block |  |
-| Direct Service | Pod không tin cậy | ClusterIP | Block |  |
+| Direct Service | Untrusted Pod | ClusterIP | Block |  |
 | Expired token | QA / tenant A | Preview gateway | Deny |  |
-| Revoked member | QA đã bị gỡ | Preview gateway | Deny trong SLA thu hồi |  |
+| Revoked member | Removed QA user | Preview gateway | Deny within revocation SLA |  |
 | Admin API | Beta tester | Candidate API | Deny |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao traffic split 5% không bảo vệ candidate khỏi user ngoài cohort?
-- Vì sao header X-Test-Group do client gửi không thể dùng làm bằng chứng membership?
-- Gateway đã xác thực nhưng backend vẫn cần kiểm tra quyền vì lý do gì?
-- Làm thế nào chặn truy cập trực tiếp origin?
-- NetworkPolicy có thay thế application authorization không?
-- Vì sao tenant ID trong URL/body cần được đối chiếu với identity?
-- Cache key thiếu tenant hoặc release variant có thể gây rò dữ liệu thế nào?
-- Khi membership service không truy cập được, nên fail open hay fail closed?
-- Tester cần quyền gì để kiểm thử nhưng không trở thành admin?
-- Khi release kết thúc, cần thu hồi những quyền và route nào?
+- Why does a 5% traffic split not protect a candidate from out-of-cohort users?
+- Why can client-supplied `X-Test-Group` headers not serve as proof of membership?
+- Why must the backend still check authorization even after the gateway authenticates the user?
+- How do you block direct origin access?
+- Does `NetworkPolicy` replace application authorization?
+- Why must tenant IDs in URLs/bodies be validated against identity claims?
+- How can cache keys omitting tenant or release variants cause data leaks?
+- When the membership service is unreachable, should you fail open or fail closed?
+- What permissions do testers need to test without becoming admins?
+- Which permissions and routes must be revoked when the release concludes?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Cohort có owner, scope và expiration.
-- Authentication xác minh token và issuer/audience.
-- Authorization deny-by-default.
-- Header do client gửi không thể giả mạo membership.
-- Tenant isolation được kiểm tra ở application layer.
-- Origin và candidate Service không có đường bypass.
-- NetworkPolicy/RBAC/ServiceAccount giới hạn đúng scope.
-- Secret và data test được bảo vệ.
-- Negative tests chứng minh request ngoài phạm vi bị từ chối.
-- Revocation và cleanup được kiểm chứng.
-- Audit log ghi được allow/deny và thay đổi policy.
+- Cohort defines owner, scope, and expiration.
+- Authentication validates tokens, issuers, and audiences.
+- Authorization defaults to deny.
+- Client-supplied headers cannot spoof membership.
+- Tenant isolation is enforced at the application layer.
+- Origins and candidate Services have no bypass paths.
+- `NetworkPolicy`/RBAC/`ServiceAccount` restrict scope properly.
+- Secrets and test data are protected.
+- Negative tests confirm out-of-scope requests are rejected.
+- Revocation and cleanup are verified.
+- Audit logs record allow/deny decisions and policy changes.
 
-## 21. Checklist bảo vệ nhóm thử nghiệm
+## 21. Test Cohort Protection Checklist
 
-- [ ] Cohort có release ID, owner, scope và expiration.
-- [ ] Membership lấy từ identity/entitlement source tin cậy.
-- [ ] Token kiểm tra signature, issuer, audience và expiry.
-- [ ] Không tin header/cookie/query do client tự khai.
-- [ ] Gateway xóa header giả mạo và chỉ truyền context đã xác minh.
-- [ ] Application kiểm tra quyền trên từng resource và tenant.
-- [ ] Authorization mặc định deny.
-- [ ] Preview URL không được xem là bí mật.
-- [ ] Origin chỉ nhận traffic từ gateway/backend được phép.
-- [ ] Candidate Service không public nếu không cần.
-- [ ] NetworkPolicy/firewall giới hạn ingress và egress.
-- [ ] ServiceAccount và RBAC theo least privilege.
-- [ ] Runtime role tách khỏi deploy/migration role.
-- [ ] Secret không bake vào image hoặc log.
-- [ ] Database role và data scope giới hạn.
-- [ ] Test data được synthetic hoặc masked theo policy.
-- [ ] Cache/session phân tách tenant và release khi cần.
-- [ ] Feature flag không thay thế authorization.
-- [ ] Canary assignment dựa trên identity đã xác minh.
-- [ ] CI/CD có environment protection và artifact verification.
-- [ ] Có audit cho membership, route, policy và secret access.
-- [ ] Negative tests gồm direct origin, spoofed header và cross-tenant.
-- [ ] Có hành vi fail closed hoặc stable fallback khi identity service lỗi.
-- [ ] Có quy trình revoke user/session/credential.
-- [ ] Preview route và temporary access được đóng sau thử nghiệm.
-- [ ] Có incident runbook khi phát hiện truy cập ngoài phạm vi.
+- [ ] Cohort has a release ID, owner, scope, and expiration.
+- [ ] Membership comes from a trusted identity/entitlement source.
+- [ ] Tokens are verified for signature, issuer, audience, and expiry.
+- [ ] Client-supplied headers/cookies/query parameters are never trusted.
+- [ ] Gateway strips spoofed headers and forwards only verified context.
+- [ ] Application authorizes each resource and tenant.
+- [ ] Authorization defaults to deny.
+- [ ] Preview URLs are never treated as secrets.
+- [ ] Origins accept traffic only from authorized gateways/backends.
+- [ ] Candidate Services are non-public unless required.
+- [ ] `NetworkPolicy`/firewalls restrict both ingress and egress.
+- [ ] `ServiceAccount` and RBAC follow least privilege.
+- [ ] Runtime roles are separated from deploy/migration roles.
+- [ ] Secrets are never baked into images or logs.
+- [ ] Database roles and data scopes are restricted.
+- [ ] Test data is synthetic or masked per policy.
+- [ ] Caches/sessions partition by tenant and release as needed.
+- [ ] Feature flags do not replace authorization.
+- [ ] Canary assignment relies on verified identities.
+- [ ] CI/CD enforces environment protection and artifact verification.
+- [ ] Audits cover membership, routes, policies, and secret accesses.
+- [ ] Negative tests cover direct origin, spoofed headers, and cross-tenant access.
+- [ ] Fail-closed or stable-fallback behavior exists if the identity service fails.
+- [ ] Procedures exist to revoke users/sessions/credentials.
+- [ ] Preview routes and temporary access are closed post-testing.
+- [ ] An incident runbook exists for out-of-scope access.
 
-## 22. Tự đánh giá
+## 22. Self-Assessment
 
-Người học hoàn thành bài khi có thể chứng minh chỉ identity thuộc cohort đã được phê duyệt mới truy cập được candidate trong đúng tenant, route và thời hạn cho phép. Người học cần chứng minh các đường bypass như direct origin, spoofed header, internal Service và credential hết hạn đều bị chặn.
+Learners complete this lesson when they can demonstrate that only identities belonging to an approved cohort can reach the candidate within the permitted tenant, route, and time window. Learners must prove bypass vectors—such as direct origin access, spoofed headers, internal Service calls, and expired credentials—are blocked.
 
-**Sai lầm cần tránh:** coi Canary percentage là authorization; dùng URL khó đoán hoặc IP allowlist làm lớp bảo vệ duy nhất; tin header do client tự gửi; chỉ kiểm tra quyền tại gateway; cấp tester quyền admin; để candidate có egress và database permission quá rộng; chia sẻ cache thiếu tenant scope; và quên thu hồi preview route sau release.
+**Mistakes to avoid:** treating a Canary percentage as authorization; relying on obscure URLs or IP allowlists as the sole defense; trusting client-supplied headers; checking permissions only at the gateway; granting testers admin rights; leaving candidate egress and database privileges too wide; sharing caches without tenant scope; and forgetting to close preview routes post-release.
 
-Kết quả cuối cùng là một nhóm thử nghiệm có ranh giới rõ ràng: danh tính được xác minh, quyền được kiểm tra ở từng lớp, traffic chỉ đi qua đường đã phê duyệt, dữ liệu và dependency được cô lập, mọi quyết định được audit và quyền truy cập được thu hồi khi thử nghiệm kết thúc.
-
+The end result is a cleanly bounded test cohort: identities are verified, permissions are enforced at every layer, traffic flows strictly through approved paths, data and dependencies are isolated, every decision is audited, and access is revoked as soon as testing ends.

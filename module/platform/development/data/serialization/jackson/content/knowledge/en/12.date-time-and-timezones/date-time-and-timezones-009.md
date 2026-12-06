@@ -1,20 +1,20 @@
-# Bảo toàn thời điểm và đánh giá mất thông tin vùng thời gian
+# Preserving Instants and Assessing Timezone Information Loss
 
-Ngày giờ trong Java không chỉ là một con số hoặc một chuỗi. Một giá trị có thể biểu diễn **thời điểm tuyệt đối trên dòng thời gian**, **giờ địa phương trên đồng hồ**, **độ lệch UTC (offset)** hoặc **một vùng thời gian có quy tắc lịch sử và quy tắc giờ mùa hè (DST)**. Các kiểu này không mang cùng một lượng thông tin.
+Dates and times in Java are not just a number or a string. A value can represent **an absolute point on the timeline**, **local wall-clock time**, **a UTC offset**, or **a timezone region with historical and daylight saving time (DST) rules**. These types do not carry the same amount of information.
 
-Khi Jackson chuyển ngày giờ thành JSON rồi đọc lại, lựa chọn kiểu Java và định dạng JSON quyết định thông tin nào còn được giữ. Nếu chỉ lưu một thời điểm UTC, ứng dụng có thể giữ chính xác thời điểm nhưng mất vùng thời gian ban đầu. Nếu chỉ lưu giờ địa phương, ứng dụng có thể giữ giờ trên đồng hồ nhưng không xác định được một thời điểm tuyệt đối.
+When Jackson converts dates and times to JSON and reads them back, the choice of Java type and JSON format determines which information is retained. Storing only a UTC point in time can keep the exact instant yet lose the original timezone region. Storing only local time can keep the wall-clock time yet fail to identify an absolute point in time.
 
-Để thiết kế đúng, cần phân biệt các kiểu `Instant`, `OffsetDateTime`, `ZonedDateTime` và `LocalDateTime`, sau đó chọn định dạng và cấu hình Jackson theo mục đích dữ liệu.
+To design properly, distinguish `Instant`, `OffsetDateTime`, `ZonedDateTime`, and `LocalDateTime`, then choose the JSON format and Jackson configuration according to the data's purpose.
 
-## 1. Thời điểm, offset và vùng thời gian là gì?
+## 1. What Are Instant, Offset, and Time Zone?
 
-Ba khái niệm thường bị dùng lẫn:
+Three concepts are often conflated:
 
-- **Instant (thời điểm):** một điểm duy nhất trên dòng thời gian, độc lập với múi giờ hiển thị.
-- **UTC offset:** độ lệch so với UTC tại một thời điểm, ví dụ `+07:00` hoặc `-05:00`.
-- **Time zone (vùng thời gian):** một định danh như `Europe/Paris` hoặc `Asia/Tokyo`, đi kèm bộ quy tắc lịch sử và có thể thay đổi theo ngày, mùa hoặc quyết định pháp lý.
+- **Instant:** a single point on the timeline, independent of display timezone.
+- **UTC offset:** the difference from UTC at a given point in time, e.g., `+07:00` or `-05:00`.
+- **Time zone:** an identifier such as `Europe/Paris` or `Asia/Tokyo`, accompanied by historical rules that can change by date, season, or legal decision.
 
-Ví dụ cùng một thời điểm có thể được hiển thị ở hai vùng:
+For example, the same point in time can be displayed in multiple regions:
 
 ```text
 Instant: 2026-11-12T09:00:00Z
@@ -24,66 +24,66 @@ Asia/Tokyo:       2026-11-12 18:00 +09:00
 America/New_York: 2026-11-12 04:00 -05:00
 ```
 
-Ba cách viết biểu diễn cùng một thời điểm, nhưng thông tin offset và vùng hiển thị khác nhau.
+Three ways of writing represent the same point in time, while display offset and region information differ.
 
-Một offset như `+09:00` không nói rằng dữ liệu thuộc vùng `Asia/Tokyo`. Nhiều vùng có thể có cùng offset tại một thời điểm; một vùng cũng có thể thay đổi offset theo quy tắc DST. Vì vậy, lưu offset không tương đương với lưu ZoneId.
+An offset like `+09:00` does not say the data belongs to `Asia/Tokyo`. Multiple regions can share the same offset at a given time; a single region can also change offsets according to DST rules. Therefore, storing an offset is not equivalent to storing a ZoneId.
 
-## 2. Các kiểu ngày giờ quan trọng trong java.time
+## 2. Key Date-Time Types in java.time
 
-| Kiểu Java | Thông tin được giữ | Có xác định được Instant không? |
+| Java Type | Retained Information | Determines an Instant? |
 |---|---|---|
-| `Instant` | Thời điểm tuyệt đối trên dòng thời gian | Có |
-| `OffsetDateTime` | Ngày giờ địa phương cùng UTC offset | Có |
-| `ZonedDateTime` | Ngày giờ, offset và ZoneId có quy tắc | Có |
-| `LocalDateTime` | Ngày và giờ trên đồng hồ, không offset/zone | Không |
-| `LocalDate` | Ngày lịch, không giờ và không zone | Không |
-| `LocalTime` | Giờ trên đồng hồ, không ngày và không zone | Không |
-| `ZoneId` | Định danh vùng thời gian và quy tắc của vùng | Không đứng riêng nếu thiếu ngày giờ |
+| `Instant` | Absolute point on the timeline | Yes |
+| `OffsetDateTime` | Local date-time with UTC offset | Yes |
+| `ZonedDateTime` | Date-time, offset, and ZoneId with rules | Yes |
+| `LocalDateTime` | Wall-clock date and time, no offset/zone | No |
+| `LocalDate` | Calendar date, no time and no zone | No |
+| `LocalTime` | Wall-clock time, no date and no zone | No |
+| `ZoneId` | Timezone region identifier and its rules | Cannot stand alone without date-time |
 
-### 2.1. Instant: lưu thời điểm tuyệt đối
+### 2.1. Instant: Storing an Absolute Point in Time
 
-`Instant` biểu diễn một thời điểm trên dòng thời gian, thường được dùng cho:
+`Instant` represents a point on the timeline, commonly used for:
 
-- Thời điểm tạo bản ghi.
-- Thời điểm thanh toán hoặc nhận sự kiện.
-- Timestamp của log, audit và message.
-- Mốc thời gian cần so sánh giữa nhiều hệ thống.
+- Record creation times.
+- Payment or event receipt times.
+- Log, audit, and message timestamps.
+- Reference points that must be compared across multiple systems.
 
 ```java
 Instant instant = Instant.parse("2026-11-12T09:00:00Z");
 ```
 
-`Instant` không lưu múi giờ gốc của người gửi. Khi cần hiển thị cho người dùng, chuyển nó sang vùng thời gian mong muốn:
+`Instant` does not store the sender's original timezone. When displaying it to a user, convert it to the desired timezone region:
 
 ```java
 ZoneId zone = ZoneId.of("Asia/Tokyo");
 ZonedDateTime localView = instant.atZone(zone);
 ```
 
-Nếu JSON đầu vào là `2026-11-12T16:00:00+07:00` và ứng dụng đọc vào `Instant`, thời điểm sẽ được chuẩn hóa thành `2026-11-12T09:00:00Z`. Thời điểm vẫn đúng, nhưng offset `+07:00` ban đầu không còn nằm trong đối tượng Instant.
+If input JSON is `2026-11-12T16:00:00+07:00` and the application reads it into `Instant`, the point in time is normalized to `2026-11-12T09:00:00Z`. The instant remains accurate, but the original `+07:00` offset is no longer inside the Instant object.
 
-### 2.2. OffsetDateTime: giữ offset nhưng không giữ vùng
+### 2.2. OffsetDateTime: Keeps Offset but Drops Region
 
-`OffsetDateTime` chứa ngày giờ cùng một UTC offset cụ thể:
+`OffsetDateTime` contains date and time along with a specific UTC offset:
 
 ```java
 OffsetDateTime value =
     OffsetDateTime.parse("2026-11-12T16:00:00+07:00");
 ```
 
-Kiểu này xác định được một Instant:
+This type determines an Instant:
 
 ```java
 Instant instant = value.toInstant();
 ```
 
-Nó giữ được `+07:00`, nhưng không biết offset đó đến từ vùng nào. Nó không thể trả lời liệu thời gian này thuộc `Asia/Bangkok`, `Asia/Ho_Chi_Minh` hay một vùng khác có cùng offset vào thời điểm đó.
+It preserves `+07:00`, but does not know which region that offset came from. It cannot answer whether this time belongs to `Asia/Bangkok`, `Asia/Ho_Chi_Minh`, or another region sharing the same offset at that moment.
 
-Dùng `OffsetDateTime` khi hợp đồng cần giữ offset do nguồn gửi và không cần áp dụng quy tắc vùng thời gian trong tương lai.
+Use `OffsetDateTime` when the contract needs to retain the offset sent by the source and does not need to apply future timezone region rules.
 
-### 2.3. ZonedDateTime: giữ ZoneId và quy tắc vùng
+### 2.3. ZonedDateTime: Keeps ZoneId and Regional Rules
 
-`ZonedDateTime` gồm ngày giờ, offset tại thời điểm đó và ZoneId:
+`ZonedDateTime` consists of date, time, the offset at that instant, and ZoneId:
 
 ```java
 ZonedDateTime meeting = ZonedDateTime.of(
@@ -93,42 +93,42 @@ ZonedDateTime meeting = ZonedDateTime.of(
 );
 ```
 
-Đối tượng này giữ thông tin vùng `Europe/Paris`, cho phép Java áp dụng bộ quy tắc của vùng để xác định offset tại ngày giờ tương ứng.
+This object retains region information `Europe/Paris`, allowing Java to apply the region's rule set to determine the offset at the corresponding date and time.
 
-`ZonedDateTime` phù hợp khi:
+`ZonedDateTime` is appropriate when:
 
-- Người dùng đặt lịch theo giờ địa phương của một thành phố.
-- Hệ thống cần tính ngày giờ theo DST.
-- Cần giữ vùng thời gian gốc để hiển thị hoặc tính toán lại.
-- Một sự kiện có ý nghĩa gắn với vùng, ví dụ lịch mở cửa hoặc lịch họp địa phương.
+- Users book appointments in a city's local time.
+- The system needs to calculate dates/times under DST.
+- Original timezone region must be retained for display or recalculation.
+- An event's meaning is tied to a region, such as local opening hours or local meeting schedules.
 
-### 2.4. LocalDateTime: chỉ là giờ địa phương
+### 2.4. LocalDateTime: Strictly Local Time
 
-`LocalDateTime` không chứa offset hoặc ZoneId:
+`LocalDateTime` contains no offset or ZoneId:
 
 ```java
 LocalDateTime local = LocalDateTime.of(2026, 11, 12, 10, 0);
 ```
 
-Giá trị này chỉ có nghĩa "ngày 12 tháng 11 năm 2026, lúc 10 giờ". Không thể xác định đó là 10 giờ ở Tokyo, Paris hay New York nếu không có vùng bổ sung.
+This value means only "November 12, 2026, at 10 o'clock". It is impossible to tell whether that is 10 o'clock in Tokyo, Paris, or New York without an additional region.
 
-Không nên dùng `LocalDateTime` cho timestamp của một sự kiện đã xảy ra nếu hệ thống cần so sánh chính xác thời điểm giữa các vùng. Nó phù hợp cho dữ liệu lịch dân sự như giờ mở cửa hoặc giờ hẹn khi vùng thời gian được lưu riêng.
+Do not use `LocalDateTime` for timestamps of events that occurred if the system needs to accurately compare points in time across regions. It fits civil calendar data such as opening hours or appointment times when the timezone region is stored separately.
 
-## 3. Jackson xử lý ngày giờ như thế nào?
+## 3. How Does Jackson Handle Dates and Times?
 
-JSON không có kiểu date/time riêng. Ngày giờ thường được trao đổi dưới dạng:
+JSON has no dedicated date/time type. Dates and times are commonly exchanged as:
 
-- String theo ISO-8601/RFC 3339.
-- Số timestamp theo một đơn vị đã thống nhất.
-- Một object JSON có các trường thành phần.
+- ISO-8601/RFC 3339 strings.
+- Numeric timestamps in an agreed unit.
+- A JSON object with component fields.
 
-Để Jackson ánh xạ các kiểu `java.time` như `Instant`, `LocalDateTime`, `OffsetDateTime` và `ZonedDateTime`, ứng dụng Jackson 2.x thường cần module:
+For Jackson to map `java.time` types such as `Instant`, `LocalDateTime`, `OffsetDateTime`, and `ZonedDateTime`, a Jackson 2.x application normally needs the module:
 
 ```groovy
 implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
 ```
 
-Hoặc Maven:
+Or Maven:
 
 ```xml
 <dependency>
@@ -137,11 +137,11 @@ Hoặc Maven:
 </dependency>
 ```
 
-Trong ứng dụng Spring Boot, module phù hợp thường được dependency management và auto-configuration tích hợp theo phiên bản Boot. Nếu tự tạo `ObjectMapper` riêng, cần đăng ký module tương ứng.
+In Spring Boot applications, the appropriate module is usually integrated by dependency management and auto-configuration matching the Boot version. If creating a standalone `ObjectMapper`, register the corresponding module.
 
-### 3.1. Cấu hình JavaTimeModule và chuỗi ISO
+### 3.1. Configuring JavaTimeModule and ISO Strings
 
-Một cấu hình thường dùng:
+A common configuration:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -155,9 +155,9 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Khi tắt `WRITE_DATES_AS_TIMESTAMPS`, các kiểu ngày giờ Java Time thường được ghi dưới dạng chuỗi văn bản thay vì dạng timestamp số hoặc array.
+When `WRITE_DATES_AS_TIMESTAMPS` is disabled, Java Time date-time types are generally written as text strings rather than numeric timestamps or arrays.
 
-Ví dụ:
+Example:
 
 ```java
 Instant instant = Instant.parse("2026-11-12T09:00:00Z");
@@ -165,19 +165,19 @@ Instant instant = Instant.parse("2026-11-12T09:00:00Z");
 String json = mapper.writeValueAsString(instant);
 ```
 
-Kết quả có dạng:
+Result shape:
 
 ```json
 "2026-11-12T09:00:00Z"
 ```
 
-Chuỗi ISO dễ đọc, có thể kiểm tra bằng mắt và thể hiện rõ offset nếu kiểu dữ liệu chứa offset. Tuy nhiên, định dạng chuỗi cụ thể vẫn phụ thuộc kiểu Java và feature của Jackson.
+ISO strings are readable, visually inspectable, and clearly show the offset if the data type contains one. However, the exact string format still depends on the Java type and Jackson features.
 
-### 3.2. Bật ZoneId khi serialize ZonedDateTime
+### 3.2. Enabling ZoneId When Serializing ZonedDateTime
 
-Một điểm rất quan trọng: `ZonedDateTime` có thể chứa ZoneId trong Java object, nhưng định dạng JSON mặc định có thể chỉ phát ra ngày giờ cùng offset, không kèm tên vùng.
+A critical point: `ZonedDateTime` can contain a ZoneId in the Java object, yet default JSON formatting may emit only date-time with offset without the region name.
 
-Ví dụ, giá trị trong Java:
+For example, value in Java:
 
 ```java
 ZonedDateTime parisTime = ZonedDateTime.of(
@@ -186,15 +186,15 @@ ZonedDateTime parisTime = ZonedDateTime.of(
 );
 ```
 
-Nếu chỉ ghi ngày giờ cùng offset:
+If only date-time with offset is written:
 
 ```json
 "2026-11-12T10:00:00+01:00"
 ```
 
-thì người đọc biết offset là `+01:00`, nhưng không biết ZoneId ban đầu là `Europe/Paris`.
+then readers know the offset is `+01:00`, but do not know the original ZoneId was `Europe/Paris`.
 
-Để giữ ZoneId trong chuỗi serialize, có thể bật:
+To preserve the ZoneId in the serialized string, enable:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -204,17 +204,17 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Đầu ra của `ZonedDateTime` có thể chứa phần ZoneId trong ngoặc vuông:
+The output for `ZonedDateTime` can then include the ZoneId in square brackets:
 
 ```json
 "2026-11-12T10:00:00+01:00[Europe/Paris]"
 ```
 
-Khi đọc lại vào `ZonedDateTime`, thông tin vùng có thể được khôi phục cùng offset và ngày giờ. Hãy xác nhận cấu hình serializer/deserializer của phiên bản Jackson đang dùng và kiểm thử round-trip thực tế.
+When read back into `ZonedDateTime`, region information can be recovered alongside offset and date-time. Verify the serializer/deserializer configuration for your Jackson version and test an actual round-trip.
 
-### 3.3. Instant và OffsetDateTime có ý nghĩa khác nhau khi serialize
+### 3.3. Instant and OffsetDateTime Have Different Serialization Meanings
 
-Ví dụ:
+Example:
 
 ```java
 Instant instant = Instant.parse("2026-11-12T09:00:00Z");
@@ -223,32 +223,32 @@ OffsetDateTime offsetTime =
     OffsetDateTime.parse("2026-11-12T16:00:00+07:00");
 ```
 
-Hai giá trị trên đại diện cùng một thời điểm. Nhưng:
+These two values represent the same point in time. However:
 
-- Serialize `Instant` thể hiện thời điểm chuẩn hóa theo UTC.
-- Serialize `OffsetDateTime` giữ offset `+07:00`.
-- Serialize `ZonedDateTime` có thể giữ cả ZoneId nếu bật `WRITE_DATES_WITH_ZONE_ID`.
+- Serializing `Instant` expresses the point in time normalized to UTC.
+- Serializing `OffsetDateTime` retains the `+07:00` offset.
+- Serializing `ZonedDateTime` can retain the ZoneId as well if `WRITE_DATES_WITH_ZONE_ID` is enabled.
 
-Chọn kiểu dựa trên thông tin mà hợp đồng cần giữ, không chỉ dựa trên chuỗi đầu vào trông như thế nào.
+Choose the type based on the information the contract must preserve, not merely on what the input string looks like.
 
-## 4. Mất thông tin gì khi chuyển giữa các kiểu?
+## 4. What Information Is Lost When Converting Between Types?
 
-Hãy xét một chuỗi có đầy đủ offset và vùng:
+Consider a string with complete offset and region:
 
 ```text
 2026-11-12T10:00:00+01:00[Europe/Paris]
 ```
 
-Các kiểu đích giữ thông tin khác nhau:
+Different target types retain different information:
 
-| Kiểu đích | Kết quả khái niệm | Thông tin mất |
+| Target Type | Conceptual Result | Lost Information |
 |---|---|---|
-| `ZonedDateTime` | 10:00 +01:00, `Europe/Paris` | Không mất thành phần chính nếu parse đúng |
-| `OffsetDateTime` | 10:00 +01:00 | Mất ZoneId `Europe/Paris` |
-| `Instant` | 09:00Z | Mất offset gốc và ZoneId |
-| `LocalDateTime` | 10:00 | Mất offset, ZoneId và khả năng xác định Instant |
+| `ZonedDateTime` | 10:00 +01:00, `Europe/Paris` | No major component lost if parsed properly |
+| `OffsetDateTime` | 10:00 +01:00 | Loses ZoneId `Europe/Paris` |
+| `Instant` | 09:00Z | Loses original offset and ZoneId |
+| `LocalDateTime` | 10:00 | Loses offset, ZoneId, and ability to determine Instant |
 
-Sơ đồ:
+Diagram:
 
 ```text
 ZonedDateTime
@@ -256,59 +256,59 @@ ZonedDateTime
           |
           +----> OffsetDateTime
           |       local date-time + offset
-          |       (mất ZoneId)
+          |       (loses ZoneId)
           |
           +----> Instant
-          |       thời điểm tuyệt đối
-          |       (mất offset gốc và ZoneId)
+          |       absolute point in time
+          |       (loses original offset and ZoneId)
           |
           +----> LocalDateTime
-                  giờ trên đồng hồ
-                  (mất offset, ZoneId, Instant)
+                  wall-clock time
+                  (loses offset, ZoneId, Instant)
 ```
 
-Một chuyển đổi có thể không làm sai thời điểm nhưng vẫn làm mất ngữ cảnh. Đây là khác biệt giữa **bảo toàn Instant** và **bảo toàn toàn bộ thông tin thời gian nguồn**.
+A conversion may keep the instant accurate while still losing context. This is the difference between **preserving the Instant** and **preserving full source temporal information**.
 
-### 4.1. Chuyển ZonedDateTime thành Instant
+### 4.1. Converting ZonedDateTime to Instant
 
 ```java
 Instant instant = zonedDateTime.toInstant();
 ```
 
-Đây là chuyển đổi đúng khi chỉ cần giữ thời điểm. Không thể khôi phục ZoneId ban đầu từ Instant nếu không lưu thêm thông tin.
+This is the right conversion when only the point in time needs to be preserved. The original ZoneId cannot be recovered from Instant without storing additional information.
 
-### 4.2. Chuyển ZonedDateTime thành OffsetDateTime
+### 4.2. Converting ZonedDateTime to OffsetDateTime
 
 ```java
 OffsetDateTime offsetDateTime =
     zonedDateTime.toOffsetDateTime();
 ```
 
-Thời điểm và offset tại thời điểm đó được giữ lại. Bộ quy tắc vùng như DST, tên vùng và thông tin lịch sử không còn trong kiểu đích.
+The point in time and the offset at that point are retained. Regional rule sets such as DST, region name, and historical information are no longer present in the target type.
 
-### 4.3. Chuyển ZonedDateTime thành LocalDateTime
+### 4.3. Converting ZonedDateTime to LocalDateTime
 
 ```java
 LocalDateTime localDateTime =
     zonedDateTime.toLocalDateTime();
 ```
 
-Giữ phần giờ trên đồng hồ. Nếu chuyển ngược lại, phải cung cấp ZoneId và có thể phải giải quyết trường hợp giờ không tồn tại hoặc bị lặp do DST.
+Retains the wall-clock time part. When converting back, you must supply a ZoneId and may need to resolve non-existent or repeated times caused by DST.
 
-## 5. Offset không thay thế được ZoneId
+## 5. Offset Cannot Replace ZoneId
 
-Offset là một con số cố định tại một thời điểm. ZoneId là tên vùng gắn với quy tắc.
+An offset is a fixed number at a point in time. A ZoneId is a region name tied to rules.
 
-Ví dụ:
+Example:
 
 ```java
 ZoneOffset offset = ZoneOffset.of("+01:00");
 ZoneId region = ZoneId.of("Europe/Paris");
 ```
 
-Vào mùa đông, Paris có thể dùng `+01:00`; vào mùa hè, vùng này dùng `+02:00`. Nếu chỉ lưu `+01:00`, ứng dụng không biết cần thay đổi sang `+02:00` cho một ngày trong mùa hè.
+In winter, Paris can use `+01:00`; in summer, this region uses `+02:00`. Storing only `+01:00` leaves the application unaware that it needs to change to `+02:00` for a summer date.
 
-Ví dụ cùng một giờ địa phương:
+Example with the same local time:
 
 ```java
 LocalDateTime local = LocalDateTime.of(2026, 7, 1, 10, 0);
@@ -317,30 +317,30 @@ ZonedDateTime paris = local.atZone(ZoneId.of("Europe/Paris"));
 ZonedDateTime fixed = local.atZone(ZoneOffset.of("+01:00"));
 ```
 
-Hai giá trị có thể tạo ra hai Instant khác nhau vì offset của Paris vào tháng 7 có thể là `+02:00`, còn offset cố định vẫn là `+01:00`.
+The two values produce two different Instants because Paris's offset in July is `+02:00`, while the fixed offset remains `+01:00`.
 
-Do đó:
+Therefore:
 
-- Dùng `ZoneOffset` khi cần một độ lệch cố định.
-- Dùng `ZoneId` khi cần quy tắc của một vùng địa lý.
-- Dùng `ZonedDateTime` khi một ngày giờ cụ thể cần gắn với vùng.
-- Dùng `OffsetDateTime` khi cần giữ offset mà không cần quy tắc vùng.
+- Use `ZoneOffset` when a fixed difference is required.
+- Use `ZoneId` when a geographic region's rules are required.
+- Use `ZonedDateTime` when a specific date-time needs to be tied to a region.
+- Use `OffsetDateTime` when preserving an offset without needing regional rules.
 
-## 6. DST làm cho giờ địa phương có thể mơ hồ
+## 6. DST Can Make Local Times Ambiguous
 
-Một số vùng thời gian điều chỉnh đồng hồ theo DST. Khi đồng hồ chuyển sang giờ mùa hè hoặc trở lại giờ chuẩn, một số giờ địa phương có thể:
+Some timezone regions adjust clocks for DST. When clocks switch to summer time or return to standard time, some local times can:
 
-- Không tồn tại (gap): đồng hồ nhảy qua một khoảng thời gian.
-- Xuất hiện hai lần (overlap): đồng hồ quay lùi, một giờ trên đồng hồ được lặp lại.
+- Not exist (gap): clocks skip over a time interval.
+- Occur twice (overlap): clocks turn back, repeating a wall-clock hour.
 
-Ví dụ ở `Europe/Paris`:
+For example, in `Europe/Paris`:
 
-- Khi chuyển sang giờ mùa hè, một giờ như 02:30 có thể không tồn tại trong ngày chuyển đổi.
-- Khi quay về giờ chuẩn, 02:30 có thể xuất hiện hai lần với hai offset khác nhau.
+- When switching to summer time, a time like 02:30 may not exist on the transition day.
+- When returning to standard time, 02:30 may occur twice with two different offsets.
 
-Một `LocalDateTime` như `2026-10-25T02:30` không đủ để xác định một thời điểm duy nhất nếu vùng thời gian đang có overlap.
+A `LocalDateTime` like `2026-10-25T02:30` is insufficient to uniquely identify a point in time if the timezone region is in an overlap.
 
-Có thể kiểm tra các offset hợp lệ bằng `ZoneRules`:
+You can inspect valid offsets using `ZoneRules`:
 
 ```java
 LocalDateTime local = LocalDateTime.of(2026, 10, 25, 2, 30);
@@ -350,74 +350,74 @@ List<ZoneOffset> offsets =
     zone.getRules().getValidOffsets(local);
 ```
 
-Kết quả có thể có:
+The result can have:
 
-- 0 offset: giờ địa phương không tồn tại do gap.
-- 1 offset: giờ địa phương xác định duy nhất.
-- 2 offset: giờ địa phương bị lặp do overlap.
+- 0 offsets: local time does not exist due to gap.
+- 1 offset: local time uniquely determines an offset.
+- 2 offsets: local time is repeated due to overlap.
 
-`LocalDateTime.atZone(zone)` có quy tắc xử lý gap/overlap mặc định, ví dụ điều chỉnh giờ trong gap và chọn một offset trong overlap. Nếu nghiệp vụ cần người dùng chọn rõ lần xuất hiện nào, hãy kiểm tra `getValidOffsets` và yêu cầu lựa chọn thay vì để mặc định quyết định thay.
+`LocalDateTime.atZone(zone)` has default gap/overlap handling rules, such as adjusting time in a gap and selecting one offset in an overlap. If business logic requires the user to choose the occurrence explicitly, check `getValidOffsets` and prompt for a selection instead of letting defaults decide.
 
-## 7. Bảo toàn thời điểm khác với bảo toàn lịch hẹn
+## 7. Preserving Instants Differs from Preserving Appointments
 
-Hai loại dữ liệu thời gian có mục đích khác nhau.
+Two kinds of temporal data serve different purposes.
 
-### 7.1. Sự kiện đã xảy ra
+### 7.1. Events That Already Occurred
 
-Ví dụ: một giao dịch được xác nhận lúc nào, một message được nhận lúc nào, một log được tạo lúc nào.
+Examples: when a transaction was confirmed, when a message was received, when a log was created.
 
-Đối với các sự kiện này, điều quan trọng nhất thường là Instant:
+For these events, the most important thing is usually the Instant:
 
 ```java
 Instant createdAt = Instant.now();
 ```
 
-Lưu dưới dạng UTC giúp so sánh, sắp xếp và đồng bộ giữa nhiều dịch vụ. Nếu cần biết người dùng nhìn thấy giờ nào hoặc sự kiện được tạo theo vùng nào, lưu thêm ZoneId/offset nguồn như metadata riêng.
+Storing in UTC makes comparing, sorting, and synchronizing across multiple services easier. If you need to know what time the user saw or which region the event originated from, store the source ZoneId/offset as separate metadata.
 
-### 7.2. Lịch hẹn trong tương lai
+### 7.2. Future Appointments
 
-Ví dụ: cuộc họp lúc 09:00 mỗi thứ Hai tại Paris. Mục tiêu nghiệp vụ thường là giữ giờ địa phương theo vùng, kể cả khi quy tắc DST thay đổi.
+Example: a meeting at 09:00 every Monday in Paris. The business goal is usually to preserve the local time in the region, even if DST rules change.
 
-Chỉ lưu một Instant có thể làm mất ý định "09:00 tại Paris". Nếu quy tắc vùng thay đổi trong tương lai, hiển thị theo Instant cố định có thể không còn là 09:00 địa phương.
+Storing only an Instant can lose the intent "09:00 in Paris". If regional rules change in the future, displaying a fixed Instant may no longer yield 09:00 local time.
 
-Với lịch hẹn, có thể lưu:
+For appointments, you can store:
 
 ```text
 localDateTime = 2027-04-12T09:00
 zoneId        = Europe/Paris
-resolvedInstant = ... (nếu cần cho lịch đã xác nhận)
+resolvedInstant = ... (if needed for confirmed schedules)
 ```
 
-Khi cần thực thi hoặc gửi thông báo, ứng dụng áp dụng quy tắc của ZoneId để tính Instant tương ứng. Với lịch lặp lại, giữ local time và ZoneId là đặc biệt quan trọng; một Instant duy nhất không thể mô tả toàn bộ quy tắc lặp theo giờ địa phương.
+When execution or notification time arrives, the application applies ZoneId rules to compute the corresponding Instant. For recurring schedules, storing local time and ZoneId is especially important; a single Instant cannot describe an entire recurring local-time rule.
 
-## 8. Timestamp số và chuỗi ISO-8601
+## 8. Numeric Timestamps and ISO-8601 Strings
 
-Jackson có thể serialize ngày giờ thành số timestamp hoặc chuỗi.
+Jackson can serialize dates and times as numeric timestamps or strings.
 
-### 8.1. Timestamp số
+### 8.1. Numeric Timestamps
 
-Timestamp số cần có đơn vị rõ ràng:
+Numeric timestamps need a clear unit:
 
-- Epoch seconds: số giây kể từ mốc Unix epoch.
-- Epoch milliseconds: số mili giây kể từ mốc Unix epoch.
-- Một số cấu hình Java Time có thể dùng giây dạng thập phân để biểu diễn nano giây.
+- Epoch seconds: seconds since the Unix epoch.
+- Epoch milliseconds: milliseconds since the Unix epoch.
+- Some Java Time configurations may use decimal seconds to represent nanoseconds.
 
-Ví dụ hai giá trị số khác đơn vị:
+Example of two numeric values with different units:
 
 ```text
 Epoch seconds:      1794474000
 Epoch milliseconds: 1794474000000
 ```
 
-Nếu bên gửi dùng milliseconds nhưng bên nhận hiểu là seconds, thời điểm sẽ sai rất lớn.
+If the sender uses milliseconds while the receiver interprets seconds, the time will be massively wrong.
 
-Jackson có các feature như `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` và `READ_DATE_TIMESTAMPS_AS_NANOSECONDS` ảnh hưởng cách diễn giải timestamp cho các kiểu Java Time. Cấu hình mặc định và hành vi cụ thể phụ thuộc module/kiểu dữ liệu. Với `java.util.Date`, timestamp thường được hiểu theo milliseconds; không nên mặc định quy tắc của mọi kiểu ngày giờ là giống nhau.
+Jackson has features such as `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` and `READ_DATE_TIMESTAMPS_AS_NANOSECONDS` affecting how timestamps are interpreted for Java Time types. Default configuration and exact behavior depend on the module/data type. For `java.util.Date`, timestamps are normally interpreted as milliseconds; do not assume every date-time type shares identical rules.
 
-Nếu dùng timestamp số, hợp đồng API phải ghi rõ đơn vị, độ chính xác và quy tắc đọc/ghi. Tránh dùng một trường `timestamp` mà không định nghĩa seconds hay milliseconds.
+If using numeric timestamps, the API contract must state the unit, precision, and read/write rules. Avoid a bare `timestamp` field without defining seconds or milliseconds.
 
-### 8.2. Chuỗi ISO-8601
+### 8.2. ISO-8601 Strings
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -426,18 +426,18 @@ Ví dụ:
 }
 ```
 
-Chuỗi ISO có ưu điểm:
+ISO strings have advantages:
 
-- Dễ đọc và debug.
-- Có thể thể hiện offset.
-- Ít mơ hồ hơn timestamp số về đơn vị.
-- Phù hợp với các hệ thống và ngôn ngữ khác nhau.
+- Easy to read and debug.
+- Can express offsets.
+- Less ambiguous than numeric timestamps regarding units.
+- Well suited across different systems and languages.
 
-Tuy nhiên, chuỗi ISO có offset chưa chắc có ZoneId. Nếu cần giữ vùng như `Europe/Paris`, phải truyền rõ ZoneId hoặc lưu trường zone riêng.
+However, an ISO string with an offset does not necessarily carry a ZoneId. If a region such as `Europe/Paris` must be preserved, pass the ZoneId explicitly or store a separate zone field.
 
-## 9. Cấu hình mapper để bảo toàn zone
+## 9. Configuring the Mapper to Preserve Zones
 
-Một cấu hình Jackson 2.x thường dùng khi muốn ghi ngày giờ dưới dạng chuỗi và giữ ZoneId của `ZonedDateTime`:
+A common Jackson 2.x configuration when writing dates and times as strings while preserving `ZonedDateTime`'s ZoneId:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -452,7 +452,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Ví dụ round-trip:
+Round-trip example:
 
 ```java
 ZonedDateTime original = ZonedDateTime.of(
@@ -470,18 +470,18 @@ System.out.println(original.getZone());
 System.out.println(restored.getZone());
 ```
 
-Với cấu hình giữ ZoneId, mục tiêu là bảo toàn:
+With a ZoneId-preserving configuration, the goal is to preserve:
 
-- Ngày giờ địa phương.
-- Offset tại thời điểm đó.
-- ZoneId của vùng.
-- Instant tương ứng.
+- Local date and time.
+- Offset at that instant.
+- Region ZoneId.
+- Corresponding Instant.
 
-Nếu tắt `WRITE_DATES_WITH_ZONE_ID`, chuỗi có thể chỉ còn offset. Khi đọc lại, ứng dụng có thể giữ đúng Instant nhưng không khôi phục được region zone ban đầu.
+If `WRITE_DATES_WITH_ZONE_ID` is disabled, the string may contain only the offset. When reading back, the application can keep the Instant accurate but fail to recover the original region zone.
 
-### 9.1. Lưu zone thành trường riêng
+### 9.1. Storing Zone in a Separate Field
 
-Một thiết kế API rõ ràng khác là tách dữ liệu:
+Another clear API design is separating the data:
 
 ```json
 {
@@ -500,18 +500,18 @@ public record ZonedSchedule(
 }
 ```
 
-Khi cần tạo ZonedDateTime:
+When creating ZonedDateTime:
 
 ```java
 ZonedDateTime scheduled = schedule.localDateTime()
     .atZone(ZoneId.of(schedule.zoneId()));
 ```
 
-Cách này làm rõ hợp đồng, dễ dùng với hệ thống không hỗ trợ chuỗi ISO có phần `[Europe/Paris]`, và giúp validation ZoneId riêng. Nếu cần xác định đúng một lần xuất hiện trong DST overlap, phải bổ sung offset được chọn hoặc một chính sách rõ ràng.
+This clarifies the contract, works easily with systems that do not support ISO strings with `[Europe/Paris]`, and allows separate ZoneId validation. If a specific occurrence inside a DST overlap must be identified, add the chosen offset or a clear policy.
 
-## 10. @JsonFormat và định dạng ngày giờ
+## 10. @JsonFormat and Date-Time Formatting
 
-`@JsonFormat` có thể điều khiển pattern hoặc timezone cho một property:
+`@JsonFormat` can control the pattern or timezone for a property:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -533,53 +533,53 @@ public class EventRequest {
 }
 ```
 
-Trong pattern trên, `XXX` biểu diễn offset dạng `+07:00` hoặc `Z`.
+In the pattern above, `XXX` represents the offset as `+07:00` or `Z`.
 
-Một số lưu ý:
+Some notes:
 
-- Pattern cần phù hợp kiểu Java và định dạng mà bên gửi thực sự dùng.
-- `LocalDateTime` không có offset; thêm pattern hoặc timezone không tự làm cho nó trở thành một Instant.
-- `OffsetDateTime` giữ offset, nhưng không tự giữ tên vùng.
-- Với `ZonedDateTime`, nếu cần ZoneId, hãy kiểm soát rõ cách ghi zone ID; có thể dùng `WRITE_DATES_WITH_ZONE_ID` hoặc một hợp đồng trường riêng.
-- Không dùng timezone mặc định của máy chủ làm quy tắc nghiệp vụ ngầm.
+- The pattern must match the Java type and the format the sender actually uses.
+- `LocalDateTime` has no offset; adding a pattern or timezone does not turn it into an Instant.
+- `OffsetDateTime` keeps the offset, but does not automatically retain the region name.
+- For `ZonedDateTime`, if ZoneId is needed, control how zone ID is written explicitly; use `WRITE_DATES_WITH_ZONE_ID` or a separate field contract.
+- Do not use the server's default timezone as an implicit business rule.
 
-Nếu cần dùng timezone trong `@JsonFormat`, hãy xác định rõ liệu muốn chuyển đổi một thời điểm sang timezone hiển thị hay chỉ parse một local date-time theo timezone quy ước. Hai thao tác có ý nghĩa khác nhau.
+If timezone in `@JsonFormat` is needed, clarify whether you want to convert an instant to a display timezone or parse a local date-time under an agreed timezone. The two operations have different meanings.
 
-## 11. Mất thông tin khi chuyển đổi và lưu trữ
+## 11. Information Loss During Conversion and Storage
 
-Bảng dưới đây tóm tắt một số thao tác thường gặp:
+The table below summarizes several common operations:
 
-| Thao tác | Instant có được giữ? | Offset gốc? | ZoneId gốc? |
+| Operation | Instant preserved? | Original offset? | Original ZoneId? |
 |---|---|---|---|
-| `ZonedDateTime.toInstant()` | Có | Không | Không |
-| `ZonedDateTime.toOffsetDateTime()` | Có | Có | Không |
-| `ZonedDateTime.toLocalDateTime()` | Không còn xác định được | Không | Không |
-| Serialize `ZonedDateTime` chỉ với offset | Có thể giữ | Có | Có thể mất |
-| Serialize `ZonedDateTime` kèm ZoneId | Có | Có | Có |
-| Lưu `Instant` cùng ZoneId riêng | Có | Có thể lưu riêng nếu cần | Có |
+| `ZonedDateTime.toInstant()` | Yes | No | No |
+| `ZonedDateTime.toOffsetDateTime()` | Yes | Yes | No |
+| `ZonedDateTime.toLocalDateTime()` | No longer determinable | No | No |
+| Serialize `ZonedDateTime` with offset only | Can be preserved | Yes | May be lost |
+| Serialize `ZonedDateTime` with ZoneId | Yes | Yes | Yes |
+| Store `Instant` with separate ZoneId | Yes | Can be stored separately if needed | Yes |
 
-Không phải mọi mất mát đều là lỗi. Nếu hệ thống chỉ cần sắp xếp sự kiện, Instant thường đủ. Nếu hệ thống phải tái hiện chính xác giờ địa phương và vùng nguồn, cần giữ thêm offset/ZoneId.
+Not every loss is a bug. If the system only needs to sort events, Instant is usually enough. If the system must accurately reproduce local times and source regions, additional offset/ZoneId must be retained.
 
-Điều quan trọng là quyết định dựa trên nghiệp vụ và ghi rõ trong schema/API.
+What matters is deciding based on business logic and documenting it in the schema/API.
 
-## 12. Lựa chọn kiểu theo mục đích
+## 12. Choosing Types by Purpose
 
-| Nhu cầu | Kiểu nên cân nhắc | Lý do |
+| Requirement | Type to Consider | Reason |
 |---|---|---|
-| Timestamp tạo bản ghi, log, audit | `Instant` | Một mốc tuyệt đối, dễ đồng bộ |
-| API cần giữ offset do client gửi | `OffsetDateTime` | Giữ ngày giờ cùng offset |
-| Lịch hẹn theo vùng địa lý và DST | `ZonedDateTime` hoặc `LocalDateTime` + `ZoneId` | Giữ ngữ cảnh giờ địa phương và quy tắc vùng |
-| Ngày sinh, ngày hóa đơn, ngày nghỉ | `LocalDate` | Không cần thời điểm hay múi giờ |
-| Giờ mở cửa hàng ngày | `LocalTime` + `ZoneId` riêng nếu cần | Là giờ trên đồng hồ, có thể lặp theo lịch |
-| Sự kiện cần giữ cả thời điểm và vùng người gửi | `Instant` + `ZoneId`/offset metadata | Tách thời điểm tuyệt đối khỏi ngữ cảnh nguồn |
+| Record creation timestamp, logs, audit | `Instant` | An absolute milestone, easy to synchronize |
+| API needing to keep client-sent offset | `OffsetDateTime` | Preserves date-time with offset |
+| Appointments by geographic region and DST | `ZonedDateTime` or `LocalDateTime` + `ZoneId` | Preserves local time context and regional rules |
+| Birth date, invoice date, holiday | `LocalDate` | Needs no point in time or timezone |
+| Daily opening hours | `LocalTime` + separate `ZoneId` if needed | Wall-clock time, can repeat on a calendar |
+| Event needing both instant and sender's region | `Instant` + `ZoneId`/offset metadata | Separates absolute point in time from source context |
 
-Một mô hình lưu trữ có thể cần nhiều trường hơn một kiểu ngày giờ duy nhất. Ví dụ, một cuộc họp có thể lưu Instant để đồng bộ lịch, đồng thời lưu ZoneId để hiển thị theo vùng mà người tạo đã chọn.
+A storage model may require more than one date-time field. For example, a meeting can store Instant to synchronize calendars while also storing ZoneId to display in the region chosen by the creator.
 
-## 13. Kiểm thử round-trip và kiểm tra mất thông tin
+## 13. Testing Round-Trips and Checking Information Loss
 
-Đừng chỉ kiểm tra rằng JSON parse thành công. Hãy kiểm tra đúng thông tin nghiệp vụ cần được bảo toàn.
+Do not test merely that JSON parses successfully. Test that the exact business information required is preserved.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -624,42 +624,41 @@ class ZonedDateTimeSerializationTest {
 }
 ```
 
-Nếu nghiệp vụ chỉ cần Instant, test nên xác nhận `toInstant()` bằng nhau. Nếu cần giữ offset, so sánh `getOffset()`. Nếu cần giữ vùng, so sánh `getZone()`. Mỗi assertion kiểm tra một loại thông tin khác nhau.
+If business logic needs only the Instant, the test should assert `toInstant()` equality. If the offset must be kept, compare `getOffset()`. If the region must be kept, compare `getZone()`. Each assertion checks a different kind of information.
 
-Với dữ liệu có DST, nên có test cho:
+For data involving DST, include tests for:
 
-- Ngày nằm trong thời gian chuẩn.
-- Ngày nằm trong thời gian mùa hè.
-- Local time rơi vào DST gap.
-- Local time rơi vào DST overlap.
-- Round-trip qua JSON khi có ZoneId.
-- Hành vi khi timezone database thay đổi giữa các lần triển khai nếu lịch tương lai là dữ liệu quan trọng.
+- A date in standard time.
+- A date in summer time.
+- A local time falling in a DST gap.
+- A local time falling in a DST overlap.
+- JSON round-trip when ZoneId is present.
+- Behavior when the timezone database changes between deployments if future schedules are critical data.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-**Dùng LocalDateTime cho timestamp sự kiện.** Giá trị không có offset hoặc zone nên không xác định được thời điểm tuyệt đối. Dùng Instant hoặc kiểu có offset nếu cần đồng bộ.
+**Using LocalDateTime for event timestamps.** The value has no offset or zone, so it does not identify an absolute point in time. Use Instant or an offset type when synchronization is needed.
 
-**Cho rằng offset là ZoneId.** `+01:00` không cho biết vùng nào đã tạo ra offset đó. Lưu ZoneId riêng nếu cần quy tắc vùng.
+**Assuming an offset is a ZoneId.** `+01:00` does not tell which region produced that offset. Store ZoneId separately if regional rules are needed.
 
-**Serialize ZonedDateTime nhưng quên ZoneId.** Nếu đầu ra chỉ có offset, khi đọc lại có thể giữ Instant nhưng mất region zone. Bật `WRITE_DATES_WITH_ZONE_ID` hoặc lưu ZoneId riêng.
+**Serializing ZonedDateTime but forgetting ZoneId.** If output has only the offset, reading back can keep the Instant while losing the region zone. Enable `WRITE_DATES_WITH_ZONE_ID` or store ZoneId separately.
 
-**Dùng timestamp số mà không ghi đơn vị.** Seconds và milliseconds khác nhau 1.000 lần. Thống nhất đơn vị trong hợp đồng.
+**Using numeric timestamps without specifying units.** Seconds and milliseconds differ by 1,000x. Agree on the unit in the contract.
 
-**Dùng timezone mặc định của máy chủ.** Kết quả có thể thay đổi giữa môi trường local, staging và production. Dùng ZoneId rõ ràng.
+**Relying on the server's default timezone.** Results can differ between local, staging, and production environments. Use explicit ZoneIds.
 
-**Coi giờ địa phương luôn xác định một thời điểm duy nhất.** DST có thể tạo gap hoặc overlap. Dùng ZoneRules để kiểm tra khi nghiệp vụ yêu cầu chính xác.
+**Treating local time as always uniquely identifying a point in time.** DST can create gaps or overlaps. Use ZoneRules to check when business logic requires accuracy.
 
-**Chỉ test chuỗi JSON mà không test ý nghĩa thời gian.** Một chuỗi có thể parse được nhưng đã mất ZoneId hoặc offset. Kiểm tra Instant, offset và ZoneId riêng biệt.
+**Testing only JSON strings without testing temporal semantics.** A string can parse successfully while having lost ZoneId or offset. Check Instant, offset, and ZoneId individually.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- `Instant` giữ thời điểm tuyệt đối, nhưng không giữ offset hoặc ZoneId gốc.
-- `OffsetDateTime` giữ ngày giờ cùng offset, nhưng không giữ quy tắc của một vùng địa lý.
-- `ZonedDateTime` giữ ngày giờ, offset và ZoneId trong Java.
-- `LocalDateTime` chỉ giữ giờ địa phương; không thể xác định Instant nếu thiếu vùng hoặc offset.
-- Dùng `JavaTimeModule` cho các kiểu Java Time và tắt `WRITE_DATES_AS_TIMESTAMPS` nếu hợp đồng chọn chuỗi ISO.
-- Bật `WRITE_DATES_WITH_ZONE_ID` hoặc lưu ZoneId thành trường riêng khi cần giữ vùng thời gian.
-- Offset không thay thế ZoneId; DST có thể tạo giờ không tồn tại hoặc xuất hiện hai lần.
-- Với sự kiện đã xảy ra, ưu tiên Instant; với lịch tương lai theo giờ địa phương, giữ LocalDateTime và ZoneId theo ý nghĩa nghiệp vụ.
-- Kiểm thử round-trip riêng cho Instant, offset và ZoneId để biết chính xác thông tin nào còn được bảo toàn.
-
+- `Instant` preserves the absolute point in time, but does not retain the original offset or ZoneId.
+- `OffsetDateTime` preserves date-time with offset, but does not retain a geographic region's rules.
+- `ZonedDateTime` preserves date-time, offset, and ZoneId in Java.
+- `LocalDateTime` preserves only local time; an Instant cannot be determined without a region or offset.
+- Use `JavaTimeModule` for Java Time types and disable `WRITE_DATES_AS_TIMESTAMPS` if the contract chooses ISO strings.
+- Enable `WRITE_DATES_WITH_ZONE_ID` or store ZoneId as a separate field when the timezone region must be retained.
+- An offset does not replace a ZoneId; DST can create times that do not exist or occur twice.
+- For events that occurred, prefer Instant; for future local-time schedules, keep LocalDateTime and ZoneId per business semantics.
+- Write separate round-trip assertions for Instant, offset, and ZoneId to know exactly what information remains preserved.

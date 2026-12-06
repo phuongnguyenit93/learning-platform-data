@@ -1,27 +1,27 @@
-# Khả năng tái sử dụng stage và cách đặt tên stage trong Dockerfile
+# Stage Reusability and Naming Stages in a Dockerfile
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Dockerfile nhiều stage (multi-stage build) cho phép chia quá trình tạo image thành nhiều stage có mục đích riêng. Một stage có thể chuẩn bị dependency, stage khác chạy kiểm thử, stage tiếp theo biên dịch ứng dụng, còn stage cuối chỉ chứa các thành phần cần thiết để chạy production. Các stage có thể kế thừa từ stage trước hoặc lấy artifact từ stage khác.
+Multi-stage Dockerfiles split the image creation process into multiple purpose-built stages. One stage can prepare dependencies, another can run tests, another can compile the application, while the final stage holds only the components needed to run in production. Stages can inherit from earlier stages or pull artifacts from other stages.
 
-Khả năng tái sử dụng stage giúp tránh lặp lại những bước chuẩn bị giống nhau, giữ các môi trường build và test nhất quán, đồng thời hỗ trợ tạo nhiều loại image từ cùng một source tree. Việc đặt tên stage rõ ràng giúp Dockerfile dễ đọc, dễ bảo trì và ít phụ thuộc vào thứ tự khai báo.
+Stage reusability avoids repeating identical setup steps, keeps build and test environments consistent, and supports producing multiple image variants from a single source tree. Naming stages clearly makes Dockerfiles easy to read, easy to maintain, and independent of declaration order.
 
-Bài học thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, tập trung vào cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Multi-stage build góp phần tạo image runtime gọn, giảm thành phần không cần thiết và làm rõ đường đi từ mã nguồn đến artifact được triển khai.
+This lesson belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, focusing on how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Multi-stage builds help produce lean runtime images, reduce unnecessary components, and clarify the path from source code to deployed artifacts.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích stage trong Dockerfile và quan hệ phụ thuộc giữa các stage.
-- Đặt tên stage bằng cú pháp AS và tham chiếu stage bằng tên.
-- Tái sử dụng stage làm base cho stage khác hoặc lấy artifact qua COPY --from.
-- Tạo các target build như test, build và runtime từ một Dockerfile.
-- Phân biệt tái sử dụng stage với cache và layer dùng chung.
-- Thiết kế Dockerfile nhiều stage dễ đọc, dễ bảo trì và phù hợp CI/CD.
+- Explain stages in a Dockerfile and dependencies between stages.
+- Name stages with the `AS` syntax and reference stages by name.
+- Reuse a stage as the base for another stage or pull artifacts via `COPY --from`.
+- Create build targets such as `test`, `build`, and `runtime` from a single Dockerfile.
+- Distinguish stage reusability from build cache and shared layers.
+- Design multi-stage Dockerfiles that are readable, maintainable, and CI/CD-friendly.
 
-## 2. Stage trong Dockerfile là gì?
+## 2. What is a stage in a Dockerfile?
 
-Một stage bắt đầu bằng chỉ thị FROM. Các chỉ thị tiếp theo như WORKDIR, COPY, RUN, ENV, ARG, USER và các chỉ thị cấu hình khác được áp dụng trong stage đó cho đến khi gặp FROM tiếp theo hoặc kết thúc Dockerfile.
+A stage begins with a `FROM` instruction. Subsequent instructions such as `WORKDIR`, `COPY`, `RUN`, `ENV`, `ARG`, `USER`, and other configuration directives apply within that stage until the next `FROM` or the end of the Dockerfile.
 
-Ví dụ có hai stage:
+Example with two stages:
 
 ~~~dockerfile
 FROM golang:1.24-alpine
@@ -34,22 +34,22 @@ COPY --from=0 /out/server /usr/local/bin/server
 ENTRYPOINT ["/usr/local/bin/server"]
 ~~~
 
-Stage đầu dùng image Go để biên dịch chương trình. Stage thứ hai dùng Alpine làm môi trường chạy và chỉ lấy file thực thi từ stage đầu. Compiler, source tree và các công cụ build không được đưa vào filesystem của stage cuối nếu không có chỉ thị sao chép chúng.
+The first stage uses a Go image to compile the program. The second stage uses Alpine as the runtime environment and pulls only the executable file from the first stage. Compilers, source trees, and build tools do not enter the final stage's filesystem unless explicitly copied.
 
-Mỗi FROM mở đầu một stage mới. Stage có thể bắt đầu từ:
+Each `FROM` starts a new stage. A stage can start from:
 
-- Một image nền trong registry, ví dụ alpine, nginx hoặc golang.
-- Một stage đã khai báo trước đó trong cùng Dockerfile.
-- Một image ngoài được tham chiếu trực tiếp bằng COPY --from.
-- Một named build context được cung cấp cho builder trong các cấu hình build phù hợp.
+- A base image from a registry, such as `alpine`, `nginx`, or `golang`.
+- A stage previously declared in the same Dockerfile.
+- An external image referenced directly via `COPY --from`.
+- A named build context supplied to the builder in supporting build setups.
 
-Stage là đơn vị trong quá trình build. Nó không phải container đang chạy và tên stage không trở thành tên container hoặc tên image khi chạy ứng dụng.
+A stage is a unit within the build process. It is not a running container, and stage names do not become container or image names when running the application.
 
-## 3. Đặt tên stage bằng AS
+## 3. Naming stages with AS
 
-### 3.1. Cú pháp cơ bản
+### 3.1. Basic syntax
 
-Có thể đặt tên cho stage ngay sau image nền bằng từ khóa AS:
+You can name a stage right after the base image using the `AS` keyword:
 
 ~~~dockerfile
 FROM golang:1.24-alpine AS build
@@ -58,21 +58,21 @@ COPY . .
 RUN go build -o /out/server ./cmd/server
 ~~~
 
-Trong ví dụ này, build là tên stage. Tên stage có thể được dùng ở các stage sau để kế thừa filesystem hoặc làm nguồn cho COPY --from.
+In this example, `build` is the stage name. The stage name can be referenced in later stages to inherit its filesystem or act as a source for `COPY --from`.
 
-Một số quy ước hữu ích:
+Helpful conventions:
 
-- Dùng tên ngắn, mô tả đúng mục đích như deps, test, build, package, runtime.
-- Viết tên stage bằng chữ thường để thống nhất và dễ nhận diện.
-- Mỗi tên nên thể hiện một trách nhiệm chính.
-- Tránh tên chung chung như stage1, temp hoặc final nếu có thể dùng tên cụ thể hơn.
-- Không đặt tên trùng nhau; tên duy nhất giúp tham chiếu rõ ràng và tránh nhầm lẫn.
+- Use short, purpose-descriptive names such as `deps`, `test`, `build`, `package`, `runtime`.
+- Write stage names in lowercase for consistency and readability.
+- Each name should express one primary responsibility.
+- Avoid generic names like `stage1`, `temp`, or `final` when a more specific name works.
+- Never reuse the same stage name; unique names keep references clear and prevent confusion.
 
-Tên stage là định danh dùng trong phạm vi Dockerfile. Nó không bắt buộc trùng với tên image hoặc tag mà người dùng đặt bằng tùy chọn -t.
+A stage name is an identifier scoped inside the Dockerfile. It does not need to match the image name or tag passed with `-t`.
 
-### 3.2. Vì sao nên dùng tên thay cho chỉ số?
+### 3.2. Why use names instead of indices?
 
-Docker cho phép tham chiếu stage theo vị trí số bắt đầu từ 0. Ví dụ:
+Docker allows referencing stages by 0-based numeric position. Example:
 
 ~~~dockerfile
 FROM golang:1.24-alpine
@@ -84,7 +84,7 @@ FROM alpine:3.21
 COPY --from=0 /out/server /usr/local/bin/server
 ~~~
 
-Cách dùng chỉ số hoạt động, nhưng khi thêm hoặc sắp xếp lại stage, chỉ số có thể thay đổi và tham chiếu dễ bị sai. Đặt tên stage làm ý định rõ hơn:
+Numeric indices work, yet adding or reordering stages shifts indices and easily breaks references. Naming stages makes intent explicit:
 
 ~~~dockerfile
 FROM golang:1.24-alpine AS build
@@ -96,31 +96,31 @@ FROM alpine:3.21 AS runtime
 COPY --from=build /out/server /usr/local/bin/server
 ~~~
 
-Khi stage build được di chuyển trong Dockerfile, tham chiếu build vẫn giữ nguyên. Tên mô tả vai trò cũng giúp người đọc hiểu ngay file được lấy từ đâu.
+When the `build` stage moves inside the Dockerfile, the `build` reference stays valid. Role-based names also tell readers immediately where files come from.
 
-### 3.3. Tên stage và tên target
+### 3.3. Stage name vs. target name
 
-Tên stage có thể được dùng với tùy chọn --target để yêu cầu builder dừng ở một stage cụ thể:
+A stage name can be passed to `--target` to instruct the builder to stop at a specific stage:
 
 ~~~bash
 docker build --target build -t orders-api:build .
 ~~~
 
-Ở đây build là tên stage và cũng là target được chọn. Tag orders-api:build là tên image đầu ra do người dùng đặt. Ba khái niệm cần phân biệt:
+Here `build` is the stage name and also the selected target. The tag `orders-api:build` is the output image name chosen by the user. Distinguish three concepts:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| Stage name | build | Định danh stage bên trong Dockerfile |
-| Build target | --target build | Chọn stage cần build làm kết quả |
-| Image tag | orders-api:build | Tên tham chiếu đến image được tạo |
+| Stage name | `build` | Stage identifier inside the Dockerfile |
+| Build target | `--target build` | Selects which stage to build as the output |
+| Image tag | `orders-api:build` | Reference name for the resulting image |
 
-## 4. Hai cách tái sử dụng stage
+## 4. Two ways to reuse stages
 
-Có hai cách phổ biến để một stage sử dụng kết quả từ stage khác.
+There are two common ways for one stage to use the outputs of another stage.
 
-### 4.1. Dùng stage làm base bằng FROM
+### 4.1. Using a stage as a base with FROM
 
-Một stage có thể bắt đầu từ stage đã đặt tên:
+A stage can start from a previously named stage:
 
 ~~~dockerfile
 FROM node:22-alpine AS base
@@ -137,23 +137,23 @@ COPY . .
 RUN npm run build
 ~~~
 
-Stage test và build đều kế thừa filesystem, WORKDIR và các thiết lập đã được tạo trong base. Dependency được cài một lần trong stage base, sau đó các stage con có thể sử dụng lại kết quả đó.
+Both `test` and `build` inherit the filesystem, `WORKDIR`, and settings created in `base`. Dependencies are installed once in `base`, and child stages reuse that result.
 
-Khi dùng FROM base, stage mới bắt đầu từ trạng thái của base như một image nền. Các chỉ thị tiếp theo trong stage mới tiếp tục bổ sung hoặc thay đổi trạng thái đó. Việc thay đổi ở stage con không sửa ngược stage base hoặc stage anh em.
+When using `FROM base`, the new stage begins from `base`'s state as its base image. Subsequent instructions in the new stage continue adding to or modifying that state. Changes in a child stage never mutate the `base` stage or sibling stages backward.
 
-Cách này phù hợp khi nhiều stage cần chung một nền tảng, chẳng hạn:
+This fits when multiple stages share a common foundation, such as:
 
-- Dependency đã được cài.
-- Bộ công cụ build và cấu hình compiler.
-- Source code đã được chuẩn bị.
-- Một bộ chứng thư hoặc tiện ích build dùng chung.
-- Các thiết lập môi trường thống nhất cho test và build.
+- Pre-installed dependencies.
+- Build toolchains and compiler configurations.
+- Prepared source code.
+- Shared certificates or build utilities.
+- Standardized environment settings for test and build.
 
-Cần lưu ý: nếu stage base chứa compiler, package manager hoặc công cụ kiểm thử, các stage kế thừa nó cũng mang theo những thành phần đó. Không nên dùng trực tiếp stage build làm runtime production nếu mục tiêu là giảm kích thước và bề mặt tấn công.
+Note: if the `base` stage includes compilers, package managers, or test tools, stages inheriting from it also carry those components. Never use a build stage directly as a production runtime if the goal is minimizing size and attack surface.
 
-### 4.2. Lấy file từ stage bằng COPY --from
+### 4.2. Pulling files from a stage with COPY --from
 
-COPY --from sao chép tệp hoặc thư mục từ một stage khác mà không bắt buộc stage nhận phải kế thừa toàn bộ filesystem của stage nguồn.
+`COPY --from` copies files or directories from another stage without requiring the receiving stage to inherit the source stage's entire filesystem.
 
 ~~~dockerfile
 FROM golang:1.24-alpine AS build
@@ -167,20 +167,20 @@ COPY --from=build /out/server /app/server
 ENTRYPOINT ["/app/server"]
 ~~~
 
-Stage runtime bắt đầu từ Alpine độc lập. Nó chỉ lấy file /out/server từ stage build. Các thư mục source, compiler, cache và dependency chỉ phục vụ biên dịch không được sao chép vào runtime trừ khi có chỉ thị khác.
+The `runtime` stage starts independently from Alpine. It pulls only `/out/server` from the `build` stage. Source directories, compilers, caches, and build-only dependencies are not copied into `runtime` unless explicitly instructed.
 
-COPY --from có thể tham chiếu:
+`COPY --from` can reference:
 
-- Tên stage đã khai báo, ví dụ COPY --from=build.
-- Chỉ số stage, ví dụ COPY --from=0.
-- Tên image ngoài, ví dụ COPY --from=nginx:1.27-alpine.
-- Named context được truyền cho builder trong trường hợp được hỗ trợ.
+- A declared stage name, e.g., `COPY --from=build`.
+- A stage index, e.g., `COPY --from=0`.
+- An external image name, e.g., `COPY --from=nginx:1.27-alpine`.
+- A named context passed to the builder where supported.
 
-Đường dẫn nguồn trong stage được tính từ root filesystem của stage đó. Đường dẫn đích được tính theo WORKDIR hoặc là đường dẫn tuyệt đối. Hãy kiểm tra artifact thực sự nằm ở đâu trước khi sao chép.
+Source paths inside a stage are resolved from that stage's root filesystem. Destination paths are resolved from `WORKDIR` or written as absolute paths. Verify where artifacts actually reside before copying.
 
-### 4.3. Kết hợp FROM và COPY --from
+### 4.3. Combining FROM and COPY --from
 
-Một Dockerfile có thể dùng cả hai cơ chế. FROM dùng chung nền tảng và dependency; COPY --from chuyển đúng artifact cần thiết sang một stage độc lập:
+A Dockerfile can use both mechanisms. `FROM` shares a common foundation and dependencies; `COPY --from` transfers exact required artifacts to an independent stage:
 
 ~~~dockerfile
 FROM node:22-alpine AS base
@@ -200,35 +200,35 @@ FROM nginx:1.27-alpine AS runtime
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 ~~~
 
-Stage test và build kế thừa dependency từ base. Stage runtime không kế thừa base mà sử dụng image nginx riêng, sau đó chỉ lấy thư mục kết quả build. Đây là một cách phân chia rõ ràng giữa môi trường phát triển/build và môi trường phục vụ nội dung production.
+`test` and `build` inherit dependencies from `base`. `runtime` does not inherit `base`, starting instead from a dedicated Nginx image and copying only the build output directory. This creates a clean separation between development/build environments and production serving environments.
 
-## 5. Mô hình Dockerfile nhiều stage có thể tái sử dụng
+## 5. Reusable multi-stage Dockerfile model
 
-Một Dockerfile thực tế có thể tổ chức thành các stage theo vai trò:
+A practical Dockerfile can organize stages by role:
 
 ~~~mermaid
 flowchart TD
-    A["base: runtime build tools và cấu hình chung"] --> B["deps: cài dependency"]
-    B --> C["test: chạy unit/integration checks"]
-    B --> D["build: biên dịch hoặc tạo artifact"]
-    D --> E["runtime: image chạy production"]
-    D --> F["debug: image có công cụ chẩn đoán"]
+    A["base: runtime build tools and common config"] --> B["deps: install dependencies"]
+    B --> C["test: run unit/integration checks"]
+    B --> D["build: compile or produce artifacts"]
+    D --> E["runtime: production runtime image"]
+    D --> F["debug: image with diagnostic tools"]
     C --> G["CI test target"]
     E --> H["Production image"]
     F --> I["Debug image"]
 ~~~
 
-Mỗi stage có một trách nhiệm và các mối quan hệ được thể hiện qua FROM hoặc COPY --from. Một số stage có thể cùng kế thừa base hoặc deps; stage runtime chỉ nhận artifact cần thiết từ build.
+Each stage has one responsibility, and relationships are expressed via `FROM` or `COPY --from`. Multiple stages can inherit `base` or `deps`; `runtime` pulls only the required artifacts from `build`.
 
-### 5.1. Stage base
+### 5.1. The base stage
 
-Stage base thường chứa cấu hình chung như WORKDIR, biến môi trường phục vụ build hoặc các tiện ích cần thiết. Không nên đưa mọi công cụ vào base chỉ vì tiện. Hãy xác định thành phần nào thực sự cần dùng chung và stage nào cần kế thừa chúng.
+The `base` stage normally holds shared configuration such as `WORKDIR`, build environment variables, or common utilities. Do not stuff every tool into `base` just for convenience. Identify which components truly need sharing and which stages should inherit them.
 
-### 5.2. Stage deps
+### 5.2. The deps stage
 
-Stage deps chuẩn bị thư viện và package theo manifest/lock file. Tách bước này khỏi bước sao chép toàn bộ source giúp tận dụng build cache khi mã nguồn thay đổi nhưng dependency không đổi.
+The `deps` stage prepares libraries and packages from manifests/lockfiles. Separating this step from copying all source code preserves build caching when source changes while dependencies remain unchanged.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM node:22-alpine AS deps
@@ -237,11 +237,11 @@ COPY package.json package-lock.json ./
 RUN npm ci
 ~~~
 
-Khi package manifest không đổi, builder có thể tái sử dụng kết quả cài dependency. Nếu manifest thay đổi, bước cài đặt được thực thi lại để phản ánh dependency mới.
+When package manifests stay unchanged, the builder can reuse the dependency installation output. If manifests change, installation re-runs to reflect updated dependencies.
 
-### 5.3. Stage test
+### 5.3. The test stage
 
-Stage test kế thừa dependency, sao chép source và chạy kiểm thử:
+The `test` stage inherits dependencies, copies source code, and executes tests:
 
 ~~~dockerfile
 FROM deps AS test
@@ -249,11 +249,11 @@ COPY . .
 RUN npm test
 ~~~
 
-Nếu test thất bại, lệnh build target test trả về lỗi và pipeline có thể dừng trước khi phát hành image. Stage test có thể cài thêm công cụ kiểm thử riêng nếu cần; những công cụ đó không phải tự động xuất hiện trong runtime stage.
+If tests fail, building the `test` target errors out so the pipeline can halt before publishing images. The `test` stage can install dedicated testing tools if needed; those tools will not automatically appear in the `runtime` stage.
 
-### 5.4. Stage build
+### 5.4. The build stage
 
-Stage build tạo artifact từ source:
+The `build` stage generates artifacts from source:
 
 ~~~dockerfile
 FROM deps AS build
@@ -261,22 +261,22 @@ COPY . .
 RUN npm run build
 ~~~
 
-Artifact có thể là thư mục dist, file binary, JAR, bundle frontend hoặc các file đã biên dịch khác. Cần xác định chính xác đầu ra để stage runtime có thể sao chép.
+Artifacts can be a `dist` directory, binary file, JAR, frontend bundle, or other compiled output. Know the exact output path so the `runtime` stage can copy it cleanly.
 
-### 5.5. Stage runtime
+### 5.5. The runtime stage
 
-Stage runtime bắt đầu từ image nền phù hợp với lúc chạy và chỉ sao chép artifact:
+The `runtime` stage starts from a runtime-appropriate base image and copies only artifacts:
 
 ~~~dockerfile
 FROM nginx:1.27-alpine AS runtime
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 ~~~
 
-Với ứng dụng server, runtime có thể là JRE hoặc một image hệ điều hành tối giản có đủ thư viện runtime. Nên chạy bằng user không đặc quyền khi khả thi, cấu hình port và health check phù hợp, đồng thời tránh sao chép source hoặc compiler nếu ứng dụng không cần chúng khi chạy.
+For server applications, `runtime` might be a JRE or a minimal OS image with sufficient runtime libraries. Run as an unprivileged user where feasible, configure ports and health checks properly, and avoid copying source code or compilers if the application does not need them at runtime.
 
-### 5.6. Stage debug
+### 5.6. The debug stage
 
-Có thể tạo stage debug riêng để thêm shell, curl, công cụ quan sát hoặc symbol phục vụ điều tra:
+You can define a dedicated `debug` stage to add a shell, `curl`, observability tools, or debug symbols for troubleshooting:
 
 ~~~dockerfile
 FROM runtime AS debug
@@ -285,11 +285,11 @@ RUN apk add --no-cache curl
 USER 101
 ~~~
 
-Stage debug kế thừa runtime rồi bổ sung công cụ. Image production vẫn có thể được build từ target runtime và không cần chứa các tiện ích debug. Cần bảo đảm image debug cũng có chính sách quyền phù hợp và không được phát hành nhầm thay cho image production.
+The `debug` stage inherits `runtime` and adds tools. Production images can still be built from the `runtime` target without carrying diagnostic utilities. Ensure debug images also follow appropriate privilege policies and are never accidentally published in place of production images.
 
-## 6. Ví dụ hoàn chỉnh: build, test và runtime cho ứng dụng Node.js
+## 6. Complete example: build, test, and runtime for a Node.js application
 
-Ví dụ sau minh họa cách dùng chung dependency giữa test và build, sau đó chỉ đưa artifact frontend vào image nginx:
+The following example shows sharing dependencies between `test` and `build`, then delivering only frontend artifacts into an Nginx image:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -311,36 +311,36 @@ FROM nginx:1.27-alpine AS runtime
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 ~~~
 
-Các quan hệ trong ví dụ:
+Relationships in this example:
 
-- deps là stage chuẩn bị dependency.
-- test kế thừa deps, bổ sung source và chạy test.
-- build kế thừa deps, bổ sung source và tạo thư mục dist.
-- runtime dùng nginx làm nền tảng riêng và chỉ sao chép dist từ build.
+- `deps` prepares dependencies.
+- `test` inherits `deps`, adds source, and runs tests.
+- `build` inherits `deps`, adds source, and generates the `dist` directory.
+- `runtime` uses Nginx as its own base and copies only `dist` from `build`.
 
-Build target test:
+Build the `test` target:
 
 ~~~bash
 docker build --target test -t web-app:test .
 ~~~
 
-Build target build để kiểm tra artifact:
+Build the `build` target to inspect artifacts:
 
 ~~~bash
 docker build --target build -t web-app:build .
 ~~~
 
-Build image runtime mặc định:
+Build the default runtime image:
 
 ~~~bash
 docker build -t web-app:1.0 .
 ~~~
 
-Stage cuối cùng trong Dockerfile là runtime, vì vậy nếu không chỉ định --target, Docker build stage cuối làm kết quả. Trong pipeline, có thể chạy target test trước, sau đó build target runtime để tạo image phát hành. Nếu runtime stage không phụ thuộc test stage, việc build runtime không tự động chạy test; pipeline phải gọi target test như một bước riêng hoặc thiết kế quan hệ phụ thuộc phù hợp.
+The final stage in the Dockerfile is `runtime`, so omitting `--target` builds the final stage as the output. In a pipeline, you can build the `test` target first, then build the `runtime` target to produce the release image. If `runtime` does not depend on `test`, building `runtime` does not automatically run tests; the pipeline must invoke the `test` target explicitly as its own step or model the required dependency relationship.
 
-## 7. Chọn stage bằng --target
+## 7. Selecting a stage with --target
 
-Tùy chọn --target chọn một stage làm kết quả build:
+The `--target` flag chooses a stage as the build output:
 
 ~~~bash
 docker build --target test -t app:test .
@@ -348,31 +348,31 @@ docker build --target build -t app:build .
 docker build --target runtime -t app:1.0 .
 ~~~
 
-Điều này cho phép một Dockerfile hỗ trợ nhiều mục tiêu:
+This lets one Dockerfile serve multiple targets:
 
-| Target | Mục đích | Thành phần đầu ra |
+| Target | Purpose | Output contents |
 |---|---|---|
-| deps | Kiểm tra hoặc cache dependency | Môi trường đã cài dependency |
-| test | Chạy kiểm thử | Stage chứa source, dependency và kết quả test |
-| build | Tạo artifact | Môi trường build và artifact |
-| runtime | Phát hành production | Chỉ thành phần cần thiết để chạy ứng dụng |
-| debug | Điều tra lỗi | Runtime cộng công cụ chẩn đoán |
+| `deps` | Verify or warm dependency cache | Environment with dependencies installed |
+| `test` | Run tests | Stage with source, dependencies, and test run |
+| `build` | Produce artifacts | Build environment and built artifacts |
+| `runtime` | Production release | Only components needed to run the app |
+| `debug` | Incident investigation | Runtime plus diagnostic tools |
 
-Với BuildKit, builder chỉ xây dựng các stage cần thiết để tạo target được chọn và có thể bỏ qua stage không nằm trong dependency graph của target. Vì vậy, một stage test độc lập không nhất thiết được chạy khi build target runtime. Đây là lý do pipeline cần yêu cầu rõ các target kiểm thử.
+With BuildKit, the builder executes only the stages needed to produce the selected target and can skip stages outside that target's dependency graph. Consequently, an independent `test` stage is not necessarily executed when building the `runtime` target. This is why pipelines must explicitly invoke test targets.
 
-Các builder cũ có thể xử lý stage theo cách khác, chẳng hạn thực hiện các stage đứng trước target dù target không phụ thuộc trực tiếp. Hành vi này là một trong những khác biệt giữa legacy builder và BuildKit; nên dùng BuildKit và kiểm tra phiên bản/cấu hình builder đang chạy.
+Older builders may process stages differently, such as executing stages preceding the target even without a direct dependency. This difference is one distinction between legacy builders and BuildKit; prefer BuildKit and check the active builder version/configuration.
 
-## 8. Tái sử dụng stage và build cache
+## 8. Stage reusability and build cache
 
-Tái sử dụng stage và cache có liên quan nhưng là hai khái niệm khác nhau.
+Stage reusability and caching are related yet distinct concepts.
 
-- **Tái sử dụng stage** là thiết kế Dockerfile để một stage kế thừa hoặc lấy artifact từ stage khác.
-- **Build cache** là cơ chế builder lưu kết quả bước build và dùng lại khi đầu vào tương ứng không thay đổi.
-- **Layer dùng chung trong image** là nội dung filesystem có thể được nhiều image tham chiếu và tái sử dụng khi digest giống nhau.
+- **Stage reusability** is designing a Dockerfile so a stage inherits or pulls artifacts from another stage.
+- **Build cache** is the builder's mechanism for storing step results and reusing them when corresponding inputs have not changed.
+- **Shared layers across images** are filesystem contents that multiple images can reference and reuse when digests match.
 
-Một stage được tham chiếu nhiều lần không có nghĩa mọi lệnh trong stage luôn được chạy lại. Builder có thể dùng cache nếu cache key và đầu vào phù hợp. Ngược lại, dù Dockerfile có stage dùng chung, thay đổi dependency manifest hoặc lệnh build có thể làm mất cache của các bước sau.
+Referencing a stage multiple times does not mean every command inside that stage re-runs repeatedly. The builder can reuse cache when cache keys and inputs match. Conversely, even when a Dockerfile has shared stages, modifying dependency manifests or build commands invalidates downstream caches.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM node:22-alpine AS deps
@@ -389,11 +389,11 @@ COPY . .
 RUN npm test
 ~~~
 
-Cả build và test có thể dùng chung kết quả bước npm ci. Nếu package-lock.json thay đổi, bước cài dependency cần chạy lại. Nếu chỉ source thay đổi, builder có thể tái sử dụng cache cài dependency nhưng chạy lại bước COPY và lệnh build/test.
+Both `build` and `test` can share the cached `npm ci` result. If `package-lock.json` changes, dependency installation must re-run. If only source code changes, the builder can reuse the dependency installation cache while re-running `COPY` and the build/test commands.
 
-### 8.1. Sắp xếp chỉ thị để tận dụng cache
+### 8.1. Ordering instructions to leverage caching
 
-Các tệp dependency manifest thường thay đổi ít hơn source code. Vì vậy, nên sao chép manifest và cài dependency trước khi sao chép toàn bộ source:
+Dependency manifests typically change far less often than source code. Therefore, copy manifests and install dependencies before copying the full source tree:
 
 ~~~dockerfile
 COPY package.json package-lock.json ./
@@ -402,13 +402,13 @@ COPY . .
 RUN npm run build
 ~~~
 
-Nếu dùng COPY . . trước npm ci, mọi thay đổi trong build context có thể làm mất cache của bước cài dependency, kể cả thay đổi ở tệp không liên quan đến dependency.
+If `COPY . .` runs before `npm ci`, any change anywhere in the build context can invalidate the dependency installation cache, even edits to files unrelated to dependencies.
 
-Tệp .dockerignore giúp loại node_modules, thư mục output, repository metadata, log và các tệp không cần khỏi build context. Điều này giảm dữ liệu phải gửi đến builder và tránh vô tình làm thay đổi cache do tệp cục bộ không liên quan.
+A `.dockerignore` file excludes `node_modules`, output directories, repository metadata, logs, and unnecessary files from the build context. This reduces data sent to the builder and prevents unrelated local files from invalidating cache.
 
-### 8.2. Cache mount không phải artifact của stage
+### 8.2. Cache mounts are not stage artifacts
 
-BuildKit hỗ trợ cache mount cho các package manager hoặc compiler cần cache tạm:
+BuildKit supports cache mounts for package managers or compilers that benefit from temporary caches:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -418,45 +418,45 @@ COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 ~~~
 
-Cache mount giữ dữ liệu cache ngoài filesystem layer của image. Nó có thể tăng tốc build nhưng không được xem là dependency runtime và không được tự động sao chép vào image cuối. Artifact ứng dụng vẫn phải được tạo trong stage và chuyển sang stage tiếp theo bằng COPY --from nếu cần.
+Cache mounts keep cached files outside image filesystem layers. They speed up builds, yet they are not runtime dependencies and are not automatically copied into the final image. Application artifacts must still be produced inside the stage and transferred to later stages via `COPY --from` when needed.
 
-## 9. Dùng stage từ image ngoài và named context
+## 9. Using external images and named contexts as stages
 
-### 9.1. COPY --from từ image ngoài
+### 9.1. COPY --from an external image
 
-COPY --from không chỉ tham chiếu stage trong cùng Dockerfile. Nó có thể lấy file từ image ngoài:
+`COPY --from` is not limited to stages within the same Dockerfile. It can pull files from an external image:
 
 ~~~dockerfile
 FROM alpine:3.21 AS runtime
 COPY --from=nginx:1.27-alpine /etc/nginx/mime.types /etc/nginx/mime.types
 ~~~
 
-Cách này hữu ích khi cần lấy một artifact hoặc file cấu hình đã có trong image khác mà không cần kế thừa toàn bộ image đó. Nên pin image theo tag ổn định hoặc digest phù hợp với chính sách chuỗi cung ứng để tránh kết quả build thay đổi ngoài dự kiến.
+This is useful when pulling an existing artifact or config file from another image without inheriting that entire image. Pin external images by stable tag or digest per supply chain policy to avoid unexpected build changes.
 
-### 9.2. Named build context
+### 9.2. Named build contexts
 
-BuildKit cho phép cung cấp named context khi chạy docker buildx build. Dockerfile có thể tham chiếu named context như một nguồn cho COPY --from trong các trường hợp được hỗ trợ.
+BuildKit allows supplying named contexts when running `docker buildx build`. A Dockerfile can reference a named context as a source for `COPY --from` where supported.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~bash
 docker buildx build --build-context docs=./documentation .
 ~~~
 
-Trong Dockerfile:
+Inside the Dockerfile:
 
 ~~~dockerfile
 FROM nginx:1.27-alpine AS runtime
 COPY --from=docs / /usr/share/nginx/html/docs/
 ~~~
 
-Named context giúp tách nguồn tài liệu hoặc artifact phụ khỏi thư mục build context mặc định. Cần dùng đúng tên context được truyền khi build; nếu thiếu context, bước COPY tương ứng sẽ thất bại.
+Named contexts separate documentation or auxiliary artifacts from the default build context directory. Match the exact context name passed at build time; if missing, the corresponding `COPY` step fails.
 
-## 10. Stage, ARG và cấu hình nền tảng
+## 10. Stages, ARG, and platform configuration
 
-### 10.1. ARG dùng trong FROM
+### 10.1. ARG used in FROM
 
-ARG có thể được khai báo trước FROM để tham số hóa image nền:
+`ARG` can be declared before `FROM` to parameterize base images:
 
 ~~~dockerfile
 ARG NODE_IMAGE=node:22-alpine
@@ -465,15 +465,15 @@ ARG NODE_IMAGE
 WORKDIR /app
 ~~~
 
-Trong ví dụ này, stage sử dụng base image đã xác định rõ. Nếu cần chọn image nền theo build argument, giá trị ARG phải nằm trong phạm vi toàn cục trước FROM và được tham chiếu trong FROM. Để dùng giá trị đó trong RUN của stage, cần khai báo ARG lại bên trong stage.
+In this example, the stage uses a clearly specified base image. When selecting a base image via build argument, the `ARG` must be in global scope before `FROM` and referenced in `FROM`. To use that value in `RUN` inside the stage, redeclare `ARG` inside the stage.
 
-Các stage kế thừa từ một stage có thể kế thừa các ARG đã khai báo trong stage cha theo quy tắc của Dockerfile. Hãy khai báo rõ những ARG cần dùng ở phạm vi stage để người đọc dễ theo dõi.
+Stages inheriting from another stage can inherit `ARG` values declared in the parent stage per Dockerfile rules. Explicitly declare `ARG`s needed within stage scope so readers can follow easily.
 
-### 10.2. Nền tảng build và runtime
+### 10.2. Build and runtime platforms
 
-Khi build image đa nền tảng, có thể dùng các automatic platform ARG như BUILDPLATFORM, TARGETPLATFORM, TARGETOS và TARGETARCH với BuildKit. Một số công cụ biên dịch hỗ trợ cross-compile để stage build chạy trên nền tảng của builder nhưng tạo artifact cho nền tảng đích.
+When building multi-platform images, you can use automatic platform ARGs such as `BUILDPLATFORM`, `TARGETPLATFORM`, `TARGETOS`, and `TARGETARCH` with BuildKit. Some compilers support cross-compilation so the build stage executes natively on the builder platform while producing artifacts for the target platform.
 
-Ví dụ Go minh họa:
+Illustrative Go example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -492,25 +492,25 @@ COPY --from=build /out/server /server
 ENTRYPOINT ["/server"]
 ~~~
 
-Ở đây stage build chạy trên BUILDPLATFORM, còn TARGETOS và TARGETARCH xác định nền tảng artifact cần tạo. Stage runtime dùng scratch và chỉ nhận binary. Ví dụ giả định ứng dụng Go có thể biên dịch tĩnh với cấu hình đã chọn; ứng dụng cần thư viện native hoặc CGO có thể cần base image runtime và toolchain phù hợp.
+Here the `build` stage runs on `BUILDPLATFORM`, while `TARGETOS` and `TARGETARCH` specify the artifact's target platform. The `runtime` stage uses `scratch` and receives only the binary. This assumes the Go app compiles statically under the selected flags; apps requiring native libraries or CGO may need compatible runtime base images and toolchains.
 
-## 11. Những lỗi thường gặp khi tái sử dụng stage
+## 11. Common mistakes when reusing stages
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| COPY --from không tìm thấy stage | Tên stage sai hoặc chưa được khai báo | Kiểm tra chính tả và thứ tự khai báo; dùng tên stage rõ ràng |
-| Build target runtime không chạy test | Test stage không nằm trong dependency graph của runtime | Gọi riêng --target test trong pipeline hoặc thiết kế quan hệ cần thiết |
-| Image cuối chứa compiler và source | Runtime kế thừa stage build thay vì image nền sạch | Tạo runtime stage riêng và COPY --from artifact cần thiết |
-| Cache cài dependency thường xuyên bị mất | Sao chép toàn bộ source trước manifest hoặc build context quá rộng | Sao chép manifest trước, dùng .dockerignore |
-| Stage con không tìm thấy file | Đường dẫn nguồn trong COPY --from không đúng | Kiểm tra WORKDIR, output path và filesystem của stage nguồn |
-| Thêm stage làm tham chiếu sai | Dùng chỉ số stage thay vì tên | Dùng AS và COPY --from bằng tên |
-| Stage kế thừa quá nhiều công cụ | Base stage gom cả build và runtime dependency | Chia stage theo mục đích và chỉ kế thừa phần cần thiết |
-| Build target khác nhau tạo kết quả không nhất quán | Stage dùng ENV/ARG hoặc dependency không được cố định | Pin base image, lock dependency và khai báo cấu hình rõ |
-| COPY --from image ngoài tải sai artifact | Đường dẫn hoặc tag image nguồn không đúng | Kiểm tra nội dung image nguồn và pin phiên bản/digest |
+| `COPY --from` cannot find stage | Misspelled stage name or declared out of order | Check spelling and declaration order; use explicit stage names |
+| Building `runtime` target skips tests | `test` stage is not in `runtime`'s dependency graph | Invoke `--target test` separately in CI or model the needed dependency |
+| Final image contains compiler and source | `runtime` inherited `build` instead of a clean base image | Create a separate `runtime` stage and `COPY --from` only needed artifacts |
+| Dependency install cache misses frequently | Copying full source before manifests or overly broad build context | Copy manifests first and use `.dockerignore` |
+| Child stage cannot find files | Wrong source path in `COPY --from` | Verify `WORKDIR`, output paths, and the source stage's filesystem |
+| Adding a stage breaks references | Used numeric stage indices instead of names | Use `AS` and reference with `COPY --from` by name |
+| Stages inherit too many tools | Base stage mixes build and runtime dependencies | Split stages by role and inherit only what is needed |
+| Different build targets yield inconsistent results | Unpinned `ENV`/`ARG` or unpinned dependencies | Pin base images, lock dependencies, and declare config explicitly |
+| `COPY --from` external image pulls wrong artifact | Wrong source path or wrong source image tag | Inspect source image contents and pin version/digest |
 
-### 11.1. Stage test không tự chạy khi build runtime
+### 11.1. Test stage does not run automatically when building runtime
 
-Giả sử Dockerfile có test và runtime là hai nhánh cùng kế thừa deps:
+Suppose a Dockerfile has `test` and `runtime` as branches where `test` inherits `deps`:
 
 ~~~dockerfile
 FROM deps AS test
@@ -521,18 +521,18 @@ FROM nginx:1.27-alpine AS runtime
 COPY --from=build /app/dist/ /usr/share/nginx/html/
 ~~~
 
-Nếu runtime không phụ thuộc test, builder không cần thực hiện stage test để tạo runtime. CI nên chạy cả hai lệnh:
+If `runtime` does not depend on `test`, the builder does not need to execute `test` to produce `runtime`. CI should invoke both commands:
 
 ~~~bash
 docker build --target test -t app:test .
 docker build --target runtime -t app:1.0 .
 ~~~
 
-Hoặc tổ chức dependency graph sao cho bước xác minh bắt buộc nằm trên đường phụ thuộc của target phát hành. Lựa chọn phụ thuộc yêu cầu pipeline và thời gian build.
+Or structure the dependency graph so mandatory verification sits on the release target's dependency chain. The choice depends on pipeline design and build-time constraints.
 
-### 11.2. Runtime vô tình kế thừa build toolchain
+### 11.2. Runtime accidentally inherits the build toolchain
 
-Nếu viết:
+If you write:
 
 ~~~dockerfile
 FROM build AS runtime
@@ -540,57 +540,57 @@ COPY . .
 ENTRYPOINT ["/app/server"]
 ~~~
 
-Runtime kế thừa toàn bộ filesystem của build, bao gồm compiler, source và các công cụ có trong stage đó. Nếu muốn image cuối gọn, nên bắt đầu runtime từ image nền riêng rồi COPY --from=build các artifact cần thiết.
+`runtime` inherits the entire filesystem of `build`, including compilers, source code, and build utilities. To keep the final image lean, start `runtime` from a dedicated base image and use `COPY --from=build` for only the required artifacts.
 
-## 12. Quy trình thiết kế và kiểm tra Dockerfile nhiều stage
+## 12. Process for designing and testing multi-stage Dockerfiles
 
-Có thể triển khai theo trình tự sau:
+Follow this sequence:
 
-1. **Liệt kê artifact:** xác định đầu ra cần có cho test, build, runtime, debug hoặc migration.
-2. **Nhóm dependency chung:** tìm những bước chuẩn bị mà nhiều stage cần dùng, chẳng hạn cài package hoặc tải module.
-3. **Đặt tên stage theo vai trò:** dùng deps, test, build, runtime và debug thay cho chỉ số.
-4. **Thiết kế quan hệ phụ thuộc:** dùng FROM stage để kế thừa trạng thái chung; dùng COPY --from để lấy đúng artifact.
-5. **Giữ runtime tối thiểu:** bắt đầu từ base image phù hợp và chỉ sao chép file cần chạy.
-6. **Tối ưu cache:** sao chép manifest trước source, giới hạn build context và dùng cache mount khi phù hợp.
-7. **Xác định target:** quyết định pipeline cần build test, build artifact, runtime hay debug ở từng bước.
-8. **Pin đầu vào:** cố định base image, dependency lock và nguồn artifact ngoài để build có thể truy vết.
-9. **Kiểm tra image đầu ra:** inspect image, xác nhận user, entrypoint, CMD, kích thước và các file cần thiết.
-10. **Thử chạy:** khởi chạy image runtime, kiểm tra health, log, signal và khả năng hoạt động trên nền tảng đích.
+1. **List artifacts:** identify outputs needed for test, build, runtime, debug, or migrations.
+2. **Group shared dependencies:** identify preparation steps needed across multiple stages, such as installing packages or downloading modules.
+3. **Name stages by role:** use `deps`, `test`, `build`, `runtime`, and `debug` rather than numeric indices.
+4. **Design dependency relationships:** use `FROM stage` to inherit shared state; use `COPY --from` to pull exact artifacts.
+5. **Keep runtime minimal:** start from an appropriate base image and copy only runnable files.
+6. **Optimize caching:** copy manifests before source, scope the build context, and use cache mounts where suitable.
+7. **Define targets:** decide which steps in the pipeline build test, build artifact, runtime, or debug images.
+8. **Pin inputs:** lock base images, dependency lockfiles, and external artifact sources for build traceability.
+9. **Inspect output images:** inspect the image to verify user, entrypoint, CMD, size, and required files.
+10. **Test-run:** start the runtime image and verify health, logs, signals, and behavior on the target platform.
 
-Các lệnh kiểm tra thường dùng:
+Common inspection commands:
 
 ~~~bash
-# Xây dựng target kiểm thử
+# Build test target
 docker build --target test -t app:test .
 
-# Xây dựng image runtime
+# Build runtime image
 docker build --target runtime -t app:1.0 .
 
-# Xem tiến trình build chi tiết (Buildx)
+# View detailed build progress (Buildx)
 docker buildx build --target runtime --progress=plain .
 ~~~
 
-Buildx với BuildKit có thể cung cấp thông tin tiến trình build chi tiết. Có thể dùng --progress=plain để xem từng bước và xác định stage nào được thực thi hoặc lấy cache.
+Buildx with BuildKit provides detailed build progress output. Use `--progress=plain` to inspect each step and see which stages ran or hit cache.
 
-## 13. Checklist đặt tên và tái sử dụng stage
+## 13. Checklist for naming and reusing stages
 
-Trước khi hoàn tất Dockerfile, hãy kiểm tra:
+Before finalizing the Dockerfile, verify:
 
-- Mỗi stage có tên mô tả vai trò và không trùng nhau.
-- Tham chiếu stage dùng tên thay cho chỉ số số học khi có thể.
-- Các stage dùng chung dependency kế thừa từ stage phù hợp.
-- Stage runtime chỉ nhận artifact cần thiết qua COPY --from.
-- Build tool, test tool và source không bị đưa vào runtime ngoài ý muốn.
-- Target test được gọi rõ ràng trong CI; không giả định build runtime tự chạy test.
-- Cache được tối ưu bằng thứ tự COPY và build context hợp lý.
-- ARG, ENV và platform được khai báo đúng phạm vi stage.
-- Image ngoài và named context có nguồn rõ ràng, phiên bản có thể truy vết.
-- Image cuối được kiểm tra và chạy thử trên nền tảng đích.
+- Every stage has a unique, role-descriptive name.
+- Stage references use names rather than numeric indices whenever possible.
+- Stages sharing dependencies inherit from an appropriate stage.
+- The `runtime` stage receives only required artifacts via `COPY --from`.
+- Build tools, test tools, and source code do not leak into `runtime` unintentionally.
+- The `test` target is invoked explicitly in CI; never assume building `runtime` runs tests automatically.
+- Caching is optimized via `COPY` ordering and a well-scoped build context.
+- `ARG`, `ENV`, and platforms are declared in the appropriate stage scope.
+- External images and named contexts have clear sources and traceable versions.
+- The final image has been inspected and test-run on the target platform.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Stage trong Dockerfile chia quá trình build thành các môi trường có mục đích riêng. Đặt tên bằng AS giúp tham chiếu ổn định và dễ đọc. FROM stage cho phép stage mới kế thừa filesystem cùng cấu hình từ stage đã có; COPY --from lấy chọn lọc artifact từ stage hoặc image khác. Tùy chọn --target giúp tạo riêng image test, build, runtime hoặc debug từ cùng một Dockerfile.
+Stages in a Dockerfile split the build process into single-purpose environments. Naming with `AS` keeps references stable and readable. `FROM stage` lets a new stage inherit the filesystem and configuration of an existing stage; `COPY --from` selectively pulls artifacts from another stage or image. The `--target` option produces `test`, `build`, `runtime`, or `debug` images from a single Dockerfile.
 
-Tái sử dụng stage giúp giảm lặp lại và chia sẻ các bước chuẩn bị, trong khi build cache giúp tránh thực thi lại những bước có đầu vào không đổi. Hai cơ chế này phối hợp nhưng không đồng nhất. Với BuildKit, chỉ các stage thuộc dependency graph của target được chọn mới cần build, vì vậy pipeline phải gọi target test rõ ràng nếu muốn bảo đảm kiểm thử đã chạy.
+Stage reusability reduces duplication and shares setup steps, while build caching avoids re-running steps with unchanged inputs. These two mechanisms complement each other but are not identical. With BuildKit, only stages in the selected target's dependency graph need to execute, so pipelines must explicitly invoke test targets to guarantee tests ran.
 
-Một Dockerfile nhiều stage tốt có tên stage dễ hiểu, quan hệ phụ thuộc rõ ràng, cache hợp lý và runtime chỉ chứa thành phần cần thiết. Cách tổ chức này giúp build nhanh hơn, image phát hành gọn hơn, giảm bề mặt tấn công và làm cho quy trình CI/CD dễ kiểm soát.
+A well-crafted multi-stage Dockerfile has clear stage names, explicit dependencies, effective caching, and a runtime holding only necessary components. This structure speeds up builds, keeps release images lean, shrinks the attack surface, and makes CI/CD pipelines easier to govern.

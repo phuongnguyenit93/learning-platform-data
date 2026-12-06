@@ -1,31 +1,31 @@
-# Phân biệt chạy trên Linux với Docker Desktop trên Windows hoặc macOS
+# Differentiating Running on Linux vs Docker Desktop on Windows or macOS
 
-> **Chương:** Khác biệt nền tảng  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck. Thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+> **Chapter:** Platform Differences  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Using Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks. Practicing building reproducible development or integration testing stacks, handling dependencies, secrets, persistent data, and runtime incidents.
 
-Một nhóm viết `compose.yaml` trên Ubuntu: service API mount `./src` vào container, kết nối PostgreSQL qua hostname `db`, xuất HTTP ra `127.0.0.1:8080` và dùng volume cho dữ liệu. Khi một thành viên mở cùng repository trên macOS hoặc Windows với Docker Desktop, phần lớn câu lệnh vẫn giống nhau, nhưng file watcher chậm hơn, quyền truy cập tệp thay đổi, image không hỗ trợ kiến trúc CPU hoặc một đường dẫn host không được Docker daemon nhìn thấy. Điều đó không có nghĩa Docker Compose trên các hệ điều hành là ba ngôn ngữ khác nhau. Vấn đề là **cùng một Compose model được thực thi trên những kiến trúc host–daemon–filesystem–network khác nhau**.
+A team writes `compose.yaml` on Ubuntu: the API service mounts `./src` into the container, connects to PostgreSQL via the hostname `db`, exposes HTTP to `127.0.0.1:8080`, and uses a volume for data. When a team member opens the same repository on macOS or Windows with Docker Desktop, most commands remain identical, yet the file watcher is slower, file permissions change, an image does not support the CPU architecture, or a host path is not visible to the Docker daemon. That does not mean Docker Compose on these operating systems is three different languages. The issue is that **the same Compose model is executed across different host–daemon–filesystem–network architectures**.
 
-Trên **Linux với Docker Engine local**, daemon và container Linux dùng trực tiếp kernel Linux của host. Trên **macOS**, Docker Desktop phải chạy Docker Engine/container Linux trong một môi trường Linux ảo hóa vì kernel macOS không chạy Linux container trực tiếp. Trên **Windows ở chế độ Linux containers**, Docker Desktop cũng dùng một backend Linux (thường là WSL 2 hoặc một lựa chọn ảo hóa được hỗ trợ). Windows còn có **chế độ Windows containers** khác với Linux containers; image Alpine/Linux không chạy trực tiếp ở chế độ đó.
+On **Linux with a local Docker Engine**, the daemon and Linux containers directly share the host's Linux kernel. On **macOS**, Docker Desktop must run the Docker Engine/Linux containers inside a virtualized Linux environment because the macOS kernel cannot run Linux containers directly. On **Windows in Linux containers mode**, Docker Desktop also uses a Linux backend (typically WSL 2 or a supported virtualization option). Windows also has a **Windows containers mode** that differs from Linux containers; Alpine/Linux images do not run directly in that mode.
 
-Mục tiêu bài học là nhận diện chính xác tầng nào thay đổi, kiểm tra thay vì suy đoán, và xây dựng Compose stack dễ tái tạo từ laptop đến CI hoặc server Linux. Có lab dùng một image Python Linux, bind mount chỉ đọc, HTTP port loopback và một probe hiển thị hệ điều hành/kiến trúc **bên trong container**. Lab không cần quyền privileged, không chạm Docker socket, không dùng secrets hay dữ liệu thật.
+The goal of this lesson is to identify precisely which layer changes, verify instead of guessing, and build reproducible Compose stacks from a laptop to CI or a Linux server. There is a lab using a Python Linux image, a read-only bind mount, a loopback HTTP port, and a probe displaying the OS/architecture **inside the container**. The lab does not require privileged mode, does not touch the Docker socket, and does not use real secrets or data.
 
-## 1. Mục tiêu học tập và chuẩn bị
+## 1. Learning Objectives and Prerequisites
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả sự khác nhau giữa **host OS**, **Docker CLI**, **Docker Engine/daemon**, **Linux VM/backend** và **container OS**.
-2. Giải thích vì sao cùng image Linux có thể chạy trên Ubuntu, Windows Docker Desktop và macOS Docker Desktop.
-3. Phân biệt **Windows chạy Linux containers** với **Windows containers** và nhận biết image nào tương thích.
-4. Kiểm tra `docker context`, `docker version`, `docker info`, `docker compose version` và architecture mà daemon báo.
-5. Giải thích tại sao bind mounts trên Docker Desktop cần file sharing; tại sao đường dẫn trên client không tự xuất hiện trên remote daemon.
-6. Nhận diện vấn đề đường dẫn POSIX/Windows/WSL, permissions, symbolic links, chữ hoa–thường, CRLF và file watching.
-7. Phân biệt cổng **trong container**, cổng **publish trên Docker host**, `localhost` và `host.docker.internal`.
-8. Đánh giá CPU/RAM/disk của Linux Engine so với resource budget của Linux VM trong Docker Desktop.
-9. Hiểu `linux/amd64`, `linux/arm64`, multi-platform image, emulation và lựa chọn `platform` trong Compose.
-10. Chạy và dọn lab bằng Bash hoặc PowerShell, so sánh những gì không đổi và những gì phụ thuộc nền tảng.
-11. Thiết kế quy trình CI/test/production không lẫn giả định riêng của laptop vào Compose model.
+1. Describe the differences between **host OS**, **Docker CLI**, **Docker Engine/daemon**, **Linux VM/backend**, and **container OS**.
+2. Explain why the same Linux image can run on Ubuntu, Windows Docker Desktop, and macOS Docker Desktop.
+3. Distinguish **Windows running Linux containers** from **Windows containers** and identify which images are compatible.
+4. Inspect `docker context`, `docker version`, `docker info`, `docker compose version`, and the architecture reported by the daemon.
+5. Explain why bind mounts on Docker Desktop require file sharing, and why paths on the client do not automatically appear on a remote daemon.
+6. Identify issues with POSIX/Windows/WSL paths, permissions, symbolic links, case sensitivity, CRLF, and file watching.
+7. Distinguish **in-container** ports, ports **published on the Docker host**, `localhost`, and `host.docker.internal`.
+8. Evaluate CPU/RAM/disk of a Linux Engine compared to the Linux VM resource budget in Docker Desktop.
+9. Understand `linux/amd64`, `linux/arm64`, multi-platform images, emulation, and the `platform` option in Compose.
+10. Run and clean up the lab using Bash or PowerShell, comparing what remains constant and what is platform-dependent.
+11. Design CI/test/production workflows without mixing laptop-specific assumptions into the Compose model.
 
-**Chuẩn bị:** Docker Engine trên Linux hoặc Docker Desktop đã khởi động trên Windows/macOS, Docker Compose V2, quyền pull image `python:3.12-alpine` và một terminal. Nếu đang dùng Windows, cần bảo đảm daemon chạy ở **Linux containers mode** cho bài lab.
+**Prerequisites:** Docker Engine on Linux or Docker Desktop started on Windows/macOS, Docker Compose V2, permission to pull the `python:3.12-alpine` image, and a terminal. If using Windows, ensure the daemon is running in **Linux containers mode** for the lab.
 
 ```bash
 docker compose version
@@ -34,14 +34,14 @@ docker context show
 docker info --format 'OSType={{.OSType}} Architecture={{.Architecture}} Engine={{.Name}}'
 ```
 
-Ví dụ Bash phù hợp Linux, macOS Terminal và WSL/Git Bash. Với Windows PowerShell, cách tạo thư mục/đặt biến môi trường có cú pháp riêng; phần lab cung cấp cả hai. **Không chạy lab trên Docker context remote/production hoặc một daemon dùng chung không được phép thử nghiệm.**
+Bash examples are suitable for Linux, macOS Terminal, and WSL/Git Bash. For Windows PowerShell, creating directories and setting environment variables have their own syntax; the lab section provides both. **Do not run the lab on a remote/production Docker context or a shared daemon where experimentation is not permitted.**
 
-## 2. Kiến trúc so sánh: cùng Linux container, khác nơi chạy daemon
+## 2. Architecture Comparison: Same Linux Container, Different Daemon Location
 
-### 2.1. Linux Docker Engine local
+### 2.1. Local Linux Docker Engine
 
 ```text
-Linux host: Ubuntu / Debian / Fedora / server Linux
+Linux host: Ubuntu / Debian / Fedora / Linux server
 ┌───────────────────────────────────────────────┐
 │ Terminal / Docker CLI / Docker Compose plugin │
 │                  │ Docker API                 │
@@ -54,18 +54,18 @@ Linux host: Ubuntu / Debian / Fedora / server Linux
 │        v                  v                   │
 │  Linux container A   Linux container B        │
 │                                               │
-│ Host paths, network, volumes nằm trong host   │
+│ Host paths, network, volumes reside on host   │
 └───────────────────────────────────────────────┘
 ```
 
-Với Docker Engine cài **trực tiếp trên một Linux host**, container dùng kernel Linux của host; daemon quản lý network, mounts và resources thông qua các cơ chế Linux. Một đường dẫn `/home/dev/project` có thể vừa tồn tại trong terminal vừa nằm trên cùng host với daemon.
+With Docker Engine installed **directly on a Linux host**, containers use the host's Linux kernel; the daemon manages networks, mounts, and resources through Linux mechanisms. A path `/home/dev/project` can both exist in the terminal and reside on the same host as the daemon.
 
-Điều đó **không bảo đảm** mọi Linux đều giống nhau. Kernel/cgroup version, rootless mode, SELinux/AppArmor, filesystem, distribution, Docker Engine version và chính sách mạng vẫn có thể khác. Một “Linux host” cũng có thể là **máy ảo cloud**, nên phần cứng vật lý không nhất thiết trùng host hệ điều hành.
+That **does not guarantee** all Linux environments are identical. Kernel/cgroup versions, rootless mode, SELinux/AppArmor, filesystems, distributions, Docker Engine versions, and network policies can still differ. A "Linux host" can also be a **cloud VM**, so physical hardware does not necessarily match the OS host.
 
-### 2.2. macOS với Docker Desktop
+### 2.2. macOS with Docker Desktop
 
 ```text
-macOS host (Apple Silicon hoặc Intel)
+macOS host (Apple Silicon or Intel)
 ┌───────────────────────────────────────────────┐
 │ macOS Terminal + Docker CLI / Compose         │
 │     │       host paths / ports / Desktop GUI  │
@@ -83,17 +83,17 @@ macOS host (Apple Silicon hoặc Intel)
 └───────────────────────────────────────────────┘
 ```
 
-Container Linux trên macOS chạy trên kernel Linux **trong VM**, không chạy trực tiếp trên kernel Darwin. Docker Desktop cung cấp cầu nối cho host paths, port publishing, CLI và network. Vì thế:
+Linux containers on macOS run on a Linux kernel **inside a VM**, not directly on the Darwin kernel. Docker Desktop provides the bridge for host paths, port publishing, CLI, and networking. Therefore:
 
-- `platform.system()` **bên trong Linux container** sẽ báo `Linux`, dù hệ điều hành máy là macOS.
-- `localhost` trong container vẫn là **chính container**, không phải macOS.
-- Path macOS như `/Users/dev/project` chỉ dùng được nếu Desktop có cơ chế file sharing phù hợp.
-- Named volumes thường gắn với storage của Linux VM/daemon, không phải tự động thành thư mục tùy chọn nằm trong Finder.
-- Máy Apple Silicon thường chạy image `linux/arm64` khi manifest hỗ trợ; image chỉ có `amd64` có thể cần emulation.
+- `platform.system()` **inside a Linux container** will report `Linux`, even though the machine's OS is macOS.
+- `localhost` inside a container is still the **container itself**, not macOS.
+- macOS paths such as `/Users/dev/project` can only be used if Desktop has an appropriate file sharing mechanism.
+- Named volumes are typically tied to the Linux VM/daemon's storage, rather than automatically becoming an arbitrary folder visible in Finder.
+- Apple Silicon machines typically run `linux/arm64` images when supported by the manifest; `amd64`-only images may require emulation.
 
-Không nên gọi macOS là “Linux host” chỉ vì `docker info` báo `OSType=linux`: thông số đó mô tả **daemon/server**, không mô tả kernel macOS.
+You should not call macOS a "Linux host" just because `docker info` reports `OSType=linux`: that metric describes the **daemon/server**, not the macOS kernel.
 
-### 2.3. Windows với Docker Desktop chạy Linux containers
+### 2.3. Windows with Docker Desktop Running Linux Containers
 
 ```text
 Windows host
@@ -106,53 +106,53 @@ Windows host
 │         │                 │ bash + workspace │  │
 │         │                 └─────────┬────────┘  │
 │         v                           v           │
-│ Linux backend (thường WSL 2 hoặc backend khác)  │
+│ Linux backend (typically WSL 2 or other backend)│
 │   Docker Engine + Linux kernel                  │
 │      ├─ Linux container web                     │
 │      └─ Linux container db                      │
-│ Windows paths/ports được chuyển qua integration │
+│ Windows paths/ports are forwarded via integration│
 └─────────────────────────────────────────────────┘
 ```
 
-Với backend Linux, Docker CLI trên PowerShell và CLI trong WSL có thể đang kết nối **cùng Docker Desktop daemon**, nếu đã cấu hình integration đúng. Tuy nhiên shell và filesystem của chúng khác nhau:
+With a Linux backend, the Docker CLI in PowerShell and the CLI inside WSL may be connecting to **the same Docker Desktop daemon**, if integration is configured properly. However, their shells and filesystems differ:
 
-- PowerShell dùng `$env:NAME`, đường dẫn Windows và lệnh hệ thống Windows.
-- WSL Bash dùng `export NAME=...`, đường dẫn POSIX như `/home/user/project` hoặc `/mnt/c/...`.
-- Linux container dùng path POSIX, lệnh Linux và kernel Linux, **không dùng** `C:\...` làm đường dẫn bên trong container.
-- Một Windows host chạy Windows containers mode có semantics khác hoàn toàn, trình bày ở phần 4.
+- PowerShell uses `$env:NAME`, Windows paths, and Windows system commands.
+- WSL Bash uses `export NAME=...`, POSIX paths such as `/home/user/project` or `/mnt/c/...`.
+- Linux containers use POSIX paths, Linux commands, and the Linux kernel, **not** `C:\...` as paths inside the container.
+- A Windows host running Windows containers mode has completely different semantics, presented in Section 4.
 
-## 3. Bảng đối chiếu nhanh ba môi trường
+## 3. Quick Comparison Table of the Three Environments
 
-| Thuộc tính | Linux Engine local | Docker Desktop macOS | Docker Desktop Windows, Linux containers |
+| Property | Local Linux Engine | Docker Desktop macOS | Docker Desktop Windows, Linux containers |
 |---|---|---|---|
 | Host OS | Linux | macOS | Windows |
-| Nơi chạy Docker Engine Linux | Trực tiếp trên Linux host | Linux VM/backend | Linux backend, thường WSL 2 hoặc lựa chọn ảo hóa được hỗ trợ |
-| Kernel Linux container dùng | Kernel host Linux | Kernel Linux VM | Kernel Linux backend |
-| `docker info OSType` khi chạy Linux containers | `linux` | `linux` | `linux` |
-| Bind mount source | Filesystem Docker daemon host | Host path chia sẻ qua Desktop → Linux VM | Windows/WSL path qua Desktop integration → backend |
-| Named volumes | Docker storage/driver trên Linux host | Backend/VM storage | Backend/VM storage |
-| Host port publish | Network của Docker host Linux | Desktop chuyển tiếp ra macOS host | Desktop chuyển tiếp ra Windows host |
-| `host.docker.internal` | Không mặc nhiên luôn có; có thể cần cấu hình | Thông thường được Desktop cung cấp | Thông thường được Desktop cung cấp cho Linux containers |
-| Resource budget | RAM/CPU host/VM mà Engine chạy trên đó | Giới hạn/cài đặt của VM/backend Desktop | Giới hạn của WSL/VM backend và Desktop |
-| CPU architecture | Theo server, thường amd64/arm64 | Intel amd64 hoặc Apple Silicon arm64 | Theo backend/hardware, thường amd64, cũng có trường hợp ARM |
-| File watching | Thường gần native filesystem | Phụ thuộc cơ chế file sharing | Phụ thuộc vị trí WSL/NTFS và integration |
-| Quyền tệp | Unix permissions/ACL/SELinux theo host | Quyền biểu diễn qua backend/file sharing | Windows ACL/WSL permissions được chuyển dịch qua backend |
+| Where the Linux Docker Engine runs | Directly on the Linux host | Linux VM/backend | Linux backend, typically WSL 2 or a supported virtualization option |
+| Kernel used by Linux containers | Host Linux kernel | VM Linux kernel | Backend Linux kernel |
+| `docker info OSType` when running Linux containers | `linux` | `linux` | `linux` |
+| Bind mount source | Docker daemon host filesystem | Host path shared via Desktop → Linux VM | Windows/WSL path via Desktop integration → backend |
+| Named volumes | Docker storage/driver on the Linux host | Backend/VM storage | Backend/VM storage |
+| Host port publish | Linux Docker host network | Desktop forwards to the macOS host | Desktop forwards to the Windows host |
+| `host.docker.internal` | Not always present by default; may need configuration | Typically provided by Desktop | Typically provided by Desktop for Linux containers |
+| Resource budget | RAM/CPU of the host/VM on which Engine runs | Limits/settings of the Desktop VM/backend | Limits of the WSL/VM backend and Desktop |
+| CPU architecture | Follows server, typically amd64/arm64 | Intel amd64 or Apple Silicon arm64 | Follows backend/hardware, typically amd64, with some ARM cases |
+| File watching | Usually near native filesystem | Depends on the file sharing mechanism | Depends on WSL/NTFS location and integration |
+| File permissions | Host Unix permissions/ACL/SELinux | Permissions represented via backend/file sharing | Windows ACL/WSL permissions translated via backend |
 
-**Không nên dùng bảng như quy định tuyệt đối của mọi phiên bản.** Docker Desktop, Engine, kernel, backend và quyền tổ chức có thể thay đổi theo version, edition và configuration. Hãy dùng `docker info`, `docker inspect` và phép thử tối thiểu trên **môi trường thật** để xác minh.
+**Do not treat this table as an absolute rule for every version.** Docker Desktop, Engine, kernel, backend, and organizational permissions can change by version, edition, and configuration. Use `docker info`, `docker inspect`, and minimal tests on the **actual environment** to verify.
 
-## 4. Windows containers và Linux containers là hai chế độ khác nhau
+## 4. Windows Containers and Linux Containers Are Two Different Modes
 
-### 4.1. Image Linux không tự chạy trên Windows containers daemon
+### 4.1. Linux Images Do Not Run Automatically on a Windows Containers Daemon
 
-Docker images mang thông tin hệ điều hành và kiến trúc. Image `python:3.12-alpine` trong lab là **Linux image**. Nếu Docker Desktop trên Windows đang kết nối daemon ở **Windows containers mode**, daemon có thể báo:
+Docker images carry operating system and architecture metadata. The `python:3.12-alpine` image in the lab is a **Linux image**. If Docker Desktop on Windows is connected to a daemon in **Windows containers mode**, the daemon may report:
 
 ```text
 OSType=windows
 ```
 
-Khi đó bạn không thể mặc định khởi chạy `python:3.12-alpine` như trên Linux. Một lỗi về platform/OS compatibility không phải lỗi cú pháp `compose.yaml`.
+In that case, you cannot run `python:3.12-alpine` by default as on Linux. A platform/OS compatibility error is not a `compose.yaml` syntax error.
 
-**Cách kiểm tra:**
+**How to check:**
 
 ```powershell
 docker info --format 'OSType={{.OSType}} Architecture={{.Architecture}}'
@@ -160,21 +160,21 @@ docker version
 docker compose version
 ```
 
-Với bài lab, chỉ tiếp tục khi `OSType=linux`. Việc có thể chuyển đổi giữa Linux và Windows containers phụ thuộc phiên bản Docker Desktop, Windows edition và tính năng đã được cài; dùng tính năng chính thức nếu được hỗ trợ, không chỉnh Docker daemon của tổ chức khi chưa được phép.
+For the lab, proceed only when `OSType=linux`. Whether you can switch between Linux and Windows containers depends on the Docker Desktop version, Windows edition, and installed features; use official features if supported, and do not modify an organization's Docker daemon without authorization.
 
-### 4.2. Windows containers dùng mô hình riêng
+### 4.2. Windows Containers Use Their Own Model
 
-Windows containers sử dụng Windows kernel/container images phù hợp với Windows; chúng có quy tắc tương thích build/version, process isolation hoặc Hyper-V isolation và nền tảng networking/filesystem riêng. Ví dụ lệnh `/bin/sh`, đường dẫn `/var/lib/...` hoặc image Alpine **không phải mô hình mặc định** để chạy Windows container.
+Windows containers use Windows kernels/container images compatible with Windows; they have their own build/version compatibility rules, process isolation or Hyper-V isolation, and distinct networking/filesystem foundations. For example, commands like `/bin/sh`, paths like `/var/lib/...`, or Alpine images are **not the default model** for running Windows containers.
 
-Trong module Docker Compose này, các YAML/lab Linux được hiểu là **Compose trên Linux containers runtime**, kể cả khi người học gõ lệnh từ PowerShell. Nếu cần triển khai Windows containers thực, phải thiết kế image/command/path/healthcheck và CI riêng, không chỉ thay host OS.
+In this Docker Compose module, Linux YAML/labs are understood as **Compose on a Linux containers runtime**, even when the learner types commands from PowerShell. If real Windows containers deployment is required, you must design dedicated images/commands/paths/healthchecks and CI separately, not just swap the host OS.
 
-### 4.3. Máy Mac không chạy Windows containers trực tiếp bằng Docker Desktop Linux mode
+### 4.3. Macs Do Not Run Windows Containers Directly via Docker Desktop Linux Mode
 
-macOS Docker Desktop cung cấp môi trường Linux containers. Không thể đổi một Linux image sang Windows image chỉ bằng `platform: windows/amd64` rồi mong Linux daemon chạy được Windows kernel workloads. Với nhu cầu Windows containers, cần runtime/host hỗ trợ Windows containers và kiểm tra license/phiên bản tương ứng.
+macOS Docker Desktop provides a Linux containers environment. You cannot switch a Linux image to a Windows image simply by setting `platform: windows/amd64` and expect a Linux daemon to run Windows kernel workloads. For Windows containers needs, you need a runtime/host that supports Windows containers and must verify the corresponding licensing/versions.
 
-## 5. Kiểm tra Docker context, client OS và server OS
+## 5. Checking Docker Context, Client OS, and Server OS
 
-### 5.1. Chuỗi kiểm tra trước khi chạy Compose
+### 5.1. Check Sequence Before Running Compose
 
 ```bash
 docker context show
@@ -184,42 +184,42 @@ docker info --format 'Server={{.Name}} OSType={{.OSType}} Arch={{.Architecture}}
 docker compose version
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `docker context show` giúp xác định context CLI đang chọn.
-- `docker context ls` liệt kê contexts đã cấu hình; không có nghĩa mọi endpoint đều đang sống.
-- `docker version` phân biệt Docker Client và Server; OS/architecture của chúng có thể khác.
-- `docker info` phản ánh **daemon/server** mà CLI đang kết nối, không phải toàn bộ đặc điểm host người dùng.
-- `docker compose version` giúp biết implementation/feature set Compose V2.
+- `docker context show` helps identify the context currently selected by the CLI.
+- `docker context ls` lists configured contexts; it does not mean every endpoint is live.
+- `docker version` distinguishes Docker Client and Server; their OS/architectures can differ.
+- `docker info` reflects the **daemon/server** the CLI is connected to, not all characteristics of the user's host.
+- `docker compose version` helps identify the Compose V2 implementation/feature set.
 
-Nếu biến `DOCKER_HOST`/`DOCKER_CONTEXT` hoặc CI wrapper ghi đè endpoint, cần xét cả chúng cùng với context đã chọn. Không gửi toàn bộ environment hoặc nội dung endpoint có credential vào log công khai; chỉ ghi lại các thông tin chẩn đoán được phép.
+If `DOCKER_HOST`/`DOCKER_CONTEXT` variables or a CI wrapper override the endpoint, consider them alongside the selected context. Do not send the entire environment or endpoint details containing credentials to public logs; record only permitted diagnostic information.
 
-### 5.2. Cùng terminal chưa chắc cùng daemon
+### 5.2. Same Terminal Does Not Guarantee Same Daemon
 
-Ví dụ:
+Example:
 
 ```text
-Laptop macOS / PowerShell
+macOS Laptop / PowerShell
        |
-       +-- Context A -> Docker Desktop local Linux Engine
+       +-- Context A -> Local Docker Desktop Linux Engine
        |
-       +-- Context B -> Remote Linux host qua SSH
+       +-- Context B -> Remote Linux host via SSH
                              |
-                             +-- Containers/volumes trên máy B
+                             +-- Containers/volumes on machine B
 ```
 
-Nếu context chuyển từ A sang B, lệnh `docker compose up` có thể tạo container tại B. Port `127.0.0.1:18091` được publish **trên Docker host B**, không tự mở trên laptop A. Một bind source ở workspace laptop cũng **không được copy qua SSH context**.
+If the context switches from A to B, `docker compose up` can create containers on B. Port `127.0.0.1:18091` is published **on Docker host B**, and does not automatically open on laptop A. A bind source in the laptop workspace is also **not copied over the SSH context**.
 
-Trước mọi bước chạy hoặc xóa tài nguyên:
+Before any step that starts or deletes resources:
 
-1. Xác nhận Docker context và daemon name.
-2. Xác nhận Compose project name (`-p`/`COMPOSE_PROJECT_NAME`).
-3. Xác nhận đúng file `-f`/profile/`--env-file`.
-4. Chỉ thao tác trên môi trường được phép.
+1. Confirm the Docker context and daemon name.
+2. Confirm the Compose project name (`-p`/`COMPOSE_PROJECT_NAME`).
+3. Confirm the right `-f`/profile/`--env-file`.
+4. Operate only on permitted environments.
 
-## 6. Đường dẫn và bind mounts: khác biệt gây lỗi thường gặp nhất
+## 6. Paths and Bind Mounts: The Most Common Source of Errors
 
-### 6.1. Bind mount truy cập filesystem phía daemon
+### 6.1. Bind Mounts Access the Daemon-Side Filesystem
 
 ```yaml
 services:
@@ -234,11 +234,11 @@ services:
           create_host_path: false
 ```
 
-Compose chuẩn hóa relative path ở phía cấu hình. Nhưng Docker daemon/runtime mới là nơi thực hiện mount. Với Linux Engine local, `./fixtures` thường nằm trong cùng filesystem host. Với Desktop, cơ chế file sharing nối workspace Windows/macOS/WSL tới Linux backend. Với remote Engine không có cầu nối đó, client-side source không tự chuyển tới remote.
+Compose normalizes relative paths on the configuration side. However, the Docker daemon/runtime is what performs the mount. With a local Linux Engine, `./fixtures` typically resides on the same host filesystem. With Desktop, the file sharing mechanism connects the Windows/macOS/WSL workspace to the Linux backend. With a remote Engine lacking such a bridge, a client-side source does not automatically transfer to the remote host.
 
-### 6.2. Relative path trong multi-file Compose
+### 6.2. Relative Paths in Multi-File Compose
 
-Giả sử:
+Suppose:
 
 ```text
 repo/
@@ -248,7 +248,7 @@ repo/
     compose.dev.yaml
 ```
 
-Nếu `deploy/compose.dev.yaml` thêm:
+If `deploy/compose.dev.yaml` adds:
 
 ```yaml
 services:
@@ -257,24 +257,24 @@ services:
       - ./fixtures:/fixtures:ro
 ```
 
-và lệnh thực là:
+and the command executed is:
 
 ```bash
 docker compose -f compose.yaml -f deploy/compose.dev.yaml config
 ```
 
-thì relative paths trong bộ file theo các quy tắc của Compose được xác định từ **base Compose file/project directory** (thường từ file đầu tiên), không mặc nhiên từ directory của riêng file override. `--project-directory` có thể ảnh hưởng base. Luôn xem source path **đã resolve** và môi trường daemon, không đoán từ vị trí terminal hoặc file override.
+then relative paths across the file set, per Compose rules, are resolved from the **base Compose file/project directory** (usually from the first file), not by default from the directory of the override file itself. `--project-directory` can affect the base. Always inspect the **resolved** source path and the daemon environment rather than guessing from the terminal location or override file.
 
-### 6.3. `create_host_path: false` giúp fail sớm
+### 6.3. `create_host_path: false` Helps Fail Early
 
-Short syntax như:
+Short syntax like:
 
 ```yaml
 volumes:
   - ./fixture:/fixtures:ro
 ```
 
-có thể tự tạo một **thư mục host rỗng** khi source chưa tồn tại, che lỗi gõ nhầm `fixture` thay vì `fixtures`. Long syntax:
+can automatically create an **empty host directory** when the source does not exist, hiding a typo like `fixture` instead of `fixtures`. Long syntax:
 
 ```yaml
 volumes:
@@ -286,39 +286,39 @@ volumes:
       create_host_path: false
 ```
 
-yêu cầu không tự tạo host source khi thiếu. Điều này rất hữu ích cho config, file fixture và tài liệu cần có sẵn. `docker compose config --quiet` vẫn **không đảm bảo** source có quyền/đúng dữ liệu trên Docker host; cần kiểm tra khi tạo container và thông qua `docker inspect .Mounts`.
+requests not to automatically create the host source when missing. This is very useful for configs, fixture files, and required assets. `docker compose config --quiet` still **does not guarantee** the source has proper permissions/data on the Docker host; verify upon container creation and via `docker inspect .Mounts`.
 
-### 6.4. Windows và WSL dùng đường dẫn khác nhau
+### 6.4. Windows and WSL Use Different Paths
 
-| Ngữ cảnh | Ví dụ source host | Lưu ý |
+| Context | Host source example | Notes |
 |---|---|---|
-| Linux terminal | `/home/alice/repo/fixtures` | POSIX path trên máy daemon nếu local |
-| macOS Terminal | `/Users/alice/repo/fixtures` | Desktop cần chia sẻ path tới Linux VM |
-| Windows PowerShell | `C:\Users\Alice\repo\fixtures` | Windows path parsing, share/integration và drive |
-| WSL Bash trong distro | `/home/alice/repo/fixtures` | Linux path trong WSL, Desktop integration |
-| WSL Bash trên ổ C | `/mnt/c/Users/Alice/repo/fixtures` | File trên NTFS qua WSL, có thể khác performance/permissions |
-| Remote Linux daemon | `/srv/app/fixtures` | Source **phải tồn tại ở remote daemon host** |
+| Linux terminal | `/home/alice/repo/fixtures` | POSIX path on the daemon machine if local |
+| macOS Terminal | `/Users/alice/repo/fixtures` | Desktop needs to share the path to the Linux VM |
+| Windows PowerShell | `C:\Users\Alice\repo\fixtures` | Windows path parsing, sharing/integration, and drive letter |
+| WSL Bash inside distro | `/home/alice/repo/fixtures` | Linux path in WSL, Desktop integration |
+| WSL Bash on C drive | `/mnt/c/Users/Alice/repo/fixtures` | Files on NTFS via WSL; performance/permissions may differ |
+| Remote Linux daemon | `/srv/app/fixtures` | Source **must exist on the remote daemon host** |
 
-Dùng `./fixtures` trong cùng repository khi có thể để giảm hard-coded host paths. Nhưng relative path **không bảo đảm** môi trường remote có dữ liệu tương ứng.
+Use `./fixtures` within the same repository whenever possible to reduce hard-coded host paths. However, a relative path **does not guarantee** the remote environment has the corresponding data.
 
-**Windows short syntax có dấu hai chấm của ổ đĩa** nên long syntax với `type: bind`/`source`/`target` thường dễ đọc/ít nhầm hơn. Không ghi `C:\...` làm đường dẫn **target trong Linux container**.
+**Windows short syntax includes a drive colon**, so long syntax with `type: bind`/`source`/`target` is usually more readable and less error-prone. Do not write `C:\...` as a **target path inside a Linux container**.
 
-### 6.5. Filesystem sharing cần được kiểm tra trên Desktop
+### 6.5. Filesystem Sharing Must Be Checked on Desktop
 
-Nếu container không thấy file:
+If the container cannot see files:
 
-- Trên macOS/Windows, xem workspace có thuộc vùng file sharing hoặc integration mà Docker Desktop cho phép không.
-- Trên WSL, kiểm tra distro nào đã được bật integration.
-- Xác nhận quyền đọc path/file của user trong container.
-- Kiểm tra file là file, không phải directory/symlink trỏ ra ngoài phạm vi.
-- Xem `docker inspect --format '{{json .Mounts}}' CONTAINER_ID` để biết runtime source.
-- Không chữa bằng `privileged: true` hoặc mount toàn bộ home directory.
+- On macOS/Windows, check whether the workspace falls under the file sharing or integration scope permitted by Docker Desktop.
+- On WSL, check which distro has integration enabled.
+- Verify read permissions on the path/file for the user inside the container.
+- Verify the file is actually a file, not a directory or a symlink pointing outside scope.
+- Check `docker inspect --format '{{json .Mounts}}' CONTAINER_ID` to see the runtime source.
+- Do not fix it with `privileged: true` or by mounting the entire home directory.
 
-**Bind mount là quyền truy cập tới dữ liệu host**, không chỉ là mẹo hot-reload; cần quản lý quyền và dữ liệu nhạy cảm trên mọi nền tảng.
+**A bind mount grants access to host data**, not just a hot-reload trick; permissions and sensitive data must be managed across all platforms.
 
-## 7. Named volumes, dữ liệu bền vững và vị trí lưu khác nhau
+## 7. Named Volumes, Persistent Data, and Different Storage Locations
 
-### 7.1. Named volume không giống thư mục workspace
+### 7.1. Named Volumes Are Not Like Workspace Directories
 
 ```yaml
 services:
@@ -331,51 +331,51 @@ volumes:
   db_data: {}
 ```
 
-Đây là **fragment minh họa**, chưa đủ bootstrap PostgreSQL để chạy độc lập. Docker-managed named volume giúp dữ liệu tồn tại khi container được recreate nếu đúng quy trình và không xóa volume. Nhưng nơi lưu thực:
+This is an **illustrative fragment**, insufficient on its own to bootstrap PostgreSQL. A Docker-managed named volume keeps data across container recreates if done properly without deleting the volume. However, the actual storage location varies:
 
-- Linux Engine local: Docker volume driver quản lý dưới filesystem daemon host.
-- Docker Desktop: thường gắn với storage của Linux VM/backend.
-- Remote Engine: dữ liệu thuộc daemon/volume backend **của remote host**.
+- Local Linux Engine: Docker volume driver manages it under the daemon host filesystem.
+- Docker Desktop: typically tied to the Linux VM/backend storage.
+- Remote Engine: data belongs to the daemon/volume backend **of the remote host**.
 
-Đừng mở Finder/File Explorer rồi suy rằng phải thấy một directory `db_data` ngay cạnh source code. Cũng đừng sửa trực tiếp data directory PostgreSQL đang chạy chỉ vì đã tìm được đường lưu volume.
+Do not open Finder/File Explorer expecting to see a `db_data` directory right next to your source code. Also do not directly edit the data directory of a running PostgreSQL instance just because you found the volume storage path.
 
-### 7.2. `down` và `down --volumes` có tác động khác nhau
+### 7.2. `down` and `down --volumes` Have Different Impacts
 
-`docker compose down` thường xóa container/network của project, **giữ named volumes** theo mặc định. `docker compose down --volumes` có thể xóa named volumes được Compose quản lý và anonymous volumes liên quan theo quy tắc lệnh. Không dùng `--volumes` với stack có dữ liệu quan trọng nếu chưa được xác nhận ownership và backup.
+`docker compose down` typically removes project containers/networks while **keeping named volumes** by default. `docker compose down --volumes` can remove Compose-managed named volumes and associated anonymous volumes according to command rules. Do not use `--volumes` on a stack with important data unless ownership and backups have been confirmed.
 
-**Xóa Docker Desktop VM hoặc reset dữ liệu Desktop** có thể gây mất Docker-managed state, dù Compose file và source code còn trên host. Cần chính sách backup/restore, không coi Desktop VM là storage production.
+**Deleting the Docker Desktop VM or resetting Desktop data** can cause loss of Docker-managed state, even if the Compose file and source code remain on the host. A backup/restore policy is needed; do not treat the Desktop VM as production storage.
 
-### 7.3. Bind mount và named volume dùng cho mục tiêu khác nhau
+### 7.3. Bind Mounts and Named Volumes Serve Different Purposes
 
-| Nhu cầu | Thường nên chọn | Lý do |
+| Need | Typically preferred choice | Reason |
 |---|---|---|
-| Source code dev/hot-reload | Bind mount hoặc Compose Watch | Sửa file từ editor host |
-| PostgreSQL data | Named volume/managed storage | Không gắn chặt vào path workspace |
-| File cấu hình runtime | Configs/secrets/readonly mount tùy policy | Kiểm soát ownership và quyền |
-| File được đóng gói cùng release | Image đã build/kiểm chứng | Di động theo image digest |
-| Dữ liệu tạm không cần giữ | tmpfs hoặc ephemeral path | Giảm dữ liệu bền vững không cần thiết |
-| Dữ liệu chia sẻ nhiều host | Storage/DB/object store phù hợp | Local volume không tự replication giữa host |
+| Dev source code / hot-reload | Bind mount or Compose Watch | Edit files from the host editor |
+| PostgreSQL data | Named volume / managed storage | Not tightly coupled to workspace paths |
+| Runtime config files | Configs/secrets/read-only mount per policy | Control ownership and permissions |
+| Files packaged with a release | Built/verified image | Portable by image digest |
+| Temporary data not needing retention | tmpfs or ephemeral path | Reduce unnecessary persistent data |
+| Data shared across multiple hosts | Appropriate storage/DB/object store | Local volumes do not automatically replicate across hosts |
 
-Named volume di động về **cách khai báo**, không di động tự động về **bytes dữ liệu**.
+Named volumes are portable in **how they are declared**, not automatically portable in **data bytes**.
 
-## 8. Networking: ba khái niệm `localhost` dễ bị lẫn
+## 8. Networking: Three `localhost` Concepts Easily Confused
 
-### 8.1. Trong container, `localhost` là container
+### 8.1. Inside a Container, `localhost` Is the Container
 
 ```text
 Windows/macOS/Linux host
    |
    +-- Docker container api
-   |     127.0.0.1 -> chính api container
-   |     db:5432   -> service db trong Compose network
+   |     127.0.0.1 -> the api container itself
+   |     db:5432   -> service db on the Compose network
    |
    +-- Docker container db
-         127.0.0.1 -> chính db container
+         127.0.0.1 -> the db container itself
 ```
 
-Một API trong container muốn kết nối PostgreSQL service `db` phải dùng `db:5432` (với app config đúng), **không dùng `localhost:5432`**, dù API và DB đang chạy trên cùng Docker Desktop/Linux host.
+An API inside a container wanting to connect to PostgreSQL service `db` must use `db:5432` (with proper app configuration), **not `localhost:5432`**, even if the API and DB are running on the same Docker Desktop/Linux host.
 
-### 8.2. Port publish ánh xạ container port ra Docker host
+### 8.2. Port Publishing Maps a Container Port to the Docker Host
 
 ```yaml
 services:
@@ -385,34 +385,34 @@ services:
       - "127.0.0.1:18091:8000"
 ```
 
-Ý nghĩa mong muốn:
+Intended meaning:
 
-- Container nghe port `8000`.
-- Docker publish trên interface loopback `127.0.0.1` của host Docker theo khả năng runtime.
-- Linux Engine local: thử từ host Linux `http://127.0.0.1:18091`.
-- Docker Desktop: phần chuyển tiếp mạng của Desktop thường làm endpoint truy cập được từ Windows/macOS host `http://127.0.0.1:18091`.
-- Remote context: port được mở **tại remote daemon host**, không tự mở trên laptop chạy CLI.
+- The container listens on port `8000`.
+- Docker publishes on the Docker host's loopback interface `127.0.0.1` as supported by the runtime.
+- Local Linux Engine: test from the Linux host at `http://127.0.0.1:18091`.
+- Docker Desktop: Desktop's network forwarding usually makes the endpoint reachable from the Windows/macOS host at `http://127.0.0.1:18091`.
+- Remote context: the port is opened **on the remote daemon host**, not automatically on the laptop running the CLI.
 
-Không nhầm:
+Do not confuse:
 
 ```yaml
 ports:
   - "18091:8000"
 ```
 
-với loopback-only. Nếu **không chỉ rõ host IP**, Docker có thể publish trên nhiều interface theo daemon/network configuration; cần review security/firewall. Một port bind loopback vẫn có thể chịu ảnh hưởng của proxy/tunnel, local users và đặc điểm phiên bản runtime; không coi nó là biện pháp bảo mật duy nhất cho dữ liệu nhạy cảm.
+with loopback-only. If **no host IP is specified**, Docker may publish on multiple interfaces depending on daemon/network configuration; review security/firewall rules. A loopback-bound port can still be affected by proxies/tunnels, local users, and runtime version specifics; do not rely on it as the sole security control for sensitive data.
 
-### 8.3. `host.docker.internal` dùng cho chiều container → host
+### 8.3. `host.docker.internal` Is for the Container → Host Direction
 
-Docker Desktop thường cung cấp DNS name:
+Docker Desktop typically provides the DNS name:
 
 ```text
 host.docker.internal
 ```
 
-để một Linux container truy cập một **dịch vụ chạy trên host** thông qua mạng được Desktop cung cấp. Đây **không** phải hostname dành để giao tiếp giữa hai service Compose: với `api` và `db` trong một Compose network, dùng tên service `db`.
+so a Linux container can reach a **service running on the host** over Desktop-provided networking. This is **not** a hostname meant for communication between two Compose services: for `api` and `db` on a Compose network, use the service name `db`.
 
-Trên Linux Engine thông thường, `host.docker.internal` **không mặc nhiên luôn được định nghĩa**. Với Engine/Compose hỗ trợ `host-gateway`, một phương án có kiểm soát là:
+On standard Linux Engine, `host.docker.internal` is **not automatically defined in all cases**. On Engines/Compose supporting `host-gateway`, a controlled option is:
 
 ```yaml
 services:
@@ -422,31 +422,31 @@ services:
       - "host.docker.internal:host-gateway"
 ```
 
-Đây là **fragment minh họa**, không cần cho lab. Nó tạo ánh xạ host name qua gateway mà Docker hỗ trợ; vẫn phải bảo đảm dịch vụ host **đang lắng nghe ở địa chỉ mà container thực sự truy cập được**, firewall cho phép, và không expose dịch vụ nhạy cảm tùy tiện. Dịch vụ host chỉ bind `127.0.0.1` không nhất thiết được truy cập qua gateway IP.
+This is an **illustrative fragment**, not needed for the lab. It creates a hostname mapping via the gateway supported by Docker; you still must ensure the host service **is listening on an address the container can actually reach**, firewall rules allow it, and sensitive services are not exposed indiscriminately. A host service bound only to `127.0.0.1` is not necessarily reachable via the gateway IP.
 
-### 8.4. `network_mode: host` khác theo nền tảng
+### 8.4. `network_mode: host` Differs by Platform
 
-Trên Linux Engine phù hợp, host networking dùng network namespace của host Linux; container không còn ý nghĩa port mapping thông thường như bridge network. Trên Docker Desktop, host networking **chỉ được hỗ trợ trong những phiên bản/chế độ có tính năng tương ứng và có giới hạn riêng** vì daemon nằm trong Linux VM/backend. Không giả định `network_mode: host` trên macOS/Windows giống 100% với Linux Engine native.
+On a suitable Linux Engine, host networking uses the Linux host's network namespace; the container no longer has conventional port mapping as in a bridge network. On Docker Desktop, host networking is **only supported in versions/modes with the corresponding feature and has its own limitations** because the daemon runs inside a Linux VM/backend. Do not assume `network_mode: host` on macOS/Windows behaves 100% identically to native Linux Engine.
 
-Ứng dụng thông thường nên ưu tiên bridge network/Compose DNS và `ports` cần thiết. Chỉ dùng host networking khi có yêu cầu rõ, đã xác minh version và security/network semantics.
+Typical applications should prefer bridge networks/Compose DNS and necessary `ports`. Use host networking only when there is a clear requirement and you have verified the version and security/network semantics.
 
-### 8.5. IPv4, IPv6, DNS và VPN
+### 8.5. IPv4, IPv6, DNS, and VPN
 
-Khác biệt nền tảng có thể xuất hiện ở:
+Platform differences can surface in:
 
-- Docker Desktop VPN/proxy integration và network route qua VM.
-- DNS resolver của host/VM khác; search domain nội bộ có thể không đến container như mong đợi.
-- IPv6 hỗ trợ/địa chỉ publish thay đổi theo daemon/network settings.
-- Corporate firewall/endpoint security chặn port forwarding hoặc registry.
-- Mạng remote daemon nằm ở subnet/VPC khác laptop.
+- Docker Desktop VPN/proxy integration and network routes through the VM.
+- Different host/VM DNS resolvers; internal search domains may not reach containers as expected.
+- IPv6 support/published addresses changing by daemon/network settings.
+- Corporate firewalls/endpoint security blocking port forwarding or registries.
+- Remote daemon networks residing in a different subnet/VPC than the laptop.
 
-Khi gặp lỗi “Linux chạy nhưng Desktop fail”, đừng vội sửa container `localhost` thành IP của laptop. Kiểm tra DNS, gateway, `docker network inspect` (trên project được phép), firewall và đúng chiều kết nối.
+When encountering "works on Linux but fails on Desktop," do not rush to change container `localhost` to the laptop's IP. Check DNS, gateway, `docker network inspect` (on a permitted project), firewall, and the direction of the connection.
 
-## 9. RAM, CPU, disk và cgroups: giới hạn nằm ở đâu?
+## 9. RAM, CPU, Disk, and cgroups: Where Do the Limits Sit?
 
-### 9.1. Linux Engine local
+### 9.1. Local Linux Engine
 
-Container chạy trong kernel Linux host/VM đang dùng; giới hạn `mem_limit`, `cpus` và PIDs được Engine/kernel áp dụng khi hỗ trợ. Khả năng sử dụng thực tế còn phụ thuộc container khác, workload hệ thống, swap, disk I/O và cgroup configuration.
+Containers run under the host/VM Linux kernel in use; `mem_limit`, `cpus`, and PID limits are enforced by the Engine/kernel when supported. Actual usability also depends on other containers, system workloads, swap, disk I/O, and cgroup configuration.
 
 ```yaml
 services:
@@ -456,17 +456,17 @@ services:
     cpus: 0.5
 ```
 
-Đây là fragment về tài nguyên, không mô tả CPU/RAM được **cấp trước**. `mem_limit` đặt giới hạn, còn `cpus` điều tiết CPU theo cơ chế hỗ trợ. Không coi số `docker stats` của một container là tổng mức RAM của cả host.
+This is a resource fragment; it does not describe **pre-allocated** CPU/RAM. `mem_limit` sets a limit, while `cpus` throttles CPU via supported mechanisms. Do not treat `docker stats` for one container as the total RAM of the entire host.
 
-### 9.2. Docker Desktop có budget của Linux VM/backend
+### 9.2. Docker Desktop Has a Linux VM/Backend Budget
 
-Trên macOS/Windows, các Linux containers cùng cạnh tranh bên trong Linux VM/backend. Nếu VM được giới hạn ít RAM hoặc disk, host laptop dù có RAM trống vẫn có thể thấy Docker container OOM, build chậm hoặc pull image fail do dung lượng backend.
+On macOS/Windows, Linux containers compete inside the Linux VM/backend. If the VM is configured with limited RAM or disk, even a laptop with free host RAM can experience container OOMs, slow builds, or failed image pulls due to backend capacity.
 
-Điều kiện giới hạn CPU/RAM/swap/disk có thể được điều chỉnh trong Docker Desktop settings hoặc cấu hình backend WSL theo sản phẩm/phiên bản. **Không có một vị trí menu hoặc thông số mặc định phổ quát cho mọi Docker Desktop version**.
+CPU/RAM/swap/disk limits can be adjusted in Docker Desktop settings or WSL backend configuration depending on the product/version. **There is no universal menu path or default value across all Docker Desktop versions**.
 
-**Không chỉnh tài nguyên, reset VM hoặc xóa Docker Desktop data trên máy đang có volume quan trọng** mà chưa có backup và quyền thay đổi. Thay đổi budget VM có thể gây restart/recreate backend, ảnh hưởng toàn bộ containers dùng chung Desktop.
+**Do not adjust resources, reset the VM, or delete Docker Desktop data on a machine holding important volumes** without backups and change authorization. Changing the VM budget can restart/recreate the backend, affecting all containers sharing Desktop.
 
-### 9.3. Số liệu và cách kiểm tra
+### 9.3. Metrics and How to Check
 
 ```bash
 docker info --format 'CPUs={{.NCPU}} MemTotalBytes={{.MemTotal}}'
@@ -474,62 +474,62 @@ docker stats --no-stream
 docker compose ps -a
 ```
 
-`docker info` phản ánh thông tin của **Docker daemon/backend**, có thể khác tổng tài nguyên của Windows/macOS. `docker stats` phản ánh từng container tại thời điểm lấy mẫu và cách Docker hiển thị memory/cache; không phải dữ liệu lịch sử peak.
+`docker info` reflects information from the **Docker daemon/backend**, which may differ from the total resources of Windows/macOS. `docker stats` reflects each container at the sampling instant and how Docker displays memory/cache; it is not historical peak data.
 
-Nếu cùng Compose stack chạy tốt trên Linux server nhưng OOM trên laptop, kiểm tra `MemTotal` daemon và hard memory limits trước khi kết luận code bị memory leak. Nếu container exit 137, cần đối chiếu `OOMKilled`/Docker events: SIGKILL vì lý do khác cũng có thể exit 137.
+If the same Compose stack runs fine on a Linux server yet OOMs on a laptop, check daemon `MemTotal` and hard memory limits before concluding the code has a memory leak. If a container exits with 137, cross-check `OOMKilled`/Docker events: SIGKILL for other reasons can also exit with 137.
 
-### 9.4. Dữ liệu và storage backend
+### 9.4. Data and Storage Backend
 
-Build cache, images và named volumes sử dụng disk mà daemon quản lý. Với Docker Desktop, lượng storage còn lại **trong backend** và lượng storage còn lại trên ổ host có thể không được thể hiện bằng cùng một chỉ số. `docker system df` giúp xem object Docker chiếm chỗ, nhưng không thay thế chẩn đoán filesystem host/VM.
+Build cache, images, and named volumes consume disk managed by the daemon. With Docker Desktop, available space **inside the backend** and available space on the host drive may not be represented by the same number. `docker system df` helps inspect space occupied by Docker objects, though it does not replace host/VM filesystem diagnostics.
 
-Không chạy `docker system prune -a --volumes` để chữa một lỗi disk đầy trên máy dùng chung: nó có thể xóa cache/image/volume của dự án khác. Áp retention/cleanup có ownership rõ.
+Do not run `docker system prune -a --volumes` to fix a disk-full error on a shared machine: it can delete caches/images/volumes belonging to other projects. Apply retention/cleanup with clear ownership.
 
-## 10. CPU architecture và image multi-platform
+## 10. CPU Architecture and Multi-Platform Images
 
-### 10.1. Host architecture ảnh hưởng image được chọn
+### 10.1. Host Architecture Affects Image Selection
 
-Ví dụ:
+Examples:
 
 ```text
-Linux x86_64 server           -> thường linux/amd64
-Mac Intel                     -> Docker Linux/amd64
-Mac Apple Silicon             -> Docker Linux/arm64
-Windows laptop x86_64 + WSL2  -> thường linux/amd64
-Windows ARM machine           -> tùy backend, thường linux/arm64 khi hỗ trợ
+Linux x86_64 server           -> typically linux/amd64
+Intel Mac                     -> Docker Linux/amd64
+Apple Silicon Mac             -> Docker Linux/arm64
+Windows x86_64 laptop + WSL2  -> typically linux/amd64
+Windows ARM machine           -> depends on backend, typically linux/arm64 when supported
 ```
 
-Một image tag có thể trỏ tới **multi-platform index** gồm nhiều manifest:
+An image tag can point to a **multi-platform index** containing multiple manifests:
 
 ```text
 python:3.12-alpine
        |
-       +-- linux/amd64 -> image cho CPU x86_64
+       +-- linux/amd64 -> image for x86_64 CPU
        |
-       +-- linux/arm64 -> image cho ARM64
+       +-- linux/arm64 -> image for ARM64
        |
-       +-- các platform khác nếu publisher cung cấp
+       +-- other platforms if provided by publisher
 ```
 
-Docker chọn manifest phù hợp với daemon/platform khi image hỗ trợ. Một tag giống nhau **không có nghĩa** container trên ARM64 và AMD64 có cùng local image ID; chúng có thể là hai image config khác nhau dưới cùng một multi-platform index.
+Docker selects the manifest matching the daemon/platform when the image supports it. Having the same tag **does not mean** containers on ARM64 and AMD64 share the same local image ID; they can be two different image configs under the same multi-platform index.
 
-### 10.2. Kiểm tra architecture trước khi sửa YAML
+### 10.2. Check Architecture Before Editing YAML
 
 ```bash
 docker info --format 'DaemonArch={{.Architecture}} OSType={{.OSType}}'
 docker image inspect --format '{{.Os}}/{{.Architecture}}' python:3.12-alpine
 ```
 
-Lệnh `docker image inspect` chỉ chạy khi image **đã tồn tại local**; nếu chưa pull thì lệnh báo không tìm thấy. Có thể pull image được phép trước. Lệnh trên cho biết platform của image local, **không liệt kê mọi platform trên registry**.
+`docker image inspect` only works when the image **already exists locally**; if not yet pulled, the command reports not found. You may pull an authorized image first. The command above shows the platform of the local image, **not every platform on the registry**.
 
-Để xem manifest/platforms ở registry khi có mạng và công cụ phù hợp:
+To inspect manifests/platforms on the registry when network and appropriate tools are available:
 
 ```bash
 docker buildx imagetools inspect python:3.12-alpine
 ```
 
-Không buộc mọi người chạy cùng local image config ID nếu họ ở hai kiến trúc khác nhau; kiểm tra digest index/release và platform manifest được chọn.
+Do not force everyone to run the exact same local image config ID across two different architectures; check the index/release digest and selected platform manifest instead.
 
-### 10.3. `platform` có thể ép kiến trúc nhưng cần thận trọng
+### 10.3. `platform` Can Force an Architecture, but Use Caution
 
 ```yaml
 services:
@@ -538,82 +538,82 @@ services:
     platform: linux/amd64
 ```
 
-Ví dụ cấu trúc. Trên Mac Apple Silicon, ép `linux/amd64` có thể yêu cầu emulation/hỗ trợ runtime tương ứng. Điều này có thể chậm hơn native arm64 và **không phải mọi binary/syscall/toolchain đều tương thích hoặc có hiệu năng tốt**.
+Structural example. On Apple Silicon Macs, forcing `linux/amd64` may require emulation/corresponding runtime support. This can be slower than native arm64, and **not every binary/syscall/toolchain is compatible or performs well**.
 
-**Không đặt `platform: linux/amd64` lên toàn bộ project chỉ để xử lý một image lỗi**. Tốt hơn là chọn image multi-platform, build/publish đúng architecture, kiểm tra dependency native modules và benchmark. Với image có `linux/arm64` native, để runtime chọn platform phù hợp thường hợp lý hơn.
+**Do not set `platform: linux/amd64` across the entire project just to work around one failing image.** It is better to choose multi-platform images, build/publish for the proper architecture, check native module dependencies, and benchmark. For images with native `linux/arm64`, letting the runtime pick the matching platform is usually more sensible.
 
-### 10.4. Multi-stage build và compiled dependencies
+### 10.4. Multi-Stage Builds and Compiled Dependencies
 
-Những vấn đề thường chỉ xuất hiện khi đổi kiến trúc:
+Issues that often surface only when changing architectures:
 
-- Python wheels có native C extensions chỉ cung cấp cho một architecture.
-- Node.js native addons, Java JNI libraries hoặc Go binary build sai `GOARCH`.
-- Dockerfile tải binary `amd64` bằng URL hard-code.
-- CMake/build tools dùng architecture của builder thay vì target.
-- Scanner/provenance/test chỉ chạy trên một platform rồi deploy platform khác.
+- Python wheels with native C extensions provided only for one architecture.
+- Node.js native addons, Java JNI libraries, or Go binaries built with the wrong `GOARCH`.
+- Dockerfiles downloading `amd64` binaries via hard-coded URLs.
+- CMake/build tools using the builder's architecture instead of the target's.
+- Scanners/provenance/tests running on only one platform before deploying to another.
 
-Trong pipeline release, dùng Buildx multi-platform khi cần, có CI tests **cho các target architecture quan trọng** và lưu digest/provenance. Cùng source code không tự bảo đảm binary ARM64 hoạt động như AMD64.
+In release pipelines, use Buildx multi-platform when needed, run CI tests **for the key target architectures**, and record digests/provenance. The same source code does not automatically guarantee an ARM64 binary behaves like AMD64.
 
-## 11. Filesystem semantics: case, CRLF, executable bit và file watching
+## 11. Filesystem Semantics: Case, CRLF, Executable Bit, and File Watching
 
-### 11.1. Case sensitivity
+### 11.1. Case Sensitivity
 
-Trên nhiều filesystem macOS/Windows, tên `Config.json` và `config.json` có thể được xử lý không phân biệt hoa/thường; Linux filesystem điển hình thì phân biệt. Một Dockerfile:
+On many macOS/Windows filesystems, `Config.json` and `config.json` may be treated case-insensitively; typical Linux filesystems are case-sensitive. A Dockerfile:
 
 ```dockerfile
 COPY config.json /app/config.json
 ```
 
-có thể gặp lỗi khi source thực là `Config.json` và build context chuyển từ host không phân biệt hoa/thường sang Linux CI. Kiểm tra **tên file theo đúng chữ hoa/chữ thường** trong Git và build context, không sửa code chỉ để chạy trên laptop.
+can fail when the actual source is `Config.json` and the build context moves from a case-insensitive host to Linux CI. Check **exact filename casing** in Git and the build context; do not patch code just to make it run on a laptop.
 
-### 11.2. CRLF và shebang
+### 11.2. CRLF and Shebang
 
-Một script Linux có:
+A Linux script has:
 
 ```bash
 #!/bin/sh
 echo "ready"
 ```
 
-Nếu file được checkout với CRLF, khi container thực thi trực tiếp, kernel có thể hiểu interpreter path là `/bin/sh\r` (có ký tự carriage return sau `sh`) và báo lỗi kiểu `bad interpreter` hoặc `not found`, dù nội dung trông đúng trong editor.
+If checked out with CRLF, when the container executes it directly, the kernel may interpret the interpreter path as `/bin/sh\r` (with a carriage return after `sh`) and report an error such as `bad interpreter` or `not found`, even though the contents look fine in an editor.
 
-Gợi ý dùng `.gitattributes` cho script Linux:
+Suggested `.gitattributes` for Linux scripts:
 
 ```gitattributes
 *.sh text eol=lf
 Dockerfile text eol=lf
 ```
 
-Đây là ví dụ nội dung file quản lý repository, **không phải file được worker tạo trong lần này**. Khi cần sửa line endings, nên sửa source/checkout policy, không thay đổi image liên tục hoặc cấp privileged.
+This is an example of repository management file content, **not a file created by a worker in this session**. When line endings need fixing, fix the source/checkout policy rather than continually altering images or granting privileged mode.
 
-### 11.3. Executable bit và ownership
+### 11.3. Executable Bit and Ownership
 
-Linux tôn trọng mode bits, UID/GID/ACL. Windows NTFS và file sharing của Desktop có thể **biểu diễn** quyền Unix khác với Linux filesystem native. Trên WSL, mount `/mnt/c` và Linux ext4 distro có thể khác permissions/executable bit.
+Linux enforces mode bits and UID/GID/ACL. Windows NTFS and Desktop file sharing may **represent** Unix permissions differently from native Linux filesystems. On WSL, `/mnt/c` mounts and the distro's Linux ext4 can differ in permissions/executable bits.
 
-Nếu `./scripts/start.sh` chạy ở Ubuntu nhưng `Permission denied` trên Desktop:
+If `./scripts/start.sh` runs on Ubuntu yet returns `Permission denied` on Desktop:
 
-1. Kiểm tra file có tồn tại tại đúng bind mount source không.
-2. Kiểm tra line endings và shebang.
-3. Kiểm tra Unix executable bit và permissions trong container.
-4. Kiểm tra mount `read_only`, filesystem sharing, UID/GID và user namespace.
-5. Chỉ điều chỉnh permission cần thiết; tránh `chmod -R 777` hoặc chạy root một cách mặc định.
+1. Verify the file exists at the exact bind mount source.
+2. Check line endings and shebang.
+3. Check the Unix executable bit and permissions inside the container.
+4. Check `read_only` mounts, filesystem sharing, UID/GID, and user namespaces.
+5. Adjust only the necessary permissions; avoid `chmod -R 777` or running as root by default.
 
-### 11.4. File watcher và hiệu năng I/O
+### 11.4. File Watchers and I/O Performance
 
-Bind mount source code rất tiện cho hot reload. Nhưng trên Linux local, file events thường đi qua kernel filesystem trực tiếp; trên Docker Desktop chúng có thể đi qua lớp chuyển tiếp từ host/WSL/VM. Do đó:
+Bind-mounting source code is convenient for hot reload. However, on local Linux, file events typically flow directly through the kernel filesystem; on Docker Desktop, they may traverse forwarding layers from host/WSL/VM. As a result:
 
-- Một số watcher nhận sự kiện chậm hoặc thiếu sự kiện.
-- Toolchain Node/Python/Java đọc hàng nghìn tệp nhỏ có thể chậm.
-- Event semantics cho rename/atomic replace có thể khác.
-- Nơi đặt repository trên **WSL ext4** so với `/mnt/c` có thể ảnh hưởng hiệu năng.
+- Some watchers receive events slowly or miss events.
+- Node/Python/Java toolchains reading thousands of small files can be slow.
+- Event semantics for rename/atomic replace may differ.
+- Locating the repository on **WSL ext4** versus `/mnt/c` can affect performance.
 
-Giải pháp tùy workflow: để source trong WSL filesystem khi phù hợp, tránh bind mount những thư mục quá lớn, giữ dependency cache ở named volume hoặc dùng `docker compose watch`/sync khi version hỗ trợ.
+Workflow-dependent solutions: keep source on the WSL filesystem when appropriate, avoid bind-mounting overly large directories, store dependency caches in named volumes, or use `docker compose watch`/sync when supported by your version.
 
-**Không mặc định** dùng polling interval thật thấp để chữa watcher vì có thể làm CPU/Disk I/O tăng mạnh; nên xác định tầng gây lỗi trước.
+**Do not by default** set an extremely low polling interval to fix watchers because it can spike CPU/Disk I/O; identify the failing layer first.
 
-## 12. Healthcheck, process và shell: host Windows không biến container thành Windows
+## 12. Healthchecks, Processes, and Shells: A Windows Host Does Not Turn Containers Into Windows
 
-### 12.1. `CMD-SHELL` trong Linux container vẫn là shell Linux
+### 12.1. `CMD-SHELL` Inside a Linux Container Is Still a Linux Shell
 
 ```yaml
 services:
@@ -623,25 +623,25 @@ services:
       test: ["CMD-SHELL", "test -f /fixtures/marker.txt"]
 ```
 
-Dù gõ `docker compose up` từ PowerShell, Docker chạy healthcheck **trong container**. Với Linux container, `CMD-SHELL` dùng shell của Linux image theo runtime, không chạy PowerShell của host. Nếu image distroless không có shell, healthcheck `CMD-SHELL` có thể fail; dùng `CMD` với executable có sẵn.
+Even if `docker compose up` is invoked from PowerShell, Docker runs the healthcheck **inside the container**. For a Linux container, `CMD-SHELL` uses the Linux image's shell per runtime, not the host's PowerShell. If a distroless image lacks a shell, a `CMD-SHELL` healthcheck may fail; use `CMD` with an available executable.
 
-### 12.2. `SIGTERM` và graceful shutdown
+### 12.2. `SIGTERM` and Graceful Shutdown
 
-Compose `stop`/`down` điều khiển container process thông qua runtime. Với Linux container, ứng dụng cần xử lý `SIGTERM` và thời gian `stop_grace_period` phù hợp nếu có request/job đang chạy. Docker Desktop Windows/macOS **không tự biến** tín hiệu container Linux thành sự kiện PowerShell/macOS process trực tiếp.
+Compose `stop`/`down` controls container processes through the runtime. For Linux containers, applications should handle `SIGTERM` and an appropriate `stop_grace_period` if requests/jobs are in flight. Windows/macOS Docker Desktop **does not automatically turn** Linux container signals into direct PowerShell/macOS process events.
 
-Không nhầm:
+Do not confuse:
 
-- **CTRL+C của terminal**: tín hiệu/interrupt ở shell/client, có thể dẫn tới lệnh Compose ngắt.
-- **Stop container**: Docker gửi signal stop theo configuration và có thể buộc kill sau timeout.
-- **Đóng Docker Desktop/tắt VM**: có thể ảnh hưởng toàn bộ containers và named volumes; không mô phỏng bằng cách tắt máy khi đang có dữ liệu thật.
+- **Terminal CTRL+C**: a signal/interrupt in the shell/client that may interrupt the Compose command.
+- **Stop container**: Docker sends a stop signal per configuration and may force-kill after timeout.
+- **Closing Docker Desktop / shutting down the VM**: can affect all containers and named volumes; do not simulate this by powering off while holding real data.
 
-### 12.3. Readiness không phải proof môi trường giống nhau
+### 12.3. Readiness Is Not Proof That Environments Are Identical
 
-HTTP healthcheck pass trên cả Linux và Desktop chỉ chứng minh **phép thử đó** thành công. Nó không chứng minh DB auth/TLS, permission, file sharing performance, CPU architecture, log retention hoặc dữ liệu bền vững giống nhau. Cần test nghiệp vụ và kiểm thử tích hợp có định nghĩa rõ.
+An HTTP healthcheck passing on both Linux and Desktop only proves **that specific probe** succeeded. It does not prove DB auth/TLS, permissions, file sharing performance, CPU architecture, log retention, or data persistence are identical. Well-defined business and integration tests are required.
 
-## 13. Compose model và interpolation: file chung, input từng môi trường khác
+## 13. Compose Model and Interpolation: Shared File, Per-Environment Inputs Differ
 
-### 13.1. Compose V2 dùng cùng một cú pháp cốt lõi
+### 13.1. Compose V2 Uses the Same Core Syntax
 
 ```yaml
 services:
@@ -653,22 +653,22 @@ services:
       - "127.0.0.1:${HOST_PORT:-18091}:8080"
 ```
 
-Biến `APP_ENV`/`HOST_PORT` được Compose nội suy từ môi trường gọi lệnh hoặc nguồn env theo quy tắc. Nhưng **cú pháp cấp biến ở host shell khác nhau**:
+`APP_ENV`/`HOST_PORT` are interpolated by Compose from the invoking environment or env sources per rules. However, **syntax for setting variables in the host shell differs**:
 
-| Mục tiêu | Bash/zsh (Linux/macOS/WSL) | PowerShell |
+| Goal | Bash/zsh (Linux/macOS/WSL) | PowerShell |
 |---|---|---|
-| Đặt biến session | `export HOST_PORT=18092` | `$env:HOST_PORT = "18092"` |
-| Xem biến | `printf '%s\n' "$HOST_PORT"` | `$env:HOST_PORT` |
-| Xóa biến session | `unset HOST_PORT` | `Remove-Item Env:HOST_PORT` |
-| Chạy lệnh | `docker compose up -d` | `docker compose up -d` |
+| Set session variable | `export HOST_PORT=18092` | `$env:HOST_PORT = "18092"` |
+| Inspect variable | `printf '%s\n' "$HOST_PORT"` | `$env:HOST_PORT` |
+| Unset session variable | `unset HOST_PORT` | `Remove-Item Env:HOST_PORT` |
+| Run command | `docker compose up -d` | `docker compose up -d` |
 
-Không copy dòng Bash `HOST_PORT=18092 docker compose up -d` rồi chạy nguyên trong PowerShell 5.1. Shell chỉ ảnh hưởng **cách bạn gọi CLI**; bản thân Compose YAML không trở thành PowerShell script.
+Do not copy the Bash line `HOST_PORT=18092 docker compose up -d` and run it verbatim in PowerShell 5.1. The shell only affects **how you invoke the CLI**; the Compose YAML itself does not become a PowerShell script.
 
-### 13.2. `.env`, `--env-file` và `env_file` không đồng nhất
+### 13.2. `.env`, `--env-file`, and `env_file` Are Not Identical
 
-`.env` hoặc `--env-file` cấp dữ liệu cho **Compose interpolation**; `env_file` là cấu hình của service để đưa biến vào môi trường container. Quy tắc ưu tiên của chúng khác và có thể bị shell environment ghi đè.
+`.env` or `--env-file` provides data for **Compose interpolation**; `env_file` is a service configuration to inject variables into the **container environment**. Their precedence rules differ and can be overridden by the shell environment.
 
-Hãy dùng:
+Use:
 
 ```bash
 docker compose config --quiet
@@ -676,38 +676,38 @@ docker compose config --services
 docker compose config --profiles
 ```
 
-để kiểm tra model ở mức phù hợp. Nếu cần xem `config --format json`, dùng môi trường được phép và **lọc/redact secrets**. Đừng in toàn bộ output vào CI public logs vì các giá trị environment có thể đã được nội suy.
+to inspect the model at an appropriate level. If you need to inspect `config --format json`, use an authorized environment and **filter/redact secrets**. Do not print full output to public CI logs because environment values may already be interpolated.
 
-### 13.3. Nền tảng không thay thế kiểm tra cấu hình hiệu lực
+### 13.3. Platform Does Not Replace Effective Configuration Checks
 
-File base có thể bind loopback nhưng override dev/CI thêm public port hoặc bind mount source. Với nhiều `-f`, profile, `--env-file` và project name:
+A base file might bind loopback while a dev/CI override adds a public port or source bind mount. With multiple `-f` files, profiles, `--env-file`, and project names:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml --env-file env/dev.env config --quiet
 ```
 
-Đây là **lệnh ví dụ** dành cho repository thật có các file tương ứng, không thuộc lab. Cần review **chính tổ hợp được triển khai**; `config --quiet` hợp lệ không chứng minh bảo mật hay host source đã tồn tại.
+This is an **example command** for a real repository having those files, not part of the lab. Review **the exact combination being deployed**; a valid `config --quiet` does not prove security or that the host source exists.
 
-## 14. Lab: quan sát Linux container từ Linux, Windows và macOS
+## 14. Lab: Observing a Linux Container from Linux, Windows, and macOS
 
-### 14.1. Mục tiêu và ranh giới an toàn
+### 14.1. Objectives and Safety Boundaries
 
-Lab chỉ chạy Linux containers và dùng **một image official Python**:
+The lab runs only Linux containers and uses **one official Python image**:
 
-- `web`: phục vụ `fixtures/marker.txt` qua HTTP; file được bind mount **chỉ đọc**, chỉ publish trên loopback host.
-- `probe`: service one-shot thuộc profile `probe`, in OS/architecture/UID/hostname của **container** và nội dung file được mount.
+- `web`: serves `fixtures/marker.txt` over HTTP; the file is bind-mounted **read-only**, published only on host loopback.
+- `probe`: a one-shot service under the `probe` profile that prints the **container's** OS/architecture/UID/hostname and the mounted file content.
 
-Lab giúp quan sát:
+The lab helps observe:
 
-1. Container OS đều là `Linux` khi daemon chạy Linux containers.
-2. `platform.machine()` có thể là `x86_64` hoặc `aarch64` tùy architecture image/runtime.
-3. Mỗi laptop có **fixtures từ filesystem host riêng**, dù YAML/image giống.
-4. Host thay file thì container thấy dữ liệu mới, nhưng dữ liệu đó **không nằm trong image**.
-5. `docker inspect .Mounts` hiển thị nguồn/mode của bind mount; đường dẫn có thể khác giữa Linux và Docker Desktop.
+1. The container OS is `Linux` across environments when the daemon runs Linux containers.
+2. `platform.machine()` can be `x86_64` or `aarch64` depending on the image/runtime architecture.
+3. Each laptop has **fixtures from its own host filesystem**, even with identical YAML/images.
+4. Changing the host file lets the container see new data, yet that data is **not inside the image**.
+5. `docker inspect .Mounts` shows the bind mount source/mode; paths may differ between Linux and Docker Desktop.
 
-**An toàn:** Chỉ lab trên daemon local/Desktop được phép; không chạy trên production/remote context. Không có database, named volumes, privileged, Docker socket hay mount thư mục cá nhân chứa secrets. Không thử tắt Docker daemon/VM để chứng minh sự khác biệt.
+**Safety:** Run the lab only on a permitted local/Desktop daemon; do not run on a production/remote context. No database, named volumes, privileged mode, Docker socket, or mounting personal directories containing secrets. Do not attempt to shut down the Docker daemon/VM to prove differences.
 
-### 14.2. Cấu trúc thư mục lab
+### 14.2. Lab Directory Structure
 
 ```text
 compose-platform-lab/
@@ -716,7 +716,7 @@ compose-platform-lab/
     marker.txt
 ```
 
-**Bash trên Linux/macOS/WSL:**
+**Bash on Linux/macOS/WSL:**
 
 ```bash
 mkdir -p compose-platform-lab/fixtures
@@ -732,9 +732,9 @@ Set-Location compose-platform-lab
 Set-Content -Path fixtures/marker.txt -Value "source=local-workspace" -Encoding ascii
 ```
 
-Dữ liệu chỉ chứa ASCII giả để tránh khác biệt BOM/encoding giữa PowerShell 5.1 và Bash. Khi muốn dùng UTF-8 có dấu trong dự án thật, hãy chủ động chọn encoding, newline và cách parser xử lý, thay vì phụ thuộc mặc định shell.
+The data contains only dummy ASCII to avoid BOM/encoding differences between PowerShell 5.1 and Bash. When using UTF-8 with diacritics in real projects, actively choose the encoding, newline, and parser handling rather than relying on shell defaults.
 
-### 14.3. File `compose.yaml` hoàn chỉnh
+### 14.3. Complete `compose.yaml` File
 
 ```yaml
 services:
@@ -817,27 +817,27 @@ services:
     restart: "no"
 ```
 
-**Vì sao lab dùng những cấu hình này?**
+**Why does the lab use these settings?**
 
-| Chi tiết | Mục đích |
+| Detail | Purpose |
 |---|---|
-| `python:3.12-alpine` | Linux image dùng được trên platform mà registry cung cấp |
-| `user: "65534:65534"` | Non-root để quan sát permission nhất quán |
-| `read_only: true` | Hạn chế ghi rootfs; Python chạy với `-B` không cần tạo bytecode |
-| `cap_drop: [ALL]` | Hạn chế capabilities Linux không cần thiết |
-| `./fixtures` bind read-only | Thể hiện phụ thuộc host filesystem |
-| `create_host_path: false` | Không âm thầm tạo host directory nếu đường dẫn sai |
-| `127.0.0.1:...` | Chỉ publish endpoint thử nghiệm qua host loopback theo runtime |
-| `probe` thuộc profile | Không tự chạy probe khi `up -d web` |
-| `/ready` không có | Healthcheck lab kiểm tra HTTP đọc `marker.txt`, không phải database/application readiness phức tạp |
+| `python:3.12-alpine` | Linux image usable on platforms provided by the registry |
+| `user: "65534:65534"` | Non-root for consistent permission observation |
+| `read_only: true` | Restrict rootfs writes; Python runs with `-B` so no bytecode needs to be written |
+| `cap_drop: [ALL]` | Drop unnecessary Linux capabilities |
+| `./fixtures` read-only bind | Demonstrates host filesystem dependency |
+| `create_host_path: false` | Avoid silently creating a host directory if the path is wrong |
+| `127.0.0.1:...` | Publish test endpoint only on host loopback per runtime |
+| `probe` in a profile | Do not auto-run probe on `up -d web` |
+| No `/ready` | Lab healthcheck verifies HTTP reading `marker.txt`, not complex database/application readiness |
 
-Không khai báo `platform: linux/amd64` để runtime tự chọn architecture phù hợp. Nếu một platform chưa có image tương thích, ghi nhận lỗi và phân tích manifest/runtime; không ép emulation toàn stack tùy tiện.
+Do not declare `platform: linux/amd64` so the runtime automatically selects the matching architecture. If a platform lacks a compatible image, record the error and analyze the manifest/runtime; do not arbitrarily force emulation across the whole stack.
 
-## 15. Chạy lab và ghi nhận khác biệt thực tế
+## 15. Running the Lab and Recording Actual Differences
 
-### 15.1. Kiểm tra daemon trước khi khởi động
+### 15.1. Check Daemon Before Starting
 
-Tại thư mục `compose-platform-lab`:
+From `compose-platform-lab`:
 
 ```bash
 docker context show
@@ -846,25 +846,25 @@ docker compose -p platform-compare config --quiet
 docker compose -p platform-compare config --services
 ```
 
-**Điều kiện để tiếp tục:** `OSType=linux`, daemon local/Desktop được phép, `fixtures/marker.txt` tồn tại và Docker Engine có quyền đọc source. Nếu context remote hoặc Windows containers, dừng và kiểm tra điều kiện, không chạy lab mù quáng.
+**Condition to proceed:** `OSType=linux`, permitted local/Desktop daemon, `fixtures/marker.txt` exists, and Docker Engine has read permission on the source. If the context is remote or Windows containers, stop and verify conditions rather than running the lab blindly.
 
-Trên Bash:
+On Bash:
 
 ```bash
 test -f fixtures/marker.txt
 cat fixtures/marker.txt
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Test-Path -Path fixtures/marker.txt -PathType Leaf
 Get-Content fixtures/marker.txt
 ```
 
-**Chú ý:** `config --quiet` có thể pass dù source bị sai permission/file sharing. Kiểm tra nguồn ngoài container và khi runtime start.
+**Note:** `config --quiet` can pass even if the source has wrong permissions/file sharing. Check the source outside the container and when the runtime starts.
 
-### 15.2. Khởi động HTTP viewer
+### 15.2. Start the HTTP Viewer
 
 ```bash
 docker compose -p platform-compare up -d web
@@ -872,7 +872,7 @@ docker compose -p platform-compare ps -a
 docker compose -p platform-compare logs --no-color --tail=30 web
 ```
 
-Khi chưa có image, Docker có thể pull từ registry; pull cần mạng và registry access. Khi container `web` sẵn sàng, thử từ **chính máy local/Desktop host**.
+If the image is not cached yet, Docker may pull from the registry; pulling requires network and registry access. Once container `web` is ready, test from the **local/Desktop host itself**.
 
 **Linux/macOS/WSL Bash:**
 
@@ -880,21 +880,21 @@ Khi chưa có image, Docker có thể pull từ registry; pull cần mạng và 
 curl -fsS http://127.0.0.1:18091/marker.txt
 ```
 
-**PowerShell trên Windows:**
+**PowerShell on Windows:**
 
 ```powershell
 Invoke-RestMethod -Uri "http://127.0.0.1:18091/marker.txt"
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 source=local-workspace
 ```
 
-Nếu request fail ngay sau `up -d`, container có thể chưa mở listener; xem `ps -a`, logs và healthcheck trước khi thử lại. Docker Desktop có thể cần cấu hình file sharing hoặc firewall/port forwarding phù hợp.
+If the request fails right after `up -d`, the container may not have opened its listener yet; inspect `ps -a`, logs, and healthcheck before retrying. Docker Desktop may require appropriate file sharing or firewall/port forwarding configuration.
 
-Nếu cổng 18091 đã bận, hãy chọn cổng loopback khác và **giữ biến HOST_PORT nhất quán** cho mọi lệnh:
+If port 18091 is busy, pick another loopback port and **keep the `HOST_PORT` variable consistent** across all commands:
 
 ```bash
 # Bash/zsh/WSL:
@@ -903,31 +903,31 @@ docker compose -p platform-compare up -d web
 curl -fsS http://127.0.0.1:18092/marker.txt
 ```
 
-PowerShell tương đương đặt `$env:HOST_PORT = "18092"` rồi chạy `docker compose -p platform-compare up -d web`, dùng URL port 18092. Không đổi thành `0.0.0.0` chỉ vì xung đột host port.
+The PowerShell equivalent sets `$env:HOST_PORT = "18092"`, runs `docker compose -p platform-compare up -d web`, and uses port 18092 in the URL. Do not switch to `0.0.0.0` just because of a host port conflict.
 
-### 15.3. Chạy probe one-shot trong Linux container
+### 15.3. Run the One-Shot Probe Inside a Linux Container
 
 ```bash
 docker compose -p platform-compare --profile probe run --rm probe
 ```
 
-Kỳ vọng JSON với cấu trúc như:
+Expected JSON structure like:
 
 ```json
 {
   "container_os": "Linux",
   "container_arch": "x86_64",
-  "container_host": "<hostname của container>",
+  "container_host": "<container hostname>",
   "uid": 65534,
   "marker": "source=local-workspace"
 }
 ```
 
-Trên Mac Apple Silicon, `container_arch` có thể là `aarch64` nếu image ARM64 được chọn. Trên máy khác, giá trị khác tùy platform. **Dù host Windows/macOS, `container_os` vẫn là `Linux` khi đang dùng Linux containers**.
+On Apple Silicon Macs, `container_arch` may be `aarch64` if an ARM64 image is selected. On other machines, the value varies by platform. **Even on a Windows/macOS host, `container_os` remains `Linux` when using Linux containers**.
 
-`run --rm` xóa one-off probe container khi kết thúc bình thường; service `web` và network project vẫn tồn tại cho tới khi cleanup.
+`run --rm` removes the one-off probe container on normal completion; the `web` service and project network remain until cleanup.
 
-### 15.4. Xem source mount thực trong Docker runtime
+### 15.4. Inspect the Actual Mount Source in the Docker Runtime
 
 **Bash:**
 
@@ -946,12 +946,12 @@ docker inspect --format '{{json .Mounts}}' $cid
 docker inspect --format '{{json .HostConfig.PortBindings}}' $cid
 ```
 
-Tìm trong output:
+Look for in the output:
 
 ```text
 Mount:
   Type        = bind
-  Source      = đường dẫn daemon/runtime nhìn thấy
+  Source      = path seen by the daemon/runtime
   Destination = /fixtures
   RW          = false
 
@@ -959,9 +959,9 @@ Port:
   container port 8000 -> host loopback 127.0.0.1:18091
 ```
 
-Đây là **giải thích các trường**, không phải output JSON nguyên văn. `Source` có thể trông khác giữa Linux Engine, macOS Desktop và Windows/WSL Desktop. Không suy rằng `Source` trong inspect luôn giống chính xác string trong `compose.yaml`.
+This is a **field explanation**, not verbatim JSON output. `Source` may look different between Linux Engine, macOS Desktop, and Windows/WSL Desktop. Do not assume `Source` in inspect always matches the exact string in `compose.yaml`.
 
-### 15.5. Sửa file host để chứng minh bind mount không nằm trong image
+### 15.5. Edit the Host File to Prove the Bind Mount Is Not Inside the Image
 
 **Bash:**
 
@@ -979,48 +979,48 @@ Invoke-RestMethod -Uri "http://127.0.0.1:18091/marker.txt"
 docker compose -p platform-compare --profile probe run --rm probe
 ```
 
-Kỳ vọng cả HTTP response và probe in `source=edited-on-host`. Không cần `docker compose build` hoặc recreate container. Server HTTP trong lab đọc file theo mỗi request; ứng dụng thật có thể cache file hoặc cần reload, nên không được suy rằng mọi code/config sẽ tự cập nhật ngay.
+Expect both the HTTP response and the probe to print `source=edited-on-host`. No `docker compose build` or container recreate is needed. The HTTP server in the lab reads the file on every request; real applications may cache files or require a reload, so do not assume all code/configs auto-update immediately.
 
-Nếu bạn đã đổi `HOST_PORT`, dùng URL mới. Trên Desktop, độ trễ file sharing có thể làm file change xuất hiện chậm hơn native Linux; hãy kiểm tra đường dẫn/mount trước khi quy kết lỗi cho app.
+If you changed `HOST_PORT`, use the new URL. On Desktop, file sharing latency may cause file changes to appear slightly slower than on native Linux; verify paths/mounts before blaming the app.
 
-### 15.6. Cleanup đúng project
+### 15.6. Clean Up the Right Project
 
 ```bash
 docker compose -p platform-compare down
 docker compose -p platform-compare ps -a
 ```
 
-Không có named volume hoặc external resources trong lab. `down` dọn container/network do project tạo; thư mục `fixtures` **vẫn còn trên host** và image `python:3.12-alpine` có thể vẫn nằm trong Docker image cache. Không dùng `docker system prune -a --volumes` để dọn một lab nhỏ.
+There are no named volumes or external resources in the lab. `down` cleans up containers/networks created by the project; the `fixtures` directory **remains on the host** and the `python:3.12-alpine` image may remain in the Docker image cache. Do not use `docker system prune -a --volumes` to clean up a small lab.
 
-Nếu bạn đổi Docker context hoặc project name sau khi chạy lab, phải trở lại đúng context/project để cleanup; không gọi `down` trên context production vì nhầm lẫn.
+If you switched Docker context or project name after running the lab, switch back to the right context/project to clean up; do not run `down` on a production context by mistake.
 
-## 16. Các phép thử lỗi an toàn để hiểu giới hạn
+## 16. Safe Failure Tests to Understand Boundaries
 
-### 16.1. File nguồn bị thiếu
+### 16.1. Missing Source File
 
-**Chỉ trên thư mục fixture giả của lab, sau khi đã `down`.** Trong Bash:
+**Only on the lab's dummy fixture directory, after `down`.** In Bash:
 
 ```bash
 mv fixtures fixtures.parked
 docker compose -p platform-compare --profile probe run --rm probe
 ```
 
-Lệnh `run` **được kỳ vọng thất bại** vì source `./fixtures` không tồn tại và `create_host_path: false`. Đây là kết quả có chủ đích: thay vì tự tạo thư mục trống, runtime phát hiện thiếu source.
+The `run` command is **expected to fail** because `./fixtures` does not exist and `create_host_path: false` is set. This is intentional: instead of silently creating an empty directory, the runtime detects the missing source.
 
-Sau khi quan sát, **luôn khôi phục** trên Bash:
+After observing, **always restore** in Bash:
 
 ```bash
 mv fixtures.parked fixtures
 docker compose -p platform-compare down
 ```
 
-PowerShell tương ứng: `Rename-Item -Path fixtures -NewName fixtures.parked`, chạy lệnh thử và `Rename-Item -Path fixtures.parked -NewName fixtures`. Không thực hiện trên file hệ thống, data volume thật hoặc khi container đang phục vụ production.
+PowerShell equivalent: `Rename-Item -Path fixtures -NewName fixtures.parked`, run the test command, and `Rename-Item -Path fixtures.parked -NewName fixtures`. Do not perform this on system files, real data volumes, or while containers serve production.
 
-**Quan trọng:** Nếu shell đang bật `set -e` thì một lệnh lỗi có chủ đích có thể khiến các câu lệnh tiếp theo không chạy. Hãy tách bước khôi phục rõ ràng hoặc dùng một `trap` phù hợp khi tự động hóa lab.
+**Important:** If the shell has `set -e` enabled, an intentionally failing command may prevent subsequent commands from running. Separate the restore step explicitly or use an appropriate `trap` when automating the lab.
 
-### 16.2. Khác biệt đường dẫn giữa máy A và máy B
+### 16.2. Path Differences Between Machine A and Machine B
 
-Không cần dùng hai máy thật để hiểu:
+You do not need two physical machines to understand this:
 
 ```text
 Machine A:
@@ -1031,85 +1031,85 @@ Machine B:
 
 Same compose.yaml, same image reference
     |
-    +-- Docker daemon A bind source của A
+    +-- Docker daemon A binds A's source
     |
-    +-- Docker daemon B bind source của B
+    +-- Docker daemon B binds B's source
 ```
 
-Image code giống nhau nhưng output file khác, vì bind mount là **dependency bên ngoài image**. Nếu muốn kết quả giống nhau trong CI, đóng gói fixtures đã kiểm chứng vào test image hoặc đảm bảo source được cung cấp/tạo bằng bước có kiểm soát trên host runtime.
+The image code is identical, yet the output file differs because a bind mount is an **external dependency outside the image**. If you want identical results in CI, package verified fixtures into the test image or ensure the source is supplied/created via a controlled step on the runtime host.
 
-### 16.3. Không thử bằng cách kill Docker Desktop hoặc daemon
+### 16.3. Do Not Test by Killing Docker Desktop or the Daemon
 
-Tắt Linux VM/daemon có thể ngắt cả project khác và làm mất state không được backup. Lab chỉ cần inspect, đọc file và thử lỗi thiếu file của chính mình. Thử failure/recovery cấp host phải có môi trường staging/runner riêng và quyền được cấp.
+Shutting down the Linux VM/daemon can interrupt other projects and lose unbacked state. The lab only needs inspecting, reading files, and testing your own missing-file case. Host-level failure/recovery testing requires a dedicated staging/runner environment and authorization.
 
-## 17. Chẩn đoán khi “chạy được trên Linux nhưng không chạy trên Desktop”
+## 17. Diagnosing "Works on Linux but Fails on Desktop"
 
-### 17.1. Trình tự điều tra
+### 17.1. Investigation Order
 
 ```text
-Compose stack lỗi trên Windows/macOS?
+Compose stack fails on Windows/macOS?
           |
           v
 1) docker context / docker info
-   OSType là linux hay windows? daemon nào?
+   Is OSType linux or windows? Which daemon?
           |
           v
 2) docker compose config --quiet
-   Đúng -f, profiles, env source, project?
+   Correct -f, profiles, env source, project?
           |
           v
 3) Image OS/architecture
-   linux/amd64 hay linux/arm64?
+   linux/amd64 or linux/arm64?
           |
           v
 4) docker compose ps -a / logs
-   Container không tạo được hay app tự exit?
+   Failed to create container or app exited?
           |
           v
 5) docker inspect .Mounts / PortBindings
-   Source chia sẻ được, read-only, target đúng?
+   Source shareable, read-only, target correct?
           |
           v
-6) Network và DNS
-   localhost ở đâu? db service name? host gateway?
+6) Network and DNS
+   Where is localhost? db service name? host gateway?
           |
           v
 7) Permissions / CRLF / case / file watcher
-   Source có được đọc/thực thi/reload?
+   Can source be read/executed/reloaded?
           |
           v
-8) CPU/RAM/disk backend và app dependencies
+8) Backend CPU/RAM/disk and app dependencies
    OOM, disk full, native module, TLS/proxy?
 ```
 
-Không sửa đồng thời nhiều yếu tố. Hãy xác định lớp lỗi trước, giữ một phép thử nhỏ tái tạo được, sau đó kiểm tra từng thay đổi trên môi trường mục tiêu.
+Do not change multiple factors at once. Identify the failing layer first, keep a small reproducible test, then verify each change on the target environment.
 
-### 17.2. Ma trận triệu chứng
+### 17.2. Symptom Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Check direction |
 |---|---|---|
-| `docker info` báo `OSType=windows` | Docker Desktop đang dùng Windows containers | Chọn Linux containers mode nếu được hỗ trợ/được phép |
-| `no matching manifest for linux/arm64` | Image thiếu ARM64 manifest | Inspect multi-platform index; dùng image hỗ trợ platform |
-| `exec format error` | Binary khác architecture/OS hoặc script lỗi | Xem image/platform, binary, shebang và line endings |
-| Container báo `/bin/sh: not found` | Image không có shell, sai OS image hoặc CRLF | Kiểm tra image, entrypoint, script format |
-| Bind path không tồn tại | Desktop file sharing/WSL path/relative base sai | `docker compose config` và `inspect .Mounts` |
-| `is a directory` khi mong file config | Short syntax tự tạo directory hoặc source sai loại | Long syntax `create_host_path: false`, kiểm tra host |
-| `Permission denied` chỉ trên Desktop | Host file ACL/VM mapping/UID/GID | Kiểm tra source sharing và user non-root |
-| Dev hot reload rất chậm | Workspace qua file sharing/NTFS, quá nhiều file nhỏ | Đo I/O, dùng WSL filesystem/Watch/volume khi phù hợp |
-| Case mismatch | Host filesystem khác Linux | Chuẩn hóa tên file trong Git và code |
-| Script `bad interpreter` | CRLF hoặc executable bit | `.gitattributes`, shebang, chmod đúng |
-| `localhost:5432` fail trong app container | App kết nối tới chính container | Dùng Compose service DNS `db:5432` |
-| `host.docker.internal` không resolve trên Linux Engine | Linux không tự cấp DNS Desktop | Cấu hình host gateway khi thực sự cần |
-| `curl localhost:port` trên laptop fail với remote context | Port publish ở remote Docker host | Xác định daemon host, đường truy cập và firewall |
-| Linux VM OOM trong Desktop dù laptop có RAM | VM/backend budget nhỏ hoặc workload cạnh tranh | `docker info MemTotal`, stats, Desktop/backend settings |
-| Mac Apple Silicon chạy image amd64 rất chậm | Image cần emulation | Tìm native arm64 build, benchmark đúng platform |
-| Docker Desktop GUI không thấy project | Sai Docker context/project hoặc daemon khác | Kiểm tra `docker context show`, Compose `-p` |
-| `docker compose config --quiet` pass nhưng app fail | Config hợp lệ, runtime path/perm/network vẫn sai | Inspect, logs và kiểm thử file/endpoint thực |
-| Dữ liệu volume biến mất sau reset Desktop | State ở VM/backend đã reset/mất | Backup/restore theo chính sách, không dùng Desktop làm DB production |
-| API chạy nhưng healthcheck unhealthy | Probe sai command/port/đường dẫn hoặc readiness | Kiểm tra command bên trong Linux image, logs |
-| CI Linux pass nhưng Windows job fail | Runner thiếu Linux daemon, khác shell/path/arch | Xác minh runner, daemon OSType và CI parity |
+| `docker info` reports `OSType=windows` | Docker Desktop is using Windows containers | Select Linux containers mode if supported/permitted |
+| `no matching manifest for linux/arm64` | Image lacks an ARM64 manifest | Inspect multi-platform index; use a platform-supported image |
+| `exec format error` | Binary has wrong architecture/OS or faulty script | Inspect image/platform, binary, shebang, and line endings |
+| Container reports `/bin/sh: not found` | Image has no shell, wrong OS image, or CRLF | Check image, entrypoint, script format |
+| Bind path does not exist | Desktop file sharing/WSL path/relative base wrong | `docker compose config` and `inspect .Mounts` |
+| `is a directory` when expecting a config file | Short syntax auto-created directory or source is wrong type | Long syntax `create_host_path: false`, check host |
+| `Permission denied` only on Desktop | Host file ACL/VM mapping/UID/GID | Check source sharing and non-root user |
+| Dev hot reload very slow | Workspace over file sharing/NTFS, too many small files | Measure I/O, use WSL filesystem/Watch/volume as appropriate |
+| Case mismatch | Host filesystem differs from Linux | Standardize filenames in Git and code |
+| Script `bad interpreter` | CRLF or executable bit | `.gitattributes`, shebang, proper chmod |
+| `localhost:5432` fails in app container | App connects to the container itself | Use Compose service DNS `db:5432` |
+| `host.docker.internal` fails to resolve on Linux Engine | Linux does not auto-provide Desktop DNS | Configure host gateway when truly needed |
+| `curl localhost:port` on laptop fails with remote context | Port published on remote Docker host | Identify daemon host, access path, and firewall |
+| Linux VM OOM in Desktop despite host laptop RAM | Small VM/backend budget or competing workloads | `docker info MemTotal`, stats, Desktop/backend settings |
+| Apple Silicon Mac runs amd64 image very slowly | Image requires emulation | Find native arm64 build, benchmark on proper platform |
+| Docker Desktop GUI does not show project | Wrong Docker context/project or different daemon | Check `docker context show`, Compose `-p` |
+| `docker compose config --quiet` passes yet app fails | Valid config, runtime path/perm/network still wrong | Inspect, logs, and actual file/endpoint tests |
+| Volume data disappears after Desktop reset | State in VM/backend was reset/lost | Backup/restore per policy; do not use Desktop as production DB |
+| API running yet healthcheck unhealthy | Probe has wrong command/port/path or readiness | Check command inside Linux image, logs |
+| Linux CI passes yet Windows job fails | Runner lacks Linux daemon, different shell/path/arch | Verify runner, daemon OSType, and CI parity |
 
-### 17.3. Các lệnh chẩn đoán thường đủ để bắt đầu
+### 17.3. Diagnostic Commands Usually Sufficient to Start
 
 ```bash
 docker context show
@@ -1121,126 +1121,126 @@ docker compose -p platform-compare ps -a
 docker compose -p platform-compare logs --no-color --tail=80
 ```
 
-Chỉ chạy lệnh project `platform-compare` nếu đó là project lab bạn vừa tạo. Trong dự án thật, thêm lại đúng `-f`, `--env-file`, profile và project name; không dùng lệnh `down` hoặc `prune` như một phương pháp chẩn đoán đầu tiên.
+Run `platform-compare` project commands only if that is the lab project you just created. In real projects, pass the exact `-f`, `--env-file`, profile, and project name; do not use `down` or `prune` as a first-step diagnostic method.
 
-## 18. CI, integration tests và khả năng tái tạo giữa các nền tảng
+## 18. CI, Integration Tests, and Reproducibility Across Platforms
 
-### 18.1. Không coi máy developer là chuẩn tuyệt đối
+### 18.1. Do Not Treat a Developer Machine as the Absolute Standard
 
-Nếu production là Linux Engine/cluster, một CI runner Linux có backend tương đồng thường giúp tái tạo path, filesystem và image architecture sát production hơn. Nhưng CI Linux cũng có thể khác kernel, CPU architecture, cgroup, storage/network và quyền Docker. Docker Desktop trên laptop rất hữu ích cho phát triển, **không phải thay thế** một bài kiểm thử production-like.
+If production is a Linux Engine/cluster, a Linux CI runner with a similar backend typically reproduces paths, filesystems, and image architectures closer to production. However, Linux CI can still differ in kernel, CPU architecture, cgroup, storage/network, and Docker permissions. Docker Desktop on a laptop is great for development, **not a replacement** for production-like testing.
 
-### 18.2. Ma trận CI tối thiểu theo nhu cầu
+### 18.2. Minimal CI Matrix by Need
 
-| Rủi ro đang kiểm tra | Test nên chạy ở đâu? | Bằng chứng |
+| Risk under test | Where should tests run? | Evidence |
 |---|---|---|
-| Compose YAML/interpolation | Linux CI và các developer platform cần hỗ trợ | `config --quiet`/model sau nội suy |
-| Linux container runtime | Linux Engine đại diện production | Functional test/healthcheck/log |
-| Windows/macOS Desktop compatibility | Máy/runner có Desktop Linux daemon phù hợp | Smoke test port, bind, permissions |
-| Native ARM64 dependencies | linux/arm64 runner/emulation được kiểm chứng | Manifest + test dưới platform mục tiêu |
+| Compose YAML/interpolation | Linux CI and supported developer platforms | `config --quiet`/post-interpolation model |
+| Linux container runtime | Production-representative Linux Engine | Functional tests/healthchecks/logs |
+| Windows/macOS Desktop compatibility | Machine/runner with suitable Desktop Linux daemon | Smoke tests for ports, binds, permissions |
+| Native ARM64 dependencies | Verified linux/arm64 runner/emulation | Manifest + tests under target platform |
 | Linux/amd64 release | linux/amd64 environment | Artifact digest, integration tests |
-| Host file sharing và hot reload | Windows/macOS/WSL developer machines | File update, watcher latency, ownership |
-| Secrets/data persistence | Environment riêng được quản lý | Restore/rotation/permissions, không in secret |
-| Cross-host networking/HA | Staging nhiều host nếu có yêu cầu | Failover/traffic tests an toàn |
+| Host file sharing and hot reload | Windows/macOS/WSL developer machines | File updates, watcher latency, ownership |
+| Secrets/data persistence | Dedicated managed environment | Restore/rotation/permissions, no secrets printed |
+| Cross-host networking/HA | Multi-host staging if required | Safe failover/traffic tests |
 
-Không bắt mọi dự án chạy một ma trận khổng lồ khi rủi ro không cần. Nhưng những platform **được tuyên bố hỗ trợ** và đặc biệt platform production phải có bằng chứng test thích hợp.
+Do not force every project to run a massive matrix when risk does not warrant it. However, platforms **declared as supported** and especially the production platform must have appropriate test evidence.
 
-### 18.3. Docker-in-Docker không giống Docker Desktop file sharing
+### 18.3. Docker-in-Docker Is Not Docker Desktop File Sharing
 
-Trong CI dùng Docker-in-Docker, job container và daemon DinD có thể có **filesystem riêng**. Checkout tại `/builds/project` trong job container không tự xuất hiện trong daemon container. Bind mounts phải có shared workspace/volume rõ hoặc bỏ bằng cách đóng gói fixture vào image.
+In CI using Docker-in-Docker, the job container and the DinD daemon may have **separate filesystems**. A checkout at `/builds/project` in the job container does not automatically appear inside the daemon container. Bind mounts require an explicit shared workspace/volume or can be avoided by packaging fixtures into the image.
 
-Đừng copy cấu hình Windows/macOS Desktop file sharing sang Docker-in-Docker rồi nghĩ source sẽ tự đồng bộ. Đó là hai cơ chế khác nhau.
+Do not copy Windows/macOS Desktop file sharing configs into Docker-in-Docker thinking the source will sync automatically. Those are two different mechanisms.
 
-### 18.4. Build once, promote theo image đã kiểm chứng
+### 18.4. Build Once, Promote Verified Images
 
-Khác biệt architecture có thể khiến nhiều platform manifests thuộc cùng release. Pipeline nên:
+Architecture differences can result in multiple platform manifests under the same release. Pipelines should:
 
-1. Khóa source commit, dependency inputs và base image theo policy.
-2. Build cho `linux/amd64`/`linux/arm64` khi cần.
-3. Test từng platform quan trọng, ghi digest và provenance.
-4. Dùng `image` đã kiểm chứng trong Compose; không rebuild tùy tiện riêng ở từng môi trường.
-5. Cấp runtime env/secrets riêng, tránh nhúng credentials trong image.
-6. Xác nhận image/platform thực chạy sau deploy.
+1. Lock source commit, dependency inputs, and base images per policy.
+2. Build for `linux/amd64`/`linux/arm64` when needed.
+3. Test each important platform, recording digests and provenance.
+4. Use verified `image` references in Compose; avoid ad-hoc rebuilds per environment.
+5. Supply runtime env/secrets separately; avoid embedding credentials in images.
+6. Verify the actual running image/platform after deployment.
 
-Đừng mặc định cùng tag `latest` là cùng artifact qua mọi platform/time. Digest multi-platform và per-platform manifest/image ID phải được so ở đúng tầng.
+Do not assume the same `latest` tag is the same artifact across platforms/time. Multi-platform digests and per-platform manifest/image IDs must be compared at the right layer.
 
-### 18.5. Xử lý secrets và dữ liệu
+### 18.5. Handling Secrets and Data
 
-`.env` dùng cho Compose interpolation **không phải secret vault**. `docker compose config` có thể hiển thị giá trị đã nội suy; `docker inspect` có thể hiển thị environment. Trên Windows/macOS, file sharing có thể tăng phạm vi đường dẫn host được container đọc khi mount. Chỉ cấp secret qua mechanism được tổ chức chấp nhận, quyền tối thiểu và kiểm soát artifact logs.
+`.env` used for Compose interpolation is **not a secret vault**. `docker compose config` can display interpolated values; `docker inspect` can display environment variables. On Windows/macOS, file sharing can widen the scope of host paths readable by containers when mounted. Provide secrets only through organization-approved mechanisms with least privilege and controlled artifact logs.
 
-Named volumes trên laptop dùng cho **dev data**, không thay thế backup/restore thật. Khi chuyển sang Linux production, dùng storage/data migration được thiết kế riêng; không copy nóng raw PostgreSQL directory khi DB đang ghi.
+Named volumes on a laptop are for **dev data**, not a substitute for real backup/restore. When moving to Linux production, use purpose-built storage/data migration; do not hot-copy raw PostgreSQL directories while the DB is writing.
 
-## 19. Quy tắc chọn thiết kế Compose đa nền tảng
+## 19. Design Rules for Cross-Platform Compose
 
-| Mục tiêu | Thiết kế nên ưu tiên | Tránh |
+| Goal | Preferred design | Avoid |
 |---|---|---|
-| Dev trên Linux/macOS/Windows | Linux multi-platform images, service DNS, ports rõ | Hard-code path của một user |
-| Dev hot reload | Bind mount nhỏ hoặc Compose Watch, source ở filesystem phù hợp | Mount cả home, source trên drive rất chậm |
-| Integration tests | Image/fixture đã kiểm chứng, project name riêng, cleanup | Phụ thuộc file trên laptop của người viết |
-| Database/cache/broker | Compose network nội bộ, named volume/managed storage | Publish port public không cần, bind data path tùy ý |
-| macOS Apple Silicon | Native `linux/arm64` nếu available, test dependencies | Ép `linux/amd64` cho mọi service mà không đo |
-| Windows PowerShell | CLI flags giống Compose, host env bằng `$env:...` | Sao chép Bash assignment và đường dẫn POSIX sai |
-| Windows WSL | Distro integration và Linux workspace phù hợp | Giả định `/mnt/c` luôn như Linux ext4 |
-| Linux production | Image digest, cgroups/security, host network/volume review | Lệ thuộc Docker Desktop-only DNS/file sharing |
-| Remote Docker host | Provision đúng host resources, image/registry | Giả định remote daemon thấy workspace client |
-| Nhiều host/HA | Orchestration/storage/network được thiết kế riêng | Chỉ scale Compose trên một daemon và coi là HA |
+| Dev on Linux/macOS/Windows | Multi-platform Linux images, service DNS, explicit ports | Hard-coding a single user's paths |
+| Dev hot reload | Small bind mounts or Compose Watch, source on suitable filesystem | Mounting entire home, source on very slow drives |
+| Integration tests | Verified images/fixtures, dedicated project name, cleanup | Depending on files on the author's laptop |
+| Database/cache/broker | Internal Compose network, named volume/managed storage | Unnecessary public port publishing, arbitrary data path binds |
+| Apple Silicon macOS | Native `linux/arm64` if available, test dependencies | Forcing `linux/amd64` on every service without measuring |
+| Windows PowerShell | Same Compose CLI flags, host env via `$env:...` | Copying Bash assignments and wrong POSIX paths |
+| Windows WSL | Proper distro integration and Linux workspace | Assuming `/mnt/c` always behaves like Linux ext4 |
+| Linux production | Image digests, cgroups/security, host network/volume review | Relying on Docker Desktop-only DNS/file sharing |
+| Remote Docker host | Provision proper host resources, images/registry | Assuming the remote daemon sees the client workspace |
+| Multi-host/HA | Purpose-built orchestration/storage/networking | Merely scaling Compose on one daemon and calling it HA |
 
-**Quyết định quan trọng:** Càng đưa code/fixtures vào image đã kiểm chứng và secrets/config qua cơ chế có quản trị, càng ít giả định phụ thuộc filesystem của developer. Bind mount vẫn là công cụ tốt cho local development, nhưng phải có ranh giới rõ với staging/production.
+**Key decision:** The more code/fixtures are packaged into verified images and secrets/configs are managed through governed mechanisms, the fewer assumptions depend on developer filesystems. Bind mounts remain a great tool for local development, but must have clear boundaries against staging/production.
 
-## 20. Checklist kiểm tra trước khi bàn giao stack
+## 20. Pre-Handover Checklist for a Stack
 
-- [ ] Tôi biết **host OS** và **daemon OSType/architecture** là hai thông tin khác nhau.
-- [ ] Tôi đã xác minh Windows Docker Desktop đang chạy **Linux containers** khi dùng Linux images.
-- [ ] Tôi hiểu Docker Desktop macOS/Windows dùng Linux VM/backend cho Linux containers.
-- [ ] Tôi kiểm tra `docker context show` và không thao tác nhầm remote/production host.
-- [ ] Tôi biết `docker compose` là CLI/plugin; command và healthcheck chạy trong container OS.
-- [ ] Tôi dùng Linux image có manifest tương thích `amd64`/`arm64` với những platform cần hỗ trợ.
-- [ ] Tôi không ép `platform: linux/amd64` toàn stack khi native platform đã có.
-- [ ] Tôi đã xem image/platform thực, không chỉ tag.
-- [ ] Tôi tránh hard-code source paths như `C:\Users\...` hoặc `/Users/...` trong Compose dùng chung.
-- [ ] Tôi hiểu relative bind paths theo base Compose file/project directory và thứ tự `-f`.
-- [ ] Tôi dùng `type: bind`/`create_host_path: false` khi source phải tồn tại sẵn.
-- [ ] Tôi kiểm tra file sharing trên Docker Desktop và WSL integration nếu mount fail.
-- [ ] Tôi đã kiểm tra `docker inspect .Mounts` và không chỉ dựa vào `config --quiet`.
-- [ ] Tôi phân biệt host bind mount, named volume và file đóng gói trong image.
-- [ ] Tôi không dựa vào Docker Desktop VM storage làm dữ liệu production không backup.
-- [ ] Tôi phân biệt `localhost` trong container với `localhost` của host/remote daemon.
-- [ ] Tôi sử dụng service DNS cho các kết nối API → DB/cache/broker trong Compose network.
-- [ ] Tôi không dựa vào `host.docker.internal` trên mọi Linux Engine nếu không có cấu hình tương ứng.
-- [ ] Tôi không mặc định host networking của Desktop giống hoàn toàn Linux host networking.
-- [ ] Tôi review host IP của `ports` và không công khai database/cache/broker không cần thiết.
-- [ ] Tôi kiểm tra CPU/RAM/disk của **daemon/backend VM** khi Desktop bị OOM/chậm.
-- [ ] Tôi kiểm tra case sensitivity, CRLF, executable bit và UID/GID/permissions.
-- [ ] Tôi hiểu file watchers/hot reload có thể khác Linux native và Desktop file sharing.
-- [ ] Tôi tránh bind Docker socket hoặc thư mục secrets/home rộng vào app.
-- [ ] Tôi sử dụng `docker compose config` với đúng env/files/profiles và không làm lộ secrets.
-- [ ] Tôi kiểm tra integration tests trên platform tương tự production và những developer platforms được hỗ trợ.
-- [ ] Tôi có quy trình build/test/promote image theo digest; không rebuild tùy tiện ở từng OS.
-- [ ] Tôi dọn đúng Compose project của lab, không chạy global prune trên shared daemon.
+- [ ] I know **host OS** and **daemon OSType/architecture** are two different pieces of information.
+- [ ] I verified Windows Docker Desktop is running **Linux containers** when using Linux images.
+- [ ] I understand macOS/Windows Docker Desktop uses a Linux VM/backend for Linux containers.
+- [ ] I checked `docker context show` and am not mistakenly operating on a remote/production host.
+- [ ] I know `docker compose` is a CLI/plugin; commands and healthchecks run in the container OS.
+- [ ] I use Linux images with manifests compatible with `amd64`/`arm64` for supported platforms.
+- [ ] I do not force `platform: linux/amd64` across the whole stack when a native platform is available.
+- [ ] I inspected the actual image/platform, not just the tag.
+- [ ] I avoid hard-coding source paths like `C:\Users\...` or `/Users/...` in shared Compose files.
+- [ ] I understand relative bind paths resolve against the base Compose file/project directory and `-f` order.
+- [ ] I use `type: bind`/`create_host_path: false` when the source must already exist.
+- [ ] I check Docker Desktop file sharing and WSL integration if mounts fail.
+- [ ] I inspected `docker inspect .Mounts` and did not rely solely on `config --quiet`.
+- [ ] I distinguish host bind mounts, named volumes, and files packaged inside the image.
+- [ ] I do not rely on Docker Desktop VM storage as unbacked production data.
+- [ ] I distinguish `localhost` inside a container from `localhost` on the host/remote daemon.
+- [ ] I use service DNS for API → DB/cache/broker connections within the Compose network.
+- [ ] I do not rely on `host.docker.internal` being present on every Linux Engine without corresponding configuration.
+- [ ] I do not assume Desktop host networking is identical to Linux host networking.
+- [ ] I review host IPs on `ports` and do not expose databases/caches/brokers unnecessarily.
+- [ ] I check CPU/RAM/disk of the **daemon/backend VM** when Desktop hits OOM/slowdowns.
+- [ ] I check case sensitivity, CRLF, executable bit, and UID/GID/permissions.
+- [ ] I understand file watchers/hot reload can differ between native Linux and Desktop file sharing.
+- [ ] I avoid binding the Docker socket or broad secrets/home directories into the app.
+- [ ] I use `docker compose config` with the exact env/files/profiles and do not expose secrets.
+- [ ] I run integration tests on a production-like platform and supported developer platforms.
+- [ ] I have a build/test/promote pipeline by image digest; no ad-hoc rebuilds per OS.
+- [ ] I clean up only the lab's Compose project and never run global prune on a shared daemon.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao `docker info OSType=linux` trên Mac không có nghĩa macOS dùng kernel Linux?
-2. Linux containers trên Windows Docker Desktop thường chạy thông qua loại backend nào?
-3. Windows containers mode có chạy được image `python:3.12-alpine` không? Vì sao?
-4. Một Linux container có `platform.system()` là gì khi host là Windows?
-5. Sự khác nhau giữa Docker CLI OS và Docker daemon OS là gì?
-6. Nếu `docker context` trỏ tới server từ xa, `127.0.0.1:18091` của port publish ở máy nào?
-7. `localhost` từ API container có trỏ tới DB container cùng Compose không?
-8. Khi nào nên dùng `db:5432`, khi nào có thể dùng `host.docker.internal`?
-9. Tại sao `host.docker.internal` trên Linux Engine không phải lúc nào cũng có?
-10. Docker Desktop file sharing giải quyết khác biệt nào giữa host và Linux VM?
-11. Vì sao `create_host_path: false` hữu ích với source path của config/fixtures?
-12. Dữ liệu trong Docker named volume trên Windows Desktop có tự nằm cạnh file Compose không?
-13. Một image tag đa kiến trúc có thể tạo hai local image IDs khác nhau giữa ARM64 và AMD64 không?
-14. Khi nào `platform: linux/amd64` trên Apple Silicon có thể khiến hiệu năng giảm?
-15. Vì sao file `Config.json` chạy ở laptop nhưng fail khi deploy Linux CI?
-16. CRLF trong `start.sh` có thể gây lỗi gì bên trong Linux container?
-17. Tại sao `docker stats` trên Desktop chưa chắc phản ánh tổng RAM macOS/Windows?
-18. Trong lab, vì sao sửa `fixtures/marker.txt` đổi HTTP response mà không build image?
-19. `read_only: true` của bind mount khác read-only của container root filesystem thế nào?
-20. Bằng chứng nào đủ để nói cùng Compose model **thực sự** hoạt động trên cả Linux và Docker Desktop?
+1. Why does `docker info OSType=linux` on a Mac not mean macOS uses the Linux kernel?
+2. Through what type of backend do Linux containers typically run on Windows Docker Desktop?
+3. Can Windows containers mode run the `python:3.12-alpine` image? Why?
+4. What is `platform.system()` inside a Linux container when the host is Windows?
+5. What is the difference between the Docker CLI OS and the Docker daemon OS?
+6. If `docker context` points to a remote server, on which machine is `127.0.0.1:18091` published?
+7. Does `localhost` from the API container point to the DB container in the same Compose stack?
+8. When should `db:5432` be used, and when might `host.docker.internal` be used?
+9. Why is `host.docker.internal` not always present on Linux Engine?
+10. What difference between the host and Linux VM does Docker Desktop file sharing bridge?
+11. Why is `create_host_path: false` useful for config/fixture source paths?
+12. Does data inside a Docker named volume on Windows Desktop automatically sit next to the Compose file?
+13. Can a multi-architecture image tag produce two different local image IDs between ARM64 and AMD64?
+14. When can `platform: linux/amd64` on Apple Silicon degrade performance?
+15. Why might `Config.json` work on a laptop yet fail when deployed on Linux CI?
+16. What error can CRLF in `start.sh` cause inside a Linux container?
+17. Why might `docker stats` on Desktop not reflect total macOS/Windows RAM?
+18. In the lab, why did editing `fixtures/marker.txt` change the HTTP response without rebuilding the image?
+19. How does `read_only: true` on a bind mount differ from a read-only container root filesystem?
+20. What evidence is sufficient to say the same Compose model **truly** works on both Linux and Docker Desktop?
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official Reference Documentation
 
 - [Docker Engine — Overview](https://docs.docker.com/engine/)
 - [Docker Engine — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/)
@@ -1264,4 +1264,4 @@ Named volumes trên laptop dùng cho **dev data**, không thay thế backup/rest
 - [Docker CLI — docker info](https://docs.docker.com/reference/cli/docker/system/info/)
 - [Docker CLI — docker inspect](https://docs.docker.com/reference/cli/docker/inspect/)
 
-**Ghi nhớ:** **Docker Compose dùng mô hình gần như thống nhất, nhưng Docker Engine và container luôn chạy trong một runtime cụ thể.** Linux Engine local dùng kernel Linux host; Docker Desktop Windows/macOS chạy Linux containers qua Linux backend/VM, nên file sharing, networking, resource budget và quyền tệp có thể khác. Windows containers mode còn là một hệ sinh thái image/kernel khác. Hãy kiểm tra `docker context`, `docker info`, architecture/image, resolved bind mounts, port publishing và runtime logs; dùng service DNS thay vì `localhost` cho container-to-container, ưu tiên image multi-platform đã kiểm chứng và tách dữ liệu/secrets khỏi workspace. Một Compose stack được coi là đa nền tảng khi **đã được kiểm thử trên các runtime được tuyên bố hỗ trợ**, không phải chỉ vì `config --quiet` báo PASS.
+**Remember:** **Docker Compose uses a largely unified model, yet the Docker Engine and containers always run in a specific runtime.** Local Linux Engine uses the host Linux kernel; Windows/macOS Docker Desktop runs Linux containers via a Linux backend/VM, so file sharing, networking, resource budgets, and file permissions can differ. Windows containers mode is an entirely different image/kernel ecosystem. Inspect `docker context`, `docker info`, architecture/image, resolved bind mounts, port publishing, and runtime logs; use service DNS instead of `localhost` for container-to-container communication, prefer verified multi-platform images, and separate data/secrets from the workspace. A Compose stack is considered cross-platform when **it has been tested on the declared supported runtimes**, not merely because `config --quiet` reported PASS.

@@ -1,100 +1,100 @@
-# Phân biệt quyền xem, đồng bộ, cập nhật và xóa Application
+# Distinguishing Application View, Sync, Update, and Delete Permissions
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong Argo CD, xem Application, yêu cầu sync, sửa cấu hình Application và xóa Application là những quyền khác nhau. Chúng không tạo thành một thang quyền đơn giản như “được sửa thì tự được sync”. Mỗi action có đối tượng và đường tác động riêng.
+In Argo CD, viewing an Application, requesting a sync, modifying an Application's configuration, and deleting an Application are distinct permissions. They do not form a simple privilege ladder such as "being allowed to edit automatically allows syncing." Each action has its own target and impact path.
 
-Bài học thuộc phần xác thực và RBAC của DEVOPS_ARGO_CD. Bạn sẽ thiết kế policy theo tác vụ, phân biệt Application CR với resource do nó quản lý và kiểm chứng bằng ConfigMap lab với bốn danh tính riêng.
+This lesson belongs to the Authentication and RBAC section of DEVOPS_ARGO_CD. You will design task-based policies, distinguish an Application CR from the resources it manages, and verify them using a lab ConfigMap with four separate identities.
 
-Tình huống minh họa:
+Illustrative scenario:
 
 ~~~text
 Project: rbac-lab
 Application: rbac-demo
-Namespace của Application: argocd
-Namespace workload: rbac-permission-lab
+Application namespace: argocd
+Workload namespace: rbac-permission-lab
 
-Người xem       → đọc trạng thái/cấu hình
-Người đồng bộ   → yêu cầu áp dụng desired state
-Người cập nhật  → đổi spec của Application
-Người xóa       → kết thúc vòng đời Application
+Viewer   → read status/configuration
+Syncer   → request applying desired state
+Editor   → change Application spec
+Deleter  → end Application lifecycle
 ~~~
 
-Cần hiểu cả quyền trực tiếp lẫn hệ quả của cơ chế tự động. Sync có thể prune resource. Update có thể dẫn đến auto-sync. Vì vậy tên action chưa đủ để kết luận phạm vi tác động cuối cùng lên cluster.
+You need to understand both direct permissions and the effects of automated mechanisms. Sync can prune resources. Update can trigger auto-sync. Thus an action name alone is insufficient to determine the final impact on the cluster.
 
-## 1. Cú pháp policy và đúng đối tượng
+## 1. Policy Syntax and the Right Target Object
 
-Policy cơ bản:
+Basic policy:
 
 ~~~text
 p, <subject>, <resource>, <action>, <object>, <effect>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 p, lab-syncer, applications, sync, rbac-lab/rbac-demo, allow
 ~~~
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 | --- | --- | --- |
-| Subject | `lab-syncer` | User/account hoặc chủ thể policy |
-| Resource RBAC | `applications` | Nhóm API resource của Argo CD |
-| Action | `sync` | Hành động được kiểm tra |
-| Object RBAC | `rbac-lab/rbac-demo` | Project và tên Application |
-| Effect | `allow` | Cho phép khi policy phù hợp |
+| Subject | `lab-syncer` | User/account or policy principal |
+| RBAC resource | `applications` | Argo CD API resource group |
+| Action | `sync` | Action under evaluation |
+| RBAC object | `rbac-lab/rbac-demo` | Project and Application name |
+| Effect | `allow` | Permit when policy matches |
 
-`rbac-lab` là AppProject, không phải namespace workload. `rbac-demo` là tên Application, không phải Deployment hoặc ConfigMap.
+`rbac-lab` is the AppProject, not the workload namespace. `rbac-demo` is the Application name, not a Deployment or ConfigMap.
 
-Với Application ở namespace khác control plane theo tính năng Applications in any namespace, object RBAC có dạng chứa namespace Application, ví dụ `<project>/<app-namespace>/<app-name>`. Đối chiếu cấu hình instance trước khi dùng pattern. [Argo CD Application-specific Policy](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#application-specific-policy).
+For Applications in namespaces other than the control plane under Applications in any namespace, the RBAC object includes the Application namespace, such as `<project>/<app-namespace>/<app-name>`. Check your instance configuration before applying patterns. [Argo CD Application-specific Policy](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#application-specific-policy).
 
-### 1.1. Tổng quyền không nằm trong một dòng CSV
+### 1.1. Total permissions do not live in a single CSV line
 
-Một account có thể nhận quyền từ default role, policy trực tiếp, role/group mapping và project role liên quan. Thêm một policy hẹp không tự thu hẹp các quyền rộng đã được cấp ở nơi khác.
+An account can receive permissions from the default role, direct policies, role/group mappings, and relevant project roles. Adding one narrow policy does not narrow broad permissions granted elsewhere.
 
-Trước kiểm thử, cần biết:
+Before testing, know:
 
-- Danh tính thực đang được dùng.
-- `policy.default` và các policy hợp nhất.
-- Project và namespace của Application.
-- Phiên bản và setting kế thừa fine-grained.
-- Các quyền override, resource action, logs, exec nếu có.
-- Credential Kubernetes mà Argo CD dùng để thực thi.
+- The actual identity in use.
+- `policy.default` and merged policies.
+- The Application's project and namespace.
+- Version and fine-grained inheritance settings.
+- Any override, resource action, logs, or exec permissions.
+- The Kubernetes credentials Argo CD uses for execution.
 
-Không dùng account admin để chứng minh user thường đã bị giới hạn.
+Do not use an admin account to prove regular users are restricted.
 
-## 2. Bốn quyền chính không tự suy ra nhau
+## 2. Four Core Permissions Do Not Imply One Another
 
-| Action | Cho phép ở lớp Application | Ví dụ thao tác | Không tự suy ra |
+| Action | Allows at the Application layer | Example operation | Does not automatically imply |
 | --- | --- | --- | --- |
-| `get` | Đọc thông tin/trạng thái qua API tương ứng | `argocd app get` | Quyền manual sync, sửa spec hoặc xóa Application |
-| `sync` | Yêu cầu operation đồng bộ | `argocd app sync` | Quyền sửa spec lâu dài hoặc xóa Application CR |
-| `update` | Cập nhật/patch Application | `argocd app set` | Quyền manual sync như một action riêng |
-| `delete` | Xóa Application | `argocd app delete` | Quyền tạo lại Application hoặc mọi thao tác resource trực tiếp |
+| `get` | Read info/status via corresponding API | `argocd app get` | Manual sync, editing spec, or deleting Application |
+| `sync` | Request a sync operation | `argocd app sync` | Persistent spec edits or deleting Application CR |
+| `update` | Update/patch Application | `argocd app set` | Manual sync as a separate action |
+| `delete` | Delete Application | `argocd app delete` | Recreating Applications or arbitrary direct resource operations |
 
-Trong thực tế, CLI/API còn có thể cần `get` trước khi làm một hành động. Ví dụ Sync API được đối chiếu lấy Application bằng quyền get rồi kiểm tra sync cùng điều kiện khác. [Mã Application API](https://github.com/argoproj/argo-cd/blob/master/server/application/application.go).
+In practice, the CLI/API may also require `get` before performing an action. For example, the referenced Sync API fetches the Application with a `get` check before checking `sync` and other conditions. [Application API code](https://github.com/argoproj/argo-cd/blob/master/server/application/application.go).
 
-Do đó role sync thường gồm get và sync. Nếu chỉ cấp sync rồi CLI lỗi đọc, hãy kiểm tra action/object cụ thể thay vì thêm wildcard.
+Hence a sync role typically includes `get` and `sync`. If you grant only `sync` and the CLI fails to read, inspect the specific action/object rather than adding a wildcard.
 
-### 2.1. Create là một chiều riêng
+### 2.1. Create is a separate dimension
 
-Người có update không tự được tạo Application mới. Người có delete không tự được dựng lại CR đã xóa. Tác vụ tạo Application qua API cần quyền create phù hợp.
+Someone with `update` cannot automatically create new Applications. Someone with `delete` cannot automatically rebuild a deleted CR. Creating Applications via API requires appropriate `create` permissions.
 
-ApplicationSet có thể tạo Application qua controller. Vì vậy quyền sửa/tạo ApplicationSet và nguồn generator cũng cần được xem; chỉ bỏ create Application trực tiếp chưa mô tả đầy đủ mọi đường tạo CR.
+ApplicationSets can create Applications via a controller. Therefore, permissions to edit/create ApplicationSets and generator sources must also be reviewed; merely withholding direct Application `create` does not capture all CR creation paths.
 
-## 3. Quyền xem: get
+## 3. View Permission: `get`
 
-Ví dụ chỉ xem một Application:
+Example viewing a single Application:
 
 ~~~text
 p, lab-viewer, applications, get, rbac-lab/rbac-demo, allow
 ~~~
 
-Quyền này phục vụ đọc spec, trạng thái sync/health, operation và các API quan sát phù hợp. Nó hữu ích cho người hỗ trợ vận hành mà không cần gửi manual sync hoặc sửa source/destination.
+This permission covers reading spec, sync/health status, operations, and appropriate observation APIs. It is useful for operations support without letting them trigger manual syncs or alter sources/destinations.
 
-### 3.1. Xem Application khác xem logs hoặc exec
+### 3.1. Viewing an Application differs from viewing logs or exec
 
-Các loại quyền cần phân biệt:
+Permission types to distinguish:
 
 ~~~text
 applications, get
@@ -103,236 +103,236 @@ exec, create
 applications, action/<group>/<kind>/<action-name>
 ~~~
 
-Get Application không mặc nhiên cấp terminal vào Pod hoặc action restart. Từ Argo CD 3.0, logs RBAC được thực thi theo cơ chế thay đổi so với một số bản cũ. [Thay đổi RBAC khi nâng cấp 3.0](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/2.14-3.0/#fine-grained-rbac-for-application-update-and-delete-sub-resources).
+Application `get` does not by default grant a Pod terminal or restart actions. Starting in Argo CD 3.0, logs RBAC enforcement changed compared to some older versions. [RBAC changes when upgrading to 3.0](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/2.14-3.0/#fine-grained-rbac-for-application-update-and-delete-sub-resources).
 
-Không cấp exec chỉ để xem trạng thái. Nếu cần logs, cấp đúng logs/get theo phạm vi và kiểm thử.
+Do not grant `exec` just to view status. If logs are needed, grant scoped `logs/get` and test it.
 
-### 3.2. Dry-run sync vẫn là đường sync
+### 3.2. Dry-run sync still follows the sync path
 
-Đọc thông tin hoặc xem diff khác với `app sync --dry-run`. Sync dry-run vẫn đi qua đường authorization của operation sync; chữ “dry-run” không biến thao tác thành get.
+Reading info or viewing diffs differs from `app sync --dry-run`. A dry-run sync still passes through the sync operation's authorization path; the word "dry-run" does not turn the operation into `get`.
 
-Refresh có thể yêu cầu controller đối soát lại. Nếu auto-sync đã được cấu hình, controller có thể hành động theo policy tự động khi quan sát desired state mới. Đây không phải bằng chứng user có get đã được cấp action manual sync.
+Refresh can ask the controller to reconcile again. If auto-sync is configured, the controller may act per automated policy upon observing a new desired state. That is not proof that a user with `get` was granted the manual `sync` action.
 
-## 4. Quyền đồng bộ: sync
+## 4. Sync Permission: `sync`
 
-Ví dụ:
+Example:
 
 ~~~text
 p, lab-syncer, applications, get, rbac-lab/rbac-demo, allow
 p, lab-syncer, applications, sync, rbac-lab/rbac-demo, allow
 ~~~
 
-Người này có thể yêu cầu đồng bộ trong điều kiện mà instance/Application cho phép. AppProject, sync window, credential và admission vẫn liên quan đến kết quả.
+This user can request synchronization under conditions allowed by the instance/Application. AppProject, sync windows, credentials, and admission still affect the outcome.
 
-### 4.1. Sync có thể tạo, sửa và xóa resource
+### 4.1. Sync can create, modify, and delete resources
 
-Một operation có thể:
+An operation can:
 
-- Tạo resource còn thiếu.
-- Cập nhật resource hiện có.
-- Prune resource dư khi được chọn/cho phép.
-- Chạy hook.
-- Tái tạo resource qua Force/Replace phù hợp.
-- Kích hoạt tác động ngoài Kubernetes qua hook/controller.
+- Create missing resources.
+- Update existing resources.
+- Prune excess resources when selected/allowed.
+- Run hooks.
+- Recreate resources via Force/Replace where applicable.
+- Trigger external effects outside Kubernetes via hooks/controllers.
 
-Vì vậy:
+Therefore:
 
 ~~~text
-Không có applications, delete
-không có nghĩa mọi operation sync đều không thể xóa resource.
+Lacking applications, delete
+does not mean every sync operation is unable to delete resources.
 ~~~
 
-Delete Application kiểm soát API xóa Application. Nó không là công tắc tắt prune, hook hoặc recreate trong mọi sync.
+Application `delete` controls the API for deleting the Application. It is not a switch disabling prune, hooks, or recreate in every sync.
 
-Nếu yêu cầu là giữ dữ liệu/resource quan trọng, phải phối hợp Git review, resource policy, sync options, quyền Kubernetes và quy trình vòng đời. Chỉ bỏ delete khỏi role sync chưa đủ.
+If preserving critical data/resources is required, coordinate Git review, resource policies, sync options, Kubernetes permissions, and lifecycle processes. Simply omitting `delete` from a sync role is insufficient.
 
-### 4.2. Revision được phép sync cần xem cấu hình
+### 4.2. Allowed sync revisions depend on configuration
 
-Không mặc định rằng người chỉ có sync luôn bị giới hạn vào đúng một commit trong spec.
+Do not assume a sync-only user is always locked to the exact commit in spec.
 
-Ở phiên bản hỗ trợ, setting sau yêu cầu override khi đồng bộ revision khác cấu hình Application:
+In supported versions, the following setting requires `override` when syncing a revision different from the Application config:
 
 ~~~yaml
 data:
   application.sync.requireOverridePrivilegeForRevisionSync: "true"
 ~~~
 
-Setting nằm trong `argocd-cm`. Khi không bật hoặc ở bản chưa có cơ chế này, ranh giới revision có thể khác. Đọc giá trị live và kiểm thử đúng release.
+This setting lives in `argocd-cm`. When disabled or on versions without this mechanism, revision boundaries may differ. Read the live value and test on the exact release.
 
-Quyền override còn liên quan việc gửi manifest local thay nguồn cấu hình. Không cấp nó như một phần mặc định của role release nếu tác vụ không cần. [Argo CD override action](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#the-override-action).
+The `override` permission also relates to sending local manifests instead of the configured source. Do not grant it as a default part of a release role if the task does not need it. [Argo CD override action](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#the-override-action).
 
-Đây là setting cấp instance; thay đổi trên hệ thống dùng chung cần đánh giá consumer liên quan.
+This is an instance-wide setting; changing it on a shared system requires assessing affected consumers.
 
-### 4.3. Rollback và resource action cần đánh giá riêng
+### 4.3. Rollback and resource actions require separate evaluation
 
-Quyền rollback riêng có thể là tính năng opt-in theo phiên bản/cấu hình. Khi chưa bật, rollback có thể vẫn dùng kiểm tra sync để giữ tương thích.
+Dedicated rollback permission may be opt-in depending on version/configuration. When not enabled, rollback may continue using sync checks for compatibility.
 
-Không kết luận rằng thiếu action literal rollback chắc chắn chặn mọi rollback. Ghi nhận setting và kiểm tra trên lab phù hợp.
+Do not conclude that lacking a literal `rollback` action guarantees all rollbacks are blocked. Record the setting and verify in an appropriate lab.
 
-Resource action như restart Deployment thường có action dạng `action/<group>/<kind>/<action-name>`. Nó khác sync lại desired state.
+Resource actions such as restarting a Deployment typically use actions shaped `action/<group>/<kind>/<action-name>`. This differs from syncing desired state again.
 
-### 4.4. Không có sync vẫn có thể có triển khai từ tác nhân khác
+### 4.4. Deployments can still occur from other actors without `sync`
 
-Auto-sync của controller, Git được người khác sửa, Application cha hoặc pipeline khác là các đường tác động riêng.
+Controller auto-sync, Git modified by someone else, parent Applications, or other pipelines are separate impact paths.
 
-Nếu user không có sync mà workload vẫn cập nhật, kiểm tra operation initiator, revision và policy tự động trước khi kết luận RBAC bị bỏ qua.
+If workloads update while a user lacks `sync`, inspect the operation initiator, revision, and automation policies before concluding RBAC was bypassed.
 
-## 5. Quyền cập nhật: update
+## 5. Update Permission: `update`
 
-Ví dụ:
+Example:
 
 ~~~text
 p, lab-editor, applications, get, rbac-lab/rbac-demo, allow
 p, lab-editor, applications, update, rbac-lab/rbac-demo, allow
 ~~~
 
-Quyền này cho phép cập nhật Application qua API tương ứng, chẳng hạn đổi target revision, Helm parameters hoặc sync policy trong giới hạn kiểm tra còn lại.
+This permission allows updating the Application via the corresponding API, such as changing target revision, Helm parameters, or sync policy within remaining validation constraints.
 
-`argocd app set` thay tham số/cấu hình Application; nó không chỉ là một lần apply workload. [Tham chiếu argocd app set](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/).
+`argocd app set` modifies Application parameters/configuration; it is not merely a workload apply. [argocd app set reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_set/).
 
-### 5.1. Sửa spec và gửi operation là hai bước khác nhau
+### 5.1. Editing spec and sending an operation are two distinct steps
 
-Khi auto-sync tắt:
-
-~~~text
-Editor đổi targetRevision từ SHA_A sang SHA_B
-→ Application spec thay đổi
-→ Controller có thể báo OutOfSync
-→ Workload chưa nhất thiết đổi
-→ Syncer gửi operation
-→ Resource được áp dụng từ SHA_B
-~~~
-
-Đây là mô hình dùng trong lab để phân biệt update và manual sync. Nó phụ thuộc các đường tự động khác đã được hiểu và kiểm soát.
-
-### 5.2. Update có thể dẫn đến triển khai gián tiếp
-
-Người có quyền update có thể thay các field liên quan nguồn hoặc sync policy trong phạm vi API/project cho phép. Nếu auto-sync hoạt động, thay đổi spec có thể dẫn đến controller triển khai mà không cần người đó gửi manual sync.
-
-Do đó:
+When auto-sync is disabled:
 
 ~~~text
-Không có applications, sync
-không chứng minh người có update rộng không thể ảnh hưởng triển khai.
+Editor changes targetRevision from SHA_A to SHA_B
+→ Application spec changes
+→ Controller may report OutOfSync
+→ Workload does not necessarily change yet
+→ Syncer sends operation
+→ Resources are applied from SHA_B
 ~~~
 
-Nếu yêu cầu là “chỉ sửa một parameter, không được đổi source hoặc bật auto-sync”, action update thông thường không phải field-level ACL cho từng JSON pointer. Cần thiết kế nguồn khai báo, quy trình hoặc kiểm soát bổ sung phù hợp.
+This is the model used in the lab to separate `update` from manual `sync`. It assumes other automated paths are understood and controlled.
 
-`update/*` trong fine-grained resource RBAC cũng không có nghĩa chỉ sửa một field của `Application.spec`. Nó là quyền đối với managed resource, trình bày ở phần 7.
+### 5.2. Update can lead to indirect deployment
 
-### 5.3. Update phải xét nguồn sở hữu và project
+Someone with `update` can modify source-related fields or sync policy within API/project limits. If auto-sync becomes active, a spec change can cause the controller to deploy without that user sending a manual sync.
 
-Application do ApplicationSet/cha quản lý có thể bị ghi đè sau sửa live. Cần sửa template/manifest ở đúng nguồn để thay đổi bền vững.
+Hence:
 
-Đổi AppProject còn liên quan quyền và policy của project đích. Update không là quyền tự động vượt mọi kiểm tra source/destination.
+~~~text
+Lacking applications, sync
+does not prove someone with broad update cannot influence deployments.
+~~~
 
-## 6. Quyền xóa: delete
+If the requirement is "edit only one parameter, cannot change source or enable auto-sync," the standard `update` action is not a field-level ACL for every JSON pointer. Declarative sources, workflows, or additional controls are needed.
 
-Ví dụ:
+`update/*` in fine-grained resource RBAC also does not mean editing only one field of `Application.spec`. It governs managed resources, covered in section 7.
+
+### 5.3. Update must account for owning source and project
+
+Applications managed by an ApplicationSet or parent app can be overwritten after live edits. Edit templates/manifests in the right source for persistent changes.
+
+Changing AppProject also involves permissions and policies of the target project. `update` is not an automatic right to bypass source/destination checks.
+
+## 6. Delete Permission: `delete`
+
+Example:
 
 ~~~text
 p, lab-deleter, applications, get, rbac-lab/rbac-demo, allow
 p, lab-deleter, applications, delete, rbac-lab/rbac-demo, allow
 ~~~
 
-Đây là quyền gửi yêu cầu xóa Application. Kết quả đối với workload phụ thuộc lựa chọn cascade và finalizer.
+This is permission to submit an Application deletion request. The effect on workloads depends on cascade selection and finalizers.
 
-### 6.1. Cascade và non-cascade có kết quả khác nhau
+### 6.1. Cascade and non-cascade have different outcomes
 
 ~~~powershell
 argocd app delete rbac-demo --cascade=true --propagation-policy foreground --argocd-context lab-deleter
 ~~~
 
-có thể dẫn đến controller cleanup resource Application quản lý.
+can lead the controller to clean up resources managed by the Application.
 
 ~~~powershell
 argocd app delete rbac-demo --cascade=false --argocd-context lab-deleter
 ~~~
 
-thể hiện ý định xóa Application và giữ resource theo cơ chế non-cascade. API Argo CD xử lý resources finalizer tương ứng trước khi delete.
+expresses intent to delete the Application while keeping resources via the non-cascade mechanism. The Argo CD API handles the corresponding resources finalizer prior to deletion.
 
-Đây là hai lựa chọn, không chạy liên tiếp để thử trên cùng Application. [Argo CD App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+These are two alternatives; do not run them back-to-back on the same Application. [Argo CD App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-Không có role update riêng không có nghĩa đường API delete không được điều chỉnh finalizer nội bộ cần cho lựa chọn xóa. Authorization được đánh giá theo API và trách nhiệm controller, không phải một danh sách verb Kubernetes mà user phải có trực tiếp.
+Lacking a separate `update` role does not mean the delete API path cannot adjust internal finalizers required by the deletion mode. Authorization is evaluated by API and controller responsibilities, not a list of Kubernetes verbs the user must hold directly.
 
-### 6.2. Delete Application vẫn có thể kéo theo xóa workload
+### 6.2. Deleting an Application can still trigger workload deletion
 
-Khi cascade, Application deletion là đầu vào cho cleanup của controller. Không nên giả định mỗi resource bị cleanup lại đòi user có thêm policy fine-grained delete trực tiếp.
+When cascading, Application deletion triggers controller cleanup. Do not assume each cleaned-up resource also requires the user to hold direct fine-grained delete policies.
 
-Điều này khác thao tác chọn một Pod/Deployment trong resource tree và xóa riêng resource đó. Hai đường authorization cần được tách biệt.
+This differs from selecting a single Pod/Deployment in the resource tree and deleting that resource individually. Those two authorization paths must be kept distinct.
 
-### 6.3. Delete không tự tạo lại hay phục hồi dữ liệu
+### 6.3. Delete does not recreate or recover data
 
-Người có delete không tự có create để dựng lại CR đã xóa. Resource bị cascade không tự trở lại khi đổi role hoặc đóng hộp thoại.
+Someone with `delete` does not automatically have `create` to rebuild a deleted CR. Cascaded resources do not reappear by changing roles or closing a dialog.
 
-Nếu nguồn Git/generator vẫn yêu cầu Application tồn tại, CR có thể được tạo lại bởi controller khác. Muốn decommission phải xử lý nguồn sở hữu và dữ liệu, không chỉ cấp delete rồi xóa live.
+If Git/generators still declare the Application should exist, another controller may recreate the CR. Decommissioning requires handling the owning source and data, not just granting `delete` and deleting live.
 
-## 7. Application khác resource của Application
+## 7. Application Differs from Application Resources
 
-Ví dụ `rbac-lab/rbac-demo` quản lý Deployment và ConfigMap trong namespace `rbac-permission-lab`.
+Suppose `rbac-lab/rbac-demo` manages a Deployment and ConfigMap in namespace `rbac-permission-lab`.
 
 ~~~text
-Đổi Application.spec.source.targetRevision
-→ update trên Application
+Change Application.spec.source.targetRevision
+→ update on Application
 
-Patch Deployment live từ resource tree
+Patch live Deployment from resource tree
 → update/<group>/<kind>/<namespace>/<name>
 
-Xóa Pod riêng từ resource tree
+Delete single Pod from resource tree
 → delete/<group>/<kind>/<namespace>/<name>
 ~~~
 
-### 7.1. Mặc định fine-grained từ v3
+### 7.1. Fine-grained defaults since v3
 
-Từ Argo CD 3.0, update/delete ở cấp Application mặc định không tự cấp quyền update/delete trực tiếp mọi managed resource.
+Starting in Argo CD 3.0, Application-level `update`/`delete` by default do not automatically grant direct `update`/`delete` on all managed resources.
 
-Dạng action chi tiết:
+Detailed action format:
 
 ~~~text
 <action>/<group>/<kind>/<namespace>/<name>
 ~~~
 
-Ví dụ chỉ cho xóa Pod trong một Application:
+Example allowing only Pod deletion in one Application:
 
 ~~~text
 p, pod-maintainer, applications, get, rbac-lab/rbac-demo, allow
 p, pod-maintainer, applications, delete/*/Pod/rbac-permission-lab/*, rbac-lab/rbac-demo, allow
 ~~~
 
-Quyền này không tự cho xóa Application. Với core API group rỗng, action cụ thể có thể có hai dấu slash liền nhau như `delete//Pod/...`.
+This permission does not allow deleting the Application. With an empty core API group, specific actions can have two consecutive slashes like `delete//Pod/...`.
 
-Trước v3 hoặc khi khôi phục hành vi kế thừa cũ:
+Prior to v3 or when restoring legacy inheritance behavior:
 
 ~~~yaml
 data:
   server.rbac.disableApplicationFineGrainedRBACInheritance: "false"
 ~~~
 
-allow update/delete ở cấp Application có thể được dùng cho sub-resource. Khi đó deny fine-grained có thể không đạt ý định nếu allow cấp Application đã được chấp nhận.
+Application-level allow `update`/`delete` may apply to sub-resources. In that case, a fine-grained deny might not achieve its goal if an Application-level allow was already accepted.
 
-Đọc setting ở `argocd-cm` và release đang chạy, không chỉ policy CSV. [Hướng dẫn nâng cấp 2.14 → 3.0](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/2.14-3.0/#fine-grained-rbac-for-application-update-and-delete-sub-resources).
+Inspect the setting in `argocd-cm` and the running release, not just the policy CSV. [Upgrade guide 2.14 → 3.0](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/2.14-3.0/#fine-grained-rbac-for-application-update-and-delete-sub-resources).
 
-### 7.2. Glob RBAC không coi slash là separator
+### 7.2. RBAC glob does not treat slashes as separators
 
-Pattern quá ngắn có thể match nhiều vị trí ngoài dự kiến. Viết đủ group/kind/namespace/name và thử cả giá trị ngoài phạm vi.
+Overly short patterns can match more positions than expected. Write full group/kind/namespace/name and test out-of-scope values too.
 
-Ví dụ:
+Example:
 
 ~~~text
 delete/*/Pod/rbac-permission-lab/*
 ~~~
 
-Không dùng cách hiểu pattern `sourceRepos` để suy ra glob RBAC giống hệt. Một ca match đúng không chứng minh pattern không match dư.
+Do not apply `sourceRepos` pattern rules to assume RBAC glob behaves identically. One positive match does not prove a pattern does not over-match.
 
-### 7.3. Sửa resource live không tự sửa Git
+### 7.3. Editing live resources does not edit Git
 
-Xóa Pod không xóa Deployment hoặc manifest Git; Kubernetes có thể tạo Pod thay thế.
+Deleting a Pod does not delete the Deployment or Git manifest; Kubernetes can create a replacement Pod.
 
-Patch resource live có thể tạo drift rồi self-heal hoặc sync sau ghi lại desired state. Cần xác định thao tác nhằm chẩn đoán tạm thời, xử lý sự cố hay thay đổi lâu dài.
+Patching a live resource can create drift that self-heal or a subsequent sync overwrites with desired state. Determine whether the operation is for temporary diagnostics, incident mitigation, or a permanent change.
 
-## 8. Thiết kế bốn vai trò theo tác vụ
+## 8. Designing Four Task-Based Roles
 
-Phần cấu hình mẫu:
+Sample configuration snippet:
 
 ~~~yaml
 data:
@@ -349,40 +349,40 @@ data:
     p, lab-deleter, applications, delete, rbac-lab/rbac-demo, allow
 ~~~
 
-Hợp nhất vào `argocd-rbac-cm`, không thay toàn bộ ConfigMap. Các subject có thể là local account lab đã chuẩn bị; với SSO cần định danh/mapping thật.
+Merge into `argocd-rbac-cm`; do not replace the entire ConfigMap. The subjects can be prepared lab local accounts; with SSO, use real identities/mappings.
 
-| Danh tính | get | sync | update Application | delete Application |
+| Identity | `get` | `sync` | `update` Application | `delete` Application |
 | --- | --- | --- | --- | --- |
-| lab-viewer | Có | Không | Không | Không |
-| lab-syncer | Có | Có | Không | Không |
-| lab-editor | Có | Không | Có | Không |
-| lab-deleter | Có | Không | Không | Có |
+| `lab-viewer` | Yes | No | No | No |
+| `lab-syncer` | Yes | Yes | No | No |
+| `lab-editor` | Yes | No | Yes | No |
+| `lab-deleter` | Yes | No | No | Yes |
 
-Đây là ma trận action API trực tiếp trong điều kiện lab. Nó không diễn tả hết hệ quả gián tiếp như update dẫn đến auto-sync hoặc delete cascade.
+This is a matrix of direct API actions under lab conditions. It does not capture indirect effects such as `update` triggering auto-sync or cascading `delete`.
 
-Quyền create, logs, exec, resource action, override, rollback, managed-resource update/delete và quản trị connection entry phải được quyết định riêng. Không thêm `applications, *` chỉ vì một tác vụ chưa được xác định rõ.
+Permissions for `create`, `logs`, `exec`, resource actions, `override`, `rollback`, managed-resource update/delete, and connection entry administration must be decided separately. Do not add `applications, *` just because a task is poorly defined.
 
-## 9. Thực hành với hai revision
+## 9. Practice with Two Revisions
 
-### 9.1. Điều kiện
+### 9.1. Prerequisites
 
-| Thành phần | Giá trị lab |
+| Component | Lab value |
 | --- | --- |
 | Argo CD contexts | `lab-viewer`, `lab-syncer`, `lab-editor`, `lab-deleter` |
-| Context quản trị | `lab-admin` |
+| Admin context | `lab-admin` |
 | Kubernetes context | `lab-k8s` |
 | Project/Application | `rbac-lab/rbac-demo` |
-| Namespace workload | `rbac-permission-lab` |
+| Workload namespace | `rbac-permission-lab` |
 
-Bốn context dùng bốn danh tính với đúng policy. Không để biến môi trường token của một user ghi đè context khác. Kiểm tra identity và quyền mặc định trước khi diễn giải.
+Four contexts use four identities with exact policies. Do not let a token environment variable for one user override another context. Verify identities and default permissions before interpreting results.
 
-Application độc lập, không bị AppSet/cha ghi đè. Auto-sync tắt, không hook, Force/Replace hoặc dữ liệu thật. Project chỉ cho nguồn lab, namespace lab và ConfigMap.
+The Application is standalone and not overwritten by an AppSet/parent app. Auto-sync is off, with no hooks, Force/Replace, or real data. The project only permits the lab source, lab namespace, and ConfigMaps.
 
-Namespace workload được quản trị viên tạo sẵn ngoài tập manifest của Application.
+The workload namespace is pre-created by an administrator outside the Application's manifest set.
 
-### 9.2. Chuẩn bị hai commit
+### 9.2. Prepare two commits
 
-Commit `SHA_A` của đường dẫn `rbac-demo`:
+Commit `SHA_A` of path `rbac-demo`:
 
 ~~~yaml
 apiVersion: v1
@@ -394,16 +394,16 @@ data:
   revision: A
 ~~~
 
-Commit `SHA_B` chỉ đổi:
+Commit `SHA_B` only changes:
 
 ~~~yaml
 data:
   revision: B
 ~~~
 
-Dùng SHA đầy đủ, giữ nguyên tọa độ ConfigMap và không dùng một branch tiếp tục thay đổi trong lúc thử.
+Use full SHAs, keep ConfigMap coordinates identical, and do not use a branch that continues changing during testing.
 
-Project lab:
+Lab Project:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -442,9 +442,9 @@ spec:
     namespace: rbac-permission-lab
 ~~~
 
-Thay URL/SHA thật. Không có automated. Quản trị viên tạo/sync baseline A, lưu UID của Application và ConfigMap.
+Replace with real URL/SHA. No `automated` section. An administrator creates/syncs baseline A and saves the UIDs of the Application and ConfigMap.
 
-### 9.3. Hỏi quyền theo từng danh tính
+### 9.3. Query permissions for each identity
 
 ~~~powershell
 argocd account can-i get applications rbac-lab/rbac-demo --argocd-context lab-viewer
@@ -453,214 +453,214 @@ argocd account can-i update applications rbac-lab/rbac-demo --argocd-context lab
 argocd account can-i delete applications rbac-lab/rbac-demo --argocd-context lab-viewer
 ~~~
 
-Lặp lại với ba context khác, so với ma trận phần 8. Ghi kết quả yes/no cùng identity, không chỉ exit code cuối.
+Repeat for the other three contexts and compare with the matrix in section 8. Record yes/no results along with the identity, not just the final exit code.
 
-`can-i` kiểm tra tuple authorization được hỏi, không chạy toàn bộ validation endpoint hoặc kiểm tra manifest/destination. Với cơ chế fine-grained inheritance, cần xem đường API resource thật khi kết luận quyền thực hiện một thao tác.
+`can-i` checks the queried authorization tuple without running full endpoint validation or checking manifests/destinations. With fine-grained inheritance, inspect the actual resource API path when concluding permission to execute an operation.
 
-### 9.4. Viewer đọc được nhưng sync bị từ chối
+### 9.4. Viewer can read, but sync is denied
 
 ~~~powershell
 argocd app get rbac-demo --argocd-context lab-viewer
-if ($LASTEXITCODE -ne 0) { throw 'Viewer chưa đọc được Application' }
+if ($LASTEXITCODE -ne 0) { throw 'Viewer failed to read Application' }
 
 $viewerSyncOutput = argocd app sync rbac-demo --prune=false --dry-run=false --argocd-context lab-viewer 2>&1
 $viewerSyncExit = $LASTEXITCODE
 $viewerSyncOutput
-if ($viewerSyncExit -eq 0) { throw 'Viewer sync được ngoài ma trận thiết kế' }
+if ($viewerSyncExit -eq 0) { throw 'Viewer synced outside design matrix' }
 ~~~
 
-Đọc message để xác nhận action sync bị RBAC từ chối. Lỗi mạng/token không chứng minh ca negative đúng.
+Read the message to confirm the `sync` action was denied by RBAC. A network/token error does not prove a valid negative test.
 
-### 9.5. Syncer sync được nhưng không đổi spec
+### 9.5. Syncer can sync, but cannot change spec
 
 ~~~powershell
 argocd app sync rbac-demo --prune=false --dry-run=false --argocd-context lab-syncer
-if ($LASTEXITCODE -ne 0) { throw 'Syncer chưa thực hiện được tác vụ hợp lệ' }
+if ($LASTEXITCODE -ne 0) { throw 'Syncer failed to execute valid task' }
 ~~~
 
-Thay placeholder bằng SHA_B thật trước khi thử:
+Replace the placeholder with actual `SHA_B` before running:
 
 ~~~powershell
 $syncerSetOutput = argocd app set rbac-demo --revision REPLACE_WITH_SHA_B --argocd-context lab-syncer 2>&1
 $syncerSetExit = $LASTEXITCODE
 $syncerSetOutput
-if ($syncerSetExit -eq 0) { throw 'Syncer sửa được spec ngoài thiết kế' }
+if ($syncerSetExit -eq 0) { throw 'Syncer edited spec outside design' }
 ~~~
 
-Quản trị viên đọc `targetRevision` live, xác nhận vẫn SHA_A. Nếu bất ngờ thành công, dừng để xem tổng quyền.
+An administrator reads live `targetRevision` and confirms it remains `SHA_A`. If it unexpectedly succeeds, stop to inspect total effective permissions.
 
-Đây là thử update spec, khác việc chỉ định revision cho một lần sync. Không dùng kết quả này để suy ra setting revision override đã bật.
+This tests updating spec, which differs from specifying a revision for a single sync. Do not use this result to infer whether the revision override setting is enabled.
 
-### 9.6. Editor đổi spec nhưng chưa đổi workload
+### 9.6. Editor changes spec, but workload does not change yet
 
 ~~~powershell
 argocd app set rbac-demo --revision REPLACE_WITH_SHA_B --argocd-context lab-editor
-if ($LASTEXITCODE -ne 0) { throw 'Editor chưa sửa được spec lab' }
+if ($LASTEXITCODE -ne 0) { throw 'Editor failed to edit lab spec' }
 
 argocd app get rbac-demo --refresh --argocd-context lab-editor
-if ($LASTEXITCODE -ne 0) { throw 'Editor chưa đọc được Application sau cập nhật' }
+if ($LASTEXITCODE -ne 0) { throw 'Editor failed to read Application after update' }
 ~~~
 
-Quản trị viên kiểm chứng:
+An administrator verifies:
 
-- Spec targetRevision là SHA_B.
-- Auto-sync vẫn tắt.
-- ConfigMap live còn revision A.
-- Không có operation tự động/ngoài lab vừa triển khai B.
+- Spec `targetRevision` is `SHA_B`.
+- Auto-sync remains off.
+- Live ConfigMap still has revision A.
+- No automated/external operation just deployed B.
 
-Editor thử sync phải bị từ chối:
+Editor attempting to sync must be denied:
 
 ~~~powershell
 $editorSyncOutput = argocd app sync rbac-demo --prune=false --dry-run=false --argocd-context lab-editor 2>&1
 $editorSyncExit = $LASTEXITCODE
 $editorSyncOutput
-if ($editorSyncExit -eq 0) { throw 'Editor sync được ngoài ma trận thiết kế' }
+if ($editorSyncExit -eq 0) { throw 'Editor synced outside design matrix' }
 ~~~
 
-Không bật auto-sync trong phép thử. Mục tiêu là phân biệt update và manual sync dưới điều kiện đã xác định.
+Do not turn on auto-sync during the test. The goal is separating `update` from manual `sync` under defined conditions.
 
-### 9.7. Syncer áp dụng revision B đã cấu hình
+### 9.7. Syncer applies configured revision B
 
 ~~~powershell
 argocd app sync rbac-demo --prune=false --dry-run=false --argocd-context lab-syncer
-if ($LASTEXITCODE -ne 0) { throw 'Không sync được revision B' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to sync revision B' }
 
 $rawMarker = kubectl --context lab-k8s -n rbac-permission-lab get configmap rbac-marker -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được marker' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read marker' }
 
 $marker = $rawMarker | ConvertFrom-Json
-if ($marker.data.revision -ne 'B') { throw 'Marker chưa phản ánh revision B' }
+if ($marker.data.revision -ne 'B') { throw 'Marker does not yet reflect revision B' }
 $markerUidBeforeDelete = $marker.metadata.uid
 ~~~
 
-Đối chiếu operation revision với SHA_B. Cùng tên không đủ chứng minh resource không bị tạo lại, nên giữ UID cho bước cuối.
+Cross-check the operation revision against `SHA_B`. Same name does not prove the resource wasn't recreated, so keep the UID for the final step.
 
-Trong môi trường GitOps thật, thay đổi bền vững phải được đưa về nguồn khai báo đúng. Lab dùng Application độc lập để cô lập action; kết thúc cần lưu cấu hình mong muốn hoặc dọn đúng phạm vi.
+In a real GitOps environment, durable changes must go into the right declarative source. The lab uses a standalone Application to isolate actions; upon completion, store desired config or clean up within scope.
 
-### 9.8. Deleter xóa CR theo non-cascade
+### 9.8. Deleter deletes CR non-cascading
 
-Chỉ thực hiện sau các phép thử trước:
+Run only after the previous tests:
 
 ~~~powershell
 argocd app delete rbac-demo --cascade=false --argocd-context lab-deleter
-if ($LASTEXITCODE -ne 0) { throw 'Yêu cầu xóa Application lab thất bại' }
+if ($LASTEXITCODE -ne 0) { throw 'Lab Application deletion request failed' }
 ~~~
 
-Quản trị viên đọc lại:
+Administrator reads back:
 
 ~~~powershell
 $appRemaining = kubectl --context lab-k8s -n argocd get application rbac-demo --ignore-not-found -o name
-if ($LASTEXITCODE -ne 0) { throw 'Không kiểm tra được Application sau xóa' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to check Application after deletion' }
 
 $rawKeptMarker = kubectl --context lab-k8s -n rbac-permission-lab get configmap rbac-marker -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được resource cần giữ' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read preserved resource' }
 
 $keptMarker = $rawKeptMarker | ConvertFrom-Json
-if ($appRemaining) { throw 'Application vẫn còn; đọc trạng thái và finalizer' }
-if ($keptMarker.metadata.uid -ne $markerUidBeforeDelete) { throw 'Marker đổi UID ngoài dự kiến' }
-if ($keptMarker.data.revision -ne 'B') { throw 'Dữ liệu marker không đúng' }
+if ($appRemaining) { throw 'Application still exists; inspect status and finalizers' }
+if ($keptMarker.metadata.uid -ne $markerUidBeforeDelete) { throw 'Marker UID changed unexpectedly' }
+if ($keptMarker.data.revision -ne 'B') { throw 'Marker data is incorrect' }
 ~~~
 
-Kỳ vọng Application không còn sau khi xóa hoàn tất, marker giữ cùng UID và dữ liệu B. Nếu còn finalizer khác, quan sát nguyên nhân thay vì coi API đã hoàn tất ngay.
+Expect the Application to be gone once deletion finishes, while the marker retains the same UID and data B. If another finalizer remains, inspect the cause rather than assuming the API completed immediately.
 
-Kết quả chứng minh delete Application và non-cascade trong lab. Nó không chứng minh deleter không thể tác động workload khi chọn cascade ở tình huống khác.
+This result proves Application `delete` and non-cascade in the lab. It does not prove the deleter cannot affect workloads when choosing cascade in another scenario.
 
-Không dùng cascade trên ứng dụng thật để kiểm tra ma trận. Chỉ thực hành trên tài nguyên lab được kiểm soát.
+Do not use cascade on real applications to test a matrix. Only practice on controlled lab resources.
 
-### 9.9. Bảng bằng chứng
+### 9.9. Evidence table
 
-| Bằng chứng | Điều được chứng minh |
+| Evidence | What it proves |
 | --- | --- |
-| Viewer get thành công, sync bị RBAC chặn | get khác sync |
-| Syncer sync được, app set bị chặn | sync khác update spec |
-| Editor đổi spec sang B, live còn A khi auto-sync tắt | update chưa là manual sync |
-| Syncer sau đó áp dụng B | Operation theo input đã cấu hình |
-| Deleter xóa CR non-cascade, marker giữ UID | delete có lựa chọn vòng đời resource |
-| Đã ghi setting/default role/release | Kết luận có điều kiện cấu hình rõ |
+| Viewer `get` succeeds, `sync` blocked by RBAC | `get` differs from `sync` |
+| Syncer can `sync`, `app set` blocked | `sync` differs from `update` spec |
+| Editor changes spec to B, live remains A with auto-sync off | `update` is not manual `sync` |
+| Syncer then applies B | Operation follows configured input |
+| Deleter deletes CR non-cascading, marker keeps UID | `delete` has resource lifecycle options |
+| Settings/default role/release recorded | Conclusion has clear config conditions |
 
-## 10. Những lớp khác làm kết quả thay đổi
+## 10. Other Layers That Change Outcomes
 
-### 10.1. Kubernetes trực tiếp và core mode
+### 10.1. Direct Kubernetes and core mode
 
-Người có kubeconfig phù hợp có thể dùng kubectl sửa/xóa Application CR hoặc workload qua một đường khác Argo CD API.
+Someone with an appropriate kubeconfig can use `kubectl` to edit/delete Application CRs or workloads through a path separate from the Argo CD API.
 
-`argocd --core` dùng mô hình Kubernetes trực tiếp. Không dùng nó trong lab để kiểm chứng Argo CD API RBAC.
+`argocd --core` uses the direct Kubernetes model. Do not use it in the lab to verify Argo CD API RBAC.
 
-Nếu thao tác thành công ngoài ma trận, ghi rõ công cụ, mode, token/context và API trước khi kết luận policy lỗi.
+If an operation succeeds outside the matrix, record the exact tool, mode, token/context, and API before concluding the policy failed.
 
-### 10.2. Git và controller tự động
+### 10.2. Git and automated controllers
 
-Người không có sync có thể sửa Git mà controller auto-sync theo policy đã bật. Người không có update trực tiếp có thể ảnh hưởng nguồn sinh Application.
+Someone without `sync` can edit Git while the controller auto-syncs per enabled policy. Someone without direct `update` can influence the source generating an Application.
 
-Cần mô tả đủ ai sửa desired state, ai chọn revision, ai gửi operation và controller dùng credential gì. Một action API riêng không thay toàn bộ mô hình quyền.
+You must document who edits desired state, who picks revisions, who sends operations, and which credentials the controller uses. A single API action does not capture the whole permission model.
 
-### 10.3. Project, sync window và admission
+### 10.3. Project, sync window, and admission
 
-`can-i sync` trả yes chưa bảo đảm operation thực thi. Project có thể chặn source/destination/resource; window chặn thời điểm; Kubernetes RBAC/admission từ chối apply.
+`can-i sync` returning yes does not guarantee an operation executes. A project can block source/destination/resource; a window blocks timing; Kubernetes RBAC/admission rejects the apply.
 
-Ngược lại, sync thất bại chưa chứng minh thiếu action sync. Đọc error và operation để xác định lớp.
+Conversely, a failed sync does not prove the `sync` action is missing. Read the error and operation to identify the layer.
 
-## 11. Chẩn đoán và thiết kế policy
+## 11. Troubleshooting and Policy Design
 
-| Tình huống | Cách phân tích |
+| Scenario | How to analyze |
 | --- | --- |
-| Có sync nhưng CLI không đọc được app | Get, object project/namespace/app và identity |
-| Xem app nhưng không thấy logs | Logs/get, default role và phiên bản |
-| Có update nhưng workload chưa đổi | Spec, auto-sync, diff và operation |
-| Không có sync nhưng workload cập nhật | Auto-sync, Git/cha/AppSet và initiator |
-| Không có delete nhưng resource bị xóa | Prune, hook, recreate, owner/namespace hoặc controller khác |
-| Delete app được nhưng không xóa riêng Pod được | Fine-grained default v3 và action resource |
-| Deny Pod không hiệu quả khi có delete app | Inheritance setting và policy rộng khác |
-| Có update/* nhưng không sửa Application spec được | Resource action khác update cấp Application |
-| can-i được nhưng API từ chối | Validation/project/window/backend hoặc tuple chưa mô tả đúng endpoint |
-| Xóa app rồi nó xuất hiện lại | Nguồn sinh vẫn yêu cầu CR tồn tại |
+| Has `sync` but CLI cannot read app | `get`, `project/namespace/app` object, and identity |
+| Can view app but cannot see logs | `logs/get`, default role, and version |
+| Has `update` but workload has not changed | Spec, auto-sync, diff, and operation |
+| Lacks `sync` yet workload updates | Auto-sync, Git/parent/AppSet, and initiator |
+| Lacks `delete` yet resource is deleted | Prune, hooks, recreate, owner/namespace, or another controller |
+| Can delete app but cannot delete individual Pod | v3 fine-grained default and resource action |
+| Pod deny ineffective when app `delete` exists | Inheritance setting and other broad policies |
+| Has `update/*` but cannot edit Application spec | Resource action differs from Application-level `update` |
+| `can-i` allows but API rejects | Validation/project/window/backend or tuple does not match endpoint |
+| Deleted app reappears | Generating source still declares the CR exists |
 
-Một policy tốt bắt đầu từ tác vụ:
+A good policy starts from the task:
 
 ~~~text
-Đọc đúng ứng dụng
-Đồng bộ trong phạm vi nguồn/revision được quản lý
-Sửa cấu hình theo quy trình đã xác định
-Xóa theo quyết định vòng đời và dữ liệu
+Read the right application
+Sync within governed sources/revisions
+Edit config per defined workflow
+Delete per lifecycle and data decisions
 ~~~
 
-Sau đó mới chọn action/object. Không dùng wildcard để thay cho một tác vụ chưa rõ.
+Only then select actions/objects. Do not use wildcards as a substitute for an unclear task.
 
-## 12. Tự kiểm tra và tiêu chí hoàn thành
+## 12. Self-Check and Completion Criteria
 
-**Có update thì có sync không?**
+**Does having `update` imply `sync`?**
 
-Không tự động ở action API. Nhưng update có thể dẫn đến triển khai qua auto-sync hoặc thay cấu hình, nên phải xét workflow.
+Not automatically at the API action level. However, `update` can lead to deployment via auto-sync or configuration changes, so the workflow must be evaluated.
 
-**Không có delete thì sync chắc chắn không xóa resource?**
+**Without `delete`, is `sync` guaranteed never to delete resources?**
 
-Không. Prune, hook hoặc recreate có thể xóa qua operation sync.
+No. Prune, hooks, or recreate can delete resources during a sync operation.
 
-**Delete Application có giống xóa Pod trong resource tree không?**
+**Is deleting an Application the same as deleting a Pod in the resource tree?**
 
-Không. Đây là hai đường API và vòng đời khác nhau; fine-grained cần được đánh giá theo phiên bản và setting.
+No. Those are two different API paths and lifecycles; fine-grained behavior must be evaluated per version and settings.
 
-**Get Application có cấp exec không?**
+**Does Application `get` grant `exec`?**
 
-Không mặc nhiên. Logs, exec và resource action có quyền riêng.
+Not by default. Logs, exec, and resource actions have separate permissions.
 
-**Sync có bị khóa vào targetRevision ở mọi bản không?**
+**Is `sync` locked to `targetRevision` in every version?**
 
-Không nên giả định. Kiểm tra revision override setting, quyền override, auto-sync và API phiên bản.
+Do not assume so. Check the revision override setting, `override` permission, auto-sync, and version API behavior.
 
-**can-i trả yes có chứng minh workload sẽ triển khai được không?**
+**Does `can-i` returning yes prove the workload will deploy?**
 
-Không. Đó là authorization theo tuple, còn project, validation, window và backend.
+No. That is tuple authorization; project, validation, windows, and backend remain.
 
-Bạn hoàn thành bài khi:
+You have completed the lesson when you:
 
-- Phân biệt được get/sync/update/delete ở cấp Application.
-- Viết object RBAC đúng project/namespace/name.
-- Giải thích tác động gián tiếp của sync, update và cascade.
-- Tách Application khỏi quyền resource chi tiết.
-- Ghi nhận setting inheritance/override và release.
-- Kiểm chứng bốn danh tính bằng positive/negative test lab.
-- Đọc error theo lớp thay vì mở wildcard để chữa.
-- Nhận diện các đường Kubernetes/Git/controller ngoài thao tác API đang thử.
+- Distinguish `get`/`sync`/`update`/`delete` at the Application level.
+- Write RBAC objects with accurate `project/namespace/name`.
+- Explain indirect effects of `sync`, `update`, and cascade.
+- Separate Application permissions from fine-grained resource permissions.
+- Record inheritance/override settings and release version.
+- Verify four identities using positive/negative lab tests.
+- Read errors by layer instead of opening wildcards to fix them.
+- Recognize Kubernetes/Git/controller paths outside the API operation under test.
 
-Quyền Application cần được thiết kế theo hành động và vòng đời thực tế. Phân chia get, sync, update và delete hữu ích khi đi cùng AppProject, nguồn Git được quản lý và bằng chứng kiểm thử trên đúng danh tính, phiên bản, cơ chế tự động.
+Application permissions must be designed around real actions and lifecycles. Separating `get`, `sync`, `update`, and `delete` is effective when paired with AppProjects, governed Git sources, and test evidence across the exact identity, version, and automation settings.

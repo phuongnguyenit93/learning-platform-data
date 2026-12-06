@@ -1,18 +1,18 @@
-# Body dạng byte và trách nhiệm mã hóa, giải mã của ứng dụng
+# Byte-Array Body and the Application's Serialization and Deserialization Responsibilities
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **message body trong RabbitMQ là dữ liệu dạng byte** và broker không tự hiểu một mảng byte là JSON, văn bản, ảnh hay đối tượng Java.
-- Phân biệt **body**, **message properties**, **headers**, **exchange**, **routing key** và **binding**.
-- Thực hiện quy trình **serialize → encode → publish → consume → decode → deserialize** nhất quán giữa publisher và consumer.
-- Chọn charset rõ ràng, thường là UTF-8; sử dụng `contentType`, `contentEncoding`, `schemaVersion` và `messageId` để mô tả hợp đồng thông điệp.
-- Viết ví dụ Java Client và Spring AMQP gửi, nhận JSON dưới dạng `byte[]`; nhận biết lỗi giải mã, schema và an toàn dữ liệu.
+- Explain why **a message body in RabbitMQ is byte data** and why the broker does not automatically know whether a byte array is JSON, plain text, an image, or a Java object.
+- Distinguish between **body**, **message properties**, **headers**, **exchange**, **routing key**, and **binding**.
+- Implement a consistent **serialize → encode → publish → consume → decode → deserialize** pipeline between publisher and consumer.
+- Choose an explicit charset, typically UTF-8; use `contentType`, `contentEncoding`, `schemaVersion`, and `messageId` to describe the message contract.
+- Write Java Client and Spring AMQP examples that send and receive JSON as `byte[]`; recognize decoding, schema, and data safety issues.
 
-## 1. RabbitMQ vận chuyển byte, còn ứng dụng quyết định ý nghĩa
+## 1. RabbitMQ Transports Bytes, While the Application Decides Meaning
 
-Giả sử Order Service muốn thông báo một đơn hàng đã được tạo. Trong mã Java, sự kiện có thể là đối tượng:
+Suppose the Order Service wants to announce that an order has been created. In Java code, the event might be an object:
 
 ```java
 record OrderCreated(
@@ -23,7 +23,7 @@ record OrderCreated(
 ) {}
 ```
 
-RabbitMQ không nhận trực tiếp “ý nghĩa” của một đối tượng Java. Ứng dụng cần biến đối tượng thành một **dãy byte**, chẳng hạn JSON mã hóa UTF-8:
+RabbitMQ does not directly accept the "meaning" of a Java object. The application must convert the object into a **sequence of bytes**, such as UTF-8 encoded JSON:
 
 ```json
 {
@@ -34,55 +34,55 @@ RabbitMQ không nhận trực tiếp “ý nghĩa” của một đối tượng
 }
 ```
 
-Publisher gửi dãy byte cùng các thuộc tính thông điệp. RabbitMQ dựa vào **topology và metadata định tuyến** để đưa thông điệp đến queue; consumer nhận `byte[]` và tự giải mã theo **hợp đồng dữ liệu đã thỏa thuận**.
+The publisher sends the byte sequence along with message properties. RabbitMQ relies on **topology and routing metadata** to route the message to a queue; the consumer receives `byte[]` and decodes it according to the **agreed data contract**.
 
 ```mermaid
 flowchart LR
-    A["OrderCreated (Java object)"] --> B["Serialize thành JSON"]
-    B --> C["Encode JSON thành byte[] UTF-8"]
+    A["OrderCreated (Java object)"] --> B["Serialize to JSON"]
+    B --> C["Encode JSON to UTF-8 byte[]"]
     C --> D["AMQP publish + properties + routing key"]
     D --> E{"Exchange / bindings"}
     E --> F[("Queue")]
-    F --> G["Consumer nhận byte[]"]
+    F --> G["Consumer receives byte[]"]
     G --> H["Decode + parse JSON"]
     H --> I["OrderCreated / DTO"]
-    I --> J["Xử lý nghiệp vụ"]
+    I --> J["Business processing"]
 ```
 
-**Nguyên tắc quan trọng:** RabbitMQ không tự parse JSON để hiểu `orderId`, không tự biến `byte[]` thành DTO của ứng dụng và không tự bảo đảm hai dịch vụ đang dùng cùng phiên bản schema. Phần đó thuộc về **publisher và consumer**, hoặc thư viện chuyển đổi dữ liệu mà ứng dụng cấu hình.
+**Key principle:** RabbitMQ does not automatically parse JSON to understand `orderId`, does not automatically turn `byte[]` into an application DTO, and does not automatically guarantee that two services are using the same schema version. That part belongs to the **publisher and consumer**, or the data conversion library configured by the application.
 
-### 1.1. Một thông điệp có những phần nào?
+### 1.1. What Parts Make Up a Message?
 
-Đối với AMQP 0-9-1, có thể tư duy thông điệp trong ứng dụng thành:
+For AMQP 0-9-1, you can think of an application message in terms of:
 
-| Phần | Ví dụ | Vai trò |
+| Part | Example | Role |
 |---|---|---|
-| **Body** | Mảng byte mã hóa chuỗi JSON | Nội dung thực tế cần truyền |
-| **Properties** | `contentType=application/json`, `contentEncoding=utf-8`, `messageId=evt-101` | Metadata mô tả payload và cách xử lý |
-| **Headers** | `schemaVersion=1`, `tenantId=lab` | Metadata bổ sung theo hợp đồng ứng dụng |
-| **Exchange** | `orders.events` | Đích publish trên broker; exchange xét quy tắc định tuyến |
-| **Routing key** | `order.created` | Chuỗi định tuyến khi publisher publish |
-| **Binding** | Exchange `orders.events` → queue `billing.orders` với key `order.created` | Quy tắc nối exchange với queue |
+| **Body** | Byte array encoding a JSON string | Actual content to transmit |
+| **Properties** | `contentType=application/json`, `contentEncoding=utf-8`, `messageId=evt-101` | Metadata describing the payload and how to handle it |
+| **Headers** | `schemaVersion=1`, `tenantId=lab` | Additional metadata per the application contract |
+| **Exchange** | `orders.events` | Publish target on the broker; the exchange evaluates routing rules |
+| **Routing key** | `order.created` | Routing string supplied when the publisher publishes |
+| **Binding** | Exchange `orders.events` → queue `billing.orders` with key `order.created` | Rule connecting an exchange to a queue |
 
-Exchange và routing key là tham số của thao tác publish, **không phải trường được nhúng tự động vào JSON body**. Một số thuộc tính có thể được consumer nhìn thấy qua envelope và properties khi nhận thông điệp.
+The exchange and routing key are parameters of the publish operation, **not fields automatically embedded into the JSON body**. Some attributes can be observed by the consumer via the envelope and properties upon receiving the message.
 
-Một **direct/topic exchange** thường xét routing key và binding; **headers exchange** xét các header phù hợp cấu hình. Những kiểu exchange này **không phải bộ lọc nội dung JSON body**. Nếu hệ thống muốn định tuyến theo loại sự kiện, hãy thể hiện loại sự kiện qua routing key/header và quy ước topology phù hợp, thay vì mong broker tự đọc `body.eventType`.
+A **direct/topic exchange** typically evaluates the routing key and bindings; a **headers exchange** evaluates configured headers. These exchange types **are not JSON body content filters**. If the system wants to route by event type, express the event type via the routing key/headers and appropriate topology conventions, rather than expecting the broker to inspect `body.eventType`.
 
-## 2. `byte[]` là gì? Cùng byte có thể mang nhiều ý nghĩa
+## 2. What Is `byte[]`? The Same Bytes Can Carry Many Meanings
 
-`byte[]` là dãy byte, không mang thông tin tự chứng minh rằng nó là UTF-8, UTF-16, JSON, ảnh PNG, Protobuf hay dữ liệu đã nén.
+`byte[]` is a sequence of bytes and carries no self-proving information stating whether it is UTF-8, UTF-16, JSON, a PNG image, Protobuf, or compressed data.
 
-Ví dụ chuỗi `Xin chào` khi mã hóa UTF-8 có những byte ở dạng hex:
+For example, the string `Xin chào` when encoded as UTF-8 has the following bytes in hex:
 
 ```text
-Chuỗi Unicode : Xin chào
-UTF-8 (hex)  : 58 69 6E 20 63 68 C3 A0 6F
-Giải mã UTF-8: Xin chào
+Unicode string : Xin chào
+UTF-8 (hex)    : 58 69 6E 20 63 68 C3 A0 6F
+UTF-8 decoded  : Xin chào
 ```
 
-Hai byte `C3 A0` cùng nhau biểu diễn ký tự `à` trong UTF-8. Nếu phía nhận giải mã bằng charset không phù hợp, nội dung có thể xuất hiện dạng lỗi dấu tiếng Việt (*mojibake*).
+The two bytes `C3 A0` together represent the character `à` in UTF-8. If the receiving side decodes using an incompatible charset, the content may appear with corrupted Vietnamese diacritics (*mojibake*).
 
-Trong Java:
+In Java:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -94,65 +94,65 @@ String decoded = new String(body, StandardCharsets.UTF_8); // Decode
 System.out.println(decoded); // Xin chào
 ```
 
-**Luôn chọn charset rõ ràng khi gửi và nhận văn bản.** Tránh viết `text.getBytes()` hoặc `new String(body)` rồi phụ thuộc vào charset mặc định của runtime/máy chủ. Đó là nguyên nhân phổ biến khiến dữ liệu tiếng Việt bị lỗi khi chạy trên các môi trường khác nhau.
+**Always specify an explicit charset when sending and receiving text.** Avoid writing `text.getBytes()` or `new String(body)` and relying on the runtime/server's default charset. That is a common cause of corrupted Vietnamese text across different environments.
 
-### 2.1. Byte của JSON vẫn chỉ là byte
+### 2.1. JSON Bytes Are Still Just Bytes
 
-Body có thể là chuỗi JSON:
+The body may be a JSON string:
 
 ```json
 {"eventType":"order.created","orderId":"ord-1001"}
 ```
 
-Nhưng RabbitMQ không có lý do gì để hiểu `eventType` hoặc `orderId` trong đoạn byte đó. Nếu publisher gửi một hình ảnh, một file PDF hoặc bản ghi Protobuf thì RabbitMQ vẫn xử lý nó ở mức thông điệp; ứng dụng nhận phải biết định dạng và cách đọc.
+However, RabbitMQ has no reason to understand `eventType` or `orderId` inside those bytes. If a publisher sends an image, a PDF file, or a Protobuf record, RabbitMQ still handles it at the message level; the receiving application must know the format and how to read it.
 
-| Payload muốn gửi | Bước tạo body | Cách consumer diễn giải |
+| Payload to Send | Body Creation Step | How Consumer Interprets It |
 |---|---|---|
-| Văn bản thuần | Chuỗi → byte UTF-8 | Byte → chuỗi UTF-8 |
-| JSON | Object → JSON → byte UTF-8 | Byte → parse JSON → DTO |
-| Protobuf | Message → protobuf binary | Protobuf parser với đúng schema |
-| Avro binary | Record → binary theo schema/codec | Avro decoder với schema phù hợp |
-| Ảnh hoặc tệp nhị phân | Đọc byte của tệp | Dựa vào media type và bộ xử lý đúng định dạng |
-| Dữ liệu nén | Serialize → compress | Decompress → deserialize đúng thứ tự |
+| Plain text | String → UTF-8 bytes | Bytes → UTF-8 string |
+| JSON | Object → JSON → UTF-8 bytes | Bytes → parse JSON → DTO |
+| Protobuf | Message → protobuf binary | Protobuf parser with the right schema |
+| Avro binary | Record → binary per schema/codec | Avro decoder with matching schema |
+| Image or binary file | Read file bytes | Based on media type and appropriate format handler |
+| Compressed data | Serialize → compress | Decompress → deserialize in reverse order |
 
-Không có một kiểu mã hóa/giải mã nào phù hợp mọi payload. Nếu tích hợp nhiều ngôn ngữ, JSON UTF-8 thường dễ quan sát và tương thích; với workload cần tối ưu kích thước/hiệu năng, có thể cân nhắc Protobuf/Avro, đổi lại phải quản lý schema và bộ codec nghiêm ngặt hơn.
+No single encoding/decoding format fits every payload. When integrating across multiple languages, UTF-8 JSON is usually easy to observe and interoperate with; for workloads requiring size/performance optimization, Protobuf/Avro can be considered, at the cost of stricter schema and codec management.
 
-### 2.2. Tại sao không gửi trực tiếp đối tượng Java?
+### 2.2. Why Not Send Java Objects Directly?
 
-Một đối tượng Java trong bộ nhớ có tham chiếu, kiểu runtime và cấu trúc riêng của JVM. RabbitMQ không thể giữ nguyên đối tượng trong RAM rồi chuyển sang JVM khác. Một thư viện có thể **serialize** đối tượng giúp bạn, nhưng thực chất vẫn tạo ra byte.
+A Java object in memory holds references, runtime types, and JVM-specific structures. RabbitMQ cannot keep an object intact in RAM and transfer it to another JVM. A library can **serialize** the object for you, but in reality it still produces bytes.
 
-Tránh dựa vào **Java native serialization** (`ObjectOutputStream`/`ObjectInputStream`) như định dạng trao đổi giữa dịch vụ, đặc biệt với dữ liệu nhận từ nguồn không đáng tin cậy: nó phụ thuộc cấu trúc class, khó tương thích đa ngôn ngữ và có rủi ro bảo mật khi deserialize. Ưu tiên định dạng có hợp đồng rõ ràng, được kiểm tra schema và chỉ tạo ra những kiểu dữ liệu ứng dụng chủ động cho phép.
+Avoid relying on **Java native serialization** (`ObjectOutputStream`/`ObjectInputStream`) as an inter-service exchange format, especially for data received from untrusted sources: it depends on class structure, is hard to interoperate with across languages, and carries security risks during deserialization. Prefer formats with an explicit contract, schema validation, and deserialization that only instantiates types explicitly permitted by the application.
 
-## 3. Properties và headers giúp consumer biết cách đọc body
+## 3. Properties and Headers Tell the Consumer How to Read the Body
 
-AMQP 0-9-1 cung cấp metadata như `content_type`, `content_encoding`, `message_id`, `type`, `correlation_id`, `timestamp` và `headers`. Trong RabbitMQ Java Client, những tên này thường được truy cập qua `AMQP.BasicProperties` bằng các method như `getContentType()` và `getMessageId()`.
+AMQP 0-9-1 provides metadata such as `content_type`, `content_encoding`, `message_id`, `type`, `correlation_id`, `timestamp`, and `headers`. In the RabbitMQ Java Client, these names are typically accessed via `AMQP.BasicProperties` using methods like `getContentType()` and `getMessageId()`.
 
-| Property / header | Giá trị gợi ý | Ý nghĩa ở tầng ứng dụng |
+| Property / Header | Suggested Value | Application-Layer Meaning |
 |---|---|---|
-| `contentType` | `application/json` | Body được kỳ vọng là JSON |
-| `contentEncoding` | `utf-8` | Quy ước charset khi body là văn bản |
-| `messageId` | `evt-101` | Định danh để truy vết/kiểm soát xử lý trùng |
-| `type` | `order.created` | Loại thông điệp hoặc sự kiện |
-| `correlationId` | `req-907` | Liên kết message với một yêu cầu/luồng xử lý |
-| `timestamp` | Thời điểm công bố | Metadata thời gian, cần quy định nguồn đồng hồ |
-| `headers.schemaVersion` | `1` | Phiên bản schema người gửi sử dụng |
-| `deliveryMode` | `2` | Yêu cầu chế độ persistent ở AMQP 0-9-1 |
+| `contentType` | `application/json` | The body is expected to be JSON |
+| `contentEncoding` | `utf-8` | Charset convention when the body is text |
+| `messageId` | `evt-101` | Identifier for tracing/duplicate-processing control |
+| `type` | `order.created` | Message or event type |
+| `correlationId` | `req-907` | Links a message to a request/processing flow |
+| `timestamp` | Publish timestamp | Time metadata; requires defining the clock source |
+| `headers.schemaVersion` | `1` | Schema version used by the sender |
+| `deliveryMode` | `2` | Requests persistent mode in AMQP 0-9-1 |
 
-**Không nhầm metadata với cơ chế tự động:** chỉ đặt `contentType=application/json` không khiến RabbitMQ kiểm chứng rằng body là JSON hợp lệ. `contentEncoding=utf-8` không khiến Java Client tự giải mã dữ liệu khi gọi `getBody()`. Các giá trị này là **chỉ dẫn/hợp đồng** để consumer hoặc framework chọn codec và kiểm tra thông điệp.
+**Do not confuse metadata with automatic enforcement:** merely setting `contentType=application/json` does not make RabbitMQ verify that the body is valid JSON. Setting `contentEncoding=utf-8` does not make the Java Client automatically decode data when calling `getBody()`. These values are **hints/contracts** for the consumer or framework to select a codec and validate the message.
 
-Một số hệ thống dùng `contentEncoding` để mô tả **nén** (chẳng hạn gzip) thay vì charset. Vì vậy phải thống nhất quy ước trong hợp đồng tích hợp: ví dụ `contentType=application/json; charset=utf-8` cho nội dung JSON, kèm header riêng `compression=gzip` khi body được nén. Publisher và consumer phải đồng ý chính xác cách mô tả định dạng; không nên suy luận mọi trường hợp đều theo một mặc định ngầm.
+Some systems use `contentEncoding` to describe **compression** (such as gzip) instead of charset. Therefore, conventions must be agreed upon in the integration contract: for example, `contentType=application/json; charset=utf-8` for JSON content, paired with a separate header `compression=gzip` when the body is compressed. Publisher and consumer must agree on the exact way to describe the format; do not assume every case follows an implicit default.
 
-### 3.1. Khi nào nên đưa dữ liệu vào body, khi nào vào header?
+### 3.1. When Should Data Go in the Body vs. Headers?
 
-**Body** nên chứa dữ liệu nghiệp vụ mà consumer cần xử lý, ví dụ `orderId`, `totalVnd`, trạng thái đơn hàng và dữ liệu phục vụ nghiệp vụ. **Properties/headers** nên chứa những dữ liệu hỗ trợ vận chuyển, giải mã hoặc định tuyến như định dạng, version, correlation ID, tracing và tenant.
+The **body** should contain business data the consumer needs to process, such as `orderId`, `totalVnd`, order status, and domain payload. **Properties/headers** should contain data supporting transport, decoding, or routing, such as format, version, correlation ID, tracing, and tenant.
 
-Một số giá trị có thể xuất hiện ở cả body và metadata, ví dụ `eventId`. Nếu làm vậy cần có quy tắc đối chiếu rõ ràng để tránh tình trạng header nói một ID còn body nói ID khác. Broker không tự kiểm tra chúng đồng nhất.
+Some values may appear in both the body and metadata, such as `eventId`. If you do this, there must be a clear reconciliation rule to avoid a situation where the header states one ID while the body states another. The broker does not automatically verify that they match.
 
-Không đặt bí mật, access token hoặc thông tin nhạy cảm vào headers chỉ vì “headers là metadata”: headers cũng đi qua broker, client và hệ thống giám sát; chúng cần được bảo vệ, giới hạn quyền truy cập và tránh đưa vào log tùy tiện.
+Do not put secrets, access tokens, or sensitive information in headers just because "headers are metadata": headers also pass through the broker, clients, and monitoring systems; they must be protected, access-controlled, and kept out of arbitrary logs.
 
-## 4. Quy trình mã hóa/giải mã nhất quán
+## 4. A Consistent Encoding/Decoding Pipeline
 
-Một hợp đồng điển hình cho sự kiện `order.created`:
+A typical contract for the `order.created` event:
 
 ```text
 Exchange     : orders.events
@@ -165,45 +165,45 @@ Body         : JSON object
 Required     : eventId, orderId, schemaVersion, totalVnd
 ```
 
-Publisher thực hiện:
+The publisher performs:
 
-1. Tạo DTO/event có dữ liệu hợp lệ.
-2. Serialize DTO theo **đúng schema** thành JSON.
-3. Encode JSON thành byte UTF-8.
-4. Đính kèm metadata (`contentType`, version, `messageId`) và publish vào exchange với routing key.
-5. Khi cần bảo đảm ở mức publisher, chờ **publisher confirm**, xử lý publish thất bại hoặc thông điệp không định tuyến được.
+1. Construct a DTO/event with valid data.
+2. Serialize the DTO according to the **exact schema** into JSON.
+3. Encode the JSON into UTF-8 bytes.
+4. Attach metadata (`contentType`, version, `messageId`) and publish to the exchange with the routing key.
+5. When publisher-side guarantees are required, wait for **publisher confirm**, handling publish failures or unroutable messages.
 
-Consumer thực hiện:
+The consumer performs:
 
-1. Nhận body `byte[]` và metadata.
-2. Kiểm tra `contentType`, charset, version và giới hạn kích thước trước khi parse.
-3. Decode/deserialize theo codec đã thỏa thuận.
-4. Kiểm tra schema và ràng buộc nghiệp vụ; không tin mọi trường do publisher gửi.
-5. Xử lý nghiệp vụ có khả năng chống trùng theo `eventId`/`messageId`.
-6. **Ack sau khi xử lý thành công** theo chính sách consumer; nếu lỗi, phân loại retry, reject hoặc dead-letter.
+1. Receive the `byte[]` body and metadata.
+2. Check `contentType`, charset, version, and size limits before parsing.
+3. Decode/deserialize using the agreed codec.
+4. Validate schema and business constraints; do not blindly trust every field sent by the publisher.
+5. Execute business logic with duplicate protection based on `eventId`/`messageId`.
+6. **Ack after successful processing** per the consumer policy; on failure, classify into retry, reject, or dead-letter.
 
-### Cần xử lý thông điệp lỗi ở bước nào?
+### At Which Step Should Invalid Messages Be Handled?
 
-| Tình huống | Loại lỗi thường gặp | Hướng xử lý |
+| Scenario | Common Error Type | Handling Approach |
 |---|---|---|
-| `contentType` không được hỗ trợ | Sai hợp đồng/định dạng | Reject, ghi nhận để điều tra; không retry vô hạn |
-| Byte không phải JSON hợp lệ | Lỗi deserialize | Reject và chuyển DLQ nếu có cấu hình |
-| JSON hợp lệ nhưng thiếu `orderId` | Lỗi schema/validation | Reject hoặc xử lý theo chính sách tương thích |
-| Schema version mới consumer chưa hiểu | Không tương thích phiên bản | Đưa vào nhánh xử lý phù hợp; cảnh báo triển khai |
-| Database tạm thời mất kết nối | Lỗi hạ tầng tạm thời | Retry có giới hạn, có khoảng nghỉ |
-| Consumer đã commit DB nhưng chưa ack | Có thể redelivery | Deduplicate/idempotent xử lý theo event ID |
+| Unsupported `contentType` | Contract/format mismatch | Reject and record for investigation; do not retry infinitely |
+| Bytes are not valid JSON | Deserialization error | Reject and route to DLQ if configured |
+| Valid JSON but missing `orderId` | Schema/validation error | Reject or handle per compatibility policy |
+| New schema version consumer does not understand | Version incompatibility | Route to appropriate handling branch; alert on deployment mismatch |
+| Database temporarily disconnected | Transient infrastructure error | Bounded retry with backoff delay |
+| Consumer committed DB but has not acked yet | Potential redelivery | Deduplicate/process idempotently by event ID |
 
-**Lưu ý:** `basicReject(requeue=false)` không tự tạo dead-letter queue. Message chỉ được đưa sang dead-letter exchange nếu queue có chính sách DLX phù hợp; nếu không, nó có thể bị loại bỏ. Đối với dữ liệu nghiệp vụ quan trọng, phải thiết kế đường xử lý lỗi trước khi chọn reject.
+**Note:** `basicReject(requeue=false)` does not automatically create a dead-letter queue. A message is only routed to a dead-letter exchange if the queue has an appropriate DLX policy/configuration; otherwise, it may be discarded. For critical business data, design the error-handling path before choosing reject.
 
-## 5. Ví dụ hoàn chỉnh với RabbitMQ Java Client và JSON
+## 5. Complete Example with RabbitMQ Java Client and JSON
 
-Ví dụ dành cho Java 17+ sử dụng:
+This example targets Java 17+ and uses:
 
 - RabbitMQ Java Client (artifact `com.rabbitmq:amqp-client`).
-- Jackson Databind (artifact `com.fasterxml.jackson.core:jackson-databind`) để chuyển DTO ↔ JSON.
-- RabbitMQ đang chạy tại `localhost:5672` và user `lab_student` có quyền trên virtual host `rabbitmq_lab`, như bài lab tài khoản.
+- Jackson Databind (artifact `com.fasterxml.jackson.core:jackson-databind`) to convert DTO ↔ JSON.
+- RabbitMQ running at `localhost:5672` and user `lab_student` having permissions on virtual host `rabbitmq_lab`, as in the account lab.
 
-Chương trình sử dụng exchange `lab.events`, queue `lab.order-created` và routing key `lab.order-created`. Mọi tên đều nằm trong phạm vi `lab.` khi user được cấp regex `^lab[.].*`. Để trình bày rõ, producer và consumer cùng nằm trong một chương trình demo, nhưng có thể tách thành hai dịch vụ ở hệ thống thực.
+The program uses exchange `lab.events`, queue `lab.order-created`, and routing key `lab.order-created`. All names fall within the `lab.` scope when the user is granted the regex `^lab[.].*`. For clarity, both producer and consumer reside in a single demo program, though they can be separated into two services in a real system.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -278,7 +278,7 @@ public class MessageBodyLab {
                             "Content type/encoding khong hop le");
                 }
 
-                // Jackson đọc JSON trực tiếp từ byte[].
+                // Jackson reads JSON directly from byte[].
                 OrderCreated received =
                         mapper.readValue(response.getBody(), OrderCreated.class);
                 if (received.schemaVersion() != 1
@@ -287,12 +287,12 @@ public class MessageBodyLab {
                     throw new IllegalArgumentException("Schema khong hop le");
                 }
 
-                // DEMO: trong thực tế lưu/xử lý có kiểm soát trùng eventId.
+                // DEMO: in practice, persist/process with eventId deduplication.
                 System.out.println("Da nhan don: " + received.orderId());
                 channel.basicAck(deliveryTag, false);
             } catch (JsonProcessingException | IllegalArgumentException ex) {
                 System.err.println("Payload loi: " + ex.getMessage());
-                // Chỉ dead-letter nếu queue đã cấu hình DLX.
+                // Only dead-lettered if the queue has DLX configured.
                 channel.basicReject(deliveryTag, false);
             }
         }
@@ -300,30 +300,30 @@ public class MessageBodyLab {
 }
 ```
 
-**Cách đọc đoạn mã:**
+**How to read this code:**
 
-- `mapper.writeValueAsBytes(event)` chuyển đối tượng Java thành **byte JSON**, theo cơ chế serialization của Jackson.
-- `props.contentType("application/json")` và `contentEncoding("utf-8")` cho consumer biết **hợp đồng payload**; RabbitMQ không tự kiểm tra nội dung.
-- `type("order.created")`, `messageId` và `headers` cung cấp metadata cho truy vết, version và xử lý nghiệp vụ.
-- `basicPublish(..., props, payload)` truyền đúng body là `byte[]`; exchange và routing key nằm trong lời gọi publish.
-- `mapper.readValue(response.getBody(), OrderCreated.class)` giải mã JSON thành DTO khi đã biết schema mong đợi.
-- `basicAck` thực hiện sau khi xử lý minh họa thành công; `basicReject(..., false)` dành cho payload sai định dạng không nên requeue tức thì vô hạn.
+- `mapper.writeValueAsBytes(event)` converts the Java object into **JSON bytes** via Jackson's serialization mechanism.
+- `props.contentType("application/json")` and `contentEncoding("utf-8")` inform the consumer of the **payload contract**; RabbitMQ does not inspect the content itself.
+- `type("order.created")`, `messageId`, and `headers` supply metadata for tracing, versioning, and business processing.
+- `basicPublish(..., props, payload)` passes the body strictly as `byte[]`; the exchange and routing key are arguments to the publish call.
+- `mapper.readValue(response.getBody(), OrderCreated.class)` decodes JSON into a DTO when the expected schema is known.
+- `basicAck` executes after the demo processing succeeds; `basicReject(..., false)` handles malformed payloads that should not be immediately requeued forever.
 
-Đoạn demo có giả định **một publisher/consumer chạy cô lập** và queue không có message cũ ngoài hợp đồng. Khi queue chứa nhiều message, `basicGet` có thể trả về một message đã tồn tại trước đó, không nhất thiết là message vừa publish. Ở hệ thống thực, dùng consumer độc lập, xác định correlation/message ID và thiết kế idempotency thay vì dựa vào thứ tự “vừa gửi thì sẽ đọc đúng message đó”.
+The demo assumes **an isolated single publisher/consumer** and a queue free of older out-of-contract messages. When a queue holds multiple messages, `basicGet` may return a previously queued message rather than the one just published. In real systems, use an independent consumer, identify correlation/message IDs, and design idempotency instead of relying on "just sent means reading that exact message."
 
-Về **publisher confirm**: `waitForConfirmsOrDie` chỉ biết broker đã xác nhận publish ở ranh giới tương ứng; nó **không chứng minh consumer đã xử lý thành công**. Nó cũng không tự chứng minh message đã đi tới queue dự định khi không có binding; trong triển khai thật cần xử lý trường hợp *unroutable* bằng `mandatory`/`basic.return` hoặc alternate exchange nếu phù hợp.
+Regarding **publisher confirm**: `waitForConfirmsOrDie` only confirms that the broker acknowledged the publish at the corresponding boundary; it **does not prove the consumer succeeded**. Nor does it prove the message reached an intended queue when no binding exists; in real deployments, handle *unroutable* cases with `mandatory`/`basic.return` or an alternate exchange where appropriate.
 
-Về **quyền truy cập**: nếu user chỉ có `read` trên queue mà không có `configure`, ví dụ sẽ thất bại khi tự khai báo queue. Khi đó topology phải được một thành phần có quyền phù hợp tạo trước. Không tăng quyền quản trị chỉ để “sửa” chương trình không cần khai báo tài nguyên.
+Regarding **permissions**: if the user only has `read` on a queue without `configure`, the example will fail when trying to declare the queue itself. In that case, the topology must be pre-created by a component with appropriate permissions. Do not escalate administrative privileges merely to "fix" a program that does not need to declare resources.
 
-## 6. Chuỗi UTF-8, byte hỏng và phép giải mã nghiêm ngặt
+## 6. UTF-8 Strings, Corrupted Bytes, and Strict Decoding
 
-Java thường chuyển `byte[]` sang `String` bằng:
+Java commonly converts `byte[]` to `String` via:
 
 ```java
 String text = new String(body, StandardCharsets.UTF_8);
 ```
 
-Hình thức này tiện nhưng với chuỗi byte UTF-8 không hợp lệ, bộ giải mã có thể thay byte hỏng bằng ký tự thay thế. Nếu dữ liệu cần được kiểm chứng nghiêm ngặt, dùng `CharsetDecoder` với chính sách `REPORT`:
+This form is convenient, but for invalid UTF-8 byte sequences, the decoder may replace corrupted bytes with replacement characters. When data requires strict validation, use `CharsetDecoder` with the `REPORT` policy:
 
 ```java
 import java.nio.ByteBuffer;
@@ -340,43 +340,43 @@ static String strictUtf8(byte[] bytes) throws CharacterCodingException {
 }
 ```
 
-Nếu publisher gửi JSON, nên dùng JSON parser có thể nhận `byte[]` trực tiếp, như Jackson trong ví dụ chính. Nếu hệ thống dùng payload văn bản thuần, giải mã UTF-8 nghiêm ngặt giúp phát hiện thông điệp lỗi thay vì vô tình thay ký tự.
+If the publisher sends JSON, use a JSON parser that accepts `byte[]` directly, like Jackson in the main example. If the system uses plain-text payloads, strict UTF-8 decoding catches malformed messages instead of silently substituting characters.
 
-**Ba dữ liệu thường bị nhầm lẫn:**
+**Three representations commonly confused:**
 
-1. `byte[]` thực: payload mà broker vận chuyển.
-2. **Chuỗi hex**: cách hiển thị byte để debug, ví dụ `C3 A0`.
-3. **Chuỗi Base64**: biểu diễn byte dưới dạng ký tự ASCII, thường cần khi vận chuyển nhị phân qua API chỉ nhận text. Nếu gửi byte trực tiếp qua RabbitMQ thì **không cần tự Base64**; Base64 còn làm tăng kích thước payload.
+1. Actual `byte[]`: the payload transported by the broker.
+2. **Hex string**: a representation for debugging bytes, e.g., `C3 A0`.
+3. **Base64 string**: represents bytes as ASCII characters, often needed when transporting binary data over text-only APIs. When sending bytes directly through RabbitMQ, **there is no need to Base64-encode manually**; Base64 also increases payload size.
 
-### 6.1. Khi nén body
+### 6.1. Compressing the Body
 
-Với payload lớn hoặc lặp lại nhiều, ứng dụng có thể nén **trước khi publish**:
+For large or highly repetitive payloads, the application may compress **before publishing**:
 
 ```text
 Producer: DTO → JSON UTF-8 bytes → GZIP bytes → publish
 Consumer: receive GZIP bytes → GZIP decompress → JSON bytes → DTO
 ```
 
-Consumer cần biết message có nén hay không bằng metadata mà hai bên đã thống nhất, ví dụ header `compression=gzip`. **RabbitMQ không tự động gzip/ungzip message theo ý nghĩa nghiệp vụ**, và `contentType=application/json` không có nghĩa body nhận về có thể parse JSON ngay nếu nó đang nén.
+The consumer needs to know whether a message is compressed via metadata agreed upon by both sides, such as a `compression=gzip` header. **RabbitMQ does not automatically gzip/ungzip messages at the application semantics level**, and `contentType=application/json` does not mean the received body can be parsed as JSON immediately if it is compressed.
 
-Không nén vô điều kiện: payload nhỏ có thể mất nhiều CPU hơn lợi ích kích thước. Trước khi giải nén, hãy kiểm soát **giới hạn kích thước sau giải nén** để tránh dữ liệu nén bất thường làm cạn bộ nhớ (*decompression bomb*).
+Do not compress unconditionally: small payloads can cost more CPU than the size savings justify. Before decompressing, enforce **decompressed size limits** to prevent abnormal compressed data from exhausting memory (*decompression bomb*).
 
-## 7. Cùng quy tắc với Spring AMQP: converter có thể giúp nhưng không thay hợp đồng
+## 7. Same Rules in Spring AMQP: Converters Help, but Do Not Replace the Contract
 
-Spring AMQP cung cấp các API như `RabbitTemplate` và `@RabbitListener`. Các API này có thể làm việc với đối tượng Java nhờ **MessageConverter**, nhưng cuối cùng broker vẫn nhận và chuyển một **body dạng byte** kèm properties.
+Spring AMQP provides APIs such as `RabbitTemplate` and `@RabbitListener`. These APIs can work with Java objects via a **MessageConverter**, yet ultimately the broker still receives and delivers a **byte body** accompanied by properties.
 
-Có hai cách tiếp cận:
+There are two approaches:
 
-| Cách dùng | Publisher | Consumer | Khi nên dùng |
+| Approach | Publisher | Consumer | When to Use |
 |---|---|---|---|
-| **Chủ động xử lý byte** | Ứng dụng serialize, tạo `Message(byte[], properties)` rồi gọi `RabbitTemplate.send` | Listener nhận `Message`/`byte[]` và tự parse | Muốn nhìn rõ giao thức, kiểm soát schema và mã hóa |
-| **Dùng converter** | `RabbitTemplate.convertAndSend` chuyển đối tượng thành message | Spring chuyển message thành kiểu tham số của listener | Khi hai phía thống nhất converter, content type và DTO |
+| **Explicit byte handling** | App serializes, builds `Message(byte[], properties)`, and calls `RabbitTemplate.send` | Listener receives `Message`/`byte[]` and parses manually | When you want protocol visibility and strict control over schema and encoding |
+| **Using a converter** | `RabbitTemplate.convertAndSend` converts an object into a message | Spring converts the message into the listener parameter type | When both sides agree on converter, content type, and DTO |
 
-**Điểm dễ nhầm:** `convertAndSend` không có nghĩa Spring luôn chuyển mọi đối tượng thành JSON. Converter mặc định và converter đã cấu hình có thể hành xử khác nhau; ví dụ `SimpleMessageConverter` xử lý một số kiểu như chuỗi hoặc `byte[]`, nhưng không phải bộ serialize JSON tổng quát cho mọi DTO. Muốn trao đổi JSON bằng object, phải cấu hình **JSON MessageConverter** phù hợp với phiên bản Spring AMQP sử dụng và thống nhất schema giữa các bên.
+**Common pitfall:** `convertAndSend` does not mean Spring always converts every object to JSON. The default converter and configured converters behave differently; for example, `SimpleMessageConverter` handles types like strings or `byte[]`, but is not a general-purpose JSON serializer for arbitrary DTOs. To exchange JSON using objects, configure a **JSON MessageConverter** compatible with your Spring AMQP version and align the schema between parties.
 
-### 7.1. Minh họa gửi/nhận byte chủ động trong Spring
+### 7.1. Explicit Byte Sending/Receiving Example in Spring
 
-Ví dụ dưới giả định ứng dụng Spring Boot đã có `spring-boot-starter-amqp`, Jackson Databind, bean `RabbitTemplate` được cấu hình để kết nối broker và queue `lab.order-created`/exchange `lab.events` đã tồn tại với binding `lab.order-created`. Hai class có thể đặt trong cùng package ứng dụng:
+The example below assumes a Spring Boot application already has `spring-boot-starter-amqp`, Jackson Databind, a `RabbitTemplate` bean configured to connect to the broker, and queue `lab.order-created`/exchange `lab.events` already created with binding `lab.order-created`. Both classes can reside in the same application package:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -435,22 +435,22 @@ class OrderEventConsumer {
             throw new IllegalArgumentException("Schema chua duoc ho tro");
         }
 
-        // Xu ly co kiem soat trung eventId trong he thong thuc.
+        // Process with eventId deduplication in a real system.
         System.out.println("Order received: " + event.orderId());
     }
 }
 ```
 
-Ví dụ này cho thấy:
+This example illustrates:
 
-1. `Message` chứa **body `byte[]`** và **MessageProperties**.
-2. `RabbitTemplate.send` gửi chính message đã được ứng dụng mã hóa; không tự thay `body` bằng DTO.
-3. Listener nhận `Message` nên nhìn thấy byte và metadata, sau đó parse bằng Jackson.
-4. Việc listener **return bình thường hoặc ném exception** được Spring xử lý theo cấu hình acknowledgement/error handling của listener container. Ví dụ chưa cấu hình retry và DLQ, nên **không nên dùng nguyên xi làm chính sách xử lý poison message ở production**.
+1. `Message` holds the **`byte[]` body** and **MessageProperties**.
+2. `RabbitTemplate.send` sends the exact message encoded by the application; it does not replace `body` with a DTO.
+3. The listener receives `Message` so it sees the bytes and metadata, then parses with Jackson.
+4. Whether the listener **returns normally or throws an exception** is handled by Spring according to the listener container's acknowledgement/error handling configuration. The example does not yet configure retry and DLQ, so **it should not be used as-is as a production poison-message policy**.
 
-Nếu muốn đưa luôn các object vào `convertAndSend` và nhận DTO trực tiếp trong `@RabbitListener`, hãy cấu hình JSON converter một cách tường minh ở cả producer/consumer và kiểm tra thông tin type mapping, schema version, trusted packages, cách xử lý null cùng tương thích giữa các phiên bản framework. Đừng để dữ liệu không đáng tin cậy có thể yêu cầu framework khởi tạo tùy ý class nội bộ của ứng dụng.
+If you want to pass objects directly to `convertAndSend` and receive DTOs directly in `@RabbitListener`, configure the JSON converter explicitly on both producer and consumer and verify type mapping, schema version, trusted packages, null handling, and compatibility across framework versions. Do not allow untrusted data to instruct the framework to instantiate arbitrary internal application classes.
 
-### 7.2. Ví dụ `application.yml` cho môi trường lab
+### 7.2. Example `application.yml` for a Lab Environment
 
 ```yaml
 spring:
@@ -462,13 +462,13 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Nếu ứng dụng chạy trong Docker container khác, `localhost` là chính container đó; phải cấu hình đúng hostname RabbitMQ trên mạng mà ứng dụng truy cập được. Khi cấu hình converter và charset, cần kiểm tra những thay đổi hành vi theo phiên bản Spring AMQP thay vì suy luận chỉ từ annotation `@RabbitListener`.
+If the application runs in another Docker container, `localhost` refers to that container itself; you must configure the reachable RabbitMQ hostname on the network. When configuring converters and charsets, check behavior changes across Spring AMQP versions rather than inferring solely from the `@RabbitListener` annotation.
 
-## 8. Thiết kế hợp đồng dữ liệu và thay đổi schema an toàn
+## 8. Designing Data Contracts and Safe Schema Evolution
 
-Hai dịch vụ có thể dùng cùng queue/exchange nhưng được triển khai độc lập. Vì thế, việc giải mã đúng byte **chưa đủ** nếu hai phía không thống nhất về ý nghĩa và phiên bản của dữ liệu.
+Two services may share a queue/exchange while being deployed independently. Therefore, decoding bytes properly is **not enough** if both sides do not agree on the data's meaning and version.
 
-Ví dụ schema phiên bản 1:
+Example schema version 1:
 
 ```json
 {
@@ -479,7 +479,7 @@ Ví dụ schema phiên bản 1:
 }
 ```
 
-Một bản nâng cấp có thể thêm `currency`:
+An upgrade might add `currency`:
 
 ```json
 {
@@ -491,38 +491,38 @@ Một bản nâng cấp có thể thêm `currency`:
 }
 ```
 
-Nếu consumer phiên bản cũ không chấp nhận field lạ, nó có thể lỗi khi nhận version 2; nếu consumer bỏ qua field lạ, nó vẫn cần biết ý nghĩa của `totalVnd` có thay đổi không. Cùng là JSON hợp lệ nhưng **hợp đồng nghiệp vụ có thể đã không tương thích**.
+If an older consumer rejects unknown fields, it may fail when receiving version 2; if the consumer ignores unknown fields, it still needs to know whether the meaning of `totalVnd` changed. Both are valid JSON, yet **the business contract may already be incompatible**.
 
-### 8.1. Các quy tắc nên thống nhất giữa publisher và consumer
+### 8.1. Rules Publisher and Consumer Should Agree On
 
-- **Tên sự kiện và ý nghĩa:** `order.created` diễn đạt chuyện đã xảy ra, phân biệt với lệnh `invoice.issue` yêu cầu thực hiện việc gì đó.
-- **Bắt buộc và tùy chọn:** các trường nào luôn phải có, trường nào có thể thiếu hoặc `null`.
-- **Schema version:** số/chuỗi version nằm ở body, header hoặc cả hai; trường hợp chưa hỗ trợ phải xử lý có kiểm soát.
-- **Định dạng thời gian:** ưu tiên chuỗi thời gian có timezone/UTC rõ ràng, ví dụ ISO 8601; tránh phụ thuộc timezone JVM.
-- **Định dạng số:** tiền tệ nên quy định đơn vị và kiểu số; ví dụ `totalVnd` là số nguyên VND, tránh tự ý chuyển sang số thực rồi phát sinh sai số.
-- **Định danh:** `eventId` cần ổn định và duy nhất theo quy ước để consumer chống xử lý trùng; `orderId` là danh tính nghiệp vụ khác với event ID.
-- **Thay đổi tương thích:** thêm trường tùy chọn thường dễ hơn đổi kiểu trường hoặc xóa trường bắt buộc; kiểm thử publisher mới với consumer cũ khi triển khai lệch phiên bản.
-- **Giới hạn payload:** quy định kích thước body, độ sâu JSON, số phần tử collection và những trường có thể chứa dữ liệu lớn.
+- **Event name and semantics:** `order.created` describes something that already happened, distinct from a command `invoice.issue` requesting an action.
+- **Required vs. optional:** which fields must always be present, and which may be omitted or `null`.
+- **Schema version:** version number/string in the body, header, or both; unsupported versions must be handled deterministically.
+- **Timestamp format:** prefer timestamp strings with explicit timezone/UTC, such as ISO 8601; avoid depending on JVM timezone.
+- **Numeric format:** monetary amounts should specify units and numeric types; e.g., `totalVnd` as integer VND, avoiding arbitrary conversion to floating-point that introduces precision errors.
+- **Identifiers:** `eventId` must be stable and unique per convention so consumers prevent duplicate processing; `orderId` is a business identity distinct from the event ID.
+- **Compatible changes:** adding optional fields is usually safer than changing field types or removing required fields; test new publishers against old consumers during staggered deployments.
+- **Payload limits:** define body size limits, JSON depth, collection element counts, and fields that could carry large data.
 
-**Gợi ý triển khai:** duy trì schema/hợp đồng ở repository được các nhóm dùng chung hoặc hệ thống quản lý schema; chạy contract test cho nhiều phiên bản consumer nếu dịch vụ được triển khai độc lập. Đây là việc của hệ thống tích hợp, không phải chức năng RabbitMQ tự động thực hiện.
+**Implementation tip:** maintain schemas/contracts in a shared repository across teams or a schema management system; run contract tests against multiple consumer versions if services are deployed independently. This is the responsibility of the integration system, not an automatic feature of RabbitMQ.
 
-### 8.2. Định danh và cơ chế gửi lại
+### 8.2. Identifiers and Redelivery Mechanisms
 
-RabbitMQ có thể phân phối lại một thông điệp nếu consumer chưa ack hoặc connection bị đứt. Publisher cũng có thể gửi lại vì chưa nhận được publisher confirm, dù broker đã nhận message.
+RabbitMQ may redeliver a message if the consumer has not acked or if the connection drops. A publisher may also resend because it did not receive a publisher confirm, even though the broker already accepted the message.
 
-Khi consumer thấy cùng `eventId` lần thứ hai, giải mã đúng JSON không ngăn được hành động nghiệp vụ bị làm lại. Ví dụ, việc trừ tiền hai lần hoặc phát hành hóa đơn trùng là lỗi **idempotency**, không phải lỗi charset.
+When a consumer sees the same `eventId` a second time, valid JSON decoding does not prevent the business action from running twice. For example, charging twice or issuing a duplicate invoice is an **idempotency** failure, not a charset failure.
 
-Vì vậy, thiết kế consumer nên lưu trạng thái đã xử lý theo `eventId` hoặc khóa nghiệp vụ đáng tin cậy. Nếu có thể, ghi bản ghi chống trùng và thay đổi nghiệp vụ trong cùng transaction database để giảm rủi ro “đã xử lý nhưng chưa kịp ack”.
+Therefore, design consumers to record processed state by `eventId` or a reliable business key. Where possible, write the deduplication record and the business state change inside the same database transaction to reduce the risk of "processed but not yet acked."
 
-## 9. Những lưu ý về kích thước, an toàn và dữ liệu nhạy cảm
+## 9. Notes on Size, Security, and Sensitive Data
 
-### 9.1. Đừng đặt payload lớn vô hạn vào queue
+### 9.1. Do Not Put Arbitrarily Large Payloads into Queues
 
-RabbitMQ có giới hạn kích thước message và mức tiêu thụ bộ nhớ/đĩa tùy phiên bản, cấu hình và loại queue. Body quá lớn làm tăng chi phí truyền mạng, lưu trữ, sao chép quorum queue và thời gian xử lý; nhiều message lớn có thể tạo backlog nghiêm trọng.
+RabbitMQ has message size limits and memory/disk consumption constraints depending on version, configuration, and queue type. Oversized bodies increase network transfer cost, storage, quorum queue replication overhead, and processing time; many large messages can cause severe backlogs.
 
-Đối với tệp lớn, có thể **lưu tệp trong object storage** rồi gửi thông điệp chứa ID, đường dẫn được kiểm soát và metadata đủ để consumer truy xuất. Không gửi URL chứa thông tin xác thực dài hạn hoặc bỏ qua kiểm soát quyền trên object storage.
+For large files, you can **store the file in object storage** and send a message containing an ID, a controlled path, and sufficient metadata for the consumer to retrieve it. Do not send URLs containing long-lived credentials or bypass access controls on object storage.
 
-Một cách thiết kế:
+One design pattern:
 
 ```text
 Producer
@@ -530,42 +530,42 @@ Producer
   └─ Publish JSON { "objectId": "...", "eventId": "...", "schemaVersion": 1 }
 
 RabbitMQ → Queue → Consumer
-                    ├─ Kiểm tra hợp đồng và quyền truy xuất object
-                    ├─ Tải file theo giới hạn kích thước
-                    └─ Xử lý dữ liệu
+                    ├─ Check contract and object access permissions
+                    ├─ Download file within size limits
+                    └─ Process data
 ```
 
-### 9.2. Đừng tin body hoặc metadata chỉ vì chúng đến từ broker
+### 9.2. Do Not Trust Body or Metadata Just Because They Came from the Broker
 
-RabbitMQ xác thực/phân quyền ở tầng broker; **dữ liệu do publisher đưa vào vẫn cần được kiểm tra**. Consumer phải:
+RabbitMQ handles authentication/authorization at the broker layer; **data submitted by publishers still needs validation**. Consumers must:
 
-1. Kiểm tra kích thước body trước khi deserialize, giới hạn độ sâu cấu trúc và lượng bộ nhớ có thể sử dụng.
-2. Kiểm tra `contentType`, version, schema và các ràng buộc nghiệp vụ.
-3. Tránh deserialize đối tượng không rõ nguồn bằng Java native serialization hoặc polymorphic deserialization không có allowlist rõ ràng.
-4. Đưa dữ liệu lỗi vào luồng xử lý có quan sát; tránh retry tức thời vô hạn.
-5. Giới hạn log: không in toàn bộ body nếu chứa email, địa chỉ, token hoặc dữ liệu khách hàng; nên log `messageId`, `eventId`, loại sự kiện và mã lỗi an toàn.
-6. Dùng TLS, quyền theo vhost/tài nguyên, tài khoản riêng và cơ chế quản lý secret tương ứng môi trường.
+1. Check body size before deserializing, limiting structural depth and potential memory usage.
+2. Validate `contentType`, version, schema, and business constraints.
+3. Avoid deserializing untrusted objects with Java native serialization or polymorphic deserialization without an explicit allowlist.
+4. Route invalid data to an observable error path; avoid infinite immediate retries.
+5. Limit logging: do not print entire bodies if they contain emails, addresses, tokens, or customer data; instead log `messageId`, `eventId`, event type, and safe error codes.
+6. Use TLS, vhost/resource-scoped permissions, dedicated accounts, and environment-appropriate secret management.
 
-Nếu consumer dùng metadata như `type` hoặc header `className` để quyết định kiểu Java cần khởi tạo, chỉ cho phép những kiểu đã được định nghĩa và kiểm soát. Header là **dữ liệu từ publisher**, không phải một danh sách class đáng tin cậy do JVM tạo sẵn.
+If a consumer uses metadata such as `type` or a `className` header to decide which Java class to instantiate, only permit predefined and controlled types. Headers are **publisher-supplied data**, not a trusted class list generated by the JVM.
 
-## 10. Chẩn đoán lỗi body và encoding
+## 10. Troubleshooting Body and Encoding Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra hoặc sửa |
+| Symptom | Possible Cause | How to Check or Fix |
 |---|---|---|
-| Chữ tiếng Việt biến thành ký tự lạ | Publisher và consumer dùng charset khác nhau | Xác định byte UTF-8 thực tế, decode thống nhất `UTF-8` |
-| JSON parser báo syntax error | Body không phải JSON, byte bị hỏng hoặc payload đang nén | Kiểm tra `contentType`, nội dung byte an toàn và codec |
-| Consumer nhận `byte[]` dù mong DTO | Chưa cấu hình converter hoặc handler chọn kiểu byte | Cấu hình JSON converter tương thích hoặc parse chủ động |
-| `ClassCastException` / lỗi chuyển kiểu | Converter/type mapping không khớp DTO | Kiểm tra schema, type mapping và phiên bản client |
-| Field Java bằng `null` hoặc 0 dù JSON đã parse | Field thiếu, sai tên, sai type hoặc schema version | Áp dụng validation/compatibility checks |
-| Handler hoạt động ở máy A nhưng lỗi ở máy B | Phụ thuộc charset mặc định hoặc dependency khác phiên bản | Chỉ định charset, khóa dependency và kiểm thử trên nhiều môi trường |
-| Message bị gửi lại sau lỗi JSON | Consumer requeue ngay mỗi lần parse thất bại | Phân biệt lỗi vĩnh viễn; reject/DLQ với chính sách có giới hạn |
-| Không thấy message ở queue | Binding/routing key sai, message unroutable | Kiểm tra exchange/binding, mandatory return/alternate exchange |
-| Publish được nhưng không thể parse sau khi bật gzip | Consumer bỏ qua giải nén hoặc dùng sai thứ tự codec | Thống nhất metadata nén và decompress trước parse |
-| Message có vẻ “mất” sau ack | Ack xảy ra trước khi xử lý nghiệp vụ xong hoặc consumer bỏ qua lỗi | Thiết kế thời điểm ack, transaction và quan sát xử lý |
+| Vietnamese characters turn into garbled symbols | Publisher and consumer use different charsets | Inspect actual UTF-8 bytes; decode consistently as `UTF-8` |
+| JSON parser reports syntax error | Body is not JSON, bytes are corrupted, or payload is compressed | Inspect `contentType`, safe byte preview, and codec |
+| Consumer receives `byte[]` despite expecting a DTO | Missing converter configuration or handler selects byte type | Configure a compatible JSON converter or parse explicitly |
+| `ClassCastException` / type conversion error | Converter/type mapping does not match DTO | Verify schema, type mapping, and client versions |
+| Java field is `null` or `0` even though JSON parsed | Missing field, wrong name, wrong type, or schema version mismatch | Apply validation/compatibility checks |
+| Handler works on machine A but fails on machine B | Reliance on default charset or different dependency versions | Specify explicit charset, pin dependencies, test across environments |
+| Message keeps returning after JSON error | Consumer immediately requeues on every parse failure | Distinguish permanent errors; reject/DLQ with bounded policy |
+| Message not visible in queue | Wrong binding/routing key, unroutable message | Check exchange/bindings, mandatory return/alternate exchange |
+| Publish succeeds but cannot parse after enabling gzip | Consumer skips decompression or applies codecs in wrong order | Standardize compression metadata and decompress before parsing |
+| Message appears "lost" after ack | Ack occurred before business processing finished or consumer swallowed error | Align ack timing, transactions, and processing observability |
 
-### Quan sát byte mà không lộ dữ liệu
+### Inspecting Bytes Without Exposing Sensitive Data
 
-Trong môi trường lab, có thể in độ dài và một đoạn ngắn dạng hex để xem payload:
+In a lab environment, you can print the length and a short hex prefix to inspect a payload:
 
 ```java
 byte[] body = "Xin chào".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -577,64 +577,64 @@ for (int i = 0; i < previewLength; i++) {
 System.out.println();
 ```
 
-**Không log cả payload ở môi trường sản xuất** nếu chưa kiểm soát dữ liệu nhạy cảm; một phần hex vẫn có thể chứa dữ liệu và cần tuân theo chính sách log. Với lỗi parser, có thể ghi nhận `eventId`/`messageId`, version, content type, độ dài byte và loại lỗi thay cho toàn bộ body.
+**Do not log entire payloads in production** without controlling sensitive data; even partial hex output can expose data and must obey logging policies. On parser errors, log `eventId`/`messageId`, version, content type, byte length, and error category instead of the full body.
 
-## 11. Bài thực hành tự kiểm tra
+## 11. Self-Check Practice Exercises
 
-### Bài 1 — So sánh byte trước và sau khi chuyển đổi
+### Exercise 1 — Compare Bytes Before and After Conversion
 
-Tạo chuỗi `"Đơn hàng đã tạo"`, mã hóa bằng `StandardCharsets.UTF_8`, in độ dài byte và giải mã lại. Thử tạo phiên bản giả lập consumer dùng charset khác để quan sát lỗi dấu; giải thích tại sao số ký tự và số byte có thể không giống nhau.
+Create the string `"Đơn hàng đã tạo"`, encode it using `StandardCharsets.UTF_8`, print the byte length, and decode it back. Try simulating a consumer using a different charset to observe diacritic corruption; explain why character count and byte count may differ.
 
-**Kết quả kỳ vọng:** giải mã đúng UTF-8 cho ra nguyên văn chuỗi; độ dài `byte[]` có thể lớn hơn số ký tự vì có ký tự Unicode dùng nhiều byte.
+**Expected result:** decoding properly with UTF-8 yields the exact original string; `byte[]` length can exceed character count because Unicode characters may occupy multiple bytes.
 
-### Bài 2 — Truyền JSON giữa Java và một ngôn ngữ khác
+### Exercise 2 — Passing JSON Between Java and Another Language
 
-Publisher Java dùng Jackson để phát một message `order.created`, consumer của một ngôn ngữ khác đọc byte, parse JSON và kiểm tra `schemaVersion=1`. Thử thêm trường `currency` dạng tùy chọn; ghi lại consumer cũ có xử lý được không và vì sao.
+Have a Java publisher use Jackson to emit an `order.created` message, and have a consumer in another language read the bytes, parse JSON, and check `schemaVersion=1`. Try adding an optional `currency` field; note whether the old consumer still handles it and why.
 
-**Kết quả kỳ vọng:** hai bên trao đổi thành công khi cùng dùng JSON UTF-8 và schema tương thích. Thêm trường mới không mặc nhiên an toàn nếu phía nhận dùng bộ parser/validation từ chối field lạ.
+**Expected result:** both sides interoperate when using UTF-8 JSON and compatible schemas. Adding a new field is not automatically safe if the receiving side uses a parser/validator that rejects unknown fields.
 
-### Bài 3 — Thông điệp lỗi định dạng
+### Exercise 3 — Malformed Messages
 
-Vào queue lab thử gửi ba thông điệp lần lượt có: body JSON hợp lệ; body văn bản không phải JSON nhưng `contentType=application/json`; body JSON hợp lệ nhưng `schemaVersion=99`.
+Send three messages in sequence to a lab queue: a valid JSON body; a non-JSON text body with `contentType=application/json`; and a valid JSON body with `schemaVersion=99`.
 
-**Kết quả kỳ vọng:** consumer xử lý được bản tin hợp lệ; hai bản tin còn lại bị nhận diện là lỗi định dạng/schema. Khi thử nghiệm cần cấu hình hoặc quyết định rõ chính sách reject, DLQ và lưu trữ dữ liệu lỗi — không requeue ngay vô hạn.
+**Expected result:** the consumer processes the valid message; the other two are identified as format/schema errors. During testing, clearly configure or decide reject, DLQ, and error-record storage policies—never requeue immediately forever.
 
-### Bài 4 — Sự cố publish/consumer và xử lý trùng
+### Exercise 4 — Publish/Consumer Failure and Duplicate Handling
 
-Giả sử publisher gửi JSON có `eventId=evt-101` rồi mất kết nối trước khi nhận confirm, nên gửi lại. Consumer nhận hai message có cùng ID.
+Suppose a publisher sends JSON with `eventId=evt-101`, loses connection before receiving confirm, and resends. The consumer receives two messages with the same ID.
 
-**Câu hỏi:** body của hai message có thể đều đúng JSON không? Điều gì ngăn dịch vụ nghiệp vụ xử lý hai lần?
+**Question:** can both messages have completely valid JSON bodies? What stops the business service from processing twice?
 
-**Gợi ý:** có thể đều đúng JSON và cùng hợp đồng; cần cơ chế deduplication/idempotency theo `eventId`, kết hợp trạng thái xử lý trong database.
+**Hint:** both can be valid JSON under the same contract; deduplication/idempotency by `eventId`, combined with persisted processing state in the database, is required.
 
-## 12. Câu hỏi ôn tập nhanh
+## 12. Quick Review Questions
 
-**Câu 1.** RabbitMQ có tự chuyển `byte[]` thành DTO `OrderCreated` không?
+**Q1.** Does RabbitMQ automatically convert `byte[]` into an `OrderCreated` DTO?
 
-**Đáp án:** Không. Consumer hoặc converter của framework phải dùng codec/schema thích hợp.
+**Answer:** No. The consumer or framework converter must use an appropriate codec and schema.
 
-**Câu 2.** Chỉ đặt `contentType=application/json` đã bảo đảm body là JSON hợp lệ chưa?
+**Q2.** Does setting `contentType=application/json` alone guarantee the body is valid JSON?
 
-**Đáp án:** Chưa. Property là metadata; phía nhận phải parse và validate.
+**Answer:** No. The property is metadata; the receiver must parse and validate.
 
-**Câu 3.** Routing key `order.created` có nhất thiết nằm trong body JSON không?
+**Q3.** Must the routing key `order.created` appear inside the JSON body?
 
-**Đáp án:** Không. Nó là tham số của thao tác publish. Ứng dụng có thể lặp lại tên sự kiện trong body theo hợp đồng, nhưng RabbitMQ không tự thêm vào.
+**Answer:** No. It is a parameter of the publish operation. An application may repeat the event name inside the body per contract, but RabbitMQ does not inject it automatically.
 
-**Câu 4.** Vì sao `new String(body)` là lựa chọn rủi ro khi truyền tiếng Việt?
+**Q4.** Why is `new String(body)` risky when transmitting Vietnamese text?
 
-**Đáp án:** Vì có thể phụ thuộc charset mặc định của runtime; nên chỉ rõ `StandardCharsets.UTF_8` hoặc dùng decoder phù hợp.
+**Answer:** Because it may depend on the runtime's default charset; explicitly specify `StandardCharsets.UTF_8` or use an appropriate decoder.
 
-**Câu 5.** Nếu consumer gọi `basicAck` ngay khi nhận byte nhưng chưa ghi dữ liệu, điều gì có thể xảy ra?
+**Q5.** If a consumer calls `basicAck` as soon as it receives bytes before persisting data, what can happen?
 
-**Đáp án:** Nếu consumer gặp lỗi sau ack, broker có thể xem delivery đã hoàn tất trong khi nghiệp vụ chưa thành công. Chỉ ack theo thời điểm và chính sách xử lý đã xác định.
+**Answer:** If the consumer fails after acking, the broker considers delivery complete while the business action never succeeded. Only ack at the defined processing point and policy.
 
-**Câu 6.** Một message JSON có thể được xử lý hai lần dù nội dung hoàn toàn hợp lệ không?
+**Q6.** Can a JSON message be processed twice even if its content is completely valid?
 
-**Đáp án:** Có. Phát lại khi chưa ack hoặc publisher gửi lại sau khi mất confirm có thể dẫn đến trùng; cần idempotency.
+**Answer:** Yes. Redelivery after a missing ack or publisher resend after a lost confirm can cause duplicates; idempotency is required.
 
-## 13. Tổng kết
+## 13. Summary
 
-Trong RabbitMQ, **body là một dãy byte**. Publisher quyết định cách **serialize và encode** dữ liệu; consumer chịu trách nhiệm **decode, deserialize và validate** theo hợp đồng chung. `contentType`, `contentEncoding`, `messageId`, `headers` và routing key cung cấp bối cảnh cho quá trình trao đổi nhưng không khiến RabbitMQ tự hiểu hoặc bảo đảm tính hợp lệ của nội dung.
+In RabbitMQ, **the body is a sequence of bytes**. The publisher decides how to **serialize and encode** data; the consumer is responsible for **decoding, deserializing, and validating** per the shared contract. `contentType`, `contentEncoding`, `messageId`, `headers`, and routing key provide context for the exchange of messages but do not make RabbitMQ understand or guarantee content validity.
 
-Khi xây dựng hệ thống nhắn tin bất đồng bộ bằng RabbitMQ với Java hoặc Spring AMQP, hãy thống nhất **codec, UTF-8, schema version, giới hạn kích thước, cách xử lý dữ liệu lỗi và idempotency**. Những quy ước đó kết hợp với **publisher confirms, consumer acknowledgements, retry/dead-letter, phân quyền và quan sát hệ thống** để tạo ra luồng tích hợp có thể vận hành đáng tin cậy.
+When building asynchronous messaging systems with RabbitMQ using Java or Spring AMQP, standardize **codec, UTF-8, schema version, size limits, invalid-data handling, and idempotency**. Together with **publisher confirms, consumer acknowledgements, retry/dead-lettering, authorization, and observability**, these conventions form an integration pipeline that can be operated reliably.

@@ -1,11 +1,11 @@
-# convertAndSend, receiveAndConvert và MessagePostProcessor
+# convertAndSend, receiveAndConvert, and MessagePostProcessor
 
-> **Chương:** Spring JMS  
-> **Phạm vi:** Spring Boot 3.x, Spring Framework 6.x, Java 17+ với `jakarta.jms` qua ActiveMQ Classic hoặc Artemis. Bài phân tích chính xác **quá trình chuyển payload, sửa metadata trước khi gửi và nhận đồng bộ**, không đi sâu vào routing, ACK và DLQ ngoài những điểm ảnh hưởng trực tiếp tới API.
+> **Chapter:** Spring JMS  
+> **Scope:** Spring Boot 3.x, Spring Framework 6.x, Java 17+ with `jakarta.jms` over ActiveMQ Classic or Artemis. This lesson analyzes **payload conversion, modifying metadata before sending, and synchronous receive**, without diving deep into routing, ACK, and DLQ except where they directly impact the API.
 
-## 1. Ba API, ba trách nhiệm
+## 1. Three APIs, Three Responsibilities
 
-Giả sử dịch vụ đặt hàng cần gửi `OrderCreated` dưới dạng JSON qua queue `orders.created`. Trong Spring JMS, ứng dụng không nhất thiết tự tạo JMS `Session`, `TextMessage` và `MessageProducer` cho từng lần gửi. `JmsTemplate` xử lý boilerplate; hai chiều chuyển đổi dùng `MessageConverter`.
+Suppose an ordering service needs to send `OrderCreated` as JSON to the `orders.created` queue. In Spring JMS, the application does not necessarily have to manually create a JMS `Session`, `TextMessage`, and `MessageProducer` for every send. `JmsTemplate` handles the boilerplate; conversion in both directions uses `MessageConverter`.
 
 ```mermaid
 flowchart LR
@@ -19,26 +19,26 @@ flowchart LR
     H --> I["Java Object"]
 ```
 
-| API | Việc chính | Điểm cần nhớ |
+| API | Primary Job | Key Takeaway |
 | --- | --- | --- |
-| `convertAndSend(destination, object)` | Convert object thành JMS Message, rồi gửi | **Không** tự biết DTO phải là JSON |
-| `convertAndSend(destination, object, postProcessor)` | Convert, gọi `postProcessMessage`, rồi gửi | MPP chạy **sau convert, trước send** |
-| `receiveAndConvert(destination)` | Nhận một JMS Message, convert thành object | Là **synchronous polling**, tiêu thụ message |
-| `receiveSelectedAndConvert(destination, selector)` | Nhận có JMS selector rồi convert | Selector lọc **headers/properties**, không parse body |
+| `convertAndSend(destination, object)` | Convert object to JMS Message, then send | Does **not** automatically know a DTO must become JSON |
+| `convertAndSend(destination, object, postProcessor)` | Convert, invoke `postProcessMessage`, then send | MPP runs **after convert, before send** |
+| `receiveAndConvert(destination)` | Receive one JMS Message and convert to an object | **Synchronous polling**; consumes the message |
+| `receiveSelectedAndConvert(destination, selector)` | Receive with a JMS selector, then convert | Selector filters **headers/properties**, not the body |
 
-**Thứ tự gửi chính xác:**
+**Exact send order:**
 
-1. `DestinationResolver` xác định destination từ tên hoặc tham số `Destination`.
-2. `MessageConverter.toMessage(payload, session)` tạo `TextMessage`, `BytesMessage`, `MapMessage` hoặc loại khác.
-3. Nếu được truyền vào, `MessagePostProcessor.postProcessMessage(message)` chỉnh/trả lại message.
-4. `JmsTemplate` gửi qua JMS provider; provider gán các header liên quan đến `send`.
+1. `DestinationResolver` resolves the destination from its name or `Destination` argument.
+2. `MessageConverter.toMessage(payload, session)` creates a `TextMessage`, `BytesMessage`, `MapMessage`, or another type.
+3. If provided, `MessagePostProcessor.postProcessMessage(message)` modifies/returns the message.
+4. `JmsTemplate` sends through the JMS provider; the provider assigns send-related headers.
 
-**Thứ tự nhận:** tạo consumer → chờ theo receive timeout → nhận message → `MessageConverter.fromMessage` → trả object cho caller. `MessagePostProcessor` **không chạy ở chiều nhận**.
+**Receive order:** create consumer → wait up to receive timeout → receive message → `MessageConverter.fromMessage` → return object to caller. `MessagePostProcessor` **does not run on the receive path**.
 
-## 2. Overload và lựa chọn API
+## 2. Overloads and API Selection
 
 ```java
-// jmsTemplate là org.springframework.jms.core.JmsTemplate
+// jmsTemplate is org.springframework.jms.core.JmsTemplate
 
 jmsTemplate.convertAndSend("orders.created", payload);
 
@@ -53,9 +53,9 @@ Object selected = jmsTemplate.receiveSelectedAndConvert(
     "orders.created", "eventType = 'OrderCreated'");
 ```
 
-Ngoài tên destination kiểu `String`, các method có overload nhận `jakarta.jms.Destination`, hoặc không truyền destination nếu template đã cấu hình default destination.
+Besides a `String` destination name, the methods have overloads accepting `jakarta.jms.Destination`, or omitting the destination if the template has a default destination configured.
 
-Khi cần **tự tạo raw Message**, dùng:
+When you need to **manually create a raw Message**, use:
 
 ```java
 jmsTemplate.send("orders.created", session -> {
@@ -65,43 +65,43 @@ jmsTemplate.send("orders.created", session -> {
 });
 ```
 
-`send` dùng `MessageCreator` và không cần bước `MessageConverter.toMessage`. Còn `convertAndSend` thích hợp khi ứng dụng muốn chuyển đổi nhất quán từ Java payload.
+`send` uses `MessageCreator` and skips the `MessageConverter.toMessage` step. Meanwhile, `convertAndSend` fits when the application wants consistent conversion from Java payloads.
 
-**Phạm vi destination:** trong ví dụ bài này `pubSubDomain=false`, nên tên destination được resolve thành **queue**. Không suy từ tên `orders.events` rằng đây chắc chắn là topic; domain queue/topic phụ thuộc cấu hình template và provider.
+**Destination scope:** in this lesson's examples, `pubSubDomain=false`, so destination names resolve to **queues**. Do not infer from a name like `orders.events` that it must be a topic; queue/topic domain depends on template and provider configuration.
 
-## 3. Converter mặc định: `SimpleMessageConverter`
+## 3. The Default Converter: `SimpleMessageConverter`
 
-Nếu không có `MessageConverter` riêng, `JmsTemplate` thường dùng `SimpleMessageConverter`.
+Without a custom `MessageConverter`, `JmsTemplate` typically uses `SimpleMessageConverter`.
 
-| Đầu vào Java | Loại JMS Message | Object nhận lại điển hình |
+| Java Input | JMS Message Type | Typical Returned Object |
 | --- | --- | --- |
 | `String` | `TextMessage` | `String` |
 | `byte[]` | `BytesMessage` | `byte[]` |
-| `Map` với các value được JMS hỗ trợ | `MapMessage` | `Map` |
-| `Serializable` | `ObjectMessage` | Java object deserialize |
+| `Map` with JMS-supported values | `MapMessage` | `Map` |
+| `Serializable` | `ObjectMessage` | Deserialized Java object |
 
-### Hai sai lầm phổ biến
+### Two Common Misconceptions
 
-**Sai lầm 1 — chuỗi JSON tự thành DTO:**
+**Misconception 1 — A JSON string automatically becomes a DTO:**
 
 ```java
 String json = "{\"eventId\":\"evt-1\",\"orderId\":\"O-1001\"}";
 jmsTemplate.convertAndSend("orders.created", json);
 
-// Default converter: JMS TextMessage, không phải một Java OrderCreated.
+// Default converter: JMS TextMessage, not a Java OrderCreated.
 Object received = jmsTemplate.receiveAndConvert("orders.created");
-// Kiểu thường là String chứa JSON, chứ không phải OrderCreated.
+// Actual type is typically a String containing JSON, not OrderCreated.
 ```
 
-**Sai lầm 2 — DTO tự thành JSON:** nếu `OrderCreated` thực hiện `Serializable`, converter mặc định có thể tạo `ObjectMessage`. Java serialization phụ thuộc classpath/trusted packages, rủi ro deserialization và schema evolution; không nên chọn chỉ vì method nhận `Object`.
+**Misconception 2 — A DTO automatically becomes JSON:** if `OrderCreated` implements `Serializable`, the default converter may produce an `ObjectMessage`. Java serialization depends on classpath/trusted packages and carries deserialization and schema-evolution risks; do not choose it just because the method accepts `Object`.
 
-Muốn object DTO ↔ JSON, phải cấu hình một JSON `MessageConverter` ở **cả producer và consumer**, ví dụ phần 7. `MapMessage` là định dạng JMS có kiểu primitive/chuỗi, **khác JSON**.
+To convert DTO objects ↔ JSON, configure a JSON `MessageConverter` on **both producer and consumer**, as in Section 7. `MapMessage` is a JMS format with primitive/string types, **not JSON**.
 
-Một converter có thể ném `MessageConversionException` trước `send` nếu payload không được hỗ trợ; không đồng nghĩa broker đã nhận message.
+A converter can throw `MessageConversionException` before `send` if the payload is unsupported; this does not mean the broker received the message.
 
-## 4. `MessagePostProcessor`: chỉnh Message sau chuyển đổi
+## 4. `MessagePostProcessor`: Modifying the Message After Conversion
 
-Spring định nghĩa interface:
+Spring defines the interface:
 
 ```java
 import jakarta.jms.JMSException;
@@ -126,11 +126,11 @@ public final class OrderMetadataProcessor implements MessagePostProcessor {
 }
 ```
 
-MPP có thể đặt **application properties** như `eventType`, `region`, `schemaVersion` và các header do ứng dụng sở hữu như `JMSCorrelationID`, `JMSType`, `JMSReplyTo` (khi destination reply hợp lệ).
+An MPP can set **application properties** such as `eventType`, `region`, `schemaVersion`, and application-owned headers such as `JMSCorrelationID`, `JMSType`, `JMSReplyTo` (when the reply destination is valid).
 
-**Không dùng MPP để ép header do provider quản lý:** `JMSMessageID`, `JMSTimestamp`, `JMSExpiration` thường được provider xác lập trong quá trình gửi. Đặt `JMSExpiration` trước `send` không tương đương cấu hình time-to-live trên producer.
+**Do not use MPP to force provider-managed headers:** `JMSMessageID`, `JMSTimestamp`, and `JMSExpiration` are typically set by the provider during send. Setting `JMSExpiration` before `send` is not equivalent to configuring time-to-live on the producer.
 
-Ví dụ sử dụng lambda cho từng message:
+Example using a lambda per message:
 
 ```java
 String json = "{\"eventId\":\"evt-1001\",\"orderId\":\"O-1001\"}";
@@ -144,16 +144,16 @@ jmsTemplate.convertAndSend("orders.created", json, message -> {
 });
 ```
 
-- `json` → **body** của `TextMessage`.
+- `json` → **body** of the `TextMessage`.
 - `eventType`, `schemaVersion`, `contentType` → **JMS properties**.
 - `JMSCorrelationID` → **JMS header**.
-- `contentType` là property **do ứng dụng quy ước**, không phải header chuẩn bắt buộc.
+- `contentType` is an **application-defined convention** property, not a mandatory standard header.
 
-**Cần dữ liệu cho selector?** Đưa nó vào property *có kiểu đúng*. Selector `eventType = 'OrderCreated' AND schemaVersion = 2` không đọc JSON body, và `schemaVersion` dạng `String "2"` không tương đương kiểu `int 2`.
+**Need data for a selector?** Put it in a property *with the right type*. The selector `eventType = 'OrderCreated' AND schemaVersion = 2` does not read the JSON body, and a `String "2"` `schemaVersion` is not equivalent to `int 2`.
 
-### 4.1. Có nên kiểm tra body bên trong MPP?
+### 4.1. Should You Inspect the Body Inside an MPP?
 
-Có thể, nhưng phải hiểu converter nào đang chạy:
+You can, as long as you know which converter is running:
 
 ```java
 jmsTemplate.convertAndSend("orders.created", json, message -> {
@@ -165,13 +165,13 @@ jmsTemplate.convertAndSend("orders.created", json, message -> {
 });
 ```
 
-Nếu đổi converter sang `BytesMessage`, phép kiểm tra sẽ từ chối message trước send. Đây là một cách phát hiện sai contract; không nên nhét toàn bộ parser/HTTP request/database side effects vào MPP.
+If you switch the converter to `BytesMessage`, the check will reject the message before send. This is one way to catch contract mismatches; do not stuff full parsers, HTTP requests, or database side effects inside an MPP.
 
-MPP chạy **trước khi broker xác nhận gửi**. Nếu dùng MPP để ghi database riêng rồi send thất bại, tác dụng DB có thể đã xảy ra mà message chưa tới broker. Sử dụng outbox/transaction strategy khi cần liên kết tác dụng nghiệp vụ với việc phát event.
+MPP runs **before the broker confirms the send**. If you use MPP to write to a separate database and the send fails, the DB effect may have occurred while the message never reached the broker. Use an outbox/transaction strategy when business effects must be tied to event emission.
 
-### 4.2. Delivery mode, priority, TTL là QoS của producer
+### 4.2. Delivery Mode, Priority, and TTL Are Producer QoS
 
-Nếu template cần áp delivery mode/priority/TTL, dùng cấu hình QoS phù hợp:
+If the template needs to apply delivery mode/priority/TTL, use the appropriate QoS configuration:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -195,11 +195,11 @@ class JmsQosConfig {
 }
 ```
 
-Đoạn trên cấu hình **toàn bộ lời gọi gửi qua bean đó**, không riêng một message. Khi khai báo `JmsTemplate` bean tùy chỉnh, Spring Boot có thể **back off** auto-config template; các property `spring.jms.template.*` không nhất thiết được áp vào bean này. Đừng thêm cấu hình mẫu này đồng thời với mẫu template tự động ở phần sau nếu không có nhu cầu cụ thể.
+The snippet above configures **all send calls through that bean**, not a single message. When declaring a custom `JmsTemplate` bean, Spring Boot may **back off** its template auto-configuration; `spring.jms.template.*` properties will not necessarily apply to this bean. Do not add this sample configuration alongside the auto-configured template example later unless specifically needed.
 
-## 5. Ví dụ Spring Boot 3.x: gửi String JSON và nhận đồng bộ
+## 5. Spring Boot 3.x Example: Sending a JSON String and Receiving Synchronously
 
-Sử dụng **một** starter theo broker/protocol. Với Artemis native CORE:
+Use **one** starter matching your broker/protocol. For Artemis native CORE:
 
 ```xml
 <dependency>
@@ -208,7 +208,7 @@ Sử dụng **một** starter theo broker/protocol. Với Artemis native CORE:
 </dependency>
 ```
 
-Với ActiveMQ Classic OpenWire, **thay** bằng:
+For ActiveMQ Classic OpenWire, **replace** it with:
 
 ```xml
 <dependency>
@@ -217,9 +217,9 @@ Với ActiveMQ Classic OpenWire, **thay** bằng:
 </dependency>
 ```
 
-Các starter được quản lý bằng Spring Boot BOM, không tự ghép một client `javax.jms` cũ vào Spring Boot 3 dùng `jakarta.jms`.
+The starters are managed by the Spring Boot BOM; do not manually mix an old `javax.jms` client into Spring Boot 3, which uses `jakarta.jms`.
 
-Ví dụ `application.yml` cho Artemis broker đặt ngoài ứng dụng:
+Example `application.yml` for an external Artemis broker:
 
 ```yaml
 spring:
@@ -234,9 +234,9 @@ spring:
       receive-timeout: 2s
 ```
 
-Giả định queue test `lab.orders` đã được khai báo hoặc broker cho phép auto-create; user có quyền gửi/nhận. Nếu dùng Classic, đổi sang namespace `spring.activemq.*` và URI OpenWire; **không** dùng cả hai starter.
+Assume the test queue `lab.orders` is declared or the broker allows auto-create, and the user has send/receive permissions. If using Classic, switch to the `spring.activemq.*` namespace and OpenWire URI; **do not** include both starters.
 
-### 5.1. Service: dùng converter mặc định và MPP
+### 5.1. Service: Using Default Converter and MPP
 
 File `OrderMessageGateway.java`:
 
@@ -258,8 +258,8 @@ public class OrderMessageGateway {
     }
 
     public void sendOrderCreated(String eventId, String orderId) {
-        // Demo đơn giản với giá trị có kiểm soát;
-        // production phải dùng JSON serializer, không nối input tùy ý.
+        // Simple demo with controlled values;
+        // production must use a JSON serializer, not arbitrary string concatenation.
         String json = "{\"eventId\":\"" + eventId
                 + "\",\"orderId\":\"" + orderId + "\"}";
 
@@ -289,15 +289,15 @@ public class OrderMessageGateway {
 }
 ```
 
-`receiveSelectedAndConvert` nhận và lọc bằng selector; nếu không cần selector:
+`receiveSelectedAndConvert` receives and filters with a selector; if no selector is needed:
 
 ```java
 Object anyPayload = jmsTemplate.receiveAndConvert("lab.orders");
 ```
 
-**Nhớ:** `receiveAndConvert` trả payload, **không trả JMS headers/properties**. Nếu ứng dụng cần `JMSCorrelationID` hoặc `JMSMessageID` ở chiều nhận, dùng raw `receive`/listener với `Message` hoặc một cơ chế ánh xạ metadata rõ ràng.
+**Remember:** `receiveAndConvert` returns the payload, **not JMS headers/properties**. If the application needs `JMSCorrelationID` or `JMSMessageID` on the receiving side, use raw `receive`/listener with `Message` or an explicit metadata-mapping mechanism.
 
-### 5.2. Khởi chạy demo bằng ApplicationRunner
+### 5.2. Running the Demo with ApplicationRunner
 
 File `SpringJmsDemoApplication.java`:
 
@@ -329,11 +329,11 @@ public class SpringJmsDemoApplication {
 }
 ```
 
-Với queue lab không có consumer khác, ứng dụng gửi JSON dưới dạng `TextMessage` rồi nhận `String`. Đây là test end-to-end conversion; **không** phải một consumer production hoàn chỉnh. Nếu queue có backlog các message khác cũng khớp selector, có thể nhận chúng trước; muốn test chính xác từng event hãy chọn selector theo `eventId` duy nhất.
+With a lab queue that has no other consumers, the app sends JSON as a `TextMessage` and receives a `String`. This is an end-to-end conversion test; it is **not** a complete production consumer. If the queue has a backlog of other messages also matching the selector, those may be received first; to test each event precisely, select by unique `eventId`.
 
-## 6. `receiveAndConvert` là polling: timeout, null và tiêu thụ message
+## 6. `receiveAndConvert` Is Polling: Timeout, Null, and Message Consumption
 
-### 6.1. Receive timeout không phải broker liveness
+### 6.1. Receive Timeout Is Not Broker Liveness
 
 ```yaml
 spring:
@@ -342,35 +342,35 @@ spring:
       receive-timeout: 2s
 ```
 
-| Kết quả | Cách hiểu |
+| Result | Interpretation |
 | --- | --- |
-| `String` hoặc object | `MessageConverter.fromMessage` đã chuyển message |
-| `null` | Không có message được trả về trong thời hạn (với converter thông dụng) |
-| `JmsException` | Lỗi JMS, lỗi selector, conversion hoặc kết nối tùy ngữ cảnh |
-| Object sai kiểu | Converter phía nhận không tuân theo contract dự kiến |
+| `String` or object | `MessageConverter.fromMessage` converted the message |
+| `null` | No message returned within the deadline (with standard converters) |
+| `JmsException` | JMS error, selector error, conversion error, or connection error depending on context |
+| Wrong object type | Receiving converter did not follow the expected contract |
 
-Theo mặc định `JmsTemplate` có thể chờ **vô hạn**: `RECEIVE_TIMEOUT_INDEFINITE_WAIT = -1`. `receiveTimeout=0` là **no wait**, không phải chờ vô hạn. Đặt receive timeout hữu hạn khi polling từ một HTTP request hoặc job có deadline.
+By default `JmsTemplate` can wait **indefinitely**: `RECEIVE_TIMEOUT_INDEFINITE_WAIT = -1`. `receiveTimeout=0` means **no wait**, not indefinite wait. Set a finite receive timeout when polling from an HTTP request or a job with a deadline.
 
-`null` **không chứng minh broker chết**; queue có thể trống, selector không khớp hoặc consumer khác đã nhận. Một converter tùy chỉnh có thể trả `null` cho một payload đặc biệt, nên đừng dùng `null` làm duy nhất nguồn thông tin nghiệp vụ nếu contract cho phép null.
+`null` **does not prove the broker is dead**; the queue might be empty, the selector might not match, or another consumer may have received the message. A custom converter can return `null` for a special payload, so do not rely on `null` as the sole business signal if the contract allows null.
 
-### 6.2. Polling tiêu thụ message, không phải browse
+### 6.2. Polling Consumes the Message, It Does Not Browse
 
-`receiveAndConvert` tạo consumer, nhận JMS message rồi đưa cho converter. Với acknowledgment mode mặc định và synchronous receive, message có thể đã được **ACK trước khi business logic ở caller hoàn tất**:
+`receiveAndConvert` creates a consumer, receives a JMS message, and passes it to the converter. With the default acknowledgment mode and synchronous receive, the message may already be **ACKed before caller business logic completes**:
 
 ```java
 Object payload = jmsTemplate.receiveAndConvert("orders.created");
-// Nếu lệnh DB dưới đây thất bại, không thể giả định
-// broker sẽ redeliver message vừa nhận.
+// If the DB call below fails, you cannot assume
+// the broker will redeliver the message just received.
 databaseService.apply(payload);
 ```
 
-Nếu conversion ném exception **sau receive**, message cũng có thể đã được ACK theo session mode; phải kiểm thử failure mode cụ thể. Với xử lý nghiệp vụ cần transaction/retry đáng tin cậy, dùng `@JmsListener` với listener container transaction setup hoặc quản lý transacted JMS session thích hợp. Đừng dùng `receiveAndConvert` auto-ack như giải pháp reliable consumer mặc định.
+If conversion throws an exception **after receive**, the message may also already be ACKed depending on the session mode; test the specific failure mode. For business processing requiring reliable transactions/retries, use `@JmsListener` with listener container transaction setup or manage a transacted JMS session properly. Do not use auto-ack `receiveAndConvert` as a default reliable consumer solution.
 
-`receiveAndConvert` chỉ đọc **một message cho mỗi lời gọi**; không tạo một daemon subscriber. Nếu `@JmsListener` chạy trên cùng queue, hai bên là competing consumers. Cần tách queue test khỏi queue business.
+`receiveAndConvert` reads only **one message per call**; it does not create a background subscriber daemon. If a `@JmsListener` runs on the same queue, the two act as competing consumers. Keep test queues separate from business queues.
 
-### 6.3. Khi nào nên dùng selected receive?
+### 6.3. When Should You Use Selected Receive?
 
-Nếu queue chứa nhiều loại message và metadata được gắn đúng:
+If a queue carries multiple message types and metadata is properly attached:
 
 ```java
 Object order = jmsTemplate.receiveSelectedAndConvert(
@@ -378,13 +378,13 @@ Object order = jmsTemplate.receiveSelectedAndConvert(
         "eventType = 'OrderCreated' AND schemaVersion >= 2");
 ```
 
-Selector chỉ lọc JMS headers/properties được phép, không thể đọc `orderId` chỉ nằm trong JSON body. Message không khớp có thể vẫn nằm trong queue; việc lặp lại polling với selector quá hẹp có thể tạo backlog.
+Selectors only filter permitted JMS headers/properties and cannot read an `orderId` that exists only in the JSON body. Non-matching messages remain in the queue; repeated polling with an overly narrow selector can build up a backlog.
 
-## 7. DTO → TextMessage JSON bằng `MappingJackson2MessageConverter`
+## 7. DTO → JSON TextMessage via `MappingJackson2MessageConverter`
 
-Muốn `convertAndSend` nhận `OrderCreated` và `receiveAndConvert` trả lại đúng DTO, dùng converter JSON có type mapping. Ví dụ sau dùng **Spring Framework 6.x** với Jackson 2 và không dùng chung cùng context với demo converter mặc định ở mục 5.
+To have `convertAndSend` accept `OrderCreated` and `receiveAndConvert` return that exact DTO, use a JSON converter with type mappings. The following example uses **Spring Framework 6.x** with Jackson 2 and should not be mixed into the same context as the default converter demo in Section 5.
 
-### 7.1. Model và dependency
+### 7.1. Model and Dependency
 
 File `OrderCreated.java`:
 
@@ -398,7 +398,7 @@ public record OrderCreated(
 }
 ```
 
-Thêm Jackson databind nếu chưa được đưa vào ứng dụng:
+Add Jackson databind if not already included in the application:
 
 ```xml
 <dependency>
@@ -407,7 +407,7 @@ Thêm Jackson databind nếu chưa được đưa vào ứng dụng:
 </dependency>
 ```
 
-### 7.2. Cấu hình converter và JmsTemplate tường minh
+### 7.2. Explicit Converter and JmsTemplate Configuration
 
 File `OrderJsonJmsConfig.java`:
 
@@ -452,9 +452,9 @@ public class OrderJsonJmsConfig {
 }
 ```
 
-**Lưu ý version:** `MappingJackson2MessageConverter` phù hợp ví dụ Spring Framework 6.x/Jackson 2. Khi nâng lên dòng framework/Jackson khác, kiểm tra API converter đang được hỗ trợ; không ép bản cũ vào dependency mới. `_type` là **JMS property** cho thông tin type do converter dùng, không tự là business `schemaVersion`.
+**Version note:** `MappingJackson2MessageConverter` fits Spring Framework 6.x / Jackson 2 examples. When upgrading to another framework/Jackson line, check which converter API is supported; do not force old classes onto newer dependencies. `_type` is a **JMS property** for converter type information, not automatically a business `schemaVersion`.
 
-### 7.3. Gửi và nhận DTO
+### 7.3. Sending and Receiving the DTO
 
 ```java
 OrderCreated event =
@@ -475,30 +475,30 @@ if (!(converted instanceof OrderCreated received)) {
 System.out.println(received.orderId());
 ```
 
-Điểm kiểm chứng:
+Verification points:
 
-1. Raw body là **`TextMessage` JSON**, không phải `ObjectMessage`.
-2. Converter gắn property `_type` để map `order-created-v1` về Java `OrderCreated`.
-3. MPP chạy sau convert, nên gắn thêm `eventId` và `eventType` mà không làm mất body JSON.
-4. Cả hai đầu phải dùng converter tương thích. Nếu receiver dùng `SimpleMessageConverter`, kết quả là **String JSON**.
-5. Type mapping chỉ giúp resolve class: thay đổi schema cần versioning và kế hoạch backward compatibility; không tùy tiện cho message bên ngoài chỉ định tên Java class cần deserialize.
+1. The raw body is a **JSON `TextMessage`**, not an `ObjectMessage`.
+2. The converter attaches the `_type` property to map `order-created-v1` back to Java `OrderCreated`.
+3. MPP runs after conversion, so it adds `eventId` and `eventType` without losing the JSON body.
+4. Both ends must use compatible converters. If the receiver uses `SimpleMessageConverter`, the result is a **JSON String**.
+5. Type mapping only resolves classes: schema changes require versioning and a backward-compatibility plan; never let external messages specify arbitrary Java class names to deserialize.
 
-**Khuyến nghị:** dùng metadata ổn định như `schemaVersion` hoặc `eventType` để chọn xử lý nghiệp vụ; hạn chế phụ thuộc tên package/class trên wire. Trong tích hợp phức tạp, có thể viết converter riêng để bảo đảm hợp đồng schema.
+**Recommendation:** use stable metadata such as `schemaVersion` or `eventType` to route business handling; avoid relying on package/class names on the wire. In complex integrations, write a custom converter to enforce the schema contract.
 
-## 8. Mỗi trách nhiệm nên nằm ở đâu?
+## 8. Where Should Each Responsibility Live?
 
-| Nhu cầu | Công cụ | Không nên nhầm với |
+| Need | Tool | Do Not Confuse With |
 | --- | --- | --- |
 | Object → JMS body | `MessageConverter.toMessage` | `MessagePostProcessor` |
-| JMS body → Object | `MessageConverter.fromMessage` | `@JmsListener` tự động luôn giải được mọi JSON |
-| Typed properties/correlation ID trước gửi | `MessagePostProcessor` | Provider-level message ID |
-| Queue/topic đích | `JmsTemplate`, destination resolver | JMS selector |
-| Chọn message đủ điều kiện nhận | JMS message selector | Parse JSON body |
-| Priority/TTL/delivery mode | Producer/`JmsTemplate` QoS | Gán `JMSExpiration` trong MPP |
-| Raw BytesMessage/custom message | `send(..., MessageCreator)` | Cố ép DTO qua SimpleMessageConverter |
-| Xử lý nghiệp vụ/DB | Consumer/transaction boundary | MPP hoặc polling auto-ack |
+| JMS body → Object | `MessageConverter.fromMessage` | `@JmsListener` automatically decoding any JSON |
+| Typed properties/correlation ID before send | `MessagePostProcessor` | Provider-level message ID |
+| Target queue/topic | `JmsTemplate`, destination resolver | JMS selector |
+| Selecting eligible messages on receive | JMS message selector | Parsing JSON body |
+| Priority/TTL/delivery mode | Producer/`JmsTemplate` QoS | Setting `JMSExpiration` in MPP |
+| Raw BytesMessage/custom message | `send(..., MessageCreator)` | Forcing DTOs through SimpleMessageConverter |
+| Business/DB processing | Consumer/transaction boundary | MPP or auto-ack polling |
 
-Ví dụ raw binary dùng `MessageCreator`:
+Raw binary example using `MessageCreator`:
 
 ```java
 byte[] encoded = encodeBinaryPayload();
@@ -511,30 +511,30 @@ jmsTemplate.send("orders.binary", session -> {
 });
 ```
 
-Trong đó `encodeBinaryPayload()` là codec nghiệp vụ do ứng dụng cung cấp, không phải API JMS.
+Here `encodeBinaryPayload()` is an application-provided business codec, not a JMS API.
 
-## 9. Kiểm chứng và lỗi thường gặp
+## 9. Verification and Common Pitfalls
 
-### 9.1. Ma trận chẩn đoán
+### 9.1. Diagnostic Matrix
 
-| Hiện tượng | Nguyên nhân | Kiểm tra |
+| Symptom | Cause | Check |
 | --- | --- | --- |
-| `convertAndSend(dto)` tạo `ObjectMessage` | Đang dùng SimpleMessageConverter, DTO `Serializable` | Xem raw JMS message type; cấu hình converter JSON |
-| `receiveAndConvert` trả String thay vì DTO | Receiver dùng default converter | Kiểm tra bean `JmsTemplate` và `MessageConverter` |
-| `MessageConversionException` khi nhận | JSON sai, `_type` thiếu/không map, body không đúng loại | Browse raw message, xác minh type map/schema |
-| Selector không nhận message | Property bị thiếu hoặc khác kiểu | Kiểm tra MPP, `propertyExists`, `setIntProperty` |
-| Poll treo lâu | Receive timeout không đặt | `spring.jms.template.receive-timeout`/`setReceiveTimeout` |
-| Poll trả null | Không có message khớp hoặc bị consumer khác nhận | Queue depth, selectors, active consumers |
-| MPP chạy nhưng message không thấy | Send/transaction chưa commit, sai destination hoặc exception | Broker metrics, logs, transaction outcome |
-| TTL không đúng | Dùng setter header thay vì QoS template | `setExplicitQosEnabled`, `setTimeToLive` |
-| Sai `JMSMessageID` sau send | Provider cấp ID khi gửi | Xem header của message thực nhận |
-| Poll xong DB lỗi không redeliver | Auto-ack đã xảy ra trước business processing | Thiết kế listener/transaction phù hợp |
-| Boot YAML timeout không tác dụng | Đã tự khai báo `JmsTemplate` bean | Xem bean thật và cấu hình trực tiếp |
-| Smoke test lấy mất message production | Dùng `receive` trên queue chung | Queue test riêng; QueueBrowser nếu chỉ quan sát |
+| `convertAndSend(dto)` produces `ObjectMessage` | Using SimpleMessageConverter with a `Serializable` DTO | Inspect raw JMS message type; configure JSON converter |
+| `receiveAndConvert` returns String instead of DTO | Receiver uses default converter | Check `JmsTemplate` and `MessageConverter` beans |
+| `MessageConversionException` on receive | Malformed JSON, missing/unmapped `_type`, wrong body type | Browse raw message, verify type map/schema |
+| Selector does not match message | Missing property or wrong type | Check MPP, `propertyExists`, `setIntProperty` |
+| Poll hangs for a long time | Receive timeout not set | `spring.jms.template.receive-timeout` / `setReceiveTimeout` |
+| Poll returns null | No matching message or taken by another consumer | Queue depth, selectors, active consumers |
+| MPP runs but message not visible | Send/transaction not committed, wrong destination, or exception | Broker metrics, logs, transaction outcome |
+| Wrong TTL | Used header setter instead of template QoS | `setExplicitQosEnabled`, `setTimeToLive` |
+| Different `JMSMessageID` after send | Provider assigns ID on send | Inspect header of actually received message |
+| DB fails after poll without redelivery | Auto-ack happened before business processing | Design proper listener/transaction |
+| Boot YAML timeout has no effect | Custom `JmsTemplate` bean declared | Inspect actual bean and configure directly |
+| Smoke test steals production messages | Called `receive` on shared queue | Separate test queue; use QueueBrowser if only inspecting |
 
-### 9.2. Integration test có selector theo ID duy nhất
+### 9.2. Integration Test with Unique-ID Selector
 
-Dùng `spring-boot-starter-test`, broker test đang chạy và **cấu hình converter mặc định ở mục 5**, không đồng thời kích hoạt cấu hình JSON ở mục 7:
+Use `spring-boot-starter-test`, a running test broker, and **the default converter setup from Section 5**, without simultaneously enabling the JSON configuration from Section 7:
 
 ```java
 package demo.springjms;
@@ -571,9 +571,9 @@ class SpringJmsRoundTripIT {
 }
 ```
 
-Test này chỉ kiểm tra **convert → MPP → send → receive → convert**, không chứng minh broker persistence hay business transaction. Cần queue test và không có competing consumers, nếu không test có thể không ổn định. Nếu tự tạo JmsTemplate bean, đặt timeout trực tiếp lên bean vì Boot property có thể không được gắn.
+This test only verifies **convert → MPP → send → receive → convert**; it does not prove broker persistence or business transactions. It requires a test queue with no competing consumers; otherwise the test can be flaky. If you declare a custom `JmsTemplate` bean, set the timeout directly on the bean since Boot properties may not be applied.
 
-### 9.3. Kiểm tra raw message mà không convert
+### 9.3. Inspecting Raw Messages Without Converting
 
 ```java
 import jakarta.jms.Message;
@@ -587,52 +587,52 @@ if (raw != null) {
 }
 ```
 
-`receive` vẫn **tiêu thụ message**. Nếu chỉ muốn quan sát, dùng `QueueBrowser` hoặc broker console; không nhầm nhận với peek.
+`receive` still **consumes the message**. If you only want to observe, use `QueueBrowser` or the broker console; do not confuse receiving with peeking.
 
-## 10. Bài thực hành tập trung
+## 10. Focused Practice Exercises
 
-1. **Default conversion:** gửi `String`, `byte[]`, `Map` vào các queue lab riêng. Nhận bằng `receiveAndConvert` và đối chiếu kiểu Java/body.
-2. **Properties sau converter:** gửi JSON `TextMessage` qua `convertAndSend` kèm MPP gắn `eventType` và `schemaVersion`; dùng `receiveSelectedAndConvert` để nhận.
-3. **Property sai kiểu:** đổi `setIntProperty("schemaVersion", 2)` thành `setStringProperty("schemaVersion", "2")`. Quan sát selector so sánh số không còn khớp.
-4. **Không có MPP:** gửi cùng JSON nhưng thiếu `eventType`. Message có thể vẫn nằm trong queue nếu selector của poller không khớp.
-5. **Timeout:** thử `receive-timeout=2s` và no-wait `0` trên queue trống. Xác nhận `null` không đồng nghĩa broker chết.
-6. **Raw vs converted:** xem raw `TextMessage` và typed properties với `receive`; so sánh dữ liệu trả về từ `receiveAndConvert`.
-7. **Jackson converter:** chuyển sang mục 7, gửi `OrderCreated`; xác minh `TextMessage` có JSON và `_type`, nhận lại record.
-8. **Lỗi type ID:** gửi message có `_type` không hợp lệ hoặc JSON sai. Quan sát conversion exception và kiểm tra ack/transaction trên broker test.
-9. **QoS:** dùng template có `setExplicitQosEnabled(true)`, TTL/priority; xem headers của message nhận. Không đặt `JMSExpiration` trong MPP.
-10. **Consumer cạnh tranh:** chạy một `@JmsListener` test cùng queue; cho thấy `receiveAndConvert` không nhất thiết nhận message khi listener đã lấy.
+1. **Default conversion:** send `String`, `byte[]`, and `Map` to separate lab queues. Receive with `receiveAndConvert` and compare Java types/bodies.
+2. **Properties after converter:** send a JSON `TextMessage` via `convertAndSend` with an MPP setting `eventType` and `schemaVersion`; use `receiveSelectedAndConvert` to receive it.
+3. **Wrong property type:** change `setIntProperty("schemaVersion", 2)` to `setStringProperty("schemaVersion", "2")`. Observe that a numeric comparison selector no longer matches.
+4. **Without MPP:** send the same JSON without `eventType`. The message may stay in the queue if the poller's selector does not match.
+5. **Timeout:** test `receive-timeout=2s` and no-wait `0` on an empty queue. Confirm `null` does not mean the broker is down.
+6. **Raw vs converted:** inspect the raw `TextMessage` and typed properties with `receive`; compare with the data returned from `receiveAndConvert`.
+7. **Jackson converter:** switch to Section 7, send `OrderCreated`; verify the `TextMessage` has JSON and `_type`, and receive back the record.
+8. **Type ID error:** send a message with an invalid `_type` or malformed JSON. Observe the conversion exception and check ack/transaction state on the test broker.
+9. **QoS:** use a template with `setExplicitQosEnabled(true)`, TTL/priority; inspect the received message's headers. Do not set `JMSExpiration` in MPP.
+10. **Competing consumers:** run a test `@JmsListener` on the same queue; observe that `receiveAndConvert` does not necessarily get the message once the listener takes it.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **MPP chạy trước hay sau converter?** — Sau `toMessage`, trước `send`.
-2. **`convertAndSend(dto)` có mặc định serialize JSON?** — Không.
-3. **`receiveAndConvert` trả DTO từ TextMessage JSON khi nào?** — Khi có converter phù hợp phía nhận.
-4. **`receiveAndConvert` trả null có nghĩa broker chết?** — Không.
-5. **`receiveAndConvert` có phải peek?** — Không; nó nhận/tiêu thụ message.
-6. **JMS selector có đọc JSON body trực tiếp không?** — Không theo JMS selector chuẩn.
-7. **Nên thiết lập TTL trong MPP bằng `JMSExpiration` không?** — Không; dùng producer QoS.
-8. **Vì sao không nên ghi DB trong MPP?** — Hook chạy trước send và không tự có atomicity với broker.
-9. **Khi cần BytesMessage đặc biệt, API nào phù hợp?** — `send` với `MessageCreator` hoặc converter riêng.
-10. **Vì sao không dùng polling auto-ack cho xử lý DB quan trọng?** — Message có thể đã ACK trước khi DB xử lý thành công.
+1. **Does MPP run before or after the converter?** — After `toMessage`, before `send`.
+2. **Does `convertAndSend(dto)` serialize to JSON by default?** — No.
+3. **When does `receiveAndConvert` return a DTO from a JSON TextMessage?** — When a matching converter is configured on the receiving side.
+4. **Does `receiveAndConvert` returning null mean the broker is dead?** — No.
+5. **Is `receiveAndConvert` a peek?** — No; it receives/consumes the message.
+6. **Can a JMS selector read the JSON body directly?** — Not under standard JMS selectors.
+7. **Should you set TTL in MPP using `JMSExpiration`?** — No; use producer QoS.
+8. **Why shouldn't you write to the DB inside MPP?** — The hook runs before send and has no atomicity with the broker.
+9. **When needing a special BytesMessage, which API fits?** — `send` with `MessageCreator` or a custom converter.
+10. **Why not use auto-ack polling for critical DB processing?** — The message may already be ACKed before DB processing succeeds.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-- [ ] Chọn `MessageConverter` phù hợp contract và được sử dụng nhất quán ở hai đầu.
-- [ ] Không mặc định `Serializable` DTO sẽ được gửi thành JSON.
-- [ ] Đặt typed metadata ở `MessagePostProcessor`, không parse body trong selector.
-- [ ] Không tự ép header do JMS provider sinh khi send.
-- [ ] Đặt priority/TTL/delivery mode qua template/producer QoS đúng cách.
-- [ ] Với polling, cấu hình receive timeout hữu hạn, xử lý `null` và lỗi converter.
-- [ ] Phân biệt `receive`, `receiveAndConvert` và `QueueBrowser`.
-- [ ] Không để smoke test competing với consumer production.
-- [ ] Cần reliable processing thì chọn listener/session transaction thay vì polling auto-ack tùy tiện.
-- [ ] Kiểm tra bean `JmsTemplate` thực tế khi Spring Boot auto-config và custom config cùng tồn tại.
-- [ ] Kiểm thử body type, JSON type mapping, selector, headers/properties và failure cases trên broker test.
+- [ ] Choose a `MessageConverter` matching the contract and apply it consistently on both ends.
+- [ ] Do not assume a `Serializable` DTO will be sent as JSON.
+- [ ] Set typed metadata in `MessagePostProcessor`; do not parse the body in selectors.
+- [ ] Do not force headers generated by the JMS provider on send.
+- [ ] Configure priority/TTL/delivery mode properly through template/producer QoS.
+- [ ] For polling, set a finite receive timeout, and handle `null` and converter errors.
+- [ ] Distinguish `receive`, `receiveAndConvert`, and `QueueBrowser`.
+- [ ] Do not let smoke tests compete with production consumers.
+- [ ] When reliable processing is required, choose listener/session transactions instead of ad-hoc auto-ack polling.
+- [ ] Verify the actual `JmsTemplate` bean when Spring Boot auto-config and custom config coexist.
+- [ ] Test body types, JSON type mappings, selectors, headers/properties, and failure cases on a test broker.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, message converter, listeners và transactions.
+- [Spring Framework — JMS Integration](https://docs.spring.io/spring-framework/reference/integration/jms.html): `JmsTemplate`, message converters, listeners, and transactions.
 - [Spring Framework 6.2 API — JmsTemplate](https://docs.spring.io/spring-framework/docs/6.2.0/javadoc-api/org/springframework/jms/core/JmsTemplate.html): `convertAndSend`, `receiveAndConvert`, `receiveSelectedAndConvert`.
-- [Spring Framework 6.2 API — MessagePostProcessor](https://docs.spring.io/spring-framework/docs/6.2.0/javadoc-api/org/springframework/jms/core/MessagePostProcessor.html): contract callback sau conversion.
+- [Spring Framework 6.2 API — MessagePostProcessor](https://docs.spring.io/spring-framework/docs/6.2.0/javadoc-api/org/springframework/jms/core/MessagePostProcessor.html): post-conversion callback contract.
 - [Spring Framework 6.2 API — MappingJackson2MessageConverter](https://docs.spring.io/spring-framework/docs/6.2.0/javadoc-api/org/springframework/jms/support/converter/MappingJackson2MessageConverter.html): JSON conversion, type mappings.
-- [Spring Boot — JMS Messaging](https://docs.spring.io/spring-boot/reference/messaging/jms.html): ActiveMQ Classic/Artemis starters và template auto-configuration.
+- [Spring Boot — JMS Messaging](https://docs.spring.io/spring-boot/reference/messaging/jms.html): ActiveMQ Classic/Artemis starters and template auto-configuration.

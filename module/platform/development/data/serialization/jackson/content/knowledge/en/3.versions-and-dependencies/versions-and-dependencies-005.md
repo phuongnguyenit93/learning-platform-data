@@ -1,12 +1,12 @@
-# Kiểm tra dependency bắc cầu trong ứng dụng có framework
+# Inspecting Transitive Dependencies in Framework-Based Applications
 
-Trong một ứng dụng Java dùng framework, thư viện Jackson thường không xuất hiện chỉ vì nhóm phát triển khai báo trực tiếp `jackson-databind`. Một starter, extension hoặc thư viện tích hợp có thể kéo Jackson vào thông qua nhiều cấp dependency. Các dependency được đưa vào theo cách đó gọi là **dependency bắc cầu (transitive dependency)**.
+In a Java application using a framework, Jackson libraries rarely appear solely because the development team directly declared `jackson-databind`. A starter, extension, or integration library can pull Jackson in across multiple dependency levels. Dependencies introduced this way are called **transitive dependencies**.
 
-Khi ứng dụng chạy, phiên bản Jackson thực tế là kết quả của quá trình phân giải dependency của Maven hoặc Gradle, kết hợp với các quy tắc quản lý phiên bản của framework. Vì vậy, muốn biết ứng dụng đang dùng Jackson phiên bản nào, cần xem dependency graph của đúng module và đúng classpath, tìm đường dẫn kéo thư viện vào, rồi xác định quy tắc nào đã chọn phiên bản cuối cùng.
+When the application runs, the actual Jackson version is the result of Maven or Gradle dependency resolution combined with the framework's version management rules. Therefore, to know which Jackson version an application is using, you need to inspect the dependency graph for the right module and the right classpath, trace the path pulling the library in, and identify which rule selected the final version.
 
-## 1. Dependency bắc cầu xuất hiện như thế nào?
+## 1. How do transitive dependencies appear?
 
-Giả sử một ứng dụng dùng web framework và khai báo một starter:
+Suppose an application uses a web framework and declares a starter:
 
 ```text
 my-application
@@ -17,29 +17,29 @@ my-application
             └── jackson-annotations
 ```
 
-Ứng dụng chỉ khai báo `web-starter`, nhưng graph có thể chứa `json-integration`, `jackson-databind`, `jackson-core` và `jackson-annotations`. Các thư viện ở những nhánh phía dưới là dependency bắc cầu của ứng dụng.
+The application only declares `web-starter`, yet the graph may contain `json-integration`, `jackson-databind`, `jackson-core`, and `jackson-annotations`. The libraries on those lower branches are transitive dependencies of the application.
 
-Trong hệ sinh thái Jackson 2.x, các artifact thường gặp gồm:
+In the Jackson 2.x ecosystem, common artifacts include:
 
-| Artifact | Vai trò |
+| Artifact | Role |
 |---|---|
-| `com.fasterxml.jackson.core:jackson-core` | API đọc và ghi JSON ở mức token, parser và generator. |
-| `com.fasterxml.jackson.core:jackson-annotations` | Các annotation như `@JsonProperty`, `@JsonIgnore` và `@JsonCreator`. |
-| `com.fasterxml.jackson.core:jackson-databind` | Ánh xạ JSON với đối tượng Java và cung cấp tree model qua `ObjectMapper`, `JsonNode`. |
-| `com.fasterxml.jackson.datatype:jackson-datatype-jsr310` | Hỗ trợ các kiểu ngày giờ Java Time như `LocalDate` và `Instant`. |
-| `com.fasterxml.jackson.datatype:jackson-datatype-jdk8` | Hỗ trợ một số kiểu Java 8 như `Optional`. |
-| `com.fasterxml.jackson.module:jackson-module-parameter-names` | Hỗ trợ lấy tên tham số constructor trong các trường hợp phù hợp. |
-| `com.fasterxml.jackson.module:jackson-module-kotlin` | Tích hợp Jackson với Kotlin. |
-| `com.fasterxml.jackson.dataformat:jackson-dataformat-yaml` | Đọc và ghi YAML thông qua hệ sinh thái Jackson. |
+| `com.fasterxml.jackson.core:jackson-core` | Token-level JSON reading/writing API, parser, and generator. |
+| `com.fasterxml.jackson.core:jackson-annotations` | Annotations such as `@JsonProperty`, `@JsonIgnore`, and `@JsonCreator`. |
+| `com.fasterxml.jackson.core:jackson-databind` | Mapping JSON to Java objects and providing the tree model via `ObjectMapper`, `JsonNode`. |
+| `com.fasterxml.jackson.datatype:jackson-datatype-jsr310` | Support for Java Time date/time types such as `LocalDate` and `Instant`. |
+| `com.fasterxml.jackson.datatype:jackson-datatype-jdk8` | Support for certain Java 8 types such as `Optional`. |
+| `com.fasterxml.jackson.module:jackson-module-parameter-names` | Support for obtaining constructor parameter names in appropriate cases. |
+| `com.fasterxml.jackson.module:jackson-module-kotlin` | Integration between Jackson and Kotlin. |
+| `com.fasterxml.jackson.dataformat:jackson-dataformat-yaml` | Reading and writing YAML through the Jackson ecosystem. |
 
-Không phải ứng dụng nào cũng cần tất cả artifact trên. Framework hoặc starter có thể chọn một tập module tùy theo tính năng mà nó cung cấp. Khi kiểm tra, cần phân biệt artifact mà ứng dụng trực tiếp khai báo với artifact được kéo vào qua một dependency khác.
+Not every application needs all of the artifacts above. A framework or starter may select a subset of modules depending on the features it provides. When inspecting, distinguish artifacts declared directly by the application from artifacts pulled in via another dependency.
 
-### 1.1. Direct dependency và transitive dependency
+### 1.1. Direct dependency vs. transitive dependency
 
-- **Direct dependency:** xuất hiện trực tiếp trong phần `dependencies` của module đang xét.
-- **Transitive dependency:** được một direct dependency hoặc một dependency bắc cầu khác khai báo kéo vào.
+- **Direct dependency:** appears directly in the `dependencies` section of the module being examined.
+- **Transitive dependency:** pulled in by a declaration in a direct dependency or another transitive dependency.
 
-Ví dụ với Maven:
+Maven example:
 
 ```xml
 <dependencies>
@@ -50,9 +50,9 @@ Ví dụ với Maven:
 </dependencies>
 ```
 
-Trong ví dụ này, starter web là direct dependency. Những thư viện JSON mà starter hoặc các thành phần nó sử dụng khai báo có thể là transitive dependency. Đường dẫn cụ thể phụ thuộc phiên bản Spring Boot và cấu hình build; không nên suy ra phiên bản hoặc danh sách artifact chỉ từ tên starter.
+In this example, the web starter is a direct dependency. The JSON libraries declared by the starter or its underlying components can be transitive dependencies. Exact paths depend on the Spring Boot version and build configuration; do not infer versions or artifact lists from the starter name alone.
 
-Với Gradle, ý nghĩa tương tự:
+With Gradle, the meaning is the same:
 
 ```kotlin
 dependencies {
@@ -60,46 +60,46 @@ dependencies {
 }
 ```
 
-`implementation` là dependency mà module khai báo trực tiếp. Những thư viện được starter yêu cầu sẽ xuất hiện ở các nhánh con trong graph đã phân giải.
+`implementation` is the dependency declared directly by the module. Libraries required by the starter appear in child branches of the resolved graph.
 
-### 1.2. Vì sao phải xem đúng classpath?
+### 1.2. Why inspect the right classpath?
 
-Một dự án có thể có nhiều tập dependency:
+A project can have multiple dependency sets:
 
-- `compileClasspath`: dependency phục vụ biên dịch mã nguồn chính.
-- `runtimeClasspath`: dependency cần có khi chạy ứng dụng.
-- `testCompileClasspath` hoặc `testCompileClasspath` tương ứng trong công cụ build: dependency phục vụ biên dịch test.
-- `testRuntimeClasspath`: dependency cần khi chạy test.
+- `compileClasspath`: dependencies used for compiling main source code.
+- `runtimeClasspath`: dependencies needed when running the application.
+- `testCompileClasspath` or the corresponding test compile classpath in the build tool: dependencies used for compiling tests.
+- `testRuntimeClasspath`: dependencies needed when running tests.
 
-Tên configuration cụ thể phụ thuộc build tool và plugin. Một thư viện có thể xuất hiện trong test nhưng không có trong runtime của ứng dụng, hoặc ngược lại. Nếu mục tiêu là tìm Jackson mà ứng dụng triển khai thực sự sử dụng, hãy ưu tiên kiểm tra runtime classpath của đúng module.
+Exact configuration names depend on the build tool and plugins. A library may appear in tests without being present in the application's runtime, or vice versa. If the goal is to find the Jackson version the deployed application actually uses, prioritize inspecting the runtime classpath of the right module.
 
-Với ứng dụng nhiều module, chạy lệnh ở root có thể hiển thị graph của nhiều module hoặc chỉ graph của project hiện tại tùy lệnh và cấu hình. Hãy xác định module chứa ứng dụng cần điều tra, rồi chỉ rõ module/configuration khi công cụ hỗ trợ.
+In multi-module applications, running a command at the root may display graphs for multiple modules or only the current project depending on the command and configuration. Identify the module containing the application under investigation, then specify the module/configuration when the tool supports it.
 
-## 2. Kiểm tra dependency graph bằng Maven
+## 2. Inspecting the dependency graph with Maven
 
-Maven Dependency Plugin cung cấp lệnh `dependency:tree` để hiển thị dependency theo cấu trúc cha-con. Đây thường là điểm bắt đầu tốt nhất khi cần tìm đường dẫn mà Jackson đi vào ứng dụng.
+The Maven Dependency Plugin provides the `dependency:tree` goal to display dependencies in a parent-child structure. This is usually the best starting point when tracing the path by which Jackson enters an application.
 
-### 2.1. Xem toàn bộ cây dependency
+### 2.1. Viewing the full dependency tree
 
-Tại thư mục chứa `pom.xml`, chạy Maven Wrapper nếu dự án có cung cấp:
+In the directory containing `pom.xml`, run the Maven Wrapper if the project provides one:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Trên Windows có thể dùng:
+On Windows, you can use:
 
 ```powershell
 ./mvnw.cmd dependency:tree
 ```
 
-Nếu dự án không có wrapper, dùng lệnh `mvn` đã cài trên máy:
+If the project does not have a wrapper, use the installed `mvn` command:
 
 ```bash
 mvn dependency:tree
 ```
 
-Output có dạng khái quát như sau:
+The output has the following general form:
 
 ```text
 com.example:orders-service:jar:1.0.0
@@ -110,42 +110,42 @@ com.example:orders-service:jar:1.0.0
          \- com.fasterxml.jackson.core:jackson-core:jar:<version>:compile
 ```
 
-Đây là sơ đồ minh họa, không phải cây cố định cho mọi phiên bản framework. Hãy đọc output thật của dự án để biết dependency cha trực tiếp và các phiên bản đã được Maven chọn.
+This is an illustrative diagram, not a fixed tree across all framework versions. Read your project's actual output to see the direct parent dependency and the versions Maven selected.
 
-Mỗi dòng thể hiện tọa độ artifact và scope. Một tọa độ Maven thường có dạng:
+Each line displays artifact coordinates and scope. Maven coordinates typically follow:
 
 ```text
 groupId:artifactId:type:version:scope
 ```
 
-Khi lần theo nhánh từ project xuống `jackson-databind`, ta biết thành phần nào đã đưa Jackson vào graph. Từ `jackson-databind`, tiếp tục kiểm tra các dependency của nó như `jackson-core` và `jackson-annotations`.
+Tracing the branch from the project down to `jackson-databind` reveals which component brought Jackson into the graph. From `jackson-databind`, continue inspecting its dependencies such as `jackson-core` and `jackson-annotations`.
 
-### 2.2. Lọc riêng Jackson
+### 2.2. Filtering specifically for Jackson
 
-Khi cây quá dài, có thể lọc theo artifact cần điều tra:
+When the tree is too long, filter by the artifact being investigated:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-databind
 ```
 
-Lệnh này tập trung vào `jackson-databind`. Có thể đổi artifact để kiểm tra module khác, chẳng hạn:
+This command focuses on `jackson-databind`. You can change the artifact to check other modules, for example:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-core
 ./mvnw dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-annotations
 ```
 
-Nếu cần xem các module Jackson thuộc nhiều group khác nhau, chạy cây đầy đủ rồi tìm các dòng có `com.fasterxml.jackson`, hoặc dùng bộ lọc nhiều tọa độ theo cú pháp hỗ trợ bởi phiên bản Maven Dependency Plugin đang dùng. Bộ lọc theo một artifact cụ thể thường dễ đọc hơn khi điều tra một xung đột.
+To inspect Jackson modules across multiple groups, run the full tree and search for lines containing `com.fasterxml.jackson`, or use a multi-coordinate filter according to the syntax supported by the Maven Dependency Plugin version in use. Filtering by a single specific artifact is usually easier to read when investigating a conflict.
 
-### 2.3. Hiển thị các phiên bản bị loại do xung đột
+### 2.3. Showing versions omitted due to conflicts
 
-Maven có thể gặp cùng một artifact với nhiều phiên bản trên các nhánh khác nhau. Dùng `-Dverbose` để hiển thị thêm các dependency bị loại trong quá trình mediation:
+Maven can encounter the same artifact with different versions across different branches. Use `-Dverbose` to additionally show dependencies omitted during mediation:
 
 ```bash
 ./mvnw dependency:tree -Dverbose -Dincludes=com.fasterxml.jackson.core:jackson-databind
 ```
 
-Output minh họa:
+Illustrative output:
 
 ```text
 com.example:orders-service:jar:1.0.0
@@ -156,20 +156,20 @@ com.example:orders-service:jar:1.0.0
       \- (com.fasterxml.jackson.core:jackson-databind:jar:2.x.a:compile - omitted for conflict with 2.x.b)
 ```
 
-Các phiên bản `2.x.a`, `2.x.b` ở đây chỉ là ký hiệu minh họa. Điều cần quan sát là:
+The versions `2.x.a` and `2.x.b` here are illustrative placeholders only. What to observe is:
 
-- Có bao nhiêu đường dẫn yêu cầu cùng artifact.
-- Phiên bản nào được giữ trong graph cuối cùng.
-- Phiên bản nào bị loại do conflict.
-- Nhánh nào khai báo phiên bản được chọn.
+- How many paths request the same artifact.
+- Which version is kept in the final graph.
+- Which version is omitted due to conflict.
+- Which branch declares the selected version.
 
-Maven thường áp dụng quy tắc **nearest definition**: dependency ở đường dẫn ngắn hơn được ưu tiên. Nếu các đường dẫn có cùng độ sâu, thứ tự khai báo có thể quyết định kết quả. Dependency được khai báo trực tiếp ở project thường có lợi thế vì ở độ sâu gần nhất. `dependencyManagement` có thể quản lý phiên bản được dùng cho dependency trong graph, nên không thể chỉ nhìn số cấp để giải thích mọi kết quả.
+Maven generally applies the **nearest definition** rule: a dependency on a shorter path takes precedence. If paths have the same depth, declaration order can decide the outcome. Dependencies declared directly in the project typically have an advantage by sitting at the nearest depth. `dependencyManagement` can govern the version used for dependencies in the graph, so path depth alone cannot explain every outcome.
 
-### 2.4. Kiểm tra phiên bản do BOM hoặc parent POM quản lý
+### 2.4. Checking versions managed by a BOM or parent POM
 
-Framework thường cung cấp BOM (Bill of Materials) để quản lý một tập phiên bản thư viện tương thích. Với Spring Boot, `spring-boot-dependencies` là BOM quản lý nhiều dependency, trong đó có các thư viện Jackson theo phiên bản Spring Boot tương ứng.
+Frameworks often provide a BOM (Bill of Materials) to manage a compatible set of library versions. With Spring Boot, `spring-boot-dependencies` is the BOM managing many dependencies, including Jackson libraries matching the corresponding Spring Boot version.
 
-Nếu dự án dùng Spring Boot parent, phần parent có thể trông như sau:
+If the project uses the Spring Boot parent, the parent section may look like:
 
 ```xml
 <parent>
@@ -180,9 +180,9 @@ Nếu dự án dùng Spring Boot parent, phần parent có thể trông như sau
 </parent>
 ```
 
-Parent này cung cấp dependency management và các cấu hình build mặc định của Spring Boot. Khi đó, một dependency không khai báo version vẫn có thể nhận phiên bản từ dependency management.
+This parent supplies dependency management and Spring Boot's default build settings. With it, a dependency declared without a version can still receive a version from dependency management.
 
-Nếu không dùng parent, dự án có thể import BOM trong `dependencyManagement`:
+If not using a parent, the project can import the BOM inside `dependencyManagement`:
 
 ```xml
 <dependencyManagement>
@@ -198,50 +198,50 @@ Nếu không dùng parent, dự án có thể import BOM trong `dependencyManage
 </dependencyManagement>
 ```
 
-Để xem POM hiệu lực sau khi kế thừa parent, import BOM và áp dụng profile, chạy:
+To inspect the effective POM after inheriting the parent, importing BOMs, and applying profiles, run:
 
 ```bash
 ./mvnw help:effective-pom -Doutput=target/effective-pom.xml
 ```
 
-Tìm `jackson-databind`, `jackson-core`, `jackson-annotations` và các module liên quan trong `effective-pom.xml`. Phần `dependencyManagement` cho biết phiên bản được quản lý sau khi Maven hợp nhất cấu hình.
+Search for `jackson-databind`, `jackson-core`, `jackson-annotations`, and related modules in `effective-pom.xml`. The `dependencyManagement` section shows the managed versions after Maven merges configurations.
 
-Phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- `dependencyManagement` quản lý version, scope hoặc thông tin dependency khi dependency đó được khai báo hoặc được kéo vào; nó không tự thêm mọi dependency được liệt kê vào classpath.
-- `dependencies` khai báo dependency mà module thực sự cần. Dependency có thể được thêm trực tiếp hoặc xuất hiện bắc cầu qua một dependency khác.
+- `dependencyManagement` manages versions, scopes, or dependency details when a dependency is declared or pulled in; it does not automatically add every listed dependency to the classpath.
+- `dependencies` declares the dependencies the module actually needs. A dependency may be added directly or appear transitively via another dependency.
 
-### 2.5. Phân biệt scope
+### 2.5. Distinguishing scopes
 
-Maven có các scope như `compile`, `provided`, `runtime`, `test` và `system`. Scope ảnh hưởng việc dependency xuất hiện ở classpath nào và có được đóng gói hay không. Vì vậy, một artifact xuất hiện trong cây dependency không đồng nghĩa nó chắc chắn có mặt trong môi trường chạy cuối cùng.
+Maven has scopes such as `compile`, `provided`, `runtime`, `test`, and `system`. Scope affects which classpath a dependency appears on and whether it gets packaged. Therefore, an artifact appearing in the dependency tree does not guarantee it is present in the final runtime environment.
 
-Để tập trung vào dependency cần khi chạy, có thể dùng:
+To focus on dependencies needed at runtime, you can use:
 
 ```bash
 ./mvnw dependency:tree -Dscope=runtime
 ```
 
-Nếu kết quả khác cây mặc định, hãy xác định sự khác nhau có đến từ scope hay không trước khi kết luận rằng dependency đã biến mất.
+If the result differs from the default tree, verify whether the difference comes from scope before concluding that a dependency has disappeared.
 
-## 3. Kiểm tra dependency graph bằng Gradle
+## 3. Inspecting the dependency graph with Gradle
 
-Gradle cung cấp task `dependencies` để in dependency graph của một configuration và `dependencyInsight` để giải thích vì sao một dependency được chọn.
+Gradle provides the `dependencies` task to print the dependency graph of a configuration and `dependencyInsight` to explain why a dependency was selected.
 
-### 3.1. Xem runtimeClasspath
+### 3.1. Viewing runtimeClasspath
 
-Tại thư mục dự án có `gradlew`, chạy:
+In the project directory containing `gradlew`, run:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 ./gradlew.bat dependencies --configuration runtimeClasspath
 ```
 
-Output minh họa:
+Illustrative output:
 
 ```text
 runtimeClasspath
@@ -252,20 +252,20 @@ runtimeClasspath
                \--- com.fasterxml.jackson.core:jackson-core:<selected-version>
 ```
 
-Ký hiệu `+---`, `\\---` thể hiện các nhánh trong graph. Gradle cũng có thể hiển thị yêu cầu phiên bản và phiên bản đã chọn, ví dụ `requested -> selected`, hoặc các dấu hiệu liên quan đến constraint và conflict resolution.
+The `+---` and `\---` symbols represent branches in the graph. Gradle can also display requested and selected versions, e.g., `requested -> selected`, or indicators related to constraints and conflict resolution.
 
-Nếu cần điều tra classpath khác, đổi configuration:
+If another classpath needs investigation, change the configuration:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Hãy chọn configuration đúng với câu hỏi. Khi điều tra lỗi chỉ xuất hiện lúc khởi chạy ứng dụng, `runtimeClasspath` thường có ý nghĩa hơn `testRuntimeClasspath`.
+Choose the configuration matching your question. When investigating errors that occur only at application startup, `runtimeClasspath` is usually more informative than `testRuntimeClasspath`.
 
-### 3.2. Dùng dependencyInsight để biết vì sao phiên bản được chọn
+### 3.2. Using dependencyInsight to understand why a version was selected
 
-`dependencyInsight` tập trung vào một dependency và giải thích các đường dẫn yêu cầu cũng như lý do chọn phiên bản:
+`dependencyInsight` focuses on a single dependency and explains the request paths as well as the reason for version selection:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -273,30 +273,30 @@ Hãy chọn configuration đúng với câu hỏi. Khi điều tra lỗi chỉ x
     --configuration runtimeClasspath
 ```
 
-Ví dụ output có thể cho thấy một phiên bản được chọn vì conflict resolution, dependency constraint, platform hoặc một quy tắc khác trong build. Nội dung chính xác tùy graph và phiên bản Gradle.
+For example, the output can show that a version was selected due to conflict resolution, a dependency constraint, a platform, or another rule in the build. Exact details depend on the graph and Gradle version.
 
-Có thể chạy riêng cho các artifact cốt lõi:
+You can run it separately for core artifacts:
 
 ```bash
 ./gradlew dependencyInsight --dependency jackson-core --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency jackson-annotations --configuration runtimeClasspath
 ```
 
-Đọc output theo thứ tự:
+Read the output in order:
 
-1. Xác nhận configuration đang được kiểm tra.
-2. Xác định module và phiên bản cuối cùng được chọn.
-3. Tìm các dependency yêu cầu phiên bản khác.
-4. Đọc phần selection reason để biết phiên bản được chọn do conflict resolution, constraint, platform, rule hay khai báo trực tiếp.
-5. Lần theo đường dẫn quay về dependency gốc hoặc framework starter.
+1. Confirm the configuration being inspected.
+2. Identify the module and final selected version.
+3. Look for dependencies requesting other versions.
+4. Read the selection reason to see whether the version was chosen via conflict resolution, constraint, platform, rule, or direct declaration.
+5. Trace paths back to root dependencies or framework starters.
 
-Gradle thường giải quyết conflict phiên bản module bằng cách chọn phiên bản phù hợp theo quy tắc resolution của nó; hành vi này khác quy tắc nearest definition của Maven. Vì vậy, không nên áp dụng cách giải thích Maven cho output Gradle.
+Gradle generally resolves module version conflicts by selecting a suitable version according to its resolution rules; this behavior differs from Maven's nearest definition rule. Therefore, do not apply Maven explanations to Gradle output.
 
-### 3.3. Kiểm tra dependency constraint và platform
+### 3.3. Checking dependency constraints and platforms
 
-Gradle có thể quản lý phiên bản qua platform hoặc constraint. Một platform chứa các dependency constraint, thường được dùng để căn chỉnh phiên bản của một nhóm thư viện.
+Gradle can manage versions via platforms or constraints. A platform contains dependency constraints, typically used to align versions of a group of libraries.
 
-Ví dụ khai báo Jackson BOM trực tiếp trong Gradle:
+Example declaring the Jackson BOM directly in Gradle:
 
 ```kotlin
 dependencies {
@@ -307,11 +307,11 @@ dependencies {
 }
 ```
 
-`<jackson-version>` là placeholder; hãy dùng phiên bản đã được chọn và kiểm tra tương thích với framework của dự án. Khi platform cung cấp constraint, các dependency tương ứng có thể không cần ghi version riêng.
+`<jackson-version>` is a placeholder; use a version selected and verified for compatibility with the project's framework. When the platform supplies constraints, corresponding dependencies do not need separate versions specified.
 
-Trong ứng dụng Spring Boot, phiên bản dependency thường đã được quản lý bởi BOM của Spring Boot thông qua plugin dependency management hoặc native Gradle platform. Nếu dự án đã dùng cơ chế đó, hãy kiểm tra BOM đang có hiệu lực trước khi thêm một Jackson BOM riêng. Hai bộ quản lý phiên bản có thể tạo ra kết quả khác với ý định ban đầu.
+In Spring Boot applications, dependency versions are usually already managed by Spring Boot's BOM via the dependency management plugin or a native Gradle platform. If the project already uses that mechanism, inspect the active BOM before adding a separate Jackson BOM. Two version managers can produce results different from the original intent.
 
-Ví dụ với native platform, khi dự án chủ động quản lý BOM của Spring Boot:
+Example with a native platform when the project actively manages the Spring Boot BOM:
 
 ```kotlin
 dependencies {
@@ -320,87 +320,87 @@ dependencies {
 }
 ```
 
-Nếu Spring Boot Gradle plugin và dependency management plugin đã tự áp dụng BOM theo cấu hình dự án, không cần khai báo lặp lại chỉ để xem version. Hãy đọc `build.gradle` hoặc `build.gradle.kts` và output `dependencyInsight` để xác nhận cơ chế thực tế.
+If the Spring Boot Gradle plugin and dependency management plugin already apply the BOM per project setup, do not redeclare it just to inspect versions. Read `build.gradle` or `build.gradle.kts` and `dependencyInsight` output to confirm the active mechanism.
 
-## 4. Hiểu vai trò của framework trong việc chọn phiên bản Jackson
+## 4. Understanding the framework's role in selecting Jackson versions
 
-Framework thường cố gắng cung cấp một tập dependency đã được kiểm thử cùng nhau. Vì vậy, starter hoặc BOM của framework có thể quản lý phiên bản Jackson thay cho từng module ứng dụng.
+Frameworks typically aim to supply a set of dependencies tested together. Therefore, a framework starter or BOM may manage Jackson versions on behalf of individual application modules.
 
-### 4.1. Starter không phải là phiên bản Jackson
+### 4.1. A starter is not a Jackson version
 
-Khi khai báo một starter, ứng dụng đang chọn một nhóm tính năng của framework. Starter có thể đưa vào một JSON integration module, và module đó lại phụ thuộc vào Jackson. Phiên bản Jackson được chọn còn phụ thuộc dependency management và các dependency khác trong toàn bộ graph.
+When declaring a starter, the application selects a group of framework features. The starter may bring in a JSON integration module, which in turn depends on Jackson. The selected Jackson version also depends on dependency management and other dependencies across the entire graph.
 
-Do đó, các nhận định sau không đủ để kết luận phiên bản thực tế:
+Consequently, the following statements are insufficient to determine the actual version:
 
-- Chỉ biết tên starter.
-- Chỉ biết version của `jackson-databind` trong một file build khác.
-- Chỉ nhìn version được ghi trong một thư viện con.
-- Chỉ kiểm tra `compileClasspath` trong khi lỗi xảy ra lúc runtime.
+- Knowing only the starter name.
+- Knowing only the `jackson-databind` version in another build file.
+- Looking only at the version written inside a child library.
+- Inspecting only `compileClasspath` when the error happens at runtime.
 
-Hãy xem graph đã phân giải của module chạy ứng dụng.
+Inspect the resolved graph of the module running the application.
 
-### 4.2. Framework BOM và Jackson BOM
+### 4.2. Framework BOM and Jackson BOM
 
-BOM là một POM hoặc platform tập hợp quy tắc quản lý version. Framework BOM thường quản lý nhiều thư viện thuộc một hệ sinh thái; Jackson BOM quản lý các artifact trong hệ sinh thái Jackson.
+A BOM is a POM or platform aggregating version management rules. A framework BOM typically manages many libraries across an ecosystem; the Jackson BOM manages artifacts within the Jackson ecosystem.
 
-Trong một ứng dụng dùng framework, ưu tiên hiểu và sử dụng cơ chế quản lý dependency mà framework khuyến nghị. Ví dụ, nếu Spring Boot quản lý Jackson qua `spring-boot-dependencies`, việc tự ghi đè riêng `jackson-databind` có thể làm các module Jackson hoặc thư viện tích hợp khác không còn ở tập phiên bản mà framework đã kiểm thử.
+In a framework-based application, prefer understanding and using the dependency management mechanism recommended by the framework. For instance, if Spring Boot manages Jackson via `spring-boot-dependencies`, manually overriding `jackson-databind` alone can put other Jackson modules or integrating libraries out of the version set tested by the framework.
 
-Nếu cần nâng Jackson vì một yêu cầu cụ thể, hãy xác định trước:
+If Jackson needs to be upgraded for a specific requirement, determine upfront:
 
-- Phiên bản framework và BOM đang quản lý dependency.
-- Những artifact Jackson nào xuất hiện trong runtime graph.
-- Framework có cung cấp property hoặc cơ chế override được hỗ trợ hay không.
-- Tất cả module Jackson liên quan có được căn chỉnh phiên bản hay không.
-- Các thư viện tích hợp khác có tương thích với phiên bản mới hay không.
+- Which framework version and BOM manage dependencies.
+- Which Jackson artifacts appear in the runtime graph.
+- Whether the framework provides a supported property or override mechanism.
+- Whether all related Jackson modules are version-aligned.
+- Whether other integration libraries are compatible with the new version.
 
-Không nên chỉ nâng một artifact theo số phiên bản mới nhất tìm thấy. Với Jackson 2.x, dùng BOM phù hợp giúp giữ các artifact Jackson ở một tập phiên bản nhất quán.
+Do not upgrade a single artifact simply to the latest version number found. With Jackson 2.x, using an appropriate BOM keeps Jackson artifacts in a consistent version set.
 
-## 5. Nhận diện xung đột và dấu hiệu lệch phiên bản
+## 5. Identifying conflicts and signs of version skew
 
-Một dependency graph có thể chứa nhiều yêu cầu version cho cùng một artifact. Công cụ build thường giải quyết conflict và chọn một version, nhưng việc build thành công chưa chứng minh mọi thành phần đều tương thích ở runtime.
+A dependency graph can contain multiple version requests for the same artifact. Build tools usually resolve conflicts and select one version, yet a successful build does not prove all components are compatible at runtime.
 
-### 5.1. Một số dấu hiệu thường gặp
+### 5.1. Common signs
 
-- Maven hiển thị các dòng `omitted for conflict with ...` trong cây verbose.
-- Gradle hiển thị `requested -> selected` hoặc selection reason trong `dependencyInsight`.
-- `jackson-databind`, `jackson-core` và `jackson-annotations` được quản lý bởi các nguồn version khác nhau.
-- Ứng dụng biên dịch được nhưng gặp `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi linkage khi chạy.
-- Một module Jackson cần thiết không có trong runtime classpath.
-- Kết quả test khác với ứng dụng đóng gói vì test runtime và runtime của ứng dụng có graph khác nhau.
+- Maven displays `omitted for conflict with ...` lines in the verbose tree.
+- Gradle displays `requested -> selected` or selection reasons in `dependencyInsight`.
+- `jackson-databind`, `jackson-core`, and `jackson-annotations` are managed by different version sources.
+- The application compiles yet hits `NoSuchMethodError`, `NoClassDefFoundError`, or linkage errors at runtime.
+- A required Jackson module is missing from the runtime classpath.
+- Test results differ from the packaged application because test runtime and application runtime have different graphs.
 
-Các dấu hiệu này giúp khoanh vùng, nhưng mỗi exception còn có thể do classloader, artifact đóng gói hoặc phiên bản thực tế trên môi trường triển khai. Hãy đối chiếu graph với nội dung artifact được triển khai.
+These signs help narrow down the issue, though each exception can also stem from classloaders, packaged artifacts, or actual versions in the deployment environment. Cross-check the graph against the contents of the deployed artifact.
 
-### 5.2. Kiểm tra cả nhóm artifact, không chỉ databind
+### 5.2. Inspecting the full artifact group, not just databind
 
-Một lỗi được biểu hiện tại `ObjectMapper` có thể liên quan đến `jackson-core`, `jackson-annotations` hoặc module datatype. Vì vậy, ngoài `jackson-databind`, hãy kiểm tra các artifact cốt lõi và module mà ứng dụng thực sự sử dụng.
+An error surfacing in `ObjectMapper` can involve `jackson-core`, `jackson-annotations`, or a datatype module. Thus, in addition to `jackson-databind`, check the core artifacts and modules the application actually uses.
 
-Ví dụ, nếu DTO có `LocalDate` hoặc `Instant`, ứng dụng có thể cần `jackson-datatype-jsr310` và cấu hình đăng ký module phù hợp. Việc thấy `jackson-databind` trong graph không tự động chứng minh mọi kiểu dữ liệu đã có module hỗ trợ tương ứng.
+For example, if a DTO contains `LocalDate` or `Instant`, the application may need `jackson-datatype-jsr310` and proper module registration. Seeing `jackson-databind` in the graph does not automatically prove every data type has its corresponding support module.
 
-### 5.3. Graph build và nội dung triển khai
+### 5.3. Build graph vs. deployment contents
 
-Dependency graph mô tả kết quả phân giải của build. Trong một số môi trường, classpath thực tế còn chịu ảnh hưởng của packaging, application server, plugin system, container image hoặc classloader riêng.
+The dependency graph describes the build's resolution result. In some environments, the actual classpath is also influenced by packaging, application servers, plugin systems, container images, or custom classloaders.
 
-Với Spring Boot executable JAR, có thể xem danh sách thư viện đóng gói bằng:
+For a Spring Boot executable JAR, you can inspect the packaged library list with:
 
 ```bash
 jar tf build/libs/application.jar
 ```
 
-Hoặc với Maven:
+Or with Maven:
 
 ```bash
 jar tf target/application.jar
 ```
 
-Tìm các file dưới `BOOT-INF/lib/` để xem thư viện đã được đóng gói trong executable JAR. Tên file thường chứa artifact và version. Đối với WAR hoặc ứng dụng chạy trong application server, cần xem cách đóng gói và quy tắc classloader của môi trường đó; thư viện do server cung cấp có thể ảnh hưởng classpath thực tế.
+Look for files under `BOOT-INF/lib/` to see the libraries packaged inside the executable JAR. Filenames usually contain the artifact and version. For WARs or applications running in an application server, check the packaging layout and the server's classloader rules; libraries provided by the server can affect the actual classpath.
 
-## 6. Điều chỉnh dependency sau khi đã xác định nguyên nhân
+## 6. Adjusting dependencies after identifying the cause
 
-Chỉ sửa dependency sau khi đã biết artifact nào được kéo vào, đường dẫn nào yêu cầu version nào và framework đang quản lý phiên bản ra sao.
+Modify dependencies only after knowing which artifacts are pulled in, which paths request which versions, and how the framework manages versions.
 
-### 6.1. Ưu tiên cơ chế quản lý version của framework
+### 6.1. Prefer the framework's version management mechanism
 
-Nếu ứng dụng dùng Spring Boot parent hoặc BOM, thông thường nên để BOM quản lý version Jackson. Dependency trực tiếp có thể không cần version:
+If the application uses the Spring Boot parent or BOM, it is usually best to let the BOM manage Jackson versions. Direct dependencies can omit versions:
 
 ```xml
 <dependency>
@@ -409,9 +409,9 @@ Nếu ứng dụng dùng Spring Boot parent hoặc BOM, thông thường nên đ
 </dependency>
 ```
 
-Đây là ví dụ về cách khai báo khi dependency management đã cung cấp version. Không tự bỏ version khỏi dự án nếu dự án chưa có parent, BOM hoặc cơ chế quản lý tương đương.
+This is an example of declaring a dependency when dependency management already supplies the version. Do not remove versions in a project unless it has a parent, BOM, or equivalent management mechanism.
 
-Nếu framework không quản lý Jackson, có thể import Jackson BOM trong Maven:
+If the framework does not manage Jackson, you can import the Jackson BOM in Maven:
 
 ```xml
 <dependencyManagement>
@@ -427,11 +427,11 @@ Nếu framework không quản lý Jackson, có thể import Jackson BOM trong Ma
 </dependencyManagement>
 ```
 
-Sau đó khai báo các module Jackson cần dùng mà không phải lặp lại version ở từng dependency. Khi framework đã có BOM riêng, hãy kiểm tra cách framework hỗ trợ override trước khi bổ sung BOM khác.
+Then declare the needed Jackson modules without repeating versions on each dependency. When the framework already has its own BOM, check how the framework supports overrides before adding another BOM.
 
-### 6.2. Tránh khai báo version rời rạc cho từng module
+### 6.2. Avoid declaring scattered versions per module
 
-Ví dụ không nên quản lý độc lập từng artifact nếu chúng thuộc cùng một bộ phiên bản:
+For example, avoid managing individual artifacts independently when they belong to the same version set:
 
 ```xml
 <dependency>
@@ -446,11 +446,11 @@ Ví dụ không nên quản lý độc lập từng artifact nếu chúng thuộ
 </dependency>
 ```
 
-Việc ghi version thủ công cho nhiều module dễ tạo trạng thái lệch khi một module được cập nhật mà module khác bị bỏ lại. BOM hoặc cơ chế dependency management tập trung giúp giảm rủi ro này.
+Manually specifying versions across multiple modules easily creates skew when one module is updated while another is left behind. A BOM or centralized dependency management reduces this risk.
 
-### 6.3. Dùng exclusion khi một nhánh thực sự không cần dependency
+### 6.3. Using exclusions when a branch genuinely does not need a dependency
 
-Maven cho phép loại một dependency bắc cầu trên một cạnh cụ thể:
+Maven allows excluding a transitive dependency along a specific edge:
 
 ```xml
 <dependency>
@@ -466,7 +466,7 @@ Maven cho phép loại một dependency bắc cầu trên một cạnh cụ th�
 </dependency>
 ```
 
-Trong Gradle:
+In Gradle:
 
 ```kotlin
 dependencies {
@@ -476,55 +476,55 @@ dependencies {
 }
 ```
 
-Exclusion chỉ tác động đến nhánh được cấu hình. Nếu một dependency khác vẫn yêu cầu `jackson-databind`, artifact có thể tiếp tục xuất hiện trong graph. Sau khi exclusion, phải chạy lại cây dependency để xác nhận kết quả.
+An exclusion only affects the configured branch. If another dependency still requires `jackson-databind`, the artifact can continue appearing in the graph. After excluding, re-run the dependency tree to confirm the result.
 
-Không loại `jackson-core` hoặc `jackson-annotations` chỉ vì chúng xuất hiện nhiều lần trong cây. Đây là dependency nền tảng của Jackson Databind. Exclusion không phù hợp có thể làm ứng dụng thiếu class hoặc method khi chạy.
+Do not exclude `jackson-core` or `jackson-annotations` merely because they appear multiple times in the tree. These are foundational dependencies of Jackson Databind. Improper exclusions can leave the application missing classes or methods at runtime.
 
-### 6.4. Hạn chế ép version toàn cục khi chưa hiểu graph
+### 6.4. Limit global version forcing before understanding the graph
 
-Maven có thể dùng dependency management để kiểm soát version; Gradle có thể dùng constraints, platform, resolution strategy hoặc `force`. Các cách ép version toàn cục có thể giải quyết một conflict trước mắt nhưng cũng có thể phá vỡ giả định tương thích của framework hoặc thư viện khác.
+Maven can use dependency management to control versions; Gradle can use constraints, platforms, resolution strategies, or `force`. Global version-forcing techniques can resolve an immediate conflict yet also break compatibility assumptions of frameworks or other libraries.
 
-Trước khi ép version, hãy xác định lý do cần thay đổi và kiểm tra toàn bộ nhóm artifact liên quan. Sau khi sửa, chạy lại `dependency:tree` hoặc `dependencyInsight` để chứng minh graph đã chọn phiên bản mong muốn. Tiếp đó, kiểm tra build và chạy ứng dụng trong cấu hình tương ứng.
+Before forcing a version, identify why the change is needed and inspect the entire related artifact group. After making the edit, re-run `dependency:tree` or `dependencyInsight` to prove the graph selected the desired version. Next, verify building and running the application in the target configuration.
 
-## 7. Quy trình điều tra thực tế
+## 7. Practical investigation workflow
 
-Khi một ứng dụng framework có lỗi liên quan đến Jackson hoặc cần biết Jackson được kéo vào từ đâu, có thể làm theo trình tự sau:
+When a framework application hits a Jackson-related error or you need to know where Jackson is pulled in from, follow this sequence:
 
-1. **Xác định module ứng dụng.** Tìm module chứa entry point hoặc module được đóng gói để triển khai.
-2. **Xác định build tool.** Đọc `pom.xml`, `build.gradle` hoặc `build.gradle.kts` của module và các cấu hình parent/plugin liên quan.
-3. **Chọn runtime graph.** Với Maven, chạy `dependency:tree`; với Gradle, chạy `dependencies --configuration runtimeClasspath`.
-4. **Tìm artifact Jackson.** Tìm `jackson-databind`, `jackson-core`, `jackson-annotations` và các module datatype/dataformat đang dùng.
-5. **Lần theo đường dẫn.** Xác định starter, framework integration hoặc thư viện nào đưa mỗi artifact vào.
-6. **Tìm version được chọn.** Dùng Maven `-Dverbose` hoặc Gradle `dependencyInsight` để hiểu conflict và selection reason.
-7. **Kiểm tra dependency management.** Xem parent POM, imported BOM, Gradle platform và constraint có hiệu lực.
-8. **So sánh các module Jackson.** Xác nhận các artifact liên quan được căn chỉnh theo cơ chế version management dự định.
-9. **Kiểm tra gói triển khai nếu cần.** Đối chiếu runtime graph với JAR/WAR hoặc classpath của môi trường thực tế.
-10. **Điều chỉnh có chủ đích rồi kiểm tra lại.** Ưu tiên cơ chế quản lý version của framework; chỉ dùng exclusion hoặc override khi đã xác định nguyên nhân.
+1. **Identify the application module.** Locate the module containing the entry point or the module packaged for deployment.
+2. **Identify the build tool.** Read the module's `pom.xml`, `build.gradle`, or `build.gradle.kts` and relevant parent/plugin configurations.
+3. **Select the runtime graph.** With Maven, run `dependency:tree`; with Gradle, run `dependencies --configuration runtimeClasspath`.
+4. **Locate Jackson artifacts.** Find `jackson-databind`, `jackson-core`, `jackson-annotations`, and any datatype/dataformat modules in use.
+5. **Trace the path.** Identify which starter, framework integration, or library introduces each artifact.
+6. **Find the selected version.** Use Maven `-Dverbose` or Gradle `dependencyInsight` to understand conflicts and selection reasons.
+7. **Check dependency management.** Inspect the active parent POM, imported BOMs, Gradle platforms, and constraints.
+8. **Compare Jackson modules.** Confirm related artifacts are aligned under the intended version management mechanism.
+9. **Inspect the deployment package if needed.** Cross-check the runtime graph against the JAR/WAR or real environment classpath.
+10. **Adjust intentionally and re-verify.** Prefer the framework's version management mechanism; use exclusions or overrides only after identifying the root cause.
 
-### Bảng lệnh tra cứu nhanh
+### Quick lookup command table
 
-| Mục đích | Maven | Gradle |
+| Purpose | Maven | Gradle |
 |---|---|---|
-| Xem graph dependency | `./mvnw dependency:tree` | `./gradlew dependencies --configuration runtimeClasspath` |
-| Tìm một artifact | `./mvnw dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-databind` | `./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath` |
-| Xem conflict | `./mvnw dependency:tree -Dverbose` | `dependencyInsight` và đọc selection reason |
-| Kiểm tra runtime | `./mvnw dependency:tree -Dscope=runtime` | `dependencies --configuration runtimeClasspath` |
-| Xem cấu hình version hiệu lực | `./mvnw help:effective-pom` | Xem platform, constraints và kết quả `dependencyInsight` |
+| View dependency graph | `./mvnw dependency:tree` | `./gradlew dependencies --configuration runtimeClasspath` |
+| Find an artifact | `./mvnw dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-databind` | `./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath` |
+| View conflicts | `./mvnw dependency:tree -Dverbose` | `dependencyInsight` and read selection reason |
+| Check runtime | `./mvnw dependency:tree -Dscope=runtime` | `dependencies --configuration runtimeClasspath` |
+| View effective version config | `./mvnw help:effective-pom` | Inspect platforms, constraints, and `dependencyInsight` output |
 
-## 8. Những hiểu lầm thường gặp
+## 8. Common misconceptions
 
-**“Tôi không khai báo Jackson nên ứng dụng không dùng Jackson.”** Không đúng. Một starter hoặc thư viện tích hợp có thể đưa Jackson vào dưới dạng dependency bắc cầu. Dependency graph mới cho biết kết quả thực tế.
+**"I didn't declare Jackson, so the application doesn't use Jackson."** Incorrect. A starter or integration library can bring Jackson in as a transitive dependency. Only the dependency graph reveals the actual outcome.
 
-**“Version trong một dependency con là version ứng dụng đang chạy.”** Chưa chắc. Maven và Gradle đều có cơ chế phân giải conflict và quản lý version. Version yêu cầu ở một nhánh có thể không phải version được chọn cuối cùng.
+**"The version in a child dependency is the version the application runs."** Not necessarily. Maven and Gradle both have conflict resolution and version management mechanisms. A version requested on one branch may not be the version ultimately selected.
 
-**“Có `jackson-databind` nghĩa là đã có đủ mọi module Jackson.”** Không đúng. Các module như Java Time, Kotlin hoặc YAML là artifact riêng và chỉ xuất hiện khi dependency graph đưa chúng vào.
+**"Having `jackson-databind` means every Jackson module is present."** Incorrect. Modules such as Java Time, Kotlin, or YAML are separate artifacts and only appear if the dependency graph includes them.
 
-**“Build thành công chứng minh runtime không có xung đột.”** Không đủ. Lỗi linkage hoặc khác biệt classloader có thể chỉ xuất hiện khi chạy hoặc khi triển khai vào môi trường cụ thể.
+**"A successful build proves there are no runtime conflicts."** Insufficient. Linkage errors or classloader differences may appear only at runtime or when deployed to a specific environment.
 
-**“Có thể loại một bản Jackson khỏi một nhánh để loại nó khỏi toàn ứng dụng.”** Không nhất thiết. Dependency khác có thể vẫn yêu cầu cùng artifact; exclusion thường áp dụng cho nhánh khai báo nó.
+**"Excluding a Jackson version from one branch removes it from the entire application."** Not necessarily. Another dependency may still request the same artifact; exclusions typically apply only to the branch declaring them.
 
-**“Framework nào cũng kéo cùng một cây Jackson.”** Không đúng. Graph phụ thuộc phiên bản framework, starter, plugin, BOM, cấu hình và các dependency trực tiếp khác của ứng dụng.
+**"Every framework pulls in the same Jackson tree."** Incorrect. The graph depends on framework version, starters, plugins, BOMs, configuration, and other direct dependencies of the application.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra dependency bắc cầu là việc đọc graph đã được Maven hoặc Gradle phân giải, xác định đường dẫn đưa Jackson vào, rồi tìm quy tắc quản lý phiên bản của framework. Maven `dependency:tree` và `help:effective-pom`, cùng Gradle `dependencies` và `dependencyInsight`, cung cấp bằng chứng cần thiết để hiểu runtime classpath. Khi đã rõ graph, hãy căn chỉnh các module Jackson theo BOM hoặc dependency management phù hợp và chỉ điều chỉnh exclusion/override khi có nguyên nhân cụ thể.
+Inspecting transitive dependencies means reading the graph resolved by Maven or Gradle, tracing the path introducing Jackson, and identifying the framework's version management rules. Maven `dependency:tree` and `help:effective-pom`, alongside Gradle `dependencies` and `dependencyInsight`, provide the evidence needed to understand the runtime classpath. Once the graph is clear, align Jackson modules using an appropriate BOM or dependency management, and adjust exclusions/overrides only when there is a specific reason.

@@ -1,22 +1,22 @@
-# Khai báo tên, namespace, mô tả, nhãn và annotation trong Backstage Software Catalog
+# Declaring Name, Namespace, Description, Labels, and Annotations in the Backstage Software Catalog
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage được dùng để xây dựng cổng thông tin lập trình viên, kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ. Software Catalog là nơi tập hợp thông tin có cấu trúc về các thành phần phần mềm, API, tài nguyên và nhóm sở hữu. Để Catalog có thể nhận diện và trình bày đúng một entity, nhóm cần khai báo metadata nhất quán.
+In the **DEVOPS_BACKSTAGE** module, Backstage is used to build a developer portal combining **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service experience. The Software Catalog is the central place aggregating structured information about software components, APIs, resources, and owning teams. For the Catalog to identify and present an entity accurately, teams must declare metadata consistently.
 
-Bài này thuộc chương **Software Catalog**, tập trung vào năm nội dung trong descriptor của entity:
+This lesson belongs to the **Software Catalog** chapter and focuses on five items in an entity descriptor:
 
-- **name**: định danh ổn định của entity.
-- **namespace**: không gian tên dùng để phân biệt các entity cùng tên.
-- **description**: mô tả ngắn gọn chức năng hoặc mục đích.
-- **labels**: tập nhãn dạng khóa/giá trị phục vụ phân loại.
-- **annotations**: metadata dạng khóa/giá trị dành cho công cụ và tích hợp.
+- **name**: the stable identifier of the entity.
+- **namespace**: the namespace used to distinguish entities with the same name.
+- **description**: a brief description of function or purpose.
+- **labels**: key/value pairs used for classification.
+- **annotations**: key/value metadata intended for tools and integrations.
 
-Sau bài học, người học có thể viết một file `catalog-info.yaml`, giải thích các trường metadata, tạo entity reference đúng định dạng và kiểm tra entity đã được Catalog ingest.
+After this lesson, learners will be able to write a `catalog-info.yaml` file, explain the metadata fields, construct properly formatted entity references, and verify that the entity has been ingested by the Catalog.
 
-## 2. Entity descriptor có cấu trúc như thế nào?
+## 2. How Is an Entity Descriptor Structured?
 
-Backstage biểu diễn một đối tượng trong Software Catalog bằng một **entity**. Entity thường được khai báo trong YAML descriptor, phổ biến có tên `catalog-info.yaml`. Cấu trúc tổng quát:
+Backstage represents an object in the Software Catalog as an **entity**. Entities are typically declared in a YAML descriptor, commonly named `catalog-info.yaml`. General structure:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -25,7 +25,7 @@ metadata:
   name: payments-api
   namespace: commerce
   title: Payments API
-  description: API xử lý thanh toán cho nền tảng thương mại
+  description: Payment processing API for the commerce platform
   labels:
     platform.example.com/tier: critical
   annotations:
@@ -36,45 +36,45 @@ spec:
   owner: group:commerce/payments-team
 ~~~
 
-Các phần ở cấp cao nhất có ý nghĩa khác nhau:
+The top-level sections serve different purposes:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `apiVersion` | Phiên bản schema của entity descriptor. Với entity Backstage phổ biến, giá trị là `backstage.io/v1alpha1`. |
-| `kind` | Loại entity, ví dụ `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User` hoặc `Location`. |
-| `metadata` | Định danh, thông tin hiển thị và metadata mở rộng của entity. |
-| `spec` | Các thuộc tính theo schema của từng `kind`, chẳng hạn `type`, `lifecycle`, `owner` và quan hệ. |
+| `apiVersion` | Schema version of the entity descriptor. For standard Backstage entities, the value is `backstage.io/v1alpha1`. |
+| `kind` | Entity type, such as `Component`, `API`, `Resource`, `System`, `Domain`, `Group`, `User`, or `Location`. |
+| `metadata` | Identifier, display information, and extended metadata of the entity. |
+| `spec` | Attributes following the schema of each `kind`, such as `type`, `lifecycle`, `owner`, and relations. |
 
-Chủ đề bài này nằm trong `metadata`. Tuy nhiên, khi khai báo một Component thực tế, cần nhớ `spec` cũng mô tả ngữ nghĩa nghiệp vụ. Ví dụ, **owner** của Component thường được khai báo tại `spec.owner`, không phải `metadata.owner`.
+The topics of this lesson reside inside `metadata`. However, when declaring an actual Component, remember that `spec` also describes business semantics. For example, a Component's **owner** is typically declared at `spec.owner`, not `metadata.owner`.
 
-## 3. name: định danh máy đọc được của entity
+## 3. name: Machine-Readable Identifier of the Entity
 
-`metadata.name` là tên định danh của entity trong Catalog. Tên này được dùng trong entity reference, liên kết giữa các entity và các thao tác tra cứu. Vì vậy, nên chọn tên ổn định, ngắn gọn, dễ đọc và không phụ thuộc vào tên hiển thị trên giao diện.
+`metadata.name` is the entity's identifying name in the Catalog. This name is used in entity references, links between entities, and lookup operations. Therefore, choose a name that is stable, concise, readable, and independent of the UI display name.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
   name: payments-api
 ~~~
 
-Một số quy tắc thực hành:
+Practical rules:
 
-- Dùng chữ thường, chữ số và dấu phân cách phù hợp; ưu tiên dạng slug như `payments-api`, `customer-portal`, `orders-database`.
-- Không đưa tên cá nhân, tên sprint hoặc thông tin dễ thay đổi vào định danh.
-- Tránh đổi `name` chỉ để sửa cách trình bày; dùng `metadata.title` cho tên thân thiện với người dùng.
-- Trong cùng một loại entity và namespace, không tạo hai entity có cùng định danh.
+- Use lowercase letters, numbers, and appropriate separators; prefer slug forms like `payments-api`, `customer-portal`, `orders-database`.
+- Do not include personal names, sprint names, or volatile information in the identifier.
+- Avoid changing `name` just to adjust presentation; use `metadata.title` for a human-friendly name.
+- Within the same entity kind and namespace, do not create two entities with the same identifier.
 
-`name` không phải tên package npm, tên repository hay tên Kubernetes resource một cách mặc định. Có thể chọn cùng một chuỗi cho các hệ thống đó để dễ liên kết, nhưng cần coi nó là định danh Catalog theo quy ước của tổ chức.
+`name` is not inherently an npm package name, repository name, or Kubernetes resource name. You may choose the same string across those systems for easier correlation, but treat it as a Catalog identifier following organizational conventions.
 
-### name và title khác nhau
+### name and title Are Different
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 | --- | --- | --- |
-| `metadata.name` | Định danh ổn định, dùng trong entity reference | `payments-api` |
-| `metadata.title` | Tên hiển thị thân thiện, có thể có khoảng trắng và cách viết hoa | `Payments API` |
+| `metadata.name` | Stable identifier used in entity references | `payments-api` |
+| `metadata.title` | Friendly display name, may contain spaces and capitalization | `Payments API` |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -82,17 +82,17 @@ metadata:
   title: Customer Portal
 ~~~
 
-Nếu không khai báo `title`, giao diện hoặc consumer có thể dùng `name` làm nhãn hiển thị. Không dùng `title` thay cho `name`, vì các quan hệ và reference cần định danh chuẩn.
+If `title` is omitted, the UI or consumers may use `name` as the display label. Do not use `title` in place of `name`, because relations and references require the canonical identifier.
 
-## 4. namespace: phân vùng định danh Catalog
+## 4. namespace: Partitioning Catalog Identifiers
 
-`metadata.namespace` bổ sung một phạm vi tên cho entity. Entity reference đầy đủ có dạng:
+`metadata.namespace` adds a naming scope to the entity. A full entity reference takes the form:
 
 ~~~text
 <kind>:<namespace>/<name>
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 component:commerce/payments-api
@@ -100,11 +100,11 @@ component:default/payments-api
 api:commerce/payments-api
 ~~~
 
-Ba reference trên biểu diễn ba định danh khác nhau: namespace khác nhau tạo phạm vi khác nhau; `kind` cũng là một phần của định danh. Do đó, `component:commerce/payments-api` không đồng nhất với `api:commerce/payments-api`.
+The three references above represent three different identifiers: different namespaces create different scopes; `kind` is also part of the identity. Thus, `component:commerce/payments-api` is not identical to `api:commerce/payments-api`.
 
-### Namespace mặc định
+### Default Namespace
 
-Nếu không khai báo `metadata.namespace`, Backstage sử dụng namespace mặc định `default` cho entity. Ví dụ:
+If `metadata.namespace` is omitted, Backstage uses the default namespace `default` for the entity. Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -117,55 +117,55 @@ spec:
   owner: group:default/platform-team
 ~~~
 
-Entity trên có reference `component:default/notifications-api`. Khi tổ chức có nhiều nhóm, nhiều đơn vị hoặc nhiều nguồn catalog cùng dùng tên tương tự, khai báo namespace tường minh giúp reference dễ hiểu và tránh nhầm lẫn.
+This entity has the reference `component:default/notifications-api`. When an organization has multiple teams, units, or catalog sources using similar names, declaring an explicit namespace keeps references clear and avoids confusion.
 
-### Namespace không phải Kubernetes namespace
+### Catalog Namespace Is Not a Kubernetes Namespace
 
-Hai khái niệm có mục đích khác nhau:
+The two concepts serve different purposes:
 
 | Catalog namespace | Kubernetes namespace |
 | --- | --- |
-| Phân vùng định danh entity trong Software Catalog | Phân vùng tài nguyên trong Kubernetes cluster |
-| Nằm ở `metadata.namespace` | Nằm trong manifest Kubernetes, thường ở `metadata.namespace` của resource |
-| Tham gia entity reference, ví dụ `component:commerce/payments-api` | Dùng để tổ chức workload như Pod, Service, Deployment |
+| Partitions entity identifiers in the Software Catalog | Partitions resources in a Kubernetes cluster |
+| Located in `metadata.namespace` | Located in Kubernetes manifests, typically in a resource's `metadata.namespace` |
+| Part of entity references, e.g. `component:commerce/payments-api` | Used to organize workloads such as Pods, Services, and Deployments |
 
-Không nên tự động sao chép Kubernetes namespace sang Catalog namespace nếu hai khái niệm không cùng quy ước. Nếu cần thể hiện cluster hoặc namespace triển khai, hãy dùng metadata/annotation hoặc một entity Resource phù hợp với mô hình của tổ chức.
+Do not automatically copy a Kubernetes namespace into a Catalog namespace if the two concepts do not share the same convention. If you need to represent deployment clusters or namespaces, use metadata/annotations or a Resource entity fitting your organization's model.
 
-### Khi nào nên khai báo namespace?
+### When Should You Declare a Namespace?
 
-- Dùng `default` khi dự án nhỏ và quy ước tổ chức không cần phân vùng tên riêng.
-- Dùng namespace theo đơn vị, tổ chức hoặc phạm vi quản trị khi có khả năng trùng tên hoặc cần phân biệt nguồn entity.
-- Thống nhất cách đặt namespace trước khi tạo nhiều descriptor; thay đổi namespace về sau sẽ ảnh hưởng đến entity reference và các quan hệ đang trỏ tới entity.
+- Use `default` when the project is small and organizational conventions do not require separate naming scopes.
+- Use a namespace by unit, organization, or governance scope when name collisions are possible or entity sources must be distinguished.
+- Agree on namespace naming before creating many descriptors; changing namespaces later impacts entity references and existing relations pointing to the entity.
 
-Namespace không phải một trường để ghi owner. Người sở hữu vẫn được mô tả bằng quan hệ phù hợp trong `spec.owner`.
+Namespace is not a field for recording the owner. Ownership is still described using the appropriate relation in `spec.owner`.
 
-## 5. description: mô tả chức năng và phạm vi
+## 5. description: Describing Function and Scope
 
-`metadata.description` là phần diễn giải ngắn gọn để người dùng hiểu entity làm gì. Description nên trả lời được câu hỏi: **Thành phần này phục vụ mục đích nào và nằm trong phạm vi nào?**
+`metadata.description` is a brief explanation so users understand what the entity does. Description should answer: **What purpose does this component serve and what is its scope?**
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
   name: payments-api
   title: Payments API
-  description: API tiếp nhận và xử lý giao dịch thanh toán cho nền tảng thương mại
+  description: API for receiving and processing payment transactions for the commerce platform
 ~~~
 
-Một description hữu ích:
+A useful description:
 
-- Mô tả năng lực hoặc trách nhiệm chính, không chỉ lặp lại tên entity.
-- Dùng ngôn ngữ cụ thể, tránh các câu chung chung như “dịch vụ quan trọng” hoặc “ứng dụng của công ty”.
-- Không chứa mật khẩu, token, URL nội bộ nhạy cảm hoặc thông tin vận hành cần kiểm soát quyền.
-- Được cập nhật khi phạm vi của thành phần thay đổi đáng kể.
+- Describes the core capability or responsibility rather than merely repeating the entity name.
+- Uses concrete language, avoiding vague phrases like "important service" or "company application".
+- Contains no passwords, tokens, sensitive internal URLs, or operational details requiring access control.
+- Is updated when the component's scope changes significantly.
 
-Description là văn bản dành cho người đọc. Không nên nhét dữ liệu máy đọc được như mã môi trường, phiên bản runtime hoặc ID pipeline vào description; các dữ liệu có cấu trúc phù hợp hơn với labels, annotations hoặc trường `spec`.
+Description is prose for human readers. Do not stuff machine-readable data like environment codes, runtime versions, or pipeline IDs into description; structured data belongs in labels, annotations, or `spec` fields.
 
-## 6. labels: phân loại entity bằng cặp khóa/giá trị
+## 6. labels: Classifying Entities with Key/Value Pairs
 
-`metadata.labels` là một map gồm các cặp **key: value** dạng chuỗi. Nhóm Platform có thể dùng labels để biểu diễn các thuộc tính phân loại ổn định, phục vụ tìm kiếm, lọc, quy tắc quản trị hoặc tích hợp riêng.
+`metadata.labels` is a map of string **key: value** pairs. Platform teams can use labels to represent stable classification attributes for searching, filtering, governance rules, or custom integrations.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -177,21 +177,21 @@ metadata:
     platform.example.com/team: payments
 ~~~
 
-Trong ví dụ, các nhãn biểu diễn tier vận hành, runtime, phân loại dữ liệu và nhóm phụ trách. Đây là taxonomy do tổ chức định nghĩa; các key dùng prefix domain để tránh va chạm với nhãn của plugin hoặc hệ thống khác.
+In this example, the labels represent operational tier, runtime, data classification, and responsible team. This is an organization-defined taxonomy; keys use a domain prefix to avoid collisions with labels from plugins or other systems.
 
-### Quy ước thiết kế labels
+### Label Design Conventions
 
-1. **Chọn tập giá trị có kiểm soát:** ví dụ `tier` chỉ nhận `critical`, `standard` hoặc `experimental` theo quy ước nội bộ.
-2. **Dùng key nhất quán:** cùng một khái niệm phải dùng cùng key trên mọi entity; tránh lúc dùng `team`, lúc dùng `owner-team`, lúc dùng `squad`.
-3. **Giữ value ngắn gọn:** labels phù hợp cho phân loại và so sánh; phần giải thích dài nên đưa vào description hoặc tài liệu.
-4. **Không dùng label làm định danh:** tên entity và entity reference vẫn là cơ sở nhận diện.
-5. **Không mã hóa bí mật:** label có thể xuất hiện trong giao diện và API Catalog, vì vậy chỉ chứa dữ liệu được phép chia sẻ.
+1. **Choose controlled value sets:** for example, `tier` only accepts `critical`, `standard`, or `experimental` per internal convention.
+2. **Use consistent keys:** the same concept must use the same key across all entities; avoid mixing `team`, `owner-team`, and `squad`.
+3. **Keep values concise:** labels suit classification and comparison; longer explanations belong in description or documentation.
+4. **Do not use labels as identifiers:** entity name and entity reference remain the basis of identification.
+5. **Do not encode secrets:** labels may appear in the UI and Catalog API, so only include shareable data.
 
-Key có thể dùng prefix dạng domain, chẳng hạn `platform.example.com/tier`. Phần prefix giúp thể hiện bên sở hữu quy ước và giảm xung đột tên. Với dự án thực tế, thay `example.com` bằng domain do tổ chức kiểm soát. Value là chuỗi; nếu có ký tự đặc biệt hoặc có nguy cơ YAML diễn giải thành boolean/số, hãy đặt trong dấu nháy.
+Keys can use a domain-style prefix such as `platform.example.com/tier`. The prefix indicates the owner of the convention and reduces name collisions. For real projects, replace `example.com` with a domain controlled by your organization. Values are strings; if a value contains special characters or risks YAML parsing it as a boolean or number, wrap it in quotes.
 
-### Labels khác tags như thế nào?
+### How Do Labels Differ from Tags?
 
-Backstage còn có `metadata.tags`, là danh sách chuỗi tự do:
+Backstage also has `metadata.tags`, which is a list of free-form strings:
 
 ~~~yaml
 metadata:
@@ -206,18 +206,18 @@ metadata:
 
 | Labels | Tags |
 | --- | --- |
-| Map khóa/giá trị | Danh sách chuỗi |
-| Phù hợp với thuộc tính có tên và taxonomy rõ ràng | Phù hợp với từ khóa khám phá linh hoạt |
-| Một key có một value trong entity | Có thể có nhiều tag độc lập |
-| Ví dụ: `platform.example.com/tier: critical` | Ví dụ: `payments`, `java` |
+| Key/value map | List of strings |
+| Suited for named attributes and clear taxonomies | Suited for flexible discovery keywords |
+| One key holds one value per entity | Can have multiple independent tags |
+| Example: `platform.example.com/tier: critical` | Example: `payments`, `java` |
 
-Không cần tạo label cho mọi tag. Dùng labels khi cần quy ước có cấu trúc; dùng tags khi muốn bổ sung từ khóa để người dùng khám phá entity.
+There is no need to create a label for every tag. Use labels when you need structured conventions; use tags when you want to add keywords to help users discover entities.
 
-## 7. annotations: metadata dành cho công cụ và tích hợp
+## 7. annotations: Metadata for Tools and Integrations
 
-`metadata.annotations` cũng là map khóa/giá trị, nhưng mục đích chính là gắn thông tin máy đọc được cho các plugin hoặc công cụ bên ngoài. Annotation thường trỏ tới repository, dashboard, tài liệu, hệ thống CI/CD hoặc thông tin tích hợp.
+`metadata.annotations` is also a key/value map, but its primary purpose is attaching machine-readable information for plugins or external tools. Annotations commonly point to repositories, dashboards, documentation, CI/CD systems, or integration details.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -227,32 +227,32 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-Các annotation trong ví dụ có ý nghĩa:
+Meaning of the annotations in the example:
 
-- `github.com/project-slug`: định danh repository theo quy ước tích hợp GitHub; plugin GitHub có thể dùng để liên kết dữ liệu repository.
-- `backstage.io/techdocs-ref`: chỉ nguồn tài liệu TechDocs. Giá trị `dir:.` biểu thị thư mục hiện tại theo quy ước TechDocs khi cấu hình builder phù hợp.
+- `github.com/project-slug`: identifies the repository per GitHub integration convention; the GitHub plugin can use it to link repository data.
+- `backstage.io/techdocs-ref`: specifies the TechDocs documentation source. The value `dir:.` indicates the current directory per TechDocs convention when an appropriate builder is configured.
 
-Annotation chỉ có tác dụng khi consumer biết và xử lý key tương ứng. Thêm một key tùy ý không tự động tạo dashboard, cấp quyền hay kích hoạt tích hợp. Khi dùng annotation do plugin định nghĩa, hãy kiểm tra tài liệu plugin và yêu cầu cấu hình tương ứng.
+Annotations only take effect when a consumer knows and processes the corresponding key. Adding an arbitrary key does not automatically create dashboards, grant permissions, or enable integrations. When using plugin-defined annotations, check plugin documentation and required configuration.
 
-### Labels và annotations có cùng kiểu dữ liệu nhưng khác ý định
+### Labels and Annotations Share the Same Data Type but Differ in Intent
 
-| Tiêu chí | Labels | Annotations |
+| Criterion | Labels | Annotations |
 | --- | --- | --- |
-| Cấu trúc | Map chuỗi sang chuỗi | Map chuỗi sang chuỗi |
-| Mục đích | Phân loại entity theo thuộc tính có kiểm soát | Cung cấp metadata mở rộng cho consumer/công cụ |
-| Ví dụ | `platform.example.com/tier: critical` | `github.com/project-slug: acme/payments-api` |
-| Người tiêu thụ | Quy tắc phân loại, lọc, tìm kiếm, tích hợp nội bộ | Plugin, integration, TechDocs hoặc automation hiểu key |
-| Cách đặt key | Ưu tiên taxonomy nhất quán | Ưu tiên convention do plugin/hệ thống tích hợp công bố |
+| Structure | String-to-string map | String-to-string map |
+| Purpose | Classify entities by controlled attributes | Provide extended metadata for consumers/tools |
+| Example | `platform.example.com/tier: critical` | `github.com/project-slug: acme/payments-api` |
+| Consumer | Classification rules, filtering, search, internal integrations | Plugins, integrations, TechDocs, or automation that understand the key |
+| Key naming | Prefer consistent taxonomy | Prefer conventions published by plugins/integrated systems |
 
-Không dùng annotation để thay thế labels cho những thuộc tính phân loại phổ biến. Ngược lại, không đưa URL repository hoặc mã định danh của hệ thống ngoài vào một label chỉ vì cả hai đều là cặp khóa/giá trị.
+Do not use annotations to replace labels for common classification attributes. Conversely, do not put repository URLs or external system identifiers into a label just because both are key/value pairs.
 
-### Annotation không phải nơi lưu secret
+### Annotations Are Not for Storing Secrets
 
-Entity metadata có thể được hiển thị qua giao diện và API Catalog. Vì vậy, không đặt access token, mật khẩu, private key, kubeconfig hoặc credential vào annotations. Hãy lưu secret trong secret manager/CI environment và cấp quyền truy cập qua backend hoặc integration tương ứng.
+Entity metadata can be exposed through the UI and Catalog API. Therefore, never put access tokens, passwords, private keys, kubeconfigs, or credentials in annotations. Store secrets in a secret manager/CI environment and grant access through the backend or corresponding integration.
 
-## 8. Ví dụ đầy đủ cho một Component
+## 8. Complete Example for a Component
 
-Giả sử nhóm Commerce đăng ký dịch vụ xử lý thanh toán. Descriptor có thể như sau:
+Suppose the Commerce team registers a payment processing service. The descriptor could look like this:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -261,7 +261,7 @@ metadata:
   name: payments-api
   namespace: commerce
   title: Payments API
-  description: API tiếp nhận và xử lý giao dịch thanh toán cho nền tảng thương mại
+  description: API for receiving and processing payment transactions for the commerce platform
   tags:
     - payments
     - java
@@ -280,43 +280,43 @@ spec:
   system: commerce-platform
 ~~~
 
-Giải thích:
+Explanation:
 
-| Trường | Giá trị | Ý nghĩa |
+| Field | Value | Meaning |
 | --- | --- | --- |
-| `apiVersion` | `backstage.io/v1alpha1` | Schema entity Backstage |
-| `kind` | `Component` | Một thành phần phần mềm |
-| `metadata.name` | `payments-api` | Định danh ổn định |
-| `metadata.namespace` | `commerce` | Phân vùng entity theo Commerce |
-| `metadata.title` | `Payments API` | Tên hiển thị |
-| `metadata.description` | Mô tả API thanh toán | Giúp người dùng hiểu chức năng |
-| `metadata.labels` | tier/runtime/data-classification | Thuộc tính phân loại có cấu trúc |
-| `metadata.annotations` | GitHub slug, TechDocs ref | Metadata cho integration/consumer |
-| `metadata.tags` | payments, java, customer-facing | Từ khóa khám phá |
-| `spec.owner` | `group:commerce/payments-team` | Nhóm chịu trách nhiệm |
-| `spec.system` | `commerce-platform` | System mà Component thuộc về |
+| `apiVersion` | `backstage.io/v1alpha1` | Backstage entity schema |
+| `kind` | `Component` | A software component |
+| `metadata.name` | `payments-api` | Stable identifier |
+| `metadata.namespace` | `commerce` | Partitions the entity under Commerce |
+| `metadata.title` | `Payments API` | Display name |
+| `metadata.description` | Payment API description | Helps users understand functionality |
+| `metadata.labels` | tier/runtime/data-classification | Structured classification attributes |
+| `metadata.annotations` | GitHub slug, TechDocs ref | Metadata for integrations/consumers |
+| `metadata.tags` | payments, java, customer-facing | Discovery keywords |
+| `spec.owner` | `group:commerce/payments-team` | Responsible team |
+| `spec.system` | `commerce-platform` | System the Component belongs to |
 
-Entity reference của Component là:
+The Component's entity reference is:
 
 ~~~text
 component:commerce/payments-api
 ~~~
 
-Lưu ý: `spec.owner` và `spec.system` là các entity reference. Các entity được tham chiếu cần tồn tại trong Catalog hoặc được Catalog resolve theo quy trình phù hợp. Chỉ điền chuỗi owner không có nghĩa là Backstage tự tạo Group tương ứng.
+Note: `spec.owner` and `spec.system` are entity references. Referenced entities must exist in the Catalog or be resolved by the Catalog through the appropriate workflow. Simply typing an owner string does not mean Backstage automatically creates the corresponding Group.
 
-## 9. Khai báo descriptor ở đâu và làm sao để Catalog nhận diện?
+## 9. Where to Declare Descriptors and How the Catalog Recognizes Them
 
-Tạo `catalog-info.yaml` trong repository của Component là một cách phổ biến để đặt descriptor cạnh mã nguồn. Tuy nhiên, **chỉ tạo file chưa có nghĩa entity đã tự xuất hiện trong Catalog**. Catalog backend cần biết location chứa descriptor thông qua quy trình đăng ký/import hoặc cấu hình location phù hợp.
+Creating `catalog-info.yaml` in a Component's repository is a common way to keep the descriptor next to source code. However, **merely creating the file does not mean the entity automatically appears in the Catalog**. The Catalog backend must learn about the location containing the descriptor through registration/import workflows or appropriate location configuration.
 
-Một quy trình phổ biến:
+A common workflow:
 
-1. Đặt `catalog-info.yaml` ở root repository của dịch vụ.
-2. Commit descriptor cùng mã nguồn.
-3. Đăng ký repository/location qua giao diện Import trong Backstage hoặc cơ chế quản lý location của tổ chức.
-4. Catalog backend đọc descriptor, xác thực và xử lý entity theo processor/provider đã cấu hình.
-5. Mở Software Catalog, tìm entity theo namespace và name; kiểm tra metadata, owner và quan hệ.
+1. Place `catalog-info.yaml` at the root of the service repository.
+2. Commit the descriptor alongside source code.
+3. Register the repository/location via the Backstage Import UI or the organization's location management mechanism.
+4. The Catalog backend reads the descriptor, validates it, and processes the entity using configured processors/providers.
+5. Open the Software Catalog, search for the entity by namespace and name, and inspect metadata, owner, and relations.
 
-Ví dụ cấu hình location tĩnh trong cấu hình Catalog (chỉ là ví dụ, URL cần thay bằng nguồn thật và phù hợp với cơ chế truy cập của backend):
+Example static location configuration in Catalog config (example only; replace the URL with a real source matching the backend's access mechanism):
 
 ~~~yaml
 catalog:
@@ -325,89 +325,89 @@ catalog:
       target: https://github.com/acme/payments-api/blob/main/catalog-info.yaml
 ~~~
 
-Tùy loại SCM và cách triển khai, tổ chức có thể dùng discovery provider, URL location, entity provider hoặc luồng import. Không nên đăng ký cùng một entity nhiều lần từ nhiều nguồn không cần thiết, vì có thể tạo xung đột hoặc cảnh báo ownership/location.
+Depending on the SCM type and deployment setup, an organization may use discovery providers, URL locations, entity providers, or the import flow. Avoid registering the same entity multiple times from unnecessary duplicate sources, as this can cause conflicts or ownership/location warnings.
 
-## 10. Kiểm tra chất lượng metadata
+## 10. Metadata Quality Checks
 
-Trước khi merge descriptor, kiểm tra theo các nhóm sau:
+Before merging a descriptor, verify across these areas:
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 | --- | --- |
-| Cấu trúc | Có `apiVersion`, `kind`, `metadata` và các trường bắt buộc theo schema không? |
-| Định danh | `name` có ổn định, hợp lệ và không trùng trong cùng kind/namespace không? |
-| Namespace | Có dùng namespace đúng quy ước không? Có chủ ý dùng `default` hay namespace riêng? |
-| Hiển thị | `title` và `description` có giúp người dùng hiểu entity không? |
-| Labels | Key có thống nhất? Value có thuộc tập giá trị được nhóm định nghĩa? |
-| Annotations | Key có được plugin/consumer hỗ trợ? Giá trị có đúng format mà consumer yêu cầu? |
-| Quan hệ | `spec.owner`, `spec.system` và các reference có trỏ tới entity phù hợp không? |
-| Bảo mật | Có token, mật khẩu, private key hoặc dữ liệu nhạy cảm trong metadata không? |
-| Ingest | Location đã được đăng ký và entity có xuất hiện trong Catalog không? |
+| Structure | Are `apiVersion`, `kind`, `metadata`, and schema-required fields present? |
+| Identity | Is `name` stable, valid, and unique within the same kind/namespace? |
+| Namespace | Does it follow namespace conventions? Is `default` or a custom namespace intentional? |
+| Display | Do `title` and `description` help users understand the entity? |
+| Labels | Are keys consistent? Do values belong to the team's defined value sets? |
+| Annotations | Are keys supported by plugins/consumers? Do values match expected formats? |
+| Relations | Do `spec.owner`, `spec.system`, and references point to appropriate entities? |
+| Security | Are there any tokens, passwords, private keys, or sensitive data in metadata? |
+| Ingestion | Has the location been registered and does the entity appear in the Catalog? |
 
-### Lỗi thường gặp
+### Common Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng tên hiển thị có dấu cách trong `metadata.name` | Reference khó hợp lệ hoặc không theo quy ước định danh | Dùng slug như `payments-api`, chuyển tên thân thiện sang `title` |
-| Không hiểu namespace bị bỏ trống | Entity được đặt trong namespace mặc định `default` | Khai báo `metadata.namespace` nếu cần phạm vi riêng |
-| Dùng Catalog namespace như Kubernetes namespace | Quan hệ và phân loại entity bị hiểu sai | Phân biệt namespace định danh Catalog với namespace triển khai |
-| Đưa owner vào `metadata.owner` | Catalog không tạo quan hệ owner theo schema Component chuẩn | Khai báo `spec.owner` bằng entity reference |
-| Dùng labels cho URL hoặc chuỗi mô tả dài | Taxonomy khó quản trị và khó tái sử dụng | Dùng annotation hoặc description tùy mục đích |
-| Thêm annotation tùy ý rồi chờ plugin tự hoạt động | Không có consumer xử lý key đó | Dùng convention plugin hỗ trợ hoặc phát triển consumer tương ứng |
-| Ghi `enabled: true` không có dấu nháy vào map annotation/label | YAML có thể parse thành boolean thay vì chuỗi | Dùng `enabled: "true"` |
-| Đưa token vào annotation | Secret có thể lộ qua UI/API và lịch sử Git | Thu hồi credential, lưu secret trong hệ thống chuyên dụng |
-| Có file YAML nhưng entity không xuất hiện | Location chưa được đăng ký, lỗi parse hoặc processor từ chối | Kiểm tra location, trạng thái ingestion và log Catalog backend |
+| Using a display name with spaces in `metadata.name` | Reference is invalid or breaks naming conventions | Use a slug like `payments-api`; move friendly name to `title` |
+| Not realizing namespace was left blank | Entity is placed in the default `default` namespace | Declare `metadata.namespace` if a custom scope is needed |
+| Treating Catalog namespace like Kubernetes namespace | Entity relations and classification are misunderstood | Separate Catalog identity namespace from deployment namespace |
+| Putting owner in `metadata.owner` | Catalog does not create owner relation per standard Component schema | Declare `spec.owner` with an entity reference |
+| Using labels for URLs or long descriptive strings | Taxonomy becomes hard to govern and reuse | Use annotations or description as appropriate |
+| Adding arbitrary annotations expecting plugins to work automatically | No consumer handles that key | Use conventions supported by plugins or build a corresponding consumer |
+| Writing `enabled: true` unquoted in an annotation/label map | YAML may parse it as a boolean instead of a string | Use `enabled: "true"` |
+| Putting tokens in annotations | Secrets can leak via UI/API and Git history | Revoke credentials and store secrets in a dedicated secret system |
+| YAML file exists but entity does not appear | Location not registered, parse error, or rejected by processor | Check location, ingestion status, and Catalog backend logs |
 
-### Kiểm tra YAML và kiểm tra trong Catalog
+### Checking YAML vs. Checking in the Catalog
 
-Đầu tiên, xác nhận YAML hợp lệ bằng công cụ kiểm tra YAML trong workflow của repository. Sau đó xác minh ở tầng Catalog: descriptor đã được đăng ký, entity được ingest và các quan hệ được resolve. Hai bước này khác nhau: YAML hợp lệ không bảo đảm entity thỏa schema Backstage hoặc mọi reference đều tồn tại.
+First, verify valid YAML using a YAML linter in the repository's workflow. Then verify at the Catalog layer: the descriptor is registered, the entity is ingested, and relations resolve. These are two separate steps: valid YAML does not guarantee the entity satisfies the Backstage schema or that all references exist.
 
-Khi kiểm tra trong giao diện, đối chiếu:
+When verifying in the UI, check:
 
-- Entity được mở đúng theo `kind`, `namespace`, `name`.
-- Title và description hiển thị như mong muốn.
-- Labels, annotations và tags có đúng giá trị.
-- Owner/System hiển thị thành quan hệ hợp lệ.
-- TechDocs hoặc liên kết repository hoạt động nếu đã cấu hình integration tương ứng.
+- The entity opens at the expected `kind`, `namespace`, and `name`.
+- Title and description render as intended.
+- Labels, annotations, and tags have the right values.
+- Owner/System appear as valid relations.
+- TechDocs or repository links work if the corresponding integrations are configured.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-**Tình huống:** Nhóm Platform cần đưa ba Component vào Software Catalog:
+**Scenario:** The Platform team needs to onboard three Components into the Software Catalog:
 
-- `orders-api` thuộc namespace `commerce`, xử lý đơn hàng.
-- `identity-service` thuộc namespace `platform`, cung cấp xác thực nội bộ.
-- `developer-portal` thuộc namespace `platform`, là ứng dụng Backstage của tổ chức.
+- `orders-api` in namespace `commerce`, handling orders.
+- `identity-service` in namespace `platform`, providing internal authentication.
+- `developer-portal` in namespace `platform`, the organization's Backstage application.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo descriptor cho từng Component với `apiVersion`, `kind`, `metadata.name`, `metadata.namespace`, `title` và `description`.
-2. Thiết kế ít nhất hai labels dùng chung cho cả ba entity, ví dụ `platform.example.com/tier` và `platform.example.com/runtime`.
-3. Thêm annotation repository phù hợp với SCM đang dùng; nếu có TechDocs, khai báo `backstage.io/techdocs-ref` theo cấu trúc tài liệu thực tế.
-4. Dùng `metadata.tags` cho từ khóa khám phá, không biến tags thành bản sao của labels.
-5. Khai báo `spec.owner` bằng entity reference của Group đã được đăng ký.
-6. Đăng ký location và xác nhận cả ba entity xuất hiện trong Catalog.
+1. Create a descriptor for each Component with `apiVersion`, `kind`, `metadata.name`, `metadata.namespace`, `title`, and `description`.
+2. Design at least two shared labels across all three entities, e.g., `platform.example.com/tier` and `platform.example.com/runtime`.
+3. Add a repository annotation matching your SCM; if using TechDocs, declare `backstage.io/techdocs-ref` according to the actual docs structure.
+4. Use `metadata.tags` for discovery keywords; do not turn tags into duplicates of labels.
+5. Declare `spec.owner` using the entity reference of a registered Group.
+6. Register the locations and confirm all three entities appear in the Catalog.
 
-**Tiêu chí hoàn thành:** Mỗi entity có định danh duy nhất, namespace đúng quy ước, mô tả có ích, labels thống nhất, annotations có consumer phù hợp và không chứa secret. Các quan hệ owner được resolve thành entity thực.
+**Completion criteria:** Each entity has a unique identifier, follows namespace conventions, has a helpful description, consistent labels, annotations with matching consumers, and no secrets. Owner relations resolve to real entities.
 
-## 12. Checklist trước khi merge
+## 12. Pre-Merge Checklist
 
-- [ ] `apiVersion` và `kind` đúng với entity cần khai báo.
-- [ ] `metadata.name` là định danh ổn định; `metadata.title` dùng cho tên hiển thị.
-- [ ] `metadata.namespace` được chọn có chủ ý; hiểu rõ mặc định `default`.
-- [ ] `metadata.description` mô tả chức năng cụ thể, không chứa dữ liệu nhạy cảm.
-- [ ] Labels dùng key/value thống nhất và có quy ước giá trị.
-- [ ] Annotations dùng key có consumer hỗ trợ và value đúng định dạng.
-- [ ] Tags chỉ dùng làm từ khóa khám phá.
-- [ ] `spec.owner` và các quan hệ tham chiếu entity hợp lệ.
-- [ ] Descriptor đã được đăng ký làm Catalog location và ingestion thành công.
-- [ ] Không có token, mật khẩu, private key hoặc secret trong metadata.
+- [ ] `apiVersion` and `kind` match the entity being declared.
+- [ ] `metadata.name` is a stable identifier; `metadata.title` is used for the display name.
+- [ ] `metadata.namespace` is chosen intentionally; default `default` behavior is understood.
+- [ ] `metadata.description` describes concrete functionality without sensitive data.
+- [ ] Labels use consistent keys/values with defined conventions.
+- [ ] Annotations use keys supported by consumers with properly formatted values.
+- [ ] Tags are used strictly as discovery keywords.
+- [ ] `spec.owner` and relations reference valid entities.
+- [ ] The descriptor is registered as a Catalog location and ingestion succeeds.
+- [ ] No tokens, passwords, private keys, or secrets exist in metadata.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Trong Software Catalog, `metadata.name` và `metadata.namespace` xác định **entity là ai**; `title` và `description` giúp con người hiểu entity; `labels` cung cấp taxonomy có cấu trúc; `annotations` kết nối entity với công cụ và hệ thống khác. `tags` hỗ trợ khám phá bằng từ khóa, còn quyền sở hữu Component thường nằm trong `spec.owner`.
+In the Software Catalog, `metadata.name` and `metadata.namespace` define **who the entity is**; `title` and `description` help humans understand the entity; `labels` provide a structured taxonomy; and `annotations` connect the entity to other tools and systems. `tags` aid keyword discovery, while Component ownership usually lives in `spec.owner`.
 
-Khi nhóm áp dụng quy ước metadata nhất quán, Software Catalog trở thành nguồn thông tin đáng tin cậy cho developer portal, Software Templates, TechDocs và các tích hợp DevOps.
+When teams apply consistent metadata conventions, the Software Catalog becomes a reliable source of truth for the developer portal, Software Templates, TechDocs, and DevOps integrations.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage — Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/)

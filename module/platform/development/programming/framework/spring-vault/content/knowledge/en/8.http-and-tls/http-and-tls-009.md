@@ -1,72 +1,72 @@
-# Kiểm soát đường dẫn và URL tuyệt đối truyền vào client
+# Controlling Paths and Absolute URLs Passed to the Client
 
-## 1. Vì sao đường dẫn Vault cần được kiểm soát?
+## 1. Why Must Vault Paths Be Controlled?
 
-Ứng dụng Java sử dụng **Spring Vault** để truy cập **HashiCorp Vault** qua `VaultTemplate`: xác thực theo workload, đọc/ghi KV secrets, quản lý token và lease, mã hóa bằng Transit hoặc cấp chứng chỉ từ PKI. Những thao tác này thường có một phần đường dẫn cố định và một phần được chọn theo ngữ cảnh nghiệp vụ.
+Java applications use **Spring Vault** to access **HashiCorp Vault** through `VaultTemplate`: workload authentication, reading/writing KV secrets, managing tokens and leases, encrypting with Transit, or issuing certificates from PKI. These operations often combine a fixed path prefix with a portion selected from business context.
 
-Ví dụ dịch vụ đọc cấu hình cho ứng dụng `payments`:
+For example, a service reading configuration for the `payments` application:
 
 ```text
 Vault endpoint:  https://vault.example.internal:8200
-Namespace:       engineering/payments      (nếu triển khai hỗ trợ)
+Namespace:       engineering/payments      (if supported by deployment)
 KV v2 mount:     secret
 Vault API path:  /v1/secret/data/apps/payments/config
 ```
 
-Nếu người viết ứng dụng nhầm **đường dẫn logic trong Vault** với **URL tuyệt đối** hoặc nối thẳng chuỗi do người dùng nhập vào path, hậu quả có thể là:
+If an application author confuses a **logical path inside Vault** with an **absolute URL**, or concatenates raw user input directly into a path, the consequences can include:
 
-- Đọc nhầm key/mount/namespace, kể cả secret có mức nhạy cảm cao hơn.
-- Đi vào API không mong muốn, ví dụ endpoint ghi, quản lý token hoặc PKI.
-- Tạo lỗi `403`, `404`, nhầm lẫn KV v1/v2 hoặc sai path prefix qua gateway.
-- Với HTTP client cấp thấp nhận URL tuyệt đối: phát sinh **server-side request forgery (SSRF)** tới host khác.
-- Nghiêm trọng hơn, làm **rò Vault token** nếu HTTP client vẫn gắn header xác thực khi gọi sang một origin không được tin cậy.
+- Reading the wrong key/mount/namespace, including secrets of higher sensitivity.
+- Hitting an unintended API, such as a write, token management, or PKI endpoint.
+- Triggering `403`, `404`, KV v1/v2 confusion, or broken path prefixes through a gateway.
+- With low-level HTTP clients accepting absolute URLs: introducing **server-side request forgery (SSRF)** to another host.
+- Worse yet, **leaking the Vault token** if the HTTP client still attaches authentication headers when calling an untrusted origin.
 
-Mục tiêu là **khóa địa chỉ Vault ở cấu hình đáng tin cậy**, chỉ cho phép các đường dẫn nghiệp vụ có cấu trúc, rồi để Spring Vault hoặc HTTP client được cấu hình đúng xây request.
+The goal is to **lock the Vault address to trusted configuration**, allow only structured business paths, and let properly configured Spring Vault or HTTP clients build the requests.
 
-## 2. Tách bốn khái niệm: endpoint, namespace, API path và secret key
+## 2. Separating Four Concepts: Endpoint, Namespace, API Path, and Secret Key
 
-Một request có thể được biểu diễn như sau:
+A request can be represented as:
 
 ```http
 GET /v1/secret/data/apps/payments/config HTTP/1.1
 Host: vault.example.internal:8200
 X-Vault-Namespace: engineering/payments
-X-Vault-Token: <token-của-workload>
+X-Vault-Token: <workload-token>
 ```
 
-Đây là HTTP request minh họa; **không đưa token thật vào tài liệu, log hoặc source code**.
+This is an illustrative HTTP request; **never put real tokens into documentation, logs, or source code**.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| **Vault endpoint** | `https://vault.example.internal:8200` | Scheme, hostname, port; đích mạng và tên cần xác minh chứng chỉ TLS. |
-| **Namespace** | `engineering/payments` | Phạm vi tenant của Vault Enterprise/HCP khi được hỗ trợ; thường truyền bằng `X-Vault-Namespace`. |
-| **Vault API path** | `/v1/secret/data/apps/payments/config` | Chọn HTTP API, secrets engine mount và key cần thao tác. |
-| **Logical secret path** | `apps/payments/config` | Đường dẫn key bên trong KV mount; API KV v2 có thêm `data/`. |
+| **Vault endpoint** | `https://vault.example.internal:8200` | Scheme, hostname, port; the network target and hostname for TLS certificate verification. |
+| **Namespace** | `engineering/payments` | Vault Enterprise/HCP tenant scope when supported; typically sent via `X-Vault-Namespace`. |
+| **Vault API path** | `/v1/secret/data/apps/payments/config` | Selects the HTTP API, secrets engine mount, and target key. |
+| **Logical secret path** | `apps/payments/config` | Key path inside the KV mount; KV v2 API adds `data/`. |
 
-Đừng coi phần `engineering/payments` là hostname hoặc luôn thêm nó vào đường dẫn KV. Khi namespace đã được chọn bằng header, path của API thường **tương đối với namespace đó**.
+Do not treat `engineering/payments` as a hostname or always prepend it to the KV path. Once the namespace is selected via header, the API path is normally **relative to that namespace**.
 
-**Tiền tố `/v1`** thuộc Vault HTTP API. Với `VaultTemplate.read(String path)`, `path` thường là Vault API path **không có `/v1` ở đầu**, ví dụ `secret/data/apps/payments/config`; template tạo URL hoàn chỉnh dựa trên endpoint. Không ghép tay `/v1` vào tất cả các tầng rồi để nó bị lặp.
+**The `/v1` prefix** belongs to the Vault HTTP API. With `VaultTemplate.read(String path)`, `path` is usually the Vault API path **without a leading `/v1`**, such as `secret/data/apps/payments/config`; the template constructs the full URL from the endpoint. Do not manually prepend `/v1` at every layer and cause it to duplicate.
 
-## 3. Logical path khác URL tuyệt đối thế nào?
+## 3. How Does a Logical Path Differ from an Absolute URL?
 
-### 3.1. Dạng đường dẫn ứng dụng nên truyền vào Vault operations
+### 3.1. Path Format Applications Should Pass to Vault Operations
 
-Khi dùng Spring Vault ở tầng nghiệp vụ:
+When using Spring Vault in business logic:
 
 ```java
-// VaultTemplate đã được cấu hình sẵn VaultEndpoint và authentication.
+// VaultTemplate is already configured with VaultEndpoint and authentication.
 var response = vaultTemplate.read("secret/data/apps/payments/config");
 ```
 
-Trong ví dụ, `secret/data/apps/payments/config` là **path API tương đối**, không chứa:
+In this example, `secret/data/apps/payments/config` is a **relative API path**, containing none of:
 
-- `https://` hoặc `http://`
-- hostname và port
-- `/v1` lặp ở đầu
-- query string tùy ý
-- username/password hay token nhúng trong URL
+- `https://` or `http://`
+- hostname and port
+- duplicate leading `/v1`
+- arbitrary query strings
+- embedded URL username/password or tokens
 
-Với Spring Vault KV abstractions, có thể tránh tự quản lý thành phần `data/` của KV v2:
+With Spring Vault KV abstractions, you can avoid managing KV v2's `data/` segment manually:
 
 ```java
 import org.springframework.vault.core.VaultKeyValueBackend;
@@ -76,25 +76,25 @@ var kv = vaultTemplate.opsForKeyValue(
 var response = kv.get("apps/payments/config");
 ```
 
-Trong ví dụ thứ hai, `secret` là **KV mount**, còn `apps/payments/config` là key bên trong mount. Hãy chọn **một API abstraction nhất quán** để không vô tình nhân đôi `secret/data`.
+In this second example, `secret` is the **KV mount**, and `apps/payments/config` is the key inside that mount. Pick **one consistent API abstraction** so you do not accidentally duplicate `secret/data`.
 
-### 3.2. Dạng URL tuyệt đối
+### 3.2. Absolute URL Format
 
-URL tuyệt đối chứa scheme và authority:
+An absolute URL includes scheme and authority:
 
 ```text
 https://vault.example.internal:8200/v1/secret/data/apps/payments/config
 ```
 
-URL tuyệt đối hữu ích cho **cấu hình endpoint hoặc kiểm tra HTTP trực tiếp bằng curl**, nhưng không phải đầu vào được tùy ý đưa vào mọi phương thức `VaultTemplate` vốn mong đợi Vault logical path.
+Absolute URLs are useful for **configuring endpoints or testing HTTP directly with `curl`**, not as arbitrary input passed to `VaultTemplate` methods expecting a Vault logical path.
 
-Một số HTTP client tổng quát (`RestTemplate`, `WebClient`, Apache HttpClient) có API nhận **URL tuyệt đối** và sẽ kết nối tới host trong URL ấy. Nếu ứng dụng chuyển nguyên URL từ người dùng vào API đó, **VaultEndpoint được cấu hình ở chỗ khác không tự bảo vệ request cấp thấp**.
+General-purpose HTTP clients (`RestTemplate`, `WebClient`, Apache HttpClient) expose APIs accepting **absolute URLs** and will connect to whatever host is in that URL. If an application forwards a raw user-supplied URL to such an API, **a `VaultEndpoint` configured elsewhere does not automatically protect that low-level request**.
 
-> Không giả định `VaultTemplate.read("https://...")` được phép hoặc tự sửa URL tuyệt đối về Vault host. Đây không phải cách dùng được khuyến nghị cho API path; cách xử lý chi tiết phụ thuộc phương thức, client và phiên bản. Hãy coi full URL là **cấu hình được kiểm soát**, còn input nghiệp vụ là **path hoặc key đã kiểm tra**.
+> Do not assume `VaultTemplate.read("https://...")` is allowed or rewrites an absolute URL back to the Vault host. That is not a recommended way to pass API paths; exact behavior varies by method, client, and version. Treat full URLs as **controlled configuration**, and business inputs as **validated paths or keys**.
 
-## 4. `URI.resolve` và các đầu vào gây lệch đích
+## 4. `URI.resolve` and Inputs That Shift the Target
 
-Trong Java, `URI.resolve(...)` có thể thay đổi cả host hoặc đường dẫn tùy loại reference:
+In Java, `URI.resolve(...)` can alter either the host or path depending on the reference type:
 
 ```java
 import java.net.URI;
@@ -114,32 +114,32 @@ System.out.println(base.resolve("https://other.example.net/v1/"));
 // https://other.example.net/v1/
 ```
 
-Điều đáng chú ý:
+Notice carefully:
 
-- `../` có thể làm path đi lên ngoài khu vực dự định.
-- `//other.example.net/...` là **network-path reference**: giữ scheme nhưng **đổi host**.
-- `https://other.example.net/...` là **absolute URI**: nó thay thế base URI.
-- Chuỗi bắt đầu bằng `/` có thể thay phần path gốc của base.
+- `../` can climb out of the intended path subtree.
+- `//other.example.net/...` is a **network-path reference**: it keeps the scheme but **changes the host**.
+- `https://other.example.net/...` is an **absolute URI**: it replaces the base URI entirely.
+- Strings starting with `/` can replace the base URI's root path.
 
-Nếu một HTTP client được gắn `X-Vault-Token` và tiếp tục gửi request đến `other.example.net` do ghép URL không kiểm soát, token có nguy cơ bị chuyển tới đích không tin cậy.
+If an HTTP client configured with `X-Vault-Token` sends a request to `other.example.net` due to uncontrolled URL resolution, the token risks being leaked to an untrusted destination.
 
-**Không dùng `URI.resolve(untrustedInput)` làm cơ chế bảo vệ.** Hãy kiểm tra input trước khi xây request và bảo đảm HTTP client cuối cùng vẫn nhắm đúng origin, ngay cả sau redirect.
+**Never use `URI.resolve(untrustedInput)` as a security control.** Validate input before building the request and ensure the final HTTP client still targets the intended origin, even after redirects.
 
-## 5. Mô hình tấn công cần phòng tránh
+## 5. Attack Patterns to Prevent
 
-### 5.1. Path traversal và nhảy sang mount khác
+### 5.1. Path Traversal and Jumping to Another Mount
 
-Nếu API nhận `appId` rồi xây:
+If an API accepts `appId` and constructs:
 
 ```text
 secret/data/apps/{appId}/config
 ```
 
-Một giá trị độc hại như `../admin` hoặc `payments/../../admin` có thể làm đường dẫn sai ý đồ **nếu một tầng URI/proxy thực hiện chuẩn hóa hoặc giải mã theo cách không kiểm soát**. Không dựa vào giả định rằng mọi thành phần sẽ giữ nguyên chuỗi `..` hay giải mã ký tự giống nhau.
+A malicious value such as `../admin` or `payments/../../admin` can alter the intended path **if any URI or proxy layer normalizes or decodes unexpectedly**. Never assume every component preserves `..` verbatim or decodes characters identically.
 
-### 5.2. Encoded slash, percent-encoding và double decoding
+### 5.2. Encoded Slashes, Percent-Encoding, and Double Decoding
 
-Đầu vào như:
+Inputs such as:
 
 ```text
 payments%2Fadmin
@@ -148,13 +148,13 @@ payments%2Fadmin
 payments%5Cadmin
 ```
 
-có thể bị diễn giải khác nhau giữa Java URI builder, reverse proxy và Vault API nếu các tầng decode/normalize không thống nhất. Đây là lý do nên **chỉ chấp nhận tập ký tự đúng nhu cầu** cho một segment như `appId`, thay vì tự tìm cách loại bỏ mọi chuỗi traversal nguy hiểm có thể tưởng tượng ra.
+can be interpreted differently by a Java URI builder, reverse proxy, and Vault API when decode/normalization steps disagree across layers. That is why you should **accept only the exact character set required** for a segment like `appId`, instead of trying to blacklist every conceivable traversal string.
 
-**Không tự gọi `URLDecoder.decode` nhiều lần**, không tự encode/decode lặp lại và không dùng một kết quả kiểm tra trước normalize rồi lại gửi biến thể khác sau normalize.
+**Never call `URLDecoder.decode` repeatedly**, never encode/decode multiple times, and never validate a pre-normalized string only to send a differently normalized variant downstream.
 
-### 5.3. SSRF và truy cập endpoint nội bộ
+### 5.3. SSRF and Accessing Internal Endpoints
 
-Nếu ứng dụng nhận `vaultUrl` từ một request người dùng rồi gọi:
+If an application reads `vaultUrl` from a user request and calls:
 
 ```text
 GET https://attacker.example/v1/...
@@ -162,25 +162,25 @@ GET http://127.0.0.1:...
 GET http://169.254.169.254/...
 ```
 
-HTTP client có thể bị điều khiển truy cập dịch vụ khác thay vì Vault. Các địa chỉ trên là **ví dụ rủi ro**, không phải endpoint hợp lệ để dùng cho Spring Vault. Việc cho phép `https` thôi vẫn không đủ; **hostname, port, redirect và đường egress** phải được kiểm soát.
+the HTTP client can be tricked into reaching other services instead of Vault. Those addresses are **risk examples**, not valid endpoints for Spring Vault. Restricting to `https` alone is insufficient; **hostname, port, redirects, and egress paths** must all be controlled.
 
-### 5.4. URL prefix trông đúng nhưng host sai
+### 5.4. URL Prefix Looks Right, Host Is Wrong
 
-Các kiểm tra chuỗi như:
+String checks such as:
 
 ```java
 if (url.startsWith("https://vault.example.internal")) {
-    // KHÔNG đủ để chứng minh URL an toàn.
+    // NOT sufficient to prove the URL is safe.
 }
 ```
 
-có thể chấp nhận các authority không mong muốn, ví dụ `https://vault.example.internal.attacker.example/...`. Thậm chí URI chứa userinfo hoặc cách biểu diễn authority khác có thể làm phép so prefix sai. Khi **bắt buộc** tiếp nhận full URL từ nguồn đáng tin, hãy parse bằng `URI` và kiểm tra **scheme, host, effective port, userinfo, path, query, fragment** theo allowlist rõ ràng.
+can accept unintended authorities such as `https://vault.example.internal.attacker.example/...`. Even URIs with userinfo or alternative authority syntax can fool prefix checks. When you **must** accept a full URL from a trusted configuration source, parse it with `URI` and check **scheme, host, effective port, userinfo, path, query, and fragment** against an explicit allowlist.
 
-## 6. Cách an toàn hơn: nhận định danh, không nhận Vault URL
+## 6. Safer Pattern: Accept Identifiers, Not Vault URLs
 
-Một dịch vụ nghiệp vụ thông thường không cần cho người gọi tự quyết định URL hoặc mount. Chỉ cho caller đưa **định danh ứng dụng**, còn namespace, endpoint, secrets engine và cấu trúc path do server cấu hình.
+A normal business service does not need callers to choose Vault URLs or mounts. Let callers supply only an **application identifier**, while namespace, endpoint, secrets engine, and path structure remain server-configured.
 
-Ví dụ Spring service đọc config của một app, với quy tắc app ID chỉ cho phép chữ thường, số, dấu `_` và `-`:
+Example Spring service reading an app's config, restricting app IDs to lowercase letters, digits, `_`, and `-`:
 
 ```java
 import java.util.regex.Pattern;
@@ -202,7 +202,7 @@ public class AppSecretReader {
 
     public VaultResponse readAppConfig(String appId) {
         if (appId == null || !APP_ID.matcher(appId).matches()) {
-            throw new IllegalArgumentException("appId không hợp lệ");
+            throw new IllegalArgumentException("Invalid appId");
         }
 
         String path = "secret/data/apps/" + appId + "/config";
@@ -211,46 +211,46 @@ public class AppSecretReader {
 }
 ```
 
-Những ưu điểm của cách này:
+Benefits of this approach:
 
-1. `appId` là **một segment**, không được phép chứa dấu `/`, `\\`, `.`, `%`, `?`, `#`, `:` hoặc ký tự điều khiển. Do đó nó không thể biến thành full URL hay chèn thêm path segment.
-2. Endpoint Vault và namespace do cấu hình Spring Vault quyết định, **không do người gọi API chọn**.
-3. Mount `secret`, KV v2 API `data/` và hậu tố `config` luôn cố định.
-4. Việc kiểm tra xảy ra **trước** khi gọi `VaultOperations`.
+1. `appId` is **a single segment**, forbidden from containing `/`, `\`, `.`, `%`, `?`, `#`, `:`, or control characters. Thus it cannot turn into a full URL or inject extra path segments.
+2. The Vault endpoint and namespace come from Spring Vault configuration, **not from API callers**.
+3. The `secret` mount, KV v2 `data/` API segment, and `config` suffix stay fixed.
+4. Validation runs **before** calling `VaultOperations`.
 
-Đây là **quy tắc validation riêng của ví dụ**, không phải quy định chung rằng Vault chỉ hỗ trợ các ký tự này trong mọi secret key. Nếu nghiệp vụ cần đường dẫn nhiều cấp, hãy biểu diễn thành **danh sách segment được kiểm tra riêng** hoặc ánh xạ từ định danh sang path nội bộ đã được phê duyệt, không nhận nguyên một chuỗi path tùy ý.
+This is **an example-specific validation rule**, not a general claim that Vault restricts all secret keys to those characters. If a domain requires multi-level paths, represent them as a **list of individually validated segments** or map identifiers to approved internal paths rather than accepting an arbitrary path string.
 
-**Lưu ý bảo mật:** Validation chỉ giới hạn path về mặt cú pháp. Ứng dụng vẫn phải kiểm tra **người dùng có quyền truy cập appId đó không**, và Vault token phải có **least-privilege policy**. Một `appId` hợp lệ về ký tự không tự đồng nghĩa người gọi được quyền đọc secret của ứng dụng ấy.
+**Security note:** Validation only constrains path syntax. The application must still verify **the user is authorized to access that `appId`**, and the Vault token must have a **least-privilege policy**. A syntactically valid `appId` does not mean the caller is allowed to read that application's secrets.
 
-### 6.1. Trường hợp cần KV v2 abstraction
+### 6.1. When Using the KV v2 Abstraction
 
-Trong lớp xử lý KV chuyên biệt, có thể dùng:
+In a dedicated KV handler, you can use:
 
 ```java
 import org.springframework.vault.core.VaultKeyValueBackend;
 
-// appId đã được validate và authorize theo quy tắc ở trên.
+// appId has already been validated and authorized per the rules above.
 var kv = vaultTemplate.opsForKeyValue(
         "secret", VaultKeyValueBackend.KV_2);
 var value = kv.get("apps/" + appId + "/config");
 ```
 
-Ở cách này, Spring Vault quản lý phần API path của KV v2; code nghiệp vụ chỉ xử lý key tương đối. Không đồng thời truyền `secret/data/apps/...` vào `kv.get(...)` rồi gây nhân đôi mount và `data`.
+Here, Spring Vault handles the KV v2 API path; business code supplies only the relative key. Do not also pass `secret/data/apps/...` into `kv.get(...)`, which would duplicate the mount and `data`.
 
-## 7. Kiểm soát URL tuyệt đối khi thật sự phải dùng HTTP client cấp thấp
+## 7. Controlling Absolute URLs When a Low-Level HTTP Client Is Truly Required
 
-Một số tác vụ vận hành hoặc tích hợp đặc thù cần HTTP endpoint không có abstraction tương ứng. Khi đó ứng dụng có thể cần `RestOperations`, `RestTemplate` hoặc `VaultClient` với path/method cụ thể.
+Certain operational or specialized integrations need HTTP endpoints without a dedicated abstraction. In those cases, an application may use `RestOperations`, `RestTemplate`, or `VaultClient` with specific paths and methods.
 
-**Nguyên tắc ưu tiên:** thay vì chấp nhận một full URL từ caller, hãy sử dụng **endpoint cố định** và một tập **route cố định** được code định nghĩa:
+**First-choice rule:** instead of accepting a full URL from a caller, use a **fixed endpoint** and a set of **fixed routes** defined in code:
 
 ```text
 Trusted endpoint: https://vault.example.internal:8200
-Allowed route:     /v1/sys/health
-Allowed route:     /v1/auth/token/lookup-self
-Rejected input:    https://other.example.net/v1/...
+Allowed route:    /v1/sys/health
+Allowed route:    /v1/auth/token/lookup-self
+Rejected input:   https://other.example.net/v1/...
 ```
 
-Ví dụ chỉ xây URI cho endpoint quản lý được phép:
+Example building a URI strictly for an allowed management endpoint:
 
 ```java
 import java.net.URI;
@@ -263,46 +263,46 @@ RestTemplate publicHealthClient = new RestTemplate();
 String body = publicHealthClient.getForObject(healthUri, String.class);
 ```
 
-Đoạn này chỉ minh họa **URI cố định**, không phải khuyến nghị tạo `RestTemplate` mới ở mỗi request. `/sys/health` có thể trả status khác `200` tùy trạng thái Vault; không dùng response này để suy ra workload được quyền đọc KV. Ứng dụng sản xuất nên chia sẻ client đã cấu hình timeout/TLS phù hợp.
+This snippet illustrates only a **fixed URI**, not a recommendation to instantiate a new `RestTemplate` on every request. `/sys/health` can return statuses other than `200` depending on Vault state; do not infer from its response that the workload is authorized to read KV. Production applications should share clients configured with proper timeouts and TLS.
 
-### 7.1. Khi đầu vào là cấu hình vận hành của một endpoint
+### 7.1. When Input Comes from Administrative Endpoint Configuration
 
-Nếu thực sự phải nhận **full URL từ cấu hình quản trị** (không phải API caller), cần:
+If you genuinely must accept a **full URL from administrative config** (never from API callers):
 
-- Parse với `java.net.URI`; từ chối URI tương đối, `userInfo`, query/fragment không mong muốn và scheme không phải `https`.
-- Kiểm tra **hostname đã parse** với allowlist cụ thể và port hợp lệ; tránh so sánh `startsWith` trên chuỗi.
-- Kiểm tra path theo **danh sách operation được phép**, không chỉ prefix `/v1/` vì prefix ấy còn chứa rất nhiều API nhạy cảm.
-- Dùng DNS/egress/firewall policy hạn chế các host có thể truy cập; hostname allowlist không thay thế kiểm soát mạng.
-- Hạn chế hoặc vô hiệu hóa redirect ra ngoài tập origin được duyệt; không tin `Location` một cách mù quáng.
-- Không gắn `X-Vault-Token`, `Authorization` hoặc cookie vào một HTTP client tổng quát có thể gọi các URL không thuộc Vault.
+- Parse with `java.net.URI`; reject relative URIs, `userInfo`, unexpected query/fragment parts, and schemes other than `https`.
+- Check the **parsed hostname** against an explicit allowlist and valid port; avoid string `startsWith` checks.
+- Check the path against an **allowlist of permitted operations**, not merely `/v1/`, since `/v1/` covers many sensitive APIs.
+- Enforce DNS/egress/firewall policies to restrict reachable hosts; a hostname allowlist does not replace network controls.
+- Restrict or disable redirects outside approved origins; never trust `Location` blindly.
+- Never attach `X-Vault-Token`, `Authorization`, or cookies to a general-purpose HTTP client that can call non-Vault URLs.
 
-Nếu chỉ có một Vault endpoint, **hardcode URI nguồn tin cậy trong cấu hình ứng dụng** và cung cấp qua dependency injection thường đơn giản, ít rủi ro hơn một bộ validator URL tổng quát tự viết.
+If there is only one Vault endpoint, **configuring a single trusted URI in application configuration** and injecting it via DI is usually simpler and safer than writing a general-purpose URL validator.
 
-### 7.2. Redirect trong Vault HA và reverse proxy
+### 7.2. Redirects in Vault HA and Reverse Proxies
 
-Vault HA có thể công bố một `api_addr` để phục vụ các tình huống chuyển hướng/định tuyến. Nếu client gặp redirect, đích mới có thể là một Vault node khác hoặc một URL qua gateway.
+Vault HA can advertise an `api_addr` for redirect/routing scenarios. When a client receives a redirect, the target may be another Vault node or a URL through a gateway.
 
-Trường hợp hợp lệ cần được thiết kế từ trước: host của `Location` phải có **DNS, mạng và TLS SAN/CA** được client tin, đồng thời được cho phép theo chính sách egress. Khi dùng HTTP client kèm token, cần xác minh client có theo redirect không và **headers nhạy cảm được xử lý ra sao khi đổi origin**; đừng suy diễn mọi thư viện tự loại token hoặc đều giữ nó giống nhau.
+Valid cases must be designed up front: the `Location` host must have **DNS, network routing, and TLS SAN/CA** trusted by the client and permitted by egress policies. When an HTTP client carries tokens, verify whether it follows redirects and **how sensitive headers are handled across origin changes**; never assume every library strips tokens automatically or handles them identically.
 
-Với API có side effect (PKI issue, tạo credential, ghi KV), một redirect/retry không phù hợp còn có thể làm request được gửi lại ngoài ý muốn. Cần phân biệt HTTP redirect, lỗi mạng, idempotency và chính sách retry.
+For side-effecting APIs (PKI issue, dynamic credentials, KV writes), an improper redirect/retry can resubmit requests unexpectedly. Distinguish HTTP redirects, network errors, idempotency, and retry policies.
 
-## 8. Kiểm soát mount path, KV version và các thao tác Vault
+## 8. Controlling Mount Paths, KV Versions, and Vault Operations
 
-Một chuỗi `path` nhìn có vẻ hợp lệ nhưng có thể là **sai operation**:
+A syntactically valid `path` string can still target the **wrong operation**:
 
-| Mục tiêu | Ví dụ Vault logical API path | Ghi chú |
+| Goal | Example Vault Logical API Path | Notes |
 | --- | --- | --- |
-| KV v1 read | `secret/app/config` | Chỉ đúng khi mount `secret` là KV v1. |
-| KV v2 read | `secret/data/app/config` | `data/` là phần API của KV v2. |
-| KV v2 metadata | `secret/metadata/app/config` | Không đồng nghĩa đọc secret value; có quyền và API khác. |
-| Transit encrypt | `transit/encrypt/app-key` | Thường là thao tác `POST`, không phải KV read. |
-| PKI issue | `pki/issue/app-role` | Có thể tạo chứng chỉ, là thao tác có tác dụng phụ. |
-| Kubernetes login | `auth/kubernetes/login` | Auth mount phải được thiết lập đúng. |
-| Token renewal | `auth/token/renew-self` | Dùng trong lifecycle, không phải secret key. |
+| KV v1 read | `secret/app/config` | Valid only when mount `secret` is KV v1. |
+| KV v2 read | `secret/data/app/config` | `data/` is part of the KV v2 API. |
+| KV v2 metadata | `secret/metadata/app/config` | Does not read secret values; uses different permissions and APIs. |
+| Transit encrypt | `transit/encrypt/app-key` | Usually a `POST` operation, not a KV read. |
+| PKI issue | `pki/issue/app-role` | Can generate certificates; side-effecting operation. |
+| Kubernetes login | `auth/kubernetes/login` | Auth mount must be configured properly. |
+| Token renewal | `auth/token/renew-self` | Used in lifecycle management, not a secret key. |
 
-**Không cho client bên ngoài tự chỉ định mount hoặc operation** chỉ bằng một string `path`. Một API như `GET /config/{appId}` chỉ nên map tới một operation cố định (KV read của app), không phải một proxy HTTP tùy ý cho toàn bộ Vault.
+**Never let external clients pick the mount or operation** via an unconstrained `path` string. An endpoint like `GET /config/{appId}` should map to one fixed operation (reading an app's KV config), not act as an open HTTP proxy to all of Vault.
 
-Việc Vault phân quyền là lớp bảo vệ độc lập. Ví dụ policy cho token nghiệp vụ chỉ cho phép đọc đúng nhánh KV:
+Vault authorization is an independent defense layer. For example, a policy for a business token allowing reads only on a specific KV branch:
 
 ```hcl
 path "secret/data/apps/payments/config" {
@@ -310,13 +310,13 @@ path "secret/data/apps/payments/config" {
 }
 ```
 
-Nếu workload cần nhiều app riêng, thiết kế policy theo cơ chế cấp quyền thực tế, tránh cấp `sudo` hoặc quyền ghi/quản trị rộng chỉ để ứng dụng có thể đọc config. Bảo vệ ở **cả tầng Java (validation + business authorization)** và **Vault (policy)**.
+If a workload serves multiple apps, design policies around real access boundaries rather than granting `sudo` or broad write/admin privileges just so the app can read config. Enforce controls in **both Java (validation + business authorization)** and **Vault (policies)**.
 
-## 9. Namespace, proxy và path prefix có thể làm phức tạp việc ghép URL
+## 9. Namespaces, Proxies, and Path Prefixes Can Complicate URL Assembly
 
-### 9.1. Namespace header không phải prefix của Vault endpoint
+### 9.1. Namespace Headers Are Not Vault Endpoint Prefixes
 
-Ở một triển khai Vault Enterprise có namespace `engineering/payments`:
+In a Vault Enterprise deployment with namespace `engineering/payments`:
 
 ```text
 Endpoint:     https://vault.example.internal:8200
@@ -324,7 +324,7 @@ Namespace:    engineering/payments
 API path:     /v1/secret/data/app/config
 ```
 
-Với Spring Cloud Vault:
+With Spring Cloud Vault:
 
 ```yaml
 spring:
@@ -337,34 +337,34 @@ spring:
         backend-version: 2
 ```
 
-Nếu namespace được gửi bằng `X-Vault-Namespace`, đừng tiếp tục nhân đôi `engineering/payments` trong `kv.backend` hoặc `VaultTemplate.read`. Namespace chọn không gian logic, trong khi `secret/data/...` là path trong không gian đó.
+When the namespace is sent via `X-Vault-Namespace`, do not also duplicate `engineering/payments` in `kv.backend` or `VaultTemplate.read`. The namespace selects the logical space, while `secret/data/...` is the path inside that space.
 
-### 9.2. Forward proxy và reverse proxy
+### 9.2. Forward Proxies and Reverse Proxies
 
-**Forward proxy** (egress) quyết định đường mạng mà HTTP client dùng để kết nối tới Vault. Nó không phải base URL của Vault API. Không bao giờ cho người dùng nhập `proxyUrl` để ghi đè host của Vault endpoint.
+A **forward proxy** (egress) determines the network path the HTTP client takes to reach Vault. It is not the Vault API base URL. Never let users supply a `proxyUrl` to override the Vault endpoint host.
 
-**Reverse proxy/ingress** có thể công bố `https://gateway.example.com/vault` rồi rewrite `/vault/v1/...` thành `/v1/...`. Nếu thiết kế bắt buộc dùng path prefix, phải cấu hình và kiểm thử **đúng cách client xây base URI** cho phiên bản Spring Vault đang chạy. Không mặc định chỉ thêm `/vault` vào mọi `spring.cloud.vault.uri` là đủ, vì client có thể tự ghép hoặc chuẩn hóa path theo cách khác.
+A **reverse proxy/ingress** might expose `https://gateway.example.com/vault` and rewrite `/vault/v1/...` to `/v1/...`. If a path prefix is required by design, configure and test **how the client builds its base URI** on your running Spring Vault version. Do not assume appending `/vault` to `spring.cloud.vault.uri` suffices everywhere, because clients may compose or normalize paths differently.
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```text
-Mong muốn:
+Intended:
   Client → /vault/v1/secret/data/app/config
   Proxy  → /v1/secret/data/app/config
 
-Sai:
+Broken:
   Client → /vault/v1/secret/data/app/config
   Proxy  → /vault/v1/secret/data/app/config
   Vault  → 404
 ```
 
-Khi debug, hãy xác minh **request path cuối cùng tại Vault**, không chỉ log “Vault URL” ở tầng controller.
+When debugging, verify the **final request path arriving at Vault**, not just a logged “Vault URL” in the controller layer.
 
-## 10. Kiểm thử validation và HTTP request thực tế
+## 10. Testing Validation and Actual HTTP Requests
 
-### 10.1. Test các `appId` không hợp lệ trước khi gọi Vault
+### 10.1. Unit-Testing Invalid `appId` Values Before Calling Vault
 
-Dùng JUnit 5 và Mockito theo ví dụ service ở mục 6:
+Using JUnit 5 and Mockito for the service example in section 6:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -393,50 +393,50 @@ class AppSecretReaderTest {
 }
 ```
 
-Đây là **unit test** cho ranh giới input. Để tăng độ tin cậy, còn cần test trường hợp `appId` hợp lệ tạo đúng path và các kiểm tra **business authorization** của người dùng/tenant.
+This is a **unit test** for the input boundary. For complete coverage, also test valid `appId` path generation and user/tenant **business authorization** checks.
 
-### 10.2. Integration test với HTTP mock server
+### 10.2. Integration Testing with a Mock HTTP Server
 
-Mock HTTP server có thể ghi nhận **HTTP method, Host, path, query, headers** mà client thực sự phát ra. Các kiểm tra có giá trị:
+A mock HTTP server can record the **HTTP method, Host, path, query, and headers** actually emitted by the client. Valuable assertions include:
 
-1. Client luôn kết nối đến **Vault endpoint đã cấu hình**, không phải một URL do caller kiểm soát.
-2. `readAppConfig("payments")` tạo đúng `GET /v1/secret/data/apps/payments/config`.
-3. Đầu vào có `../`, `%2F`, `?`, `#` hoặc URL tuyệt đối bị từ chối **trước khi phát HTTP request**.
-4. Khi dùng namespace, request có đúng `X-Vault-Namespace` và không nhân đôi namespace trong path.
-5. Khi dùng KV v2 abstraction, phần `data/` và mount không lặp hoặc bị bỏ sót.
-6. Trường hợp gateway thêm/bỏ path prefix phải được test qua đúng route triển khai.
-7. Redirect ngoài allowlist không khiến request được gửi đến host khác cùng Vault token.
-8. Token/session manager và luồng token/lease renewal dùng đúng endpoint, namespace và transport được cấu hình.
+1. The client always connects to the **configured Vault endpoint**, never to a caller-controlled URL.
+2. `readAppConfig("payments")` produces `GET /v1/secret/data/apps/payments/config`.
+3. Inputs containing `../`, `%2F`, `?`, `#`, or absolute URLs are rejected **before any HTTP request is sent**.
+4. When namespaces are used, requests include the right `X-Vault-Namespace` without duplicating the namespace in the path.
+5. When using the KV v2 abstraction, `data/` and the mount name are neither duplicated nor omitted.
+6. Gateway path-prefix additions/removals are tested through the actual deployment route.
+7. Redirects outside the allowlist never send requests or Vault tokens to another host.
+8. Token/session managers and token/lease renewal flows use the configured endpoint, namespace, and transport.
 
-Mock server chứng minh **request được xây đúng**; nó không thay việc kiểm thử policy, namespace và semantics KV/Transit/PKI trên Vault thử nghiệm thật.
+A mock server proves **requests are constructed properly**; it does not replace testing policies, namespaces, and KV/Transit/PKI semantics against a real test Vault instance.
 
-## 11. Chẩn đoán các lỗi do URL hoặc đường dẫn
+## 11. Diagnosing URL or Path Failures
 
-| Biểu hiện | Nguyên nhân có thể | Nơi cần kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| `UnknownHostException` | Hostname trong absolute URL bị chọn sai, DNS không phân giải. | Vault endpoint, proxy route và host sau redirect. |
-| Lỗi TLS hostname/SAN | Client kết nối sang host khác certificate được cấp. | URI cuối cùng, SNI, SAN và truststore. |
-| HTTP `404` ở KV v2 | Dùng path KV v1, lặp `data/`, sai mount/namespace hoặc proxy rewrite. | HTTP path cuối, KV engine version và namespace header. |
-| HTTP `403` | Token/policy không có quyền path yêu cầu, namespace khác. | Vault auth, policy, path và token lifecycle. |
-| HTTP `405` | Gọi sai method trên API endpoint. | Method GET/POST/LIST và API contract của Vault. |
-| HTTP `502/504` qua gateway | Upstream path/route, timeout hoặc backend không sẵn sàng. | Ingress, proxy, Vault listener và log upstream. |
-| Secret của app khác được trả | Ánh xạ tenant/appId sai hoặc token quá rộng. | Authorization ở ứng dụng, mapping path và Vault policy. |
-| Token xuất hiện ở log/host lạ | HTTP client tổng quát theo URL không kiểm soát hoặc redirect. | Toàn bộ outbound HTTP call, header injection, egress và secret masking. |
+| `UnknownHostException` | Wrong hostname in absolute URL; DNS fails to resolve. | Vault endpoint, proxy route, and post-redirect host. |
+| TLS hostname/SAN error | Client connected to a different host than the certificate was issued for. | Final URI, SNI, SANs, and truststore. |
+| HTTP `404` on KV v2 | KV v1 path used, duplicated `data/`, wrong mount/namespace, or proxy rewrite issue. | Final HTTP path, KV engine version, and namespace header. |
+| HTTP `403` | Token/policy lacks permission on requested path, or wrong namespace. | Vault auth, policy, path, and token lifecycle. |
+| HTTP `405` | Wrong HTTP method on API endpoint. | GET/POST/LIST method and Vault API contract. |
+| HTTP `502/504` via gateway | Upstream path/route, timeout, or unhealthy backend. | Ingress, proxy, Vault listener, and upstream logs. |
+| Secret for another app returned | Wrong tenant/appId mapping or overly broad token. | Application authorization, path mapping, and Vault policy. |
+| Token appears in unfamiliar logs/hosts | General-purpose HTTP client followed an uncontrolled URL or redirect. | All outbound HTTP calls, header injection, egress, and secret masking. |
 
-Khi xử lý lỗi, phân biệt **path validation bị từ chối tại ứng dụng** với **Vault trả HTTP status** và **transport thất bại**. Đừng cố “sửa” lỗi `403` bằng cách vô hiệu hóa TLS, mở rộng policy sang `*` hoặc cho phép caller truyền URL tùy ý để thử lại.
+When troubleshooting, distinguish **application-rejected path validation** from **Vault-returned HTTP statuses** and **transport failures**. Never “fix” a `403` by disabling TLS, widening policies to `*`, or letting callers pass arbitrary URLs to retry.
 
-## 12. Các tình huống tự luyện
+## 12. Self-Practice Scenarios
 
-**Tình huống A — Nhầm absolute URL với logical path:** lập trình viên gọi `vaultTemplate.read("https://vault.example.internal:8200/v1/secret/data/app/config")`. Đúng hướng là giữ Vault endpoint trong cấu hình và gọi `vaultTemplate.read("secret/data/app/config")` hoặc KV v2 operations. Không dựa vào việc template tự xử lý một URL đầy đủ.
+**Scenario A — Confusing an absolute URL with a logical path:** a developer calls `vaultTemplate.read("https://vault.example.internal:8200/v1/secret/data/app/config")`. The right approach is keeping the Vault endpoint in configuration and calling `vaultTemplate.read("secret/data/app/config")` or KV v2 operations. Do not rely on the template stripping a full URL automatically.
 
-**Tình huống B — Client nhận `redirectUrl` từ request người dùng:** tầng HTTP cấp thấp ghép URL và mang theo token mặc định. Đó là nguy cơ SSRF/lộ token. Thiết kế lại để request chỉ chọn operation/path hợp lệ trên Vault host cố định; khi cần redirect cho Vault HA, dùng allowlist origin và test header.
+**Scenario B — Client accepts `redirectUrl` from a user request:** a low-level HTTP layer resolves the URL and attaches default tokens. That creates an SSRF and token-leak risk. Redesign so requests select only valid operations/paths on a fixed Vault host; when Vault HA redirects are needed, use an origin allowlist and check header handling.
 
-**Tình huống C — KV v2 trả 404 sau khi chuyển sang `opsForKeyValue`:** mã cũ truyền `secret/data/apps/payments/config` vào `VaultTemplate.read`; mã mới lại đưa nguyên chuỗi đó vào `kv.get(...)`. KV abstraction mong đợi **key bên trong mount**, chẳng hạn `apps/payments/config`, không phải API path đầy đủ.
+**Scenario C — KV v2 returns 404 after switching to `opsForKeyValue`:** old code passed `secret/data/apps/payments/config` to `VaultTemplate.read`; new code passes that same string to `kv.get(...)`. The KV abstraction expects the **key inside the mount**, such as `apps/payments/config`, not the full API path.
 
-**Tình huống D — Một tenant yêu cầu đọc secret tenant khác:** giá trị `appId` chỉ có chữ và số, nên qua được kiểm tra cú pháp. Tuy nhiên, người dùng không được phép truy cập app ấy. Cần xác thực và authorize ánh xạ tenant → appId, kèm token/policy giới hạn quyền, thay vì coi regex validation là đủ.
+**Scenario D — One tenant requests another tenant's secret:** the `appId` contains only letters and digits, passing syntax validation. However, the user is not authorized to access that app. Authenticate and authorize the tenant → `appId` mapping alongside scoped tokens/policies rather than treating regex validation as sufficient.
 
-**Tình huống E — Gateway đổi path prefix và auth login thất bại:** request nghiệp vụ đọc KV có vẻ đúng nhưng client auth tạo `/v1/auth/kubernetes/login` đi qua gateway chưa rewrite. Phải kiểm tra mọi loại request (login, KV, Transit, PKI, token/lease), không chỉ một đường dẫn thành công.
+**Scenario E — Gateway changes path prefix and auth login fails:** business KV reads appear correct, yet the auth client sends `/v1/auth/kubernetes/login` through an un-rewritten gateway. Test every request type (login, KV, Transit, PKI, token/lease), not just one successful read path.
 
-### Ghi nhớ
+### Key Takeaway
 
-**Endpoint Vault là cấu hình đáng tin; path của Vault operations là một phần API; input nghiệp vụ nên là định danh đã kiểm tra, không phải full URL.** Đối với Spring Vault, ưu tiên `VaultTemplate` hoặc các operations chuyên biệt, khóa mount và API route theo mục tiêu nghiệp vụ, tách namespace khỏi path, kiểm soát redirect và mọi HTTP client có gắn token. Kết hợp **validation, business authorization, policy Vault tối thiểu, TLS và egress controls** để tránh vừa gọi sai API vừa vô tình gửi bí mật sang host không mong muốn.
+**The Vault endpoint is trusted configuration; Vault operations paths are part of the API; business inputs should be validated identifiers, not full URLs.** For Spring Vault, prefer `VaultTemplate` or dedicated operations, lock mounts and API routes to business intent, keep namespaces separate from paths, and control redirects and every HTTP client carrying tokens. Combine **validation, business authorization, least-privilege Vault policies, TLS, and egress controls** to avoid both calling the wrong API and leaking secrets to unintended hosts.

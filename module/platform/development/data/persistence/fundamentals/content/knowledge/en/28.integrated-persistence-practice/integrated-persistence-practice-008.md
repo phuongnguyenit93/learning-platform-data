@@ -1,43 +1,43 @@
-# Quan sát kế hoạch truy vấn trước và sau khi thêm chỉ mục
+# Observing Query Execution Plans Before and After Adding an Index
 
-Trong chương **Thực hành tổng hợp** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, người học kết nối những kiến thức về lược đồ, truy vấn, chỉ mục, giao dịch, đo hiệu năng và vận hành thành một thí nghiệm có thể lặp lại: **đọc execution plan của PostgreSQL trước khi tạo index, lựa chọn index theo một use case, rồi đo lại cùng truy vấn sau khi tạo index**.
+In the **Integrated Persistence Practice** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, learners connect schema design, queries, indexes, transactions, performance measurement, and operations into a repeatable experiment: **read PostgreSQL's execution plan before creating an index, choose an index for a specific use case, and re-measure the exact same query after adding the index**.
 
-Một câu SQL trả đúng kết quả chưa chắc sử dụng tài nguyên hiệu quả. Với bảng có vài trăm hàng, PostgreSQL có thể đọc toàn bảng trong thời gian ngắn; trên hàng triệu hàng, cùng truy vấn có thể tạo lượng đọc lớn, CPU tăng, truy vấn chậm và giữ connection của ứng dụng Java lâu hơn. Tuy nhiên, **thêm index không phải lúc nào cũng làm câu SQL nhanh hơn**: truy vấn trả phần lớn bảng, index thiếu cột phù hợp hoặc dữ liệu quá nhỏ có thể khiến sequential scan vẫn tối ưu. Index cũng tốn dung lượng, WAL và công ghi bảo trì.
+A SQL query that returns the right rows does not necessarily use resources efficiently. On a table with a few hundred rows, PostgreSQL can scan the whole table quickly; on millions of rows, the same query can generate heavy reads, spike CPU, slow down responses, and hold Java application connections open longer. Yet **adding an index does not always make a query faster**: queries returning most of a table, indexes missing the right columns, or tiny tables can leave sequential scans cheaper. Indexes also consume disk space, WAL volume, and write maintenance overhead.
 
-Mục tiêu của bài là biết **đưa ra một giả thuyết có thể kiểm chứng**, **đo baseline trước thay đổi**, **đọc những phần quan trọng của EXPLAIN**, **đánh giá tác dụng và chi phí của index**, rồi **quyết định giữ, sửa hoặc bỏ index theo bằng chứng**. Các lệnh PostgreSQL dưới đây dành cho **database thí nghiệm cô lập**, không được chạy lệnh tạo/xóa hay nạp hàng trăm nghìn bản ghi trực tiếp vào production.
+The goal of this lesson is to learn how to **form a testable hypothesis**, **capture a baseline before changing anything**, **read the key parts of `EXPLAIN`**, **weigh an index's benefits against its costs**, and **decide whether to keep, revise, or drop the index based on evidence**. All PostgreSQL commands below are intended for an **isolated lab database**—never run DDL, drops, or hundred-thousand-row synthetic seeds directly against production.
 
-## 1. Mục tiêu học tập và tiêu chí hoàn thành
+## 1. Learning Objectives and Completion Criteria
 
-Sau thực hành, người học có thể:
+After completing this practice, learners can:
 
-1. Mô tả sự khác nhau giữa `EXPLAIN` và `EXPLAIN ANALYZE`, giữa chi phí ước lượng của planner và thời gian thực đo.
-2. Xác định một use case Java cụ thể cần tối ưu, gồm filter, sort, pagination, projection và kích thước dữ liệu.
-3. Tạo dữ liệu thử đại diện và ghi nhận baseline mà không làm ảnh hưởng môi trường thật.
-4. Đọc được những node cơ bản như `Seq Scan`, `Index Scan`, `Bitmap Heap Scan`, `Sort`, `Limit` và `Index Only Scan`.
-5. Giải thích vai trò của selectivity, cardinality, statistics, thứ tự cột trong index và kiểu truy vấn.
-6. So sánh trước/sau dựa trên execution plan, actual rows, buffers, thời gian và tài nguyên; tránh khẳng định cải thiện chỉ từ một lần đo.
-7. Nhận diện chi phí index lên thao tác `INSERT/UPDATE/DELETE`, WAL, ổ đĩa, migration và backup.
-8. Đề xuất một thay đổi index có kiểm thử, có phương án khôi phục và tiêu chí triển khai.
+1. Explain the difference between `EXPLAIN` and `EXPLAIN ANALYZE`, and between planner cost estimates and measured execution time.
+2. Define a concrete Java query use case to optimize, covering filters, sorting, pagination, projection, and data size.
+3. Generate representative synthetic test data and record a baseline without impacting live environments.
+4. Read core plan nodes such as `Seq Scan`, `Index Scan`, `Bitmap Heap Scan`, `Sort`, `Limit`, and `Index Only Scan`.
+5. Explain the roles of selectivity, cardinality, statistics, index column ordering, and query shape.
+6. Compare before/after using execution plans, actual rows, buffers, timings, and resources, avoiding claims based on a single run.
+7. Identify index overhead on `INSERT`/`UPDATE`/`DELETE`, WAL, storage, migrations, and backups.
+8. Propose a tested index change with a rollback plan and deployment criteria.
 
-**Sản phẩm thực hành:** hai hoặc nhiều output `EXPLAIN (ANALYZE, BUFFERS)` của **cùng một câu SELECT**, bảng so sánh và một đoạn kết luận có căn cứ. Các số đo phải lấy từ lần chạy thật của người học; bài này không coi các con số minh họa là benchmark đã thực hiện.
+**Practice deliverables:** two or more `EXPLAIN (ANALYZE, BUFFERS)` outputs for **the exact same `SELECT`**, a comparison table, and an evidence-based conclusion. All measurements must come from your own actual runs; illustrative numbers in this lesson are not claimed benchmark results.
 
-## 2. Bối cảnh nghiệp vụ: trang đơn hàng gần đây
+## 2. Business Context: Recent Orders Page
 
-Giả sử dịch vụ Java có endpoint:
+Suppose a Java service exposes an endpoint:
 
 ```text
 GET /api/tenants/{tenantId}/orders?status=PENDING&limit=25
 ```
 
-Ứng dụng cần lấy **25 đơn gần đây nhất** của một tenant với một trạng thái cụ thể. Điều kiện nghiệp vụ:
+The application needs the **25 most recent orders** for one tenant in a specific status. Business constraints:
 
-- Mọi bản ghi trả về thuộc đúng tenant được xác thực.
-- Trạng thái phải khớp giá trị đã được cho phép.
-- Kết quả sắp xếp từ mới đến cũ theo `created_at`, sau đó `id` để ổn định khi trùng thời gian.
-- Chỉ trả những trường cần hiển thị, không tải nguyên một entity graph gồm customer, lines và audit.
-- Không được thay đổi dữ liệu hay làm yếu đi bảo vệ tenant chỉ vì cần nhanh hơn.
+- Every returned record belongs to the authenticated tenant.
+- Status must match an allowed value.
+- Results sort newest-first by `created_at`, then `id` for stability on tied timestamps.
+- Return only display fields—never load an entire entity graph including customer, lines, and audit rows.
+- Never alter data or weaken tenant isolation just for speed.
 
-Câu SQL mục tiêu:
+Target SQL query:
 
 ```sql
 SELECT id, tenant_id, status, created_at, total_cents
@@ -48,11 +48,11 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25;
 ```
 
-Khi bảng còn ít hàng, quét toàn bảng có thể hợp lý. Khi bảng có hàng trăm nghìn đến hàng triệu hàng, planner phải tìm ít kết quả trong tập lớn và sắp xếp để lấy 25 hàng đầu. Đây là một ứng viên để thử **B-tree composite index khớp các điều kiện lọc và sắp xếp**.
+When the table is small, scanning the whole table can be sensible. When it holds hundreds of thousands to millions of rows, the planner must locate a small subset and sort to return the top 25. This makes it a strong candidate for testing a **composite B-tree index matching the filter and sort predicates**.
 
-**Câu hỏi cần chứng minh:** index trên `(tenant_id, status, created_at DESC, id DESC)` có giúp PostgreSQL giảm số hàng cần duyệt, bỏ hoặc giảm sort, đọc ít buffer hơn và cải thiện latency với dữ liệu thực tế không?
+**Hypothesis to test:** does an index on `(tenant_id, status, created_at DESC, id DESC)` help PostgreSQL scan fewer rows, eliminate or shrink sorting, touch fewer buffers, and improve latency on realistic data?
 
-## 3. Sơ đồ đường đi: từ Java tới execution plan
+## 3. Path Diagram: From Java to Execution Plan
 
 ```text
 HTTP request
@@ -66,43 +66,43 @@ PreparedStatement (tenant_id, status, limit)
      v
 PostgreSQL parser / planner / executor
      |
-     +-- Thống kê bảng và cột (ANALYZE)
-     +-- Có những index nào?
-     +-- Phân phối tenant/status ra sao?
-     +-- Điều kiện WHERE, ORDER BY, LIMIT?
+     +-- Table and column statistics (ANALYZE)
+     +-- Available indexes?
+     +-- Distribution of tenant/status?
+     +-- WHERE, ORDER BY, LIMIT clauses?
      |
      v
-Chọn execution plan
+Select execution plan
      |
      +-- Seq Scan + Sort + Limit
-     |        hoặc
+     |        or
      +-- Index Scan + Limit
-     |        hoặc kế hoạch khác
+     |        or another plan
      |
      v
 Rows / buffers / timing
      |
      v
-Java map DTO và trả response
+Java maps DTOs and returns response
 ```
 
-Một index không phải lệnh “bắt buộc sử dụng”. PostgreSQL lựa chọn kế hoạch dựa trên mô hình chi phí và thống kê hiện có. Sau khi tạo index, planner **có thể** dùng hoặc không dùng index; nhiệm vụ của người đo là giải thích tại sao.
+An index is not a command saying “you must use me.” PostgreSQL selects a plan based on its cost model and current statistics. After creating an index, the planner **may or may not** use it; your job as the engineer measuring it is to explain why.
 
-## 4. Chuẩn bị môi trường kiểm thử cô lập
+## 4. Preparing an Isolated Test Environment
 
-**Không chạy các lệnh DDL/seed trong production.** Hãy dùng PostgreSQL trên máy thử nghiệm, một database do CI tạo, hoặc Testcontainers. Điều kiện khuyến nghị:
+**Never run these DDL or seed commands in production.** Use a local PostgreSQL instance, a CI-provisioned database, or Testcontainers. Recommended setup:
 
-| Thành phần | Cách chuẩn bị | Mục đích |
+| Component | How to Prepare | Purpose |
 | --- | --- | --- |
-| PostgreSQL | Cùng major version hoặc phiên bản được chọn rõ ràng; ghi lại version. | Tránh so kế hoạch giữa các engine/dialect khác nhau. |
-| Database | Một DB/schema lab không chia sẻ với ứng dụng thật. | Được phép tạo/xóa bảng và index. |
-| Credential | Role thử nghiệm có quyền trên dữ liệu lab, không dùng credential prod. | Giảm phạm vi rủi ro. |
-| Dữ liệu | Hàng trăm nghìn hàng tổng hợp, tenant/status phân bố có chủ đích. | Có đủ kích thước để xem thay đổi plan. |
-| Tài nguyên | Ghi CPU, RAM, storage, config và tải nền. | Giải thích độ nhiễu trong số đo. |
-| Công cụ | `psql`/GUI SQL client, `EXPLAIN`, `ANALYZE` và thống kê DB. | Quan sát planner và executor. |
-| Ứng dụng Java | JDBC driver và repository/query thật trong bài kiểm thử. | Kiểm tra tác động sau khi mapping DTO. |
+| PostgreSQL | Same major version or explicitly chosen version; record it. | Avoid comparing plans across different engines/dialects. |
+| Database | A lab DB/schema not shared with any real application. | Safe to create/drop tables and indexes. |
+| Credentials | Test role scoped to lab data; never production credentials. | Reduce blast radius. |
+| Data | Hundreds of thousands of synthetic rows with deliberate tenant/status distribution. | Large enough to reveal plan changes. |
+| Resources | Record CPU, RAM, storage, config, and background load. | Explain measurement noise. |
+| Tools | `psql`/SQL client, `EXPLAIN`, `ANALYZE`, and DB stats views. | Observe planner and executor. |
+| Java app | Real JDBC driver and repository/query in tests. | Measure impact including DTO mapping. |
 
-Trong môi trường test có thể ghi version bằng:
+Record environment settings in the test DB:
 
 ```sql
 SELECT version();
@@ -113,13 +113,13 @@ SHOW effective_cache_size;
 SHOW random_page_cost;
 ```
 
-Các thông số trên **không cần được sửa** chỉ để ép ra plan mong muốn. Ghi lại chúng giúp so sánh công bằng, vì version, statistics và cost parameters có thể dẫn tới lựa chọn khác nhau.
+These parameters **should not be tweaked** just to force a desired plan. Recording them ensures fair comparisons, since versions, statistics, and cost parameters influence planner decisions.
 
-**Mẹo an toàn:** phần lab sử dụng bảng có tên `lab_orders` thay vì `orders`; tên này giúp giảm nguy cơ nhầm với bảng nghiệp vụ, nhưng **không thay thế việc xác nhận database và quyền kết nối**.
+**Safety tip:** this lab uses a table named `lab_orders` rather than `orders`; this reduces the chance of confusing it with a real business table, yet **never replaces verifying your database target and connection privileges**.
 
-## 5. Tạo bảng thử nghiệm và dữ liệu có phân phối được kiểm soát
+## 5. Creating the Test Table and Controlled Data Distribution
 
-Chạy các lệnh dưới đây **chỉ trong database lab**. Bảng có primary key trên `id`, do đó đã tồn tại một index phục vụ khóa chính; bài thực hành chưa có index phụ cho mẫu truy vấn tenant/status.
+Run the following **only in the lab database**. Because the table defines a primary key on `id`, an index already exists for primary-key lookups; no secondary index exists yet for the tenant/status query pattern.
 
 ```sql
 CREATE TABLE lab_orders (
@@ -133,7 +133,7 @@ CREATE TABLE lab_orders (
 );
 ```
 
-Tạo 600.000 hàng dữ liệu giả, không chứa thông tin cá nhân thật:
+Generate 600,000 synthetic rows containing no real personal data:
 
 ```sql
 INSERT INTO lab_orders (
@@ -155,17 +155,17 @@ FROM generate_series(1, 600000) AS g;
 ANALYZE lab_orders;
 ```
 
-Ở đây:
+Here:
 
-- `tenant_id` trải khoảng 1.009 tenant nhờ modulo với 1009; hệ số 37 không làm mất sự phân bố vì nguyên tố tương đối với 1009.
-- `status` có phân phối **xấp xỉ** 85% PAID, 10% PENDING và 5% CANCELLED.
-- `created_at` tăng theo từng phút, để bộ lọc “đơn gần đây” có ý nghĩa.
-- `ANALYZE` tạo/cập nhật statistics giúp planner ước lượng chọn lọc thay vì dựa vào thống kê cũ hoặc thiếu.
-- 600.000 hàng là mức demo, **không phải chuẩn benchmark**; kích thước thực phụ thuộc tài nguyên lab, PostgreSQL version, block layout và môi trường.
+- `tenant_id` spreads across 1,009 tenants using modulo 1009; multiplier 37 preserves uniform coverage because it is coprime to 1009.
+- `status` distributes **roughly** 85% `PAID`, 10% `PENDING`, and 5% `CANCELLED`.
+- `created_at` advances by one minute per row so “recent orders” filtering is meaningful.
+- `ANALYZE` builds/updates statistics so the planner estimates selectivity from current data rather than stale or missing stats.
+- 600,000 rows is a demo scale, **not a universal benchmark target**; adjust for lab resources, PostgreSQL version, block layout, and environment.
 
-Không dùng một dữ liệu quá nhỏ chỉ có 100 hàng rồi kết luận rằng index vô ích. Ngược lại, không nạp hàng chục triệu hàng nếu môi trường thiếu dung lượng và mục tiêu bài chỉ cần thấy sự khác biệt giữa hai kiểu truy cập.
+Never use a tiny 100-row table and conclude indexes are useless. Conversely, do not seed tens of millions of rows if your environment lacks disk space and the goal is simply observing how two access paths differ.
 
-### Xác nhận phân phối trước khi đo
+### Verify Distribution Before Measuring
 
 ```sql
 SELECT COUNT(*) AS total_rows
@@ -183,11 +183,11 @@ GROUP BY tenant_id, status
 ORDER BY tenant_id, status;
 ```
 
-Điều kiện tenant/status phải trả số hàng đủ để quan sát. Nếu dữ liệu seed bị thay đổi, hãy kiểm tra lại distribution trước khi so sánh plan. Không lấy số hàng giả định từ bài học làm bằng chứng nếu lệnh seed trên máy bạn đã chạy khác.
+Confirm the tenant/status combination yields enough rows to inspect. If you modified the seed query, re-check distribution before comparing plans. Never cite assumed row counts from the lesson text if your own local seed differed.
 
-## 6. Ghi baseline trước khi tạo index
+## 6. Recording a Baseline Before Adding the Index
 
-Trước khi thay đổi, lưu bản sao câu SQL và tham số. Thực thi:
+Before changing anything, save a copy of the exact SQL and parameters. Run:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -199,24 +199,24 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25;
 ```
 
-Trong PostgreSQL:
+In PostgreSQL:
 
-- `EXPLAIN` (không có `ANALYZE`) đưa ra **kế hoạch ước lượng** và thường **không thực thi** câu SQL cần giải thích.
-- `EXPLAIN (ANALYZE)` **thực thi** câu SQL, ghi các hàng/thời gian quan sát thực tế rồi hiển thị kế hoạch; với câu SELECT này không có ghi dữ liệu nghiệp vụ.
-- `BUFFERS` bổ sung thông tin về buffer block được chạm qua các node truy vấn.
-- Planning Time và Execution Time là số liệu liên quan lập kế hoạch và thực thi ở server, **không phải toàn bộ HTTP p95** của Java.
+- `EXPLAIN` (without `ANALYZE`) shows the **estimated plan** and normally **does not execute** the query.
+- `EXPLAIN (ANALYZE)` **executes** the query, records actual row counts and timings, and prints the plan; for this `SELECT`, no business data is mutated.
+- `BUFFERS` adds counts of buffer blocks touched across plan nodes.
+- Planning Time and Execution Time reflect server-side planning and execution, **not full Java HTTP p95 latency**.
 
-**Cảnh báo quan trọng:** `EXPLAIN ANALYZE` đối với `INSERT/UPDATE/DELETE` hoặc các câu có side effect **sẽ thực sự chạy thao tác**. Nếu cần phân tích DML, phải dùng database lab hoặc transaction an toàn với hiểu biết về sequence, trigger và tác dụng ngoài DB; không xem nó là chế độ “dry run”.
+**Critical warning:** `EXPLAIN ANALYZE` on `INSERT`/`UPDATE`/`DELETE` or statements with side effects **actually executes those mutations**. To analyze DML, use a lab database or carefully designed transaction while accounting for sequences, triggers, and external effects; never treat it as a “dry run.”
 
-### Bạn có thể thấy kiểu kế hoạch nào?
+### What Plan Shape Might You See?
 
-Trước index phụ, một kế hoạch có thể có cấu trúc tương tự (đây là **sơ đồ minh họa, không phải output số đo thật**):
+Before adding a secondary index, a plan often takes a shape like this (**an illustrative sketch, not real measured output**):
 
 ```text
 Limit
   -> Sort
        Sort Key: created_at DESC, id DESC
-       Sort Method: top-N heapsort (nếu planner/executor chọn)
+       Sort Method: top-N heapsort (if chosen by planner/executor)
        -> Seq Scan on lab_orders
             Filter: (tenant_id = 42 AND status = 'PENDING')
             Rows Removed by Filter: ...
@@ -224,50 +224,50 @@ Planning Time: ...
 Execution Time: ...
 ```
 
-Planner có thể dùng kế hoạch khác tùy cardinality, statistics, parallel query, bộ nhớ và cấu hình. Không gán nhãn “lỗi” cho `Seq Scan` trước khi biết dữ liệu và selectivity.
+The planner may pick a different plan depending on cardinality, statistics, parallel workers, memory, and configuration. Never label `Seq Scan` a “bug” without knowing data size and selectivity.
 
-### Lưu kết quả baseline vào bảng ghi nhận
+### Record Baseline Metrics in a Log Table
 
-| Thông số | Trước index — ghi số từ máy bạn | Vì sao cần |
+| Metric | Before Index — Fill from Your Machine | Why It Matters |
 | --- | --- | --- |
-| PostgreSQL version / thông số liên quan | … | Đảm bảo so trên cùng môi trường. |
-| Tổng số hàng và kích thước bảng | … | Bối cảnh so sánh. |
-| Loại scan / sort node | … | Biết đường đi của query. |
-| Estimated rows vs actual rows | … | Phát hiện thống kê sai. |
-| Rows Removed by Filter | … | Bao nhiêu hàng bị bỏ qua sau đọc. |
-| Shared hit/read buffers | … | Số block được chạm/cần đọc vào buffer cache. |
-| Planning Time | … | Chi phí chọn plan. |
-| Execution Time | … | Chi phí thực thi tại DB. |
-| Kết quả trả về / thứ tự | … | Chứng minh không thay đổi semantics. |
+| PostgreSQL version / relevant settings | … | Ensures apples-to-apples environment comparison. |
+| Total rows and table size | … | Provides scale context. |
+| Scan / sort node types | … | Shows the query's access path. |
+| Estimated rows vs. actual rows | … | Exposes stale or skewed statistics. |
+| Rows Removed by Filter | … | Shows how many rows were read and discarded. |
+| Shared hit/read buffers | … | Blocks touched or requested into buffer cache. |
+| Planning Time | … | Cost of choosing the plan. |
+| Execution Time | … | Server-side execution cost. |
+| Returned rows / ordering | … | Proves query semantics stay unchanged. |
 
-**Chưa ghi số liệu nếu chưa chạy thí nghiệm.** Dấu ba chấm trong bảng này là chỗ người học cần điền từ output thật.
+**Do not fill in numbers without actually running the experiment.** The ellipses mark fields for learners to populate from real output.
 
-## 7. Đọc EXPLAIN theo thứ tự dễ hiểu
+## 7. Reading `EXPLAIN` in an Intuitive Order
 
-Một execution plan là **cây node**: node con cung cấp hàng cho node cha. Có thể đọc từ node lá (scan) lên `Sort` và `Limit`, đồng thời đọc điều kiện nào được áp dụng ở đâu.
+An execution plan is a **tree of nodes**: child nodes feed rows up to parent nodes. Read from leaf scans upward through `Sort` and `Limit`, noting where each filter applies.
 
-| Node / trường | Cách diễn giải | Điểm cần tránh |
+| Node / Field | How to Interpret | Pitfall to Avoid |
 | --- | --- | --- |
-| `Seq Scan` | Đọc relation tuần tự, dùng filter khi duyệt. | Không mặc định là chậm; có thể tối ưu với nhiều hàng. |
-| `Index Scan` | Duyệt index để tìm vị trí hàng, có thể lấy cột khác từ heap. | Index scan có thể làm nhiều random heap accesses. |
-| `Bitmap Index Scan` + `Bitmap Heap Scan` | Thu thập vị trí hàng từ index và đọc heap theo bitmap. | Không đồng nghĩa query nào có index cũng sẽ chọn index scan thường. |
-| `Index Only Scan` | Có khả năng lấy dữ liệu từ index; visibility map vẫn ảnh hưởng heap fetches. | Không hứa “không bao giờ đọc heap”. |
-| `Filter` | Điều kiện lọc áp dụng sau khi có row từ access path. | Có thể nhiều hàng bị đọc rồi bỏ. |
-| `Index Cond` | Điều kiện planner dùng để giới hạn phạm vi truy cập qua index. | Không đồng nhất mọi `WHERE` với index condition. |
-| `Sort` | Sắp xếp hàng theo tiêu chí; có thể dùng top-N khi LIMIT. | Một sort nhỏ trong memory có thể rất rẻ. |
-| `Limit` | Chỉ trả số hàng yêu cầu. | Không có nghĩa scan bên dưới luôn chỉ đọc 25 hàng. |
-| `cost=...` | Ước lượng tương đối dựa trên cost model. | **Không phải millisecond**. |
-| `rows=...` | Số hàng ước lượng ở node. | Không phải số hàng thực khi chưa xem `actual rows`. |
-| `actual time=...` | Thời gian thực tại node trong lần chạy. | Không cộng thô mọi thời gian node lồng nhau. |
-| `loops=...` | Số lượt thực thi node. | `actual rows` có thể là trung bình mỗi loop. |
-| `Buffers: shared hit/read` | Block được chạm trong shared buffers, miss phải yêu cầu đọc vào cache. | `read` không nhất thiết là đọc **đĩa vật lý**, do OS page cache. |
-| `Heap Fetches` | Số lần kiểm tra heap của index-only scan trong kế hoạch. | Có thể lớn nếu visibility map chưa đánh dấu all-visible. |
+| `Seq Scan` | Reads the relation sequentially, applying filters on the fly. | Not automatically slow; optimal for small tables or broad filters. |
+| `Index Scan` | Walks an index to locate rows, fetching extra columns from the heap as needed. | Can incur many random heap accesses if returning many rows. |
+| `Bitmap Index Scan` + `Bitmap Heap Scan` | Collects matching row locations in a bitmap, then reads heap pages in sequential-friendly order. | Having an index does not force a plain `Index Scan`. |
+| `Index Only Scan` | Reads needed columns directly from index entries; visibility map determines heap fetches. | Never promises “zero heap reads.” |
+| `Filter` | Predicate applied after rows come from the access path. | Many rows may be read only to be discarded. |
+| `Index Cond` | Predicate used by the planner to bound index traversal. | Do not conflate every `WHERE` clause with an index condition. |
+| `Sort` | Sorts rows; may use top-N heapsort when paired with `LIMIT`. | A small in-memory sort can be very cheap. |
+| `Limit` | Stops after returning the requested row count. | Does not mean the underlying scan always read only 25 rows. |
+| `cost=...` | Relative cost estimate from the cost model. | **Not milliseconds**. |
+| `rows=...` | Estimated row count at that node. | Not actual row count until you check `actual rows`. |
+| `actual time=...` | Measured time spent at that node in this run. | Do not naively sum nested node times. |
+| `loops=...` | Number of times the node executed. | `actual rows` is per-loop average. |
+| `Buffers: shared hit/read` | Blocks found in shared buffers (`hit`) vs. requested from OS/disk (`read`). | `read` is not always **physical disk I/O**, due to OS page cache. |
+| `Heap Fetches` | Heap visibility checks performed during an index-only scan. | Can be high unless visibility map marks pages all-visible. |
 
-Để tìm nút nghẽn, không chỉ nhìn node đầu tiên. Hãy hỏi: node nào đọc nhiều rows/buffers? Điều kiện nào không được push vào access path? Có sort/hash spill ra temp không? Planner ước lượng 10 hàng nhưng thực tế 100.000 hàng không?
+To find bottlenecks, do not glance only at the top node. Ask: Which node reads the most rows or buffers? Which filters were not pushed into an access path? Did any sort or hash spill to temp disk? Did the planner estimate 10 rows when actual rows were 100,000?
 
-## 8. Chọn index khớp mẫu lọc và sắp xếp
+## 8. Choosing an Index Matching Filter and Sort Patterns
 
-Với truy vấn:
+For the query:
 
 ```sql
 WHERE tenant_id = 42
@@ -276,7 +276,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25
 ```
 
-Một ứng viên hợp lý là B-tree composite index:
+A strong candidate is a composite B-tree index:
 
 ```sql
 CREATE INDEX lab_orders_tenant_status_recent_idx
@@ -288,21 +288,21 @@ ON lab_orders (
 );
 ```
 
-Giải thích:
+Explanation:
 
-1. `tenant_id` và `status` dùng **so sánh bằng**; chúng giới hạn một phần của index.
-2. `created_at DESC` và `id DESC` tương thích yêu cầu sắp xếp trong nhóm tenant/status.
-3. Nếu planner dùng đường index phù hợp, nó có thể duyệt những hàng gần nhất và **dừng sau khi có đủ 25** mà không cần sort toàn bộ tập.
-4. `id` làm tie-breaker vì nhiều bản ghi có thể có cùng `created_at`; nếu không có `id` trong ORDER BY, trang có thể không ổn định.
-5. `total_cents` không nằm trong index nên `Index Scan` thường cần truy cập heap để lấy cột này; với LIMIT 25, chi phí đó có thể chấp nhận được.
+1. `tenant_id` and `status` use **equality comparisons**, narrowing the scan to a contiguous slice of the index.
+2. `created_at DESC` and `id DESC` match the required sort order within that tenant/status slice.
+3. If the planner chooses this index path, it can walk the newest matching entries and **stop after 25 rows** without sorting the entire set.
+4. `id` acts as a tie-breaker when multiple orders share `created_at`; omitting `id` from `ORDER BY` can make pages unstable.
+5. `total_cents` is not in the index, so `Index Scan` fetches it from the heap; for `LIMIT 25`, that cost is usually small.
 
-**Thứ tự cột có tác dụng.** Một index bắt đầu bằng `status` có thể cũng hữu ích khi cả tenant và status đều là equality conditions, nhưng mức tái sử dụng cho các truy vấn khác, thống kê và selectivity có thể khác. Không có một quy tắc “luôn đặt cột nhiều giá trị nhất trước” áp dụng cho mọi composite index. Quyết định phải dựa trên **tập query thực tế**, leftmost prefix, sort và chi phí ghi.
+**Column order matters.** Putting `status` first can also work when both tenant and status have equality filters, yet reusability for other queries, statistics, and selectivity will differ. There is no universal “always put the highest-cardinality column first” rule for all composite indexes. Base the choice on **your real query set**, leftmost prefixes, sorting, and write costs.
 
-Vì bài này so sánh **một thay đổi**, hãy tạo đúng **một index ứng viên** trước, đo lại rồi mới thử các biến thể khác. Thêm 3 index cùng lúc khiến khó xác định index nào tạo ra cải thiện và index nào chỉ làm tăng chi phí.
+Because this lesson compares **one change**, create **one candidate index** first and re-measure before testing variants. Adding three indexes at once obscures which index helped and which merely added overhead.
 
-## 9. Đo lại sau khi thêm index, không đổi câu SQL
+## 9. Re-Measuring After Adding the Index Without Changing the SQL
 
-Sau tạo index, chạy lại query **giữ nguyên filter, sort, LIMIT, projection và dữ liệu**:
+After creating the index, rerun the query **keeping filters, sorting, `LIMIT`, projection, and data identical**:
 
 ```sql
 ANALYZE lab_orders;
@@ -316,7 +316,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25;
 ```
 
-PostgreSQL có thể tạo kế hoạch tương tự sơ đồ sau (đây là **ví dụ hình dạng**, không phải số đo đã ghi):
+PostgreSQL may produce a plan resembling (**shape illustration only, not recorded measurements**):
 
 ```text
 Limit
@@ -327,84 +327,84 @@ Planning Time: ...
 Execution Time: ...
 ```
 
-Nếu planner chọn index, bạn thường thấy số hàng cần duyệt và số buffer được chạm giảm rõ đối với mẫu **tenant hẹp + LIMIT nhỏ**. Tuy nhiên, điều đó chỉ được khẳng định sau khi đối chiếu output thật.
+When the planner picks the index for a **narrow tenant + small `LIMIT`**, scanned rows and touched buffers typically drop sharply. Still, claim that only after verifying actual output.
 
-Nếu output vẫn là `Seq Scan`, chưa có nghĩa PostgreSQL “không nhận index”. Planner có thể nhận thấy scan tuần tự rẻ hơn cho kích thước bảng, phân phối dữ liệu hoặc điều kiện cụ thể. Hãy kiểm tra statistics, selectivity, có đúng index được tạo trong schema đang query không, và query có thật khớp key expressions không.
+If output remains `Seq Scan`, do not immediately assume PostgreSQL “ignored the index.” The planner may calculate that sequential scanning is cheaper for the table size, data distribution, or predicate. Check statistics, selectivity, whether the index exists in the queried schema, and whether query expressions match the index keys.
 
-## 10. So sánh trước–sau bằng cùng một thước đo
+## 10. Comparing Before and After Using the Same Yardstick
 
-Tạo một bảng kết quả:
+Build a comparison table:
 
-| Chỉ số | Trước index | Sau index | Đánh giá |
+| Metric | Before Index | After Index | Evaluation |
 | --- | --- | --- | --- |
-| Plan scan node | Điền thực đo | Điền thực đo | `Seq Scan` → `Index Scan`? |
-| Có `Sort`? | Điền | Điền | Có loại được sort không? |
-| Actual rows cần đi qua node scan | Điền | Điền | Có giảm lượng xử lý? |
-| Rows Removed by Filter | Điền | Điền | Hàng dư thừa bị duyệt có ít đi? |
-| Shared hit/read blocks | Điền | Điền | Có giảm block accesses? |
-| Planning Time | Điền | Điền | Có đánh đổi chi phí lập plan? |
-| Execution Time | Điền | Điền | Có cải thiện đáng kể qua nhiều lần? |
-| Kết quả 25 rows | So ID/hash | So ID/hash | **Phải tương đương** nếu dữ liệu không đổi. |
-| Kích thước index mới | Không có | Điền | Giá phải trả của cải thiện. |
+| Scan plan node | Fill measured | Fill measured | `Seq Scan` → `Index Scan`? |
+| `Sort` node present? | Fill | Fill | Was sorting eliminated? |
+| Actual rows at scan node | Fill | Fill | Did work processed drop? |
+| Rows Removed by Filter | Fill | Fill | Were fewer discarded rows scanned? |
+| Shared hit/read blocks | Fill | Fill | Did block touches drop? |
+| Planning Time | Fill | Fill | Any planning-time trade-off? |
+| Execution Time | Fill | Fill | Consistent improvement across runs? |
+| Returned 25 rows | Compare IDs/hash | Compare IDs/hash | **Must be identical** on unchanged data. |
+| New index size | None | Fill | Storage price paid for the speedup. |
 
-Không dùng bảng so sánh với các số “ước đoán là bao nhiêu” rồi công bố đã tối ưu. **Baseline và after phải lấy từ cùng workload, cùng schema (trừ index), cùng dữ liệu và điều kiện được ghi lại.**
+Never fill a comparison table with “roughly estimated” numbers and declare victory. **Baseline and after measurements must come from identical workloads, schemas (save the index), data, and documented conditions.**
 
-### Ví dụ cách tính tỷ lệ cải thiện
+### Example Improvement Calculations
 
-Nếu kết quả chạy thật của bạn ghi `t_before` và `t_after` (cùng đơn vị), tỷ lệ tăng tốc về thời gian:
+If your actual runs recorded `t_before` and `t_after` (in the same unit), speedup factor is:
 
 \[
 \text{speedup} = \frac{t_{\text{before}}}{t_{\text{after}}}
 \]
 
-Phần trăm giảm thời gian:
+Percentage time reduction:
 
 \[
 \text{reduction} = \frac{t_{\text{before}}-t_{\text{after}}}{t_{\text{before}}} \times 100\%
 \]
 
-Nếu trước là 80 ms và sau là 8 ms **trong một ví dụ giả định**, tốc độ nhanh hơn 10 lần, thời gian giảm 90%. Không có nghĩa mọi query của hệ thống đều nhanh hơn 10 lần, vì đây chỉ là một query trong điều kiện đã chọn.
+If before was 80 ms and after was 8 ms **in a hypothetical example**, that is a 10x speedup and 90% reduction. It does not mean every query in the system became 10x faster—only this query under these specific conditions.
 
-## 11. Đo nhiều lần và hiểu cache nóng/lạnh
+## 11. Measuring Multiple Times and Understanding Warm vs. Cold Caches
 
-Thực thi lần đầu có thể đọc nhiều block chưa ở shared buffers hoặc OS page cache. Những lần sau có thể hưởng cache nóng. Sau khi tạo index, cache trạng thái khác với trước nên nếu chỉ đo **một lần trước và một lần sau**, kết luận dễ sai.
+The first run may read blocks not yet in shared buffers or the OS page cache. Later runs benefit from warm caches. After building an index, cache residency differs from before, so comparing **a single before run against a single after run** easily misleads.
 
-Đề xuất:
+Recommendations:
 
-1. Ghi dữ liệu/DDL và xác định không có worker khác ghi vào bảng lab.
-2. Chạy query một vài lần để làm nóng đường truy cập, sau đó thu thập nhiều lần đo cùng truy vấn.
-3. Lặp lại một số lần ở hai trạng thái, ghi rõ trạng thái cache nếu thí nghiệm cố ý phân biệt cold/warm.
-4. Báo median, p95 hoặc phạm vi biến thiên (tùy số mẫu), không chỉ lấy **mẫu nhanh nhất**.
-5. So số buffer và plan bên cạnh thời gian, vì chúng giúp giải thích kết quả khác nhau do tải nền.
-6. Nếu đo cold cache cần cơ chế reset được phép trong lab; **không xóa OS cache hoặc restart production** để làm thí nghiệm.
+1. Finish seeding/DDL and verify no background worker is mutating the lab table.
+2. Run warm-up queries briefly, then collect multiple measurements of the same query.
+3. Repeat runs across both states, labeling whether runs intentionally tested cold or warm caches.
+4. Report median, p95, or spread (depending on sample count), never just the **single fastest run**.
+5. Compare buffer counts and plans alongside timings, as buffers explain variance caused by background CPU load.
+6. If testing cold caches, use approved lab reset procedures; **never drop OS caches or restart production** to run experiments.
 
-Ví dụ: trước index đọc 5.000 shared buffers nhưng sau index chỉ đọc 30 shared buffers, cùng số dòng và kết quả. Đây là bằng chứng giảm công việc đọc ở database đáng tin hơn chênh lệch 1–2 ms giữa hai lần chạy trên máy CI đang bị CPU tranh chấp.
+For example, dropping from 5,000 shared buffers before the index to 30 shared buffers after—with identical rows and output—is stronger evidence of reduced DB work than a 1–2 ms timing delta on a noisy shared CI host.
 
-**Lưu ý:** `shared hit` là block đã có trong PostgreSQL shared buffers; `shared read` là yêu cầu đọc block vào shared buffers, nhưng block đó vẫn có thể có trong **OS page cache**. Đừng gọi mọi `shared read` là một lượt disk physical I/O. Nếu có `track_io_timing` được bật và quyền xem phù hợp, các trường I/O timing có thể giúp, nhưng đó vẫn không phải toàn bộ latency ứng dụng.
+**Note:** `shared hit` counts blocks already in PostgreSQL shared buffers; `shared read` counts requests to load blocks into shared buffers, which may still come from the **OS page cache**. Do not label every `shared read` a physical disk read. Enabling `track_io_timing` (with proper privileges) exposes I/O timing fields, though that still excludes full application latency.
 
-## 12. Estimated rows, actual rows và statistics
+## 12. Estimated Rows, Actual Rows, and Statistics
 
-Planner ước lượng số hàng thỏa filter dựa trên statistics do `ANALYZE` thu thập. Nếu ước lượng sai lớn, nó có thể chọn kế hoạch không tối ưu.
+The planner estimates matching rows from statistics gathered by `ANALYZE`. When estimates diverge wildly from reality, suboptimal plans follow.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
 Planner estimated: rows=500
-Executor observed: actual rows=75.000
+Executor observed: actual rows=75,000
 ```
 
-Chênh lệch lớn gợi ý:
+Large discrepancies suggest:
 
-- Statistics cũ sau khi data distribution thay đổi đáng kể.
-- Correlation giữa `tenant_id` và `status` mà statistics đơn cột chưa biểu diễn tốt.
-- Dữ liệu skew: một tenant chiếm phần lớn bản ghi.
-- Biểu thức lọc/cast/function khiến selectivity khó ước lượng.
-- Generic prepared statement plan không sát với tham số hiện tại.
+- Stale statistics after major data distribution shifts.
+- Multi-column correlation between `tenant_id` and `status` poorly captured by single-column stats.
+- Skewed data where one tenant owns most rows.
+- Filter expressions, casts, or functions obscuring selectivity.
+- A generic prepared-statement plan poorly matched to specific parameter values.
 
-Trước tiên chạy `ANALYZE` phù hợp và xác nhận các giá trị thực. PostgreSQL có **extended statistics** cho một số quan hệ đa cột khi cần:
+Start by running `ANALYZE` appropriately and re-checking actuals. PostgreSQL offers **extended statistics** for correlated columns when warranted:
 
 ```sql
--- Thử trong lab khi có bằng chứng tương quan cột:
+-- Test in lab when column correlation is evidenced:
 CREATE STATISTICS lab_orders_tenant_status_stats
     (dependencies, mcv)
 ON tenant_id, status
@@ -413,15 +413,15 @@ FROM lab_orders;
 ANALYZE lab_orders;
 ```
 
-Extended statistics có thể cải thiện một số ước lượng, nhưng **không thay thế index**, và không tự bảo đảm planner chọn index. Việc tạo statistics cũng phải được đánh giá/phiên bản hóa nếu đưa vào migration thật.
+Extended statistics can improve row estimates, yet they **do not replace indexes** and never guarantee the planner will choose an index. Any statistics object introduced for real workloads should also be reviewed and versioned in migrations.
 
-### Khi statistics không phải nguyên nhân
+### When Statistics Are Not the Problem
 
-Nếu query trả 80% toàn bộ bảng, `Seq Scan` có thể hợp lý dù thống kê chính xác và index tồn tại. Nếu query trả 25 hàng nhưng buộc `OFFSET 1000000`, index cũng có thể phải đi qua nhiều hàng. Đừng tăng statistics target hoặc đổi planner cost parameters vô điều kiện khi chưa xem chính shape của query.
+If a query returns 80% of the table, `Seq Scan` can remain optimal even with perfect statistics and an index. If a query asks for 25 rows at `OFFSET 1000000`, an index still has to step past huge numbers of entries. Do not blindly raise statistics targets or tweak planner cost parameters before examining the query shape itself.
 
-## 13. Thử một câu SELECT rộng để thấy index không phải thuốc chữa bách bệnh
+## 13. Testing a Broad `SELECT` to See Why Indexes Aren't a Silver Bullet
 
-Đổi use case sang báo cáo lấy phần lớn bảng:
+Switch the use case to a report scanning most of the table:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -430,60 +430,60 @@ FROM lab_orders
 WHERE status = 'PAID';
 ```
 
-Với dữ liệu lab, PAID chiếm phần lớn bảng. Một `Seq Scan` có thể hợp lý: đi qua hầu hết heap theo thứ tự vật lý thường rẻ hơn duyệt index rồi truy cập ngẫu nhiên rất nhiều heap pages. Composite index bắt đầu bằng `tenant_id` cũng không được thiết kế chủ yếu cho truy vấn **chỉ lọc status**.
+In our lab dataset, `PAID` accounts for most rows. `Seq Scan` is reasonable: reading heap pages sequentially is usually far cheaper than traversing an index and performing massive random heap fetches. Moreover, a composite index starting with `tenant_id` is not tailored for queries **filtering solely by `status`**.
 
-Các câu hỏi:
+Questions to ask:
 
-- Bao nhiêu phần trăm bảng thỏa `status = 'PAID'`?
-- Có trả hàng trăm nghìn rows về Java mà nghiệp vụ không cần không?
-- Đã phân trang hoặc aggregate tại DB thay vì tải toàn bộ entity vào JVM chưa?
-- Query có sort/aggregate tốn chi phí hơn phần scan không?
+- What percentage of the table matches `status = 'PAID'`?
+- Are you pulling hundreds of thousands of rows into Java unnecessarily?
+- Can you paginate or aggregate in the DB rather than hydrating all entities on the JVM?
+- Does sorting/aggregation dominate cost over scanning?
 
-**Đừng kết luận index thất bại chỉ vì query khác không dùng nó.** Một index phải được đánh giá theo bộ workload nó phục vụ và chi phí nó tạo ra cho tất cả thao tác ghi.
+**Never declare an index broken just because an unrelated query didn't use it.** Evaluate each index against the workload it serves and the write overhead it imposes.
 
-## 14. Thử cột thứ tự khác để thấy leftmost prefix và ORDER BY
+## 14. Testing Different Column Orders to Observe Leftmost Prefixes and `ORDER BY`
 
-Composite index hiện tại là:
+Current composite index:
 
 ```sql
 CREATE INDEX lab_orders_tenant_status_recent_idx
 ON lab_orders(tenant_id, status, created_at DESC, id DESC);
 ```
 
-So sánh:
+Comparison:
 
-| Truy vấn | Index có thể hỗ trợ thế nào? | Cần xem EXPLAIN |
+| Query | How Might the Index Help? | What to Check in `EXPLAIN` |
 | --- | --- | --- |
-| `tenant_id=? AND status=? ORDER BY created_at DESC,id DESC` | Rất phù hợp về điều kiện và thứ tự. | `Index Cond`, `Sort`, `Limit`. |
-| `tenant_id=? ORDER BY created_at DESC` | Index bắt đầu bằng tenant nhưng xen status, thường không cung cấp thứ tự created_at toàn tenant. | Có `Sort` bổ sung hoặc plan khác không? |
-| `status=?` | Thiếu điều kiện trên cột đầu tiên; có thể không hiệu quả với index này. | `Seq Scan` vs index; phiên bản DB có thể có các cách tối ưu khác. |
-| `tenant_id=? AND status=? ORDER BY created_at ASC,id ASC` | B-tree có thể scan ngược để đáp ứng thứ tự cùng chiều khi phù hợp. | Có cần sort không? |
-| `tenant_id=? AND created_at>=?` | Cột status ở giữa có thể làm index kém khớp với khoảng thời gian. | Rows scanned và filter ở đâu? |
-| `tenant_id=? AND status=? AND id=?` | Index hoặc primary key có thể cạnh tranh. | Planner chọn đường nào rẻ hơn? |
+| `tenant_id=? AND status=? ORDER BY created_at DESC, id DESC` | Matches predicates and ordering closely. | `Index Cond`, `Sort`, `Limit`. |
+| `tenant_id=? ORDER BY created_at DESC` | Index leads with `tenant_id`, yet `status` sits in between, breaking tenant-wide `created_at` ordering. | Extra `Sort` node or alternate plan? |
+| `status=?` | Missing the leading column; often inefficient with this index. | `Seq Scan` vs. index; DB versions vary in optimizations. |
+| `tenant_id=? AND status=? ORDER BY created_at ASC, id ASC` | B-tree can scan backward when all directions flip uniformly. | Is a `Sort` avoided? |
+| `tenant_id=? AND created_at>=?` | Intervening `status` column weakens range matching on timestamp. | Rows scanned and where filtering occurs? |
+| `tenant_id=? AND status=? AND id=?` | Composite index or primary key may compete. | Which path did the planner estimate cheaper? |
 
-Không áp dụng máy móc một quy tắc leftmost prefix cho mọi phiên bản/kiểu scan. PostgreSQL có các khả năng tối ưu đặc thù từng phiên bản, nhưng **một truy vấn tốt thường được thiết kế để khai thác các cột dẫn đầu và thứ tự index một cách rõ ràng**.
+Do not apply a mechanical leftmost-prefix rule blindly across every version and scan mode. Modern PostgreSQL versions have specialized optimizations, yet **well-designed queries intentionally align predicates and sort order with leading index columns**.
 
-### Thử nghiệm bổ sung với yêu cầu khác
+### Additional Experiment for a Different Requirement
 
-Nếu chức năng thực tế là “25 đơn gần đây của tenant, bất kể status”, index `(tenant_id, created_at DESC, id DESC)` có thể phù hợp hơn. Nhưng tạo thêm index thứ hai chỉ có ý nghĩa nếu workload đó đủ quan trọng để bù chi phí ghi và dung lượng.
+If the actual feature is “25 recent orders for this tenant regardless of status,” `(tenant_id, created_at DESC, id DESC)` fits better. Yet adding a second index pays off only if that workload justifies extra write cost and storage.
 
-Trong bài thực hành, **đổi một yếu tố mỗi lần** rồi so sánh plan; không tạo một rổ index khi chưa biết truy vấn nào cần chúng.
+In practice exercises, **change one variable at a time** and compare plans rather than adding a pile of indexes before knowing which queries need them.
 
-## 15. Index scan, bitmap scan và index-only scan khác nhau thế nào?
+## 15. How Index Scan, Bitmap Scan, and Index-Only Scan Differ
 
-Khi một index được tạo, PostgreSQL không chỉ có hai lựa chọn “dùng index” hoặc “quét bảng”. Những kế hoạch quan trọng gồm:
+Once an index exists, PostgreSQL has more choices than simply “use index” vs. “scan table”:
 
-**Index Scan:** PostgreSQL dùng key của index để xác định các tuple phù hợp rồi đọc heap khi cần lấy cột không có trong index hoặc kiểm tra visibility. Với truy vấn tenant/status và `LIMIT 25`, index scan có thể rất hiệu quả nếu vị trí trong index đã đúng thứ tự mong muốn.
+**Index Scan:** PostgreSQL uses index keys to locate matching tuples and visits the heap when extra non-indexed columns or visibility checks are needed. For tenant/status queries with `LIMIT 25`, this can be very fast when index order matches the desired output order.
 
-**Bitmap Index Scan + Bitmap Heap Scan:** PostgreSQL tạo bitmap xác định các page cần đọc rồi truy cập heap theo cách giảm random I/O. Kế hoạch này có thể phù hợp khi số kết quả ở mức vừa hoặc khi kết hợp nhiều điều kiện/index. Bitmap thường **không duy trì thứ tự cần thiết cho ORDER BY**, nên query vẫn có thể thêm `Sort`.
+**Bitmap Index Scan + Bitmap Heap Scan:** PostgreSQL builds a bitmap of matching row locations from one or more indexes, then reads heap pages in page-number order to reduce random I/O. Useful for medium-selectivity queries or combining multiple conditions/indexes. Bitmaps **do not preserve `ORDER BY` order**, so a `Sort` node may still be needed.
 
-**Index Only Scan:** có thể xảy ra khi **mọi cột cần lấy** đều sẵn trong index và điều kiện visibility cho phép giảm việc đọc heap. Với query đang chọn `total_cents` nhưng index chưa lưu cột đó, index-only scan thường không đáp ứng đủ projection.
+**Index Only Scan:** possible when **every selected column** is present in the index and the visibility map permits skipping heap checks. Since our query selects `total_cents` which is absent from the index, index-only scan cannot satisfy the projection.
 
-Một biến thể có thể thử sau khi đã ghi baseline của index ban đầu là **covering index**:
+An alternative variant to test after recording the initial index baseline is a **covering index**:
 
 ```sql
--- Chỉ thử như PHƯƠNG ÁN THAY THẾ trong lab.
--- Không giữ thêm cả hai index tương tự nếu chưa chứng minh cần.
+-- Test ONLY as an ALTERNATIVE in the lab.
+-- Do not keep two redundant indexes unless proven necessary.
 CREATE INDEX lab_orders_covering_idx
 ON lab_orders (
     tenant_id, status, created_at DESC, id DESC
@@ -491,16 +491,16 @@ ON lab_orders (
 INCLUDE (total_cents);
 ```
 
-Ở index này, `total_cents` là cột **INCLUDE**: có trong leaf entries để phục vụ đọc, nhưng không là cột khóa dùng xác định thứ tự tìm kiếm. Vì câu SELECT còn lấy `tenant_id` và `status` (cũng nằm trong key), tất cả cột cần trả có thể được cung cấp từ index.
+Here `total_cents` is an **`INCLUDE` column**: stored in leaf entries for projection without participating in search ordering. Since `SELECT` also returns `tenant_id` and `status` (already in the key), all projected columns live in the index.
 
-Tuy nhiên:
+However:
 
-- Có index covering **không đồng nghĩa** planner chắc chắn chọn `Index Only Scan`.
-- Cơ chế MVCC của PostgreSQL cần kiểm tra tính hiển thị; khi visibility map chưa có all-visible cho page liên quan, index-only scan vẫn có **Heap Fetches**.
-- Mọi hàng/cột `INCLUDE` bổ sung làm index lớn hơn, có thể giảm hiệu quả cache và tăng chi phí ghi.
-- Với một query chỉ lấy 25 rows, lợi ích tránh 25 heap visits có thể không đáng chi phí index phình ra.
+- Having a covering index **does not guarantee** the planner picks `Index Only Scan`.
+- PostgreSQL MVCC requires visibility checks; whenever pages are not marked all-visible in the visibility map, `Index Only Scan` still performs **Heap Fetches**.
+- Every extra `INCLUDE` column enlarges the index, reducing cache density and raising write overhead.
+- For a query returning only 25 rows, avoiding 25 heap visits may barely matter relative to index bloat.
 
-Trong lab có thể đo:
+Measure sizes in the lab:
 
 ```sql
 SELECT
@@ -512,11 +512,11 @@ SELECT
     ) AS covering_index_size;
 ```
 
-**Đừng tạo index covering chỉ vì thấy từ “Index Only” hấp dẫn.** Cần so duration, buffers, heap fetches, workload ghi và kích thước index.
+**Never create a covering index just because “Index Only” sounds impressive.** Compare durations, buffers, heap fetches, write workloads, and index sizes.
 
-## 16. Partial index cho tập con được truy vấn thường xuyên
+## 16. Partial Indexes for Frequently Queried Subsets
 
-Nếu hầu hết request quan trọng chỉ xem đơn `PENDING`, một **partial index** có thể nhỏ hơn index chứa tất cả trạng thái:
+If most critical requests query only `PENDING` orders, a **partial index** can be smaller than an index covering all statuses:
 
 ```sql
 CREATE INDEX lab_orders_pending_recent_idx
@@ -524,21 +524,21 @@ ON lab_orders (tenant_id, created_at DESC, id DESC)
 WHERE status = 'PENDING';
 ```
 
-Index này chỉ lưu các hàng khớp predicate `status = 'PENDING'` tại thời điểm index được duy trì. Với dữ liệu giả định 10% PENDING, nó có thể nhỏ hơn composite index toàn bảng đáng kể, nhưng vẫn phải đo vì overhead index, độ rộng key và phân phối dữ liệu khác nhau.
+This index stores only rows satisfying `status = 'PENDING'` when maintained. With our synthetic 10% `PENDING` share, it can be substantially smaller than a full-table composite index, though exact savings depend on overhead, key width, and distribution.
 
-Đổi lại:
+Trade-offs:
 
-1. Chỉ hữu ích cho query mà planner **chứng minh được** điều kiện của query hàm ý predicate index.
-2. Không giúp các query `PAID` hoặc `CANCELLED` theo cùng cách.
-3. Khi status thay đổi từ PENDING sang PAID, database cần cập nhật thành viên index; chi phí ghi có thể lớn theo workload chuyển trạng thái.
-4. Truy vấn với bind parameter `status = ?` có thể dùng **generic prepared plan** không biết tham số luôn là PENDING, nên partial index có thể không được chọn.
-5. Nếu nhiều index gần giống nhau cùng tồn tại, chi phí bảo trì/index bloat tăng.
+1. Helps only queries whose `WHERE` clause the planner **can prove implies** the index predicate.
+2. Does not help `PAID` or `CANCELLED` queries in the same way.
+3. Transitioning `status` from `PENDING` to `PAID` forces index maintenance; write cost depends on transition frequency.
+4. Queries binding `status = ?` may fall back to a **generic prepared plan** that cannot assume the parameter is `PENDING`, skipping the partial index.
+5. Keeping many overlapping indexes increases maintenance cost and bloat.
 
-Nên so ba phương án **theo các lần thử độc lập**: không có index phụ, composite index toàn trạng thái và partial index cho PENDING. Khi đo mỗi phương án, ghi rõ những index nào đang tồn tại.
+Compare three options **in isolated trials**: no secondary index, full-status composite index, and `PENDING` partial index. Document exactly which indexes exist during each trial.
 
-### Cẩn trọng với partial index và prepared statement
+### Watch Out for Partial Indexes and Prepared Statements
 
-Ví dụ:
+Example:
 
 ```sql
 PREPARE find_pending_or_other(integer, text) AS
@@ -553,9 +553,9 @@ EXPLAIN (ANALYZE, BUFFERS)
 EXECUTE find_pending_or_other(42, 'PENDING');
 ```
 
-Planner có thể chọn **custom plan** dựa trên tham số của lượt thực thi hoặc chuyển sang **generic plan** theo chính sách cache plan. Với partial index chỉ gồm PENDING, một generic plan phải dùng được cả khi status là PAID, nên thường không chứng minh được `status = 'PENDING'` từ parameter chưa biết.
+The planner may use a **custom plan** tailored to a run's parameters or switch to a **generic plan** per plan-cache heuristics. A generic plan must work even if `$2` is `'PAID'`, so it cannot deduce `status = 'PENDING'` from an unknown parameter.
 
-Để tìm nguyên nhân trong **lab**, có thể thử riêng:
+To diagnose in the **lab**, you can test temporarily:
 
 ```sql
 SET plan_cache_mode = force_generic_plan;
@@ -570,11 +570,11 @@ RESET plan_cache_mode;
 DEALLOCATE find_pending_or_other;
 ```
 
-Đây là **công cụ chẩn đoán**, không phải lời khuyên ép `force_custom_plan` trên production. Một quyết định sửa query/index phải xét driver/JDBC thực tế, nhiều giá trị parameter và chi phí lập plan.
+This is a **diagnostic technique**, not advice to force `force_custom_plan` in production. Query/index decisions must consider real JDBC drivers, parameter diversity, and planning overhead.
 
-## 17. Query pagination: index tốt chưa cứu được OFFSET quá sâu
+## 17. Paginated Queries: A Good Index Alone Cannot Rescue Deep `OFFSET`
 
-Với trang đầu:
+For the first page:
 
 ```sql
 SELECT id, created_at, status, total_cents
@@ -584,12 +584,12 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25 OFFSET 0;
 ```
 
-Index phù hợp có thể giúp đi thẳng tới các hàng đầu. Nhưng khi ứng dụng yêu cầu `OFFSET 100000`, database thường vẫn phải đi qua rất nhiều index entries/hàng trước khi trả page tiếp theo. Giá thành có thể tăng theo độ sâu offset.
+A matching index jumps right to the top rows. Yet when an application asks for `OFFSET 100000`, the database still walks past large numbers of index entries/rows before emitting the target page. Cost scales with offset depth.
 
-Nếu nghiệp vụ cho phép **keyset pagination**, ta dùng khóa của hàng cuối trang trước làm cursor:
+When **keyset pagination** fits the product, use the last row's key from the previous page as a cursor:
 
 ```sql
--- Cursor được lấy từ (created_at, id) của hàng cuối trang trước.
+-- Cursor comes from (created_at, id) of the previous page's final row.
 SELECT id, created_at, status, total_cents
 FROM lab_orders
 WHERE tenant_id = :tenant_id
@@ -599,49 +599,49 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25;
 ```
 
-Với thứ tự giảm của **cả** `created_at` và `id`, tuple comparison `<` chọn các hàng đứng sau cursor. Chỉ sử dụng khi hai cột có kiểu phù hợp và quy tắc `NULL` đã được xử lý; trong bảng lab cả hai đều `NOT NULL`. Với query có sắp xếp hướng hỗn hợp, điều kiện cursor cần biến đổi khác.
+When **both** `created_at` and `id` sort descending, tuple comparison `<` selects rows after the cursor. Use this only when column types match and `NULL`s are handled; in our lab table both are `NOT NULL`. Mixed sort directions require rewritten predicates.
 
-Keyset có thể được composite index hỗ trợ tốt hơn ở trang sâu. Nhưng:
+Composite indexes support deep keyset pages far better. Still:
 
-- Nó thay đổi giao diện từ “trang số 100” sang cursor/continuation token.
-- Cần định nghĩa hành vi khi có đơn mới/cập nhật thời điểm giữa hai lần xem.
-- Cursor phải gắn với filter, tenant, sort order và được bảo vệ khỏi sửa trái phép nếu chứa thông tin nhạy cảm.
-- Đối với use case cần nhảy đến trang bất kỳ hoặc tổng số trang, có thể vẫn cần chiến lược khác.
+- It shifts UX from “Page 100” to a cursor/continuation token.
+- You must define behavior when new/updated rows arrive between pages.
+- Cursors must bind to filters, tenant, and sort order, and be tamper-protected if carrying sensitive state.
+- Arbitrary page jumping or exact total page counts may require another strategy.
 
-Mục tiêu của bài thực hành là hiểu **plan và đặc tính truy vấn**, không chỉ thêm index rồi bỏ qua thuật toán phân trang.
+The lesson's goal is understanding **plans and query behavior**, not blindly slapping on an index while ignoring pagination algorithms.
 
-## 18. Đo chi phí ghi khi thêm index
+## 18. Measuring the Write Cost of Adding an Index
 
-Mỗi index làm việc đọc phù hợp rẻ hơn trong một số trường hợp nhưng tạo thêm công cho:
+Every index speeds up matching reads at the expense of extra work for:
 
-- `INSERT`: tạo entry ở index mới.
-- `UPDATE` các cột ảnh hưởng key/predicate/INCLUDE: có thể sửa index và tác động HOT update.
-- `DELETE`: quản lý entry/phiên bản cũ theo MVCC và vacuum.
-- WAL generation, replication, backup và checkpoint.
-- Storage, cache, vacuum/reindex và thời gian migration.
+- `INSERT`: creating entries in the new index.
+- `UPDATE` modifying indexed/predicate/`INCLUDE` columns: updating indexes and potentially preventing HOT updates.
+- `DELETE`: managing old versions under MVCC and vacuuming.
+- WAL generation, replication, backups, and checkpoints.
+- Storage, cache footprint, vacuum/reindex, and migration duration.
 
-Không nên đánh giá chỉ bằng việc query SELECT giảm từ 100 ms xuống 5 ms nếu hệ thống ghi hàng chục nghìn sự kiện mỗi giây và việc thêm index làm tăng lock wait hoặc WAL đáng kể.
+Never judge solely by a `SELECT` dropping from 100 ms to 5 ms if the system ingests tens of thousands of writes per second and the extra index spikes lock waits or WAL.
 
-### Thí nghiệm write overhead trong lab
+### Lab Write-Overhead Experiment
 
-Ghi baseline thời gian thao tác ghi **trước index**, khi DB ở trạng thái giống nhau. Sau khi thêm index, dùng một tập dữ liệu mới tương đương và đo lại. Có thể tạo một **bảng khác cùng schema** cho biến thể không index hoặc reset/reseed cô lập để tránh ảnh hưởng do kích thước bảng đã tăng.
+Record a write baseline **before adding the index** with the DB in a clean state. After adding the index, test on an equivalent fresh dataset and re-measure. You can use a **separate table with identical schema** for the unindexed baseline or reset cleanly between runs to avoid size skew.
 
-Ví dụ workload update:
+Example update workload:
 
 ```sql
--- Chỉ trên lab_orders trong database test.
--- Dùng đúng cột filter và tình huống thật cần mô phỏng.
+-- Run ONLY on lab_orders in the test DB.
+-- Match real filter columns and realistic update ratios.
 UPDATE lab_orders
 SET status = 'PAID'
 WHERE tenant_id = 42
   AND status = 'PENDING';
 ```
 
-Đây là câu ghi **thực sự thay đổi dữ liệu và thống kê phân phối**, nên không chạy trước khi hoàn tất so sánh SELECT hoặc phải reset fixture sau đó. Khi đo qua `EXPLAIN ANALYZE`, câu ghi cũng **thực thi thật**; không dùng nó làm phép xem plan “vô hại”.
+This write statement **mutates data and distribution statistics**, so never run it before finishing `SELECT` comparisons—or reseed afterward. Under `EXPLAIN ANALYZE`, writes **really execute**; never treat them as harmless plan previews.
 
-Nếu ứng dụng chủ yếu cập nhật `status`, một index chứa `status` trong key/predicate có thể tác động đáng kể đến chi phí update. Nếu ứng dụng ghi hàng mới rất nhiều, cân nhắc WAL throughput và số index trên bảng.
+If your application updates `status` heavily, an index including `status` in its key or predicate can noticeably add update overhead. If ingestion rates are high, weigh WAL throughput and total index count.
 
-### Ghi lại dung lượng trước–sau
+### Recording Before–After Storage Footprint
 
 ```sql
 SELECT
@@ -651,42 +651,42 @@ SELECT
         AS total_size;
 ```
 
-Lưu kích thước **trước khi tạo index và sau khi tạo index** để thấy storage delta, nhưng nhớ rằng các chỉ số có thể thay đổi thêm do vacuum, TOAST hoặc hoạt động ghi khác. Dung lượng index trên một bảng không chỉ bằng phần chênh kích thước tổng nếu trong lúc đo còn có backfill/rewrite.
+Capture sizes **before and after index creation** to observe storage growth, keeping in mind vacuuming, TOAST, and concurrent writes can shift totals. Total relation delta reflects more than just the index if backfills or table rewrites occurred simultaneously.
 
-## 19. Quyền và transaction khi thêm index
+## 19. Privileges and Transactions When Creating Indexes
 
-Ứng dụng Java runtime không nên sở hữu schema hoặc có quyền DDL chỉ để triển khai tối ưu. Trong thực tế:
+Runtime Java applications should not own schemas or hold DDL privileges just to apply optimizations. In practice:
 
-1. **Developer** đề xuất index dựa trên trace, query plan và workload.
-2. **Migration** được review chạy bằng role có quyền phù hợp.
-3. **Ứng dụng runtime** tiếp tục dùng role ít quyền cho query/transaction thường ngày.
-4. **Monitoring** theo dõi thời gian tạo index, write latency, WAL, replication lag và disk headroom.
-5. **Rollback** được chuẩn bị nếu index gây ảnh hưởng xấu.
+1. **Developers** propose indexes based on traces, plans, and workloads.
+2. **Reviewed migrations** run under an appropriately privileged migration role.
+3. **Runtime applications** keep least-privilege roles for normal queries/transactions.
+4. **Monitoring** watches build duration, write latency, WAL, replication lag, and disk headroom.
+5. **Rollback** plans are ready if an index degrades performance.
 
-Không thêm `CREATE INDEX` vào code đường xử lý một request và cũng không cho ORM tự tạo index bất ngờ khi service khởi động ở production.
+Never embed `CREATE INDEX` inside request-handling code or let ORMs auto-generate unexpected indexes on production startup.
 
-### CREATE INDEX CONCURRENTLY trên PostgreSQL
+### `CREATE INDEX CONCURRENTLY` in PostgreSQL
 
-Trong production có ghi đồng thời, `CREATE INDEX CONCURRENTLY` thường được cân nhắc vì được thiết kế để tránh khóa chặn các thao tác ghi thông thường trong quá trình build chính. Tuy vậy, nó:
+On live production tables with concurrent writes, `CREATE INDEX CONCURRENTLY` is commonly considered because it avoids blocking normal writes during the main build phase. However:
 
-- Có thể chạy lâu, đọc nhiều lần và chờ các transaction liên quan.
-- Tạo thêm WAL/I/O/storage trong lúc xây.
-- Có những lock ngắn và điều kiện chờ; không nên gọi là hoàn toàn “không khóa”.
-- **Không được chạy bên trong transaction block thông thường**.
-- Nếu thất bại có thể để lại **index invalid** cần kiểm tra và dọn theo runbook.
-- Không thay thế kiểm tra version DBMS, loại index và yêu cầu quản trị deployment.
+- It can run longer, perform multiple table scans, and wait on concurrent transactions.
+- It generates extra WAL, I/O, and storage load during creation.
+- It still takes brief locks and waits; never call it completely “lock-free.”
+- **It cannot execute inside a normal transaction block**.
+- If it fails, it can leave an **invalid index** requiring inspection and cleanup per runbook.
+- It does not replace checking DBMS versions, index types, and deployment governance.
 
-Ví dụ **chỉ thực hiện sau review và có đủ headroom**, bên dưới đang dùng tên index lab:
+Example **only after review and confirming sufficient headroom**, using the lab index name:
 
 ```sql
--- Không đặt trong BEGIN/COMMIT hoặc một migration tự bọc transaction.
+-- Never wrap inside BEGIN/COMMIT or an auto-transactional migration.
 CREATE INDEX CONCURRENTLY lab_orders_tenant_status_recent_idx
 ON lab_orders (tenant_id, status, created_at DESC, id DESC);
 ```
 
-Nếu index lab đã tồn tại từ bước 8, câu trên sẽ báo trùng tên. **Không chạy cả hai lệnh tạo cùng index**; hãy hiểu đây là **hai hình thức triển khai thay thế**, một cho lab và một kịch bản production có ghi đồng thời. Công cụ migration như Flyway/Liquibase cần cấu hình chế độ execution không bao transaction cho statement dạng này theo phiên bản công cụ.
+If the lab index already exists from step 8, this command fails with a duplicate name. **Do not run both creations together**; treat them as **two alternative deployment forms**—standard for an empty/isolated lab, concurrent for live tables with traffic. Migration tools like Flyway or Liquibase must be configured for non-transactional execution for such statements per tool version.
 
-Kiểm tra tình trạng index:
+Check index validity:
 
 ```sql
 SELECT
@@ -702,7 +702,7 @@ WHERE cls.relname LIKE 'lab_orders_%_idx'
 ORDER BY cls.relname;
 ```
 
-Với build dài có thể quan sát tiến độ nếu DBMS/phiên bản hỗ trợ:
+During long builds, monitor progress where supported:
 
 ```sql
 SELECT pid, datname, relid::regclass AS table_name,
@@ -711,27 +711,27 @@ SELECT pid, datname, relid::regclass AS table_name,
 FROM pg_stat_progress_create_index;
 ```
 
-**Không xóa một invalid index trên production mà chưa đánh giá tính năng/constraint phụ thuộc và hoạt động concurrent khác.** Một số index có tính duy nhất có thể có hành vi đặc biệt trong quá trình build; thay đổi cần runbook phù hợp.
+**Never drop an invalid index in production without checking dependent features/constraints and active concurrent builds.** Unique indexes in particular have distinct build semantics requiring runbook guidance.
 
-## 20. Khi index không được dùng: trình tự điều tra
+## 20. When the Index Is Not Used: Investigation Sequence
 
-Giả sử sau khi tạo index, `EXPLAIN` vẫn cho `Seq Scan`. Thay vì ép planner bằng setting toàn cục, đi theo thứ tự:
+Suppose `EXPLAIN` still shows `Seq Scan` after adding the index. Rather than forcing planner settings globally, walk through these checks in order:
 
-1. **Đúng database/schema/query?** Có đang kết nối DB test có index hay nhầm môi trường?
-2. **Index có hợp lệ?** Xem `pg_index.indisvalid`, key/predicate và trạng thái build.
-3. **Dữ liệu đủ lớn?** Với bảng nhỏ, seq scan có thể rẻ hơn.
-4. **Selectivity?** Bao nhiêu phần trăm hàng thỏa filter? Có tenant cực lớn không?
-5. **Query khớp index?** Kiểm tra `WHERE`, `ORDER BY`, cast và hàm.
-6. **Statistics mới?** Chạy `ANALYZE` trong lab, so estimated vs actual rows.
-7. **Prepared plan?** Custom/generic có làm planner không biết tham số cho partial index không?
-8. **Projection?** Query có trả cột lớn hoặc rất nhiều hàng khiến heap accesses đắt?
-9. **Alternative path?** Bitmap scan hoặc primary key index có rẻ hơn không?
-10. **Version/cost parameters?** Ghi lại và thử thay đổi chỉ ở session lab để phân tích, không ép cấu hình production để “có Index Scan”.
+1. **Right database/schema/query?** Are you connected to the lab DB containing the index?
+2. **Is the index valid?** Check `pg_index.indisvalid`, key/predicate definitions, and build status.
+3. **Is the dataset large enough?** On tiny tables, sequential scan can legitimately be cheaper.
+4. **Selectivity?** What fraction of rows match? Is one tenant huge?
+5. **Does the query match the index?** Inspect `WHERE`, `ORDER BY`, type casts, and functions.
+6. **Fresh statistics?** Run `ANALYZE` in the lab and compare estimated vs. actual rows.
+7. **Prepared plan?** Did a generic plan hide parameters needed for a partial index?
+8. **Projection?** Are wide rows or huge result counts making heap fetches costly?
+9. **Alternative path?** Is a bitmap scan or primary-key scan cheaper?
+10. **Version/cost settings?** Record and experiment only in a lab session to analyze—never force production settings just to see `Index Scan`.
 
-Một trick chẩn đoán là:
+A diagnostic trick:
 
 ```sql
--- CHỈ thử trong session test, không coi đây là giải pháp mặc định.
+-- Run ONLY in a test session, never as a production default.
 SET enable_seqscan = off;
 
 EXPLAIN (ANALYZE, BUFFERS)
@@ -744,23 +744,23 @@ LIMIT 25;
 RESET enable_seqscan;
 ```
 
-Setting này có thể khiến planner xem xét index paths rõ hơn, nhưng **không chứng minh index path nên dùng trong thực tế**. Nó còn có thể chọn kế hoạch kém rất nhiều khi query không phù hợp. Phải reset session và đánh giá kế hoạch mặc định.
+This nudges the planner to consider index paths for inspection, yet **does not prove the index path is actually better**. It can even pick far worse plans when predicates do not fit. Always reset the session and evaluate the default plan.
 
-### Đừng bỏ qua loại dữ liệu và cast
+### Watch Out for Data Types and Type Casts
 
-Một query được viết để lọc `tenant_id INTEGER` nhưng vô tình chuyển cột thành text:
+A query filtering an `INTEGER tenant_id` that accidentally casts the column to text:
 
 ```sql
--- Dạng này không tương đương với predicate có thể tìm kiếm
--- trực tiếp qua B-tree integer index theo cách thông thường.
+-- This form is not equivalent to a predicate searchable
+-- directly via a standard B-tree integer index.
 WHERE tenant_id::text = '42'
 ```
 
-Cú pháp trên chỉ là **mảnh điều kiện**, không phải statement SQL hoàn chỉnh. Cast/function trên cột có thể làm planner không tận dụng được index key thông thường; cách tốt hơn thường là **bind đúng kiểu INTEGER** trong Java. Nếu nghiệp vụ thực sự cần biểu thức, cân nhắc expression index được chứng minh bằng workload và chi phí riêng.
+That snippet is just a **predicate fragment**, not a full SQL statement. Casting or applying functions to an indexed column often prevents using a plain index key; the better fix is **binding the proper `INTEGER` type** in Java. If the business genuinely needs a computed expression, consider an expression index justified by measured workload and cost.
 
-## 21. Đưa truy vấn tối ưu vào Java JDBC/Spring
+## 21. Moving the Optimized Query into Java JDBC/Spring
 
-Thí nghiệm bằng literal SQL là bước đầu; ứng dụng thật thường dùng prepared statement. Ví dụ Spring JDBC:
+Testing literal SQL is step one; real applications use prepared statements. Spring JDBC example:
 
 ```java
 import java.time.OffsetDateTime;
@@ -817,35 +817,35 @@ public final class LabOrderQueryRepository {
 }
 ```
 
-Ví dụ này dùng `lab_orders` và cần Spring JDBC/driver cùng DataSource trỏ tới DB lab; nó **không phải code đã tích hợp vào dự án thật**. Trong production, tenant phải được lấy từ authentication/authorization context đáng tin, không nhận nguyên giá trị tenant từ URL rồi mặc nhiên truy cập. Role DB chỉ có quyền phù hợp; nếu hệ thống dùng RLS, phải kiểm thử cùng cấu hình tenant session/transaction.
+This example targets `lab_orders` and requires Spring JDBC, a driver, and a `DataSource` pointed at the lab DB; it is **not integrated production code**. In production, resolve the tenant from trusted authentication/authorization context rather than trusting URL parameters. Grant only needed DB role privileges; if RLS is enabled, test under the exact tenant session/transaction setup.
 
-Điểm cần so với EXPLAIN:
+Items to verify against `EXPLAIN`:
 
-- JDBC bind tham số đúng kiểu (`INTEGER`, `TEXT`, `LIMIT integer`).
-- Query shape, `ORDER BY`, projection và LIMIT giống mẫu đã đo.
-- Prepared statement có thể sử dụng custom/generic plan tùy driver/server và lịch chạy.
-- Việc mapping DTO và trả JSON mất thời gian ngoài Execution Time của DB.
-- Nếu JPA thay cho JDBC, cần xem SQL **thực tế do ORM sinh**, fetch graph và N+1; tối ưu một SQL viết tay không bảo đảm ORM chạy cùng SQL.
+- JDBC binds exact parameter types (`INTEGER`, `TEXT`, integer `LIMIT`).
+- Query shape, `ORDER BY`, projection, and `LIMIT` match what was benchmarked.
+- Prepared statements may use custom or generic plans depending on driver/server thresholds and call history.
+- DTO mapping and JSON serialization add latency outside DB Execution Time.
+- If using JPA instead of JDBC, inspect the **actual SQL generated by the ORM**, fetch graphs, and N+1 queries; tuning a handwritten SQL query proves nothing if the ORM emits different SQL.
 
-### Đo tại ranh giới application
+### Measuring at the Application Boundary
 
-Một endpoint có thể được cải thiện ở DB từ 80 ms xuống 8 ms (chỉ giả định) nhưng HTTP p95 ít thay đổi nếu phần lớn thời gian nằm ở service ngoài, mapping nhiều DTO hoặc chờ connection. Bởi vậy cần ghi cả:
+An endpoint might drop DB time from 80 ms to 8 ms (hypothetical) while HTTP p95 barely moves if time is spent in external services, heavy DTO mapping, or pool contention. Track metrics across layers:
 
-| Tầng | Các thước đo cần cân nhắc |
+| Layer | Measurements to Consider |
 | --- | --- |
 | DB statement | Plan, actual rows, buffers, Execution Time, lock wait. |
-| JDBC/pool | Prepared execution duration, connection acquire wait, timeout. |
-| Application service | Thời gian use case, số query/request, mapping/serialization. |
+| JDBC/pool | Prepared execution duration, connection acquire wait, timeouts. |
+| Application service | Use-case duration, queries per request, mapping/serialization. |
 | HTTP | p50/p95/p99 latency, error rate, throughput. |
-| Host/volume | CPU, RAM, IOPS, WAL throughput, space remaining. |
+| Host/volume | CPU, RAM, IOPS, WAL throughput, remaining disk space. |
 
-**Không log literal SQL chứa giá trị người dùng nhạy cảm** để thu thập metric. Dùng query đã chuẩn hóa, operation name, span và nhãn metric có cardinality được kiểm soát.
+**Never log raw SQL literals containing sensitive user values** just to collect metrics. Use normalized query IDs, operation names, spans, and bounded-cardinality tags.
 
-## 22. Tái hiện trong integration test với PostgreSQL thật
+## 22. Reproducing in Integration Tests with Real PostgreSQL
 
-Một bài học thực hành tốt nên tự kiểm tra **kết quả truy vấn không đổi** khi index được thêm; không chỉ assert rằng `EXPLAIN` có chuỗi `Index Scan`.
+Good practice tests verify that **query results remain identical** after adding an index, rather than merely asserting `EXPLAIN` contains `"Index Scan"`.
 
-Quy trình kiểm thử:
+Test workflow:
 
 ```text
 Fresh PostgreSQL test instance
@@ -869,13 +869,13 @@ Create one candidate index
 Run EXPLAIN again + SELECT
         |
         v
-Assert results equivalent
+Assert equivalent results
         |
         v
-Record plan difference / performance measurements
+Record plan differences / performance measurements
 ```
 
-Trong Java, Testcontainers có thể cung cấp PostgreSQL phù hợp phiên bản. Với JUnit 5/Spring Boot, cách khởi tạo phổ biến:
+In Java, Testcontainers provides a matching PostgreSQL version. With JUnit 5/Spring Boot, a typical harness looks like:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -907,35 +907,35 @@ class OrderQueryIndexIntegrationTest {
 
     @Test
     void orderResultIsStable() {
-        // Migration và fixture chạy trong test setup của dự án.
+        // Migrations and fixtures run in project test setup.
         var result = repository.newestOrders(42, "PENDING", 25);
         assertEquals(25, result.size());
-        // Cần kiểm tra IDs, tenant, status và order sau khi
-        // đã chuẩn bị fixture xác định; không chỉ kiểm tra size.
+        // Verify IDs, tenant, status, and ordering once deterministic fixtures
+        // are seeded; never assert size alone.
     }
 }
 ```
 
-Đây là **khung minh họa**, không phải suite chạy độc lập: cần dependency Testcontainers/Spring tương thích, schema/migration, dữ liệu fixture và kiểm soát vòng đời test. Nếu dữ liệu seed không bảo đảm ít nhất 25 hàng PENDING của tenant 42 thì assertion phải được điều chỉnh theo fixture thật.
+This is an **illustrative skeleton**, not a standalone runnable suite: it needs compatible Testcontainers/Spring dependencies, schema/migrations, seed data, and lifecycle management. If seed data does not guarantee at least 25 `PENDING` rows for tenant 42, adjust assertions to match your deterministic fixture.
 
-Không viết unit test chỉ mock repository rồi tuyên bố đã chứng minh index. Mock không có PostgreSQL planner, MVCC, heap/index pages hay cost model.
+Never write unit tests with mocked repositories and claim you proved an index works. Mocks lack PostgreSQL's planner, MVCC, heap/index pages, and cost model.
 
-### Có nên assert plan luôn dùng Index Scan?
+### Should Tests Assert `Index Scan` Always Runs?
 
-**Thận trọng.** Planner có thể đổi node khi PostgreSQL version, số hàng, statistics hoặc cấu hình máy thay đổi, trong khi query vẫn đúng và nhanh. Một test cứng rằng output phải chứa chuỗi `Index Scan` có thể flaky hoặc che mục tiêu nghiệp vụ.
+**Be cautious.** The planner can switch node types across PostgreSQL versions, row counts, statistics, or machine configs while the query stays correct and fast. Hard-asserting that output must contain `"Index Scan"` can be flaky or obscure the real business requirement.
 
-Các lựa chọn tốt hơn:
+Better alternatives:
 
-- **Contract test:** cùng dữ liệu thì kết quả, bộ lọc và thứ tự phải đúng.
-- **Performance regression test cô lập:** kiểm tra query count, số buffers/độ trễ dưới điều kiện được kiểm soát, có ngưỡng hợp lý.
-- **Plan review:** lưu EXPLAIN JSON, diff và kiểm tra thủ công hoặc công cụ phân tích phù hợp.
-- **Migration test:** index tồn tại, hợp lệ và schema đúng sau chạy migration.
+- **Contract tests:** given identical data, results, filtering, and ordering stay exact.
+- **Isolated performance regression tests:** assert query counts and bounded buffer touches/latency under controlled datasets.
+- **Plan reviews:** archive `EXPLAIN` JSON, diff plans, and inspect via manual review or tooling.
+- **Migration tests:** verify indexes exist, are valid, and match schema post-migration.
 
-Khi có yêu cầu đặc biệt về plan shape, có thể assert điều kiện mạnh hơn trong pipeline chuyên biệt, nhưng cần giải thích rõ version/cấu hình ràng buộc và cách xử lý khi optimizer chọn kế hoạch tốt tương đương.
+When strict plan shapes are required, assert them in a dedicated pipeline with pinned versions/configs and clear guidelines on handling equivalent optimizer choices.
 
-## 23. Dùng EXPLAIN định dạng JSON cho phép so sánh có cấu trúc
+## 23. Using `EXPLAIN FORMAT JSON` for Structured Comparisons
 
-Output text dễ đọc với con người. Khi lưu bằng chứng tự động, định dạng JSON giúp truy xuất các trường mà không parse text bằng regex phụ thuộc spacing:
+Text output is easy for humans to read. For automated evidence collection, JSON format exposes fields without fragile whitespace-sensitive regex parsing:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
@@ -947,21 +947,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT 25;
 ```
 
-JSON có cây `Plan`, các trường như `Node Type`, `Plan Rows`, `Actual Rows`, `Actual Loops`, thời gian và buffers khi được thu thập; tên trường/chi tiết khác nhau theo phiên bản và options.
+JSON includes a `Plan` tree with fields like `Node Type`, `Plan Rows`, `Actual Rows`, `Actual Loops`, timings, and buffers when enabled; exact keys vary by PostgreSQL version and options.
 
-Để so sánh **mang ý nghĩa**, đừng diff toàn văn JSON mà coi mọi thay đổi chi phí/time là lỗi: dữ liệu và bộ nhớ đệm có thể thay đổi. Thay vào đó:
+To compare **meaningfully**, do not diff raw JSON text and fail on every cost or millisecond fluctuation caused by data or cache state. Instead:
 
-1. Lưu Postgres version, table size, row count, index definitions và query parameters.
-2. Tách node types, index name nếu có, `Index Cond`/`Filter`, actual row counts, buffers và thời gian.
-3. So đường truy cập dữ liệu và điều kiện đã được push vào index.
-4. Ghi rõ độ nhiễu của thời gian, nhất là khi lab chạy chung máy CI.
-5. Đối chiếu kết quả nghiệp vụ riêng, không phụ thuộc nội dung plan.
+1. Record Postgres version, table size, row count, index definitions, and query parameters.
+2. Extract node types, index names, `Index Cond`/`Filter`, actual row counts, buffers, and timings.
+3. Compare access paths and which predicates pushed down into the index.
+4. Note timing jitter, especially on shared CI machines.
+5. Verify business query results independently of plan details.
 
-Với hệ thống đa tenant, một EXPLAIN chứa literal tenant/customer có thể bị coi là dữ liệu nhạy cảm trong log. Đừng công bố query text hoặc literal chứa thông tin riêng tư trên dashboard không được phân quyền.
+In multi-tenant systems, an `EXPLAIN` containing literal tenant/customer IDs can expose sensitive information in logs. Never publish query text or private literals on unrestricted dashboards.
 
-## 24. Quan sát workload thật với pg_stat_statements
+## 24. Observing Real Workloads with `pg_stat_statements`
 
-EXPLAIN của một query rất hữu ích nhưng **không cho biết nó được gọi bao nhiêu lần/ngày** hoặc có chiếm nhiều CPU tổng thể hay không. Nếu `pg_stat_statements` được cài và bật theo chính sách PostgreSQL đang dùng, có thể xem thống kê tổng hợp:
+A single query's `EXPLAIN` is valuable, yet **does not tell you how often it runs per day** or whether it dominates total DB CPU. Where `pg_stat_statements` is installed and enabled by policy, inspect aggregated statistics:
 
 ```sql
 SELECT queryid,
@@ -977,60 +977,60 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ```
 
-Chú ý:
+Notes:
 
-- `calls` lớn với `mean_exec_time` nhỏ vẫn có thể tạo tổng tải lớn.
-- `total_exec_time` đo thời gian thực thi theo thống kê, **không bao gồm toàn bộ chờ connection pool hoặc network từ Java**.
-- `rows` và buffers là số liệu tích lũy; cần xem khoảng thời gian và mốc reset.
-- Một normalized query có thể chạy với parameter khác nhau, selectivity khác nhau. Không coi một plan test của tenant 42 là đại diện cho tất cả tenant.
-- Extension/quyền/phiên bản phải được quản trị bật trước; bài thực hành **không tự ý thay cấu hình production**.
+- High `calls` with small `mean_exec_time` can still account for huge cumulative load.
+- `total_exec_time` tracks execution statistics, **excluding Java connection-pool waits and network latency**.
+- `rows` and buffer counters are cumulative; note collection windows and reset times.
+- One normalized query runs with varying parameters and selectivities. Never treat tenant 42's test plan as representative of every tenant.
+- Extensions, privileges, and settings require admin approval; **never alter production config spontaneously** for a lab exercise.
 
-Kết hợp trace Java với thống kê DB:
+Combine Java traces with DB stats:
 
 ```text
 Use case: listPendingOrders
-  |-- 50.000 calls/day
-  |-- Tenant phân bố không đều
-  |-- Query normalized có thời gian DB tích lũy lớn
-  |-- p95 JDBC tăng vào giờ cao điểm
+  |-- 50,000 calls/day
+  |-- Skewed tenant distribution
+  |-- High cumulative DB time on normalized query
+  |-- JDBC p95 climbs during peak hours
   v
-Chọn parameter đại diện (tenant nhỏ và tenant lớn)
+Pick representative parameters (small and large tenants)
   v
-EXPLAIN trước/sau index trên staging/lab
+EXPLAIN before/after index in staging/lab
   v
-Triển khai có giới hạn và đo lại p95, buffers, WAL, writes
+Roll out carefully and re-measure p95, buffers, WAL, writes
 ```
 
-Đây mới là một vòng tối ưu dựa trên **tác động tổng thể của workload**, thay vì tối ưu một câu SQL hiếm khi chạy chỉ vì nó trông xấu.
+This creates an optimization loop driven by **overall workload impact**, rather than tuning a rarely executed query just because its plan looks ugly.
 
-## 25. Thay đổi chỉ mục trong ứng dụng đang hoạt động: quy trình có kiểm soát
+## 25. Changing Indexes in Live Applications: A Controlled Process
 
-Đưa kết quả từ lab vào production cần một kế hoạch rõ:
+Moving lab findings into production demands a clear plan:
 
-**Trước triển khai**
+**Before deployment**
 
-- Xác nhận query thực trong Java khớp SQL đã phân tích; có đủ sample tenant/status khác nhau.
-- Ghi baseline sản xuất: query p95/p99, total executions, CPU, I/O, WAL, connection pool wait và kích thước bảng.
-- Tính dung lượng index mới và headroom cho build, migration, replication/backup.
-- Review quyền owner/migration, lock, thời gian cửa sổ thay đổi, khả năng chạy concurrently.
-- Có backup và kế hoạch khôi phục phù hợp; xác định cách phát hiện index invalid.
+- Confirm Java's actual SQL matches the analyzed query; sample across diverse tenants and statuses.
+- Record production baselines: query p95/p99, call volume, CPU, I/O, WAL, pool waits, and table size.
+- Estimate new index size plus headroom for building, migration, replication, and backups.
+- Review owner/migration permissions, locks, change windows, and concurrent build support.
+- Confirm backups and recovery plans; define how to detect invalid indexes.
 
-**Trong triển khai**
+**During deployment**
 
-- Thực thi migration đúng transaction mode, tránh tạo trùng index.
-- Quan sát `pg_stat_progress_create_index` khi có hỗ trợ, disk, WAL, replica lag, write latency và lock waits.
-- Nếu build lỗi hoặc vượt giới hạn vận hành, chuyển sang runbook dừng/khôi phục; không xóa file trong data directory để lấy chỗ.
+- Execute the migration in the proper transaction mode, avoiding duplicate index builds.
+- Watch `pg_stat_progress_create_index` if supported, disk usage, WAL, replica lag, write latency, and lock waits.
+- If the build fails or crosses operational thresholds, follow stop/recovery runbooks; never delete files from the data directory to free space.
 
-**Sau triển khai**
+**After deployment**
 
-- Kiểm tra index hợp lệ, query plan của các parameter đại diện và kết quả API.
-- Đo lại read latency, tổng tải DB, write latency, dung lượng và ổn định trong giờ cao điểm.
-- Xem có index cũ trùng chức năng để đề xuất bỏ **sau khi đánh giá phụ thuộc**, không drop vội.
-- Nếu thay đổi không có lợi, có kế hoạch loại bỏ index có kiểm soát.
+- Verify index validity, query plans on representative parameters, and API correctness.
+- Re-measure read latency, overall DB load, write latency, storage, and peak-hour stability.
+- Check for redundant older indexes to propose dropping **after dependency analysis**, never dropping prematurely.
+- Keep a controlled rollback plan ready if the index proves harmful.
 
-### Xóa index lab sau thực hành
+### Cleaning Up Lab Indexes After Practice
 
-Khi bài đo đã lưu đủ bằng chứng, có thể dọn **các index chỉ do bài lab tạo**:
+Once your experiment has recorded full evidence, clean up **indexes created solely for the lab**:
 
 ```sql
 DROP INDEX IF EXISTS lab_orders_covering_idx;
@@ -1039,58 +1039,58 @@ DROP INDEX IF EXISTS lab_orders_tenant_status_recent_idx;
 DROP STATISTICS IF EXISTS lab_orders_tenant_status_stats;
 ```
 
-Nếu lab không còn cần dữ liệu và đã xác nhận đúng database cô lập:
+If lab data is no longer needed and you confirmed the isolated lab database:
 
 ```sql
 DROP TABLE IF EXISTS lab_orders;
 ```
 
-**Không sao chép lệnh DROP này để chạy trên production**. Một index thực tế có thể được nhiều query dùng, hoặc là backing của constraint, và cách drop online có thể đòi `DROP INDEX CONCURRENTLY` ngoài transaction block; mọi thay đổi cần được review theo đặc tính bản triển khai.
+**Never copy these `DROP` commands to run in production.** Real indexes may serve multiple queries or back constraints, and online removal may require `DROP INDEX CONCURRENTLY` outside a transaction block; every change must be reviewed against deployment specifics.
 
-## 26. Một bảng quyết định: khi nào nên giữ index?
+## 26. Decision Table: When Should You Keep an Index?
 
-| Kết quả quan sát | Khả năng giải thích | Quyết định gợi ý |
+| Observation | Likely Explanation | Suggested Decision |
 | --- | --- | --- |
-| Index scan bỏ sort, buffers và p95 giảm trên use case quan trọng | Index khớp filter + order + limit. | Cân nhắc giữ sau đo chi phí ghi. |
-| Planner vẫn seq scan, query trả 80% bảng | Scan tuần tự có thể hợp lý. | Không giữ index chỉ để “có index”. |
-| Query tenant nhỏ nhanh, tenant rất lớn chậm | Data skew/parameter selectivity. | Thử parameter khác, stats/generic vs custom plan. |
-| Index-only scan nhưng heap fetches cao | Visibility map chưa đáp ứng, workload update nhiều. | Đo MVCC/vacuum và lợi ích thực tế. |
-| Read nhanh hơn 5% nhưng write throughput giảm đáng kể | Index maintenance tốn chi phí. | Xem lại business priorities và alternatives. |
-| Partial index rất nhỏ nhưng query Java không dùng | Generic plan không suy được predicate, query không khớp. | Kiểm tra prepared plan và query contract. |
-| Lợi ích chỉ xuất hiện lần chạy đầu | Cache/hệ thống có nhiễu. | Lặp thí nghiệm, ghi buffers và workload. |
-| Kế hoạch tốt hơn nhưng tổng HTTP latency không đổi | Bottleneck ngoài DB hoặc pool. | Tìm nút nghẽn ở application/other service. |
-| Tạo index quá lâu hoặc làm WAL/replica lag tăng | Migration/headroom không phù hợp. | Điều chỉnh lịch/build strategy và theo dõi. |
+| Index scan removes sort; buffers and p95 drop on key use case | Index matches filter + order + limit. | Consider keeping after measuring write overhead. |
+| Planner keeps `Seq Scan`; query reads 80% of table | Sequential scan is genuinely cheaper. | Do not keep an unused index “just in case.” |
+| Small-tenant queries fast, huge-tenant queries slow | Data skew / parameter selectivity. | Test varied parameters, stats, custom vs. generic plans. |
+| Index-only scan with high heap fetches | Visibility map lacks all-visible pages under heavy updates. | Measure MVCC/vacuum behavior and net benefit. |
+| Reads 5% faster while write throughput drops sharply | Index maintenance is expensive. | Re-evaluate business priorities and alternatives. |
+| Tiny partial index unused by Java query | Generic plan cannot deduce predicate or query mismatches. | Inspect prepared plans and query contracts. |
+| Speedup appears only on first run | Cache/noise effects. | Repeat runs; compare buffers and workload. |
+| Better DB plan yet HTTP latency unchanged | Bottleneck sits outside DB or in pool. | Profile application or downstream services. |
+| Index build stalls or spikes WAL/replica lag | Insufficient headroom or wrong schedule. | Adjust build timing/strategy and monitoring. |
 
-Quyết định nên dựa trên **chất lượng phục vụ nghiệp vụ với nguồn lực chấp nhận được**, không dựa vào việc EXPLAIN “đẹp” theo một mẫu cố định.
+Base decisions on **meeting business requirements at acceptable resource cost**, not on making `EXPLAIN` match a pretty template.
 
-## 27. Bài tập mở rộng để kiểm tra hiểu biết
+## 27. Extended Exercises to Check Understanding
 
-**Bài tập A — tenant lệch phân phối.** Tạo thêm nhiều hàng cho một tenant riêng, `ANALYZE` và so plan cho tenant nhỏ với tenant rất lớn. Câu hỏi: planner có ước lượng được hai trường hợp? Index có còn lợi khi một tenant chiếm phần lớn bảng?
+**Exercise A — Skewed tenants.** Seed many extra rows for one tenant, run `ANALYZE`, and compare plans between a small tenant and a huge tenant. Question: did the planner estimate both accurately? Does the index still help if one tenant owns most of the table?
 
-**Bài tập B — trạng thái phổ biến.** Đổi filter từ `PENDING` sang `PAID`. Khi cả tenant/status vẫn được lọc và LIMIT nhỏ, index toàn trạng thái có hoạt động tốt không? Đừng suy chỉ từ tần suất status trên toàn bảng; phải xem số hàng của **tenant cụ thể**.
+**Exercise B — Common status.** Switch the filter from `PENDING` to `PAID`. While both tenant and status remain filtered with a small `LIMIT`, does the full-status index still perform well? Never reason solely from table-wide status frequency; inspect row counts for a **specific tenant**.
 
-**Bài tập C — partial index.** So size và plan của partial index PENDING với composite index toàn bảng. Sau đó đo query qua prepared statement custom/generic. Câu hỏi: vì sao index nhỏ hơn không bảo đảm được dùng?
+**Exercise C — Partial index.** Compare size and plans of the `PENDING` partial index versus the full-table composite index. Then measure via custom/generic prepared statements. Question: why isn't a smaller index guaranteed to be picked?
 
-**Bài tập D — covering.** Thử index có `INCLUDE(total_cents)`. Quan sát `Index Only Scan` và `Heap Fetches`, so với kích thước index tăng. Câu hỏi: query LIMIT 25 có thật cần covering index không?
+**Exercise D — Covering index.** Test an index with `INCLUDE(total_cents)`. Observe `Index Only Scan` and `Heap Fetches` alongside increased index size. Question: does a `LIMIT 25` query truly need a covering index?
 
-**Bài tập E — page sâu.** So `LIMIT 25 OFFSET 0`, `OFFSET 500` và keyset cursor trên một tenant có đủ nhiều hàng. Câu hỏi: số hàng đọc và buffers tăng theo độ sâu thế nào?
+**Exercise E — Deep pages.** Compare `LIMIT 25 OFFSET 0`, `OFFSET 500`, and a keyset cursor on a tenant with plenty of rows. Question: how do rows scanned and buffers grow with depth?
 
-**Bài tập F — chi phí ghi.** Đo một workload `INSERT` và chuyển `PENDING → PAID` trên fixture mới, trước/sau index. Câu hỏi: lợi ích read bù được write overhead không?
+**Exercise F — Write overhead.** Measure an `INSERT` and `PENDING → PAID` update workload on a fresh fixture before and after adding the index. Question: do read gains outweigh write costs?
 
-**Bài tập G — actual vs estimated.** Thay dữ liệu lớn mà chưa `ANALYZE`, ghi sai khác hàng ước lượng. Sau đó chạy `ANALYZE` rồi đo lại. Câu hỏi: khi nào statistics thay đổi plan dù index không đổi?
+**Exercise G — Actual vs. estimated.** Change data significantly without `ANALYZE` and observe bad row estimates. Then run `ANALYZE` and re-measure. Question: when do statistics alter plans even without changing indexes?
 
-Các bài tập phải chạy trong môi trường test có thể tái tạo. Với mỗi biến thể, ghi rõ **index nào đang tồn tại, dữ liệu nào đã bị thay đổi và các mốc đo**.
+Run all exercises in a repeatable test environment. For each variant, record **which indexes existed, what data changed, and all measurements**.
 
-## 28. Mẫu báo cáo thực hành có thể dùng lại
+## 28. Reusable Practice Report Template
 
-Một báo cáo review index nên có cấu trúc:
+An index review report should follow a clear structure:
 
 ```text
 Use case:
   listPendingOrders(tenantId, limit=25)
 
 Business contract:
-  filter tenant + status, created_at/id DESC, DTO 5 cột
+  filter tenant + status, created_at/id DESC, 5-column DTO
 
 Environment:
   PostgreSQL version, host/container resources, JDBC driver
@@ -1117,107 +1117,107 @@ Decision:
   rollback plan and post-deploy monitoring
 ```
 
-Bản báo cáo phải phân biệt **giả thuyết**, **số đo quan sát**, **đánh giá** và **quyết định**. Nếu môi trường không đại diện traffic production, hãy ghi giới hạn đó, không gọi số đo lab là SLO production.
+Separate **hypotheses**, **observed measurements**, **evaluations**, and **decisions**. If the test environment does not mirror production traffic, document that limitation rather than presenting lab timings as production SLOs.
 
-## 29. Các lỗi tư duy thường gặp
+## 29. Common Thinking Traps
 
-| Ngộ nhận | Vì sao sai? |
+| Misconception | Why It Is Wrong |
 | --- | --- |
-| “Query chậm thì thêm index vào mọi cột WHERE.” | Có thể tạo nhiều index dư thừa, làm write tốn hơn và không giúp ORDER BY. |
-| “Có index thì PostgreSQL chắc chắn dùng.” | Planner chọn kế hoạch theo cost/statistics/parameter. |
-| “Seq Scan là bug.” | Có thể hợp lý trên bảng nhỏ hoặc query đọc phần lớn dữ liệu. |
-| “EXPLAIN cost=100 nghĩa là 100 ms.” | Cost là điểm chi phí tương đối, không phải thời gian đo. |
-| “EXPLAIN ANALYZE chỉ mô phỏng, không chạy query.” | Nó thực thi statement; DML có side effect thật. |
-| “Sau index nhanh hơn một lần là đủ chứng minh.” | Cache/tải nền có thể làm kết luận sai; cần lặp và so buffers. |
-| “Index Only Scan không bao giờ chạm heap.” | MVCC visibility map có thể đòi heap fetches. |
-| “Covering index luôn tốt hơn index key-only.” | INCLUDE tăng size/write overhead, có thể không đáng cho LIMIT nhỏ. |
-| “Partial index PENDING luôn được dùng khi Java bind status=PENDING.” | Generic plan có thể không chứng minh predicate từ bind parameter. |
-| “B-tree composite trên tenant,status tự sắp xếp toàn tenant theo time.” | Cột status nằm giữa có thể làm thứ tự theo time không toàn cục trong tenant. |
-| “LIMIT 25 nghĩa là DB đọc đúng 25 rows.” | Scan/filter/sort bên dưới có thể đọc hàng trăm nghìn rows. |
-| “Xóa 1 triệu hàng chắc giảm ngay size database.” | MVCC/vacuum thường tái sử dụng chỗ thay vì thu nhỏ file. |
-| “Tạo index chỉ ảnh hưởng đọc, không ảnh hưởng ghi.” | Index maintenance, WAL, disk, vacuum, migration đều tăng. |
-| “CREATE INDEX CONCURRENTLY không có tác động vận hành.” | Vẫn có chi phí, chờ transaction, lock ngắn và khả năng invalid index. |
-| “Plan đẹp trên tenant 42 đủ cho mọi tenant.” | Skew và prepared plan có thể khiến mỗi tenant khác nhau. |
-| “Test được trên H2 nghĩa là PostgreSQL planner tương tự.” | Cost model, index types, MVCC và dialect khác nhau. |
+| “Query is slow, so index every `WHERE` column.” | Creates redundant indexes, hurts writes, and ignores `ORDER BY`. |
+| “If an index exists, PostgreSQL will always use it.” | Planner decides by cost, statistics, and parameters. |
+| “`Seq Scan` is a bug.” | Often optimal on small tables or queries reading most rows. |
+| “`EXPLAIN cost=100` means 100 ms.” | Cost is a unitless optimizer estimate, not elapsed time. |
+| “`EXPLAIN ANALYZE` only simulates without running.” | It executes the statement; DML produces real side effects. |
+| “Faster once after adding an index proves victory.” | Caches and background noise deceive; repeat runs and check buffers. |
+| “`Index Only Scan` never touches the heap.” | MVCC visibility maps can still force heap fetches. |
+| “Covering indexes always beat key-only indexes.” | `INCLUDE` adds size/write cost that may outweigh gains on small `LIMIT`s. |
+| “Partial index `PENDING` always activates when Java binds `status=PENDING`.” | Generic plans cannot assume predicates from bind parameters. |
+| “Composite B-tree on `(tenant, status)` sorts the whole tenant by time.” | `status` in the middle fragments chronological ordering across statuses. |
+| “`LIMIT 25` means the DB only read 25 rows.” | Underlying scans/filters/sorts may read hundreds of thousands of rows. |
+| “Deleting 1 million rows shrinks DB file size immediately.” | MVCC/vacuum typically reuses space instead of truncating files. |
+| “Indexes only affect reads, not writes.” | Index maintenance, WAL, storage, vacuum, and migration costs all rise. |
+| “`CREATE INDEX CONCURRENTLY` has zero operational impact.” | Still consumes resources, waits on transactions, takes brief locks, and can go invalid. |
+| “A clean plan on tenant 42 suffices for every tenant.” | Skew and prepared plans can behave very differently across tenants. |
+| “Tests passing on H2 prove PostgreSQL planner behavior.” | Cost models, index types, MVCC, and dialects differ completely. |
 
-## 30. Checklist kiểm tra trước khi kết luận
+## 30. Verification Checklist Before Concluding
 
-1. Xác nhận **database lab** và role test, không có URL/credential production trong thao tác có tác dụng.
-2. Định nghĩa đúng use case: filter, projection, order, LIMIT, tenant và tính đúng đắn.
-3. Tạo đủ dữ liệu tổng hợp có phân phối rõ ràng, `ANALYZE` trước baseline.
-4. Ghi PostgreSQL version, table size, query và parameters.
-5. Lưu `EXPLAIN (ANALYZE, BUFFERS)` **trước index**.
-6. Chọn một index ứng viên có lý do từ filter + sort.
-7. Tạo index ở lab, ghi dung lượng và kiểm tra index hợp lệ.
-8. Đo **cùng query/cùng dữ liệu** sau index, lặp nhiều lần.
-9. Đối chiếu plan nodes, actual/estimated rows, buffers, sort, thời gian.
-10. Kiểm tra **kết quả/ordered IDs không thay đổi**.
-11. Thử parameter khác, data skew, custom/generic plans nếu query thật có bind.
-12. Xem thêm index size, write overhead, WAL và các query bị ảnh hưởng.
-13. Không coi một dạng node là mục tiêu cuối; tối ưu **nghiệp vụ + tài nguyên**.
-14. Lập migration có quyền phù hợp, headroom, cách theo dõi và rollback.
-15. Có kế hoạch giám sát sau triển khai trên workload thật và xác minh SLO.
+1. Confirm **lab database** and test role—no production URLs or credentials in mutating steps.
+2. Define the exact use case: filters, projection, ordering, `LIMIT`, tenant scope, and correctness.
+3. Seed representative synthetic data and run `ANALYZE` before capturing the baseline.
+4. Record PostgreSQL version, table size, SQL text, and parameters.
+5. Save `EXPLAIN (ANALYZE, BUFFERS)` **before the index**.
+6. Pick one candidate index justified by filter + sort requirements.
+7. Create the index in the lab, record its size, and verify it is valid.
+8. Measure **the exact same query and data** after adding the index across repeated runs.
+9. Compare plan nodes, actual vs. estimated rows, buffers, sorting, and timings.
+10. Verify **results and ordered IDs did not change**.
+11. Test alternative parameters, data skew, and custom/generic plans if real queries bind parameters.
+12. Inspect index size, write overhead, WAL, and other affected queries.
+13. Do not treat a specific node name as the end goal; optimize **business value + resource cost**.
+14. Plan migrations with proper privileges, headroom, monitoring, and rollback.
+15. Schedule post-deployment monitoring against real workloads to confirm SLOs.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**Câu 1.** Trước khi thêm index, `EXPLAIN` hiển thị `Seq Scan`. Có thể kết luận ngay truy vấn được thiết kế sai không?
+**Q1.** Before adding an index, `EXPLAIN` shows `Seq Scan`. Can you immediately conclude the query is poorly designed?
 
-**Không.** Seq Scan có thể tối ưu với bảng nhỏ hoặc query chọn phần lớn hàng. Cần xem rows, buffers, selectivity và execution time thực tế.
+**No.** `Seq Scan` can be optimal for small tables or broad filters. Inspect actual rows, buffers, selectivity, and measured execution time.
 
-**Câu 2.** Vì sao bài học dùng `ORDER BY created_at DESC, id DESC` thay vì chỉ `created_at DESC`?
+**Q2.** Why does the lesson use `ORDER BY created_at DESC, id DESC` instead of `created_at DESC` alone?
 
-Vì `id` tạo thứ tự xác định khi nhiều đơn có cùng thời điểm, giúp phân trang ổn định và index hỗ trợ đúng thứ tự.
+Because `id` establishes a deterministic order when multiple orders share the same timestamp, stabilizing pagination and matching index order.
 
-**Câu 3.** `cost=5000` trong EXPLAIN có phải query chạy 5 giây không?
+**Q3.** Does `cost=5000` in `EXPLAIN` mean the query takes 5 seconds?
 
-**Không.** `cost` là ước lượng tương đối do optimizer dùng để so kế hoạch, không phải millisecond hay giây.
+**No.** `cost` is a relative optimizer unit used to compare candidate plans, not milliseconds or seconds.
 
-**Câu 4.** Sau khi thêm index, `Execution Time` giảm nhưng `shared hit` cũng giảm. Nên diễn giải thế nào?
+**Q4.** After adding an index, `Execution Time` dropped and `shared hit` also dropped. How should you interpret that?
 
-Có thể query mới chạm ít shared buffer pages hơn. Cần so actual rows, cache, load và nhiều lần đo; không đồng nhất `shared read` với I/O thiết bị vật lý.
+The new plan likely touched fewer shared buffer pages. Verify actual rows, cache state, system load, and multiple runs; never equate `shared read` with physical disk I/O.
 
-**Câu 5.** Index composite `(tenant_id,status,created_at DESC,id DESC)` có tự đáp ứng `ORDER BY created_at DESC` khi chỉ lọc `tenant_id` không?
+**Q5.** Does composite index `(tenant_id, status, created_at DESC, id DESC)` automatically satisfy `ORDER BY created_at DESC` when filtering only by `tenant_id`?
 
-**Không chắc.** Vì status nằm trước created_at trong index, các trạng thái khác nhau được nhóm riêng; dữ liệu trong toàn tenant không nhất thiết theo thứ tự created_at mong muốn. Planner có thể cần Sort.
+**Not reliably.** Because `status` precedes `created_at` in the index, different statuses are grouped separately; rows across the entire tenant are not ordered globally by `created_at`. The planner may still need a `Sort`.
 
-**Câu 6.** Có `INCLUDE(total_cents)` thì PostgreSQL chắc chắn không đọc heap?
+**Q6.** With `INCLUDE(total_cents)`, is PostgreSQL guaranteed never to read the heap?
 
-**Không.** Nó giúp đủ cột để cân nhắc index-only scan, nhưng MVCC visibility map có thể yêu cầu heap fetches và planner có thể chọn plan khác.
+**No.** It provides all columns needed to consider an index-only scan, yet the MVCC visibility map may still force heap fetches, or the planner may pick another plan.
 
-**Câu 7.** Vì sao partial index `WHERE status='PENDING'` có thể không được dùng khi JDBC query `status=?`?
+**Q7.** Why might partial index `WHERE status='PENDING'` be skipped when JDBC queries `status=?`?
 
-Vì generic prepared plan không biết giá trị tham số ở lúc lập kế hoạch, nên không thể mặc định predicate partial index đúng với mọi giá trị.
+Because a generic prepared plan does not know the runtime parameter at planning time, so it cannot assume the partial index predicate holds for all values.
 
-**Câu 8.** Có nên tăng `enable_seqscan=off` ở production để ép PostgreSQL dùng index không?
+**Q8.** Should you set `enable_seqscan=off` in production to force PostgreSQL to use indexes?
 
-**Không.** Đây chỉ là công cụ chẩn đoán trong lab; ép planner có thể làm những query khác chậm hơn. Cần sửa nguyên nhân thực và đo.
+**No.** That is strictly a lab diagnostic toggle; forcing planner settings can severely slow other queries. Fix root causes and measure.
 
-**Câu 9.** `EXPLAIN (ANALYZE, BUFFERS) UPDATE ...` có làm thay đổi hàng không?
+**Q9.** Does `EXPLAIN (ANALYZE, BUFFERS) UPDATE ...` modify rows?
 
-**Có.** EXPLAIN ANALYZE thực thi UPDATE. Chỉ chạy thử trên môi trường cô lập hoặc transaction được thiết kế kỹ, không coi là dry run.
+**Yes.** `EXPLAIN ANALYZE` executes the `UPDATE`. Run it only in isolated environments or carefully controlled transactions, never as a dry run.
 
-**Câu 10.** Tại sao việc thêm index có thể làm hệ thống ghi chậm hơn?
+**Q10.** Why can adding an index slow down writes?
 
-Vì mỗi insert/update/delete có thể phải duy trì thêm cấu trúc index, tạo WAL và tăng I/O, dung lượng, chi phí vacuum/maintenance.
+Because every insert/update/delete may have to update the extra index structure, generating more WAL, I/O, storage usage, and vacuum/maintenance work.
 
-**Câu 11.** `CREATE INDEX CONCURRENTLY` có thể đặt trong một migration mặc định bao transaction không?
+**Q11.** Can `CREATE INDEX CONCURRENTLY` run inside a standard transaction-wrapped migration?
 
-**Không.** PostgreSQL không cho chạy lệnh này trong transaction block thông thường; cần cấu hình migration phù hợp và theo dõi khả năng index invalid nếu thất bại.
+**No.** PostgreSQL forbids running it inside an ordinary transaction block; configure migration tools accordingly and monitor for invalid indexes on failure.
 
-**Câu 12.** Sau khi tối ưu query trong PostgreSQL, API Java vẫn có p95 chậm. Nên làm gì?
+**Q12.** After optimizing the PostgreSQL query, the Java API still has high p95 latency. What should you check?
 
-Đo toàn đường request: connection pool wait, số SQL/N+1, mapping/serialization, external service, network, cache và CPU. DB Execution Time chỉ là một phần.
+Measure the full request path: connection pool wait, query counts/N+1, DTO mapping/serialization, external calls, network, caches, and CPU. DB Execution Time is only one piece.
 
-**Câu 13.** Có thể dùng kết quả EXPLAIN của tenant nhỏ để chứng minh index có lợi cho tenant lớn không?
+**Q13.** Can an `EXPLAIN` result on a small tenant prove an index helps a large tenant?
 
-**Không.** Data skew, số rows và prepared plan có thể khác. Cần sample các tham số đại diện và kiểm tra tổng workload.
+**No.** Data skew, row counts, and prepared plans can differ drastically. Sample representative parameters and check total workload impact.
 
-**Câu 14.** Khi nào nên giữ index mới?
+**Q14.** When should you keep a new index?
 
-Khi bằng chứng cho thấy use case quan trọng được cải thiện đáng kể, kết quả SQL không đổi và chi phí ghi/dung lượng/migration/operations nằm trong ngân sách được chấp nhận.
+When evidence proves key use cases improve substantially, SQL output stays identical, and write, storage, migration, and operational costs stay within acceptable budgets.
 
-## Kết luận
+## Conclusion
 
-**Quan sát kế hoạch truy vấn trước và sau khi thêm chỉ mục** là một bài thực hành về **ra quyết định dựa trên số liệu**. Câu SQL đúng là điểm bắt đầu; người học phải hiểu planner chọn đường nào, đọc bao nhiêu hàng và buffer, mất thời gian ở đâu, và index mới có thực sự cải thiện workload cụ thể không.
+**Observing query execution plans before and after adding an index** is an exercise in **data-driven decision-making**. Writing a correct SQL query is only the starting point; you must understand which access path the planner picks, how many rows and buffers it touches, where time goes, and whether the new index truly improves the target workload.
 
-Trong hệ sinh thái Java persistence, hãy đo SQL của **use case thật**, thử trên PostgreSQL cô lập với dữ liệu đại diện, lưu `EXPLAIN (ANALYZE, BUFFERS)` trước/sau, đọc selectivity/sort/estimated vs actual rows và đối chiếu kết quả nghiệp vụ. Cuối cùng, đánh giá chi phí của index lên ghi, WAL, disk, migration, backup và vận hành trước khi triển khai. **Index tốt không phải index luôn được dùng: đó là index giúp hệ thống đạt mục tiêu nghiệp vụ với tổng chi phí hợp lý và vẫn giữ đúng tính nhất quán, phân quyền, khả năng phục hồi.**
+In Java persistence, measure the SQL of **real use cases**, test on isolated PostgreSQL with representative data, capture `EXPLAIN (ANALYZE, BUFFERS)` before and after, inspect selectivity/sorting/estimated vs. actual rows, and verify business outputs match. Finally, weigh write, WAL, disk, migration, backup, and operational costs before shipping. **A good index is not one that is always used—it is one that helps the system meet business goals at reasonable total cost while preserving consistency, security, and recoverability.**

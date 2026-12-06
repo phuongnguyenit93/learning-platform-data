@@ -1,12 +1,12 @@
-# Spring Data JPA như lớp repository phía trên Hibernate
+# Spring Data JPA as a Repository Layer Over Hibernate
 
-Trong ứng dụng Java dùng Spring Boot và cơ sở dữ liệu quan hệ, ba tên gọi thường xuất hiện cùng nhau: **Spring Data JPA**, **Jakarta Persistence (JPA)** và **Hibernate ORM**. Chúng bổ sung cho nhau nhưng không phải cùng một công nghệ.
+In Java applications using Spring Boot and relational databases, three names commonly appear together: **Spring Data JPA**, **Jakarta Persistence (JPA)**, and **Hibernate ORM**. They complement each other, yet are not the same technology.
 
-- **Jakarta Persistence** là đặc tả các hợp đồng chuẩn như `@Entity`, `EntityManager`, JPQL, Criteria API, trạng thái entity và các mapping quan hệ.
-- **Hibernate ORM** là một implementation JPA phổ biến. Hibernate quản lý persistence context, dirty checking, lazy loading, SQL translation theo Dialect, flush, locking và các tính năng tối ưu của ORM.
-- **Spring Data JPA** bổ sung **lớp repository** phía trên JPA: triển khai interface repository tự động, CRUD, tìm kiếm theo tên method, `@Query`, pagination, projection, Specification và tích hợp transaction của Spring.
+- **Jakarta Persistence** is the specification of standard contracts such as `@Entity`, `EntityManager`, JPQL, the Criteria API, entity states, and relationship mappings.
+- **Hibernate ORM** is a widely used JPA implementation. Hibernate manages the persistence context, dirty checking, lazy loading, Dialect-based SQL translation, flushing, locking, and ORM optimizations.
+- **Spring Data JPA** adds a **repository layer** on top of JPA: automatic repository interface implementations, CRUD, query derivation from method names, `@Query`, pagination, projections, `Specification`, and Spring transaction integration.
 
-Ví dụ:
+Example:
 
 ```java
 public interface PurchaseOrderRepository
@@ -16,13 +16,13 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Spring Data JPA tạo bean repository để xử lý lời gọi `findByStatus`. Nó không tự thay thế Hibernate: truy vấn cuối vẫn đi qua JPA provider và JDBC để thực thi ở database.
+Spring Data JPA creates a repository bean to handle calls to `findByStatus`. It does not replace Hibernate: the final query still flows through the JPA provider and JDBC to execute on the database.
 
-**Ý chính của bài:** Spring Data JPA giúp giảm mã truy cập dữ liệu lặp lại nhưng không xóa trách nhiệm hiểu **transaction boundary, entity lifecycle, fetch plan, dirty checking, SQL, concurrency và schema migrations**.
+**Main idea of this lesson:** Spring Data JPA reduces boilerplate data access code, yet does not eliminate the responsibility to understand **transaction boundaries, entity lifecycle, fetch plans, dirty checking, SQL, concurrency, and schema migrations**.
 
-Bài học tự chứa này giải thích từ kiến trúc tới cách dùng `JpaRepository`, query derivation, DTO, phân trang, Specification, khóa, auditing, các extension của Hibernate và kiểm thử hiệu năng trong ứng dụng thực tế.
+This self-contained lesson explains everything from architecture to using `JpaRepository`, query derivation, DTOs, pagination, `Specification`, locking, auditing, Hibernate extensions, and performance testing in real applications.
 
-## 1. Kiến trúc từ HTTP request đến SQL
+## 1. Architecture from HTTP Request to SQL
 
 ```mermaid
 flowchart TD
@@ -36,7 +36,7 @@ flowchart TD
     H --> I["Relational database"]
 ```
 
-Giả sử service gọi:
+Suppose a service calls:
 
 ```java
 @Service
@@ -55,41 +55,41 @@ public class OrderQueryService {
 }
 ```
 
-Thứ tự khái niệm:
+Conceptual sequence:
 
-1. Spring inject repository proxy vào service.
-2. Spring transaction infrastructure mở/join transaction theo cấu hình.
-3. Proxy chọn query strategy cho `findByStatus`.
-4. JPA provider diễn giải mapping và biểu thức truy vấn.
-5. Hibernate sinh SQL thích hợp cho DBMS/Dialect.
-6. JDBC gửi statement và nhận ResultSet.
-7. Hibernate dựng managed entities hoặc projection.
-8. Spring trả kết quả qua repository/service tới caller.
+1. Spring injects the repository proxy into the service.
+2. Spring transaction infrastructure begins/joins a transaction per configuration.
+3. The proxy selects the query strategy for `findByStatus`.
+4. The JPA provider interprets mappings and the query expression.
+5. Hibernate generates SQL matching the DBMS/Dialect.
+6. JDBC sends the statement and receives a `ResultSet`.
+7. Hibernate constructs managed entities or projections.
+8. Spring returns the result through the repository/service to the caller.
 
-Một câu `findBy...` ngắn vẫn có thể gây SELECT, join, lazy SQL phụ, cache lookup và transaction flush. Đừng suy ra SQL behavior chỉ từ tên method.
+A short `findBy...` call can still trigger `SELECT`s, joins, secondary lazy SQL, cache lookups, and transaction flushes. Never infer SQL behavior solely from a method name.
 
-## 2. Phân chia trách nhiệm giữa các tầng
+## 2. Division of Responsibilities Across Layers
 
-| Nhu cầu | Thành phần chính |
+| Need | Primary Component |
 |---|---|
-| Interface repository và auto implementation | Spring Data JPA |
-| Phân tích tên `findByStatus` | Spring Data JPA |
+| Repository interfaces and auto-implementation | Spring Data JPA |
+| Parsing method names like `findByStatus` | Spring Data JPA |
 | `Pageable`, `Page`, `Slice` | Spring Data |
-| Annotation `@Entity`, `@ManyToOne` | Jakarta Persistence |
-| `EntityManager.persist`/`merge` | Jakarta Persistence API, provider thực thi |
-| Persistence context/identity map | Hibernate/JPA provider |
-| Dirty checking và lazy proxy | Hibernate |
-| Chuyển JPQL/HQL/Criteria sang SQL | Hibernate |
-| SQL dialect và JDBC mapping | Hibernate + JDBC driver |
-| Commit/rollback từ `@Transactional` | Spring transaction manager và tài nguyên DB |
-| Migration schema có version | Flyway/Liquibase hoặc pipeline DBA |
-| Quyền truy cập dữ liệu | Service/security policy + DBMS constraints/roles |
+| Annotations `@Entity`, `@ManyToOne` | Jakarta Persistence |
+| `EntityManager.persist`/`merge` | Jakarta Persistence API, executed by provider |
+| Persistence context / identity map | Hibernate / JPA provider |
+| Dirty checking and lazy proxies | Hibernate |
+| Translating JPQL/HQL/Criteria to SQL | Hibernate |
+| SQL dialect and JDBC mapping | Hibernate + JDBC driver |
+| Commit/rollback from `@Transactional` | Spring transaction manager and DB resources |
+| Versioned schema migrations | Flyway/Liquibase or DBA pipeline |
+| Data access permissions | Service/security policies + DBMS constraints/roles |
 
-**Repository không phải nơi duy nhất chịu trách nhiệm cho tính đúng đắn dữ liệu.** Database constraints, service business rules, transaction isolation và ORM semantics vẫn quan trọng.
+**The repository is not the sole guardian of data correctness.** Database constraints, service business rules, transaction isolation, and ORM semantics remain essential.
 
-## 3. Cấu hình với Spring Boot
+## 3. Configuring with Spring Boot
 
-Gradle dependency minh họa:
+Illustrative Gradle dependencies:
 
 ```groovy
 dependencies {
@@ -99,9 +99,9 @@ dependencies {
 }
 ```
 
-Với Maven, sử dụng dependency `spring-boot-starter-data-jpa` tương ứng. Starter này đưa các thành phần Spring Data JPA và một JPA provider thường là Hibernate vào dependency graph do Spring Boot quản lý.
+With Maven, use the corresponding `spring-boot-starter-data-jpa` dependency. This starter brings Spring Data JPA components and a JPA provider—typically Hibernate—into the Spring Boot-managed dependency graph.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -123,28 +123,28 @@ spring:
     enabled: true
 ```
 
-Trong production, không lưu password thật trong source code. Chuỗi `from-secret-manager` chỉ là placeholder; thực tế inject qua môi trường hoặc secret manager.
+In production, never store real passwords in source code. The string `from-secret-manager` is only a placeholder; inject via environment or a secret manager in practice.
 
-Các điểm cần nắm:
+Key takeaways:
 
-- `ddl-auto=validate` chỉ kiểm tra một phần tương thích giữa entity mappings và schema, không tự tạo/sửa schema.
-- Flyway quản lý lịch sử migration.
-- `open-in-view=false` khuyến khích truy cập lazy association có chủ đích trong service, không kéo persistence context qua serialization.
-- `hibernate.jdbc.batch_size` là cấu hình Hibernate JDBC batching, không biến mọi lời gọi `saveAll` thành một SQL duy nhất.
+- `ddl-auto=validate` checks partial compatibility between entity mappings and schema; it does not create or alter the schema.
+- Flyway manages migration history.
+- `open-in-view=false` encourages intentional lazy association access in services instead of extending the persistence context through serialization.
+- `hibernate.jdbc.batch_size` configures Hibernate JDBC batching; it does not turn every `saveAll` call into a single SQL statement.
 
-### 3.1. Đừng đoán phiên bản Hibernate từ tên starter
+### 3.1. Do Not Guess the Hibernate Version from the Starter Name
 
-Spring Boot BOM/dependency management quyết định version. Khi cần kiểm tra, có thể log:
+Spring Boot's BOM/dependency management determines the version. When you need to check, you can log:
 
 ```java
 System.out.println(org.hibernate.Version.getVersionString());
 ```
 
-Đồng thời xem resolved dependencies, Spring Data/Jakarta Persistence versions, DBMS/driver version và Dialect. Khi dùng API thay đổi theo version, đọc Javadoc của đúng series.
+Also inspect resolved dependencies, Spring Data/Jakarta Persistence versions, DBMS/driver versions, and Dialect. When using version-sensitive APIs, read the Javadoc for the exact release series.
 
-## 4. Mô hình entity xuyên suốt
+## 4. End-to-End Entity Model
 
-Giả sử hệ thống bán hàng có `Customer`, `PurchaseOrder` và `OrderLine`.
+Suppose an e-commerce system has `Customer`, `PurchaseOrder`, and `OrderLine`.
 
 ```java
 public enum OrderStatus {
@@ -272,7 +272,7 @@ public class OrderLine {
 }
 ```
 
-Đây là các đoạn minh họa. Trong dự án Java, đặt mỗi public class/enum vào tệp riêng, bổ sung imports `jakarta.persistence.*`, `java.time.Instant`, `java.math.BigDecimal` và `java.util.*`.
+These are illustrative snippets. In a Java project, place each public class/enum in its own file and add imports for `jakarta.persistence.*`, `java.time.Instant`, `java.math.BigDecimal`, and `java.util.*`.
 
 ```mermaid
 erDiagram
@@ -298,9 +298,9 @@ erDiagram
     }
 ```
 
-**Mapping quyết định SQL**, không phải repository. Nếu association là to-many, SQL join có thể nhân rows; nếu mapping `LAZY`, truy cập getter có thể phát SQL phụ.
+**Mappings determine SQL**, not repositories. If an association is to-many, SQL joins can multiply rows; if mapped `LAZY`, accessing a getter can issue secondary SQL.
 
-## 5. Khai báo repository interface
+## 5. Declaring a Repository Interface
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -310,9 +310,9 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Generic `PurchaseOrder` là entity type; `Long` là ID type. Khi Spring Boot bootstrap JPA repositories, Spring Data tạo bean proxy/implementation phù hợp cho interface trên.
+The generic `PurchaseOrder` is the entity type; `Long` is the ID type. When Spring Boot bootstraps JPA repositories, Spring Data generates a repository proxy/implementation bean for that interface.
 
-Dùng thông qua dependency injection:
+Use via dependency injection:
 
 ```java
 @Service
@@ -331,32 +331,32 @@ public class OrderLookupService {
 }
 ```
 
-Không dùng `new PurchaseOrderRepository()` vì đó là interface. Spring Data kết nối repository proxy với `EntityManager` do Spring quản lý.
+Never call `new PurchaseOrderRepository()`, as it is an interface. Spring Data wires the repository proxy to the Spring-managed `EntityManager`.
 
-### 5.1. Repository không phải service nghiệp vụ
+### 5.1. A Repository Is Not a Business Service
 
-Một repository trả lời “lưu/đọc entity như thế nào?”. Service thường trả lời “đơn này có được thanh toán không?”, “cần cập nhật tồn kho và ghi thanh toán trong cùng transaction không?” hay “người dùng này có quyền xem đơn không?”.
+A repository answers "how do we save/load entities?" A service typically answers "can this order be paid?", "must inventory and payment be updated in the same transaction?", or "is this user permitted to view this order?"
 
-Đặt business flow ở service/domain layer, tránh nhồi hàng loạt quyết định nghiệp vụ vào query method hoặc callback persistence.
+Keep business workflows in the service/domain layer, avoiding stuffing business decisions into query methods or persistence callbacks.
 
-## 6. Các repository abstraction cần biết
+## 6. Repository Abstractions to Know
 
-| Interface | Mục tiêu |
+| Interface | Purpose |
 |---|---|
-| `Repository<T, ID>` | Marker cho repository methods |
-| `CrudRepository<T, ID>` | CRUD cơ bản |
-| `ListCrudRepository<T, ID>` | CRUD trả List ở các series hỗ trợ |
+| `Repository<T, ID>` | Marker for repository methods |
+| `CrudRepository<T, ID>` | Basic CRUD |
+| `ListCrudRepository<T, ID>` | CRUD returning `List` in supporting series |
 | `PagingAndSortingRepository<T, ID>` | Paging/sorting |
-| `JpaRepository<T, ID>` | Bộ thao tác repository đặc thù JPA, gồm flush và batch delete APIs |
-| `JpaSpecificationExecutor<T>` | Truy vấn động theo Specification khi khai báo thêm |
+| `JpaRepository<T, ID>` | JPA-specific repository operations, including flush and batch delete APIs |
+| `JpaSpecificationExecutor<T>` | Dynamic queries via `Specification` when additionally extended |
 
-Quan hệ kế thừa chính xác giữa các interface thay đổi theo một số Spring Data versions. Ví dụ, một số series tách `PagingAndSortingRepository` khỏi `CrudRepository`. Vì vậy xem Javadoc của version thực tế nếu thiết kế custom base repository.
+Exact inheritance relationships vary across some Spring Data versions. For example, some series separate `PagingAndSortingRepository` from `CrudRepository`. Check your actual version's Javadoc when designing custom base repositories.
 
-Trong ứng dụng Spring Data JPA phổ biến, `JpaRepository` đủ tiện lợi cho CRUD, phân trang và các thao tác JPA.
+In common Spring Data JPA apps, `JpaRepository` conveniently covers CRUD, pagination, and JPA operations.
 
-### 6.1. Không expose CRUD không cần thiết
+### 6.1. Do Not Expose Unnecessary CRUD
 
-Một module chỉ đọc có thể định nghĩa base repository nhỏ hơn, chẳng hạn:
+A read-only module can define a smaller base repository, such as:
 
 ```java
 @NoRepositoryBean
@@ -368,9 +368,9 @@ public interface ReadOnlyRepository<T, ID>
 }
 ```
 
-`@NoRepositoryBean` tránh Spring tạo repository bean trực tiếp cho interface generic. Hạn chế API repository giúp định hình boundary, nhưng **không thay thế database permissions và authorization**.
+`@NoRepositoryBean` prevents Spring from trying to instantiate a repository bean directly for the generic interface. Restricting repository APIs helps shape boundaries, yet **does not replace database permissions and authorization**.
 
-## 7. CRUD semantics: `findById`, `existsById`, `deleteById`
+## 7. CRUD Semantics: `findById`, `existsById`, `deleteById`
 
 ```java
 Optional<PurchaseOrder> maybe =
@@ -385,63 +385,63 @@ long count =
 repository.deleteById(42L);
 ```
 
-Cần tránh những suy luận máy móc:
+Avoid mechanical assumptions:
 
-- `findById` có thể trả entity đã managed trong first-level cache, nên không phải lúc nào cũng có SELECT.
-- `existsById` có thể dùng query tồn tại/đếm; nó không bắt buộc load entity giống `findById`.
-- `deleteById` có thể đi qua entity load/remove semantics, tùy implementation/version, không nhất thiết chỉ một SQL DELETE.
-- `count` có thể tốn chi phí trên bảng lớn.
+- `findById` may return an already-managed entity from the first-level cache, so it does not always emit a `SELECT`.
+- `existsById` can use an existence/count query; it does not necessarily load the entity like `findById`.
+- `deleteById` may follow entity load/remove semantics depending on implementation/version, not necessarily just a single SQL `DELETE`.
+- `count` can be expensive on large tables.
 
-Tối ưu phải quan sát SQL và execution plan, không chỉ đọc method name.
+Optimization requires inspecting SQL and execution plans, not just reading method names.
 
-### 7.1. `getReferenceById` khác `findById`
+### 7.1. `getReferenceById` Differs from `findById`
 
 ```java
 PurchaseOrder reference =
     repository.getReferenceById(42L);
 ```
 
-`getReferenceById` thường sử dụng semantics `EntityManager.getReference`. Hibernate có thể trả lazy proxy/reference thay vì tải dữ liệu ngay, tùy provider và mapping.
+`getReferenceById` normally follows `EntityManager.getReference` semantics. Hibernate may return a lazy proxy/reference instead of loading data immediately, depending on provider and mapping.
 
-Nếu ID không tồn tại, lỗi có thể xảy ra lúc proxy được khởi tạo. Vì vậy không dùng reference làm bằng chứng tồn tại hoặc vượt qua business authorization.
+If the ID does not exist, an error may surface when the proxy initializes. Never use a reference as proof of existence or to bypass business authorization.
 
-## 8. `save` có thể dùng `persist` hoặc `merge`
+## 8. `save` Can Invoke `persist` or `merge`
 
-Một nhầm lẫn phổ biến: “`save` luôn thực hiện SQL INSERT”.
+A common misconception: "`save` always runs an SQL `INSERT`."
 
-Thực tế, Spring Data JPA xem entity là **new** hay **existing** rồi có thể chọn `EntityManager.persist` hoặc `EntityManager.merge`:
+In practice, Spring Data JPA checks whether the entity is **new** or **existing** and then calls `EntityManager.persist` or `EntityManager.merge`:
 
 ```java
 PurchaseOrder result = repository.save(order);
 ```
 
-Ý nghĩa cơ bản:
+Basic semantics:
 
-- `persist` đăng ký một new entity vào persistence context và lên lịch INSERT.
-- `merge` sao chép state vào một managed instance tương ứng và **trả instance managed**.
-- Entity truyền vào `merge` (thường detached) **không tự được gắn managed** chỉ vì method trả về.
+- `persist` registers a new entity into the persistence context and schedules an `INSERT`.
+- `merge` copies state into a corresponding managed instance and **returns the managed instance**.
+- The entity passed into `merge` (often detached) **does not become managed itself** simply because the method returns.
 
-### 8.1. Với detached entity hãy dùng kết quả trả về
+### 8.1. With Detached Entities, Always Use the Return Value
 
 ```java
 PurchaseOrder managedCopy =
     repository.save(detachedOrder);
 ```
 
-`managedCopy` có thể khác reference với `detachedOrder`. Nếu tiếp tục sửa `detachedOrder` sau lời gọi, không có bảo đảm Hibernate dirty-check nó. Cần kiểm soát lifecycle rõ.
+`managedCopy` may be a different reference from `detachedOrder`. Continuing to mutate `detachedOrder` afterward gives no guarantee Hibernate will dirty-check it. Manage lifecycles explicitly.
 
-### 8.2. Thế nào là new entity?
+### 8.2. What Counts as a New Entity?
 
-Spring Data JPA có các chiến lược nhận diện entity mới tùy version và entity model:
+Spring Data JPA uses strategies provided by `EntityInformation` depending on version and entity model:
 
-- Xem identifier null/non-null.
-- Xem non-primitive `@Version` khi phù hợp.
-- Dùng `Persistable.isNew()` khi entity triển khai.
-- Dùng custom entity information.
+- Checking null vs. non-null identifier.
+- Checking non-primitive `@Version` where applicable.
+- Calling `Persistable.isNew()` when implemented by the entity.
+- Using custom entity information.
 
-Với entity có ID gán sẵn (ví dụ UUID từ bên ngoài), ID không null chưa chắc nghĩa row tồn tại. Nếu việc chọn merge/persist quan trọng cho hiệu năng/semantics, hãy thiết kế `isNew` đúng.
+For entities with assigned IDs (e.g., externally supplied UUIDs), a non-null ID does not mean the row exists. If choosing between `merge` and `persist` matters for performance/semantics, implement `isNew` properly.
 
-## 9. `save`, `flush` và `saveAndFlush`
+## 9. `save`, `flush`, and `saveAndFlush`
 
 ```java
 repository.save(order);
@@ -451,19 +451,19 @@ repository.flush();
 repository.saveAndFlush(other);
 ```
 
-- `save` đưa state vào context theo JPA lifecycle. SQL có thể chưa được gửi ngay.
-- `flush` đồng bộ pending SQL với database **trong transaction hiện tại**.
-- `saveAndFlush` save rồi flush thông qua repository implementation.
+- `save` puts state into the context per JPA lifecycle; SQL may not be sent immediately.
+- `flush` synchronizes pending SQL to the database **within the current transaction**.
+- `saveAndFlush` saves and then flushes via the repository implementation.
 
-**Flush không phải commit.** Transaction vẫn có thể rollback sau flush. Nếu mục tiêu là atomicity của một use case, đặt transaction boundary tại service chứ không “commit” bằng `saveAndFlush`.
+**Flush is not commit.** The transaction can still roll back after flush. If your goal is use-case atomicity, put a transaction boundary at the service rather than trying to "commit" via `saveAndFlush`.
 
-### 9.1. Vì sao không flush sau mọi entity?
+### 9.1. Why Not Flush After Every Entity?
 
-Gọi `saveAndFlush` trong vòng lặp hàng nghìn items có thể làm mất cơ hội batching và tăng round-trip. Hibernate thường flush khi cần hoặc trước transaction commit theo flush mode. Chỉ flush tường minh khi có lý do: phát hiện constraint sớm, query cần trạng thái đồng bộ, hoặc quản lý memory trong batch.
+Calling `saveAndFlush` inside a loop of thousands of items destroys batching opportunities and multiplies round-trips. Hibernate normally flushes when needed or before transaction commit according to the flush mode. Flush explicitly only for specific reasons: early constraint detection, a query needing synchronized state, or memory management in batches.
 
-## 10. Dirty checking: không phải lúc nào cũng cần gọi `save`
+## 10. Dirty Checking: Calling `save` Is Not Always Necessary
 
-Managed entity thay đổi trong transaction:
+A managed entity modified inside a transaction:
 
 ```java
 @Service
@@ -482,23 +482,23 @@ public class OrderCommandService {
 
         order.markPaid();
 
-        // Hibernate theo dõi managed entity.
-        // Không bắt buộc orders.save(order) ở cuối.
+        // Hibernate tracks the managed entity.
+        // Calling orders.save(order) at the end is not required.
     }
 }
 ```
 
-Khi flush/commit, Hibernate so sánh state hoặc dùng enhanced dirty tracking để xác định thay đổi và gửi UPDATE.
+At flush/commit, Hibernate compares state or uses enhanced dirty tracking to detect changes and send `UPDATE`.
 
-Câu “không cần save” chỉ đúng khi entity **đã managed** và transaction/persistence context phù hợp. Một object detached sửa ngoài Session không tự cập nhật DB.
+Saying "no need to save" only holds while the entity **is managed** and inside a suitable transaction/persistence context. A detached object mutated outside a `Session` does not update the DB automatically.
 
-### 10.1. Dirty checking thuộc Hibernate/JPA, không thuộc Spring Data
+### 10.1. Dirty Checking Belongs to Hibernate/JPA, Not Spring Data
 
-Repository method giúp tìm entity. Hibernate chịu trách nhiệm nhận diện thay đổi. Nếu tách provider hoặc dùng native SQL, behavior có thể khác.
+Repository methods locate the entity; Hibernate is responsible for detecting changes. If you switch providers or use native SQL, behavior differs.
 
-## 11. Transaction boundary ở service
+## 11. Transaction Boundaries at the Service Layer
 
-Một use case có thể cần nhiều repository:
+A use case may involve multiple repositories:
 
 ```java
 @Service
@@ -525,19 +525,19 @@ public class CheckoutService {
 }
 ```
 
-`InventoryReservationService` là thành phần nghiệp vụ của ứng dụng. Nếu nó chỉ thao tác trên cùng database/transaction manager, các thay đổi có thể commit/rollback cùng transaction. Nếu nó gọi dịch vụ bên ngoài, DB rollback **không** tự thu hồi side effect như thanh toán/email; cần outbox/idempotency hoặc protocol phân tán.
+`InventoryReservationService` is an application business component. If it operates solely on the same database/transaction manager, changes commit/roll back together. If it calls external services, DB rollback **does not** undo side effects such as payments or emails; outbox/idempotency or distributed protocols are needed.
 
-### 11.1. Repository default transactions không thay thế transaction nghiệp vụ
+### 11.1. Repository Default Transactions Do Not Replace Business Transactions
 
-CRUD methods kế thừa implementation thường có transaction metadata do Spring Data JPA cung cấp. Nhưng query methods tự khai báo không phải lúc nào cũng có cùng transaction semantics. Khi một use case phối hợp nhiều thao tác hoặc truy cập lazy fields, nên đặt `@Transactional` rõ tại service.
+Inherited CRUD methods normally carry transaction metadata supplied by Spring Data JPA. However, custom declared query methods do not always share the same transaction semantics. When a use case coordinates multiple operations or accesses lazy fields, put an explicit `@Transactional` on the service.
 
-### 11.2. `readOnly = true` không phải quyền read-only tuyệt đối
+### 11.2. `readOnly = true` Is Not Absolute Read-Only Enforcement
 
-`@Transactional(readOnly = true)` là một hint cho Spring/provider và có thể ảnh hưởng flush behavior của Hibernate. Nó không phải cơ chế chặn mọi DML ở database trong mọi cấu hình. Không dùng để thay thế database role chỉ đọc hoặc authorization.
+`@Transactional(readOnly = true)` is a hint to Spring/the provider and can affect Hibernate flush behavior. It is not a mechanism blocking all database DML across all configurations. Never use it instead of read-only database roles or authorization.
 
-## 12. Spring proxy và self-invocation
+## 12. Spring Proxies and Self-Invocation
 
-Sai kỳ vọng:
+Wrong expectation:
 
 ```java
 @Service
@@ -545,7 +545,7 @@ public class BatchService {
 
     public void runAll() {
         for (...) {
-            writeChunk(); // gọi nội bộ trong cùng bean
+            writeChunk(); // internal call inside the same bean
         }
     }
 
@@ -556,18 +556,18 @@ public class BatchService {
 }
 ```
 
-Trong Spring proxy-based transaction thông thường, lời gọi `this.writeChunk()` có thể không đi qua proxy nên annotation không tạo ranh giới transaction mới như kỳ vọng.
+In typical proxy-based Spring transactions, calling `this.writeChunk()` bypasses the proxy, so the annotation does not create a new transaction boundary as expected.
 
-Các hướng xử lý:
+Solutions:
 
-- Tách chunk writer thành Spring bean khác.
-- Dùng `TransactionTemplate`.
-- Đặt transaction trên method entrypoint gọi qua proxy.
-- Hiểu rõ propagation, đặc biệt nếu runner đã có transaction bao ngoài.
+- Extract the chunk writer into a separate Spring bean.
+- Use `TransactionTemplate`.
+- Place the transaction on the entry-point method invoked through the proxy.
+- Understand propagation, especially if the runner already has an enclosing outer transaction.
 
-Không cho rằng `@Transactional` ở bất kỳ method nào cũng được kích hoạt khi gọi nội bộ.
+Do not assume `@Transactional` activates on any method invoked internally.
 
-## 13. Query derivation: tìm kiếm từ tên method
+## 13. Query Derivation: Querying from Method Names
 
 ```java
 public interface PurchaseOrderRepository
@@ -588,25 +588,25 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Spring Data parse các phần `findBy`, `And`, `After`, `countBy`, `existsBy` dựa vào **tên Java persistent attribute**, không dựa vào tên cột SQL.
+Spring Data parses `findBy`, `And`, `After`, `countBy`, and `existsBy` against **Java persistent attribute names**, not SQL column names.
 
-`findByCreatedAtAfter` hợp lệ với `createdAt`; `findByCreated_atAfter` không phải cách chuẩn để truy cập cột `created_at`.
+`findByCreatedAtAfter` works for `createdAt`; `findByCreated_atAfter` is not the standard way to address column `created_at`.
 
-### 13.1. Query derivation mạnh nhưng không hiểu toàn bộ business rules
+### 13.1. Query Derivation Is Powerful Yet Ignores Business Rules
 
-Một method `findByStatus` không tự:
+A `findByStatus` method does not automatically:
 
-- Thêm tenant/authorization guard.
-- Giới hạn size của kết quả.
-- Fetch các association được UI cần.
-- Ngăn N+1 khi serialize JSON.
-- Đặt tie-breaker cho pagination.
-- Chuẩn hóa input theo policy.
-- Chứng minh index sử dụng hiệu quả.
+- Add tenant/authorization guards.
+- Limit result size.
+- Fetch associations needed by the UI.
+- Prevent N+1 during JSON serialization.
+- Add pagination tie-breakers.
+- Normalize inputs per policy.
+- Guarantee effective index usage.
 
-Với nhiều điều kiện phức tạp, `@Query` hoặc Specification dễ review hơn một tên method rất dài.
+For complex criteria, `@Query` or `Specification` is easier to review than an overly long method name.
 
-## 14. `@Query` với JPQL/HQL
+## 14. `@Query` with JPQL/HQL
 
 ```java
 @Query("""
@@ -622,9 +622,9 @@ List<PurchaseOrder> findLargeOrders(
 );
 ```
 
-`PurchaseOrder` và `totalAmount` là entity/attribute Java; chúng không nhất thiết trùng `purchase_order` và `total_amount` của SQL.
+`PurchaseOrder` and `totalAmount` are Java entity/attribute names; they need not match SQL `purchase_order` and `total_amount`.
 
-Named parameter tách query structure và user data:
+Named parameters separate query structure from user data:
 
 ```java
 @Query("select o from PurchaseOrder o where o.orderCode = :code")
@@ -633,20 +633,20 @@ Optional<PurchaseOrder> lookup(
 );
 ```
 
-Không nối request vào query string:
+Never concatenate request inputs into query strings:
 
 ```java
 String query = "from PurchaseOrder o where o.orderCode = '" +
     userInput + "'";
 ```
 
-Việc ghép chuỗi tạo nguy cơ injection và escaping errors. Với sort field động, bind parameter không thay identifier được; cần whitelist field hợp lệ.
+String concatenation invites injection and escaping bugs. For dynamic sort fields, bind parameters cannot replace identifiers; use an allowlist of valid fields.
 
-### 14.1. Query validation
+### 14.1. Query Validation
 
-Một số repository queries được parse/validate khi bootstrap; thời điểm cụ thể phụ thuộc bootstrap mode, framework version và lazy initialization. Integration test thực thi query trên DBMS mục tiêu vẫn cần, nhất là các extension HQL.
+Many repository queries are parsed/validated at bootstrap; exact timing depends on bootstrap mode, framework version, and lazy initialization. Integration tests executing queries against the target DBMS remain essential, especially for HQL extensions.
 
-## 15. Native SQL trong repository
+## 15. Native SQL in Repositories
 
 ```java
 @Query(
@@ -663,17 +663,17 @@ List<PurchaseOrder> nativeOrders(
 );
 ```
 
-Native SQL dùng tên bảng/cột thật. Cần lưu ý:
+Native SQL uses actual table/column names. Note:
 
-- Hỗ trợ cú pháp/hàm phụ thuộc DBMS.
-- Result mapping cần đủ cột/kiểu để tạo entity.
-- Count và pagination native queries có giới hạn theo Spring Data version/query parser.
-- Bulk native DML có thể làm managed context stale.
-- SQL injection vẫn có thể phát sinh nếu dynamic SQL structure không được whitelist.
+- Syntax/function support depends on the DBMS.
+- Result mapping requires matching columns/types to construct entities.
+- Native query counts and pagination have limitations depending on Spring Data version/query parser.
+- Bulk native DML can leave the managed context stale.
+- SQL injection can still arise if dynamic SQL structure is not allowlisted.
 
-Ưu tiên JPQL/HQL cho query portable, dùng native khi lợi ích của SQL vendor-specific rõ ràng và có integration test tương ứng.
+Prefer JPQL/HQL for portable queries; use native SQL when vendor-specific SQL advantages are clear and covered by integration tests.
 
-## 16. Phân trang với `Pageable`, `Page` và `Slice`
+## 16. Pagination with `Pageable`, `Page`, and `Slice`
 
 ```java
 Page<PurchaseOrder> findByStatus(
@@ -698,11 +698,11 @@ Page<PurchaseOrder> result =
     repository.findByStatus(OrderStatus.PAID, pageable);
 ```
 
-- `Page` chứa nội dung trang và metadata tổng số hàng/trang khi framework xác định được total.
-- `Slice` cho biết còn trang tiếp theo mà không nhất thiết phải tính tổng số record.
-- `List` với `Pageable` có thể chỉ cần danh sách giới hạn, không cần metadata tổng.
+- `Page` holds page content plus total row/page metadata when the framework can determine totals.
+- `Slice` indicates whether a next page exists without necessarily counting total records.
+- `List` with `Pageable` returns a bounded list without total metadata.
 
-Ví dụ `Slice`:
+`Slice` example:
 
 ```java
 Slice<PurchaseOrder> findSliceByStatus(
@@ -711,15 +711,15 @@ Slice<PurchaseOrder> findSliceByStatus(
 );
 ```
 
-Nếu UI là feed “Load more”, `Slice` có thể tiết kiệm count query tốn kém. Nếu cần số trang tổng để điều hướng, dùng `Page` hoặc thiết kế total riêng.
+For a "Load more" feed UI, `Slice` can avoid expensive count queries. When total page counts are needed for navigation, use `Page` or a separate total query.
 
-### 16.1. Đừng nhận sort/page tùy ý từ client
+### 16.1. Do Not Accept Arbitrary Sort/Page Values from Clients
 
-Giới hạn `size`, kiểm tra `page >= 0`, whitelist sort keys, và thêm tie-breaker theo unique ID để ổn định thứ tự. `Sort.by(userInput)` mà không validate có thể làm query lỗi hoặc cho phép sort qua attribute ngoài ý định.
+Cap `size`, validate `page >= 0`, allowlist sort keys, and add a unique ID tie-breaker for deterministic ordering. Passing `Sort.by(userInput)` unvalidated can break queries or expose unintended attribute sorting.
 
-## 17. Data query và count query phải cùng semantics
+## 17. Data Query and Count Query Must Share Semantics
 
-Với `@Query` có pagination phức tạp, định nghĩa count query rõ:
+For complex paginated `@Query` methods, define an explicit count query:
 
 ```java
 @Query(
@@ -742,9 +742,9 @@ Page<PurchaseOrder> searchCustomer(
 );
 ```
 
-Count query cần cùng filter semantics nhưng không cần fetch graph hoặc order không cần thiết.
+The count query needs identical filtering semantics without unnecessary graph fetches or sorting.
 
-Nếu data query join to-many lines:
+If the data query joins to-many `lines`:
 
 ```hql
 select o
@@ -753,7 +753,7 @@ join o.lines l
 where l.sku = :sku
 ```
 
-một order có nhiều lines khớp có thể tạo duplicate SQL rows. Count số **order** thường cần `count(distinct o.id)` hoặc `exists`:
+an order with multiple matching lines produces duplicate SQL rows. Counting **orders** usually requires `count(distinct o.id)` or `exists`:
 
 ```hql
 select count(o)
@@ -766,15 +766,15 @@ where exists (
 )
 ```
 
-Không dùng số join rows làm `totalElements` nếu hợp đồng API đếm root orders.
+Do not use the joined row count as `totalElements` when the API contract counts root orders.
 
-### 17.1. Data và count có thể nhìn snapshot khác nhau
+### 17.1. Data and Count Can Observe Different Snapshots
 
-Dưới một số isolation levels, insert/delete xảy ra giữa data query và count query có thể khiến total không tương ứng tuyệt đối với danh sách trả về. Đây là transaction isolation problem, không phải bug riêng của `Pageable`.
+Under certain isolation levels, inserts/deletes occurring between the data query and count query can cause totals not to match the returned list strictly. That is a transaction isolation phenomenon, not a bug specific to `Pageable`.
 
-## 18. DTO projection với constructor expression
+## 18. DTO Projection with Constructor Expressions
 
-Endpoint đọc chỉ cần ID, order code, total và customer name. Dùng DTO:
+A read endpoint needs only ID, order code, total, and customer name. Use a DTO:
 
 ```java
 package com.example.api;
@@ -811,11 +811,11 @@ Page<OrderRow> findOrderRows(
 );
 ```
 
-Với `new com.example.api.OrderRow(...)`, Hibernate dựng DTO trực tiếp từ kết quả query; nó không tạo một managed `PurchaseOrder` rồi đọc toàn bộ association chỉ để trả JSON.
+With `new com.example.api.OrderRow(...)`, Hibernate constructs DTOs straight from query results without creating managed `PurchaseOrder` objects and reading associations just to render JSON.
 
-DTO **không được persistence context quản lý**, không tự dirty-check hay lazy-load như entity.
+DTOs are **not managed by the persistence context**, and do not dirty-check or lazy-load like entities.
 
-### 18.1. Projection interface
+### 18.1. Interface Projections
 
 ```java
 public interface OrderSummaryView {
@@ -833,11 +833,11 @@ List<OrderSummaryView> findAllProjectedByStatus(
 );
 ```
 
-Spring Data có thể xây projection proxy từ kết quả truy vấn. Với nested projections hoặc thuộc tính association, query vẫn có thể tạo join/tải nhiều hơn mong đợi. Phải kiểm tra SQL thay vì giả định “projection luôn chỉ đọc những cột đặt trong interface”.
+Spring Data can build projection proxies from query results. With nested projections or association properties, queries can still generate joins or load more than expected. Inspect SQL rather than assuming "projections only ever read interface columns."
 
-### 18.2. Dynamic projection
+### 18.2. Dynamic Projections
 
-Ở các versions hỗ trợ:
+In supporting versions:
 
 ```java
 <T> List<T> findByStatus(
@@ -846,11 +846,11 @@ Spring Data có thể xây projection proxy từ kết quả truy vấn. Với n
 );
 ```
 
-Điều này cho caller chọn result type, nhưng có thể làm repository contract phức tạp. Chỉ expose những projection types được kiểm thử và thực sự cần.
+This lets callers pick the result type, though it can complicate repository contracts. Expose only projection types that are tested and genuinely needed.
 
-## 19. N+1 vẫn xuất hiện khi dùng Spring Data
+## 19. N+1 Still Happens When Using Spring Data
 
-Ví dụ:
+Example:
 
 ```java
 List<PurchaseOrder> orders =
@@ -861,17 +861,17 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Nếu customer lazy chưa initialized, Hibernate có thể gửi SELECT phụ theo customer. Số query cụ thể phụ thuộc first-level cache, số customer khác nhau, batching và second-level cache.
+If lazy `customer` is uninitialized, Hibernate can send extra `SELECT`s per customer. Exact query counts depend on first-level cache, distinct customers, batching, and second-level cache.
 
-Spring Data repository không tự loại bỏ N+1. Các giải pháp:
+Spring Data repositories do not eliminate N+1 automatically. Solutions:
 
-- DTO projection chọn đúng field cần.
-- `@EntityGraph` cho query cụ thể.
-- `JOIN FETCH` trong HQL khi phù hợp.
-- Hibernate batch fetching khi access pattern cần.
-- Query nhiều pha khi phải tải collection lớn.
+- DTO projections selecting exact needed fields.
+- `@EntityGraph` for specific queries.
+- `JOIN FETCH` in HQL when appropriate.
+- Hibernate batch fetching when access patterns fit.
+- Multi-phase queries when large collections must be loaded.
 
-## 20. `@EntityGraph` cho fetch plan theo use case
+## 20. `@EntityGraph` for Use-Case Fetch Plans
 
 ```java
 @EntityGraph(attributePaths = "customer")
@@ -880,26 +880,26 @@ List<PurchaseOrder> findTop20ByStatusOrderByCreatedAtDesc(
 );
 ```
 
-EntityGraph yêu cầu provider tải association `customer` theo fetch plan cho method này. Không nhất thiết luôn một SQL JOIN, nhưng thường tránh N+1 do lần lượt gọi customer getter.
+`EntityGraph` instructs the provider to load the `customer` association in this method's fetch plan. It does not strictly guarantee a single SQL `JOIN`, yet generally avoids N+1 when calling customer getters sequentially.
 
-### 20.1. Vì sao không đặt EAGER cho mọi association?
+### 20.1. Why Not Set EAGER on Every Association?
 
-`EAGER` là ràng buộc fetch rộng lên entity mapping, có thể làm các use case không cần association vẫn tải dữ liệu. `LAZY` với fetch plan cụ thể/DTO giúp service chủ động hơn.
+`EAGER` binds broad fetching onto the entity mapping, forcing unrelated use cases to load unnecessary data. `LAZY` paired with explicit fetch plans/DTOs gives services better control.
 
-### 20.2. Collection fetch + pagination cần cẩn thận
+### 20.2. Collection Fetch + Pagination Requires Care
 
-Một query page orders đồng thời fetch collection `lines` có thể gặp vấn đề do mỗi order có nhiều SQL rows. Hibernate version/Dialect có thể xử lý trong bộ nhớ hoặc có cơ chế đặc biệt, nhưng không nên mặc định root pagination luôn đúng và nhanh.
+A query paging orders while fetch-joining `lines` runs into trouble because each order spans multiple SQL rows. Depending on Hibernate version/Dialect, Hibernate may paginate in memory or warn/fail, so never assume root pagination stays accurate and fast.
 
-Chiến lược phổ biến:
+Common strategy:
 
-1. Query page order IDs theo sort ổn định.
-2. Query fetch lines cho nhóm IDs.
-3. Sắp xếp lại orders theo thứ tự page IDs.
-4. Nếu lines quá lớn, phân trang child riêng.
+1. Query page order IDs with stable sorting.
+2. Fetch lines for that group of IDs.
+3. Reorder orders to match the page ID order.
+4. If lines are huge, paginate children separately.
 
-Không dùng list transformer/dedup sau SQL limit để sửa trang root sai vì child rows đã bị cắt không thể khôi phục.
+Never use a post-SQL list deduplicator to patch a broken root page, because truncated child rows cannot be recovered.
 
-## 21. `JpaSpecificationExecutor` cho bộ lọc động
+## 21. `JpaSpecificationExecutor` for Dynamic Filters
 
 Repository:
 
@@ -921,7 +921,7 @@ public record OrderFilter(
 ) {}
 ```
 
-Tạo `Specification`:
+Building a `Specification`:
 
 ```java
 public final class OrderSpecifications {
@@ -977,15 +977,15 @@ Page<PurchaseOrder> page =
     repository.findAll(spec, pageable);
 ```
 
-Imports cần thiết: `org.springframework.data.jpa.domain.Specification`, `jakarta.persistence.criteria.Predicate`, `java.util.ArrayList`/`List` và entity types.
+Required imports: `org.springframework.data.jpa.domain.Specification`, `jakarta.persistence.criteria.Predicate`, `java.util.ArrayList`/`List`, and entity types.
 
-### 21.1. Predicate tạo theo root của từng query
+### 21.1. Predicates Are Built Against Each Query's Root
 
-`Specification` tái sử dụng **hàm tạo điều kiện**; mỗi lần `toPredicate(root, query, cb)` được gọi nó tạo `Predicate` mới cho root đúng scope. Không cache `Predicate`/`Path` từ data query rồi gắn vào count query vì alias/table-group có thể sai.
+`Specification` reuses a **predicate factory function**; every `toPredicate(root, query, cb)` invocation builds fresh `Predicate`s for the current query root. Never cache `Predicate`/`Path` nodes from a data query and attach them to a count query, as aliases/table groups will mismatch.
 
-### 21.2. Đừng đặt fetch/order vô điều kiện trong Specification
+### 21.2. Do Not Put Fetches or Ordering Unconditionally Inside Specifications
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 Specification<PurchaseOrder> bad = (root, query, cb) -> {
@@ -995,15 +995,15 @@ Specification<PurchaseOrder> bad = (root, query, cb) -> {
 };
 ```
 
-Nếu Spring Data dùng lại Specification để tạo count query, fetch collection có thể gây lỗi vì owner không nằm trong SELECT hoặc count bị nhân rows. Tách filter, sorting, selection và fetch plan.
+When Spring Data reuses the `Specification` to build a count query, collection fetching can fail because the owner is absent from `SELECT`, or counts get multiplied by joined rows. Separate filtering, sorting, selection, and fetch plans.
 
-### 21.3. Version API khác nhau
+### 21.3. API Differences Across Versions
 
-Method composition, nullable `Specification`, fluent query và một số count-specific API thay đổi theo Spring Data versions. Đừng sử dụng một helper ở Spring Data version mới vào series cũ nếu chưa xác nhận Javadoc.
+Method composition, nullable `Specification`s, fluent queries, and count-specific APIs differ across Spring Data versions. Never apply helpers from a newer Spring Data version to an older series without checking Javadoc.
 
-## 22. Query by Example (QBE) cho matching đơn giản
+## 22. Query by Example (QBE) for Simple Matching
 
-Spring Data có `Example`/`ExampleMatcher`:
+Spring Data offers `Example`/`ExampleMatcher`:
 
 ```java
 Example<Customer> example =
@@ -1013,22 +1013,22 @@ List<Customer> matches =
     customerRepository.findAll(example);
 ```
 
-`customerProbe` là entity mẫu do ứng dụng tạo để chứa những giá trị muốn khớp. Với entity có primitive properties, cần cẩn thận default false/0 vô tình trở thành tiêu chí.
+`customerProbe` is an application-created sample entity holding desired match values. With primitive properties on entities, watch out for default `false`/`0` values accidentally becoming criteria.
 
-QBE hữu ích khi cần so khớp thuộc tính đơn giản. Nó không phù hợp cho:
+QBE works well for simple property equality matching. It is unsuitable for:
 
-- Range query `createdAt >= from AND createdAt < to`.
-- Numeric comparison.
-- Complex OR groups.
-- Correlated subquery.
-- Aggregate/grouping.
-- Fetch plan đặc thù.
+- Range queries (`createdAt >= from AND createdAt < to`).
+- Numeric comparisons.
+- Complex `OR` groups.
+- Correlated subqueries.
+- Aggregates/grouping.
+- Specialized fetch plans.
 
-Với các trường hợp đó, `Specification`/Criteria hay HQL rõ ràng hơn.
+In those cases, `Specification`/Criteria or HQL is clearer.
 
-## 23. `@Modifying` cho bulk UPDATE/DELETE
+## 23. `@Modifying` for Bulk UPDATE/DELETE
 
-Ví dụ đổi trạng thái các order cũ:
+Example updating old order statuses:
 
 ```java
 @Modifying(
@@ -1048,7 +1048,7 @@ int changeStatuses(
 );
 ```
 
-Service cần transaction ghi:
+Service needs a write transaction:
 
 ```java
 @Transactional
@@ -1061,90 +1061,90 @@ public int cancelExpiredNewOrders(Instant cutoff) {
 }
 ```
 
-**Bulk DML không có semantics của cập nhật từng managed entity:**
+**Bulk DML lacks per-managed-entity update semantics:**
 
-- Bỏ qua setter/domain method từng entity.
-- Không tự gọi lifecycle callbacks per entity như managed update.
-- Managed objects đã load có thể trở thành stale.
-- Không tự áp optimistic version increment giống entity update thông thường nếu không có thiết kế riêng.
-- Cascade/orphanRemoval không hoạt động như một chuỗi `entityManager.remove`.
+- Bypasses per-entity setters/domain methods.
+- Does not invoke per-entity lifecycle callbacks like managed updates.
+- Previously loaded managed objects can become stale.
+- Does not automatically increment optimistic `@Version` like normal entity updates unless designed explicitly.
+- `cascade`/`orphanRemoval` do not run like a sequence of `entityManager.remove` calls.
 
-`flushAutomatically` và `clearAutomatically` điều khiển flush/clear của persistence context, không tạo transaction mới. `clear` detach entities, nên phải bảo đảm không đánh mất pending changes và hiểu code đang giữ references sẽ ra sao.
+`flushAutomatically` and `clearAutomatically` control flushing/clearing the persistence context; they do not open a new transaction. `clear` detaches entities, so make sure no pending changes are lost and understand how code holding references will behave.
 
-## 24. `saveAll` không phải một SQL bulk INSERT
+## 24. `saveAll` Is Not a Single Bulk SQL INSERT
 
 ```java
 repository.saveAll(orderBatch);
 ```
 
-`saveAll` hỗ trợ convenience khi lưu nhiều entity, nhưng thường vẫn áp logic save từng phần tử, không có hợp đồng “một câu SQL INSERT chứa mọi rows”.
+`saveAll` is a convenience method for saving multiple entities, yet usually applies `save` logic element by element without guaranteeing "one SQL `INSERT` containing all rows."
 
-SQL batching phụ thuộc:
+SQL batching depends on:
 
 - `hibernate.jdbc.batch_size`.
-- ID generation strategy; IDENTITY có thể hạn chế insert batching.
-- Transaction boundary.
-- Thứ tự statements và SQL shape.
+- ID generation strategy; `IDENTITY` can inhibit insert batching.
+- Transaction boundaries.
+- Statement ordering and SQL shape.
 - Driver/DBMS.
 - Flush behavior.
 - Cascades/associations.
 
-### 24.1. Import lớn nên chia transaction
+### 24.1. Large Imports Should Split Transactions
 
-Với hàng trăm nghìn records, tránh một transaction giữ quá nhiều managed entities. Một chiến lược:
+For hundreds of thousands of records, avoid one transaction holding huge numbers of managed entities. A strategy:
 
-1. Read source theo keyset cursor.
-2. Ghi tối đa N items trong một transaction.
-3. Flush/clear ở điểm phù hợp.
-4. Commit chunk cùng checkpoint.
-5. Retry ở transaction mới nếu lỗi.
-6. Đo SQL batch, memory và lock contention.
+1. Read source via keyset cursor.
+2. Write at most N items per transaction.
+3. Flush/clear at appropriate intervals.
+4. Commit the chunk together with a checkpoint.
+5. Retry in a new transaction on error.
+6. Measure SQL batches, memory, and lock contention.
 
-JDBC batch size 50 và chunk transaction 500 là hai tầng độc lập. `saveAll` không tự làm job resumable/idempotent.
+JDBC batch size 50 and chunk transaction 500 are independent layers. `saveAll` does not automatically make a job resumable or idempotent.
 
-## 25. `deleteAllInBatch` và xóa entity thường
+## 25. `deleteAllInBatch` and Regular Entity Deletion
 
-Một số `JpaRepository` APIs có `deleteAllInBatch`/`deleteAllByIdInBatch`. Bulk delete thường chạy DML trực tiếp, khác `delete(entity)` qua JPA lifecycle.
+Some `JpaRepository` APIs offer `deleteAllInBatch`/`deleteAllByIdInBatch`. Bulk deletes typically run DML directly, differing from `delete(entity)` through the JPA lifecycle.
 
-Cần lưu ý:
+Keep in mind:
 
-- Không tự chạy các callback/cascade JPA của từng entity giống remove thường.
-- Các foreign keys trong database vẫn có hiệu lực.
-- Persistence context có thể chứa entities đã bị xóa ở database.
-- Soft delete/audit có thể bị bỏ qua.
-- Version-based concurrency cần kiểm tra riêng.
+- Does not run per-entity JPA callbacks/cascades like normal `remove`.
+- Database foreign keys still apply.
+- The persistence context may still hold entities deleted in the database.
+- Soft-delete/auditing hooks may be bypassed.
+- Version-based concurrency requires separate checks.
 
-Chỉ dùng khi hiểu rõ dữ liệu bị ảnh hưởng và transaction boundary. Tên “InBatch” không phải bằng chứng mọi domain invariant được giữ nguyên.
+Use only when you understand affected data and transaction boundaries. Having "InBatch" in the name does not guarantee domain invariants stay intact.
 
-## 26. Optimistic locking với `@Version`
+## 26. Optimistic Locking with `@Version`
 
-Entity có:
+An entity with:
 
 ```java
 @Version
 private long version;
 ```
 
-Hai transactions cùng đọc version=4:
+Two transactions both read `version=4`:
 
 ```text
-Tx A -> đọc version=4
-Tx B -> đọc version=4
-A sửa và commit -> version=5
-B sửa và commit -> UPDATE WHERE version=4 không khớp
+Tx A -> reads version=4
+Tx B -> reads version=4
+A modifies and commits -> version=5
+B modifies and commits -> UPDATE WHERE version=4 matches nothing
 ```
 
-Hibernate phát hiện stale update và ném optimistic locking exception theo cơ chế provider; Spring có thể translate sang dạng `DataAccessException` tương ứng.
+Hibernate detects the stale update and throws an optimistic locking exception per provider mechanics; Spring can translate it into the matching `DataAccessException`.
 
-Chiến lược xử lý tùy nghiệp vụ:
+Handling strategy depends on business rules:
 
-- Form người dùng: báo conflict và yêu cầu reload.
-- Background idempotent job: retry bounded trong transaction mới.
-- Tài khoản/tồn kho: có thể cần thêm locking/constraint để bảo vệ invariant rộng.
+- User form: report conflict and ask to reload.
+- Idempotent background job: bounded retry in a fresh transaction.
+- Accounts/inventory: may also need locks/constraints to guard broader invariants.
 
-Không retry vô hạn mọi optimistic locking conflict.
+Never retry every optimistic locking conflict infinitely.
 
-## 27. Pessimistic locking với `@Lock`
+## 27. Pessimistic Locking with `@Lock`
 
 ```java
 @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -1162,17 +1162,17 @@ public void updateUnderLock(Long id) {
     PurchaseOrder order =
         repository.findLocked(id).orElseThrow();
 
-    // Cập nhật nhanh và commit.
+    // Update quickly and commit.
 }
 ```
 
-Khóa do database quản lý theo transaction, isolation và DBMS/Dialect. Nếu method chỉ lấy khóa rồi transaction kết thúc trước khi update, không còn bảo đảm khóa giữ cho bước sau.
+Locks are managed by the database according to transaction, isolation, and DBMS/Dialect. If a method acquires a lock and its transaction ends before the update, the lock is no longer held for subsequent steps.
 
-Pessimistic locking có thể tăng contention/deadlock; dùng có chủ đích. `NOWAIT`, `SKIP LOCKED`, timeout hints không portable tuyệt đối.
+Pessimistic locking increases contention/deadlock risk; use intentionally. `NOWAIT`, `SKIP LOCKED`, and timeout hints are not strictly portable.
 
-## 28. Auditing Spring Data JPA
+## 28. Spring Data JPA Auditing
 
-Spring Data JPA có auditing annotations:
+Spring Data JPA provides auditing annotations:
 
 ```java
 @Entity
@@ -1190,7 +1190,7 @@ public class AuditSample {
 }
 ```
 
-Cấu hình:
+Configuration:
 
 ```java
 @Configuration
@@ -1199,13 +1199,13 @@ public class JpaAuditConfiguration {
 }
 ```
 
-Các annotation như `@CreatedDate` và `@LastModifiedDate` thuộc Spring Data; `AuditingEntityListener` thuộc Spring Data JPA. Với `@CreatedBy`/`@LastModifiedBy` có thể cần `AuditorAware`.
+Annotations such as `@CreatedDate` and `@LastModifiedDate` come from Spring Data; `AuditingEntityListener` comes from Spring Data JPA. `@CreatedBy`/`@LastModifiedBy` typically require an `AuditorAware`.
 
-**Giới hạn:** Bulk DML và native SQL ngoài lifecycle entity có thể bỏ qua auditing callbacks. Auditing fields không thay thế immutable audit history, event log hoặc trigger nếu nghiệp vụ cần chứng minh lịch sử đầy đủ.
+**Limitation:** Bulk DML and native SQL outside entity lifecycles can bypass auditing callbacks. Auditing fields do not replace immutable audit histories, event logs, or triggers when business rules demand complete provenance.
 
-## 29. Lazy loading, OSIV và JSON serialization
+## 29. Lazy Loading, OSIV, and JSON Serialization
 
-Controller trả thẳng entity:
+Controller returning entities directly:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -1214,9 +1214,9 @@ public PurchaseOrder getOrder(@PathVariable Long id) {
 }
 ```
 
-Serializer có thể gọi `getCustomer`, `getLines` hoặc nhiều getter khác. Khi Session đã đóng, có thể gặp `LazyInitializationException`. Nếu Open Session in View vẫn bật, serializer có thể phát SQL phụ mà service không chủ động kiểm soát.
+Serializers may invoke `getCustomer`, `getLines`, or other getters. When the `Session` has closed, `LazyInitializationException` can occur. When Open Session in View is enabled, the serializer may issue extra SQL outside the service's explicit control.
 
-Nên trả DTO:
+Return DTOs instead:
 
 ```java
 public record OrderDetail(
@@ -1254,20 +1254,20 @@ Optional<PurchaseOrder> findWithCustomerById(
 );
 ```
 
-Use case xác định fetch plan ngay trong transaction; DTO không mang lazy proxies vào JSON layer.
+The use case determines the fetch plan inside the transaction; DTOs carry no lazy proxies into the JSON layer.
 
-## 30. Spring exception translation
+## 30. Spring Exception Translation
 
-Spring Data repository có thể translate nhiều persistence exceptions thành hierarchy `DataAccessException`:
+Spring Data repositories can translate many persistence exceptions into the `DataAccessException` hierarchy:
 
-- Data integrity/constraint violation.
-- Optimistic locking failure.
-- Lock acquisition/timeout.
-- Connection/resource failure.
-- Query/mapping exception.
+- Data integrity/constraint violations.
+- Optimistic locking failures.
+- Lock acquisition/timeouts.
+- Connection/resource failures.
+- Query/mapping exceptions.
 - Transaction rollback errors.
 
-Đừng:
+Avoid:
 
 ```java
 try {
@@ -1277,13 +1277,13 @@ try {
 }
 ```
 
-Cách này biến database outage thành “entity not found”, che lỗi vận hành và dễ trả HTTP 404 sai.
+This turns a database outage into "entity not found," hiding operational failures and wrongly returning HTTP 404.
 
-`Optional.empty()` từ `findById` thể hiện không tìm thấy. Connection failure phải được xử lý như failure khác. Sau JPA `PersistenceException` trong flush/transaction, thường phải rollback và mở transaction mới, không dùng tiếp Session đã lỗi.
+`Optional.empty()` from `findById` represents absence. Connection failures must be handled as failures. After a JPA `PersistenceException` during flush/transaction, usually roll back and open a fresh transaction rather than reusing the broken `Session`.
 
-## 31. Custom repository fragment khi query phức tạp
+## 31. Custom Repository Fragments for Complex Queries
 
-Interface custom:
+Custom interface:
 
 ```java
 public interface OrderAnalytics {
@@ -1291,7 +1291,7 @@ public interface OrderAnalytics {
 }
 ```
 
-Repository chính:
+Main repository:
 
 ```java
 public interface PurchaseOrderRepository
@@ -1300,7 +1300,7 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Fragment implementation minh họa:
+Illustrative fragment implementation:
 
 ```java
 @Repository
@@ -1346,35 +1346,35 @@ public record OrderStats(
 ) {}
 ```
 
-Đoạn này giả định package/class được tổ chức tương ứng và các imports đầy đủ. `@Repository` trên fragment implementation có thể hỗ trợ exception translation/DI; naming convention cho fragment cần tương thích Spring Data version.
+This assumes matching package/class organization and complete imports. `@Repository` on the fragment implementation supports exception translation/DI; fragment naming conventions must match your Spring Data version.
 
-### 31.1. Tại sao không viết toàn bộ repository thủ công?
+### 31.1. Why Not Write Every Repository Manually?
 
-Ta vẫn tận dụng những method CRUD/query derivation có sẵn cho 90% use cases, rồi thêm implementation cho những báo cáo/truy vấn cần kiểm soát chi tiết. Đây là sự kết hợp chứ không phải hai cách loại trừ nhau.
+You retain built-in CRUD/query derivation for 90% of use cases while adding custom implementations for reports or queries needing fine-grained control. They complement each other rather than being mutually exclusive.
 
-## 32. Hibernate-specific extension qua `EntityManager.unwrap`
+## 32. Hibernate-Specific Extensions via `EntityManager.unwrap`
 
-Khi cần API riêng Hibernate:
+When Hibernate-specific APIs are needed:
 
 ```java
 Session session =
     entityManager.unwrap(Session.class);
 ```
 
-Có thể dùng khi cần Hibernate query transformers, filters, statistics hoặc một số tính năng không có trong JPA chuẩn.
+This helps when you need Hibernate query transformers, filters, statistics, or features absent from standard JPA.
 
-Nhưng:
+However:
 
-- Code sẽ phụ thuộc Hibernate version.
-- Không thể giả định mọi JPA provider hỗ trợ `Session`.
-- Không mở một Session riêng không cùng transaction chỉ vì muốn dùng API extension.
-- Với native SQL/vendor features, phải test trên DBMS đích.
+- Code becomes tied to the Hibernate version.
+- Not every JPA provider supports `Session`.
+- Never open a separate `Session` outside the transaction merely to use an extension API.
+- Native SQL/vendor features must be tested against the target DBMS.
 
-Tư duy phù hợp: giữ repository/JPA APIs khi đủ dùng, xuống tầng Hibernate khi có lợi ích cụ thể và nhận thức về lock-in.
+Pragmatic mindset: stick to repository/JPA APIs when sufficient, and drop to Hibernate only for tangible benefits with explicit awareness of lock-in.
 
-## 33. Repository và các tầng cache
+## 33. Repositories and Caching Layers
 
-Một transaction:
+Within one transaction:
 
 ```java
 PurchaseOrder first =
@@ -1384,21 +1384,21 @@ PurchaseOrder second =
     repository.findById(10L).orElseThrow();
 ```
 
-Nếu cùng persistence context và không có detach/clear, Hibernate thường trả cùng managed instance từ **first-level identity map**.
+If within the same persistence context without `detach`/`clear`, Hibernate usually returns the same managed instance from the **first-level identity map**.
 
-Các cache khác cần phân biệt:
+Other caches to distinguish:
 
-| Cache | Phạm vi |
+| Cache | Scope |
 |---|---|
-| Hibernate first-level cache | Một Session/persistence context |
-| Hibernate second-level cache | Entity/collection states giữa Sessions khi bật |
-| Hibernate query cache | Query result metadata theo provider config |
-| Spring Cache `@Cacheable` | Method result/application cache |
-| DB buffer cache | Page/block ở database |
+| Hibernate first-level cache | One `Session`/persistence context |
+| Hibernate second-level cache | Entity/collection states shared across `Session`s when enabled |
+| Hibernate query cache | Query result metadata per provider config |
+| Spring Cache `@Cacheable` | Method results / application cache |
+| DB buffer cache | Database pages/blocks |
 
-Spring Data JPA không tự biến mọi repository query thành một cache xuyên transaction. Nếu dùng `@Cacheable` trên method có tenant/user scope, cache key phải chứa security context phù hợp để không lộ dữ liệu.
+Spring Data JPA does not automatically turn every repository query into a cross-transaction cache. When placing `@Cacheable` on tenant/user-scoped methods, cache keys must include the security context to avoid data leaks.
 
-## 34. Security và multi-tenancy
+## 34. Security and Multi-Tenancy
 
 Repository method:
 
@@ -1406,7 +1406,7 @@ Repository method:
 Optional<PurchaseOrder> findById(Long id);
 ```
 
-không tự kiểm tra caller có quyền đọc order. Nếu entity có `tenantId`:
+does not verify whether the caller is permitted to read the order. If the entity has `tenantId`:
 
 ```java
 Optional<PurchaseOrder> findByIdAndTenantId(
@@ -1415,48 +1415,48 @@ Optional<PurchaseOrder> findByIdAndTenantId(
 );
 ```
 
-Nhưng `tenantId` phải lấy từ authenticated server-side context. Không nhận `tenantId` tùy ý từ request rồi coi là đã bảo mật.
+Yet `tenantId` must come from an authenticated server-side context. Never accept an arbitrary `tenantId` from the request and call it secure.
 
-Ngoài findById còn cần guard cho:
+Beyond `findById`, also guard:
 
 - Pagination/search/count/exists.
 - Custom HQL/SQL.
 - Exports/reports.
-- Bulk UPDATE/DELETE.
+- Bulk `UPDATE`/`DELETE`.
 - Association traversal.
 - Background jobs/admin APIs.
 
-Có thể bổ sung database row-level security hoặc schema-per-tenant khi yêu cầu. Repository naming pattern là một phần, không phải cơ chế authorization tổng thể.
+Database row-level security or schema-per-tenant can be added when required. Repository naming patterns are one piece, not a complete authorization framework.
 
-## 35. Soft delete và provider-specific behavior
+## 35. Soft Deletes and Provider-Specific Behavior
 
-Giả sử entity có:
+Suppose an entity has:
 
 ```java
 @Column(nullable = false)
 private boolean deleted;
 ```
 
-Một derived query:
+A derived query:
 
 ```java
 List<PurchaseOrder> findByDeletedFalse();
 ```
 
-giúp lọc những hàng chưa xóa mềm, nhưng những repository methods khác có thể quên `deleted=false`.
+filters out soft-deleted rows, yet other repository methods might forget `deleted=false`.
 
-Các lựa chọn thiết kế:
+Design options:
 
-- Predicate/Specification guard chung.
-- Repository API có domain-specific methods.
-- Provider-specific soft-delete/filters nếu Hibernate version hỗ trợ.
-- Database view/row-level policy.
+- Shared predicate/`Specification` guards.
+- Domain-specific repository APIs.
+- Provider-specific soft-delete/filters if supported by the Hibernate version.
+- Database views/row-level policies.
 
-Bulk DELETE, native queries, count và association fetch cần test theo soft-delete policy. Đừng lấy annotation mới ở Hibernate series khác rồi dùng khi chưa xác minh khả năng runtime.
+Bulk `DELETE`, native queries, counts, and association fetches must all be tested against the soft-delete policy. Never pull an annotation from a newer Hibernate series without verifying runtime support.
 
-## 36. Schema migration vẫn là trách nhiệm riêng
+## 36. Schema Migrations Remain a Separate Responsibility
 
-Spring Data JPA không theo dõi lịch sử nâng cấp database. Với production, thường dùng:
+Spring Data JPA does not track database upgrade history. In production, typically use:
 
 ```yaml
 spring:
@@ -1467,22 +1467,22 @@ spring:
     enabled: true
 ```
 
-Quy trình:
+Workflow:
 
 ```mermaid
 flowchart LR
-    A["Migration scripts versioned"] --> B["Flyway/Liquibase"]
+    A["Versioned migration scripts"] --> B["Flyway/Liquibase"]
     B --> C["Database schema"]
     D["Entity mappings"] --> E["Hibernate validate"]
     C --> E
     E --> F["Repository queries + service"]
 ```
 
-Không dùng Hibernate `update` làm thay thế cho migration có version khi rename cột, backfill, siết constraint hoặc rolling deployment. Hibernate không tự hiểu ý định chuyển dữ liệu qua từng release.
+Never use Hibernate `update` instead of versioned migrations for column renames, backfills, constraint tightening, or rolling deployments. Hibernate cannot infer data migration intent across releases.
 
-## 37. Unit test và JPA slice test
+## 37. Unit Tests and JPA Slice Tests
 
-Spring Boot hỗ trợ `@DataJpaTest` ở các series thích hợp:
+Spring Boot supports `@DataJpaTest` in corresponding series:
 
 ```java
 @DataJpaTest
@@ -1493,62 +1493,62 @@ class PurchaseOrderRepositoryTest {
 
     @Test
     void queryByOrderCodeReturnsExpectedOrder() {
-        // Insert fixture và assert repository behavior.
+        // Insert fixtures and assert repository behavior.
     }
 }
 ```
 
-`@DataJpaTest` thường bootstrap JPA slice và transaction test được rollback khi kết thúc. Cần kiểm tra datasource replacement, SQL init và migration settings theo Spring Boot version.
+`@DataJpaTest` bootstraps the JPA slice and runs each test inside a transaction that rolls back on completion. Verify datasource replacement, SQL initialization, and migration settings for your Spring Boot version.
 
-### 37.1. Vì sao test trên H2 chưa đủ?
+### 37.1. Why Testing on H2 Is Not Enough
 
-H2 có thể khác PostgreSQL/MySQL/Oracle về:
+H2 can differ from PostgreSQL/MySQL/Oracle in:
 
 - Native SQL syntax.
-- Enum/UUID/timezone mapping.
+- Enum/UUID/timezone mappings.
 - Unique/null semantics.
 - Locking/pagination.
-- Schema migration.
+- Schema migrations.
 - Query execution plans.
 
-Dùng Testcontainers hoặc integration DB phù hợp sản phẩm cho những tính năng quan trọng.
+Use Testcontainers or an integration DB matching production for critical features.
 
-### 37.2. Test fixture có cardinality thực tế
+### 37.2. Test Fixtures with Realistic Cardinality
 
-Tạo:
+Seed:
 
-- Customer có 0, 1 và nhiều orders.
-- Order có 0, 1 và nhiều lines.
-- Nhiều orders cùng timestamp.
-- Status khác nhau.
-- Tenant IDs khác nhau.
-- Concurrent updates cho `@Version`.
-- Nhiều rows để phát hiện N+1 và join multiplication.
+- Customers with 0, 1, and many orders.
+- Orders with 0, 1, and many lines.
+- Multiple orders with identical timestamps.
+- Different statuses.
+- Distinct tenant IDs.
+- Concurrent updates for `@Version`.
+- Enough rows to expose N+1 and join multiplication.
 
-Không chỉ assert rằng method trả danh sách không null.
+Do not merely assert that a method returns a non-null list.
 
-## 38. Transaction trong test có thể che lỗi
+## 38. Test Transactions Can Hide Bugs
 
-Nhiều test Spring được chạy trong transaction và rollback cuối test. Điều này giúp isolation nhưng có thể che:
+Many Spring tests run inside a transaction that rolls back at the end. While useful for isolation, this can hide:
 
-- Exception chỉ phát sinh lúc commit.
-- Lazy initialization sau khi context đóng.
-- Rollback behavior của service thật.
-- Self-invocation transaction proxy.
-- Stale state sau bulk update.
+- Exceptions raised only at commit.
+- Lazy initialization failures after context close.
+- Real service rollback behavior.
+- Self-invocation bypassing transaction proxies.
+- Stale state after bulk updates.
 
-Khi cần kiểm tra database state thật, thực hiện `flush/clear` có chủ đích và đọc trong transaction mới.
+When real database state must be verified, intentionally `flush`/`clear` and query inside a fresh transaction.
 
 ```java
 entityManager.flush();
 entityManager.clear();
 ```
 
-Đừng coi việc query cùng persistence context trả giá trị mới là bằng chứng SQL đã commit.
+Do not treat querying the same persistence context and seeing the new value as proof that SQL committed.
 
-## 39. SQL logging, Hibernate statistics và đo hiệu năng
+## 39. SQL Logging, Hibernate Statistics, and Performance Measurement
 
-Trong test/dev:
+In test/dev:
 
 ```properties
 spring.jpa.show-sql=true
@@ -1556,46 +1556,46 @@ spring.jpa.properties.hibernate.format_sql=true
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Ngoài ra có thể dùng SQL logger, JDBC proxy, tracing/APM theo phiên bản.
+You can also use SQL loggers, JDBC proxies, and tracing/APM depending on version.
 
-Các chỉ số cần xem:
+Metrics to inspect:
 
-- Statements/request.
+- Statements per request.
 - Rows returned/scanned.
 - Count query latency.
 - Association lazy loads.
-- JDBC batches khi `saveAll`.
+- JDBC batches during `saveAll`.
 - Entity/collection fetch counts.
-- Heap và transaction duration.
-- Lock wait/deadlock.
-- DB execution plan và index.
+- Heap and transaction duration.
+- Lock waits/deadlocks.
+- DB execution plans and indexes.
 - p50/p95 latency.
 
-Không log bind values nhạy cảm trong production chỉ để tối ưu query. Áp dụng masking/retention và giới hạn quyền truy cập logs.
+Never log sensitive bind values in production merely to tune queries. Apply masking/retention and restrict log access.
 
-## 40. Một bảng anti-pattern phổ biến
+## 40. Common Anti-Patterns Table
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Gọi `save` sau mọi setter của managed entity | Hiểu sai dirty checking | Service transaction + managed state |
-| Dùng `saveAndFlush` trong vòng lặp lớn | Tốn round-trip, giảm batching | Flush theo chunk |
-| Coi `saveAll` là một INSERT duy nhất | SQL thực tế không đúng kỳ vọng | Kiểm tra batch config và ID strategy |
-| Controller trả entity trực tiếp | Lazy exception/N+1/lộ graph | DTO và fetch plan |
-| Mọi relation đều EAGER | Fetch quá rộng | LAZY + EntityGraph/projection |
-| Fetch to-many collection cùng Pageable | Sai/đắt pagination | Page IDs trước, child query sau |
-| Count sau to-many join không distinct | `totalElements` sai | `countDistinct` hoặc `exists` |
-| Specification tái dùng Predicate cũ | Sai root/alias/table group | Tạo predicate mới cho query |
-| `@Modifying` rồi đọc managed entity cũ | Stale state | Flush/clear/refresh theo policy |
-| Dùng `readOnly` thay authorization | Ghi/đọc trái policy vẫn có thể xảy ra | DB roles + service guards |
-| Swallow mọi DB exception | Che hỏng DB thành not-found | Phân loại lỗi, rollback |
-| Nối request trực tiếp vào JPQL/SQL | Injection/escaping | Bind parameters + whitelist |
-| `ddl-auto=update` ở production | Drift và migration thiếu kiểm soát | Migration versioned |
-| Chỉ test H2 | Khác biệt production dialect | Testcontainers/DB thật |
-| Derived method quá dài | Khó review và mở rộng | @Query/Specification/custom fragment |
+| Calling `save` after every setter on managed entity | Misunderstands dirty checking | Service transaction + managed state |
+| Using `saveAndFlush` in large loops | Extra round-trips, breaks batching | Flush in chunks |
+| Treating `saveAll` as a single `INSERT` | Actual SQL defies expectations | Check batch config and ID strategy |
+| Controller returning entities directly | Lazy exceptions/N+1/graph leaks | DTOs and fetch plans |
+| Marking all relations `EAGER` | Overfetching | `LAZY` + `EntityGraph`/projections |
+| Fetching to-many collections with `Pageable` | Broken/slow pagination | Page IDs first, load children separately |
+| Counting after to-many join without distinct | Wrong `totalElements` | `countDistinct` or `exists` |
+| Reusing old `Predicate` in `Specification` | Wrong root/alias/table group | Build fresh predicates per query |
+| `@Modifying` then reading old managed entity | Stale state | Flush/clear/refresh per policy |
+| Using `readOnly` instead of authorization | Unauthorized reads/writes may still run | DB roles + service guards |
+| Swallowing all DB exceptions | Turns DB outages into not-found | Classify errors, roll back |
+| Concatenating requests into JPQL/SQL | Injection/escaping bugs | Bind parameters + allowlists |
+| `ddl-auto=update` in production | Drift and uncontrolled migrations | Versioned migrations |
+| Testing only on H2 | Production dialect differences | Testcontainers/real DB |
+| Overly long derived method names | Hard to review and extend | `@Query`/`Specification`/custom fragments |
 
-## 41. Bài thực hành A — Chuyển DAO thủ công thành repository
+## 41. Practice Exercise A — Converting a Manual DAO to a Repository
 
-Cho DAO:
+Given DAO:
 
 ```java
 @Repository
@@ -1611,17 +1611,17 @@ class CustomerDao {
 }
 ```
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo `CustomerRepository extends JpaRepository<Customer, Long>`.
-2. Thay `find` bằng `findById`.
-3. Viết `Optional<Customer> findByEmail(String email)`.
-4. Tạo service có `@Transactional(readOnly=true)`.
-5. Giải thích ai thực hiện SQL và quản lý persistence context.
+1. Create `CustomerRepository extends JpaRepository<Customer, Long>`.
+2. Replace `find` with `findById`.
+3. Add `Optional<Customer> findByEmail(String email)`.
+4. Create a service with `@Transactional(readOnly=true)`.
+5. Explain who executes the SQL and manages the persistence context.
 
-**Gợi ý:** Spring Data tạo proxy; Hibernate xử lý mapping và SQL. Repository rút gọn DAO nhưng không thay transaction/domain layer.
+**Hint:** Spring Data generates the proxy; Hibernate handles mappings and SQL. Repositories streamline DAOs without replacing the transaction/domain layers.
 
-## 42. Bài thực hành B — Dirty checking và `save`
+## 42. Practice Exercise B — Dirty Checking and `save`
 
 ```java
 @Transactional
@@ -1632,112 +1632,112 @@ public void pay(Long id) {
 }
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao không bắt buộc `repository.save(order)`?
-2. SQL UPDATE được thực thi khi nào?
-3. `flush` có đồng nghĩa commit không?
-4. Nếu object detached thì thay đổi setter có tự lưu không?
-5. `@Version` giúp gì khi hai request cùng cập nhật?
+1. Why is `repository.save(order)` not mandatory?
+2. When does SQL `UPDATE` execute?
+3. Does `flush` mean commit?
+4. If the object is detached, do setter changes save automatically?
+5. How does `@Version` help when two requests update concurrently?
 
-**Gợi ý:** Managed entity được Hibernate dirty-check. Flush gửi SQL nhưng transaction vẫn có thể rollback. Detached object cần thao tác JPA phù hợp hoặc load managed object rồi đổi.
+**Hint:** Managed entities are dirty-checked by Hibernate. Flush sends SQL, yet the transaction can still roll back. Detached objects require appropriate JPA operations or loading a managed instance before modifying.
 
-## 43. Bài thực hành C — N+1 và projection
+## 43. Practice Exercise C — N+1 and Projections
 
-Endpoint trả 100 orders, code duyệt `order.getCustomer().getFullName()`.
+An endpoint returns 100 orders, and code loops over `order.getCustomer().getFullName()`.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Bật SQL logging và đo statements.
-2. Viết DTO chỉ gồm orderId, code, total, customerName.
-3. Dùng `@Query` constructor projection.
-4. Thử `@EntityGraph(attributePaths="customer")` để so sánh.
-5. Giải thích vì sao số queries phụ thuộc cache và số customer khác nhau.
+1. Enable SQL logging and measure statements.
+2. Write a DTO containing only `orderId`, `code`, `total`, and `customerName`.
+3. Use a `@Query` constructor projection.
+4. Try `@EntityGraph(attributePaths="customer")` to compare.
+5. Explain why query counts depend on caching and the number of distinct customers.
 
-**Gợi ý:** Không đoán rằng số query luôn 101; cần fixture đủ đa dạng và đo thực tế. DTO làm hợp đồng API tách khỏi entity graph.
+**Hint:** Never guess that query counts are always 101; build diverse fixtures and measure. DTOs decouple API contracts from entity graphs.
 
-## 44. Bài thực hành D — Trang order theo SKU
+## 44. Practice Exercise D — Paging Orders by SKU
 
-Hãy tìm orders có ít nhất một line có SKU `A-001` và trả `Page<OrderRow>`.
+Find orders having at least one line with SKU `A-001` and return `Page<OrderRow>`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao join to-many có thể nhân rows?
-2. `count(o)` có đếm đúng số order duy nhất không?
-3. Dùng `exists` hay `distinct` theo semantics nào?
-4. Vì sao không fetch toàn bộ lines bằng page query?
-5. Cần sort tie-breaker nào?
+1. Why can a to-many join multiply rows?
+2. Does `count(o)` count unique orders accurately?
+3. When should `exists` vs. `distinct` be used?
+4. Why avoid fetching all lines in the page query?
+5. What sort tie-breaker is needed?
 
-**Gợi ý:** Dùng count root duy nhất và selection DTO theo use case. Cẩn thận SQL limit khi join lines. Sắp xếp `createdAt DESC, id DESC` để thứ tự xác định.
+**Hint:** Count unique roots and select DTOs per use case. Watch SQL limits when joining lines. Sort by `createdAt DESC, id DESC` for deterministic ordering.
 
-## 45. Bài thực hành E — Bulk UPDATE và auditing
+## 45. Practice Exercise E — Bulk UPDATE and Auditing
 
-Giả sử cần hủy các đơn NEW quá hạn bằng `@Modifying`.
+Suppose expired `NEW` orders must be cancelled using `@Modifying`.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Bulk DML có gọi `markPaid` hoặc entity callbacks không?
-2. Managed entity đã load có tự cập nhật status không?
-3. `clearAutomatically` có tác động tới pending changes thế nào?
-4. `@Version` có tự tăng như update managed entity không?
-5. Vì sao cần transaction và scope theo tenant?
+1. Does bulk DML invoke `markPaid` or entity callbacks?
+2. Do already-loaded managed entities update their status automatically?
+3. How does `clearAutomatically` affect pending changes?
+4. Does `@Version` auto-increment like managed entity updates?
+5. Why are a transaction and tenant scoping still necessary?
 
-**Gợi ý:** Bulk SQL đi thẳng tới database theo query, có thể làm persistence context stale; version/callback/domain invariant cần được thiết kế riêng.
+**Hint:** Bulk SQL goes straight to the database per the query, potentially leaving the persistence context stale; versioning/callbacks/domain invariants must be designed explicitly.
 
-## 46. Bài thực hành F — Chọn công cụ truy vấn
+## 46. Practice Exercise F — Choosing Query Tools
 
-| Use case | Lựa chọn phù hợp |
+| Use Case | Suitable Choice |
 |---|---|
-| Tìm customer theo email | Derived query |
-| Báo cáo revenue theo customer | @Query hoặc custom fragment |
-| Search với 12 filters tùy chọn | Specification |
-| Feed không cần total count | Slice |
-| Export triệu rows | Streaming/chunking, không `findAll` vào một List |
-| Import hàng loạt | Batch transaction và Hibernate/JDBC tuning |
-| Cập nhật entity có invariant | Service transaction + managed state |
-| Window function vendor-specific | Native/custom query có integration test |
+| Find customer by email | Derived query |
+| Revenue report by customer | `@Query` or custom fragment |
+| Search with 12 optional filters | `Specification` |
+| Feed without total count | `Slice` |
+| Export millions of rows | Streaming/chunking, never `findAll` into a `List` |
+| Bulk import | Batched transactions and Hibernate/JDBC tuning |
+| Update entity with invariants | Service transaction + managed state |
+| Vendor-specific window function | Native/custom query with integration test |
 
-Giải thích lựa chọn bằng **độ rõ mã nguồn, tính đúng đắn và SQL thực tế**, không chỉ độ ngắn của repository interface.
+Justify choices by **code clarity, correctness, and actual SQL**, not merely repository interface brevity.
 
-## 47. Checklist khi triển khai thực tế
+## 47. Production Implementation Checklist
 
-- [ ] Đã xác định versions Spring Boot, Spring Data JPA, Hibernate và DBMS.
-- [ ] Hiểu Spring Data proxy nằm trên JPA provider.
-- [ ] Entity ID, association và `@Version` được mapping rõ.
-- [ ] Service có transaction boundary đúng.
-- [ ] Phân biệt managed/detached và persist/merge trong `save`.
-- [ ] Không coi flush là commit.
-- [ ] Query derivation dễ đọc; query phức tạp dùng công cụ phù hợp.
-- [ ] Bind parameters và whitelist sort/filter.
-- [ ] Pagination có size limit, tie-breaker và count chính xác.
-- [ ] N+1 được kiểm tra bằng SQL/statistics.
-- [ ] DTO/projection/fetch plan được chọn theo use case.
-- [ ] Không tùy tiện page với to-many fetch join.
-- [ ] Bulk DML có chính sách flush/clear/version/audit.
-- [ ] `saveAll`/JDBC batching được đo trên runtime thật.
-- [ ] Authorization/tenant guards áp dụng trên mọi query.
-- [ ] Migration quản lý schema, không dùng auto-update trên production.
-- [ ] Tests có DBMS mục tiêu và fixture đa dạng.
-- [ ] Có concurrency tests/rollback tests.
-- [ ] Hibernate-specific extensions được dùng có chủ đích và ghi nhận phụ thuộc version.
+- [ ] Identified Spring Boot, Spring Data JPA, Hibernate, and DBMS versions.
+- [ ] Understand Spring Data proxy sits over the JPA provider.
+- [ ] Entity IDs, associations, and `@Version` clearly mapped.
+- [ ] Services define proper transaction boundaries.
+- [ ] Distinguished managed/detached and `persist`/`merge` in `save`.
+- [ ] Do not confuse `flush` with commit.
+- [ ] Derived queries stay readable; complex queries use appropriate tools.
+- [ ] Parameters bound and sort/filter fields allowlisted.
+- [ ] Pagination enforces size limits, tie-breakers, and accurate counts.
+- [ ] Checked for N+1 using SQL/statistics.
+- [ ] DTOs/projections/fetch plans chosen per use case.
+- [ ] Avoided arbitrary pagination over to-many fetch joins.
+- [ ] Bulk DML has clear flush/clear/version/audit policies.
+- [ ] Measured `saveAll`/JDBC batching on real runtime.
+- [ ] Authorization/tenant guards applied to every query.
+- [ ] Migrations manage schemas; auto-update disabled in production.
+- [ ] Tests run against target DBMS with diverse fixtures.
+- [ ] Concurrency and rollback tests in place.
+- [ ] Hibernate-specific extensions used intentionally with version dependencies documented.
 
-## 48. Tổng kết
+## 48. Summary
 
-**Spring Data JPA là một lớp repository tiện lợi phía trên Jakarta Persistence và Hibernate**, chứ không phải ORM mới thay thế Hibernate.
+**Spring Data JPA is a convenient repository layer over Jakarta Persistence and Hibernate**, not a new ORM replacing Hibernate.
 
-Các nguyên tắc cốt lõi:
+Core principles:
 
-1. Spring Data JPA triển khai repository interface, query derivation, projection, pagination và Specification.
-2. Hibernate quản lý persistence context, lazy loading, dirty checking, flush, SQL translation, cache và locking.
-3. `JpaRepository.save` có thể sử dụng `persist` hoặc `merge`, nên phải hiểu trạng thái new/managed/detached.
-4. Managed entity có thể được UPDATE khi transaction commit mà không cần gọi `save` lần nữa.
-5. `@Transactional` nên biểu đạt ranh giới use case; tránh self-invocation và outer transaction không chủ đích.
-6. `Page`, `Slice` và count query có chi phí/semantics khác nhau; to-many join có thể làm trùng root.
-7. DTO projection, EntityGraph và fetch plan theo use case giúp tránh tải entity graph không cần.
-8. Specification tái sử dụng công thức lọc nhưng không tái sử dụng các node Criteria sai phạm vi.
-9. Bulk `@Modifying`/`deleteAllInBatch` và `saveAll` không tự duy trì mọi entity lifecycle/transaction/batching semantics.
-10. Optimistic/pessimistic locking, auditing, security và tenant scoping phải được thiết kế rõ.
-11. Migration, integration tests, SQL logging và execution plans vẫn cần kể cả khi toàn bộ truy cập dữ liệu chỉ là repository interfaces.
-12. Hãy chọn abstraction **vừa đủ**: dùng Spring Data cho phần lặp lại, xuống JPA/Hibernate/custom SQL khi có nhu cầu cụ thể và kiểm chứng được.
+1. Spring Data JPA implements repository interfaces, query derivation, projections, pagination, and `Specification`.
+2. Hibernate manages the persistence context, lazy loading, dirty checking, flushing, SQL translation, caching, and locking.
+3. `JpaRepository.save` can invoke `persist` or `merge`, so you must understand new/managed/detached states.
+4. Managed entities can be `UPDATE`d on transaction commit without calling `save` again.
+5. `@Transactional` should express use-case boundaries; avoid self-invocation and unintended outer transactions.
+6. `Page`, `Slice`, and count queries carry distinct costs/semantics; to-many joins can duplicate roots.
+7. DTO projections, `EntityGraph`, and per-use-case fetch plans avoid loading unneeded entity graphs.
+8. `Specification` reuses filter factories, not scope-bound Criteria nodes.
+9. Bulk `@Modifying`/`deleteAllInBatch` and `saveAll` do not automatically preserve all entity lifecycle/transaction/batching semantics.
+10. Optimistic/pessimistic locking, auditing, security, and tenant scoping must be designed explicitly.
+11. Migrations, integration tests, SQL logging, and execution plans remain necessary even when all data access looks like repository interfaces.
+12. Pick **just enough** abstraction: use Spring Data for repetitive work, drop down to JPA/Hibernate/custom SQL when concretely needed and verified.
 
-Khi hiểu đúng các ranh giới này, Spring Data JPA làm code truy cập dữ liệu ngắn gọn và dễ bảo trì mà không che đi sự thật rằng **database transaction, entity lifecycle và SQL cuối cùng mới quyết định tính đúng đắn và hiệu năng**.
+Once these boundaries are clear, Spring Data JPA keeps data access code concise and maintainable without obscuring the truth that **database transactions, entity lifecycles, and SQL ultimately govern correctness and performance**.

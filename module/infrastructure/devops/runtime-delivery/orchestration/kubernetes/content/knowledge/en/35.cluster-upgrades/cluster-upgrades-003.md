@@ -1,20 +1,20 @@
-# Phát hiện API lỗi thời và chuyển manifest trước khi phiên bản API bị loại bỏ
+# Detecting Deprecated APIs and Migrating Manifests Before API Removal
 
-Nâng cấp Kubernetes không chỉ là thay phiên bản `kube-apiserver`, kubelet hoặc node pool. Một Deployment có thể đang chạy bình thường, nhưng lần triển khai kế tiếp lại thất bại vì manifest vẫn khai báo một **phiên bản API đã bị loại bỏ**. Một controller, operator hoặc pipeline GitOps vẫn gọi endpoint cũ cũng có thể ngừng reconcile sau khi nâng cấp, dù các Pod hiện tại chưa bị xóa.
+Upgrading Kubernetes is not merely swapping versions of `kube-apiserver`, kubelet, or node pools. A Deployment may be running fine today, yet the next deploy fails because its manifest still declares a **removed API version**. A controller, operator, or GitOps pipeline still calling an old endpoint can also stop reconciling after the upgrade, even if existing Pods are not deleted.
 
-Bài thuộc chương **Nâng cấp cụm** của học phần **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Trong phạm vi vận hành Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling, ta thực hành phát hiện API lỗi thời, sửa manifest theo trạng thái mong muốn, thử nghiệm trên cluster mục tiêu và theo dõi workload an toàn. Trọng tâm là **chuyển đổi trước thời điểm API bị loại bỏ**, có bằng chứng và phương án khôi phục.
+This lesson belongs to the **Cluster Upgrades** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. Within the scope of operating Kubernetes from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling, we practice detecting deprecated APIs, updating manifests to desired state, testing on a target cluster, and safely monitoring workloads. The focus is **migrating before API removal**, backed by evidence and a recovery plan.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt API `deprecated`, API không còn được `served` và tài nguyên đang lưu trữ bên trong cluster.
-- Kiểm kê API được dùng trong manifest Git/Kustomize/Helm, đối tượng đang chạy, webhook, operator và client gọi API server.
-- Xác định chính xác schema thay thế, thực hiện chuyển đổi Ingress, CronJob, PodDisruptionBudget và HorizontalPodAutoscaler.
-- Nhận diện trường hợp CRD, conversion webhook hoặc storage version cần một kế hoạch riêng.
-- Thiết lập bước kiểm tra CI, thử nghiệm trên cluster phiên bản đích và runbook nâng cấp/rollback dựa trên tín hiệu thực tế.
+- Distinguish between `deprecated` APIs, APIs no longer `served`, and objects stored inside the cluster.
+- Inventory APIs used in Git/Kustomize/Helm manifests, live objects, webhooks, operators, and clients calling the API server.
+- Identify exact replacement schemas and migrate Ingress, CronJob, PodDisruptionBudget, and HorizontalPodAutoscaler.
+- Recognize cases where CRDs, conversion webhooks, or storage versions require a separate plan.
+- Establish CI checks, testing on a target-version cluster, and upgrade/rollback runbooks based on real signals.
 
-## 1. Hiểu vòng đời của một phiên bản Kubernetes API
+## 1. Understanding the Lifecycle of a Kubernetes API Version
 
-Một tài nguyên Kubernetes được xác định bởi `apiVersion` và `kind`, chẳng hạn:
+A Kubernetes resource is identified by `apiVersion` and `kind`, for example:
 
 ```yaml
 apiVersion: apps/v1
@@ -23,53 +23,53 @@ metadata:
   name: api
 ```
 
-`apiVersion` chỉ **nhóm và phiên bản schema của đối tượng**, không phải phiên bản Kubernetes của cluster. Tài nguyên `apps/v1` có thể tồn tại trên nhiều bản phát hành Kubernetes. Khi một API cũ bị loại bỏ, thường là **endpoint phục vụ phiên bản đó** biến mất; bản thân đối tượng có thể vẫn được truy cập qua phiên bản mới nếu nhóm/tài nguyên còn được hỗ trợ và việc chuyển đổi hợp lệ.
+`apiVersion` indicates the **object's API group and schema version**, not the cluster's Kubernetes version. An `apps/v1` resource can exist across many Kubernetes releases. When an old API is removed, what disappears is typically the **endpoint serving that version**; the object itself can still be accessed via the newer version if the group/resource remains supported and conversion is valid.
 
-| Khái niệm | Ý nghĩa | Hậu quả vận hành |
+| Concept | Meaning | Operational Consequence |
 | --- | --- | --- |
-| `Deprecated` | Phiên bản API được thông báo sẽ ngừng hỗ trợ trong tương lai; có thể vẫn được API server phục vụ ở bản hiện tại | Manifest và client cũ có thể vẫn chạy, nhưng phải lên kế hoạch di trú |
-| `Served` | API server đang cung cấp REST endpoint cho phiên bản đó | Manifest/client có thể gửi request tới endpoint này nếu có quyền |
-| `Removed`/không còn served | API server phiên bản đích không còn cung cấp endpoint cũ | `kubectl apply`, GitOps hoặc controller gọi API cũ có thể lỗi `no matches for kind`/`the server could not find the requested resource` |
-| `Preferred version` | Phiên bản mà API discovery ưu tiên cho một group/resource | `kubectl get` thường hiển thị phiên bản ưu tiên, không cho biết manifest nguồn từng dùng bản nào |
-| `Storage version` | Cách tài nguyên được lưu nội bộ ở etcd | Không nhất thiết trùng `apiVersion` mà client dùng; đặc biệt cần quan tâm khi chuyển version của CRD |
+| `Deprecated` | API version announced for future removal; may still be served by the current API server | Old manifests and clients may still work, but migration must be planned |
+| `Served` | API server currently provides a REST endpoint for that version | Manifests/clients can send requests to this endpoint if authorized |
+| `Removed` / no longer served | Target-version API server no longer provides the old endpoint | `kubectl apply`, GitOps, or controllers calling the old API fail with `no matches for kind`/`the server could not find the requested resource` |
+| `Preferred version` | Version prioritized by API discovery for a group/resource | `kubectl get` usually displays the preferred version, not which version the source manifest originally used |
+| `Storage version` | How the resource is persisted internally in etcd | Does not necessarily match the `apiVersion` clients use; especially important when changing CRD versions |
 
 ```text
-Manifest hoặc client gọi API cũ
+Manifest or client calls old API
                |
                v
         Kubernetes API server
           /           \
-   Endpoint còn    Endpoint đã
-      served        bị loại bỏ
+   Endpoint still   Endpoint
+       served        removed
       |                |
       v                v
- Admission,       Request lỗi
- conversion           |
+ Admission,       Request fails
+ conversion            |
       |                v
       v           GitOps/controller
-  Object được      không reconcile
-  xử lý/lưu trữ      được
+  Object is        cannot reconcile
+ processed/stored
 ```
 
-**Nguy cơ chính:** `kubectl get deployments` vẫn thành công **không chứng minh** mọi Git manifest và client đều đã ngừng dùng API cũ. Lệnh `get` sẽ sử dụng API server/discovery hiện tại, có thể trả đối tượng theo phiên bản mới. Phải kiểm tra cả **mã nguồn khai báo**, **manifest sau khi render** và **các request thực sự tới API server**.
+**Primary risk:** `kubectl get deployments` succeeding **does not prove** all Git manifests and clients have stopped using old APIs. `get` uses current API server/discovery, which can return objects in the newer version. You must inspect **declarative sources**, **rendered manifests**, and **actual requests hitting the API server**.
 
-Không có một mốc loại bỏ chung cho mọi API. Các mốc dưới đây là ví dụ lịch sử hữu ích; khi lập kế hoạch cho cluster cụ thể, phải đối chiếu tài liệu **API deprecation guide của từng phiên bản đích** và tài liệu của bản phân phối Kubernetes đang sử dụng.
+There is no single removal milestone for all APIs. The milestones below are useful historical examples; when planning for a specific cluster, always consult the **API deprecation guide for each target version** and your Kubernetes distribution's documentation.
 
-| Tài nguyên / API cũ | Phiên bản thay thế | Bản phát hành Kubernetes loại bỏ endpoint cũ | Lưu ý khi chuyển |
+| Resource / Legacy API | Replacement Version | Kubernetes Release Removing Old Endpoint | Migration Notes |
 | --- | --- | --- | --- |
-| `extensions/v1beta1` hoặc `networking.k8s.io/v1beta1` `Ingress` | `networking.k8s.io/v1` | 1.22 | Thay cấu trúc `backend`, khai báo `pathType`, kiểm tra hành vi host/path/controller |
-| `batch/v1beta1` `CronJob` | `batch/v1` | 1.25 | Kiểm tra schema, lịch chạy, job template và hành vi khi chạy trễ |
-| `policy/v1beta1` `PodDisruptionBudget` | `policy/v1` | 1.25 | Cẩn thận khác biệt ngữ nghĩa khi `selector: {}` |
-| `autoscaling/v2beta1`/`autoscaling/v2beta2` `HorizontalPodAutoscaler` | `autoscaling/v2` | 1.26 | Kiểm tra cấu trúc metrics/target, nhất là manifest cũ có custom metrics |
-| `apps/v1beta1`, `apps/v1beta2` `Deployment` | `apps/v1` | 1.16 | `spec.selector` cần khai báo rõ và khớp label của Pod template |
+| `extensions/v1beta1` or `networking.k8s.io/v1beta1` `Ingress` | `networking.k8s.io/v1` | 1.22 | Update `backend` structure, declare `pathType`, check host/path/controller behavior |
+| `batch/v1beta1` `CronJob` | `batch/v1` | 1.25 | Check schema, schedule, job template, and missed-schedule behavior |
+| `policy/v1beta1` `PodDisruptionBudget` | `policy/v1` | 1.25 | Beware semantic difference when `selector: {}` |
+| `autoscaling/v2beta1`/`autoscaling/v2beta2` `HorizontalPodAutoscaler` | `autoscaling/v2` | 1.26 | Check metrics/target structure, especially old manifests with custom metrics |
+| `apps/v1beta1`, `apps/v1beta2` `Deployment` | `apps/v1` | 1.16 | `spec.selector` must be explicitly declared and match Pod template labels |
 
-Đừng suy rằng mọi API mang hậu tố `v1beta1` sẽ bị loại bỏ cùng lúc. Cũng đừng tự đổi `apiVersion` của một CRD do bên thứ ba cung cấp nếu chưa xác minh CRD/controller hỗ trợ schema đích.
+Do not assume every `v1beta1` API is removed at the same time. Nor should you arbitrarily edit the `apiVersion` of a third-party CRD without verifying that the CRD/controller supports the target schema.
 
-## 2. Lập danh mục API phải di trú trước khi thay đổi cluster
+## 2. Inventorying APIs to Migrate Before Modifying the Cluster
 
-### 2.1. Chốt phiên bản nguồn, đích và lịch nâng cấp
+### 2.1. Lock Source, Target Versions, and Upgrade Schedule
 
-Trước khi sửa manifest, xác định phiên bản API server đang chạy và phiên bản **dự kiến** nâng cấp:
+Before editing manifests, identify the running API server version and the **planned** target upgrade version:
 
 ```bash
 kubectl config current-context
@@ -77,11 +77,11 @@ kubectl version
 kubectl get nodes -o wide
 ```
 
-`kubectl version` hiển thị thông tin client/server nếu quyền và kết nối cho phép; phiên bản node không nhất thiết bằng phiên bản API server trong thời gian nâng cấp. Ghi cả phiên bản các thành phần phụ thuộc: ingress controller, CSI/CNI, metrics adapter, policy engine, GitOps controller, operator và các CLI/SDK có kết nối API server.
+`kubectl version` displays client/server details if permissions and connectivity allow; node versions do not necessarily match the API server version during an upgrade. Also record versions of dependent components: ingress controller, CSI/CNI, metrics adapter, policy engine, GitOps controller, operators, and CLIs/SDKs talking to the API server.
 
-Tạo ma trận cho **mỗi minor version sẽ đi qua** trong kế hoạch nâng cấp (không chỉ phiên bản cuối): API nào còn served, API nào chuyển thành deprecated, API nào bị loại bỏ, yêu cầu tương thích controller/CRD ra sao. Khi nâng cấp tuần tự nhiều minor version, cần sửa trước bước đầu tiên không còn phục vụ API cũ.
+Build a matrix for **every minor version traversed** in the upgrade plan (not just the final one): which APIs remain served, which become deprecated, which are removed, and what controller/CRD compatibility requirements apply. When stepping through multiple minor versions sequentially, fix issues before the first step that stops serving an old API.
 
-### 2.2. Khảo sát API mà cluster hiện đang phục vụ
+### 2.2. Inspect APIs Currently Served by the Cluster
 
 ```bash
 kubectl api-versions
@@ -91,54 +91,54 @@ kubectl get --raw /apis/networking.k8s.io/v1
 kubectl explain ingress.spec.rules --api-version=networking.k8s.io/v1
 ```
 
-- `kubectl api-versions` và API discovery cho biết phiên bản **đang được phục vụ ở cluster hiện tại**. Nếu API cũ có mặt tại đây, điều đó **không** chứng minh nó sẽ có trên bản đích.
-- `kubectl api-resources` giúp nhận diện loại tài nguyên và API group, nhưng không thay thế danh mục deprecated API của từng release.
-- `kubectl explain --api-version=...` hỗ trợ đọc cấu trúc trường từ schema được cung cấp; một số extension/CRD có thể cần OpenAPI hoặc tài liệu riêng nếu giải thích không đầy đủ.
-- Quyền RBAC hoặc cấu hình API discovery có thể hạn chế một số lệnh. Không xem lỗi quyền truy cập là bằng chứng API đã bị xóa.
+- `kubectl api-versions` and API discovery show versions **served in the current cluster**. Having an old API present here **does not** prove it will exist on the target version.
+- `kubectl api-resources` helps identify resource types and API groups, but does not replace the per-release deprecated API catalog.
+- `kubectl explain --api-version=...` helps read field structures from the served schema; some extensions/CRDs may need OpenAPI or separate docs if explanations are incomplete.
+- RBAC permissions or API discovery configuration can restrict some commands. Do not treat an authorization error as evidence an API was removed.
 
-### 2.3. Tìm nguồn khai báo và kết quả render
+### 2.3. Inspect Declarative Sources and Rendered Output
 
-Kiểm tra **Git repository là nguồn của trạng thái mong muốn**: YAML thuần, base/overlay Kustomize, Helm chart/templates, manifests do operator sinh, các workflow deploy, Jobs hoặc script `kubectl apply` được chạy theo lịch.
+Inspect the **Git repositories serving as the source of desired state**: raw YAML, Kustomize bases/overlays, Helm charts/templates, operator-generated manifests, deploy workflows, Jobs, or scheduled `kubectl apply` scripts.
 
 ```bash
-# Chạy tại repository chứa manifest (ví dụ có rg/ripgrep):
+# Run in the repository containing manifests (for example with rg/ripgrep):
 rg -n 'apiVersion:[[:space:]]*(extensions/v1beta1|networking.k8s.io/v1beta1|batch/v1beta1|policy/v1beta1|autoscaling/v2beta[12]|apps/v1beta[12])' .
 
-# Nếu dùng Kustomize, kiểm tra YAML đã biến đổi:
+# If using Kustomize, inspect the transformed YAML:
 kubectl kustomize ./deploy/overlays/staging
 
-# Nếu dùng Helm, kiểm tra YAML đã render cho phiên bản Kubernetes đích:
+# If using Helm, inspect YAML rendered for the target Kubernetes version:
 helm template orders ./charts/orders --namespace shop --kube-version 1.XX.0
 ```
 
-`1.XX.0` là placeholder cho phiên bản đích, phải thay trước khi chạy. Với Helm, có thể cần truyền thêm `--values`, `--set` hoặc `--api-versions` tương ứng với môi trường để template chọn đúng nhánh; Helm template có điều kiện như `.Capabilities.APIVersions.Has` và `.Capabilities.KubeVersion` có thể phát ra API **khác nhau** theo đích. Không chỉ grep source template rồi kết luận sạch, vì `apiVersion` có thể được ghép động.
+`1.XX.0` is a placeholder for the target version and must be substituted before running. With Helm, you may also need to pass `--values`, `--set`, or `--api-versions` matching the environment so templates take the right branches; Helm templates with conditionals like `.Capabilities.APIVersions.Has` and `.Capabilities.KubeVersion` can emit **different** APIs per target. Do not merely grep source templates and declare everything clean, because `apiVersion` may be constructed dynamically.
 
-Ngoài manifests sau render, cần xem **release manifests/history** do Helm hoặc GitOps đang quản lý: bản mới có thể đúng nhưng rollback bằng chart/revision cũ vẫn tạo API đã bị loại bỏ. Quy trình CI, catalog Helm charts và cấu hình môi trường dự phòng phải có cùng bản sửa.
+Beyond rendered manifests, inspect **release manifests/history** managed by Helm or GitOps: the latest revision may be fixed, yet rolling back to an older chart/revision could recreate removed APIs. CI pipelines, Helm chart catalogs, and fallback environment configs must all receive the same fix.
 
-### 2.4. Kiểm tra client và controller thực tế vẫn dùng endpoint cũ
+### 2.4. Check Clients and Controllers Still Calling Old Endpoints
 
-Nguồn quan sát mạnh nhất là request tới API server: audit log (khi được bật), dashboard của API server và các metric liên quan đến deprecated API. Với hệ thống cung cấp metric `apiserver_requested_deprecated_apis`, có thể lọc theo `group`, `version`, `resource`, `subresource`, `removed_release` để biết API server **đã thấy** request deprecated.
+The strongest observation source is requests hitting the API server: audit logs (when enabled), API server dashboards, and deprecated-API metrics. Where `apiserver_requested_deprecated_apis` is exposed, filter by `group`, `version`, `resource`, `subresource`, and `removed_release` to see which deprecated requests the API server **has seen**.
 
 ```promql
 apiserver_requested_deprecated_apis{group="networking.k8s.io",version="v1beta1"}
 ```
 
-Metric này là **tín hiệu phát hiện**, thường có tính ghi nhận rằng request đã từng xuất hiện từ khi tiến trình API server chạy; giá trị còn tồn tại không chứng minh request vẫn đang được gửi liên tục. Để xác định **client nào, lúc nào, từ đâu**, dùng audit log có timestamp, `userAgent`, identity/service account, verb và request URI nếu chính sách audit ghi những trường đó. API server cũng có thể phát warning deprecation cho client; warning cần được đưa vào CI/log và xử lý, nhưng không thay thế kiểm kê runtime.
+This metric is a **detection signal**, typically tracking that a request occurred since the API server process started; a non-zero value does not prove requests are still arriving continuously. To pinpoint **which client, when, and from where**, use audit logs with timestamps, `userAgent`, identity/service account, verb, and request URI if your audit policy logs those fields. The API server can also emit deprecation warnings to clients; warnings should be surfaced in CI/logs and addressed, though they do not replace runtime inventorying.
 
-Nhóm tác nhân dễ bị bỏ quên gồm: operator dùng thư viện Kubernetes cũ, controller tự viết, cron/script ngoài cluster, webhook/policy engine, pipeline CI/CD, backup/restore tool và GitOps controller. Một manifest đã chuyển sang `apps/v1` không giải quyết việc một binary cũ vẫn WATCH `extensions/v1beta1`.
+Commonly overlooked actors include: operators built on old Kubernetes client libraries, custom controllers, external cron jobs/scripts, webhooks/policy engines, CI/CD pipelines, backup/restore tools, and GitOps controllers. Updating a manifest to `apps/v1` does not fix an old binary still watching `extensions/v1beta1`.
 
-### 2.5. Không nhầm API object trả về với phiên bản object lúc tạo
+### 2.5. Do Not Confuse Returned Object API Version with Creation Version
 
 ```bash
 kubectl get deployments -A -o yaml
 kubectl get ingress -A -o yaml
 ```
 
-Những lệnh này hữu ích để xem **trạng thái hiện tại**, nhưng `apiVersion` xuất hiện trong kết quả thường phản ánh phiên bản được API server trả về, **không chứng minh** trước đây đối tượng được tạo bằng manifest thuộc version nào, và cũng không chỉ ra mọi script đang gọi endpoint nào. Một inventory đủ mạnh cần kết hợp source Git, render, audit/metrics và kiểm tra client.
+These commands are useful for viewing **current state**, but the `apiVersion` shown in the output usually reflects the version returned by the API server, **does not prove** which version originally created the object, and does not reveal which endpoints every script calls. A robust inventory combines Git sources, rendered output, audit/metrics, and client inspection.
 
-## 3. Chuyển Ingress sang `networking.k8s.io/v1`: phải đổi cả schema
+## 3. Migrating Ingress to `networking.k8s.io/v1`: Schema Changes Required
 
-Đây là ví dụ thường gặp khi chuẩn bị qua Kubernetes 1.22. Xét Ingress cũ:
+This is a common case when preparing for Kubernetes 1.22. Consider a legacy Ingress:
 
 ```yaml
 apiVersion: networking.k8s.io/v1beta1
@@ -157,7 +157,7 @@ spec:
               servicePort: 80
 ```
 
-Ở `networking.k8s.io/v1`, cần khai báo `pathType` và chuyển cấu trúc backend từ `serviceName`/`servicePort` sang `service.name`/`service.port`. Manifest mới:
+In `networking.k8s.io/v1`, you must declare `pathType` and convert the backend structure from `serviceName`/`servicePort` to `service.name`/`service.port`. Updated manifest:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -180,19 +180,19 @@ spec:
                   number: 80
 ```
 
-Ví dụ giả định cluster có `IngressClass` tên `public` được ingress controller hỗ trợ và Service `shop/storefront` công bố `port: 80`. Phải xác minh class thực tế trước khi áp dụng; một số controller cũ dùng annotation `kubernetes.io/ingress.class`, còn trường `spec.ingressClassName` có cơ chế chọn class riêng. Không tự chọn tên class chỉ vì manifest có ví dụ đó.
+This example assumes the cluster has an `IngressClass` named `public` supported by the ingress controller and a Service `shop/storefront` exposing `port: 80`. Verify the actual class before applying; some older controllers used the `kubernetes.io/ingress.class` annotation, while `spec.ingressClassName` follows its own class-selection mechanism. Do not pick a class name solely because it appears in an example.
 
-| Thành phần cũ | Thành phần mới | Điều phải xác minh |
+| Legacy Field | New Field | What to Verify |
 | --- | --- | --- |
-| `apiVersion: networking.k8s.io/v1beta1` | `networking.k8s.io/v1` | Cluster đích phục vụ v1, controller hiểu Ingress v1 |
-| `backend.serviceName: storefront` | `backend.service.name: storefront` | Service tồn tại đúng namespace |
-| `backend.servicePort: 80` | `backend.service.port.number: 80` | Đây là **Service port**, không mặc định là container port |
-| Đường dẫn không có `pathType` | `pathType: Prefix` hoặc loại thích hợp | Hành vi routing/path sau chuyển đổi |
-| Annotation class cũ, nếu có | `spec.ingressClassName` theo khả năng controller | Controller đã nhận rule và áp dụng cấu hình |
+| `apiVersion: networking.k8s.io/v1beta1` | `networking.k8s.io/v1` | Target cluster serves v1, controller understands Ingress v1 |
+| `backend.serviceName: storefront` | `backend.service.name: storefront` | Service exists in the exact namespace |
+| `backend.servicePort: 80` | `backend.service.port.number: 80` | This is the **Service port**, not necessarily the container port |
+| Path without `pathType` | `pathType: Prefix` or appropriate type | Routing/path matching behavior after conversion |
+| Old class annotation, if any | `spec.ingressClassName` per controller capability | Controller picks up the rule and applies configuration |
 
-**Chú ý ngữ nghĩa đường dẫn:** `Prefix` ở Ingress v1 khớp theo thành phần path, không đồng nghĩa quy tắc regex hoặc prefix string tùy biến của mọi ingress controller cũ. `ImplementationSpecific` giữ việc diễn giải path cho controller; không phải cam kết hành vi cũ giữ nguyên. Với path có rewrite/regex/redirect hoặc annotation vendor-specific, cần kiểm tra trên **chính controller đích** bằng request thực tế, không sửa YAML theo mẫu hàng loạt.
+**Watch path semantics:** `Prefix` in Ingress v1 matches by path segment, which does not automatically equate to regex or custom string-prefix rules of all legacy ingress controllers. `ImplementationSpecific` leaves path interpretation to the controller; it is not a guarantee that old behavior stays identical. For paths with rewrites/regex/redirects or vendor-specific annotations, test against the **exact target controller** with real requests rather than bulk-editing YAML by pattern.
 
-Sau khi áp dụng trên môi trường thử nghiệm tương thích bản đích:
+After applying in a test environment matching the target version:
 
 ```bash
 kubectl -n shop get ingress storefront -o yaml
@@ -201,13 +201,13 @@ kubectl -n shop get service storefront
 curl -v --resolve shop.example.com:80:203.0.113.10 http://shop.example.com/
 ```
 
-`203.0.113.10` là IP ví dụ dành cho tài liệu; thay bằng IP listener thực tế. Nếu hệ thống dùng HTTPS thì thử TLS/SNI bằng URL HTTPS với `--resolve shop.example.com:443:<IP-thật>` và xác minh chứng chỉ, hostname, path. `kubectl apply` thành công chưa đủ: cần kiểm tra controller reconcile, endpoint Service và phản hồi từ phía người dùng.
+`203.0.113.10` is a documentation example IP; substitute the actual listener IP. If the system uses HTTPS, test TLS/SNI with an HTTPS URL and `--resolve shop.example.com:443:<real-IP>`, verifying certificate, hostname, and path. `kubectl apply` succeeding is not enough: verify controller reconciliation, Service endpoints, and end-user responses.
 
-## 4. Các chuyển đổi API thường gặp khác
+## 4. Other Common API Migrations
 
 ### 4.1. CronJob: `batch/v1beta1` → `batch/v1`
 
-Kubernetes loại bỏ endpoint `batch/v1beta1` của CronJob trong bản 1.25; `batch/v1` đã có trước đó. Với một CronJob đơn giản, nhiều trường giữ nguyên, nhưng vẫn cần đối chiếu schema và kết quả chạy Job:
+Kubernetes removed the `batch/v1beta1` endpoint for CronJob in 1.25; `batch/v1` was already available earlier. For a simple CronJob, many fields stay the same, yet you must still check the schema and Job execution results:
 
 ```yaml
 apiVersion: batch/v1
@@ -231,11 +231,11 @@ spec:
               command: ["/app/cleanup"]
 ```
 
-Image và lệnh ở đây chỉ minh họa. Trước khi di trú, ghi nhận `schedule`, `concurrencyPolicy`, deadline, timezone theo mức hỗ trợ của cluster đích, hành vi khi job chạy chậm, quyền ServiceAccount và tài nguyên giới hạn. Không kích hoạt job dọn dẹp có tác động dữ liệu chỉ để thử schema; kiểm tra qua dry-run và job vô hại ở staging.
+The image and command here are illustrative. Before migrating, check `schedule`, `concurrencyPolicy`, deadlines, `timeZone` against target cluster support, behavior when jobs run slow, ServiceAccount permissions, and resource limits. Do not trigger a data-modifying cleanup job solely to test schema; validate via dry-run and harmless jobs in staging.
 
 ### 4.2. PodDisruptionBudget: `policy/v1beta1` → `policy/v1`
 
-Ví dụ PDB mới:
+Example updated PDB:
 
 ```yaml
 apiVersion: policy/v1
@@ -250,11 +250,11 @@ spec:
       app: storefront
 ```
 
-**Bẫy quan trọng:** ở `policy/v1beta1`, `selector: {}` chọn **không Pod nào**; ở `policy/v1`, selector rỗng `{}` chọn **tất cả Pod trong namespace**. Vì vậy thay mỗi `apiVersion` của PDB với selector rỗng có thể bất ngờ chặn drain/bảo trì của các workload không liên quan. Kiểm tra và khai báo selector đủ rõ; xác minh `currentHealthy`, `desiredHealthy`, `disruptionsAllowed` và số Pod được chọn trong `kubectl describe pdb`.
+**Critical trap:** in `policy/v1beta1`, `selector: {}` selects **no Pods**; in `policy/v1`, an empty selector `{}` selects **all Pods in the namespace**. Therefore, changing only `apiVersion` on a PDB with an empty selector can unexpectedly block drains/maintenance for unrelated workloads. Inspect and declare explicit selectors; check `currentHealthy`, `desiredHealthy`, `disruptionsAllowed`, and selected Pods via `kubectl describe pdb`.
 
-### 4.3. HorizontalPodAutoscaler: từ beta sang `autoscaling/v2`
+### 4.3. HorizontalPodAutoscaler: From Beta to `autoscaling/v2`
 
-HPA ở `autoscaling/v2beta1` hoặc `autoscaling/v2beta2` cần chuyển sang `autoscaling/v2` trước khi endpoint beta bị loại bỏ ở Kubernetes 1.26. Ví dụ dùng CPU utilization:
+HPAs in `autoscaling/v2beta1` or `autoscaling/v2beta2` must move to `autoscaling/v2` before beta endpoints are removed in Kubernetes 1.26. Example using CPU utilization:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -278,11 +278,11 @@ spec:
           averageUtilization: 70
 ```
 
-Ở một số bản beta cũ, cấu trúc `spec.metrics[].resource`/`target` khác phiên bản v2. Kiểm tra từng field thay vì đổi `apiVersion` máy móc, đặc biệt với object/external/custom metrics. Bên cạnh schema, xác minh Metrics Server/metrics adapter, requests CPU của container, HPA conditions và việc Deployment có thể scale lên trong giới hạn quota/node.
+In older beta versions, the `spec.metrics[].resource`/`target` structure differed from v2. Verify every field rather than mechanically swapping `apiVersion`, especially for object/external/custom metrics. Beyond schema, verify Metrics Server/metrics adapters, container CPU requests, HPA conditions, and that the Deployment can scale up within quota/node limits.
 
-### 4.4. Deployment API cũ và selector bất biến
+### 4.4. Legacy Deployment APIs and Immutable Selectors
 
-Nếu chuyển `Deployment` từ `apps/v1beta1`/`apps/v1beta2`/`extensions/v1beta1` sang `apps/v1`, đảm bảo `spec.selector` được khai báo rõ và **khớp** `spec.template.metadata.labels`:
+When moving a `Deployment` from `apps/v1beta1`/`apps/v1beta2`/`extensions/v1beta1` to `apps/v1`, ensure `spec.selector` is explicitly declared and **matches** `spec.template.metadata.labels`:
 
 ```yaml
 apiVersion: apps/v1
@@ -305,11 +305,11 @@ spec:
           image: registry.example.com/storefront:v4
 ```
 
-Với Deployment hiện có, selector thường **bất biến** trong `apps/v1`. Nếu manifest chuyển đổi làm thay selector, API server có thể từ chối cập nhật; không vội xóa/recreate Deployment production để giải quyết lỗi schema vì thao tác đó có thể gây gián đoạn hoặc thay owner của Pod. Hãy bảo toàn selector hợp lệ từ trạng thái đang quản lý và thử cập nhật trên môi trường tương thích.
+For existing Deployments, the selector is normally **immutable** in `apps/v1`. If the migrated manifest changes the selector, the API server will reject the update; do not rush to delete/recreate a production Deployment to fix a schema error, as doing so can cause downtime or orphan/replace Pod ownership. Preserve the valid selector from live managed state and test updates in a compatible environment.
 
-## 5. CRD, API aggregation và operator: di trú cần hơn một dòng `apiVersion`
+## 5. CRDs, API Aggregation, and Operators: Migration Takes More Than One `apiVersion` Line
 
-API của bên thứ ba có vòng đời riêng với API Kubernetes built-in. `CustomResourceDefinition` (CRD) khai báo các version phục vụ và version lưu trữ, có thể dùng conversion webhook khi schema thay đổi. Một API từ aggregated API server đi qua `APIService` còn phụ thuộc service/certificate/backend của API server bổ sung.
+Third-party APIs have lifecycles independent of built-in Kubernetes APIs. A `CustomResourceDefinition` (CRD) declares served and storage versions and may use a conversion webhook when schemas change. An API from an aggregated API server via `APIService` also depends on that extension API server's Service/certificate/backend.
 
 ```bash
 kubectl get crd
@@ -318,45 +318,45 @@ kubectl get crd <crd-name> -o yaml
 kubectl get crd <crd-name> -o jsonpath='{.status.storedVersions}{"\n"}'
 ```
 
-`<crd-name>` là placeholder; không chạy nguyên văn dấu `<`/`>`. Với CRD, cần hiểu ba phần:
+`<crd-name>` is a placeholder; do not run literal `<`/`>` brackets. For CRDs, understand three parts:
 
-| Trường | Nội dung | Cần chú ý |
+| Field | Content | What to Watch |
 | --- | --- | --- |
-| `spec.versions[].served` | Có cung cấp endpoint phiên bản này cho client? | Không tắt bản cũ trước khi tất cả client/operator đã dùng version mới |
-| `spec.versions[].storage` | Phiên bản dùng để lưu các object mới/cập nhật | Một thời điểm chỉ có một storage version chính; thay đổi không tự chuyển toàn bộ object đã lưu |
-| `status.storedVersions` | Danh sách version từng được dùng để lưu object và có thể vẫn còn trong storage | Không xóa version cũ khỏi status theo suy đoán khi object chưa thực sự được migrate |
+| `spec.versions[].served` | Whether an endpoint for this version is exposed to clients | Do not disable the old version before all clients/operators use the new version |
+| `spec.versions[].storage` | Version used to persist new/updated objects | Only one primary storage version at a time; changing it does not automatically migrate existing stored objects |
+| `status.storedVersions` | List of versions ever used to store objects and possibly still present in storage | Do not remove old versions from status by guesswork before objects are truly migrated |
 
-Quy trình CRD thay version thường gồm: xác nhận operator hỗ trợ cả phiên bản cũ/mới; triển khai schema và conversion webhook (nếu cần); cho phép `served` cả hai trong giai đoạn chuyển tiếp; chuyển client/manifest sang version mới; cập nhật storage version và **di trú dữ liệu đã lưu đúng phương pháp của CRD/operator**; sau khi xác minh mọi object và client đã chuyển, mới cân nhắc ngừng served phiên bản cũ và làm sạch `storedVersions` theo quy trình hỗ trợ.
+Changing CRD versions typically involves: confirming the operator supports both old/new versions; deploying the schema and conversion webhook (if needed); keeping both versions `served` during transition; migrating clients/manifests to the new version; updating the storage version and **migrating stored data using the CRD/operator's proper method**; and only after verifying all objects and clients have moved, disabling `served` on the old version and cleaning `storedVersions` per supported procedure.
 
-Nếu một conversion webhook không sẵn sàng khi API server cần chuyển version, thao tác LIST/GET/UPDATE đối tượng có thể lỗi ngay cả khi YAML mới hợp lệ. Kiểm tra health, TLS, networking, RBAC và thứ tự nâng cấp của operator/webhook trước khi thay CRD. Nhiều operator quản lý CRD của chúng; sửa CRD thủ công có thể bị operator/Helm/GitOps ghi đè hoặc làm hỏng nâng cấp sau này.
+If a conversion webhook is unavailable when the API server needs to convert versions, LIST/GET/UPDATE operations on objects can fail even when the new YAML is valid. Check operator/webhook health, TLS, networking, RBAC, and upgrade order before changing CRDs. Many operators manage their own CRDs; manually editing a CRD may be overwritten by the operator/Helm/GitOps or break later upgrades.
 
-## 6. Di trú manifest và các tác nhân phụ thuộc theo một quy trình
+## 6. Migrating Manifests and Dependent Actors via a Workflow
 
-### 6.1. Đặt đầu ra kiểm chứng cho từng API
+### 6.1. Define Verification Outputs for Each API
 
-Một mục trong kế hoạch nên có:
+An item in the migration plan should include:
 
-| Cột theo dõi | Ví dụ |
+| Tracking Column | Example |
 | --- | --- |
-| API cũ / phiên bản bị loại bỏ | `networking.k8s.io/v1beta1`, Ingress; endpoint bị loại bỏ ở 1.22 |
-| Manifest/charts liên quan | `deploy/base/ingress.yaml`, `charts/storefront/templates/ingress.yaml` |
-| Client/controller liên quan | ingress controller, GitOps reconciler, script deploy, SDK trong operator |
-| API mới và schema khác biệt | `networking.k8s.io/v1`, `pathType`, `backend.service` |
-| Tiêu chí thử nghiệm | Server dry-run pass; rule được controller nhận; TLS/HTTP route hoạt động |
-| Người phụ trách, môi trường, rollback | Owner dịch vụ; staging phiên bản đích; release/chart có schema mới |
+| Legacy API / removed version | `networking.k8s.io/v1beta1`, Ingress; endpoint removed in 1.22 |
+| Related manifests/charts | `deploy/base/ingress.yaml`, `charts/storefront/templates/ingress.yaml` |
+| Related clients/controllers | ingress controller, GitOps reconciler, deploy scripts, SDK inside operator |
+| New API and schema differences | `networking.k8s.io/v1`, `pathType`, `backend.service` |
+| Test criteria | Server dry-run passes; rule picked up by controller; TLS/HTTP routing works |
+| Owner, environment, rollback | Service owner; target-version staging; release/chart with new schema |
 
-### 6.2. Render, validate và kiểm thử đúng cluster đích
+### 6.2. Render, Validate, and Test on the Exact Target Cluster
 
-Luồng an toàn cho từng nhóm manifest:
+Safe flow for each manifest group:
 
-1. **Chụp baseline:** ghi phiên bản Kubernetes và controller, danh mục resource, số Pod Ready, HPA/PDB, route, metric latency/error, lịch Jobs và sức khỏe storage.
-2. **Sửa nguồn khai báo:** cập nhật YAML/Helm/Kustomize tại repository hoặc nơi thực sự được GitOps quản lý; không chỉ chạy `kubectl edit` để tạo trạng thái lệch nguồn.
-3. **Render theo cấu hình thật:** kiểm tra tất cả overlay/values/conditional template được phát hành tới môi trường, kể cả rollback revision và Job định kỳ.
-4. **Kiểm tra schema:** dùng linter hoặc bộ kiểm tra Kubernetes schema có catalogue phiên bản đích, sau đó `kubectl apply --dry-run=server` trên **cluster thử nghiệm chạy phiên bản đích** và có CRD/admission webhook tương ứng.
-5. **Thử hoạt động:** đối với Ingress kiểm tra host/path/TLS; với HPA xem metrics/scale; với CronJob kiểm tra schedule và Job; với PDB xem Pod được chọn và eviction budget; với CRD kiểm tra conversion, reconcile và dữ liệu.
-6. **Chuyển đổi có kiểm soát:** canary/nhóm dịch vụ nhỏ trước, theo dõi warning/deprecated API requests, chỉ nâng cấp cluster khi đạt các điều kiện chấp nhận.
+1. **Capture baseline:** record Kubernetes and controller versions, resource inventory, Ready Pods, HPA/PDB, routes, latency/error metrics, Job schedules, and storage health.
+2. **Edit declarative source:** update YAML/Helm/Kustomize in the repository or wherever GitOps manages desired state; do not merely run `kubectl edit` and introduce source drift.
+3. **Render with real config:** inspect all overlays/values/conditional templates deployed to environments, including rollback revisions and scheduled Jobs.
+4. **Validate schema:** use a linter or Kubernetes schema validator with the target version's catalog, then run `kubectl apply --dry-run=server` on a **test cluster running the target version** with matching CRDs/admission webhooks.
+5. **Test behavior:** for Ingress verify host/path/TLS; for HPA verify metrics/scaling; for CronJob verify schedule and Job; for PDB verify selected Pods and eviction budget; for CRDs verify conversion, reconciliation, and data.
+6. **Controlled rollout:** canary/small service groups first, monitor warnings/deprecated API requests, and upgrade the cluster only once acceptance criteria pass.
 
-Ví dụ kiểm tra với manifest đã render sẵn trong thư mục do quy trình build tạo ra:
+Example check on pre-rendered manifests in a build output directory:
 
 ```bash
 kubectl --context <target-staging-context> apply \
@@ -365,27 +365,27 @@ kubectl --context <target-staging-context> apply \
 kubectl --context <target-staging-context> diff -f ./rendered/
 ```
 
-Thay `<target-staging-context>` bằng context staging thật trước khi chạy. `--dry-run=server` gọi schema/admission của **server kết nối tới**, không dự đoán đầy đủ hành vi cluster tương lai nếu chạy trên cluster cũ. Nó không lưu đối tượng nhưng vẫn đi qua các bước xác thực/admission được hỗ trợ; có thể bị webhook từ chối nếu webhook không khai báo khả năng dry-run thích hợp. `kubectl diff` chỉ cho biết khác biệt cấu hình và có thể trả exit code khác 0 khi tìm được khác biệt; không thay thế phép thử lưu lượng.
+Replace `<target-staging-context>` with the real staging context before running. `--dry-run=server` invokes schema/admission on the **connected server**, so running it against an old cluster does not fully predict future target cluster behavior. It does not persist objects yet still exercises supported validation/admission stages; it may be rejected by webhooks that do not declare appropriate dry-run support. `kubectl diff` only shows config differences and may return a non-zero exit code when differences exist; it does not replace traffic testing.
 
-Nếu CRD chưa được cài trên môi trường thử, thử manifest Custom Resource sẽ lỗi `no matches for kind` dù manifest đúng. Phải cài CRD/operator **đúng phiên bản và đúng thứ tự** ở staging rồi mới kiểm tra CR. Không hạ yêu cầu kiểm tra bằng cách tắt validation toàn bộ.
+If a CRD is not yet installed on the test environment, testing a Custom Resource manifest will fail with `no matches for kind` even when the manifest is valid. Install the CRD/operator **at the right version and in the right order** in staging before testing CRs. Do not relax checks by disabling validation globally.
 
-### 6.3. Kiểm tra tương thích binary và RBAC
+### 6.3. Verify Binary Compatibility and RBAC
 
-Trước khi nâng cluster, nâng hoặc thay client/controller không còn hỗ trợ API mới. Trong log có thể thấy `failed to list/watch ...`, `no matches for kind`, lỗi discovery cache, hoặc request REST tới endpoint cũ; một vài lỗi chỉ xuất hiện sau restart vì watch cũ vẫn chạy đến lúc mất kết nối.
+Before upgrading the cluster, upgrade or replace clients/controllers that do not support the new API. Logs may show `failed to list/watch ...`, `no matches for kind`, discovery cache errors, or REST requests to old endpoints; some errors only appear after a restart because existing watches stay open until disconnected.
 
-RBAC `apiGroups` thường chỉ nhóm như `networking.k8s.io`, không chứa version (`v1`/`v1beta1`), nhưng khi đổi group hoặc kind, controller có thể cần quyền bổ sung theo resource/subresource thực tế. Kiểm tra ServiceAccount, permissions và audit logs; không tự cấp `cluster-admin` chỉ để chữa lỗi API.
+RBAC `apiGroups` usually specify the group such as `networking.k8s.io` without the version (`v1`/`v1beta1`), yet changing group or kind may require additional permissions for the actual resource/subresource. Check ServiceAccounts, permissions, and audit logs; never grant `cluster-admin` just to silence API errors.
 
-## 7. Runbook trước, trong và sau nâng cấp
+## 7. Pre-, During-, and Post-Upgrade Runbook
 
-### Trước cửa sổ thay đổi
+### Before the Change Window
 
-- Xác nhận version nguồn/đích và tất cả bước trung gian trong lịch nâng cấp; rà API deprecation guide cho đúng release.
-- Dừng dùng API bị loại bỏ trong Git source, Helm/Kustomize render, operator, client SDK và các script có lịch chạy. Kiểm tra warning/audit/metrics trong một khoảng quan sát có đủ hoạt động của Job chạy định kỳ.
-- Hoàn tất kiểm thử `server dry-run`/conformance chức năng trên cluster staging cùng phiên bản đích, controller và CRD tương thích.
-- Tính headroom cho Pod restart, rollout, node drain, HPA và PDB; xác nhận backups/restore cho tài nguyên có trạng thái và khả năng phục hồi dữ liệu.
-- Chuẩn bị rollback **tương thích schema API đích**. Một chart revision cũ chứa API đã bị loại bỏ không phải phương án rollback an toàn sau khi cluster nâng cấp.
+- Confirm source/target versions and all intermediate steps in the upgrade schedule; review the API deprecation guide for exact releases.
+- Eliminate removed APIs from Git sources, Helm/Kustomize renders, operators, client SDKs, and scheduled scripts. Inspect warnings/audit/metrics over an observation window long enough to capture periodic Jobs.
+- Complete `server dry-run` and functional conformance tests on a staging cluster matching the target version with compatible controllers and CRDs.
+- Account for headroom for Pod restarts, rollouts, node drains, HPAs, and PDBs; verify backups/restores for stateful resources and data recoverability.
+- Prepare a rollback **compatible with the target API schema**. An old chart revision containing a removed API is not a safe rollback once the cluster upgrades.
 
-### Trong cửa sổ thay đổi
+### During the Change Window
 
 ```bash
 kubectl get nodes -o wide
@@ -395,58 +395,58 @@ kubectl get events -A --sort-by=.lastTimestamp
 kubectl get --raw /apis/networking.k8s.io
 ```
 
-Quan sát API server availability, error rate và deprecated API warnings; controller health và reconcile errors; tỷ lệ Pod ready, pending, crashloop; Service/Ingress routes, TLS, HPA, PDB và Job bị bỏ lịch. Khi gặp lỗi API, lấy **request URI/group/version/kind, userAgent và client identity** thay vì chỉ sửa object xuất hiện trong `kubectl get`.
+Monitor API server availability, error rates, and deprecated API warnings; controller health and reconcile errors; Pod ready, pending, and crashloop ratios; Service/Ingress routes, TLS, HPAs, PDBs, and missed CronJob schedules. When API errors occur, capture **request URI/group/version/kind, userAgent, and client identity** rather than patching only the object shown in `kubectl get`.
 
-### Sau nâng cấp
+### After the Upgrade
 
-Kiểm tra GitOps/Helm sync không còn lỗi version; các controller duy trì trạng thái mong muốn; workload thực sự phục vụ request; lịch CronJob chạy đúng; HPA có metrics; PDB và drain vẫn có ngân sách; CRD/webhook conversion hoạt động. Theo dõi ít nhất một chu kỳ đủ dài cho các công việc định kỳ quan trọng, vì lỗi API cũ có thể chỉ xuất hiện khi một script ít chạy được kích hoạt.
+Verify GitOps/Helm sync has no version errors; controllers maintain desired state; workloads actively serve requests; CronJob schedules fire properly; HPAs have metrics; PDBs and drains still have budget; and CRD/webhook conversions succeed. Monitor through at least one full cycle of important periodic jobs, as legacy API failures can remain hidden until a rarely run script triggers.
 
-Đừng kết luận sạch API chỉ vì không thấy metric deprecated trên cluster **đã loại bỏ endpoint đó**: request cũ có thể đang thất bại trước khi được ghi nhận dưới metric deprecated. Phải kiểm tra API errors và log của client trong cả giai đoạn sau nâng cấp.
+Do not declare APIs clean simply because the deprecated metric shows nothing on a cluster that **already removed that endpoint**: legacy requests may be failing before being counted under the deprecated metric. Inspect API errors and client logs throughout the post-upgrade phase.
 
-## 8. Chẩn đoán tình huống khi kiểm thử hoặc nâng cấp thất bại
+## 8. Diagnosing Test or Upgrade Failures
 
-| Triệu chứng | Nghi vấn | Cách xác minh / hướng xử lý |
+| Symptom | Suspect | How to Verify / Remediate |
 | --- | --- | --- |
-| `no matches for kind "Ingress" in version "networking.k8s.io/v1beta1"` | Endpoint cũ không served | Kiểm tra YAML render, discovery và phiên bản đích; chuyển sang `networking.k8s.io/v1` đúng schema |
-| `unknown field "serviceName"` | Mới đổi `apiVersion` nhưng giữ trường backend cũ | Chuyển thành `backend.service.name`/`service.port`, thêm `pathType` |
-| Ingress apply thành công nhưng HTTP 404 | Controller/class/path hoặc precedence khác | So class, rule và logs; thử request theo hostname/path, kiểm tra Service endpoint |
-| PDB sau chuyển đổi chặn nhiều Pod bất thường | `selector: {}` có ngữ nghĩa khác giữa v1beta1/v1 | Kiểm tra selector và `describe pdb`, thay bằng `matchLabels`/selector rõ ràng |
-| `failed to list/watch` trong operator | Binary dùng phiên bản API đã loại bỏ | Xác định `userAgent`/resource từ log, nâng operator/client SDK và quyền nếu cần |
-| `Conversion webhook failed` với Custom Resource | Webhook thiếu, lỗi TLS/service hoặc conversion không hỗ trợ | Kiểm tra CRD, endpoints của webhook, certificate và logs; khôi phục webhook trước khi di trú dữ liệu |
-| HPA tồn tại nhưng metrics `<unknown>` | Chuyển schema metrics lỗi hoặc metrics adapter không đáp ứng | `describe hpa`, adapter/APIService, requests và metric source |
-| Rollback Helm thất bại do API cũ | Chart/revision rollback render manifest không còn served | Dùng bản rollback đã chuyển schema hoặc phương án ứng dụng hợp lệ trên cluster đích |
+| `no matches for kind "Ingress" in version "networking.k8s.io/v1beta1"` | Old endpoint not served | Check rendered YAML, discovery, and target version; migrate to `networking.k8s.io/v1` with valid schema |
+| `unknown field "serviceName"` | Changed `apiVersion` while leaving old backend fields | Switch to `backend.service.name`/`service.port` and add `pathType` |
+| Ingress apply succeeds yet returns HTTP 404 | Different controller/class/path or precedence | Check class, rules, and logs; test request by hostname/path, verify Service endpoints |
+| Migrated PDB unexpectedly blocks many Pods | `selector: {}` differs semantically between v1beta1/v1 | Inspect selector and `describe pdb`, replace with explicit `matchLabels`/selector |
+| `failed to list/watch` in operator | Binary uses removed API version | Identify `userAgent`/resource from logs, upgrade operator/client SDK and permissions if needed |
+| `Conversion webhook failed` on Custom Resource | Missing webhook, TLS/service error, or unsupported conversion | Inspect CRD, webhook endpoints, certificates, and logs; restore webhook before migrating data |
+| HPA exists yet metrics show `<unknown>` | Broken metrics schema migration or non-responsive metrics adapter | `describe hpa`, adapter/APIService, requests, and metric source |
+| Helm rollback fails due to legacy API | Rollback chart/revision renders unserved manifest | Use a schema-migrated rollback release or a valid application recovery path on the target cluster |
 
-### Tình huống A: Manifest mới đúng nhưng Helm vẫn tạo Ingress cũ
+### Scenario A: New Manifest Is Correct, Yet Helm Still Creates Legacy Ingress
 
-Source YAML đã chuyển sang `networking.k8s.io/v1`; staging test một file thành công. Tuy nhiên Helm chart có nhánh điều kiện theo `.Capabilities.KubeVersion` và environment khác render `networking.k8s.io/v1beta1`. Khi nâng cấp, GitOps báo không tạo được Ingress. Cách xử lý: tái hiện **đúng giá trị và target version** được Helm render, sửa template điều kiện và xét lại các release/rollback chart. Kiểm thử đủ matrix version đang hỗ trợ trước khi merge.
+Source YAML moved to `networking.k8s.io/v1`; staging tested a single file and passed. However, the Helm chart has conditional branches on `.Capabilities.KubeVersion`, and another environment renders `networking.k8s.io/v1beta1`. During the upgrade, GitOps fails to create the Ingress. Resolution: reproduce rendering with the **exact values and target version** Helm uses, fix conditional templates, and review rollback chart revisions. Test across the full supported version matrix before merging.
 
-### Tình huống B: Tài nguyên vẫn tồn tại nhưng operator không cập nhật nữa
+### Scenario B: Resource Still Exists, Yet Operator Stops Updating
 
-Một CRD có `v1alpha1` và `v1beta1`; manifest mới dùng beta, API server trả về CR bình thường, nhưng operator cũ vẫn gọi endpoint alpha đã tắt `served`. Không có Pod mới được reconcile. Cần nâng operator/controller theo trình tự tương thích, giữ version alpha served trong giai đoạn chuyển tiếp khi còn an toàn, xác minh webhook conversion và storage versions rồi mới tắt endpoint. Chỉ thay manifest Custom Resource là chưa đủ.
+A CRD has `v1alpha1` and `v1beta1`; new manifests use beta, the API server returns CRs normally, yet an older operator still calls the alpha endpoint whose `served` flag was turned off. No new Pods reconcile. You must upgrade the operator/controller in compatible order, keep alpha served during the transition while safe, verify conversion webhooks and storage versions, and only then disable the endpoint. Changing only the Custom Resource manifests is insufficient.
 
-### Tình huống C: Upgrade xong CronJob không chạy theo lịch
+### Scenario C: After Upgrade, CronJob Stops Running on Schedule
 
-CronJob source đã chuyển `batch/v1`, nhưng một script khởi tạo hoặc tool backup vẫn tạo Job/CronJob theo API cũ. Việc kiểm thử chỉ `kubectl get cronjobs` không phát hiện đường gọi hiếm này. Kiểm tra audit log theo thời điểm lịch chạy, script image/CLI và quyền API, rồi cập nhật tool và chạy một job kiểm thử an toàn ở staging. Giữ việc xác minh qua ít nhất một chu kỳ lịch thật trong kế hoạch release.
+CronJob source moved to `batch/v1`, yet an init script or backup tool still creates Jobs/CronJobs via the legacy API. Testing only `kubectl get cronjobs` missed this rare code path. Check audit logs around scheduled times, script images/CLIs, and API permissions, then update the tool and run a safe test job in staging. Keep verification spanning at least one real schedule cycle in the release plan.
 
-## 9. Quy tắc chấp nhận và tự luyện tập
+## 9. Acceptance Rules and Self-Practice
 
-Chỉ coi một nhóm API **sẵn sàng trước nâng cấp** khi có các bằng chứng: manifest nguồn và kết quả render không còn phiên bản sẽ bị loại bỏ ở bản đích; server-side validation trên staging phù hợp đã đạt; client/controller/operator đã được thử với API mới; không còn request deprecated liên quan trong khoảng quan sát có ý nghĩa; mọi chức năng chính của ứng dụng và dữ liệu đã được kiểm chứng; bản rollback cũng dùng API còn served.
+Consider an API group **upgrade-ready** only with evidence that: source manifests and rendered output contain no versions removed in the target; server-side validation passes on a suitable staging cluster; clients/controllers/operators are tested against the new API; no relevant deprecated requests appear during a meaningful observation period; all key application functions and data are verified; and rollback versions also use served APIs.
 
-### Câu hỏi tự luyện
+### Self-Practice Questions
 
-1. Vì sao `kubectl get ingress -A -o yaml` trả `networking.k8s.io/v1` không đủ kết luận mọi manifest Ingress đã được di trú?
-2. Ingress v1beta1 có `backend.serviceName`, `backend.servicePort` và không có `pathType`. Những thay đổi bắt buộc và các kiểm thử routing nào cần làm trước Kubernetes 1.22?
-3. Một PDB cũ đặt `selector: {}`. Điều gì có thể xảy ra nếu chỉ đổi từ `policy/v1beta1` sang `policy/v1` và thực hiện `kubectl drain`?
-4. Metric deprecated API có giá trị 1 nhiều giờ. Có thể kết luận một controller đang gọi liên tục API cũ không? Cần nguồn thông tin nào để xác định thủ phạm?
-5. Với CRD có hai version, vì sao đổi `spec.versions[].storage` không đồng nghĩa tất cả object cũ đã được di trú trong etcd? Khi nào có thể xóa version cũ khỏi `status.storedVersions`?
-6. Dry-run server trên cluster 1.21 có chứng minh manifest Ingress sẽ hoạt động trên cluster 1.22 không? Cần kiểm tra thêm ở đâu?
-7. Một Helm rollback revision còn chứa `batch/v1beta1` CronJob sau khi cluster lên 1.25. Kế hoạch rollback nên được chuẩn bị thế nào trước nâng cấp?
+1. Why is `kubectl get ingress -A -o yaml` returning `networking.k8s.io/v1` insufficient to conclude all Ingress manifests have been migrated?
+2. An Ingress v1beta1 uses `backend.serviceName`, `backend.servicePort`, and omits `pathType`. What mandatory edits and routing tests are required before Kubernetes 1.22?
+3. An old PDB specifies `selector: {}`. What can happen if you only change `policy/v1beta1` to `policy/v1` and run `kubectl drain`?
+4. A deprecated API metric holds value 1 for several hours. Can you conclude a controller is continuously calling the old API? What data sources identify the culprit?
+5. For a CRD with two versions, why does changing `spec.versions[].storage` not mean all old objects have been migrated in etcd? When can the old version be removed from `status.storedVersions`?
+6. Does server dry-run on a 1.21 cluster prove an Ingress manifest will work on a 1.22 cluster? Where else must you verify?
+7. A Helm rollback revision still contains a `batch/v1beta1` CronJob after the cluster moves to 1.25. How should the rollback plan be prepared before upgrading?
 
-### Tài liệu tham chiếu để kiểm tra theo phiên bản
+### Reference Docs for Version-by-Version Verification
 
-- [Kubernetes Deprecated API Migration Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/) — đối chiếu mốc deprecated/removed và thay đổi schema theo release.
-- [Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/) — trường và kiểu dữ liệu được API server hỗ trợ.
-- [CustomResourceDefinition Versioning](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/) — served/storage versions, conversion và di trú dữ liệu CRD.
-- [Kubernetes Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/) — giới hạn tương thích giữa API server, kubelet, `kubectl` và thành phần điều khiển.
+- [Kubernetes Deprecated API Migration Guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/) — check deprecation/removal milestones and schema changes per release.
+- [Kubernetes API Reference](https://kubernetes.io/docs/reference/kubernetes-api/) — fields and data types supported by the API server.
+- [CustomResourceDefinition Versioning](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/) — served/storage versions, conversion, and CRD data migration.
+- [Kubernetes Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/) — compatibility limits among API server, kubelet, `kubectl`, and control components.
 
-**Điểm kết thúc của một kế hoạch di trú thành công:** API mới được dùng nhất quán trong manifests, pipeline và client; staging theo phiên bản đích xác nhận đầy đủ admission, reconcile và hành vi ứng dụng; mọi API sẽ bị loại bỏ đã được xử lý trước khi nâng cluster; và người vận hành có dữ liệu giám sát cùng phương án khôi phục tương thích. Kubernetes vẫn duy trì **trạng thái mong muốn** chỉ khi các controller và công cụ quản lý còn giao tiếp được với API server bằng schema được phục vụ.
+**End goal of a successful migration plan:** the new APIs are used consistently across manifests, pipelines, and clients; target-version staging confirms full admission, reconciliation, and application behavior; every API slated for removal is addressed before upgrading the cluster; and operators have monitoring data plus a compatible recovery path. Kubernetes maintains **desired state** only as long as controllers and management tools can still communicate with the API server using served schemas.

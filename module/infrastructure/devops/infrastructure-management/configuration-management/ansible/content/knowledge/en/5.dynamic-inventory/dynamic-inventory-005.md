@@ -1,64 +1,64 @@
-# Tạo nhóm từ thuộc tính bằng constructed và keyed_groups trong Ansible
+# Grouping by Attributes with `constructed` and `keyed_groups` in Ansible
 
-## 1. Bài toán: nhóm máy thay đổi cùng với hạ tầng
+## 1. The Problem: Host Groups Change Along with Infrastructure
 
-Trong hạ tầng có máy ảo, container host hoặc instance cloud được tạo và xóa thường xuyên, việc duy trì thủ công các nhóm `prod`, `web`, `database` và `region_hcm` rất dễ lệch khỏi trạng thái thực tế. Một máy web mới mang metadata `environment=prod` và `app_role=web` nên tự động thuộc các nhóm liên quan; khi máy chuyển sang staging, membership tương ứng cũng cần thay đổi theo dữ liệu nguồn.
+In infrastructure where VMs, container hosts, or cloud instances are frequently created and deleted, manually maintaining `prod`, `web`, `database`, and `region_hcm` groups easily drifts from reality. A new web server carrying `environment=prod` and `app_role=web` metadata should automatically belong to the relevant groups; when a server moves to staging, its group memberships should also change according to the source data.
 
-**Constructed inventory** giải quyết phần *tạo nhóm dựa trên thuộc tính*: Ansible lấy danh sách host và biến đã biết, đánh giá các biểu thức Jinja2, rồi đưa host vào các nhóm có tên hoặc điều kiện được xác định từ dữ liệu. Kỹ thuật này giúp playbook nhắm đúng máy theo vai trò, môi trường, vùng và chính sách thay vì nhập lại danh sách hostname.
+**Constructed inventory** solves the *attribute-based grouping* part: Ansible takes the already-known list of hosts and variables, evaluates Jinja2 expressions, and places hosts into groups whose names or conditions are derived from data. This technique lets playbooks target the right hosts by role, environment, region, and policy instead of re-entering hostname lists.
 
-Bài học nằm trong chương **Inventory động** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Kỹ năng này hỗ trợ việc quản lý inventory, kết nối máy đích, chọn `hosts:` cho playbook, sử dụng biến Jinja2, áp dụng roles/collections, quản lý bí mật bằng Vault và kiểm tra phạm vi thay đổi trước khi triển khai nhiều máy.
+This lesson is in the **Dynamic Inventory** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. This skill supports inventory management, target connectivity, selecting `hosts:` for playbooks, using Jinja2 variables, applying roles/collections, managing secrets with Vault, and verifying change scope before multi-host deployments.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Giải thích thời điểm `ansible.builtin.constructed` hoạt động và vì sao thứ tự các inventory source quyết định kết quả.
-2. Phân biệt `groups`, `keyed_groups` và `compose`.
-3. Viết cấu hình dùng metadata như `environment`, `app_role` và `region` để tạo các nhóm `env_prod`, `role_web`, `region_hcm`.
-4. Tạo nhóm cha bằng `parent_group` và dùng các nhóm động trong host pattern của playbook.
-5. Kiểm tra bằng `ansible-inventory --graph`, `--list`, `--host` và `--list-hosts` mà chưa cần truy cập managed node.
+1. Explain when `ansible.builtin.constructed` runs and why the order of inventory sources determines the outcome.
+2. Distinguish `groups`, `keyed_groups`, and `compose`.
+3. Write configurations using metadata such as `environment`, `app_role`, and `region` to build groups like `env_prod`, `role_web`, and `region_hcm`.
+4. Create parent groups with `parent_group` and use dynamic groups in playbook host patterns.
+5. Verify with `ansible-inventory --graph`, `--list`, `--host`, and `--list-hosts` without accessing managed nodes.
 
-## 2. Constructed đứng ở đâu trong luồng inventory?
+## 2. Where Does Constructed Sit in the Inventory Flow?
 
-**`ansible.builtin.constructed` là inventory plugin thuộc `ansible-core`.** Nó không tự gọi API cloud để tìm máy và cũng không tự tạo host từ khoảng IP. Nó hoạt động dựa trên **host và biến đã được các inventory source trước đó cung cấp**, hoặc một số facts còn hợp lệ trong fact cache khi có cấu hình phù hợp.
+**`ansible.builtin.constructed` is an inventory plugin included in `ansible-core`.** It does not call cloud APIs to discover hosts, nor does it generate hosts from IP ranges. It operates on **hosts and variables already supplied by preceding inventory sources**, or valid facts from a fact cache when configured appropriately.
 
-Một luồng tiêu biểu:
+A typical flow:
 
 ```mermaid
 flowchart TD
-    A["Nguồn host ban đầu<br/>YAML / INI / cloud inventory plugin"] --> B["Host và host variables<br/>đã được đưa vào inventory"]
+    A["Initial host source<br/>YAML / INI / cloud inventory plugin"] --> B["Hosts and host variables<br/>already loaded into inventory"]
     B --> C["ansible.builtin.constructed"]
-    C --> D["compose<br/>tính biến mới bằng Jinja2"]
-    D --> E["groups<br/>kiểm tra điều kiện đúng/sai"]
-    D --> F["keyed_groups<br/>tạo tên nhóm từ giá trị"]
-    E --> G["Inventory đã bổ sung membership"]
+    C --> D["compose<br/>compute new variables with Jinja2"]
+    D --> E["groups<br/>evaluate true/false conditions"]
+    D --> F["keyed_groups<br/>generate group names from values"]
+    E --> G["Inventory with added memberships"]
     F --> G
     G --> H["ansible-inventory / host pattern / playbook"]
 ```
 
-Ba tùy chọn của constructed có nhiệm vụ khác nhau:
+The three options of `constructed` have distinct roles:
 
-| Tùy chọn | Đầu vào | Kết quả | Tình huống nên dùng |
+| Option | Input | Output | When to use |
 | --- | --- | --- | --- |
-| `compose` | Biểu thức Jinja2 tính từ host variables | Thêm hoặc tính lại **biến của host** | Chuẩn hóa giá trị `environment` thành chữ thường |
-| `groups` | Ánh xạ `tên_nhóm: biểu_thức_điều_kiện` | Thêm host vào một **nhóm có tên cố định** nếu điều kiện đúng | Nhóm `prod_web` gồm máy vừa production vừa web |
-| `keyed_groups` | Một danh sách cấu hình có `key`, `prefix`, `separator`... | Tự sinh **tên nhóm theo giá trị thuộc tính** | `environment=prod` → `env_prod`; `region=hcm` → `region_hcm` |
+| `compose` | Jinja2 expression evaluated from host variables | Adds or recomputes **host variables** | Normalize the `environment` value to lowercase |
+| `groups` | Mapping `group_name: conditional_expression` | Adds host to a **fixed-name group** if condition is true | A `prod_web` group for machines that are both production and web |
+| `keyed_groups` | A configuration list with `key`, `prefix`, `separator`, etc. | Auto-generates **group names from attribute values** | `environment=prod` → `env_prod`; `region=hcm` → `region_hcm` |
 
-Với `groups`, người viết định nghĩa tên nhóm từ trước; với `keyed_groups`, tên được hình thành từ giá trị thực của host. Cả hai có thể tồn tại đồng thời và một host có thể thuộc nhiều nhóm.
+With `groups`, the author defines group names up front; with `keyed_groups`, names are formed from actual host values. Both can coexist, and a single host can belong to multiple groups.
 
-### Điều gì đã sẵn có khi plugin chạy?
+### What Is Available When the Plugin Runs?
 
-- Các biến do nguồn inventory **được nạp trước** cung cấp, ví dụ `environment`, `app_role`, `tags` hoặc `region`.
-- Các biến do `compose` tính trong quá trình xử lý constructed để `groups` và `keyed_groups` có thể sử dụng tiếp.
-- Dữ liệu từ fact cache **nếu có cache được cấu hình và dữ liệu chưa hết hạn**. Không được mặc định cho rằng mọi host đã có `ansible_facts`.
+- Variables supplied by **previously loaded** inventory sources, such as `environment`, `app_role`, `tags`, or `region`.
+- Variables computed by `compose` during `constructed` processing so that `groups` and `keyed_groups` can use them afterward.
+- Data from a fact cache **if caching is configured and the data has not expired**. Do not assume every host already has `ansible_facts`.
 
-Tại giai đoạn xây dựng inventory, các magic variable hoàn chỉnh của lúc chạy playbook như `hostvars` và `groups` chưa sẵn sàng theo cách thông thường. Đừng viết biểu thức constructed phụ thuộc vào kết quả của `gather_facts` sắp diễn ra trong playbook: bước đó xảy ra **sau** khi inventory đã được dựng.
+During the inventory build stage, full playbook-runtime magic variables like `hostvars` and `groups` are not available in the usual way. Never write `constructed` expressions that depend on the results of `gather_facts` about to run in a playbook: that step happens **after** the inventory is built.
 
-## 3. Chuẩn bị ví dụ: nguồn host và thuộc tính đầu vào
+## 3. Preparing the Example: Host Source and Input Attributes
 
-Ví dụ này có **hai file là hai inventory source**. File đầu tiên cung cấp host và metadata; file thứ hai dùng constructed để phân nhóm. Không cần tài khoản cloud, SSH hoặc managed node thật để kiểm tra cấu trúc.
+This example uses **two files as two inventory sources**. The first file provides hosts and metadata; the second uses `constructed` to group them. No cloud account, SSH access, or real managed nodes are needed to verify the structure.
 
-### 3.1. File 1: hosts.yml
+### 3.1. File 1: `hosts.yml`
 
-Tạo file `hosts.yml` trên control node:
+Create `hosts.yml` on the control node:
 
 ```yaml
 ---
@@ -97,13 +97,13 @@ all:
       region: hanoi
 ```
 
-Các IP `192.0.2.x` chỉ dùng để minh họa. Trong bài thực hành tra cứu inventory, Ansible không cần kết nối tới chúng.
+The `192.0.2.x` IPs are for illustration only. In this inventory inspection exercise, Ansible does not need to connect to them.
 
-Ở ví dụ này, `web01` có ba thuộc tính phân loại quan trọng: `environment=prod`, `app_role=web`, `region=hcm`. `utility01` chỉ có `region`; việc cố tình thiếu `environment` và `app_role` giúp quan sát cách xử lý thuộc tính thiếu.
+In this example, `web01` has three key classification attributes: `environment=prod`, `app_role=web`, and `region=hcm`. `utility01` only has `region`; intentionally omitting `environment` and `app_role` helps observe how missing attributes are handled.
 
-### 3.2. File 2: constructed.yml
+### 3.2. File 2: `constructed.yml`
 
-Tạo file `constructed.yml`:
+Create `constructed.yml`:
 
 ```yaml
 ---
@@ -134,51 +134,51 @@ keyed_groups:
     parent_group: by_region
 ```
 
-**Đọc từng phần của cấu hình:**
+**Reading each part of the configuration:**
 
-- `plugin: ansible.builtin.constructed` chọn đúng plugin inventory bằng tên FQCN; plugin này đi kèm `ansible-core`.
-- `strict: false` cho phép bỏ qua một số biểu thức không thể đánh giá do thiếu dữ liệu, giúp host không bị gỡ khỏi inventory chỉ vì thiếu metadata.
-- `compose.normalized_environment` tạo một biến mới từ `environment`. Với `utility01` không có thuộc tính đó, biến nhận giá trị `unknown`.
-- `groups.web_servers` nhận host có `app_role=web`. `prod_web` dùng hai điều kiện đồng thời. `pci_scope` kiểm tra một thuộc tính bên trong mapping `tags`; biểu thức dùng `default({})` để tránh lỗi khi host không có `tags`.
-- `keyed_groups` lấy giá trị tương ứng để sinh `env_prod`, `role_web` hoặc `region_hcm`. `parent_group` gom các nhóm sinh ra vào nhóm cha như `by_environment`.
+- `plugin: ansible.builtin.constructed` selects the inventory plugin by FQCN; this plugin ships with `ansible-core`.
+- `strict: false` skips expressions that cannot be evaluated due to missing data, preventing a host from being dropped from inventory simply for lacking metadata.
+- `compose.normalized_environment` creates a new variable from `environment`. For `utility01`, which lacks that attribute, the variable receives `unknown`.
+- `groups.web_servers` matches hosts with `app_role=web`. `prod_web` applies two conditions simultaneously. `pci_scope` inspects an attribute inside the `tags` mapping; the expression uses `default({})` to avoid errors when a host has no `tags`.
+- `keyed_groups` takes the corresponding values to generate `env_prod`, `role_web`, or `region_hcm`. `parent_group` gathers generated groups under parent groups such as `by_environment`.
 
-Trong `compose` và `groups`, giá trị chuỗi là **biểu thức Jinja2**, thông thường viết không có dấu `{{ ... }}` bên ngoài. Đó là cách khai báo của plugin, khác với cách chèn giá trị vào chuỗi trong một file template.
+In `compose` and `groups`, string values are **Jinja2 expressions**, usually written without outer `{{ ... }}` delimiters. That is the plugin's syntax, distinct from interpolating values into strings inside a template file.
 
-> **Lưu ý về YAML:** `prod_web: >-` gộp biểu thức nhiều dòng thành một chuỗi để dễ đọc; không phải là hai điều kiện trong hai khóa riêng. Các giá trị của `groups` là biểu thức điều kiện, không phải danh sách host.
+> **YAML note:** `prod_web: >-` folds a multi-line expression into one string for readability; it is not two separate keys. Values under `groups` are conditional expressions, not host lists.
 
-## 4. Nạp nguồn theo đúng thứ tự rồi kiểm chứng
+## 4. Loading Sources in Order and Verifying
 
-Chạy các lệnh trên control node từ thư mục chứa hai file:
+Run these commands on the control node from the directory containing both files:
 
 ```bash
-# Nguồn đầu tạo host; nguồn sau dùng thuộc tính để tạo nhóm
+# First source creates hosts; second uses attributes to build groups
 ansible-inventory -i hosts.yml -i constructed.yml --graph
 
-# Danh sách inventory ở dạng dữ liệu có cấu trúc
+# Structured inventory data output
 ansible-inventory -i hosts.yml -i constructed.yml --list
 
-# Biến đã được tổng hợp cho riêng web01
+# Aggregated variables specifically for web01
 ansible-inventory -i hosts.yml -i constructed.yml --host web01
 
-# Xem những host sẽ nhận tác vụ khi chọn nhóm động
+# View which hosts will receive tasks when targeting a dynamic group
 ansible -i hosts.yml -i constructed.yml prod_web --list-hosts
 ```
 
-`ansible-inventory --graph` cho phép xác nhận **nhóm đã được tạo và membership**, còn `--host` cho phép xác nhận `normalized_environment` của host cụ thể. `--list-hosts` chỉ xác định tập đích, **không thiết lập SSH** và không thay đổi cấu hình.
+`ansible-inventory --graph` confirms **created groups and memberships**, while `--host` confirms `normalized_environment` for a specific host. `--list-hosts` only resolves target selection; it **does not open SSH connections** or modify configuration.
 
-### 4.1. Kết quả cần có
+### 4.1. Expected Results
 
-| Host | Nhóm từ `groups` | Nhóm từ `keyed_groups` |
+| Host | Groups from `groups` | Groups from `keyed_groups` |
 | --- | --- | --- |
 | `web01` | `web_servers`, `prod_web`, `pci_scope` | `env_prod`, `role_web`, `region_hcm` |
 | `web02` | `web_servers`, `prod_web` | `env_prod`, `role_web`, `region_hanoi` |
 | `db01` | `pci_scope` | `env_prod`, `role_database`, `region_hcm` |
 | `webstg01` | `web_servers` | `env_staging`, `role_web`, `region_hcm` |
-| `utility01` | Không có nhóm điều kiện riêng | `env_unknown`, `region_hanoi` |
+| `utility01` | No conditional groups | `env_unknown`, `region_hanoi` |
 
-Ngoài các nhóm ở bảng, tất cả host thuộc `all`; mỗi nhóm động do `keyed_groups` sinh ra cũng được liên kết với một nhóm cha `by_environment`, `by_role` hoặc `by_region` tương ứng.
+Besides the groups in the table, every host belongs to `all`; each dynamic group generated by `keyed_groups` is also linked as a child of `by_environment`, `by_role`, or `by_region` respectively.
 
-Ví dụ, phần cây liên quan đến môi trường được kỳ vọng có quan hệ:
+For example, the environment-related subtree is expected to have this hierarchy:
 
 ```text
 @by_environment:
@@ -192,26 +192,26 @@ Ví dụ, phần cây liên quan đến môi trường được kỳ vọng có 
     utility01
 ```
 
-Đây là sơ đồ rút gọn của **một nhánh**, không phải toàn bộ đầu ra `--graph`. Một host có thể xuất hiện thêm trong nhiều nhánh khác mà không tạo bản sao máy.
+This is a condensed diagram of **one branch**, not the full `--graph` output. A single host can appear in several other branches without creating duplicate machines.
 
-### 4.2. Vì sao thứ tự -i quan trọng?
+### 4.2. Why Does `-i` Order Matter?
 
-Chạy như sau là đúng:
+Running it like this is correct:
 
 ```bash
 ansible-inventory -i hosts.yml -i constructed.yml --graph
 ```
 
-Nhưng nếu đảo ngược:
+If reversed:
 
 ```bash
-# Đặt constructed trước nguồn tạo host là sai mục đích của ví dụ
+# Placing constructed before the host-creating source defeats the example's purpose
 ansible-inventory -i constructed.yml -i hosts.yml --graph
 ```
 
-Tại thời điểm xử lý `constructed.yml`, các host từ `hosts.yml` chưa tồn tại. Kết quả là constructed không có đối tượng phù hợp để tạo membership; việc các host xuất hiện sau đó **không khiến nguồn constructed tự chạy lại**.
+At the time `constructed.yml` is processed, the hosts from `hosts.yml` do not exist yet. Consequently, `constructed` has no hosts to assign memberships to; hosts appearing later **do not cause `constructed` to re-run automatically**.
 
-Nếu dùng **inventory directory**, Ansible đọc các nguồn trong thư mục theo thứ tự tên. Có thể đặt:
+When using an **inventory directory**, Ansible reads sources in the directory alphabetically by filename. You can name them:
 
 ```text
 inventory/
@@ -219,19 +219,19 @@ inventory/
   99-constructed.yml
 ```
 
-Rồi kiểm tra:
+Then inspect:
 
 ```bash
 ansible-inventory -i inventory/ --graph
 ```
 
-Thứ tự cố định trong tên file giúp vận hành và CI có thể tái hiện cùng một kết quả. Với inventory cloud, cung cấp cấu hình plugin lấy host trước rồi đặt `constructed.yml` sau. Một số plugin cloud đã hỗ trợ `compose`, `groups` và `keyed_groups` ngay trong cấu hình của chính nó, khi đó có thể nhóm trực tiếp trong lúc plugin thu thập host.
+A fixed ordering in filenames lets operations and CI reproduce the exact same result. With cloud inventories, put the host-fetching plugin config first and `constructed.yml` after it. Some cloud plugins already support `compose`, `groups`, and `keyed_groups` directly in their own configuration, allowing grouping right as the plugin collects hosts.
 
-## 5. Phân biệt groups và keyed_groups trong thực tế
+## 5. Distinguishing `groups` and `keyed_groups` in Practice
 
-### groups: quy tắc đúng/sai tạo nhóm có tên cố định
+### `groups`: Boolean Rules Creating Fixed-Name Groups
 
-Định nghĩa:
+Definition:
 
 ```yaml
 groups:
@@ -241,13 +241,13 @@ groups:
     and (app_role | default('')) == 'web'
 ```
 
-Với mỗi host, Ansible đánh giá biểu thức. Nếu đúng, host được thêm vào nhóm tương ứng; nếu sai, host không được thêm vào nhóm đó. Tên `web_servers` và `prod_web` **không thay đổi** khi thuộc tính nguồn có giá trị mới.
+For each host, Ansible evaluates the expression. If true, the host is added to the corresponding group; if false, it is not. The names `web_servers` and `prod_web` **do not change** when source attributes take on new values.
 
-Dùng `groups` cho quy tắc nghiệp vụ như “các máy web production”, “máy đáp ứng chính sách PCI” hoặc “host dùng image nhất định” bởi đây là những điều kiện hơn là một thuộc tính đơn.
+Use `groups` for business rules like "production web servers", "hosts subject to PCI policy", or "hosts running a specific image", since these are conditions rather than a single attribute value.
 
-### keyed_groups: một nhóm cho mỗi giá trị thuộc tính
+### `keyed_groups`: One Group per Attribute Value
 
-Định nghĩa:
+Definition:
 
 ```yaml
 keyed_groups:
@@ -257,11 +257,11 @@ keyed_groups:
     prefix: region
 ```
 
-Nếu giá trị `environment` là `prod`, tên nhóm tạo ra với cấu hình mặc định của `separator` sẽ là `env_prod`; với `staging` sẽ là `env_staging`. Nếu phát sinh `environment=dev`, Ansible có thể tự thêm `env_dev` **không cần sửa danh sách tên nhóm**.
+If `environment` is `prod`, the group name created with the default `separator` is `env_prod`; for `staging`, it is `env_staging`. If `environment=dev` appears later, Ansible automatically adds `env_dev` **without editing the group list**.
 
-Ví dụ bảng chuyển đổi:
+Example conversion table:
 
-| Thuộc tính | Giá trị trên host | `prefix` | Tên nhóm |
+| Attribute | Value on host | `prefix` | Group name |
 | --- | --- | --- | --- |
 | `environment` | `prod` | `env` | `env_prod` |
 | `environment` | `staging` | `env` | `env_staging` |
@@ -269,30 +269,30 @@ Ví dụ bảng chuyển đổi:
 | `app_role` | `database` | `role` | `role_database` |
 | `region` | `hcm` | `region` | `region_hcm` |
 
-Dùng `keyed_groups` khi muốn phân nhóm theo **mọi giá trị hợp lệ** của một thuộc tính: môi trường, khu vực, vai trò, kiến trúc CPU hoặc một nhãn nhất quán trong hệ thống quản lý hạ tầng.
+Use `keyed_groups` when you want to group by **every valid value** of an attribute: environment, region, role, CPU architecture, or a consistent infrastructure management label.
 
-### Một biểu thức không thể thay thế hoàn toàn biểu thức kia
+### Neither Completely Replaces the Other
 
-- `groups.prod_web` biểu diễn **giao** hai điều kiện: môi trường production **và** vai trò web.
-- `keyed_groups` tạo một nhóm theo **giá trị khóa**. Với hai khóa khác nhau, bạn thường nhận hai hệ nhóm (ví dụ `env_prod` và `role_web`), rồi có thể dùng host pattern `env_prod:&role_web` để lấy giao khi chạy playbook.
+- `groups.prod_web` expresses the **intersection** of two conditions: production environment **and** web role.
+- `keyed_groups` creates one group per **key value**. With two different keys, you typically get two group hierarchies (e.g., `env_prod` and `role_web`), and can then use the host pattern `env_prod:&role_web` to take their intersection when running a playbook.
 
-Đừng tạo một nhóm riêng cho mọi tổ hợp thuộc tính nếu có thể dùng host pattern hợp lý; số lượng nhóm có thể tăng rất nhanh khi metadata có nhiều giá trị.
+Do not create a dedicated group for every combination of attributes when a clean host pattern works; group counts can explode quickly when metadata has many values.
 
-## 6. Tùy chỉnh tên nhóm và cấu trúc nhóm cha
+## 6. Customizing Group Names and Parent Group Structures
 
-`keyed_groups` hỗ trợ nhiều tùy chọn hữu ích:
+`keyed_groups` supports several useful options:
 
-| Tùy chọn | Tác dụng | Ví dụ |
+| Option | Effect | Example |
 | --- | --- | --- |
-| `key` | Tên biến hoặc biểu thức từ host variables để lấy giá trị phân loại | `environment`, `tags.Role` |
-| `prefix` | Tiền tố đặt trước giá trị | `env`, `region` |
-| `separator` | Ký tự phân tách tiền tố và giá trị; mặc định `_` | `env_prod` |
-| `parent_group` | Tạo/liên kết nhóm cha chứa các nhóm mới sinh | `by_environment` → `env_prod` |
-| `default_value` | Giá trị thay thế khi thuộc tính là chuỗi rỗng hoặc `None` (từ ansible-core 2.12) | `unknown` |
-| `trailing_separator` | Điều chỉnh separator ở cuối tên khi giá trị rỗng (từ 2.12) | `false` |
-| `leading_separator` | Ở cấp plugin, điều chỉnh separator đầu tên khi không có prefix (từ 2.11) | `false` |
+| `key` | Variable name or expression from host variables providing the classification value | `environment`, `tags.Role` |
+| `prefix` | Prefix placed before the value | `env`, `region` |
+| `separator` | Character separating prefix and value; defaults to `_` | `env_prod` |
+| `parent_group` | Creates/links a parent group containing the newly generated groups | `by_environment` → `env_prod` |
+| `default_value` | Fallback value when attribute is empty string or `None` (since ansible-core 2.12) | `unknown` |
+| `trailing_separator` | Controls trailing separator when value is empty (since 2.12) | `false` |
+| `leading_separator` | Plugin-level option controlling leading separator when there is no prefix (since 2.11) | `false` |
 
-Ví dụ bỏ dấu gạch dưới giữa tiền tố và giá trị:
+Example removing the underscore between prefix and value:
 
 ```yaml
 keyed_groups:
@@ -301,11 +301,11 @@ keyed_groups:
     separator: ""
 ```
 
-Với `environment=prod`, tên nguồn hình thành là `env-prod`. Tuy vậy, Ansible có cơ chế chuẩn hóa ký tự không hợp lệ trong tên group; cấu hình mặc định có thể chuyển `-` thành `_`, làm tên nhóm cuối cùng khác tên ghép ban đầu. Trong các inventory dùng để đặt pattern và định nghĩa `group_vars`, cách ít gây nhầm nhất là dùng tên chuẩn gồm chữ, số và dấu gạch dưới, chẳng hạn `env_prod`.
+With `environment=prod`, the raw name formed is `env-prod`. However, Ansible normalizes invalid characters in group names; the default setting can convert `-` into `_`, making the final group name differ from the initially concatenated string. In inventories used for patterns and `group_vars`, the least confusing choice is standard names containing letters, digits, and underscores, such as `env_prod`.
 
-Nếu không có `prefix`, separator mặc định `_` có thể tạo tên bắt đầu bằng `_`. Cấu hình `leading_separator: false` giúp bỏ separator ở đầu khi không có prefix; một lựa chọn khác là khai báo `separator: ""`. Để tránh trùng tên nhóm không chủ ý giữa các thuộc tính, ví dụ này cố tình luôn sử dụng prefix.
+Without `prefix`, the default `_` separator can produce names starting with `_`. Setting `leading_separator: false` removes the leading separator when there is no prefix; another option is setting `separator: ""`. To avoid accidental group name collisions across attributes, this example intentionally uses prefixes everywhere.
 
-Ví dụ nhóm cha:
+Parent group example:
 
 ```yaml
 keyed_groups:
@@ -314,76 +314,76 @@ keyed_groups:
     parent_group: by_environment
 ```
 
-Khi có `prod` và `staging`, Ansible tạo nhóm `env_prod`, `env_staging` rồi gắn chúng làm **nhóm con** của `by_environment`. Host thuộc nhóm con cũng thuộc nhóm cha theo quy tắc inventory.
+When `prod` and `staging` exist, Ansible creates `env_prod` and `env_staging` and attaches them as **child groups** of `by_environment`. Hosts belonging to a child group also belong to its parent group according to inventory rules.
 
-**Không nhầm `default_value` với `default(...)` trong Jinja2.** Trong ví dụ chính, `compose` tạo `normalized_environment` với `default('unknown')` nên kể cả host thiếu `environment` cũng được phân vào `env_unknown`. Còn nếu dùng `keyed_groups` trực tiếp với `environment` không có trên host, quy tắc không thể tự suy ra giá trị thiếu; cần có biểu thức tạo giá trị thay thế phù hợp hoặc thiết kế kiểm tra dữ liệu đầu vào.
+**Do not confuse `default_value` with Jinja2's `default(...)`.** In the main example, `compose` creates `normalized_environment` using `default('unknown')`, so even hosts missing `environment` are placed into `env_unknown`. By contrast, if you use `keyed_groups` directly on `environment` when it is absent on a host, the rule cannot infer a missing value on its own; you need an expression producing a fallback value or input data validation.
 
-Các tùy chọn `default_value` và `trailing_separator` không dùng đồng thời trên cùng mục `keyed_groups`. Khi cần tương thích nhiều phiên bản Ansible, kiểm tra tại control node:
+`default_value` and `trailing_separator` cannot be used together on the same `keyed_groups` entry. When compatibility across Ansible versions matters, check on the control node:
 
 ```bash
 ansible --version
 ansible-doc -t inventory ansible.builtin.constructed
 ```
 
-## 7. strict: false, strict: true và chất lượng metadata
+## 7. `strict: false`, `strict: true`, and Metadata Quality
 
-Trong môi trường thực tế, không phải host nào cũng có đầy đủ nhãn. Hành vi khi biểu thức bị lỗi có thể quyết định một host có xuất hiện trong nhóm mong muốn hay không.
+In real environments, not every host has complete tags. Behavior when an expression errors can determine whether a host appears in the intended group.
 
-| Thiết lập | Hành vi chính | Dùng khi |
+| Setting | Main behavior | When to use |
 | --- | --- | --- |
-| `strict: false` | Bỏ qua các biểu thức không đánh giá được (thường do dữ liệu thiếu) | Dữ liệu inventory không đồng nhất, đang chuyển đổi quy ước metadata |
-| `strict: true` | Báo lỗi khi biểu thức không hợp lệ/không đánh giá được | Muốn phát hiện sớm sai lệch schema hoặc lỗi viết biểu thức |
+| `strict: false` | Skips expressions that cannot be evaluated (often due to missing data) | Heterogeneous inventory data, migrating metadata conventions |
+| `strict: true` | Fails with an error when an expression is invalid or cannot be evaluated | Catching schema drift or expression typos early |
 
-Lấy ví dụ:
+For example:
 
 ```yaml
 groups:
   production: "environment == 'prod'"
 ```
 
-Nếu `environment` không tồn tại trên `utility01`, biểu thức có thể thất bại. Khi `strict: false`, lỗi đánh giá kiểu này được bỏ qua; host không được thêm vào `production`. Khi `strict: true`, lỗi có thể làm quá trình dựng inventory thất bại. Việc chủ động dùng `environment | default('')` khiến điều kiện có giá trị false có kiểm soát thay vì gây lỗi vì thiếu biến.
+If `environment` does not exist on `utility01`, the expression can fail. With `strict: false`, this kind of evaluation error is ignored; the host is not added to `production`. With `strict: true`, the error can cause the inventory build to fail. Proactively using `environment | default('')` makes the condition evaluate cleanly to false rather than erroring on a missing variable.
 
-**Đánh đổi:** `strict: false` thuận lợi khi dữ liệu chưa đầy đủ nhưng có thể che giấu tên thuộc tính bị gõ sai, ví dụ `environmnt` thay vì `environment`. Với quy trình production có schema rõ ràng, nên kiểm tra metadata đầu vào và cân nhắc `strict: true`, sau khi các biểu thức đã xử lý được trường hợp thiếu thuộc tính được cho phép.
+**Trade-off:** `strict: false` is convenient with incomplete data, but can hide misspelled attribute names such as `environmnt` instead of `environment`. For production pipelines with a clear schema, validate input metadata and consider `strict: true` once expressions handle allowed missing attributes.
 
-Kiểm chứng dữ liệu trước một lần triển khai:
+Verify data before a deployment:
 
 ```bash
-# Kiểm tra những host đã vào các nhóm quan trọng
+# Check which hosts entered critical groups
 ansible-inventory -i hosts.yml -i constructed.yml --graph
 
-# Tìm máy có environment được chuẩn hóa thành unknown
+# Find machines whose environment normalized to unknown
 ansible -i hosts.yml -i constructed.yml env_unknown --list-hosts
 
-# Xác nhận riêng host cần triển khai có các biến cần thiết
+# Verify a specific target host has required variables
 ansible-inventory -i hosts.yml -i constructed.yml --host web01
 ```
 
-Nếu nhóm `env_unknown` có host không mong đợi, nguyên nhân thường nằm ở dữ liệu nguồn hoặc cách chuẩn hóa biểu thức; cần sửa metadata từ nơi sở hữu dữ liệu để tránh tái diễn.
+If the `env_unknown` group contains unexpected hosts, the root cause usually lies in the source data or normalization expression; fix the metadata at its authoritative source to prevent recurrence.
 
-## 8. Kết hợp với nguồn inventory cloud và collections
+## 8. Combining with Cloud Inventory Sources and Collections
 
-Ví dụ chính dùng file YAML để tập trung vào cách tạo nhóm. Trong một hệ thống thực tế, nguồn host có thể đến từ plugin đọc cloud, hệ thống CMDB hoặc API quản lý máy ảo.
+The main example uses a YAML file to focus on grouping mechanics. In a real system, the host source may come from a cloud plugin, a CMDB, or a VM management API.
 
-Hai cách tổ chức phổ biến:
+Two common ways to organize this:
 
-**Cách A — dùng constructed ở nguồn thứ hai:**
+**Approach A — use `constructed` as a second source:**
 
 ```text
 00-cloud-inventory.yml  ->  99-constructed.yml
         hostvars                 groups/keyed_groups
 ```
 
-Với command line, cung cấp plugin cloud trước, constructed sau:
+On the command line, pass the cloud plugin first and `constructed` second:
 
 ```bash
-# cloud.yml là cấu hình plugin inventory của nhà cung cấp đang sử dụng
+# cloud.yml is the inventory plugin config for the provider in use
 ansible-inventory -i cloud.yml -i constructed.yml --graph
 ```
 
-**Cách B — dùng tính năng constructed tích hợp trong chính plugin cloud:** nhiều inventory plugin hỗ trợ tùy chọn `compose`, `groups` và `keyed_groups`. Ví dụ rút gọn dưới đây chỉ minh họa **phần đặt nhóm**, còn cấu hình cloud thực tế cần collection, credentials, quyền API, vùng và bộ lọc riêng:
+**Approach B — use built-in constructed features directly in the cloud plugin:** many inventory plugins support `compose`, `groups`, and `keyed_groups` natively. The abbreviated snippet below illustrates only the **grouping portion**; a real cloud setup requires the collection, credentials, API permissions, regions, and its own filters:
 
 ```yaml
-# Một phần của cấu hình amazon.aws.aws_ec2
+# Part of an amazon.aws.aws_ec2 configuration
 plugin: amazon.aws.aws_ec2
 regions:
   - ap-southeast-1
@@ -395,21 +395,21 @@ keyed_groups:
     prefix: role
 ```
 
-Nếu AWS instance có tag `Environment=prod` và `Role=web` thì nhóm tương ứng có thể được tạo từ dữ liệu tag, tùy việc plugin có trả về các biến `tags` như kỳ vọng và bộ lọc cloud có trả về host đó hay không. `amazon.aws.aws_ec2` thuộc collection `amazon.aws`, **không phải `ansible-core` mặc định**; cần cài đặt và cấu hình theo tài liệu collection. Tương tự, tên thuộc tính từ Azure, GCP hoặc CMDB có thể khác nhau; không sao chép trực tiếp `tags.Environment` nếu dữ liệu thực chỉ có `labels.env`.
+If an AWS instance carries `Environment=prod` and `Role=web` tags, corresponding groups can be generated from tag data, depending on whether the plugin exposes `tags` variables as expected and whether cloud filters return that host. `amazon.aws.aws_ec2` belongs to the `amazon.aws` collection, **not default `ansible-core`**; install and configure it per the collection documentation. Likewise, attribute names from Azure, GCP, or a CMDB may differ; do not blindly copy `tags.Environment` if actual data only has `labels.env`.
 
-**Điểm khác biệt:** constructed không quyết định API cloud nào được gọi hay quyền truy cập cloud. Nó chỉ chuyển metadata đã có thành biến/nhóm inventory theo quy tắc do bạn khai báo.
+**Key distinction:** `constructed` does not decide which cloud APIs are called or cloud permissions. It only turns already-present metadata into inventory variables/groups according to rules you declare.
 
-## 9. Dùng nhóm động trong playbook, roles và kiểm soát triển khai
+## 9. Using Dynamic Groups in Playbooks, Roles, and Deployment Controls
 
-Sau khi inventory đã có nhóm `env_prod`, `role_web` và `prod_web`, playbook có thể chọn đúng nhóm mà không biết IP cụ thể:
+Once inventory contains `env_prod`, `role_web`, and `prod_web`, a playbook can target the right group without knowing specific IPs:
 
 ```yaml
 ---
-- name: Xem pham vi web production
+- name: Inspect production web scope
   hosts: "env_prod:&role_web"
   gather_facts: false
   tasks:
-    - name: In host va bien phan loai
+    - name: Print host and classification variables
       ansible.builtin.debug:
         msg: >-
           Host={{ inventory_hostname }},
@@ -418,72 +418,72 @@ Sau khi inventory đã có nhóm `env_prod`, `role_web` và `prod_web`, playbook
           Region={{ region }}
 ```
 
-Pattern `env_prod:&role_web` là **giao** của hai nhóm; trong ví dụ sẽ chọn `web01` và `web02`. Có thể thay bằng `hosts: prod_web` vì nhóm đó được tạo trực tiếp theo điều kiện. Đoạn trên dùng `debug` để minh họa phạm vi và biến; không cần cài package hay kết nối tới host trong các bước liệt kê host.
+The pattern `env_prod:&role_web` is the **intersection** of both groups; in this example it selects `web01` and `web02`. You could replace it with `hosts: prod_web` since that group was built directly from the condition. The snippet uses `debug` to illustrate scope and variables; no package installation or host connection is needed during host-listing steps.
 
-Kiểm tra trước khi chạy:
+Verify before running:
 
 ```bash
 ansible-playbook -i hosts.yml -i constructed.yml site.yml --list-hosts
 ansible-playbook -i hosts.yml -i constructed.yml site.yml --syntax-check
 ```
 
-Ở đây `site.yml` là file playbook vừa tạo. `--list-hosts` chỉ hiển thị tập máy được chọn; `--syntax-check` kiểm tra cấu trúc playbook. Khi thay `debug` bằng task cài package, template Jinja2 hoặc roles, cần đánh giá riêng tính an toàn của `--check`/`--diff` và hạn chế phạm vi bằng `--limit` hay `serial` trước khi triển khai thật.
+Here `site.yml` is the playbook you created. `--list-hosts` only displays selected targets; `--syntax-check` validates playbook structure. When replacing `debug` with package installs, Jinja2 templates, or roles, separately evaluate the safety of `--check`/`--diff` and constrain blast radius with `--limit` or `serial` before a real rollout.
 
-### Nhóm động có ý nghĩa gì với group_vars?
+### What Do Dynamic Groups Mean for `group_vars`?
 
-Nếu nhóm `env_prod` đã được tạo, bạn có thể có file `group_vars/env_prod.yml` để cung cấp biến cấu hình production cho các host trong nhóm đó. Nếu `role_web` tồn tại, `group_vars/role_web.yml` có thể cung cấp biến chung cho web servers.
+If the `env_prod` group has been created, you can have `group_vars/env_prod.yml` to supply production configuration variables to hosts in that group. If `role_web` exists, `group_vars/role_web.yml` can supply shared variables for web servers.
 
-Tuy nhiên, **đừng mặc định constructed nhìn thấy mọi biến ở group_vars/ hoặc host_vars/** ngay khi nó đang dựng inventory. Vars plugin thường được xử lý ở giai đoạn khác vì lý do hiệu năng. Plugin constructed có tùy chọn `use_vars_plugins` trong các phiên bản hỗ trợ, nhưng bật tùy chọn này có thể tăng chi phí và thay đổi thời điểm nạp biến. Cách dễ kiểm chứng là đặt các thuộc tính dùng để **tạo nhóm** trong nguồn inventory gốc (host variables/tags), rồi dùng `group_vars` cho cấu hình ứng dụng sau khi nhóm được dựng.
+However, **do not assume `constructed` sees all variables from `group_vars/` or `host_vars/`** while building the inventory. Vars plugins are typically processed at a different stage for performance reasons. The `constructed` plugin has a `use_vars_plugins` option in supported versions, though enabling it can increase overhead and alter variable loading timing. The easiest approach to verify is keeping attributes used for **grouping** in the original inventory source (host variables/tags), then using `group_vars` for application settings once groups are built.
 
-Nếu cả `env_prod` và `role_web` đặt cùng tên biến với giá trị khác nhau, kết quả phụ thuộc quy tắc ưu tiên và cách Ansible hợp nhất biến nhóm; tránh gán các giá trị mâu thuẫn ở những nhóm phân loại song song. Tách cấu hình theo quyền sở hữu giúp roles và playbook dễ hiểu hơn.
+If both `env_prod` and `role_web` define the same variable name with different values, the outcome depends on Ansible's precedence and group variable merging rules; avoid assigning conflicting values across orthogonal classification groups. Separating configuration by ownership keeps roles and playbooks easier to reason about.
 
-## 10. Các lỗi thường gặp và cách khoanh vùng
+## 10. Common Errors and How to Isolate Them
 
-| Triệu chứng | Nguyên nhân có thể xảy ra | Kiểm tra hoặc sửa |
+| Symptom | Possible cause | Check or fix |
 | --- | --- | --- |
-| Không xuất hiện nhóm `env_prod` | Chạy constructed trước khi nạp host; hoặc `environment` không có/khác chữ hoa thường | Xem thứ tự `-i` và `--host`; chuẩn hóa qua `compose` |
-| `ansible-inventory` báo không parse được file constructed | Thiếu `plugin`, YAML không hợp lệ, filename/extension không phù hợp, hoặc plugin chưa được bật | Dùng `ansible-doc -t inventory ansible.builtin.constructed`; kiểm tra YAML và cấu hình inventory plugin |
-| Có nhóm `env_unknown` ngoài ý muốn | Host thiếu `environment` hoặc nhãn bị sai tên | Xem `--host` và kiểm tra dữ liệu nguồn; không vội xóa host |
-| `prod_web` thiếu máy mới tạo | Metadata trên host mới thiếu hoặc không có `app_role=web` và `environment=prod` | So sánh hostvars thực tế với biểu thức `groups` |
-| Nhóm có tên không như dự đoán | Sai `prefix`/`separator`, giá trị chứa ký tự bị chuẩn hóa | Xem `--graph`; quy ước metadata ngắn, ổn định, ký tự hợp lệ |
-| Báo lỗi biểu thức khi bật `strict: true` | Biến thiếu hoặc biểu thức Jinja2 có lỗi | Thêm `default(...)` hợp lý hoặc sửa schema từ nguồn |
-| Có host nhưng không thấy biến từ `group_vars` lúc dựng nhóm | Vars plugin chưa chạy ở giai đoạn inventory | Chuyển metadata phân loại sang inventory gốc; xem `use_vars_plugins` nếu thực sự cần |
-| Thay đổi tags cloud mà nhóm chưa cập nhật | Nguồn cloud/cơ chế cache còn dữ liệu cũ hoặc chưa trả về host mới | Kiểm tra lần lấy inventory, chính sách cache và permissions API |
-| Chạy playbook trên staging ngoài ý muốn | Chỉ chọn `role_web` thay vì giao với `env_prod` | Kiểm tra `--list-hosts` trước khi chạy |
-| Có quá nhiều nhóm phát sinh | Dùng khóa có giá trị gần như duy nhất như instance ID hoặc timestamp | Chỉ group theo các thuộc tính có tập giá trị hữu hạn, hữu ích cho vận hành |
+| `env_prod` group does not appear | `constructed` ran before loading hosts; or `environment` is missing/wrong case | Check `-i` order and `--host`; normalize via `compose` |
+| `ansible-inventory` fails to parse `constructed` file | Missing `plugin`, invalid YAML, unsuitable filename/extension, or plugin not enabled | Run `ansible-doc -t inventory ansible.builtin.constructed`; check YAML and inventory plugin config |
+| Unexpected `env_unknown` group appears | Host lacks `environment` or tag name is misspelled | Inspect `--host` and source data; do not hastily delete the host |
+| `prod_web` is missing newly created machines | Metadata on new host is missing or lacks `app_role=web` and `environment=prod` | Compare actual hostvars against `groups` expressions |
+| Group has an unexpected name | Wrong `prefix`/`separator`, or value contains sanitized characters | Check `--graph`; standardize short, stable metadata with valid characters |
+| Expression error when `strict: true` is enabled | Missing variable or syntax error in Jinja2 expression | Add appropriate `default(...)` or fix schema at the source |
+| Hosts present, but vars from `group_vars` unseen during grouping | Vars plugins have not run yet at inventory stage | Move classification metadata to base inventory; review `use_vars_plugins` if truly needed |
+| Cloud tags changed, but groups did not update | Cloud source/cache still holds stale data or new host is not returned yet | Check inventory fetch time, cache policy, and API permissions |
+| Playbook unexpectedly runs on staging | Selected only `role_web` instead of intersecting with `env_prod` | Check `--list-hosts` before running |
+| Too many groups generated | Used a nearly unique key like instance ID or timestamp | Group only by attributes with bounded, operationally useful values |
 
-### Hai chỗ dễ nhầm
+### Two Common Confusions
 
-**Constructed inventory khác `ansible.builtin.group_by`:** constructed xử lý nhóm **khi tải inventory trên control node**, trước khi playbook chạy. `group_by` là module được dùng như một task trong playbook và tạo nhóm tạm dựa trên biến sẵn có ở thời điểm task chạy. Nếu muốn chọn host bằng `hosts:` ngay từ đầu play, nhóm do constructed tạo thường phù hợp hơn.
+**Constructed inventory differs from `ansible.builtin.group_by`:** `constructed` processes groups **when loading inventory on the control node**, before the playbook starts. `group_by` is a module run as a task inside a playbook that creates temporary groups from variables available when the task executes. If you want to target hosts via `hosts:` at the start of a play, groups built by `constructed` are usually a better fit.
 
-**Nhóm động không phải danh sách máy vĩnh viễn:** nếu một host đổi metadata hoặc nguồn cloud không trả về host, membership sẽ thay đổi ở lần tải inventory tiếp theo. Vì vậy, dùng tags có quản trị, chuẩn hóa tên và kiểm tra tập host trước mỗi lần triển khai là yêu cầu vận hành thiết thực.
+**Dynamic groups are not permanent machine lists:** if a host's metadata changes or the cloud source stops returning it, membership changes on the next inventory load. Therefore, governed tags, standardized naming, and verifying the host set before every deployment are practical operational requirements.
 
-## 11. Bài thực hành tự kiểm chứng
+## 11. Self-Verification Lab Exercise
 
-Thực hành trên control node với hai file `hosts.yml` và `constructed.yml` đã cung cấp; không cần SSH vào các IP minh họa.
+Practice on the control node using the two provided files `hosts.yml` and `constructed.yml`; no SSH access to the illustrative IPs is required.
 
-1. Chạy `ansible-inventory -i hosts.yml -i constructed.yml --graph`. Tìm các nhánh `by_environment`, `by_role`, `by_region` và liệt kê host trong `env_prod`.
-2. Chạy `ansible -i hosts.yml -i constructed.yml 'env_prod:&role_web' --list-hosts`. Giải thích vì sao kết quả gồm `web01` và `web02` nhưng không gồm `db01`.
-3. Đổi `webstg01.environment` từ `staging` sang `prod` trong bản sao file thực hành; quan sát nhóm `env_staging` và `env_prod` thay đổi, đồng thời `prod_web` nhận thêm host.
-4. Xóa `app_role` của `web02` trong bản sao, chạy lại với `strict: false`. So sánh nhóm từ `groups` và `keyed_groups`; nhận xét vì sao host vẫn còn trong inventory nhưng không thuộc `role_web`.
-5. Thử `strict: true` với biểu thức truy cập biến thiếu không có `default(...)`. Ghi lại lỗi, sau đó dùng `default(...)` để xử lý dữ liệu thiếu có chủ đích.
-6. Đảo thứ tự hai nguồn `-i` và giải thích sự khác biệt dựa trên thời điểm nguồn host được nạp.
-7. Thiết kế thêm phân loại `tier` gồm `frontend`/`backend` và tạo nhóm `tier_frontend`, `tier_backend`. Kiểm tra giá trị thực qua `--graph` và `--host`.
+1. Run `ansible-inventory -i hosts.yml -i constructed.yml --graph`. Locate the `by_environment`, `by_role`, and `by_region` branches and list the hosts in `env_prod`.
+2. Run `ansible -i hosts.yml -i constructed.yml 'env_prod:&role_web' --list-hosts`. Explain why the output includes `web01` and `web02` but excludes `db01`.
+3. Change `webstg01.environment` from `staging` to `prod` in a copy of the lab file; observe how `env_staging` and `env_prod` change and `prod_web` gains a host.
+4. Remove `app_role` from `web02` in your copy and re-run with `strict: false`. Compare groups from `groups` and `keyed_groups`; note why the host remains in inventory yet is absent from `role_web`.
+5. Test `strict: true` with an expression accessing a missing variable without `default(...)`. Record the error, then use `default(...)` to handle intentional missing data.
+6. Reverse the order of the two `-i` sources and explain the difference based on when the host source is loaded.
+7. Design an additional `tier` classification with `frontend`/`backend` and generate `tier_frontend` and `tier_backend` groups. Verify the real values via `--graph` and `--host`.
 
-**Tiêu chí hoàn thành:** bạn chứng minh được group membership phụ thuộc vào host variables đầu vào, tạo được cả nhóm điều kiện và nhóm theo giá trị, phân biệt `compose` với `keyed_groups`, sử dụng nhóm cha và xác minh chính xác host pattern trước khi chạy playbook.
+**Completion criteria:** you demonstrate that group membership depends on input host variables, create both conditional and keyed groups, distinguish `compose` from `keyed_groups`, use parent groups, and accurately verify host patterns before running a playbook.
 
-## 12. Gợi ý vận hành ổn định và an toàn
+## 12. Recommendations for Stable and Safe Operations
 
-Nguồn metadata nên có người sở hữu rõ ràng và giá trị thống nhất, ví dụ `prod`/`staging` thay vì lúc dùng `production` lúc dùng `Prod`. Cần xem xét phạm vi account, project, vùng cloud và quyền API trước khi tin rằng inventory đã liệt kê **đầy đủ** tài nguyên. Dùng những thuộc tính phân loại có giá trị hữu hạn; một khóa gần như duy nhất trên mỗi host sẽ tạo quá nhiều nhóm khó quản lý.
+Metadata sources should have clear owners and consistent values—for example `prod`/`staging` instead of mixing `production` and `Prod`. Review account, project, cloud region scope, and API permissions before trusting that an inventory lists **all** resources. Use classification attributes with bounded values; a nearly unique key per host creates too many groups to manage.
 
-Không dùng bí mật như token, password hoặc private key làm giá trị `keyed_groups`: tên group có thể hiển thị trong log, đầu ra `--graph` hoặc thông báo lỗi. Bí mật nên được quản lý bằng Vault/secret store và chỉ đưa đến task cần thiết, với `no_log: true` khi phù hợp. Đầu ra `ansible-inventory --list` và `--host` cũng có thể chứa địa chỉ nội bộ hoặc giá trị nhạy cảm, vì vậy cần kiểm soát nơi lưu và chia sẻ chúng.
+Never use secrets like tokens, passwords, or private keys as `keyed_groups` values: group names can appear in logs, `--graph` output, or error messages. Secrets should be managed via Vault/secret stores and delivered only to tasks that need them, with `no_log: true` when appropriate. Output from `ansible-inventory --list` and `--host` can also expose internal addresses or sensitive values, so control where they are stored and shared.
 
-Với CI/CD, cố định phiên bản `ansible-core` và collections, xác định rõ thứ tự các nguồn inventory, kiểm tra nhóm quan trọng bằng `--list-hosts`, và triển khai theo đợt khi thay đổi production. Những bước này giúp hạ tầng thay đổi liên tục nhưng việc nhắm máy và áp dụng cấu hình vẫn nhất quán.
+In CI/CD, pin `ansible-core` and collection versions, define explicit inventory source ordering, verify critical groups with `--list-hosts`, and roll out production changes in batches. These steps keep targeting and configuration application consistent even as underlying infrastructure changes continuously.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Ansible — ansible.builtin.constructed inventory](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/constructed_inventory.html): các tùy chọn `compose`, `groups`, `keyed_groups`, `strict`, `parent_group` và giới hạn biến ở giai đoạn inventory.
-- [Ansible — Inventory plugins](https://docs.ansible.com/projects/ansible/latest/plugins/inventory.html): cách sử dụng plugin, nguồn inventory và thứ tự nạp.
-- [Ansible — Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html): cách kết hợp plugin để lấy host từ nguồn động.
-- [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): tổ chức host, nhóm cha/con và quy tắc biến.
-- [Ansible — ansible-inventory CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): các lệnh `--graph`, `--host` và `--list`.
+- [Ansible — ansible.builtin.constructed inventory](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/constructed_inventory.html): `compose`, `groups`, `keyed_groups`, `strict`, `parent_group`, and variable limitations at the inventory stage.
+- [Ansible — Inventory plugins](https://docs.ansible.com/projects/ansible/latest/plugins/inventory.html): plugin usage, inventory sources, and loading order.
+- [Ansible — Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html): combining plugins to retrieve hosts from dynamic sources.
+- [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): organizing hosts, parent/child groups, and variable rules.
+- [Ansible — ansible-inventory CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): `--graph`, `--host`, and `--list` commands.

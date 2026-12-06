@@ -1,23 +1,23 @@
-# JOIN nhiều bảng và ghép kết quả về đồ thị đối tượng
+# Multi-Table JOINs and Mapping Results to Object Graphs
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và cấu hình cách ánh xạ tham số, kết quả về Java. Một truy vấn join nhiều bảng trả về một bảng dữ liệu phẳng, trong khi phía Java có thể cần một đồ thị gồm đối tượng cha, đối tượng liên quan và các collection con. Nhiệm vụ của `resultMap` là mô tả rõ cách chuyển từ các hàng SQL sang cấu trúc đó.
+In MYBATIS, the application takes full control of writing SQL and configuring how parameters and results are mapped to Java. A multi-table join query returns a flat table of data, whereas the Java side may need a graph consisting of a parent object, related objects, and child collections. The role of `resultMap` is to clearly describe how to transform SQL rows into that structure.
 
-Bài học thuộc chương **Quan hệ dữ liệu**, tập trung vào việc thiết kế phép join, nhãn cột và ánh xạ lồng nhau nhất quán. Những kiến thức này nối trực tiếp với Mapper, SqlSession, kiểm thử, giao dịch và tối ưu truy vấn trong ứng dụng Java hoặc Spring Boot.
+This lesson belongs to the **Data Relationships** chapter and focuses on designing joins, column labels, and consistent nested mappings. This knowledge connects directly to Mappers, `SqlSession`, testing, transactions, and query optimization in Java or Spring Boot applications.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Vẽ đồ thị đối tượng cần trả trước khi viết SQL.
-- Dùng `JOIN` phù hợp để lấy dữ liệu cho từng nhánh quan hệ.
-- Phân biệt số hàng SQL với số đối tượng cha và phần tử con.
-- Kết hợp `association`, `collection`, `<id>`, `columnPrefix`.
-- Giữ đối tượng cha khi một quan hệ tùy chọn không có dữ liệu.
-- Nhận biết lỗi lọc dòng con, phân trang hàng join và nhân số hàng do nhiều collection.
+- Sketch the object graph to be returned before writing SQL.
+- Use appropriate `JOIN`s to fetch data for each relationship branch.
+- Distinguish SQL row counts from parent object and child element counts.
+- Combine `association`, `collection`, `<id>`, and `columnPrefix`.
+- Preserve parent objects when an optional relationship has no data.
+- Recognize bugs from filtering child rows, paginating joined rows, and row multiplication caused by multiple collections.
 
-## 2. Bắt đầu từ đồ thị mà phía đọc cần
+## 2. Starting from the Graph Needed by the Reader
 
-Giả sử màn hình chi tiết đơn hàng cần:
+Suppose an order details screen requires:
 
 ```text
 OrderDetails
@@ -35,19 +35,19 @@ OrderDetails
             name
 ```
 
-Có ba quan hệ:
+There are three relationships:
 
-| Từ đối tượng | Thuộc tính | Số đối tượng ở thuộc tính | Cấu hình |
+| From object | Property | Objects in property | Configuration |
 | --- | --- | --- | --- |
-| Đơn hàng | `customer` | Tối đa một | `association` |
-| Đơn hàng | `lines` | Nhiều | `collection` |
-| Dòng chi tiết | `product` | Một trong dữ liệu hợp lệ của ví dụ | `association` |
+| Order | `customer` | At most one | `association` |
+| Order | `lines` | Many | `collection` |
+| Order line | `product` | One in valid example data | `association` |
 
-Đây là mô hình đọc cho một use case. Không cần biến nó thành toàn bộ mô hình dữ liệu có mọi quan hệ hai chiều, chẳng hạn khách hàng lại có danh sách mọi đơn hàng rồi quay về khách hàng.
+This is a read model for one use case. There is no need to turn it into an entire data model with bidirectional relationships everywhere, such as the customer also holding a list of all orders pointing back to the customer.
 
-Hãy lấy đúng nhánh mà phía đọc sử dụng. Một đồ thị có thể biểu diễn được trong Java không có nghĩa mọi truy vấn đều nên tải toàn bộ đồ thị đó.
+Fetch only the branches the reader uses. Just because a graph can be expressed in Java does not mean every query should load that entire graph.
 
-## 3. Schema và dữ liệu minh họa
+## 3. Schema and Illustrative Data
 
 ```sql
 CREATE TABLE customer (
@@ -78,7 +78,7 @@ CREATE TABLE order_line (
 );
 ```
 
-Dữ liệu:
+Data:
 
 ```sql
 INSERT INTO customer (id, full_name)
@@ -103,15 +103,15 @@ INSERT INTO order_line (id, order_id, product_id, quantity)
 VALUES (502, 100, 32, 1);
 ```
 
-Ví dụ cho phép đơn hàng chưa có khách hàng hoặc chưa có dòng chi tiết. Đây là giả định mô hình để minh họa quan hệ tùy chọn; ứng dụng thật cần chọn ràng buộc theo nghiệp vụ.
+The example allows an order to have no customer yet or no order lines yet. This is a modeling assumption to illustrate optional relationships; a real application must choose constraints according to business rules.
 
-Id cha, khách hàng, dòng và sản phẩm được chọn khác nhau để kiểm thử có thể phát hiện lấy nhầm cột.
+Parent, customer, line, and product IDs are chosen to be distinct so tests can detect reading the wrong column.
 
-## 4. Thiết kế SQL trước khi cấu hình ánh xạ
+## 4. Designing SQL Before Configuring Mappings
 
-### 4.1. Chọn loại join theo dữ liệu cần giữ
+### 4.1. Choosing Join Types Based on Data to Preserve
 
-Bắt đầu từ `purchase_order` vì đây là tập đối tượng cha cần trả. Dùng `LEFT JOIN` cho những nhánh không được làm mất đơn hàng khi chưa có quan hệ:
+Start from `purchase_order` because it is the parent object set to return. Use `LEFT JOIN` for branches that must not drop an order when a relationship is absent:
 
 ```sql
 SELECT
@@ -136,26 +136,26 @@ ORDER BY
     ol.id;
 ```
 
-Mặc dù `order_line.product_id` bắt buộc trong schema, nhánh `order_line` vẫn có thể không hiện diện khi một đơn hàng chưa có dòng. Nếu đổi đoạn cuối thành `INNER JOIN product` mà không xét toàn bộ chuỗi join, đơn hàng không có dòng có thể bị loại khỏi kết quả.
+Even though `order_line.product_id` is required in the schema, the `order_line` branch may still be absent when an order has no lines yet. If you change the final join to `INNER JOIN product` without considering the whole join chain, orders with no lines can be eliminated from the result.
 
-Cần đọc join theo đồ thị đang lấy, không chỉ theo việc một khóa ngoại ở bảng con có `NOT NULL` hay không.
+Read joins according to the graph being fetched, not merely by whether a foreign key in a child table is `NOT NULL`.
 
-### 4.2. Mỗi vai trò có một vùng nhãn
+### 4.2. Each Role Has Its Own Label Namespace
 
-Danh sách alias phản ánh cấu trúc đích:
+The alias list reflects the target structure:
 
 ```text
-order_...        → đơn hàng
-customer_...     → khách hàng của đơn hàng
-line_...         → dòng chi tiết
-line_product_... → sản phẩm của dòng chi tiết
+order_...        → order
+customer_...     → customer of the order
+line_...         → order line
+line_product_... → product of the order line
 ```
 
-Không dùng `SELECT *` hoặc chọn nhiều cột cùng tên `id` rồi trông chờ MyBatis tự suy ra nguồn. Bí danh bảng như `o`, `ol`, `p` giúp SQL phân biệt cột nguồn; alias cột công bố tên trong ResultSet.
+Do not use `SELECT *` or select multiple columns all named `id` and expect MyBatis to infer their sources automatically. Table aliases like `o`, `ol`, and `p` help SQL disambiguate source columns; column aliases publish names in the ResultSet.
 
-### 4.3. Quan sát số hàng thực sự trả về
+### 4.3. Observing the Actual Rows Returned
 
-Dữ liệu mẫu tạo ra:
+The sample data produces:
 
 ```text
 order_id  customer_id  line_id  line_product_id
@@ -164,9 +164,9 @@ order_id  customer_id  line_id  line_product_id
 101       NULL         NULL     NULL
 ```
 
-Ba hàng SQL cần được ghép thành hai đơn hàng. Khách hàng `20` xuất hiện lặp vì đơn hàng `100` có hai dòng, không phải vì ứng dụng muốn hai bản ghi khách hàng trong đơn hàng.
+Three SQL rows must be assembled into two orders. Customer `20` appears twice because order `100` has two lines, not because the application wants two customer records in the order.
 
-## 5. Các đối tượng Java
+## 5. Java Objects
 
 ### 5.1. CustomerView
 
@@ -315,9 +315,9 @@ public class OrderDetails {
 }
 ```
 
-Các lớp có thuộc tính ghi được. `Long` và `Integer` biểu diễn được trạng thái chưa có giá trị khi cần; collection được khởi tạo rỗng để hợp đồng phía gọi rõ ràng.
+The classes have writable properties. `Long` and `Integer` can represent missing values when needed; the collection is initialized as empty so the caller contract is clear.
 
-## 6. Mapper và resultMap nhiều tầng
+## 6. Mapper and Multi-Level resultMaps
 
 ### 6.1. Interface
 
@@ -331,7 +331,7 @@ public interface OrderMapper {
 }
 ```
 
-### 6.2. XML đầy đủ
+### 6.2. Complete XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -411,43 +411,43 @@ public interface OrderMapper {
 </mapper>
 ```
 
-## 7. Theo dõi cách ghép từ ResultSet đến đồ thị
+## 7. Tracing Assembly from ResultSet to Graph
 
-### 7.1. Nhận diện đơn hàng
+### 7.1. Identifying the Order
 
-Map ngoài đọc `order_id` và dùng nó làm định danh đơn hàng. Hai hàng có `order_id = 100` cùng đóng góp vào một `OrderDetails` trong ánh xạ lồng nhau này.
+The outer map reads `order_id` and uses it as the order identifier. Two rows with `order_id = 100` both contribute to the same `OrderDetails` in this nested mapping.
 
-`orderNumber` là thuộc tính mô tả được lấy từ `order_number`.
+`orderNumber` is a descriptive property read from `order_number`.
 
-### 7.2. Gắn khách hàng
+### 7.2. Attaching the Customer
 
-Association `customer` dùng map con với prefix `customer_`:
+The `customer` association uses a child map with prefix `customer_`:
 
 ```text
 customerMap.id        → customer_id
 customerMap.full_name → customer_full_name
 ```
 
-Trong ví dụ, `full_name` là tên cột tương đối trong map con, còn thuộc tính Java là `fullName`.
+In this example, `full_name` is the relative column name in the child map, while the Java property is `fullName`.
 
-`notNullColumn="id"` được áp dụng trong ngữ cảnh prefix để kiểm tra sự hiện diện của `customer_id`. Đơn hàng không có khách hàng giữ `customer = null`.
+`notNullColumn="id"` is applied in the prefix context to check for the presence of `customer_id`. An order without a customer keeps `customer = null`.
 
-### 7.3. Ghép collection dòng chi tiết
+### 7.3. Grouping the Order Line Collection
 
-Collection `lines` dùng prefix `line_`, nên map dòng đọc:
+The `lines` collection uses prefix `line_`, so the line map reads:
 
 ```text
 id       → line_id
 quantity → line_quantity
 ```
 
-Hai id `501`, `502` tạo hai phần tử khác nhau trong collection của đơn hàng `100`. Nếu cùng một dòng xuất hiện lại do một phép join khác, thông tin định danh giúp MyBatis nhận biết nó trong ngữ cảnh cha.
+The two IDs `501` and `502` produce two distinct elements in order `100`'s collection. If the same line appears again due to another join, the identifier information lets MyBatis recognize it in the parent context.
 
-Không dùng SKU hoặc số lượng làm định danh dòng nếu mô hình cho phép nhiều dòng có cùng các giá trị đó.
+Do not use SKU or quantity as the line identifier if the model allows multiple lines with those same values.
 
-### 7.4. Gắn sản phẩm vào mỗi dòng
+### 7.4. Attaching the Product to Each Line
 
-Map dòng có association `product` với prefix `product_`. Vì bản thân map dòng đang ở dưới prefix `line_`, tên đầy đủ cho sản phẩm là:
+The line map has a `product` association with prefix `product_`. Because the line map itself is under the `line_` prefix, the full column names for the product are:
 
 ```text
 line_ + product_ + id   → line_product_id
@@ -455,9 +455,9 @@ line_ + product_ + sku  → line_product_sku
 line_ + product_ + name → line_product_name
 ```
 
-Đây là lý do thiết kế alias theo đường đi của đồ thị rất hữu ích. Prefix không tự sửa SQL; câu `SELECT` phải trả đúng các nhãn đầy đủ.
+This is why designing aliases along the graph path is so helpful. Prefixes do not rewrite SQL automatically; the `SELECT` statement must return the exact full labels.
 
-### 7.5. Đồ thị cuối cùng
+### 7.5. The Final Graph
 
 ```text
 List<OrderDetails>
@@ -474,13 +474,13 @@ List<OrderDetails>
         lines = []
 ```
 
-Không yêu cầu các lần xuất hiện của cùng định danh ở những vị trí hoặc truy vấn khác nhau phải luôn là cùng một tham chiếu Java. Hợp đồng cần kiểm tra trước hết là định danh, dữ liệu và cấu trúc đúng; resultMap không phải cam kết về một identity map toàn cục của ứng dụng.
+It is not required that occurrences of the same identifier across different positions or different queries always be the exact same Java reference. The primary contract to verify is accurate identifiers, data, and structure; `resultMap` does not promise a global application-wide identity map.
 
-## 8. Điều kiện lọc có thể thay đổi đồ thị được trả
+## 8. Filter Conditions Can Alter the Returned Graph
 
-### 8.1. Lọc phía con trong WHERE có thể loại cha
+### 8.1. Filtering a Child in WHERE Can Eliminate Parents
 
-Câu:
+The query:
 
 ```sql
 LEFT JOIN customer c
@@ -488,21 +488,21 @@ LEFT JOIN customer c
 WHERE c.full_name = ?
 ```
 
-không còn giữ mọi đơn hàng: những hàng không có khách hàng hoặc không khớp tên bị loại bởi điều kiện `WHERE`.
+no longer keeps all orders: rows without a customer or not matching the name are filtered out by the `WHERE` clause.
 
-Nếu nghiệp vụ thực sự chỉ muốn đơn hàng của khách hàng đó, đây có thể là hành vi đúng. Nếu muốn giữ đơn hàng nhưng chỉ gắn một nhóm khách hàng đủ điều kiện, điều kiện có thể cần thuộc phần `ON`. Hãy chọn theo ý nghĩa mong muốn, không chỉ theo việc truy vấn có chạy.
+If the business requirement genuinely only wants orders for that customer, this may be the intended behavior. If you want to keep all orders while only attaching customers who meet a condition, the condition may need to belong in the `ON` clause. Choose based on intended semantics, not merely whether the query runs.
 
-### 8.2. Lọc dòng con có thể làm collection không đầy đủ
+### 8.2. Filtering Child Lines Can Make Collections Incomplete
 
-Giả sử cần “đơn hàng có chứa sản phẩm KB-001, kèm toàn bộ dòng của đơn hàng”. Nếu đặt điều kiện:
+Suppose you need "orders containing product KB-001, along with all lines of those orders". If you place the condition:
 
 ```sql
 WHERE p.sku = #{sku}
 ```
 
-trên nhánh join đang dùng để dựng `lines`, chỉ những dòng có SKU khớp được trả về. Collection sau ánh xạ có thể mất những sản phẩm khác của cùng đơn hàng.
+on the join branch used to build `lines`, only lines with a matching SKU are returned. After mapping, the collection will lose other products belonging to the same order.
 
-Một hướng là tách điều kiện chọn cha khỏi dữ liệu con được tải, chẳng hạn dùng `EXISTS`:
+One approach is to separate the parent-selection condition from the child data being loaded, for example using `EXISTS`:
 
 ```sql
 WHERE EXISTS (
@@ -515,75 +515,75 @@ WHERE EXISTS (
 )
 ```
 
-Đoạn này là điều kiện mở rộng cho một phương thức có tham số `sku` tương ứng. Các join chính vẫn phục vụ việc lấy toàn bộ dòng chi tiết.
+This snippet is an additional condition for a method taking the corresponding `sku` parameter. The main joins continue to serve loading all order lines.
 
-Cần phân biệt hai hợp đồng:
+Distinguish between two contracts:
 
 ```text
-“Đơn hàng phù hợp, chứa toàn bộ dòng”
-“Đơn hàng phù hợp, chỉ chứa các dòng phù hợp”
+"Matching orders, containing all lines"
+"Matching orders, containing only matching lines"
 ```
 
-Cả hai đều có thể hợp lệ, nhưng tên phương thức, DTO và kiểm thử phải công bố đúng hợp đồng.
+Both can be valid, but method names, DTOs, and tests must publish the exact contract.
 
-## 9. Nhân số hàng khi join nhiều collection
+## 9. Row Multiplication When Joining Multiple Collections
 
-Một đơn hàng có 10 dòng và 4 lần thanh toán. Nếu join cả hai collection độc lập vào cùng ResultSet, có thể tạo 40 hàng cho một đơn hàng.
+An order has 10 lines and 4 payments. Joining both independent collections into the same ResultSet can produce 40 rows for a single order.
 
-Các `<id>` đúng có thể giúp đồ thị cuối cùng chỉ chứa 10 dòng và 4 thanh toán, nhưng không loại chi phí tạo, truyền và đọc 40 hàng SQL.
+Correct `<id>` declarations ensure the final graph only contains 10 lines and 4 payments, but they do not eliminate the cost of generating, transferring, and reading 40 SQL rows.
 
-Những điều cần xem xét:
+Things to evaluate:
 
-- Số lượng con trung bình và lớn nhất cho mỗi cha.
-- Độ rộng mỗi hàng sau khi lặp các cột cha và các nhánh.
-- Một use case có thực sự cần mọi collection cùng lúc không?
-- Có nên lấy dữ liệu con theo tập khóa cha bằng truy vấn riêng rồi ghép không?
+- Average and maximum number of children per parent.
+- Row width after repeating parent columns and branches.
+- Whether a single use case truly needs every collection at once.
+- Whether child data should be fetched by parent key sets in separate queries and merged.
 
-Không thay thế phép đo bằng một quy tắc “một câu SQL luôn tốt hơn nhiều câu”. Một join rất lớn và một thiết kế N+1 đều có thể không phù hợp.
+Do not replace measurement with a blanket rule that "one SQL statement is always better than multiple statements". Both a huge join and an N+1 design can be unsuitable.
 
-Nếu chọn nhiều statement, cần quản lý giao dịch và mức cô lập theo yêu cầu nhất quán của dữ liệu. SqlSession không tự biến mọi chuỗi truy vấn thành cùng một ảnh chụp dữ liệu bất kể cơ sở dữ liệu và cấu hình giao dịch.
+If choosing multiple statements, manage transactions and isolation levels according to data consistency requirements. `SqlSession` does not automatically turn every sequence of queries into the same data snapshot regardless of database and transaction configuration.
 
-## 10. Phân trang theo đối tượng cha
+## 10. Paginating by Parent Object
 
-Một trang gồm 20 đơn hàng khác với 20 hàng của một join đơn hàng–dòng chi tiết.
+A page of 20 orders is different from 20 rows of an order–order-line join.
 
-Nếu cắt trực tiếp số hàng join:
+If you slice join rows directly:
 
-- Có thể nhận ít hơn số đơn hàng mong muốn.
-- Một đơn hàng ở ranh giới trang có thể chỉ được trả một phần dòng.
-- ResultMap không thể tự lấy lại những dòng đã bị SQL cắt bỏ.
+- You may receive fewer orders than requested.
+- An order at a page boundary may return only a subset of its lines.
+- ResultMap cannot recover lines that were already cut off by SQL.
 
-Một hướng thiết kế thường dùng:
+A common design approach:
 
-1. Chọn tập id cha của trang theo điều kiện và thứ tự ổn định.
-2. Lấy đầy đủ đồ thị cho tập id đó, bằng cấu trúc truy vấn phù hợp hoặc truy vấn bổ sung.
-3. Giữ lại thứ tự cha đúng với hợp đồng trang.
-4. Tính tổng số cha theo đúng điều kiện, tránh đếm nhầm số hàng join.
+1. Select the parent IDs for the page using stable conditions and ordering.
+2. Fetch the complete graph for that ID set, using an appropriate query structure or additional queries.
+3. Preserve parent ordering matching the page contract.
+4. Compute total parent count under the same conditions, avoiding accidentally counting join rows.
 
-Một truy vấn `IN` trên danh sách id không tự bảo đảm thứ tự giống danh sách đầu vào. Cần có chiến lược sắp xếp hoặc ghép lại theo thứ tự đã công bố.
+An `IN` query over an ID list does not automatically guarantee the same order as the input list. You need a sorting strategy or reassembly in the declared order.
 
-Các kỹ thuật SQL cụ thể phụ thuộc dialect. Nguyên tắc là phân trang đối tượng cha ở đúng tầng, thay vì suy ra từ kiểu trả về `List<OrderDetails>`.
+Specific SQL techniques depend on the dialect. The principle is to paginate parent objects at the right layer, rather than inferring it from the `List<OrderDetails>` return type.
 
-## 11. Những lỗi thường gặp khi ghép nhiều bảng
+## 11. Common Pitfalls in Multi-Table Joins
 
-| Lỗi | Hậu quả dễ thấy |
+| Pitfall | Visible consequence |
 | --- | --- |
-| Chọn nhiều cột cùng nhãn `id` | Cha và con có thể nhận nhầm định danh |
-| Không khai báo định danh phù hợp ở collection | Phần tử có thể bị gộp hoặc lặp không đúng hợp đồng |
-| Dùng tên/mã mô tả không duy nhất làm id | Những đối tượng khác nhau mất tính phân biệt |
-| Prefix trong SQL và resultMap không khớp | Đối tượng con thiếu trường hoặc không được dựng đúng |
-| Dùng INNER JOIN ở nhánh cần giữ cha khi thiếu con | Mất đối tượng cha khỏi kết quả |
-| Lọc dòng con trong WHERE nhưng kỳ vọng toàn bộ collection | Collection chỉ còn các dòng đã lọc |
-| Đổi NULL của id con thành giá trị giả | Tạo đối tượng con không thực sự tồn tại |
-| LIMIT hàng join rồi xem là trang cha đầy đủ | Thiếu cha hoặc thiếu phần tử con |
+| Selecting multiple columns with the same `id` label | Parent and child may receive each other's identifiers |
+| Missing an appropriate identifier in a collection | Elements may be wrongly merged or duplicated against contract |
+| Using non-unique descriptive names/codes as IDs | Distinct objects lose their distinction |
+| SQL and resultMap prefixes do not match | Child objects miss fields or fail to construct properly |
+| Using INNER JOIN on a branch where parents without children must be kept | Parent objects disappear from the result |
+| Filtering child rows in WHERE while expecting the full collection | Collection contains only the filtered rows |
+| Replacing NULL child ID with a fake value | Phantom child objects that do not actually exist are created |
+| Applying LIMIT to join rows and treating it as a full parent page | Missing parents or incomplete child elements |
 
-Không bắt đầu sửa bằng cách thêm `DISTINCT` cho mọi trường hợp. `DISTINCT` xử lý những hàng trùng theo phép chiếu; nó không công bố cách dựng đồ thị và không sửa nhãn cột trùng.
+Do not start fixing issues by adding `DISTINCT` everywhere. `DISTINCT` removes duplicate rows according to the projection; it does not declare how to build the graph and does not fix colliding column labels.
 
-Tương tự, đổi `List` thành `Set` không thay thế định danh của nested result mappings và không tự xác nhận số lượng đúng theo nghiệp vụ.
+Similarly, changing `List` to `Set` does not replace nested result mapping identifiers and does not automatically verify business counts.
 
-## 12. Kiểm chứng đồ thị qua Mapper
+## 12. Verifying the Graph Through the Mapper
 
-Các đoạn mã dưới đây là hướng dẫn thực hành, giả định schema, dữ liệu và framework kiểm thử đã được chuẩn bị.
+The snippets below serve as practical guidance, assuming schema, data, and test framework are prepared.
 
 ```java
 List<OrderDetails> orders = mapper.findAllDetails();
@@ -620,65 +620,65 @@ assertNotNull(second.getLines());
 assertTrue(second.getLines().isEmpty());
 ```
 
-Ví dụ dựa vào `ORDER BY` đã khai báo. Nếu không yêu cầu thứ tự, kiểm thử nên tìm theo id hoặc đối chiếu tập dữ liệu phù hợp.
+The example relies on the declared `ORDER BY`. If ordering is not required, tests should look up by ID or compare sets appropriately.
 
-Một bộ ca có giá trị nên bao gồm:
+A solid test suite should include:
 
-- Cha có nhiều con để kiểm tra ghép hàng.
-- Cha không có con để kiểm tra collection rỗng và association `null`.
-- Các id khác nhau giữa mọi tầng để phát hiện lấy nhầm cột.
-- Hai dòng có cùng thuộc tính mô tả nhưng khác id để kiểm tra nhận diện.
-- Điều kiện lọc theo con, với kỳ vọng rõ về collection đầy đủ hay đã lọc.
-- Nếu có phân trang, cha nằm sát ranh giới với nhiều dòng con.
+- A parent with multiple children to verify row grouping.
+- A parent with no children to verify empty collections and `null` associations.
+- Distinct IDs across every level to detect reading the wrong column.
+- Two lines with identical descriptive attributes but different IDs to verify identification.
+- Child filter conditions with explicit expectations for full vs. filtered collections.
+- If paginated, a parent sitting on a page boundary with multiple child lines.
 
-Không chỉ assert kết quả khác `null`. Một đồ thị có đủ nút nhưng dữ liệu bị gắn nhầm vẫn không đáp ứng hợp đồng.
+Do not merely assert that the result is non-`null`. A graph with all nodes present but mismatched data still violates the contract.
 
-## 13. Đọc và chẩn đoán theo ba tầng
+## 13. Reading and Diagnosing Across Three Layers
 
-Khi kết quả sai, hãy tách ba câu hỏi:
+When results are wrong, separate three questions:
 
-### Tầng SQL
+### SQL Layer
 
-Cơ sở dữ liệu thực sự trả những hàng nào? Join có đúng khóa, đúng loại và đúng điều kiện không? Có hàng bị cắt hoặc bị nhân ngoài dự kiến không?
+What rows does the database actually return? Are joins using the right keys, types, and conditions? Are rows being dropped or multiplied unexpectedly?
 
-### Tầng nhãn và nhận diện
+### Labels and Identity Layer
 
-Mỗi cột có alias duy nhất chưa? Prefix đầy đủ có khớp không? `<id>` ở mỗi tầng có đủ phân biệt đối tượng và giữ ổn định qua các hàng không?
+Does every column have a unique alias? Do full prefixes match? Are `<id>` elements at each level sufficient to distinguish objects and stable across rows?
 
-### Tầng hình dạng Java
+### Java Shape Layer
 
-Thuộc tính là một đối tượng hay collection? Kiểu phần tử có đúng không? Quan hệ tùy chọn được biểu diễn bằng `null` hay rỗng theo hợp đồng nào? Mỗi trường mô tả có giá trị như mong muốn không?
+Is the property a single object or a collection? Is the element type right? Are optional relationships represented as `null` or empty per contract? Does every descriptive field hold the expected value?
 
-Cách tách này giúp tránh sửa một lỗi SQL bằng thay đổi resultMap hoặc che một lỗi nhận diện bằng xử lý trùng lặp ở lớp gọi.
+This separation prevents fixing a SQL bug by changing resultMap or masking an identity bug with deduplication in the caller layer.
 
-Có thể chọn cách trả DTO phẳng rồi tự ghép bằng Java nếu đó là thiết kế có chủ đích. Khi làm vậy, bước ghép vẫn phải giải quyết cùng các vấn đề định danh, phạm vi cha–con và dữ liệu vắng mặt. Không nên để MyBatis ghép một phần rồi lớp dịch vụ lại ghép lại theo một quy tắc khác mà chưa xác định trách nhiệm.
+You may choose to return flat DTOs and assemble the graph manually in Java if that is an intentional design. When doing so, the assembly step must still solve the same problems of identity, parent–child scope, and missing data. Avoid letting MyBatis assemble part of the graph and the service layer reassemble it by a different rule without clear responsibility boundaries.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1: khoa học hóa danh sách alias
+### Exercise 1: Systematic Alias Naming
 
-Vẽ đồ thị `DepartmentView → employees → EmployeeProfile`. Lập bảng cho từng cột nguồn, nhãn kết quả và thuộc tính Java trước khi viết resultMap. Chọn prefix thể hiện rõ đường đi qua các tầng.
+Sketch the graph `DepartmentView → employees → EmployeeProfile`. Build a table for each source column, result label, and Java property before writing the resultMap. Choose prefixes that clearly reflect the path across levels.
 
-### Bài tập 2: kiểm tra loại join
+### Exercise 2: Checking Join Types
 
-Với ví dụ đơn hàng, phân tích điều gì xảy ra với đơn `101` nếu:
+With the order example, analyze what happens to order `101` if you:
 
-1. Đổi join dòng chi tiết thành `INNER JOIN`.
-2. Giữ join dòng là `LEFT JOIN` nhưng đổi join sản phẩm thành `INNER JOIN`.
-3. Giữ toàn bộ nhánh tùy chọn bằng `LEFT JOIN`.
+1. Change the order line join to `INNER JOIN`.
+2. Keep the line join as `LEFT JOIN` but change the product join to `INNER JOIN`.
+3. Keep all optional branches as `LEFT JOIN`.
 
-Chọn phương án phù hợp với hợp đồng phải giữ đơn hàng chưa có dòng.
+Choose the option matching the contract that must preserve orders without lines.
 
-### Bài tập 3: lọc cha, giữ đủ con
+### Exercise 3: Filtering Parents While Keeping All Children
 
-Viết truy vấn lấy các đơn hàng có sản phẩm `KB-001` nhưng vẫn trả toàn bộ các dòng của những đơn đó. Dùng dữ liệu có thêm một dòng `MS-001` để xác nhận collection không bị cắt ngoài ý muốn.
+Write a query fetching orders containing product `KB-001` while still returning all lines of those orders. Use data that includes an additional `MS-001` line to confirm the collection is not unintentionally truncated.
 
-### Bài tập 4: nhiều collection và phân trang
+### Exercise 4: Multiple Collections and Pagination
 
-Một đơn hàng có 5 dòng, 3 nhãn và 2 thanh toán. Hãy ước lượng số hàng khi join ba collection độc lập, rồi đề xuất một cách lấy dữ liệu phù hợp nếu màn hình chỉ cần một trang 20 đơn hàng.
+An order has 5 lines, 3 tags, and 2 payments. Estimate the number of rows when joining three independent collections, then propose an appropriate data-fetching approach if a screen only needs one page of 20 orders.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-JOIN trả các hàng phẳng; resultMap mô tả cách dựng chúng thành đồ thị đối tượng. Hãy thiết kế đồ thị theo mục đích đọc, viết alias theo vai trò, khai báo nhận diện ở từng tầng và giữ ý nghĩa của quan hệ tùy chọn.
+JOINs return flat rows; `resultMap` describes how to assemble them into an object graph. Design the graph for the reading purpose, write role-based aliases, declare identifiers at each level, and preserve the semantics of optional relationships.
 
-Một cấu hình ánh xạ đúng vẫn cần SQL đúng về lọc, số hàng và phân trang. Kiểm tra cả dữ liệu nguồn lẫn số lượng, định danh và thuộc tính của các nút trong đồ thị để xác nhận kết quả cuối cùng.
+A correct mapping configuration still needs SQL that is right on filtering, row counts, and pagination. Check both the source data and the counts, identifiers, and attributes of nodes in the graph to verify the final result.

@@ -1,78 +1,78 @@
-# Rà soát cấu hình cũ khi chuyển từ docker-compose sang docker compose
+# Auditing Legacy Configurations When Migrating from docker-compose to docker compose
 
-Một ứng dụng đã được vận hành lâu năm có thể có file `docker-compose.yml`, script `docker-compose up -d`, cấu hình `version: "3.8"` và những lệnh CI dựa vào tên container kiểu `myproject_api_1`. Khi chuyển sang **Docker Compose V2** với lệnh `docker compose`, chỉ thay dấu gạch nối trong script thường **chưa đủ**: cách đọc mô hình, danh tính tài nguyên, image, biến môi trường và những giả định của các công cụ bên ngoài đều cần được rà soát.
+An application operated for years may have a `docker-compose.yml` file, `docker-compose up -d` scripts, `version: "3.8"`, and CI commands relying on container names like `myproject_api_1`. When migrating to **Docker Compose V2** with the `docker compose` command, simply removing the hyphen in scripts is usually **not enough**: model parsing, resource identity, images, environment variables, and external tooling assumptions all need auditing.
 
-Điều đáng lo nhất không phải thông báo cảnh báo cú pháp. Rủi ro lớn hơn là **khởi động một project khác, tạo named volume mới, thay nguồn bind mount hoặc vô tình xóa dữ liệu** trong lúc “nâng cấp Compose”. Bên cạnh đó, `docker compose pull` không tự thay container đang chạy; `restart` cũng không áp dụng image hoặc cấu hình mới. Một quy trình chuyển đổi an toàn vì vậy phải phân biệt **đổi CLI/định dạng mô hình**, **đổi bản image** và **thay đổi database/schema**.
+The biggest worry is not a syntax deprecation warning. The greater risk is **starting a different project, creating a new named volume, changing a bind mount source, or accidentally deleting data** during a "Compose upgrade". In addition, `docker compose pull` does not automatically replace running containers, and `restart` does not apply new images or configurations. A safe migration procedure must therefore separate **changing the CLI/model format**, **changing image versions**, and **changing databases/schemas**.
 
-Bài này thuộc chương **Bảo trì và nâng cấp** của module **DEVOPS_DOCKER_COMPOSE**, hướng đến việc khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck, secrets và kiểm thử tích hợp có thể tái tạo. Ta sẽ so sánh Compose V1/V2, lập danh sách rủi ro khi chuyển, kiểm tra bằng `config` và thực hành một lab dùng **hai file cấu hình** (mẫu cũ và mẫu mới) cho cùng stack **Nginx + Alpine smoke test + named volume**. Lab giữ **project name cố định** để xác nhận dữ liệu không bị mất qua lần đổi file.
+This lesson belongs to the **Maintenance and Upgrades** chapter of module **DEVOPS_DOCKER_COMPOSE**, focusing on declaring and operating multi-container applications with services, networks, volumes, environment variables, healthchecks, secrets, and reproducible integration testing. We will compare Compose V1/V2, build a migration risk checklist, inspect models with `config`, and practice a lab using **two config files** (legacy style and modern style) for the same **Nginx + Alpine smoke test + named volume** stack. The lab keeps a **fixed project name** to confirm data is never lost across the file switch.
 
-> **Phạm vi:** Compose V1 là chương trình standalone cũ, chủ yếu viết bằng Python, và không còn được Docker duy trì như dòng Compose hiện hành. Compose V2 là CLI plugin dùng dạng lệnh `docker compose`, đi theo **Compose Specification**. Tính năng và cờ cụ thể còn phụ thuộc bản plugin đang cài; không có bảo đảm rằng mọi file cũ đều tương thích 100% chỉ vì `docker compose config` trả về exit 0. Bài thực hành **không cần cài V1** và không chạy những thao tác phá dữ liệu production.
+> **Scope:** Compose V1 was the legacy standalone program, primarily written in Python, and is no longer maintained by Docker as the active Compose line. Compose V2 is the CLI plugin invoked via `docker compose`, following the **Compose Specification**. Specific features and flags depend on the installed plugin version; there is no guarantee every legacy file is 100% compatible merely because `docker compose config` exits 0. The lab **does not require installing V1** and performs no destructive production data operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện một workflow đang dùng `docker-compose` V1 standalone hay `docker compose` V2 plugin.
-2. Giải thích vì sao trường `version:` ở cấp đầu file nay bị xem là **obsolete** và không còn chọn một schema Compose riêng như cách hiểu từ thời V1.
-3. Phân biệt tên **project**, **service** và **container**; hiểu tác động của việc đổi dấu gạch dưới (`_`) sang dấu gạch nối (`-`) trong tên container được Compose sinh.
-4. Rà soát các file `docker-compose.yml`, `compose.yaml`, `docker-compose.override.yml`, `compose.override.yaml`, các file `-f` và đường dẫn tương đối mà không nhầm thứ tự ghép.
-5. Xác định trước những giá trị nội suy từ shell, `.env`, `--env-file`, `env_file:`, `COMPOSE_PROJECT_NAME` và `COMPOSE_PROFILES`.
-6. Đánh giá lại `depends_on`, `healthcheck`, `ports`, `volumes`, `networks`, `secrets`, `deploy`, `profiles`, `build` và các trường kế thừa có thể gây drift.
-7. Biết rằng `config --quiet` là kiểm tra **mô hình tĩnh**, còn kiểm tra trạng thái thực tế cần `ps`, logs, mount inspection và smoke/integration test.
-8. Giữ lại đúng named volume, không tạo project dữ liệu mới ngoài ý muốn và không sử dụng `down -v` như một bước migration.
-9. Thực hiện quy trình nâng cấp có kiểm soát: kiểm kê → chụp mốc/backup → chuẩn hóa model → dry-run → test → áp dụng → đối chiếu → rollback.
-10. Tạo checklist chấp nhận thay đổi và runbook dành cho CI, development, staging hoặc single-host deployment.
+1. Identify whether a workflow uses standalone V1 `docker-compose` or the V2 plugin `docker compose`.
+2. Explain why the top-level `version:` field is now considered **obsolete** and no longer selects a separate Compose schema as understood in the V1 era.
+3. Distinguish **project**, **service**, and **container** names; understand the impact of underscores (`_`) changing to hyphens (`-`) in Compose-generated container names.
+4. Audit `docker-compose.yml`, `compose.yaml`, `docker-compose.override.yml`, `compose.override.yaml`, `-f` files, and relative paths without mixing up merge order.
+5. Determine interpolated values beforehand from the shell, `.env`, `--env-file`, `env_file:`, `COMPOSE_PROJECT_NAME`, and `COMPOSE_PROFILES`.
+6. Re-evaluate `depends_on`, `healthcheck`, `ports`, `volumes`, `networks`, `secrets`, `deploy`, `profiles`, `build`, and inherited fields that can cause drift.
+7. Recognize that `config --quiet` checks the **static model**, whereas verifying live state requires `ps`, logs, mount inspection, and smoke/integration tests.
+8. Retain the exact named volume, avoid creating a new data project unintentionally, and never use `down -v` as a migration step.
+9. Execute a controlled upgrade workflow: inventory → snapshot/backup → normalize model → dry-run → test → apply → verify → rollback.
+10. Create an acceptance checklist and runbook for CI, development, staging, or single-host deployments.
 
-**Chuẩn bị lab:** Docker Engine/Docker Desktop và Compose V2 plugin; quyền tải image `docker.io/library/nginx:stable-alpine`, `docker.io/library/alpine:3.20`; shell trên Linux/macOS/WSL hoặc PowerShell. Không cần Dockerfile, cơ sở dữ liệu hoặc mật khẩu. Lab mở HTTP tại `127.0.0.1:8096` và chỉ tạo named volume dữ liệu giả, có thể xóa khi xác nhận đúng project.
+**Lab prerequisites:** Docker Engine/Docker Desktop with the Compose V2 plugin; permission to pull `docker.io/library/nginx:stable-alpine` and `docker.io/library/alpine:3.20`; a shell on Linux/macOS/WSL or PowerShell. No Dockerfile, database, or password is required. The lab exposes HTTP at `127.0.0.1:8096` and creates only a dummy-data named volume that can be deleted after verifying the exact project.
 
-## 2. V1 và V2: thay lệnh, không chỉ thay tên file
+## 2. V1 and V2: Changing Commands, Not Just Filenames
 
-### 2.1. Nhận diện chương trình đang chạy
+### 2.1. Identify Which Binary Is Running
 
-| Nội dung | Compose V1 | Compose V2 |
+| Aspect | Compose V1 | Compose V2 |
 | --- | --- | --- |
-| Cách gọi thường gặp | `docker-compose up -d` | `docker compose up -d` |
-| Phân phối | Chương trình standalone cũ | Plugin của Docker CLI |
-| Trạng thái hỗ trợ | Dòng cũ, không còn được duy trì | Dòng Compose hiện hành được Docker phát triển |
-| Mô hình YAML | Từng chịu ảnh hưởng mạnh của định dạng `version: "2.x"/"3.x"` | Dựa trên Compose Specification hiện hành |
-| Tên container sinh tự động | Thường dùng `project_service_1` | Thường dùng `project-service-1` |
-| Khả năng mở rộng lệnh | Phụ thuộc phiên bản V1 đã cài | Các cờ/tính năng mới hơn phụ thuộc phiên bản V2 plugin |
-| Đối tượng thao tác | Docker Engine qua Compose | Docker Engine qua Docker CLI/plugin |
+| Common invocation | `docker-compose up -d` | `docker compose up -d` |
+| Distribution | Legacy standalone program | Docker CLI plugin |
+| Support status | Legacy line, no longer maintained | Active Compose line developed by Docker |
+| YAML model | Strongly shaped by `version: "2.x"/"3.x"` formats | Based on the modern Compose Specification |
+| Auto-generated container names | Typically `project_service_1` | Typically `project-service-1` |
+| Command extensibility | Depends on installed V1 version | Newer flags/features depend on V2 plugin version |
+| Target | Docker Engine via Compose | Docker Engine via Docker CLI/plugin |
 
-Kiểm tra thực tế:
+Actual check:
 
 ```bash
 docker compose version
 docker version
 ```
 
-Nếu máy có cả hai, có thể kiểm tra **chỉ phiên bản**, không tạo container:
+If both exist on the machine, check **version only** without creating containers:
 
 ```bash
 docker-compose version
 ```
 
-Lệnh `docker-compose` có thể không tồn tại; trên một số máy nó có thể là **wrapper/Compose Switch** chuyển sang V2 chứ không phải chương trình V1 thật. Vì vậy **không suy từ dấu gạch nối trong lệnh rằng đây chắc chắn là V1**; xem output phiên bản và cách nó được cài.
+The `docker-compose` command may not exist; on some machines it may be a **wrapper/Compose Switch** forwarding to V2 rather than real V1. Thus **do not infer from the hyphen in the command that it is definitely V1**; check the version output and how it was installed.
 
-### 2.2. Bảng đổi lệnh cơ bản
+### 2.2. Basic Command Mapping Table
 
-| Thao tác | Dạng cũ thường gặp | Dạng V2 |
+| Operation | Common Legacy Form | V2 Form |
 | --- | --- | --- |
-| Kiểm tra config | `docker-compose config` | `docker compose config` |
-| Khởi động stack | `docker-compose up -d` | `docker compose up -d` |
-| Tải image | `docker-compose pull` | `docker compose pull` |
+| Validate config | `docker-compose config` | `docker compose config` |
+| Start stack | `docker-compose up -d` | `docker compose up -d` |
+| Pull images | `docker-compose pull` | `docker compose pull` |
 | Build service | `docker-compose build api` | `docker compose build api` |
-| Xem service/container | `docker-compose ps` | `docker compose ps` |
-| Xem logs | `docker-compose logs -f api` | `docker compose logs -f api` |
-| Vào container | `docker-compose exec api sh` | `docker compose exec api sh` |
-| Chạy one-off job | `docker-compose run --rm test` | `docker compose run --rm test` |
-| Dừng và dọn stack | `docker-compose down` | `docker compose down` |
+| List services/containers | `docker-compose ps` | `docker compose ps` |
+| View logs | `docker-compose logs -f api` | `docker compose logs -f api` |
+| Enter container | `docker-compose exec api sh` | `docker compose exec api sh` |
+| Run one-off job | `docker-compose run --rm test` | `docker compose run --rm test` |
+| Stop and clean up stack | `docker-compose down` | `docker compose down` |
 
-**Quan trọng:** bảng chỉ là chuyển đổi thao tác phổ biến. Không đảm bảo mọi **cờ dòng lệnh**, format output, exit code phụ, environment variable hoặc hành vi mặc định đều giống hệt. Các script parse output bằng `grep`/regex hoặc dùng cờ ít gặp phải được kiểm thử theo phiên bản V2 cụ thể.
+**Important:** This table only maps common operations. There is no guarantee every **CLI flag**, output format, secondary exit code, environment variable, or default behavior is identical. Scripts parsing output with `grep`/regex or using uncommon flags must be tested against the target V2 version.
 
-### 2.3. Đổi CLI không có nghĩa đổi Docker Engine
+### 2.3. Changing the CLI Does Not Change the Docker Engine
 
-Compose V2 kết nối tới Docker Engine theo Docker context/host được cấu hình. Trước khi dùng lệnh đụng dữ liệu:
+Compose V2 connects to the Docker Engine selected by the active Docker context/host. Before running commands touching data:
 
 ```bash
 docker context show
@@ -80,22 +80,22 @@ docker context ls
 docker info
 ```
 
-Nếu CLI bỗng trỏ đến **remote daemon** hoặc context Docker Desktop khác, bạn có thể thấy “project trống” và nghĩ đã mất dữ liệu. Thực ra named volume cũ còn nằm trên daemon khác. Đừng vội tạo database mới hoặc chạy cleanup; hãy xác nhận **daemon, project name và nguồn mount thực tế**.
+If the CLI suddenly points to a **remote daemon** or a different Docker Desktop context, you might see an "empty project" and think data was lost. In reality, the old named volume still resides on the other daemon. Do not rush to initialize a new database or run cleanup; verify the **daemon, project name, and actual mount source**.
 
-## 3. Rà soát file YAML trước khi đổi
+## 3. Audit YAML Files Before Changing Anything
 
-### 3.1. Tên file cũ vẫn có thể được chấp nhận
+### 3.1. Legacy Filenames Are Still Accepted
 
-Các tên thường gặp:
+Common filenames:
 
-- `docker-compose.yml` hoặc `docker-compose.yaml`: tên phổ biến của workflow cũ.
-- `compose.yaml` hoặc `compose.yml`: cách đặt tên Compose mới được ưu tiên.
-- `docker-compose.override.yml` và `compose.override.yaml`: file bổ sung cho môi trường cục bộ trong một số quy trình.
-- `compose.dev.yaml`, `compose.prod.yaml`, `ci.yaml`: overlay được chọn qua `-f` hoặc biến môi trường.
+- `docker-compose.yml` or `docker-compose.yaml`: common names in legacy workflows.
+- `compose.yaml` or `compose.yml`: preferred modern Compose naming.
+- `docker-compose.override.yml` and `compose.override.yaml`: supplemental files for local environments in some workflows.
+- `compose.dev.yaml`, `compose.prod.yaml`, `ci.yaml`: overlays selected via `-f` or environment variables.
 
-V2 vẫn có khả năng đọc các tên file cũ quen thuộc. **Không cần rename tất cả trước khi kiểm tra hành vi.** Nếu trong cùng thư mục có **cả tên mới và tên cũ**, cần biết Compose đang chọn file nào theo thứ tự tìm kiếm hoặc dùng `-f` tường minh để tránh trường hợp chạy nhầm file.
+V2 can still read the familiar legacy filenames. **You do not need to rename everything before testing behavior.** If a directory holds **both new and old filenames**, know which file Compose selects by search order or pass `-f` explicitly to avoid picking the wrong file.
 
-Ví dụ lệnh minh bạch:
+Explicit command example:
 
 ```bash
 docker compose \
@@ -104,11 +104,11 @@ docker compose \
   config --quiet
 ```
 
-Trước khi chạy trên production, phải kiểm tra cả hai file **thực sự tồn tại**, được ghép theo đúng thứ tự và chính sách path/biến có phù hợp.
+Before running in production, verify both files **actually exist**, are merged in the intended order, and have suitable path/variable policies.
 
-### 3.2. Trường version: obsolete nhưng không tự thay cấu trúc
+### 3.2. The `version` Field: Obsolete Yet Does Not Restructure Anything by Itself
 
-File V1 thường thấy:
+A typical V1 file:
 
 ```yaml
 version: "3.8"
@@ -118,7 +118,7 @@ services:
     image: example/api:1.0
 ```
 
-File theo Compose Specification có thể viết:
+A Compose Specification file can simply write:
 
 ```yaml
 services:
@@ -126,20 +126,20 @@ services:
     image: example/api:1.0
 ```
 
-Trong Compose V2 hiện hành, trường top-level `version:` là **obsolete/informative** và có thể bị cảnh báo khi parse; nó **không còn quyết định “dùng schema 3.8”**. Cách xử lý thường là bỏ trường đó **sau khi đã kiểm tra toàn model**, chứ không thay mọi cấu hình vì thấy số `3.8`.
+In modern Compose V2, top-level `version:` is **obsolete/informative** and may trigger a warning when parsed; it **no longer enforces "use schema 3.8"**. The usual cleanup is removing the field **after auditing the full model**, rather than rewriting every configuration just because `3.8` was present.
 
-**Không nhầm**:
+**Do not confuse**:
 
-- `version: "3.8"` ở root Compose YAML → legacy Compose file format marker.
-- Tag image `postgres:16-alpine` → phiên bản image/service, **không phải** phiên bản Compose.
-- `docker compose version` → phiên bản CLI plugin.
-- API version của Docker Engine → bề mặt giao tiếp tới daemon.
+- `version: "3.8"` at the root of Compose YAML → legacy Compose file format marker.
+- Image tag `postgres:16-alpine` → image/service version, **not** Compose version.
+- `docker compose version` → CLI plugin version.
+- Docker Engine API version → daemon communication surface.
 
-Việc xóa `version` **không tự sửa** `depends_on` sai, secret bị lộ, `deploy` không được thực thi như kỳ vọng, hoặc source mount trỏ nhầm path.
+Removing `version` **does not automatically fix** bad `depends_on`, leaked secrets, `deploy` settings that do not behave as expected, or mispointed source mounts.
 
-### 3.3. Top-level name đặt project một cách có chủ đích
+### 3.3. Top-Level `name` Sets the Project Intentionally
 
-Compose V2 hỗ trợ top-level `name:`:
+Compose V2 supports top-level `name:`:
 
 ```yaml
 name: inventory-app
@@ -149,62 +149,62 @@ services:
     image: example/api:1.0
 ```
 
-Đây là lựa chọn hữu ích khi project name đã được định nghĩa chính thức. Nhưng việc thêm `name: inventory-app` vào một cấu hình đang chạy dưới tên project khác có thể tạo **tập container/network/volume mới** khi không dùng `-p` override. Trước khi thêm, hãy tìm tên project cũ từ lệnh deploy/CI/label và quyết định giữ nguyên hay đổi có kế hoạch.
+This is helpful once the project name is officially defined. However, adding `name: inventory-app` to a configuration currently running under a different project name can create **a new set of containers/networks/volumes** when `-p` is not overriding it. Before adding it, check the existing project name in deploy scripts/CI/labels and decide whether to preserve it or migrate intentionally.
 
-## 4. Project name và tên container: rủi ro lớn nhất khi migration
+## 4. Project Name and Container Names: The Biggest Migration Risk
 
-### 4.1. Quy tắc chọn project name
+### 4.1. Project Name Resolution Rules
 
-Trong V2, các nguồn thường được ưu tiên theo thứ tự:
+In V2, sources typically follow this priority order:
 
-1. Tùy chọn CLI `-p PROJECT`.
-2. Biến `COMPOSE_PROJECT_NAME`.
-3. Top-level `name:` trong Compose model (với nhiều `-f`, giá trị hợp lệ từ cấu hình cuối theo quy tắc merge).
-4. Tên thư mục project, với chi tiết tùy cách chọn file/project directory.
-5. Tên thư mục làm việc trong trường hợp không có file được chỉ định theo cách thông thường.
+1. CLI option `-p PROJECT`.
+2. Environment variable `COMPOSE_PROJECT_NAME`.
+3. Top-level `name:` in the Compose model (with multiple `-f`, the effective value from the final merged config per merge rules).
+4. Project directory name, with details depending on how files/project directory are selected.
+5. Current working directory name when no file is specified in the usual way.
 
-**Giữ ổn định project name** là biện pháp đơn giản nhất để tránh vô tình đổi tên các tài nguyên do Compose quản lý:
+**Keeping the project name stable** is the simplest way to avoid accidentally renaming Compose-managed resources:
 
 ```bash
 docker compose -p inventory-prod -f compose.yaml ps -a
 ```
 
-Khi chạy CI song song, mỗi run nên dùng **project name riêng**. Khi chuyển **một stack production đã có dữ liệu**, lại cần giữ **đúng project name hiện tại** trừ khi có kế hoạch di chuyển dữ liệu.
+In parallel CI runs, each run should use **its own unique project name**. When migrating **a production stack with live data**, you must keep **the exact existing project name** unless a data migration plan exists.
 
-### 4.2. Tên tài nguyên khác nhau ra sao?
+### 4.2. How Resource Names Differ
 
-Ví dụ project `inventory-prod`, service `api`:
+Example project `inventory-prod`, service `api`:
 
 ```text
-Compose V1 thường thấy: inventory-prod_api_1
-Compose V2 thường thấy: inventory-prod-api-1
-Service DNS trên network: api
-Named volume mặc định: inventory-prod_dbdata
+Typical Compose V1: inventory-prod_api_1
+Typical Compose V2: inventory-prod-api-1
+Service DNS on network: api
+Default named volume: inventory-prod_dbdata
 ```
 
-Đây là ví dụ về **quy ước tên được tạo**, không phải cam kết mọi tài nguyên đều có tên chính xác như dòng minh họa. Docker labels, project name, top-level `volumes.*.name`, `external: true`, container rename và phiên bản công cụ có thể làm tên thực tế khác.
+These are examples of **generated naming conventions**, not a guarantee every resource follows those exact strings. Docker labels, project names, top-level `volumes.*.name`, `external: true`, container renames, and tool versions can change actual names.
 
-**Ảnh hưởng vận hành:**
+**Operational impacts:**
 
-- Script gọi `docker exec inventory-prod_api_1 ...` có thể hỏng sau migration.
-- Monitor, log collector hoặc allowlist dựa vào tên chứa dấu `_` có thể không tìm thấy container mới.
-- Quy tắc mạng dùng hostname chứa dấu `_` không thân thiện với quy tắc DNS hostname; V2 thường dùng dấu `-`.
-- Nếu đổi project name ngoài ý muốn, network/volume theo project có thể mang tên khác; database nhìn như “mới tinh”.
+- Scripts calling `docker exec inventory-prod_api_1 ...` can break after migration.
+- Monitors, log collectors, or allowlists matching names with underscores (`_`) may fail to find new containers.
+- Networking rules using hostnames with `_` are unfriendly to DNS hostname conventions; V2 prefers hyphens (`-`).
+- If the project name shifts unintentionally, project-scoped networks/volumes receive new names, making the database look "brand new".
 
-**Ưu tiên service DNS** (ví dụ `http://api:8000` từ container cùng network), Compose CLI có `-p/-f` rõ ràng, hoặc Docker labels để tìm container thay vì hard-code tên tự sinh.
+**Prefer service DNS** (e.g., `http://api:8000` from a container on the same network), explicit `-p/-f` Compose CLI calls, or Docker labels to locate containers instead of hardcoding generated names.
 
-### 4.3. Cờ compatibility không phải chiến lược dài hạn
+### 4.3. Compatibility Flags Are Not a Long-Term Strategy
 
-Một số bản Compose V2 có tùy chọn compatibility như `--compatibility` hoặc biến `COMPOSE_COMPATIBILITY` để hỗ trợ một phần hành vi cũ, bao gồm naming trong những tình huống phù hợp. Nhưng:
+Some Compose V2 releases offer compatibility options like `--compatibility` or `COMPOSE_COMPATIBILITY` to emulate parts of legacy behavior, including naming in applicable cases. However:
 
-- Phạm vi/cách hoạt động phụ thuộc phiên bản plugin.
-- Không bảo đảm giữ nguyên mọi sự khác biệt V1/V2.
-- Không khắc phục thay đổi project name, image, volume source hoặc logic ứng dụng.
-- Có thể làm debt kéo dài nếu toàn bộ scripts vẫn phụ thuộc tên container cụ thể.
+- Scope and behavior depend on the plugin version.
+- Not every V1/V2 difference is preserved.
+- It does not fix changed project names, images, volume sources, or application logic.
+- It prolongs technical debt if all scripts still rely on hardcoded container names.
 
-Giải pháp bền vững là **loại bỏ giả định container name khỏi automation** hoặc thay bằng service discovery/labels/Compose commands. Chỉ dùng compatibility như biện pháp chuyển tiếp **sau khi xác minh hỗ trợ** và có kế hoạch loại bỏ.
+The sustainable solution is **removing container-name assumptions from automation** and replacing them with service discovery, labels, or Compose commands. Use compatibility mode only as a temporary bridge **after verifying support** and with a sunset plan.
 
-### 4.4. container_name không giải quyết bài toán scale
+### 4.4. `container_name` Breaks Scaling
 
 ```yaml
 services:
@@ -213,13 +213,13 @@ services:
     container_name: fixed-api
 ```
 
-Với `container_name` cố định, Compose không thể scale service thành nhiều container cùng một tên. Đừng thêm `container_name` cho mọi service chỉ để “giữ được tên V1”; đây là thay đổi kiến trúc gây giới hạn và có thể đụng tên với project khác.
+With a fixed `container_name`, Compose cannot scale the service to multiple replicas sharing one name. Never add `container_name` to every service just to "preserve V1 names"; that architectural change restricts scaling and risks name collisions across projects.
 
-## 5. Volumes, networks và dữ liệu bền vững: kiểm kê trước khi thao tác
+## 5. Volumes, Networks, and Persistent Data: Inventory Before Acting
 
-Trong migration thực tế, điều cần bảo vệ là **state**, không phải các container có thể tạo lại.
+In a real migration, what must be protected is **state**, not replaceable containers.
 
-### 5.1. Phân biệt source nào được Compose quản lý
+### 5.1. Distinguish Sources Managed by Compose
 
 ```yaml
 services:
@@ -233,28 +233,28 @@ volumes:
   db-data:
 ```
 
-- `db-data` là **named volume logical source**; tên tài nguyên thực thường có prefix project.
-- `./config/postgres.conf` là **bind source** trên host/daemon, chịu quy tắc relative path.
-- Thư mục dữ liệu của database **không phải** môi trường có thể xóa rồi tự khôi phục khi image vừa cập nhật.
-- `docker compose down` thông thường dọn container/network nhưng giữ named volume; `down -v` có thể **xóa named volume**.
+- `db-data` is a **logical named volume source**; the physical resource name usually carries a project prefix.
+- `./config/postgres.conf` is a **bind mount source** on the host/daemon, subject to relative path rules.
+- The database data directory **is not** ephemeral scratch space that can be wiped and regenerated on an image bump.
+- Standard `docker compose down` cleans up containers/networks while keeping named volumes; `down -v` can **delete named volumes**.
 
-### 5.2. Việc thay project name có thể giống như “mất dữ liệu”
+### 5.2. Changing Project Name Can Look Like "Data Loss"
 
-Ví dụ một project cũ dùng:
+Suppose an old project used:
 
 ```text
 oldproject_db-data
 ```
 
-Sau khi chạy V2 với project name mới, Compose có thể tạo:
+After running V2 with a new project name, Compose may create:
 
 ```text
 newproject_db-data
 ```
 
-DB mới thấy data directory trống và tự khởi tạo cluster khác. Dữ liệu cũ **có thể vẫn tồn tại trong volume cũ**, chỉ là container mới đang mount volume khác. **Đừng chạy `down -v`, `volume prune` hoặc backup/restore tùy tiện** khi chưa tìm được volume thực.
+The new DB sees an empty data directory and initializes a fresh cluster. The old data **still sits inside the old volume**; the new container is simply mounting a different volume. **Never run `down -v`, `volume prune`, or ad hoc backup/restore** before locating the real volume.
 
-Để quan sát project và volume trước khi migration:
+To inspect project and volumes prior to migration:
 
 ```bash
 docker compose -p oldproject -f docker-compose.yml ps -a
@@ -262,16 +262,16 @@ docker volume ls
 docker network ls
 ```
 
-Với container ID thực tế, có thể xem mounts:
+With an actual container ID, inspect its mounts:
 
 ```bash
 docker inspect <DB_CONTAINER_ID> \
   --format '{{range .Mounts}}{{println .Type .Name .Source .Destination .RW}}{{end}}'
 ```
 
-**Không đoán** mount source từ đường dẫn trong YAML khi đang có dữ liệu thật; hãy đối chiếu cả cấu hình và container thực tế.
+**Never guess** mount sources solely from YAML paths when live data exists; cross-check both config and running containers.
 
-### 5.3. External volume và tên tường minh
+### 5.3. External Volumes and Explicit Names
 
 ```yaml
 volumes:
@@ -280,33 +280,33 @@ volumes:
     name: company-db-data
 ```
 
-`external: true` nghĩa là Compose tham chiếu tới volume đã tồn tại, **không tạo** và không tự xóa nó bằng `down -v`. Trái lại, nếu đổi từ named volume project-scoped sang external với tên cố định, bạn đang đổi **nguồn dữ liệu được mount**. Cần có bước di chuyển/backup/restore và kiểm tra quyền, không chỉ sửa YAML.
+`external: true` tells Compose to reference an existing volume, **not create it** and not remove it via `down -v`. Conversely, switching from a project-scoped named volume to an external fixed-name volume changes **the mounted data source**. That requires data migration/backup/restore and permission checks, not just a YAML edit.
 
-Một cùng tên external volume có thể bị nhiều project dùng chung và gây xung đột dữ liệu. External cũng **không tự bảo đảm** volume hỗ trợ nhiều host hoặc nhiều writer an toàn.
+A single external volume name can also be shared by multiple projects and cause data corruption. External declarations **do not automatically guarantee** multi-host or multi-writer safety.
 
-### 5.4. Mạng nội bộ và service name
+### 5.4. Internal Networks and Service Names
 
-Compose vẫn cung cấp DNS service discovery trên project network. Các client nên gọi `db:5432` hoặc `api:8000` thay vì IP container hay tên container tự sinh.
+Compose still provides DNS service discovery on project networks. Clients should connect to `db:5432` or `api:8000` rather than container IPs or generated container names.
 
-Rà soát:
+Audit:
 
-- `networks:` mặc định và mạng custom, `external: true` nếu dùng chung.
-- `aliases:` bị trùng tên giữa service hoặc giữa project.
-- `network_mode: host`, `links:`, `external_links:` kế thừa có thể gây phụ thuộc vào host/network.
-- Firewall, published ports và chỗ kết thúc TLS.
-- IP/hostname hard-code trong script cũ, healthcheck, Nginx upstream hoặc monitoring.
+- Default and custom `networks:`, plus `external: true` where shared.
+- Duplicate `aliases:` across services or projects.
+- Legacy `network_mode: host`, `links:`, `external_links:` creating host/network dependencies.
+- Firewalls, published ports, and TLS termination points.
+- Hardcoded IPs/hostnames in old scripts, healthchecks, Nginx upstreams, or monitoring.
 
-Đừng thay `container_name` hoặc service DNS chỉ để khớp output của một lệnh `ps`.
+Never change `container_name` or service DNS merely to match a `ps` output format.
 
-## 6. Ghép nhiều file và đường dẫn tương đối
+## 6. Merging Multiple Files and Relative Paths
 
-Trong nhiều dự án cũ, một stack được dựng bằng:
+Many legacy projects launch stacks with:
 
 ```bash
 docker-compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
-Khi chuyển, cần giữ **thứ tự -f**:
+When migrating, preserve **the exact `-f` order**:
 
 ```bash
 docker compose \
@@ -315,25 +315,25 @@ docker compose \
   config --quiet
 ```
 
-### 6.1. Không phải mọi kiểu YAML ghép theo cùng quy tắc
+### 6.1. Not All YAML Types Merge by the Same Rule
 
-| Kiểu dữ liệu Compose | Quy tắc thường gặp | Điều dễ gây drift |
+| Compose Data Type | Typical Rule | Common Source of Drift |
 | --- | --- | --- |
-| Giá trị đơn (*scalar*) | Giá trị trong file sau ghi đè trước | `image`, `restart`, `read_only` bị đổi |
-| Mapping | Merge theo key/đệ quy tùy schema | `environment`, `labels` có key mới/cũ |
-| Sequence | Thường cộng thêm, có ngoại lệ | Hai bộ `ports`/`dns`/mounts có thể cùng tồn tại |
-| `command`, `entrypoint`, `healthcheck.test` | Có ngữ nghĩa thay thế chuyên biệt | Command không ghép hai phần như list thường |
-| `ports` | Có quy tắc nhận diện tài nguyên riêng | Published port cũ có thể không bị “thay” như kỳ vọng |
-| `volumes` trong service | Target mount là thành phần quan trọng của merge | Thay source cùng target có thể làm DB trỏ sang dữ liệu khác |
-| `!reset`, `!override` | Tag Compose hỗ trợ ở những version tương ứng | Không nên dùng nếu plugin bản đích chưa hỗ trợ |
+| Scalar values | Later file overrides earlier file | `image`, `restart`, `read_only` silently changed |
+| Mappings | Key-by-key / recursive merge per schema | `environment`, `labels` retain old keys alongside new ones |
+| Sequences | Usually appended, with exceptions | Two sets of `ports`/`dns`/mounts coexist |
+| `command`, `entrypoint`, `healthcheck.test` | Specialized replacement semantics | Commands do not concatenate two fragments like ordinary lists |
+| `ports` | Resource-identity matching rules | Old published ports may remain instead of being "replaced" |
+| Service `volumes` | Mount target is a key merge identifier | Swapping source on the same target can point DB at different data |
+| `!reset`, `!override` | Compose tags supported in corresponding versions | Do not use if target plugin version lacks support |
 
-**Không đoán merge từ cách trình bày YAML.** Kiểm tra **model đã ghép** bằng `docker compose config` và đặc biệt rà soát `ports`/`volumes`/`command`/`healthcheck`.
+**Never guess merge outcomes from YAML indentation.** Inspect the **merged model** using `docker compose config`, paying close attention to `ports`/`volumes`/`command`/`healthcheck`.
 
-### 6.2. Đường dẫn source được tính theo cấu hình cơ sở
+### 6.2. Source Paths Resolve Relative to the Base Configuration
 
-Khi dùng nhiều `-f` thông thường, các đường dẫn tương đối được diễn giải theo **file Compose cơ sở/đầu tiên** theo quy tắc Compose, không nhất thiết theo chính overlay đã chứa dòng mount đó. Vì vậy di chuyển file từ `deploy/` về root hoặc đảo thứ tự `-f` có thể làm bind source/build context khác.
+When using multiple `-f` flags normally, relative paths resolve against **the base/first Compose file** per Compose rules, not necessarily relative to the overlay file containing the mount line. Moving a file out of `deploy/` to root or reversing `-f` order can therefore change bind sources or build contexts.
 
-Ví dụ:
+Example:
 
 ```text
 repo/
@@ -343,23 +343,23 @@ repo/
 └── source/
 ```
 
-Nếu `prod.yaml` khai `./source:/app`, bạn không nên tự hiểu đó là `repo/deploy/source` khi `compose.yaml` là file cơ sở. Hãy xem output đã chuẩn hóa và chạy test mount. Với tính năng `include` hiện đại, quy tắc xử lý path có thể khác với `-f` merge cổ điển; cần xem tài liệu/tối thiểu phiên bản plugin trước khi thay cơ chế kế thừa.
+If `prod.yaml` declares `./source:/app`, do not assume it means `repo/deploy/source` when `compose.yaml` is the base file. Inspect normalized `config` output and test the mount. With modern `include`, path resolution rules can differ from classic `-f` merging; check documentation and minimum plugin version before changing inheritance mechanisms.
 
-### 6.3. Đổi tên file và thứ tự auto-discovery
+### 6.3. Renaming Files and Auto-Discovery Precedence
 
-Nếu vừa giữ `docker-compose.yml` vừa thêm `compose.yaml`:
+If you keep `docker-compose.yml` while adding `compose.yaml`:
 
-- Một lần `docker compose up` không có `-f` có thể chọn file khác với script cũ.
-- Một file override được tự động phát hiện có thể khác tên bạn tưởng.
-- CI dùng `COMPOSE_FILE` hoặc nhiều `-f` có thể không dùng file mới.
+- Running `docker compose up` without `-f` may pick a different file than old scripts did.
+- An auto-discovered override file may not match the filename you expect.
+- CI using `COMPOSE_FILE` or explicit `-f` flags may still read the old file.
 
-**Cách giảm rủi ro:** trong giai đoạn migration, gọi `-f` **tường minh** trong runbook/CI, chỉ xóa/rename file cũ sau khi kiểm tra tất cả môi trường và update automation.
+**Risk mitigation:** during migration, pass `-f` **explicitly** in runbooks and CI, and delete/rename legacy files only after verifying every environment and updating automation.
 
-## 7. Nội suy biến: .env không phải env_file
+## 7. Variable Interpolation: `.env` Is Not `env_file`
 
-Đây là một nguyên nhân gây lỗi “config pass nhưng dịch vụ kết nối sai DB”.
+This is a frequent cause of "config passes yet services hit the wrong DB".
 
-### 7.1. Biến để nội suy Compose model
+### 7.1. Variables for Compose Model Interpolation
 
 ```yaml
 services:
@@ -369,9 +369,9 @@ services:
       - "${HOST_PORT:-8080}:8000"
 ```
 
-Compose nội suy `API_TAG`, `HOST_PORT` ở thời điểm đọc model, từ các nguồn environment/`.env`/`--env-file` theo quy tắc của CLI. Lưu ý host port nội suy có thể mở rộng giao diện mạng theo cấu hình, nên **không xuất bản host port tùy tiện**.
+Compose interpolates `API_TAG` and `HOST_PORT` when parsing the model from shell environment, `.env`, or `--env-file` according to CLI rules. Note that interpolated host ports can broaden network exposure depending on binding, so **never publish host ports carelessly**.
 
-### 7.2. env_file truyền biến vào container
+### 7.2. `env_file` Passes Variables Into Containers
 
 ```yaml
 services:
@@ -381,21 +381,21 @@ services:
       - ./config/api.env
 ```
 
-`env_file:` cấp biến **cho container của service**; nó không đồng nghĩa mọi key trong file đó tự được dùng để nội suy toàn bộ model Compose. Ngược lại, `.env` dùng cho interpolation **không nhất thiết tự xuất hiện trong container** trừ khi được khai qua `environment` hoặc `env_file`.
+`env_file:` supplies variables **to the service container**; its keys are not automatically used to interpolate the Compose model itself. Conversely, `.env` used for interpolation **does not automatically enter containers** unless referenced via `environment` or `env_file`.
 
-| Cơ chế | Mục đích chính | Bẫy |
+| Mechanism | Primary Purpose | Pitfall |
 | --- | --- | --- |
-| Shell environment | Nguồn biến ưu tiên trong nhiều tình huống interpolation | CI có thể override `.env` ngoài ý muốn |
-| `.env` trong workflow Compose | Nội suy model/CLI và project settings | Không tự là secret manager |
-| `docker compose --env-file FILE` | Chọn file interpolation/env CLI theo cách hỗ trợ | Path/file được đọc tùy cwd/project context |
-| `services.api.environment` | Khai biến runtime vào container | Giá trị nhạy cảm có thể lộ qua config/inspect |
-| `services.api.env_file` | Đưa file env vào container | Không đương nhiên thay `--env-file` |
-| `COMPOSE_PROJECT_NAME` | Định danh project khi gọi Compose | Có thể vô tình đổi tên volumes/network |
-| `COMPOSE_PROFILES` | Chọn optional services theo profile | CI/test có thể bật thêm tool/DB migration job |
+| Shell environment | High-precedence variable source in many interpolation scenarios | CI can unexpectedly override `.env` |
+| `.env` in Compose workflow | Model/CLI interpolation and project settings | Not a secret manager |
+| `docker compose --env-file FILE` | Explicitly chooses interpolation/CLI env file | Path/file resolution depends on cwd/project context |
+| `services.api.environment` | Declares runtime container variables | Sensitive values may leak via `config`/`inspect` |
+| `services.api.env_file` | Injects an env file into the container | Does not automatically replace `--env-file` |
+| `COMPOSE_PROJECT_NAME` | Sets project identity for Compose calls | Can inadvertently rename volumes/networks |
+| `COMPOSE_PROFILES` | Enables optional profile services | CI/tests may unintentionally start tools/DB migration jobs |
 
-### 7.3. Dấu $$ khi shell cần nội suy bên trong container
+### 7.3. `$$` Escaping When the Shell Inside the Container Needs Interpolation
 
-Nếu viết script vào Compose YAML:
+If embedding a shell script in Compose YAML:
 
 ```yaml
 services:
@@ -409,38 +409,38 @@ services:
         echo "VALUE=$$MY_RUNTIME_VAR"
 ```
 
-Đoạn này **chỉ minh họa escaping**. Trong Compose, `$$` giúp truyền một dấu `$` đến command bên trong container, thay vì để Compose nội suy trước. Nếu cần một literal `$$` sau khi Compose xử lý, phải tính đến cả shell expansion; tốt nhất kiểm chứng với `config` và một job disposable.
+This snippet **illustrates escaping only**. In Compose, `$$` passes a literal `$` to the container command instead of letting Compose interpolate it first. If a literal `$$` is needed after Compose processing, account for container shell expansion as well; always verify with `config` and a disposable job.
 
-**Đừng đăng `docker compose config` ra log công khai**: output có thể chứa password/token đã được nội suy. Dùng `config --quiet` cho kiểm tra cú pháp trên CI và chỉ xuất mô hình đầy đủ vào nơi được kiểm soát khi cần so sánh.
+**Never dump `docker compose config` to public logs**: output may expose interpolated passwords/tokens. Use `config --quiet` for CI syntax checks and export full models only into restricted locations for comparisons.
 
-## 8. Rà soát từng nhóm thuộc tính dịch vụ
+## 8. Auditing Service Attribute Groups
 
-### 8.1. Checklist tương thích và hệ quả vận hành
+### 8.1. Compatibility and Operational Impact Checklist
 
-| Trường/cơ chế | Vấn đề cần kiểm tra khi sang V2 |
+| Field / Mechanism | What to Audit When Moving to V2 |
 | --- | --- |
-| `services.*.image` | Repository/tag/digest có đổi? Image có thực sự được pull và container được recreate chưa? |
-| `services.*.build` | Build context/path, Dockerfile, BuildKit, cache và base image khác V1 ra sao? |
-| `container_name` | Ràng buộc scale; xung đột trên host, phụ thuộc tên cố định |
-| `hostname`/`domainname` | Ứng dụng có dựa tên host cụ thể thay vì service DNS? |
-| `command`/`entrypoint` | Shell vs exec-form, quoting, env interpolation, executable path |
-| `environment`/`env_file` | Thứ tự ưu tiên, escaping, giá trị rỗng/undefined, file relative paths |
-| `ports`/`expose` | Host port collision, bind host IP, target port và service DNS |
-| `volumes`/`tmpfs` | Named/anonymous/bind, source/target, RO/RW, external, owner/permission |
-| `networks` | Default network, custom aliases, external resources và service discovery |
-| `depends_on` | **Thứ tự khởi động** khác **đợi ứng dụng ready**; xem long syntax và healthcheck |
-| `healthcheck` | Câu lệnh probe có tool trong image không? `CMD`/`CMD-SHELL`, timing, healthy/unhealthy |
-| `restart` | Engine restart policy cho container; không tự restart chỉ vì healthcheck unhealthy |
-| `profiles` | Optional services có bị bỏ qua hoặc vô tình chạy trong môi trường khác? |
-| `secrets`/`configs` | File-backed mounts, permission, ownership, lifecycle và tránh lộ giá trị |
-| `deploy` | Một số thuộc tính chỉ được hỗ trợ theo bối cảnh; đừng suy Swarm = local Compose |
-| `links`/`external_links`/`volumes_from` | Khả năng tương thích cũ và lý do còn dùng; thay bằng network/volume hiện đại khi phù hợp |
-| `privileged`/`cap_add`/`security_opt` | Quyền có bị mở rộng sau migration? Không “sửa nhanh” bằng privileged |
-| `logging` | Driver/rotation có áp dụng trên daemon không; tên log stream có đổi? |
-| `platform` | Multi-arch manifests, CPU khác trên CI runners, image pull/build đúng kiến trúc |
-| `develop`/`watch`/`include` | Chỉ dùng sau khi xác nhận phiên bản V2 hỗ trợ; không tự động có trong V1 |
+| `services.*.image` | Did repository/tag/digest change? Was the image pulled and container recreated? |
+| `services.*.build` | How do build context/path, Dockerfile, BuildKit, cache, and base images differ from V1? |
+| `container_name` | Scaling restrictions, host collisions, hardcoded name dependencies |
+| `hostname`/`domainname` | Does the app rely on specific hostnames instead of service DNS? |
+| `command`/`entrypoint` | Shell vs. exec form, quoting, env interpolation, executable path |
+| `environment`/`env_file` | Precedence, escaping, empty/undefined values, relative file paths |
+| `ports`/`expose` | Host port collisions, bound host IPs, target ports, and service DNS |
+| `volumes`/`tmpfs` | Named/anonymous/bind, source/target, RO/RW, external, ownership/permissions |
+| `networks` | Default network, custom aliases, external resources, and service discovery |
+| `depends_on` | **Startup order** vs. **application readiness**; inspect long syntax and healthchecks |
+| `healthcheck` | Does the image include the probe tool? `CMD`/`CMD-SHELL`, timings, healthy/unhealthy |
+| `restart` | Engine container restart policy; does not auto-restart merely because healthcheck turns unhealthy |
+| `profiles` | Are optional services skipped or unintentionally started in another environment? |
+| `secrets`/`configs` | File-backed mounts, permissions, ownership, lifecycle, and leak prevention |
+| `deploy` | Some attributes depend on context; never assume Swarm = local Compose |
+| `links`/`external_links`/`volumes_from` | Legacy compatibility and why still used; modernize to networks/volumes where appropriate |
+| `privileged`/`cap_add`/`security_opt` | Did permissions expand post-migration? Never "quick fix" with `privileged` |
+| `logging` | Do driver/rotation settings apply on the daemon? Did log stream names change? |
+| `platform` | Multi-arch manifests, differing CI runner CPUs, pulling/building matching architectures |
+| `develop`/`watch`/`include` | Use only after confirming V2 version support; unavailable in V1 |
 
-### 8.2. depends_on không tự bảo đảm readiness
+### 8.2. `depends_on` Does Not Guarantee Readiness
 
 Legacy:
 
@@ -454,7 +454,7 @@ services:
     image: postgres:16-alpine
 ```
 
-Short form `depends_on` chủ yếu quy định dependency và startup ordering; **không bảo đảm** PostgreSQL nhận query nghiệp vụ ngay lập tức. V2 hỗ trợ long syntax với điều kiện như:
+Short-form `depends_on` mainly sets dependency and startup order; it **does not guarantee** PostgreSQL is ready for business queries immediately. V2 supports long syntax with conditions such as:
 
 ```yaml
 services:
@@ -483,16 +483,16 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-**Đây là snippet minh họa, không phải lab runnable đầy đủ:** image API và secret file cần được cung cấp. Long syntax hữu ích khi startup cần chờ dependency healthy, nhưng:
+**This is an illustrative snippet, not a complete runnable lab:** the API image and secret file must be provided. Long syntax helps when startup must wait for a healthy dependency, yet:
 
-- Healthcheck `pg_isready` chỉ cho biết PostgreSQL sẵn sàng theo probe, không chứng minh bảng/schema đã migrate.
-- `depends_on` không thay retry/reconnect khi DB lỗi **sau lúc API đã chạy**.
-- Docker Engine không tự restart container chỉ vì healthcheck chuyển `unhealthy`.
-- Một số file cũ theo schema/version V1 có các hạn chế khác nhau với long syntax; đừng chuyển một lúc quá nhiều semantics mà không test.
+- `pg_isready` shows PostgreSQL accepts connections per the probe, not that tables/schemas are migrated.
+- `depends_on` does not replace retry/reconnect logic if the DB fails **after the API has started**.
+- Docker Engine does not automatically restart a container solely because its healthcheck becomes `unhealthy`.
+- Legacy files under older schemas/V1 versions vary in long-syntax support; never change too many semantics at once without testing.
 
-### 8.3. deploy không đồng nghĩa luôn có scheduler
+### 8.3. `deploy` Does Not Always Imply a Scheduler
 
-Một file cũ có thể khai:
+An older file may declare:
 
 ```yaml
 services:
@@ -505,17 +505,17 @@ services:
           memory: 512M
 ```
 
-Thuộc tính `deploy` xuất phát từ ngữ cảnh triển khai dịch vụ và **không phải lời hứa** rằng Compose local, Swarm và Kubernetes sẽ vận hành y hệt. Một số thuộc tính được hỗ trợ trong local Compose V2 và có thể phụ thuộc version/Engine. Hãy kiểm tra:
+The `deploy` attribute originates from service deployment contexts and **does not promise** identical behavior across local Compose, Swarm, and Kubernetes. Certain fields are supported in local Compose V2 depending on version/Engine. Verify:
 
-- Replica thực tế qua `docker compose ps -a`.
-- Memory/CPU limits thực thi qua `docker inspect` và `docker stats`.
-- Host ports/cùng `container_name` có ngăn scale không?
-- Tài nguyên có được xử lý theo mỗi container hay toàn service?
-- File này được dùng với `docker compose up` hay `docker stack deploy`?
+- Actual replicas via `docker compose ps -a`.
+- Enforced memory/CPU limits via `docker inspect` and `docker stats`.
+- Whether host ports or fixed `container_name` prevent scaling.
+- Whether resource limits apply per container or across the service.
+- Whether the file targets `docker compose up` or `docker stack deploy`.
 
-**Đừng chuyển tác vụ Swarm trực tiếp sang Compose local chỉ bằng sửa tên lệnh.** `docker stack deploy` là cơ chế khác, không hỗ trợ mọi trường Compose theo cùng cách; cần kế hoạch riêng.
+**Never migrate Swarm workloads directly to local Compose just by swapping command names.** `docker stack deploy` is a different mechanism and does not handle every Compose field identically; plan separately.
 
-### 8.4. Profiles có thể khiến một service biến mất hoặc chạy ngoài ý muốn
+### 8.4. Profiles Can Make a Service Disappear or Run Unexpectedly
 
 ```yaml
 services:
@@ -528,87 +528,87 @@ services:
     command: ["sh", "-c", "echo migration-placeholder"]
 ```
 
-Một service có profile chỉ chạy khi profile được kích hoạt hoặc **được gọi đích danh** theo semantics Compose. CI V1 cũ có thể không sử dụng profiles, còn V2 pipeline bật `COMPOSE_PROFILES=tools` ngoài ý muốn có thể chạy thêm job.
+A profiled service runs only when its profile is enabled or **when targeted explicitly** per Compose semantics. Legacy V1 CI may not have used profiles, while a V2 pipeline setting `COMPOSE_PROFILES=tools` inadvertently could run extra jobs.
 
-**Không đặt migration job hoặc tool có đặc quyền vào startup mặc định**. Rà soát tất cả profiles, thứ tự `-f` overlays và các lệnh `up`/`run` trong CI.
+**Never place migration jobs or privileged tools into default startup.** Audit all profiles, `-f` overlay order, and `up`/`run` commands in CI.
 
-### 8.5. Build và pull khác nhau
+### 8.5. `build` and `pull` Differ
 
-- `docker compose pull api` tải **image đã khai** khi thích hợp, nhưng không tự build lại Dockerfile.
-- `docker compose build --pull api` cố lấy base images phù hợp cho build, **không tự sửa bản pin digest cũ** trong Dockerfile.
-- `docker compose up -d --build api` build lại khi cần và áp dụng service, nhưng không đồng nghĩa image đã qua security gate.
-- `docker compose restart api` **không áp dụng cấu hình/image mới** chỉ vì file YAML hay registry tag đã đổi.
-- Khi image/container thay đổi, `up` có thể **recreate** container. Phải có kế hoạch với các service có state và những request đang xử lý.
+- `docker compose pull api` downloads the **declared image** when applicable, without rebuilding Dockerfiles.
+- `docker compose build --pull api` attempts to fetch updated base images for the build, **without updating pinned digests** inside the Dockerfile.
+- `docker compose up -d --build api` rebuilds as needed and applies the service, which does not imply the image passed security gates.
+- `docker compose restart api` **does not apply new configs/images** just because YAML or a registry tag changed.
+- When images/containers change, `up` can **recreate** containers. Plan for stateful services and in-flight requests.
 
-Khi thay V1 bằng V2, đối chiếu image ID/digest và build configuration thật thay vì chỉ xem “container running”.
+When replacing V1 with V2, verify actual image IDs/digests and build configs rather than checking only "container running".
 
-## 9. Quy trình migration an toàn cho một stack có dữ liệu
+## 9. Safe Migration Workflow for a Stateful Stack
 
-### 9.1. Trước khi thay đổi: kiểm kê mọi ràng buộc
+### 9.1. Before Changing Anything: Inventory All Constraints
 
-1. **Danh tính:** Docker context, hostname/daemon, project name đang dùng, Compose version V1 hiện hữu và V2 đích.
-2. **Nguồn model:** file chính, overrides, thứ tự `-f`, `COMPOSE_FILE`, `--project-directory`, CLI flags.
-3. **Runtime:** service/container hiện tại, image ID/digests, labels, published ports, networks, mount sources.
-4. **State:** named/external volumes, bind paths, database và file uploads, vị trí backup.
-5. **Env/secrets:** shell variables, `.env`, `env_file`, secret files và quyền truy cập.
-6. **Dependencies:** healthcheck/startup, migrations, queue/cache/network aliases, external services.
-7. **Automation:** CI, Makefile, systemd, cron, deployment scripts, monitoring, log collector, scripts parse tên container.
-8. **Chấp nhận rủi ro:** cửa sổ bảo trì, RTO/RPO, owner, khả năng restore và rollback.
+1. **Identity:** Docker context, hostname/daemon, active project name, existing V1 and target V2 Compose versions.
+2. **Model sources:** base file, overrides, `-f` order, `COMPOSE_FILE`, `--project-directory`, CLI flags.
+3. **Runtime:** current services/containers, image IDs/digests, labels, published ports, networks, mount sources.
+4. **State:** named/external volumes, bind paths, databases and file uploads, backup locations.
+5. **Env/secrets:** shell variables, `.env`, `env_file`, secret files, and permissions.
+6. **Dependencies:** healthchecks/startup, migrations, queue/cache/network aliases, external services.
+7. **Automation:** CI, Makefiles, systemd, cron, deploy scripts, monitoring, log collectors, scripts parsing container names.
+8. **Risk acceptance:** maintenance window, RTO/RPO, owners, restore capability, and rollback.
 
-Các lệnh chỉ đọc minh họa, **chọn đúng project/file**:
+Illustrative read-only commands, **using the exact project/file**:
 
 ```bash
 docker context show
 docker compose version
-docker compose -p <PROJECT_CU> -f docker-compose.yml ps -a
-docker compose -p <PROJECT_CU> -f docker-compose.yml config --quiet
+docker compose -p <OLD_PROJECT> -f docker-compose.yml ps -a
+docker compose -p <OLD_PROJECT> -f docker-compose.yml config --quiet
 docker volume ls
 docker network ls
 ```
 
-Các chuỗi `<PROJECT_CU>` là placeholder, không phải đối số có thể paste nguyên vào shell. Khi tham chiếu project đang chạy bằng V1, có thể dùng câu lệnh `docker-compose ps` chỉ khi V1 thực sự còn được cài, nhưng không nên phụ thuộc việc cài lại một chương trình đã không còn được duy trì.
+`<OLD_PROJECT>` is a placeholder, not a literal shell argument. When inspecting a stack started by V1, `docker-compose ps` can be used only if V1 is actually still installed, without relying on reinstalling an unmaintained tool.
 
-### 9.2. Backup và thời điểm bảo trì
+### 9.2. Backups and Maintenance Window
 
-Với database:
+For databases:
 
-- Có bản backup **nhất quán theo công cụ DB**; PostgreSQL thường dùng `pg_dump`/`pg_basebackup` theo nhu cầu, không copy PGDATA nóng tùy ý.
-- Đã thử restore ở nơi khác và biết thời gian/khối lượng dữ liệu mất tối đa.
-- Có snapshot/backup file upload và secret/config theo chính sách.
-- Không dựa vào `docker volume ls` như bằng chứng đã backup.
-- Không thực hiện đổi project/volume source cùng lúc với nâng DB major nếu không thật sự cần thiết.
+- Ensure a **DB-tool-consistent backup**; PostgreSQL typically uses `pg_dump`/`pg_basebackup` as appropriate, never ad hoc copying of a live PGDATA directory.
+- Have tested restoring elsewhere and know maximum acceptable data loss and recovery time.
+- Have snapshots/backups for uploaded files and policies for secrets/configs.
+- Never treat `docker volume ls` as proof of a backup.
+- Avoid changing project/volume sources at the same time as a DB major version upgrade unless strictly necessary.
 
-**Tách phạm vi:** ở lần migration CLI đầu, cố gắng **giữ nguyên image version, database schema, volume source và service topology**, chỉ sửa những yếu tố bắt buộc để tương thích. Các lần nâng dependency/image diễn ra ở change riêng sẽ dễ điều tra và rollback hơn.
+**Limit scope:** on the initial CLI migration, try to **keep image versions, database schema, volume sources, and service topology unchanged**, fixing only what is required for compatibility. Handling dependency/image upgrades in separate changes simplifies debugging and rollback.
 
-### 9.3. Hai vòng kiểm tra: model và runtime
+### 9.3. Two Verification Loops: Model and Runtime
 
 ```mermaid
 flowchart TD
   A["Inventory: daemon/project/volumes/images"] --> B["Backup + checkpoint + change review"]
-  B --> C["Chuẩn hóa file cho V2"]
+  B --> C["Normalize files for V2"]
   C --> D["docker compose config --quiet"]
-  D --> E["So sánh model/ports/mounts/env/depends_on"]
-  E --> F["Staging: up/recreate theo project an toàn"]
-  F --> G["Healthcheck + smoke/integration tests"]
-  G --> H{"Có đúng state và hành vi?"}
-  H -->|Có| I["Triển khai có kiểm soát + ghi bằng chứng"]
-  H -->|Không| J["Chặn cutover / rollback có kế hoạch"]
+  D --> E["Compare model/ports/mounts/env/depends_on"]
+  E --> F["Staging: up/recreate in safe project"]
+  F --> G["Healthchecks + smoke/integration tests"]
+  G --> H{"State and behavior correct?"}
+  H -->|Yes| I["Controlled rollout + record evidence"]
+  H -->|No| J["Block cutover / planned rollback"]
 ```
 
-**config PASS** chứng minh mô hình được Compose V2 parse và normalize theo khả năng của plugin; nó **không chứng minh** image có tồn tại, mount được vào đúng host, database schema tương thích hoặc test nghiệp vụ đạt.
+**`config` PASS** proves the model parses and normalizes under the installed Compose V2 plugin; it **does not prove** images exist, host mounts succeed, database schemas are compatible, or business tests pass.
 
-## 10. Lab runnable: hai file YAML cũ/mới, cùng project và named volume
+## 10. Runnable Lab: Two Old/New YAML Files, Same Project and Named Volume
 
-Lab được thiết kế để **thấy được** những điều migration cần giữ:
+This lab is designed to **visibly confirm** what migration must preserve:
 
-- File `legacy.yml` mô phỏng thói quen V1 với `version: "3.8"`.
-- File `compose.yaml` theo Compose V2 bỏ `version`, thêm top-level `name`.
-- Cả hai khai **cùng service**, named volume `app-data` và bind `site/index.html`.
-- Tất cả lệnh khởi động dùng `-p compose-migrate-lab` để giữ project name cố định.
-- Sau khi chuyển từ `-f legacy.yml` sang `-f compose.yaml`, file marker trong named volume **phải còn nguyên**.
-- Không cần cài V1: chúng ta dùng V2 để đọc file legacy trước, qua đó kiểm chứng bước chuyển model an toàn. Điều này **không thay thế** kiểm tra sự khác biệt runtime thật giữa V1 và V2 trên production.
+- `legacy.yml` simulates V1 habits with `version: "3.8"`.
+- `compose.yaml` follows Compose V2, dropping `version` and adding top-level `name`.
+- Both declare **identical services**, named volume `app-data`, and bind mount `site/index.html`.
+- All startup commands pass `-p compose-migrate-lab` to keep the project name constant.
+- After switching from `-f legacy.yml` to `-f compose.yaml`, the marker file inside the named volume **must remain intact**.
+- No V1 installation needed: we use V2 to parse the legacy file first, verifying a safe model transition. This **does not replace** testing real runtime differences between V1 and V2 in production.
 
-### 10.1. Cấu trúc thư mục
+### 10.1. Directory Structure
 
 ```text
 compose-migrate-lab/
@@ -618,27 +618,27 @@ compose-migrate-lab/
     └── index.html
 ```
 
-Tạo thư mục `compose-migrate-lab/site` và đứng tại `compose-migrate-lab` trước khi chạy lệnh.
+Create `compose-migrate-lab/site` and stay inside `compose-migrate-lab` before running commands.
 
-Tệp `site/index.html`:
+`site/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>Compose migration lab</title>
 </head>
 <body>
   <h1>compose-migrate-lab</h1>
-  <p>Nội dung tĩnh phục vụ kiểm tra nguồn bind mount.</p>
+  <p>Static content for verifying the bind mount source.</p>
 </body>
 </html>
 ```
 
-Không có secret/API token. Thư mục `site` sẽ được mount read-only vào Nginx.
+No secrets or API tokens are used. The `site` file is bind-mounted read-only into Nginx.
 
-### 10.2. File legacy.yml — mô hình kiểu cũ
+### 10.2. `legacy.yml` — Legacy-Style Model
 
 ```yaml
 version: "3.8"
@@ -671,9 +671,9 @@ volumes:
   app-data:
 ```
 
-**Chú ý:** `version: "3.8"` là ví dụ marker của YAML legacy. Compose V2 có thể hiển thị cảnh báo obsolete; đó là tín hiệu cần bỏ sau khi kiểm tra, không phải lý do xóa cả file hay volume. `check` là một **one-off smoke test**, chỉ được gọi bằng `run --rm check` trong hướng dẫn, không cần chạy nền cùng `web`.
+**Note:** `version: "3.8"` is an example legacy YAML marker. Compose V2 may print an obsolete-attribute warning; that is a signal to remove it after verification, not a reason to delete the file or volume. `check` is a **one-off smoke test**, invoked only via `run --rm check` in the steps below rather than running continuously alongside `web`.
 
-### 10.3. File compose.yaml — mô hình theo Compose Specification
+### 10.3. `compose.yaml` — Compose Specification Model
 
 ```yaml
 name: compose-migrate-lab
@@ -706,13 +706,13 @@ volumes:
   app-data:
 ```
 
-Hai file cố ý giữ **mọi thuộc tính service/volume giống nhau**. Khác biệt có chủ đích là bỏ `version` obsolete và thêm top-level `name`. Vì các lệnh đều có `-p compose-migrate-lab`, project name thực tế không đổi.
+Both files intentionally keep **all service/volume attributes identical**. The deliberate difference is removing obsolete `version` and adding top-level `name`. Since all commands pass `-p compose-migrate-lab`, the effective project name does not change.
 
-**Tại sao không đổi thành healthcheck-dependent `depends_on` ngay?** Đó là **thay đổi hành vi**, nên giữ thành một PR khác sau khi migration cơ sở PASS. Tách vấn đề giúp biết lỗi do CLI hay do cấu hình readiness mới.
+**Why not switch to healthcheck-dependent `depends_on` immediately?** That is a **behavior change**, so keep it in a separate PR after the baseline migration PASSES. Isolating changes tells you whether failures stem from the CLI or new readiness settings.
 
-### 10.4. Preflight: kiểm tra cả hai model nhưng chưa chạy container
+### 10.4. Preflight: Validate Both Models Without Starting Containers
 
-Trong thư mục lab:
+Inside the lab directory:
 
 ```bash
 docker compose version
@@ -725,41 +725,41 @@ docker compose -p compose-migrate-lab -f legacy.yml config --services
 docker compose -p compose-migrate-lab -f compose.yaml config --services
 ```
 
-Kỳ vọng danh sách service tương ứng:
+Expected matching service list:
 
 ```text
 web
 check
 ```
 
-Thứ tự in có thể khác. `--quiet` không in một model có environment/secret vào logs; lệnh chỉ kiểm tra tính hợp lệ của cấu hình. Đây là bước **static**, chưa chứng minh port 8096 rảnh hoặc image tải được.
+Print order may vary. `--quiet` prevents dumping models containing environments/secrets to logs; it checks only configuration validity. This is a **static** step and does not prove port 8096 is free or images can be pulled.
 
-Nếu plugin quá cũ không hiểu `name:`, hoặc Docker Engine không hoạt động, ghi rõ version/tool và điều chỉnh môi trường; **không xóa trường tùy tiện rồi kết luận migration thành công**.
+If the plugin is too old to recognize `name:`, or Docker Engine is stopped, record tool versions and fix the environment; **never delete fields arbitrarily and declare migration successful**.
 
-### 10.5. Chạy stack theo file legacy bằng Compose V2
+### 10.5. Start the Stack from the Legacy File with Compose V2
 
 ```bash
 docker compose -p compose-migrate-lab -f legacy.yml up -d --wait web
 docker compose -p compose-migrate-lab -f legacy.yml ps
 ```
 
-Nếu `--wait` không có trong phiên bản V2 đang dùng, dùng `up -d web` rồi kiểm tra `ps` và healthcheck theo cách được hỗ trợ. Khi web healthy:
+If `--wait` is unsupported by your V2 version, run `up -d web` and inspect `ps` and healthcheck state using supported commands. Once `web` is healthy:
 
 ```bash
 docker compose -p compose-migrate-lab -f legacy.yml run --rm check
 ```
 
-Kết quả smoke test sẽ chứa:
+The smoke test output should contain:
 
 ```text
 <h1>compose-migrate-lab</h1>
 ```
 
-Nếu Nginx chưa sẵn sàng, dùng `ps`/`logs web` và kiểm tra bind `site/index.html` đúng là file. Không xóa volume để xử lý lỗi HTML.
+If Nginx is not ready, inspect `ps`/`logs web` and confirm `site/index.html` is a file rather than a directory. Never delete volumes to troubleshoot HTML issues.
 
-### 10.6. Viết marker vào named volume của project
+### 10.6. Write a Marker Into the Project's Named Volume
 
-Tạo một tệp trạng thái **giả** trong `app-data`:
+Create a **dummy** state file inside `app-data`:
 
 ```bash
 docker compose -p compose-migrate-lab -f legacy.yml \
@@ -769,25 +769,25 @@ docker compose -p compose-migrate-lab -f legacy.yml \
   exec web cat /data/marker.txt
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 migration-marker
 ```
 
-Ta không dùng file PostgreSQL hoặc secret để demo. Marker ở named volume để kiểm chứng **giữ source dữ liệu**; image Nginx không có nhiệm vụ quản lý trạng thái nghiệp vụ trong lab.
+We avoid PostgreSQL files or secrets for this demo. The marker in the named volume verifies **data source preservation**; Nginx is not acting as a real application state store here.
 
-Kiểm tra volume được tạo:
+Verify the created volume:
 
 ```bash
 docker volume ls
 ```
 
-Với project name đã chỉ định, volume mặc định thường có tên dạng `compose-migrate-lab_app-data`. Đừng hard-code tên này vào hệ thống production; với dữ liệu thật cần đối chiếu labels/mount source được Docker report.
+With the given project name, the default volume is typically named `compose-migrate-lab_app-data`. Never hardcode this convention in production; for real data, check Docker-reported labels and mount sources.
 
-### 10.7. Chuyển sang compose.yaml nhưng giữ -p
+### 10.7. Switch to `compose.yaml` While Keeping `-p`
 
-Không chạy `down -v` và cũng không cần tạo project mới. Chỉ đổi **file config được dùng**:
+Do not run `down -v` and do not create a new project. Switch only **the config file used**:
 
 ```bash
 docker compose -p compose-migrate-lab -f compose.yaml up -d --wait web
@@ -801,103 +801,103 @@ docker compose -p compose-migrate-lab -f compose.yaml \
 docker compose -p compose-migrate-lab -f compose.yaml ps
 ```
 
-**Kết quả mong đợi:**
+**Expected outcomes:**
 
-- Web chạy/healthy theo Compose V2.
-- `/data/marker.txt` vẫn chứa `migration-marker`.
-- Smoke test vẫn trả nội dung từ `site/index.html`.
-- Volume source không bị thay chỉ vì đổi `-f legacy.yml` thành `-f compose.yaml` khi project name và volume declaration được giữ.
+- `web` runs/healthy under Compose V2.
+- `/data/marker.txt` still contains `migration-marker`.
+- Smoke test still returns content from `site/index.html`.
+- The volume source did not change simply from switching `-f legacy.yml` to `-f compose.yaml` when project name and volume declarations stayed intact.
 
-Tùy Compose version và cách xác định khác biệt cấu hình, container có thể được giữ hoặc recreate. Đây **không phải thất bại** nếu trạng thái hợp lệ và dữ liệu còn. Điều quan trọng là **không mất dữ liệu, đúng service, đúng image, đúng network và smoke PASS**.
+Depending on Compose version and config-diff detection, the container may be kept or recreated. That is **not a failure** if state is valid and data survives. What matters is **no data loss, right services, right images, right networks, and passing smoke tests**.
 
-### 10.8. Xác minh mount thật của web
+### 10.8. Verify the Actual Mount of `web`
 
-Lấy container ID:
+Get container ID:
 
 ```bash
 docker compose -p compose-migrate-lab -f compose.yaml ps -q web
 ```
 
-Với ID thật:
+With the real ID:
 
 ```bash
 docker inspect <WEB_CONTAINER_ID> \
   --format '{{range .Mounts}}{{println .Type .Name .Source .Destination .RW}}{{end}}'
 ```
 
-Kỳ vọng có một named volume tại `/data` và một bind mount read-only tại `/usr/share/nginx/html/index.html`. So với thông tin nguồn trước migration để biết **volume có thực sự là cùng resource**.
+Expect one named volume at `/data` and one read-only bind mount at `/usr/share/nginx/html/index.html`. Compare against pre-migration mount info to verify **the volume is truly the exact same resource**.
 
-Lệnh `docker compose config` có thể xác minh khai báo nhưng **Docker inspect là bằng chứng runtime** về mount thực tế. Không dán nguyên Docker inspect output của ứng dụng có password ra kênh không được phép; chỉ chia sẻ các trường đã rà soát.
+`docker compose config` verifies declarations, whereas **Docker inspect provides runtime proof** of actual mounts. Never paste raw `docker inspect` output from applications containing passwords into unauthorized channels; share only reviewed fields.
 
-### 10.9. Chẩn đoán nếu marker biến mất
+### 10.9. Diagnosing If the Marker Vanishes
 
-Đừng chạy `down -v` ngay. Kiểm tra lần lượt:
+Do not run `down -v` immediately. Check in order:
 
-1. Có đang kết nối đúng Docker context/daemon không?
-2. `-p compose-migrate-lab` có được dùng **ở cả hai lệnh** không?
-3. Service có mount `app-data:/data` ở cả hai file không?
-4. Dòng `volumes:` ở root có bị đổi `name`/`external`/driver không?
-5. Volume cũ còn trong `docker volume ls` không?
-6. Có thao tác cleanup nào xóa volume trước đó không?
-7. Có vào nhầm container/project khi chạy `exec` không?
+1. Are you connected to the exact same Docker context/daemon?
+2. Was `-p compose-migrate-lab` passed **in both commands**?
+3. Does the service mount `app-data:/data` in both files?
+4. Did top-level `volumes:` change `name`/`external`/driver?
+5. Does the old volume still appear in `docker volume ls`?
+6. Did any cleanup operation delete volumes earlier?
+7. Did `exec` enter the wrong container/project?
 
-Nếu sai project/volume, sửa lại tham chiếu **một cách có kiểm soát**; không ghi thêm dữ liệu thật vào volume “trống” mới trước khi xác định nguyên nhân.
+If the project/volume mismatched, correct the reference **in a controlled way**; never write new production data into a newly created "empty" volume before finding the root cause.
 
-### 10.10. Dọn lab an toàn
+### 10.10. Safe Lab Cleanup
 
-Giữ named volume để lần sau kiểm chứng:
+Preserve the named volume for later verification:
 
 ```bash
 docker compose -p compose-migrate-lab -f compose.yaml down
 ```
 
-Chỉ khi chắc chắn đây là **project test disposable** và không cần file marker:
+Only when certain this is a **disposable test project** and the marker file is no longer needed:
 
 ```bash
-# CẢNH BÁO: xóa named volume thuộc project lab.
+# WARNING: deletes named volumes belonging to the lab project.
 docker compose -p compose-migrate-lab -f compose.yaml down -v
 ```
 
-**Không mang `down -v` vào runbook chuyển V1 → V2 của production.** Nếu là stack có PostgreSQL, Redis, RabbitMQ hoặc uploads, xóa named volume có thể xóa trạng thái nghiệp vụ.
+**Never bring `down -v` into a production V1 → V2 migration runbook.** For stacks with PostgreSQL, Redis, RabbitMQ, or uploads, deleting named volumes destroys business state.
 
-## 11. Những điều lab chưa chứng minh
+## 11. What the Lab Does Not Prove
 
-Lab cung cấp một baseline có thể chạy được, nhưng không thể thay thế toàn bộ kiểm thử migration production:
+The lab provides a runnable baseline, but cannot replace full production migration testing:
 
-- Dùng V2 để đọc `legacy.yml` **không phải** chạy V1 thật, vì vậy không tái hiện mọi khác biệt của một phiên bản V1 cũ.
-- Một Nginx test trên named volume không chứng minh database nâng major, migrations hoặc file locking hoạt động.
-- `config --quiet` không kiểm tra giá trị secret thực tế, backup, external network hay healthcheck nghiệp vụ.
-- Giữ project name giúp giảm rủi ro đổi source, nhưng không bảo đảm tất cả external/bind volume đều trỏ cùng nơi nếu YAML đã thay.
-- Lab không chạy `docker stack deploy` hoặc orchestrator đa host.
-- Không có live traffic, rolling update, HA hoặc load balancing; Compose trên một host vẫn có single point of failure cấp host.
-- Những cờ V2 mới như `--wait`, `watch` hoặc tag merge đặc biệt có thể không tồn tại ở plugin phiên bản cũ; cần xác định minimum version.
+- Reading `legacy.yml` with V2 **is not** running real V1, so it cannot reproduce every quirk of an old V1 binary.
+- An Nginx test on a named volume does not verify database major upgrades, migrations, or file locking.
+- `config --quiet` does not check real secret values, backups, external networks, or business healthchecks.
+- Keeping the project name reduces source-drift risk, yet does not guarantee all external/bind volumes point identically if YAML changed.
+- The lab does not exercise `docker stack deploy` or multi-host orchestrators.
+- There is no live traffic, rolling updates, HA, or load balancing; single-host Compose remains a host-level single point of failure.
+- Newer V2 flags like `--wait`, `watch`, or special merge tags may be absent on older plugin versions; determine your minimum version.
 
-**Đánh giá đúng mức:** lab giúp chứng minh **không phát sinh project/volume mới ngoài ý muốn khi chuyển model với cùng tên project**, chứ không phải “V1 và V2 luôn tương đương”.
+**Proper perspective:** the lab proves **no unintended project/volume is created when switching models under the same project name**, not that "V1 and V2 are always equivalent".
 
-## 12. Chuyển scripts và CI/CD: rà soát mọi chỗ gọi Compose
+## 12. Migrating Scripts and CI/CD: Audit Every Compose Invocation
 
-Tìm những giả định cũ trong Makefile, scripts, systemd, cron, CI pipelines hoặc deployment docs **trong phạm vi được phép của dự án**:
+Search for legacy assumptions across Makefiles, scripts, systemd units, cron jobs, CI pipelines, and deployment docs **within authorized project scope**:
 
-| Mẫu cũ thường thấy | Điều cần sửa/kiểm tra |
+| Common Legacy Pattern | What to Fix / Check |
 | --- | --- |
-| `docker-compose up -d` | Chuyển `docker compose up -d`, xác nhận plugin được cài ở runner |
-| `docker-compose -f ...` | Giữ đúng thứ tự file và project name |
-| Hard-code `project_api_1` | Dùng `docker compose ps -q api`, labels hoặc service DNS |
-| Parse output `docker-compose ps` bằng regex | Output V2 có thể khác; kiểm tra exit codes và thông tin có cấu trúc khi phù hợp |
-| `docker-compose exec -T db ...` | Xác nhận stdin/TTY và binary-safe redirect trên shell CI |
-| `docker-compose config > env.log` | Có thể lộ secrets; quản lý log/artifact an toàn |
-| `docker-compose pull && restart` | Restart không tự áp image mới; cần up/recreate có kiểm soát |
-| `COMPOSE_PROJECT_NAME` trong CI | Bảo đảm project mỗi job khác nhau hoặc cố định với production theo chủ đích |
-| `COMPOSE_FILE` | Chọn đúng file mới/override; không vô tình đổi thứ tự |
-| `COMPOSE_HTTP_TIMEOUT` và biến tool-specific cũ | Kiểm tra còn được V2 dùng không; không giả định mọi biến V1 có hiệu lực |
-| Alias shell tự định nghĩa `docker-compose` | Đừng phụ thuộc alias không tồn tại trong CI runner |
-| Script chờ bằng `sleep 10` | Thay bằng healthcheck/smoke và retry có giới hạn |
-| Cleanup `down -v` hoặc global prune | Bỏ khỏi production hoặc chỉ áp dụng trên project test được phép xóa |
-| Image build từ local source | Dùng V2 build/test và đối chiếu artifact digest thay vì chỉ pull |
+| `docker-compose up -d` | Switch to `docker compose up -d`; verify plugin is installed on runners |
+| `docker-compose -f ...` | Preserve exact file order and project name |
+| Hardcoded `project_api_1` | Use `docker compose ps -q api`, labels, or service DNS |
+| Regex parsing `docker-compose ps` output | V2 output may differ; check exit codes and structured output where appropriate |
+| `docker-compose exec -T db ...` | Verify stdin/TTY handling and binary-safe redirects in CI shells |
+| `docker-compose config > env.log` | Can expose secrets; handle logs/artifacts safely |
+| `docker-compose pull && restart` | Restart does not apply new images; use controlled up/recreate |
+| `COMPOSE_PROJECT_NAME` in CI | Ensure unique project per job, or intentionally fixed for production |
+| `COMPOSE_FILE` | Point to intended new/override files; do not alter order accidentally |
+| `COMPOSE_HTTP_TIMEOUT` and legacy tool-specific vars | Verify whether V2 still honors them; do not assume all V1 vars apply |
+| Custom shell alias `docker-compose` | Never depend on aliases absent in CI runners |
+| Scripts sleeping via `sleep 10` | Replace with healthchecks/smoke tests and bounded retries |
+| `down -v` or global prune cleanups | Remove from production or restrict strictly to disposable test projects |
+| Image built from local source | Use V2 build/test and verify artifact digests rather than blind pulls |
 
-### 12.1. Cấu hình version trong CI
+### 12.1. Recording Version Details in CI
 
-Một pipeline nên **ghi lại** phiên bản Docker/Compose mà nó thực sự dùng:
+A pipeline should **log** the Docker/Compose versions it actually uses:
 
 ```bash
 docker version
@@ -906,11 +906,11 @@ docker context show
 docker compose config --quiet
 ```
 
-Đừng cài lẫn một bản `docker-compose` Python standalone không còn được duy trì rồi hy vọng CI sẽ dùng bản mới. Với runner tự quản lý, cần quy trình **pin/mirror/update phiên bản plugin V2** phù hợp chính sách tổ chức.
+Do not mix in an unmaintained standalone Python `docker-compose` binary while assuming CI uses the new version. On self-hosted runners, establish a **V2 plugin version pinning/mirroring/update process** aligned with organizational policy.
 
-### 12.2. Mẫu preflight shell POSIX cho project đã xác định
+### 12.2. POSIX Shell Preflight Template for an Identified Project
 
-Đây là **skeleton**, thay đúng đường dẫn và project; không chạy bản này trên production nếu chưa nhập biến:
+This is a **skeleton**—substitute real paths and projects; never run verbatim in production without setting variables:
 
 ```bash
 #!/bin/sh
@@ -925,39 +925,39 @@ docker context show
 docker compose -p "$PROJECT" \
   -f "$BASE" -f "$OVERLAY" config --quiet
 
-# Sau preflight cần review model và backup/maintenance gate.
-# Chỉ áp dụng khi được phê duyệt:
+# After preflight, review model and backup/maintenance gates.
+# Apply only once approved:
 # docker compose -p "$PROJECT" -f "$BASE" -f "$OVERLAY" up -d
 ```
 
-Dùng `set -eu` giúp script dừng khi có lỗi thông thường hoặc biến chưa khai, nhưng **không thay** các gate dữ liệu/bảo mật. Khi dùng shell pipeline hoặc background process phức tạp, cần thiết kế giữ exit status đúng. Không nên coi preflight này là triển khai tự động hoàn chỉnh.
+`set -eu` halts on ordinary errors or unset variables, yet **does not replace** data/security gates. With shell pipelines or complex background tasks, ensure exit statuses propagate properly. Do not treat this preflight as a complete deployment automation script.
 
-## 13. Quy trình rollout và rollback trên host đang chạy
+## 13. Rollout and Rollback Process on a Running Host
 
-### 13.1. Trước rollout
+### 13.1. Before Rollout
 
-- Chốt cửa sổ bảo trì hoặc phương án không gián đoạn có kiểm chứng.
-- Ghi lại Compose plugin version, Docker context, project, file list và image digests cũ.
-- Chụp mount source/volume names, backup/restore DB và các tệp quan trọng.
-- Đảm bảo file Compose mới và env/secrets mới được review.
-- Chạy `config --quiet` và so sánh normalized model theo các trường rủi ro.
-- Test trên staging với **data được phép dùng**, không dùng trực tiếp backup nhạy cảm ở nơi không bảo vệ.
-- Chuẩn bị rollback file/CLI/image và migration schema tương thích.
+- Lock a maintenance window or verified zero-disruption strategy.
+- Record current Compose plugin version, Docker context, project, file list, and old image digests.
+- Capture mount sources/volume names; back up and test-restore DB and critical files.
+- Ensure updated Compose files and env/secrets have been reviewed.
+- Run `config --quiet` and diff normalized models across high-risk fields.
+- Test in staging with **authorized data**, never placing sensitive production backups in unprotected areas.
+- Stage rollback files/CLI/images and verify schema migration compatibility.
 
-### 13.2. Khi triển khai
+### 13.2. During Deployment
 
-Ưu tiên thay ít thứ nhất có thể:
+Change as few things at once as possible:
 
-1. Đổi nơi gọi CLI trong runbook/script sang `docker compose`.
-2. Giữ project name qua `-p` hoặc cơ chế đã thống nhất.
-3. Giữ nguyên volume/external/bind sources.
-4. Giữ image digests/tags đã được phê duyệt.
-5. Áp dụng `up -d` cho service theo kế hoạch, theo dõi container nào bị recreate.
-6. Đọc logs/healthcheck và chạy smoke/integration tests.
-7. Kiểm tra DB connections, data integrity, volume mounts và external consumers.
-8. Chỉ dọn orphan sau khi **đối chiếu từng container còn cần hay không**.
+1. Update CLI invocations in runbooks/scripts to `docker compose`.
+2. Preserve the project name via `-p` or agreed mechanism.
+3. Keep volume/external/bind sources unchanged.
+4. Keep approved image digests/tags unchanged.
+5. Apply `up -d` to targeted services and monitor which containers recreate.
+6. Check logs/healthchecks and run smoke/integration tests.
+7. Verify DB connections, data integrity, volume mounts, and external consumers.
+8. Clean up orphans only after **verifying each container is truly no longer needed**.
 
-Ví dụ lệnh áp dụng **cần thay đúng project/file**:
+Example deployment commands—**substitute exact project/files**:
 
 ```bash
 docker compose -p inventory-prod -f compose.yaml \
@@ -967,195 +967,195 @@ docker compose -p inventory-prod -f compose.yaml ps -a
 docker compose -p inventory-prod -f compose.yaml logs --tail=100
 ```
 
-Nếu ứng dụng dùng DB migration, không chạy migration tool mặc định cùng `up` nếu chưa thiết kế idempotency/ordering và recovery. **Không đổi CLI và nâng DB major cùng lúc** trừ khi có quy trình thay đổi được kiểm thử riêng.
+If the app uses DB migrations, do not bundle a migration tool into default `up` without idempotency, ordering, and recovery design. **Never switch CLI and upgrade a major DB version simultaneously** unless covered by a separately tested change procedure.
 
-### 13.3. Rollback phải xét dữ liệu
+### 13.3. Rollback Must Account for Data
 
-Một rollback có thể cần:
+A rollback may require:
 
-- Đưa file Compose/config và image reference về bản đã được phê duyệt.
-- Recreate container từ image cũ tương thích.
-- Phục hồi project name/network/volume mapping trước đó.
-- Điều chỉnh script/monitoring phụ thuộc tên container mới.
-- Xử lý schema/DB migration riêng; **downgrade binary không tự rollback database**.
-- Đọc logs/smoke test và ghi lại dữ liệu nào đã thay sau mốc backup.
+- Reverting Compose/config files and image references to the approved prior version.
+- Recreating containers from a compatible older image.
+- Restoring the earlier project name/network/volume mappings.
+- Adjusting scripts/monitoring tied to new container names.
+- Handling schema/DB migrations separately; **downgrading a binary does not roll back a database**.
+- Reviewing logs/smoke tests and accounting for any data modified since the backup point.
 
-**Đừng dùng `down -v` như nút rollback.** Nó có thể xóa dữ liệu mà không khôi phục được phiên bản trước.
+**Never use `down -v` as a rollback button.** It can wipe data without restoring the previous version.
 
-## 14. Bảng lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and Diagnostic Table
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `docker compose` không nhận | V2 plugin chưa cài hoặc PATH/context sai | Cài/khai báo plugin theo nền tảng; kiểm tra `docker compose version` |
-| `docker-compose` vẫn chạy nhưng báo V2 | Wrapper/Compose Switch hoặc binary mới | Xem version và binary, không đoán theo cú pháp lệnh |
-| Cảnh báo `version is obsolete` | File chứa top-level `version:` | Bỏ sau khi review model, không sửa hàng loạt tùy tiện |
-| Tên container đổi dấu `_` thành `-` | V2 naming convention khác | Sửa scripts/monitoring, dùng service DNS/labels |
-| Project “mất” sau chuyển | Khác project name hoặc Docker context | Xác minh `-p`, context, volumes và labels trước khi tạo mới |
-| Database khởi tạo trống | Mount nhầm named volume/project hoặc external source | Điều tra mount source thực; không xóa volume cũ |
-| Service không chạy dù model có | Profiles thay đổi/defaults khác | Xem profiles và lệnh được gọi, CI env |
-| Docker port đã dùng | Host port của service/project khác | Xem published ports, không chạy song song trên cùng IP/port |
-| `config --quiet` PASS nhưng app lỗi | Sai env/secret, image, network hoặc DB schema | Logs, health, smoke/integration tests |
-| `depends_on` rồi app vẫn không kết nối DB | Dependency start không đảm bảo readiness | Healthcheck + retry logic trong app |
-| `restart` không cập nhật image | Restart giữ container cũ | Pull/build rồi `up`/recreate theo kế hoạch |
-| V2 CLI không nhận cờ cũ | Khác phiên bản/feature | Đọc `docker compose COMMAND --help` và cập nhật scripts |
-| Bind source đổi path | Đổi file cơ sở/-f order/project-directory | Xem normalized config và mount thực |
-| Duplicate ports/mounts từ overrides | Merge rules không phải replace đơn giản | Kiểm tra `config`, điều chỉnh overlay, plugin version |
-| `deploy.replicas` hoặc memory limit không như kỳ vọng | Tùy runtime/Engine/Compose version | Kiểm tra số container và Docker inspect |
-| Container không scale | `container_name` hoặc host port cố định | Bỏ tên cố định, dùng proxy/port plan |
-| Test có service thiếu | Profile không bật hoặc lệnh chỉ target một service | Xác minh CLI `--profile`/`run`/`up` |
-| Nginx upstream DNS sai | Hard-code tên container V1/IP cũ | Dùng service DNS, kiểm tra network |
-| Job CI làm xóa dữ liệu | Cleanup dùng `down -v` hoặc sai project | Dừng rollout, xác nhận backup/restore, giới hạn cleanup |
-| Monitoring không thấy service | Label/container name/format output đổi | Dùng Docker labels, service identity và kiểm tra collection |
+| `docker compose` unrecognized | V2 plugin not installed or wrong PATH/context | Install/register plugin for the platform; check `docker compose version` |
+| `docker-compose` still runs yet prints V2 | Wrapper/Compose Switch or newer binary | Inspect version and binary path; do not guess from command syntax |
+| `version is obsolete` warning | File contains top-level `version:` | Remove after auditing model; do not bulk-edit blindly |
+| Container names changed `_` to `-` | Different V2 naming convention | Update scripts/monitoring; use service DNS/labels |
+| Project "disappeared" after migration | Different project name or Docker context | Verify `-p`, context, volumes, and labels before creating anew |
+| Database initialized empty | Mounted wrong named volume/project or external source | Inspect actual mount source; never delete old volume |
+| Service missing despite being in model | Changed profiles/defaults | Check profiles, invoked command, and CI env |
+| Docker port already allocated | Host port held by another service/project | Inspect published ports; avoid running simultaneously on same IP/port |
+| `config --quiet` PASSES yet app fails | Wrong env/secret, image, network, or DB schema | Inspect logs, health, smoke/integration tests |
+| `depends_on` set yet app fails DB connection | Startup order does not ensure readiness | Use healthchecks + retry logic in app |
+| `restart` does not update image | Restart keeps old container | Pull/build then planned `up`/recreate |
+| V2 CLI rejects legacy flag | Version/feature differences | Check `docker compose COMMAND --help` and update scripts |
+| Bind source changed path | Changed base file/`-f` order/project-directory | Inspect normalized config and live mounts |
+| Duplicate ports/mounts from overlays | Merge rules are not simple replacement | Inspect `config`, adjust overlays/plugin version |
+| `deploy.replicas` or memory limit unexpected | Runtime/Engine/Compose version differences | Check container count and `docker inspect` |
+| Container refuses to scale | Fixed `container_name` or host port | Remove fixed name; use proxy/port planning |
+| Tests miss a service | Profile disabled or command targeted single service | Check `--profile`/`run`/`up` arguments |
+| Nginx upstream DNS fails | Hardcoded V1 container name or stale IP | Use service DNS; check network |
+| CI job wipes data | Cleanup ran `down -v` or wrong project | Halt rollout, confirm backup/restore, restrict cleanup |
+| Monitoring misses services | Changed labels/container names/output formats | Use Docker labels, service identity, and verify collectors |
 
-### 14.1. Thứ tự điều tra khi không thấy dữ liệu cũ
+### 14.1. Order of Investigation When Old Data Appears Missing
 
-1. Dừng thao tác ghi vào database “trống” vừa tạo nếu có nguy cơ làm sai dữ liệu.
-2. Xác nhận Docker daemon/context và host có đúng không.
-3. Xác nhận project name cũ bằng lệnh deploy/labels.
-4. So sánh `docker volume ls` với source named/external mà container thực mount.
-5. Kiểm tra đường dẫn bind, tương quan first `-f` file và project directory.
-6. Kiểm tra scripts `docker compose down -v` hoặc prune có chạy không.
-7. Kiểm tra backup và khả năng restore, **không xóa nhầm volume cũ**.
-8. Chỉ sau khi tìm đúng nguồn, khôi phục kết nối/app theo quy trình có kiểm chứng.
+1. Stop writes to the newly created "empty" database if doing so risks diverging data.
+2. Confirm the Docker daemon/context and host are right.
+3. Confirm the old project name from deploy commands/labels.
+4. Compare `docker volume ls` against the named/external source the container actually mounts.
+5. Check bind paths relative to the first `-f` file and project directory.
+6. Check whether any `docker compose down -v` or prune script ran.
+7. Verify backups and restore readiness, **without accidentally deleting the old volume**.
+8. Only after locating the true source, restore connections/app via a verified procedure.
 
-## 15. Câu hỏi tự kiểm tra kèm đáp án
+## 15. Self-Check Questions and Answers
 
-**Câu 1.** Vì sao đổi `docker-compose` sang `docker compose` không thể coi là refactor thuần văn bản?
+**Q1.** Why can't switching `docker-compose` to `docker compose` be treated as a pure text refactor?
 
-**Đáp án:** V1/V2 có khác biệt về CLI plugin, Compose Specification, project/container naming, merge/config normalization và hành vi runtime. Cần review model/tài nguyên/automation, không chỉ thay chuỗi.
+**A:** V1 and V2 differ in CLI plugin architecture, Compose Specification, project/container naming, merge/config normalization, and runtime behavior. Models, resources, and automation must be audited, not just string-replaced.
 
-**Câu 2.** Trường `version: "3.8"` trong V2 có còn chọn schema riêng không?
+**Q2.** Does `version: "3.8"` in V2 still select a specific schema?
 
-**Đáp án:** Không. Top-level `version` nay obsolete và có thể cảnh báo; V2 dựa vào Compose Specification.
+**A:** No. Top-level `version` is obsolete and may trigger a warning; V2 follows the Compose Specification.
 
-**Câu 3.** Có bắt buộc rename `docker-compose.yml` thành `compose.yaml` ngay ngày đầu không?
+**Q3.** Must `docker-compose.yml` be renamed to `compose.yaml` on day one?
 
-**Đáp án:** Không. V2 vẫn có thể đọc tên cũ; nên giữ `-f` tường minh trong migration và đổi tên sau khi test đủ.
+**A:** No. V2 can still read legacy names; keep explicit `-f` flags during migration and rename after thorough testing.
 
-**Câu 4.** V1 thường tạo `project_api_1`; V2 có thể tạo gì?
+**Q4.** V1 typically creates `project_api_1`; what does V2 typically create?
 
-**Đáp án:** Thường `project-api-1`. Automation không nên phụ thuộc chuỗi tên tự sinh; dùng Compose commands, service DNS hoặc labels.
+**A:** Typically `project-api-1`. Automation must not depend on generated names; use Compose commands, service DNS, or labels.
 
-**Câu 5.** Vì sao `container_name` cố định không phải lời giải tốt cho naming migration?
+**Q5.** Why is a fixed `container_name` a poor solution for naming migration?
 
-**Đáp án:** Có thể đụng tên giữa project và ngăn scale nhiều replica của service.
+**A:** It risks name collisions across projects and prevents scaling a service to multiple replicas.
 
-**Câu 6.** Nếu project name thay đổi, named volume có thể xảy ra điều gì?
+**Q6.** If the project name changes, what can happen to named volumes?
 
-**Đáp án:** Compose có thể tham chiếu hoặc tạo volume mới có prefix project khác; DB tưởng mất dữ liệu dù volume cũ vẫn tồn tại.
+**A:** Compose may reference or create a new volume with a different project prefix; the DB looks empty even though the old volume still exists.
 
-**Câu 7.** `docker compose down` có xóa named volume mặc định không?
+**Q7.** Does `docker compose down` delete named volumes by default?
 
-**Đáp án:** Thông thường không. `down -v` có thể xóa named volumes thuộc project; đừng dùng khi migration production.
+**A:** Usually no. `down -v` can delete project-scoped named volumes; never use it during production migration.
 
-**Câu 8.** `docker compose config --quiet` PASS có chứng minh PostgreSQL đã phục hồi dữ liệu cũ không?
+**Q8.** Does `docker compose config --quiet` PASS prove PostgreSQL restored old data?
 
-**Đáp án:** Không. Nó chỉ kiểm tra model tĩnh; cần kiểm mount/runtime và query/restore verification.
+**A:** No. It validates only the static model; inspect mounts/runtime and run query/restore verification.
 
-**Câu 9.** File `.env` và service `env_file:` có hoàn toàn cùng mục đích không?
+**Q9.** Do `.env` and service `env_file:` serve the exact same purpose?
 
-**Đáp án:** Không. `.env` thường phục vụ CLI/model interpolation; `env_file:` truyền biến runtime vào container của service.
+**A:** No. `.env` mainly serves CLI/model interpolation; `env_file:` injects runtime variables into a service's container.
 
-**Câu 10.** Khi dùng `-f base.yml -f prod.yml`, thứ tự có quan trọng không?
+**Q10.** When using `-f base.yml -f prod.yml`, does order matter?
 
-**Đáp án:** Có. File sau có thể override hoặc merge với file trước theo quy tắc field, và đường dẫn relative có ngữ nghĩa theo file cơ sở.
+**A:** Yes. Later files override or merge with earlier ones per field rules, and relative paths follow the base file semantics.
 
-**Câu 11.** Vì sao đổi vị trí overlay có thể làm bind mount trỏ sai?
+**Q11.** Why can moving an overlay change bind mount targets?
 
-**Đáp án:** Với multi-file merge thông thường, relative paths dựa vào Compose base file/project directory; chuyển file/đổi thứ tự có thể đổi đường dẫn được resolve.
+**A:** In standard multi-file merges, relative paths resolve against the base Compose file/project directory; moving files or reordering `-f` can alter resolved paths.
 
-**Câu 12.** `depends_on: [db]` có bảo đảm DB query ứng dụng được ngay không?
+**Q12.** Does `depends_on: [db]` ensure the app can query the DB immediately?
 
-**Đáp án:** Không. Nó liên quan thứ tự/dependency startup, không bảo đảm readiness nghiệp vụ.
+**A:** No. It controls startup dependency ordering, not business readiness.
 
-**Câu 13.** `healthcheck` unhealthy có tự làm Docker restart container không?
+**Q13.** Does an `unhealthy` `healthcheck` make Docker automatically restart the container?
 
-**Đáp án:** Không chỉ vì unhealthy; restart policy thường dựa vòng đời process/container. Cần monitoring và cơ chế phục hồi đúng.
+**A:** Not solely because it is unhealthy; restart policies generally react to process/container exit. Implement monitoring and proper recovery mechanisms.
 
-**Câu 14.** `docker compose pull web` đã tải image mới; chỉ chạy `restart web` đủ chưa?
+**Q14.** `docker compose pull web` fetched a new image; is `restart web` enough?
 
-**Đáp án:** Chưa. Restart không thay image của container; cần `up`/recreate sau khi phê duyệt bản mới.
+**A:** No. Restart does not change the container's image; run a planned `up`/recreate after approving the new build.
 
-**Câu 15.** `docker compose build --pull api` có tự sửa `FROM ...@sha256:<old>` không?
+**Q15.** Does `docker compose build --pull api` rewrite `FROM ...@sha256:<old>`?
 
-**Đáp án:** Không. Pin digest cần thay có chủ đích, rebuild và kiểm thử.
+**A:** No. Pinned digests must be updated intentionally, rebuilt, and tested.
 
-**Câu 16.** Dùng `--compatibility` đã bảo đảm V2 tương đương mọi hành vi V1 chưa?
+**Q16.** Does `--compatibility` guarantee V2 matches every V1 behavior?
 
-**Đáp án:** Chưa. Nó chỉ hỗ trợ một phần trong các bản có tính năng đó; cần test project/resources/automation.
+**A:** No. It emulates only parts of legacy behavior where supported; test projects, resources, and automation directly.
 
-**Câu 17.** `deploy:` có hoạt động giống nhau giữa Compose local và Swarm không?
+**Q17.** Does `deploy:` work identically across local Compose and Swarm?
 
-**Đáp án:** Không mặc nhiên. Một số trường được hỗ trợ tùy runtime/phiên bản; phải kiểm tra replica/limits thực tế.
+**A:** Not automatically. Certain fields apply depending on runtime/version; verify actual replicas and resource limits.
 
-**Câu 18.** Vì sao lệnh `docker-compose version` chưa đủ kết luận đang dùng V1?
+**Q18.** Why isn't `docker-compose version` alone enough to conclude you are running V1?
 
-**Đáp án:** Nó có thể trỏ đến wrapper/Compose Switch hoặc binary khác, cần đọc version output và cách cài.
+**A:** It could be a wrapper/Compose Switch or another binary; inspect the version output and installation details.
 
-**Câu 19.** Tại sao migration CLI và nâng PostgreSQL major nên tách ra?
+**Q19.** Why should CLI migration be separated from a PostgreSQL major version upgrade?
 
-**Đáp án:** Hai thay đổi có nguyên nhân lỗi/rollback khác nhau; tách chúng giúp giảm rủi ro và xác định nguồn sự cố.
+**A:** Each change has distinct failure modes and rollback steps; separating them lowers risk and clarifies root causes.
 
-**Câu 20.** Khi đánh giá migration thành công, bằng chứng quan trọng nào ngoài `config PASS`?
+**Q20.** When assessing migration success, what key evidence matters beyond `config PASS`?
 
-**Đáp án:** Đúng project/daemon, đúng volume/mount source, image và runtime state, healthcheck, smoke/integration tests, dữ liệu bền vững còn nguyên và rollback path đã kiểm tra.
+**A:** Right project/daemon, right volumes/mount sources, image and runtime state, healthchecks, smoke/integration tests, intact persistent data, and a tested rollback path.
 
-## 16. Checklist trước khi phê duyệt PR chuyển Compose V1 → V2
+## 16. Pre-Approval Checklist for a Compose V1 → V2 Migration PR
 
-### CLI và tài nguyên
+### CLI and Resources
 
-- [ ] Có phiên bản Docker Engine và Compose V2 plugin mục tiêu.
-- [ ] Không còn gọi nhầm một binary V1 hết hỗ trợ trong CI/runner.
-- [ ] Các scripts, aliases, Makefile/systemd và tài liệu đã được rà soát.
-- [ ] Tên project cũ được xác minh; không thay vô tình khi đổi file/cwd.
-- [ ] Docker context/daemon đích đúng; có quyền vận hành phù hợp.
-- [ ] Container-name dependencies được sửa sang service DNS/labels/Compose.
-- [ ] Không thêm `container_name` cố định cho service cần scale.
-- [ ] Các volumes/network/bind sources được đối chiếu từ runtime hiện tại.
-- [ ] Không dùng `down -v` hoặc global prune để “dọn migration”.
+- [ ] Target Docker Engine and Compose V2 plugin versions identified.
+- [ ] No lingering calls to unmaintained V1 binaries in CI/runners.
+- [ ] Scripts, aliases, Makefiles/systemd units, and docs audited.
+- [ ] Existing project name verified; never inadvertently altered by filename/cwd changes.
+- [ ] Target Docker context/daemon confirmed with proper operational permissions.
+- [ ] Container-name dependencies replaced with service DNS/labels/Compose commands.
+- [ ] No fixed `container_name` added to scalable services.
+- [ ] Volumes/networks/bind sources cross-checked against live runtime.
+- [ ] No `down -v` or global prune used as "migration cleanup".
 
-### Cấu hình YAML
+### YAML Configuration
 
-- [ ] Tên Compose file, override files, thứ tự `-f` và path cơ sở rõ ràng.
-- [ ] Trường `version:` legacy được bỏ khi thích hợp sau review, không làm mất fields.
-- [ ] Top-level `name:` nếu có khớp với project name dự định.
-- [ ] Đã kiểm tra `config --quiet` với đúng env/flags/profiles.
-- [ ] Đã review model merged cho `ports`, `volumes`, `command`, `healthcheck`.
-- [ ] Đã phân biệt `.env`/`--env-file`/`env_file`/`environment`.
-- [ ] Không in secrets vào CI logs hoặc public artifact qua `config`.
-- [ ] `depends_on`/`healthcheck` được kiểm tra đúng ngữ nghĩa.
-- [ ] `deploy`/resource constraints/replicas được xác minh ở runtime.
-- [ ] `profiles`/optional tools không vô tình bật trong production.
-- [ ] Build contexts, image sources/digests và platform được đối chiếu.
-- [ ] Những trường mới như `include`/`develop`/`!override` chỉ dùng khi plugin được pin đúng phiên bản.
+- [ ] Compose filenames, override files, `-f` order, and base path clear.
+- [ ] Legacy `version:` removed where appropriate after review, without dropping fields.
+- [ ] Top-level `name:`, if present, matches the intended project name.
+- [ ] `config --quiet` checked with exact env/flags/profiles.
+- [ ] Merged model reviewed for `ports`, `volumes`, `command`, `healthcheck`.
+- [ ] `.env`/`--env-file`/`env_file`/`environment` clearly separated.
+- [ ] No secrets printed into CI logs or public artifacts via `config`.
+- [ ] `depends_on`/`healthcheck` verified with accurate semantics.
+- [ ] `deploy`/resource constraints/replicas verified at runtime.
+- [ ] `profiles`/optional tools not accidentally enabled in production.
+- [ ] Build contexts, image sources/digests, and platforms verified.
+- [ ] Newer fields like `include`/`develop`/`!override` used only with version-pinned plugins.
 
-### Nâng cấp, dữ liệu và phục hồi
+### Upgrades, Data, and Recovery
 
-- [ ] Data services được sao lưu bằng công cụ nhất quán và đã thử restore.
-- [ ] Image/DB/schema upgrade được tách khỏi CLI migration nếu có thể.
-- [ ] Có staging test dùng đúng project/resource mapping mô phỏng production.
-- [ ] Có bảo trì/rollout plan phù hợp tải và thời gian gián đoạn.
-- [ ] Các container bị recreate, host ports và external dependencies được dự kiến.
-- [ ] Smoke/integration tests đi qua frontend/API/DB/queue theo nhu cầu.
-- [ ] Có bằng chứng named volume và file uploads vẫn là nguồn dữ liệu cũ.
-- [ ] Script monitoring/log collector không phụ thuộc tên V1 hoặc output format cũ.
-- [ ] Có rollback plan cho model/image và riêng cho DB migration.
-- [ ] Có người chịu trách nhiệm phê duyệt, log thay đổi và điều kiện dừng rollout.
+- [ ] Data services backed up using consistent tools with tested restores.
+- [ ] Image/DB/schema upgrades separated from CLI migration whenever possible.
+- [ ] Staging tested with matching project/resource mappings simulating production.
+- [ ] Maintenance/rollout plan accounts for load and downtime window.
+- [ ] Recreated containers, host ports, and external dependencies anticipated.
+- [ ] Smoke/integration tests cover frontend/API/DB/queue as needed.
+- [ ] Proof that named volumes and file uploads still point to original data sources.
+- [ ] Monitoring/log collector scripts do not rely on V1 names or old output formats.
+- [ ] Separate rollback plans exist for model/image and DB migrations.
+- [ ] Approver, change log, and rollout abort triggers assigned.
 
-## 17. Tổng kết
+## 17. Summary
 
-- **Compose V2 dùng `docker compose`** và mô hình theo Compose Specification; `docker-compose` kiểu standalone V1 là dòng cũ không còn được duy trì.
-- **Top-level `version:` là obsolete** trong V2. Bỏ nó để loại cảnh báo sau khi kiểm tra, nhưng không coi đó là toàn bộ migration.
-- **Tên project là định danh quan trọng.** Đổi project name có thể làm Compose dùng volumes/networks khác; giữ tên qua `-p` khi chuyển một stack có state.
-- **Tên container tự sinh có thể chuyển từ `_` sang `-`.** Thay các script hard-code tên bằng service DNS, labels hoặc Compose CLI; không mặc định dùng `container_name`.
-- **Đường dẫn và thứ tự ghép `-f` quan trọng.** Model merge không đơn thuần là “file sau thay toàn bộ file trước”.
-- **`.env` và `env_file` có vai trò khác nhau**, cũng như image pull, build, restart và up/recreate là các thao tác khác nhau.
-- **Healthcheck không là failover**, `depends_on` không thay xử lý dependency lỗi về sau và `deploy` không đồng nghĩa mọi orchestrator có hành vi giống nhau.
-- **`config --quiet` chỉ xác nhận model tĩnh.** Phải kiểm tra container mounts, project/volume, image, health, logs và smoke/integration tests.
-- **Không dùng `down -v`, `prune` hoặc đổi external volume tùy tiện** khi nâng Compose cho hệ thống có PostgreSQL, Redis, RabbitMQ hay file upload.
-- **Migration an toàn là từng bước, có bằng chứng và rollback**. Giữ image/data topology cố định trước, xử lý nâng database/ứng dụng trong các change có kiểm thử riêng.
+- **Compose V2 uses `docker compose`** and the Compose Specification model; standalone V1 `docker-compose` is legacy and unmaintained.
+- **Top-level `version:` is obsolete** in V2. Remove it to clear warnings after reviewing, but never treat that as the whole migration.
+- **Project name is a critical identifier.** Changing project name makes Compose target different volumes/networks; preserve it via `-p` when migrating stateful stacks.
+- **Auto-generated container names can shift from `_` to `-`.** Replace hardcoded names in scripts with service DNS, labels, or Compose CLI; avoid defaulting to `container_name`.
+- **Paths and `-f` merge order matter.** Model merging is not simply "later file replaces the whole previous file".
+- **`.env` and `env_file` have distinct roles**, just as image pull, build, restart, and up/recreate perform distinct operations.
+- **Healthchecks are not failover**, `depends_on` does not handle runtime dependency crashes, and `deploy` does not behave identically across all orchestrators.
+- **`config --quiet` verifies only the static model.** Inspect live container mounts, projects/volumes, images, health, logs, and smoke/integration tests.
+- **Never run `down -v`, global `prune`, or arbitrary external volume swaps** when upgrading Compose for stacks holding PostgreSQL, Redis, RabbitMQ, or uploads.
+- **Safe migration is incremental, evidence-driven, and reversible.** Keep image/data topology constant first, and perform database/application upgrades in separately tested changes.
 
-### Tài liệu chính thức để tham khảo
+### Official Reference Documentation
 
 - [Docker Docs — Migrate from Docker Compose V1 to V2](https://docs.docker.com/compose/releases/migrate/)
 - [Docker Docs — Compose Specification](https://docs.docker.com/reference/compose-file/)
@@ -1173,4 +1173,4 @@ Một rollback có thể cần:
 - [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/)
 - [Docker Docs — Compose production](https://docs.docker.com/compose/how-tos/production/)
 
-Câu hỏi quan trọng nhất khi chuyển từ `docker-compose` sang `docker compose` không phải **“CLI mới có chạy không?”** mà là **“CLI mới đang điều khiển đúng Docker Engine, đúng project, đúng service, đúng image và đặc biệt đúng nguồn dữ liệu cũ không?”**. Khi trả lời được bằng preflight, model review, mount inspection và smoke/restore tests, việc nâng Compose mới có thể được xem là một thay đổi bảo trì có kiểm soát.
+The most important question when migrating from `docker-compose` to `docker compose` is not **"Does the new CLI run?"** but **"Is the new CLI controlling the exact right Docker Engine, right project, right services, right images, and especially the exact existing data sources?"**. Only when answered with preflight checks, model audits, mount inspections, and smoke/restore tests can a Compose upgrade be considered controlled maintenance.

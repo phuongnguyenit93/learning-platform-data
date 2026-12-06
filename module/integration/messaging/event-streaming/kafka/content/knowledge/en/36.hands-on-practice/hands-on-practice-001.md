@@ -1,23 +1,23 @@
-# Luồng đơn hàng bằng Java producer và consumer có key
+# Order Stream with Keyed Java Producer and Consumer
 
-Trong bài thực hành này, bạn sẽ xây dựng một luồng event đơn hàng nhỏ bằng Kafka và Java. Producer phát các sự kiện `OrderEvent` với Kafka key là `orderId`; consumer đọc topic, kiểm tra thứ tự sequence theo từng đơn hàng và commit offset sau khi xử lý xong batch. Mục tiêu là thấy trực tiếp cách key quyết định partition, cách Kafka giữ thứ tự trong một partition và cách consumer group chia công việc.
+In this hands-on lab, you will build a small order event stream using Kafka and Java. The producer emits `OrderEvent` events with `orderId` as the Kafka key; the consumer reads the topic, validates sequence order per order, and commits the offset after processing each batch. The goal is to observe directly how keys determine partitions, how Kafka preserves ordering within a partition, and how a consumer group distributes work.
 
-Bạn sẽ chạy Kafka KRaft một broker trên máy local, tạo topic nhiều partition, viết Java producer/consumer dùng Kafka client API, sau đó kiểm chứng bằng CLI và thực hiện một số thay đổi để quan sát ordering.
+You will run a single-broker KRaft Kafka instance locally, create a multi-partition topic, write a Java producer/consumer using the Kafka client API, verify via CLI, and make a few changes to observe ordering behavior.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Khởi động một Kafka broker chạy KRaft trên local.
-- Tạo topic `orders.events` với nhiều partition.
-- Viết Java producer serialize event và gửi với key là `orderId`.
-- Viết Java consumer subscribe topic bằng một `group.id`.
-- Quan sát các event cùng `orderId` được ghi vào cùng partition.
-- Kiểm tra sequence để phát hiện event trùng, thiếu hoặc sai thứ tự trong phạm vi demo.
-- Hiểu vì sao Kafka chỉ bảo đảm thứ tự trong một partition và vì sao consumer cần xử lý tuần tự theo partition.
-- Commit offset sau khi xử lý batch và hiểu cửa sổ redelivery khi ứng dụng gặp lỗi.
+- Start a local Kafka broker running in KRaft mode.
+- Create the `orders.events` topic with multiple partitions.
+- Write a Java producer that serializes events and sends them with `orderId` as the key.
+- Write a Java consumer that subscribes to the topic using a `group.id`.
+- Observe events with the same `orderId` being written to the same partition.
+- Validate sequences to detect duplicate, missing, or out-of-order events within the demo scope.
+- Understand why Kafka only guarantees ordering within a single partition and why a consumer must process records sequentially per partition.
+- Commit offsets after batch processing and understand the redelivery window when the application fails.
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart LR
@@ -33,18 +33,18 @@ flowchart LR
     E --> F[Commit offset]
 ```
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Cần có:
+Prerequisites:
 
-- JDK 17 trở lên.
+- JDK 17 or higher.
 - Maven 3.8+.
-- Docker Desktop hoặc Docker Engine có Docker Compose.
-- Terminal có thể chạy `docker`, `mvn` và Java.
+- Docker Desktop or Docker Engine with Docker Compose.
+- A terminal capable of running `docker`, `mvn`, and Java.
 
-Các lệnh nhiều dòng dưới đây dùng cú pháp Bash/WSL/Git Bash. Nếu dùng Windows PowerShell, có thể ghép từng lệnh thành một dòng hoặc thay dấu `\` nối dòng bằng backtick PowerShell.
+The multi-line commands below use Bash/WSL/Git Bash syntax. If you are using Windows PowerShell, you can join each command onto a single line or replace the `\` line continuation with the PowerShell backtick.
 
-Kiểm tra:
+Verify:
 
 ```bash
 java -version
@@ -53,11 +53,11 @@ docker version
 docker compose version
 ```
 
-Trong bài này, Kafka broker và Java app chạy trên cùng máy, kết nối qua `localhost:9092`. Cấu hình một broker chỉ phù hợp học tập và kiểm thử logic producer/consumer; nó không kiểm chứng được replication factor lớn hơn 1, ISR failover hay durability của production.
+In this lab, the Kafka broker and the Java app run on the same machine and connect via `localhost:9092`. A single-broker configuration is only suitable for learning and testing producer/consumer logic; it cannot verify a replication factor greater than 1, ISR failover, or production durability.
 
-## 3. Khởi động Kafka KRaft bằng Docker Compose
+## 3. Start KRaft Kafka with Docker Compose
 
-Tạo thư mục thực hành:
+Create the lab directory:
 
 ```text
 kafka-order-lab/
@@ -70,7 +70,7 @@ kafka-order-lab/
         └── OrderConsumer.java
 ```
 
-Tạo file `compose.yaml` ở thư mục gốc:
+Create the `compose.yaml` file in the root directory:
 
 ```yaml
 services:
@@ -95,7 +95,7 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
 ```
 
-Khởi động:
+Start the broker:
 
 ```bash
 docker compose up -d
@@ -103,18 +103,18 @@ docker compose ps
 docker compose logs --tail=50 kafka
 ```
 
-Đợi broker hoàn tất startup rồi mở terminal khác. Kiểm tra broker có phản hồi:
+Wait for the broker to finish starting up, then open another terminal. Verify that the broker responds:
 
 ```bash
 docker compose exec kafka /opt/kafka/bin/kafka-broker-api-versions.sh \
   --bootstrap-server localhost:9092
 ```
 
-Nếu Docker chưa tải image, lần đầu chạy sẽ cần thời gian download. Nếu port 9092 đã được ứng dụng khác sử dụng, đổi port mapping và `KAFKA_ADVERTISED_LISTENERS` đồng bộ, rồi cập nhật `bootstrap.servers` trong Java app.
+If Docker has not downloaded the image yet, the first run will take time to download. If port 9092 is already in use by another application, change both the port mapping and `KAFKA_ADVERTISED_LISTENERS` consistently, then update `bootstrap.servers` in the Java app.
 
-## 4. Tạo topic có ba partition
+## 4. Create a Topic with Three Partitions
 
-Tạo topic rõ ràng thay vì phụ thuộc auto topic creation:
+Create the topic explicitly instead of relying on auto topic creation:
 
 ```bash
 docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
@@ -127,7 +127,7 @@ docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
   --config retention.ms=86400000
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
@@ -135,13 +135,13 @@ docker compose exec kafka /opt/kafka/bin/kafka-topics.sh \
   --describe --topic orders.events
 ```
 
-Bạn sẽ thấy ba partition, mỗi partition có một replica (đồng thời là leader) vì broker local chỉ có một node. Với một broker, `replication-factor` phải là 1.
+You will see three partitions, each having one replica (which is also the leader) because the local broker has only one node. With a single broker, `replication-factor` must be 1.
 
-Ba partition cho phép nhiều order được xử lý song song. Producer dùng `orderId` làm key; theo default partitioner, cùng một key được ánh xạ ổn định vào cùng partition khi partition count không thay đổi.
+Three partitions allow multiple orders to be processed in parallel. The producer uses `orderId` as the key; under the default partitioner, the same key is deterministically mapped to the same partition as long as the partition count does not change.
 
-## 5. Tạo Maven project
+## 5. Create the Maven Project
 
-Trong thư mục `order-stream`, tạo `pom.xml`:
+In the `order-stream` directory, create `pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -197,11 +197,11 @@ Trong thư mục `order-stream`, tạo `pom.xml`:
 </project>
 ```
 
-Kafka client dùng cùng dòng 3.9.1 với broker trong lab để giảm khác biệt phiên bản. Ứng dụng chỉ cần Kafka client API, không cần cài Kafka broker vào Maven project.
+The Kafka client uses the same 3.9.1 line as the broker in the lab to minimize version differences. The application only needs the Kafka client API; there is no need to add the Kafka broker to the Maven project.
 
-## 6. Tạo model `OrderEvent`
+## 6. Create the `OrderEvent` Model
 
-Tạo `src/main/java/vn/example/kafka/OrderEvent.java`:
+Create `src/main/java/vn/example/kafka/OrderEvent.java`:
 
 ```java
 package vn.example.kafka;
@@ -215,21 +215,21 @@ public record OrderEvent(
 ) {}
 ```
 
-Các field có ý nghĩa:
+Field meanings:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `eventId` | ID duy nhất của event để truy vết và phát hiện duplicate |
-| `orderId` | Khóa nghiệp vụ; cũng là Kafka record key |
-| `status` | Trạng thái đơn hàng như `CREATED`, `PAID`, `SHIPPED` |
-| `sequence` | Số thứ tự tăng dần trong một order |
-| `occurredAt` | Thời điểm ứng dụng tạo event |
+| `eventId` | Unique event ID for tracing and duplicate detection |
+| `orderId` | Business key; also used as the Kafka record key |
+| `status` | Order status such as `CREATED`, `PAID`, `SHIPPED` |
+| `sequence` | Incrementing sequence number within an order |
+| `occurredAt` | Timestamp when the application created the event |
 
-`sequence` giúp consumer phát hiện event đến sai thứ tự. Kafka offset chỉ tăng trong partition; nó không thay thế sequence nghiệp vụ giữa các event của một order.
+`sequence` helps the consumer detect out-of-order events. Kafka offsets only increase within a partition; they do not replace the business sequence across events of an order.
 
-## 7. Viết Java producer dùng `orderId` làm key
+## 7. Write a Java Producer Using `orderId` as the Key
 
-Tạo `src/main/java/vn/example/kafka/OrderProducer.java`:
+Create `src/main/java/vn/example/kafka/OrderProducer.java`:
 
 ```java
 package vn.example.kafka;
@@ -305,13 +305,13 @@ public final class OrderProducer {
 }
 ```
 
-Điểm quan trọng là constructor `ProducerRecord<>(TOPIC, event.orderId(), value)`: tham số thứ hai là key. Producer gửi lần lượt từ một thread và chờ acknowledgement từng event, nên thứ tự gửi của cùng một order dễ quan sát. Cách chờ từng record này phù hợp bài lab; production thường gửi async có giới hạn in-flight để tăng throughput.
+The key detail is the `ProducerRecord<>(TOPIC, event.orderId(), value)` constructor: the second parameter is the key. The producer sends sequentially from a single thread and waits for acknowledgement of each event, making the send order for the same order easy to observe. Waiting for each record individually fits this lab; production systems typically send asynchronously with bounded in-flight requests to increase throughput.
 
-`enable.idempotence=true` giúp producer tránh duplicate do retry protocol trong cùng producer session. Nó không loại bỏ việc ứng dụng chủ động gửi lại cùng event như một lần gửi mới sau restart; `eventId` vẫn cần cho deduplication ở consumer/database nếu nghiệp vụ yêu cầu.
+`enable.idempotence=true` helps the producer avoid duplicates caused by protocol retries within the same producer session. It does not prevent the application from intentionally resending the same event as a new send after a restart; `eventId` is still required for deduplication in the consumer/database if the business logic demands it.
 
-## 8. Viết Java consumer xử lý tuần tự và commit offset
+## 8. Write a Java Consumer for Sequential Processing and Offset Commits
 
-Tạo `src/main/java/vn/example/kafka/OrderConsumer.java`:
+Create `src/main/java/vn/example/kafka/OrderConsumer.java`:
 
 ```java
 package vn.example.kafka;
@@ -419,23 +419,23 @@ public final class OrderConsumer {
 }
 ```
 
-Consumer xử lý record tuần tự trong vòng lặp poll. Vì các event cùng key nằm trong cùng partition, chúng được đọc theo offset order. Consumer commit offset sau khi xử lý hết batch; nếu xử lý lỗi giữa batch, `commitSync()` không được gọi và các record chưa commit có thể được đọc lại.
+The consumer processes records sequentially inside the poll loop. Because events with the same key reside in the same partition, they are read in offset order. The consumer commits offsets after processing the entire batch; if processing fails mid-batch, `commitSync()` is not called and the uncommitted records may be read again.
 
-Hai cấu trúc `seenEventIds` và `lastSequenceByOrder` chỉ lưu trong RAM để minh họa. Khi process restart, chúng mất dữ liệu. Hệ thống production cần lưu event ID/sequence đã áp dụng bền vững, ví dụ unique constraint/inbox table hoặc version check trong database. Kafka offset commit và database transaction không tự động tạo thành một transaction phân tán.
+The two structures `seenEventIds` and `lastSequenceByOrder` are stored in memory for demonstration only. When the process restarts, they lose their state. Production systems must persist applied event IDs/sequences durably, such as via a unique constraint/inbox table or version check in the database. A Kafka offset commit and a database transaction do not automatically form a distributed transaction.
 
-## 9. Build ứng dụng
+## 9. Build the Application
 
-Từ thư mục `order-stream`:
+From the `order-stream` directory:
 
 ```bash
 mvn -q clean package
 ```
 
-Nếu build thành công, Maven tạo thư mục `target`. Nếu lỗi dependency download, kiểm tra Maven Central/proxy và JDK đang được Maven sử dụng.
+If the build succeeds, Maven creates the `target` directory. If dependency download fails, check Maven Central/proxy settings and the JDK being used by Maven.
 
-## 10. Chạy consumer rồi producer
+## 10. Run the Consumer Then the Producer
 
-Mở terminal thứ nhất trong `order-stream`, khởi động consumer:
+Open the first terminal in `order-stream` and start the consumer:
 
 ```bash
 mvn -q exec:java \
@@ -443,9 +443,9 @@ mvn -q exec:java \
   -Dexec.args="localhost:9092 orders-projection-demo"
 ```
 
-Consumer group mới sẽ join và nhận assignment. Vì `auto.offset.reset=earliest`, group chưa có committed offset sẽ đọc từ đầu topic.
+The new consumer group will join and receive partition assignments. Because `auto.offset.reset=earliest`, a group with no committed offsets yet will read from the beginning of the topic.
 
-Mở terminal thứ hai, chạy producer:
+Open a second terminal and run the producer:
 
 ```bash
 mvn -q exec:java \
@@ -453,9 +453,9 @@ mvn -q exec:java \
   -Dexec.args="localhost:9092"
 ```
 
-Producer gửi sáu event cho hai order. Mỗi order có sequence `1 → 2 → 3`. Output producer cho biết partition và offset do broker cấp; output consumer cho biết key, partition, offset và sequence đã xử lý.
+The producer sends six events for two orders. Each order has sequence `1 → 2 → 3`. The producer output shows the partition and offset assigned by the broker; the consumer output shows the key, partition, offset, and sequence processed.
 
-Ví dụ output minh họa:
+Illustrative example output:
 
 ```text
 sent eventId=...:ORD-1001:1 key=ORD-1001 partition=1 offset=0
@@ -466,11 +466,11 @@ sent eventId=...:ORD-1001:3 key=ORD-1001 partition=1 offset=2
 sent eventId=...:ORD-2002:3 key=ORD-2002 partition=2 offset=2
 ```
 
-Partition và offset thực tế phụ thuộc trạng thái topic; ví dụ trên chỉ minh họa. Điều cần quan sát là các event của `ORD-1001` cùng partition và sequence tăng dần; tương tự với `ORD-2002`.
+Actual partitions and offsets depend on the topic state; the example above is illustrative only. What to observe is that all events for `ORD-1001` share the same partition and have increasing sequences; the same applies to `ORD-2002`.
 
-## 11. Quan sát record trực tiếp bằng Kafka CLI
+## 11. Inspect Records Directly Using Kafka CLI
 
-Mở terminal khác và đọc topic từ đầu, in cả key và partition:
+Open another terminal and read the topic from the beginning, printing both key and partition:
 
 ```bash
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
@@ -482,9 +482,9 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --property print.offset=true
 ```
 
-Bạn sẽ thấy record key chính là `orderId`. Đóng console consumer bằng `Ctrl+C` khi quan sát xong.
+You will see that the record key is `orderId`. Stop the console consumer with `Ctrl+C` once done observing.
 
-Kiểm tra consumer group:
+Inspect the consumer group:
 
 ```bash
 docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh \
@@ -492,54 +492,54 @@ docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh \
   --describe --group orders-projection-demo
 ```
 
-Quan sát `CURRENT-OFFSET`, `LOG-END-OFFSET`, `LAG` và partition assignment. Sau khi consumer xử lý xong, lag nên về 0.
+Observe `CURRENT-OFFSET`, `LOG-END-OFFSET`, `LAG`, and partition assignment. Once the consumer finishes processing, lag should drop to 0.
 
-## 12. Thử nghiệm key và ordering
+## 12. Experiment with Keys and Ordering
 
-### Thử nghiệm A — Cùng key
+### Experiment A — Same Key
 
-Gửi nhiều event với cùng `orderId=ORD-1001` và sequence tăng dần. Kiểm tra:
+Send multiple events with the same `orderId=ORD-1001` and incrementing sequences. Check:
 
-- Tất cả event có cùng partition không?
-- Offset trong partition có tăng theo thứ tự producer gửi không?
-- Consumer có nhận sequence `1, 2, 3` không?
+- Do all events go to the same partition?
+- Do offsets within the partition increase in the order the producer sent them?
+- Does the consumer receive sequence `1, 2, 3`?
 
-Đây là bảo đảm ordering mà key cung cấp: cùng key được route đến cùng partition, và Kafka giữ thứ tự append trong partition đó.
+This is the ordering guarantee provided by keys: the same key is routed to the same partition, and Kafka preserves append order within that partition.
 
-### Thử nghiệm B — Khác key
+### Experiment B — Different Keys
 
-Thay `orderId` thành `ORD-3003`, `ORD-4004` rồi chạy producer. Các key khác nhau có thể rơi vào cùng hoặc khác partition. Không có bảo đảm thứ tự toàn cục giữa partition 0, 1 và 2.
+Change `orderId` to `ORD-3003`, `ORD-4004` and run the producer. Different keys may land on the same or different partitions. There is no global ordering guarantee across partitions 0, 1, and 2.
 
-### Thử nghiệm C — Bỏ key
+### Experiment C — Omit the Key
 
-Tạm thay:
+Temporarily replace:
 
 ```java
 new ProducerRecord<>(TOPIC, event.orderId(), value)
 ```
 
-bằng:
+with:
 
 ```java
 new ProducerRecord<>(TOPIC, value)
 ```
 
-Record không còn key. Với default partitioner, record null key được phân phối theo cơ chế sticky/batching của producer và không còn bảo đảm tất cả event của một order vào cùng partition. Chạy lại test và quan sát partition.
+The record no longer has a key. With the default partitioner, null-key records are distributed according to the producer's sticky/batching mechanism and are no longer guaranteed to route all events of an order to the same partition. Re-run the test and observe the partitions.
 
-### Thử nghiệm D — Thay đổi partition count
+### Experiment D — Change Partition Count
 
-Không giảm partition count của topic hiện hữu bằng lệnh alter; Kafka không hỗ trợ giảm partition count theo cách thông thường. Có thể tạo topic mới với số partition khác để so sánh key mapping. Khi tăng partition count, default hash mapping của key có thể đổi; event cũ và event mới của cùng order có thể nằm ở partition khác nhau. Vì vậy, nếu cần strict ordering lâu dài, phải hoạch định partition count trước hoặc có chiến lược migration/sequence ở ứng dụng.
+Do not reduce the partition count of an existing topic with the alter command; Kafka does not support reducing partition counts in the standard way. You can create a new topic with a different number of partitions to compare key mapping. When increasing the partition count, the default hash mapping of keys may change; old events and new events for the same order may end up in different partitions. Therefore, if long-term strict ordering is required, plan the partition count upfront or have a migration/sequencing strategy in the application.
 
-## 13. Thử nghiệm consumer group và parallelism
+## 13. Experiment with Consumer Groups and Parallelism
 
-Topic có ba partition. Với consumer group truyền thống:
+The topic has three partitions. With a traditional consumer group:
 
-- Một consumer member có thể được assign cả ba partition.
-- Hai member có thể chia ba partition giữa hai consumer.
-- Ba member có thể nhận tối đa một partition mỗi member.
-- Member thứ tư thường không nhận partition nào vì số member lớn hơn số partition.
+- One consumer member can be assigned all three partitions.
+- Two members can split the three partitions between the two consumers.
+- Three members can receive up to one partition per member.
+- A fourth member will typically receive no partitions because the number of members exceeds the number of partitions.
 
-Mở thêm terminal và chạy consumer thứ hai với cùng group ID:
+Open another terminal and run a second consumer with the same group ID:
 
 ```bash
 mvn -q exec:java \
@@ -547,9 +547,9 @@ mvn -q exec:java \
   -Dexec.args="localhost:9092 orders-projection-demo"
 ```
 
-Hai process cùng group sẽ chia partition; mỗi record chỉ được giao cho một member trong group tại một thời điểm. Thứ tự trong từng partition vẫn được giữ khi consumer xử lý tuần tự, nhưng output hai terminal có thể xen kẽ vì chúng xử lý các partition khác nhau.
+The two processes in the same group will split the partitions; each record is delivered to only one member in the group at a time. Ordering within each partition is still preserved when the consumer processes sequentially, though output across the two terminals may interleave because they process different partitions.
 
-Chạy consumer với group ID khác:
+Run a consumer with a different group ID:
 
 ```bash
 mvn -q exec:java \
@@ -557,82 +557,82 @@ mvn -q exec:java \
   -Dexec.args="localhost:9092 orders-audit-demo"
 ```
 
-Group mới độc lập sẽ đọc lại dữ liệu theo `auto.offset.reset=earliest`. Hai group không chia partition cho nhau; mỗi group nhận một bản đọc riêng của topic.
+The new independent group will read the data from the beginning according to `auto.offset.reset=earliest`. The two groups do not share partitions with each other; each group receives its own independent read of the topic.
 
-## 14. Thử nghiệm commit offset và redelivery
+## 14. Experiment with Offset Commits and Redelivery
 
-Consumer trong bài tắt auto commit:
+The consumer in this lab disables auto commit:
 
 ```properties
 enable.auto.commit=false
 ```
 
-và gọi `commitSync()` sau khi xử lý hết batch. Thử nghiệm:
+and calls `commitSync()` after processing the entire batch. Experiment:
 
-1. Chạy consumer và gửi một số event.
-2. Dừng consumer bình thường bằng `Ctrl+C`; kiểm tra group offset.
-3. Khởi động lại consumer với cùng group ID; nó tiếp tục từ committed offset.
-4. Tạm thêm một lệnh dừng process ngay sau khi in `processed` nhưng trước `commitSync()`.
-5. Khởi động lại cùng group ID; các record của batch chưa commit có thể xuất hiện lại.
+1. Run the consumer and send some events.
+2. Stop the consumer gracefully with `Ctrl+C`; inspect the group offset.
+3. Restart the consumer with the same group ID; it resumes from the committed offset.
+4. Temporarily add a process exit right after printing `processed` but before `commitSync()`.
+5. Restart with the same group ID; the records from the uncommitted batch may appear again.
 
-Điều này minh họa at-least-once: record có thể được xử lý lại nếu side effect đã hoàn tất nhưng offset chưa commit. Với ứng dụng thật, handler phải idempotent. Nếu side effect là database, có thể dùng event ID làm unique key hoặc inbox table để chỉ áp dụng một lần.
+This demonstrates at-least-once semantics: a record may be reprocessed if its side effect completed but the offset was not committed. For real applications, handlers must be idempotent. If the side effect is a database write, you can use the event ID as a unique key or an inbox table to apply it only once.
 
-Không commit offset trước khi xử lý nếu yêu cầu không mất record. Commit trước xử lý có thể tạo at-most-once và làm mất record khi process crash sau commit.
+Do not commit offsets before processing if zero record loss is required. Committing before processing can create at-most-once semantics and lose records if the process crashes after committing.
 
-## 15. Vì sao key không tự giải quyết mọi vấn đề ordering?
+## 15. Why Keys Alone Do Not Solve Every Ordering Problem
 
-Key chỉ định tuyến record đến partition. Nó không tự serialize mọi producer thread hoặc bảo đảm side effect downstream hoàn tất theo thứ tự.
+A key only routes records to a partition. It does not automatically serialize all producer threads or guarantee that downstream side effects complete in order.
 
-Các giới hạn cần nhớ:
+Limitations to keep in mind:
 
-- Nhiều thread/producer cùng gửi một key có thể tạo thứ tự append khác thứ tự nghiệp vụ mà các thread mong muốn.
-- Nếu consumer dispatch record cùng partition sang executor song song, event sau có thể hoàn tất side effect trước event trước.
-- Retry topic có thể làm event sequence cũ được xử lý sau event mới.
-- Thay partition count có thể thay đổi mapping key-to-partition.
-- Kafka không tạo total order giữa nhiều partition.
+- Multiple threads or producers sending with the same key can produce an append order that differs from the business order the threads intended.
+- If a consumer dispatches records from the same partition to a parallel executor, a later event may finish its side effect before an earlier event.
+- A retry topic can cause an older-sequence event to be processed after a newer event.
+- Changing the partition count can change the key-to-partition mapping.
+- Kafka does not create a total order across multiple partitions.
 
-Trong bài lab, một producer thread gửi tuần tự và một consumer thread xử lý tuần tự để quan sát cơ chế cơ bản. Trong production, nếu strict per-order ordering là yêu cầu, hãy serialize event theo order ID ở producer, xử lý tuần tự theo partition hoặc dùng sequencer theo key ở consumer; đồng thời kiểm tra sequence/version trước khi cập nhật trạng thái.
+In this lab, a single producer thread sends sequentially and a single consumer thread processes sequentially to observe the baseline mechanism. In production, if strict per-order ordering is required, serialize events by order ID at the producer, process sequentially per partition or use a keyed sequencer at the consumer, and check sequence/version before updating state.
 
-## 16. Dọn môi trường sau khi thực hành
+## 16. Clean Up the Environment After Practice
 
-Dừng consumer bằng `Ctrl+C`. Từ thư mục chứa `compose.yaml`, dừng và xóa container:
+Stop the consumers with `Ctrl+C`. From the directory containing `compose.yaml`, stop and remove the container:
 
 ```bash
 docker compose down
 ```
 
-Trong cấu hình hiện tại không khai báo volume; `docker compose down` sẽ xóa container cùng writable layer chứa dữ liệu broker. Nếu sau này bổ sung named/anonymous volume để giữ dữ liệu qua lần recreate, `docker compose down -v` cũng xóa các volume đó. Chỉ dùng `-v` khi muốn xóa dữ liệu volume của lab.
+In the current configuration no volume is declared; `docker compose down` removes the container along with its writable layer containing broker data. If you later add named or anonymous volumes to persist data across recreates, `docker compose down -v` also removes those volumes. Only use `-v` when you want to delete lab volume data.
 
-## 17. Bài tập mở rộng
+## 17. Extended Exercises
 
-1. Thêm trạng thái `CANCELLED` và bảo đảm sequence của một order vẫn tăng liên tục.
-2. Tạo thêm topic `orders.audit` và viết consumer group độc lập để ghi nhận lịch sử.
-3. Thêm header `event-source` và `trace-id`; in các header ở consumer.
-4. Chuyển producer từ `send().get()` sang async callback; vẫn giữ một luồng gửi cho mỗi order và so sánh throughput/latency.
-5. Chạy hai producer cùng gửi một `orderId`; quan sát vì sao sequence cần được cấp phát/serialize ở tầng nghiệp vụ.
-6. Thêm database sink giả lập và làm cho handler idempotent theo `eventId`.
-7. Tạo topic mới với một partition và so sánh với topic ba partition.
-8. Chạy ba consumer trong cùng group, sau đó chạy consumer thứ tư và quan sát assignment.
-9. Dừng broker trong lúc producer đang gửi, quan sát callback/retry và phục hồi sau khi broker lên lại.
-10. Chạy lab trên cluster nhiều broker để thử replication factor 3 và `min.insync.replicas=2`.
+1. Add a `CANCELLED` status and ensure an order's sequence continues to increase consecutively.
+2. Create an additional `orders.audit` topic and write an independent consumer group to record history.
+3. Add `event-source` and `trace-id` headers; print those headers in the consumer.
+4. Switch the producer from `send().get()` to an async callback while keeping a single send stream per order, and compare throughput/latency.
+5. Run two producers sending the same `orderId` concurrently; observe why sequences need to be allocated/serialized at the business layer.
+6. Add a simulated database sink and make the handler idempotent by `eventId`.
+7. Create a new topic with one partition and compare it with the three-partition topic.
+8. Run three consumers in the same group, then start a fourth consumer and observe the assignment.
+9. Stop the broker while the producer is sending, observe callbacks/retries, and verify recovery after the broker comes back up.
+10. Run the lab on a multi-broker cluster to test replication factor 3 and `min.insync.replicas=2`.
 
-## 18. Checklist hoàn thành
+## 18. Completion Checklist
 
-- [ ] Kafka KRaft local đã khởi động và trả lời API request.
-- [ ] Topic `orders.events` có ba partition.
-- [ ] Java Maven project build thành công.
-- [ ] Producer gửi record với key bằng `orderId`.
-- [ ] Các event cùng order được ghi vào cùng partition.
-- [ ] Consumer in được key, partition, offset và sequence.
-- [ ] Consumer group lag về 0 sau khi xử lý xong.
-- [ ] Consumer thứ hai cùng group chia partition với member đầu.
-- [ ] Consumer group mới đọc độc lập dữ liệu từ đầu.
-- [ ] Đã thử commit offset và quan sát redelivery khi batch chưa commit.
-- [ ] Hiểu rằng key bảo đảm routing/order trong partition, không tạo total order toàn topic.
+- [ ] Local KRaft Kafka is started and responds to API requests.
+- [ ] Topic `orders.events` has three partitions.
+- [ ] Java Maven project builds successfully.
+- [ ] Producer sends records with key equal to `orderId`.
+- [ ] Events for the same order are written to the same partition.
+- [ ] Consumer prints key, partition, offset, and sequence.
+- [ ] Consumer group lag drops to 0 after processing completes.
+- [ ] A second consumer in the same group shares partitions with the first member.
+- [ ] A new consumer group independently reads data from the beginning.
+- [ ] Tested offset commits and observed redelivery when a batch is uncommitted.
+- [ ] Understand that keys guarantee routing/ordering within a partition, not a total order across the entire topic.
 
-Khi hoàn thành, bạn đã có một pipeline Kafka nhỏ nhưng đầy đủ các thành phần cốt lõi: producer, key, partition, topic, consumer group, offset và thứ tự xử lý. Hãy giữ `orderId` làm key khi mọi thay đổi của cùng một đơn hàng cần đi qua cùng partition; đồng thời dùng `eventId` và sequence để kiểm tra tính đúng đắn ở tầng nghiệp vụ.
+Once completed, you have a small but complete Kafka pipeline covering the core building blocks: producer, key, partition, topic, consumer group, offset, and processing order. Keep `orderId` as the key whenever all changes for the same order must flow through the same partition, and use `eventId` and sequence numbers to verify correctness at the business layer.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 3.9 Quickstart](https://kafka.apache.org/39/getting-started/quickstart/)
 - [Apache Kafka 3.9 Producer API](https://kafka.apache.org/39/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html)

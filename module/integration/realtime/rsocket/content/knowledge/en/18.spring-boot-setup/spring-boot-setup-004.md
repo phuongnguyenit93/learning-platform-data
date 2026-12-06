@@ -1,60 +1,60 @@
-# Tự cấu hình RSocketStrategies, RSocketMessageHandler và RSocketRequester.Builder
+# Configuring RSocketStrategies, RSocketMessageHandler, and RSocketRequester.Builder
 
-## Bối cảnh: thống nhất cách mã hóa và xử lý RSocket ở cả hai phía
+## Context: Aligning RSocket Encoding and Handling on Both Sides
 
-Trong ứng dụng Spring Boot dùng RSocket, các route thường nhận và trả về DTO Java thay vì thao tác trực tiếp với byte array. Để chuyển DTO thành payload và giải mã payload thành đối tượng, Spring cần biết bộ encoder, decoder, cách xử lý metadata và cách định tuyến message.
+In a Spring Boot application using RSocket, routes typically accept and return Java DTOs rather than operating directly on byte arrays. To turn DTOs into payloads and decode payloads back into objects, Spring needs to know the encoders, decoders, metadata handling rules, and message routing setup.
 
-Ba thành phần giữ vai trò trung tâm:
+Three components play central roles:
 
-- **RSocketStrategies** tập hợp codec và các chiến lược xử lý data, metadata cho RSocket.
-- **RSocketMessageHandler** kết nối message của RSocket với các phương thức xử lý như @MessageMapping và @ConnectMapping.
-- **RSocketRequester.Builder** tạo client requester, cấu hình codec, MIME type, metadata và transport trước khi thiết lập kết nối.
+- **RSocketStrategies** gathers codecs and strategies for handling RSocket data and metadata.
+- **RSocketMessageHandler** connects RSocket messages to handler methods such as `@MessageMapping` and `@ConnectMapping`.
+- **RSocketRequester.Builder** builds client requesters and configures codecs, MIME types, metadata, and transport before establishing connections.
 
-Khi các thành phần này dùng cấu hình không thống nhất, client có thể gửi JSON nhưng server lại giải mã theo định dạng khác, metadata không được ánh xạ vào header mong muốn hoặc route không được xử lý như dự kiến. Tự cấu hình đúng giúp kiểm soát định dạng trao đổi, cách trích xuất metadata và cách tạo requester tới từng endpoint.
+When these components are inconsistently configured, the client may send JSON while the server decodes in another format, metadata may not be mapped to the expected headers, or routes may not be dispatched as intended. Explicit configuration gives you control over exchange formats, metadata extraction, and how requesters are built for each endpoint.
 
-Bài học này trình bày cách khai báo ba thành phần trong Spring Boot, cách chúng phối hợp với nhau, cách cấu hình TCP/WebSocket và những điểm cần kiểm tra khi Spring Boot đã có auto-configuration.
+This lesson explains how to declare these three components in Spring Boot, how they work together, how to configure TCP/WebSocket, and what to verify alongside Spring Boot's auto-configuration.
 
-## 1. Vai trò và mối quan hệ giữa ba thành phần
+## 1. Roles and Relationships Between the Three Components
 
-| Thành phần | Trách nhiệm | Thường được dùng ở đâu |
+| Component | Responsibility | Where Typically Used |
 |---|---|---|
-| RSocketStrategies | Đăng ký encoder, decoder, metadata extractor và các chiến lược hỗ trợ | Server handler và client requester |
-| RSocketMessageHandler | Nhận message, tìm route, giải mã tham số và gọi handler method | Phía server, hoặc peer có nhận message mapping |
-| RSocketRequester.Builder | Cấu hình và tạo RSocketRequester để gửi request | Phía client |
+| RSocketStrategies | Registers encoders, decoders, metadata extractors, and supporting strategies | Server handlers and client requesters |
+| RSocketMessageHandler | Receives messages, resolves routes, decodes parameters, and invokes handler methods | Server side, or any peer handling mapped messages |
+| RSocketRequester.Builder | Configures and creates RSocketRequester instances for sending requests | Client side |
 
-Có thể hình dung luồng xử lý như sau:
+You can visualize the processing flow as follows:
 
 ~~~mermaid
 flowchart TD
     A["RSocketRequester.Builder"] --> B["RSocketRequester"]
-    B --> C["Mã hóa DTO và metadata"]
+    B --> C["Encode DTO and metadata"]
     C --> D["RSocket transport"]
     D --> E["RSocketMessageHandler"]
     E --> F["RSocketStrategies"]
-    F --> G["Giải mã payload và trích xuất metadata"]
+    F --> G["Decode payload and extract metadata"]
     G --> H["@MessageMapping handler"]
     H --> I["Mono / Flux response"]
     I --> F
-    F --> J["Mã hóa response"]
+    F --> J["Encode response"]
     J --> D
 ~~~
 
-RSocketStrategies không tự mở kết nối mạng và cũng không trực tiếp xử lý nghiệp vụ. Nó cung cấp các thành phần mà requester và message handler sử dụng. RSocketMessageHandler điều phối message tới phương thức ứng dụng. RSocketRequester.Builder tạo requester có cấu hình phù hợp để giao tiếp với peer.
+RSocketStrategies neither opens network connections nor executes business logic. It supplies the building blocks used by requesters and message handlers. RSocketMessageHandler dispatches incoming messages to application methods. RSocketRequester.Builder builds properly configured requesters to communicate with peers.
 
-Trong một ứng dụng hai chiều, mỗi peer có thể vừa gửi vừa nhận request. Khi đó, vai trò requester và message handler không nhất thiết gắn cố định với client hoặc server theo nghĩa HTTP.
+In a bidirectional application, each peer can both send and receive requests. In that case, the requester and message handler roles are not permanently tied to "client" or "server" in the HTTP sense.
 
-## 2. RSocketStrategies: cấu hình codec và metadata
+## 2. RSocketStrategies: Configuring Codecs and Metadata
 
-RSocketStrategies là tập hợp các thành phần mà Spring dùng để mã hóa và giải mã nội dung RSocket. Những cấu hình quan trọng thường gồm:
+RSocketStrategies is the collection of components Spring uses to encode and decode RSocket content. Common settings include:
 
-- Encoder để chuyển đối tượng Java thành data hoặc metadata.
-- Decoder để chuyển data hoặc metadata thành đối tượng Java.
-- Metadata extractor để trích xuất metadata thành giá trị có thể truy cập trong handler.
-- Route matcher để áp dụng quy tắc khớp route nếu ứng dụng cần tùy chỉnh.
+- Encoders to convert Java objects into data or metadata.
+- Decoders to convert data or metadata into Java objects.
+- Metadata extractors to pull metadata entries into values accessible from handlers.
+- Route matchers to apply custom routing rules if needed by the application.
 
-### Đăng ký Jackson JSON codec
+### Registering the Jackson JSON Codec
 
-Ví dụ sau cấu hình Jackson encoder và decoder dùng chung một ObjectMapper:
+The following example configures Jackson encoder and decoder sharing a single ObjectMapper:
 
 ~~~java
 @Configuration
@@ -72,13 +72,13 @@ class RSocketConfiguration {
 }
 ~~~
 
-ObjectMapper có thể là bean do Spring Boot cung cấp. Dùng chung mapper giúp quy tắc JSON nhất quán với phần còn lại của ứng dụng, ví dụ naming strategy, Java Time module hoặc custom serializer.
+ObjectMapper can be the bean provided by Spring Boot. Sharing the mapper keeps JSON rules consistent with the rest of the application, such as naming strategies, Java Time modules, or custom serializers.
 
-Đoạn cấu hình chỉ thêm codec tùy chỉnh vào danh sách encoder/decoder. Nếu ứng dụng dùng codec mặc định của Spring, hãy kiểm tra danh sách codec trước khi thêm để tránh đăng ký trùng hoặc tạo thứ tự lựa chọn không mong muốn. Chỉ thêm Jackson codec tường minh khi cần kiểm soát cấu hình hoặc định dạng.
+This configuration snippet adds custom codecs to the encoder/decoder list. If the application uses Spring's default codecs, check the existing codec list before adding more to avoid duplicate registrations or unintended selection order. Add explicit Jackson codecs only when you need control over configuration or formatting.
 
-Các lớp cấu hình ở mục này và ví dụ metadata bên dưới là hai cách minh họa độc lập. Nếu dùng metadata extractor trong cùng ứng dụng, hãy gộp phần đăng ký extractor vào một bean RSocketStrategies duy nhất thay vì khai báo hai bean cùng tên.
+The configuration class here and the metadata example below are two standalone illustrations. If you use a metadata extractor in the same application, merge the extractor registration into a single RSocketStrategies bean rather than declaring two beans with the same name.
 
-Các import thường dùng trong ví dụ:
+Common imports used in the example:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -89,11 +89,11 @@ import org.springframework.http.codec.json.Jackson2JsonEncoder;
 import org.springframework.messaging.rsocket.RSocketStrategies;
 ~~~
 
-### Chọn data MIME type nhất quán
+### Choosing Consistent Data MIME Types
 
-Codec cho biết cách chuyển đổi đối tượng; MIME type cho biết định dạng payload mà hai peer thỏa thuận sử dụng. Nếu client gửi JSON, data MIME type cần thể hiện JSON và server cần có decoder tương ứng.
+Codecs determine how objects are serialized; MIME types identify the payload format agreed upon by both peers. If the client sends JSON, the data MIME type must indicate JSON and the server must have a matching decoder.
 
-Ví dụ, client cấu hình JSON:
+For example, configuring JSON on the client:
 
 ~~~java
 RSocketRequester.Builder builder = RSocketRequester.builder()
@@ -101,15 +101,15 @@ RSocketRequester.Builder builder = RSocketRequester.builder()
     .dataMimeType(MimeTypeUtils.APPLICATION_JSON);
 ~~~
 
-Các MIME type phải được thống nhất giữa các peer. Việc đăng ký Jackson codec không tự động bảo đảm peer bên kia đã chọn cùng data MIME type. Khi kết nối, MIME type được trao đổi trong thông tin SETUP và được dùng để diễn giải data của payload.
+MIME types must be agreed upon between peers. Registering a Jackson codec alone does not guarantee the remote peer selected the same data MIME type. At connection time, MIME types are exchanged in the SETUP info and used to interpret payload data.
 
-Nếu ứng dụng dùng CBOR hoặc protobuf, hãy đăng ký codec tương ứng và cấu hình data MIME type phù hợp. Không nên gửi JSON nhưng khai báo MIME type của CBOR hoặc ngược lại.
+If the application uses CBOR or Protobuf, register the corresponding codecs and configure the matching data MIME type. Do not send JSON while declaring a CBOR MIME type or vice versa.
 
-### Cấu hình metadata extractor
+### Configuring a Metadata Extractor
 
-RSocket metadata có thể chứa routing, authentication, tracing hoặc thông tin theo dõi request. Với composite metadata, mỗi entry có MIME type riêng. Spring có thể trích xuất một loại metadata thành header để handler đọc bằng @Header.
+RSocket metadata can carry routing, authentication, tracing, or request-tracking information. With composite metadata, each entry has its own MIME type. Spring can extract a metadata type into a header so handlers can read it with `@Header`.
 
-Ví dụ, ứng dụng có metadata trace riêng:
+For example, an application using custom trace metadata:
 
 ~~~java
 record TraceContext(String traceId, String source) {}
@@ -138,7 +138,7 @@ class RSocketMetadataConfiguration {
 }
 ~~~
 
-Khi client gửi metadata với MIME type TRACE_MIME, extractor giải mã entry đó thành TraceContext và đưa vào header có tên trace. Handler có thể nhận giá trị này:
+When a client sends metadata with MIME type TRACE_MIME, the extractor decodes that entry into TraceContext and stores it in a header named trace. A handler can accept this value:
 
 ~~~java
 @MessageMapping("sensor.status")
@@ -150,13 +150,13 @@ Mono<DeviceStatus> status(
 }
 ~~~
 
-Đây là metadata do ứng dụng định nghĩa. Tên MIME type phải được thống nhất giữa client và server; nếu metadata mang thông tin xác thực, server vẫn phải xác thực và phân quyền dựa trên dữ liệu đã kiểm tra. Không xem một userId, tenantId hoặc trace value do client gửi là bằng chứng danh tính.
+This is application-defined metadata. The MIME type name must be agreed upon between client and server; if metadata carries authentication details, the server must still authenticate and authorize based on verified credentials. Never treat a client-supplied userId, tenantId, or trace value as proof of identity.
 
-## 3. RSocketMessageHandler: ánh xạ message tới handler method
+## 3. RSocketMessageHandler: Mapping Messages to Handler Methods
 
-RSocketMessageHandler là thành phần của Spring Messaging dùng để xử lý message RSocket theo mô hình annotation. Nó tìm phương thức phù hợp dựa trên route và các annotation như @MessageMapping, sau đó dùng RSocketStrategies để giải mã payload, metadata và mã hóa kết quả.
+RSocketMessageHandler is the Spring Messaging component that handles RSocket messages using the annotation model. It locates the matching method based on route and annotations such as `@MessageMapping`, then uses RSocketStrategies to decode payloads and metadata and encode results.
 
-### Khai báo bean và gắn RSocketStrategies
+### Declaring the Bean and Attaching RSocketStrategies
 
 ~~~java
 @Configuration
@@ -172,13 +172,13 @@ class RSocketHandlerConfiguration {
 }
 ~~~
 
-Khi tự tạo handler, cần gắn đúng RSocketStrategies để codec và metadata extractor mà server sử dụng trùng với cấu hình đã định nghĩa. Nếu không, client có thể mã hóa được DTO nhưng handler không có decoder tương ứng.
+When creating the handler manually, attach the right RSocketStrategies so the server's codecs and metadata extractors match your defined configuration. Otherwise, the client may encode DTOs successfully while the handler lacks the corresponding decoder.
 
-Trong Spring Boot, auto-configuration thường cung cấp RSocketMessageHandler mặc định khi có RSocket server. Khi khai báo bean tùy chỉnh, cấu hình tự động có điều kiện sẽ lùi lại cho bean do ứng dụng cung cấp. Hãy bảo đảm bean tùy chỉnh vẫn được cấu hình đầy đủ và được server bootstrap sử dụng.
+In Spring Boot, auto-configuration normally provides a default RSocketMessageHandler when an RSocket server is present. When you declare a custom bean, conditional auto-configuration backs off in favor of the application-provided bean. Make sure the custom bean remains fully configured and is used by the server bootstrap.
 
-### Viết handler bằng @MessageMapping
+### Writing Handlers with @MessageMapping
 
-Ví dụ controller xử lý request-response và request-stream:
+Example controller handling request-response and request-stream:
 
 ~~~java
 @Controller
@@ -202,9 +202,9 @@ class SensorRSocketController {
 }
 ~~~
 
-@MessageMapping khai báo route mà client gọi qua RSocketRequester.route(...). Tham số @Payload nhận data đã được decoder chuyển thành DTO. Kiểu trả về Mono hoặc Flux thể hiện response đơn lẻ hoặc luồng nhiều response.
+`@MessageMapping` declares the route that clients call via `RSocketRequester.route(...)`. The `@Payload` parameter receives data decoded into the DTO. A `Mono` or `Flux` return type represents a single response or a multi-item response stream.
 
-Nếu route cần metadata, có thể nhận thêm header đã được trích xuất:
+If a route needs metadata, it can also accept the extracted header:
 
 ~~~java
 @MessageMapping("sensor.status")
@@ -217,25 +217,25 @@ Mono<DeviceStatus> status(
 }
 ~~~
 
-Trong thực tế, cần xử lý trường hợp Mono.empty(), lỗi nghiệp vụ, timeout và quyền truy cập theo hợp đồng route. Tránh ghi metadata nhạy cảm vào log.
+In practice, handle `Mono.empty()`, business errors, timeouts, and access permissions according to the route contract. Avoid writing sensitive metadata to logs.
 
-### RSocketMessageHandler không phải transport server
+### RSocketMessageHandler Is Not a Transport Server
 
-Handler chỉ xử lý message sau khi RSocket runtime nhận được chúng. Nó không tự mở TCP port hoặc WebSocket endpoint. Với Spring Boot, server bootstrap có thể sử dụng handler cùng các thuộc tính spring.rsocket.server.*. Nếu dùng Spring Framework mà không có Boot, ứng dụng phải tự tạo RSocketServer, cung cấp handler.responder() làm SocketAcceptor và bind một ServerTransport.
+The handler only processes messages after the RSocket runtime receives them. It does not open a TCP port or WebSocket endpoint on its own. With Spring Boot, the server bootstrap can use the handler alongside `spring.rsocket.server.*` properties. When using Spring Framework without Boot, the application must create `RSocketServer`, provide `handler.responder()` as the `SocketAcceptor`, and bind a `ServerTransport`.
 
-Không tạo thêm một server độc lập nếu Boot đã quản lý server trên cùng port. Hãy chọn một nơi sở hữu việc bind transport để tránh xung đột cổng và lifecycle.
+Do not create an additional standalone server if Boot already manages a server on the same port. Keep transport binding ownership in one place to avoid port and lifecycle conflicts.
 
-## 4. RSocketRequester.Builder: cấu hình client requester
+## 4. RSocketRequester.Builder: Configuring Client Requesters
 
-RSocketRequester.Builder là builder dùng để tạo RSocketRequester. Builder có thể cấu hình:
+`RSocketRequester.Builder` is the builder used to create `RSocketRequester` instances. The builder can configure:
 
-- RSocketStrategies dùng để encode/decode.
-- Data MIME type và metadata MIME type.
-- SETUP route, setup data hoặc setup metadata nếu ứng dụng cần.
-- Transport TCP, WebSocket hoặc một ClientTransport khác.
-- Các tùy chọn kết nối và xử lý interaction.
+- `RSocketStrategies` used for encoding/decoding.
+- Data MIME type and metadata MIME type.
+- SETUP route, setup data, or setup metadata if needed by the application.
+- TCP, WebSocket, or another `ClientTransport`.
+- Connection and interaction handling options.
 
-### Tạo builder bean dùng chung chiến lược
+### Creating a Builder Bean Sharing Strategies
 
 ~~~java
 @Configuration
@@ -257,13 +257,13 @@ class RSocketClientConfiguration {
 }
 ~~~
 
-Builder là đối tượng có trạng thái cấu hình. Prototype scope tạo builder mới cho mỗi lần inject, tránh việc một component thay đổi route, MIME type hoặc tùy chọn của builder làm ảnh hưởng component khác. Nếu Spring Boot đã cung cấp builder phù hợp, chỉ khai báo bean riêng khi thật sự cần thay đổi cấu hình mặc định; không tạo hai bean cùng loại mà không có quy tắc phân giải rõ ràng.
+The builder holds mutable configuration state. Prototype scope provides a fresh builder on each injection, preventing one component's route, MIME type, or option changes from affecting other components. If Spring Boot already provides a suitable builder, declare a custom bean only when you genuinely need to alter defaults; do not define two beans of the same type without clear resolution rules.
 
-metadataMimeType trong ví dụ chọn composite metadata để có thể mang nhiều metadata entry, chẳng hạn routing và trace. Nếu ứng dụng chỉ dùng metadata đơn giản, hãy chọn định dạng phù hợp với hợp đồng và khả năng của peer.
+`metadataMimeType` in the example selects composite metadata so requests can carry multiple metadata entries, such as routing and tracing. If the application only uses simple metadata, choose a format matching the contract and peer capabilities.
 
-### Kết nối TCP
+### Connecting over TCP
 
-Một client có thể thiết lập kết nối tới RSocket server qua TCP:
+A client can establish a connection to an RSocket server over TCP:
 
 ~~~java
 RSocketRequester requester = builder
@@ -271,22 +271,22 @@ RSocketRequester requester = builder
     .block();
 ~~~
 
-connectTcp trả về Mono<RSocketRequester>. Ví dụ dùng block() ở ranh giới khởi tạo để minh họa một requester đã kết nối. Không gọi block() trên event loop hoặc trong controller reactive. Với ứng dụng reactive, có thể giữ publisher kết nối và compose các request sau khi kết nối hoàn tất.
+`connectTcp` returns `Mono<RSocketRequester>`. The example uses `block()` at an initialization boundary to illustrate obtaining a connected requester. Do not call `block()` on an event loop or inside a reactive controller. In reactive applications, retain the connection publisher and compose requests once the connection is established.
 
-### Kết nối WebSocket
+### Connecting over WebSocket
 
-Với WebSocket, client chỉ định URI endpoint:
+With WebSocket, the client specifies the endpoint URI:
 
 ~~~java
 Mono<RSocketRequester> requesterMono = builder
     .connectWebSocket(URI.create("ws://localhost:8080/rsocket"));
 ~~~
 
-URI và mapping path phải khớp cấu hình server. Khi dùng TLS, sử dụng wss:// và cấu hình chứng thư, proxy hoặc load balancer phù hợp. WebSocket là transport; các interaction model RSocket vẫn được giữ nguyên.
+The URI and mapping path must match the server configuration. When using TLS, use `wss://` and configure certificates, proxies, or load balancers appropriately. WebSocket is a transport; RSocket interaction models remain intact.
 
-### Gửi request qua requester
+### Sending Requests via Requester
 
-Sau khi có requester đã kết nối, client có thể gọi route và gửi DTO:
+Once connected, the client can invoke a route and send a DTO:
 
 ~~~java
 Mono<DeviceStatus> status = requester
@@ -295,7 +295,7 @@ Mono<DeviceStatus> status = requester
     .retrieveMono(DeviceStatus.class);
 ~~~
 
-Request-stream dùng retrieveFlux:
+Request-stream uses `retrieveFlux`:
 
 ~~~java
 Flux<Reading> readings = requester
@@ -304,7 +304,7 @@ Flux<Reading> readings = requester
     .retrieveFlux(Reading.class);
 ~~~
 
-Nếu cần gửi metadata trace:
+To include trace metadata:
 
 ~~~java
 TraceContext trace = new TraceContext(
@@ -319,21 +319,21 @@ Mono<DeviceStatus> status = requester
     .retrieveMono(DeviceStatus.class);
 ~~~
 
-Metadata MIME type phải được server đăng ký trong metadata extractor. Client và server cần thống nhất tên header, kiểu dữ liệu và MIME type.
+The metadata MIME type must be registered in the server's metadata extractor. Client and server must agree on the header name, data type, and MIME type.
 
-### Quản lý vòng đời requester
+### Managing Requester Lifecycle
 
-Requester thường đại diện cho một kết nối được tái sử dụng cho nhiều request. Không nên tạo kết nối mới cho từng message nếu ứng dụng cần một session lâu dài và có thể tái sử dụng. Hãy tạo requester ở tầng quản lý kết nối, theo dõi trạng thái kết nối và đóng RSocket khi ứng dụng shutdown hoặc khi requester không còn được dùng.
+A requester typically represents a connection reused across many requests. Avoid creating a new connection for every message when the application requires a long-lived, reusable session. Create the requester in a connection management layer, monitor connection status, and close the RSocket on application shutdown or when the requester is no longer needed.
 
-Nếu kết nối được tạo bằng connectTcp hoặc connectWebSocket, publisher kết nối có thể được subscribe nhiều lần. Nếu muốn chia sẻ một kết nối giữa nhiều request, hãy giữ một requester đã kết nối hoặc chia sẻ kết quả kết nối theo lifecycle có kiểm soát; tránh vô tình mở nhiều kết nối chỉ vì cùng một Mono được subscribe lặp lại.
+If a connection is created with `connectTcp` or `connectWebSocket`, the connection publisher can be subscribed to multiple times. To share a single connection across many requests, retain an established requester or share the connection result under a controlled lifecycle; avoid accidentally opening multiple connections because the same `Mono` is subscribed repeatedly.
 
-## 5. Kết hợp cấu hình với Spring Boot auto-configuration
+## 5. Combining Configuration with Spring Boot Auto-Configuration
 
-Spring Boot có thể tự cấu hình RSocket server và một số bean nền tảng khi có dependency phù hợp. Việc tự cấu hình nên bổ sung đúng phần ứng dụng cần thay đổi.
+Spring Boot can auto-configure the RSocket server and foundational beans when appropriate dependencies are present. Custom configuration should target only the parts the application needs to change.
 
-### Cấu hình transport server bằng application.yml
+### Configuring Server Transport via application.yml
 
-Ví dụ TCP server:
+Example TCP server:
 
 ~~~yaml
 spring:
@@ -343,7 +343,7 @@ spring:
       port: 7000
 ~~~
 
-Ví dụ WebSocket server:
+Example WebSocket server:
 
 ~~~yaml
 spring:
@@ -354,26 +354,26 @@ spring:
       port: 8080
 ~~~
 
-Các thuộc tính có thể khác nhau theo dòng Spring Boot đang dùng; hãy đối chiếu với phiên bản dependency management của dự án. Với TCP, client kết nối tới host và port. Với WebSocket, client dùng URI chứa host, port và mapping path.
+Properties can vary depending on the Spring Boot release line in use; cross-check against your project's dependency management version. With TCP, the client connects to host and port. With WebSocket, the client uses a URI containing host, port, and mapping path.
 
-Khi Boot quản lý server, Boot tạo bootstrap và bind transport theo cấu hình. RSocketMessageHandler được dùng để xử lý các route annotation. Nếu ứng dụng khai báo handler tùy chỉnh, hãy cấu hình strategies và kiểm tra rằng bean này được dùng trong server context.
+When Boot manages the server, Boot creates the bootstrap and binds the configured transport. `RSocketMessageHandler` handles annotated routes. If the application declares a custom handler, configure its strategies and verify that the bean is picked up in the server context.
 
-### Bean nào nên tự khai báo?
+### Which Beans Should You Declare Yourself?
 
-| Thành phần | Khi nào nên tự khai báo |
+| Component | When to Declare Explicitly |
 |---|---|
-| RSocketStrategies | Cần codec, ObjectMapper, metadata extractor hoặc route matcher riêng |
-| RSocketMessageHandler | Cần handler tùy chỉnh và muốn gắn strategies cụ thể |
-| RSocketRequester.Builder | Cần mặc định MIME type, strategies hoặc setup metadata cho client |
-| RSocketRequester | Cần một kết nối client dùng chung tới endpoint cụ thể |
+| RSocketStrategies | Need custom codecs, ObjectMapper, metadata extractors, or route matchers |
+| RSocketMessageHandler | Need a custom handler and want to attach specific strategies |
+| RSocketRequester.Builder | Need default MIME types, strategies, or setup metadata for clients |
+| RSocketRequester | Need a shared client connection to a specific endpoint |
 
-Nếu auto-configuration đã tạo bean mặc định, khai báo một bean cùng kiểu có thể khiến cấu hình tự động lùi lại hoặc phát sinh nhiều bean cạnh tranh. Dùng @ConditionalOnMissingBean trong cấu hình thư viện dùng chung; với ứng dụng, thường chỉ cần khai báo bean tùy chỉnh và xác nhận bean mặc định đã back off.
+If auto-configuration already creates a default bean, declaring a bean of the same type can cause auto-configuration to back off or produce competing beans. Use `@ConditionalOnMissingBean` in shared library configurations; in applications, you usually only need to declare the custom bean and confirm the default bean backed off.
 
-Không nên tự tạo RSocketServer và bind cùng cổng nếu Boot đã khởi động server. Nếu cần tự kiểm soát toàn bộ transport lifecycle, hãy tắt hoặc loại cấu hình server tự động tương ứng và để một thành phần duy nhất chịu trách nhiệm bind.
+Do not manually create an `RSocketServer` and bind the same port if Boot already starts the server. If you need full manual control over transport lifecycle, disable or exclude the corresponding server auto-configuration so a single component owns binding.
 
-## 6. Ví dụ cấu hình tổng hợp
+## 6. Combined Configuration Example
 
-Một cấu hình tối giản có thể đặt strategies, message handler và requester builder trong cùng một lớp cấu hình. Trong dự án lớn, có thể tách cấu hình server và client để dễ quản lý.
+A minimal configuration can place strategies, message handler, and requester builder in the same configuration class. In larger projects, separate server and client configuration for maintainability.
 
 ~~~java
 @Configuration
@@ -413,7 +413,7 @@ class RSocketApplicationConfiguration {
 }
 ~~~
 
-Controller server:
+Server controller:
 
 ~~~java
 @Controller
@@ -437,7 +437,7 @@ class DeviceController {
 }
 ~~~
 
-Client component có thể nhận builder prototype và kết nối ở ranh giới lifecycle:
+A client component can inject the prototype builder and connect at a lifecycle boundary:
 
 ~~~java
 @Component
@@ -467,11 +467,11 @@ class DeviceRSocketClient {
 }
 ~~~
 
-Đoạn client dùng kết nối được tạo một lần trong constructor để minh họa tái sử dụng requester. Trong ứng dụng thực tế, nên xử lý lỗi khởi tạo kết nối, timeout, reconnect và đóng connection khi context shutdown. Nếu không muốn chặn startup thread, hãy quản lý Mono<RSocketRequester> theo lifecycle reactive và chia sẻ kết quả kết nối một cách có chủ đích.
+The client snippet creates the connection once in the constructor to demonstrate requester reuse. In production applications, handle connection startup errors, timeouts, reconnects, and connection closure on context shutdown. To avoid blocking startup threads, manage `Mono<RSocketRequester>` with a reactive lifecycle and share the connection result deliberately.
 
-Ví dụ trên giả định các DTO, service, ObjectMapper và dependency RSocket đã được cấu hình. Các import của RSocketMessageHandler nằm trong package annotation support của Spring Messaging; hãy dùng đúng package theo phiên bản Spring Framework đang triển khai.
+The example assumes DTOs, services, `ObjectMapper`, and RSocket dependencies are already configured. `RSocketMessageHandler` imports reside in Spring Messaging's annotation support package; use the exact package matching your Spring Framework version.
 
-Các import Spring chính thường dùng trong cấu hình tổng hợp:
+Core Spring imports commonly used in the combined configuration:
 
 ~~~java
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
@@ -492,46 +492,46 @@ import org.springframework.util.MimeType;
 import org.springframework.util.MimeTypeUtils;
 ~~~
 
-Các import cho DTO, service, logger và ObjectMapper phụ thuộc vào package của ứng dụng. Các snippet cấu hình ở những mục trước minh họa từng phần riêng; khi ghép vào một project, hãy giữ một bean RSocketStrategies, một handler server và một builder bean với scope phù hợp.
+Imports for DTOs, services, loggers, and `ObjectMapper` depend on your application's packages. The configuration snippets in previous sections illustrate each part individually; when assembling them into a project, maintain one `RSocketStrategies` bean, one server handler, and one builder bean with the appropriate scope.
 
-## 7. Kiểm thử cấu hình
+## 7. Testing the Configuration
 
-Không nên chỉ kiểm tra rằng Spring context khởi động được. Cấu hình cần được kiểm tra ở cả cấp codec, route, metadata và transport.
+Do not verify only that the Spring context starts. Configuration must be tested at the codec, route, metadata, and transport levels.
 
-| Hạng mục | Nội dung cần kiểm tra |
+| Item | What to Verify |
 |---|---|
-| Bean wiring | Context có một RSocketStrategies, handler và requester builder phù hợp |
-| Codec | DTO được encode/decode đúng với data MIME type đã chọn |
-| Metadata | Metadata entry được trích xuất thành header đúng tên và kiểu |
-| Routing | @MessageMapping nhận đúng route từ requester |
-| Interaction | Request-response và request-stream trả đúng hình dạng dữ liệu |
-| Transport | Client kết nối được qua TCP hoặc WebSocket theo cấu hình |
-| Lifecycle | Requester được tái sử dụng và đóng khi ứng dụng shutdown |
-| Error | Lỗi decode, route không tồn tại và kết nối bị ngắt được xử lý rõ ràng |
+| Bean wiring | Context contains an appropriate `RSocketStrategies`, handler, and requester builder |
+| Codec | DTOs encode/decode accurately with the chosen data MIME type |
+| Metadata | Metadata entries are extracted into headers with expected names and types |
+| Routing | `@MessageMapping` receives the expected route from the requester |
+| Interaction | Request-response and request-stream return the expected data shapes |
+| Transport | Client connects over TCP or WebSocket as configured |
+| Lifecycle | Requester is reused and closed on application shutdown |
+| Error | Decode failures, unknown routes, and dropped connections are handled cleanly |
 
-Một bài integration test nên khởi động Spring Boot context với transport thử nghiệm, kết nối bằng RSocketRequester và gọi ít nhất một route. Test metadata nên gửi entry có MIME type riêng rồi xác nhận handler nhận đúng @Header. Test codec nên dùng DTO có trường thời gian hoặc enum để phát hiện khác biệt cấu hình Jackson.
+An integration test should start the Spring Boot context with a test transport, connect using `RSocketRequester`, and invoke at least one route. Metadata tests should send an entry with a custom MIME type and verify the handler receives the expected `@Header`. Codec tests should use DTOs with time fields or enums to catch Jackson configuration discrepancies.
 
-Khi test stream, cần xác nhận cancellation được truyền tới publisher server và tài nguyên upstream được giải phóng. Với lỗi transport, cần xác nhận client nhận lỗi phù hợp và không để một kết nối hỏng được dùng vô thời hạn.
+When testing streams, verify that cancellation propagates to the server publisher and upstream resources are released. For transport errors, verify that clients receive appropriate errors and do not retain broken connections indefinitely.
 
-## 8. Các lỗi cấu hình thường gặp
+## 8. Common Configuration Mistakes
 
-| Lỗi | Triệu chứng | Cách khắc phục |
+| Error | Symptom | Fix |
 |---|---|---|
-| Client và server dùng data MIME type khác nhau | Decode lỗi hoặc payload không đọc được | Đồng bộ MIME type và codec |
-| Chỉ đăng ký encoder mà thiếu decoder | Gửi được request nhưng không đọc được response | Đăng ký cả hai chiều theo nhu cầu |
-| Handler dùng strategies khác client | DTO hoặc metadata giải mã không thống nhất | Dùng cùng cấu hình codec và hợp đồng |
-| Quên gắn strategies vào handler tùy chỉnh | Route không giải mã được DTO theo codec mong muốn | Gọi setRSocketStrategies |
-| Metadata MIME type không phải composite khi gửi nhiều entry | Metadata routing/custom không được giải mã như mong muốn | Chọn composite metadata và đăng ký extractor |
-| Extractor không đăng ký MIME type custom | Handler không nhận được header mong đợi | Dùng metadataToExtract với MIME và kiểu dữ liệu chính xác |
-| Dùng builder singleton có trạng thái mutable | Cấu hình của client này ảnh hưởng client khác | Dùng builder prototype hoặc tạo builder riêng |
-| Tạo requester mới cho từng message | Tăng số kết nối và chi phí SETUP | Tái sử dụng requester theo lifecycle |
-| Gọi block() trên event loop | Làm nghẽn xử lý reactive | Compose publisher hoặc chỉ block ở ranh giới khởi tạo imperative |
-| Tự bind server khi Boot đã bind | Lỗi port đang được sử dụng | Chỉ để một thành phần quản lý server lifecycle |
-| Dùng ws:// khi endpoint yêu cầu TLS | Handshake hoặc kết nối thất bại | Dùng wss:// và cấu hình TLS/proxy |
-| Tin metadata do client gửi | Có thể sai tenant hoặc danh tính | Xác thực, phân quyền và kiểm tra metadata |
+| Client and server use different data MIME types | Decode failure or unreadable payload | Align MIME types and codecs |
+| Encoder registered without decoder | Request sends, but response cannot be read | Register both directions as needed |
+| Handler uses different strategies than client | Inconsistent DTO or metadata decoding | Share the same codec configuration and contract |
+| Forgot to attach strategies to custom handler | Route cannot decode DTO with expected codec | Call `setRSocketStrategies` |
+| Metadata MIME type is not composite when sending multiple entries | Routing/custom metadata not decoded as expected | Select composite metadata and register extractors |
+| Extractor missing custom MIME type registration | Handler does not receive expected header | Call `metadataToExtract` with the exact MIME type and data type |
+| Using a mutable singleton builder | One client's settings affect another client | Use prototype scope or separate builder instances |
+| Creating a new requester per message | Increases connection count and SETUP overhead | Reuse requester according to lifecycle |
+| Calling `block()` on an event loop | Stalls reactive processing | Compose publishers or block only at imperative startup boundaries |
+| Manually binding server when Boot already binds | Port already in use error | Let only one component manage server lifecycle |
+| Using `ws://` when endpoint requires TLS | Handshake or connection fails | Use `wss://` and configure TLS/proxy |
+| Blindly trusting client-sent metadata | Wrong tenant or spoofed identity | Authenticate, authorize, and validate metadata |
 
-## Kết luận
+## Conclusion
 
-RSocketStrategies, RSocketMessageHandler và RSocketRequester.Builder đảm nhiệm ba phần khác nhau nhưng cần thống nhất cấu hình. Strategies quyết định cách mã hóa, giải mã và trích xuất metadata; message handler ánh xạ message tới phương thức xử lý; requester builder tạo client với MIME type, metadata và transport phù hợp.
+`RSocketStrategies`, `RSocketMessageHandler`, and `RSocketRequester.Builder` handle three distinct parts that must stay aligned in configuration. Strategies determine how payloads and metadata are encoded, decoded, and extracted; the message handler maps messages to handler methods; the requester builder creates clients with the right MIME types, metadata, and transport.
 
-Trong Spring Boot, hãy tận dụng auto-configuration cho server và chỉ thay thế bean khi có nhu cầu rõ ràng. Khi tùy chỉnh, dùng chung chiến lược codec giữa handler và requester, chọn data/metadata MIME type nhất quán, quản lý builder có trạng thái theo scope phù hợp và tái sử dụng requester theo lifecycle. Cuối cùng, kiểm thử cả DTO, metadata, route, transport và cancellation để cấu hình hoạt động đúng trong giao tiếp realtime.
+In Spring Boot, leverage auto-configuration for the server and replace beans only when clearly needed. When customizing, share codec strategies between handler and requester, align data/metadata MIME types, scope stateful builders properly, and reuse requesters according to lifecycle. Finally, test DTOs, metadata, routes, transports, and cancellation so the configuration operates reliably in realtime communication.

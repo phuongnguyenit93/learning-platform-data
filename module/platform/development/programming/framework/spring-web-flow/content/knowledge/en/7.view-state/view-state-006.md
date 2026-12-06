@@ -1,102 +1,102 @@
-# Chuẩn bị dữ liệu hiển thị bằng `on-render`
+# Preparing Display Data with `on-render`
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một `view-state` trong Spring Web Flow vừa đại diện cho một bước của hành trình, vừa là nơi hiển thị dữ liệu để người dùng quan sát và tương tác. Có màn hình cần bản nháp từ các bước trước, có màn hình cần truy vấn danh sách mới nhất, có màn hình cần tính tổng tiền hoặc tạo dữ liệu phụ cho bảng và bộ lọc.
+A `view-state` in Spring Web Flow both represents a step in a journey and serves as the screen where data is rendered for users to observe and interact with. Some screens need a draft from earlier steps, some need to query the latest list, and some need to compute totals or prepare auxiliary data for tables and filters.
 
-`<on-render>` là hook dành cho công việc **chuẩn bị dữ liệu ngay trước khi view được render**. Bài học này tập trung vào cách dùng hook đó trong chính `view-state`, cách đặt kết quả vào `viewScope`, cách phối hợp với service và template, cũng như cách tránh truy vấn thừa hoặc tác dụng phụ khi view được render lại.
+`<on-render>` is the hook dedicated to **preparing data right before the view is rendered**. This lesson focuses on using that hook inside `view-state`, placing results in `viewScope`, coordinating with services and templates, and avoiding redundant queries or side effects when a view re-renders.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mối quan hệ giữa `view-state`, `viewScope` và `<on-render>`.
-- Phân biệt dữ liệu cần giữ qua nhiều state với dữ liệu chỉ phục vụ một màn hình.
-- Dùng `<evaluate>` trong `<on-render>` để gọi service và gán kết quả vào scope rõ ràng.
-- Chuẩn bị dữ liệu cho lần render đầu, refresh, phân trang và Ajax fragment.
-- Chọn DTO/projection phù hợp để view không phụ thuộc vào entity JPA đã detached.
-- Xử lý trạng thái có dữ liệu, rỗng, lỗi và dữ liệu đã cũ.
-- Giữ render action an toàn khi được gọi nhiều lần, có kiểm soát hiệu năng và quyền truy cập.
+- Explain the relationship between `view-state`, `viewScope`, and `<on-render>`.
+- Distinguish between data kept across multiple states and data serving only one screen.
+- Use `<evaluate>` inside `<on-render>` to invoke a service and assign the result to an explicit scope.
+- Prepare data for initial renders, refreshes, pagination, and Ajax fragments.
+- Choose appropriate DTOs/projections so views do not depend on detached JPA entities.
+- Handle populated, empty, error, and stale data states.
+- Keep render actions safe under repeated invocations, with proper performance and access control.
 
-## 1. `view-state` cần dữ liệu nào để hiển thị?
+## 1. What Data Does a `view-state` Need to Display?
 
-Giả sử flow đăng ký khóa học có màn hình chọn lớp:
+Suppose a course registration flow has a class selection screen:
 
 ```text
-Chọn khóa học → Chọn lớp → Xem lại → Xác nhận
+Choose Course → Select Class → Review → Confirm
 ```
 
-Màn hình **Chọn lớp** có thể cần:
+The **Select Class** screen might need:
 
-- Danh sách lớp còn nhận đăng ký.
-- Số chỗ còn lại và thời gian học.
-- Bộ lọc theo cơ sở hoặc khung giờ.
-- Tổng số kết quả và thông tin phân trang.
-- Thông báo nếu không có lớp phù hợp.
+- A list of classes still open for registration.
+- Remaining seats and class schedules.
+- Filters by campus or time slot.
+- Total result count and pagination details.
+- A notice if no matching classes exist.
 
-Đây là dữ liệu phục vụ **một view-state cụ thể**. Nó có thể thay đổi khi người dùng lọc, chuyển trang hoặc quay lại màn hình sau một khoảng thời gian.
+This is data serving **one specific view-state**. It can change when the user filters, paginates, or returns to the screen after some time.
 
-Trong khi đó, `enrollmentDraft` là bản nháp cần giữ qua nhiều bước. Nó không nên bị tạo lại chỉ vì người dùng làm mới danh sách lớp.
+Meanwhile, `enrollmentDraft` is a draft kept across multiple steps. It should not be recreated simply because the user refreshes the class list.
 
-| Loại dữ liệu | Ví dụ | Nơi lưu phù hợp |
+| Data type | Example | Suitable storage |
 | --- | --- | --- |
-| Bản nháp của cả hành trình | `enrollmentDraft`, `bookingDraft` | `flowScope` |
-| Điều kiện tìm kiếm cần giữ khi quay lại màn hình | `classSearchCriteria` | `flowScope` nếu cần qua nhiều state; `viewScope` nếu chỉ sống trong state hiện tại |
-| Kết quả danh sách của màn hình đang mở | `availableClasses`, `searchResults` | `viewScope` |
-| Tổng số dòng, trang hiện tại, lựa chọn phụ của bảng | `resultCount`, `pageSummary` | Thường là `viewScope` |
-| Dữ liệu đã được xác nhận và cần tồn tại lâu dài | Hồ sơ đăng ký, đơn hàng | Database qua service nghiệp vụ |
+| Journey-wide draft | `enrollmentDraft`, `bookingDraft` | `flowScope` |
+| Search criteria kept when returning to screen | `classSearchCriteria` | `flowScope` if needed across states; `viewScope` if only for the current state |
+| List results for the open screen | `availableClasses`, `searchResults` | `viewScope` |
+| Total row count, current page, auxiliary table state | `resultCount`, `pageSummary` | Usually `viewScope` |
+| Confirmed, long-lived business data | Enrollment record, order | Database via business service |
 
-**Nguyên tắc thiết kế:** giữ lại những gì cần để tiếp tục hành trình; chuẩn bị lại những gì chỉ là dữ liệu hiển thị và có thể truy vấn/tính toán khi render.
+**Design principle:** retain what is needed to continue the journey; re-prepare what is purely display data and can be queried or computed at render time.
 
-## 2. Vòng đời của `viewScope` và `on-render`
+## 2. Lifecycle of `viewScope` and `on-render`
 
-Khi flow đi vào một `view-state`, Spring Web Flow tạo `viewScope` mới. Scope này tồn tại trong thời gian flow ở state đó và bị hủy khi flow rời state. Nó có thể được sử dụng qua nhiều request của cùng màn hình, ví dụ các request Ajax hoặc event phân trang.
+When a flow enters a `view-state`, Spring Web Flow creates a new `viewScope`. This scope lives as long as the flow stays in that state and is destroyed when the flow exits it. It can be reused across multiple requests on the same screen, such as Ajax requests or pagination events.
 
-`<on-render>` chạy **trước khi view được render**:
+`<on-render>` runs **before the view is rendered**:
 
-- Khi lần đầu vào `view-state`.
-- Khi cùng state được render lại sau một event.
-- Khi view được refresh.
-- Khi chỉ một fragment được render lại theo cơ chế partial rendering.
+- On first entry into the `view-state`.
+- When the same state re-renders after an event.
+- When the view is refreshed.
+- When only a fragment is re-rendered under partial rendering.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant W as Spring Web Flow
     participant S as CatalogQueryService
-    B->>W: Mở flow và vào selectClass
-    W->>W: Tạo viewScope
+    B->>W: Open flow and enter selectClass
+    W->>W: Create viewScope
     W->>W: on-render
     W->>S: findAvailableClasses(criteria)
     S-->>W: ClassSearchResult
-    W->>W: Gán viewScope.availableClasses
+    W->>W: Assign viewScope.availableClasses
     W-->>B: Render view
-    Note over B,W: Người dùng đang ở cùng view-state
+    Note over B,W: User remains in the same view-state
     B->>W: Event nextPage
-    W->>W: Transition action tăng page
+    W->>W: Transition action increments page
     W->>W: on-render
-    W->>S: findAvailableClasses(criteria mới)
-    S-->>W: Kết quả trang kế tiếp
-    W-->>B: Render lại view hoặc fragment
+    W->>S: findAvailableClasses(updated criteria)
+    S-->>W: Next page results
+    W-->>B: Re-render view or fragment
     B->>W: Event chooseClass
-    W->>W: Rời selectClass, hủy viewScope
+    W->>W: Leave selectClass, destroy viewScope
 ```
 
-Điểm quan trọng là **event phân trang không nhất thiết làm flow rời state**. Vì vậy `on-entry` không chạy lại, nhưng `on-render` vẫn chạy khi framework chuẩn bị hiển thị lại màn hình.
+The key point is that **pagination events do not necessarily leave the state**. Therefore `on-entry` does not run again, yet `on-render` still runs when the framework prepares to display the screen again.
 
-### So sánh `on-entry` với `on-render`
+### Comparing `on-entry` with `on-render`
 
-| Hook | Khi nào chạy? | Dùng cho |
+| Hook | When does it run? | Used for |
 | --- | --- | --- |
-| `<on-entry>` | Mỗi lần flow đi vào state | Khởi tạo giá trị khi bắt đầu một lượt ở state |
-| `<on-render>` | Trước mỗi lần view-state render | Đọc dữ liệu mới, tính dữ liệu hiển thị, cập nhật kết quả cho template |
-| `<on-exit>` | Khi rời state | Dọn dẹp hoặc xử lý tác vụ gắn với việc rời state |
+| `<on-entry>` | Each time the flow enters the state | Initializing values when starting a stay in the state |
+| `<on-render>` | Before each render of the view-state | Reading fresh data, computing display data, updating template results |
+| `<on-exit>` | When leaving the state | Cleanup or work tied to exiting the state |
 
-Ví dụ, `on-entry` phù hợp để đặt cờ `viewScope.firstVisit`, còn truy vấn danh sách cần chạy lại khi phân trang nên đặt ở `on-render`.
+For example, `on-entry` fits setting a flag like `viewScope.firstVisit`, whereas a list query that must re-run during pagination belongs in `on-render`.
 
-**Không đặt truy vấn cần cập nhật sau mỗi event chỉ trong `on-entry`.** Nếu event giữ nguyên state, dữ liệu sẽ không tự được chuẩn bị lại chỉ vì state chưa được vào lần nữa.
+**Do not place a query that must update after every event solely inside `on-entry`.** If an event keeps the flow in the same state, data will not be re-prepared because the state was not re-entered.
 
-## 3. Cú pháp cơ bản của `<on-render>`
+## 3. Basic Syntax of `<on-render>`
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```xml
 <view-state id="selectClass" view="enrollment/classes">
@@ -107,38 +107,38 @@ Ví dụ tối thiểu:
 </view-state>
 ```
 
-Đọc từ ngoài vào trong:
+Reading from the outside in:
 
-1. `view-state` có ID `selectClass`.
-2. View logic `enrollment/classes` được dùng để render giao diện.
-3. Trước khi render, Web Flow chạy các action trong `on-render`.
-4. `<evaluate>` gọi method `findAvailableClasses(...)` trên Spring bean `catalogQueryService`.
-5. Giá trị trả về được gán vào `viewScope.availableClasses`.
-6. Template có thể đọc `availableClasses` để hiển thị danh sách.
+1. The `view-state` has ID `selectClass`.
+2. Logical view `enrollment/classes` is used to render the UI.
+3. Before rendering, Web Flow executes the actions inside `on-render`.
+4. `<evaluate>` invokes `findAvailableClasses(...)` on the Spring bean `catalogQueryService`.
+5. The return value is assigned to `viewScope.availableClasses`.
+6. The template can read `availableClasses` to render the list.
 
-### Luôn chỉ rõ scope của kết quả
+### Always Specify the Scope of the Result
 
-Khi gán kết quả action vào một biến mới, nên chỉ rõ scope:
+When assigning an action result to a new variable, explicitly specify the scope:
 
 ```xml
 result="viewScope.availableClasses"
 ```
 
-Điều này nói rõ dữ liệu chỉ thuộc màn hình hiện tại. Nếu muốn giữ một giá trị xuyên suốt flow, có thể dùng `flowScope`, nhưng không nên đưa danh sách hiển thị lớn vào flow scope chỉ vì tiện truy cập.
+This makes clear that the data belongs only to the current screen. If you want to keep a value across the entire flow, you can use `flowScope`, though large display lists should not be placed in flow scope merely for convenience.
 
-Một lỗi thường gặp là viết:
+A common mistake is writing:
 
 ```xml
-<!-- Không rõ ràng về nơi lưu biến mới -->
+<!-- Ambiguous where the new variable is stored -->
 <evaluate expression="catalogQueryService.findAvailableClasses(classSearchCriteria)"
           result="availableClasses" />
 ```
 
-Với biến mới, hãy chỉ rõ `viewScope.availableClasses`, `flowScope.availableClasses` hoặc scope phù hợp. Khi cập nhật một biến đã tồn tại, có thể tham chiếu trực tiếp biến đó theo quy tắc EL của Web Flow.
+For a new variable, specify `viewScope.availableClasses`, `flowScope.availableClasses`, or the appropriate scope. When updating an already existing variable, you can reference it directly according to Web Flow EL rules.
 
-### Một `on-render` có thể có nhiều action
+### One `on-render` Can Have Multiple Actions
 
-Ví dụ:
+Example:
 
 ```xml
 <on-render>
@@ -151,13 +151,13 @@ Ví dụ:
 </on-render>
 ```
 
-Các action được khai báo trong hook để chuẩn bị nhiều phần dữ liệu cho cùng view. Khi làm thực tế, nên cân nhắc gộp những truy vấn có thể trả về trong một DTO tổng hợp để tránh tạo nhiều lượt truy cập database không cần thiết.
+Actions declared in the hook prepare multiple pieces of data for the same view. In practice, consider combining queries that can return a single composite DTO to avoid unnecessary database round-trips.
 
-Ví dụ trên giả định `availableClasses` là kết quả đã được gán ở action trước và `createPageSummary(...)` có thể đọc nó. Nếu các action phụ thuộc nhau, hãy giữ thứ tự khai báo rõ ràng và kiểm thử giá trị đầu vào/đầu ra.
+The example above assumes `availableClasses` was assigned in the preceding action and `createPageSummary(...)` can read it. When actions depend on each other, keep their declaration order clear and test input/output values.
 
-## 4. Khai báo view variable bằng `<var>`
+## 4. Declaring a View Variable with `<var>`
 
-Ngoài việc gán kết quả trong `<on-render>`, `view-state` có thể khai báo biến riêng bằng `<var>`:
+Besides assigning results inside `<on-render>`, a `view-state` can declare its own variable with `<var>`:
 
 ```xml
 <view-state id="searchClasses" view="enrollment/search">
@@ -171,15 +171,15 @@ Ngoài việc gán kết quả trong `<on-render>`, `view-state` có thể khai 
 </view-state>
 ```
 
-`<var>` ở cấp `view-state` tạo biến phục vụ view-state đó. Khi rời state, view scope kết thúc và biến không còn thuộc màn hình đó.
+`<var>` inside `view-state` creates a variable serving that view-state. When leaving the state, the view scope ends and the variable no longer belongs to that screen.
 
-Khi nào nên dùng?
+When should you use it?
 
-- Tiêu chí tìm kiếm chỉ có ý nghĩa trong màn hình tìm kiếm hiện tại.
-- Một đối tượng điều khiển bảng hoặc bộ lọc chỉ được sử dụng ở state đó.
-- Không cần mang dữ liệu qua bước xác nhận hoặc subflow.
+- Search criteria only meaningful on the current search screen.
+- A table controller or filter object used exclusively in that state.
+- Data that does not need to travel to confirmation steps or subflows.
 
-Nếu điều kiện tìm kiếm cần còn lại khi người dùng đi tới state khác rồi quay về, hãy khởi tạo nó ở flow scope:
+If the search criteria must survive navigating to another state and returning, initialize it in flow scope instead:
 
 ```xml
 <var name="classSearchCriteria"
@@ -193,28 +193,28 @@ Nếu điều kiện tìm kiếm cần còn lại khi người dùng đi tới s
 </view-state>
 ```
 
-Ở đây `<var>` nằm trực tiếp trong flow definition, nên biến thuộc flow và tồn tại tới khi flow kết thúc.
+Here `<var>` sits directly inside the flow definition, so the variable belongs to the flow and lives until the flow ends.
 
-### Chọn đúng scope
+### Choosing the Right Scope
 
-| Khai báo | Vòng đời | Trường hợp dùng |
+| Declaration | Lifetime | Use case |
 | --- | --- | --- |
-| `<var>` ở cấp flow | Từ lúc flow bắt đầu đến lúc flow kết thúc | Model/bộ lọc dùng qua nhiều state |
-| `<var>` bên trong `view-state` | Từ lúc vào state đến lúc rời state | Model phụ chỉ dùng trong một view |
-| `result="viewScope.x"` | Trong view-state hiện tại | Kết quả truy vấn và dữ liệu render |
-| `result="flowScope.x"` | Trong flow hiện tại | Bản nháp hoặc dữ liệu cần giữ qua các bước |
+| `<var>` at flow level | From flow start to flow end | Models/filters shared across multiple states |
+| `<var>` inside `view-state` | From entering the state to leaving it | Auxiliary model used only on one view |
+| `result="viewScope.x"` | Current view-state | Query results and render data |
+| `result="flowScope.x"` | Current flow | Drafts or data kept across steps |
 
-Với implementation mặc định, object lưu trong flow scope và view scope cần hỗ trợ serialization vì trạng thái flow có thể được lưu giữa các request. Dùng DTO nhỏ, không giữ stream, database connection hoặc `EntityManager` trong scope.
+With default implementations, objects stored in flow scope and view scope must support serialization because flow state may be saved between requests. Use small DTOs and never keep streams, database connections, or `EntityManager` instances in scope.
 
-## 5. Ví dụ xuyên suốt: tìm lớp học và phân trang
+## 5. End-to-End Example: Class Search and Pagination
 
-Giả sử trang đăng ký lớp có:
+Suppose a class registration page has:
 
-- Bộ lọc cơ sở và từ khóa.
-- Danh sách lớp còn chỗ.
-- Số lượng kết quả.
-- Nút Trang trước/Trang sau.
-- Event chọn một lớp để đi tới màn hình xác nhận.
+- Campus and keyword filters.
+- A list of classes with open seats.
+- Result count.
+- Previous Page / Next Page buttons.
+- An event to select a class and move to the confirmation screen.
 
 ### 5.1. Flow XML
 
@@ -285,11 +285,11 @@ Giả sử trang đăng ký lớp có:
 </flow>
 ```
 
-Các class/bean trong ví dụ là thành phần minh họa cần được ứng dụng triển khai. `classSearchCriteria` là flow variable vì người dùng có thể đi sang màn hình Review rồi quay lại. `searchResult` là view data vì chỉ dùng để render danh sách lớp ở `searchClasses`.
+The classes/beans in this example are illustrative components that the application must implement. `classSearchCriteria` is a flow variable because the user can move to the Review screen and come back. `searchResult` is view data because it is only used to render the class list in `searchClasses`.
 
-Đoạn XML tập trung vào việc chuẩn bị danh sách. `chooseClass` trong một ứng dụng thật cần ghi lớp đã chọn vào `enrollmentDraft` trước khi chuyển state; service xác nhận cuối cùng vẫn phải kiểm tra lớp còn nhận đăng ký và còn chỗ.
+The XML focuses on preparing the list. In a real application, `chooseClass` must record the chosen class on `enrollmentDraft` before transitioning; the final confirmation service must still verify that the class is still open and has available seats.
 
-### 5.2. Model tiêu chí tìm kiếm
+### 5.2. Search Criteria Model
 
 ```java
 import java.io.Serializable;
@@ -340,9 +340,9 @@ public class ClassSearchCriteria implements Serializable {
 }
 ```
 
-Đây là DTO tối giản để minh họa. Trong ứng dụng thật, service phải giới hạn `pageSize`, kiểm tra page không vượt phạm vi hợp lý, làm sạch keyword và xác thực `campusId` theo quyền người dùng. Không cho client tự đặt `pageSize` lớn tùy ý.
+This is a minimal illustrative DTO. In a real application, the service must cap `pageSize`, prevent out-of-range pages, sanitize keywords, and validate `campusId` against user permissions. Never allow clients to supply an arbitrarily huge `pageSize`.
 
-### 5.3. DTO kết quả cho view
+### 5.3. Result DTO for the View
 
 ```java
 import java.io.Serializable;
@@ -384,9 +384,9 @@ public class ClassSearchResult implements Serializable {
 }
 ```
 
-`ClassRow` cũng là DTO hiển thị, chứa những trường cần thiết như `id`, `name`, `schedule`, `campusName` và `availableSeats`. Trả DTO giúp view không phụ thuộc vào entity JPA và các quan hệ `LAZY` chưa được tải.
+`ClassRow` is also a display DTO containing the needed fields such as `id`, `name`, `schedule`, `campusName`, and `availableSeats`. Returning DTOs keeps views independent of JPA entities and unloaded `LAZY` associations.
 
-### 5.4. Service đọc dữ liệu
+### 5.4. Read Service
 
 ```java
 import org.springframework.stereotype.Service;
@@ -416,11 +416,11 @@ public class ClassCatalogService {
 }
 ```
 
-`ClassQueryRepository` và `searchVisibleClasses(...)` là contract minh họa. Trong triển khai thật, repository cần áp dụng phân trang ở database, lọc theo tenant/quyền truy cập, và trả DTO/projection. `@Transactional(readOnly = true)` bao quanh lời gọi đọc; nó kết thúc khi service trả kết quả, không kéo dài trong lúc người dùng xem trang.
+`ClassQueryRepository` and `searchVisibleClasses(...)` are illustrative contracts. In a real implementation, the repository should perform database-level pagination, filter by tenant/permissions, and return DTOs/projections. `@Transactional(readOnly = true)` wraps the read call; it ends when the service returns, rather than staying open while the user views the page.
 
-### 5.5. Template sử dụng dữ liệu
+### 5.5. Template Consuming the Data
 
-Template logic `enrollment/search` có thể đọc:
+The logical template `enrollment/search` can read:
 
 ```text
 searchResult.items
@@ -429,31 +429,31 @@ searchResult.page
 searchResult.pageSize
 ```
 
-Một cách tổ chức view:
+One way to structure the view:
 
 ```html
 <main>
   <section id="classFilters">
-    <!-- Form nhập keyword và campusId -->
+    <!-- Form for keyword and campusId -->
   </section>
 
   <section id="classResults" aria-live="polite">
-    <!-- Hiển thị searchResult.items -->
+    <!-- Display searchResult.items -->
   </section>
 
   <section id="pagination">
-    <!-- Trang hiện tại / tổng số trang và nút điều hướng -->
+    <!-- Current page / total pages and navigation buttons -->
   </section>
 </main>
 ```
 
-Đây là cấu trúc giao diện minh họa. Việc truy cập model trong template cụ thể phụ thuộc JSP, Thymeleaf, JSF hoặc view technology mà ứng dụng dùng. `id` trong HTML không tự trở thành fragment ID của Spring Web Flow nếu view renderer chưa hỗ trợ mapping.
+This is an illustrative UI structure. Accessing the model in an actual template depends on whether the application uses JSP, Thymeleaf, JSF, or another view technology. An HTML `id` does not automatically become a Spring Web Flow fragment ID if the view renderer does not support fragment mapping.
 
-## 6. Thứ tự xử lý khi người dùng gửi event
+## 6. Execution Order When the User Sends an Event
 
-Với màn hình có `model`, một request postback có thể gồm binding, validation, transition action và render lại view. Khi cần chuẩn bị dữ liệu, điều quan trọng là transition cập nhật tiêu chí trước, rồi `on-render` đọc tiêu chí mới.
+For a screen with a `model`, a postback request can include binding, validation, transition actions, and view re-rendering. When preparing data, it is important that the transition updates the criteria first, and then `on-render` reads the updated criteria.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="searchClasses"
@@ -470,21 +470,21 @@ Ví dụ:
 </view-state>
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Browser gửi event `nextPage`.
-2. Web Flow khôi phục execution và xử lý transition ở `searchClasses`.
-3. Transition action tăng số trang trong `classSearchCriteria`.
-4. Web Flow chuẩn bị render lại view/fragment.
-5. `on-render` gọi `classCatalogService.search(...)` với số trang mới.
-6. Kết quả mới được gán vào `viewScope.searchResult`.
-7. Renderer trả nội dung cần render; client cập nhật vùng giao diện tương ứng.
+1. The browser sends the `nextPage` event.
+2. Web Flow restores the execution and runs the transition in `searchClasses`.
+3. The transition action increments the page number in `classSearchCriteria`.
+4. Web Flow prepares to re-render the view/fragments.
+5. `on-render` calls `classCatalogService.search(...)` with the new page number.
+6. The new result is assigned to `viewScope.searchResult`.
+7. The renderer returns the rendered content; the client updates the corresponding UI regions.
 
-Nếu truy vấn nằm trong `on-entry`, nó không tự chạy lại khi event `nextPage` vẫn ở cùng state. Nếu truy vấn nằm lặp lại trong mọi transition, bạn dễ quên đường render do validation lỗi hoặc refresh. `on-render` gom công việc chuẩn bị dữ liệu tại một vị trí.
+If the query were placed in `on-entry`, it would not re-run when `nextPage` stays in the same state. If the query were duplicated in every transition, you could easily miss render paths caused by validation errors or refreshes. `on-render` centralizes data preparation in one place.
 
-### Khi nào dùng `bind="false"`?
+### When Should You Use `bind="false"`?
 
-Event `nextPage` không nhất thiết phải bind lại các trường lọc từ form. Dùng `bind="false"` nếu request phân trang chỉ thay đổi trang và không cần cập nhật model từ dữ liệu form. Ngược lại, event `search` thường cần bind tiêu chí mới trước khi chạy transition:
+The `nextPage` event does not necessarily need to re-bind filter fields from the form. Use `bind="false"` when a pagination request only changes the page and does not need to update the model from form inputs. Conversely, `search` typically needs to bind new criteria before running the transition:
 
 ```xml
 <transition on="search">
@@ -492,11 +492,11 @@ Event `nextPage` không nhất thiết phải bind lại các trường lọc t�
 </transition>
 ```
 
-Nếu binding/validation của form lọc thất bại, transition `search` không nên được thực hiện; view được render lại với lỗi. `on-render` cần xử lý tình huống model hiện có thể chứa giá trị chưa hợp lệ hoặc dùng tiêu chí đã áp dụng trước đó.
+If binding/validation of the filter form fails, the `search` transition should not execute; the view re-renders with errors. `on-render` should handle cases where the model might hold invalid values or fall back to previously applied criteria.
 
-## 7. Tạo dữ liệu cho bảng JSF bằng `result-type="dataModel"`
+## 7. Preparing Data for JSF Tables Using `result-type="dataModel"`
 
-Khi dùng JSF `h:dataTable`, view thường cần một `DataModel` thay vì chỉ một `List`. Spring Web Flow hỗ trợ chuyển kết quả action thành cấu trúc data model:
+When using JSF `h:dataTable`, the view often needs a `DataModel` instead of just a `List`. Spring Web Flow supports converting an action result into a data model structure:
 
 ```xml
 <view-state id="searchClasses" view="enrollment/search">
@@ -508,30 +508,30 @@ Khi dùng JSF `h:dataTable`, view thường cần một `DataModel` thay vì ch�
 </view-state>
 ```
 
-Ví dụ trên dành cho **tích hợp JSF**. Với JSP, Thymeleaf hoặc view engine không dùng JSF `DataModel`, không nên thêm `result-type="dataModel"` chỉ vì tên biến là danh sách. Hãy giữ kiểu DTO/list phù hợp với view technology.
+The example above is for **JSF integration**. With JSP, Thymeleaf, or view engines that do not use JSF `DataModel`, do not add `result-type="dataModel"` just because the variable is a list. Keep DTO/list types suited to your view technology.
 
-Trong JSF, một bảng có thể đọc:
+In JSF, a table can read:
 
 ```xhtml
 <h:dataTable value="#{classes}" var="course">
     <h:column>
-        <f:facet name="header">Tên lớp</f:facet>
+        <f:facet name="header">Class Name</f:facet>
         #{course.name}
     </h:column>
     <h:column>
-        <f:facet name="header">Lịch học</f:facet>
+        <f:facet name="header">Schedule</f:facet>
         #{course.schedule}
     </h:column>
 </h:dataTable>
 ```
 
-`classes` ở đây là view variable được tạo từ `result-type="dataModel"`. Cấu hình JSF và Web Flow phải được tích hợp đúng để EL của view nhìn thấy biến đó.
+Here `classes` is a view variable created via `result-type="dataModel"`. JSF and Web Flow must be properly integrated so the view's EL can see that variable.
 
-## 8. Chuẩn bị dữ liệu khi view không có kết quả
+## 8. Preparing Data When the View Has No Results
 
-Một màn hình tìm kiếm không phải lúc nào cũng có kết quả. Đừng để template giả định danh sách luôn có ít nhất một phần tử.
+A search screen does not always return results. Do not let templates assume the list always has at least one element.
 
-Ví dụ DTO có thể cung cấp:
+For example, the DTO can return:
 
 ```text
 searchResult.items = []
@@ -539,17 +539,17 @@ searchResult.totalElements = 0
 searchResult.page = 0
 ```
 
-Template nên phân biệt:
+Templates should distinguish:
 
-| Trạng thái | Nội dung giao diện |
+| State | UI content |
 | --- | --- |
-| Có kết quả | Hiển thị bảng và phân trang |
-| Không có kết quả | Thông báo “Không tìm thấy lớp phù hợp” |
-| Bộ lọc chưa đủ | Hướng dẫn nhập thêm tiêu chí |
-| Dữ liệu không còn khả dụng | Hiển thị thông báo và yêu cầu tìm lại |
-| Truy vấn thất bại | Thông báo lỗi có thể thử lại, không hiển thị stack trace |
+| Results found | Render table and pagination |
+| No results | Message "No matching classes found" |
+| Insufficient filters | Prompt to enter additional criteria |
+| Data no longer available | Show message and ask user to search again |
+| Query failed | Show retryable error message without exposing a stack trace |
 
-Có thể dùng một view model tổng hợp:
+You can use a composite view model:
 
 ```java
 public class ClassSearchViewData {
@@ -557,70 +557,70 @@ public class ClassSearchViewData {
     private final String notice;
     private final boolean retryable;
 
-    // Constructor/getter
+    // Constructor/getters
 }
 ```
 
-Ví dụ chỉ minh họa cấu trúc; cần tạo DTO serializable và quy tắc thông báo phù hợp. Nếu service ném exception, không nên bắt mọi exception trong `on-render` rồi trả danh sách rỗng vì người dùng sẽ nhầm lỗi hệ thống với “không có kết quả”. Hãy để lỗi đi theo exception handling của flow/MVC hoặc chuyển một lỗi nghiệp vụ đã biết thành trạng thái hiển thị rõ ràng.
+This example only illustrates the structure; build a serializable DTO and appropriate messaging rules. If the service throws an exception, do not catch every exception inside `on-render` and return an empty list, because users will mistake a system outage for "no results." Let errors flow through flow/MVC exception handling or map known business errors into clear display states.
 
-## 9. Giữ dữ liệu hiển thị an toàn khi truy cập database
+## 9. Keeping Display Data Safe During Database Access
 
-Một service đọc thường mở transaction trong thời gian ngắn:
+A read service typically opens a short-lived transaction:
 
 ```java
 @Transactional(readOnly = true)
 public ClassSearchResult search(ClassSearchCriteria criteria) {
-    // Query và map thành DTO ngay trong transaction.
+    // Query and map to DTOs inside the transaction.
 }
 ```
 
-Khi method trả về, persistence context transaction-scoped thường kết thúc. Nếu `viewScope.searchResult` giữ JPA entity có quan hệ `LAZY`, template truy cập quan hệ chưa được tải có thể gây `LazyInitializationException`.
+When the method returns, the transaction-scoped persistence context usually closes. If `viewScope.searchResult` holds JPA entities with `LAZY` associations, a template accessing an unloaded association can throw `LazyInitializationException`.
 
-Thiết kế nên ưu tiên:
+Prefer designing with:
 
-- **DTO/projection** chứa đúng trường view cần.
-- Truy vấn có pagination và giới hạn page size.
-- Tính tổng số kết quả ngay trong query/service khi cần.
-- Kiểm tra quyền truy cập dữ liệu tại service.
-- Không giữ `EntityManager`, connection, stream hoặc resource đang mở trong scope của flow.
+- **DTOs/projections** containing the exact fields the view needs.
+- Queries with pagination and bounded page sizes.
+- Computing total result counts in the query/service when required.
+- Enforcing data access permissions in the service.
+- Never storing an `EntityManager`, connection, stream, or open resource in a flow scope.
 
-Không cần giữ transaction JPA mở trong lúc người dùng xem trang. Web Flow giữ trạng thái điều hướng; service quản lý transaction cho mỗi thao tác đọc/ghi.
+There is no need to keep a JPA transaction open while the user views the page. Web Flow holds navigation state; the service manages transactions for each read/write call.
 
-### Kiểm tra quyền mỗi lần truy vấn phù hợp
+### Checking Permissions on Every Relevant Query
 
-Một danh sách được hiển thị trước đó có thể không còn được phép xem khi quyền người dùng thay đổi hoặc tenant context khác. Vì thế service cần áp dụng điều kiện truy cập trong truy vấn hoặc trước khi trả DTO. Việc đã lưu danh sách trong `viewScope` không phải bằng chứng người dùng vẫn được phép xem nó vô thời hạn.
+A list displayed earlier might no longer be authorized if user permissions change or tenant context differs. Thus the service must apply access checks inside the query or before returning DTOs. Having cached a list in `viewScope` does not prove the user remains authorized to view it indefinitely.
 
-## 10. `on-render` phải an toàn khi chạy lại
+## 10. `on-render` Must Be Safe to Re-Run
 
-Vì `on-render` chạy khi view hiển thị lần đầu và các lần refresh/partial render tiếp theo, hành động trong đó phải được thiết kế với giả định **có thể gọi nhiều lần**.
+Because `on-render` runs on the initial display and on subsequent refreshes or partial renders, actions inside it must be designed assuming **they can be called multiple times**.
 
-### Nên làm trong `on-render`
+### Good Practices in `on-render`
 
-- Đọc danh sách và chi tiết để hiển thị.
-- Tính tổng, nhãn, summary và lựa chọn giao diện.
-- Chuẩn bị dữ liệu phụ cho dropdown.
-- Lấy trạng thái hiện tại để hiển thị thông báo phù hợp.
-- Ghi kết quả vào `viewScope`.
+- Reading lists and details for display.
+- Computing totals, labels, summaries, and UI options.
+- Preparing auxiliary data for dropdowns.
+- Fetching current status to show accurate messages.
+- Writing results into `viewScope`.
 
-### Không nên làm trong `on-render`
+### Avoid Doing in `on-render`
 
-- Tạo đơn hàng hoặc bản đăng ký.
-- Trừ tồn kho, giữ ghế hoặc ghi nhận thanh toán.
-- Gửi email/SMS hoặc gọi API có tác dụng phụ không idempotent.
-- Tăng số lượt sử dụng hoặc chuyển trạng thái nghiệp vụ lâu dài.
-- Ghi audit nghiệp vụ với giả định chỉ có một lần render.
+- Creating orders or registration records.
+- Deducting inventory, reserving seats, or recording payments.
+- Sending emails/SMS or calling APIs with non-idempotent side effects.
+- Incrementing usage counters or advancing durable business states.
+- Writing business audit records assuming a single render.
 
-Ví dụ không nên:
+Example of what not to do:
 
 ```xml
 <on-render>
-    <!-- Sai: mỗi lần render có thể tạo thêm đơn hàng -->
+    <!-- Wrong: each render could create another order -->
     <evaluate expression="orderService.createOrder(orderDraft)"
               result="flowScope.order" />
 </on-render>
 ```
 
-Hãy chuyển lệnh ghi sang action được kích hoạt bởi event xác nhận:
+Move write commands to an action triggered by a confirmation event:
 
 ```xml
 <view-state id="reviewOrder" view="checkout/review">
@@ -637,13 +637,13 @@ Hãy chuyển lệnh ghi sang action được kích hoạt bởi event xác nh�
 </action-state>
 ```
 
-`createSummary` cần là thao tác đọc/tính toán không ghi nghiệp vụ. `submit` chạy qua service transaction, kiểm tra quyền và dữ liệu mới nhất, đồng thời có cơ chế idempotency nếu request được retry.
+`createSummary` should be a read/calculation operation with no business writes. `submit` runs inside a service transaction, validates permissions and fresh data, and provides idempotency in case the request is retried.
 
-**Đừng dùng một cờ `alreadyRendered` trong scope để che tác dụng phụ.** Cách đúng là đặt side effect ở đúng điểm nghiệp vụ và bảo vệ tính lặp tại service/database.
+**Do not use an `alreadyRendered` flag in scope to mask side effects.** The right solution is placing side effects at the proper business action point and protecting idempotency in the service/database.
 
-## 11. Phân trang và partial rendering
+## 11. Pagination and Partial Rendering
 
-`on-render` đặc biệt hữu ích khi cùng một `view-state` hiển thị danh sách lớn. Người dùng gửi event phân trang, transition cập nhật tiêu chí và yêu cầu render fragment:
+`on-render` is especially helpful when the same `view-state` displays large lists. The user triggers a pagination event, the transition updates the criteria, and requests fragment rendering:
 
 ```xml
 <view-state id="searchClasses">
@@ -659,30 +659,30 @@ Hãy chuyển lệnh ghi sang action được kích hoạt bởi event xác nh�
 </view-state>
 ```
 
-Khi partial rendering được tích hợp đúng, server chỉ cần trả những fragment đã chọn. Nhưng `on-render` vẫn chạy để chuẩn bị dữ liệu trước khi fragment được render. Điều này có nghĩa:
+When partial rendering is properly integrated, the server only sends back the selected fragments. Yet `on-render` still runs to prepare data before rendering those fragments. This means:
 
-- Client nhận ít HTML hơn.
-- Query vẫn có thể chạy ở server.
-- Service vẫn phải phân trang ở database.
-- Không nên dùng partial rendering làm lý do bỏ qua tối ưu query.
+- The client receives less HTML.
+- Queries may still execute on the server.
+- Services must still paginate at the database level.
+- Partial rendering is no excuse to skip query optimization.
 
-Tên `classResults,pagination` phải khớp với cách view technology ánh xạ fragment. Một `id` HTML đơn lẻ không đảm bảo resolver tự trích xuất được fragment.
+Fragment names like `classResults,pagination` must match how the view technology maps fragments. A plain HTML `id` alone does not guarantee the resolver can extract a fragment.
 
-## 12. Hiệu năng và tránh truy vấn lặp không cần thiết
+## 12. Performance and Avoiding Redundant Queries
 
-Nếu một trang có 5 danh sách dropdown và 3 vùng kết quả, gọi 8 service riêng trong `on-render` có thể làm số query tăng đáng kể. Có một số hướng tối ưu:
+If a page has 5 dropdown lists and 3 result sections, calling 8 separate services in `on-render` can multiply database queries. Several optimizations help:
 
-| Tình huống | Hướng xử lý |
+| Scenario | Approach |
 | --- | --- |
-| Nhiều dữ liệu cùng một nguồn | Tạo service query tổng hợp trả DTO màn hình |
-| Dropdown ít thay đổi | Cache có thời hạn hoặc cache dùng chung an toàn |
-| Danh sách lớn | Pagination ở database, không load hết rồi cắt ở Java |
-| Cùng dữ liệu được tính hai lần | Tính một lần trong service và trả nhiều field |
-| Một fragment không cần toàn bộ dữ liệu | Thiết kế query/renderer phù hợp với fragment |
-| Query thay đổi theo user/tenant | Phân vùng cache và kiểm tra quyền |
-| Render chậm do quan hệ JPA | Projection/fetch phù hợp, tránh lazy loading trong view |
+| Multiple pieces of data from one source | Create an aggregate query service returning a screen DTO |
+| Rarely changing dropdowns | Time-bounded or safe shared caching |
+| Large lists | Paginate in the database instead of loading everything and slicing in Java |
+| Same data computed twice | Compute once in the service and return multiple fields |
+| A fragment does not need all data | Design queries/renderers aligned with fragments |
+| Queries vary by user/tenant | Partition caches and enforce permission checks |
+| Slow rendering due to JPA relations | Use projections/fetches, avoid lazy loading in views |
 
-Ví dụ service tổng hợp:
+Aggregate service example:
 
 ```java
 @Transactional(readOnly = true)
@@ -693,7 +693,7 @@ public ClassSearchViewData prepareSearchView(ClassSearchCriteria criteria) {
 }
 ```
 
-Sau đó XML chỉ cần một action:
+Then the XML needs only one action:
 
 ```xml
 <on-render>
@@ -702,162 +702,162 @@ Sau đó XML chỉ cần một action:
 </on-render>
 ```
 
-Đây là cách gom dữ liệu cho view. Các repository và DTO phải được triển khai phù hợp; nếu `campuses` không thay đổi thường xuyên, có thể tách cache riêng thay vì truy vấn lại ở mọi render.
+This consolidates data preparation for the view. Repositories and DTOs must be implemented accordingly; if `campuses` rarely changes, cache it separately instead of re-querying on every render.
 
-### Theo dõi chi phí render
+### Measuring Render Cost
 
-Khi tối ưu, có thể đo:
+When optimizing, measure:
 
-- Số lần `on-render` chạy trên mỗi event.
-- Số lần service query được gọi.
-- Thời gian truy vấn và thời gian render.
-- Số dòng/byte dữ liệu trả về.
-- Kích thước object lưu trong `viewScope`.
-- Tỷ lệ request Ajax bị lặp hoặc gửi đồng thời.
+- How many times `on-render` runs per event.
+- How many times query services are called.
+- Query duration and template render duration.
+- Row count / byte size returned.
+- Size of objects stored in `viewScope`.
+- Rate of duplicate or concurrent Ajax requests.
 
-Đo lường giúp phân biệt vấn đề nằm ở query, service, template hay client; đừng kết luận chỉ từ cảm giác trang tải nhanh hơn.
+Measurement reveals whether bottlenecks live in queries, services, templates, or clients; never conclude from a subjective impression that a page feels faster.
 
-## 13. Các lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and How to Diagnose Them
 
-### 13.1. Dữ liệu chỉ đúng ở lần mở đầu
+### 13.1. Data Is Only Right on Initial Open
 
-**Triệu chứng:** chuyển trang hoặc thay bộ lọc nhưng danh sách vẫn cũ.
+**Symptom:** changing pages or filters leaves the list stale.
 
-**Kiểm tra:** truy vấn có nằm trong `on-render` không? Transition có cập nhật criteria trước khi render không? `result` có gán vào đúng `viewScope` không? Service có dùng page/filter mới không?
+**Check:** is the query inside `on-render`? Does the transition update criteria before rendering? Is `result` assigned to `viewScope` properly? Does the service use the updated page/filter?
 
-### 13.2. Quay lại view thì mất dữ liệu phụ
+### 13.2. Returning to the View Loses Auxiliary Data
 
-**Nguyên nhân:** dữ liệu chỉ nằm trong `viewScope`, scope bị hủy khi rời state.
+**Cause:** data lived only in `viewScope`, which was destroyed upon leaving the state.
 
-**Cách xử lý:** giữ tiêu chí hoặc bản nháp cần thiết trong `flowScope`; để `on-render` truy vấn lại kết quả riêng của màn hình.
+**Fix:** keep needed criteria or drafts in `flowScope`; let `on-render` re-query screen-specific results.
 
-### 13.3. Template báo biến không tồn tại
+### 13.3. Template Reports Missing Variable
 
-**Nguyên nhân:** kết quả evaluate chưa được gán vào scope đúng, EL dùng sai tên, hoặc view đang đọc biến ngoài scope.
+**Cause:** `evaluate` result was not assigned to the right scope, EL misspelled the name, or the view reads a variable outside its scope.
 
-**Cách xử lý:** khai báo rõ `result="viewScope.searchResult"` và kiểm tra tên biến ở template. `viewScope` chỉ được tham chiếu trong `view-state` tương ứng.
+**Fix:** explicitly declare `result="viewScope.searchResult"` and verify variable names in the template. `viewScope` can only be referenced within its corresponding `view-state`.
 
 ### 13.4. `LazyInitializationException`
 
-**Nguyên nhân:** service trả entity có quan hệ lazy chưa được khởi tạo; template truy cập sau khi transaction đóng.
+**Cause:** service returned entities with uninitialized lazy relations; template accessed them after the transaction closed.
 
-**Cách xử lý:** trả DTO/projection hoặc truy vấn đủ trường trong service transaction.
+**Fix:** return DTOs/projections or fetch all needed fields inside the service transaction.
 
-### 13.5. Không có kết quả nhưng template ném lỗi
+### 13.5. Empty Results Cause Template Errors
 
-**Nguyên nhân:** template truy cập phần tử đầu tiên mà không kiểm tra danh sách rỗng hoặc service trả `null`.
+**Cause:** template accesses the first element without checking for emptiness, or service returns `null`.
 
-**Cách xử lý:** contract kết quả nên trả collection rỗng thay vì `null`; template có nhánh empty state.
+**Fix:** return empty collections instead of `null` from service contracts; handle empty states in templates.
 
-### 13.6. Refresh nhiều lần tạo dữ liệu trùng
+### 13.6. Multiple Refreshes Create Duplicate Data
 
-**Nguyên nhân:** action ghi nằm trong `on-render`.
+**Cause:** a write action was placed inside `on-render`.
 
-**Cách xử lý:** chuyển ghi sang action-state/transition do event nghiệp vụ kích hoạt; bảo vệ idempotency ở service/database.
+**Fix:** move writes to an action-state/transition triggered by a business event; enforce idempotency in the service/database.
 
-### 13.7. Query chạy dù chỉ render một fragment
+### 13.7. Queries Run Even When Rendering Only One Fragment
 
-Đây là hành vi dự kiến: render action chạy trước cả full render và partial render. Nếu query không cần cho fragment, cân nhắc tách dữ liệu theo vùng hoặc dùng model/cache phù hợp với integration. Không giả định partial render tự bỏ qua `on-render`.
+This is expected behavior: render actions run before both full renders and partial renders. If a query is unnecessary for a fragment, consider splitting data by region or using a model/cache suited to your integration. Do not assume partial rendering automatically skips `on-render`.
 
-### 13.8. Dữ liệu hiển thị không còn quyền xem
+### 13.8. Displayed Data Is No Longer Authorized
 
-**Nguyên nhân:** kết quả cũ trong scope/cache được dùng lại mà không kiểm tra quyền ở lần truy cập mới.
+**Cause:** stale results in scope or cache were reused without checking permissions on the new access.
 
-**Cách xử lý:** service kiểm tra quyền khi đọc, cache theo user/tenant nếu cần, và làm mới dữ liệu theo chính sách bảo mật.
+**Fix:** enforce authorization inside read services, key caches by user/tenant when needed, and refresh data per security policy.
 
-## 14. Kiểm thử việc chuẩn bị dữ liệu cho view
+## 14. Testing Data Preparation for Views
 
-Kiểm thử cần xác nhận không chỉ flow ở state nào mà còn **view nhận được dữ liệu nào**.
+Tests should verify not only which state the flow is in, but also **which data the view receives**.
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to verify |
 | --- | --- |
-| Lần đầu vào `searchClasses` | `on-render` gọi query với tiêu chí mặc định và gán `viewScope.searchResult` |
-| Event `search` hợp lệ | Tiêu chí mới được bind, page reset, dữ liệu mới được nạp |
-| Event `nextPage` | Page tăng trước query; danh sách phản ánh trang mới |
-| Event `previousPage` ở trang đầu | Page không âm; kết quả vẫn hợp lệ |
-| Rời state rồi quay lại | `viewScope` mới được tạo; `flowScope` giữ tiêu chí cần thiết |
-| Kết quả rỗng | Template hiển thị empty state, không ném lỗi |
-| Query service ném exception | Có thông báo lỗi/phục hồi, không giả dạng empty result |
-| Ajax fragment | Render action chạy và fragment nhận dữ liệu mới |
-| View chỉ đọc dữ liệu | Không có lệnh ghi nghiệp vụ trong `on-render` |
-| Nhiều request liên tiếp | Không dùng response cũ ghi đè kết quả mới ngoài ý muốn |
-| User/tenant khác nhau | Service chỉ trả dữ liệu người đó được phép xem |
-| Flow snapshot/restore | DTO trong view/flow scope đáp ứng yêu cầu serialization của repository |
+| First entry into `searchClasses` | `on-render` calls query with default criteria and sets `viewScope.searchResult` |
+| Valid `search` event | New criteria bound, page reset, fresh data loaded |
+| `nextPage` event | Page increments before query; list reflects the new page |
+| `previousPage` at page 0 | Page does not go negative; results stay valid |
+| Leave state then return | Fresh `viewScope` created; `flowScope` keeps needed criteria |
+| Empty results | Template shows empty state without throwing errors |
+| Query service throws exception | Error/recovery shown rather than pretending results are empty |
+| Ajax fragment | Render action runs and fragments receive fresh data |
+| Read-only view | No business write commands in `on-render` |
+| Rapid consecutive requests | Older responses do not unintentionally overwrite newer results |
+| Different users/tenants | Service returns only records the caller is permitted to see |
+| Flow snapshot/restore | DTOs in view/flow scope satisfy repository serialization requirements |
 
-### Kiểm thử flow
+### Flow Testing
 
-Có thể dùng test support của Spring Web Flow để:
+You can use Spring Web Flow's test support to:
 
-1. Khởi chạy flow và xác nhận state `searchClasses`.
-2. Mock `classCatalogService.search(...)` trả về kết quả mẫu.
-3. Xác nhận `viewScope.searchResult` được gán sau khi render.
-4. Gửi event `nextPage`.
-5. Xác nhận tiêu chí trang đã thay đổi và query được gọi với giá trị mới.
-6. Gửi event chuyển sang state Review rồi quay lại; xác nhận kết quả được chuẩn bị lại.
+1. Launch the flow and assert the current state is `searchClasses`.
+2. Mock `classCatalogService.search(...)` to return sample results.
+3. Assert `viewScope.searchResult` is populated after rendering.
+4. Send the `nextPage` event.
+5. Assert page criteria changed and the query was called with the updated value.
+6. Transition to Review and back; assert results are re-prepared.
 
-Đây là mô tả test; API cụ thể phụ thuộc cách cấu hình test context và phiên bản Web Flow. Unit test flow không đủ chứng minh HTML thực tế được render đúng bởi `ViewResolver`; nếu dùng Ajax/fragment hoặc JSF DataModel, cần thêm kiểm thử tích hợp view tương ứng.
+This is a test outline; exact APIs depend on your test context setup and Web Flow version. Flow unit tests alone cannot prove actual HTML renders correctly through `ViewResolver`; if using Ajax/fragments or JSF `DataModel`, add matching view integration tests.
 
-### Kiểm thử service riêng
+### Isolated Service Testing
 
-Service đọc cần được kiểm thử cho:
+Read services should be tested for:
 
-- Giới hạn page/pageSize.
-- Bộ lọc không hợp lệ.
-- Quyền theo user/tenant.
-- Kết quả rỗng.
-- Mapping projection/DTO.
-- Hiệu năng và pagination khi dữ liệu lớn.
+- Page and `pageSize` bounds.
+- Invalid filters.
+- User/tenant authorization.
+- Empty result sets.
+- Projection/DTO mapping.
+- Performance and pagination on large datasets.
 
-Đừng dùng một test mock duy nhất để kết luận truy vấn database đã phân trang đúng; hãy có integration test với repository/database khi đó là yêu cầu quan trọng.
+Do not rely on a single mocked test to conclude database pagination works; write repository/database integration tests when pagination accuracy matters.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Bạn cần xây dựng màn hình chọn phòng khám trong flow đặt lịch:
+You need to build a clinic selection screen in an appointment booking flow:
 
 ```text
 selectClinic → reviewAppointment → completed
 ```
 
-Màn hình `selectClinic` hiển thị:
+The `selectClinic` screen displays:
 
-- Bộ lọc theo khu vực và chuyên khoa.
-- Danh sách phòng khám còn nhận lịch.
-- Tổng số kết quả và phân trang.
-- Thông báo nếu không có kết quả.
+- Filters by area and specialty.
+- List of clinics still accepting appointments.
+- Total result count and pagination.
+- A notice if there are no results.
 
-Yêu cầu:
+Requirements:
 
-1. Khởi tạo `ClinicSearchCriteria` trong flow scope nếu cần giữ khi quay lại.
-2. Dùng `<on-render>` để gọi `clinicQueryService.search(criteria)`.
-3. Gán kết quả vào `viewScope.clinicResults`.
-4. Event `search` bind bộ lọc và reset page.
-5. Event `nextPage`/`previousPage` giữ nguyên state và nạp dữ liệu trang mới.
-6. Event `chooseClinic` chuyển sang `reviewAppointment`.
-7. Không tạo lịch hẹn trong `on-render`; chỉ ghi khi người dùng xác nhận và service kiểm tra slot còn trống.
+1. Initialize `ClinicSearchCriteria` in flow scope if it must persist when returning.
+2. Use `<on-render>` to call `clinicQueryService.search(criteria)`.
+3. Assign the result to `viewScope.clinicResults`.
+4. The `search` event binds filters and resets the page.
+5. The `nextPage`/`previousPage` events stay in the same state and load the new page.
+6. The `chooseClinic` event transitions to `reviewAppointment`.
+7. Do not create an appointment inside `on-render`; write only when the user confirms and the service verifies the slot is still open.
 
-**Nhiệm vụ mở rộng:**
+**Extension tasks:**
 
-- Thiết kế `ClinicSearchResult` DTO serializable.
-- Viết service query với transaction đọc và phân trang database.
-- Bổ sung empty state và error state.
-- Thêm test xác nhận `on-render` chạy khi vào lần đầu, phân trang và quay lại state.
-- Giải thích dữ liệu nào ở `flowScope`, dữ liệu nào ở `viewScope`, và vì sao.
+- Design a serializable `ClinicSearchResult` DTO.
+- Implement the query service with a read-only transaction and database pagination.
+- Add empty state and error state handling.
+- Add tests confirming `on-render` runs on initial entry, pagination, and state return.
+- Explain which data belongs in `flowScope`, which belongs in `viewScope`, and why.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- `view-state` là một bước giao diện; nó có `viewScope` riêng từ lúc vào state tới lúc rời state.
-- `<on-render>` chạy trước mỗi lần render, gồm render đầu, refresh và partial re-render.
-- Dùng `<evaluate>` trong hook để gọi service và gán kết quả vào `viewScope` rõ ràng.
-- Giữ bản nháp/tiêu chí cần qua nhiều bước ở `flowScope`; giữ danh sách và dữ liệu chỉ phục vụ màn hình ở `viewScope`.
-- Dùng DTO/projection để view không phụ thuộc entity JPA detached hoặc quan hệ lazy.
-- Đặt query/read preparation trong `on-render`; đặt ghi nghiệp vụ trong action/transition gọi service có transaction.
-- Partial rendering giảm nội dung giao diện cần cập nhật nhưng không tự bỏ qua render actions hoặc tối ưu query.
-- Thiết kế render action để có thể gọi lại an toàn; kiểm tra quyền và dữ liệu mới nhất tại service.
+- `view-state` is a UI step; it has its own `viewScope` from entering the state until leaving it.
+- `<on-render>` runs before every render, including initial renders, refreshes, and partial re-renders.
+- Use `<evaluate>` in this hook to call services and assign results explicitly to `viewScope`.
+- Keep drafts and multi-step criteria in `flowScope`; keep lists and screen-only display data in `viewScope`.
+- Use DTOs/projections so views never depend on detached JPA entities or lazy associations.
+- Put query/read preparation in `on-render`; put business writes in actions/transitions invoking transactional services.
+- Partial rendering reduces HTML payload size but does not skip render actions or replace query optimization.
+- Design render actions to be safe under repeated calls; verify permissions and fresh data in the service layer.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0.2 Reference Guide — View Scope](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#view-scope): vòng đời view scope và khai báo view variables.
-- [Spring Web Flow 3.0.2 Reference Guide — Assigning a `viewScope` Variable](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#view-scope): gán kết quả action vào view scope.
-- [Spring Web Flow 3.0.2 Reference Guide — Running Render Actions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#running-render-actions): render actions ở lần đầu và các lần refresh/partial render.
-- [Spring Web Flow 3.0.2 Reference Guide — Manipulating Objects in View Scope](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#manipulating-objects-in-view-scope): xử lý dữ liệu và phân trang trong cùng view-state.
-- [Spring Web Flow 3.0.2 Reference Guide — JSF Data Models](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#data-model-implementations): chuyển kết quả sang JSF DataModel khi tích hợp JSF.
+- [Spring Web Flow 3.0.2 Reference Guide — View Scope](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#view-scope): view scope lifecycle and declaring view variables.
+- [Spring Web Flow 3.0.2 Reference Guide — Assigning a `viewScope` Variable](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#view-scope): assigning action results into view scope.
+- [Spring Web Flow 3.0.2 Reference Guide — Running Render Actions](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#running-render-actions): render actions on initial render, refresh, and partial render.
+- [Spring Web Flow 3.0.2 Reference Guide — Manipulating Objects in View Scope](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#manipulating-objects-in-view-scope): handling data and pagination within the same view-state.
+- [Spring Web Flow 3.0.2 Reference Guide — JSF Data Models](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#data-model-implementations): wrapping results into JSF `DataModel` when integrating JSF.

@@ -1,72 +1,72 @@
-# Tương thích trạng thái khi thay đổi cấu trúc hoặc thuật toán
+# State Compatibility When Structures or Algorithms Change
 
-> **Trạng thái xử lý · DATA_PROCESSING** — Một pipeline dữ liệu hiếm khi giữ nguyên mã nguồn mãi mãi. Hôm nay hệ thống tính doanh thu theo trạng thái `PAID`; ngày mai cần hỗ trợ hoàn tiền, thêm thuộc tính mới, đổi khóa nhóm hoặc thay cách tính cửa sổ. Trong khi đó, pipeline batch và streaming có thể đã lưu **trạng thái xử lý** (*processing state*) từ những lần chạy trước. **Không phải trạng thái cũ nào cũng đọc được bằng chương trình mới, và đọc được cũng chưa chắc tính đúng.** Bài học này hướng dẫn phân tích khả năng tương thích, chọn cách chuyển đổi hoặc tái tính, bảo toàn idempotency và đối soát kết quả khi nâng cấp thuật toán xử lý dữ liệu.
+> **Processing State · DATA_PROCESSING** — A data pipeline rarely keeps the same codebase forever. Today a system computes revenue from `PAID` events; tomorrow it must support refunds, add attributes, change group keys, or alter windowing logic. Meanwhile, batch and streaming pipelines may have persisted **processing state** from prior runs. **Not every old state can be read by a new program, and being readable does not guarantee accurate computation.** This lesson guides compatibility analysis, choosing between migration and recomputation, preserving idempotency, and reconciling results when upgrading data processing algorithms.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **tương thích định dạng/serialization**, **tương thích cấu trúc schema**, **tương thích ngữ nghĩa** và **tương thích vận hành/khôi phục** của state.
-2. Xác định phạm vi ảnh hưởng khi sửa kiểu trường, thêm bộ tích lũy, đổi khóa nhóm, đổi cách chuẩn hóa, đổi thuật toán dedup, tính lại trung bình hoặc thay cửa sổ thời gian.
-3. Giải thích khi nào có thể **chuyển state V1 sang V2**, khi nào phải **tính lại từ sự kiện/bản ghi gốc** và khi nào không còn đủ dữ liệu để khôi phục kết quả chính xác.
-4. Thiết kế Java 17 với state có phiên bản, hàm chuyển trạng thái và hàm migration có điều kiện, dùng Collections/Stream API để đối soát với kết quả tính lại.
-5. Lập kế hoạch nâng cấp pipeline batch, streaming hoặc phân tán có snapshot, checkpoint/savepoint, mapping khóa, state TTL, watermark, replay và sink idempotent.
-6. Đặt ra các phép kiểm chứng trước khi cutover và tiêu chí rollback rõ ràng, tránh ghi đè state không thể khôi phục.
+1. Distinguish **serialization/format compatibility**, **schema/structural compatibility**, **semantic compatibility**, and **operational/recovery compatibility** of state.
+2. Assess impact scope when changing field types, adding accumulators, altering group keys, modifying normalization, changing dedup algorithms, recomputing averages, or altering time windows.
+3. Explain when **state V1 can migrate to V2**, when you must **recompute from raw/source events**, and when insufficient history prevents exact recovery.
+4. Design Java 17 code with versioned state, state transition functions, and conditional migrations, using Collections/Stream API to cross-check against recomputed baselines.
+5. Plan upgrades for batch, streaming, or distributed pipelines involving snapshots, checkpoints/savepoints, key mappings, state TTL, watermarks, replays, and idempotent sinks.
+6. Establish pre-cutover verification checks and explicit rollback criteria to avoid overwriting unrecoverable state.
 
-## 2. Trạng thái xử lý là gì?
+## 2. What Is Processing State?
 
-Trong một pipeline **chuẩn hóa → lọc → biến đổi → join → gom nhóm → tổng hợp**, state là những thông tin hệ thống cần nhớ **giữa các bản ghi hoặc giữa các lần xử lý** để tiếp tục tính toán đúng.
+In a **normalize → filter → transform → join → group → aggregate** pipeline, state is information the system must remember **across records or across executions** to keep computing accurately.
 
-Ví dụ:
+Examples:
 
-- **State gom nhóm:** tổng tiền, số đơn, số lượng và số bản ghi hợp lệ theo `(businessDate, region)`.
-- **State khử trùng:** tập `eventId` đã xử lý hoặc map `eventId → fingerprint` để phát hiện bản gửi lại/xung đột.
-- **State cửa sổ:** bộ tích lũy của từng khoảng thời gian, mốc đóng cửa sổ, timer và trạng thái sự kiện đến muộn.
-- **State join:** những bản ghi ở hai phía còn chờ match, snapshot tham chiếu hoặc phiên bản có hiệu lực.
-- **State chọn cực trị:** bản ghi nhỏ/lớn nhất; nếu hỗ trợ hủy hoặc cập nhật có thể cần thêm các ứng viên còn lại.
-- **State vận hành:** tiến độ nguồn/offset, checkpoint metadata, phiên bản kết quả và thông tin giao dịch ghi sink.
+- **Grouping state:** revenue totals, order counts, quantities, and valid-record counts by `(businessDate, region)`.
+- **Deduplication state:** processed `eventId` sets or `eventId → fingerprint` maps to catch redeliveries and conflicts.
+- **Window state:** per-interval accumulators, window closing marks, timers, and late-event tracking.
+- **Join state:** records on both sides awaiting matches, reference snapshots, or effective-dated versions.
+- **Extrema selection state:** minimum/maximum records; supporting cancellations or edits may require keeping runner-up candidates.
+- **Operational state:** source progress/offsets, checkpoint metadata, result versions, and sink transaction records.
 
-Không phải mọi thứ đều là một loại state. Một `HashMap` cục bộ khi chạy một lần Java Stream khác với **keyed state bền vững** của một streaming engine; state nghiệp vụ cũng khác state dành riêng cho khôi phục tiến độ đọc. Khi nâng cấp phải biết **chính xác thành phần nào được lưu, tại đâu, dưới định dạng nào và được khôi phục bằng cơ chế nào**.
+Not everything is the same kind of state. A local `HashMap` inside a one-shot Java Stream differs from **durable keyed state** in a streaming engine; business state differs from read-progress recovery state. When upgrading, you must know **exactly which components are stored, where, in what format, and how they restore**.
 
-### 2.1. Mô hình chuyển trạng thái
+### 2.1. State Transition Model
 
-Có thể diễn đạt logic như một hàm:
+Logic can be modeled as a function:
 
 \[
 (S_{t+1}, O_t)=F_v(S_t,E_t,C_v)
 \]
 
-Trong đó:
+Where:
 
-- \(S_t\): trạng thái trước khi xử lý một bản ghi/sự kiện;
-- \(E_t\): bản ghi/sự kiện và metadata cần thiết;
-- \(C_v\): hợp đồng dữ liệu, cấu hình và phiên bản quy tắc xử lý;
-- \(F_v\): thuật toán đang chạy ở phiên bản `v`;
-- \(S_{t+1}\): trạng thái sau cập nhật;
-- \(O_t\): kết quả cần xuất, thay đổi hoặc thông tin lỗi.
+- \(S_t\): state prior to processing a record/event;
+- \(E_t\): the record/event and required metadata;
+- \(C_v\): data contract, configuration, and rule version;
+- \(F_v\): algorithm running at version `v`;
+- \(S_{t+1}\): updated state;
+- \(O_t\): emitted output, mutation, or error information.
 
-Khi nâng cấp từ `F1` lên `F2`, bài toán không đơn giản là “đọc object V1 bằng class V2”. Ta phải bảo đảm trạng thái mới **mang đủ thông tin để áp dụng `F2` một cách đúng nghĩa**.
+When upgrading from `F1` to `F2`, the problem is not merely "reading V1 bytes into a V2 class." We must ensure the upgraded state **carries enough information to apply `F2` meaningfully**.
 
-### 2.2. State không phải lịch sử đầy đủ
+### 2.2. State Is Not Full History
 
-Ví dụ state `(count=2, sum=300)` có thể đến từ hai giao dịch `[100, 200]` hoặc `[150, 150]`. Từ `(count, sum)` không thể suy ra hai giao dịch gốc.
+For example, state `(count=2, sum=300)` could come from transactions `[100, 200]` or `[150, 150]`. From `(count, sum)` alone, the two original transactions cannot be reconstructed.
 
-Nếu thuật toán mới cần **median**, phát hiện giao dịch hoàn tiền theo `orderId`, hoặc gán lại khu vực theo thời điểm xảy ra giao dịch, chỉ có `count/sum` thường **không đủ**. Khi ấy cần dữ liệu chi tiết được lưu, changelog/sự kiện gốc hoặc một chiến lược tái dựng có chứng cứ.
+If the new algorithm needs the **median**, refund matching by `orderId`, or re-assigning regions by transaction timestamp, `count/sum` alone is **insufficient**. You need retained detailed records, changelogs/source events, or an evidence-backed rebuild strategy.
 
-**Kết luận cơ bản:** khả năng *đọc state* không đồng nghĩa với khả năng *khôi phục thông tin đã mất*.
+**Fundamental takeaway:** being able to *read state* does not equal being able to *recover lost information*.
 
-## 3. Bốn lớp tương thích phải kiểm tra
+## 3. Four Compatibility Layers to Verify
 
-| Lớp | Câu hỏi kiểm tra | Ví dụ |
+| Layer | Check Question | Examples |
 |---|---|---|
-| **1. Serialization/byte** | Chương trình mới có đọc đúng byte của checkpoint/state cũ không? | Serializer đổi layout, class name, schema registry, mã hóa |
-| **2. Cấu trúc/schema** | Trường cũ có ánh xạ sang trường mới với kiểu và giá trị hợp lệ không? | Thêm `refundedVnd`; đổi `int` sang `long`; đổi tên `total` |
-| **3. Ngữ nghĩa/thuật toán** | State cũ có đủ thông tin cho định nghĩa kết quả mới không? | Đổi `gross` thành `net`; đổi khóa ngày UTC sang ngày Việt Nam |
-| **4. Vận hành/khôi phục** | State, offset, topology, sink và phiên bản worker có phục hồi nhất quán không? | Đổi operator ID, key partition, TTL, checkpoint, giao thức commit |
+| **1. Serialization / bytes** | Can the new program decode old checkpoint/state bytes? | Serializer layout changes, class names, schema registry, encoding |
+| **2. Structure / schema** | Do old fields map cleanly to new fields with valid types and values? | Adding `refundedVnd`; widening `int` to `long`; renaming `total` |
+| **3. Semantics / algorithm** | Does old state hold enough data for the new result definition? | Switching `gross` to `net`; switching UTC day keys to Vietnam business days |
+| **4. Operations / recovery** | Do state, offsets, topology, sinks, and worker versions recover consistently? | Changing operator IDs, key partitions, TTL, checkpoints, commit protocols |
 
-Một thay đổi chỉ được coi là **an toàn** khi đáp ứng các lớp liên quan.
+A change is **safe** only when every relevant layer is satisfied.
 
-Ví dụ thêm trường vào Java `record`:
+For example, adding a field to a Java `record`:
 
 ```java
 record StateV1(long count, BigDecimal grossVnd) {}
@@ -74,47 +74,47 @@ record StateV2(long count, BigDecimal grossVnd,
                BigDecimal refundedVnd) {}
 ```
 
-Ở mức **Java code**, việc viết constructor nhận thêm tham số là dễ. Nhưng nếu bytes được lưu bằng serializer yêu cầu thứ tự/trường chính xác, reader V2 **có thể không đọc được** snapshot V1. Dù reader có default `refundedVnd=0`, điều đó chỉ **đúng ngữ nghĩa** nếu chắc chắn dữ liệu trước nâng cấp chưa có khoản hoàn tiền cần tính. Nếu từng có hoàn tiền nhưng thuật toán V1 bỏ qua, gán 0 làm báo cáo net sai.
+At the **Java source** level, adding a constructor parameter is easy. Yet if bytes were persisted with a position- or field-sensitive serializer, a V2 reader **may fail to decode** V1 snapshots. Even if the reader defaults `refundedVnd=0`, that is **semantically valid** only if zero eligible refunds existed before the upgrade. If historical refunds existed yet V1 ignored them, defaulting to 0 corrupts net reports.
 
-### Một thuật ngữ dễ nhầm: “backward compatible”
+### A Frequently Confused Term: "Backward Compatible"
 
-Trong hệ thống dữ liệu, cần nói rõ **ai đọc ai**:
+In data systems, always specify **who reads whom**:
 
-- **Reader mới đọc dữ liệu/state cũ:** thường gọi là một dạng backward compatibility.
-- **Reader cũ đọc dữ liệu/state mới:** thường gọi là một dạng forward compatibility.
+- **New reader reads old data/state:** commonly referred to as a form of backward compatibility.
+- **Old reader reads new data/state:** commonly referred to as a form of forward compatibility.
 
-Cách một hệ thống định nghĩa và kiểm tra tương thích còn phụ thuộc định dạng Avro/Protobuf/JSON/serializer riêng, quy tắc default, field tag, schema ID và khả năng resolver. **Không được suy rằng một serializer state của engine sẽ tự động tương thích chỉ vì một API schema khác có hỗ trợ default**.
+Exact compatibility rules depend on the serialization format (Avro, Protobuf, JSON, custom serializers), default rules, field tags, schema IDs, and resolver behavior. **Never assume an engine's state serializer is automatically compatible just because another schema API supports defaults.**
 
-## 4. Những thay đổi thường gặp và cách đánh giá
+## 4. Common Changes and How to Evaluate Them
 
-| Thay đổi | Có thể chuyển trực tiếp? | Điều kiện hoặc lý do |
+| Change | Directly Migratable? | Conditions or Rationale |
 |---|---|---|
-| Thêm trường có default | **Có điều kiện** | Default phải có ý nghĩa đúng cho **toàn bộ lịch sử**; serializer/reader phải hỗ trợ |
-| Đổi tên trường | **Có điều kiện** | Cần ánh xạ tên/tag và giữ nguyên nghĩa; không tự đọc được nếu định dạng dùng tên cũ |
-| `int` → `long` | **Có điều kiện** | Không mất giá trị, nhưng cần migration/serializer hỗ trợ và kiểm tra overflow ở thuật toán mới |
-| `long` cent → `BigDecimal` VND | **Có điều kiện** | Đơn vị, scale, miền giá trị xác định; chuyển đúng, không làm tròn |
-| `BigDecimal` → `double` | **Rủi ro** | Có thể mất độ chính xác thập phân; không dùng ngầm cho tiền |
-| Thêm tổng hoàn tiền `refundSum` | **Có điều kiện** | Mặc định 0 chỉ đúng khi trước đó không có refund cần tính hoặc đã được đối soát |
-| Chỉ đổi tên biến/hàm không đổi định dạng và ngữ nghĩa | **Thường không cần đổi dữ liệu** | Vẫn phải kiểm tra mapping operator và cơ chế khôi phục |
-| `COUNT` → `COUNT(DISTINCT orderId)` | **Thường không** | `count` cũ không lưu tập `orderId` nên không suy ra số phân biệt |
-| `AVG` → trung bình có trọng số | **Thường không** | `sum/count` không cho biết tổng trọng số và `sum(value*weight)` |
-| `SUM/COUNT` → median/percentile chính xác | **Thường không** | State cũ không có phân phối dữ liệu hoặc cấu trúc đủ chi tiết |
-| Thay khóa `region` thành `(region, channel)` | **Thường không** | Tổng vùng không thể chia lại theo kênh nếu trước đó đã bỏ `channel` |
-| Đổi nhóm ngày UTC → ngày theo `ZoneId` | **Thường không** | Một tổng theo ngày UTC có thể phải tách sang hai ngày địa phương |
-| `eventId` → `(orderId,version)` để dedup | **Có điều kiện rất chặt** | Phải có ánh xạ lịch sử, version, xử lý xung đột và retention; `Set<eventId>` không đủ |
-| Đổi cửa sổ 5 phút → 15 phút | **Có điều kiện** | Có thể gộp các cửa sổ 5 phút không chồng lấp **nếu** cùng anchor, phạm vi, late-event policy và state đủ; không áp dụng tổng quát cho sliding/session |
-| Thay TTL từ 7 ngày → 1 ngày | **Rủi ro ngữ nghĩa** | Có thể mất khả năng dedup/replay hoặc join với dữ liệu đến muộn |
-| Thay cấu trúc job/topology/operator ID | **Phụ thuộc engine** | Cần kiểm tra quy tắc mapping state/savepoint/checkpoint của engine và các connector |
+| Add field with default | **Conditional** | Default must be semantically true across **all history**; serializer/reader must support it |
+| Rename field | **Conditional** | Requires name/tag mapping and identical meaning; unreadable if format keys by old name |
+| `int` → `long` | **Conditional** | Lossless widening, yet needs serializer/migration support and overflow checks in new logic |
+| `long` cents → `BigDecimal` VND | **Conditional** | Units, scale, and domains must be defined; convert accurately without rounding |
+| `BigDecimal` → `double` | **Risky** | Risks decimal precision loss; never use implicitly for currency |
+| Add `refundSum` total | **Conditional** | Defaulting 0 holds only if prior history had zero eligible refunds or was reconciled |
+| Rename variables/methods without changing format or meaning | **Usually no data change** | Still verify operator mapping and recovery mechanics |
+| `COUNT` → `COUNT(DISTINCT orderId)` | **Usually no** | Old `count` discarded the `orderId` set and cannot recover distinct counts |
+| `AVG` → weighted average | **Usually no** | `sum/count` lacks weight totals and `sum(value*weight)` |
+| `SUM/COUNT` → exact median/percentile | **Usually no** | Old state lacks distribution detail |
+| Change key `region` to `(region, channel)` | **Usually no** | Regional totals cannot split by channel once `channel` was discarded |
+| Change UTC day key → `ZoneId` local day | **Usually no** | One UTC day total may split across two local days |
+| `eventId` → `(orderId,version)` for dedup | **Strictly conditional** | Needs historical mapping, versions, conflict handling, retention; `Set<eventId>` is insufficient |
+| Change 5-min window → 15-min window | **Conditional** | Non-overlapping 5-min windows can merge **if** anchors, scopes, lateness rules, and state match; does not generalize to sliding/session |
+| Change TTL from 7 days → 1 day | **Semantic risk** | Can break dedup/replay protection or late-data joins |
+| Change job/topology/operator IDs | **Engine-dependent** | Verify state/savepoint/checkpoint mapping rules for the engine and connectors |
 
-**Quy tắc ra quyết định:** một phép migration chỉ được coi là đúng khi có thể chỉ ra **đầu vào cũ, quy tắc ánh xạ, bất biến được giữ và thông tin nào không thể phục hồi**. Một parser không báo lỗi không phải bằng chứng rằng kết quả nghiệp vụ đúng.
+**Decision rule:** a migration is valid only when you can state **the old inputs, the mapping rules, preserved invariants, and what information is unrecoverable**. A parser finishing without errors is not proof that business numbers are right.
 
-## 5. Ví dụ khó: đổi khóa nhóm từ ngày UTC sang ngày kinh doanh
+## 5. Hard Example: Switching Group Keys from UTC Day to Business Day
 
-Giả sử V1 nhóm đơn theo `LocalDate` lấy từ UTC, còn V2 yêu cầu ngày theo `Asia/Ho_Chi_Minh`.
+Suppose V1 groups orders by `LocalDate` in UTC, while V2 requires dates in `Asia/Ho_Chi_Minh`.
 
-Hai sự kiện:
+Two events:
 
-| eventId | occurredAt (UTC) | Ngày UTC | Ngày tại Việt Nam | Amount |
+| eventId | occurredAt (UTC) | UTC Date | Vietnam Date | Amount |
 |---|---|---|---|---:|
 | E01 | 2026-11-01T16:50:00Z | 2026-11-01 | 2026-11-01 | 100000 |
 | E02 | 2026-11-01T17:10:00Z | 2026-11-01 | 2026-11-02 | 200000 |
@@ -122,138 +122,138 @@ Hai sự kiện:
 State V1:
 
 ```text
-key=(2026-11-01 UTC, Bắc)
+key=(2026-11-01 UTC, North)
 sum=300000
 count=2
 ```
 
-State V2 đúng phải là:
+Correct State V2 must be:
 
 ```text
-key=(2026-11-01 Asia/Ho_Chi_Minh, Bắc)
+key=(2026-11-01 Asia/Ho_Chi_Minh, North)
 sum=100000
 count=1
 
-key=(2026-11-02 Asia/Ho_Chi_Minh, Bắc)
+key=(2026-11-02 Asia/Ho_Chi_Minh, North)
 sum=200000
 count=1
 ```
 
-Từ **một tổng `300000` và count `2`**, ta **không biết** phần nào xảy ra trước hay sau 17:00Z. Không thể “đổi tên khóa” `2026-11-01` rồi coi migration xong.
+From **one total `300000` and count `2`**, you **cannot tell** how much occurred before versus after 17:00Z. You cannot simply "rename the key" `2026-11-01` and call migration done.
 
-Nếu state cũ còn lưu **từng sự kiện với `Instant`**, có thể phân nhóm lại từ chi tiết. Nếu không, cần **đọc lại raw/event log** đúng phạm vi và phiên bản. Nếu lịch sử đã hết retention thì cần thừa nhận **không thể tái dựng chính xác** hoặc xác định ngày cutover với quy tắc báo cáo chuyển tiếp được nghiệp vụ chấp nhận.
+If old state retained **per-event `Instant`s**, you can regroup from details. Otherwise, **replay the raw/event log** at the proper scope and version. If history already aged out of retention, admit **exact reconstruction is impossible** or pick a cutover date with business-approved transitional reporting rules.
 
-### Một thay đổi nhỏ có thể thành thay đổi nghĩa
+### A Tiny Code Change Can Change Semantics
 
-Ngay cả khi code chỉ sửa:
+Even if code only changes:
 
 ```java
-// V1: ngày UTC
+// V1: UTC day
 LocalDate dayV1 = event.occurredAt()
     .atZone(ZoneOffset.UTC).toLocalDate();
 
-// V2: ngày kinh doanh Việt Nam
+// V2: Vietnam business day
 LocalDate dayV2 = event.occurredAt()
     .atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
 ```
 
-thì **các key trong state đã đổi nghĩa**. State chứa số tiền có thể không đổi kiểu, serializer có thể không đổi byte, nhưng **báo cáo sai** nếu chỉ khôi phục nguyên state cũ dưới key cũ.
+the **state keys have changed meaning**. Monetary types and serializer bytes may look untouched, yet **reports break** if old state is restored under old keys.
 
-## 6. Phân biệt các chiến lược nâng cấp state
+## 6. Choosing Among State Upgrade Strategies
 
 ```mermaid
 flowchart TB
-    A["Thay schema hoặc thuật toán"] --> B{"State V1 đủ thông tin<br/>cho nghĩa của V2?"}
-    B -->|"Có"| C{"Reader V2 có đọc<br/>được định dạng V1?"}
-    C -->|"Có, đã kiểm chứng"| D["Khôi phục/migrate có kiểm soát"]
-    C -->|"Không"| E["Chuyển định dạng state<br/>hoặc công cụ migration"]
-    B -->|"Không"| F{"Còn raw/event log đầy đủ<br/>và đúng phiên bản?"}
-    F -->|"Có"| G["Rebuild/replay bằng V2<br/>và đối soát"]
-    F -->|"Không"| H["Không khôi phục chính xác<br/>cần phương án nghiệp vụ"]
-    D --> I["So kết quả + canary/shadow"]
+    A["Schema or algorithm changes"] --> B{"Does State V1 hold enough info<br/>for V2's meaning?"}
+    B -->|"Yes"| C{"Can Reader V2 decode<br/>V1's format?"}
+    C -->|"Yes, verified"| D["Controlled restore/migration"]
+    C -->|"No"| E["Convert state format<br/>or run migration tool"]
+    B -->|"No"| F{"Is full raw/event log<br/>at matching version available?"}
+    F -->|"Yes"| G["Rebuild/replay with V2<br/>and reconcile"]
+    F -->|"No"| H["Cannot recover exactly;<br/>needs business fallback plan"]
+    D --> I["Compare outputs + canary/shadow"]
     E --> I
     G --> I
-    I --> J["Cutover với sink/offset<br/>nhất quán"]
+    I --> J["Cutover with consistent<br/>sink/offsets"]
 ```
 
-### 6.1. Giữ state, chỉ nâng cấp code
+### 6.1. Keep State, Upgrade Code Only
 
-Phù hợp khi thuật toán và schema của state **không đổi** hoặc thay đổi tương thích đã được engine xác nhận.
+Works when state schemas and algorithms remain **unchanged**, or changes are confirmed engine-compatible.
 
-Ví dụ đổi cách trình bày log hoặc thay cách viết một phép `filter` nhưng kết quả nghiệp vụ, khóa, serializer, TTL, snapshot và mapping operator không thay đổi.
+For instance, changing log formatting or refactoring a `filter` implementation without altering business outcomes, keys, serializers, TTL, snapshots, or operator mappings.
 
-Dù có vẻ đơn giản, vẫn cần:
+Even when seemingly simple, still:
 
-- So sánh kết quả trên cùng snapshot/sự kiện kiểm thử.
-- Xác nhận reader state và operator identifiers.
-- Kiểm tra rằng không có thay đổi vô ý về việc chuẩn hóa key, xử lý `null` hoặc thứ tự sự kiện.
+- Compare outputs on identical test snapshots/events.
+- Confirm state readers and operator identifiers.
+- Verify no unintended shifts in key normalization, `null` handling, or event ordering.
 
-### 6.2. Migration trực tiếp V1 → V2
+### 6.2. Direct V1 → V2 Migration
 
-Phù hợp khi có **ánh xạ xác định** giữa state cũ và state mới. Ví dụ từ `totalCents: long` sang `totalVnd: BigDecimal` với quy ước `100 cent = 1 đơn vị tiền`, hoặc thêm bộ đếm luôn bằng 0 trong lịch sử theo hợp đồng đã xác minh.
+Works when a **deterministic mapping** exists between old and new state. For example, `totalCents: long` to `totalVnd: BigDecimal` at `100 cents = 1 currency unit`, or adding a counter proven historically 0 under a verified contract.
 
-Migration cần:
+Migration requires:
 
-1. Đọc bằng **đúng reader của V1**.
-2. Xác thực schema ID/contract version, miền giá trị và các ràng buộc.
-3. Chuyển sang V2 bằng hàm rõ ràng, kiểm tra overflow và đơn vị.
-4. Ghi dưới **serializer của V2** và lưu nguồn/phiên bản của snapshot.
-5. Chạy đối soát trên ví dụ ranh giới và dữ liệu thật đã được phép kiểm thử.
+1. Reading with the **exact V1 reader**.
+2. Validating schema IDs, contract versions, value domains, and constraints.
+3. Transforming to V2 via an explicit function checking overflow and units.
+4. Writing under **V2's serializer** with source/snapshot version metadata.
+5. Reconciling on boundary cases and permitted test datasets.
 
-Không tự sửa byte checkpoint bằng cách thay class name; format state có thể chứa metadata serializer, partition, timer, checksum hoặc backend-specific structures.
+Never patch checkpoint bytes manually by swapping class names; state formats embed serializer metadata, partitions, timers, checksums, and backend-specific layouts.
 
-### 6.3. Tính lại từ nguồn (*rebuild/replay*)
+### 6.3. Recompute from Source (*Rebuild / Replay*)
 
-Phù hợp khi thuật toán mới cần thông tin mà state cũ đã bỏ, ví dụ đổi từ `SUM` sang `COUNT DISTINCT`, đổi key theo múi giờ hoặc tính lại lịch sử hoàn tiền.
+Needed when the new algorithm requires data discarded by old state—such as switching `SUM` to `COUNT DISTINCT`, changing timezone-based keys, or recalculating historical refunds.
 
-Cần đảm bảo:
+Ensure:
 
-- Raw/event log đủ **phạm vi thời gian và độ chi tiết**, chưa bị cắt bởi retention.
-- Quy tắc parse, ID, order/version, timezone, bảng tham chiếu và hợp đồng dữ liệu có thể tái dựng.
-- Sự kiện lặp, thay đổi/hủy, bản đến muộn được xử lý theo đúng V2.
-- Việc ghi lại kết quả không ghi đúp lên sink đang phục vụ người dùng.
-- Có thể đối soát chênh lệch **được dự kiến vì thuật toán thay đổi** và chênh lệch bất thường.
+- Raw/event logs cover the **required time span and granularity** without retention gaps.
+- Parsing rules, IDs, order/versions, timezones, reference tables, and data contracts can be reproduced.
+- Duplicates, updates/cancellations, and late arrivals follow V2 semantics.
+- Rewriting outputs does not double-write or corrupt live user-facing sinks.
+- You can reconcile **expected algorithmic differences** separately from unexpected discrepancies.
 
-Replay không phải “bấm chạy lại” nếu nguồn hoặc tham chiếu đã thay đổi. Muốn tái lập chính xác phải biết **snapshot/version** và các ngoại lệ được cho phép.
+Replay is not just "hit rerun" if sources or reference data changed. Exact reproducibility requires pinned **snapshots/versions** and documented exception rules.
 
-### 6.4. Chạy song song (*shadow/dual-run*)
+### 6.4. Parallel Run (*Shadow / Dual-Run*)
 
-Cho V1 và V2 xử lý **cùng dữ liệu nguồn** trong giai đoạn thử nghiệm, nhưng V2 ghi sang sink/cơ sở dữ liệu **riêng** hoặc namespace chưa công bố.
+Run V1 and V2 over **identical source data** during validation, writing V2 to a **separate** sink/database or unpublished namespace.
 
-So sánh theo khóa và phiên bản:
+Compare per key and version:
 
-- Input count, invalid, duplicate, unmatched.
-- Số nhóm, số dòng kết quả và tổng tiền.
-- Kết quả kỳ vọng đổi (ví dụ `gross` vs `net`) theo công thức đối soát.
-- Lag, watermark, state size, checkpoint duration và chi phí tài nguyên.
+- Input, invalid, duplicate, and unmatched counts.
+- Group counts, output row counts, and monetary totals.
+- Expected semantic deltas (e.g., `gross` vs. `net`) via reconciliation formulas.
+- Lag, watermarks, state size, checkpoint duration, and resource usage.
 
-**Không ghi cùng lúc hai luồng báo cáo không được phân biệt vào một sink chính thức.** Nếu có dual-write, cần khóa kết quả, version và cơ chế phân quyền công bố rõ ràng.
+**Never write two undistinguished streams into one production sink.** If dual-writing, enforce output keys, versions, and explicit publishing permissions.
 
-## 7. Java 17: chuyển state doanh thu V1 sang V2 khi thêm hoàn tiền
+## 7. Java 17: Migrating Revenue State V1 to V2 When Adding Refunds
 
-Ví dụ có chủ ý chọn một thay đổi **có thể migration** trong điều kiện đã xác minh:
+This example intentionally picks a change **migratable under verified preconditions**:
 
-- **V1** chỉ có sự kiện `PAID`, lưu `paidCount`, `grossVnd` và dấu vết các `eventId` đã xử lý.
-- **V2** thêm `refundedVnd` và tính `netVnd = grossVnd - refundedVnd`. Mỗi sự kiện hoàn tiền `REFUND` là một bút toán riêng với số tiền dương; không thay thế/ghi đè một `PAID`.
-- **Điều kiện quyết định:** trong toàn bộ thời gian trước nâng cấp **không có sự kiện hoàn tiền nào cần tính**. Khi đó `refundedVnd=0` có thể khởi tạo hợp lệ.
-- **Phạm vi demo:** một nhóm báo cáo đã cố định, ví dụ `(2026-11-01, Bắc)`; khóa nhóm, vùng thời gian, đơn vị VND và cách fingerprint sự kiện **không thay đổi**. Khi dùng nhiều nhóm, thực hiện migration riêng cho từng keyed state với cùng các điều kiện.
+- **V1** handles only `PAID` events, storing `paidCount`, `grossVnd`, and processed `eventId` trails.
+- **V2** adds `refundedVnd` and computes `netVnd = grossVnd - refundedVnd`. Each `REFUND` event is a separate entry with a positive amount; it does not overwrite a `PAID` record.
+- **Critical precondition:** during the entire pre-upgrade period, **no eligible refund events occurred**. Under that condition, initializing `refundedVnd=0` is valid.
+- **Demo scope:** a fixed reporting group, e.g., `(2026-11-01, North)`; group keys, timezones, VND units, and event fingerprinting **do not change**. For multiple groups, migrate each keyed state under the same preconditions.
 
-Nếu có hoàn tiền xảy ra trước nâng cấp nhưng V1 chưa xử lý, **không được** gán `refundedVnd=0` rồi tuyên bố đã chuyển đúng. Phải backfill/replay những sự kiện hoàn tiền đó hoặc chọn chiến lược khác.
+If refunds occurred before the upgrade and V1 dropped them, you **must not** set `refundedVnd=0` and claim accurate migration. Backfill/replay those refunds or choose another strategy.
 
-### 7.1. Sự khác nhau giữa “kiểu state” và “chính sách”
+### 7.1. Difference Between "State Types" and "Policies"
 
-| Thành phần | V1 | V2 | Cần kiểm tra |
+| Component | V1 | V2 | What to Verify |
 |---|---|---|---|
-| Số sự kiện thanh toán | `paidCount` | `paidCount` | Cùng định nghĩa đếm `PAID` |
-| Tổng thanh toán | `grossVnd` | `grossVnd` | VND, dữ liệu hợp lệ và chống trùng nhất quán |
-| Hoàn tiền | Không lưu | `refundedVnd` | Có thể mặc định 0 **chỉ nếu lịch sử hợp lệ không có refund** |
-| Chống trùng | `eventId → fingerprint` | Giữ cùng quy tắc | Không nhận lại sự kiện cũ sau cutover |
-| Số tiền ròng | Chưa có | `grossVnd - refundedVnd` | Bút toán hoàn tiền có ngữ nghĩa rõ |
-| Key, zone, window | Đã cố định | Giữ nguyên | Nếu đổi key/zone, demo migration không đủ |
+| Payment count | `paidCount` | `paidCount` | Identical definition for counting `PAID` |
+| Payment gross | `grossVnd` | `grossVnd` | VND, valid records, consistent dedup |
+| Refunds | Not stored | `refundedVnd` | Defaultable to 0 **only if historical refunds are absent** |
+| Deduplication | `eventId → fingerprint` | Same rule preserved | Never re-accept old events post-cutover |
+| Net amount | Absent | `grossVnd - refundedVnd` | Clear semantics for refund entries |
+| Key, zone, window | Fixed | Preserved | If key/zone changes, demo migration is insufficient |
 
-Fingerprint trong ví dụ là một chuỗi canonical minh họa, **không phải hàm băm mật mã**. Trong ứng dụng thực tế, chuẩn hóa, phiên bản của thuật toán fingerprint và khóa unique phải được lưu/kiểm soát.
+The fingerprint here is an illustrative canonical string, **not a cryptographic hash**. Real systems must store and control normalization, fingerprint algorithm versions, and uniqueness scopes.
 
-### 7.2. Chương trình Java 17 độc lập
+### 7.2. Standalone Java 17 Program
 
 ```java
 import java.math.BigDecimal;
@@ -262,7 +262,7 @@ import java.util.*;
 public class StateCompatibilityDemo {
     enum Kind { PAID, REFUND }
 
-    // Mỗi Event thuộc cùng một nhóm (day, region) trong demo.
+    // Each Event belongs to the same (day, region) group in this demo.
     record Event(String eventId, String orderId, Kind kind,
                  BigDecimal amountVnd) {
         Event {
@@ -331,7 +331,7 @@ public class StateCompatibilityDemo {
         }
     }
 
-    // V1 chỉ hiểu PAID. Trả state mới, không sửa state caller đang giữ.
+    // V1 understands only PAID. Returns new state without mutating caller's.
     static StateV1 applyV1(StateV1 state, Event event) {
         if (event.kind() != Kind.PAID) {
             throw new IllegalArgumentException(
@@ -341,7 +341,7 @@ public class StateCompatibilityDemo {
 
         if (state.fingerprintByEventId()
                 .containsKey(event.eventId())) {
-            return state; // gửi lại y hệt, không cộng hai lần
+            return state; // identical redelivery, do not double-count
         }
 
         Map<String, String> seen =
@@ -354,7 +354,7 @@ public class StateCompatibilityDemo {
             seen);
     }
 
-    // Chỉ hợp lệ khi hợp đồng V1 bảo đảm không có refund lịch sử.
+    // Valid only when V1 contract guarantees zero historical refunds.
     static StateV2 migratePaidOnly(StateV1 oldState) {
         return new StateV2(
             oldState.paidCount(),
@@ -363,7 +363,7 @@ public class StateCompatibilityDemo {
             oldState.fingerprintByEventId());
     }
 
-    // V2 nhận PAID và REFUND, dùng cùng định nghĩa eventId.
+    // V2 accepts PAID and REFUND using the same eventId definition.
     static StateV2 applyV2(StateV2 state, Event event) {
         checkExisting(state.fingerprintByEventId(), event);
 
@@ -389,7 +389,7 @@ public class StateCompatibilityDemo {
             seen);
     }
 
-    // So sánh logic tiền bằng compareTo để không lệ thuộc BigDecimal scale.
+    // Compare monetary amounts with compareTo to ignore BigDecimal scale.
     static boolean sameBusinessState(StateV2 a, StateV2 b) {
         return a.paidCount() == b.paidCount()
             && a.grossVnd().compareTo(b.grossVnd()) == 0
@@ -408,21 +408,21 @@ public class StateCompatibilityDemo {
         Event e03 = event("E03", "O-103", Kind.PAID, "50000");
         Event r01 = event("R01", "O-101", Kind.REFUND, "20000");
 
-        // Snapshot V1 sau khi đã xử lý 2 sự kiện PAID.
+        // Snapshot V1 after processing 2 PAID events.
         StateV1 old = StateV1.empty();
         for (Event event : List.of(e01, e02)) {
             old = applyV1(old, event);
         }
 
-        // Migration diễn ra đúng ranh giới checkpoint/cutover.
+        // Migration happens right at the checkpoint/cutover boundary.
         StateV2 upgraded = migratePaidOnly(old);
 
-        // E02 được gửi lại sau nâng cấp; E03 và R01 là sự kiện mới.
+        // E02 is redelivered post-upgrade; E03 and R01 are new events.
         for (Event event : List.of(e02, e03, r01)) {
             upgraded = applyV2(upgraded, event);
         }
 
-        // Kiểm chứng độc lập: replay toàn bộ lịch sử từ state V2 rỗng.
+        // Independent check: replay entire history from empty V2 state.
         StateV2 replayed = StateV2.empty();
         for (Event event :
                 List.of(e01, e02, e02, e03, r01)) {
@@ -456,7 +456,7 @@ public class StateCompatibilityDemo {
 }
 ```
 
-### 7.3. Kết quả dự kiến
+### 7.3. Expected Output
 
 ```text
 V1 paid=2 gross=200000 seen=2
@@ -465,30 +465,30 @@ REPLAY paid=3 gross=250000 refund=20000 net=230000 seen=4
 BUSINESS_STATE_EQUAL=true
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `E01` và `E02` đã đóng góp **200000 VND** vào state V1; hai ID được giữ để chống lặp sau nâng cấp.
-- `migratePaidOnly` giữ `paidCount=2`, `gross=200000`, bản đồ fingerprint và khởi tạo `refund=0` theo **tiền đề đã kiểm chứng**.
-- `E02` đến lại sau cutover được phát hiện trùng và **không cộng thêm 80000**.
-- `E03` tăng số giao dịch thanh toán lên 3, `gross=250000`.
-- `R01` ghi một bút toán hoàn tiền `20000`, nên `net=230000`; không giảm `paidCount` vì chỉ số đó đếm **sự kiện thanh toán**, không đếm “đơn hiện còn được thanh toán”.
-- Khi replay cùng lịch sử bằng thuật toán V2 từ đầu, kết quả tương đương về số đếm, tiền và tập fingerprint.
+- `E01` and `E02` contributed **200000 VND** to V1; both IDs are preserved to block duplicates after the upgrade.
+- `migratePaidOnly` retains `paidCount=2`, `gross=200000`, the fingerprint map, and initializes `refund=0` under the **verified precondition**.
+- `E02` arriving again post-cutover is recognized as a duplicate and **does not add another 80000**.
+- `E03` increments paid count to 3, `gross=250000`.
+- `R01` adds a `20000` refund entry, making `net=230000`; `paidCount` stays 3 because it counts **payment events**, not "currently unrefunded orders."
+- Replaying the same history through V2 from scratch matches in counts, amounts, and fingerprint sets.
 
-**Giới hạn rất quan trọng:** ví dụ chứng minh logic chuyển đổi **trong bộ nhớ Java**, không phải tính tương thích tự động của checkpoint serializer hoặc snapshot trên bất kỳ streaming engine nào. Không được chỉ thêm trường vào class rồi mặc định engine sẽ đọc state cũ đúng.
+**Critical limitation:** this proves conversion logic **in Java memory**, not automatic compatibility of checkpoint serializers or snapshots in any streaming engine. Never just add a field to a class and assume an engine will read legacy state properly.
 
-### 7.4. Khi nào ví dụ này không còn migration được?
+### 7.4. When Is This Migration Strategy No Longer Valid?
 
-1. **V1 đã gặp refund nhưng bỏ qua:** state cũ không biết tổng refund → cần replay hoặc backfill từ nguồn.
-2. **V1 chỉ lưu `Set<eventId>`, V2 cần so fingerprint để phát hiện xung đột:** có thể nhận diện “đã thấy” nhưng không thể kiểm tra payload khác; cần lịch sử hoặc chính sách chuyển tiếp.
-3. **V1 lưu `grossVnd` dưới đơn vị cent còn V2 hiểu là VND:** phải đổi đơn vị chính xác, không được giữ nguyên con số.
-4. **V1 nhóm theo UTC, V2 nhóm theo múi giờ địa phương:** phải tái nhóm từ các giao dịch/`Instant` gốc nếu state chỉ có tổng ngày.
-5. **V2 yêu cầu bảo đảm refund không vượt tổng tiền từng đơn:** state V1 chỉ có tổng chung, không lưu lịch sử thanh toán theo `orderId`; phải thêm ledger/per-order state hoặc tái dựng.
-6. **Event đã đổi định nghĩa:** nếu `eventId` cũ định danh thông điệp, còn V2 dùng `(orderId,version)`, map ID cũ không tự đủ để chống trùng theo quy tắc mới.
-7. **Cùng ID nhưng chuyển sang khóa nhóm khác sau chỉnh sửa:** chỉ dedup trong từng `GroupKey` có thể cộng hai lần ở hai nhóm; cần xử lý cập nhật/retraction và phạm vi khóa ID nhất quán.
+1. **V1 encountered refunds and dropped them:** old state lacks refund totals → requires source replay or backfill.
+2. **V1 kept only `Set<eventId>`, V2 compares fingerprints for conflicts:** recognizes "seen" yet cannot check differing payloads; requires history or a transition policy.
+3. **V1 stored `grossVnd` in cents while V2 expects VND:** must convert units accurately rather than keeping raw numbers.
+4. **V1 grouped by UTC, V2 by local timezone:** must regroup from individual transactions/`Instant`s if state only holds daily sums.
+5. **V2 must cap refunds at each order's paid amount:** V1 held only an overall sum without per-order payment history; must add a ledger/per-order state or rebuild.
+6. **Event identity changed:** if old `eventId` identified messages while V2 uses `(orderId,version)`, old ID maps cannot enforce the new dedup rule.
+7. **Same ID moves to a different group key after an edit:** per-`GroupKey` dedup risks counting in both groups; requires update/retraction handling and a consistent ID scope.
 
-## 8. Tương thích state khi dùng khóa nhóm, cửa sổ và timer
+## 8. State Compatibility with Group Keys, Windows, and Timers
 
-Đối với một pipeline streaming, **state không chỉ là value**. Có thể hình dung:
+For a streaming pipeline, **state is more than just values**. Conceptually:
 
 ```text
 StateIdentity = (
@@ -509,9 +509,9 @@ StateContents = (
 )
 ```
 
-Đây là **mô hình tư duy**, không phải định dạng chung của các engine. Một số hệ thống đặt key/namespace, timer và operator khác nhau trong cơ chế lưu state riêng.
+This is a **mental model**, not a universal engine format. Engines organize keys/namespaces, timers, and operators differently in their state backends.
 
-### 8.1. Đổi khóa là thay đổi cấu trúc dữ liệu được phân vùng
+### 8.1. Changing Keys Changes Partitioned Data Structures
 
 V1:
 
@@ -527,138 +527,138 @@ key = (customerId, currency)
 state = sumRevenue
 ```
 
-Nếu V1 đã cộng chung USD và VND, state V1 không đủ thông tin để chia thành hai tổng theo tiền tệ. Thay đổi cách serialize key không khôi phục được dữ liệu đã nhập chung. Cần replay các bản ghi còn `currency` và áp dụng quy tắc lọc/đổi tiền đúng.
+If V1 summed USD and VND together, V1 lacks the detail to split into per-currency sums. Changing key serialization cannot untangle commingled numbers. You must replay records retaining `currency` under proper filtering/conversion rules.
 
-Nếu đổi từ `(region, channel)` về `region` và state chỉ là tổng có tính kết hợp, **có thể** gộp các nhóm con lại khi chúng không chồng lặp và cùng đơn vị/quy tắc. Khả năng chuyển dữ liệu từ key chi tiết sang key ít chi tiết **không có nghĩa** chuyển ngược lại được.
+If moving from `(region, channel)` to `region` with associative sums, you **can** merge sub-groups when disjoint under identical units and rules. Being able to collapse from finer keys to coarser keys **does not mean** you can expand in reverse.
 
-### 8.2. Đổi thuật toán cửa sổ
+### 8.2. Changing Windowing Algorithms
 
-Một cửa sổ được nhận diện không chỉ bằng độ dài, mà còn bởi:
+A window is defined not only by length, but also by:
 
-- Event time hay processing time.
-- Mốc căn cửa sổ và múi giờ.
-- Tumbling, sliding hay session window.
-- Ranh giới nửa mở, độ trễ cho phép và cách đóng cửa sổ.
-- Trigger, timer, retention và chính sách cập nhật/retraction.
+- Event time vs. processing time.
+- Window alignment anchor and timezone.
+- Tumbling, sliding, or session window.
+- Half-open boundaries, allowed lateness, and closing behavior.
+- Triggers, timers, retention, and update/retraction policies.
 
-Ví dụ các cửa sổ tumbling 5 phút **cùng anchor, không chồng lặp** có thể gộp thành cửa sổ 15 phút bằng `SUM`/`COUNT` nếu đủ tất cả cửa sổ cần thiết và không có thay đổi chính sách late events. Nhưng một cửa sổ 15 phút không thể chia thành ba cửa sổ 5 phút nếu chỉ giữ một tổng.
+For example, **aligned, non-overlapping** 5-minute tumbling windows can merge into 15-minute windows via `SUM`/`COUNT` if all constituent windows exist and late-event rules haven't changed. A 15-minute window cannot split into three 5-minute windows from a single total.
 
-Đổi sang **session window** dựa trên khoảng lặng giữa các sự kiện thường không thể tính lại đúng từ các tổng tumbling đã bỏ timestamp từng sự kiện.
+Switching to **session windows** based on inactivity gaps generally cannot be recomputed accurately from tumbling totals that discarded individual event timestamps.
 
-### 8.3. TTL, watermark và timer cũng có ngữ nghĩa
+### 8.3. TTL, Watermarks, and Timers Also Carry Semantics
 
-- **TTL** quyết định khi nào state cũ bị loại. Giảm TTL có thể làm một bản gửi lại bị tính mới hoặc khiến join muộn không còn match.
-- **Watermark** thể hiện tiến triển ước tính của event time và ảnh hưởng đến cửa sổ được công bố; đổi watermark policy có thể đổi tập dữ liệu được tính.
-- **Timer/trigger** quyết định khi nào tạo hoặc hiệu chỉnh đầu ra. Restore aggregate mà quên timer có thể làm cửa sổ không bao giờ công bố đúng lúc.
-- **Retention** của nguồn/event log là giới hạn thực tế của khả năng replay, không chỉ là cấu hình engine.
+- **TTL** decides when old state is evicted. Shrinking TTL can cause replays to be treated as new or cause late joins to miss matches.
+- **Watermarks** express estimated event-time progress and govern window emissions; changing watermark policies can change which records count.
+- **Timers/triggers** govern when outputs emit or revise. Restoring aggregates without their timers can prevent windows from ever publishing on schedule.
+- **Source/event-log retention** is the hard physical bound on replayability—not just an engine setting.
 
-Cần xem state cùng **metadata thời gian và tiến độ đọc**, không chỉ kiểm tra `sum` và `count`.
+Evaluate state alongside **time metadata and read progress**, rather than checking only `sum` and `count`.
 
-## 9. Khi nâng cấp bộ chống trùng hoặc join state
+## 9. Upgrading Deduplication or Join State
 
-### 9.1. Dedup state phải phù hợp khóa mới
+### 9.1. Dedup State Must Fit the New Key
 
-Giả sử V1 lưu:
+Suppose V1 kept:
 
 ```text
 seenEventIds = {E01, E02, E03}
 ```
 
-V2 muốn chống trùng theo `(orderId, version)`. Từ một `Set<eventId>` không thể suy ra mỗi sự kiện thuộc `orderId`, `version` nào nếu các thông tin ấy đã bị bỏ.
+V2 wants to deduplicate by `(orderId, version)`. From `Set<eventId>` alone, you cannot derive each event's `orderId` and `version` once discarded.
 
-Các lựa chọn:
+Options:
 
-- Replay dữ liệu có đủ `eventId/orderId/version` để dựng lại state mới.
-- Migration dựa trên bảng ánh xạ đáng tin cậy **đã được lưu theo đúng phiên bản**, với kiểm tra xung đột.
-- Cắt phiên bản tại một mốc rõ ràng và duy trì **hai chính sách nhận diện** trong thời gian chuyển tiếp; phải ghi nhận giới hạn và rủi ro bản cũ đến muộn.
-- Nếu không có đủ lịch sử, không thể hứa dedup trọn đời theo khóa mới.
+- Replay logs containing `eventId/orderId/version` to rebuild new state.
+- Migrate using a trustworthy mapping table **persisted at the matching version**, checking for conflicts.
+- Cut over at an explicit boundary and enforce **both identification policies** during a transition period; document bounds and late-arrival risks for old events.
+- If history is unavailable, never promise lifetime dedup under the new key.
 
-**Idempotency key của sink** cũng cần được xem xét khi đổi khóa. Nếu V1 ghi `eventId` còn V2 ghi `(orderId,version)`, một kết quả đã ghi có thể được ghi lại dưới key khác và tạo bản sao ngoài ý muốn.
+**Sink idempotency keys** also need review when keys change. If V1 keyed by `eventId` and V2 keys by `(orderId,version)`, previously written outputs may re-write under a different key, creating unwanted duplicates.
 
-### 9.2. Join state và phiên bản tham chiếu
+### 9.2. Join State and Reference Versions
 
-V1 có thể join theo **region hiện tại** của khách; V2 chuyển sang **region có hiệu lực tại thời điểm giao dịch**. Nếu state cũ chỉ chứa `customerId → currentRegion`, không có lịch sử `validFrom/validTo`, thì không thể hồi tố xác định vùng của các đơn cũ.
+V1 may join against a customer's **current region**; V2 switches to **the region effective at transaction time**. If old state stored only `customerId → currentRegion` without `validFrom/validTo` history, past orders cannot be retroactively re-assigned regions.
 
-Ngoài ra, thay bảng tham chiếu từ **một dòng trên mỗi khách** thành **nhiều phiên bản mỗi khách** có thể đổi cardinality từ N:1 thành N:M nếu join chỉ theo `customerId`. State/tổng tiền sau join có thể bị nhân. Phải sửa cả điều kiện thời gian và uniqueness, không chỉ sửa schema của record.
+Furthermore, changing a reference table from **one row per customer** to **multiple versions per customer** shifts cardinality from N:1 to N:M if the join still matches solely on `customerId`. Post-join totals can multiply. Update both temporal predicates and uniqueness checks—not just record schemas.
 
-Với stream–stream join, state có thể chứa những sự kiện chưa match và các timer hết hạn. Thay window hoặc TTL phải đánh giá riêng **những bản còn chờ** tại lúc cutover; chỉ chuyển aggregate cuối là chưa đủ.
+In stream–stream joins, state holds unmatched records and expiration timers. Changing windows or TTL requires handling **currently buffered records** at cutover; migrating final aggregates alone is insufficient.
 
-## 10. Checkpoint, savepoint và sự thật về tính tương thích
+## 10. Checkpoints, Savepoints, and Reality About Compatibility
 
-**Checkpoint** thường là một điểm khôi phục tự động bao gồm state và thông tin tiến độ liên quan theo cơ chế engine. **Savepoint** ở một số nền tảng là một snapshot chủ động cho vận hành/nâng cấp. Tuy nhiên, **tên gọi, định dạng và mức bảo đảm thay đổi theo engine và phiên bản**.
+A **checkpoint** is typically an automatic recovery point bundling state and aligned progress per engine rules. A **savepoint** in some platforms is an operator-initiated snapshot for upgrades/migrations. However, **names, formats, and guarantees vary by engine and version**.
 
-Không được khẳng định chung rằng:
+Never claim generally that:
 
-- Mọi checkpoint đều portable giữa engine/phiên bản.
-- Có thể đổi serializer hoặc operator ID tùy ý rồi restore được.
-- Checkpoint chứa đầy đủ raw event lịch sử.
-- Restore state đồng nghĩa mọi database, HTTP API hoặc message sink đã commit đúng một lần.
-- Một state backend có thể đọc bytes của backend khác mà không có công cụ hỗ trợ.
+- All checkpoints are portable across engines or versions.
+- Serializers or operator IDs can be changed freely and still restore.
+- Checkpoints hold complete historical raw events.
+- Restoring state guarantees every database, HTTP API, or sink committed exactly once.
+- One state backend can read another backend's raw bytes without dedicated tooling.
 
-Để nâng cấp an toàn, phải kiểm tra tài liệu và khả năng thực tế của engine đang chạy đối với **serializer snapshot compatibility, operator identity, key-group/partition mapping, state backend, window/timer state, source offset và sink transaction**.
+For safe upgrades, consult your running engine's docs and actual behavior regarding **serializer compatibility, operator identity, key-group/partition mapping, state backends, window/timer state, source offsets, and sink transactions**.
 
-### Checklist kỹ thuật trước khi restore
+### Pre-Restore Technical Checklist
 
-| Mục cần xác minh | Điều cần trả lời |
+| Item to Verify | Question to Answer |
 |---|---|
-| Serializer | Reader V2 có đọc bytes V1 được, hay cần công cụ converter? |
-| Key/namespace | Khóa và cửa sổ cũ có ánh xạ đúng sang khóa mới không? |
-| Operator topology | Tên/ID operator và state name có còn gắn đúng state? |
-| Version | Snapshot là phiên bản nào, từ run nào, dưới hợp đồng gì? |
-| Tiến độ nguồn | Các offset/sequence đã commit tương ứng với state nào? |
-| Timer & watermark | Sự kiện đến muộn, timer và đóng cửa sổ sau restore ra sao? |
-| Sink | Kết quả V1/V2 có ghi trùng hoặc ghi chồng namespace không? |
-| Rollback | Còn snapshot V1 và cách triển khai lại reader/processor V1 không? |
+| Serializer | Can the V2 reader decode V1 bytes, or is a converter tool needed? |
+| Key/namespace | Do old keys and windows map cleanly onto new keys? |
+| Operator topology | Do operator names/IDs and state names still bind to the right state? |
+| Version | Which snapshot version, run, and contract produced it? |
+| Source progress | Which state corresponds to the committed offsets/sequences? |
+| Timers & watermarks | How do late events, timers, and window closures behave post-restore? |
+| Sink | Could V1 and V2 double-write or overwrite shared namespaces? |
+| Rollback | Are the V1 snapshot and V1 reader/processor redeployable? |
 
-Không nên chỉ chạy thử bằng state rỗng: pipeline chạy tốt từ đầu **không chứng minh** nó khôi phục đúng từ checkpoint cũ.
+Never test only with empty state: a pipeline starting cleanly from zero **proves nothing** about restoring from real legacy checkpoints.
 
-## 11. Quy trình nâng cấp có thể kiểm chứng
+## 11. Verifiable Upgrade Process
 
-Một quy trình tổng quát theo từng giai đoạn:
+A phased general procedure:
 
-### Giai đoạn A — Thiết kế và phân loại thay đổi
+### Phase A — Design and Classify Changes
 
-1. **Đóng băng hợp đồng V1:** định nghĩa `key`, value schema, serializer, source offsets, window/timezone, dedup, state TTL và sink.
-2. **Mô tả V2:** thay đổi trường nào, thuật toán nào, chỉ số nào, dữ liệu tham chiếu nào?
-3. **Lập ma trận tương thích:** từng state cần giữ nguyên, migrate, chuyển cấu trúc hay replay.
-4. **Kiểm tra khả năng phục hồi nguồn:** raw/event log có đủ phạm vi lịch sử và metadata không?
-5. **Đặt công thức đối soát:** sự khác biệt nào được dự kiến (ví dụ V2 net thấp hơn V1 gross bằng số refund)?
+1. **Freeze V1 contract:** document keys, value schemas, serializers, source offsets, windows/timezones, dedup, state TTL, and sinks.
+2. **Specify V2:** which fields, algorithms, metrics, and reference tables change?
+3. **Build compatibility matrix:** classify each state as preserve, migrate, restructure, or replay.
+4. **Verify source recoverability:** do raw/event logs cover required history and metadata?
+5. **Define reconciliation formulas:** which differences are expected (e.g., V2 net is lower than V1 gross by total refunds)?
 
-### Giai đoạn B — Chuẩn bị và thử nghiệm
+### Phase B — Prepare and Test
 
-6. Dùng bản snapshot V1 **đã xác minh**; lưu metadata phiên bản và checksum nếu phù hợp.
-7. Thử reader/migration V2 trên **bản sao**, không ghi đè snapshot gốc.
-8. Chạy replay/shadow trên cùng nguồn, so sánh trạng thái và kết quả theo khóa.
-9. Thử các tình huống khó: `null`, bản ghi sai, duplicate, sự kiện cùng ID khác payload, sự kiện đến muộn, bản ghi hủy/cập nhật, cửa sổ đang mở và nhóm có state lớn.
-10. Kiểm tra nhu cầu bộ nhớ/CPU, thời gian restore, state size, lag và backpressure.
+6. Take a **verified** V1 snapshot; record version metadata and checksums if applicable.
+7. Test the V2 reader/migration on a **copy**, never overwriting the original snapshot.
+8. Run replay/shadow jobs on identical inputs, comparing per-key state and outputs.
+9. Test edge cases: `null`s, malformed rows, duplicates, same-ID payload conflicts, late events, deletes/updates, open windows, and large-state groups.
+10. Measure memory/CPU budgets, restore duration, state footprint, lag, and backpressure.
 
-### Giai đoạn C — Cutover
+### Phase C — Cutover
 
-11. Chọn ranh giới chuyển đổi có thể kiểm toán: offset/sequence, checkpoint/savepoint, thời điểm nghiệp vụ.
-12. Dừng/điều tiết phiên bản ghi cũ theo cơ chế engine, tránh **hai consumer cùng công bố không phân biệt version**.
-13. Restore hoặc build state V2 bằng chiến lược đã thử; bảo đảm không bỏ sót sự kiện giữa snapshot và lúc V2 tiếp tục đọc.
-14. Chạy các bất biến đối soát, chỉ cho phép phát hành kết quả nếu vượt ngưỡng chất lượng được định nghĩa.
-15. Công bố V2 qua sink dùng khóa/namespace/`resultVersion` rõ ràng; giữ khả năng truy vết V1 và quy trình rollback.
+11. Pick an auditable cutover boundary: offset/sequence, checkpoint/savepoint, or business cutoff.
+12. Stop/drain the legacy writer per engine mechanics, preventing **two version-blind consumers from publishing concurrently**.
+13. Restore or build V2 state via the tested path; ensure zero gaps between snapshot and V2's resume point.
+14. Run reconciliation invariants, gating output publication on defined quality thresholds.
+15. Publish V2 to sinks using explicit keys/namespaces/`resultVersion`; preserve V1 audit trails and rollback procedures.
 
-### Giai đoạn D — Sau chuyển đổi
+### Phase D — Post-Cutover
 
-16. Giám sát count, sum, invalid, duplicate, unmatched, state growth, checkpoint failures, watermark lag, sink errors.
-17. Đối chiếu một số nhóm quan trọng trong nhiều chu kỳ để phát hiện drift hoặc dữ liệu muộn.
-18. Chỉ dọn snapshot/state V1 theo chính sách retention đã chấp thuận, khi khả năng rollback/replay không còn cần hoặc có phương án thay thế.
+16. Monitor counts, sums, invalids, duplicates, unmatched joins, state growth, checkpoint failures, watermark lag, and sink errors.
+17. Reconcile key groups across multiple cycles to spot drift or late data.
+18. Delete V1 snapshots/state only per approved retention policies once rollback/replay is no longer needed or alternatives exist.
 
-**Rollback không luôn là “chạy lại binary cũ”**. Nếu V2 đã ghi state theo schema mới hoặc đã ghi đầu ra không tương thích với V1, binary V1 có thể không đọc được. Cần **giữ bản snapshot V1 độc lập**, biết offset tương ứng và có kế hoạch xử lý những sự kiện đã được V2 tiếp nhận trong thời gian chạy.
+**Rollback is not always "redeploy the old binary."** If V2 persisted state under a new schema or wrote outputs incompatible with V1, the V1 binary may fail to read it. Keep **an untouched V1 snapshot**, record matching offsets, and plan how to handle events V2 already processed in the interim.
 
-## 12. Đối soát trước khi bật thuật toán mới
+## 12. Reconciling Before Enabling a New Algorithm
 
-### 12.1. So kết quả V1 và V2 đúng định nghĩa
+### 12.1. Compare V1 and V2 Under Their True Definitions
 
-Không nên kỳ vọng `grossV1 == netV2` khi V2 đã bổ sung refund. Đối chiếu đúng:
+Do not expect `grossV1 == netV2` once V2 adds refunds. Proper reconciliation:
 
 \[
 \mathrm{netV2}=\mathrm{grossV2}-\mathrm{refundV2}
 \]
 
-và khi điều kiện lịch sử trả `refund=0` được chứng minh:
+and when historical `refund=0` is proven:
 
 \[
 \mathrm{grossV1}=\mathrm{grossV2\_at\_cutover},
@@ -666,93 +666,93 @@ và khi điều kiện lịch sử trả `refund=0` được chứng minh:
 \mathrm{paidCountV1}=\mathrm{paidCountV2\_at\_cutover}.
 \]
 
-Sau khi nhận thêm sự kiện:
+After processing additional events:
 
 \[
 \mathrm{grossV2}
-=\mathrm{grossV1}+\sum\mathrm{PAID}_{\text{mới}},
+=\mathrm{grossV1}+\sum\mathrm{PAID}_{\text{new}},
 \qquad
 \mathrm{refundV2}
-=\sum\mathrm{REFUND}_{\text{đã xử lý}}.
+=\sum\mathrm{REFUND}_{\text{processed}}.
 \]
 
-Trong demo:
+In the demo:
 
 ```text
-trước cutover: paidCount=2, gross=200000, seen=2
-sau cutover : paidCount=3, gross=250000, refund=20000
-               net=230000, seen=4
+before cutover: paidCount=2, gross=200000, seen=2
+after cutover : paidCount=3, gross=250000, refund=20000
+                net=230000, seen=4
 
-2 PAID cũ + 1 PAID mới + 1 REFUND mới
-= 4 eventId duy nhất
+2 old PAID + 1 new PAID + 1 new REFUND
+= 4 distinct eventIds
 
-Một bản gửi lại E02 không thay đổi paidCount/gross/seen.
+A redelivered E02 leaves paidCount/gross/seen unchanged.
 ```
 
-Điều này đối soát **một nhóm báo cáo**, không có lỗi parse, mất join hoặc điều chỉnh hồi tố. Với hệ thống thật cần đối soát theo `GroupKey` và toàn bộ các nhánh của pipeline.
+This reconciles **one reporting group** without parse errors, missed joins, or retroactive adjustments. Real pipelines must reconcile per `GroupKey` across all pipeline branches.
 
-### 12.2. Các bộ đếm và chỉ số tối thiểu
+### 12.2. Minimum Counters and Metrics
 
-| Chỉ số | Vì sao cần? |
+| Metric | Why It Is Needed |
 |---|---|
-| `input_events`, `valid_events`, `invalid_events` | Biết có thay đổi parser/schema dẫn đến bỏ dữ liệu không |
-| `duplicates`, `conflicting_event_ids` | Kiểm tra dedup state và key sau migration |
-| `paid_count`, `refund_count` | Biết thay đổi hành vi nghiệp vụ có đúng |
-| `gross_sum`, `refund_sum`, `net_sum` | Đối soát số tiền theo định nghĩa |
-| `matched`, `unmatched` và số nhân dòng join | Phát hiện thay đổi reference snapshot/cardinality |
-| `group_count`, số nhóm mới/biến mất | Phát hiện rekey, đổi timezone/window |
-| `state_keys`, `state_bytes`, số timer | Nhận diện state migration thiếu hoặc tăng bất thường |
-| `watermark_lag`, `consumer_lag`, `checkpoint_duration` | Nhận diện phục hồi chậm/dữ liệu đến muộn |
-| `sink_write_conflicts`, `result_version` | Phát hiện V1/V2 cùng ghi, retry tạo bản sao |
-| `source_snapshot_id`, `contract_version`, `algorithm_version` | Tái lập và giải thích chênh lệch |
+| `input_events`, `valid_events`, `invalid_events` | Detect parser/schema shifts dropping records |
+| `duplicates`, `conflicting_event_ids` | Verify dedup state and keys post-migration |
+| `paid_count`, `refund_count` | Confirm intended business logic changes |
+| `gross_sum`, `refund_sum`, `net_sum` | Reconcile monetary amounts per definition |
+| `matched`, `unmatched`, join row expansion | Detect reference snapshot or cardinality shifts |
+| `group_count`, added/missing groups | Spot rekeying, timezone, or window shifts |
+| `state_keys`, `state_bytes`, timer counts | Catch missing state migrations or abnormal growth |
+| `watermark_lag`, `consumer_lag`, `checkpoint_duration` | Spot slow recovery or late data |
+| `sink_write_conflicts`, `result_version` | Catch V1/V2 concurrent writes or retry duplicates |
+| `source_snapshot_id`, `contract_version`, `algorithm_version` | Reproduce and explain discrepancies |
 
-Nếu bản ghi không được phép mất vì nghiệp vụ tài chính, các ngưỡng đối soát thường phải được kiểm tra **trước khi công bố**. Đối với thay đổi có chủ đích, có thể chấp nhận số nhóm hoặc doanh thu khác; nhưng phải có **bảng giải thích theo quy tắc V2**, không chỉ tuyên bố “chênh lệch nằm trong ngưỡng”.
+Where financial records must never vanish, enforce reconciliation gates **before publishing**. For intentional changes, differing group counts or totals may be valid—yet require a **V2 rule-based explanation**, never a vague "difference within tolerance."
 
-### 12.3. Các kiểm thử bắt buộc
+### 12.3. Mandatory Tests
 
-1. **Schema V1 rỗng và có dữ liệu:** đọc state rỗng, một khóa và nhiều khóa; kiểm tra null/default/version.
-2. **Biên kiểu số:** `int` đến `long`, `long` đến `BigDecimal`, rất lớn, số âm, tiền có nhiều chữ số thập phân.
-3. **Trùng sau restore:** sự kiện đã có trong state V1 đến lại, kết quả V2 không được tăng.
-4. **Xung đột sau restore:** cùng eventId nhưng payload khác phải được nhận diện, không âm thầm giữ bản mới.
-5. **Replay tương đương:** so migration + các sự kiện mới với replay V2 toàn bộ lịch sử trong **điều kiện migration hợp lệ**.
-6. **Thay key:** ngày UTC và ngày Việt Nam sát nửa đêm; không gán lại tổng ngày cũ nếu không đủ thông tin.
-7. **Thay window:** ranh giới `[start,end)`, sự kiện trễ, cửa sổ đang mở và timer chờ.
-8. **Cập nhật/xóa:** hoàn tiền hoặc sửa đơn làm kết quả cũ bị giảm/bù đúng, không tính trùng.
-9. **Đổi số worker:** kiểm tra partition/key-group mapping, skew và state đầy đủ sau rescale.
-10. **Thất bại đúng lúc cutover:** mô phỏng lỗi sau khi state được ghi nhưng trước/sau sink commit; xác nhận idempotency và khả năng phục hồi.
-11. **Shadow output:** V1 và V2 viết vào hai namespace, không chồng dữ liệu sản xuất.
-12. **Rollback:** khởi động lại bản tương thích từ snapshot V1 còn nguyên, điều phối lại tiến độ nguồn và ngăn công bố kết quả sai.
+1. **Empty and populated V1 schemas:** load empty, single-key, and multi-key state; check nulls, defaults, and versions.
+2. **Numeric boundaries:** `int` to `long`, `long` to `BigDecimal`, huge totals, negative numbers, high-precision decimals.
+3. **Post-restore duplicates:** event already in V1 arrives again; V2 totals must stay unchanged.
+4. **Post-restore conflicts:** same `eventId` with differing payload must raise conflict rather than silently adopting the new one.
+5. **Replay equivalence:** compare migration + new events against full V2 replay across history under **valid migration preconditions**.
+6. **Key changes:** UTC vs. Vietnam dates near midnight; never reassign old daily totals without detail.
+7. **Window changes:** `[start,end)` bounds, late events, open windows, and pending timers.
+8. **Updates/deletes:** refunds or edits reduce/compensate old outputs accurately without double-counting.
+9. **Worker scaling:** verify partition/key-group mappings, skew, and state completeness post-rescale.
+10. **Mid-cutover failures:** crash after state writes yet before/after sink commits; confirm idempotency and recovery.
+11. **Shadow outputs:** V1 and V2 write to distinct namespaces without contaminating production data.
+12. **Rollback:** restart compatible binaries from preserved V1 snapshots, realign source progress, and block bad publishes.
 
-## 13. Batch, streaming và phân tán: khác nhau ở đâu?
+## 13. Batch, Streaming, and Distributed: Where Do They Differ?
 
-| Khía cạnh | Batch | Streaming | Phân tán |
+| Aspect | Batch | Streaming | Distributed |
 |---|---|---|---|
-| **Ranh giới state** | Snapshot/chunk/run, đôi khi tính lại từ đầu | State liên tục theo khóa/cửa sổ và offset | State chia nhiều worker/partition |
-| **Nâng cấp schema** | Có thể đọc lại raw batch nếu còn | Cần restore từ checkpoint/savepoint hoặc replay | Cần mapping state và serializer nhất quán trên nhiều node |
-| **Nâng cấp thuật toán** | Rebuild báo cáo theo snapshot V2 | Chạy cùng lịch sử/changelog và xử lý dữ liệu đến muộn | Cần phép kết hợp/partition đúng khóa sau thay đổi |
-| **Khả năng đối soát** | So theo `runId`/snapshot | So theo window, watermark, offset, result version | So theo partition, key group, tổng toàn cục |
-| **Tác động khi sai** | Có thể xuất báo cáo sai/làm lại lô | Có thể tiếp tục tích lũy state sai qua thời gian | Sai có thể lan rộng do phân phối/retry và nhiều sink |
-| **Ràng buộc tài nguyên** | CPU, RAM, disk spill, dung lượng snapshot | State TTL, watermark lag, checkpoint, backpressure | Shuffle, skew, network, rescaling, recovery |
+| **State boundary** | Snapshot/chunk/run, sometimes rerun from start | Continuous per-key/window state and offsets | State split across workers/partitions |
+| **Schema upgrade** | Can re-read raw batch if still available | Must restore from checkpoints/savepoints or replay | Requires consistent state mapping and serializers across nodes |
+| **Algorithm upgrade** | Rebuild reports on V2 snapshot | Replay history/changelog and handle late data | Requires key-aligned partitioning/combining post-change |
+| **Reconciliation** | Compare by `runId`/snapshot | Compare by window, watermark, offset, result version | Compare by partition, key group, and global totals |
+| **Failure blast radius** | May emit bad report / rerun batch | May keep accumulating corrupt state over time | Errors propagate via shuffles, retries, and multiple sinks |
+| **Resource constraints** | CPU, RAM, disk spill, snapshot size | State TTL, watermark lag, checkpoints, backpressure | Shuffles, skew, network, rescaling, recovery |
 
-### 13.1. Batch không đồng nghĩa luôn vô trạng thái
+### 13.1. Batch Does Not Mean Always Stateless
 
-Một job batch có thể lưu state của kết quả trung gian, cache lookup, checkpoint chia lô hoặc `Map` tổng theo khóa để phục hồi sau lỗi. Nếu thay thuật toán giữa hai chunk mà dùng chung accumulator cũ, dữ liệu có thể bị tính bằng **hai phiên bản quy tắc**. Cần xác định ranh giới run/snapshot và hoặc chạy lại toàn bộ, hoặc migration có bằng chứng đúng.
+A batch job may persist intermediate results, lookup caches, chunk checkpoints, or per-key `Map` totals for crash recovery. Switching algorithms mid-run while reusing old accumulators mixes **two rule versions**. Pin run/snapshot boundaries and either rerun completely or migrate with verified correctness.
 
-### 13.2. Streaming không có “dữ liệu xong” mặc định
+### 13.2. Streaming Has No Default "Data Finished"
 
-Kết quả có thể được công bố nhiều lần theo window. Khi chuyển thuật toán, phải quyết định xử lý **các cửa sổ còn mở**, **cửa sổ đã công bố nhưng có thể cập nhật** và **cửa sổ đã hết TTL**.
+Results may publish repeatedly per window. When switching algorithms, decide how to handle **currently open windows**, **published windows still within lateness bounds**, and **TTL-expired windows**.
 
-Một cách triển khai có kiểm soát có thể yêu cầu V2 chỉ nhận những cửa sổ sau một mốc thời gian, trong khi dữ liệu lịch sử vẫn theo V1. Nhưng khi người dùng so sánh số liệu trước/sau mốc, phải công bố **định nghĩa chỉ số khác nhau**; không giả vờ đó là một chuỗi thống kê đồng nhất.
+A controlled rollout might restrict V2 to windows after a cutoff timestamp while historical periods stay under V1. When users compare pre- and post-cutoff metrics, disclose **differing metric definitions** rather than pretending the series is uniform.
 
-### 13.3. Phân tán có thêm bài toán partition và trạng thái dùng chung
+### 13.3. Distributed Adds Partitioning and Shared-State Challenges
 
-Nếu V1 partition theo `customerId` nhưng V2 partition theo `(region,windowStart)`, state cũ không thể chỉ chuyển theo vị trí file mà phải phân lại theo **khóa mới**. Đối với state tổng hợp, việc chuyển nhóm còn có thể **không khả thi** nếu khóa cũ thiếu thuộc tính của khóa mới.
+If V1 partitioned by `customerId` and V2 partitions by `(region,windowStart)`, old state cannot move by raw file placement—it must repartition by the **new key**. For aggregated state, rekeying may be **impossible** if old keys discarded attributes needed by new keys.
 
-`parallelStream()` trong một JVM không tự cung cấp migration của state bền vững, checkpoint, giao thức phục hồi nguồn, timer hay transactional sink. Các hàm Java thuần túy như `applyV2`/`migratePaidOnly` hữu ích để kiểm thử **logic**, còn hệ thống điều phối phải chịu trách nhiệm serializer, repartition, checkpoint và công bố.
+Single-JVM `parallelStream()` provides neither durable state migration, checkpoints, source recovery protocols, timers, nor transactional sinks. Pure Java functions like `applyV2` and `migratePaidOnly` excel at testing **logic**, while orchestration layers must manage serializers, repartitioning, checkpoints, and publication.
 
-## 14. Mẫu hợp đồng phiên bản hóa state
+## 14. Example State Versioning Contract
 
-Để tránh chỉ dựa vào tên class, có thể thiết kế metadata (minh họa khái niệm, không phải format bắt buộc của engine):
+To avoid relying solely on class names, define metadata (conceptual example, not a mandatory engine schema):
 
 ```yaml
 stateSchemaVersion: 2
@@ -771,43 +771,43 @@ migration:
   method: "paid-only-v1-to-v2"
 ```
 
-**Ý nghĩa:** metadata giúp **phát hiện** khác biệt và kiểm tra tiền đề; nó không tự bảo đảm migration đúng. Trong sản phẩm thật, snapshot IDs, phiên bản serializer, operator ID, checkpoint ID, sink transaction và thời điểm cutover cần được lưu theo hệ thống đang sử dụng.
+**Meaning:** metadata helps **detect** mismatches and verify preconditions; it does not magically make a migration correct. In production, store snapshot IDs, serializer versions, operator IDs, checkpoint IDs, sink transactions, and cutover timestamps per your platform.
 
-Khi trường `precondition` không thể chứng minh từ nguồn đáng tin cậy, đừng dựa vào chuỗi chú thích để cho phép nâng cấp tự động. Hãy coi đó là **ràng buộc bắt buộc phải kiểm chứng** hoặc chuyển sang rebuild/replay.
+When `precondition` cannot be proven from trustworthy sources, never rely on a comment string to permit automatic upgrades. Enforce it as a **verifiable hard constraint** or switch to rebuild/replay.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Misconceptions
 
-- **“Thêm field có default là tương thích”**: default có thể đúng về kiểu nhưng sai về lịch sử nghiệp vụ.
-- **“Đọc checkpoint được nghĩa là số liệu đúng”**: serializer tương thích không chứng minh thuật toán tương thích.
-- **“Đổi tên `sum` thành `net` là nâng cấp xong”**: gross không tự bao gồm refund.
-- **“Đổi timezone chỉ đổi cách hiển thị”**: nếu timezone được dùng tạo key ngày, kết quả grouping cũng đổi.
-- **“Đã có `SUM` là suy ra được median/COUNT DISTINCT”**: tổng hợp cũ có thể đã mất thông tin cần thiết.
-- **“Chỉ đổi `Key` thì state tự chuyển”**: repartition có thể cần raw dữ liệu để chia nhóm.
-- **“Chỉ lưu state mới, không giữ snapshot V1”**: rollback có thể không thực hiện được.
-- **“Checkpoint chứa toàn bộ sự kiện lịch sử”**: checkpoint thường lưu state/tiến độ, không thay nguồn raw.
-- **“Chạy song song V1 và V2 rồi ghi cùng bảng là được”**: có thể tạo bản sao hoặc ghi đè số liệu khác định nghĩa.
-- **“Đổi TTL không ảnh hưởng kết quả”**: duplicate hoặc sự kiện đến muộn sau TTL có thể bị tính sai.
-- **“State dedup chỉ cần một `Set`”**: xung đột cùng eventId và thay khóa nghiệp vụ có thể cần fingerprint/version.
-- **“Có exactly-once là mọi API bên ngoài chỉ thực hiện một lần”**: phải kiểm tra phạm vi source, state, sink và retry.
-- **“Bản ghi thiếu lịch sử cứ khởi tạo 0”**: giá trị mặc định không thay thế dữ liệu đã mất.
-- **“Chỉ so tổng doanh thu toàn cục”**: sai lệch giữa các vùng/ngày có thể triệt tiêu; cần so **theo khóa**.
-- **“Mã Java chạy với state mới là đủ”**: cần test **restore từ state thật cũ** và kiểm chứng toàn pipeline.
+- **"Adding a field with a default is automatically compatible"**: defaults may satisfy types while violating historical business truth.
+- **"Checkpoint loads cleanly means numbers are right"**: serializer compatibility does not prove algorithmic compatibility.
+- **"Renaming `sum` to `net` completes the upgrade"**: gross does not automatically account for refunds.
+- **"Changing timezone only changes display"**: if timezone forms date keys, grouping outcomes change too.
+- **"Having `SUM` lets us compute median or `COUNT DISTINCT`"**: old aggregation likely discarded required detail.
+- **"Changing `Key` automatically re-routes state"**: repartitioning may need raw events to regroup.
+- **"Saving only new state without keeping V1 snapshots is fine"**: rollback becomes impossible.
+- **"Checkpoints hold all historical events"**: checkpoints normally hold state/progress, not raw event logs.
+- **"Running V1 and V2 in parallel writing to one table is safe"**: risks duplicates or overwriting conflicting metric definitions.
+- **"Changing TTL never alters results"**: duplicates or late events past TTL can be miscalculated.
+- **"Dedup state only ever needs a `Set`"**: same-`eventId` payload conflicts and key changes may need fingerprints/versions.
+- **"Having exactly-once means external APIs execute once"**: verify source, state, sink, and retry boundaries.
+- **"Missing historical fields can just default to 0"**: defaults cannot replace lost records.
+- **"Checking only the global revenue total suffices"**: opposing regional/daily errors can cancel out; check **per key**.
+- **"Java tests passing on fresh state are enough"**: test **restoring from genuine old state** and verify end-to-end.
 
-## 16. Câu hỏi và bài tập vận dụng
+## 16. Questions and Practice Exercises
 
-1. V1 lưu `(count,sum)`, V2 muốn median chính xác. Vì sao không thể migration từ hai số ấy? Nguồn nào cần có để tính lại?
-2. V1 nhóm doanh thu theo UTC, V2 theo `Asia/Ho_Chi_Minh`. Dùng hai sự kiện `16:50Z` và `17:10Z` để chứng minh việc đổi tên khóa ngày là sai.
-3. Một state V1 `long totalCents` đổi thành V2 `BigDecimal totalVnd`. Hãy viết hàm chuyển chính xác, nêu kiểm tra overflow/scale và đơn vị.
-4. Nếu V1 đã bỏ sự kiện hoàn tiền mà V2 cần tính net, có được đặt `refundedVnd=0` không? Cần chứng cứ gì trước cutover?
-5. Sau khi restore, `E02` đến lại và cùng fingerprint. Hãy giải thích vì sao `applyV2` giữ nguyên state. Điều gì xảy ra nếu cùng ID nhưng amount khác?
-6. Tại sao việc thay đổi dedup key từ `eventId` sang `(orderId,version)` có thể cần replay dù serializer vẫn đọc được `Set<String>`?
-7. Một pipeline tính trung bình bằng `(sum,count)`, phiên bản mới tính trung bình có trọng số. Hãy chỉ ra dữ liệu trung gian nào còn thiếu để migration đúng.
-8. Nếu đổi cửa sổ tumbling 5 phút thành 15 phút, trong điều kiện nào có thể gộp state cũ? Khi nào bắt buộc phải replay?
-9. Vì sao bản ghi join đang chờ match và timer của nó có thể làm restore sai dù bộ tổng `SUM` đã được chuyển đúng?
-10. Thiết kế checklist canary: cần đối soát số bản ghi nào, state keys, sink version, lag, checkpoint và cách phát hiện chênh lệch do thuật toán đổi?
-11. Một bản V2 đang ghi kết quả vào bảng mà V1 vẫn đọc. Cần cơ chế version/namespace hoặc cutover thế nào để không trộn số liệu?
-12. Viết test Java tạo V1 từ `E01/E02`, migrate rồi xử lý `E02/E03/R01`; so với replay toàn bộ qua V2 và kiểm tra `net=230000`.
-13. Nếu đã mất raw log của một kỳ nhưng muốn thay quy tắc phân vùng theo thuộc tính từng giao dịch, hãy trình bày giới hạn thực tế thay vì giả định có thể khôi phục.
-14. Dùng một bảng định nghĩa contract state cho ba trường hợp: **giữ nguyên**, **migration được**, **rebuild bắt buộc**, nêu điều kiện và chiến lược rollback cho từng loại.
+1. V1 stores `(count,sum)`, while V2 wants an exact median. Why can't you migrate from those two numbers? What source data is needed to recompute?
+2. V1 groups revenue in UTC, V2 in `Asia/Ho_Chi_Minh`. Use two events at `16:50Z` and `17:10Z` to prove renaming date keys is wrong.
+3. V1 state `long totalCents` changes to V2 `BigDecimal totalVnd`. Write the exact conversion function, detailing overflow, scale, and unit checks.
+4. If V1 dropped refund events while V2 needs net revenue, can you set `refundedVnd=0`? What evidence is required before cutover?
+5. After restoring, `E02` arrives again with the same fingerprint. Explain why `applyV2` keeps state unchanged. What happens if the same ID carries a different amount?
+6. Why might changing dedup keys from `eventId` to `(orderId,version)` force a replay even when the serializer can still decode `Set<String>`?
+7. A pipeline computes averages via `(sum,count)`, and V2 switches to weighted averages. Identify what intermediate data is missing for direct migration.
+8. When changing 5-minute tumbling windows to 15-minute windows, under what conditions can old state be merged? When is replay mandatory?
+9. Why can pending join records and their timers break recovery even when `SUM` totals migrated properly?
+10. Design a canary checklist: which record counts, state keys, sink versions, lags, checkpoints, and algorithm-delta checks must be reconciled?
+11. V2 is writing to a table V1 still reads. What versioning/namespace or cutover strategy prevents mixing metrics?
+12. Write a Java test building V1 from `E01/E02`, migrating, then processing `E02/E03/R01`; compare against full V2 replay and assert `net=230000`.
+13. If raw logs for a period expired yet you want to repartition by a per-transaction attribute, state the practical limits instead of assuming recovery is possible.
+14. Create a table defining state contracts for three cases: **keep as-is**, **migratable**, and **mandatory rebuild**, stating preconditions and rollback strategy for each.
 
-**Ghi nhớ:** Tương thích state không chỉ là đọc được class hoặc byte. Một nâng cấp đúng cần bảo đảm **kiểu dữ liệu, key, window, serializer, thuật toán, ý nghĩa kinh doanh, tiến độ nguồn và sink** phù hợp với nhau. Khi state cũ giữ đủ thông tin, có thể migration kèm điều kiện và đối soát; khi đã mất thông tin, cần **replay/rebuild từ nguồn còn lưu** hoặc thừa nhận giới hạn khôi phục. Trong `DATA_PROCESSING`, tách logic chuyển trạng thái khỏi I/O, giữ version/snapshot, chuẩn bị rollback và kiểm chứng theo từng nhóm giúp pipeline Java Collections/Stream API, batch, streaming và hệ thống phân tán tiếp tục cho kết quả chính xác sau thay đổi.
+**Key Takeaway:** State compatibility is more than decoding classes or bytes. A sound upgrade ensures **types, keys, windows, serializers, algorithms, business semantics, source progress, and sinks** stay aligned. When old state retains enough detail, migrate conditionally with reconciliation; when detail is lost, **replay/rebuild from retained sources** or explicitly acknowledge recovery limits. In `DATA_PROCESSING`, separating state transition logic from I/O, tracking versions/snapshots, preparing rollbacks, and reconciling per group keep Java Collections/Stream API, batch, streaming, and distributed pipelines accurate across changes.

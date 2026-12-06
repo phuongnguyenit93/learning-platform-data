@@ -1,86 +1,86 @@
-# Hoàn thiện tài liệu topology, ma trận sự cố và hướng dẫn vận hành RabbitMQ
+# Completing RabbitMQ Topology Documentation, Incident Matrix, and Operations Runbooks
 
-## Mục tiêu bài thực hành tổng hợp
+## Integrated Practice Objectives
 
-Một hệ thống RabbitMQ chỉ thật sự sẵn sàng bàn giao khi người vận hành khác có thể trả lời được: *message đi từ đâu tới đâu, ai chịu trách nhiệm từng tài nguyên, lỗi nào cần xử lý trước, thao tác nào an toàn và làm sao chứng minh hệ thống đã phục hồi?* Một sơ đồ exchange/queue đẹp nhưng không thể dùng để trực ca, hoặc một runbook chỉ ghi “restart RabbitMQ khi lỗi” đều chưa đạt yêu cầu.
+A RabbitMQ system is only truly ready for handover when another operator can answer: *where do messages travel from and to, who owns each resource, which failure must be handled first, which actions are safe, and how do we prove recovery?* A pretty exchange/queue diagram that cannot guide an on-call shift, or a runbook reading simply "restart RabbitMQ on errors", fails operational readiness.
 
-Trong bài thuộc chương **Thực hành tổng hợp** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**, bạn sẽ hoàn thiện bộ tài liệu **as-built** cho một dịch vụ xử lý đơn hàng bất đồng bộ bằng Java/Spring AMQP. Bài sử dụng đầy đủ các kiến thức đã học: exchange, queue, binding, routing, publisher confirms, consumer acknowledgement, idempotency, retry/DLX, quorum queues, performance/capacity, observability, bảo mật, cluster và bảo trì.
+In this **Integrated Hands-On Practice** for module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, you will complete an **as-built** operations documentation pack for an asynchronous order-processing service built with Java/Spring AMQP. It integrates all prior concepts: exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, idempotency, retries/DLX, quorum queues, performance/capacity, observability, security, clustering, and maintenance.
 
-**Sản phẩm cần hoàn thành là một bộ hồ sơ vận hành có thể kiểm chứng**, gồm:
+**The deliverable is a verifiable operational dossier**, comprising:
 
-1. **Topology dossier:** sơ đồ message flow, bảng tài nguyên, vhost/ACL, queue type/replicas, DLX/DLQ, owner và nguồn cấu hình.
-2. **Operational contract:** ý nghĩa ACK/confirm, điều kiện xử lý thành công, retry, DLQ, replay, ordering, SLO và giới hạn tài nguyên.
-3. **Incident matrix:** triệu chứng → nguyên nhân khả dĩ → kiểm tra nhanh → giảm thiểu → điều kiện escalation/rollback.
-4. **Runbooks:** lệnh **read-only** để chẩn đoán, trình tự thay đổi an toàn, khôi phục publisher/consumer, mất quorum, alarms và DLQ.
-5. **Validation pack:** test kịch bản lỗi trong staging, số liệu/bằng chứng PASS/FAIL, người xác nhận và checklist bàn giao.
+1. **Topology dossier:** message flow diagrams, resource inventory, vhosts/ACLs, queue types/replicas, DLX/DLQs, ownership, and sources of truth.
+2. **Operational contract:** meaning of ACK/confirm, success conditions, retries, DLQs, replay, ordering, SLOs, and resource limits.
+3. **Incident matrix:** symptoms → likely causes → read-only checks → mitigation → escalation/rollback gates.
+4. **Runbooks:** **read-only** diagnostic commands, safe change sequence, publisher/consumer recovery, lost quorum, resource alarms, and DLQ handling.
+5. **Validation pack:** staging fault-test scenarios, PASS/FAIL evidence, approvers, and handover checklist.
 
-> **Phạm vi:** Kịch bản là **giả định có chủ đích**, không mô tả hạ tầng thực của tổ chức nào. Tên cụm, queue, endpoint, ngưỡng SLO và thành viên đội trực là ví dụ cần được thay bằng thông tin thực tế. Không thực hiện lệnh xóa/purge, reset cluster hoặc force-delete để hoàn tất bài. Nội dung tham chiếu RabbitMQ 4.x; tính năng có khác biệt theo phiên bản phải kiểm tra tài liệu và cấu hình runtime trước khi đưa vào production.
+> **Scope:** This scenario is **intentionally synthetic** and does not depict any real organization's infrastructure. Cluster names, queues, endpoints, SLO thresholds, and on-call roles are placeholders to replace with real system values. Never run delete/purge commands, cluster resets, or force-deletions to complete exercises. Content targets RabbitMQ 4.x; verify version-specific features against official docs and live runtime configs before production rollout.
 
-### Cách sử dụng bài học
+### How to Use This Lesson
 
-Bạn có thể viết bộ hồ sơ trong một Markdown, wiki hoặc repository được quản lý bằng Git. Trong bài này, mọi biểu mẫu nằm **ngay trong tài liệu** để người học sao chép sang kho tài liệu của dự án. Không cần tạo file mới hay chạy thay đổi trên broker thật chỉ để học.
+You may maintain the dossier in Markdown, a wiki, or a Git repository. All templates are embedded **right inside this lesson** for learners to copy into a project docs repo—you do not need to create new project files or mutate a real broker just to study.
 
-Các khối có tiền tố **MẪU** là dữ liệu minh họa; mục có nhãn **CẦN ĐIỀN** phải được hoàn thiện bằng quan sát từ staging/production. Mỗi thay đổi hạ tầng thực phải có owner, quyền truy cập, maintenance window và change ticket.
+Blocks prefixed **SAMPLE** show illustrative data; items marked **TO FILL** must be completed using real observations from staging/production. Every real infrastructure change requires an owner, authorized access, a maintenance window, and a change ticket.
 
-## 1. Bối cảnh của hệ thống mẫu
+## 1. Sample System Context
 
-### 1.1. Yêu cầu nghiệp vụ
+### 1.1. Business Requirements
 
-Dịch vụ **Order Processing** nhận sự kiện `order.created` từ ứng dụng API, đưa vào RabbitMQ và xử lý ở một nhóm workers:
+The **Order Processing** service receives `order.created` events from an API application, routes them through RabbitMQ, and processes them across a group of workers:
 
-- Java/Spring publisher phát một sự kiện sau khi transaction tạo đơn hàng được commit.
-- Transactional outbox lưu sự kiện để có thể retry nếu broker mất kết nối hoặc confirm chưa rõ.
-- Exchange loại **topic**, durable; chỉ route các sự kiện `order.created` tới một **quorum work queue**.
-- Ba consumer instances cùng nhận việc trên **một** queue; mỗi consumer manual ACK sau DB commit.
-- Xử lý lỗi tạm thời theo retry có giới hạn, không NACK-requeue vô hạn.
-- Message không thể xử lý được đưa vào **DLQ** có owner, lịch triage và đường replay có kiểm soát.
-- Cluster RabbitMQ gồm ba nodes; quorum queue có ba members phân bố trên ba nodes.
-- API/worker dùng AMQPS/TLS và quyền tối thiểu; metrics của broker và ứng dụng được thu thập.
-- Hệ thống tiếp tục an toàn dữ liệu khi một node tạm thời không khả dụng, nhưng tail latency có thể tăng khi leader election/recovery.
+- Java/Spring publishers emit an event after the order-creation database transaction commits.
+- A transactional outbox persists events so retries survive broker disconnects or uncertain confirms.
+- A durable **topic** exchange routes only `order.created` events to a single **quorum work queue**.
+- Three consumer instances share work from **one** queue; each consumer issues manual ACK after DB commit.
+- Transient failures use bounded delayed retries—never infinite NACK-requeue loops.
+- Unprocessable messages move to a **DLQ** with a clear owner, triage cadence, and controlled replay path.
+- The RabbitMQ cluster has three nodes; quorum queues keep three members distributed across all three nodes.
+- APIs and workers connect using AMQPS/TLS with least privilege; broker and application metrics are scraped continuously.
+- Data remains safe when one node goes temporarily offline, though tail latency may rise during leader election/recovery.
 
-### 1.2. Ví dụ thông số đầu vào cần thu thập
+### 1.2. Sample Input Parameters to Collect
 
-| Thuộc tính | Giá trị **giả định** | Cần xác minh ở dự án thật |
+| Attribute | **Hypothetical** value | Verify in real project |
 | --- | --- | --- |
-| Cluster | `rmq-orders-prod`, 3 nodes | Node names, zone, version, Operator/VM |
-| Virtual host | `orders-prod` | Endpoint/vhost thực |
+| Cluster | `rmq-orders-prod`, 3 nodes | Node names, zones, versions, Operator/VMs |
+| Virtual host | `orders-prod` | Actual endpoints/vhosts |
 | Producer | `orders-api`, 6 instances | Owner, build, endpoints, outbox |
 | Consumer | `orders-worker`, 3 instances | Concurrency, ACK mode, DB dependencies |
-| Event | `order.created`, JSON schema v2 | Contract/schema registry và version |
-| Arrival rate | Trung bình 300 msg/s, peak 800 msg/s | p95/p99 burst và fan-out |
-| Payload size | p95 2 KiB | Body và headers thực |
-| Quorum replicas | 3, một member/node | `quorum_status` live |
+| Event | `order.created`, JSON schema v2 | Contract/schema registry and versions |
+| Arrival rate | Average 300 msg/s, peak 800 msg/s | p95/p99 bursts and fan-out |
+| Payload size | p95 2 KiB | Actual bodies and headers |
+| Quorum replicas | 3, one member/node | Live `quorum_status` |
 | Consumer prefetch | 10/consumer | Per-consumer settings, latency/heap |
-| Downstream | Orders DB, inventory API | Owner và timeout |
-| Max consumer outage | 20 phút | Bài toán retention/backlog |
-| DLQ | `orders.created.dlq` | Triaging/replay owner |
-| SLO xử lý | p95 event-to-commit ≤ 10 s ở tải thường | Dữ liệu/SLO phê duyệt |
-| Publisher confirmation | p95 ≤ 200 ms ở steady state | Thử nghiệm với persistence/quorum |
-| RTO/RPO | Đội vận hành tự phê duyệt theo nghiệp vụ | Không suy RTO/RPO chỉ từ 3 replicas |
+| Downstream | Orders DB, inventory API | Owners and timeouts |
+| Max consumer outage | 20 minutes | Retention/backlog calculations |
+| DLQ | `orders.created.dlq` | Triage/replay owner |
+| Processing SLO | p95 event-to-commit ≤ 10 s at normal load | Approved data/SLO baseline |
+| Publisher confirmation | p95 ≤ 200 ms at steady state | Benchmark with persistence/quorum |
+| RTO/RPO | Approved by ops and business owners | Never infer RTO/RPO merely from 3 replicas |
 
-**Không dùng các ngưỡng trên làm tiêu chuẩn RabbitMQ mặc định.** Đây là tiêu chí bài tập để thực hành quy trình xác nhận với dữ liệu và SLO của riêng hệ thống.
+**Never treat those sample numbers as RabbitMQ defaults.** They are practice inputs for verifying numbers against your own system's data and SLOs.
 
-## 2. Tạo bộ hồ sơ và quy tắc cập nhật
+## 2. Dossier Structure and Update Rules
 
-Một cấu trúc tài liệu khuyến nghị:
+Suggested documentation layout:
 
 ```text
 rabbitmq-operations/
-├── 00-service-readme.md            # Bản đồ tìm mọi thứ trong 60 giây
-├── 01-topology-as-built.md         # Luồng dữ liệu và inventory
+├── 00-service-readme.md            # 60-second orientation map
+├── 01-topology-as-built.md         # Data flow and live inventory
 ├── 02-contracts-and-slos.md        # Reliability, ordering, retry, limits
-├── 03-incident-matrix.md           # Severity, symptoms, owner
+├── 03-incident-matrix.md           # Severity, symptoms, ownership
 ├── 04-runbooks.md                  # Triage, recovery, change, rollback
-├── 05-game-days.md                 # Thí nghiệm và bằng chứng
-└── evidence/                      # Snapshots đã lọc secrets
+├── 05-game-days.md                 # Drills and evidence
+└── evidence/                       # Secret-redacted snapshots
 ```
 
-Đây là **mẫu cách tổ chức** cho dự án thực; không phải chỉ dẫn worker tạo thêm files trong module. Nếu tổ chức dùng một wiki page, giữ các mục trên dưới dạng headings. Mỗi bảng/mệnh lệnh phải trỏ tới **nguồn sự thật** và cách xác nhận nó còn đúng.
+This is a **sample layout** for real projects, not an instruction to add extra module files. If your team uses a wiki page, keep the sections above as top-level headings. Every table or runbook entry must link to its **source of truth** and explain how to verify it remains current.
 
-### 2.1. Mẫu metadata cho mọi runbook
+### 2.1. Metadata Header for Every Runbook
 
 ```yaml
-# MẪU TÀI LIỆU — thay bằng thông tin thật, không phải rabbitmq.conf
+# DOCUMENT TEMPLATE — replace with real metadata, not rabbitmq.conf
 document_id: RMQ-ORDERS-OPS-001
 title: Order Processing RabbitMQ - Topology and Runbook
 environment: production
@@ -91,36 +91,36 @@ incident_commander_group: oncall-messaging
 service_owner: team-orders
 data_owner: team-orders
 reviewed_at: "2026-11-28"
-next_review_due: "<ngày theo quy định nội bộ>"
-last_verified_against_broker: "<timestamp UTC>"
+next_review_due: "<per internal policy>"
+last_verified_against_broker: "<UTC timestamp>"
 rabbitmq_version: "<major.minor.patch>"
 java_client_or_spring_amqp_version: "<version>"
-change_ticket: "<link ticket>"
+change_ticket: "<ticket link>"
 dashboard: "<internal URL>"
 alert_channel: "<internal channel>"
 runbook_revision: "v1.0"
 ```
 
-**Không ghi** password, cookie Erlang, certificate private key, tokens, URI chứa credential hoặc dữ liệu khách hàng vào tài liệu; chỉ lưu **tham chiếu đến secret manager và vị trí truy cập được cấp quyền**.
+**Never record** passwords, Erlang cookies, TLS private keys, tokens, credential-bearing URIs, or customer data inside docs; store only **references to the secret manager and authorized access paths**.
 
-### 2.2. Tiêu chí một tài liệu có thể sử dụng được
+### 2.2. Criteria for an Actionable Runbook
 
-Mỗi thao tác trong runbook nên ghi:
+Every operational procedure should explicitly define:
 
-- **Điều kiện kích hoạt**: metric/alert/log/incident nào khiến runbook được mở?
-- **Quyền và phạm vi**: cluster, node, vhost, queue và vai trò cần thiết.
-- **Preflight**: chỉ số và lệnh read-only cần PASS trước khi tác động.
-- **Thao tác**: ai thực hiện, tác động gì, có gián đoạn không?
-- **Điều kiện dừng**: lúc nào không tiếp tục, khi nào gọi incident commander?
-- **Verify**: đo gì để chứng minh phục hồi, và trong bao lâu?
-- **Rollback/recovery**: quay về trạng thái nào; trường hợp không thể đảo đơn giản?
-- **Bằng chứng**: timestamp, dashboard link, sanitized output và người xác nhận.
+- **Trigger:** which metric, alert, log, or incident invokes the runbook?
+- **Permissions and scope:** target cluster, nodes, vhost, queues, and required roles.
+- **Preflight:** read-only checks and metrics that must PASS before touching state.
+- **Actions:** who executes, what changes, and whether downtime or degradation occurs.
+- **Stop criteria:** when to halt immediately and escalate to the incident commander.
+- **Verification:** what signals confirm recovery and over what time window.
+- **Rollback/recovery:** what prior state can be restored, and when rollback is not trivial.
+- **Evidence:** timestamps, dashboard links, sanitized outputs, and reviewer sign-off.
 
-Một câu “kiểm tra RabbitMQ rồi restart” **không đạt** vì thiếu phạm vi, rủi ro, hậu điều kiện và quy tắc dừng.
+A line reading "check RabbitMQ and restart" **fails** because it omits scope, blast radius, postconditions, and stop criteria.
 
-## 3. Vẽ sơ đồ topology với cả luồng lỗi
+## 3. Diagramming Topology Including Failure Paths
 
-### 3.1. Sơ đồ logic end-to-end
+### 3.1. End-to-End Logical Flow
 
 ```mermaid
 flowchart LR
@@ -137,19 +137,19 @@ flowchart LR
     TRIAGE -.->|"replay with approval + eventId"| OUT
 ```
 
-Đường từ DLQ về outbox là **quy trình vận hành có kiểm soát**, không phải một RabbitMQ binding tự động. Không nối DLQ ngược vào work queue bằng chính DLX/TTL mà không có giới hạn, vì có thể tạo vòng lặp retry vô tận.
+The path from DLQ back to the outbox is a **controlled operational process**, not an automated RabbitMQ binding. Never wire a DLQ straight back to a work queue via DLX/TTL without bounded attempt tracking, as that causes infinite retry loops.
 
-**Đường xác nhận:**
+**Confirmation boundaries:**
 
 ```text
-Outbox commit (DB) ── không đồng nghĩa ── broker publisher confirm
-Broker publisher confirm ── không đồng nghĩa ── consumer ACK
-Consumer ACK ── không thể thay thế ── business DB commit
-ACK mất sau business commit ── có thể gây redelivery
-=> eventId + idempotency / inbox table là hợp đồng bắt buộc
+Outbox commit (DB) ── does NOT equal ── broker publisher confirm
+Broker publisher confirm ── does NOT equal ── consumer ACK
+Consumer ACK ── cannot replace ── business DB commit
+ACK lost after business commit ── can trigger redelivery
+=> eventId + idempotency / inbox table is a mandatory contract
 ```
 
-### 3.2. Sơ đồ vật lý ba RabbitMQ nodes
+### 3.2. Physical Diagram of Three RabbitMQ Nodes
 
 ```mermaid
 flowchart TB
@@ -167,114 +167,114 @@ flowchart TB
     C -.-> OBS
 ```
 
-Khi đưa sơ đồ vào tài liệu thật, bổ sung:
+When adapting this diagram for a real system, include:
 
-- RabbitMQ node names đầy đủ (short/longnames), OS/zone và version.
-- Kênh AMQPS 5671, Management UI/API (thường 15672/15671), Prometheus thường 15692 và nội bộ cluster distribution/epmd theo cấu hình.
-- Nơi đặt data directory/PVC cho **từng node**; không dùng chung một data directory cho nhiều nodes.
-- Điểm kết nối của publisher/consumer và cơ chế failover: LB, DNS hoặc client multi-host recovery.
-- Nếu dùng Kubernetes, ghi `RabbitmqCluster`, StatefulSet, namespace, PVC, PodDisruptionBudget và Operator version.
-- Nếu dùng VM, ghi systemd service, file config, firewall, Erlang cookie **reference** trong secret manager.
-- Queue leader/members **thực tế** có thể thay đổi sau failover; vẽ replica placement theo snapshot có timestamp, không hardcode leader vĩnh viễn.
+- Exact RabbitMQ node names (short/long names), OS/zone, and version.
+- Port map: AMQPS 5671, Management UI/API (typically 15672/15671), Prometheus (typically 15692), and internal cluster distribution/epmd ports.
+- Data directory / PVC locations **per node**; never share one data directory across multiple nodes.
+- Producer/consumer connection endpoints and failover mechanism (LB, DNS, or multi-host client recovery).
+- On Kubernetes: `RabbitmqCluster`, StatefulSet, namespace, PVCs, PodDisruptionBudget, and Operator version.
+- On VMs: systemd unit names, config file paths, firewalls, and Erlang cookie **references** in the secret manager.
+- Remember **actual queue leaders/members** shift after failover; timestamp replica placement snapshots rather than hardcoding a leader permanently.
 
-### 3.3. Không suy quorum chỉ từ số broker nodes
+### 3.3. Never Infer Quorum Health Solely from Broker Node Count
 
-Một cluster ba nodes **không đồng nghĩa** mọi quorum queue có ba replicas. Mỗi queue là một Raft group có tập member riêng. Với nhóm ba replicas, cần **ít nhất hai members online** để đạt majority. Nếu một member đã offline, dừng thêm một member còn sống có thể khiến queue không thể ghi/đọc theo semantics quorum.
+Three cluster nodes **do not guarantee** every quorum queue has three replicas. Each queue is a distinct Raft group with its own member list. A 3-replica group needs **at least two online members** for majority. If one member is already offline, stopping another healthy node leaves the queue unable to process quorum writes or reads.
 
-Vì vậy tài liệu topology phải có **quorum_status per queue** và **mốc kiểm tra trước maintenance**, chứ không chỉ có ảnh chụp ba pod `Running`.
+Topology docs must therefore track **per-queue `quorum_status`** and **pre-maintenance checks**, rather than showing three `Running` Pods as proof of health.
 
-## 4. Inventory as-built: resources, binding và quyền truy cập
+## 4. As-Built Inventory: Resources, Bindings, and Permissions
 
-### 4.1. Bảng tài nguyên cần điền từ broker
+### 4.1. Resource Table to Populate from Live Broker
 
-| Resource | Vhost | Type/flags | Routing/binding | Owner | Vai trò/ghi chú |
+| Resource | Vhost | Type / flags | Routing / binding | Owner | Role / notes |
 | --- | --- | --- | --- | --- | --- |
 | `orders.events.x` | `orders-prod` | topic, durable | publish `order.created` | Orders API | Producer event ingress |
-| `orders.created.q` | `orders-prod` | quorum, durable, 3 members | từ `orders.events.x` key `order.created` | Orders Workers | Main work queue |
-| `orders.dead.x` | `orders-prod` | direct, durable | dead-letter key `orders.dead` | Orders Platform | DLX cho lỗi không xử lý được |
-| `orders.created.dlq` | `orders-prod` | quorum, durable, 3 members | từ `orders.dead.x` key `orders.dead` | Orders On-call | Giữ job cần triage |
-| `orders.publisher` | `orders-prod` | application user | write exchange, read? không | API owner | Least privilege |
-| `orders.consumer` | `orders-prod` | application user | read work queue, ack | Workers owner | Không cho sửa topology tùy ý |
-| `orders-provisioner` | `orders-prod` | provisioning identity | configure exchange/queue/binding | Platform | Dùng trong deployment, không hot path |
+| `orders.created.q` | `orders-prod` | quorum, durable, 3 members | from `orders.events.x` key `order.created` | Orders Workers | Primary work queue |
+| `orders.dead.x` | `orders-prod` | direct, durable | dead-letter key `orders.dead` | Orders Platform | DLX for unprocessable jobs |
+| `orders.created.dlq` | `orders-prod` | quorum, durable, 3 members | from `orders.dead.x` key `orders.dead` | Orders On-call | Holds failed jobs for triage |
+| `orders.publisher` | `orders-prod` | application user | write exchange; read: none | API owner | Least privilege |
+| `orders.consumer` | `orders-prod` | application user | read work queue, ack | Workers owner | Cannot alter topology |
+| `orders-provisioner` | `orders-prod` | provisioning identity | configure exchanges/queues/bindings | Platform | Used at deploy, never hot path |
 
-Các tên user là ví dụ **logical identity**, không phải danh tính thật. RabbitMQ permissions thực tế dùng các regular expressions `configure`, `write`, `read` theo vhost; cần kiểm tra **regexp hiệu lực**, không suy từ tên role.
+User names above are **logical identity examples**, not real accounts. RabbitMQ permissions evaluate per-vhost regular expressions for `configure`, `write`, and `read`; always inspect **effective regexes** rather than guessing from role names.
 
-### 4.2. Bảng hợp đồng publisher/consumer
+### 4.2. Publisher / Consumer Contract Table
 
-| Thuộc tính | Publisher contract | Consumer contract |
+| Attribute | Publisher contract | Consumer contract |
 | --- | --- | --- |
-| Client | Java Client/Spring AMQP, TLS | Spring `@RabbitListener`, TLS |
-| Message ID | `eventId` ổn định qua retry | Dùng làm idempotency key |
-| Delivery mode | Persistent | Không tự suy side effect thành công |
-| Serialization | JSON UTF-8, schema v2 | Validate schema, version, required fields |
-| Exchange/key | `orders.events.x` / `order.created` | Consume `orders.created.q` |
-| Confirm | Correlated publisher confirm | Không liên quan `basicAck` của consumer |
-| Unroutable | `mandatory=true` + returns | Không xử lý message chưa vào queue |
-| Ack mode | Không áp dụng | `manual ACK` sau DB commit |
-| Prefetch | Không áp dụng | 10 mỗi consumer (ví dụ để benchmark) |
-| Error policy | Outbox retry có backoff | Transient retry bounded; invalid → DLQ |
-| Duplicate contract | Confirm mất có thể republish | At-least-once; unique `eventId` |
-| Ordering | Theo business key nếu cần | Không bảo đảm global FIFO với nhiều workers/retry |
-| Schema migration | Versioned event contract | Backward/forward compatibility theo release |
-| Shutdown | Dừng publish rồi settle pending confirms | Dừng nhận thêm, hoàn tất in-flight hoặc để redelivery |
+| Client | Java Client / Spring AMQP, TLS | Spring `@RabbitListener`, TLS |
+| Message ID | Stable `eventId` across retries | Used as idempotency key |
+| Delivery mode | Persistent | Never assume side effects succeeded from persistence alone |
+| Serialization | UTF-8 JSON, schema v2 | Validate schema, version, and required fields |
+| Exchange / key | `orders.events.x` / `order.created` | Consume `orders.created.q` |
+| Confirms | Correlated publisher confirms | Independent of consumer `basicAck` |
+| Unroutable | `mandatory=true` + returns | Never processes unrouted messages |
+| Ack mode | N/A | `manual ACK` after DB commit |
+| Prefetch | N/A | 10 per consumer (benchmark sample) |
+| Error policy | Outbox backoff retries | Bounded transient retry; invalid → DLQ |
+| Duplicate contract | Lost confirms may republish | At-least-once; unique `eventId` |
+| Ordering | Partitioned by business key if needed | No global FIFO guarantee across multiple workers/retries |
+| Schema migration | Versioned event contracts | Backward/forward compatibility across releases |
+| Shutdown | Stop publishing and drain pending confirms | Stop accepting new work; finish in-flight or allow redelivery |
 
-### 4.3. Nguồn sự thật và mức ưu tiên thay đổi
+### 4.3. Sources of Truth and Change Precedence
 
-| Dữ liệu | Source of truth | Cách xác minh thực tế |
+| Artifact | Source of truth | Live verification |
 | --- | --- | --- |
-| Queue/exchange/binding | IaC / deployment provisioning / Spring beans **chỉ một owner** | `list_queues`, `list_exchanges`, `list_bindings` |
-| Policies/DLX/TTL | RabbitMQ policy managed-as-code | `list_policies`, API queue details |
-| ACL/user | RBAC/secret manager + vhost permissions | `list_permissions`, `list_users` (redacted) |
-| Queue replica membership | Cluster runtime | `rabbitmq-queues quorum_status` |
-| SLO/alerts | Monitoring-as-code | Prometheus/Grafana + alert rule |
-| Java/Spring config | Build/Helm config + secrets | Effective app configuration/logs |
-| Service ownership | Service catalog / team directory | On-call schedule, handover ack |
-| Broker software/upgrade path | Change policy & release docs | `rabbitmq-diagnostics status` |
+| Queues/exchanges/bindings | IaC / deployment provisioning / Spring beans (**single owner**) | `list_queues`, `list_exchanges`, `list_bindings` |
+| Policies / DLX / TTL | Managed-as-code RabbitMQ policies | `list_policies`, API queue details |
+| ACLs / users | RBAC / secret manager + vhost permissions | `list_permissions`, `list_users` (redacted) |
+| Queue replica membership | Live cluster runtime | `rabbitmq-queues quorum_status` |
+| SLOs / alerts | Monitoring-as-code | Prometheus/Grafana + alert rules |
+| Java / Spring config | Build / Helm config + secrets | Effective runtime app config/logs |
+| Service ownership | Service catalog / team directory | On-call schedule, handover sign-off |
+| Broker version / upgrade path | Change policy & release docs | `rabbitmq-diagnostics status` |
 
-**Tài nguyên runtime có thể lệch với Git.** Nếu RabbitAdmin tự khai báo lại queue có arguments khác với provisioning, RabbitMQ có thể trả `406 PRECONDITION_FAILED` và đóng channel; không “sửa” bằng xóa queue chứa backlog. Dùng resource mới và migration khi đổi queue type.
+**Live runtime can drift from Git.** If `RabbitAdmin` redeclares a queue with arguments differing from provisioned state, RabbitMQ raises `406 PRECONDITION_FAILED` and closes the channel—never "fix" that by deleting a queue holding backlog. Provision a versioned v2 resource and migrate cleanly when changing queue types.
 
-## 5. Các lệnh lấy bằng chứng topology — chỉ đọc
+## 5. Read-Only Commands for Gathering Topology Evidence
 
-Trước khi dùng lệnh, xác nhận đây là cluster **được cấp quyền** và vhost `orders-prod` đúng. Lệnh chạy trên máy quản trị có RabbitMQ CLI và Erlang cookie phù hợp; trong container/Operator dùng `kubectl exec` theo runbook môi trường.
+Before executing commands, confirm authorization for the target cluster and vhost `orders-prod`. Run commands from an admin host with RabbitMQ CLI and the matching Erlang cookie, or via `kubectl exec` in Operator/container setups per environment runbooks.
 
 ```bash
-# 1. Runtime và cluster health
+# 1. Runtime and cluster health
 rabbitmq-diagnostics -q ping
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 rabbitmq-diagnostics alarms
 
-# 2. Vhosts, queue types và backlog
+# 2. Vhosts, queue types, and backlog
 rabbitmqctl list_vhosts
 rabbitmqctl -p orders-prod list_queues \
   name type durable state consumers messages_ready messages_unacknowledged
 
-# 3. Tra cứu đường định tuyến
+# 3. Inspect routing topology
 rabbitmqctl -p orders-prod list_exchanges name type durable
 rabbitmqctl -p orders-prod list_bindings
 
-# 4. Quyền, policy và runtime parameters
+# 4. Permissions, policies, and runtime parameters
 rabbitmqctl -p orders-prod list_permissions
 rabbitmqctl -p orders-prod list_policies
 rabbitmqctl -p orders-prod list_parameters
 
-# 5. Quorum queue — leader/members đang online
+# 5. Quorum queues — online leader and members
 rabbitmq-queues quorum_status --vhost orders-prod orders.created.q
 rabbitmq-queues quorum_status --vhost orders-prod orders.created.dlq
 
-# 6. Trước khi dừng một node: exit code khác 0 = STOP
+# 6. Before stopping any node: non-zero exit code = STOP
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `rabbitmq-diagnostics check_if_node_is_quorum_critical` phải chạy nhắm vào **node định dừng**, không phải node bất kỳ; nếu chạy remote dùng `-n rabbit@...` với node name thực.
-- `rabbitmqctl list_connections` và `list_channels` có phạm vi **node được hỏi**; inventory đầy đủ cần kiểm tra từng node hoặc Management API cấp cluster.
-- `list_parameters` và definitions export có thể chứa URI/credentials; phải **lọc/che** trước khi lưu bằng chứng.
-- Khi node down, một số field queue có thể không trả đủ; **không coi trường vắng là 0**.
-- Các trường CLI thay đổi theo RabbitMQ version; nếu lệnh không hỗ trợ field, dùng `rabbitmqctl help <command>`/API và ghi rõ gap, không tự đoán.
+- `rabbitmq-diagnostics check_if_node_is_quorum_critical` must target the **exact node about to stop**, not a random node; pass `-n rabbit@...` with the actual node name when running remotely.
+- `rabbitmqctl list_connections` and `list_channels` are **node-scoped**; query every node or use the cluster-wide Management API for complete inventories.
+- `list_parameters` and definitions exports can contain URIs or credentials—always **redact/scrub** before archiving evidence.
+- When a node is down, some queue fields may fail to populate; **never treat missing fields as `0`**.
+- CLI columns vary across RabbitMQ releases; check `rabbitmqctl help <command>` or the API and note any gaps rather than guessing.
 
-### 5.1. HTTP API read-only để kiểm tra theo resource
+### 5.1. Read-Only HTTP API Endpoints per Resource
 
 ```http
 GET /api/overview
@@ -287,11 +287,11 @@ GET /api/consumers/orders-prod
 GET /api/definitions/orders-prod
 ```
 
-Vhost mặc định `/` phải mã hóa URL là `%2F`; cùng quy tắc với tên resource chứa ký tự đặc biệt. Đường dẫn `/api/definitions`/export chứa **topology/config, không chứa messages**; không coi đây là backup backlog. Dữ liệu definitions có thể chứa password hashes/runtime secrets.
+Default vhost `/` must be URL-encoded as `%2F`, as must special characters in resource names. `/api/definitions` exports **topology and config only—no message bodies**; never mistake it for a backlog backup. Definitions data may also include password hashes or runtime secrets.
 
-Khi Management API unavailable do node/network, **đừng kết luận tài nguyên không tồn tại**. Kiểm tra bằng CLI trên node khỏe và logs, ghi nhận evidence gap.
+When the Management API is unreachable due to node/network issues, **do not conclude resources are missing**. Verify via CLI on a healthy node and logs, noting the evidence gap.
 
-### 5.2. Mẫu phiếu xác minh topology
+### 5.2. Topology Verification Card Template
 
 ```text
 CHECK ID:           TOPO-01
@@ -311,17 +311,17 @@ Result:             PASS | FAIL | INCOMPLETE
 Verified by:        ___________________________
 ```
 
-## 6. Tài liệu hóa data safety, retry và ranh giới trách nhiệm
+## 6. Documenting Data Safety, Retries, and Responsibility Boundaries
 
-### 6.1. Event state machine
+### 6.1. Event State Machine
 
 ```mermaid
 flowchart TD
     A["Business transaction + outbox commit"] --> B["PENDING: worker publish"]
     B --> C{"Confirm / mandatory return?"}
-    C -->|"ACK + no return"| D["PUBLISHED / remove pending safely"]
+    C -->|"ACK + no return"| D["PUBLISHED / safely close outbox row"]
     C -->|"Return / NACK"| E["FAILED: fix route, retry with same eventId"]
-    C -->|"Timeout / lost connection"| U["UNKNOWN: retry can duplicate"]
+    C -->|"Timeout / lost connection"| U["UNKNOWN: retry may duplicate"]
     E --> B
     U --> B
     D --> F["Consumer delivery (manual ACK)"]
@@ -333,107 +333,107 @@ flowchart TD
     J --> K["Triage / replay approval"]
 ```
 
-**Không trộn lẫn các tầng:**
+**Never blur these boundaries:**
 
-1. **Publisher confirm** xác nhận broker đã nhận trách nhiệm publication; không chứng minh consumer đã xử lý.
-2. **`mandatory/basic.return`** phát hiện publication không route tới queue nếu exchange tồn tại; publish tới exchange **không tồn tại** là `channel.close 404`, không phải `basic.return 312`.
-3. **Consumer ACK** xác nhận delivery tại broker. Nếu DB commit nhưng ACK thất lạc, message có thể redeliver.
-4. **DB commit + unique eventId** bảo vệ business side effect khỏi việc xử lý trùng.
-5. **DLX** là cơ chế định tuyến message không xử lý được, **không tự bảo đảm message được lưu vĩnh viễn** hoặc tự sửa poison-message.
+1. **Publisher confirm** means the broker accepted responsibility for the publish; it does not prove a consumer handled it.
+2. **`mandatory/basic.return`** detects unroutable publishes when the target exchange exists; publishing to a **missing exchange** triggers `channel.close 404`, not `basic.return 312`.
+3. **Consumer ACK** settles delivery at the broker. If the DB commits while ACK is lost, redelivery occurs.
+4. **DB commit + unique `eventId`** protects business side effects against duplicate processing.
+5. **DLX** routes failed deliveries—it **does not automatically keep messages forever** or repair poison messages.
 
-### 6.2. Quy định retry bằng bảng quyết định
+### 6.2. Retry Policy Decision Matrix
 
-| Loại lỗi | Ví dụ | Consumer action | Điều kiện kết thúc |
+| Error class | Examples | Consumer action | Termination condition |
 | --- | --- | --- | --- |
-| Tạm thời | DB timeout, HTTP 503, rate limit | Retry **có delay/backoff** và attempt budget | Hết attempts → DLQ |
-| Business invalid | JSON/schema sai, enum không hỗ trợ | Reject/dead-letter, không lặp hot retry | Owner triage/replay khi sửa |
-| Khóa/idempotency conflict hợp lệ | `eventId` đã xử lý thành công | Không chạy business lần nữa; ACK duplicate | ACK |
-| Dependency mất lâu | Downstream unavailable vài giờ | Circuit breaker, tạm dừng consumer/đưa delayed retry theo kế hoạch | Khôi phục downstream, rate-limited resume |
-| Application shutdown trước ACK | Worker process crash | Broker có thể redeliver | Dedup + ACK sau commit |
-| Missing exchange | `404 NOT_FOUND` ở publisher | Dừng publish vào đích sai, giữ outbox | Provision/sửa exchange rồi retry |
-| Missing binding | `312 NO_ROUTE` (mandatory) | Sửa routing, không coi confirm ACK là đủ | Verify route + replay |
-| Quorum unavailable | Chỉ còn 1/3 members online | Dừng changes/publish theo backpressure, khôi phục quorum | Live majority/replica healthy |
+| Transient | DB timeout, HTTP 503, rate limit | Retry **with delay/backoff** and attempt budget | Budget exhausted → DLQ |
+| Invalid business payload | Bad JSON/schema, unsupported enum | Reject/dead-letter; no hot retries | Owner triage/replay once fixed |
+| Valid idempotency conflict | `eventId` already committed | Skip business execution; ACK duplicate | ACK |
+| Prolonged dependency outage | Downstream down for hours | Circuit breaker, pause consumer or scheduled delayed retry | Downstream recovers; rate-limited drain |
+| App shutdown before ACK | Worker crashes mid-flight | Broker redelivers | Dedup + ACK after commit |
+| Missing exchange | `404 NOT_FOUND` on publisher | Stop publishing to missing target; retain outbox | Provision/fix exchange then retry |
+| Missing binding | `312 NO_ROUTE` (`mandatory`) | Fix routing; never treat confirm ACK as sufficient | Verify route + replay |
+| Quorum unavailable | Only 1/3 members online | Apply backpressure/halt writes; restore quorum | Majority/replicas healthy |
 
-**Tài liệu phải ghi chính xác retry implementation**: retry queue TTL + DLX, scheduler, application outbox hoặc plugin. Không viết “retry 3 lần” nếu không có nơi lưu attempt counter và điều kiện dừng khi process restart.
+**Documentation must specify exact retry mechanics:** TTL + DLX retry queues, schedulers, outbox retries, or plugins. Never write simply "retry 3 times" without specifying where attempt counters persist across process restarts.
 
-### 6.3. Quorum queue và DLX cần ghi rõ semantics
+### 6.3. Explicitly Document Quorum Queue and DLX Semantics
 
-RabbitMQ 4.x có các quy tắc quan trọng:
+Important RabbitMQ 4.x semantics:
 
-- **Quorum queue** dùng Raft majority; không phải classic mirrored queue. Classic mirroring đã bị loại bỏ ở RabbitMQ 4.0.
-- RabbitMQ **4.0+** mặc định delivery limit **20** cho quorum queues, trừ khi được cấu hình khác.
-- Từ **RabbitMQ 4.3**, `basic.nack(requeue=true)` không tăng `delivery-count` theo semantics delivery-limit mới. Nếu ứng dụng NACK-requeue liên tục thì **không được kỳ vọng** broker tự dead-letter sau 20 lượt như các bản trước.
-- Quorum queue hỗ trợ **at-least-once dead-lettering** khi bật chiến lược và đáp ứng điều kiện (ví dụ `dead-letter-strategy=at-least-once`, `overflow=reject-publish`, DLX tồn tại và các yêu cầu version/feature); **mặc định vẫn là at-most-once**.
-- Trong at-least-once DLX, source có thể **giữ** message chờ destination confirm; target unreachable có thể gây áp lực memory/disk và tạo duplicates khi retry.
-- Message vào nguồn nên có delivery mode persistent và DLQ durable nếu yêu cầu phục hồi qua restart.
-- Không thay policy `at-least-once → at-most-once` hoặc overflow `reject-publish → drop-head` tùy tiện: có thể làm message DLX chưa confirm bị xóa khỏi nguồn.
+- **Quorum queues** use Raft majority—not classic mirrored queues (classic queue mirroring was removed in RabbitMQ 4.0).
+- RabbitMQ **4.0+** enforces a default delivery limit of **20** on quorum queues unless configured otherwise.
+- Starting in **RabbitMQ 4.3**, explicit `basic.nack(requeue=true)` no longer increments `delivery-count` under updated delivery-limit semantics. Infinite NACK-requeue loops will **not** automatically dead-letter after 20 attempts as in older versions.
+- Quorum queues support **at-least-once dead-lettering** when enabled and prerequisites are met (e.g., `dead-letter-strategy=at-least-once`, `overflow=reject-publish`, valid target DLX, and version/feature flags); **the default remains at-most-once**.
+- Under at-least-once DLX, source queues **retain** messages awaiting destination confirmation; unreachable DLQs can build memory/disk pressure and produce duplicates on retries.
+- Messages entering source queues should use persistent delivery mode with durable DLQs to survive restarts.
+- Never flip policies casually (`at-least-once → at-most-once` or `reject-publish → drop-head`), as unconfirmed DLX transfers can be dropped from the source queue.
 
-**CẦN ĐIỀN:** queue hiện dùng delivery-limit bao nhiêu? DLX strategy nào? Overflow policy gì? DLQ owner là ai? Dung lượng DLQ và lịch triage bao lâu? Từng câu trả lời phải có evidence từ policy/runtime, không suy từ mặc định.
+**TO FILL:** What delivery-limit does the queue currently enforce? Which DLX strategy? Which overflow policy? Who owns the DLQ? What are DLQ size caps and triage cadence? Every answer must cite live policies/runtime evidence rather than guessing defaults.
 
-### 6.4. Ordering và duplicate contract
+### 6.4. Ordering and Duplicate Contracts
 
-Ví dụ hệ thống xử lý thanh toán không thể áp `order.paid` trước `order.created`. Nhưng RabbitMQ **không bảo đảm global FIFO sau nhiều consumers, retries và requeue**. Cần viết rõ:
+For instance, billing cannot apply `order.paid` before `order.created`. Yet RabbitMQ **does not guarantee global FIFO across multiple consumers, retries, and requeues**. Document explicitly:
 
-- Ordering **theo business key** (`orderId`) hay không yêu cầu ordering?
-- Hash/partition key và số consumers có khiến event cùng key được giao đồng thời không?
-- Consumer có kiểm tra sequence/version ở DB không?
-- Retry một event cũ có thể xảy ra sau một event mới không?
-- Source-of-truth DB cần tránh transition sai theo state machine nào?
+- Is ordering required **per business key** (`orderId`), or unordered?
+- Could hash/partition keys and consumer counts deliver same-key events concurrently?
+- Does the consumer check sequence/version numbers in the DB?
+- Can retried older events arrive after newer events?
+- Which DB state-machine guards block invalid out-of-order transitions?
 
-Nếu không có ordering contract, tài liệu vận hành không được tuyên bố “queue FIFO nên luôn xử lý theo thứ tự”. Message delivery order và business **commit order** là hai khái niệm khác nhau.
+Without an explicit ordering contract, operational docs must never claim "queues are FIFO so order is always preserved". Broker delivery order and business **commit order** are different things.
 
-## 7. Tài liệu capacity và cấu hình giới hạn
+## 7. Capacity Documentation and Configured Limits
 
-### 7.1. Tính backlog bằng số đo của bài tập
+### 7.1. Calculating Backlog with Practice Numbers
 
-Giả sử arrivals đạt **800 messages/s** trong 20 phút consumer outage, một event vào **một quorum queue ba replicas**, payload p95 **2 KiB**:
+Suppose ingress peaks at **800 messages/s** during a 20-minute consumer outage, feeding **one 3-replica quorum queue** with p95 payloads of **2 KiB**:
 
 ```text
-Outage:            20 phút = 1.200 giây
+Outage:            20 minutes = 1,200 seconds
 Incoming:          800 msg/s
-Backlog:           800 × 1.200 = 960.000 messages
+Backlog:           800 × 1,200 = 960,000 messages
 
 Logical body bytes:
-  960.000 × 2.048 = 1.966.080.000 bytes ≈ 1,83 GiB
+  960,000 × 2,048 = 1,966,080,000 bytes ≈ 1.83 GiB
 
 Replication (3 members):
-  ≈ 3 × 1,83 GiB = 5,49 GiB body payload across 3 replicas
+  ≈ 3 × 1.83 GiB = 5.49 GiB body payload across 3 replicas
 
-Chưa gồm headers, Raft WAL, index, compaction, DLQ, retry, disk reserve.
+Excludes headers, Raft WAL, indexes, compaction, DLQ, retries, and disk reserve.
 ```
 
-**Không cấp PVC tổng cộng đúng 5,49 GiB.** Cần đo bytes/message thực tế, cộng queue khác, retention, replay, disk-free watermark và headroom phục hồi **theo từng node**.
+**Never size total PVCs at just 5.49 GiB.** Measure actual bytes/message, add other queues, retention, replays, disk-free watermarks, and recovery headroom **per node**.
 
-Giả sử sau outage consumer có thể commit **1.200 jobs/s** trong khi producer tiếp tục gửi 800/s:
+Suppose post-outage consumers commit **1,200 jobs/s** while publishers keep sending 800/s:
 
 ```text
-Net drain rate:       1.200 - 800 = 400 jobs/s
-Backlog clear time:   960.000 / 400 = 2.400 s = 40 phút
+Net drain rate:       1,200 - 800 = 400 jobs/s
+Backlog clear time:   960,000 / 400 = 2,400 s = 40 minutes
 ```
 
-Nếu DB chỉ cho 600 successful commits/s, **backlog vẫn tăng** dù tăng prefetch. Phải tăng năng lực xử lý thành công hoặc điều tiết publisher; không giải quyết bằng việc chỉ nâng prefetch.
+If the DB tops out at 600 commits/s, **the backlog keeps growing** regardless of how high prefetch is set. Scale commit capacity or throttle publishers rather than raising prefetch blindly.
 
-### 7.2. Bảng giới hạn để điền
+### 7.2. Limit Table to Populate
 
-| Giới hạn | Mẫu thảo luận | Kiểm tra |
+| Limit | Discussion template | Verification |
 | --- | --- | --- |
-| CPU/RAM/node | Production guideline bắt đầu từ 4 cores/4 GiB/node; benchmark theo tải | CPU throttling, memory, scheduler |
-| Memory watermark | Relative mặc định khoảng 0,6; container thường dùng absolute | `rabbitmq-diagnostics status` và cgroup |
-| Disk free limit | Production phải cao hơn mặc định tutorial 50 MB | Disk free bytes vs watermark |
-| Storage performance | SSD/NVMe, fsync p95/p99, replica recovery | Disk throughput/IOPS/latency per node |
-| Open file descriptors | Sizing theo connections, queues và margin | `fd_used/fd_total`, OS `nofile` |
-| Consumer prefetch | Ví dụ 10 per consumer, benchmark | Unacked, throughput, memory |
-| Connection/channel reuse | Cache hoặc long-lived, no per-message connect | Churn opened/s vs closed/s |
-| Queue size/retention | Bounded according to business policy | Policy, backlog and DLQ capacity |
-| Quorum replicas | 3, placement kiểm tra thực tế | `quorum_status` |
-| DLQ handling | Owner, triage frequency, replay protocol | DLQ depth/age, incident records |
-| Network | Private inter-node + AMQPS clients | RTT, retransmit, bandwidth |
+| CPU / RAM / node | Production guideline starts around 4 cores / 4 GiB/node; benchmark load | CPU throttling, memory, schedulers |
+| Memory watermark | Default relative ~0.6; containers often set absolute thresholds | `rabbitmq-diagnostics status` and cgroups |
+| Disk free limit | Production must far exceed the tutorial 50 MB default | Disk free bytes vs. watermark |
+| Storage performance | SSD/NVMe, fsync p95/p99, replica catch-up | Disk throughput/IOPS/latency per node |
+| Open file descriptors | Size to connections, queues, and safety margin | `fd_used/fd_total`, OS `nofile` |
+| Consumer prefetch | e.g., 10 per consumer, benchmarked | Unacked, throughput, memory |
+| Connection / channel reuse | Pooled or long-lived; never per-message | Open/close churn rates |
+| Queue depth / retention | Bounded per business policy | Policies, backlog, DLQ sizing |
+| Quorum replicas | 3, verified live placement | `quorum_status` |
+| DLQ governance | Owner, triage cadence, replay procedure | DLQ depth/age, incident history |
+| Network | Private inter-node + AMQPS clients | RTT, retransmits, bandwidth |
 
-Không “nâng ngưỡng watermark” chỉ để tắt alarm. Alarm là tín hiệu hệ thống có thể không còn headroom; tăng ngưỡng quá sát memory/volume limit có thể gây OOM/disk exhaustion.
+Never raise watermarks merely to silence alarms. Alarms warn that headroom is nearly gone; pushing watermarks tight against cgroup/disk limits invites OOM kills or disk exhaustion.
 
-## 8. Observability: thiết kế dashboard, alert và evidence
+## 8. Observability: Dashboards, Alerts, and Evidence
 
-### 8.1. Các lớp cần đo
+### 8.1. Layers to Measure
 
 ```text
 [BUSINESS]
@@ -454,36 +454,36 @@ Không “nâng ngưỡng watermark” chỉ để tắt alarm. Alarm là tín h
 
 [INFRASTRUCTURE]
   PVC available/IOPS/fsync, pod/node status, kernel/OS,
-  zone failure, alert pipeline availability
+  zone failures, alert pipeline availability
 ```
 
-### 8.2. Metric chính thức và lưu ý scrape
+### 8.2. Official Metrics and Scrape Caveats
 
-RabbitMQ `rabbitmq_prometheus` thường có endpoint `/metrics` trên port 15692; `/metrics/detailed` hỗ trợ chọn metric families để hạn chế cardinality khi cluster có nhiều queues. Với RabbitMQ 4.x, có thể dùng:
+RabbitMQ `rabbitmq_prometheus` exposes `/metrics` on port `15692`; `/metrics/detailed` lets you filter metric families to avoid label cardinality explosions on multi-queue clusters. For RabbitMQ 4.x:
 
 ```text
 /metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count&family=queue_delivery_metrics
 ```
 
-Các metric nhóm detailed phổ biến:
+Common detailed metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `rabbitmq_detailed_queue_messages_ready` | Queue messages chưa giao |
-| `rabbitmq_detailed_queue_messages_unacked` | Messages đã giao nhưng chưa ACK |
-| `rabbitmq_detailed_queue_messages` | Tổng ready + unacked |
-| `rabbitmq_detailed_queue_consumers` | Consumer registrations trên queue |
-| `rabbitmq_detailed_queue_messages_acked_total` | ACK count (counter) |
-| `rabbitmq_detailed_queue_messages_redelivered_total` | Redelivery count (counter) |
-| `rabbitmq_detailed_queue_messages_delivered_ack_total` | Deliveries với manual ACK |
-| `rabbitmq_detailed_queue_messages_delivered_total` | Deliveries với auto ACK |
+| `rabbitmq_detailed_queue_messages_ready` | Queued messages awaiting delivery |
+| `rabbitmq_detailed_queue_messages_unacked` | Delivered messages awaiting ACK |
+| `rabbitmq_detailed_queue_messages` | Total ready + unacked |
+| `rabbitmq_detailed_queue_consumers` | Consumer registrations on queue |
+| `rabbitmq_detailed_queue_messages_acked_total` | ACK counter |
+| `rabbitmq_detailed_queue_messages_redelivered_total` | Redelivery counter |
+| `rabbitmq_detailed_queue_messages_delivered_ack_total` | Manual-ACK deliveries |
+| `rabbitmq_detailed_queue_messages_delivered_total` | Auto-ACK deliveries |
 
-Metric names/labels phụ thuộc exporter endpoint và version; **xem output thực** trước khi tạo rule. Scrape **từng node**, không chỉ một LB ngẫu nhiên, và tránh sum trùng quorum replicas mà không hiểu metric cardinality.
+Exact metric names and labels depend on endpoint and version; **inspect live outputs** before building alert rules. Scrape **every node directly** rather than behind a random LB, and avoid double-counting quorum replicas via careless `sum()` queries.
 
-### 8.3. PromQL minh họa và giới hạn
+### 8.3. Sample PromQL and Limitations
 
 ```promql
-# Chỉ dùng khi các series detailed đã được scrape và có label đúng.
+# Use only when detailed series are scraped with matching labels.
 rabbitmq_detailed_queue_messages_ready{
   vhost="orders-prod", queue="orders.created.q"
 }
@@ -496,32 +496,32 @@ rabbitmq_detailed_queue_consumers{
   vhost="orders-prod", queue="orders.created.q"
 }
 
-# Successful broker ACK rate; kiểm tra labels và node placement thực.
+# Successful broker ACK rate; verify actual labels and node placement.
 rate(rabbitmq_detailed_queue_messages_acked_total{
   vhost="orders-prod", queue="orders.created.q"
 }[5m])
 ```
 
-Chỉ số **event age** nên đo qua timestamp trong event hoặc metrics ở application/consumer, không giả định mọi queue type/exporter cung cấp sẵn một metric tên `oldest_message_age_seconds`.
+Measure **event age** using payload timestamps or app/consumer metrics rather than assuming every queue type/exporter exposes a built-in `oldest_message_age_seconds` gauge.
 
-### 8.4. Alert rule mẫu — hiệu chỉnh sau benchmark
+### 8.4. Sample Alert Rules — Tune After Benchmarking
 
-| Alert | Điều kiện **ví dụ** | Mức ưu tiên | Cần xác minh |
+| Alert | **Illustrative** condition | Priority | Verify |
 | --- | --- | --- | --- |
-| Queue worker absent | `consumers=0` liên tục 5 phút trong lịch phải xử lý | P1/P2 | Không phải pause bảo trì được duyệt |
-| Backlog growth | Ready tăng liên tục 10 phút + p95 lag vượt SLO | P1/P2 | Ack/s vs publish/s, downstream DB |
-| Unacked saturation | Unacked sát consumers×prefetch và ACK/s giảm | P2 | Consumer treo hay processing chậm |
-| DLQ accumulation | DLQ tăng nhanh hoặc có poison-message spike | P1/P2 | Có xử lý mất dữ liệu/side effect không |
-| Publisher confirm loss | NACK/timeout tăng, pending outbox age tăng | P1 | Broker, network, quorum, alarms |
-| Unroutable publish | `basic.return`/NO_ROUTE > 0 ngoài planned test | P1 | Binding/routing key, exchange |
-| Node memory/disk alarm | Alarm true ở bất kỳ node nào | P1 | Publishers có thể bị blocked cluster-wide |
-| Quorum degraded | Một member offline, mất đa số hay leader | P1/P0 theo tác động | Stop maintenance, restore members |
-| FD nearly exhausted | Per-node fd_used/fd_total vượt ngưỡng thử nghiệm | P2 | Connection churn/limits |
-| No metrics | Scrape missing dù clients vẫn chạy | P2 | Quan sát mù, không tự kết luận broker down |
+| Queue worker absent | `consumers=0` for 5m during active schedule | P1/P2 | Not an approved maintenance pause |
+| Backlog growth | Ready climbing for 10m + p95 lag breaches SLO | P1/P2 | Ack/s vs. publish/s, downstream DB |
+| Unacked saturation | Unacked near `consumers × prefetch` while ACK/s drops | P2 | Hung consumer vs. slow processing |
+| DLQ accumulation | DLQ spiking or poison-message burst | P1/P2 | Risk of dropped events / side effects |
+| Publisher confirm loss | NACKs/timeouts rising, pending outbox age growing | P1 | Broker, network, quorum, alarms |
+| Unroutable publish | `basic.return`/`NO_ROUTE > 0` outside planned tests | P1 | Bindings/routing keys, exchanges |
+| Node memory/disk alarm | Alarm active on any cluster node | P1 | Publishers may block cluster-wide |
+| Quorum degraded | Member offline, majority lost, or leader missing | P1/P0 by impact | Halt maintenance, restore members |
+| FD near exhaustion | Per-node `fd_used/fd_total` above tested cap | P2 | Connection churn/ulimits |
+| Missing metrics | Scrape failing while clients run | P2 | Blind telemetry; never assume broker down |
 
-Các mức P0/P1/P2/P3 chỉ là **quy ước ví dụ**, không thay incident severity policy của tổ chức. Ngưỡng thời gian cần dựa SLO và baseline, không copy trực tiếp từ bảng vào Alertmanager.
+Severity labels P0/P1/P2/P3 are **illustrative conventions**, not replacements for your organization's incident policy. Calibrate durations to SLOs and baselines rather than copying numbers straight into Alertmanager.
 
-### 8.5. Evidence bundle phải có gì?
+### 8.5. Evidence Bundle Contents
 
 ```text
 Incident ID / test ID:
@@ -544,82 +544,82 @@ Decision: PASS / FAIL / INCOMPLETE
 Verified by / reviewed by:
 ```
 
-Bằng chứng nên có dashboard link, **log đã xóa PII/secrets**, ảnh config diff và lệnh đã thực thi. Snapshot từ một node đơn lẻ không đủ chứng minh toàn cluster khỏe.
+Attach dashboard links, **PII/secret-scrubbed logs**, config diffs, and executed commands. Snapshots from one node alone do not prove the whole cluster is healthy.
 
-## 9. Ma trận sự cố tổng hợp — phần cần giao cho on-call
+## 9. Comprehensive Incident Matrix — Deliverable for On-Call
 
-### 9.1. Cách phân loại mức ưu tiên
+### 9.1. Priority Classification
 
-| Severity mẫu | Định nghĩa thực hành | Hành động |
+| Sample severity | Operational definition | Action |
 | --- | --- | --- |
-| **P0** | Mất khả năng phục vụ trên diện rộng, nguy cơ mất/vi phạm dữ liệu, không có recovery path rõ | Incident commander, dừng thay đổi, cô lập, escalation ngay |
-| **P1** | Publisher/consumer chính ngừng hoặc SLO vi phạm nghiêm trọng, backlog tăng nhanh | Triage tức thời, owner ứng dụng + broker |
-| **P2** | Degradation có headroom, một node down nhưng quorum còn, DLQ tăng có kiểm soát | Điều tra và khắc phục theo playbook |
-| **P3** | Cảnh báo sớm, documentation drift, topology unused | Scheduled remediation, không vội thao tác |
+| **P0** | Widespread outage, active data loss/breach risk, no clear recovery path | Incident commander, freeze risky changes, isolate, immediate escalation |
+| **P1** | Primary publisher/consumer halted or severe SLO breach, fast-growing backlog | Immediate triage with both app and broker owners |
+| **P2** | Degraded with headroom, one node down while quorum holds, controlled DLQ rise | Investigate and remediate per playbook |
+| **P3** | Early warnings, doc drift, unused topology | Scheduled cleanup; no rushed changes |
 
-Đây là **mẫu**, không phải bảng phân loại chính thức của RabbitMQ.
+This is a **template**, not an official RabbitMQ classification.
 
-### 9.2. Incident matrix có thể dùng trực tiếp
+### 9.2. Ready-to-Use Incident Matrix
 
-| Mã | Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra read-only | Giảm thiểu/khôi phục | Điều phải tránh |
+| ID | Symptom | Likely cause | Read-only check | Mitigation / recovery | What to avoid |
 | --- | --- | --- | --- | --- | --- |
-| INC-01 | `404 NOT_FOUND - no exchange`, channel closed | Sai exchange/vhost; provisioning chưa xong | `list_exchanges`, app effective vhost, logs | Sửa đúng exchange config/provision, mở channel mới, retry outbox | Tạo exchange sai tên chỉ để hết 404 |
-| INC-02 | `312 NO_ROUTE`/`basic.return` | Exchange có nhưng thiếu binding, wrong routing key | `list_bindings`, exchange type | Khôi phục binding đúng, replay event pending | Coi confirm ACK là message đã vào queue |
-| INC-03 | `403 ACCESS_REFUSED` | User không có permission/read/write/configure | `list_permissions`, auth logs | Sửa ACL tối thiểu, kiểm tra account/vhost | Dùng administrator credentials cho app |
-| INC-04 | `406 PRECONDITION_FAILED` | Queue/exchange redeclare khác type/durable/arguments | `list_queues`/`list_exchanges`, IaC diff | Khôi phục declaration tương đương; nếu đổi type → tài nguyên v2 | Xóa queue có dữ liệu để né 406 |
-| INC-05 | Publisher confirmed thấp, pending outbox tăng | Quorum leader issue, network/TLS, memory/disk alarm | Alarms, cluster status, confirms/timeouts | Giữ pending, giảm replay, phục hồi underlying cause | Retry không backoff, coi timeout là không tồn tại message |
-| INC-06 | `messages_ready` tăng, consumers=0 | Worker down, sai queue/vhost, paused deployment | `list_consumers`, app pods/logs | Khôi phục worker, kiểm tra DB và bounded catch-up | Purge queue để xóa backlog |
-| INC-07 | Ready tăng dù consumers>0 | Consumer ACK rate thấp hơn arrivals; DB bottleneck | Ack/s, processing p95, DB metrics | Scale consumer/downstream hợp lý, throttle ingress | Chỉ tăng prefetch để che CPU/DB limit |
-| INC-08 | Unacked cao, ACK/s thấp | Worker stuck, prefetch quá lớn, DB timeout | `list_channels`, unacked, traces | Điều tra handler, giảm P/scale hợp lý, graceful restart | Force-close hàng loạt khi transaction chưa biết kết quả |
-| INC-09 | Redelivery/duplicate tăng | ACK mất sau DB commit, worker crash, retry loop | EventId logs, `redeliver/s`, app deploy | Dedup/inbox unique key, bounded retries | Đánh dấu duplicates là "message mới" |
-| INC-10 | DLQ tăng, poison messages | Schema lỗi, downstream lâu không sẵn sàng, delivery-limit | DLQ depth, x-death/x-delivery-count nếu có, error logs | Triage, phân nhóm lỗi, sửa handler rồi replay có approval | Auto-replay vô hạn, purge DLQ |
-| INC-11 | Memory alarm, publishers blocked | Backlog/in-flight/connection leak/WAL pressure | `rabbitmq-diagnostics alarms`, memory breakdown | Giảm ingress, xử lý backlog, tăng capacity có kiểm soát | Nâng watermark sát cgroup limit |
-| INC-12 | Disk alarm, IO p99 cao | Backlog, retention, disk IOPS/space thiếu | Disk free/limit, `df -h` đúng volume, queue bytes | Mở rộng volume/IOPS, điều tiết publishers, phục hồi DLQ | Xóa thủ công Raft WAL/segment/data directory |
-| INC-13 | Một node down, queue vẫn hoạt động | Planned maintenance hoặc node failure, quorum còn | `cluster_status`, `quorum_status`, node logs | Ngừng maintenance tiếp, phục hồi node, theo dõi sync | Dừng thêm một node trước khi majority khỏe |
-| INC-14 | Quorum queue mất leader/majority | >1 replica down, network partition, disk failure | `quorum_status`, partitions, peers | Incident P0/P1, khôi phục thành viên/partition theo runbook | Force reset/forget cluster node khi chưa có kế hoạch dữ liệu |
-| INC-15 | Client `ACCESS_REFUSED`/TLS handshake fails | Cert expired, CA/SAN sai, user/vhost sai | TLS logs, listeners, certificate expiry | Sửa trust chain/config/cert rotation | Tắt TLS/hostname verification |
-| INC-16 | Connection/channel churn cao, FD áp lực | Connection per message, pool/cache sai | `list_connections`/`list_channels` từng node, FD ratio | Sửa client lifecycle, tăng limits có đo | Restart toàn cluster để che leak |
-| INC-17 | Consumer ACK có nhưng business state thiếu | ACK trước DB commit, autoAck, transaction boundary sai | App logs/DB, manual ACK mode | Điều tra data gap, replay từ nguồn sự thật | Coi broker queue empty là business success |
-| INC-18 | Alert không bắn, metrics biến mất | Exporter down, scrape sai node, labels thay đổi | `/metrics`, scrape status, `rabbitmq-diagnostics status` | Khôi phục telemetry, đánh dấu monitoring blind | Kết luận hệ thống khỏe chỉ vì không có alerts |
+| INC-01 | `404 NOT_FOUND - no exchange`, channel closed | Wrong exchange/vhost; provisioning incomplete | `list_exchanges`, app effective vhost, logs | Fix exchange config/provisioning, open new channel, retry outbox | Creating a misspelled exchange just to clear 404 |
+| INC-02 | `312 NO_ROUTE`/`basic.return` | Exchange exists yet missing binding or bad routing key | `list_bindings`, exchange type | Restore valid binding; replay pending events | Treating confirm ACK as proof of queue arrival |
+| INC-03 | `403 ACCESS_REFUSED` | User lacks read/write/configure rights | `list_permissions`, auth logs | Fix least-privilege ACLs; check user/vhost | Granting admin creds to runtime apps |
+| INC-04 | `406 PRECONDITION_FAILED` | Redeclaring queue/exchange with altered type/durable/args | `list_queues`/`list_exchanges`, IaC diff | Restore matching declaration; for type changes create v2 | Deleting queues with data to dodge 406 |
+| INC-05 | Low publisher confirms, rising pending outbox | Quorum leader trouble, network/TLS, memory/disk alarm | Alarms, cluster status, confirms/timeouts | Preserve pending rows, throttle replays, fix root cause | Tight retries without backoff; treating timeouts as lost |
+| INC-06 | `messages_ready` rising, `consumers=0` | Workers down, wrong queue/vhost, paused deploy | `list_consumers`, app pods/logs | Restore workers, verify DB, bounded catch-up | Purging queues to clear backlog |
+| INC-07 | Ready growing despite `consumers>0` | ACK rate below arrivals; DB bottleneck | Ack/s, processing p95, DB metrics | Scale consumers/downstream wisely; cap ingress | Raising prefetch alone to mask CPU/DB limits |
+| INC-08 | High unacked, low ACK/s | Hung workers, huge prefetch, DB timeouts | `list_channels`, unacked, traces | Inspect handlers, tune prefetch/scale, graceful restart | Mass force-closing channels mid-transaction |
+| INC-09 | Redeliveries/duplicates rising | ACK lost after commit, worker crashes, retry loops | EventId logs, `redeliver/s`, recent deploys | Inbox unique-key dedup, bounded retries | Treating duplicates as "brand-new events" |
+| INC-10 | DLQ growing, poison messages | Bad schema, prolonged downstream outage, delivery limit | DLQ depth, `x-death`/delivery counts, error logs | Triage, group failure modes, fix handler, approved replay | Infinite auto-replay, purging DLQ |
+| INC-11 | Memory alarm, publishers blocked | Backlog, in-flight bloat, connection leaks, WAL pressure | `rabbitmq-diagnostics alarms`, memory breakdown | Throttle ingress, drain backlog, expand capacity cleanly | Raising watermark right up to cgroup limits |
+| INC-12 | Disk alarm, high IO p99 | Backlog, retention, insufficient IOPS/space | Disk free/limit, `df -h` on volume, queue bytes | Expand volume/IOPS, cap publishers, triage DLQs | Manually deleting Raft WAL/segment/data files |
+| INC-13 | One node down, queue stays up | Planned maintenance or node crash, quorum intact | `cluster_status`, `quorum_status`, node logs | Halt further maintenance, recover node, watch sync | Stopping another node before majority recovers |
+| INC-14 | Quorum queue loses leader/majority | >1 replica down, network partition, disk loss | `quorum_status`, partitions, peers | P0/P1 incident; restore members/partition per runbook | `force_reset`/`forget_cluster_node` without data plan |
+| INC-15 | Client `ACCESS_REFUSED` / TLS handshake failure | Expired cert, CA/SAN mismatch, bad user/vhost | TLS logs, listeners, cert expiry | Repair trust chain/config/cert rotation | Disabling TLS or hostname checks |
+| INC-16 | High connection/channel churn, FD pressure | Per-message connects, broken pools/caches | `list_connections`/`list_channels` per node, FD ratio | Fix client lifecycle; adjust limits safely | Restarting the cluster to mask leaks |
+| INC-17 | Consumer ACKs succeed yet business state missing | Premature ACK before DB commit, `autoAck`, broken tx boundary | App logs/DB, manual ACK config | Audit data gap, replay from source of truth | Treating empty queue as business success |
+| INC-18 | Alerts silent, metrics vanished | Exporter down, scraping wrong node, label changes | `/metrics`, scrape targets, `rabbitmq-diagnostics status` | Restore telemetry; mark monitoring blind | Declaring system healthy because zero alerts fired |
 
-Ma trận là **khung điều tra**, không phải ánh xạ một triệu chứng thành một nguyên nhân duy nhất. Bắt đầu từ evidence, xác định blast radius và kiểm tra **broker + application + downstream** trước khi mutate.
+This matrix is an **investigation framework**, not a rigid one-symptom-to-one-cause map. Start with evidence, bound blast radius, and inspect **broker + app + downstream** before mutating state.
 
-## 10. Runbook chuẩn: tiếp nhận và điều tra incident
+## 10. Standard Runbook: Incident Triage and Investigation
 
-### 10.1. Template 7 bước có thể lặp lại
+### 10.1. Repeatable 7-Step Template
 
 ```mermaid
 flowchart TD
-    A["ALERT: xác nhận phạm vi + severity"] --> B["EVIDENCE: logs, metrics, cluster/vhost"]
-    B --> C{"Mất dữ liệu / quorum / alarms?"}
-    C -->|"Có / nghi ngờ"| E["FREEZE risky changes; escalate; protect outbox"]
-    C -->|"Không"| D["ISOLATE: broker vs app vs DB, reproduce evidence"]
+    A["ALERT: confirm scope + severity"] --> B["EVIDENCE: logs, metrics, cluster/vhost"]
+    B --> C{"Data loss / quorum / alarms?"}
+    C -->|"Yes / suspected"| E["FREEZE risky changes; escalate; protect outbox"]
+    C -->|"No"| D["ISOLATE: broker vs app vs DB, reproduce evidence"]
     E --> D
-    D --> F["MITIGATE: hành động nhỏ, có owner và rollback"]
+    D --> F["MITIGATE: minimal action, owner and rollback"]
     F --> G["VERIFY: confirms, ACK, backlog, DLQ, business lag"]
-    G --> H{"Đạt SLO + hết data unknown?"}
-    H -->|"Không"| D
-    H -->|"Có"| I["CLOSE: evidence, RCA, follow-up, doc update"]
+    G --> H{"SLOs met + zero unknown data?"}
+    H -->|"No"| D
+    H -->|"Yes"| I["CLOSE: evidence, RCA, follow-ups, doc update"]
 ```
 
-**Bước 1 — Xác nhận incident.** Ai báo? Môi trường nào? Có customers/business events bị ảnh hưởng không? Ghi thời gian bắt đầu, severity, người trực và communication channel.
+**Step 1 — Confirm the incident.** Who reported it? Which environment? Are customer/business events impacted? Log start time, severity, on-call owner, and incident channel.
 
-**Bước 2 — Cô lập phạm vi.** Node/vhost/queue/exchange nào? Toàn cluster hay một service? Trạng thái publisher/consumer? Đang maintenance/rolling upgrade không?
+**Step 2 — Isolate scope.** Which nodes/vhosts/queues/exchanges? Whole cluster or one service? Publisher/consumer health? Active maintenance or rolling upgrade?
 
-**Bước 3 — Thu chứng cứ trước thay đổi.** Lưu cluster status, alarms, queue ready/unacked/consumers, quorums, app logs, DB health, pending outbox. Ghi rõ snapshot timestamp.
+**Step 3 — Capture pre-change evidence.** Save cluster status, alarms, queue ready/unacked/consumers, quorum status, app logs, DB health, and pending outbox counts with explicit UTC timestamps.
 
-**Bước 4 — Ưu tiên độ bền.** Không purge/delete queue. Giữ unknown publisher confirms trong outbox. Không force-recover quorum khi chưa xác minh đủ replicas và hậu quả.
+**Step 4 — Protect durability first.** Never purge/delete queues. Keep unknown publisher confirms inside outbox. Never force-recover quorum before verifying replica state and data impact.
 
-**Bước 5 — Mitigation nhỏ nhất.** Sửa config/routing nếu topology lỗi; phục hồi worker nếu app down; rate-limit producer nếu backlog/disks; restore quorum/disk theo owner.
+**Step 5 — Minimal mitigation.** Fix config/routing for topology errors; restore workers if apps are down; throttle producers for backlog/disk alarms; recover quorum/disks per owner runbooks.
 
-**Bước 6 — Verify và rollback.** So sánh trước/sau cùng metrics. Nếu không đạt tiêu chí trong maintenance window đã duyệt, dừng change/rollback theo runbook; có thể không rollback đơn giản nếu message đã chuyển hoặc DB commit.
+**Step 6 — Verify and decide rollback.** Compare pre/post telemetry on the same metrics. If criteria fail within the approved window, halt or roll back per runbook—noting rollbacks aren't always trivial once messages move or DB commits happen.
 
-**Bước 7 — Đóng incident.** Chủ dữ liệu xác nhận business correctness, không còn unknown events chưa đối soát; ghi root cause, preventive action và cập nhật runbook.
+**Step 7 — Close incident.** Data owner confirms business correctness and zero unreconciled unknown events; record RCA, preventive actions, and runbook updates.
 
-### 10.2. Lệnh đầu tiên — chỉ đọc
+### 10.2. First-Response Read-Only Commands
 
 ```bash
-# Gắn đúng node name nếu CLI chạy từ host không phải broker
+# Target exact node name if running CLI outside the broker host
 rabbitmqctl cluster_status
 rabbitmq-diagnostics status
 rabbitmq-diagnostics alarms
@@ -630,20 +630,20 @@ rabbitmqctl -p orders-prod list_queues \
 rabbitmqctl -p orders-prod list_bindings
 rabbitmqctl -p orders-prod list_exchanges name type durable
 
-# Quorum queue quan trọng
+# Critical quorum queue
 rabbitmq-queues quorum_status \
   --vhost orders-prod orders.created.q
 
-# Xem connections/channels ở node hiện tại;
-# để đầy đủ cần hỏi từng node hoặc Management API.
+# Connections/channels on the queried node;
+# poll every node or query Management API for cluster-wide totals.
 rabbitmqctl list_connections name user vhost state channels
 rabbitmqctl list_channels connection consumer_count \
   messages_unacknowledged
 ```
 
-Nếu `rabbitmq-diagnostics ping` không đạt nhưng Management UI vẫn mở, kiểm tra có đang truy vấn **sai RabbitMQ node/Erlang cookie** không. Không đoán cluster chết chỉ từ lỗi CLI authentication.
+If `rabbitmq-diagnostics ping` fails while Management UI still opens, check whether you are querying the **wrong node name or Erlang cookie**. Never declare the cluster dead off CLI authentication errors alone.
 
-### 10.3. Mẫu log sự kiện trong lúc xử lý
+### 10.3. Sample Incident Timeline Log
 
 ```text
 15:02 UTC  Alert queue backlog growth fired; severity P2; owner A
@@ -656,15 +656,15 @@ Nếu `rabbitmq-diagnostics ping` không đạt nhưng Management UI vẫn mở,
 Follow-up: tune DB pool, alert on consumer ACK lag
 ```
 
-Đây là **mẫu timeline**, không phải số liệu của một incident thật. Mỗi mục phải dẫn link dashboard/ticket và người chịu trách nhiệm thực hiện.
+This is a **timeline template**, not real incident metrics. Link every line to its dashboard/ticket and responsible operator.
 
-## 11. Các runbook chuyên biệt có tiền điều kiện và hậu điều kiện
+## 11. Specialized Runbooks with Preconditions and Postconditions
 
-### 11.1. RB-01 — Publisher không route / exchange thiếu
+### 11.1. RB-01 — Publisher Unroutable / Missing Exchange
 
-**Trigger:** `404 NOT_FOUND - no exchange` hoặc `basic.return 312 NO_ROUTE`; outbox pending tăng.
+**Trigger:** `404 NOT_FOUND - no exchange` or `basic.return 312 NO_ROUTE`; pending outbox grows.
 
-**Preflight:** Xác minh effective app `vhost/exchange/routingKey`, cluster endpoint, permissions và tài nguyên hiện có; lưu pending message IDs.
+**Preflight:** Verify effective app `vhost/exchange/routingKey`, cluster endpoint, permissions, and existing resources; record pending message IDs.
 
 ```bash
 rabbitmqctl -p orders-prod list_exchanges name type durable
@@ -675,20 +675,20 @@ rabbitmq-diagnostics alarms
 
 **Mitigation:**
 
-1. Nếu `404`: exchange không tồn tại trong đúng vhost/cluster; kiểm tra typo và deployment order. Broker đóng **channel** gây lỗi. Sửa source-of-truth, provision exchange/bindings qua pipeline đã duyệt; dùng channel mới sau khi sửa.
-2. Nếu `312`: exchange tồn tại nhưng không route; sửa binding/routing key. Publisher confirm **ACK** có thể đến dù message bị trả lại.
-3. Giữ outbox trạng thái `UNKNOWN/PENDING`; không xóa record khi chỉ biết Java `basicPublish` return bình thường.
-4. Sau khi test route đạt, replay theo rate limit với cùng `eventId`.
+1. On `404`: exchange is missing in the target vhost/cluster; check typos and deploy ordering. Remember the broker closes the offending **channel**. Fix source-of-truth config, provision exchange/bindings via approved pipeline, and open a fresh channel afterward.
+2. On `312`: exchange exists without a matching route; fix bindings or routing keys. Note that confirm **ACK** may still arrive even when returned unroutable.
+3. Keep outbox rows `UNKNOWN/PENDING`; never delete rows just because Java `basicPublish` returned normally.
+4. Once routing tests pass, replay rate-limited batches with the exact same `eventId`.
 
-**Verify:** 0 returns bất thường, confirm p95 trở lại baseline, queue đích nhận dữ liệu, backlog/unique business IDs đối soát.
+**Verify:** zero unexpected returns, confirm p95 back to baseline, target queue receives messages, backlog and unique business IDs reconcile cleanly.
 
-**Stop/rollback:** Nếu policy permissions hoặc topology version không rõ, không tạo exchange tên “gần giống” rồi bỏ qua owner; rollback config deploy hoặc dừng publish cho đến khi xác minh.
+**Stop/rollback:** If policy permissions or topology versioning look ambiguous, never hack in a lookalike exchange ignoring the owner; roll back the bad deploy or pause publishing until verified.
 
-### 11.2. RB-02 — Consumer treo hoặc ngừng nhận
+### 11.2. RB-02 — Consumers Hung or Stopped Consuming
 
-**Trigger:** `consumers=0` ngoài kế hoạch, `ready` tăng, hoặc `unacked` cao nhưng ACK/s thấp.
+**Trigger:** unplanned `consumers=0`, rising `ready`, or high `unacked` with flat ACK/s.
 
-**Preflight:** Kiểm tra queue type/vhost, worker deployments, DB/API downstream, prefetch và consumer exceptions.
+**Preflight:** Inspect queue type/vhost, worker deployments, downstream DB/APIs, prefetch, and consumer exceptions.
 
 ```bash
 rabbitmqctl -p orders-prod list_queues \
@@ -700,19 +700,19 @@ rabbitmqctl list_channels connection consumer_count \
 
 **Mitigation:**
 
-1. `consumers=0`: sửa worker deployment, startup config, TLS/auth, wrong queue name hoặc upstream dependency.
-2. `unacked` cao: xem worker có đang xử lý hay deadlocked/blocked ở DB; không ACK thay worker từ CLI.
-3. Khi cần restart worker, ưu tiên **graceful shutdown** để in-flight processing commit/ACK; nếu connection mất, broker có thể requeue.
-4. Bật idempotency để redelivery không gây side effect trùng.
-5. Nếu downstream DB thiếu capacity, điều tiết publisher/worker concurrency; không đơn giản tăng prefetch.
+1. `consumers=0`: fix worker deployments, startup config, TLS/auth, wrong queue name, or upstream dependencies.
+2. High `unacked`: verify whether workers are actively executing or deadlocked on DB locks; never manually ACK on behalf of workers from CLI.
+3. When restarting workers, favor **graceful shutdown** so in-flight work commits/ACKs; dropped connections cause broker requeue.
+4. Rely on idempotency so redeliveries produce zero duplicate side effects.
+5. If downstream DB lacks capacity, throttle publishers or cap worker concurrency rather than blindly raising prefetch.
 
-**Verify:** consumers đạt số mong đợi, ACK/s tăng, backlog slope âm, retry/DLQ không tăng bất thường, business lag đạt SLO.
+**Verify:** consumer counts recover, ACK/s increases, backlog slope turns negative, retry/DLQ rates stay bounded, and business lag meets SLO.
 
-**Stop:** Không scale workers nếu DB đang quá tải; cần DB owner xác nhận capacity trước.
+**Stop:** Never scale up workers against an overloaded DB without DB owner confirmation of capacity.
 
-### 11.3. RB-03 — Memory/disk resource alarm
+### 11.3. RB-03 — Memory / Disk Resource Alarms
 
-**Trigger:** `rabbitmq-diagnostics alarms` báo memory hoặc disk alarm; publishers bị back-pressure.
+**Trigger:** `rabbitmq-diagnostics alarms` reports memory or disk alarms; publishers experience flow control.
 
 ```bash
 rabbitmq-diagnostics alarms
@@ -721,24 +721,24 @@ rabbitmq-diagnostics status
 rabbitmqctl -p orders-prod list_queues \
   name type messages_ready messages_unacknowledged
 
-# Trên node/Pod đúng filesystem data dir; ví dụ đường dẫn Linux:
+# Inside the affected node/Pod matching data dir filesystem (Linux example):
 df -h /var/lib/rabbitmq
 df -i /var/lib/rabbitmq
 ```
 
 **Mitigation:**
 
-1. Kiểm tra **node nào** chạm alarm; trạng thái một node có thể ảnh hưởng publish toàn cluster.
-2. Disk: xác định đúng PVC/data dir, backlog, WAL/retention và fsync latency. Mở rộng volume/IOPS hoặc giảm ingress có kiểm soát.
-3. Memory: xem connections, unacked, queue/WAL, cgroup hard limit. Giảm ingress, xử lý backlog và tăng capacity theo benchmark.
-4. Giữ outbox, xử lý confirms không rõ kết quả và giới hạn tốc độ replay.
-5. Sau khi hết alarm, xác nhận free headroom và message flows trở lại bình thường.
+1. Identify **which node** raised the alarm; one node's alarm can pause publishing cluster-wide.
+2. Disk: inspect the exact PVC/data dir, backlog size, WAL/retention, and fsync latency. Expand volumes/IOPS or apply controlled ingress throttling.
+3. Memory: inspect connections, unacked counts, queue/WAL footprint, and cgroup hard limits. Cap ingress, drain backlog, and resize capacity against benchmarks.
+4. Preserve outbox state, track uncertain confirms, and rate-limit replays.
+5. After alarms clear, confirm recovered headroom and healthy message flow.
 
-**Không được:** xóa thủ công Raft logs, queue segment/data files, nâng watermark ngang cgroup limit hoặc purge DLQ không có owner. Đó là thao tác có thể gây mất dữ liệu.
+**Prohibited actions:** manually deleting Raft logs or queue segment/data files, raising memory watermarks right to cgroup limits, or purging ownerless DLQs. All risk permanent data loss.
 
-### 11.4. RB-04 — Một node down hoặc quorum mất đa số
+### 11.4. RB-04 — Node Down or Quorum Majority Lost
 
-**Trigger:** Cluster node unavailable, `quorum_status` thiếu member, leader không ổn định, publishes bị timeout.
+**Trigger:** Cluster node unreachable, `quorum_status` missing members, unstable leader, or publish timeouts.
 
 ```bash
 rabbitmqctl cluster_status
@@ -747,71 +747,71 @@ rabbitmq-queues quorum_status \
 rabbitmq-queues quorum_status \
   --vhost orders-prod orders.created.dlq
 
-# Chạy nhắm node chuẩn bị dừng, KHÔNG phải kiểm tra ngẫu nhiên
+# Target the exact node about to stop—NEVER run against a random node
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-**Mitigation khi 2/3 quorum members còn online:**
+**Mitigation while 2/3 quorum members stay online:**
 
-1. **Dừng mọi planned maintenance** khác.
-2. Điều tra node mất: pod/VM power, DNS, TCP distribution, disk, Erlang cookie, cert, OS resource.
-3. Phục hồi node cũ với đúng data directory/PVC và node name, tránh clone dữ liệu đang live cho một node khác.
-4. Chờ queue members/replica sync healthy trước khi drain/restart node tiếp theo.
-5. Theo dõi confirm p95/p99 và consumer ACK, vì hệ thống có thể chậm trong leader election.
+1. **Halt all other planned maintenance.**
+2. Diagnose the lost node: Pod/VM power, DNS, Erlang distribution TCP, disk, cookie, certs, or OS exhaustion.
+3. Restore the original node with its exact data directory/PVC and node name; never clone live data from another node onto it.
+4. Wait for queue members/replicas to sync cleanly before draining or restarting any other node.
+5. Watch confirm p95/p99 and consumer ACKs, as latency climbs briefly during leader election.
 
-**Khi chỉ còn 1/3:** đây là mất majority; escalations P0/P1. Ưu tiên phục hồi thành viên hợp lệ và data safety theo runbook DR. Không `force_reset`, `forget_cluster_node`, xóa PVC hoặc restart đồng thời các nodes để “ép queue lên” nếu chưa đánh giá an toàn dữ liệu và version.
+**When only 1/3 survives:** majority is lost; escalate P0/P1 immediately. Prioritize recovering the genuine missing member and data integrity per DR runbooks. Never run `force_reset`, `forget_cluster_node`, delete PVCs, or restart surviving nodes together "to force queues up" without full data-safety review for your release.
 
-**Verify:** Majority và expected members online, leader ổn định, publisher confirms/consumer ACK phục hồi, không còn resource alarms.
+**Verify:** Majority and expected members online, leader stable, publisher confirms and consumer ACKs healthy, zero resource alarms.
 
-### 11.5. RB-05 — DLQ tăng / poison messages
+### 11.5. RB-05 — DLQ Growth / Poison Messages
 
-**Trigger:** DLQ growth bất thường, redeliveries tăng, lỗi schema hoặc retry quá mức.
+**Trigger:** Abnormal DLQ climb, rising redeliveries, schema failures, or exhausted retries.
 
-**Preflight:** Đếm queue ready/unacked trên DLQ; xem sanitized message metadata (eventId, headers `x-death`/delivery count nếu có), schema version, nguồn publisher/consumer.
+**Preflight:** Check DLQ ready/unacked counts and sanitized metadata (`eventId`, `x-death`/delivery-count headers where available, schema version, producer/consumer source).
 
-**Quy trình:**
+**Procedure:**
 
-1. **Không purge**; tạo incident/ticket và xác định data owner.
-2. Lấy **mẫu nhỏ** trong staging/đường đọc an toàn, tránh log payload nhạy cảm hoặc `basic.get` trên production mà không hiểu tác động.
-3. Nhóm lỗi: invalid schema, transient dependency, poison state, permission, DLX target không route.
-4. Sửa root cause và kiểm chứng trên synthetic event hoặc replay sandbox.
-5. Nếu được duyệt, replay theo batch nhỏ với **eventId không đổi**, rate limit, publisher confirms/mandatory returns, consumer dedup.
-6. Xác nhận DLQ thực giảm theo số event được xử lý/reconciled, không tăng vì vòng lặp retry.
+1. **Never purge**; open an incident/ticket and involve the data owner.
+2. Sample a **small batch** safely in staging or read-safe tooling—avoid logging sensitive payloads or running production `basic.get` blindly.
+3. Group errors: invalid schema, transient dependency failure, bad state, permission issues, or dead-letter routing gaps.
+4. Fix the root cause and verify on synthetic events or in a replay sandbox.
+5. With approval, replay small rate-limited batches **preserving original `eventId`s**, publisher confirms/mandatory returns, and consumer deduplication.
+6. Confirm DLQ shrinks accurately as events commit and reconcile rather than bouncing back in a retry loop.
 
-**Cảnh báo:** Retry từ DLQ rồi ACK source trước destination confirm có thể gây mất message. Nhưng kể cả confirm trước source ACK vẫn có thể tạo duplicate khi ACK source thất lạc. Mô tả chính xác **at-least-once + idempotency**, không hứa exactly-once.
+**Warning:** Replaying from DLQ and ACKing the DLQ copy before destination confirm completes risks losing messages. Even confirming destination before ACKing source can still produce duplicates if the source ACK drops. Accurately promise **at-least-once + idempotency**, never exactly-once.
 
-### 11.6. RB-06 — TLS, permission và connectivity
+### 11.6. RB-06 — TLS, Permissions, and Connectivity
 
-**Trigger:** `ACCESS_REFUSED`, TLS handshake failed, authentication refused, connection churn.
+**Trigger:** `ACCESS_REFUSED`, TLS handshake errors, authentication failures, or connection churn.
 
-**Kiểm tra:**
+**Check:**
 
-- Effective vhost, username, user tags/permissions; tài khoản publisher/consumer đúng vai trò.
-- CA certificate, SAN/hostname, truststore, certificate expiry, TLS versions.
-- Listener ports, firewall, DNS, LB health và RabbitMQ node name.
-- Java Client/Spring AMQP connection retries, heartbeats, automatic recovery/caching.
-- `list_connections` và `list_channels` từng node, FD usage.
+- Effective vhost, username, user tags/permissions; verify publisher vs. consumer role scoping.
+- CA certificate, SAN/hostname, truststore, cert expiration, and allowed TLS versions.
+- Listener ports, firewalls, DNS, LB health checks, and RabbitMQ node names.
+- Java Client / Spring AMQP retry settings, heartbeats, automatic recovery/caching config.
+- Per-node `list_connections`, `list_channels`, and FD usage.
 
-**Mitigation:** Sửa ACL/secret/cert thông qua quy trình rotation, test connection bằng một client được cấp phép, theo dõi connect/reconnect rate. Không tắt TLS hoặc hostname verification để làm mất lỗi.
+**Mitigation:** Repair ACLs/secrets/certs via approved rotation procedures, test with one authorized client, and track connect/reconnect rates. Never disable TLS or hostname verification just to make errors vanish.
 
-## 12. Runbook thay đổi: cấu hình, topology và rolling maintenance
+## 12. Change Runbook: Config, Topology, and Rolling Maintenance
 
-### 12.1. Change checklist — trước khi chạm production
+### 12.1. Pre-Production Change Checklist
 
-- [ ] Change ticket có owner, maintenance window, expected impact và rollback plan.
-- [ ] Sơ đồ và resource inventory được cập nhật theo đúng cluster/vhost.
-- [ ] Cluster có đủ quorum; resource alarms false và disk/RAM/FD headroom đủ.
-- [ ] Chính sách publish/ACK/duplicate và pending outbox đã kiểm tra.
-- [ ] Đã chạy staging test cho thay đổi config/type/policy với cùng queue type/replicas.
-- [ ] Nếu thay queue type/exchange type, **tạo resource v2 rồi chuyển luồng**, không redeclare cùng tên với type khác.
-- [ ] Nếu đổi DLX/TTL/overflow, kiểm tra policy hiệu lực và số message có thể bị ảnh hưởng.
-- [ ] Có freeze/backpressure plan cho publishers và graceful shutdown cho consumers.
-- [ ] Không có incident khác hoặc rollout concurrent đang tác động cluster.
-- [ ] Người xác nhận business correctness và người vận hành broker đều có mặt.
+- [ ] Change ticket specifies owner, maintenance window, expected blast radius, and rollback plan.
+- [ ] Topology diagrams and resource inventory match live cluster/vhost.
+- [ ] Cluster holds healthy quorum, alarms are false, and disk/RAM/FD headroom is adequate.
+- [ ] Publish/ACK/duplicate behavior and pending outbox state have been verified.
+- [ ] Config/type/policy changes passed staging tests on the same queue type and replica count.
+- [ ] For queue/exchange type changes, **provision v2 resources and migrate traffic** instead of redeclaring identically named resources.
+- [ ] For DLX/TTL/overflow edits, evaluate active policies and potentially impacted messages.
+- [ ] Publisher backpressure/freeze and graceful consumer shutdown procedures are ready.
+- [ ] No active incidents or overlapping rollouts touch the cluster.
+- [ ] Both business correctness verifier and broker operator are online.
 
-### 12.2. Rolling maintenance: một node mỗi lần
+### 12.2. Rolling Maintenance: Strictly One Node at a Time
 
-**Không** dừng node kế tiếp chỉ vì hai pod khác báo `Ready`. Trước từng bước:
+**Never** stop the next node merely because two other Pods report `Ready`. Prior to each node stop:
 
 ```bash
 rabbitmqctl cluster_status
@@ -819,134 +819,134 @@ rabbitmq-diagnostics alarms
 rabbitmq-queues quorum_status \
   --vhost orders-prod orders.created.q
 
-# Target node to be stopped: kiểm tra exit code
+# Target the exact node to stop; inspect exit code
 rabbitmq-diagnostics -n rabbit@rmq-a \
   check_if_node_is_quorum_critical
 ```
 
 Runbook:
 
-1. Preflight trên target node; nếu quorum-critical check fail, **STOP**.
-2. Nếu chạy Kubernetes/Cluster Operator: sử dụng quy trình Operator/StatefulSet đã phê duyệt, preStop quorum-aware, PodDisruptionBudget cho voluntary evictions và termination grace phù hợp; PDB **không** ngăn mọi node failure hoặc trực tiếp bảo vệ mọi StatefulSet rolling update.
-3. Nếu chạy VM/systemd: dùng RabbitMQ maintenance mode `rabbitmq-upgrade drain` theo runbook version, bảo đảm client reconnect và queue leader chuyển hợp lý trước stop.
-4. Dừng **một** broker node, hoàn thành OS/config operation, khởi động lại đúng node/data directory.
-5. Chờ quorum/replicas và app reconnect ổn định; quan sát confirm/ACK, memory/disk và replica sync.
-6. Lặp preflight cho node kế tiếp. Không dùng force-delete pod hoặc xóa PVC để vượt preStop đang đợi quorum.
+1. Run preflight on the target node; if `check_if_node_is_quorum_critical` fails, **STOP**.
+2. On Kubernetes / Cluster Operator: follow the approved Operator/StatefulSet procedure, quorum-aware `preStop` hooks, PodDisruptionBudget for voluntary evictions, and proper termination grace periods (noting PDBs do **not** block involuntary failures or protect every StatefulSet update automatically).
+3. On VMs / systemd: use `rabbitmq-upgrade drain` per your version's runbook so clients reconnect and queue leaders transfer cleanly before stopping.
+4. Stop **one** broker node, apply OS/config maintenance, and restart the same node/data directory.
+5. Wait for quorum/replica sync and client reconnects to stabilize; watch confirm/ACK rates, memory/disk, and sync status.
+6. Repeat preflight before the next node. Never force-delete Pods or wipe PVCs to bypass quorum `preStop` checks.
 
-### 12.3. Versioned topology migration
+### 12.3. Versioned Topology Migration
 
-Ví dụ muốn đổi `orders.created.q` từ classic sang quorum:
+For example, upgrading `orders.created.q` from classic to quorum:
 
 ```text
-V1 classic queue đang có backlog
+V1 classic queue holding live backlog
       |
       +-- CREATE orders.created.q.v2 type=quorum
-      +-- VERIFY queue v2/replicas/policy/ACL
-      +-- QUIESCE producer hoặc ROUTE new events to v2 theo plan
-      +-- MOVE V1 backlog (Shovel on-confirm hoặc bridge có confirms)
-      +-- RECONCILE event IDs, ready/unacked và DLQ
-      +-- CUTOVER consumer/publisher v2
-      +-- VERIFY SLO, data integrity
-      +-- RETIRE v1 sau retention + approval
+      +-- VERIFY queue v2 / replicas / policy / ACL
+      +-- QUIESCE producers or ROUTE new events to v2 per plan
+      +-- MOVE V1 backlog (Shovel on-confirm or confirming bridge)
+      +-- RECONCILE event IDs, ready/unacked, and DLQ
+      +-- CUTOVER v2 consumers/publishers
+      +-- VERIFY SLOs and data integrity
+      +-- RETIRE v1 after retention + approval
 ```
 
-`x-queue-type` là thuộc tính bất biến. Dù dùng Shovel `on-confirm`, duplicate vẫn có thể xảy ra; không xóa queue v1 khi chưa đối soát. Definitions export **không chứa message bodies**, nên không phải phương án rollback dữ liệu nếu đã delete v1.
+`x-queue-type` is immutable. Even using Shovel `on-confirm`, duplicates can still happen—never delete v1 until reconciliation finishes. Definitions exports **hold no message bodies**, so they cannot restore deleted v1 messages on rollback.
 
-### 12.4. Rollback không phải lúc nào cũng “đảo flag”
+### 12.4. Rollback Is Not Always Flipping a Flag
 
-| Thay đổi | Rollback đơn giản? | Lưu ý |
+| Change | Easy rollback? | Notes |
 | --- | --- | --- |
-| Sửa app routing key trước khi có traffic mới | Có thể | Verify bindings và event pending |
-| Thêm binding mới | Thường có thể unbind | Đã route thêm message thì cần xử lý duplicate/side effects |
-| Đổi TTL/DLX policy | Có thể đổi lại config | Message đã expired/dead-lettered không tự phục hồi |
-| Bắt đầu Shovel chuyển backlog | **Không đơn giản** | Source đã ACK một phần, event ở destination |
-| Quorum queue v2 đã xử lý business events | **Không đơn giản** | DB commits, dedup/replay reconciliation |
-| Xóa queue/vhost/PVC | **Có thể không thể** | Không có backup message thì dữ liệu đã mất |
-| Restart một node khỏe | Phụ thuộc quorum/replica | Không dừng tiếp nếu node trước chưa phục hồi |
+| App routing key edit before live traffic | Possible | Check bindings and pending events |
+| Adding a new binding | Usually unbindable | Any already-routed messages need duplicate/side-effect handling |
+| Altering TTL/DLX policy | Config reversible | Already expired/dead-lettered messages stay dead-lettered |
+| Starting a Shovel backlog migration | **Not trivial** | Source partially ACKed; events already moved to destination |
+| Live quorum queue v2 processing traffic | **Not trivial** | Business DB commits occurred; needs dedup/replay reconciliation |
+| Deleting queue / vhost / PVC | **Potentially impossible** | Without message backups, data is gone |
+| Restarting a healthy node | Depends on quorum/replicas | Never stop next node until prior node fully catches up |
 
-## 13. Game day: diễn tập sự cố trong staging có bằng chứng
+## 13. Game Days: Controlled Staging Chaos Drills with Evidence
 
-**Nguyên tắc:** Tất cả kịch bản phá lỗi phải chạy **staging lab riêng**, có rollback và snapshot dữ liệu thử. Không fault-inject node/disk/cert production trong lúc làm bài.
+**Rule:** Run all destructive tests in an **isolated staging lab** with rollback capability and test-data snapshots. Never inject node, disk, or certificate failures into production for practice.
 
-### 13.1. Mẫu test case áp dụng cho mọi bài diễn tập
+### 13.1. Test Case Template for Every Drill
 
 ```yaml
-# MẪU TÀI LIỆU DIỄN TẬP, KHÔNG PHẢI CẤU HÌNH RABBITMQ
+# DRILL TEMPLATE — NOT A RABBITMQ CONFIG FILE
 test_id: GD-01
 environment: staging
-owner: "<người phụ trách>"
-hypothesis: "<điều dự đoán sẽ xảy ra>"
+owner: "<responsible engineer>"
+hypothesis: "<explicit prediction>"
 preconditions:
-  - "Broker/cluster khỏe, không có dữ liệu thật"
-  - "Có synthetic events với eventId xác định"
+  - "Broker/cluster healthy; zero real customer data"
+  - "Synthetic events with known eventIds ready"
 action: "<fault injection / deployment switch>"
 expected:
-  - "<trạng thái message/routing/quorum>"
-  - "<behavior ứng dụng>"
+  - "<expected queue/routing/quorum state>"
+  - "<expected application behavior>"
 observations:
   - "<ready/unacked, confirms, ACK, DLQ>"
   - "<logs and dashboards>"
 decision: "PASS | FAIL | INCOMPLETE"
-cleanup: "<khôi phục lab, giữ bằng chứng>"
+cleanup: "<restore lab, archive evidence>"
 ```
 
-### 13.2. Bảng 10 kịch bản thực hành
+### 13.2. Ten Practical Game-Day Scenarios
 
-| Test | Kịch bản trong staging | Kỳ vọng/bằng chứng cần thu | Không được kết luận vội |
+| Test | Staging scenario | Expected outcome / evidence | Avoid premature conclusions |
 | --- | --- | --- | --- |
-| GD-01 | Publish tới exchange tên sai | `404 NOT_FOUND` đóng channel, outbox giữ event | Hàm Java không throw ngay ≠ publish thành công |
-| GD-02 | Exchange có nhưng thiếu binding, `mandatory=true` | `basic.return 312 NO_ROUTE`, channel còn sống | Publisher confirm ACK ≠ route thành công |
-| GD-03 | Dừng consumer group tạm thời | Ready tăng, consumer=0, outbox/publisher bình thường | Queue rỗng trước đó ≠ business đã xong |
-| GD-04 | Worker commit DB rồi crash trước `basicAck` | Redelivery same eventId, DB side effect chỉ một lần | Redelivered=false không chứng minh event chưa xử lý |
-| GD-05 | Poision message cố định | Message được reject/dead-letter, DLQ tăng có kiểm soát | Tăng DLQ không tự giải thích nguyên nhân |
-| GD-06 | Đặt prefetch từ 1 lên 10 khi workload chậm | Peak unacked tăng, fairness có thể đổi | Prefetch cao không tự làm số task thực thi song song tăng |
-| GD-07 | Dừng **một** RabbitMQ node trên cluster staging ba members, có quorum | Hai members còn majority; confirms/reconnect có thể gián đoạn ngắn | Pod Ready ≠ quorum member hoàn toàn synchronized |
-| GD-08 | Mô phỏng resource pressure trên **lab có giới hạn** hoặc tạo alert synthetic | Alert chuyển đúng on-call, publisher flow control được nhận biết | Không cố lấp đầy disk production để “chứng minh alarm” |
-| GD-09 | Đổi routing từ v1 sang v2 bằng feature flag | Event không mất, không routing double ngoài plan | Chỉ tăng ready ở v2 chưa chứng minh v1 đã drained |
-| GD-10 | Export/import definitions vào môi trường trống **riêng** | Topology có thể phục hồi; message bodies **không** có trong export | Definitions export không phải backup messages |
+| GD-01 | Publish to misspelled exchange | `404 NOT_FOUND` closes channel; outbox keeps event | Java method returning cleanly `≠` publish succeeded |
+| GD-02 | Exchange exists without binding (`mandatory=true`) | `basic.return 312 NO_ROUTE`; channel survives | Publisher confirm ACK `≠` message queued |
+| GD-03 | Pause consumer group temporarily | Ready grows, `consumers=0`, outbox/publishers unaffected | Prior empty queue `≠` business work done |
+| GD-04 | Worker commits DB then crashes before `basicAck` | Same `eventId` redelivers; DB applies effect once | `redelivered=false` never proves unseen before |
+| GD-05 | Permanent poison message | Message rejected/dead-lettered; controlled DLQ rise | Growing DLQ doesn't explain root cause alone |
+| GD-06 | Raise prefetch from 1 to 10 on slow workload | Peak unacked grows; dispatch fairness shifts | Higher prefetch alone doesn't multiply parallel execution |
+| GD-07 | Stop **one** node in 3-member staging quorum cluster | Remaining 2 hold majority; brief confirm/reconnect blip | Pod `Ready` `≠` quorum member fully synced |
+| GD-08 | Bounded resource pressure in **isolated lab** or synthetic alert | Alert routes to on-call; publisher flow control triggers | Never fill production disks "just to test alarms" |
+| GD-09 | Shift routing from v1 to v2 via feature flag | Zero lost events; no unintended double routing | Seeing ready rise on v2 doesn't prove v1 drained |
+| GD-10 | Export/import definitions into an **isolated** blank env | Topology recreates; message bodies are **absent** | Definitions export is not a message backup |
 
-### 13.3. Quy trình thực nghiệm chuẩn
+### 13.3. Standard Experimental Loop
 
-1. **Baseline:** ghi versions, topology, messages ready/unacked/DLQ, quorum, p95 confirm, ACK/s và business event lag.
-2. **Hypothesis:** viết rõ một điều cần chứng minh, ví dụ “worker crash trước ACK khiến job được redeliver”.
-3. **Inject:** chỉ thay đổi **một biến** mỗi lượt, trên staging.
-4. **Observe:** lưu time series và logs theo timestamp, correlationId/eventId.
-5. **Restore:** khôi phục worker/node/config an toàn, để queue và replica phục hồi đầy đủ.
-6. **Reconcile:** đối chiếu unique event IDs, DB state, publisher confirms và DLQ.
-7. **Judge:** PASS/FAIL/INCOMPLETE dựa trên tiêu chí, không chỉ “không thấy lỗi”.
-8. **Update:** bổ sung phát hiện vào ma trận sự cố, alert threshold và runbook.
+1. **Baseline:** capture versions, topology, ready/unacked/DLQ depths, quorum status, p95 confirm latency, ACK/s, and business lag.
+2. **Hypothesis:** write one concrete statement, e.g., "crashing worker before ACK triggers redelivery without duplicate DB commits".
+3. **Inject:** change **one variable** at a time in staging.
+4. **Observe:** archive time-series graphs and logs keyed by timestamp, `correlationId`/`eventId`.
+5. **Restore:** recover workers/nodes/config safely and wait for queues and replicas to catch up.
+6. **Reconcile:** verify unique `eventId`s, DB rows, publisher confirms, and DLQs.
+7. **Judge:** mark PASS/FAIL/INCOMPLETE strictly against criteria, never just "no errors popped up".
+8. **Update:** feed findings back into the incident matrix, alert thresholds, and runbooks.
 
-### 13.4. Tiêu chí PASS/FAIL cho toàn bài
+### 13.4. Overall PASS / FAIL Acceptance Criteria
 
-| Nhóm nghiệm thu | PASS khi | FAIL/INCOMPLETE khi |
+| Domain | PASS when | FAIL / INCOMPLETE when |
 | --- | --- | --- |
-| Topology | Sơ đồ khớp live inventory, owner/ACL rõ, queue/replicas đúng | Thiếu queue type, vhost, DLX, binding, owner |
-| Data integrity | Unique event IDs và DB side effects đối soát được | Missing events không giải thích được hoặc duplicate side effects |
-| Confirms/returns | Phân biệt ACK, NACK, UNKNOWN, NO_ROUTE, 404 | Coi `basicPublish` return là bằng chứng đã lưu |
-| Consumer | Manual ACK sau commit; redelivery idempotent | ACK trước commit hoặc retry không giới hạn |
-| Quorum/failover | Sau dừng một node staging còn majority, recovery đạt mục tiêu | Quorum mất, force recovery không có runbook |
-| DLQ | Poison messages nằm ở DLQ, có owner/replay gate | Purge/dead-letter loop không kiểm soát |
-| Monitoring | Alert fire, dashboard hiển thị đủ broker/app/business | Scrape thiếu mà vẫn kết luận “healthy” |
-| Runbooks | Preflight, action, STOP, verify, rollback rõ | Chỉ viết “restart” hoặc “xóa backlog” |
-| Security | Secret references/ACL/TLS chuẩn, không lộ credential | Tài liệu chứa passwords/keys hoặc yêu cầu tắt TLS |
-| Evidence | Có timestamps, versions, snapshots và reviewer | Chỉ tuyên bố PASS không có bằng chứng |
+| Topology | Diagrams match live inventory; owners/ACLs/queues/replicas accurate | Missing queue type, vhost, DLX, binding, or owner |
+| Data integrity | Unique `eventId`s and DB effects reconcile completely | Unexplained missing events or duplicate side effects |
+| Confirms / returns | Distinguishes ACK, NACK, UNKNOWN, NO_ROUTE, 404 | Treats `basicPublish` return as durable receipt |
+| Consumers | Manual ACK post-commit; idempotent redelivery | Pre-commit ACK or unbounded infinite retries |
+| Quorum / failover | Majority holds after single staging node stop; RTO met | Lost quorum or ad-hoc force recovery without runbook |
+| DLQ | Poison events quarantined in DLQ with owner/replay gates | Purging or infinite dead-letter loops |
+| Monitoring | Alerts fire; dashboards cover broker/app/business | Blind scrapes ignored while claiming "healthy" |
+| Runbooks | Clear preflight, actions, STOP gates, verification, rollback | Writes only "restart" or "clear backlog" |
+| Security | Secret references/ACLs/TLS sound; zero leaked secrets | Docs contain passwords/keys or tell operators to disable TLS |
+| Evidence | Timestamps, versions, snapshots, and reviewer listed | Marked PASS with zero supporting evidence |
 
-## 14. Bài tập bàn giao: cho một đội không tham gia xây dựng
+## 14. Handover Exercise: Transferring to an Unfamiliar Team
 
-Một tài liệu vận hành được đánh giá tốt nhất bằng việc **người khác dùng được mà không cần tác giả giải thích miệng**.
+Operational documentation proves its worth when **someone outside the authoring team can run it without verbal walkthroughs**.
 
-### 14.1. Tổ chức buổi handover 45–60 phút
+### 14.1. Running a 45–60 Minute Handover Session
 
-- **10 phút:** trình bày topology message flow, exchange/binding/queue/replicas và event contract.
-- **10 phút:** chạy read-only inventory; người nhận tìm đúng vhost, queue depth, policies và DLQ.
-- **10 phút:** đưa một incident giả lập “publisher NO_ROUTE”; người nhận chỉ ra nguyên nhân, runbook và cách bảo vệ outbox.
-- **10 phút:** đưa incident “worker crash sau commit trước ACK”; người nhận giải thích redelivery/idempotency và hậu kiểm DB.
-- **10 phút:** thực hành phát hiện một node quorum-critical, quyết định **STOP maintenance**.
-- **5–10 phút:** ghi gap, người chịu trách nhiệm và ngày cập nhật.
+- **10 min:** walk through message flow topology, exchanges/bindings/queues/replicas, and event contracts.
+- **10 min:** run read-only inventory commands; the receiving team locates vhosts, depths, policies, and DLQs.
+- **10 min:** simulate a "publisher NO_ROUTE" incident; the receiving team diagnoses root cause, chooses the runbook, and protects the outbox.
+- **10 min:** walk through "worker crash after commit before ACK"; the receiving team explains redelivery/idempotency and DB verification.
+- **10 min:** practice detecting a quorum-critical node and issuing **STOP maintenance**.
+- **5–10 min:** log gaps, owners, and next review dates.
 
-**Không cung cấp mật khẩu thật trong buổi bàn giao.** Người nhận truy cập qua RBAC/secret manager hoặc dùng môi trường lab đã tách biệt.
+**Never hand over raw production passwords during onboarding.** Receiving operators authenticate via RBAC / secret managers or use an isolated lab.
 
-### 14.2. Mẫu phiếu ký nhận tài liệu
+### 14.2. Handover Sign-Off Sheet Template
 
 ```text
 Document revision:                   ____________
@@ -964,123 +964,123 @@ Approved for handover?               YES / NO
 Ticket / link to evidence:           ____________
 ```
 
-Chỉ đánh dấu **“Approved”** sau khi cả **service owner** và **broker/on-call owner** đồng ý phạm vi và trách nhiệm. Nếu thiếu quyền xem logs/metrics hoặc chưa rõ cách phục hồi dữ liệu, bàn giao phải ghi **BLOCKED** kèm owner để khắc phục.
+Mark **"Approved"** only once both the **service owner** and **broker/on-call owner** agree on scope and responsibilities. If log/metric access is missing or data recovery steps remain unclear, mark handover **BLOCKED** with an assigned remediation owner.
 
-## 15. Kiểm tra kiến thức cuối bài
+## 15. End-of-Lesson Knowledge Check
 
-**Câu 1.** Một queue có `consumers=0` nhưng vẫn có 25 message trong DLQ. Có phải tài nguyên không còn dùng?
+**Q1.** A DLQ shows `consumers=0` yet holds 25 messages. Does that mean the resource is abandoned?
 
-> **Không.** DLQ có thể cố ý chờ xử lý thủ công. Cần data owner/retention/replay procedure trước khi quyết định xóa.
+> **No.** DLQs often intentionally await manual inspection. Always involve the data owner and follow retention/replay policies before deleting.
 
-**Câu 2.** Đã bật publisher confirms, không cần `mandatory/basic.return` nữa?
+**Q2.** Since publisher confirms are enabled, is `mandatory/basic.return` redundant?
 
-> **Sai.** Broker có thể confirm publication unroutable. `basic.return` giúp phát hiện `312 NO_ROUTE` khi exchange tồn tại mà không route được.
+> **False.** A broker can confirm an unroutable publication. `basic.return` catches `312 NO_ROUTE` when the exchange exists yet routes nowhere.
 
-**Câu 3.** Có ba nodes trong RabbitMQ cluster, nên mọi quorum queue chắc chắn chịu được mất một node?
+**Q3.** Our RabbitMQ cluster has three nodes, so every quorum queue automatically survives losing one node, right?
 
-> **Chưa đủ thông tin.** Cần xác nhận **replica set** của từng queue, members online và majority; số cluster nodes không tự quyết định queue membership.
+> **Insufficient information.** Check each queue's **replica set**, online members, and majority—cluster node count does not dictate individual queue membership.
 
-**Câu 4.** Dùng `basicNack(requeue=true)` 50 lần với quorum queue RabbitMQ 4.4, delivery-limit mặc định 20 tự bảo đảm vào DLQ?
+**Q4.** Calling `basicNack(requeue=true)` 50 times on a RabbitMQ 4.4 quorum queue with default delivery-limit 20 guarantees automatic DLQ routing?
 
-> **Không.** Từ RabbitMQ 4.3, explicit `basic.nack` requeue không làm tăng delivery-count theo semantics mới; phải có retry budget/backoff riêng, hoặc chọn chính sách khác đã kiểm chứng.
+> **No.** Since RabbitMQ 4.3, explicit `basic.nack` requeue no longer increments `delivery-count` under updated semantics; maintain explicit retry budgets/backoff or verified alternatives.
 
-**Câu 5.** Vì sao policy `dead-letter-strategy=at-least-once` không thể bật tùy ý cho mọi queue?
+**Q5.** Why shouldn't `dead-letter-strategy=at-least-once` simply be flipped on for every queue?
 
-> Nó áp dụng trong các điều kiện nhất định của quorum source queue, cần phối hợp overflow và resource headroom. Destination không confirm có thể khiến source giữ dead-letter messages, áp lực tăng và transfer vẫn có thể duplicate.
+> It applies under specific quorum-queue prerequisites requiring matching overflow policies and resource headroom. Unconfirmed transfers force source queues to buffer dead-letter records, raising memory/disk pressure and risking duplicates.
 
-**Câu 6.** Export definitions có đủ để phục hồi backlog 100.000 messages sau khi xóa queue?
+**Q6.** Can exporting definitions restore a 100,000-message backlog after deleting a queue?
 
-> **Không.** Export definitions lưu topology/config, **không** chứa message bodies. Cần nguồn replay/backup data được kiểm chứng.
+> **No.** Definitions capture topology and configuration, **not** message bodies. You need verified replay sources or message backups.
 
-**Câu 7.** Node A đang quorum-critical và runbook bảo trì định dừng A để upgrade. Xử lý?
+**Q7.** Node A checks out as quorum-critical right before a planned upgrade restart. What do you do?
 
-> **STOP**. Phục hồi replica/majority trước, đánh giá lại ở target node. Không force-delete Pod hoặc reset node để vượt kiểm tra.
+> **STOP**. Restore missing replicas/majority first and re-verify on the target node. Never force-delete Pods or reset nodes to bypass safety checks.
 
-**Câu 8.** Sau incident, `messages_ready=0` nhưng `messages_unacknowledged=200`. Có thể xác nhận backlog cleared không?
+**Q8.** After an incident, `messages_ready=0` while `messages_unacknowledged=200`. Is the backlog cleared?
 
-> **Không.** Vẫn còn 200 deliveries chưa ACK. Cần chờ ACK/commit hoặc xử lý recovery, không chỉ dựa ready count.
+> **No.** 200 deliveries remain unacknowledged. Wait for ACKs/commits or inspect worker recovery instead of checking `ready` alone.
 
-**Câu 9.** Khi on-call thấy broker memory alarm, việc đầu tiên nên làm là nâng watermark sát memory limit?
+**Q9.** Seeing a broker memory alarm on call, should your first move be raising the watermark close to the memory limit?
 
-> **Không.** Xác định node, footprint, connection count, ready/unacked và cgroup headroom; giảm ingress/tăng capacity đúng nút cổ chai.
+> **No.** Identify the affected node, memory footprint, connections, ready/unacked counts, and cgroup headroom; relieve the bottleneck via ingress caps or capacity upgrades.
 
-**Câu 10.** Vì sao runbook phải ghi cả `STOP/rollback condition`?
+**Q10.** Why must runbooks specify `STOP / rollback conditions`?
 
-> Để người vận hành biết **khi nào không được tiếp tục**. Một thao tác có thể gây mất quorum, xóa dữ liệu hoặc tăng duplicate dù các lệnh đều chạy thành công.
+> So operators know **when to stop advancing**. Commands can succeed syntactically while silently breaking quorum, deleting messages, or multiplying duplicates.
 
-**Câu 11.** Hai workers xử lý cùng một queue có bảo đảm mỗi event chỉ gây một DB transaction không?
+**Q11.** Two workers consuming the same queue guarantee each event triggers at most one DB transaction?
 
-> **Không tự động.** Delivery thường tới một consumer tại một thời điểm, nhưng redelivery/retry có thể dẫn tới xử lý lại. Cần idempotency theo eventId trong DB.
+> **Not automatically.** Each delivery normally goes to one consumer, yet redeliveries and retries still repeat processing—enforce DB idempotency on `eventId`.
 
-**Câu 12.** Có thể đánh giá hoàn thiện tài liệu chỉ bằng việc đầy đủ sơ đồ và bảng lệnh không?
+**Q12.** Are neat diagrams and command tables enough to consider operational docs complete?
 
-> **Chưa.** Cần owner, version, nguồn sự thật, test evidence, quyền truy cập, runbook khả thi, rollback và một đội khác xác nhận có thể sử dụng.
+> **Not yet.** You also need clear owners, versions, sources of truth, test evidence, verified access paths, runnable recovery/rollback procedures, and sign-off from a separate team.
 
-### Bài thực hành mở rộng — tự chấm theo thang 100
+### Extended Practice — 100-Point Self-Scoring Rubric
 
-| Tiêu chí | Điểm tối đa |
+| Criterion | Max points |
 | --- | ---: |
-| Topology as-built đầy đủ exchange/queue/binding/replica/vhost | 20 |
-| Owner, ACL, source of truth, message contract | 15 |
-| Xác định publisher confirms, consumer ACK, retry/DLQ, idempotency | 15 |
-| Ma trận sự cố có triage, evidence, severity, STOP | 20 |
-| Runbooks có preflight, safe action, verify, rollback | 15 |
-| Game day có PASS/FAIL và bằng chứng đối soát | 10 |
-| Handover, ownership và review cadence | 5 |
-| **Tổng** | **100** |
+| Complete as-built topology (exchanges/queues/bindings/replicas/vhosts) | 20 |
+| Ownership, ACLs, sources of truth, message contracts | 15 |
+| Explicit publisher confirms, consumer ACK, retry/DLQ, idempotency boundaries | 15 |
+| Incident matrix with triage, evidence, severity, STOP gates | 20 |
+| Runbooks with preflight, safe actions, verify, rollback | 15 |
+| Staging game days with PASS/FAIL verdicts and reconciliation evidence | 10 |
+| Handover, ownership, and review cadence | 5 |
+| **Total** | **100** |
 
-**Gợi ý nghiệm thu:** từ **85/100** và **không** có lỗi chặn về data integrity/security/quorum/rollback mới đề xuất bàn giao. Đây chỉ là **rubric đào tạo**, không phải chứng nhận production từ RabbitMQ.
+**Acceptance benchmark:** **85/100** or above with **zero** unaddressed blockers across data integrity, security, quorum, or rollback before handover. This is a **training rubric**, not an official RabbitMQ certification.
 
-## 16. Checklist cuối cùng và lịch bảo trì tài liệu
+## 16. Final Checklist and Documentation Maintenance Schedule
 
-### 16.1. Checklist trước khi đóng bài
+### 16.1. Pre-Completion Checklist
 
-- [ ] Có tài liệu định danh cluster, vhost, RabbitMQ version, owner, link dashboard/alerts.
-- [ ] Sơ đồ luồng xử lý bao gồm publisher, exchange, routing key, main queue, workers, DLX/DLQ.
-- [ ] Sơ đồ node/zone/PVC, queue type và replica membership được kiểm chứng từ runtime.
-- [ ] Resource inventory có name, type, durable, binding, policy, user/permission và nguồn cấu hình.
-- [ ] Publisher contract có outbox, mandatory returns, correlated confirms và cách xử lý UNKNOWN.
-- [ ] Consumer contract có manual ACK sau DB commit, prefetch và idempotency theo eventId.
-- [ ] Retry có backoff, attempt budget, DLQ owner; không NACK-requeue vô hạn.
-- [ ] Quorum delivery-limit/DLX strategy được ghi theo version và policy hiệu lực.
-- [ ] SLO, resource limits/headroom, backlog recovery time và failover capacity có số đo.
-- [ ] Dashboard có queue ready/unacked, consumers, ACK/redelivery/DLQ, confirms và node alarms.
-- [ ] Incident matrix gồm 404/312/403/406, consumer, retry/DLQ, resource alarms, quorum, TLS và FD.
-- [ ] Runbooks ghi lệnh read-only, preflight, người duyệt tác động, STOP/verify/rollback.
-- [ ] Game day staging có bằng chứng và kết luận, không fault-inject production.
-- [ ] Handover được on-call/owner phê duyệt; không để secret/PII trong tài liệu.
-- [ ] Lịch review và người chịu trách nhiệm được ghi rõ.
+- [ ] Identifies cluster, vhost, RabbitMQ version, owners, dashboards, and alert channels.
+- [ ] Message-flow diagram covers publishers, exchanges, routing keys, main queues, workers, and DLX/DLQs.
+- [ ] Node/zone/PVC diagram, queue types, and replica memberships verified against live runtime.
+- [ ] Resource inventory lists names, types, durability, bindings, policies, users/permissions, and sources of truth.
+- [ ] Publisher contract defines outbox, mandatory returns, correlated confirms, and UNKNOWN handling.
+- [ ] Consumer contract defines manual ACK post-commit, prefetch, and `eventId` idempotency.
+- [ ] Retries use backoff, attempt limits, and DLQ ownership—never infinite NACK-requeues.
+- [ ] Quorum delivery-limit and DLX strategies match live version and effective policies.
+- [ ] SLOs, resource limits/headroom, drain times, and failover capacity backed by calculations/tests.
+- [ ] Dashboards track ready/unacked, consumers, ACK/redelivery/DLQ rates, confirms, and node alarms.
+- [ ] Incident matrix covers 404/312/403/406, hung consumers, retry/DLQ, alarms, quorum loss, TLS, and FDs.
+- [ ] Runbooks include read-only commands, preflight, approvers, and STOP/verify/rollback rules.
+- [ ] Staging game days include evidence and verdicts—zero production chaos injection.
+- [ ] Handover signed by on-call and service owners; zero secrets or PII in docs.
+- [ ] Review cadence and accountable maintainers recorded explicitly.
 
-### 16.2. Khi nào phải cập nhật tài liệu?
+### 16.2. When Must Documentation Be Updated?
 
-| Sự kiện | Điều cần sửa |
+| Trigger event | Required updates |
 | --- | --- |
-| Thêm/bớt queue/exchange/binding | Sơ đồ topology, inventory, route matrix và owner |
-| Chuyển classic → quorum hoặc đổi replica count | Queue semantics, quorum health check, capacity/runbook |
-| Đổi publisher/consumer Java/Spring AMQP version | Confirm/return/ACK/recovery behaviors đã kiểm thử |
-| Thay vhost/user/TLS/ACL | Security matrix, connection endpoints, secret references |
-| Thay DLX, delivery limit hoặc retry | Error policy, DLQ ownership, game day và incident matrix |
-| Thay Kubernetes Operator/VM/node storage | Rolling upgrade, PDB/preStop, data directory/PVC recovery |
-| Thay SLO/retention/prefetch/concurrency | Capacity, alert thresholds và data processing contract |
-| Mỗi incident P0/P1 | RCA findings, test tái hiện, prevention action và version mới |
-| Định kỳ mỗi quý (ví dụ) | Rà runtime drift, runbook ownership, hết hạn certificates, dashboard |
+| Adding/removing queues, exchanges, or bindings | Topology diagrams, inventory, routing tables, ownership |
+| Switching classic → quorum or changing replicas | Queue semantics, quorum health checks, sizing/runbooks |
+| Upgrading Java / Spring AMQP / RabbitMQ versions | Tested confirm/return/ACK/recovery behaviors |
+| Changing vhosts, users, TLS, or ACLs | Security matrix, connection endpoints, secret refs |
+| Adjusting DLX, delivery limits, or retries | Error policy, DLQ ownership, game days, incident matrix |
+| Modifying Kubernetes Operator, VMs, or node disks | Rolling upgrades, PDB/`preStop`, PVC/data dir recovery |
+| Changing SLOs, retention, prefetch, or concurrency | Capacity sizing, alert thresholds, processing contracts |
+| After any P0/P1 incident | RCA findings, reproducer tests, preventive fixes, version bump |
+| Quarterly scheduled review (example) | Runtime drift checks, runbook ownership, cert expiries, dashboards |
 
-**Ghi nhớ:** Tài liệu topology là **bản đồ hệ thống**, ma trận sự cố là **cách suy luận khi có triệu chứng**, còn runbook là **quy trình hành động có kiểm chứng**. Bộ ba chỉ thật sự hữu ích khi phản ánh trạng thái broker đang chạy, có owner và bằng chứng, bảo vệ publisher confirms/consumer ACK/DB commit, tôn trọng quorum, và nói rõ **khi nào phải dừng thay đổi** để tránh mất dữ liệu.
+**Key takeaway:** Topology docs are your **system map**, the incident matrix guides **symptom diagnosis**, and runbooks provide **verified execution paths**. Together they work only when kept faithful to live broker state, backed by owners and evidence, guarding confirms/ACKs/DB commits, respecting quorum math, and stating **exact STOP points** to prevent data loss.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): capacity, cluster, limits, backup/security và day-two operations.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): health stages, node/queue metrics, broker diagnostics.
-- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `/metrics`, `/metrics/detailed` và queue metric families.
-- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): UI/HTTP API, vhost/queue/exchange inventory.
-- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): queue/exchange/binding details và node status.
-- [RabbitMQ — Schema Definitions Export and Import](https://www.rabbitmq.com/docs/definitions): export topology, giới hạn definitions và thông tin nhạy cảm.
-- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): pending/unknown publish, manual ACK/NACK, redelivery.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft, delivery-limit, `basic.nack` từ 4.3 và at-least-once DLX điều kiện.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX, routing, dead-letter conditions và policy.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): per-consumer limits, `global=false` và khác biệt 4.3.
-- [RabbitMQ — Resource Alarms](https://www.rabbitmq.com/docs/alarms): memory/disk alarm và publisher backpressure.
-- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): network partitions và quorum member health.
-- [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): rolling upgrades, quorum-critical checks, graceful maintenance.
-- [RabbitMQ — rabbitmqctl CLI](https://www.rabbitmq.com/docs/man/rabbitmqctl.8) và [rabbitmq-diagnostics CLI](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): cấu hình/trạng thái và lệnh read-only.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): RabbitTemplate, @RabbitListener, channel management, confirmations và error handling.
+- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): capacity, clustering, limits, backup/security, and day-two operations.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): health stages, node/queue metrics, and broker diagnostics.
+- [RabbitMQ — Monitoring with Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): `/metrics`, `/metrics/detailed`, and queue metric families.
+- [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): UI/HTTP API and vhost/queue/exchange inventory.
+- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): queue/exchange/binding details and node status.
+- [RabbitMQ — Schema Definitions Export and Import](https://www.rabbitmq.com/docs/definitions): exporting topology, definition limits, and sensitive fields.
+- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): pending/unknown publishes, manual ACK/NACK, and redeliveries.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft, delivery limits, `basic.nack` changes in 4.3, and conditional at-least-once DLX.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): DLX, routing, dead-letter conditions, and policies.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): per-consumer limits, `global=false`, and 4.3 differences.
+- [RabbitMQ — Resource Alarms](https://www.rabbitmq.com/docs/alarms): memory/disk alarms and publisher backpressure.
+- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): network partitions and quorum member health.
+- [RabbitMQ — Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade): rolling upgrades, quorum-critical checks, and graceful maintenance.
+- [RabbitMQ — rabbitmqctl CLI](https://www.rabbitmq.com/docs/man/rabbitmqctl.8) and [rabbitmq-diagnostics CLI](https://www.rabbitmq.com/docs/man/rabbitmq-diagnostics.8): configuration/status and read-only diagnostics.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `RabbitTemplate`, `@RabbitListener`, channel management, confirmations, and error handling.

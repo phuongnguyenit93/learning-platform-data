@@ -1,259 +1,259 @@
-# Mối liên hệ giữa sẵn sàng vận hành, độ tin cậy và trải nghiệm người dùng
+# Relationships between operational readiness, reliability, and user experience
 
-Một dịch vụ có thể chạy thành công trên môi trường production nhưng vẫn chưa sẵn sàng để được vận hành. Ví dụ, API trả về mã HTTP 200 trong thử nghiệm nhưng không ai chịu trách nhiệm khi nó lỗi; dashboard có nhiều biểu đồ nhưng không phát hiện được người dùng không thể hoàn tất giao dịch; nhóm phát triển triển khai được phiên bản mới nhưng chưa có cách quay lui an toàn. Những khoảng trống đó thường xuất hiện khi đội ngũ chỉ đánh giá chức năng và hạ tầng mà chưa xem xét toàn bộ khả năng vận hành dịch vụ.
+A service can run successfully in production and still not be ready for operations. For instance, an API returns HTTP 200 during testing yet nobody is accountable when it fails; dashboards contain many charts yet fail to detect that users cannot complete transactions; the development team can deploy a new version yet lacks a safe rollback path. Such gaps commonly appear when teams evaluate only functionality and infrastructure without examining overall service operability.
 
-Trong module **DEVOPS_RELIABILITY_OPERATIONS_OPERATIONAL_READINESS**, trọng tâm là đánh giá mức sẵn sàng vận hành của dịch vụ trước khi đưa vào production: từ quyền sở hữu, SLI/SLO và năng lực hệ thống đến cảnh báo, runbook và ứng phó sự cố. Bài học này giải thích cách ba khái niệm **sẵn sàng vận hành**, **độ tin cậy** và **trải nghiệm người dùng** liên kết với nhau, cũng như cách dùng bằng chứng trong Operational Readiness Review (ORR) để quyết định triển khai và bàn giao an toàn.
+Within the **DEVOPS_RELIABILITY_OPERATIONS_OPERATIONAL_READINESS** module, the focus is evaluating a service's operational readiness before introducing it to production: from ownership, SLIs/SLOs, and system capacity to alerting, runbooks, and incident response. This lesson explains how the three concepts—**operational readiness**, **reliability**, and **user experience**—connect to one another, as well as how to use evidence in an Operational Readiness Review (ORR) to make safe deployment and handover decisions.
 
-## 1. Ba khái niệm có vai trò khác nhau
+## 1. Three concepts with distinct roles
 
-### Sẵn sàng vận hành
+### Operational readiness
 
-Sẵn sàng vận hành (operational readiness) là mức độ một dịch vụ và đội ngũ phụ trách có thể đưa dịch vụ vào hoạt động, theo dõi, hỗ trợ, xử lý lỗi và khôi phục dịch vụ một cách có kiểm soát. Đây là năng lực tổng hợp của con người, quy trình và kỹ thuật.
+Operational readiness is the degree to which a service and its responsible team can put the service into operation, monitor it, support it, handle errors, and recover it in a controlled manner. It is a combined capability of people, processes, and technology.
 
-Một dịch vụ sẵn sàng vận hành cần có ít nhất:
+An operationally ready service requires at least:
 
-- **Quyền sở hữu rõ ràng:** biết đội ngũ nào chịu trách nhiệm, ai trực hỗ trợ, liên hệ ở đâu và ai có quyền đưa ra quyết định khi có sự cố.
-- **Mục tiêu vận hành có thể đo lường:** xác định hành trình người dùng quan trọng, SLI để đo chất lượng và SLO để đặt mục tiêu.
-- **Năng lực hệ thống phù hợp:** hiểu giới hạn tải, dung lượng, phụ thuộc, hành vi khi quá tải và phương án mở rộng.
-- **Khả năng quan sát và cảnh báo:** thu thập tín hiệu đủ để nhận biết tác động đến người dùng, phát hiện xu hướng suy giảm và gọi đúng người xử lý.
-- **Cách xử lý và khôi phục đã được chuẩn bị:** runbook, quy trình ứng phó sự cố, triển khai, quay lui, sao lưu và phục hồi có thể thực hiện được.
+- **Clear ownership:** knowing which team is accountable, who is on call for support, where to reach them, and who holds decision-making authority during incidents.
+- **Measurable operational goals:** identifying critical user journeys, SLIs to measure quality, and SLOs to set targets.
+- **Appropriate system capacity:** understanding load limits, capacity, dependencies, overload behavior, and scaling options.
+- **Observability and alerting:** collecting sufficient signals to recognize user impact, detect degradation trends, and page the right responders.
+- **Prepared handling and recovery:** executable runbooks, incident response procedures, deployment, rollback, backup, and recovery.
 
-Sẵn sàng vận hành không phải một thuộc tính có thể xác nhận vĩnh viễn tại ngày go-live. Nó thay đổi khi lưu lượng, kiến trúc, phụ thuộc, đội ngũ hoặc mức độ quan trọng của dịch vụ thay đổi.
+Operational readiness is not an attribute confirmed permanently on go-live day. It changes as traffic, architecture, dependencies, teams, or service criticality change.
 
-### Độ tin cậy
+### Reliability
 
-Độ tin cậy (reliability) mô tả khả năng dịch vụ thực hiện đúng chức năng đã cam kết trong những điều kiện sử dụng dự kiến và trong khoảng thời gian cần thiết. Người dùng thường cảm nhận độ tin cậy qua việc họ có hoàn thành được công việc hay không, kết quả có chính xác không, thao tác có phản hồi đủ nhanh không và dịch vụ có phục hồi hợp lý khi xảy ra lỗi không.
+Reliability describes a service's ability to perform its committed functions accurately under expected operating conditions and for the required duration. Users typically perceive reliability through whether they can complete their tasks, whether results are accurate, whether interactions respond quickly enough, and whether the service recovers reasonably when errors occur.
 
-Độ tin cậy vì vậy rộng hơn trạng thái “máy chủ đang chạy”. Một trang chủ vẫn tải được nhưng chức năng thanh toán liên tục thất bại thì dịch vụ vẫn đang có vấn đề về độ tin cậy. Tương tự, một yêu cầu trả về thành công nhưng ghi sai dữ liệu cũng là lỗi đối với người dùng.
+Reliability is therefore broader than "the server is running." If a homepage loads while checkout consistently fails, the service still has a reliability issue. Similarly, a request returning success while writing incorrect data is also a failure to the user.
 
-Đội ngũ thường biểu diễn độ tin cậy bằng các chỉ số mức dịch vụ:
+Teams commonly express reliability through service-level metrics:
 
-- **SLI (Service Level Indicator):** chỉ số đo một khía cạnh cụ thể của dịch vụ, chẳng hạn tỷ lệ giao dịch thành công, độ trễ hoặc độ mới của dữ liệu.
-- **SLO (Service Level Objective):** mục tiêu nội bộ cho một SLI trong một cửa sổ thời gian xác định.
-- **SLA (Service Level Agreement):** cam kết dịch vụ với khách hàng hoặc đối tác, thường gắn với điều khoản và hệ quả khi không đạt cam kết.
-- **Error budget:** phần sai lệch được phép theo SLO. Nếu SLO cho phép một tỷ lệ lỗi nhất định, error budget giúp nhóm cân bằng tốc độ thay đổi với mức độ ổn định.
+- **SLI (Service Level Indicator):** a metric measuring a specific aspect of the service, such as transaction success rate, latency, or data freshness.
+- **SLO (Service Level Objective):** an internal target for an SLI over a defined time window.
+- **SLA (Service Level Agreement):** a service commitment to customers or partners, typically tied to terms and consequences if unmet.
+- **Error budget:** the allowable deviation under the SLO. If an SLO permits a certain error rate, the error budget helps the team balance velocity of change with stability.
 
-SLI và SLO cần phản ánh điều người dùng cần đạt được. CPU, bộ nhớ, số pod hay số lần restart hữu ích để chẩn đoán nguyên nhân, nhưng riêng chúng không chứng minh người dùng đang có trải nghiệm tốt.
+SLIs and SLOs must reflect what users need to achieve. CPU, memory, pod counts, or restart counts are useful for root-cause diagnosis, but on their own they do not prove users are having a good experience.
 
-### Trải nghiệm người dùng
+### User experience
 
-Trải nghiệm người dùng (user experience, UX) là cách người dùng cảm nhận và hoàn thành mục tiêu khi tương tác với sản phẩm. UX chịu ảnh hưởng của nhiều yếu tố như tính dễ hiểu, khả năng tiếp cận, thiết kế luồng thao tác, nội dung, tính chính xác và độ tin cậy của dịch vụ.
+User experience (UX) is how users perceive and accomplish their goals when interacting with a product. UX is shaped by many factors such as clarity, accessibility, workflow design, content, accuracy, and service reliability.
 
-Độ tin cậy là nền tảng quan trọng của UX, nhưng không phải toàn bộ UX. Một dịch vụ luôn sẵn sàng vẫn có thể khó sử dụng; một luồng thao tác được thiết kế tốt vẫn gây thất vọng nếu thường xuyên mất dữ liệu hoặc phản hồi chậm. Khi đo lường, cần kết hợp tín hiệu kỹ thuật với kết quả của hành trình người dùng.
+Reliability is a critical foundation of UX, though not the entirety of UX. A highly available service can still be hard to use; a well-designed workflow still frustrates users if data is frequently lost or responses are slow. When measuring, combine technical signals with user journey outcomes.
 
-## 2. Độ tin cậy phải được nhìn từ hành trình người dùng
+## 2. Reliability must be viewed from the user journey
 
-Để đánh giá đúng độ tin cậy, hãy bắt đầu bằng câu hỏi: người dùng đang cố hoàn thành việc gì? Sau đó phân rã hành trình thành các bước và xác định bước nào là thiết yếu.
+To evaluate reliability accurately, start by asking: what is the user trying to accomplish? Then break the journey into steps and identify which steps are essential.
 
-Ví dụ, với hành trình đặt hàng:
+For example, in an ordering journey:
 
-1. Người dùng mở trang sản phẩm.
-2. Thêm sản phẩm vào giỏ.
-3. Nhập địa chỉ giao hàng.
-4. Thanh toán.
-5. Nhận xác nhận đơn hàng.
+1. User opens the product page.
+2. Adds product to cart.
+3. Enters shipping address.
+4. Pays.
+5. Receives order confirmation.
 
-Nếu chỉ đo thời gian phản hồi của trang chủ, nhóm có thể bỏ sót lỗi ở bước thanh toán hoặc việc đơn hàng đã thanh toán nhưng không được tạo. Các SLI nên bao phủ những kết quả quan trọng của hành trình, ví dụ:
+If the team measures only homepage response times, they may miss failures at checkout or cases where an order is paid for but never created. SLIs should cover key outcomes of the journey, for example:
 
-| Khía cạnh | SLI có thể dùng | Tác động người dùng |
+| Aspect | Usable SLIs | User impact |
 |---|---|---|
-| Thành công | Tỷ lệ phiên hoặc giao dịch hoàn tất hợp lệ | Người dùng có hoàn thành mục tiêu hay không |
-| Độ trễ | Phân vị p95 hoặc p99 của thời gian hoàn tất thao tác | Người dùng phải chờ bao lâu; một nhóm nhỏ có bị chậm nghiêm trọng không |
-| Tính chính xác | Tỷ lệ kết quả hoặc bản ghi được xác nhận là đúng | Người dùng có nhận đúng kết quả và dữ liệu hay không |
-| Tính sẵn sàng | Tỷ lệ thời gian hoặc yêu cầu mà chức năng thiết yếu có thể phục vụ | Người dùng có thể truy cập chức năng khi cần hay không |
-| Độ mới dữ liệu | Tuổi của dữ liệu tại thời điểm được hiển thị hoặc xử lý | Người dùng có đang quyết định dựa trên dữ liệu lỗi thời hay không |
+| Success | Ratio of valid sessions or transactions completed successfully | Whether users accomplish their goal |
+| Latency | p95 or p99 percentile of operation completion time | How long users must wait; whether a subset experiences severe slowness |
+| Correctness | Ratio of results or records verified as accurate | Whether users receive the right outcomes and data |
+| Availability | Percentage of time or requests where essential functionality can serve | Whether users can access the feature when needed |
+| Data freshness | Age of data at the time it is displayed or processed | Whether users make decisions based on stale data |
 
-Không phải dịch vụ nào cũng cần mọi loại SLI. Hãy chọn một số chỉ số gắn trực tiếp với hành trình quan trọng, có định nghĩa rõ ràng, đo được ổn định và có thể dẫn đến hành động.
+Not every service needs every type of SLI. Select a handful of metrics directly tied to critical journeys, with clear definitions, stable measurability, and actionable value.
 
-### Từ SLI đến SLO
+### From SLI to SLO
 
-Giả sử nhóm vận hành một dịch vụ đặt hàng. Một SLI có thể được định nghĩa như sau:
+Suppose a team operates an ordering service. An SLI might be defined as:
 
-**Tỷ lệ hoàn tất đặt hàng = số lượt đặt hàng hợp lệ được xác nhận thành công / tổng số lượt đặt hàng hợp lệ được gửi đến dịch vụ.**
+**Order completion rate = number of valid orders confirmed successfully / total valid orders submitted to the service.**
 
-Nhóm có thể đặt một SLO minh họa là ít nhất 99,9% lượt đặt hàng hợp lệ được xác nhận thành công trong cửa sổ 30 ngày. Con số này chỉ là ví dụ; mục tiêu thực tế phải dựa trên mức độ quan trọng của hành trình, kỳ vọng người dùng, chi phí để đạt mục tiêu và khả năng của hệ thống.
+The team might set an illustrative SLO of at least 99.9% of valid orders confirmed successfully within a 30-day window. This number is only an example; actual targets must be based on journey criticality, user expectations, cost to achieve the target, and system capability.
 
-Định nghĩa SLI cần ghi rõ mẫu số, điều kiện loại trừ và điểm bắt đầu/kết thúc phép đo. Chẳng hạn, một lượt người dùng tự hủy trước khi gửi yêu cầu có thể được xử lý khác với một yêu cầu đã gửi nhưng thất bại do dịch vụ. Nếu định nghĩa không rõ, nhóm có thể báo cáo một tỷ lệ đẹp nhưng không phản ánh trải nghiệm thật.
+An SLI definition must specify the denominator, exclusion criteria, and measurement start/end points. For instance, a user canceling before submitting a request can be treated differently from a submitted request that fails due to the service. Without clear definitions, a team may report attractive percentages that do not reflect real experience.
 
-SLO cũng nên được xem cùng error budget. Khi dịch vụ tiêu thụ error budget nhanh, nhóm có thể giảm rủi ro thay đổi, ưu tiên khắc phục nguyên nhân gây lỗi hoặc tăng năng lực trước khi tiếp tục phát hành tính năng. Khi còn đủ ngân sách và các tín hiệu ổn định, nhóm có thêm cơ sở để thực hiện thay đổi có kiểm soát.
+SLOs should also be reviewed alongside error budgets. When a service burns through its error budget rapidly, the team can reduce change risk, prioritize fixing error causes, or increase capacity before resuming feature releases. When sufficient budget remains and signals are stable, the team has stronger grounds to execute controlled changes.
 
-### Đo triệu chứng và chẩn đoán nguyên nhân
+### Measuring symptoms vs. diagnosing causes
 
-Nên tách hai nhóm tín hiệu:
+Separate two groups of signals:
 
-- **Tín hiệu triệu chứng:** tỷ lệ giao dịch thất bại, độ trễ mà người dùng cảm nhận, số phiên không hoàn tất hoặc độ mới dữ liệu. Đây là tín hiệu cho biết dịch vụ có đang làm tốt công việc của người dùng hay không.
-- **Tín hiệu nguyên nhân:** CPU, bộ nhớ, độ sâu hàng đợi, kết nối cơ sở dữ liệu, lỗi từ dịch vụ phụ thuộc, số lần retry hoặc dung lượng đĩa. Đây là tín hiệu giúp giải thích vì sao triệu chứng xuất hiện.
+- **Symptom signals:** failed transaction rate, user-perceived latency, incomplete session count, or data freshness. These signals indicate whether the service is doing its job well for users.
+- **Cause signals:** CPU, memory, queue depth, database connections, dependency errors, retry counts, or disk capacity. These signals help explain why symptoms appear.
 
-Một dashboard chỉ có tín hiệu nguyên nhân có thể khiến đội ngũ bỏ lỡ sự cố mà người dùng đang gặp. Ngược lại, chỉ có tín hiệu triệu chứng có thể giúp phát hiện vấn đề nhưng không đủ thông tin để xử lý nhanh. Một hệ thống quan sát tốt kết hợp cả hai và cho phép lần theo mối liên hệ giữa yêu cầu, thành phần và phụ thuộc.
+A dashboard showing only cause signals can let a team miss an incident users are experiencing. Conversely, symptom signals alone detect problems without providing enough detail for fast resolution. A strong observability setup combines both and enables tracing links across requests, components, and dependencies.
 
-## 3. Sẵn sàng vận hành là cầu nối bảo vệ độ tin cậy và UX
+## 3. Operational readiness is the bridge protecting reliability and UX
 
-Độ tin cậy không tự xuất hiện sau khi triển khai. Nó phụ thuộc vào việc đội ngũ đã chuẩn bị để phát hiện và xử lý các tình huống thực tế hay chưa. Các năng lực trong operational readiness kết nối với kết quả người dùng theo cách sau:
+Reliability does not appear automatically after deployment. It depends on whether the team is prepared to detect and handle real-world situations. Operational readiness capabilities connect to user outcomes as follows:
 
-| Năng lực sẵn sàng | Đóng góp cho độ tin cậy | Giá trị đối với UX |
+| Readiness capability | Contribution to reliability | Value to UX |
 |---|---|---|
-| Chủ sở hữu và lịch trực rõ ràng | Sự cố có người nhận trách nhiệm và ra quyết định | Giảm thời gian người dùng phải chịu ảnh hưởng |
-| Bản đồ kiến trúc và phụ thuộc | Nhận biết điểm lỗi đơn, giới hạn và vùng ảnh hưởng | Giảm lỗi lan truyền giữa các chức năng |
-| SLI/SLO gắn với hành trình | Đo đúng chất lượng mà người dùng cần | Ưu tiên sửa những lỗi cản trở mục tiêu của người dùng |
-| Monitoring và alerting có thể hành động | Phát hiện suy giảm trước khi tác động kéo dài | Tăng cơ hội xử lý sớm và minh bạch |
-| Runbook và diễn tập | Giúp người trực xử lý nhất quán, giảm thao tác mò mẫm | Rút ngắn thời gian gián đoạn và giảm lỗi khi khôi phục |
-| Triển khai, quay lui và quản lý thay đổi | Hạn chế tác động của phiên bản lỗi | Tránh làm hỏng luồng thao tác đang hoạt động |
-| Sao lưu, phục hồi và kế hoạch liên tục | Khôi phục dữ liệu và chức năng sau sự cố lớn | Bảo vệ dữ liệu, giảm mất mát và gián đoạn dài |
-| Quản lý bảo mật và quyền truy cập | Giảm nguy cơ lộ lọt, sửa đổi trái phép hoặc thao tác nhầm | Duy trì niềm tin và bảo vệ thông tin người dùng |
+| Clear ownership and on-call schedules | Incidents have accountable owners and decision-makers | Reduces duration users suffer impact |
+| Architecture and dependency maps | Identifies single points of failure, limits, and blast radius | Reduces cascading failures across features |
+| Journey-tied SLIs/SLOs | Measures the exact quality users need | Prioritizes fixing bugs blocking user goals |
+| Actionable monitoring and alerting | Detects degradation before impact prolongs | Increases odds of early, transparent remediation |
+| Runbooks and drills | Helps responders act consistently, reducing guesswork | Shortens outages and reduces recovery errors |
+| Deployment, rollback, and change management | Limits the impact of faulty versions | Avoids breaking working user flows |
+| Backup, recovery, and continuity plans | Restores data and functions after major incidents | Protects data, reducing loss and long outages |
+| Security and access management | Lowers risks of leaks, unauthorized edits, or accidental actions | Maintains trust and safeguards user information |
 
-Mối liên hệ này có thể hình dung như một vòng phản hồi:
+This relationship can be visualized as a feedback loop:
 
 ~~~mermaid
 flowchart TD
-    A[Hành trình và kỳ vọng người dùng] --> B[SLI đo kết quả thực tế]
-    B --> C[SLO xác định mức dịch vụ cần đạt]
-    C --> D[Monitoring và cảnh báo]
-    D --> E[Người trực, runbook và ứng phó sự cố]
-    E --> F[Khôi phục dịch vụ và giảm tác động]
-    F --> G[Đánh giá sự cố và cải tiến]
+    A[User journeys and expectations] --> B[SLIs measure actual outcomes]
+    B --> C[SLOs define target service levels]
+    C --> D[Monitoring and alerting]
+    D --> E[On-call, runbooks, and incident response]
+    E --> F[Service recovery and impact reduction]
+    F --> G[Incident review and improvement]
     G --> A
-    H[Operational Readiness Review] -. kiểm tra bằng chứng .-> B
-    H -. kiểm tra bằng chứng .-> D
-    H -. kiểm tra bằng chứng .-> E
-    H -. quyết định triển khai .-> F
+    H[Operational Readiness Review] -. verify evidence .-> B
+    H -. verify evidence .-> D
+    H -. verify evidence .-> E
+    H -. deployment decision .-> F
 ~~~
 
-Operational Readiness Review (ORR) kiểm tra xem các mắt xích này đã được chuẩn bị và chứng minh bằng bằng chứng hay chưa. ORR giúp phát hiện khoảng trống trước khi người dùng phải chịu hậu quả, đồng thời tạo cơ sở thống nhất để quyết định triển khai, triển khai có điều kiện hoặc hoãn triển khai.
+An Operational Readiness Review (ORR) checks whether these links are prepared and proven by evidence. ORR uncovers gaps before users suffer consequences, while providing a shared basis to decide on deployment, conditional deployment, or deferral.
 
-## 4. Đánh giá readiness bằng bằng chứng
+## 4. Assessing readiness with evidence
 
-Một cuộc ORR hiệu quả không chỉ hỏi “đã có dashboard chưa?” hay “đã viết runbook chưa?”. Cần kiểm tra tài liệu có đúng với hệ thống hiện tại không, người trực có dùng được không và quy trình có hoạt động khi được thử hay không.
+An effective ORR does not merely ask "Is there a dashboard?" or "Is a runbook written?" It verifies whether documentation matches the current system, whether on-call responders can use it, and whether processes work when tested.
 
-### Quyền sở hữu và hỗ trợ
+### Ownership and support
 
-Bằng chứng nên cho thấy:
+Evidence should demonstrate:
 
-- Có đội ngũ hoặc cá nhân chịu trách nhiệm rõ ràng cho dịch vụ và các phụ thuộc quan trọng.
-- Có kênh liên hệ, lịch trực, cơ chế chuyển cấp và người có thẩm quyền ra quyết định.
-- Phạm vi hỗ trợ, thời gian hỗ trợ và trách nhiệm giữa các nhóm đã được thống nhất.
-- Người trực có quyền truy cập cần thiết và biết cách yêu cầu hỗ trợ khi vượt thẩm quyền.
+- A clearly identified team or individual accountable for the service and critical dependencies.
+- Contact channels, on-call schedules, escalation mechanisms, and authorized decision-makers.
+- Agreed support scope, support hours, and cross-team responsibilities.
+- On-call responders have necessary access permissions and know how to request assistance beyond their authority.
 
-Tên nhóm trong một tài liệu chưa đủ. Hãy xác nhận người trực có thể nhận cảnh báo và tìm được người hỗ trợ trong một tình huống mô phỏng.
+A team name in a document is insufficient. Verify that on-call engineers can receive alerts and locate support personnel in a simulated scenario.
 
-### Kiến trúc, phụ thuộc và năng lực
+### Architecture, dependencies, and capacity
 
-Đội ngũ cần hiểu các thành phần chính, luồng dữ liệu, phụ thuộc bên ngoài, giới hạn tài nguyên và cách hệ thống phản ứng khi một thành phần chậm hoặc không khả dụng. Bằng chứng có thể gồm sơ đồ kiến trúc cập nhật, kết quả kiểm thử tải, giới hạn đã biết, chính sách timeout/retry, cơ chế giới hạn lưu lượng và phương án suy giảm chức năng.
+The team must understand key components, data flows, external dependencies, resource limits, and how the system behaves when a component is slow or unavailable. Evidence may include up-to-date architecture diagrams, load test results, known limits, timeout/retry policies, rate-limiting mechanisms, and graceful degradation plans.
 
-Kiểm thử tải chỉ có ý nghĩa khi tải thử đại diện cho cách người dùng thực sự sử dụng dịch vụ. Cần ghi nhận giả định về lưu lượng, dữ liệu, độ dài bài kiểm thử và các điểm nghẽn quan sát được. Nếu năng lực chưa đủ cho tải dự kiến, phải có kế hoạch giảm tải, mở rộng hoặc giới hạn phạm vi phát hành.
+Load testing is meaningful only when test loads represent how users actually use the service. Document assumptions about traffic, data, test duration, and observed bottlenecks. If capacity is insufficient for expected load, plans must exist to shed load, scale, or restrict release scope.
 
-### SLI/SLO và khả năng quan sát
+### SLIs/SLOs and observability
 
-Hãy kiểm tra xem SLI có đại diện cho hành trình quan trọng, SLO có cơ sở và dashboard có thể trả lời các câu hỏi vận hành hay không:
+Verify whether SLIs represent critical journeys, SLOs are grounded, and dashboards answer operational questions:
 
-- Chức năng thiết yếu có đang phục vụ thành công không?
-- Tỷ lệ lỗi hoặc độ trễ đang thay đổi như thế nào?
-- SLO đang được đáp ứng hay error budget đang bị tiêu thụ nhanh?
-- Tác động tập trung ở một vùng, một phiên bản, một nhóm người dùng hay một phụ thuộc?
-- Có thể lần từ triệu chứng đến log, trace và thành phần liên quan không?
+- Are essential functions serving successfully?
+- How are error rates or latency changing?
+- Are SLOs being met or is the error budget burning rapidly?
+- Is impact concentrated in one region, version, user cohort, or dependency?
+- Can responders trace from symptoms to relevant logs, traces, and components?
 
-Định nghĩa đo lường, nhãn, đơn vị, cửa sổ thời gian và nguồn dữ liệu phải nhất quán. Dashboard cần có người sử dụng và mục đích rõ ràng; thêm nhiều biểu đồ không đồng nghĩa với tăng khả năng quan sát.
+Measurement definitions, labels, units, time windows, and data sources must be consistent. Dashboards need clear users and purposes; adding more charts does not equate to better observability.
 
-### Cảnh báo và runbook
+### Alerting and runbooks
 
-Một cảnh báo tốt gắn với triệu chứng hoặc rủi ro có ý nghĩa, có ngưỡng và thời gian đánh giá phù hợp, chỉ định người nhận và nêu hành động tiếp theo. Cảnh báo quá nhạy gây mệt mỏi; cảnh báo chỉ dựa trên tài nguyên có thể không phản ánh tác động thực tế; cảnh báo không có người nhận thường không giúp giảm thời gian khôi phục.
+A good alert ties to a meaningful symptom or risk, uses appropriate thresholds and evaluation windows, specifies recipients, and states next actions. Overly sensitive alerts cause fatigue; resource-only alerts may not reflect actual impact; alerts without recipients rarely reduce recovery time.
 
-Runbook nên mô tả:
+A runbook should describe:
 
-1. Triệu chứng và điều kiện kích hoạt.
-2. Mức độ ảnh hưởng cần xác định.
-3. Các bước kiểm tra theo thứ tự an toàn.
-4. Hành động giảm thiểu hoặc khôi phục được phép thực hiện.
-5. Điều kiện dừng, quay lui hoặc chuyển cấp.
-6. Cách xác nhận dịch vụ và hành trình người dùng đã phục hồi.
-7. Kênh cập nhật trạng thái và thông tin cần ghi lại sau sự cố.
+1. Symptoms and trigger conditions.
+2. Impact level to determine.
+3. Ordered safety verification steps.
+4. Authorized mitigation or recovery actions.
+5. Conditions to halt, roll back, or escalate.
+6. How to verify the service and user journeys have recovered.
+7. Status update channels and post-incident details to record.
 
-Runbook chỉ được xem là bằng chứng tốt khi người có nhiệm vụ trực có thể làm theo. Nên thử nghiệm trong môi trường phù hợp hoặc diễn tập có kiểm soát, đặc biệt với thao tác có thể ảnh hưởng dữ liệu.
+A runbook is considered strong evidence only when on-call responders can follow it. It should be tested in an appropriate environment or controlled drill, especially for actions that can affect data.
 
-### Phát hành, quay lui và khôi phục dữ liệu
+### Release, rollback, and data recovery
 
-ORR cần xem xét cách thay đổi được đưa vào production: có kiểm soát phạm vi, theo dõi sau triển khai và dừng phát hành khi có dấu hiệu xấu hay không. Nhóm cần biết cách quay lui hoặc tắt tính năng, các thay đổi dữ liệu có tương thích ngược không và ai quyết định kích hoạt phương án dự phòng.
+ORR must examine how changes enter production: whether scope is controlled, post-deployment monitoring exists, and releases stop upon bad signals. Teams must know how to roll back or disable features, whether data changes are backward-compatible, and who decides to trigger fallbacks.
 
-Với dữ liệu quan trọng, cần xác định mục tiêu thời gian khôi phục (RTO) và điểm khôi phục dữ liệu (RPO) phù hợp với nhu cầu dịch vụ. Có bản sao lưu chưa chứng minh được khả năng khôi phục; cần có kết quả kiểm thử phục hồi, ghi nhận thời gian thực tế và các giới hạn còn tồn tại.
+For critical data, define Recovery Time Objective (RTO) and Recovery Point Objective (RPO) aligned with service needs. Having backups does not prove recoverability; recovery test results recording actual duration and remaining limits are required.
 
-## 5. Ví dụ: đánh giá readiness cho dịch vụ đặt hàng
+## 5. Example: evaluating readiness for an ordering service
 
-Giả sử một nhóm chuẩn bị đưa dịch vụ đặt hàng lên production. Trong kiểm thử chức năng, các API đều trả về kết quả mong đợi. Tuy nhiên, ORR phát hiện một số vấn đề:
+Suppose a team is preparing to deploy an ordering service to production. In functional tests, all APIs return expected responses. However, ORR finds several issues:
 
-- SLI hiện chỉ đo tỷ lệ phản hồi HTTP thành công của API, chưa đo tỷ lệ đơn hàng được tạo và xác nhận đầy đủ.
-- Dashboard hiển thị CPU và bộ nhớ nhưng không có tín hiệu về đơn hàng chờ xử lý hoặc thời gian xác nhận thanh toán.
-- Cảnh báo lỗi cơ sở dữ liệu gửi đến một kênh không có lịch trực rõ ràng.
-- Runbook yêu cầu khởi động lại worker nhưng chưa mô tả cách kiểm tra các đơn hàng đang nằm trong hàng đợi.
-- Nhóm có bản sao lưu cơ sở dữ liệu nhưng chưa diễn tập phục hồi.
+- Current SLIs measure only API HTTP success rates, not the ratio of orders fully created and confirmed.
+- Dashboards display CPU and memory, but lack signals on pending orders or payment confirmation times.
+- Database error alerts route to a channel without a clear on-call schedule.
+- The runbook instructs restarting workers, yet fails to explain how to inspect orders sitting in the queue.
+- The team has database backups, but has never rehearsed restoration.
 
-Những vấn đề này liên quan trực tiếp đến UX. Người dùng có thể đã thanh toán nhưng chưa thấy đơn hàng; yêu cầu có thể bị xử lý lặp; sự cố có thể kéo dài vì cảnh báo không đến đúng người; dữ liệu có thể không khôi phục được trong thời gian mong muốn.
+These issues directly affect UX. Users may have paid without seeing an order; requests could be processed twice; incidents could drag on because alerts fail to reach the right person; data might not recover within target timeframes.
 
-Nhóm có thể cải thiện readiness theo các bước:
+The team can improve readiness through these steps:
 
-1. Định nghĩa SLI cho tỷ lệ đơn hàng hợp lệ được tạo và xác nhận, đồng thời đo độ trễ từ lúc gửi yêu cầu đến khi người dùng nhận xác nhận.
-2. Bổ sung dashboard về tỷ lệ thành công, độ trễ, độ sâu hàng đợi, tuổi của thông điệp cũ nhất và lỗi từ cổng thanh toán.
-3. Thiết lập cảnh báo theo mức độ ảnh hưởng đến hành trình và chuyển cảnh báo đến lịch trực đã xác nhận.
-4. Cập nhật runbook để kiểm tra trạng thái giao dịch, xử lý thông điệp tồn đọng, tránh tạo đơn trùng và chuyển cấp khi trạng thái thanh toán không rõ ràng.
-5. Thử nghiệm quy trình quay lui và diễn tập phục hồi dữ liệu; ghi lại thời gian, kết quả và điểm chưa đạt.
-6. Chạy lại ORR, xem bằng chứng mới và quyết định phạm vi phát hành phù hợp.
+1. Define an SLI for the ratio of valid orders created and confirmed, while measuring latency from request submission to user confirmation.
+2. Add dashboard views for success rate, latency, queue depth, age of the oldest message, and payment gateway errors.
+3. Configure alerts based on journey impact severity and route alerts to a verified on-call schedule.
+4. Update the runbook to inspect transaction state, drain queued messages, prevent duplicate orders, and escalate when payment states are unclear.
+5. Test the rollback procedure and rehearse data recovery; record duration, outcomes, and failed points.
+6. Re-run the ORR, inspect updated evidence, and decide an appropriate release scope.
 
-Ví dụ SLI/SLO minh họa cho dịch vụ này:
+Illustrative SLIs/SLOs for this service:
 
-| Mục tiêu người dùng | SLI | SLO minh họa |
+| User goal | SLI | Illustrative SLO |
 |---|---|---|
-| Đặt hàng được xác nhận | Tỷ lệ yêu cầu đặt hàng hợp lệ có xác nhận cuối cùng | Ít nhất 99,9% trong 30 ngày |
-| Nhận phản hồi kịp thời | p95 thời gian từ lúc gửi yêu cầu đến phản hồi chấp nhận | Không quá 2 giây trong điều kiện tải đã xác định |
-| Trạng thái đơn hàng được cập nhật | Tỷ lệ cập nhật trạng thái đến nơi tiêu thụ trong giới hạn tuổi dữ liệu | Ít nhất 99,5% trong cửa sổ đo đã thống nhất |
+| Order is confirmed | Ratio of valid order requests with final confirmation | At least 99.9% over 30 days |
+| Timely response received | p95 time from request submission to acceptance response | Under 2 seconds under defined load conditions |
+| Order status updated | Ratio of status updates reaching consumers within data age limit | At least 99.5% over agreed measurement window |
 
-Các ngưỡng trên chỉ nhằm minh họa cách liên kết mục tiêu người dùng với phép đo. Khi áp dụng thực tế, nhóm phải xác định rõ cách tính, điều kiện loại trừ, cửa sổ đo và mức cam kết phù hợp với đặc tính nghiệp vụ. Một SLO không có định nghĩa đo lường đáng tin cậy sẽ không thể làm căn cứ cho quyết định readiness.
+The thresholds above merely illustrate how to link user goals to measurements. In real practice, the team must clearly define formulas, exclusion rules, measurement windows, and commitment levels suited to business characteristics. An SLO without a reliable measurement definition cannot serve as a basis for readiness decisions.
 
-## 6. Quyết định sau Operational Readiness Review
+## 6. Decisions after an Operational Readiness Review
 
-ORR nên kết thúc bằng một quyết định rõ ràng, gắn với bằng chứng và người chịu trách nhiệm. Có thể sử dụng ba dạng kết quả:
+An ORR should conclude with a clear decision tied to evidence and accountable owners. Three decision types can be used:
 
-- **Go:** các yêu cầu thiết yếu đã có bằng chứng đạt; rủi ro còn lại được hiểu và chấp nhận; đội ngũ sẵn sàng hỗ trợ.
-- **Conditional go:** có thể triển khai trong phạm vi hoặc điều kiện cụ thể, chẳng hạn giới hạn lưu lượng, bật dần theo nhóm người dùng, tăng cường giám sát hoặc hoàn thành một hành động trong thời hạn đã thống nhất. Điều kiện phải có chủ sở hữu và tiêu chí đóng.
-- **No-go:** còn khoảng trống có thể gây tác động nghiêm trọng mà chưa có biện pháp kiểm soát đáng tin cậy. Cần hoãn triển khai cho đến khi có bằng chứng khắc phục.
+- **Go:** essential requirements have passing evidence; residual risks are understood and accepted; the team is ready to support.
+- **Conditional go:** deployment may proceed under specific scope or conditions, such as traffic limits, gradual rollout by user cohort, enhanced monitoring, or completing an action by an agreed deadline. Conditions must have an owner and closure criteria.
+- **No-go:** gaps exist that could cause severe impact without reliable controls. Deployment must be deferred until remediation evidence is provided.
 
-Một số dấu hiệu thường cần dừng để xử lý trước khi go-live:
+Warning signs that typically require halting to resolve before go-live include:
 
-- Không có đội ngũ chịu trách nhiệm hoặc không có đường dây hỗ trợ khi xảy ra sự cố.
-- Chưa đo được kết quả của hành trình người dùng thiết yếu.
-- Không có cảnh báo hữu ích cho lỗi nghiêm trọng hoặc cảnh báo không đến được người trực.
-- Không có phương án giảm thiểu, quay lui hoặc xử lý dữ liệu khi phát hành gây lỗi.
-- Dữ liệu quan trọng chưa có phương án phục hồi đã kiểm chứng.
-- Có rủi ro nghiêm trọng đã biết nhưng chưa có chủ sở hữu, biện pháp giảm thiểu hoặc quyết định chấp nhận rủi ro.
+- No accountable team or support line when incidents occur.
+- Outcomes of essential user journeys are not yet measurable.
+- No useful alerts for critical failures, or alerts fail to reach on-call responders.
+- No mitigation, rollback, or data-handling plan if a release causes errors.
+- Critical data lacks a verified recovery method.
+- Known severe risks lack an owner, mitigation, or risk acceptance decision.
 
-Không nên đánh đồng mọi thiếu sót. Lỗi chính tả trong tài liệu và việc không thể khôi phục dữ liệu có mức độ ảnh hưởng khác nhau. ORR cần đánh giá theo tác động đến người dùng, xác suất xảy ra, khả năng phát hiện, mức độ khôi phục và các biện pháp kiểm soát hiện có. Quyết định chấp nhận rủi ro phải được ghi nhận bởi đúng người có thẩm quyền.
+Not all gaps should be weighted equally. A typo in documentation and an inability to recover data carry different impact levels. ORR should evaluate based on user impact, likelihood, detectability, recoverability, and existing controls. Risk acceptance decisions must be recorded by the appropriately authorized person.
 
-## 7. Readiness tiếp tục sau khi triển khai
+## 7. Readiness continues after deployment
 
-Go-live là điểm bắt đầu của vận hành thực tế. Lưu lượng thực có thể khác kiểm thử; người dùng có thể tạo ra cách sử dụng chưa dự đoán; nhà cung cấp hoặc dịch vụ phụ thuộc có thể thay đổi. Vì vậy, nhóm cần duy trì vòng phản hồi:
+Go-live is the starting point of real operations. Actual traffic may differ from tests; users may generate unanticipated usage patterns; providers or dependent services may change. Therefore, teams must maintain a feedback loop:
 
-1. Theo dõi SLI, SLO, error budget và các hành trình trọng yếu sau phát hành.
-2. Đối chiếu tín hiệu kỹ thuật với phản hồi, khiếu nại và hành vi hoàn thành của người dùng.
-3. Khi có sự cố, xác định tác động thực tế, khôi phục dịch vụ và truyền đạt trạng thái phù hợp.
-4. Sau sự cố, tìm nguyên nhân hệ thống, cập nhật cảnh báo, runbook, kiến trúc hoặc quy trình.
-5. Đánh giá lại readiness khi có thay đổi lớn về kiến trúc, lưu lượng, dữ liệu, phụ thuộc, quyền sở hữu hoặc mức độ quan trọng của dịch vụ.
+1. Monitor SLIs, SLOs, error budgets, and critical journeys post-release.
+2. Cross-check technical signals against user feedback, complaints, and completion behavior.
+3. During incidents, determine actual impact, restore service, and communicate status appropriately.
+4. Post-incident, identify systemic causes and update alerts, runbooks, architecture, or processes.
+5. Re-evaluate readiness upon major changes to architecture, traffic, data, dependencies, ownership, or service criticality.
 
-Một dịch vụ có thể đạt readiness tại thời điểm phát hành nhưng mất trạng thái đó khi đội ngũ thay đổi, runbook lỗi thời hoặc một phụ thuộc mới được thêm vào mà chưa có giám sát. Vì thế, tài liệu và bằng chứng vận hành phải được duy trì như một phần của vòng đời phát triển.
+A service can achieve readiness at release time yet lose that state when teams change, runbooks become stale, or a new dependency is added without monitoring. Operational documents and evidence must therefore be maintained as part of the development lifecycle.
 
-## 8. Câu hỏi tự kiểm tra trước khi bàn giao
+## 8. Self-check questions before handover
 
-Trước khi xác nhận một dịch vụ sẵn sàng vận hành, hãy tự hỏi:
+Before confirming a service is operationally ready, ask yourself:
 
-- Hành trình nào quan trọng nhất đối với người dùng và làm sao biết hành trình đó đang hoạt động tốt?
-- SLI có đo kết quả người dùng nhận được hay chỉ đo trạng thái của hạ tầng?
-- SLO có định nghĩa rõ, có cơ sở và có thể theo dõi liên tục không?
-- Khi một SLI xấu đi, cảnh báo có đến đúng người và người đó biết phải làm gì không?
-- Runbook đã được thử nghiệm bởi người có nhiệm vụ trực chưa?
-- Nhóm có biết cách giới hạn tác động, quay lui và khôi phục dữ liệu không?
-- Các rủi ro còn lại đã có chủ sở hữu, biện pháp giảm thiểu và quyết định chấp nhận phù hợp chưa?
-- Bằng chứng có phản ánh phiên bản, kiến trúc và điều kiện vận hành sẽ được đưa lên production không?
+- Which journeys matter most to users and how do we know they are working well?
+- Do SLIs measure outcomes users receive or only infrastructure status?
+- Are SLOs clearly defined, grounded, and continuously observable?
+- When an SLI degrades, do alerts reach the right person and do they know what to do?
+- Have runbooks been tested by those on on-call duty?
+- Does the team know how to limit impact, roll back, and recover data?
+- Do residual risks have owners, mitigations, and appropriate acceptance decisions?
+- Does the evidence reflect the version, architecture, and operating conditions going into production?
 
-Nếu chưa trả lời được những câu hỏi này bằng bằng chứng, quyết định triển khai vẫn còn thiếu cơ sở.
+If these questions cannot yet be answered with evidence, the deployment decision still lacks a solid foundation.
 
-## Kết luận
+## Conclusion
 
-Sẵn sàng vận hành là năng lực giúp đội ngũ duy trì dịch vụ trong thực tế; độ tin cậy là khả năng dịch vụ đáp ứng đúng kỳ vọng; trải nghiệm người dùng là kết quả mà người dùng trực tiếp cảm nhận. Ba yếu tố gắn chặt với nhau: readiness cung cấp con người, quy trình và cơ chế kỹ thuật để bảo vệ reliability; reliability giúp người dùng hoàn thành mục tiêu ổn định; dữ liệu về UX lại cho biết nhóm đang đo và bảo vệ đúng điều quan trọng hay chưa.
+Operational readiness is the capability enabling teams to sustain a service in reality; reliability is the service's ability to meet expectations accurately; user experience is the outcome users directly perceive. The three elements are tightly bound: readiness supplies the people, processes, and technical mechanisms to protect reliability; reliability lets users accomplish goals consistently; UX data reveals whether the team is measuring and protecting what truly matters.
 
-Một Operational Readiness Review tốt kết nối các yếu tố đó bằng bằng chứng cụ thể. Nó giúp đội ngũ nhìn thấy khoảng trống trước go-live, quyết định phạm vi triển khai phù hợp và tiếp tục cải tiến sau khi dịch vụ đi vào hoạt động.
+A good Operational Readiness Review connects these elements through concrete evidence. It helps teams spot gaps before go-live, choose an appropriate deployment scope, and keep improving once the service enters operation.

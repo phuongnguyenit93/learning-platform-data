@@ -1,80 +1,80 @@
-# Kiểm chứng tối ưu không làm sai ngữ nghĩa, bảo mật hoặc tính nhất quán
+# Verifying Optimizations Preserve Semantics, Security, and Consistency
 
-## 1. API nhanh hơn nhưng sai thì không phải tối ưu thành công
+## 1. Faster Yet Wrong Is Not a Successful Optimization
 
-Một REST API đang trả đơn hàng trong 180 ms (p95). Nhóm phát triển thêm Redis cache, projection chỉ lấy vài cột và đọc từ replica. p95 giảm xuống 35 ms; dashboard hiệu năng xanh. Nhưng một người dùng khác tenant nhận lại đơn đã cache, một PATCH trả thành công rồi GET lại thấy phiên bản cũ, hoặc endpoint `GET /v1/orders/{id}` vô tình trả `200` cho order không thuộc quyền thay vì `404` trung tính. **Thời gian đáp ứng tốt không bù được sai hợp đồng, rò dữ liệu hay mất nhất quán nghiệp vụ.**
+A REST API currently returns orders in 180 ms (p95). The team adds a Redis cache, a narrow column projection, and read-replica routing. p95 drops to 35 ms and performance dashboards turn green. Yet one user receives another tenant's cached order, a successful PATCH is followed by a GET returning the old version, or `GET /v1/orders/{id}` accidentally returns `200` for an unauthorized order instead of a neutral `404`. **Fast response times never compensate for broken contracts, data leaks, or business inconsistency.**
 
 ~~~mermaid
 flowchart LR
-    A["Tối ưu: cache / DB / async / batching"] --> B["Đo p95, throughput, resource"]
-    A --> C["So khớp HTTP contract"]
-    A --> D["Kiểm object/field authorization"]
-    A --> E["Kiểm phiên bản, transaction, replay"]
-    B --> F{"Tất cả tiêu chí đạt?"}
+    A["Optimization: cache / DB / async / batching"] --> B["Measure p95, throughput, resources"]
+    A --> C["Verify HTTP contract"]
+    A --> D["Verify object/field authorization"]
+    A --> E["Verify versions, transactions, replays"]
+    B --> F{"All criteria pass?"}
     C --> F
     D --> F
     E --> F
-    F -->|Có| G["Canary → rollout theo ngân sách lỗi"]
-    F -->|Không| H["Rollback / sửa tối ưu"]
+    F -->|Yes| G["Canary → rollout within error budget"]
+    F -->|No| H["Rollback / fix optimization"]
 ~~~
 
-Bài thuộc chương **Hiệu năng** của module **INTEGRATION_API_REST**. Người học đã tiếp cận resource/URI, phương thức và mã trạng thái HTTP, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương. Trọng tâm ở đây là **chứng minh thay đổi tối ưu vẫn giữ những hành vi bắt buộc**, không chỉ đo RPS.
+This lesson belongs to the **Performance** chapter of the **INTEGRATION_API_REST** module. You have already covered resources/URIs, HTTP methods and status codes, pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and Java/Spring testing. The focus here is **proving that an optimization preserves mandatory behaviors**, not merely measuring RPS.
 
-**Sau bài học**, bạn có thể lập danh mục bất biến trước khi tối ưu, thiết kế thử nghiệm so sánh baseline với phiên bản mới, kiểm xác thực/phân quyền và độ mới dữ liệu qua cache/replica, kiểm transaction và retry dưới concurrency, thực hiện contract/integration/load test trên Spring Boot và ra quyết định rollout có thể đảo ngược.
+**After this lesson**, you will be able to catalog invariants before optimizing, design baseline-vs-candidate comparisons, verify auth/permissions and freshness across caches and replicas, test transactions and retries under concurrency, run Spring Boot contract/integration/load tests, and make reversible rollout decisions.
 
-## 2. Định nghĩa tối ưu bằng hai trục: hiệu năng và tính đúng
+## 2. Defining Optimization Along Two Axes: Performance and Correctness
 
-Mỗi thay đổi cần **hai nhóm điều kiện chấp nhận**:
+Every optimization needs **two sets of acceptance criteria**:
 
-| Trục | Ví dụ tiêu chí | Không được suy nhầm |
+| Axis | Example criteria | Do not confuse with |
 |---|---|---|
-| **Hiệu năng** | p95 latency giảm, p99 không xấu đi quá budget, throughput tăng, CPU/DB load giảm | RPS cao không chứng minh response đúng |
-| **HTTP semantics** | Status, body, headers và side effect giữ hợp đồng theo từng operation | `200` có JSON không đồng nghĩa thành công nghiệp vụ |
-| **Authorization** | Đúng principal/tenant/resource/field, kể cả cache hit và batch | Cache key theo URL không đủ cho dữ liệu private |
-| **Consistency** | Commit/ETag/precondition/RYW/idempotency không đổi ngoài SLA đã công bố | Replica stale có thể nhanh hơn nhưng trả sai |
-| **Reliability** | Timeout, cancellation, retry, fallback, dependency failure có giới hạn | p50 tốt có thể che p99/duplicate side effects |
-| **Security/PII** | Không phản chiếu token, header hoặc dữ liệu bị cấm qua response/log/metrics | “Đã che ở frontend” không sửa response thừa |
+| **Performance** | p95 latency drops, p99 stays within budget, throughput rises, CPU/DB load drops | High RPS does not prove responses are valid |
+| **HTTP semantics** | Status, body, headers, and side effects honor each operation's contract | `200` with JSON does not equal business success |
+| **Authorization** | Enforces principal/tenant/resource/field rules, including cache hits and batches | URL-only cache keys are unsafe for private data |
+| **Consistency** | Commit/ETag/precondition/RYW/idempotency stay within published SLAs | Stale replicas may be faster while serving wrong data |
+| **Reliability** | Bounded timeouts, cancellation, retries, fallbacks, dependency failures | Good p50 can mask poor p99 or duplicate side effects |
+| **Security/PII** | Never reflect tokens, headers, or forbidden fields in responses, logs, or metrics | "Hidden in the frontend" does not excuse bloated responses |
 
-Một công thức quyết định hữu ích:
+A useful decision rule:
 
 \[
-\text{Chấp nhận tối ưu} =
-\text{đạt ngưỡng hiệu năng}
+\text{Accept optimization} =
+\text{meets performance targets}
 \;\land\;
-\text{không vi phạm bất biến bắt buộc}.
+\text{violates zero mandatory invariants}.
 \]
 
-Đừng gộp thành một điểm số trung bình mà “thưởng” 50 ms để đổi lấy một lỗi bảo mật hiếm. Những tiêu chí như **không rò dữ liệu tenant**, **không charge hai lần**, **không mất cập nhật**, **không dùng token sai audience** phải là **release gate cứng**.
+Never combine them into a weighted score that trades a 50 ms gain for a rare security bug. Invariants like **zero cross-tenant data leaks**, **zero double-charges**, **zero lost updates**, and **zero wrong-audience token acceptance** must act as **hard release gates**.
 
-### 2.1. Viết danh mục bất biến trước khi thay mã
+### 2.1. Catalog Invariants Before Editing Code
 
-Ví dụ cho `GET /v1/orders/{id}` và `PATCH /v1/orders/{id}`:
+Example for `GET /v1/orders/{id}` and `PATCH /v1/orders/{id}`:
 
-| Mã | Bất biến | Cách quan sát |
+| ID | Invariant | How to verify |
 |---|---|---|
-| S1 | GET thành công chỉ trả trường public đã công bố | JSON schema/allowlist, snapshot contract |
-| S2 | User A không thấy order B kể cả đã từng cache | HTTP 404/403 theo policy, không lộ body/ETag |
-| S3 | Invalid/expired token không mở cache/private resource | 401, `WWW-Authenticate` đúng; service không bypass security |
-| S4 | `If-Match` lỗi không ghi, trả 412 | Version/row count trước–sau |
-| S5 | PATCH thành công có version mới; GET theo hợp đồng RYW không đọc phiên bản thấp hơn | ETag/version floor, primary/replica fault test |
-| S6 | Retry POST cùng key/intent không tạo side effect thứ hai | Đếm order, outbox, provider events |
-| S7 | Pagination giữ đủ phạm vi tenant và thứ tự ổn định | So tập phần tử, cursor/next link, count |
-| S8 | Cache và HTTP 304 không trả bản cũ khi quyền/representation đổi | ETag, `Vary`, cache-key test |
-| S9 | Error body không chứa stack trace/SQL/PII | Problem Details, sentinel test |
-| S10 | Khi dependency lỗi, fallback không biến lỗi thành dữ liệu sai | Timeout/deadline, fail-safe response |
+| S1 | Successful GET returns only published public fields | JSON schema/allowlist, contract snapshots |
+| S2 | User A never sees order B even when cached | HTTP `404`/`403` per policy, no leaked body/ETag |
+| S3 | Invalid/expired tokens never unlock cached/private resources | `401`, proper `WWW-Authenticate`; service never bypasses security |
+| S4 | Mismatched `If-Match` writes nothing and returns `412` | Version/row counts before and after |
+| S5 | Successful PATCH increments version; RYW GET never reads a lower version | ETag/version floor, primary/replica fault tests |
+| S6 | Retrying POST with same key/intent creates no second side effect | Order, outbox, and provider event counts |
+| S7 | Pagination preserves tenant scope and deterministic ordering | Item sets, cursor/next links, counts |
+| S8 | Caches and HTTP `304` never serve stale copies after permission/representation changes | ETag, `Vary`, cache-key tests |
+| S9 | Error bodies omit stack traces, SQL, and PII | Problem Details, sentinel tests |
+| S10 | On dependency failure, fallbacks never turn errors into fake data | Timeouts/deadlines, fail-safe responses |
 
-Đừng xác định bất biến bằng “đúng như hiện tại” nếu hệ thống hiện có lỗi. Cần lấy **OpenAPI, business rules, privacy/security policy và các quyết định nhất quán** làm nguồn chuẩn; baseline cũ là bằng chứng thực nghiệm, **không phải thẩm quyền tuyệt đối**.
+Never define invariants as "whatever the current code happens to do" if the baseline already has bugs. Use **OpenAPI specs, business rules, privacy/security policies, and consistency decisions** as the authoritative source; the old baseline is empirical evidence, **not absolute truth**.
 
-### 2.2. Phân loại thay đổi theo độ nguy hiểm
+### 2.2. Classifying Changes by Risk
 
-- **Chỉ thay cách thực thi, giữ cùng outcome**: giảm số query, projection đúng field, cải thiện index, connection reuse. Vẫn cần kiểm behavior dưới concurrency.
-- **Thay nơi hoặc thời điểm quan sát**: cache, CDN, replica, denormalized read model, batching. Cần định nghĩa freshness, tenant visibility và invalidation.
-- **Thay ranh giới side effect**: async `202`, outbox, retry, bulk update, queue. Có thể là **thay đổi hợp đồng**, không còn “tối ưu trong suốt”.
-- **Thay representation hoặc protocol**: nén, streaming, ETag, pagination, serializer. Cần giữ Content-Type/status/headers/shape; nếu thay semantics, version và migration contract thay vì gọi là tối ưu không đổi hành vi.
+- **Execution-only changes preserving identical outcomes:** trimming query counts, projecting exact fields, tuning indexes, reusing connections. Still verify behavior under concurrency.
+- **Shifting where or when data is observed:** caches, CDNs, read replicas, denormalized read models, batching. Must define freshness, tenant visibility, and invalidation.
+- **Changing side-effect boundaries:** async `202`, outboxes, retries, bulk updates, queues. Often a **contract change**, no longer a "transparent optimization".
+- **Changing representations or transport:** compression, streaming, ETags, pagination, serializers. Must preserve `Content-Type`/statuses/headers/shapes; if semantics change, version and migrate the contract rather than calling it behavior-preserving.
 
-## 3. Kiểm HTTP contract trước và sau tối ưu
+## 3. Verifying HTTP Contracts Before and After Optimization
 
-### 3.1. Một GET có nhiều kết quả hợp lệ, không phải tất cả là 200
+### 3.1. A GET Has Multiple Valid Outcomes—Not All Are `200`
 
 ~~~http
 GET /v1/orders/o-42 HTTP/1.1
@@ -89,7 +89,7 @@ Cache-Control: private, no-cache
 {"id":"o-42","status":"PAID","totalMinorUnits":125000}
 ~~~
 
-Khi không có quyền nhìn thấy resource, theo policy che giấu sự tồn tại:
+When unauthorized to view the resource under an existence-hiding policy:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -100,7 +100,7 @@ Cache-Control: no-store
  "title":"Resource not found","status":404,"code":"RESOURCE_NOT_FOUND"}
 ~~~
 
-Khi client có cached representation hợp lệ và GET có precondition:
+When the client holds a valid cached representation and sends a conditional GET:
 
 ~~~http
 GET /v1/orders/o-42 HTTP/1.1
@@ -112,11 +112,11 @@ ETag: "order-v7"
 Cache-Control: private, no-cache
 ~~~
 
-Trong ví dụ, `private, no-cache` cho phép cache riêng lưu representation nhưng **phải revalidate trước khi dùng lại**; 304 chỉ có ích nếu client có bản lưu phù hợp và vẫn được phép xem. Với dữ liệu nhạy cảm không được lưu, dùng `no-store` thay thế và **không kỳ vọng cache tái sử dụng body**. Luôn xét quyền, variant và freshness trước khi trả 304.
+Here `private, no-cache` lets private caches store the representation while **requiring revalidation before reuse**; `304` helps only if the client already holds a matching copy and remains authorized. For strictly sensitive data that must not be stored, use `no-store` instead and **do not expect cache reuse**. Always check authorization, variants, and freshness before returning `304`.
 
-**Không đổi `404` thành `200 {"items":[]}` chỉ vì cache trả empty default**, không đổi `401` thành `500` do decoder JWT chậm và không deserialize JSON từ `204`/`304`. Các HTTP status 201/202/204/304/409/412/422/429/503 đều có ngữ nghĩa riêng và cần được kiểm theo operation.
+**Never turn `404` into `200 {"items":[]}` just because a cache returns an empty default**, never turn `401` into `500` when a JWT decoder slows down, and never parse JSON from `204`/`304`. HTTP statuses `201/202/204/304/409/412/422/429/503` all carry distinct semantics that must be verified per operation.
 
-### 3.2. Precondition và side effect trên PATCH
+### 3.2. Preconditions and Side Effects on PATCH
 
 ~~~http
 PATCH /v1/orders/o-42 HTTP/1.1
@@ -133,27 +133,27 @@ ETag: "order-v8"
 {"id":"o-42","status":"PAID","deliveryNote":"Gọi trước khi giao"}
 ~~~
 
-Nếu ETag đã cũ, phải trả **412 Precondition Failed** và **không commit cập nhật**. Một bản tối ưu dùng `UPDATE orders SET ... WHERE id=?` mà bỏ `version=?` có thể nhanh hơn nhưng gây **lost update**. Nếu dùng optimistic concurrency, câu SQL phải kèm version và phân biệt “0 hàng vì stale version” với “0 hàng vì ngoài tenant” theo policy bảo mật.
+If the ETag is stale, return **412 Precondition Failed** and **commit nothing**. Optimizing via `UPDATE orders SET ... WHERE id=?` while dropping `version=?` may run faster yet introduces **lost updates**. Under optimistic concurrency, SQL must enforce `version` and distinguish "0 rows due to stale version" from "0 rows outside tenant" according to security policy.
 
-**ETag là validator của representation**, không phải quyền truy cập. ETag mạnh/yếu có ngữ nghĩa so sánh khác nhau; `If-Match` sử dụng **so sánh mạnh**. Nếu representation của customer khác support view, không mặc định một entity version đủ làm strong ETag hợp lệ cho **mọi representation**. Nếu có content encoding/projection/locale khác nhau, cần thiết kế validator/`Vary` theo các biến thể thực tế.
+**ETag validates a representation**, not authorization. Strong and weak ETags have different comparison semantics; `If-Match` requires **strong comparison**. If a customer view differs from a support view, do not assume one entity version automatically serves as a valid strong ETag for **every representation**. Where content encodings, projections, or locales vary, align validators and `Vary` across actual variants.
 
-### 3.3. OpenAPI contract test, không chỉ JSON equals
+### 3.3. OpenAPI Contract Tests, Not Just JSON Equality
 
-So response ở mức:
+Compare responses across:
 
-1. Method/URI, status (không phải chỉ thuộc nhóm 2xx).
-2. `Content-Type`, `Location`, `ETag`, `Cache-Control`, `Vary`, `Retry-After` khi có ngữ nghĩa.
-3. JSON schema: field required/optional/nullable, enum, format, pagination cursor và Problem Details.
-4. Quyền đọc/trường cho mỗi role, tenant và trạng thái tài nguyên.
-5. Side effect: row được ghi, event được phát và idempotency outcome.
+1. Method/URI and exact status codes (not just "any 2xx").
+2. `Content-Type`, `Location`, `ETag`, `Cache-Control`, `Vary`, and `Retry-After` where meaningful.
+3. JSON schema: required/optional/nullable fields, enums, formats, pagination cursors, and Problem Details.
+4. Read/field permissions per role, tenant, and resource state.
+5. Side effects: persisted rows, emitted events, and idempotency outcomes.
 
-Nếu tối ưu cố ý thay từ `201` sang `202` vì xử lý async, đây là **thay contract công khai**: client phải biết poll operation; cập nhật OpenAPI/versioning/migration và test mới. Không đánh dấu thành công chỉ vì response nhanh hơn.
+If an optimization deliberately changes `201` to `202` for async execution, that is a **public contract change**: clients must poll operations; update OpenAPI, versioning, migrations, and tests. Never mark it passing solely because response latency fell.
 
-## 4. Tối ưu database: projection và N+1 không được bỏ mất phạm vi quyền
+## 4. Database Optimizations: Projections and N+1 Must Preserve Scope
 
-### 4.1. Phản mẫu: lấy ít cột nhưng quên điều kiện tenant
+### 4.1. Anti-Pattern: Selecting Fewer Columns While Dropping Tenant Filters
 
-Giả sử endpoint trước đây gọi:
+Suppose an endpoint previously called:
 
 ~~~java
 OrderEntity order = repository
@@ -163,16 +163,16 @@ OrderEntity order = repository
 return mapper.toCustomerView(order);
 ~~~
 
-Nhóm tối ưu nhận thấy entity kéo nhiều quan hệ lazy và đề xuất query projection:
+An optimization team notices lazy relations on the entity and proposes a projection query:
 
 ~~~sql
--- SAI: nhanh hơn nhưng có thể đọc order của tenant khác
+-- WRONG: faster, yet reads orders belonging to other tenants
 SELECT id, status, total_minor_units
 FROM orders
 WHERE id = :orderId;
 ~~~
 
-Query nhanh hơn do đọc ít cột, nhưng **đã bỏ object-level authorization**. Truy vấn đúng cho customer:
+The query runs faster by reading fewer columns, yet **drops object-level authorization**. The proper customer query:
 
 ~~~sql
 SELECT id, status, total_minor_units, currency, version
@@ -182,9 +182,9 @@ WHERE id = :orderId
   AND customer_id = :trustedCustomerId;
 ~~~
 
-`trustedTenantId`/`trustedCustomerId` lấy từ principal/membership **đã xác minh**; không lấy `tenant_id` trong path/body làm bằng chứng quyền. Nếu role support được xem order khác customer, policy phải được biểu diễn riêng (assignment/role và field projection), **không xóa mọi predicate**. Với query có join ACL, đặt điều kiện rõ và test trường hợp một order có nhiều assignment để không nhân bản hàng.
+`trustedTenantId`/`trustedCustomerId` come from the **verified** principal/membership, never path/body `tenant_id` values. When support roles can read other customers' orders, express that policy explicitly (assignments/roles and field projections) rather than **deleting all predicates**. For queries joining ACL tables, constrain predicates carefully and test orders with multiple assignments to prevent row multiplication.
 
-### 4.2. Spring Data JPA projection có ranh giới public rõ
+### 4.2. Spring Data JPA Projections with Explicit Public Boundaries
 
 ~~~java
 public record CustomerOrderView(
@@ -222,20 +222,20 @@ class OrderQueryService {
 }
 ~~~
 
-Mã dùng **Java 17+, Spring Boot 3.x/Spring Data JPA**; `Actor` là identity đã xác thực và các class import/package được lược. Constructor expression `new com.example.api.CustomerOrderView(...)` cần đúng package và **kiểu enum/status** của entity; trong ứng dụng thực nếu `o.status` là enum thì DTO nên nhận đúng enum hoặc map ở service. Đoạn ví dụ giả định `o.status` là String đã chuẩn hóa. Nếu status là enum, đổi constructor projection để nhận enum và chuyển sang mã public ổn định trước serialization.
+This uses **Java 17+ and Spring Boot 3.x / Spring Data JPA**; `Actor` is an authenticated identity and imports/packages are omitted. The constructor expression `new com.example.api.CustomerOrderView(...)` must match the real package and the entity's **enum/status type**; in production if `o.status` is an enum, pass the enum or map in the service. This snippet assumes `o.status` is already normalized as a `String`. If `status` is an enum, update the constructor projection to accept the enum and map to a stable public code before serialization.
 
-Đây là tối ưu đúng hướng khi số bytes/entity hoặc lazy loading là bottleneck. Nhưng **đọc ít cột không chứng minh truy vấn đủ điều kiện quyền**; test multi-tenant phải áp trên repository/query thật. Nếu filter chỉ nằm ở controller, một async export hoặc batch service có thể gọi repository trực tiếp và bypass.
+This is the right optimization direction when wide entities or lazy loading cause bottlenecks. Still, **selecting fewer columns does not prove predicates enforce permissions**; run multi-tenant tests against the real repository/query. If filtering lives only in controllers, async exports or batch jobs calling the repository directly will bypass it.
 
-### 4.3. Giảm N+1 và batch mà không nhân đôi/mất phần tử
+### 4.3. Eliminating N+1 and Batching Without Duplicates or Missing Items
 
-N+1 thường xảy ra khi lấy 20 orders rồi gọi thêm query cho items của từng order. Có thể dùng batch fetching, entity graph hoặc query theo tập ID đã scoped. Nhưng:
+N+1 commonly occurs when fetching 20 orders and querying items per order. Batch fetching, entity graphs, or scoped ID queries help, provided you guard against pitfalls:
 
-- `JOIN FETCH` trên collection cộng với pagination có thể làm page size không đúng, duplicate root hoặc paginate trong memory; cần chọn giải pháp theo ORM/SQL và test giới hạn page ở DB.
-- Batch `WHERE id IN (...)` **không tự giữ thứ tự input**, cũng không bảo vệ tenant nếu thiếu predicate scoped.
-- Một lần bulk query có thể về 19/20 hàng do order không thuộc quyền; **không được trả phần tử “gần đúng”** hoặc leak sự tồn tại của ID bị loại trong error.
-- Không trả full entity từ cache/batch rồi cắt field ở frontend; projection ở server phải đúng **field-level authorization**.
+- `JOIN FETCH` on collections combined with pagination can break page sizes, duplicate root rows, or paginate in memory; pick ORM/SQL patterns carefully and test DB-level page bounds.
+- Batch `WHERE id IN (...)` **does not preserve input order** and does not enforce tenant isolation without explicit scoped predicates.
+- A bulk query may return 19/20 rows when one order is unauthorized; **never return "approximate" rows** or leak existence of filtered-out IDs in errors.
+- Never return full entities from caches/batches and strip fields on the frontend; server-side projections must enforce **field-level authorization**.
 
-Ví dụ cách tách page of IDs và fetch child rows:
+Splitting page IDs from child-row fetching:
 
 ~~~text
 1) SELECT order.id FROM orders
@@ -243,54 +243,54 @@ Ví dụ cách tách page of IDs và fetch child rows:
    ORDER BY created_at DESC, id DESC LIMIT ?;
 2) SELECT ... FROM order_items
    WHERE tenant_id=? AND order_id IN (:scopedIds);
-3) Lắp OrderView theo thứ tự IDs của bước 1.
+3) Assemble OrderView following the ID order from step 1.
 ~~~
 
-**Vấn đề consistency:** giữa bước 1 và 2, order/items có thể thay đổi. Nếu contract yêu cầu snapshot nhất quán, dùng transaction isolation/snapshot phù hợp hoặc version check; nếu endpoint cho phép eventual/inconsistent list thì phải ghi rõ. Query plan giảm từ 21 queries xuống 2 **không đủ** nếu kết quả bị nhân đôi, thiếu item, sai tổng hay lộ tenant.
+**Consistency issue:** between steps 1 and 2, orders or items may mutate. If the contract promises a consistent snapshot, use appropriate transaction isolation/snapshots or version checks; if eventual/non-atomic lists are acceptable, document that explicitly. Dropping from 21 queries down to 2 **is not enough** if results duplicate, drop items, miscompute totals, or leak tenants.
 
-## 5. Cache/CDN: nhanh hơn nhưng có thể trả sai user, phiên bản và trạng thái
+## 5. Caches/CDNs: Faster Yet Risk Wrong Users, Versions, and States
 
-### 5.1. Cache key không chỉ là URI
+### 5.1. Cache Keys Are More Than Just URIs
 
-Một phản mẫu thường thấy:
+Common anti-pattern:
 
 ~~~java
 @Cacheable(cacheNames = "orders", key = "#id")
 public CustomerOrderView get(UUID id, Actor actor) { ... }
 ~~~
 
-Nếu permission/projection khác nhau theo tenant, actor hoặc role, cache chỉ theo ID có thể gây **cross-tenant disclosure**. Tệ hơn, cache hit có thể khiến body từ user có quyền được trả **trước khi authorization theo object được đánh giá**.
+When permissions or projections differ by tenant, actor, or role, keying solely by ID causes **cross-tenant disclosure**. Worse, a cache hit can return an authorized user's DTO **before object-level authorization even runs**.
 
-Một lựa chọn đơn giản cho dữ liệu nhạy cảm là **không cache response private** và chỉ cache dữ liệu public/bất biến. Nếu cache thật sự cần thiết, thiết kế:
+A simpler rule for sensitive data is **never cache private responses**, caching only public/immutable resources. Where private caching is truly warranted, design:
 
 ~~~text
 cache key =
   (resource type, resource ID, trusted tenant ID,
    viewer/policy scope, representation variant, locale, policy version)
 
-value = DTO đã lọc đúng quyền + version/expiry
+value = properly authorized DTO + version/expiry
 ~~~
 
-Không tin `X-Tenant-ID` do client tự khai để tạo key; identity phải đến từ security context. **Kể cả cache key có actor**, quyền của actor có thể bị thu hồi sau khi entry được tạo; cần TTL ngắn, invalidation theo permission/version hoặc **recheck authorization trên cache hit** theo policy. Cache cả một `Page<OrderDto>` phải tính cả filter, sort, cursor, tenant và permission; chỉ key bằng `page=1` là sai.
+Never build keys from client-supplied `X-Tenant-ID` headers; resolve identity from the security context. **Even when keys include `actor`**, permissions can be revoked while entries remain cached; enforce short TTLs, policy/version invalidation, or **re-verify authorization on cache hits** per policy. Caching a `Page<OrderDto>` must include filters, sort, cursor, tenant, and permissions—keying solely on `page=1` is broken.
 
-### 5.2. Cache hit và miss phải cho kết quả quan sát tương đương
+### 5.2. Cache Hits and Misses Must Yield Identical Observable Outcomes
 
 ~~~mermaid
 flowchart TD
-    A["Request + principal đã xác thực"] --> B["Authorization & scope"]
-    B -->|Không được phép| C["401/403/404 theo policy"]
-    B -->|Được phép| D{"Cache hit phù hợp phiên bản/quyền?"}
-    D -->|Có| E["DTO đúng contract"]
-    D -->|Không| F["Read source phù hợp freshness"]
+    A["Request + authenticated principal"] --> B["Authorization & scope"]
+    B -->|Denied| C["401/403/404 per policy"]
+    B -->|Allowed| D{"Cache hit matches version/permissions?"}
+    D -->|Yes| E["Contract-compliant DTO"]
+    D -->|No| F["Read source with required freshness"]
     F --> G["DTO + cache policy/invalidation"]
     G --> E
 ~~~
 
-**Không coi cache hit là bước authorization.** Với dữ liệu công khai có chính sách khác, pipeline có thể cache ở edge trước app, nhưng phải có bằng chứng resource/variant là public và không chứa auth-specific data. Với API private, CDN không được bỏ qua `Authorization` hoặc phát response private giữa các principals.
+**Never treat a cache hit as authorization.** For public data under separate policies, edges may cache ahead of the app only with proof that the resource/variant is genuinely public and contains zero auth-specific data. For private APIs, CDNs must never bypass `Authorization` or share private responses across principals.
 
-### 5.3. Conditional requests và cache revalidation
+### 5.3. Conditional Requests and Cache Revalidation
 
-Để client cache riêng có thể revalidate, API có thể chọn:
+To let private client caches revalidate safely, an API may return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -302,50 +302,50 @@ Vary: Accept-Language
 {"id":"o-42","status":"PAID"}
 ~~~
 
-`private` không cho shared cache lưu response theo ngữ nghĩa HTTP; `no-cache` **cho phép lưu nhưng phải revalidate trước khi sử dụng**. `no-store` nghiêm ngặt hơn: **không lưu response**. Với dữ liệu rất nhạy cảm, ưu tiên `private, no-store`; khi đó không nên kỳ vọng 304 mang lại lợi ích cache thông thường.
+Under HTTP semantics, `private` bars shared caches from storing the response; `no-cache` **permits storing while requiring revalidation before reuse**. `no-store` is stricter: **store nothing**. For highly sensitive records, prefer `private, no-store` and do not expect 304 cache reuse.
 
-Một `304 Not Modified` có thể là đúng nếu **server đã xác minh quyền của caller, chọn đúng representation variant và so ETag trên trạng thái đủ mới**. Nếu server trả 304 vì replica đang giữ v7 trong khi primary có v8 mà contract hứa read-your-writes, đó là lỗi consistency. `ETag` cũng không thay `If-Match` trên write path: validator phải được xử lý tại điểm ghi để tránh lost update.
+A `304 Not Modified` is valid only when **the server already authorized the caller, selected the matching variant, and checked the ETag against sufficiently fresh state**. Returning `304` because a replica holds v7 while the primary holds v8 violates RYW contracts. `ETag` also never replaces `If-Match` on writes: check write preconditions directly at the write boundary to stop lost updates.
 
-**HTTP cache không tự hiểu mọi giá trị custom consistency token**. Nếu route GET có `X-Read-After-Write` để yêu cầu minimum version, tránh caching hoặc làm rõ `Vary`/cache partition; không dựa vào `Vary: Authorization` như biện pháp bảo mật duy nhất khi CDN có cấu hình override.
+**HTTP caches do not automatically understand custom consistency tokens.** When a GET route uses `X-Read-After-Write` to request a minimum version, avoid HTTP caching or define `Vary`/cache partitioning explicitly; never rely on `Vary: Authorization` alone as security if CDNs override it.
 
-### 5.4. Stampede, stale fallback và fail-open phải có giới hạn
+### 5.4. Stampedes, Stale Fallbacks, and Fail-Open Must Be Bounded
 
-Khi một entry hết hạn, nhiều requests có thể đồng loạt query DB. Cache stampede protection/single-flight giảm tải nhưng phải **khóa theo scoped cache key**. Stale-while-revalidate có thể phù hợp catalog public, nhưng có thể sai ở balance/quyền đã bị revoke/order vừa thanh toán. Hãy viết policy theo operation:
+When hot keys expire, stampeding requests can flood the DB. Single-flight coalescing cuts load, yet must **lock per scoped cache key**. `stale-while-revalidate` fits public catalogs, not revoked permissions, balances, or recently paid orders. Define per-operation policies:
 
-| Endpoint | Có thể stale? | Cache/fallback |
+| Endpoint | Staleness allowed? | Cache / fallback |
 |---|---|---|
-| `GET /v1/catalog` public | Có, trong SLA đã công bố | Shared cache, bounded staleness |
-| `GET /v1/orders/{id}` private | Thường giới hạn chặt, có RYW nếu hứa | Private cache/invalidate/revalidate hoặc primary |
-| `GET /v1/wallet/balance` | Không dùng stale cho quyết định chuyển tiền | Authoritative read/fail rõ |
-| Quyền/ACL/token revocation | Phụ thuộc security SLA, thường nghiêm ngặt | Không fail-open từ cache cũ khi unknown |
+| `GET /v1/catalog` (public) | Yes, within published SLA | Shared cache, bounded staleness |
+| `GET /v1/orders/{id}` (private) | Tightly bounded; RYW if promised | Private cache/invalidation/revalidation or primary |
+| `GET /v1/wallet/balance` | Never use stale for transfer decisions | Authoritative read / fail explicitly |
+| Permissions / ACLs / token revocation | Per security SLA, usually strict | Never fail open from stale cache when unknown |
 
-Một fallback “nếu DB lỗi thì cứ trả cache bất kể cũ” có thể giảm `500` nhưng **tạo thành công giả**. Nếu không thể đáp ứng freshness/authorization, trả lỗi phù hợp và cảnh báo; không nói `200` chỉ để dashboard availability đẹp.
+A fallback that "serves stale cache blindly whenever DB errors" trims `500`s at the cost of **fake successes**. When freshness or authorization cannot be verified, return an error and alert rather than returning `200` just to make availability dashboards look green.
 
-## 6. Replica và read model: độ trễ thấp nhưng không được đi lùi phiên bản
+## 6. Replicas and Read Models: Lower Latency Must Not Roll Back Versions
 
-Đọc replica là tối ưu phổ biến cho GET nhiều, nhưng replication bất đồng bộ tạo **replica lag**. HTTP `201 Created` sau primary commit không tự có nghĩa GET ngay trên replica sẽ thấy resource. Tương tự PATCH trả ETag v8 nhưng GET tiếp theo từ replica v7 có thể trả JSON cũ hoặc `304` sai theo hợp đồng RYW.
+Routing read-heavy GETs to replicas lowers primary load, yet async replication introduces **replica lag**. `201 Created` after a primary commit does not automatically mean an immediate GET on a replica sees the order. Similarly, PATCH returning ETag v8 followed by a replica GET at v7 can serve stale JSON or a false `304`, violating RYW.
 
 ~~~text
 t0 primary: order o-42 version=7, status=CREATED
 t1 PATCH If-Match "order-v7" -> COMMIT version=8, PAID
-t2 API trả 200 / ETag "order-v8"
-t3 GET route sang replica v7 -> CREATED (SAI nếu hứa RYW)
-t4 replica apply version=8 -> PAID
+t2 API returns 200 / ETag "order-v8"
+t3 GET routed to replica v7 -> CREATED (WRONG if RYW promised)
+t4 replica applies version=8 -> PAID
 ~~~
 
-### 6.1. Nói rõ mức nhất quán từng operation
+### 6.1. Specify Consistency Per Operation
 
-| Use case | Hợp đồng gợi ý | Đường dữ liệu |
+| Use case | Recommended contract | Data path |
 |---|---|---|
-| Trang catalog ít thay đổi | Eventual hoặc bounded staleness | Replica/read cache |
-| User vừa tạo/cập nhật order | Read-your-writes (RYW) | Primary, session affinity có floor, hoặc chờ replica đạt version |
-| Kiểm tra tồn kho trước reserve | Tính đúng tại transaction ghi | Primary/authoritative state, concurrency control |
-| Search index / dashboard | Eventual với checkpoint/SLO | Read model async, hiển thị độ mới khi cần |
-| Quyền vừa bị thu hồi | Theo security revocation SLA | Nguồn quyền đủ mới, cache invalidation hoặc deny |
+| Slowly changing catalog | Eventual or bounded staleness | Replica / read cache |
+| User just created/updated order | Read-your-writes (RYW) | Primary, version-floored affinity, or wait for replica version |
+| Stock check before reservation | Authoritative during write TX | Primary/authoritative state, concurrency control |
+| Search index / dashboards | Eventual with checkpoint/SLO | Async read model; surface freshness timestamp if helpful |
+| Just-revoked permissions | Per security revocation SLA | Sufficiently fresh auth source, cache invalidation, or deny |
 
-`@Transactional(readOnly=true)` của Spring **không tự làm query route sang replica**; route datasource cần cấu hình có chủ ý và test. Sticky app instance cũng không nhất thiết là sticky primary DB. Nếu dùng **consistency token** có minimum version, phải ký/giới hạn token theo actor–tenant–resource–expiry; **token không thay object authorization**.
+Spring's `@Transactional(readOnly=true)` **does not route queries to replicas automatically**; configure datasource routing intentionally and test it. Sticky app pods also do not guarantee sticky DB primaries. When using **consistency tokens** carrying minimum versions, sign and scope tokens to actor–tenant–resource–expiry; **tokens never replace object authorization**.
 
-### 6.2. Tối ưu có điều kiện: replica nếu đủ mới, fallback primary
+### 6.2. Conditional Optimization: Replica When Fresh Enough, Primary Fallback
 
 ~~~java
 record VerifiedReadFloor(UUID tenantId, UUID orderId, long minVersion) {}
@@ -372,26 +372,26 @@ class VersionAwareOrderReader {
 }
 ~~~
 
-Đoạn này là **thuật toán minh họa**, không phải lớp đầy đủ có thể copy–compile: `OrderReadPort`, `Actor`, `OrderView`, `requireAuthorizedScope` và exceptions do ứng dụng định nghĩa, token `floor` **đã được verify** trước khi gọi. Phải kiểm cả **actor/subject quyền đọc hiện hành** ngoài tenant; mọi query từ replica và primary đều scoped. `minVersion` phải tăng đơn điệu và có nguồn đáng tin, không cho client tự đặt version cực lớn để gây DoS.
+This is an **illustrative algorithm**, not a ready-to-compile class: `OrderReadPort`, `Actor`, `OrderView`, `requireAuthorizedScope`, and exceptions are app-defined, and `floor` is **already verified** prior to invocation. Enforce current **actor/subject read permissions** in addition to tenant; scope every replica and primary query. `minVersion` must be monotonic from a trustworthy source—never let clients pass arbitrarily huge versions to force primary-read DoS.
 
-Nếu **DELETE** làm hàng biến mất, kiểm version bằng hàng hiện tại không đủ để phân biệt replica còn bản cũ với primary đã xóa; cần route primary hoặc có tombstone/checkpoint. Sau failover, nếu primary mới không chứa commit đã ACK trước đó, không được lặng lẽ trả phiên bản thấp hơn và nói RYW đã thành công. Đây là vấn đề durability/RPO/replication, không giải được chỉ bằng retry.
+When **DELETE** removes a row, checking version on existing rows cannot distinguish a replica holding a pre-delete row from a primary where it was deleted; route deletes/post-delete reads to primary or use tombstones/checkpoints. After failover, if the new primary lost previously acknowledged commits, never silently return an older version claiming RYW succeeded—that is an RPO/replication durability issue retries cannot fix.
 
-### 6.3. Đo cả độ mới và chi phí fallback
+### 6.3. Measure Both Freshness and Fallback Cost
 
-Chỉ giảm p95 đọc replica chưa chứng minh tối ưu. Cần đo `stale_read_detected_total`, `minimum_version_unmet_total`, `replica_lag`, `fallback_primary_ratio`, latency wait/fallback, primary connection/CPU và tỷ lệ 404 giả sau 201. Nếu replica lỗi, cho tất cả request fallback primary có thể tạo **thác quá tải**; áp concurrency cap, timeout, circuit breaker và ưu tiên endpoint critical.
+Lower replica-read p95 alone does not validate the optimization. Measure `stale_read_detected_total`, `minimum_version_unmet_total`, `replica_lag`, `fallback_primary_ratio`, wait/fallback latency, primary connections/CPU, and false 404 rates after 201. If replicas fail, routing 100% of reads onto the primary can trigger a **cascading overload**; enforce concurrency caps, timeouts, circuit breakers, and critical-endpoint priority.
 
-## 7. Tối ưu write path: batching, transaction và retry không được nhân đôi side effect
+## 7. Optimizing the Write Path: Batching, Transactions, and Retries Must Not Duplicate Side Effects
 
-### 7.1. Bulk update phải giữ precondition và tenant scope
+### 7.1. Bulk Updates Must Preserve Preconditions and Tenant Scope
 
-Một thay đổi từ cập nhật từng order sang câu SQL bulk có thể giảm round trips nhưng bỏ mất optimistic locking và lifecycle hooks:
+Replacing per-order updates with bulk SQL trims round-trips yet easily bypasses optimistic locking and lifecycle hooks:
 
 ~~~sql
--- SAI khi API có If-Match và tenant isolation:
+-- WRONG when API enforces If-Match and tenant isolation:
 UPDATE orders SET status='CANCELLED'
 WHERE id IN (:ids);
 
--- MINH HỌA bảo vệ từng order/version:
+-- ILLUSTRATIVE per-order/version guard:
 UPDATE orders
 SET status = 'CANCELLED', version = version + 1
 WHERE id = :id
@@ -401,13 +401,13 @@ WHERE id = :id
   AND status = 'CREATED';
 ~~~
 
-Với statement thứ hai, số hàng updated phải là **1 nếu được phép và precondition/state phù hợp**. Nếu 0, cần xác định lỗi theo chính sách: resource không nhìn thấy → 404 trung tính; version cũ → 412; trạng thái cấm → 409 khi caller có quyền biết. Không dùng row count đơn thuần để tiết lộ order tenant khác. Bulk update nhiều order có thể cần **atomic all-or-nothing** hoặc **per-item results** theo hợp đồng, không trả 200 “mọi mục thành công” khi chỉ 7/10 row được cập nhật.
+In the second statement, updated row count must be **1 when authorized and precondition/state match**. When 0, resolve errors per policy: invisible resource → neutral `404`; stale version → `412`; disallowed state → `409` if caller is authorized to know. Never use raw row counts to disclose existence of another tenant's orders. Multi-order bulk updates need explicit **all-or-nothing atomic** or **per-item result** contracts—never return `200` "all succeeded" when only 7 of 10 updated.
 
-JPA bulk JPQL update có thể **bỏ qua entity listeners, dirty checking và @Version tự động** tùy cách viết; không giả định nó tương đương `repository.save`. Nếu có audit/outbox/stock reservation, cần đảm bảo các tác dụng ấy vẫn được phát một lần và trong ranh giới transaction đúng.
+Bulk JPQL updates in JPA can **bypass entity listeners, dirty checking, and automatic `@Version` checks** depending on configuration; do not assume equivalence with `repository.save`. Keep audits, outbox records, and stock reservations firing once inside the exact transaction boundary.
 
-### 7.2. Timeout và retry: latency tốt hơn có thể tạo thanh toán trùng
+### 7.2. Timeouts and Retries: Lower Latency Can Cause Duplicate Charges
 
-Tối ưu aggressive timeout, parallel retry hoặc hedged requests có thể giảm tail latency nhưng tăng số request/side effects. Với POST không idempotent, **mất response sau primary commit là trường hợp nguy hiểm**: client không biết giao dịch đã xảy ra và gửi lại.
+Aggressive timeouts, parallel retries, or hedged requests lower tail latency yet multiply calls and side effects. On non-idempotent POSTs, **losing the response after primary commit is hazardous**: the client assumes failure and retries.
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -424,9 +424,9 @@ Content-Type: application/json
 {"id":"o-42","status":"CREATED"}
 ~~~
 
-Server cần ledger scoped theo `(tenant, actor/client, operation, key)`, fingerprint request và **atomic commit ledger + business side effect** nếu cùng DB. Khi retry cùng key/payload, replay outcome đã lưu; cùng key với payload khác phải từ chối; request cạnh tranh khi đầu chưa hoàn tất cần policy in-progress. Nếu side effect ở payment provider, dùng **provider idempotency key** hoặc reconciliation; local transaction không rollback charge ngoài hệ thống.
+Servers need a ledger scoped to `(tenant, actor/client, operation, key)`, request fingerprinting, and **atomic commit of ledger + business state** in the same DB. Retries with matching key/payload replay the stored outcome; matching key with a different payload must be rejected; concurrent retries while in progress follow an explicit in-progress policy. For external payment providers, pass a **provider idempotency key** or reconcile; local DB rollbacks never reverse external charges.
 
-### 7.3. Async `202` có thể là thay contract, không phải tối ưu trong suốt
+### 7.3. Async `202` Can Be a Contract Change, Not a Transparent Optimization
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -437,22 +437,22 @@ Content-Type: application/json
 {"id":"op-91","status":"QUEUED"}
 ~~~
 
-Nếu API trước đó trả `201` sau khi order commit, đổi thành `202` ngay khi đưa job vào queue **thay đổi ngữ nghĩa**: client phải poll operation; đơn chưa chắc đã tồn tại/hoàn tất. Cần OpenAPI/migration, durable operation state, outbox, kiểm retry và failure/recovery. Không tối ưu thời gian đáp ứng bằng cách **chỉ trì hoãn lỗi sang nền rồi vẫn trả “đã hoàn tất”**.
+If an API previously returned `201` after committing the order, switching to `202` on enqueue **changes semantics**: clients must poll operations, and the order may not exist or finish yet. Update OpenAPI/migrations, persist durable operation state and outboxes, and test retries and failure recovery. Never "optimize" latency by **pushing failures to the background while telling callers everything succeeded**.
 
-### 7.4. Parallel fan-out và race
+### 7.4. Parallel Fan-Out and Races
 
-Cho `GET /v1/checkout-summary` chạy song song 5 downstream có thể giảm latency, nhưng:
+Running 5 downstream calls in parallel for `GET /v1/checkout-summary` cuts latency, yet:
 
-- Nếu các nguồn có version khác nhau, tổng hợp balance mới với order cũ có thể tạo kết quả không hợp lệ. Dùng consistency boundary/checkpoint hoặc công bố snapshot semantics.
-- Nếu gọi ghi song song, không được đổi thứ tự nghiệp vụ (reserve stock, charge, confirm) mà bỏ state machine/compensation.
-- Khi client hủy request, propagation cancellation phải có policy; không hứa rollback side effect đã commit.
-- Retry/hedging làm tăng tải downstream; giới hạn concurrency, deadline và idempotency. **Hedged POST** không an toàn nếu không có bảo đảm dedupe phù hợp.
+- If sources sit at different versions, combining a new balance with an old order produces invalid state. Enforce a consistency boundary/checkpoint or document snapshot semantics.
+- When running writes, never reorder business steps (reserve stock, charge, confirm) without state machines and compensation.
+- Define client-cancellation propagation policies; never promise rollback of already committed side effects.
+- Retries and hedging raise downstream load; bound concurrency, deadlines, and idempotency. **Hedged POSTs** are unsafe without strict deduplication guarantees.
 
-## 8. Phân trang, nén và streaming: giữ nguyên thứ tự, bytes và lỗi
+## 8. Pagination, Compression, and Streaming: Preserve Ordering, Bytes, and Errors
 
-### 8.1. Pagination không được sai vì thay ORDER BY/index
+### 8.1. Pagination Must Not Break When Changing `ORDER BY` or Indexes
 
-Một index mới có thể cho page đầu rất nhanh nhưng bỏ `ORDER BY created_at DESC, id DESC` vì “DB thường trả đúng thứ tự”. Đây là sai: **SQL không bảo đảm thứ tự nếu không ORDER BY**. Khi nhiều rows có cùng `created_at`, phải có tie-breaker ổn định như `id`; nếu dùng cursor phải có cùng tuple sort/filter và visibility scope.
+A new index may speed up page 1, yet dropping `ORDER BY created_at DESC, id DESC` assuming "the DB naturally returns rows in order" is wrong: **SQL guarantees no order without `ORDER BY`**. When rows share `created_at`, add a deterministic tie-breaker like `id`; cursors must bind the same sort tuple, filters, and visibility scope.
 
 ~~~sql
 SELECT id, status, total_minor_units, created_at
@@ -468,81 +468,81 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit;
 ~~~
 
-Trong ví dụ keyset pagination, `cursorId` phải đi cùng `cursorCreatedAt` và được validate/ký/đóng gói nếu client không được tự thay boundary; bảo đảm các giá trị cursor đúng kiểu và scope. **Count, next link, filters và sort phải cùng quyền/tenant**; đổi từ offset sang cursor là đổi contract nếu client cần total counts hoặc random page jumps.
+In keyset pagination, `cursorId` travels alongside `cursorCreatedAt` and is validated/signed/opaque when clients must not tamper with boundaries; enforce exact types and scopes. **Counts, next links, filters, and sorts must share the exact same permissions/tenant scope**; switching offset to cursor changes the contract if clients depend on total counts or random page jumps.
 
-### 8.2. Compression, HEAD và conditional content
+### 8.2. Compression, HEAD, and Conditional Content
 
-Gzip/Brotli có thể giảm bytes trên mạng nhưng tăng CPU và ảnh hưởng representation validator. Test `Content-Encoding`/`Vary: Accept-Encoding`/`Content-Length` khi có, decode payload và so schema. Với HEAD, **không gửi response body** nhưng giữ metadata đúng semantics; với 204/304 không parse JSON. Không tạo strong ETag giống nhau cho hai byte representations khác nhau nếu validator được áp trên bytes khác theo HTTP semantics.
+Gzip/Brotli shrinks wire bytes yet adds CPU and affects representation validators. Test `Content-Encoding`/`Vary: Accept-Encoding`/`Content-Length` where present, decode payloads, and validate schemas. On `HEAD`, **send zero body** while preserving matching metadata; on `204`/`304`, never parse JSON. Never emit identical strong ETags for two distinct encoded byte representations under HTTP validator rules.
 
-### 8.3. Streaming: nhanh first byte nhưng lỗi có thể tới sau 200
+### 8.3. Streaming: Fast First Byte Means Errors Can Arrive After `200`
 
-Chuyển từ `List<OrderView>` buffer thành JSON streaming giảm memory và time-to-first-byte. Nhưng khi headers `200` đã được flush rồi, nếu DB lỗi ở phần tử thứ 100, **không thể đổi status thành 500**: client có thể thấy JSON bị cắt hoặc response không hoàn chỉnh. Hợp đồng phải quyết định **atomic response hay partial stream**, định dạng framed/NDJSON/SSE nếu phù hợp, cancellation và cách client xác minh hoàn tất.
+Switching from buffered `List<OrderView>` to streaming JSON cuts memory and TTFB. Yet once `200` headers flush, if the DB fails at item 100, **you cannot change the status to `500`**: clients see truncated JSON or incomplete responses. Contracts must choose between **atomic responses and partial streams**, adopt framed formats (NDJSON/SSE) where appropriate, and specify cancellation and completion verification.
 
-Thử dữ liệu lớn, lỗi giữa luồng, client ngắt kết nối, slow consumer/backpressure, timeout, compression và không rò field. Với file download, test `Range`/`206 Partial Content`/`Content-Range`/checksum khi được hỗ trợ. Không chỉ benchmark first-byte mà bỏ qua **time-to-last-byte, completeness và memory peak**.
+Test large payloads, mid-stream errors, client disconnects, slow-consumer backpressure, timeouts, compression, and zero field leaks. For file downloads, test `Range`/`206 Partial Content`/`Content-Range`/checksums where supported. Never benchmark first-byte alone while ignoring **time-to-last-byte, completeness, and peak memory**.
 
-## 9. Phương pháp kiểm chứng: contract, differential, metamorphic và fault injection
+## 9. Verification Methods: Contract, Differential, Metamorphic, and Fault Injection
 
-### 9.1. Dựng oracle độc lập với đường tối ưu
+### 9.1. Build an Oracle Independent of the Optimized Path
 
-Một cách mạnh để kiểm chứng tối ưu không sai logic là chạy **baseline và optimized implementation trên cùng snapshot dữ liệu thử** rồi so sánh outcome được phép quan sát:
+A strong way to prove optimizations preserve logic is running **baseline and optimized implementations against the same test snapshot** and comparing observable outcomes:
 
 ~~~text
-Fixture DB/identity/policy đã biết
+Known DB/identity/policy fixture
           |
           +-- Baseline implementation --+
-          |                            |
+          |                             |
           +-- Optimized implementation -+--> Normalized responses
-                                       |
-                            Contract/invariant assertions
-                                       |
-                              Performance comparison
+                                        |
+                             Contract/invariant assertions
+                                        |
+                               Performance comparison
 ~~~
 
-**Không clone request ghi production sang hai implementations và hy vọng idempotency bảo vệ:** shadow writes có thể tạo hai đơn, charge hai lần hoặc phát hai sự kiện. So sánh differential thích hợp nhất với **read-only endpoint** trên dữ liệu snapshot/isolated test database. Với write path, dùng **môi trường tách biệt**, business fixtures độc lập và so invariants; hoặc test state machine/side effects bằng fake provider có ledger.
+**Never shadow production writes to both implementations hoping idempotency saves you:** shadow writes risk duplicate orders, double charges, or duplicate events. Differential comparison fits **read-only endpoints** best over snapshot or isolated test databases. For write paths, use **isolated environments**, independent business fixtures, and invariant assertions—or verify state machines and side effects via fake providers with ledgers.
 
-Với JSON responses, so object có ý nghĩa thay vì so chuỗi text nếu serializer có thứ tự field khác. Nhưng **không tự bỏ qua field/headers tùy tiện** vì chính field bị rò có thể nằm trong phần “không so”. Chỉ normalize các trường không xác định mà hợp đồng cho phép (ví dụ server-generated request ID, Date, một số pagination links có host khác giữa môi trường). Đối với security response, so **cả danh sách field được phép và bị cấm**.
+For JSON responses, compare parsed semantic structures rather than raw text if field ordering differs. Still, **never ignore arbitrary fields or headers**, because leaked fields may hide inside the skipped diff. Normalize only contract-allowed non-deterministic fields (server-generated request IDs, `Date`, environment-specific pagination hosts). For security checks, assert **both allowed and forbidden field lists**.
 
-### 9.2. Ma trận thay đổi–rủi ro–bằng chứng
+### 9.2. Change–Risk–Evidence Matrix
 
-| Tối ưu | Lỗi âm thầm thường gặp | Bằng chứng tối thiểu |
+| Optimization | Common silent bug | Minimum evidence |
 |---|---|---|
-| JPA projection / giảm N+1 | Mất tenant filter, lộ field, duplicate do JOIN | DB test nhiều tenant, schema DTO, page membership/order |
-| Index/query rewrite | Sai sort, sai count, stale snapshot | Differential query trên fixture lớn, EXPLAIN và page tests |
-| Redis/CDN cache | Cache key user sai, ACL stale, ETag cũ | A/B principals, hit/miss, invalidate/permission revoke |
-| Replica read routing | 404 giả sau 201, đi lùi version | Commit→read ngay, version floor, fallback/failover test |
-| Bulk UPDATE | Bỏ `If-Match`/transaction hook/outbox | Concurrency, affected rows, events, version increments |
-| Timeout/retry/hedging | Duplicate POST/charge, retry storm | Drop response after commit, same idempotency key, count side effects |
-| Async queue/`202` | Trả completed quá sớm, job mất | Poll lifecycle, crash recovery, outbox/idempotent consumer |
-| Compression/stream | Sai Content-Encoding/ETag, truncated JSON | Decode, schema, midstream failure, checksum/EOF |
-| Pagination/keyset | Mất hàng/trùng hàng, lộ total count | Stable ordering, cursor scope, insert/delete during traversal |
-| Pool/concurrency tuning | Deadlock, connection starvation, p99 tail tăng | So latency distribution, saturation, controlled overload |
+| JPA projection / N+1 fix | Missing tenant filter, leaked fields, JOIN duplicates | Multi-tenant DB tests, DTO schemas, page membership/order |
+| Index / query rewrite | Broken sort, wrong count, stale snapshot | Differential queries on large fixtures, `EXPLAIN`, page tests |
+| Redis / CDN cache | Wrong user cache key, stale ACL, stale ETag | A/B principals, hit/miss, invalidation/permission revocation |
+| Replica read routing | False `404` after `201`, version regression | Immediate commit→read, version floors, fallback/failover tests |
+| Bulk `UPDATE` | Skipped `If-Match`, hooks, or outbox | Concurrency, affected row counts, events, version increments |
+| Timeouts / retries / hedging | Duplicate POST/charges, retry storms | Drop response post-commit, reuse idempotency key, count side effects |
+| Async queue / `202` | Early completed state, lost jobs | Poll lifecycles, crash recovery, outbox/idempotent consumers |
+| Compression / streaming | Broken `Content-Encoding`/ETag, truncated JSON | Decode, schemas, midstream failure, checksums/EOF |
+| Pagination / keyset | Missing/duplicated rows, leaked totals | Deterministic ordering, cursor scoping, concurrent inserts/deletes |
+| Pool / concurrency tuning | Deadlocks, pool starvation, p99 tail growth | Compare latency distributions, saturation, controlled overload |
 
-**Một test chỉ đo “response time nhỏ hơn” không nằm trong cột bằng chứng tính đúng.** Với mỗi tối ưu, buộc chọn những ca negative và fault tương ứng trước khi chạy benchmark.
+**A test checking only "lower response time" does not belong in the correctness column.** For each optimization, select matching negative and fault cases before running benchmarks.
 
-### 9.3. Metamorphic tests: thay input nhưng bất biến phải giữ
+### 9.3. Metamorphic Tests: Vary Inputs While Preserving Invariants
 
-Khi không thể liệt kê toàn bộ expected JSON, dùng quan hệ giữa hai lần gọi:
+When enumerating every expected JSON output is impractical, assert relationships across paired calls:
 
-- Đổi **order ID** trong cùng tenant: kết quả thay đúng order, quyền không đổi.
-- Đổi **tenant principal** và giữ ID: kết quả chuyển thành 404/403 theo policy, không phải dữ liệu của tenant trước dù cache hit.
-- Đảo thứ tự JSON properties trong request **nếu contract coi payload tương đương**: fingerprint idempotency không được tạo hai side effects.
-- Gửi hai lần `PATCH If-Match: "order-v7"` đồng thời: tối đa một update v7→v8, request còn lại 412 (theo hợp đồng).
-- Lấy page sau với cursor đã ký: mỗi order trong snapshot nhất quán không lặp/khuyết khi không có concurrent writes.
-- Tăng dữ liệu fixture từ 10 lên 100.000 rows: latency có thể đổi, nhưng **authorization và membership của result vẫn đúng**.
+- Change **order ID** within the same tenant: result switches to the target order while permissions stay consistent.
+- Switch **tenant principal** while keeping the same ID: result becomes `404`/`403` per policy, never the prior tenant's data even on cache hit.
+- Reorder JSON properties in requests **when the contract treats payloads as equivalent**: idempotency fingerprinting must not trigger two side effects.
+- Send two concurrent `PATCH If-Match: "order-v7"` calls: at most one transitions v7→v8, and the other receives `412` per contract.
+- Fetch subsequent pages with signed cursors: on a fixed snapshot with zero concurrent writes, every order appears once with zero gaps.
+- Grow fixture size from 10 to 100,000 rows: latency may shift, yet **authorization and result membership remain exact**.
 
-Phải định nghĩa **điều kiện tiên quyết**. Pagination đi qua DB đang có insert/delete đồng thời thường không có snapshot nhất quán giữa requests; không thể assert “không bao giờ thiếu hàng” nếu contract không hứa snapshot. Đây là lý do quan hệ metamorphic phải gắn với **mô hình nhất quán đã công bố**.
+Always state **preconditions**. Paginating a DB undergoing concurrent inserts/deletes does not offer a strict snapshot across requests; never assert "zero missing rows" unless the contract promises snapshots. Tie metamorphic invariants directly to **published consistency guarantees**.
 
-### 9.4. Kiểm concurrency bằng barrier, không bằng may mắn
+### 9.4. Test Concurrency with Barriers, Not Luck
 
-Để chứng minh hai thao tác thật sự cạnh tranh, dùng `CountDownLatch`, `CyclicBarrier`, transaction test hooks hoặc DB lock có timeout; **không chỉ `Thread.sleep(100)`**. Khi load lớn, race condition có thể hiếm nhưng nghiêm trọng: lost update, double charge, row count sai hoặc cache invalidation đến trước commit.
+To force real contention between two operations, use `CountDownLatch`, `CyclicBarrier`, transaction test hooks, or timed DB locks—**not `Thread.sleep(100)`**. Under heavy load, rare races become serious incidents: lost updates, double charges, bad row counts, or cache invalidation racing ahead of commits.
 
-Test trên **PostgreSQL/MySQL tương thích production** cho isolation/unique/lock; in-memory repository mock và H2 không thay được semantics transaction thật. Test phải có tiêu chí “không có duplicate rows/outbox/provider charges” bên cạnh response.
+Test isolation, unique constraints, and locking on **production-compatible PostgreSQL/MySQL**; in-memory mocks and H2 miss real transaction semantics. Assert "zero duplicate rows, outbox entries, or provider charges" alongside HTTP responses.
 
-## 10. Java/Spring tests: ví dụ kiểm được hợp đồng và quyền
+## 10. Java/Spring Tests: Verifying Contracts and Authorization
 
-### 10.1. MockMvc: response allowlist và lỗi bảo mật
+### 10.1. MockMvc: Response Allowlists and Security Failures
 
-Giả sử `GET /v1/orders/{id}` yêu cầu scope `orders.read`, áp principal→actor từ Security Context và dùng `CustomerOrderView`. Test slice mức controller (Spring Boot 3.4+ dùng `@MockitoBean`; Boot 3.2/3.3 có thể dùng `@MockBean`):
+Suppose `GET /v1/orders/{id}` requires scope `orders.read`, resolves `actor` from the security context, and returns `CustomerOrderView`. Controller slice test (`@MockitoBean` in Spring Boot 3.4+; Boot 3.2/3.3 typically uses `@MockBean`):
 
 ~~~java
 @WebMvcTest(OrderController.class)
@@ -551,7 +551,7 @@ class OrderContractMvcTest {
     @Autowired MockMvc mvc;
     @MockitoBean OrderQueryService queries;
     @MockitoBean ActorFactory actors;
-    @MockitoBean JwtDecoder jwtDecoder; // Nếu security config cần
+    @MockitoBean JwtDecoder jwtDecoder; // If required by security config
 
     @Test
     void authorizedGetReturnsOnlyPublicDto() throws Exception {
@@ -583,11 +583,11 @@ class OrderContractMvcTest {
 }
 ~~~
 
-**Lưu ý:** `OrderController`, `ActorFactory`, `SecurityConfig`, `ApiErrorAdvice` và fixture là thành phần app minh họa; cần điều chỉnh signature cho endpoint thật. Test `jwt()` của Spring Security Test **giả lập authentication**, không xác minh JWT cryptographic signature/issuer/audience; cần thêm integration test resource-server verification riêng. Test này chứng minh serialization/route contract, **không** chứng minh query JPA giữ tenant: service đang mock.
+**Note:** `OrderController`, `ActorFactory`, `SecurityConfig`, `ApiErrorAdvice`, and fixtures are illustrative app components; adapt signatures to your endpoint. Spring Security Test's `jwt()` **mocks authentication** without verifying cryptographic JWT signatures, issuers, or audiences; add separate resource-server verification integration tests. This verifies serialization and route contracts, **not** that JPA queries preserve tenant filters since the service is mocked.
 
-### 10.2. PostgreSQL integration test: projection tối ưu phải scoped
+### 10.2. PostgreSQL Integration Test: Optimized Projections Must Stay Scoped
 
-Một test quan trọng cần đi qua **repository thật**, ví dụ Testcontainers PostgreSQL với hai tenant:
+A critical test exercises the **real repository**, e.g., Testcontainers PostgreSQL with two tenants:
 
 ~~~java
 @SpringBootTest
@@ -605,7 +605,7 @@ class OrderProjectionIT {
     }
 
     @Autowired OrderReadRepository repository;
-    @Autowired TestOrderFixtures fixtures; // Insert vào DB thật
+    @Autowired TestOrderFixtures fixtures; // Inserts into real DB
 
     @Test
     void projectionNeverReturnsOrderOfOtherTenant() {
@@ -624,66 +624,66 @@ class OrderProjectionIT {
 }
 ~~~
 
-`TestOrderFixtures` là fixture **cần được triển khai**; migration/schema của production phải chạy trong test. Test thêm projection cho support role, field visibility và pagination. Hãy assert **scope ở DB/query**, không chỉ mock phương thức repository để luôn trả `Optional.empty()`. Với query tối ưu chứa JOIN, test fixtures có multiple child rows để bắt duplicate root và sai count.
+`TestOrderFixtures` is a test helper **you implement**; production migrations/schemas should run in the test. Add tests for support-role projections, field visibility, and pagination. Assert **scope at the DB/query layer** rather than mocking repository methods to return `Optional.empty()`. For optimized queries with `JOIN`s, seed multiple child rows to catch duplicate root rows and skewed counts.
 
-### 10.3. Cache test: A xem được nhưng B tuyệt đối không thấy
+### 10.3. Cache Test: User A Sees It, User B Never Does
 
 ~~~text
-Given: order X thuộc tenant A, support A có quyền read
-  1. GET X với principal A -> 200, cache miss rồi cache hit
-  2. GET X với principal B -> 404/403 theo policy, không trả body/ETag A
-  3. Thu hồi quyền A hoặc chuyển policy version
-  4. GET X với A -> không dùng cache quyền cũ
-  5. Cập nhật X từ v7 sang v8
-  6. GET với yêu cầu RYW -> không 304 hay body v7 từ cache/replica
-Assert: kết quả giống nhau giữa cache enabled/disabled theo contract
+Given: order X belongs to tenant A, support A has read access
+  1. GET X as principal A -> 200, cache miss then cache hit
+  2. GET X as principal B -> 404/403 per policy, zero body/ETag from A
+  3. Revoke A's permission or advance policy version
+  4. GET X as A -> never serves stale cached permission
+  5. Update X from v7 to v8
+  6. GET requiring RYW -> zero 304 or v7 body from cache/replica
+Assert: identical outcomes with caching enabled vs. disabled per contract
 ~~~
 
-Nếu cache có TTL, dùng **fake clock/controlled invalidation** thay vì `sleep` để test. Dùng `Testcontainers`/Redis hoặc instance cache thật phù hợp vì in-memory cache không bộc lộ vấn đề phân tán. Kiểm cả cache key, value projection và **nơi kiểm authorization**; cache hit không được bypass các quyền mới bị thu hồi.
+For TTL tests, use **fake clocks or controlled invalidation** instead of `sleep`. Use Testcontainers Redis or real cache instances because in-memory caches miss distributed issues. Inspect cache keys, stored projections, and **where authorization runs**; cache hits must never bypass recently revoked permissions.
 
-## 11. Kiểm concurrency, nhất quán và lỗi qua fault injection
+## 11. Testing Concurrency, Consistency, and Failures via Fault Injection
 
-### 11.1. Ma trận test regression tối thiểu
+### 11.1. Minimum Regression Test Matrix
 
-| Ca | Thay đổi liên quan | Tình huống | Bất biến phải đạt |
+| Case | Related change | Scenario | Required invariant |
 |---|---|---|---|
-| P01 | JPA projection | Một ID thuộc tenant khác | Không trả field/order, lỗi theo visibility policy |
-| P02 | Cache | A hit rồi B GET cùng URI | B không nhận DTO/ETag của A |
-| P03 | Cache invalidation | A bị thu hồi quyền | Không tiếp tục trả từ cache theo quyền cũ |
-| P04 | Conditional GET | Primary v8, replica/cache v7, floor v8 | Không trả `304`/body v7 như thể đạt RYW |
-| P05 | Pagination | 2 orders cùng `createdAt` | Thứ tự ổn định bằng tie-breaker, không lặp khi snapshot cố định |
-| P06 | JOIN/batch | Order có 4 items | Không duplicate order hoặc thiếu items |
-| P07 | Bulk update | Hai PATCH cùng `If-Match: "v7"` | Chỉ một thành công, version tăng đúng |
-| P08 | Async/queue | Worker crash sau commit | Không mất/outcome sai; retry đúng policy |
-| P09 | HTTP retry | POST commit, response bị drop | Retry cùng key không tạo order/charge thứ hai |
-| P10 | Idempotency scope | Cùng key ở tenant A/B | Không cross-tenant replay hoặc khóa oan |
-| P11 | Streaming | Client ngắt sau 10/100 rows | Resource cleanup; không đổi semantics thành completed giả |
-| P12 | Compression | `Accept-Encoding: gzip` | Decode đúng schema, ETag/Vary/Content-Encoding phù hợp |
-| P13 | Load/circuit breaker | DB timeout/Redis outage | Fallback/error có deadline, không trả dữ liệu cũ trái policy |
-| P14 | Security filter | JWT hết hạn, cache đã nóng | Vẫn 401, không trả private JSON |
-| P15 | Observability | 100.000 raw order IDs | Metric labels/trace không bùng cardinality hoặc chứa PII |
-| P16 | Canary | 10% traffic qua bản tối ưu | Bất biến không vi phạm; p95/p99/error/saturation đạt budget |
+| P01 | JPA projection | ID belonging to another tenant | Returns no fields/order; errors per visibility policy |
+| P02 | Cache | A hits cache, then B GETs same URI | B never receives A's DTO or ETag |
+| P03 | Cache invalidation | A's permission is revoked | Stops serving cached copies under old permissions |
+| P04 | Conditional GET | Primary v8, replica/cache v7, floor v8 | Never returns `304`/v7 body pretending RYW passed |
+| P05 | Pagination | 2 orders sharing `createdAt` | Deterministic order via tie-breaker; zero repeats on fixed snapshot |
+| P06 | JOIN / batching | Order with 4 items | No duplicated orders or missing items |
+| P07 | Bulk update | Two PATCHes with `If-Match: "v7"` | Exactly one succeeds; version increments cleanly |
+| P08 | Async / queue | Worker crashes post-commit | Zero lost or wrong outcomes; retries follow policy |
+| P09 | HTTP retry | POST commits, response drops | Retry with same key creates no second order/charge |
+| P10 | Idempotency scope | Same key in tenant A and B | No cross-tenant replay or false conflict locks |
+| P11 | Streaming | Client aborts after 10/100 rows | Resources clean up; never misreported as completed |
+| P12 | Compression | `Accept-Encoding: gzip` | Decodes to valid schema; `ETag`/`Vary`/`Content-Encoding` accurate |
+| P13 | Load / circuit breaker | DB timeout / Redis outage | Bounded fallback/errors; no disallowed stale data |
+| P14 | Security filters | Expired JWT with warm cache | Still `401`, never returns private JSON |
+| P15 | Observability | 100,000 raw order IDs | Metric labels and traces do not explode cardinality or log PII |
+| P16 | Canary | 10% traffic on optimized build | Zero invariant violations; p95/p99/error/saturation within budget |
 
-Mỗi test cần **oracle rõ**, không chỉ assertion status. Ví dụ P09 phải kiểm **row order, ledger, outbox và charge ở provider fake**, không dừng ở “retry trả 201”. P07 phải kiểm **version và payload cuối**. P04 phải có **version floor đã được server xác minh**, không cho client tự đặt version để buộc primary overload.
+Every test needs a **clear oracle**, not status assertions alone. For example, P09 must inspect **order rows, idempotency ledger, outbox, and fake-provider charges** rather than stopping at "retry returned 201". P07 must check **final version and payload**. P04 needs a **server-verified version floor**, never letting clients supply arbitrary versions to overload the primary.
 
-### 11.2. Dùng barrier để chứng minh lost update không xảy ra
+### 11.2. Using Barriers to Prove Lost Updates Cannot Happen
 
 ~~~text
 Given: order o-42 version=7, status=CREATED
-T1: PATCH If-Match "order-v7", chờ tại barrier
-T2: PATCH If-Match "order-v7", cùng đến barrier
-Release: hai transaction tranh cùng row/version
+T1: PATCH If-Match "order-v7", waits at barrier
+T2: PATCH If-Match "order-v7", arrives at barrier
+Release: both transactions contend for the same row/version
 Expected:
-  - Một transaction cập nhật version 7 → 8
-  - Transaction còn lại không ghi và nhận 412 theo hợp đồng
-  - DB chỉ có một version mới, outbox event đúng một lần
+  - One transaction updates version 7 → 8
+  - The other writes nothing and returns 412 per contract
+  - DB holds one new version; outbox event emitted once
 ~~~
 
-Nếu chuyển code từ entity `@Version` sang SQL bulk, test này phát hiện mất precondition/optimistic locking. Phải đặt barrier ở **điểm cạnh tranh thực** trước update, không chỉ cùng lúc gọi HTTP rồi hy vọng scheduler tạo race. Với PostgreSQL, dùng Testcontainers/transaction boundaries chính xác, không đặt `@Transactional` trên test rồi làm mọi request rollback khi tưởng chúng đã commit.
+When switching from entity `@Version` to bulk SQL, this test immediately catches dropped optimistic locking. Place the barrier at the **real contention point** before the update rather than firing HTTP calls simultaneously and hoping the scheduler overlaps them. With PostgreSQL, use Testcontainers and real transaction boundaries rather than `@Transactional` on the test method rolling everything back invisibly.
 
-### 11.3. Fault injection đặt tại ranh giới hậu quả
+### 11.3. Fault Injection at Consequence Boundaries
 
-Đối với checkout:
+For checkout:
 
 ~~~mermaid
 sequenceDiagram
@@ -693,48 +693,48 @@ sequenceDiagram
     C->>A: POST checkout + idempotency key K
     A->>D: Commit order + ledger + outbox
     D-->>A: COMMIT
-    Note over A,C: Fault proxy cắt response sau commit
-    C--xA: Client thấy timeout
-    C->>A: Retry cùng K và payload
-    A->>D: Đọc outcome K
+    Note over A,C: Fault proxy drops response after commit
+    C--xA: Client observes timeout
+    C->>A: Retry with same K and payload
+    A->>D: Read outcome for K
     D-->>A: COMPLETED + order o-42
     A-->>C: Replay outcome
 ~~~
 
-**Cắt response sau commit** khác cắt request trước khi server nhận. Nếu tối ưu timeout hoặc retry tự động, phải thử cả hai. Khi timeout ở payment provider, trạng thái bên ngoài có thể là unknown; retry với **provider idempotency key ổn định** hoặc reconcile, không tự charge với key mới. Nếu endpoint đổi sang `202`, kiểm operation lifecycle `QUEUED/RUNNING/SUCCEEDED/FAILED` và GET status có chính sách nhất quán.
+**Dropping responses post-commit** differs from dropping requests before the server receives them. Whenever tuning timeouts or auto-retries, test both. When timeouts hit an external payment provider, remote state may be unknown; retry with a **stable provider idempotency key** or reconcile rather than charging with a fresh key. If an endpoint switches to `202`, test `QUEUED/RUNNING/SUCCEEDED/FAILED` lifecycles and consistent status GETs.
 
-### 11.4. Differential tests dưới quyền và dữ liệu thay đổi
+### 11.4. Differential Tests Under Changing Permissions and Data
 
-Nếu so baseline/optimized trên cùng snapshot, chuẩn bị fixture:
+When comparing baseline vs. optimized over a shared snapshot, seed:
 
 ~~~text
-Tenant A: customer A1, A2; order A1 v7, order A2 v2
-Tenant B: customer B1; order B1 v4 (ID biết trước)
-Support A: có assignment với một order A2
-Fraud A: được phép thấy riskScore, customer không được phép
-Các đơn có createdAt trùng, items 0/1/nhiều, status khác nhau
-Một order vừa DELETE, một order có permission vừa revoke
+Tenant A: customers A1, A2; order A1 v7, order A2 v2
+Tenant B: customer B1; order B1 v4 (known ID)
+Support A: assigned to one order A2
+Fraud A: permitted to view riskScore; customers are not
+Orders with identical createdAt, 0/1/many items, varied statuses
+One recently DELETED order, one order with recently revoked access
 ~~~
 
-So **đúng role và tập field**; benchmark chỉ trên tenant A với toàn dữ liệu “sạch” dễ bỏ qua lỗi JOIN và privilege. Nếu test repository trả kết quả giống baseline nhưng baseline cũng sai vì quên tenant, phải có **independent expected result từ policy**, không dựa hoàn toàn differential equality.
+Compare **exact roles and field sets**; benchmarking solely on Tenant A with "clean" data hides JOIN and privilege bugs. If an optimized repository matches a baseline that already forgot a tenant predicate, both are wrong—anchor tests to an **independent expected oracle from policy**, not differential equality alone.
 
-## 12. Load test: cùng dữ liệu đúng, dưới tải tương đương
+## 12. Load Testing: Same Correct Data Under Equivalent Load
 
-### 12.1. Chuẩn bị đo công bằng
+### 12.1. Preparing a Fair Comparison
 
-Một benchmark có ý nghĩa cần:
+Meaningful benchmarks need:
 
-- **Baseline** và candidate chạy trên hardware/config/dependency/data volume so sánh được; tách warmup, đo ổn định, ghi commit/version cấu hình.
-- Traffic mix **theo operation thực**: GET detail/list, PATCH/POST, cache hit/miss, tenant size, payload small/large và tỷ lệ lỗi; không chỉ GET một ID đã cache.
-- Có **closed-loop và open-loop** khi cần: closed-loop có thể che overload vì user chờ response rồi mới gửi tiếp; đo arrivals/RPS và độ trễ cả khi system saturated.
-- Quan sát **p50, p95, p99**, timeout, throughput, connection pool/DB saturation, retry amplification, Redis/cache hit/eviction, queue lag, GC/memory.
-- Song song, kiểm **semantic error rate**: sai JSON/schema, 200 thay 404, missing rows, cross-tenant data, stale version, duplicate side effects. Đây không giống HTTP 5xx rate.
+- **Baseline** and candidate on comparable hardware, configs, dependencies, and data scales, with separate warmup, steady measurement, and recorded commit/config versions.
+- **Realistic operation mix:** detail/list GETs, PATCH/POST, cache hits/misses, varied tenant sizes, small/large payloads, and error paths—not one cached ID.
+- **Both closed-loop and open-loop** where needed: closed-loop masks overload because users wait for responses; track arrivals/RPS and latency into saturation.
+- Observe **p50, p95, p99**, timeouts, throughput, pool/DB saturation, retry amplification, Redis/cache hits/evictions, queue lag, and GC/memory.
+- Simultaneously track **semantic error rate**: malformed JSON/schema, `200` instead of `404`, missing rows, cross-tenant data, stale versions, duplicate side effects. This differs from HTTP `5xx` rate.
 
-**Không benchmark production bằng request ghi tạo charge thật.** Dùng environment cách ly, test payment provider và dữ liệu không nhạy cảm; nếu canary production cần giám sát read-only/dry-run với policy rõ, không shadow write sang cả hai backend.
+**Never benchmark production using real charge-creating writes.** Use isolated environments, test payment providers, and synthetic data; if production canaries monitor read-only/dry-run paths under explicit policy, never shadow writes to both backends.
 
-### 12.2. Ví dụ load test GET có kiểm tính đúng
+### 12.2. Load Test Example: GET Checking Correctness Too
 
-Ví dụ k6 minh họa luồng GET (không thay test security đầy đủ):
+Illustrative k6 GET flow (not a replacement for full security testing):
 
 ~~~javascript
 import http from 'k6/http';
@@ -759,7 +759,7 @@ export const options = {
 
 export default function () {
   const url = String(__ENV.API_URL) + '/v1/orders/' + __ENV.ORDER_ID;
-  const token = __ENV.READ_TOKEN; // test credential, không log
+  const token = __ENV.READ_TOKEN; // test credential, never log
   const result = http.get(url, {
     headers: {
       Authorization: 'Bearer ' + token,
@@ -785,129 +785,129 @@ export default function () {
 }
 ~~~
 
-**Lưu ý:** script giả định **fixture order chắc chắn thuộc token READ_TOKEN** và GET luôn trả 200; test 401/403/404/304 cần scenarios riêng, không làm `http_req_failed` trông xấu vì kỳ vọng lỗi nghiệp vụ. `API_URL`/`ORDER_ID`/`READ_TOKEN` là biến môi trường test; không in token, không lưu vào repository. Nếu không có đủ VUs để giữ arrival rate, kết quả có **dropped iterations**, phải ghi vào đánh giá; đừng chọn p95 đẹp trên số request thực tế thấp hơn mục tiêu.
+**Note:** this assumes the **fixture order belongs to `READ_TOKEN`** and GET always returns `200`; test `401/403/404/304` in dedicated scenarios so expected business rejections do not skew `http_req_failed`. `API_URL`/`ORDER_ID`/`READ_TOKEN` are test env vars; never print tokens or commit them. If VUs cannot sustain arrival rate, report **dropped iterations** rather than cherry-picking a clean p95 at lower throughput.
 
-Các threshold 250/500 ms và 1% ở đây **chỉ minh họa**, không phải SLO áp dụng chung. Thêm threshold custom về `semantic_violation`, cũng như check expected 404/412/429 ở các scenarios khác. Quan sát metric business duplicates bằng DB/fake provider sau chạy tải, không chỉ đọc report k6.
+The `250/500 ms` and `1%` thresholds are **illustrative only**, not universal SLOs. Add custom `semantic_violation` counters alongside expected `404/412/429` scenarios. Inspect DB/fake-provider duplicate metrics post-run rather than reading k6 reports alone.
 
-### 12.3. Tách lỗi hiệu năng khỏi lỗi quyền và inconsistency
+### 12.3. Separating Performance Failures from Security and Consistency Failures
 
 ~~~text
-Release gate (ví dụ):
+Release gate (example):
   Performance: p95 <= 250 ms; p99 <= 500 ms; RPS >= target
-  Reliability: timeout + unexpected 5xx < ngưỡng cho phép
-  Security:    0 cross-tenant disclosure, 0 forbidden fields
-  Semantics:   0 sai status/schema/precondition
-  Consistency: 0 RYW violation trên endpoints cam kết
-  Side effect: 0 duplicate charge/order trên cùng logical intent
+  Reliability: timeouts + unexpected 5xx < allowed threshold
+  Security:    0 cross-tenant disclosures, 0 forbidden fields
+  Semantics:   0 status/schema/precondition violations
+  Consistency: 0 RYW violations on committed endpoints
+  Side effect: 0 duplicate charges/orders for the same logical intent
 ~~~
 
-“0” trong một test run nghĩa là **không phát hiện vi phạm trong tập test**, không phải chứng minh xác suất lỗi production bằng 0. Với lỗi hiếm, bổ sung formal invariant, transaction/unique constraints, chaos tests và monitoring sau rollout; không giảm yêu cầu bảo mật chỉ vì test không bắt được.
+"0" in a test run means **zero violations detected by that suite**, not a mathematical proof of zero production bugs. Supplement rare-race coverage with formal invariants, DB unique constraints, chaos testing, and post-rollout monitoring; never relax security gates just because tests did not catch a flaw.
 
-## 13. Canary, feature flags và rollback không được làm sai state
+## 13. Canaries, Feature Flags, and Rollbacks Must Not Corrupt State
 
-### 13.1. Tối ưu đường đọc trước, theo dõi khác biệt có kiểm soát
+### 13.1. Optimize Reads First and Monitor Differences Under Control
 
-Một kế hoạch rollout an toàn:
+A safe rollout plan:
 
 ~~~text
-Baseline fixture + invariant tests
+Baseline fixtures + invariant tests
       |
       v
-Integration DB/cache/fault + performance benchmark
+DB/cache/fault integration + performance benchmarks
       |
       v
-Shadow-read trên snapshot/traffic read-only phù hợp
+Shadow-read on snapshots or eligible read-only traffic
       |
       v
 Canary 1% -> 5% -> 25% -> 100%
       |        |       |
-      +-- Mỗi bước: latency + status + semantic + tenant + stale + error
+      +-- Each step: latency + status + semantics + tenant + staleness + errors
       |
-      +-- Gate fail: rollback feature flag, điều tra, không tăng tỷ lệ
+      +-- Gate fails: roll back feature flag, investigate, do not scale up
 ~~~
 
-Tỷ lệ canary chỉ là ví dụ; cần chọn theo lưu lượng, khả năng khôi phục, side effects và độ nhạy nghiệp vụ. **Shadow read** không được gửi dữ liệu nhạy cảm sang môi trường không có quyền và không được thực thi write side effect hai lần. Nếu so JSON tại tầng proxy, không log full private response để tính diff; có thể so **schema/field presence, status và digest đã được phép** trong kênh được bảo vệ.
+Canary percentages are illustrative; tune to traffic volume, reversibility, side effects, and business sensitivity. **Shadow reads** must never leak sensitive data to unprivileged environments or execute writes twice. When diffing JSON at proxies, never log full private bodies; compare **schemas, field presence, statuses, and permitted digests** inside protected channels.
 
-**Khi feature flag chọn read replica**, cần ghi audit cấu hình, bật theo tenant/route allowlist đã xác minh và cho rollback về primary khi lag tăng. Nếu vừa thay cache-key schema, rollback code không có nghĩa cache entries cũ tự trở lại đúng: phải dùng versioned keys hoặc invalidation plan. Nếu vừa phát outbox events hoặc chạy migration, rollback write path có thể **không đảo ngược dữ liệu đã commit**; cần forward-compatible schema và runbook tương thích.
+**When a feature flag selects read replicas**, audit config changes, gate by verified tenant/route allowlists, and fall back to primary when lag climbs. After changing cache-key schemas, rolling back code does not fix already-populated cache entries: use versioned keys or explicit invalidation plans. After emitting outbox events or running migrations, write-path rollbacks **cannot undo committed data**; design forward-compatible schemas and matching runbooks.
 
-### 13.2. Mỗi chỉ số có nguồn sự thật và giới hạn
+### 13.2. Each Signal Has Its Own Source of Truth and Limits
 
-| Tín hiệu canary | Mục đích | Cảnh báo cách diễn giải |
+| Canary signal | Purpose | Interpretation caveat |
 |---|---|---|
-| p95/p99 theo route + response status | Có thật sự nhanh hơn không? | Traffic mix/cold cache có thể khác baseline |
-| Unexpected 5xx/timeout và retry amplification | Có gây overload dây chuyền? | 429 có thể là rate policy, không tự gộp với 500 |
-| SQL query count/rows scanned, DB CPU/connections | N+1/index/bulk có giảm tải? | Ít query chưa chắc ít data/ít lock |
-| Cache hit/miss và authorization denies | Cache có hiệu quả, có rò quyền? | Hit rate cao không chứng minh cache key đúng |
-| `ryw_version_violation`, 304-after-write bất thường | Replica/cache có trả cũ? | Cần version/floor, không đo bằng đồng hồ đơn thuần |
-| Duplicate business intent/outbox charge count | Retry/async có nhân đôi side effect? | Không dùng HTTP 201 count thay row/provider count |
-| Semantic diff rate theo operation | Response candidate khác baseline không mong muốn | Bỏ qua chỉ field không ổn định được duyệt |
-| Metric label cardinality và log/trace PII | Observability có tự gây lỗi/bảo mật? | Không gắn tenantId/requestId thô vào metric label |
+| p95/p99 by route + status | Is it genuinely faster? | Traffic mix or cold caches may differ from baseline |
+| Unexpected 5xx/timeouts and retry amplification | Is it causing cascading overload? | `429` may reflect rate policies; do not lump with `500` |
+| SQL query count/rows scanned, DB CPU/connections | Did N+1/index/bulk changes cut load? | Fewer queries do not guarantee fewer rows or locks |
+| Cache hit/miss and auth denials | Is caching effective or leaking access? | High hit rate does not prove cache keys are safe |
+| `ryw_version_violation`, abnormal post-write `304`s | Are replicas/caches returning stale data? | Requires version/floor checks, not wall-clock guesses |
+| Duplicate intent / outbox charge counts | Are retries/async duplicating side effects? | Never use HTTP `201` counts instead of DB/provider counts |
+| Per-operation semantic diff rate | Candidate diverges unexpectedly from baseline | Ignore only explicitly approved non-deterministic fields |
+| Metric label cardinality and log/trace PII | Is observability causing failures or leaks? | Never tag metrics with raw `tenantId` or `requestId` |
 
-Nếu tín hiệu business safety **không thể đo được**, không coi đó là “không có vi phạm”; bổ sung test/counter/audit trước rollout. Logs/traces phục vụ điều tra phải không chứa token, raw request body hoặc thuộc tính khách hàng bị cấm. Với lỗi tenant leakage, **dừng canary ngay**, không chờ đủ mẫu thống kê p99.
+If a business safety signal **cannot be measured**, never assume "zero violations"; add counters, tests, or audits before rollout. Redact tokens, raw bodies, and restricted attributes from investigation logs/traces. On any cross-tenant leak, **halt the canary immediately**—do not wait for more p99 samples.
 
-### 13.3. Rollback phải được thử, không chỉ ghi trên giấy
+### 13.3. Rehearse Rollbacks Instead of Leaving Them on Paper
 
-Trước rollout, diễn tập:
+Before rollout, rehearse:
 
-1. Tắt cache mới/chuyển read path về primary; không trả entry sai từ một cache layer còn sống.
-2. Nếu schema/query thay đổi, bản code cũ vẫn đọc được dữ liệu do bản mới đã ghi (**expand/contract migration**).
-3. Retry requests đang in-flight vẫn dùng idempotency ledger tương thích, không tạo duplicate khi thay pod/version.
-4. Background workers/queue consumers đang chạy vẫn xử lý event đúng version; nếu không, cần drain/canary consumers riêng.
-5. SLO metrics và security/freshness metrics vẫn đo được sau rollback; correlation IDs không mất để đối soát incident.
+1. Disabling new caches / reverting reads to primary without serving bad entries from still-warm cache layers.
+2. Backward compatibility if schemas/queries changed so older code still reads rows written by newer code (**expand/contract migrations**).
+3. In-flight retries still matching the idempotency ledger without creating duplicates during rolling pod replacements.
+4. Active background workers / queue consumers handling event versions cleanly, or draining/canarying consumers separately.
+5. Retaining SLO, security, freshness, and correlation-ID metrics across rollbacks for incident reconciliation.
 
-**Rollback không thể “uncharge” một payment đã thực hiện** hoặc khôi phục quyền riêng tư khi response đã lộ. Những bất biến này phải được phòng ngừa ở data/model/transaction boundary, không chỉ trông chờ feature flag.
+**Rollbacks cannot "uncharge" a settled payment** or restore privacy after leaking a response. Guard those invariants at the data, model, and transaction boundaries rather than relying on feature flags alone.
 
-## 14. Bài tập và checklist kiểm chứng tối ưu
+## 14. Practice Exercise and Verification Checklist
 
-### 14.1. Tình huống
+### 14.1. Scenario
 
-Nhóm của bạn tối ưu `GET /v1/orders/{id}` từ **p95 220 ms xuống 45 ms** bằng ba thay đổi:
+Your team optimized `GET /v1/orders/{id}` from **220 ms p95 down to 45 ms** via three changes:
 
-- Chuyển JPA entity loading sang query projection chỉ lấy `id,status,totalMinorUnits`.
-- Thêm Redis với cache key `"order:" + orderId`, TTL 5 phút.
-- Route mọi GET sang read replica để giảm tải primary.
+- Switching JPA entity loading to a projection fetching only `id,status,totalMinorUnits`.
+- Adding Redis with cache key `"order:" + orderId` and a 5-minute TTL.
+- Routing all GETs to a read replica to offload the primary.
 
-Đồng thời, để giảm tail latency của `POST /v1/orders`, client bật tự động retry một lần khi timeout (không giữ idempotency key).
+Simultaneously, to trim `POST /v1/orders` tail latency, the client enabled one automatic retry on timeout (without preserving the idempotency key).
 
-Yêu cầu:
+Tasks:
 
-1. Liệt kê ít nhất **sáu rủi ro** về contract, bảo mật hoặc consistency.
-2. Viết test tương ứng, nêu test nào cần DB/Redis thật và test nào dùng mock.
-3. Đề xuất phiên bản thiết kế an toàn hơn mà vẫn có thể giảm latency.
-4. Nêu release gate và hành vi rollback khi canary phát hiện một order khác tenant trả 200.
+1. List at least **six contract, security, or consistency risks**.
+2. Design matching tests, specifying which require real DB/Redis and which can use mocks.
+3. Propose a safer design that still reduces latency.
+4. Define release gates and rollback actions if the canary catches one cross-tenant order returning `200`.
 
-### 14.2. Lời giải tham khảo
+### 14.2. Reference Solution
 
-| Rủi ro | Bằng chứng kiểm thử | Hướng sửa |
+| Risk | Test evidence | Remediation |
 |---|---|---|
-| Projection bỏ `tenant/customer` predicate | Tạo order tenant B, A GET ID B phải 404/403 đúng policy | SQL/JPA projection scoped; kiểm principal tin cậy |
-| Cache key chỉ theo order ID | A GET warm cache, B GET cùng ID không được thấy dữ liệu A | Key tenant/actor/policy + recheck quyền/invalidation hoặc không cache private |
-| Redis giữ ACL/quyền đã thu hồi | Revoke A, GET lại trên cache hit không còn dữ liệu trái policy | Policy version/TTL + invalidation/authorization check |
-| Replica trả 404 ngay sau POST | POST 201 rồi GET cùng actor khi replay đang trễ phải thấy order | Đọc primary cho critical GET hoặc min-version gate/fallback |
-| GET/ETag/304 từ replica version cũ | PATCH v7→v8 rồi conditional GET không được trả 304/200 v7 nếu hứa RYW | Evaluate freshness trước conditional cache |
-| Projection mất field public `currency`/`version` | JSON schema/contract test so baseline và tối ưu | Chỉ projection field đúng hợp đồng, version semantics rõ |
-| Retry POST với key mới | Drop response **sau commit**, retry phải không thêm order/charge | Giữ cùng Idempotency-Key scoped; ledger + transaction/outbox |
-| Load tập trung fallback làm primary quá tải | Giả lập replica lag/circuit open ở tải cao | Concurrency cap, deadline, ưu tiên critical reads |
+| Projection drops `tenant/customer` predicates | Create order in tenant B; A GETting B's ID must get `404/403` per policy | Scope SQL/JPA projections using verified principal |
+| Cache key uses `orderId` only | A GET warms cache; B GETting same ID never sees A's data | Key by tenant/actor/policy + recheck auth/invalidation or skip private caching |
+| Redis retains revoked ACLs/permissions | Revoke A; subsequent cache-hit GET stops returning restricted data | Policy version/TTL + invalidation/authorization check |
+| Replica returns `404` right after POST | POST `201` then immediate GET by same actor under lag still finds order | Route critical GETs to primary or enforce min-version gate/fallback |
+| GET/ETag/`304` served from stale replica | PATCH v7→v8 then conditional GET must not return `304`/v7 if RYW promised | Check freshness before conditional caching |
+| Projection drops public `currency`/`version` | JSON schema/contract tests comparing baseline vs. candidate | Project all contract-required fields with clear version semantics |
+| POST retried with fresh key | Drop response **post-commit**; retry adds no second order/charge | Reuse scoped `Idempotency-Key`; ledger + transaction/outbox |
+| Concentrated fallback overloads primary | Simulate replica lag / open circuit under high load | Concurrency caps, deadlines, prioritize critical reads |
 
-**Thiết kế cải tiến:** giữ projection scoped ở DB và DTO public; nếu dữ liệu order private có rủi ro cao, **bỏ Redis response cache** trước, đo hiệu quả index/projection. Nếu vẫn cache, dùng key/version/policy an toàn và test quyền trước mọi response; route GET detail cần RYW về primary, các GET aggregate được công bố eventual có thể ở replica. Thêm ledger idempotency cho POST, retry budget và giữ nguyên key/payload của cùng ý định.
+**Improved design:** keep projections DB-scoped into public DTOs; if private order data carries high risk, **remove the Redis response cache** first and measure index/projection gains alone. Where caching remains, use scoped/versioned/policy-bound keys and check permissions on every read; route RYW-critical detail GETs to primary while leaving explicitly eventual aggregate GETs on replicas. Add an idempotency ledger for POSTs, bounded retries, and preserve key/payload per intent.
 
-**Release gate:** p95/p99 và tải DB đạt mục tiêu **đồng thời** 0 cross-tenant leak trong các kiểm thử/anomaly detection, 0 RYW violation trong contract test và 0 duplicate side effect trên test fault. Phát hiện một response 200 của tenant khác → **dừng/rollback canary ngay, cô lập cache, xác minh log/audit quyền hạn chế, đánh giá tác động dữ liệu và xử lý theo quy trình sự cố**; không chờ xem p95 có tiếp tục tốt không.
+**Release gate:** p95/p99 and DB load meet targets **simultaneously with** zero cross-tenant leaks across tests/anomaly monitors, zero RYW violations in contract tests, and zero duplicate side effects under fault tests. Detecting even one cross-tenant `200` → **halt/roll back the canary immediately, isolate/purge caches, audit restricted logs, assess data impact, and execute incident response**—never wait to see if p95 stays good.
 
-### 14.3. Checklist trước khi phê duyệt tối ưu
+### 14.3. Pre-Approval Checklist for Optimizations
 
-- [ ] Ghi rõ **baseline, mục tiêu p95/p99, workload và ngưỡng saturation**, không chỉ đo một GET hot cache.
-- [ ] Danh mục bất biến đã bao phủ HTTP status/headers/body, 201/202/204/304/409/412, pagination, idempotency và Problem Details.
-- [ ] Dữ liệu cần trả được định nghĩa bằng **public DTO/OpenAPI**, không serialize entity/field mới ngoài contract.
-- [ ] Mọi query/projection/cache key giữ đúng **tenant, principal, object/field policy**; có negative tests cross-tenant.
-- [ ] `If-Match`/version/transaction được kiểm tại điểm ghi; bulk SQL không bỏ mất outbox/event và state machine.
-- [ ] GET/cache/replica đáp ứng freshness contract; có test commit→read, 304/ETag, permission revoke và failover.
-- [ ] Retry/timeout/hedging có deadline/budget/idempotency; side effects ngoài DB có dedupe/reconciliation.
-- [ ] Sorting, count, cursor, stable pagination, compression và streaming giữ response semantics.
-- [ ] Có differential/metamorphic/contract/integration tests, real DB/cache cần thiết và fault injection **sau commit**.
-- [ ] Load test kiểm cả **semantic correctness**, p95/p99, queue/DB/Redis, retry amplification và dropped load iterations.
-- [ ] Canary có metrics cho security/freshness/duplicates và kế hoạch rollback đã được diễn tập.
-- [ ] Log/trace/metric không lộ PII/token, route labels bounded và không biến chi phí observability thành bottleneck mới.
+- [ ] **Baseline, p95/p99 targets, workload, and saturation bounds** are documented—not just one hot-cached GET.
+- [ ] Invariant catalog covers HTTP statuses/headers/bodies, `201/202/204/304/409/412`, pagination, idempotency, and Problem Details.
+- [ ] Returned data is defined via **public DTOs/OpenAPI**, never serializing entities or uncontracted fields.
+- [ ] Every query, projection, and cache key enforces **tenant, principal, and object/field policies**, with cross-tenant negative tests.
+- [ ] `If-Match`/versions/transactions are enforced at write boundaries; bulk SQL preserves outboxes, events, and state machines.
+- [ ] GETs, caches, and replicas honor freshness contracts, tested for commit→read, `304`/ETag, permission revocation, and failover.
+- [ ] Retries, timeouts, and hedging enforce deadlines, budgets, and idempotency; external side effects use deduplication/reconciliation.
+- [ ] Sorting, counts, cursors, stable pagination, compression, and streaming preserve response semantics.
+- [ ] Differential, metamorphic, contract, and integration tests run against real DB/caches where needed, including **post-commit** fault injection.
+- [ ] Load tests assert **semantic correctness** alongside p95/p99, queues/DB/Redis, retry amplification, and dropped iterations.
+- [ ] Canaries track security/freshness/duplicate signals with a rehearsed rollback plan.
+- [ ] Logs, traces, and metrics redact PII/tokens, bound route labels, and avoid turning observability into a new bottleneck.
 
-**Tài liệu tham khảo:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457), [OWASP API Security Top 10](https://owasp.org/API-Security/), [Spring Data JPA — Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html), [Spring Security — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html), [Spring Framework — Testing](https://docs.spring.io/spring-framework/reference/testing.html), [Spring Framework — Transactions](https://docs.spring.io/spring-framework/reference/data-access/transaction.html).
+**References:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457), [OWASP API Security Top 10](https://owasp.org/API-Security/), [Spring Data JPA — Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html), [Spring Security — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html), [Spring Framework — Testing](https://docs.spring.io/spring-framework/reference/testing.html), [Spring Framework — Transactions](https://docs.spring.io/spring-framework/reference/data-access/transaction.html).
 
-**Kết luận:** tối ưu hiệu năng REST API chỉ thành công khi hệ thống **nhanh hơn mà vẫn trả đúng resource, đúng trường, đúng HTTP status, đúng phiên bản và đúng một lần tác dụng nghiệp vụ cần thiết**. Chứng minh bằng bất biến từ contract, kiểm thử đa tenant/concurrency/fault injection, load test có oracle tính đúng và canary có khả năng rollback. Nếu một thay đổi làm lệch semantics, quyền hoặc consistency đã hứa, đó là **regression**, không phải đánh đổi có thể bỏ qua vì latency giảm.
+**Conclusion:** REST API performance optimization only succeeds when the system is **faster while still returning the right resource, the right fields, the right HTTP status, the right version, and the right single execution of business side effects**. Prove it with contract invariants, multi-tenant/concurrency/fault-injection tests, correctness-gated load tests, and reversible canaries. Any change that compromises semantics, authorization, or promised consistency is a **regression**, never an acceptable trade-off for lower latency.

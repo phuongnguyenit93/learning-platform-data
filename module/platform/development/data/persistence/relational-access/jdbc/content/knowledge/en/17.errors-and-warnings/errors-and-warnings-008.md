@@ -1,82 +1,82 @@
-# Đọc `SQLWarning` trên `Connection`, `Statement` và `ResultSet` trong JDBC
+# Reading `SQLWarning` on `Connection`, `Statement`, and `ResultSet` in JDBC
 
-Trong chương **Lỗi và cảnh báo**, một thao tác JDBC có thể hoàn tất thành công nhưng driver hoặc cơ sở dữ liệu vẫn muốn thông báo rằng có điều gì cần chú ý: dữ liệu bị cắt bớt, cách chuyển đổi kiểu có giới hạn, một cấu hình chưa được áp dụng như mong đợi hoặc một thông điệp riêng của hệ quản trị. Nếu ứng dụng Java chỉ bắt `SQLException`, những thông tin này có thể bị bỏ qua.
+In the **Errors and Warnings** chapter, a JDBC operation can complete successfully while the driver or database still wants to report something worth noting: truncated data, limited type conversion, a setting not applied as expected, or a DBMS-specific notice. If a Java application only catches `SQLException`, this information can be missed.
 
-JDBC cung cấp `java.sql.SQLWarning` cùng phương thức `getWarnings()` trên **`Connection`, `Statement` và `ResultSet`**. Mỗi đối tượng quản lý chuỗi cảnh báo của riêng mình, với thời điểm tự xóa khác nhau. Bài học hướng dẫn đọc đúng phạm vi, duyệt toàn bộ chuỗi, không bỏ lỡ cảnh báo khi dịch con trỏ `ResultSet`, phân biệt cảnh báo với lỗi, và đưa việc quan sát cảnh báo vào các thao tác CRUD dùng `DataSource`, `PreparedStatement` và `ResultSet`.
+JDBC provides `java.sql.SQLWarning` along with `getWarnings()` on **`Connection`, `Statement`, and `ResultSet`**. Each object manages its own warning chain, with different automatic clearing times. This lesson covers reading from the right scope, traversing the full chain, not missing warnings while advancing a `ResultSet` cursor, distinguishing warnings from errors, and integrating warning observation into CRUD operations using `DataSource`, `PreparedStatement`, and `ResultSet`.
 
-## 1. `SQLWarning` là gì?
+## 1. What Is `SQLWarning`?
 
-`SQLWarning` kế thừa `SQLException` nhưng được JDBC dùng để biểu diễn **cảnh báo không ngăn thao tác hoàn thành bình thường**. Thông thường, JDBC không ném `SQLWarning` như ngoại lệ của một thao tác thành công; ứng dụng phải **chủ động truy vấn cảnh báo** trên đối tượng liên quan.
+`SQLWarning` inherits from `SQLException` but is used by JDBC to represent **warnings that do not prevent an operation from completing normally**. Normally, JDBC does not throw `SQLWarning` as an exception for a successful operation; the application must **proactively query warnings** on the relevant object.
 
-Ví dụ khái niệm:
+Conceptual diagram:
 
 ```text
 PreparedStatement.executeUpdate()
              |
        +-----+--------------------+
        |                          |
-   Thành công                 SQLException
+   Succeeded                 SQLException
        |                          |
        v                          v
-    update count            xử lý lỗi/transaction
+    update count           error/transaction handling
        |
        v
   statement.getWarnings()
        |
-  null hoặc chuỗi SQLWarning
+  null or SQLWarning chain
 ```
 
-Một câu `INSERT` hoặc `SELECT` thành công **không đồng nghĩa** `getWarnings() == null`. Ngược lại, `getWarnings() == null` chỉ cho biết đối tượng hiện không có cảnh báo trong chuỗi có thể truy xuất; điều đó **không chứng minh** mọi chuyển đổi, tối ưu hay kiểm tra nghiệp vụ đều hoàn hảo.
+A successful `INSERT` or `SELECT` **does not mean** `getWarnings() == null`. Conversely, `getWarnings() == null` only indicates the object currently has no retrievable warnings in its chain; it **does not prove** every conversion, optimization, or business check was flawless.
 
-Ba thông tin thường có ích của mỗi `SQLWarning`:
+Three commonly useful details on each `SQLWarning`:
 
-| Phương thức | Nội dung | Cách sử dụng |
+| Method | Content | How to Use |
 | --- | --- | --- |
-| `getMessage()` | Mô tả cảnh báo do driver/DB cung cấp | Đọc để chẩn đoán; kiểm soát dữ liệu nhạy cảm khi ghi log |
-| `getSQLState()` | Mã trạng thái SQLState, có thể là `null` | Nhận diện loại vấn đề theo chuẩn và tài liệu DB |
-| `getErrorCode()` | Mã lỗi/cảnh báo riêng của nhà cung cấp | Đối chiếu tài liệu driver/DB, thường phải kèm tên và phiên bản |
+| `getMessage()` | Warning description provided by driver/DB | Read for diagnostics; control sensitive data when logging |
+| `getSQLState()` | SQLState code, may be `null` | Identify issue category per standards and DB documentation |
+| `getErrorCode()` | Vendor-specific error/warning code | Cross-reference driver/DB docs, usually alongside name and version |
 
-Trong quy ước SQLState, lớp mã bắt đầu bằng `01` thường thể hiện *warning*, chẳng hạn `01004` liên quan đến cắt ngắn dữ liệu. Tuy nhiên, đừng suy ra mọi driver đều cung cấp mã này hoặc luôn phân loại giống nhau; hãy kiểm tra cả thông điệp và tài liệu của cơ sở dữ liệu đang sử dụng.
+In SQLState conventions, code classes starting with `01` usually indicate *warnings*, such as `01004` relating to data truncation. However, do not assume every driver supplies this code or always classifies identically; check both the message and documentation of the database in use.
 
-## 2. Ba nơi lưu cảnh báo và vòng đời của chúng
+## 2. Three Places Where Warnings Are Stored and Their Lifecycles
 
-JDBC cho phép đọc cảnh báo từ ba loại đối tượng:
+JDBC allows reading warnings from three types of objects:
 
-| Đối tượng | Phương thức | Cảnh báo thường liên quan đến | Khi nào có nguy cơ mất chuỗi cảnh báo |
+| Object | Method | Warnings Typically Relate To | When the Warning Chain Risks Being Lost |
 | --- | --- | --- | --- |
-| `Connection` | `connection.getWarnings()` | Kết nối, phiên làm việc hoặc thao tác có cảnh báo gắn với kết nối | Chuỗi được JDBC mô tả là tự xóa khi bắt đầu transaction mới; có thể chủ động `clearWarnings()` |
-| `Statement` / `PreparedStatement` | `statement.getWarnings()` | Thực thi SQL của statement | Tự xóa khi statement được thực thi hoặc thực thi lại |
-| `ResultSet` | `resultSet.getWarnings()` | Đọc hàng, cột và chuyển đổi kết quả | Tự xóa khi đọc một hàng mới |
+| `Connection` | `connection.getWarnings()` | Connection, session, or operations with connection-scoped warnings | JDBC describes the chain as cleared when a new transaction starts; can call `clearWarnings()` explicitly |
+| `Statement` / `PreparedStatement` | `statement.getWarnings()` | SQL execution of the statement | Cleared when the statement is executed or re-executed |
+| `ResultSet` | `resultSet.getWarnings()` | Reading rows, columns, and result conversions | Cleared when reading a new row |
 
-`PreparedStatement` triển khai giao diện `Statement`, vì vậy có thể gọi `getWarnings()` và `clearWarnings()` trực tiếp trên `PreparedStatement`.
+`PreparedStatement` extends the `Statement` interface, so `getWarnings()` and `clearWarnings()` can be called directly on `PreparedStatement`.
 
-**Điều quan trọng nhất:** Không có một lệnh `connection.getWarnings()` nào tự động tổng hợp mọi cảnh báo đã phát sinh trên các `PreparedStatement` và `ResultSet` thuộc kết nối đó. Cần kiểm tra **từng đối tượng liên quan tại thời điểm phù hợp**.
+**Most important point:** No single `connection.getWarnings()` call automatically aggregates all warnings raised on `PreparedStatement` and `ResultSet` objects belonging to that connection. You must check **each relevant object at the appropriate time**.
 
-Đối với truy vấn, thời điểm đọc gợi ý như sau:
+For queries, suggested timing is:
 
 ```text
-Connection mở
+Connection open
     |
     v
 PreparedStatement.executeQuery()
-    |--> Đọc Statement.getWarnings() sau execute
+    |--> Read Statement.getWarnings() after execute
     v
 ResultSet
-    |--> getWarnings() trước khi đọc hàng đầu nếu cần
-    |--> next() -> đọc cột -> getWarnings() của hàng hiện tại
-    |--> next() -> đọc cột -> getWarnings() của hàng tiếp theo
+    |--> getWarnings() before reading first row if needed
+    |--> next() -> read columns -> getWarnings() for current row
+    |--> next() -> read columns -> getWarnings() for next row
     v
-Đọc Connection.getWarnings() trước khi đóng
+Read Connection.getWarnings() before closing
     |
     v
-Đóng ResultSet / Statement / Connection
+Close ResultSet / Statement / Connection
 ```
 
-Sau khi đóng một `Connection`, `Statement` hoặc `ResultSet`, việc truy vấn cảnh báo không còn hợp lệ; lời gọi có thể ném `SQLException`. Vì vậy, không được chỉ chờ đến sau khi thoát `try-with-resources` mới gọi `getWarnings()`.
+After closing a `Connection`, `Statement`, or `ResultSet`, querying warnings is no longer valid; the call may throw `SQLException`. Therefore, do not wait until after exiting `try-with-resources` to call `getWarnings()`.
 
-## 3. Đọc toàn bộ chuỗi cảnh báo
+## 3. Reading the Entire Warning Chain
 
-`getWarnings()` trả về **cảnh báo đầu tiên** hoặc `null`. Khi có nhiều cảnh báo, chúng được nối qua `SQLWarning.getNextWarning()`. Chỉ in cảnh báo đầu tiên sẽ bỏ sót những cảnh báo tiếp theo.
+`getWarnings()` returns the **first warning** or `null`. When multiple warnings exist, they are linked via `SQLWarning.getNextWarning()`. Printing only the first warning misses subsequent warnings.
 
 ```java
 import java.sql.SQLWarning;
@@ -102,7 +102,7 @@ public final class JdbcWarningPrinter {
 }
 ```
 
-Cách dùng:
+Usage:
 
 ```java
 JdbcWarningPrinter.printWarnings(
@@ -113,11 +113,11 @@ JdbcWarningPrinter.printWarnings(
         "result set", resultSet.getWarnings());
 ```
 
-Đoạn sử dụng trên giả định cả ba biến đang trỏ đến **đối tượng JDBC còn mở**. Nếu không có cảnh báo, `first == null` và vòng lặp không thực hiện lần nào.
+The usage snippet above assumes all three variables point to **open JDBC objects**. If there are no warnings, `first == null` and the loop executes zero times.
 
-**Phân biệt chuỗi:** `SQLWarning.getNextWarning()` là cách duyệt các cảnh báo đúng kiểu. `SQLException.getNextException()` là cách duyệt chuỗi ngoại lệ SQL khi một thao tác lỗi. Do `SQLWarning` kế thừa `SQLException`, hai khái niệm có quan hệ về kiểu Java, nhưng ứng dụng nên duyệt **chuỗi cảnh báo** và **chuỗi ngoại lệ** theo ngữ cảnh tương ứng.
+**Distinguish the chains:** `SQLWarning.getNextWarning()` is the typed way to traverse warnings. `SQLException.getNextException()` is the way to traverse the SQL exception chain when an operation fails. Because `SQLWarning` inherits from `SQLException`, the two concepts share a Java type relationship, yet applications should traverse the **warning chain** and **exception chain** in their respective contexts.
 
-Ví dụ kiểm tra ngoại lệ riêng:
+Example inspecting exceptions separately:
 
 ```java
 try {
@@ -136,11 +136,11 @@ try {
 }
 ```
 
-Nếu `executeUpdate()` đã ném `SQLException`, đừng cố coi việc lấy warning là cách thay thế xử lý lỗi và rollback. Khi một transaction có bước ghi thất bại, tầng sở hữu transaction phải quyết định có `rollback()`, thử lại hay báo lỗi ra ngoài.
+If `executeUpdate()` threw `SQLException`, do not treat retrieving warnings as a substitute for error handling and rollback. When a write step in a transaction fails, the transaction-owning layer must decide whether to `rollback()`, retry, or propagate the error outward.
 
-## 4. Ví dụ hoàn chỉnh: truy vấn nhiều hàng và đọc cảnh báo đúng lúc
+## 4. Complete Example: Multi-Row Query Reading Warnings at the Right Time
 
-Giả sử có bảng:
+Suppose there is a table:
 
 ```sql
 CREATE TABLE customer (
@@ -149,7 +149,7 @@ CREATE TABLE customer (
 );
 ```
 
-Repository sau đọc danh sách email bằng SQL tham số hóa. Nó kiểm tra cảnh báo ở `PreparedStatement` ngay sau `executeQuery()`, và kiểm tra `ResultSet` **sau khi đã đọc giá trị của từng hàng**, trước lần gọi `next()` tiếp theo:
+The following repository reads a list of emails using parameterized SQL. It checks warnings on `PreparedStatement` right after `executeQuery()`, and checks `ResultSet` **after reading each row's values**, before the next `next()` call:
 
 ```java
 import java.sql.Connection;
@@ -189,14 +189,14 @@ public final class CustomerQueryRepository {
                     String email = rs.getString("email");
                     emails.add(email);
 
-                    // Phải đọc trước khi next() đi sang hàng kế tiếp.
+                    // Must read before next() advances to the following row.
                     logWarnings("ResultSet row " + rowNumber,
                             rs.getWarnings());
                 }
             }
 
-            // Đọc trước khi đóng Connection; tùy driver, các cảnh báo
-            // gắn với kết nối có thể khác cảnh báo của Statement.
+            // Read before closing Connection; depending on driver, connection-level
+            // warnings may differ from Statement warnings.
             logWarnings("Connection", connection.getWarnings());
             return emails;
         }
@@ -217,15 +217,15 @@ public final class CustomerQueryRepository {
 }
 ```
 
-Ví dụ chỉ dùng API JDBC chuẩn và Java cơ bản. `DataSource` cấp kết nối, `PreparedStatement` truyền tham số `minId` bằng `setLong`, `ResultSet` đọc dữ liệu, và `try-with-resources` đóng đối tượng theo thứ tự hợp lý.
+The example uses only standard JDBC APIs and core Java. `DataSource` provides the connection, `PreparedStatement` passes `minId` via `setLong`, `ResultSet` reads data, and `try-with-resources` closes objects in proper order.
 
-Vì cảnh báo của `ResultSet` có thể được xóa khi đọc hàng mới, gọi `rs.getWarnings()` **chỉ một lần sau khi duyệt hết tất cả các hàng** có nguy cơ bỏ lỡ các cảnh báo phát sinh ở những hàng trước. Tương tự, nếu tái thực thi cùng một `PreparedStatement`, nên đọc cảnh báo của lần thực thi trước **trước lần `execute...()` kế tiếp**.
+Because `ResultSet` warnings can be cleared when reading a new row, calling `rs.getWarnings()` **only once after iterating through all rows** risks missing warnings raised on earlier rows. Similarly, if re-executing the same `PreparedStatement`, read warnings from the previous execution **before the next `execute...()` call**.
 
-Trong môi trường thực tế, thay `System.out.printf` bằng cơ chế ghi log/giám sát có kiểm soát. Thông điệp của driver có thể chứa câu SQL, giá trị dữ liệu hoặc chi tiết hệ thống; cần tránh ghi lộ dữ liệu cá nhân, tham số đăng nhập và thông tin nhạy cảm.
+In production environments, replace `System.out.printf` with controlled logging/monitoring. Driver messages may contain SQL statements, data values, or system details; avoid exposing personal data, login parameters, and sensitive information.
 
-## 5. Kiểm tra cảnh báo sau thao tác ghi dữ liệu
+## 5. Checking Warnings After Write Operations
 
-Các thao tác `INSERT`, `UPDATE` và `DELETE` thường dùng `executeUpdate()`. Một số driver có thể trả update count như mong đợi nhưng vẫn gắn cảnh báo cho statement:
+`INSERT`, `UPDATE`, and `DELETE` operations usually use `executeUpdate()`. Some drivers may return the expected update count while still attaching warnings to the statement:
 
 ```java
 import java.sql.Connection;
@@ -250,58 +250,58 @@ public void updateEmail(DataSource dataSource, long customerId, String newEmail)
 
         if (updatedRows != 1) {
             throw new SQLException(
-                    "Cập nhật cần ảnh hưởng đúng một dòng, thực tế: "
+                    "Update must affect exactly one row, actual: "
                     + updatedRows);
         }
     }
 }
 ```
 
-Đây là **ví dụ phương thức** có thể đặt trong một lớp Java; `JdbcWarningPrinter` là lớp tiện ích đã định nghĩa ở phần 3. Ví dụ giả định `DataSource` cung cấp kết nối mới với `autoCommit=true` và yêu cầu cập nhật đúng một dòng.
+This is a **method example** that can be placed inside a Java class; `JdbcWarningPrinter` is the utility class defined in section 3. The example assumes `DataSource` supplies a fresh connection with `autoCommit=true` and expects exactly one row updated.
 
-**Update count và warning là hai thông tin độc lập:**
+**Update count and warning are two independent pieces of information:**
 
-- `executeUpdate()` trả số dòng bị ảnh hưởng theo hợp đồng JDBC và cách DB/driver diễn giải câu lệnh.
-- `getWarnings()` trả các cảnh báo không làm `executeUpdate()` thất bại theo đường thông thường.
-- `updatedRows == 1` không tự đảm bảo giá trị ghi **đúng về nghiệp vụ**, không bị cắt/chuẩn hóa ngoài mong đợi hoặc đáp ứng mọi ràng buộc ứng dụng.
+- `executeUpdate()` returns the affected row count per JDBC contract and how the DB/driver interprets the statement.
+- `getWarnings()` returns warnings that did not cause `executeUpdate()` to fail along the normal exception path.
+- `updatedRows == 1` does not automatically guarantee the written value is **business-correct**, was not unexpectedly truncated/normalized, or satisfies all application constraints.
 
-Nếu ứng dụng phải **dừng giao dịch khi có cảnh báo nghiêm trọng**, cần định nghĩa chính sách đánh giá cảnh báo và kiểm tra nó **trước `commit()`** trong transaction do ứng dụng sở hữu. Không thể trông cậy vào cảnh báo để tự rollback một thao tác đã chạy trong `autoCommit=true`.
+If the application must **halt the transaction when a severe warning occurs**, define a warning evaluation policy and check it **before `commit()`** in an application-owned transaction. You cannot rely on warnings to automatically roll back an operation that already ran under `autoCommit=true`.
 
-## 6. `clearWarnings()` dùng để làm gì?
+## 6. What Is `clearWarnings()` Used For?
 
-Mỗi đối tượng JDBC trong ba loại trên đều cung cấp `clearWarnings()` để **xóa chuỗi cảnh báo hiện tại trên đối tượng ấy**:
+Each of the three JDBC object types provides `clearWarnings()` to **clear the current warning chain on that object**:
 
 ```java
 SQLWarning current = statement.getWarnings();
 JdbcWarningPrinter.printWarnings("before clear", current);
 
-statement.clearWarnings(); // Xóa các warning gắn với statement.
-SQLWarning afterClear = statement.getWarnings(); // Thông thường là null.
+statement.clearWarnings(); // Clear warnings attached to statement.
+SQLWarning afterClear = statement.getWarnings(); // Normally null.
 ```
 
-Tương tự có thể gọi `connection.clearWarnings()` và `resultSet.clearWarnings()` trong thời gian chúng còn mở. Xóa warning trên `Statement` **không đồng nghĩa** xóa warning của `Connection` hoặc `ResultSet`.
+Similarly, you can call `connection.clearWarnings()` and `resultSet.clearWarnings()` while they remain open. Clearing warnings on `Statement` **does not mean** clearing warnings on `Connection` or `ResultSet`.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Đọc:** `getWarnings()` không có ý nghĩa xác nhận đã xử lý và không được xem là thao tác tự xóa warning.
-- **Xóa có chủ đích:** `clearWarnings()` chỉ xóa thông tin chẩn đoán; nó không sửa dữ liệu, rollback, commit hoặc khôi phục một chuyển đổi bị mất thông tin.
-- **Tự xóa theo vòng đời:** JDBC mô tả warning của `Statement` được xóa khi thực thi lại statement, warning của `ResultSet` được xóa khi đọc hàng mới và warning của `Connection` được xóa khi bắt đầu transaction mới.
-- **Đối tượng đóng:** không đợi `try-with-resources` đã đóng tài nguyên rồi mới gọi `getWarnings()` hoặc `clearWarnings()`.
+- **Reading:** `getWarnings()` does not imply acknowledgment and should not be treated as auto-clearing warnings.
+- **Intentional clearing:** `clearWarnings()` only clears diagnostic information; it does not fix data, roll back, commit, or restore a lossy conversion.
+- **Lifecycle auto-clearing:** JDBC states that `Statement` warnings are cleared on statement re-execution, `ResultSet` warnings are cleared when reading a new row, and `Connection` warnings are cleared when a new transaction begins.
+- **Closed objects:** do not wait until `try-with-resources` has closed resources to call `getWarnings()` or `clearWarnings()`.
 
-Một mẫu đọc rồi xóa giúp tránh ghi log lặp:
+A read-then-clear pattern avoids duplicate logging:
 
 ```java
 JdbcWarningPrinter.printWarnings("statement", statement.getWarnings());
 statement.clearWarnings();
 ```
 
-Chỉ xóa sau khi đã xử lý hoặc chuyển cảnh báo tới lớp chẩn đoán thích hợp. Trong ứng dụng sử dụng connection pool hoặc framework quản lý transaction, không tự ý xóa cảnh báo của kết nối đang được tầng khác sở hữu nếu điều đó khiến tầng giám sát bỏ lỡ thông tin.
+Clear only after processing or forwarding warnings to the appropriate diagnostic layer. In applications using connection pools or framework transaction managers, do not arbitrarily clear warnings on a connection owned by another layer if doing so causes monitoring layers to miss information.
 
-## 7. Các cảnh báo đáng chú ý và khác biệt giữa driver
+## 7. Notable Warnings and Differences Across Drivers
 
-### Cảnh báo dữ liệu bị cắt bớt
+### Data Truncation Warnings
 
-`java.sql.DataTruncation` là lớp con của `SQLWarning`, cung cấp thông tin về việc dữ liệu đã bị cắt:
+`java.sql.DataTruncation` is a subclass of `SQLWarning` providing details about data truncation:
 
 ```java
 import java.sql.DataTruncation;
@@ -321,55 +321,55 @@ for (SQLWarning warning = statement.getWarnings();
 }
 ```
 
-Các trường của `DataTruncation` mô tả vị trí liên quan và độ dài dữ liệu trước/sau chuyển đổi theo hợp đồng JDBC. Không phải mọi trường hợp dữ liệu bị rút ngắn đều được driver trả dưới dạng một `DataTruncation` có thể truy cập từ `getWarnings()`: tùy chiều đọc/ghi, DB có thể **ném exception** hoặc áp dụng quy tắc SQL riêng. Vì thế, phải kiểm tra cả ngoại lệ, ràng buộc cột, kiểu tham số và hành vi của driver.
+Fields of `DataTruncation` describe the relevant index and data lengths before/after conversion per the JDBC contract. Not every case of data truncation is returned by drivers as a `DataTruncation` accessible via `getWarnings()`: depending on read/write direction, the DB may **throw an exception** or apply DB-specific SQL rules. Thus, inspect exceptions, column constraints, parameter types, and driver behavior alike.
 
-### Nhóm cảnh báo nên xử lý ra sao?
+### How Should Warning Categories Be Handled?
 
-| Dạng cảnh báo quan sát được | Hành động gợi ý |
+| Observed Warning Type | Suggested Action |
 | --- | --- |
-| Cắt ngắn, mất độ chính xác hoặc chuyển đổi kiểu | Xác minh dữ liệu trước/sau; cân nhắc coi là lỗi nghiệp vụ và rollback nếu còn trong transaction |
-| Cảnh báo về cú pháp, khả năng tương thích hay tính năng DB | Đối chiếu tài liệu driver/DB; xem lại SQL và phiên bản |
-| Cảnh báo về cấu hình hoặc tối ưu | Ghi nhận kèm môi trường, đo hiệu năng thực tế nếu cần |
-| Thông điệp vendor-specific không rõ ý nghĩa | Lưu SQLState, vendor code, driver version; điều tra trước khi tự động bỏ qua hoặc retry |
+| Truncation, precision loss, or type conversion | Verify before/after data; consider treating as a business error and rolling back if still inside a transaction |
+| Syntax, compatibility, or DB feature warnings | Cross-reference driver/DB docs; review SQL and versions |
+| Configuration or optimization warnings | Record alongside environment details, measure real performance if needed |
+| Unclear vendor-specific messages | Save SQLState, vendor code, driver version; investigate before automatically ignoring or retrying |
 
-Không nên hard-code quy tắc “có bất kỳ `SQLWarning` nào thì luôn rollback”. Một số cảnh báo chỉ mang tính thông tin; một số khác ảnh hưởng trực tiếp đến tính đúng đắn. **Chính sách xử lý phải dựa vào loại cảnh báo và yêu cầu nghiệp vụ**.
+Do not hardcode a rule like "always roll back on any `SQLWarning`." Some warnings are purely informational; others directly affect correctness. **Handling policy must depend on warning category and business requirements.**
 
-Driver và DB cũng có thể không cung cấp toàn bộ thông điệp máy chủ qua JDBC hoặc gắn một cảnh báo vào phạm vi khác với dự đoán. Vì vậy, việc triển khai ghi nhận warning cần kiểm thử với đúng phiên bản driver, DB và câu SQL, thay vì dựa vào một ví dụ mà mọi môi trường đều phải phát sinh warning.
+Drivers and DBs may also omit certain server messages through JDBC or attach a warning to a different scope than expected. Therefore, warning capture implementations must be tested with the exact driver version, DB, and SQL queries, rather than relying on an assumption that all environments emit warnings identically.
 
-## 8. Những lỗi thường gặp khi làm việc với `SQLWarning`
+## 8. Common Mistakes When Working with `SQLWarning`
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ bắt `SQLException` và không bao giờ gọi `getWarnings()` | Bỏ sót cảnh báo khi thao tác vẫn thành công | Kiểm tra warning ở những điểm có ý nghĩa |
-| Chỉ gọi `connection.getWarnings()` | Không thấy warning riêng của `PreparedStatement` hay `ResultSet` | Đọc từng phạm vi liên quan |
-| Chỉ xem cảnh báo đầu tiên | Không thấy các warning tiếp theo trong chuỗi | Duyệt `getNextWarning()` tới `null` |
-| Đọc warning của `ResultSet` sau khi đã gọi `next()` sang hàng mới | Warning của hàng trước có thể đã bị xóa | Đọc sau các getter của **hàng hiện tại** |
-| Thực thi lại statement trước khi đọc warning | Chuỗi warning của lần chạy trước có thể mất | Đọc ngay sau `executeQuery/executeUpdate/execute` |
-| Gọi `getWarnings()` sau khi tài nguyên đã đóng | Có thể gặp `SQLException` | Đọc trong khối `try-with-resources` khi đối tượng còn mở |
-| Gọi `clearWarnings()` để “xử lý lỗi” | Chỉ xóa thông tin, không sửa dữ liệu | Phân loại và xử lý nguyên nhân trước khi clear |
-| Dùng duy nhất chuỗi `getMessage()` để phân nhánh nghiệp vụ | Thông điệp có thể thay đổi theo driver/phiên bản/ngôn ngữ | Xem SQLState, vendor code, loại warning, ngữ cảnh |
-| Ghi nguyên thông điệp cảnh báo vào log công khai | Có thể lộ SQL hoặc dữ liệu nhạy cảm | Giới hạn truy cập log, che dữ liệu cần bảo vệ |
-| Cho rằng không có warning tức là không mất dữ liệu | Driver có thể không phát mọi cảnh báo mong đợi | Xác thực dữ liệu, schema và điều kiện nghiệp vụ độc lập |
+| Catching only `SQLException` and never calling `getWarnings()` | Misses warnings when operations still succeed | Check warnings at meaningful points |
+| Calling only `connection.getWarnings()` | Misses warnings specific to `PreparedStatement` or `ResultSet` | Read each relevant scope |
+| Inspecting only the first warning | Misses subsequent warnings in the chain | Traverse `getNextWarning()` until `null` |
+| Reading `ResultSet` warnings after calling `next()` to a new row | Previous row's warnings may already be cleared | Read after getters for the **current row** |
+| Re-executing statement before reading warnings | Warning chain from previous run may be lost | Read right after `executeQuery/executeUpdate/execute` |
+| Calling `getWarnings()` after resource close | May throw `SQLException` | Read inside `try-with-resources` while object is still open |
+| Calling `clearWarnings()` to "fix an error" | Only deletes info, does not repair data | Classify and handle cause before clearing |
+| Using only `getMessage()` string to branch business logic | Message wording can change by driver/version/locale | Check SQLState, vendor code, warning type, context |
+| Logging raw warning messages to public logs | Can expose SQL or sensitive data | Restrict log access, mask data needing protection |
+| Assuming no warnings means no data loss | Driver may not emit every expected warning | Independently validate data, schema, and business rules |
 
-## 9. Thực hành với `DataSource` và hai loại truy vấn
+## 9. Practice with `DataSource` and Two Query Types
 
-Thử nghiệm trên cơ sở dữ liệu và driver mà dự án sử dụng:
+Test against the database and driver your project uses:
 
-1. **Khởi tạo môi trường:** Tạo bảng `customer(id, email)` như ví dụ; ghi lại tên và phiên bản DB/driver từ `Connection.getMetaData()` để đối chiếu kết quả.
-2. **Truy vấn nhiều hàng:** Chèn vài bản ghi, gọi phương thức `findEmailsFromId(...)`. Xác nhận thứ tự gọi `getWarnings()` sau `executeQuery()` và sau khi đọc từng hàng, rồi trước khi kết thúc `try-with-resources`.
-3. **Thao tác ghi:** Thực hiện `UPDATE` bằng `PreparedStatement`, ghi cả `executeUpdate()` và chuỗi warning của statement/kết nối. Kiểm tra `SQLState` và `vendorCode` nếu có.
-4. **Xóa warning có chủ đích:** Đọc warning hiện tại, gọi `clearWarnings()` và quan sát kết quả. Nhớ rằng kết quả có thể là `null` ngay từ đầu nếu DB không phát cảnh báo.
-5. **Thử tình huống có thể tạo warning:** Tham khảo tài liệu driver để chọn một trường hợp an toàn, chẳng hạn chuyển đổi kiểu có cảnh báo hoặc truy vấn đưa ra thông báo chẩn đoán. **Không ép dữ liệu thật bị cắt** chỉ để tạo warning. Một số trường hợp sẽ ném `SQLException` thay vì tạo `SQLWarning`.
-6. **Quan sát việc tự xóa:** Với môi trường có phát warning, kiểm tra sự khác biệt trước/sau khi thực thi lại statement, đọc hàng tiếp theo hoặc bắt đầu transaction mới.
-7. **Phân loại:** Xác định cảnh báo nào chỉ cần log, cảnh báo nào cần coi là lỗi nghiệp vụ và rollback trước commit khi ứng dụng quản lý transaction.
+1. **Set up environment:** Create the `customer(id, email)` table as shown; record DB/driver name and version from `Connection.getMetaData()` for comparison.
+2. **Multi-row query:** Insert a few records and call `findEmailsFromId(...)`. Verify the call order of `getWarnings()` after `executeQuery()`, after reading each row, and before ending `try-with-resources`.
+3. **Write operation:** Run an `UPDATE` with `PreparedStatement`, recording both `executeUpdate()` and the statement/connection warning chains. Check `SQLState` and `vendorCode` if present.
+4. **Intentional warning clearing:** Read current warnings, call `clearWarnings()`, and observe the result. Remember the result may be `null` from the start if the DB emits no warnings.
+5. **Test a warning-producing scenario:** Consult driver documentation to pick a safe scenario, such as a type conversion with warning or a query emitting a diagnostic notice. **Do not force real data truncation** merely to generate a warning. Some cases will throw `SQLException` instead of creating `SQLWarning`.
+6. **Observe auto-clearing:** In an environment that emits warnings, inspect the difference before/after re-executing a statement, reading the next row, or starting a new transaction.
+7. **Classification:** Determine which warnings only need logging and which must be treated as business errors requiring rollback before commit when the application manages transactions.
 
-**Tự kiểm tra:**
+**Self-check:**
 
-- Vì sao `executeUpdate()` trả `1` không có nghĩa là kết quả hoàn toàn không có cảnh báo?
-- Vì sao chỉ gọi `connection.getWarnings()` vẫn có thể bỏ sót cảnh báo từ `ResultSet`?
-- Khi nào một warning phát sinh lúc đọc hàng thứ nhất bị mất, dù `ResultSet` chưa đóng?
-- `SQLWarning.getNextWarning()` và `SQLException.getNextException()` khác nhau trong tình huống sử dụng nào?
-- `clearWarnings()` có làm thay đổi kết quả `INSERT` hay hoàn tác transaction không?
-- Vì sao không thể dựa vào một SQLState/vendor code cứng để xử lý mọi loại DB?
+- Why does `executeUpdate()` returning `1` not mean the result is completely free of warnings?
+- Why can calling only `connection.getWarnings()` still miss warnings from a `ResultSet`?
+- When is a warning raised while reading the first row lost, even if `ResultSet` has not closed yet?
+- In what usage scenarios do `SQLWarning.getNextWarning()` and `SQLException.getNextException()` differ?
+- Does `clearWarnings()` change an `INSERT` result or undo a transaction?
+- Why can't you rely on a hardcoded SQLState/vendor code across all DB types?
 
-**Ghi nhớ:** Trong JDBC, cảnh báo có thể tồn tại dù lệnh SQL thành công. Đọc `getWarnings()` trên đúng **`Connection`, `Statement`/`PreparedStatement` hoặc `ResultSet`** khi đối tượng còn mở; duyệt toàn bộ chuỗi qua `getNextWarning()`; chú ý vòng đời tự xóa của từng đối tượng. Sau khi quan sát, phân loại cảnh báo theo mức ảnh hưởng nghiệp vụ; `clearWarnings()` chỉ xóa thông tin chẩn đoán, không thay thế kiểm tra dữ liệu hoặc xử lý `SQLException` và transaction.
+**Remember:** In JDBC, warnings can exist even when an SQL statement succeeds. Read `getWarnings()` on the exact **`Connection`, `Statement`/`PreparedStatement`, or `ResultSet`** while the object is still open; traverse the entire chain via `getNextWarning()`; mind the auto-clearing lifecycle of each object. After observing them, classify warnings by business impact; `clearWarnings()` only clears diagnostic info and does not replace data validation or `SQLException` and transaction handling.

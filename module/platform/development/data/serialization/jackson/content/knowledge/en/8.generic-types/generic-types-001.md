@@ -1,36 +1,36 @@
-# Ảnh hưởng của xóa kiểu khi đọc List và Map
+# Impact of Type Erasure When Reading List and Map
 
-Khi đọc một JSON object đơn lẻ, ta thường truyền `Order.class` cho Jackson để chỉ rõ kiểu Java cần tạo. Nhưng khi dữ liệu là `List<Order>` hoặc `Map<String, Order>`, việc truyền `List.class` hay `Map.class` lại không cung cấp đủ thông tin về kiểu phần tử hoặc kiểu value.
+When reading a single JSON object, we usually pass `Order.class` to Jackson to specify the Java type to create. However, when the data is `List<Order>` or `Map<String, Order>`, passing `List.class` or `Map.class` does not provide enough information about the element type or value type.
 
-Nguyên nhân nằm ở **type erasure** (xóa kiểu) của Java Generics. Thông tin tham số generic như `Order` trong `List<Order>` chủ yếu phục vụ kiểm tra kiểu lúc biên dịch; tại runtime, đối tượng collection thông thường không mang theo thông tin đầy đủ rằng nó là `List<Order>` hay `List<Customer>`. Jackson cần được cung cấp kiểu generic đích bằng một cách khác để ánh xạ chính xác dữ liệu.
+The reason lies in **type erasure** in Java Generics. Generic type arguments such as `Order` in `List<Order>` are mainly used for compile-time type checking; at runtime, a normal collection object does not carry full information about whether it is a `List<Order>` or a `List<Customer>`. Jackson needs to be given the target generic type in another way to map the data accurately.
 
-Bài học này giải thích vì sao đọc `List` và `Map` bằng raw class có thể tạo ra các cấu trúc `Map`/`List` lồng nhau thay vì DTO, cách dùng `TypeReference` và `JavaType`, cùng những tình huống nên chọn từng cách.
+This lesson explains why reading `List` and `Map` with raw classes can produce nested `Map`/`List` structures instead of DTOs, how to use `TypeReference` and `JavaType`, and when to choose each approach.
 
-## 1. Type erasure ảnh hưởng thế nào đến Java Generics?
+## 1. How Does Type Erasure Affect Java Generics?
 
-Trong mã nguồn, ta có thể khai báo:
+In source code, we can declare:
 
 ```java
 List<Order> orders;
 Map<String, Order> ordersById;
 ```
 
-Trình biên dịch biết `orders` là danh sách `Order` và `ordersById` là map có key `String`, value `Order`. Nhờ đó, code có thể gọi `orders.get(0).getAmount()` mà không cần cast thủ công.
+The compiler knows `orders` is a list of `Order` and `ordersById` is a map with `String` keys and `Order` values. Because of this, code can call `orders.get(0).getAmount()` without manual casting.
 
-Tuy nhiên, Java sử dụng type erasure. Ở runtime, generic type argument không được giữ trực tiếp trên instance collection. Một đối tượng `ArrayList` không tự lưu thông tin để phân biệt nó được tạo từ `List<Order>`, `List<Customer>` hay `List<String>`. Tương tự, `HashMap` không tự cho biết kiểu key/value đã dùng lúc khai báo.
+However, Java uses type erasure. At runtime, generic type arguments are not preserved directly on the collection instance. An `ArrayList` object does not store information on its own to distinguish whether it was created from `List<Order>`, `List<Customer>`, or `List<String>`. Similarly, a `HashMap` does not indicate the key/value types used at declaration time.
 
-Vì vậy, `List.class` chỉ đại diện cho kiểu raw `List`; `Map.class` chỉ đại diện cho raw `Map`. Chúng không thể diễn đạt:
+Therefore, `List.class` only represents the raw type `List`; `Map.class` only represents the raw type `Map`. They cannot express:
 
 ```text
 List.class  ≠  List<Order>
 Map.class   ≠  Map<String, Order>
 ```
 
-Khi gọi API nhận `Class<T>`, bạn chỉ truyền được một `Class` token như `Order.class`, `List.class` hoặc `Map.class`. Java không cho viết `List<Order>.class` vì kiểu tham số generic không phải một class token có thể lấy theo cách đó.
+When calling an API that accepts `Class<T>`, you can only pass a `Class` token such as `Order.class`, `List.class`, or `Map.class`. Java does not allow writing `List<Order>.class` because a parameterized generic type is not a class token that can be obtained that way.
 
-## 2. Đọc JSON array bằng List.class
+## 2. Reading a JSON Array with List.class
 
-Giả sử JSON đầu vào chứa danh sách đơn hàng:
+Suppose the input JSON contains a list of orders:
 
 ```json
 [
@@ -45,7 +45,7 @@ Giả sử JSON đầu vào chứa danh sách đơn hàng:
 ]
 ```
 
-Mô hình Java:
+Java model:
 
 ```java
 import java.math.BigDecimal;
@@ -53,7 +53,7 @@ import java.math.BigDecimal;
 public record Order(String id, BigDecimal amount) {}
 ```
 
-Nếu đọc bằng raw class:
+If read using a raw class:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -64,28 +64,28 @@ Object first = values.get(0);
 System.out.println(first.getClass());
 ```
 
-Jackson biết cần tạo một `List`, nhưng không biết phần tử phải là `Order`. Với JSON object không có kiểu đích cụ thể, Databind thường tạo cấu trúc Java tự nhiên, chẳng hạn `LinkedHashMap` cho object, `ArrayList` cho array, `String`, `Boolean` và các kiểu `Number` cho giá trị nguyên thủy.
+Jackson knows it needs to create a `List`, but it does not know the elements should be `Order`. For JSON objects without a specific target type, Databind typically creates natural Java structures, such as `LinkedHashMap` for objects, `ArrayList` for arrays, and `String`, `Boolean`, and `Number` types for primitive values.
 
-Do đó, phần tử đầu tiên trong ví dụ thường là `LinkedHashMap`, có các cặp key/value như `id` và `amount`, chứ không phải `Order`.
+As a result, the first element in this example is usually a `LinkedHashMap` with key/value pairs like `id` and `amount`, rather than an `Order`.
 
-### 2.1. Vì sao lỗi có thể xuất hiện muộn?
+### 2.1. Why Can the Error Appear Late?
 
-Đoạn code sau có thể biên dịch với cảnh báo unchecked conversion/cast tùy cách viết:
+The following code may compile with an unchecked conversion/cast warning depending on how it is written:
 
 ```java
 @SuppressWarnings("unchecked")
 List<Order> orders = (List<Order>) mapper.readValue(json, List.class);
 
-Order first = orders.get(0); // Có thể ném ClassCastException
+Order first = orders.get(0); // May throw ClassCastException
 ```
 
-Cast ở đây chỉ ép kiểu tham chiếu collection tại runtime. Nó không duyệt các phần tử để biến `LinkedHashMap` thành `Order`. Khi lấy phần tử và gán vào biến `Order`, JVM thực hiện cast phần tử thực tế; nếu phần tử vẫn là `LinkedHashMap`, code có thể ném `ClassCastException`.
+The cast here only casts the collection reference at runtime. It does not iterate through the elements to turn `LinkedHashMap` instances into `Order` instances. When retrieving an element and assigning it to an `Order` variable, the JVM performs a cast on the actual element; if the element is still a `LinkedHashMap`, the code can throw `ClassCastException`.
 
-Đây là lý do không nên dùng unchecked cast để khắc phục việc thiếu generic type khi deserialize. Cần truyền cho Jackson đầy đủ kiểu đích ngay từ đầu.
+This is why you should not use an unchecked cast to work around a missing generic type during deserialization. You need to pass the full target type to Jackson from the start.
 
-## 3. Đọc JSON object bằng Map.class
+## 3. Reading a JSON Object with Map.class
 
-Vấn đề tương tự xảy ra với `Map`.
+The same issue occurs with `Map`.
 
 JSON:
 
@@ -102,13 +102,13 @@ JSON:
 }
 ```
 
-Mục tiêu của ứng dụng là:
+The application's goal is:
 
 ```java
 Map<String, Order> ordersById;
 ```
 
-Nhưng nếu đọc như sau:
+But if read like this:
 
 ```java
 Map<?, ?> values = mapper.readValue(json, Map.class);
@@ -117,13 +117,13 @@ Object firstValue = values.values().iterator().next();
 System.out.println(firstValue.getClass());
 ```
 
-Jackson chỉ biết kết quả ngoài cùng là một `Map`. Vì không có thông tin rằng value là `Order`, mỗi JSON object lồng bên trong thường được biểu diễn thành `LinkedHashMap`. Map ngoài thường là `LinkedHashMap`, key là tên trường JSON và value là kiểu Java tự nhiên tương ứng.
+Jackson only knows the outermost result is a `Map`. Because it has no information that the values are `Order`, each nested JSON object is usually represented as a `LinkedHashMap`. The outer map is typically a `LinkedHashMap`, with JSON field names as keys and the corresponding natural Java types as values.
 
-Nếu ép kiểu toàn bộ kết quả thành `Map<String, Order>`, các value không tự chuyển thành `Order`. Lỗi tương tự sẽ xuất hiện khi chương trình lấy một value và sử dụng nó như DTO.
+If you cast the entire result to `Map<String, Order>`, the values do not automatically convert into `Order`. A similar error will appear when the program retrieves a value and uses it as a DTO.
 
-## 4. Dùng TypeReference để giữ thông tin generic
+## 4. Using TypeReference to Preserve Generic Information
 
-Jackson cung cấp `TypeReference<T>` để truyền một kiểu generic đầy đủ vào API đọc dữ liệu. Cách dùng phổ biến là tạo anonymous subclass:
+Jackson provides `TypeReference<T>` to pass a full generic type into data-reading APIs. The common usage is creating an anonymous subclass:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -139,9 +139,9 @@ List<Order> orders = mapper.readValue(
 );
 ```
 
-`TypeReference` dựa vào generic type được khai báo trên anonymous subclass để giữ metadata về `List<Order>`. Jackson có thể đọc metadata này và xây dựng mô tả kiểu nội bộ tương ứng. Vì thế, khi gặp mỗi JSON object trong array, Databind biết cần tạo một `Order`.
+`TypeReference` relies on the generic type declared on the anonymous subclass to retain metadata about `List<Order>`. Jackson can read this metadata and build the corresponding internal type description. Therefore, when encountering each JSON object in the array, Databind knows it needs to create an `Order`.
 
-Với `Map<String, Order>`, cách làm tương tự:
+For `Map<String, Order>`, the approach is similar:
 
 ```java
 Map<String, Order> ordersById = mapper.readValue(
@@ -150,11 +150,11 @@ Map<String, Order> ordersById = mapper.readValue(
 );
 ```
 
-Jackson biết key có kiểu `String` và value có kiểu `Order`. Mỗi JSON object làm value sẽ được ánh xạ thành `Order` thay vì `LinkedHashMap` không định kiểu.
+Jackson knows the key type is `String` and the value type is `Order`. Each JSON object used as a value will be mapped to an `Order` instead of an untyped `LinkedHashMap`.
 
-### 4.1. Generic lồng nhau
+### 4.1. Nested Generics
 
-`TypeReference` cũng mô tả được cấu trúc nhiều tầng, ví dụ:
+`TypeReference` can also describe multi-level structures, for example:
 
 ```java
 Map<String, List<Order>> ordersByCustomer = mapper.readValue(
@@ -163,19 +163,19 @@ Map<String, List<Order>> ordersByCustomer = mapper.readValue(
 );
 ```
 
-Trong trường hợp này, Jackson cần biết cả ba phần:
+In this case, Jackson needs to know all three parts:
 
-- Kiểu key của map là `String`.
-- Kiểu value của map là `List<Order>`.
-- Kiểu phần tử trong list là `Order`.
+- The map key type is `String`.
+- The map value type is `List<Order>`.
+- The element type inside the list is `Order`.
 
-Nếu chỉ truyền `Map.class`, cả thông tin kiểu value lẫn kiểu phần tử bên trong list đều bị thiếu. Khi đó, các tầng object/array lồng nhau thường trở thành `Map`/`List` chứa các kiểu Java tự nhiên.
+If only `Map.class` is passed, both the value type and the element type inside the list are missing. In that case, nested object/array levels usually become `Map`/`List` containing natural Java types.
 
-## 5. Dùng JavaType khi kiểu được xây dựng động
+## 5. Using JavaType When Types Are Constructed Dynamically
 
-`TypeReference` rất tiện khi kiểu generic đã biết ngay trong mã nguồn. Trong một số ứng dụng, kiểu đích được quyết định lúc runtime, chẳng hạn một hàm dùng chung nhận class phần tử từ tham số hoặc cấu trúc generic được lắp ghép theo cấu hình. Khi đó, Jackson cung cấp `JavaType` và `TypeFactory`.
+`TypeReference` is very convenient when the generic type is already known in source code. In some applications, the target type is decided at runtime—for example, a shared helper method receiving an element class as a parameter or a generic structure assembled from configuration. In those cases, Jackson provides `JavaType` and `TypeFactory`.
 
-Ví dụ, tạo kiểu `List<Order>` từ các thành phần kiểu:
+For example, constructing the type `List<Order>` from type components:
 
 ```java
 import com.fasterxml.jackson.databind.JavaType;
@@ -192,7 +192,7 @@ JavaType orderListType = mapper.getTypeFactory()
 List<Order> orders = mapper.readValue(json, orderListType);
 ```
 
-Để tạo `Map<String, List<Order>>`, có thể ghép các kiểu thành phần:
+To build `Map<String, List<Order>>`, you can compose the component types:
 
 ```java
 import com.fasterxml.jackson.databind.JavaType;
@@ -212,11 +212,11 @@ JavaType resultType = typeFactory.constructMapType(
 Map<String, List<Order>> result = mapper.readValue(json, resultType);
 ```
 
-`JavaType` là mô tả kiểu mà Jackson hiểu được, bao gồm thông tin generic. Nó hữu ích khi ứng dụng phải lắp ghép kiểu đích từ nhiều tham số runtime mà không thể viết một `TypeReference` cố định.
+`JavaType` is a type description understood by Jackson, including generic information. It is useful when an application has to assemble the target type from multiple runtime parameters and cannot write a fixed `TypeReference`.
 
-### 5.1. Viết hàm generic dùng chung
+### 5.1. Writing a Reusable Generic Method
 
-Một hàm nhận `Class<T>` chỉ đủ cho kiểu không có tham số generic hoặc khi không cần thông tin generic bên trong:
+A method accepting `Class<T>` is only sufficient for types without generic parameters or when inner generic information is not needed:
 
 ```java
 public <T> T read(String json, Class<T> targetType) throws IOException {
@@ -224,7 +224,7 @@ public <T> T read(String json, Class<T> targetType) throws IOException {
 }
 ```
 
-Nếu muốn hàm dùng chung hỗ trợ cả `List<Order>` hoặc `Map<String, Order>`, hãy nhận `TypeReference<T>` hoặc `JavaType`:
+If you want a shared method to also support `List<Order>` or `Map<String, Order>`, accept `TypeReference<T>` or `JavaType`:
 
 ```java
 public <T> T read(String json, TypeReference<T> targetType) throws IOException {
@@ -232,19 +232,19 @@ public <T> T read(String json, TypeReference<T> targetType) throws IOException {
 }
 ```
 
-Khi gọi:
+When calling it:
 
 ```java
 List<Order> orders = read(json, new TypeReference<List<Order>>() {});
 ```
 
-generic type được giữ trong `TypeReference` để Jackson sử dụng. Không nên cố tạo `List<T>.class`, vì Java không cung cấp class literal cho kiểu generic đã tham số hóa.
+the generic type is preserved in `TypeReference` for Jackson to use. You should not try to create `List<T>.class`, because Java does not provide a class literal for parameterized generic types.
 
-## 6. Khi nào type erasure không gây vấn đề?
+## 6. When Does Type Erasure Not Cause an Issue?
 
-Type erasure không có nghĩa Jackson luôn mất mọi thông tin generic. Khi kiểu generic được khai báo trong chữ ký thành phần của một class, Java thường giữ metadata generic trong thông tin phản chiếu.
+Type erasure does not mean Jackson always loses all generic information. When a generic type is declared in a member signature of a class, Java generally preserves generic metadata in reflection information.
 
-Ví dụ:
+For example:
 
 ```java
 public class OrderBatch {
@@ -260,20 +260,20 @@ public class OrderBatch {
 }
 ```
 
-Khi deserialize thành `OrderBatch.class`, Jackson introspection có thể đọc thông tin khai báo `List<Order>` của property `orders` và ánh xạ các phần tử thành `Order`. Bạn không phải truyền riêng `TypeReference<List<Order>>` cho property đó.
+When deserializing into `OrderBatch.class`, Jackson introspection can read the `List<Order>` declaration of the `orders` property and map its elements to `Order`. You do not have to pass a separate `TypeReference<List<Order>>` for that property.
 
-Điểm khác biệt nằm ở cách gọi API:
+The difference lies in how the API is called:
 
-- Đọc thành `OrderBatch.class`: Jackson có thể introspect chữ ký generic của property `orders`.
-- Đọc trực tiếp thành `List.class`: class token không chứa thông tin `Order`.
+- Reading into `OrderBatch.class`: Jackson can introspect the generic signature of the `orders` property.
+- Reading directly into `List.class`: the class token does not contain the `Order` information.
 
-Tương tự, nếu method nhận tham số `List<Order>` và framework có metadata generic của method parameter, framework có thể chuyển kiểu đó cho converter. Nhưng khi code tự gọi `readValue(json, List.class)`, thông tin generic không còn trong đối số kiểu mà bạn đã truyền.
+Similarly, if a method takes a `List<Order>` parameter and a framework has access to the method parameter's generic metadata, the framework can pass that type to the converter. But when code directly calls `readValue(json, List.class)`, the generic information is no longer present in the type argument you passed.
 
-## 7. Kiểu dữ liệu không định kiểu và khi nào dùng chúng?
+## 7. Untyped Data Structures and When to Use Them
 
-Không phải lúc nào việc nhận `List<Map<String, Object>>` cũng là sai. Đôi khi ứng dụng thực sự cần đọc JSON linh hoạt, chưa biết trước cấu trúc hoặc muốn xử lý dữ liệu theo tên trường.
+Receiving `List<Map<String, Object>>` is not always wrong. Sometimes an application genuinely needs to read flexible JSON whose structure is unknown in advance or wants to process data by field name.
 
-Ví dụ:
+For example:
 
 ```java
 Map<String, Object> payload = mapper.readValue(
@@ -285,9 +285,9 @@ Object eventType = payload.get("eventType");
 Object data = payload.get("data");
 ```
 
-Trong trường hợp này, kiểu `Object` là lựa chọn có chủ đích. JSON object lồng nhau có thể thành `Map`, array thành `List`, còn các giá trị đơn giản thành kiểu Java tương ứng. Ứng dụng phải kiểm tra kiểu thực tế trước khi cast hoặc truy cập sâu.
+In this case, `Object` is an intentional choice. Nested JSON objects can become `Map`, arrays become `List`, and simple values become their corresponding Java types. The application must check the actual type before casting or accessing deeper fields.
 
-Nếu muốn truy cập cây JSON có API rõ ràng hơn, hãy cân nhắc `JsonNode`:
+If you want to traverse the JSON tree with a clearer API, consider `JsonNode`:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -295,13 +295,13 @@ String eventType = root.path("eventType").asText();
 JsonNode data = root.path("data");
 ```
 
-Tree model giữ cấu trúc JSON dưới dạng node và cho phép kiểm tra object, array, giá trị thiếu hoặc null mà không cần định nghĩa DTO trước. Khi hợp đồng đã rõ ràng, ánh xạ vào DTO có kiểu cụ thể thường giúp code dễ kiểm soát hơn.
+The tree model preserves the JSON structure as nodes and lets you inspect objects, arrays, missing values, or nulls without defining a DTO beforehand. Once the contract is clear, mapping into a strongly typed DTO usually makes code easier to control.
 
-## 8. Map có cả kiểu key và value
+## 8. Maps Have Both Key and Value Types
 
-Với `Map<K, V>`, cần cung cấp cả kiểu key lẫn kiểu value nếu chúng không phải kiểu tự nhiên mà Jackson có thể suy ra. JSON object biểu diễn tên trường bằng chuỗi, nhưng Jackson có thể chuyển chuỗi đó thành kiểu key đích thông qua key deserializer phù hợp.
+For `Map<K, V>`, you must provide both the key type and the value type if they are not natural types that Jackson can infer. JSON objects represent field names as strings, but Jackson can convert those strings into the target key type using an appropriate key deserializer.
 
-Ví dụ map dùng enum làm key:
+Example of a map using an enum as the key:
 
 ```java
 enum Region {
@@ -315,41 +315,41 @@ Map<Region, Order> ordersByRegion = mapper.readValue(
 );
 ```
 
-JSON cần có tên property tương ứng với giá trị enum mà Jackson có thể chuyển đổi, ví dụ `NORTH` hoặc `SOUTH`. Nếu tên key không hợp lệ, quá trình chuyển key có thể thất bại. Vì vậy, generic type của map quan trọng cả với key, không chỉ value.
+The JSON needs to have property names matching enum values that Jackson can convert, such as `NORTH` or `SOUTH`. If a key name is invalid, key conversion can fail. Therefore, the generic type of a map matters for keys as well, not just values.
 
-## 9. Những lỗi thường gặp khi đọc collection và map
+## 9. Common Mistakes When Reading Collections and Maps
 
-### 9.1. Dùng raw class rồi cast
+### 9.1. Using a Raw Class and Then Casting
 
 ```java
 List<Order> orders = (List<Order>) mapper.readValue(json, List.class);
 ```
 
-Cast không biến các `LinkedHashMap` thành `Order`. Hãy dùng `TypeReference<List<Order>>` hoặc `JavaType`.
+Casting does not turn `LinkedHashMap` instances into `Order` instances. Use `TypeReference<List<Order>>` or `JavaType`.
 
-### 9.2. Chỉ khai báo kiểu phần tử mà bỏ qua generic lồng nhau
+### 9.2. Specifying Only the Element Type While Ignoring Nested Generics
 
-Với `Map<String, List<Order>>`, cung cấp `Map.class` vẫn thiếu cả kiểu list lẫn kiểu `Order`. Hãy mô tả đầy đủ toàn bộ cấu trúc generic.
+For `Map<String, List<Order>>`, providing `Map.class` still leaves out both the list type and the `Order` type. Describe the entire generic structure completely.
 
-### 9.3. Dùng Object khi thực ra cần DTO
+### 9.3. Using Object When You Actually Need a DTO
 
-`Map<String, Object>` tiện cho payload động, nhưng code phải tự kiểm tra kiểu ở runtime. Nếu cấu trúc ổn định, hãy dùng DTO hoặc `TypeReference` để Jackson thực hiện ánh xạ có kiểu.
+`Map<String, Object>` is convenient for dynamic payloads, but code has to perform runtime type checks manually. If the structure is stable, use a DTO or `TypeReference` so Jackson performs typed mapping.
 
-### 9.4. Nhầm lỗi kiểu với lỗi dữ liệu
+### 9.4. Confusing Type Errors with Data Errors
 
-Nếu đã truyền đúng generic type nhưng một trường có giá trị không tương thích, Jackson vẫn có thể ném lỗi chuyển đổi. `TypeReference` giải quyết việc thiếu thông tin kiểu đích, không làm cho dữ liệu sai trở nên hợp lệ. Validation nghiệp vụ vẫn cần được thực hiện sau khi deserialize.
+Even if you pass the right generic type, if a field has an incompatible value, Jackson can still throw a conversion error. `TypeReference` solves the lack of target type information; it does not make invalid data valid. Business validation still needs to be performed after deserialization.
 
-## 10. Quy tắc lựa chọn
+## 10. Selection Rules
 
-| Tình huống | Kiểu đích nên dùng |
+| Scenario | Target Type to Use |
 | --- | --- |
-| Một object cụ thể như `Order` | `Order.class` |
-| Một array Java như `Order[]` | `Order[].class` |
-| `List<Order>` hoặc `Set<Order>` | `TypeReference<List<Order>>` hoặc `JavaType` |
-| `Map<String, Order>` | `TypeReference<Map<String, Order>>` hoặc `JavaType` |
-| Generic lồng nhau như `Map<String, List<Order>>` | `TypeReference` đầy đủ hoặc ghép `JavaType` |
-| Kiểu generic nằm trong property của DTO đã khai báo | Đọc DTO bằng class/record đích; Databind có thể introspect generic signature của property |
-| Payload thực sự động, chưa biết DTO | `Map<String, Object>` hoặc `JsonNode` |
-| Hàm generic cần nhận kiểu từ runtime | `TypeReference<T>` hoặc `JavaType` |
+| A concrete object such as `Order` | `Order.class` |
+| A Java array such as `Order[]` | `Order[].class` |
+| `List<Order>` or `Set<Order>` | `TypeReference<List<Order>>` or `JavaType` |
+| `Map<String, Order>` | `TypeReference<Map<String, Order>>` or `JavaType` |
+| Nested generics such as `Map<String, List<Order>>` | Full `TypeReference` or composed `JavaType` |
+| Generic type inside a declared DTO property | Read the DTO with its target class/record; Databind can introspect the property's generic signature |
+| Truly dynamic payload without a known DTO | `Map<String, Object>` or `JsonNode` |
+| Generic method needing a runtime type | `TypeReference<T>` or `JavaType` |
 
-Khi đọc `List` và `Map`, hãy nhớ rằng collection runtime không giữ generic argument của instance. `List.class` chỉ cho Jackson biết kiểu container; `Map.class` chỉ cho biết kết quả ngoài cùng là map. Muốn các phần tử hoặc value trở thành DTO cụ thể, hãy truyền đầy đủ kiểu generic bằng `TypeReference` hoặc `JavaType`. Đây là cách tránh dữ liệu bị ánh xạ thành cấu trúc động và tránh các lỗi cast xuất hiện muộn khi chương trình sử dụng phần tử.
+When reading `List` and `Map`, remember that runtime collections do not retain instance generic arguments. `List.class` only tells Jackson the container type; `Map.class` only tells it the outermost result is a map. To have elements or values become concrete DTOs, pass the full generic type using `TypeReference` or `JavaType`. This prevents data from being mapped into dynamic structures and avoids delayed cast errors when the program accesses the elements.

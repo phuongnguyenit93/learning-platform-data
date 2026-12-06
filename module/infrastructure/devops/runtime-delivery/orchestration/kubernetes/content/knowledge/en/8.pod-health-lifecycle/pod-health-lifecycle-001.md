@@ -1,34 +1,34 @@
-# Phân biệt Pod phase, condition và trạng thái từng container
+# Distinguishing Pod Phases, Conditions, and Per-Container States
 
-Một Pod hiển thị `Running` có chắc ứng dụng sẵn sàng phục vụ? Vì sao một Pod còn tồn tại nhưng cột `STATUS` của `kubectl get pods` ghi `CrashLoopBackOff`? Nếu Deployment đã tạo đủ ba Pod, tại sao `readyReplicas` có thể chỉ bằng hai? Muốn trả lời, người vận hành phải phân biệt **trạng thái vòng đời của Pod**, **các điều kiện của Pod** và **trạng thái của từng container**.
+If a Pod displays `Running`, is the application definitely ready to serve? Why can a Pod still exist while the `STATUS` column of `kubectl get pods` shows `CrashLoopBackOff`? If a Deployment has created all three Pods, why might `readyReplicas` only equal two? To answer these questions, an operator must distinguish **Pod lifecycle phase**, **Pod conditions**, and **individual container states**.
 
-Bài học thuộc chương **Sức khỏe và vòng đời** của module Kubernetes. Nội dung gắn với nguyên tắc **trạng thái mong muốn**: Deployment/ReplicaSet tạo và điều hòa Pod; scheduler chọn node; kubelet phối hợp container runtime chạy container rồi cập nhật các trường trạng thái qua Kubernetes API; Service và controller khác dựa trên những tín hiệu thích hợp để định tuyến traffic hoặc đánh giá tiến độ workload.
+This lesson belongs to the **Health and Lifecycle** chapter of the Kubernetes module. The content connects to the **desired state** principle: Deployments/ReplicaSets create and reconcile Pods; the scheduler selects a node; the kubelet coordinates with the container runtime to run containers and updates status fields through the Kubernetes API; Services and other controllers rely on appropriate signals to route traffic or evaluate workload progress.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc đúng năm giá trị phổ biến của `Pod.status.phase` và hiểu giới hạn của chúng.
-- Phân tích `Pod.status.conditions[]`, đặc biệt `PodScheduled`, `Initialized`, `ContainersReady` và `Ready`.
-- Phân biệt ba trạng thái container `waiting`, `running`, `terminated`, đồng thời sử dụng `lastState`, `ready` và `restartCount`.
-- Giải thích vì sao `CrashLoopBackOff`, `ImagePullBackOff`, `Evicted` và `Terminating` không phải Pod phase.
-- Hiểu cách startup, readiness, liveness probes và restart policy ảnh hưởng Pod; theo dõi thực tế bằng `kubectl`.
-- Khoanh vùng sự cố trong scheduling, runtime, networking, lưu trữ, cấu hình ứng dụng và quá trình dừng Pod.
+- Correctly read the five common values of `Pod.status.phase` and understand their limitations.
+- Analyze `Pod.status.conditions[]`, especially `PodScheduled`, `Initialized`, `ContainersReady`, and `Ready`.
+- Distinguish the three container states `waiting`, `running`, and `terminated`, while using `lastState`, `ready`, and `restartCount`.
+- Explain why `CrashLoopBackOff`, `ImagePullBackOff`, `Evicted`, and `Terminating` are not Pod phases.
+- Understand how startup, readiness, and liveness probes and restart policies affect a Pod, and inspect them in practice with `kubectl`.
+- Isolate issues across scheduling, runtime, networking, storage, application configuration, and Pod termination.
 
-## 1. Ba lớp tín hiệu khác nhau của một Pod
+## 1. Three Distinct Signal Layers of a Pod
 
-Kubernetes API không có một trường duy nhất thể hiện mọi khía cạnh “khỏe mạnh”. Những trường quan trọng gồm:
+The Kubernetes API does not have a single field representing every aspect of "healthy". Important fields include:
 
-| Lớp | Trường trong API | Câu hỏi trả lời | Điều không thể kết luận chỉ từ trường này |
+| Layer | API Field | Question Answered | What Cannot Be Concluded From This Field Alone |
 | --- | --- | --- | --- |
-| **Pod phase** | `.status.phase` | Pod đang ở giai đoạn tổng quát nào? | Ứng dụng đã Ready hoặc phục vụ request thành công chưa |
-| **Pod condition** | `.status.conditions[]` | Pod đã schedule, init, sẵn sàng chưa? | Mọi dependency bên ngoài đều đang khỏe |
-| **Container state** | `.status.containerStatuses[].state` | Mỗi container đang chờ, chạy hay đã kết thúc? | Trạng thái toàn bộ workload nếu không đối chiếu Pod/controller |
-| **Container readiness/restart** | `ready`, `started`, `restartCount`, `lastState` | Container vượt startup/readiness chưa, lần trước kết thúc vì sao? | Nguyên nhân gốc nếu chưa có events/log/metrics |
-| **Đang xóa Pod** | `metadata.deletionTimestamp`, `finalizers` | Pod đã nhận yêu cầu xóa và đang chờ cleanup? | Container hay storage đã dọn xong |
-| **Workload controller** | `Deployment.status.*Replicas`, `Job.status` | Controller đã đạt mục tiêu workload chưa? | Nguyên nhân cụ thể ở từng Pod |
+| **Pod phase** | `.status.phase` | What overall lifecycle stage is the Pod in? | Whether the application is Ready or serving requests successfully |
+| **Pod condition** | `.status.conditions[]` | Is the Pod scheduled, initialized, and ready? | Whether all external dependencies are healthy |
+| **Container state** | `.status.containerStatuses[].state` | Is each container waiting, running, or terminated? | Overall workload status without checking the Pod/controller |
+| **Container readiness/restarts** | `ready`, `started`, `restartCount`, `lastState` | Has the container passed startup/readiness, and why did the previous run exit? | Root cause without events/logs/metrics |
+| **Pod deletion** | `metadata.deletionTimestamp`, `finalizers` | Has the Pod received a deletion request and is it waiting for cleanup? | Whether containers or storage have finished cleaning up |
+| **Workload controller** | `Deployment.status.*Replicas`, `Job.status` | Has the controller achieved the workload target? | The specific cause in an individual Pod |
 
 ~~~mermaid
 flowchart TD
-    SPEC["PodSpec: trạng thái mong muốn"] --> CONTROL["Scheduler / kubelet / container runtime"]
+    SPEC["PodSpec: desired state"] --> CONTROL["Scheduler / kubelet / container runtime"]
     CONTROL --> PHASE["Pod.status.phase"]
     CONTROL --> COND["Pod.status.conditions"]
     CONTROL --> CST["containerStatuses: state / ready / restartCount"]
@@ -39,25 +39,25 @@ flowchart TD
     COND --> DEP["Controller: readyReplicas / availableReplicas"]
 ~~~
 
-Thông tin trong API được cập nhật bất đồng bộ. Một số trường có thể phản ánh trạng thái từ các thời điểm hơi khác nhau, đặc biệt khi Pod mới khởi tạo, đang restart hoặc đang bị xóa.
+Information in the API is updated asynchronously. Some fields may reflect states from slightly different points in time, especially when a Pod is newly created, restarting, or being deleted.
 
-## 2. Pod phase: năm giá trị tổng quát
+## 2. Pod Phase: Five High-Level Values
 
-`Pod.status.phase` là một trường API có phạm vi ý nghĩa hẹp:
+`Pod.status.phase` is an API field with a narrow scope of meaning:
 
-| Phase | Ý nghĩa | Ví dụ |
+| Phase | Meaning | Examples |
 | --- | --- | --- |
-| **Pending** | Pod đã được hệ thống chấp nhận, nhưng việc tạo và chuẩn bị một hoặc nhiều container chưa hoàn tất; có thể đang chờ scheduling, volume, image hoặc sandbox | Thiếu capacity, đang pull image, PVC chưa bind |
-| **Running** | Pod đã được gán cho node; các container cần thiết đã được tạo và ít nhất một container đang chạy, đang bắt đầu hoặc trong quá trình restart | Web server đang chạy hoặc container đang chờ restart |
-| **Succeeded** | Tất cả container đã kết thúc thành công và không tiếp tục được restart | Một Pod của Job hoàn thành |
-| **Failed** | Tất cả container đã chấm dứt và ít nhất một container thất bại; Pod không tiếp tục chạy | Job Pod thất bại, Pod bị eviction với phase terminal |
-| **Unknown** | Control plane không xác định được trạng thái Pod, thường liên quan mất kết nối với node | Kubelet không thể báo status bình thường |
+| **Pending** | The Pod has been accepted by the system, but creating and preparing one or more containers has not finished; it may be waiting for scheduling, volumes, images, or sandbox setup | Insufficient capacity, pulling image, unbound PVC |
+| **Running** | The Pod has been bound to a node; required containers have been created and at least one container is running, starting, or restarting | A running web server or a container waiting to restart |
+| **Succeeded** | All containers have terminated successfully and will not be restarted | A completed Job Pod |
+| **Failed** | All containers have terminated and at least one container failed; the Pod will not continue running | A failed Job Pod, an evicted Pod in a terminal phase |
+| **Unknown** | The control plane cannot determine the Pod's state, typically related to losing communication with the node | The kubelet cannot report status normally |
 
-**Không có Pod phase chính thức tên `ContainerCreating`, `ErrImagePull`, `ImagePullBackOff`, `CrashLoopBackOff`, `Evicted` hay `Terminating`.** Chúng là các lý do chi tiết của container/Pod hoặc chuỗi hiển thị do `kubectl` tổng hợp.
+**There are no official Pod phases named `ContainerCreating`, `ErrImagePull`, `ImagePullBackOff`, `CrashLoopBackOff`, `Evicted`, or `Terminating`.** These are detailed container/Pod reasons or composite strings displayed by `kubectl`.
 
-### Running không đồng nghĩa Ready
+### Running Does Not Mean Ready
 
-Ví dụ Nginx đang chạy process, nhưng readinessProbe gọi một URL luôn trả HTTP 404:
+For example, Nginx is running its process, but the readinessProbe calls a URL that always returns HTTP 404:
 
 ~~~text
 Pod.status.phase         Running
@@ -68,26 +68,26 @@ Pod Ready                False
 kubectl READY column     0/1
 ~~~
 
-Process vẫn đang chạy trên node, nhưng Pod chưa đủ điều kiện nhận traffic theo cơ chế readiness thông thường. Cần sửa probe/ứng dụng hoặc dependency, không nhất thiết sửa scheduler hay runtime.
+The process is still running on the node, yet the Pod is not eligible to receive traffic under standard readiness mechanisms. You need to fix the probe/application or dependency, not necessarily the scheduler or runtime.
 
-### Pending có thể xảy ra trước hoặc sau scheduling
+### Pending Can Occur Before or After Scheduling
 
-Pod ở phase `Pending` có thể chưa được gán node vì thiếu CPU/memory, taint/toleration, affinity hoặc volume topology; nhưng cũng có thể đã có `spec.nodeName` và đang chờ kubelet tải image, tạo sandbox hoặc gắn volume. Đừng suy luận từ `Pending` rằng scheduler luôn là thành phần lỗi.
+A Pod in the `Pending` phase may not yet be assigned to a node due to insufficient CPU/memory, taints/tolerations, affinity, or volume topology; however, it may also already have `spec.nodeName` set while waiting for the kubelet to pull images, create the sandbox, or attach volumes. Do not infer from `Pending` that the scheduler is always the failing component.
 
-### Succeeded và Failed là trạng thái terminal
+### Succeeded and Failed Are Terminal States
 
-Pod thuộc Job với `restartPolicy: Never` kết thúc `exitCode=0` thường đạt `Succeeded`: đó là **kết quả đúng** cho batch processing. `Failed` có thể xuất hiện khi container thoát lỗi hoặc Pod bị eviction. Cần đọc thêm `status.reason`, `status.message`, `containerStatuses` và Job conditions để phân tích.
+A Job Pod with `restartPolicy: Never` exiting with `exitCode=0` typically reaches `Succeeded`: that is the **expected result** for batch processing. `Failed` can appear when a container exits with an error or a Pod is evicted. You should also inspect `status.reason`, `status.message`, `containerStatuses`, and Job conditions to analyze it.
 
-### Unknown không chứng minh ứng dụng đã chết
+### Unknown Does Not Prove the Application Is Dead
 
-`Unknown` thường nói rằng control plane không lấy được thông tin đáng tin cậy từ node. Ứng dụng có thể vẫn chạy trong một khoảng thời gian dù API không cập nhật trạng thái. Kiểm tra node conditions, kubelet và đường liên lạc tới control plane.
+`Unknown` typically indicates that the control plane cannot obtain reliable information from the node. The application may still be running for some period even though the API is not updating its status. Check node conditions, the kubelet, and communication paths to the control plane.
 
-## 3. Pod conditions: những câu hỏi chi tiết hơn phase
+## 3. Pod Conditions: More Detailed Questions Than Phase
 
-`.status.conditions[]` là danh sách các mục gồm `type`, `status` và có thể có `reason`, `message`, `lastTransitionTime`:
+`.status.conditions[]` is a list of items containing `type`, `status`, and optionally `reason`, `message`, and `lastTransitionTime`:
 
 ~~~yaml
-# Ví dụ rút gọn Pod.status, KHÔNG phải manifest apply
+# Abbreviated Pod.status example, NOT a manifest to apply
 status:
   phase: Running
   conditions:
@@ -104,22 +104,22 @@ status:
       reason: ContainersNotReady
 ~~~
 
-Giá trị `status` của mỗi condition là chuỗi `"True"`, `"False"` hoặc `"Unknown"`. `Unknown` của một **condition** không đồng nghĩa Pod phase `Unknown`. `lastTransitionTime` cho biết thời điểm condition đổi trạng thái; `reason` và `message` giải thích thêm khi được cung cấp.
+The `status` value of each condition is the string `"True"`, `"False"`, or `"Unknown"`. `Unknown` on a **condition** does not mean Pod phase `Unknown`. `lastTransitionTime` indicates when the condition changed status; `reason` and `message` provide further explanation when populated.
 
-| Condition | Khi True thường biểu thị | Điều cần nhớ |
+| Condition | What True Usually Indicates | Key Point to Remember |
 | --- | --- | --- |
-| **PodScheduled** | Scheduler đã gán Pod vào node | Không chứng minh image hoặc container đã chạy |
-| **Initialized** | Các yêu cầu init container thông thường đã hoàn tất | Với Pod không có init container, có thể True từ sớm; cần xét thứ tự chuẩn bị sandbox |
-| **PodReadyToStartContainers** | Sandbox/network của Pod sẵn sàng để bắt đầu các container | Có thể vắng mặt tùy phiên bản và tính năng được bật |
-| **ContainersReady** | Các container thông thường của Pod đều Ready | Không tính các custom readiness gates vào kết quả này |
-| **Ready** | Các container thông thường Ready **và** mọi readiness gate bổ sung đã thỏa | Tín hiệu quan trọng cho EndpointSlice/Service |
-| **DisruptionTarget** | Pod là mục tiêu của một kiểu disruption nhất định | Không tự đồng nghĩa Pod đã chấm dứt |
+| **PodScheduled** | The scheduler has assigned the Pod to a node | Does not prove the image or containers have started |
+| **Initialized** | Standard init container requirements have completed | For Pods without init containers, may be True early; consider sandbox preparation order |
+| **PodReadyToStartContainers** | The Pod's sandbox/network is ready to start containers | May be absent depending on cluster version and enabled features |
+| **ContainersReady** | All regular containers in the Pod are Ready | Does not include custom readiness gates in this result |
+| **Ready** | Regular containers are Ready **and** all additional readiness gates are satisfied | Key signal for EndpointSlice/Service |
+| **DisruptionTarget** | The Pod is the target of a specific type of disruption | Does not by itself mean the Pod has terminated |
 
-Các condition được báo có thể khác nhau giữa phiên bản Kubernetes, feature gate và trạng thái Pod. **Không viết script giả định điều kiện có thứ tự cố định trong mảng.** Hãy lọc theo `type`.
+Reported conditions can vary across Kubernetes versions, feature gates, and Pod states. **Do not write scripts assuming conditions have a fixed array order.** Filter by `type`.
 
-### ContainersReady=True nhưng Ready=False có thể xảy ra
+### ContainersReady=True With Ready=False Can Happen
 
-Kubernetes cho phép khai báo **custom readiness gates** để một controller có thể bổ sung điều kiện trước khi Pod được coi là sẵn sàng:
+Kubernetes allows declaring **custom readiness gates** so a controller can add extra conditions before a Pod is considered ready:
 
 ~~~yaml
 apiVersion: v1
@@ -138,16 +138,16 @@ spec:
           port: 80
 ~~~
 
-Khi container pass readiness nhưng `example.com/DependencyReady` chưa được controller liên quan cập nhật thành True trong `Pod.status.conditions`, kết quả có thể là:
+When the container passes readiness, but `example.com/DependencyReady` has not been updated to True by the relevant controller in `Pod.status.conditions`, the result may be:
 
 ~~~text
 ContainersReady = True
 Ready           = False
 ~~~
 
-Khai báo gate **không tự sinh controller** để kiểm tra dependency. Cần một thành phần có quyền cập nhật `Pod.status` qua API status subresource; thêm label hoặc annotation không tự biến gate thành True.
+Declaring a gate **does not automatically create a controller** to check the dependency. You need a component authorized to update `Pod.status` via the status subresource API; adding labels or annotations does not turn a gate to True.
 
-Đọc toàn bộ condition:
+Reading all conditions:
 
 ~~~bash
 kubectl -n <NAMESPACE> get pod <POD_NAME> -o yaml
@@ -155,22 +155,22 @@ kubectl -n <NAMESPACE> get pod <POD_NAME> \
   -o jsonpath='{range .status.conditions[*]}{.type}{"\t"}{.status}{"\t"}{.reason}{"\t"}{.message}{"\n"}{end}'
 ~~~
 
-Nếu một condition vắng mặt, đường dẫn JSONPath có thể trả trống. Khi cần đối chiếu, xem danh sách thực tế bằng `-o yaml` thay vì dự đoán vị trí như `conditions[1]`.
+If a condition is absent, the JSONPath query may return empty output. When verifying, inspect the actual list with `-o yaml` instead of guessing indices like `conditions[1]`.
 
-## 4. Trạng thái từng container: waiting, running, terminated
+## 4. Per-Container States: waiting, running, terminated
 
-Container thông thường có trạng thái ở `.status.containerStatuses[]`. Một container có **một trong ba** biến thể của `state`:
+Regular containers report their status in `.status.containerStatuses[]`. A container has **one of three** `state` variants:
 
-| Container state | Trường liên quan | Ý nghĩa | Tình huống điển hình |
+| Container State | Related Fields | Meaning | Typical Scenarios |
 | --- | --- | --- | --- |
-| **waiting** | `reason`, `message` | Chưa chạy hoặc đang chờ được chạy/restart | `ContainerCreating`, `ImagePullBackOff`, `CrashLoopBackOff` |
-| **running** | `startedAt` | Process container đang chạy | Web server còn chạy nhưng chưa chắc Ready |
-| **terminated** | `exitCode`, `reason`, `signal`, `startedAt`, `finishedAt`, `message` | Lần chạy container đã kết thúc | `Completed`, `Error`, `OOMKilled` |
+| **waiting** | `reason`, `message` | Not yet running or waiting to start/restart | `ContainerCreating`, `ImagePullBackOff`, `CrashLoopBackOff` |
+| **running** | `startedAt` | Container process is executing | Web server is running, though not necessarily Ready |
+| **terminated** | `exitCode`, `reason`, `signal`, `startedAt`, `finishedAt`, `message` | Container execution has finished | `Completed`, `Error`, `OOMKilled` |
 
-Ví dụ một container đang chờ restart:
+Example of a container waiting to restart:
 
 ~~~yaml
-# Trích Pod.status minh họa
+# Illustrative Pod.status excerpt
 status:
   phase: Running
   containerStatuses:
@@ -189,86 +189,86 @@ status:
           finishedAt: "2026-01-15T09:01:01Z"
 ~~~
 
-### state, lastState và restartCount khác nhau
+### Differences Between state, lastState, and restartCount
 
-- `state`: container hiện đang đợi, đang chạy hoặc đã kết thúc.
-- `lastState`: trạng thái của **lần chạy trước đó**, khi còn được runtime/kubelet ghi nhận; thường hữu ích sau restart.
-- `restartCount`: số lần restart container được kubelet/runtime báo; có thể không phản ánh toàn bộ lịch sử dài khi runtime mất trạng thái hoặc dữ liệu reset.
-- `ready`: điều kiện sẵn sàng của **container**.
-- `started`: cho biết container đã được coi là started theo logic kubelet, đặc biệt có liên quan `startupProbe`.
+- `state`: whether the container is currently waiting, running, or terminated.
+- `lastState`: the state of the **previous run**, while still recorded by the runtime/kubelet; often useful after a restart.
+- `restartCount`: the number of container restarts reported by the kubelet/runtime; may not reflect full long-term history if runtime state is lost or data is reset.
+- `ready`: the readiness state of the **container**.
+- `started`: indicates whether the container is considered started per kubelet logic, particularly relevant to `startupProbe`.
 
-`started=true, ready=false` thường có nghĩa container đã vượt giai đoạn startup nhưng chưa thỏa readiness. `ready=true` của một container cũng không chứng minh `Pod Ready=True` khi Pod còn container khác hoặc có custom readiness gates chưa đạt.
+`started=true, ready=false` usually means the container has passed startup but has not satisfied readiness. A single container's `ready=true` also does not prove `Pod Ready=True` if the Pod has other containers or unsatisfied custom readiness gates.
 
-### status của init container và ephemeral container
+### Init Container and Ephemeral Container Statuses
 
-Pod còn có thể chứa:
+A Pod may also contain:
 
-- `.status.initContainerStatuses[]` cho init containers; một số init container cấu hình restartable sidecar nằm trong nhóm này.
-- `.status.ephemeralContainerStatuses[]` cho ephemeral containers được thêm bằng cơ chế debug khi phiên bản hỗ trợ.
+- `.status.initContainerStatuses[]` for init containers; some init containers configured as restartable sidecars appear in this group.
+- `.status.ephemeralContainerStatuses[]` for ephemeral containers added via debugging mechanisms when supported by the version.
 
-Các mảng này có thể không tồn tại nếu Pod không có container tương ứng. Nếu app container chưa được khởi chạy, hãy xem init container và Pod sandbox trước khi điều tra app readiness.
+These arrays may not exist if the Pod has no corresponding containers. If the app container has not started yet, inspect init containers and the Pod sandbox before investigating app readiness.
 
-### Exit code không tự đủ để kết luận nguyên nhân
+### Exit Code Alone Is Insufficient to Conclude the Cause
 
 ~~~text
-exitCode 0    -> process kết thúc thành công theo quy ước
-exitCode 1    -> lỗi chung, cần đọc log và reason
-exitCode 137  -> thường liên quan SIGKILL (128 + 9)
-exitCode 143  -> thường liên quan SIGTERM (128 + 15)
-reason OOMKilled -> tín hiệu rõ ràng hơn về OOM kill
+exitCode 0    -> process exited successfully by convention
+exitCode 1    -> general error, inspect logs and reason
+exitCode 137  -> often associated with SIGKILL (128 + 9)
+exitCode 143  -> often associated with SIGTERM (128 + 15)
+reason OOMKilled -> clearer signal of an OOM kill
 ~~~
 
-Không coi mọi `exitCode=137` là lỗi out-of-memory hoặc mọi `143` là lỗi ứng dụng. Process có thể bị signal khi shutdown, preStop, liveness restart hay node gặp vấn đề. Đối chiếu `state/lastState.terminated.reason`, Events, log và memory metrics.
+Do not treat every `exitCode=137` as out-of-memory or every `143` as an application bug. A process may receive a signal during shutdown, preStop, liveness restart, or node issues. Cross-check `state/lastState.terminated.reason`, Events, logs, and memory metrics.
 
-## 5. Cột STATUS của kubectl không phải Pod phase
+## 5. The kubectl STATUS Column Is Not the Pod Phase
 
-`kubectl get pods` là cách hiển thị tổng hợp cho người đọc. Cột `STATUS` có thể ưu tiên reason của container hoặc trạng thái xóa Pod thay vì in nguyên văn `.status.phase`.
+`kubectl get pods` is a synthesized summary view for human readers. The `STATUS` column may prioritize a container reason or Pod deletion state instead of printing `.status.phase` verbatim.
 
-| Chuỗi thấy ở `kubectl STATUS` | Nguồn phổ biến | Cách diễn giải |
+| String Seen in `kubectl STATUS` | Common Source | Interpretation |
 | --- | --- | --- |
-| `ContainerCreating` | `state.waiting.reason` | Runtime/kubelet đang chuẩn bị sandbox, network, image hoặc volume |
-| `ErrImagePull` | `state.waiting.reason` | Kéo image thất bại; tìm thông báo registry/auth/network |
-| `ImagePullBackOff` | `state.waiting.reason` | Pull đã thất bại và kubelet đang chờ retry |
-| `CrashLoopBackOff` | `state.waiting.reason` | Container thoát rồi được restart nhiều lần, kubelet áp dụng backoff |
-| `CreateContainerConfigError` | `state.waiting.reason` | Cấu hình khởi tạo container lỗi, ví dụ tham chiếu Secret/ConfigMap |
-| `RunContainerError` | `state.waiting.reason` | Runtime không khởi động được container |
-| `Completed` | `state.terminated.reason` | Container đã kết thúc thành công, thường bình thường trong Job |
-| `OOMKilled` | `state.terminated.reason` hoặc `lastState` | Process/container bị kill vì OOM; cần đối chiếu memory |
-| `Evicted` | `Pod.status.reason` | Kubelet đã evict Pod theo điều kiện tài nguyên/hoàn cảnh node |
-| `Terminating` | `metadata.deletionTimestamp` và cách hiển thị của client | Yêu cầu xóa đã có nhưng cleanup chưa hoàn tất |
-| `Unknown` | Pod phase hoặc trạng thái không xác định khác | Kiểm tra node/kubelet/control plane |
+| `ContainerCreating` | `state.waiting.reason` | Runtime/kubelet is preparing sandbox, networking, image, or volumes |
+| `ErrImagePull` | `state.waiting.reason` | Image pull failed; look for registry/auth/network messages |
+| `ImagePullBackOff` | `state.waiting.reason` | Pull failed and kubelet is waiting to retry |
+| `CrashLoopBackOff` | `state.waiting.reason` | Container exited and restarted repeatedly; kubelet is applying backoff |
+| `CreateContainerConfigError` | `state.waiting.reason` | Container creation configuration error, e.g., Secret/ConfigMap reference |
+| `RunContainerError` | `state.waiting.reason` | Runtime could not start the container |
+| `Completed` | `state.terminated.reason` | Container exited successfully, often normal in a Job |
+| `OOMKilled` | `state.terminated.reason` or `lastState` | Process/container was killed due to OOM; cross-check memory |
+| `Evicted` | `Pod.status.reason` | Kubelet evicted the Pod due to node resource pressure/conditions |
+| `Terminating` | `metadata.deletionTimestamp` and client formatting | Deletion requested, but cleanup has not finished |
+| `Unknown` | Pod phase or other unknown state | Check node/kubelet/control plane |
 
-**CrashLoopBackOff không phải Pod phase.** Pod có thể `status.phase=Running`, `container state.waiting.reason=CrashLoopBackOff` và `lastState.terminated.exitCode=1`. Những trường này cùng đúng vì chúng mô tả những cấp độ khác nhau.
+**CrashLoopBackOff is not a Pod phase.** A Pod can have `status.phase=Running`, `container state.waiting.reason=CrashLoopBackOff`, and `lastState.terminated.exitCode=1`. All of these fields are simultaneously true because they describe different layers.
 
-### Phân biệt ImagePullBackOff và CrashLoopBackOff
+### Distinguishing ImagePullBackOff and CrashLoopBackOff
 
 ~~~mermaid
 flowchart TD
-    P["Kubelet cần chạy container"] --> I{"Image có thể dùng?"}
-    I -->|"Không"| IP["ErrImagePull / ImagePullBackOff"]
-    I -->|"Có"| RUN["Container được tạo và process chạy"]
-    RUN --> EXIT{"Process tiếp tục chạy?"}
-    EXIT -->|"Thoát và cần restart"| CL["Backoff / CrashLoopBackOff"]
-    EXIT -->|"Có"| RD{"Readiness đạt?"}
-    RD -->|"Có"| OK["Container Ready"]
-    RD -->|"Không"| NR["Running, ready=false"]
+    P["Kubelet needs to run container"] --> I{"Is image usable?"}
+    I -->|"No"| IP["ErrImagePull / ImagePullBackOff"]
+    I -->|"Yes"| RUN["Container created and process runs"]
+    RUN --> EXIT{"Does process keep running?"}
+    EXIT -->|"Exits and requires restart"| CL["Backoff / CrashLoopBackOff"]
+    EXIT -->|"Yes"| RD{"Readiness passed?"}
+    RD -->|"Yes"| OK["Container Ready"]
+    RD -->|"No"| NR["Running, ready=false"]
 ~~~
 
-`ImagePullBackOff` xảy ra trước khi chạy process của image chưa tải được; `CrashLoopBackOff` xảy ra sau khi container đã có cơ hội chạy nhưng liên tục thoát/restart. Cách điều tra vì thế khác nhau: registry và image trong trường hợp đầu; entrypoint, logs, config, dependency, probes hoặc OOM trong trường hợp sau.
+`ImagePullBackOff` occurs before running any process from an unpulled image; `CrashLoopBackOff` occurs after the container has had a chance to run but keeps exiting/restarting. Investigation paths therefore differ: registry and image in the first case; entrypoint, logs, config, dependencies, probes, or OOM in the second.
 
-## 6. Startup, readiness và liveness probes
+## 6. Startup, Readiness, and Liveness Probes
 
-Kubelet dùng probes để đánh giá container theo các câu hỏi khác nhau:
+The kubelet uses probes to evaluate a container against different questions:
 
-| Probe | Câu hỏi | Tác động khi thất bại liên tiếp |
+| Probe | Question | Impact on Consecutive Failures |
 | --- | --- | --- |
-| **readinessProbe** | Container có nhận traffic **ngay lúc này** được không? | `ready=false`; Pod có thể `Ready=False`; endpoint thường không được coi là sẵn sàng |
-| **livenessProbe** | Có cần restart container để phục hồi? | Kubelet có thể restart container khi vượt failure threshold |
-| **startupProbe** | Ứng dụng đã hoàn tất startup chưa? | Có thể restart khi startup thất bại quá ngưỡng; readiness/liveness được trì hoãn đến khi startup probe thành công |
+| **readinessProbe** | Can the container receive traffic **right now**? | `ready=false`; Pod may become `Ready=False`; endpoint is generally not treated as ready |
+| **livenessProbe** | Does the container need to be restarted to recover? | Kubelet may restart the container once the failure threshold is exceeded |
+| **startupProbe** | Has the application finished starting up? | May restart if startup fails beyond threshold; readiness/liveness are delayed until startup probe succeeds |
 
-Các cách probe thường dùng gồm HTTP GET, TCP socket, lệnh `exec` và gRPC probe khi phiên bản hỗ trợ. Các tham số `initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `successThreshold`, `failureThreshold` cần lựa chọn theo ứng dụng.
+Common probe mechanisms include HTTP GET, TCP socket, `exec` commands, and gRPC probes when supported by the version. Parameters `initialDelaySeconds`, `periodSeconds`, `timeoutSeconds`, `successThreshold`, and `failureThreshold` should be chosen based on the application.
 
-Ví dụ manifest Pod dùng cả ba probe:
+Example Pod manifest using all three probes:
 
 ~~~yaml
 apiVersion: v1
@@ -305,82 +305,82 @@ spec:
           memory: 32Mi
 ~~~
 
-`startupProbe` với chu kỳ 5 giây và ngưỡng thất bại 12 tạo khoảng kiểm tra startup xấp xỉ 60 giây theo cấu hình, nhưng thời gian thực còn phụ thuộc quá trình khởi tạo container và thời gian thực thi probe. Khi startup chưa thành công, readiness/liveness không chạy bình thường. Sau đó, **readiness thất bại không tự restart** container; **liveness thất bại** có thể kích hoạt restart.
+A `startupProbe` with a 5-second period and failure threshold of 12 gives an approximate 60-second startup check window by configuration, though actual timing also depends on container creation and probe execution duration. While startup has not succeeded, readiness/liveness do not run normally. Afterward, **readiness failure does not automatically restart** the container; **liveness failure** can trigger a restart.
 
-Đừng đưa những dependency bên ngoài dễ lỗi tạm thời vào liveness một cách thiếu cân nhắc: một hệ thống database chập chờn có thể khiến toàn bộ ứng dụng bị restart hàng loạt. Readiness nên phản ánh khả năng phục vụ request; liveness nên phản ánh tình trạng có thể cần restart để hồi phục.
+Do not carelessly include transient external dependencies in liveness: a flaky database can trigger simultaneous restarts across the entire application. Readiness should reflect the ability to serve requests; liveness should reflect conditions where a restart can reasonably aid recovery.
 
-## 7. restartPolicy: container restart hay controller tạo Pod mới?
+## 7. restartPolicy: Container Restart or New Pod Created by Controller?
 
-`restartPolicy` thông thường được khai báo ở **cấp Pod**:
+`restartPolicy` is normally declared at the **Pod level**:
 
-| restartPolicy | Khi container exit 0 | Khi exit khác 0 | Workload thường gặp |
+| restartPolicy | On Container Exit 0 | On Non-Zero Exit | Common Workloads |
 | --- | --- | --- | --- |
-| **Always** | Restart | Restart | Deployment/ReplicaSet, ứng dụng lâu dài |
-| **OnFailure** | Không restart vì exit thành công | Restart khi thất bại | Một số Job |
-| **Never** | Không restart | Không restart | Job tạo Pod mới khi cần retry |
+| **Always** | Restart | Restart | Deployment/ReplicaSet, long-running applications |
+| **OnFailure** | Do not restart (succeeded) | Restart on failure | Some Jobs |
+| **Never** | Do not restart | Do not restart | Jobs that create a new Pod per retry |
 
-Pod mặc định dùng `Always`; Job Pod cần `OnFailure` hoặc `Never`. Một số phiên bản/tính năng hỗ trợ cơ chế container restart riêng cho init sidecar hoặc chính sách ở cấp container; khi sử dụng những tính năng đó cần kiểm tra schema/feature gate thực tế.
+Pods default to `Always`; Job Pods require `OnFailure` or `Never`. Some versions/features support container-level restart mechanisms for init sidecars or per-container policies; check the actual schema/feature gates when using those features.
 
-**Restart container**: kubelet khởi chạy lại container **trong cùng Pod UID**, `restartCount` tăng và `lastState` có thể ghi lần chạy trước.  
-**Thay Pod**: controller như ReplicaSet tạo **Pod mới với UID khác** khi Pod cũ bị xóa hoặc không còn phù hợp với desired state. Pod mới không tự mang theo `restartCount` của Pod cũ.
+**Container restart:** the kubelet restarts the container **within the same Pod UID**, `restartCount` increments, and `lastState` may record the previous run.  
+**Pod replacement:** a controller such as a ReplicaSet creates a **new Pod with a different UID** when the old Pod is deleted or no longer matches the desired state. The new Pod does not inherit the old Pod's `restartCount`.
 
-`CrashLoopBackOff` là cơ chế backoff khi process bị restart lặp lại, thường theo nhịp lùi tăng dần. Thời gian cụ thể có thể thay đổi theo phiên bản/config kubelet; đừng dựa vào một số giây cố định cho mọi cluster.
+`CrashLoopBackOff` is the backoff mechanism when a process restarts repeatedly, typically with increasing delays. Exact timings can vary by Kubernetes version and kubelet configuration; do not rely on a fixed number of seconds across every cluster.
 
-### Init container và thứ tự khởi động
+### Init Containers and Startup Order
 
-Init container thông thường được thực thi trước app container. Nếu init thất bại, cần kiểm tra `initContainerStatuses`; app chưa hẳn đã bắt đầu. Một số cluster hỗ trợ **restartable sidecar container** được khai báo trong `initContainers` với `restartPolicy: Always`, vì vậy không thể giả định mọi init container đều chỉ chạy một lần rồi thoát.
+Standard init containers execute before app containers. If init fails, inspect `initContainerStatuses`; the app has not necessarily started yet. Some clusters support **restartable sidecar containers** declared in `initContainers` with `restartPolicy: Always`, so you cannot assume every init container runs only once and exits.
 
-## 8. Vòng đời Pod và xóa Pod an toàn
+## 8. Pod Lifecycle and Safe Pod Deletion
 
 ~~~mermaid
 flowchart TD
-    CREATE["Tạo Pod qua API"] --> SCHED{"Scheduler chọn node?"}
-    SCHED -->|"Chưa"| PEND["Pending / PodScheduled=False"]
-    SCHED -->|"Đã chọn"| K["Kubelet tạo sandbox, chuẩn bị volume và image"]
-    K --> INIT["Init containers nếu có"]
-    INIT --> APP["App containers chạy"]
-    APP --> RD{"Readiness đạt?"}
-    RD -->|"Có"| READY["Running và Ready=True"]
-    RD -->|"Không"| UNREADY["Running nhưng Ready=False"]
-    APP --> EXIT{"Container kết thúc?"}
-    EXIT -->|"Có restart"| RETRY["Restart / backoff trong cùng Pod"]
+    CREATE["Pod created via API"] --> SCHED{"Scheduler selects node?"}
+    SCHED -->|"Not yet"| PEND["Pending / PodScheduled=False"]
+    SCHED -->|"Selected"| K["Kubelet creates sandbox, prepares volumes and images"]
+    K --> INIT["Init containers if present"]
+    INIT --> APP["App containers run"]
+    APP --> RD{"Readiness passed?"}
+    RD -->|"Yes"| READY["Running and Ready=True"]
+    RD -->|"No"| UNREADY["Running but Ready=False"]
+    APP --> EXIT{"Container exits?"}
+    EXIT -->|"Restart required"| RETRY["Restart / backoff within same Pod"]
     RETRY --> APP
-    EXIT -->|"Không restart"| TERMINAL["Succeeded hoặc Failed"]
-    READY --> DELETE["Pod được yêu cầu xóa"]
+    EXIT -->|"No restart"| TERMINAL["Succeeded or Failed"]
+    READY --> DELETE["Pod deletion requested"]
     UNREADY --> DELETE
     DELETE --> GRACE["deletionTimestamp + graceful termination"]
-    GRACE --> GONE["Pod bị xóa khỏi API khi cleanup xong"]
+    GRACE --> GONE["Pod removed from API once cleanup finishes"]
 ~~~
 
-Sơ đồ thể hiện luồng phổ biến; Pod có thể bị xóa trước scheduling, bị eviction hoặc mất liên lạc với node nên không phải luôn đi qua mọi bước. Các tín hiệu terminal và deletion còn phụ thuộc phiên bản và điều kiện hạ tầng.
+The diagram illustrates the common flow; a Pod may be deleted before scheduling, evicted, or lose node connectivity and thus not pass through every step. Terminal and deletion signals also depend on version and infrastructure conditions.
 
-### Terminating không phải phase
+### Terminating Is Not a Phase
 
-Khi gọi:
+When running:
 
 ~~~bash
 kubectl -n <NAMESPACE> delete pod <POD_NAME>
 ~~~
 
-API thường ghi `metadata.deletionTimestamp`. Trong khi chờ dừng container/cleanup, `kubectl` có thể hiển thị `Terminating`. Kubelet cố gắng graceful termination theo `terminationGracePeriodSeconds` (mặc định thường 30 giây đối với Pod thông thường), `preStop` hook và tín hiệu dừng ứng dụng.
+The API typically sets `metadata.deletionTimestamp`. While waiting for containers to stop and cleanup to finish, `kubectl` may display `Terminating`. The kubelet attempts graceful termination according to `terminationGracePeriodSeconds` (commonly 30 seconds by default for regular Pods), `preStop` hooks, and application stop signals.
 
-Khi Pod đang kết thúc, EndpointSlice có các condition như `ready`, `serving`, `terminating` ở phiên bản hỗ trợ để phản ánh việc dừng traffic theo cơ chế tương ứng. Lệnh DELETE được chấp nhận **không chứng minh Pod đã ngừng nhận mọi kết nối hoặc volume đã detach ngay**.
+When a Pod is terminating, EndpointSlice includes conditions such as `ready`, `serving`, and `terminating` in supported versions to reflect draining traffic accordingly. Acceptance of a DELETE request **does not prove the Pod has immediately stopped receiving all connections or detached its volumes**.
 
-Lệnh ép xóa `--force --grace-period=0` có thể bỏ qua quá trình chờ thông thường và gây rủi ro với tác vụ stateful hoặc volume. Chỉ sử dụng theo runbook sau khi đánh giá hậu quả.
+Force deletion flags `--force --grace-period=0` can bypass normal waiting and pose risks for stateful workloads or volumes. Use them only per runbook after assessing the consequences.
 
-### Bảng phân biệt hành động
+### Action Comparison Table
 
-| Sự kiện | Pod UID | Container restartCount | Quan sát cần thiết |
+| Event | Pod UID | Container restartCount | What to Observe |
 | --- | --- | --- | --- |
-| Process crash, kubelet restart container | Giữ nguyên | Có thể tăng | `lastState`, log `--previous` |
-| Readiness probe thất bại, process còn chạy | Giữ nguyên | Có thể không đổi | Probe, `Ready=False`, EndpointSlice |
-| Xóa Pod do ReplicaSet quản lý | Pod mới có UID mới | Bộ đếm của container mới tách biệt | OwnerReferences, Pod mới |
-| Rolling update đổi Deployment template | Pod mới có UID mới | Không tự mang lịch sử Pod cũ | ReplicaSet cũ/mới, rollout status |
-| Job Pod hoàn thành | UID giữ đến khi bị dọn | Có thể bằng 0 | `Succeeded`, Job `Complete` |
+| Process crashes, kubelet restarts container | Unchanged | May increment | `lastState`, `--previous` logs |
+| Readiness probe fails, process still running | Unchanged | May remain unchanged | Probe, `Ready=False`, EndpointSlice |
+| Pod managed by ReplicaSet is deleted | New Pod has a new UID | New container's counter is separate | OwnerReferences, new Pod |
+| Rolling update changes Deployment template | New Pod has a new UID | Does not carry over old Pod history | Old/new ReplicaSets, rollout status |
+| Job Pod finishes | UID kept until cleaned up | May be 0 | `Succeeded`, Job `Complete` |
 
-## 9. Đọc đúng trường bằng kubectl
+## 9. Reading the Right Fields with kubectl
 
-### 9.1. Context, namespace, node và Events
+### 9.1. Context, Namespace, Node, and Events
 
 ~~~bash
 kubectl config current-context
@@ -390,14 +390,14 @@ kubectl -n <NAMESPACE> describe pod <POD_NAME>
 kubectl -n <NAMESPACE> get events --sort-by=.lastTimestamp
 ~~~
 
-Trong `kubectl get pods`:
+In `kubectl get pods`:
 
-- `READY` dạng `0/1` hoặc `1/2` là số **container thông thường** Ready trên tổng số container thông thường. Nó không phản ánh custom readiness gates như Pod `Ready` condition.
-- `STATUS` là chuỗi tổng hợp, **có thể khác `.status.phase`**.
-- `RESTARTS` cho biết restart count tổng hợp; để tìm nguyên nhân cần đọc status từng container.
-- `NODE` (trong `-o wide`) giúp phân biệt chưa schedule với đã schedule nhưng runtime hoặc volume chưa đáp ứng.
+- `READY` in the form `0/1` or `1/2` is the number of Ready **regular containers** out of the total regular containers. It does not reflect custom readiness gates like the Pod `Ready` condition.
+- `STATUS` is a composite string and **can differ from `.status.phase`**.
+- `RESTARTS` shows the aggregated restart count; to find the cause, read each container's status.
+- `NODE` (in `-o wide`) helps distinguish unscheduled Pods from scheduled Pods waiting on runtime or volumes.
 
-### 9.2. Đọc Pod phase thật
+### 9.2. Reading the Actual Pod Phase
 
 ~~~bash
 kubectl -n <NAMESPACE> get pod <POD_NAME> \
@@ -409,9 +409,9 @@ kubectl -n <NAMESPACE> get pods \
   -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,NODE:.spec.nodeName'
 ~~~
 
-Lưu ý `--field-selector=status.phase=CrashLoopBackOff` không hợp lệ về mặt giá trị phase: `CrashLoopBackOff` không phải Pod phase. Để điều tra container reason, lấy `containerStatuses` từ JSON/YAML.
+Note that `--field-selector=status.phase=CrashLoopBackOff` is invalid in terms of phase values: `CrashLoopBackOff` is not a Pod phase. To investigate container reasons, extract `containerStatuses` via JSON/YAML.
 
-### 9.3. Đọc conditions theo type
+### 9.3. Reading Conditions by Type
 
 ~~~bash
 kubectl -n <NAMESPACE> get pod <POD_NAME> \
@@ -421,7 +421,7 @@ kubectl -n <NAMESPACE> get pod <POD_NAME> \
   -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
 ~~~
 
-### 9.4. Đọc container statuses
+### 9.4. Reading Container Statuses
 
 ~~~bash
 kubectl -n <NAMESPACE> get pod <POD_NAME> \
@@ -431,24 +431,24 @@ kubectl -n <NAMESPACE> get pod <POD_NAME> \
   -o jsonpath='{range .status.containerStatuses[*]}{.name}{"\t"}{.ready}{"\t"}{.restartCount}{"\t"}{.state.waiting.reason}{"\n"}{end}'
 ~~~
 
-Với Pod nhiều container, cột dùng `[*]` có thể gộp nhiều giá trị; khi cần giải thích chính xác phải giữ tên container tương ứng. Xem đầy đủ `-o yaml` để đọc `state`, `lastState`, `initContainerStatuses` và `ephemeralContainerStatuses`.
+For multi-container Pods, columns using `[*]` can concatenate multiple values; keep the corresponding container name when explaining accurately. Inspect full `-o yaml` to read `state`, `lastState`, `initContainerStatuses`, and `ephemeralContainerStatuses`.
 
-### 9.5. Logs hiện tại và lần chạy trước
+### 9.5. Current and Previous Run Logs
 
 ~~~bash
 kubectl -n <NAMESPACE> logs <POD_NAME> -c <CONTAINER_NAME>
 kubectl -n <NAMESPACE> logs <POD_NAME> -c <CONTAINER_NAME> --previous
 ~~~
 
-`--previous` chỉ hữu ích khi có container instance trước đó và runtime còn dữ liệu log. Nếu Pod bị `ImagePullBackOff` trước khi container được tạo, log ứng dụng có thể chưa tồn tại; Events và kubelet/runtime logs có ích hơn.
+`--previous` is only useful when a previous container instance existed and the runtime still retains its logs. If a Pod is in `ImagePullBackOff` before a container is created, application logs may not exist yet; Events and kubelet/runtime logs are more helpful.
 
-Các mẫu lệnh nhiều dòng dùng ký tự nối dòng của Bash/Unix. Với Windows PowerShell, nhập một dòng hoặc dùng cú pháp nối dòng phù hợp; cú pháp escape khi truyền JSONPath chứa dấu nháy kép cũng có thể khác.
+Multi-line command examples use Bash/Unix line-continuation characters. In Windows PowerShell, enter commands on a single line or use appropriate continuation syntax; escaping rules when passing JSONPath containing double quotes may also differ.
 
-## 10. Bài thực hành: Running–Ready, Running–Unready, CrashLoop và Succeeded
+## 10. Hands-On Lab: Running–Ready, Running–Unready, CrashLoop, and Succeeded
 
-Lab tạo bốn trường hợp với cùng cluster để so sánh trực tiếp ba lớp trạng thái. Yêu cầu: cluster thử nghiệm có `kubectl`, quyền tạo namespace/Deployment/Pod/Service/Job và node có thể pull Nginx/BusyBox hoặc mirror tương ứng.
+This lab creates four scenarios in the same cluster to directly compare the three status layers. Prerequisites: a test cluster with `kubectl`, permissions to create namespaces/Deployments/Pods/Services/Jobs, and nodes able to pull Nginx/BusyBox or equivalent mirrors.
 
-### 10.1. Tạo namespace và manifest
+### 10.1. Create the Namespace and Manifest
 
 ~~~bash
 kubectl config current-context
@@ -456,7 +456,7 @@ kubectl get nodes -o wide
 kubectl create namespace health-lab
 ~~~
 
-Lưu manifest sau thành `pod-health-lab.yaml` trên máy quản trị:
+Save the following manifest as `pod-health-lab.yaml` on your admin workstation:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -571,7 +571,7 @@ spec:
               memory: 16Mi
 ~~~
 
-Lệnh triển khai và chờ workload ổn định:
+Commands to deploy and wait for workloads to stabilize:
 
 ~~~bash
 kubectl apply -f pod-health-lab.yaml
@@ -580,9 +580,9 @@ kubectl -n health-lab wait --for=condition=complete job/finish-once --timeout=18
 kubectl -n health-lab get pods -o wide
 ~~~
 
-Timeout có thể do cluster thiếu capacity, registry không pull được hoặc lỗi hạ tầng, không nhất thiết do kịch bản lab. `web-unready` và `crash-loop-demo` được **cố ý** tạo lỗi readiness/restart; không chờ chúng thành Ready.
+Timeouts may be caused by insufficient cluster capacity, inability to pull from the registry, or infrastructure failures, not necessarily by the lab scenario. `web-unready` and `crash-loop-demo` **intentionally** cause readiness/restart failures; do not wait for them to become Ready.
 
-### 10.2. Trường hợp A — Pod Running và Ready
+### 10.2. Case A — Pod Running and Ready
 
 ~~~bash
 kubectl -n health-lab get pods -l app=web-ready
@@ -590,9 +590,9 @@ kubectl -n health-lab get deployment web-ready
 kubectl -n health-lab get endpointslices -l kubernetes.io/service-name=web-ready
 ~~~
 
-Kỳ vọng: Pod thuộc Deployment có phase Running, `ContainersReady=True`, `Ready=True` sau khi Nginx chạy và readinessProbe `/` thành công. Deployment có `readyReplicas=1` khi controller quan sát được. EndpointSlice của Service sẽ phản ánh endpoint sẵn sàng theo logic thông thường.
+Expected: The Deployment's Pod has phase Running, `ContainersReady=True`, and `Ready=True` once Nginx starts and the `/` readinessProbe succeeds. The Deployment reports `readyReplicas=1` once observed by the controller. The Service's EndpointSlice will reflect a ready endpoint under normal logic.
 
-### 10.3. Trường hợp B — Pod Running nhưng Ready=False
+### 10.3. Case B — Pod Running but Ready=False
 
 ~~~bash
 kubectl -n health-lab get pod web-unready -o wide
@@ -601,7 +601,7 @@ kubectl -n health-lab get pod web-unready \
   -o jsonpath='{.status.phase}{"\n"}{range .status.conditions[*]}{.type}{"="}{.status}{"\n"}{end}'
 ~~~
 
-Khi Nginx chạy bình thường, probe gọi `/deliberately-missing` thường nhận HTTP 404:
+When Nginx runs normally, probes calling `/deliberately-missing` typically receive HTTP 404:
 
 ~~~text
 Pod phase           Running
@@ -612,9 +612,9 @@ Ready               False
 kubectl READY       0/1
 ~~~
 
-Container vẫn chạy vì bài này không cấu hình liveness probe thất bại. Kết quả chứng minh **readiness thất bại không tự restart container**.
+The container keeps running because no failing liveness probe is configured here. This proves **readiness failure does not automatically restart the container**.
 
-### 10.4. Trường hợp C — CrashLoopBackOff và lastState
+### 10.4. Case C — CrashLoopBackOff and lastState
 
 ~~~bash
 kubectl -n health-lab get pod crash-loop-demo -o wide
@@ -623,9 +623,9 @@ kubectl -n health-lab get pod crash-loop-demo -o yaml
 kubectl -n health-lab logs crash-loop-demo -c worker --previous
 ~~~
 
-Process cố ý thoát `exitCode=23`, trong khi `restartPolicy=Always` yêu cầu kubelet restart. Sau một số lần thử, bạn thường thấy `state.waiting.reason=CrashLoopBackOff`, `lastState.terminated.exitCode=23`, `restartCount` tăng dần và Pod `Ready=False`. Đúng thời điểm process vừa khởi chạy, `state` có thể tạm là `running`; không nhất thiết thấy backoff ngay sau lần thoát đầu tiên.
+The process intentionally exits with `exitCode=23`, while `restartPolicy=Always` instructs the kubelet to restart it. After a few attempts, you will usually see `state.waiting.reason=CrashLoopBackOff`, `lastState.terminated.exitCode=23`, `restartCount` increasing, and the Pod `Ready=False`. At the exact moment the process starts up again, `state` may temporarily be `running`; backoff may not appear immediately after the very first exit.
 
-### 10.5. Trường hợp D — Job hoàn tất
+### 10.5. Case D — Completed Job
 
 ~~~bash
 kubectl -n health-lab get job finish-once
@@ -635,158 +635,158 @@ kubectl -n health-lab get pod -l app=finish-once \
   -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,EXIT:.status.containerStatuses[*].state.terminated.exitCode'
 ~~~
 
-Kỳ vọng Pod của Job có phase `Succeeded`, container `terminated.exitCode=0` và Job đạt condition `Complete`. Đây là **thành công của batch workload**, không phải ứng dụng phải luôn Ready để phục vụ traffic.
+Expected: The Job Pod has phase `Succeeded`, container `terminated.exitCode=0`, and the Job reaches the `Complete` condition. This represents **batch workload success**, not an application that must stay Ready to serve traffic.
 
-### 10.6. So sánh bốn trạng thái
+### 10.6. Comparing the Four States
 
 ~~~bash
 kubectl -n health-lab get pods \
   -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,READY:.status.containerStatuses[*].ready,WAITING:.status.containerStatuses[*].state.waiting.reason,RESTARTS:.status.containerStatuses[*].restartCount'
 ~~~
 
-| Trường hợp | Phase dự kiến | Container/condition nổi bật | Ý nghĩa |
+| Case | Expected Phase | Notable Container/Condition | Meaning |
 | --- | --- | --- | --- |
-| Pod của `web-ready` | Running | ready=true, Pod Ready=True | Web server sẵn sàng |
-| `web-unready` | Running | state=running, ready=false | Probe không đạt dù process còn sống |
-| `crash-loop-demo` | Thường Running | waiting=CrashLoopBackOff, restart tăng | Process thoát rồi được restart |
-| Pod của Job `finish-once` | Succeeded | state=terminated, exitCode=0 | Batch Job hoàn thành |
+| `web-ready` Pod | Running | ready=true, Pod Ready=True | Web server is ready |
+| `web-unready` | Running | state=running, ready=false | Probe failing despite live process |
+| `crash-loop-demo` | Usually Running | waiting=CrashLoopBackOff, restarts increasing | Process exits and is restarted |
+| `finish-once` Job Pod | Succeeded | state=terminated, exitCode=0 | Batch Job completed |
 
-Đây là **kết quả mong đợi khi image, scheduler, runtime và network ổn định**. Nếu thấy phase khác hoặc lỗi image, hãy đọc Pod Events thay vì cố ép kết quả theo bảng.
+These are the **expected results when images, scheduler, runtime, and networking are healthy**. If you see a different phase or image errors, read Pod Events instead of forcing results to match the table.
 
-### 10.7. Dọn namespace lab
+### 10.7. Clean Up the Lab Namespace
 
 ~~~bash
 kubectl delete namespace health-lab
 ~~~
 
-Chỉ chạy khi xác nhận namespace này dùng riêng cho lab và không chứa dữ liệu cần giữ. Lệnh xóa toàn bộ tài nguyên namespaced bên trong.
+Only run this after confirming the namespace is dedicated to the lab and contains no data you need to keep. This command deletes all namespaced resources inside it.
 
-## 11. Từ Pod readiness đến Service và Deployment
+## 11. From Pod Readiness to Services and Deployments
 
-### 11.1. Service sử dụng readiness như thế nào?
+### 11.1. How Does a Service Use Readiness?
 
-Service có selector tìm Pod theo labels; EndpointSlice controller kết hợp thông tin các Pod phù hợp cùng trạng thái endpoint/readiness. Trong trường hợp thông thường, Pod chưa Ready không được coi là endpoint ready để nhận traffic mới. Tuy vậy, `publishNotReadyAddresses`, terminating endpoints, cấu hình dataplane và thời gian đồng bộ có thể làm hành vi khác đi; kiểm tra EndpointSlice và đường mạng thực tế khi điều tra.
+A Service with a selector matches Pods by labels; the EndpointSlice controller combines matching Pods with endpoint/readiness status. Normally, an unready Pod is not marked as a ready endpoint to receive new traffic. However, `publishNotReadyAddresses`, terminating endpoints, dataplane configuration, and synchronization delays can alter behavior; inspect EndpointSlices and the actual network path when investigating.
 
-**Label trùng selector không có nghĩa Pod đã Ready**, và `Ready=True` cũng chỉ phản ánh những probe/gate đã thiết kế chứ không bảo đảm mọi request ứng dụng sẽ thành công.
+**Matching selector labels does not mean a Pod is Ready**, and `Ready=True` only reflects the configured probes/gates rather than guaranteeing every application request will succeed.
 
-### 11.2. Controller có thể đã tạo đủ Pod nhưng vẫn thiếu Ready
+### 11.2. A Controller May Have Created Enough Pods Yet Still Lack Ready Ones
 
 ~~~bash
 kubectl -n <NAMESPACE> get deployment <NAME> \
   -o custom-columns='NAME:.metadata.name,DESIRED:.spec.replicas,REPLICAS:.status.replicas,UPDATED:.status.updatedReplicas,READY:.status.readyReplicas,AVAILABLE:.status.availableReplicas'
 ~~~
 
-| Trường Deployment | Ý nghĩa |
+| Deployment Field | Meaning |
 | --- | --- |
-| `spec.replicas` | Số replica mong muốn |
-| `status.replicas` | Replica được Deployment báo cáo theo trạng thái quan sát |
-| `status.updatedReplicas` | Replica thuộc Pod template hiện tại |
-| `status.readyReplicas` | Replica có Pod Ready |
-| `status.availableReplicas` | Replica đủ điều kiện Available, có xét `minReadySeconds` nếu cấu hình |
+| `spec.replicas` | Desired number of replicas |
+| `status.replicas` | Replicas reported by the Deployment based on observed state |
+| `status.updatedReplicas` | Replicas belonging to the current Pod template |
+| `status.readyReplicas` | Replicas with Ready Pods |
+| `status.availableReplicas` | Replicas meeting Available criteria, factoring in `minReadySeconds` if configured |
 
-Ví dụ `replicas=3`, `readyReplicas=2`, `availableReplicas=2` có thể tồn tại dù cả ba Pod đã ở phase Running. Một Pod còn lại có readiness probe thất bại hoặc custom readiness gate chưa đạt. Cần xem thêm Deployment `status.conditions`, `observedGeneration` và `kubectl rollout status` để biết controller đã quan sát spec mới và rollout đã tiến triển tới đâu.
+For example, `replicas=3`, `readyReplicas=2`, `availableReplicas=2` can occur even when all three Pods are in the Running phase. One remaining Pod has a failing readiness probe or an unsatisfied custom readiness gate. You should also check Deployment `status.conditions`, `observedGeneration`, and `kubectl rollout status` to see whether the controller has observed the new spec and how far the rollout has progressed.
 
-### 11.3. PDB, HPA và Pod Ready
+### 11.3. PDB, HPA, and Pod Ready
 
-PodDisruptionBudget thường dùng trạng thái khỏe/sẵn sàng của Pod theo semantics tương ứng để xác định số voluntary eviction được phép. Nó không chặn mọi xóa Pod hoặc sự cố node. HPA sử dụng metrics và các quy tắc scale riêng, trong một số tình huống cần xét readiness/metric availability khi mới khởi động; **không thể suy thuật toán HPA chỉ từ Pod phase**.
+PodDisruptionBudget typically uses Pod health/readiness status per its semantics to determine the allowed number of voluntary evictions. It does not block all Pod deletions or node failures. HPA uses its own metrics and scaling rules, in some cases accounting for readiness/metric availability during startup; **you cannot infer HPA calculations from Pod phase alone**.
 
-## 12. Chẩn đoán theo đúng lớp và đúng nguyên nhân
+## 12. Diagnosing at the Right Layer and Finding the Root Cause
 
-Khi có báo động Pod unhealthy, nên đi theo chuỗi:
+When a Pod unhealthy alert fires, follow this sequence:
 
-1. **Context/namespace:** xác nhận đúng cluster, namespace và Pod UID đang điều tra.
-2. **Phase/deletion:** đọc `status.phase` và `metadata.deletionTimestamp`, tránh nhầm Terminating với phase.
-3. **Conditions:** đọc `PodScheduled`, `Initialized`, `ContainersReady`, `Ready` cùng reason/message.
-4. **Container statuses:** xem `state`, `lastState`, `ready`, `restartCount`, và `initContainerStatuses` nếu app chưa chạy.
-5. **Events/log/metrics:** phân biệt scheduling, registry, CNI/CSI, probes, application, memory và node.
-6. **Owner/controller:** kiểm tra Deployment/ReplicaSet/StatefulSet/DaemonSet/Job để hiểu desired state và rollout.
-7. **Sửa đúng lớp:** cấu hình/capacity của scheduler, image/registry, readiness, application code, memory limit, node hoặc deletion/CSI tùy bằng chứng.
+1. **Context/namespace:** verify the exact cluster, namespace, and Pod UID under investigation.
+2. **Phase/deletion:** read `status.phase` and `metadata.deletionTimestamp`, avoiding confusing Terminating with a phase.
+3. **Conditions:** read `PodScheduled`, `Initialized`, `ContainersReady`, and `Ready` along with reason/message.
+4. **Container statuses:** inspect `state`, `lastState`, `ready`, `restartCount`, and `initContainerStatuses` if the app has not started.
+5. **Events/logs/metrics:** distinguish scheduling, registry, CNI/CSI, probes, application, memory, and node issues.
+6. **Owner/controller:** check Deployment/ReplicaSet/StatefulSet/DaemonSet/Job to understand desired state and rollouts.
+7. **Fix the right layer:** scheduler config/capacity, image/registry, readiness, application code, memory limit, node, or deletion/CSI depending on evidence.
 
-| Triệu chứng | Tín hiệu cần xem | Hướng điều tra |
+| Symptom | Signals to Inspect | Investigation Direction |
 | --- | --- | --- |
-| Pending + PodScheduled=False | Unschedulable reason, node/taint/requests/PVC | Scheduling và capacity |
-| Pending + PodScheduled=True | Node name, waiting reason, events | Runtime, image, CNI/CSI, volume |
-| Running + Ready=False | Readiness probe, container ready, readiness gates | App, port, URL, dependency |
-| ImagePullBackOff | waiting.reason/message, Events | Registry, auth, network node, image reference |
+| Pending + PodScheduled=False | Unschedulable reason, nodes/taints/requests/PVC | Scheduling and capacity |
+| Pending + PodScheduled=True | Node name, waiting reason, events | Runtime, image, CNI/CSI, volumes |
+| Running + Ready=False | Readiness probe, container ready, readiness gates | App, port, URL, dependencies |
+| ImagePullBackOff | waiting.reason/message, Events | Registry, auth, node network, image reference |
 | CrashLoopBackOff | lastState.terminated, restartCount, logs --previous | Entrypoint, config, probes, OOM, app |
-| OOMKilled | terminated reason, memory limit/metrics, node pressure | Memory và nguyên nhân kill |
-| Succeeded | Job owner, exitCode=0, Job condition Complete | Bình thường với batch |
-| Unknown / node NotReady | Node conditions, kubelet, đường liên lạc | Hạ tầng node/control plane |
-| Terminating lâu | deletionTimestamp, finalizers, grace period, volume | Cleanup, kubelet, CSI, finalizer |
-| Deployment đủ Pod nhưng thiếu Ready | readyReplicas, Pod conditions/probes | Từng Pod chưa sẵn sàng |
+| OOMKilled | terminated reason, memory limit/metrics, node pressure | Memory and kill cause |
+| Succeeded | Job owner, exitCode=0, Job condition Complete | Normal for batch |
+| Unknown / node NotReady | Node conditions, kubelet, communication path | Node/control plane infrastructure |
+| Stuck Terminating | deletionTimestamp, finalizers, grace period, volumes | Cleanup, kubelet, CSI, finalizers |
+| Deployment has all Pods but lacks Ready | readyReplicas, Pod conditions/probes | Individual unready Pods |
 
-### Hai tình huống dễ nhầm
+### Two Easily Confused Scenarios
 
-**Đủ ba Pod nhưng chỉ hai Ready:** ReplicaSet controller có thể đã hoàn thành nhiệm vụ duy trì số Pod; tăng replica chưa chắc sửa readiness probe hoặc dependency. Phải tìm Pod `Ready=False` và đọc condition, container status, Events.
+**Three Pods exist, but only two are Ready:** The ReplicaSet controller may already have fulfilled its job of maintaining the Pod count; increasing replicas will probably not fix a readiness probe or dependency issue. Find the `Ready=False` Pod and read its conditions, container statuses, and Events.
 
-**Pod mới có restartCount=0 nên tưởng lỗi đã biến mất:** ReplicaSet vừa tạo Pod có UID mới; bộ đếm restart của container mới bắt đầu riêng. Lịch sử lỗi ở Pod cũ có thể đã mất khỏi API, vì vậy cần logs tập trung, metrics và audit/Events nếu muốn điều tra dài hạn.
+**A new Pod has restartCount=0 so the error looks gone:** The ReplicaSet just created a Pod with a new UID; the new container's restart counter starts separately. Error history from the old Pod may already be gone from the API, so centralized logs, metrics, and audit/Events are needed for long-term investigation.
 
-## 13. Nguyên tắc vận hành an toàn
+## 13. Safe Operating Principles
 
-- Thiết kế **readiness** để phản ánh khả năng nhận request; **liveness** cho tình huống restart thực sự giúp phục hồi; **startup** cho ứng dụng khởi động chậm.
-- Không cấu hình liveness quá nhạy với dependency bên ngoài: một outage tạm thời có thể gây restart đồng loạt.
-- Không chỉ dùng cột `STATUS` để kết luận; đối chiếu phase, conditions, containerStatuses, Events và metrics.
-- Với workload do controller quản lý, sửa **Pod template và rollout policy** từ owner cấp trên; xóa Pod lẻ có thể chỉ làm controller tạo lại Pod cùng lỗi.
-- Giữ log tập trung và metrics phù hợp để điều tra khi Pod cũ đã bị thay thế/xóa.
-- Tránh `--force --grace-period=0` để giải quyết Terminating trên workload dùng volume khi chưa đánh giá cleanup và nguy cơ mất dữ liệu.
-- Thực hiện chẩn đoán với quyền RBAC tối thiểu; quyền đọc Pod/events/logs khác quyền sửa/xóa toàn cluster.
-- Sau sửa lỗi, xác nhận controller hội tụ: Deployment rollout/Available, Job Complete, Service endpoints và tín hiệu ứng dụng.
+- Design **readiness** to reflect the ability to accept requests; **liveness** for situations where restarting truly helps recovery; and **startup** for slow-starting applications.
+- Do not configure liveness to be overly sensitive to external dependencies: a transient outage can trigger cascading restarts.
+- Do not draw conclusions from the `STATUS` column alone; cross-check phase, conditions, containerStatuses, Events, and metrics.
+- For controller-managed workloads, fix the **Pod template and rollout policy** on the owning resource; deleting individual Pods may simply cause the controller to recreate the Pod with the same error.
+- Retain appropriate centralized logs and metrics to investigate after old Pods have been replaced or deleted.
+- Avoid `--force --grace-period=0` to clear Terminating on Pods using volumes without assessing cleanup and data-loss risks.
+- Perform diagnostics with least-privilege RBAC; permission to read Pods/events/logs differs from cluster-wide edit/delete permissions.
+- After fixing an issue, verify controller convergence: Deployment rollout/Available, Job Complete, Service endpoints, and application signals.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-**1. Pod phase Running nhưng `kubectl` hiển thị CrashLoopBackOff có mâu thuẫn không?**  
-Không. Running là phase tổng quát của Pod; CrashLoopBackOff là reason ở lớp container waiting, được client ưu tiên hiển thị.
+**1. Is a Pod phase of Running while `kubectl` shows CrashLoopBackOff contradictory?**  
+No. Running is the Pod's high-level phase; CrashLoopBackOff is a waiting reason at the container layer, prioritized for display by the client.
 
-**2. Có thể có ContainersReady=True nhưng Ready=False không?**  
-Có, nếu custom readiness gate chưa thỏa.
+**2. Can ContainersReady=True occur while Ready=False?**  
+Yes, if a custom readiness gate has not been satisfied.
 
-**3. Readiness probe thất bại có restart container?**  
-Không trực tiếp. Liveness/startup probe mới có thể kích hoạt restart theo ngưỡng.
+**3. Does a failing readiness probe restart the container?**  
+Not directly. Liveness/startup probes are what can trigger restarts based on thresholds.
 
-**4. Pod Pending có chắc chưa được gán node?**  
-Không. Pod có thể đã được gán node nhưng đang chờ image, sandbox, networking hoặc volume.
+**4. Does a Pending Pod definitely mean it has not been assigned to a node?**  
+No. The Pod may already be assigned to a node while waiting for images, sandbox setup, networking, or volumes.
 
-**5. Exit code 137 có luôn có nghĩa OOMKilled?**  
-Không. Cần reason, Events, memory metrics và thông tin tín hiệu kết thúc.
+**5. Does exit code 137 always mean OOMKilled?**  
+No. You need the reason, Events, memory metrics, and termination signal context.
 
-**6. Job Pod Succeeded nhưng Ready=False có phải lỗi?**  
-Không nhất thiết; batch Job thành công theo exit code/Job Complete, không cần phục vụ traffic liên tục.
+**6. Is a Job Pod with Succeeded and Ready=False an error?**  
+Not necessarily; a batch Job succeeds based on exit code and Job Complete, and does not need to stay Ready for continuous traffic.
 
-**7. Field selector `status.phase=CrashLoopBackOff` có đúng không?**  
-Không. CrashLoopBackOff không phải phase; đọc containerStatuses hoặc dùng công cụ xử lý JSON.
+**7. Is `--field-selector=status.phase=CrashLoopBackOff` valid?**  
+No. CrashLoopBackOff is not a phase; read containerStatuses or use JSON processing tools.
 
-**8. Vì sao Pod vẫn Terminating sau DELETE?**  
-Graceful termination, finalizers hoặc cleanup chưa xong. Terminating là cách hiển thị theo deletionTimestamp.
+**8. Why can a Pod remain Terminating after DELETE?**  
+Graceful termination, finalizers, or cleanup has not finished. Terminating is a display state driven by deletionTimestamp.
 
-**9. RestartCount tăng có nghĩa controller đã tạo Pod mới?**  
-Không. Kubelet có thể restart container trong cùng Pod UID.
+**9. Does an increasing restartCount mean the controller created a new Pod?**  
+No. The kubelet can restart the container within the same Pod UID.
 
-**10. Deployment có 3 replicas nhưng 2 readyReplicas thì xem gì?**  
-Tìm Pod Ready=False, đọc probes, conditions, container statuses, events/logs và rollout.
+**10. A Deployment has 3 replicas but 2 readyReplicas—what should you check?**  
+Find the Ready=False Pod and inspect its probes, conditions, container statuses, events/logs, and rollout status.
 
-## 15. Bảng ghi nhớ và tài liệu tham khảo
+## 15. Cheat Sheet and References
 
-| Câu hỏi | Trường/lệnh |
+| Question | Field / Command |
 | --- | --- |
-| Phase hiện tại? | `.status.phase` |
-| Pod đã schedule? | `PodScheduled` condition và `spec.nodeName` |
-| Pod đã sẵn sàng? | `Ready` condition |
-| Các container sẵn sàng? | `.status.containerStatuses[].ready`, `ContainersReady` |
-| Mỗi container đang chờ/chạy/kết thúc? | `.status.containerStatuses[].state` |
-| Vì sao lần chạy trước kết thúc? | `.status.containerStatuses[].lastState.terminated` |
-| Container restart bao nhiêu lần? | `.status.containerStatuses[].restartCount` |
-| Init container có vấn đề? | `.status.initContainerStatuses[]` |
-| Pod đang xóa? | `.metadata.deletionTimestamp` và `finalizers` |
-| Có Events nào? | `kubectl describe pod <NAME>`, `kubectl get events` |
-| Deployment hội tụ? | `kubectl rollout status`, `readyReplicas`, `availableReplicas` |
+| Current phase? | `.status.phase` |
+| Pod scheduled? | `PodScheduled` condition and `spec.nodeName` |
+| Pod ready? | `Ready` condition |
+| Containers ready? | `.status.containerStatuses[].ready`, `ContainersReady` |
+| Each container waiting/running/terminated? | `.status.containerStatuses[].state` |
+| Why did the previous run exit? | `.status.containerStatuses[].lastState.terminated` |
+| How many container restarts? | `.status.containerStatuses[].restartCount` |
+| Init container issue? | `.status.initContainerStatuses[]` |
+| Pod being deleted? | `.metadata.deletionTimestamp` and `finalizers` |
+| What Events exist? | `kubectl describe pod <NAME>`, `kubectl get events` |
+| Deployment converged? | `kubectl rollout status`, `readyReplicas`, `availableReplicas` |
 
-Tài liệu chính thức để kiểm chứng theo phiên bản cluster:
+Official documentation to verify against your cluster version:
 
-- [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — phase, conditions, container states và termination.
-- [Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — mục đích và hệ quả của các probes.
-- [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/) — cú pháp manifest và ngưỡng probe.
-- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Ready/Available replicas và rollout.
-- [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/) — Job completion và terminal Pod.
-- [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) — endpoints và readiness/termination conditions.
+- [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — phases, conditions, container states, and termination.
+- [Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — purpose and consequences of probes.
+- [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/) — manifest syntax and probe thresholds.
+- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Ready/Available replicas and rollouts.
+- [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/) — Job completion and terminal Pods.
+- [EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) — endpoints and readiness/termination conditions.
 
-**Điều cần ghi nhớ:** đọc **Pod phase** để biết giai đoạn vòng đời, **Pod conditions** để biết scheduling/khởi tạo/readiness, và **containerStatuses** để biết process đang waiting, running hay terminated cùng nguyên nhân/restart. Kết hợp ba lớp này với probe, controller, Service, Events và log để xác định đúng lỗi, vận hành workload Kubernetes an toàn và dựa trên bằng chứng.
+**Key takeaway:** read **Pod phase** to know the overall lifecycle stage, **Pod conditions** to know scheduling/initialization/readiness, and **containerStatuses** to know whether processes are waiting, running, or terminated along with reasons and restarts. Combine these three layers with probes, controllers, Services, Events, and logs to pinpoint faults accurately and operate Kubernetes workloads safely based on evidence.

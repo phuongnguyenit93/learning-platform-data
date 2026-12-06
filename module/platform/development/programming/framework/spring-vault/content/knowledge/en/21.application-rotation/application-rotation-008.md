@@ -1,22 +1,22 @@
-# Phân biệt cập nhật PropertySource với thay giá trị đã chụp trong bean
+# Distinguishing PropertySource Updates from Captured Values in Beans
 
-## 1. Tình huống: Vault đã xoay vòng secret nhưng Java vẫn dùng giá trị cũ
+## 1. Scenario: Vault Rotated the Secret, Yet Java Still Uses the Old Value
 
-Một ứng dụng Java chạy với **Spring Vault** hoặc **Spring Cloud Vault** lấy tài khoản database từ HashiCorp Vault. Ban đầu Vault trả về:
+A Java application running with **Spring Vault** or **Spring Cloud Vault** retrieves a database account from HashiCorp Vault. Initially Vault returns:
 
 ```text
 report.username = report-user-v1
 report.password = <REDACTED-V1>
 ```
 
-Sau khi lease cũ hết hạn và credential được xoay vòng, `LeaseAwareVaultPropertySource` đã lưu cặp mới:
+After the old lease expires and credentials rotate, `LeaseAwareVaultPropertySource` stores the new pair:
 
 ```text
 report.username = report-user-v2
 report.password = <REDACTED-V2>
 ```
 
-Khi gọi `Environment.getProperty("report.username")` sau cập nhật, ứng dụng có thể thấy `report-user-v2`. Nhưng một bean đã được tạo bằng:
+When calling `Environment.getProperty("report.username")` after the update, the application may see `report-user-v2`. Yet a bean created with:
 
 ```java
 public ReportService(@Value("${report.username}") String username) {
@@ -24,59 +24,59 @@ public ReportService(@Value("${report.username}") String username) {
 }
 ```
 
-vẫn giữ **`report-user-v1`**. Tương tự, một `HikariDataSource` được xây từ username/password cũ không tự đổi cấu hình và các kết nối đang mở chỉ vì Spring `Environment` hiện có giá trị mới.
+still holds **`report-user-v1`**. Likewise, a `HikariDataSource` constructed from the old username/password does not automatically change its configuration or open connections simply because Spring `Environment` now contains a new value.
 
-Đó là ranh giới của bài **“Phân biệt cập nhật PropertySource với thay giá trị đã chụp trong bean”**, thuộc chương **Xoay vòng trong ứng dụng** của module **SPRING_VAULT**. Chủ đề liên quan trực tiếp đến VaultTemplate, vòng đời token và lease, Database dynamic secrets, PKI, xử lý lỗi và kiểm thử tích hợp.
+That is the boundary of the lesson **"Distinguishing PropertySource Updates from Captured Values in Beans"**, in the **Application Rotation** chapter of the **SPRING_VAULT** module. This topic directly relates to `VaultTemplate`, token and lease lifecycles, Database dynamic secrets, PKI, error handling, and integration testing.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-- Phân biệt tầng **Vault secret → PropertySource → Environment → bean → resource thực tế**.
-- Giải thích vì sao `@Value`, constructor arguments và nhiều `@ConfigurationProperties` beans giữ giá trị **tại thời điểm bind/khởi tạo**.
-- Biết điều kiện để `LeaseAwareVaultPropertySource` tự cập nhật; phân biệt nó với KV v2 không có cơ chế push thay đổi.
-- Chọn giữa **đọc động qua Environment**, **rebind/refresh có điều kiện** và **atomic swap resource**.
-- Tự tái hiện hiện tượng bằng một chương trình Java thuần Spring, sau đó thử rotation với Vault thật.
-- Thiết kế xử lý expiration, concurrency, logging, rollback và readiness an toàn.
+- Distinguish the layers **Vault secret → PropertySource → Environment → bean → actual resource**.
+- Explain why `@Value`, constructor arguments, and many `@ConfigurationProperties` beans retain values **from bind/instantiation time**.
+- Know the conditions for `LeaseAwareVaultPropertySource` to update itself, and distinguish it from KV v2 which has no change-push mechanism.
+- Choose between **dynamic lookup via Environment**, **conditional rebind/refresh**, and **atomic resource swapping**.
+- Reproduce the phenomenon yourself with a pure Spring Java program, then test rotation against a real Vault.
+- Design safe expiration handling, concurrency, logging, rollback, and readiness.
 
-**Nguyên tắc cốt lõi:** *Cập nhật nguồn cấu hình không đồng nghĩa cập nhật mọi đối tượng đã đọc từ nguồn ấy.*
+**Core principle:** *Updating the configuration source does not automatically update every object that already read from that source.*
 
-## 2. Năm tầng dữ liệu với trạng thái độc lập
+## 2. Five Data Layers with Independent State
 
 ```mermaid
 flowchart LR
-    A["Vault secret: version / lease"] --> B["PropertySource trong Spring Environment"]
+    A["Vault secret: version / lease"] --> B["PropertySource in Spring Environment"]
     B --> C["Environment.getProperty() / Binder"]
     C --> D["Bean @Value / @ConfigurationProperties"]
     D --> E["HTTP client / JDBC pool / SSLContext"]
     A -->|"Renew / rotation / reload"| B
-    B -.->|"Không tự cập nhật field đã inject"| D
-    D -.->|"Không tự thay resource đang hoạt động"| E
+    B -.->|"Does not auto-update injected fields"| D
+    D -.->|"Does not auto-replace active resources"| E
 ```
 
-| Tầng | Ví dụ | Khi Vault đổi secret | Cần thao tác gì? |
+| Layer | Example | When Vault Changes a Secret | What Action Is Needed? |
 | --- | --- | --- | --- |
-| **1. Vault** | KV v2 version mới, Database credential mới | Vault lưu/cấp giá trị mới và lease tương ứng | Kiểm tra quyền, path, version/lease và TTL. |
-| **2. PropertySource** | `LeaseAwareVaultPropertySource`, `VaultPropertySource`, Spring Cloud Vault property source | **Có thể** được cập nhật nếu có lifecycle/reload phù hợp | Renew/rotate/reload hoặc thay property source. |
-| **3. Environment** | `environment.getProperty("report.password")` | Đọc lookup mới **có thể** trả giá trị mới | Phải lookup lại, đúng key và precedence. |
-| **4. Bean đã bind** | Field `@Value`, constructor parameter, `@ConfigurationProperties` | Thông thường vẫn mang giá trị lần bind trước | Rebind, refresh hoặc thiết kế lại thành provider động. |
-| **5. Resource** | `HikariDataSource`, HTTP auth interceptor, `SSLContext` | Có thể vẫn giữ credential/certificate cũ | Tạo resource mới, kiểm tra và hoán đổi, dọn resource cũ. |
+| **1. Vault** | New KV v2 version, new Database credential | Vault stores/issues the new value and corresponding lease | Check permissions, path, version/lease, and TTL. |
+| **2. PropertySource** | `LeaseAwareVaultPropertySource`, `VaultPropertySource`, Spring Cloud Vault property source | **May** be updated if proper lifecycle/reload is configured | Renew/rotate/reload or replace property source. |
+| **3. Environment** | `environment.getProperty("report.password")` | Fresh lookups **can** return the new value | Must re-lookup with exact key and precedence awareness. |
+| **4. Bound bean** | `@Value` field, constructor parameter, `@ConfigurationProperties` | Typically still carries the value from the prior bind | Rebind, refresh, or redesign into a dynamic provider. |
+| **5. Resource** | `HikariDataSource`, HTTP auth interceptor, `SSLContext` | May still hold the old credential/certificate | Build new resource, verify and swap, clean up old resource. |
 
-**Đừng bỏ qua tầng 4–5.** Trong nhiều sự cố rotation, Vault và PropertySource hoạt động đúng; lỗi nằm ở datasource/client đã chụp credential tại thời điểm khởi tạo.
+**Do not overlook layers 4–5.** In many rotation incidents, Vault and `PropertySource` worked properly; the bug was in a datasource/client that captured credentials at startup.
 
-### Các khái niệm cần phân biệt
+### Concepts to Separate
 
-- **Snapshot:** một đối tượng giữ giá trị được đọc tại thời điểm tạo hoặc bind, ví dụ field `private final String password`.
-- **Live lookup:** mỗi lần sử dụng đều gọi một provider hoặc `Environment.getProperty` để đọc giá trị hiện có.
-- **Rebind:** framework bind lại property lên một bean, có thể sửa field hiện có.
-- **Refresh:** tạo lại đối tượng trong `@RefreshScope` khi refresh được kích hoạt, hoặc reload configuration theo cơ chế rõ ràng.
-- **Resource replacement:** tạo client/pool/context mới từ một bộ secret **nhất quán**, chuyển traffic, đóng bản cũ. Đây là thao tác nghiệp vụ lớn hơn thay một field.
+- **Snapshot:** an object holding a value read at creation or bind time, such as a `private final String password` field.
+- **Live lookup:** every use calls a provider or `Environment.getProperty` to read the current value.
+- **Rebind:** the framework re-binds properties onto a bean, potentially mutating existing fields.
+- **Refresh:** recreating an object in `@RefreshScope` when refresh is triggered, or reloading configuration via an explicit mechanism.
+- **Resource replacement:** creating a new client/pool/context from a **consistent** secret set, shifting traffic, and closing the old one. This is a larger operational step than mutating one field.
 
-## 3. Spring Vault cập nhật PropertySource ra sao?
+## 3. How Does Spring Vault Update PropertySources?
 
-Spring Vault có `VaultPropertySource` và `LeaseAwareVaultPropertySource`. Lớp sau kết hợp `SecretLeaseContainer` để yêu cầu leased secret, renew hoặc rotate và cập nhật dữ liệu trong property source qua các event.
+Spring Vault has `VaultPropertySource` and `LeaseAwareVaultPropertySource`. The latter pairs with `SecretLeaseContainer` to request leased secrets, renew or rotate them, and update data inside the property source via events.
 
-Theo Spring Vault Javadoc, `LeaseAwareVaultPropertySource` có **dữ liệu mutable**, được **background thread cập nhật**; khi lease hết hạn hoặc bị revoke, property có thể bị **loại khỏi source**. Các getter `getProperty(String)` / `getPropertyNames()` phản ánh dữ liệu của source đang được quản lý.
+According to Spring Vault Javadoc, `LeaseAwareVaultPropertySource` holds **mutable data**, updated by a **background thread**; when a lease expires or is revoked, properties may be **removed from the source**. Calling `getProperty(String)` / `getPropertyNames()` reflects the currently managed source data.
 
-Ví dụ với Spring Vault thuần:
+Example with plain Spring Vault:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -92,30 +92,30 @@ public class ReportVaultPropertyConfig {
 }
 ```
 
-Mục đích: đọc username/password động từ `database/creds/report-read` và phơi bày key có tiền tố `report.` vào `Environment`. `Renewal.ROTATE` chỉ định quản lý vòng đời/rotation. Để annotation hoạt động cần Spring Vault `VaultTemplate`, `SecretLeaseContainer` và các bean hạ tầng được đăng ký đúng theo phiên bản, thường do `AbstractVaultConfiguration` cung cấp; với Spring Boot có thể dùng auto-configuration Spring Cloud Vault.
+Purpose: read dynamic username/password from `database/creds/report-read` and expose keys prefixed with `report.` into `Environment`. `Renewal.ROTATE` specifies lifecycle/rotation management. For the annotation to work, `VaultTemplate`, `SecretLeaseContainer`, and supporting infrastructure beans must be properly registered per your version, usually via `AbstractVaultConfiguration`; with Spring Boot, Spring Cloud Vault auto-configuration may be used.
 
-**Lưu ý:** `@VaultPropertySource` mặc định **không bật renewal**. Đừng chỉ thêm annotation rồi suy ra mọi credential sẽ tự xoay vòng trong lúc app chạy.
+**Note:** `@VaultPropertySource` does **not enable renewal by default**. Do not merely add the annotation and assume all credentials will rotate while the app runs.
 
-### Renewal và rotation không có cùng ý nghĩa
+### Renewal and Rotation Do Not Mean the Same Thing
 
-| Hành động của `SecretLeaseContainer` | Giá trị secret | Tầng PropertySource | Hành động cần ở app |
+| `SecretLeaseContainer` Action | Secret Value | PropertySource Layer | Required App Action |
 | --- | --- | --- | --- |
-| **Renew** một lease renewable | Credential **thường giữ nguyên**; TTL được gia hạn | Có thể không đổi username/password | Cập nhật deadline và theo dõi lease. |
-| **Rotate** / lấy secret mới | Username/password/key **có thể khác** | Thay các property liên quan bằng dữ liệu mới | Chuyển client/pool tới generation mới, kiểm chứng. |
-| Lease expired/revoked | Giá trị cũ không còn được bảo đảm | Có thể bị loại khỏi source | Ngừng sử dụng credential cũ, fail closed nếu cần. |
-| Lỗi đọc/renew | Chưa chắc đã có credential mới | Source có thể giữ/loại giá trị tùy strategy | Quan sát error, deadline, retry và readiness. |
+| **Renew** a renewable lease | Credential **typically stays the same**; TTL is extended | May not change username/password | Update deadline and monitor lease. |
+| **Rotate** / fetch new secret | Username/password/key **may differ** | Replaces related properties with new data | Shift client/pool to new generation and verify. |
+| Lease expired/revoked | Old value is no longer guaranteed | May be removed from the source | Stop using old credentials; fail closed if needed. |
+| Read/renew error | New credentials may not exist | Source may keep or drop values depending on strategy | Observe errors, deadlines, retries, and readiness. |
 
-`SecretLeaseContainer` có event như `SecretLeaseCreatedEvent`, `AfterSecretLeaseRenewedEvent`, `SecretLeaseRotatedEvent`, `SecretLeaseExpiredEvent` và `SecretLeaseErrorEvent`. **Vault không push event expired trực tiếp đến Java**; event phản ánh kết quả container chủ động theo dõi lease, nên có thể đến trễ.
+`SecretLeaseContainer` emits events such as `SecretLeaseCreatedEvent`, `AfterSecretLeaseRenewedEvent`, `SecretLeaseRotatedEvent`, `SecretLeaseExpiredEvent`, and `SecretLeaseErrorEvent`. **Vault does not push expiration events directly to Java**; events reflect the container actively polling/tracking leases and can arrive late.
 
-### KV v2 khác với leased credentials
+### KV v2 Differs from Leased Credentials
 
-Một lệnh `vault kv put` tạo version mới **không đẩy thông báo** tới `Environment` trên tất cả ứng dụng đang chạy. Với KV v2, đừng mặc định rằng PropertySource sẽ tự thấy thay đổi ngay lập tức. Cần một cơ chế **reload/refresh/poll có kiểm soát**, vòng đời TTL áp dụng cho loại source cụ thể, hoặc đọc lại bằng `VaultOperations` theo nhu cầu.
+Running `vault kv put` to write a new version **does not push notifications** to `Environment` across all running applications. With KV v2, never assume `PropertySource` sees changes immediately. You need a **controlled reload/refresh/poll mechanism**, source-specific TTL lifecycles, or explicit re-reads via `VaultOperations` as needed.
 
-Ví dụ khi dùng `@VaultPropertySource("secret/apps/demo")`, cần kiểm tra cách mount KV v2 được nhận diện và **không thêm đoạn `data/`** vào logic path của annotation. Nếu dùng `VaultOperations.opsForKeyValue("secret", KV_2)`, path logic như `apps/demo` cũng không chứa `data/`.
+For instance, when using `@VaultPropertySource("secret/apps/demo")`, verify how the KV v2 mount is recognized and **do not insert `data/`** into the annotation's logical path. When using `VaultOperations.opsForKeyValue("secret", KV_2)`, logical paths such as `apps/demo` likewise omit `data/`.
 
-## 4. Vì sao `@Value` vẫn giữ giá trị cũ?
+## 4. Why Does `@Value` Keep the Old Value?
 
-Spring xử lý placeholder `@Value("${report.password}")` khi tạo bean hoặc inject field/constructor. Giá trị được dùng để xây đối tượng tại thời điểm đó. Nếu property source đổi sau này, Spring **không theo dõi mọi field `@Value` và tự động gán lại**.
+Spring resolves `@Value("${report.password}")` placeholders when creating the bean or injecting fields/constructors. The value is used to build the object at that moment. If the property source changes later, Spring **does not track every `@Value` field and automatically reassign it**.
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -128,7 +128,7 @@ public class SnapshotApiClient {
 
     public SnapshotApiClient(
             @Value("${payments.api-key}") String apiKey) {
-        this.apiKey = apiKey; // Snapshot tại lúc constructor chạy.
+        this.apiKey = apiKey; // Snapshot taken when the constructor runs.
     }
 
     public boolean isConfigured() {
@@ -137,9 +137,9 @@ public class SnapshotApiClient {
 }
 ```
 
-Nếu `payments.api-key` lần đầu là token A, rồi PropertySource đổi sang token B, `SnapshotApiClient` vẫn có **token A**. Field `final` thể hiện rõ snapshot, nhưng kể cả field không final và inject qua setter/field thì cũng **không tự đổi nếu không có cơ chế rebind hoặc tái tạo bean**.
+If `payments.api-key` is initially token A and the PropertySource later changes to token B, `SnapshotApiClient` still holds **token A**. A `final` field makes the snapshot obvious, yet even non-final fields injected via setters/fields **do not automatically update without a rebind or bean-recreation mechanism**.
 
-Tương tự:
+Similarly:
 
 ```java
 @Bean
@@ -150,11 +150,11 @@ DataSource applicationDataSource(
 }
 ```
 
-Ngay cả khi Environment đã có username/password mới, `DataSource` được tạo ban đầu vẫn dùng credential lúc xây pool, trừ khi có logic tái cấu hình/replacement. Đoạn trên là *pseudocode thiết kế*; `buildDataSource` đại diện cho hàm tạo pool thực tế.
+Even when `Environment` has the new username/password, the initially created `DataSource` still uses the credentials from pool creation unless reconfiguration/replacement logic exists. The snippet above is *design pseudocode*; `buildDataSource` represents the actual pool builder.
 
-## 5. Ví dụ chạy được: PropertySource đổi, snapshot không đổi
+## 5. Runnable Example: PropertySource Changes, Snapshot Does Not
 
-Ví dụ dưới đây **không cần Vault server**, chỉ dùng `spring-context` (Spring Framework 6+, Java 17+) để mô phỏng một PropertySource thay đổi. Dùng chuỗi giả `dummy-v1` và `dummy-v2`, không phải secret thật.
+The example below **needs no Vault server**, using only `spring-context` (Spring Framework 6+, Java 17+) to simulate a changing `PropertySource`. It uses dummy strings `dummy-v1` and `dummy-v2`, not real secrets.
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -198,7 +198,7 @@ public final class PropertySourceSnapshotDemo {
         try (AnnotationConfigApplicationContext ctx =
                      new AnnotationConfigApplicationContext()) {
 
-            // Mô phỏng PropertySource có thể cập nhật trong runtime.
+            // Simulate a PropertySource that can be updated at runtime.
             ctx.getEnvironment().getPropertySources().addFirst(
                 new MapPropertySource("simulated-vault", mutable));
 
@@ -215,7 +215,7 @@ public final class PropertySourceSnapshotDemo {
 
             mutable.put("demo.api-key", "dummy-v2");
 
-            // Snapshot không đổi, lookup tại thời điểm gọi thấy mới.
+            // Snapshot is unchanged, while lookup at call time sees the new value.
             if (!"dummy-v1".equals(captured.value())
                     || !"dummy-v2".equals(live.value())) {
                 throw new AssertionError("PropertySource behavior changed");
@@ -225,18 +225,18 @@ public final class PropertySourceSnapshotDemo {
 }
 ```
 
-**Kết luận được chứng minh từ ví dụ:**
+**Conclusions proven by the example:**
 
-- `MapPropertySource` tham chiếu map mutable; thay map khiến lookup mới thấy giá trị mới.
-- `CapturedBean` được Spring inject `dummy-v1` một lần; `@Value` không tự cập nhật.
-- `LiveLookupBean` giữ **tham chiếu tới Environment**, gọi `getRequiredProperty()` ở thời điểm sử dụng, nên thấy `dummy-v2`.
-- Không có event rebind, `@RefreshScope` hay Vault nào trong ví dụ; chính sự khác nhau của **lookup vs snapshot** tạo ra kết quả.
+- `MapPropertySource` references a mutable map; mutating the map makes subsequent lookups see the new value.
+- `CapturedBean` received `dummy-v1` via injection once; `@Value` does not self-update.
+- `LiveLookupBean` holds a **reference to `Environment`**, calling `getRequiredProperty()` at use time, so it sees `dummy-v2`.
+- There are no rebind events, `@RefreshScope`, or Vault in this example; the difference between **lookup vs. snapshot** alone produces this result.
 
-**Giới hạn:** kết quả này **chỉ đúng khi source đang có thay đổi** và key `demo.api-key` chưa bị một `PropertySource` khác có **precedence cao hơn** che khuất. Trong thực tế, Env có thể ưu tiên system properties, command-line arguments hoặc nguồn khác tùy thứ tự và cấu hình.
+**Limitation:** this result **holds only when the source actually updates** and key `demo.api-key` is not shadowed by another `PropertySource` with **higher precedence**. In practice, `Environment` may prioritize system properties, command-line arguments, or other sources depending on ordering and configuration.
 
-## 6. Khi nào dùng Environment lookup động?
+## 6. When to Use Dynamic Environment Lookups?
 
-Tùy trường hợp, có thể tránh snapshot bằng cách giữ `Environment` và lookup mỗi lần cần giá trị:
+Depending on the case, you can avoid snapshots by holding `Environment` and looking up values on demand:
 
 ```java
 import org.springframework.core.env.Environment;
@@ -262,19 +262,19 @@ public class DynamicEndpointProvider {
 }
 ```
 
-**Phù hợp:** cấu hình đơn giản, giá trị ít liên quan trạng thái, mỗi request mới có thể lấy lại một field và source đã được cập nhật.
+**Suitable for:** simple configuration, values with minimal stateful coupling, where each new request can read a single field from an updated source.
 
-**Không phù hợp nếu:**
+**Not suitable if:**
 
-- Credential gồm **username và password phải đổi cùng nhau**; hai lần gọi `getProperty` có thể rơi vào giữa một lần rotation, nhận username mới/password cũ.
-- Client đã lưu token vào interceptor, connection pool hoặc SSL context khi khởi tạo; lấy một chuỗi mới từ Environment không tự thay resource đó.
-- Property source vừa hết lease và xóa key; lookup mới có thể trả `null` hoặc rơi về **giá trị fallback** từ source ưu tiên thấp hơn. Cần kiểm soát hành vi fallback vì có thể dẫn tới credential không còn hợp lệ.
+- Credentials consist of **username and password that must change together**; two `getProperty` calls can straddle a rotation and mix new username/old password.
+- A client cached the token in an interceptor, connection pool, or SSL context at initialization; reading a new string from `Environment` does not replace that resource.
+- The property source just expired its lease and removed keys; fresh lookups may return `null` or fall back to a **fallback value** from a lower-priority source. Control fallback behavior carefully since it could yield invalid credentials.
 
-Với bộ secret có nhiều field liên quan, **đọc động từng field không đảm bảo atomicity**. Thiết kế an toàn hơn là đọc trọn một generation, validate cùng nhau rồi publish như một snapshot immutable.
+For multi-field secret sets, **dynamically reading individual fields does not guarantee atomicity**. A safer design reads an entire generation, validates fields together, and publishes them as an immutable snapshot.
 
-## 7. `@ConfigurationProperties`: bind một lần và rebind có điều kiện
+## 7. `@ConfigurationProperties`: One-Time Binding and Conditional Rebinding
 
-Trong Spring Boot, `@ConfigurationProperties` là cách dùng tốt cho cấu hình có cấu trúc. Nhưng **bind lúc khởi động không tự biến bean thành một view trực tiếp** của PropertySource.
+In Spring Boot, `@ConfigurationProperties` works well for structured configuration. However, **startup binding does not turn the bean into a live view** of the `PropertySource`.
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -305,7 +305,7 @@ public class PaymentSettings {
 }
 ```
 
-Trong một ứng dụng **không cài/không bật Spring Cloud Context refresh support**, thay source không khiến `PaymentSettings` tự rebind. Với **Spring Cloud Context**, `EnvironmentChangeEvent` có thể kích hoạt **`ConfigurationPropertiesRebinder`** để bind lại các `@ConfigurationProperties` phù hợp.
+In an application **without Spring Cloud Context refresh support installed/enabled**, changing a source does not make `PaymentSettings` rebind automatically. With **Spring Cloud Context**, `EnvironmentChangeEvent` can trigger **`ConfigurationPropertiesRebinder`** to rebind eligible `@ConfigurationProperties` beans.
 
 ```java
 import java.util.Set;
@@ -321,7 +321,7 @@ public final class ConfigurationReloadSignal {
     }
 
     public void changed() {
-        // Chỉ phát sau khi PropertySource đã cập nhật thực sự.
+        // Publish only after the PropertySource has genuinely updated.
         context.publishEvent(new EnvironmentChangeEvent(
             context,
             Set.of("payments.endpoint", "payments.api-key")));
@@ -329,15 +329,15 @@ public final class ConfigurationReloadSignal {
 }
 ```
 
-**Điều kiện của đoạn mã:** ứng dụng có dependency **Spring Cloud Context** và đường phát hiện thay đổi (Vault lease event/đầu mối reload) đã **xác thực source thật sự chứa giá trị mới**. `EnvironmentChangeEvent` tự nó **không gọi Vault để đọc lại**, không tự tìm version KV v2 mới và không cập nhật các đối tượng khác đã lấy bản sao của field. Không được phát sự kiện chỉ vì nghe nói secret đã thay đổi mà dữ liệu Environment chưa cập nhật.
+**Preconditions for this snippet:** the application has the **Spring Cloud Context** dependency and the change-detection path (Vault lease event/reload hook) has **verified the source truly holds the new values**. `EnvironmentChangeEvent` itself **does not call Vault to re-read**, does not discover new KV v2 versions, and does not update other objects holding copies of those fields. Never publish the event merely on rumors that a secret changed before `Environment` data is updated.
 
-**Cẩn trọng với concurrency:** rebinding một bean mutable không đảm bảo mọi thread quan sát một cặp field nhất quán trong suốt quá trình rebind. Một request có thể thấy `endpoint` mới cùng `apiKey` cũ, hoặc một bean khác vẫn giữ bản sao từ lần khởi tạo cũ. Với credentials, ưu tiên **immutable snapshot + atomic swap** hoặc tái tạo một resource nguyên khối.
+**Concurrency caution:** rebinding a mutable bean does not guarantee every thread observes a consistent pair of fields mid-rebind. One request may see the new `endpoint` with the old `apiKey`, or another bean may still retain copies from earlier startup. For credentials, prefer **immutable snapshots + atomic swaps** or rebuilding a self-contained resource.
 
-## 8. `@RefreshScope`: tạo lại bean có trigger, không tự động mọi nơi
+## 8. `@RefreshScope`: Triggered Bean Recreation, Not Automatic Everywhere
 
-Spring Cloud Context cung cấp `@RefreshScope`. Một bean trong scope này thường được dùng qua proxy; khi có refresh, **đối tượng đích trong cache bị loại**, lần gọi kế tiếp tạo bean mới và resolve lại giá trị từ Environment.
+Spring Cloud Context provides `@RefreshScope`. A bean in this scope is typically accessed through a proxy; on refresh, **the cached target instance is evicted**, and the next call constructs a new bean resolving fresh values from `Environment`.
 
-Ví dụ cho một client đơn giản, chỉ minh họa việc tái tạo đối tượng:
+Example for a simple client, illustrating object recreation only:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -369,7 +369,7 @@ public class PaymentClientConfig {
 }
 ```
 
-Để yêu cầu làm mới bean đã được tạo (khi đã biết Environment có giá trị mới):
+To request refreshing an already-created bean (once `Environment` is known to hold new values):
 
 ```java
 import org.springframework.cloud.context.scope.refresh.RefreshScope;
@@ -388,23 +388,23 @@ public class ClientRefreshCoordinator {
 }
 ```
 
-**Lưu ý đúng về lifecycle:**
+**Accurate lifecycle notes:**
 
-- Chỉ gắn `@RefreshScope` vào bean chưa đủ; cần một **trigger** như `RefreshScope.refresh("paymentClient")`, `refreshAll()` hoặc một quy trình `ContextRefresher.refresh()` / Actuator `/refresh` được bảo vệ.
-- Refresh bean không bắt buộc đi cùng event `EnvironmentChangeEvent`. Cơ chế phát event rebind và cơ chế làm mới refresh scope là **hai thao tác khác nhau**.
-- Nếu property source **chưa có giá trị mới**, refresh vẫn tạo bean từ nguồn cũ.
-- Refresh không tạo atomic swap mọi resource của hệ thống. Đừng áp dụng `@RefreshScope` một cách mù quáng cho `HikariDataSource`: theo tài liệu Spring Cloud Commons, `HikariDataSource` thuộc nhóm **không refreshable** mặc định.
-- Với Java record hoặc constructor-bound `@ConfigurationProperties`, kiểm tra giới hạn refresh theo phiên bản Spring Cloud; không giả định mọi kiểu immutable đều rebind được.
+- Merely placing `@RefreshScope` on a bean is not enough; you need a **trigger** such as `RefreshScope.refresh("paymentClient")`, `refreshAll()`, or a protected `ContextRefresher.refresh()` / Actuator `/refresh` workflow.
+- Refreshing beans does not necessarily happen alongside `EnvironmentChangeEvent`. Publishing rebind events and refreshing refresh-scoped beans are **two distinct operations**.
+- If the property source **does not hold the new value yet**, refreshing simply recreates the bean from the old source.
+- Refresh does not atomically swap every resource in the system. Never blindly apply `@RefreshScope` to `HikariDataSource`: per Spring Cloud Commons documentation, `HikariDataSource` is among the beans **non-refreshable** by default.
+- With Java records or constructor-bound `@ConfigurationProperties`, verify refresh limitations for your Spring Cloud version; do not assume every immutable type supports rebinding.
 
-**Về quản trị:** không công khai `/actuator/refresh` hoặc `/actuator/env` cho mọi người dùng. Đây là các endpoint có thể làm thay đổi cấu hình chạy thật; cần phân quyền, giám sát và bảo vệ chúng theo chính sách.
+**Governance note:** never expose `/actuator/refresh` or `/actuator/env` publicly to all users. These endpoints can alter live runtime configuration and must be authorized, audited, and protected by policy.
 
-## 9. Cách đúng với credential nhiều field: immutable generation + resource swap
+## 9. The Right Approach for Multi-Field Credentials: Immutable Generation + Resource Swap
 
-Một cách triển khai production thường có ba phần độc lập:
+A production implementation typically has three independent parts:
 
-1. **Nguồn cập nhật:** nhận credential mới từ lease event của `SecretLeaseContainer` hoặc từ quy trình reload Vault được kiểm soát.
-2. **Bộ xử lý rotation:** kiểm tra đủ username/password, hạn sử dụng, tạo resource (ví dụ HikariCP pool), thử kết nối và chỉ publish nếu hợp lệ.
-3. **Điểm truy cập hiện hành:** tham chiếu đến **một resource generation hoàn chỉnh**; request mới dùng generation mới, resource cũ được drain/close theo deadline.
+1. **Update source:** receives new credentials from `SecretLeaseContainer` lease events or a controlled Vault reload process.
+2. **Rotation handler:** validates complete username/password and lifetime, creates the resource (e.g., a HikariCP pool), tests connectivity, and publishes only if valid.
+3. **Active access point:** references **one complete resource generation**; new requests use the new generation, while old resources drain/close by deadline.
 
 ```mermaid
 sequenceDiagram
@@ -422,7 +422,7 @@ sequenceDiagram
     Manager->>Manager: Drain and close generation N
 ```
 
-Ví dụ logic publish **một cặp giá trị cùng generation** thay vì hai field độc lập:
+Example logic publishing **a pair of values from the same generation** rather than two independent fields:
 
 ```java
 import java.time.Instant;
@@ -468,17 +468,17 @@ public final class CredentialSnapshotHolder {
 }
 ```
 
-**Đây là minh họa snapshot, chưa phải HikariCP pool manager.** Trong production, cần đánh dấu generation lúc **bắt đầu** luồng rotation và không cho callback chậm ghi đè version mới. `safeUntil` phải được tính bảo thủ dựa trên Vault TTL/lease, giờ hiện tại và khoảng dự phòng; nếu chỉ đo duration trong một JVM, nên dùng đồng hồ monotonic cho decision. Không log hoặc chuyển `Credentials` vào response.
+**This illustrates a snapshot, not a HikariCP pool manager.** In production, assign generation numbers when **starting** the rotation flow and prevent delayed callbacks from overwriting newer versions. Compute `safeUntil` conservatively from Vault TTL/lease, current time, and a safety margin; when measuring durations inside a single JVM, prefer a monotonic clock for decisions. Never log `Credentials` or include them in responses.
 
-Trong resource manager thật, **thay cả pool** sau khi kiểm tra. Không chỉ sửa mật khẩu của pool đang hoạt động trong khi connection cũ đang được mượn. Khi pool mới không tạo được, giữ trạng thái DEGRADED **chỉ khi pool cũ còn trong deadline an toàn**; nếu quá hạn phải fail closed và báo readiness không sẵn sàng.
+In a real resource manager, **replace the entire pool** after probing. Do not merely mutate the password on a running pool while old connections are still borrowed. When the new pool fails to build, hold DEGRADED state **only while the old pool remains within its safe deadline**; once overdue, fail closed and report unready.
 
-### Event không đồng nghĩa resource đã thay
+### Events Do Not Mean Resources Have Switched
 
-`SecretLeaseRotatedEvent` là bằng chứng Spring Vault **nhận secret mới**, không phải bằng chứng downstream đã chấp nhận secret đó. Hãy coi việc tạo resource, kiểm chứng, atomic swap và drain pool cũ là bước riêng. Một callback `onLeaseEvent` không nên block scheduler bằng thử kết nối dài hoặc retry liên tục; đưa công việc nặng sang executor có timeout và ordering theo generation.
+`SecretLeaseRotatedEvent` is proof that Spring Vault **received a new secret**, not proof that downstream accepted that secret. Treat resource creation, probing, atomic swapping, and draining the old pool as separate steps. An `onLeaseEvent` callback should not block the scheduler with long connection probes or tight retries; offload heavy work to a bounded executor ordered by generation.
 
-## 10. Spring Cloud Vault: cấu hình đúng lifecycle
+## 10. Spring Cloud Vault: Configuring Lifecycle Properly
 
-Nếu sử dụng Spring Cloud Vault Config, các thuộc tính quản lý **secret lease** ví dụ:
+When using Spring Cloud Vault Config, properties managing **secret leases** look like:
 
 ```yaml
 spring:
@@ -492,11 +492,11 @@ spring:
           expiry-threshold: 30s
 ```
 
-Các thuộc tính dưới `spring.cloud.vault.config.lifecycle` giúp quản lý **renewal/rotation của secrets có lease**. Chúng **khác** `spring.cloud.vault.session.lifecycle`, là vòng đời **Vault login token**. Khi token được renew mà dynamic database credential đã hết lease, ứng dụng vẫn mất khả năng tạo kết nối DB.
+Properties under `spring.cloud.vault.config.lifecycle` manage **renewal/rotation of leased secrets**. They are **distinct** from `spring.cloud.vault.session.lifecycle`, which governs the **Vault login token** lifecycle. Even when the token renews, if the dynamic database credential lease expires, the application still loses the ability to open DB connections.
 
-**Cấu hình trên không cam kết `@Value` tự thay đổi.** Nó chỉ giúp source quản lý secret; ứng dụng phải chọn chiến lược cập nhật bean/resource.
+**The configuration above does not promise `@Value` auto-updates.** It only enables the source to manage secrets; the application must still pick a bean/resource update strategy.
 
-Với KV v2, Spring Cloud Vault thường nạp config qua **ConfigData** (`spring.config.import=vault://`) hoặc cơ chế bootstrap tương ứng phiên bản. Ví dụ minh họa:
+For KV v2, Spring Cloud Vault typically loads config via **ConfigData** (`spring.config.import=vault://`) or the version's bootstrap mechanism. Illustrative example:
 
 ```yaml
 spring:
@@ -512,27 +512,27 @@ spring:
         backend: secret
 ```
 
-Một lệnh mới của `vault kv put -mount=secret payments apiKey=...` không có nghĩa mọi ứng dụng dùng `vault://` đều tự nhận ngay version mới. Cần kiểm tra quy trình reload ConfigData/Environment, trigger refresh và trạng thái bean. Khi thao tác KV v2 qua `VaultOperations`, truyền path logic không gồm đoạn `data/`.
+Running `vault kv put -mount=secret payments apiKey=...` does not mean every application using `vault://` immediately picks up the new version. Verify the ConfigData/Environment reload workflow, refresh triggers, and bean states. When accessing KV v2 via `VaultOperations`, pass the logical path without `data/`.
 
-## 11. Lược đồ quyết định theo loại secret
+## 11. Decision Matrix by Secret Type
 
-| Nhu cầu | Cách đọc/áp dụng khuyến nghị | Giới hạn phải quản lý |
+| Need | Recommended Read / Application Pattern | Limits to Manage |
 | --- | --- | --- |
-| Một giá trị cấu hình ít thay đổi (feature flag, endpoint) | `Environment.getProperty` khi cần hoặc refresh có kiểm soát | Cần source thật sự được cập nhật; precedence có thể che dữ liệu. |
-| Một bean đọc secret ở constructor để gọi API | `@RefreshScope` kèm trigger, hoặc tạo lại client qua factory | Phải tái tạo client thực tế; kiểm chứng trước khi sử dụng. |
-| Cặp username/password động của Database | Lease events + immutable credential generation + thay pool | Không tách username/password; deadline, connection draining, rollback. |
-| PKI certificate/private key | Rotation event/reload + tạo `SSLContext` mới | TLS contexts/connections cũ không tự cập nhật; kiểm tra cert validity. |
-| KV v2 secret thay theo phiên bản | Reload/poll/refresh có kiểm soát hoặc chủ động đọc Vault | Không có push event khi `kv put`; quản lý version và lỗi 403/404. |
-| Transit encryption | Gọi VaultTemplate/Transit API, quản lý token và key rotation theo API engine | Không có lease username/password cho mỗi phép encrypt. |
-| Multi-instance cluster | Mỗi instance cập nhật theo trigger/lease của mình, có giám sát | Một instance refresh không tự refresh mọi replica. |
+| Infrequently changing config value (feature flag, endpoint) | `Environment.getProperty` on demand or controlled refresh | Requires source to actually be updated; precedence can shadow data. |
+| Bean reading a secret in constructor to call an API | `@RefreshScope` with trigger, or recreate client via factory | Must recreate the real client; probe before serving. |
+| Dynamic database username/password pair | Lease events + immutable credential generation + pool swap | Never split username/password; manage deadlines, connection draining, and rollback. |
+| PKI certificate/private key | Rotation event/reload + new `SSLContext` | Old TLS contexts/connections do not auto-update; validate cert validity. |
+| Versioned KV v2 secret | Controlled reload/poll/refresh or explicit Vault read | No push event on `kv put`; manage versions and 403/404 errors. |
+| Transit encryption | Call `VaultTemplate`/Transit API, manage token and key rotation via engine API | No per-encryption username/password lease. |
+| Multi-instance cluster | Each instance updates via its own trigger/leases, with monitoring | Refreshing one instance does not refresh all replicas. |
 
-**Khi nào nên restart service?** Với dependency có trạng thái phức tạp, thay nóng không được thiết kế tốt, hoặc chu trình rotating hiếm gặp, **rolling restart có kiểm soát** sau khi cập nhật source có thể an toàn hơn việc patch nhiều bean cùng lúc. Cần bảo đảm secret cũ còn hợp lệ trong khoảng giao thoa và mỗi replica boot với version đúng.
+**When should you restart the service?** With complex stateful dependencies, poorly designed hot-swapping, or rare rotation cycles, a **controlled rolling restart** after updating the source can be safer than patching multiple beans live. Ensure old secrets remain valid during the overlap window and each replica boots with the right version.
 
-## 12. Phân quyền, nhất quán và các tình huống lỗi
+## 12. Permissions, Consistency, and Failure Scenarios
 
-### 12.1. Secret rotation chịu hai hệ thống permission
+### 12.1. Secret Rotation Is Governed by Two Permission Systems
 
-Để đọc KV v2, policy ví dụ:
+To read KV v2, example policy:
 
 ```hcl
 path "secret/data/payments" {
@@ -540,97 +540,97 @@ path "secret/data/payments" {
 }
 ```
 
-Đối với dynamic database credential, role/auth path và API renew/lease được kiểm soát theo **Vault ACL và chính sách engine**. Một bean không thấy giá trị mới có thể do hết lease, mất quyền token, renew thất bại, precedence hoặc không rebind. Không gom tất cả thành “PropertySource không hoạt động”.
+For dynamic database credentials, the role/auth path and lease/renew APIs are governed by **Vault ACLs and engine policies**. A bean failing to see new values can stem from lease expiry, lost token permissions, failed renewal, precedence, or missing rebind. Do not lump all of these together as "PropertySource doesn't work."
 
-### 12.2. Bảng chẩn đoán
+### 12.2. Diagnostic Table
 
-| Triệu chứng | Kiểm tra nguyên nhân | Cách xử lý |
+| Symptom | Root Cause Check | Remediation |
 | --- | --- | --- |
-| Vault cấp credential mới, `Environment` đã đổi, `@Value` vẫn cũ | Bean giữ snapshot | Chuyển sang provider động/refresh hoặc thay resource. |
-| `Environment.getProperty` vẫn cũ | PropertySource chưa được cập nhật, key khác hoặc source ưu tiên cao hơn che | Kiểm tra lifecycle/reload, path, property names và precedence. |
-| `@ConfigurationProperties` vẫn cũ dù source đổi | Chưa có `EnvironmentChangeEvent`/rebind, hoặc dependency chưa phù hợp | Kích hoạt rebind đúng quy trình; test lại không dùng secret thật. |
-| `@RefreshScope` vẫn dùng bean cũ | Không có refresh trigger, sai bean name/scope | Kiểm tra scope, `refresh` call và dữ liệu source lúc refresh. |
-| Log báo rotated nhưng JDBC tiếp tục lỗi | Pool cũ chưa được thay/connection cũ chưa drain | Tạo pool mới, test connection, atomic swap rồi close cũ. |
-| Đọc hai field nhận username/password khác generation | Đọc rời rạc giữa rotation | Dùng immutable snapshot nguyên bộ + generation ID. |
-| PropertySource xóa key khi lease expired, app vẫn kết nối được | Bean/pool còn giữ credential snapshot | Chặn dùng sau safe deadline; báo trạng thái lỗi phù hợp. |
-| Secret KV v2 đã thay nhưng mọi instance không thấy | Không có trigger reload, app chỉ tải lúc startup | Thiết kế refresh có kiểm soát hoặc rolling restart. |
-| `403 permission denied` khi Vault đọc/renew | Token thiếu Vault policy hoặc hết hạn | Kiểm tra auth/token lifecycle, policy cho path/lease. |
-| `404`/secret absent | Sai mount/path/version, path đã bị xóa | Phân biệt thiếu secret với lỗi auth, không dùng fallback không rõ ràng. |
-| `5xx`/timeout Vault | Mạng/Vault outage, renew/rotation trễ | Retry giới hạn, deadline, readiness và alert. |
+| Vault issued new credential, `Environment` changed, `@Value` stays old | Bean holds a snapshot | Switch to dynamic provider/refresh or replace resource. |
+| `Environment.getProperty` stays old | PropertySource not updated, wrong key, or shadowed by higher-priority source | Check lifecycle/reload, path, property names, and precedence. |
+| `@ConfigurationProperties` stays old despite source change | Missing `EnvironmentChangeEvent`/rebind, or incompatible dependency | Trigger rebind properly; re-test without real secrets. |
+| `@RefreshScope` still uses old bean | Missing refresh trigger, wrong bean name/scope | Verify scope, `refresh` call, and source data at refresh time. |
+| Logs show rotated yet JDBC keeps failing | Old pool not replaced / old connections not drained | Create new pool, test connection, atomic swap, then close old pool. |
+| Two reads yield username/password from different generations | Separate reads mid-rotation | Use full-set immutable snapshot + generation ID. |
+| PropertySource drops keys on lease expiry, app still connects | Bean/pool still retains credential snapshot | Block usage past safe deadline; report appropriate error status. |
+| KV v2 secret changed, no instances see it | No reload trigger; app loads only at startup | Design controlled refresh or rolling restart. |
+| `403 permission denied` on Vault read/renew | Token lacks Vault policy or expired | Inspect auth/token lifecycle and policies for path/lease. |
+| `404` / secret absent | Wrong mount/path/version, path deleted | Separate missing secret from auth errors; avoid ambiguous fallbacks. |
+| Vault `5xx` / timeout | Network/Vault outage, delayed renew/rotation | Bounded retries, deadlines, readiness, and alerting. |
 
-**Một lỗi nguy hiểm:** property source bị xóa key cũ khi expired, nhưng một source thấp hơn lại có `report.password` dùng cho môi trường khác. `Environment.getProperty` có thể rơi xuống fallback. Với secret quan trọng, cần kiểm tra **nguồn đang cung cấp giá trị** cùng policy và không cho môi trường sản xuất âm thầm lấy credential default.
+**A dangerous bug:** the property source removes old keys on expiration, while a lower-priority source still defines `report.password` for another environment. `Environment.getProperty` can fall through to that fallback. For critical secrets, verify **which source supplied the value** alongside policies, and never allow production environments to silently pick up default credentials.
 
-## 13. Kế hoạch kiểm thử chứng minh sự khác biệt
+## 13. Test Plan Proving the Difference
 
-Cần hai tầng kiểm chứng: unit test **không cần Vault** để chứng minh snapshot, và integration test **Vault + downstream** để chứng minh rotation dùng được trong ứng dụng thật.
+Two verification layers are needed: unit tests **without Vault** to prove snapshot behavior, and integration tests **with Vault + downstream** to prove rotation works end-to-end in the real application.
 
-| Ca | Thao tác | Kết quả mong đợi |
+| Case | Action | Expected Outcome |
 | --- | --- | --- |
-| A — Snapshot | Chạy ví dụ `PropertySourceSnapshotDemo`, đổi `dummy-v1` → `dummy-v2` | `CapturedBean` vẫn v1, `LiveLookupBean` thấy v2. |
-| B — Precedence | Thêm PropertySource ưu tiên cao chứa cùng key | `Environment` trả giá trị của source đứng trước dù Vault source đã đổi. |
-| C — `@ConfigurationProperties` | Đổi source rồi kiểm tra bean trước và sau `EnvironmentChangeEvent` | Chỉ khi rebind được kích hoạt phù hợp, bean mới quan sát giá trị mới. |
-| D — RefreshScope | Đổi source, đọc bean trước và sau `refresh("paymentClient")` | Bean proxy cung cấp target mới sau refresh, từ source đã đổi. |
-| E — Dynamic credential | Vault Database trả credential v1 rồi v2 | Event ghi nhận rotation, PropertySource nhận v2, pool mới đăng nhập DB được. |
-| F — Dữ liệu rời rạc | Đổi username/password khi nhiều threads đọc | Thiết kế snapshot giữ cặp nhất quán; không trộn generation. |
-| G — Rotation thất bại | Pool v2 không thể kết nối | Không publish pool lỗi; giữ v1 đến deadline rồi chuyển UNAVAILABLE. |
-| H — Out-of-order event | Worker xử lý v1 kết thúc sau v2 | Generation v2 không bị ghi đè bởi event cũ. |
-| I — Lease expired | Cho secret hết hạn / revoke bên ngoài | Source xóa/đổi state; bean snapshot có thể còn cũ, app chặn dùng theo deadline. |
-| J — KV v2 put | Ghi version KV mới trong lúc app chạy | Không kỳ vọng auto push; sau reload/refresh thích hợp app thấy version mới. |
-| K — Token hết hạn | Revoke Vault login token hoặc làm thiếu policy | Phân biệt lỗi 403, không báo nhầm là credential chưa thay trong bean. |
-| L — Multi-instance | Chạy hai replica, refresh một replica | Replica kia chưa chắc đã cập nhật; cần rollout/trigger riêng. |
-| M — PKI | Thay certificate/key ở source | SSLContext đang dùng chưa đổi; cần reload và test TLS handshake. |
-| N — Logging | Thử tình huống error/retry/refresh | Không in secret, token, lease ID và payload event vào log/trace. |
+| A — Snapshot | Run `PropertySourceSnapshotDemo`, change `dummy-v1` → `dummy-v2` | `CapturedBean` stays v1; `LiveLookupBean` sees v2. |
+| B — Precedence | Add a higher-priority PropertySource containing the same key | `Environment` returns the higher-priority source's value even after Vault updates. |
+| C — `@ConfigurationProperties` | Update source and inspect bean before/after `EnvironmentChangeEvent` | Bean sees the new value only once rebind is properly triggered. |
+| D — RefreshScope | Update source, read bean before/after `refresh("paymentClient")` | Bean proxy yields a new target after refresh, reading from updated source. |
+| E — Dynamic credentials | Vault Database issues credential v1 then v2 | Events record rotation, PropertySource gets v2, new pool logs into DB. |
+| F — Split reads | Change username/password under concurrent readers | Snapshot design keeps pairs consistent; never mixes generations. |
+| G — Rotation failure | Pool v2 fails to connect | Broken pool is never published; v1 kept until deadline, then UNAVAILABLE. |
+| H — Out-of-order events | Worker handling v1 finishes after v2 | Generation v2 is never overwritten by stale events. |
+| I — Lease expired | Let secret expire / revoke externally | Source drops/updates state; bean snapshot may lag, app blocks past deadline. |
+| J — KV v2 put | Write new KV version while app is running | Do not expect auto-push; after controlled reload/refresh app sees new version. |
+| K — Token expired | Revoke Vault login token or remove policy | Distinguishes 403 error rather than misreporting stale bean credentials. |
+| L — Multi-instance | Run two replicas, refresh one | Other replica is not necessarily updated; requires dedicated rollout/trigger. |
+| M — PKI | Replace certificate/key in source | Active SSLContext is unchanged; requires reload and TLS handshake test. |
+| N — Logging | Exercise error/retry/refresh scenarios | Never prints secrets, tokens, lease IDs, or event payloads into logs/traces. |
 
-**Unit test:** có thể dựng `MapPropertySource` bằng map giả và assertions như mục 5; không tạo tests chỉ phản chiếu implementation mà không xác minh behavior. Test concurrency phải buộc tình huống username/password đổi cùng lúc và chứng minh snapshot/resource không bị trộn.
+**Unit tests:** build a `MapPropertySource` with a fake map and assertions as in section 5; avoid tests that merely mirror implementation without verifying behavior. Concurrency tests must force concurrent username/password changes and prove snapshots/resources never mix generations.
 
-**Integration test:** dùng Vault dev/Testcontainers, Database test, TTL ngắn và policy đọc tối thiểu. Kiểm tra event, giá trị `Environment`, bean được bind, pool đang sử dụng và thành công của database login **riêng từng tầng**. Nếu chỉ kiểm tra PropertySource mới mà không tạo connection mới, bài test chưa chứng minh rotation của ứng dụng thành công.
+**Integration tests:** use Vault dev/Testcontainers, a test Database, short TTLs, and least-privilege read policies. Verify events, `Environment` values, bound beans, active pools, and real database login success **layer by layer**. Checking only that the `PropertySource` updated without opening a new connection does not prove application rotation succeeded.
 
-### Metrics cần quan sát
+### Metrics to Observe
 
-- Thời điểm lease received/renew/rotate/expired và **độ trễ ứng dụng áp dụng** credential mới.
-- Version/generation cục bộ hiện hành (không dùng secret hoặc lease ID làm nhãn metric).
-- Tình trạng refresh/rebind, số lần tạo pool lỗi, thời gian drain resource cũ.
-- Số request còn sử dụng credential sau **safe deadline** (mục tiêu bằng 0).
-- Mã HTTP Vault `403`, `404`, `429`, `5xx` và lỗi đăng nhập downstream.
+- Timestamps for lease received/renew/rotate/expired and **application lag to apply** new credentials.
+- Current local version/generation (never use secrets or lease IDs as metric labels).
+- Refresh/rebind status, failed pool-creation counts, and old-resource drain duration.
+- Requests still using credentials past the **safe deadline** (target: 0).
+- Vault HTTP `403`, `404`, `429`, `5xx` codes and downstream authentication failures.
 
-Không đưa giá trị mật khẩu hoặc key vào metrics, log, Actuator `/env`/`/configprops` hay event object. Dù có masking của framework, vẫn cần giới hạn quyền truy cập management endpoints.
+Never put passwords or keys into metrics, logs, Actuator `/env`/`/configprops`, or event objects. Even with framework masking, restrict access to management endpoints.
 
-## 14. Các ngộ nhận cần tránh
+## 14. Misconceptions to Avoid
 
-1. **“Vault đổi secret là `@Value` tự đổi.”** Sai: `@Value` được resolve khi bean được inject/tạo, không gắn observer với property source.
-2. **“PropertySource luôn mutable.”** Sai: `LeaseAwareVaultPropertySource` được thiết kế để cập nhật, nhưng các nguồn khác có thể chỉ là snapshot.
-3. **“KV v2 có version mới sẽ tự phát lease rotated event.”** Sai: việc ghi KV v2 không tự push event tới mọi app.
-4. **“`Environment.getProperty` trả mới nghĩa là datasource đang dùng mới.”** Sai: datasource/client vẫn là resource được tạo trước.
-5. **“Chỉ cần `@RefreshScope`, không cần trigger.”** Sai: phải có hoạt động invalidate/refresh và nguồn mới.
-6. **“`EnvironmentChangeEvent` sẽ tự fetch Vault.”** Sai: event là tín hiệu cho rebind từ Environment hiện tại, không tạo nguồn mới.
-7. **“`@ConfigurationProperties` rebind đồng nghĩa cập nhật nguyên tử tất cả field.”** Sai: readers có thể quan sát trạng thái trung gian; nhóm credentials cần snapshot.
-8. **“Credential v1 còn tạo connection được thì an toàn để giữ mãi.”** Sai: lease có thể đến hạn/revoke; phải kiểm tra TTL và deadline riêng.
-9. **“Đã nhận `SecretLeaseRotatedEvent` nghĩa là pool đã rotate.”** Sai: event chứa secret mới, còn tạo/kiểm chứng/swap pool là trách nhiệm ứng dụng.
-10. **“Refresh một replica sẽ refresh cả cluster.”** Sai: mỗi instance cần nhận trigger hoặc chạy rollout phù hợp.
+1. **"When Vault changes a secret, `@Value` updates automatically."** False: `@Value` is resolved at injection/creation time and does not observe the property source.
+2. **"PropertySources are always mutable."** False: `LeaseAwareVaultPropertySource` is designed to update, whereas other sources may be snapshots.
+3. **"A new KV v2 version automatically emits a lease rotated event."** False: writing to KV v2 does not push events to applications.
+4. **"`Environment.getProperty` returning new data means the datasource is using it."** False: the datasource/client remains the resource created earlier.
+5. **"Adding `@RefreshScope` alone is enough without a trigger."** False: you need an invalidation/refresh trigger and an updated source.
+6. **"`EnvironmentChangeEvent` automatically fetches from Vault."** False: the event signals rebinding from the current `Environment`, not fetching new source data.
+7. **"`@ConfigurationProperties` rebinding atomically updates all fields."** False: readers can observe intermediate states; credentials need snapshots.
+8. **"As long as credential v1 still connects, it's safe to keep forever."** False: leases can hit deadlines/revocation; track TTLs and deadlines separately.
+9. **"Receiving `SecretLeaseRotatedEvent` means the pool has rotated."** False: the event carries the new secret, while building/probing/swapping the pool is the app's job.
+10. **"Refreshing one replica refreshes the whole cluster."** False: each instance must receive a trigger or undergo a proper rollout.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Phân biệt `Vault secret`, `PropertySource`, `Environment`, bean `@Value` và JDBC pool về thời điểm cập nhật.
-2. Nếu `Environment.getProperty("report.password")` đã trả v2, vì sao field `@Value` vẫn giữ v1?
-3. `LeaseAwareVaultPropertySource` thay đổi nội dung thế nào khi renew, rotate, lease hết hạn/revoke?
-4. Vì sao có thể xảy ra tình huống username v2 nhưng password v1 với hai lần `Environment.getProperty`?
-5. `EnvironmentChangeEvent` và `RefreshScope.refresh()` có cùng mục đích không? Mỗi cơ chế tác động tới tầng nào?
-6. Vì sao gắn `@RefreshScope` lên `HikariDataSource` thường không phải lời giải phù hợp?
-7. Khi nào nên dùng dynamic lookup, khi nào bắt buộc dùng atomic swap một resource generation?
-8. Một bản KV v2 mới được ghi qua `vault kv put`: cần thêm cơ chế gì để bean đang chạy nhận giá trị?
-9. Khi secret hết lease và bị loại khỏi property source, điều gì có thể xảy ra với bean snapshot và cấu hình fallback?
-10. Hãy thiết kế một test chứng minh rotation thành công **tới tận database connection**, không chỉ ở PropertySource.
+1. Compare `Vault secret`, `PropertySource`, `Environment`, `@Value` beans, and JDBC pools regarding when each updates.
+2. If `Environment.getProperty("report.password")` already returns v2, why does a `@Value` field still hold v1?
+3. How does `LeaseAwareVaultPropertySource` change its contents on renew, rotate, and lease expiration/revocation?
+4. Why can two `Environment.getProperty` calls return username v2 and password v1?
+5. Do `EnvironmentChangeEvent` and `RefreshScope.refresh()` serve the same purpose? Which layer does each affect?
+6. Why is placing `@RefreshScope` on `HikariDataSource` usually the wrong solution?
+7. When is dynamic lookup appropriate, and when is an atomic swap of a resource generation mandatory?
+8. A new KV v2 version was written via `vault kv put`: what extra mechanism is needed for running beans to pick up the value?
+9. When a secret's lease expires and is removed from the property source, what can happen to bean snapshots and fallback configs?
+10. Design a test proving rotation succeeded **all the way to the database connection**, not just in `PropertySource`.
 
-**Ghi nhớ:** Xoay vòng credential có nhiều tầng: **Vault thay secret → PropertySource nhận dữ liệu mới → bean được rebind/tạo lại → resource nhận credential mới → downstream chấp nhận**. `@Value` và constructor giữ **snapshot**; `Environment` có thể đọc động nếu nguồn đã cập nhật. Khi secret ảnh hưởng JDBC/HTTP/PKI, cần generation nhất quán, validation, atomic swap, deadline và observability để thực sự hoàn tất rotation.
+**Takeaway:** Credential rotation spans multiple layers: **Vault changes secret → PropertySource receives new data → bean rebinds/recreates → resource adopts new credential → downstream accepts it**. `@Value` and constructors hold **snapshots**; `Environment` can perform live lookups if the source updated. When secrets back JDBC/HTTP/PKI resources, you need consistent generations, validation, atomic swaps, deadlines, and observability to genuinely complete rotation.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Vault — Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html): `VaultPropertySource`, `@VaultPropertySource`, renewal/rotation và nguồn cấu hình.
-- [Spring Vault Javadoc — LeaseAwareVaultPropertySource](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/env/LeaseAwareVaultPropertySource.html): dữ liệu source mutable, cập nhật background, xóa property khi expired/revoked.
-- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, event và lifecycle secret.
-- [Spring Vault Javadoc — SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): renew/rotate, scheduler và giới hạn event.
-- [Spring Cloud Vault — Config Lifecycle](https://docs.spring.io/spring-cloud-vault/reference/advanced-topics.html): `spring.cloud.vault.config.lifecycle` và quyền quản lý leased secret.
-- [Spring Cloud Vault — Common Application Properties](https://docs.spring.io/spring-cloud-vault/reference/appendix.html): `enabled`, `min-renewal`, `expiry-threshold` và cấu hình lifecycle.
-- [Spring Cloud Commons — EnvironmentChangeEvent và RefreshScope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html): rebind `@ConfigurationProperties`, refresh bean, giới hạn HikariDataSource và AOT.
-- [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): lease TTL và tác động của revoke.
-- [HashiCorp Vault — KV v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): versioning và thao tác KV secrets.
+- [Spring Vault — Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html): `VaultPropertySource`, `@VaultPropertySource`, renewal/rotation, and configuration sources.
+- [Spring Vault Javadoc — LeaseAwareVaultPropertySource](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/env/LeaseAwareVaultPropertySource.html): mutable source data, background updates, property removal on expiry/revocation.
+- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, events, and secret lifecycles.
+- [Spring Vault Javadoc — SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html): renew/rotate, scheduler, and event boundaries.
+- [Spring Cloud Vault — Config Lifecycle](https://docs.spring.io/spring-cloud-vault/reference/advanced-topics.html): `spring.cloud.vault.config.lifecycle` and leased secret permissions.
+- [Spring Cloud Vault — Common Application Properties](https://docs.spring.io/spring-cloud-vault/reference/appendix.html): `enabled`, `min-renewal`, `expiry-threshold`, and lifecycle properties.
+- [Spring Cloud Commons — EnvironmentChangeEvent and RefreshScope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html): `@ConfigurationProperties` rebinding, bean refreshing, HikariDataSource limits, and AOT.
+- [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease): lease TTLs and revocation impact.
+- [HashiCorp Vault — KV v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2): versioning and KV secret operations.

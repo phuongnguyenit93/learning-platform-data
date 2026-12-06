@@ -1,67 +1,67 @@
-# Topic, partition và nhật ký chỉ ghi nối tiếp
+# Topics, Partitions, and the Append-Only Log
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Kafka, topic là nơi đặt tên cho một luồng sự kiện, còn partition là đơn vị lưu trữ và xử lý song song của luồng đó. Mỗi partition hoạt động như một nhật ký chỉ ghi nối tiếp (append-only log): bản ghi mới được thêm vào cuối log và được gán một offset trong partition. Cách tổ chức này giúp Kafka mở rộng thông lượng, giữ thứ tự trong phạm vi cần thiết và cho phép nhiều ứng dụng đọc lại dữ liệu theo tiến độ riêng.
+In Kafka, a topic is the named home for an event stream, while a partition is the unit of storage and parallel processing for that stream. Each partition operates as an append-only log: new records are added to the end of the log and assigned an offset within that partition. This organization allows Kafka to scale throughput, preserve ordering within the required scope, and let multiple applications read data independently at their own pace.
 
-Bài học đặt topic và partition vào bức tranh event streaming của Apache Kafka. Người học sẽ đi từ cấu trúc bản ghi, offset và segment đến cách producer chọn partition, consumer group chia tải, replication bảo vệ dữ liệu và retention quản lý vòng đời log. Cuối bài có các lệnh Kafka CLI và ví dụ Spring Kafka để quan sát trực tiếp.
+This lesson places topics and partitions within the broader picture of Apache Kafka event streaming. You will move from record structure, offsets, and segments to how producers select partitions, how consumer groups distribute workload, how replication protects data, and how retention manages log lifecycle. At the end of the lesson, Kafka CLI commands and Spring Kafka examples are provided for direct observation.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt topic, partition, record, offset và log segment.
-- Giải thích mô hình append-only log và phạm vi bảo đảm thứ tự của Kafka.
-- Chọn partition bằng key và hiểu ảnh hưởng của số partition đến ordering.
-- Mô tả cách consumer group phân chia partition và lưu offset đã xử lý.
-- Phân biệt partitioning với replication, hiểu leader, follower và ISR.
-- Cấu hình retention hoặc log compaction phù hợp với loại dữ liệu.
-- Tạo topic, kiểm tra partition và quan sát record bằng Kafka CLI/Spring Kafka.
+- Distinguish between a topic, partition, record, offset, and log segment.
+- Explain the append-only log model and the scope of Kafka's ordering guarantees.
+- Select partitions using keys and understand how the partition count affects ordering.
+- Describe how a consumer group distributes partitions and stores processed offsets.
+- Distinguish partitioning from replication, and understand leaders, followers, and ISRs.
+- Configure retention or log compaction suited to different types of data.
+- Create topics, inspect partitions, and observe records using Kafka CLI/Spring Kafka.
 
-## 1. Từ event stream đến topic
+## 1. From Event Stream to Topic
 
-Một hệ thống nghiệp vụ thường phát sinh các sự kiện như `OrderCreated`, `PaymentAuthorized`, `InventoryReserved` hoặc `ShipmentDispatched`. Kafka tiếp nhận các sự kiện này từ producer, lưu chúng trong topic và cho phép một hoặc nhiều ứng dụng consumer đọc độc lập.
+A business system typically generates events such as `OrderCreated`, `PaymentAuthorized`, `InventoryReserved`, or `ShipmentDispatched`. Kafka ingests these events from producers, stores them in topics, and allows one or more consumer applications to read them independently.
 
-Ví dụ, khi dịch vụ đơn hàng phát sự kiện `OrderCreated`, nhiều hệ thống có thể quan tâm cùng một sự kiện:
+For example, when the order service emits an `OrderCreated` event, multiple systems may be interested in the same event:
 
-- Dịch vụ thanh toán bắt đầu quy trình thu tiền.
-- Dịch vụ kho giữ hàng.
-- Dịch vụ phân tích cập nhật số liệu.
-- Dịch vụ thông báo gửi email hoặc push notification.
+- The payment service starts the payment collection process.
+- The inventory service reserves stock.
+- The analytics service updates metrics.
+- The notification service sends an email or push notification.
 
-Các consumer group này đọc cùng topic nhưng duy trì tiến độ riêng. Consumer của nhóm thanh toán không làm mất bản ghi mà nhóm phân tích cần đọc. Đây là một khác biệt quan trọng giữa event log và mô hình hàng đợi trong đó một thông điệp thường được một consumer trong nhóm nhận xử lý.
+These consumer groups read the same topic while maintaining their own progress. A consumer in the payment group does not remove records that the analytics group needs to read. This is an important difference between an event log and a queue model in which a message is typically received and processed by a single consumer in a group.
 
-### 1.1. Topic là gì?
+### 1.1. What Is a Topic?
 
-Topic là tên logic đại diện cho một luồng record cùng loại hoặc cùng mục đích. Ví dụ:
+A topic is a logical name representing a stream of records of the same type or purpose. For example:
 
-| Topic | Record điển hình | Consumer quan tâm |
+| Topic | Typical Records | Interested Consumers |
 |---|---|---|
-| `orders` | Đơn hàng được tạo, cập nhật hoặc hủy | Thanh toán, kho, phân tích |
-| `payments` | Thanh toán được yêu cầu, chấp nhận hoặc từ chối | Đơn hàng, đối soát |
-| `inventory-events` | Hàng được giữ, xuất hoặc nhập kho | Catalog, vận chuyển |
-| `user-activity` | Người dùng đăng nhập, xem sản phẩm | Phân tích, đề xuất |
+| `orders` | Order created, updated, or cancelled | Payments, inventory, analytics |
+| `payments` | Payment requested, authorized, or declined | Orders, reconciliation |
+| `inventory-events` | Stock reserved, issued, or received | Catalog, shipping |
+| `user-activity` | User logged in, viewed product | Analytics, recommendations |
 
-Topic tạo ranh giới logic cho việc phân quyền, cấu hình lưu trữ, retention và quản trị. Tuy nhiên, topic không phải một file duy nhất. Một topic được chia thành một hoặc nhiều partition để Kafka có thể phân phối dữ liệu và tải xử lý.
+A topic establishes a logical boundary for authorization, storage configuration, retention, and governance. However, a topic is not a single file. A topic is divided into one or more partitions so that Kafka can distribute data and processing load.
 
-### 1.2. Record gồm những gì?
+### 1.2. What Does a Record Contain?
 
-Một record Kafka có thể chứa các thành phần sau:
+A Kafka record can contain the following components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Key | Dùng để định tuyến record đến partition và hỗ trợ compaction theo key |
-| Value | Payload chính, thường là JSON, Avro, Protobuf hoặc dữ liệu nhị phân |
-| Headers | Metadata dạng key-value như correlation ID, trace ID hoặc loại sự kiện |
-| Timestamp | Thời điểm gắn với record theo cấu hình timestamp của producer hoặc broker |
-| Partition | Partition lưu record |
-| Offset | Vị trí của record trong partition đó |
+| Key | Used to route the record to a partition and support key-based compaction |
+| Value | Primary payload, commonly JSON, Avro, Protobuf, or binary data |
+| Headers | Key-value metadata such as correlation ID, trace ID, or event type |
+| Timestamp | Timestamp associated with the record according to producer or broker timestamp configuration |
+| Partition | The partition storing the record |
+| Offset | The position of the record within that partition |
 
-Key và value có thể là `null` tùy trường hợp. Ví dụ, tombstone trong compacted topic sử dụng key có value `null` để biểu thị việc xóa logic một khóa.
+Both key and value can be `null` depending on the use case. For example, a tombstone in a compacted topic uses a key with a `null` value to represent the logical deletion of a key.
 
-## 2. Partition và append-only log
+## 2. Partitions and the Append-Only Log
 
-### 2.1. Partition là một nhật ký có thứ tự
+### 2.1. A Partition Is an Ordered Log
 
-Mỗi partition là một chuỗi record được Kafka nối thêm vào cuối log. Khi broker nhận record mới cho partition, record được ghi vào vị trí tiếp theo và có offset tương ứng. Kafka không cập nhật record cũ tại chỗ theo cách một bảng cơ sở dữ liệu quan hệ thường làm.
+Each partition is a sequence of records that Kafka appends to the end of the log. When a broker receives a new record for a partition, the record is written at the next position and assigned the corresponding offset. Kafka does not update old records in place in the way a relational database table typically does.
 
 ```mermaid
 flowchart LR
@@ -86,20 +86,20 @@ flowchart LR
     end
 ```
 
-Trong ví dụ, topic `orders` có ba partition. Mỗi partition có dãy offset riêng bắt đầu từ vùng offset của partition đó. Offset `2` ở Partition 0 không có quan hệ thứ tự với offset `2` ở Partition 2. Kafka không cung cấp một offset toàn cục để sắp xếp mọi record trong topic.
+In this example, the `orders` topic has three partitions. Each partition has its own offset sequence starting from that partition's offset range. Offset `2` in Partition 0 has no ordering relationship with offset `2` in Partition 2. Kafka does not provide a global offset to order all records across a topic.
 
-Append-only có nghĩa là thao tác ghi thông thường thêm record mới vào cuối log. Cách ghi này giúp broker ghi dữ liệu tuần tự hiệu quả và consumer có thể đọc theo offset. Nó không có nghĩa mọi record đều được giữ vĩnh viễn: retention có thể xóa segment cũ và log compaction có thể loại bỏ phiên bản cũ của một key theo chính sách topic.
+Append-only means normal writes add new records to the end of the log. This write pattern allows the broker to write data sequentially and efficiently, and lets consumers read by offset. It does not mean every record is kept forever: retention can delete old segments, and log compaction can remove older versions of a key according to topic policy.
 
-### 2.2. Offset là vị trí trong một partition
+### 2.2. Offset Is a Position Within One Partition
 
-Offset là số định danh vị trí của record trong partition. Khi consumer đọc partition, nó dùng offset để biết vị trí tiếp theo cần lấy. Offset có các đặc điểm:
+An offset is the integer identifying a record's position in a partition. When a consumer reads a partition, it uses the offset to know the next position to fetch. Offsets have the following characteristics:
 
-- Chỉ duy nhất trong phạm vi một partition, không duy nhất trên toàn topic.
-- Không phải số thứ tự toàn cục giữa các partition.
-- Không nhất thiết bằng số lượng record hiện đang còn trong log, vì record cũ có thể đã bị retention hoặc compaction loại bỏ.
-- Là vị trí đọc, không phải bằng chứng rằng nghiệp vụ đã xử lý thành công record.
+- Unique only within a single partition, not unique across the entire topic.
+- Not a global sequence number across partitions.
+- Not necessarily equal to the number of records currently remaining in the log, because older records may have been removed by retention or compaction.
+- A read position, not proof that business processing of the record succeeded.
 
-Ví dụ một topic có hai partition:
+Consider a topic with two partitions:
 
 | Partition | Offset | Key | Value |
 |---|---:|---|---|
@@ -109,20 +109,20 @@ Ví dụ một topic có hai partition:
 | 1 | 0 | `customer-9` | `OrderCreated(1003)` |
 | 1 | 1 | `customer-9` | `OrderCancelled(1003)` |
 
-Có thể kết luận `OrderCreated(1001)` đứng trước `OrderPaid(1001)` trong Partition 0. Không thể dùng offset `2` của Partition 0 để kết luận record đó xảy ra trước hoặc sau offset `0` của Partition 1 nếu không có timestamp hoặc thông tin nghiệp vụ bổ sung.
+We can conclude that `OrderCreated(1001)` precedes `OrderPaid(1001)` in Partition 0. We cannot use offset `2` of Partition 0 to conclude that it occurred before or after offset `0` of Partition 1 without timestamps or additional business information.
 
-Kafka cũng có các khái niệm vị trí liên quan:
+Kafka also has related position concepts:
 
-- **Log end offset (LEO):** vị trí cuối log mà replica đã ghi nhận; đây là mốc tiếp theo mà record mới có thể được gán.
-- **High watermark:** ranh giới các record đã được replicate đủ điều kiện để consumer đọc theo cơ chế thông thường. Nó giúp tránh đọc dữ liệu chưa được xác nhận bền vững theo trạng thái replication.
-- **Consumer position:** vị trí tiếp theo mà consumer dự định đọc trong phiên hiện tại.
-- **Committed offset:** vị trí consumer group đã lưu để có thể tiếp tục sau khi consumer khởi động lại hoặc rebalance.
+- **Log end offset (LEO):** The end position of the log recorded by a replica; this is the next position that can be assigned to a new record.
+- **High watermark:** The boundary of records that have been replicated sufficiently to be eligible for standard consumers to read. It prevents reading data that has not yet been durably confirmed under the replication state.
+- **Consumer position:** The next position the consumer intends to read in the current session.
+- **Committed offset:** The position saved by a consumer group so it can resume after a consumer restart or rebalance.
 
-Consumer position có thể đi trước committed offset. Nếu ứng dụng dừng trước khi commit, record có thể được đọc lại sau đó. Vì vậy offset cần được quản lý cùng với thời điểm hoàn tất xử lý nghiệp vụ.
+The consumer position can move ahead of the committed offset. If the application stops before committing, records may be read again afterward. Therefore, offsets must be managed alongside the point at which business processing completes.
 
-### 2.3. Log segment và index
+### 2.3. Log Segments and Indexes
 
-Một partition không nhất thiết nằm trong một file khổng lồ. Kafka chia log thành các segment. Broker nối record vào segment đang hoạt động; khi đạt ngưỡng kích thước hoặc thời gian, segment được đóng và một segment mới được tạo.
+A partition does not necessarily reside in a single giant file. Kafka divides the log into segments. The broker appends records to the active segment; when a size or time threshold is reached, the segment is closed and a new segment is created.
 
 ```mermaid
 flowchart LR
@@ -132,24 +132,24 @@ flowchart LR
         S2[Active segment]
         S0 --> S1 --> S2
     end
-    S0 --- I0[Index offset/time]
-    S1 --- I1[Index offset/time]
-    S2 --- I2[Index offset/time]
+    S0 --- I0[Offset/time index]
+    S1 --- I1[Offset/time index]
+    S2 --- I2[Offset/time index]
 ```
 
-Các file index giúp broker định vị record nhanh hơn khi consumer yêu cầu một offset. Segment cũng là đơn vị quan trọng cho retention: khi một segment đủ cũ hoặc vượt chính sách dung lượng, Kafka có thể xóa toàn bộ segment đủ điều kiện thay vì sửa từng record bên trong.
+Index files help the broker locate records faster when a consumer requests an offset. Segments are also an important unit for retention: when a segment is old enough or exceeds the size policy, Kafka can delete the entire eligible segment rather than modifying individual records inside it.
 
-Việc chia segment giúp Kafka quản lý log lớn, phục hồi và dọn dữ liệu hiệu quả. Các ngưỡng như `segment.bytes`, `segment.ms`, `retention.ms` và `retention.bytes` ảnh hưởng đến cách log được chia và lưu giữ.
+Splitting into segments helps Kafka manage large logs, recover, and clean up data efficiently. Thresholds such as `segment.bytes`, `segment.ms`, `retention.ms`, and `retention.bytes` affect how logs are split and retained.
 
-## 3. Producer chọn partition như thế nào?
+## 3. How Does a Producer Choose a Partition?
 
-Producer gửi record đến topic. Nếu ứng dụng chỉ chỉ định topic, producer cần chọn partition đích. Cách chọn partition ảnh hưởng trực tiếp đến thứ tự, khả năng phân phối tải và locality của dữ liệu.
+A producer sends records to a topic. If the application only specifies the topic, the producer needs to select the target partition. How the partition is chosen directly affects ordering, load distribution, and data locality.
 
-### 3.1. Định tuyến theo key
+### 3.1. Key-Based Routing
 
-Khi record có key, partitioner mặc định thường băm key để chọn partition. Các record có cùng key sẽ đi đến cùng partition trong cùng cấu hình partitioner và số partition ổn định.
+When a record has a key, the default partitioner typically hashes the key to choose a partition. Records with the same key will go to the same partition under the same partitioner configuration and a stable partition count.
 
-Ví dụ với key là mã khách hàng:
+For example, using customer ID as the key:
 
 ```text
 key=customer-7, value=OrderCreated(1001)  -> Partition 0
@@ -160,53 +160,53 @@ key=customer-9, value=OrderCreated(1003)  -> Partition 1
 key=customer-9, value=OrderCancelled(1003) -> Partition 1
 ```
 
-Khi tất cả sự kiện của một khách hàng vào cùng partition, consumer có thể xử lý chúng theo thứ tự ghi trong partition đó. Đây là cách phổ biến để giữ ordering theo aggregate, tài khoản, đơn hàng hoặc thiết bị.
+When all events for a customer go to the same partition, a consumer can process them in the order they were written to that partition. This is the common way to preserve ordering per aggregate, account, order, or device.
 
-Chọn key cần dựa vào ranh giới thứ tự của nghiệp vụ. Nếu cần xử lý đúng thứ tự cho từng đơn hàng, `orderId` có thể phù hợp hơn `customerId`. Nếu cần cập nhật trạng thái theo từng tài khoản, `accountId` có thể là key tốt. Key có cardinality thấp hoặc một key phát sinh quá nhiều sự kiện có thể tạo partition nóng (hot partition).
+Key selection should be based on the business ordering boundary. If each order must be processed in order, `orderId` may be more appropriate than `customerId`. If state updates per account must be ordered, `accountId` may be a good key. A key with low cardinality or a single key generating too many events can create a hot partition.
 
-### 3.2. Record không có key
+### 3.2. Records Without a Key
 
-Nếu không có key, producer có thể phân phối record qua các partition để cân bằng tải. Các phiên bản Kafka client hiện đại thường sử dụng cơ chế sticky partitioning cho record không có key nhằm gom record theo batch trước khi chuyển sang partition khác, giúp tăng hiệu quả batching.
+If there is no key, the producer can distribute records across partitions to balance load. Modern Kafka client versions typically use sticky partitioning for keyless records to group records into batches before switching to another partition, improving batching efficiency.
 
-Khi không có key ổn định, ứng dụng không nên giả định các record liên quan sẽ luôn vào cùng partition. Nếu cần thứ tự theo một thực thể nghiệp vụ, hãy chọn key thể hiện đúng thực thể đó.
+Without a stable key, the application should not assume related records will always land in the same partition. If ordering per business entity is needed, choose a key that represents that entity.
 
-### 3.3. Chỉ định partition trực tiếp
+### 3.3. Specifying the Partition Directly
 
-Producer API cũng cho phép chỉ định partition trong record. Cách này hữu ích cho một số luồng được phân vùng trước, nhưng làm ứng dụng phụ thuộc vào cấu trúc partition. Chỉ nên dùng khi có lý do rõ ràng và có cơ chế quản lý phân phối dữ liệu.
+The Producer API also allows specifying the partition directly in the record. This approach is useful for certain pre-partitioned streams, but it couples the application to the partition layout. Only use it when there is a clear reason and a mechanism to manage data distribution.
 
-### 3.4. Thay đổi số partition ảnh hưởng đến key
+### 3.4. Changing the Partition Count Affects Keys
 
-Tăng số partition có thể tăng khả năng xử lý song song, nhưng cũng có thể làm thay đổi kết quả ánh xạ key sang partition. Các record mới của cùng key có thể được định tuyến sang partition khác với record cũ. Khi đó, hai partition không chia sẻ thứ tự với nhau.
+Increasing the partition count can increase parallel processing capacity, but it can also change the key-to-partition mapping. New records with the same key may be routed to a different partition than older records. In that case, the two partitions do not share ordering with each other.
 
-Ví dụ, trước khi mở rộng topic, `order-42` được ghi vào Partition 1. Sau khi tăng số partition, phép băm và số partition mới có thể đưa `order-42` sang Partition 4. Consumer đọc Partition 4 không có bảo đảm rằng nó sẽ xử lý sau mọi record cũ của `order-42` còn ở Partition 1.
+For example, before expanding the topic, `order-42` was written to Partition 1. After increasing the partition count, the hash and new partition count may route `order-42` to Partition 4. A consumer reading Partition 4 has no guarantee that it will process after all older records for `order-42` still in Partition 1.
 
-Vì vậy, tăng partition cần được xem là thay đổi thiết kế ordering, không chỉ là thao tác tăng hiệu năng. Nếu thứ tự theo key là yêu cầu cứng, hãy lập kế hoạch di chuyển hoặc dùng chiến lược partitioning ổn định phù hợp với vòng đời dữ liệu.
+Therefore, increasing partitions must be treated as an ordering design change, not just a performance-tuning operation. If key-based ordering is a strict requirement, plan a migration or use a stable partitioning strategy suited to the data lifecycle.
 
-## 4. Ordering: Kafka bảo đảm thứ tự ở đâu?
+## 4. Ordering: Where Does Kafka Guarantee Order?
 
-Kafka bảo đảm thứ tự record trong một partition theo thứ tự log. Kafka không cung cấp thứ tự tổng thể giữa nhiều partition của cùng topic.
+Kafka guarantees record ordering within a single partition according to log append order. Kafka does not provide a total order across multiple partitions of the same topic.
 
-| Phạm vi | Bảo đảm |
+| Scope | Guarantee |
 |---|---|
-| Một partition | Record được đọc theo thứ tự offset tăng dần |
-| Nhiều partition trong một topic | Không có thứ tự tổng thể giữa các partition |
-| Cùng key, số partition và partitioner ổn định | Record thường được đưa về cùng partition, do đó có thể giữ thứ tự trong partition đó |
-| Cùng key sau khi thay đổi số partition | Không mặc định giữ cùng partition giữa dữ liệu cũ và mới |
-| Nhiều consumer group | Mỗi group có tiến độ riêng; tốc độ xử lý giữa các group có thể khác nhau |
+| Single partition | Records are read in strictly increasing offset order |
+| Multiple partitions in one topic | No global ordering across partitions |
+| Same key, stable partition count and partitioner | Records are generally routed to the same partition, so order can be preserved within that partition |
+| Same key after changing partition count | Not guaranteed by default to stay on the same partition between old and new data |
+| Multiple consumer groups | Each group has its own progress; processing speed between groups can differ |
 
-Ordering ở tầng Kafka cũng không tự động bảo đảm thứ tự hoàn tất nghiệp vụ. Nếu ứng dụng xử lý bất đồng bộ nhiều record trong cùng partition, tác vụ hoàn tất có thể đảo thứ tự. Nếu yêu cầu xử lý tuần tự, cần cấu hình listener và logic ứng dụng phù hợp, tránh đưa các record cùng key vào nhiều luồng xử lý song song không có điều phối.
+Kafka-level ordering also does not automatically guarantee business-completion ordering. If an application processes multiple records from the same partition asynchronously, tasks may finish out of order. If sequential processing is required, configure listeners and application logic appropriately, avoiding dispatching records with the same key to multiple uncoordinated parallel threads.
 
-Một số cách giữ ordering:
+Several ways to preserve ordering:
 
-- Chọn key đại diện cho thực thể cần giữ thứ tự.
-- Đảm bảo các sự kiện của thực thể đó được ghi vào cùng partition.
-- Trong consumer, xử lý tuần tự theo partition hoặc theo key bằng cơ chế điều phối có kiểm soát.
-- Khi retry, tránh để sự kiện sau vượt qua sự kiện trước nếu nghiệp vụ không cho phép.
-- Đánh version hoặc sequence nghiệp vụ trong payload nếu cần phát hiện sự kiện đến sai thứ tự.
+- Choose a key representing the entity that needs ordering.
+- Ensure events for that entity are written to the same partition.
+- In the consumer, process sequentially per partition or per key using controlled coordination.
+- During retries, avoid letting later events overtake earlier events if the business rules forbid it.
+- Include a business version or sequence number in the payload if out-of-order events must be detected.
 
-## 5. Consumer group và khả năng xử lý song song
+## 5. Consumer Groups and Parallel Processing
 
-Consumer group là tập hợp consumer cùng phối hợp đọc topic và chia partition. Trong một consumer group, tại một thời điểm, một partition chỉ được gán cho tối đa một consumer. Một consumer có thể được gán nhiều partition.
+A consumer group is a set of consumers collaborating to read a topic and share its partitions. Within a consumer group, at any given time, a partition is assigned to at most one consumer. A single consumer can be assigned multiple partitions.
 
 ```mermaid
 flowchart TB
@@ -231,9 +231,9 @@ flowchart TB
     P5 --> C3
 ```
 
-Với sáu partition và ba consumer trong một group, mỗi consumer có thể nhận hai partition. Nếu group có tám consumer, ít nhất hai consumer sẽ không được gán partition và không có record để xử lý từ topic đó. Vì vậy số partition đặt giới hạn trên cho mức song song đọc của một consumer group đối với topic.
+With six partitions and three consumers in a group, each consumer can receive two partitions. If the group has eight consumers, at least two consumers will receive no partitions and have no records to process from that topic. Therefore, the partition count sets an upper bound on read parallelism for a single consumer group on that topic.
 
-Một topic có thể được đọc bởi nhiều consumer group độc lập:
+One topic can be read by multiple independent consumer groups:
 
 ```mermaid
 flowchart LR
@@ -243,38 +243,38 @@ flowchart LR
     T --> G3[Group: analytics-service]
 ```
 
-Mỗi group có offset riêng. Consumer của `payment-service` có thể đã đọc đến offset 900 trong khi `analytics-service` mới đọc đến offset 650. Một group đọc record không làm record biến mất khỏi group khác.
+Each group has its own offsets. Consumers in `payment-service` might have read up to offset 900 while `analytics-service` has only read up to offset 650. One group reading a record does not remove it for other groups.
 
 ### 5.1. Rebalance
 
-Khi consumer tham gia, rời khỏi group, mất heartbeat hoặc partition thay đổi, Kafka có thể thực hiện rebalance để phân phối lại partition. Trong quá trình rebalance, việc đọc hoặc xử lý có thể tạm gián đoạn tùy giao thức và cấu hình consumer.
+When a consumer joins or leaves a group, misses a heartbeat, or partitions change, Kafka may perform a rebalance to redistribute partitions. During a rebalance, reading or processing may pause temporarily depending on the protocol and consumer configuration.
 
-Rebalance thường xảy ra khi:
+Rebalances typically occur when:
 
-- Một instance consumer được triển khai thêm hoặc dừng.
-- Consumer bị lỗi hoặc không gửi heartbeat đúng hạn.
-- Topic được tăng số partition.
-- Subscription của group thay đổi.
+- A consumer instance is scaled up or stopped.
+- A consumer fails or does not send a heartbeat in time.
+- The topic's partition count is increased.
+- The group's subscription changes.
 
-Ứng dụng cần xử lý việc partition bị thu hồi và được gán lại. Không nên giữ tài nguyên gắn với partition mà không giải phóng khi consumer bị revoke. Với các consumer có xử lý lâu, hãy thiết kế poll loop, heartbeat, timeout và batch size phù hợp để tránh rebalance ngoài ý muốn.
+Applications need to handle partition revocation and reassignment. Do not hold onto partition-bound resources without releasing them when a consumer is revoked. For consumers with long processing times, design the poll loop, heartbeats, timeouts, and batch sizes appropriately to avoid unintended rebalances.
 
-### 5.2. Consumer offset và commit
+### 5.2. Consumer Offsets and Commits
 
-Consumer group lưu committed offset cho từng topic-partition. Offset này giúp group tiếp tục đọc sau khi restart hoặc rebalance.
+A consumer group stores the committed offset for each topic-partition. This offset allows the group to resume reading after a restart or rebalance.
 
-Giả sử consumer đã đọc offset `100`, `101`, `102`:
+Suppose a consumer has read offsets `100`, `101`, and `102`:
 
-- Nếu xử lý cả ba record thành công rồi commit vị trí tiếp theo là `103`, lần đọc sau có thể bắt đầu từ `103`.
-- Nếu commit `103` trước khi xử lý xong rồi ứng dụng bị dừng, record có thể bị bỏ qua khi khởi động lại.
-- Nếu xử lý xong nhưng chưa commit rồi ứng dụng bị dừng, record có thể được đọc lại.
+- If it successfully processes all three records and then commits the next position `103`, subsequent reads can start from `103`.
+- If it commits `103` before finishing processing and then crashes, records may be skipped on restart.
+- If it finishes processing without committing and then crashes, records may be read again.
 
-Vì thế, commit offset là một phần của thiết kế delivery semantics. Commit sau xử lý thường hỗ trợ at-least-once nhưng có thể tạo xử lý lặp; commit trước xử lý có nguy cơ mất xử lý. Muốn tránh tác động lặp, nghiệp vụ cần idempotency hoặc phối hợp transaction/outbox phù hợp.
+Therefore, committing offsets is part of delivery semantics design. Committing after processing generally supports at-least-once delivery but can cause duplicate processing; committing before processing risks losing processing. To avoid duplicate side effects, business logic requires idempotency or appropriate transaction/outbox coordination.
 
-## 6. Partition và replication: hai mục đích khác nhau
+## 6. Partitioning and Replication: Two Different Goals
 
-Partitioning chia dữ liệu thành các log để tăng khả năng mở rộng và xử lý song song. Replication tạo bản sao của mỗi partition trên nhiều broker để tăng khả năng chịu lỗi. Hai cơ chế bổ sung cho nhau nhưng không thay thế nhau.
+Partitioning splits data into multiple logs to increase scalability and parallel processing. Replication creates copies of each partition across multiple brokers to increase fault tolerance. The two mechanisms complement each other but do not replace each other.
 
-Ví dụ topic có ba partition và replication factor bằng ba:
+Example of a topic with three partitions and a replication factor of three:
 
 ```mermaid
 flowchart TB
@@ -295,30 +295,30 @@ flowchart TB
     end
 ```
 
-Mỗi partition có một leader xử lý request đọc/ghi thông thường và các follower sao chép dữ liệu từ leader. Các bản sao được phân bố trên broker khác nhau để giảm rủi ro khi một broker gặp sự cố. Kafka quản lý tập replica đồng bộ gọi là ISR (in-sync replicas).
+Each partition has one leader handling normal read/write requests and followers replicating data from the leader. Replicas are distributed across different brokers to reduce risk if a broker fails. Kafka tracks the set of synchronized replicas called the ISR (in-sync replicas).
 
-Một số khái niệm quan trọng:
+Key concepts:
 
-- **Replication factor:** số replica của mỗi partition. RF=3 nghĩa là mỗi partition có ba bản sao, thường đặt trên ba broker khác nhau.
-- **Leader:** replica đang nhận request ghi và điều phối việc đọc theo cấu hình.
-- **Follower:** replica sao chép log từ leader.
-- **ISR:** tập replica đang theo kịp leader theo tiêu chí đồng bộ của Kafka.
-- **`acks`:** mức xác nhận mà producer yêu cầu trước khi coi việc gửi thành công.
-- **`min.insync.replicas`:** số replica đồng bộ tối thiểu phải có để broker chấp nhận ghi khi producer dùng `acks=all`.
+- **Replication factor:** The number of replicas per partition. RF=3 means each partition has three copies, typically placed on three different brokers.
+- **Leader:** The replica accepting write requests and coordinating reads according to configuration.
+- **Follower:** A replica copying the log from the leader.
+- **ISR:** The set of replicas keeping up with the leader according to Kafka's synchronization criteria.
+- **`acks`:** The acknowledgment level required by the producer before considering a send successful.
+- **`min.insync.replicas`:** The minimum number of in-sync replicas required for the broker to accept writes when the producer uses `acks=all`.
 
-Ví dụ RF=3, `min.insync.replicas=2` và producer đặt `acks=all`: ghi chỉ được chấp nhận khi có đủ số ISR theo yêu cầu. Nếu ISR giảm xuống dưới hai, broker từ chối ghi để tránh xác nhận dữ liệu với mức replication thấp hơn chính sách. Điều này đánh đổi khả năng ghi liên tục khi lỗi lấy mức bảo vệ dữ liệu tốt hơn.
+For example, with RF=3, `min.insync.replicas=2`, and the producer set to `acks=all`: writes are accepted only when enough ISRs are available. If the ISR shrinks below two, the broker rejects writes to avoid acknowledging data with lower replication than the policy requires. This trades continuous write availability during failures for stronger data durability.
 
-Tăng replication factor không làm tăng số partition hay mức song song consumer. Ngược lại, tăng partition không tự tạo thêm bản sao dữ liệu. Khi thiết kế topic, hãy chọn số partition theo thông lượng và concurrency, chọn replication factor theo yêu cầu chịu lỗi.
+Increasing the replication factor does not increase the partition count or consumer parallelism. Conversely, increasing partitions does not automatically create more data copies. When designing a topic, choose the partition count for throughput and concurrency, and choose the replication factor for fault tolerance.
 
-## 7. Retention và log compaction
+## 7. Retention and Log Compaction
 
-Append-only log là mô hình ghi, còn retention và compaction quyết định dữ liệu cũ được giữ lại như thế nào. Kafka hỗ trợ các chính sách dọn log phổ biến:
+The append-only log is the write model, while retention and compaction determine how old data is kept. Kafka supports common log cleanup policies:
 
-### 7.1. Delete retention
+### 7.1. Delete Retention
 
-Với `cleanup.policy=delete`, Kafka giữ record theo thời gian hoặc dung lượng được cấu hình. Khi segment đủ điều kiện hết hạn, broker có thể xóa segment đó.
+With `cleanup.policy=delete`, Kafka retains records according to configured time or size limits. When a segment becomes eligible for expiration, the broker can delete that segment.
 
-Ví dụ:
+Example:
 
 ```properties
 cleanup.policy=delete
@@ -326,13 +326,13 @@ retention.ms=604800000
 retention.bytes=-1
 ```
 
-`604800000` mili giây tương đương bảy ngày. `retention.bytes=-1` nghĩa là không đặt giới hạn dung lượng theo cấu hình này. Thời điểm xóa thực tế còn phụ thuộc ranh giới segment và chu kỳ dọn log, nên không nên xem `retention.ms` là bộ hẹn giờ xóa chính xác từng record.
+`604800000` milliseconds equals seven days. `retention.bytes=-1` means no size limit is configured under this setting. Actual deletion timing also depends on segment boundaries and log cleanup cycles, so `retention.ms` should not be treated as an exact per-record expiration timer.
 
-### 7.2. Log compaction
+### 7.2. Log Compaction
 
-Với `cleanup.policy=compact`, Kafka giữ lại phiên bản mới nhất theo key trong log đã compact. Cách này hữu ích cho topic lưu trạng thái hiện tại như cấu hình thiết bị, hồ sơ khách hàng hoặc trạng thái tài khoản.
+With `cleanup.policy=compact`, Kafka retains the latest version per key in the compacted log. This is useful for topics storing current state such as device configurations, customer profiles, or account states.
 
-Ví dụ các record:
+Example records:
 
 | Offset | Key | Value |
 |---:|---|---|
@@ -341,27 +341,27 @@ Ví dụ các record:
 | 2 | `account-1` | `balance=130` |
 | 3 | `account-1` | `balance=120` |
 
-Sau compaction, Kafka có thể loại bỏ các phiên bản cũ của `account-1` và giữ phiên bản mới nhất `balance=120`, cùng record mới nhất của `account-2`. Compaction diễn ra nền và không nhất thiết xóa record cũ ngay khi record mới được ghi.
+After compaction, Kafka can remove older versions of `account-1` and keep the latest version `balance=120`, along with the latest record for `account-2`. Compaction runs in the background and does not necessarily delete older records immediately when a new record is written.
 
-Record có key và value `null` trong compacted topic được gọi là tombstone. Tombstone biểu thị việc xóa logic key đó; nó được giữ trong một khoảng thời gian cấu hình để consumer có cơ hội quan sát việc xóa, sau đó có thể bị loại bỏ bởi compaction.
+A record with a key and a `null` value in a compacted topic is called a tombstone. A tombstone represents the logical deletion of that key; it is retained for a configured period so consumers have an opportunity to observe the deletion, after which it can be removed by compaction.
 
-### 7.3. Kết hợp delete và compact
+### 7.3. Combining Delete and Compact
 
-Topic có thể cấu hình `cleanup.policy=compact,delete` để vừa compact theo key vừa giới hạn tuổi của dữ liệu. Lựa chọn chính sách phụ thuộc mục đích:
+A topic can be configured with `cleanup.policy=compact,delete` to both compact by key and bound data age. Policy choice depends on the purpose:
 
-| Nhu cầu | Chính sách thường phù hợp |
+| Need | Commonly Suitable Policy |
 |---|---|
-| Lưu lịch sử sự kiện trong một khoảng thời gian | `delete` |
-| Duy trì trạng thái mới nhất theo key | `compact` |
-| Duy trì trạng thái mới nhất nhưng vẫn giới hạn thời gian lưu | `compact,delete` |
+| Retain event history for a period of time | `delete` |
+| Maintain the latest state per key | `compact` |
+| Maintain the latest state while still bounding retention time | `compact,delete` |
 
-Không dùng compacted topic nếu nghiệp vụ cần giữ mọi phiên bản sự kiện như một audit log đầy đủ. Compaction có thể loại bỏ phiên bản cũ theo key.
+Do not use a compacted topic if business requirements demand retaining every event version as a complete audit log. Compaction can remove older versions by key.
 
-## 8. Thực hành với Kafka CLI
+## 8. Hands-On Practice with Kafka CLI
 
-Các ví dụ dưới đây giả định Kafka đang chạy và bootstrap endpoint là `localhost:9092`. Hãy thay bằng địa chỉ phù hợp với môi trường thực tế. Lệnh tạo topic với replication factor bằng ba yêu cầu cụm có ít nhất ba broker; nếu chỉ có một broker cho lab cục bộ, hãy đổi replication factor thành một.
+The examples below assume Kafka is running and the bootstrap endpoint is `localhost:9092`. Replace it with the address appropriate for your environment. Creating a topic with a replication factor of three requires a cluster with at least three brokers; if you only have one broker for a local lab, change the replication factor to one.
 
-### 8.1. Tạo và mô tả topic
+### 8.1. Create and Describe a Topic
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
@@ -369,16 +369,16 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
   --partitions 3 --replication-factor 3
 ```
 
-Xem cấu trúc topic:
+Inspect the topic structure:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
   --describe --topic orders
 ```
 
-Kết quả mô tả cho biết số partition, leader, replica và ISR của từng partition. Hãy quan sát partition được phân bố trên các broker như thế nào.
+The describe output shows the partition count, leader, replicas, and ISR for each partition. Observe how partitions are distributed across brokers.
 
-### 8.2. Gửi record có key
+### 8.2. Send Keyed Records
 
 ```bash
 kafka-console-producer.sh --bootstrap-server localhost:9092 \
@@ -387,7 +387,7 @@ kafka-console-producer.sh --bootstrap-server localhost:9092 \
   --property key.separator=:
 ```
 
-Nhập các dòng sau, mỗi dòng là một record:
+Enter the following lines, each representing one record:
 
 ```text
 order-1001:OrderCreated
@@ -397,9 +397,9 @@ order-1001:OrderPacked
 order-1002:OrderCancelled
 ```
 
-Producer tách phần trước dấu `:` làm key và phần sau làm value. Các record có key `order-1001` sẽ được định tuyến về cùng partition trong cấu hình partitioner và số partition không đổi.
+The producer splits the part before `:` as the key and the part after as the value. Records with key `order-1001` will be routed to the same partition while the partitioner configuration and partition count remain unchanged.
 
-### 8.3. Đọc record cùng partition và offset
+### 8.3. Read Records with Partition and Offset
 
 ```bash
 kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -409,13 +409,13 @@ kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --property print.offset=true
 ```
 
-Quan sát key, partition và offset được in ra. Các record của cùng key nên xuất hiện trong cùng partition. Thứ tự hiển thị khi consumer đọc đồng thời nhiều partition không phải thứ tự toàn cục của topic.
+Observe the printed key, partition, and offset. Records with the same key should appear in the same partition. The display order when a consumer reads multiple partitions concurrently is not a global order across the topic.
 
-Lưu ý `--from-beginning` thường chỉ có tác dụng khi group chưa có committed offset phù hợp. Nếu dùng lại một group đã commit, consumer sẽ tiếp tục theo offset đã lưu thay vì tự động quay về đầu log.
+Note that `--from-beginning` generally only applies when the group does not yet have an appropriate committed offset. If you reuse a group that already has commits, the consumer will resume from its saved offset instead of automatically rewinding to the start of the log.
 
-### 8.4. Kiểm tra consumer group
+### 8.4. Inspect a Consumer Group
 
-Chạy consumer với group có tên rõ ràng, sau đó mở terminal khác:
+Run a consumer with an explicit group name, then open another terminal:
 
 ```bash
 kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -430,16 +430,16 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group order-projection
 ```
 
-Lệnh hiển thị partition, current offset, log end offset và lag của group. Lag là chênh lệch giữa vị trí cuối log có thể đọc và tiến độ đã commit; đây là chỉ số hữu ích để theo dõi khả năng bắt kịp dữ liệu.
+The command displays each partition, current offset, log end offset, and group lag. Lag is the difference between the readable end of the log and committed progress; it is a useful metric for monitoring how well the consumer keeps up with data.
 
-### 8.5. Xem và thay đổi cấu hình topic
+### 8.5. View and Alter Topic Configurations
 
 ```bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
   --entity-type topics --entity-name orders --describe
 ```
 
-Ví dụ đặt retention bảy ngày:
+Example of setting a seven-day retention:
 
 ```bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -447,7 +447,7 @@ kafka-configs.sh --bootstrap-server localhost:9092 \
   --alter --add-config retention.ms=604800000
 ```
 
-Ví dụ bật compaction cho một topic trạng thái riêng:
+Example of enabling compaction for a separate state topic:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
@@ -456,15 +456,15 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
   --config cleanup.policy=compact
 ```
 
-Không nên bật compaction cho `orders` nếu yêu cầu là giữ mọi phiên bản sự kiện trong thời gian retention.
+Do not enable compaction on `orders` if the requirement is to retain every event version during the retention period.
 
-## 9. Tích hợp Spring Kafka
+## 9. Spring Kafka Integration
 
-Spring Kafka cung cấp `KafkaTemplate` cho producer và `@KafkaListener` cho consumer. Key trong record cần được chọn nhất quán với yêu cầu ordering của nghiệp vụ.
+Spring Kafka provides `KafkaTemplate` for producers and `@KafkaListener` for consumers. Record keys should be chosen consistently with business ordering requirements.
 
-### 9.1. Cấu hình ứng dụng
+### 9.1. Application Configuration
 
-Ví dụ cấu hình chuỗi đơn giản trong `application.yml`:
+Example simple string configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -480,9 +480,9 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 ```
 
-`auto-offset-reset=earliest` được dùng khi group chưa có committed offset hợp lệ. Nó không buộc consumer đã có offset phải quay về đầu topic.
+`auto-offset-reset=earliest` is used when the group does not yet have a valid committed offset. It does not force a consumer that already has offsets to rewind to the beginning of the topic.
 
-### 9.2. Gửi record với key là order ID
+### 9.2. Send Records with Order ID as Key
 
 ```java
 @Service
@@ -499,9 +499,9 @@ public class OrderEventPublisher {
 }
 ```
 
-Tham số thứ hai của `send` là key. Những sự kiện cùng `orderId` được định tuyến về cùng partition khi số partition và partitioner ổn định. Nếu dùng một key chung cho mọi đơn hàng, toàn bộ tải có thể dồn vào một partition; vì vậy hãy chọn key có độ phân tán phù hợp.
+The second parameter of `send` is the key. Events with the same `orderId` are routed to the same partition while the partition count and partitioner remain stable. If a single shared key is used for all orders, all load may concentrate onto one partition; therefore, choose a key with appropriate distribution.
 
-### 9.3. Đọc partition và offset trong consumer
+### 9.3. Read Partition and Offset in a Consumer
 
 ```java
 @Component
@@ -516,78 +516,78 @@ public class OrderEventConsumer {
             record.key(),
             record.value()
         );
-        // Thực hiện xử lý nghiệp vụ tại đây.
+        // Perform business processing here.
     }
 }
 ```
 
-`ConsumerRecord` cung cấp partition, offset, key và value để ứng dụng ghi log, theo dõi hoặc áp dụng logic nghiệp vụ. Trong ứng dụng thực tế, cần quyết định thời điểm commit offset dựa trên kết quả xử lý và chính sách retry; không nên xem việc callback được gọi là bằng chứng record đã hoàn tất nghiệp vụ.
+`ConsumerRecord` provides the partition, offset, key, and value so the application can log, trace, or apply business logic. In real applications, decide when to commit offsets based on processing outcomes and retry policies; do not treat callback invocation as proof that business processing of the record has completed.
 
-## 10. Cách chọn số partition
+## 10. How to Choose the Number of Partitions
 
-Số partition tác động đến khả năng xử lý song song, phân phối dữ liệu, tài nguyên broker và mức độ phức tạp khi vận hành. Không có một con số phù hợp cho mọi topic.
+The partition count impacts parallel processing, data distribution, broker resources, and operational complexity. There is no single number that fits every topic.
 
-Khi ước lượng, hãy xem xét:
+When estimating, consider:
 
-1. **Thông lượng producer:** số record/giây và kích thước trung bình mỗi record.
-2. **Thông lượng consumer:** một consumer xử lý được bao nhiêu record/giây với logic thực tế.
-3. **Mức song song mong muốn:** số consumer cần hoạt động đồng thời trong một group.
-4. **Ordering:** số lượng key và phạm vi thứ tự nghiệp vụ cần giữ.
-5. **Replication và dung lượng:** số bản sao nhân dung lượng lưu trữ và lưu lượng mạng.
-6. **Vận hành:** nhiều partition làm tăng metadata, file log, chi phí leader election và rebalance.
+1. **Producer throughput:** Records per second and average size per record.
+2. **Consumer throughput:** How many records per second one consumer can process with real business logic.
+3. **Desired parallelism:** Number of consumers needed concurrently in one group.
+4. **Ordering:** Number of keys and the scope of business ordering to preserve.
+5. **Replication and storage:** Replication factor multiplies storage usage and network traffic.
+6. **Operations:** Many partitions increase metadata, log files, leader election overhead, and rebalance cost.
 
-Ví dụ, nếu một consumer xử lý trung bình 500 record/giây và hệ thống cần đạt 2.000 record/giây cho một group, ước lượng ban đầu có thể cần ít nhất bốn partition nếu tải phân bố đều. Sau đó cần benchmark với kích thước record, batching, I/O, xử lý nghiệp vụ và replication thực tế.
+For example, if one consumer processes an average of 500 records/second and the system needs to reach 2,000 records/second for a group, an initial estimate might require at least four partitions if load is evenly distributed. Afterward, benchmark with real record sizes, batching, I/O, business processing, and replication.
 
-Phép ước lượng này chỉ là điểm khởi đầu. Nếu key phân bố lệch, một partition nóng có thể trở thành nút thắt dù tổng số partition đủ lớn. Hãy đo throughput và lag theo từng partition trước khi quyết định mở rộng.
+This estimate is only a starting point. If keys are skewed, a single hot partition can become a bottleneck even when the total partition count is large enough. Measure throughput and lag per partition before deciding to scale out.
 
-## 11. Lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Vấn đề | Hệ quả | Cách xử lý |
+| Issue | Consequence | Resolution |
 |---|---|---|
-| Nghĩ offset là số thứ tự toàn topic | Sắp xếp sai sự kiện giữa partition | So sánh offset chỉ trong cùng topic-partition; dùng timestamp hoặc sequence nghiệp vụ nếu cần đối chiếu rộng hơn |
-| Dùng key không phù hợp | Sự kiện liên quan bị tách partition hoặc tạo hot partition | Chọn key theo aggregate cần ordering và kiểm tra phân bố key |
-| Tăng partition mà không đánh giá ordering | Record mới của key có thể sang partition khác | Lập kế hoạch thay đổi partitioning và kiểm thử luồng sự kiện |
-| Tạo nhiều consumer hơn partition | Consumer dư không có partition để đọc | Chọn số consumer phù hợp với số partition và tải thực tế |
-| Nhầm partition với replica | Kỳ vọng tăng partition sẽ tăng khả năng chịu lỗi | Chọn partition cho concurrency; chọn replication factor cho fault tolerance |
-| Commit offset trước khi xử lý thành công | Có thể bỏ qua record khi ứng dụng lỗi | Commit sau xử lý hoặc dùng transaction/idempotency phù hợp |
-| Bật compaction cho event history | Phiên bản cũ có thể bị loại bỏ | Dùng `delete` cho lịch sử sự kiện cần giữ đầy đủ; dùng `compact` cho trạng thái theo key |
-| Chọn quá nhiều partition | Tăng chi phí tài nguyên và quản trị | Ước lượng theo thông lượng, consumer concurrency và benchmark |
+| Assuming offset is a topic-wide sequence | Misordering events across partitions | Compare offsets only within the same topic-partition; use timestamps or business sequence numbers if broader correlation is needed |
+| Using an unsuitable key | Related events split across partitions or create a hot partition | Choose the key based on the aggregate requiring ordering and verify key distribution |
+| Increasing partitions without evaluating ordering | New records for a key may go to a different partition | Plan partitioning changes and test the event flow |
+| Creating more consumers than partitions | Excess consumers have no partitions to read | Match consumer count to the partition count and actual load |
+| Confusing partitions with replicas | Expecting more partitions to increase fault tolerance | Choose partitions for concurrency; choose replication factor for fault tolerance |
+| Committing offsets before processing succeeds | Records may be skipped if the application crashes | Commit after processing or use appropriate transactions/idempotency |
+| Enabling compaction on event history | Older versions may be removed | Use `delete` for event histories requiring full retention; use `compact` for key-based state |
+| Choosing too many partitions | Increases resource and administrative overhead | Estimate from throughput, consumer concurrency, and benchmarks |
 
-## 12. Bài tập thực hành và câu hỏi tự kiểm tra
+## 12. Practice Exercises and Self-Check Questions
 
-### Bài tập 1: Quan sát partition và offset
+### Exercise 1: Observe Partitions and Offsets
 
-1. Tạo topic `orders-lab` có ba partition.
-2. Gửi ít nhất mười record, trong đó nhiều record dùng cùng key `order-1`.
-3. Đọc lại từ đầu và in key, partition, offset.
-4. Xác định các record của `order-1` nằm ở partition nào.
-5. Giải thích vì sao offset `5` ở Partition 0 không thể so sánh trực tiếp với offset `2` ở Partition 1.
+1. Create a topic `orders-lab` with three partitions.
+2. Send at least ten records, including multiple records using the same key `order-1`.
+3. Read from the beginning and print key, partition, and offset.
+4. Identify which partition contains the records for `order-1`.
+5. Explain why offset `5` in Partition 0 cannot be directly compared with offset `2` in Partition 1.
 
-### Bài tập 2: Consumer group và song song
+### Exercise 2: Consumer Groups and Parallelism
 
-1. Tạo topic có sáu partition.
-2. Khởi chạy ba consumer cùng group `lab-workers`.
-3. Kiểm tra assignment bằng log ứng dụng hoặc lệnh `kafka-consumer-groups.sh --describe`.
-4. Khởi chạy thêm consumer thứ tư rồi quan sát rebalance.
-5. Khởi chạy tổng cộng bảy consumer và xác định consumer nào không có partition.
+1. Create a topic with six partitions.
+2. Start three consumers in the same group `lab-workers`.
+3. Check the assignment via application logs or `kafka-consumer-groups.sh --describe`.
+4. Start a fourth consumer and observe the rebalance.
+5. Start a total of seven consumers and identify which consumer has no partition.
 
-### Bài tập 3: Retention và compaction
+### Exercise 3: Retention and Compaction
 
-1. Tạo topic `account-state` với `cleanup.policy=compact`.
-2. Gửi nhiều record có cùng key nhưng value khác nhau.
-3. Quan sát log trước và sau khi compaction có thời gian chạy.
-4. Gửi tombstone cho một key và tìm hiểu thời gian lưu tombstone.
-5. So sánh với topic `orders-lab` dùng `cleanup.policy=delete`.
+1. Create topic `account-state` with `cleanup.policy=compact`.
+2. Send multiple records with the same key but different values.
+3. Observe the log before and after compaction has had time to run.
+4. Send a tombstone for a key and look up how long tombstones are retained.
+5. Compare with topic `orders-lab` using `cleanup.policy=delete`.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Topic khác partition ở điểm nào?
-2. Vì sao offset không thể dùng làm thứ tự toàn cục của một topic có nhiều partition?
-3. Khi nào nên dùng `orderId` làm key? Khi nào `customerId` phù hợp hơn?
-4. Tại sao tăng số partition có thể ảnh hưởng ordering của một key?
-5. Một consumer group có thể có bao nhiêu consumer hoạt động đồng thời trên topic có sáu partition?
-6. Partitioning và replication giải quyết hai vấn đề nào khác nhau?
-7. Khi nào nên chọn `delete`, `compact` hoặc `compact,delete`?
-8. Vì sao committed offset không đồng nghĩa với nghiệp vụ đã xử lý thành công nếu ứng dụng commit sai thời điểm?
+1. How does a topic differ from a partition?
+2. Why cannot offsets be used as a global order for a multi-partition topic?
+3. When should `orderId` be used as the key? When is `customerId` more appropriate?
+4. Why can increasing the partition count affect ordering for a key?
+5. How many consumers in a single consumer group can actively process a topic with six partitions concurrently?
+6. Which two distinct problems do partitioning and replication solve?
+7. When should you choose `delete`, `compact`, or `compact,delete`?
+8. Why does a committed offset not equate to completed business processing if an application commits at the wrong time?
 
-Khi hiểu topic là luồng logic, partition là log có thứ tự và offset là vị trí trong từng log, người học có thể thiết kế key, mức song song, consumer group và chính sách lưu trữ phù hợp với yêu cầu của hệ thống event streaming.
+By understanding that a topic is a logical stream, a partition is an ordered log, and an offset is a position within each log, you can design keys, parallelism, consumer groups, and storage policies suited to your event streaming system's requirements.

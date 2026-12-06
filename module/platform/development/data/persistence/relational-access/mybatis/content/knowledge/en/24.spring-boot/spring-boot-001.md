@@ -1,132 +1,132 @@
-# Chọn phiên bản starter tương thích Spring Boot và JDK
+# Choosing a Starter Version Compatible with Spring Boot and JDK
 
-Chọn MyBatis Spring Boot Starter là chọn một bộ thư viện cùng hoạt động, không chỉ chọn một số phiên bản riêng lẻ. Starter phải tương thích với dòng Spring Boot của ứng dụng; các thư viện MyBatis-Spring bên dưới phải tương thích với Spring Framework; toàn bộ thành phần phải chạy được trên JDK dùng ở môi trường triển khai.
+Choosing the MyBatis Spring Boot Starter means choosing a set of libraries that work together, not just picking an individual version number. The starter must be compatible with the application's Spring Boot line; the underlying MyBatis-Spring libraries must be compatible with Spring Framework; and all components must run on the JDK used in the deployment environment.
 
-Cách chọn đáng tin cậy là xác định Spring Boot và JDK trước, đối chiếu ma trận tương thích của dòng starter cụ thể, rồi kiểm tra dependency graph và chạy một kiểm thử tích hợp. Không suy ra tương thích chỉ vì số major giống nhau hoặc vì quá trình tải dependency thành công.
+A reliable selection approach is to determine the Spring Boot version and JDK first, check the compatibility matrix for that specific starter line, and then inspect the dependency graph and run an integration test. Do not infer compatibility just because the major version numbers match or because dependency resolution succeeds.
 
-Bài học trình bày quy trình lựa chọn và kiểm chứng. Các giá trị như `BOOT_VERSION_DA_XAC_MINH` và `STARTER_VERSION_DA_XAC_MINH` trong ví dụ là chỗ cần thay bằng phiên bản đã được đối chiếu; chúng không phải tọa độ có thể tải từ repository. Bài không gán nhãn một phiên bản là mới nhất hoặc coi một ma trận chưa được xác minh là ma trận hiện hành.
+This lesson presents the selection and verification process. Values such as `BOOT_VERSION_DA_XAC_MINH` and `STARTER_VERSION_DA_XAC_MINH` in the examples are placeholders to be replaced with verified versions; they are not downloadable repository coordinates. This lesson does not label any version as the latest or treat an unverified matrix as current.
 
-## 1. Các lớp phiên bản trong một ứng dụng
+## 1. Version Layers in an Application
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Spring Boot] --> B[Spring Boot và bộ thư viện được quản lý]
+    A[Spring Boot Application] --> B[Spring Boot and managed library suite]
     A --> C[MyBatis Spring Boot Starter]
     C --> D[MyBatis Spring Boot Autoconfigure]
     C --> E[MyBatis-Spring]
     C --> F[MyBatis core]
     B --> G[Spring Framework]
     E --> G
-    B --> H[Datasource và hạ tầng JDBC]
+    B --> H[DataSource and JDBC infrastructure]
     H --> I[JDBC driver]
-    G --> J[JDK build và runtime]
+    G --> J[Build and runtime JDK]
     E --> J
     F --> J
     I --> J
 ```
 
-Mỗi lớp có một loại yêu cầu:
+Each layer has a different kind of requirement:
 
-| Thành phần | Điều cần đối chiếu |
+| Component | What to check |
 |---|---|
-| Spring Boot | JDK hỗ trợ, Spring Framework và cơ chế tự cấu hình đi kèm |
-| Starter MyBatis | Dòng Spring Boot được hỗ trợ, JDK tối thiểu, các dependency đi kèm |
-| MyBatis-Spring | Tương thích API và vòng đời tài nguyên với Spring Framework |
-| MyBatis core | Các API và hành vi mapper/executor được sử dụng |
-| JDBC driver | JDK, phiên bản hệ quản trị và các tính năng JDBC cần dùng |
-| Plugin build | JDK có thể dùng để chạy Maven/Gradle và plugin tương ứng |
+| Spring Boot | Supported JDK, bundled Spring Framework, and auto-configuration mechanism |
+| MyBatis Starter | Supported Spring Boot line, minimum JDK, and transitive dependencies |
+| MyBatis-Spring | API and resource lifecycle compatibility with Spring Framework |
+| MyBatis core | Mapper/executor APIs and behaviors used |
+| JDBC driver | JDK, database version, and required JDBC features |
+| Build plugins | JDK usable to run Maven/Gradle and the corresponding plugins |
 
-Một dự án có thể biên dịch được với một bộ dependency nhưng lỗi khi Spring khởi tạo context, khi scan mapper hoặc khi thực thi SQL. Vì vậy, việc chọn phiên bản phải được kiểm chứng ở nhiều mức.
+A project may compile with a set of dependencies yet fail when Spring initializes the context, scans mappers, or executes SQL. Therefore, version selection must be verified at multiple levels.
 
-## 2. Bắt đầu từ nền tảng của dự án
+## 2. Start from the Project's Foundation
 
-Với dự án đang tồn tại, ghi lại ít nhất:
+For an existing project, record at least:
 
 ```text
-Spring Boot đang dùng:
-JDK chạy build:
-Mức Java dùng để biên dịch mã ứng dụng:
-JDK trong image hoặc máy triển khai:
-Maven/Gradle và wrapper:
+Spring Boot in use:
+JDK running the build:
+Java level used to compile application code:
+JDK in the deployment image or host:
+Maven/Gradle and wrapper:
 JDBC driver:
-Các override thư viện Spring/MyBatis hiện có:
+Existing Spring/MyBatis library overrides:
 ```
 
-Không chỉ đọc `java.version` rồi kết luận JDK đã thống nhất. Giá trị đó có thể ảnh hưởng cấu hình compiler, nhưng JVM chạy IDE, Maven, Gradle daemon, test và ứng dụng triển khai vẫn có thể khác nhau.
+Do not just read `java.version` and conclude that the JDK is uniform. That value may affect compiler configuration, while the JVMs running the IDE, Maven, Gradle daemon, tests, and deployed application can still differ.
 
-Với dự án mới, hãy chọn dòng Spring Boot và JDK theo yêu cầu triển khai cùng chính sách hỗ trợ của tổ chức, sau đó chọn starter nằm trong vùng tương thích của bộ nền tảng đó. Không cần chọn starter trước rồi ép mọi thành phần khác chạy theo nó.
+For a new project, choose the Spring Boot line and JDK based on deployment requirements and your organization's support policy, then select a starter within the compatibility range of that baseline. You do not need to pick the starter first and force everything else to follow it.
 
-## 3. Cách sử dụng ma trận tương thích
+## 3. How to Use the Compatibility Matrix
 
-Đối với dòng starter đang xem xét, cần tìm thông tin tương thích từ tài liệu hoặc release notes chính thức của chính dòng đó. Các thông tin cần ghi lại:
+For the starter line under consideration, look up compatibility information in the official documentation or release notes of that exact line. Record the following details:
 
-1. Dòng và phạm vi Spring Boot được hỗ trợ.
-2. JDK tối thiểu và các yêu cầu liên quan.
-3. Dòng MyBatis-Spring được sử dụng.
-4. Thay đổi đáng chú ý về cấu hình, auto-configuration hoặc dependency.
-5. Những hạn chế hoặc bước chuyển đổi giữa các dòng major.
+1. Supported Spring Boot line and version range.
+2. Minimum JDK and related requirements.
+3. MyBatis-Spring line used.
+4. Notable changes in configuration, auto-configuration, or dependencies.
+5. Limitations or migration steps between major lines.
 
-Không coi một bảng dành cho dòng phát triển hiện tại là bằng chứng cho mọi bản phát hành cũ. Ngược lại, một ví dụ cũ từng chạy được cũng không chứng minh nó phù hợp với dòng Spring Boot đang nâng cấp.
+Do not treat a table for the current development line as proof for older releases. Conversely, an older example that once worked does not prove it fits the Spring Boot line you are upgrading to.
 
-Một bảng quyết định nên có dạng:
+A decision table should look like this:
 
-| Ràng buộc của ứng dụng | Yêu cầu đối với ứng viên starter |
+| Application constraint | Requirement for starter candidate |
 |---|---|
-| Dùng một phiên bản Boot cụ thể | Phiên bản đó nằm trong phạm vi hỗ trợ được công bố |
-| Runtime chỉ có một mức JDK nhất định | Starter và toàn bộ dependency không yêu cầu JDK cao hơn |
-| Có cấu hình datasource, mapper scan hoặc plugin riêng | Cơ chế tự cấu hình và API cần dùng vẫn tương thích |
-| Có một bộ kiểm thử tích hợp hiện có | Bộ phiên bản phải vượt qua kiểm thử đó |
-| Cần duy trì trong một khoảng thời gian | Chính sách hỗ trợ phải phù hợp với kế hoạch bảo trì |
+| Uses a specific Boot version | That version is within the published support range |
+| Runtime only provides a certain JDK level | Starter and all dependencies do not require a higher JDK |
+| Has custom datasource, mapper scan, or plugin config | Auto-configuration and required APIs remain compatible |
+| Has an existing integration test suite | The version set must pass those tests |
+| Needs maintenance over a period of time | Support policy aligns with the maintenance plan |
 
-Không chỉ nhìn tên file JAR. Một số artifact giữ nguyên tên qua nhiều dòng framework trong khi API bên trong đã thay đổi.
+Do not look only at JAR filenames. Some artifacts keep the same name across multiple framework lines while internal APIs have changed.
 
-## 4. Số major không phải quy tắc ánh xạ tổng quát
+## 4. Major Version Numbers Are Not a Universal Mapping Rule
 
-Có thể tồn tại các dòng starter được phát hành cho một thế hệ Spring Boot cụ thể, nhưng không nên xây dựng quy tắc kiểu:
+There may be starter lines released for a specific Spring Boot generation, but you should not establish a rule like:
 
 ```text
-major của starter phải bằng major của Spring Boot
+starter major must equal Spring Boot major
 ```
 
-Đây không phải một hợp đồng chung của Maven, Spring Boot hoặc MyBatis. Những dự án khác nhau có chu kỳ đánh số riêng; ngay trong một dòng major cũng có thể xuất hiện yêu cầu minor hoặc mức JDK mới cần xem xét.
+This is not a universal contract of Maven, Spring Boot, or MyBatis. Different projects have their own versioning cycles; even within a single major line, new minor requirements or JDK minimums can appear.
 
-Cũng không suy ra rằng một starter chạy trên Spring Boot minor A thì tự động được hỗ trợ trên mọi minor B về sau. Hãy xem phạm vi được công bố và kiểm tra bộ dependency thực sự được giải quyết.
+Likewise, do not infer that a starter running on Spring Boot minor A is automatically supported on every subsequent minor B. Check the published range and inspect the actually resolved dependencies.
 
-## 5. JDK tối thiểu, JDK build và mức bytecode
+## 5. Minimum JDK, Build JDK, and Bytecode Level
 
-Ba khái niệm thường bị gộp nhầm:
+Three concepts are often conflated:
 
-| Khái niệm | Ví dụ ý nghĩa |
+| Concept | Example meaning |
 |---|---|
-| JDK chạy công cụ build | JVM dùng để chạy Maven hoặc Gradle |
-| Mức `release`/target của mã ứng dụng | Mức API và bytecode mà compiler tạo cho source của ứng dụng |
-| JDK chạy ứng dụng | JVM phải tải được bytecode của ứng dụng và mọi dependency |
+| JDK running the build tool | JVM used to execute Maven or Gradle |
+| Application code `release`/target level | API level and bytecode generated by the compiler for application sources |
+| JDK running the application | JVM that must load bytecode of the application and all dependencies |
 
-Một số major version của class file:
+Some class file major versions:
 
-| Mức Java | Major version của class file |
+| Java level | Class file major version |
 |---|---:|
 | Java 8 | 52 |
 | Java 11 | 55 |
 | Java 17 | 61 |
 | Java 21 | 65 |
 
-Nếu một dependency được biên dịch thành bytecode Java 17, đặt mã ứng dụng biên dịch xuống Java 11 không làm JAR dependency đó tự biến thành Java 11. Chạy trên runtime không đủ mức có thể gây `UnsupportedClassVersionError`.
+If a dependency is compiled to Java 17 bytecode, setting application code compilation down to Java 11 does not turn that dependency JAR into Java 11. Running on an insufficient runtime can cause `UnsupportedClassVersionError`.
 
-Ví dụ lỗi có ý nghĩa tương tự:
+An example error with similar meaning:
 
 ```text
-Dependency dùng class file version 61
-Runtime chỉ nhận đến class file version 55
+Dependency uses class file version 61
+Runtime only supports up to class file version 55
 ```
 
-Đây là bất tương thích Java 17 với runtime Java 11, không phải lỗi XML mapper hay cấu hình datasource.
+This is a Java 17 vs. Java 11 runtime incompatibility, not an XML mapper or datasource configuration error.
 
-Cấu hình `--release` giúp kiểm soát mã do chính dự án biên dịch. Nó không thay thế việc kiểm tra yêu cầu JDK của thư viện bên ngoài.
+Configuring `--release` helps control code compiled by the project itself. It does not replace checking the JDK requirements of external libraries.
 
-## 6. Kiểm tra JDK thực tế trên từng đường chạy
+## 6. Check the Actual JDK on Each Execution Path
 
-Ví dụ lệnh trên Windows PowerShell:
+Example commands on Windows PowerShell:
 
 ```powershell
 java -version
@@ -134,27 +134,27 @@ javac -version
 .\mvnw.cmd -version
 ```
 
-Với Gradle:
+With Gradle:
 
 ```powershell
 .\gradlew.bat --version
 ```
 
-Đối chiếu:
+Cross-check:
 
-- `java` trên PATH có phải JVM ứng dụng sẽ dùng không?
-- Maven báo Java home nào?
-- Gradle daemon và Java toolchain đang dùng JDK nào?
-- IDE chạy test bằng JDK của project hay JDK riêng trong run configuration?
-- Container hoặc máy triển khai có cùng mức Java đã chọn không?
+- Is `java` on PATH the JVM the application will use?
+- Which Java home does Maven report?
+- Which JDK are the Gradle daemon and Java toolchain using?
+- Does the IDE run tests with the project JDK or a separate JDK in the run configuration?
+- Does the container or deployment host have the same selected Java level?
 
-Một toolchain có thể dùng JDK khác để biên dịch trong khi JVM chạy build vẫn là một phiên bản khác. Việc đó có thể hợp lệ nếu được cấu hình có chủ đích, nhưng phải bảo đảm tất cả mức đều đáp ứng yêu cầu của công cụ và thư viện.
+A toolchain can use a different JDK for compilation while the JVM running the build is another version. That can be valid if configured intentionally, provided all levels meet tool and library requirements.
 
-Nên dùng Maven Wrapper hoặc Gradle Wrapper để thống nhất công cụ build, đồng thời cấu hình JDK nhất quán trong CI. Wrapper không tự bảo đảm JDK của mọi môi trường giống nhau.
+Use the Maven Wrapper or Gradle Wrapper to standardize the build tool, and configure the JDK consistently in CI. The wrapper alone does not guarantee identical JDKs across environments.
 
-## 7. Khai báo starter trong Maven
+## 7. Declaring the Starter in Maven
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -201,28 +201,28 @@ Một cấu trúc minh họa:
 </project>
 ```
 
-Trong ví dụ, `17` là một lựa chọn Java minh họa, chỉ dùng khi cả Boot, starter, driver và môi trường triển khai đã được xác nhận phù hợp. Không coi con số này là yêu cầu cho mọi dòng starter hoặc mọi ứng dụng.
+In the example, `17` is an illustrative Java choice, used only when Boot, starter, driver, and deployment environment are all confirmed compatible. Do not treat this number as a requirement for every starter line or every application.
 
-Hai placeholder phiên bản phải được thay trước khi build. Tên version của parent được ghi trực tiếp trong ví dụ; không dựa vào một property tùy ý ở phần properties của chính POM để giải quyết parent trước khi Maven tải nó.
+Both version placeholders must be replaced before building. The parent version is written directly in the example; do not rely on an arbitrary property in the POM's own properties section to resolve the parent before Maven fetches it.
 
-Driver PostgreSQL chỉ là ví dụ. Ứng dụng dùng hệ quản trị khác cần driver tương ứng và kiểm tra yêu cầu tương thích riêng.
+The PostgreSQL driver is only an example. Applications using another database need the corresponding driver and its own compatibility check.
 
-## 8. BOM của Spring Boot không tự giải quyết mọi lựa chọn
+## 8. Spring Boot's BOM Does Not Solve Every Choice Automatically
 
-Spring Boot quản lý phiên bản của nhiều dependency thông qua parent/BOM. Nhưng không nên mặc định mọi starter bên thứ ba đều đã được Boot BOM quản lý.
+Spring Boot manages versions of many dependencies via its parent/BOM. However, do not assume every third-party starter is already managed by the Boot BOM.
 
-Cần kiểm tra effective POM hoặc dependency management thực tế để biết:
+Inspect the effective POM or actual dependency management to see:
 
-- Dependency nào đã có version được quản lý.
-- Version nào do dự án khai báo trực tiếp.
-- Version nào bị override bởi parent, BOM khác hoặc dependency management nội bộ.
+- Which dependencies already have managed versions.
+- Which versions are declared directly by the project.
+- Which versions are overridden by the parent, another BOM, or internal dependency management.
 
-Khai báo version cho starter ở một chỗ rõ ràng giúp việc nâng cấp có thể kiểm soát. Đồng thời, tránh thêm thủ công version cho MyBatis core hoặc MyBatis-Spring nếu starter đã cung cấp một bộ tương thích và dự án chưa có lý do được kiểm chứng để thay đổi.
+Declaring the starter version in one clear place keeps upgrades controllable. Also, avoid manually adding versions for MyBatis core or MyBatis-Spring if the starter already provides a compatible set and the project has no verified reason to change them.
 
-Ví dụ cần xem xét kỹ:
+An example requiring careful review:
 
 ```xml
-<!-- Không thêm các override như thế này chỉ vì muốn số phiên bản lớn hơn. -->
+<!-- Do not add overrides like this just to get a higher version number. -->
 <dependency>
     <groupId>org.mybatis</groupId>
     <artifactId>mybatis-spring</artifactId>
@@ -230,13 +230,13 @@ Ví dụ cần xem xét kỹ:
 </dependency>
 ```
 
-Một override có thể làm starter được chọn đúng nhưng runtime lại dùng một thư viện tích hợp Spring khác với bộ đã được kiểm chứng.
+An override can leave the right starter selected while runtime uses a Spring integration library different from the verified set.
 
-Nếu bắt buộc override để sửa một vấn đề cụ thể, hãy ghi rõ lý do, phạm vi tương thích và kết quả kiểm thử. Đừng coi việc dependency tree chỉ còn một version là bằng chứng đầy đủ cho tương thích API.
+If an override is strictly required to fix a specific issue, document the reason, compatibility scope, and test results. Do not treat a single version in the dependency tree as sufficient proof of API compatibility.
 
-## 9. Kiểm tra dependency graph Maven
+## 9. Inspecting the Maven Dependency Graph
 
-Các lệnh minh họa:
+Illustrative commands:
 
 ```powershell
 .\mvnw.cmd dependency:tree "-Dincludes=org.mybatis:*,org.mybatis.spring.boot:*,org.springframework:*,org.springframework.boot:*"
@@ -246,9 +246,9 @@ Các lệnh minh họa:
 .\mvnw.cmd help:effective-pom
 ```
 
-Cần xem phiên bản được **chọn thực sự**, không chỉ phiên bản viết trong file POM đầu tiên mở ra. Maven có thể loại một ứng viên do xung đột hoặc thay version theo dependency management.
+Check the **actually resolved** versions, not just the version written in the first POM file opened. Maven can omit a candidate due to conflicts or alter versions via dependency management.
 
-Các artifact đáng chú ý:
+Notable artifacts:
 
 ```text
 org.mybatis.spring.boot:mybatis-spring-boot-starter
@@ -261,13 +261,13 @@ org.springframework:spring-jdbc
 org.springframework:spring-tx
 ```
 
-Bộ Spring Framework cũng phải thống nhất theo cơ chế quản lý đã chọn. Không chỉ sửa riêng một JAR Spring để một lỗi linkage tạm biến mất rồi bỏ qua các JAR còn lại.
+The Spring Framework suite must also be consistent under the chosen management mechanism. Do not patch a single Spring JAR just to make a linkage error temporarily disappear while ignoring the remaining JARs.
 
-Nếu dùng parent/BOM nội bộ, kiểm tra cả những override ẩn ở tầng đó. Phiên bản starter đúng trong module con chưa chắc tạo ra bộ runtime đúng.
+If using an internal parent/BOM, check for hidden overrides at that layer as well. The right starter version in a child module does not guarantee the right runtime set.
 
-## 10. Cấu hình Gradle theo cùng nguyên tắc
+## 10. Configuring Gradle by the Same Principles
 
-Ví dụ Kotlin DSL sau là đoạn dependency minh họa; dự án cần có Java plugin và cơ chế quản lý dependency Spring Boot phù hợp:
+The following Kotlin DSL snippet illustrates dependencies; the project needs the Java plugin and appropriate Spring Boot dependency management:
 
 ```kotlin
 val mybatisStarterVersion = "STARTER_VERSION_DA_XAC_MINH"
@@ -287,9 +287,9 @@ dependencies {
 }
 ```
 
-Các dependency không ghi version trong đoạn này cần được quản lý bởi platform/BOM hoặc cơ chế dependency management đã cấu hình. Đoạn trích không tự cung cấp toàn bộ cấu hình build.
+Dependencies without a version in this snippet must be managed by a platform/BOM or configured dependency management mechanism. The snippet does not provide the complete build configuration by itself.
 
-Kiểm tra runtime graph:
+Inspect the runtime graph:
 
 ```powershell
 .\gradlew.bat dependencies --configuration runtimeClasspath
@@ -299,92 +299,92 @@ Kiểm tra runtime graph:
 .\gradlew.bat dependencyInsight --dependency mybatis-spring --configuration runtimeClasspath
 ```
 
-`dependencyInsight` giúp xác định vì sao một version được chọn hoặc bị thay thế. Nếu dự án dùng version catalog, dependency constraints hoặc resolution strategy, cần kiểm tra các nguồn đó cùng với khai báo trực tiếp.
+`dependencyInsight` helps identify why a version was selected or replaced. If the project uses version catalogs, dependency constraints, or a resolution strategy, inspect those sources alongside direct declarations.
 
-Một thư viện chỉ xuất hiện ở test classpath có thể khiến test chạy được nhưng artifact triển khai thiếu lớp cần thiết. Hãy kiểm tra đúng classpath của runtime, không chỉ classpath của test hoặc IDE.
+A library present only on the test classpath can allow tests to pass while the deployable artifact lacks the required class. Always inspect the runtime classpath, not just the test or IDE classpath.
 
-## 11. Dấu hiệu bất tương thích thường gặp
+## 11. Common Signs of Incompatibility
 
-| Lỗi hoặc hiện tượng | Hướng kiểm tra |
+| Error or symptom | What to check |
 |---|---|
-| `UnsupportedClassVersionError` | JDK runtime thấp hơn bytecode của một thành phần |
-| `NoSuchMethodError` | Runtime có lớp nhưng API nhị phân khác với lúc biên dịch; thường liên quan version bị trộn |
-| `NoClassDefFoundError` hoặc `ClassNotFoundException` | Thiếu dependency, sai scope, bị exclude hoặc không tương thích dòng framework |
-| Lỗi khi đăng ký mapper/bean factory | Tương thích giữa MyBatis-Spring, Spring Framework và cơ chế đăng ký bean |
-| Không tạo được `SqlSessionFactory` | Có thể là cấu hình datasource/XML; không tự kết luận do version |
-| Lỗi liên quan `javax.*` và `jakarta.*` | Kiểm tra thế hệ API/framework và dependency đang dùng; không sửa bằng thay tên package hàng loạt |
-| Chạy trong IDE nhưng lỗi ở container | Khác JDK, classpath, artifact đóng gói hoặc cấu hình môi trường |
+| `UnsupportedClassVersionError` | Runtime JDK is lower than a component's bytecode |
+| `NoSuchMethodError` | Runtime has the class, but binary API differs from compile time; often mixed versions |
+| `NoClassDefFoundError` or `ClassNotFoundException` | Missing dependency, wrong scope, excluded artifact, or framework line incompatibility |
+| Error registering mapper/bean factory | Compatibility between MyBatis-Spring, Spring Framework, and bean registration |
+| Cannot create `SqlSessionFactory` | Could be datasource/XML configuration; do not automatically blame versions |
+| Errors involving `javax.*` and `jakarta.*` | Check API/framework generation and dependencies in use; do not fix via bulk package renaming |
+| Works in IDE but fails in container | Different JDK, classpath, packaged artifact, or environment config |
 
-Không bắt đầu bằng cách thêm hàng loạt JAR hoặc đổi version ngẫu nhiên. Hãy đọc nguyên nhân gốc, xác định lớp thiếu hoặc phương thức không khớp, rồi lần theo dependency graph của artifact triển khai thật.
+Do not start by adding JARs in bulk or changing versions at random. Read the root cause, identify the missing class or mismatched method, and trace the dependency graph of the actual deployable artifact.
 
-Cũng không quy mọi lỗi khởi động cho starter. Sai XML mapper, namespace, driver hoặc URL datasource vẫn có thể xảy ra với một bộ phiên bản hoàn toàn tương thích.
+Also, do not attribute every startup failure to the starter. Incorrect XML mappers, namespaces, drivers, or datasource URLs can still occur with a completely compatible version set.
 
-## 12. Kiểm thử tương thích phải vượt quá bước biên dịch
+## 12. Compatibility Testing Must Go Beyond Compilation
 
-Sau khi chọn bộ phiên bản, cần một chuỗi kiểm chứng có ý nghĩa:
+After selecting the version set, run a meaningful verification sequence:
 
-1. **Giải quyết dependency:** không có override ngoài dự kiến hoặc artifact thiếu.
-2. **Biên dịch:** mã ứng dụng và plugin chạy được trên JDK build đã chọn.
-3. **Khởi động context:** datasource, factory, template và mapper bean được tạo.
-4. **Thực thi mapper:** chạy một truy vấn thật có tham số và ánh xạ kết quả.
-5. **Giao dịch:** kiểm tra nhiều thao tác cùng rollback khi có lỗi.
-6. **Đóng gói và chạy:** artifact triển khai hoạt động trên đúng JDK runtime.
+1. **Dependency resolution:** no unexpected overrides or missing artifacts.
+2. **Compilation:** application code and plugins run on the chosen build JDK.
+3. **Context startup:** datasource, factory, template, and mapper beans are created.
+4. **Mapper execution:** run a real parameterized query with result mapping.
+5. **Transactions:** verify multiple operations along with rollback on error.
+6. **Packaging and execution:** the deployable artifact runs on the target runtime JDK.
 
-Nếu ứng dụng dùng các tính năng cụ thể, kiểm tra thêm chính các tính năng đó:
+If the application uses specific features, test those features as well:
 
 - Generated keys.
-- TypeHandler riêng.
-- SQL động và ánh xạ quan hệ.
-- BATCH executor.
-- Cache cấp hai.
-- Nhiều datasource hoặc factory.
+- Custom TypeHandlers.
+- Dynamic SQL and association/collection mappings.
+- `BATCH` executor.
+- Second-level cache.
+- Multiple datasources or factories.
 
-Một test `contextLoads` trống có thể chưa thực thi mapper và chưa phát hiện lỗi linkage ở đường truy cập dữ liệu. Ngược lại, chỉ unit test service với mock mapper không kiểm tra được bộ thư viện tích hợp.
+An empty `contextLoads` test may not execute any mapper and may miss linkage errors on the data access path. Conversely, unit-testing services with mocked mappers does not test the integration library suite.
 
-Không cần mở rộng thành mọi phép thử có thể có cho một thay đổi nhỏ. Hãy ưu tiên các đường MyBatis mà ứng dụng thực sự sử dụng và các điểm thay đổi được release notes nêu ra.
+You do not need to expand into every conceivable test for a small change. Prioritize the MyBatis paths the application actually uses and the changes highlighted in release notes.
 
-## 13. Nâng cấp theo từng bước có thể đánh giá
+## 13. Upgrading in Evaluable Steps
 
-Một trình tự dễ kiểm soát:
+A controllable sequence:
 
 ```text
-Chụp lại bộ phiên bản đang chạy
-    -> chọn Boot/JDK mục tiêu
-    -> chọn starter trong vùng tương thích
-    -> gỡ các override không còn cần
-    -> kiểm tra dependency graph
-    -> chạy kiểm thử liên quan
-    -> chạy artifact trên runtime mục tiêu
+Snapshot the currently running version set
+    -> choose target Boot/JDK
+    -> choose starter within compatibility range
+    -> remove overrides no longer needed
+    -> inspect dependency graph
+    -> run relevant tests
+    -> run artifact on target runtime
 ```
 
-Không nâng đồng thời Boot, JDK, driver, plugin SQL, cấu trúc mapper và logic nghiệp vụ nếu không cần. Khi thay nhiều yếu tố cùng lúc, rất khó xác định nguồn lỗi hoặc đánh giá rollback.
+Do not upgrade Boot, JDK, driver, SQL plugins, mapper structure, and business logic simultaneously if avoidable. When many factors change at once, isolating root causes or evaluating rollback becomes very hard.
 
-Nếu nâng qua thế hệ framework lớn, hãy xem đó là một thay đổi nền tảng: đọc hướng dẫn chuyển đổi liên quan, xem thay đổi API và kiểm tra các thành phần tích hợp quanh MyBatis. Chỉ đổi một dòng version starter không luôn đủ.
+When upgrading across a major framework generation, treat it as a foundational change: read the relevant migration guides, review API changes, and inspect integration components around MyBatis. Changing a single starter version line is not always enough.
 
-Bản patch mới hơn trong một dòng là ứng viên để đánh giá, không phải bằng chứng rằng mọi override hoặc plugin hiện có đều tiếp tục tương thích. Tình trạng hỗ trợ và khuyến cáo bảo mật cần được kiểm tra tại thời điểm nâng cấp, không sao chép nguyên từ một bài học cố định.
+A newer patch release in a line is a candidate for evaluation, not proof that every existing override or plugin remains compatible. Support status and security advisories must be checked at upgrade time, not copied verbatim from a static lesson.
 
-## 14. Lưu quyết định phiên bản để lần sau không phải đoán lại
+## 14. Record Version Decisions So You Do Not Have to Guess Next Time
 
-Nên ghi lại một bản quyết định ngắn cùng cấu hình build hoặc tài liệu bảo trì:
+Keep a short decision record alongside the build configuration or maintenance docs:
 
 ```text
-Spring Boot đã chọn:
-MyBatis starter đã chọn:
-MyBatis-Spring thực tế trong runtime graph:
-MyBatis core thực tế trong runtime graph:
-JDK build và runtime:
+Selected Spring Boot:
+Selected MyBatis starter:
+Actual MyBatis-Spring in runtime graph:
+Actual MyBatis core in runtime graph:
+Build and runtime JDK:
 Driver:
-Nguồn tương thích đã đối chiếu và ngày đối chiếu:
-Override có chủ đích:
-Các kiểm thử đã chạy:
+Compatibility source checked and check date:
+Intentional overrides:
+Tests executed:
 ```
 
-Các giá trị này mô tả bộ dependency đã được kiểm chứng, không chỉ mong muốn trong POM. Khi CI hoặc môi trường triển khai thay JDK, quyết định cần được xem lại ngay cả khi starter chưa đổi.
+These values describe the verified dependency set, not merely intentions in the POM. Whenever CI or the deployment environment changes the JDK, the decision should be reviewed even if the starter has not changed.
 
-Có thể bổ sung kiểm tra build để yêu cầu mức Java phù hợp, phát hiện dependency ngoài phạm vi hoặc khóa phiên bản được giải quyết. Những cơ chế đó giúp giảm sai lệch môi trường, nhưng vẫn không thay thế kiểm thử tích hợp và việc đối chiếu hỗ trợ chính thức.
+Build checks can be added to enforce the appropriate Java level, detect out-of-range dependencies, or lock resolved versions. Those mechanisms reduce environment drift, though they still do not replace integration testing and checking official support.
 
-## 15. Quy tắc lựa chọn cần giữ
+## 15. Selection Rules to Keep
 
-Hãy chọn một bộ Spring Boot, starter, JDK và driver có vùng tương thích rõ ràng, rồi kiểm tra đúng bộ thư viện runtime mà công cụ build đã giải quyết. Giữ version ở nơi dễ quản lý, hạn chế override riêng từng thư viện nền tảng và chạy ít nhất một đường mapper cùng một đường giao dịch thật.
+Choose a Spring Boot, starter, JDK, and driver set with a clear compatibility range, then verify the exact runtime libraries resolved by the build tool. Keep versions in a manageable place, limit per-library overrides of core libraries, and exercise at least one real mapper path and one real transaction path.
 
-Một cấu hình tương thích phải giải thích được vì sao phiên bản starter phù hợp với Boot, vì sao mọi dependency chạy được trên JDK triển khai và bằng chứng nào cho thấy ứng dụng hoạt động với bộ đó. Chọn được số phiên bản chỉ là bước đầu; khóa và kiểm chứng bộ phiên bản mới là kết quả cần đạt.
+A compatible configuration should be able to explain why the starter version fits Boot, why every dependency runs on the deployment JDK, and what evidence shows the application works with that set. Picking a version number is only the first step; locking and verifying the version set is the goal.

@@ -1,65 +1,65 @@
-# Kiểm soát phụ thuộc SDK, quyền truy cập và vòng đời tài nguyên thử nghiệm
+# Controlling SDK Dependencies, Access Permissions, and Lab Resource Lifecycles
 
-Khi dùng Ansible để quản lý cloud hoặc container, một playbook có thể đúng cú pháp nhưng vẫn thất bại vì **thiếu Python SDK trên máy thực thi module**, **collection không tương thích**, **tài khoản không đủ quyền**, **nhầm cloud account hoặc Kubernetes context**, hoặc **tài nguyên thử nghiệm chưa được dọn dẹp**. Các lỗi này thường không liên quan trực tiếp đến cú pháp YAML; chúng xuất hiện ở ranh giới giữa môi trường chạy automation và API của nền tảng.
+When using Ansible to manage clouds or containers, a playbook can be syntactically valid yet still fail due to **a missing Python SDK on the module execution machine**, **incompatible collection versions**, **insufficient account permissions**, **the wrong cloud account or Kubernetes context**, or **uncleaned lab resources**. These failures rarely stem from YAML syntax; they occur at the boundary between the automation runtime and platform APIs.
 
-Bài học thuộc chương **Cloud và container** của module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. Mục tiêu là vận dụng inventory, playbook, module, biến Jinja2, roles/collections, Vault và các bước kiểm tra trước thay đổi để tạo một quy trình có thể lặp lại, có giới hạn quyền và quản lý trọn vòng đời tài nguyên lab.
+This lesson belongs to the **Cloud and Containers** chapter of module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. The goal is to apply inventories, playbooks, modules, Jinja2 variables, roles/collections, Vault, and pre-change checks to establish a repeatable, least-privilege workflow managing the full lifecycle of lab resources.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-1. Xác định **Ansible module chạy trên máy nào**, SDK hoặc thư viện nào cần được cài ở đó.
-2. Cố định và xác minh các phiên bản **ansible-core, collections, Python SDK** trước khi thực thi.
-3. Kiểm tra **danh tính, phạm vi tài khoản/project/cluster, namespace và quyền tối thiểu**.
-4. Tạo, kiểm tra và xóa **tài nguyên thử nghiệm có định danh**, không tác động nhầm dữ liệu sản xuất.
-5. Thu thập bằng chứng **preflight, post-check và cleanup**, đồng thời kiểm soát secrets, chi phí, quota và tài nguyên tồn đọng.
+1. Identify **which machine runs each Ansible module** and which SDKs or libraries must be installed there.
+2. Pin and verify **ansible-core, collections, and Python SDK** versions before execution.
+3. Verify **identity, account/project/cluster scope, namespace, and least-privilege permissions**.
+4. Create, verify, and delete **labeled lab resources** without impacting production data.
+5. Collect **preflight, post-check, and cleanup** evidence while controlling secrets, costs, quotas, and orphaned resources.
 
-## 1. Ba lớp thường gây lỗi khi tự động hóa cloud/container
+## 1. Three Common Failure Layers in Cloud/Container Automation
 
-Một bước gọi API cloud qua Ansible thường trải qua nhiều lớp:
+Calling a cloud API via Ansible passes through multiple layers:
 
 ~~~mermaid
 flowchart LR
-    A[Playbook và inventory] --> B[Ansible collection / module]
-    B --> C[Python SDK hoặc HTTP/API client]
-    C --> D[Credential và API endpoint]
-    D --> E[Cloud, Kubernetes hoặc Docker]
-    E --> F[Tài nguyên được quản lý]
+    A[Playbook and inventory] --> B[Ansible collection / module]
+    B --> C[Python SDK or HTTP/API client]
+    C --> D[Credentials and API endpoint]
+    D --> E[Cloud, Kubernetes, or Docker]
+    E --> F[Managed resource]
 ~~~
 
-Mỗi lớp có một kiểu lỗi và cách xác minh riêng:
+Each layer has distinct failure modes and verification steps:
 
-| Lớp | Ví dụ | Dấu hiệu lỗi điển hình | Cách kiểm tra |
+| Layer | Examples | Typical Error Signals | How to Verify |
 | --- | --- | --- | --- |
-| Ansible | **ansible-core**, Python interpreter | Không tìm thấy module, interpreter sai | **ansible-playbook --version**, inventory |
-| Collection | **amazon.aws**, **kubernetes.core**, **community.docker** | Không phân giải FQCN, tham số không hỗ trợ | **ansible-galaxy collection list**, **ansible-doc** |
-| SDK/API client | **boto3/botocore**, Python **kubernetes** | **ModuleNotFoundError**, xung đột phiên bản | **python -m pip show**, tài liệu module |
-| Xác thực | Cloud identity, kubeconfig, Docker socket | Unauthorized, AccessDenied, 401/403 | Kiểm tra identity và API read-only |
-| Phân quyền | IAM, Kubernetes RBAC, quyền socket | Đọc được nhưng không tạo/xóa được | Kiểm tra từng action/resource cần thiết |
-| Đích thực thi | Cloud account, region, cluster/context | Tạo nhầm môi trường | Đối chiếu account/context/region trước khi ghi |
-| Vòng đời | Owner, TTL, cleanup | Resource tồn đọng, phát sinh phí, vướng quota | Inventory/tag/label, kiểm tra sau xóa |
+| Ansible | **ansible-core**, Python interpreter | Module not found, wrong interpreter | **ansible-playbook --version**, inventory |
+| Collection | **amazon.aws**, **kubernetes.core**, **community.docker** | Cannot resolve FQCN, unsupported option | **ansible-galaxy collection list**, **ansible-doc** |
+| SDK/API client | **boto3/botocore**, Python **kubernetes** | **ModuleNotFoundError**, version conflicts | **python -m pip show**, module docs |
+| Authentication | Cloud identity, kubeconfig, Docker socket | Unauthorized, AccessDenied, 401/403 | Verify identity and read-only API call |
+| Authorization | IAM, Kubernetes RBAC, socket rights | Can read but cannot create/delete | Verify each required action/resource |
+| Execution target | Cloud account, region, cluster/context | Created in wrong environment | Cross-check account/context/region before writes |
+| Lifecycle | Owner, TTL, cleanup | Orphaned resources, billing, quota limits | Inventory/tags/labels, post-delete checks |
 
-**Không gộp tất cả lỗi thành “thiếu SDK”.** Một SDK đã cài đúng vẫn nhận 403 nếu tài khoản thiếu quyền; một tài khoản có quyền tạo resource vẫn nguy hiểm khi playbook chọn nhầm cluster hoặc region.
+**Do not lump every error into "missing SDK."** A properly installed SDK still receives 403 if the account lacks permissions; a privileged account is still dangerous if the playbook targets the wrong cluster or region.
 
-## 2. Xác định module chạy ở đâu trước khi cài SDK
+## 2. Identify Where Modules Run Before Installing SDKs
 
-Không phải mọi Ansible module đều chạy trên managed node. Các module điều khiển cloud API thường được thực thi **trên control node hoặc execution environment**, rồi gửi yêu cầu đến API qua mạng. Ngược lại, module quản lý hệ điều hành của một máy chủ thường chạy trên managed node qua kết nối tương ứng.
+Not all Ansible modules execute on managed nodes. Cloud API control modules usually execute **on the control node or execution environment**, sending API requests over the network. Conversely, OS management modules run on managed nodes via their configured connection.
 
-Ví dụ:
+Examples:
 
-| Tác vụ | Nơi module thường thực thi | Phụ thuộc chính cần xét |
+| Task | Where Module Typically Runs | Key Dependencies to Check |
 | --- | --- | --- |
-| Tạo/đọc EC2 với **amazon.aws** | Control node/runner khi dùng **hosts: localhost** | Collection AWS, boto3/botocore, credential, region và IAM |
-| Truy vấn Kubernetes với **kubernetes.core.k8s_info** | Control node/runner khi chạy local | Collection Kubernetes, Python Kubernetes client, kubeconfig, RBAC |
-| Quản lý container Docker bằng **community.docker.docker_container** | Host được chọn làm Docker API client | Collection tương thích, Docker API/socket và thư viện module thực sự yêu cầu |
-| Cài Docker engine lên VM | VM được quản lý nếu dùng module OS thích hợp | Python/module trên VM, package manager và quyền hệ điều hành |
-| Cấu hình trong container qua SSH/connection | Đích kết nối cụ thể | Interpreter và quyền của đích, tùy module |
+| Create/read EC2 with **amazon.aws** | Control node/runner when using **hosts: localhost** | AWS collection, boto3/botocore, credentials, region, and IAM |
+| Query Kubernetes with **kubernetes.core.k8s_info** | Control node/runner when running locally | Kubernetes collection, Python Kubernetes client, kubeconfig, RBAC |
+| Manage Docker containers with **community.docker.docker_container** | Host chosen as Docker API client | Compatible collection, Docker API/socket, and exact module-required libraries |
+| Install Docker engine on a VM | Managed VM when using OS modules | Python/modules on VM, package manager, and OS privileges |
+| Configure inside a container via SSH/connection | Specific connection target | Target interpreter and privileges, depending on module |
 
-**Không mặc định mọi module Docker đều cần cài Docker SDK for Python.** Một số module trong collection **community.docker** sử dụng mã API client riêng, trong khi module khác có dependency khác. Cần xem **Requirements** trong **ansible-doc** của chính module và phiên bản collection đang cài.
+**Do not assume every Docker module needs the Docker SDK for Python.** Some modules in **community.docker** include bundled API client code, while others carry different dependencies. Always check **Requirements** in **ansible-doc** for the specific module and installed collection version.
 
-Với playbook chạy cloud API trên control node, mẫu thường dùng:
+For cloud API playbooks on the control node, a standard pattern is:
 
 ~~~yaml
 ---
-- name: Gọi API bằng thư viện trên control node
+- name: Call API using libraries on control node
   hosts: localhost
   connection: local
   gather_facts: false
@@ -67,26 +67,26 @@ Với playbook chạy cloud API trên control node, mẫu thường dùng:
     ansible_python_interpreter: "{{ ansible_playbook_python }}"
 
   tasks:
-    - name: Kiểm tra phiên bản Python thực thi Ansible
+    - name: Verify Python interpreter running Ansible
       ansible.builtin.debug:
         msg: "Python: {{ ansible_playbook_python }}"
 ~~~
 
-Trong ví dụ này, **ansible_playbook_python** là Python chạy **ansible-playbook**. Cấu hình interpreter như vậy giúp SDK được nhập từ cùng môi trường Python mà người vận hành đã chuẩn bị. Nếu dùng **delegate_to: localhost** từ play có host khác, vẫn cần xác nhận interpreter và biến của host được delegate; đừng suy luận rằng một gói pip được cài trên máy đích sẽ có mặt ở runner.
+Here, **ansible_playbook_python** is the Python running **ansible-playbook**. Setting the interpreter this way ensures SDKs are imported from the exact Python environment prepared by the operator. When using **delegate_to: localhost** inside a play targeting other hosts, still verify the delegated host's interpreter and variables; never assume a pip package installed on a target machine exists on the runner.
 
-Với **Ansible Execution Environment** chạy trong container, SDK phải nằm **bên trong image của execution environment**. Cài thư viện ở máy laptop bên ngoài không tự làm image có thư viện đó.
+With containerized **Ansible Execution Environments**, SDKs must reside **inside the execution environment image**. Installing packages on a local laptop does not place them inside the container image.
 
-## 3. Kiểm soát phiên bản Ansible, collections và Python SDK
+## 3. Controlling Versions of Ansible, Collections, and Python SDKs
 
-### 3.1. Ba loại phiên bản cần ghi nhận
+### 3.1. Three version tiers to record
 
-- **ansible-core:** cung cấp executor, connection plugins, inventory và các cơ chế thực thi.
-- **Ansible collection:** phân phối module, plugin, role hoặc tài nguyên tích hợp nền tảng.
-- **Python SDK/thư viện:** do module tương ứng import khi giao tiếp API.
+- **ansible-core:** provides the executor, connection plugins, inventory, and execution mechanics.
+- **Ansible collections:** distribute modules, plugins, roles, and platform integrations.
+- **Python SDKs/libraries:** imported by corresponding modules when talking to APIs.
 
-Một phiên bản collection có thể yêu cầu dải phiên bản ansible-core và Python SDK khác một phiên bản trước. Vì vậy, chỉ ghi “đã cài Ansible” trong tài liệu deployment là không đủ.
+A newer collection version may require a different `ansible-core` and Python SDK version range than a previous one. Recording merely "Ansible installed" in deployment docs is insufficient.
 
-Ví dụ tệp **requirements.yml** để **điền các phiên bản đã được kiểm thử**:
+Example **requirements.yml** ready to **fill in tested versions**:
 
 ~~~yaml
 ---
@@ -99,23 +99,23 @@ collections:
     version: "REPLACE_WITH_TESTED_VERSION"
 ~~~
 
-Các chuỗi **REPLACE_WITH_TESTED_VERSION** là placeholder, **không phải phiên bản cài đặt hợp lệ**. Trước khi chạy, thay bằng version thực tồn tại và được xác minh tương thích. Nếu không dùng AWS hoặc Docker trong project, bỏ collection không cần thiết để giảm bề mặt dependency.
+The **REPLACE_WITH_TESTED_VERSION** strings are placeholders, **not valid installable versions**. Before running, substitute real versions verified compatible. If your project does not use AWS or Docker, omit unused collections to shrink the dependency footprint.
 
-Tương tự, một bản kê Python dependencies nên có version cụ thể đã được chấp nhận, ví dụ theo mẫu:
+Similarly, a Python dependency manifest should list specific approved versions, following a template like:
 
 ~~~text
-ansible-core==<version-da-kiem-thu>
-kubernetes==<version-da-kiem-thu>
-PyYAML==<version-da-kiem-thu>
-boto3==<version-da-kiem-thu>
-botocore==<version-da-kiem-thu>
+ansible-core==<tested-version>
+kubernetes==<tested-version>
+PyYAML==<tested-version>
+boto3==<tested-version>
+botocore==<tested-version>
 ~~~
 
-Đây là **mẫu mô tả**, chưa phải file cho pip vì dấu ngoặc nhọn và tên phiên bản chưa được thay. Thực tế nên lưu **requirements có phiên bản hợp lệ hoặc lockfile**, được giải quyết phụ thuộc và thử trong CI. Không tự chọn đồng thời boto3/botocore các bản không tương thích; hãy dùng resolver và xác nhận với yêu cầu của **amazon.aws**.
+This is an **illustrative template**, not a pip-ready file because angle brackets and placeholder text have not been replaced. In practice, maintain **valid pinned requirements or lockfiles**, resolved and tested in CI. Do not manually pair incompatible `boto3`/`botocore` releases; use a dependency resolver and cross-check against **amazon.aws** requirements.
 
-### 3.2. Kiểm tra môi trường đã được cài
+### 3.2. Verifying the installed environment
 
-Sau khi tạo virtual environment và cài từ các requirements **đã điền phiên bản hợp lệ**, kiểm tra:
+After creating a virtual environment and installing from requirements **populated with valid versions**, check:
 
 ~~~bash
 ansible-playbook --version
@@ -127,41 +127,41 @@ python -m pip show ansible-core kubernetes PyYAML boto3 botocore
 python -c "import sys; print(sys.executable)"
 ~~~
 
-Các lệnh **ansible-doc** giúp xem module đã cài có những options nào và yêu cầu SDK tương ứng. Nếu playbook sử dụng FQCN khác, kiểm tra đúng FQCN đó.
+**ansible-doc** commands show which options the installed module supports and its SDK requirements. If a playbook uses other FQCNs, inspect those exact FQCNs.
 
-Đối với dự án, có thể ghi lại bộ phiên bản đã kiểm thử dưới dạng ma trận:
+Projects can document verified versions in a matrix:
 
-| Thành phần | Cần ghi | Bằng chứng |
+| Component | What to Record | Evidence |
 | --- | --- | --- |
-| Python | Phiên bản và interpreter path | **python --version**, **sys.executable** |
-| ansible-core | Phiên bản cụ thể | **ansible-playbook --version** |
-| Collections | Tên, version, nguồn cài | **ansible-galaxy collection list** |
-| SDK | Package/version đã resolve | Lockfile, **pip show**, CI log |
-| Nền tảng API | Cluster/Kubernetes version, cloud region, Docker API version | API read-only, báo cáo môi trường |
-| Execution environment | Image digest/tag bất biến | Digest image và pipeline build |
+| Python | Version and interpreter path | **python --version**, **sys.executable** |
+| ansible-core | Exact version | **ansible-playbook --version** |
+| Collections | Name, version, install source | **ansible-galaxy collection list** |
+| SDKs | Resolved packages/versions | Lockfile, **pip show**, CI logs |
+| Platform APIs | Cluster/Kubernetes version, cloud region, Docker API version | Read-only API output, environment report |
+| Execution environment | Immutable image digest/tag | Image digest and build pipeline |
 
-Việc **pin version** giúp tái hiện môi trường nhưng không thay kiểm tra cập nhật bảo mật. Khi nâng phiên bản, cần thử lại module quan trọng, quyền API và quy trình cleanup.
+**Version pinning** enables reproducibility, yet does not replace security patching. When upgrading versions, retest key modules, API permissions, and cleanup workflows.
 
-## 4. Xác thực danh tính và đích môi trường trước khi thay đổi
+## 4. Verifying Identity and Target Environment Before Mutating
 
-Một playbook có thể gọi đúng API nhưng dùng sai tài khoản hoặc sai context. Vì thế, preflight phải xác định được **ai đang thực thi** và **thao tác sẽ đi đến đâu**.
+A playbook can invoke the right API yet hit the wrong account or context. Therefore, preflight must confirm **who is executing** and **where operations will land**.
 
-### 4.1. Cloud: account, region và IAM
+### 4.1. Cloud: account, region, and IAM
 
-Với AWS, có thể kiểm tra danh tính bằng công cụ CLI đã được cấu hình trong môi trường đáng tin cậy:
+On AWS, verify identity via CLI tools configured in a trusted environment:
 
 ~~~bash
 aws sts get-caller-identity
 aws configure list
 ~~~
 
-Lệnh **get-caller-identity** giúp xác định account và ARN của principal hiện tại. **aws configure list** hỗ trợ tìm nguồn cấu hình CLI, nhưng không chứng minh bộ credential mà một module Ansible cụ thể đang dùng là giống hệt nếu môi trường và profile của module khác nhau. Kiểm tra **profile, region, biến môi trường và identity thực sự trong bước Ansible** khi cần.
+**get-caller-identity** identifies the current principal's account and ARN. **aws configure list** helps trace CLI configuration sources, though it does not guarantee a specific Ansible module uses identical credentials if module environment vars or profiles differ. Verify **profile, region, environment variables, and active identity inside Ansible steps** when needed.
 
-Ví dụ một playbook chỉ đọc danh sách EC2 theo tag:
+Example read-only playbook querying EC2 instances by tag:
 
 ~~~yaml
 ---
-- name: Truy vấn EC2 lab không thay đổi tài nguyên
+- name: Query lab EC2 instances without modifying resources
   hosts: localhost
   connection: local
   gather_facts: false
@@ -170,30 +170,30 @@ Ví dụ một playbook chỉ đọc danh sách EC2 theo tag:
     lab_region: "ap-southeast-1"
 
   tasks:
-    - name: Kiểm tra vùng được phép trong lab
+    - name: Verify allowed lab region
       ansible.builtin.assert:
         that:
           - lab_region == 'ap-southeast-1'
 
-    - name: Xem instance đã gắn nhãn lab
+    - name: List instances carrying lab tag
       amazon.aws.ec2_instance_info:
         region: "{{ lab_region }}"
         filters:
           "tag:managed-by": "ansible-lab"
       register: lab_instances
 
-    - name: Chỉ hiển thị số lượng instance tìm thấy
+    - name: Print only count of discovered instances
       ansible.builtin.debug:
         msg: "Lab instances: {{ lab_instances.instances | length }}"
 ~~~
 
-Ví dụ chỉ thực hiện **read-only query**. Nó cần identity đọc được EC2 instances, SDK và collection AWS tương thích. Tài khoản, region và tag chỉ là giá trị minh họa; không sử dụng số lượng trả về để kết luận rằng không có tài nguyên lab ngoài bộ lọc.
+This performs solely a **read-only query**. It requires an identity permitted to read EC2 instances, the SDK, and a compatible AWS collection. Account, region, and tags are illustrative; do not assume a returned count means no other lab resources exist outside the filter.
 
-**IAM least privilege:** tài khoản audit/read-only nên có quyền đọc phù hợp; tác vụ tạo/sửa/xóa dùng principal riêng, chỉ cấp action/resource/condition cần thiết. Một số action dạng **Describe** có đặc điểm phân quyền khác action tạo/xóa, nên phải thiết kế policy theo tài liệu AWS và ràng buộc thực tế của action đó. Không dùng quyền administrator chỉ để tránh lỗi AccessDenied trong lab.
+**IAM least privilege:** audit/read-only accounts need appropriate read access; create/modify/delete operations should use separate principals granted only required actions, resources, and conditions. **Describe**-style actions differ in resource-level authorization from create/delete actions, so design policies according to AWS documentation and action constraints. Never attach administrator access just to bypass `AccessDenied` in a lab.
 
-### 4.2. Kubernetes: kubeconfig, context, namespace và RBAC
+### 4.2. Kubernetes: kubeconfig, context, namespace, and RBAC
 
-Đối với Kubernetes, xác định context trước khi dùng playbook:
+For Kubernetes, verify context before running playbooks:
 
 ~~~bash
 kubectl config current-context
@@ -203,11 +203,11 @@ kubectl --context training-lab auth can-i create configmaps -n ansible-lab
 kubectl --context training-lab auth can-i delete configmaps -n ansible-lab
 ~~~
 
-Các lệnh trên dùng **training-lab** và **ansible-lab** như tên minh họa; thay bằng context và namespace thật. **kubectl auth can-i** là một bước kiểm tra quyền hữu ích, nhưng kết quả có thể phụ thuộc danh tính, impersonation và các cơ chế authorization khác; thao tác thực tế vẫn có thể thất bại do admission policy, quota hoặc lỗi API.
+These commands use **training-lab** and **ansible-lab** as sample names; substitute real contexts and namespaces. **kubectl auth can-i** is a useful permission check, though actual operations can still depend on identity, impersonation, admission policies, quotas, or API errors.
 
-Trong Kubernetes, tài khoản tạo **Namespace** có thể cần quyền ở phạm vi cluster. Để thực hành theo **least privilege**, nên nhờ nhóm quản trị tạo sẵn namespace lab, sau đó cấp cho người học quyền chỉ trên loại resource cần thao tác trong namespace đó.
+In Kubernetes, creating a **Namespace** typically requires cluster-wide privileges. To practice **least privilege**, have administrators pre-create the lab namespace and grant learners permissions solely on target resource kinds within that namespace.
 
-Ví dụ **Role** minh họa để quản lý riêng ConfigMap trong namespace **ansible-lab**:
+Illustrative **Role** to manage only ConfigMaps in namespace **ansible-lab**:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -221,54 +221,54 @@ rules:
     verbs: ["get", "list", "create", "patch", "update", "delete"]
 ~~~
 
-Role mới chỉ định nghĩa **tập quyền**. Nó cần được liên kết bằng **RoleBinding** tới service account hoặc user cụ thể; việc cài một Role không tự cấp quyền cho bất kỳ identity nào. Khi dùng **kubeconfig**, cần chắc chắn tài khoản xác thực chính là đối tượng được cấp quyền. Không cấp quyền **secrets**, **pods/exec**, **namespaces/delete** hoặc **cluster-admin** nếu bài lab không sử dụng chúng.
+A Role defines only a **set of permissions**. It must be bound via a **RoleBinding** to a specific user or service account; creating a Role alone grants nothing to any identity. With **kubeconfig**, confirm the authenticated account matches the bound principal. Never grant **secrets**, **pods/exec**, **namespaces/delete**, or **cluster-admin** if the lab does not use them.
 
-### 4.3. Docker: API socket cũng là ranh giới đặc quyền
+### 4.3. Docker: the API socket is also a privilege boundary
 
-Đối với Docker, file socket như **/var/run/docker.sock** hoặc endpoint **DOCKER_HOST** có thể cấp khả năng điều khiển container, mount filesystem và chạy workload ở mức đặc quyền cao. Quyền truy cập Docker daemon thường tương đương với quyền rất mạnh trên máy Docker host.
+With Docker, socket files like **/var/run/docker.sock** or endpoints like **DOCKER_HOST** grant control over containers, filesystem mounts, and highly privileged workloads. Docker daemon access generally equates to very high privilege on the Docker host.
 
-Khi thực hành, cần xác định Docker endpoint, nhóm tài khoản được phép kết nối, cấu hình TLS cho daemon từ xa, network/volume được phép sử dụng và cách dọn container. Đừng mặc định rằng “container chỉ là lab” nên có thể gắn Docker socket production vào runner không tin cậy.
+During labs, verify the Docker endpoint, allowed accounts, TLS configuration for remote daemons, permitted networks/volumes, and container cleanup steps. Never assume "containers are just a lab" and mount a production Docker socket into untrusted runners.
 
-## 5. Thiết kế vòng đời cho tài nguyên thử nghiệm
+## 5. Designing Lifecycles for Lab Resources
 
-Một tài nguyên lab cần có **điểm bắt đầu**, **điểm kiểm tra**, **ngày hết hạn** và **điểm kết thúc** có thể chứng minh được. Nếu chỉ tự động tạo mà không dọn, tài nguyên tồn đọng có thể phát sinh phí cloud, chiếm địa chỉ IP, quota, storage hoặc kéo dài rủi ro truy cập.
+A lab resource needs a **clear start**, **verification gate**, **expiration date**, and **provable end**. Automated creation without cleanup leaves orphaned resources racking up cloud bills, consuming IPs, quotas, and storage, or prolonging exposure risks.
 
 ~~~mermaid
 flowchart TD
-    A[Xác định lab ID và chủ sở hữu] --> B[Kiểm tra identity, quyền, SDK và đích]
-    B --> C{Preflight đạt?}
-    C -- Không --> X[Dừng trước khi tạo]
-    C -- Có --> D[Tạo resource gắn nhãn]
-    D --> E[Kiểm tra resource và chức năng]
-    E --> F[Thu bằng chứng đã che bí mật]
-    F --> G[Cleanup đúng ID và phạm vi]
-    G --> H{Resource đã biến mất?}
-    H -- Không --> I[Báo tồn đọng, xử lý tiếp]
-    H -- Có --> J[Ghi nhận lab hoàn tất]
+    A[Define lab ID and owner] --> B[Verify identity, permissions, SDK, and target]
+    B --> C{Preflight passed?}
+    C -- No --> X[Stop before creating]
+    C -- Yes --> D[Create labeled resource]
+    D --> E[Verify resource and functionality]
+    E --> F[Collect secret-redacted evidence]
+    F --> G[Cleanup exact ID and scope]
+    G --> H{Resource gone?}
+    H -- No --> I[Flag orphan, remediate]
+    H -- Yes --> J[Record lab completed]
 ~~~
 
-Các nhãn/metadata tối thiểu nên có:
+Minimum recommended labels/metadata:
 
-| Thuộc tính | Ví dụ | Lý do |
+| Attribute | Example | Rationale |
 | --- | --- | --- |
-| **managed-by** | ansible-lab | Nhận diện nguồn automation |
-| **owner** | training-team | Có người hoặc nhóm chịu trách nhiệm |
-| **environment** | lab | Tránh nhầm với production |
-| **run-id** | lab-20261201-001 | Phân biệt nhiều lượt chạy |
-| **expires-on** | 2026-12-08 | Hạn dọn resource |
-| **purpose** | ansible-training | Kiểm toán nguyên nhân tạo |
+| **managed-by** | ansible-lab | Identifies automation source |
+| **owner** | training-team | Assigns responsible person or team |
+| **environment** | lab | Distinguishes from production |
+| **run-id** | lab-20261201-001 | Differentiates separate runs |
+| **expires-on** | 2026-12-08 | Resource cleanup deadline |
+| **purpose** | ansible-training | Audits why resource was created |
 
-Tag/label **expires-on** chỉ là metadata: **Kubernetes, Docker và đa số nền tảng cloud không tự xóa resource chỉ vì có tag đó**. Phải có job cleanup định kỳ hoặc quy trình xóa có kiểm soát, với quyền và danh sách resource được xác minh.
+An **expires-on** tag/label is strictly metadata: **Kubernetes, Docker, and most cloud platforms do not automatically delete resources just because that tag exists**. You need scheduled cleanup jobs or controlled teardown processes with verified permissions and resource lists.
 
-Khi tạo nhiều loại resource, ghi thêm quan hệ phụ thuộc để cleanup theo đúng thứ tự. Ví dụ cloud VM có volume, IP tĩnh, security group và snapshot; xóa VM không bảo đảm mọi tài nguyên liên quan và mọi khoản phí đã biến mất.
+When creating multiple resource types, document dependency graphs so cleanup runs in proper order. For instance, cloud VMs have volumes, static IPs, security groups, and snapshots; deleting the VM does not guarantee all associated resources and charges disappear.
 
-## 6. Ví dụ hoàn chỉnh: vòng đời ConfigMap trong Kubernetes lab
+## 6. Complete Example: ConfigMap Lifecycle in a Kubernetes Lab
 
-Phần thực hành sau sử dụng **ConfigMap chứa dữ liệu giả**, tránh tạo VM hay workload tính phí. **Namespace ansible-lab phải tồn tại trước**, do quản trị cluster chuẩn bị; principal chạy playbook chỉ cần quyền quản lý ConfigMap trong namespace. Ví dụ được thiết kế có thể lặp lại trên một lab cluster được phép.
+The following lab uses a **ConfigMap with dummy non-secret data** to avoid provisioning billable VMs or heavy workloads. **Namespace ansible-lab must exist beforehand**, prepared by cluster admins; the executing principal only needs ConfigMap permissions inside that namespace. This example is designed to be repeatable on an authorized lab cluster.
 
-### 6.1. Chuẩn bị SDK, context và cấu trúc project
+### 6.1. Preparing SDK, context, and project structure
 
-Tệp project minh họa:
+Sample project layout:
 
 ~~~text
 cloud-container-lab/
@@ -278,13 +278,13 @@ cloud-container-lab/
 └── cleanup.yml
 ~~~
 
-Trên một môi trường shell Bash, dùng Python virtual environment để cài Ansible và SDK theo bộ phiên bản đã được tổ chức kiểm thử:
+On a Bash shell, use a Python virtual environment to install Ansible and SDKs matching your organization's tested versions:
 
 ~~~bash
 python3 -m venv .venv
 source .venv/bin/activate
 
-# Sau khi thay các placeholder bằng phiên bản được duyệt:
+# After replacing placeholders with approved versions:
 python -m pip install -r requirements-python.txt
 ansible-galaxy collection install -r requirements.yml
 
@@ -293,9 +293,9 @@ ansible-doc -t module kubernetes.core.k8s
 python -m pip show kubernetes PyYAML
 ~~~
 
-Tệp **requirements-python.txt** là tệp đã được chuẩn bị và pin phiên bản, dựa trên mẫu ở mục 3; phải tạo tệp đó nếu dùng các lệnh cài đặt này. Trên Windows hoặc trong CI, cách kích hoạt virtual environment khác; nguyên tắc vẫn là chạy Ansible từ **cùng Python environment có SDK**.
+**requirements-python.txt** must be created and version-pinned based on the template in section 3 before running these install commands. On Windows or in CI, virtualenv activation differs; the rule remains running Ansible from **the exact Python environment containing the SDK**.
 
-Trước khi dùng playbook, chỉ định **một tệp kubeconfig của lab** cùng context được phê duyệt:
+Before running playbooks, point to **a single lab kubeconfig file** with the approved context:
 
 ~~~bash
 export KUBECONFIG="$HOME/.kube/training-lab.yaml"
@@ -303,15 +303,15 @@ kubectl --context training-lab get namespace ansible-lab
 kubectl --context training-lab auth can-i create configmaps -n ansible-lab
 ~~~
 
-**KUBECONFIG** trong ví dụ phải trỏ đến **một file hợp lệ** để tham số **kubeconfig** của module Kubernetes xử lý trực tiếp. Nếu hệ thống đang dùng chuỗi nhiều tệp kubeconfig, cần giải quyết lại theo quy trình của tool/collection trước khi truyền vào module. Không đưa kubeconfig chứa credential hoặc token vào Git.
+**KUBECONFIG** here must reference **one valid file** so the Kubernetes module's **kubeconfig** parameter parses it directly. If your environment joins multiple kubeconfig files, flatten or resolve them per tool/collection guidance before passing them in. Never commit kubeconfigs holding credentials or tokens to Git.
 
-### 6.2. Tạo và xác nhận một ConfigMap chỉ dành cho lab
+### 6.2. Create and verify a lab-only ConfigMap
 
-Tạo **create-and-verify.yml**:
+Create **create-and-verify.yml**:
 
 ~~~yaml
 ---
-- name: Tạo và xác nhận ConfigMap tạm thời
+- name: Create and verify temporary ConfigMap
   hosts: localhost
   connection: local
   gather_facts: false
@@ -326,7 +326,7 @@ Tạo **create-and-verify.yml**:
     lab_kubeconfig: "{{ lookup('ansible.builtin.env', 'KUBECONFIG') }}"
 
   pre_tasks:
-    - name: Chặn thao tác trên môi trường ngoài phạm vi lab
+    - name: Block operations outside lab scope
       ansible.builtin.assert:
         that:
           - lab_context == 'training-lab'
@@ -334,21 +334,21 @@ Tạo **create-and-verify.yml**:
           - lab_resource_name is match('^ansible-lab-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$')
           - lab_resource_name | length <= 63
           - lab_kubeconfig | length > 0
-        fail_msg: Context, namespace, resource name hoặc kubeconfig không hợp lệ.
+        fail_msg: Invalid context, namespace, resource name, or kubeconfig.
 
-    - name: Xác nhận kubeconfig tồn tại trên control node
+    - name: Verify kubeconfig exists on control node
       ansible.builtin.stat:
         path: "{{ lab_kubeconfig }}"
       register: kubeconfig_stat
 
-    - name: Yêu cầu kubeconfig là file thực
+    - name: Require kubeconfig to be a regular file
       ansible.builtin.assert:
         that:
           - kubeconfig_stat.stat.exists
           - kubeconfig_stat.stat.isreg
 
   tasks:
-    - name: Xem ConfigMap hiện có trước khi ghi
+    - name: Inspect existing ConfigMap before writing
       kubernetes.core.k8s_info:
         api_version: v1
         kind: ConfigMap
@@ -358,15 +358,15 @@ Tạo **create-and-verify.yml**:
         context: "{{ lab_context }}"
       register: existing_configmap
 
-    - name: Nếu resource đã có, phải đúng owner của lab
+    - name: If resource exists, require matching lab owner
       ansible.builtin.assert:
         that:
           - existing_configmap.resources[0].metadata.labels.owner | default('') == lab_owner
           - existing_configmap.resources[0].metadata.labels['managed-by'] | default('') == 'ansible-lab'
-        fail_msg: Resource tồn tại nhưng không thuộc phạm vi quản lý của bài lab.
+        fail_msg: Resource exists but does not belong to this lab's managed scope.
       when: existing_configmap.resources | length > 0
 
-    - name: Tạo hoặc cập nhật ConfigMap lab
+    - name: Create or update lab ConfigMap
       kubernetes.core.k8s:
         state: present
         kubeconfig: "{{ lab_kubeconfig }}"
@@ -386,7 +386,7 @@ Tạo **create-and-verify.yml**:
             purpose: ansible-training
             sample-value: non-secret-demo
 
-    - name: Đọc lại resource từ Kubernetes API
+    - name: Read resource back from Kubernetes API
       kubernetes.core.k8s_info:
         api_version: v1
         kind: ConfigMap
@@ -396,7 +396,7 @@ Tạo **create-and-verify.yml**:
         context: "{{ lab_context }}"
       register: created_configmap
 
-    - name: Xác nhận dữ liệu và nhãn đúng
+    - name: Verify data and labels match
       ansible.builtin.assert:
         that:
           - created_configmap.resources | length == 1
@@ -404,7 +404,7 @@ Tạo **create-and-verify.yml**:
           - created_configmap.resources[0].metadata.labels['managed-by'] == 'ansible-lab'
           - created_configmap.resources[0].data.purpose == 'ansible-training'
 
-    - name: Ghi kết quả không chứa credential
+    - name: Log verification result without credentials
       ansible.builtin.debug:
         msg:
           context: "{{ lab_context }}"
@@ -413,11 +413,11 @@ Tạo **create-and-verify.yml**:
           verified: true
 ~~~
 
-Ví dụ tạo **một ConfigMap không chứa dữ liệu nhạy cảm**, trên context/namespace được chốt. Module **kubernetes.core.k8s_info** kiểm tra resource trước và sau; **kubernetes.core.k8s** áp dụng khai báo để tạo/cập nhật. Điều kiện về owner giúp tránh vô tình ghi đè một resource trùng tên mà không thuộc nhóm thực hành.
+This creates **one non-sensitive ConfigMap** in the pinned context/namespace. **kubernetes.core.k8s_info** inspects the object before and after; **kubernetes.core.k8s** applies the declaration. The owner guard prevents overwriting an identically named resource belonging to someone else.
 
-**Lưu ý bảo mật:** việc để context/namespace cố định trong ví dụ giúp dễ kiểm tra, nhưng không đủ chống lại một kubeconfig cố tình đặt sai hoặc một context cùng tên trỏ sang cluster khác. Trong sản xuất phải có cơ chế đối chiếu identity/cluster ID, review kubeconfig và chính sách cấp quyền độc lập.
+**Security note:** pinning context/namespace strings aids basic checks, yet cannot defend against a mispointed kubeconfig or a context name reused for another cluster. Production requires verifying cluster IDs/identities, reviewing kubeconfigs, and enforcing independent access controls.
 
-### 6.3. Chạy và xác minh
+### 6.3. Run and verify
 
 ~~~bash
 ansible-playbook create-and-verify.yml --syntax-check
@@ -427,17 +427,17 @@ kubectl --context training-lab -n ansible-lab \
   -o jsonpath='{.metadata.labels.owner}'
 ~~~
 
-Giá trị kỳ vọng ở cuối là **training-team**. Nếu kubeconfig không tồn tại, kết nối cluster lỗi, SDK thiếu, namespace không tồn tại hoặc identity thiếu quyền, quy trình sẽ báo lỗi. Không tự nâng quyền lên cluster-admin để làm cho ví dụ chạy qua; cần sửa phụ thuộc hoặc cấp đúng phạm vi.
+The final expected output is **training-team**. If kubeconfig is missing, cluster connectivity fails, the SDK is absent, the namespace does not exist, or permissions are insufficient, the run fails cleanly. Never escalate to `cluster-admin` to force an exercise through; fix the missing dependency or scope permissions properly.
 
-Chạy lại cùng playbook thông thường sẽ thấy resource đã có, trùng nhãn owner, và module **k8s** có thể xác nhận không cần thay đổi. Nếu nhãn hoặc dữ liệu bị chỉnh thủ công, playbook có thể cập nhật lại giá trị khai báo; điều này minh họa **idempotency** và quản lý trạng thái mong muốn, không có nghĩa được phép ghi đè tài nguyên của người khác.
+Re-running the same playbook sees the existing resource with matching owner labels, and **k8s** typically reports no changes needed. If labels or data were modified manually, the playbook restores declared values; this demonstrates **idempotency** and desired-state reconciliation, never authorization to overwrite another team's objects.
 
-## 7. Cleanup có guard và xác minh resource đã biến mất
+## 7. Guarded Cleanup and Verifying Resource Removal
 
-Tạo **cleanup.yml**. Không đưa cleanup vào một khối **always** xóa toàn bộ tài nguyên bất kể tên/owner, vì khi lỗi xảy ra bạn cần giữ khả năng điều tra và tránh tác động nhầm ngoài phạm vi.
+Create **cleanup.yml**. Avoid putting broad deletes inside an unconditional **always** block that deletes everything regardless of name/owner, since on failure you need diagnostic evidence and protection against out-of-scope deletions.
 
 ~~~yaml
 ---
-- name: Dọn ConfigMap của lần thực hành
+- name: Clean up ConfigMap from lab exercise
   hosts: localhost
   connection: local
   gather_facts: false
@@ -451,7 +451,7 @@ Tạo **cleanup.yml**. Không đưa cleanup vào một khối **always** xóa to
     lab_cleanup_confirm: false
 
   tasks:
-    - name: Xác nhận được phép xóa đúng resource lab
+    - name: Confirm deletion is authorized for exact lab resource
       ansible.builtin.assert:
         that:
           - lab_cleanup_confirm | bool
@@ -460,9 +460,9 @@ Tạo **cleanup.yml**. Không đưa cleanup vào một khối **always** xóa to
           - lab_resource_name is match('^ansible-lab-[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$')
           - lab_resource_name | length <= 63
           - lab_kubeconfig | length > 0
-        fail_msg: Cleanup chỉ được chạy sau khi xác nhận đúng lab.
+        fail_msg: Cleanup runs only after confirming exact lab scope.
 
-    - name: Kiểm tra resource trước khi xóa
+    - name: Inspect resource before deletion
       kubernetes.core.k8s_info:
         api_version: v1
         kind: ConfigMap
@@ -472,15 +472,15 @@ Tạo **cleanup.yml**. Không đưa cleanup vào một khối **always** xóa to
         context: "{{ lab_context }}"
       register: cleanup_target
 
-    - name: Yêu cầu resource tồn tại và đúng owner
+    - name: Require resource exists and matches owner
       ansible.builtin.assert:
         that:
           - cleanup_target.resources | length == 1
           - cleanup_target.resources[0].metadata.labels.owner | default('') == 'training-team'
           - cleanup_target.resources[0].metadata.labels['managed-by'] | default('') == 'ansible-lab'
-        fail_msg: Không xóa resource vắng mặt hoặc không thuộc bài lab.
+        fail_msg: Refusing to delete missing or out-of-scope resource.
 
-    - name: Xóa đúng một ConfigMap theo tên và namespace
+    - name: Delete exact ConfigMap by name and namespace
       kubernetes.core.k8s:
         state: absent
         api_version: v1
@@ -490,7 +490,7 @@ Tạo **cleanup.yml**. Không đưa cleanup vào một khối **always** xóa to
         kubeconfig: "{{ lab_kubeconfig }}"
         context: "{{ lab_context }}"
 
-    - name: Đọc lại trạng thái sau cleanup
+    - name: Re-read state after cleanup
       kubernetes.core.k8s_info:
         api_version: v1
         kind: ConfigMap
@@ -500,14 +500,14 @@ Tạo **cleanup.yml**. Không đưa cleanup vào một khối **always** xóa to
         context: "{{ lab_context }}"
       register: after_cleanup
 
-    - name: Xác nhận resource đã biến mất
+    - name: Confirm resource is gone
       ansible.builtin.assert:
         that:
           - after_cleanup.resources | length == 0
-        fail_msg: Cleanup chưa hoàn tất; kiểm tra lại API và quyền xóa.
+        fail_msg: Cleanup incomplete; check API and delete permissions.
 ~~~
 
-Chạy khi lab kết thúc:
+Run when the lab finishes:
 
 ~~~bash
 ansible-playbook cleanup.yml \
@@ -517,66 +517,66 @@ kubectl --context training-lab -n ansible-lab \
   get configmap ansible-lab-marker-demo-001
 ~~~
 
-Lệnh **kubectl get** cuối cùng dự kiến báo resource không còn tồn tại. Chỉ dùng một lệnh **get** riêng sau cleanup để xác minh, không dùng nó làm lý do xóa thêm namespace hoặc resource khác.
+The final **kubectl get** should report that the resource no longer exists. Use a standalone **get** post-cleanup solely for verification—never to justify deleting additional namespaces or objects.
 
-Trong production, quyền xóa phải được cấp cho principal được phê duyệt; tách principal tạo và dọn có thể phù hợp khi cần phân nhiệm. **Cleanup theo nhãn hàng loạt** chỉ nên thực hiện khi query đã hiển thị danh sách và kiểm chứng tất cả resource đều thuộc phạm vi được phép.
+In production, deletion privileges must belong to approved principals; separating creation and cleanup principals fits environments needing separation of duties. **Bulk label-based cleanup** should happen only after a query lists and verifies every target resource belongs strictly to the authorized scope.
 
-**Tài nguyên Kubernetes không luôn biến mất ngay lập tức.** Với Pod, Namespace, PVC hoặc tài nguyên có finalizer, xóa có thể chuyển sang trạng thái terminating, cần chờ và xác minh thực tế. ConfigMap trong ví dụ thường đơn giản hơn; nếu API trả kết quả bất thường, không được giả định đã dọn xong chỉ dựa vào task delete.
+**Kubernetes resources do not always vanish instantaneously.** Pods, Namespaces, PVCs, or resources with finalizers can enter a terminating phase requiring waits and real verification. ConfigMaps here are simpler; if an API returns unexpected results, never assume cleanup finished solely because a delete task completed.
 
-## 8. Quản lý chi phí, quota và tài nguyên cloud thật
+## 8. Managing Costs, Quotas, and Real Cloud Resources
 
-ConfigMap là bài thực hành ít tốn tài nguyên, nhưng cloud VM, database, load balancer, IP tĩnh, storage hoặc Kubernetes workload thực có chi phí và phụ thuộc phức tạp hơn.
+A ConfigMap consumes negligible resources, whereas cloud VMs, databases, load balancers, static IPs, storage, and real Kubernetes workloads carry costs and complex dependencies.
 
-Với lab cloud, nên thiết lập trước:
+For cloud labs, establish upfront:
 
-| Nhóm kiểm soát | Câu hỏi bắt buộc |
+| Control Area | Mandatory Questions |
 | --- | --- |
-| Ngân sách | Tổng chi phí và thời gian tối đa cho một lượt lab là bao nhiêu? |
-| Region/account/project | Có đúng sandbox được cấp hay không? |
-| Quota | Mức VM, storage, IP, load balancer còn đủ và được giới hạn? |
-| Network | Resource có bị mở Internet, tạo public IP hoặc security rule rộng? |
-| Dữ liệu | Có volume, snapshot, database hoặc secret cần lưu lại trước khi dọn? |
-| Owner/TTL | Tài nguyên gắn owner/run-id/expires-on và có job cleanup thật không? |
-| Phụ thuộc | Xóa theo thứ tự nào để không vướng hoặc bỏ sót resource? |
-| Bằng chứng | Có manifest tạo/xóa, cost report hoặc inventory sau cleanup? |
+| Budget | What is the maximum cost and runtime duration for a lab session? |
+| Region/account/project | Are we strictly inside the assigned sandbox? |
+| Quotas | Are VM, storage, IP, and load balancer quotas sufficient and capped? |
+| Network | Could resources become internet-exposed, acquire public IPs, or open broad security rules? |
+| Data | Are there volumes, snapshots, databases, or secrets needing retention before cleanup? |
+| Owner/TTL | Are resources tagged with owner/run-id/expires-on, and does a real cleanup job exist? |
+| Dependencies | In what order must objects be deleted to avoid errors or leftovers? |
+| Evidence | Are create/delete manifests, cost reports, or post-cleanup inventories captured? |
 
-Trên AWS, tag **expires-on** không tự kích hoạt xóa EC2. Trên Kubernetes, label **expires-on** cũng không tự thu gom resource. Một automation định kỳ có thể đọc tag và đề xuất/dọn resource quá hạn **sau khi kiểm tra account, owner, nguồn tạo, exemption và trạng thái phụ thuộc**. Không cho một rule có quyền xóa rộng dựa duy nhất vào chuỗi tag do bất kỳ ai có thể sửa.
+On AWS, an **expires-on** tag does not auto-terminate EC2 instances. On Kubernetes, an **expires-on** label does not auto-garbage-collect resources. Scheduled automation can query tags and propose/clean expired items **after checking account, owner, provenance, exemptions, and dependencies**. Never empower broad deletion rules based solely on a mutable tag string anyone can edit.
 
-Trong lab Docker, xóa container chưa chắc đã xóa volume dữ liệu, image cache hoặc network liên quan. Với Kubernetes, xóa namespace có thể xóa nhiều tài nguyên thuộc namespace, nhưng PV, external database, load balancer hoặc resource cluster-scoped có thể có vòng đời khác. Luôn kiểm tra đồ thị phụ thuộc và hành vi retention của từng nền tảng.
+In Docker labs, removing a container does not necessarily remove data volumes, image caches, or custom networks. In Kubernetes, deleting a namespace clears most namespaced objects, yet PVs, external databases, load balancers, or cluster-scoped resources follow separate lifecycles. Always verify dependency graphs and retention behavior per platform.
 
-## 9. Kiểm tra trước, trong và sau khi chạy playbook
+## 9. Checks Before, During, and After Playbook Runs
 
-Có thể áp dụng một quy trình ba cổng cho mọi môi trường cloud/container.
+Apply a three-gate process across all cloud/container environments.
 
-### Cổng 1: preflight không thay đổi tài nguyên
+### Gate 1: non-mutating preflight
 
-- Xác định **identity**, account/project/region hoặc cluster/context/namespace.
-- Xác nhận version **ansible-core, collection, Python SDK** và interpreter được sử dụng.
-- Kiểm tra **RBAC/IAM** theo nhóm thao tác sắp thực hiện, không mặc định quyền admin.
-- Kiểm tra tên resource, owner, nhãn, TTL, quota và dependency.
-- Chạy **ansible-playbook --syntax-check**, kiểm tra inventory và review kế hoạch thay đổi.
-- Khi API/module hỗ trợ check mode, dùng **--check** để bổ sung tín hiệu; không xem nó là mô phỏng đầy đủ mọi side effect.
+- Confirm **identity**, account/project/region, or cluster/context/namespace.
+- Verify **ansible-core, collection, Python SDK** versions, and active interpreter.
+- Check **RBAC/IAM** for the exact operations planned without defaulting to admin rights.
+- Verify resource names, owners, labels, TTLs, quotas, and dependencies.
+- Run **ansible-playbook --syntax-check**, inspect inventory, and review the change plan.
+- Where APIs/modules support check mode, run **--check** as an extra signal; never treat it as a complete simulation of all side effects.
 
-### Cổng 2: tạo và xác minh
+### Gate 2: create and verify
 
-- Chạy trên **một resource canary** hoặc một namespace/sandbox được phép.
-- Module trả thành công chưa đủ: gọi lại API để xác minh resource tồn tại, thuộc đúng owner, chứa cấu hình và thuộc đúng account/cluster.
-- Ghi lại **run-id**, phiên bản automation, resource ID/UID, context và kết quả check.
-- Nếu task xử lý secrets, dùng **no_log: true** và bảo vệ artifact/log CI.
-- Không tự chuyển sang môi trường production nếu bước lab chưa đạt.
+- Run on **one canary resource** or an authorized sandbox namespace.
+- Module success is not enough: query the API back to confirm existence, ownership, expected config, and right account/cluster.
+- Record **run-id**, automation revision, resource ID/UID, context, and verification outcome.
+- For tasks touching secrets, enable **no_log: true** and protect CI artifacts/logs.
+- Never promote to production until lab validation passes.
 
-### Cổng 3: cleanup và đối chiếu
+### Gate 3: cleanup and reconcile
 
-- Tìm đúng resource theo **ID/name + owner + environment**, tránh xóa theo nhãn quá rộng.
-- Nếu có dữ liệu cần giữ, chụp snapshot hoặc xuất dữ liệu theo quy trình trước khi xóa.
-- Thực hiện cleanup có guard; chờ nếu API xóa bất đồng bộ.
-- Query lại để xác nhận resource thực sự không còn tồn tại.
-- Kiểm tra các tài nguyên phụ như volume, IP, snapshot, log hoặc load balancer.
-- Ghi trạng thái **cleaned**, **pending** hoặc **failed** với lý do và người chịu trách nhiệm.
+- Locate exact resources by **ID/name + owner + environment**, avoiding broad label deletions.
+- Snapshot or export any data requiring retention before deleting.
+- Run guarded cleanup; wait if deletion is asynchronous.
+- Re-query to confirm the resource is genuinely absent.
+- Inspect secondary resources like volumes, IPs, snapshots, logs, or load balancers.
+- Record status **cleaned**, **pending**, or **failed** with reasons and responsible owner.
 
-### Biểu mẫu manifest tối thiểu
+### Minimal manifest summary template
 
-Có thể ghi một bản tóm tắt không chứa credential như sau:
+Capture a credential-free summary like:
 
 ~~~yaml
 ---
@@ -594,53 +594,53 @@ create_verification: "passed"
 cleanup_verification: "passed"
 ~~~
 
-Dòng Git commit là placeholder, cần thay bằng revision thực của playbook/collection configuration trước khi lưu bằng chứng chính thức. Manifest không được chứa kubeconfig, access token, mật khẩu Vault hoặc body API nhạy cảm.
+The Git commit line is a placeholder—substitute the actual playbook/collection config revision before archiving official evidence. Manifests must never contain kubeconfigs, access tokens, Vault passwords, or sensitive API payloads.
 
-## 10. Xử lý sự cố theo đúng lớp nguyên nhân
+## 10. Troubleshooting by Root-Cause Layer
 
-| Hiện tượng | Nguyên nhân hay gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Where to Check |
 | --- | --- | --- |
-| **couldn't resolve module/action** | Collection chưa cài hoặc FQCN sai | Collection list, ansible-doc, execution environment |
-| **No module named kubernetes/boto3** | SDK thiếu trong Python thực thi module | ansible_playbook_python, pip show, interpreter của delegated host |
-| Có thư viện nhưng module vẫn lỗi import | Version collection/SDK xung đột hoặc môi trường Python khác | Lockfile, package versions, kiểm thử cùng runner |
-| HTTP 401 / Unauthenticated | Token/credential sai hoặc hết hạn | Kiểm tra cơ chế xác thực, nguồn credential, clock khi phù hợp |
-| HTTP 403 / AccessDenied | IAM/RBAC không đủ hoặc deny bởi policy | Identity thực tế, policy/resource/namespace, admission |
-| Resource tạo ở nhầm nơi | Context, region, account hoặc project sai | Preflight identity và đích trước task ghi |
-| Resource không tạo được vì quota | Giới hạn resource/namespace hoặc policy của môi trường | Quota và sự kiện API, không tự mở quota rộng |
-| Chạy lại làm thay đổi liên tục | Biến động metadata, timestamp hoặc module có hành vi khác | Kiểm tra idempotency và thuộc tính bị thay đổi |
-| Resource không xóa được | Thiếu delete, finalizer, volume phụ hoặc API async | Kiểm tra quyền, owner, dependents và trạng thái thực |
-| Dọn xong nhưng vẫn còn phí | IP/volume/snapshot/load balancer tồn đọng | Liệt kê resource liên quan và cost report |
-| Kubeconfig bị commit lên Git | Secret vô tình đi vào repo/log | Thu hồi/rotate credential và xử lý lịch sử theo chính sách |
-| Label có expires-on nhưng resource vẫn tồn tại | Không có controller/job cleanup | Bổ sung lịch dọn và xác minh sau xóa |
+| **couldn't resolve module/action** | Collection missing or wrong FQCN | Collection list, `ansible-doc`, execution environment |
+| **No module named kubernetes/boto3** | SDK missing in module's Python interpreter | `ansible_playbook_python`, `pip show`, delegated host interpreter |
+| Package installed yet import still fails | Collection/SDK version mismatch or wrong Python environment | Lockfile, package versions, test on exact runner |
+| HTTP 401 / Unauthenticated | Invalid or expired token/credentials | Check auth mechanism, credential source, clock skew if relevant |
+| HTTP 403 / AccessDenied | Insufficient IAM/RBAC or policy deny | Active identity, policy/resource/namespace, admission |
+| Resource created in wrong place | Wrong context, region, account, or project | Preflight identity and target checks before writes |
+| Resource creation blocked by quota | Resource/namespace limits or environment policy | Quotas and API events; do not arbitrarily raise quotas |
+| Re-runs continuously make changes | Dynamic metadata, timestamps, or module behavior | Check idempotency and exact changed attributes |
+| Resource fails to delete | Missing delete rights, finalizers, attached volumes, or async API | Check permissions, owner, dependents, and live state |
+| Cleanup done yet billing continues | Orphaned IPs/volumes/snapshots/load balancers | List related resources and review cost reports |
+| Kubeconfig committed to Git | Secret accidentally pushed to repo/logs | Revoke/rotate credentials and clean history per policy |
+| Label has expires-on yet resource persists | No cleanup controller/job exists | Implement scheduled cleanup and post-delete checks |
 
-**Đừng sửa lỗi bằng cách mở rộng quyền bừa bãi.** Nếu cần quyền cao hơn, phải xác định action nào thực sự cần, resource nào chịu tác động và vì sao principal hiện tại không được phép. Nâng quyền không giải quyết lỗi SDK, context hoặc kế hoạch vòng đời.
+**Never resolve failures by granting broad privileges.** If more access is required, pinpoint the exact action, affected resources, and why the current principal lacks permission. Raising privileges will not fix missing SDKs, wrong contexts, or lifecycle gaps.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercises
 
-**Bài 1 – Xác định nơi cài SDK.** Một playbook chạy **amazon.aws.ec2_instance_info** với **hosts: localhost** nhưng báo thiếu boto3. SDK đã được cài trên một EC2 instance. Giải thích vì sao vẫn lỗi và cách xác định Python interpreter phải cài SDK.
+**Exercise 1 – Identify where to install SDKs.** A playbook runs **amazon.aws.ec2_instance_info** with **hosts: localhost** and fails reporting missing `boto3`. The SDK was already installed on an EC2 instance. Explain why it still fails and how to find the Python interpreter needing the SDK.
 
-**Bài 2 – Đọc ma trận dependency.** Một runner có ansible-core, kubernetes.core và Python Kubernetes SDK ở các phiên bản khác nhau giữa dev và CI. Thiết kế bảng ghi version, phương thức pin, cách xác minh và điều kiện coi một bộ phiên bản đã được hỗ trợ.
+**Exercise 2 – Build a dependency matrix.** A runner has differing versions of `ansible-core`, `kubernetes.core`, and the Python Kubernetes SDK across dev and CI. Design a version table, pinning method, verification steps, and criteria for declaring a version combination supported.
 
-**Bài 3 – Quyền tối thiểu.** Người học chỉ cần tạo/xem/xóa ConfigMap trong namespace **ansible-lab**. Viết Role/RoleBinding phù hợp, giải thích vì sao không cần **cluster-admin** và vì sao quyền tạo Namespace khác quyền tạo ConfigMap trong namespace.
+**Exercise 3 – Least privilege.** Learners only need to create/view/delete ConfigMaps in namespace **ansible-lab**. Write an appropriate Role/RoleBinding, explain why **cluster-admin** is unnecessary, and why permission to create Namespaces differs from creating ConfigMaps inside a namespace.
 
-**Bài 4 – Phát hiện nhầm môi trường.** Kubeconfig hiện trỏ sang context production nhưng playbook có biến **lab_namespace: ansible-lab**. Đề xuất những kiểm tra cần thêm trước khi thực hiện bất kỳ task **state: present** nào.
+**Exercise 4 – Catch wrong target environment.** Kubeconfig currently points to a production context while the playbook defines **lab_namespace: ansible-lab**. Propose checks to add before any **state: present** task runs.
 
-**Bài 5 – Idempotency và ownership.** Một ConfigMap tên **ansible-lab-marker-demo-001** đã tồn tại với label **owner: another-team**. Dự đoán kết quả của **create-and-verify.yml**, giải thích vì sao không nên ghi đè dù có quyền update.
+**Exercise 5 – Idempotency and ownership.** A ConfigMap named **ansible-lab-marker-demo-001** already exists with label **owner: another-team**. Predict the result of **create-and-verify.yml**, and explain why it should not be overwritten even if update permissions exist.
 
-**Bài 6 – Cleanup.** Sau khi xóa container thử nghiệm, vẫn còn volume 10 GiB và IP được cấp riêng. Hãy lập checklist xác nhận đã dọn hết tài nguyên có chi phí, với guard ngăn xóa nhầm tài nguyên chung.
+**Exercise 6 – Cleanup.** After deleting a test container, a 10 GiB volume and dedicated IP remain. Create a checklist confirming all billable resources are cleaned, including guards against deleting shared resources.
 
-**Bài 7 – Secrets.** Một automation in toàn bộ kubeconfig và response API vào log để debug lỗi 403. Nêu rủi ro, cách xác định thiếu quyền mà không lộ token và cách sử dụng Vault/secret manager an toàn hơn.
+**Exercise 7 – Secrets.** An automation job dumps the entire kubeconfig and API response to logs while debugging a 403 error. Describe the risks, how to diagnose missing permissions without exposing tokens, and safer usage with Vault/secret managers.
 
-**Bài 8 – TTL.** Tài nguyên cloud có tag **expires-on=2026-12-08** nhưng đến ngày hết hạn vẫn chưa biến mất. Hãy giải thích vì sao và thiết kế một quy trình kiểm tra resource quá hạn, owner, exemptions, dry run, thao tác dọn và hậu kiểm.
+**Exercise 8 – TTL.** Cloud resources carry tag **expires-on=2026-12-08**, yet remain active past the expiration date. Explain why and design a process to audit expired resources, owners, exemptions, dry runs, cleanup execution, and post-verification.
 
-## 12. Ghi nhớ khi quản lý cloud và container bằng Ansible
+## 12. Key Takeaways for Managing Cloud and Containers with Ansible
 
-- **SDK phải có ở nơi module thực thi.** Với API cloud/Kubernetes thường là control node hoặc execution environment; xác định interpreter rồi mới cài dependency.
-- **Pin và kiểm thử đồng thời ansible-core, collections và Python SDK.** Đừng xem import thành công là đủ để cam kết tương thích với mọi API/platform.
-- **Kiểm tra danh tính và đích thực sự trước khi ghi.** Account/region, kubeconfig/context/namespace, IAM/RBAC và Docker endpoint là những ranh giới quan trọng.
-- **Least privilege là mặc định.** Dùng read-only principal để khám phá, chỉ cấp quyền tạo/xóa đúng resource cần thiết cho lượt thực hành.
-- **Tài nguyên lab phải có owner, run-id và hạn dọn.** Tag/label TTL không tự xóa tài nguyên; cần cleanup job hoặc quy trình vận hành thật.
-- **Kiểm chứng cả ba giai đoạn:** preflight, xác nhận sau tạo và xác nhận sau xóa. Task Ansible báo thành công chưa đồng nghĩa API hoặc chi phí đã về trạng thái mong muốn.
-- **Giữ secrets ngoài Git, manifest và log.** Áp dụng Vault/secret manager, kiểm soát artifact và vòng đời credential.
+- **SDKs must exist where modules execute.** For cloud/Kubernetes APIs, that is usually the control node or execution environment; identify the interpreter before installing dependencies.
+- **Pin and test ansible-core, collections, and Python SDKs together.** A successful import alone does not guarantee full API/platform compatibility.
+- **Verify active identity and destination before writing.** Account/region, kubeconfig/context/namespace, IAM/RBAC, and Docker endpoints are critical boundaries.
+- **Least privilege is the default.** Use read-only principals for discovery and grant create/delete rights solely for exact lab resources.
+- **Lab resources require owner, run-id, and expiration metadata.** TTL tags/labels do not self-delete resources; pair them with real cleanup jobs or operational workflows.
+- **Verify all three stages:** preflight, post-create verification, and post-delete verification. An Ansible task reporting success does not automatically mean APIs or billing reached the intended state.
+- **Keep secrets out of Git, manifests, and logs.** Use Vault/secret managers and govern artifacts and credential lifecycles.
 
-Khi các bước này được chuẩn hóa, Ansible có thể quản lý hạ tầng cloud và container nhất quán giữa các môi trường, tái hiện được các bài thử nghiệm và giảm rủi ro phát sinh từ SDK, đặc quyền quá rộng hoặc tài nguyên tồn đọng.
+By standardizing these steps, Ansible manages cloud and container infrastructure consistently across environments, keeps exercises reproducible, and minimizes risks from SDK mismatches, over-privileged accounts, or orphaned resources.

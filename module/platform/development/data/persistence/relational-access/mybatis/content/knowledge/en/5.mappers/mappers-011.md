@@ -1,34 +1,34 @@
-# Phát hiện Mapper chưa đăng ký hoặc statement bị thiếu
+# Detecting Unregistered Mappers or Missing Statements
 
-## 1. Hai lỗi giống nhau ở bề ngoài nhưng khác điểm đứt
+## 1. Two Errors That Look Alike on the Surface but Break at Different Points
 
-Một ứng dụng có interface Mapper và file XML trong mã nguồn vẫn có thể không gọi được SQL. Điều cần xác nhận là các thành phần đó đã được nạp vào **cấu hình của factory đang thực sự phục vụ lời gọi** hay chưa.
+An application can have both a Mapper interface and an XML file in its source tree yet still fail to execute SQL. What must be verified is whether those components were loaded into **the configuration of the factory actually serving the call**.
 
-Trong chương **Mapper** của module **MYBATIS**, hai lỗi cần tách riêng là:
+In the **Mapper** chapter of the **MYBATIS** module, two distinct errors must be separated:
 
-- **Mapper chưa đăng ký:** MyBatis chưa biết interface cần tạo proxy trong `MapperRegistry` của cấu hình đó.
-- **Statement bị thiếu:** interface có thể đã được đăng ký, nhưng phương thức đang gọi chưa tìm được câu lệnh tương ứng.
+- **Unregistered Mapper:** MyBatis does not yet know the interface in that configuration's `MapperRegistry` to create a proxy.
+- **Missing Statement:** the interface may already be registered, yet the invoked method cannot locate its corresponding statement.
 
-MyBatis cho phép ứng dụng Java chủ động viết SQL và ánh xạ tham số, kết quả nhất quán. Để lời gọi Java tới được câu SQL, cần liên kết đúng interface, namespace, tên phương thức, statement ID và factory.
+MyBatis lets Java applications write SQL proactively and map parameters and results consistently. For a Java call to reach an SQL query, the interface, namespace, method name, statement ID, and factory must all align.
 
-Không xử lý cả hai lỗi bằng cách thêm ngẫu nhiên annotation hoặc đổi đường dẫn nhiều nơi cùng lúc. Chẩn đoán có giá trị bắt đầu từ điểm liên kết đầu tiên không tồn tại.
+Do not handle both errors by randomly adding annotations or changing paths across multiple places simultaneously. Valuable diagnostics start from the first missing link in the chain.
 
-## 2. Đường đi từ interface tới statement
+## 2. Path from Interface to Statement
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng dùng một SqlSessionFactory cụ thể] --> B[Configuration của factory]
-    B --> C{Interface có trong MapperRegistry?}
-    C -->|Không| D[Lỗi Mapper chưa đăng ký]
-    C -->|Có| E[Tạo hoặc lấy Mapper proxy]
-    E --> F[Gọi một phương thức truy vấn/cập nhật]
-    F --> G{Tìm được MappedStatement tương ứng?}
-    G -->|Không| H[Lỗi statement không tồn tại]
-    G -->|Có| I[Dựng SQL và tham số]
-    I --> J[JDBC thực thi và ánh xạ kết quả]
+    A[Application uses a specific SqlSessionFactory] --> B[Factory Configuration]
+    B --> C{Is interface in MapperRegistry?}
+    C -->|No| D[Error: Mapper not registered]
+    C -->|Yes| E[Create or retrieve Mapper proxy]
+    E --> F[Call query or update method]
+    F --> G{Found matching MappedStatement?}
+    G -->|No| H[Error: statement does not exist]
+    G -->|Yes| I[Build SQL and parameters]
+    I --> J[JDBC execution and result mapping]
 ```
 
-Với một phương thức được khai báo trực tiếp trên interface:
+For a method declared directly on the interface:
 
 ```java
 package com.example.persistence;
@@ -38,42 +38,42 @@ public interface CustomerMapper {
 }
 ```
 
-Statement ID thường được nối từ:
+The statement ID is normally formed from:
 
 ```text
-namespace + "." + tên phương thức
+namespace + "." + method name
 ```
 
-Trong ví dụ:
+In this example:
 
 ```text
 com.example.persistence.CustomerMapper.findNameById
 ```
 
-Tên file XML không quyết định namespace. Một file tên `CustomerMapper.xml` nhưng ghi namespace khác vẫn không tạo đúng liên kết mà phương thức trên cần.
+The XML filename does not decide the namespace. A file named `CustomerMapper.xml` declaring a different namespace still fails to create the link that the method expects.
 
-Với phương thức kế thừa, MyBatis có cơ chế tra cứu liên quan interface khai báo và các interface cha; không nên áp dụng một phép nối chuỗi đơn giản cho mọi phương thức phản chiếu mà bỏ qua cấu trúc kế thừa. Các ví dụ kiểm tra dưới đây tập trung vào phương thức được khai báo trực tiếp để đường đi dễ xác minh.
+For inherited methods, MyBatis uses lookup logic involving declaring and parent interfaces; do not apply simple string concatenation blindly to every reflected method while ignoring inheritance structure. The diagnostic examples below focus on directly declared methods so the path is straightforward to verify.
 
-## 3. Nhận diện thông báo lỗi
+## 3. Recognizing Error Messages
 
-| Thông báo hoặc biểu hiện điển hình | Điểm cần kiểm tra trước |
+| Typical Message or Symptom | What to Check First |
 | --- | --- |
-| `Type interface ... is not known to the MapperRegistry` | Interface có được đăng ký trong đúng Configuration không |
-| `Invalid bound statement (not found): ...` | Statement ID, XML/annotation và factory phục vụ proxy |
-| Không tìm được bean Mapper trong Spring | Quét/đăng ký bean và cấu hình tích hợp Spring |
-| Không tìm thấy tài nguyên Mapper XML | Runtime classpath và đường dẫn resource |
-| `Mapped Statements collection already contains key ...` | Khai báo statement trùng ID |
-| Không tìm được resultMap hoặc SQL fragment được tham chiếu | Định nghĩa phụ thuộc chưa được nạp hoặc có tên sai |
-| Tham số như `id` không tồn tại | Statement có thể đã được tìm thấy; kiểm tra liên kết tham số |
-| Bảng hoặc cột không tồn tại | SQL đã tới tầng cơ sở dữ liệu; kiểm tra schema và SQL |
+| `Type interface ... is not known to the MapperRegistry` | Is the interface registered in the right Configuration? |
+| `Invalid bound statement (not found): ...` | Statement ID, XML/annotations, and the factory backing the proxy |
+| Mapper bean not found in Spring | Bean scanning/registration and Spring integration configuration |
+| Mapper XML resource not found | Runtime classpath and resource path |
+| `Mapped Statements collection already contains key ...` | Duplicate statement ID declaration |
+| Referenced resultMap or SQL fragment not found | Dependent definition unloaded or misnamed |
+| Parameter such as `id` not found | Statement was likely found; inspect parameter binding |
+| Table or column does not exist | SQL reached the database layer; inspect schema and SQL |
 
-Thông báo đầy đủ có thể được bọc trong ngoại lệ của Spring hoặc tầng ứng dụng. Đọc chuỗi nguyên nhân tới lỗi MyBatis liên quan thay vì chỉ nhìn tên ngoại lệ ngoài cùng.
+Full messages may be wrapped inside Spring or application-layer exceptions. Read down the cause chain to the underlying MyBatis error rather than looking only at the outermost exception type.
 
-“Không có bean Mapper” và “MapperRegistry chưa biết interface” cũng là hai lớp khác nhau. Có thể Spring chưa tạo bean để inject, hoặc đã có một cấu hình MyBatis nhưng interface chưa được thêm vào cấu hình ấy.
+"No Mapper bean" and "MapperRegistry does not know the interface" are also two separate layers. Either Spring did not create an injectable bean, or a MyBatis configuration exists without that interface added to it.
 
-## 4. Kiểm tra đúng Configuration đang dùng
+## 4. Inspecting the Exact Active Configuration
 
-Với MyBatis thuần, lấy cấu hình từ factory mà code sắp mở phiên:
+In plain MyBatis, obtain the configuration from the factory that your code is about to open a session from:
 
 ```java
 Configuration configuration = factory.getConfiguration();
@@ -81,12 +81,12 @@ Configuration configuration = factory.getConfiguration();
 boolean mapperRegistered =
     configuration.hasMapper(CustomerMapper.class);
 
-System.out.println("Mapper đã đăng ký: " + mapperRegistered);
+System.out.println("Mapper registered: " + mapperRegistered);
 ```
 
-Nếu giá trị là `false`, chưa cần gọi JDBC để giải thích lỗi tạo Mapper proxy. Cần kiểm tra con đường đăng ký interface.
+If this is `false`, there is no need to invoke JDBC to explain why creating a Mapper proxy failed. Inspect the interface registration path.
 
-Nếu giá trị là `true`, kiểm tra statement cụ thể:
+If this is `true`, check the specific statement:
 
 ```java
 String statementId =
@@ -95,34 +95,34 @@ String statementId =
 boolean statementRegistered =
     configuration.hasStatement(statementId);
 
-System.out.println("Statement đã đăng ký: " + statementRegistered);
+System.out.println("Statement registered: " + statementRegistered);
 ```
 
-`hasStatement` ở dạng mặc định có thể yêu cầu MyBatis hoàn tất các định nghĩa còn chờ giải quyết. Nếu một resultMap hoặc SQL fragment tham chiếu chưa hợp lệ, lời gọi này có thể phát sinh lỗi cấu hình thay vì chỉ trả `false`. Nguyên nhân đó là thông tin chẩn đoán cần giữ lại.
+In its default form, `hasStatement` may trigger MyBatis to resolve pending definitions. If a referenced resultMap or SQL fragment is invalid, this call can raise a configuration error rather than returning `false`. That underlying cause is valuable diagnostic information to preserve.
 
-Có overload để quan sát mà không yêu cầu hoàn tất các statement đang chờ:
+There is an overload to observe without triggering completion of pending statements:
 
 ```java
 boolean alreadyPresent =
     configuration.hasStatement(statementId, false);
 ```
 
-`false` ở đây là lựa chọn về bước kiểm tra/hoàn tất định nghĩa, không phải “bỏ qua namespace”. Nếu trả `false` ở giai đoạn cấu hình chưa được giải quyết đầy đủ, chưa nên kết luận rằng file XML chắc chắn không tồn tại.
+Here `false` controls the validation/completion step, not "ignore namespace." If it returns `false` while configuration is not yet fully resolved, do not conclude the XML file definitely does not exist.
 
-### Giới hạn của kiểm tra siêu dữ liệu
+### Limits of Metadata Inspection
 
-Mapper và statement cùng tồn tại chỉ chứng minh liên kết đã nạp. Điều đó chưa chứng minh:
+Both Mapper and statement existing only proves metadata links loaded. It does not prove:
 
-- Giá trị tham số phù hợp với SQL.
-- Bảng, cột và quyền truy cập hợp lệ.
-- ResultMap tạo đúng object.
-- Data source trỏ tới cơ sở dữ liệu mong muốn.
+- Parameter values match SQL expectations.
+- Tables, columns, and permissions are valid.
+- ResultMap builds the right objects.
+- The data source points to the intended database.
 
-Sau kiểm tra cấu hình, vẫn cần một lời gọi tích hợp với dữ liệu biết trước để chứng minh luồng chạy thực tế.
+After metadata checks, an integration call against known fixture data is still required to prove the live execution path.
 
-## 5. Những cách đăng ký Mapper trong MyBatis thuần
+## 5. Ways to Register Mappers in Plain MyBatis
 
-### 5.1. Đăng ký bằng tài nguyên XML
+### 5.1. Registering via XML Resource
 
 ```xml
 <mappers>
@@ -130,11 +130,11 @@ Sau kiểm tra cấu hình, vẫn cần một lời gọi tích hợp với dữ
 </mappers>
 ```
 
-MyBatis đọc tài nguyên XML, nạp statement và có thể liên kết namespace với interface tương ứng nếu interface đó tồn tại trong classpath.
+MyBatis reads the XML resource, loads statements, and can link the namespace to the matching interface if that interface exists on the classpath.
 
-Đường dẫn `resource` tính từ gốc runtime classpath, không phải đường dẫn tương đối với thư mục chứa file cấu hình. Không thêm `src/main/resources` vào chuỗi resource của ứng dụng đã đóng gói theo cấu trúc thông thường.
+The `resource` path is relative to the runtime classpath root, not relative to the directory holding the config file. Do not include `src/main/resources` in the resource string of a normally packaged application.
 
-### 5.2. Đăng ký bằng lớp Mapper
+### 5.2. Registering by Mapper Class
 
 ```xml
 <mappers>
@@ -142,21 +142,21 @@ MyBatis đọc tài nguyên XML, nạp statement và có thể liên kết names
 </mappers>
 ```
 
-Hoặc bằng Java:
+Or in Java:
 
 ```java
 configuration.addMapper(CustomerMapper.class);
 ```
 
-Cách này đăng ký interface và đọc các khai báo SQL annotation tương ứng. MyBatis còn có cơ chế tìm XML đồng vị trí logic với interface, chẳng hạn:
+This registers the interface and reads its SQL annotations. MyBatis also has a mechanism to check for XML at the logical co-located path matching the interface, such as:
 
 ```text
 com/example/persistence/CustomerMapper.xml
 ```
 
-Điều đó không có nghĩa nó tự tìm mọi file tên `CustomerMapper.xml` trong bất kỳ thư mục nào của classpath. Nếu XML nằm ở `mapper/CustomerMapper.xml`, cần bảo đảm nó được nạp theo một con đường rõ ràng phù hợp.
+That does not mean it searches for every file named `CustomerMapper.xml` across any arbitrary folder on the classpath. If XML resides in `mapper/CustomerMapper.xml`, ensure it is loaded via an explicit appropriate path.
 
-### 5.3. Đăng ký theo package
+### 5.3. Registering by Package
 
 ```xml
 <mappers>
@@ -164,19 +164,19 @@ com/example/persistence/CustomerMapper.xml
 </mappers>
 ```
 
-Việc quét đăng ký interface vẫn cần các phương thức có nguồn SQL hợp lệ: annotation, XML được nạp hoặc cơ chế cung cấp SQL tương ứng.
+Scanning to register interfaces still requires methods to have a valid SQL source: annotations, loaded XML, or corresponding SQL providers.
 
-Không coi “interface đã được quét” là bằng chứng “mọi phương thức có statement”. Một proxy có thể được tạo trước khi một phương thức thiếu SQL bị gọi.
+Do not equate "interface was scanned" with "every method has a statement." A proxy can be created before a method lacking SQL is ever invoked.
 
-### 5.4. @Mapper không tự khởi động cơ chế quét trong ứng dụng thuần
+### 5.4. @Mapper Does Not Start Scanning in Plain Applications
 
-Annotation `org.apache.ibatis.annotations.Mapper` thường được cơ chế tích hợp nhận diện khi quét. Chỉ thêm annotation lên interface không khiến một chương trình MyBatis thuần tự tìm interface nếu không có thao tác đăng ký hoặc quét thích hợp.
+`org.apache.ibatis.annotations.Mapper` is typically recognized by integration scanners. Simply placing this annotation on an interface does not make a plain MyBatis program discover interfaces automatically without explicit registration or scanning setup.
 
-Tương tự, đặt tên package chứa từ `mapper` không tự đăng ký package đó.
+Similarly, naming a package with the word `mapper` does not automatically register that package.
 
-## 6. Ví dụ tối thiểu có liên kết đầy đủ
+## 6. Minimal Example with Complete Linkage
 
-### 6.1. Cấu trúc nguồn và tài nguyên
+### 6.1. Source and Resource Structure
 
 ```text
 src/main/java/
@@ -187,7 +187,7 @@ src/main/resources/
   mapper/CustomerMapper.xml
 ```
 
-Ví dụ dùng MyBatis cùng JDBC driver H2 do dự án quản lý phiên bản. Factory đọc XML từ classpath; schema được chuẩn bị trước khi gọi truy vấn minh họa.
+The example uses MyBatis with a project-managed H2 JDBC driver version. The factory reads XML from the classpath; schema is prepared before executing the illustrative query.
 
 ### 6.2. Interface
 
@@ -217,15 +217,15 @@ public interface CustomerMapper {
 </mapper>
 ```
 
-Ba tên cần đối chiếu trực tiếp:
+Three names to verify directly:
 
-| Vị trí | Giá trị |
+| Location | Value |
 | --- | --- |
 | Interface | `com.example.persistence.CustomerMapper` |
-| Namespace XML | `com.example.persistence.CustomerMapper` |
-| Tên phương thức và select ID | `findNameById` |
+| XML namespace | `com.example.persistence.CustomerMapper` |
+| Method name and select ID | `findNameById` |
 
-### 6.4. Cấu hình MyBatis
+### 6.4. MyBatis Configuration
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -252,9 +252,9 @@ Ba tên cần đối chiếu trực tiếp:
 </configuration>
 ```
 
-Thông tin H2 cục bộ chỉ phục vụ ví dụ. Không thay cấu hình nguồn dữ liệu thực tế của ứng dụng bằng ví dụ này để sửa một lỗi liên kết Mapper.
+Local H2 settings are solely for illustration. Do not replace your application's real data source configuration with this snippet to troubleshoot a Mapper linking issue.
 
-### 6.5. Mã kiểm tra bootstrap và lời gọi thật
+### 6.5. Bootstrap Verification and Live Call Code
 
 ```java
 package com.example;
@@ -288,23 +288,23 @@ public final class MapperDiagnostics {
                 .findNameById(101L);
 
             if (!"Lan Nguyễn".equals(name)) {
-                throw new IllegalStateException("Sai kết quả của lời gọi Mapper");
+                throw new IllegalStateException("Incorrect Mapper call result");
             }
         }
 
-        System.out.println("PASS: Mapper, statement và luồng truy vấn tối thiểu");
+        System.out.println("PASS: Mapper, statement, and minimal query flow");
     }
 
     private static void verifyRegistration(SqlSessionFactory factory) {
         Configuration configuration = factory.getConfiguration();
         if (!configuration.hasMapper(CustomerMapper.class)) {
-            throw new IllegalStateException("CustomerMapper chưa được đăng ký");
+            throw new IllegalStateException("CustomerMapper is not registered");
         }
 
         String statementId =
             CustomerMapper.class.getName() + ".findNameById";
         if (!configuration.hasStatement(statementId)) {
-            throw new IllegalStateException("Thiếu statement: " + statementId);
+            throw new IllegalStateException("Missing statement: " + statementId);
         }
     }
 
@@ -325,46 +325,46 @@ public final class MapperDiagnostics {
 }
 ```
 
-Chương trình tạo fixture một lần trong một cơ sở dữ liệu kiểm tra mới. Không chạy bước tạo bảng này vào nguồn dữ liệu nghiệp vụ có sẵn. Các câu SQL fixture là hằng số minh họa, còn giá trị truy vấn được gán qua tham số Mapper.
+The program initializes fixture data once in a fresh test database. Never run this table creation step against an existing business database. Fixture SQL consists of illustrative constants, while the queried ID is bound through the Mapper parameter.
 
-Hai bước kiểm tra được tách rõ:
+Two verification steps are clearly separated:
 
-- `verifyRegistration` chứng minh siêu dữ liệu cần thiết đã có.
-- Lời gọi Mapper chứng minh SQL, JDBC và kết quả tối thiểu hoạt động với fixture.
+- `verifyRegistration` proves required metadata exists.
+- The Mapper call proves minimal SQL, JDBC, and result mapping work with the fixture.
 
-Việc đăng ký thiếu được phát hiện trước khi dùng dữ liệu nghiệp vụ, thay vì đợi request đầu tiên vô tình gọi phương thức đó.
+Missing registration is caught before serving business data, instead of waiting for the first live request to stumble onto that method.
 
-## 7. Nhóm nguyên nhân: Mapper chưa được đăng ký
+## 7. Cause Group: Mapper Is Not Registered
 
-### 7.1. Thiếu khai báo mappers hoặc thiếu addMapper
+### 7.1. Missing mappers Declaration or Missing addMapper
 
-Ứng dụng thuần tạo factory từ một Configuration không chứa interface. Dù lớp Java đã được biên dịch, `session.getMapper` vẫn không thể tạo proxy theo registry của factory đó.
+A plain application builds a factory from a Configuration without the interface. Even though the Java class compiled, `session.getMapper` cannot construct a proxy from that factory's registry.
 
-Cách xử lý là chọn một con đường đăng ký phù hợp với cách tổ chức SQL. Không chỉ sửa import của interface hoặc thêm một lớp implementation thủ công.
+The fix is choosing a registration path matching how SQL is organized. Do not just tweak imports on the interface or write a manual implementation class.
 
-### 7.2. Package quét không chứa interface thực tế
+### 7.2. Scanned Package Does Not Contain the Actual Interface
 
-Ví dụ cấu hình quét `com.example.mapper` trong khi interface ở `com.example.persistence`. Cần sửa package gốc theo cấu trúc thật của ứng dụng.
+For example, configuration scans `com.example.mapper` while the interface sits in `com.example.persistence`. Fix the base package to match the application's real layout.
 
-Không dùng tên đường dẫn hệ thống tệp làm tên package. Package Java dùng dấu chấm; đường dẫn tài nguyên classpath dùng dấu `/`.
+Do not use filesystem path notation as a package name. Java packages use dots; classpath resource paths use `/`.
 
-### 7.3. Factory A đã đăng ký nhưng phiên đến từ factory B
+### 7.3. Factory A Registered It, but the Session Comes from Factory B
 
-Ứng dụng có nhiều nguồn dữ liệu có thể dựng nhiều factory. Một interface đã có trong registry của factory A không tự xuất hiện trong factory B.
+Applications with multiple data sources can build multiple factories. An interface registered in factory A's registry does not automatically appear in factory B.
 
-Cần kiểm tra factory mà service/DAO thực tế sử dụng, không chỉ một bean cấu hình có tên quen thuộc. Một bài kiểm tra khởi tạo factory A thành công không chứng minh đường gọi đang chạy qua A.
+Inspect the factory that the service/DAO actually uses, not just a familiar-looking configuration bean. A test that builds factory A successfully does not prove live traffic runs through A.
 
-### 7.4. Interface trùng tên ở package khác
+### 7.4. Interfaces Sharing a Short Name in Different Packages
 
-Hai interface cùng có tên ngắn `CustomerMapper` nhưng tên đầy đủ khác nhau là hai kiểu khác nhau. Kiểm tra import của caller và namespace XML đầy đủ.
+Two interfaces sharing the simple name `CustomerMapper` with different fully qualified names are distinct types. Verify caller imports and the full XML namespace.
 
-Trong môi trường classloader phức tạp, hai lớp cùng tên đầy đủ nhưng được nạp bởi các classloader khác nhau cũng có thể có identity kiểu khác nhau. Chỉ xét khả năng này sau khi các lỗi package, factory và đóng gói phổ biến đã được loại trừ.
+In complex classloader environments, two classes with the same fully qualified name loaded by separate classloaders can also have distinct type identities. Consider this possibility only after ruling out common package, factory, and packaging mistakes.
 
-## 8. Nhóm nguyên nhân: interface đã có nhưng statement thiếu
+## 8. Cause Group: Interface Exists, Statement Is Missing
 
-### 8.1. Sai namespace
+### 8.1. Wrong Namespace
 
-Ví dụ sai:
+Incorrect example:
 
 ```xml
 <mapper namespace="com.example.mapper.CustomerMapper">
@@ -374,87 +374,87 @@ Ví dụ sai:
 </mapper>
 ```
 
-Trong khi interface thuộc `com.example.persistence.CustomerMapper`, câu lệnh trên được định danh trong namespace khác. Sửa namespace theo interface dự kiến và kiểm tra lại resource đã được nạp.
+While the interface belongs to `com.example.persistence.CustomerMapper`, the statement above is registered in a different namespace. Fix the namespace to match the target interface and verify the resource is loaded.
 
-### 8.2. Sai statement ID hoặc sai chữ hoa/thường
+### 8.2. Wrong Statement ID or Case Mismatch
 
-Phương thức `findNameById` không tự tìm statement có `id="findNameByID"` hay `id="getNameById"`.
+Method `findNameById` will not match a statement with `id="findNameByID"` or `id="getNameById"`.
 
-Trong XML Mapper gắn với interface, dùng ID cục bộ là tên phương thức, còn namespace giữ tên đầy đủ của interface. Không thêm cả tên interface lần nữa vào ID để “chắc chắn đầy đủ”.
+In Mapper XML bound to an interface, keep the local ID equal to the method name, while the namespace holds the interface's fully qualified name. Do not repeat the interface name inside the ID just to "be extra thorough."
 
-### 8.3. XML có trên máy nhưng không có trong runtime classpath
+### 8.3. XML Exists on Disk, Missing from Runtime Classpath
 
-Một file trong cây nguồn không chứng minh nó đã được đóng gói. Cần kiểm tra tài nguyên của artifact và môi trường chạy:
+A file in the source tree does not prove it was packaged. Check artifact resources and the runtime environment:
 
-- Có đặt XML trong vùng resources không.
-- Có bị cấu hình đóng gói loại trừ không.
-- Đường dẫn resource có đúng từ gốc classpath không.
-- Có nhầm file chỉ nằm trong resources của test không.
-- Artifact đang chạy có chứa bản XML mới hay chưa.
+- Was the XML placed inside a resources directory?
+- Was it excluded by packaging configuration?
+- Is the resource path rooted correctly at the classpath root?
+- Was the file mistakenly placed only inside test resources?
+- Does the running artifact contain the latest version of the XML?
 
-Nếu chuyển cấu hình chính vào thư mục con, không tự coi Mapper resource trở thành đường dẫn tương đối theo thư mục đó.
+If the main config file moves into a subdirectory, do not assume Mapper resource paths become relative to that subdirectory.
 
-### 8.4. Đăng ký interface nhưng XML nằm ngoài vị trí tự tìm
+### 8.4. Interface Registered, XML Outside Auto-Discovery Path
 
-Đăng ký lớp Mapper có thể tìm XML ở vị trí logic cùng interface. Nó không tự tìm tài nguyên trong thư mục `mapper/` tùy ý nếu chưa có khai báo nạp tài nguyên đó.
+Registering a Mapper class searches for XML at the logical path co-located with the interface. It will not automatically scan an arbitrary `mapper/` directory unless configured to load those resources.
 
-Cách sửa là thống nhất cấu trúc hoặc nạp XML tường minh. Không sao chép cùng một XML thành nhiều bản ở nhiều nơi mà không hiểu cơ chế nạp; việc này dễ tạo xung đột hoặc chạy nhầm phiên bản SQL.
+Fix by aligning the layout or loading XML explicitly. Do not duplicate the same XML across multiple paths without understanding loading mechanics; doing so causes conflicts or runs stale SQL versions.
 
-### 8.5. Phương thức thiếu annotation SQL khi không dùng XML
+### 8.5. Method Lacks SQL Annotations When Not Using XML
 
-Một interface được đăng ký bằng Java nhưng phương thức không có XML và cũng không có annotation/provider SQL tương ứng sẽ không có statement thông thường để thực thi.
+An interface registered via Java whose method has neither XML nor SQL annotations/providers lacks a standard statement to execute.
 
-Ví dụ dùng annotation thay cho XML có thể là:
+Example using an annotation instead of XML:
 
 ```java
 @Select("SELECT display_name FROM customer WHERE id = #{id}")
 String findNameById(@Param("id") long id);
 ```
 
-`@Select` thuộc `org.apache.ibatis.annotations.Select`. Khi chọn cách này, không đồng thời khai báo trùng statement cùng ID ở một XML khác chỉ để phòng lỗi.
+`@Select` belongs to `org.apache.ibatis.annotations.Select`. When choosing this style, do not simultaneously declare a duplicate statement with the same ID in an XML file "just in case."
 
-### 8.6. Overload không tạo statement ID theo chữ ký Java
+### 8.6. Overloads Do Not Generate Signature-Based Statement IDs
 
-Hai phương thức:
+Two methods:
 
 ```java
 Customer find(String email);
 Customer find(long id);
 ```
 
-không tự tạo hai ID SQL dựa trên kiểu tham số. Việc liên kết statement thông thường dựa vào tên phương thức trong namespace, nên overload như vậy dễ mâu thuẫn.
+do not automatically generate two SQL IDs from parameter types. Standard statement linking relies on method name within the namespace, so such overloading leads to conflicts.
 
-Đặt tên riêng theo ý nghĩa truy vấn như `findByEmail` và `findById`, rồi khai báo statement tương ứng.
+Use distinct names reflecting query semantics, such as `findByEmail` and `findById`, and declare corresponding statements.
 
-## 9. Những trường hợp nâng cao cần đọc nguyên nhân gốc
+## 9. Advanced Cases Requiring Root-Cause Inspection
 
-### 9.1. databaseId khiến một biến thể không được chọn
+### 9.1. databaseId Excludes a Variant
 
-Nếu statement chỉ có biến thể dành cho một `databaseId` cụ thể, cấu hình hiện tại có thể không chọn nó. Ví dụ statement có `databaseId="postgresql"` trong khi Configuration không có databaseId tương ứng.
+If a statement only defines a variant for a specific `databaseId`, the active configuration might not match it. For example, the statement specifies `databaseId="postgresql"` while Configuration has no matching databaseId.
 
-Kiểm tra giá trị hiệu lực:
+Check the active value:
 
 ```java
 System.out.println(factory.getConfiguration().getDatabaseId());
 ```
 
-Sau đó đối chiếu provider, tên database ID đã ánh xạ và các biến thể của statement. Không xóa thuộc tính databaseId tùy tiện khi SQL thực sự có cú pháp riêng của một hệ quản trị.
+Then verify the provider, mapped database IDs, and statement variants. Do not blindly delete `databaseId` attributes when SQL actually uses vendor-specific syntax.
 
-### 9.2. Statement còn phụ thuộc một định nghĩa chưa hợp lệ
+### 9.2. Statement Depends on an Invalid Unresolved Definition
 
-Một select tham chiếu `resultMap="customerResult"` nhưng resultMap thiếu hoặc sai namespace có thể chưa được hoàn tất đúng. Tương tự với SQL fragment qua `<include>` hoặc cache reference.
+A `<select>` referencing `resultMap="customerResult"` where the resultMap is missing or in the wrong namespace may remain incomplete. The same applies to SQL fragments via `<include>` or cache references.
 
-Lỗi này cần sửa định nghĩa phụ thuộc. Thêm lại cùng select ở chỗ khác không làm resultMap cũ trở nên hợp lệ và có thể tạo thêm lỗi trùng statement.
+Fix the dependent definition. Adding the same `<select>` elsewhere does not make the broken resultMap valid and may add a duplicate-statement error.
 
-### 9.3. Trùng định danh không phải thiếu định danh
+### 9.3. Duplicate Identifier Is Not Missing Identifier
 
-Nếu MyBatis báo đã tồn tại một statement ID, cần tìm nguồn đăng ký trùng hoặc tài nguyên bị nạp theo các đường khác nhau. Đây là lỗi khác với missing statement.
+If MyBatis reports a statement ID already exists, look for duplicate registration sources or resources loaded via multiple paths. This is distinct from a missing statement.
 
-Một số cơ chế MyBatis theo dõi tài nguyên đã nạp để tránh đọc lặp cùng nguồn. Vì vậy, không thể kết luận cứ có hai cấu hình nhắc cùng XML là luôn sinh cùng một loại lỗi; phải kiểm tra tài nguyên thực tế và key bị báo trùng.
+Some MyBatis mechanisms track already-loaded resources to avoid re-reading the same source. Hence, seeing two config entries mention the same XML does not always trigger the identical error; inspect actual loaded resources and the reported duplicate key.
 
-### 9.4. ID ngắn bị mơ hồ
+### 9.4. Short IDs Are Ambiguous
 
-Với API gọi trực tiếp `SqlSession`, nhiều namespace có thể cùng chứa một ID ngắn như `findById`. Dùng ID đầy đủ giúp tránh mơ hồ:
+With direct `SqlSession` APIs, multiple namespaces can share a short ID like `findById`. Using the full ID removes ambiguity:
 
 ```java
 session.selectOne(
@@ -463,13 +463,13 @@ session.selectOne(
 );
 ```
 
-Lời gọi trực tiếp này không phải phương pháp sửa thay cho một Mapper liên kết sai. Nó chỉ cho thấy statement được định danh theo namespace và ID; vẫn cần duy trì hợp đồng Mapper đúng trong mã ứng dụng.
+This direct call is not a workaround for a misbound Mapper. It simply illustrates how statements are identified by namespace and ID; keep proper Mapper contracts in application code.
 
-## 10. Chẩn đoán trong Spring và Spring Boot
+## 10. Diagnostics in Spring and Spring Boot
 
-### 10.1. Quét bean Mapper và nạp XML là hai bước liên quan
+### 10.1. Bean Scanning and XML Loading Are Two Related Steps
 
-Một cấu hình quét interface có thể là:
+An interface-scanning configuration may look like:
 
 ```java
 import org.mybatis.spring.annotation.MapperScan;
@@ -479,27 +479,27 @@ public class PersistenceConfiguration {
 }
 ```
 
-Đoạn trích giả định lớp cấu hình được Spring đưa vào application context phù hợp. `@MapperScan` của MyBatis–Spring khác với việc chỉ thêm `@ComponentScan` thông thường.
+This snippet assumes Spring loads the configuration class into the right application context. `@MapperScan` from MyBatis–Spring differs from merely adding standard `@ComponentScan`.
 
-Theo cách quét mặc định phù hợp, MapperScan có thể đăng ký các interface mà không bắt buộc từng interface có `@Mapper`. Nếu dự án dùng bộ lọc annotation hoặc marker interface, phải xét điều kiện lọc thực tế.
+Under appropriate default scanning, `MapperScan` can register interfaces without requiring `@Mapper` on each one. If the project configures an annotation filter or marker interface, inspect those exact filter rules.
 
-Với starter Spring Boot, annotation `@Mapper` có thể được cơ chế auto-configuration nhận diện theo điều kiện của starter. Không giả định mọi môi trường Spring đều tự quét giống nhau khi chưa biết cách cấu hình.
+With the Spring Boot starter, `@Mapper` may be picked up by auto-configuration according to starter conditions. Do not assume every Spring setup scans identically without checking configuration.
 
-### 10.2. Tài nguyên XML phải được nạp bởi factory tích hợp
+### 10.2. XML Resources Must Be Loaded by the Integration Factory
 
-Ví dụ cấu hình bằng file properties trong một ứng dụng dùng starter tương ứng:
+Example properties configuration in an app using the corresponding starter:
 
 ```properties
 mybatis.mapper-locations=classpath*:mapper/**/*.xml
 ```
 
-Đây là cú pháp tài nguyên của lớp tích hợp Spring, không phải chuỗi wildcard có thể truyền nguyên trạng cho `<mapper resource="..."/>` của MyBatis core.
+This is Spring integration resource syntax, not a wildcard string you can pass verbatim into core MyBatis's `<mapper resource="..."/>`.
 
-Nếu dự án tự khai báo `SqlSessionFactoryBean`, phải xác nhận bean đó được cấp mapper locations đúng. Không cho rằng một property auto-configuration sẽ luôn thay đổi mọi factory được dựng thủ công.
+If a project manually declares `SqlSessionFactoryBean`, verify that bean receives the right `mapperLocations`. Do not assume an auto-configuration property automatically configures manually defined factories.
 
-### 10.3. Nhiều factory cần ánh xạ rõ ràng
+### 10.3. Multiple Factories Require Explicit Binding
 
-Ví dụ khi dự án đã định nghĩa bean factory riêng:
+For example, when a project defines dedicated factory beans:
 
 ```java
 @MapperScan(
@@ -510,19 +510,19 @@ public class OrdersPersistenceConfiguration {
 }
 ```
 
-Tên `ordersSqlSessionFactory` phải khớp bean thật. Kiểm tra cả nhóm Mapper, XML thuộc nhóm đó và transaction manager/datasource tương ứng.
+`ordersSqlSessionFactory` must match a real bean name. Verify the Mapper group, its XML files, and its corresponding transaction manager and data source.
 
-Khi interface được đăng ký ở một factory nhưng Mapper proxy Spring lại dùng factory khác, lỗi có thể trông giống thiếu XML dù tài nguyên đã được đọc ở một nơi khác.
+When an interface is registered on one factory while the Spring Mapper proxy points to another factory, errors can look like missing XML even though the resource was loaded elsewhere.
 
-### 10.4. Không mở một factory mới để né lỗi của factory hiện tại
+### 10.4. Do Not Spin Up a New Factory to Bypass Errors in the Active Factory
 
-Tự dựng factory MyBatis thuần trong service Spring có thể làm một phép thử chạy được, nhưng không sửa cấu hình Mapper được inject. Nó còn có thể tách các lời gọi khỏi giao dịch Spring đang dự kiến.
+Creating a plain MyBatis factory inside a Spring service might make one test run, yet it does not fix the injected Mapper configuration. It can also detach calls from expected Spring transactions.
 
-Cần kiểm tra và sửa đúng bean/factory phục vụ luồng nghiệp vụ, sau đó xác minh qua Mapper mà service thực tế nhận được.
+Inspect and fix the exact bean/factory serving the business flow, then verify through the Mapper that the service actually receives.
 
-## 11. Quan sát tài nguyên và danh sách đăng ký có kiểm soát
+## 11. Observing Resources and Registry Entries Safely
 
-Để kiểm tra classpath resource của ví dụ:
+To check the example's classpath resource:
 
 ```java
 System.out.println(
@@ -530,9 +530,9 @@ System.out.println(
 );
 ```
 
-URL cho biết tài nguyên được tìm thấy ở đâu theo cơ chế nạp tương ứng. Tìm thấy URL chưa chứng minh factory hiện tại đã đọc tài nguyên ấy.
+The URL shows where the resource was found by the corresponding loader. Finding a URL does not prove the active factory actually read that resource.
 
-Nếu cần quan sát các Mapper đã đăng ký:
+To inspect registered Mappers:
 
 ```java
 for (Class<?> mapperType : factory.getConfiguration()
@@ -541,82 +541,82 @@ for (Class<?> mapperType : factory.getConfiguration()
 }
 ```
 
-Với statement, ưu tiên kiểm tra một ID đầy đủ đang gặp lỗi. Khi liệt kê tên statement để chẩn đoán, cần hiểu MyBatis có thể giữ cả tên đầy đủ và các tên rút gọn phục vụ tra cứu, nên số lượng tên không nhất thiết bằng số câu SQL nghiệp vụ.
+For statements, prefer checking the specific failing full ID. When listing statement names for diagnostics, note that MyBatis may store both full and short lookup names, so entry count does not necessarily equal business SQL count.
 
-Không dump toàn bộ cấu hình kết nối hoặc mọi tham số người dùng để xử lý lỗi đăng ký. Thường chỉ cần tên factory, tên interface, statement ID và vị trí tài nguyên cần thiết.
+Do not dump full connection credentials or user parameters when troubleshooting registration errors. Factory name, interface name, statement ID, and resource location are usually sufficient.
 
-## 12. Kiểm tra lúc khởi động và giới hạn của fail-fast
+## 12. Startup Checks and Fail-Fast Limitations
 
-Một kiểm tra rõ ràng cho các statement bắt buộc có thể giúp lỗi xuất hiện trước khi ứng dụng phục vụ request. Ví dụ chọn một số phương thức nghiệp vụ quan trọng và kiểm tra ID đầy đủ sau khi factory dựng xong.
+An explicit check for critical statements can surface missing links before the app serves traffic. For example, verify full IDs for key business methods right after factory construction.
 
-Không nên viết một vòng lặp máy móc qua mọi method rồi yêu cầu mỗi method đều phải có statement cùng tên. Cần phân biệt:
+Do not write a blind loop over every Java method requiring every method to have a matching SQL statement of the same name. Distinguish:
 
-- Phương thức abstract đại diện truy vấn/cập nhật.
-- Phương thức default có thân Java.
-- Các phương thức kế thừa và quy tắc tìm statement của chúng.
-- Phương thức điều khiển đặc biệt, chẳng hạn được dùng để flush.
-- Phương thức không thuộc hợp đồng Mapper cần ánh xạ SQL.
+- Abstract methods representing queries/updates.
+- `default` methods with Java bodies.
+- Inherited methods and their statement resolution rules.
+- Special control methods, such as flush methods.
+- Methods outside Mapper SQL mapping contracts.
 
-Kiểm tra metadata còn không thay thế kiểm tra tích hợp. Một statement có thể tồn tại nhưng SQL sai cú pháp, sai schema hoặc ánh xạ kết quả không đúng.
+Metadata checks also do not replace integration testing. A statement can exist while having invalid SQL syntax, schema mismatches, or broken result mapping.
 
-Quy trình vững hơn là kiểm tra registration cho những ID cần thiết, sau đó chạy các lời gọi nhỏ có fixture và kỳ vọng kết quả rõ ràng trong môi trường kiểm thử.
+A stronger process checks registration for required IDs, then executes small fixture-backed calls with explicit assertions in the test environment.
 
-## 13. Trình tự xử lý một sự cố thực tế
+## 13. Practical Incident Triage Sequence
 
-1. **Giữ nguyên lỗi đầy đủ:** lấy interface/statement ID từ thông báo và đọc nguyên nhân lồng bên trong.
-2. **Xác định factory:** tìm factory hoặc template mà đường gọi thực tế dùng.
-3. **Kiểm tra hasMapper:** nếu thiếu, sửa cơ chế đăng ký/quét và factory liên quan.
-4. **Kiểm tra statement:** nếu Mapper có mà statement thiếu, đối chiếu namespace, method name và nguồn SQL.
-5. **Kiểm tra tài nguyên runtime:** xác nhận XML có trong artifact và đã được factory nạp theo đường đúng.
-6. **Kiểm tra trường hợp đặc biệt:** databaseId, định nghĩa chưa hoàn tất, kế thừa hoặc overload.
-7. **Gọi thử có dữ liệu biết trước:** xác minh SQL, tham số và kết quả sau khi liên kết đã đúng.
+1. **Preserve the full error:** capture the interface/statement ID from the message and read nested causes.
+2. **Identify the factory:** locate the factory or template actually used by the call path.
+3. **Check hasMapper:** if absent, fix registration/scanning and associated factory binding.
+4. **Check statement:** if Mapper exists yet statement is missing, verify namespace, method name, and SQL source.
+5. **Check runtime resources:** confirm XML exists in the artifact and was loaded by the factory from the right path.
+6. **Check special cases:** `databaseId`, unresolved definitions, inheritance, or overloads.
+7. **Run a live call with known data:** verify SQL, parameters, and results once links are intact.
 
-Mỗi lần thay đổi nên có một giả thuyết cụ thể, chẳng hạn “XML nằm ở mapper/ nhưng chỉ đăng ký class nên không được tìm theo vị trí đồng package”. Sau sửa, kiểm tra lại đúng điểm đó và lời gọi thực tế.
+Each edit should test one specific hypothesis, such as "XML sits in `mapper/` while only class registration was used, so co-located lookup missed it." After fixing, re-verify that exact point and the real call.
 
-Không đánh dấu thành công chỉ vì một thông báo lỗi cũ biến mất nhưng chương trình chuyển sang trả null từ một data source khác.
+Do not declare victory just because an old error disappeared if the program started returning null from the wrong data source.
 
-## 14. Bài tập củng cố
+## 14. Reinforcement Exercises
 
-### Bài tập 1: Phân loại lỗi
+### Exercise 1: Classify the Error
 
-`getMapper(CustomerMapper.class)` báo interface không có trong MapperRegistry. Có nên sửa ngay `resultMap` không?
+`getMapper(CustomerMapper.class)` reports the interface is unknown to `MapperRegistry`. Should you immediately start editing `resultMap`?
 
-**Gợi ý:** chưa. Điểm đứt nằm ở đăng ký interface trong factory đang dùng; resultMap chỉ có ý nghĩa sau khi nguồn ánh xạ đã được nạp đúng.
+**Hint:** no. The break is at interface registration in the active factory; `resultMap` only matters once the mapping source is loaded.
 
-### Bài tập 2: Đọc liên kết tên
+### Exercise 2: Read Name Linkage
 
-Interface ở `com.example.persistence.CustomerMapper`, phương thức `findNameById`, XML namespace là `com.example.mapper.CustomerMapper`. Định danh nào mà phương thức trực tiếp mong đợi, và lỗi nằm ở đâu?
+The interface is in `com.example.persistence.CustomerMapper`, method is `findNameById`, and XML namespace is `com.example.mapper.CustomerMapper`. What identifier does the method directly expect, and where is the mismatch?
 
-**Gợi ý:** mong đợi `com.example.persistence.CustomerMapper.findNameById`; namespace XML đang khác package.
+**Hint:** expects `com.example.persistence.CustomerMapper.findNameById`; the XML namespace uses the wrong package.
 
-### Bài tập 3: Giải thích đăng ký chưa đủ
+### Exercise 3: Explain Why Registration Alone Is Not Enough
 
-`hasMapper` trả true nhưng gọi phương thức vẫn báo invalid bound statement. Hãy nêu ba nguyên nhân có thể xảy ra.
+`hasMapper` returns true, yet invoking a method throws invalid bound statement. State three possible causes.
 
-**Gợi ý:** XML chưa được nạp, statement ID sai tên hoặc phương thức không có XML/annotation SQL. Ngoài ra còn phải xét factory và các định nghĩa có điều kiện như databaseId.
+**Hint:** XML not loaded, statement ID misspelled, or method lacks XML/annotation SQL. Also check factory identity and conditional definitions like `databaseId`.
 
-### Bài tập 4: Phân biệt tìm thấy file và đã nạp
+### Exercise 4: Distinguish File Found vs. Loaded
 
-`Resources.getResourceURL` tìm được Mapper XML nhưng Configuration vẫn thiếu statement. Hai kết quả này có mâu thuẫn không?
+`Resources.getResourceURL` finds the Mapper XML, yet Configuration still lacks the statement. Do these observations contradict each other?
 
-**Gợi ý:** không. Tài nguyên nhìn thấy trong classpath chưa có nghĩa factory đã đọc nó hoặc nội dung tạo đúng ID cần dùng.
+**Hint:** no. A resource visible on the classpath does not mean the factory read it or that its contents produce the expected ID.
 
-### Bài tập 5: Xử lý nhiều factory
+### Exercise 5: Multiple Factories
 
-Một kiểm tra với factory A thành công, nhưng service dùng Mapper gắn với factory B vẫn lỗi. Cần sửa gì trước khi sao chép XML sang nhiều nơi?
+A test against factory A succeeds, yet a service using a Mapper bound to factory B fails. What should be fixed before copying XML everywhere?
 
-**Gợi ý:** xác định nhóm Mapper, nguồn dữ liệu và đường đăng ký của factory B; cấu hình quét và mapper locations phải trỏ đúng chủ sở hữu dự kiến.
+**Hint:** identify the Mapper group, data source, and registration path of factory B; scan packages and mapper locations must point to the intended owner.
 
-### Bài tập 6: Phân biệt thiếu statement và sai tham số
+### Exercise 6: Distinguish Missing Statement from Wrong Parameter
 
-Thông báo cho biết tham số `customerId` không tồn tại và liệt kê các tên hiện có. Có thể kết luận statement chưa đăng ký không?
+An error states parameter `customerId` was not found and lists available names. Can you conclude the statement is unregistered?
 
-**Gợi ý:** không. Đường thực thi đã đi tới xử lý tham số; cần đối chiếu `@Param`, thuộc tính object đầu vào và biểu thức trong SQL.
+**Hint:** no. Execution already reached parameter binding; compare `@Param`, input object properties, and SQL expressions.
 
-## 15. Những nguyên tắc cần giữ
+## 15. Key Principles to Keep
 
-Đăng ký Mapper và đăng ký statement là hai điều kiện khác nhau. Kiểm tra chúng trên đúng Configuration của factory phục vụ lời gọi, rồi đối chiếu tên đầy đủ của interface, namespace và phương thức.
+Mapper registration and statement registration are two separate conditions. Verify both against the exact Configuration of the factory serving the call, then inspect interface FQCN, namespace, and method name.
 
-Tài nguyên trong cây nguồn, tài nguyên nhìn thấy ở runtime và tài nguyên đã được factory nạp là ba trạng thái cần phân biệt. Với Spring, quét bean và nạp XML cũng phải cùng hướng tới đúng factory.
+Files in the source tree, resources visible at runtime, and resources loaded by the factory are three distinct states. In Spring, bean scanning and XML loading must both target the right factory.
 
-Sau khi siêu dữ liệu đầy đủ, xác minh bằng một lời gọi thật với dữ liệu biết trước. Cách này tạo nền tảng rõ ràng cho các phần tiếp theo về tham số, resultMap, SQL động, TypeHandler, giao dịch và tối ưu truy vấn.
+Once metadata is complete, verify with a live call against known data. This builds a clean foundation for subsequent topics on parameters, resultMaps, dynamic SQL, TypeHandlers, transactions, and query optimization.

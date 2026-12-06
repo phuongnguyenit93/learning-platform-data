@@ -1,109 +1,109 @@
-# Thêm một hệ sinh thái như npm hoặc PyPI vào cùng hệ thống
+# Adding Another Ecosystem Such as npm or PyPI to the Same System
 
-Bài thực hành này mở rộng một máy chủ Sonatype Nexus Repository đang phục vụ artifact của dự án bằng cách bổ sung hệ sinh thái Python Package Index (PyPI). Sau bài lab, cùng một instance Nexus sẽ lưu package Python nội bộ, proxy package công khai từ PyPI và cung cấp một URL group để các máy phát triển hoặc pipeline cài dependency. Cách tổ chức này giúp nhóm vận hành nhiều hệ sinh thái trên cùng nền tảng quản lý artifact, đồng thời giữ riêng endpoint phát hành và endpoint tiêu thụ.
+This hands-on lab extends an existing Sonatype Nexus Repository server serving project artifacts by adding the Python Package Index (PyPI) ecosystem. After this lab, the same Nexus instance will store internal Python packages, proxy public packages from PyPI, and provide a group URL for developer workstations or pipelines to install dependencies. This setup lets teams operate multiple ecosystems on a single artifact management platform while keeping publishing and consumption endpoints separate.
 
-Ví dụ dùng Nexus Repository 3 và tên repository minh họa. Tên menu, khả năng của edition và một số trường cấu hình có thể thay đổi theo phiên bản đang triển khai; hãy đối chiếu các lựa chọn thực tế trong giao diện trước khi áp dụng cho môi trường dùng chung.
+The examples use Nexus Repository 3 and illustrative repository names. Menu labels, edition capabilities, and some configuration fields may vary depending on your deployed version; verify the actual options in the UI before applying changes to shared environments.
 
-## 1. Mục tiêu và điều kiện chuẩn bị
+## 1. Objectives and Prerequisites
 
-Ta sẽ tạo ba repository PyPI:
+We will create three PyPI repositories:
 
-| Repository | Kiểu | Vai trò |
+| Repository | Type | Role |
 |---|---|---|
-| `pypi-hosted` | hosted | Lưu package riêng của tổ chức và nhận lệnh publish |
-| `pypi-proxy` | proxy | Lấy package từ upstream `https://pypi.org/` và cache trong Nexus |
-| `pypi-group` | group | Cung cấp một endpoint để pip tìm package trong hosted và proxy |
+| `pypi-hosted` | hosted | Stores the organization's private packages and accepts publish commands |
+| `pypi-proxy` | proxy | Fetches packages from upstream `https://pypi.org/` and caches them in Nexus |
+| `pypi-group` | group | Provides a single endpoint for pip to search both hosted and proxy |
 
-Luồng sử dụng sau khi hoàn thành:
+Resulting usage flow:
 
-- Developer và pipeline cài package từ `pypi-group`.
-- Package nội bộ được publish vào `pypi-hosted`.
-- Package công khai được lấy từ `pypi-proxy` thông qua group.
-- Nexus lưu cache của package đã proxy theo chính sách cache hiện hành.
+- Developers and pipelines install packages from `pypi-group`.
+- Internal packages are published to `pypi-hosted`.
+- Public packages are fetched from `pypi-proxy` via the group.
+- Nexus caches proxied packages according to the active cache policy.
 
-Trước khi bắt đầu, cần có quyền quản trị để tạo repository và role, một tài khoản phát hành có quyền upload vào hosted repository, Python cùng pip trên máy kiểm thử, và kết nối mạng từ máy Nexus tới `pypi.org`. Nếu instance dùng chứng chỉ TLS nội bộ, máy chạy pip và Twine phải tin cậy CA tương ứng. Thực hiện trên môi trường lab hoặc repository thử nghiệm trước khi thay đổi cấu hình dùng chung.
+Before starting, you need administrative privileges to create repositories and roles, a publishing account with upload permission to the hosted repository, Python with pip on a test machine, and network connectivity from the Nexus server to `pypi.org`. If the instance uses internal TLS certificates, the machines running pip and Twine must trust the corresponding CA. Perform this lab in a sandbox or test repository before changing shared configurations.
 
-## 2. Tạo PyPI hosted repository
+## 2. Create the PyPI Hosted Repository
 
-Trong giao diện Nexus, mở phần quản lý repository, thường nằm tại **Administration → Repository → Repositories**, rồi chọn tạo repository loại **pypi (hosted)**.
+In the Nexus UI, open repository management—typically under **Administration → Repository → Repositories**—and choose to create a **pypi (hosted)** repository.
 
-Đặt tên repository là `pypi-hosted`. Chọn blob store theo chính sách lưu trữ của tổ chức. Với package Python đã phát hành, nên giữ tính bất biến của phiên bản: nếu giao diện có trường deployment policy, chọn chính sách ngăn redeploy để một phiên bản đã phát hành không bị thay thế âm thầm. Khi cần sửa package, tăng version rồi publish bản mới.
+Name the repository `pypi-hosted`. Select a blob store according to your organization's storage policy. For published Python packages, preserve version immutability: if the UI provides a deployment policy field, select the policy that prevents redeploys so a published version cannot be silently replaced. When a package needs fixes, increment the version and publish a new release.
 
-Lưu cấu hình và kiểm tra repository xuất hiện ở trạng thái online. Ghi lại URL hosted do Nexus hiển thị; với tên ví dụ trong bài, endpoint thường có dạng:
+Save the configuration and verify that the repository appears online. Record the hosted URL displayed by Nexus; with the example name in this lab, the endpoint typically looks like:
 
 ```text
 https://nexus.example.com/repository/pypi-hosted/
 ```
 
-Thay `nexus.example.com` bằng hostname thực tế. Không publish vào endpoint group hoặc proxy: hosted repository là đích nhận package mới.
+Replace `nexus.example.com` with your actual hostname. Do not publish to a group or proxy endpoint: the hosted repository is the target for new packages.
 
-## 3. Tạo PyPI proxy repository
+## 3. Create the PyPI Proxy Repository
 
-Tạo repository loại **pypi (proxy)** và đặt tên `pypi-proxy`. Cấu hình remote storage trỏ đến upstream chính thức:
+Create a **pypi (proxy)** repository named `pypi-proxy`. Configure remote storage to point to the official upstream:
 
 ```text
 https://pypi.org/
 ```
 
-Chọn blob store và chính sách cache phù hợp với dung lượng lưu trữ, tần suất cập nhật dependency và yêu cầu vận hành. Có thể giữ cấu hình cache mặc định trong buổi lab, sau đó điều chỉnh dựa trên quan sát thực tế. Lưu repository và xác nhận trạng thái online.
+Select a blob store and cache policy suited to your storage capacity, dependency update frequency, and operational needs. You may keep the default cache settings during the lab and tune them later based on real observations. Save the repository and confirm its status is online.
 
-Endpoint của proxy trong Nexus thường có dạng:
+The proxy endpoint in Nexus typically looks like:
 
 ```text
 https://nexus.example.com/repository/pypi-proxy/
 ```
 
-Máy Nexus cần truy cập được upstream qua DNS, proxy mạng và firewall hiện hành. Nếu repository không lấy được package, kiểm tra kết nối từ chính máy Nexus tới `pypi.org`, log của repository và trạng thái remote trước khi điều chỉnh cấu hình pip trên máy khách.
+The Nexus host must be able to reach upstream through existing DNS, network proxies, and firewalls. If the repository cannot fetch packages, verify connectivity from the Nexus server itself to `pypi.org`, check repository logs, and check remote status before altering client pip settings.
 
-## 4. Tạo PyPI group repository
+## 4. Create the PyPI Group Repository
 
-Tạo repository loại **pypi (group)** với tên `pypi-group`. Thêm hai thành viên theo thứ tự:
+Create a **pypi (group)** repository named `pypi-group`. Add both members in this order:
 
 1. `pypi-hosted`
 2. `pypi-proxy`
 
-Đặt hosted trước proxy để package nội bộ được ưu tiên khi có tên trùng với package công khai. Thứ tự thành viên có thể ảnh hưởng kết quả phân giải khi nhiều repository cùng cung cấp một tên package, vì vậy cần giữ thứ tự nhất quán với chính sách của tổ chức.
+Place hosted before proxy so internal packages take precedence if a package name collides with a public package. Member order can affect resolution when multiple repositories provide the same package name, so keep the ordering consistent with organizational policy.
 
-Lưu group và kiểm tra trạng thái online. Endpoint group thường có dạng:
+Save the group and confirm it is online. The group endpoint typically looks like:
 
 ```text
 https://nexus.example.com/repository/pypi-group/
 ```
 
-Đối với pip, chỉ mục Simple API nằm dưới đường dẫn `simple/`:
+For pip, the Simple API index sits under the `simple/` path:
 
 ```text
 https://nexus.example.com/repository/pypi-group/simple/
 ```
 
-Đây là URL dành cho cài đặt và tra cứu package. Endpoint upload vẫn là `pypi-hosted`.
+This is the URL for installing and looking up packages. The upload endpoint remains `pypi-hosted`.
 
-## 5. Cấp quyền theo đúng nhiệm vụ
+## 5. Grant Task-Appropriate Permissions
 
-Tạo hoặc rà soát role dành cho người tiêu thụ và người phát hành. Nguyên tắc là tách quyền đọc trên group khỏi quyền upload vào hosted:
+Create or review roles for consumers and publishers. The principle is to separate read access on the group from upload access on the hosted repository:
 
-| Nhóm tài khoản | Quyền cần có | Quyền không nên có nếu không thuộc nhiệm vụ |
+| Account group | Required permissions | Permissions to omit unless required by role |
 |---|---|---|
-| Developer/consumer | Duyệt và đọc `pypi-group` | Upload, sửa hoặc xóa package |
-| CI phát hành package | Quyền cần thiết để đọc group và thêm package vào `pypi-hosted` | Quản trị repository, quản lý user/role |
-| Repository administrator | Quyền quản trị theo phạm vi vận hành | Quyền rộng ngoài phạm vi được giao |
+| Developer/consumer | Browse and read `pypi-group` | Upload, modify, or delete packages |
+| Package-publishing CI | Necessary permissions to read the group and add packages to `pypi-hosted` | Repository administration, user/role management |
+| Repository administrator | Administrative permissions within operational scope | Broad privileges outside assigned scope |
 
-Trong phần Security, tạo privilege gắn với đúng format PyPI và repository tương ứng, sau đó đưa chúng vào role. Chọn privilege từ danh sách của chính instance để tránh nhầm tên format hoặc repository. Gán role cho user hoặc service account riêng. Không dùng tài khoản quản trị chung cho pipeline.
+In Security, create privileges bound to the PyPI format and corresponding repositories, then add them to roles. Pick privileges from your own instance's list to avoid mistyping format or repository names. Assign roles to dedicated users or service accounts. Never use a shared administrator account for pipelines.
 
-Kiểm tra quyền hiệu lực của user, bao gồm role lồng nhau và quyền anonymous. Vì quyền được cộng dồn, một role consumer không thể làm mất quyền upload mà user đã nhận từ role khác. Nếu group được công khai đọc, xác nhận anonymous chỉ có thể đọc đúng phạm vi dự kiến. Nếu group yêu cầu xác thực, chuẩn bị credential helper hoặc cơ chế lưu secret an toàn cho pip.
+Verify each user's effective permissions, including contained roles and anonymous access. Because permissions are additive, a consumer role cannot revoke upload permissions a user receives from another role. If the group is publicly readable, verify anonymous access only reads within the intended scope. If the group requires authentication, prepare a credential helper or secure secret storage mechanism for pip.
 
-## 6. Kiểm tra truy cập group bằng pip
+## 6. Test Group Access with pip
 
-Trên máy phát triển hoặc máy lab, chạy:
+On a developer or lab workstation, run:
 
 ```bash
 python -m pip --version
 python -m pip install --index-url https://nexus.example.com/repository/pypi-group/simple/ packaging
 ```
 
-Lệnh cài package `packaging` thông qua group. Thay hostname bằng địa chỉ Nexus thực tế. Nếu môi trường cần xác thực, cấu hình thông tin đăng nhập bằng credential helper hoặc cơ chế quản lý secret của hệ điều hành/pipeline. Không nhúng mật khẩu hay token trực tiếp vào URL, file cấu hình được commit hoặc lịch sử lệnh.
+This command installs the `packaging` package via the group. Replace the hostname with your actual Nexus address. If the environment requires authentication, configure credentials using a credential helper or your OS/pipeline secret management mechanism. Do not embed passwords or tokens directly in URLs, committed config files, or command history.
 
-Để kiểm tra riêng đường proxy, có thể tải một package công khai vào thư mục thử nghiệm:
+To isolate and test the proxy path, download a public package into a test directory:
 
 ```bash
 python -m pip download --no-deps \
@@ -111,13 +111,13 @@ python -m pip download --no-deps \
   packaging --dest ./proxy-check
 ```
 
-Sau lần tải đầu tiên, mở danh sách component hoặc trạng thái cache của `pypi-proxy` trong Nexus để xác nhận request đã đi qua group và nội dung upstream được proxy. Nếu package đã có sẵn trong hosted, hãy chọn một package công khai khác chưa được lưu cache để quan sát rõ hơn.
+After the first download, open the component list or cache status of `pypi-proxy` in Nexus to confirm the request traversed the group and upstream content was proxied. If the package already existed in hosted, choose another public package that has not yet been cached to observe proxy behavior clearly.
 
-Dùng một `--index-url` trỏ đến group làm nguồn package thống nhất. Tránh cấu hình thêm PyPI công khai bằng `--extra-index-url` cho cùng môi trường package nội bộ, vì pip có thể chọn package trùng tên từ nguồn khác và tạo rủi ro dependency confusion.
+Use a single `--index-url` pointing to the group as the unified package source. Avoid configuring public PyPI via `--extra-index-url` in the same environment as internal packages, as pip may select an identically named package from the external source and introduce a dependency confusion risk.
 
-## 7. Tạo package nội bộ và publish vào hosted
+## 7. Create an Internal Package and Publish to Hosted
 
-Tạo một thư mục dự án thử nghiệm với cấu trúc:
+Create a test project directory with the structure:
 
 ```text
 nexus-pypi-lab/
@@ -127,7 +127,7 @@ nexus-pypi-lab/
         └── __init__.py
 ```
 
-Nội dung `pyproject.toml`:
+Contents of `pyproject.toml`:
 
 ```toml
 [build-system]
@@ -137,23 +137,23 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nexus-lab-demo-internal"
 version = "0.1.0"
-description = "Package Python noi bo dung trong bai lab Nexus"
+description = "Internal Python package used in the Nexus lab"
 requires-python = ">=3.9"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 ```
 
-Nội dung `src/nexus_lab_demo/__init__.py`:
+Contents of `src/nexus_lab_demo/__init__.py`:
 
 ```python
 def hello():
     return "Hello from Nexus PyPI"
 ```
 
-Trong môi trường lab, chọn tên package có tiền tố riêng của tổ chức hoặc dự án để giảm nguy cơ trùng với package công khai. Ví dụ `nexus-lab-demo-internal` chỉ là tên minh họa; hãy thay bằng quy ước đặt tên nội bộ của nhóm.
+In a lab environment, choose a package name with a distinct organizational or project prefix to reduce the risk of colliding with public packages. For example, `nexus-lab-demo-internal` is illustrative only; replace it with your team's internal naming convention.
 
-Cài công cụ build và upload, sau đó tạo distribution:
+Install build and upload tools, then build the distributions:
 
 ```bash
 python -m pip install --upgrade build twine
@@ -161,9 +161,9 @@ python -m build
 python -m twine check dist/*
 ```
 
-Lệnh build tạo các file wheel và source distribution trong thư mục `dist/`. Lệnh `twine check` kiểm tra metadata cơ bản trước khi upload.
+The build command creates wheel and source distribution files in `dist/`. `twine check` validates basic metadata before uploading.
 
-Cấu hình `TWINE_USERNAME` và `TWINE_PASSWORD` từ secret store hoặc biến môi trường được bảo vệ của môi trường lab. Dùng tài khoản phát hành chỉ có quyền cần thiết trên `pypi-hosted`, rồi chạy:
+Configure `TWINE_USERNAME` and `TWINE_PASSWORD` from a secret store or protected environment variables in your lab environment. Use a publishing account with only the required permissions on `pypi-hosted`, then run:
 
 ```bash
 python -m twine upload \
@@ -171,11 +171,11 @@ python -m twine upload \
   dist/*
 ```
 
-Twine đọc thông tin xác thực từ các biến môi trường `TWINE_USERNAME` và `TWINE_PASSWORD` nếu chúng đã được thiết lập. Không đưa giá trị bí mật vào file `pyproject.toml`, repository mã nguồn hoặc log pipeline. Nếu upload bị từ chối, xác minh user đang dùng và quyền thêm package trên hosted repository; không cấp quyền quản trị toàn hệ thống để khắc phục lỗi upload.
+Twine reads credentials from the `TWINE_USERNAME` and `TWINE_PASSWORD` environment variables when set. Never put secret values in `pyproject.toml`, source code repositories, or pipeline logs. If the upload is rejected, verify the active user and package-add permissions on the hosted repository; do not grant system-wide administrative rights to work around upload errors.
 
-## 8. Cài lại package nội bộ qua group
+## 8. Reinstall the Internal Package via the Group
 
-Sau khi publish thành công, cài package từ endpoint group:
+After publishing succeeds, install the package from the group endpoint:
 
 ```bash
 python -m pip install \
@@ -183,23 +183,23 @@ python -m pip install \
   nexus-lab-demo-internal==0.1.0
 ```
 
-Kiểm tra package đã cài:
+Verify the installed package:
 
 ```bash
 python -c "from nexus_lab_demo import hello; print(hello())"
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Hello from Nexus PyPI
 ```
 
-Phép thử này xác nhận package đã được publish vào hosted và có thể được phân phối qua group. Nó cũng xác nhận máy khách sử dụng một URL group để truy cập cả package nội bộ và package công khai.
+This test confirms the package was published to hosted and can be distributed via the group. It also confirms clients use a single group URL to access both internal and public packages.
 
-## 9. Tích hợp vào pipeline CI/CD
+## 9. Integrate into a CI/CD Pipeline
 
-Trong pipeline, dùng các bước build, kiểm tra và publish tương tự môi trường phát triển:
+In a pipeline, use build, validation, and publish steps similar to the development environment:
 
 ```bash
 python -m pip install --upgrade build twine
@@ -210,63 +210,62 @@ python -m twine upload --non-interactive \
   dist/*
 ```
 
-Đặt `NEXUS_PYPI_HOSTED_URL` thành URL hosted repository và cung cấp `TWINE_USERNAME`, `TWINE_PASSWORD` bằng secret variables được bảo vệ/mask của hệ thống CI. Chỉ job phát hành từ nhánh hoặc tag được phép mới nhận secret upload. Job kiểm thử và cài dependency nên dùng URL group với tài khoản chỉ đọc.
+Set `NEXUS_PYPI_HOSTED_URL` to the hosted repository URL and provide `TWINE_USERNAME` and `TWINE_PASSWORD` via protected/masked CI secret variables. Only release jobs running from authorized branches or tags should receive upload secrets. Test and dependency-installation jobs should use the group URL with a read-only account.
 
-Có thể đặt pip index trong cấu hình riêng của job hoặc truyền `--index-url` trực tiếp vào lệnh. Tránh sửa cấu hình toàn cục trên runner dùng chung nếu các dự án khác có thể bị ảnh hưởng. Pipeline cần ghi lại version package, kết quả kiểm tra và repository đích để có thể truy vết lần phát hành.
+You can set the pip index in a job-scoped configuration or pass `--index-url` directly on the command line. Avoid modifying global configuration on shared runners if other projects could be affected. Pipelines should record the package version, verification results, and target repository to preserve release traceability.
 
-## 10. Kiểm thử phân quyền và nghiệm thu
+## 10. Permission Testing and Acceptance
 
-Chạy các phép thử bằng những tài khoản riêng:
+Run tests using separate accounts:
 
-| Tài khoản | Thao tác | Kết quả mong đợi |
+| Account | Operation | Expected result |
 |---|---|---|
-| Consumer | Cài package công khai qua `pypi-group` | Thành công |
-| Consumer | Cài package nội bộ đã publish qua `pypi-group` | Thành công |
-| Consumer | Upload package vào `pypi-hosted` | Bị từ chối |
-| Publisher | Upload version mới vào `pypi-hosted` | Thành công |
-| Publisher | Thay đổi cấu hình repository hoặc quản lý user/role | Bị từ chối |
-| Anonymous | Truy cập group khi chính sách yêu cầu xác thực | Bị từ chối |
-| Anonymous | Truy cập group công khai theo chính sách cho phép | Chỉ đọc được nội dung dự kiến |
+| Consumer | Install a public package via `pypi-group` | Succeeds |
+| Consumer | Install the published internal package via `pypi-group` | Succeeds |
+| Consumer | Upload a package to `pypi-hosted` | Denied |
+| Publisher | Upload a new version to `pypi-hosted` | Succeeds |
+| Publisher | Modify repository settings or manage users/roles | Denied |
+| Anonymous | Access group when policy requires authentication | Denied |
+| Anonymous | Access public group under permitted policy | Reads only intended content |
 
-Khi kiểm tra upload, dùng version mới trong mỗi lần thử nếu hosted repository đã bật chính sách không cho redeploy. Không bật redeploy chỉ để làm cho một lần upload lặp lại thành công. Nếu cần kiểm tra trường hợp version đã tồn tại, ghi nhận đây là kết quả mong đợi của chính sách bất biến.
+When testing uploads, use a new version for each run if the hosted repository enforces a no-redeploy policy. Do not enable redeploy just to make a repeated upload succeed. If testing the duplicate-version case, record the rejection as the expected outcome of the immutability policy.
 
-Bài lab đạt yêu cầu khi:
+The lab meets requirements when:
 
-- Ba repository `pypi-hosted`, `pypi-proxy` và `pypi-group` ở trạng thái online.
-- Group có cả hosted và proxy, với thứ tự thành viên theo chính sách đã chọn.
-- pip tải được package công khai qua group.
-- Twine upload được package nội bộ vào hosted bằng tài khoản publisher.
-- pip cài được package nội bộ qua group.
-- Consumer không thể upload; publisher không thể thay đổi cấu hình quản trị nếu không được cấp quyền đó.
-- Secret phát hành không xuất hiện trong mã nguồn, file cấu hình được commit hoặc log pipeline.
+- All three repositories (`pypi-hosted`, `pypi-proxy`, and `pypi-group`) are online.
+- The group contains both hosted and proxy, ordered according to policy.
+- pip downloads public packages through the group.
+- Twine uploads the internal package to hosted using the publisher account.
+- pip installs the internal package through the group.
+- Consumers cannot upload; publishers cannot alter administrative configurations unless explicitly authorized.
+- Publishing secrets do not appear in source code, committed config files, or pipeline logs.
 
-## 11. Xử lý lỗi thường gặp
+## 11. Common Troubleshooting
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Resolution |
 |---|---|---|
-| pip trả về 404 hoặc không tìm thấy package | Sai hostname, tên repository hoặc thiếu hậu tố `/simple/` | Kiểm tra URL group và endpoint Simple API |
-| pip không lấy được package công khai | Proxy offline, Nexus không truy cập được PyPI hoặc cache/upstream lỗi | Kiểm tra remote storage, DNS, proxy mạng, firewall và log Nexus |
-| pip cài được package công khai nhưng không thấy package nội bộ | Hosted chưa nằm trong group, sai thứ tự hoặc package chưa upload thành công | Kiểm tra member list của group và component trong hosted |
-| Twine trả về 401/403 | Credential sai, user không có quyền upload hoặc đang dùng nhầm endpoint | Xác minh user, role và URL hosted |
-| Upload báo version đã tồn tại | Hosted đang ngăn redeploy | Tăng version package và upload lại |
-| Máy khách báo lỗi TLS | CA của Nexus chưa được tin cậy hoặc chứng chỉ không khớp hostname | Cài CA đúng vào trust store và dùng hostname có trong chứng chỉ |
-| Upload thành công nhưng pip không cài được | Đang cài từ sai group, metadata hoặc cấu trúc distribution không hợp lệ | Kiểm tra `twine check`, file trong hosted và URL Simple API |
+| pip returns 404 or package not found | Wrong hostname, repository name, or missing `/simple/` suffix | Check group URL and Simple API endpoint |
+| pip cannot fetch public packages | Proxy offline, Nexus cannot reach PyPI, or cache/upstream error | Check remote storage, DNS, network proxy, firewall, and Nexus logs |
+| pip installs public packages but misses internal package | Hosted not in group, wrong member order, or upload failed | Check group member list and components in hosted |
+| Twine returns 401/403 | Wrong credentials, user lacks upload rights, or wrong endpoint | Verify user, roles, and hosted URL |
+| Upload reports version already exists | Hosted blocks redeploy | Increment package version and re-upload |
+| Client reports TLS error | Nexus CA not trusted or certificate hostname mismatch | Install CA into trust store and use a hostname covered by the certificate |
+| Upload succeeds but pip fails to install | Installing from wrong group, invalid metadata, or invalid distribution structure | Check `twine check`, files in hosted, and Simple API URL |
 
-Khi thay đổi role hoặc repository, đăng nhập lại bằng tài khoản kiểm thử và chạy lại cả ca thành công lẫn ca bị từ chối. Đối chiếu log Nexus với thời điểm và user thực hiện request để xác định chính xác quyền hoặc endpoint gây lỗi.
+When modifying roles or repositories, re-authenticate with the test accounts and rerun both positive and negative test cases. Correlate Nexus logs with timestamps and requesting users to pinpoint the exact permission or endpoint causing the error.
 
-## 12. Mở rộng cùng mô hình cho npm
+## 12. Extending the Same Model to npm
 
-Nếu nhóm muốn bổ sung npm thay cho PyPI hoặc sau khi hoàn thành bài lab này, giữ nguyên mô hình ba repository và thay format cùng endpoint:
+If your team wants to add npm instead of PyPI—or after completing this lab—keep the exact three-repository model and swap the format and endpoints:
 
-| Thành phần | PyPI trong bài lab | npm |
+| Component | PyPI in this lab | npm |
 |---|---|---|
 | Hosted | `pypi-hosted` | `npm-hosted` |
 | Proxy | `pypi-proxy`, upstream `https://pypi.org/` | `npm-proxy`, upstream `https://registry.npmjs.org` |
 | Group | `pypi-group` | `npm-group` |
-| Cài dependency | pip dùng `/repository/pypi-group/simple/` | npm dùng `/repository/npm-group/` |
-| Publish | Twine tới `/repository/pypi-hosted/` | npm publish tới `/repository/npm-hosted/` |
+| Install dependencies | pip using `/repository/pypi-group/simple/` | npm using `/repository/npm-group/` |
+| Publish | Twine to `/repository/pypi-hosted/` | npm publish to `/repository/npm-hosted/` |
 
-Với npm, cấu hình registry của client trỏ tới group để cài dependency và dùng hosted làm đích publish. Cấu hình xác thực theo cơ chế npm được bật trên instance, chẳng hạn npm Bearer Token Realm nếu triển khai sử dụng token. Kiểm tra riêng quyền đọc group và quyền publish hosted bằng tài khoản độc lập, tương tự các ca kiểm thử PyPI ở trên.
+For npm, configure the client registry to point to the group for installing dependencies and use hosted as the publish destination. Configure authentication according to the npm mechanism enabled on your instance, such as the npm Bearer Token Realm if using tokens. Verify group read access and hosted publish access separately with independent accounts, just like the PyPI test cases above.
 
-Khi bổ sung thêm ecosystem, tiếp tục giữ một endpoint group rõ ràng cho việc tiêu thụ, một hoặc nhiều hosted repository cho phát hành, và role riêng cho từng nhiệm vụ. Cách này giúp Nexus phục vụ Maven, PyPI, npm và Docker trong cùng hệ thống mà vẫn kiểm soát được nguồn dependency, quyền phát hành và khả năng truy vết artifact.
-
+As you add more ecosystems, continue maintaining one clear group endpoint for consumption, one or more hosted repositories for publishing, and distinct roles per responsibility. This lets Nexus serve Maven, PyPI, npm, and Docker within a single system while preserving control over dependency sources, publishing rights, and artifact traceability.

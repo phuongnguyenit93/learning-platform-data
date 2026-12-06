@@ -1,13 +1,13 @@
-# Scheduled delivery của Artemis và khác biệt với JMS delivery delay
+# Artemis Scheduled Delivery and Differences from JMS Delivery Delay
 
-## 1. Một mốc hẹn và một khoảng trì hoãn không giống nhau
+## 1. A Scheduled Timestamp and a Delay Duration Are Not the Same
 
-Giả sử dịch vụ Reservation phát một thông điệp nhắc lịch ngay khi người dùng xác nhận đặt chỗ. Có hai yêu cầu khác nhau:
+Suppose the Reservation service emits a reminder message as soon as a user confirms a booking. There are two different requirements:
 
-- **Nhắc lúc 09:00 ngày mai**: nghiệp vụ biết một **thời điểm tuyệt đối**.
-- **Kiểm tra lại sau 30 giây**: nghiệp vụ chỉ biết một **khoảng trì hoãn tương đối** tính từ lúc gửi.
+- **Remind at 09:00 tomorrow**: business logic knows an **absolute point in time**.
+- **Check again in 30 seconds**: business logic knows only a **relative delay duration** from send time.
 
-**Apache ActiveMQ Artemis scheduled delivery** hỗ trợ mốc tuyệt đối qua property riêng của broker **_AMQ_SCHED_DELIVERY**, chứa timestamp Unix epoch theo **mili giây**. **JMS delivery delay** (JMS 2.0/Jakarta Messaging) là API chuẩn **JMSProducer.setDeliveryDelay(long)** hoặc **MessageProducer.setDeliveryDelay(long)**, nhận **số mili giây cần trì hoãn**. Provider gán header **JMSDeliveryTime** thể hiện thời điểm sớm nhất message được phép giao.
+**Apache ActiveMQ Artemis scheduled delivery** supports an absolute timestamp via the broker-specific property **_AMQ_SCHED_DELIVERY**, holding a Unix epoch timestamp in **milliseconds**. **JMS delivery delay** (JMS 2.0/Jakarta Messaging) is the standard API **JMSProducer.setDeliveryDelay(long)** or **MessageProducer.setDeliveryDelay(long)**, taking **the number of milliseconds to delay**. The provider sets the **JMSDeliveryTime** header indicating the earliest time the message is permitted to be delivered.
 
 ~~~mermaid
 sequenceDiagram
@@ -16,58 +16,58 @@ sequenceDiagram
     participant B as Artemis broker
     participant Q as Queue
     participant C as Consumer
-    P->>B: send(message có lịch)
-    P->>B: commit() nếu Session transacted
-    B->>Q: Giữ scheduled reference
-    Note over B,Q: Chưa đủ điều kiện dispatch
-    B->>Q: Tới thời điểm scheduled
-    Q-->>C: Delivery khi có consumer phù hợp
-    C-->>B: ACK / commit sau xử lý
+    P->>B: send(scheduled message)
+    P->>B: commit() if Session is transacted
+    B->>Q: Hold scheduled reference
+    Note over B,Q: Not yet eligible for dispatch
+    B->>Q: Scheduled time reached
+    Q-->>C: Delivery when an eligible consumer exists
+    C-->>B: ACK / commit after processing
 ~~~
 
-Scheduler chỉ kiểm soát **thời điểm đủ điều kiện phân phối sớm nhất**, không bảo đảm consumer nhận đúng mili giây, càng không bảo đảm giao dịch nghiệp vụ hoàn tất đúng thời điểm đó.
+The scheduler controls only the **earliest time a message becomes eligible for dispatch**; it does not guarantee the consumer receives it on the exact millisecond, much less that the business transaction completes at that exact moment.
 
 ~~~text
 t_send → t_commit → t_due → t_dispatch → t_business_commit → t_jms_ack
 ~~~
 
-Bài thuộc chương **Thứ tự và thời gian** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**, tập trung vào so sánh hai API đặt lịch, vòng đời tại Artemis, ảnh hưởng của TTL/transaction/ordering và cách kiểm chứng bằng Java/JMS.
+This lesson belongs to the **Ordering and Timing** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**, focusing on comparing the two scheduling APIs, lifecycle inside Artemis, effects of TTL/transactions/ordering, and verification with Java/JMS.
 
-## 2. Bảng so sánh nguồn thời gian và tính portable
+## 2. Comparison Table: Time Source and Portability
 
-| Tiêu chí | Artemis scheduled delivery | JMS delivery delay |
-| --- | --- | --- |
-| Đầu vào | **Timestamp tuyệt đối**, epoch milliseconds | **Duration tương đối**, milliseconds |
-| Cách đặt | **message.setLongProperty("_AMQ_SCHED_DELIVERY", epochMs)** | **producer.setDeliveryDelay(delayMs)** |
-| Ví dụ | Giao từ **2027-01-02T09:00:00Z** | Giao từ khoảng **5 giây sau send** |
-| Phạm vi | Extension của **Artemis** | API **JMS 2.0/Jakarta Messaging** chuẩn khi provider hỗ trợ |
-| Metadata | Property lập lịch Artemis và trạng thái scheduled ở broker | Header chuẩn **JMSDeliveryTime** |
-| Mặc định | Không có scheduling property thì không đặt lịch native | Delivery delay mặc định **0** |
-| Phù hợp | Lịch hẹn có mốc thời gian, nhắc lịch cụ thể | Trì hoãn theo thời lượng, chờ N giây |
-| Broker khác | Không tự tương thích | Cần JMS client/provider hỗ trợ delivery delay |
+| Criterion | Artemis Scheduled Delivery | JMS Delivery Delay |
+|---|---|---|
+| Input | **Absolute timestamp**, epoch milliseconds | **Relative duration**, milliseconds |
+| How to set | **message.setLongProperty("_AMQ_SCHED_DELIVERY", epochMs)** | **producer.setDeliveryDelay(delayMs)** |
+| Example | Deliver starting at **2027-01-02T09:00:00Z** | Deliver starting ~**5 seconds after send** |
+| Scope | **Artemis** extension | Standard **JMS 2.0/Jakarta Messaging** API when provider supports it |
+| Metadata | Artemis scheduling property and broker-side scheduled state | Standard **JMSDeliveryTime** header |
+| Default | Without scheduling property, no native schedule is set | Default delivery delay **0** |
+| Best suited for | Fixed-time appointments, specific reminder timestamps | Duration-based delays, waiting N seconds |
+| Other brokers | Not portable automatically | Requires JMS client/provider supporting delivery delay |
 
-Tại cùng một thời điểm gửi, hai cách có thể mang cùng thời điểm due:
+At the exact instant of sending, both approaches can yield the same due timestamp:
 
 ~~~text
-Send lúc 10:00:00.000
+Send at 10:00:00.000
 Artemis property = epochMillis(10:00:20.000)
 JMS setDeliveryDelay(20_000L)
-→ Cả hai có mốc eligible khoảng 10:00:20.000
+→ Both have eligible timestamp around 10:00:20.000
 ~~~
 
-Tuy nhiên, nếu producer chạy trễ ba phút, “**giao vào 09:00**” và “**giao sau ba phút**” không còn tương đương.
+However, if the producer runs three minutes late, “**deliver at 09:00**” and “**deliver after three minutes**” are no longer equivalent.
 
-**Tránh đặt đồng thời _AMQ_SCHED_DELIVERY và setDeliveryDelay trên cùng message.** Trong từng provider, hai cách có thể được ánh xạ vào chung cơ chế scheduler, nhưng không có quy tắc portable xác định cái nào thắng khi hai mốc xung đột. Chọn một nguồn sự thật và kiểm chứng trên phiên bản broker/client đang sử dụng.
+**Avoid setting both _AMQ_SCHED_DELIVERY and setDeliveryDelay on the same message.** Internally a provider may map both to the same scheduler mechanism, yet there is no portable rule defining which wins if the two timestamps conflict. Pick one source of truth and verify on your running broker/client version.
 
-## 3. Scheduled delivery native của Artemis dùng mốc tuyệt đối
+## 3. Artemis Native Scheduled Delivery Uses an Absolute Timestamp
 
-Trong Artemis Core, field lập lịch tương ứng với **Message.HDR_SCHEDULED_DELIVERY_TIME**. Qua Artemis JMS client, có thể truyền mốc đến broker bằng property **_AMQ_SCHED_DELIVERY**:
+In Artemis Core, the scheduling field corresponds to **Message.HDR_SCHEDULED_DELIVERY_TIME**. Through the Artemis JMS client, you can pass the timestamp to the broker using property **_AMQ_SCHED_DELIVERY**:
 
 ~~~java
 import java.time.Instant;
 import jakarta.jms.TextMessage;
 
-// context và queue đã được tạo bằng Artemis JMS client.
+// context and queue have already been created via the Artemis JMS client.
 long dueAt = Instant.parse("2027-01-02T09:00:00Z").toEpochMilli();
 
 TextMessage message =
@@ -78,15 +78,15 @@ message.setLongProperty("_AMQ_SCHED_DELIVERY", dueAt);
 context.createProducer().send(queue, message);
 ~~~
 
-**Năm điều cần đúng:**
+**Five things that must be right:**
 
-1. Giá trị **long** là **epoch milliseconds**, không phải số giây trì hoãn. Đặt **5000L** không có nghĩa hoãn năm giây; đó là timestamp thuộc quá khứ xa.
-2. Đừng lấy **Instant.getEpochSecond()** rồi gán thẳng vào property: phải dùng **toEpochMilli()**.
-3. Nếu nhập thời gian địa phương, chuyển bằng zone ID rõ ràng trước khi lấy Instant; không phụ thuộc timezone mặc định của JVM.
-4. Đồng hồ broker/host cần được đồng bộ. Clock skew có thể làm broker coi due time đã đến hoặc còn xa.
-5. Đặt property **trước send**. Sửa message object sau khi đã gửi không cập nhật message đã nằm trong broker.
+1. The **long** value is **epoch milliseconds**, not delay seconds. Setting **5000L** does not mean delaying five seconds; it is a timestamp in the distant past.
+2. Never take **Instant.getEpochSecond()** and pass it directly into the property: always use **toEpochMilli()**.
+3. If taking local time as input, convert using an explicit zone ID before extracting an Instant; do not depend on the JVM's default timezone.
+4. Broker/host clocks must be synchronized. Clock skew can make the broker treat the due time as already reached or still far off.
+5. Set the property **before send**. Mutating the message object after sending does not update the message already stored in the broker.
 
-Ví dụ đổi lịch **09:00 tại Việt Nam** thành timestamp chuẩn:
+Example converting **09:00 in Vietnam** to a proper timestamp:
 
 ~~~java
 import java.time.LocalDateTime;
@@ -99,31 +99,31 @@ ZonedDateTime zoned =
 long scheduledAtEpochMs = zoned.toInstant().toEpochMilli();
 ~~~
 
-Với vùng có daylight saving time, một local time có thể mơ hồ hoặc không tồn tại; cần policy nghiệp vụ cho tình huống đó. Dữ liệu lưu để đối soát nên chứa cả **zone nghiệp vụ**, **mốc Instant** và **scheduleVersion**.
+In regions with daylight saving time, a local time can be ambiguous or non-existent; business policy is needed for that edge case. Audit records should capture **business zone**, **Instant timestamp**, and **scheduleVersion**.
 
-### Điều gì xảy ra nếu lịch đã ở quá khứ?
+### What Happens If the Scheduled Time Is Already in the Past?
 
-Một timestamp native ở quá khứ thường khiến message **đủ điều kiện giao ngay sau khi đã được broker chấp nhận/commit và route**, không khiến broker “truy xuất lịch sử”. Nếu tính sai đơn vị epoch, message có thể đến gần như tức thì. Vì vậy nên log mốc native ở cả dạng số và **Instant.ofEpochMilli(value)** trước khi gửi.
+A native timestamp in the past normally makes the message **eligible for immediate delivery once accepted/committed and routed by the broker**, rather than causing any historical replay. If epoch units are wrong, messages can arrive nearly instantaneously. Therefore, log the native mark in both numeric form and **Instant.ofEpochMilli(value)** before sending.
 
-### Scheduled reference và sự tồn tại của queue
+### Scheduled References and Queue Existence
 
-Sau khi message được broker nhận/commit, Artemis quản lý bản phân phối phù hợp với **queue/subscription**. Khi chưa đến hạn, message có thể được quản lý dưới dạng **scheduled reference**, chưa sẵn sàng dispatch. Queue durable và message persistent, cùng storage/journal hợp lệ, là những điều kiện quan trọng nếu muốn message còn qua broker restart.
+Once the broker receives/commits the message, Artemis manages the delivery copy according to the **queue/subscription**. Before the due time, the message can be held as a **scheduled reference**, not yet ready to dispatch. A durable queue and persistent messages, backed by valid storage/journal, are critical conditions if messages must survive a broker restart.
 
-Một queue phải **được tạo hoặc được auto-create theo policy** để có nơi lưu message. Với topic/multicast, queue/subscription phù hợp tại thời điểm route mới có bản phân phối; scheduling không tự tạo durable subscription cho một consumer sẽ xuất hiện trong tương lai.
+A queue must **exist or be auto-created per policy** to have a place to store the message. With topics/multicast, only queues/subscriptions matching at routing time receive a copy; scheduling does not retroactively create a durable subscription for a consumer that appears later.
 
-## 4. JMS delivery delay: tương đối và do JMS provider tính
+## 4. JMS Delivery Delay: Relative and Computed by the JMS Provider
 
-Jakarta Messaging cung cấp **JMSProducer.setDeliveryDelay(milliseconds)**:
+Jakarta Messaging provides **JMSProducer.setDeliveryDelay(milliseconds)**:
 
 ~~~java
 import jakarta.jms.JMSProducer;
 
 JMSProducer producer = context.createProducer()
-        .setDeliveryDelay(5_000L); // Hoãn 5 giây kể từ send.
+        .setDeliveryDelay(5_000L); // Delay 5 seconds from send.
 producer.send(queue, message);
 ~~~
 
-API producer truyền thống trong client hỗ trợ JMS 2.0 cũng có:
+The traditional producer API in JMS 2.0-capable clients also offers:
 
 ~~~java
 MessageProducer producer = session.createProducer(queue);
@@ -131,7 +131,7 @@ producer.setDeliveryDelay(5_000L);
 producer.send(message);
 ~~~
 
-JMS provider sẽ tính mốc eligible và ghi **JMSDeliveryTime**. Consumer Jakarta Messaging có thể quan sát:
+The JMS provider computes the eligible timestamp and populates **JMSDeliveryTime**. A Jakarta Messaging consumer can inspect it:
 
 ~~~java
 long deliveryTime = received.getJMSDeliveryTime();
@@ -139,27 +139,26 @@ System.out.println(
         java.time.Instant.ofEpochMilli(deliveryTime));
 ~~~
 
-**Không nên tự gọi message.setJMSDeliveryTime(...) rồi xem đó là yêu cầu chuẩn để lên lịch**. Header được quản lý bởi provider; cách portable là cấu hình delay trên producer.
+**Do not call message.setJMSDeliveryTime(...) yourself expecting it to act as a standard scheduling request**. The header is provider-managed; the portable approach is configuring delay on the producer.
 
-| Timestamp/header | Trả lời câu hỏi |
-| --- | --- |
-| **JMSTimestamp** | Provider ghi nhận mốc gửi nào? |
-| **JMSDeliveryTime** | Khi nào message sớm nhất được phép giao theo JMS? |
-| **JMSExpiration** | Từ mốc nào message hết hạn theo TTL/policy? |
-| **_AMQ_SCHED_DELIVERY** | Native scheduler của Artemis được yêu cầu mốc nào? |
-| Thời gian **receive()** trả về | Ứng dụng thực sự quan sát delivery lúc nào? |
-| Thời gian DB commit | Nghiệp vụ thực sự hoàn tất lúc nào? |
+| Timestamp/Header | Question Answered |
+|---|---|
+| **JMSTimestamp** | What send timestamp did the provider record? |
+| **JMSDeliveryTime** | When is the earliest time the message may be delivered per JMS? |
+| **JMSExpiration** | From what point does the message expire per TTL/policy? |
+| **_AMQ_SCHED_DELIVERY** | What timestamp was requested of Artemis's native scheduler? |
+| Time **receive()** returns | When did the application actually observe delivery? |
+| DB commit time | When did business work actually complete? |
 
-**Delivery delay mặc định là 0**. Khi tái sử dụng một JMSProducer mutable, cần quản lý rõ delay từng loại message; **setDeliveryDelay** không retroactively thay lịch của các message đã gửi. Với JMSContext, session/transaction vẫn là tài nguyên có lifecycle; không chia sẻ context dùng đồng thời từ nhiều thread.
+**Delivery delay defaults to 0**. When reusing a mutable JMSProducer, explicitly manage delay per message type; **setDeliveryDelay** does not retroactively alter already-sent messages. With JMSContext, sessions/transactions remain lifecycle-bound resources; never share a context concurrently across threads.
 
-### Thận trọng với mốc native và JMSDeliveryTime
+### Caution Regarding the Native Timestamp and JMSDeliveryTime
 
-Artemis có thể thực hiện JMS delivery delay dựa trên cơ chế scheduling nội bộ. Nhưng khi ứng dụng **đặt trực tiếp property _AMQ_SCHED_DELIVERY**, đừng mặc định header **JMSDeliveryTime** sẽ được sửa thành cùng giá trị trong mọi phiên bản/client. Khi kiểm chứng native scheduling, hãy quan sát **native property, mốc producer tính và dữ liệu scheduled trong broker**; với API JMS delay, đối chiếu **JMSDeliveryTime**.
+Artemis can implement JMS delivery delay on top of its internal scheduling mechanism. However, when an application **sets _AMQ_SCHED_DELIVERY directly**, do not assume **JMSDeliveryTime** will automatically be rewritten to the identical value across every version/client. When verifying native scheduling, inspect the **native property, producer-computed timestamp, and broker scheduled state**; for the JMS delay API, check **JMSDeliveryTime**.
 
+## 5. Transactions, TTL, and Two Clocks
 
-## 5. Transaction, TTL và hai đồng hồ thời gian
-
-Một **Session transacted** có thể gửi delayed message rồi commit sau. **Trước commit**, broker không được dispatch message thuộc transaction chưa hoàn tất, ngay cả khi due time đã đi qua.
+A **transacted Session** can send a delayed message and commit later. **Before commit**, the broker must not dispatch a message belonging to an uncommitted transaction, even if its due time has already passed.
 
 ~~~mermaid
 sequenceDiagram
@@ -167,24 +166,24 @@ sequenceDiagram
     participant B as Broker
     participant C as Consumer
     P->>B: send M1, scheduledAt = 10:00:10
-    Note over P,B: Transaction JMS chưa commit
-    P->>B: commit lúc 10:00:12
-    B-->>C: M1 có thể dispatch sau commit
+    Note over P,B: JMS transaction not yet committed
+    P->>B: commit at 10:00:12
+    B-->>C: M1 can dispatch after commit
 ~~~
 
-Nếu một scheduled message đến hạn trong lúc producer chưa commit, nó chỉ có thể được giao sau khi transaction được commit; nếu rollback thì không có bản gửi đã commit. Nếu **commit() ném lỗi mạng**, outcome có thể **UNKNOWN**: broker đã commit lịch hay chưa. Dùng eventId ổn định, outbox và idempotency khi retry thay vì suy exception luôn là rollback.
+If a scheduled message reaches its due time while the producer has not yet committed, it becomes eligible only after the transaction commits; if rolled back, no committed send exists. If **commit() throws a network error**, the outcome may be **UNKNOWN**: whether the broker committed the schedule or not. Use a stable `eventId`, outbox, and idempotency on retry rather than assuming every exception means rollback.
 
-### Time-to-live và expiration là điều kiện độc lập
+### Time-to-Live and Expiration Are Independent Conditions
 
-**Scheduled delivery/JMS delivery delay** nói **sớm nhất khi nào được giao**. **Time-to-live (TTL)/JMSExpiration** nói **khi nào message hết hạn**. Một message persistent có thể hết hạn trước khi được tiêu thụ.
+**Scheduled delivery/JMS delivery delay** defines the **earliest time a message may be delivered**. **Time-to-live (TTL)/JMSExpiration** defines **when a message expires**. A persistent message can expire before it is ever consumed.
 
 ~~~text
 send                  due                     expiration
  |---------------------|--------------------------|
- chưa đủ điều kiện      có thể giao               không còn hợp lệ
+ not yet eligible       eligible to deliver        no longer valid
 ~~~
 
-Ví dụ có nguy cơ không bao giờ được nhận:
+Example at risk of never being received:
 
 ~~~java
 context.createProducer()
@@ -193,42 +192,42 @@ context.createProducer()
        .send(queue, message);
 ~~~
 
-Đừng giả định TTL ngắn hơn delay sẽ vẫn cho message còn hợp lệ sau 60 giây. Cách provider tính các header phải được kiểm chứng bằng **getJMSDeliveryTime()**, **getJMSExpiration()** và policy expiry thực tế. Đối với lab chỉ muốn kiểm tra scheduling, dùng **TTL=0** để loại yếu tố này trước; sau đó thử expiration riêng.
+Do not assume a TTL shorter than the delay will leave the message valid after 60 seconds. How providers calculate these headers must be verified via **getJMSDeliveryTime()**, **getJMSExpiration()**, and actual expiry policy. For labs focused solely on scheduling, use **TTL=0** first to isolate expiration; then test expiration separately.
 
-Một scheduled reminder cũng có thể **hết giá trị nghiệp vụ** vì reservation đã hủy hoặc dời giờ. Consumer phải kiểm tra **reservationId/scheduleVersion** và trạng thái hiện tại, bỏ qua version cũ một cách idempotent; broker không tự biết dữ liệu nghiệp vụ đã thay đổi.
+A scheduled reminder can also **lose business validity** because the reservation was cancelled or rescheduled. The consumer must verify **reservationId/scheduleVersion** and current status, skipping stale versions idempotently; the broker does not automatically know business data changed.
 
-## 6. Scheduled delivery không bảo toàn thứ tự gửi
+## 6. Scheduled Delivery Does Not Preserve Send Order
 
-Xét hai message trong cùng queue:
+Consider two messages in the same queue:
 
 ~~~text
-10:00:00  Gửi M1, scheduledAt=10:00:15
-10:00:01  Gửi M2, không delay
-10:00:02  Consumer có thể nhận M2
-10:00:15+ Consumer có thể nhận M1
+10:00:00  Send M1, scheduledAt=10:00:15
+10:00:01  Send M2, no delay
+10:00:02  Consumer can receive M2
+10:00:15+ Consumer can receive M1
 ~~~
 
-**Thứ tự gửi M1 trước M2 không bắt buộc là thứ tự nhận**. M1 chưa đủ điều kiện dispatch trong lúc M2 đã sẵn sàng.
+**Sending M1 before M2 does not mandate receiving M1 before M2.** M1 is not yet eligible for dispatch while M2 is already ready.
 
-| Nhận định sai | Cách hiểu đúng |
-| --- | --- |
-| Một queue luôn FIFO dù message có lịch | Message chưa đến hạn có thể bị message sẵn sàng vượt qua |
-| Due time là thời điểm handler hoàn thành | Due time là thời điểm earliest-eligible |
-| Priority cao buộc message chưa đến hạn giao ngay | Priority không bỏ qua lịch |
-| Cùng scheduledAt thì mọi consumer xử lý cùng thứ tự | Concurrency, prefetch, redelivery và transaction có thể đổi thứ tự hoàn thành |
-| Delay đảm bảo version sau không vượt version trước | Cần thêm sequence, state check hoặc grouping phù hợp |
+| Misconception | Accurate Understanding |
+|---|---|
+| A queue is always FIFO even with scheduled messages | Undue messages can be overtaken by ready messages |
+| Due time is when the handler finishes | Due time is only earliest-eligible time |
+| High priority forces an undue message to deliver now | Priority does not bypass the schedule |
+| Identical scheduledAt means all consumers process in the same order | Concurrency, prefetch, redelivery, and transactions can change completion order |
+| Delay guarantees later versions never overtake earlier ones | You still need sequencing, state checks, or appropriate grouping |
 
-Nếu thứ tự theo **orderId** bắt buộc, cần mô hình state machine và version/sequence validation ở consumer; đừng dùng lịch gửi làm cơ chế kiểm soát duy nhất.
+If per-**orderId** ordering is mandatory, implement a state machine and version/sequence validation at the consumer; do not rely on send delays as the sole control mechanism.
 
-### Queue, topic và subscriber offline
+### Queues, Topics, and Offline Subscribers
 
-Với **queue durable** đã tồn tại khi broker route message, message persistent scheduled có thể tiếp tục nằm chờ khi consumer offline, tùy TTL và policy. Với **Topic/MULTICAST**, mỗi subscription có queue/binding riêng. Một **non-durable subscriber tham gia sau publish** không được tự cấp backlog lịch sử chỉ vì message chưa đến hạn; scheduler không tạo durable subscription.
+With a **durable queue** already present when the broker routes the message, persistent scheduled messages can wait while consumers are offline, subject to TTL and policy. With **Topic/MULTICAST**, each subscription has its own queue/binding. A **non-durable subscriber joining after publish** does not retroactively receive past messages merely because they are not yet due; scheduling does not create durable subscriptions.
 
-## 7. Cấu hình Artemis và phân biệt redelivery delay
+## 7. Configuring Artemis and Distinguishing Redelivery Delay
 
-Scheduled delivery là tính năng broker Artemis, không yêu cầu cài một dịch vụ cron riêng để sử dụng timestamp native. Nhưng queue, security và journal phải hợp lệ.
+Scheduled delivery is a built-in Artemis broker feature; no separate cron daemon is needed to use the native timestamp. However, queues, security, and the journal must be valid.
 
-Ví dụ hai queue **ANYCAST durable**, ghép vào phần **addresses** hiện hữu của broker.xml:
+Example two **ANYCAST durable** queues merged into the existing **addresses** section of `broker.xml`:
 
 ~~~xml
 <address name="lab.delivery.jms">
@@ -243,9 +242,9 @@ Ví dụ hai queue **ANYCAST durable**, ghép vào phần **addresses** hiện h
 </address>
 ~~~
 
-Đây không phải tệp broker.xml hoàn chỉnh. Nếu broker lab cho auto-create queues, có thể dùng queue tạo động; nếu muốn phép thử ổn định, khai báo trước như trên và tránh duplicate bindings.
+This is not a complete `broker.xml` file. If the lab broker enables auto-create queues, dynamically created queues can work; for stable testing, pre-declare them as above without duplicate bindings.
 
-Một **address-setting** tùy chọn trong phần address-settings hiện có:
+An optional **address-setting** inside the existing `address-settings` block:
 
 ~~~xml
 <address-setting match="lab.delivery.#">
@@ -255,30 +254,29 @@ Một **address-setting** tùy chọn trong phần address-settings hiện có:
 </address-setting>
 ~~~
 
-Muốn dùng **ExpiryQueue**, phải có address/queue và routing phù hợp. Đặc biệt, **redelivery-delay** trì hoãn lần giao **sau thất bại/rollback**, khác thời gian giao **đầu tiên** do producer đặt.
+To use **ExpiryQueue**, the address/queue and routing must exist appropriately. Notably, **redelivery-delay** delays redeliveries **after failure/rollback**, distinct from the **initial** delivery delay set by the producer.
 
-| Cơ chế | Ai đặt | Đối tượng được hoãn |
-| --- | --- | --- |
-| Artemis scheduled delivery | Producer đặt epoch timestamp | Lần dispatch đầu |
-| JMS delivery delay | Producer đặt duration | Lần dispatch đầu |
-| Redelivery delay | Broker/client retry policy sau rollback | Lần giao lại |
-| Producer resend sau timeout | Ứng dụng producer | Lần send mới, có thể là JMS message mới |
+| Mechanism | Set By | What Gets Delayed |
+|---|---|---|
+| Artemis scheduled delivery | Producer sets epoch timestamp | First dispatch |
+| JMS delivery delay | Producer sets duration | First dispatch |
+| Redelivery delay | Broker/client retry policy after rollback | Redelivery attempt |
+| Producer resend after timeout | Producer application | New send, possibly a new JMS message |
 
-Broker redelivery có thể mang cùng **JMSMessageID**, **JMSRedelivered=true** và delivery count tăng. Producer retry có thể sinh JMSMessageID mới dù eventId nghiệp vụ trùng. Cần idempotency độc lập với việc đặt lịch.
+Broker redeliveries can carry the same **JMSMessageID**, **JMSRedelivered=true**, and an incremented delivery count. Producer retries can generate a new JMSMessageID even for the same business `eventId`. Idempotency is needed independently of scheduling.
 
+## 8. Java/JMS Lab: Comparing via Two Independent Queues
 
-## 8. Lab Java/JMS: so sánh bằng hai queue độc lập
+The experiment runs **Jakarta Messaging on Artemis**:
 
-Thí nghiệm chạy **Jakarta Messaging trên Artemis**:
+- **lab.delivery.jms**: delayed **4 seconds** using **setDeliveryDelay(4_000L)**.
+- **lab.delivery.native**: scheduled for **System.currentTimeMillis() + 7_000L** using **_AMQ_SCHED_DELIVERY**.
 
-- **lab.delivery.jms**: trì hoãn **4 giây** bằng **setDeliveryDelay(4_000L)**.
-- **lab.delivery.native**: đặt lịch tại **System.currentTimeMillis() + 7_000L** bằng **_AMQ_SCHED_DELIVERY**.
+Both are sent with **PERSISTENT**, **TTL=0**, and **SESSION_TRANSACTED**. Two separate queues prevent prefetch/ordering in a shared queue from interfering with observing each scheduling method. Use message property **labRun** to isolate practice runs.
 
-Cả hai được gửi với **PERSISTENT**, **TTL=0** và **SESSION_TRANSACTED**. Hai queue độc lập ngăn việc prefetch/ordering trong cùng một queue làm nhiễu việc quan sát từng cách scheduling. Dùng message property **labRun** để phân biệt các lượt thực hành.
+### Prerequisites and POM
 
-### Điều kiện và POM
-
-Cần JDK 17+, Maven, Artemis broker và quyền send/consume hai queue ở mục 7. Nếu broker tắt auto-create và không có các queue này, phải cấu hình queue trước. POM minh họa:
+Requires JDK 17+, Maven, an Artemis broker, and send/consume permissions on the two queues from Section 7. If the broker disables auto-create and those queues do not exist, pre-configure them. Illustrative POM:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -317,11 +315,11 @@ Cần JDK 17+, Maven, Artemis broker và quyền send/consume hai queue ở mụ
 </project>
 ~~~
 
-Client artifact là phiên bản tham chiếu; khi triển khai cần đối chiếu compatibility đúng bản broker và JDK. Không trộn **javax.jms** của Classic 5.x với **jakarta.jms** của Artemis Jakarta client trong một chương trình.
+The client artifact is a reference version; verify compatibility with your exact broker and JDK when deploying. Do not mix **javax.jms** from Classic 5.x with **jakarta.jms** from the Artemis Jakarta client in the same program.
 
 ### Source ScheduledDeliveryLab.java
 
-Tạo file **src/main/java/ScheduledDeliveryLab.java** trong Maven project thực hành:
+Create **src/main/java/ScheduledDeliveryLab.java** in the practice Maven project:
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -389,7 +387,7 @@ public final class ScheduledDeliveryLab {
                     .setTimeToLive(0L)
                     .send(absoluteQueue, absolute);
 
-            // Broker không được dispatch message trước commit JMS.
+            // Broker must not dispatch messages before JMS commit.
             sender.commit();
 
             System.out.println("runId=" + runId
@@ -464,20 +462,19 @@ public final class ScheduledDeliveryLab {
 }
 ~~~
 
-**Lý giải ranh giới của code:**
+**Explaining the code's boundaries:**
 
-- Sender dùng **SESSION_TRANSACTED** và gọi **commit()** sau hai send; nếu chưa commit thì lịch gửi chưa có kết quả hoàn tất.
-- Hai consumer dùng context/session riêng; gọi **commit()** sau khi đã nhận và kiểm chứng message, không nhầm ACK giữa queue.
-- **JMSContext** thông thường có auto-start khi tạo consumer; khác với Connection theo API cổ điển cần gọi start() tường minh.
-- **labRun** là selector cô lập lượt test. Nó **không xóa** message của lượt trước; khi không dùng nữa cần dọn backlog của queue lab một cách an toàn.
-- **getJMSDeliveryTime()** có ý nghĩa chuẩn với JMS delivery delay. Với property native, không dựa vào việc header này được đồng bộ tự động theo mọi phiên bản.
-- Phép thử nhận sớm bằng receive(500L) chỉ có giá trị khi sender commit và consumer khởi tạo **trước hạn 4/7 giây**. Trên máy quá chậm, cần xem timestamp/log thay vì suy broker hoạt động sai.
-- Chương trình không thực hiện side effect DB, vì trọng tâm là **delivery eligibility**, không phải một workflow transaction nghiệp vụ hoàn chỉnh.
+- Sender uses **SESSION_TRANSACTED** and calls **commit()** after both sends; before commit, neither schedule has finalized.
+- Both consumers use separate contexts/sessions; they call **commit()** after receiving and verifying the message, avoiding cross-queue ACK confusion.
+- **JMSContext** normally auto-starts when creating a consumer, unlike classic Connection APIs that require calling `start()` explicitly.
+- **labRun** is a selector isolating test runs. It **does not delete** messages from prior runs; clean up lab queue backlog safely when finished.
+- **getJMSDeliveryTime()** has standard meaning with JMS delivery delay. For the native property, do not rely on that header being automatically synchronized across every version.
+- The early-receive check via `receive(500L)` is only meaningful if sender commit and consumer initialization finish **before the 4/7-second due times**. On very slow machines, inspect timestamps/logs rather than assuming the broker misbehaved.
+- The program performs no DB side effects, because its focus is **delivery eligibility**, not a complete business transaction workflow.
 
+## 9. Running the Lab and Reading Results
 
-## 9. Chạy lab và đọc kết quả
-
-Trong terminal PowerShell tại thư mục Maven đã tạo:
+In a PowerShell terminal in the Maven project directory:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61617"
@@ -487,9 +484,9 @@ $env:BROKER_PASSWORD = "<your-artemis-password>"
 mvn -q compile exec:java "-Dexec.mainClass=ScheduledDeliveryLab"
 ~~~
 
-Nếu Artemis publish trên host port **61616**, chỉnh URL tương ứng. Khi Java chạy trong container trên cùng Docker network, dùng service DNS và cổng nội bộ; không mặc định localhost của container là broker. Thay mật khẩu placeholder bằng secret thật. Docker Compose .env không tự động nạp vào PowerShell chạy Maven.
+If Artemis exposes host port **61616**, adjust the URL accordingly. When Java runs inside a container on the same Docker network, use the service DNS name and internal port; do not assume the container's localhost is the broker. Replace placeholder passwords with real secrets. Docker Compose `.env` files are not automatically loaded into PowerShell when running Maven.
 
-Kết quả kỳ vọng về **ngữ nghĩa**, không phải mili giây tuyệt đối:
+Expected output in terms of **semantics**, not exact milliseconds:
 
 ~~~text
 runId=..., native due=...
@@ -500,56 +497,56 @@ Artemis native received at +7xxx ms, JMSDeliveryTime=...
 PASS: two messages delivered
 ~~~
 
-Nếu thời gian nhận lớn hơn kỳ vọng, kiểm tra broker load, transaction commit, scheduled count, consumer readiness, network và lệch đồng hồ. Không dùng một lần chạy để tuyên bố scheduler đảm bảo real-time. Nếu quá trình gửi và tạo consumer mất nhiều giây, phép thử **expectNotReady()** có thể mất ý nghĩa; dùng trace timestamp và thử lại trên broker lab ít tải.
+If receive latency exceeds expectations, check broker load, transaction commit, scheduled count, consumer readiness, network, and clock skew. Never use a single run to claim the scheduler guarantees real-time execution. If sending and creating consumers take several seconds, **expectNotReady()** can lose significance; check trace timestamps and retry on a lightly loaded lab broker.
 
-### Tại sao hai queue?
+### Why Two Queues?
 
-Nếu dùng cùng queue, prefetch, message priority, dispatch và ACK có thể làm khó việc quy kết thời gian nhận cho từng phương pháp scheduling. Hai queue độc lập giúp đối chiếu **JMSDeliveryTime**, **native due timestamp** và thời điểm receive rõ hơn.
+Using a single queue mixes prefetch, message priority, dispatch, and ACKs, making it harder to attribute receive timing to each scheduling method. Two independent queues clarify **JMSDeliveryTime**, **native due timestamp**, and actual receive timing.
 
-## 10. ActiveMQ Classic sử dụng scheduler extension khác
+## 10. ActiveMQ Classic Uses a Different Scheduler Extension
 
-ActiveMQ Classic 5.x và Artemis **không dùng chung mọi property scheduling**. Với Classic, broker scheduler cần được bật theo release/cấu hình phù hợp, thường với **schedulerSupport="true"** trong broker XML. Classic có các property như **AMQ_SCHEDULED_DELAY**, **AMQ_SCHEDULED_PERIOD**, **AMQ_SCHEDULED_REPEAT** và **AMQ_SCHEDULED_CRON**.
+ActiveMQ Classic 5.x and Artemis **do not share every scheduling property**. In Classic, the broker scheduler must be enabled per release/configuration, typically with **schedulerSupport="true"** in broker XML. Classic uses properties such as **AMQ_SCHEDULED_DELAY**, **AMQ_SCHEDULED_PERIOD**, **AMQ_SCHEDULED_REPEAT**, and **AMQ_SCHEDULED_CRON**.
 
-Ví dụ Classic JMS client (namespace **javax.jms**):
+Classic JMS client example (**javax.jms** namespace):
 
 ~~~java
 import org.apache.activemq.ScheduledMessage;
 
-// producer và message thuộc ActiveMQ Classic JMS client.
+// producer and message belong to the ActiveMQ Classic JMS client.
 message.setLongProperty(
         ScheduledMessage.AMQ_SCHEDULED_DELAY, 5_000L);
 producer.send(message);
 ~~~
 
-**AMQ_SCHEDULED_DELAY** ở Classic là **duration tương đối**, không phải timestamp tuyệt đối như **_AMQ_SCHED_DELIVERY** ở Artemis. Các tùy chọn repeat/cron của Classic không mặc nhiên có cùng API/semantics ở Artemis.
+**AMQ_SCHEDULED_DELAY** in Classic is a **relative duration**, not an absolute timestamp like **_AMQ_SCHED_DELIVERY** in Artemis. Classic's repeat/cron options do not automatically share identical APIs/semantics in Artemis.
 
-| Cách viết | Kiểu thời gian | Phạm vi |
-| --- | --- | --- |
-| **setDeliveryDelay(5_000L)** | Duration 5 giây | JMS 2.0/Jakarta Messaging |
-| **_AMQ_SCHED_DELIVERY = epochMs** | Timestamp tuyệt đối | Artemis extension |
-| **AMQ_SCHEDULED_DELAY = 5_000L** | Duration 5 giây | Classic scheduler extension |
-| **_AMQ_SCHED_DELIVERY = 5_000L** | Timestamp đã ở quá khứ | Sai nếu định hoãn 5 giây ở Artemis |
-| **setTimeToLive(5_000L)** | TTL 5 giây | Expiration, không phải scheduling |
-| **redelivery-delay = 5000** | Chờ trước retry sau lỗi | Broker retry, không phải lịch giao lần đầu |
+| Syntax | Time Kind | Scope |
+|---|---|---|
+| **setDeliveryDelay(5_000L)** | 5-second duration | JMS 2.0/Jakarta Messaging |
+| **_AMQ_SCHED_DELIVERY = epochMs** | Absolute timestamp | Artemis extension |
+| **AMQ_SCHEDULED_DELAY = 5_000L** | 5-second duration | Classic scheduler extension |
+| **_AMQ_SCHED_DELIVERY = 5_000L** | Timestamp already in the past | Wrong if attempting a 5-second delay on Artemis |
+| **setTimeToLive(5_000L)** | 5-second TTL | Expiration, not scheduling |
+| **redelivery-delay = 5000** | Wait before retry after failure | Broker retry, not initial delivery schedule |
 
-Chỉ sử dụng **setDeliveryDelay** nếu client JMS và provider thực sự hỗ trợ API JMS 2.0/Jakarta Messaging. Một thư viện chỉ triển khai JMS 1.1 có thể không có phương thức này; đừng xem lỗi compile là lỗi scheduler của broker.
+Use **setDeliveryDelay** only if both the JMS client and provider genuinely support the JMS 2.0/Jakarta Messaging API. A library implementing only JMS 1.1 may lack this method; do not mistake a compile error for a broker scheduler error.
 
-## 11. Quan sát scheduled references và xử lý sự cố
+## 11. Observing Scheduled References and Troubleshooting
 
-Artemis có khả năng báo **scheduled message count** theo queue qua các công cụ quản trị. Tùy phiên bản, scheduled/ready/delivering có thể được trình bày khác nhau. Vì vậy phải quan sát cả **scheduled count**, **message count/ready**, **delivering/in-flight**, consumer count, expiry và DLQ.
+Artemis can report **scheduled message count** per queue via management tools. Depending on version, scheduled/ready/delivering counts may be presented differently. Monitor **scheduled count**, **message count/ready**, **delivering/in-flight**, consumer count, expiry, and DLQ together.
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
-| --- | --- | --- |
-| Message được giao ngay | Epoch seconds thay vì ms, due time trong quá khứ, delay bằng 0 | Chuyển epoch thành Instant, kiểm tra headers và client |
-| Message bị hoãn nhiều giờ | Nhầm UTC/local timezone hoặc clock lệch | ZoneId, NTP, thời gian broker |
-| Đến hạn nhưng không có receive | Không consumer, sai queue, selector/permission, backlog | Queue binding, consumer count, scheduled vs ready |
-| Message biến mất khi đang scheduled | TTL hết hạn, queue auto-delete hoặc policy khác | JMSExpiration, expiry metrics/queue |
-| Restart broker rồi không còn message | Mode/queue/storage không đủ bền hoặc đã expire | PERSISTENT, queue durable, journal và volume |
-| Message xuất hiện lần hai | Rollback/ACK lỗi hoặc producer resend | JMSRedelivered, JMSXDeliveryCount, eventId |
-| Giao sau due time lâu | Broker bận, consumer bị nghẽn, flow control/paging | Broker load, ready count, latency |
-| Scheduled count giảm nhưng nghiệp vụ chưa chạy | Message đã trở nên ready hoặc đã dispatch | In-flight, DB commit, JMS ACK |
+| Symptom | Possible Cause | Check |
+|---|---|---|
+| Message delivered immediately | Epoch seconds instead of ms, due time in the past, delay of 0 | Convert epoch to Instant, inspect headers and client |
+| Message delayed by many hours | Confused UTC/local timezone or clock skew | ZoneId, NTP, broker clock |
+| Due yet no receive | No consumer, wrong queue, selector/permissions, backlog | Queue bindings, consumer count, scheduled vs. ready |
+| Message disappears while scheduled | TTL expired, queue auto-deleted, or other policy | JMSExpiration, expiry metrics/queue |
+| Message gone after broker restart | Mode/queue/storage not durable or already expired | PERSISTENT, durable queue, journal, and volume |
+| Message appears a second time | Rollback/ACK error or producer resend | JMSRedelivered, JMSXDeliveryCount, eventId |
+| Delivered long after due time | Busy broker, stalled consumers, flow control/paging | Broker load, ready count, latency |
+| Scheduled count drops yet business work hasn't run | Message became ready or was dispatched | In-flight, DB commit, JMS ACK |
 
-Nên log ít nhất:
+Log at least:
 
 ~~~text
 eventId=reminder-R100-v2
@@ -563,47 +560,47 @@ businessAppliedAt=...
 jmsAckOutcome=...
 ~~~
 
-**Queue depth = 0** hoặc scheduled count giảm **không chứng minh** nghiệp vụ đã hoàn tất. Đối soát bằng eventId và kết quả side effect trong hệ thống nghiệp vụ.
+**Queue depth = 0** or a drop in scheduled count **does not prove** business work succeeded. Reconcile using `eventId` and actual side-effect results in the business system.
 
-### Hủy hoặc dời lịch
+### Cancelling or Rescheduling
 
-JMS không có API portable **cancelScheduledMessage(eventId)**. Artemis có các thao tác quản trị scheduled messages tùy phiên bản/quyền operator, nhưng việc hủy có thể đua với quá trình dispatch sát due time. Với reminder, thiết kế **scheduleVersion** trong DB:
+JMS has no portable **cancelScheduledMessage(eventId)** API. Artemis offers scheduled-message management operations depending on version/operator permissions, though cancellation can race with dispatch right near due time. For reminders, design a **scheduleVersion** in the DB:
 
-1. Tạo eventId/scheduleVersion cho lịch hiện hành.
-2. Khi thay đổi lịch, tăng version ở nguồn sự thật và phát reminder mới.
-3. Khi consumer nhận reminder cũ, kiểm tra version và trạng thái reservation.
-4. Nếu không còn hợp lệ, không tạo side effect, ACK có chủ đích.
-5. Nếu message được redeliver hoặc producer gửi lại, deduplicate bằng eventId.
+1. Create an `eventId`/`scheduleVersion` for the active schedule.
+2. When rescheduling, increment the version in the source of truth and emit a new reminder.
+3. When a consumer receives an old reminder, check version and reservation status.
+4. If no longer valid, skip side effects and intentionally ACK.
+5. If a message is redelivered or resent by the producer, deduplicate by `eventId`.
 
-Broker kiểm soát **khi nào được giao**; DB nghiệp vụ quyết định **có còn được thực hiện hay không**.
+The broker controls **when a message may be delivered**; the business DB decides **whether it should still be executed**.
 
-## 12. Thực hành kiểm chứng điều kiện biên
+## 12. Boundary-Condition Verification Exercises
 
-**A — Epoch seconds so với milliseconds.** Dùng cùng một mốc tương lai từ **Instant.getEpochSecond()** và **Instant.toEpochMilli()**. Dự đoán kết quả khi gán nhầm seconds vào **_AMQ_SCHED_DELIVERY**; chỉ thử trên queue lab.
+**A — Epoch seconds vs. milliseconds.** Take the same future timestamp from **Instant.getEpochSecond()** and **Instant.toEpochMilli()**. Predict the outcome when mistakenly assigning seconds to **_AMQ_SCHED_DELIVERY**; test only on a lab queue.
 
-**B — Gửi trước nhưng nhận sau.** Gửi M1 với native due +10 giây, rồi M2 không delay vào một queue. Ghi thứ tự nhận và lý giải vì sao M2 có thể vượt M1.
+**B — Sent earlier yet received later.** Send M1 with native due +10 seconds, then M2 with no delay into the same queue. Record receive order and explain why M2 can overtake M1.
 
-**C — Chưa commit thì chưa dispatch.** Gửi scheduled message +3 giây trong Session transacted, chờ 5 giây rồi mới commit. Kiểm tra không nhận trước commit; lặp với rollback để kiểm tra không có bản gửi đã commit.
+**C — Uncommitted means undispatched.** Send a scheduled message +3 seconds inside a transacted Session, wait 5 seconds, and only then commit. Verify no receipt before commit; repeat with rollback to confirm no committed send occurred.
 
-**D — Delay và expiration.** Thay đổi timeToLive cho message có setDeliveryDelay, in **JMSDeliveryTime** và **JMSExpiration**. Quan sát queue nguồn và expiry address khi được cấu hình.
+**D — Delay and expiration.** Vary `timeToLive` on a message with `setDeliveryDelay`, printing **JMSDeliveryTime** and **JMSExpiration**. Watch the source queue and configured expiry address.
 
-**E — Consumer offline.** Gửi persistent scheduled message tới queue durable, tắt consumer tới sau due rồi mở lại. So sánh với một JMS Topic non-durable subscription được tạo sau lúc publish.
+**E — Offline consumer.** Send a persistent scheduled message to a durable queue, stop the consumer until past due, then restart it. Compare against a JMS Topic non-durable subscription created after publish.
 
-**F — Redelivery khác first-delivery delay.** Gửi message ngay, consumer receive rồi rollback, đo delay giao lại. So với một message mới có JMS delivery delay; quan sát JMSRedelivered và JMSXDeliveryCount khi provider hỗ trợ.
+**F — Redelivery differs from first-delivery delay.** Send an immediate message, have the consumer receive and roll back, and measure redelivery delay. Compare with a fresh message using JMS delivery delay; inspect `JMSRedelivered` and `JMSXDeliveryCount` when supported by the provider.
 
-## 13. Checklist nghiệm thu
+## 13. Acceptance Checklist
 
-| Câu hỏi | Câu trả lời phải có |
-| --- | --- |
-| Artemis native property là gì? | **_AMQ_SCHED_DELIVERY**, timestamp epoch milliseconds |
-| JMS delivery delay nhận gì? | **setDeliveryDelay** nhận duration milliseconds |
-| JMSDeliveryTime có nghĩa gì? | Thời điểm sớm nhất cho phép delivery theo JMS |
-| Due time có phải lúc xử lý xong? | Không, còn dispatch, consumer, DB và ACK |
-| Transaction chưa commit thì sao? | Chưa được dispatch như message đã commit |
-| TTL có thể làm mất message chờ không? | Có thể expire trước khi được giao; kiểm tra header/policy |
-| Queue còn đảm bảo thứ tự gửi tuyệt đối không? | Không, delayed message có thể bị vượt |
-| Consumer offline ảnh hưởng gì? | Phụ thuộc lifecycle queue/subscription, persistence và TTL |
-| Classic và Artemis có dùng chung extension? | Không, property và broker config khác |
-| Khi lịch bị hủy hoặc thay đổi? | Kiểm tra scheduleVersion/trạng thái và xử lý idempotent |
+| Question | Required Answer |
+|---|---|
+| What is the Artemis native property? | **_AMQ_SCHED_DELIVERY**, epoch milliseconds timestamp |
+| What does JMS delivery delay accept? | **setDeliveryDelay** accepts duration in milliseconds |
+| What does JMSDeliveryTime mean? | Earliest permitted delivery time per JMS |
+| Is due time when processing finishes? | No; dispatch, consumer, DB, and ACK still follow |
+| What about an uncommitted transaction? | Not dispatched as a committed message |
+| Can TTL lose a waiting scheduled message? | Can expire before delivery; verify headers/policies |
+| Does a queue still preserve strict send order? | No; delayed messages can be overtaken |
+| How do offline consumers behave? | Depends on queue/subscription lifecycle, persistence, and TTL |
+| Do Classic and Artemis share extensions? | No; properties and broker configs differ |
+| What when a schedule is cancelled or changed? | Check `scheduleVersion`/state and handle idempotently |
 
-**Kết luận:** **Scheduled delivery của Artemis** dùng thời điểm tuyệt đối **_AMQ_SCHED_DELIVERY**, còn **JMS delivery delay** dùng **setDeliveryDelay** với khoảng chờ tương đối và **JMSDeliveryTime** do provider quản lý. Cả hai chỉ quyết định **lúc message đủ điều kiện được giao**, không thay transaction, TTL, thứ tự nghiệp vụ hoặc bảo đảm thời điểm consumer xử lý hoàn tất. Thiết kế đáng tin cậy cần thêm queue/subscription phù hợp, persistence, eventId, scheduleVersion, và quan sát đủ các mốc thời gian.
+**Conclusion:** **Artemis scheduled delivery** uses the absolute timestamp **_AMQ_SCHED_DELIVERY**, while **JMS delivery delay** uses **setDeliveryDelay** with a relative duration and provider-managed **JMSDeliveryTime**. Both determine only **when a message becomes eligible for delivery**, without replacing transactions, TTL, business ordering, or guaranteeing consumer completion time. Reliable designs add appropriate queue/subscription configuration, persistence, `eventId`, `scheduleVersion`, and visibility into all timing milestones.

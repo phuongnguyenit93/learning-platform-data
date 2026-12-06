@@ -1,81 +1,81 @@
-# Cấu hình timeout cho kết nối, lấy kết nối và thực thi thao tác
+# Configuring Timeouts for Connect, Acquire, and Operation Execution
 
-## 1. Vì sao phải phân biệt các loại timeout?
+## 1. Why Must Timeout Types Be Distinguished?
 
-Trong ứng dụng Java, một request đọc dữ liệu có thể chậm dù bản thân câu truy vấn trên máy chủ chỉ mất vài mili giây. Độ trễ còn đến từ DNS, TCP/TLS, tìm máy chủ phù hợp, chờ tài nguyên kết nối, xếp hàng yêu cầu, truyền dữ liệu và giải mã kết quả.
+In a Java application, a data-read request can be slow even when the query itself takes only a few milliseconds on the server. Latency also comes from DNS, TCP/TLS, finding the right server, waiting for a connection resource, request queueing, data transfer, and response decoding.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập các mô hình NoSQL document (MongoDB), key-value (Redis), wide-column (Cassandra) và graph (Neo4j). Mỗi driver có cấu trúc tài nguyên khác nhau, nhưng đều cần trả lời ba câu hỏi cốt lõi:
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access document (MongoDB), key-value (Redis), wide-column (Cassandra), and graph (Neo4j) NoSQL models. Each driver structures resources differently, yet all must answer three core questions:
 
-1. **Kết nối (connect):** chờ bao lâu để thiết lập kết nối mạng tới một node?
-2. **Lấy kết nối hoặc năng lực thực thi (acquire):** chờ bao lâu để có tài nguyên sẵn sàng gửi yêu cầu, khi pool hoặc hàng đợi đã đầy?
-3. **Thực thi thao tác (execute):** sau khi gửi yêu cầu, chờ kết quả bao lâu trước khi chấm dứt việc chờ ở client?
+1. **Connect:** how long to wait to establish a network connection to a node?
+2. **Acquire connection or execution capacity:** how long to wait for a resource ready to send the request when the pool or queue is full?
+3. **Execute operation:** after sending the request, how long to wait for a response before the client stops waiting?
 
-Ba loại giới hạn trên chỉ là các **thành phần** của chính sách độ trễ. Ứng dụng còn cần một **deadline tổng** cho lời gọi nghiệp vụ, đặc biệt khi có nhiều thao tác hoặc retry.
+These three limits are only **components** of a latency policy. The application also needs an **overall deadline** for the business call, especially when multiple operations or retries are involved.
 
-**Mục tiêu học tập:** sau bài này, người học phân biệt được các giai đoạn chờ, cấu hình các driver Java theo đúng cơ chế, quan sát và phân loại timeout, kiểm thử tình huống chậm và thiết kế chính sách retry không phá hỏng dữ liệu.
+**Learning objectives:** after this lesson, learners can distinguish waiting phases, configure Java drivers according to their actual mechanisms, observe and classify timeouts, test slow scenarios, and design retry policies that do not corrupt data.
 
-### Một yêu cầu chậm nằm ở đâu?
+### Where Does a Slow Request Spend Time?
 
 ~~~mermaid
 flowchart LR
-    A[HTTP request] --> B[Chọn endpoint / node]
-    B --> C[Thiết lập TCP / TLS khi cần]
-    C --> D[Lấy kết nối hoặc slot thực thi]
-    D --> E[Gửi lệnh và chờ máy chủ]
-    E --> F[Đọc kết quả / mapping]
+    A[HTTP request] --> B[Select endpoint / node]
+    B --> C[Establish TCP / TLS if needed]
+    C --> D[Acquire connection or execution slot]
+    D --> E[Send command and wait for server]
+    E --> F[Read result / mapping]
     F --> G[HTTP response]
-    H[Deadline tổng] -. giới hạn thời gian .-> B
-    H -. giới hạn thời gian .-> D
-    H -. giới hạn thời gian .-> E
-    H -. giới hạn thời gian .-> F
+    H[Overall deadline] -. bounds time .-> B
+    H -. bounds time .-> D
+    H -. bounds time .-> E
+    H -. bounds time .-> F
 ~~~
 
-Sơ đồ mô tả các giai đoạn *logic*. Trong thực tế, driver có thể giữ kết nối sẵn, thực hiện chọn node trước khi lấy kết nối, kết nối nền hoặc gửi nhiều request đồng thời trên một kết nối. Không phải mỗi request đều trải qua tất cả bước, cũng không phải mọi driver có cùng một timeout cho từng bước.
+This diagram illustrates *logical* phases. In practice, a driver may hold pre-opened connections, select a node before acquiring a connection, connect in the background, or multiplex multiple requests on a single connection. Not every request goes through every step, nor does every driver expose a separate timeout for each step.
 
-## 2. Từ vựng: connect, acquire, execute, deadline
+## 2. Vocabulary: Connect, Acquire, Execute, Deadline
 
-| Giới hạn | Chặn giai đoạn gì? | Nếu vượt giới hạn | Hiểu nhầm thường gặp |
+| Limit | What Phase Does It Bound? | If Exceeded | Common Misconception |
 |---|---|---|---|
-| **Connect timeout** | Thiết lập kết nối mạng mới đến host/port; tùy driver còn các bước phụ | Không thiết lập được kết nối trong thời gian cho phép | “Có connect timeout thì toàn bộ query cũng bị giới hạn” |
-| **Server selection / discovery timeout** | Chọn máy chủ phù hợp theo topology, vai trò và trạng thái cluster | Không tìm được endpoint phù hợp để thao tác | Nhầm với TCP connect timeout |
-| **Connection acquisition / pool wait timeout** | Chờ một connection khả dụng trong pool hoặc chờ năng lực thực thi tương đương | Pool hết tài nguyên hoặc chờ quá lâu | Nhầm với thời gian thực thi câu truy vấn |
-| **Read/socket timeout** | Chờ hoạt động I/O ở cấp socket theo ngữ nghĩa driver | Một thao tác đọc mạng vượt giới hạn | Coi đây là deadline cho *toàn bộ* truy vấn |
-| **Request/operation timeout** | Thời gian driver dành cho thao tác hoặc một số bước của thao tác | Client ngừng đợi và báo lỗi | Cho rằng máy chủ đã dừng thực thi |
-| **Transaction timeout** | Thời gian thực thi transaction theo cơ chế hỗ trợ | Transaction bị giới hạn/huỷ theo ngữ nghĩa cụ thể | Cho rằng mọi thao tác ở mọi datastore dùng chung transaction |
-| **Deadline tổng (end-to-end)** | Toàn bộ nghiệp vụ: chờ queue, gọi database, retry, mapping và trả kết quả | Hệ thống chấm dứt chờ và trả kết quả có kiểm soát | Chỉ cấu hình một timeout của driver là đủ |
+| **Connect timeout** | Establishing a new network connection to host/port; additional sub-steps vary by driver | Fails to establish connection within allowed time | "Having connect timeout bounds the entire query too" |
+| **Server selection / discovery timeout** | Selecting a suitable server by topology, role, and cluster state | Cannot find an eligible endpoint for the operation | Confused with TCP connect timeout |
+| **Connection acquisition / pool wait timeout** | Waiting for an available connection in the pool or equivalent execution capacity | Pool out of resources or waited too long | Confused with query execution time |
+| **Read/socket timeout** | Waiting on socket-level I/O per driver semantics | A network read exceeded the limit | Treating it as the deadline for the *entire* query |
+| **Request/operation timeout** | Time the driver allocates to an operation or specific operation steps | Client stops waiting and reports an error | Assuming the server stopped executing |
+| **Transaction timeout** | Transaction execution time per supported mechanism | Transaction is bounded/aborted per specific semantics | Assuming operations across all datastores share one transaction |
+| **Overall deadline (end-to-end)** | Entire business flow: queueing, database calls, retries, mapping, and response | System stops waiting and returns a controlled outcome | Thinking configuring one driver timeout is enough |
 
-Một giới hạn như <code>connectTimeout=1s</code> không có nghĩa người gọi chắc chắn nhận phản hồi sau đúng 1 giây. Driver có thể thử nhiều địa chỉ, đổi node, chờ server selection hoặc thực hiện thêm retry. Ngược lại, một kết nối đã được mở trước đó có thể khiến connect timeout không tham gia vào thời gian của request.
+A limit such as <code>connectTimeout=1s</code> does not mean the caller is guaranteed a response in exactly 1 second. The driver might try multiple addresses, switch nodes, wait on server selection, or perform additional retries. Conversely, an already-open connection means connect timeout may not participate in that request's latency at all.
 
-### Connect timeout và TLS handshake
+### Connect Timeout and TLS Handshake
 
-TCP connect, DNS resolution và TLS handshake là các công đoạn khác nhau. Một số thư viện đặt timeout riêng cho socket connect, một số có thêm giới hạn cho handshake hoặc gộp vào cơ chế thời gian khác. Đừng suy rằng một thuộc tính tên <code>connectTimeout</code> bao trùm toàn bộ DNS → TCP → TLS → xác thực. Cần xem tài liệu driver, phiên bản đang dùng, rồi xác minh bằng thử nghiệm.
+TCP connect, DNS resolution, and TLS handshake are distinct steps. Some libraries set a timeout specifically for socket connect, while others have separate handshake limits or fold them into another timer. Do not assume a property named <code>connectTimeout</code> covers the full DNS → TCP → TLS → authentication chain. Check the documentation for the exact driver and version, then verify via testing.
 
-### Acquire timeout và kích thước pool
+### Acquire Timeout and Pool Size
 
-Đặt pool tối đa 20 kết nối không đủ để xác định độ trễ khi quá tải. Một request mới có thể phải chờ kết nối được trả lại; nếu không có giới hạn chờ, số tác vụ tồn đọng sẽ tăng. Một số driver lại hỗ trợ **multiplexing** nhiều lời gọi trên một kết nối, vì vậy khái niệm cần kiểm soát là **số thao tác chờ/đang thực thi** chứ không nhất thiết là số connection được mượn.
+Setting a max pool of 20 connections is insufficient to bound latency under overload. A new request may have to wait for a connection to be returned; without a wait bound, the backlog of tasks grows. Some drivers instead support **multiplexing** multiple calls on one connection, so the relevant limit to control is **pending/in-flight operations** rather than strictly borrowed connections.
 
-### Read timeout khác tổng thời gian thực thi
+### Read Timeout Differs from Total Execution Time
 
-Socket timeout thường gắn với một lần chờ đọc I/O. Máy chủ có thể gửi dữ liệu theo nhiều lần và toàn bộ thao tác vẫn kéo dài vượt giới hạn của một lần đọc, hoặc timeout ở client trong khi máy chủ tiếp tục làm việc. Vì vậy, cần giới hạn **operation/request** phù hợp và deadline tổng khi nghiệp vụ có SLA.
+Socket timeout usually applies to a single I/O read wait. A server can send data in multiple chunks so the overall operation exceeds a single read timeout, or the client can time out while the server keeps working. Thus, you need appropriate **operation/request** limits and an overall deadline when the business operation has an SLA.
 
-## 3. Thiết kế ngân sách độ trễ từ SLA
+## 3. Designing a Latency Budget from an SLA
 
-Giả sử một endpoint có mục tiêu hoàn tất trong **1.500 ms** dưới tải mục tiêu đã xác định. Có thể lập ngân sách minh họa:
+Suppose an endpoint targets completion within **1,500 ms** under a defined target load. An illustrative budget could be:
 
-| Hạng mục | Ngân sách tối đa minh họa |
+| Item | Illustrative Max Budget |
 |---|---:|
-| Xử lý đầu vào và kiểm tra quyền | 100 ms |
-| Chọn server / chờ tài nguyên kết nối | 250 ms |
-| Thực thi truy vấn và nhận dữ liệu | 700 ms |
-| Dự phòng retry một lần khi an toàn | 300 ms |
-| Mapping, xuất kết quả và truyền phản hồi | 150 ms |
-| **Tổng** | **1.500 ms** |
+| Input handling and authorization checks | 100 ms |
+| Server selection / waiting for connection resource | 250 ms |
+| Query execution and receiving data | 700 ms |
+| Reserve for one safe retry | 300 ms |
+| Mapping, serialization, and sending response | 150 ms |
+| **Total** | **1,500 ms** |
 
-Đây là ví dụ về phân bổ thời gian, **không phải cấu hình chuẩn** cho mọi ứng dụng. Một kết nối bình thường đã mở sẵn thì thời gian connect gần như bằng 0 ở request đó, nhưng trong sự cố failover phần thời gian chờ có thể tăng đáng kể.
+This is an example of time allocation, **not a standard configuration** for every application. When a healthy connection is already open, connect time for that request is near zero, whereas during a failover wait times can climb significantly.
 
-### Deadline tổng
+### Overall Deadline
 
-Tại thời điểm nhận request, đặt một mốc hoàn thành dựa trên đồng hồ đơn điệu:
+At request arrival, set a completion deadline based on a monotonic clock:
 
 ~~~java
 import java.time.Duration;
@@ -106,52 +106,52 @@ final class Deadline {
 }
 ~~~
 
-Đo bằng <code>System.nanoTime()</code> tránh ảnh hưởng của việc chỉnh đồng hồ hệ thống. Ví dụ này phù hợp với ngân sách thời gian nhỏ trong một tiến trình; với hệ thống nhiều dịch vụ còn phải thiết kế cách truyền deadline qua HTTP/message và giới hạn clock skew.
+Measuring with <code>System.nanoTime()</code> avoids issues from system clock adjustments. This example fits small time budgets inside a single process; multi-service systems must also design deadline propagation over HTTP/messages and handle clock skew limits.
 
-**Nguyên tắc:** trước mỗi lần thực thi hoặc retry, kiểm tra thời gian còn lại. Timeout của lần tiếp theo không nên lớn hơn ngân sách còn lại; nếu không còn thời gian, không tiếp tục gọi database chỉ để tạo ra một lỗi trễ.
+**Rule:** before every attempt or retry, check remaining time. The next attempt's timeout must not exceed the remaining budget; if no time remains, do not issue another database call only to produce a delayed failure.
 
 ~~~text
 HTTP deadline 1500 ms
   |
   +-- validation 60 ms
-  +-- acquire + execute 500 ms --> lỗi kết nối tạm thời
+  +-- acquire + execute 500 ms --> transient connection error
   +-- backoff 100 ms
-  +-- thời gian còn lại ~840 ms
+  +-- remaining time ~840 ms
         |
-        +-- chỉ retry thao tác đã chứng minh an toàn
-        +-- giới hạn lời gọi tiếp theo theo thời gian còn lại
-        +-- chừa thời gian trả phản hồi
+        +-- retry only operations proven safe
+        +-- bound the next call by remaining time
+        +-- reserve time to send response
 ~~~
 
-Nếu chỉ định <code>connect=1s</code>, <code>acquire=1s</code>, <code>execute=2s</code> mà không có deadline tổng, thời gian thực tế có thể vượt xa SLA khi các pha diễn ra nối tiếp hoặc retry nhiều lần.
+If you configure <code>connect=1s</code>, <code>acquire=1s</code>, and <code>execute=2s</code> without an overall deadline, actual duration can far exceed the SLA when phases occur sequentially or retry multiple times.
 
-## 4. Không có một “pool timeout” chung cho cả bốn driver
+## 4. There Is No Single "Pool Timeout" Shared Across All Four Drivers
 
-| Công nghệ / Java driver | Kết nối mới | Chờ tài nguyên | Thao tác và giới hạn thực thi |
+| Technology / Java driver | New Connection | Waiting for Resource | Operation and Execution Limits |
 |---|---|---|---|
-| **MongoDB Java Driver (sync)** | <code>SocketSettings.connectTimeout</code>; server selection có giới hạn riêng | <code>ConnectionPoolSettings.maxWaitTime</code> | Timeout I/O ở socket; giới hạn operation/deadline phụ thuộc phiên bản và cấu hình |
-| **Redis Lettuce** | <code>SocketOptions.connectTimeout</code> | Dùng kết nối chia sẻ theo mặc định cho nhiều tình huống; nếu cấu hình pool bên ngoài, pool có max wait riêng | Command timeout của Lettuce; lệnh blocking cần xét riêng |
-| **Apache Cassandra Java Driver 4.x** | <code>advanced.connection.connect-timeout</code> | Driver dùng nhiều request trên kết nối; có pool nội bộ, pending requests và cơ chế throttle/backpressure, không giống mượn một connection JDBC cho mỗi query | <code>basic.request.timeout</code> và timeout cấp statement |
-| **Neo4j Java Driver** | <code>Config.withConnectionTimeout</code> | <code>Config.withConnectionAcquisitionTimeout</code> | Timeout cho transaction/query theo API và cấu hình máy chủ |
+| **MongoDB Java Driver (sync)** | <code>SocketSettings.connectTimeout</code>; server selection has its own limit | <code>ConnectionPoolSettings.maxWaitTime</code> | Socket I/O timeout; operation/deadline limits depend on version and configuration |
+| **Redis Lettuce** | <code>SocketOptions.connectTimeout</code> | Uses shared connections by default in many cases; if an external pool is configured, that pool has its own max wait | Lettuce command timeout; blocking commands need separate consideration |
+| **Apache Cassandra Java Driver 4.x** | <code>advanced.connection.connect-timeout</code> | Driver multiplexes requests on connections; uses internal pools, pending requests, and throttling/backpressure rather than borrowing one JDBC connection per query | <code>basic.request.timeout</code> and statement-level timeouts |
+| **Neo4j Java Driver** | <code>Config.withConnectionTimeout</code> | <code>Config.withConnectionAcquisitionTimeout</code> | Transaction/query timeouts per API and server configuration |
 
-Bảng chỉ ra **vị trí khái niệm**, không đồng nhất ý nghĩa từng tham số giữa các driver. Tên API và default có thể thay đổi theo major version; phải pin phiên bản thư viện và kiểm tra hướng dẫn của phiên bản đó trước khi phát hành.
+The table maps **conceptual locations** and does not equate exact parameter semantics across drivers. API names and defaults can change across major versions; pin library versions and verify against that version's documentation before release.
 
-## 5. MongoDB: server selection, TCP connect, pool wait và đọc/ghi
+## 5. MongoDB: Server Selection, TCP Connect, Pool Wait, and Read/Write
 
-### 5.1. Bốn giai đoạn dễ nhầm
+### 5.1. Four Easily Confused Phases
 
-Với MongoDB Java Driver đồng bộ, một thao tác có thể cần:
+With the synchronous MongoDB Java Driver, an operation may involve:
 
-1. Xác định server có vai trò phù hợp (primary/secondary tùy read preference, trạng thái topology).
-2. Mượn connection từ pool của server được chọn; nếu không đủ, chờ.
-3. Tạo connection mới nếu pool cần mở rộng, rồi thiết lập TCP/TLS và xác thực.
-4. Gửi lệnh và chờ phản hồi từ máy chủ.
+1. Selecting an eligible server role (primary/secondary per read preference and topology state).
+2. Borrowing a connection from the selected server's pool; waiting if none is free.
+3. Creating a new connection if the pool needs to expand, then performing TCP/TLS and authentication.
+4. Sending the command and waiting for the server's response.
 
-Do các bước có thể tương tác và diễn ra lồng nhau, đừng suy từ một exception cụ thể rằng toàn bộ thời gian chỉ tiêu tốn ở một giai đoạn.
+Because steps can interact and nest, do not infer from a single exception that all elapsed time was spent in only one phase.
 
-### 5.2. Ví dụ cấu hình driver sync
+### 5.2. Sync Driver Configuration Example
 
-Ví dụ dùng lớp thuộc MongoDB Java Sync Driver; URI được lấy từ biến môi trường, nơi có thể chứa cấu hình host, TLS và xác thực:
+This example uses MongoDB Java Sync Driver classes; the URI is read from an environment variable that may specify hosts, TLS, and authentication:
 
 ~~~java
 import com.mongodb.ConnectionString;
@@ -185,39 +185,39 @@ public final class MongoConnectionConfiguration {
 }
 ~~~
 
-Đối tượng <code>MongoClient</code> thường được chia sẻ theo vòng đời ứng dụng và đóng khi ứng dụng dừng. Đoạn trên chỉ tạo client; với nhiều triển khai, việc tạo đối tượng **không chứng minh đã kết nối thành công**. Khi cần readiness check, thực hiện một lệnh kiểm tra có giới hạn thời gian phù hợp.
+<code>MongoClient</code> is normally shared over the application lifecycle and closed at shutdown. The code above only creates the client; in many deployments, instantiating the object **does not prove connectivity succeeded**. When a readiness check is required, execute a bounded-time probe command.
 
-Ý nghĩa cấu hình:
+Configuration meaning:
 
-| Tham số | Vai trò | Khi quá thấp / quá cao |
+| Parameter | Role | When Too Low / Too High |
 |---|---|---|
-| <code>serverSelectionTimeout</code> | Đợi tìm server đủ điều kiện phục vụ lệnh | Quá thấp: báo lỗi trong failover ngắn; quá cao: request treo lâu khi không có primary phù hợp |
-| <code>connectTimeout</code> | Giới hạn tạo kết nối mạng mới | Quá thấp: dễ sai trong mạng chập chờn; quá cao: lâu nhận biết node không tiếp cận được |
-| <code>maxWaitTime</code> | Giới hạn thời gian chờ mượn connection từ pool | Quá thấp: lỗi dưới tải tăng vọt; quá cao: hàng đợi gây đuôi latency dài |
-| <code>readTimeout</code> | Giới hạn chờ I/O socket đọc phản hồi | Không thay thế deadline tổng cho mọi thao tác |
-| <code>maxSize</code> | Giới hạn số connection trong pool | Đặt quá lớn có thể gây áp lực lên database và tài nguyên hệ thống |
+| <code>serverSelectionTimeout</code> | Wait to find an eligible server for the command | Too low: fails during brief failover; too high: requests hang when no eligible primary exists |
+| <code>connectTimeout</code> | Limit for establishing a new network connection | Too low: false failures on jittery networks; too high: slow detection of unreachable nodes |
+| <code>maxWaitTime</code> | Limit for waiting to borrow a connection from the pool | Too low: failures under traffic spikes; too high: queueing produces a long latency tail |
+| <code>readTimeout</code> | Limit for waiting on socket I/O response reads | Does not replace an overall deadline across all operations |
+| <code>maxSize</code> | Limit on connections in the pool | Setting too high puts pressure on the database and system resources |
 
-Nếu ứng dụng dùng bản driver có cơ chế **Client-Side Operation Timeout (CSOT)** hoặc cấu hình operation timeout riêng, cần ưu tiên hiểu đúng cách tính thời gian của cơ chế đó và sự tương tác với timeout legacy. Không nên tự trộn các tùy chọn mà chưa đọc hợp đồng của phiên bản cụ thể.
+If your application uses a driver version supporting **Client-Side Operation Timeout (CSOT)** or dedicated operation-timeout configuration, prioritize understanding how that mechanism measures time and interacts with legacy timeouts. Do not mix options without reading the exact version's contract.
 
-### 5.3. Đọc hay ghi timeout nói lên điều gì?
+### 5.3. What Do Read vs. Write Timeouts Indicate?
 
-Đọc timeout có thể được coi là lời gọi thất bại ở góc nhìn ứng dụng, nhưng một yêu cầu **ghi** timeout không chứng minh server đã không ghi. Ví dụ <code>insertOne</code> có thể đã ghi thành công trước khi phản hồi bị mất.
+A read timeout can be treated as a failed call from the application's perspective, whereas a **write** timeout does not prove the server failed to write. For example, <code>insertOne</code> may have already succeeded before the response was lost.
 
-Nếu retry ghi, phải có cơ chế idempotency phù hợp, chẳng hạn dùng <code>requestId</code> ổn định kết hợp unique index, cập nhật có điều kiện hoặc tính năng retryable writes trong đúng phạm vi hỗ trợ. Driver retryable writes không tự biến mọi thao tác nghiệp vụ thành idempotent.
+If retrying writes, appropriate idempotency mechanisms are required, such as a stable <code>requestId</code> paired with a unique index, conditional updates, or retryable writes within their supported scope. Driver retryable writes do not automatically make every business workflow idempotent.
 
-### 5.4. Dấu hiệu cần quan sát
+### 5.4. Signals to Observe
 
-Theo dõi sự kiện connection pool (checkout started/succeeded/failed và thời gian chờ), lỗi chọn server, thời lượng command, tỷ lệ truy vấn chậm và replication lag khi có liên quan. Nếu thời gian chờ pool tăng mà thời gian câu truy vấn ở server không đổi, việc tăng query timeout khó xử lý tận gốc vấn đề; cần xem kích thước pool, concurrency và lệnh giữ connection lâu.
+Track connection pool events (checkout started/succeeded/failed and wait durations), server selection errors, command durations, slow query rates, and replication lag when relevant. If pool wait time climbs while server-side query time stays flat, raising query timeouts will not address the root cause; inspect pool size, concurrency, and commands holding connections too long.
 
-## 6. Redis Lettuce: connect timeout khác command timeout và pool tùy chọn
+## 6. Redis Lettuce: Connect Timeout vs. Command Timeout and Optional Pooling
 
-### 6.1. Lettuce thường dùng kết nối chia sẻ
+### 6.1. Lettuce Typically Uses Shared Connections
 
-Lettuce hỗ trợ kết nối stateful với API đồng bộ, bất đồng bộ và reactive. Với các lệnh thông thường, một kết nối có thể được nhiều luồng dùng chung; nó không nhất thiết được mượn từ pool cho mỗi request. Các thao tác blocking, transaction hoặc thay đổi trạng thái kết nối có thể cần connection riêng theo thiết kế.
+Lettuce supports stateful connections with synchronous, asynchronous, and reactive APIs. For normal commands, one connection can be shared across multiple threads; it does not necessarily get borrowed from a pool per request. Blocking operations, transactions, or connection-state changes may require separate connections by design.
 
-Vì vậy, cụm từ “timeout lấy connection Redis” chỉ có nghĩa rõ ràng nếu ứng dụng **thực sự sử dụng một pool** hoặc lớp giới hạn concurrency nào đó. Khi không có pool, cần xem command timeout, thời gian xếp hàng và độ trễ reconnect.
+Therefore, "Redis connection acquisition timeout" only has a clear meaning if the application **actually uses a pool** or some concurrency-limiting layer. Without a pool, monitor command timeout, queueing time, and reconnect delay.
 
-### 6.2. Ví dụ Lettuce với connect và command timeout
+### 6.2. Lettuce Example with Connect and Command Timeouts
 
 ~~~java
 import io.lettuce.core.ClientOptions;
@@ -257,45 +257,45 @@ public final class RedisConnectionConfiguration {
 }
 ~~~
 
-<code>connectTimeout</code> của socket options áp dụng khi thiết lập kết nối. Timeout mặc định của client chi phối chờ command theo chế độ API và phiên bản Lettuce. Giá trị trong Redis URI, cấu hình timeout ở command hoặc tại lớp ứng dụng có thể tác động tới hành vi cuối cùng; hãy kiểm tra cấu hình hiệu lực, không chỉ tên trường trên code.
+<code>connectTimeout</code> in socket options applies when establishing the connection. The client's default timeout governs command waiting depending on the API mode and Lettuce version. Values embedded in the Redis URI, per-command timeout settings, or application-level configuration can affect final behavior; inspect the effective configuration rather than just field names in code.
 
-Với async API, ứng dụng cần xử lý future bị timeout/cancel và tài nguyên chờ, không chỉ gọi <code>get()</code> không giới hạn. Timeout của future phía Java không nhất thiết ngăn một command đã gửi tiếp tục chạy ở Redis.
+With the async API, the application must handle timed-out/canceled futures and pending resources rather than calling unbounded <code>get()</code>. A Java future timeout does not necessarily stop an already-dispatched command from continuing to run on Redis.
 
-### 6.3. Nếu dùng pool Redis
+### 6.3. If Using a Redis Pool
 
-Pool thường được thêm khi cần cô lập blocking commands, transactions hoặc giới hạn rõ số connection. Khi dùng pool (chẳng hạn thư viện connection pool trên nền Apache Commons Pool), phải đặt:
+Pools are typically added when isolating blocking commands, transactions, or enforcing explicit connection caps. When using a pool (such as an Apache Commons Pool-backed connection pool), configure:
 
-- Số connection tối đa và số connection chờ.
-- **Max wait** khi borrow connection; tránh chờ vô hạn.
-- Điều kiện kiểm tra connection còn dùng được.
-- Cách xử lý khi connection lỗi hoặc pool đã đóng.
-- Giới hạn concurrency ngoài pool nếu request vẫn có thể chất đống.
+- Maximum active and idle/waiting connections.
+- **Max wait** when borrowing a connection; avoid waiting indefinitely.
+- Validation conditions to check whether a connection is still usable.
+- Handling when a connection fails or the pool is closed.
+- Concurrency limits outside the pool so requests cannot pile up unboundedly.
 
-Không lấy <code>maxWait</code> của pool Java rồi gọi nó là <code>Redis connect timeout</code>: một thao tác borrow có thể chờ vì không còn connection rỗi dù Redis hoàn toàn khỏe.
+Never take the Java pool's <code>maxWait</code> and call it <code>Redis connect timeout</code>: a borrow operation can wait simply because no idle connection is available even while Redis is completely healthy.
 
-### 6.4. Những lỗi riêng của Redis
+### 6.4. Redis-Specific Failures
 
-- Lệnh <code>GET</code> cache timeout: có thể fallback về nguồn chính khi chính sách tải cho phép.
-- Lệnh <code>SET</code> timeout: không thể tự kết luận dữ liệu đã hoặc chưa cập nhật.
-- Lệnh blocking như <code>BLPOP</code> có thời gian chờ **ngữ nghĩa lệnh**; command timeout cần tương thích, tránh cắt trước thời gian block chủ đích.
-- Khi mất mạng, auto-reconnect và hàng đợi lệnh có thể làm backlog tăng. Phải có chiến lược giới hạn, cảnh báo và không xem reconnect là bảo đảm thành công của mọi command.
+- Cache <code>GET</code> timeout: can fall back to the primary source when load policy permits.
+- <code>SET</code> timeout: cannot conclude on its own whether the data was updated or not.
+- Blocking commands like <code>BLPOP</code> have a **command-semantic** wait time; command timeouts must be compatible so they do not cut off an intentional block early.
+- During network drops, auto-reconnect and command queues can grow backlogs. Enforce queue limits, alerts, and do not treat reconnect as a guarantee every command succeeds.
 
-Nếu Redis chỉ đóng vai trò cache, việc fallback cần kết hợp rate limit để tránh dồn toàn bộ tải sang datastore chính khi cache gặp sự cố.
+When Redis acts purely as a cache, fallback must be paired with rate limiting to prevent pushing the entire load onto the primary datastore during a cache outage.
 
-## 7. Cassandra Java Driver: connect, request timeout, pool và hàng đợi
+## 7. Cassandra Java Driver: Connect, Request Timeout, Pools, and Queues
 
-### 7.1. Kết nối Cassandra phục vụ nhiều request
+### 7.1. Cassandra Connections Serve Multiple Requests
 
-Apache Cassandra Java Driver 4.x quản lý các connection đến node và có thể thực thi nhiều request trên một connection. Thay vì mô hình “mỗi request mượn một connection và giữ đến khi xong” như một số JDBC pool, driver Cassandra cần quản lý:
+Apache Cassandra Java Driver 4.x manages connections to nodes and can execute multiple requests over one connection. Rather than the "each request borrows one connection and holds it until finished" model of some JDBC pools, the Cassandra driver must manage:
 
-- Kết nối tới node và thiết lập session.
-- Số request đang gửi hoặc chờ theo connection/node.
-- Request throttling, hàng đợi và backpressure nếu được cấu hình.
-- Thời gian chờ kết quả từng request, bao gồm lựa chọn coordinator và retry theo chính sách.
+- Connections to nodes and session initialization.
+- In-flight or queued requests per connection/node.
+- Request throttling, queueing, and backpressure if configured.
+- Per-request response wait time, including coordinator selection and policy-driven retries.
 
-Do đó, không có lý do để ép “connection acquisition timeout” của JDBC sang Cassandra. Khi quá tải, chỉ số cần xem có thể là in-flight requests, pool saturation, queueing và request timeout, tùy cấu hình driver.
+Hence, there is no reason to force JDBC's "connection acquisition timeout" onto Cassandra. Under overload, relevant metrics may be in-flight requests, pool saturation, queueing, and request timeouts, depending on driver configuration.
 
-### 7.2. Ví dụ với chương trình cấu hình driver 4.x
+### 7.2. Example Program Configuring Driver 4.x
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -340,40 +340,40 @@ public final class CassandraConnectionConfiguration {
 }
 ~~~
 
-Các giá trị localhost, datacenter và keyspace trong ví dụ là giả định môi trường thực hành. Cần thay bằng topology và phương thức xác thực/TLS phù hợp khi triển khai thực tế. <code>CqlSession</code> nên được tái sử dụng ở cấp ứng dụng.
+The localhost, datacenter, and keyspace values in the example are lab assumptions. Replace them with real topology and authentication/TLS settings in actual deployments. <code>CqlSession</code> should be reused at the application level.
 
-Ở đây:
+Here:
 
-- <code>CONNECTION_CONNECT_TIMEOUT</code> giới hạn thiết lập connection cấp driver.
-- <code>REQUEST_TIMEOUT</code> đặt giới hạn mặc định khi thực thi yêu cầu.
-- <code>setTimeout</code> trên statement có thể đặt giới hạn riêng cho truy vấn cụ thể.
-- Cấu hình bootstrap/initialization, request throttler, speculative execution và retry (nếu dùng) phải được xem xét độc lập.
+- <code>CONNECTION_CONNECT_TIMEOUT</code> bounds driver-level connection establishment.
+- <code>REQUEST_TIMEOUT</code> sets the default limit when executing requests.
+- <code>setTimeout</code> on a statement sets a custom limit for a specific query.
+- Bootstrap/initialization settings, request throttler, speculative execution, and retries (if used) must be evaluated independently.
 
-Một query ghi có timeout vẫn có thể đã được coordinator chấp nhận; kết quả chưa biết cần xử lý bằng idempotency và đối soát. Không tăng timeout để che việc thiết kế partition gây quét rộng hoặc nhiều tombstone.
+A write query that times out may still have been accepted by the coordinator; unknown outcomes must be handled via idempotency and reconciliation. Do not raise timeouts to mask partition designs that trigger wide scans or excessive tombstones.
 
-### 7.3. Đặt concurrency và timeout theo truy vấn
+### 7.3. Setting Concurrency and Timeouts per Query
 
-Một API đọc 20 hoạt động của khách theo partition có thể có deadline ngắn. Một batch xử lý nền có giới hạn khác. Đừng dùng một giá trị 30 giây cho mọi truy vấn chỉ vì một thao tác tổng hợp dữ liệu cần thời gian dài.
+An API reading 20 customer activities by partition can have a tight deadline. A background batch job has a different budget. Never apply a single 30-second timeout to every query just because one aggregation job needs long execution.
 
-Với Cassandra, timeout thấp liên tiếp có thể do:
+In Cassandra, repeated low-latency timeouts can stem from:
 
-- Partition quá lớn hoặc phân phối tải lệch.
-- Query không phù hợp với partition/clustering.
-- Tombstone và compaction làm đọc chậm.
-- Node đang quá tải, mạng có vấn đề hoặc consistency level không thể đáp ứng trong thời điểm đó.
-- Quá nhiều request đồng thời và hàng đợi chưa được giới hạn hợp lý.
+- Oversized partitions or skewed load distribution.
+- Queries misaligned with partition/clustering keys.
+- Tombstones and compaction slowing down reads.
+- Overloaded nodes, network issues, or a consistency level unattainable at that moment.
+- Excessive concurrent requests with inadequately bounded queues.
 
-Đối với ghi có điều kiện bằng lightweight transaction (LWT), cần đo riêng độ trễ và tỷ lệ tranh chấp vì chi phí khác với thao tác ghi thường.
+For conditional writes using lightweight transactions (LWT), measure latency and contention rates separately because their cost differs from regular writes.
 
-## 8. Neo4j: connection acquisition timeout và transaction timeout
+## 8. Neo4j: Connection Acquisition Timeout and Transaction Timeout
 
-### 8.1. Giai đoạn lấy connection hiện diện rõ
+### 8.1. The Connection Acquisition Phase Is Prominent
 
-Neo4j Java Driver quản lý pool connection. Session là phạm vi làm việc nhẹ, nhưng một giao dịch/operation cần có connection thực tế; khi pool chạm giới hạn, request có thể phải **chờ mượn** connection.
+The Neo4j Java Driver manages a connection pool. A Session is a lightweight work scope, yet an operation/transaction requires an actual connection; when the pool hits its limit, requests may have to **wait to borrow** a connection.
 
-Đặc biệt với cluster, driver còn cần chọn server dựa trên routing, làm mới thông tin topology hoặc mở kết nối mới. Pool wait tăng là dấu hiệu năng lực connection không theo kịp concurrency hoặc query/transaction giữ connection quá lâu.
+Especially with clusters, the driver also selects servers based on routing, refreshes topology info, or opens new connections. Rising pool wait signals that connection capacity is falling behind concurrency or queries/transactions are holding connections too long.
 
-### 8.2. Ví dụ cấu hình kết nối và transaction
+### 8.2. Example Configuring Connection and Transaction Timeouts
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -428,59 +428,59 @@ public final class Neo4jConnectionConfiguration {
 }
 ~~~
 
-Ví dụ minh họa APIs của Neo4j Java Driver theo dòng 5.x; với major version khác phải xác minh chữ ký phương thức tương ứng. Client được tạo cho vòng đời ứng dụng, không khởi tạo mới liên tục cho từng HTTP request.
+This example illustrates Neo4j Java Driver 5.x APIs; verify method signatures for other major versions. The client is created for the application lifecycle, not re-instantiated on every HTTP request.
 
-- <code>withConnectionTimeout</code>: giới hạn thiết lập kết nối mới.
-- <code>withConnectionAcquisitionTimeout</code>: giới hạn chờ có một connection khả dụng.
-- <code>withMaxConnectionPoolSize</code>: đặt giới hạn pool, cần cân đối với tài nguyên server.
-- <code>TransactionConfig.withTimeout</code>: đặt giới hạn transaction theo cơ chế driver/server hỗ trợ, không mặc nhiên bao trùm toàn bộ quá trình nhận request HTTP, chờ pool và trả response.
+- <code>withConnectionTimeout</code>: bounds establishing new connections.
+- <code>withConnectionAcquisitionTimeout</code>: bounds waiting for an available connection.
+- <code>withMaxConnectionPoolSize</code>: caps pool size, balanced against server resources.
+- <code>TransactionConfig.withTimeout</code>: bounds the transaction per driver/server mechanisms; it does not automatically encompass HTTP request receipt, pool wait, and response transmission.
 
-**Lưu ý về managed transaction:** callback của <code>executeRead</code>/<code>executeWrite</code> có thể được driver thử lại theo chính sách lỗi tạm thời. Không đặt tác dụng phụ bên ngoài database như gửi email, ghi thanh toán hoặc phát message trực tiếp trong callback nếu không có cơ chế chống lặp.
+**Note on managed transactions:** the callback of <code>executeRead</code>/<code>executeWrite</code> may be retried by the driver under its transient-error policy. Do not place external side effects outside the database—such as sending emails, recording payments, or publishing messages—directly inside the callback without deduplication mechanisms.
 
-### 8.3. Khi nào cần tăng acquire timeout?
+### 8.3. When Should You Increase Acquire Timeout?
 
-Nếu 40 connection đều đang phục vụ query lâu và hàng chờ tăng, tăng max wait từ 500 ms lên 10 giây chỉ giúp request đợi lâu hơn. Cần đo đồng thời:
+If all 40 connections are busy serving slow queries and queues are growing, raising max wait from 500 ms to 10 seconds only makes requests wait longer. Simultaneously measure:
 
-1. Phân vị độ trễ query và thời gian giữ connection.
-2. Độ trễ chờ pool, số connection đang dùng, mức độ dùng CPU/RAM/page cache.
-3. Số request đến theo giây và số transaction đồng thời.
-4. Các query có traversal lớn, Cartesian product hoặc thiếu index.
-5. Sự cố routing/cluster và kết nối mới.
+1. Query latency percentiles and connection hold times.
+2. Pool wait latency, active connection count, and CPU/RAM/page cache utilization.
+3. Incoming requests per second and concurrent transactions.
+4. Queries with large traversals, Cartesian products, or missing indexes.
+5. Routing/cluster issues and new connection setup.
 
-Tăng pool size quá cao có thể gây thêm tải lên server. Lựa chọn hợp lý thường là tối ưu query, rút ngắn transaction, giới hạn concurrency hoặc điều chỉnh pool theo số đo thực tế.
+Setting pool size too high can overload the server. Better choices are usually optimizing queries, shortening transactions, capping concurrency, or tuning the pool from empirical measurements.
 
-## 9. So sánh một tình huống giữa bốn datastore
+## 9. Comparing One Scenario Across All Four Datastores
 
-Giả sử endpoint <code>GET /orders/ord-101</code> có deadline 1,2 giây, và tầng dữ liệu thấy chậm. Cần xác định đúng chỗ nghẽn:
+Suppose endpoint <code>GET /orders/ord-101</code> has a 1.2-second deadline, and the data layer appears slow. Locate the exact bottleneck:
 
-| Tình huống thực tế | MongoDB | Redis Lettuce | Cassandra | Neo4j |
+| Real-World Situation | MongoDB | Redis Lettuce | Cassandra | Neo4j |
 |---|---|---|---|---|
-| Không có node reachable | Server selection / connect failure | Connect / reconnect failure | Không có coordinator phù hợp, connect failure | Routing / connect failure |
-| Tải đồng thời vượt mức | Connection pool checkout wait | Command queue / app-level pool hoặc giới hạn concurrency | In-flight, throttling, pending queue | Connection acquisition wait |
-| Query bản thân chạy lâu | Command/read/operation timeout | Command timeout; chú ý blocking command | Request timeout | Transaction/query timeout |
-| Bản ghi đã ghi nhưng client timeout | Trạng thái ghi có thể chưa rõ | Trạng thái command có thể chưa rõ | Mutation có thể đã áp dụng | Transaction có thể đã commit hoặc rollback tùy thời điểm; cần xác minh |
-| Client retry vô hạn | Dồn server selection/pool | Command backlog tăng khi reconnect | Coordinator và node bị tăng tải | Pool và transaction bị dồn |
+| No reachable node | Server selection / connect failure | Connect / reconnect failure | No eligible coordinator, connect failure | Routing / connect failure |
+| Excess concurrent load | Connection pool checkout wait | Command queue / app-level pool or concurrency cap | In-flight, throttling, pending queue | Connection acquisition wait |
+| Query itself runs slowly | Command/read/operation timeout | Command timeout; watch blocking commands | Request timeout | Transaction/query timeout |
+| Record written yet client timed out | Write outcome may be uncertain | Command outcome may be uncertain | Mutation may have applied | Transaction may have committed or rolled back depending on timing; verify |
+| Client retries unboundedly | Piles up server selection/pool | Command backlog grows during reconnect | Coordinator and nodes get overloaded | Pool and transactions pile up |
 
-Không thể dựa vào một log “timeout after 1000ms” để quyết định tăng tham số nào. Đầu tiên phải biết **giai đoạn nào vượt ngân sách** và **liệu thao tác có thể đã được áp dụng**.
+Never decide which parameter to increase based solely on a log saying "timeout after 1000ms." First identify **which phase exceeded its budget** and **whether the operation might have already applied**.
 
-## 10. Thiết kế chính sách lỗi và retry thống nhất
+## 10. Designing a Unified Error and Retry Policy
 
-### 10.1. Lỗi khác nhau đòi cách xử lý khác nhau
+### 10.1. Different Errors Require Different Handling
 
-| Nhóm lỗi | Ý nghĩa chính | Hướng xử lý |
+| Error Category | Core Meaning | Handling Approach |
 |---|---|---|
-| Connect timeout | Không tạo được connection tới endpoint theo thời gian cho phép | Kiểm tra địa chỉ, DNS/TLS/mạng, cluster health; retry có giới hạn khi an toàn |
-| Server selection / discovery timeout | Không tìm thấy server có thể phục vụ thao tác | Kiểm tra topology, vai trò leader/primary, routing và mạng |
-| Pool acquisition timeout | Không lấy được tài nguyên do contention | Quan sát pool, query giữ tài nguyên, concurrency và queue |
-| Operation/request timeout | Không có kết quả trong giới hạn | Kiểm tra query/index, tải, mạng, phân vùng; xác định tính an toàn trước khi retry |
-| Validation / permission error | Tham số sai, không có quyền | Sửa input/config; không retry tự động |
-| Conflict / conditional write not applied | Trạng thái thay đổi hoặc điều kiện không thỏa | Trả conflict/không áp dụng; không coi là lỗi kết nối |
+| Connect timeout | Could not establish connection to endpoint within allowed time | Check address, DNS/TLS/network, cluster health; bounded retries when safe |
+| Server selection / discovery timeout | Could not find a server capable of serving the operation | Inspect topology, leader/primary role, routing, and network |
+| Pool acquisition timeout | Could not acquire a resource due to contention | Inspect pool, long-lived queries holding resources, concurrency, and queues |
+| Operation/request timeout | No result within limit | Check query/index, load, network, partitions; establish safety before retrying |
+| Validation / permission error | Invalid parameters, insufficient permissions | Fix input/config; never auto-retry |
+| Conflict / conditional write not applied | State changed or condition not satisfied | Return conflict/not-applied; do not treat as a connection failure |
 
-**Một số driver có thể tự retry hoặc thực hiện rediscovery.** Ứng dụng cần biết điều này trước khi thêm retry ở HTTP/service. Nếu mỗi tầng retry ba lần, số thao tác xuống database có thể tăng theo cấp số nhân.
+**Some drivers automatically retry or run rediscovery.** The application must know this before adding retries at the HTTP/service layer. If every layer retries three times, database operations can grow exponentially.
 
-### 10.2. Những tình huống timeout khi ghi
+### 10.2. Write Timeout Scenarios
 
-Xem trình tự:
+Consider this sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -488,54 +488,54 @@ sequenceDiagram
     participant D as Driver
     participant S as Database
 
-    A->>D: Ghi order(requestId=R1)
+    A->>D: Write order(requestId=R1)
     D->>S: INSERT / UPDATE
-    S->>S: Áp dụng thay đổi
-    S--xD: Phản hồi bị mất / mạng chậm
+    S->>S: Apply change
+    S--xD: Response lost / slow network
     D-->>A: Timeout
-    Note over A,S: Timeout ở client không chứng minh ghi thất bại
-    A->>D: Tra cứu bằng operation ID hoặc retry idempotent
-    D->>S: Kiểm tra trạng thái đã ghi
-    S-->>D: Dữ liệu hiện có
-    D-->>A: Kết quả đối soát
+    Note over A,S: Client timeout does not prove the write failed
+    A->>D: Look up by operation ID or idempotent retry
+    D->>S: Check written state
+    S-->>D: Current data
+    D-->>A: Reconciliation result
 ~~~
 
-Trường hợp này được gọi là **unknown outcome** hoặc trạng thái chưa xác định. Để xử lý:
+This case is called an **unknown outcome**. To handle it:
 
-1. Sinh <code>requestId</code> hoặc operation ID ổn định trước khi ghi.
-2. Thiết kế tính idempotent bằng unique index/constraint, điều kiện ghi hoặc trạng thái xử lý riêng.
-3. Khi timeout, kiểm tra theo ID ổn định hoặc đưa công việc vào đối soát; tránh tạo ID mới mỗi lần retry.
-4. Chỉ retry thao tác đã chứng minh an toàn, trong deadline còn lại và retry budget đã định.
-5. Trả trạng thái cho người dùng phản ánh đúng mức độ chắc chắn; không khẳng định “chưa ghi” khi chỉ biết đã timeout.
+1. Generate a stable <code>requestId</code> or operation ID before writing.
+2. Design idempotency using unique indexes/constraints, conditional writes, or dedicated processing state.
+3. On timeout, look up by the stable ID or route the task to reconciliation; avoid generating a fresh ID on each retry.
+4. Only retry operations proven safe, within the remaining deadline and configured retry budget.
+5. Return a status reflecting actual certainty to the user; never assert "not written" when all you know is that it timed out.
 
-Với một thao tác thanh toán qua dịch vụ ngoài database, điều kiện an toàn còn khó hơn; cần thiết kế idempotency ở phía dịch vụ thanh toán, vì transaction của MongoDB/Redis/Cassandra/Neo4j không bao phủ hệ thống bên ngoài.
+With a payment operation through an external service outside the database, safety is even harder; idempotency must be designed on the payment service side because MongoDB/Redis/Cassandra/Neo4j transactions do not span external systems.
 
-### 10.3. Backoff, jitter và giới hạn tải
+### 10.3. Backoff, Jitter, and Load Limiting
 
-Nếu một node đang chậm, 10.000 request retry ngay có thể tạo thêm nghẽn. Dùng exponential backoff có jitter và **giới hạn số lần thử**. Bất kỳ thời gian backoff nào cũng tiêu thụ deadline tổng. Đừng retry khi thời gian còn lại thấp hơn thời gian cần thiết để trả kết quả có ích.
+If a node is slow, 10,000 immediate retries can worsen congestion. Use exponential backoff with jitter and **cap attempt counts**. Any backoff delay consumes the overall deadline. Never retry when remaining time is less than what is needed to return a useful result.
 
-Một chính sách minh họa:
+Illustrative policy:
 
 ~~~text
 Read operation, deadline 1200 ms:
-- Lần 1: timeout tối đa 650 ms (hoặc thời gian còn lại nhỏ hơn)
-- Nếu gặp lỗi transient và còn ngân sách:
-    nghỉ 50-120 ms (có jitter)
-- Lần 2: timeout theo ngân sách còn lại, trừ khoảng dành cho response
-- Không retry tiếp nếu deadline đã gần hết
+- Attempt 1: max timeout 650 ms (or less if remaining time is smaller)
+- If transient error and budget remains:
+    sleep 50-120 ms (with jitter)
+- Attempt 2: timeout bounded by remaining budget minus response reserve
+- Do not retry further if deadline is nearly exhausted
 
 Write operation:
-- Chỉ cho retry khi được chứng minh idempotent
-- Nếu timeout khiến kết quả chưa xác định: đối soát hoặc trả trạng thái pending
+- Allow retry only when proven idempotent
+- If timeout produces an uncertain outcome: reconcile or return pending state
 ~~~
 
-Các con số cần được hiệu chỉnh theo workload, mạng và SLA thực. Timeout quá nhỏ làm tăng false failure; quá lớn làm hàng đợi và thread/connection bị giữ lâu.
+Numbers must be tuned to real workloads, networks, and SLAs. Too small a timeout increases false failures; too large holds queues and threads/connections too long.
 
-## 11. Kiến trúc cấu hình timeout trong Java
+## 11. Timeout Configuration Architecture in Java
 
-### 11.1. Tách cấu hình nghiệp vụ và cấu hình driver
+### 11.1. Separate Business Policies from Driver Settings
 
-Một đối tượng cấu hình cấp dịch vụ có thể cung cấp các ràng buộc cấp cao:
+A service-level configuration object can define high-level constraints:
 
 ~~~java
 import java.time.Duration;
@@ -560,9 +560,9 @@ record DataAccessPolicy(
 }
 ~~~
 
-Cấu hình driver nằm trong infrastructure/composition root; chính sách nghiệp vụ có thể nằm ở application. Tránh để domain service biết các kiểu như <code>MongoClientSettings</code>, <code>RedisURI</code>, <code>DriverConfigLoader</code> hoặc <code>org.neo4j.driver.Config</code> trừ khi có lý do kiến trúc rõ ràng.
+Driver configuration lives in infrastructure/composition root; business policies can live in the application layer. Keep domain services unaware of types like <code>MongoClientSettings</code>, <code>RedisURI</code>, <code>DriverConfigLoader</code>, or <code>org.neo4j.driver.Config</code> unless there is a clear architectural reason.
 
-Ví dụ một cấu trúc dự án:
+Example project layout:
 
 ~~~text
 application/
@@ -587,29 +587,29 @@ configuration/
   DataAccessProperties.java
 ~~~
 
-Ứng dụng quản lý vòng đời client và quyết định deadline, còn adapter ánh xạ sang các timeout mà driver thực sự hỗ trợ. Nếu driver không thể huỷ một lệnh đã gửi, adapter phải ghi rõ giới hạn đó trong hành vi và log.
+The application manages client lifecycles and determines deadlines, while adapters map them to timeouts the driver actually supports. If a driver cannot cancel an already-sent command, the adapter should document that limitation in its behavior and logs.
 
-### 11.2. Khi có nhiều datastore trong một request
+### 11.2. When One Request Touches Multiple Datastores
 
-Giả sử API đọc Redis cache, cache miss thì đọc MongoDB. Đây là **một** deadline, dù có hai lời gọi:
+Suppose an API reads from Redis cache, and on cache miss reads MongoDB. That is **one** deadline, even though there are two calls:
 
 ~~~mermaid
 flowchart TD
-    A[HTTP GET order, deadline 900ms] --> B[Đọc Redis]
-    B -->|hit hợp lệ| C[Trả response]
-    B -->|miss hoặc cache không sẵn sàng| D[Đọc MongoDB với thời gian còn lại]
-    D --> E{Có kết quả?}
-    E -->|Có| F[Trả và tùy chọn cập nhật cache]
-    E -->|Không| G[NOT_FOUND hoặc lỗi phù hợp]
+    A[HTTP GET order, deadline 900ms] --> B[Read Redis]
+    B -->|valid hit| C[Return response]
+    B -->|miss or cache unavailable| D[Read MongoDB with remaining time]
+    D --> E{Result found?}
+    E -->|Yes| F[Return and optionally refresh cache]
+    E -->|No| G[NOT_FOUND or appropriate error]
 ~~~
 
-Không nên để Redis chờ 800 ms rồi mới cấp MongoDB 800 ms nếu request chỉ có 900 ms. Cache timeout thường phải ngắn hơn deadline tổng và có dự phòng cho nguồn chính.
+Do not let Redis wait 800 ms and then give MongoDB 800 ms if the request only has 900 ms total. Cache timeouts must generally be shorter than the overall deadline, leaving headroom for the authoritative store.
 
-Khi đọc song song nhiều datastore, tổng độ trễ không đơn giản bằng tổng từng timeout, nhưng vẫn cần giới hạn fan-out, concurrency và deadline. Với timeout phía client, các thao tác phụ đang chạy có thể cần chủ động cancel hoặc ngăn chúng gây tải dư, tùy API driver hỗ trợ.
+When reading multiple datastores in parallel, total latency is not simply the sum of individual timeouts, yet you still must bound fan-out, concurrency, and deadlines. On client timeout, in-flight secondary operations may need explicit cancellation or safeguards so they do not keep generating wasted load, depending on driver API support.
 
-### 11.3. Cấu hình theo môi trường mà không che giấu lý do
+### 11.3. Environment Configuration Without Hiding Rationale
 
-Các ngưỡng thường được đưa vào file cấu hình ứng dụng hoặc biến môi trường, ví dụ minh họa:
+Thresholds are commonly externalized to application config files or environment variables; illustrative example:
 
 ~~~yaml
 data-access:
@@ -632,26 +632,26 @@ data-access:
     transaction-timeout: 2s
 ~~~
 
-Đây là **schema cấu hình do ứng dụng tự định nghĩa**, không phải định dạng mặc định được mọi driver đọc trực tiếp. Mỗi adapter/factory phải ánh xạ chính xác thuộc tính sang API tương ứng. Các giá trị có thể áp dụng cho các tuyến request khác nhau nên không có yêu cầu mọi timeout trong cùng file phải nhỏ hơn deadline của endpoint đọc đơn.
+This is an **application-defined configuration schema**, not a default format natively parsed by all drivers. Each adapter/factory must accurately map properties to the corresponding APIs. Values may apply to different request paths, so there is no rule that every timeout in the same file must be smaller than a single read endpoint's deadline.
 
-Khi thay đổi cấu hình, ghi lại bản build, phiên bản driver, trường đã sửa, trước/sau của các chỉ số và cách rollback. Không sửa ngầm mọi timeout lên một giá trị mới mà không đo kết quả.
+When changing configuration, record the build version, driver version, modified fields, before/after metrics, and rollback plan. Never silently raise every timeout to a larger value without measuring the impact.
 
-## 12. Quan sát để biết timeout xảy ra ở pha nào
+## 12. Observing Which Phase Timeouts Occur In
 
-### 12.1. Thu thập dấu hiệu ở nhiều tầng
+### 12.1. Collecting Signals Across Layers
 
-| Tầng | Metric hoặc trace cần có | Câu hỏi cần trả lời |
+| Layer | Required Metrics or Traces | Question to Answer |
 |---|---|---|
-| HTTP / use case | p50/p95/p99, request timeout, deadline exceeded, số retry | Người dùng bị chậm ở endpoint nào? |
-| Connect / topology | Thời gian thiết lập connection, lỗi DNS/TLS/connect, đổi node, server selection failures | Có lỗi tiếp cận node không? |
-| Pool / queue | Pool in-use/available, checkout latency, waiters, timeout khi acquire, in-flight requests | Có đang xếp hàng vì giới hạn tài nguyên không? |
-| Command / query | Thời gian thao tác, số timeout, query plan, kết quả đọc/ghi | Lệnh nào chậm và vì sao? |
-| Datastore server | CPU, memory, storage, network, replication/cluster health, slow query | Có vấn đề do query, node hay replication? |
-| Retry / fallback | Tỷ lệ retry, số lần thử, cache fallback, unknown outcomes | Có đang khuếch đại tải hoặc tạo bất định dữ liệu? |
+| HTTP / use case | p50/p95/p99, request timeouts, deadline exceeded, retry counts | Which endpoints are slow for users? |
+| Connect / topology | Connection setup times, DNS/TLS/connect errors, node switches, server selection failures | Are there node reachability issues? |
+| Pool / queue | Pool in-use/available, checkout latency, waiters, acquire timeouts, in-flight requests | Are requests queueing due to resource limits? |
+| Command / query | Operation durations, timeout counts, query plans, read/write outcomes | Which commands are slow and why? |
+| Datastore server | CPU, memory, storage, network, replication/cluster health, slow queries | Is the issue due to queries, nodes, or replication? |
+| Retry / fallback | Retry rate, attempt counts, cache fallbacks, unknown outcomes | Are retries amplifying load or creating data uncertainty? |
 
-Không đưa ID người dùng, order ID hay full query chứa dữ liệu nhạy cảm làm label metric vì gây cardinality cao và rủi ro lộ thông tin. Có thể dùng operation name cố định như <code>order.findById</code> và trace ID để ghép các sự kiện.
+Never use user IDs, order IDs, or full queries containing sensitive data as metric labels, as they cause high cardinality and exposure risks. Use fixed operation names like <code>order.findById</code> and a trace ID to correlate events.
 
-### 12.2. Một ví dụ log có ý nghĩa
+### 12.2. Example of a Meaningful Log Entry
 
 ~~~json
 {
@@ -666,115 +666,115 @@ Không đưa ID người dùng, order ID hay full query chứa dữ liệu nhạ
 }
 ~~~
 
-Log này là dạng do ứng dụng chuẩn hóa; driver thực tế không nhất thiết cung cấp đúng các trường như trên. Nếu không có sự kiện checkout từ driver, không nên tự suy “pool_acquire” chỉ từ tổng thời lượng lệnh.
+This log is an application-normalized format; real drivers do not necessarily emit these exact fields. Without checkout events from the driver, do not guess "pool_acquire" solely from total command duration.
 
-### 12.3. Chẩn đoán bằng triệu chứng
+### 12.3. Symptom-Based Diagnosis
 
-**Triệu chứng 1:** thời gian chờ pool tăng trước khi có query chậm. Kiểm tra concurrency, transaction giữ connection lâu và pool size. Điều chỉnh capacity có thể giúp, nhưng cần đảm bảo server chịu được số connection cao hơn.
+**Symptom 1:** pool wait times climb before slow queries appear. Check concurrency, transactions holding connections open too long, and pool size. Adjusting capacity can help, provided the server can handle more connections.
 
-**Triệu chứng 2:** connect timeout tăng sau triển khai sang vùng mạng mới. Kiểm tra DNS, TLS, firewall, định tuyến, số node và topology. Tăng operation timeout đơn thuần không sửa một host unreachable.
+**Symptom 2:** connect timeouts spike after deploying to a new network zone. Check DNS, TLS, firewalls, routing, node counts, and topology. Simply raising operation timeouts cannot fix an unreachable host.
 
-**Triệu chứng 3:** kết nối nhanh nhưng Cassandra request timeout nhiều. Xem partition, consistency level, tombstones, compaction và tải node.
+**Symptom 3:** connections are fast, yet Cassandra request timeouts rise. Inspect partitions, consistency levels, tombstones, compaction, and node load.
 
-**Triệu chứng 4:** Redis command latency thấp trên server nhưng ứng dụng vẫn timeout. Kiểm tra command queue, event loop, mạng, thread starvation, thao tác blocking và việc dùng cùng connection cho các lệnh có đặc tính khác nhau.
+**Symptom 4:** Redis command latency is low on the server, yet the application still times out. Check command queues, event loops, networking, thread starvation, blocking operations, and sharing one connection across commands with different profiles.
 
-**Triệu chứng 5:** Neo4j acquire timeout tăng sau khi mở truy vấn graph nhiều bước. Quan sát thời gian transaction, số kết quả và execution plan; rút ngắn giao dịch, giới hạn traversal rồi mới cân nhắc tăng pool.
+**Symptom 5:** Neo4j acquire timeouts rise after deploying a multi-hop graph query. Inspect transaction duration, result sizes, and execution plans; shorten transactions and bound traversals before considering raising pool size.
 
-## 13. Kiểm thử timeout bằng các tình huống có thể tái hiện
+## 13. Testing Timeouts with Reproducible Scenarios
 
-### 13.1. Ma trận kiểm thử
+### 13.1. Test Matrix
 
-| Kịch bản | Cách kích hoạt | Kỳ vọng |
+| Scenario | How to Trigger | Expected Result |
 |---|---|---|
-| Endpoint không reachable | Kết nối tới cổng không lắng nghe hoặc chặn đường mạng | Thoát có giới hạn, phân loại connect/discovery error chính xác |
-| Pool bị chiếm hết | Giữ đủ connection/transaction, gửi thêm request | Acquire timeout có giới hạn; hàng chờ không tăng vô tận |
-| Câu lệnh chậm | Dùng môi trường test có query chậm hoặc kiểm soát network delay | Deadline được tuân thủ ở client; log phân biệt execute timeout |
-| Cache Redis không phản hồi | Ngắt Redis trong request cache-aside | Fallback theo chính sách hoặc trả lỗi có kiểm soát |
-| Cassandra node chậm | Thử trong cụm test với network latency/CPU pressure | Request timeout và retry không khuếch đại tải ngoài kế hoạch |
-| Neo4j transaction giữ connection lâu | Giữ transaction trong test, tạo contention | Đo acquire latency và limit pool rõ ràng |
-| Ghi được nhưng phản hồi bị mất | Chặn phản hồi sau khi server nhận ghi | Không tạo bản ghi trùng khi retry; đối soát được |
-| Retry hết ngân sách | Gây nhiều lỗi transient liên tiếp | Không vượt deadline đáng kể do retry bổ sung; số lần thử hữu hạn |
-| Đổi cấu hình | Chạy cùng workload trước/sau khi giảm/tăng một ngưỡng | Có số liệu p95/p99 và error rate để đánh giá |
-| Shutdown | Dừng ứng dụng trong khi có tác vụ | Tài nguyên được đóng và xử lý in-flight có giới hạn |
+| Unreachable endpoint | Connect to an unlistened port or block network path | Bounded exit, accurate connect/discovery error classification |
+| Saturated pool | Hold enough connections/transactions, send additional requests | Bounded acquire timeout; queue does not grow unboundedly |
+| Slow statement | Use a test environment with slow queries or controlled network delay | Client respects deadline; logs distinguish execute timeout |
+| Unresponsive Redis cache | Disconnect Redis during cache-aside requests | Falls back per policy or returns a controlled error |
+| Slow Cassandra node | Test in a test cluster with network latency/CPU pressure | Request timeouts and retries do not amplify load unexpectedly |
+| Neo4j transaction holding connections | Hold transactions in tests to create contention | Clear acquire latency and pool limit measurements |
+| Write succeeds yet response is lost | Drop response after server receives write | Retries do not create duplicate records; reconcilable |
+| Retry budget exhausted | Trigger consecutive transient errors | Does not significantly exceed deadline due to extra retries; finite attempts |
+| Configuration change | Run identical workload before/after lowering/raising a threshold | p95/p99 and error-rate data available for evaluation |
+| Shutdown | Stop application while tasks are active | Resources close and in-flight processing is bounded |
 
-Ở mức test tích hợp, có thể dùng Testcontainers với datastore thật và một công cụ mô phỏng mất kết nối, độ trễ hoặc chặn gói tin. Test đơn vị với fake clock/fake adapter có thể xác minh quyết định retry, nhưng **không chứng minh** socket, pool hoặc transaction timeout của driver hoạt động như dự kiến.
+At the integration-test level, use Testcontainers with real datastores and a tool to simulate disconnects, latency, or packet drops. Unit tests using a fake clock/adapter can verify retry decisions, yet **do not prove** that driver socket, pool, or transaction timeouts work as intended.
 
-### 13.2. Những assertion nên có
+### 13.2. Assertions to Include
 
-1. Lời gọi có giới hạn thời gian: sau timeout, request hoàn tất theo hợp đồng API, không treo vô hạn.
-2. Hệ thống phân loại lỗi đúng, không biến timeout thành <code>NOT_FOUND</code>.
-3. Khi acquire timeout, số request xếp hàng và thread/connection được kiểm soát.
-4. Khi một attempt timeout, retry chỉ xảy ra nếu còn ngân sách và thao tác an toàn.
-5. Với ghi có <code>requestId</code> ổn định, số hiệu ứng nghiệp vụ sau retry vẫn đúng một.
-6. Hết request deadline không mặc định tuyên bố database đã rollback.
-7. Shutdown hoàn tất có kiểm soát, không rò client/session/connection.
+1. Calls are time-bounded: after timeout, requests complete per API contract without hanging indefinitely.
+2. Errors are classified accurately, never turning a timeout into <code>NOT_FOUND</code>.
+3. On acquire timeout, queued requests and thread/connection counts remain controlled.
+4. When an attempt times out, retries occur only if budget remains and the operation is safe.
+5. For writes with a stable <code>requestId</code>, business side effects after retries occur exactly once.
+6. Expiring a request deadline never assumes the database rolled back.
+7. Shutdown completes cleanly without leaking clients/sessions/connections.
 
-Khi kiểm thử, lưu phiên bản driver/server, số node, môi trường mạng, workload, cấu hình timeout, số connection, kết quả assertion và thông số đo. Nếu thực hiện ngắt mạng, cần xác định điểm ngắt để biết đây là lỗi **trước khi gửi lệnh**, **trong khi gửi**, hay **sau khi server đã xử lý**.
+During testing, record driver/server versions, node counts, network setup, workload, timeout configuration, connection counts, assertion outcomes, and measured metrics. When injecting network faults, pinpoint the break point to know whether the error occurred **before sending**, **during sending**, or **after server processing**.
 
-## 14. Quy trình chọn giá trị timeout cho production
+## 14. Process for Selecting Production Timeout Values
 
-Không có một bộ số chung tối ưu cho mọi mô hình NoSQL. Nên chọn theo quy trình:
+There is no single optimal set of numbers for all NoSQL models. Choose values via this process:
 
-1. **Đo baseline:** độ trễ kết nối bình thường, thời gian acquire, phân vị query, peak concurrency và mức tải server.
-2. **Xác định SLA/SLO:** request nào cần trả trong bao lâu? Có chấp nhận stale read, retry hay trạng thái pending?
-3. **Chọn deadline tổng:** tính cả xử lý ứng dụng, network hop, cache lookup, backoff và phản hồi.
-4. **Giới hạn pool/queue:** tránh request chờ không giới hạn khi lượng vào vượt khả năng xử lý.
-5. **Đặt timeout cho từng lớp:** gắn chúng với giai đoạn và tài nguyên thực của driver, kiểm tra các giá trị chồng lấp.
-6. **Kiểm tra lỗi hiếm:** node failover, TLS delay, high latency, loss of response và quá tải đồng thời.
-7. **Theo dõi production:** timeout rate, retry rate, pool wait, p99, throughput, CPU/memory và error budget.
-8. **Điều chỉnh có bằng chứng:** sửa một nhóm tham số, kiểm tra ảnh hưởng và có phương án rollback.
+1. **Measure baseline:** normal connect latency, acquire times, query percentiles, peak concurrency, and server load.
+2. **Define SLA/SLO:** which requests must respond in what time? Are stale reads, retries, or pending states acceptable?
+3. **Choose overall deadline:** include app processing, network hops, cache lookup, backoff, and response.
+4. **Cap pools/queues:** prevent requests from waiting unboundedly when arrivals exceed capacity.
+5. **Set per-layer timeouts:** align them with real driver phases and resources, checking for overlapping timers.
+6. **Test rare failures:** node failover, TLS delays, high latency, lost responses, and concurrent overload.
+7. **Monitor production:** timeout rates, retry rates, pool waits, p99, throughput, CPU/memory, and error budgets.
+8. **Tune with evidence:** adjust one parameter group at a time, verify impact, and have a rollback plan.
 
-### Ví dụ phân tích hai cấu hình
+### Analyzing Two Example Configurations
 
-**Cấu hình A: pool max wait = 10 giây, HTTP deadline = 1 giây.** Phần lớn thời gian chờ pool dài hơn nhu cầu caller. Các tác vụ sau timeout phía HTTP có thể tiếp tục chiếm tài nguyên nếu không được hủy hoặc giới hạn thích hợp. Nên điều chỉnh pool wait/kiểm soát concurrency sao cho thống nhất với deadline.
+**Configuration A: pool max wait = 10 seconds, HTTP deadline = 1 second.** Most of the pool wait outlives the caller's budget. Tasks past the HTTP timeout may keep holding resources if not properly canceled or bounded. Align pool wait/concurrency control with the deadline.
 
-**Cấu hình B: TCP connect timeout = 50 ms trên đường mạng liên vùng, retry 5 lần liên tiếp.** Trong mạng chập chờn, ứng dụng dễ báo lỗi giả và gửi thêm tải do retry. Cần đo kết nối thật, khả năng failover, phân phối RTT và tổng retry budget.
+**Configuration B: TCP connect timeout = 50 ms over cross-region links, 5 consecutive retries.** On jittery networks, the app easily produces false failures and injects extra retry load. Measure real connectivity, failover behavior, RTT distributions, and total retry budgets.
 
-Trong cả hai trường hợp, việc giảm số timeout quan sát được không phải mục tiêu duy nhất: cần giữ độ trễ, độ đúng dữ liệu và hiệu quả sử dụng tài nguyên trong giới hạn mong muốn.
+In both cases, reducing observed timeout counts is not the sole goal: latency, data correctness, and resource efficiency must all stay within desired bounds.
 
-## 15. Bài tập tổng hợp: cấu hình và chứng minh timeout
+## 15. Capstone Exercise: Configuring and Proving Timeouts
 
-**Bối cảnh:** một API Java đọc đơn hàng từ MongoDB, dùng Redis làm cache. Ứng dụng còn có hai module đọc độc lập: hoạt động khách hàng trên Cassandra và quan hệ sản phẩm trên Neo4j. Mỗi module đã có driver hoạt động; nhiệm vụ là thiết kế giới hạn thời gian và chứng minh hành vi dưới lỗi.
+**Context:** a Java API reads orders from MongoDB and uses Redis as a cache. The application also has two independent read modules: customer activity on Cassandra and product relationships on Neo4j. Each module already has a working driver; the task is to design time bounds and prove behavior under faults.
 
-**Phần A — Phân tích:**
+**Part A — Analysis:**
 
-- Viết bảng cho từng driver: connect, discovery/server selection (nếu có), acquire/queue, command/request/transaction, deadline tổng.
-- Đặt deadline minh họa cho <code>GET /orders/{id}</code>, cache timeout ngắn hơn giới hạn còn lại của nguồn chính, nêu cách xử lý cache timeout.
-- Chỉ rõ cơ chế giữ tính đúng đắn khi <code>PATCH /orders/{id}</code> timeout sau khi gửi write.
-- Nêu quy tắc giới hạn retry và điều kiện dừng khi deadline cạn.
+- Build a table per driver: connect, discovery/server selection (if any), acquire/queue, command/request/transaction, overall deadline.
+- Set an illustrative deadline for <code>GET /orders/{id}</code>, a cache timeout shorter than the remaining budget for the authoritative store, and state how cache timeouts are handled.
+- Specify the mechanism preserving correctness when <code>PATCH /orders/{id}</code> times out after sending the write.
+- State retry-limiting rules and stopping conditions when the deadline is exhausted.
 
-**Phần B — Hiện thực:**
+**Part B — Implementation:**
 
-1. Đưa cấu hình timeout ra ngoài code cứng (environment/properties) và kiểm tra giá trị hợp lệ.
-2. Khởi tạo mỗi loại client/session theo đúng vòng đời; đóng tài nguyên khi ứng dụng dừng.
-3. Cấu hình các timeout có hỗ trợ cho từng driver; ghi lại phiên bản thư viện và API sử dụng.
-4. Gắn operation name, trace ID, attempt count và độ trễ vào metric/log đã loại bỏ dữ liệu nhạy cảm.
-5. Viết một integration test cho connect failure, một test cho acquire/queue pressure và một test cho request timeout.
-6. Mô phỏng unknown outcome của thao tác ghi và chứng minh không tạo hiệu ứng nghiệp vụ trùng.
+1. Externalize timeout configuration (environment/properties) and validate values.
+2. Initialize each client/session with the proper lifecycle; close resources at application shutdown.
+3. Configure supported timeouts per driver; document library versions and APIs used.
+4. Attach operation name, trace ID, attempt count, and latency to sanitized metrics/logs.
+5. Write one integration test for connect failure, one for acquire/queue pressure, and one for request timeout.
+6. Simulate an unknown outcome on a write and prove no duplicate business side effects occur.
 
-**Phần C — Báo cáo:**
+**Part C — Report:**
 
-| Câu hỏi | Bằng chứng cần nộp |
+| Question | Evidence to Submit |
 |---|---|
-| Timeout nào xảy ra ở từng pha? | Bảng cấu hình, phiên bản driver, log/trace |
-| Kết nối hoặc pool có gây nghẽn không? | Đồ thị pool occupancy, queue, in-flight hoặc metric tương ứng |
-| Retry có làm vượt deadline không? | Số attempt, thời gian từng attempt, tổng thời gian |
-| Timeout ghi có làm sai dữ liệu không? | Test idempotency và kết quả đối soát |
-| Thay đổi có cải thiện SLO không? | So sánh p95/p99, lỗi, throughput trước/sau cùng workload |
+| Which timeout triggers in each phase? | Configuration table, driver versions, logs/traces |
+| Do connections or pools bottleneck? | Pool occupancy, queue, in-flight charts or corresponding metrics |
+| Do retries breach the deadline? | Attempt count, per-attempt duration, total duration |
+| Do write timeouts corrupt data? | Idempotency test and reconciliation results |
+| Did changes improve the SLO? | Before/after comparison of p95/p99, errors, and throughput under the same workload |
 
-**Tiêu chí đạt:** người học xác định đúng nơi đặt giới hạn thời gian trên từng driver, biết thời gian acquire khác connect, áp dụng deadline tổng, xử lý timeout ghi theo tính bất định thực tế và có kiểm thử/metric chứng minh hệ thống đáp ứng hành vi đã cam kết.
+**Pass criteria:** learners identify where timeouts are configured on each driver, distinguish acquire from connect times, enforce an overall deadline, handle write timeouts according to actual uncertainty, and provide tests/metrics proving the system meets its committed behavior.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Vì sao <code>connectTimeout=1s</code> không bảo đảm mọi thao tác NoSQL kết thúc trong một giây?
-2. Sự khác nhau giữa MongoDB <code>serverSelectionTimeout</code> và <code>maxWaitTime</code> là gì?
-3. Trong Lettuce dùng kết nối chia sẻ, có nhất thiết tồn tại bước borrow connection từ pool cho mỗi request không?
-4. Cassandra có thể gửi nhiều request trên một connection; khi quá tải cần quan sát thêm những đại lượng nào ngoài số kết nối?
-5. Neo4j connection acquisition timeout có thể tăng dù thời gian TCP connect ổn định không? Vì sao?
-6. Timeout phía client có chứng minh transaction hoặc mutation trên server đã dừng chưa?
-7. Khi gọi Redis rồi MongoDB trong một request, tại sao mỗi driver không nên tự sử dụng hết toàn bộ deadline HTTP?
-8. Khi retry một yêu cầu ghi tạo đơn sau timeout, điều kiện nào giúp ngăn tạo trùng?
-9. Khi mọi truy vấn cùng chậm, làm cách nào phân biệt thiếu connection với server CPU quá tải hoặc query plan không tốt?
-10. Vì sao phải ghi nhận phiên bản driver và cơ chế timeout có hiệu lực khi xây dựng cấu hình production?
+1. Why does <code>connectTimeout=1s</code> not guarantee every NoSQL operation finishes within one second?
+2. What is the difference between MongoDB <code>serverSelectionTimeout</code> and <code>maxWaitTime</code>?
+3. In Lettuce using a shared connection, does a per-request pool-borrow step necessarily exist?
+4. Cassandra can send multiple requests over one connection; under overload, what quantities should be inspected besides connection count?
+5. Can Neo4j connection acquisition timeout rise even when TCP connect times remain stable? Why?
+6. Does a client-side timeout prove that a server-side transaction or mutation has stopped?
+7. When calling Redis then MongoDB in one request, why shouldn't each driver be allowed to consume the entire HTTP deadline?
+8. When retrying an order-creation write after a timeout, what condition prevents duplicate creation?
+9. When all queries slow down together, how do you distinguish connection starvation from overloaded server CPU or poor query plans?
+10. Why must driver versions and effective timeout mechanisms be documented when building production configurations?
 
-**Kết luận:** cấu hình timeout hiệu quả bắt đầu bằng việc hiểu **thời gian bị tiêu tốn ở giai đoạn nào**. Connect timeout quản lý thiết lập kết nối; acquire timeout giới hạn chờ tài nguyên (khi có); request, command hoặc transaction timeout giới hạn chờ thao tác theo cơ chế driver; deadline tổng bảo vệ trải nghiệm người gọi. Kết hợp những giới hạn ấy với quan sát, backpressure, retry có điều kiện và idempotency mới tạo ra tầng truy cập NoSQL Java đáng tin cậy.
+**Conclusion:** effective timeout configuration starts by understanding **which phase consumes the time**. Connect timeouts govern connection establishment; acquire timeouts bound resource waiting (where applicable); request, command, or transaction timeouts limit operation waits per driver mechanisms; and overall deadlines protect caller experience. Combining these limits with observability, backpressure, conditional retries, and idempotency creates a reliable Java NoSQL access layer.

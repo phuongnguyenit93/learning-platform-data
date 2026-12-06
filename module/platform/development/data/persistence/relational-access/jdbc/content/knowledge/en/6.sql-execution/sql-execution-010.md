@@ -1,32 +1,32 @@
-# Đánh giá tính khả chuyển của cú pháp SQL và JDBC escape syntax
+# Assessing SQL Syntax Portability and JDBC Escape Syntax
 
-## 1. Khi một ứng dụng Java cần chạy trên nhiều hệ quản trị
+## 1. When a Java Application Must Run on Multiple DBMSs
 
-Giả sử một hệ thống đặt hàng viết bằng Java ban đầu dùng PostgreSQL. Khách hàng tiếp theo yêu cầu chạy cùng ứng dụng trên MySQL hoặc SQL Server. Phần mã Java sử dụng **JDBC (Java Database Connectivity)** vẫn gọi `Connection`, `PreparedStatement` và `ResultSet`, nhưng những câu SQL đang chạy tốt với PostgreSQL có thể lỗi hoặc cho kết quả khác ở hệ quản trị mới.
+Suppose an ordering system written in Java initially uses PostgreSQL. The next customer requires running the same application on MySQL or SQL Server. The Java code using **JDBC (Java Database Connectivity)** still calls `Connection`, `PreparedStatement`, and `ResultSet`, yet SQL statements that run fine on PostgreSQL may fail or produce different results on the new DBMS.
 
-Ví dụ, PostgreSQL và MySQL thường dùng `LIMIT 10 OFFSET 20` để phân trang. SQL Server có cú pháp `ORDER BY ... OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY`. PostgreSQL có `ILIKE` để so khớp chuỗi không phân biệt hoa/thường, trong khi cú pháp và ngữ nghĩa tìm kiếm của các DBMS khác không hoàn toàn giống nhau.
+For example, PostgreSQL and MySQL commonly use `LIMIT 10 OFFSET 20` for pagination. SQL Server uses `ORDER BY ... OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY`. PostgreSQL has `ILIKE` for case-insensitive string matching, whereas search syntax and semantics across other DBMSs are not identical.
 
-**Tính khả chuyển (portability)** cần được xem xét ở nhiều lớp:
+**Portability** must be evaluated across multiple layers:
 
-| Khía cạnh | Câu hỏi cần trả lời |
+| Aspect | Question to Answer |
 | --- | --- |
-| **API Java** | Mã vẫn dùng các kiểu và phương thức JDBC chuẩn khi đổi driver không? |
-| **Cú pháp SQL** | Hệ quản trị mới có phân tích được câu lệnh, hoặc JDBC driver có thể chuyển đổi cú pháp không? |
-| **Ngữ nghĩa** | Cùng dữ liệu đầu vào có tạo ra kết quả đúng với yêu cầu nghiệp vụ không? |
-| **Vận hành** | Transaction, quyền, timeout, giới hạn kết nối và hiệu năng có đáp ứng yêu cầu không? |
+| **Java API** | Does the code still use standard JDBC types and methods when switching drivers? |
+| **SQL syntax** | Can the new DBMS parse the statement, or can the JDBC driver translate the syntax? |
+| **Semantics** | Does the same input data produce results matching business requirements? |
+| **Operations** | Do transactions, privileges, timeouts, connection limits, and performance meet requirements? |
 
-JDBC chuẩn hóa **cách Java gửi SQL, nhận kết quả và quản lý kết nối/giao dịch**. Nó không phải trình biên dịch tổng quát từ mọi SQL dialect sang mọi dialect khác. Một công cụ giúp giảm bớt khác biệt cú pháp là **JDBC escape syntax**.
+JDBC standardizes **how Java sends SQL, receives results, and manages connections/transactions**. It is not a universal compiler from every SQL dialect to every other dialect. One tool that helps reduce syntax differences is **JDBC escape syntax**.
 
-## 2. SQL thông dụng, SQL dialect và JDBC escape khác nhau thế nào?
+## 2. How Do Common SQL, SQL Dialects, and JDBC Escapes Differ?
 
-| Cách viết | Ví dụ | Ý nghĩa |
+| Style | Example | Meaning |
 | --- | --- | --- |
-| SQL phổ biến | `SELECT id FROM products WHERE price > 0 ORDER BY id` | Nhiều DBMS hỗ trợ, nhưng vẫn phụ thuộc schema và kiểu dữ liệu. |
-| SQL dialect | PostgreSQL `ON CONFLICT`, MySQL `ON DUPLICATE KEY UPDATE`, SQL Server `TOP` | Cú pháp hoặc tính năng riêng của DBMS và phiên bản cụ thể. |
-| JDBC escape syntax | `{fn UCASE(name)}`, `{d '2026-01-01'}` | Ký pháp do JDBC định nghĩa để driver xử lý hoặc chuyển đổi. |
-| Parameter marker | `?` trong `PreparedStatement` | Vị trí cho **giá trị** truyền từ Java, không phải tên bảng, tên cột hay từ khóa SQL. |
+| Common SQL | `SELECT id FROM products WHERE price > 0 ORDER BY id` | Supported by many DBMSs, though still dependent on schema and data types. |
+| SQL dialect | PostgreSQL `ON CONFLICT`, MySQL `ON DUPLICATE KEY UPDATE`, SQL Server `TOP` | Syntax or features specific to a DBMS and version. |
+| JDBC escape syntax | `{fn UCASE(name)}`, `{d '2026-01-01'}` | Notation defined by JDBC for the driver to process or translate. |
+| Parameter marker | `?` in `PreparedStatement` | Placeholder for **values** passed from Java, not table names, column names, or SQL keywords. |
 
-Chẳng hạn, đoạn mã sau sử dụng API JDBC chuẩn:
+For instance, the following snippet uses standard JDBC APIs:
 
 ```java
 String sql = "SELECT id, name FROM products WHERE id = ?";
@@ -41,23 +41,23 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Mã Java chỉ cần interface JDBC, nhưng câu truy vấn vẫn yêu cầu bảng `products`, các cột `id`, `name` và quyền đọc dữ liệu tồn tại trên database đích. **Câu SQL đúng cú pháp cũng chưa bảo đảm cùng kết quả**: collation, quy tắc ép kiểu, `NULL`, Unicode, timezone hoặc transaction có thể tạo khác biệt ngữ nghĩa.
+The Java code only depends on JDBC interfaces, yet the query still requires the `products` table, `id` and `name` columns, and read privileges on the target database. **Syntactically valid SQL also does not guarantee identical results**: collation, type-casting rules, `NULL`, Unicode, timezones, or transactions can introduce semantic differences.
 
-## 3. JDBC escape syntax: driver làm gì với dấu ngoặc nhọn?
+## 3. JDBC Escape Syntax: What Does the Driver Do with Curly Braces?
 
-JDBC escape syntax sử dụng các cụm **ngoặc nhọn `{...}`** và từ khóa được quy định. Khi escape processing được bật, driver có thể nhận diện các cụm này và chuyển chúng thành biểu thức SQL tương ứng với hệ quản trị đích, nếu được hỗ trợ.
+JDBC escape syntax uses **curly-brace `{...}`** constructs and specified keywords. When escape processing is enabled, the driver can recognize these constructs and translate them into corresponding SQL expressions for the target DBMS, if supported.
 
 ```mermaid
 flowchart LR
-    A[Ứng dụng Java] --> B[SQL có JDBC escape]
+    A[Java Application] --> B[SQL with JDBC escapes]
     B --> C[JDBC driver]
-    C --> D[SQL phù hợp DBMS]
-    D --> E[(Cơ sở dữ liệu)]
-    E --> F[Kết quả hoặc SQLException]
+    C --> D[DBMS-compatible SQL]
+    D --> E[(Database)]
+    E --> F[Result or SQLException]
     F --> A
 ```
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT {fn UCASE(name)} AS uppercase_name
@@ -65,24 +65,24 @@ FROM products
 WHERE created_on >= {d '2026-01-01'};
 ```
 
-Tùy driver, `UCASE` có thể được chuyển thành cách gọi hàm tương ứng với DBMS và literal ngày có thể được biểu diễn dưới cú pháp đích. Không thể biết chính xác kết quả dịch chỉ từ dấu ngoặc nhọn; cần đối chiếu khả năng driver.
+Depending on the driver, `UCASE` may be translated into the DBMS's corresponding function call and the date literal may be formatted in the target syntax. You cannot know the exact translated output from curly braces alone; verify against driver capabilities.
 
-| Dạng escape | Công dụng | Ví dụ |
+| Escape Form | Purpose | Example |
 | --- | --- | --- |
-| `{fn function(arguments)}` | Hàm vô hướng (scalar function). | `{fn UCASE(name)}` |
-| `{d 'yyyy-mm-dd'}` | Literal ngày. | `{d '2026-01-01'}` |
-| `{t 'hh:mm:ss'}` | Literal giờ. | `{t '09:30:00'}` |
-| `{ts 'yyyy-mm-dd hh:mm:ss'}` | Literal ngày giờ; có thể có phần giây thập phân. | `{ts '2026-01-01 09:30:00.125'}` |
-| `{escape 'c'}` | Chỉ định ký tự escape cho `LIKE`. | `LIKE 'A!_%' {escape '!'}` |
+| `{fn function(arguments)}` | Scalar function. | `{fn UCASE(name)}` |
+| `{d 'yyyy-mm-dd'}` | Date literal. | `{d '2026-01-01'}` |
+| `{t 'hh:mm:ss'}` | Time literal. | `{t '09:30:00'}` |
+| `{ts 'yyyy-mm-dd hh:mm:ss'}` | Timestamp literal; may include fractional seconds. | `{ts '2026-01-01 09:30:00.125'}` |
+| `{escape 'c'}` | Specifies the escape character for `LIKE`. | `LIKE 'A!_%' {escape '!'}` |
 | `{oj ...}` | Outer join. | `{oj p LEFT OUTER JOIN c ON p.category_id = c.id}` |
-| `{call procedure(...)}` | Gọi stored procedure. | `{call update_stock(?, ?)}` |
-| `{? = call function(...)}` | Gọi routine có vị trí giá trị trả về. | `{? = call calculate_tax(?)}` |
+| `{call procedure(...)}` | Calls a stored procedure. | `{call update_stock(?, ?)}` |
+| `{? = call function(...)}` | Calls a routine with a return value slot. | `{? = call calculate_tax(?)}` |
 
-**Giới hạn:** các cú pháp này không bao phủ toàn bộ SQL. Driver cũng không bắt buộc hỗ trợ mọi hàm, kiểu dữ liệu và biến thể routine có thể xuất hiện trong ứng dụng.
+**Limitation:** these constructs do not cover all of SQL. Nor is a driver required to support every function, data type, and routine variant that might appear in an application.
 
-## 4. Hàm vô hướng với `{fn ...}`
+## 4. Scalar Functions with `{fn ...}`
 
-Các DBMS có thể dùng tên hoặc cách viết hàm khác nhau. JDBC quy định những tên hàm escape thuộc nhóm chuỗi, số học, ngày/giờ và hệ thống:
+DBMSs may use different function names or syntax. JDBC specifies escape function names across string, numeric, date/time, and system categories:
 
 ```sql
 SELECT
@@ -93,43 +93,43 @@ FROM products
 WHERE id = ?;
 ```
 
-Các ví dụ khác:
+Other examples:
 
 ```sql
 SELECT {fn ABS(delta)} FROM inventory_changes;
 SELECT {fn CONCAT(first_name, last_name)} FROM customers;
 ```
 
-Các câu trên minh họa **hình thức JDBC escape**; không nên tuyên bố mọi driver hỗ trợ tất cả ví dụ. Driver có thể ánh xạ `UCASE` thành tên hàm của DBMS, nhưng độ dài chuỗi, chuyển hoa/thường, `NULL` và Unicode vẫn có thể phụ thuộc DBMS hoặc collation.
+These statements illustrate **JDBC escape notation**; do not claim every driver supports every example. A driver may map `UCASE` to the DBMS's function name, yet string length, case folding, `NULL`, and Unicode behavior can still depend on the DBMS or collation.
 
-Để biết driver **công bố** hỗ trợ những hàm nào, hỏi `DatabaseMetaData`:
+To inspect which functions the driver **declares** it supports, query `DatabaseMetaData`:
 
-- `getStringFunctions()`: nhóm hàm chuỗi.
-- `getNumericFunctions()`: nhóm hàm số.
-- `getTimeDateFunctions()`: nhóm hàm thời gian.
-- `getSystemFunctions()`: nhóm hàm hệ thống.
+- `getStringFunctions()`: string functions.
+- `getNumericFunctions()`: numeric functions.
+- `getTimeDateFunctions()`: date/time functions.
+- `getSystemFunctions()`: system functions.
 
-Những phương thức này trả về danh sách tên hàm dưới dạng **chuỗi phân tách bằng dấu phẩy**. Kết quả metadata là điểm khởi đầu, nhưng cần thực thi truy vấn với đúng kiểu dữ liệu và so sánh kết quả để xác nhận khả năng hỗ trợ trong thực tế.
+These methods return function names as a **comma-separated string**. Metadata results are a starting point, but you must execute queries with the right data types and compare outputs to verify actual support.
 
-## 5. Escape literal ngày, giờ và timestamp
+## 5. Escaping Date, Time, and Timestamp Literals
 
-Các DBMS có thể có cú pháp literal hoặc cách ép chuỗi thành ngày giờ khác nhau. JDBC cung cấp ba dạng:
+DBMSs may have different literal syntax or rules for casting strings to date/time values. JDBC provides three forms:
 
 ```sql
--- DATE: ngày
+-- DATE: date
 SELECT id FROM orders WHERE order_date = {d '2026-01-01'};
 
--- TIME: giờ trong ngày
+-- TIME: time of day
 SELECT id FROM schedules WHERE starts_at >= {t '09:30:00'};
 
--- TIMESTAMP: ngày giờ
+-- TIMESTAMP: date and time
 SELECT id FROM audit_events
 WHERE created_at < {ts '2026-01-01 09:30:00.125'};
 ```
 
-Các bảng trên được giả định tồn tại để minh họa cú pháp. Driver có thể dịch escape, nhưng DBMS vẫn quyết định cách so sánh literal với kiểu cột. **Timestamp không kèm thông tin timezone** cần quy ước rõ ở tầng nghiệp vụ; escape không tự gắn múi giờ.
+The tables above are assumed to exist to illustrate syntax. The driver may translate the escape, yet the DBMS still decides how to compare the literal with the column type. **Timestamps without timezone information** need clear conventions at the business layer; escapes do not attach timezones automatically.
 
-Với giá trị ngày giờ đến từ ứng dụng, sử dụng tham số có kiểu rõ ràng thường phù hợp hơn nối literal vào SQL:
+For date/time values originating from the application, using strongly typed parameters is usually preferable to embedding literals in SQL:
 
 ```java
 import java.sql.Connection;
@@ -144,7 +144,7 @@ public final class OrdersFromDate {
         String sql = "SELECT id FROM orders WHERE order_date >= ? ORDER BY id";
 
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            // JDBC 4.2: driver phải hỗ trợ ánh xạ java.time.
+            // JDBC 4.2: drivers must support java.time mapping.
             statement.setObject(1, from);
             try (ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
@@ -156,13 +156,13 @@ public final class OrdersFromDate {
 }
 ```
 
-Với driver chưa hỗ trợ `LocalDate` qua `setObject`, có thể dùng `statement.setDate(1, java.sql.Date.valueOf(from))` cho cột `DATE`. Cần thiết kế riêng cho `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE` và thời gian được diễn giải theo múi giờ nào.
+With drivers that do not yet support `LocalDate` via `setObject`, `statement.setDate(1, java.sql.Date.valueOf(from))` can be used for `DATE` columns. Specific design is needed for `TIMESTAMP`, `TIMESTAMP WITH TIME ZONE`, and which timezone timestamps are interpreted in.
 
-## 6. Escape ký tự đại diện `%` và `_` trong `LIKE`
+## 6. Escaping Wildcard Characters `%` and `_` in `LIKE`
 
-Trong SQL, `%` thường khớp một chuỗi bất kỳ còn `_` khớp một ký tự bất kỳ. Khi tìm **chính ký tự `%` hoặc `_` trong dữ liệu**, ứng dụng cần biểu thị chúng như ký tự thông thường.
+In SQL, `%` normally matches any sequence of characters and `_` matches any single character. When searching for **literal `%` or `_` characters in data**, the application must represent them as ordinary characters.
 
-Ví dụ muốn tìm mã sản phẩm bắt đầu bằng hai ký tự `A_`, trong đó `_` là ký tự thật:
+For example, to find product codes starting with the two characters `A_`, where `_` is a literal character:
 
 ```sql
 SELECT id, code
@@ -170,7 +170,7 @@ FROM products
 WHERE code LIKE 'A!_%' {escape '!'};
 ```
 
-Trong mẫu `A!_%`, dấu `!` trước `_` cho biết `_` không phải wildcard, còn `%` cuối cùng vẫn là wildcard. Nếu tiền tố đến từ người dùng, cần **bind một pattern đã escape**, không nối SQL trực tiếp:
+In the pattern `A!_%`, the `!` before `_` indicates that `_` is not a wildcard, while the trailing `%` remains a wildcard. If the prefix comes from a user, **bind an escaped pattern** rather than concatenating SQL directly:
 
 ```java
 import java.sql.Connection;
@@ -182,7 +182,7 @@ public final class ProductPrefixSearch {
     public static void run(Connection connection, String prefix)
             throws SQLException {
         if (prefix == null) {
-            throw new IllegalArgumentException("Prefix khong duoc null");
+            throw new IllegalArgumentException("Prefix must not be null");
         }
         String sql = "SELECT id, code FROM products "
                    + "WHERE code LIKE ? {escape '!'} ORDER BY id";
@@ -206,11 +206,11 @@ public final class ProductPrefixSearch {
 }
 ```
 
-Nhập `A_` tạo ra pattern `A!_%`; nhập `50%` tạo `50!%%`, trong đó dấu `%` trước là dữ liệu thật, dấu `%` cuối mới là wildcard. **Escape syntax khai báo ký tự thoát, còn ứng dụng tự chịu trách nhiệm tạo pattern đúng ý định.** Collation và khả năng dùng index vẫn do DBMS quyết định.
+Input `A_` produces pattern `A!_%`; input `50%` produces `50!%%`, where the first `%` is literal data and the final `%` is the wildcard. **Escape syntax declares the escape character, while the application itself is responsible for constructing the intended pattern.** Collation and index usage remain governed by the DBMS.
 
-## 7. Outer join escape `{oj ...}`
+## 7. Outer Join Escape `{oj ...}`
 
-Nhiều hệ quản trị hiện đại hỗ trợ trực tiếp cú pháp outer join:
+Many modern DBMSs directly support outer join syntax:
 
 ```sql
 SELECT p.id, c.name
@@ -218,7 +218,7 @@ FROM products p
 LEFT OUTER JOIN categories c ON p.category_id = c.id;
 ```
 
-JDBC có dạng escape tương ứng:
+JDBC has a corresponding escape form:
 
 ```sql
 SELECT p.id, c.name
@@ -226,23 +226,23 @@ FROM {oj products p LEFT OUTER JOIN categories c
       ON p.category_id = c.id};
 ```
 
-Driver có thể xử lý `{oj ...}` theo khả năng join của DBMS. Có thể khảo sát bằng `DatabaseMetaData.supportsOuterJoins()`, `supportsFullOuterJoins()` hoặc `supportsLimitedOuterJoins()`. Không phải mọi DBMS đều hỗ trợ cùng những biến thể join.
+The driver can process `{oj ...}` according to the DBMS's join capabilities. You can inspect `DatabaseMetaData.supportsOuterJoins()`, `supportsFullOuterJoins()`, or `supportsLimitedOuterJoins()`. Not all DBMSs support the exact same join variants.
 
-Với nhiều DBMS đích, `LEFT OUTER JOIN` viết trực tiếp đã đủ dễ hiểu và phù hợp. Không nên thêm escape chỉ vì tưởng rằng dấu ngoặc nhọn luôn làm truy vấn khả chuyển hơn; hãy dựa trên **danh sách driver/DBMS thực tế cần hỗ trợ**.
+For many target DBMSs, writing `LEFT OUTER JOIN` directly is already clear and appropriate. Do not add escapes merely assuming curly braces always make queries more portable; base decisions on the **actual list of drivers/DBMSs that must be supported**.
 
-## 8. Routine: `{call ...}` và `{? = call ...}`
+## 8. Routines: `{call ...}` and `{? = call ...}`
 
-Stored procedure và function khác nhau đáng kể giữa các hệ quản trị: cách định nghĩa, tham số `IN/OUT`, kiểu trả về, xử lý nhiều result set và transaction. JDBC cung cấp `CallableStatement` và các dạng escape:
+Stored procedures and functions vary considerably across DBMSs: how they are defined, `IN/OUT` parameters, return types, multiple result sets, and transactions. JDBC provides `CallableStatement` and escape forms:
 
 ```sql
 -- Stored procedure
 {call update_stock(?, ?)}
 
--- Routine có giá trị trả về
+-- Routine with a return value
 {? = call calculate_tax(?)}
 ```
 
-Ví dụ hàm giả định `calculate_tax` nhận và trả về giá trị `DECIMAL`:
+Example of a hypothetical `calculate_tax` function accepting and returning a `DECIMAL` value:
 
 ```java
 import java.math.BigDecimal;
@@ -266,11 +266,11 @@ public final class TaxFunction {
 }
 ```
 
-Vị trí số `1` là tham số giá trị trả về, số `2` là tham số đầu vào; các chỉ số JDBC bắt đầu từ **1**. Ví dụ chỉ chạy khi có routine phù hợp trên DBMS đích và driver hỗ trợ cách gọi đó. Escape **không tự chuyển body của stored procedure** hoặc mọi quy tắc tham số giữa các hệ quản trị.
+Position `1` is the return-value parameter and `2` is the input parameter; JDBC indices start at **1**. This example runs only when a matching routine exists on the target DBMS and the driver supports that calling style. Escapes **do not translate stored procedure bodies** or all parameter rules across database systems.
 
-## 9. Escape processing mặc định và `setEscapeProcessing`
+## 9. Default Escape Processing and `setEscapeProcessing`
 
-`Statement.setEscapeProcessing(boolean)` cho phép bật hoặc tắt xử lý JDBC escape ở một statement thích hợp. **Theo JDBC, xử lý escape mặc định được bật**.
+`Statement.setEscapeProcessing(boolean)` enables or disables JDBC escape processing on an applicable statement. **Under JDBC, escape processing is enabled by default**.
 
 ```java
 try (Statement statement = connection.createStatement()) {
@@ -284,15 +284,15 @@ try (Statement statement = connection.createStatement()) {
 }
 ```
 
-Đây là ví dụ cú pháp trong ngữ cảnh đã có `connection`; nó còn phụ thuộc bảng và driver hỗ trợ hàm. Nếu tắt escape processing, cú pháp `{fn ...}` có thể đi nguyên dạng tới DBMS và bị từ chối.
+This is a syntax example assuming an existing `connection`; it also depends on the table and driver support for the function. If escape processing is disabled, `{fn ...}` syntax may be sent verbatim to the DBMS and rejected.
 
-**Lưu ý:** Với `PreparedStatement` hoặc `CallableStatement`, driver có thể đã phân tích SQL **khi chuẩn bị đối tượng**. Theo hợp đồng API, tắt escape processing sau khi đã prepare có thể không có hiệu lực. Vì vậy, không dùng `preparedStatement.setEscapeProcessing(false)` như cách chắc chắn ngăn driver dịch escape.
+**Note:** With `PreparedStatement` or `CallableStatement`, the driver may already parse the SQL **when preparing the object**. Per the API contract, disabling escape processing after preparing may have no effect. Therefore, do not use `preparedStatement.setEscapeProcessing(false)` as a guaranteed way to stop the driver from translating escapes.
 
-Với SQL native chứa ký tự ngoặc nhọn, ví dụ một số biểu thức JSON, cần hiểu cách parser của driver hoạt động thay vì tắt xử lý escape trên toàn bộ hệ thống mà không kiểm tra ảnh hưởng.
+For native SQL containing curly braces, such as certain JSON expressions, understand how the driver's parser behaves rather than disabling escape processing system-wide without checking the impact.
 
-## 10. `Connection.nativeSQL(...)` quan sát được gì?
+## 10. What Can `Connection.nativeSQL(...)` Observe?
 
-API này yêu cầu driver chuyển câu SQL sang cú pháp native:
+This API asks the driver to convert an SQL statement into native syntax:
 
 ```java
 String nativeSql = connection.nativeSQL(
@@ -300,26 +300,26 @@ String nativeSql = connection.nativeSQL(
 System.out.println(nativeSql);
 ```
 
-`nativeSQL(...)` **không thực thi truy vấn**, không truy cập hàng dữ liệu và không xác nhận tài khoản hay schema tồn tại. Một driver có thể giữ nguyên phần SQL đã tương thích, hoặc chuyển khác với driver còn lại.
+`nativeSQL(...)` **does not execute the query**, does not access data rows, and does not verify whether accounts or schemas exist. One driver may leave compatible SQL untouched, while another translates it differently.
 
-Vì thế, chuỗi trả về có ích khi khảo sát cú pháp escape, nhưng **không chứng minh câu lệnh chạy thành công hay giữ nguyên ngữ nghĩa**. Để xác nhận portability, vẫn cần thực thi SQL và đối chiếu kết quả.
+Therefore, the returned string is useful when inspecting escape syntax, yet **does not prove the statement succeeds or preserves semantics**. To verify portability, you still must execute the SQL and compare results.
 
-## 11. Dùng `DatabaseMetaData` để khảo sát khả năng
+## 11. Using `DatabaseMetaData` to Survey Capabilities
 
-`DatabaseMetaData` cho phép ứng dụng hỏi driver/database về phiên bản và các tính năng:
+`DatabaseMetaData` lets an application query the driver/database about versions and features:
 
-| API metadata | Ý nghĩa |
+| Metadata API | Meaning |
 | --- | --- |
-| `getDatabaseProductName()`, `getDatabaseProductVersion()` | Tên và phiên bản DBMS. |
-| `getDriverName()`, `getDriverVersion()` | Driver và phiên bản. |
-| `getStringFunctions()`, `getNumericFunctions()` | Danh sách hàm chuỗi/số được công bố. |
-| `getTimeDateFunctions()`, `getSystemFunctions()` | Danh sách hàm ngày giờ/hệ thống. |
-| `supportsOuterJoins()`, `supportsFullOuterJoins()` | Khả năng outer join được công bố. |
-| `supportsStoredProcedures()` | Hỗ trợ stored procedure theo metadata. |
-| `getIdentifierQuoteString()` | Ký tự quote tên identifier. |
-| `getSQLKeywords()` | Từ khóa riêng theo hợp đồng metadata. |
+| `getDatabaseProductName()`, `getDatabaseProductVersion()` | DBMS name and version. |
+| `getDriverName()`, `getDriverVersion()` | Driver and version. |
+| `getStringFunctions()`, `getNumericFunctions()` | Declared list of string/numeric functions. |
+| `getTimeDateFunctions()`, `getSystemFunctions()` | Declared list of date-time/system functions. |
+| `supportsOuterJoins()`, `supportsFullOuterJoins()` | Declared outer join capabilities. |
+| `supportsStoredProcedures()` | Stored procedure support per metadata. |
+| `getIdentifierQuoteString()` | Character used to quote identifiers. |
+| `getSQLKeywords()` | Vendor-specific keywords per metadata contract. |
 
-Ví dụ vừa thăm dò metadata, vừa **thực thi thử**:
+Example combining metadata probing and **test execution**:
 
 ```java
 import java.sql.Connection;
@@ -350,7 +350,7 @@ public final class EscapeCapabilityProbe {
                     if (rows.next()) {
                         System.out.println(rows.getString("upper_name"));
                     } else {
-                        System.out.println("Khong tim thay san pham");
+                        System.out.println("Product not found");
                     }
                 }
             }
@@ -359,21 +359,21 @@ public final class EscapeCapabilityProbe {
 }
 ```
 
-Ví dụ giả định có bảng `products(id, name)`, một `DataSource` cấu hình hợp lệ và driver hỗ trợ hàm. Nếu driver không xử lý được escape, lỗi `SQLException` là dữ liệu kiểm thử cần ghi nhận. **Metadata là khả năng được công bố, còn thực thi và so sánh kết quả mới xác nhận khả năng thực tế.**
+This example assumes a `products(id, name)` table, a validly configured `DataSource`, and a driver supporting the function. If the driver cannot process the escape, the `SQLException` error is test evidence to record. **Metadata reflects declared capabilities, whereas executing and comparing results confirms actual capability.**
 
-## 12. Những khác biệt mà JDBC escape không giải quyết
+## 12. Differences That JDBC Escapes Do Not Solve
 
-| Nhu cầu | Khác biệt thường gặp | Hướng xử lý |
+| Requirement | Common Differences | Handling Strategy |
 | --- | --- | --- |
-| Phân trang | PostgreSQL/MySQL dùng `LIMIT/OFFSET`; SQL Server dùng `OFFSET ... FETCH NEXT`. | Adapter theo dialect hoặc framework có hỗ trợ. |
-| Upsert | `ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, `MERGE`. | SQL riêng theo DBMS và kiểm thử cạnh tranh dữ liệu. |
-| Nhận khóa sau `INSERT` | `RETURNING`, `OUTPUT` hoặc cơ chế riêng. | Cân nhắc `getGeneratedKeys()` theo khả năng driver. |
-| Identifier | Dấu nháy kép, backtick, dấu ngoặc vuông; case folding khác nhau. | Thiết kế schema và quote identifier có kiểm soát. |
-| DDL | `SEQUENCE`, `IDENTITY`, index, JSON/UUID/array khác nhau. | Migration theo DBMS. |
-| Khóa và transaction | `SELECT ... FOR UPDATE`, lock hint, MVCC, isolation. | Thiết kế nhất quán và concurrency test cho từng hệ. |
-| Tìm kiếm | `ILIKE`, regex, full-text search, collation. | Thiết kế theo tính năng DBMS. |
+| Pagination | PostgreSQL/MySQL use `LIMIT/OFFSET`; SQL Server uses `OFFSET ... FETCH NEXT`. | Dialect-specific adapter or supporting framework. |
+| Upsert | `ON CONFLICT`, `ON DUPLICATE KEY UPDATE`, `MERGE`. | DBMS-specific SQL and concurrency testing. |
+| Retrieving keys after `INSERT` | `RETURNING`, `OUTPUT`, or separate mechanisms. | Consider `getGeneratedKeys()` per driver capabilities. |
+| Identifiers | Double quotes, backticks, square brackets; case folding differs. | Controlled schema design and identifier quoting. |
+| DDL | `SEQUENCE`, `IDENTITY`, indexes, JSON/UUID/arrays differ. | DBMS-specific migrations. |
+| Locking and transactions | `SELECT ... FOR UPDATE`, lock hints, MVCC, isolation. | Consistent design and concurrency tests per system. |
+| Search | `ILIKE`, regex, full-text search, collation. | Design around DBMS features. |
 
-Ví dụ phân trang:
+Pagination example:
 
 ```sql
 -- PostgreSQL/MySQL
@@ -384,11 +384,11 @@ SELECT id, name FROM products ORDER BY id
 OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY;
 ```
 
-Ngay cả khi hai câu SQL đều chạy, hãy bảo đảm `ORDER BY` đủ ổn định, chẳng hạn dùng khóa chính duy nhất; dữ liệu thay đổi đồng thời vẫn có thể ảnh hưởng trang kết quả. JDBC có `Statement.setMaxRows(...)` để giới hạn số hàng của một kết quả, nhưng không phải API phân trang có offset và không bảo đảm lợi ích hiệu năng giống phân trang tại DBMS.
+Even when both SQL queries run, ensure `ORDER BY` is sufficiently deterministic, such as using a unique primary key; concurrent data changes can still affect result pages. JDBC has `Statement.setMaxRows(...)` to cap rows of a single result, but it is not an offset pagination API and does not guarantee the same performance benefits as DBMS-side pagination.
 
-## 13. Bind giá trị an toàn không thay thế xử lý dialect
+## 13. Safe Value Binding Does Not Replace Dialect Handling
 
-`PreparedStatement` dùng `?` để truyền **giá trị**:
+`PreparedStatement` uses `?` to pass **values**:
 
 ```java
 String sql = "SELECT id FROM products WHERE price >= ? AND category_id = ?";
@@ -403,45 +403,45 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Marker `?` **không thay tên cột, tên bảng hoặc từ khóa SQL**:
+The `?` marker **does not replace column names, table names, or SQL keywords**:
 
 ```java
-// Sai kỳ vọng: bind "name" sẽ không biến SELECT ? thành SELECT name.
+// Wrong expectation: binding "name" will not turn SELECT ? into SELECT name.
 String invalidSql = "SELECT ? FROM products";
 ```
 
-Nếu người dùng được chọn tên cột sắp xếp, ứng dụng cần ánh xạ lựa chọn qua **allowlist** identifier được cho phép rồi dựng phần cấu trúc SQL có kiểm soát. `getIdentifierQuoteString()` có thể giúp biết ký tự quote, nhưng tự nó không xử lý mọi vấn đề schema và chữ hoa/thường.
+If a user can select a sort column name, the application must map the selection through an **allowlist** of permitted identifiers and assemble the structural SQL part in a controlled way. `getIdentifierQuoteString()` can tell you the quote character, but by itself does not resolve all schema and casing issues.
 
-Ngoài cú pháp, kiểu giá trị đã bind còn có thể thay đổi ngữ nghĩa: `BigDecimal` phụ thuộc precision/scale của cột; `LocalDateTime` hoặc `OffsetDateTime` phụ thuộc kiểu timestamp và cách chuyển đổi timezone. Cần thử các giá trị biên trên từng DBMS mục tiêu.
+Beyond syntax, bound value types can also alter semantics: `BigDecimal` depends on column precision/scale; `LocalDateTime` or `OffsetDateTime` depends on timestamp types and timezone conversion rules. Test boundary values on each target DBMS.
 
-## 14. Quy trình đánh giá tính khả chuyển
+## 14. Portability Assessment Process
 
-Một cách thực hành phù hợp khi chuyển ứng dụng JDBC sang nhiều DBMS:
+A sound practice when porting a JDBC application across multiple DBMSs:
 
-1. **Xác định môi trường đích:** phiên bản Java, JDBC driver, DBMS và phiên bản server; biết chính xác tổ hợp cần hỗ trợ.
-2. **Phân loại SQL:** tìm các phần SQL phổ biến và những phần phụ thuộc dialect (upsert, phân trang, hàm đặc thù, DDL, khóa).
-3. **Chọn escape khi có ích:** cân nhắc `{fn ...}`, literal ngày/giờ, `{escape ...}`, `{oj ...}` và callable syntax.
-4. **Khảo sát metadata:** dùng `DatabaseMetaData` và khi cần `nativeSQL(...)` để hiểu khả năng driver công bố.
-5. **Chạy integration test trên từng DBMS:** chuẩn bị schema/dữ liệu tương đương, thực thi câu lệnh và so sánh số hàng, kiểu, giá trị, transaction.
-6. **Thử trường hợp biên:** `NULL`, Unicode/collation, `%`/`_`, timezone, số thập phân, thứ tự phân trang và cạnh tranh cập nhật.
-7. **Quan sát vận hành:** timeout, lock wait, execution plan và chỉ mục. SQL đúng cú pháp không đồng nghĩa hiệu năng phù hợp.
-8. **Giữ phần dialect ở ranh giới rõ ràng:** khi thật sự cần SQL riêng, đặt nó vào adapter có test thay vì cố gắng dùng một cú pháp chung làm sai nghiệp vụ.
+1. **Identify target environments:** Java versions, JDBC drivers, DBMSs, and server versions; know the exact combinations to support.
+2. **Classify SQL:** identify common SQL parts and dialect-dependent parts (upsert, pagination, vendor functions, DDL, locking).
+3. **Choose escapes where helpful:** consider `{fn ...}`, date/time literals, `{escape ...}`, `{oj ...}`, and callable syntax.
+4. **Inspect metadata:** use `DatabaseMetaData` and, when helpful, `nativeSQL(...)` to understand what the driver declares.
+5. **Run integration tests on each DBMS:** prepare equivalent schema/data, execute statements, and compare row counts, types, values, and transactions.
+6. **Test edge cases:** `NULL`, Unicode/collation, `%`/`_`, timezones, decimals, pagination order, and concurrent updates.
+7. **Observe operations:** timeouts, lock waits, execution plans, and indexes. Syntactically valid SQL does not guarantee acceptable performance.
+8. **Keep dialect parts behind clear boundaries:** when DBMS-specific SQL is genuinely needed, place it in a tested adapter rather than forcing one shared syntax that breaks business semantics.
 
-Bảng sau chỉ là **kế hoạch kiểm chứng**, không phải các kết quả PASS đã đo:
+The table below is only a **verification plan**, not measured PASS results:
 
-| Trường hợp | PostgreSQL | MySQL | SQL Server |
+| Case | PostgreSQL | MySQL | SQL Server |
 | --- | --- | --- | --- |
-| `SELECT` có marker `?` | Cần chạy test | Cần chạy test | Cần chạy test |
-| `{fn UCASE(name)}` | Test driver và đầu ra | Test driver và đầu ra | Test driver và đầu ra |
-| `{d '2026-01-01'}` | Test kiểu và giá trị | Test kiểu và giá trị | Test kiểu và giá trị |
+| `SELECT` with `?` marker | Must run tests | Must run tests | Must run tests |
+| `{fn UCASE(name)}` | Test driver and output | Test driver and output | Test driver and output |
+| `{d '2026-01-01'}` | Test type and value | Test type and value | Test type and value |
 | `LIKE ? {escape '!'}` | Test wildcard/collation | Test wildcard/collation | Test wildcard/collation |
-| Phân trang | Test dialect | Test dialect | Test dialect |
+| Pagination | Test dialect | Test dialect | Test dialect |
 
-Chỉ đánh dấu PASS sau khi chạy trên đúng driver/DBMS và đối chiếu kết quả với yêu cầu nghiệp vụ.
+Mark PASS only after running on the exact driver/DBMS and comparing outcomes against business requirements.
 
-## 15. Ví dụ kết hợp: tìm sản phẩm theo mã và ngày tạo
+## 15. Combined Example: Searching Products by Code and Creation Date
 
-Giả sử bảng `products(id, code, name, created_on)` có cột `created_on` kiểu `DATE`. Ứng dụng muốn tìm sản phẩm có mã bắt đầu bằng một tiền tố do người dùng nhập và ngày tạo không trước một mốc nhất định.
+Suppose the `products(id, code, name, created_on)` table has a `DATE` column `created_on`. The application wants to find products whose code starts with a user-provided prefix and whose creation date is not earlier than a given date.
 
 ```java
 import java.sql.Connection;
@@ -461,7 +461,7 @@ public final class PortableProductSearch {
 
     public void search(String prefix, LocalDate fromDate) throws SQLException {
         if (prefix == null || fromDate == null) {
-            throw new IllegalArgumentException("Thieu du lieu tim kiem");
+            throw new IllegalArgumentException("Missing search criteria");
         }
         String sql = "SELECT id, name FROM products "
                    + "WHERE code LIKE ? {escape '!'} "
@@ -485,43 +485,43 @@ public final class PortableProductSearch {
 }
 ```
 
-Với cột timestamp thay vì date, cần điều chỉnh kiểu tham số và quy tắc timezone. Với collation khác nhau, phép so khớp mã sản phẩm có thể khác. Khi thêm phân trang, có thể dành phần SQL phân trang cho một adapter theo DBMS, còn mã bind tham số và ánh xạ `ResultSet` được dùng chung.
+With a timestamp column instead of date, adjust parameter types and timezone rules. With differing collations, product-code matching may differ. When adding pagination, isolate pagination SQL into a DBMS-specific adapter while keeping parameter binding and `ResultSet` mapping shared.
 
-## 16. Những cách hiểu sai thường gặp
+## 16. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Wrong Claim | Accurate Understanding |
 | --- | --- |
-| “Dùng JDBC nghĩa là mọi SQL khả chuyển.” | JDBC chuẩn hóa API; dialect và ngữ nghĩa vẫn phụ thuộc DBMS. |
-| “Mọi `{fn ...}` đều chạy được.” | Chỉ những hàm và kiểu đối số được driver/DBMS hỗ trợ. |
-| “`nativeSQL` chạy được tức SQL đúng.” | Nó không thực thi và không kiểm tra kết quả. |
-| “Escape processing mặc định tắt.” | Theo JDBC, với `Statement` mặc định bật. |
-| “`{escape '!'}` tự sửa toàn bộ pattern từ người dùng.” | Ứng dụng phải escape các wildcard trong giá trị. |
-| “Có thể bind tên cột vào `?`.” | Marker chỉ dành cho giá trị, không thay thế cấu trúc SQL. |
-| “Metadata báo hỗ trợ thì được đánh dấu PASS.” | Cần thử truy vấn và đối chiếu kết quả thực tế. |
-| “SQL giống nhau sẽ chạy nhanh như nhau.” | Kế hoạch truy vấn, chỉ mục và cấu hình DBMS khác nhau. |
+| "Using JDBC means all SQL is portable." | JDBC standardizes the API; dialects and semantics still depend on the DBMS. |
+| "Every `{fn ...}` works everywhere." | Only functions and argument types supported by the driver/DBMS work. |
+| "If `nativeSQL` succeeds, the SQL is valid." | It does not execute and does not verify results. |
+| "Escape processing is off by default." | Per JDBC, it is enabled by default on `Statement`. |
+| "`{escape '!'}` automatically sanitizes all user patterns." | The application must escape wildcards inside values. |
+| "You can bind a column name to `?`." | Markers are only for values, not for replacing SQL structure. |
+| "Metadata reporting support earns a PASS." | You must execute the query and compare actual results. |
+| "Identical SQL runs equally fast everywhere." | Query plans, indexes, and DBMS configurations differ. |
 
-## 17. Bài tập và câu hỏi tự kiểm tra
+## 17. Exercises and Self-Check Questions
 
-### Bài tập 1: thăm dò hàm chuỗi
+### Exercise 1: Probing String Functions
 
-Viết hai truy vấn, một dùng `UPPER(name)` và một dùng `{fn UCASE(name)}`. In `getStringFunctions()` và `nativeSQL(...)`, sau đó chạy cả hai trên các DBMS cần hỗ trợ. Thử tên tiếng Việt có dấu, Unicode và giá trị `NULL`, ghi lại kết quả kèm tên/phiên bản driver.
+Write two queries, one using `UPPER(name)` and one using `{fn UCASE(name)}`. Print `getStringFunctions()` and `nativeSQL(...)`, then run both on the target DBMSs. Test accented Vietnamese names, Unicode, and `NULL` values, recording results alongside driver name and version.
 
-### Bài tập 2: tìm ký tự wildcard thực
+### Exercise 2: Searching for Literal Wildcard Characters
 
-Cho các mã `A_01`, `A%02`, `AB03`. Dùng `LIKE ? {escape '!'}` để tìm đúng những mã bắt đầu bằng hai ký tự `A_`. Sau đó thử tiền tố `A%` và giải thích vị trí nào trong pattern là ký tự dữ liệu, vị trí nào là wildcard.
+Given codes `A_01`, `A%02`, `AB03`. Use `LIKE ? {escape '!'}` to find only codes starting with the two characters `A_`. Then test prefix `A%` and explain which position in the pattern is a literal data character and which is a wildcard.
 
-### Bài tập 3: đánh giá ứng dụng nhiều DBMS
+### Exercise 3: Assessing a Multi-DBMS Application
 
-Một chức năng cần phân trang đơn hàng, upsert tồn kho và nhận khóa sinh sau `INSERT`. Lập bảng phân loại phần SQL có thể dùng chung, phần cần dialect riêng, khả năng dùng `getGeneratedKeys()` và những test phải chạy trên PostgreSQL, MySQL, SQL Server. Không điền PASS nếu chưa có kết quả thực thi.
+A feature needs order pagination, inventory upsert, and retrieving generated keys after `INSERT`. Create a table classifying which SQL parts can be shared, which require separate dialects, `getGeneratedKeys()` feasibility, and which tests must run on PostgreSQL, MySQL, and SQL Server. Do not fill in PASS without execution results.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **JDBC escape syntax là gì?** Một số ký pháp ngoặc nhọn chuẩn để driver nhận diện và chuyển đổi cú pháp khi hỗ trợ.
-2. **`{fn UCASE(name)}` bảo đảm chạy trên mọi driver?** Không. Cần kiểm tra metadata và thực thi trên DBMS đích.
-3. **Các dạng literal thời gian?** `{d '...'}`, `{t '...'}` và `{ts '...'}`.
-4. **`{escape '!'}` làm gì?** Chỉ định ký tự escape trong `LIKE`, giúp phân biệt wildcard với ký tự dữ liệu.
-5. **`nativeSQL(...)` có thực thi truy vấn?** Không. Nó chỉ yêu cầu driver chuyển đổi chuỗi SQL.
-6. **`?` có thể bind tên cột?** Không. Placeholder dành cho giá trị, identifier cần allowlist.
-7. **Tại sao SQL dịch được vẫn có thể không khả chuyển về nghiệp vụ?** Vì collation, kiểu dữ liệu, `NULL`, timezone, transaction và hành vi thực thi có thể khác nhau.
+1. **What is JDBC escape syntax?** A set of standard curly-brace notations recognized and translated by the driver when supported.
+2. **Is `{fn UCASE(name)}` guaranteed to run on every driver?** No. Check metadata and execute on the target DBMS.
+3. **What are the date/time literal forms?** `{d '...'}`, `{t '...'}`, and `{ts '...'}`.
+4. **What does `{escape '!'}` do?** Specifies the escape character in `LIKE`, distinguishing wildcards from literal data characters.
+5. **Does `nativeSQL(...)` execute the query?** No. It only asks the driver to translate the SQL string.
+6. **Can `?` bind a column name?** No. Placeholders are for values; identifiers require an allowlist.
+7. **Why might SQL that parses cleanly still be non-portable in business terms?** Because collation, data types, `NULL`, timezones, transactions, and execution behavior can differ.
 
-Khi đánh giá tính khả chuyển trong JDBC, hãy xem **escape syntax là công cụ hỗ trợ một phần cú pháp**, kết hợp `PreparedStatement` để bind dữ liệu an toàn, `DatabaseMetaData` để khảo sát driver và **integration test trên đúng DBMS đích** để xác nhận kết quả nghiệp vụ.
+When assessing portability in JDBC, treat **escape syntax as a partial syntax-aid tool**, combined with `PreparedStatement` for safe data binding, `DatabaseMetaData` for surveying drivers, and **integration tests on the exact target DBMSs** to verify business outcomes.
